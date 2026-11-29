@@ -417,6 +417,9 @@ _PRESET_MAP = {
 
 def infer_category(fn_name):
     low = fn_name.lower()
+    # Gas shockwaves are shared gas effects; "wave" does not make them water.
+    if "gas_shockwave" in low or "gasshockwave" in low:
+        return "common"
     # Source path carries stronger intent than broad words such as "wave".
     # A ground wave belongs to earth, not water, and an element folder always
     # wins over a generic common-composition name.

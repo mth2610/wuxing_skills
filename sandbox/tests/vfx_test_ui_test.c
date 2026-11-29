@@ -72,9 +72,12 @@ static Color ColorAlpha(Color c, float alpha) { c.a = (unsigned char)(alpha * 25
 #define VFX_ImpactDustVariant_Name(x) "Variant"
 #define VFX_FlameStyle_Name(x) "Variant"
 #define VFX_FireMode_Name(x) "Variant"
-typedef struct { int mode; } VFXTest_DummyFireConfig;
+typedef struct { int mode, preset; } VFXTest_DummyFireConfig;
 static VFXTest_DummyFireConfig s_dummyFireConfig = {0};
 #define VFX_Fire_GetLiveConfig() (&s_dummyFireConfig)
+#define VFX_FirePreset_Name(x) "Variant"
+#define VFX_GasShockwave_GetLiveConfig() (&s_dummyFireConfig)
+#define VFX_GasShockwavePreset_Name(x) "Variant"
 #define VFXTest_SurfaceImpactReceiverName(x) "Variant"
 static void TraceLog(int level, const char *format, ...) { (void)level; (void)format; }
 static void BeginScissorMode(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; }

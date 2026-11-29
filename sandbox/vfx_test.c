@@ -1581,7 +1581,7 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 50 entries — auto-managed by sync_vfx_test.py
+// 54 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
@@ -1611,14 +1611,19 @@ static bool VFXTest_IsNewFxNamed(const char *name)
 // @gen:newfx_categories begin
 // NEWFX_CAT_FIRE=0 WATER=1 WOOD=2 METAL=3 EARTH=4 TAIJI=5 COMMON=6
 static const int s_newFxCategories[] = {
-    6, 3, 6, 6, 0, 0, 6, 6, 6, 1,
-    6, 4, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 1, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6,
-    4, 4, 0, 0, 5, 1, 1, 2, 2, 2,
-    2, 4, 4, 1, 1, 1, 3, 4, 5, 6,
+    6, 3, 6, 6, 0, 0, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 1, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 4, 4, 0, 0, 5, 1,
+    1, 2, 2, 2, 2, 4, 4, 1, 1, 1,
+    3, 4, 5, 6,
 };
 // @gen:newfx_categories end
+
+/* Generated lists must always index the same fixture. */
+typedef char VFXTest_CategoryCountMatchesNames[
+    (sizeof(s_newFxNames) / sizeof(s_newFxNames[0]) ==
+     sizeof(s_newFxCategories) / sizeof(s_newFxCategories[0])) ? 1 : -1];
 
 static int g_activeCountCache = 0;
 

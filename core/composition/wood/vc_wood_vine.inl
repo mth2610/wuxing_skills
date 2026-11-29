@@ -18,6 +18,7 @@
 #include "environment/env_shadow.h"
 #include "environment/environment_system.h"
 #include "core/map_manager.h"
+#include "core/composition/wood/vc_wood_vine_cut.h"
 
 static Shader s_woodVineShader = {0};
 static int s_locGrowth = -1;
@@ -30,6 +31,7 @@ static int s_locSapColor = -1;
 static int s_locSwayAmp = -1;
 static int s_locTime = -1;
 static int s_locLightDir = -1;
+static int s_locFire = -1;
 static bool s_woodVineShaderReady = false;
 
 static inline float WoodVine_Smoothstep(float edge0, float edge1, float x)
@@ -48,6 +50,7 @@ static void WoodVine_InitShader(void)
     {
         s_locGrowth = GetShaderLocation(s_woodVineShader, "u_growth");
         s_locWither = GetShaderLocation(s_woodVineShader, "u_wither");
+        s_locFire = GetShaderLocation(s_woodVineShader, "u_fire");
         s_locSapPulseFreq = GetShaderLocation(s_woodVineShader, "u_sapPulseFreq");
         s_locSapPulseSpeed = GetShaderLocation(s_woodVineShader, "u_sapPulseSpeed");
         s_locBaseColor = GetShaderLocation(s_woodVineShader, "u_baseColor");
@@ -175,7 +178,7 @@ VFX_WoodVineConfig VFX_WoodVine_DefaultConfig(void)
 }
 
 static const char *s_woodVineVariantDisplayNames[WOOD_VINE_VARIANT_COUNT] = {
-    "SERPENTINE", "ENTANGLE WHIP", "HELIX PILLAR", "ANCIENT ROOT", "SEED SPROUT"
+    "SERPENTINE", "ENTANGLE WHIP", "SPIKE SPEAR", "ANCIENT ROOT", "SEED SPROUT"
 };
 
 static const char *s_woodReactionDisplayNames[WOOD_REACTION_COUNT] = {
@@ -310,6 +313,7 @@ static int WoodVine_GeneratePath(const VFX_WoodVineConfig *cfg, Vector3 *outPts,
                 float rHug = baseCoilR + cfg->baseRadius * 0.85f - tighten;
                 rHug += 0.025f * sinf(3.0f * theta + t * 4.0f);
                 if (rHug < baseCoilR * 0.88f) rHug = baseCoilR * 0.88f;
+                rHug *= WoodVine_Smoothstep(0.0f, 0.16f, t);
 
                 // If rooted away from target, blend center smoothly from startPos to targetPos
                 float blend = WoodVine_Smoothstep(0.0f, 0.20f, t);
@@ -408,7 +412,7 @@ static int WoodVine_GeneratePath(const VFX_WoodVineConfig *cfg, Vector3 *outPts,
 
                 // Botanical apical hook: uncoils as growth reaches completion
                 float crookPhase = t * 1.5f * PI;
-                float crookStrength = WoodVine_Smoothstep(0.35f, 1.0f, t);
+                float crookStrength = WoodVine_Smoothstep(0.35f, 1.0f, t) * (1.0f - 0.6f * WoodVine_Smoothstep(0.35f, 1.0f, cfg->growth));
 
                 float hookX = sinf(crookPhase) * (curlRadius * crookStrength);
                 float hookZ = (1.0f - cosf(crookPhase)) * (curlRadius * crookStrength);
@@ -467,7 +471,42 @@ static int WoodVine_GeneratePath(const VFX_WoodVineConfig *cfg, Vector3 *outPts,
         }
     }
 
+    // Deform the shared spine before building geometry, sockets and shadows.
+    // Anchored roots do not sway; a spear has much less flexibility.
+    float amp = cfg->swayAmp;
+    if (var == WOOD_VINE_VARIANT_ANCIENT_ROOT) amp = 0.0f;
+    if (var == WOOD_VINE_VARIANT_SPIKE_SPEAR) amp *= 0.2f;
+    if (cfg->fireFactor > 0.05f) amp *= 0.4f;
+    float time = TimeFX_Elapsed();
+    for (int i = 0; i < count; ++i) {
+        float arc = (float)i / (float)(count - 1);
+        float phase = time * 2.2f - arc * 3.5f;
+        float weight = arc * arc * amp;
+        outPts[i].x += (sinf(phase) * 0.7f + sinf(phase * 0.5f + 1.2f) * 0.3f) * weight;
+        outPts[i].z += cosf(phase * 0.8f + 0.5f) * 0.6f * weight;
+    }
     return count;
+}
+
+/* End grain uses the actual tube ring so it tracks the deformed section. */
+static void WoodVine_DrawCutFace(const PMRmfTubeMesh *mesh, int ring, bool depthOnly)
+{
+    if (!mesh || ring < 0 || ring > mesh->segments || mesh->radialSegs < 3) return;
+    Vector3 center = mesh->centers[ring];
+    Vector3 axis = ring > 0 ? Vector3Subtract(center, mesh->centers[ring - 1])
+                            : Vector3Subtract(center, mesh->centers[ring + 1]);
+    axis = Vector3Normalize(axis);
+    rlBegin(RL_TRIANGLES);
+    for (int j = 0; j < mesh->radialSegs; ++j) {
+        Vector3 a = mesh->rings[ring][j];
+        Vector3 b = mesh->rings[ring][(j + 1) % mesh->radialSegs];
+        if (!depthOnly) rlColor4ub(187, 143, 80, 255);
+        rlNormal3f(axis.x, axis.y, axis.z);
+        rlVertex3f(center.x, center.y, center.z);
+        rlVertex3f(a.x, a.y, a.z);
+        rlVertex3f(b.x, b.y, b.z);
+    }
+    rlEnd();
 }
 
 /* Draws hooked phyllotaxis thorns with botanical ironwood coloration and facet lighting */
@@ -726,37 +765,42 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
 
     PMRmfTubeConfig tubeCfg = PMRmfTube_DefaultConfig();
     tubeCfg.baseRadius = eff.baseRadius;
-    tubeCfg.taperPow = 1.15f;
+    tubeCfg.taperPow = 0.82f;
     tubeCfg.tipRadiusFrac = (eff.severArc < 0.999f && eff.growth >= eff.severArc) ? 0.35f : 0.06f; // blunt cut edge
     tubeCfg.rootFlare = 0.50f;
-    tubeCfg.knotAmp = 0.18f;
-    tubeCfg.knotFreq = 7.5f;
-    tubeCfg.segments = 28;
-    tubeCfg.radialSegs = 8;
+    tubeCfg.knotAmp = 0.13f;
+    tubeCfg.knotFreq = 3.5f;
+    tubeCfg.segments = 40;
+    tubeCfg.radialSegs = 12;
     tubeCfg.growth = effectiveGrowth;
     tubeCfg.birth = 0.0f;
     tubeCfg.span = 1.0f;
     tubeCfg.tipLength = 0.08f;
-    tubeCfg.swayAmp = (eff.fireFactor > 0.05f) ? eff.swayAmp * 0.4f : eff.swayAmp;
+    tubeCfg.swayAmp = 0.0f; // already applied to the shared path
 
     // Tailor tube morphology to variant
-    if (eff.variant == WOOD_VINE_VARIANT_SPIKE_SPEAR) {
+    VFX_WoodVineVariant morphology = (eff.targetRadius > 0.02f) ? WOOD_VINE_VARIANT_ENTANGLE : eff.variant;
+    if (morphology == WOOD_VINE_VARIANT_SPIKE_SPEAR) {
         tubeCfg.taperPow = 1.55f;
         tubeCfg.tipRadiusFrac = 0.012f;
         tubeCfg.rootFlare = 0.70f;
-        tubeCfg.swayAmp = eff.swayAmp * 0.20f;
-    } else if (eff.variant == WOOD_VINE_VARIANT_ANCIENT_ROOT) {
+        tubeCfg.swayAmp = 0.0f;
+    } else if (morphology == WOOD_VINE_VARIANT_ANCIENT_ROOT) {
         tubeCfg.baseRadius = eff.baseRadius * 1.45f;
         tubeCfg.knotAmp = 0.25f;
         tubeCfg.rootFlare = 0.85f;
         tubeCfg.swayAmp = 0.0f;
-    } else if (eff.variant == WOOD_VINE_VARIANT_SEED_SPROUT) {
+    } else if (morphology == WOOD_VINE_VARIANT_SEED_SPROUT) {
         tubeCfg.baseRadius = eff.baseRadius * 0.82f;
         tubeCfg.tipRadiusFrac = 0.08f;
     }
 
+    bool isCut = eff.severArc < 0.999f && eff.growth >= eff.severArc;
     PMRmfTubeMesh meshMain;
-    PMRmf_BuildTube(pathMain, pathCount, &tubeCfg, &meshMain);
+    PMRmfTubeConfig mainTubeCfg = tubeCfg;
+    if (isCut) mainTubeCfg.growth = 1.0f;
+    PMRmf_BuildTube(pathMain, pathCount, &mainTubeCfg, &meshMain);
+    if (isCut) WoodVine_ClipTube(&meshMain, eff.severArc);
 
     // -------------------------------------------------------------------------
     // 1b. SEVERED FALLING PIECE (Kim khắc Mộc physics tumble)
@@ -773,28 +817,35 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
     if (hasSeveredPiece)
     {
         float fallProg = (eff.growth >= 0.999f)
-            ? fminf(eff.wither * 1.5f, 1.0f)
+            ? fminf(config->wither * 1.5f, 1.0f)
             : ((eff.growth - eff.severArc) / (1.0f - eff.severArc));
         if (fallProg < 0.0f) fallProg = 0.0f;
         if (fallProg > 1.0f) fallProg = 1.0f;
 
-        float dropSec = fallProg * 1.25f;
+        // Rotate the severed section as a rigid piece and lift the entire
+        // piece above terrain. Per-point clamping flattened it into a line.
+        float dropSec = fallProg * 0.65f;
         float dropY = 0.5f * 9.81f * dropSec * dropSec;
-        float tumble = fallProg * 2.5f;
-        float floorY = (eff.targetRadius > 0.02f) ? eff.startPos.y : 0.0f;
-
+        float tumble = fallProg * 1.15f;
+        float cs = cosf(tumble), sn = sinf(tumble);
+        Vector3 pivot = meshMain.centers[meshMain.segments];
+        float lift = 0.0f;
         for (int i = 0; i < sevCount; i++)
         {
-            Vector3 pt = pathMain[cutIdx + i];
-            pt.y -= dropY;
-            if (pt.y < floorY + 0.03f) pt.y = floorY + 0.03f;
-            pt.x += sinf(tumble + (float)i * 0.15f) * (0.08f * fallProg);
-            pt.z += cosf(tumble + (float)i * 0.15f) * (0.08f * fallProg);
+            Vector3 source = (i == 0) ? pivot : pathMain[cutIdx + i];
+            Vector3 rel = Vector3Subtract(source, pivot);
+            Vector3 pt = { pivot.x + rel.x * cs + rel.y * sn,
+                           pivot.y - rel.x * sn + rel.y * cs - dropY,
+                           pivot.z + rel.z };
             sevPath[i] = pt;
+            float floorY = MapManager_GetGroundHeightAt(pt.x, pt.z) + 0.03f;
+            if (floorY - pt.y > lift) lift = floorY - pt.y;
         }
+        for (int i = 0; i < sevCount; i++) sevPath[i].y += lift;
 
         PMRmfTubeConfig sevTubeCfg = tubeCfg;
-        sevTubeCfg.baseRadius = eff.baseRadius * (1.0f - eff.severArc * 0.45f);
+        sevTubeCfg.baseRadius = Vector3Distance(meshMain.rings[meshMain.segments][0], meshMain.centers[meshMain.segments]);
+        sevTubeCfg.rootFlare = 0.0f;
         sevTubeCfg.growth = 1.0f;
         sevTubeCfg.swayAmp = 0.0f;
         PMRmf_BuildTube(sevPath, sevCount, &sevTubeCfg, &meshSevered);
@@ -810,6 +861,8 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
         if (hasSeveredPiece)
         {
             PMRmf_Draw(&meshSevered, WHITE, 1.0f, 0.0f);
+            WoodVine_DrawCutFace(&meshMain, meshMain.segments, true);
+            WoodVine_DrawCutFace(&meshSevered, 0, true);
         }
         if (eff.enableTwin && eff.severArc >= 0.999f)
         {
@@ -826,11 +879,11 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
 
             PMRmfTubeMesh meshTwin;
             PMRmf_BuildTube(pathTwin, pathCount, &twinCfg, &meshTwin);
-            PMRmf_Draw(&meshTwin, WHITE, 1.2f, 0.5f);
+            PMRmf_Draw(&meshTwin, WHITE, 1.0f, 0.0f);
         }
         if (eff.enableThorns)
         {
-            WoodVine_DrawThorns(&meshMain, effectiveGrowth, eff.wither, eff.style, true);
+            WoodVine_DrawThorns(&meshMain, isCut ? 1.0f : effectiveGrowth, eff.wither, eff.style, true);
             if (hasSeveredPiece)
             {
                 WoodVine_DrawThorns(&meshSevered, 1.0f, eff.wither + 0.3f, eff.style, true);
@@ -871,6 +924,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
                         leafCfg.socketCount = leafCount;
                         leafCfg.growth = effectiveGrowth * leafProg;
                         leafCfg.wither = eff.wither;
+                        leafCfg.swayAmp = eff.swayAmp * 1.35f;
                         leafCfg.size = (eff.waterFactor > 0.05f) ? (0.16f + 0.05f * eff.waterFactor) : 0.15f;
                         leafCfg.seed = eff.seed + 101;
                         VFX_ComposeWoodLeaves(&leafCfg);
@@ -891,6 +945,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
                             flwCfg.socketCount = flowerCount;
                             flwCfg.growth = effectiveGrowth * flowerProg;
                             flwCfg.wither = eff.wither;
+                            flwCfg.swayAmp = eff.swayAmp * 1.15f;
                             flwCfg.seed = eff.seed + 202;
                             VFX_ComposeWoodFlower(&flwCfg);
                         }
@@ -927,7 +982,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
         float freq = (eff.fireFactor > 0.05f) ? 8.5f : ((eff.waterFactor > 0.05f) ? 5.2f : 4.0f);
         float speed = (eff.fireFactor > 0.05f) ? 5.0f : ((eff.waterFactor > 0.05f) ? 4.2f : 2.5f);
         float sway = (eff.fireFactor > 0.05f) ? eff.swayAmp * 0.4f : eff.swayAmp;
-        float time = (float)GetTime();
+        float time = TimeFX_Elapsed() + eff.sapPhase;
 
         Vector3 sunDir = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
         float lightDir[3] = {sunDir.x, sunDir.y, sunDir.z};
@@ -982,6 +1037,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
 
         SetShaderValue(s_woodVineShader, s_locGrowth, &g, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locWither, &w, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(s_woodVineShader, s_locFire, &eff.fireFactor, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locSapPulseFreq, &freq, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locSapPulseSpeed, &speed, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locBaseColor, baseCol, SHADER_UNIFORM_VEC4);
@@ -996,9 +1052,11 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
         // Draw severed piece if detached by metal cut
         if (hasSeveredPiece)
         {
-            float sevW = eff.wither + 0.35f;
+            float sevW = fminf(eff.wither, 0.89f);
+            rlDrawRenderBatchActive();
             SetShaderValue(s_woodVineShader, s_locWither, &sevW, SHADER_UNIFORM_FLOAT);
             PMRmf_Draw(&meshSevered, WHITE, 1.0f, 0.0f);
+            rlDrawRenderBatchActive();
             SetShaderValue(s_woodVineShader, s_locWither, &w, SHADER_UNIFORM_FLOAT);
         }
 
@@ -1020,7 +1078,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
 
             PMRmfTubeMesh meshTwin;
             PMRmf_BuildTube(pathTwin, pathCount, &twinCfg, &meshTwin);
-            PMRmf_Draw(&meshTwin, WHITE, 1.2f, 0.5f);
+            PMRmf_Draw(&meshTwin, WHITE, 1.0f, 0.0f);
         }
 
         EndShaderMode();
@@ -1034,9 +1092,13 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
     // -------------------------------------------------------------------------
     // 6. HOOKED PHYLLOTAXIS THORNS
     // -------------------------------------------------------------------------
+    if (hasSeveredPiece) {
+        WoodVine_DrawCutFace(&meshMain, meshMain.segments, false);
+        WoodVine_DrawCutFace(&meshSevered, 0, false);
+    }
     if (eff.enableThorns)
     {
-        WoodVine_DrawThorns(&meshMain, effectiveGrowth, eff.wither, eff.style, false);
+        WoodVine_DrawThorns(&meshMain, isCut ? 1.0f : effectiveGrowth, eff.wither, eff.style, false);
         if (hasSeveredPiece)
         {
             WoodVine_DrawThorns(&meshSevered, 1.0f, eff.wither + 0.35f, eff.style, false);
@@ -1117,7 +1179,7 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
     // -------------------------------------------------------------------------
     if (eff.fireFactor > 0.05f)
     {
-        float t = (float)GetTime();
+        float t = TimeFX_Elapsed() + eff.sapPhase;
         rlBegin(RL_QUADS);
         for (int e = 0; e < 16; e++)
         {
