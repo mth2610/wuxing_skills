@@ -28,18 +28,33 @@ static void ProceduralMesh__BuildIcosahedron(Vector3 verts[ROCK_MESH_MAX_VERTS],
 
 static void ProceduralMesh__SubdivideIcosphere(Vector3 verts[ROCK_MESH_MAX_VERTS], int faces[ROCK_MESH_MAX_FACES][3], int *vertCount, int *faceCount) {
     int newFaces[ROCK_MESH_MAX_FACES][3];
+    int edgeA[ROCK_MESH_MAX_FACES * 3];
+    int edgeB[ROCK_MESH_MAX_FACES * 3];
+    int edgeMid[ROCK_MESH_MAX_FACES * 3];
+    int edgeCount = 0;
     int newFaceCount = 0;
     int v = *vertCount;
 
     for (int f = 0; f < *faceCount; f++) {
-        if (newFaceCount + 4 > ROCK_MESH_MAX_FACES || v + 3 > ROCK_MESH_MAX_VERTS) break; 
+        if (newFaceCount + 4 > ROCK_MESH_MAX_FACES) break;
         int ia = faces[f][0], ib = faces[f][1], ic = faces[f][2];
-        Vector3 a = verts[ia], b = verts[ib], c = verts[ic];
-
-        int iab = v++, ibc = v++, ica = v++;
-        verts[iab] = Vector3Normalize(Vector3Lerp(a, b, 0.5f));
-        verts[ibc] = Vector3Normalize(Vector3Lerp(b, c, 0.5f));
-        verts[ica] = Vector3Normalize(Vector3Lerp(c, a, 0.5f));
+        int ends[3][2] = {{ia, ib}, {ib, ic}, {ic, ia}};
+        int mid[3];
+        for (int e = 0; e < 3; e++) {
+            int a = ends[e][0], b = ends[e][1];
+            if (a > b) { int tmp = a; a = b; b = tmp; }
+            int found = 0;
+            while (found < edgeCount && (edgeA[found] != a || edgeB[found] != b)) found++;
+            if (found == edgeCount) {
+                if (v >= ROCK_MESH_MAX_VERTS) return;
+                edgeA[edgeCount] = a;
+                edgeB[edgeCount] = b;
+                edgeMid[edgeCount++] = v;
+                verts[v++] = Vector3Normalize(Vector3Lerp(verts[a], verts[b], 0.5f));
+            }
+            mid[e] = edgeMid[found];
+        }
+        int iab = mid[0], ibc = mid[1], ica = mid[2];
 
         newFaces[newFaceCount][0] = ia;  newFaces[newFaceCount][1] = iab; newFaces[newFaceCount][2] = ica; newFaceCount++;
         newFaces[newFaceCount][0] = iab; newFaces[newFaceCount][1] = ib;  newFaces[newFaceCount][2] = ibc; newFaceCount++;

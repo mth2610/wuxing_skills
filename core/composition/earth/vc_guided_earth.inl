@@ -36,12 +36,11 @@
 #define VC_GUIDED_EARTH_MAX_INSTANCES 16
 #define VC_GUIDED_EARTH_MAX_ROCKS     24
 
-static const Vector3 k_earthKeyLight = {-0.38f, 0.85f, 0.36f};
-
 typedef enum {
     ROCK_STATE_EMERGING = 0,
     ROCK_STATE_HOVERING,
     ROCK_STATE_FLYING,
+    ROCK_STATE_EMBEDDED,
     ROCK_STATE_IMPACTED
 } VC_RockState;
 
@@ -65,11 +64,14 @@ typedef struct {
     VC_RockState state;
     float launchTime;
     float flightProgress;
+    float embedTime;
     bool hasImpacted;
     bool launchWindFired;
     bool emergeFired;
 
     RockMeshData mesh;
+    Vector3 smoothNormals[ROCK_MESH_MAX_VERTS];
+    float surfaceGrain[ROCK_MESH_MAX_VERTS];
     bool meshBuilt;
 } VC_GuidedRock;
 
@@ -133,11 +135,23 @@ static void GuidedEarth_BuildRockMeshForStyle(RockMeshData *out, VFX_EarthRockSt
     case VFX_EARTH_STYLE_BOULDER:
     {
         // 1. Solid monolithic boulder: Subdivided icosphere + chiseled cleavage cut planes
-        ProceduralMesh_BuildRock(out, Vector3Zero(), radius, jaggedness * 0.18f, seed, 1);
+        ProceduralMesh_BuildRock(out, Vector3Zero(), radius, jaggedness * 0.32f, seed, 2);
         if (out->vertCount <= 0) return;
 
+        for (int v = 0; v < out->vertCount; v++) {
+            Vector3 p = out->verts[v];
+            float scale = fmaxf(radius, 0.001f);
+            float x = p.x / scale;
+            float y = p.y / scale;
+            float z = p.z / scale;
+            float form = 1.0f + 0.13f * sinf(3.1f * x + 1.7f * y + (float)(seed % 17))
+                               * cosf(2.8f * z - 1.3f * y);
+            out->verts[v] = (Vector3){p.x * form * 1.14f, p.y * form * 0.88f,
+                                      p.z * form * (0.89f + 0.12f * x)};
+        }
+
         // Apply 5 cleavage clipping planes to produce flat chiseled stonecut facets
-        int numCuts = 5 + (seed % 2);
+        int numCuts = 3 + (seed % 2);
         for (int c = 0; c < numCuts; c++) {
             float theta = GuidedEarth_RandomFloat(&rng) * 2.0f * PI;
             float phi = (GuidedEarth_RandomFloat(&rng) - 0.5f) * PI;
@@ -174,9 +188,10 @@ static void GuidedEarth_BuildRockMeshForStyle(RockMeshData *out, VFX_EarthRockSt
 
         for (int k = 0; k < rimSides; k++) {
             float angle = ((float)k / (float)rimSides) * 2.0f * PI;
-            float rVar = radius * (0.80f + 0.35f * GuidedEarth_RandomFloat(&rng));
+            float rVar = radius * (0.72f + 0.35f * GuidedEarth_RandomFloat(&rng));
             float cosA = cosf(angle);
             float sinA = sinf(angle);
+            rVar *= 1.0f + 0.25f * cosA;
 
             // Top rim
             out->verts[2 + k] = (Vector3){cosA * rVar * 0.72f, hHalf, sinA * rVar * 0.72f};
@@ -302,16 +317,18 @@ static void GuidedEarth_BuildRockMeshForStyle(RockMeshData *out, VFX_EarthRockSt
         // V1: Bottom apex (0, -halfL, 0)
         // V[2..7]: Top prism ring
         // V[8..13]: Bottom prism ring
-        out->verts[0] = (Vector3){0.0f, halfL, 0.0f};
-        out->verts[1] = (Vector3){0.0f, -halfL, 0.0f};
+        float tipOffset = radius * (GuidedEarth_RandomFloat(&rng) - 0.5f) * 0.24f;
+        out->verts[0] = (Vector3){tipOffset, halfL, 0.0f};
+        out->verts[1] = (Vector3){-tipOffset * 0.5f, -halfL * 0.8f, 0.0f};
         out->vertCount = 2 + sides * 2;
 
         for (int k = 0; k < sides; k++) {
             float angle = ((float)k / (float)sides) * 2.0f * PI + 0.25f;
             float cosA = cosf(angle);
             float sinA = sinf(angle);
-            out->verts[2 + k] = (Vector3){cosA * radius, capL, sinA * radius};
-            out->verts[2 + sides + k] = (Vector3){cosA * radius, -capL, sinA * radius};
+            float facetRadius = radius * (0.88f + 0.22f * GuidedEarth_RandomFloat(&rng));
+            out->verts[2 + k] = (Vector3){cosA * facetRadius, capL, sinA * facetRadius};
+            out->verts[2 + sides + k] = (Vector3){cosA * facetRadius, -capL, sinA * facetRadius};
         }
 
         int fCount = 0;
@@ -952,6 +969,18 @@ int VFX_ComposeGuidedEarthEx(Vector3 source, Vector3 target, const VFX_GuidedEar
         // Procedural rock low-poly geometry for chosen style
         GuidedEarth_BuildRockMeshForStyle(&r->mesh, cfg->style, r->radius, cfg->jaggedness, (int)r->seed);
         r->meshBuilt = (r->mesh.faceCount > 0);
+        for (int f = 0; f < r->mesh.faceCount; f++) {
+            for (int k = 0; k < 3; k++) {
+                int index = r->mesh.faceVertIdx[f][k];
+                r->smoothNormals[index] = Vector3Add(r->smoothNormals[index], r->mesh.faceNormals[f]);
+            }
+        }
+        for (int v = 0; v < r->mesh.vertCount; v++) {
+            Vector3 p = r->mesh.verts[v];
+            r->smoothNormals[v] = Vector3Normalize(r->smoothNormals[v]);
+            r->surfaceGrain[v] = 0.92f + 0.08f * sinf(p.x * 24.0f + p.y * 17.0f)
+                                                   * sinf(p.z * 19.0f - p.y * 11.0f);
+        }
 
         // Initial position
         if (cfg->emergeDuration > 0.001f) {
@@ -1024,9 +1053,6 @@ static void GuidedEarth_TriggerImpact(VC_GuidedEarthInstance *inst, VC_GuidedRoc
         }
     }
 
-    // 5. Ground wave seismic shock ring
-    if (cfg->impactShockRing && isFinisher) {
-}
 }
 
 void VC_GuidedEarth_Update(float dt)
@@ -1078,6 +1104,15 @@ void VC_GuidedEarth_Update(float dt)
             VC_GuidedRock *r = &inst->rocks[i];
             if (r->state == ROCK_STATE_IMPACTED) continue;
             allRocksImpacted = false;
+
+            if (r->state == ROCK_STATE_EMBEDDED) {
+                r->embedTime += dt;
+                if (r->embedTime > 0.55f) {
+                    r->pos.y -= r->radius * dt * 4.0f;
+                }
+                if (r->embedTime >= 0.8f) r->state = ROCK_STATE_IMPACTED;
+                continue;
+            }
 
             // ── ROCK_STATE_EMERGING ──────────────────────────────────────────
             if (r->state == ROCK_STATE_EMERGING) {
@@ -1218,7 +1253,13 @@ void VC_GuidedEarth_Update(float dt)
                 if (tau >= 1.0f || (tau > 0.5f && r->pos.y <= groundY + r->radius * 0.3f)) {
                     bool isFinisher = (i == inst->rockCount - 1) || (inst->rockCount == 1);
                     GuidedEarth_TriggerImpact(inst, r, isFinisher);
-                    r->state = ROCK_STATE_IMPACTED;
+                    if (cfg->impactMode == VFX_EARTH_IMPACT_PIERCE_EMBED) {
+                        r->pos.y = groundY + r->radius * 0.20f;
+                        r->embedTime = 0.0f;
+                        r->state = ROCK_STATE_EMBEDDED;
+                    } else {
+                        r->state = ROCK_STATE_IMPACTED;
+                    }
                 }
             }
         }
@@ -1246,48 +1287,78 @@ static void GuidedEarth_DrawRockFaceted(const VC_GuidedRock *rock, const VFX_Gui
     Color base = cfg->rockBaseColor;
     float amb = cfg->ambientGain;
     float specGain = cfg->specularGain;
+    Vector3 light = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
+    Color vertexColors[ROCK_MESH_MAX_VERTS];
+    bool smoothRock = cfg->style == VFX_EARTH_STYLE_BOULDER ||
+                      cfg->style == VFX_EARTH_STYLE_MUD_CHUNK ||
+                      cfg->style == VFX_EARTH_STYLE_GRAVEL_SWARM;
+    if (smoothRock) {
+        for (int v = 0; v < rock->mesh.vertCount; v++) {
+            Vector3 n = rock->smoothNormals[v];
+            n.y /= fmaxf(cfg->rockSquashY, 0.01f);
+            n.z /= fmaxf(cfg->rockSquashZ, 0.01f);
+            n = Vector3RotateByAxisAngle(Vector3Normalize(n), rock->spinAxis,
+                                         rock->spinAngle * DEG2RAD);
+            float diffuse = fmaxf(Vector3DotProduct(n, light), 0.0f);
+            float intensity = (amb + (1.0f - amb) * diffuse) * rock->surfaceGrain[v];
+            vertexColors[v] = (Color){
+                (unsigned char)Clamp(base.r * intensity, 0.0f, 255.0f),
+                (unsigned char)Clamp(base.g * intensity, 0.0f, 255.0f),
+                (unsigned char)Clamp(base.b * intensity, 0.0f, 255.0f), 255};
+        }
+    }
 
     for (int f = 0; f < rock->mesh.faceCount; f++) {
-        Vector3 norm = rock->mesh.faceNormals[f];
-        Vector3 worldNorm = Vector3RotateByAxisAngle(norm, rock->spinAxis, rock->spinAngle * DEG2RAD);
-        float ndl = Vector3DotProduct(worldNorm, k_earthKeyLight);
-        if (ndl < 0.0f) ndl = 0.0f;
+        if (!smoothRock) {
+            Vector3 norm = rock->mesh.faceNormals[f];
+            norm.y /= fmaxf(cfg->rockSquashY, 0.01f);
+            norm.z /= fmaxf(cfg->rockSquashZ, 0.01f);
+            norm = Vector3Normalize(norm);
+            Vector3 worldNorm = Vector3RotateByAxisAngle(norm, rock->spinAxis, rock->spinAngle * DEG2RAD);
+            float ndl = Vector3DotProduct(worldNorm, light);
+            if (ndl < 0.0f) ndl = 0.0f;
 
-        // Geological style-specific lighting nuances
-        float shade = amb + (1.0f - amb) * ndl;
-        float specExp = (cfg->style == VFX_EARTH_STYLE_JADE_CRYSTAL) ? 36.0f :
-                        (cfg->style == VFX_EARTH_STYLE_MUD_CHUNK) ? 14.0f : 24.0f;
-        float glint = powf(ndl, specExp) * specGain;
+            // Geological style-specific lighting nuances
+            float shade = amb + (1.0f - amb) * ndl;
+            float specExp = (cfg->style == VFX_EARTH_STYLE_JADE_CRYSTAL) ? 36.0f :
+                            (cfg->style == VFX_EARTH_STYLE_MUD_CHUNK) ? 14.0f : 24.0f;
+            float glint = powf(ndl, specExp) * specGain;
 
-        Color faceBase = base;
-        if (cfg->style == VFX_EARTH_STYLE_BOULDER) {
-            // Subtle granite strata tone modulation
-            Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
-            float strata = 0.90f + 0.18f * sinf((v0.x + v0.y * 1.5f) * 5.0f);
-            shade *= strata;
-        } else if (cfg->style == VFX_EARTH_STYLE_MAGMA_ROCK) {
-            // Inward depressed vesicular cavities have warm magma core glow
-            Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
-            float dist = Vector3Length(v0);
-            if (dist < rock->radius * 0.82f) {
-                faceBase = (Color){185, 55, 20, 255};
-                shade = fmaxf(shade, 0.65f);
+            Color faceBase = base;
+            if (cfg->style == VFX_EARTH_STYLE_BOULDER) {
+                // Subtle granite strata tone modulation
+                Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
+                float strata = 0.90f + 0.18f * sinf((v0.x + v0.y * 1.5f) * 5.0f);
+                shade *= strata;
+            } else if (cfg->style == VFX_EARTH_STYLE_MAGMA_ROCK) {
+                // Inward depressed vesicular cavities have warm magma core glow
+                Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
+                float dist = Vector3Length(v0);
+                if (dist < rock->radius * 0.82f) {
+                    faceBase = (Color){185, 55, 20, 255};
+                    shade = fmaxf(shade, 0.65f);
+                }
             }
+
+            float r = (float)faceBase.r * shade + 255.0f * glint;
+            float g = (float)faceBase.g * shade + 255.0f * glint;
+            float b = (float)faceBase.b * shade + 255.0f * glint;
+            Color faceCol = (Color){
+                (unsigned char)Clamp(r, 0.0f, 255.0f),
+                (unsigned char)Clamp(g, 0.0f, 255.0f),
+                (unsigned char)Clamp(b, 0.0f, 255.0f),
+                255
+            };
+            rlColor4ub(faceCol.r, faceCol.g, faceCol.b, 255);
         }
 
-        float r = (float)faceBase.r * shade + 255.0f * glint;
-        float g = (float)faceBase.g * shade + 255.0f * glint;
-        float b = (float)faceBase.b * shade + 255.0f * glint;
-        Color faceCol = (Color){
-            (unsigned char)Clamp(r, 0.0f, 255.0f),
-            (unsigned char)Clamp(g, 0.0f, 255.0f),
-            (unsigned char)Clamp(b, 0.0f, 255.0f),
-            255
-        };
-        rlColor4ub(faceCol.r, faceCol.g, faceCol.b, 255);
-
         for (int k = 0; k < 3; k++) {
-            Vector3 v = rock->mesh.verts[rock->mesh.faceVertIdx[f][k]];
+            int index = rock->mesh.faceVertIdx[f][k];
+            Vector3 v = rock->mesh.verts[index];
+            if (smoothRock) {
+                Color c = vertexColors[index];
+                rlColor4ub(c.r, c.g, c.b, c.a);
+            }
             rlVertex3f(v.x, v.y, v.z);
         }
     }
