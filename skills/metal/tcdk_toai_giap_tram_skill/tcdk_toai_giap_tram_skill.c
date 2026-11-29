@@ -20,6 +20,7 @@
 typedef struct {
     bool    active;
     bool    cleaved;
+    bool    followThrough;
     int     ownerAgentId;
     Vector3 origin;
     Vector3 dir;
@@ -88,13 +89,14 @@ void CastTcdkToaiGiapTramSkill(int agentId, Vector3 startPos, Vector3 target, Sk
     float d = Vector3Length(dir);
     dir = (d < 0.01f) ? (Vector3){ 0.0f, 0.0f, 1.0f } : Vector3Scale(dir, 1.0f / d);
 
-    /* Khởi: Bước chéo chân trụ, giơ cao trường kiếm tích thế trọng lực */
-    Skill_RequestAnim(agentId, "wuxia_sword_draw", 0.22f);
+    /* Khởi (Beat 1): Chém ngang mở thế phá thủ trước khi bổ trọng lực */
+    Skill_RequestAnim(agentId, "sword_slash_outward", def ? def->castSecs : 0.25f);
 
     ToaiGiapInst *inst = &s_inst[slot];
-    inst->active       = true;
-    inst->cleaved      = false;
-    inst->ownerAgentId = agentId;
+    inst->active        = true;
+    inst->cleaved       = false;
+    inst->followThrough = false;
+    inst->ownerAgentId  = agentId;
     inst->origin       = anchor;
     inst->dir          = dir;
     inst->elapsed      = 0.0f;
@@ -112,8 +114,8 @@ static void TriggerToaiGiapCleave(ToaiGiapInst *inst)
     Vector3 anchor = owner ? owner->position : inst->origin;
     float r = TGT_RANGE * inst->sizeScale;
 
-    /* Phát & Thu: Bổ trọng lực 90° tầm 2.4m, đồng bộ mặt phẳng mũi kiếm */
-    Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_heavy_cleave", 0.55f);
+    /* Phát (Beat 2): Bổ trọng lực 90° tầm 2.4m, đồng bộ mặt phẳng mũi kiếm */
+    Skill_RequestAnim(inst->ownerAgentId, "sword_cleave_downward", 0.42f);
     Vector3 pivot = { anchor.x, MapManager_GetGroundHeightAt(anchor.x, anchor.z) + 1.05f, anchor.z };
     Vector3 right = { -inst->dir.z, 0.0f, inst->dir.x };
     Vector3 planeNormal = Vector3Normalize(Vector3Add(right, (Vector3){ 0.0f, 0.12f, 0.0f }));
@@ -169,7 +171,12 @@ void UpdateTcdkToaiGiapTramSkill(float dt, Vector3 enemyPos, float enemyRadius)
         if (!inst->cleaved && inst->elapsed >= inst->castSecs) {
             TriggerToaiGiapCleave(inst);
         }
-        if (inst->elapsed >= inst->castSecs + 0.30f) {
+        if (inst->cleaved && !inst->followThrough && inst->elapsed >= inst->castSecs + 0.26f) {
+            /* Thu (Beat 3): Xoay người phản thủ thu kiếm đầy uy lực */
+            inst->followThrough = true;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_slash_backhand_spin", 0.38f);
+        }
+        if (inst->elapsed >= inst->castSecs + 0.55f) {
             inst->active = false;
         }
     }

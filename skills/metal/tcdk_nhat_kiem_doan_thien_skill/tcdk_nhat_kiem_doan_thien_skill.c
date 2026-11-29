@@ -23,6 +23,7 @@
 typedef struct {
     bool    active;
     bool    slashed;
+    bool    finished;
     int     ownerAgentId;
     Vector3 startPos;
     Vector3 dir;
@@ -96,8 +97,8 @@ void CastTcdkNhatKiemDoanThienSkill(int agentId, Vector3 startPos, Vector3 targe
     float d = Vector3Length(dir);
     dir = (d < 0.01f) ? (Vector3){ 0.0f, 0.0f, 1.0f } : Vector3Scale(dir, 1.0f / d);
 
-    /* Khởi: Tra kiếm vào vỏ, nén lò xo cơ bắp hạ thấp trọng tâm */
-    Skill_RequestAnim(agentId, "wuxia_sword_iaido_charge", 0.25f);
+    /* Khởi (Beat 1): Rút kiếm qua vai, nén khí tích thế Đoạn Thiên */
+    Skill_RequestAnim(agentId, "sword_equip_over_shoulder", def ? def->castSecs : 0.25f);
 
     NhatKiemInst *inst = &s_inst[slot];
     *inst = (NhatKiemInst){0};
@@ -136,7 +137,8 @@ void UpdateTcdkNhatKiemDoanThienSkill(float dt, Vector3 enemyPos, float enemyRad
         float dashEnd = inst->windupSecs + inst->dashSecs;
         if (!inst->slashed) {
             inst->slashed = true;
-            Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_iaido_draw_slash", 0.45f);
+            /* Phát (Beat 2): Lướt chém tốc độ cao xuyên qua mục tiêu */
+            Skill_RequestAnim(inst->ownerAgentId, "sword_lunge_dash_slash", 0.26f);
             float dist = NKDT_DASH_DIST * inst->sizeScale;
             Vector3 pA = { inst->startPos.x, MapManager_GetGroundHeightAt(inst->startPos.x, inst->startPos.z) + 1.15f, inst->startPos.z };
             Vector3 midPos = Vector3Add(pA, Vector3Scale(inst->dir, dist * 0.45f));
@@ -197,7 +199,11 @@ void UpdateTcdkNhatKiemDoanThienSkill(float dt, Vector3 enemyPos, float enemyRad
                 break; /* Single-target finisher (N = 1.0) */
             }
         } else if (inst->elapsed <= dashEnd + 0.18f) {
-            /* Thu: Trượt quán tính 1.2m, tra kiếm vào vỏ */
+            /* Thu (Beat 3): Trượt quán tính 1.2m kết hợp toàn phong 360° thu kiếm */
+            if (!inst->finished) {
+                inst->finished = true;
+                Skill_RequestAnim(inst->ownerAgentId, "sword_whirlwind_360_high", 0.42f);
+            }
             float recT = (inst->elapsed - dashEnd) / 0.18f;
             float slide = (NKDT_DASH_DIST + 1.2f * (1.0f - powf(1.0f - recT, 2.0f))) * inst->sizeScale;
             Vector3 cur = Vector3Add(inst->startPos, Vector3Scale(inst->dir, slide));

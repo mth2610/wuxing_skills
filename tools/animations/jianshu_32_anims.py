@@ -15,7 +15,7 @@ choreographed across all 4 canonical sections (32 distinct forms, zero duplicate
                      (Liên Hoàn Tam Thích, Tả Hữu Quải, Hồi Phong Vân 360°, Bối Kiếm Phản Thích,
                       Tiến Bộ Trảm Kiếm, Hành Bộ Xuyên Quải Tiêu Kiếm, Độc Lập Giá Kiếm Lượng Tướng, Thu Thức Bão Kiếm)
 
-V3 — Contact-aware kinematic animation compiler (see implementation below):
+V4 — GAME_MIXAMO_52 contact-aware kinematic animation compiler (see implementation below):
   - Nonuniform time-aware cubic interpolation, spherical blade paths, one constraint pass per sample.
   - Continuous pole transport, wrist swing/twist limits and approximate capsule clearance.
   - Ground contact / swing-foot trajectories, continuous ankle orientation and jump timing.
@@ -34,6 +34,7 @@ import numpy as np
 
 from .rig_core import (
     GAME_MIXAMO_20,
+    GAME_MIXAMO_52,
     SWORD_BLADE_BASE_Y,
     SWORD_BLADE_TIP_Y,
     SWORD_SOCKET_R,
@@ -2372,13 +2373,128 @@ def _smooth_world_orientations(t, mats, yaw, sigma):
     return out
 
 
-def _channels_from_world(wR):
-    return np.array([mat_to_quat(wR[i] if b[2]<0 else wR[b[2]].T@wR[i]) for i,b in enumerate(GAME_MIXAMO_20)])
+# ---- Articulated hands and toes (exact 52-bone hierarchy) --------------------
+# Each row: MCP/CMC curl, PIP/MCP curl, DIP/IP curl, base splay about Z,
+# base axial orientation about Y, in degrees. The rest offsets are NOT aligned
+# with the finger axes; the thumb especially needs an opposition rotation, not
+# simply the same planar curl as the four long fingers.
+# Right grip calibrated offline against the supplied SWORD_SOCKET transform,
+# a 14 mm-radius proxy handle (axis range -0.14..0.065 m) and finger capsules.
+# The actual mesh handle radius/length is not supplied; adjust these profiles
+# after fitting against the final sword model. No SciPy dependency at runtime.
+_RIGHT_GRIP = np.array([
+    [8.004, 17.051, 28.000, -49.059, 3.571],
+    [25.000, 61.806, 41.886, -19.991, -32.000],
+    [89.876, 105.000, 50.632, 11.603, 5.052],
+    [74.818, 73.391, 67.962, -20.000, 10.037],
+    [90.000, 47.594, 10.000, -20.000, 28.621],
+], dtype=float)
+_LEFT_JIANJUE = np.array([
+    [0., 0., 0., 80., -14.96],
+    [1., 1., 2., 15., 0.],
+    [1., 2., 2., -5., 0.],
+    [75., 85., 48., 0., 0.],
+    [80., 88., 52., 0., 0.],
+], dtype=float)
+_LEFT_SOFT = np.array([
+    [8., 13., 12., 38., -6.],
+    [8., 10., 5., 9., 0.],
+    [9., 12., 6., -2., 0.],
+    [18., 24., 15., 0., 0.],
+    [23., 30., 18., -2., 0.],
+], dtype=float)
+_LEFT_SUPPORT = np.array([
+    [10., 14., 12., 44., -8.],
+    [14., 16., 9., 8., 0.],
+    [16., 19., 12., -2., 0.],
+    [23., 28., 16., 0., 0.],
+    [29., 34., 20., -2., 0.],
+], dtype=float)
+_TOE_REST_R = [quat_to_mat(GAME_MIXAMO_52[i][4]) for i in (50,51)]
+_FOOT_CORNERS = np.array([[x,.08,z] for x in (-.045,.045) for z in (-.16,.05)])
+# In ToeBase space +Y extends distally; +Z points toward the sole in the
+# reference standing pose. Sole points are 28 mm below the joint pivot.
+_TOE_SOLE = np.array([[x,y,.028] for x in (-.027,.027) for y in (0.,.055)])
+
+
+def _finger_quats(angles):
+    out=[]
+    for c1,c2,c3,splay,twist in angles:
+        out.extend((mat_to_quat(rot_z(splay) @ rot_y(twist) @ rot_x(-c1)),
+                    mat_to_quat(rot_x(-c2)), mat_to_quat(rot_x(-c3))))
+    return np.array(out)
+
+
+def _phase(t, start, peak, release, end):
+    """C1 attack envelope; exact rest on both sides of the gesture."""
+    return _smooth((t-start)/max(1e-6,peak-start))*_smooth((end-t)/max(1e-6,end-release))
+
+
+def _hand_tracks(clip,t):
+    # Keep the sword in the right hand throughout; only distal phalanges
+    # adjust slightly with effort. Never interpolate toward an open grip.
+    h=clip.hit_window
+    pressure=0. if h is None else _phase(t,max(0.,h[0]-.12),h[0],h[1],min(clip.duration,h[1]+.16))
+    if clip.name.startswith('js25_'):
+        # Three distinct strikes, not a single continuous clench.
+        pressure=max(_phase(t,c-.10,c-.025,c+.025,c+.10) for c in (.30,.62,.95))
+    if clip.name.startswith('js11_'):
+        pressure*=.35  # wrist flower: supple grip, not a release
+    right=_RIGHT_GRIP.copy()
+    right[1:,2]+=pressure*np.array([1.5,2.,2.,2.5])
+    # Left hand retains the iconic paired sword fingers during attacks. Open
+    # into a supportive palm only where the choreography calls for it.
+    left=_LEFT_JIANJUE.copy(); D=clip.duration; u=t/D
+    weight=0.; target=_LEFT_SOFT
+    if clip.name.startswith('js01_'):
+        weight=_phase(t,.06,.22,.32,.52); target=_LEFT_SUPPORT
+    elif clip.name.startswith('js32_'):
+        weight=_phase(t,.39,.64,1.06,D); target=_LEFT_SUPPORT
+    elif clip.name.startswith(('js17_','js18_','js19_','js20_')):
+        weight=.72*_phase(u,.12,.35,.64,.89)
+    elif clip.name.startswith(('js15_','js16_')):
+        weight=.38*_phase(u,.10,.33,.70,.94)
+    elif clip.name.startswith(('js09_','js11_','js27_')):
+        weight=.20*_phase(u,.10,.32,.65,.94)
+    else:
+        # Slight release in anticipation/recovery, never during peak force.
+        weight=.12*_phase(u,0.,.16,.80,1.)*(1.-pressure)
+    left=(1.-weight)*left+weight*target
+    return _finger_quats(left),_finger_quats(right)
+
+
+def _toe_pose(wP,wR,side):
+    """Dorsiflex toe at a planted forefoot; free toes follow the foot in flight."""
+    foot=16 if side==0 else 19; toe=50+side
+    R=wR[foot]; rest=_TOE_REST_R[side]
+    origin=wP[foot]+R@np.asarray(GAME_MIXAMO_52[toe][3])
+    forward=(R@rest)[:,1]
+    # Downward forefoot pitch implies toe extension to keep the toe pad flat.
+    down=math.degrees(math.asin(float(np.clip(-forward[1],-1,1))))
+    contact=1.-_smooth((origin[1]-.035)/.10)
+    extension=contact*float(np.clip(down,0.,38.))
+    return mat_to_quat(rest@rot_x(-extension))
+
+
+def _channels_from_world(wP,wR,clip,t):
+    base20=np.array([mat_to_quat(wR[i] if b[2]<0 else wR[b[2]].T@wR[i]) for i,b in enumerate(GAME_MIXAMO_20)])
+    lq,rq=_hand_tracks(clip,t)
+    return np.vstack([base20,lq,rq,_toe_pose(wP,wR,0),_toe_pose(wP,wR,1)])
+
+
+def _foot_floor(wP,wR):
+    # Toe local +Z points downward for the supplied rest transform.
+    ys=[]
+    for foot,toe in ((16,50),(19,51)):
+        ys.append(float(np.min(wP[foot,1]+(_FOOT_CORNERS@wR[foot].T)[:,1])))
+        ys.append(float(np.min(wP[toe,1]+(_TOE_SOLE@wR[toe].T)[:,1])))
+    return min(ys)
 
 
 def _sample_jianshu(clip, fps=60):
     """Bake dense solved channels directly; no second cubic interpolation of IK targets."""
     if not isinstance(fps,(int,float)) or not math.isfinite(fps) or fps<=0: raise ValueError('fps must be positive')
+    if NUM_BONES != 52 or len(GAME_MIXAMO_52) != 52: raise ValueError("Jianshu V4 requires GAME_MIXAMO_52")
     ks=clip.keyframes; t=np.array([k.t for k in ks]); poses=[k.pose for k in ks]
     first=[solve_pose(p) for p in poses]
     poses=_filter_bend_planes(poses,t,[v[2] for v in first])
@@ -2399,9 +2515,9 @@ def _sample_jianshu(clip, fps=60):
             kw[side+'_foot_pos']=tuple(f)
         p=replace(p,**kw)
         hp,lq,wp,wr=solve_pose(p,state=state)
-        # Replace only terminal frames; these joints have no children in the 20-bone rig.
+        # Modify wrist/ankle world frames; regenerate finger and toe locals below.
         for bi in (9,16,19): wr[bi]=rotations[bi][i]
-        lq=_channels_from_world(wr)
+        lq=_channels_from_world(wp,wr,clip,t[i])
         if qs: lq[np.sum(qs[-1]*lq,axis=1)<0]*=-1
         hs.append(hp); qs.append(lq)
     hs=np.asarray(hs); qs=np.asarray(qs)
@@ -2414,7 +2530,7 @@ def _sample_jianshu(clip, fps=60):
         q=np.array([quat_slerp(a,b,u) for a,b in zip(qs[j],qs[j+1])])
         wp,wr=fk_from_channels(hp,q)
         # Sub-millimeter numerical floor protection; preserves in-place root contract.
-        min_y=min(wp[16,1],wp[19,1]); hp[1]+=max(0.,.08-min_y)
+        min_y=min(wp[16,1],wp[19,1]); hp[1]+=max(0.,.08-min_y,-_foot_floor(wp,wr))
         if q_out: q[np.sum(q_out[-1]*q,axis=1)<0]*=-1
         h_out.append(hp); q_out.append(q)
     clip.times=times.astype(np.float32); clip.hips_trans=np.asarray(h_out,dtype=np.float32)
@@ -2423,7 +2539,7 @@ def _sample_jianshu(clip, fps=60):
 
 
 def build_all_jianshu_clips(fps: int = 60) -> List[AnimationClip]:
-    """Build and sample all 32 clips on the exact GAME_MIXAMO_20 skeleton."""
+    """Build and sample all 32 clips on the exact GAME_MIXAMO_52 skeleton."""
     return [_sample_jianshu(fn(), fps=fps) for fn in JIANSHU_32_BUILDERS]
 
 # Explicit alias for callers that sample individual Jianshu builders.

@@ -1,33 +1,914 @@
 {
-  "description": "Wuxing Skills - Decoupled Humanoid Animation Manifest (Verified against humanoid_anims.glb)",
+  "description": "Wuxing Skills - Decoupled Humanoid Animation Manifest & AI Catalog (74 clips verified against humanoid_anims.glb)",
+  "source_glb": "assets/characters/animations/humanoid_anims.glb",
   "slots": {
-    "idle": ["idle", "crouch_idle"],
-    "walk": ["walk"],
-    "run": ["running", "walk"],
-    "jump": ["jump", "front_flip", "jumping", "running_forward_flip"],
-    "jump_down": ["landing", "jumping_down"],
-    "fall": ["fall_a_loop", "jumping_down"],
-    "dodge": ["dodging", "au_to_role", "backflip", "stylish_flip"],
-    "punch": ["elbow_punch", "hook_punch", "fist_fight_a", "knee_jab", "punching_bag"],
-    "kick": ["inside_crescent_kick", "side_kick", "mma_kick", "hurricane_kick", "flip_kick", "flying_kick"],
-    "palm": ["crane_wing_strike", "taiji_cloud_hands", "hell_slammer_a", "mutant_swiping"],
-    "block": ["taiji_cloud_hands", "crouch_idle"],
-    "parry": ["taiji_cloud_hands", "crane_wing_strike"],
-    "sword_idle": ["wuxia_sword_idle", "wuxia_sword_draw", "wuxia_sword_sheath", "withdrawing_sword", "idle"],
-    "sword_walk": ["wuxia_sword_walk", "wuxia_sword_strafe_left", "wuxia_sword_strafe_right", "walk"],
-    "sword_run": ["wuxia_sword_run", "running", "walk"],
-    "sword_slash": ["wuxia_sword_slash_r2l", "wuxia_sword_slash_l2r", "wuxia_sword_slash_diag", "wuxia_sword_heavy_cleave", "wuxia_sword_cross_x_slash", "wuxia_sword_uppercut_launch", "wuxia_sword_whirlwind_360", "wuxia_sword_dash_slash", "wuxia_sword_iaido_draw_slash", "stable_sword_outward_slash", "sword_and_shield_slash", "sword_and_shield_slash_2"],
-    "sword_thrust": ["wuxia_sword_thrust", "wuxia_sword_flurry_thrust", "thrust_slash", "stabbing"],
-    "sword_parry": ["wuxia_sword_parry", "wuxia_sword_riposte", "sword_and_shield_casting", "withdrawing_sword"],
-    "sword_block": ["wuxia_sword_block", "sword_and_shield_casting", "sheath_sword_1"],
-    "sword_cast": ["wuxia_sword_cast", "wuxia_sword_sky_summon", "wuxia_sword_ground_plunge", "wuxia_sword_iaido_charge", "sword_and_shield_casting", "casting"],
-    "sword_dodge": ["wuxia_sword_dodge_back", "wuxia_sword_dodge_left", "wuxia_sword_dodge_right", "dodging"],
-    "sword_hit": ["wuxia_sword_hit", "receive_stomach_uppercut"],
-    "sword_jump_slash": ["wuxia_sword_jump_slash", "wuxia_sword_heavy_cleave"],
-    "cast": ["casting", "two_hand_spell_casting", "standing_2h_cast_spell_01", "wide_arm_spell_casting", "standing_1h_cast_spell_01", "fireball"],
-    "meditate": ["meditation", "wuxia_sword_meditate"],
-    "hit": ["receive_stomach_uppercut"],
-    "knockdown": ["jumping_down", "getting_up"],
-    "death": ["death", "sword_and_shield_death"]
+    "idle": [
+      "idle"
+    ],
+    "walk": [
+      "walking"
+    ],
+    "run": [
+      "running",
+      "walking"
+    ],
+    "jump": [
+      "jump",
+      "front_flip",
+      "front_twist_flip",
+      "run_to_flip"
+    ],
+    "jump_down": [
+      "falling_to_landing",
+      "jumping_down"
+    ],
+    "fall": [
+      "falling_idle",
+      "jumping_down"
+    ],
+    "dodge": [
+      "backflip",
+      "stylish_flip",
+      "macaco_side",
+      "flair"
+    ],
+    "punch": [
+      "punch_combo",
+      "cross_punch",
+      "hook_punch",
+      "elbow_punching",
+      "jab_to_elbow_punch",
+      "punching",
+      "hook",
+      "flying_knee_punch_combo",
+      "punching_bag"
+    ],
+    "kick": [
+      "inside_crescent_kick",
+      "roundhouse_kick",
+      "mma_kick",
+      "hurricane_kick",
+      "flip_kick",
+      "flying_kick",
+      "leg_sweep",
+      "capoeira"
+    ],
+    "palm": [
+      "standing_1h_magic_attack_01",
+      "standing_1h_magic_attack_03",
+      "standing_2h_magic_attack_02",
+      "fireball"
+    ],
+    "block": [
+      "standing_2h_cast_spell_01",
+      "idle"
+    ],
+    "parry": [
+      "standing_1h_magic_attack_01",
+      "standing_1h_magic_attack_03"
+    ],
+    "sword_idle": [
+      "idle",
+      "sword_equip_over_shoulder"
+    ],
+    "sword_walk": [
+      "walking"
+    ],
+    "sword_run": [
+      "running",
+      "walking"
+    ],
+    "sword_slash": [
+      "sword_slash_outward",
+      "sword_slash_inward",
+      "sword_slash_down_diag",
+      "sword_cleave_downward",
+      "sword_slash_backhand_spin",
+      "sword_slash_rising_diag",
+      "sword_whirlwind_360_high",
+      "sword_lunge_dash_slash",
+      "sword_slash_quick_cut",
+      "sword_slash_horizontal_wide",
+      "sword_combo_double_slash",
+      "sword_spin_leap_combo",
+      "sword_heavy_spin_sweep"
+    ],
+    "sword_thrust": [
+      "sword_thrust_stab",
+      "sword_thrust_into_slash",
+      "sword_thrust_upward"
+    ],
+    "sword_parry": [
+      "sword_slash_quick_cut",
+      "sword_slash_inward"
+    ],
+    "sword_block": [
+      "sword_equip_over_shoulder",
+      "idle"
+    ],
+    "sword_cast": [
+      "sword_battlecry_taunt",
+      "standing_2h_cast_spell_01",
+      "casting_spell",
+      "standing_2h_magic_area_attack_0"
+    ],
+    "sword_dodge": [
+      "backflip",
+      "stylish_flip",
+      "macaco_side"
+    ],
+    "sword_hit": [
+      "stomach_hit",
+      "hit_to_body",
+      "head_hit"
+    ],
+    "sword_jump_slash": [
+      "sword_run_jump_slam",
+      "sword_spin_leap_combo",
+      "sword_cleave_downward"
+    ],
+    "cast": [
+      "casting_spell",
+      "two_hand_spell_casting",
+      "standing_2h_cast_spell_01",
+      "wide_arm_spell_casting",
+      "magic_spell_casting",
+      "spell_casting",
+      "fireball",
+      "standing_2h_magic_area_attack_0"
+    ],
+    "meditate": [
+      "floating",
+      "idle"
+    ],
+    "hit": [
+      "stomach_hit",
+      "hit_to_body",
+      "head_hit"
+    ],
+    "knockdown": [
+      "falling_to_landing",
+      "jumping_down"
+    ],
+    "death": [
+      "death",
+      "standing_death_forward_01"
+    ]
+  },
+  "clips": {
+    "hurricane_kick": {
+      "slot": "kick",
+      "duration_sec": 1.833,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "standing_1h_magic_attack_01": {
+      "slot": "custom",
+      "duration_sec": 2.283,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "flair": {
+      "slot": "custom",
+      "duration_sec": 1.0,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "mma_kick": {
+      "slot": "kick",
+      "duration_sec": 1.667,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "jumping_down": {
+      "slot": "jump_down",
+      "duration_sec": 2.65,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'jump_down': No description."
+    },
+    "jump": {
+      "slot": "jump",
+      "duration_sec": 2.583,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'jump': No description."
+    },
+    "punch_combo": {
+      "slot": "punch",
+      "duration_sec": 2.183,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "standing_1h_magic_attack_03": {
+      "slot": "custom",
+      "duration_sec": 2.283,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "stomach_hit": {
+      "slot": "hit",
+      "duration_sec": 1.183,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'hit': No description."
+    },
+    "capoeira": {
+      "slot": "custom",
+      "duration_sec": 17.7,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "front_twist_flip": {
+      "slot": "custom",
+      "duration_sec": 2.2,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "hit_to_body": {
+      "slot": "hit",
+      "duration_sec": 1.333,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'hit': No description."
+    },
+    "spell_casting": {
+      "slot": "cast",
+      "duration_sec": 4.183,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "backflip": {
+      "slot": "custom",
+      "duration_sec": 4.083,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "front_flip": {
+      "slot": "custom",
+      "duration_sec": 1.667,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "flip_kick": {
+      "slot": "kick",
+      "duration_sec": 2.017,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "two_hand_spell_casting": {
+      "slot": "cast",
+      "duration_sec": 3.417,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "idle": {
+      "slot": "idle",
+      "duration_sec": 1.95,
+      "loop": true,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'idle': No description."
+    },
+    "hook": {
+      "slot": "custom",
+      "duration_sec": 1.883,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "wide_arm_spell_casting": {
+      "slot": "cast",
+      "duration_sec": 3.533,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "flying_kick": {
+      "slot": "kick",
+      "duration_sec": 1.5,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "roundhouse_kick": {
+      "slot": "kick",
+      "duration_sec": 2.5,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "head_hit": {
+      "slot": "hit",
+      "duration_sec": 1.433,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'hit': No description."
+    },
+    "inside_crescent_kick": {
+      "slot": "kick",
+      "duration_sec": 2.667,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'kick': No description."
+    },
+    "stylish_flip": {
+      "slot": "custom",
+      "duration_sec": 2.133,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "falling_to_landing": {
+      "slot": "custom",
+      "duration_sec": 1.067,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "jab_to_elbow_punch": {
+      "slot": "punch",
+      "duration_sec": 3.25,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "cross_punch": {
+      "slot": "punch",
+      "duration_sec": 2.0,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "punching_bag": {
+      "slot": "punch",
+      "duration_sec": 3.217,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "swimming": {
+      "slot": "custom",
+      "duration_sec": 4.517,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "standing_death_forward_01": {
+      "slot": "death",
+      "duration_sec": 3.167,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'death': No description."
+    },
+    "macaco_side": {
+      "slot": "custom",
+      "duration_sec": 3.283,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "breakdance_1990": {
+      "slot": "custom",
+      "duration_sec": 0.5,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "falling_idle": {
+      "slot": "idle",
+      "duration_sec": 0.683,
+      "loop": true,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'idle': No description."
+    },
+    "standing_2h_magic_attack_03": {
+      "slot": "custom",
+      "duration_sec": 4.3,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "standing_2h_magic_attack_02": {
+      "slot": "custom",
+      "duration_sec": 2.633,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "death": {
+      "slot": "death",
+      "duration_sec": 3.017,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'death': No description."
+    },
+    "elbow_punching": {
+      "slot": "punch",
+      "duration_sec": 1.667,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "standing_2h_magic_attack_05": {
+      "slot": "custom",
+      "duration_sec": 3.533,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "run_to_flip": {
+      "slot": "run",
+      "duration_sec": 2.233,
+      "loop": true,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'run': No description."
+    },
+    "flying_knee_punch_combo": {
+      "slot": "punch",
+      "duration_sec": 2.667,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "leg_sweep": {
+      "slot": "custom",
+      "duration_sec": 2.867,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "flying": {
+      "slot": "custom",
+      "duration_sec": 2.633,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "floating": {
+      "slot": "custom",
+      "duration_sec": 3.583,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "hook_punch": {
+      "slot": "punch",
+      "duration_sec": 2.167,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "punching": {
+      "slot": "punch",
+      "duration_sec": 1.033,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'punch': No description."
+    },
+    "casting_spell": {
+      "slot": "cast",
+      "duration_sec": 7.683,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "magic_spell_casting": {
+      "slot": "cast",
+      "duration_sec": 4.267,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "treading_water": {
+      "slot": "custom",
+      "duration_sec": 3.0,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "standing_2h_magic_attack_04": {
+      "slot": "custom",
+      "duration_sec": 3.317,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "standing_2h_magic_area_attack_0": {
+      "slot": "custom",
+      "duration_sec": 2.95,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "standing_2h_cast_spell_01": {
+      "slot": "cast",
+      "duration_sec": 2.167,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'cast': No description."
+    },
+    "running": {
+      "slot": "run",
+      "duration_sec": 0.633,
+      "loop": true,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'run': No description."
+    },
+    "walking": {
+      "slot": "walk",
+      "duration_sec": 1.033,
+      "loop": true,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'walk': No description."
+    },
+    "fireball": {
+      "slot": "custom",
+      "duration_sec": 3.367,
+      "loop": false,
+      "tags": [],
+      "description": "",
+      "ai_usage": "Slot 'custom': No description."
+    },
+    "sword_battlecry_taunt": {
+      "slot": "sword_cast",
+      "duration_sec": 2.833,
+      "loop": false,
+      "tags": [
+        "sword",
+        "battlecry",
+        "taunt",
+        "buff",
+        "qi_surge",
+        "cast",
+        "roar"
+      ],
+      "description": "Heroic standing battlecry and combat taunt raising chest and arms to release an intimidating war shout or Qi surge.",
+      "ai_usage": "Use for combat buff/aura activation (Noi Cong / Chien Hong), sword-qi empowerment cast, boss phase roar, or taunt emote.",
+      "source_fbx": "Standing Taunt Battlecry.fbx"
+    },
+    "sword_cleave_downward": {
+      "slot": "sword_slash",
+      "duration_sec": 2.117,
+      "loop": false,
+      "tags": [
+        "sword",
+        "cleave",
+        "overhead",
+        "downward",
+        "heavy",
+        "combo_beat_4",
+        "guard_break"
+      ],
+      "description": "Heavy overhead vertical downward cleave bringing the blade straight down with full shoulder momentum to split a target.",
+      "ai_usage": "Use for Beat 4 heavy combo finisher, guard-breaking overhead slam, or high-damage single-target execute.",
+      "source_fbx": "Standing Melee Attack Downward.fbx"
+    },
+    "sword_combo_double_slash": {
+      "slot": "sword_slash",
+      "duration_sec": 2.733,
+      "loop": false,
+      "tags": [
+        "sword",
+        "combo",
+        "multi_hit",
+        "flurry",
+        "skill",
+        "melee"
+      ],
+      "description": "Continuous multi-beat standing melee sword combo string chaining rapid follow-up slashes with flowing torso momentum.",
+      "ai_usage": "Use for multi-hit martial sword skill (Lien Hoan Kiem), sustained melee pressure, or boss/hero rapid combo sequence.",
+      "source_fbx": "Standing Melee Combo Attack Ver. 3.fbx"
+    },
+    "sword_equip_over_shoulder": {
+      "slot": "sword_idle",
+      "duration_sec": 1.65,
+      "loop": false,
+      "tags": [
+        "sword",
+        "equip",
+        "draw",
+        "unsheathe",
+        "stance_switch",
+        "intro"
+      ],
+      "description": "Character reaches right hand back over the shoulder to draw and equip a sword from the back scabbard into a ready stance.",
+      "ai_usage": "Use for weapon draw transition when switching to COMBAT_STANCE_SWORD, combat intro flourish, or equipping a back-mounted sword.",
+      "source_fbx": "Unarmed Equip Over Shoulder.fbx"
+    },
+    "sword_heavy_spin_sweep": {
+      "slot": "sword_slash",
+      "duration_sec": 3.467,
+      "loop": false,
+      "tags": [
+        "sword",
+        "heavy",
+        "spin",
+        "sweep",
+        "aoe",
+        "knockback"
+      ],
+      "description": "Heavy wide-arc spinning melee sweep winding up into a powerful full-rotation horizontal cleave with extended reach.",
+      "ai_usage": "Use for heavy AoE sword skill, charged cleave release, or sweeping knockback attack against groups.",
+      "source_fbx": "Standing Torch Melee Attack 03.fbx"
+    },
+    "sword_lunge_dash_slash": {
+      "slot": "sword_slash",
+      "duration_sec": 2.15,
+      "loop": false,
+      "tags": [
+        "sword",
+        "dash_slash",
+        "lunge",
+        "forward",
+        "gap_closer",
+        "melee"
+      ],
+      "description": "Aggressive forward-lunging one-handed sweeping slash extending the blade far ahead with strong forward torso drive.",
+      "ai_usage": "Use for dash-attack (isDashing variant 7), gap-closing lunge slash, or aggressive forward pursuit strike.",
+      "source_fbx": "Standing Torch Melee Attack 02.fbx"
+    },
+    "sword_run_jump_slam": {
+      "slot": "sword_jump_slash",
+      "duration_sec": 3.35,
+      "loop": false,
+      "tags": [
+        "sword",
+        "jump_slash",
+        "aerial",
+        "plunge",
+        "slam",
+        "gap_closer"
+      ],
+      "description": "High-momentum running leap launching into the air before crashing down with a devastating overhead plunging sword slam.",
+      "ai_usage": "Use for airborne jump-attack (CHAR_ANIM_SWORD_JUMP_SLASH), gap-closing dive slash, or heavy aerial ground-impact skill.",
+      "source_fbx": "Standing Melee Run Jump Attack.fbx"
+    },
+    "sword_slash_backhand_spin": {
+      "slot": "sword_slash",
+      "duration_sec": 3.0,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "backhand",
+        "spin",
+        "combo_beat_2",
+        "wuxia",
+        "stylish"
+      ],
+      "description": "Fluid spinning reverse backhand slash turning through a full rotation and whipping the blade upward and outward across the target.",
+      "ai_usage": "Use for Set 1 Beat 2 stylish wuxia combo flourish, counter-attack after dodge/parry, or reverse-angle strike.",
+      "source_fbx": "Standing Melee Attack Backhand.fbx"
+    },
+    "sword_slash_down_diag": {
+      "slot": "sword_slash",
+      "duration_sec": 1.5,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "diagonal",
+        "downward",
+        "fast",
+        "combo_beat_1",
+        "melee"
+      ],
+      "description": "Snappy downward diagonal sword slash slicing from high-left to low-right with crisp forward snap and fast recovery.",
+      "ai_usage": "Use for Set 1 Beat 1 diagonal combo opener, brisk mid-speed melee slash, or quick punish strike.",
+      "source_fbx": "Sword And Shield Slash (3).fbx"
+    },
+    "sword_slash_horizontal_wide": {
+      "slot": "sword_slash",
+      "duration_sec": 2.383,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "horizontal",
+        "wide",
+        "sweep",
+        "aoe",
+        "cleave"
+      ],
+      "description": "Wide full-body horizontal sweeping slash with strong torso rotation and broad frontal arc coverage.",
+      "ai_usage": "Use for crowd-clearing wide frontal sweep, multi-target melee cleave, or strong horizontal sword skill.",
+      "source_fbx": "Standing Melee Attack Horizontal.fbx"
+    },
+    "sword_slash_inward": {
+      "slot": "sword_slash",
+      "duration_sec": 2.2,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "horizontal",
+        "inward",
+        "combo_beat_2",
+        "light",
+        "melee"
+      ],
+      "description": "Grounded one-handed inward horizontal sword slash cutting from the outer right side across the chest to the left in a tight controlled arc.",
+      "ai_usage": "Use for Beat 2 follow-up combo slash chaining directly after sword_slash_outward, or crisp close-range horizontal cut.",
+      "source_fbx": "Stable Sword Inward Slash.fbx"
+    },
+    "sword_slash_outward": {
+      "slot": "sword_slash",
+      "duration_sec": 2.033,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "horizontal",
+        "outward",
+        "combo_beat_1",
+        "light",
+        "melee"
+      ],
+      "description": "Grounded one-handed outward horizontal sword slash sweeping across the front arc from inside to outside with a stable martial stance.",
+      "ai_usage": "Use for Beat 1 light sword combo opener, standard horizontal cleave, or controlled frontal counter-slash.",
+      "source_fbx": "Stable Sword Outward Slash.fbx"
+    },
+    "sword_slash_quick_cut": {
+      "slot": "sword_slash",
+      "duration_sec": 1.367,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "quick",
+        "light",
+        "interrupt",
+        "poke"
+      ],
+      "description": "Ultra-fast compact one-handed horizontal cut with minimal windup and tight recovery for snappy melee responsiveness.",
+      "ai_usage": "Use for rapid light attack poke, fast interrupt slash, or quick follow-up between dashes.",
+      "source_fbx": "Sword And Shield Slash (1).fbx"
+    },
+    "sword_slash_rising_diag": {
+      "slot": "sword_slash",
+      "duration_sec": 1.667,
+      "loop": false,
+      "tags": [
+        "sword",
+        "slash",
+        "rising",
+        "diagonal",
+        "uppercut",
+        "launcher",
+        "fast"
+      ],
+      "description": "Brisk one-handed rising diagonal sword slash cutting from low-left to high-right with tight guard recovery.",
+      "ai_usage": "Use for upward launcher slash, rising diagonal combo transition, or quick defensive-stance counter cut.",
+      "source_fbx": "Sword And Shield Slash.fbx"
+    },
+    "sword_spin_leap_combo": {
+      "slot": "sword_slash",
+      "duration_sec": 3.533,
+      "loop": false,
+      "tags": [
+        "sword",
+        "spin",
+        "leap",
+        "acrobatic",
+        "multi_hit",
+        "ultimate",
+        "wuxia"
+      ],
+      "description": "Acrobatic leaping spin sword combo rotating nearly two full revolutions while chaining airborne and landing slashes.",
+      "ai_usage": "Use for signature wuxia ultimate or special sword skill, high-spectacle leaping whirlwind finisher, or aerial rush.",
+      "source_fbx": "Sword And Shield Slash (2).fbx"
+    },
+    "sword_thrust_into_slash": {
+      "slot": "sword_thrust",
+      "duration_sec": 3.0,
+      "loop": false,
+      "tags": [
+        "sword",
+        "thrust",
+        "slash",
+        "combo_beat_3",
+        "two_phase",
+        "pierce"
+      ],
+      "description": "Two-phase sword technique that pierces forward with a sharp thrust and immediately rips out into a sweeping follow-up slash.",
+      "ai_usage": "Use for Set 1 Beat 3 thrust-into-slash combo, dual-hit sword art skill, or aggressive lunge-and-cleave opener.",
+      "source_fbx": "Thrust Slash.fbx"
+    },
+    "sword_thrust_stab": {
+      "slot": "sword_thrust",
+      "duration_sec": 2.017,
+      "loop": false,
+      "tags": [
+        "sword",
+        "thrust",
+        "stab",
+        "pierce",
+        "combo_beat_3",
+        "linear"
+      ],
+      "description": "Direct forward linear sword stab driving the blade tip straight into the target with a committed torso lunge.",
+      "ai_usage": "Use for Set 0 Beat 3 piercing combo thrust (CHAR_ANIM_SWORD_THRUST), armor-piercing lunge, or precision strike.",
+      "source_fbx": "Stabbing.fbx"
+    },
+    "sword_thrust_upward": {
+      "slot": "sword_thrust",
+      "duration_sec": 2.317,
+      "loop": false,
+      "tags": [
+        "sword",
+        "thrust",
+        "upward",
+        "anti_air",
+        "launcher",
+        "pierce"
+      ],
+      "description": "Low-stance coiled rising upward sword thrust driving the blade diagonally up toward an enemy chest or airborne target.",
+      "ai_usage": "Use for anti-air sword thrust, upward launcher attack, or low-to-high piercing counter-strike.",
+      "source_fbx": "Upward Thrust.fbx"
+    },
+    "sword_whirlwind_360_high": {
+      "slot": "sword_slash",
+      "duration_sec": 2.967,
+      "loop": false,
+      "tags": [
+        "sword",
+        "whirlwind",
+        "360",
+        "spin",
+        "aoe",
+        "combo_beat_4",
+        "finisher"
+      ],
+      "description": "High 360-degree spinning whirlwind sword slash sweeping head-to-chest height around the character in a complete circle.",
+      "ai_usage": "Use for Set 1 Beat 4 AoE combo finisher, surrounded crowd-control spin attack, or Metal/Wind whirlwind sword skill.",
+      "source_fbx": "Standing Melee Attack 360 High.fbx"
+    }
   }
 }

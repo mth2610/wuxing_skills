@@ -20,6 +20,7 @@
 
 typedef struct {
     bool    active;
+    bool    channeled;
     bool    erupted;
     int     ownerAgentId;
     Vector3 targetPos;
@@ -100,11 +101,12 @@ void CastTcdkChanAmKiemTranSkill(int agentId, Vector3 startPos, Vector3 target, 
     Vector3 tgt = target;
     tgt.y = MapManager_GetGroundHeightAt(tgt.x, tgt.z);
 
-    /* Khởi (C9 Telegraph 0.65s): Dựng kiếm bắt quyết truyền xung chấn âm */
-    Skill_RequestAnim(agentId, "wuxia_sword_cast", 0.55f);
+    /* Khởi (Beat 1, Telegraph 0.65s): Đường kiếm nội chuyển khắc ấn chấn âm */
+    Skill_RequestAnim(agentId, "sword_slash_inward", 0.32f);
 
     ChanAmInst *inst = &s_inst[slot];
     inst->active       = true;
+    inst->channeled    = false;
     inst->erupted      = false;
     inst->ownerAgentId = agentId;
     inst->targetPos    = tgt;
@@ -119,7 +121,8 @@ void CastTcdkChanAmKiemTranSkill(int agentId, Vector3 startPos, Vector3 target, 
 static void TriggerChanAmEruption(ChanAmInst *inst)
 {
     inst->erupted = true;
-    Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_sky_summon", 0.50f);
+    /* Phát (Beat 3): Đâm thốc ngược lên trời kích nổ cột kiếm khí hất tung mục tiêu */
+    Skill_RequestAnim(inst->ownerAgentId, "sword_thrust_upward", 0.48f);
     float r = CAKT_RADIUS * inst->sizeScale;
 
     /* Phát: Kiếm khí cộng hưởng bật trồi theo phương thẳng đứng (Launch 0.60s, Silence 0.80s, +2 Ấn) */
@@ -155,6 +158,11 @@ void UpdateTcdkChanAmKiemTranSkill(float dt, Vector3 enemyPos, float enemyRadius
         if (!inst->active) continue;
 
         inst->elapsed += dt;
+        if (!inst->channeled && inst->elapsed >= 0.30f && inst->elapsed < CAKT_TELEGRAPH_SEC) {
+            /* Tụ (Beat 2): Song kiếm liên trảm khuếch đại sóng chấn âm trước khi bùng nổ */
+            inst->channeled = true;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_combo_double_slash", 0.38f);
+        }
         if (!inst->erupted && inst->elapsed >= CAKT_TELEGRAPH_SEC) {
             TriggerChanAmEruption(inst);
         }

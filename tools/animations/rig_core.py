@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-tools/animations/rig_core.py — Graceful C2-Spline GAME_MIXAMO_20 Wuxia Animation Engine
+tools/animations/rig_core.py — Graceful C2-Spline GAME_MIXAMO_52 Wuxia Animation Engine
 
 Upgraded for fluid, ethereal Chinese Wuxia / Xianxia martial-arts choreography:
-  - Exact 20-bone GAME_MIXAMO_20 skeleton matching male_body.glb, female_body.glb & humanoid_anims.glb
+  - Exact 52-bone GAME_MIXAMO_52 skeleton (20 base + 30 fingers + 2 toes) matching male_body.glb, female_body.glb & humanoid_anims.glb
+  - Native Wuxia Hand Poses (fist, sword_grip, sword_finger/Kiếm Quyết, taiji_palm, open_palm, relaxed, open)
   - True C2-continuous Centripetal Catmull-Rom spline interpolation across keyframes
     (zero mechanical stop-start pauses between poses; periodic C2 seam for seamless loops!)
   - Native Sword-Twirl (Kiếm Hoa / blade_spin_deg) & Pelvis-Yaw Space (local_body_space)
@@ -100,6 +101,88 @@ SWORD_SOCKET_POS = np.array([-0.042, 0.130, -0.024], dtype=np.float64)
 SWORD_SOCKET_ROT_DEG = np.array([0.0, 0.0, 32.0], dtype=np.float64)
 SWORD_BLADE_BASE_Y = 0.080
 SWORD_BLADE_TIP_Y = 0.850
+
+
+# ==============================================================================
+# 1b. WUXIA 5-FINGER HAND POSE PRESETS (GAME_MIXAMO_52 bones 20..49)
+#     In GAME_MIXAMO_52, LeftHand/RightHand local +Y points distally along fingers,
+#     +Z is dorsal (back of hand), so rot_x(-deg) curls fingers cleanly into the palm!
+# ==============================================================================
+
+# Each preset maps finger ('thumb','index','middle','ring','pinky') -> (c1, c2, c3) palmar curl degrees,
+# plus 'thumb_opp' (thumb opposition angle in degrees toward palm center).
+HAND_POSES: Dict[str, Dict[str, Tuple[float, float, float]]] = {
+    "open": {
+        "thumb":  ( 0.0,  0.0,  0.0), "thumb_opp": ( 0.0, 0.0, 0.0),
+        "index":  ( 0.0,  0.0,  0.0), "middle": ( 0.0,  0.0,  0.0),
+        "ring":   ( 0.0,  0.0,  0.0), "pinky":  ( 0.0,  0.0,  0.0),
+    },
+    "relaxed": {
+        "thumb":  (14.0, 14.0, 10.0), "thumb_opp": (18.0, 0.0, 0.0),
+        "index":  (16.0, 20.0, 12.0), "middle": (20.0, 24.0, 14.0),
+        "ring":   (24.0, 28.0, 16.0), "pinky":  (28.0, 32.0, 18.0),
+    },
+    "taiji_palm": {
+        "thumb":  ( 8.0, 10.0,  6.0), "thumb_opp": (12.0, 0.0, 0.0),
+        "index":  (10.0, 14.0,  8.0), "middle": (12.0, 16.0, 10.0),
+        "ring":   (15.0, 20.0, 12.0), "pinky":  (18.0, 22.0, 14.0),
+    },
+    "open_palm": {
+        "thumb":  (12.0, 14.0,  8.0), "thumb_opp": (20.0, 0.0, 0.0),
+        "index":  ( 4.0,  6.0,  4.0), "middle": ( 5.0,  7.0,  4.0),
+        "ring":   ( 7.0,  9.0,  5.0), "pinky":  ( 9.0, 11.0,  6.0),
+    },
+    "fist": {
+        "thumb":  (32.0, 38.0, 34.0), "thumb_opp": (48.0, 0.0, 0.0),
+        "index":  (76.0, 90.0, 56.0), "middle": (80.0, 94.0, 58.0),
+        "ring":   (84.0, 96.0, 60.0), "pinky":  (86.0, 98.0, 62.0),
+    },
+    "sword_grip": {
+        "thumb":  (26.0, 32.0, 28.0), "thumb_opp": (42.0, 0.0, 0.0),
+        "index":  (68.0, 82.0, 48.0), "middle": (74.0, 88.0, 54.0),
+        "ring":   (78.0, 92.0, 56.0), "pinky":  (82.0, 94.0, 58.0),
+    },
+    "sword_finger": {
+        # Kiếm Quyết: Index + Middle straight together; Ring + Pinky folded; Thumb locks over Ring
+        "thumb":  (30.0, 36.0, 32.0), "thumb_opp": (52.0, 0.0, 0.0),
+        "index":  ( 3.0,  3.0,  2.0), "middle": ( 3.0,  3.0,  2.0),
+        "ring":   (82.0, 94.0, 58.0), "pinky":  (86.0, 96.0, 62.0),
+    },
+}
+
+
+def build_hand_finger_quats(side: str, pose_name: str = "relaxed") -> np.ndarray:
+    """Return (15, 4) local quaternions for Thumb1..3, Index1..3, Middle1..3, Ring1..3, Pinky1..3."""
+    spec = HAND_POSES.get(pose_name, HAND_POSES["relaxed"])
+    s = 1.0 if side.lower().startswith("l") else -1.0
+    out = np.zeros((15, 4), dtype=np.float64)
+
+    # Thumb (0..2): oppose inward across palm (+Z on Left, -Z on Right) + palmar flex (-X)
+    opp_deg = float(spec["thumb_opp"][0])
+    t1, t2, t3 = spec["thumb"]
+    out[0] = mat_to_quat(rot_z(s * opp_deg) @ rot_x(-t1))
+    out[1] = mat_to_quat(rot_x(-t2))
+    out[2] = mat_to_quat(rot_x(-t3))
+
+    # Index..Pinky (3..14): clean planar palmar curl around local -X
+    for fi, fname in enumerate(("index", "middle", "ring", "pinky")):
+        c1, c2, c3 = spec[fname]
+        base = 3 + fi * 3
+        out[base + 0] = mat_to_quat(rot_x(-c1))
+        out[base + 1] = mat_to_quat(rot_x(-c2))
+        out[base + 2] = mat_to_quat(rot_x(-c3))
+    return out
+
+
+def apply_hand_poses_to_clip(clip: "AnimationClip", l_pose: str = "relaxed", r_pose: str = "relaxed") -> "AnimationClip":
+    """Overwrite Left (20..34) and Right (35..49) finger tracks on a sampled 52-bone AnimationClip."""
+    if clip.rot_tracks.shape[0] < NUM_BONES:
+        return clip
+    ql = build_hand_finger_quats("left", l_pose).astype(np.float32)
+    qr = build_hand_finger_quats("right", r_pose).astype(np.float32)
+    clip.rot_tracks[20:35, :, :] = ql[:, None, :]
+    clip.rot_tracks[35:50, :, :] = qr[:, None, :]
+    return clip
 
 
 # ==============================================================================
@@ -349,6 +432,8 @@ class PoseSpec:
     # Pelvis-yaw rotating coordinate mode for graceful 180/360-deg aerial & pivot spins!
     local_body_space: bool = False
     feet_in_body_space: bool = False
+    l_hand_pose: str = "relaxed"
+    r_hand_pose: str = "relaxed"
 
 
 def solve_pose(spec: PoseSpec, state: Optional[dict] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -498,11 +583,18 @@ def solve_pose(spec: PoseSpec, state: Optional[dict] = None) -> Tuple[np.ndarray
         world_R[i_leg] = build_leg_frame(u_sh, k_axis)
         world_R[i_ft] = build_foot_frame(fy_w, ft_pitch, ft_roll)
 
-    # 6b. Finger (20..49) & ToeBase (50..51) rest-pose propagation from Hand/Foot
+    # 6b. Finger (20..49) & ToeBase (50..51) pose propagation from Hand/Foot
+    l_fq = build_hand_finger_quats("left", spec.l_hand_pose)
+    r_fq = build_hand_finger_quats("right", spec.r_hand_pose)
     for bi in range(20, NUM_BONES):
         parent = GAME_MIXAMO_52[bi][2]
         t_loc = np.array(GAME_MIXAMO_52[bi][3], dtype=np.float64)
-        r_loc = quat_to_mat(GAME_MIXAMO_52[bi][4])
+        if 20 <= bi < 35:
+            r_loc = quat_to_mat(l_fq[bi - 20])
+        elif 35 <= bi < 50:
+            r_loc = quat_to_mat(r_fq[bi - 35])
+        else:
+            r_loc = quat_to_mat(GAME_MIXAMO_52[bi][4])
         world_P[bi] = world_P[parent] + world_R[parent] @ t_loc
         world_R[bi] = world_R[parent] @ r_loc
 
@@ -617,8 +709,16 @@ class AnimationClip:
     rot_tracks: np.ndarray = field(default_factory=lambda: np.zeros((NUM_BONES, 0, 4)))
 
 
+    polish_root = True
+    polish_bones = range(NUM_BONES)
+
+    def sample_pose(self, pose: PoseSpec, state: dict, time: float):
+        hips, rotations, _, _ = solve_pose(pose, state=state)
+        return hips, rotations
+
+
 def _pose_to_vec(p: PoseSpec) -> np.ndarray:
-    """Pack continuous PoseSpec attributes into a single 38-float vector for C2 spline evaluation."""
+    """Pack continuous PoseSpec attributes into a vector for spline evaluation."""
     b_dir = v_norm(np.array(p.blade_dir if p.blade_dir is not None else (0.0, 1.0, 0.0)))
     b_edg = v_norm(np.array(p.blade_edge if p.blade_edge is not None else (0.0, 1.0, 0.0)))
     lh_d = v_norm(np.array(p.l_hand_dir if p.l_hand_dir is not None else (0.0, 0.0, 1.0)))
@@ -632,6 +732,7 @@ def _pose_to_vec(p: PoseSpec) -> np.ndarray:
         *p.l_hand_pos, *p.l_elbow_pole, *lh_d,
         *p.l_foot_pos, *p.l_knee_pole, p.l_foot_yaw, p.l_foot_pitch, p.l_foot_roll,
         *p.r_foot_pos, *p.r_knee_pole, p.r_foot_yaw, p.r_foot_pitch, p.r_foot_roll,
+        *p.l_hand_up,
     ], dtype=np.float64)
 
 
@@ -652,7 +753,7 @@ def _vec_to_pose(v: np.ndarray, ref: PoseSpec) -> PoseSpec:
         r_hand_up=ref.r_hand_up,
         l_hand_pos=(float(v[27]), float(v[28]), float(v[29])),
         l_elbow_pole=(float(v[30]), float(v[31]), float(v[32])),
-        l_hand_dir=lh_d, l_hand_up=ref.l_hand_up,
+        l_hand_dir=lh_d, l_hand_up=tuple(v[54:57]),
         l_foot_pos=(float(v[36]), float(v[37]), float(v[38])),
         l_knee_pole=(float(v[39]), float(v[40]), float(v[41])),
         l_foot_yaw=float(v[42]), l_foot_pitch=float(v[43]), l_foot_roll=float(v[44]),
@@ -661,6 +762,8 @@ def _vec_to_pose(v: np.ndarray, ref: PoseSpec) -> PoseSpec:
         r_foot_yaw=float(v[51]), r_foot_pitch=float(v[52]), r_foot_roll=float(v[53]),
         local_body_space=ref.local_body_space,
         feet_in_body_space=ref.feet_in_body_space,
+        l_hand_pose=ref.l_hand_pose,
+        r_hand_pose=ref.r_hand_pose,
     )
 
 
@@ -722,7 +825,7 @@ def sample_clip(clip: AnimationClip, fps: int = 60) -> AnimationClip:
                 v_eval[20:23] = v_norm(vecs[seg][20:23] * (1.0 - u) + vecs[seg + 1][20:23] * u)
             pose = _vec_to_pose(v_eval, kfs[seg].pose)
 
-        h_pos, l_quats, _, _ = solve_pose(pose, state=solve_state)
+        h_pos, l_quats = clip.sample_pose(pose, solve_state, tf)
 
         # Auto-grounding floor clamp (allows full Khinh Công leaps while blocking underground foot sink!)
         wP, _ = fk_from_channels(h_pos, l_quats)
@@ -749,8 +852,9 @@ def sample_clip(clip: AnimationClip, fps: int = 60) -> AnimationClip:
                 continue
             f_prev = (fi - 1) if fi > 0 else (n_frames - 2)
             f_next = (fi + 1) if fi < n_frames - 1 else 1
-            h_new[fi] = 0.22 * hips_trans[f_prev] + 0.56 * hips_trans[fi] + 0.22 * hips_trans[f_next]
-            for bi in range(NUM_BONES):
+            if clip.polish_root:
+                h_new[fi] = 0.22 * hips_trans[f_prev] + 0.56 * hips_trans[fi] + 0.22 * hips_trans[f_next]
+            for bi in clip.polish_bones:
                 qp = rot_tracks[bi, f_prev].astype(np.float64)
                 qc = rot_tracks[bi, fi].astype(np.float64)
                 qn = rot_tracks[bi, f_next].astype(np.float64)
@@ -799,7 +903,10 @@ def verify_clip(clip: AnimationClip) -> Dict[str, object]:
     for fi in range(n):
         h = clip.hips_trans[fi].astype(np.float64)
         qs = clip.rot_tracks[:, fi, :].astype(np.float64)
-        if abs(h[0]) > 1e-5 or abs(h[2]) > 1e-5:
+        # In-place Taiji transfers weight between the feet and returns to its
+        # starting footprint. Only the endpoints must have zero travel.
+        check_origin = "taiji" not in clip.tags or fi in (0, n - 1)
+        if check_origin and (abs(h[0]) > 1e-5 or abs(h[2]) > 1e-5):
             errors.append(f"f{fi}: Hips X/Z not in-place ({h[0]:.4f}, {h[2]:.4f})")
         for bi in range(NUM_BONES):
             err = abs(float(np.linalg.norm(qs[bi])) - 1.0)
@@ -825,6 +932,15 @@ def verify_clip(clip: AnimationClip) -> Dict[str, object]:
         _, b_base, b_tip = sword_kinematics_from_pose(wP, wR)
         min_blade_tip_y = min(min_blade_tip_y, float(b_tip[1]))
         max_blade_z = max(max_blade_z, float(b_tip[2]))
+        if "taiji" in clip.tags:
+            for bi, limit in ((9, 46), (13, 46), (16, 70), (19, 70)):
+                bend = math.degrees(2 * math.acos(min(1.0, abs(qs[bi, 3]))))
+                if bend > limit:
+                    errors.append(f"f{fi}: {BONE_NAMES[bi]} bent {bend:.1f} degrees")
+            if min(wP[50, 1], wP[51, 1]) < -0.002:
+                errors.append(f"f{fi}: toe below floor")
+            continue
+
         if not clip.allow_ground_stab and b_tip[1] < 0.04:
             errors.append(f"f{fi}: Sword tip hit ground (y={b_tip[1]:.3f}m)")
 
@@ -1180,7 +1296,7 @@ def render_clip_strip(
     cam_tgt: Tuple[float, float, float] = (0.0, 1.02, 0.08),
 ) -> np.ndarray:
     """Fast, crystal-clear solid 3D figure + full solid sword + luminous blade ribbon strip."""
-    sword_prims = _load_glb_mesh(sword_glb)
+    sword_prims = [] if "taiji" in clip.tags else _load_glb_mesh(sword_glb)
     n_f = len(clip.times)
     sample_idx = [int(round(k * (n_f - 1) / max(1, n_panels - 1))) for k in range(n_panels)]
 
@@ -1228,6 +1344,15 @@ def render_clip_strip(
 
         wP, wR = fk_from_channels(clip.hips_trans[fi].astype(np.float64), clip.rot_tracks[:, fi, :].astype(np.float64))
         draw_list = _build_solid_mannequin(wP, wR)
+        if "taiji" in clip.tags:
+            skin = np.array([0.76, 0.58, 0.46], dtype=np.float32)
+            for hand, thumb in ((9, 20), (13, 35)):
+                verts, faces = _make_taper_tube(wP[hand], wP[thumb + 6], 0.031, 0.034)
+                draw_list.append((verts, faces, skin))
+                for finger in range(thumb, thumb + 15, 3):
+                    for joint in (finger, finger + 1):
+                        verts, faces = _make_taper_tube(wP[joint], wP[joint + 1], 0.009, 0.007)
+                        draw_list.append((verts, faces, skin))
 
         # Full solid sword in exact engine socket matrix
         M_rh = np.eye(4); M_rh[:3, :3] = wR[13]; M_rh[:3, 3] = wP[13]
@@ -1238,7 +1363,7 @@ def render_clip_strip(
             draw_list.append((V_sw.astype(np.float32), F, base))
 
         # Luminous sword-slash ribbon mesh across last 16 frames!
-        if fi > 1:
+        if sword_prims and fi > 1:
             t0 = max(0, fi - 16)
             nb = fi - t0 + 1
             Vr = np.vstack([all_base[t0:fi + 1], all_tip[t0:fi + 1]]).astype(np.float32)
@@ -1294,7 +1419,7 @@ def render_clip_strip(
                     img[miny[k]:maxy[k] + 1, minx[k]:maxx[k] + 1][upd] = tcol[k]
 
         # Crisp bright tip trail edge on top
-        if fi > 1:
+        if sword_prims and fi > 1:
             t0 = max(0, fi - 16)
             tx, ty, _ = proj(all_tip[t0:fi + 1])
             for k in range(len(tx) - 1):

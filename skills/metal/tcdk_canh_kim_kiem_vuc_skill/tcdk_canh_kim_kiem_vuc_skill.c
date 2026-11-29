@@ -18,6 +18,7 @@
 
 typedef struct {
     bool      active;
+    int       animStage; /* 0=plunge, 1=spin_sweep, 2=battlecry_empower */
     int       ownerAgentId;
     AgentTeam allyTeam;
     Vector3   center;
@@ -93,11 +94,12 @@ void CastTcdkCanhKimKiemVucSkill(int agentId, Vector3 startPos, Vector3 target, 
     Vector3 center = owner ? owner->position : startPos;
     center.y = MapManager_GetGroundHeightAt(center.x, center.z);
 
-    /* Khởi: Cắm mũi kiếm xuống đất kích hoạt dòng từ trường */
-    Skill_RequestAnim(agentId, "wuxia_sword_ground_plunge", 0.55f);
+    /* Khởi (Beat 1): Nhảy bổ cắm kiếm xuống đất khai mở Canh Kim Kiếm Vực */
+    Skill_RequestAnim(agentId, "sword_run_jump_slam", 0.42f);
 
     CanhKimInst *inst = &s_inst[slot];
     inst->active       = true;
+    inst->animStage    = 0;
     inst->ownerAgentId = agentId;
     inst->allyTeam     = owner ? owner->team : TEAM_ALLY;
     inst->center       = center;
@@ -122,6 +124,15 @@ void UpdateTcdkCanhKimKiemVucSkill(float dt, Vector3 enemyPos, float enemyRadius
         inst->tickAccum += dt;
         inst->markAccum += dt;
         float r = CKKV_RADIUS * inst->sizeScale;
+
+        /* Chuỗi 3 nhịp khai trận: Cắm kiếm -> Quét vòng tròn mở vực -> Chiến hống cộng hưởng */
+        if (inst->animStage == 0 && inst->elapsed >= 0.36f) {
+            inst->animStage = 1;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_heavy_spin_sweep", 0.45f);
+        } else if (inst->animStage == 1 && inst->elapsed >= 0.72f) {
+            inst->animStage = 2;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_battlecry_taunt", 0.45f);
+        }
 
         if (inst->tickAccum >= 0.50f) {
             inst->tickAccum -= 0.50f;

@@ -33,16 +33,20 @@ from tools.animations.rig_core import (
     verify_clip,
     write_png,
 )
-from tools.animations.sword_anims import build_all_sword_clips
 from tools.animations.unarmed_anims import build_all_unarmed_clips
 from tools.animations.taiji_anims import build_all_taiji_clips
+from tools.animations.taiji_sword_anims import build_all_taiji_sword_clips
 from tools.animations.jianshu_32_anims import build_all_jianshu_clips
+try:
+    from tools.animations.sword_anims import build_all_sword_clips
+except ImportError:
+    build_all_sword_clips = None
 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate GAME_MIXAMO_20 weapon animations for Wuxing Skills.")
-    parser.add_argument("--weapon", choices=["sword", "unarmed", "taiji", "jianshu"], default="sword", help="Weapon archetype to generate")
+    parser = argparse.ArgumentParser(description="Generate GAME_MIXAMO_52 weapon animations for Wuxing Skills.")
+    parser.add_argument("--weapon", choices=["sword", "unarmed", "taiji", "taiji_sword", "jianshu", "all"], default="sword", help="Weapon archetype to generate")
     parser.add_argument("--clip", default="", help="Optional single clip name filter (or comma-separated list)")
     parser.add_argument("--fps", type=int, default=60, help="Sampling framerate (engine ANIM_FPS = 60)")
     parser.add_argument("--out-dir", type=Path, default=_ANIM_DIR / "out", help="Standalone GLB output dir")
@@ -52,13 +56,25 @@ def main() -> int:
 
     weapon_glb = _REPO_ROOT / "assets/characters/equipment/weapons/kiem_thuan_thien.glb"
     if args.weapon == "sword":
+        if build_all_sword_clips is None:
+            raise RuntimeError("tools/animations/sword_anims.py is not present")
         clips = build_all_sword_clips(fps=args.fps)
     elif args.weapon == "unarmed":
         clips = build_all_unarmed_clips(fps=args.fps)
     elif args.weapon == "taiji":
         clips = build_all_taiji_clips(fps=args.fps)
+    elif args.weapon == "taiji_sword":
+        clips = build_all_taiji_sword_clips(fps=args.fps)
     elif args.weapon == "jianshu":
         clips = build_all_jianshu_clips(fps=args.fps)
+    elif args.weapon == "all":
+        clips = (
+            (build_all_sword_clips(fps=args.fps) if build_all_sword_clips else [])
+            + build_all_unarmed_clips(fps=args.fps)
+            + build_all_taiji_clips(fps=args.fps)
+            + build_all_taiji_sword_clips(fps=args.fps)
+            + build_all_jianshu_clips(fps=args.fps)
+        )
     else:
         raise ValueError(f"Unsupported weapon: {args.weapon}")
 
@@ -71,14 +87,21 @@ def main() -> int:
 
     all_ok = True
     out_weapon_dir = args.out_dir / args.weapon
-    print(f"=== Generating {len(clips)} '{args.weapon}' clips @ {args.fps} FPS (GAME_MIXAMO_20) ===")
+    print(f"=== Generating {len(clips)} '{args.weapon}' clips @ {args.fps} FPS (GAME_MIXAMO_52) ===")
     for clip in clips:
         audit = verify_clip(clip)
         status = "PASS" if audit["ok"] else "FAIL"
+        if "taiji" in clip.tags:
+            arms = clip.rot_tracks[[9, 13], :, 3]
+            feet = clip.rot_tracks[[16, 19], :, 3]
+            peaks = np.degrees(2 * np.arccos(np.clip([abs(arms).min(), abs(feet).min()], 0, 1)))
+            detail = f"maxWrist={peaks[0]:.1f}deg maxAnkle={peaks[1]:.1f}deg"
+        else:
+            detail = f"tipMinY={audit['blade_tip_min_y']:.2f}m tipMaxZ={audit['blade_tip_max_z']:+.2f}m"
         print(
             f"  [{status}] {clip.name:26s} slot={clip.slot:12s} dur={clip.duration:.2f}s "
-            f"f={audit['frames']:3d} footY={audit['stance_y']} tipMinY={audit['blade_tip_min_y']:.2f}m "
-            f"tipMaxZ={audit['blade_tip_max_z']:+.2f}m maxStep={audit['max_step_deg']:4.1f}deg"
+            f"f={audit['frames']:3d} footY={audit['stance_y']} {detail} "
+            f"maxStep={audit['max_step_deg']:4.1f}deg"
         )
         if not audit["ok"]:
             all_ok = False

@@ -101,8 +101,8 @@ void CastTcdkThienLaKiemVongSkill(int agentId, Vector3 startPos, Vector3 target,
     float d = Vector3Length(dir);
     dir = (d < 0.01f) ? (Vector3){ 0.0f, 0.0f, 1.0f } : Vector3Scale(dir, 1.0f / d);
 
-    /* Khởi: Hạ trọng tâm, rút kiếm chuẩn bị chuỗi 3 nhát chém liên hoàn */
-    Skill_RequestAnim(agentId, "wuxia_sword_draw", 0.14f);
+    /* Khởi: Nhát chém mở thế tốc độ cao dẫn vào chuỗi 3 đường kiếm Thiên La */
+    Skill_RequestAnim(agentId, "sword_slash_quick_cut", 0.18f);
 
     ThienLaInst *inst = &s_inst[slot];
     *inst = (ThienLaInst){0};
@@ -138,16 +138,16 @@ static void FireSwordSwingBeat(ThienLaInst *inst, int beat)
     }
 
     if (beat == 1) {
-        /* Beat 1: Forehand Diagonal Slash (+32 deg, Left-to-Right) */
-        Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_slash_l2r", 0.22f);
+        /* Beat 1: Forehand Downward Diagonal Slash (+32 deg) */
+        Skill_RequestAnim(inst->ownerAgentId, "sword_slash_down_diag", 0.22f);
         VFX_MetalCrescentWave_Spawn(vfxOrigin, inst->dir, 32.0f, range * 0.92f, 65.0f, 0.40f, inst->sizeScale);
     } else if (beat == 2) {
-        /* Beat 2: Backhand Counter-Diagonal Slash (-32 deg, Right-to-Left) */
-        Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_slash_r2l", 0.22f);
+        /* Beat 2: Rising Counter-Diagonal Slash (-32 deg, X-net weave) */
+        Skill_RequestAnim(inst->ownerAgentId, "sword_slash_rising_diag", 0.24f);
         VFX_MetalCrescentWave_Spawn(vfxOrigin, inst->dir, -32.0f, range * 0.95f, 68.0f, 0.40f, inst->sizeScale);
     } else {
         /* Beat 3: Master Horizontal Wide Cleave (0 deg, 75 deg cone finisher) */
-        Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_cross_x_slash", 0.36f);
+        Skill_RequestAnim(inst->ownerAgentId, "sword_slash_horizontal_wide", 0.42f);
         VFX_MetalCrescentWave_Spawn(vfxOrigin, inst->dir, 0.0f, range, 75.0f, 0.44f, inst->sizeScale);
         Wind_SpawnGust(vfxOrigin, inst->dir, 2.2f * inst->sizeScale, 8.5f, 0.36f);
     }

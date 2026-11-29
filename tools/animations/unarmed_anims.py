@@ -1041,4 +1041,13 @@ def build_all_unarmed_clips(fps: int = 60) -> List[AnimationClip]:
         make_unarmed_hit,
         make_unarmed_meditate,
     ]
-    return [sample_clip(fn(), fps=fps) for fn in builders]
+    from tools.animations.rig_core import apply_hand_poses_to_clip
+    open_palm_clips = {"wuxia_unarmed_palm_push", "wuxia_unarmed_flurry_palms", "wuxia_unarmed_qi_blast",
+                       "wuxia_unarmed_parry", "wuxia_unarmed_meditate"}
+    relaxed_clips = {"wuxia_unarmed_idle", "wuxia_unarmed_walk"}
+    out = []
+    for fn in builders:
+        c = sample_clip(fn(), fps=fps)
+        pose = "open_palm" if c.name in open_palm_clips else ("relaxed" if c.name in relaxed_clips else "fist")
+        out.append(apply_hand_poses_to_clip(c, l_pose=pose, r_pose=pose))
+    return out

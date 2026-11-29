@@ -23,6 +23,7 @@
 typedef struct {
     bool    active;
     bool    launched;
+    bool    followThrough;
     int     ownerAgentId;
     Vector3 origin;
     Vector3 dir;
@@ -116,8 +117,8 @@ void CastTcdkLuuTinhThuSkill(int agentId, Vector3 startPos, Vector3 target, Skil
     float d = Vector3Length(dir);
     dir = (d < 0.01f) ? (Vector3){ 0.0f, 0.0f, 1.0f } : Vector3Scale(dir, 1.0f / d);
 
-    /* Khởi: Thu kiếm ngang sườn, xoay cổ tay lấy trục */
-    Skill_RequestAnim(agentId, "wuxia_sword_dash_slash", 0.20f);
+    /* Khởi (Beat 1): Lao người vung kiếm lấy đà tiến vào mũi đâm Lưu Tinh */
+    Skill_RequestAnim(agentId, "sword_lunge_dash_slash", 0.20f);
 
     LuuTinhInst *inst = &s_inst[slot];
     *inst = (LuuTinhInst){0};
@@ -151,9 +152,9 @@ void UpdateTcdkLuuTinhThuSkill(float dt, Vector3 enemyPos, float enemyRadius)
         inst->elapsed += dt;
         if (!inst->launched) {
             if (inst->elapsed >= inst->castSecs) {
-                /* Phát: Đâm thẳng phóng luồng kiếm khí xuyên tuyến từ mũi kiếm (18 m/s) */
+                /* Phát (Beat 2): Đâm thẳng phóng luồng kiếm khí xuyên tuyến từ mũi kiếm (18 m/s) */
                 inst->launched = true;
-                Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_thrust", 0.35f);
+                Skill_RequestAnim(inst->ownerAgentId, "sword_thrust_stab", 0.28f);
                 const Agent *owner = Entity_GetAgent(inst->ownerAgentId);
                 const struct CharacterAnimState *anim = SkillManager_GetAgentAnim(inst->ownerAgentId);
                 if (owner && anim) {
@@ -168,6 +169,12 @@ void UpdateTcdkLuuTinhThuSkill(float dt, Vector3 enemyPos, float enemyRadius)
                 Wind_SpawnGust(inst->pos, inst->dir, 1.25f * inst->sizeScale, 7.0f, 0.14f);
             }
             continue;
+        }
+
+        if (inst->launched && !inst->followThrough && inst->elapsed >= inst->castSecs + 0.22f) {
+            /* Thu (Beat 3): Rút kiếm vẩy ngang tạo dư chấn theo sau luồng kiếm khí */
+            inst->followThrough = true;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_thrust_into_slash", 0.36f);
         }
 
         int myId = (s_skillIndex >= 0) ? (s_skillIndex * 1000 + i) : (9100 + i);

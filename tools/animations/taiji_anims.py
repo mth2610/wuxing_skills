@@ -2,20 +2,140 @@
 """
 tools/animations/taiji_anims.py — Complete 30-Clip Tai Chi (Thái Cực Quyền) Library
 
-Combines Yang-style 24-form continuous silk-reeling flow (Triền Ti Kình) with Chen-style
-rooted Fajin bursts, built on rig_core.py with:
-  - True C2 Catmull-Rom continuous arcs ("flow") and organic moving Zanshin holds
-  - Empty/Full (Hư Thực) weight transfer, waist-led kinetic chain & S-curve spine poise
-  - All 30 clips tuned to pass strict FK/anatomy verification (grounded footY=0.08,
-    virtual tipMinY > 0.25m, smooth wrist orientation without sudden 180-deg flips)
+Yang and Chen inspired game forms. Targets use meters, +Y up and +Z forward.
+The Taiji sampler transfers weight within the stance and solves the two empty
+hands from their forearms before baking ordinary Mixamo animation channels.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 from typing import List
+import math
+import numpy as np
 
-from .rig_core import AnimationClip, Keyframe, PoseSpec, sample_clip
+from .rig_core import (
+    ANKLE_GROUND_Y, GAME_MIXAMO_52, AnimationClip, Keyframe, PoseSpec,
+    build_hand_finger_quats, euler_yxz, mat_to_quat, quat_slerp,
+    rot_x, rot_y, rot_z, sample_clip, solve_pose, v_norm,
+)
+
+
+def _ramp(value):
+    u = float(np.clip(value, 0.0, 1.0))
+    return u * u * (3.0 - 2.0 * u)
+
+
+class TaijiClip(AnimationClip):
+    # Smoothing a solved support leg in quaternion space moves its ankle.
+    polish_root = False
+    polish_bones = range(1, 14)
+
+    def sample_pose(self, pose, state, time):
+        start = self.keyframes[0].pose
+        gait = "locomotion" in self.tags
+        spin = pose.feet_in_body_space
+        body = rot_y(pose.hips_yaw) if spin else np.eye(3)
+        initial_body = rot_y(start.hips_yaw) if spin else np.eye(3)
+        anchors = [initial_body @ foot for foot in (start.l_foot_pos, start.r_foot_pos)]
+        feet = [body @ foot for foot in (pose.l_foot_pos, pose.r_foot_pos)]
+        lift = [_ramp((f[1] - ANKLE_GROUND_Y) / 0.20) for f in feet]
+        shift = np.zeros(3)
+        if not gait:
+            # Roll loads the opposite leg. A chambered kick places the pelvis
+            # over its support ankle before the free leg reaches full height.
+            shift = (anchors[1] - anchors[0]) * (pose.hips_roll - start.hips_roll) * 0.034
+            support = lift[1] - lift[0]
+            shift = shift * (1.0 - abs(support)) + abs(support) * anchors[0 if support > 0 else 1]
+            shift[1] = 0.0
+
+        pitch = pose.hips_pitch * 0.68
+        hips_rotation = euler_yxz(pose.hips_yaw, pitch, pose.hips_roll)
+        hip_y = pose.hips_y
+        targets = {}
+        air_weights = []
+        for i, (side, thigh) in enumerate((("l", 14), ("r", 17))):
+            foot = feet[i].copy()
+            yaw = getattr(pose, side + "_foot_yaw") + (pose.hips_yaw if spin else 0.0)
+            if not gait:
+                free = _ramp((foot[1] - ANKLE_GROUND_Y) / 0.085)
+                swing = foot + (shift if spin else 0)
+                foot[[0, 2]] = ((1 - free) * anchors[i] + free * swing)[[0, 2]]
+                if "pu_bu" in self.tags and i == 0:
+                    # This foot steps wide, lands, then lifts to return to guard.
+                    foot = feet[i].copy()
+                if spin and i == 0:
+                    # Turn around the supporting ankle, including the settle.
+                    foot = anchors[0].copy()
+                foot -= shift
+            foot[1] = max(ANKLE_GROUND_Y, foot[1])
+            hip_offset = hips_rotation @ GAME_MIXAMO_52[thigh][3]
+            horizontal = np.linalg.norm((foot - hip_offset)[[0, 2]])
+            if foot[1] < 0.18:
+                ceiling = foot[1] - hip_offset[1] + math.sqrt(max(0, 0.81**2 - horizontal**2))
+                hip_y = min(hip_y, ceiling)
+            targets[side + "_foot_pos"] = tuple(foot)
+            targets[side + "_foot_yaw"] = yaw
+            air_weights.append(_ramp((foot[1] - 0.17) / 0.35))
+
+        for side, thigh in (("l", 14), ("r", 17)):
+            # The knee bends in the plane of the instep even when the ankle
+            # rises above the hip. A fixed forward pole folds over at that point.
+            foot = np.array(targets[side + "_foot_pos"])
+            hip = np.array([0, hip_y, 0]) + hips_rotation @ GAME_MIXAMO_52[thigh][3]
+            forward = rot_y(targets[side + "_foot_yaw"])[:, 2]
+            axis = foot - hip
+            bend = -axis[1] * forward + np.array([0, np.dot(axis, forward), 0])
+            targets[side + "_knee_pole"] = tuple(hip + v_norm(bend))
+
+        grounded = replace(pose, **targets, hips_y=hip_y, hips_pitch=pitch,
+                           torso_pitch=pose.torso_pitch * 0.65, feet_in_body_space=False,
+                           blade_dir=None, l_hand_dir=None, l_hand_pose="taiji_palm",
+                           r_hand_pose="taiji_palm")
+        hips, quats, _, frames = solve_pose(grounded)
+        for forearm, hand, direction, dorsal in (
+            (8, 9, pose.l_hand_dir, pose.l_hand_up),
+            (12, 13, pose.blade_dir, pose.blade_edge),
+        ):
+            # Roll the forearm first. Flexion and side bend then act in the
+            # palm frame, independently of the sword attachment transform.
+            fore = frames[forearm]
+            roll = rot_y(65.0 * np.dot(fore[:, 0], body @ dorsal))
+            quats[forearm] = mat_to_quat(frames[forearm - 1].T @ fore @ roll)
+            aim = (fore @ roll).T @ v_norm(body @ direction)
+            quats[hand] = mat_to_quat(rot_x(40.0 * aim[2]) @ rot_z(-16.0 * aim[0]))
+        neutral = mat_to_quat(rot_x(-18 if "heel_kick" in self.tags else 12))
+        for foot, air in zip((16, 19), air_weights):
+            # In flight the instep follows the shin. Keep some authored pitch
+            # to distinguish the flexed heel kick from the extended lotus foot.
+            quats[foot] = quat_slerp(quats[foot], neutral, air * 0.86)
+        self._shape_fingers(quats, time, state)
+        return hips + shift, quats
+
+    def _shape_fingers(self, quats, time, state):
+        hook = "single_whip" in self.tags or "pu_bu" in self.tags
+        twin = "twin_fist" in self.tags
+        if not (hook or twin or "punch" in self.tags or "elbow" in self.tags):
+            return
+        gather = self.keyframes[1].t
+        release = self.keyframes[-2].t
+        amount = _ramp(time / gather) * _ramp((self.duration - time) / (self.duration - release))
+        for side, first in (("right", 35), ("left", 20)):
+            if side == "left" and not twin:
+                continue
+            if side not in state:
+                closed = build_hand_finger_quats(side, "fist")
+                if hook:
+                    # Gather the fingertips towards the thumb, keeping the
+                    # middle and distal joints softer than a closed fist.
+                    for digit, adduct in enumerate((9, 2, -6, -13), start=1):
+                        idx = 3 * digit
+                        closed[idx] = mat_to_quat(rot_z(adduct) @ rot_x(-55))
+                        closed[idx + 1] = mat_to_quat(rot_x(-45))
+                        closed[idx + 2] = mat_to_quat(rot_x(-25))
+                state[side] = closed
+            for j, target in enumerate(state[side]):
+                quats[first + j] = quat_slerp(quats[first + j], target, amount)
 
 
 # ==============================================================================
@@ -92,7 +212,7 @@ def make_taiji_idle() -> AnimationClip:
         r_hand_pos=(-0.19, 1.080, 0.33),
         l_hand_pos=(0.19, 1.235, 0.43),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_idle", slot="taiji_idle", duration=2.20, loop=True,
         tags=["taiji", "locomotion", "idle", "wuxia"],
         description="Serene Taiji Wuji-Peng breathing stance (Vô Cực Khởi Thức).",
@@ -150,7 +270,7 @@ def make_taiji_walk() -> AnimationClip:
         l_foot_pos=(0.13, 0.160, 0.02), l_knee_pole=(0.16, 0.48, 0.76), l_foot_yaw=4.0, l_foot_pitch=-4.0,
         r_foot_pos=(-0.13, 0.080, 0.01), r_knee_pole=(-0.15, 0.48, 0.62), r_foot_yaw=-3.0, r_foot_pitch=0.0,
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_walk", slot="taiji_walk", duration=1.15, loop=True,
         tags=["taiji", "locomotion", "walk", "wuxia"],
         description="Level-hips silent Taiji cat-step walk (Miêu Bộ Hành Vân).",
@@ -204,7 +324,7 @@ def make_taiji_run() -> AnimationClip:
         l_foot_pos=(0.13, 0.305, 0.12), l_knee_pole=(0.16, 0.62, 0.88), l_foot_yaw=3.0, l_foot_pitch=-10.0,
         r_foot_pos=(-0.13, 0.100, -0.08), r_knee_pole=(-0.16, 0.46, 0.56), r_foot_yaw=-2.0, r_foot_pitch=-10.0,
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_run", slot="taiji_run", duration=0.74, loop=True,
         tags=["taiji", "locomotion", "run", "khinh_cong"],
         description="Buoyant Taiji Khinh Công glide-run (Ngự Phong Khinh Bộ).",
@@ -232,7 +352,7 @@ def make_taiji_strafe_left() -> AnimationClip:
         l_foot_pos=(0.22, 0.080, 0.16), l_knee_pole=(0.28, 0.46, 0.72), l_foot_yaw=12.0,
         r_foot_pos=(-0.05, 0.140, -0.12), r_knee_pole=(-0.12, 0.48, 0.52), r_foot_yaw=-16.0, r_foot_pitch=-8.0,
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_strafe_left", slot="taiji_walk", duration=0.92, loop=True,
         tags=["taiji", "locomotion", "strafe", "left", "cloud_hands"],
         description="Cloud-Hands lock-on left sidestep (Vân Thủ Tả Bộ).",
@@ -262,7 +382,7 @@ def make_taiji_strafe_right() -> AnimationClip:
         l_foot_pos=(0.05, 0.140, 0.14), l_knee_pole=(0.12, 0.48, 0.72), l_foot_yaw=10.0, l_foot_pitch=-8.0,
         r_foot_pos=(-0.22, 0.080, -0.16), r_knee_pole=(-0.30, 0.46, 0.46), r_foot_yaw=-22.0,
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_strafe_right", slot="taiji_walk", duration=0.92, loop=True,
         tags=["taiji", "locomotion", "strafe", "right", "cloud_hands"],
         description="Cloud-Hands lock-on right sidestep (Vân Thủ Hữu Bộ).",
@@ -305,7 +425,7 @@ def make_taiji_peng_ward_off() -> AnimationClip:
         r_hand_pos=(0.04, 1.30, 0.49), blade_dir=(0.54, 0.36, 0.76),
         l_hand_pos=(0.22, 1.03, 0.30),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_peng_ward_off", slot="taiji_parry", duration=0.80, loop=False,
         tags=["taiji", "eight_gates", "peng", "ward_off", "parry"],
         description="Buoyant upward-expanding Ward-Off energy (Bằng Kình).",
@@ -345,7 +465,7 @@ def make_taiji_lu_rollback() -> AnimationClip:
         rollback, hips_y=0.842, hips_yaw=-46.0, hips_roll=4.5,
         r_hand_pos=(-0.40, 1.04, 0.00), l_hand_pos=(-0.08, 1.18, 0.25),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_lu_rollback", slot="taiji_parry", duration=0.85, loop=False,
         tags=["taiji", "eight_gates", "lu", "rollback", "parry"],
         description="Yielding spiral Rollback redirecting incoming force past hip (Lý Kình).",
@@ -385,7 +505,7 @@ def make_taiji_ji_press() -> AnimationClip:
         press_burst, hips_y=0.840, hips_pitch=11.0, torso_pitch=9.0,
         r_hand_pos=(0.02, 1.24, 0.51), l_hand_pos=(0.10, 1.22, 0.44),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_ji_press", slot="taiji_attack", duration=0.78, loop=False,
         tags=["taiji", "eight_gates", "ji", "press", "combo1"],
         description="Unified forward two-hand Press bursting from bow stance (Tế Kình).",
@@ -419,9 +539,9 @@ def make_taiji_an_push() -> AnimationClip:
         r_shoulder_lift=4.0, r_shoulder_fwd=26.0, l_shoulder_lift=4.0, l_shoulder_fwd=26.0,
         # Twin palms rise forward-up like a breaking tide!
         r_hand_pos=(-0.14, 1.22, 0.58), r_elbow_pole=(-0.48, 0.98, 0.20),
-        blade_dir=(0.04, 0.56, 0.83), blade_edge=(0.0, 0.83, -0.56),
+        blade_dir=(0.04, 0.90, 0.43), blade_edge=(0.0, 0.43, -0.90),
         l_hand_pos=(0.14, 1.22, 0.58), l_elbow_pole=(0.48, 0.98, 0.20),
-        l_hand_dir=(-0.04, 0.56, 0.83), l_hand_up=(0.0, 0.83, -0.56),
+        l_hand_dir=(-0.04, 0.90, 0.43), l_hand_up=(0.0, 0.43, -0.90),
         l_foot_pos=(0.16, 0.080, 0.34), l_knee_pole=(0.20, 0.44, 0.92),
         r_foot_pos=(-0.22, 0.080, -0.30),
     )
@@ -429,7 +549,7 @@ def make_taiji_an_push() -> AnimationClip:
         wave_surge, hips_y=0.840, hips_pitch=11.0, torso_pitch=10.0,
         r_hand_pos=(-0.20, 1.26, 0.54), l_hand_pos=(0.20, 1.26, 0.54),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_an_push", slot="taiji_heavy", duration=0.82, loop=False,
         tags=["taiji", "eight_gates", "an", "push", "knockback"],
         description="Ocean-wave sink-and-surge twin-palm Push (Án Kình).",
@@ -469,7 +589,7 @@ def make_taiji_cai_pluck() -> AnimationClip:
         pluck_drop, hips_y=0.805, hips_yaw=-38.0, hips_pitch=12.0,
         r_hand_pos=(-0.36, 0.90, 0.12), l_hand_pos=(0.02, 1.10, 0.35),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_cai_pluck", slot="taiji_parry", duration=0.75, loop=False,
         tags=["taiji", "eight_gates", "cai", "pluck", "control"],
         description="Sharp sinking downward-diagonal Pluck breaking opponent balance (Thái Kình).",
@@ -500,7 +620,7 @@ def make_taiji_lie_split() -> AnimationClip:
         torso_yaw=-18.0, torso_pitch=8.0, torso_roll=-4.5,
         r_shoulder_lift=10.0, r_shoulder_fwd=-8.0, l_shoulder_lift=-6.0, l_shoulder_fwd=12.0,
         # Explosive diagonal split: right whips high-right, left presses low-left
-        r_hand_pos=(-0.48, 1.44, 0.24), r_elbow_pole=(-0.68, 1.16, -0.10),
+        r_hand_pos=(-0.48, 1.44, 0.24), r_elbow_pole=(-0.60, 1.00, -0.04),
         blade_dir=(-0.74, 0.44, 0.51), blade_edge=(0.0, 0.76, -0.65),
         l_hand_pos=(0.42, 0.96, 0.28), l_elbow_pole=(0.64, 0.90, -0.06), l_hand_dir=(0.56, -0.26, 0.79),
         l_foot_pos=(0.18, 0.080, 0.28), r_foot_pos=(-0.22, 0.080, -0.26),
@@ -509,7 +629,7 @@ def make_taiji_lie_split() -> AnimationClip:
         split_burst, hips_y=0.865, hips_yaw=-36.0,
         r_hand_pos=(-0.49, 1.46, 0.22), l_hand_pos=(0.44, 0.98, 0.26),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_lie_split", slot="taiji_attack", duration=0.78, loop=False,
         tags=["taiji", "eight_gates", "lie", "split"],
         description="Explosive Yin-Yang diagonal Split rending opponent guard apart (Liệt Kình).",
@@ -517,7 +637,7 @@ def make_taiji_lie_split() -> AnimationClip:
         keyframes=[
             Keyframe(0.00, g0, "flow"),
             Keyframe(0.18, cross_coil, "flow"),
-            Keyframe(0.36, split_burst, "snap"),
+            Keyframe(0.36, split_burst, "flow"),
             Keyframe(0.54, split_drift, "flow"),
             Keyframe(0.78, g0, "flow"),
         ],
@@ -549,7 +669,7 @@ def make_taiji_zhou_elbow() -> AnimationClip:
         elbow_crash, hips_y=0.830, hips_yaw=26.0, hips_pitch=11.0,
         r_hand_pos=(0.10, 1.25, 0.30), r_elbow_pole=(-0.24, 1.20, 0.50),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_zhou_elbow", slot="taiji_attack", duration=0.72, loop=False,
         tags=["taiji", "eight_gates", "zhou", "elbow", "close_range"],
         description="Spiraling close-range Taiji elbow strike (Trửu Kình).",
@@ -557,7 +677,7 @@ def make_taiji_zhou_elbow() -> AnimationClip:
         keyframes=[
             Keyframe(0.00, g0, "flow"),
             Keyframe(0.16, coil, "flow"),
-            Keyframe(0.32, elbow_crash, "snap"),
+            Keyframe(0.32, elbow_crash, "flow"),
             Keyframe(0.48, elbow_drift, "flow"),
             Keyframe(0.72, g0, "flow"),
         ],
@@ -589,7 +709,7 @@ def make_taiji_kao_shoulder() -> AnimationClip:
         kao_ram, hips_y=0.795, hips_yaw=48.0, hips_roll=-8.0,
         torso_yaw=20.0, torso_roll=5.0,
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_kao_shoulder", slot="taiji_heavy", duration=0.78, loop=False,
         tags=["taiji", "eight_gates", "kao", "shoulder", "ram"],
         description="Rooted Taiji shoulder-flank ram (Kháo Kình / Thiết Sơn Kháo).",
@@ -635,7 +755,7 @@ def make_taiji_part_horse_mane() -> AnimationClip:
         part_mane, hips_y=0.835, hips_yaw=12.0,
         l_hand_pos=(0.14, 1.35, 0.52), r_hand_pos=(-0.33, 0.94, 0.10),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_part_horse_mane", slot="taiji_attack", duration=0.88, loop=False,
         tags=["taiji", "form", "part_mane", "combo2"],
         description="Parting the Wild Horse's Mane (Dã Mã Phân Tông) with fluid diagonal opening.",
@@ -674,7 +794,7 @@ def make_taiji_white_crane_wings() -> AnimationClip:
         crane_spread, hips_y=0.905,
         r_hand_pos=(-0.24, 1.69, 0.30), l_hand_pos=(0.30, 0.90, 0.24),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_white_crane_wings", slot="taiji_parry", duration=0.92, loop=False,
         tags=["taiji", "form", "crane", "parry", "counter"],
         description="White Crane Spreads Its Wings (Bạch Hạc Lượng Sí) in poised empty stance.",
@@ -716,7 +836,7 @@ def make_taiji_brush_knee_push() -> AnimationClip:
         brush_push, hips_y=0.830, hips_yaw=18.0,
         r_hand_pos=(-0.08, 1.24, 0.56), l_hand_pos=(0.32, 0.92, 0.24),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_brush_knee_push", slot="taiji_attack", duration=0.82, loop=False,
         tags=["taiji", "form", "brush_knee", "palm", "combo3"],
         description="Brush Knee and Twist Step (Lâu Tất Ảo Bộ) deflecting low while pushing forward.",
@@ -757,7 +877,7 @@ def make_taiji_single_whip() -> AnimationClip:
         whip_open, hips_y=0.835,
         r_hand_pos=(-0.51, 1.38, -0.12), l_hand_pos=(0.26, 1.34, 0.54),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_single_whip", slot="taiji_attack", duration=0.90, loop=False,
         tags=["taiji", "form", "single_whip", "whip"],
         description="Iconic Single Whip (Đơn Tiên) with right crane-beak hook and whipping left palm.",
@@ -802,7 +922,7 @@ def make_taiji_cloud_hands() -> AnimationClip:
         l_hand_pos=(0.04, 1.32, 0.42), l_elbow_pole=(0.46, 1.06, 0.12), l_hand_dir=(-0.28, 0.46, 0.84),
         l_foot_pos=(0.20, 0.080, 0.08), r_foot_pos=(-0.20, 0.080, -0.08),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_cloud_hands", slot="taiji_parry", duration=1.80, loop=True,
         tags=["taiji", "form", "cloud_hands", "parry", "loop"],
         description="Continuous waist-driven Wave Hands Like Clouds (Vân Thủ Liên Hoàn).",
@@ -841,7 +961,7 @@ def make_taiji_high_pat_horse() -> AnimationClip:
         pat_high, hips_y=0.925,
         r_hand_pos=(-0.08, 1.48, 0.54), l_hand_pos=(0.23, 1.06, 0.22),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_high_pat_horse", slot="taiji_attack", duration=0.80, loop=False,
         tags=["taiji", "form", "high_pat", "palm"],
         description="High Pat on Horse (Cao Thám Mã) with left draw-pull and soaring high right palm.",
@@ -884,7 +1004,7 @@ def make_taiji_double_peaks_ears() -> AnimationClip:
         converge_temples, hips_y=0.880,
         r_hand_pos=(-0.16, 1.48, 0.48), l_hand_pos=(0.16, 1.48, 0.48),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_double_peaks_ears", slot="taiji_heavy", duration=0.86, loop=False,
         tags=["taiji", "form", "twin_fist", "stun"],
         description="Strike Opponent's Ears with Both Fists (Song Phong Quán Nhĩ) via wide converging arcs.",
@@ -932,7 +1052,7 @@ def make_taiji_deflect_parry_punch() -> AnimationClip:
         chui_punch, hips_y=0.832, hips_yaw=18.0,
         r_hand_pos=(-0.06, 1.15, 0.58),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_deflect_parry_punch", slot="taiji_attack", duration=0.95, loop=False,
         tags=["taiji", "form", "parry", "punch", "counter", "combo4"],
         description="Deflect, Parry and Punch (Ban Lan Chùy) 3-beat Taiji counter sequence.",
@@ -963,7 +1083,7 @@ def make_taiji_snake_creeps_down() -> AnimationClip:
         r_hand_pos=(-0.44, 1.24, -0.10), r_elbow_pole=(-0.64, 1.06, -0.34),
         blade_dir=(-0.74, 0.22, 0.64), blade_edge=(0.0, 0.95, -0.32),
         l_hand_pos=(0.14, 0.88, 0.30), l_elbow_pole=(0.50, 0.84, 0.02), l_hand_dir=(-0.10, -0.26, 0.96),
-        l_foot_pos=(0.24, 0.080, 0.34), l_knee_pole=(0.28, 0.42, 0.80), l_foot_yaw=16.0,
+        l_foot_pos=(0.35, 0.16, 0.27), l_knee_pole=(0.28, 0.42, 0.80), l_foot_yaw=16.0,
         r_foot_pos=(-0.22, 0.080, -0.24), r_knee_pole=(-0.34, 0.38, 0.28), r_foot_yaw=-34.0,
     )
     pu_bu_low = _guard(
@@ -974,7 +1094,7 @@ def make_taiji_snake_creeps_down() -> AnimationClip:
         blade_dir=(-0.78, 0.24, 0.58), blade_edge=(0.0, 0.92, -0.38),
         # Left palm snakes smoothly forward along inside of extended left leg!
         l_hand_pos=(0.24, 0.48, 0.44), l_elbow_pole=(0.52, 0.64, 0.14), l_hand_dir=(0.06, -0.14, 0.99),
-        l_foot_pos=(0.28, 0.080, 0.42), l_knee_pole=(0.30, 0.34, 0.72), l_foot_yaw=18.0,
+        l_foot_pos=(0.48, 0.080, 0.34), l_knee_pole=(0.30, 0.34, 0.72), l_foot_yaw=18.0,
         r_foot_pos=(-0.22, 0.080, -0.26), r_knee_pole=(-0.36, 0.34, 0.22), r_foot_yaw=-36.0,
     )
     rise_glide = _guard(
@@ -982,9 +1102,9 @@ def make_taiji_snake_creeps_down() -> AnimationClip:
         torso_yaw=8.0, torso_pitch=10.0, torso_roll=2.5,
         r_hand_pos=(-0.34, 1.12, 0.14), blade_dir=(-0.20, 0.30, 0.93),
         l_hand_pos=(0.16, 1.14, 0.52), l_elbow_pole=(0.50, 0.96, 0.18), l_hand_dir=(-0.10, 0.34, 0.93),
-        l_foot_pos=(0.18, 0.080, 0.32), r_foot_pos=(-0.20, 0.080, -0.22),
+        l_foot_pos=(0.32, 0.16, 0.28), r_foot_pos=(-0.20, 0.080, -0.22),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_snake_creeps_down", slot="taiji_dodge", duration=1.05, loop=False,
         tags=["taiji", "form", "low", "evade", "pu_bu"],
         description="Snake Creeps Down (Hạ Thức) deep low Pu-Bu evade rising into forward glide.",
@@ -992,7 +1112,8 @@ def make_taiji_snake_creeps_down() -> AnimationClip:
         keyframes=[
             Keyframe(0.00, g0, "flow"),
             Keyframe(0.22, drop_hook, "flow"),
-            Keyframe(0.46, pu_bu_low, "heavy_drop"),
+            Keyframe(0.41, pu_bu_low, "flow"),
+            Keyframe(0.54, replace(pu_bu_low, hips_y=0.595), "flow"),
             Keyframe(0.74, rise_glide, "flow"),
             Keyframe(1.05, g0, "flow"),
         ],
@@ -1008,23 +1129,23 @@ def make_taiji_golden_rooster() -> AnimationClip:
         l_foot_pos=(0.14, 0.080, 0.10), r_foot_pos=(-0.19, 0.080, -0.18),
     )
     rooster_apex = _guard(
-        hips_y=0.965, hips_yaw=10.0, hips_pitch=-3.0, hips_roll=-5.0,
+        hips_y=0.939, hips_yaw=10.0, hips_pitch=-3.0, hips_roll=-5.0,
         torso_yaw=6.0, torso_pitch=-4.0, torso_roll=4.5, head_pitch=-4.0,
         r_shoulder_lift=18.0, r_shoulder_fwd=16.0, l_shoulder_lift=-6.0, l_shoulder_fwd=6.0,
         # Right palm pierces skyward aligned directly above soaring right knee!
-        r_hand_pos=(-0.14, 1.68, 0.34), r_elbow_pole=(-0.44, 1.32, 0.22),
+        r_hand_pos=(-0.08, 1.64, 0.29), r_elbow_pole=(-0.44, 1.32, 0.22),
         blade_dir=(0.06, 0.92, 0.39), blade_edge=(0.0, 0.39, -0.92),
         l_hand_pos=(0.28, 0.96, 0.20), l_elbow_pole=(0.56, 0.94, -0.12), l_hand_dir=(0.12, -0.16, 0.98),
         # Standing tall on left leg, right knee spears high with relaxed dropped toes
         l_foot_pos=(0.14, 0.080, 0.04), l_knee_pole=(0.16, 0.52, 0.62), l_foot_yaw=10.0,
-        r_foot_pos=(-0.14, 0.620, 0.22), r_knee_pole=(-0.18, 1.04, 0.64), r_foot_yaw=-4.0, r_foot_pitch=-26.0,
+        r_foot_pos=(0.06, 0.620, 0.29), r_knee_pole=(-0.18, 1.04, 0.64), r_foot_yaw=-4.0, r_foot_pitch=-26.0,
     )
     rooster_poise = replace(
-        rooster_apex, hips_y=0.975,
-        r_hand_pos=(-0.14, 1.71, 0.33),
-        r_foot_pos=(-0.14, 0.640, 0.21), r_knee_pole=(-0.18, 1.06, 0.63),
+        rooster_apex, hips_y=0.945,
+        r_hand_pos=(-0.08, 1.66, 0.29),
+        r_foot_pos=(0.06, 0.640, 0.29), r_knee_pole=(-0.18, 1.06, 0.63),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_golden_rooster", slot="taiji_kick", duration=0.88, loop=False,
         tags=["taiji", "form", "knee", "balance", "golden_rooster"],
         description="Golden Rooster Stands on One Leg (Kim Kê Độc Lập) rising knee & upward palm.",
@@ -1060,14 +1181,14 @@ def make_taiji_heel_kick() -> AnimationClip:
         blade_dir=(-0.74, 0.30, 0.60), blade_edge=(0.0, 0.89, -0.45),
         l_hand_pos=(0.48, 1.32, 0.14), l_elbow_pole=(0.68, 1.12, -0.18), l_hand_dir=(0.74, 0.30, 0.60),
         l_foot_pos=(0.14, 0.080, 0.02), l_knee_pole=(0.18, 0.48, 0.60), l_foot_yaw=18.0,
-        r_foot_pos=(-0.06, 1.140, 0.72), r_knee_pole=(-0.12, 1.06, 0.56), r_foot_yaw=0.0, r_foot_pitch=24.0,
+        r_foot_pos=(0.02, 1.10, 1.008), r_knee_pole=(-0.12, 1.06, 0.56), r_foot_yaw=0.0, r_foot_pitch=24.0,
     )
     rechamber = replace(
         embrace_chamber, hips_y=0.905,
         r_hand_pos=(-0.24, 1.16, 0.32), l_hand_pos=(0.24, 1.24, 0.36),
         r_foot_pos=(-0.16, 0.460, 0.12), r_knee_pole=(-0.22, 0.86, 0.56),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_heel_kick", slot="taiji_kick", duration=0.82, loop=False,
         tags=["taiji", "form", "kick", "heel_kick"],
         description="Poised Taiji Separation Heel Kick (Đăng Cước) with spreading wing counterbalance.",
@@ -1110,7 +1231,7 @@ def make_taiji_lotus_kick_360() -> AnimationClip:
                   pitch=2.0, hroll=-7.0, tyaw=16.0, troll=5.5)
     # Lotus outer-crescent slap peak: right leg sweeps high-out across front as twin palms slap instep!
     p_slap = _lk(165.0, 0.945, (-0.06, 1.24, 0.54), (0.12, 1.26, 0.50),
-                 (0.14, 0.09, 0.04), (0.20, 0.50, 0.62), (-0.10, 1.18, 0.66), (-0.26, 1.14, 0.52),
+                 (0.14, 0.09, 0.04), (0.20, 0.50, 0.62), (-0.06, 1.18, 0.74), (-0.26, 1.14, 0.52),
                  pitch=-6.0, hroll=-11.0, tyaw=18.0, troll=8.5)
     p_spin2 = _lk(270.0, 0.895, (-0.34, 1.18, 0.28), (0.36, 1.24, 0.22),
                   (0.15, 0.08, 0.14), (0.22, 0.48, 0.70), (-0.22, 0.34, -0.06), (-0.28, 0.72, 0.46),
@@ -1120,7 +1241,7 @@ def make_taiji_lotus_kick_360() -> AnimationClip:
                    pitch=5.0, hroll=-1.5, tyaw=10.0, troll=1.0)
     p_end = _lk(340.0, 0.895, (-0.20, 1.06, 0.32), (0.18, 1.22, 0.42),
                 (0.16, 0.08, 0.20), (0.22, 0.46, 0.74), (-0.19, 0.08, -0.18), (-0.29, 0.46, 0.42), pitch=3.0)
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_lotus_kick_360", slot="taiji_kick", duration=1.02, loop=False,
         tags=["taiji", "form", "kick", "spin", "lotus", "360"],
         description="360-deg spinning Taiji Lotus Crescent Slap-Kick (Chuyển Thân Bãi Liên).",
@@ -1128,8 +1249,8 @@ def make_taiji_lotus_kick_360() -> AnimationClip:
         keyframes=[
             Keyframe(0.00, p0, "flow"),
             Keyframe(0.14, p_coil, "flow"),
-            Keyframe(0.30, p_spin1, "snap"),
-            Keyframe(0.48, p_slap, "snap"),
+            Keyframe(0.30, p_spin1, "flow"),
+            Keyframe(0.48, p_slap, "flow"),
             Keyframe(0.66, p_spin2, "flow"),
             Keyframe(0.84, p_settle, "flow"),
             Keyframe(1.02, p_end, "flow"),
@@ -1157,7 +1278,7 @@ def make_taiji_cannon_fist_fajin() -> AnimationClip:
         # Explosive Chen Fajin cannon fist blasts forward while left elbow snaps back (opposing whip)!
         r_hand_pos=(-0.02, 1.14, 0.63), r_elbow_pole=(-0.38, 0.98, 0.24),
         blade_dir=(0.00, 0.02, 1.00), blade_edge=(0.0, 1.0, 0.0),
-        l_hand_pos=(0.34, 1.12, -0.14), l_elbow_pole=(0.62, 1.06, -0.42), l_hand_dir=(0.42, 0.14, 0.90),
+        l_hand_pos=(0.28, 1.08, 0.10), l_elbow_pole=(0.58, 0.91, -0.14), l_hand_dir=(0.42, 0.14, 0.90),
         l_foot_pos=(0.16, 0.080, 0.36), l_knee_pole=(0.20, 0.42, 0.94),
         r_foot_pos=(-0.22, 0.080, -0.32), r_knee_pole=(-0.28, 0.38, 0.26),
     )
@@ -1165,7 +1286,7 @@ def make_taiji_cannon_fist_fajin() -> AnimationClip:
         fajin_erupt, hips_y=0.790, hips_yaw=26.0, hips_pitch=14.0,
         r_hand_pos=(-0.06, 1.16, 0.58), l_hand_pos=(0.30, 1.16, -0.06),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_cannon_fist_fajin", slot="taiji_heavy", duration=0.86, loop=False,
         tags=["taiji", "chen", "fajin", "punch", "finisher"],
         description="Chen-style silk-reeling Cannon Fist Fajin burst (Yểm Thủ Hồng Chùy).",
@@ -1173,7 +1294,7 @@ def make_taiji_cannon_fist_fajin() -> AnimationClip:
         keyframes=[
             Keyframe(0.00, g0, "flow"),
             Keyframe(0.24, silk_coil, "flow"),
-            Keyframe(0.38, fajin_erupt, "snap", tension=0.25),
+            Keyframe(0.38, fajin_erupt, "flow", tension=0.25),
             Keyframe(0.58, fajin_recoil, "flow"),
             Keyframe(0.86, g0, "flow"),
         ],
@@ -1223,7 +1344,7 @@ def make_taiji_yin_yang_domain() -> AnimationClip:
         unleash_sphere, hips_y=0.885,
         r_hand_pos=(-0.50, 1.32, 0.35), l_hand_pos=(0.50, 1.32, 0.35),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_yin_yang_domain", slot="taiji_cast", duration=1.35, loop=False,
         tags=["taiji", "skill", "qi", "domain", "ultimate"],
         description="Trace the Great Yin-Yang Taiji circle and unleash radial Qi domain (Thái Cực Lưỡng Nghi Đồ).",
@@ -1261,7 +1382,7 @@ def make_taiji_block_circle() -> AnimationClip:
         shield, hips_y=0.855,
         r_hand_pos=(0.02, 1.27, 0.43), l_hand_pos=(-0.02, 1.23, 0.46),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_block_circle", slot="taiji_block", duration=0.65, loop=False,
         tags=["taiji", "combat", "block", "defense"],
         description="Elastic circular Taiji dome guard (Hỗn Nguyên Thủ Thế).",
@@ -1293,7 +1414,7 @@ def make_taiji_dodge_spiral() -> AnimationClip:
         l_hand_pos=(0.24, 1.14, 0.28), l_hand_dir=(-0.14, 0.22, 0.97),
         l_foot_pos=(0.16, 0.080, 0.16), r_foot_pos=(-0.20, 0.080, -0.26),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_dodge_spiral", slot="taiji_dodge", duration=0.65, loop=False,
         tags=["taiji", "combat", "dodge", "back", "repulse_monkey"],
         description="Yielding circular Repulse-Monkey retreating evade (Bát Quái Thối Bộ).",
@@ -1343,7 +1464,7 @@ def make_taiji_closing_meditate() -> AnimationClip:
         l_hand_pos=(0.18, 1.06, 0.34), l_elbow_pole=(0.52, 0.94, 0.04),
         l_hand_dir=(-0.12, -0.10, 0.99), l_hand_up=(0.0, 0.995, 0.10),
     )
-    return AnimationClip(
+    return TaijiClip(
         name="taiji_closing_meditate", slot="meditate", duration=2.40, loop=True,
         tags=["taiji", "form", "qi", "meditate", "closing"],
         description="Serene Taiji Closing & Dan-Tian Qi circulation (Thu Thế Quy Nguyên).",
@@ -1399,4 +1520,4 @@ def build_all_taiji_clips(fps: int = 60) -> List[AnimationClip]:
         make_taiji_dodge_spiral,
         make_taiji_closing_meditate,
     ]
-    return [sample_clip(fn(), fps=fps) for fn in builders]
+    return [sample_clip(builder(), fps=fps) for builder in builders]

@@ -694,8 +694,11 @@
     return found || fallback;
   }
 
-  function computeHandFrame(handBone, charScale) {
+  function computeHandFrame(handBone, charScale, side) {
     if (!handBone) return null;
+    const isRight = side === 'right';
+    const s = isRight ? 1.0 : -1.0;
+
     let middle = null, firstChild = null;
     for (const c of handBone.children) {
       if (!c.name) continue;
@@ -704,8 +707,6 @@
       if (/middle1$/.test(n)) middle = c;
     }
 
-    // Bone/finger axis in hand-local space (for Wuxing humanoid / Mixamo Y-up bones, this is +Y,
-    // matching wardrobe_system.c + kiem_thuan_thien.glb where blade +Y aligns directly with RightHand +Y).
     let boneAxis = new THREE.Vector3(0, 1, 0);
     if (middle && middle.position.lengthSq() > 1e-6) {
       boneAxis.copy(middle.position).normalize();
@@ -717,16 +718,21 @@
 
     const upY = new THREE.Vector3(0, 1, 0);
     const localQuat = new THREE.Quaternion();
-    if (boneAxis.dot(upY) < 0.999) {
-      localQuat.setFromUnitVectors(upY, boneAxis);
-    }
-
-    // Palm center offset along boneAxis in hand-local units
     const worldScale = new THREE.Vector3();
     handBone.getWorldScale(worldScale);
     const avgScale = (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3 || 1;
-    const palmDistLocal = (0.055 * charScale) / avgScale;
-    const palmOffset = boneAxis.clone().multiplyScalar(palmDistLocal);
+    const k = charScale / avgScale;
+
+    let palmOffset;
+    if (boneAxis.dot(upY) > 0.92) {
+      // Exact Wuxing engine socket from assets/characters/item_catalog.json (kiem_thuan_thien):
+      // RightHand: pos=[-0.042, 0.130, -0.024], rot=[0, 0, +32 deg]; mirrored on LeftHand.
+      palmOffset = new THREE.Vector3(-0.042 * s * k, 0.130 * k, -0.024 * k);
+      localQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(32.0 * s));
+    } else {
+      localQuat.setFromUnitVectors(upY, boneAxis);
+      palmOffset = boneAxis.clone().multiplyScalar(0.11 * k);
+    }
 
     return { palmOffset, localQuat };
   }
@@ -752,8 +758,8 @@
 
     weaponSockets.right = findHandBone(modelRoot, 'right');
     weaponSockets.left = findHandBone(modelRoot, 'left');
-    weaponSockets.frames.right = computeHandFrame(weaponSockets.right, weaponSockets.charScale);
-    weaponSockets.frames.left = computeHandFrame(weaponSockets.left, weaponSockets.charScale);
+    weaponSockets.frames.right = computeHandFrame(weaponSockets.right, weaponSockets.charScale, 'right');
+    weaponSockets.frames.left = computeHandFrame(weaponSockets.left, weaponSockets.charScale, 'left');
 
     const rName = weaponSockets.right ? weaponSockets.right.name : 'none';
     const lName = weaponSockets.left ? weaponSockets.left.name : 'none';

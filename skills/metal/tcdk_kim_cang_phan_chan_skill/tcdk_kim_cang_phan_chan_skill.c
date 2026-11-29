@@ -15,6 +15,7 @@
 
 typedef struct {
     bool  active;
+    bool  roared;
     int   ownerAgentId;
     float elapsed;
     float duration;
@@ -87,8 +88,8 @@ void CastTcdkKimCangPhanChanSkill(int agentId, Vector3 startPos, Vector3 target,
     float pveMult   = (params.level > 1) ? (1.0f + 0.18f * (float)(params.level - 1)) : 1.0f;
     float shieldAmt = 30.0f * pveMult;
 
-    /* Khởi & Phát: Dựng dọc thanh kiếm trước ngực -> Giải CC, Khiên 30 HP (4s), Tăng tốc 25% (2.5s) */
-    Skill_RequestAnim(agentId, "wuxia_sword_block", 0.40f);
+    /* Khởi (Beat 1): Rút kiếm dựng thế phòng thủ -> Giải CC, Khiên 30 HP (4s), Tăng tốc 25% (2.5s) */
+    Skill_RequestAnim(agentId, "sword_equip_over_shoulder", 0.28f);
     Entity_Cleanse(agentId);
     Entity_AddShield(agentId, shieldAmt, 4.0f);
     Entity_AddModifier(agentId, 1.25f, 2.5f);
@@ -98,6 +99,7 @@ void CastTcdkKimCangPhanChanSkill(int agentId, Vector3 startPos, Vector3 target,
 
     KimCangMetalInst *inst = &s_inst[slot];
     inst->active            = true;
+    inst->roared            = false;
     inst->ownerAgentId      = agentId;
     inst->elapsed           = 0.0f;
     inst->duration          = 4.0f;
@@ -129,13 +131,22 @@ void UpdateTcdkKimCangPhanChanSkill(float dt, Vector3 enemyPos, float enemyRadiu
         Vector3 fwd = { sinf(owner->facingYaw), 0.0f, cosf(owner->facingYaw) };
         VFX_MetalParryGuard_SetTransform(inst->guardHandle, owner->position, fwd);
 
+        /* Phát (Beat 2): Chấn khí Kim Cang bùng phát hộ thân sau khi dựng kiếm */
+        if (!inst->roared && inst->elapsed >= 0.24f) {
+            inst->roared = true;
+            Skill_RequestAnim(inst->ownerAgentId, "sword_battlecry_taunt", 0.45f);
+        }
+
         /* Elastic parry deflect: up to 2 enemy projectiles at exact intercept point */
         if (inst->deflectsRemaining > 0) {
             CombatDeflectInfo defs[4];
             int broken = Combat_DeflectProjectilesInRadiusEx(owner->position, inst->radius,
                                                              inst->ownerAgentId, inst->deflectsRemaining, defs, 4);
             if (broken > 0) {
-                Skill_RequestAnim(inst->ownerAgentId, "wuxia_sword_riposte", 0.35f);
+                /* Phản đòn: Đỡ lần 1 vung cắt nhanh, đỡ lần 2 xoay người phản trảm */
+                const char *riposteClip = (inst->deflectsRemaining >= 2) ? "sword_slash_quick_cut" : "sword_slash_backhand_spin";
+                float riposteSecs = (inst->deflectsRemaining >= 2) ? 0.28f : 0.38f;
+                Skill_RequestAnim(inst->ownerAgentId, riposteClip, riposteSecs);
                 for (int d = 0; d < broken && inst->deflectsRemaining > 0; d++) {
                     inst->deflectsRemaining--;
                     Vector3 hitPt = defs[d].pos;
