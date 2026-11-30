@@ -55,6 +55,7 @@
 - **Symptom:** `run_rlvk_runtime_test.sh` passes but validation reports `VUID-vkDestroyDevice-device-05137` for compute objects.
 - **Cause:** `rlUnloadShader()` intentionally retains linked compute programs, while `rlglClose()` omitted their `compMod` and `computePipeline` cleanup in `rlvk_core.inl`.
 - **Rule:** every new device-owned object must have a shutdown destroy path, including objects deliberately retained by public API semantics. → HANDOFF §7.33
+- **Map entry logs retirement overflow and leaks GPU objects.** An active recording can exceed the initial retirement capacity. Grow the queue, drain it on its owning fence, and destroy framebuffers before their attachment views. → HANDOFF §7.36
 
 ### Perf traps
 - **Pre-draw buffer uploads take the synchronous load-time path unless the backend frame is explicitly active.** `rlvk_core.inl::rlvkUploadBuffer` uses arena copies inside an active frame; outside it, each upload allocates staging resources and waits for the graphics queue. Raylib `BeginDrawing()` and `ClearBackground()` alone leave Vulkan activation lazy. Call `rlvkBeginFrameCommands()` inside a balanced drawing pair before runtime uploads/compute and scene draws. The wait can charge previous rendering to an update timer. See the cross-cutting frame-scope rule in `ENGINE_LANDMINES.md`; regression: `compute_upload_draw`.
@@ -225,3 +226,4 @@ These are decisions, not accidents — don't "simplify" them away: driver quirks
 | 2026-10-04 | Codex | Rejected pipeline cache recovery | `rlvk_pipeline.inl`, headless runtime with isolated rejected disk blob | Ground-truth |
 | 2026-10-05 | Codex | Non-mip sampler LOD and physical mip generation | `rlvk_matrix.inl`, `rlvk_texture.inl`, `tests/rlvk_visual_test.c mipmap_filter` red/green validation | Ground-truth |
 | 2026-10-08 | Codex | Corrupt persisted pipeline cache startup abort | `rlvk_pipeline.inl`, `tests/rlvk_runtime_test.c`, preserved offending cache and captured MoltenVK stack | Ground-truth |
+| 2026-11-30 | Codex | Active-frame resource retirement overflow | `rlvk_platform.inl`, `tests/rlvk_runtime_test.c` and startup captures | Ground-truth |

@@ -52,7 +52,7 @@
 #ifndef RLVK_MAX_BUFFER_SLOTS
 #define RLVK_MAX_BUFFER_SLOTS 4096
 #endif
-// Deferred-destruction queue depth per frame-in-flight (objects released mid-recording)
+// Initial deferred-destruction capacity per frame slot. Bursts can grow the queue.
 #ifndef RLVK_MAX_DEAD_RESOURCES
 #define RLVK_MAX_DEAD_RESOURCES 512
 #endif

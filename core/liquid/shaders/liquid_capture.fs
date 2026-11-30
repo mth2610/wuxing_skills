@@ -12,5 +12,5 @@ uniform float u_materialId;
 
 void main() {
     float depth = clamp(gl_FragCoord.z, 0.0, 1.0);
-    finalColor = vec4(depth, 1.0, u_materialId, 1.0);
+    finalColor = vec4(depth, 1.0, max(u_materialId, 0.0), 1.0);
 }

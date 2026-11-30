@@ -53,6 +53,9 @@ GameMode GameScreen_GetMode(void);
 void GameScreen_SetExploreRealm(int realmId);
 int  GameScreen_GetExploreRealm(void);
 
+// Drive the normal input path with a repeatable route during offline Explore.
+void GameScreen_SetBenchmarkReplay(bool enabled);
+
 // Called once at startup (alongside InitSandbox) — does not re-run per
 // screen-switch, matching how InitSandbox itself is only called once.
 // Resets the match (state → GAME_ARENA_INTRO, player at the arena spawn).

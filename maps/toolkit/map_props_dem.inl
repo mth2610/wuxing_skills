@@ -47,6 +47,12 @@ unsigned int MapProp_GetSkipMask(void)
         mask |= MAP_SKIP_GRADE;
     if (strstr(env, "cliff"))
         mask |= MAP_SKIP_CLIFF;
+    if (strstr(env, "meadow"))
+        mask |= MAP_SKIP_MEADOW;
+    if (strstr(env, "trees"))
+        mask |= MAP_SKIP_TREES;
+    if (strstr(env, "vegetationdepth"))
+        mask |= MAP_SKIP_VEGETATION_DEPTH;
 
     return mask;
 }
@@ -329,12 +335,15 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
     if (!ctx || (ctx->skipMask & MAP_SKIP_SHADOWCASTERS))
         return;
 
-    if (ctx->flora && !(ctx->skipMask & MAP_SKIP_FLORA))
-        MapProp_DrawFloraShadowCasters(ctx->flora);
+    if (!(ctx->skipMask & (MAP_SKIP_FLORA | MAP_SKIP_VEGETATION_DEPTH)))
+    {
+        if (ctx->flora)
+            MapProp_DrawFloraShadowCasters(ctx->flora);
 
-    if (ctx->trees && ctx->trees->ready && !(ctx->skipMask & MAP_SKIP_FLORA))
-        MapProp_DrawTreeSystemShadowCasters(ctx->trees, depthShader,
-                                            (float)GetTime(), (Vector2){1.0f, 0.0f}, 1.0f);
+        if (ctx->trees && ctx->trees->ready)
+            MapProp_DrawTreeSystemShadowCasters(ctx->trees, depthShader,
+                                               (float)MapProp_GetRenderTime(), (Vector2){1.0f, 0.0f}, 1.0f);
+    }
 
     if (ctx->ores)
         MapProp_DrawOreShadowCasters((MapOreSystem *)ctx->ores, depthShader);

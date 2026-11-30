@@ -1347,7 +1347,13 @@ bool PlayerWardrobe_LoadFromFile(PlayerWardrobe *pw, const char *filePath)
 static PlayerWardrobe s_globalWardrobe;
 static ModularInstance s_globalModularInst;
 static bool s_globalWardrobeInitialized = false;
+static bool s_globalPersistenceEnabled = true;
 static char s_globalSavePath[256] = WARDROBE_DEFAULT_SAVE_PATH;
+
+void Wardrobe_SetGlobalPersistenceEnabled(bool enabled)
+{
+    s_globalPersistenceEnabled = enabled;
+}
 
 void Wardrobe_InitGlobal(const char *savePath)
 {
@@ -1376,7 +1382,8 @@ void Wardrobe_InitGlobal(const char *savePath)
     else
     {
         PlayerWardrobe_Init(&s_globalWardrobe, "Hero_Player");
-        PlayerWardrobe_SaveToFile(&s_globalWardrobe, s_globalSavePath);
+        if (s_globalPersistenceEnabled)
+            PlayerWardrobe_SaveToFile(&s_globalWardrobe, s_globalSavePath);
     }
 
     if (!PlayerWardrobe_ApplyToInstance(&s_globalWardrobe, &s_globalModularInst))
@@ -1403,7 +1410,8 @@ bool Wardrobe_SaveGlobal(void)
 {
     if (!s_globalWardrobeInitialized)
         return false;
-    return PlayerWardrobe_SaveToFile(&s_globalWardrobe, s_globalSavePath);
+    return !s_globalPersistenceEnabled ||
+           PlayerWardrobe_SaveToFile(&s_globalWardrobe, s_globalSavePath);
 }
 
 bool Wardrobe_ApplyGlobal(void)

@@ -5,10 +5,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LIQUID_CAPTURE_CPU_VERTEX_CAPACITY (LIQUID_CAPTURE_CPU_MAX_INSTANCES*6)
+#define LIQUID_CAPTURE_CPU_VERTEX_CAPACITY (LIQUID_CAPTURE_CPU_MAX_INSTANCES * 6)
 /* rlvk's canonical mesh streams have fixed strides. Keep planar attributes in
  * one persistent buffer; an interleaved stride is not a supported backend path. */
-typedef struct LiquidCaptureCPUVertices {
+typedef struct LiquidCaptureCPUVertices
+{
     Vector3 position[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
     Vector2 ndc[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
     Vector3 center[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
@@ -27,7 +28,8 @@ static Texture2D s_frontDepth;
 
 void LiquidCaptureCPU_SetFrontDepth(Texture2D frontDepth) { s_frontDepth = frontDepth; }
 
-static struct {
+static struct
+{
     int projection, inverseProjection, viewToWorld, orthographic, backDepth, frontDepth, matchMaterial;
 } s_uniform;
 
@@ -39,10 +41,12 @@ static void LiquidCaptureCPU_Attribute(unsigned int location, int components, si
 
 bool LiquidCaptureCPU_Init(void)
 {
-    if (s_ready) return true;
+    if (s_ready)
+        return true;
     s_shader = ResourceManager_LoadShader("core/liquid/shaders/liquid_capture_ellipsoid.vs",
                                           "core/liquid/shaders/liquid_capture_ellipsoid.fs");
-    if (!s_shader.id || s_shader.id == rlGetShaderIdDefault()) return false;
+    if (!s_shader.id || s_shader.id == rlGetShaderIdDefault())
+        return false;
     s_uniform.projection = GetShaderLocation(s_shader, "u_projection");
     s_uniform.inverseProjection = GetShaderLocation(s_shader, "u_inverseProjection");
     s_uniform.viewToWorld = GetShaderLocation(s_shader, "u_viewToWorld");
@@ -54,10 +58,12 @@ bool LiquidCaptureCPU_Init(void)
         s_uniform.viewToWorld < 0 || s_uniform.orthographic < 0 || s_uniform.backDepth < 0)
         return false;
     s_vao = rlLoadVertexArray();
-    if (!s_vao) return false;
+    if (!s_vao)
+        return false;
     rlEnableVertexArray(s_vao);
     s_vbo = rlLoadVertexBuffer(NULL, sizeof(s_vertices), true);
-    if (!s_vbo) {
+    if (!s_vbo)
+    {
         rlDisableVertexArray();
         rlUnloadVertexArray(s_vao);
         s_vao = 0;
@@ -78,12 +84,31 @@ bool LiquidCaptureCPU_Init(void)
 
 void LiquidCaptureCPU_Unload(void)
 {
-    if (s_vbo) rlUnloadVertexBuffer(s_vbo);
-    if (s_vao) rlUnloadVertexArray(s_vao);
+    if (s_vbo)
+        rlUnloadVertexBuffer(s_vbo);
+    if (s_vao)
+        rlUnloadVertexArray(s_vao);
     s_vbo = s_vao = 0;
     s_shader = (Shader){0};
+    s_frontDepth = (Texture2D){0};
+    s_orthographic = 0;
     s_ready = false;
     s_preparedCount = s_vertexCount = 0;
+}
+
+static inline bool LiquidCaptureCPU_UnprojectCornerZ0(Vector4 rx, Vector4 ry, Vector3 *outView)
+{
+    float w = rx.w + ry.w;
+    if (!isfinite(w) || fabsf(w) <= 1e-20f)
+        return false;
+    float invW = 1.0f / w;
+    float vx = (rx.x + ry.x) * invW;
+    float vy = (rx.y + ry.y) * invW;
+    float vz = (rx.z + ry.z) * invW;
+    if (!isfinite(vx) || !isfinite(vy) || !isfinite(vz))
+        return false;
+    *outView = (Vector3){vx, vy, vz};
+    return true;
 }
 
 int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int count,
@@ -93,48 +118,79 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
      * Unproject the 4 unique corners once per instance and index {0,1,2, 0,2,3}. */
     static const int triCorner[6] = {0, 1, 2, 0, 2, 3};
     s_preparedCount = s_vertexCount = 0;
-    if (!s_ready || !instances || count <= 0) return 0;
-    if (count > LIQUID_CAPTURE_CPU_MAX_INSTANCES) count = LIQUID_CAPTURE_CPU_MAX_INSTANCES;
+    if (!s_ready || !instances || count <= 0)
+        return 0;
+    if (count > LIQUID_CAPTURE_CPU_MAX_INSTANCES)
+        count = LIQUID_CAPTURE_CPU_MAX_INSTANCES;
+
     s_projection = projection;
     s_inverseProjection = MatrixInvert(projection);
     s_viewToWorld = MatrixInvert(view);
     s_orthographic = fabsf(projection.m15 - 1.0f) < 1e-6f;
 
-    for (int i = 0; i < count; ++i) {
+    /* Precompute viewProj = projection * view and z=0 inverse-projection columns once per frame. */
+    Matrix viewProj = LiquidCaptureCPU_MulMat4(projection, view);
+    Vector4 invCol0 = {s_inverseProjection.m0, s_inverseProjection.m1,
+                       s_inverseProjection.m2, s_inverseProjection.m3};
+    Vector4 invCol1 = {s_inverseProjection.m4, s_inverseProjection.m5,
+                       s_inverseProjection.m6, s_inverseProjection.m7};
+    Vector4 invCol3 = {s_inverseProjection.m12, s_inverseProjection.m13,
+                       s_inverseProjection.m14, s_inverseProjection.m15};
+
+    for (int i = 0; i < count; ++i)
+    {
         const LiquidCaptureCPUInstance *instance = &instances[i];
-        if (instance->radii.x <= 1e-5f || instance->radii.y <= 1e-5f || instance->radii.z <= 1e-5f)
+        if (!LiquidCaptureCPU_ValidRadii(instance->radii) ||
+            instance->radii.x <= 1e-5f || instance->radii.y <= 1e-5f || instance->radii.z <= 1e-5f)
             continue;
+
         Vector4 bounds;
-        if (!LiquidCaptureCPU_ProjectBounds(instance->position, instance->radii,
-                                            view, projection, &bounds))
+        if (!LiquidCaptureCPU_ProjectBoundsVP(instance->position, instance->radii,
+                                              viewProj, &bounds))
+            continue;
+
+        Vector4 rx0 = {bounds.x * invCol0.x + invCol3.x,
+                       bounds.x * invCol0.y + invCol3.y,
+                       bounds.x * invCol0.z + invCol3.z,
+                       bounds.x * invCol0.w + invCol3.w};
+        Vector4 rx1 = {bounds.z * invCol0.x + invCol3.x,
+                       bounds.z * invCol0.y + invCol3.y,
+                       bounds.z * invCol0.z + invCol3.z,
+                       bounds.z * invCol0.w + invCol3.w};
+        Vector4 ry0 = {bounds.y * invCol1.x, bounds.y * invCol1.y,
+                       bounds.y * invCol1.z, bounds.y * invCol1.w};
+        Vector4 ry1 = {bounds.w * invCol1.x, bounds.w * invCol1.y,
+                       bounds.w * invCol1.z, bounds.w * invCol1.w};
+
+        Vector3 cornerView[4];
+        if (!LiquidCaptureCPU_UnprojectCornerZ0(rx0, ry0, &cornerView[0]) ||
+            !LiquidCaptureCPU_UnprojectCornerZ0(rx1, ry0, &cornerView[1]) ||
+            !LiquidCaptureCPU_UnprojectCornerZ0(rx1, ry1, &cornerView[2]) ||
+            !LiquidCaptureCPU_UnprojectCornerZ0(rx0, ry1, &cornerView[3]))
             continue;
 
         Vector2 cornerNDC[4] = {
             {bounds.x, bounds.y},
             {bounds.z, bounds.y},
             {bounds.z, bounds.w},
-            {bounds.x, bounds.w}
-        };
-        Vector3 cornerView[4];
-        bool valid = true;
-        for (int c = 0; c < 4; ++c) {
-            if (!LiquidCaptureCPU_UnprojectNDC(s_inverseProjection,
-                                               (Vector3){cornerNDC[c].x, cornerNDC[c].y, 0.0f},
-                                               &cornerView[c])) {
-                valid = false;
-                break;
-            }
-        }
-        if (!valid) continue;
+            {bounds.x, bounds.w}};
 
-        Vector4 center = LiquidCaptureCPU_Transform4(view,
-            (Vector4){instance->position.x, instance->position.y, instance->position.z, 1.0f});
-        Vector3 centerView = {center.x, center.y, center.z};
+        Vector3 p = instance->position;
+        Vector3 centerView = {
+            view.m0 * p.x + view.m4 * p.y + view.m8 * p.z + view.m12,
+            view.m1 * p.x + view.m5 * p.y + view.m9 * p.z + view.m13,
+            view.m2 * p.x + view.m6 * p.y + view.m10 * p.z + view.m14};
         Vector4 radii4 = {instance->radii.x, instance->radii.y, instance->radii.z, 0.0f};
-        unsigned char matId = (unsigned char)instance->material;
+        int matClamped = instance->material;
+        if (matClamped < 0)
+            matClamped = 0;
+        if (matClamped > 255)
+            matClamped = 255;
+        unsigned char matId = (unsigned char)matClamped;
 
         int base = s_vertexCount;
-        for (int vertex = 0; vertex < 6; ++vertex) {
+        for (int vertex = 0; vertex < 6; ++vertex)
+        {
             int c = triCorner[vertex];
             int v = base + vertex;
             s_vertices.position[v] = cornerView[c];
@@ -150,10 +206,12 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
         s_preparedCount++;
     }
 
-    if (s_vertexCount > 0) {
-        /* Avoid uploading the entire max-capacity planar struct when only a small
-         * fraction of instances are active; update active planar sub-ranges instead. */
-        if (s_vertexCount * 2 < LIQUID_CAPTURE_CPU_VERTEX_CAPACITY) {
+    if (s_vertexCount > 0)
+    {
+        /* Upload only active planar sub-ranges unless nearly full, keeping
+         * staging bandwidth minimal even at 4096-instance capacity. */
+        if (s_vertexCount * 4 < LIQUID_CAPTURE_CPU_VERTEX_CAPACITY * 3)
+        {
             int n = s_vertexCount;
             rlUpdateVertexBuffer(s_vbo, s_vertices.position, n * (int)sizeof(Vector3),
                                  (int)offsetof(LiquidCaptureCPUVertices, position));
@@ -165,7 +223,9 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
                                  (int)offsetof(LiquidCaptureCPUVertices, material));
             rlUpdateVertexBuffer(s_vbo, s_vertices.radii, n * (int)sizeof(Vector4),
                                  (int)offsetof(LiquidCaptureCPUVertices, radii));
-        } else {
+        }
+        else
+        {
             rlUpdateVertexBuffer(s_vbo, &s_vertices, sizeof(s_vertices), 0);
         }
     }
@@ -174,7 +234,8 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
 
 void LiquidCaptureCPU_Draw(bool backDepth)
 {
-    if (!s_ready || s_vertexCount <= 0) return;
+    if (!s_ready || s_vertexCount <= 0)
+        return;
     rlDrawRenderBatchActive();
     BeginShaderMode(s_shader);
     SetShaderValueMatrix(s_shader, s_uniform.projection, s_projection);
@@ -190,13 +251,15 @@ void LiquidCaptureCPU_Draw(bool backDepth)
     if (s_uniform.frontDepth >= 0)
         SetShaderValue(s_shader, s_uniform.frontDepth, &slot, SHADER_UNIFORM_INT);
     rlActiveTextureSlot(0);
-    if (match > 0.5f) rlEnableTexture(s_frontDepth.id);
+    if (match > 0.5f)
+        rlEnableTexture(s_frontDepth.id);
     rlEnableShader(s_shader.id);
     rlEnableVertexArray(s_vao);
     rlDrawVertexArray(0, s_vertexCount);
     rlDisableVertexArray();
     rlDisableShader();
-    if (match > 0.5f) rlDisableTexture();
+    if (match > 0.5f)
+        rlDisableTexture();
     EndShaderMode();
 }
 

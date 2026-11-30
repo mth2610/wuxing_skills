@@ -107,6 +107,8 @@ typedef struct {
 // -----------------------------------------------------------------------------
 
 void ModularSystem_Init(void);
+// Share one cloth/weapon-trail step across the render passes of this frame.
+void ModularSystem_BeginFrame(uint64_t frameId, float rawDelta);
 void ModularSystem_Shutdown(void);
 
 // Registers an item (body, clothing, weapon, hat) into the library

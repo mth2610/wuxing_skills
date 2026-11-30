@@ -1044,26 +1044,23 @@ void MapProp_UpdateFloraSystem(MapFloraSystem *flora, Vector3 cameraTarget, floa
     }
 }
 
-void MapProp_DrawFloraSystem(MapFloraSystem *flora)
+void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int skipMask)
 {
     if (!flora || !flora->ready)
         return;
 
-    if (flora->valleyGrassCount > 0)
+    if (!(skipMask & MAP_SKIP_MEADOW))
     {
-        MapProp_DrawMeadow(&flora->valleyMeadow, (Vector3){0}, flora->time,
-                           flora->windDirection, flora->windStrength);
-    }
-    if (flora->reedCount > 0)
-    {
+        if (flora->valleyGrassCount > 0)
+            MapProp_DrawMeadow(&flora->valleyMeadow, (Vector3){0}, flora->time,
+                               flora->windDirection, flora->windStrength);
         // Keep windStrength <= 0.12f so reeds use the fast 32x32 GPU wind cache
-        MapProp_DrawMeadow(&flora->reedMeadow, (Vector3){0}, flora->time,
-                           flora->windDirection, 0.095f);
-    }
-    if (flora->pampasCount > 0)
-    {
-        MapProp_DrawMeadow(&flora->pampasMeadow, (Vector3){0}, flora->time,
-                           flora->windDirection, 0.088f);
+        if (flora->reedCount > 0)
+            MapProp_DrawMeadow(&flora->reedMeadow, (Vector3){0}, flora->time,
+                               flora->windDirection, 0.095f);
+        if (flora->pampasCount > 0)
+            MapProp_DrawMeadow(&flora->pampasMeadow, (Vector3){0}, flora->time,
+                               flora->windDirection, 0.088f);
     }
     if (flora->coLauCount > 0 && flora->coLauField.ready)
     {
@@ -1080,6 +1077,11 @@ void MapProp_DrawFloraSystem(MapFloraSystem *flora)
         MapProp_DrawShrubSystem(&flora->shrubs, (Vector3){0}, flora->time,
                                 flora->windDirection, flora->windStrength);
     }
+}
+
+void MapProp_DrawFloraSystem(MapFloraSystem *flora)
+{
+    MapProp_DrawFloraSystemWithSkipMask(flora, 0);
 }
 
 void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)

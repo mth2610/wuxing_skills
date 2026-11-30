@@ -35,7 +35,13 @@ bool GameScreen_RequestedBackToMenu(void);
 typedef enum { GAME_MODE_BOSS = 0, GAME_MODE_TEAM_BATTLE } GameMode;
 void GameScreen_SetMode(GameMode mode);
 GameMode GameScreen_GetMode(void);
+void GameScreen_SetBenchmarkReplay(bool enabled);
 ```
+
+Set the replay option before `GameScreen_Init`. In `game_screen.c`, offline
+Explore uses scripted idle, traversal, camera orbit and combat inputs after the
+intro. The benchmark loop in `main.c` supplies a fixed raw delta and records
+wall-clock frame times.
 
 ### 2b. GAME_MODE_TEAM_BATTLE (Phase A3 — PvP 1v1 → 4v4)
 
@@ -138,6 +144,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-11-30 | Codex | Offline Explore benchmark replay | `game_screen.c`, `main.c` | Ground-truth |
 | 2026-07-20 | Claude | Doc migration: moved from root `game/docs/API.md` to `game/docs/API.md` per `DOC_ARCHITECTURE.md` (no content restructuring — see open note below) | root `game/docs/API.md` (read directly) | Ground-truth |
 
 <!-- TODO(doc-accuracy, not in migration scope): §5 "Explicitly NOT in this

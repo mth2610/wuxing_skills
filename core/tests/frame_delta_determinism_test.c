@@ -120,8 +120,8 @@ int main(void)
                       "the frame delta must have a single publisher");
     failed += Require(mainC, "TimeFX_SetRawDelta(rawDt)",
                       "main.c must publish the delta it pins, or the pin reaches nothing");
-    failed += Require(mainC, "headlessFixedStep ? (1.0f / 60.0f) : GetFrameTime()",
-                      "the headless paths must still pin the step to 1/60");
+    failed += Require(mainC, "(headlessFixedStep || benchmarkReplay) ? (1.0f / 60.0f) : GetFrameTime()",
+                      "headless captures and gameplay replays must pin the raw step to 1/60");
     /* A pinned clock is only HALF of reproducibility. raylib seeds its RNG from
      * time(NULL) in InitWindow, so Random01() — particle jitter, lifetime, size
      * — walks a different sequence every run. With the step pinned but the RNG
@@ -138,8 +138,8 @@ int main(void)
                       "libc's rand() is a second stream and needs its own seed");
     failed += Require(timeFxH, "float TimeFX_Elapsed(void)",
                       "animation phase needs a pinned elapsed clock too");
-    failed += Require(mainC, "TimeFX_SetDeterministic(headlessMode)",
-                      "capture mode must be announced to wall-clock-driven gates");
+    failed += Require(mainC, "TimeFX_SetDeterministic(headlessMode || benchmarkReplay)",
+                      "capture and replay modes must be announced to wall-clock-driven gates");
     /* The third leg. A gate that sheds load on wall-clock frame cost decides
      * differently between two runs, so the CONTENT changes — the capture is
      * irreproducible even with time and RNG both pinned. */

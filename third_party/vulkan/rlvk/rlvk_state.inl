@@ -36,6 +36,13 @@ typedef struct rlvkDeadResource
     VkFramebuffer framebuffer; // Cached framebuffer evicted with a dying view
 } rlvkDeadResource;
 
+typedef struct rlvkDeadResourceQueue
+{
+    rlvkDeadResource *items;
+    size_t count;
+    size_t capacity;
+} rlvkDeadResourceQueue;
+
 typedef struct rlvkTextureSlot
 {
     VkImage image;
@@ -371,7 +378,6 @@ typedef struct rlvkData
         bool depthResolve; // the open scope resolves MSAA depth into a 1x depth attachment
         bool flipY;
     } scope;
-    int deadResourceCount[RLVK_FRAME_INDEX_COUNT];
     int pipelineCount;    // entries used in pipelines[]
     int renderPassCount;  // entries used in renderPasses[]
     int framebufferCount; // entries used in framebuffers[]
@@ -424,7 +430,7 @@ typedef struct rlvkData
     VkImage interImage[RLVK_FRAME_INDEX_COUNT]; // 1x UNMIRRORED color target (flip-blitted to swapchain)
     VkImageView interView[RLVK_FRAME_INDEX_COUNT];
     VkDeviceMemory interMemory[RLVK_FRAME_INDEX_COUNT];
-    rlvkDeadResource deadResources[RLVK_FRAME_INDEX_COUNT][RLVK_MAX_DEAD_RESOURCES]; // deferred destruction, fence-gated
+    rlvkDeadResourceQueue deadResources[RLVK_FRAME_INDEX_COUNT];                     // deferred destruction, fence-gated
     rlvkPipelineEntry pipelines[RLVK_MAX_PIPELINES];                                 // cached pipelines by baked-state key
     u64 pipelineHashes[RLVK_MAX_PIPELINES];                                          // 64-bit hash pre-filter for fast cache lookup
     rlvkRenderPassEntry renderPasses[RLVK_MAX_RENDER_PASSES];                        // cached render passes by scope-shape key
@@ -607,6 +613,7 @@ static rlvkProfileScope s_profileScopes[RLVK_MAX_FRAMEBUFFER_SLOTS];
 static u64 s_profileUboUploads, s_profileUboBytes, s_profileDispatches, s_profileDescriptors;
 static u64 s_profileTextureUploads, s_profileTextureBytes, s_profileTextureAsync;
 static u64 s_profileUniformSkipped;
+static size_t s_profileRetirementPeak, s_profileRetirementGrowths;
 static u32 s_profileFrames, s_profileScope;
 static f64 s_profileScopeStart, s_profileFenceMs, s_profileAcquireMs, s_profileSubmitMs, s_profilePresentMs, s_profileIdleMs, s_profileEndIdleMs, s_profileFlushWaitMs;
 static bool s_profileScopeActive;
@@ -703,6 +710,8 @@ static void rlvkProfileReport(void)
              s_profileFrames, s_profileUboUploads / n, s_profileUboBytes / n, s_profileDescriptors / n, s_profileDispatches / n, s_profileUniformSkipped / n);
     TRACELOG(RL_LOG_WARNING, "VKPROFILE frames=%u tex_uploads=%.1f tex_bytes=%.1f tex_async=%.1f",
              s_profileFrames, s_profileTextureUploads / n, s_profileTextureBytes / n, s_profileTextureAsync / n);
+    TRACELOG(RL_LOG_WARNING, "VKPROFILE frames=%u retire_queue_peak=%zu retire_queue_growths=%zu",
+             s_profileFrames, s_profileRetirementPeak, s_profileRetirementGrowths);
     for (u32 i = 0; i < RLVK_MAX_FRAMEBUFFER_SLOTS; i++)
     {
         rlvkProfileScope *p = &s_profileScopes[i];
@@ -714,6 +723,7 @@ static void rlvkProfileReport(void)
     memset(s_profileScopes, 0, sizeof(s_profileScopes));
     s_profileUboUploads = s_profileUboBytes = s_profileDispatches = s_profileDescriptors = 0;
     s_profileTextureUploads = s_profileTextureBytes = s_profileTextureAsync = s_profileUniformSkipped = 0;
+    s_profileRetirementPeak = s_profileRetirementGrowths = 0;
     s_profileFenceMs = s_profileAcquireMs = s_profileSubmitMs = s_profilePresentMs = s_profileIdleMs = s_profileEndIdleMs = s_profileFlushWaitMs = 0;
     s_profileFrames = 0;
 }

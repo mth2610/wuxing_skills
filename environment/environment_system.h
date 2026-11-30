@@ -23,7 +23,7 @@ typedef struct
 void Environment_Init(void);
 void Environment_Update(float dt);
 
-// Vẽ bóng giả thông minh (Smart Fake Shadow) và gom nhóm batch tránh flush pipeline
+// Legacy compatibility only: fake shadows disabled; all three calls are no-ops.
 void Environment_BeginShadowBatch(void);
 void Environment_EndShadowBatch(void);
 void Environment_DrawSmartShadow(Vector3 pos, EnvShadowShapeType shape, float width, float height);
@@ -116,7 +116,10 @@ typedef struct
 AtmosphereProfile Environment_GetAtmosphereProfile(void);
 void Environment_SetAtmosphereProfile(const AtmosphereProfile *profile);
 
-// Local Fog Volumes (props, map points, skill VFX)
+// Local Fog Volumes (props, map points, skill VFX). Main/render thread only.
+// Create/Spawn return 0 on invalid input or full pool. Transient duration must be > 0.
+// Persistent volumes require maxLifetime <= 0 and explicit Destroy/ClearAll.
+// Returned pointers are borrowed; do not retain across Destroy/ClearAll/slot reuse.
 int FogVolume_Create(const LocalFogVolume *volume);
 void FogVolume_Update(int id, const LocalFogVolume *volume);
 void FogVolume_Destroy(int id);
@@ -177,9 +180,13 @@ EnvCloudShadowConfig Environment_GetCloudShadowConfig(void);
 void Environment_SetCloudShadowConfig(const EnvCloudShadowConfig *config);
 EnvCloudShadowFrame Environment_GetCloudShadowFrame(void);
 void Environment_BindCloudShadowShader(Shader shader);
+// Call after shader reload/relink or a backend uniform-state reset.
+void Environment_InvalidateCloudShaderCache(void);
 
 void Environment_ApplyProfile(const EnvLightingPreset *profile);
 
+// Time points wrap into [0,1), are sorted, and duplicates use the last preset.
+// Registration immediately evaluates the current time, even when paused.
 void Environment_SetTimeOfDayPresets(const EnvLightingPreset *presets, const float *timePoints, int count);
 void Environment_SetTimeOfDaySpeed(float cyclesPerSecond);
 void Environment_SetTimeOfDay(float t);

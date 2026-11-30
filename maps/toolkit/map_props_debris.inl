@@ -383,7 +383,7 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
     if (instShader.id != 0 && instShader.id != rlGetShaderIdDefault())
     {
         Nature_BeginWindReceiverShader(instShader);
-        Nature_UpdateShader(instShader, (float)fmod(GetTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
+        Nature_UpdateShader(instShader, (float)fmod(MapProp_GetRenderTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
                             false, 0.0f, NATURE_WIND_RESPONSE_STATIC);
         const NatureShaderLocs *locs = Nature_GetCachedLocs(instShader);
         if (locs->viewPos >= 0)
@@ -423,7 +423,7 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
 
     Shader shader = Nature_GetShader(false);
     Nature_BeginWindReceiverShader(shader);
-    Nature_UpdateShader(shader, (float)fmod(GetTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
+    Nature_UpdateShader(shader, (float)fmod(MapProp_GetRenderTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
                         false, 0.0f, NATURE_WIND_RESPONSE_STATIC);
     const NatureShaderLocs *locs = Nature_GetCachedLocs(shader);
     if (locs->viewPos >= 0)

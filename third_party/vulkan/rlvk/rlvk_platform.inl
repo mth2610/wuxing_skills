@@ -24,29 +24,40 @@ void rlvkSetMsaaSamples(int samples)
         TRACELOG(RL_LOG_INFO, "RLVK: MSAA x%d enabled (matches GL FLAG_MSAA_4X_HINT)", RLVK.msaaSamples);
 }
 
-// Helper: drain all queued deferred resources for a given frame slot (caller guarantees slot fence is signaled/idle)
+static void rlvkDestroyDeadResource(const rlvkDeadResource *resource)
+{
+    if (resource->framebuffer)
+        vkDestroyFramebuffer(RLVK.device, resource->framebuffer, RLVK_ALLOC);
+    if (resource->pipeline)
+        vkDestroyPipeline(RLVK.device, resource->pipeline, RLVK_ALLOC);
+    if (resource->view)
+        vkDestroyImageView(RLVK.device, resource->view, RLVK_ALLOC);
+    if (resource->image)
+        vkDestroyImage(RLVK.device, resource->image, RLVK_ALLOC);
+    if (resource->buffer)
+        vkDestroyBuffer(RLVK.device, resource->buffer, RLVK_ALLOC);
+    if (resource->sampler)
+        vkDestroySampler(RLVK.device, resource->sampler, RLVK_ALLOC);
+    if (resource->memory)
+        vkFreeMemory(RLVK.device, resource->memory, RLVK_ALLOC);
+}
+
+// The caller guarantees that all work using this slot has completed or been discarded.
 static void rlvkDrainDeadResourcesForSlot(u32 frameIndex)
 {
-    int count = RLVK.deadResourceCount[frameIndex];
-    for (int d = 0; d < count; d++)
-    {
-        rlvkDeadResource *r = &RLVK.deadResources[frameIndex][d];
-        if (r->framebuffer)
-            vkDestroyFramebuffer(RLVK.device, r->framebuffer, RLVK_ALLOC);
-        if (r->pipeline)
-            vkDestroyPipeline(RLVK.device, r->pipeline, RLVK_ALLOC);
-        if (r->view)
-            vkDestroyImageView(RLVK.device, r->view, RLVK_ALLOC);
-        if (r->image)
-            vkDestroyImage(RLVK.device, r->image, RLVK_ALLOC);
-        if (r->buffer)
-            vkDestroyBuffer(RLVK.device, r->buffer, RLVK_ALLOC);
-        if (r->sampler)
-            vkDestroySampler(RLVK.device, r->sampler, RLVK_ALLOC);
-        if (r->memory)
-            vkFreeMemory(RLVK.device, r->memory, RLVK_ALLOC);
-    }
-    RLVK.deadResourceCount[frameIndex] = 0;
+    rlvkDeadResourceQueue *queue = &RLVK.deadResources[frameIndex];
+    for (size_t i = 0; i < queue->count; i++)
+        rlvkDestroyDeadResource(&queue->items[i]);
+    queue->count = 0;
+}
+
+static void rlvkDrainAllDeadResources(void)
+{
+    // Destroy earlier retirements first. A framebuffer from an earlier slot
+    // can reference a view that was retired in a later slot.
+    const u64 oldestFrame = RLVK.frameCounter + (RLVK.frameActive ? 1u : 0u);
+    for (u32 i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+        rlvkDrainDeadResourcesForSlot((u32)((oldestFrame + i) % RLVK_FRAME_INDEX_COUNT));
 }
 
 // Destroy everything sized to the swapchain (the swapchain itself, its views + present
@@ -59,6 +70,13 @@ static void rlvkDestroySwapchainSizedObjects(void)
         rlvkEvictFramebuffersForView(RLVK.depthView[i]);
         rlvkEvictFramebuffersForView(RLVK.interView[i]);
         rlvkEvictFramebuffersForView(RLVK.msaaView[i]);
+    }
+    for (int i = 0; i < RLVK_MAX_SWAPCHAIN_IMAGES; i++)
+        rlvkEvictFramebuffersForView(RLVK.swapchainViews[i]);
+    rlvkDrainAllDeadResources();
+
+    for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+    {
         if (RLVK.depthView[i])
             vkDestroyImageView(RLVK.device, RLVK.depthView[i], RLVK_ALLOC);
         if (RLVK.depthImage[i])
@@ -139,8 +157,6 @@ void rlvkDetachSurface(void)
     }
 
     rlvkDestroySwapchainSizedObjects();
-    for (u32 i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
-        rlvkDrainDeadResourcesForSlot(i);
 
     vkDestroySurfaceKHR(RLVK.instance, RLVK.surface, RLVK_ALLOC);
     RLVK.surface = VK_NULL_HANDLE;
@@ -257,8 +273,20 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
     // FIFO is always supported and is vsync-locked (caps the frame rate to the display refresh).
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
 #if defined(PERFORMANCE_CAPTURE)
-    // Benchmarking wants uncapped presentation: prefer IMMEDIATE (no sync), then MAILBOX.
+    const bool uncappedPresent = true;
+#else
+    // Cache the developer override so recreations keep the same pacing policy.
+    static int uncappedPresentOverride = -1;
+    if (uncappedPresentOverride < 0)
     {
+        const char *value = getenv("RLVK_UNCAPPED_PRESENT");
+        uncappedPresentOverride = value && strcmp(value, "1") == 0;
+    }
+    const bool uncappedPresent = uncappedPresentOverride != 0;
+#endif
+    if (uncappedPresent)
+    {
+        // Keep FIFO when neither uncapped presentation mode is available.
         u32 pmCount = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(RLVK.physicalDevice, surface, &pmCount, NULL);
         VkPresentModeKHR pms[16];
@@ -278,8 +306,6 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
         else if (hasMailbox)
             presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
     }
-#endif
-
     // §7.21 real pre-rotation (matching preTransform to currentTransform + compensating in
     // rlSetMatrixProjection) was tried and REVERTED on 2026-07-18: on-device it stopped the
     // swapchain-recreate spam as intended, but broke visual orientation (mirrored/rotated UI
@@ -475,80 +501,55 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                                                                                                      : "FIFO");
 }
 
-// Queue GPU objects for fence-gated destruction: a command buffer may still reference them
-// (recorded OR executing), and immediate destroy - even after vkDeviceWaitIdle - invalidates
-// a still-RECORDING command buffer
-static void rlvkDeferDestroy(VkBuffer buffer, VkImage image, VkImageView view, VkSampler sampler, VkDeviceMemory memory, VkPipeline pipeline)
+// A recording or pending command buffer can still reference a resource. Grow
+// the queue on a burst so the recording can finish on its normal fence.
+static void rlvkQueueDeadResource(rlvkDeadResource resource)
 {
-    // A dying view invalidates any cached framebuffer built on it (they follow via the same ring)
-    if (view)
-        rlvkEvictFramebuffersForView(view);
-
-    // Nothing recorded yet: no command buffer can reference these, destroy immediately
-    if ((RLVK.frameCounter == 0) && !RLVK.frameActive)
+    if (RLVK.frameCounter == 0 && !RLVK.frameActive)
     {
-        if (buffer)
-            vkDestroyBuffer(RLVK.device, buffer, RLVK_ALLOC);
-        if (view)
-            vkDestroyImageView(RLVK.device, view, RLVK_ALLOC);
-        if (image)
-            vkDestroyImage(RLVK.device, image, RLVK_ALLOC);
-        if (sampler)
-            vkDestroySampler(RLVK.device, sampler, RLVK_ALLOC);
-        if (memory)
-            vkFreeMemory(RLVK.device, memory, RLVK_ALLOC);
-        if (pipeline)
-            vkDestroyPipeline(RLVK.device, pipeline, RLVK_ALLOC);
+        rlvkDestroyDeadResource(&resource);
         return;
     }
 
-    // Queue on the most recent recording's frame slot (its fence covers the referencing work)
-    u32 frameIndex = (u32)((RLVK.frameActive ? RLVK.frameCounter : (RLVK.frameCounter + RLVK_FRAME_INDEX_COUNT - 1)) % RLVK_FRAME_INDEX_COUNT);
-    if (RLVK.deadResourceCount[frameIndex] >= RLVK_MAX_DEAD_RESOURCES)
+    const u64 owner = RLVK.frameActive ? RLVK.frameCounter : RLVK.frameCounter - 1;
+    rlvkDeadResourceQueue *queue = &RLVK.deadResources[owner % RLVK_FRAME_INDEX_COUNT];
+    const bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
+    if (queue->count == queue->capacity)
     {
-        // Outside an active frame (e.g. scene unload between frames), wait for the slot's fence
-        // and drain its dead-resource ring so objects never leak under heavy unload bursts.
-        if (!RLVK.frameActive && RLVK.frameFences[frameIndex])
+        const size_t capacity = queue->capacity ? queue->capacity * 2 : RLVK_MAX_DEAD_RESOURCES;
+        rlvkDeadResource *items = NULL;
+        if (capacity > queue->capacity && capacity <= SIZE_MAX / sizeof(*items))
+            items = RL_REALLOC(queue->items, capacity * sizeof(*items));
+        if (!items)
         {
-            rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
-            rlvkDrainDeadResourcesForSlot(frameIndex);
+            TRACELOG(RL_LOG_ERROR, "RLVK: cannot allocate fence-gated resource retirement storage");
+            abort();
         }
-        else
-        {
-            TRACELOG(RL_LOG_WARNING, "RLVK: deferred-destruction queue full, leaking objects - raise RLVK_MAX_DEAD_RESOURCES");
-            return;
-        }
+        if (profile && queue->capacity > 0)
+            s_profileRetirementGrowths++;
+        queue->items = items;
+        queue->capacity = capacity;
     }
-    RLVK.deadResources[frameIndex][RLVK.deadResourceCount[frameIndex]++] = (rlvkDeadResource){buffer, image, view, sampler, memory, pipeline, VK_NULL_HANDLE};
+    queue->items[queue->count++] = resource;
+    if (profile && s_profileRetirementPeak < queue->count)
+        s_profileRetirementPeak = queue->count;
+}
+
+static void rlvkDeferDestroy(VkBuffer buffer, VkImage image, VkImageView view, VkSampler sampler, VkDeviceMemory memory, VkPipeline pipeline)
+{
+    if (!buffer && !image && !view && !sampler && !memory && !pipeline)
+        return;
+    // Any framebuffer using this view must precede it in the queue.
+    if (view)
+        rlvkEvictFramebuffersForView(view);
+    rlvkQueueDeadResource((rlvkDeadResource){buffer, image, view, sampler, memory, pipeline, VK_NULL_HANDLE});
 }
 
 // Queue a cached framebuffer for fence-gated destruction (evicted when one of its views dies)
 static void rlvkDeferDestroyFramebufferOnly(VkFramebuffer framebuffer)
 {
-    if (framebuffer == VK_NULL_HANDLE)
-        return;
-    if ((RLVK.frameCounter == 0) && !RLVK.frameActive)
-    {
-        vkDestroyFramebuffer(RLVK.device, framebuffer, RLVK_ALLOC);
-        return;
-    }
-    u32 frameIndex = (u32)((RLVK.frameActive ? RLVK.frameCounter : (RLVK.frameCounter + RLVK_FRAME_INDEX_COUNT - 1)) % RLVK_FRAME_INDEX_COUNT);
-    if (RLVK.deadResourceCount[frameIndex] >= RLVK_MAX_DEAD_RESOURCES)
-    {
-        if (!RLVK.frameActive && RLVK.frameFences[frameIndex])
-        {
-            rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
-            rlvkDrainDeadResourcesForSlot(frameIndex);
-        }
-        else
-        {
-            TRACELOG(RL_LOG_WARNING, "RLVK: deferred-destruction queue full, leaking objects - raise RLVK_MAX_DEAD_RESOURCES");
-            return;
-        }
-    }
-    rlvkDeadResource *r = &RLVK.deadResources[frameIndex][RLVK.deadResourceCount[frameIndex]++];
-    memset(r, 0, sizeof(*r));
-    r->framebuffer = framebuffer;
+    if (framebuffer)
+        rlvkQueueDeadResource((rlvkDeadResource){ .framebuffer = framebuffer });
 }
 
 // Begin a frame: acquire a swapchain image and open the rendering scope

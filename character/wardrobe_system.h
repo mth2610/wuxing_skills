@@ -167,6 +167,8 @@ bool PlayerWardrobe_LoadFromFile(PlayerWardrobe *pw, const char *filePath);
 // -----------------------------------------------------------------------------
 #define WARDROBE_DEFAULT_SAVE_PATH "assets/saves/player_wardrobe.json"
 
+// Disable before InitGlobal to load and equip in memory, without global writes.
+void             Wardrobe_SetGlobalPersistenceEnabled(bool enabled);
 void             Wardrobe_InitGlobal(const char *savePath);
 PlayerWardrobe*  Wardrobe_GetGlobalPlayer(void);
 ModularInstance* Wardrobe_GetGlobalModularInstance(void);

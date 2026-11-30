@@ -15,6 +15,7 @@
 //    từ đòn chém kiếm, đạn phi, vụ nổ, và đối lưu nhiệt từ ngọn lửa.
 // =============================================================================
 
+// Shared CPU/GPU contract: update shader/packer too if these limits change.
 #define MAX_VORTICLES 256
 #define WIND_TERRAIN_GRID_SIZE 32
 #define WIND_TERRAIN_GRID_SAMPLES (WIND_TERRAIN_GRID_SIZE * WIND_TERRAIN_GRID_SIZE)
@@ -45,7 +46,7 @@ typedef struct
 typedef struct
 {
     Vector3 baseDirection; // Hướng & vận tốc gió cơ sở (m/s, vd: {2.0f, 0.0f, 1.0f})
-    float gustAmplitude;   // Biên độ gió rít (tỉ lệ so với base: 0.0 = gió tĩnh, 1.0 = gấp đôi)
+    float gustAmplitude;   // Biên độ noise (0 = không gust); không phải hệ số tốc độ tối đa
     float noiseScale;      // Tần số không gian của sóng gió Perlin (mặc định ~0.08)
     float noiseSpeed;      // Tốc độ trôi sóng gió theo thời gian (mặc định ~1.2)
     float terrainLiftK;    // Hệ số nâng khí động học khi gặp dốc địa hình (mặc định ~1.5)
@@ -74,7 +75,7 @@ typedef struct
     bool active;       // Đang có đợt gió dẫn đường hoạt động
     Vector3 playerPos; // Vị trí người chơi khi gọi gió
     Vector3 targetPos; // Điểm mốc mục tiêu định hướng
-    Vector3 direction; // Vector đơn vị V_main = normalize(targetPos - playerPos)
+    Vector3 direction; // Vector đơn vị theo XZ từ playerPos tới targetPos
     float speed;       // Vận tốc gió cực đại của đợt gió (m/s, mặc định ~16.0)
     float duration;    // Tổng thời gian đợt gió thổi (s, mặc định ~2.2)
     float elapsed;     // Thời gian đã trôi qua trong đợt gió hiện tại

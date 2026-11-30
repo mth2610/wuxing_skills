@@ -119,7 +119,7 @@ void PostFX_Draw(const PostFXConfig *config);
  * means nothing) is safe. See post_process/scene_targets.h.
  * The texture is borrowed, not owned; keep it alive until Draw returns. */
 void PostFX_UseDirectSource(Texture2D sceneTex);
-// Set the camera used for the current scene/depth before Draw (GTAO).
+// Set the current scene camera before its depth snapshot so GTAO can request it.
 void PostFX_SetCamera(Camera3D camera);
 
 // Cảnh Giới Thái Cực: blend composite saturation toward zero, no extra target.

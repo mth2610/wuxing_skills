@@ -57,6 +57,8 @@ static bool s_backToMenu = false;
 static GameState s_state = GAME_ARENA_INTRO;
 static GameMode s_mode = GAME_MODE_BOSS; // Đợt A3 — main.c sets per entry
 static int s_exploreRealm = 0;           // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim
+static bool s_benchmarkReplay;
+static int s_benchmarkReplayFrame;
 static char s_onlineCode[16] = {0};      // EOS room code shown while hosting
 static float s_introTimer = 0.0f;
 static int s_lastBossPhase = -1;      // minion waves trigger on phase change (M8)
@@ -495,6 +497,7 @@ static const char *ExploreRealmTitle(int realm)
 static void ResetMatch(PlayerEntity *player)
 {
     s_state = GAME_ARENA_INTRO;
+    s_benchmarkReplayFrame = 0;
     s_introTimer = INTRO_SECONDS;
     s_lastBossPhase = -1;
     s_swingSlowTimer = 0.0f;
@@ -567,6 +570,40 @@ void GameScreen_SetMode(GameMode mode) { s_mode = mode; }
 GameMode GameScreen_GetMode(void) { return s_mode; }
 void GameScreen_SetExploreRealm(int realmId) { s_exploreRealm = (realmId >= 0 && realmId < 5) ? realmId : 0; }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
+void GameScreen_SetBenchmarkReplay(bool enabled) { s_benchmarkReplay = enabled; }
+
+static PlayerIntent BenchmarkReplay_ReadIntent(Vector3 playerPosition)
+{
+    const int frame = s_benchmarkReplayFrame;
+    s_benchmarkReplayFrame = (frame + 1) % 480;
+    PlayerIntent intent = {
+        .castSkillSlot = -1,
+        .aimPoint = {playerPosition.x + 8.0f, playerPosition.y, playerPosition.z}
+    };
+
+    if (frame == 0 || frame == 60 || frame == 180)
+        TraceLog(LOG_INFO, "[BENCH_REPLAY] phase=%s",
+                 frame == 0 ? "idle" : (frame == 60 ? "traverse" : "combat"));
+    if (frame >= 60 && frame < 180)
+    {
+        // Out-and-back along one axis, with a continuous render-camera orbit.
+        intent.moveDir.x = frame < 120 ? 1.0f : -1.0f;
+        s_camAngle = sinf((float)(frame - 60) * (PI / 120.0f)) * 0.8f;
+    }
+    else
+    {
+        s_camAngle = 0.0f;
+        if (frame >= 180)
+        {
+            const int attackFrame = frame - 180;
+            if (attackFrame % 90 == 0)
+                intent.castSkillSlot = (attackFrame / 90) % 3;
+            else if (attackFrame % 45 == 0)
+                intent.basicAttack = BASIC_ATTACK_PUNCH + 1;
+        }
+    }
+    return intent;
+}
 
 static void PlaceHeroesAtTeamSpawns(void)
 {
@@ -1450,15 +1487,22 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
     }
 
-    if (IsKeyDown(KEY_Q))
-        s_camAngle -= 1.6f * dt;
-    if (IsKeyDown(KEY_E))
-        s_camAngle += 1.6f * dt;
-    s_camDist -= GetMouseWheelMove() * 0.4f;
-    if (s_camDist < 3.0f)
-        s_camDist = 3.0f;
-    if (s_camDist > 22.0f)
-        s_camDist = 22.0f;
+    const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE &&
+                        Net_GetMode() == NET_MODE_OFF;
+    PlayerIntent intent = {.castSkillSlot = -1};
+    if (replay)
+    {
+        if (s_state == GAME_FIGHTING)
+            intent = BenchmarkReplay_ReadIntent(player->position);
+    }
+    else
+    {
+        if (IsKeyDown(KEY_Q))
+            s_camAngle -= 1.6f * dt;
+        if (IsKeyDown(KEY_E))
+            s_camAngle += 1.6f * dt;
+        s_camDist = Clamp(s_camDist - GetMouseWheelMove() * 0.4f, 3.0f, 22.0f);
+    }
 
     // Module 4: movement/jump/dash/meditate/skill-cast all live in control/
     // now — this screen only forwards the camera and reads back the agent's
@@ -1468,8 +1512,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     Control_SetCamera(s_camAngle, camera);
     UI_SetCamera(camera);
     UI_Update(dt);
-    PlayerIntent intent = Control_ReadIntent();
-    if (s_desktopMeditateReq)
+    if (!replay) intent = Control_ReadIntent();
+    if (!replay && s_desktopMeditateReq)
     {
         intent.meditate = true;
         s_desktopMeditateReq = false;
@@ -1478,7 +1522,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     UITouchSkillSlot touchSlots[7];
     BuildGameTouchSlots(player, touchSlots);
     int touchExtraSkillIdx = -1;
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
     {
         UI_PollTouchCombat(touchSlots, &s_gameTouchInput);
         if (s_gameTouchInput.joyActive)
@@ -1519,7 +1563,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     {
         static Vector2 s_worldTapDownPos = {0};
         static bool s_worldTapTracking = false;
-        if (!s_gameTouchInput.pointerOverUI && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        if (!replay && !s_gameTouchInput.pointerOverUI && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
             s_worldTapDownPos = GetMousePosition();
             s_worldTapTracking = true;
@@ -1701,6 +1745,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             }
             if (castIdx >= 0)
             {
+                if (replay) TraceLog(LOG_INFO, "[BENCH_REPLAY] cast=%s", GetRegisteredSkillName(castIdx));
                 float castSecs = Skill_GetCastAnimSeconds(castIdx);
                 char animClip[64];
                 float animSecs = 0.0f;
@@ -1997,7 +2042,7 @@ void GameScreen_Draw3D(const PlayerEntity *player)
     // a row is safe (each pose renders before the next Draw remaps it).
     const Agent *self = Entity_GetAgent(player->agentId);
     AgentTeam myTeam = self ? self->team : TEAM_ALLY;
-    float frameDt = GetFrameTime();
+    float frameDt = TimeFX_RawDelta();
     for (int i = 0; i < MAX_AGENTS; i++)
     {
         const Agent *a = Entity_GetAgent(i);

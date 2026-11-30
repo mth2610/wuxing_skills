@@ -771,6 +771,17 @@ static void PostFX_BeginOrSwitchTarget(RenderTexture2D target, bool *inTextureMo
   }
 }
 
+static bool PostFX_UsesGTAO(void)
+{
+  return s_initialized && PostFX_ValidShader(compositeShader) &&
+         GfxQuality_Get() >= GFX_HIGH && gtaoEnabledLoc >= 0 && gtaoTexLoc >= 0 &&
+         !(s_mapProfile.enabled && s_mapProfile.gtaoStrength < 0.0f) &&
+         s_taaCamera.projection == CAMERA_PERSPECTIVE &&
+         s_taaCamera.fovy > 0.1f && s_taaCamera.fovy < 179.0f &&
+         PostFX_Finite3(s_taaCamera.position) && PostFX_Finite3(s_taaCamera.target) &&
+         PostFX_Finite3(s_taaCamera.up) && GTAO_IsEnabled();
+}
+
 void PostFX_Draw(const PostFXConfig *config)
 {
   if (s_mainInProgress) PostFX_End();
@@ -893,14 +904,11 @@ void PostFX_Draw(const PostFXConfig *config)
     TAA_InvalidateHistory();
 
   Texture2D gtaoTex = {0};
-  if (GfxQuality_Get() >= GFX_HIGH && gtaoEnabledLoc >= 0 && gtaoTexLoc >= 0 &&
-      !(s_mapProfile.enabled && s_mapProfile.gtaoStrength < 0.0f) && GTAO_IsEnabled()) {
-    Texture2D depth = SceneTargets_GetDepthTexture();
+  if (PostFX_UsesGTAO()) {
+    Texture2D depth = SceneTargets_GetCurrentDepthTexture();
     /* SceneTargets stores linear view-Z at ceil(scene resolution / 2). */
     if (PostFX_ValidTexture(depth) && depth.width == width / 2 + width % 2 &&
-        depth.height == height / 2 + height % 2 &&
-        PostFX_Finite3(s_taaCamera.position) && PostFX_Finite3(s_taaCamera.target) &&
-        PostFX_Finite3(s_taaCamera.up) && s_taaCamera.fovy > 0.0f && isfinite(s_taaCamera.fovy))
+        depth.height == height / 2 + height % 2)
       gtaoTex = GTAO_Render(depth, s_taaCamera);
   }
 
@@ -1212,7 +1220,11 @@ void PostFX_UseDirectSource(Texture2D sceneTex)
   s_directSource = PostFX_ValidTexture(sceneTex) ? sceneTex : (Texture2D){0};
   s_mainReady = false;
 }
-void PostFX_SetCamera(Camera3D camera) { s_taaCamera = camera; }
+void PostFX_SetCamera(Camera3D camera)
+{
+  s_taaCamera = camera;
+  if (PostFX_UsesGTAO()) SceneTargets_RequestDepth();
+}
 
 void PostFX_SetMonochrome(float intensity01)
 {

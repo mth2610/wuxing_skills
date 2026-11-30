@@ -952,6 +952,7 @@ static void Ground_BuildChunks(MapGroundSurface *ground, float width, float dept
             .mesh = cm,
             .center = center,
             .radius = sqrtf(rSq) + 0.5f, // +0.5m margin for seismic vertex displacement
+            .halfExtents = Vector3Scale(Vector3Subtract(bmax, bmin), 0.5f),
         };
     }
 
@@ -1187,6 +1188,7 @@ static MapGroundSurface Ground_CreateHeightfieldTiledFromImage(Image image, floa
                 .mesh = cm,
                 .center = center,
                 .radius = sqrtf(half.x * half.x + half.y * half.y + half.z * half.z) + 0.5f,
+                .halfExtents = half,
             };
         }
     }
@@ -1598,7 +1600,7 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
     }
     if (locTime >= 0)
     {
-        const float timeVal = (float)fmod(GetTime(), 3600.0);
+        const float timeVal = (float)fmod(MapProp_GetRenderTime(), 3600.0);
         SetShaderValue(groundShader, locTime, &timeVal, SHADER_UNIFORM_FLOAT);
     }
 
@@ -1716,6 +1718,9 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         const bool cull = MapProp_BuildViewFrustum(&frustum);
         const Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
         const Vector3 camPos = camera.position;
+        // The shader moves only Y. Its three positive crests sum to at most 1.92 * amplitude.
+        const float verticalPad = (seismicProfile.w > 0.5f && seismicParams.z > 0.0f)
+                                      ? fmaxf(0.5f, 2.0f * seismicParams.z) : 0.5f;
 
         // Collect visible chunks and sort front-to-back to maximize GPU Early-Z rejection on hilly terrain.
         int visIdx[MAP_GROUND_MAX_CHUNKS];
@@ -1729,7 +1734,9 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         {
             const MapGroundChunk *chunk = &ground->chunks[c];
             const Vector3 wc = {chunk->center.x + pos.x, chunk->center.y + pos.y, chunk->center.z + pos.z};
-            if (cull && MapProp_FrustumCullsSphere(&frustum, wc, chunk->radius))
+            const Vector3 half = {chunk->halfExtents.x + 0.01f,
+                                  chunk->halfExtents.y + verticalPad, chunk->halfExtents.z + 0.01f};
+            if (cull && MapProp_FrustumCullsAABB(&frustum, wc, half))
                 continue;
 
             const float dx = wc.x - camPos.x;

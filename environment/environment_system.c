@@ -1,20 +1,22 @@
 #include "environment_system.h"
 #include "environment/weather_system.h"
-#include "maps/map_manager.h"
 #include "environment/wind/wind_system.h"
 #include "core/resource_manager.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
+#include <float.h>
+#include <limits.h>
+#include <string.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <stdlib.h> // getenv, strtof (read once, see EnvTodEvalInterval / EnvDebugTick)
+#include <stdlib.h> // getenv, strtod
 
 #ifndef PI
 #define PI 3.14159265358979323846f
 #endif
 
-static Vector3 s_sunDirection = {-0.6f, -0.7f, 0.6f};
+static Vector3 s_sunDirection = {-0.54545455f, -0.63636364f, 0.54545455f};
 static Color s_sunColor = {255, 245, 230, 255};
 static float s_sunIntensity = 1.0f;
 static Color s_ambientColor = {50, 50, 70, 255};
@@ -53,19 +55,14 @@ static unsigned int s_lightingVersion = 1;
 static EnvLightingPreset s_todPresets[MAX_TIME_OF_DAY_PRESETS];
 static float s_todTimePoints[MAX_TIME_OF_DAY_PRESETS];
 static int s_todCount = 0;
-static float s_todCurrentTime = 0.0f;
+static double s_todCurrentTime = 0.0;
 static float s_todSpeed = 0.0f;
-// Time-of-Day *time* advances every frame, but the (comparatively expensive)
-// preset blend + version bump only runs at this rate. EnvApplyBlendedPreset bumps
-// s_lightingVersion/s_cloudVersion unconditionally, so evaluating at frame rate
-// makes every consumer keyed on the version (uniform uploads, fog/atmosphere
-// rebuilds, cloud shader rebinding) redo its work every single frame. 20 Hz moves
-// the sun < 0.03 deg per step at a 10-minute day: invisible. WUXING_TOD_HZ=0
-// restores per-frame evaluation.
-#define ENV_TOD_EVAL_HZ_DEFAULT 20.0f
-static float s_todEvalInterval = -1.0f; // seconds; <0 = env not read yet, 0 = every frame
-static float s_todEvalAccum = 1.0f;     // starts above any interval so the first Update evaluates
-static bool s_todEvalPending = false;   // time advanced since the last evaluation
+// Clock advances every frame; lighting is sampled at a configurable rate.
+// Carry the fractional remainder to avoid frame-rate-dependent evaluation rates.
+#define ENV_TOD_EVAL_HZ_DEFAULT 20.0
+static double s_todEvalInterval = -1.0;
+static double s_todEvalAccum = 0.0;
+static bool s_todEvalPending = false;
 
 static EnvCloudShadowConfig s_cloudShadow = {
     .enabled = false,
@@ -76,6 +73,7 @@ static EnvCloudShadowConfig s_cloudShadow = {
     .softness = 0.16f,
     .windSpeedScale = 0.55f};
 static Vector2 s_cloudDriftUV = {0};
+static double s_cloudPhaseX = 0.0, s_cloudPhaseY = 0.0;
 static unsigned int s_cloudVersion = 1;
 static Texture2D s_cloudNoise = {0};
 static EnvCloudShadowFrame s_cachedCloudFrame = {0};
@@ -83,23 +81,41 @@ static bool s_cloudFrameDirty = true;
 
 // Was 16. With more than 16 distinct cloud-receiving shaders the round-robin
 // replacement below evicts entries every frame, and every eviction costs four
-// GetShaderLocation() string lookups plus a full uniform re-upload (boundVersion
-// is reset to 0). 64 entries is ~3 KB of static memory.
+// GetShaderLocation() string lookups plus a full uniform re-upload. Keep a modest cache for common material shaders.
 #define ENV_CLOUD_SHADER_CACHE_CAPACITY 64
 #define ENV_CLOUD_TEXTURE_SLOT 3
 typedef struct
 {
     unsigned int shaderId;
+    const int *shaderLocs;
     int uvLocation, shapeLocation, projectionLocation, noiseLocation;
-    unsigned int boundVersion;
-    Vector2 boundDriftUV;
+    bool boundValid;
+    Vector4 boundUV, boundShape;
+    Vector2 boundProjection;
     unsigned int boundTextureId;
 } EnvCloudShaderLocations;
 static EnvCloudShaderLocations s_cloudShaderLocations[ENV_CLOUD_SHADER_CACHE_CAPACITY];
 static unsigned int s_cloudShaderReplacement = 0;
 static EnvCloudShaderLocations *s_lastCloudLocations = NULL; // O(1) hit when the same shader binds repeatedly
 
-static bool s_shadowBatchOpen = false;
+static bool s_fogPoolWarned = false;
+
+// Zero is reserved for consumers that have never cached an environment frame.
+static inline void EnvBumpVersion(unsigned int *version)
+{
+    if (++(*version) == 0u) ++(*version);
+}
+
+static double EnvWrap01(double value)
+{
+    double phase = value - floor(value);
+    return phase < 1.0 ? phase : 0.0;
+}
+
+static bool EnvFiniteVec3(Vector3 v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
 
 static inline unsigned char EnvClampByteF(float v)
 {
@@ -165,7 +181,7 @@ void Environment_SetGroundBounceTint(Vector3 rgbMultiplier)
         return;
     s_groundBounceTint = next;
     EnvRefreshHemisphericAmbient();
-    s_lightingVersion++;
+    EnvBumpVersion(&s_lightingVersion);
 }
 
 Vector3 Environment_GetGroundBounceTint(void)
@@ -180,66 +196,72 @@ void Environment_ResetGroundBounceTint(void)
 
 static inline Vector3 EnvNormalizeSunOrDefault(Vector3 dir, Vector3 fallback)
 {
-    if (!isfinite(dir.x) || !isfinite(dir.y) || !isfinite(dir.z))
-        return fallback;
-    float lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
-    if (lenSq <= 1e-8f)
-        return fallback;
-    if (fabsf(lenSq - 1.0f) <= 1e-5f)
-        return dir;
-    return Vector3Scale(dir, 1.0f / sqrtf(lenSq));
+    if (!EnvFiniteVec3(dir)) return fallback;
+    float scale = fmaxf(fabsf(dir.x), fmaxf(fabsf(dir.y), fabsf(dir.z)));
+    if (scale <= 1e-20f) return fallback;
+    if (scale >= 0.5f && scale <= 1.0f)
+    {
+        float lengthSq = Vector3DotProduct(dir,dir);
+        if (fabsf(lengthSq - 1.0f) <= 1e-6f) return dir;
+    }
+    // Divide component-wise before computing length to avoid overflow/underflow.
+    Vector3 unit = {dir.x / scale, dir.y / scale, dir.z / scale};
+    float lenSq = Vector3DotProduct(unit, unit);
+    return Vector3Scale(unit, 1.0f / sqrtf(lenSq));
+}
+
+static void EnvCloudDirty(void)
+{
+    EnvBumpVersion(&s_cloudVersion);
+    s_cloudFrameDirty = true;
 }
 
 static inline void EnvSunDirectionChanged(void)
 {
-    s_lightingVersion++;
-    s_cloudVersion++;
-    s_cloudFrameDirty = true;
+    EnvBumpVersion(&s_lightingVersion);
+    EnvCloudDirty();
+}
+
+static void EnvResetCloudDrift(void)
+{
+    s_cloudPhaseX = s_cloudPhaseY = 0.0;
+    s_cloudDriftUV = (Vector2){0};
 }
 
 static void EnvUpdateCloudShadow(float dt)
 {
-    if (!s_cloudShadow.enabled || !isfinite(dt) || dt <= 0.0f)
-        return;
+    if (!s_cloudShadow.enabled || s_cloudShadow.windSpeedScale == 0.0f) return;
     WindMacroConfig wind = Wind_GetMacro();
-    double scale = (double)s_cloudShadow.windSpeedScale / s_cloudShadow.worldSize;
-    bool moved = false;
+    double scale = (double)s_cloudShadow.windSpeedScale / s_cloudShadow.worldSize * dt;
+    // Preserve sub-float increments; UVs remain periodic even after long sessions.
     if (isfinite(wind.baseDirection.x) && wind.baseDirection.x != 0.0f)
-    {
-        double phase = (double)s_cloudDriftUV.x + wind.baseDirection.x * scale * dt;
-        s_cloudDriftUV.x = (float)(phase - floor(phase));
-        moved = true;
-    }
+        s_cloudPhaseX = EnvWrap01(s_cloudPhaseX + fmod(wind.baseDirection.x * scale, 1.0));
     if (isfinite(wind.baseDirection.z) && wind.baseDirection.z != 0.0f)
-    {
-        double phase = (double)s_cloudDriftUV.y + wind.baseDirection.z * scale * dt;
-        s_cloudDriftUV.y = (float)(phase - floor(phase));
-        moved = true;
-    }
-    if (moved)
-    {
-        s_cachedCloudFrame.uvTransform.y = s_cloudDriftUV.x;
-        s_cachedCloudFrame.uvTransform.z = s_cloudDriftUV.y;
-    }
+        s_cloudPhaseY = EnvWrap01(s_cloudPhaseY + fmod(wind.baseDirection.z * scale, 1.0));
+    s_cloudDriftUV = (Vector2){(float)s_cloudPhaseX, (float)s_cloudPhaseY};
+    s_cachedCloudFrame.uvTransform.y = s_cloudDriftUV.x;
+    s_cachedCloudFrame.uvTransform.z = s_cloudDriftUV.y;
+}
+
+void Environment_InvalidateCloudShaderCache(void)
+{
+    memset(s_cloudShaderLocations, 0, sizeof(s_cloudShaderLocations));
+    s_cloudShaderReplacement = 0;
+    s_lastCloudLocations = NULL;
 }
 
 void Environment_Init(void)
 {
-    s_sunDirection = EnvNormalizeSunOrDefault(s_sunDirection, (Vector3){-0.5144957f, -0.6002450f, 0.612f});
+    s_sunDirection = EnvNormalizeSunOrDefault(s_sunDirection, (Vector3){0,-1,0});
     s_sunIntensity = 1.0f;
     EnvRefreshHemisphericAmbient();
+    EnvBumpVersion(&s_lightingVersion);
     s_cloudShadow.enabled = false;
-    s_cloudDriftUV = (Vector2){0};
-    s_cloudVersion++;
+    EnvResetCloudDrift();
+    EnvCloudDirty();
+    // ResourceManager owns the texture. Do not unload a shared handle here.
     s_cloudNoise = (Texture2D){0};
-    s_cloudFrameDirty = true;
-    for (int i = 0; i < ENV_CLOUD_SHADER_CACHE_CAPACITY; i++)
-    {
-        s_cloudShaderLocations[i] = (EnvCloudShaderLocations){0};
-    }
-    s_cloudShaderReplacement = 0;
-    s_lastCloudLocations = NULL;
-    s_shadowBatchOpen = false;
+    Environment_InvalidateCloudShaderCache();
     FogVolume_RebuildActiveList();
     Weather_Init();
 }
@@ -266,56 +288,135 @@ static inline Color EnvLerpColor(Color a, Color b, float t)
 
 static Vector3 EnvSlerpDirection(Vector3 a, Vector3 b, float t)
 {
-    float d = Vector3DotProduct(a, b);
-    if (d > -0.9995f && d < 0.9995f)
+    if (t <= 0.0f || EnvVec3Eq(a, b)) return a;
+    if (t >= 1.0f) return b;
+    float d = fminf(1.0f, fmaxf(-1.0f, Vector3DotProduct(a, b)));
+    if (d > 0.9995f)
+        return EnvNormalizeSunOrDefault(Vector3Lerp(a, b, t), a);
+    // Use an orthogonal tangent instead of nlerp near 180 degrees.
+    Vector3 tangent = {b.x - d*a.x, b.y - d*a.y, b.z - d*a.z};
+    float length = sqrtf(Vector3DotProduct(tangent, tangent));
+    if (length < 1e-6f)
     {
-        float theta = acosf(d);
-        float invSin = 1.0f / sinf(theta);
-        float wa = sinf((1.0f - t) * theta) * invSin;
-        float wb = sinf(t * theta) * invSin;
-        return Vector3Normalize((Vector3){
-            a.x * wa + b.x * wb, a.y * wa + b.y * wb, a.z * wa + b.z * wb});
+        Vector3 axis = fabsf(a.y) < 0.9f ? (Vector3){0,1,0} : (Vector3){1,0,0};
+        tangent = EnvNormalizeSunOrDefault(Vector3CrossProduct(axis, a), (Vector3){0,0,1});
+        length = 0.0f;
     }
-    Vector3 l = Vector3Lerp(a, b, t);
-    if (Vector3LengthSqr(l) > 1e-6f)
-        return Vector3Normalize(l);
-    return t < 0.5f ? a : b;
+    else tangent = Vector3Scale(tangent, 1.0f / length);
+    float angle = atan2f(length, d) * t;
+    float c = cosf(angle), sn = sinf(angle);
+    return EnvNormalizeSunOrDefault((Vector3){a.x*c+tangent.x*sn, a.y*c+tangent.y*sn, a.z*c+tangent.z*sn}, a);
+}
+
+static float EnvLerpFloat(float a, float b, float t)
+{
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    return (float)((double)a + ((double)b - a)*t);
+}
+
+// Keep the legacy fog and atmosphere fields synchronized. Fog is authoritative
+// in a lighting preset; the full atmosphere is authoritative in its own setter.
+static AtmosphereProfile EnvSanitizeAtmosphere(AtmosphereProfile p)
+{
+    p.start = EnvCloudClamp(p.start, 0.0f, 1e9f, 0.0f);
+    p.end = EnvCloudClamp(p.end, 0.0f, 1e9f, 1200.0f);
+    if (p.end <= p.start) p.end = fmaxf(p.start + 0.01f, nextafterf(p.start, INFINITY));
+    OpticalScatteringCoeffs *o = &p.optics;
+    o->rayleighLMS.x = EnvCloudClamp(o->rayleighLMS.x, 0.0f, FLT_MAX, 0.0076224f);
+    o->rayleighLMS.y = EnvCloudClamp(o->rayleighLMS.y, 0.0f, FLT_MAX, 0.012935f);
+    o->rayleighLMS.z = EnvCloudClamp(o->rayleighLMS.z, 0.0f, FLT_MAX, 0.024845f);
+    o->mieScattering = EnvCloudClamp(o->mieScattering, 0.0f, FLT_MAX, 0.002f);
+    o->mieAnisotropy = EnvCloudClamp(o->mieAnisotropy, -0.999f, 0.999f, 0.8f);
+    o->multipleScatteringAmp = EnvCloudClamp(o->multipleScatteringAmp, 0.0f, FLT_MAX, 2.16f);
+    AtmosphericDensityProfile *d = &p.density;
+    d->baseDensity = EnvCloudClamp(d->baseDensity, 0.0f, FLT_MAX, 0.001f);
+    d->heightFalloff = EnvCloudClamp(d->heightFalloff, 0.0f, FLT_MAX, 0.05f);
+    d->baseAltitude = EnvCloudClamp(d->baseAltitude, -1e9f, 1e9f, 0.0f);
+    d->layerAltitude = EnvCloudClamp(d->layerAltitude, -1e9f, 1e9f, 5.0f);
+    d->layerThickness = EnvCloudClamp(d->layerThickness, d->enableSigmoidLayer ? 0.001f : 0.0f, 1e9f, 3.0f);
+    d->layerDensity = EnvCloudClamp(d->layerDensity, 0.0f, FLT_MAX, 0.0f);
+    return p;
+}
+
+static AtmosphereProfile EnvWithFog(AtmosphereProfile p, EnvFogConfig f)
+{
+    p.color = f.color; p.start = f.start; p.end = f.end;
+    p.enabled = f.enabled; p.density.baseDensity = f.density;
+    return EnvSanitizeAtmosphere(p);
+}
+
+static EnvFogConfig EnvFogFromAtmosphere(AtmosphereProfile p)
+{
+    return (EnvFogConfig){p.color, p.start, p.end, p.density.baseDensity, p.enabled};
+}
+
+static bool EnvAtmosphereEq(const AtmosphereProfile *a, const AtmosphereProfile *b)
+{
+    const OpticalScatteringCoeffs *x = &a->optics, *y = &b->optics;
+    const AtmosphericDensityProfile *d = &a->density, *e = &b->density;
+    return EnvColorEq(a->color,b->color) && a->start==b->start && a->end==b->end && a->enabled==b->enabled &&
+           EnvVec3Eq(x->rayleighLMS,y->rayleighLMS) && x->mieScattering==y->mieScattering &&
+           x->mieAnisotropy==y->mieAnisotropy && x->multipleScatteringAmp==y->multipleScatteringAmp &&
+           d->baseDensity==e->baseDensity && d->heightFalloff==e->heightFalloff && d->baseAltitude==e->baseAltitude &&
+           d->enableSigmoidLayer==e->enableSigmoidLayer && d->layerAltitude==e->layerAltitude &&
+           d->layerThickness==e->layerThickness && d->layerDensity==e->layerDensity;
+}
+
+static void EnvCommitProfile(Color ambient, Color sun, Color shadow, Vector3 direction, AtmosphereProfile atmosphere)
+{
+    bool ambientChanged = !EnvColorEq(ambient,s_ambientColor);
+    bool directionChanged = !EnvVec3Eq(direction,s_sunDirection);
+    if (!ambientChanged && !directionChanged && EnvColorEq(sun,s_sunColor) &&
+        EnvColorEq(shadow,s_shadowColor) && EnvAtmosphereEq(&atmosphere,&s_atmosphereProfile)) return;
+    s_ambientColor = ambient;
+    if (ambientChanged) EnvRefreshHemisphericAmbient();
+    s_sunColor = sun; s_shadowColor = shadow; s_sunDirection = direction;
+    s_atmosphereProfile = atmosphere;
+    s_fogConfig = EnvFogFromAtmosphere(atmosphere);
+    EnvBumpVersion(&s_lightingVersion);
+    if (directionChanged) EnvCloudDirty();
 }
 
 static void EnvApplyBlendedPreset(const EnvLightingPreset *a, const EnvLightingPreset *b, float t)
 {
-    s_ambientColor = EnvLerpColor(a->ambientColor, b->ambientColor, t);
-    EnvRefreshHemisphericAmbient();
-    s_sunColor = EnvLerpColor(a->sunColor, b->sunColor, t);
-    s_shadowColor = EnvLerpColor(a->shadowColor, b->shadowColor, t);
-
-    s_sunDirection = EnvSlerpDirection(a->sunDirection, b->sunDirection, t);
-
-    s_fogConfig.color = EnvLerpColor(a->fog.color, b->fog.color, t);
-    s_fogConfig.start = a->fog.start + (b->fog.start - a->fog.start) * t;
-    s_fogConfig.end = a->fog.end + (b->fog.end - a->fog.end) * t;
-    s_fogConfig.density = a->fog.density + (b->fog.density - a->fog.density) * t;
-    s_fogConfig.enabled = a->fog.enabled;
-
-    s_atmosphereProfile.color = s_fogConfig.color;
-    s_atmosphereProfile.start = s_fogConfig.start;
-    s_atmosphereProfile.end = s_fogConfig.end;
-    s_atmosphereProfile.enabled = s_fogConfig.enabled;
-    s_atmosphereProfile.density.baseDensity = s_fogConfig.density;
-
-    s_atmosphereProfile.optics.rayleighLMS = Vector3Lerp(a->atmosphere.optics.rayleighLMS, b->atmosphere.optics.rayleighLMS, t);
-    s_atmosphereProfile.optics.mieScattering = a->atmosphere.optics.mieScattering + (b->atmosphere.optics.mieScattering - a->atmosphere.optics.mieScattering) * t;
-    s_atmosphereProfile.optics.mieAnisotropy = a->atmosphere.optics.mieAnisotropy + (b->atmosphere.optics.mieAnisotropy - a->atmosphere.optics.mieAnisotropy) * t;
-    s_atmosphereProfile.optics.multipleScatteringAmp = a->atmosphere.optics.multipleScatteringAmp + (b->atmosphere.optics.multipleScatteringAmp - a->atmosphere.optics.multipleScatteringAmp) * t;
-
-    s_atmosphereProfile.density.heightFalloff = a->atmosphere.density.heightFalloff + (b->atmosphere.density.heightFalloff - a->atmosphere.density.heightFalloff) * t;
-    s_atmosphereProfile.density.baseAltitude = a->atmosphere.density.baseAltitude + (b->atmosphere.density.baseAltitude - a->atmosphere.density.baseAltitude) * t;
-    s_atmosphereProfile.density.enableSigmoidLayer = a->atmosphere.density.enableSigmoidLayer;
-    s_atmosphereProfile.density.layerAltitude = a->atmosphere.density.layerAltitude + (b->atmosphere.density.layerAltitude - a->atmosphere.density.layerAltitude) * t;
-    s_atmosphereProfile.density.layerThickness = a->atmosphere.density.layerThickness + (b->atmosphere.density.layerThickness - a->atmosphere.density.layerThickness) * t;
-    s_atmosphereProfile.density.layerDensity = a->atmosphere.density.layerDensity + (b->atmosphere.density.layerDensity - a->atmosphere.density.layerDensity) * t;
-
-    EnvSunDirectionChanged();
+    if (t <= 0.0f || a == b)
+    {
+        EnvCommitProfile(a->ambientColor,a->sunColor,a->shadowColor,a->sunDirection,a->atmosphere);
+        return;
+    }
+    if (t >= 1.0f)
+    {
+        EnvCommitProfile(b->ambientColor,b->sunColor,b->shadowColor,b->sunDirection,b->atmosphere);
+        return;
+    }
+    const AtmosphereProfile *x = &a->atmosphere, *y = &b->atmosphere;
+    AtmosphereProfile p = *x;
+    p.color = EnvLerpColor(x->color,y->color,t);
+    p.start = EnvLerpFloat(x->start,y->start,t);
+    p.end = EnvLerpFloat(x->end,y->end,t);
+    p.enabled = x->enabled || y->enabled;
+    // Fade density to zero at disabled endpoints rather than toggling at a keyframe.
+    p.density.baseDensity = EnvLerpFloat(x->enabled ? x->density.baseDensity : 0.0f,
+                                        y->enabled ? y->density.baseDensity : 0.0f,t);
+    p.optics.rayleighLMS = (Vector3){EnvLerpFloat(x->optics.rayleighLMS.x,y->optics.rayleighLMS.x,t),
+        EnvLerpFloat(x->optics.rayleighLMS.y,y->optics.rayleighLMS.y,t),
+        EnvLerpFloat(x->optics.rayleighLMS.z,y->optics.rayleighLMS.z,t)};
+    p.optics.mieScattering = EnvLerpFloat(x->optics.mieScattering,y->optics.mieScattering,t);
+    p.optics.mieAnisotropy = EnvLerpFloat(x->optics.mieAnisotropy,y->optics.mieAnisotropy,t);
+    p.optics.multipleScatteringAmp = EnvLerpFloat(x->optics.multipleScatteringAmp,y->optics.multipleScatteringAmp,t);
+    p.density.heightFalloff = EnvLerpFloat(x->density.heightFalloff,y->density.heightFalloff,t);
+    p.density.baseAltitude = EnvLerpFloat(x->density.baseAltitude,y->density.baseAltitude,t);
+    bool layerX = x->enabled && x->density.enableSigmoidLayer;
+    bool layerY = y->enabled && y->density.enableSigmoidLayer;
+    p.density.enableSigmoidLayer = layerX || layerY;
+    p.density.layerAltitude = EnvLerpFloat(x->density.layerAltitude,y->density.layerAltitude,t);
+    p.density.layerThickness = EnvLerpFloat(x->density.layerThickness,y->density.layerThickness,t);
+    if (p.density.enableSigmoidLayer) p.density.layerThickness = fmaxf(p.density.layerThickness,0.001f);
+    p.density.layerDensity = EnvLerpFloat(layerX ? x->density.layerDensity : 0.0f,layerY ? y->density.layerDensity : 0.0f,t);
+    if (p.end <= p.start) p.end = fmaxf(p.start + 0.01f, nextafterf(p.start, INFINITY));
+    EnvCommitProfile(EnvLerpColor(a->ambientColor,b->ambientColor,t),EnvLerpColor(a->sunColor,b->sunColor,t),
+        EnvLerpColor(a->shadowColor,b->shadowColor,t),EnvSlerpDirection(a->sunDirection,b->sunDirection,t),p);
 }
 
 static void EnvEvaluateTimeOfDay(void)
@@ -328,14 +429,14 @@ static void EnvEvaluateTimeOfDay(void)
         return;
     }
 
-    float t = s_todCurrentTime;
+    double t = s_todCurrentTime;
     if (t < s_todTimePoints[0] || t >= s_todTimePoints[s_todCount - 1])
     {
-        float segStart = s_todTimePoints[s_todCount - 1];
-        float segEnd = s_todTimePoints[0] + 1.0f;
-        float tt = (t < s_todTimePoints[0]) ? (t + 1.0f) : t;
-        float span = segEnd - segStart;
-        float f = (span > 0.00001f) ? (tt - segStart) / span : 0.0f;
+        double segStart = s_todTimePoints[s_todCount - 1];
+        double segEnd = (double)s_todTimePoints[0] + 1.0;
+        double tt = (t < s_todTimePoints[0]) ? (t + 1.0f) : t;
+        double span = segEnd - segStart;
+        float f = (span > 0.0) ? (tt - segStart) / span : 0.0f;
         EnvApplyBlendedPreset(&s_todPresets[s_todCount - 1], &s_todPresets[0], f);
         return;
     }
@@ -344,26 +445,28 @@ static void EnvEvaluateTimeOfDay(void)
     {
         if (t >= s_todTimePoints[i] && t < s_todTimePoints[i + 1])
         {
-            float span = s_todTimePoints[i + 1] - s_todTimePoints[i];
-            float f = (span > 0.00001f) ? (t - s_todTimePoints[i]) / span : 0.0f;
+            double span = s_todTimePoints[i + 1] - s_todTimePoints[i];
+            float f = (span > 0.0) ? (t - s_todTimePoints[i]) / span : 0.0f;
             EnvApplyBlendedPreset(&s_todPresets[i], &s_todPresets[i + 1], f);
             return;
         }
     }
 }
 
-static float EnvTodEvalInterval(void)
+static double EnvTodEvalInterval(void)
 {
-    if (s_todEvalInterval < 0.0f)
+    if (s_todEvalInterval < 0.0)
     {
-        float hz = ENV_TOD_EVAL_HZ_DEFAULT;
+        double hz = ENV_TOD_EVAL_HZ_DEFAULT;
         const char *e = getenv("WUXING_TOD_HZ");
-        if (e != NULL)
+        if (e)
         {
-            float v = strtof(e, NULL);
-            hz = v > 0.0f ? v : 0.0f;
+            char *end;
+            double v = strtod(e, &end);
+            if (end != e && *end == '\0' && isfinite(v) && v >= 0.0)
+                hz = v == 0.0 ? 0.0 : fmin(fmax(v,0.001),1000.0);
         }
-        s_todEvalInterval = hz > 0.0f ? 1.0f / hz : 0.0f;
+        s_todEvalInterval = hz > 0.0 ? 1.0 / hz : 0.0;
     }
     return s_todEvalInterval;
 }
@@ -375,11 +478,12 @@ static float EnvTodEvalInterval(void)
 static void EnvDebugTick(float dt)
 {
     static int enabled = -1;
-    static float accum = 0.0f;
+    static double accum = 0.0;
     static unsigned int lastVersion = 0;
     if (enabled < 0)
     {
-        enabled = getenv("WUXING_ENV_DEBUG") != NULL ? 1 : 0;
+        const char *value = getenv("WUXING_ENV_DEBUG");
+        enabled = value && value[0] == '1';
         lastVersion = s_lightingVersion;
     }
     if (!enabled)
@@ -395,320 +499,61 @@ static void EnvDebugTick(float dt)
 
 void Environment_Update(float dt)
 {
-    if (!isfinite(dt) || dt <= 0.0f)
-        return;
-
+    if (!isfinite(dt) || dt <= 0.0f) return;
     EnvDebugTick(dt);
     EnvUpdateCloudShadow(dt);
     Weather_Update(dt);
 
-    // 1. Update transient Local Fog Volumes (chỉ duyệt các fog volume đang active)
-    if (s_activeFogCount > 0)
+    // Compact the sorted active list only when volumes expire; no pool rescan.
+    int write = 0;
+    for (int i = 0; i < s_activeFogCount; ++i)
     {
-        bool anyExpired = false;
-        for (int idx = 0; idx < s_activeFogCount; idx++)
+        int slot = s_activeFogIndices[i];
+        LocalFogVolume *v = &s_fogVolumes[slot];
+        if (v->maxLifetime > 0.0f)
         {
-            LocalFogVolume *fv = &s_fogVolumes[s_activeFogIndices[idx]];
-            if (fv->maxLifetime > 0.0f)
+            v->lifetime -= dt;
+            if (v->lifetime <= 0.0f)
             {
-                fv->lifetime -= dt;
-                if (fv->lifetime <= 0.0f)
-                {
-                    fv->active = false;
-                    fv->id = 0;
-                    anyExpired = true;
-                    continue;
-                }
-                if (fv->driftVelocity.x != 0.0f || fv->driftVelocity.y != 0.0f || fv->driftVelocity.z != 0.0f)
-                {
-                    fv->position.x += fv->driftVelocity.x * dt;
-                    fv->position.y += fv->driftVelocity.y * dt;
-                    fv->position.z += fv->driftVelocity.z * dt;
-                }
+                v->active = false; v->id = 0;
+                continue;
             }
         }
-        if (anyExpired)
+        // Preserve legacy semantics: only transient fog drifts automatically.
+        if (v->maxLifetime > 0.0f && (v->driftVelocity.x || v->driftVelocity.y || v->driftVelocity.z))
         {
-            FogVolume_RebuildActiveList();
+            double x = (double)v->position.x + (double)v->driftVelocity.x*dt;
+            double y = (double)v->position.y + (double)v->driftVelocity.y*dt;
+            double z = (double)v->position.z + (double)v->driftVelocity.z*dt;
+            if (fabs(x)<=FLT_MAX && fabs(y)<=FLT_MAX && fabs(z)<=FLT_MAX)
+                v->position = (Vector3){(float)x,(float)y,(float)z};
         }
+        if (write != i) s_activeFogIndices[write] = slot;
+        ++write;
     }
+    if (write != s_activeFogCount) s_fogPoolWarned = false;
+    s_activeFogCount = write;
 
-    // 2. Update Time-of-Day cycle
-    if (s_todSpeed == 0.0f || s_todCount <= 0)
-        return;
-
-    s_todCurrentTime += s_todSpeed * dt;
-    s_todCurrentTime = fmodf(s_todCurrentTime, 1.0f);
-    if (s_todCurrentTime < 0.0f)
-        s_todCurrentTime += 1.0f;
-
-    float interval = EnvTodEvalInterval();
+    if (s_todSpeed == 0.0f || s_todCount <= 0) return;
+    s_todCurrentTime = EnvWrap01(s_todCurrentTime + fmod((double)s_todSpeed * dt, 1.0));
+    double interval = EnvTodEvalInterval();
     s_todEvalAccum += dt;
-    if (interval <= 0.0f || s_todEvalAccum >= interval)
+    if (interval <= 0.0 || s_todEvalAccum >= interval)
     {
-        s_todEvalAccum = 0.0f;
+        s_todEvalAccum = interval > 0.0 ? fmod(s_todEvalAccum, interval) : 0.0;
         s_todEvalPending = false;
         EnvEvaluateTimeOfDay();
     }
-    else
-    {
-        s_todEvalPending = true;
-    }
+    else s_todEvalPending = true;
 }
 
-// ---------------------------------------------------------------------------
-// Shadow decals
-// ---------------------------------------------------------------------------
-#define ENV_SHADOW_SEGMENTS 12
-#define ENV_SHADOW_MAX_SKEW 8.0f
-#define ENV_SHADOW_FADE_START 0.01f
-#define ENV_SHADOW_FADE_RANGE 0.14f
-
-static float s_shadowArcCos[ENV_SHADOW_SEGMENTS + 1];
-static float s_shadowArcSin[ENV_SHADOW_SEGMENTS + 1];
-static bool s_shadowArcReady = false;
-
-static void EnvBuildShadowArc(void)
-{
-    for (int i = 0; i <= ENV_SHADOW_SEGMENTS; i++)
-    {
-        float a = ((float)i / (float)ENV_SHADOW_SEGMENTS) * PI;
-        s_shadowArcCos[i] = cosf(a);
-        s_shadowArcSin[i] = sinf(a);
-    }
-    s_shadowArcReady = true;
-}
-
-typedef struct
-{
-    float yGround;
-    float alpha;
-    float hAbove;
-    float scale;
-    float offX, offZ;
-} EnvShadowPrep;
-
-static inline Color EnvShadowTint(float alphaScale)
-{
-    float a = (float)s_shadowColor.a * alphaScale;
-    if (a < 0.0f)
-        a = 0.0f;
-    if (a > 255.0f)
-        a = 255.0f;
-    return (Color){s_shadowColor.r, s_shadowColor.g, s_shadowColor.b, (unsigned char)a};
-}
-
-static inline void EnvShadowVertex(Color c, float x, float y, float z)
-{
-    rlColor4ub(c.r, c.g, c.b, c.a);
-    rlVertex3f(x, y, z);
-}
-
-static bool EnvPrepareShadow(Vector3 pos, EnvShadowShapeType shape, EnvShadowPrep *out)
-{
-    if (shape != ENV_SHAPE_SPHERE && shape != ENV_SHAPE_CYLINDER && shape != ENV_SHAPE_BOX)
-        return false;
-
-    float elevation = -s_sunDirection.y;
-    float fade = fminf(fmaxf((elevation - ENV_SHADOW_FADE_START) * (1.0f / ENV_SHADOW_FADE_RANGE), 0.0f), 1.0f);
-    if (fade <= 0.001f)
-        return false;
-    fade = fade * fade * (3.0f - 2.0f * fade);
-    float skew = 1.0f / fmaxf(elevation, 1.0f / ENV_SHADOW_MAX_SKEW);
-
-    float waterSurfaceY = 0.0f, waterDepth = 0.0f;
-    if (MapManager_GetWaterInfoAt(pos.x, pos.z, &waterSurfaceY, &waterDepth))
-    {
-        if (pos.y < waterSurfaceY + 0.05f)
-            return false;
-    }
-
-    out->yGround = MapManager_GetGroundHeightAt(pos.x, pos.z) + 0.02f;
-    out->offX = s_sunDirection.x * skew;
-    out->offZ = s_sunDirection.z * skew;
-    out->alpha = fade;
-    out->hAbove = 0.0f;
-    out->scale = 1.0f;
-
-    if (shape != ENV_SHAPE_BOX)
-    {
-        float hAbove = fmaxf(pos.y - out->yGround, 0.0f);
-        float heightFactor = hAbove * (1.0f / 200.0f);
-        out->hAbove = hAbove;
-        out->scale = fmaxf(1.0f - heightFactor * 0.4f, 0.1f);
-        out->alpha *= fmaxf(1.0f - heightFactor * 1.2f, 0.0f);
-        if (out->alpha <= 0.001f)
-            return false;
-    }
-    return true;
-}
-
-static void EnvEmitShadow(Vector3 pos, EnvShadowShapeType shape, float width, float height,
-                          const EnvShadowPrep *prep)
-{
-    float yGround = prep->yGround;
-    Color cBase = EnvShadowTint(prep->alpha);
-    Color cTip = EnvShadowTint(prep->alpha * 0.3f);
-    Color cEdge = {s_shadowColor.r, s_shadowColor.g, s_shadowColor.b, 0};
-
-    if (shape == ENV_SHAPE_SPHERE || shape == ENV_SHAPE_CYLINDER)
-    {
-        if (!s_shadowArcReady)
-            EnvBuildShadowArc();
-
-        float hAbove = prep->hAbove;
-        float shadowScale = prep->scale;
-
-        float reach = height * shadowScale;
-        float bx = pos.x + prep->offX * hAbove;
-        float bz = pos.z + prep->offZ * hAbove;
-        float tx = pos.x + prep->offX * (hAbove + reach);
-        float tz = pos.z + prep->offZ * (hAbove + reach);
-
-        float dx = tx - bx, dz = tz - bz;
-        float lenSq = dx * dx + dz * dz;
-        float fx = 1.0f, fz = 0.0f;
-        if (lenSq > 1e-6f)
-        {
-            float invLen = 1.0f / sqrtf(lenSq);
-            fx = dx * invLen;
-            fz = dz * invLen;
-        }
-        float px = -fz, pz = fx;
-
-        float baseWidth = width * shadowScale;
-        float tipWidth = width * 1.2f * shadowScale;
-
-        float baseArcX[ENV_SHADOW_SEGMENTS + 1], baseArcZ[ENV_SHADOW_SEGMENTS + 1];
-        float topArcX[ENV_SHADOW_SEGMENTS + 1], topArcZ[ENV_SHADOW_SEGMENTS + 1];
-        for (int i = 0; i <= ENV_SHADOW_SEGMENTS; i++)
-        {
-            float c = s_shadowArcCos[i], s = s_shadowArcSin[i];
-            baseArcX[i] = bx + (-fx * s + px * c) * baseWidth;
-            baseArcZ[i] = bz + (-fz * s + pz * c) * baseWidth;
-            topArcX[i] = tx + (fx * s - px * c) * tipWidth;
-            topArcZ[i] = tz + (fz * s - pz * c) * tipWidth;
-        }
-
-        rlBegin(RL_TRIANGLES);
-
-        for (int i = 0; i < ENV_SHADOW_SEGMENTS; i++)
-        {
-            EnvShadowVertex(cBase, bx, yGround, bz);
-            EnvShadowVertex(cEdge, baseArcX[i + 1], yGround, baseArcZ[i + 1]);
-            EnvShadowVertex(cEdge, baseArcX[i], yGround, baseArcZ[i]);
-        }
-
-        float brx = bx - px * baseWidth, brz = bz - pz * baseWidth;
-        float trx = tx - px * tipWidth, trz = tz - pz * tipWidth;
-        EnvShadowVertex(cBase, bx, yGround, bz);
-        EnvShadowVertex(cTip, tx, yGround, tz);
-        EnvShadowVertex(cEdge, brx, yGround, brz);
-
-        EnvShadowVertex(cTip, tx, yGround, tz);
-        EnvShadowVertex(cEdge, trx, yGround, trz);
-        EnvShadowVertex(cEdge, brx, yGround, brz);
-
-        float blx = bx + px * baseWidth, blz = bz + pz * baseWidth;
-        float tlx = tx + px * tipWidth, tlz = tz + pz * tipWidth;
-        EnvShadowVertex(cBase, bx, yGround, bz);
-        EnvShadowVertex(cEdge, blx, yGround, blz);
-        EnvShadowVertex(cTip, tx, yGround, tz);
-
-        EnvShadowVertex(cEdge, blx, yGround, blz);
-        EnvShadowVertex(cEdge, tlx, yGround, tlz);
-        EnvShadowVertex(cTip, tx, yGround, tz);
-
-        for (int i = 0; i < ENV_SHADOW_SEGMENTS; i++)
-        {
-            EnvShadowVertex(cTip, tx, yGround, tz);
-            EnvShadowVertex(cEdge, topArcX[i + 1], yGround, topArcZ[i + 1]);
-            EnvShadowVertex(cEdge, topArcX[i], yGround, topArcZ[i]);
-        }
-
-        rlEnd();
-    }
-    else if (shape == ENV_SHAPE_BOX)
-    {
-        float ox = prep->offX * height, oz = prep->offZ * height;
-        float x0 = pos.x - width, x1 = pos.x + width;
-        float z0 = pos.z - width, z1 = pos.z + width;
-        const float eps = 1e-4f;
-
-        rlBegin(RL_TRIANGLES);
-
-        EnvShadowVertex(cBase, x0, yGround, z0);
-        EnvShadowVertex(cBase, x1, yGround, z0);
-        EnvShadowVertex(cBase, x1, yGround, z1);
-        EnvShadowVertex(cBase, x0, yGround, z0);
-        EnvShadowVertex(cBase, x1, yGround, z1);
-        EnvShadowVertex(cBase, x0, yGround, z1);
-
-        if (ox > eps || ox < -eps)
-        {
-            float ex = ox > 0.0f ? x1 : x0;
-            EnvShadowVertex(cBase, ex, yGround, z0);
-            EnvShadowVertex(cBase, ex, yGround, z1);
-            EnvShadowVertex(cTip, ex + ox, yGround, z1 + oz);
-            EnvShadowVertex(cBase, ex, yGround, z0);
-            EnvShadowVertex(cTip, ex + ox, yGround, z1 + oz);
-            EnvShadowVertex(cTip, ex + ox, yGround, z0 + oz);
-        }
-        if (oz > eps || oz < -eps)
-        {
-            float ez = oz > 0.0f ? z1 : z0;
-            EnvShadowVertex(cBase, x0, yGround, ez);
-            EnvShadowVertex(cBase, x1, yGround, ez);
-            EnvShadowVertex(cTip, x1 + ox, yGround, ez + oz);
-            EnvShadowVertex(cBase, x0, yGround, ez);
-            EnvShadowVertex(cTip, x1 + ox, yGround, ez + oz);
-            EnvShadowVertex(cTip, x0 + ox, yGround, ez + oz);
-        }
-
-        rlEnd();
-    }
-}
-
-static void EnvShadowStateBegin(void)
-{
-    rlSetTexture(0);
-    rlDrawRenderBatchActive();
-    rlDisableDepthTest();
-    rlDisableDepthMask();
-    rlDisableBackfaceCulling();
-}
-
-static void EnvShadowStateEnd(void)
-{
-    rlDrawRenderBatchActive();
-    rlEnableDepthMask();
-    rlEnableBackfaceCulling();
-    rlEnableDepthTest();
-}
-
-void Environment_BeginShadowBatch(void)
-{
-    if (s_shadowBatchOpen)
-        return;
-    s_shadowBatchOpen = true;
-    EnvShadowStateBegin();
-}
-
-void Environment_EndShadowBatch(void)
-{
-    if (!s_shadowBatchOpen)
-        return;
-    s_shadowBatchOpen = false;
-    EnvShadowStateEnd();
-}
-
+// Legacy fake decals are disabled. Keep these ABI-compatible no-ops together.
+// In particular, never flush or mutate depth/culling for an empty render pass.
+void Environment_BeginShadowBatch(void) {}
+void Environment_EndShadowBatch(void) {}
 void Environment_DrawSmartShadow(Vector3 pos, EnvShadowShapeType shape, float width, float height)
 {
-    (void)pos;
-    (void)shape;
-    (void)width;
-    (void)height;
-    // Fake blob shadows are disabled engine-wide; real shadow maps (EnvShadow) are the sole shadow path.
+    (void)pos; (void)shape; (void)width; (void)height;
 }
 
 Vector3 Environment_GetSunDirection(void) { return s_sunDirection; }
@@ -727,7 +572,7 @@ void Environment_SetSunColor(Color col)
     if (EnvColorEq(col, s_sunColor))
         return;
     s_sunColor = col;
-    s_lightingVersion++;
+    EnvBumpVersion(&s_lightingVersion);
 }
 
 float Environment_GetSunIntensity(void) { return s_sunIntensity; }
@@ -737,7 +582,7 @@ void Environment_SetSunIntensity(float intensity)
     if (resolved != s_sunIntensity)
     {
         s_sunIntensity = resolved;
-        s_lightingVersion++;
+        EnvBumpVersion(&s_lightingVersion);
     }
 }
 
@@ -748,7 +593,7 @@ void Environment_SetAmbientColor(Color col)
         return;
     s_ambientColor = col;
     EnvRefreshHemisphericAmbient();
-    s_lightingVersion++;
+    EnvBumpVersion(&s_lightingVersion);
 }
 
 Color Environment_GetSkyAmbient(void) { return s_cachedSkyAmbient; }
@@ -760,162 +605,136 @@ void Environment_SetShadowColor(Color col)
     if (EnvColorEq(col, s_shadowColor))
         return;
     s_shadowColor = col;
-    s_lightingVersion++;
+    EnvBumpVersion(&s_lightingVersion);
 }
 
 EnvFogConfig Environment_GetFogConfig(void) { return s_fogConfig; }
 void Environment_SetFogConfig(EnvFogConfig config)
 {
-    s_fogConfig = config;
-    s_atmosphereProfile.color = config.color;
-    s_atmosphereProfile.start = config.start;
-    s_atmosphereProfile.end = config.end;
-    s_atmosphereProfile.enabled = config.enabled;
-    s_atmosphereProfile.density.baseDensity = config.density;
-    s_lightingVersion++;
+    AtmosphereProfile p = EnvWithFog(s_atmosphereProfile, config);
+    EnvCommitProfile(s_ambientColor,s_sunColor,s_shadowColor,s_sunDirection,p);
 }
 
 AtmosphereProfile Environment_GetAtmosphereProfile(void) { return s_atmosphereProfile; }
 void Environment_SetAtmosphereProfile(const AtmosphereProfile *profile)
 {
-    if (!profile)
-        return;
-    s_atmosphereProfile = *profile;
-    s_fogConfig.color = profile->color;
-    s_fogConfig.start = profile->start;
-    s_fogConfig.end = profile->end;
-    s_fogConfig.density = profile->density.baseDensity;
-    s_fogConfig.enabled = profile->enabled;
-    s_lightingVersion++;
+    if (!profile) return;
+    EnvCommitProfile(s_ambientColor,s_sunColor,s_shadowColor,s_sunDirection,EnvSanitizeAtmosphere(*profile));
 }
 
-// Local Fog Volume Manager
+// Local fog: stable slot order, no heap, no signed-ID overflow.
+static bool FogVolume_Validate(LocalFogVolume *v)
+{
+    if (v->shape != FOG_SHAPE_SPHERE && v->shape != FOG_SHAPE_BOX && v->shape != FOG_SHAPE_CYLINDER) return false;
+    if (!EnvFiniteVec3(v->position) || !EnvFiniteVec3(v->extents) ||
+        !isfinite(v->density) || !isfinite(v->maxLifetime) || !isfinite(v->lifetime)) return false;
+    // Shape-specific extents: sphere uses x; cylinder uses x/y (z may be unused).
+    if (v->extents.x <= 0 || v->extents.y < 0 || v->extents.z < 0 ||
+        (v->shape != FOG_SHAPE_SPHERE && v->extents.y <= 0) ||
+        (v->shape == FOG_SHAPE_BOX && v->extents.z <= 0)) return false;
+    if (v->maxLifetime > 0.0f && v->lifetime <= 0.0f) return false;
+    if (v->maxLifetime > 0.0f) v->lifetime = fminf(v->lifetime,v->maxLifetime);
+    v->density = fmaxf(v->density,0.0f);
+    v->edgeSoftness = EnvCloudClamp(v->edgeSoftness,0.0f,FLT_MAX,0.8f);
+    v->emissive = EnvCloudClamp(v->emissive,0.0f,FLT_MAX,0.0f);
+    if (!EnvFiniteVec3(v->driftVelocity)) v->driftVelocity = (Vector3){0};
+    return true;
+}
+
+static int FogVolume_FindActiveIndex(int id)
+{
+    if (id <= 0) return -1;
+    for (int i=0;i<s_activeFogCount;++i)
+        if (s_fogVolumes[s_activeFogIndices[i]].id == id) return i;
+    return -1;
+}
+
+static int FogVolume_NextId(void)
+{
+    int id;
+    do {
+        id = s_nextFogVolumeId;
+        s_nextFogVolumeId = id == INT_MAX ? 1 : id + 1;
+    } while (FogVolume_FindActiveIndex(id) >= 0);
+    return id;
+}
+
 int FogVolume_Create(const LocalFogVolume *volume)
 {
-    if (!volume)
+    if (!volume) return 0;
+    LocalFogVolume v = *volume;
+    if (!FogVolume_Validate(&v)) return 0;
+    if (s_activeFogCount == MAX_LOCAL_FOG_VOLUMES)
+    {
+        if (!s_fogPoolWarned)
+        {
+            s_fogPoolWarned = true;
+            TraceLog(LOG_WARNING,"ENV: local fog volume pool full (%d)",MAX_LOCAL_FOG_VOLUMES);
+        }
         return 0;
-    for (int i = 0; i < MAX_LOCAL_FOG_VOLUMES; i++)
-    {
-        if (!s_fogVolumes[i].active)
-        {
-            s_fogVolumes[i] = *volume;
-            s_fogVolumes[i].id = s_nextFogVolumeId++;
-            if (s_nextFogVolumeId <= 0)
-                s_nextFogVolumeId = 1;
-            s_fogVolumes[i].active = true;
-            FogVolume_RebuildActiveList();
-            return s_fogVolumes[i].id;
-        }
     }
+    int slot = 0;
+    while (s_fogVolumes[slot].active) ++slot;
+    v.id = FogVolume_NextId(); v.active = true;
+    s_fogVolumes[slot] = v;
+    int i = s_activeFogCount++;
+    while (i > 0 && s_activeFogIndices[i-1] > slot)
     {
-        static bool warned = false;
-        if (!warned)
-        {
-            warned = true;
-            TraceLog(LOG_WARNING, "ENV: local fog volume pool full (%d). Volumes with maxLifetime<=0 never expire "
-                                  "- check for a spawner that is not paired with FogVolume_Destroy.",
-                     MAX_LOCAL_FOG_VOLUMES);
-        }
+        s_activeFogIndices[i] = s_activeFogIndices[i-1]; --i;
     }
-    return 0;
+    s_activeFogIndices[i] = slot;
+    return v.id;
 }
 
 void FogVolume_Update(int id, const LocalFogVolume *volume)
 {
-    if (id <= 0 || !volume)
-        return;
-    for (int idx = 0; idx < s_activeFogCount; idx++)
-    {
-        int i = s_activeFogIndices[idx];
-        if (s_fogVolumes[i].id == id)
-        {
-            int savedId = s_fogVolumes[i].id;
-            s_fogVolumes[i] = *volume;
-            s_fogVolumes[i].id = savedId;
-            s_fogVolumes[i].active = true;
-            return;
-        }
-    }
+    if (!volume) return;
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0) return;
+    LocalFogVolume v = *volume;
+    if (!FogVolume_Validate(&v)) return;
+    v.id = id; v.active = true;
+    s_fogVolumes[s_activeFogIndices[i]] = v;
 }
 
 void FogVolume_Destroy(int id)
 {
-    if (id <= 0)
-        return;
-    for (int idx = 0; idx < s_activeFogCount; idx++)
-    {
-        int i = s_activeFogIndices[idx];
-        if (s_fogVolumes[i].id == id)
-        {
-            s_fogVolumes[i].active = false;
-            s_fogVolumes[i].id = 0;
-            FogVolume_RebuildActiveList();
-            return;
-        }
-    }
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0) return;
+    LocalFogVolume *v = &s_fogVolumes[s_activeFogIndices[i]];
+    v->active = false; v->id = 0;
+    --s_activeFogCount;
+    for (;i<s_activeFogCount;++i) s_activeFogIndices[i] = s_activeFogIndices[i+1];
+    s_fogPoolWarned = false;
 }
 
 void FogVolume_ClearAll(void)
 {
-    for (int i = 0; i < MAX_LOCAL_FOG_VOLUMES; i++)
-    {
-        s_fogVolumes[i].active = false;
-        s_fogVolumes[i].id = 0;
-    }
+    memset(s_fogVolumes,0,sizeof(s_fogVolumes));
     s_activeFogCount = 0;
+    s_fogPoolWarned = false;
+    // Do not reset the ID counter: stale handles must not alias fresh volumes.
 }
 
 int FogVolume_SpawnTransient(Vector3 pos, float radius, Color color, float density, float duration)
 {
-    if (!(duration > 0.0f))
-    {
-        static bool warned = false;
-        if (!warned)
-        {
-            warned = true;
-            TraceLog(LOG_WARNING, "ENV: FogVolume_SpawnTransient(duration=%.3f) creates a volume that NEVER expires "
-                                  "(maxLifetime<=0). Repeated calls fill the pool and grow fog raymarch cost.",
-                     (double)duration);
-        }
-    }
+    if (!isfinite(duration) || duration <= 0.0f || !isfinite(radius) || radius <= 0.0f) return 0;
     LocalFogVolume v = {0};
-    v.shape = FOG_SHAPE_SPHERE;
-    v.position = pos;
-    v.extents = (Vector3){radius, radius, radius};
-    v.color = color;
-    v.density = density;
-    v.edgeSoftness = 0.8f;
-    v.lifetime = duration;
-    v.maxLifetime = duration;
-    v.active = true;
+    v.shape = FOG_SHAPE_SPHERE; v.position = pos;
+    v.extents = (Vector3){radius,radius,radius};
+    v.color = color; v.density = density; v.edgeSoftness = 0.8f;
+    v.lifetime = v.maxLifetime = duration;
     return FogVolume_Create(&v);
 }
 
-int FogVolume_GetActiveCount(void)
-{
-    return s_activeFogCount;
-}
-
+int FogVolume_GetActiveCount(void) { return s_activeFogCount; }
 const LocalFogVolume *FogVolume_GetByIndex(int index)
 {
-    if (index < 0 || index >= s_activeFogCount)
-        return NULL;
-    return &s_fogVolumes[s_activeFogIndices[index]];
+    return index >= 0 && index < s_activeFogCount ? &s_fogVolumes[s_activeFogIndices[index]] : NULL;
 }
-
 const LocalFogVolume *FogVolume_GetById(int id)
 {
-    if (id <= 0)
-        return NULL;
-    for (int idx = 0; idx < s_activeFogCount; idx++)
-    {
-        int i = s_activeFogIndices[idx];
-        if (s_fogVolumes[i].id == id)
-        {
-            return &s_fogVolumes[i];
-        }
-    }
-    return NULL;
+    return FogVolume_GetByIndex(FogVolume_FindActiveIndex(id));
 }
 
 EnvFrameLighting Environment_GetFrameLighting(void)
@@ -940,32 +759,40 @@ EnvCloudShadowConfig Environment_GetCloudShadowConfig(void)
 
 void Environment_SetCloudShadowConfig(const EnvCloudShadowConfig *config)
 {
+    EnvCloudShadowConfig next = s_cloudShadow;
+    bool driftReset = false;
     if (!config)
     {
-        s_cloudShadow.enabled = false;
-        s_cloudDriftUV = (Vector2){0};
-        s_cloudVersion++;
-        s_cloudFrameDirty = true;
-        return;
+        next.enabled = false;
+        driftReset = s_cloudPhaseX != 0.0 || s_cloudPhaseY != 0.0;
+        EnvResetCloudDrift();
     }
-    s_cloudShadow.enabled = config->enabled;
-    s_cloudShadow.strength = EnvCloudClamp(config->strength, 0.0f, 1.0f, 0.22f);
-    s_cloudShadow.worldSize = EnvCloudClamp(config->worldSize, 8.0f, 4096.0f, 96.0f);
-    s_cloudShadow.planeHeight = EnvCloudClamp(config->planeHeight, 1.0f, 10000.0f, 80.0f);
-    s_cloudShadow.coverage = EnvCloudClamp(config->coverage, 0.0f, 1.0f, 0.48f);
-    s_cloudShadow.softness = EnvCloudClamp(config->softness, 0.01f, 0.5f, 0.16f);
-    s_cloudShadow.windSpeedScale = EnvCloudClamp(config->windSpeedScale, 0.0f, 4.0f, 0.55f);
-    if (s_cloudShadow.enabled && !s_cloudNoise.id)
+    else
+    {
+        next.enabled = config->enabled;
+        next.strength = EnvCloudClamp(config->strength,0.0f,1.0f,0.22f);
+        next.worldSize = EnvCloudClamp(config->worldSize,8.0f,4096.0f,96.0f);
+        next.planeHeight = EnvCloudClamp(config->planeHeight,1.0f,10000.0f,80.0f);
+        next.coverage = EnvCloudClamp(config->coverage,0.0f,1.0f,0.48f);
+        next.softness = EnvCloudClamp(config->softness,0.01f,0.5f,0.16f);
+        next.windSpeedScale = EnvCloudClamp(config->windSpeedScale,0.0f,4.0f,0.55f);
+    }
+    bool changed = next.enabled != s_cloudShadow.enabled || next.strength != s_cloudShadow.strength ||
+        next.worldSize != s_cloudShadow.worldSize || next.planeHeight != s_cloudShadow.planeHeight ||
+        next.coverage != s_cloudShadow.coverage || next.softness != s_cloudShadow.softness ||
+        next.windSpeedScale != s_cloudShadow.windSpeedScale;
+    s_cloudShadow = next;
+    if (next.enabled && !s_cloudNoise.id)
     {
         s_cloudNoise = ResourceManager_LoadTexture("environment/textures/cloud_noise.png");
         if (s_cloudNoise.id)
         {
-            SetTextureFilter(s_cloudNoise, TEXTURE_FILTER_BILINEAR);
-            SetTextureWrap(s_cloudNoise, TEXTURE_WRAP_REPEAT);
+            SetTextureFilter(s_cloudNoise,TEXTURE_FILTER_BILINEAR);
+            SetTextureWrap(s_cloudNoise,TEXTURE_WRAP_REPEAT);
+            changed = true;
         }
     }
-    s_cloudVersion++;
-    s_cloudFrameDirty = true;
+    if (changed || driftReset) EnvCloudDirty();
 }
 
 EnvCloudShadowFrame Environment_GetCloudShadowFrame(void)
@@ -974,6 +801,7 @@ EnvCloudShadowFrame Environment_GetCloudShadowFrame(void)
     {
         float sunElevation = fmaxf(-s_sunDirection.y, 0.15f);
         float daylight = EnvCloudClamp((-s_sunDirection.y - 0.02f) * (1.0f / 0.13f), 0.0f, 1.0f, 0.0f);
+        daylight = daylight * daylight * (3.0f - 2.0f * daylight);
         s_cachedCloudFrame.noiseTexture = s_cloudNoise;
         s_cachedCloudFrame.uvTransform = (Vector4){
             1.0f / s_cloudShadow.worldSize, s_cloudDriftUV.x, s_cloudDriftUV.y,
@@ -993,7 +821,7 @@ void Environment_BindCloudShadowShader(Shader shader)
     if (!shader.id)
         return;
     EnvCloudShaderLocations *locations = NULL;
-    if (s_lastCloudLocations != NULL && s_lastCloudLocations->shaderId == shader.id)
+    if (s_lastCloudLocations != NULL && s_lastCloudLocations->shaderId == shader.id && s_lastCloudLocations->shaderLocs == shader.locs)
     {
         locations = s_lastCloudLocations;
     }
@@ -1001,7 +829,7 @@ void Environment_BindCloudShadowShader(Shader shader)
     {
         for (int i = 0; i < ENV_CLOUD_SHADER_CACHE_CAPACITY; i++)
         {
-            if (s_cloudShaderLocations[i].shaderId == shader.id)
+            if (s_cloudShaderLocations[i].shaderId == shader.id && s_cloudShaderLocations[i].shaderLocs == shader.locs)
             {
                 locations = &s_cloudShaderLocations[i];
                 break;
@@ -1033,106 +861,87 @@ void Environment_BindCloudShadowShader(Shader shader)
         }
         *locations = (EnvCloudShaderLocations){
             .shaderId = shader.id,
+            .shaderLocs = shader.locs,
             .uvLocation = GetShaderLocation(shader, "u_cloudUV"),
             .shapeLocation = GetShaderLocation(shader, "u_cloudShape"),
             .projectionLocation = GetShaderLocation(shader, "u_cloudProjection"),
             .noiseLocation = GetShaderLocation(shader, "u_cloudNoise"),
-            .boundVersion = 0,
-            .boundDriftUV = {-1.0f, -1.0f},
+            .boundValid = false,
             .boundTextureId = 0};
     }
 
     s_lastCloudLocations = locations;
 
+    if (locations->uvLocation < 0 && locations->shapeLocation < 0 &&
+        locations->projectionLocation < 0 && locations->noiseLocation < 0) return;
     EnvCloudShadowFrame frame = Environment_GetCloudShadowFrame();
-    bool versionChanged = (locations->boundVersion != frame.version);
-    bool driftChanged = (locations->boundDriftUV.x != s_cloudDriftUV.x ||
-                         locations->boundDriftUV.y != s_cloudDriftUV.y);
-
-    // Fast-path: nếu version không đổi và bóng mây đang tắt (hoặc UV không trôi),
-    // bỏ qua hoàn toàn các lời gọi SetShaderValue lặp lại mỗi frame.
-    if (!versionChanged && (!s_cloudShadow.enabled || !driftChanged))
-    {
-        if (locations->noiseLocation >= 0 && frame.noiseTexture.id)
-        {
-            rlActiveTextureSlot(ENV_CLOUD_TEXTURE_SLOT);
-            rlEnableTexture(frame.noiseTexture.id);
-            rlActiveTextureSlot(0);
-        }
-        return;
-    }
-
-    if (locations->uvLocation >= 0 && (versionChanged || driftChanged))
-    {
-        SetShaderValue(shader, locations->uvLocation, &frame.uvTransform, SHADER_UNIFORM_VEC4);
-    }
-    if (versionChanged)
-    {
-        if (locations->shapeLocation >= 0)
-        {
-            SetShaderValue(shader, locations->shapeLocation, &frame.shape, SHADER_UNIFORM_VEC4);
-        }
-        if (locations->projectionLocation >= 0)
-        {
-            SetShaderValue(shader, locations->projectionLocation, &frame.projection, SHADER_UNIFORM_VEC2);
-        }
-    }
+    Vector4 u = frame.uvTransform, sh = frame.shape;
+    Vector2 pr = frame.projection;
+    bool first = !locations->boundValid;
+    Vector4 oldU = locations->boundUV, oldSh = locations->boundShape;
+    Vector2 oldPr = locations->boundProjection;
+    if (locations->uvLocation >= 0 && (first || u.x!=oldU.x || u.y!=oldU.y || u.z!=oldU.z || u.w!=oldU.w))
+        SetShaderValue(shader,locations->uvLocation,&u,SHADER_UNIFORM_VEC4);
+    if (locations->shapeLocation >= 0 && (first || sh.x!=oldSh.x || sh.y!=oldSh.y || sh.z!=oldSh.z || sh.w!=oldSh.w))
+        SetShaderValue(shader,locations->shapeLocation,&sh,SHADER_UNIFORM_VEC4);
+    if (locations->projectionLocation >= 0 && (first || pr.x!=oldPr.x || pr.y!=oldPr.y))
+        SetShaderValue(shader,locations->projectionLocation,&pr,SHADER_UNIFORM_VEC2);
     if (locations->noiseLocation >= 0 && frame.noiseTexture.id)
     {
-        if (locations->boundTextureId != frame.noiseTexture.id)
+        if (first || locations->boundTextureId != frame.noiseTexture.id)
         {
             int slot = ENV_CLOUD_TEXTURE_SLOT;
-            SetShaderValue(shader, locations->noiseLocation, &slot, SHADER_UNIFORM_INT);
+            SetShaderValue(shader,locations->noiseLocation,&slot,SHADER_UNIFORM_INT);
             locations->boundTextureId = frame.noiseTexture.id;
         }
+        // Texture units may be overwritten by other render passes. Rebind each draw.
         rlActiveTextureSlot(ENV_CLOUD_TEXTURE_SLOT);
         rlEnableTexture(frame.noiseTexture.id);
         rlActiveTextureSlot(0);
     }
-
-    locations->boundVersion = frame.version;
-    locations->boundDriftUV = s_cloudDriftUV;
+    locations->boundValid = true;
+    locations->boundUV = u; locations->boundShape = sh; locations->boundProjection = pr;
 }
 
 void Environment_ApplyProfile(const EnvLightingPreset *profile)
 {
-    if (!profile)
-        return;
-    s_ambientColor = profile->ambientColor;
-    EnvRefreshHemisphericAmbient();
-    s_sunColor = profile->sunColor;
-    s_sunDirection = EnvNormalizeSunOrDefault(profile->sunDirection, s_sunDirection);
-    s_shadowColor = profile->shadowColor;
-    s_fogConfig = profile->fog;
-    s_atmosphereProfile = profile->atmosphere;
-    s_atmosphereProfile.color = s_fogConfig.color;
-    s_atmosphereProfile.start = s_fogConfig.start;
-    s_atmosphereProfile.end = s_fogConfig.end;
-    s_atmosphereProfile.enabled = s_fogConfig.enabled;
-    EnvSunDirectionChanged();
+    if (!profile) return;
+    EnvCommitProfile(profile->ambientColor,profile->sunColor,profile->shadowColor,
+        EnvNormalizeSunOrDefault(profile->sunDirection,s_sunDirection),EnvWithFog(profile->atmosphere,profile->fog));
 }
 
 void Environment_SetTimeOfDayPresets(const EnvLightingPreset *presets, const float *timePoints, int count)
 {
-    if (!presets || !timePoints || count <= 0)
+    s_todCount = 0;
+    s_todEvalPending = false;
+    s_todEvalAccum = 0.0;
+    if (!presets || !timePoints || count <= 0) return;
+    if (count > MAX_TIME_OF_DAY_PRESETS) count = MAX_TIME_OF_DAY_PRESETS;
+    // Normalize, sort and deduplicate. 1.0 aliases midnight (0.0); last wins.
+    for (int i=0;i<count;++i)
     {
-        s_todCount = 0;
-        s_todEvalPending = false;
-        s_todEvalAccum = 0.0f;
-        return;
+        if (!isfinite(timePoints[i])) continue;
+        float time = (float)EnvWrap01(timePoints[i]);
+        if (time >= 1.0f) time = 0.0f;
+        EnvLightingPreset preset = presets[i];
+        preset.sunDirection = EnvNormalizeSunOrDefault(preset.sunDirection,s_sunDirection);
+        preset.atmosphere = EnvWithFog(preset.atmosphere,preset.fog);
+        preset.fog = EnvFogFromAtmosphere(preset.atmosphere);
+        int j = 0;
+        while (j < s_todCount && s_todTimePoints[j] < time) ++j;
+        if (j == s_todCount || s_todTimePoints[j] != time)
+        {
+            for (int k=s_todCount;k>j;--k)
+            {
+                s_todTimePoints[k] = s_todTimePoints[k-1];
+                s_todPresets[k] = s_todPresets[k-1];
+            }
+            ++s_todCount;
+        }
+        s_todTimePoints[j] = time; s_todPresets[j] = preset;
     }
-    if (count > MAX_TIME_OF_DAY_PRESETS)
-        count = MAX_TIME_OF_DAY_PRESETS;
-
-    s_todCount = count;
-    s_todEvalAccum = 1.0f; // re-evaluate on the next Update
-    for (int i = 0; i < count; i++)
-    {
-        s_todPresets[i] = presets[i];
-        s_todPresets[i].sunDirection = EnvNormalizeSunOrDefault(
-            presets[i].sunDirection, (Vector3){-0.5144957f, -0.6002450f, 0.612f});
-        s_todTimePoints[i] = timePoints[i];
-    }
+    // Also apply a newly registered cycle while paused.
+    EnvEvaluateTimeOfDay();
 }
 
 void Environment_SetTimeOfDaySpeed(float cyclesPerSecond)
@@ -1151,38 +960,41 @@ void Environment_SetTimeOfDay(float t)
 {
     if (!isfinite(t))
         return;
-    t = fmodf(t, 1.0f);
-    if (t < 0.0f)
-        t += 1.0f;
-    s_todCurrentTime = t;
+    s_todCurrentTime = EnvWrap01(t);
     s_todEvalAccum = 0.0f;
     s_todEvalPending = false;
     EnvEvaluateTimeOfDay();
 }
 
-float Environment_GetTimeOfDay(void) { return s_todCurrentTime; }
+float Environment_GetTimeOfDay(void)
+{
+    float t = (float)s_todCurrentTime;
+    return t < 1.0f ? t : nextafterf(1.0f,0.0f);
+}
 
 static bool s_nightMode = false;
+static bool s_nightModeResolved = false;
 
 void Environment_SetNightMode(bool enabled)
 {
     s_nightMode = enabled;
+    s_nightModeResolved = true;
 }
 
 bool Environment_IsNightMode(void)
 {
-    if (!s_nightMode)
+    if (!s_nightModeResolved)
     {
         const char *env = getenv("WUXING_NIGHT");
-        if (env && env[0] == '1')
-            s_nightMode = true;
+        s_nightMode = env && env[0] == '1';
+        s_nightModeResolved = true;
     }
     return s_nightMode;
 }
 
 void Environment_ApplyMoonlightNight(void)
 {
-    s_nightMode = true;
+    Environment_SetNightMode(true);
     if (s_todCount > 0)
     {
         Environment_SetTimeOfDay(0.92f);

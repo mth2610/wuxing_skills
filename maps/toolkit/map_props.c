@@ -27,6 +27,11 @@
 // pieces. Add a new prop kind by adding a new map_props_<kind>.inl + #include
 // here + declaring it in map_props.h.
 
+double MapProp_GetRenderTime(void)
+{
+    return TimeFX_IsDeterministic() ? (double)TimeFX_Elapsed() : GetTime();
+}
+
 static inline void TilePlaneUVs(Mesh *mesh, float worldWidth, float worldLength, float tileSize)
 {
     if (mesh == NULL || mesh->texcoords == NULL || tileSize <= 1e-6f)

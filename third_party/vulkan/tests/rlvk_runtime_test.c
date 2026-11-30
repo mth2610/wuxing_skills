@@ -154,6 +154,40 @@ static void testUboSnapshotReuse(void)
     RLVK.arenaWanted[0] = RLVK.arenaOffset[0] = 0;
 }
 
+static void testDeferredRetirement(void)
+{
+    const VkSamplerCreateInfo samplerInfo = {
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+    };
+    VkSampler samplers[RLVK_MAX_DEAD_RESOURCES + 8];
+    size_t created = 0;
+    for (; created < RLVK_COUNTOF(samplers); created++)
+        if (vkCreateSampler(RLVK.device, &samplerInfo, RLVK_ALLOC, &samplers[created]) != VK_SUCCESS)
+            break;
+
+    CHECK(created == RLVK_COUNTOF(samplers), "retirement stress created enough real Vulkan samplers");
+
+    // These samplers have no GPU users. Exercise the active-frame route, then
+    // restore the headless state before manually releasing the slot.
+    RLVK.frameActive = true;
+    for (size_t i = 0; i < created; i++)
+        rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, samplers[i],
+                         VK_NULL_HANDLE, VK_NULL_HANDLE);
+    RLVK.frameActive = false;
+
+    const rlvkDeadResourceQueue *queue = &RLVK.deadResources[0];
+    const size_t queued = queue->count;
+    CHECK(queued == created, "active frame retains every retirement past initial queue capacity");
+    bool ordered = queued <= created;
+    for (size_t i = 0; ordered && i < queued; i++)
+        ordered = queue->items[i].sampler == samplers[i];
+    CHECK(ordered, "retirement preserves the order of all queued objects");
+    rlvkDrainDeadResourcesForSlot(0);
+    CHECK(queue->count == 0, "completed frame drains the entire retirement queue");
+    for (size_t i = queued; i < created; i++)
+        vkDestroySampler(RLVK.device, samplers[i], RLVK_ALLOC);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -184,6 +218,7 @@ int main(int argc, char **argv)
     rlglInit(640, 480);
     CHECK(rlGetVersion() >= 0, "rlglInit survived");
     CHECK(RLVK.pipelineCache != VK_NULL_HANDLE, "pipeline cache initialized after optional disk seed");
+    testDeferredRetirement();
 
     // 2. Texture staging roundtrip: upload a deterministic RGBA8 pattern, read it back
     {

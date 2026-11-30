@@ -755,7 +755,7 @@ void DrawLySonMap(void)
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_WATER))
     {
-        float t = (float)fmod(GetTime(), 3600.0);
+        float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
         MapProp_DrawLavaSurface(&s_lava, t);
     }
     if (!(s_skipMask & MAP_SKIP_FLORA))
@@ -772,7 +772,7 @@ void DrawTransparentLySonMap(void)
         return;
     if (!(s_skipMask & MAP_SKIP_WATER))
     {
-        float t = (float)fmod(GetTime(), 3600.0);
+        float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
         MapProp_DrawWaterOverlay(&s_coastalSea, t);
     }
 }

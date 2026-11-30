@@ -72,6 +72,7 @@
 #include "formations/formation_system.h"
 #include "net/net.h"
 #include "character/character_model.h"
+#include "character/modular_character.h"
 #include "character/wardrobe_system.h"
 #include "character/player_profile.h"
 #include <stdio.h>
@@ -404,6 +405,7 @@ int main(int argc, char **argv) {
   bool        captureGuide = false; // --render-guide: key-7 cast, without emitted fixture particles
   int         renderVFXWarmup = 90;
   const char *renderVFXOut    = "autotest_output/vfx_eval.png";
+  bool        captureOutSet   = false;
   const char *customMapName   = NULL;
   Vector3 captureOrigin = {6.0f, 0.0f, 4.4f};
   bool captureOriginSet = false;
@@ -414,6 +416,7 @@ int main(int argc, char **argv) {
   bool captureExportFailed = false;
   bool captureNeutralSmoke = false;
   bool benchmarkVisible = false;
+  bool benchmarkReplay = false;
   int benchmarkStartFrame = 60;
   int         netHostPort     = 0;      // --host [port]
   const char *netJoinIp       = NULL;   // --join <ip> [port]
@@ -456,6 +459,8 @@ int main(int argc, char **argv) {
       }
       else if (strcmp(argv[i], "--benchmark-visible") == 0)
           benchmarkVisible = true;
+      else if (strcmp(argv[i], "--benchmark-replay") == 0)
+          benchmarkReplay = true;
       else if (strcmp(argv[i], "--profile-start-frame") == 0 && i + 1 < argc) {
           char *end=NULL;long frame=strtol(argv[++i],&end,10);
           if(!argv[i][0] || *end || frame<0 || frame>1000000) {
@@ -467,7 +472,7 @@ int main(int argc, char **argv) {
       else if (strcmp(argv[i], "--warmup") == 0 && i + 1 < argc)
           renderVFXWarmup = atoi(argv[++i]);
       else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
-          renderVFXOut = argv[++i];
+          { renderVFXOut = argv[++i]; captureOutSet = true; }
       else if (strcmp(argv[i], "--map") == 0 && i + 1 < argc)
           customMapName = argv[++i];
       else if (strcmp(argv[i], "--origin") == 0 || strcmp(argv[i], "--eye") == 0 ||
@@ -485,12 +490,25 @@ int main(int argc, char **argv) {
       }
   }
 
-  if ((captureVFXUI || captureSizeSet) && !renderVFXMode) {
-      fprintf(stderr, "--capture-ui and --size require --render-vfx or --render-neutral-smoke.\n");
+  const bool benchmarkGameplay = benchmarkVisible && !renderVFXMode &&
+      exploreRealmArg >= 0 && exploreRealmArg < 5 && exploreMaxFrames > 0;
+  if ((captureVFXUI && !renderVFXMode) ||
+      (captureSizeSet && !renderVFXMode && !benchmarkGameplay)) {
+      fprintf(stderr, "--capture-ui requires a fixture. --size supports fixtures and gameplay benchmarks.\n");
       return 2;
   }
-  if (benchmarkVisible && !renderVFXMode) {
-      fprintf(stderr, "--benchmark-visible requires --render-vfx or --render-neutral-smoke.\n");
+  if (benchmarkVisible && !renderVFXMode && !benchmarkGameplay) {
+      fprintf(stderr, "--benchmark-visible requires a fixture or --explore-realm <0..4> --explore-frames <N>.\n");
+      return 2;
+  }
+  if (benchmarkReplay && !benchmarkGameplay) {
+      fprintf(stderr, "--benchmark-replay requires a visible gameplay benchmark.\n");
+      return 2;
+  }
+  if (benchmarkGameplay &&
+      (netHostPort || netJoinIp || netHostOnline || netJoinCode || customMapName ||
+       benchmarkStartFrame >= exploreMaxFrames || captureOriginSet || captureEyeSet)) {
+      fprintf(stderr, "Gameplay benchmarks use the selected realm offline and need frames after --profile-start-frame.\n");
       return 2;
   }
   if (captureTargetSet && (!renderVFXMode || !captureEyeSet)) {
@@ -510,6 +528,10 @@ int main(int argc, char **argv) {
 
   bool autoTestMode     = AutoTest_IsEnabled();
   bool visualVerifyMode = VisualVerify_IsEnabled();
+  if (benchmarkGameplay && (autoTestMode || visualVerifyMode)) {
+      fprintf(stderr, "Gameplay benchmarks require the normal game loop.\n");
+      return 2;
+  }
   bool headlessMode     = autoTestMode || visualVerifyMode || renderVFXMode;
 
   unsigned int configFlags = 0;
@@ -547,10 +569,10 @@ int main(int argc, char **argv) {
   // the timestep pinned but the RNG free, particle-heavy fixtures still varied
   // enough between two identical runs to swamp the parameter under test.
   //
-  // Only headless: normal play must keep its variety. The seed value is
+  // Normal play must keep its variety. The seed value is
   // arbitrary and only has to be STABLE, since its whole job is that two runs
   // of one fixture produce the same image.
-  if (headlessMode) {
+  if (headlessMode || benchmarkReplay) {
       SetRandomSeed(20260814u);   // raylib's own generator (Random01 -> GetRandomValue)
       // ...and libc's, which is a SEPARATE stream that SetRandomSeed does not
       // touch. InitWindow seeds it from time(NULL), and several places draw
@@ -564,7 +586,7 @@ int main(int argc, char **argv) {
   // Third leg: load-shedding gates whose input is wall clock decide differently
   // between two runs, which changes what is DRAWN. They consult this and admit
   // the work while capturing.
-  TimeFX_SetDeterministic(headlessMode);
+  TimeFX_SetDeterministic(headlessMode || benchmarkReplay);
 
   // Audio device + SFX/music framework (no-op & silent until the user drops
   // assets under assets/audio/). Headless autotest/render modes skip it.
@@ -636,6 +658,10 @@ int main(int argc, char **argv) {
 #endif
   Wind_Init();            // Ghost of Tsushima: Global Macro Wind + Vorticles System
   MetaballFX_Init(screenWidth, screenHeight);
+  if (renderVFXMode || benchmarkGameplay) {
+      PlayerProfile_SetGlobalPersistenceEnabled(false);
+      Wardrobe_SetGlobalPersistenceEnabled(false);
+  }
   Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
   PlayerProfile_InitGlobal(PLAYER_PROFILE_DEFAULT_SAVE_PATH);
   /* THE DEFAULT PARTICLE SPRITE.
@@ -861,12 +887,6 @@ int main(int argc, char **argv) {
       VisualVerify_Init(Skill_GetIndexByName(VisualVerify_GetSkillName()));
   }
 
-#if !defined(PERFORMANCE_CAPTURE)
-  /* renderVFXMode is a headless capture path like the other two: pacing it to 60
-   * makes its frame time unmeasurable, since every frame is padded to 16.7 ms. */
-  if (!autoTestMode && !visualVerifyMode && !renderVFXMode) SetTargetFPS(30);
-#endif // -DWUXING_PERF_CAPTURE=ON: no cap, so the HUD reports real frame time (see CMakeLists)
-
   bool g_gamePaused = false;
   bool g_stepNextFrame = false;
   bool g_slowMotion = false;
@@ -883,13 +903,14 @@ int main(int argc, char **argv) {
   GameScreen currentScreen = SCREEN_MAIN_MENU;
   if (netRequested) currentScreen = SCREEN_LOBBY; // PvP run: gather in the room
   if (exploreRealmArg >= 0 && exploreRealmArg < 5) {
-      if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
+      if (!benchmarkGameplay && Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
           if (Net_JoinOrHostExploreRealm(exploreRealmArg, roomCode, (int)sizeof(roomCode))) {
               GameScreen_SetOnlineCode(roomCode);
           }
       }
       GameScreen_SetExploreRealm(exploreRealmArg);
       GameScreen_SetMode(GAME_MODE_EXPLORE);
+      GameScreen_SetBenchmarkReplay(benchmarkReplay);
       GameScreen_Init(&player);
       currentScreen = SCREEN_GAME;
   }
@@ -909,7 +930,7 @@ int main(int argc, char **argv) {
   // Dev: WUXING_MAP_SCALE=open_world|moba sets MapScaleMode before WUXING_MAP init
   {
     const char *wantScale = getenv("WUXING_MAP_SCALE");
-    if (wantScale != NULL && wantScale[0] != '\0') {
+    if (!benchmarkGameplay && wantScale != NULL && wantScale[0] != '\0') {
       if (strcasecmp(wantScale, "open_world") == 0 || strcasecmp(wantScale, "ow") == 0) {
         MapManager_SetScaleMode(MAP_SCALE_OPEN_WORLD);
         TraceLog(LOG_INFO, "WUXING_MAP_SCALE: MAP_SCALE_OPEN_WORLD");
@@ -923,7 +944,7 @@ int main(int argc, char **argv) {
   // so headless verify/screenshot runs can target a specific world.
   {
     const char *wantMap = customMapName ? customMapName : getenv("WUXING_MAP");
-    if (wantMap != NULL && wantMap[0] != '\0') {
+    if (!benchmarkGameplay && wantMap != NULL && wantMap[0] != '\0') {
       for (int i = 0; i < MapManager_GetCount(); i++) {
         if (strcasestr(MapManager_GetName(i), wantMap) != NULL) {
           MapManager_SetActiveIndex(i);
@@ -937,6 +958,8 @@ int main(int argc, char **argv) {
     }
   }
   int renderVFXFrame = 0;
+  int exploreFrame = 0;
+  uint64_t renderFrameSerial = 0;
   if (renderVFXMode) {
       currentScreen    = SCREEN_VFX_TESTER;
       if (!captureOriginSet) {
@@ -965,12 +988,25 @@ int main(int argc, char **argv) {
          visualVerifyMode ? !VisualVerify_IsFinished()  :
          renderVFXMode    ? (renderVFXFrame <= renderVFXWarmup) :
          !WindowShouldClose()) {
-    /* Visible captures retain deterministic simulation and RNG, but expose a
-     * real surface to the driver. These wall-clock spans include any implicit
-     * waits; they are submission costs, not unsupported GPU timestamps. */
+#if !defined(PERFORMANCE_CAPTURE)
+    if (!headlessMode) {
+      const int targetFPS = (currentScreen == SCREEN_MAIN_MENU ||
+                             currentScreen == SCREEN_LOBBY) ? 30 : 0;
+      static int previousTargetFPS = -1;
+      if (targetFPS != previousTargetFPS) {
+        SetTargetFPS(targetFPS);
+        previousTargetFPS = targetFPS;
+      }
+    }
+#endif
+    /* Profile the visible window, including any implicit waits. Fixture
+     * captures use fixed simulation steps and gameplay uses the live clock. */
     double profileTime[12] = {0};
     double updateTime[9] = {0};
     double profileAcquireSeconds = 0;
+    double profileMapDrawSeconds = 0;
+    double profileMapTransparentSeconds = 0;
+    double profileScreenVfxSeconds = 0;
     if (benchmarkVisible) profileTime[0] = GetTime();
 
     /* A map switch or a screen change (menu -> arena) is the ONLY moment the
@@ -1013,7 +1049,7 @@ int main(int argc, char **argv) {
     // delta through TimeFX is what makes the pin actually reach them; see
     // TimeFX_RawDelta in core/time_fx.h.
     const bool headlessFixedStep = (autoTestMode || visualVerifyMode || renderVFXMode);
-    float rawDt = headlessFixedStep ? (1.0f / 60.0f) : GetFrameTime();
+    float rawDt = (headlessFixedStep || benchmarkReplay) ? (1.0f / 60.0f) : GetFrameTime();
     if (!headlessFixedStep) GfxQuality_UpdateAuto(GetFrameTime());
     GfxQuality resolvedQuality = GfxQuality_Get();
     EnvShadow_SetQuality(resolvedQuality >= GFX_ULTRA ? 3 :
@@ -1026,6 +1062,7 @@ int main(int argc, char **argv) {
         RenderScale_SetScale(QualityToRenderScale(resolvedQuality));
     }
     TimeFX_SetRawDelta(rawDt);
+    ModularSystem_BeginFrame(++renderFrameSerial, rawDt);
     float dt = headlessFixedStep ? rawDt : TimeFX_Apply(rawDt);
     g_totalElapsed += dt;
 
@@ -1646,6 +1683,12 @@ int main(int argc, char **argv) {
                             ? MUS_COMBAT_INTENSE
                             : MUS_ARENA_NIGHT);
         GameScreen_Update(&player, &camera, dt);
+        if (benchmarkGameplay && exploreFrame == 0) {
+            TraceLog(LOG_INFO, "GAMEPLAY_BENCHMARK: realm=%d map=%s scale=%d size=%dx%d quality=%d msaa=%d replay=%d start=%d frames=%d",
+                     exploreRealmArg, MapManager_GetName(MapManager_GetActiveIndex()), MapManager_GetScaleMode(),
+                     SceneTargets_GetWidth(), SceneTargets_GetHeight(), GfxQuality_Get(), SceneTargets_GetSceneSamples(),
+                     benchmarkReplay, benchmarkStartFrame, exploreMaxFrames);
+        }
         if (getenv("WUXING_NET_DEBUG_POS")) {
             static float s_hb = 0.0f;
             static int s_hbSeq = 0;
@@ -2029,7 +2072,9 @@ int main(int argc, char **argv) {
         // Skipping the map is not optional for the bright harness: the skybox
         // paints over ClearBackground, so clearing alone leaves the same dark
         // sky and the test silently measures nothing.
+        if (benchmarkVisible) profileMapDrawSeconds = GetTime();
         MapManager_DrawActive();
+        if (benchmarkVisible) profileMapDrawSeconds = GetTime() - profileMapDrawSeconds;
         Net_PumpSubFrame();
     }
     if (!g_isDebuggerCapturing && currentScreen == SCREEN_SKILL_SANDBOX) {
@@ -2100,7 +2145,9 @@ int main(int argc, char **argv) {
         Formation_Draw();
         Net_PumpSubFrame();
     }
+    if (benchmarkVisible) profileMapTransparentSeconds = GetTime();
     MapManager_DrawTransparent();
+    if (benchmarkVisible) profileMapTransparentSeconds = GetTime() - profileMapTransparentSeconds;
     VFXModel_Draw();
     Afterimage_Draw();
     DrawParticleTrailVFXLayers(camera, globalParticleTex);
@@ -2138,15 +2185,16 @@ int main(int argc, char **argv) {
     /* Back to the window viewport: the 2D composites below draw with the window
        ortho that EndTextureMode restored and expect it to map the full screen. */
     SceneTargets_EndWorldRefraction();
+    if (benchmarkVisible) profileScreenVfxSeconds = GetTime();
     CompositeScreenSpaceVFX(camera);
+    if (benchmarkVisible) profileScreenVfxSeconds = GetTime() - profileScreenVfxSeconds;
     if (benchmarkVisible) profileTime[6] = GetTime();
     PASS_MARK("transparent");
     VolumetricFog_Render(camera);
     if (benchmarkVisible) profileTime[7] = GetTime();
     PASS_MARK("fog");
 
-    /* THE DISTORT COPY IS SKIPPED WHEN NOTHING WOULD DISTORT. With no live
-     * shockwave source, ScreenDistort_Draw is an identity copy of the scene
+    /* With no visible shockwave source, ScreenDistort_Draw is an identity copy of the scene
      * target into PostFX's own full-resolution HDR target — a read and a write
      * of ~15 MB at 720p, every frame, for no change. The composite is pointed
      * straight at the scene target instead.
@@ -2156,7 +2204,7 @@ int main(int argc, char **argv) {
      * exists to answer "is the banding the effect or the pipeline"), and there
      * is nowhere to put it on the direct path. */
     const bool needsDistortCopy =
-        ScreenDistort_HasLiveSources() || GradientProbe_IsActive();
+        ScreenDistort_HasVisibleSources(camera) || GradientProbe_IsActive();
     if (needsDistortCopy)
     {
         PostFX_Begin();
@@ -2191,7 +2239,7 @@ int main(int argc, char **argv) {
         {
             s_lastCopyMode = (int)needsDistortCopy;
             TraceLog(LOG_INFO, "POSTFX source: %s",
-                     needsDistortCopy ? "distort copy (a source is live)"
+                     needsDistortCopy ? "distort copy (visible source or gradient probe)"
                                       : "scene target DIRECT (copy skipped)");
         }
     }
@@ -2362,32 +2410,34 @@ int main(int argc, char **argv) {
         RenderScale_Frame(submitMs, GetFrameTime(), GetRenderWidth(), GetRenderHeight());
     if (benchmarkVisible) {
         profileTime[11] = GetTime();
-        if (renderVFXFrame >= benchmarkStartFrame) {
+        const int profileFrame = renderVFXMode ? renderVFXFrame : exploreFrame;
+        if (profileFrame >= benchmarkStartFrame) {
             TraceLog(LOG_INFO, "UPDATE_PROFILE: frame=%d screen=%.3f terrain=%.3f tuning=%.3f skills=%.3f compose=%.3f particles=%.3f gas=%.3f other=%.3f map=%.3f",
-                renderVFXFrame, (updateTime[0]-profileTime[0]-profileAcquireSeconds)*1000.0,
+                profileFrame, (updateTime[0]-profileTime[0]-profileAcquireSeconds)*1000.0,
                 (updateTime[1]-updateTime[0])*1000.0, (updateTime[2]-updateTime[1])*1000.0,
                 (updateTime[3]-updateTime[2])*1000.0, (updateTime[4]-updateTime[3])*1000.0,
                 (updateTime[5]-updateTime[4])*1000.0, (updateTime[6]-updateTime[5])*1000.0,
                 (updateTime[7]-updateTime[6])*1000.0, (updateTime[8]-updateTime[7])*1000.0);
-            TraceLog(LOG_INFO, "FRAME_PROFILE: frame=%d total=%.3f update=%.3f acquire=%.3f shadow=%.3f opaque=%.3f luma=%.3f transparent=%.3f fog=%.3f exposure=%.3f post=%.3f ui=%.3f present=%.3f",
-                renderVFXFrame, (profileTime[11]-profileTime[0])*1000.0,
+            TraceLog(LOG_INFO, "FRAME_PROFILE: frame=%d total=%.3f update=%.3f acquire=%.3f shadow=%.3f opaque=%.3f luma=%.3f transparent=%.3f fog=%.3f exposure=%.3f post=%.3f ui=%.3f present=%.3f delivered=%.3f map_draw=%.3f map_transparent=%.3f screen_vfx=%.3f",
+                profileFrame, (profileTime[11]-profileTime[0])*1000.0,
                 (profileTime[1]-profileTime[0]-profileAcquireSeconds)*1000.0, profileAcquireSeconds*1000.0,
                 (profileTime[3]-profileTime[2])*1000.0, (profileTime[4]-profileTime[3])*1000.0,
                 (profileTime[5]-profileTime[4])*1000.0, (profileTime[6]-profileTime[5])*1000.0,
                 (profileTime[7]-profileTime[6])*1000.0, (profileTime[8]-profileTime[7])*1000.0,
                 (profileTime[9]-profileTime[8])*1000.0, (profileTime[10]-profileTime[9])*1000.0,
-                (profileTime[11]-profileTime[10])*1000.0);
+                (profileTime[11]-profileTime[10])*1000.0, GetFrameTime()*1000.0,
+                profileMapDrawSeconds*1000.0, profileMapTransparentSeconds*1000.0,
+                profileScreenVfxSeconds*1000.0);
         }
     }
 
     if (autoTestMode)     AutoTest_RunFrame();
     if (visualVerifyMode) VisualVerify_RunFrame(g_totalElapsed);
     if (exploreMaxFrames > 0) {
-        static int s_expFrame = 0;
-        s_expFrame++;
-        if ((s_expFrame % 30) == 0) {
+        exploreFrame++;
+        if ((exploreFrame % 30) == 0) {
             TraceLog(LOG_INFO, "[EXPLORE_PROBE] frame=%d mode=%s path=%s ping=%dms snapHz=%d peers=%d hero=%d",
-                     s_expFrame,
+                     exploreFrame,
                      Net_GetMode() == NET_MODE_CLIENT ? "CLIENT" : (Net_GetMode() == NET_MODE_HOST ? "HOST" : "OFF"),
                      Net_GetConnectionPathLabel(),
                      Net_GetPingMs(),
@@ -2395,7 +2445,14 @@ int main(int argc, char **argv) {
                      Net_GetPeerCount(),
                      Net_GetLocalHeroAgentId());
         }
-        if (s_expFrame >= exploreMaxFrames) break;
+        if (exploreFrame >= exploreMaxFrames) {
+            if (benchmarkGameplay && captureOutSet) {
+                Image img = LoadImageFromScreen();
+                captureExportFailed = !ExportImage(img, renderVFXOut);
+                UnloadImage(img);
+            }
+            break;
+        }
     }
     if (renderVFXMode) {
         static double s_benchTimeSum = 0.0;

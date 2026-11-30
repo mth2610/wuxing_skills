@@ -158,6 +158,9 @@ void rlglClose(void)
     for (int i = 0; i < RLVK.framebufferCount; i++)
         vkDestroyFramebuffer(RLVK.device, RLVK.framebuffers[i].framebuffer, RLVK_ALLOC);
     RLVK.framebufferCount = 0;
+    rlvkDrainAllDeadResources();
+    for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+        RL_FREE(RLVK.deadResources[i].items);
     for (int i = 0; i < RLVK.renderPassCount; i++)
         vkDestroyRenderPass(RLVK.device, RLVK.renderPasses[i].pass, RLVK_ALLOC);
     RLVK.renderPassCount = 0;
@@ -167,28 +170,6 @@ void rlglClose(void)
 
     // Full lifetime cleanup so repeated InitWindow()/CloseWindow() in one process does not
     // leak: slot tables, frame ring, swapchain targets, layouts, surface, device, instance
-    for (int f = 0; f < RLVK_FRAME_INDEX_COUNT; f++)
-    {
-        for (int d = 0; d < RLVK.deadResourceCount[f]; d++)
-        {
-            rlvkDeadResource *r = &RLVK.deadResources[f][d];
-            if (r->framebuffer)
-                vkDestroyFramebuffer(RLVK.device, r->framebuffer, RLVK_ALLOC);
-            if (r->view)
-                vkDestroyImageView(RLVK.device, r->view, RLVK_ALLOC);
-            if (r->sampler)
-                vkDestroySampler(RLVK.device, r->sampler, RLVK_ALLOC);
-            if (r->image)
-                vkDestroyImage(RLVK.device, r->image, RLVK_ALLOC);
-            if (r->buffer)
-                vkDestroyBuffer(RLVK.device, r->buffer, RLVK_ALLOC);
-            if (r->memory)
-                vkFreeMemory(RLVK.device, r->memory, RLVK_ALLOC);
-            if (r->pipeline)
-                vkDestroyPipeline(RLVK.device, r->pipeline, RLVK_ALLOC);
-        }
-        RLVK.deadResourceCount[f] = 0;
-    }
     for (int i = 1; i < RLVK_MAX_FRAMEBUFFER_SLOTS; i++)
     {
         rlvkFramebufferSlot *fb = &RLVK.fbSlots[i];

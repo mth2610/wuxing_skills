@@ -232,47 +232,66 @@ static void Water_RebuildBlockedMask(MapWaterSurface *water)
     const float invNMinus1 = 2.0f / (float)(n - 1);
     const bool radialShape = (water->config.shape == WATER_SHAPE_RADIAL);
 
-    int obsCount = water->obstacleCount;
-    if (obsCount > MAX_WATER_OBSTACLES)
-        obsCount = MAX_WATER_OBSTACLES;
-    float obsX[MAX_WATER_OBSTACLES];
-    float obsZ[MAX_WATER_OBSTACLES];
-    float obsRadSq[MAX_WATER_OBSTACLES];
-    for (int k = 0; k < obsCount; k++)
+    float normalized[WATER_FIELD_SIZE];
+    float worldX[WATER_FIELD_SIZE];
+    float worldZ[WATER_FIELD_SIZE];
+    for (int i = 0; i < n; i++)
     {
-        obsX[k] = water->obstacles[k].x;
-        obsZ[k] = water->obstacles[k].y;
-        obsRadSq[k] = water->obstacles[k].z * water->obstacles[k].z;
+        normalized[i] = (float)i * invNMinus1 - 1.0f;
+        worldX[i] = center.x + normalized[i] * radX;
+        worldZ[i] = center.z + normalized[i] * radZ;
     }
 
     float *restrict mask = water->waveNextField;
     for (int z = 0; z < n; z++)
     {
-        const float nz = (float)z * invNMinus1 - 1.0f;
+        const float nz = normalized[z];
         const float nz2 = nz * nz;
         const float absNz = fabsf(nz);
-        const float wz = center.z + nz * radZ;
         const int row = z * n;
         for (int x = 0; x < n; x++)
         {
-            const float nx = (float)x * invNMinus1 - 1.0f;
+            const float nx = normalized[x];
             const float distMetric = radialShape ? (nx * nx + nz2) : fmaxf(fabsf(nx), absNz);
-            bool blocked = (distMetric >= 0.94f);
-            if (!blocked && obsCount > 0)
+            mask[row + x] = (distMetric >= 0.94f) ? 1.0f : 0.0f;
+        }
+    }
+
+    // Stamp each obstacle into the shoreline mask using the same grid samples and circle test.
+    const int obsCount = (water->obstacleCount < MAX_WATER_OBSTACLES) ? water->obstacleCount : MAX_WATER_OBSTACLES;
+    for (int k = 0; k < obsCount; k++)
+    {
+        const Vector4 obstacle = water->obstacles[k];
+        const float radiusSq = obstacle.z * obstacle.z;
+        float offsetX[WATER_FIELD_SIZE];
+        int firstX = n;
+        int lastX = -1;
+        for (int x = 0; x < n; x++)
+        {
+            const float ox = worldX[x] - obstacle.x;
+            offsetX[x] = ox;
+            if (ox * ox < radiusSq)
             {
-                const float wx = center.x + nx * radX;
-                for (int k = 0; k < obsCount; k++)
-                {
-                    const float ox = wx - obsX[k];
-                    const float oz = wz - obsZ[k];
-                    if (ox * ox + oz * oz < obsRadSq[k])
-                    {
-                        blocked = true;
-                        break;
-                    }
-                }
+                if (firstX == n)
+                    firstX = x;
+                lastX = x;
             }
-            mask[row + x] = blocked ? 1.0f : 0.0f;
+        }
+        if (lastX < 0)
+            continue;
+        for (int z = 0; z < n; z++)
+        {
+            const float oz = worldZ[z] - obstacle.y;
+            const float offsetZSq = oz * oz;
+            if (!(offsetZSq < radiusSq))
+                continue;
+            const int row = z * n;
+            for (int x = firstX; x <= lastX; x++)
+            {
+                const float ox = offsetX[x];
+                if (ox * ox + oz * oz < radiusSq)
+                    mask[row + x] = 1.0f;
+            }
         }
     }
 }
@@ -373,6 +392,24 @@ static void Water_UploadWaveField(MapWaterSurface *water)
         memcpy(water->waveUploadedPixels, water->wavePixels, bytes);
         water->waveUploadedTextureId = water->waveFieldTex.id;
     }
+}
+
+static void Water_UploadFlowField(MapWaterSurface *water)
+{
+    if (water->hydrologyReady && water->flowFieldTex.id > 0 && water->flowDirty && water->flowPixels)
+    {
+        UpdateTexture(water->flowFieldTex, water->flowPixels);
+        water->flowDirty = false;
+    }
+}
+
+void MapProp_PrepareWaterSurface(MapWaterSurface *water)
+{
+    if (!water || !water->ready || water->waterModel.meshCount <= 0)
+        return;
+    if (water->waveUploadedPixels)
+        Water_UploadWaveField(water);
+    Water_UploadFlowField(water);
 }
 
 // ---------------------------------------------------------------------------
@@ -1519,6 +1556,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     }
 
     Water_UploadWaveField((MapWaterSurface *)water);
+    Water_UploadFlowField((MapWaterSurface *)water);
     Water_RefreshFrameLightingCache();
 
     const GfxQuality quality = GfxQuality_Get();
@@ -1561,11 +1599,6 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     }
 
     const int flowEnabled = (water->hydrologyReady && water->flowFieldTex.id > 0) ? 1 : 0;
-    if (flowEnabled && water->flowDirty && water->flowPixels)
-    {
-        UpdateTexture(water->flowFieldTex, water->flowPixels);
-        ((MapWaterSurface *)water)->flowDirty = false;
-    }
     // Note: u_flowFieldTex sampler slot (4) is bound statically in Water_GetShader();
     // avoid SetShaderValueTexture() here so Raylib does not overwrite texture unit assignments.
     if (s_waterLocFlowFieldEnabled >= 0)
@@ -1874,6 +1907,22 @@ void MapProp_AddWaterObstacle(MapWaterSurface *water, Vector3 position, float ra
     if (!water || !water->ready || water->obstacleCount >= MAX_WATER_OBSTACLES || !(radius > 0.0f))
         return;
     water->obstacles[water->obstacleCount++] = (Vector4){position.x, position.z, radius, strength};
+    if (water->waveNextField)
+        water->waveNextField[0] = -1.0f;
+}
+
+void MapProp_SetWaterObstacles(MapWaterSurface *water, const Vector4 *obstacles, int count)
+{
+    if (!water || !water->ready || count < 0 || count > MAX_WATER_OBSTACLES || (count > 0 && !obstacles))
+        return;
+
+    const size_t bytes = (size_t)count * sizeof(*obstacles);
+    if (water->obstacleCount == count && (bytes == 0 || memcmp(water->obstacles, obstacles, bytes) == 0))
+        return;
+
+    if (bytes > 0)
+        memmove(water->obstacles, obstacles, bytes);
+    water->obstacleCount = count;
     if (water->waveNextField)
         water->waveNextField[0] = -1.0f;
 }

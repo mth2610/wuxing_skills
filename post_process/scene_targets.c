@@ -11,6 +11,10 @@
 #define SOFT_PARTICLE_SCENE_NEAR 1.0f
 #define SOFT_PARTICLE_SCENE_FAR 1000.0f
 
+#if defined(GRAPHICS_API_VULKAN)
+extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
+#endif
+
 static RenderTexture2D renderTex;
 /* A full snapshot is shared by GTAO and soft particles.  A cropped snapshot
  * cannot be exposed as a valid full-screen texture to either consumer. */
@@ -138,7 +142,12 @@ static RenderTexture2D LoadSceneTarget(int width, int height, int format, bool d
 
 static RenderTexture2D LoadColorOnlyTarget(int width, int height, int format)
 {
-  return LoadSceneTarget(width, height, format, false, false);
+  RenderTexture2D target = LoadSceneTarget(width, height, format, false, false);
+#if defined(GRAPHICS_API_VULKAN)
+  /* Copies and exposure passes fully overwrite these private attachments. */
+  if (target.id) rlvkSetFramebufferDiscardOnBegin(target.id, true);
+#endif
+  return target;
 }
 
 static void ConfigureTarget(RenderTexture2D t, int filter)
@@ -159,8 +168,8 @@ static Shader s_bgLumaShader;
 static int s_bgLumaTexelLoc = -1;
 static bool s_bgLumaValid = false;
 static int s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
-static int s_bgLumaThrottle = 0;
-static uint64_t s_lumaSerial;
+static bool s_bgLumaThrottled;
+static uint64_t s_lumaSerial, s_lumaThrottleSerial;
 static bool s_forceLuma = true;
 
 static RenderTexture2D s_exposure[2];
@@ -256,7 +265,7 @@ static void SceneTargets_DestroySizedTargets(void)
   s_sceneSamples = 1;
   s_targetWidth = s_targetHeight = 0;
   s_forceLuma = true;
-  s_bgLumaThrottle = 0;
+  s_bgLumaThrottled = false;
   s_depthAllocationFailed = s_snapshotAllocationFailed = false;
 }
 
@@ -407,7 +416,7 @@ void SceneTargets_Unload(void)
   s_sceneSnapshotRequested = s_depthRequested = false;
   s_softCacheCount = 0;
   s_softCacheNext = 0;
-  s_frameSerial = s_depthSerial = s_lumaSerial = s_exposureSerial = 0;
+  s_frameSerial = s_depthSerial = s_lumaSerial = s_lumaThrottleSerial = s_exposureSerial = 0;
   s_probeFrame = 0;
   s_initialized = false;
 }
@@ -638,28 +647,32 @@ Texture2D SceneTargets_GetSceneSnapshotTexture(void) {
 bool SceneTargets_NeedsBackgroundLuma(void)
 {
   if (!TargetValid(s_bgLuma) || !ShaderValid(s_bgLumaShader)) return false;
+  if (s_bgLumaValid && s_lumaSerial == s_frameSerial) return false;
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame);
   if (!s_bgLumaValid || probeActive || s_forceLuma)
     return true;
-  return s_bgLumaIdleFrames <= BG_LUMA_KEEPALIVE_FRAMES;
+  if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES ||
+      s_lumaThrottleSerial == s_frameSerial)
+    return false;
+  if (s_bgLumaThrottled) return true;
+  /* Keep the alternate-frame phase across probes and wakeups. Record the
+   * skipped frame so repeated queries leave that decision intact. */
+  s_lumaThrottleSerial = s_frameSerial;
+  s_bgLumaThrottled = true;
+  return false;
 }
 
 void SceneTargets_CaptureBackgroundLuma(void)
 {
-  if (!TargetValid(s_bgLuma) || !ShaderValid(s_bgLumaShader) ||
-      !TargetValid(renderTex) || s_worldRefraction || (!s_inScenePass && !s_sceneFinished)) return;
-  if (s_bgLumaValid && s_lumaSerial == s_frameSerial) return;
+  if (!TargetValid(renderTex) || s_worldRefraction || (!s_inScenePass && !s_sceneFinished) ||
+      !SceneTargets_NeedsBackgroundLuma()) return;
   const int lw = s_bgLuma.texture.width, lh = s_bgLuma.texture.height;
   const int sw = renderTex.texture.width, sh = renderTex.texture.height;
   if (lw <= 0 || lh <= 0 || sw <= 0 || sh <= 0)
     return;
 
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame);
-  if (s_bgLumaValid && !probeActive && !s_forceLuma) {
-    if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) return;
-    s_bgLumaThrottle ^= 1;
-    if (s_bgLumaThrottle != 0) return;
-  }
+  if (s_bgLumaValid && !probeActive && !s_forceLuma) s_bgLumaThrottled = false;
   s_forceLuma = false;
 
   SceneTargets_BeginAuxTarget(s_bgLuma);
@@ -794,10 +807,15 @@ static bool HasCurrentDepth(void)
 
 Texture2D SceneTargets_GetDepthTexture(void)
 {
-  /* GTAO/refraction are independent of soft-particle requests.  The getter
-   * queues next frame's snapshot but never changes GPU state itself. */
+  /* Legacy consumers may sample while rendering and queue the next snapshot. */
   s_depthRequested = true;
   return HasCurrentDepth() ? prevDepthTex.texture : (Texture2D){0};
+}
+
+Texture2D SceneTargets_GetCurrentDepthTexture(void)
+{
+  return s_sceneFinished && !s_inScenePass && HasCurrentDepth()
+             ? prevDepthTex.texture : (Texture2D){0};
 }
 
 Texture2D SceneTargets_GetSceneTexture(void) { return renderTex.texture; }
@@ -827,13 +845,12 @@ bool SceneTargets_CanBindSoftDepth(void)
 void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
 {
   if (!TargetValid(renderTex) || !ShaderValid(shader) || textureSlot <= 0) return;
-  s_depthRequested = true;
+  SoftParticleShaderCacheEntry *locs = GetSoftParticleLocs(shader);
+  if (locs == NULL) return;
+
+  if (locs->depthLoc >= 0) s_depthRequested = true;
   Texture2D depth = HasCurrentDepth() ? prevDepthTex.texture : s_farDepth;
   if (!depth.id) return;
-
-  SoftParticleShaderCacheEntry *locs = GetSoftParticleLocs(shader);
-  if (locs == NULL)
-    return;
 
   if (locs->depthLoc >= 0)
   {

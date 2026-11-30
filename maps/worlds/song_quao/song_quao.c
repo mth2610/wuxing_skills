@@ -434,8 +434,7 @@ static void BuildRocks(void)
 
 static void UpdateSongQuaoWaterObstacles(Vector3 focusPos)
 {
-    s_river.obstacleCount = 0;
-    Vector2 registered[MAX_WATER_OBSTACLES];
+    Vector4 registered[MAX_WATER_OBSTACLES];
     int regCount = 0;
 
     for (int i = 0; i < s_rocks.count && regCount < MAX_WATER_OBSTACLES; i++)
@@ -466,10 +465,11 @@ static void UpdateSongQuaoWaterObstacles(Vector3 focusPos)
         if (GetWaterInfoSongQuaoMap(rock->position.x, rock->position.z, &surfaceY, &waterDepth) &&
             waterDepth > 0.02f)
         {
-            MapProp_AddWaterObstacle(&s_river, rock->position, rock->radiusScale * 0.95f, 0.70f);
-            registered[regCount++] = (Vector2){rock->position.x, rock->position.z};
+            registered[regCount++] = (Vector4){rock->position.x, rock->position.z,
+                                               rock->radiusScale * 0.95f, 0.70f};
         }
     }
+    MapProp_SetWaterObstacles(&s_river, registered, regCount);
 }
 
 static void SpawnSongQuaoMistVolumes(void)
@@ -1088,6 +1088,8 @@ void UpdateSongQuaoMap(float dt)
     }
     MapProp_UpdateRain(dt);
     MapProp_UpdateWaterSurface(&s_river, dt);
+    if (!(s_skipMask & MAP_SKIP_WATER))
+        MapProp_PrepareWaterSurface(&s_river);
     if (!(s_skipMask & MAP_SKIP_FLUFF))
         MapProp_UpdateFluffSystem(&s_fluff, camera.target, &s_ground, kMapCenter, PLAYABLE_BASIN_MIN_Y, dt);
 
@@ -1112,8 +1114,8 @@ void DrawSongQuaoMap(void)
     if (!(s_skipMask & MAP_SKIP_CLIFF))
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_FLORA))
-        MapProp_DrawFloraSystem(&s_flora);
-    if (s_trees.ready)
+        MapProp_DrawFloraSystemWithSkipMask(&s_flora, s_skipMask);
+    if (s_trees.ready && !(s_skipMask & MAP_SKIP_TREES))
         MapProp_DrawTreeSystem(&s_trees, s_flora.time, s_flora.windDirection, s_flora.windStrength);
 
     if (!(s_skipMask & MAP_SKIP_CLOUDSEA))
@@ -1129,10 +1131,10 @@ void DrawTransparentSongQuaoMap(void)
     if (!(s_skipMask & MAP_SKIP_CLOUDSEA))
         MapProp_DrawIslandMist(&s_cloudSea, kMapCenter);
     if (!(s_skipMask & MAP_SKIP_WATER))
-        MapProp_DrawWaterOverlay(&s_river, (float)fmod(GetTime(), 3600.0));
+        MapProp_DrawWaterOverlay(&s_river, (float)fmod(MapProp_GetRenderTime(), 3600.0));
     if (!(s_skipMask & MAP_SKIP_FLUFF))
         MapProp_DrawFluffSystem(&s_fluff, camera);
-    MapProp_DrawRain(camera.target, (float)fmod(GetTime(), 3600.0));
+    MapProp_DrawRain(camera.target, (float)fmod(MapProp_GetRenderTime(), 3600.0));
 }
 
 void UnloadSongQuaoMap(void)

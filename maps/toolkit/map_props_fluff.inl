@@ -117,7 +117,7 @@ void MapProp_UpdateFluffSystem(MapFluffSystem *fluff, Vector3 cameraTarget,
     const float windDirX = 0.78f;
     const float windDirY = -0.04f;
     const float windDirZ = 0.62f;
-    const float time = fmodf((float)GetTime(), 628.31853f);
+    const float time = fmodf((float)MapProp_GetRenderTime(), 628.31853f);
     const float tWave = time * 1.35f;
     const float tLift = time * 0.85f;
     const bool hasGround = (ground != NULL && ground->ready);

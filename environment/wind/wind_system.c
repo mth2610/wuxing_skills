@@ -1,6 +1,7 @@
 #include "environment/wind/wind_system.h"
 #include "core/force_field.h"
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>  // WIND_STATS (stderr), chỉ dùng khi WUXING_WIND_STATS được đặt
 #include <stdlib.h> // getenv
@@ -57,6 +58,19 @@ static int s_motionAirflowCount = 0;
 static Vector3 s_motionBoundsMin = {0};
 static Vector3 s_motionBoundsMax = {0};
 static bool s_hasActiveMotion = false;
+
+// Second-level broadphase: contiguous blocks preserve snapshot/accumulation order.
+// Lazy rebuild: no extra work for GPU-only users or samples outside global AABB.
+#define WIND_BLOCK_SIZE 8
+#define WIND_BLOCK_MIN_COUNT 16
+#define WIND_BLOCK_COUNT(n) (((n) + WIND_BLOCK_SIZE - 1) / WIND_BLOCK_SIZE)
+typedef struct { Vector3 lo, hi; bool valid; } WindBoundsBlock;
+static WindBoundsBlock s_ordinaryBlocks[WIND_BLOCK_COUNT(MAX_VORTICLES)];
+static WindBoundsBlock s_motionBlocks[WIND_BLOCK_COUNT(WIND_MAX_MOTION_AIRFLOW)];
+static bool s_ordinaryBlocksDirty = true;
+static bool s_motionBlocksDirty = true;
+static bool s_ordinaryBlocksUseful = false;
+static bool s_motionBlocksUseful = false;
 
 // Snapshot motion + ordinary, chỉ dựng lại khi dữ liệu đổi (xem Wind_GetActiveVorticles).
 static VorticleData s_combinedAirflow[MAX_VORTICLES];
@@ -126,6 +140,11 @@ static unsigned int Wind_NextTerrainVersion(void)
 
 static inline float Wind_FastFloor(float x)
 {
+    // Float-to-int outside representable range is undefined in C. Keep the
+    // original fast path for ordinary world coordinates; floorf matches GLSL.
+    // Strictly exclude INT_MIN as the negative correction may subtract 1.
+    if (!(x > (float)INT_MIN && x < (float)INT_MAX))
+        return floorf(x);
     int xi = (int)x;
     return (float)(x < (float)xi ? xi - 1 : xi);
 }
@@ -167,6 +186,8 @@ static inline float Wind_HashCornerDot(float px, float py, float pz, float d,
 // giữa 8 đỉnh của ô lưới (giảm từ 54 lệnh floorf() xuống 9 phép FastFloor + 24 FractPositive).
 static float Wind_NoiseScalar3D(Vector3 p)
 {
+    if (!Wind_IsFiniteVec3(p))
+        return 0.0f; // Overflowed noise coordinates have no meaningful lattice.
     float lx0 = Wind_FastFloor(p.x);
     float ly0 = Wind_FastFloor(p.y);
     float lz0 = Wind_FastFloor(p.z);
@@ -219,11 +240,20 @@ static float Wind_NoiseScalar3D(Vector3 p)
 // -----------------------------------------------------------------------------
 // Tiền biên dịch Vorticle & Hộp bao AABB (Broadphase)
 // -----------------------------------------------------------------------------
+static inline bool Wind_VorticleInputValid(const VorticleData *v)
+{
+    return v->type >= VORTICLE_LINEAR_GUST && v->type <= VORTICLE_TURBULENCE &&
+           Wind_IsFiniteVec3(v->position) && Wind_IsFiniteVec3(v->direction) &&
+           isfinite(v->radius) && v->radius > 0.0f &&
+           isfinite(v->radius * v->radius) &&
+           isfinite(v->strength) && isfinite(v->inwardPull) &&
+           isfinite(v->lifetime) && isfinite(v->maxLifetime);
+}
+
 static inline void Wind_CompileOneVorticle(const VorticleData *v,
                                            WindVorticleCompiled *out)
 {
-    if (!v->active || !(v->radius > 0.0f) || !isfinite(v->radius) ||
-        !Wind_IsFiniteVec3(v->position) || !isfinite(v->strength))
+    if (!v->active || !Wind_VorticleInputValid(v))
     {
         out->valid = false;
         return;
@@ -256,7 +286,8 @@ static inline void Wind_CompileOneVorticle(const VorticleData *v,
     }
 
     bool hasPull = (v->type == VORTICLE_VORTEX) && (fabsf(v->inwardPull) > 1e-4f);
-    if (effStrength == 0.0f && !hasPull)
+    if (!isfinite(effStrength) || (hasPull && !isfinite(v->inwardPull * temporalAtten)) ||
+        (effStrength == 0.0f && !hasPull))
     {
         out->valid = false;
         return;
@@ -290,6 +321,7 @@ static inline void Wind_ExpandCompiledBounds(const WindVorticleCompiled *c,
 
 static void Wind_RebuildOrdinaryCompiled(int count)
 {
+    s_ordinaryBlocksDirty = true;
     Vector3 lo = {FLT_MAX, FLT_MAX, FLT_MAX};
     Vector3 hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     bool any = false;
@@ -309,6 +341,7 @@ static void Wind_RebuildOrdinaryCompiled(int count)
 
 static void Wind_RebuildMotionCompiled(void)
 {
+    s_motionBlocksDirty = true;
     Vector3 lo = {FLT_MAX, FLT_MAX, FLT_MAX};
     Vector3 hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     bool any = false;
@@ -372,17 +405,17 @@ static bool Wind_TrimOrdinary(int limit)
     return trimmed;
 }
 
-static int AllocVorticleSlot(bool *outRebuiltBounds)
+static int AllocVorticleSlot(void)
 {
     const int cap = Wind_OrdinaryCapacity();
     s_combinedValid = false;
-    *outRebuiltBounds = false;
+    s_ordinaryBlocksDirty = true;
     if (s_activeCount < cap)
         return s_activeCount++;
 
-    Wind_TrimOrdinary(cap);
-    *outRebuiltBounds = true;
-    return Wind_FindShortestLife();
+    // Capacity invariant already holds; replacing one slot cannot invalidate
+    // conservative global bounds. They shrink at the next ordinary rebuild.
+    return cap > 0 ? Wind_FindShortestLife() : -1;
 }
 
 // -----------------------------------------------------------------------------
@@ -426,11 +459,17 @@ void Wind_Init(void)
     };
     Wind_RefreshMacroCache();
     s_baseMemoValid = false;
+    s_ordinaryBlocksDirty = s_motionBlocksDirty = true;
+    memset(&s_stats, 0, sizeof(s_stats));
+    s_statsAccum = 0.0f;
+    const char *stats = getenv("WUXING_WIND_STATS");
+    s_statsEnabled = stats && stats[0] != '\0' && strcmp(stats, "0") != 0;
     s_initialized = true;
 }
 
 void Wind_Clear(void)
 {
+    s_ordinaryBlocksDirty = s_motionBlocksDirty = true;
     if (s_activeCount > 0)
         memset(s_vorticles, 0, (size_t)s_activeCount * sizeof(VorticleData));
     s_activeCount = 0;
@@ -471,7 +510,9 @@ static bool Wind_MacroConfigFinite(const WindMacroConfig *c)
 
 void Wind_SetMacro(const WindMacroConfig *cfg)
 {
-    if (!cfg || !Wind_MacroConfigFinite(cfg))
+    if (!cfg || !Wind_MacroConfigFinite(cfg) ||
+        !isfinite(Vector3Length(cfg->baseDirection)) ||
+        !isfinite(cfg->gustAmplitude * fmaxf(Vector3Length(cfg->baseDirection), 2.0f)))
         return;
     s_macroConfig = *cfg;
     Wind_RefreshMacroCache();
@@ -519,6 +560,18 @@ void Wind_RebuildTerrainGrid(Vector2 centerXZ, Vector2 halfExtentXZ)
         (halfExtentXZ.x * 2.0f) / (float)(WIND_TERRAIN_GRID_SIZE - 1),
         (halfExtentXZ.y * 2.0f) / (float)(WIND_TERRAIN_GRID_SIZE - 1),
     };
+    if (!isfinite(s_terrainGrid.originXZ.x) || !isfinite(s_terrainGrid.originXZ.y) ||
+        !isfinite(s_terrainGrid.cellSizeXZ.x) || !isfinite(s_terrainGrid.cellSizeXZ.y) ||
+        !(s_terrainGrid.cellSizeXZ.x > 0.0f) || !(s_terrainGrid.cellSizeXZ.y > 0.0f) ||
+        !isfinite(1.0f / s_terrainGrid.cellSizeXZ.x) || !isfinite(1.0f / s_terrainGrid.cellSizeXZ.y) ||
+        !isfinite(s_terrainGrid.originXZ.x + (WIND_TERRAIN_GRID_SIZE - 1) * s_terrainGrid.cellSizeXZ.x) ||
+        !isfinite(s_terrainGrid.originXZ.y + (WIND_TERRAIN_GRID_SIZE - 1) * s_terrainGrid.cellSizeXZ.y) ||
+        s_terrainGrid.originXZ.x + s_terrainGrid.cellSizeXZ.x == s_terrainGrid.originXZ.x ||
+        s_terrainGrid.originXZ.y + s_terrainGrid.cellSizeXZ.y == s_terrainGrid.originXZ.y)
+    {
+        s_terrainGrid.originXZ = s_terrainGrid.cellSizeXZ = (Vector2){0};
+        return;
+    }
     s_terrainInvCellSizeXZ = (Vector2){
         1.0f / s_terrainGrid.cellSizeXZ.x,
         1.0f / s_terrainGrid.cellSizeXZ.y,
@@ -544,6 +597,11 @@ void Wind_RebuildTerrainGrid(Vector2 centerXZ, Vector2 halfExtentXZ)
         }
     }
     s_terrainGrid.active = validCount > 0;
+}
+
+void Wind_InvalidateTerrainSampleCache(void)
+{
+    s_baseMemoValid = false;
 }
 
 const WindTerrainGrid *Wind_GetTerrainGrid(void)
@@ -582,12 +640,17 @@ static bool Wind_SampleTerrainGrid(float worldX, float worldZ, float *outHeight)
                (s_terrainGrid.heights[i10] - s_terrainGrid.heights[i00]) * fx;
     float h1 = s_terrainGrid.heights[i01] +
                (s_terrainGrid.heights[i11] - s_terrainGrid.heights[i01]) * fx;
-    *outHeight = h0 + (h1 - h0) * fz;
+    float result = h0 + (h1 - h0) * fz;
+    if (!isfinite(result))
+        return false;
+    *outHeight = result;
     return true;
 }
 
 bool Wind_SampleTerrain(float worldX, float worldZ, float *outHeight)
 {
+    if (!isfinite(worldX) || !isfinite(worldZ) || !outHeight)
+        return false;
     if (s_terrainGrid.built)
         return Wind_SampleTerrainGrid(worldX, worldZ, outHeight);
     if (s_terrainQuery == NULL || outHeight == NULL)
@@ -622,8 +685,6 @@ static inline bool Wind_GroundHeight(WindGroundSample *g, float x, float z)
 // -----------------------------------------------------------------------------
 static void Wind_StatsTick(float dt)
 {
-    if (s_statsEnabled < 0)
-        s_statsEnabled = (getenv("WUXING_WIND_STATS") != NULL) ? 1 : 0;
     if (!s_statsEnabled)
         return;
     s_statsAccum += dt;
@@ -643,8 +704,10 @@ void Wind_Update(float dt)
 {
     if (!s_initialized)
         return;
-    if (!(dt > 0.0f))
+    if (!(dt > 0.0f) || !isfinite(dt))
         return;
+    if (s_terrainQuery && !s_terrainGrid.built)
+        s_baseMemoValid = false;
     Wind_StatsTick(dt);
 
     // 1. Cập nhật tiến trình đợt Gió Dẫn Đường (Guiding Wind)
@@ -698,15 +761,16 @@ static inline bool Wind_EmitterArgsValid(Vector3 pos, float radius, float streng
 {
     return s_initialized &&
            duration > 0.0f && isfinite(duration) &&
-           radius > 0.0f && isfinite(radius) &&
+           radius > 0.0f && isfinite(radius) && isfinite(radius * radius) &&
            isfinite(strength) && Wind_IsFiniteVec3(pos);
 }
 
 static int Wind_Emit(VorticleType type, Vector3 pos, Vector3 dir, float radius,
                      float strength, float inwardPull, float duration)
 {
-    bool rebuiltBounds = false;
-    const int idx = AllocVorticleSlot(&rebuiltBounds);
+    const int idx = AllocVorticleSlot();
+    if (idx < 0)
+        return -1;
     s_vorticles[idx] = (VorticleData){
         .position = pos,
         .direction = dir,
@@ -719,29 +783,19 @@ static int Wind_Emit(VorticleType type, Vector3 pos, Vector3 dir, float radius,
         .active = true,
     };
 
-    if (rebuiltBounds)
+    Wind_CompileOneVorticle(&s_vorticles[idx], &s_vorticlesCompiled[idx]);
+    if (s_vorticlesCompiled[idx].valid)
     {
-        Wind_RebuildOrdinaryCompiled(Wind_VisibleOrdinaryCount());
-    }
-    else
-    {
-        Wind_CompileOneVorticle(&s_vorticles[idx], &s_vorticlesCompiled[idx]);
-        if (s_vorticlesCompiled[idx].valid)
+        if (!s_hasActiveOrdinary)
         {
-            if (!s_hasActiveOrdinary)
-            {
-                float r = s_vorticlesCompiled[idx].radius;
-                s_ordinaryBoundsMin = (Vector3){pos.x - r, pos.y - r, pos.z - r};
-                s_ordinaryBoundsMax = (Vector3){pos.x + r, pos.y + r, pos.z + r};
-                s_hasActiveOrdinary = true;
-            }
-            else
-            {
-                Wind_ExpandCompiledBounds(&s_vorticlesCompiled[idx],
-                                          &s_ordinaryBoundsMin,
-                                          &s_ordinaryBoundsMax);
-            }
+            float r = s_vorticlesCompiled[idx].radius;
+            s_ordinaryBoundsMin = (Vector3){pos.x - r, pos.y - r, pos.z - r};
+            s_ordinaryBoundsMax = (Vector3){pos.x + r, pos.y + r, pos.z + r};
+            s_hasActiveOrdinary = true;
         }
+        else
+            Wind_ExpandCompiledBounds(&s_vorticlesCompiled[idx],
+                                      &s_ordinaryBoundsMin, &s_ordinaryBoundsMax);
     }
     return idx;
 }
@@ -786,8 +840,8 @@ int Wind_SpawnTurbulence(Vector3 pos, float radius, float strength, float noiseS
 // -----------------------------------------------------------------------------
 Vector3 Wind_GetMacroAt(Vector3 pos, float time)
 {
-    s_stats.macroCalls++;
-    if (!s_initialized || s_macroBaseLen < 1e-4f)
+    if (s_statsEnabled > 0) s_stats.macroCalls++;
+    if (!s_initialized || !Wind_IsFiniteVec3(pos) || !isfinite(time) || s_macroBaseLen < 1e-4f)
         return (Vector3){0};
 
     if (s_macroConfig.gustAmplitude <= 1e-4f)
@@ -804,15 +858,16 @@ Vector3 Wind_GetMacroAt(Vector3 pos, float time)
     float nz = Wind_NoiseScalar3D((Vector3){px - t * 0.6f, py + 53.9f, pz + t * 0.5f});
 
     const float amp = s_macroAmp;
-    return (Vector3){
+    Vector3 result = (Vector3){
         s_macroConfig.baseDirection.x * (1.0f + s_macroConfig.gustAmplitude * nx * 0.5f) + nx * amp * 0.5f,
         s_macroConfig.baseDirection.y + ny * amp * 0.35f,
         s_macroConfig.baseDirection.z * (1.0f + s_macroConfig.gustAmplitude * nz * 0.5f) + nz * amp * 0.5f};
+    return Wind_IsFiniteVec3(result) ? result : (Vector3){0};
 }
 
 float Wind_HeightFactor(float hRel)
 {
-    if (hRel <= 0.0f)
+    if (isnan(hRel) || hRel <= 0.0f)
         return 0.5f;
     float low = fminf(hRel * 0.4f, 1.0f); // 1.0f / 2.5f = 0.4f
     float high = (hRel > 2.5f) ? fminf((hRel - 2.5f) * (1.0f / 9.5f), 1.0f) : 0.0f;
@@ -920,6 +975,8 @@ static inline bool Wind_VorticleCompiledVelocity(const WindVorticleCompiled *v,
         return false;
     }
 
+    if (!Wind_IsFiniteVec3(velocity))
+        return false;
     *out = velocity;
     return true;
 }
@@ -935,7 +992,7 @@ static inline bool Wind_VorticleVelocity(const VorticleData *v, Vector3 pos, flo
 Vector3 Wind_EvaluateVorticleVelocity(const VorticleData *vorticle, Vector3 pos, float time)
 {
     Vector3 velocity = {0};
-    if (vorticle != NULL)
+    if (vorticle != NULL && Wind_IsFiniteVec3(pos) && isfinite(time))
         (void)Wind_VorticleVelocity(vorticle, pos, time, &velocity);
     return velocity;
 }
@@ -975,7 +1032,8 @@ static void Wind_AddGuidingWind(Vector3 pos, float time, WindGroundSample *groun
     if (!(corridorWeight > 0.001f))
         return;
 
-    float waveLow = sinf(dLong * 0.20f - time * 3.5f) * 0.22f;
+    float wavePhase = dLong * 0.20f - time * 3.5f;
+    float waveLow = isfinite(wavePhase) ? sinf(wavePhase) * 0.22f : 0.0f;
     float modulatedSpeed = gSpeed * (1.0f + waveLow) * corridorWeight;
     Vector3 guideVel = Vector3Scale(gDir, modulatedSpeed);
 
@@ -1020,6 +1078,82 @@ static inline bool Wind_InBounds(Vector3 p, Vector3 lo, Vector3 hi)
            p.z >= lo.z && p.z <= hi.z;
 }
 
+static void Wind_AccumulateCompiled(const WindVorticleCompiled *compiled, int count,
+                                    WindBoundsBlock *blocks, bool *dirty, bool *useful,
+                                    Vector3 pos, float time, Vector3 *total)
+{
+    if (count >= WIND_BLOCK_MIN_COUNT && *dirty)
+    {
+        Vector3 lo = {FLT_MAX, FLT_MAX, FLT_MAX};
+        Vector3 hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+        int validBlocks = 0;
+        for (int first = 0; first < count; first += WIND_BLOCK_SIZE)
+        {
+            WindBoundsBlock *b = &blocks[first / WIND_BLOCK_SIZE];
+            b->lo = (Vector3){FLT_MAX, FLT_MAX, FLT_MAX};
+            b->hi = (Vector3){-FLT_MAX, -FLT_MAX, -FLT_MAX};
+            b->valid = false;
+            const int end = count - first < WIND_BLOCK_SIZE ? count : first + WIND_BLOCK_SIZE;
+            for (int i = first; i < end; ++i)
+                if (compiled[i].valid)
+                {
+                    Wind_ExpandCompiledBounds(&compiled[i], &b->lo, &b->hi);
+                    b->valid = true;
+                }
+            if (b->valid)
+            {
+                ++validBlocks;
+                lo.x = fminf(lo.x, b->lo.x); lo.y = fminf(lo.y, b->lo.y); lo.z = fminf(lo.z, b->lo.z);
+                hi.x = fmaxf(hi.x, b->hi.x); hi.y = fmaxf(hi.y, b->hi.y); hi.z = fmaxf(hi.z, b->hi.z);
+                sumX += (double)b->hi.x - b->lo.x;
+                sumY += (double)b->hi.y - b->lo.y;
+                sumZ += (double)b->hi.z - b->lo.z;
+            }
+        }
+        // If contiguous groups cover most of the global span on every axis,
+        // their tests are unlikely to pay off. Fall back to the original scan.
+        const double threshold = 0.65 * validBlocks;
+        *useful = validBlocks < WIND_BLOCK_COUNT(count) ||
+                  (validBlocks > 1 && (sumX < threshold * ((double)hi.x - lo.x) ||
+                                      sumY < threshold * ((double)hi.y - lo.y) ||
+                                      sumZ < threshold * ((double)hi.z - lo.z)));
+        *dirty = false;
+    }
+    const bool useBlocks = count >= WIND_BLOCK_MIN_COUNT && *useful;
+    if (!useBlocks)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            Vector3 c;
+            if (Wind_VorticleCompiledVelocity(&compiled[i], pos, time, &c))
+            {
+                total->x += c.x;
+                total->y += c.y;
+                total->z += c.z;
+            }
+        }
+        return;
+    }
+    for (int first = 0; first < count; first += WIND_BLOCK_SIZE)
+    {
+        const WindBoundsBlock *b = &blocks[first / WIND_BLOCK_SIZE];
+        if (!b->valid || !Wind_InBounds(pos, b->lo, b->hi))
+            continue;
+        const int end = count - first < WIND_BLOCK_SIZE ? count : first + WIND_BLOCK_SIZE;
+        for (int i = first; i < end; ++i)
+        {
+            Vector3 c;
+            if (Wind_VorticleCompiledVelocity(&compiled[i], pos, time, &c))
+            {
+                total->x += c.x;
+                total->y += c.y;
+                total->z += c.z;
+            }
+        }
+    }
+}
+
 typedef struct
 {
     Vector3 pos;
@@ -1031,13 +1165,14 @@ static WindBaseMemo s_baseMemo;
 
 static Vector3 Wind_EvaluateVelocityChannels(Vector3 pos, float time, bool includeMotion)
 {
-    if (!s_initialized)
+    if (!s_initialized || !Wind_IsFiniteVec3(pos) || !isfinite(time))
         return (Vector3){0};
 
-    if (includeMotion)
-        s_stats.evalFull++;
-    else
-        s_stats.evalBackground++;
+    if (s_statsEnabled > 0)
+    {
+        if (includeMotion) s_stats.evalFull++;
+        else s_stats.evalBackground++;
+    }
 
     Vector3 totalVel;
     WindGroundSample ground = {0};
@@ -1048,7 +1183,7 @@ static Vector3 Wind_EvaluateVelocityChannels(Vector3 pos, float time, bool inclu
     {
         totalVel = s_baseMemo.vel;
         ground = s_baseMemo.ground;
-        s_stats.memoHits++;
+        if (s_statsEnabled > 0) s_stats.memoHits++;
     }
     else
     {
@@ -1104,40 +1239,19 @@ static Vector3 Wind_EvaluateVelocityChannels(Vector3 pos, float time, bool inclu
     } // hết nhánh tính lại bước 1-3
 
     // 4. Tổng hợp từ mảng Vorticles cục bộ với lọc nhanh theo AABB tổng
-    Vector3 c;
     if (includeMotion && s_hasActiveMotion &&
         Wind_InBounds(pos, s_motionBoundsMin, s_motionBoundsMax))
-    {
-        for (int i = 0; i < s_motionAirflowCount; ++i)
-        {
-            if (Wind_VorticleCompiledVelocity(&s_motionCompiled[i], pos, time, &c))
-            {
-                totalVel.x += c.x;
-                totalVel.y += c.y;
-                totalVel.z += c.z;
-            }
-        }
-    }
-    if (s_hasActiveOrdinary &&
-        Wind_InBounds(pos, s_ordinaryBoundsMin, s_ordinaryBoundsMax))
-    {
-        const int ordinaryCount = Wind_VisibleOrdinaryCount();
-        for (int i = 0; i < ordinaryCount; i++)
-        {
-            if (Wind_VorticleCompiledVelocity(&s_vorticlesCompiled[i], pos, time, &c))
-            {
-                totalVel.x += c.x;
-                totalVel.y += c.y;
-                totalVel.z += c.z;
-            }
-        }
-    }
+        Wind_AccumulateCompiled(s_motionCompiled, s_motionAirflowCount,
+                                s_motionBlocks, &s_motionBlocksDirty, &s_motionBlocksUseful, pos, time, &totalVel);
+    if (s_hasActiveOrdinary && Wind_InBounds(pos, s_ordinaryBoundsMin, s_ordinaryBoundsMax))
+        Wind_AccumulateCompiled(s_vorticlesCompiled, Wind_VisibleOrdinaryCount(),
+                                s_ordinaryBlocks, &s_ordinaryBlocksDirty, &s_ordinaryBlocksUseful, pos, time, &totalVel);
 
     // 5. Đợt Gió Dẫn Đường toàn cục
     if (s_guidingGust.active && s_guidingGust.intensity > 0.001f)
         Wind_AddGuidingWind(pos, time, &ground, &totalVel);
 
-    return totalVel;
+    return Wind_IsFiniteVec3(totalVel) ? totalVel : (Vector3){0};
 }
 
 Vector3 Wind_EvaluateVelocity(Vector3 pos, float time)
@@ -1161,10 +1275,13 @@ MediumProperties Wind_EvaluateBackgroundMedium(Vector3 pos, float time,
 
 Vector3 Wind_EvaluateAcceleration(Vector3 pos, float time, Vector3 currentVel)
 {
+    if (!s_initialized || !Wind_IsFiniteVec3(pos) || !isfinite(time) || !Wind_IsFiniteVec3(currentVel))
+        return (Vector3){0};
     Vector3 targetWindVel = Wind_EvaluateVelocity(pos, time);
     const float dragCoeff = 3.5f;
     Vector3 relVel = Vector3Subtract(targetWindVel, currentVel);
-    return Vector3Scale(relVel, dragCoeff);
+    Vector3 acceleration = Vector3Scale(relVel, dragCoeff);
+    return Wind_IsFiniteVec3(acceleration) ? acceleration : (Vector3){0};
 }
 
 void Wind_SetMotionAirflow(const VorticleData *sources, int count)
@@ -1173,8 +1290,19 @@ void Wind_SetMotionAirflow(const VorticleData *sources, int count)
         count = 0;
     if (count > WIND_MAX_MOTION_AIRFLOW)
         count = WIND_MAX_MOTION_AIRFLOW;
+    // Repeated identical publication need not invalidate either compiled data
+    // or the combined GPU snapshot. Object-representation compare is conservative
+    // (different padding may cause an unnecessary rebuild, never a false match).
+    if (count == s_motionAirflowCount &&
+        (count == 0 || memcmp(s_motionAirflow, sources, (size_t)count * sizeof(*sources)) == 0))
+        return;
     if (count > 0)
+    {
         memmove(s_motionAirflow, sources, (size_t)count * sizeof(*sources));
+        for (int i = 0; i < count; ++i)
+            if (!Wind_VorticleInputValid(&s_motionAirflow[i]))
+                s_motionAirflow[i] = (VorticleData){0}; // Keep the published prefix/index contract.
+    }
     s_motionAirflowCount = count;
     s_combinedValid = false;
 
@@ -1223,7 +1351,7 @@ void Wind_TriggerGuidingWind(Vector3 playerPos, Vector3 targetPos, float speed, 
     diff.y = 0.0f;
     float len = sqrtf(diff.x * diff.x + diff.z * diff.z);
     if (!isfinite(len))
-        len = 0.0f;
+        return;
     Vector3 dir = (len > 1e-4f)
                       ? Vector3Scale(diff, 1.0f / len)
                       : (Vector3){0.0f, 0.0f, 1.0f};
@@ -1244,9 +1372,7 @@ void Wind_TriggerGuidingWind(Vector3 playerPos, Vector3 targetPos, float speed, 
     s_guidingTotalDist = (len >= 1.0f) ? len : 24.0f;
 
     float corridorStep = 6.5f;
-    int steps = (int)(len / corridorStep);
-    if (steps > 4)
-        steps = 4;
+    int steps = (int)fminf(len / corridorStep, 4.0f);
     if (steps < 2)
         steps = 2;
 
@@ -1405,7 +1531,7 @@ static inline bool Wind_DebugInRange(const VorticleData *v, Vector3 anchor)
 
 void Wind_DrawDebug(Vector3 anchorPos)
 {
-    if (!s_initialized)
+    if (!s_initialized || !Wind_IsFiniteVec3(anchorPos))
         return;
 
     Vector3 macroVel = Wind_GetMacroAt(anchorPos, (float)GetTime());

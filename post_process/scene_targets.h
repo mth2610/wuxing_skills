@@ -138,6 +138,8 @@ Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect);
 // During Begin/End: previous frame; after End: current frame only.
 // Returns id 0 if unavailable/stale, and requests the next snapshot (no GPU work).
 Texture2D SceneTargets_GetDepthTexture(void);
+// Read this frame's linear depth after SnapshotDepth(), with no new request.
+Texture2D SceneTargets_GetCurrentDepthTexture(void);
 // Current frame's raw scene attachments. Valid after SceneTargets_End().
 Texture2D SceneTargets_GetSceneTexture(void);
 /* After the last scene depth write and with its target closed, materialize the
@@ -190,6 +192,7 @@ Texture2D SceneTargets_GetRawDepthTexture(void);
  * The texture is 1/16 on each axis and carries luma in all three channels.
  * Sample it with the fragment's screen UV. id 0 until the first capture. */
 void SceneTargets_CaptureBackgroundLuma(void);
+// Checks this frame's capture schedule before switching out of 3D mode.
 bool SceneTargets_NeedsBackgroundLuma(void);
 Texture2D SceneTargets_GetBackgroundLuma(void);
 

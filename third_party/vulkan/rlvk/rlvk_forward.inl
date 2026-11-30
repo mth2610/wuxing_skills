@@ -29,6 +29,7 @@ static bool rlvkInitDefaultShader(void);                                        
 static void rlvkBeginFrame(void);                                                                                                              // Begin frame: acquire image, open rendering scope
 static void rlvkDeferDestroy(VkBuffer buffer, VkImage image, VkImageView view, VkSampler sampler, VkDeviceMemory memory, VkPipeline pipeline); // Queue GPU objects for fence-gated destruction
 static void rlvkDeferDestroyFramebufferOnly(VkFramebuffer framebuffer);                                                                        // Queue a cached framebuffer for fence-gated destruction
+static void rlvkDrainAllDeadResources(void);                                                                                                 // Drain all slots after an idle/discard boundary
 static void rlvkEvictFramebuffersForView(VkImageView view);                                                                                    // Evict cached framebuffers referencing a dying view
 static void rlvkBeginScopeRenderPass(VkCommandBuffer cmdBuffer, const rlvkRenderPassKey *key, const VkImageView *views, u32 viewCount, u32 width, u32 height, const VkClearValue *clearColor, const VkClearValue *clearDepth, u32 profileSlot);
 static void rlvkEnsureScopeOpen(void);                                                                                        // Lazily open the pending render-pass scope on first draw/clear

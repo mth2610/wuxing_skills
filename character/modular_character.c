@@ -71,6 +71,7 @@ static InstanceCache *s_instances;
 static InstanceCache *s_lastInstance;
 static bool s_frameValid;
 static uint64_t s_frameId;
+static float s_frameRawDelta;
 
 static InstanceCache *FindInstanceCache(const ModularInstance *inst, bool create)
 {
@@ -93,9 +94,10 @@ static InstanceCache *FindInstanceCache(const ModularInstance *inst, bool create
     return c;
 }
 
-void ModularSystem_BeginFrame(uint64_t frameId)
+void ModularSystem_BeginFrame(uint64_t frameId, float rawDelta)
 {
     s_frameId = frameId;
+    s_frameRawDelta = rawDelta;
     s_frameValid = true;
 }
 
@@ -1243,7 +1245,7 @@ void ModularInstance_Draw(ModularInstance *inst)
         }
     }
 
-    float dt = GetFrameTime();
+    float dt = s_frameValid ? s_frameRawDelta : GetFrameTime();
     if (!isfinite(dt) || dt <= 0.0f) dt = 0.0f;
     bool stepTrail = !isShadow && dt > 1.0e-5f &&
                      (VisibleItem(inst, MODULAR_SLOT_WEAPON_R) || inst->weaponTrail.count > 0 || inst->weaponTrail.hasPrev);
@@ -1361,7 +1363,7 @@ void ModularInstance_DrawWithState(ModularInstance *inst, const CharacterAnimSta
     inst->tint = tint;
     if (state)
         inst->animState = *state;
-    ModularInstance_UpdateCloth(inst, GetFrameTime());
+    ModularInstance_UpdateCloth(inst, s_frameValid ? s_frameRawDelta : GetFrameTime());
     ModularInstance_Draw(inst);
 }
 

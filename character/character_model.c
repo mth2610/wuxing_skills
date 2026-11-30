@@ -1808,14 +1808,7 @@ void CharacterModel_Draw(const CharacterAnimState *state, Vector3 position, floa
     ModularInstance *globalInst = Wardrobe_GetGlobalModularInstance();
     if (globalInst && globalInst->active)
     {
-        globalInst->position = position;
-        globalInst->yaw = yawRadians;
-        globalInst->scale = scale;
-        globalInst->tint = tint;
-        if (state)
-            globalInst->animState = *state;
-        ModularInstance_UpdateCloth(globalInst, GetFrameTime());
-        ModularInstance_Draw(globalInst);
+        ModularInstance_DrawWithState(globalInst, state, position, yawRadians, scale, tint);
         return;
     }
     CharacterModel_DrawCustom(s_model, state, position, yawRadians, scale, tint);

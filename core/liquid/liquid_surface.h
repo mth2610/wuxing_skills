@@ -53,8 +53,7 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile);
  * hold liquids that were used more recently than this one, the least recently
  * used is evicted — with six slots and a handful of liquids on screen this
  * cannot bite (LIQUID BENCH puts five on screen), and the failure mode if it ever
- * does is a body changing colour,
- * never a crash. */
+ * does is a body changing colour, never a crash. */
 int LiquidSurface_BindMaterial(const LiquidDesc *desc);
 
 /* The slot the next registration would land in. GPU-PBD records it at spawn so
@@ -98,7 +97,7 @@ typedef enum {
  * for. */
 #define LIQUID_SURFACE_BUDGET_MS 26.0f
 
-/* At HIGH, compact dense bodies need one 2D reconstruction round; larger or
+/* At MED/HIGH, compact dense bodies need one reconstruction round; larger or
  * close-up bodies keep two. This is a BODY footprint threshold, not a quality
  * downgrade: one round already spans a complete optical kernel, while the
  * second exists to remove residual large-scale lumpiness on broad surfaces.
@@ -162,8 +161,8 @@ void LiquidSurface_RegisterParticle(Vector3 position, float radius);
 void LiquidSurface_RegisterEllipsoid(Vector3 position, Vector3 radii);
 /* Accepts the same opaque stream from either particle backend. The GPU path
  * is rasterized by the owning renderer and is never read back to CPU. CPU
- * streams are queued and share the remaining aggregate 384-sample budget at
- * capture; true means accepted into the queue, not fully admitted. */
+ * streams are queued and share the remaining aggregate LIQUID_SURFACE_MAX_PARTICLES
+ * sample budget at capture; true means accepted into the queue, not fully admitted. */
 bool LiquidSurface_SubmitParticleStream(const ParticleRenderStream *stream);
 /* Capture/composite host submission costs, never GPU elapsed time. CPU streams
  * share the aggregate sample budget at capture time; accepted submission means

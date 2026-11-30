@@ -657,6 +657,24 @@ actual offending file is rejected without GPU access, plus valid, truncated, sta
 corrupt and mismatched-header cases. The normal headless suite exercises verified
 cache initialization and persistence.
 
+### 7.36 Map entry exhausts the Vulkan retirement queue (2026-11-30)
+
+**Symptom.** All five map captures logged retirement queue overflow during startup.
+The headless regression created and retired 520 real samplers during the active-frame
+path. The original queue kept the first 512 and leaked the final eight.
+
+**Cause.** The fixed array dropped objects when full during an active frame. The
+current command buffer may still reference those objects, and its fence will signal
+only after submission. Waiting on it from that recording would stall indefinitely.
+
+**Rule.** Keep a growable FIFO for each frame slot and drain it after the owning
+fence completes. During idle teardown, drain older slots first and evict cached
+framebuffers before destroying their attachment views. The profile reports the
+retirement queue high-water mark and the number of expansions.
+
+**Guard.** The headless runtime test verifies that the burst retains every sampler
+in order and drains the entire slot.
+
 ## 8. What remains
 
 ### 8.1 Confirm in-game — **DONE (2026-07-17, user-confirmed)**
@@ -1739,3 +1757,4 @@ platform hooks. GL-vs-Vulkan stays a build-time choice per binary (both define t
 |---|---|---|---|---|
 | 2026-08-16 | Codex | §7.33 runtime teardown | `rlvk_core.inl`, `rlvk_shader.inl`, `tests/rlvk_runtime_test.c` | Ground-truth |
 | 2026-10-08 | Codex | §7.35 verified persisted cache and atomic replacement | `rlvk_pipeline.inl`, `tests/rlvk_runtime_test.c`, captured MoltenVK startup stack | Ground-truth |
+| 2026-11-30 | Codex | §7.36 active-frame resource retirement | `rlvk_platform.inl`, `rlvk_core.inl`, `tests/rlvk_runtime_test.c`, five map startup captures | Ground-truth |

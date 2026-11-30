@@ -50,6 +50,9 @@ typedef struct {
 
 void           PlayerProfile_InitGlobal(const char *savePath);
 PlayerProfile *PlayerProfile_GetGlobal(void);
+// Global writes default to enabled. Disable before InitGlobal for a read-only
+// save session with mutable in-memory state; SaveGlobal succeeds in memory.
+void           PlayerProfile_SetGlobalPersistenceEnabled(bool enabled);
 bool           PlayerProfile_SaveGlobal(void);
 void           PlayerProfile_MarkDirty(void);
 void           PlayerProfile_FlushIfDirty(float dt, bool forceNow);

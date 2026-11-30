@@ -8,8 +8,8 @@
 // WIND SYSTEM API (Ghost of Tsushima Style)
 //
 // Quản lý gió toàn cục (Macro Wind) và mảng hạt gió cục bộ (Vorticles).
-// An toàn trên mọi nền tảng: không malloc trong game loop, static ring-buffer O(N)
-// với N <= 256.
+// An toàn trên mọi nền tảng: không malloc trong game loop, static pool O(N), N <= 256; CPU broadphase theo block.
+// Single-thread: caller phải đồng bộ nếu truy cập từ nhiều thread.
 // =============================================================================
 
 #ifdef __cplusplus
@@ -42,14 +42,18 @@ void Wind_RebuildTerrainGrid(Vector2 centerXZ, Vector2 halfExtentXZ);
 // Inspection nội bộ cho GPU packer; con trỏ sống đến lần rebuild/unload kế tiếp.
 const WindTerrainGrid *Wind_GetTerrainGrid(void);
 
+// Invalidate memo khi callback terrain động đổi ngay trong cùng tick.
+// Nếu dùng grid đã bake, phải gọi Wind_RebuildTerrainGrid để cập nhật CPU/GPU.
+void Wind_InvalidateTerrainSampleCache(void);
+
 // Lấy độ cao bề mặt địa hình tại (worldX, worldZ) theo lưới grid hoặc queryFn đã liên kết.
 // Trả về false nếu không có dữ liệu địa hình tại tọa độ này.
 bool Wind_SampleTerrain(float worldX, float worldZ, float *outHeight);
 
 // -----------------------------------------------------------------------------
 // Emitters: Kích phát luồng gió cục bộ (Vorticles)
-// Trả về index của Vorticle trong pool, hoặc -1 nếu pool đầy (ring-buffer tự ghi đè
-// phần tử già nhất).
+// Trả về index tạm thời trong ordinary pool, hoặc -1 nếu input không hợp lệ.
+// Khi đầy, thay phần tử có lifetime còn lại ngắn nhất; index không phải stable handle.
 // `strength` là độ lớn vận tốc khí mục tiêu tại tâm (m/s), không phải lực.
 // -----------------------------------------------------------------------------
 
@@ -104,9 +108,12 @@ float Wind_HeightFactor(float hRel);
 // Buffer & Inspection
 // -----------------------------------------------------------------------------
 /* Motion registry replaces this borrowed snapshot each simulation update.
- * Copies at most 144 primitives; does not allocate/evict ordinary vorticles.
+ * Copies at most 144 primitives; may evict ordinary vorticles with shortest
+ * remaining lifetime to preserve the shared MAX_VORTICLES budget. Invalid
+ * records become inactive zero records without changing the motion prefix.
  * GetActiveVorticles returns a combined snapshot capped at MAX_VORTICLES,
  * with motion first so small vegetation/GPU upload budgets see active guides.
+ * Borrowed pointer; do not retain across mutations/publications.
  * CPU velocity sampling uses that same bounded set. NULL/0 clears it. */
 void Wind_SetMotionAirflow(const VorticleData *sources, int count);
 const VorticleData* Wind_GetActiveVorticles(int *outCount);
@@ -116,8 +123,8 @@ int Wind_GetActiveCount(void);
 
 // -----------------------------------------------------------------------------
 // Guiding Wind (Gió Dẫn Đường - Ghost of Tsushima Windicator Engine)
-// Kích phát đợt gió định hướng toàn cục: chuyển hướng gió chính V_main, tạo đợt
-// sóng cuộn Perlin hai tầng và kích hoạt tương tác cỏ/hoa/lá cây đồng bộ.
+// Kích phát corridor gió định hướng và các Vorticle phụ; không sửa macro config.
+// Stop dừng corridor; các Vorticle đã phát vẫn hết hạn theo lifetime riêng.
 // -----------------------------------------------------------------------------
 void Wind_TriggerGuidingWind(Vector3 playerPos, Vector3 targetPos, float speed, float duration);
 void Wind_StopGuidingWind(void);

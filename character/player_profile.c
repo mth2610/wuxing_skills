@@ -13,6 +13,7 @@
 static PlayerProfile s_profile = {0};
 static char s_savePath[256] = PLAYER_PROFILE_DEFAULT_SAVE_PATH;
 static bool s_initialized = false;
+static bool s_globalPersistenceEnabled = true;
 static bool s_dirty = false;
 static float s_dirtyFlushTimer = 0.0f;
 
@@ -218,7 +219,7 @@ bool PlayerProfile_SaveToFile(const PlayerProfile *p, const char *filePath) {
 }
 
 void PlayerProfile_InitGlobal(const char *savePath) {
-    if (savePath && savePath[0] != '\0') {
+    if (savePath && savePath != s_savePath && savePath[0] != '\0') {
         snprintf(s_savePath, sizeof(s_savePath), "%s", savePath);
     }
     if (!PlayerProfile_LoadFromFile(&s_profile, s_savePath)) {
@@ -234,17 +235,25 @@ PlayerProfile *PlayerProfile_GetGlobal(void) {
     return &s_profile;
 }
 
+void PlayerProfile_SetGlobalPersistenceEnabled(bool enabled) {
+    s_globalPersistenceEnabled = enabled;
+    if (!enabled) {
+        s_dirty = false;
+        s_dirtyFlushTimer = 0.0f;
+    }
+}
+
 bool PlayerProfile_SaveGlobal(void) {
     if (!s_initialized) return false;
     s_dirty = false;
     s_dirtyFlushTimer = 0.0f;
     s_profile.integrityHash = ComputeProfileHash(&s_profile);
-    return PlayerProfile_SaveToFile(&s_profile, s_savePath);
+    return !s_globalPersistenceEnabled || PlayerProfile_SaveToFile(&s_profile, s_savePath);
 }
 
 void PlayerProfile_MarkDirty(void) {
     if (!s_initialized) PlayerProfile_InitGlobal(s_savePath);
-    s_dirty = true;
+    s_dirty = s_globalPersistenceEnabled;
 }
 
 void PlayerProfile_FlushIfDirty(float dt, bool forceNow) {

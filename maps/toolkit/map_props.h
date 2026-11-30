@@ -6,6 +6,9 @@
 #include <stdbool.h>
 #include <math.h>
 
+// Returns capture time for deterministic fixtures and wall time during play.
+double MapProp_GetRenderTime(void);
+
 // Shared math helper for smooth monotonic transitions (branchless clamp, NaN-safe)
 static inline float MapMath_SmoothStep01(float edge0, float edge1, float x)
 {
@@ -47,6 +50,9 @@ typedef enum
     MAP_SKIP_GODRAYS = 1u << 12,
     MAP_SKIP_GRADE = 1u << 13,
     MAP_SKIP_CLIFF = 1u << 14,
+    MAP_SKIP_MEADOW = 1u << 15,
+    MAP_SKIP_TREES = 1u << 16,
+    MAP_SKIP_VEGETATION_DEPTH = 1u << 17,
 } MapSkipMaskFlag;
 
 unsigned int MapProp_GetSkipMask(void);
@@ -88,6 +94,7 @@ typedef struct
     Mesh mesh;
     Vector3 center;
     float radius;
+    Vector3 halfExtents;
 } MapGroundChunk;
 
 typedef struct
@@ -939,6 +946,9 @@ MapFloraSystem MapProp_CreateFloraSystem(
 
 void MapProp_UpdateFloraSystem(MapFloraSystem *flora, Vector3 cameraTarget, float dt);
 void MapProp_DrawFloraSystem(MapFloraSystem *flora);
+// Profile the surface meadow draws independently of flowers, shrubs, and shadow casters.
+void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int skipMask);
+// Try the opaque valley meadow before terrain for draw-order profiling.
 void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora);
 void MapProp_UnloadFloraSystem(MapFloraSystem *flora);
 
@@ -1126,6 +1136,11 @@ void MapProp_SetWaterInteractor(MapWaterSurface *water, Vector3 position, Vector
                                 float radius, float submerged);
 void MapProp_AddWaterRipple(MapWaterSurface *water, Vector3 position, float radius, float intensity);
 void MapProp_AddWaterObstacle(MapWaterSurface *water, Vector3 position, float radius, float strength);
+// Replace the ordered list of {world X, world Z, radius, strength} obstacles.
+// Pass zero count to clear the list. Identical lists keep the cached SWE mask.
+void MapProp_SetWaterObstacles(MapWaterSurface *water, const Vector4 *obstacles, int count);
+// Stage changed wave/flow textures after update and before drawing, with the GPU frame active.
+void MapProp_PrepareWaterSurface(MapWaterSurface *water);
 // Bind a terrain-water SWE grid to the real DEM: bed height + steady water-surface elevation.
 // Without this the grid stays a flat-bed ripple field (legacy behaviour).
 // Builds the coastal surf texture from the cliff's sea-level slice or ground.

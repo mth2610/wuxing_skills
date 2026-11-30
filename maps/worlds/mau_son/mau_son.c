@@ -900,7 +900,7 @@ void DrawMauSonMap(void)
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_WATER))
     {
-        float t = (float)fmod(GetTime(), 3600.0);
+        float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
         MapProp_DrawIceSurface(&s_glacialIce, t);
     }
     if (!(s_skipMask & MAP_SKIP_FLORA))
@@ -917,7 +917,7 @@ void DrawTransparentMauSonMap(void)
 {
     if (!s_ready)
         return;
-    float t = (float)fmod(GetTime(), 3600.0);
+    float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
     if (!(s_skipMask & MAP_SKIP_MIST))
         MapProp_DrawIslandMist(&s_cloudSea, kMapCenter);
     if (!(s_skipMask & MAP_SKIP_WATER))
