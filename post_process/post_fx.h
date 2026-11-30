@@ -9,8 +9,8 @@
 
 // Cấu hình tham số hiệu ứng hậu kỳ
 typedef struct {
-  // Bloom — a 6-level pyramid (1/4 down to 1/128 of the frame) whose upsample
-  // chain folds each wide level back into the tighter one above it. The deep
+  // Bloom — up to 5 levels (1/4 down to approximately 1/64 of the frame).
+  // The upsample chain folds each wide level back into the tighter one above it. The deep
   // levels are what produce a soft far-reaching bleed rather than a tight halo.
   bool bloomEnabled;
   float bloomThreshold; // Ngưỡng lọc sáng (HDR luma, >1.0 = chỉ emissive mới bloom)
@@ -77,38 +77,38 @@ typedef struct {
   float bloomStreakAngle;    // radians, 0 = horizontal (classic anamorphic)
 } PostFXConfig;
 
-// Khởi tạo Post-processing Stack
+// Khởi tạo Post-processing Stack (render thread only; width/height >= 8).
 void PostFX_Init(int width, int height);
 
 /* ADAPTIVE RENDER SCALE — the post chain (main HDR copy, bloom pyramid, LDR
  * FXAA source) is sized from the scene target it consumes, so it must be
  * resized with it. Textures only: shaders, the LUT and the uniform locations
- * survive a resize, so this never compiles anything. */
+ * survive a resize, so this never compiles anything. Targets are lazy.
+ * Call outside Begin/End, before handing off this frame's direct source.
+ * Sizes below 8x8 are ignored (minimized window). */
 int  PostFX_GetWidth(void);
 int  PostFX_GetHeight(void);
 void PostFX_Resize(int width, int height);
 
-// Đợt G — true HDR: returns true if the offscreen scene/bloom chain is a 16-bit
-// half-float target (colors > 1.0 preserved until tone mapping). false = the
-// GPU fell back to LDR RGBA8 (older GLES2). Valid after PostFX_Init.
+// Đợt G — HDR format selected from SceneTargets_IsHDR(): true = RGBA16F,
+// false = RGBA8. This reports the selected scene format, not allocation success.
+// Valid after PostFX_Init.
 bool PostFX_IsHDR(void);
 
 // Giải phóng tài nguyên
 void PostFX_Unload(void);
 
-// Bắt đầu vẽ cảnh nền 3D chính vào buffer chính của PostFX
+// Bắt đầu pass copy/distortion vào color-only target của PostFX.
+// Pair with End; not a general 3D target (no depth attachment).
 void PostFX_Begin(void);
 
 // Kết thúc vẽ cảnh chính
 void PostFX_End(void);
 
-// Thực thi toàn bộ chuỗi thuật toán hậu kỳ (Bloom -> CA -> Grade -> Vignette) vẽ lên màn hình chính
+// Thực thi hậu kỳ: TAA -> GTAO -> bloom -> composite -> optional FXAA.
+// Consumes the current frame source even when config == NULL; call once per frame.
 void PostFX_Draw(const PostFXConfig *config);
 
-// Cảnh Giới Thái Cực (MODULES_ROADMAP.md Module 6): monochrome overlay on
-// the ONE main canvas — no extra render target. intensity 0..1 blends the
-// composite's saturation toward 0 (1 = full black-and-white), overriding
-// the config's color grade while > 0. Cheap to call every frame.
 /* Point this frame's composite at a texture other than PostFX's own copy —
  * used to skip that copy entirely on frames where the distortion pass would
  * only have performed an identity transform. Call INSTEAD of the
@@ -116,10 +116,13 @@ void PostFX_Draw(const PostFXConfig *config);
  *
  * The source's alpha is not consumed: post_process.fs writes a literal 1.0, so
  * handing it the scene target (whose alpha is accumulated VFX coverage and
- * means nothing) is safe. See core/scene_targets.h. */
+ * means nothing) is safe. See post_process/scene_targets.h.
+ * The texture is borrowed, not owned; keep it alive until Draw returns. */
 void PostFX_UseDirectSource(Texture2D sceneTex);
+// Set the camera used for the current scene/depth before Draw (GTAO).
 void PostFX_SetCamera(Camera3D camera);
 
+// Cảnh Giới Thái Cực: blend composite saturation toward zero, no extra target.
 void PostFX_SetMonochrome(float intensity01);
 
 // ── Transient radial burst (Đợt E1a) ─────────────────────────────────────────
@@ -158,7 +161,8 @@ typedef struct {
   float   exposure;
   float   bloomThreshold; // Optional per-map override (>0.0 overrides config bloomThreshold)
   float   bloomKnee;      // Optional per-map override (>0.0 overrides default knee)
-  float   hueRestore;     // Optional per-map override (0.0..1.0 filmic hue restore on ACES)
+  float   hueRestore;     // >0 per-map override; 0 = default 0.60.
+                          // tuning postfx_hue_restore >=0 overrides; -1 uses map/default.
   float   gtaoStrength;   // Optional (>0 overrides default 0.42; <0 disables GTAO)
   Vector3 gtaoTint;       // Optional multi-bounce occlusion tint (0,0,0 = legacy neutral black)
   float   bloomScatter;   // Optional (>0 overrides default 0.65 bloom pyramid spread)

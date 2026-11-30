@@ -1,251 +1,288 @@
 #include "taa.h"
+#include "scene_targets.h"
 #include "rlgl.h"
-#include "raymath.h"
 #include <math.h>
 #include <stdlib.h>
 
+#if defined(__GNUC__) || defined(__clang__)
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __attribute__((weak));
+#endif
 
-static RenderTexture2D s_history[2] = {0};
-static Shader s_taaShader = {0};
-static int s_locHistoryTex = -1;
-static int s_locTexelSize = -1;
-static int s_locFirstFrame = -1;
-
-static int s_width = 0;
-static int s_height = 0;
-static int s_writeIdx = 0;
-static int s_frameIdx = 0;
-static bool s_enabled = true;
-static bool s_frameActive = false;
-static bool s_historyValid = false;
-// Compare against a fixed pose to catch gradual camera drift across frames.
+static RenderTexture2D s_history[2];
+static Shader s_taaShader;
+static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locFirstFrame = -1;
+static int s_locHistorySamples = -1;
+static int s_width, s_height, s_format;
+static int s_writeIdx, s_frameIdx, s_historySamples;
+static bool s_enabled = true, s_initialized, s_frameActive, s_historyValid;
+static bool s_allocationFailed, s_resolvedThisFrame;
+static Texture2D s_resolvedSource, s_resolvedTexture;
 static Camera3D s_cameraAnchor;
-static bool s_hasCameraAnchor = false;
-static int s_steadyFrames = 0;
-enum { TAA_SETTLE_FRAMES = 5 };
-static float s_jitterX = 0.0f;
-static float s_jitterY = 0.0f;
+static bool s_hasCameraAnchor;
+static int s_steadyFrames;
+enum { TAA_SETTLE_FRAMES = 5, TAA_MAX_HISTORY = 8 };
+static float s_jitterX, s_jitterY;
 
-static float Halton(int index, int base)
+/* Halton(2,3), eight samples, recentered to exactly zero mean per cycle.
+ * All samples remain within half a pixel. No divisions/loops per frame. */
+static const Vector2 s_jitter[8] = {
+    {0.5f-0.4453125f, 1.0f/3.0f-0.5f},
+    {0.25f-0.4453125f, 2.0f/3.0f-0.5f},
+    {0.75f-0.4453125f, 1.0f/9.0f-0.5f},
+    {0.125f-0.4453125f, 4.0f/9.0f-0.5f},
+    {0.625f-0.4453125f, 7.0f/9.0f-0.5f},
+    {0.375f-0.4453125f, 2.0f/9.0f-0.5f},
+    {0.875f-0.4453125f, 5.0f/9.0f-0.5f},
+    {0.0625f-0.4453125f, 8.0f/9.0f-0.5f}
+};
+
+static int SceneFormat(void)
 {
-    float f = 1.0f;
-    float r = 0.0f;
-    int i = index;
-    while (i > 0)
-    {
-        f /= (float)base;
-        r += f * (float)(i % base);
-        i /= base;
-    }
-    return r;
+    return SceneTargets_IsHDR() ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
+                                : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 }
 
-static RenderTexture2D LoadHdrTarget(int width, int height)
+static bool ValidTarget(RenderTexture2D t)
 {
-    RenderTexture2D target = {0};
-    target.id = rlLoadFramebuffer();
-    if (target.id > 0)
-    {
-        rlEnableFramebuffer(target.id);
-        target.texture.id = rlLoadTexture(NULL, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
-        target.texture.width = width;
-        target.texture.height = height;
-        target.texture.format = RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
-        target.texture.mipmaps = 1;
-        rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-        rlDisableFramebuffer();
-        SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
-        SetTextureWrap(target.texture, TEXTURE_WRAP_CLAMP);
-        if (rlvkSetFramebufferDiscardOnBegin)
-            rlvkSetFramebufferDiscardOnBegin(target.id, true);
-        BeginTextureMode(target);
-        ClearBackground(BLACK);
-        EndTextureMode();
-    }
-    return target;
+    return t.id != 0 && t.texture.id != 0 && t.texture.width == s_width &&
+           t.texture.height == s_height && t.texture.format == s_format;
 }
 
 static void DestroyTargets(void)
 {
-    for (int i = 0; i < 2; i++)
-    {
-        if (s_history[i].id > 0)
-            UnloadRenderTexture(s_history[i]);
+    if (s_history[0].id || s_history[1].id) rlDrawRenderBatchActive();
+    for (int i = 0; i < 2; ++i) {
+        if (s_history[i].id) UnloadRenderTexture(s_history[i]);
         s_history[i] = (RenderTexture2D){0};
     }
     s_historyValid = false;
-}
-
-static void CreateTargets(int width, int height)
-{
-    if (width < 8 || height < 8)
-        return;
-    s_width = width;
-    s_height = height;
-    for (int i = 0; i < 2; i++)
-        s_history[i] = LoadHdrTarget(width, height);
+    s_historySamples = 0;
     s_writeIdx = 0;
-    TAA_InvalidateHistory();
 }
 
-static bool SameCameraPose(Camera3D current, Camera3D anchor)
+static RenderTexture2D LoadHistoryTarget(void)
 {
-    const float epsilonSquared = 0.0001f * 0.0001f;
-    return current.projection == anchor.projection &&
-           Vector3DistanceSqr(current.position, anchor.position) <= epsilonSquared &&
-           Vector3DistanceSqr(current.target, anchor.target) <= epsilonSquared &&
-           Vector3DistanceSqr(current.up, anchor.up) <= epsilonSquared &&
-           fabsf(current.fovy - anchor.fovy) <= 0.001f;
-}
-
-void TAA_Init(int width, int height)
-{
-    const char *env = getenv("WUXING_TAA");
-    if (env != NULL)
-        s_enabled = (atoi(env) != 0);
-
-    if (s_taaShader.id == 0)
-    {
-        s_taaShader = LoadShader(0, "post_process/shaders/taa.fs");
-        if (s_taaShader.id == rlGetShaderIdDefault())
-            s_taaShader = (Shader){0};
-        if (s_taaShader.id != 0)
-        {
-            s_locHistoryTex = GetShaderLocation(s_taaShader, "u_historyTex");
-            s_locTexelSize = GetShaderLocation(s_taaShader, "u_texelSize");
-            s_locFirstFrame = GetShaderLocation(s_taaShader, "u_firstFrame");
-        }
+    RenderTexture2D t = {0};
+    t.id = rlLoadFramebuffer();
+    if (!t.id) return t;
+    t.texture = (Texture2D){.id = rlLoadTexture(NULL, s_width, s_height, s_format, 1),
+                           .width = s_width, .height = s_height, .mipmaps = 1, .format = s_format};
+    if (!t.texture.id) {
+        rlUnloadFramebuffer(t.id);
+        return (RenderTexture2D){0};
     }
-    CreateTargets(width, height);
-}
-
-void TAA_Resize(int width, int height)
-{
-    if (width < 8 || height < 8)
-        return;
-    if (width == s_width && height == s_height && s_history[0].id != 0)
-        return;
-    DestroyTargets();
-    CreateTargets(width, height);
-}
-
-void TAA_Shutdown(void)
-{
-    DestroyTargets();
-    if (s_taaShader.id != 0)
-    {
-        UnloadShader(s_taaShader);
-        s_taaShader = (Shader){0};
+    rlEnableFramebuffer(t.id);
+    rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    bool complete = rlFramebufferComplete(t.id);
+    rlDisableFramebuffer();
+    if (!complete) {
+        UnloadRenderTexture(t);
+        return (RenderTexture2D){0};
     }
-    s_width = 0;
-    s_height = 0;
-    TAA_InvalidateHistory();
+    SetTextureFilter(t.texture, TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
+#if defined(__GNUC__) || defined(__clang__)
+    if (rlvkSetFramebufferDiscardOnBegin) rlvkSetFramebufferDiscardOnBegin(t.id, true);
+#endif
+    /* Prime both targets so the first-frame sampler has a defined resource
+       and Vulkan can establish its initial image layout. Resolve overwrites all pixels. */
+    BeginTextureMode(t);
+    ClearBackground(BLACK);
+    EndTextureMode();
+    return t;
+}
+
+static bool EnsureTargets(void)
+{
+    if (ValidTarget(s_history[0]) && ValidTarget(s_history[1])) return true;
+    if (s_allocationFailed || s_width < 8 || s_height < 8) return false;
+    DestroyTargets();
+    s_history[0] = LoadHistoryTarget();
+    if (ValidTarget(s_history[0])) s_history[1] = LoadHistoryTarget();
+    if (!ValidTarget(s_history[0]) || !ValidTarget(s_history[1])) {
+        DestroyTargets();
+        s_allocationFailed = true;
+        TraceLog(LOG_WARNING, "TAA: history allocation failed; using spatial AA fallback");
+        return false;
+    }
+    return true;
+}
+
+static bool Finite3(Vector3 v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+static float DistanceSquared(Vector3 a, Vector3 b)
+{
+    float x = a.x-b.x, y = a.y-b.y, z = a.z-b.z;
+    return x*x+y*y+z*z;
+}
+static bool ValidCamera(Camera3D c)
+{
+    return c.projection == CAMERA_PERSPECTIVE && Finite3(c.position) &&
+           Finite3(c.target) && Finite3(c.up) && isfinite(c.fovy) &&
+           c.fovy > 0.0f && c.fovy < 180.0f &&
+           DistanceSquared(c.position,c.target) > 1e-12f &&
+           DistanceSquared(c.up,(Vector3){0}) > 1e-12f;
+}
+static bool SameCameraPose(Camera3D a, Camera3D b)
+{
+    const float eps2 = 1e-8f;
+    return a.projection == b.projection && DistanceSquared(a.position,b.position) <= eps2 &&
+           DistanceSquared(a.target,b.target) <= eps2 && DistanceSquared(a.up,b.up) <= eps2 &&
+           fabsf(a.fovy-b.fovy) <= 0.001f;
 }
 
 void TAA_InvalidateHistory(void)
 {
     s_historyValid = false;
+    s_historySamples = 0;
     s_hasCameraAnchor = false;
     s_frameActive = false;
-    s_steadyFrames = 0;
-    s_frameIdx = 0;
-    s_jitterX = 0.0f;
-    s_jitterY = 0.0f;
+    s_resolvedThisFrame = false;
+    s_resolvedSource = s_resolvedTexture = (Texture2D){0};
+    s_steadyFrames = s_frameIdx = 0;
+    s_jitterX = s_jitterY = 0.0f;
+}
+
+void TAA_Init(int width, int height)
+{
+    if (s_initialized) TAA_Shutdown();
+    const char *env = getenv("WUXING_TAA");
+    if (env) s_enabled = atoi(env) != 0;
+    s_initialized = true;
+    s_width = width >= 8 && height >= 8 ? width : 0;
+    s_height = s_width ? height : 0;
+    s_format = SceneFormat();
+    s_allocationFailed = false;
+    s_taaShader = LoadShader(0, "post_process/shaders/taa.fs");
+    if (s_taaShader.id == rlGetShaderIdDefault()) s_taaShader = (Shader){0};
+    if (s_taaShader.id && s_taaShader.locs) {
+        s_locHistoryTex = GetShaderLocation(s_taaShader, "u_historyTex");
+        s_locTexelSize = GetShaderLocation(s_taaShader, "u_texelSize");
+        s_locFirstFrame = GetShaderLocation(s_taaShader, "u_firstFrame");
+        s_locHistorySamples = GetShaderLocation(s_taaShader, "u_historySamples");
+    }
+    if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
+        s_locTexelSize < 0 || s_locFirstFrame < 0 || s_locHistorySamples < 0) {
+        if (s_taaShader.id) UnloadShader(s_taaShader);
+        s_taaShader = (Shader){0};
+        TraceLog(LOG_WARNING, "TAA: resolve shader unavailable or incompatible");
+    }
+    TAA_InvalidateHistory();
+}
+
+void TAA_Resize(int width, int height)
+{
+    if (!s_initialized || width < 8 || height < 8) return;
+    int format = SceneFormat();
+    if (width == s_width && height == s_height && format == s_format) return;
+    DestroyTargets();
+    s_width = width; s_height = height; s_format = format;
+    s_allocationFailed = false;
+    TAA_InvalidateHistory();
+}
+
+void TAA_Shutdown(void)
+{
+    DestroyTargets();
+    if (s_taaShader.id) UnloadShader(s_taaShader);
+    s_taaShader = (Shader){0};
+    s_locHistoryTex = s_locTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
+    s_width = s_height = s_format = 0;
+    s_initialized = s_allocationFailed = false;
+    TAA_InvalidateHistory();
 }
 
 void TAA_SetEnabled(bool enabled)
 {
     const char *env = getenv("WUXING_TAA");
-    if (env != NULL)
-        enabled = (atoi(env) != 0);
-    if (s_enabled != enabled)
-    {
+    if (env) enabled = atoi(env) != 0;
+    if (s_enabled != enabled) {
         s_enabled = enabled;
+        s_allocationFailed = false;
         TAA_InvalidateHistory();
     }
 }
 
-bool TAA_IsEnabled(void)
-{
-    return s_frameActive;
-}
+bool TAA_IsEnabled(void) { return s_frameActive; }
 
 void TAA_NextFrame(Camera3D camera, int width, int height)
 {
-    if (!s_enabled || s_taaShader.id == 0 || !s_history[0].texture.id ||
-        !s_history[1].texture.id || width != s_width || height != s_height ||
-        camera.projection != CAMERA_PERSPECTIVE)
-    {
+    /* Call at a frame boundary, before any framebuffer or camera is opened. */
+    if (s_frameActive && !s_resolvedThisFrame) TAA_InvalidateHistory();
+    s_frameActive = s_resolvedThisFrame = false;
+    s_resolvedSource = s_resolvedTexture = (Texture2D){0};
+    s_jitterX = s_jitterY = 0.0f;
+    if (!s_initialized || !s_enabled || !s_taaShader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
         TAA_InvalidateHistory();
         return;
     }
-
-    if (!s_hasCameraAnchor || !SameCameraPose(camera, s_cameraAnchor))
-    {
+    TAA_Resize(width, height);
+    if (!s_hasCameraAnchor || !SameCameraPose(camera, s_cameraAnchor)) {
         TAA_InvalidateHistory();
         s_cameraAnchor = camera;
         s_hasCameraAnchor = true;
         return;
     }
-
-    if (s_steadyFrames < TAA_SETTLE_FRAMES)
-    {
-        s_steadyFrames++;
-        if (s_steadyFrames < TAA_SETTLE_FRAMES)
-            return;
-    }
-
+    if (s_steadyFrames < TAA_SETTLE_FRAMES && ++s_steadyFrames < TAA_SETTLE_FRAMES) return;
+    if (!EnsureTargets()) return;
     s_frameActive = true;
-    int index = s_frameIdx + 1;
-    s_jitterX = Halton(index, 2) - 0.5f;
-    s_jitterY = Halton(index, 3) - 0.5f;
+    s_jitterX = s_jitter[s_frameIdx].x;
+    s_jitterY = s_jitter[s_frameIdx].y;
     s_frameIdx = (s_frameIdx + 1) & 7;
 }
 
 void TAA_GetJitterPixels(float *outJitterX, float *outJitterY)
 {
-    if (!TAA_IsEnabled())
-    {
-        if (outJitterX) *outJitterX = 0.0f;
-        if (outJitterY) *outJitterY = 0.0f;
-        return;
-    }
-    if (outJitterX) *outJitterX = s_jitterX;
-    if (outJitterY) *outJitterY = s_jitterY;
+    if (outJitterX) *outJitterX = s_frameActive ? s_jitterX : 0.0f;
+    if (outJitterY) *outJitterY = s_frameActive ? s_jitterY : 0.0f;
 }
 
 Texture2D TAA_Resolve(Texture2D currHdr)
 {
-    if (!TAA_IsEnabled() || currHdr.id == 0 ||
-        currHdr.width != s_width || currHdr.height != s_height)
+    if (!s_frameActive) return currHdr;
+    if (!currHdr.id || currHdr.width != s_width || currHdr.height != s_height ||
+        currHdr.format != s_format || !ValidTarget(s_history[0]) || !ValidTarget(s_history[1])) {
+        TAA_InvalidateHistory();
         return currHdr;
-
-    int writeIdx = s_writeIdx;
-    int readIdx = 1 - writeIdx;
+    }
+    if (s_resolvedThisFrame) {
+        if (currHdr.id == s_resolvedSource.id) return s_resolvedTexture;
+        if (currHdr.id == s_resolvedTexture.id) return currHdr;
+        TAA_InvalidateHistory();
+        return currHdr;
+    }
+    int writeIdx = s_writeIdx, readIdx = 1 - writeIdx;
     RenderTexture2D dst = s_history[writeIdx];
-    Texture2D histTex = s_history[readIdx].texture;
-
-    float texel[2] = {1.0f / (float)currHdr.width, 1.0f / (float)currHdr.height};
-    float firstFrame = s_historyValid ? 0.0f : 1.0f;
-
+    Texture2D hist = s_history[readIdx].texture;
+    /* Reject an accidental history texture as input, avoiding feedback and
+       treating an already-resolved texture as a new frame. */
+    if (currHdr.id == dst.texture.id || currHdr.id == hist.id) {
+        TAA_InvalidateHistory();
+        return currHdr;
+    }
+    float texel[2] = {1.0f/(float)s_width, 1.0f/(float)s_height};
+    float first = s_historyValid ? 0.0f : 1.0f;
+    float samples = (float)s_historySamples;
     BeginTextureMode(dst);
     BeginShaderMode(s_taaShader);
-    if (s_locHistoryTex >= 0) SetShaderValueTexture(s_taaShader, s_locHistoryTex, histTex);
-    if (s_locTexelSize >= 0) SetShaderValue(s_taaShader, s_locTexelSize, texel, SHADER_UNIFORM_VEC2);
-    if (s_locFirstFrame >= 0) SetShaderValue(s_taaShader, s_locFirstFrame, &firstFrame, SHADER_UNIFORM_FLOAT);
-
+    SetShaderValueTexture(s_taaShader, s_locHistoryTex, hist);
+    SetShaderValue(s_taaShader, s_locTexelSize, texel, SHADER_UNIFORM_VEC2);
+    SetShaderValue(s_taaShader, s_locFirstFrame, &first, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(s_taaShader, s_locHistorySamples, &samples, SHADER_UNIFORM_FLOAT);
     rlDisableColorBlend();
-    DrawTexturePro(currHdr,
-                   (Rectangle){0.0f, 0.0f, (float)currHdr.width, -(float)currHdr.height},
-                   (Rectangle){0.0f, 0.0f, (float)dst.texture.width, (float)dst.texture.height},
-                   (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    DrawTexturePro(currHdr, (Rectangle){0,0,(float)s_width,-(float)s_height},
+                   (Rectangle){0,0,(float)s_width,(float)s_height}, (Vector2){0}, 0.0f, WHITE);
     rlDrawRenderBatchActive();
     rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();
-
     s_historyValid = true;
+    if (s_historySamples < TAA_MAX_HISTORY) ++s_historySamples;
     s_writeIdx = readIdx;
+    s_resolvedThisFrame = true;
+    s_resolvedSource = currHdr;
+    s_resolvedTexture = dst.texture;
     return dst.texture;
 }

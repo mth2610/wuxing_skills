@@ -7,34 +7,35 @@ uniform sampler2D texture0;
 uniform sampler2D u_depthTex;
 uniform vec2 u_texelSize;
 
+bool ValidDepth(float z) { return z > 0.01 && z < 220.0; }
+float SafeAO(float a) { return (a >= 0.0 && a <= 1.0) ? max(a,0.25) : 1.0; }
+
 void main()
 {
-    float centerDepth = texture(u_depthTex, fragTexCoord).r;
-    if (centerDepth <= 0.01 || centerDepth >= 220.0) {
-        finalColor = vec4(1.0);
-        return;
+    vec2 lo = 0.5*u_texelSize, hi = 1.0-lo;
+    vec2 uv = clamp((floor(fragTexCoord/u_texelSize)+0.5)*u_texelSize,lo,hi);
+    float z = texture(u_depthTex,uv).r;
+    if (!ValidDepth(z) || z >= 140.0) { finalColor = vec4(1.0); return; }
+
+    // Reuse the center depth. Compact bilateral kernel: zero influence across
+    // large depth discontinuities, no exp(), and no AO read for rejected taps.
+    float sum = SafeAO(texture(texture0,uv).r)*0.36;
+    float total = 0.36;
+    float invTolerance = 1.0/max(0.10,z*0.025);
+    const vec2 offsets[4] = vec2[4](vec2(-1,0),vec2(1,0),vec2(0,-1),vec2(0,1));
+    for (int i=0;i<4;++i) {
+        vec2 q = uv+offsets[i]*u_texelSize;
+        if (any(lessThan(q,lo-0.1*u_texelSize)) || any(greaterThan(q,hi+0.1*u_texelSize))) continue;
+        q = clamp(q,lo,hi);
+        float d = texture(u_depthTex,q).r;
+        if (!ValidDepth(d)) continue;
+        float x = abs(d-z)*invTolerance;
+        if (x >= 1.0) continue;
+        float w = 1.0-x*x;
+        w = 0.16*w*w;
+        sum += SafeAO(texture(texture0,q).r)*w;
+        total += w;
     }
-
-    float sum = 0.0;
-    float wSum = 0.0;
-    const vec2 kOffsets[5] = vec2[5](
-        vec2( 0.0,  0.0),
-        vec2(-1.0,  0.0),
-        vec2( 1.0,  0.0),
-        vec2( 0.0, -1.0),
-        vec2( 0.0,  1.0)
-    );
-    const float kWeights[5] = float[5](0.36, 0.16, 0.16, 0.16, 0.16);
-
-    for (int i = 0; i < 5; i++) {
-        vec2 uv = clamp(fragTexCoord + kOffsets[i] * u_texelSize, vec2(0.001), vec2(0.999));
-        float d = texture(u_depthTex, uv).r;
-        float diff = abs(d - centerDepth) / max(centerDepth * 0.08, 0.15);
-        float w = kWeights[i] * exp(-diff * diff);
-        sum += texture(texture0, uv).r * w;
-        wSum += w;
-    }
-
-    float ao = clamp(sum / max(wSum, 1e-4), 0.25, 1.0);
-    finalColor = vec4(ao, ao, ao, 1.0);
+    float ao = clamp(sum/total,0.25,1.0);
+    finalColor = vec4(ao,ao,ao,1.0);
 }

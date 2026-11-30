@@ -4,7 +4,9 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-// Temporal Anti-Aliasing (HDR, Halton 2,3 jitter, YCoCg variance clamp).
+// Stationary-camera temporal AA: HDR/LDR history, centered Halton jitter,
+// YCoCg variance/segment clipping and bidirectional emissive rejection.
+// No depth or velocity reprojection; moving camera must use spatial AA.
 void TAA_Init(int width, int height);
 void TAA_Resize(int width, int height);
 void TAA_Shutdown(void);
@@ -13,14 +15,20 @@ void TAA_SetEnabled(bool enabled);
 void TAA_InvalidateHistory(void);
 bool TAA_IsEnabled(void); // True when the current frame selected temporal AA.
 
-// Call after setting the quality tier and before rendering the scene.
+// Call exactly once at the frame boundary, after setting the quality tier
+// and after SceneTargets resize, before any scene framebuffer/camera is open.
+// History allocation is lazy and may happen here.
 // Jitter advances only when the camera has settled.
 void TAA_NextFrame(Camera3D camera, int width, int height);
 
 // Returns current frame's subpixel jitter in pixels [-0.5, +0.5]. Zero when TAA is off.
 void TAA_GetJitterPixels(float *outJitterX, float *outJitterY);
 
-// Accumulates HDR color at a stable camera pose. Falls back to currHdr when inactive.
+// Accumulates scene color at a stable camera pose. Call after the scene ends
+// and before bloom/composite, once per frame. Falls back to currHdr when inactive.
+// A repeated call with the same input in a frame returns the cached result.
+// Call InvalidateHistory at frame boundaries for camera cuts/map changes.
+// Install taa.c and taa.fs together (u_historySamples is required).
 Texture2D TAA_Resolve(Texture2D currHdr);
 
 #endif // POST_PROCESS_TAA_H

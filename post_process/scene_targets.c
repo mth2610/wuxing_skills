@@ -4,15 +4,26 @@
 #include "post_process/render_target_probe.h"
 #include "rlgl.h"
 #include <math.h>
-#include <string.h>
+#include <stdint.h>
+#include <limits.h>
 #include <stdlib.h> // getenv/atoi (WUXING_NO_HDR, WUXING_MSAA)
 
 #define SOFT_PARTICLE_SCENE_NEAR 1.0f
 #define SOFT_PARTICLE_SCENE_FAR 1000.0f
 
 static RenderTexture2D renderTex;
-static Rectangle s_softDepthRegion;
-static bool s_softDepthRegionValid;
+/* A full snapshot is shared by GTAO and soft particles.  A cropped snapshot
+ * cannot be exposed as a valid full-screen texture to either consumer. */
+static bool s_depthRequested;
+static bool s_depthValid;
+static bool s_sceneFinished;
+static bool s_worldRefraction;
+static uint64_t s_frameSerial, s_depthSerial;
+static Texture2D s_farDepth;
+static bool s_depthAllocationFailed;
+static bool s_snapshotAllocationFailed;
+static bool s_sceneSnapshotValid;
+static bool s_initialized;
 static bool s_inScenePass = false;
 
 // --- Soft particles: previous-frame depth snapshot ---
@@ -29,23 +40,26 @@ static bool s_sceneSnapshotRequested = false;
 typedef struct
 {
   unsigned int shaderId;
+  const int *shaderLocs;
   int depthLoc, nearLoc, farLoc, resLoc;
 } SoftParticleShaderCacheEntry;
 static SoftParticleShaderCacheEntry s_softCache[SOFT_PARTICLE_SHADER_CACHE_SIZE];
 static int s_softCacheCount = 0;
+static unsigned int s_softCacheNext;
 
 static inline SoftParticleShaderCacheEntry *GetSoftParticleLocs(Shader shader)
 {
   for (int i = 0; i < s_softCacheCount; i++)
   {
-    if (s_softCache[i].shaderId == shader.id)
+    if (s_softCache[i].shaderId == shader.id && s_softCache[i].shaderLocs == shader.locs)
       return &s_softCache[i];
   }
-  if (s_softCacheCount >= SOFT_PARTICLE_SHADER_CACHE_SIZE)
-    return NULL;
-
-  SoftParticleShaderCacheEntry *entry = &s_softCache[s_softCacheCount++];
+  int index = s_softCacheCount < SOFT_PARTICLE_SHADER_CACHE_SIZE
+                  ? s_softCacheCount++
+                  : (int)(s_softCacheNext++ % SOFT_PARTICLE_SHADER_CACHE_SIZE);
+  SoftParticleShaderCacheEntry *entry = &s_softCache[index];
   entry->shaderId = shader.id;
+  entry->shaderLocs = shader.locs;
   entry->depthLoc = GetShaderLocation(shader, "u_cameraDepthTex");
   entry->nearLoc = GetShaderLocation(shader, "u_cameraNear");
   entry->farLoc = GetShaderLocation(shader, "u_cameraFar");
@@ -64,62 +78,77 @@ static inline SoftParticleShaderCacheEntry *GetSoftParticleLocs(Shader shader)
 static bool s_hdrActive = false;
 static bool s_depthTextureActive = false;
 
-static RenderTexture2D LoadRenderTextureWithDepthTexture(int width, int height, int colorFormat)
+static bool TargetValid(RenderTexture2D t)
 {
-  RenderTexture2D target = {0};
-  target.id = rlLoadFramebuffer();
-  if (target.id > 0)
-  {
-    rlEnableFramebuffer(target.id);
-
-    target.texture.id = rlLoadTexture(NULL, width, height, colorFormat, 1);
-    target.texture.width = width;
-    target.texture.height = height;
-    target.texture.format = colorFormat;
-    target.texture.mipmaps = 1;
-
-    target.depth.id = rlLoadTextureDepth(width, height, false);
-    target.depth.width = width;
-    target.depth.height = height;
-    target.depth.format = 19; // DEPTH_COMPONENT_24BIT
-    target.depth.mipmaps = 1;
-
-    rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    rlFramebufferAttach(target.id, target.depth.id, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
-
-    if (!rlFramebufferComplete(target.id))
-    {
-      TraceLog(LOG_WARNING, "SceneTargets: depth-texture framebuffer incomplete");
-    }
-    rlDisableFramebuffer();
-  }
-  return target;
+  return t.id != 0 && t.texture.id != 0 && t.texture.width > 0 && t.texture.height > 0;
 }
 
-static RenderTexture2D LoadColorOnlyTarget(int width, int height, int colorFormat)
+static bool ShaderValid(Shader s)
 {
-  RenderTexture2D target = {0};
-  target.id = rlLoadFramebuffer();
-  if (target.id > 0)
-  {
-    rlEnableFramebuffer(target.id);
-
-    target.texture.id = rlLoadTexture(NULL, width, height, colorFormat, 1);
-    target.texture.width = width;
-    target.texture.height = height;
-    target.texture.format = colorFormat;
-    target.texture.mipmaps = 1;
-
-    rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-
-    if (!rlFramebufferComplete(target.id))
-    {
-      TraceLog(LOG_WARNING, "SceneTargets: color-only framebuffer incomplete");
-    }
-    rlDisableFramebuffer();
-  }
-  return target;
+  return s.id != 0 && s.locs != NULL && s.id != rlGetShaderIdDefault();
 }
+
+static Shader LoadSceneShader(const char *path)
+{
+  Shader shader = LoadShader(NULL, path);
+  if (ShaderValid(shader)) return shader;
+  TraceLog(LOG_WARNING, "SceneTargets: shader unavailable: %s", path);
+  if (shader.id && shader.id != rlGetShaderIdDefault()) UnloadShader(shader);
+  return (Shader){0};
+}
+
+static void DestroyTarget(RenderTexture2D *t)
+{
+  if (t->id) UnloadRenderTexture(*t);
+  *t = (RenderTexture2D){0};
+}
+
+/* Raylib owns the attached depth object through the framebuffer.  Allocate
+ * both attachments before attaching; clean up unattached objects explicitly. */
+static RenderTexture2D LoadSceneTarget(int width, int height, int format, bool depth, bool sampleDepth)
+{
+  RenderTexture2D t = {0};
+  if (width <= 0 || height <= 0) return t;
+  t.id = rlLoadFramebuffer();
+  if (!t.id) return t;
+  t.texture = (Texture2D){.id = rlLoadTexture(NULL, width, height, format, 1),
+                         .width = width, .height = height, .mipmaps = 1, .format = format};
+  if (!t.texture.id) { rlUnloadFramebuffer(t.id); return (RenderTexture2D){0}; }
+  if (depth) {
+    t.depth = (Texture2D){.id = rlLoadTextureDepth(width, height, !sampleDepth),
+                          .width = width, .height = height, .mipmaps = 1, .format = 19};
+    if (!t.depth.id) {
+      rlUnloadTexture(t.texture.id);
+      rlUnloadFramebuffer(t.id);
+      return (RenderTexture2D){0};
+    }
+  }
+  rlEnableFramebuffer(t.id);
+  rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+  if (depth) rlFramebufferAttach(t.id, t.depth.id, RL_ATTACHMENT_DEPTH,
+                                  sampleDepth ? RL_ATTACHMENT_TEXTURE2D : RL_ATTACHMENT_RENDERBUFFER, 0);
+  bool complete = rlFramebufferComplete(t.id);
+  rlDisableFramebuffer();
+  if (!complete) {
+    TraceLog(LOG_WARNING, "SceneTargets: incomplete framebuffer (%dx%d, format %d)", width, height, format);
+    DestroyTarget(&t);
+  }
+  return t;
+}
+
+static RenderTexture2D LoadColorOnlyTarget(int width, int height, int format)
+{
+  return LoadSceneTarget(width, height, format, false, false);
+}
+
+static void ConfigureTarget(RenderTexture2D t, int filter)
+{
+  if (!TargetValid(t)) return;
+  SetTextureFilter(t.texture, filter);
+  SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
+}
+
+static int DivUp(int n, int d) { return n / d + (n % d != 0); }
 
 #define SOFT_DEPTH_DOWNSCALE 2
 #define BG_LUMA_DOWNSCALE 16
@@ -131,6 +160,8 @@ static int s_bgLumaTexelLoc = -1;
 static bool s_bgLumaValid = false;
 static int s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
 static int s_bgLumaThrottle = 0;
+static uint64_t s_lumaSerial;
+static bool s_forceLuma = true;
 
 static RenderTexture2D s_exposure[2];
 static int s_exposureCur = 0;
@@ -138,13 +169,14 @@ static Shader s_exposureShader;
 static int s_expLocLuma = -1, s_expLocSize = -1, s_expLocDt = -1;
 static int s_expLocGrey = -1, s_expLocMin = -1, s_expLocDown = -1, s_expLocUp = -1;
 static bool s_exposureReady = false;
+static bool s_exposureUpdated = false;
+static uint64_t s_exposureSerial;
 static int s_probeFrame = 0;
 
 static RenderTexture2D LoadLinearDepthTarget(int width, int height)
 {
   RenderTexture2D target = LoadColorOnlyTarget(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R32);
-  SetTextureFilter(target.texture, TEXTURE_FILTER_POINT);
-  SetTextureWrap(target.texture, TEXTURE_WRAP_CLAMP);
+  ConfigureTarget(target, TEXTURE_FILTER_POINT);
   return target;
 }
 
@@ -160,6 +192,7 @@ int SceneTargets_GetSceneSamples(void) { return s_sceneSamples; }
 
 static int s_targetWidth = 0;
 static int s_targetHeight = 0;
+static Matrix s_auxProjection, s_auxModelview;
 
 /* Chuyển trực tiếp sang FBO phụ mà không gọi EndTextureMode() khi đang ở giữa
  * SceneTargets_Begin()..End(), tránh kích hoạt swapchain RenderPass rỗng trên rlvk
@@ -169,6 +202,8 @@ static void SceneTargets_BeginAuxTarget(RenderTexture2D target)
   if (s_inScenePass)
   {
     rlDrawRenderBatchActive();
+    s_auxProjection = rlGetMatrixProjection();
+    s_auxModelview = rlGetMatrixModelview();
     rlEnableFramebuffer(target.id);
     rlViewport(0, 0, target.texture.width, target.texture.height);
     rlMatrixMode(RL_PROJECTION);
@@ -190,11 +225,9 @@ static void SceneTargets_EndAuxTarget(void)
     rlDrawRenderBatchActive();
     rlEnableFramebuffer(renderTex.id);
     rlViewport(0, 0, s_targetWidth, s_targetHeight);
-    rlMatrixMode(RL_PROJECTION);
-    rlLoadIdentity();
-    rlOrtho(0.0, (double)s_targetWidth, (double)s_targetHeight, 0.0, 0.0, 1.0);
+    rlSetMatrixProjection(s_auxProjection);
+    rlSetMatrixModelview(s_auxModelview);
     rlMatrixMode(RL_MODELVIEW);
-    rlLoadIdentity();
   }
   else
   {
@@ -214,179 +247,142 @@ static void SceneTargets_PrimeTarget(RenderTexture2D target)
 static void SceneTargets_DestroySizedTargets(void)
 {
   rlDrawRenderBatchActive();
-  if (renderTex.id > 0)
-    UnloadRenderTexture(renderTex);
-  renderTex = (RenderTexture2D){0};
-  if (prevDepthTex.id > 0)
-    UnloadRenderTexture(prevDepthTex);
-  prevDepthTex = (RenderTexture2D){0};
-  if (s_bgLuma.id > 0)
-    UnloadRenderTexture(s_bgLuma);
-  s_bgLuma = (RenderTexture2D){0};
-  s_bgLumaValid = false;
+  DestroyTarget(&renderTex);
+  DestroyTarget(&prevDepthTex);
+  DestroyTarget(&s_bgLuma);
+  DestroyTarget(&s_sceneSnapshot);
+  s_bgLumaValid = s_depthValid = s_sceneSnapshotValid = s_sceneFinished = false;
+  s_depthTextureActive = s_hdrActive = s_depthSampleOnDemand = false;
+  s_sceneSamples = 1;
+  s_targetWidth = s_targetHeight = 0;
+  s_forceLuma = true;
+  s_bgLumaThrottle = 0;
+  s_depthAllocationFailed = s_snapshotAllocationFailed = false;
 }
 
-static void SceneTargets_CreateSizedTargets(int width, int height)
+/* Transactional mandatory scene allocation: retain old scene on resize failure.
+ * Optional linear depth and refraction targets never downgrade the scene. */
+static bool SceneTargets_CreateSizedTargets(int width, int height)
 {
-  bool forceLdr = (getenv("WUXING_NO_HDR") != NULL);
-  s_depthTextureActive = false;
-
-  if (!forceLdr)
-  {
-    renderTex = LoadRenderTextureWithDepthTexture(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
-    if (renderTex.id > 0 && rlFramebufferComplete(renderTex.id))
-    {
-      s_hdrActive = true;
-      s_depthTextureActive = true;
-      TraceLog(LOG_INFO, "SceneTargets: HDR float scene buffer active (R16G16B16A16)");
-    }
-    else
-    {
-      if (renderTex.id > 0)
-        UnloadRenderTexture(renderTex);
-      s_hdrActive = false;
-    }
+  rlDrawRenderBatchActive();
+  const bool forceLdr = getenv("WUXING_NO_HDR") != NULL;
+  const int formats[] = {RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16,
+                         RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+  RenderTexture2D next = {0};
+  bool sampled = false;
+  for (int i = forceLdr ? 1 : 0; i < 2 && !TargetValid(next); ++i) {
+    next = LoadSceneTarget(width, height, formats[i], true, true);
+    sampled = TargetValid(next);
+    if (!sampled) next = LoadSceneTarget(width, height, formats[i], true, false);
   }
-  else
-  {
-    s_hdrActive = false;
+  if (!TargetValid(next)) {
+    TraceLog(LOG_WARNING, "SceneTargets: allocation failed; retaining previous scene");
+    return false;
   }
-
-  if (!s_depthTextureActive)
-  {
-    renderTex = LoadRenderTextureWithDepthTexture(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    if (renderTex.id > 0 && rlFramebufferComplete(renderTex.id))
-    {
-      s_depthTextureActive = true;
-      TraceLog(LOG_INFO, "SceneTargets: LDR depth-texture scene buffer active (RGBA8)");
-    }
-    else
-    {
-      if (renderTex.id > 0)
-        UnloadRenderTexture(renderTex);
-      renderTex = LoadRenderTexture(width, height);
-      s_depthTextureActive = false;
-      TraceLog(LOG_WARNING, "SceneTargets: depth-texture unsupported, falling back to standard FBO (no depth sampling)");
-    }
+  SceneTargets_DestroySizedTargets();
+  renderTex = next;
+  s_targetWidth = width;
+  s_targetHeight = height;
+  s_hdrActive = next.texture.format == formats[0];
+  s_depthTextureActive = sampled;
+  ConfigureTarget(renderTex, TEXTURE_FILTER_BILINEAR);
+  if (sampled) {
+    SetTextureFilter(renderTex.depth, TEXTURE_FILTER_POINT);
+    SetTextureWrap(renderTex.depth, TEXTURE_WRAP_CLAMP);
   }
-
-  if (s_depthTextureActive)
-  {
-    int softDepthWidth = (width + SOFT_DEPTH_DOWNSCALE - 1) / SOFT_DEPTH_DOWNSCALE;
-    int softDepthHeight = (height + SOFT_DEPTH_DOWNSCALE - 1) / SOFT_DEPTH_DOWNSCALE;
-    prevDepthTex = LoadLinearDepthTarget(softDepthWidth, softDepthHeight);
-    if (prevDepthTex.id == 0 || !rlFramebufferComplete(prevDepthTex.id))
-    {
-      TraceLog(LOG_WARNING, "SceneTargets: linear-depth framebuffer incomplete, falling back to standard FBO");
-      if (prevDepthTex.id > 0)
-        UnloadRenderTexture(prevDepthTex);
-      prevDepthTex = (RenderTexture2D){0};
-
-      UnloadRenderTexture(renderTex);
-      renderTex = LoadRenderTexture(width, height);
-      s_depthTextureActive = false;
-    }
-  }
-  else
-  {
-    prevDepthTex = (RenderTexture2D){0};
-  }
-
-  s_sceneSamples = 1;
 #if defined(GRAPHICS_API_VULKAN)
-  if (renderTex.id > 0)
-  {
-    const char *msaaEnv = getenv("WUXING_MSAA");
-    const int wanted = (msaaEnv != NULL) ? atoi(msaaEnv) : 1;
-    if (wanted > 1)
-      s_sceneSamples = rlvkSetFramebufferSamples(renderTex.id, wanted);
+  const char *msaaEnv = getenv("WUXING_MSAA");
+  int wanted = msaaEnv && msaaEnv[0] == '4' && msaaEnv[1] == '\0' ? 4 :
+               msaaEnv && msaaEnv[0] == '2' && msaaEnv[1] == '\0' ? 2 : 1;
+  if (wanted > 1) {
+    int actual = rlvkSetFramebufferSamples(renderTex.id, wanted);
+    s_sceneSamples = actual > 0 ? actual : 1;
   }
 #endif
-  TraceLog(LOG_INFO, "SceneTargets: scene target MSAA x%d", s_sceneSamples);
-  {
-    int lw = (width + BG_LUMA_DOWNSCALE - 1) / BG_LUMA_DOWNSCALE;
-    int lh = (height + BG_LUMA_DOWNSCALE - 1) / BG_LUMA_DOWNSCALE;
-    if (lw < 4)
-      lw = 4;
-    if (lh < 4)
-      lh = 4;
+  if (ShaderValid(s_bgLumaShader)) {
+    int lw = DivUp(width, BG_LUMA_DOWNSCALE), lh = DivUp(height, BG_LUMA_DOWNSCALE);
+    if (lw < 4) lw = 4;
+    if (lh < 4) lh = 4;
+    /* Preserve established luma encoding until bg_luma.fs/exposure.fs are reviewed. */
     s_bgLuma = LoadColorOnlyTarget(lw, lh, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    SetTextureFilter(s_bgLuma.texture, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(s_bgLuma.texture, TEXTURE_WRAP_CLAMP);
-    SceneTargets_PrimeTarget(s_bgLuma);
-    s_bgLumaValid = false;
-    TraceLog(LOG_INFO, "SceneTargets: background-luma target %dx%d (color-only)", lw, lh);
+    ConfigureTarget(s_bgLuma, TEXTURE_FILTER_BILINEAR);
   }
-
   SceneTargets_PrimeTarget(renderTex);
-  SceneTargets_PrimeTarget(prevDepthTex);
 #if defined(GRAPHICS_API_VULKAN)
-  if (renderTex.id > 0 && s_depthTextureActive)
-    s_depthSampleOnDemand = rlvkSetFramebufferDepthSampleOnDemand(renderTex.id, true);
+  if (sampled) s_depthSampleOnDemand = rlvkSetFramebufferDepthSampleOnDemand(renderTex.id, true);
 #endif
+  TraceLog(LOG_INFO, "SceneTargets: %dx%d %s, depth sampling=%d, MSAA x%d", width, height,
+           s_hdrActive ? "HDR" : "LDR", sampled, s_sceneSamples);
+  return true;
+}
+
+static void SceneTargets_EnsureExposure(void)
+{
+  if (s_exposureReady) return;
+  if (ShaderValid(s_exposureShader) && TargetValid(s_bgLuma)) {
+    for (int i = 0; i < 2; i++) {
+      s_exposure[i] = LoadColorOnlyTarget(1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
+      if (!TargetValid(s_exposure[i])) break;
+      ConfigureTarget(s_exposure[i], TEXTURE_FILTER_POINT);
+      BeginTextureMode(s_exposure[i]);
+      ClearBackground(WHITE);
+      EndTextureMode();
+    }
+    s_exposureReady = TargetValid(s_exposure[0]) && TargetValid(s_exposure[1]);
+    if (!s_exposureReady) {
+      DestroyTarget(&s_exposure[0]);
+      DestroyTarget(&s_exposure[1]);
+    }
+  }
 }
 
 void SceneTargets_Init(int width, int height)
 {
-  s_depthSampleOnDemand = false;
-  s_inScenePass = false;
-  s_targetWidth = width;
-  s_targetHeight = height;
-  SceneTargets_CreateSizedTargets(width, height);
-
-  s_bgLumaShader = LoadShader(0, "post_process/shaders/bg_luma.fs");
-  s_bgLumaTexelLoc = GetShaderLocation(s_bgLumaShader, "u_srcTexel");
-
-  for (int i = 0; i < 2; i++)
-  {
-    s_exposure[i] = LoadColorOnlyTarget(1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
-    SetTextureFilter(s_exposure[i].texture, TEXTURE_FILTER_POINT);
-    BeginTextureMode(s_exposure[i]);
-    ClearBackground((Color){255, 255, 255, 255});
-    EndTextureMode();
+  if (width < 8 || height < 8 || s_inScenePass || s_worldRefraction) return;
+  if (s_initialized) SceneTargets_Unload();
+  s_initialized = true;
+  s_bgLumaShader = LoadSceneShader("post_process/shaders/bg_luma.fs");
+  s_exposureShader = LoadSceneShader("post_process/shaders/exposure.fs");
+  depthCopyShader = LoadSceneShader("post_process/shaders/depth_copy.fs");
+  if (ShaderValid(s_bgLumaShader))
+    s_bgLumaTexelLoc = GetShaderLocation(s_bgLumaShader, "u_srcTexel");
+  if (ShaderValid(s_exposureShader)) {
+    s_expLocLuma = GetShaderLocation(s_exposureShader, "u_lumaTex");
+    s_expLocSize = GetShaderLocation(s_exposureShader, "u_lumaSize");
+    s_expLocDt = GetShaderLocation(s_exposureShader, "u_dt");
+    s_expLocGrey = GetShaderLocation(s_exposureShader, "u_targetGrey");
+    s_expLocMin = GetShaderLocation(s_exposureShader, "u_minExposure");
+    s_expLocDown = GetShaderLocation(s_exposureShader, "u_speedDown");
+    s_expLocUp = GetShaderLocation(s_exposureShader, "u_speedUp");
+    if (s_expLocLuma < 0 || s_expLocSize < 0) {
+      UnloadShader(s_exposureShader);
+      s_exposureShader = (Shader){0};
+    }
   }
-  s_exposureReady = true;
-
-  s_exposureShader = LoadShader(0, "post_process/shaders/exposure.fs");
-  s_expLocLuma = GetShaderLocation(s_exposureShader, "u_lumaTex");
-  s_expLocSize = GetShaderLocation(s_exposureShader, "u_lumaSize");
-  s_expLocDt = GetShaderLocation(s_exposureShader, "u_dt");
-  s_expLocGrey = GetShaderLocation(s_exposureShader, "u_targetGrey");
-  s_expLocMin = GetShaderLocation(s_exposureShader, "u_minExposure");
-  s_expLocDown = GetShaderLocation(s_exposureShader, "u_speedDown");
-  s_expLocUp = GetShaderLocation(s_exposureShader, "u_speedUp");
-
-  depthCopyShader = LoadShader(0, "post_process/shaders/depth_copy.fs");
-  depthCopyNearLoc = GetShaderLocation(depthCopyShader, "u_near");
-  depthCopyFarLoc = GetShaderLocation(depthCopyShader, "u_far");
-
-  float nearVal = SOFT_PARTICLE_SCENE_NEAR;
-  float farVal = SOFT_PARTICLE_SCENE_FAR;
-  if (depthCopyNearLoc >= 0)
-    SetShaderValue(depthCopyShader, depthCopyNearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
-  if (depthCopyFarLoc >= 0)
-    SetShaderValue(depthCopyShader, depthCopyFarLoc, &farVal, SHADER_UNIFORM_FLOAT);
-
-  s_softCacheCount = 0;
+  if (ShaderValid(depthCopyShader)) {
+    depthCopyNearLoc = GetShaderLocation(depthCopyShader, "u_near");
+    depthCopyFarLoc = GetShaderLocation(depthCopyShader, "u_far");
+    float nearVal = SOFT_PARTICLE_SCENE_NEAR, farVal = SOFT_PARTICLE_SCENE_FAR;
+    if (depthCopyNearLoc >= 0) SetShaderValue(depthCopyShader, depthCopyNearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
+    if (depthCopyFarLoc >= 0) SetShaderValue(depthCopyShader, depthCopyFarLoc, &farVal, SHADER_UNIFORM_FLOAT);
+  }
+  /* A real far-plane value, not a black/white UNORM clear of linear depth. */
+  float farDepth = SOFT_PARTICLE_SCENE_FAR;
+  s_farDepth = (Texture2D){rlLoadTexture(&farDepth, 1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R32, 1),
+                           1, 1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R32};
+  if (s_farDepth.id) {
+    SetTextureFilter(s_farDepth, TEXTURE_FILTER_POINT);
+    SetTextureWrap(s_farDepth, TEXTURE_WRAP_CLAMP);
+  }
+  if (!SceneTargets_CreateSizedTargets(width, height)) return;
+  SceneTargets_EnsureExposure();
 }
 
 void SceneTargets_Resize(int width, int height)
 {
-  if (width < 8 || height < 8)
-    return;
-  if (width == s_targetWidth && height == s_targetHeight && renderTex.id > 0)
-    return;
-
-  if (s_sceneSnapshot.id > 0)
-    UnloadRenderTexture(s_sceneSnapshot);
-  s_sceneSnapshot = (RenderTexture2D){0};
-  s_sceneSnapshotRequested = false;
-
-  SceneTargets_DestroySizedTargets();
-  s_targetWidth = width;
-  s_targetHeight = height;
-  SceneTargets_CreateSizedTargets(width, height);
-  TraceLog(LOG_INFO, "SceneTargets: scene chain resized to %dx%d", width, height);
+  if (!s_initialized || s_inScenePass || s_worldRefraction || width < 8 || height < 8) return;
+  if (width == s_targetWidth && height == s_targetHeight && TargetValid(renderTex)) return;
+  if (SceneTargets_CreateSizedTargets(width, height)) SceneTargets_EnsureExposure();
 }
 
 int SceneTargets_GetWidth(void) { return s_targetWidth; }
@@ -396,67 +392,68 @@ bool SceneTargets_IsHDR(void) { return s_hdrActive; }
 
 void SceneTargets_Unload(void)
 {
-  s_inScenePass = false;
+  if (!s_initialized || s_inScenePass || s_worldRefraction) return;
   SceneTargets_DestroySizedTargets();
-  for (int i = 0; i < 2; i++)
-  {
-    if (s_exposure[i].id > 0)
-      UnloadRenderTexture(s_exposure[i]);
-    s_exposure[i] = (RenderTexture2D){0};
-  }
-  s_exposureReady = false;
-
-  if (s_sceneSnapshot.id > 0)
-    UnloadRenderTexture(s_sceneSnapshot);
-  s_sceneSnapshot = (RenderTexture2D){0};
-  s_sceneSnapshotRequested = false;
-
-  if (s_bgLumaShader.id > 0)
-    UnloadShader(s_bgLumaShader);
-  s_bgLumaShader = (Shader){0};
-  if (s_exposureShader.id > 0)
-    UnloadShader(s_exposureShader);
-  s_exposureShader = (Shader){0};
-  if (depthCopyShader.id > 0)
-    UnloadShader(depthCopyShader);
-  depthCopyShader = (Shader){0};
+  for (int i = 0; i < 2; i++) DestroyTarget(&s_exposure[i]);
+  if (s_farDepth.id) rlUnloadTexture(s_farDepth.id);
+  s_farDepth = (Texture2D){0};
+  if (ShaderValid(s_bgLumaShader)) UnloadShader(s_bgLumaShader);
+  if (ShaderValid(s_exposureShader)) UnloadShader(s_exposureShader);
+  if (ShaderValid(depthCopyShader)) UnloadShader(depthCopyShader);
+  s_bgLumaShader = s_exposureShader = depthCopyShader = (Shader){0};
+  s_exposureReady = s_exposureUpdated = false;
+  s_exposureCur = 0;
+  s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
+  s_sceneSnapshotRequested = s_depthRequested = false;
   s_softCacheCount = 0;
+  s_softCacheNext = 0;
+  s_frameSerial = s_depthSerial = s_lumaSerial = s_exposureSerial = 0;
+  s_probeFrame = 0;
+  s_initialized = false;
 }
 
 void SceneTargets_Begin(void)
 {
+  if (!TargetValid(renderTex) || s_inScenePass || s_worldRefraction) return;
   BeginTextureMode(renderTex);
   s_inScenePass = true;
-  s_softDepthRegionValid = false;
+  s_sceneFinished = false;
+  s_sceneSnapshotValid = false;
+  ++s_frameSerial;
 }
 
 void SceneTargets_End(void)
 {
-  s_inScenePass = false;
+  if (!s_inScenePass) return;
   EndTextureMode();
-  if (RenderTargetProbe_MatchesFrame(s_probeFrame))
+  s_inScenePass = false;
+  s_sceneFinished = true;
+  if (s_bgLumaIdleFrames <= BG_LUMA_KEEPALIVE_FRAMES) ++s_bgLumaIdleFrames;
+  if (RenderTargetProbe_MatchesFrame(s_probeFrame)) {
     RenderTargetProbe_Dump(renderTex, "scene", true);
-  if (RenderTargetProbe_MatchesFrame(s_probeFrame) && s_bgLumaValid)
-    RenderTargetProbe_Dump(s_bgLuma, "bgluma", false);
-  if (RenderTargetProbe_MatchesFrame(s_probeFrame) && s_exposureReady)
-    RenderTargetProbe_Dump(s_exposure[s_exposureCur], "exposure", false);
-  s_probeFrame++;
+    if (s_bgLumaValid) RenderTargetProbe_Dump(s_bgLuma, "bgluma", false);
+    if (s_exposureReady) RenderTargetProbe_Dump(s_exposure[s_exposureCur], "exposure", false);
+  }
+  s_probeFrame = s_probeFrame == INT_MAX ? 0 : s_probeFrame + 1;
 }
 
 void SceneTargets_BeginVFXBody(void)
 {
+  if (!TargetValid(renderTex)) return;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(renderTex.id);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
 }
 void SceneTargets_BeginVFXEmission(void)
 {
+  if (!TargetValid(renderTex)) return;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(renderTex.id);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
 }
 void SceneTargets_EndVFXLayer(void)
 {
+  if (!TargetValid(renderTex)) return;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(renderTex.id);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
@@ -464,15 +461,18 @@ void SceneTargets_EndVFXLayer(void)
 
 void SceneTargets_BeginWorldRefraction(void)
 {
+  if (!TargetValid(renderTex) || s_inScenePass || s_worldRefraction) return;
+  s_worldRefraction = true;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(renderTex.id);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
 }
 
-/* [FIX VIEWPORT BUG]: Khôi phục về kích thước thực của renderTex (s_targetWidth x s_targetHeight)
- * thay vì GetRenderWidth() x GetRenderHeight() khi RenderScale < 1.0 đang bật. */
+/* The refraction pass ends on the window, not the scaled scene viewport. */
 void SceneTargets_EndWorldRefraction(void)
 {
+  if (!s_worldRefraction) return;
+  s_worldRefraction = false;
   rlDrawRenderBatchActive();
   rlDisableFramebuffer();
   rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
@@ -524,6 +524,7 @@ VFXRenderScope VFXRender_BeginDraw(VFXRenderPass pass,
                                    VFXSurfaceMode surface,
                                    bool depthWrite)
 {
+  if (!TargetValid(renderTex)) return (VFXRenderScope){0};
   VFXRenderScope scope = {true, depthWrite, pass, surface};
   VFXRender_BeginPass(pass);
   rlDrawRenderBatchActive();
@@ -567,9 +568,6 @@ void VFXRender_EndDraw(VFXRenderScope *scope)
   scope->active = false;
 }
 
-#define SOFT_DEPTH_KEEPALIVE_FRAMES 20
-static int s_softDepthIdleFrames = SOFT_DEPTH_KEEPALIVE_FRAMES + 1;
-
 Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect)
 {
   const float sx = (GetScreenWidth() > 0 && s_targetWidth > 0)
@@ -582,61 +580,34 @@ Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect)
                      windowRect.width * sx, windowRect.height * sy};
 }
 
-void SceneTargets_RequestSoftDepthRegion(Rectangle screenRegion)
+void SceneTargets_RequestSoftDepthRegion(Rectangle region)
 {
-  s_softDepthIdleFrames = 0;
-  const float maxW = (float)renderTex.texture.width;
-  const float maxH = (float)renderTex.texture.height;
-  if (screenRegion.width <= 0.0f || screenRegion.height <= 0.0f || maxW <= 0.0f || maxH <= 0.0f)
-    return;
-  const float margin = 48.0f;
-  const float align = (float)SOFT_DEPTH_DOWNSCALE;
-  float x0 = floorf(fmaxf(0.0f, screenRegion.x - margin) / align) * align;
-  float y0 = floorf(fmaxf(0.0f, screenRegion.y - margin) / align) * align;
-  float x1 = ceilf(fminf(maxW, screenRegion.x + screenRegion.width + margin) / align) * align;
-  float y1 = ceilf(fminf(maxH, screenRegion.y + screenRegion.height + margin) / align) * align;
-  x1 = fminf(maxW, x1);
-  y1 = fminf(maxH, y1);
-  if (x1 <= x0 || y1 <= y0)
-    return;
-  if (!s_softDepthRegionValid)
-  {
-    s_softDepthRegion = (Rectangle){x0, y0, x1 - x0, y1 - y0};
-    s_softDepthRegionValid = true;
-  }
-  else
-  {
-    float oldX1 = s_softDepthRegion.x + s_softDepthRegion.width;
-    float oldY1 = s_softDepthRegion.y + s_softDepthRegion.height;
-    s_softDepthRegion.x = fminf(s_softDepthRegion.x, x0);
-    s_softDepthRegion.y = fminf(s_softDepthRegion.y, y0);
-    s_softDepthRegion.width = fmaxf(oldX1, x1) - s_softDepthRegion.x;
-    s_softDepthRegion.height = fmaxf(oldY1, y1) - s_softDepthRegion.y;
-  }
+  if (!isfinite(region.x) || !isfinite(region.y) || !isfinite(region.width) ||
+      !isfinite(region.height) || region.width <= 0 || region.height <= 0 ||
+      s_targetWidth <= 0 || s_targetHeight <= 0) return;
+  const double margin = 48.0;
+  if (region.x >= s_targetWidth + margin || region.y >= s_targetHeight + margin ||
+      (double)region.x + region.width <= -margin || (double)region.y + region.height <= -margin) return;
+  s_depthRequested = true;
 }
 
 void SceneTargets_RequestSceneSnapshot(void)
 {
   s_sceneSnapshotRequested = true;
-  if (renderTex.texture.width > 0 && renderTex.texture.height > 0)
-    SceneTargets_RequestSoftDepthRegion(
-        (Rectangle){0, 0, (float)renderTex.texture.width,
-                    (float)renderTex.texture.height});
-  if (s_softDepthIdleFrames > 0)
-    s_softDepthIdleFrames = 0;
+  /* Refraction can also consume linear scene depth. */
+  s_depthRequested = true;
 }
 
 static RenderTexture2D LoadSceneSnapshotTarget(int width, int height, int format)
 {
   RenderTexture2D target = LoadColorOnlyTarget(width, height, format);
-  SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
-  SetTextureWrap(target.texture, TEXTURE_WRAP_CLAMP);
+  ConfigureTarget(target, TEXTURE_FILTER_BILINEAR);
   return target;
 }
 
 void SceneTargets_SnapshotScene(void)
 {
-  if (!s_sceneSnapshotRequested)
+  if (!s_sceneSnapshotRequested || s_inScenePass || s_worldRefraction || !s_sceneFinished)
     return;
   s_sceneSnapshotRequested = false;
   if (renderTex.id == 0 || renderTex.texture.id == 0)
@@ -644,16 +615,11 @@ void SceneTargets_SnapshotScene(void)
 
   const int w = renderTex.texture.width;
   const int h = renderTex.texture.height;
-  if (s_sceneSnapshot.id == 0 || s_sceneSnapshot.texture.width != w ||
-      s_sceneSnapshot.texture.height != h ||
-      s_sceneSnapshot.texture.format != renderTex.texture.format)
-  {
-    if (s_sceneSnapshot.id)
-      UnloadRenderTexture(s_sceneSnapshot);
+  if (!TargetValid(s_sceneSnapshot) && !s_snapshotAllocationFailed) {
     s_sceneSnapshot = LoadSceneSnapshotTarget(w, h, renderTex.texture.format);
+    s_snapshotAllocationFailed = !TargetValid(s_sceneSnapshot);
   }
-  if (s_sceneSnapshot.id == 0)
-    return;
+  if (!TargetValid(s_sceneSnapshot)) return;
 
   SceneTargets_BeginAuxTarget(s_sceneSnapshot);
   rlDisableColorBlend();
@@ -662,53 +628,39 @@ void SceneTargets_SnapshotScene(void)
   rlDrawRenderBatchActive();
   rlEnableColorBlend();
   SceneTargets_EndAuxTarget();
+  s_sceneSnapshotValid = true;
 }
 
-Texture2D SceneTargets_GetSceneSnapshotTexture(void) { return s_sceneSnapshot.texture; }
+Texture2D SceneTargets_GetSceneSnapshotTexture(void) {
+  return s_sceneSnapshotValid ? s_sceneSnapshot.texture : (Texture2D){0};
+}
 
 bool SceneTargets_NeedsBackgroundLuma(void)
 {
-  if (s_bgLuma.id == 0 || s_bgLumaShader.id == 0)
-    return false;
+  if (!TargetValid(s_bgLuma) || !ShaderValid(s_bgLumaShader)) return false;
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame);
-  if (!s_bgLumaValid || probeActive)
+  if (!s_bgLumaValid || probeActive || s_forceLuma)
     return true;
   return s_bgLumaIdleFrames <= BG_LUMA_KEEPALIVE_FRAMES;
 }
 
 void SceneTargets_CaptureBackgroundLuma(void)
 {
-  if (s_bgLuma.id == 0 || s_bgLumaShader.id == 0)
-    return;
+  if (!TargetValid(s_bgLuma) || !ShaderValid(s_bgLumaShader) ||
+      !TargetValid(renderTex) || s_worldRefraction || (!s_inScenePass && !s_sceneFinished)) return;
+  if (s_bgLumaValid && s_lumaSerial == s_frameSerial) return;
   const int lw = s_bgLuma.texture.width, lh = s_bgLuma.texture.height;
   const int sw = renderTex.texture.width, sh = renderTex.texture.height;
-  if (lw <= 0 || sw <= 0)
+  if (lw <= 0 || lh <= 0 || sw <= 0 || sh <= 0)
     return;
 
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame);
-  if (s_bgLumaValid && !probeActive)
-  {
-    if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES)
-    {
-      if (s_inScenePass)
-      {
-        rlEnableFramebuffer(renderTex.id);
-        rlViewport(0, 0, sw, sh);
-      }
-      return;
-    }
-    s_bgLumaIdleFrames++;
-    s_bgLumaThrottle = (s_bgLumaThrottle + 1) & 1;
-    if (s_bgLumaThrottle != 0)
-    {
-      if (s_inScenePass)
-      {
-        rlEnableFramebuffer(renderTex.id);
-        rlViewport(0, 0, sw, sh);
-      }
-      return;
-    }
+  if (s_bgLumaValid && !probeActive && !s_forceLuma) {
+    if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) return;
+    s_bgLumaThrottle ^= 1;
+    if (s_bgLumaThrottle != 0) return;
   }
+  s_forceLuma = false;
 
   SceneTargets_BeginAuxTarget(s_bgLuma);
   BeginShaderMode(s_bgLumaShader);
@@ -728,22 +680,32 @@ void SceneTargets_CaptureBackgroundLuma(void)
   SceneTargets_EndAuxTarget();
 
   s_bgLumaValid = true;
+  s_lumaSerial = s_frameSerial;
 }
 
 Texture2D SceneTargets_GetBackgroundLuma(void)
 {
+  if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) s_forceLuma = true;
   s_bgLumaIdleFrames = 0;
-  return s_bgLumaValid ? s_bgLuma.texture : (Texture2D){0};
+  return s_bgLumaValid && s_frameSerial - s_lumaSerial <= 1u ? s_bgLuma.texture : (Texture2D){0};
 }
 
 void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
                                  float speedDown, float speedUp)
 {
-  if (s_exposureShader.id == 0 || !s_bgLumaValid)
-    return;
+  if (!s_exposureReady || !ShaderValid(s_exposureShader) || !s_bgLumaValid ||
+      !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
+  if (s_exposureUpdated && s_exposureSerial == s_frameSerial) return;
+  if (s_frameSerial - s_lumaSerial > 1u) return;
+  if (!isfinite(dt) || dt <= 0.0f || !isfinite(targetGrey) || targetGrey <= 0.0f ||
+      !isfinite(minExposure) || !isfinite(speedDown) || !isfinite(speedUp)) return;
+  minExposure = fmaxf(0.0f, fminf(1.0f, minExposure));
+  speedDown = fmaxf(0.0f, speedDown);
+  speedUp = fmaxf(0.0f, speedUp);
 
-  const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame - 1);
-  if (s_exposureReady && !probeActive && s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES)
+  const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame == 0 ? INT_MAX : s_probeFrame - 1);
+  if (s_exposureUpdated && !probeActive && s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES &&
+      s_lumaSerial != s_frameSerial)
     return;
 
   // Kẹp dt để tránh nhảy sáng đột ngột sau khi khựng frame hoặc chuyển map
@@ -777,50 +739,71 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
   SceneTargets_EndAuxTarget();
 
   s_exposureCur = dst;
-  s_exposureReady = true;
+  s_exposureUpdated = true;
+  s_exposureSerial = s_frameSerial;
 }
 
 Texture2D SceneTargets_GetExposureTexture(void)
 {
+  if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) s_forceLuma = true;
   s_bgLumaIdleFrames = 0;
-  return s_exposureReady ? s_exposure[s_exposureCur].texture : (Texture2D){0};
+  return s_exposureReady && s_exposureUpdated && TargetValid(s_bgLuma) ? s_exposure[s_exposureCur].texture : (Texture2D){0};
 }
 
 void SceneTargets_SnapshotDepth(void)
 {
-  if (!s_depthTextureActive)
-    return;
-  if (s_softDepthIdleFrames > SOFT_DEPTH_KEEPALIVE_FRAMES)
-    return;
-  if (!s_softDepthRegionValid)
-    return;
-  if (!SceneTargets_PrepareRawDepth())
-    return;
-  s_softDepthIdleFrames++;
+  if (!s_depthRequested || !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
+  if (s_depthValid && s_depthSerial == s_frameSerial) return;
+  s_depthRequested = false;
+  if (!s_depthTextureActive || !ShaderValid(depthCopyShader)) return;
+  if (!TargetValid(prevDepthTex) && !s_depthAllocationFailed) {
+    prevDepthTex = LoadLinearDepthTarget(DivUp(s_targetWidth, SOFT_DEPTH_DOWNSCALE),
+                                         DivUp(s_targetHeight, SOFT_DEPTH_DOWNSCALE));
+    s_depthAllocationFailed = !TargetValid(prevDepthTex);
+  }
+  if (!TargetValid(prevDepthTex) || !SceneTargets_PrepareRawDepth()) return;
 
   SceneTargets_BeginAuxTarget(prevDepthTex);
   BeginShaderMode(depthCopyShader);
-  const float regionBottom = s_softDepthRegion.y + s_softDepthRegion.height;
-  const float mirroredY = (float)renderTex.texture.height - regionBottom;
-  Rectangle source = {s_softDepthRegion.x, s_softDepthRegion.y,
-                      s_softDepthRegion.width, -s_softDepthRegion.height};
-  Rectangle destination = {s_softDepthRegion.x / SOFT_DEPTH_DOWNSCALE,
-                           mirroredY / SOFT_DEPTH_DOWNSCALE,
-                           s_softDepthRegion.width / SOFT_DEPTH_DOWNSCALE,
-                           s_softDepthRegion.height / SOFT_DEPTH_DOWNSCALE};
   rlDisableColorBlend();
-  DrawTexturePro(renderTex.depth, source, destination, (Vector2){0, 0}, 0.0f, WHITE);
+  DrawTexturePro(renderTex.depth,
+                 (Rectangle){0, 0, (float)s_targetWidth, -(float)s_targetHeight},
+                 (Rectangle){0, 0, (float)prevDepthTex.texture.width, (float)prevDepthTex.texture.height},
+                 (Vector2){0, 0}, 0.0f, WHITE);
   rlDrawRenderBatchActive();
   rlEnableColorBlend();
   EndShaderMode();
   SceneTargets_EndAuxTarget();
+  s_depthValid = true;
+  s_depthSerial = s_frameSerial;
 }
 
-Texture2D SceneTargets_GetDepthTexture(void) { return prevDepthTex.texture; }
+void SceneTargets_RequestDepth(void) { s_depthRequested = true; }
+
+void SceneTargets_InvalidateDepthHistory(void)
+{
+  s_depthValid = false;
+  s_depthRequested = true;
+}
+
+static bool HasCurrentDepth(void)
+{
+  return s_depthValid && TargetValid(prevDepthTex) &&
+         s_frameSerial - s_depthSerial == (s_inScenePass ? 1u : 0u);
+}
+
+Texture2D SceneTargets_GetDepthTexture(void)
+{
+  /* GTAO/refraction are independent of soft-particle requests.  The getter
+   * queues next frame's snapshot but never changes GPU state itself. */
+  s_depthRequested = true;
+  return HasCurrentDepth() ? prevDepthTex.texture : (Texture2D){0};
+}
+
 Texture2D SceneTargets_GetSceneTexture(void) { return renderTex.texture; }
 bool SceneTargets_PrepareRawDepth(void)
 {
-  if (!s_depthTextureActive)
+  if (!s_depthTextureActive || !s_sceneFinished || s_inScenePass || s_worldRefraction)
     return false;
 #if defined(GRAPHICS_API_VULKAN)
   if (s_depthSampleOnDemand)
@@ -830,13 +813,23 @@ bool SceneTargets_PrepareRawDepth(void)
 }
 Texture2D SceneTargets_GetRawDepthTexture(void) { return s_depthTextureActive ? renderTex.depth : (Texture2D){0}; }
 
+void SceneTargets_InvalidateSoftShaderCache(void)
+{
+  s_softCacheCount = 0;
+  s_softCacheNext = 0;
+}
+
+bool SceneTargets_CanBindSoftDepth(void)
+{
+  return HasCurrentDepth() || s_farDepth.id != 0;
+}
+
 void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
 {
-  if (!s_depthTextureActive)
-    return;
-  s_softDepthIdleFrames = 0;
-  if (shader.id == 0 || shader.locs == NULL)
-    return;
+  if (!TargetValid(renderTex) || !ShaderValid(shader) || textureSlot <= 0) return;
+  s_depthRequested = true;
+  Texture2D depth = HasCurrentDepth() ? prevDepthTex.texture : s_farDepth;
+  if (!depth.id) return;
 
   SoftParticleShaderCacheEntry *locs = GetSoftParticleLocs(shader);
   if (locs == NULL)
@@ -846,7 +839,8 @@ void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
   {
     SetShaderValue(shader, locs->depthLoc, &textureSlot, SHADER_UNIFORM_INT);
     rlActiveTextureSlot(textureSlot);
-    rlEnableTexture(prevDepthTex.texture.id);
+    rlEnableTexture(depth.id);
+    rlActiveTextureSlot(0);
   }
 
   if (locs->resLoc >= 0)
@@ -858,5 +852,10 @@ void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
 
 void SceneTargets_UnbindSoftParticleDepth(int textureSlot)
 {
-  (void)textureSlot;
+  if (textureSlot <= 0) return;
+  /* Flush while the manually assigned sampler is still bound. */
+  rlDrawRenderBatchActive();
+  rlActiveTextureSlot(textureSlot);
+  rlDisableTexture();
+  rlActiveTextureSlot(0);
 }

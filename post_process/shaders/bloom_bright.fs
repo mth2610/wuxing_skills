@@ -14,101 +14,85 @@ uniform float u_knee;
 
 out vec4 finalColor;
 
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+float Peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
+float SafeFloat(float x, float fallback) {
+    return (isnan(x) || isinf(x)) ? fallback : x;
+}
+vec3 SafeTap(vec2 uv) {
+    vec3 c = texture(texture0, uv).rgb;
+    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+    c = max(c, vec3(0.0));
+    // Common scale rather than independent RGB clipping.
+    return c * (min(1.0, 65000.0 / max(Peak(c), 1e-6)));
+}
+
 void main() {
-    float baseExp = max(u_exposure, 0.0001);
+    // Match the exposure range of post_process.fs. Only diffuse, nearly
+    // achromatic highlights use auto exposure for the extraction threshold.
+    // The output remains scene-referred; composite applies exposure once.
+    float baseExp = clamp(SafeFloat(u_exposure, 1.0), 0.0, 16.0);
+    float autoMix = clamp(SafeFloat(u_autoExposure, 0.0), 0.0, 1.0);
     float expAchromatic = baseExp;
-    if (u_autoExposure > 0.0) {
-        float autoE = texture(u_exposureTex, vec2(0.5)).r;
-        if (!isnan(autoE) && !isinf(autoE) && autoE > 0.0) {
-            expAchromatic *= mix(1.0, clamp(autoE, 0.1, 10.0), u_autoExposure);
-        }
+    if (autoMix > 0.0) {
+        float autoE = SafeFloat(texture(u_exposureTex, vec2(0.5)).r, 1.0);
+        if (autoE > 0.0)
+            expAchromatic = min(16.0, baseExp * mix(1.0, clamp(autoE, 0.1, 10.0), autoMix));
     }
-    float knee = (u_knee > 0.0) ? u_knee : 0.15;
+    float threshold = max(0.0, SafeFloat(u_threshold, 1.0));
+    float knee = SafeFloat(u_knee, 0.0);
+    knee = (knee > 0.0) ? clamp(knee, 0.0001, 65000.0) : 0.15;
+    float invFourKnee = 0.25 / knee;
 
-    vec3 peakCol = vec3(0.0);
-    vec3 weightedCol = vec3(0.0);
-    float weightSum = 0.0;
-    float bestRawBrightness = 0.0;
-    float bestEffectiveBrightness = 0.0;
-    float brightCount = 0.0;
+    // Four bilinear quadrant samples. At an exact 4:1 reduction they cover
+    // all 16 source texels with equal area weights (before nonlinear extraction).
+    // Match the ceil-divided target sizes in the optimized post_fx.c; clamp
+    // sampling at the texture edges through the caller's CLAMP sampler.
+    vec2 t = u_sourceTexelSize;
+    if (any(isnan(t)) || any(isinf(t)) || any(lessThanEqual(t, vec2(0.0))))
+        t = 1.0 / vec2(textureSize(texture0, 0));
+    vec2 srcSize = max(vec2(1.0), floor(1.0 / t + 0.5));
+    vec2 h = 0.25 / ceil(srcSize * 0.25);
+    const vec2 offsets[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
 
-    // 5-tap Karis cross (center + 4 diagonal bilinear taps across the 4x4 cell):
-    // preserves 1-pixel hot HDR emitters while cutting prefilter texture fetches by 44%.
-    const vec2 kOffsets[5] = vec2[5](
-        vec2( 0.00,  0.00),
-        vec2(-0.85, -0.85),
-        vec2( 0.85, -0.85),
-        vec2(-0.85,  0.85),
-        vec2( 0.85,  0.85)
-    );
-    for (int i = 0; i < 5; ++i) {
-        vec2 cellOffset = kOffsets[i] * u_sourceTexelSize;
-        vec3 sampleColor = clamp(texture(texture0, fragTexCoord + cellOffset).rgb,
-                                 vec3(0.0), vec3(65000.0));
-
-        float maxComp = max(sampleColor.r, max(sampleColor.g, sampleColor.b));
-        float minComp = min(sampleColor.r, min(sampleColor.g, sampleColor.b));
-        float sampleSat = (maxComp > 1e-4) ? clamp((maxComp - minComp) / maxComp, 0.0, 1.0) : 0.0;
-        float luma = dot(sampleColor, vec3(0.2126, 0.7152, 0.0722));
-        float rawBrightness = mix(maxComp, luma, 0.2);
-
-        // Apply autoExposure dimming only to near-SDR achromatic diffuse snow/sand
-        // (rawBrightness * baseExp <= 1.35) so bright terrain never self-blooms,
-        // while ALL true HDR VFX emitters — including pale champagne-gold and
-        // white-gold cores — evaluate at full base exposure on snow and night alike.
-        float diffuseGate = 1.0 - smoothstep(1.35, 2.15, rawBrightness * baseExp);
-        float achromaticMask = (1.0 - smoothstep(0.10, 0.32, sampleSat)) * diffuseGate;
-        float tapExp = mix(baseExp, expAchromatic, achromaticMask);
-        float achromaticLift = (1.0 - smoothstep(0.08, 0.28, sampleSat)) * diffuseGate * 0.28;
-        float tapBrightness = max(0.0, rawBrightness * tapExp - achromaticLift);
-
-        if (tapBrightness > bestEffectiveBrightness) {
-            bestEffectiveBrightness = tapBrightness;
-            bestRawBrightness = rawBrightness;
-            peakCol = sampleColor;
-        }
-
-        float tapFloor = max(0.0, u_threshold - knee);
-        float tapExcess = max(0.0, tapBrightness - tapFloor);
-        // Weight chromaticity toward saturated corona taps so a bleached white-hot
-        // 1px core surrounded by colored plasma radiates a saturated elemental halo.
-        float chromaBoost = 1.0 + 2.2 * sampleSat;
-        float tapWeight = (tapExcess * chromaBoost) / (1.0 + rawBrightness * 0.25);
-        weightedCol += sampleColor * tapWeight;
-        weightSum += tapWeight;
-
-        brightCount += step(u_threshold, tapBrightness);
+    float energySum = 0.0;
+    float peakEnergy = 0.0;
+    float bestBrightness = 0.0;
+    vec3 hueSum = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        vec3 c = SafeTap(fragTexCoord + offsets[i] * h);
+        float maxC = Peak(c);
+        float minC = min(c.r, min(c.g, c.b));
+        float sat = (maxC - minC) / max(maxC, 1e-6);
+        float raw = mix(maxC, dot(c, LUMA), 0.2);
+        // Keep the existing elemental VFX / bright terrain separation.
+        float diffuseGate = 1.0 - smoothstep(1.35, 2.15, raw * baseExp);
+        float achromatic = (1.0 - smoothstep(0.10, 0.32, sat)) * diffuseGate;
+        float lift = (1.0 - smoothstep(0.08, 0.28, sat)) * diffuseGate * 0.28;
+        float b = max(0.0, raw * mix(baseExp, expAchromatic, achromatic) - lift);
+        bestBrightness = max(bestBrightness, b);
+        float soft = clamp(b - threshold + knee, 0.0, 2.0 * knee);
+        float excess = max(soft * soft * invFourKnee, b - threshold);
+        // Per-tap extraction: no hard brightCount step or winning-color switch.
+        float w = (b > 0.0) ? clamp(excess / max(b, 1e-6), 0.0, 1.0) : 0.0;
+        float energy = maxC * w;
+        energySum += energy;
+        peakEnergy = max(peakEnergy, energy);
+        // Favor colored corona without letting a white-hot isolated tap dominate hue.
+        hueSum += c * (w * (1.0 + 2.2 * sat) * (b / (1.0 + raw * 0.25)));
     }
-
-    float brightness = bestEffectiveBrightness;
-    float soft = brightness - u_threshold + knee;
-    if (soft <= 0.0) {
+    if (peakEnergy <= 1e-6) {
         finalColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
-
-    // Decouple thin-emitter energy from bleached-core whiteness: keep peakCol's
-    // HDR magnitude while inheriting the saturated corona's hue when peakCol is white.
-    vec3 avgBrightCol = (weightSum > 1e-5) ? (weightedCol / weightSum) : peakCol;
-    float peakMax = max(peakCol.r, max(peakCol.g, peakCol.b));
-    float peakMin = min(peakCol.r, min(peakCol.g, peakCol.b));
-    float peakSat = (peakMax > 1e-4) ? clamp((peakMax - peakMin) / peakMax, 0.0, 1.0) : 0.0;
-    float avgMax  = max(avgBrightCol.r, max(avgBrightCol.g, avgBrightCol.b));
-    vec3 chromaMatchedPeak = (avgMax > 1e-4) ? (avgBrightCol * (peakMax / avgMax)) : peakCol;
-    vec3 col = mix(chromaMatchedPeak, peakCol, mix(0.22, 0.65, peakSat));
-
-    float coverage = sqrt(max(brightCount * 0.20, 0.0625));
-
-    soft = clamp(soft, 0.0, 2.0 * knee);
-    soft = (soft * soft) / (4.0 * knee + 0.00001);
-
-    float weight = max(soft, brightness - u_threshold) / max(brightness, 0.00001);
-
-    // Soft ceiling (Reinhard-shaped asymptote)
-    vec3 brightColor = col * (weight * 2.2 * coverage);
-    float maxEnergy = (u_maxEnergy > 0.0) ? u_maxEnergy : 12.0;
-    float energy = max(brightColor.r, max(brightColor.g, brightColor.b));
-    brightColor *= maxEnergy / (maxEnergy + energy);
-
-    finalColor = vec4(brightColor, 1.0);
+    // Geometric mean of peak and mean energy keeps thin emissive lines visible
+    // but reduces isolated bright samples. Continuous near the soft knee.
+    float coverage = sqrt(clamp(0.25 * energySum / peakEnergy, 0.0, 1.0));
+    float kneeCoverage = mix(0.25, 1.0, smoothstep(-knee, knee, bestBrightness - threshold));
+    float energy = 2.2 * peakEnergy * coverage * kneeCoverage;
+    float maxEnergy = SafeFloat(u_maxEnergy, 0.0);
+    maxEnergy = (maxEnergy > 0.0) ? min(maxEnergy, 65000.0) : 12.0;
+    float cappedEnergy = energy * (maxEnergy / (maxEnergy + energy));
+    vec3 hue = hueSum / max(Peak(hueSum), 1e-20);
+    finalColor = vec4(hue * cappedEnergy, 1.0);
 }

@@ -14,76 +14,88 @@ uniform float u_streakAngle;
 
 out vec4 finalColor;
 
-float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-
-vec3 SafeTap(vec2 uv) {
-    return clamp(texture(texture0, uv).rgb, vec3(0.0), vec3(65000.0));
+float SafeFloat(float x, float fallback) {
+    return (isnan(x) || isinf(x)) ? fallback : x;
 }
-
-vec3 StreakTap(vec2 uv) {
-    vec3 c = SafeTap(uv);
-    // Nén nhẹ các điểm quá chói để vệt anamorphic mượt, không tạo đốm rời rạc
-    return c / (1.0 + Luma(c) * 0.15);
+float Brightness(vec3 c) {
+    // Hybrid metric: pure blue/purple fireflies should not escape suppression.
+    return mix(max(c.r, max(c.g, c.b)), dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.2);
+}
+vec3 SafeTap(vec2 uv) {
+    vec3 c = texture(texture0, uv).rgb;
+    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+    // Bloom targets have already been energy limited by the bright pass.
+    return clamp(c, vec3(0.0), vec3(65000.0));
+}
+float KarisWeight(vec3 c, float spatial, float strength) {
+    return spatial / (1.0 + strength * Brightness(c));
+}
+void AddStreakTap(vec3 c, float spatial, inout vec3 sum, inout float weights) {
+    float w = spatial / (1.0 + Brightness(c) * 0.15);
+    sum += c * w;
+    weights += w;
 }
 
 void main() {
     vec2 uv = fragTexCoord;
     vec2 t = u_texelSize;
-    vec2 t2 = t * 2.0;
+    if (any(isnan(t)) || any(isinf(t)) || any(lessThanEqual(t, vec2(0.0))))
+        t = 1.0 / vec2(textureSize(texture0, 0));
 
-    // Core 5-tap Dual-Kawase samples (center + 4 inner bilinear diagonals)
     vec3 e = SafeTap(uv);
-    vec3 j = SafeTap(uv + vec2( -t.x,   t.y));
-    vec3 k = SafeTap(uv + vec2(  t.x,   t.y));
-    vec3 l = SafeTap(uv + vec2( -t.x,  -t.y));
-    vec3 m = SafeTap(uv + vec2(  t.x,  -t.y));
+    vec3 j = SafeTap(uv + vec2(-t.x,  t.y));
+    vec3 k = SafeTap(uv + vec2( t.x,  t.y));
+    vec3 l = SafeTap(uv + vec2(-t.x, -t.y));
+    vec3 m = SafeTap(uv + vec2( t.x, -t.y));
 
-    vec3 roundCol;
-    if (u_karis > 0.5) {
-        // Full 13-tap Jimenez + Karis firefly control (chỉ bật ở mip đầu tiên)
+    vec3 roundCol = e * 0.5 + (j + k + l + m) * 0.125;
+    float karis = clamp(SafeFloat(u_karis, 0.0), 0.0, 1.0);
+    if (karis > 0.001) {
+        // Quality path: normalized 13-tap Jimenez filter. Only the first
+        // downsample uses Karis in post_fx.c. Deep mips keep the 5-tap path.
+        vec2 t2 = t * 2.0;
         vec3 a = SafeTap(uv + vec2(-t2.x,  t2.y));
-        vec3 b = SafeTap(uv + vec2(  0.0,  t2.y));
+        vec3 b = SafeTap(uv + vec2( 0.0,   t2.y));
         vec3 c = SafeTap(uv + vec2( t2.x,  t2.y));
-        vec3 d = SafeTap(uv + vec2(-t2.x,   0.0));
-        vec3 f = SafeTap(uv + vec2( t2.x,   0.0));
+        vec3 d = SafeTap(uv + vec2(-t2.x,  0.0));
+        vec3 f = SafeTap(uv + vec2( t2.x,  0.0));
         vec3 g = SafeTap(uv + vec2(-t2.x, -t2.y));
-        vec3 h = SafeTap(uv + vec2(  0.0, -t2.y));
+        vec3 h = SafeTap(uv + vec2( 0.0,  -t2.y));
         vec3 i = SafeTap(uv + vec2( t2.x, -t2.y));
-
         vec3 g0 = (j + k + l + m) * 0.25;
         vec3 g1 = (a + b + d + e) * 0.25;
         vec3 g2 = (b + c + e + f) * 0.25;
         vec3 g3 = (d + e + g + h) * 0.25;
         vec3 g4 = (e + f + h + i) * 0.25;
-
-        float w0 = 0.5   / (1.0 + Luma(g0));
-        float w1 = 0.125 / (1.0 + Luma(g1));
-        float w2 = 0.125 / (1.0 + Luma(g2));
-        float w3 = 0.125 / (1.0 + Luma(g3));
-        float w4 = 0.125 / (1.0 + Luma(g4));
-
-        float invWSum = 1.0 / max(w0 + w1 + w2 + w3 + w4, 1e-5);
-        roundCol = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) * invWSum;
-    } else {
-        // Fast 5-tap Dual-Kawase downsample cho các tầng mip tiếp theo
-        roundCol = e * 0.5 + (j + k + l + m) * 0.125;
+        float w0 = KarisWeight(g0, 0.5, karis);
+        float w1 = KarisWeight(g1, 0.125, karis);
+        float w2 = KarisWeight(g2, 0.125, karis);
+        float w3 = KarisWeight(g3, 0.125, karis);
+        float w4 = KarisWeight(g4, 0.125, karis);
+        vec3 filtered = (g0*w0 + g1*w1 + g2*w2 + g3*w3 + g4*w4) /
+                        max(w0+w1+w2+w3+w4, 1e-8);
+        // Fade in the quality kernel for small strengths, rather than a hard
+        // toggle at 0.5. Full-strength look uses the complete 13-tap filter.
+        roundCol = mix(roundCol, filtered, smoothstep(0.0, 0.25, karis));
     }
 
-    if (u_streakEnabled > 0.5) {
-        vec2 dir  = vec2(cos(u_streakAngle), sin(u_streakAngle));
-        vec2 perp = vec2(-dir.y, dir.x);
-        vec2 baseUV = uv + (perp * 0.25) * t;
-        vec2 stepUV = (dir * 2.5) * t;
-
-        // Trọng số Gaussian giảm dần từ tâm (tổng = 0.22 + 2*(0.18 + 0.13 + 0.08) = 1.0)
-        // giúp tia sáng liền mạch, loại bỏ hiện tượng đứt hạt (beading) của box filter.
-        vec3 streak = StreakTap(baseUV) * 0.22
-                    + (StreakTap(baseUV - stepUV)       + StreakTap(baseUV + stepUV))       * 0.18
-                    + (StreakTap(baseUV - stepUV * 2.0) + StreakTap(baseUV + stepUV * 2.0)) * 0.13
-                    + (StreakTap(baseUV - stepUV * 3.0) + StreakTap(baseUV + stepUV * 3.0)) * 0.08;
-
-        roundCol = mix(roundCol, streak, clamp(u_streakStrength, 0.0, 1.0));
+    float streakStrength = clamp(SafeFloat(u_streakStrength, 0.0), 0.0, 1.0);
+    if (u_streakEnabled > 0.5 && streakStrength > 0.001) {
+        float angle = SafeFloat(u_streakAngle, 0.0);
+        vec2 stepUV = vec2(cos(angle), sin(angle)) * (2.5 * t);
+        // Symmetric about the center, no perpendicular shift. Reuse e to
+        // save one texture fetch. Normalize luminance-weighted Gaussian taps:
+        // a uniform field keeps its brightness and hue as strength changes.
+        vec3 streak = vec3(0.0);
+        float weights = 0.0;
+        AddStreakTap(e, 0.22, streak, weights);
+        AddStreakTap(SafeTap(uv - stepUV), 0.18, streak, weights);
+        AddStreakTap(SafeTap(uv + stepUV), 0.18, streak, weights);
+        AddStreakTap(SafeTap(uv - 2.0 * stepUV), 0.13, streak, weights);
+        AddStreakTap(SafeTap(uv + 2.0 * stepUV), 0.13, streak, weights);
+        AddStreakTap(SafeTap(uv - 3.0 * stepUV), 0.08, streak, weights);
+        AddStreakTap(SafeTap(uv + 3.0 * stepUV), 0.08, streak, weights);
+        roundCol = mix(roundCol, streak / max(weights, 1e-8), streakStrength);
     }
-
     finalColor = vec4(roundCol, 1.0);
 }

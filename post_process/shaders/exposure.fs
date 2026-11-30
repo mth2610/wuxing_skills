@@ -1,52 +1,60 @@
 #version 330
 
-// AUTO EXPOSURE — one fragment, one pass, no CPU readback.
-
+// GPU-only darkening exposure. Keep the original center-weighted log mean.
 in vec2 fragTexCoord;
-
-uniform sampler2D texture0;      // the 1x1 PREVIOUS exposure
-uniform sampler2D u_lumaTex;     // the background-luma target
-uniform vec2  u_lumaSize;
+uniform sampler2D texture0;
+uniform sampler2D u_lumaTex;
+uniform vec2 u_lumaSize;
 uniform float u_dt;
-uniform float u_targetGrey;      // where the metered average should land
-uniform float u_minExposure;     // art-approved floor
-uniform float u_speedDown;       // adapting toward a BRIGHTER scene (exposure falls)
-uniform float u_speedUp;         // adapting toward a DARKER scene (exposure rises)
-
+uniform float u_targetGrey;
+uniform float u_minExposure;
+uniform float u_speedDown;
+uniform float u_speedUp;
 out vec4 finalColor;
 
+float SafeFloat(float v, float fallback) {
+    return (isnan(v) || isinf(v)) ? fallback : v;
+}
+
 void main() {
-    const int N = 12;
-    const float invN = 1.0 / float(N);
-    float log2Sum = 0.0;
-    float wSum = 0.0;
-
-    for (int y = 0; y < N; y++) {
-        float vy = (float(y) + 0.5) * invN;
-        float dy = abs(vy - 0.5) * 2.0;
-        for (int x = 0; x < N; x++) {
-            float vx = (float(x) + 0.5) * invN;
-            float dx = abs(vx - 0.5) * 2.0;
-
-            float w = (1.0 - smoothstep(0.55, 1.0, max(dx, dy))) * 0.9 + 0.1;
-            float l = clamp(texture(u_lumaTex, vec2(vx, vy)).r, 1e-4, 64.0);
-            // Dùng log2/exp2 gốc của phần cứng GPU thay cho log/exp tự nhiên
-            log2Sum += log2(l) * w;
-            wSum += w;
+    float prev = texture(texture0, vec2(0.5)).r;
+    if (!(prev > 0.0 && prev <= 1.0)) prev = 1.0;
+    float minExp = clamp(SafeFloat(u_minExposure, 0.01), 0.01, 1.0);
+    float dt = clamp(SafeFloat(u_dt, 0.0), 0.0, 0.25);
+    float grey = clamp(SafeFloat(u_targetGrey, 0.18), 1e-4, 1.0);
+    float down = max(SafeFloat(u_speedDown, 0.0), 0.0);
+    float up = max(SafeFloat(u_speedUp, 0.0), 0.0);
+    float e = clamp(prev, minExp, 1.0);
+    if (dt > 0.0 && (down > 0.0 || up > 0.0)) {
+        // No redundant oversampling of very small luma targets after resize.
+        ivec2 n = ivec2(clamp(u_lumaSize, vec2(1.0), vec2(12.0)));
+        vec2 invN = 1.0 / vec2(n);
+        float log2Sum = 0.0;
+        float wSum = 0.0;
+        for (int y = 0; y < 12; ++y) {
+            if (y >= n.y) break;
+            float vy = (float(y) + 0.5) * invN.y;
+            float dy = abs(vy - 0.5) * 2.0;
+            for (int x = 0; x < 12; ++x) {
+                if (x >= n.x) break;
+                float vx = (float(x) + 0.5) * invN.x;
+                float dx = abs(vx - 0.5) * 2.0;
+                float w = (1.0 - smoothstep(0.55, 1.0, max(dx, dy))) * 0.9 + 0.1;
+                float l = texture(u_lumaTex, vec2(vx, vy)).r;
+                if (isnan(l) || isinf(l)) continue;
+                // Half an RGBA8 code value: avoid assigning disproportionate
+                // weight to pixels quantized to zero by the luma pass.
+                log2Sum += log2(clamp(l, 0.5 / 255.0, 1.0)) * w;
+                wSum += w;
+            }
+        }
+        if (wSum > 1e-4) {
+            float avg = exp2(log2Sum / wSum);
+            float target = clamp(grey / max(avg, 1e-4), minExp, 1.0);
+            float rate = target < prev ? down : up;
+            float k = 1.0 - exp(-rate * dt);
+            e = clamp(mix(prev, target, clamp(k, 0.0, 1.0)), minExp, 1.0);
         }
     }
-    float avg = exp2(log2Sum / max(wSum, 1e-4));
-
-    float minExp = clamp(u_minExposure, 0.01, 1.0);
-    float target = clamp(u_targetGrey / max(avg, 1e-4), minExp, 1.0);
-
-    float prev = texture(texture0, vec2(0.5)).r;
-    // Dùng phủ định !(prev > 0.0 && prev <= 1.0) để bắt cả trường hợp NaN/Inf trong IEEE-754
-    if (!(prev > 0.0 && prev <= 1.0)) prev = 1.0;
-
-    float rate = (target < prev) ? u_speedDown : u_speedUp;
-    float k = 1.0 - exp(-max(rate, 0.0) * clamp(u_dt, 0.0, 0.25));
-    float e = clamp(mix(prev, target, clamp(k, 0.0, 1.0)), minExp, 1.0);
-
     finalColor = vec4(e, e, e, 1.0);
 }

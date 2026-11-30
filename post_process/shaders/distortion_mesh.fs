@@ -1,104 +1,74 @@
 #version 330
-
-in vec3 fragPosition;
 in vec2 fragTexCoord;
-in vec3 fragNormal;
 in vec4 v_clipPos;
-
-// Messiah Engine / Where Winds Meet Style Screen-Space Mesh Distortion Pass
-// Supersonic sword shockwave & martial arts air slash refraction
-// High-energy optical lens warping, heat turbulence, and chromatic dispersion.
-
-uniform sampler2D texture0;            // Flow / Normal map texture
-uniform sampler2D u_sceneTex;          // Background scene snapshot texture
-uniform int       u_hasScene;
-uniform float     u_distortionStrength;// Displacement amplitude
-uniform vec2      u_flowSpeed;         // UV scroll rate
-uniform vec4      u_tintColor;         // RGB tint, A = tint blend factor
-uniform float     u_edgeFade;          // Global edge fade multiplier
-uniform float     u_time;              // Animation time
-uniform vec2      u_resolution;        // Scene target resolution
-
+uniform sampler2D texture0; // compatibility for standalone shader users
+uniform sampler2D u_flowTex; // independent of DrawMesh material texture0
+uniform int u_hasFlowMap; // 0 legacy texture0, 1 explicit map, -1 no map
+uniform sampler2D u_sceneTex;
+uniform int u_hasScene;
+uniform float u_distortionStrength;
+uniform vec2 u_flowSpeed;
+uniform vec4 u_tintColor;
+uniform float u_edgeFade;
+uniform float u_time;
+uniform vec2 u_resolution;
 out vec4 finalColor;
 
 void main() {
-    // Bảo vệ chia phối cảnh khi mesh cắt qua mặt phẳng cận của camera (w <= 0)
-    float invW = 1.0 / max(v_clipPos.w, 0.0001);
-    vec2 screenUV = (v_clipPos.xy * invW) * 0.5 + 0.5;
-
-    // True screen-space forward cutting direction via partial derivatives:
-    vec2 gradY = vec2(dFdx(fragTexCoord.y), dFdy(fragTexCoord.y));
-    float gradYLenSq = dot(gradY, gradY);
-    vec2 shockDir = (gradYLenSq > 1e-10) ? (gradY * inversesqrt(gradYLenSq)) : vec2(0.0, 1.0);
-
-    // Strictly orthogonal lateral direction: dot(shockDir, perpDir) == 0.0
-    vec2 perpDir = vec2(-shockDir.y, shockDir.x);
-
+    // Calculate derivatives before any non-uniform discard.
+    vec2 uvDx = dFdx(fragTexCoord), uvDy = dFdy(fragTexCoord);
+    vec2 grad = vec2(uvDx.y, uvDy.y);
+    vec2 screenUV = v_clipPos.xy / max(v_clipPos.w, 1e-6) * 0.5 + 0.5;
+    // Preserve the original clip-space texture convention, including an inverted
+    // framebuffer Y axis if the backend changes the sign of this derivative.
+    grad *= vec2(dFdx(screenUV.x) < 0.0 ? -1.0 : 1.0,
+                 dFdy(screenUV.y) < 0.0 ? -1.0 : 1.0);
+    float g2 = dot(grad, grad);
+    vec2 forward = g2 > 1e-12 ? grad * inversesqrt(g2) : vec2(0.0, 1.0);
+    vec2 side = vec2(-forward.y, forward.x);
     float x = clamp(fragTexCoord.x, 0.0, 1.0);
     float y = clamp(fragTexCoord.y, 0.0, 1.0);
-
-    // Wave profile: strong compression at the leading edge (y -> 1.0), smooth aerodynamic wake
+    float tips = smoothstep(0.0, 0.08, x) * (1.0 - smoothstep(0.92, 1.0, x));
+    float ends = smoothstep(0.0, 0.045, y) * (1.0 - smoothstep(0.955, 1.0, y));
+    float strength = clamp(u_distortionStrength, 0.0, 0.25);
+    float coverage = tips * ends * clamp(u_edgeFade, 0.0, 1.0) * smoothstep(0.0, 0.002, strength);
+    if (u_hasScene == 0 || v_clipPos.w <= 1e-6 || coverage <= 0.0001) discard;
     float sinY = sin(y * 3.14159265);
     float wave = sinY * (0.45 + 0.55 * y);
-
-    // Smooth, low-frequency dynamic heat turbulence (no speckle noise)
-    float ripple = sin(x * 4.0 - u_time * 8.0 + y * 2.5) * 0.12;
-
-    // Lateral expansion along the arc: -1.0 on left wing, +1.0 on right wing
-    float lateralCurve = (x - 0.5) * 2.0;
-
-    // Orthogonal displacement field: forward shock + symmetric lateral bow
-    vec2 lensVector = shockDir * (wave + ripple) + perpDir * (lateralCurve * wave * 0.22);
-
-    // Flow map texture sampling (optional)
-    vec2 flowUV = fragTexCoord + u_flowSpeed * u_time;
-    vec4 flowSample = texture(texture0, flowUV);
-    if (flowSample.a > 0.05) {
-        lensVector += (flowSample.rg * 2.0 - 1.0) * (0.20 * flowSample.a);
+    float ripple = sin(x * 4.0 - u_time * 8.0 + y * 2.5) * 0.12 * sinY;
+    vec2 lens = forward * (wave + ripple) + side * ((x * 2.0 - 1.0) * wave * 0.22);
+    if (u_hasFlowMap >= 0) {
+        vec2 flowUV = fragTexCoord + (u_hasFlowMap == 1 ? u_flowSpeed : u_flowSpeed * u_time);
+        vec4 flow = u_hasFlowMap == 1 ? textureGrad(u_flowTex, flowUV, uvDx, uvDy) : textureGrad(texture0, flowUV, uvDx, uvDy);
+        vec2 flowVector = flow.rg * 2.0 - 1.0;
+        // Flow components are expressed in the ribbon's local cutting basis.
+        lens += (side * flowVector.x + forward * flowVector.y) * (0.20 * flow.a * sinY);
     }
-
-    // Arc span envelope + soft screen-border guard so UV clamping never stretches edge texels
-    float tipFade = smoothstep(0.0, 0.08, x) * smoothstep(1.0, 0.92, x);
-    float spanFactor = mix(0.75, 1.0, sin(x * 3.14159265));
-    vec2 borderDist = min(screenUV, 1.0 - screenUV);
-    float borderFade = smoothstep(0.0, 0.04, min(borderDist.x, borderDist.y));
-    float fadeMul = (u_edgeFade > 0.0) ? clamp(u_edgeFade, 0.0, 1.0) : 1.0;
-    float envelope = tipFade * spanFactor * fadeMul;
-
-    // Pronounced, cinematic displacement magnitude
-    float strength = (u_distortionStrength > 0.0001) ? u_distortionStrength : 0.11;
-    vec2 disp = lensVector * (strength * envelope * borderFade);
-
-    // Clean, high-fidelity chromatic dispersion (tight 2.5% spread: crisp, optical, zero noise)
-    vec3 sceneColor;
-    if (u_hasScene != 0) {
-        vec2 uvMin = (u_resolution.x > 0.0) ? (0.5 / u_resolution) : vec2(0.002);
-        vec2 uvMax = 1.0 - uvMin;
-        vec2 uvR = clamp(screenUV + disp * 1.025, uvMin, uvMax);
-        vec2 uvG = clamp(screenUV + disp,         uvMin, uvMax);
-        vec2 uvB = clamp(screenUV + disp * 0.975, uvMin, uvMax);
-        sceneColor.r = texture(u_sceneTex, uvR).r;
-        sceneColor.g = texture(u_sceneTex, uvG).g;
-        sceneColor.b = texture(u_sceneTex, uvB).b;
-        sceneColor = clamp(sceneColor, vec3(0.0), vec3(64.0));
-    } else {
-        sceneColor = vec3(0.06, 0.10, 0.18);
+    vec2 resolution = max(u_resolution, vec2(1.0));
+    // Distances measured in screen-height units, preserving direction in pixels.
+    vec2 disp = lens * strength * vec2(resolution.y / resolution.x, 1.0);
+    disp *= mix(0.75, 1.0, sin(x * 3.14159265));
+    vec2 halfTexel = 0.5 / resolution;
+    vec2 room = max(mix(screenUV - halfTexel, 1.0 - halfTexel - screenUV,
+                        step(vec2(0.0), disp)), vec2(0.0));
+    vec2 guard = mix(vec2(1.0), smoothstep(vec2(0.0), max(abs(disp) * 1.6, halfTexel), room),
+                     step(halfTexel * 0.01, abs(disp)));
+    disp *= min(guard.x, guard.y);
+    vec2 uv = clamp(screenUV + disp, halfTexel, 1.0 - halfTexel);
+    vec3 scene = textureLod(u_sceneTex, uv, 0.0).rgb;
+    // Avoid two extra reads if chromatic separation is subpixel.
+    vec2 chroma = disp * 0.025;
+    if (dot(chroma * resolution, chroma * resolution) > 0.0625) {
+        scene.r = textureLod(u_sceneTex, clamp(uv + chroma, halfTexel, 1.0 - halfTexel), 0.0).r;
+        scene.b = textureLod(u_sceneTex, clamp(uv - chroma, halfTexel, 1.0 - halfTexel), 0.0).b;
     }
-
-    // Fast polynomial powers replacing pow(y, 10.0) and pow(1.0 - y, 6.0)
-    float y2 = y * y;
-    float y4 = y2 * y2;
-    float caustic = (y4 * y4 * y2) * envelope;
-    vec3 causticGlow = vec3(0.95, 0.98, 1.0) * (caustic * 0.65);
-
-    float iy = 1.0 - y;
-    float iy2 = iy * iy;
-    float wakeShadow = (iy2 * iy2 * iy2) * envelope * 0.12;
-    sceneColor *= (1.0 - wakeShadow);
-
-    // Ethereal sword qi tint (crystal clear, transparent)
-    vec3 qiTint = u_tintColor.rgb * (clamp(u_tintColor.a, 0.0, 1.0) * 0.10 * envelope * sinY);
-
-    // Refractive output: warped background + Schlieren caustic edge + translucent sword qi
-    finalColor = vec4(sceneColor + causticGlow + qiTint, 1.0);
+    float y2 = y * y, y4 = y2 * y2;
+    float caustic = y4 * y4 * y2 * 0.65;
+    float iy = 1.0 - y, iy2 = iy * iy;
+    float wake = iy2 * iy2 * iy2 * 0.12;
+    float optical = clamp(strength / 0.11, 0.0, 1.5);
+    vec3 tint = u_tintColor.rgb * (clamp(u_tintColor.a, 0.0, 1.0) * 0.10 * sinY);
+    // Straight alpha: blend into live scene, not the stale snapshot, at edges.
+    finalColor = vec4(scene * (1.0 - wake * optical) +
+                      optical * (vec3(0.95, 0.98, 1.0) * caustic + tint), coverage);
 }

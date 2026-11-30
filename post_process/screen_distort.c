@@ -1,270 +1,261 @@
-/* SCREEN DISTORTION — shockwave refraction, and nothing else. */
+/* Screen-space shockwaves and mesh refraction. Render-thread only. */
 #include "post_process/screen_distort.h"
 #include "post_process/scene_targets.h"
-#include "core/resource_manager.h"
 #include "rlgl.h"
 #include <math.h>
-#include <string.h>
+#include <stddef.h>
 
-static Shader distortShader;
-static Shader meshDistortShader;
-static bool s_meshDistortReady = false;
+static Shader distortShader, meshDistortShader;
+static bool s_initialized, s_distortReady, s_meshReady, s_meshActive;
 static DistortionSource sources[MAX_DISTORTION_SOURCES];
-static int activeSourcesCount = 0;
+static int activeSourcesCount;
+static int centersLoc, radiiLoc, strengthsLoc, progressLoc, countLoc, aspectLoc;
+static int meshLocSceneTex, meshLocHasScene, meshLocStrength, meshLocFlowSpeed;
+static int meshLocTintColor, meshLocEdgeFade, meshLocTime, meshLocResolution;
+static int meshLocFlowMap, meshLocHasFlow;
 
-// Uniform locations - shockwave
-static int centersLoc;
-static int radiiLoc;
-static int strengthsLoc;
-static int progressLoc;
-static int countLoc;
-static int aspectLoc;
-
-// Uniform locations - mesh distortion
-static int meshLocSceneTex;
-static int meshLocHasScene;
-static int meshLocStrength;
-static int meshLocFlowSpeed;
-static int meshLocTintColor;
-static int meshLocEdgeFade;
-static int meshLocTime;
-static int meshLocResolution;
-static int meshLocFlowMap;
-
-void ScreenDistort_Init(void)
-{
-  distortShader = LoadShader(0, "core/shaders/distortion.fs");
-  centersLoc = GetShaderLocation(distortShader, "u_centers");
-  radiiLoc = GetShaderLocation(distortShader, "u_radii");
-  strengthsLoc = GetShaderLocation(distortShader, "u_strengths");
-  progressLoc = GetShaderLocation(distortShader, "u_progress");
-  countLoc = GetShaderLocation(distortShader, "u_count");
-  aspectLoc = GetShaderLocation(distortShader, "u_aspectRatio");
-
-  meshDistortShader = ResourceManager_LoadShader("core/shaders/distortion_mesh.vs", "core/shaders/distortion_mesh.fs");
-  if (meshDistortShader.id > 0)
-  {
-    meshDistortShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(meshDistortShader, "mvp");
-    meshDistortShader.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(meshDistortShader, "matModel");
-    meshLocSceneTex = GetShaderLocation(meshDistortShader, "u_sceneTex");
-    meshLocHasScene = GetShaderLocation(meshDistortShader, "u_hasScene");
-    meshLocStrength = GetShaderLocation(meshDistortShader, "u_distortionStrength");
-    meshLocFlowSpeed = GetShaderLocation(meshDistortShader, "u_flowSpeed");
-    meshLocTintColor = GetShaderLocation(meshDistortShader, "u_tintColor");
-    meshLocEdgeFade = GetShaderLocation(meshDistortShader, "u_edgeFade");
-    meshLocTime = GetShaderLocation(meshDistortShader, "u_time");
-    meshLocResolution = GetShaderLocation(meshDistortShader, "u_resolution");
-    meshLocFlowMap = GetShaderLocation(meshDistortShader, "texture0");
-    s_meshDistortReady = true;
-  }
-
-  activeSourcesCount = 0;
-  memset(sources, 0, sizeof(sources));
+static bool ShaderValid(Shader s) {
+    return s.id != 0 && s.id != rlGetShaderIdDefault() && s.locs != NULL;
+}
+static bool TextureValid(Texture2D t) {
+    return t.id != 0 && t.width > 0 && t.height > 0;
+}
+static bool Finite3(Vector3 v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+static float Clamp(float x, float lo, float hi) {
+    return fminf(hi, fmaxf(lo, x));
+}
+static void UnloadOwnedShader(Shader *s) {
+    if (s->id != 0 && s->id != rlGetShaderIdDefault()) UnloadShader(*s);
+    *s = (Shader){0};
 }
 
-void ScreenDistort_Unload(void)
-{
-  UnloadShader(distortShader);
-  if (s_meshDistortReady)
-  {
-    UnloadShader(meshDistortShader);
-    s_meshDistortReady = false;
-  }
-}
-
-void ScreenDistort_Add(Vector3 worldPos, float radius, float strength, float lifetime, float speed)
-{
-  if (lifetime <= 0.0001f || radius <= 0.0f || strength <= 0.0f)
-    return;
-
-  if (activeSourcesCount >= MAX_DISTORTION_SOURCES)
-  {
-    int minIdx = 0;
-    float minLife = sources[0].lifetime;
-
-    const DistortionSource *srcPtr = sources;
-    for (int i = 1; i < MAX_DISTORTION_SOURCES; i++)
-    {
-      if (srcPtr[i].lifetime < minLife)
-      {
-        minLife = srcPtr[i].lifetime;
-        minIdx = i;
-      }
+void ScreenDistort_Init(void) {
+    if (s_initialized) return;
+    s_initialized = true;
+    // Both shaders are owned here, not borrowed from a resource cache.
+    distortShader = LoadShader(0, "core/shaders/distortion.fs");
+    if (ShaderValid(distortShader)) {
+        centersLoc = GetShaderLocation(distortShader, "u_centers");
+        radiiLoc = GetShaderLocation(distortShader, "u_radii");
+        strengthsLoc = GetShaderLocation(distortShader, "u_strengths");
+        progressLoc = GetShaderLocation(distortShader, "u_progress");
+        countLoc = GetShaderLocation(distortShader, "u_count");
+        aspectLoc = GetShaderLocation(distortShader, "u_aspectRatio");
+        s_distortReady = centersLoc >= 0 && radiiLoc >= 0 && strengthsLoc >= 0 &&
+                         progressLoc >= 0 && countLoc >= 0 && aspectLoc >= 0;
     }
-    sources[minIdx] = (DistortionSource){worldPos, radius, strength, lifetime, lifetime, speed};
-    return;
-  }
-
-  sources[activeSourcesCount] = (DistortionSource){worldPos, radius, strength, lifetime, lifetime, speed};
-  activeSourcesCount++;
-}
-
-bool ScreenDistort_HasLiveSources(void) { return activeSourcesCount > 0; }
-
-void ScreenDistort_Update(float dt)
-{
-  for (int i = activeSourcesCount - 1; i >= 0; i--)
-  {
-    sources[i].lifetime -= dt;
-    if (sources[i].lifetime <= 0.0f)
-    {
-      sources[i] = sources[activeSourcesCount - 1];
-      activeSourcesCount--;
+    if (!s_distortReady) {
+        UnloadOwnedShader(&distortShader);
+        TraceLog(LOG_WARNING, "ScreenDistort: shockwave shader unavailable; using direct scene");
     }
-  }
-}
-
-void ScreenDistort_Draw(Camera3D camera)
-{
-  Texture2D sceneTex = SceneTargets_GetSceneTexture();
-  if (sceneTex.id == 0 || sceneTex.width <= 0 || sceneTex.height <= 0)
-    return;
-
-  float screenWidth = (float)GetScreenWidth();
-  float screenHeight = (float)GetScreenHeight();
-  if (screenWidth <= 0.0f || screenHeight <= 0.0f)
-  {
-    screenWidth = (float)sceneTex.width;
-    screenHeight = (float)sceneTex.height;
-  }
-
-  float invScreenWidth = 1.0f / screenWidth;
-  float invScreenHeight = 1.0f / screenHeight;
-  float aspect = screenWidth * invScreenHeight;
-
-  Vector3 camFwd = {
-      camera.target.x - camera.position.x,
-      camera.target.y - camera.position.y,
-      camera.target.z - camera.position.z};
-
-  static Vector2 centers[MAX_DISTORTION_SOURCES];
-  static float radii[MAX_DISTORTION_SOURCES];
-  static float strengths[MAX_DISTORTION_SOURCES];
-  static float progress[MAX_DISTORTION_SOURCES];
-
-  int validCount = 0;
-  for (int i = 0; i < activeSourcesCount; i++)
-  {
-    const DistortionSource *src = &sources[i];
-    if (src->maxLifetime <= 0.0001f)
-      continue;
-
-    // Loại bỏ các nguồn nổ nằm phía sau mặt phẳng camera để tránh phóng chiếu ngược
-    Vector3 toSrc = {
-        src->worldPos.x - camera.position.x,
-        src->worldPos.y - camera.position.y,
-        src->worldPos.z - camera.position.z};
-    if (camFwd.x * toSrc.x + camFwd.y * toSrc.y + camFwd.z * toSrc.z <= 0.01f)
-      continue;
-
-    Vector2 screenPos = GetWorldToScreen(src->worldPos, camera);
-
-    if (screenPos.x < -200.0f || screenPos.x > screenWidth + 200.0f ||
-        screenPos.y < -200.0f || screenPos.y > screenHeight + 200.0f)
-    {
-      continue;
+    meshDistortShader = LoadShader("core/shaders/distortion_mesh.vs", "core/shaders/distortion_mesh.fs");
+    if (ShaderValid(meshDistortShader)) {
+        meshDistortShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(meshDistortShader, "mvp");
+        meshDistortShader.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(meshDistortShader, "matModel");
+        meshLocSceneTex = GetShaderLocation(meshDistortShader, "u_sceneTex");
+        meshLocHasScene = GetShaderLocation(meshDistortShader, "u_hasScene");
+        meshLocStrength = GetShaderLocation(meshDistortShader, "u_distortionStrength");
+        meshLocFlowSpeed = GetShaderLocation(meshDistortShader, "u_flowSpeed");
+        meshLocTintColor = GetShaderLocation(meshDistortShader, "u_tintColor");
+        meshLocEdgeFade = GetShaderLocation(meshDistortShader, "u_edgeFade");
+        meshLocTime = GetShaderLocation(meshDistortShader, "u_time");
+        meshLocResolution = GetShaderLocation(meshDistortShader, "u_resolution");
+        meshLocFlowMap = GetShaderLocation(meshDistortShader, "u_flowTex");
+        meshLocHasFlow = GetShaderLocation(meshDistortShader, "u_hasFlowMap");
+        s_meshReady = meshDistortShader.locs[SHADER_LOC_MATRIX_MVP] >= 0 &&
+                      meshLocSceneTex >= 0 && meshLocHasScene >= 0 && meshLocStrength >= 0 &&
+                      meshLocFlowSpeed >= 0 && meshLocTintColor >= 0 && meshLocEdgeFade >= 0 &&
+                      meshLocTime >= 0 && meshLocResolution >= 0 && meshLocFlowMap >= 0 && meshLocHasFlow >= 0;
     }
-
-    centers[validCount].x = screenPos.x * invScreenWidth;
-    centers[validCount].y = 1.0f - (screenPos.y * invScreenHeight);
-
-    radii[validCount] = src->radius * invScreenWidth;
-    strengths[validCount] = src->strength;
-    float p = 1.0f - (src->lifetime / src->maxLifetime);
-    progress[validCount] = fmaxf(0.0f, fminf(1.0f, p));
-
-    validCount++;
-  }
-
-  BeginShaderMode(distortShader);
-  SetShaderValue(distortShader, aspectLoc, &aspect, SHADER_UNIFORM_FLOAT);
-  SetShaderValue(distortShader, countLoc, &validCount, SHADER_UNIFORM_INT);
-
-  if (validCount > 0)
-  {
-    SetShaderValueV(distortShader, centersLoc, centers, SHADER_UNIFORM_VEC2, validCount);
-    SetShaderValueV(distortShader, radiiLoc, radii, SHADER_UNIFORM_FLOAT, validCount);
-    SetShaderValueV(distortShader, strengthsLoc, strengths, SHADER_UNIFORM_FLOAT, validCount);
-    SetShaderValueV(distortShader, progressLoc, progress, SHADER_UNIFORM_FLOAT, validCount);
-  }
-
-  rlDisableColorBlend();
-  DrawTexturePro(sceneTex,
-                 (Rectangle){0, 0, (float)sceneTex.width, -(float)sceneTex.height},
-                 (Rectangle){0, 0, (float)sceneTex.width, (float)sceneTex.height},
-                 (Vector2){0, 0}, 0.0f, WHITE);
-  rlDrawRenderBatchActive();
-  rlEnableColorBlend();
-  EndShaderMode();
+    if (!s_meshReady) {
+        UnloadOwnedShader(&meshDistortShader);
+        TraceLog(LOG_WARNING, "ScreenDistort: mesh refraction shader unavailable");
+    }
+    activeSourcesCount = 0;
 }
 
-void ScreenDistort_RequestMeshPass(void)
-{
-  SceneTargets_RequestSceneSnapshot();
+void ScreenDistort_Unload(void) {
+    if (!s_initialized) return;
+    if (s_meshActive) ScreenDistort_EndMeshPass();
+    rlDrawRenderBatchActive();
+    UnloadOwnedShader(&distortShader);
+    UnloadOwnedShader(&meshDistortShader);
+    s_distortReady = s_meshReady = s_initialized = false;
+    activeSourcesCount = 0;
 }
 
-Shader ScreenDistort_GetMeshShader(void)
-{
-  return meshDistortShader;
+void ScreenDistort_Add(Vector3 worldPos, float radius, float strength, float lifetime, float speed) {
+    if (!s_distortReady || !Finite3(worldPos) || !isfinite(radius) || !isfinite(strength) ||
+        !isfinite(lifetime) || radius <= 0.0f || strength <= 0.0f || lifetime <= 0.0001f) return;
+    // Existing radius is in logical screen pixels. Speed remains reserved for ABI compatibility.
+    DistortionSource src = {worldPos, fminf(radius, 1000000.0f), fminf(strength, 16.0f), lifetime, lifetime,
+                            isfinite(speed) ? speed : 0.0f};
+    if (activeSourcesCount < MAX_DISTORTION_SOURCES) {
+        sources[activeSourcesCount++] = src;
+        return;
+    }
+    // Prefer retaining strong, long-lived waves rather than replacing a boss wave with a weak hit.
+    int weakest = 0;
+    float score = sources[0].strength * (sources[0].lifetime / sources[0].maxLifetime);
+    for (int i = 1; i < activeSourcesCount; ++i) {
+        float candidate = sources[i].strength * (sources[i].lifetime / sources[i].maxLifetime);
+        if (candidate < score) { score = candidate; weakest = i; }
+    }
+    if (src.strength >= score) sources[weakest] = src;
 }
 
-void ScreenDistort_BeginMeshPass(Texture2D flowMap, float strength, Vector2 flowSpeed, Color tintColor)
-{
-  if (!s_meshDistortReady)
-    return;
+bool ScreenDistort_HasLiveSources(void) { return s_distortReady && activeSourcesCount > 0; }
 
-  Texture2D snapshot = SceneTargets_GetSceneSnapshotTexture();
-  int hasScene = (snapshot.id > 0) ? 1 : 0;
+void ScreenDistort_Update(float dt) {
+    if (!isfinite(dt) || dt <= 0.0f) return;
+    for (int i = activeSourcesCount - 1; i >= 0; --i) {
+        if (dt >= sources[i].lifetime) sources[i] = sources[--activeSourcesCount];
+        else sources[i].lifetime -= dt;
+    }
+}
 
-  SceneTargets_BeginVFXBody();
-  rlDisableDepthMask();
-  rlDisableColorBlend();
+typedef struct {
+    Vector2 centers[MAX_DISTORTION_SOURCES];
+    float radii[MAX_DISTORTION_SOURCES], strengths[MAX_DISTORTION_SOURCES], progress[MAX_DISTORTION_SOURCES];
+    float aspect;
+    int count;
+} ProjectedSources;
 
-  BeginShaderMode(meshDistortShader);
+static ProjectedSources ProjectSources(Camera3D camera, Texture2D scene) {
+    ProjectedSources out = {0};
+    if (!ScreenDistort_HasLiveSources() || !TextureValid(scene) || !Finite3(camera.position) ||
+        !Finite3(camera.target) || !Finite3(camera.up) || !isfinite(camera.fovy) || camera.fovy <= 0.0f ||
+        (camera.projection != CAMERA_PERSPECTIVE && camera.projection != CAMERA_ORTHOGRAPHIC) ||
+        (camera.projection == CAMERA_PERSPECTIVE && camera.fovy >= 179.0f)) return out;
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    if (w <= 0 || h <= 0) return out;
+    float iw = 1.0f / (float)w, ih = 1.0f / (float)h;
+    out.aspect = (float)w * ih;
+    Vector3 f = {camera.target.x - camera.position.x, camera.target.y - camera.position.y,
+                 camera.target.z - camera.position.z};
+    float len2 = f.x*f.x + f.y*f.y + f.z*f.z;
+    if (!isfinite(len2) || len2 < 1e-12f) return out;
+    float invLen = 1.0f / sqrtf(len2);
+    f = (Vector3){f.x*invLen, f.y*invLen, f.z*invLen};
+    Vector3 cross = {f.y*camera.up.z - f.z*camera.up.y, f.z*camera.up.x - f.x*camera.up.z,
+                     f.x*camera.up.y - f.y*camera.up.x};
+    float cross2 = cross.x*cross.x + cross.y*cross.y + cross.z*cross.z;
+    if (!isfinite(cross2) || cross2 < 1e-12f) return out;
+    for (int i = 0; i < activeSourcesCount; ++i) {
+        const DistortionSource *s = &sources[i];
+        Vector3 d = {s->worldPos.x-camera.position.x, s->worldPos.y-camera.position.y, s->worldPos.z-camera.position.z};
+        float z = d.x*f.x + d.y*f.y + d.z*f.z;
+        if (!isfinite(z) || z <= 0.01f) continue;
+        float p = Clamp(1.0f - s->lifetime/s->maxLifetime, 0.0f, 1.0f);
+        if (p <= 0.0f || p >= 1.0f) continue;
+        Vector2 pos = GetWorldToScreen(s->worldPos, camera);
+        if (!isfinite(pos.x) || !isfinite(pos.y)) continue;
+        float rad = s->radius * p;
+        // Circle/viewport intersection, not a fixed 200-pixel margin.
+        float dx = pos.x - Clamp(pos.x, 0.0f, (float)w);
+        float dy = pos.y - Clamp(pos.y, 0.0f, (float)h);
+        if (hypotf(dx, dy) >= rad) continue;
+        float inner = fmaxf(rad - s->radius * 0.15f, 0.0f);
+        float farX = fmaxf(fabsf(pos.x), fabsf(pos.x-(float)w));
+        float farY = fmaxf(fabsf(pos.y), fabsf(pos.y-(float)h));
+        if (hypotf(farX, farY) <= inner) continue;
+        int j = out.count++;
+        out.centers[j] = (Vector2){pos.x*iw, 1.0f-pos.y*ih};
+        out.radii[j] = s->radius*iw;
+        out.strengths[j] = s->strength;
+        out.progress[j] = p;
+    }
+    return out;
+}
 
-  SetShaderValue(meshDistortShader, meshLocHasScene, &hasScene, SHADER_UNIFORM_INT);
-  if (meshLocSceneTex >= 0)
-  {
-    // Luôn bind một texture hợp lệ (snapshot hoặc default 1x1) để tránh dangling descriptor
-    // sau khi s_sceneSnapshot bị hủy trong SceneTargets_Resize().
-    Texture2D safeSceneTex = hasScene
-                                 ? snapshot
-                                 : (Texture2D){rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    SetShaderValueTexture(meshDistortShader, meshLocSceneTex, safeSceneTex);
-  }
+bool ScreenDistort_HasVisibleSources(Camera3D camera) {
+    return ProjectSources(camera, SceneTargets_GetSceneTexture()).count != 0;
+}
 
-  SetShaderValue(meshDistortShader, meshLocStrength, &strength, SHADER_UNIFORM_FLOAT);
-  SetShaderValue(meshDistortShader, meshLocFlowSpeed, &flowSpeed, SHADER_UNIFORM_VEC2);
+void ScreenDistort_Draw(Camera3D camera) {
+    Texture2D scene = SceneTargets_GetSceneTexture();
+    if (!TextureValid(scene)) return;
+    ProjectedSources p = ProjectSources(camera, scene);
+    rlDrawRenderBatchActive();
+    if (p.count > 0) {
+        BeginShaderMode(distortShader);
+        SetShaderValue(distortShader, aspectLoc, &p.aspect, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(distortShader, countLoc, &p.count, SHADER_UNIFORM_INT);
+        SetShaderValueV(distortShader, centersLoc, p.centers, SHADER_UNIFORM_VEC2, p.count);
+        SetShaderValueV(distortShader, radiiLoc, p.radii, SHADER_UNIFORM_FLOAT, p.count);
+        SetShaderValueV(distortShader, strengthsLoc, p.strengths, SHADER_UNIFORM_FLOAT, p.count);
+        SetShaderValueV(distortShader, progressLoc, p.progress, SHADER_UNIFORM_FLOAT, p.count);
+    }
+    // Preserve existing caller contract: draw into PostFX's separate target, never scene itself.
+    rlDisableColorBlend();
+    DrawTexturePro(scene, (Rectangle){0,0,(float)scene.width,-(float)scene.height},
+                   (Rectangle){0,0,(float)scene.width,(float)scene.height}, (Vector2){0,0}, 0, WHITE);
+    rlDrawRenderBatchActive();
+    rlEnableColorBlend();
+    if (p.count > 0) EndShaderMode();
+}
 
-  Vector4 tint = {(float)tintColor.r * (1.0f / 255.0f), (float)tintColor.g * (1.0f / 255.0f),
-                  (float)tintColor.b * (1.0f / 255.0f), (float)tintColor.a * (1.0f / 255.0f)};
-  SetShaderValue(meshDistortShader, meshLocTintColor, &tint, SHADER_UNIFORM_VEC4);
+void ScreenDistort_RequestMeshPass(void) {
+    if (s_meshReady) SceneTargets_RequestSceneSnapshot();
+}
+Shader ScreenDistort_GetMeshShader(void) { return meshDistortShader; }
 
-  float edgeFade = 1.0f;
-  SetShaderValue(meshDistortShader, meshLocEdgeFade, &edgeFade, SHADER_UNIFORM_FLOAT);
-
-  float time = (float)GetTime();
-  if (meshLocTime >= 0)
+static bool BeginMeshPassInternal(Texture2D flowMap, float strength, Vector2 flowSpeed, Color tintColor, bool allowInvisible) {
+    if (!s_meshReady || s_meshActive) return false;
+    Texture2D scene = SceneTargets_GetSceneTexture();
+    if (!TextureValid(scene)) return false;
+    Texture2D snapshot = SceneTargets_GetSceneSnapshotTexture();
+    int hasScene = TextureValid(snapshot) && snapshot.id != scene.id &&
+                   snapshot.width == scene.width && snapshot.height == scene.height && snapshot.format == scene.format;
+    Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    int hasFlow = TextureValid(flowMap) && flowMap.id != scene.id ? 1 : -1;
+    strength = isfinite(strength) ? Clamp(strength, 0.0f, 0.25f) : 0.0f;
+    if (!allowInvisible && (!hasScene || strength <= 0.0f)) return false;
+    flowSpeed.x = isfinite(flowSpeed.x) ? flowSpeed.x : 0.0f;
+    flowSpeed.y = isfinite(flowSpeed.y) ? flowSpeed.y : 0.0f;
+    // Wrap only the scroll offset, not elapsed time, to avoid discontinuities in ripple.
+    double now = GetTime();
+    if (!isfinite(now)) now = 0.0;
+    // Period of sin(time*8). Separate scrolling phase keeps long sessions precise.
+    float time = (float)fmod(now, 0.7853981633974483);
+    Vector2 scroll = {(float)fmod((double)flowSpeed.x*now, 1.0),
+                      (float)fmod((double)flowSpeed.y*now, 1.0)};
+    Vector4 tint = {tintColor.r/255.0f, tintColor.g/255.0f, tintColor.b/255.0f, tintColor.a/255.0f};
+    Vector2 resolution = {(float)scene.width, (float)scene.height};
+    float edgeFade = 1.0f;
+    SceneTargets_BeginVFXBody();
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    rlEnableColorBlend();
+    BeginBlendMode(BLEND_ALPHA);
+    BeginShaderMode(meshDistortShader);
+    SetShaderValue(meshDistortShader, meshLocHasScene, &hasScene, SHADER_UNIFORM_INT);
+    SetShaderValueTexture(meshDistortShader, meshLocSceneTex, hasScene ? snapshot : fallback);
+    SetShaderValueTexture(meshDistortShader, meshLocFlowMap, hasFlow == 1 ? flowMap : fallback);
+    SetShaderValue(meshDistortShader, meshLocHasFlow, &hasFlow, SHADER_UNIFORM_INT);
+    SetShaderValue(meshDistortShader, meshLocStrength, &strength, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(meshDistortShader, meshLocFlowSpeed, &scroll, SHADER_UNIFORM_VEC2);
+    SetShaderValue(meshDistortShader, meshLocTintColor, &tint, SHADER_UNIFORM_VEC4);
+    SetShaderValue(meshDistortShader, meshLocEdgeFade, &edgeFade, SHADER_UNIFORM_FLOAT);
     SetShaderValue(meshDistortShader, meshLocTime, &time, SHADER_UNIFORM_FLOAT);
-
-  Vector2 res = (snapshot.id > 0)
-                    ? (Vector2){(float)snapshot.width, (float)snapshot.height}
-                    : (Vector2){(float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight()};
-  if (meshLocResolution >= 0)
-    SetShaderValue(meshDistortShader, meshLocResolution, &res, SHADER_UNIFORM_VEC2);
-
-  if (flowMap.id > 0 && meshLocFlowMap >= 0)
-  {
-    SetShaderValueTexture(meshDistortShader, meshLocFlowMap, flowMap);
-  }
+    SetShaderValue(meshDistortShader, meshLocResolution, &resolution, SHADER_UNIFORM_VEC2);
+    s_meshActive = true;
+    return true;
 }
-
-void ScreenDistort_EndMeshPass(void)
-{
-  if (!s_meshDistortReady)
-    return;
-  EndShaderMode();
-  rlEnableColorBlend();
-  rlEnableDepthMask();
-  SceneTargets_EndVFXLayer();
+bool ScreenDistort_TryBeginMeshPass(Texture2D flowMap, float strength, Vector2 flowSpeed, Color tintColor) {
+    return BeginMeshPassInternal(flowMap, strength, flowSpeed, tintColor, false);
+}
+void ScreenDistort_BeginMeshPass(Texture2D flowMap, float strength, Vector2 flowSpeed, Color tintColor) {
+    (void)BeginMeshPassInternal(flowMap, strength, flowSpeed, tintColor, true);
+}
+void ScreenDistort_EndMeshPass(void) {
+    if (!s_meshActive) return;
+    rlDrawRenderBatchActive();
+    EndShaderMode();
+    EndBlendMode();
+    rlEnableDepthMask();
+    SceneTargets_EndVFXLayer();
+    s_meshActive = false;
 }

@@ -25,7 +25,10 @@ void VFXRender_BeginPass(VFXRenderPass pass);
 void VFXRender_EndPass(void);
 
 /* Direct-geometry entry points.  These atomically own scene target, blend and
- * depth-write state, with mandatory rlgl flushes on both sides. */
+ * depth-write state, with mandatory rlgl flushes on both sides.
+ * Pair each BeginDraw/BeginAppearance with EndDraw. Do not remove flushes
+ * or merge scopes across different targets/blends without auditing the
+ * actual renderer implementation and backend synchronization. */
 VFXRenderScope VFXRender_BeginDraw(VFXRenderPass pass,
                                    VFXSurfaceMode surface,
                                    bool depthWrite);
@@ -42,7 +45,7 @@ bool VFXRender_AppearanceDrawsPass(VFXResolvedAppearance appearance,
 /* The `#define` block a producer's fragment shader must be COMPILED with so
  * that its VFX_ResolveOutput() resolves the way `surface` blends. Pass it to
  * ResourceManager_LoadShaderVariant; the result is cached per define set, so
- * asking repeatedly is free after the first compile.
+ * repeated requests avoid recompilation (cache lookup still has a cost).
  *
  * This exists for producers whose consumer chooses a blend at runtime (decals
  * per profile, trails per appearance, ref bands per call). A producer with ONE

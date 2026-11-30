@@ -3,179 +3,221 @@
 #include <math.h>
 #include <stdlib.h>
 
+#if defined(__GNUC__) || defined(__clang__)
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __attribute__((weak));
+#endif
 
-static RenderTexture2D s_aoRaw = {0};
-static RenderTexture2D s_aoDenoised = {0};
-static Shader s_gtaoShader = {0};
-static Shader s_denoiseShader = {0};
+static RenderTexture2D s_aoRaw, s_aoDenoised;
+static Shader s_gtaoShader, s_denoiseShader;
+static int s_locTexelSize = -1, s_locProjScale = -1, s_locRadius = -1, s_locBias = -1;
+static int s_locDenDepthTex = -1, s_locDenTexelSize = -1;
+static int s_width, s_height, s_halfW, s_halfH;
+static bool s_initialized, s_enabled = true, s_allocationFailed;
+static bool s_denoiseAllocationFailed;
 
-static int s_locTexelSize = -1;
-static int s_locProjScale = -1;
-static int s_locRadius = -1;
-static int s_locBias = -1;
-
-static int s_locDenDepthTex = -1;
-static int s_locDenTexelSize = -1;
-
-static int s_halfW = 0;
-static int s_halfH = 0;
-static bool s_enabled = true;
-
-static RenderTexture2D LoadAoTarget(int w, int h)
+static int HalfSize(int v) { return v/2 + v%2; }
+static bool ShaderValid(Shader s)
 {
-    RenderTexture2D target = {0};
-    target.id = rlLoadFramebuffer();
-    if (target.id > 0)
-    {
-        rlEnableFramebuffer(target.id);
-        target.texture.id = rlLoadTexture(NULL, w, h, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-        target.texture.width = w;
-        target.texture.height = h;
-        target.texture.format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-        target.texture.mipmaps = 1;
-        rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-        rlDisableFramebuffer();
-        SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
-        SetTextureWrap(target.texture, TEXTURE_WRAP_CLAMP);
-        if (rlvkSetFramebufferDiscardOnBegin)
-            rlvkSetFramebufferDiscardOnBegin(target.id, true);
-        BeginTextureMode(target);
-        ClearBackground(WHITE);
-        EndTextureMode();
-    }
-    return target;
+    return s.id != 0 && s.id != rlGetShaderIdDefault() && s.locs != NULL;
 }
-
+static bool TargetValid(RenderTexture2D t)
+{
+    return t.id != 0 && t.texture.id != 0 && t.texture.width == s_halfW &&
+           t.texture.height == s_halfH;
+}
 static void DestroyTargets(void)
 {
-    if (s_aoRaw.id > 0) UnloadRenderTexture(s_aoRaw);
-    if (s_aoDenoised.id > 0) UnloadRenderTexture(s_aoDenoised);
-    s_aoRaw = (RenderTexture2D){0};
-    s_aoDenoised = (RenderTexture2D){0};
+    if (s_aoRaw.id || s_aoDenoised.id) rlDrawRenderBatchActive();
+    if (s_aoRaw.id) UnloadRenderTexture(s_aoRaw);
+    if (s_aoDenoised.id) UnloadRenderTexture(s_aoDenoised);
+    s_aoRaw = s_aoDenoised = (RenderTexture2D){0};
 }
-
-static void CreateTargets(int width, int height)
+static RenderTexture2D LoadAoTarget(void)
 {
-    int hw = (width / 2 > 4) ? (width / 2) : 4;
-    int hh = (height / 2 > 4) ? (height / 2) : 4;
-    s_halfW = hw;
-    s_halfH = hh;
-    s_aoRaw = LoadAoTarget(hw, hh);
-    s_aoDenoised = LoadAoTarget(hw, hh);
+    RenderTexture2D t = {0};
+    t.id = rlLoadFramebuffer();
+    if (!t.id) return t;
+    t.texture = (Texture2D){.id = rlLoadTexture(NULL,s_halfW,s_halfH,RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,1),
+                            .width = s_halfW, .height = s_halfH, .mipmaps = 1,
+                            .format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    if (!t.texture.id) {
+        rlUnloadFramebuffer(t.id);
+        return (RenderTexture2D){0};
+    }
+    rlEnableFramebuffer(t.id);
+    rlFramebufferAttach(t.id,t.texture.id,RL_ATTACHMENT_COLOR_CHANNEL0,RL_ATTACHMENT_TEXTURE2D,0);
+    bool complete = rlFramebufferComplete(t.id);
+    rlDisableFramebuffer();
+    if (!complete) {
+        UnloadRenderTexture(t);
+        return (RenderTexture2D){0};
+    }
+    SetTextureFilter(t.texture,TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(t.texture,TEXTURE_WRAP_CLAMP);
+#if defined(__GNUC__) || defined(__clang__)
+    if (rlvkSetFramebufferDiscardOnBegin) rlvkSetFramebufferDiscardOnBegin(t.id,true);
+#endif
+    // Both passes overwrite the entire target; no preservation is required.
+    BeginTextureMode(t);
+    ClearBackground(WHITE);
+    EndTextureMode();
+    return t;
+}
+static bool EnsureTargets(void)
+{
+    if (!TargetValid(s_aoRaw)) {
+        if (s_allocationFailed) return false;
+        s_aoRaw = LoadAoTarget();
+        if (!TargetValid(s_aoRaw)) {
+            s_allocationFailed = true;
+            TraceLog(LOG_WARNING,"GTAO: raw AO allocation failed; AO disabled until resize or re-enable");
+            return false;
+        }
+    }
+    if (ShaderValid(s_denoiseShader) && !TargetValid(s_aoDenoised) && !s_denoiseAllocationFailed) {
+        s_aoDenoised = LoadAoTarget();
+        if (!TargetValid(s_aoDenoised)) {
+            s_denoiseAllocationFailed = true;
+            TraceLog(LOG_WARNING,"GTAO: denoise allocation failed; using raw AO");
+        }
+    }
+    return true;
+}
+static Shader LoadCustomShader(const char *path)
+{
+    Shader s = LoadShader(0,path);
+    if (!ShaderValid(s)) {
+        if (s.id && s.id != rlGetShaderIdDefault()) UnloadShader(s);
+        TraceLog(LOG_WARNING,"GTAO: shader unavailable: %s",path);
+        return (Shader){0};
+    }
+    return s;
 }
 
 void GTAO_Init(int width, int height)
 {
+    if (s_initialized) GTAO_Shutdown();
     const char *env = getenv("WUXING_GTAO");
-    if (env != NULL)
-        s_enabled = (atoi(env) != 0);
-
-    if (s_gtaoShader.id == 0)
-    {
-        s_gtaoShader = LoadShader(0, "post_process/shaders/gtao.fs");
-        s_locTexelSize = GetShaderLocation(s_gtaoShader, "u_texelSize");
-        s_locProjScale = GetShaderLocation(s_gtaoShader, "u_projScale");
-        s_locRadius = GetShaderLocation(s_gtaoShader, "u_radius");
-        s_locBias = GetShaderLocation(s_gtaoShader, "u_bias");
+    if (env) s_enabled = atoi(env) != 0;
+    s_initialized = true;
+    s_gtaoShader = LoadCustomShader("post_process/shaders/gtao.fs");
+    if (ShaderValid(s_gtaoShader)) {
+        s_locTexelSize = GetShaderLocation(s_gtaoShader,"u_texelSize");
+        s_locProjScale = GetShaderLocation(s_gtaoShader,"u_projScale");
+        s_locRadius = GetShaderLocation(s_gtaoShader,"u_radius");
+        s_locBias = GetShaderLocation(s_gtaoShader,"u_bias");
+        if (s_locTexelSize < 0 || s_locProjScale < 0 || s_locRadius < 0 || s_locBias < 0) {
+            TraceLog(LOG_WARNING,"GTAO: missing horizon shader uniforms");
+            UnloadShader(s_gtaoShader);
+            s_gtaoShader = (Shader){0};
+        }
     }
-    if (s_denoiseShader.id == 0)
-    {
-        s_denoiseShader = LoadShader(0, "post_process/shaders/gtao_denoise.fs");
-        s_locDenDepthTex = GetShaderLocation(s_denoiseShader, "u_depthTex");
-        s_locDenTexelSize = GetShaderLocation(s_denoiseShader, "u_texelSize");
+    if (ShaderValid(s_gtaoShader)) {
+        s_denoiseShader = LoadCustomShader("post_process/shaders/gtao_denoise.fs");
+        if (ShaderValid(s_denoiseShader)) {
+            s_locDenDepthTex = GetShaderLocation(s_denoiseShader,"u_depthTex");
+            s_locDenTexelSize = GetShaderLocation(s_denoiseShader,"u_texelSize");
+            if (s_locDenDepthTex < 0 || s_locDenTexelSize < 0) {
+                TraceLog(LOG_WARNING,"GTAO: missing denoise uniforms; using raw AO");
+                UnloadShader(s_denoiseShader);
+                s_denoiseShader = (Shader){0};
+            }
+        }
     }
-    DestroyTargets();
-    CreateTargets(width, height);
+    GTAO_Resize(width,height);
 }
 
 void GTAO_Resize(int width, int height)
 {
-    int hw = (width / 2 > 4) ? (width / 2) : 4;
-    int hh = (height / 2 > 4) ? (height / 2) : 4;
-    if (hw == s_halfW && hh == s_halfH && s_aoRaw.id != 0)
-        return;
-    DestroyTargets();
-    CreateTargets(width, height);
+    if (width < 8 || height < 8) return;
+    if (width == s_width && height == s_height) return;
+    int hw = HalfSize(width), hh = HalfSize(height);
+    if (hw != s_halfW || hh != s_halfH) DestroyTargets();
+    s_width = width; s_height = height;
+    s_halfW = hw; s_halfH = hh;
+    s_allocationFailed = s_denoiseAllocationFailed = false;
 }
 
 void GTAO_Shutdown(void)
 {
     DestroyTargets();
-    if (s_gtaoShader.id != 0) UnloadShader(s_gtaoShader);
-    if (s_denoiseShader.id != 0) UnloadShader(s_denoiseShader);
-    s_gtaoShader = (Shader){0};
-    s_denoiseShader = (Shader){0};
-    s_halfW = 0;
-    s_halfH = 0;
+    if (s_gtaoShader.id || s_denoiseShader.id) rlDrawRenderBatchActive();
+    if (ShaderValid(s_gtaoShader)) UnloadShader(s_gtaoShader);
+    if (ShaderValid(s_denoiseShader)) UnloadShader(s_denoiseShader);
+    s_gtaoShader = s_denoiseShader = (Shader){0};
+    s_width = s_height = s_halfW = s_halfH = 0;
+    s_locTexelSize = s_locProjScale = s_locRadius = s_locBias = -1;
+    s_locDenDepthTex = s_locDenTexelSize = -1;
+    s_initialized = s_allocationFailed = s_denoiseAllocationFailed = false;
 }
 
 void GTAO_SetEnabled(bool enabled)
 {
     const char *env = getenv("WUXING_GTAO");
-    if (env != NULL)
-        enabled = (atoi(env) != 0);
+    if (env) enabled = atoi(env) != 0;
+    if (enabled && !s_enabled) s_allocationFailed = s_denoiseAllocationFailed = false;
     s_enabled = enabled;
 }
 
 bool GTAO_IsEnabled(void)
 {
-    return s_enabled && s_gtaoShader.id != 0 && s_denoiseShader.id != 0 &&
-           s_aoRaw.id != 0 && s_aoDenoised.id != 0;
+    // Availability, not whether this frame already allocated/rendered AO.
+    // The caller may use this to request the current scene's depth snapshot.
+    return s_initialized && s_enabled && !s_allocationFailed &&
+           ShaderValid(s_gtaoShader) && s_halfW > 0 && s_halfH > 0;
+}
+
+static void DrawFullscreen(Texture2D src)
+{
+    rlDisableColorBlend();
+    DrawTexturePro(src,(Rectangle){0,0,(float)src.width,-(float)src.height},
+                   (Rectangle){0,0,(float)s_halfW,(float)s_halfH},(Vector2){0,0},0,WHITE);
+    rlDrawRenderBatchActive();
+    rlEnableColorBlend();
 }
 
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
 {
-    if (!GTAO_IsEnabled() || camera.projection == CAMERA_ORTHOGRAPHIC ||
-        linearDepth.id == 0 || linearDepth.width <= 0 || linearDepth.height <= 0)
-        return (Texture2D){0};
+    // Must run at 2D time, after SceneTargets_SnapshotDepth, with the same
+    // perspective camera as the depth image. Reject stale-size snapshots.
+    if (!GTAO_IsEnabled() || camera.projection != CAMERA_PERSPECTIVE ||
+        !isfinite(camera.fovy) || camera.fovy <= 0.1f || camera.fovy >= 179.0f ||
+        !linearDepth.id || linearDepth.width != s_halfW || linearDepth.height != s_halfH ||
+        (s_aoRaw.texture.id && linearDepth.id == s_aoRaw.texture.id) ||
+        (s_aoDenoised.texture.id && linearDepth.id == s_aoDenoised.texture.id)) return (Texture2D){0};
 
-    float tanHalfFov = tanf(camera.fovy * 0.5f * DEG2RAD);
-    float aspect = (s_halfH > 0) ? ((float)s_halfW / (float)s_halfH) : 1.7777f;
-    float projScale[2] = {tanHalfFov * aspect, tanHalfFov};
-    float texelSize[2] = {1.0f / (float)s_halfW, 1.0f / (float)s_halfH};
-    float radius = 1.35f;
-    float bias = 0.035f;
+    // Projection aspect is the original scene's aspect, not the rounded AO target.
+    float tanHalf = tanf(camera.fovy*0.5f*DEG2RAD);
+    float projScale[2] = {tanHalf*(float)s_width/(float)s_height,tanHalf};
+    if (!(tanHalf > 0.0f) || !isfinite(projScale[0])) return (Texture2D){0};
+    if (!EnsureTargets()) return (Texture2D){0};
+    float texelSize[2] = {1.0f/(float)linearDepth.width,1.0f/(float)linearDepth.height};
+    float radius = 1.35f, bias = 0.035f;
 
-    // Pass 1: Half-res GTAO horizon integration
     BeginTextureMode(s_aoRaw);
     BeginShaderMode(s_gtaoShader);
-    if (s_locTexelSize >= 0) SetShaderValue(s_gtaoShader, s_locTexelSize, texelSize, SHADER_UNIFORM_VEC2);
-    if (s_locProjScale >= 0) SetShaderValue(s_gtaoShader, s_locProjScale, projScale, SHADER_UNIFORM_VEC2);
-    if (s_locRadius >= 0) SetShaderValue(s_gtaoShader, s_locRadius, &radius, SHADER_UNIFORM_FLOAT);
-    if (s_locBias >= 0) SetShaderValue(s_gtaoShader, s_locBias, &bias, SHADER_UNIFORM_FLOAT);
-
-    rlDisableColorBlend();
-    DrawTexturePro(linearDepth,
-                   (Rectangle){0.0f, 0.0f, (float)linearDepth.width, -(float)linearDepth.height},
-                   (Rectangle){0.0f, 0.0f, (float)s_halfW, (float)s_halfH},
-                   (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
-    rlDrawRenderBatchActive();
-    rlEnableColorBlend();
+    SetShaderValue(s_gtaoShader,s_locTexelSize,texelSize,SHADER_UNIFORM_VEC2);
+    SetShaderValue(s_gtaoShader,s_locProjScale,projScale,SHADER_UNIFORM_VEC2);
+    SetShaderValue(s_gtaoShader,s_locRadius,&radius,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
+    DrawFullscreen(linearDepth);
     EndShaderMode();
+    if (!TargetValid(s_aoDenoised)) {
+        EndTextureMode();
+        return s_aoRaw.texture;
+    }
 
-    // Pass 2: Depth-aware bilateral cross denoise
-    rlEnableFramebuffer(s_aoDenoised.id);
-    rlViewport(0, 0, s_halfW, s_halfH);
-    rlMatrixMode(RL_PROJECTION);
-    rlLoadIdentity();
-    rlOrtho(0.0, (double)s_halfW, (double)s_halfH, 0.0, 0.0, 1.0);
-    rlMatrixMode(RL_MODELVIEW);
-    rlLoadIdentity();
-
-    BeginShaderMode(s_denoiseShader);
-    if (s_locDenDepthTex >= 0) SetShaderValueTexture(s_denoiseShader, s_locDenDepthTex, linearDepth);
-    if (s_locDenTexelSize >= 0) SetShaderValue(s_denoiseShader, s_locDenTexelSize, texelSize, SHADER_UNIFORM_VEC2);
-
-    rlDisableColorBlend();
-    DrawTexturePro(s_aoRaw.texture,
-                   (Rectangle){0.0f, 0.0f, (float)s_halfW, -(float)s_halfH},
-                   (Rectangle){0.0f, 0.0f, (float)s_halfW, (float)s_halfH},
-                   (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    // Same size: retain the raylib orthographic matrices and avoid an empty
+    // swapchain pass between the two FBOs. The backend must end/transition
+    // the raw attachment when binding the denoise framebuffer.
     rlDrawRenderBatchActive();
-    rlEnableColorBlend();
+    rlEnableFramebuffer(s_aoDenoised.id);
+    rlViewport(0,0,s_halfW,s_halfH);
+    BeginShaderMode(s_denoiseShader);
+    SetShaderValueTexture(s_denoiseShader,s_locDenDepthTex,linearDepth);
+    SetShaderValue(s_denoiseShader,s_locDenTexelSize,texelSize,SHADER_UNIFORM_VEC2);
+    DrawFullscreen(s_aoRaw.texture);
     EndShaderMode();
     EndTextureMode();
-
     return s_aoDenoised.texture;
 }

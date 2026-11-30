@@ -11,17 +11,26 @@ uniform float u_scatter;
 
 out vec4 finalColor;
 
+vec3 SafeTap(vec2 uv) {
+    vec3 c = texture(texture0, uv).rgb;
+    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+    return clamp(c, vec3(0.0), vec3(65000.0));
+}
+
 void main() {
-    vec2 uv = fragTexCoord;
+    // Preserve the caller's BLEND_ALPHA contract: output straight RGB and
+    // scatter as alpha. dst = mix(existing fine mip, coarse tent, scatter).
+    // Never premultiply here: that would apply scatter twice.
+    float scatter = (isnan(u_scatter) || isinf(u_scatter)) ? 0.0 : clamp(u_scatter, 0.0, 1.0);
     vec2 t = u_texelSize;
-
-    // 4-tap bilinear tent filter (±0.5 texel offsets) — bit-equivalent to 9-tap 3x3 tent
-    // (center 4/16, edges 2/16, corners 1/16) with linear filtering while cutting texture fetches >50%.
+    if (any(isnan(t)) || any(isinf(t)) || any(lessThanEqual(t, vec2(0.0))))
+        t = 1.0 / vec2(textureSize(texture0, 0));
+    // 4-tap bilinear tent approximation. Equals the 3x3 discrete tent at
+    // source texel centers; fractional coordinates differ, intentionally.
     vec2 h = t * 0.5;
-    vec3 tent = (texture(texture0, uv + vec2(-h.x, -h.y)).rgb +
-                 texture(texture0, uv + vec2( h.x, -h.y)).rgb +
-                 texture(texture0, uv + vec2(-h.x,  h.y)).rgb +
-                 texture(texture0, uv + vec2( h.x,  h.y)).rgb) * 0.25;
-
-    finalColor = vec4(max(tent, vec3(0.0)), clamp(u_scatter, 0.0, 1.0));
+    vec3 tent = (SafeTap(fragTexCoord + vec2(-h.x, -h.y)) +
+                 SafeTap(fragTexCoord + vec2( h.x, -h.y)) +
+                 SafeTap(fragTexCoord + vec2(-h.x,  h.y)) +
+                 SafeTap(fragTexCoord + vec2( h.x,  h.y))) * 0.25;
+    finalColor = vec4(tent, scatter);
 }

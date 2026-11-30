@@ -15,7 +15,7 @@
  */
 #include "raylib.h"
 
-// Khởi tạo hệ thống Screen Distortion
+// Khởi tạo scene targets. Render thread only, outside an active pass.
 void SceneTargets_Init(int width, int height);
 
 /* ADAPTIVE RENDER SCALE — the scene colour/depth chain is rendered at a size
@@ -23,7 +23,8 @@ void SceneTargets_Init(int width, int height);
  * report the size actually in use (their own source of truth, so a screen-space
  * pass that draws INTO the scene target must use them rather than
  * GetRenderWidth()). RenderScale (post_process/render_scale.c) drives Resize at
- * a frame boundary; it rebuilds textures only, never shaders. */
+ * a frame boundary; it rebuilds textures only, never shaders.
+ * Invalid size or failed mandatory allocation leaves the previous scene intact. */
 int  SceneTargets_GetWidth(void);
 int  SceneTargets_GetHeight(void);
 void SceneTargets_Resize(int width, int height);
@@ -89,8 +90,8 @@ void SceneTargets_EndWorldRefraction(void);
  * nó (feedback loop — đọc/ghi cùng 1 framebuffer attachment là undefined
  * behavior theo spec OpenGL). Giải pháp: snapshot depth của frame TRƯỚC vào
  * 1 texture riêng half-resolution (`prevDepthTex`) ngay sau SceneTargets_End() mỗi frame —
- * particle vẽ trong frame N sample depth của frame N-1 (trễ 1 frame, không
- * đáng kể với soft-particle fade).
+ * particle vẽ trong frame N sample depth của frame N-1 khi hợp lệ.
+ * Camera cuts invalidate this history; missing data uses a far-plane fallback.
  *
  * Quy trình dùng (gọi từ main.c — đã wire sẵn):
  *   SceneTargets_Begin(); ... vẽ scene 3D ...; SceneTargets_End();
@@ -113,7 +114,9 @@ void SceneTargets_EndWorldRefraction(void);
 // an toàn (không feedback loop).
 void SceneTargets_SnapshotDepth(void);
 /* Submit the region of the DEPTH BUFFER required by soft particles this frame.
- * Multiple requests are unioned; the next snapshot copies only it.
+ * An intersecting request schedules a FULL half-resolution snapshot. This
+ * avoids stale pixels outside a moving particle region and supports GTAO.
+ * Requests survive Begin() and are consumed by SnapshotDepth().
  *
  * The rectangle is in SCENE-TARGET pixels (the depth buffer's own space) — a
  * full-screen request is (0,0,SceneTargets_GetWidth(),SceneTargets_GetHeight()).
@@ -122,12 +125,18 @@ void SceneTargets_SnapshotDepth(void);
  * at scale 1.0, which is why omitting the conversion looked correct until the
  * adaptive render scale existed. */
 void SceneTargets_RequestSoftDepthRegion(Rectangle screenRegion);
+/* Optional: request full linear depth before SnapshotDepth() for same-frame GTAO. */
+void SceneTargets_RequestDepth(void);
+/* Optional: call before rendering after a camera cut/teleport. */
+void SceneTargets_InvalidateDepthHistory(void);
 
 /* GetWorldToScreen rectangle (window px) -> scene-target px. Identity at scale 1.0. */
 Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect);
 
 // Texture độ sâu của frame TRƯỚC (trễ 1 frame) — sample được. Giá trị đã
 // LINEARIZED (world-space distance), KHÔNG phải NDC [0..1] thô.
+// During Begin/End: previous frame; after End: current frame only.
+// Returns id 0 if unavailable/stale, and requests the next snapshot (no GPU work).
 Texture2D SceneTargets_GetDepthTexture(void);
 // Current frame's raw scene attachments. Valid after SceneTargets_End().
 Texture2D SceneTargets_GetSceneTexture(void);
@@ -168,14 +177,15 @@ Texture2D SceneTargets_GetRawDepthTexture(void);
  * ==========================================================================*/
 /* BACKGROUND LUMINANCE — what an effect is standing in front of.
  *
- * Call ONCE per frame from inside the 3D pass, after the world is drawn and
+ * Call ONCE per frame from inside the scene pass, after the world is drawn and
  * BEFORE any VFX. That ordering is the point: an effect asking how bright its
  * background is must not be told about itself, or it dims itself, brightens
  * because it dimmed, and oscillates at frame rate. A finished-frame snapshot
  * cannot answer this question; only a capture taken before the effects can.
  *
  * The capture does NOT use BeginTextureMode — that would reset the camera for
- * every VFX draw after it (landmine #15). Safe to call mid-pass.
+ * every VFX draw after it (landmine #15). The auxiliary pass restores both
+ * camera matrices. Do not call inside a custom shader/blend/scissor scope.
  *
  * The texture is 1/16 on each axis and carries luma in all three channels.
  * Sample it with the fragment's screen UV. id 0 until the first capture. */
@@ -206,7 +216,7 @@ void SceneTargets_RequestSceneSnapshot(void);
 // Copy renderTex -> private snapshot; no-op unless requested this frame.
 void SceneTargets_SnapshotScene(void);
 // Sample-safe copy of the current frame's scene; texture.id 0 until the
-// first successful snapshot. Same storage orientation as renderTex, so sample
+// first successful snapshot of THIS frame. Same storage orientation as renderTex, so sample
 // with gl_FragCoord.xy / u_resolution.
 Texture2D SceneTargets_GetSceneSnapshotTexture(void);
 
@@ -215,6 +225,12 @@ Texture2D SceneTargets_GetSceneSnapshotTexture(void);
 // báo, cùng pattern SkillManager_BeginShader). Gọi sau BeginShaderMode(shader),
 // trước Draw. Bắt buộc gọi SceneTargets_UnbindSoftParticleDepth() cùng slot
 // sau khi vẽ xong để giải phóng texture unit.
+// A missing/stale snapshot uses a 1x1 linear far-plane texture if supported.
+// If false, select a no-soft-depth shader variant (no valid sampler available).
+// Reserve a backend-supported nonzero texture slot. Unbind flushes the batch.
+bool SceneTargets_CanBindSoftDepth(void);
+// Call after shader hot-reload if the backend recycles shader IDs/locs.
+void SceneTargets_InvalidateSoftShaderCache(void);
 void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot);
 void SceneTargets_UnbindSoftParticleDepth(int textureSlot);
 
