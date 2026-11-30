@@ -6,6 +6,22 @@
 #include "raymath.h"
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+// Render/simulation-thread only, like the character skin cache.
+static unsigned int s_poseStamp;
+static void TouchPose(SpringBoneSystem *sys) { sys->stamp = ++s_poseStamp; }
+static bool FiniteVec(Vector3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
+static Vector3 UnitOr(Vector3 v, Vector3 fallback) {
+    float d = Vector3LengthSqr(v);
+    return isfinite(d) && d > 1e-12f ? Vector3Scale(v, 1.0f/sqrtf(d)) : fallback;
+}
+static bool ValidSystem(const SpringBoneSystem *sys) {
+    return sys && sys->boneCount >= 0 && sys->boneCount <= SPRING_BONE_MAX &&
+           sys->colliderCount >= 0 && sys->colliderCount <= SPRING_COLLIDER_MAX;
+}
+static bool ValidName(const char *s, size_t cap) { return s && *s && strlen(s) < cap; }
 
 #define SPRING_MAX_SKELETON_BONES 128
 
@@ -122,6 +138,7 @@ void SpringBone_Init(SpringBoneSystem *sys)
         return;
     memset(sys, 0, sizeof(SpringBoneSystem));
     sys->initialized = false;
+    TouchPose(sys);
 }
 
 void SpringBone_AddDefaultColliders(SpringBoneSystem *sys)
@@ -190,9 +207,14 @@ void SpringBone_SetupWuxiaDefaults(SpringBoneSystem *sys)
 int SpringBone_Add(SpringBoneSystem *sys, const char *name, const char *parentBone,
                    Vector3 localRestDir, float length, float stiffness, float damping, float gravityFactor)
 {
-    if (!sys || !name || sys->boneCount >= SPRING_BONE_MAX)
+    if (!ValidSystem(sys) || !ValidName(name, sizeof(sys->bones[0].name)) ||
+        (parentBone && strlen(parentBone) >= sizeof(sys->bones[0].parentBone)) ||
+        !FiniteVec(localRestDir) || !isfinite(length) || !isfinite(stiffness) ||
+        !isfinite(damping) || !isfinite(gravityFactor) || sys->boneCount >= SPRING_BONE_MAX)
         return -1;
 
+    for (int i = 0; i < sys->boneCount; ++i)
+        if (strcmp(sys->bones[i].name, name) == 0) return -1;
     int idx = sys->boneCount++;
     SpringBone *b = &sys->bones[idx];
     memset(b, 0, sizeof(SpringBone));
@@ -203,7 +225,7 @@ int SpringBone_Add(SpringBoneSystem *sys, const char *name, const char *parentBo
     b->parentSpring = -1;
     b->boneIndex = -1;
     b->localHeadOffset = (Vector3){0.0f, 0.0f, 0.0f};
-    b->localRestDir = Vector3Normalize(localRestDir);
+    b->localRestDir = UnitOr(localRestDir, (Vector3){0,-1,0});
     b->bindHead = (Vector3){0.0f, 0.0f, 0.0f};
     b->bindDir = b->localRestDir;
     b->modelHeadPos = (Vector3){0.0f, 0.0f, 0.0f};
@@ -217,16 +239,19 @@ int SpringBone_Add(SpringBoneSystem *sys, const char *name, const char *parentBo
     b->boneRadius = 0.025f;
     b->initialized = false;
 
+    TouchPose(sys);
     return idx;
 }
 
 int SpringBone_AddCollider(SpringBoneSystem *sys, const char *boneName, Vector3 offset, float radius)
 {
-    if (!sys || !boneName || sys->colliderCount >= SPRING_COLLIDER_MAX)
+    if (!ValidSystem(sys) || !ValidName(boneName, sizeof(sys->colliders[0].boneName)) ||
+        !FiniteVec(offset) || !isfinite(radius) || sys->colliderCount >= SPRING_COLLIDER_MAX)
         return -1;
 
     int idx = sys->colliderCount++;
     SpringCollider *c = &sys->colliders[idx];
+    memset(c, 0, sizeof(*c));
     c->type = SPRING_COLLIDER_SPHERE;
     strncpy(c->boneName, boneName, sizeof(c->boneName) - 1);
     c->localOffset = offset;
@@ -238,7 +263,7 @@ int SpringBone_AddCollider(SpringBoneSystem *sys, const char *boneName, Vector3 
 
 int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
 {
-    if (!sys || !model || !model->skeleton.bones || model->skeleton.boneCount <= 0)
+    if (!ValidSystem(sys) || !model || !model->skeleton.bones || model->skeleton.boneCount <= 0)
         return 0;
     if (!model->skeleton.bindPose)
         return 0;
@@ -246,9 +271,12 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
     const int boneCount = model->skeleton.boneCount;
     int added = 0;
 
-    int springOfBone[SPRING_MAX_SKELETON_BONES];
+    int stackMap[SPRING_MAX_SKELETON_BONES];
+    if ((size_t)boneCount > SIZE_MAX / sizeof(int)) return 0;
+    int *springOfBone = boneCount <= SPRING_MAX_SKELETON_BONES ? stackMap : malloc((size_t)boneCount * sizeof(int));
+    if (!springOfBone) return 0;
     bool needsGeometryMeasure[SPRING_BONE_MAX];
-    for (int i = 0; i < SPRING_MAX_SKELETON_BONES; i++)
+    for (int i = 0; i < boneCount; i++)
         springOfBone[i] = -1;
     for (int i = 0; i < SPRING_BONE_MAX; i++)
         needsGeometryMeasure[i] = false;
@@ -256,10 +284,11 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
     // -------------------------------------------------------------------------
     // Pass 1 — register or claim existing unmeasured default entries.
     // -------------------------------------------------------------------------
-    for (int i = 0; i < boneCount && i < SPRING_MAX_SKELETON_BONES; i++)
+    for (int i = 0; i < boneCount; i++)
     {
         const char *name = model->skeleton.bones[i].name;
-        if (!NameStartsWith(name, "cloth"))
+        if (!memchr(name, 0, sizeof(model->skeleton.bones[i].name)) ||
+            !NameStartsWith(name, "cloth"))
             continue;
 
         int existingIdx = -1;
@@ -288,7 +317,7 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
         }
 
         if (sys->boneCount >= SPRING_BONE_MAX)
-            break;
+            continue;
 
         int idx = sys->boneCount++;
         SpringBone *b = &sys->bones[idx];
@@ -309,25 +338,28 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
     {
         if (sys->boneCount > 0)
             sys->initialized = true;
+        if (springOfBone != stackMap) free(springOfBone);
         return 0;
     }
 
     // -------------------------------------------------------------------------
     // Pass 2 — chain topology, anchor frame, bind direction and segment length.
     // -------------------------------------------------------------------------
-    for (int i = 0; i < boneCount && i < SPRING_MAX_SKELETON_BONES; i++)
+    for (int i = 0; i < boneCount; i++)
     {
         int si = springOfBone[i];
         if (si < 0 || si >= sys->boneCount || !needsGeometryMeasure[si])
             continue;
 
         SpringBone *b = &sys->bones[si];
+        if (b->boneIndex != i) continue;
         Matrix bindWorld = BindWorldMatrix(model, i);
         Vector3 head = {bindWorld.m12, bindWorld.m13, bindWorld.m14};
+        if (!FiniteVec(head)) head = (Vector3){0};
         b->bindHead = head;
 
         int root = i;
-        for (int guard = 0; guard < 64; guard++)
+        for (int guard = 0; guard < boneCount; guard++)
         {
             int p = model->skeleton.bones[root].parent;
             if (p < 0 || p >= boneCount)
@@ -338,7 +370,7 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
         }
 
         int skeletonParent = model->skeleton.bones[i].parent;
-        if (root != i && skeletonParent >= 0 && skeletonParent < SPRING_MAX_SKELETON_BONES)
+        if (root != i && skeletonParent >= 0 && skeletonParent < boneCount)
         {
             b->parentSpring = springOfBone[skeletonParent];
         }
@@ -359,6 +391,7 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
 
         Matrix bindLocal = MatrixMultiply(bindWorld, MatrixInvert(bindAnchor));
         b->localHeadOffset = (Vector3){bindLocal.m12, bindLocal.m13, bindLocal.m14};
+        if (!FiniteVec(b->localHeadOffset)) b->localHeadOffset = (Vector3){0};
 
         Vector3 dirModel = (Vector3){0.0f, -1.0f, 0.0f};
         bool haveDir = false;
@@ -372,7 +405,7 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
             Vector3 childHead = {childWorld.m12, childWorld.m13, childWorld.m14};
             Vector3 delta = Vector3Subtract(childHead, head);
             float d = Vector3Length(delta);
-            if (d > 0.005f)
+            if (isfinite(d) && d > 0.005f)
             {
                 dirModel = Vector3Scale(delta, 1.0f / d);
                 b->length = d;
@@ -382,17 +415,16 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
         }
         if (!haveDir)
         {
-            Vector3 axis = MatrixAxisY(bindLocal);
-            if (axis.y > 0.25f)
-                axis = Vector3Scale(axis, -1.0f);
-            dirModel = Vector3Normalize(axis);
+            Vector3 axis = MatrixAxisY(bindWorld);
+            if (MatrixAxisY(bindLocal).y > 0.25f) axis = Vector3Scale(axis, -1.0f);
+            dirModel = axis;
         }
-        b->bindDir = dirModel;
+        b->bindDir = UnitOr(dirModel, (Vector3){0,-1,0});
 
         Matrix anchorRotInv = bindAnchor;
         anchorRotInv.m12 = anchorRotInv.m13 = anchorRotInv.m14 = 0.0f;
         anchorRotInv = MatrixInvert(anchorRotInv);
-        b->localRestDir = RotateDirByMatrix(dirModel, anchorRotInv);
+        b->localRestDir = UnitOr(RotateDirByMatrix(b->bindDir, anchorRotInv), b->bindDir);
 
         TuneByName(b);
         b->initialized = false;
@@ -411,12 +443,12 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
         isTerminalMeasure[i] = (i < sys->boneCount && needsGeometryMeasure[i] && sys->bones[i].length <= 0.005f);
     }
 
-    for (int mi = 0; mi < model->meshCount; mi++)
+    for (int mi = 0; model->meshes && mi < model->meshCount; mi++)
     {
         const Mesh *mesh = &model->meshes[mi];
         if (!mesh->boneWeights || !mesh->boneIndices || !mesh->vertices)
             continue;
-        int counter = 0;
+        size_t counter = 0;
         for (int v = 0; v < mesh->vertexCount; v++)
         {
             int dominant = -1;
@@ -430,17 +462,17 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
                     dominant = mesh->boneIndices[counter];
                 }
             }
-            if (best < 0.35f || dominant < 0 || dominant >= SPRING_MAX_SKELETON_BONES)
+            if (best < 0.35f || dominant < 0 || dominant >= boneCount)
                 continue;
             int springIdx = springOfBone[dominant];
             if (springIdx < 0 || springIdx >= sys->boneCount || !isTerminalMeasure[springIdx])
                 continue;
 
             const SpringBone *b = &sys->bones[springIdx];
-            Vector3 vp = {mesh->vertices[v * 3 + 0], mesh->vertices[v * 3 + 1], mesh->vertices[v * 3 + 2]};
+            Vector3 vp = {mesh->vertices[(size_t)v * 3 + 0], mesh->vertices[(size_t)v * 3 + 1], mesh->vertices[(size_t)v * 3 + 2]};
             Vector3 delta = Vector3Subtract(vp, b->bindHead);
             float dLenSq = Vector3LengthSqr(delta);
-            if (dLenSq < 0.0001f)
+            if (!isfinite(dLenSq) || dLenSq < 0.0001f)
                 continue;
             float invD = 1.0f / sqrtf(dLenSq);
             accDir[springIdx] = Vector3Add(accDir[springIdx], Vector3Scale(delta, invD));
@@ -478,12 +510,12 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
 
     if (anyTerminalValid)
     {
-        for (int mi = 0; mi < model->meshCount; mi++)
+        for (int mi = 0; model->meshes && mi < model->meshCount; mi++)
         {
             const Mesh *mesh = &model->meshes[mi];
             if (!mesh->boneWeights || !mesh->boneIndices || !mesh->vertices)
                 continue;
-            int counter = 0;
+            size_t counter = 0;
             for (int v = 0; v < mesh->vertexCount; v++)
             {
                 int dominant = -1;
@@ -497,16 +529,16 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
                         dominant = mesh->boneIndices[counter];
                     }
                 }
-                if (best < 0.35f || dominant < 0 || dominant >= SPRING_MAX_SKELETON_BONES)
+                if (best < 0.35f || dominant < 0 || dominant >= boneCount)
                     continue;
                 int si = springOfBone[dominant];
                 if (si < 0 || si >= sys->boneCount || !isTerminalMeasure[si])
                     continue;
 
                 const SpringBone *b = &sys->bones[si];
-                Vector3 vp = {mesh->vertices[v * 3 + 0], mesh->vertices[v * 3 + 1], mesh->vertices[v * 3 + 2]};
+                Vector3 vp = {mesh->vertices[(size_t)v * 3 + 0], mesh->vertices[(size_t)v * 3 + 1], mesh->vertices[(size_t)v * 3 + 2]};
                 float proj = Vector3DotProduct(Vector3Subtract(vp, b->bindHead), b->bindDir);
-                if (proj > maxProj[si])
+                if (isfinite(proj) && proj > maxProj[si])
                     maxProj[si] = proj;
             }
         }
@@ -533,7 +565,7 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
                     break;
                 }
             }
-            b->localRestDir = RotateDirByMatrix(b->bindDir, anchorRotInv);
+            b->localRestDir = UnitOr(RotateDirByMatrix(b->bindDir, anchorRotInv), b->bindDir);
         }
     }
 
@@ -541,14 +573,16 @@ int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model)
     {
         if (!needsGeometryMeasure[i])
             continue;
-        if (sys->bones[i].length < 0.02f)
+        if (!isfinite(sys->bones[i].length) || sys->bones[i].length < 0.02f)
             sys->bones[i].length = 0.18f;
         sys->bones[i].length = Clamp(sys->bones[i].length, 0.04f, 1.20f);
         sys->bones[i].initialized = false;
     }
 
+    if (springOfBone != stackMap) free(springOfBone);
     SpringBone_AddDefaultColliders(sys);
     SpringBone_TopologicalSort(sys);
+    TouchPose(sys);
     sys->initialized = true;
     return added;
 }
@@ -621,7 +655,7 @@ static inline Vector3 WorldToModelDirFast(Vector3 dir, float cosY, float sinY)
 static void SpringBone_TopologicalSort(SpringBoneSystem *sys)
 {
     int n = sys->boneCount;
-    if (n <= 1)
+    if (n <= 0 || n > SPRING_BONE_MAX)
         return;
 
     bool done[SPRING_BONE_MAX];
@@ -667,234 +701,148 @@ static void SpringBone_TopologicalSort(SpringBoneSystem *sys)
     {
         SpringBone src = sys->bones[oldOfNew[i]];
         int ps = src.parentSpring;
-        src.parentSpring = (ps >= 0 && ps < n) ? mapOldToNew[ps] : -1;
+        src.parentSpring = (ps >= 0 && ps < n && mapOldToNew[ps] < i) ? mapOldToNew[ps] : -1;
         sorted[i] = src;
     }
     memcpy(sys->bones, sorted, sizeof(SpringBone) * (size_t)n);
+}
+
+// Memoize collider and chain-anchor queries together. Missing anchors never
+// masquerade as a collider at the character's pelvis.
+typedef struct { const char *name; Matrix mat; bool valid; } AnchorMemo;
+static AnchorMemo *GetAnchor(AnchorMemo *memo, int *count, const char *name,
+                             const struct CharacterAnimState *animState)
+{
+    for (int i = 0; i < *count; ++i)
+        if (strcmp(memo[i].name, name) == 0) return &memo[i];
+    AnchorMemo *a = &memo[(*count)++];
+    a->name = name; a->mat = MatrixIdentity();
+    a->valid = name[0] && CharacterModel_GetBoneTransform(name, animState, &a->mat);
+    if (!a->valid) a->mat = MatrixIdentity();
+    return a;
+}
+
+static Vector3 Perpendicular(Vector3 v)
+{
+    return UnitOr(Vector3CrossProduct(v, fabsf(v.x) < 0.8f ? (Vector3){1,0,0} : (Vector3){0,1,0}), (Vector3){0,0,1});
 }
 
 static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAnimState *animState,
                                 Vector3 charPos, float charYaw, float charScale, float dt,
                                 Vector3 windVelocity, SpringWindFn windFn, void *windUser)
 {
-    if (!sys || sys->boneCount <= 0)
-        return;
-
-    float safeDt = Clamp(dt, 0.002f, 0.050f);
-    const float cosY = cosf(charYaw);
-    const float sinY = sinf(charYaw);
-    const float invScale = (charScale > 0.0001f) ? (1.0f / charScale) : 1.0f;
-
-    Vector3 charVel = {0};
-    if (sys->initialized)
-    {
-        Vector3 delta = Vector3Subtract(charPos, sys->prevCharPos);
-        if (Vector3LengthSqr(delta) < 9.0f)
-            charVel = Vector3Scale(delta, 1.0f / safeDt);
-    }
-
-    // 1. Update bodily collision spheres once per frame
-    for (int c = 0; c < sys->colliderCount; c++)
-    {
-        SpringCollider *col = &sys->colliders[c];
-        Matrix boneMat;
-        if (CharacterModel_GetBoneTransform(col->boneName, animState, &boneMat))
-        {
-            col->worldPos = TransformPointFast(col->localOffset, boneMat, charPos, cosY, sinY, charScale);
-        }
-        else
-        {
-            col->worldPos = Vector3Add(charPos, (Vector3){0.0f, 0.90f * charScale, 0.0f});
-        }
-    }
-
-// 2. Memoize unique anchor bone matrices across all chains (typically only 3 bones)
-#define MAX_UNIQUE_ANCHORS 16
-    const char *anchorNames[MAX_UNIQUE_ANCHORS];
-    Matrix anchorMats[MAX_UNIQUE_ANCHORS];
-    int uniqueAnchorCount = 0;
-    int boneAnchorSlot[SPRING_BONE_MAX];
-
-    for (int b = 0; b < sys->boneCount; b++)
-    {
-        const char *pName = sys->bones[b].parentBone;
-        if (pName[0] == '\0')
-        {
-            boneAnchorSlot[b] = -1;
-            continue;
-        }
-        int found = -1;
-        for (int u = 0; u < uniqueAnchorCount; u++)
-        {
-            if (strcmp(anchorNames[u], pName) == 0)
-            {
-                found = u;
-                break;
-            }
-        }
-        if (found < 0 && uniqueAnchorCount < MAX_UNIQUE_ANCHORS)
-        {
-            Matrix mat = MatrixIdentity();
-            CharacterModel_GetBoneTransform(pName, animState, &mat);
-            found = uniqueAnchorCount++;
-            anchorNames[found] = pName;
-            anchorMats[found] = mat;
-        }
-        boneAnchorSlot[b] = found;
-    }
-
-    // 3. Precompute frame anchor heads & rest directions
-    Vector3 frameAnchorHead[SPRING_BONE_MAX];
-    Vector3 frameRestDir[SPRING_BONE_MAX];
-    for (int b = 0; b < sys->boneCount; b++)
-    {
-        SpringBone *bone = &sys->bones[b];
-        Matrix anchorMat = (boneAnchorSlot[b] >= 0) ? anchorMats[boneAnchorSlot[b]] : MatrixIdentity();
-        if (bone->parentSpring < 0)
-        {
-            frameAnchorHead[b] = TransformPointFast(bone->localHeadOffset, anchorMat, charPos, cosY, sinY, charScale);
-        }
-        else
-        {
-            frameAnchorHead[b] = (Vector3){0};
-        }
-        frameRestDir[b] = TransformDirFast(bone->localRestDir, anchorMat, cosY, sinY);
-    }
-
-    // 4. Sub-stepped Verlet integration (2 sub-steps when dt > 12ms prevents tunneling & overshoot)
-    const int subSteps = (safeDt > 0.012f) ? 2 : 1;
+    if (!ValidSystem(sys) || sys->boneCount == 0 || !isfinite(dt) || dt < 1e-6f ||
+        !FiniteVec(charPos) || !isfinite(charYaw) || !isfinite(charScale) || charScale <= 0.0001f) return;
+    // Bounded variable substeps. Long stalls are discontinuities, not a backlog.
+    const float safeDt = fminf(dt, 8.0f/60.0f);
+    const int subSteps = (int)fminf(8.0f, fmaxf(1.0f, ceilf(safeDt * 60.0f)));
     const float subDt = safeDt / (float)subSteps;
     const float subDtSq = subDt * subDt;
-    const float subStepScale = subDt * 60.0f;
-
-    for (int step = 0; step < subSteps; step++)
-    {
-        for (int b = 0; b < sys->boneCount; b++)
-        {
+    const float timeRatio = subDt * 60.0f;
+    const float cosY = cosf(charYaw), sinY = sinf(charYaw), invScale = 1.0f/charScale;
+    Vector3 charVel = {0};
+    if (sys->bones[0].initialized) {
+        Vector3 delta = Vector3Subtract(charPos, sys->prevCharPos);
+        float oldLength = Vector3Distance(sys->bones[0].currentPos, sys->bones[0].headWorldPos);
+        float newLength = sys->bones[0].length * charScale;
+        if (!FiniteVec(delta) || Vector3LengthSqr(delta) > 4.0f || dt > 8.0f/60.0f ||
+            !isfinite(oldLength) || fabsf(oldLength-newLength) > fmaxf(0.001f, newLength*0.02f)) {
+            SpringBone_Reset(sys);
+        } else charVel = Vector3Scale(delta, 1.0f/safeDt);
+    }
+    if (!FiniteVec(windVelocity)) windVelocity = (Vector3){0};
+    AnchorMemo memo[SPRING_BONE_MAX + SPRING_COLLIDER_MAX];
+    int memoCount = 0;
+    bool activeCollider[SPRING_COLLIDER_MAX], armCollider[SPRING_COLLIDER_MAX];
+    float colliderRadius[SPRING_COLLIDER_MAX];
+    for (int c = 0; c < sys->colliderCount; ++c) {
+        SpringCollider *col = &sys->colliders[c];
+        AnchorMemo *a = GetAnchor(memo, &memoCount, col->boneName, animState);
+        col->worldPos = TransformPointFast(col->localOffset, a->mat, charPos, cosY, sinY, charScale);
+        colliderRadius[c] = col->radius * charScale;
+        activeCollider[c] = a->valid && col->type == SPRING_COLLIDER_SPHERE &&
+                            FiniteVec(col->worldPos) && isfinite(colliderRadius[c]) && colliderRadius[c] > 0;
+        armCollider[c] = strstr(col->boneName, "Arm") != NULL;
+    }
+    Vector3 heads[SPRING_BONE_MAX], oldHeads[SPRING_BONE_MAX], dirs[SPRING_BONE_MAX];
+    float lengths[SPRING_BONE_MAX], damping[SPRING_BONE_MAX], cosLimit[SPRING_BONE_MAX], sinLimit[SPRING_BONE_MAX];
+    bool sleeve[SPRING_BONE_MAX];
+    for (int b = 0; b < sys->boneCount; ++b) {
+        SpringBone *bone = &sys->bones[b];
+        AnchorMemo *a = GetAnchor(memo, &memoCount, bone->parentBone, animState);
+        heads[b] = TransformPointFast(bone->localHeadOffset, a->mat, charPos, cosY, sinY, charScale);
+        if (!FiniteVec(heads[b])) heads[b] = charPos;
+        oldHeads[b] = bone->initialized && FiniteVec(bone->headWorldPos) ? bone->headWorldPos : heads[b];
+        dirs[b] = UnitOr(TransformDirFast(bone->localRestDir, a->mat, cosY, sinY), (Vector3){0,-1,0});
+        lengths[b] = (isfinite(bone->length) && bone->length > 0.0f ? bone->length : 0.18f) * charScale;
+        damping[b] = powf(isfinite(bone->damping) ? Clamp(bone->damping, 0.0f, 0.999f) : 0.86f, timeRatio);
+        float angle = (isfinite(bone->maxAngleDeg) ? Clamp(bone->maxAngleDeg, 0, 180) : 48.0f) * DEG2RAD;
+        cosLimit[b] = cosf(angle); sinLimit[b] = sinf(angle);
+        sleeve[b] = strstr(bone->name, "sleeve") != NULL;
+    }
+    for (int step = 0; step < subSteps; ++step) {
+        float fraction = (float)(step+1)/(float)subSteps;
+        for (int b = 0; b < sys->boneCount; ++b) {
             SpringBone *bone = &sys->bones[b];
-
-            Vector3 headWorld = (bone->parentSpring >= 0 && bone->parentSpring < sys->boneCount)
-                                    ? sys->bones[bone->parentSpring].currentPos
-                                    : frameAnchorHead[b];
-
-            Vector3 restDirWorld = frameRestDir[b];
-            float currentLength = bone->length * charScale;
-            Vector3 restPosWorld = Vector3Add(headWorld, Vector3Scale(restDirWorld, currentLength));
-
-            if (!bone->initialized)
-            {
-                bone->headWorldPos = headWorld;
-                bone->currentPos = restPosWorld;
-                bone->prevPos = restPosWorld;
-                bone->restPosWorld = restPosWorld;
-                bone->restDirWorld = restDirWorld;
-                bone->modelHeadPos = WorldToModelPointFast(headWorld, charPos, cosY, sinY, invScale);
-                bone->modelDir = WorldToModelDirFast(Vector3Subtract(restPosWorld, headWorld), cosY, sinY);
-                bone->initialized = true;
-                continue;
+            int parent = bone->parentSpring;
+            Vector3 head = parent >= 0 && parent < b ? sys->bones[parent].currentPos : Vector3Lerp(oldHeads[b], heads[b], fraction);
+            Vector3 restDir = dirs[b];
+            float length = lengths[b];
+            Vector3 rest = Vector3Add(head, Vector3Scale(restDir, length));
+            bool fresh = !bone->initialized || !FiniteVec(bone->currentPos) || !FiniteVec(bone->prevPos);
+            if (fresh) { bone->currentPos = rest; bone->prevPos = rest; bone->initialized = true; }
+            bone->headWorldPos = head; bone->restPosWorld = rest; bone->restDirWorld = restDir;
+            Vector3 old = bone->currentPos;
+            Vector3 wind = windFn ? windFn(head, windUser) : windVelocity;
+            if (!FiniteVec(wind)) wind = (Vector3){0};
+            Vector3 accel = Vector3Scale(Vector3Subtract(rest, old), bone->stiffness * 80.0f);
+            accel.y -= 9.81f * bone->gravityFactor;
+            accel = Vector3Add(accel, Vector3Scale(Vector3Subtract(wind, Vector3Scale(charVel, 0.55f)), bone->windInfluence * 1.8f));
+            if (!FiniteVec(accel)) accel = (Vector3){0};
+            // prevPos encodes velocity at a reference interval of 1/60 s, so
+            // changing substep size does not inject or remove momentum.
+            Vector3 inertia = Vector3Scale(Vector3Subtract(old, bone->prevPos), damping[b] * timeRatio);
+            Vector3 next = fresh ? rest : Vector3Add(Vector3Add(old, inertia), Vector3Scale(accel, subDtSq));
+            Vector3 dir = UnitOr(Vector3Subtract(next, head), restDir);
+            float dot = Vector3DotProduct(restDir, dir);
+            if (dot < cosLimit[b]) {
+                Vector3 perp = UnitOr(Vector3Subtract(dir, Vector3Scale(restDir, dot)), Perpendicular(restDir));
+                dir = UnitOr(Vector3Add(Vector3Scale(restDir, cosLimit[b]), Vector3Scale(perp, sinLimit[b])), restDir);
             }
-
-            bone->headWorldPos = headWorld;
-            bone->restPosWorld = restPosWorld;
-            bone->restDirWorld = restDirWorld;
-
-            // Forces: Restoring spring + Gravity + Relative wind
-            Vector3 toRest = Vector3Subtract(restPosWorld, bone->currentPos);
-            Vector3 springForce = Vector3Scale(toRest, bone->stiffness * 80.0f);
-            Vector3 gravityForce = (Vector3){0.0f, -9.81f * bone->gravityFactor, 0.0f};
-
-            Vector3 wind = windFn ? windFn(headWorld, windUser) : windVelocity;
-            Vector3 relativeWind = Vector3Subtract(wind, Vector3Scale(charVel, 0.55f));
-            Vector3 windForce = Vector3Scale(relativeWind, bone->windInfluence * 1.8f);
-
-            Vector3 totalAccel = Vector3Add(Vector3Add(springForce, gravityForce), windForce);
-
-            // Frame-rate independent Verlet integration
-            float effectiveDamping = powf(bone->damping, subStepScale);
-            Vector3 inertia = Vector3Scale(Vector3Subtract(bone->currentPos, bone->prevPos), effectiveDamping);
-            Vector3 nextPos = Vector3Add(Vector3Add(bone->currentPos, inertia), Vector3Scale(totalAccel, subDtSq));
-
-            // Constraint 1: Rigid bone length
-            Vector3 toTip = Vector3Subtract(nextPos, headWorld);
-            float dist = Vector3Length(toTip);
-            Vector3 curDir;
-            if (dist > 0.0001f)
-            {
-                curDir = Vector3Scale(toTip, 1.0f / dist);
-                nextPos = Vector3Add(headWorld, Vector3Scale(curDir, currentLength));
-            }
-            else
-            {
-                curDir = restDirWorld;
-                nextPos = restPosWorld;
-            }
-
-            // Constraint 2: Exact C0-continuous spherical cone projection (zero snap/jitter)
-            float dot = Vector3DotProduct(restDirWorld, curDir);
-            float maxRad = bone->maxAngleDeg * DEG2RAD;
-            float cosMax = cosf(maxRad);
-            if (dot < cosMax)
-            {
-                Vector3 perp = Vector3Subtract(curDir, Vector3Scale(restDirWorld, dot));
-                float perpLen = Vector3Length(perp);
-                Vector3 clampedDir;
-                if (perpLen > 1e-5f)
-                {
-                    float sinMax = sinf(maxRad);
-                    clampedDir = Vector3Add(Vector3Scale(restDirWorld, cosMax),
-                                            Vector3Scale(perp, sinMax / perpLen));
-                }
-                else
-                {
-                    clampedDir = restDirWorld;
-                }
-                nextPos = Vector3Add(headWorld, Vector3Scale(clampedDir, currentLength));
-            }
-
-            // Constraint 3: Segment-vs-sphere body/torso/thigh/arm collision
-            const bool isSleeve = (strstr(bone->name, "sleeve") != NULL);
-            for (int c = 0; c < sys->colliderCount; c++)
-            {
-                const SpringCollider *col = &sys->colliders[c];
-                // Arm/ForeArm sit INSIDE the sleeve tube; pushing outside strips the sleeve off the arm.
-                if (isSleeve && strstr(col->boneName, "Arm") != NULL)
-                    continue;
-                float colRadius = col->radius * charScale + bone->boneRadius;
-                Vector3 seg = Vector3Subtract(nextPos, headWorld);
-                float segLenSq = Vector3LengthSqr(seg);
-                if (segLenSq < 1e-8f)
-                    continue;
-                float t = Vector3DotProduct(Vector3Subtract(col->worldPos, headWorld), seg) / segLenSq;
-                t = Clamp(t, 0.25f, 1.0f);
-                Vector3 closestPt = Vector3Add(headWorld, Vector3Scale(seg, t));
-                Vector3 fromCol = Vector3Subtract(closestPt, col->worldPos);
-                float colDistSq = Vector3LengthSqr(fromCol);
-                if (colDistSq < colRadius * colRadius && colDistSq > 1e-8f)
-                {
-                    float colDist = sqrtf(colDistSq);
-                    Vector3 pushDir = Vector3Scale(fromCol, 1.0f / colDist);
-                    Vector3 pushedPt = Vector3Add(col->worldPos, Vector3Scale(pushDir, colRadius));
-
-                    Vector3 correctedDir = Vector3Normalize(Vector3Subtract(pushedPt, headWorld));
-                    nextPos = Vector3Add(headWorld, Vector3Scale(correctedDir, currentLength));
+            next = Vector3Add(head, Vector3Scale(dir, length));
+            // One collision sweep, preserving length. Collision may override cone
+            // when the constraints conflict; this is not a full cloth solver.
+            const float lenSq = length * length;
+            for (int c = 0; c < sys->colliderCount; ++c) {
+                if (!activeCollider[c] || (sleeve[b] && armCollider[c]) || lenSq < 1e-10f) continue;
+                Vector3 rel = Vector3Subtract(sys->colliders[c].worldPos, head);
+                float radius = colliderRadius[c] + fmaxf(0, bone->boneRadius) * charScale;
+                float reach = length + radius;
+                if (Vector3LengthSqr(rel) >= reach*reach) continue;
+                Vector3 seg = Vector3Subtract(next, head);
+                float t = Clamp(Vector3DotProduct(rel, seg)/lenSq, 0.25f, 1.0f);
+                Vector3 from = Vector3Subtract(Vector3Scale(seg, t), rel);
+                float d2 = Vector3LengthSqr(from);
+                if (d2 < radius*radius) {
+                    float d = sqrtf(fmaxf(0,d2));
+                    Vector3 push = UnitOr(from, Perpendicular(dir));
+                    Vector3 correction = Vector3Scale(push, (radius-d)/t);
+                    dir = UnitOr(Vector3Add(seg, correction), dir);
+                    next = Vector3Add(head, Vector3Scale(dir, length));
                 }
             }
-
-            bone->prevPos = bone->currentPos;
-            bone->currentPos = nextPos;
-
-            // Export model-space pose on final sub-step
-            if (step == subSteps - 1)
-            {
-                bone->modelHeadPos = WorldToModelPointFast(headWorld, charPos, cosY, sinY, invScale);
-                bone->modelDir = WorldToModelDirFast(Vector3Subtract(nextPos, headWorld), cosY, sinY);
+            bone->currentPos = next;
+            bone->prevPos = fresh ? next : Vector3Subtract(next, Vector3Scale(Vector3Subtract(next, old), 1.0f/timeRatio));
+            if (!FiniteVec(bone->prevPos)) bone->prevPos = next;
+            if (step == subSteps-1) {
+                bone->modelHeadPos = WorldToModelPointFast(head, charPos, cosY, sinY, invScale);
+                bone->modelDir = WorldToModelDirFast(dir, cosY, sinY);
             }
         }
     }
-
-    sys->prevCharPos = charPos;
-    sys->prevCharYaw = charYaw;
-    sys->stamp++;
+    sys->prevCharPos = charPos; sys->prevCharYaw = charYaw;
+    sys->initialized = true;
+    TouchPose(sys);
 }
 
 void SpringBone_Update(SpringBoneSystem *sys, const struct CharacterAnimState *animState,
@@ -913,12 +861,12 @@ void SpringBone_UpdateWithWind(SpringBoneSystem *sys, const struct CharacterAnim
 
 bool SpringBone_GetBoneWorldPos(const SpringBoneSystem *sys, const char *boneName, Vector3 *outHead, Vector3 *outTip)
 {
-    if (!sys || !boneName || !boneName[0])
+    if (!ValidSystem(sys) || !boneName || !boneName[0])
         return false;
     char c0 = boneName[0];
     for (int i = 0; i < sys->boneCount; i++)
     {
-        if (sys->bones[i].name[0] == c0 && strcmp(sys->bones[i].name, boneName) == 0)
+        if (sys->bones[i].initialized && sys->bones[i].name[0] == c0 && strcmp(sys->bones[i].name, boneName) == 0)
         {
             if (outHead)
                 *outHead = sys->bones[i].headWorldPos;
@@ -932,7 +880,7 @@ bool SpringBone_GetBoneWorldPos(const SpringBoneSystem *sys, const char *boneNam
 
 bool SpringBone_GetBoneModelPose(const SpringBoneSystem *sys, const char *boneName, Vector3 *outHead, Vector3 *outDir)
 {
-    if (!sys || !boneName || !boneName[0])
+    if (!ValidSystem(sys) || !boneName || !boneName[0])
         return false;
     char c0 = boneName[0];
     for (int i = 0; i < sys->boneCount; i++)
@@ -951,7 +899,7 @@ bool SpringBone_GetBoneModelPose(const SpringBoneSystem *sys, const char *boneNa
 
 bool SpringBone_GetBindPose(const SpringBoneSystem *sys, const char *boneName, Vector3 *outHead, Vector3 *outDir)
 {
-    if (!sys || !boneName || !boneName[0])
+    if (!ValidSystem(sys) || !boneName || !boneName[0])
         return false;
     char c0 = boneName[0];
     for (int i = 0; i < sys->boneCount; i++)
@@ -970,13 +918,13 @@ bool SpringBone_GetBindPose(const SpringBoneSystem *sys, const char *boneName, V
 
 bool SpringBone_GetBoneMatrix(const SpringBoneSystem *sys, const char *boneName, Matrix *outMatrix)
 {
-    if (!sys || !boneName || !boneName[0] || !outMatrix)
+    if (!ValidSystem(sys) || !boneName || !boneName[0] || !outMatrix)
         return false;
     char c0 = boneName[0];
     for (int i = 0; i < sys->boneCount; i++)
     {
         const SpringBone *b = &sys->bones[i];
-        if (b->name[0] == c0 && strcmp(b->name, boneName) == 0)
+        if (b->initialized && b->name[0] == c0 && strcmp(b->name, boneName) == 0)
         {
             Vector3 dir = Vector3Subtract(b->currentPos, b->headWorldPos);
             float len = Vector3Length(dir);
@@ -994,6 +942,7 @@ bool SpringBone_GetBoneMatrix(const SpringBoneSystem *sys, const char *boneName,
             {
                 rot = MatrixRotate(Vector3Normalize(axis), angle);
             }
+            else if (Vector3DotProduct(vFrom, normDir) < 0.0f) rot = MatrixRotate((Vector3){1,0,0}, PI);
             Matrix trans = MatrixTranslate(b->headWorldPos.x, b->headWorldPos.y, b->headWorldPos.z);
             *outMatrix = MatrixMultiply(rot, trans);
             return true;
@@ -1004,17 +953,14 @@ bool SpringBone_GetBoneMatrix(const SpringBoneSystem *sys, const char *boneName,
 
 void SpringBone_Reset(SpringBoneSystem *sys)
 {
-    if (!sys)
-        return;
-    for (int i = 0; i < sys->boneCount; i++)
-    {
-        sys->bones[i].initialized = false;
-    }
+    if (!ValidSystem(sys)) return;
+    for (int i = 0; i < sys->boneCount; i++) sys->bones[i].initialized = false;
+    TouchPose(sys);
 }
 
 void SpringBone_DrawDebug(const SpringBoneSystem *sys)
 {
-    if (!sys || sys->boneCount <= 0)
+    if (!ValidSystem(sys) || sys->boneCount <= 0)
         return;
 
     for (int c = 0; c < sys->colliderCount; c++)

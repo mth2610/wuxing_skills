@@ -14,9 +14,9 @@ typedef struct {
 } WeaponTrailPoint;
 
 typedef struct {
-    WeaponTrailPoint points[WEAPON_TRAIL_MAX_POINTS];
+    WeaponTrailPoint points[WEAPON_TRAIL_MAX_POINTS]; // newest first; do not reorder
     int              count;
-    Vector3          prevBase;
+    Vector3          prevBase;       // previous sampled frame, not last emitted node
     Vector3          prevTip;
     bool             hasPrev;
     float            minSpeed;       // Speed in m/s to trigger trail (e.g. 2.0f)
@@ -40,6 +40,10 @@ void WeaponTrail_Sample(WeaponTrail *trail, Matrix weaponWorldMat, Vector3 local
 
 // Fades remaining points when weapon is idle or unequipped
 void WeaponTrail_Fade(WeaponTrail *trail, float dt);
+
+// Release shared GPU texture on the render thread before graphics shutdown.
+// Safe to call repeatedly; recreated lazily on the next Draw.
+void WeaponTrail_ReleaseResources(void);
 
 // Renders the blade ribbon using sweep slash emission shader & texture
 void WeaponTrail_Draw(const WeaponTrail *trail);

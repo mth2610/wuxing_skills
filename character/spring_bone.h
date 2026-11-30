@@ -53,7 +53,7 @@ typedef struct {
     // Physics particle state in world space (Verlet integration)
     Vector3 headWorldPos;   // Anchor head position
     Vector3 currentPos;     // Tip position
-    Vector3 prevPos;        // Previous frame tip position
+    Vector3 prevPos;        // Velocity history: currentPos - velocity/60 (not literal prior tip)
     Vector3 restPosWorld;   // Dynamic rest position
     Vector3 restDirWorld;   // Dynamic rest direction (animated parent, no sway)
 
@@ -81,7 +81,7 @@ typedef struct SpringBoneSystem {
 
     Vector3 prevCharPos;
     float prevCharYaw;
-    unsigned int stamp;     // Bumped every update; part of the CPU-skin cache key
+    unsigned int stamp;     // Pose revision; changes on init/reset/register/update (render thread)
     bool initialized;
 } SpringBoneSystem;
 
@@ -116,7 +116,8 @@ void SpringBone_AddDefaultColliders(SpringBoneSystem *sys);
 // Registers a bodily collision sphere
 int SpringBone_AddCollider(SpringBoneSystem *sys, const char *boneName, Vector3 offset, float radius);
 
-// Simulates one time step (Verlet integration + constraints + collision resolution)
+// Simulates bounded substeps (<= 1/60 s, at most 8); invalid dt is ignored.
+// Long stalls reseat the chain. Collision is approximate, not full mesh collision.
 void SpringBone_Update(SpringBoneSystem *sys, const struct CharacterAnimState *animState,
                        Vector3 charPos, float charYaw, float charScale, float dt, Vector3 windVelocity);
 
@@ -125,7 +126,7 @@ void SpringBone_UpdateWithWind(SpringBoneSystem *sys, const struct CharacterAnim
                                Vector3 charPos, float charYaw, float charScale, float dt,
                                SpringWindFn windFn, void *userData);
 
-// Queries the resulting world-space head and tip positions of a spring bone
+// Queries simulated world-space head and tip (false until simulated).
 bool SpringBone_GetBoneWorldPos(const SpringBoneSystem *sys, const char *boneName, Vector3 *outHead, Vector3 *outTip);
 
 // Queries the simulated pose a spring bone exports to the skinning pass, in the

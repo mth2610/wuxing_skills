@@ -25,6 +25,7 @@ static void WeaponTrail_EnsureTexture(void) {
     if (s_trailTex.id != 0) return;
 
     Image img = GenImageColor(TRAIL_TEX_WIDTH, TRAIL_TEX_HEIGHT, BLANK);
+    if (!img.data) return;
 
     for (int y = 0; y < TRAIL_TEX_HEIGHT; y++) {
         float v = ((float)y + 0.5f) / (float)TRAIL_TEX_HEIGHT; // Along sweep (0 = head, 1 = tail)
@@ -94,303 +95,187 @@ void WeaponTrail_SetColors(WeaponTrail *trail, Color glowColor, Color coreColor)
 // -----------------------------------------------------------------------------
 // Sampling & Motion Tracking
 // -----------------------------------------------------------------------------
-static void WeaponTrail_PushNode(WeaponTrail *trail, Vector3 base, Vector3 tip) {
-    if (trail->count < WEAPON_TRAIL_MAX_POINTS) {
-        // Shift right to make space at index 0 (newest head)
-        for (int i = trail->count; i > 0; i--) {
-            trail->points[i] = trail->points[i - 1];
-        }
-        trail->count++;
-    } else {
-        // Full buffer: discard oldest tail
-        for (int i = WEAPON_TRAIL_MAX_POINTS - 1; i > 0; i--) {
-            trail->points[i] = trail->points[i - 1];
-        }
-    }
+static bool Trail_FiniteVec(Vector3 v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
 
-    trail->points[0].base  = base;
-    trail->points[0].tip   = tip;
-    trail->points[0].age   = 0.0f;
-    trail->points[0].alpha = 1.0f;
+static int Trail_Count(const WeaponTrail *trail) {
+    return trail->count < 0 ? 0 : (trail->count > WEAPON_TRAIL_MAX_POINTS ? WEAPON_TRAIL_MAX_POINTS : trail->count);
+}
+
+static void WeaponTrail_PushNode(WeaponTrail *trail, Vector3 base, Vector3 tip, float age) {
+    int n = Trail_Count(trail);
+    if (n == WEAPON_TRAIL_MAX_POINTS) --n;
+    memmove(trail->points + 1, trail->points, (size_t)n * sizeof(trail->points[0]));
+    float t = age / trail->maxAge;
+    trail->points[0] = (WeaponTrailPoint){base, tip, age, fmaxf(0.0f, 1.0f-t*t)};
+    trail->count = n + 1;
+}
+
+// Newest-first ordering is public and consumed by ModularInstance_GetBladeKinematics.
+// Compact in one pass (no repeated shifts when multiple points expire).
+static void WeaponTrail_Age(WeaponTrail *trail, float dt) {
+    if (!isfinite(trail->maxAge) || trail->maxAge <= 0.0f) {
+        WeaponTrail_Reset(trail); return;
+    }
+    int n = Trail_Count(trail), kept = 0;
+    float invAge = 1.0f / trail->maxAge;
+    for (int i = 0; i < n; ++i) {
+        WeaponTrailPoint point = trail->points[i];
+        point.age += dt;
+        if (!isfinite(point.age) || point.age < 0.0f || point.age >= trail->maxAge ||
+            !Trail_FiniteVec(point.base) || !Trail_FiniteVec(point.tip)) continue;
+        float normAge = point.age * invAge;
+        point.alpha = fmaxf(0.0f, 1.0f - normAge * normAge);
+        trail->points[kept++] = point;
+    }
+    trail->count = kept;
 }
 
 void WeaponTrail_Sample(WeaponTrail *trail, Matrix weaponWorldMat, Vector3 localBase, Vector3 localTip, float dt, bool forceEmit) {
-    if (!trail || !trail->enabled) return;
-
+    if (!trail || !isfinite(dt) || dt <= 0.0f) return;
+    if (!trail->enabled) { WeaponTrail_Reset(trail); return; }
+    WeaponTrail_Age(trail, dt);
+    if (!isfinite(trail->maxAge) || trail->maxAge <= 0.0f) return;
     Vector3 worldBase = Vector3Transform(localBase, weaponWorldMat);
-    Vector3 worldTip  = Vector3Transform(localTip, weaponWorldMat);
-
-    if (!trail->hasPrev) {
-        trail->prevBase = worldBase;
-        trail->prevTip  = worldTip;
-        trail->hasPrev  = true;
-        return;
+    Vector3 worldTip = Vector3Transform(localTip, weaponWorldMat);
+    if (!Trail_FiniteVec(worldBase) || !Trail_FiniteVec(worldTip) ||
+        Vector3DistanceSqr(worldBase, worldTip) < 1e-10f) {
+        WeaponTrail_Reset(trail); return;
     }
-
-    // Teleport cut: if position jumps abruptly (e.g. respawn, camera cut), clear history
-    float tipDist = Vector3Distance(worldTip, trail->prevTip);
-    if (tipDist > 2.2f) {
-        trail->count = 0;
-        trail->prevBase = worldBase;
-        trail->prevTip  = worldTip;
-        return;
+    Vector3 prevBase = trail->prevBase, prevTip = trail->prevTip;
+    bool hadPrev = trail->hasPrev;
+    // Always track last frame, even if this frame emits nothing.
+    trail->prevBase = worldBase; trail->prevTip = worldTip; trail->hasPrev = true;
+    if (!hadPrev || !Trail_FiniteVec(prevBase) || !Trail_FiniteVec(prevTip) || dt >= trail->maxAge) {
+        trail->count = 0; return;
     }
-
-    float speed = (dt > 1e-5f) ? (tipDist / dt) : 0.0f;
-    bool shouldEmit = forceEmit || (speed >= trail->minSpeed);
-
-    // Push new control point if moving fast and has travelled sufficient arc distance
-    if (shouldEmit && (tipDist >= 0.020f || forceEmit)) {
-        WeaponTrail_PushNode(trail, worldBase, worldTip);
-        trail->prevBase = worldBase;
-        trail->prevTip  = worldTip;
+    float distSq = fmaxf(Vector3DistanceSqr(worldTip, prevTip), Vector3DistanceSqr(worldBase, prevBase));
+    if (!isfinite(distSq) || distSq > 2.2f*2.2f) { trail->count = 0; return; }
+    float minSpeed = isfinite(trail->minSpeed) ? fmaxf(0.0f, trail->minSpeed) : 1.5f;
+    float threshold = minSpeed * dt;
+    bool shouldEmit = forceEmit || distSq >= threshold*threshold;
+    // Force emission still requires real motion, preventing degenerate quads.
+    if (!shouldEmit || distSq < 1e-8f) return;
+    if (trail->count > 0) {
+        WeaponTrailPoint *head = &trail->points[0];
+        float travel = fmaxf(Vector3DistanceSqr(worldTip, head->tip), Vector3DistanceSqr(worldBase, head->base));
+        if (travel < (forceEmit ? 1e-8f : 0.020f*0.020f)) return;
+        // Never connect a newly active swing to a distant or stale ribbon.
+        if (travel > 2.2f*2.2f || (head->age > 0.10f && travel > 0.10f*0.10f)) trail->count = 0;
     }
-
-    // Age existing trail points
-    for (int i = 0; i < trail->count; ) {
-        trail->points[i].age += dt;
-        if (trail->points[i].age >= trail->maxAge) {
-            // Prune expired tail node
-            for (int j = i; j < trail->count - 1; j++) {
-                trail->points[j] = trail->points[j + 1];
-            }
-            trail->count--;
-        } else {
-            float normAge = trail->points[i].age / trail->maxAge;
-            trail->points[i].alpha = fmaxf(0.0f, 1.0f - normAge * normAge);
-            i++;
-        }
-    }
+    if (trail->count == 0) WeaponTrail_PushNode(trail, prevBase, prevTip, dt);
+    WeaponTrail_PushNode(trail, worldBase, worldTip, 0.0f);
 }
 
 void WeaponTrail_Fade(WeaponTrail *trail, float dt) {
-    if (!trail || trail->count == 0) return;
-
-    for (int i = 0; i < trail->count; ) {
-        trail->points[i].age += dt;
-        if (trail->points[i].age >= trail->maxAge) {
-            for (int j = i; j < trail->count - 1; j++) {
-                trail->points[j] = trail->points[j + 1];
-            }
-            trail->count--;
-        } else {
-            float normAge = trail->points[i].age / trail->maxAge;
-            trail->points[i].alpha = fmaxf(0.0f, 1.0f - normAge * normAge);
-            i++;
-        }
-    }
-
+    if (!trail || !isfinite(dt) || dt <= 0.0f) return;
+    WeaponTrail_Age(trail, dt);
     trail->hasPrev = false;
 }
 
-// -----------------------------------------------------------------------------
-// Rendering (Centripetal Catmull-Rom Spline Ribbon, Emission Additive Pass)
-// -----------------------------------------------------------------------------
-void WeaponTrail_Draw(const WeaponTrail *trail) {
-    if (!trail || !trail->enabled || trail->count < 2) return;
+void WeaponTrail_ReleaseResources(void) {
+    if (s_trailTex.id != 0) UnloadTexture(s_trailTex);
+    s_trailTex = (Texture2D){0};
+}
 
+// -----------------------------------------------------------------------------
+// Shared ribbon tessellation: evaluate the spline and envelope once, then reuse
+// the same cross sections for all three artistic layers.
+// -----------------------------------------------------------------------------
+#define TRAIL_MAX_SECTIONS ((WEAPON_TRAIL_MAX_POINTS - 1) * TRAIL_SUBDIVISIONS + 1)
+typedef struct {
+    Vector3 tip, base;
+    float v, alpha, bodyEnv, emissionEnv;
+} TrailSection;
+
+static Vector3 TrailSpline(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t) {
+    if (t <= 0.0f) return p1;
+    if (t >= 1.0f) return p2;
+    // Avoid zero knot intervals in external CatmullRom implementations.
+    if (Vector3DistanceSqr(p1, p2) < 1e-12f || Vector3DistanceSqr(p0, p1) < 1e-12f ||
+        Vector3DistanceSqr(p2, p3) < 1e-12f) {
+        // Extrapolate endpoint knots; if the central span is degenerate, use linear.
+        if (Vector3DistanceSqr(p1, p2) < 1e-12f) return Vector3Lerp(p1, p2, t);
+        if (Vector3DistanceSqr(p0, p1) < 1e-12f) p0 = Vector3Subtract(Vector3Scale(p1, 2.0f), p2);
+        if (Vector3DistanceSqr(p2, p3) < 1e-12f) p3 = Vector3Subtract(Vector3Scale(p2, 2.0f), p1);
+    }
+    Vector3 v = CatmullRom_Centripetal(p0, p1, p2, p3, t);
+    return Trail_FiniteVec(v) ? v : Vector3Lerp(p1, p2, t);
+}
+
+static int Trail_BuildSections(const WeaponTrail *trail, TrailSection *sections) {
+    int count = Trail_Count(trail);
+    if (count < 2) return 0;
+    for (int i = 0; i < count; ++i)
+        if (!Trail_FiniteVec(trail->points[i].base) || !Trail_FiniteVec(trail->points[i].tip) || !isfinite(trail->points[i].alpha)) return 0;
+    int spans = (count-1)*TRAIL_SUBDIVISIONS;
+    for (int j = 0; j <= spans; ++j) {
+        int i = j / TRAIL_SUBDIVISIONS;
+        float t = (float)(j % TRAIL_SUBDIVISIONS) / TRAIL_SUBDIVISIONS;
+        if (i == count-1) { --i; t = 1.0f; }
+        const WeaponTrailPoint *p0 = &trail->points[i > 0 ? i-1 : 0];
+        const WeaponTrailPoint *p1 = &trail->points[i], *p2 = &trail->points[i+1];
+        const WeaponTrailPoint *p3 = &trail->points[i+2 < count ? i+2 : count-1];
+        TrailSection *s = &sections[j];
+        s->tip = TrailSpline(p0->tip,p1->tip,p2->tip,p3->tip,t);
+        s->base = TrailSpline(p0->base,p1->base,p2->base,p3->base,t);
+        s->v = (float)j/(float)spans;
+        s->alpha = Clamp(p1->alpha+(p2->alpha-p1->alpha)*t,0.0f,1.0f);
+        float taper = s->v < 0.08f ? powf(s->v/0.08f,0.65f) : 1.0f;
+        s->bodyEnv = taper * powf(1.0f-s->v,0.75f);
+        s->emissionEnv = taper * powf(1.0f-s->v,0.70f);
+    }
+    return spans+1;
+}
+
+typedef struct { Vector3 tip, base; float v; Color color; } TrailDrawSection;
+static TrailDrawSection Trail_Layer(const TrailSection *s, Color tint, int layer) {
+    TrailDrawSection r = {s->tip,s->base,s->v,tint};
+    float env = layer == 0 ? s->bodyEnv : s->emissionEnv;
+    float gain = layer == 0 ? 150.0f/255.0f : (layer == 1 ? 0.38f : 0.90f);
+    if (layer == 1) r.tip = Vector3Add(r.tip,Vector3Scale(Vector3Subtract(r.tip,r.base),0.12f));
+    r.base = Vector3Lerp(r.tip,r.base,env*(layer == 0 ? 0.85f : 1.0f));
+    r.color.a = (unsigned char)Clamp(s->alpha*env*gain*tint.a,0.0f,255.0f);
+    return r;
+}
+static void Trail_Vertex(const TrailDrawSection *s, bool tip) {
+    Vector3 v = tip ? s->tip : s->base;
+    rlColor4ub(s->color.r,s->color.g,s->color.b,s->color.a);
+    rlTexCoord2f(tip ? 0.0f : 1.0f,s->v);
+    rlVertex3f(v.x,v.y,v.z);
+}
+static void Trail_DrawLayer(const TrailSection *sections,int n,Color tint,int layer) {
+    TrailDrawSection a = Trail_Layer(&sections[0],tint,layer);
+    for (int i = 1; i < n; ++i) {
+        TrailDrawSection b = Trail_Layer(&sections[i],tint,layer);
+        if (layer == 0) {
+            // Keep original body-pass winding and emission double-sided geometry.
+            Trail_Vertex(&a,true); Trail_Vertex(&a,false); Trail_Vertex(&b,false); Trail_Vertex(&b,true);
+        } else {
+            Trail_Vertex(&a,true); Trail_Vertex(&b,true); Trail_Vertex(&b,false); Trail_Vertex(&a,false);
+            Trail_Vertex(&a,false); Trail_Vertex(&b,false); Trail_Vertex(&b,true); Trail_Vertex(&a,true);
+        }
+        a = b;
+    }
+}
+
+void WeaponTrail_Draw(const WeaponTrail *trail) {
+    if (!trail || !trail->enabled || Trail_Count(trail) < 2) return;
+    TrailSection sections[TRAIL_MAX_SECTIONS];
+    int n = Trail_BuildSections(trail,sections);
+    if (n < 2) return;
     WeaponTrail_EnsureTexture();
     if (s_trailTex.id == 0) return;
-
-    // Pass 0 (Bright-BG BODY): Dark tempered steel/ink shadow carrier so blade arcs read clearly on daylight maps
-    {
-        VFXRenderScope bodyScope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, false);
-        rlSetTexture(s_trailTex.id);
-        rlBegin(RL_QUADS);
-        int count0 = trail->count;
-        for (int i = 0; i < count0 - 1; i++) {
-            int idx0 = (i > 0) ? (i - 1) : 0;
-            int idx1 = i;
-            int idx2 = i + 1;
-            int idx3 = (i + 2 < count0) ? (i + 2) : (count0 - 1);
-            float alpha1 = trail->points[idx1].alpha;
-            float alpha2 = trail->points[idx2].alpha;
-            for (int s = 0; s < TRAIL_SUBDIVISIONS; s++) {
-                float tA = (float)s / (float)TRAIL_SUBDIVISIONS;
-                float tB = (float)(s + 1) / (float)TRAIL_SUBDIVISIONS;
-                float globA = ((float)i + tA) / (float)(count0 - 1);
-                float globB = ((float)i + tB) / (float)(count0 - 1);
-                Vector3 sTipA  = CatmullRom_Centripetal(trail->points[idx0].tip,  trail->points[idx1].tip,  trail->points[idx2].tip,  trail->points[idx3].tip,  tA);
-                Vector3 sTipB  = CatmullRom_Centripetal(trail->points[idx0].tip,  trail->points[idx1].tip,  trail->points[idx2].tip,  trail->points[idx3].tip,  tB);
-                Vector3 sBaseA = CatmullRom_Centripetal(trail->points[idx0].base, trail->points[idx1].base, trail->points[idx2].base, trail->points[idx3].base, tA);
-                Vector3 sBaseB = CatmullRom_Centripetal(trail->points[idx0].base, trail->points[idx1].base, trail->points[idx2].base, trail->points[idx3].base, tB);
-                float headTaperA = (globA < 0.08f) ? powf(globA / 0.08f, 0.65f) : 1.0f;
-                float headTaperB = (globB < 0.08f) ? powf(globB / 0.08f, 0.65f) : 1.0f;
-                float envA = headTaperA * powf(1.0f - globA, 0.75f);
-                float envB = headTaperB * powf(1.0f - globB, 0.75f);
-                sBaseA = Vector3Lerp(sTipA, sBaseA, envA * 0.85f);
-                sBaseB = Vector3Lerp(sTipB, sBaseB, envB * 0.85f);
-                unsigned char aA = (unsigned char)(150.0f * (alpha1 + (alpha2 - alpha1) * tA) * envA);
-                unsigned char aB = (unsigned char)(150.0f * (alpha1 + (alpha2 - alpha1) * tB) * envB);
-                unsigned char dr = (unsigned char)(trail->glowColor.r * 0.14f);
-                unsigned char dg = (unsigned char)(trail->glowColor.g * 0.16f);
-                unsigned char db = (unsigned char)(trail->glowColor.b * 0.20f);
-                rlColor4ub(dr, dg, db, aA); rlTexCoord2f(0.0f, globA); rlVertex3f(sTipA.x, sTipA.y, sTipA.z);
-                rlColor4ub(dr, dg, db, aA); rlTexCoord2f(1.0f, globA); rlVertex3f(sBaseA.x, sBaseA.y, sBaseA.z);
-                rlColor4ub(dr, dg, db, aB); rlTexCoord2f(1.0f, globB); rlVertex3f(sBaseB.x, sBaseB.y, sBaseB.z);
-                rlColor4ub(dr, dg, db, aB); rlTexCoord2f(0.0f, globB); rlVertex3f(sTipB.x, sTipB.y, sTipB.z);
-            }
-        }
-        rlEnd();
-        rlSetTexture(0);
-        VFXRender_EndDraw(&bodyScope);
-    }
-
-    // Use Engine VFXRenderScope for atomic blend, depth-mask, and batch flushes
-    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION, VFX_SURFACE_ADDITIVE, false);
-
-    rlSetTexture(s_trailTex.id);
-    rlBegin(RL_QUADS);
-
-    int count = trail->count;
-
-    // ── PASS 1: Broad Luminous Aura (Soft Atmospheric Halo) ──────────────────
-    for (int i = 0; i < count - 1; i++) {
-        int idx0 = (i > 0) ? (i - 1) : 0;
-        int idx1 = i;
-        int idx2 = i + 1;
-        int idx3 = (i + 2 < count) ? (i + 2) : (count - 1);
-
-        Vector3 tip0  = trail->points[idx0].tip;
-        Vector3 tip1  = trail->points[idx1].tip;
-        Vector3 tip2  = trail->points[idx2].tip;
-        Vector3 tip3  = trail->points[idx3].tip;
-
-        Vector3 base0 = trail->points[idx0].base;
-        Vector3 base1 = trail->points[idx1].base;
-        Vector3 base2 = trail->points[idx2].base;
-        Vector3 base3 = trail->points[idx3].base;
-
-        float alpha1 = trail->points[idx1].alpha;
-        float alpha2 = trail->points[idx2].alpha;
-
-        for (int s = 0; s < TRAIL_SUBDIVISIONS; s++) {
-            float tA = (float)s / (float)TRAIL_SUBDIVISIONS;
-            float tB = (float)(s + 1) / (float)TRAIL_SUBDIVISIONS;
-
-            float globA = ((float)i + tA) / (float)(count - 1);
-            float globB = ((float)i + tB) / (float)(count - 1);
-
-            // Centripetal spline interpolation across blade endpoints
-            Vector3 sTipA  = CatmullRom_Centripetal(tip0, tip1, tip2, tip3, tA);
-            Vector3 sTipB  = CatmullRom_Centripetal(tip0, tip1, tip2, tip3, tB);
-            Vector3 sBaseA = CatmullRom_Centripetal(base0, base1, base2, base3, tA);
-            Vector3 sBaseB = CatmullRom_Centripetal(base0, base1, base2, base3, tB);
-
-            // Envelope: needle sharp at head, smooth dissipation at tail
-            float headTaperA = (globA < 0.08f) ? powf(globA / 0.08f, 0.65f) : 1.0f;
-            float headTaperB = (globB < 0.08f) ? powf(globB / 0.08f, 0.65f) : 1.0f;
-            float tailTaperA = powf(1.0f - globA, 0.70f);
-            float tailTaperB = powf(1.0f - globB, 0.70f);
-
-            float widthEnvA = headTaperA * tailTaperA;
-            float widthEnvB = headTaperB * tailTaperB;
-
-            // Halo expands 12% beyond blade tip for luminous rim
-            sTipA = Vector3Add(sTipA, Vector3Scale(Vector3Subtract(sTipA, sBaseA), 0.12f));
-            sTipB = Vector3Add(sTipB, Vector3Scale(Vector3Subtract(sTipB, sBaseB), 0.12f));
-
-            // Base tapers inward towards tip based on width envelope
-            sBaseA = Vector3Lerp(sTipA, sBaseA, widthEnvA);
-            sBaseB = Vector3Lerp(sTipB, sBaseB, widthEnvB);
-
-            float aA = (alpha1 + tA * (alpha2 - alpha1)) * 0.38f * widthEnvA;
-            float aB = (alpha1 + tB * (alpha2 - alpha1)) * 0.38f * widthEnvB;
-
-            Color cA = (Color){
-                trail->glowColor.r, trail->glowColor.g, trail->glowColor.b,
-                (unsigned char)(aA * 255.0f)
-            };
-            Color cB = (Color){
-                trail->glowColor.r, trail->glowColor.g, trail->glowColor.b,
-                (unsigned char)(aB * 255.0f)
-            };
-
-            // Front Face (u=0 at Tip, u=1 at Base)
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(0.0f, globA); rlVertex3f(sTipA.x, sTipA.y, sTipA.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(0.0f, globB); rlVertex3f(sTipB.x, sTipB.y, sTipB.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(1.0f, globB); rlVertex3f(sBaseB.x, sBaseB.y, sBaseB.z);
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(1.0f, globA); rlVertex3f(sBaseA.x, sBaseA.y, sBaseA.z);
-
-            // Back Face
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(1.0f, globA); rlVertex3f(sBaseA.x, sBaseA.y, sBaseA.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(1.0f, globB); rlVertex3f(sBaseB.x, sBaseB.y, sBaseB.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(0.0f, globB); rlVertex3f(sTipB.x, sTipB.y, sTipB.z);
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(0.0f, globA); rlVertex3f(sTipA.x, sTipA.y, sTipA.z);
-        }
-    }
-
-    // ── PASS 2: White-Hot Razor Cutting Core ─────────────────────────────────
-    for (int i = 0; i < count - 1; i++) {
-        int idx0 = (i > 0) ? (i - 1) : 0;
-        int idx1 = i;
-        int idx2 = i + 1;
-        int idx3 = (i + 2 < count) ? (i + 2) : (count - 1);
-
-        Vector3 tip0  = trail->points[idx0].tip;
-        Vector3 tip1  = trail->points[idx1].tip;
-        Vector3 tip2  = trail->points[idx2].tip;
-        Vector3 tip3  = trail->points[idx3].tip;
-
-        Vector3 base0 = trail->points[idx0].base;
-        Vector3 base1 = trail->points[idx1].base;
-        Vector3 base2 = trail->points[idx2].base;
-        Vector3 base3 = trail->points[idx3].base;
-
-        float alpha1 = trail->points[idx1].alpha;
-        float alpha2 = trail->points[idx2].alpha;
-
-        for (int s = 0; s < TRAIL_SUBDIVISIONS; s++) {
-            float tA = (float)s / (float)TRAIL_SUBDIVISIONS;
-            float tB = (float)(s + 1) / (float)TRAIL_SUBDIVISIONS;
-
-            float globA = ((float)i + tA) / (float)(count - 1);
-            float globB = ((float)i + tB) / (float)(count - 1);
-
-            Vector3 sTipA  = CatmullRom_Centripetal(tip0, tip1, tip2, tip3, tA);
-            Vector3 sTipB  = CatmullRom_Centripetal(tip0, tip1, tip2, tip3, tB);
-            Vector3 sBaseA = CatmullRom_Centripetal(base0, base1, base2, base3, tA);
-            Vector3 sBaseB = CatmullRom_Centripetal(base0, base1, base2, base3, tB);
-
-            float headTaperA = (globA < 0.08f) ? powf(globA / 0.08f, 0.65f) : 1.0f;
-            float headTaperB = (globB < 0.08f) ? powf(globB / 0.08f, 0.65f) : 1.0f;
-            float tailTaperA = powf(1.0f - globA, 0.70f);
-            float tailTaperB = powf(1.0f - globB, 0.70f);
-
-            float widthEnvA = headTaperA * tailTaperA;
-            float widthEnvB = headTaperB * tailTaperB;
-
-            sBaseA = Vector3Lerp(sTipA, sBaseA, widthEnvA);
-            sBaseB = Vector3Lerp(sTipB, sBaseB, widthEnvB);
-
-            float aA = (alpha1 + tA * (alpha2 - alpha1)) * 0.90f * widthEnvA;
-            float aB = (alpha1 + tB * (alpha2 - alpha1)) * 0.90f * widthEnvB;
-
-            Color cA = (Color){
-                trail->coreColor.r, trail->coreColor.g, trail->coreColor.b,
-                (unsigned char)(aA * 255.0f)
-            };
-            Color cB = (Color){
-                trail->coreColor.r, trail->coreColor.g, trail->coreColor.b,
-                (unsigned char)(aB * 255.0f)
-            };
-
-            // Front Face
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(0.0f, globA); rlVertex3f(sTipA.x, sTipA.y, sTipA.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(0.0f, globB); rlVertex3f(sTipB.x, sTipB.y, sTipB.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(1.0f, globB); rlVertex3f(sBaseB.x, sBaseB.y, sBaseB.z);
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(1.0f, globA); rlVertex3f(sBaseA.x, sBaseA.y, sBaseA.z);
-
-            // Back Face
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(1.0f, globA); rlVertex3f(sBaseA.x, sBaseA.y, sBaseA.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(1.0f, globB); rlVertex3f(sBaseB.x, sBaseB.y, sBaseB.z);
-            rlColor4ub(cB.r, cB.g, cB.b, cB.a); rlTexCoord2f(0.0f, globB); rlVertex3f(sTipB.x, sTipB.y, sTipB.z);
-            rlColor4ub(cA.r, cA.g, cA.b, cA.a); rlTexCoord2f(0.0f, globA); rlVertex3f(sTipA.x, sTipA.y, sTipA.z);
-        }
-    }
-
-    rlEnd();
-    rlSetTexture(0);
-
-    VFXRender_EndDraw(&scope);
+    Color body = {(unsigned char)(trail->glowColor.r*0.14f),(unsigned char)(trail->glowColor.g*0.16f),
+                  (unsigned char)(trail->glowColor.b*0.20f),trail->glowColor.a};
+    VFXRenderScope bodyScope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY,VFX_SURFACE_ALPHA,false);
+    rlSetTexture(s_trailTex.id); rlBegin(RL_QUADS);
+    Trail_DrawLayer(sections,n,body,0);
+    rlEnd(); rlSetTexture(0); VFXRender_EndDraw(&bodyScope);
+    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION,VFX_SURFACE_ADDITIVE,false);
+    rlSetTexture(s_trailTex.id); rlBegin(RL_QUADS);
+    Trail_DrawLayer(sections,n,trail->glowColor,1);
+    Trail_DrawLayer(sections,n,trail->coreColor,2);
+    rlEnd(); rlSetTexture(0); VFXRender_EndDraw(&scope);
 }

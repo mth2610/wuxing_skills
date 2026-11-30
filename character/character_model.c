@@ -11,24 +11,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdint.h>
+#include <limits.h>
 
 #define ANIM_FPS 60.0f
 #define CHAR_MAX_TOTAL_ANIMATIONS 256
 #define CHAR_MAX_SKIN_BONES 128
 #define CHAR_SKIN_CACHE_SLOTS 32
 
+// A cache entry describes the actual uploaded pose, not just its integer frame.
+// Render-thread only; source models and their immutable buffers remain RM-owned.
 typedef struct
 {
     const Mesh *meshesPtr;
-    int animIndex;
-    int frame;
-    unsigned int deflateMask;
-    unsigned int clothStamp;
-    unsigned int lastUseSeq;
+    const Matrix *boneMatrices;
+    const SpringBoneSystem *spring;
+    int animIndex, prevAnimIndex, prevFrame;
+    float frame, crossAlpha;
+    unsigned int deflateMask, clothStamp;
+    bool oneShot;
+    uint64_t lastUseSeq;
 } SkinCacheEntry;
 
 static SkinCacheEntry s_skinCache[CHAR_SKIN_CACHE_SLOTS];
-static unsigned int s_skinCacheSeq = 0;
+static uint64_t s_skinCacheSeq;
 
 static void SkinCache_InvalidateAll(void)
 {
@@ -36,67 +42,61 @@ static void SkinCache_InvalidateAll(void)
     s_skinCacheSeq = 0;
 }
 
-static bool SkinCache_IsHit(const Mesh *meshesPtr, int animIndex, int frame, unsigned int deflateMask, unsigned int clothStamp)
+static void SkinCache_InvalidateMesh(const Mesh *meshes)
 {
-    if (!meshesPtr)
-        return false;
-    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; i++)
+    if (!meshes) return;
+    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
+        if (s_skinCache[i].meshesPtr == meshes)
+            s_skinCache[i] = (SkinCacheEntry){0};
+}
+
+static bool SkinCache_IsHit(const SkinCacheEntry *key)
+{
+    if (!key->meshesPtr) return false;
+    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
     {
-        if (s_skinCache[i].meshesPtr == meshesPtr)
+        SkinCacheEntry *e = &s_skinCache[i];
+        if (e->meshesPtr != key->meshesPtr) continue;
+        if (e->boneMatrices == key->boneMatrices && e->spring == key->spring &&
+            e->animIndex == key->animIndex && e->frame == key->frame &&
+            e->prevAnimIndex == key->prevAnimIndex && e->prevFrame == key->prevFrame &&
+            e->crossAlpha == key->crossAlpha && e->oneShot == key->oneShot &&
+            e->deflateMask == key->deflateMask && e->clothStamp == key->clothStamp)
         {
-            if (s_skinCache[i].animIndex == animIndex &&
-                s_skinCache[i].frame == frame &&
-                s_skinCache[i].deflateMask == deflateMask &&
-                s_skinCache[i].clothStamp == clothStamp)
-            {
-                s_skinCache[i].lastUseSeq = ++s_skinCacheSeq;
-                return true;
-            }
-            return false;
+            e->lastUseSeq = ++s_skinCacheSeq;
+            return true;
         }
+        return false;
     }
     return false;
 }
 
-static void SkinCache_Store(const Mesh *meshesPtr, int animIndex, int frame, unsigned int deflateMask, unsigned int clothStamp)
+static void SkinCache_Store(const SkinCacheEntry *key)
 {
-    if (!meshesPtr)
-        return;
-    int target = -1;
-    unsigned int oldestSeq = 0xFFFFFFFFu;
-    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; i++)
+    if (!key->meshesPtr) return;
+    int target = 0, empty = -1;
+    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
     {
-        if (s_skinCache[i].meshesPtr == meshesPtr)
+        if (s_skinCache[i].meshesPtr == key->meshesPtr)
         {
             target = i;
+            empty = -1;
             break;
         }
-        if (s_skinCache[i].meshesPtr == NULL)
-        {
-            target = i;
-            break;
-        }
-        if (s_skinCache[i].lastUseSeq < oldestSeq)
-        {
-            oldestSeq = s_skinCache[i].lastUseSeq;
-            target = i;
-        }
+        if (!s_skinCache[i].meshesPtr && empty < 0) empty = i;
+        if (s_skinCache[i].lastUseSeq < s_skinCache[target].lastUseSeq) target = i;
     }
-    if (target >= 0)
-    {
-        s_skinCache[target].meshesPtr = meshesPtr;
-        s_skinCache[target].animIndex = animIndex;
-        s_skinCache[target].frame = frame;
-        s_skinCache[target].deflateMask = deflateMask;
-        s_skinCache[target].clothStamp = clothStamp;
-        s_skinCache[target].lastUseSeq = ++s_skinCacheSeq;
-    }
+    if (empty >= 0) target = empty;
+    s_skinCache[target] = *key;
+    s_skinCache[target].lastUseSeq = ++s_skinCacheSeq;
 }
 
 static Model s_model;
 static ModelAnimation s_animPool[CHAR_MAX_TOTAL_ANIMATIONS];
 static ModelAnimation *s_animations = s_animPool;
 static int s_animCount = 0;
+static bool s_animFromBank[CHAR_MAX_TOTAL_ANIMATIONS];
+static char s_animLowerNames[CHAR_MAX_TOTAL_ANIMATIONS][64];
 static bool s_loaded = false;
 
 static MeshAdjacency s_charAdjacency;
@@ -175,7 +175,9 @@ static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
 static void ToLowerCopy(char *dst, const char *src, int maxLen)
 {
     int i = 0;
-    for (; src[i] != '\0' && i < maxLen - 1; i++)
+    if (!dst || maxLen <= 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    for (; i < maxLen - 1 && src[i] != '\0'; i++)
     {
         dst[i] = (char)tolower((unsigned char)src[i]);
     }
@@ -217,7 +219,9 @@ static void LoadAnimManifest(const char *manifestPath)
     if (!text)
         return;
 
-    int textLen = (int)strlen(text);
+    size_t textSize = strlen(text);
+    if (textSize >= INT_MAX) { UnloadFileText(text); return; }
+    int textLen = (int)textSize;
     char *lowerText = (char *)malloc((size_t)textLen + 1);
     if (!lowerText)
     {
@@ -290,182 +294,183 @@ static void LoadAnimManifest(const char *manifestPath)
 static char s_bankBoneNames[CHAR_MAX_SKIN_BONES][32];
 static int s_bankBoneCount = 0;
 
-// Reads skins[0].joints -> nodes[j].name directly from a .glb file's JSON chunk.
-// Works on desktop & Android APK assets via LoadFileData, and keeps FindAnimBoneIndexByName
-// immune to joint-order differences between player.glb, body GLBs, and humanoid_anims.glb.
+// Small bounded JSON reader used only during loading. No reads beyond the GLB chunk.
+static const char *JsonSpace(const char *p, const char *end)
+{
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    return p;
+}
+
+static const char *JsonStringEnd(const char *p, const char *end)
+{
+    if (p >= end || *p++ != '"') return NULL;
+    while (p < end)
+    {
+        unsigned char c = (unsigned char)*p++;
+        if (c == '"') return p;
+        if (c < 0x20) return NULL;
+        if (c == '\\') { if (p >= end) return NULL; ++p; }
+    }
+    return NULL;
+}
+
+static const char *JsonSkip(const char *p, const char *end, unsigned depth)
+{
+    p = JsonSpace(p, end);
+    if (p >= end || depth > 64) return NULL;
+    if (*p == '"') return JsonStringEnd(p, end);
+    if (*p == '{' || *p == '[')
+    {
+        bool object = *p == '{';
+        char close = object ? '}' : ']';
+        p = JsonSpace(p + 1, end);
+        if (p < end && *p == close) return p + 1;
+        for (;;)
+        {
+            if (object)
+            {
+                p = JsonStringEnd(p, end);
+                if (!p) return NULL;
+                p = JsonSpace(p, end);
+                if (p >= end || *p++ != ':') return NULL;
+            }
+            p = JsonSkip(p, end, depth + 1);
+            if (!p) return NULL;
+            p = JsonSpace(p, end);
+            if (p >= end) return NULL;
+            if (*p == close) return p + 1;
+            if (*p++ != ',') return NULL;
+            p = JsonSpace(p, end);
+        }
+    }
+    const char *start = p;
+    while (p < end && !isspace((unsigned char)*p) && *p != ',' && *p != ']' && *p != '}') ++p;
+    return p != start ? p : NULL;
+}
+
+static const char *JsonMember(const char *p, const char *end, const char *name)
+{
+    if (!p) return NULL;
+    p = JsonSpace(p, end);
+    if (p >= end || *p++ != '{') return NULL;
+    size_t len = strlen(name);
+    for (;;)
+    {
+        p = JsonSpace(p, end);
+        const char *keyEnd = JsonStringEnd(p, end);
+        if (!keyEnd) return NULL;
+        bool match = (size_t)(keyEnd - p) == len + 2 && memcmp(p + 1, name, len) == 0;
+        p = JsonSpace(keyEnd, end);
+        if (p >= end || *p++ != ':') return NULL;
+        p = JsonSpace(p, end);
+        if (match) return p < end ? p : NULL;
+        p = JsonSkip(p, end, 0);
+        if (!p) return NULL;
+        p = JsonSpace(p, end);
+        if (p >= end || *p++ != ',') return NULL;
+    }
+}
+
+static uint32_t ReadLE32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static int LoadGlbSkinBoneNames(const char *glbPath, char outNames[CHAR_MAX_SKIN_BONES][32])
 {
-    if (!glbPath || glbPath[0] == '\0')
-        return 0;
-
-    int fileSize = 0;
+    if (!glbPath || !*glbPath) return 0;
+    int fileSize = 0, count = 0;
     unsigned char *raw = LoadFileData(glbPath, &fileSize);
-    if (!raw || fileSize < 28)
-    {
-        if (raw)
-            UnloadFileData(raw);
-        return 0;
-    }
+    if (!raw) return 0;
+    if (fileSize < 20 || ReadLE32(raw) != 0x46546C67u || ReadLE32(raw + 4) != 2u ||
+        ReadLE32(raw + 8) != (uint32_t)fileSize || ReadLE32(raw + 16) != 0x4E4F534Au ||
+        ReadLE32(raw + 12) > (uint32_t)(fileSize - 20)) goto done;
 
-    unsigned int magic = (unsigned int)raw[0] | ((unsigned int)raw[1] << 8) |
-                         ((unsigned int)raw[2] << 16) | ((unsigned int)raw[3] << 24);
-    unsigned int jsonLen = (unsigned int)raw[12] | ((unsigned int)raw[13] << 8) |
-                           ((unsigned int)raw[14] << 16) | ((unsigned int)raw[15] << 24);
-    unsigned int chunkType = (unsigned int)raw[16] | ((unsigned int)raw[17] << 8) |
-                             ((unsigned int)raw[18] << 16) | ((unsigned int)raw[19] << 24);
-    if (magic != 0x46546C67u || chunkType != 0x4E4F534Au || (int)(20u + jsonLen) > fileSize)
-    {
-        UnloadFileData(raw);
-        return 0;
-    }
+    const char *js = (const char *)(raw + 20), *end = js + ReadLE32(raw + 12);
+    const char *skins = JsonMember(js, end, "skins");
+    const char *nodes = JsonMember(js, end, "nodes");
+    if (!skins || !nodes || *skins != '[' || *nodes != '[') goto done;
+    const char *joints = JsonMember(skins + 1, end, "joints");
+    if (!joints || *joints++ != '[') goto done;
 
-    const char *js = (const char *)(raw + 20);
-    const char *jsEnd = js + jsonLen;
-
-    static char nodeNames[256][32];
-    int nodeCount = 0;
-    const char *pNodes = NULL;
-    for (const char *p = js; p + 8 < jsEnd; p++)
+    // Store only the joint indices: nodes outside the skin can be arbitrarily numerous.
+    int ids[CHAR_MAX_SKIN_BONES];
+    int n = 0;
+    const char *q = JsonSpace(joints, end);
+    while (q < end && *q != ']')
     {
-        if (memcmp(p, "\"nodes\"", 7) == 0)
+        if (n >= CHAR_MAX_SKIN_BONES || *q < '0' || *q > '9') goto done;
+        int id = 0;
+        while (q < end && *q >= '0' && *q <= '9')
         {
-            const char *q = p + 7;
-            while (q < jsEnd && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n' || *q == ':'))
-                q++;
-            if (q < jsEnd && *q == '[')
-            {
-                // Skip scenes[i].nodes ([0, ...]) — top-level glTF "nodes" array starts with '{'
-                const char *r = q + 1;
-                while (r < jsEnd && (*r == ' ' || *r == '\t' || *r == '\r' || *r == '\n'))
-                    r++;
-                if (r < jsEnd && *r == '{')
-                {
-                    pNodes = r;
-                    break;
-                }
-            }
+            int digit = *q++ - '0';
+            if (id > (INT_MAX - digit) / 10) goto done;
+            id = id * 10 + digit;
         }
+        ids[n++] = id;
+        q = JsonSpace(q, end);
+        if (q >= end) goto done;
+        if (*q == ']') break;
+        if (*q++ != ',') goto done;
+        q = JsonSpace(q, end);
+        if (q >= end || *q == ']') goto done;
     }
-
-    if (pNodes)
+    if (q >= end || n == 0) goto done;
+    memset(outNames, 0, CHAR_MAX_SKIN_BONES * sizeof(outNames[0]));
+    int nodeId = 0, found = 0;
+    q = JsonSpace(nodes + 1, end);
+    while (q < end && *q != ']' && found < n)
     {
-        const char *p = pNodes;
-        while (p < jsEnd && *p != ']' && nodeCount < 256)
+        const char *nodeEnd = JsonSkip(q, end, 0);
+        if (!nodeEnd || *q != '{') goto done;
+        for (int i = 0; i < n; ++i)
         {
-            while (p < jsEnd && *p != '{' && *p != ']')
-                p++;
-            if (p >= jsEnd || *p == ']')
-                break;
-            const char *objStart = p;
-            int depth = 0;
-            bool inStr = false;
-            while (p < jsEnd)
-            {
-                char ch = *p++;
-                if (ch == '"' && (p - 2 < objStart || *(p - 2) != '\\'))
-                    inStr = !inStr;
-                else if (!inStr)
-                {
-                    if (ch == '{')
-                        depth++;
-                    else if (ch == '}' && --depth == 0)
-                        break;
-                }
-            }
-            const char *objEnd = p;
-            nodeNames[nodeCount][0] = '\0';
-            int d2 = 0;
-            bool s2 = false;
-            for (const char *k = objStart; k + 6 < objEnd; k++)
-            {
-                char ch = *k;
-                if (ch == '"' && (k == objStart || *(k - 1) != '\\'))
-                {
-                    if (!s2 && d2 == 1 && memcmp(k, "\"name\"", 6) == 0)
-                    {
-                        const char *v = k + 6;
-                        while (v < objEnd && (*v == ' ' || *v == '\t' || *v == ':'))
-                            v++;
-                        if (v < objEnd && *v == '"')
-                        {
-                            v++;
-                            int n = 0;
-                            while (v < objEnd && *v != '"' && n < 31)
-                                nodeNames[nodeCount][n++] = *v++;
-                            nodeNames[nodeCount][n] = '\0';
-                            break;
-                        }
-                    }
-                    s2 = !s2;
-                }
-                else if (!s2)
-                {
-                    if (ch == '{')
-                        d2++;
-                    else if (ch == '}')
-                        d2--;
-                }
-            }
-            nodeCount++;
+            if (ids[i] != nodeId) continue;
+            const char *name = JsonMember(q, nodeEnd, "name");
+            const char *nameEnd = name ? JsonStringEnd(name, nodeEnd) : NULL;
+            if (!nameEnd) goto done;
+            // Engine bone names are fixed-size, ordinary UTF-8 strings. Do not guess
+            // escaped or truncated names (which could alias a different bone).
+            size_t len = (size_t)(nameEnd - name - 2);
+            if (len == 0 || len >= sizeof(outNames[i]) || memchr(name + 1, '\\', len)) goto done;
+            memcpy(outNames[i], name + 1, len);
+            ++found;
         }
+        q = JsonSpace(nodeEnd, end);
+        if (q >= end || *q == ']') break;
+        if (*q++ != ',' || nodeId == INT_MAX) goto done;
+        q = JsonSpace(q, end);
+        ++nodeId;
     }
-
-    int count = 0;
-    const char *pSkins = NULL;
-    for (const char *p = js; p + 8 < jsEnd; p++)
-    {
-        if (memcmp(p, "\"skins\"", 7) == 0)
-        {
-            pSkins = p + 7;
-            break;
-        }
-    }
-    if (pSkins)
-    {
-        const char *pJoints = NULL;
-        for (const char *p = pSkins; p + 9 < jsEnd; p++)
-        {
-            if (memcmp(p, "\"joints\"", 8) == 0)
-            {
-                const char *q = p + 8;
-                while (q < jsEnd && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n' || *q == ':'))
-                    q++;
-                if (q < jsEnd && *q == '[')
-                {
-                    pJoints = q + 1;
-                    break;
-                }
-            }
-        }
-        if (pJoints)
-        {
-            const char *p = pJoints;
-            while (p < jsEnd && *p != ']' && count < CHAR_MAX_SKIN_BONES)
-            {
-                while (p < jsEnd && (*p < '0' || *p > '9') && *p != ']')
-                    p++;
-                if (p >= jsEnd || *p == ']')
-                    break;
-                int nid = 0;
-                while (p < jsEnd && *p >= '0' && *p <= '9')
-                    nid = nid * 10 + (*p++ - '0');
-                if (nid >= 0 && nid < nodeCount)
-                    strncpy(outNames[count], nodeNames[nid], 31);
-                else
-                    outNames[count][0] = '\0';
-                outNames[count][31] = '\0';
-                count++;
-            }
-        }
-    }
-
+    if (found == n) count = n;
+done:
     UnloadFileData(raw);
     return count;
+}
+
+static bool AnimIsUsable(const ModelAnimation *a)
+{
+    if (!a || a->boneCount <= 0 || a->keyframeCount <= 0 || !a->keyframePoses) return false;
+    for (int i = 0; i < a->keyframeCount; ++i)
+        if (!a->keyframePoses[i]) return false;
+    return true;
+}
+
+static void RegisterAnimation(const ModelAnimation *a, bool fromBank)
+{
+    if (s_animCount >= CHAR_MAX_TOTAL_ANIMATIONS || !AnimIsUsable(a)) return;
+    s_animPool[s_animCount] = *a;
+    s_animFromBank[s_animCount] = fromBank;
+    ToLowerCopy(s_animLowerNames[s_animCount], a->name, sizeof(s_animLowerNames[0]));
+    ++s_animCount;
 }
 
 bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
 {
     s_loaded = false;
+    SkinCache_InvalidateAll();
+    s_animCount = 0;
+    s_bankBoneCount = 0;
     s_charAdjacencyBuilt = false;
 
     for (int i = 0; i < CHAR_ANIM_COUNT; i++)
@@ -477,8 +482,9 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
         }
     }
 
+    if (!meshPath || !*meshPath) return false;
     s_model = ResourceManager_LoadModel(meshPath);
-    if (s_model.meshCount == 0)
+    if (s_model.meshCount <= 0 || !s_model.meshes)
     {
         return false;
     }
@@ -494,7 +500,7 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     {
         for (int i = 0; i < embCount && s_animCount < CHAR_MAX_TOTAL_ANIMATIONS; i++)
         {
-            s_animPool[s_animCount++] = embAnims[i];
+            RegisterAnimation(&embAnims[i], false);
         }
     }
 
@@ -511,6 +517,8 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
                      (s_bankBoneCount > 1) ? s_bankBoneNames[1] : "-",
                      (s_bankBoneCount > 2) ? s_bankBoneNames[2] : "-");
         }
+        if (s_bankBoneCount == 0)
+            TraceLog(LOG_WARNING, "CHARACTER_MODEL: Bank joint names unavailable; using legacy model-order fallback");
         int bankCount = 0;
         ModelAnimation *bankAnims = ResourceManager_LoadModelAnimations(animBankPath, &bankCount);
         if (bankAnims && bankCount > 0)
@@ -528,7 +536,12 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
                 }
                 if (!exists)
                 {
-                    s_animPool[s_animCount++] = bankAnims[i];
+                    if (s_bankBoneCount > 0 && bankAnims[i].boneCount != s_bankBoneCount)
+                    {
+                        TraceLog(LOG_WARNING, "CHARACTER_MODEL: Skip bank clip %s: joint count differs from parsed skin", bankAnims[i].name);
+                        continue;
+                    }
+                    RegisterAnimation(&bankAnims[i], true);
                 }
             }
         }
@@ -557,8 +570,7 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     {
         for (int a = 0; a < s_animCount; a++)
         {
-            char lowerName[64];
-            ToLowerCopy(lowerName, s_animations[a].name, sizeof(lowerName));
+            const char *lowerName = s_animLowerNames[a];
 
             for (int k = 0; k < 6 && s_keywords[slot][k] != NULL; k++)
             {
@@ -743,75 +755,93 @@ static CharacterAnimSlot InferSlotForAnimIndex(int animIdx, CharacterAnimSlot fa
     return fallback;
 }
 
+static void AdvanceLoop(CharacterAnimState *state, int count, double advance)
+{
+    if (count <= 0) { state->frame = 0; state->frameTimer = 0.0f; return; }
+    double phase = fmod(advance, (double)count);
+    if (phase < 0.0) phase += count;
+    state->frame = (int)phase;
+    state->frameTimer = (float)(phase - state->frame);
+    // A float rounding to 1 must not leave the state outside its invariant.
+    if (state->frameTimer >= 1.0f)
+    {
+        state->frame = (state->frame + 1) % count;
+        state->frameTimer = 0.0f;
+    }
+}
+
 void CharacterModel_UpdateLocomotion(CharacterAnimState *state, float dt, CharacterAnimSlot baseSlot)
 {
-    if (!state || !s_loaded)
-        return;
-
-    if (baseSlot < 0 || baseSlot >= CHAR_ANIM_COUNT)
-        baseSlot = CHAR_ANIM_IDLE;
+    if (!state || !s_loaded || !isfinite(dt) || dt < 0.0f) return;
+    if (baseSlot < 0 || baseSlot >= CHAR_ANIM_COUNT) baseSlot = CHAR_ANIM_IDLE;
 
     if (state->prevAnimIndex >= 0 && state->blendDuration > 0.0f)
     {
         state->blendTimer += dt;
         if (state->blendTimer >= state->blendDuration)
-        {
-            state->prevAnimIndex = -1;
-            state->blendTimer = 0.0f;
-            state->blendDuration = 0.0f;
-        }
+            CharacterModel_BeginBlend(state, -1, 0, 0.0f);
     }
 
-    if (!state->oneShotActive)
+    int baseAnim = s_slots[baseSlot].count > 0 ? s_slots[baseSlot].indices[0] : -1;
+    if (baseAnim < 0 && s_slots[CHAR_ANIM_IDLE].count > 0)
+        baseAnim = s_slots[CHAR_ANIM_IDLE].indices[0];
+    if (!state->oneShotActive && (baseSlot != state->currentSlot ||
+        state->activeAnimIndex < 0 || state->activeAnimIndex >= s_animCount))
     {
-        if (baseSlot != state->currentSlot)
+        int old = state->activeAnimIndex;
+        if (old != baseAnim)
         {
-            int oldAnim = state->activeAnimIndex;
-            int oldFrame = state->frame;
-            int nextAnim = (s_slots[baseSlot].count > 0) ? s_slots[baseSlot].indices[0] : -1;
-            if (oldAnim >= 0 && nextAnim >= 0 && oldAnim != nextAnim)
-                CharacterModel_BeginBlend(state, oldAnim, oldFrame, 0.10f);
-            state->currentSlot = baseSlot;
-            state->activeVariant = 0;
-            state->activeAnimIndex = nextAnim;
+            CharacterModel_BeginBlend(state, old, state->frame, baseAnim >= 0 ? 0.10f : 0.0f);
             state->frame = 0;
             state->frameTimer = 0.0f;
         }
+        state->currentSlot = baseSlot;
+        state->activeVariant = 0;
+        state->activeAnimIndex = baseAnim;
     }
 
-    int animIdx = state->activeAnimIndex;
-    if (animIdx < 0 || animIdx >= s_animCount)
-        return;
-
-    int frameCount = s_animations[animIdx].keyframeCount;
-    float speed = state->oneShotActive ? state->oneShotSpeed : 1.0f;
-
-    state->frameTimer += dt * ANIM_FPS * speed;
-    while (state->frameTimer >= 1.0f)
+    int idx = state->activeAnimIndex;
+    if (idx < 0 || idx >= s_animCount) return;
+    int count = s_animations[idx].keyframeCount;
+    if (count <= 0) return;
+    if (state->frame < 0 || state->frame >= count) state->frame = 0;
+    if (!isfinite(state->frameTimer) || state->frameTimer < 0.0f || state->frameTimer >= 1.0f)
+        state->frameTimer = 0.0f;
+    double phase = (double)state->frame + state->frameTimer;
+    if (!state->oneShotActive)
     {
-        state->frameTimer -= 1.0f;
-        state->frame++;
-        if (state->frame >= frameCount)
-        {
-            if (state->oneShotActive)
-            {
-                int oldAnim = state->activeAnimIndex;
-                int oldFrame = (frameCount > 0) ? (frameCount - 1) : 0;
-                int nextAnim = (s_slots[baseSlot].count > 0) ? s_slots[baseSlot].indices[0] : -1;
-                if (oldAnim >= 0 && nextAnim >= 0 && oldAnim != nextAnim)
-                    CharacterModel_BeginBlend(state, oldAnim, oldFrame, 0.11f);
-                state->oneShotActive = false;
-                state->currentSlot = baseSlot;
-                state->activeVariant = 0;
-                state->activeAnimIndex = nextAnim;
-                state->frame = 0;
-            }
-            else
-            {
-                state->frame = 0; // loop
-            }
-        }
+        AdvanceLoop(state, count, phase + (double)dt * ANIM_FPS);
+        return;
     }
+    double speed = state->oneShotSpeed;
+    if (!isfinite(speed) || speed <= 0.0) speed = 1.0;
+    double rate = ANIM_FPS * speed;
+    double remaining = (count - phase) / rate;
+    if ((double)dt < remaining)
+    {
+        double next = phase + (double)dt * rate;
+        state->frame = next < count ? (int)next : count - 1;
+        state->frameTimer = (float)(next - state->frame);
+        if (state->frameTimer >= 1.0f) state->frameTimer = 0.99999994f;
+        return;
+    }
+
+    double leftover = (double)dt - remaining;
+    CharacterModel_BeginBlend(state, idx, count - 1, baseAnim >= 0 && baseAnim != idx ? 0.11f : 0.0f);
+    if (state->prevAnimIndex >= 0)
+    {
+        if (leftover >= state->blendDuration) CharacterModel_BeginBlend(state, -1, 0, 0.0f);
+        else state->blendTimer = (float)leftover;
+    }
+    state->oneShotActive = false;
+    state->oneShotSpeed = 1.0f;
+    state->currentSlot = baseSlot;
+    state->activeVariant = 0;
+    state->activeAnimIndex = baseAnim;
+    state->frame = 0;
+    state->frameTimer = 0.0f;
+    if (baseAnim >= 0 && baseAnim < s_animCount)
+        AdvanceLoop(state, s_animations[baseAnim].keyframeCount, leftover * ANIM_FPS);
 }
 
 void CharacterModel_Update(CharacterAnimState *state, float dt, bool isMoving)
@@ -854,7 +884,7 @@ void CharacterModel_TriggerVariantTimed(CharacterAnimState *state, CharacterAnim
         return;
 
     float speed = 1.0f;
-    if (seconds > 0.0f)
+    if (isfinite(seconds) && seconds > 0.0f)
     {
         float naturalSeconds = (float)s_animations[animIdx].keyframeCount / ANIM_FPS;
         speed = naturalSeconds / seconds;
@@ -866,8 +896,7 @@ void CharacterModel_TriggerVariantTimed(CharacterAnimState *state, CharacterAnim
 
     int oldAnim = state->activeAnimIndex;
     int oldFrame = state->frame;
-    if (oldAnim >= 0 && animIdx != oldAnim)
-        CharacterModel_BeginBlend(state, oldAnim, oldFrame, 0.07f);
+    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.07f : 0.0f);
 
     state->currentSlot = slot;
     state->activeVariant = vIdx;
@@ -894,7 +923,7 @@ bool CharacterModel_TriggerByIndex(CharacterAnimState *state, int animIdx, float
         return false;
 
     float speed = 1.0f;
-    if (seconds > 0.0f)
+    if (isfinite(seconds) && seconds > 0.0f)
     {
         float naturalSeconds = (float)s_animations[animIdx].keyframeCount / ANIM_FPS;
         speed = naturalSeconds / seconds;
@@ -906,8 +935,7 @@ bool CharacterModel_TriggerByIndex(CharacterAnimState *state, int animIdx, float
 
     int oldAnim = state->activeAnimIndex;
     int oldFrame = state->frame;
-    if (oldAnim >= 0 && animIdx != oldAnim)
-        CharacterModel_BeginBlend(state, oldAnim, oldFrame, 0.07f);
+    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.07f : 0.0f);
 
     state->currentSlot = InferSlotForAnimIndex(animIdx, CHAR_ANIM_CAST);
     state->activeVariant = 0;
@@ -952,7 +980,7 @@ bool CharacterModel_SetSlotVariant(CharacterAnimSlot slot, int variantIndex, int
         return false;
     if (animIndex < 0 || animIndex >= s_animCount)
         return false;
-    if (variantIndex < 0 || variantIndex >= CHAR_ANIM_MAX_VARIANTS)
+    if (variantIndex < 0 || variantIndex >= CHAR_ANIM_MAX_VARIANTS || variantIndex > s_slots[slot].count)
         return false;
 
     s_slots[slot].indices[variantIndex] = animIndex;
@@ -986,7 +1014,7 @@ int CharacterModel_GetTotalAnimCount(void)
 
 int CharacterModel_FindAnimIndex(const char *name)
 {
-    if (!name || s_animCount == 0)
+    if (!name || !*name || strlen(name) >= sizeof(s_animLowerNames[0]) || s_animCount == 0)
         return -1;
 
     static const struct
@@ -1008,6 +1036,8 @@ int CharacterModel_FindAnimIndex(const char *name)
 
     char lowerTarget[64];
     ToLowerCopy(lowerTarget, name, sizeof(lowerTarget));
+    for (int i = 0; i < s_animCount; ++i)
+        if (strcmp(s_animLowerNames[i], lowerTarget) == 0) return i;
     for (int a = 0; a < (int)(sizeof(kAliases) / sizeof(kAliases[0])); a++)
     {
         if (strcmp(lowerTarget, kAliases[a].alias) == 0)
@@ -1020,16 +1050,14 @@ int CharacterModel_FindAnimIndex(const char *name)
     // 1. Exact match
     for (int i = 0; i < s_animCount; i++)
     {
-        char lowerClip[64];
-        ToLowerCopy(lowerClip, s_animations[i].name, sizeof(lowerClip));
+        const char *lowerClip = s_animLowerNames[i];
         if (strcmp(lowerClip, lowerTarget) == 0)
             return i;
     }
     // 2. Substring match
     for (int i = 0; i < s_animCount; i++)
     {
-        char lowerClip[64];
-        ToLowerCopy(lowerClip, s_animations[i].name, sizeof(lowerClip));
+        const char *lowerClip = s_animLowerNames[i];
         if (strstr(lowerClip, lowerTarget) != NULL)
             return i;
     }
@@ -1080,24 +1108,7 @@ void CharacterModel_PrintInfo(void)
 #define DEFLATE_FLAG_HIPS (1u << 2)
 #define DEFLATE_FLAG_ARM (1u << 3)
 
-// Rotation matrix taking unit vector `from` onto unit vector `to` (row-vector convention).
-static Matrix RotationBetweenDirs(Vector3 from, Vector3 to)
-{
-    Vector3 f = Vector3Normalize(from);
-    Vector3 t = Vector3Normalize(to);
-    float d = Vector3DotProduct(f, t);
-    if (d > 0.99999f)
-        return MatrixIdentity();
-    if (d < -0.99999f)
-    {
-        Vector3 axis = Vector3CrossProduct(f, (Vector3){1.0f, 0.0f, 0.0f});
-        if (Vector3LengthSqr(axis) < 1.0e-6f)
-            axis = Vector3CrossProduct(f, (Vector3){0.0f, 1.0f, 0.0f});
-        return MatrixRotate(Vector3Normalize(axis), PI);
-    }
-    Vector3 axis = Vector3Normalize(Vector3CrossProduct(f, t));
-    return MatrixRotate(axis, acosf(Clamp(d, -1.0f, 1.0f)));
-}
+
 
 static Matrix BindPoseMatrixOf(const Model *model, int boneIndex)
 {
@@ -1109,12 +1120,12 @@ static Matrix BindPoseMatrixOf(const Model *model, int boneIndex)
 
 // Lookup bone index by name in the animation bank's own skins[0].joints table first
 // (immune to joint-order differences between player.glb, body GLBs, and humanoid_anims.glb).
-static int FindAnimBoneIndexByName(ModelAnimation anim, const char *boneName, int hintIdx)
+static int FindAnimBoneIndexByName(const ModelAnimation *anim, const char *boneName, int hintIdx)
 {
-    if (!boneName || anim.boneCount <= 0)
+    if (!anim || !boneName || !*boneName || anim->boneCount <= 0)
         return -1;
 
-    if (s_bankBoneCount > 0 && anim.boneCount == s_bankBoneCount)
+    if (s_animFromBank[anim - s_animations] && s_bankBoneCount > 0 && anim->boneCount == s_bankBoneCount)
     {
         if (hintIdx >= 0 && hintIdx < s_bankBoneCount &&
             strcmp(boneName, s_bankBoneNames[hintIdx]) == 0)
@@ -1133,12 +1144,12 @@ static int FindAnimBoneIndexByName(ModelAnimation anim, const char *boneName, in
 
     if (s_model.skeleton.bones != NULL)
     {
-        if (hintIdx >= 0 && hintIdx < s_model.skeleton.boneCount && hintIdx < anim.boneCount &&
+        if (hintIdx >= 0 && hintIdx < s_model.skeleton.boneCount && hintIdx < anim->boneCount &&
             strcmp(boneName, s_model.skeleton.bones[hintIdx].name) == 0)
         {
             return hintIdx;
         }
-        for (int a = 0; a < s_model.skeleton.boneCount && a < anim.boneCount; a++)
+        for (int a = 0; a < s_model.skeleton.boneCount && a < anim->boneCount; a++)
         {
             if (strcmp(boneName, s_model.skeleton.bones[a].name) == 0)
             {
@@ -1148,7 +1159,7 @@ static int FindAnimBoneIndexByName(ModelAnimation anim, const char *boneName, in
         return -1;
     }
 
-    return (hintIdx >= 0 && hintIdx < anim.boneCount) ? hintIdx : -1;
+    return (hintIdx >= 0 && hintIdx < anim->boneCount) ? hintIdx : -1;
 }
 
 // Trích xuất Quaternion xoay thuần túy từ ma trận biến đổi 4x4 (loại bỏ scale & translation)
@@ -1237,14 +1248,15 @@ static bool ApplyClothBonePose(Model *model, int boneIndex, const char *boneName
 
 // Evaluates bone `b` after ensuring its parent has already been evaluated.
 // Fixes glTF post-order joint arrays where child bones precede parent bones.
-static void EvaluateBoneHierarchyRecursive(Model *model, int b, ModelAnimation anim,
+static void EvaluateBoneHierarchyRecursive(Model *model, int b, const ModelAnimation *anim,
                                            int currentFrame, int nextFrame, float blend,
                                            const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
-                                           const SpringBoneSystem *spring, bool *evaluated)
+                                           const SpringBoneSystem *spring, unsigned char *evaluated)
 {
     if (b < 0 || b >= model->skeleton.boneCount || evaluated[b])
         return;
 
+    evaluated[b] = 1; // visiting: prevents cycles from recursing forever
     int parentIdx = model->skeleton.bones[b].parent;
     if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount && !evaluated[parentIdx])
     {
@@ -1252,28 +1264,38 @@ static void EvaluateBoneHierarchyRecursive(Model *model, int b, ModelAnimation a
                                        prevAnim, prevFrame, crossAlpha, spring, evaluated);
     }
 
-    evaluated[b] = true;
+    if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount && evaluated[parentIdx] != 2)
+        parentIdx = -1;
     const char *boneName = model->skeleton.bones[b].name;
     int animBoneIdx = FindAnimBoneIndexByName(anim, boneName, b);
     Matrix bindPoseMatrix = BindPoseMatrixOf(model, b);
-
-    if (animBoneIdx >= 0 && anim.keyframeCount > 0)
+    Vector3 bindScale = model->skeleton.bindPose[b].scale;
+    if (!isfinite(bindScale.x) || !isfinite(bindScale.y) || !isfinite(bindScale.z) ||
+        fabsf(bindScale.x) < 1e-8f || fabsf(bindScale.y) < 1e-8f || fabsf(bindScale.z) < 1e-8f)
     {
-        Vector3 tr = Vector3Lerp(
-            anim.keyframePoses[currentFrame][animBoneIdx].translation,
-            anim.keyframePoses[nextFrame][animBoneIdx].translation, blend);
-        Quaternion rot = QuaternionSlerp(
-            anim.keyframePoses[currentFrame][animBoneIdx].rotation,
-            anim.keyframePoses[nextFrame][animBoneIdx].rotation, blend);
-        Vector3 scl = Vector3Lerp(
-            anim.keyframePoses[currentFrame][animBoneIdx].scale,
-            anim.keyframePoses[nextFrame][animBoneIdx].scale, blend);
+        if (model->currentPose) model->currentPose[b] = model->skeleton.bindPose[b];
+        evaluated[b] = 2;
+        return;
+    }
+
+    if (animBoneIdx >= 0 && anim->keyframeCount > 0)
+    {
+        Transform t = anim->keyframePoses[currentFrame][animBoneIdx];
+        if (blend > 0.0f && nextFrame != currentFrame)
+        {
+            const Transform next = anim->keyframePoses[nextFrame][animBoneIdx];
+            t.translation = Vector3Lerp(t.translation, next.translation, blend);
+            t.rotation = QuaternionSlerp(t.rotation, next.rotation, blend);
+            t.scale = Vector3Lerp(t.scale, next.scale, blend);
+        }
+        Vector3 tr = t.translation, scl = t.scale;
+        Quaternion rot = t.rotation;
 
         if (prevAnim != NULL && prevAnim->keyframeCount > 0 && crossAlpha < 1.0f)
         {
-            int prevBoneIdx = FindAnimBoneIndexByName(*prevAnim, boneName, b);
+            int prevBoneIdx = FindAnimBoneIndexByName(prevAnim, boneName, b);
             int pf = (prevFrame >= 0 && prevFrame < prevAnim->keyframeCount) ? prevFrame : 0;
-            if (prevBoneIdx >= 0)
+            if (prevBoneIdx >= 0 && prevAnim->keyframePoses && prevAnim->keyframePoses[pf])
             {
                 tr = Vector3Lerp(prevAnim->keyframePoses[pf][prevBoneIdx].translation, tr, crossAlpha);
                 rot = QuaternionSlerp(prevAnim->keyframePoses[pf][prevBoneIdx].rotation, rot, crossAlpha);
@@ -1281,11 +1303,10 @@ static void EvaluateBoneHierarchyRecursive(Model *model, int b, ModelAnimation a
             }
         }
 
-        model->currentPose[b].translation = tr;
-        model->currentPose[b].rotation = rot;
-        model->currentPose[b].scale = scl;
-
-        Transform *cp = &model->currentPose[b];
+        Transform sampled = {0};
+        sampled.translation = tr; sampled.rotation = rot; sampled.scale = scl;
+        if (model->currentPose) model->currentPose[b] = sampled;
+        Transform *cp = &sampled;
         Matrix currentPoseMatrix = MatrixMultiply(
             MatrixMultiply(MatrixScale(cp->scale.x, cp->scale.y, cp->scale.z),
                            QuaternionToMatrix(cp->rotation)),
@@ -1306,118 +1327,116 @@ static void EvaluateBoneHierarchyRecursive(Model *model, int b, ModelAnimation a
             model->boneMatrices[b] = MatrixIdentity();
         }
     }
+    if (animBoneIdx < 0 && model->currentPose)
+    {
+        Matrix pose = MatrixMultiply(bindPoseMatrix, model->boneMatrices[b]);
+        Transform *cp = &model->currentPose[b];
+        cp->translation = (Vector3){pose.m12, pose.m13, pose.m14};
+        cp->scale = (Vector3){Vector3Length((Vector3){pose.m0, pose.m1, pose.m2}),
+                              Vector3Length((Vector3){pose.m4, pose.m5, pose.m6}),
+                              Vector3Length((Vector3){pose.m8, pose.m9, pose.m10})};
+        cp->rotation = QuaternionNormalize(MatrixToRotationQuatClean(pose));
+    }
+    evaluated[b] = 2;
 }
 
-static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimation anim, float frame,
+static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAnimation *anim, float frame, bool oneShot,
                                                       const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
                                                       bool deflateTorso, bool deflateLegs,
                                                       const SpringBoneSystem *spring)
 {
-    if (model.boneMatrices == NULL || model.skeleton.bones == NULL || anim.keyframePoses == NULL)
-        return;
+    if (!model.boneMatrices || !model.skeleton.bones || !model.skeleton.bindPose ||
+        !model.meshes || model.meshCount <= 0 || model.skeleton.boneCount <= 0 ||
+        !anim || !anim->keyframePoses || anim->keyframeCount <= 0 || !isfinite(frame))
+        return false;
 
     static int s_profileOn = -1;
     static double s_clothMs = 0.0, s_rigidMs = 0.0;
     static int s_clothCalls = 0, s_rigidCalls = 0;
     static long s_clothVerts = 0, s_rigidVerts = 0;
-    static int s_clothVertsMax = 0;
+    static long s_clothVertsMax = 0;
     static double s_clothLoopMs = 0.0, s_clothUploadMs = 0.0;
     static int s_uploadCalls = 0, s_clothUploadCalls = 0;
     if (s_profileOn < 0)
         s_profileOn = (getenv("WUXING_SKIN_PROFILE") != NULL) ? 1 : 0;
     const double skinStart = s_profileOn ? GetTime() : 0.0;
 
-    int currentFrame = (int)frame;
-    int nextFrame = currentFrame + 1;
-    float blend = frame - (float)currentFrame;
-    if (blend < 0.0f)
-        blend = 0.0f;
-    if (blend > 1.0f)
-        blend = 1.0f;
-    if (anim.keyframeCount > 0)
-    {
-        currentFrame %= anim.keyframeCount;
-        nextFrame %= anim.keyframeCount;
-    }
-
     const int boneCount = model.skeleton.boneCount;
     const bool needDeflate = deflateTorso || deflateLegs;
-    Matrix boneNormMatrices[CHAR_MAX_SKIN_BONES];
-    unsigned char boneDeflateFlags[CHAR_MAX_SKIN_BONES];
-    float boneArmCenterY[CHAR_MAX_SKIN_BONES];
-    float boneArmCenterZ[CHAR_MAX_SKIN_BONES];
-    bool evaluatedStack[CHAR_MAX_SKIN_BONES];
-    bool *evaluated = evaluatedStack;
-    if (boneCount <= CHAR_MAX_SKIN_BONES)
-    {
-        memset(evaluatedStack, 0, (size_t)boneCount * sizeof(bool));
-    }
-    else
-    {
-        evaluated = (bool *)calloc((size_t)boneCount, sizeof(bool));
-        if (!evaluated)
-            return;
-    }
+    double phase = fmax(0.0, (double)frame);
+    if (oneShot) phase = fmin(phase, (double)(anim->keyframeCount - 1));
+    else phase = fmod(phase, (double)anim->keyframeCount);
+    int currentFrame = (int)phase;
+    int nextFrame = currentFrame + 1;
+    if (nextFrame >= anim->keyframeCount) nextFrame = oneShot ? currentFrame : 0;
+    float blend = (float)(phase - currentFrame);
+    if (!anim->keyframePoses[currentFrame] || !anim->keyframePoses[nextFrame]) return false;
 
-    for (int b = 0; b < boneCount; b++)
+    typedef struct {
+        Matrix normal;
+        unsigned char flags;
+        float armY, armZ;
+    } BoneWork;
+    BoneWork stack[CHAR_MAX_SKIN_BONES];
+    unsigned char evaluatedStack[CHAR_MAX_SKIN_BONES] = {0};
+    BoneWork *work = stack;
+    unsigned char *evaluated = evaluatedStack;
+    if (boneCount > CHAR_MAX_SKIN_BONES)
+    {
+        if ((size_t)boneCount > SIZE_MAX / sizeof(*work)) return false;
+        work = malloc((size_t)boneCount * sizeof(*work));
+        evaluated = calloc((size_t)boneCount, sizeof(*evaluated));
+        if (!work || !evaluated) { free(work); free(evaluated); return false; }
+    }
+    bool needNormals = false;
+    for (int m = 0; m < model.meshCount; ++m)
+        if (model.meshes[m].normals && model.meshes[m].animNormals) { needNormals = true; break; }
+
+    // Defined fallback even if a malformed hierarchy contains a cycle.
+    for (int b = 0; b < boneCount; ++b) model.boneMatrices[b] = MatrixIdentity();
+    for (int b = 0; b < boneCount; ++b)
     {
         EvaluateBoneHierarchyRecursive(&model, b, anim, currentFrame, nextFrame, blend,
                                        prevAnim, prevFrame, crossAlpha, spring, evaluated);
-
-        if (b < CHAR_MAX_SKIN_BONES)
+        if (needNormals)
         {
-            const char *boneName = model.skeleton.bones[b].name;
-            boneNormMatrices[b] = MatrixTranspose(MatrixInvert(model.boneMatrices[b]));
-            unsigned char flags = 0;
-            if (needDeflate && boneName != NULL)
+            Matrix bm = model.boneMatrices[b];
+            // Avoid inverting singular transforms (e.g. zero scale in a bad clip).
+            float c0 = bm.m5*bm.m10 - bm.m9*bm.m6;
+            float c1 = bm.m8*bm.m6 - bm.m4*bm.m10;
+            float c2 = bm.m4*bm.m9 - bm.m8*bm.m5;
+            float c4 = bm.m9*bm.m2 - bm.m1*bm.m10;
+            float c5 = bm.m0*bm.m10 - bm.m8*bm.m2;
+            float c6 = bm.m8*bm.m1 - bm.m0*bm.m9;
+            float c8 = bm.m1*bm.m6 - bm.m5*bm.m2;
+            float c9 = bm.m4*bm.m2 - bm.m0*bm.m6;
+            float c10 = bm.m0*bm.m5 - bm.m4*bm.m1;
+            float det = bm.m0*c0 + bm.m1*c1 + bm.m2*c2;
+            Matrix nm = MatrixIdentity();
+            if (isfinite(det) && fabsf(det) > 1e-12f)
             {
-                if (strstr(boneName, "Spine"))
-                {
-                    flags |= DEFLATE_FLAG_TORSO;
-                }
-                else if (strstr(boneName, "Shoulder"))
-                {
-                    flags |= DEFLATE_FLAG_TORSO | DEFLATE_FLAG_ARM;
-                }
-                else if (strstr(boneName, "UpLeg") || strstr(boneName, "Leg"))
-                {
-                    flags |= DEFLATE_FLAG_LEG;
-                }
-                else if (strstr(boneName, "Hips"))
-                {
-                    flags |= DEFLATE_FLAG_HIPS;
-                }
-                else if (strstr(boneName, "Arm"))
-                {
-                    flags |= DEFLATE_FLAG_ARM;
-                }
+                float inv = 1.0f / det;
+                // Cofactor matrix, arranged in raylib's column-major fields.
+                nm.m0 = c0*inv; nm.m1 = c1*inv; nm.m2 = c2*inv;
+                nm.m4 = c4*inv; nm.m5 = c5*inv; nm.m6 = c6*inv;
+                nm.m8 = c8*inv; nm.m9 = c9*inv; nm.m10 = c10*inv;
             }
-            boneDeflateFlags[b] = flags;
-            if (flags & DEFLATE_FLAG_ARM)
-            {
-                if (model.skeleton.bindPose != NULL)
-                {
-                    boneArmCenterY[b] = model.skeleton.bindPose[b].translation.y;
-                    boneArmCenterZ[b] = model.skeleton.bindPose[b].translation.z;
-                }
-                else
-                {
-                    boneArmCenterY[b] = 1.48f;
-                    boneArmCenterZ[b] = 0.0f;
-                }
-            }
-            else
-            {
-                boneArmCenterY[b] = 0.0f;
-                boneArmCenterZ[b] = 0.0f;
-            }
+            work[b].normal = nm;
+        }
+        work[b].flags = 0;
+        if (needDeflate)
+        {
+            const char *name = model.skeleton.bones[b].name;
+            if (strstr(name, "Spine")) work[b].flags = DEFLATE_FLAG_TORSO;
+            else if (strstr(name, "Shoulder")) work[b].flags = DEFLATE_FLAG_TORSO | DEFLATE_FLAG_ARM;
+            else if (strstr(name, "UpLeg") || strstr(name, "Leg")) work[b].flags = DEFLATE_FLAG_LEG;
+            else if (strstr(name, "Hips")) work[b].flags = DEFLATE_FLAG_HIPS;
+            else if (strstr(name, "Arm")) work[b].flags = DEFLATE_FLAG_ARM;
+            work[b].armY = model.skeleton.bindPose[b].translation.y;
+            work[b].armZ = model.skeleton.bindPose[b].translation.z;
         }
     }
 
-    if (evaluated != evaluatedStack)
-    {
-        free(evaluated);
-    }
 
     // CPU skinning vertex deformation pass
     double s_loopMs = 0.0, s_uploadMs = 0.0;
@@ -1427,13 +1446,14 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
         const double meshStart = s_profileOn ? GetTime() : 0.0;
         Mesh mesh = model.meshes[m];
         if (mesh.boneWeights == NULL || mesh.boneIndices == NULL ||
-            mesh.animVertices == NULL)
+            mesh.animVertices == NULL || mesh.vertices == NULL || mesh.vertexCount <= 0 ||
+            mesh.vertexCount > INT_MAX / (4 * (int)sizeof(float)))
             continue;
 
         const int vertexValuesCount = mesh.vertexCount * 3;
         const bool hasNormals = (mesh.normals != NULL && mesh.animNormals != NULL);
         int boneCounter = 0;
-        bool bufferUpdateRequired = false;
+
 
         for (int vCounter = 0; vCounter < vertexValuesCount; vCounter += 3)
         {
@@ -1454,9 +1474,9 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
                 {
                     float bw = mesh.boneWeights[tempCounter];
                     int bi = mesh.boneIndices[tempCounter];
-                    if (bw > 0.001f && bi >= 0 && bi < boneCount && bi < CHAR_MAX_SKIN_BONES)
+                    if (isfinite(bw) && bw > 0.001f && bi >= 0 && bi < boneCount)
                     {
-                        unsigned char flags = boneDeflateFlags[bi];
+                        unsigned char flags = work[bi].flags;
                         if (flags & DEFLATE_FLAG_TORSO)
                         {
                             torsoWeight += bw;
@@ -1468,8 +1488,8 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
                         else if (flags & DEFLATE_FLAG_ARM)
                         {
                             armWeight += bw;
-                            armCenterYAcc += boneArmCenterY[bi] * bw;
-                            armCenterZAcc += boneArmCenterZ[bi] * bw;
+                            armCenterYAcc += work[bi].armY * bw;
+                            armCenterZAcc += work[bi].armZ * bw;
                         }
                     }
                 }
@@ -1519,37 +1539,54 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
                 nz = mesh.normals[vCounter + 2];
             }
 
+            float weightSum = 0.0f;
             for (int j = 0; j < 4; j++, boneCounter++)
             {
                 float boneWeight = mesh.boneWeights[boneCounter];
                 int boneIdx = mesh.boneIndices[boneCounter];
 
-                if (boneWeight <= 0.0001f || boneIdx < 0 || boneIdx >= boneCount)
+                if (!isfinite(boneWeight) || boneWeight <= 0.0001f || boneIdx < 0 || boneIdx >= boneCount)
                     continue;
 
                 const Matrix *bm = &model.boneMatrices[boneIdx];
                 outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8 * vz + bm->m12) * boneWeight;
                 outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9 * vz + bm->m13) * boneWeight;
                 outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * boneWeight;
-                bufferUpdateRequired = true;
+                weightSum += boneWeight;
 
                 if (hasNormals)
                 {
-                    Matrix nmStorage;
-                    const Matrix *nm = (boneIdx < CHAR_MAX_SKIN_BONES)
-                                           ? &boneNormMatrices[boneIdx]
-                                           : (nmStorage = MatrixTranspose(MatrixInvert(*bm)), &nmStorage);
+                    const Matrix *nm = &work[boneIdx].normal;
                     outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8 * nz) * boneWeight;
                     outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9 * nz) * boneWeight;
                     outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * boneWeight;
                 }
             }
 
+            if (weightSum > 0.0f && isfinite(weightSum))
+            {
+                if (fabsf(weightSum - 1.0f) > 1e-6f)
+                {
+                    float inv = 1.0f / weightSum;
+                    outVx *= inv; outVy *= inv; outVz *= inv;
+                }
+            }
+            else { outVx = vx; outVy = vy; outVz = vz; outNx = nx; outNy = ny; outNz = nz; }
             mesh.animVertices[vCounter] = outVx;
             mesh.animVertices[vCounter + 1] = outVy;
             mesh.animVertices[vCounter + 2] = outVz;
             if (hasNormals)
             {
+                float lengthSq = outNx*outNx + outNy*outNy + outNz*outNz;
+                if (isfinite(lengthSq) && lengthSq > 1e-12f)
+                {
+                    if (fabsf(lengthSq - 1.0f) > 1e-5f)
+                    {
+                        float inv = 1.0f / sqrtf(lengthSq);
+                        outNx *= inv; outNy *= inv; outNz *= inv;
+                    }
+                }
+                else { outNx = nx; outNy = ny; outNz = nz; }
                 mesh.animNormals[vCounter] = outNx;
                 mesh.animNormals[vCounter + 1] = outNy;
                 mesh.animNormals[vCounter + 2] = outNz;
@@ -1561,7 +1598,7 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
             double nowMs = GetTime();
             s_loopMs += nowMs - meshStart;
         }
-        if (bufferUpdateRequired)
+        if (mesh.vboId != NULL)
         {
             const double upStart = s_profileOn ? GetTime() : 0.0;
             UpdateMeshBuffer(mesh, SHADER_LOC_VERTEX_POSITION, mesh.animVertices, mesh.vertexCount * 3 * sizeof(float), 0);
@@ -1577,9 +1614,11 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
         }
     }
 
+    if (work != stack) { free(work); free(evaluated); }
+
     if (s_profileOn)
     {
-        int modelVerts = 0;
+        long modelVerts = 0;
         for (int m = 0; m < model.meshCount; m++)
         {
             if (model.meshes[m].boneWeights != NULL)
@@ -1607,7 +1646,7 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
         {
             if (s_clothCalls > 0)
             {
-                TraceLog(LOG_INFO, "[SKIN PROFILE] cloth %.2f ms/frame (loop %.2f, upload %.2f in %.1f calls) over %d frames (%d verts/frame, max %d)",
+                TraceLog(LOG_INFO, "[SKIN PROFILE] cloth %.2f ms/frame (loop %.2f, upload %.2f in %.1f calls) over %d frames (%ld verts/frame, max %ld)",
                          s_clothMs / (double)s_clothCalls, s_clothLoopMs / (double)s_clothCalls,
                          s_clothUploadMs / (double)s_clothCalls,
                          (double)s_clothUploadCalls / (double)s_clothCalls, s_clothCalls,
@@ -1615,7 +1654,7 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
             }
             if (s_rigidCalls > 0)
             {
-                TraceLog(LOG_INFO, "[SKIN PROFILE] rigid %.2f ms/frame over %d frames (%d verts/frame)",
+                TraceLog(LOG_INFO, "[SKIN PROFILE] rigid %.2f ms/frame over %d frames (%ld verts/frame)",
                          s_rigidMs / (double)s_rigidCalls, s_rigidCalls, s_rigidVerts / s_rigidCalls);
             }
             s_clothMs = s_rigidMs = 0.0;
@@ -1626,15 +1665,18 @@ static void CharacterModel_UpdateSkinnedMeshWithCloth(Model model, ModelAnimatio
             s_clothUploadCalls = 0;
         }
     }
+    return true;
 }
 
-static void BoneDebugDump(Model m, ModelAnimation anim, const char *tag, int frame)
+static void BoneDebugDump(Model m, const ModelAnimation *anim, const char *tag, int frame)
 {
     static int s_dumps = 0;
-    if (!getenv("WUXING_BONE_DEBUG") || s_dumps >= 3)
+    if (s_dumps >= 3 || !getenv("WUXING_BONE_DEBUG"))
         return;
+    if (!m.skeleton.bones || !m.skeleton.bindPose || !anim || !anim->keyframePoses ||
+        frame < 0 || frame >= anim->keyframeCount || !anim->keyframePoses[frame]) return;
     s_dumps++;
-    TraceLog(LOG_INFO, "[BONEDUMP %s] bones=%d animBones=%d frames=%d", tag, m.skeleton.boneCount, anim.boneCount, anim.keyframeCount);
+    TraceLog(LOG_INFO, "[BONEDUMP %s] bones=%d animBones=%d frames=%d", tag, m.skeleton.boneCount, anim->boneCount, anim->keyframeCount);
     for (int b = 0; b < m.skeleton.boneCount; b++)
     {
         const char *n = m.skeleton.bones[b].name;
@@ -1646,13 +1688,13 @@ static void BoneDebugDump(Model m, ModelAnimation anim, const char *tag, int fra
                  tag, n, b, ai,
                  bp.translation.x, bp.translation.y, bp.translation.z,
                  bp.rotation.x, bp.rotation.y, bp.rotation.z, bp.rotation.w,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].translation.x : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].translation.y : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].translation.z : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].rotation.x : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].rotation.y : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].rotation.z : -999.0f,
-                 (ai >= 0) ? anim.keyframePoses[frame][ai].rotation.w : -999.0f);
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].translation.x : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].translation.y : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].translation.z : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].rotation.x : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].rotation.y : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].rotation.z : -999.0f,
+                 (ai >= 0) ? anim->keyframePoses[frame][ai].rotation.w : -999.0f);
     }
 }
 
@@ -1664,43 +1706,57 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
                                               bool deflateTorso, bool deflateLegs,
                                               const SpringBoneSystem *spring)
 {
-    if (!state || !s_loaded || customModel.meshCount == 0)
+    if (!state || !s_loaded || customModel.meshCount <= 0 || !customModel.meshes)
         return;
 
     int animIndex = state->activeAnimIndex;
     if (animIndex >= 0 && animIndex < s_animCount && customModel.skeleton.boneCount > 0)
     {
-        BoneDebugDump(customModel, s_animations[animIndex], "model", state->frame);
-        bool isBlending = (state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
-                           state->blendDuration > 0.0f && state->blendTimer < state->blendDuration);
+        const ModelAnimation *anim = &s_animations[animIndex];
+        BoneDebugDump(customModel, anim, "model", state->frame);
+        bool isBlending = state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
+                          state->blendDuration > 0.0f && state->blendTimer < state->blendDuration;
         const ModelAnimation *prevAnim = isBlending ? &s_animations[state->prevAnimIndex] : NULL;
         float crossAlpha = isBlending ? Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f) : 1.0f;
-
-        unsigned int deflateMask = (deflateTorso ? 1u : 0u) | (deflateLegs ? 2u : 0u);
-        unsigned int clothStamp = (spring != NULL) ? (spring->stamp | 0x80000000u) : 0u;
-        if (isBlending || !SkinCache_IsHit(customModel.meshes, animIndex, state->frame, deflateMask, clothStamp))
+        float fraction = isfinite(state->frameTimer) ? Clamp(state->frameTimer, 0.0f, 1.0f) : 0.0f;
+        // Keep the existing integer-frame sampling for rigid meshes. Cloth uses subframes.
+        float frameSample = (float)state->frame + (spring ? fraction : 0.0f);
+        SkinCacheEntry key = {0};
+        key.meshesPtr = customModel.meshes;
+        key.boneMatrices = customModel.boneMatrices;
+        key.spring = spring;
+        key.animIndex = animIndex;
+        key.prevAnimIndex = isBlending ? state->prevAnimIndex : -1;
+        key.prevFrame = isBlending ? state->prevFrame : 0;
+        key.frame = frameSample;
+        key.crossAlpha = crossAlpha;
+        key.oneShot = state->oneShotActive;
+        key.deflateMask = (deflateTorso ? 1u : 0u) | (deflateLegs ? 2u : 0u);
+        key.clothStamp = spring ? spring->stamp : 0u;
+        if (!SkinCache_IsHit(&key))
         {
-            // Always skin via name-mapped CharacterModel_UpdateSkinnedMeshWithCloth:
-            // Raylib's UpdateModelAnimation() indexes bones blindly by [0..N-1], which scrambles
-            // the mesh whenever a model (e.g. male_body.glb) and animation bank (humanoid_anims.glb)
-            // have the same boneCount (52 == 52) in different joint orders (e.g. canonical vs BFS/DFS).
-            float frameSample = (spring != NULL)
-                                    ? ((float)state->frame + Clamp(state->frameTimer, 0.0f, 1.0f))
-                                    : (float)state->frame;
-            CharacterModel_UpdateSkinnedMeshWithCloth(customModel, s_animations[animIndex], frameSample,
-                                                      prevAnim, state->prevFrame, crossAlpha,
-                                                      deflateTorso, deflateLegs, spring);
-            if (!isBlending)
-                SkinCache_Store(customModel.meshes, animIndex, state->frame, deflateMask, clothStamp);
+            SkinCache_InvalidateMesh(customModel.meshes);
+            if (CharacterModel_UpdateSkinnedMeshWithCloth(customModel, anim, frameSample,
+                    state->oneShotActive, prevAnim, state->prevFrame, crossAlpha,
+                    deflateTorso, deflateLegs, spring))
+                SkinCache_Store(&key);
         }
     }
+    else SkinCache_InvalidateMesh(customModel.meshes);
 
     float yawDegrees = yawRadians * RAD2DEG;
     if (EnvShadow_IsCapturing() && customModel.materialCount > 0 && customModel.materials != NULL)
     {
         Shader depthShader = EnvShadow_GetDepthShader();
-        Shader savedShaders[16];
-        int matCount = customModel.materialCount < 16 ? customModel.materialCount : 16;
+        Shader savedStack[16];
+        int matCount = customModel.materialCount;
+        Shader *savedShaders = savedStack;
+        if (matCount > 16)
+        {
+            if ((size_t)matCount > SIZE_MAX / sizeof(*savedShaders)) return;
+            savedShaders = malloc((size_t)matCount * sizeof(*savedShaders));
+            if (!savedShaders) return;
+        }
         for (int i = 0; i < matCount; i++)
         {
             savedShaders[i] = customModel.materials[i].shader;
@@ -1710,6 +1766,7 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
                     (Vector3){scale, scale, scale}, tint);
         for (int i = 0; i < matCount; i++)
             customModel.materials[i].shader = savedShaders[i];
+        if (savedShaders != savedStack) free(savedShaders);
     }
     else
     {
@@ -1766,66 +1823,81 @@ void CharacterModel_Draw(const CharacterAnimState *state, Vector3 position, floa
 
 Model CharacterModel_CloneSkinnedModel(Model src)
 {
-    if (src.meshCount <= 0 || src.meshes == NULL)
-        return (Model){0};
+    if (src.meshCount <= 0 || !src.meshes || src.skeleton.boneCount < 0 ||
+        (size_t)src.meshCount > SIZE_MAX / sizeof(Mesh)) return (Model){0};
 
     Model dst = src;
-    dst.meshes = (Mesh *)calloc((size_t)src.meshCount, sizeof(Mesh));
-    if (!dst.meshes)
-        return (Model){0};
-
-    for (int i = 0; i < src.meshCount; i++)
+    dst.meshes = calloc((size_t)src.meshCount, sizeof(Mesh));
+    dst.boneMatrices = NULL;
+    dst.currentPose = NULL;
+    if (!dst.meshes) return (Model){0};
+    size_t bones = (size_t)src.skeleton.boneCount;
+    if (bones > SIZE_MAX / sizeof(Matrix) || bones > SIZE_MAX / sizeof(Transform)) goto fail;
+    if (bones && src.boneMatrices)
     {
-        dst.meshes[i] = src.meshes[i];
-        dst.meshes[i].vaoId = 0;
-        dst.meshes[i].vboId = NULL;
-
-        int vc = dst.meshes[i].vertexCount;
-        if (vc > 0)
+        dst.boneMatrices = malloc(bones * sizeof(Matrix));
+        if (!dst.boneMatrices) goto fail;
+        memcpy(dst.boneMatrices, src.boneMatrices, bones * sizeof(Matrix));
+    }
+    if (bones && (src.currentPose || src.skeleton.bindPose))
+    {
+        dst.currentPose = malloc(bones * sizeof(Transform));
+        if (!dst.currentPose) goto fail;
+        memcpy(dst.currentPose, src.currentPose ? src.currentPose : src.skeleton.bindPose, bones * sizeof(Transform));
+    }
+    for (int i = 0; i < src.meshCount; ++i)
+    {
+        Mesh *m = &dst.meshes[i];
+        const Mesh *original = &src.meshes[i];
+        *m = *original;
+        m->vaoId = 0;
+        m->vboId = NULL;
+        m->animVertices = NULL;
+        m->animNormals = NULL;
+        if (m->vertexCount < 0 || (size_t)m->vertexCount > SIZE_MAX / (3 * sizeof(float))) goto fail;
+        size_t bytes = (size_t)m->vertexCount * 3 * sizeof(float);
+        if (bytes && original->animVertices)
         {
-            if (src.meshes[i].animVertices)
-            {
-                dst.meshes[i].animVertices = (float *)malloc((size_t)vc * 3 * sizeof(float));
-                if (dst.meshes[i].animVertices && src.meshes[i].vertices)
-                    memcpy(dst.meshes[i].animVertices, src.meshes[i].vertices, (size_t)vc * 3 * sizeof(float));
-            }
-            if (src.meshes[i].animNormals)
-            {
-                dst.meshes[i].animNormals = (float *)malloc((size_t)vc * 3 * sizeof(float));
-                if (dst.meshes[i].animNormals && src.meshes[i].normals)
-                    memcpy(dst.meshes[i].animNormals, src.meshes[i].normals, (size_t)vc * 3 * sizeof(float));
-            }
+            m->animVertices = malloc(bytes);
+            if (!m->animVertices) goto fail;
+            memcpy(m->animVertices, original->vertices ? original->vertices : original->animVertices, bytes);
         }
-        UploadMesh(&dst.meshes[i], true);
+        if (bytes && original->animNormals)
+        {
+            m->animNormals = malloc(bytes);
+            if (!m->animNormals) goto fail;
+            memcpy(m->animNormals, original->normals ? original->normals : original->animNormals, bytes);
+        }
     }
-
-    if (src.boneMatrices && src.skeleton.boneCount > 0)
-    {
-        dst.boneMatrices = (Matrix *)malloc((size_t)src.skeleton.boneCount * sizeof(Matrix));
-        if (dst.boneMatrices)
-            memcpy(dst.boneMatrices, src.boneMatrices, (size_t)src.skeleton.boneCount * sizeof(Matrix));
-    }
-
+    SkinCache_InvalidateMesh(dst.meshes);
+    for (int i = 0; i < src.meshCount; ++i) UploadMesh(&dst.meshes[i], true);
     return dst;
+fail:
+    // No GPU uploads have happened; only free memory owned by this clone.
+    for (int i = 0; i < src.meshCount; ++i)
+    {
+        free(dst.meshes[i].animVertices);
+        free(dst.meshes[i].animNormals);
+    }
+    free(dst.meshes);
+    free(dst.boneMatrices);
+    free(dst.currentPose);
+    return (Model){0};
 }
 
 void CharacterModel_UnloadSkinnedClone(Model *m)
 {
-    if (!m || m->meshCount <= 0 || !m->meshes)
-        return;
-
-    for (int i = 0; i < m->meshCount; i++)
+    if (!m || m->meshCount <= 0 || !m->meshes) return;
+    SkinCache_InvalidateMesh(m->meshes);
+    for (int i = 0; i < m->meshCount; ++i)
     {
         Mesh *mesh = &m->meshes[i];
-        if (mesh->vaoId > 0)
-            rlUnloadVertexArray(mesh->vaoId);
+        if (mesh->vaoId > 0) rlUnloadVertexArray(mesh->vaoId);
         if (mesh->vboId)
         {
-            for (int b = 0; b < 7; b++)
-            {
-                if (mesh->vboId[b] > 0)
-                    rlUnloadVertexBuffer(mesh->vboId[b]);
-            }
+            // Retain the original backend's seven-buffer contract until rlgl is reviewed.
+            for (int b = 0; b < 7; ++b)
+                if (mesh->vboId[b] > 0) rlUnloadVertexBuffer(mesh->vboId[b]);
             RL_FREE(mesh->vboId);
         }
         free(mesh->animVertices);
@@ -1833,6 +1905,7 @@ void CharacterModel_UnloadSkinnedClone(Model *m)
     }
     free(m->meshes);
     free(m->boneMatrices);
+    free(m->currentPose);
     *m = (Model){0};
 }
 
@@ -1857,12 +1930,12 @@ MeshAdjacency *CharacterModel_GetAdjacency(void)
 bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float scale,
                                        Vector3 *outWorldPos, Vector3 *outWorldNormal)
 {
-    if (!s_loaded || s_model.meshCount == 0)
+    if (!s_loaded || s_model.meshCount <= 0 || !s_model.meshes || (!outWorldPos && !outWorldNormal))
         return false;
 
     int meshIdx = (s_model.meshCount == 1) ? 0 : GetRandomValue(0, s_model.meshCount - 1);
     Mesh mesh = s_model.meshes[meshIdx];
-    if (mesh.vertexCount <= 0)
+    if (mesh.vertexCount <= 0 || mesh.vertexCount > INT_MAX / 3)
         return false;
 
     const float *vBuf = (mesh.animVertices != NULL) ? mesh.animVertices : mesh.vertices;
@@ -1873,12 +1946,13 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
     Vector3 localPos = {0};
     Vector3 localNorm = (Vector3){0.0f, 1.0f, 0.0f};
 
-    if (mesh.indices != NULL && mesh.triangleCount > 0)
+    if (mesh.indices != NULL && mesh.triangleCount > 0 && mesh.triangleCount <= INT_MAX / 3)
     {
         int tri = GetRandomValue(0, mesh.triangleCount - 1);
         int i0 = mesh.indices[tri * 3 + 0];
         int i1 = mesh.indices[tri * 3 + 1];
         int i2 = mesh.indices[tri * 3 + 2];
+        if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= mesh.vertexCount || i1 >= mesh.vertexCount || i2 >= mesh.vertexCount) return false;
 
         float r1 = (float)GetRandomValue(0, 10000) / 10000.0f;
         float r2 = (float)GetRandomValue(0, 10000) / 10000.0f;
@@ -1963,7 +2037,7 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
 
 bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimState *state, Matrix *outBoneMatrix)
 {
-    if (!s_loaded || !boneName || !outBoneMatrix || s_model.skeleton.boneCount <= 0)
+    if (!s_loaded || !boneName || !outBoneMatrix || s_model.skeleton.boneCount <= 0 || !s_model.skeleton.bones)
         return false;
 
     int boneIdx = -1;
@@ -1983,12 +2057,13 @@ bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimSt
     bool hasAnim = (animIdx >= 0 && animIdx < s_animCount && s_animations[animIdx].keyframePoses != NULL);
 
     Transform t;
-    int animBoneIdx = hasAnim ? FindAnimBoneIndexByName(s_animations[animIdx], boneName, boneIdx) : -1;
+    int animBoneIdx = hasAnim ? FindAnimBoneIndexByName(&s_animations[animIdx], boneName, boneIdx) : -1;
     if (hasAnim && animBoneIdx >= 0 && frame >= 0 && frame < s_animations[animIdx].keyframeCount)
     {
-        int nextFrame = (frame + 1) % s_animations[animIdx].keyframeCount;
+        int nextFrame = frame + 1;
+        if (nextFrame >= s_animations[animIdx].keyframeCount) nextFrame = state && state->oneShotActive ? frame : 0;
         float blend = (state) ? state->frameTimer : 0.0f;
-        if (blend < 0.0f)
+        if (!isfinite(blend) || blend < 0.0f)
             blend = 0.0f;
         if (blend > 1.0f)
             blend = 1.0f;
@@ -2003,9 +2078,9 @@ bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimSt
             state->blendDuration > 0.0f && state->blendTimer < state->blendDuration)
         {
             const ModelAnimation *pa = &s_animations[state->prevAnimIndex];
-            int pBoneIdx = FindAnimBoneIndexByName(*pa, boneName, boneIdx);
+            int pBoneIdx = FindAnimBoneIndexByName(pa, boneName, boneIdx);
             int pf = (state->prevFrame >= 0 && state->prevFrame < pa->keyframeCount) ? state->prevFrame : 0;
-            if (pBoneIdx >= 0 && pa->keyframePoses != NULL)
+            if (pBoneIdx >= 0 && pa->keyframeCount > 0 && pa->keyframePoses != NULL && pa->keyframePoses[pf])
             {
                 float crossAlpha = Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f);
                 Transform tp = pa->keyframePoses[pf][pBoneIdx];
@@ -2015,7 +2090,7 @@ bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimSt
             }
         }
     }
-    else if (s_model.currentPose != NULL)
+    else if (hasAnim && s_model.currentPose != NULL)
     {
         t = s_model.currentPose[boneIdx];
     }
