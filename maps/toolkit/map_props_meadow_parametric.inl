@@ -48,6 +48,9 @@ typedef struct
     int canonicalBlades, tuftCount, idPixelCount;
     Vector3 *roots;
     float *ranks, *idFloats, *idPixels;
+    float *macroScaleSq; // Cached (1 + macroNoise * 0.14)^2 per tuft for zero-trig PrepareVisible
+    Vector3 cachedMacroOffset;
+    bool macroScaleValid;
     unsigned char *visibleLods;
     unsigned int visibleFrames;
     uint64_t lastUploadedHash;
@@ -77,56 +80,55 @@ typedef struct
 
 static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
 {
-    int quality = GfxQuality_Get();
+    const int quality = GfxQuality_Get();
 #ifdef __ANDROID__
-    float rangeScale = quality >= GFX_ULTRA ? 1.0f
-                       : quality >= GFX_HIGH ? 0.85f
-                       : quality == GFX_MED  ? 0.62f
-                       : quality == GFX_LOW  ? 0.52f
-                                             : 0.45f;
-    float lodScale = quality >= GFX_HIGH ? 0.90f
-                     : quality == GFX_MED ? 0.70f
-                                          : 0.60f;
+    const float rangeScale = quality >= GFX_ULTRA  ? 1.0f
+                             : quality >= GFX_HIGH ? 0.85f
+                             : quality == GFX_MED  ? 0.62f
+                             : quality == GFX_LOW  ? 0.52f
+                                                   : 0.45f;
+    const float lodScale = quality >= GFX_HIGH  ? 0.90f
+                           : quality == GFX_MED ? 0.70f
+                                                : 0.60f;
 #else
-    float rangeScale = quality >= GFX_HIGH  ? 1.0f
-                       : quality == GFX_MED ? 0.95f
-                       : quality == GFX_LOW ? 0.88f
-                                            : 0.78f;
-    float lodScale = quality >= GFX_HIGH  ? 1.0f
-                     : quality == GFX_MED ? 0.85f
-                                          : 0.72f;
+    const float rangeScale = quality >= GFX_HIGH  ? 1.0f
+                             : quality == GFX_MED ? 0.95f
+                             : quality == GFX_LOW ? 0.88f
+                                                  : 0.78f;
+    const float lodScale = quality >= GFX_HIGH  ? 1.0f
+                           : quality == GFX_MED ? 0.85f
+                                                : 0.72f;
 #endif
 
-    float dx = camera.position.x - camera.target.x;
-    float dz = camera.position.z - camera.target.z;
-    float focalDistanceXZ = sqrtf(dx * dx + dz * dz);
+    const float dx = camera.position.x - camera.target.x;
+    const float dz = camera.position.z - camera.target.z;
+    const float focalDistanceXZ = sqrtf(dx * dx + dz * dz);
 
-    float fovy = fmaxf(camera.fovy, 15.0f) * DEG2RAD;
+    const float fovy = fmaxf(camera.fovy, 15.0f) * DEG2RAD;
     float zoom = 0.41421356f / tanf(fovy * 0.5f);
     zoom = fminf(fmaxf(zoom, 0.8f), 2.5f);
 
-    float lodZoom = (zoom > 1.0f) ? sqrtf(zoom) : zoom;
-    float scale = lodScale * lodZoom;
-
-    float focalOffset = focalDistanceXZ * 0.95f;
+    const float lodZoom = (zoom > 1.0f) ? sqrtf(zoom) : zoom;
+    const float scale = lodScale * lodZoom;
+    const float focalOffset = focalDistanceXZ * 0.95f;
 
     NatureMeadowView view;
     view.lodScale = lodScale;
     view.zoomFactor = zoom;
     view.lodDistance = focalOffset + meadow->lodDistance * scale;
-    view.drawDistance = meadow->drawDistance > 0.0f
+    view.drawDistance = (meadow->drawDistance > 0.0f)
                             ? (focalOffset + meadow->drawDistance * rangeScale * fminf(zoom, 1.20f))
                             : 0.0f;
 
-    float rawMidDist = meadow->midLodDistance > 0.0f
-                           ? meadow->midLodDistance
-                           : (meadow->lodDistance > 12.0f ? meadow->lodDistance * 0.48f : 0.0f);
-    float midDist = (rawMidDist > 0.0f) ? (focalOffset + rawMidDist * scale) : 0.0f;
+    const float rawMidDist = (meadow->midLodDistance > 0.0f)
+                                 ? meadow->midLodDistance
+                                 : (meadow->lodDistance > 12.0f ? meadow->lodDistance * 0.48f : 0.0f);
+    const float midDist = (rawMidDist > 0.0f) ? (focalOffset + rawMidDist * scale) : 0.0f;
     float nearBlend = NATURE_LOD_NEAR_BLEND_HALF_WIDTH * scale;
     float farBlend = NATURE_LOD_FAR_BLEND_HALF_WIDTH * scale;
     if (midDist > 0.0f && view.lodDistance > midDist)
     {
-        float maxHalfSpan = (view.lodDistance - midDist) * 0.45f;
+        const float maxHalfSpan = (view.lodDistance - midDist) * 0.45f;
         nearBlend = fminf(nearBlend, fminf(midDist * 0.45f, maxHalfSpan));
         farBlend = fminf(farBlend, maxHalfSpan);
     }
@@ -137,15 +139,15 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
 
 static inline bool NatureParametric_SameVector(Vector3 a, Vector3 b)
 {
-    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
     return (dx * dx + dy * dy + dz * dz) <= NATURE_CAMERA_EPSILON_SQ;
 }
 
 static inline Vector3 NatureParametric_CameraForward(void)
 {
-    Vector3 d = Vector3Subtract(camera.target, camera.position);
-    float lenSq = d.x * d.x + d.y * d.y + d.z * d.z;
-    if (lenSq <= 1e-6f)
+    const Vector3 d = Vector3Subtract(camera.target, camera.position);
+    const float lenSq = d.x * d.x + d.y * d.y + d.z * d.z;
+    if (!(lenSq > 1e-6f))
         return (Vector3){0.0f, 0.0f, 1.0f};
     return Vector3Scale(d, 1.0f / sqrtf(lenSq));
 }
@@ -170,10 +172,10 @@ static bool NatureParametric_IsPrepared(const MapMeadowSurface *meadow, Vector3 
     {
         return false;
     }
-    Vector3 curForward = NatureParametric_CameraForward();
-    float forwardDot = data->preparedForward.x * curForward.x +
-                       data->preparedForward.y * curForward.y +
-                       data->preparedForward.z * curForward.z;
+    const Vector3 curForward = NatureParametric_CameraForward();
+    const float forwardDot = data->preparedForward.x * curForward.x +
+                             data->preparedForward.y * curForward.y +
+                             data->preparedForward.z * curForward.z;
     if (forwardDot < NATURE_CAMERA_FORWARD_COS_EPSILON)
         return false;
     return data->preparedWidth == GetScreenWidth() &&
@@ -216,38 +218,33 @@ static const NatureParametricMeadow *s_activeParametricMeadow = NULL;
 static int s_activeParametricPass = -1;
 static int s_activeParametricLod = -1;
 static int s_activeParametricCompact = -1;
+static bool s_activeParametricIdsBound = false;
 static unsigned int s_activeParametricVao = 0;
 static Vector3 s_activeParametricOffset = {0};
 
 static float NatureParametric_Rank(Vector3 root)
 {
-    unsigned int x, z;
+    uint32_t x, z;
     memcpy(&x, &root.x, sizeof(x));
     memcpy(&z, &root.z, sizeof(z));
-    unsigned int h = (x * 0x8da6b343u) ^ (z * 0xd8163841u);
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    float hashRank = (float)(h & 0x00ffffffu) * (1.0f / 16777216.0f);
+    const float hashRank = Nature_Hash01((unsigned int)((x * 0x8da6b343u) ^ (z * 0xd8163841u)));
 
-    float dotCoord = 0.06711056f * root.x + 0.00583715f * root.z;
-    float fracInner = dotCoord - floorf(dotCoord);
-    float rawIgn = 52.9829189f * fracInner;
-    float ign = rawIgn - floorf(rawIgn);
+    const float dotCoord = 0.06711056f * root.x + 0.00583715f * root.z;
+    const float fracInner = dotCoord - floorf(dotCoord);
+    const float rawIgn = 52.9829189f * fracInner;
+    const float ign = rawIgn - floorf(rawIgn);
 
-    float combined = hashRank * 0.65f + ign * 0.35f;
+    const float combined = hashRank * 0.65f + ign * 0.35f;
     return combined - floorf(combined);
 }
 
 static inline float NatureParametric_Smoothstep(float low, float high, float value)
 {
-    float span = high - low;
-    if (span <= 1e-5f)
+    const float span = high - low;
+    if (!(span > 1e-5f))
         return value >= high ? 1.0f : 0.0f;
     float t = (value - low) / span;
-    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    t = (t > 0.0f) ? ((t < 1.0f) ? t : 1.0f) : 0.0f;
     return t * t * (3.0f - 2.0f * t);
 }
 
@@ -260,16 +257,16 @@ static inline float NatureParametric_SmoothstepInv(float low, float invSpan, flo
 
 static inline int NatureParametric_SelectLod(Vector3 root, float rank, Vector3 cameraPos, Vector4 bands)
 {
-    float dx = root.x - cameraPos.x, dy = root.y - cameraPos.y, dz = root.z - cameraPos.z;
-    float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    const float dx = root.x - cameraPos.x, dy = root.y - cameraPos.y, dz = root.z - cameraPos.z;
+    const float d = sqrtf(dx * dx + dy * dy + dz * dz);
     if (bands.y <= 0.0f)
         return 0;
-    float farWeight = NatureParametric_Smoothstep(bands.y - bands.w, bands.y + bands.w, d);
+    const float farWeight = NatureParametric_Smoothstep(bands.y - bands.w, bands.y + bands.w, d);
     if (rank < farWeight)
         return 2;
-    float midWeight = bands.x > 0.0f
-                          ? NatureParametric_Smoothstep(bands.x - bands.z, bands.x + bands.z, d)
-                          : 0.0f;
+    const float midWeight = (bands.x > 0.0f)
+                                ? NatureParametric_Smoothstep(bands.x - bands.z, bands.x + bands.z, d)
+                                : 0.0f;
     return rank < midWeight ? 1 : 0;
 }
 
@@ -286,12 +283,12 @@ static inline int NatureParametric_SelectLodFast(float d2, float rank, bool hasM
     if (midInnerMaxSq > midInnerMinSq && d2 >= midInnerMinSq && d2 <= midInnerMaxSq)
         return 1;
 
-    float d = sqrtf(d2);
+    const float d = sqrtf(d2);
     if (d2 > farMinSq)
     {
-        float farWeight = (invFarSpan > 0.0f)
-                              ? NatureParametric_SmoothstepInv(farLow, invFarSpan, d)
-                              : (d >= farLow ? 1.0f : 0.0f);
+        const float farWeight = (invFarSpan > 0.0f)
+                                    ? NatureParametric_SmoothstepInv(farLow, invFarSpan, d)
+                                    : (d >= farLow ? 1.0f : 0.0f);
         if (rank < farWeight)
             return 2;
     }
@@ -299,9 +296,9 @@ static inline int NatureParametric_SelectLodFast(float d2, float rank, bool hasM
         return 0;
     if (midInnerMinSq > 0.0f && d2 >= midInnerMinSq)
         return 1;
-    float midWeight = (invMidSpan > 0.0f)
-                          ? NatureParametric_SmoothstepInv(midLow, invMidSpan, d)
-                          : (d >= midLow ? 1.0f : 0.0f);
+    const float midWeight = (invMidSpan > 0.0f)
+                                ? NatureParametric_SmoothstepInv(midLow, invMidSpan, d)
+                                : (d >= midLow ? 1.0f : 0.0f);
     return rank < midWeight ? 1 : 0;
 }
 
@@ -318,7 +315,7 @@ static bool NatureParametric_LodIntersectsSphere(int lod, float nearest, float f
 
 static Shader NatureParametric_Shader(bool shadow)
 {
-    int pass = shadow ? 1 : 0;
+    const int pass = shadow ? 1 : 0;
     Shader *shader = shadow ? &s_natureParametricShadowShader : &s_natureParametricShader;
     if (shader->id == 0 || s_natureParametricShaderId[pass] != shader->id)
     {
@@ -343,7 +340,7 @@ static Shader NatureParametric_Shader(bool shadow)
         s_natureWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
         s_natureCompactLoc[pass] = GetShaderLocation(*shader, "u_compactTuftSubmission");
         s_natureWindFieldDetailLoc[pass] = GetShaderLocation(*shader, "u_windFieldDetail");
-        const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
+        static const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
         for (int i = 0; i < 4; i++)
             s_natureReceiverSamplerLoc[pass][i] = GetShaderLocation(*shader, samplers[i]);
         shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
@@ -373,21 +370,28 @@ static Shader NatureParametric_Shader(bool shadow)
 
 static bool NatureParametric_BuildTemplate(NatureTuftTemplate *mesh, int blades, int segments)
 {
+    if (!mesh || blades < 1 || segments < 1)
+        return false;
+    const int reqVerts = blades * (2 * segments + 1);
+    const int reqIndices = blades * (6 * (segments - 1) + 3);
+    if (reqVerts > NATURE_TEMPLATE_MAX_VERTICES || reqIndices > NATURE_TEMPLATE_MAX_INDICES)
+        return false;
+
     Vector3 vertices[NATURE_TEMPLATE_MAX_VERTICES];
     unsigned short indices[NATURE_TEMPLATE_MAX_INDICES];
     int vertexCount = 0, indexCount = 0;
-    float tipStart = (segments == 2) ? 0.64f : (segments > 2 ? 0.78f : 0.0f);
+    const float tipStart = (segments == 2) ? 0.64f : (segments > 2 ? 0.78f : 0.0f);
+    const int bodySegments = segments - 1;
+    const float invBody = (bodySegments > 0) ? (1.0f / (float)bodySegments) : 0.0f;
 
     for (int blade = 0; blade < blades; blade++)
     {
-        unsigned short bladeBase = (unsigned short)vertexCount;
-        int bodySegments = segments - 1;
-
+        const unsigned short bladeBase = (unsigned short)vertexCount;
         for (int ring = 0; ring <= bodySegments; ring++)
         {
-            float frac = bodySegments > 0 ? (float)ring / (float)bodySegments : 0.0f;
-            float t = tipStart * powf(frac, 0.96f);
-            float zTag = (float)blade + (ring == 0 ? 0.25f : 0.50f);
+            const float frac = (float)ring * invBody;
+            const float t = (ring == 0) ? 0.0f : (tipStart * powf(frac, 0.96f));
+            const float zTag = (float)blade + (ring == 0 ? 0.25f : 0.50f);
             vertices[vertexCount++] = (Vector3){-1.0f, t, zTag};
             vertices[vertexCount++] = (Vector3){1.0f, t, zTag};
         }
@@ -395,27 +399,27 @@ static bool NatureParametric_BuildTemplate(NatureTuftTemplate *mesh, int blades,
 
         for (int segment = 0; segment < bodySegments; segment++)
         {
-            unsigned short b0 = bladeBase + (unsigned short)(segment * 2);
+            const unsigned short b0 = (unsigned short)(bladeBase + segment * 2);
             indices[indexCount++] = b0;
-            indices[indexCount++] = b0 + 1;
-            indices[indexCount++] = b0 + 3;
+            indices[indexCount++] = (unsigned short)(b0 + 1);
+            indices[indexCount++] = (unsigned short)(b0 + 3);
             indices[indexCount++] = b0;
-            indices[indexCount++] = b0 + 3;
-            indices[indexCount++] = b0 + 2;
+            indices[indexCount++] = (unsigned short)(b0 + 3);
+            indices[indexCount++] = (unsigned short)(b0 + 2);
         }
-        unsigned short tipBase = bladeBase + (unsigned short)(bodySegments * 2);
+        const unsigned short tipBase = (unsigned short)(bladeBase + bodySegments * 2);
         indices[indexCount++] = tipBase;
-        indices[indexCount++] = tipBase + 1;
-        indices[indexCount++] = tipBase + 2;
+        indices[indexCount++] = (unsigned short)(tipBase + 1);
+        indices[indexCount++] = (unsigned short)(tipBase + 2);
     }
 
     mesh->vao = rlLoadVertexArray();
     if (!mesh->vao || !rlEnableVertexArray(mesh->vao))
         return false;
-    mesh->vertices = rlLoadVertexBuffer(vertices, vertexCount * sizeof(Vector3), false);
-    rlSetVertexAttribute(0, 3, RL_FLOAT, false, sizeof(Vector3), 0);
+    mesh->vertices = rlLoadVertexBuffer(vertices, vertexCount * (int)sizeof(Vector3), false);
+    rlSetVertexAttribute(0, 3, RL_FLOAT, false, (int)sizeof(Vector3), 0);
     rlEnableVertexAttribute(0);
-    mesh->indices = rlLoadVertexBufferElement(indices, indexCount * sizeof(unsigned short), false);
+    mesh->indices = rlLoadVertexBufferElement(indices, indexCount * (int)sizeof(unsigned short), false);
     rlDisableVertexArray();
     mesh->indexCount = indexCount;
     mesh->vertexCount = vertexCount;
@@ -440,6 +444,7 @@ static void NatureParametric_Destroy(MapMeadowSurface *meadow)
         s_activeParametricPass = -1;
         s_activeParametricLod = -1;
         s_activeParametricCompact = -1;
+        s_activeParametricIdsBound = false;
     }
     if (data->parameters.id)
         UnloadTexture(data->parameters);
@@ -465,6 +470,7 @@ static void NatureParametric_Destroy(MapMeadowSurface *meadow)
     MemFree(data->ranks);
     MemFree(data->idFloats);
     MemFree(data->idPixels);
+    MemFree(data->macroScaleSq);
     MemFree(data->visibleLods);
     MemFree(data->drawOrder);
     MemFree(data->drawDepth);
@@ -473,26 +479,53 @@ static void NatureParametric_Destroy(MapMeadowSurface *meadow)
     meadow->parametric = NULL;
 }
 
+static void NatureParametric_EnsureMacroScaleCache(NatureParametricMeadow *data, Vector3 worldOffset)
+{
+    if (data->macroScaleValid &&
+        data->cachedMacroOffset.x == worldOffset.x &&
+        data->cachedMacroOffset.z == worldOffset.z)
+        return;
+
+    const Vector3 *restrict roots = data->roots;
+    float *restrict scaleSq = data->macroScaleSq;
+    const int n = data->tuftCount;
+    const float offX = worldOffset.x;
+    const float offZ = worldOffset.z;
+    for (int id = 0; id < n; id++)
+    {
+        const float wx = roots[id].x + offX;
+        const float wz = roots[id].z + offZ;
+        float s1, c1, s2, c2;
+        Nature_FastSinCos(wx * 0.085f + wz * 0.062f, &s1, &c1);
+        Nature_FastSinCos(wz * 0.125f - wx * 0.071f + 1.4f, &s2, &c2);
+        const float macroNoise = s1 * 0.55f + c2 * 0.45f;
+        const float scale = fmaxf(0.0f, 1.0f + macroNoise * 0.14f);
+        scaleSq[id] = scale * scale;
+    }
+    data->cachedMacroOffset = worldOffset;
+    data->macroScaleValid = true;
+}
+
 static bool NatureParametric_Create(MapMeadowSurface *meadow,
                                     const MapMeadowPlacement *placements, int count, MapMeadowStyle style)
 {
-    if (count <= 0 || style.chunkSize <= 0.0f)
+    if (count <= 0 || !(style.chunkSize > 0.0f))
         return false;
     const char *renderer = getenv("WUXING_MEADOW_RENDERER");
     if (style.texturePath || style.hasPlumes ||
         (renderer && strcmp(renderer, "legacy") == 0))
         return false;
     Shader visible = NatureParametric_Shader(false);
-    if (visible.id == rlGetShaderIdDefault() || visible.locs[SHADER_LOC_MATRIX_MVP] < 0 ||
+    if (visible.id == 0 || visible.id == rlGetShaderIdDefault() || visible.locs[SHADER_LOC_MATRIX_MVP] < 0 ||
         s_natureParameterLoc[0] < 0 ||
         s_natureTuftLodBandsLoc < 0 || s_natureTuftLodLevelLoc < 0 ||
         s_natureTuftLodCameraLoc < 0 || s_natureTuftFadeRangeLoc < 0)
         return false;
-    bool shadows = style.shadowDistance > 0.0f;
+    const bool shadows = (style.shadowDistance > 0.0f);
     if (shadows)
     {
-        (void)NatureParametric_Shader(true);
-        if (s_natureParameterLoc[1] < 0)
+        Shader shadowSh = NatureParametric_Shader(true);
+        if (shadowSh.id == 0 || s_natureParameterLoc[1] < 0)
             return false;
     }
     for (int pass = 0; pass < (shadows ? 2 : 1); pass++)
@@ -512,32 +545,38 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     float minZ = placements[0].position.z, maxZ = minZ;
     for (int i = 1; i < count; i++)
     {
-        minX = fminf(minX, placements[i].position.x);
-        maxX = fmaxf(maxX, placements[i].position.x);
-        minZ = fminf(minZ, placements[i].position.z);
-        maxZ = fmaxf(maxZ, placements[i].position.z);
+        const float px = placements[i].position.x;
+        const float pz = placements[i].position.z;
+        if (px < minX)
+            minX = px;
+        if (px > maxX)
+            maxX = px;
+        if (pz < minZ)
+            minZ = pz;
+        if (pz > maxZ)
+            maxZ = pz;
     }
-    float invChunkSize = 1.0f / style.chunkSize;
+    const float invChunkSize = 1.0f / style.chunkSize;
     int columns = (int)ceilf((maxX - minX + 0.001f) * invChunkSize);
     int rows = (int)ceilf((maxZ - minZ + 0.001f) * invChunkSize);
     if (columns < 1)
         columns = 1;
     if (rows < 1)
         rows = 1;
-    int capacity = columns * rows;
+    const int capacity = columns * rows;
 
-    NatureParametricMeadow *data = MemAlloc(sizeof(*data));
+    NatureParametricMeadow *data = (NatureParametricMeadow *)MemAlloc((unsigned int)sizeof(*data));
     if (!data)
         return false;
     memset(data, 0, sizeof(*data));
     meadow->parametric = data;
 
-    cellCounts = MemAlloc(capacity * sizeof(int));
-    cellToChunk = MemAlloc(capacity * sizeof(int));
-    sortedIndices = MemAlloc(count * sizeof(int));
+    cellCounts = (int *)MemAlloc((unsigned int)capacity * sizeof(int));
+    cellToChunk = (int *)MemAlloc((unsigned int)capacity * sizeof(int));
+    sortedIndices = (int *)MemAlloc((unsigned int)count * sizeof(int));
     if (!cellCounts || !cellToChunk || !sortedIndices)
         goto failed;
-    memset(cellCounts, 0, capacity * sizeof(int));
+    memset(cellCounts, 0, (size_t)capacity * sizeof(int));
 
     for (int i = 0; i < count; i++)
     {
@@ -550,23 +589,21 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
 
     int activeChunks = 0;
     for (int cell = 0; cell < capacity; cell++)
-    {
         cellToChunk[cell] = cellCounts[cell] > 0 ? activeChunks++ : -1;
-    }
     if (activeChunks == 0)
         goto failed;
 
-    data->ranges = MemAlloc(activeChunks * sizeof(*data->ranges));
-    meadow->chunks = MemAlloc(activeChunks * sizeof(*meadow->chunks));
-    data->drawOrder = MemAlloc(activeChunks * sizeof(*data->drawOrder));
-    data->drawDepth = MemAlloc(activeChunks * sizeof(*data->drawDepth));
-    data->chunkDistCache = MemAlloc(activeChunks * sizeof(*data->chunkDistCache));
-    chunkWriteCursor = MemAlloc(activeChunks * sizeof(int));
+    data->ranges = (NatureTuftRange *)MemAlloc((unsigned int)activeChunks * sizeof(*data->ranges));
+    meadow->chunks = (MapMeadowChunk *)MemAlloc((unsigned int)activeChunks * sizeof(*meadow->chunks));
+    data->drawOrder = (int *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawOrder));
+    data->drawDepth = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawDepth));
+    data->chunkDistCache = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->chunkDistCache));
+    chunkWriteCursor = (int *)MemAlloc((unsigned int)activeChunks * sizeof(int));
     if (!data->ranges || !meadow->chunks || !data->drawOrder || !data->drawDepth ||
         !data->chunkDistCache || !chunkWriteCursor)
         goto failed;
-    memset(data->ranges, 0, activeChunks * sizeof(*data->ranges));
-    memset(meadow->chunks, 0, activeChunks * sizeof(*meadow->chunks));
+    memset(data->ranges, 0, (size_t)activeChunks * sizeof(*data->ranges));
+    memset(meadow->chunks, 0, (size_t)activeChunks * sizeof(*meadow->chunks));
 
     meadow->chunkCount = activeChunks;
     data->rangeCapacity = activeChunks;
@@ -576,12 +613,12 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     {
         for (int col = 0; col < columns; col++)
         {
-            int cell = row * columns + col;
-            int chunk = cellToChunk[cell];
+            const int cell = row * columns + col;
+            const int chunk = cellToChunk[cell];
             if (chunk < 0)
                 continue;
-            float x0 = minX + col * style.chunkSize;
-            float z0 = minZ + row * style.chunkSize;
+            const float x0 = minX + (float)col * style.chunkSize;
+            const float z0 = minZ + (float)row * style.chunkSize;
             data->ranges[chunk].count = cellCounts[cell];
             data->ranges[chunk].tuftOffset = runningTuftOffset;
             data->ranges[chunk].minimum = (Vector2){x0, z0};
@@ -596,7 +633,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         int row = (int)((placements[i].position.z - minZ) * invChunkSize);
         col = col < 0 ? 0 : (col >= columns ? columns - 1 : col);
         row = row < 0 ? 0 : (row >= rows ? rows - 1 : row);
-        int chunk = cellToChunk[row * columns + col];
+        const int chunk = cellToChunk[row * columns + col];
         sortedIndices[chunkWriteCursor[chunk]++] = i;
     }
 
@@ -606,12 +643,15 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     data->canonical = style.bladesPerClump >= 3 && style.bladeSegments >= 2 &&
                       style.growthForm != MAP_MEADOW_GROWTH_REED &&
                       style.growthForm != MAP_MEADOW_GROWTH_PAMPAS;
-    for (int i = 0; i < count; i++)
+    if (data->canonical && style.growthForm == MAP_MEADOW_GROWTH_AUTO)
     {
-        if (style.growthForm == MAP_MEADOW_GROWTH_AUTO && placements[i].height > 0.95f)
+        for (int i = 0; i < count; i++)
         {
-            data->canonical = false;
-            break;
+            if (placements[i].height > 0.95f)
+            {
+                data->canonical = false;
+                break;
+            }
         }
     }
 
@@ -622,20 +662,27 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     const char *trace = getenv("WUXING_MEADOW_SUBMISSION_TRACE");
     data->traceEnabled = trace && *trace && *trace != '0';
 
-    data->roots = MemAlloc(count * sizeof(*data->roots));
-    data->ranks = MemAlloc(count * sizeof(*data->ranks));
-    data->idFloats = MemAlloc(count * sizeof(*data->idFloats));
-    data->visibleLods = MemAlloc(count * sizeof(*data->visibleLods));
-    int idRows = (count + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
+    data->roots = (Vector3 *)MemAlloc((unsigned int)count * sizeof(*data->roots));
+    data->ranks = (float *)MemAlloc((unsigned int)count * sizeof(*data->ranks));
+    data->idFloats = (float *)MemAlloc((unsigned int)count * sizeof(*data->idFloats));
+    data->macroScaleSq = (float *)MemAlloc((unsigned int)count * sizeof(*data->macroScaleSq));
+    data->visibleLods = (unsigned char *)MemAlloc((unsigned int)count * sizeof(*data->visibleLods));
+    const int idRows = (count + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
     data->idPixelCount = idRows * NATURE_VISIBLE_ID_ROW_TEXELS * 4;
-    data->idPixels = MemAlloc(data->idPixelCount * sizeof(float));
-    if (!data->roots || !data->ranks || !data->idFloats || !data->visibleLods || !data->idPixels)
+    data->idPixels = (float *)MemAlloc((unsigned int)data->idPixelCount * sizeof(float));
+    if (!data->roots || !data->ranks || !data->idFloats || !data->macroScaleSq ||
+        !data->visibleLods || !data->idPixels)
         goto failed;
-    memset(data->idPixels, 0, data->idPixelCount * sizeof(float));
+    memset(data->idPixels, 0, (size_t)data->idPixelCount * sizeof(float));
     for (int id = 0; id < count; id++)
         data->idFloats[id] = (float)id;
 
-    Image idImage = {.data = data->idPixels, .width = NATURE_VISIBLE_ID_ROW_TEXELS, .height = idRows, .mipmaps = 1, .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32};
+    Image idImage = {
+        .data = data->idPixels,
+        .width = NATURE_VISIBLE_ID_ROW_TEXELS,
+        .height = idRows,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32};
     data->visibleIds = LoadTextureFromImage(idImage);
     if (!data->visibleIds.id)
         goto failed;
@@ -644,9 +691,9 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
 
     for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
     {
-        int start = data->ranges[chunk].tuftOffset;
-        int end = start + data->ranges[chunk].count;
-        Vector3 pFirst = placements[sortedIndices[start]].position;
+        const int start = data->ranges[chunk].tuftOffset;
+        const int end = start + data->ranges[chunk].count;
+        const Vector3 pFirst = placements[sortedIndices[start]].position;
         float cMinX = pFirst.x, cMaxX = pFirst.x;
         float cMinY = pFirst.y, cMaxY = pFirst.y;
         float cMinZ = pFirst.z, cMaxZ = pFirst.z;
@@ -655,7 +702,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         for (int t = start; t < end; t++)
         {
             const MapMeadowPlacement *pl = &placements[sortedIndices[t]];
-            Vector3 p = pl->position;
+            const Vector3 p = pl->position;
             data->roots[t] = p;
             data->ranks[t] = NatureParametric_Rank(p);
             if (p.x < cMinX)
@@ -670,20 +717,20 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                 cMinZ = p.z;
             if (p.z > cMaxZ)
                 cMaxZ = p.z;
-            float reach = pl->radius + pl->height * 1.15f;
+            const float reach = pl->radius + pl->height * 1.15f;
             if (reach > maxTuftReach)
                 maxTuftReach = reach;
         }
 
-        Vector3 center = {
+        const Vector3 center = {
             (cMinX + cMaxX) * 0.5f,
             (cMinY + cMaxY) * 0.5f + 0.25f,
             (cMinZ + cMaxZ) * 0.5f};
         float maxDistSq = 0.0f;
         for (int t = start; t < end; t++)
         {
-            Vector3 d = Vector3Subtract(data->roots[t], center);
-            float d2 = d.x * d.x + d.y * d.y + d.z * d.z;
+            const Vector3 d = Vector3Subtract(data->roots[t], center);
+            const float d2 = d.x * d.x + d.y * d.y + d.z * d.z;
             if (d2 > maxDistSq)
                 maxDistSq = d2;
         }
@@ -696,38 +743,46 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
             .ready = true};
     }
 
-    int blades[4] = {
+    const int blades[4] = {
         style.bladesPerClump,
         style.bladesPerClump >= 4 ? 3 : style.bladesPerClump,
         style.bladesPerClump >= 3 ? 2 : style.bladesPerClump,
         style.bladesPerClump >= 3 ? 2 : style.bladesPerClump};
-    int segments[4] = {
+    const int segments[4] = {
         (style.bladeSegments >= 4) ? 6 : style.bladeSegments,
         style.bladeSegments >= 2 ? 3 : 1,
         1,
         1};
 
-    float baseBlades = (float)(blades[0] > 0 ? blades[0] : 1);
-    float widths[4] = {
+    const float baseBlades = (float)(blades[0] > 0 ? blades[0] : 1);
+    const float widths[4] = {
         1.0f,
         powf(baseBlades / (float)blades[1], 0.48f),
         powf(baseBlades / (float)blades[2], 0.56f) * 1.18f,
         powf(baseBlades / (float)blades[3], 0.54f) * 1.25f};
 
-    int geometryLods = shadows ? 4 : 3;
-    int atlasLods = data->canonical ? 1 : geometryLods;
+    const int geometryLods = shadows ? 4 : 3;
+    const int atlasLods = data->canonical ? 1 : geometryLods;
     int total = 0;
     for (int lod = 0; lod < atlasLods; lod++)
         total += count * blades[lod];
-    int height = (total + NATURE_PARAMETER_ROW_BLADES - 1) / NATURE_PARAMETER_ROW_BLADES;
-    if (height > NATURE_PARAMETER_MAX_ROWS)
+    const int height = (total + NATURE_PARAMETER_ROW_BLADES - 1) / NATURE_PARAMETER_ROW_BLADES;
+    if (height <= 0 || height > NATURE_PARAMETER_MAX_ROWS)
         goto failed;
-    int width = NATURE_PARAMETER_COLUMNS * NATURE_PARAMETER_ROW_BLADES;
-    unsigned int bytes = (unsigned int)width * height * 4 * sizeof(float);
-    pixels = MemAlloc(bytes);
+    const int width = NATURE_PARAMETER_COLUMNS * NATURE_PARAMETER_ROW_BLADES;
+    const size_t bytes = (size_t)width * (size_t)height * 4u * sizeof(float);
+    pixels = (float *)MemAlloc((unsigned int)bytes);
     if (!pixels)
         goto failed;
     memset(pixels, 0, bytes);
+
+    const int biomeForm = (style.growthForm == MAP_MEADOW_GROWTH_XERIC_TUSSOCK)    ? 1
+                          : (style.growthForm == MAP_MEADOW_GROWTH_ALPINE_MAT)     ? 2
+                          : (style.growthForm == MAP_MEADOW_GROWTH_METALLIC_SEDGE) ? 3
+                                                                                   : 0;
+    const float biomeMetaBase = (float)(biomeForm * 16384);
+    const float kTwoPi = 6.2831853f;
+    const float kInvTwoPi = 1.0f / 6.2831853f;
 
     int cursor = 0;
     for (int lod = 0; lod < atlasLods; lod++)
@@ -735,36 +790,30 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
         {
             data->ranges[chunk].offset[lod] = cursor;
-            int start = data->ranges[chunk].tuftOffset;
-            int end = start + data->ranges[chunk].count;
+            const int start = data->ranges[chunk].tuftOffset;
+            const int end = start + data->ranges[chunk].count;
             for (int t = start; t < end; t++)
             {
-                int i = sortedIndices[t];
+                const int i = sortedIndices[t];
                 NatureClumpContext clumpCtx;
                 Nature_PrepareClumpContext(&placements[i], style, &clumpCtx);
                 for (int blade = 0; blade < blades[lod]; blade++)
                 {
-                    NatureBladeDescriptor d = Nature_DescribeMeadowBladeCtx(
+                    const NatureBladeDescriptor d = Nature_DescribeMeadowBladeCtx(
                         &placements[i], &clumpCtx, i, blade, style, blades[lod], segments[lod], widths[lod], true);
-                    float *v = pixels + (size_t)cursor++ * 20;
-                    float packedRoot = (float)d.rootColor.r + (float)d.rootColor.g * 256.0f +
-                                       (float)d.rootColor.b * 65536.0f;
-                    float packedTip = (float)d.tipColor.r + (float)d.tipColor.g * 256.0f +
-                                      (float)d.tipColor.b * 65536.0f;
-                    float wrappedAngle = fmodf(d.leanAngle, 6.2831853f);
-                    if (wrappedAngle < 0.0f) wrappedAngle += 6.2831853f;
-                    float qAngle = floorf((wrappedAngle / 6.2831853f) * 4096.0f);
-                    if (qAngle > 4095.0f) qAngle = 4095.0f;
-                    int biomeForm = 0;
-                    if (style.growthForm == MAP_MEADOW_GROWTH_XERIC_TUSSOCK)
-                        biomeForm = 1;
-                    else if (style.growthForm == MAP_MEADOW_GROWTH_ALPINE_MAT)
-                        biomeForm = 2;
-                    else if (style.growthForm == MAP_MEADOW_GROWTH_METALLIC_SEDGE)
-                        biomeForm = 3;
-                    float packedMeta = qAngle + (d.isReed ? 4096.0f : 0.0f) +
-                                       (d.isSeedhead ? 8192.0f : 0.0f) +
-                                       (float)(biomeForm * 16384);
+                    float *v = pixels + (size_t)cursor++ * 20u;
+                    const float packedRoot = (float)d.rootColor.r + (float)d.rootColor.g * 256.0f +
+                                             (float)d.rootColor.b * 65536.0f;
+                    const float packedTip = (float)d.tipColor.r + (float)d.tipColor.g * 256.0f +
+                                            (float)d.tipColor.b * 65536.0f;
+                    float wrappedAngle = d.leanAngle - floorf(d.leanAngle * kInvTwoPi) * kTwoPi;
+                    if (wrappedAngle < 0.0f)
+                        wrappedAngle += kTwoPi;
+                    float qAngle = floorf((wrappedAngle * kInvTwoPi) * 4096.0f);
+                    if (qAngle > 4095.0f)
+                        qAngle = 4095.0f;
+                    const float packedMeta = qAngle + (d.isReed ? 4096.0f : 0.0f) +
+                                             (d.isSeedhead ? 8192.0f : 0.0f) + biomeMetaBase;
                     const Vector4 values[5] = {
                         {d.p0.x, d.p0.y, d.p0.z, d.phase},
                         {d.p1.x, d.p1.y, d.p1.z, d.width},
@@ -783,7 +832,12 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                 data->ranges[chunk].offset[lod] = data->ranges[chunk].offset[0];
     }
 
-    Image image = {.data = pixels, .width = width, .height = height, .mipmaps = 1, .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32};
+    Image image = {
+        .data = pixels,
+        .width = width,
+        .height = height,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32};
     data->parameters = LoadTextureFromImage(image);
     MemFree(pixels);
     pixels = NULL;
@@ -824,11 +878,15 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
             }
             if (s_meadowCullProg > 0)
             {
-                Vector4 *bounds = MemAlloc((size_t)count * sizeof(Vector4));
+                Vector4 *bounds = (Vector4 *)MemAlloc((unsigned int)((size_t)count * sizeof(Vector4)));
                 if (bounds)
                 {
                     for (int i = 0; i < count; i++)
-                        bounds[i] = (Vector4){data->roots[i].x, data->roots[i].y, data->roots[i].z, 0.85f};
+                    {
+                        const MapMeadowPlacement *pl = &placements[sortedIndices[i]];
+                        const float reach = fmaxf(0.85f, pl->radius + pl->height * 1.15f);
+                        bounds[i] = (Vector4){data->roots[i].x, data->roots[i].y, data->roots[i].z, reach};
+                    }
                     data->tuftBoundsSsbo = rlLoadShaderBuffer((unsigned int)((size_t)count * sizeof(Vector4)), bounds, RL_STATIC_DRAW);
                     MemFree(bounds);
                     data->visibleIdsSsbo = rlLoadShaderBuffer((unsigned int)((size_t)count * 3u * sizeof(unsigned int)), NULL, RL_DYNAMIC_COPY);
@@ -844,7 +902,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     MemFree(chunkWriteCursor);
     MemFree(sortedIndices);
 
-    long long parameterBytes = bytes;
+    const long long parameterBytes = (long long)bytes;
     meadow->lodDistance = style.lodDistance;
     meadow->midLodDistance = style.midLodDistance > 0.0f
                                  ? style.midLodDistance
@@ -878,16 +936,19 @@ failed:
 
 static void NatureParametric_BindReceivers(Shader shader, bool shadow)
 {
-    int pass = shadow ? 1 : 0;
-    unsigned int textures[4] = {s_natureMacroTexture.id, s_natureInteractionTexture.id,
-                                EnvShadow_GetShadowMap().id, EnvShadow_GetStaticShadowMap().id};
-    const int units[4] = {1, 2, 4, 5};
-    for (int i = 0; i < (shadow ? 2 : 4); i++)
+    const int pass = shadow ? 1 : 0;
+    const unsigned int textures[4] = {
+        s_natureMacroTexture.id, s_natureInteractionTexture.id,
+        EnvShadow_GetShadowMap().id, EnvShadow_GetStaticShadowMap().id};
+    static const int units[4] = {1, 2, 4, 5};
+    const int count = shadow ? 2 : 4;
+    const unsigned int defaultTexId = rlGetTextureIdDefault();
+    for (int i = 0; i < count; i++)
     {
         if (s_natureReceiverSamplerLoc[pass][i] < 0)
             continue;
         rlActiveTextureSlot(units[i]);
-        rlEnableTexture(textures[i] ? textures[i] : rlGetTextureIdDefault());
+        rlEnableTexture(textures[i] ? textures[i] : defaultTexId);
         SetShaderValue(shader, s_natureReceiverSamplerLoc[pass][i], &units[i], SHADER_UNIFORM_INT);
     }
     rlActiveTextureSlot(0);
@@ -895,6 +956,7 @@ static void NatureParametric_BindReceivers(Shader shader, bool shadow)
     s_activeParametricPass = -1;
     s_activeParametricLod = -1;
     s_activeParametricCompact = -1;
+    s_activeParametricIdsBound = false;
     s_activeParametricVao = 0;
 }
 
@@ -916,6 +978,7 @@ static void NatureParametric_EndReceivers(void)
     s_activeParametricPass = -1;
     s_activeParametricLod = -1;
     s_activeParametricCompact = -1;
+    s_activeParametricIdsBound = false;
 }
 
 static void NatureParametric_SortChunksFrontToBack(int *order, float *depth, int count)
@@ -926,8 +989,8 @@ static void NatureParametric_SortChunksFrontToBack(int *order, float *depth, int
     {
         for (int i = 1; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i - 1;
             while (j >= 0 && depth[j] > keyDepth)
             {
@@ -944,11 +1007,11 @@ static void NatureParametric_SortChunksFrontToBack(int *order, float *depth, int
     static const int gaps[6] = {132, 57, 23, 10, 4, 1};
     for (int g = 0; g < 6; g++)
     {
-        int gap = gaps[g];
+        const int gap = gaps[g];
         for (int i = gap; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i;
             while (j >= gap && depth[j - gap] > keyDepth)
             {
@@ -962,24 +1025,25 @@ static void NatureParametric_SortChunksFrontToBack(int *order, float *depth, int
     }
 }
 
+// Strict-aliasing-safe 64-bit FNV-1a over float ID buffer (compiles to direct 64-bit loads under -O2/-O3)
 static uint64_t NatureParametric_HashFloatBuffer(const float *buf, int count)
 {
     uint64_t hash = 14695981039346656037ULL;
-    const uint32_t *words = (const uint32_t *)buf;
+    const unsigned char *p = (const unsigned char *)buf;
     int i = 0;
     for (; i + 3 < count; i += 4)
     {
-        uint64_t pair0 = ((uint64_t)words[i + 1] << 32) | (uint64_t)words[i + 0];
-        uint64_t pair1 = ((uint64_t)words[i + 3] << 32) | (uint64_t)words[i + 2];
-        hash ^= pair0;
-        hash *= 1099511628211ULL;
-        hash ^= pair1;
-        hash *= 1099511628211ULL;
+        uint64_t pair0, pair1;
+        memcpy(&pair0, p + (size_t)i * 4u, sizeof(pair0));
+        memcpy(&pair1, p + (size_t)(i + 2) * 4u, sizeof(pair1));
+        hash = (hash ^ pair0) * 1099511628211ULL;
+        hash = (hash ^ pair1) * 1099511628211ULL;
     }
     for (; i < count; i++)
     {
-        hash ^= (uint64_t)words[i];
-        hash *= 1099511628211ULL;
+        uint32_t w;
+        memcpy(&w, p + (size_t)i * 4u, sizeof(w));
+        hash = (hash ^ (uint64_t)w) * 1099511628211ULL;
     }
     return hash;
 }
@@ -992,8 +1056,8 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
     if (NatureParametric_IsPrepared(meadow, worldOffset, bands))
         return;
 
-    Vector3 forward = NatureParametric_CameraForward();
-    Vector3 localEye = Vector3Subtract(camera.position, worldOffset);
+    const Vector3 forward = NatureParametric_CameraForward();
+    const Vector3 localEye = Vector3Subtract(camera.position, worldOffset);
 
     data->drawCount = 0;
     for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
@@ -1006,12 +1070,12 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         if (!meadow->chunks[chunk].visibleThisFrame)
             continue;
 
-        Vector3 localRel = Vector3Subtract(meadow->chunks[chunk].center, localEye);
-        float dist = sqrtf(localRel.x * localRel.x + localRel.y * localRel.y + localRel.z * localRel.z);
+        const Vector3 localRel = Vector3Subtract(meadow->chunks[chunk].center, localEye);
+        const float dist = sqrtf(localRel.x * localRel.x + localRel.y * localRel.y + localRel.z * localRel.z);
         data->chunkDistCache[chunk] = dist;
 
-        float depth = localRel.x * forward.x + localRel.y * forward.y + localRel.z * forward.z;
-        int slot = data->drawCount++;
+        const float depth = localRel.x * forward.x + localRel.y * forward.y + localRel.z * forward.z;
+        const int slot = data->drawCount++;
         data->drawOrder[slot] = chunk;
         data->drawDepth[slot] = depth;
     }
@@ -1031,36 +1095,61 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
     if (!data->compact)
         return;
 
-    NatureMeadowView view = NatureParametric_View(meadow);
-    float fadeEnd = view.drawDistance;
-    bool hasFade = (fadeEnd > 0.0f);
-    float fadeEndSq = fadeEnd * fadeEnd;
+    // Early out when every chunk is culled: skips both GPU compute dispatch and CPU compaction.
+    if (data->drawCount <= 0)
+    {
+        data->bandBase[0] = data->bandBase[1] = data->bandBase[2] = 0;
+        data->bandCount[0] = data->bandCount[1] = data->bandCount[2] = 0;
+        data->lastUploadedCount = 0;
+        return;
+    }
+
+    const NatureMeadowView view = NatureParametric_View(meadow);
+    const float fadeEnd = view.drawDistance;
+    const bool hasFade = (fadeEnd > 0.0f);
+    const float fadeEndSq = fadeEnd * fadeEnd;
 
     if (data->gpuCullReady && s_meadowCullProg > 0)
     {
         unsigned int initCmds[15] = {
-            (unsigned int)data->templates[0].indexCount, 0u, 0u, 0u, 0u,
-            (unsigned int)data->templates[1].indexCount, 0u, 0u, 0u, 0u,
-            (unsigned int)data->templates[2].indexCount, 0u, 0u, 0u, 0u,
+            (unsigned int)data->templates[0].indexCount,
+            0u,
+            0u,
+            0u,
+            0u,
+            (unsigned int)data->templates[1].indexCount,
+            0u,
+            0u,
+            0u,
+            0u,
+            (unsigned int)data->templates[2].indexCount,
+            0u,
+            0u,
+            0u,
+            0u,
         };
         rlUpdateShaderBuffer(data->indirectSsbo, initCmds, sizeof(initCmds), 0);
 
-        float aspect = (GetScreenHeight() > 0) ? ((float)GetScreenWidth() / (float)GetScreenHeight()) : 1.0f;
-        Matrix matView = MatrixLookAt(Vector3Subtract(camera.position, worldOffset), Vector3Subtract(camera.target, worldOffset), camera.up);
+        const float aspect = (GetScreenHeight() > 0) ? ((float)GetScreenWidth() / (float)GetScreenHeight()) : 1.0f;
+        const Matrix matView = MatrixLookAt(Vector3Subtract(camera.position, worldOffset),
+                                            Vector3Subtract(camera.target, worldOffset),
+                                            camera.up);
+        const double farPlane = (double)fmaxf(1000.0f, fadeEnd + 100.0f);
         Matrix matProj;
         if (camera.projection == CAMERA_ORTHOGRAPHIC)
         {
-            double top = camera.fovy * 0.5;
-            double right = top * aspect;
-            matProj = MatrixOrtho(-right, right, -top, top, 0.0001, 150.0);
+            const double top = (double)camera.fovy * 0.5;
+            const double right = top * (double)aspect;
+            matProj = MatrixOrtho(-right, right, -top, top, 0.0001, farPlane);
         }
         else
         {
-            double top = 1.0 * tan(camera.fovy * 0.5 * DEG2RAD);
-            double right = top * aspect;
-            matProj = MatrixFrustum(-right, right, -top, top, 1.0, 1000.0);
+            const double nearPlane = 0.05;
+            const double top = nearPlane * tan((double)camera.fovy * 0.5 * (double)DEG2RAD);
+            const double right = top * (double)aspect;
+            matProj = MatrixFrustum(-right, right, -top, top, nearPlane, farPlane);
         }
-        Matrix vp = MatrixMultiply(matView, matProj);
+        const Matrix vp = MatrixMultiply(matView, matProj);
         Vector4 planes[6] = {
             {vp.m3 + vp.m0, vp.m7 + vp.m4, vp.m11 + vp.m8, vp.m15 + vp.m12},
             {vp.m3 - vp.m0, vp.m7 - vp.m4, vp.m11 - vp.m8, vp.m15 - vp.m12},
@@ -1071,10 +1160,10 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         };
         for (int p = 0; p < 6; p++)
         {
-            float len = sqrtf(planes[p].x * planes[p].x + planes[p].y * planes[p].y + planes[p].z * planes[p].z);
-            if (len > 1e-6f)
+            const float lenSq = planes[p].x * planes[p].x + planes[p].y * planes[p].y + planes[p].z * planes[p].z;
+            if (lenSq > 1e-12f)
             {
-                float inv = 1.0f / len;
+                const float inv = 1.0f / sqrtf(lenSq);
                 planes[p].x *= inv;
                 planes[p].y *= inv;
                 planes[p].z *= inv;
@@ -1084,16 +1173,23 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
 
         unsigned int bandStride = (unsigned int)data->tuftCount;
         float drawDistSq = hasFade ? fadeEndSq : 0.0f;
-        float fadeStart = fadeEnd * 0.68f;
+        const float fadeStart = fadeEnd * 0.68f;
         float fadeStartSq = hasFade ? (fadeStart * fadeStart) : 0.0f;
         rlEnableShader(s_meadowCullProg);
-        if (s_cullTuftCountLoc >= 0) rlSetUniform(s_cullTuftCountLoc, &data->tuftCount, RL_SHADER_UNIFORM_INT, 1);
-        if (s_cullBandStrideLoc >= 0) rlSetUniform(s_cullBandStrideLoc, &bandStride, RL_SHADER_UNIFORM_UINT, 1);
-        if (s_cullLodCamLoc >= 0) rlSetUniform(s_cullLodCamLoc, &localEye, RL_SHADER_UNIFORM_VEC3, 1);
-        if (s_cullLodBandsLoc >= 0) rlSetUniform(s_cullLodBandsLoc, &bands, RL_SHADER_UNIFORM_VEC4, 1);
-        if (s_cullDrawDistSqLoc >= 0) rlSetUniform(s_cullDrawDistSqLoc, &drawDistSq, RL_SHADER_UNIFORM_FLOAT, 1);
-        if (s_cullFadeStartSqLoc >= 0) rlSetUniform(s_cullFadeStartSqLoc, &fadeStartSq, RL_SHADER_UNIFORM_FLOAT, 1);
-        if (s_cullFrustumLoc >= 0) rlSetUniform(s_cullFrustumLoc, planes, RL_SHADER_UNIFORM_VEC4, 6);
+        if (s_cullTuftCountLoc >= 0)
+            rlSetUniform(s_cullTuftCountLoc, &data->tuftCount, RL_SHADER_UNIFORM_INT, 1);
+        if (s_cullBandStrideLoc >= 0)
+            rlSetUniform(s_cullBandStrideLoc, &bandStride, RL_SHADER_UNIFORM_UINT, 1);
+        if (s_cullLodCamLoc >= 0)
+            rlSetUniform(s_cullLodCamLoc, &localEye, RL_SHADER_UNIFORM_VEC3, 1);
+        if (s_cullLodBandsLoc >= 0)
+            rlSetUniform(s_cullLodBandsLoc, &bands, RL_SHADER_UNIFORM_VEC4, 1);
+        if (s_cullDrawDistSqLoc >= 0)
+            rlSetUniform(s_cullDrawDistSqLoc, &drawDistSq, RL_SHADER_UNIFORM_FLOAT, 1);
+        if (s_cullFadeStartSqLoc >= 0)
+            rlSetUniform(s_cullFadeStartSqLoc, &fadeStartSq, RL_SHADER_UNIFORM_FLOAT, 1);
+        if (s_cullFrustumLoc >= 0)
+            rlSetUniform(s_cullFrustumLoc, planes, RL_SHADER_UNIFORM_VEC4, 6);
         rlBindShaderBuffer(data->tuftBoundsSsbo, 0);
         rlBindShaderBuffer(data->visibleIdsSsbo, 1);
         rlBindShaderBuffer(data->indirectSsbo, 2);
@@ -1108,46 +1204,59 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         data->bandCount[2] = 1;
         return;
     }
-    float thinStart = fadeEnd * 0.68f;
-    float thinStartSq = thinStart * thinStart;
-    float invThinSpanSq = (fadeEndSq > thinStartSq + 1.0f) ? (1.0f / (fadeEndSq - thinStartSq)) : 0.0f;
 
-    bool hasLodBands = (bands.y > 0.0f);
-    bool hasMidBand = (bands.x > 0.0f);
-    float midLow = bands.x - bands.z;
-    float midHigh = bands.x + bands.z;
-    float farLow = bands.y - bands.w;
-    float farHigh = bands.y + bands.w;
-    float invMidSpan = (bands.z > 1e-5f) ? (1.0f / (2.0f * bands.z)) : 0.0f;
-    float invFarSpan = (bands.w > 1e-5f) ? (1.0f / (2.0f * bands.w)) : 0.0f;
+    NatureParametric_EnsureMacroScaleCache(data, worldOffset);
 
-    float lod0MaxD = hasMidBand ? midLow : farLow;
-    float lod1MinD = midHigh;
-    float lod1MaxD = farLow;
-    float lod2MinD = farHigh;
+    const float thinStart = fadeEnd * 0.68f;
+    const float thinStartSq = thinStart * thinStart;
+    const float invThinSpanSq = (fadeEndSq > thinStartSq + 1.0f) ? (1.0f / (fadeEndSq - thinStartSq)) : 0.0f;
 
-    float nearMinSq = (lod0MaxD > 0.0f) ? (lod0MaxD * lod0MaxD) : 0.0f;
-    float farMinSq = (farLow > 0.0f) ? (farLow * farLow) : 0.0f;
-    float farMaxSq = (farHigh > 0.0f) ? (farHigh * farHigh) : 0.0f;
-    float midInnerMinSq = (hasMidBand && lod1MinD > 0.0f) ? (lod1MinD * lod1MinD) : 0.0f;
-    float midInnerMaxSq = (hasMidBand && lod1MaxD > lod1MinD) ? (lod1MaxD * lod1MaxD) : -1.0f;
+    const bool hasLodBands = (bands.y > 0.0f);
+    const bool hasMidBand = (bands.x > 0.0f);
+    const float midLow = bands.x - bands.z;
+    const float midHigh = bands.x + bands.z;
+    const float farLow = bands.y - bands.w;
+    const float farHigh = bands.y + bands.w;
+    const float invMidSpan = (bands.z > 1e-5f) ? (1.0f / (2.0f * bands.z)) : 0.0f;
+    const float invFarSpan = (bands.w > 1e-5f) ? (1.0f / (2.0f * bands.w)) : 0.0f;
+
+    const float lod0MaxD = hasMidBand ? midLow : farLow;
+    const float lod1MinD = midHigh;
+    const float lod1MaxD = farLow;
+    const float lod2MinD = farHigh;
+
+    const float nearMinSq = (lod0MaxD > 0.0f) ? (lod0MaxD * lod0MaxD) : 0.0f;
+    const float farMinSq = (farLow > 0.0f) ? (farLow * farLow) : 0.0f;
+    const float farMaxSq = (farHigh > 0.0f) ? (farHigh * farHigh) : 0.0f;
+    const float midInnerMinSq = (hasMidBand && lod1MinD > 0.0f) ? (lod1MinD * lod1MinD) : 0.0f;
+    const float midInnerMaxSq = (hasMidBand && lod1MaxD > lod1MinD) ? (lod1MaxD * lod1MaxD) : -1.0f;
 
     int totalLodCounts[3] = {0, 0, 0};
 
-    // PASS 1: Phân loại LOD cho các chunk hiển thị + Tỉa mật độ chân trời bằng Blue-Noise Rank
+    // PASS 1: Conservative chunk fast-path (matched to 0.35-Y metric + +-14% macro warp)
+    // and zero-trig / zero-pow per-tuft classification for boundary chunks.
+    const Vector3 *restrict roots = data->roots;
+    const float *restrict ranks = data->ranks;
+    const float *restrict macroScaleSq = data->macroScaleSq;
+    unsigned char *restrict visLods = data->visibleLods;
+
     for (int idx = 0; idx < data->drawCount; idx++)
     {
-        int chunk = data->drawOrder[idx];
+        const int chunk = data->drawOrder[idx];
         NatureTuftRange *range = &data->ranges[chunk];
-        float chunkDist = data->chunkDistCache[chunk];
-        float radius = meadow->chunks[chunk].radius;
-        float nearD = chunkDist - radius;
-        float farD = chunkDist + radius;
+        const Vector3 c = meadow->chunks[chunk].center;
+        const float cdx = c.x - localEye.x;
+        const float cdy = (c.y - localEye.y) * 0.35f;
+        const float cdz = c.z - localEye.z;
+        const float scaledChunkDist = sqrtf(cdx * cdx + cdy * cdy + cdz * cdz);
+        const float radius = meadow->chunks[chunk].radius;
+        const float nearD = fmaxf(0.0f, scaledChunkDist - radius) * 0.86f;
+        const float farD = (scaledChunkDist + radius) * 1.14f;
 
         if (hasFade && nearD >= fadeEnd)
             continue;
 
-        bool insideThinStart = (!hasFade || farD <= thinStart);
+        const bool insideThinStart = (!hasFade || farD <= thinStart);
         if ((!hasLodBands || farD <= lod0MaxD) && insideThinStart)
         {
             range->visibleCount[0] = range->count;
@@ -1165,50 +1274,42 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         }
         else
         {
-            int start = range->tuftOffset;
-            int end = start + range->count;
+            const int start = range->tuftOffset;
+            const int end = start + range->count;
             int c0 = 0, c1 = 0, c2 = 0;
-            const Vector3 *restrict roots = data->roots;
-            const float *restrict ranks = data->ranks;
-            unsigned char *restrict visLods = data->visibleLods;
 
             for (int id = start; id < end; id++)
             {
-                float dx = roots[id].x - localEye.x;
-                float dy = (roots[id].y - localEye.y) * 0.35f;
-                float dz = roots[id].z - localEye.z;
-                float rawDist = sqrtf(dx * dx + dy * dy + dz * dz);
-                float wx = roots[id].x + worldOffset.x;
-                float wz = roots[id].z + worldOffset.z;
-                float macroNoise = sinf(wx * 0.085f + wz * 0.062f) * 0.55f +
-                                   cosf(wz * 0.125f - wx * 0.071f + 1.4f) * 0.45f;
-                float d = fmaxf(0.0f, rawDist * (1.0f + macroNoise * 0.14f));
-                float d2 = d * d;
+                const float dx = roots[id].x - localEye.x;
+                const float dy = (roots[id].y - localEye.y) * 0.35f;
+                const float dz = roots[id].z - localEye.z;
+                const float d2 = (dx * dx + dy * dy + dz * dz) * macroScaleSq[id];
                 if (hasFade && d2 >= fadeEndSq)
                 {
                     visLods[id] = 3;
                     continue;
                 }
-                float rank = ranks[id];
+                const float rank = ranks[id];
                 if (hasFade && d2 > thinStartSq)
                 {
                     float thinT = (d2 - thinStartSq) * invThinSpanSq;
-                    if (thinT < 0.0f) thinT = 0.0f;
-                    if (thinT > 1.0f) thinT = 1.0f;
-                    float keepProb = powf(fmaxf(1.0f - thinT, 0.0f), 1.20f);
+                    thinT = (thinT > 0.0f) ? ((thinT < 1.0f) ? thinT : 1.0f) : 0.0f;
+                    // Fast exact-endpoint approximation of (1 - thinT)^1.20 (max err < 0.003, zero powf)
+                    const float u = 1.0f - thinT;
+                    const float keepProb = u * (1.0f - thinT * (0.22549634f + thinT * (-0.08436726f + thinT * 0.29590574f)));
                     if (rank > keepProb)
                     {
                         visLods[id] = 3;
                         continue;
                     }
                 }
-                int lod = !hasLodBands
-                              ? 0
-                              : NatureParametric_SelectLodFast(d2, rank, hasMidBand,
-                                                               nearMinSq, farMinSq, farMaxSq,
-                                                               midInnerMinSq, midInnerMaxSq,
-                                                               midLow, invMidSpan,
-                                                               farLow, invFarSpan);
+                const int lod = !hasLodBands
+                                    ? 0
+                                    : NatureParametric_SelectLodFast(d2, rank, hasMidBand,
+                                                                     nearMinSq, farMinSq, farMaxSq,
+                                                                     midInnerMinSq, midInnerMaxSq,
+                                                                     midLow, invMidSpan,
+                                                                     farLow, invFarSpan);
                 visLods[id] = (unsigned char)lod;
                 if (lod == 0)
                     c0++;
@@ -1236,25 +1337,24 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
     int writeHead[3] = {data->bandBase[0], data->bandBase[1], data->bandBase[2]};
     const float *restrict idFloats = data->idFloats;
     float *restrict idPixels = data->idPixels;
-    const unsigned char *restrict visLods = data->visibleLods;
 
     for (int idx = 0; idx < data->drawCount; idx++)
     {
-        int chunk = data->drawOrder[idx];
+        const int chunk = data->drawOrder[idx];
         NatureTuftRange *range = &data->ranges[chunk];
         range->visibleOffset[0] = writeHead[0];
         range->visibleOffset[1] = writeHead[1];
         range->visibleOffset[2] = writeHead[2];
 
-        int n0 = range->visibleCount[0];
-        int n1 = range->visibleCount[1];
-        int n2 = range->visibleCount[2];
-        int chunkTotal = range->count;
+        const int n0 = range->visibleCount[0];
+        const int n1 = range->visibleCount[1];
+        const int n2 = range->visibleCount[2];
+        const int chunkTotal = range->count;
         if ((n0 | n1 | n2) == 0)
             continue;
 
-        int start = range->tuftOffset;
-        size_t copyBytes = (size_t)chunkTotal * sizeof(float);
+        const int start = range->tuftOffset;
+        const size_t copyBytes = (size_t)chunkTotal * sizeof(float);
 
         if (n0 == chunkTotal)
         {
@@ -1273,26 +1373,26 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         }
         else
         {
-            int end = start + chunkTotal;
+            const int end = start + chunkTotal;
             for (int id = start; id < end; id++)
             {
-                unsigned char lod = visLods[id];
+                const unsigned char lod = visLods[id];
                 if (lod < 3)
                     idPixels[writeHead[lod]++] = idFloats[id];
             }
         }
     }
 
-    int totalSubmitted = totalLodCounts[0] + totalLodCounts[1] + totalLodCounts[2];
+    const int totalSubmitted = totalLodCounts[0] + totalLodCounts[1] + totalLodCounts[2];
     if (totalSubmitted > 0)
     {
-        uint64_t newHash = NatureParametric_HashFloatBuffer(idPixels, totalSubmitted);
+        const uint64_t newHash = NatureParametric_HashFloatBuffer(idPixels, totalSubmitted);
         if (newHash != data->lastUploadedHash || totalSubmitted != data->lastUploadedCount)
         {
             int activeRows = (totalSubmitted + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
             if (activeRows > data->visibleIds.height)
                 activeRows = data->visibleIds.height;
-            Rectangle updateRec = {0.0f, 0.0f, (float)NATURE_VISIBLE_ID_ROW_TEXELS, (float)activeRows};
+            const Rectangle updateRec = {0.0f, 0.0f, (float)NATURE_VISIBLE_ID_ROW_TEXELS, (float)activeRows};
             UpdateTextureRec(data->visibleIds, updateRec, idPixels);
             data->lastUploadedHash = newHash;
             data->lastUploadedCount = totalSubmitted;
@@ -1308,10 +1408,10 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         int candidateInstances = 0, compactVertices = 0, candidateVertices = 0;
         for (int idx = 0; idx < data->drawCount; idx++)
         {
-            int chunk = data->drawOrder[idx];
-            float d = data->chunkDistCache[chunk];
-            float nearD = fmaxf(0.0f, d - meadow->chunks[chunk].radius);
-            float farD = d + meadow->chunks[chunk].radius;
+            const int chunk = data->drawOrder[idx];
+            const float d = data->chunkDistCache[chunk];
+            const float nearD = fmaxf(0.0f, d - meadow->chunks[chunk].radius);
+            const float farD = d + meadow->chunks[chunk].radius;
             for (int lod = 0; lod < 3; lod++)
             {
                 compactVertices += data->ranges[chunk].visibleCount[lod] * data->templates[lod].vertexCount;
@@ -1321,8 +1421,8 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
                 candidateVertices += data->ranges[chunk].count * data->templates[lod].vertexCount;
             }
         }
-        int activeRows = (totalSubmitted + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
-        int uploadedBytes = totalSubmitted ? activeRows * NATURE_VISIBLE_ID_ROW_TEXELS * 4 * (int)sizeof(float) : 0;
+        const int activeRows = (totalSubmitted + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
+        const int uploadedBytes = totalSubmitted ? activeRows * NATURE_VISIBLE_ID_ROW_TEXELS * 4 * (int)sizeof(float) : 0;
         TraceLog(LOG_INFO, "MEADOW_SUBMISSION: tufts=%d submitted_visible=%d legacy_candidates=%d vertices=%d legacy_vertices=%d id_upload_bytes=%d",
                  data->tuftCount, totalSubmitted, candidateInstances, compactVertices, candidateVertices, uploadedBytes);
     }
@@ -1332,18 +1432,18 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
                                        Shader shader, Vector3 worldOffset, bool compactNow)
 {
     NatureParametricMeadow *data = meadow->parametric;
-    int pass = lod == 3 ? 1 : 0;
-    bool compact = pass == 0 && compactNow;
-    int instanceCount = compact ? data->ranges[chunk].visibleCount[lod] : data->ranges[chunk].count;
+    const int pass = (lod == 3) ? 1 : 0;
+    const bool compact = (pass == 0 && compactNow);
+    const int instanceCount = compact ? data->ranges[chunk].visibleCount[lod] : data->ranges[chunk].count;
     if (instanceCount <= 0)
         return;
 
-    NatureTuftTemplate *mesh = &data->templates[lod];
-    bool sameMeadowPass = (s_activeParametricMeadow == data &&
-                           s_activeParametricPass == pass &&
-                           s_activeParametricOffset.x == worldOffset.x &&
-                           s_activeParametricOffset.y == worldOffset.y &&
-                           s_activeParametricOffset.z == worldOffset.z);
+    const NatureTuftTemplate *mesh = &data->templates[lod];
+    const bool sameMeadowPass = (s_activeParametricMeadow == data &&
+                                 s_activeParametricPass == pass &&
+                                 s_activeParametricOffset.x == worldOffset.x &&
+                                 s_activeParametricOffset.y == worldOffset.y &&
+                                 s_activeParametricOffset.z == worldOffset.z);
 
     if (!sameMeadowPass)
     {
@@ -1369,12 +1469,14 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
         SetShaderValue(shader, s_natureCanonicalLoc[pass], &canonical, SHADER_UNIFORM_INT);
         SetShaderValue(shader, s_natureCanonicalBladesLoc[pass], &data->canonicalBlades, SHADER_UNIFORM_INT);
 
+        s_activeParametricIdsBound = false;
         if (compact)
         {
             int idUnit = 6;
             rlActiveTextureSlot(idUnit);
             rlEnableTexture(data->visibleIds.id);
             SetShaderValue(shader, s_natureVisibleIdsLoc, &idUnit, SHADER_UNIFORM_INT);
+            s_activeParametricIdsBound = true;
         }
 
         rlActiveTextureSlot(0);
@@ -1393,13 +1495,23 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
         s_activeParametricLod = -1;
         s_activeParametricCompact = -1;
     }
+    else if (compact && !s_activeParametricIdsBound)
+    {
+        int idUnit = 6;
+        rlActiveTextureSlot(idUnit);
+        rlEnableTexture(data->visibleIds.id);
+        SetShaderValue(shader, s_natureVisibleIdsLoc, &idUnit, SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(0);
+        s_activeParametricIdsBound = true;
+    }
 
     int compactValue = compact ? 1 : 0;
     if (s_activeParametricLod != lod || s_activeParametricCompact != compactValue)
     {
         if (pass == 0)
             SetShaderValue(shader, s_natureTuftLodLevelLoc, &lod, SHADER_UNIFORM_INT);
-        SetShaderValue(shader, s_natureBladeCountLoc[pass], &mesh->blades, SHADER_UNIFORM_INT);
+        int bladeCount = mesh->blades;
+        SetShaderValue(shader, s_natureBladeCountLoc[pass], &bladeCount, SHADER_UNIFORM_INT);
         SetShaderValue(shader, s_natureGeometryLodLoc[pass], &lod, SHADER_UNIFORM_INT);
         if (s_natureWindFieldDetailLoc[pass] >= 0)
         {
@@ -1418,9 +1530,7 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
         SetShaderValue(shader, s_natureTuftOffsetLoc[pass], &data->ranges[chunk].tuftOffset, SHADER_UNIFORM_INT);
     }
     if (compact)
-    {
         SetShaderValue(shader, s_natureVisibleOffsetLoc, &data->ranges[chunk].visibleOffset[lod], SHADER_UNIFORM_INT);
-    }
 
     if (s_activeParametricVao != mesh->vao)
     {
@@ -1434,22 +1544,22 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader 
                                       Vector3 worldOffset)
 {
     NatureParametricMeadow *data = meadow->parametric;
-    int instanceCount = data->bandCount[lod];
+    const int instanceCount = data->bandCount[lod];
     if (instanceCount <= 0)
         return;
 
-    NatureTuftTemplate *mesh = &data->templates[lod];
-    bool sameMeadowPass = (s_activeParametricMeadow == data &&
-                           s_activeParametricPass == 0 &&
-                           s_activeParametricOffset.x == worldOffset.x &&
-                           s_activeParametricOffset.y == worldOffset.y &&
-                           s_activeParametricOffset.z == worldOffset.z);
+    const NatureTuftTemplate *mesh = &data->templates[lod];
+    const bool sameMeadowPass = (s_activeParametricMeadow == data &&
+                                 s_activeParametricPass == 0 &&
+                                 s_activeParametricOffset.x == worldOffset.x &&
+                                 s_activeParametricOffset.y == worldOffset.y &&
+                                 s_activeParametricOffset.z == worldOffset.z);
 
     if (!sameMeadowPass)
     {
         Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
         model = MatrixMultiply(model, rlGetMatrixTransform());
-        Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
+        const Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
         SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
         const Vector4 white = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -1467,6 +1577,7 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader 
         rlActiveTextureSlot(idUnit);
         rlEnableTexture(data->visibleIds.id);
         SetShaderValue(shader, s_natureVisibleIdsLoc, &idUnit, SHADER_UNIFORM_INT);
+        s_activeParametricIdsBound = true;
 
         if (s_natureGpuIndirectLoc >= 0)
         {
@@ -1491,7 +1602,8 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader 
     if (s_activeParametricLod != lod || s_activeParametricCompact != 1)
     {
         SetShaderValue(shader, s_natureTuftLodLevelLoc, &lod, SHADER_UNIFORM_INT);
-        SetShaderValue(shader, s_natureBladeCountLoc[0], &mesh->blades, SHADER_UNIFORM_INT);
+        int bladeCount = mesh->blades;
+        SetShaderValue(shader, s_natureBladeCountLoc[0], &bladeCount, SHADER_UNIFORM_INT);
         SetShaderValue(shader, s_natureGeometryLodLoc[0], &lod, SHADER_UNIFORM_INT);
         if (s_natureWindFieldDetailLoc[0] >= 0)
         {

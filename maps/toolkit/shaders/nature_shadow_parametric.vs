@@ -1,6 +1,7 @@
 #version 330
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
+#include "maps/toolkit/shaders/seismic_displacement.glsl"
 
 in vec3 vertexPosition;
 
@@ -26,13 +27,13 @@ void main()
     vec2 bladeWindUV, bladeSurfaceUV;
     NatureEvaluateBlade(bladePosition, bladeNormal, bladeColor, bladeWindUV, bladeSurfaceUV);
 
+    vec3 rootLocal = s_cachedClumpTexel.xyz;
+    vec3 rootWorld = rootLocal + u_worldOffset;
     vec3 local = bladePosition;
     float h = bladeWindUV.y;
 
-    // Bỏ qua tính toán gió & đọc texture tương tác cho các đỉnh gốc cỏ đứng yên (h == 0)
+    // Skip wind & interaction lookups for stationary root vertices (h == 0)
     if (h > 0.0001) {
-        vec3 rootLocal = s_cachedClumpTexel.xyz;
-        vec3 rootWorld = rootLocal + u_worldOffset;
         float rootMask = h * (0.42 + 0.58 * h);
         float maxAllowedBend = max(u_interactionMaxBend * u_natureWindResponse.w, 0.001);
 
@@ -53,7 +54,6 @@ void main()
             }
         }
 
-        // Gộp bước giới hạn biên độ uốn và độ hạ thấp ngọn cỏ đồng bộ với nature_lit_parametric.vs
         float rawBendSq = dot(windBend, windBend);
         float rawBendLen = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
         if (rawBendLen > maxAllowedBend) {
@@ -64,6 +64,13 @@ void main()
         float dispLen = rawBendLen * rootMask;
         local.xz += windBend * rootMask;
         local.y  -= dispLen * 0.18 * h;
+    }
+
+    // Keep shadow casters synchronized with seismic ground displacement
+    vec2 seismicSlope = vec2(0.0);
+    float seismicDY = EvaluateSeismicDisplacement(local.xz + u_worldOffset.xz, seismicSlope);
+    if (abs(seismicDY) > 1e-5) {
+        local.y += seismicDY;
     }
 
     fragTexCoord = bladeSurfaceUV;

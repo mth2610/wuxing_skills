@@ -6,42 +6,47 @@
 #include <stdbool.h>
 #include <math.h>
 
-// Shared math helper for smooth transitions (GLSL smoothstep clamp)
+// Shared math helper for smooth monotonic transitions (branchless clamp, NaN-safe)
 static inline float MapMath_SmoothStep01(float edge0, float edge1, float x)
 {
-    float t = (x - edge0) / fmaxf(1e-5f, edge1 - edge0);
-    t = fminf(1.0f, fmaxf(0.0f, t));
+    const float span = edge1 - edge0;
+    if (!(span > 1e-5f))
+        return (x >= edge0) ? 1.0f : 0.0f;
+    float t = (x - edge0) / span;
+    t = (t > 0.0f) ? ((t < 1.0f) ? t : 1.0f) : 0.0f;
     return t * t * (3.0f - 2.0f * t);
 }
 
-// Snaps a camera/actor target onto a regular world grid for stable dynamic shadow projections
+// Snaps a camera/actor target onto a regular world grid for stable dynamic shadow projections.
+// Uses the sanitized step consistently for both divide and multiply (prevents origin collapse
+// or NaN focus when gridSize <= 0 or non-finite).
 static inline Vector3 MapProp_SnapShadowFocus(Vector3 target, float gridSize)
 {
-    float inv = 1.0f / (gridSize > 0.0f ? gridSize : 0.5f);
-    return (Vector3){
-        floorf(target.x * inv + 0.5f) * gridSize,
-        0.0f,
-        floorf(target.z * inv + 0.5f) * gridSize};
+    const float step = (gridSize > 1e-5f && isfinite(gridSize)) ? gridSize : 0.5f;
+    const float inv = 1.0f / step;
+    const float sx = isfinite(target.x) ? (floorf(target.x * inv + 0.5f) * step) : 0.0f;
+    const float sz = isfinite(target.z) ? (floorf(target.z * inv + 0.5f) * step) : 0.0f;
+    return (Vector3){sx, 0.0f, sz};
 }
 
 // Subtractive GPU profiling skip mask (WUXING_MAP_SKIP or WUXING_SONGQUAO_SKIP)
 typedef enum
 {
-    MAP_SKIP_GROUND = 1 << 0,
-    MAP_SKIP_ROCKS = 1 << 1,
-    MAP_SKIP_DEBRIS = 1 << 2,
-    MAP_SKIP_FLORA = 1 << 3,
-    MAP_SKIP_SKY = 1 << 4,
-    MAP_SKIP_CLOUDSEA = 1 << 5,
-    MAP_SKIP_WATER = 1 << 6,
-    MAP_SKIP_MIST = 1 << 7,
-    MAP_SKIP_SHADOWCASTERS = 1 << 8,
-    MAP_SKIP_FLUFF = 1 << 9,
-    MAP_SKIP_CLOUDSHADOW = 1 << 10,
-    MAP_SKIP_FOGVOLUMES = 1 << 11,
-    MAP_SKIP_GODRAYS = 1 << 12,
-    MAP_SKIP_GRADE = 1 << 13,
-    MAP_SKIP_CLIFF = 1 << 14,
+    MAP_SKIP_GROUND = 1u << 0,
+    MAP_SKIP_ROCKS = 1u << 1,
+    MAP_SKIP_DEBRIS = 1u << 2,
+    MAP_SKIP_FLORA = 1u << 3,
+    MAP_SKIP_SKY = 1u << 4,
+    MAP_SKIP_CLOUDSEA = 1u << 5,
+    MAP_SKIP_WATER = 1u << 6,
+    MAP_SKIP_MIST = 1u << 7,
+    MAP_SKIP_SHADOWCASTERS = 1u << 8,
+    MAP_SKIP_FLUFF = 1u << 9,
+    MAP_SKIP_CLOUDSHADOW = 1u << 10,
+    MAP_SKIP_FOGVOLUMES = 1u << 11,
+    MAP_SKIP_GODRAYS = 1u << 12,
+    MAP_SKIP_GRADE = 1u << 13,
+    MAP_SKIP_CLIFF = 1u << 14,
 } MapSkipMaskFlag;
 
 unsigned int MapProp_GetSkipMask(void);
@@ -139,26 +144,26 @@ void MapProp_SetGroundHabitat(MapGroundSurface *ground,
 
 typedef struct
 {
-    float aridFactor;        // 0.0 = lush wood meadow (default), 1.0 = arid earth/stone park
-    float strataStrength;    // 0.0..1.0 GPU Gems 3 Ch. 1 3D warped strata & bedrock shelf relief
-    Vector3 grusColor;       // Arkosic granite sand / grus albedo
-    Vector3 hardpanColor;    // Sun-baked ochre hardpan / cracked clay albedo
-    Vector3 lichenColor;     // Dry crustose desert lichen / mineral crust albedo
-    float volcanicFactor;    // 0.0 = non-volcanic, 1.0 = volcanic basalt / ash / magma fissure biome
-    float magmaGlowStrength; // 0.0..2.0 sub-surface ember fissure & lava bank incandescence
-    Vector3 ashColor;        // Charcoal vesicular basalt ash / tephra albedo
-    Vector3 scoriaColor;     // Oxidized iron-red volcanic scoria albedo
-    Vector3 sulfurColor;     // Fumarolic yellow-ochre sulfur mineral crust albedo
-    float alpineFactor;      // 0.0 = non-alpine, 1.0 = snow peak / permafrost / glacial rime biome
-    float snowSparkleStrength;// 0.0..2.0 micro-crystalline snow sun-glint intensity
-    Vector3 snowColor;       // Fresh high-albedo wind-packed snowpack color
-    Vector3 permafrostColor; // Dark blue-grey frost-shattered slate & permafrost soil albedo
-    Vector3 glacialIceColor; // Translucent turquoise-cyan shore rime & glazed ice crust tint
-    float metallicFactor;    // 0.0 = non-metallic, 1.0 = metalliferous island quarry / gold-silver vein biome
-    float oreVeinStrength;   // 0.0..2.0 hydrothermal gold/silver vein & placer glint intensity
-    Vector3 goldVeinColor;   // Native gold / electrum metallic F0 reflectance
-    Vector3 silverVeinColor; // Native silver / argentite metallic F0 reflectance
-    Vector3 ironSlateColor;  // Dark metalliferous iron-slate & magnetitic host rock albedo
+    float aridFactor;          // 0.0 = lush wood meadow (default), 1.0 = arid earth/stone park
+    float strataStrength;      // 0.0..1.0 GPU Gems 3 Ch. 1 3D warped strata & bedrock shelf relief
+    Vector3 grusColor;         // Arkosic granite sand / grus albedo
+    Vector3 hardpanColor;      // Sun-baked ochre hardpan / cracked clay albedo
+    Vector3 lichenColor;       // Dry crustose desert lichen / mineral crust albedo
+    float volcanicFactor;      // 0.0 = non-volcanic, 1.0 = volcanic basalt / ash / magma fissure biome
+    float magmaGlowStrength;   // 0.0..2.0 sub-surface ember fissure & lava bank incandescence
+    Vector3 ashColor;          // Charcoal vesicular basalt ash / tephra albedo
+    Vector3 scoriaColor;       // Oxidized iron-red volcanic scoria albedo
+    Vector3 sulfurColor;       // Fumarolic yellow-ochre sulfur mineral crust albedo
+    float alpineFactor;        // 0.0 = non-alpine, 1.0 = snow peak / permafrost / glacial rime biome
+    float snowSparkleStrength; // 0.0..2.0 micro-crystalline snow sun-glint intensity
+    Vector3 snowColor;         // Fresh high-albedo wind-packed snowpack color
+    Vector3 permafrostColor;   // Dark blue-grey frost-shattered slate & permafrost soil albedo
+    Vector3 glacialIceColor;   // Translucent turquoise-cyan shore rime & glazed ice crust tint
+    float metallicFactor;      // 0.0 = non-metallic, 1.0 = metalliferous island quarry / gold-silver vein biome
+    float oreVeinStrength;     // 0.0..2.0 hydrothermal gold/silver vein & placer glint intensity
+    Vector3 goldVeinColor;     // Native gold / electrum metallic F0 reflectance
+    Vector3 silverVeinColor;   // Native silver / argentite metallic F0 reflectance
+    Vector3 ironSlateColor;    // Dark metalliferous iron-slate & magnetitic host rock albedo
 } MapGroundBiomeProfile;
 
 void MapProp_SetGroundBiomeProfile(const MapGroundBiomeProfile *profile);
@@ -350,7 +355,7 @@ MapCliffSkirt MapProp_CreateCliffSkirt(const MapGroundSurface *ground, Vector3 m
 // Writes zero inside the sea-level cliff contour and maxDistance outside.
 // Returns false for an unusable contour. The caller must then replace the grid.
 bool MapProp_RasterizeCliffShore(const MapCliffSkirt *cliff, float *grid, int res,
-                                float minX, float minZ, float cell, float seaY, float maxDistance);
+                                 float minX, float minZ, float cell, float seaY, float maxDistance);
 void MapProp_DrawCliffSkirt(const MapCliffSkirt *cliff, Camera3D cam);
 void MapProp_UnloadCliffSkirt(MapCliffSkirt *cliff);
 
@@ -527,7 +532,7 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
                                      float time, Vector2 windDirection, float windStrength);
 void MapProp_UnloadMeadow(MapMeadowSurface *meadow);
 
-// Danh mục 8 loài hoa dại Tiên Hiệp – Kiếm Hiệp
+// Danh mục 13 loài hoa dại Tiên Hiệp – Kiếm Hiệp (0..12)
 typedef enum
 {
     MAP_FLOWER_SPECIES_MIXED = -1,     // Bách Hoa Cốc (Pha trộn tự nhiên theo quần thể)
@@ -634,7 +639,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
                                              Vector2 windDirection, float windStrength);
 void MapProp_UnloadCoLauField(MapCoLauField *field);
 
-// Chế độ chọn loài hoa hiển thị trên toàn cánh đồng (-1 = Hỗn hợp tự nhiên, 0..8 = Loài hoa)
+// Chế độ chọn loài hoa hiển thị trên toàn cánh đồng (-1 = Hỗn hợp tự nhiên, 0..12 = Loài hoa)
 void MapProp_SetFlowerSpeciesOverride(int speciesVariant);
 int MapProp_GetFlowerSpeciesOverride(void);
 
@@ -642,18 +647,18 @@ int MapProp_GetFlowerSpeciesOverride(void);
 
 typedef enum
 {
-    MAP_SHRUB_XERIC_THORN = 0,  // Bụi gai sa mạc / Hoàng Thứ (Arid thorn acacia scrub)
-    MAP_SHRUB_DESERT_SAGE,      // Bụi ngải đắng / Sa Thảo (Silver-grey desert sagebrush)
-    MAP_SHRUB_ARID_AGAVE,       // Bụi dứa dại / Lưỡi Hổ (Succulent sword-rosette agave)
-    MAP_SHRUB_GNARLED_DEADWOOD, // Bụi gỗ khô vặn xoắn (Wind-blasted desert/volcanic deadwood)
-    MAP_SHRUB_LUSH_AZALEA,      // Bụi đỗ quyên / Trà rừng (Lush valley flowering shrub)
-    MAP_SHRUB_ALPINE_JUNIPER,   // Bụi tùng tuyết lùn (Prostrate frost-rimmed alpine juniper)
-    MAP_SHRUB_PRICKLY_PEAR,     // Xương rồng tai thỏ (Opuntia littoralis branching cladodes + blooms & fruit)
-    MAP_SHRUB_MEADOW_HAWTHORN,  // Táo gai thảo nguyên (Crataegus monogyna white-blossom thorn bush)
-    MAP_SHRUB_MEADOW_LILAC,     // Tử đinh hương dại (Syringa vulgaris violet flower panicles)
-    MAP_SHRUB_MEADOW_DOG_ROSE,  // Hoa hồng tầm xuân (Rosa canina arching canes + pink wild roses)
-    MAP_SHRUB_MEADOW_ELDERBERRY,// Cơm cháy thảo nguyên (Sambucus nigra creamy flat umbel corymbs)
-    MAP_SHRUB_MEADOW_ROWAN,     // Thanh lương trà bụi (Sorbus aucuparia feathery leaves + vermilion berries)
+    MAP_SHRUB_XERIC_THORN = 0,   // Bụi gai sa mạc / Hoàng Thứ (Arid thorn acacia scrub)
+    MAP_SHRUB_DESERT_SAGE,       // Bụi ngải đắng / Sa Thảo (Silver-grey desert sagebrush)
+    MAP_SHRUB_ARID_AGAVE,        // Bụi dứa dại / Lưỡi Hổ (Succulent sword-rosette agave)
+    MAP_SHRUB_GNARLED_DEADWOOD,  // Bụi gỗ khô vặn xoắn (Wind-blasted desert/volcanic deadwood)
+    MAP_SHRUB_LUSH_AZALEA,       // Bụi đỗ quyên / Trà rừng (Lush valley flowering shrub)
+    MAP_SHRUB_ALPINE_JUNIPER,    // Bụi tùng tuyết lùn (Prostrate frost-rimmed alpine juniper)
+    MAP_SHRUB_PRICKLY_PEAR,      // Xương rồng tai thỏ (Opuntia littoralis branching cladodes + blooms & fruit)
+    MAP_SHRUB_MEADOW_HAWTHORN,   // Táo gai thảo nguyên (Crataegus monogyna white-blossom thorn bush)
+    MAP_SHRUB_MEADOW_LILAC,      // Tử đinh hương dại (Syringa vulgaris violet flower panicles)
+    MAP_SHRUB_MEADOW_DOG_ROSE,   // Hoa hồng tầm xuân (Rosa canina arching canes + pink wild roses)
+    MAP_SHRUB_MEADOW_ELDERBERRY, // Cơm cháy thảo nguyên (Sambucus nigra creamy flat umbel corymbs)
+    MAP_SHRUB_MEADOW_ROWAN,      // Thanh lương trà bụi (Sorbus aucuparia feathery leaves + vermilion berries)
     MAP_SHRUB_ARCHETYPE_COUNT
 } MapShrubArchetype;
 
@@ -664,11 +669,11 @@ typedef struct
     float scaleY;
     float rotationDeg;
     float phase;
-    float dryness;      // 0.0 = lush, 1.0 = parched arid
-    float scorch;       // 0.0 = normal, 1.0 = charred volcanic/ember
-    float frost;        // 0.0 = normal, 1.0 = snow/rime crusted
+    float dryness; // 0.0 = lush, 1.0 = parched arid
+    float scorch;  // 0.0 = normal, 1.0 = charred volcanic/ember
+    float frost;   // 0.0 = normal, 1.0 = snow/rime crusted
     Color foliageTint;
-    Color accentTint;   // Blossom buds / thorns / succulent tip tint
+    Color accentTint; // Blossom buds / thorns / succulent tip tint
     MapShrubArchetype archetype;
 } MapShrubPlacement;
 
@@ -1125,8 +1130,8 @@ void MapProp_AddWaterObstacle(MapWaterSurface *water, Vector3 position, float ra
 // Without this the grid stays a flat-bed ripple field (legacy behaviour).
 // Builds the coastal surf texture from the cliff's sea-level slice or ground.
 void MapProp_BuildOceanShoreField(MapWaterSurface *water, const MapGroundSurface *ground,
-                                 const MapCliffSkirt *cliff, Vector3 center,
-                                 float width, float depth, float seaY, float seaSpan);
+                                  const MapCliffSkirt *cliff, Vector3 center,
+                                  float width, float depth, float seaY, float seaSpan);
 void MapProp_SetWaterTerrainSource(MapWaterSurface *water,
                                    float (*sampleBed)(float x, float z, void *ctx),
                                    float (*sampleSurface)(float x, float z, void *ctx),
@@ -1137,10 +1142,10 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt);
 // intensity: 0 = dry, 1 = ~65 mm/h (heavy), 2 = storm. Smoothed internally.
 void MapProp_SetRain(float intensity);
 float MapProp_GetRainTarget(void);
-float MapProp_GetRain(void);     // smoothed visible rain intensity
-float MapProp_GetRunoff(void);   // smoothed catchment runoff (stream swell driver)
-float MapProp_GetWetness(void);  // smoothed ground saturation 0..1
-void MapProp_UpdateRain(float dt); // call once per frame (idempotent per dt)
+float MapProp_GetRain(void);                      // smoothed visible rain intensity
+float MapProp_GetRunoff(void);                    // smoothed catchment runoff (stream swell driver)
+float MapProp_GetWetness(void);                   // smoothed ground saturation 0..1
+void MapProp_UpdateRain(float dt);                // call once per frame (idempotent per dt)
 void MapProp_DrawRain(Vector3 focus, float time); // transparent pass; rain streaks around focus
 void MapProp_DrawWaterBed(const MapWaterSurface *water, float time);
 void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time);
@@ -1148,7 +1153,7 @@ void MapProp_DrawWaterSurface(const MapWaterSurface *water, float time);
 void MapProp_UnloadWaterSurface(MapWaterSurface *water);
 
 // --- Snow mode (global alpine weather state) ----------------------------
-void MapProp_SetSnow(float intensity);   // 0 = clear, 1 = gentle snowfall, 2 = blizzard
+void MapProp_SetSnow(float intensity); // 0 = clear, 1 = gentle snowfall, 2 = blizzard
 float MapProp_GetSnow(void);
 void MapProp_UpdateSnow(float dt);
 void MapProp_DrawSnow(Vector3 focus, Camera3D cam, float time);
@@ -1197,16 +1202,16 @@ typedef struct
     float radiusZ;
     float flowSpeed;
     Vector2 flowDirection;
-    float crustCoverage;    // 0.0..1.0 cooled basalt crust plate coverage (default 0.58)
-    float glowIntensity;    // HDR blackbody emission multiplier (default 2.4)
-    float pulseSpeed;       // Convective thermal pulse speed (default 0.85)
-    float waveHeight;       // Slow viscous magma heave amplitude (default 0.025)
-    Color coreColor;        // Incandescent white-gold core
-    Color magmaColor;       // Molten orange-crimson magma
-    Color crustColor;       // Cooled dark basaltic slag crust
-    const char *flowMapPath;// Optional D8 baked lava flowmap RGBA8 (RG=dir, B=speed, A=caldera)
-    float mapWidth;         // World X span for flowmap UVs
-    float mapDepth;         // World Z span for flowmap UVs
+    float crustCoverage;     // 0.0..1.0 cooled basalt crust plate coverage (default 0.58)
+    float glowIntensity;     // HDR blackbody emission multiplier (default 2.4)
+    float pulseSpeed;        // Convective thermal pulse speed (default 0.85)
+    float waveHeight;        // Slow viscous magma heave amplitude (default 0.025)
+    Color coreColor;         // Incandescent white-gold core
+    Color magmaColor;        // Molten orange-crimson magma
+    Color crustColor;        // Cooled dark basaltic slag crust
+    const char *flowMapPath; // Optional D8 baked lava flowmap RGBA8 (RG=dir, B=speed, A=caldera)
+    float mapWidth;          // World X span for flowmap UVs
+    float mapDepth;          // World Z span for flowmap UVs
 } MapLavaConfig;
 
 typedef struct

@@ -22,73 +22,85 @@ out vec4 finalColor;
 void main()
 {
     vec3 albedo = fragColor.rgb;
-    float partMask = fragColor.a;
-    float foliageMask = smoothstep(0.45, 0.95, partMask);
+    float foliageMask = smoothstep(0.45, 0.95, fragColor.a);
     float rootHeight = v_shrubParams.x;
     float dryness = v_shrubParams.y;
     float scorch = v_shrubParams.z;
     float frost = v_shrubParams.w;
 
-    vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
-    if (!gl_FrontFacing) N = vec3(-N.x, max(abs(N.y), 0.20), -N.z);
+    // Flip back-faces before the single inversesqrt so vertical underside blades stay unit-length
+    vec3 rawN = gl_FrontFacing
+        ? fragNormal
+        : vec3(-fragNormal.x, max(abs(fragNormal.y), 0.20), -fragNormal.z);
+    vec3 N = rawN * inversesqrt(max(dot(rawN, rawN), 1e-8));
 
     vec3 toCam = u_viewPos - fragPosition;
     float distSq = max(dot(toCam, toCam), 1e-6);
     vec3 V = toCam * inversesqrt(distSq);
-    // Nature_UpdateShader uploads u_lightDir pointing upward toward the sun (y > 0)
     vec3 L = u_lightDir * inversesqrt(max(dot(u_lightDir, u_lightDir), 1e-8));
 
     // Physiological dryness, scorch, and alpine frost modulation
-    if (dryness > 0.01) {
-        vec3 aridOlive = albedo * vec3(1.06, 0.98, 0.78);
-        albedo = mix(albedo, aridOlive, dryness * foliageMask * 0.45);
+    if (dryness > 0.01 && foliageMask > 0.01) {
+        albedo = mix(albedo, albedo * vec3(1.06, 0.98, 0.78), dryness * foliageMask * 0.45);
     }
     vec3 emberGlow = vec3(0.0);
     if (scorch > 0.01) {
-        vec3 charCol = vec3(0.06, 0.055, 0.05);
-        albedo = mix(albedo, charCol, scorch * (0.55 + 0.35 * rootHeight));
-        float tipEmber = smoothstep(0.65, 0.98, rootHeight) * smoothstep(0.45, 0.95, scorch);
-        emberGlow = vec3(1.65, 0.38, 0.06) * (tipEmber * 0.55);
+        albedo = mix(albedo, vec3(0.06, 0.055, 0.05), scorch * (0.55 + 0.35 * rootHeight));
+        if (scorch > 0.45 && rootHeight > 0.65) {
+            float tipEmber = smoothstep(0.65, 0.98, rootHeight) * smoothstep(0.45, 0.95, scorch);
+            emberGlow = vec3(1.65, 0.38, 0.06) * (tipEmber * 0.55);
+        }
     }
-    if (frost > 0.01) {
+    if (frost > 0.01 && N.y > 0.18 && rootHeight > 0.20) {
         float snowSlope = smoothstep(0.18, 0.72, N.y) * smoothstep(0.20, 0.85, rootHeight);
-        vec3 rimeColor = vec3(0.84, 0.91, 0.97);
-        albedo = mix(albedo, rimeColor, snowSlope * frost * 0.72);
+        albedo = mix(albedo, vec3(0.84, 0.91, 0.97), snowSlope * frost * 0.72);
     }
 
     float dynCov = 0.0;
     float shadow = (v_lightSpace.w > 0.0)
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
-    float cloudVis = 0.92;
-    if (distSq < 900.0) {
-        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 400.0) * 0.002, 0.0, 1.0));
+    float directVis = 0.0;
+    if (shadow > 0.005) {
+        float cloudVis = (distSq < 900.0)
+            ? mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 400.0) * 0.002, 0.0, 1.0))
+            : 0.92;
+        directVis = shadow * cloudVis;
     }
-    float directVis = shadow * cloudVis;
 
     // Wrap diffuse for foliage volume; crisp Lambert for woody stems/thorns
     float ndlRaw = dot(N, L);
     float ndl = mix(max(ndlRaw, 0.0), clamp((ndlRaw + 0.42) * 0.7042, 0.0, 1.0), foliageMask);
 
-    // Waxy cuticle / silver-sage Fresnel sheen (stronger in arid scrub)
-    float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
-    float fresnel = (oneMinusNV * oneMinusNV) * (oneMinusNV * oneMinusNV);
-    float sageSheen = fresnel * mix(0.14, 0.32, dryness) * foliageMask * (1.0 - scorch * 0.8);
+    // Waxy cuticle Fresnel sheen & backlit Mie SSS (skipped on woody stems and shadowed/charred parts)
+    vec3 foliageAcc = vec3(0.0);
+    if (foliageMask > 0.01) {
+        float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
+        float om2 = oneMinusNV * oneMinusNV;
+        float sageSheen = (om2 * om2) * mix(0.14, 0.32, dryness) * foliageMask * (1.0 - scorch * 0.8);
+        foliageAcc += u_lightColor * (sageSheen * mix(0.45, 1.0, directVis));
 
-    // Backlit Mie Subsurface Scattering through leaf margins & succulent tips
-    float backLit = max(dot(V, -L), 0.0);
-    float backScatter = backLit * backLit * backLit * foliageMask * (1.0 - scorch * 0.9);
-    vec3 sssTint = mix(vec3(1.20, 1.38, 0.65), vec3(1.18, 1.02, 0.68), dryness);
-    vec3 sss = u_lightColor * (albedo * sssTint * (backScatter * 0.38 * directVis));
+        if (directVis > 0.005 && scorch < 0.99) {
+            float backLit = max(dot(V, -L), 0.0);
+            float backScatter = (backLit * backLit * backLit) * foliageMask * (1.0 - scorch * 0.9);
+            if (backScatter > 0.001) {
+                vec3 sssTint = mix(vec3(1.20, 1.38, 0.65), vec3(1.18, 1.02, 0.68), dryness);
+                foliageAcc += u_lightColor * (albedo * sssTint * (backScatter * 0.38 * directVis));
+            }
+        }
+    }
 
     // Ground root contact AO + interior bush-core darkening + subtle leaf-sprig rim separation
     float rootAO = mix(0.38, 1.0, smoothstep(0.0, 0.42, rootHeight));
     float coreAO = mix(0.68, 1.04, smoothstep(0.10, 0.88, rootHeight));
-    float leafTipBoost = mix(0.90, 1.14, smoothstep(0.35, 0.95, rootHeight)) * foliageMask + (1.0 - foliageMask);
+    float leafTipBoost = mix(1.0, mix(0.90, 1.14, smoothstep(0.35, 0.95, rootHeight)), foliageMask);
 
-    vec3 hemi = Environment_HemisphereIrradiance(N, u_ambientColor);
-    vec3 lit = albedo * leafTipBoost * (hemi + u_lightColor * (ndl * directVis)) * (rootAO * coreAO);
-    lit += u_lightColor * (sageSheen * mix(0.45, 1.0, directVis)) + sss + emberGlow;
+    vec3 bounceTint = (frost > 0.01)
+        ? mix(vec3(0.55, 0.45, 0.40), vec3(0.82, 0.89, 1.00), frost * 0.75)
+        : vec3(0.55, 0.45, 0.40);
+    vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, bounceTint);
+    vec3 lit = albedo * leafTipBoost * (hemi + u_lightColor * (ndl * directVis)) * (rootAO * coreAO)
+             + foliageAcc + emberGlow;
 
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);

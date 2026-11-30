@@ -84,6 +84,33 @@ static int s_groundCachedDebrisEnabled = -1;
 static int s_groundCachedRockEnabled = -1;
 static int s_groundCachedEcologyEnabled = -1;
 static float s_groundCachedThinBoost = -1.0f;
+static float s_groundCachedWetness = -1.0f;
+static Vector3 s_groundCachedOffset = {0};
+static Vector3 s_groundCachedLightDir = {0};
+static Vector4 s_groundCachedLightCol = {0};
+static Vector4 s_groundCachedAmbCol = {0};
+static Vector3 s_groundCachedViewPos = {0};
+static Vector4 s_groundCachedCloudUV = {0};
+static Vector4 s_groundCachedCloudShape = {0};
+static Vector2 s_groundCachedCloudProj = {0};
+static Vector4 s_groundCachedSeismicOrigin = {0};
+static Vector4 s_groundCachedSeismicParams = {0};
+static Vector4 s_groundCachedSeismicProfile = {0};
+
+static inline bool Ground_Vec2Eq(Vector2 a, Vector2 b)
+{
+    return a.x == b.x && a.y == b.y;
+}
+
+static inline bool Ground_Vec3Eq(Vector3 a, Vector3 b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+static inline bool Ground_Vec4Eq(Vector4 a, Vector4 b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
 
 static inline int Ground_GetTerrainFilterMode(void)
 {
@@ -93,6 +120,24 @@ static inline int Ground_GetTerrainFilterMode(void)
     if (q == GFX_MED)
         return TEXTURE_FILTER_ANISOTROPIC_4X;
     return TEXTURE_FILTER_TRILINEAR;
+}
+
+// Shadow-caster sphere test: culls against Left/Right/Bottom/Top/Far planes (0,1,2,3,5)
+// while intentionally skipping Near (4) so tall ridges between the sun and shadow box still cast shadows.
+static inline bool Ground_ShadowFrustumCullsSphere(const MapPropViewFrustum *f, Vector3 c, float radius)
+{
+    const float negR = -radius;
+    if (f->p[0][0] * c.x + f->p[0][1] * c.y + f->p[0][2] * c.z + f->p[0][3] < negR)
+        return true;
+    if (f->p[1][0] * c.x + f->p[1][1] * c.y + f->p[1][2] * c.z + f->p[1][3] < negR)
+        return true;
+    if (f->p[2][0] * c.x + f->p[2][1] * c.y + f->p[2][2] * c.z + f->p[2][3] < negR)
+        return true;
+    if (f->p[3][0] * c.x + f->p[3][1] * c.y + f->p[3][2] * c.z + f->p[3][3] < negR)
+        return true;
+    if (f->p[5][0] * c.x + f->p[5][1] * c.y + f->p[5][2] * c.z + f->p[5][3] < negR)
+        return true;
+    return false;
 }
 
 // ── MapGroundLookup — an XZ bin grid over the ground mesh's triangles ────────
@@ -158,17 +203,22 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     const unsigned short *restrict indices = g->indices;
     const int triCount = g->triCount;
 
-    float minX = 1e30f, maxX = -1e30f, minZ = 1e30f, maxZ = -1e30f;
+    float minX = FLT_MAX, maxX = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
+    bool haveValid = false;
     for (int t = 0; t < triCount; t++)
     {
-        int i0 = indices ? indices[t * 3 + 0] : (t * 3 + 0);
-        int i1 = indices ? indices[t * 3 + 1] : (t * 3 + 1);
-        int i2 = indices ? indices[t * 3 + 2] : (t * 3 + 2);
-        float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
-        float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
-        float cx = verts[i2 * 3 + 0], cz = verts[i2 * 3 + 2];
-        float loX = fminf(ax, fminf(bx, cx)), hiX = fmaxf(ax, fmaxf(bx, cx));
-        float loZ = fminf(az, fminf(bz, cz)), hiZ = fmaxf(az, fmaxf(bz, cz));
+        const int i0 = indices ? indices[t * 3 + 0] : (t * 3 + 0);
+        const int i1 = indices ? indices[t * 3 + 1] : (t * 3 + 1);
+        const int i2 = indices ? indices[t * 3 + 2] : (t * 3 + 2);
+        const float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
+        const float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
+        const float cx = verts[i2 * 3 + 0], cz = verts[i2 * 3 + 2];
+        if (!isfinite(ax) || !isfinite(az) || !isfinite(bx) || !isfinite(bz) ||
+            !isfinite(cx) || !isfinite(cz))
+            continue;
+        haveValid = true;
+        const float loX = fminf(ax, fminf(bx, cx)), hiX = fmaxf(ax, fmaxf(bx, cx));
+        const float loZ = fminf(az, fminf(bz, cz)), hiZ = fmaxf(az, fmaxf(bz, cz));
         if (loX < minX)
             minX = loX;
         if (hiX > maxX)
@@ -178,6 +228,9 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
         if (hiZ > maxZ)
             maxZ = hiZ;
     }
+    if (!haveValid)
+        return false;
+
     float spanX = maxX - minX, spanZ = maxZ - minZ;
     if (!(spanX > 1e-4f) || !(spanZ > 1e-4f))
         return false;
@@ -198,7 +251,7 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     g->invCellX = (float)g->nx / spanX;
     g->invCellZ = (float)g->nz / spanZ;
 
-    int cells = g->nx * g->nz;
+    const int cells = g->nx * g->nz;
     g->cellStart = (int *)RL_CALLOC((size_t)cells + 1u, sizeof(int));
     if (g->cellStart == NULL)
         return false;
@@ -212,12 +265,15 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     {
         for (int t = 0; t < triCount; t++)
         {
-            int i0 = indices ? indices[t * 3 + 0] : (t * 3 + 0);
-            int i1 = indices ? indices[t * 3 + 1] : (t * 3 + 1);
-            int i2 = indices ? indices[t * 3 + 2] : (t * 3 + 2);
-            float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
-            float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
-            float cx = verts[i2 * 3 + 0], cz = verts[i2 * 3 + 2];
+            const int i0 = indices ? indices[t * 3 + 0] : (t * 3 + 0);
+            const int i1 = indices ? indices[t * 3 + 1] : (t * 3 + 1);
+            const int i2 = indices ? indices[t * 3 + 2] : (t * 3 + 2);
+            const float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
+            const float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
+            const float cx = verts[i2 * 3 + 0], cz = verts[i2 * 3 + 2];
+            if (!isfinite(ax) || !isfinite(az) || !isfinite(bx) || !isfinite(bz) ||
+                !isfinite(cx) || !isfinite(cz))
+                continue;
 
             int x0 = (int)((fminf(ax, fminf(bx, cx)) - minX) * invCellX);
             int x1 = (int)((fmaxf(ax, fmaxf(bx, cx)) - minX) * invCellX);
@@ -233,10 +289,10 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
                 z1 = maxCellZ;
             for (int z = z0; z <= z1; z++)
             {
-                int rowOffset = z * n;
+                const int rowOffset = z * n;
                 for (int x = x0; x <= x1; x++)
                 {
-                    int cell = rowOffset + x;
+                    const int cell = rowOffset + x;
                     if (pass == 0)
                         g->cellStart[cell + 1]++;
                     else
@@ -248,6 +304,11 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
         {
             for (int i = 0; i < cells; i++)
                 g->cellStart[i + 1] += g->cellStart[i];
+            if (g->cellStart[cells] <= 0)
+            {
+                GroundLookup_Free(g);
+                return false;
+            }
             g->cellItems = (int *)RL_MALLOC((size_t)g->cellStart[cells] * sizeof(int));
             if (g->cellItems == NULL)
             {
@@ -264,58 +325,79 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     return true;
 }
 
-// Local-space (x, z) -> local Y and face normal.
+// Local-space (x, z) -> local Y and surface normal.
 // Rejects non-containing triangles via unnormalized barycentric signs before dividing,
 // eliminating ~85% of hardware divisions per ground sample.
 static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
                                 float *outY, Vector3 *outNormal)
 {
-    if (!g || !g->built)
+    if (!g || !g->built || !isfinite(lx) || !isfinite(lz))
         return false;
 
     if (g->hfHeights && g->hfW >= 2 && g->hfH >= 2)
     {
-        if (lx < 0.0f || lz < 0.0f || lx > g->hfWidth || lz > g->hfDepth)
+        if (!(lx >= 0.0f && lz >= 0.0f && lx <= g->hfWidth && lz <= g->hfDepth) ||
+            !(g->hfWidth > 1e-6f && g->hfDepth > 1e-6f))
             return false;
-        float u = (lx / g->hfWidth) * (float)(g->hfW - 1);
-        float v = (lz / g->hfDepth) * (float)(g->hfH - 1);
+
+        const float wm1 = (float)(g->hfW - 1);
+        const float hm1 = (float)(g->hfH - 1);
+        const float invW = 1.0f / g->hfWidth;
+        const float invD = 1.0f / g->hfDepth;
+        const float u = lx * invW * wm1;
+        const float v = lz * invD * hm1;
         int ix = (int)u;
         int iz = (int)v;
-        if (ix >= g->hfW - 1) ix = g->hfW - 2;
-        if (iz >= g->hfH - 1) iz = g->hfH - 2;
-        if (ix < 0) ix = 0;
-        if (iz < 0) iz = 0;
-        float tx = u - (float)ix;
-        float tz = v - (float)iz;
-        float scaleY = g->hfTotalHeight / 65535.0f;
-        int w = g->hfW;
-        float h00 = (float)g->hfHeights[iz * w + ix] * scaleY;
-        float h10 = (float)g->hfHeights[iz * w + ix + 1] * scaleY;
-        float h01 = (float)g->hfHeights[(iz + 1) * w + ix] * scaleY;
-        float h11 = (float)g->hfHeights[(iz + 1) * w + ix + 1] * scaleY;
-        float y = (tx + tz <= 1.0f)
-                      ? (h00 + tx * (h10 - h00) + tz * (h01 - h00))
-                      : (h11 + (1.0f - tx) * (h01 - h11) + (1.0f - tz) * (h10 - h11));
-        if (outY) *outY = y;
+        if (ix >= g->hfW - 1)
+            ix = g->hfW - 2;
+        if (iz >= g->hfH - 1)
+            iz = g->hfH - 2;
+        if (ix < 0)
+            ix = 0;
+        if (iz < 0)
+            iz = 0;
+        const float tx = u - (float)ix;
+        const float tz = v - (float)iz;
+        const float scaleY = g->hfTotalHeight * (1.0f / 65535.0f);
+        const int w = g->hfW;
+        const int row0 = iz * w + ix;
+        const int row1 = row0 + w;
+        const float h00 = (float)g->hfHeights[row0] * scaleY;
+        const float h10 = (float)g->hfHeights[row0 + 1] * scaleY;
+        const float h01 = (float)g->hfHeights[row1] * scaleY;
+        const float h11 = (float)g->hfHeights[row1 + 1] * scaleY;
+
+        // Matches the rendered quad triangulation in Ground_CreateHeightfieldTiledFromImage:
+        // diagonal runs (0,0)->(1,1): tri (a,d,c) for tx >= tz, tri (a,b,d) for tx < tz.
+        const float y = (tx >= tz)
+                            ? (h00 + tx * (h10 - h00) + tz * (h11 - h10))
+                            : (h00 + tx * (h11 - h01) + tz * (h01 - h00));
+        if (outY)
+            *outY = y;
         if (outNormal)
         {
-            float dxStep = g->hfWidth / (float)(g->hfW - 1);
-            float dzStep = g->hfDepth / (float)(g->hfH - 1);
-            float dYdX = ((h10 - h00) * (1.0f - tz) + (h11 - h01) * tz) / dxStep;
-            float dYdZ = ((h01 - h00) * (1.0f - tx) + (h11 - h10) * tx) / dzStep;
-            *outNormal = Vector3Normalize((Vector3){-dYdX, 1.0f, -dYdZ});
+            const float invDx = wm1 * invW;
+            const float invDz = hm1 * invD;
+            const float dYdX = ((h10 - h00) * (1.0f - tz) + (h11 - h01) * tz) * invDx;
+            const float dYdZ = ((h01 - h00) * (1.0f - tx) + (h11 - h10) * tx) * invDz;
+            const float invLen = 1.0f / sqrtf(dYdX * dYdX + 1.0f + dYdZ * dYdZ);
+            *outNormal = (Vector3){-dYdX * invLen, invLen, -dYdZ * invLen};
         }
         return true;
     }
 
-    float relX = lx - g->minX;
-    float relZ = lz - g->minZ;
-    if (relX < 0.0f || relZ < 0.0f)
+    const float relX = lx - g->minX;
+    const float relZ = lz - g->minZ;
+    if (!(relX >= 0.0f && relZ >= 0.0f))
         return false;
 
-    int cx = (int)(relX * g->invCellX);
-    int cz = (int)(relZ * g->invCellZ);
-    if (cx >= g->nx || cz >= g->nz)
+    const float fx = relX * g->invCellX;
+    const float fz = relZ * g->invCellZ;
+    if (!(fx < (float)g->nx && fz < (float)g->nz))
+        return false;
+    const int cx = (int)fx;
+    const int cz = (int)fz;
+    if (cx < 0 || cx >= g->nx || cz < 0 || cz >= g->nz)
         return false;
 
     const int cell = cz * g->nx + cx;
@@ -323,7 +405,7 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
     const int *restrict to = &g->cellItems[g->cellStart[cell + 1]];
 
     int bestTri = -1;
-    float bestY = -1e30f;
+    float bestY = -FLT_MAX;
     float bestW0 = 0.0f, bestW1 = 0.0f, bestW2 = 0.0f;
     int bestI0 = 0, bestI1 = 0, bestI2 = 0;
     const float *restrict verts = g->verts;
@@ -332,7 +414,7 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
 
     for (const int *it = from; it != to; it++)
     {
-        int t = *it;
+        const int t = *it;
         int i0, i1, i2;
         if (indices)
         {
@@ -347,39 +429,39 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
             i2 = t * 3 + 2;
         }
 
-        float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
-        float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
-        float cx_v = verts[i2 * 3 + 0], cz_v = verts[i2 * 3 + 2];
+        const float ax = verts[i0 * 3 + 0], az = verts[i0 * 3 + 2];
+        const float bx = verts[i1 * 3 + 0], bz = verts[i1 * 3 + 2];
+        const float cx_v = verts[i2 * 3 + 0], cz_v = verts[i2 * 3 + 2];
 
-        float d = (bz - cz_v) * (ax - cx_v) + (cx_v - bx) * (az - cz_v);
+        const float d = (bz - cz_v) * (ax - cx_v) + (cx_v - bx) * (az - cz_v);
         if (fabsf(d) < 1e-12f)
             continue;
 
-        float dx = lx - cx_v;
-        float dz = lz - cz_v;
-        float num0 = (bz - cz_v) * dx + (cx_v - bx) * dz;
-        float num1 = (cz_v - az) * dx + (ax - cx_v) * dz;
-        float num2 = d - num0 - num1;
+        const float dx = lx - cx_v;
+        const float dz = lz - cz_v;
+        const float num0 = (bz - cz_v) * dx + (cx_v - bx) * dz;
+        const float num1 = (cz_v - az) * dx + (ax - cx_v) * dz;
+        const float num2 = d - num0 - num1;
 
         if (d > 0.0f)
         {
-            float negEpsD = -eps * d;
+            const float negEpsD = -eps * d;
             if (num0 < negEpsD || num1 < negEpsD || num2 < negEpsD)
                 continue;
         }
         else
         {
-            float posEpsD = -eps * d; // positive since d < 0
+            const float posEpsD = -eps * d; // positive since d < 0
             if (num0 > posEpsD || num1 > posEpsD || num2 > posEpsD)
                 continue;
         }
 
-        float invD = 1.0f / d;
-        float w0 = num0 * invD;
-        float w1 = num1 * invD;
-        float w2 = 1.0f - w0 - w1;
+        const float invD = 1.0f / d;
+        const float w0 = num0 * invD;
+        const float w1 = num1 * invD;
+        const float w2 = 1.0f - w0 - w1;
 
-        float y = w0 * verts[i0 * 3 + 1] + w1 * verts[i1 * 3 + 1] + w2 * verts[i2 * 3 + 1];
+        const float y = w0 * verts[i0 * 3 + 1] + w1 * verts[i1 * 3 + 1] + w2 * verts[i2 * 3 + 1];
         if (bestTri < 0 || y > bestY)
         {
             bestY = y;
@@ -401,14 +483,14 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
         if (g->normals)
         {
             const float *restrict norms = g->normals;
-            Vector3 n = {
+            const Vector3 n = {
                 bestW0 * norms[bestI0 * 3 + 0] + bestW1 * norms[bestI1 * 3 + 0] + bestW2 * norms[bestI2 * 3 + 0],
                 bestW0 * norms[bestI0 * 3 + 1] + bestW1 * norms[bestI1 * 3 + 1] + bestW2 * norms[bestI2 * 3 + 1],
                 bestW0 * norms[bestI0 * 3 + 2] + bestW1 * norms[bestI1 * 3 + 2] + bestW2 * norms[bestI2 * 3 + 2]};
-            float lenSq = n.x * n.x + n.y * n.y + n.z * n.z;
+            const float lenSq = n.x * n.x + n.y * n.y + n.z * n.z;
             if (lenSq > 1e-6f)
             {
-                float invLen = 1.0f / sqrtf(lenSq);
+                const float invLen = 1.0f / sqrtf(lenSq);
                 *outNormal = (Vector3){n.x * invLen, n.y * invLen, n.z * invLen};
             }
             else
@@ -423,7 +505,16 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
             Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
             if (n.y < 0.0f)
                 n = Vector3Negate(n);
-            *outNormal = Vector3Normalize(n);
+            const float lenSq = n.x * n.x + n.y * n.y + n.z * n.z;
+            if (lenSq > 1e-12f)
+            {
+                const float invLen = 1.0f / sqrtf(lenSq);
+                *outNormal = (Vector3){n.x * invLen, n.y * invLen, n.z * invLen};
+            }
+            else
+            {
+                *outNormal = (Vector3){0.0f, 1.0f, 0.0f};
+            }
         }
     }
     return true;
@@ -434,9 +525,9 @@ static void GroundLookup_Verify(const MapGroundSurface *ground)
     const char *v = getenv("WUXING_GROUND_LOOKUP_VERIFY");
     if (v == NULL || *v == '\0' || *v == '0')
         return;
-    if (!ground->lookup.built || ground->model.meshCount < 1)
+    if (!ground->lookup.built || ground->model.meshCount < 1 || ground->lookup.hfHeights != NULL)
     {
-        TraceLog(LOG_WARNING, "GROUND LOOKUP VERIFY: no grid to verify");
+        TraceLog(LOG_WARNING, "GROUND LOOKUP VERIFY: no triangle grid to verify");
         return;
     }
     const MapGroundLookup *g = &ground->lookup;
@@ -498,6 +589,11 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
 {
     MapGroundSurface ground = {0};
     ground.model = LoadModelFromMesh(mesh);
+    if (ground.model.materialCount < 1)
+    {
+        UnloadModel(ground.model);
+        return (MapGroundSurface){0};
+    }
     if (ground.model.meshCount > 0)
         GroundLookup_Build(&ground.lookup, &ground.model.meshes[0]);
 
@@ -505,10 +601,13 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
     Texture2D texSplat = ResourceManager_LoadTexture(splatMapPath);
     Texture2D texGrass = MapLoadMippedTexture(grassTexPath, TEXTURE_WRAP_REPEAT);
     Texture2D texPath = MapLoadMippedTexture(pathTexPath, TEXTURE_WRAP_REPEAT);
-    int filterMode = Ground_GetTerrainFilterMode();
+    const int filterMode = Ground_GetTerrainFilterMode();
 
-    SetTextureFilter(texSplat, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(texSplat, TEXTURE_WRAP_CLAMP);
+    if (texSplat.id != 0)
+    {
+        SetTextureFilter(texSplat, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(texSplat, TEXTURE_WRAP_CLAMP);
+    }
     if (texGrass.id != 0)
         SetTextureFilter(texGrass, filterMode);
     if (texPath.id != 0)
@@ -608,47 +707,50 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
     MapShadow_AttachMaterial(&ground.model.materials[0]);
 
     // 4. Upload static slot & tiling uniforms inside explicit BeginShaderMode scope for rlvk
-    float invTile = (tileSize > 1e-6f) ? (1.0f / tileSize) : 1.0f;
+    const float invTile = (tileSize > 1e-6f && isfinite(tileSize)) ? (1.0f / tileSize) : 1.0f;
     float tiling[2] = {width * invTile, depth * invTile};
     ground.tiling = (Vector2){tiling[0], tiling[1]};
 
-    BeginShaderMode(groundShader);
-    int grassTexSlot = 1;
-    int pathTexSlot = 2;
-    int grassMaterialSlot = MATERIAL_MAP_ROUGHNESS;
-    int soilMaterialSlot = MATERIAL_MAP_EMISSION;
-    int cloudSlot = GROUND_CLOUD_TEXTURE_SLOT;
-    int reliefSlot = GROUND_RELIEF_TEXTURE_SLOT;
-    int debrisSlot = GROUND_DEBRIS_TEXTURE_SLOT;
-    int ecoSlot = GROUND_ECOLOGY_TEXTURE_SLOT;
-    int ecoDistSlot = GROUND_ECOLOGY_DIST_TEXTURE_SLOT;
-    int rockSlot = GROUND_ROCK_TEXTURE_SLOT;
-    int rockNormSlot = GROUND_ROCK_NORMAL_SLOT;
-    if (locTexGrass >= 0)
-        SetShaderValue(groundShader, locTexGrass, &grassTexSlot, SHADER_UNIFORM_INT);
-    if (locTexPath >= 0)
-        SetShaderValue(groundShader, locTexPath, &pathTexSlot, SHADER_UNIFORM_INT);
-    if (locTexGrassMaterial >= 0)
-        SetShaderValue(groundShader, locTexGrassMaterial, &grassMaterialSlot, SHADER_UNIFORM_INT);
-    if (locTexSoilMaterial >= 0)
-        SetShaderValue(groundShader, locTexSoilMaterial, &soilMaterialSlot, SHADER_UNIFORM_INT);
-    if (locGroundCloudNoise >= 0)
-        SetShaderValue(groundShader, locGroundCloudNoise, &cloudSlot, SHADER_UNIFORM_INT);
-    if (locGroundReliefSampler >= 0)
-        SetShaderValue(groundShader, locGroundReliefSampler, &reliefSlot, SHADER_UNIFORM_INT);
-    if (locGroundDebrisSampler >= 0)
-        SetShaderValue(groundShader, locGroundDebrisSampler, &debrisSlot, SHADER_UNIFORM_INT);
-    if (locEcologySampler >= 0)
-        SetShaderValue(groundShader, locEcologySampler, &ecoSlot, SHADER_UNIFORM_INT);
-    if (locEcologyDistanceSampler >= 0)
-        SetShaderValue(groundShader, locEcologyDistanceSampler, &ecoDistSlot, SHADER_UNIFORM_INT);
-    if (locGroundRockSampler >= 0)
-        SetShaderValue(groundShader, locGroundRockSampler, &rockSlot, SHADER_UNIFORM_INT);
-    if (locGroundRockNormalSampler >= 0)
-        SetShaderValue(groundShader, locGroundRockNormalSampler, &rockNormSlot, SHADER_UNIFORM_INT);
-    if (locGroundTiling >= 0)
-        SetShaderValue(groundShader, locGroundTiling, tiling, SHADER_UNIFORM_VEC2);
-    EndShaderMode();
+    if (groundShader.id != 0)
+    {
+        BeginShaderMode(groundShader);
+        int grassTexSlot = 1;
+        int pathTexSlot = 2;
+        int grassMaterialSlot = MATERIAL_MAP_ROUGHNESS;
+        int soilMaterialSlot = MATERIAL_MAP_EMISSION;
+        int cloudSlot = GROUND_CLOUD_TEXTURE_SLOT;
+        int reliefSlot = GROUND_RELIEF_TEXTURE_SLOT;
+        int debrisSlot = GROUND_DEBRIS_TEXTURE_SLOT;
+        int ecoSlot = GROUND_ECOLOGY_TEXTURE_SLOT;
+        int ecoDistSlot = GROUND_ECOLOGY_DIST_TEXTURE_SLOT;
+        int rockSlot = GROUND_ROCK_TEXTURE_SLOT;
+        int rockNormSlot = GROUND_ROCK_NORMAL_SLOT;
+        if (locTexGrass >= 0)
+            SetShaderValue(groundShader, locTexGrass, &grassTexSlot, SHADER_UNIFORM_INT);
+        if (locTexPath >= 0)
+            SetShaderValue(groundShader, locTexPath, &pathTexSlot, SHADER_UNIFORM_INT);
+        if (locTexGrassMaterial >= 0)
+            SetShaderValue(groundShader, locTexGrassMaterial, &grassMaterialSlot, SHADER_UNIFORM_INT);
+        if (locTexSoilMaterial >= 0)
+            SetShaderValue(groundShader, locTexSoilMaterial, &soilMaterialSlot, SHADER_UNIFORM_INT);
+        if (locGroundCloudNoise >= 0)
+            SetShaderValue(groundShader, locGroundCloudNoise, &cloudSlot, SHADER_UNIFORM_INT);
+        if (locGroundReliefSampler >= 0)
+            SetShaderValue(groundShader, locGroundReliefSampler, &reliefSlot, SHADER_UNIFORM_INT);
+        if (locGroundDebrisSampler >= 0)
+            SetShaderValue(groundShader, locGroundDebrisSampler, &debrisSlot, SHADER_UNIFORM_INT);
+        if (locEcologySampler >= 0)
+            SetShaderValue(groundShader, locEcologySampler, &ecoSlot, SHADER_UNIFORM_INT);
+        if (locEcologyDistanceSampler >= 0)
+            SetShaderValue(groundShader, locEcologyDistanceSampler, &ecoDistSlot, SHADER_UNIFORM_INT);
+        if (locGroundRockSampler >= 0)
+            SetShaderValue(groundShader, locGroundRockSampler, &rockSlot, SHADER_UNIFORM_INT);
+        if (locGroundRockNormalSampler >= 0)
+            SetShaderValue(groundShader, locGroundRockNormalSampler, &rockNormSlot, SHADER_UNIFORM_INT);
+        if (locGroundTiling >= 0)
+            SetShaderValue(groundShader, locGroundTiling, tiling, SHADER_UNIFORM_VEC2);
+        EndShaderMode();
+    }
 
     ground.ready = true;
     GroundLookup_Verify(&ground);
@@ -666,6 +768,7 @@ MapGroundSurface MapProp_CreateGround(float width, float depth, float tileSize,
 
 #include "maps/toolkit/map_props_heightfield.inl"
 
+// O(N_tri + N_vert) CSR chunk splitter with stamp-based vertex remapping (zero per-chunk memset/rescans).
 static void Ground_BuildChunks(MapGroundSurface *ground, float width, float depth)
 {
     ground->chunkCount = 0;
@@ -676,62 +779,115 @@ static void Ground_BuildChunks(MapGroundSurface *ground, float width, float dept
         return;
 
     const int G = MAP_GROUND_CHUNK_GRID;
-    int triCounts[MAP_GROUND_MAX_CHUNKS] = {0};
-    float invW = (width > 1e-4f) ? ((float)G / width) : 1.0f;
-    float invD = (depth > 1e-4f) ? ((float)G / depth) : 1.0f;
+    const int triCount = src->triangleCount;
+    const int vertCount = src->vertexCount;
+    const float *restrict verts = src->vertices;
+    const float *restrict norms = src->normals;
+    const float *restrict uvs = src->texcoords;
+    const unsigned short *restrict indices = src->indices;
 
-    for (int t = 0; t < src->triangleCount; t++)
+    // Derive actual XZ bounds so both [0, W] heightfields and [-W/2, W/2] meshes partition cleanly.
+    float meshMinX = FLT_MAX, meshMaxX = -FLT_MAX;
+    float meshMinZ = FLT_MAX, meshMaxZ = -FLT_MAX;
+    for (int vi = 0; vi < vertCount; vi++)
     {
-        const unsigned short *ids = &src->indices[t * 3];
-        float cx = (src->vertices[ids[0] * 3 + 0] + src->vertices[ids[1] * 3 + 0] + src->vertices[ids[2] * 3 + 0]) * (1.0f / 3.0f);
-        float cz = (src->vertices[ids[0] * 3 + 2] + src->vertices[ids[1] * 3 + 2] + src->vertices[ids[2] * 3 + 2]) * (1.0f / 3.0f);
-        int gx = (int)(cx * invW);
-        int gz = (int)(cz * invD);
-        if (gx < 0) gx = 0;
-        if (gx >= G) gx = G - 1;
-        if (gz < 0) gz = 0;
-        if (gz >= G) gz = G - 1;
-        triCounts[gz * G + gx]++;
+        const float vx = verts[vi * 3 + 0];
+        const float vz = verts[vi * 3 + 2];
+        if (vx < meshMinX)
+            meshMinX = vx;
+        if (vx > meshMaxX)
+            meshMaxX = vx;
+        if (vz < meshMinZ)
+            meshMinZ = vz;
+        if (vz > meshMaxZ)
+            meshMaxZ = vz;
+    }
+    const float spanX = (meshMaxX - meshMinX > 1e-4f) ? (meshMaxX - meshMinX) : width;
+    const float spanZ = (meshMaxZ - meshMinZ > 1e-4f) ? (meshMaxZ - meshMinZ) : depth;
+    const float invW = (spanX > 1e-4f) ? ((float)G / spanX) : 1.0f;
+    const float invD = (spanZ > 1e-4f) ? ((float)G / spanZ) : 1.0f;
+
+    unsigned char *triChunk = (unsigned char *)RL_MALLOC((size_t)triCount * sizeof(unsigned char));
+    int *chunkTris = (int *)RL_MALLOC((size_t)triCount * sizeof(int));
+    int *vRemap = (int *)RL_MALLOC((size_t)vertCount * sizeof(int));
+    int *vStamp = (int *)RL_CALLOC((size_t)vertCount, sizeof(int));
+    int *chunkVerts = (int *)RL_MALLOC((size_t)vertCount * sizeof(int));
+    if (!triChunk || !chunkTris || !vRemap || !vStamp || !chunkVerts)
+    {
+        RL_FREE(triChunk);
+        RL_FREE(chunkTris);
+        RL_FREE(vRemap);
+        RL_FREE(vStamp);
+        RL_FREE(chunkVerts);
+        return;
     }
 
-    int *vRemap = (int *)RL_MALLOC((size_t)src->vertexCount * sizeof(int));
-    if (!vRemap)
-        return;
+    int chunkStart[MAP_GROUND_MAX_CHUNKS + 1] = {0};
+    for (int t = 0; t < triCount; t++)
+    {
+        const unsigned short *ids = &indices[t * 3];
+        const float cx = (verts[ids[0] * 3 + 0] + verts[ids[1] * 3 + 0] + verts[ids[2] * 3 + 0]) * (1.0f / 3.0f);
+        const float cz = (verts[ids[0] * 3 + 2] + verts[ids[1] * 3 + 2] + verts[ids[2] * 3 + 2]) * (1.0f / 3.0f);
+        int gx = (int)((cx - meshMinX) * invW);
+        int gz = (int)((cz - meshMinZ) * invD);
+        if (gx < 0)
+            gx = 0;
+        if (gx >= G)
+            gx = G - 1;
+        if (gz < 0)
+            gz = 0;
+        if (gz >= G)
+            gz = G - 1;
+        const int c = gz * G + gx;
+        triChunk[t] = (unsigned char)c;
+        chunkStart[c + 1]++;
+    }
+
+    for (int c = 0; c < MAP_GROUND_MAX_CHUNKS; c++)
+        chunkStart[c + 1] += chunkStart[c];
+
+    int chunkCursor[MAP_GROUND_MAX_CHUNKS];
+    memcpy(chunkCursor, chunkStart, sizeof(chunkCursor));
+    for (int t = 0; t < triCount; t++)
+    {
+        const int c = triChunk[t];
+        chunkTris[chunkCursor[c]++] = t;
+    }
 
     for (int c = 0; c < MAP_GROUND_MAX_CHUNKS; c++)
     {
-        if (triCounts[c] <= 0)
+        const int tBegin = chunkStart[c];
+        const int tEnd = chunkStart[c + 1];
+        const int cTriCount = tEnd - tBegin;
+        if (cTriCount <= 0)
             continue;
-        memset(vRemap, -1, (size_t)src->vertexCount * sizeof(int));
 
+        const int stamp = c + 1;
         int usedVerts = 0;
-        for (int t = 0; t < src->triangleCount; t++)
+        for (int ti = tBegin; ti < tEnd; ti++)
         {
-            const unsigned short *ids = &src->indices[t * 3];
-            float cx = (src->vertices[ids[0] * 3 + 0] + src->vertices[ids[1] * 3 + 0] + src->vertices[ids[2] * 3 + 0]) * (1.0f / 3.0f);
-            float cz = (src->vertices[ids[0] * 3 + 2] + src->vertices[ids[1] * 3 + 2] + src->vertices[ids[2] * 3 + 2]) * (1.0f / 3.0f);
-            int gx = (int)(cx * invW);
-            int gz = (int)(cz * invD);
-            if (gx < 0) gx = 0;
-            if (gx >= G) gx = G - 1;
-            if (gz < 0) gz = 0;
-            if (gz >= G) gz = G - 1;
-            if (gz * G + gx != c)
-                continue;
+            const unsigned short *ids = &indices[chunkTris[ti] * 3];
             for (int k = 0; k < 3; k++)
             {
-                if (vRemap[ids[k]] < 0)
-                    vRemap[ids[k]] = usedVerts++;
+                const int vi = ids[k];
+                if (vStamp[vi] != stamp)
+                {
+                    vStamp[vi] = stamp;
+                    vRemap[vi] = usedVerts;
+                    chunkVerts[usedVerts++] = vi;
+                }
             }
         }
+        if (usedVerts <= 0 || usedVerts > 65535)
+            continue;
 
         Mesh cm = {0};
         cm.vertexCount = usedVerts;
-        cm.triangleCount = triCounts[c];
+        cm.triangleCount = cTriCount;
         cm.vertices = (float *)MemAlloc((unsigned int)usedVerts * 3u * sizeof(float));
         cm.normals = (float *)MemAlloc((unsigned int)usedVerts * 3u * sizeof(float));
         cm.texcoords = (float *)MemAlloc((unsigned int)usedVerts * 2u * sizeof(float));
-        cm.indices = (unsigned short *)MemAlloc((unsigned int)cm.triangleCount * 3u * sizeof(unsigned short));
+        cm.indices = (unsigned short *)MemAlloc((unsigned int)cTriCount * 3u * sizeof(unsigned short));
         if (!cm.vertices || !cm.normals || !cm.texcoords || !cm.indices)
         {
             MemFree(cm.vertices);
@@ -741,103 +897,112 @@ static void Ground_BuildChunks(MapGroundSurface *ground, float width, float dept
             continue;
         }
 
-        Vector3 bmin = {1e9f, 1e9f, 1e9f};
-        Vector3 bmax = {-1e9f, -1e9f, -1e9f};
-        for (int vi = 0; vi < src->vertexCount; vi++)
+        Vector3 bmin = {FLT_MAX, FLT_MAX, FLT_MAX};
+        Vector3 bmax = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (int dst = 0; dst < usedVerts; dst++)
         {
-            int dst = vRemap[vi];
-            if (dst < 0)
-                continue;
-            float vx = src->vertices[vi * 3 + 0];
-            float vy = src->vertices[vi * 3 + 1];
-            float vz = src->vertices[vi * 3 + 2];
+            const int vi = chunkVerts[dst];
+            const float vx = verts[vi * 3 + 0];
+            const float vy = verts[vi * 3 + 1];
+            const float vz = verts[vi * 3 + 2];
             cm.vertices[dst * 3 + 0] = vx;
             cm.vertices[dst * 3 + 1] = vy;
             cm.vertices[dst * 3 + 2] = vz;
-            cm.normals[dst * 3 + 0] = src->normals[vi * 3 + 0];
-            cm.normals[dst * 3 + 1] = src->normals[vi * 3 + 1];
-            cm.normals[dst * 3 + 2] = src->normals[vi * 3 + 2];
-            cm.texcoords[dst * 2 + 0] = src->texcoords[vi * 2 + 0];
-            cm.texcoords[dst * 2 + 1] = src->texcoords[vi * 2 + 1];
-            if (vx < bmin.x) bmin.x = vx;
-            if (vy < bmin.y) bmin.y = vy;
-            if (vz < bmin.z) bmin.z = vz;
-            if (vx > bmax.x) bmax.x = vx;
-            if (vy > bmax.y) bmax.y = vy;
-            if (vz > bmax.z) bmax.z = vz;
+            cm.normals[dst * 3 + 0] = norms[vi * 3 + 0];
+            cm.normals[dst * 3 + 1] = norms[vi * 3 + 1];
+            cm.normals[dst * 3 + 2] = norms[vi * 3 + 2];
+            cm.texcoords[dst * 2 + 0] = uvs[vi * 2 + 0];
+            cm.texcoords[dst * 2 + 1] = uvs[vi * 2 + 1];
+            if (vx < bmin.x)
+                bmin.x = vx;
+            if (vy < bmin.y)
+                bmin.y = vy;
+            if (vz < bmin.z)
+                bmin.z = vz;
+            if (vx > bmax.x)
+                bmax.x = vx;
+            if (vy > bmax.y)
+                bmax.y = vy;
+            if (vz > bmax.z)
+                bmax.z = vz;
         }
 
         int iCursor = 0;
-        for (int t = 0; t < src->triangleCount; t++)
+        for (int ti = tBegin; ti < tEnd; ti++)
         {
-            const unsigned short *ids = &src->indices[t * 3];
-            float cx = (src->vertices[ids[0] * 3 + 0] + src->vertices[ids[1] * 3 + 0] + src->vertices[ids[2] * 3 + 0]) * (1.0f / 3.0f);
-            float cz = (src->vertices[ids[0] * 3 + 2] + src->vertices[ids[1] * 3 + 2] + src->vertices[ids[2] * 3 + 2]) * (1.0f / 3.0f);
-            int gx = (int)(cx * invW);
-            int gz = (int)(cz * invD);
-            if (gx < 0) gx = 0;
-            if (gx >= G) gx = G - 1;
-            if (gz < 0) gz = 0;
-            if (gz >= G) gz = G - 1;
-            if (gz * G + gx != c)
-                continue;
+            const unsigned short *ids = &indices[chunkTris[ti] * 3];
             cm.indices[iCursor++] = (unsigned short)vRemap[ids[0]];
             cm.indices[iCursor++] = (unsigned short)vRemap[ids[1]];
             cm.indices[iCursor++] = (unsigned short)vRemap[ids[2]];
         }
 
         UploadMesh(&cm, false);
-        Vector3 center = {(bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f, (bmin.z + bmax.z) * 0.5f};
-        Vector3 half = {(bmax.x - bmin.x) * 0.5f, (bmax.y - bmin.y) * 0.5f, (bmax.z - bmin.z) * 0.5f};
-        float radius = sqrtf(half.x * half.x + half.y * half.y + half.z * half.z) + 0.5f;
+        const Vector3 center = {(bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f, (bmin.z + bmax.z) * 0.5f};
+        float rSq = 0.0f;
+        for (int dst = 0; dst < usedVerts; dst++)
+        {
+            const float dx = cm.vertices[dst * 3 + 0] - center.x;
+            const float dy = cm.vertices[dst * 3 + 1] - center.y;
+            const float dz = cm.vertices[dst * 3 + 2] - center.z;
+            const float d = dx * dx + dy * dy + dz * dz;
+            if (d > rSq)
+                rSq = d;
+        }
         ground->chunks[ground->chunkCount++] = (MapGroundChunk){
             .mesh = cm,
             .center = center,
-            .radius = radius,
+            .radius = sqrtf(rSq) + 0.5f, // +0.5m margin for seismic vertex displacement
         };
     }
 
+    RL_FREE(triChunk);
+    RL_FREE(chunkTris);
     RL_FREE(vRemap);
+    RL_FREE(vStamp);
+    RL_FREE(chunkVerts);
 }
 
-MapGroundSurface MapProp_CreateGroundHeightfieldTiled(const char *heightmapPath, float width, float depth,
-                                                      float totalHeight, float cliffDepth, float tileSize,
-                                                      const char *splatMapPath, const char *grassTexPath,
-                                                      const char *pathTexPath)
+static MapGroundSurface Ground_CreateHeightfieldTiledFromImage(Image image, float width, float depth,
+                                                               float totalHeight, float cliffDepth, float tileSize,
+                                                               const char *splatMapPath, const char *grassTexPath,
+                                                               const char *pathTexPath)
 {
-    Image image = LoadImage(heightmapPath);
     if (!image.data || image.width < 2 || image.height < 2)
     {
-        if (image.data) UnloadImage(image);
-        TraceLog(LOG_WARNING, "Tiled heightfield load failed: %s", heightmapPath);
+        if (image.data)
+            UnloadImage(image);
         return (MapGroundSurface){0};
     }
 
-    int w = image.width;
-    int h = image.height;
+    const int w = image.width;
+    const int h = image.height;
     Color *pixels = LoadImageColors(image);
     UnloadImage(image);
     if (!pixels)
         return (MapGroundSurface){0};
 
-    unsigned short *heights = (unsigned short *)RL_MALLOC((size_t)w * (size_t)h * sizeof(unsigned short));
+    const size_t totalPx = (size_t)w * (size_t)h;
+    unsigned short *heights = (unsigned short *)RL_MALLOC(totalPx * sizeof(unsigned short));
     if (!heights)
     {
         UnloadImageColors(pixels);
         return (MapGroundSurface){0};
     }
-    for (int i = 0; i < w * h; i++)
-    {
-        heights[i] = (unsigned short)(pixels[i].r * 256 + pixels[i].g);
-    }
+    for (size_t i = 0; i < totalPx; i++)
+        heights[i] = (unsigned short)((unsigned int)pixels[i].r * 256u + (unsigned int)pixels[i].g);
     UnloadImageColors(pixels);
 
     // Build a minimal 1-tri placeholder model to own the shared Material & textures
     Mesh dummy = GenMeshPlane(1.0f, 1.0f, 1, 1);
     MapGroundSurface ground = SetupGroundMaterial(dummy, width, depth, tileSize, splatMapPath, grassTexPath, pathTexPath);
+    if (!ground.ready)
+    {
+        RL_FREE(heights);
+        return (MapGroundSurface){0};
+    }
     ground.drawOffset = (Vector3){-width * 0.5f, -cliffDepth, -depth * 0.5f};
 
-    // O(1) heightfield grid lookup
+    // Full-resolution O(1) heightfield grid lookup
     GroundLookup_Free(&ground.lookup);
     ground.lookup.hfHeights = heights;
     ground.lookup.hfW = w;
@@ -848,25 +1013,57 @@ MapGroundSurface MapProp_CreateGroundHeightfieldTiled(const char *heightmapPath,
     ground.lookup.hfPacked16 = true;
     ground.lookup.built = true;
 
-    const float scaleY = totalHeight / 65535.0f;
-    const float dxStep = width / (float)(w - 1);
-    const float dzStep = depth / (float)(h - 1);
+    const float scaleY = totalHeight * (1.0f / 65535.0f);
+    const float invWm1 = 1.0f / (float)(w - 1);
+    const float invHm1 = 1.0f / (float)(h - 1);
+    const float dxStep = width * invWm1;
+    const float dzStep = depth * invHm1;
 
     const int G = MAP_GROUND_CHUNK_GRID;
+
+    // Guard against 16-bit index overflow (e.g. 2048x2048 / 8 = 257x257 = 66049 > 65535).
+    // Uses one uniform step across all tiles so adjacent chunk borders share identical vertices.
+    int maxTileSpanX = 0, maxTileSpanZ = 0;
+    for (int gIdx = 0; gIdx < G; gIdx++)
+    {
+        const int sx = ((gIdx + 1) * (w - 1)) / G - (gIdx * (w - 1)) / G;
+        const int sz = ((gIdx + 1) * (h - 1)) / G - (gIdx * (h - 1)) / G;
+        if (sx > maxTileSpanX)
+            maxTileSpanX = sx;
+        if (sz > maxTileSpanZ)
+            maxTileSpanZ = sz;
+    }
+    int sampleStep = 1;
+    while (1)
+    {
+        const int sw = (maxTileSpanX + sampleStep - 1) / sampleStep + 1;
+        const int sh = (maxTileSpanZ + sampleStep - 1) / sampleStep + 1;
+        if ((size_t)sw * (size_t)sh <= 65535u)
+            break;
+        sampleStep++;
+    }
+    if (sampleStep > 1)
+    {
+        TraceLog(LOG_WARNING, "GROUND_TILED: %dx%d tile exceeds 16-bit index limit; using visual step=%d (physics lookup stays full-res)",
+                 w, h, sampleStep);
+    }
+
     ground.chunkCount = 0;
     for (int gz = 0; gz < G; gz++)
     {
-        int z0 = (gz * (h - 1)) / G;
-        int z1 = ((gz + 1) * (h - 1)) / G;
-        int tw_h = z1 - z0 + 1;
-        if (tw_h < 2) continue;
+        const int z0 = (gz * (h - 1)) / G;
+        const int z1 = ((gz + 1) * (h - 1)) / G;
+        const int tw_h = (z1 - z0 + sampleStep - 1) / sampleStep + 1;
+        if (tw_h < 2)
+            continue;
 
         for (int gx = 0; gx < G; gx++)
         {
-            int x0 = (gx * (w - 1)) / G;
-            int x1 = ((gx + 1) * (w - 1)) / G;
-            int tw_w = x1 - x0 + 1;
-            if (tw_w < 2) continue;
+            const int x0 = (gx * (w - 1)) / G;
+            const int x1 = ((gx + 1) * (w - 1)) / G;
+            const int tw_w = (x1 - x0 + sampleStep - 1) / sampleStep + 1;
+            if (tw_w < 2)
+                continue;
 
             Mesh cm = {0};
             cm.vertexCount = tw_w * tw_h;
@@ -877,88 +1074,115 @@ MapGroundSurface MapProp_CreateGroundHeightfieldTiled(const char *heightmapPath,
             cm.indices = (unsigned short *)MemAlloc((unsigned int)cm.triangleCount * 3u * sizeof(unsigned short));
             if (!cm.vertices || !cm.normals || !cm.texcoords || !cm.indices)
             {
-                MemFree(cm.vertices); MemFree(cm.normals); MemFree(cm.texcoords); MemFree(cm.indices);
+                MemFree(cm.vertices);
+                MemFree(cm.normals);
+                MemFree(cm.texcoords);
+                MemFree(cm.indices);
                 continue;
             }
 
-            Vector3 bmin = {1e9f, 1e9f, 1e9f};
-            Vector3 bmax = {-1e9f, -1e9f, -1e9f};
             for (int lz = 0; lz < tw_h; lz++)
             {
-                int iz = z0 + lz;
-                int iz0 = (iz > 0) ? iz - 1 : iz;
-                int iz1 = (iz < h - 1) ? iz + 1 : iz;
-                float v = (float)iz / (float)(h - 1);
+                int iz = z0 + lz * sampleStep;
+                if (iz > z1)
+                    iz = z1;
+                const int iz0 = (iz > 0) ? iz - 1 : iz;
+                const int iz1 = (iz < h - 1) ? iz + 1 : iz;
+                const float invSpanZ = 1.0f / fmaxf((float)(iz1 - iz0) * dzStep, 1e-4f);
+                const float v = (float)iz * invHm1;
+                const float vz = v * depth;
+
                 for (int lx = 0; lx < tw_w; lx++)
                 {
-                    int ix = x0 + lx;
-                    int ix0 = (ix > 0) ? ix - 1 : ix;
-                    int ix1 = (ix < w - 1) ? ix + 1 : ix;
-                    float u = (float)ix / (float)(w - 1);
+                    int ix = x0 + lx * sampleStep;
+                    if (ix > x1)
+                        ix = x1;
+                    const int ix0 = (ix > 0) ? ix - 1 : ix;
+                    const int ix1 = (ix < w - 1) ? ix + 1 : ix;
+                    const float invSpanX = 1.0f / fmaxf((float)(ix1 - ix0) * dxStep, 1e-4f);
+                    const float u = (float)ix * invWm1;
 
-                    float vx = u * width;
-                    float vy = (float)heights[iz * w + ix] * scaleY;
-                    float vz = v * depth;
-                    int vi = lz * tw_w + lx;
+                    const float vx = u * width;
+                    const float vy = (float)heights[iz * w + ix] * scaleY;
+                    const int vi = lz * tw_w + lx;
                     cm.vertices[vi * 3 + 0] = vx;
                     cm.vertices[vi * 3 + 1] = vy;
                     cm.vertices[vi * 3 + 2] = vz;
                     cm.texcoords[vi * 2 + 0] = u;
                     cm.texcoords[vi * 2 + 1] = v;
 
-                    float hL = (float)heights[iz * w + ix0] * scaleY;
-                    float hR = (float)heights[iz * w + ix1] * scaleY;
-                    float hD = (float)heights[iz0 * w + ix] * scaleY;
-                    float hU = (float)heights[iz1 * w + ix] * scaleY;
-                    float spanX = (float)(ix1 - ix0) * dxStep;
-                    float spanZ = (float)(iz1 - iz0) * dzStep;
-                    Vector3 n = Vector3Normalize((Vector3){-(hR - hL) / fmaxf(spanX, 1e-4f), 1.0f, -(hU - hD) / fmaxf(spanZ, 1e-4f)});
-                    cm.normals[vi * 3 + 0] = n.x;
-                    cm.normals[vi * 3 + 1] = n.y;
-                    cm.normals[vi * 3 + 2] = n.z;
-
-                    if (vx < bmin.x) bmin.x = vx;
-                    if (vy < bmin.y) bmin.y = vy;
-                    if (vz < bmin.z) bmin.z = vz;
-                    if (vx > bmax.x) bmax.x = vx;
-                    if (vy > bmax.y) bmax.y = vy;
-                    if (vz > bmax.z) bmax.z = vz;
+                    const float hL = (float)heights[iz * w + ix0] * scaleY;
+                    const float hR = (float)heights[iz * w + ix1] * scaleY;
+                    const float hD = (float)heights[iz0 * w + ix] * scaleY;
+                    const float hU = (float)heights[iz1 * w + ix] * scaleY;
+                    const float nx = -(hR - hL) * invSpanX;
+                    const float nz = -(hU - hD) * invSpanZ;
+                    const float invLen = 1.0f / sqrtf(nx * nx + 1.0f + nz * nz);
+                    cm.normals[vi * 3 + 0] = nx * invLen;
+                    cm.normals[vi * 3 + 1] = invLen;
+                    cm.normals[vi * 3 + 2] = nz * invLen;
                 }
             }
 
+            Vector3 bmin = {FLT_MAX, FLT_MAX, FLT_MAX};
+            Vector3 bmax = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
             int idxCursor = 0;
+            const bool skipAbyss = (totalHeight >= 15.0f);
             for (int lz = 0; lz < tw_h - 1; lz++)
             {
                 for (int lx = 0; lx < tw_w - 1; lx++)
                 {
-                    int a = lz * tw_w + lx;
-                    int b = a + tw_w;
-                    int c = a + 1;
-                    int d = b + 1;
-                    float ya = cm.vertices[a * 3 + 1];
-                    float yb = cm.vertices[b * 3 + 1];
-                    float yc = cm.vertices[c * 3 + 1];
-                    float yd = cm.vertices[d * 3 + 1];
-                    if (totalHeight >= 15.0f && (ya <= 0.75f && yb <= 0.75f && yc <= 0.75f && yd <= 0.75f))
+                    const int a = lz * tw_w + lx;
+                    const int b = a + tw_w;
+                    const int c = a + 1;
+                    const int d = b + 1;
+                    const float ya = cm.vertices[a * 3 + 1];
+                    const float yb = cm.vertices[b * 3 + 1];
+                    const float yc = cm.vertices[c * 3 + 1];
+                    const float yd = cm.vertices[d * 3 + 1];
+                    if (skipAbyss && (ya <= 0.75f && yb <= 0.75f && yc <= 0.75f && yd <= 0.75f))
                         continue;
+
                     cm.indices[idxCursor++] = (unsigned short)a;
                     cm.indices[idxCursor++] = (unsigned short)b;
                     cm.indices[idxCursor++] = (unsigned short)d;
                     cm.indices[idxCursor++] = (unsigned short)a;
                     cm.indices[idxCursor++] = (unsigned short)d;
                     cm.indices[idxCursor++] = (unsigned short)c;
+
+                    // Compute tight bounds strictly over rendered (non-abyss) quad corners.
+                    const int qv[4] = {a, b, c, d};
+                    for (int k = 0; k < 4; k++)
+                    {
+                        const float *vp = &cm.vertices[qv[k] * 3];
+                        if (vp[0] < bmin.x)
+                            bmin.x = vp[0];
+                        if (vp[1] < bmin.y)
+                            bmin.y = vp[1];
+                        if (vp[2] < bmin.z)
+                            bmin.z = vp[2];
+                        if (vp[0] > bmax.x)
+                            bmax.x = vp[0];
+                        if (vp[1] > bmax.y)
+                            bmax.y = vp[1];
+                        if (vp[2] > bmax.z)
+                            bmax.z = vp[2];
+                    }
                 }
             }
             cm.triangleCount = idxCursor / 3;
             if (cm.triangleCount <= 0)
             {
-                MemFree(cm.vertices); MemFree(cm.normals); MemFree(cm.texcoords); MemFree(cm.indices);
+                MemFree(cm.vertices);
+                MemFree(cm.normals);
+                MemFree(cm.texcoords);
+                MemFree(cm.indices);
                 continue;
             }
 
             UploadMesh(&cm, false);
-            Vector3 center = {(bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f, (bmin.z + bmax.z) * 0.5f};
-            Vector3 half = {(bmax.x - bmin.x) * 0.5f, (bmax.y - bmin.y) * 0.5f, (bmax.z - bmin.z) * 0.5f};
+            const Vector3 center = {(bmin.x + bmax.x) * 0.5f, (bmin.y + bmax.y) * 0.5f, (bmin.z + bmax.z) * 0.5f};
+            const Vector3 half = {(bmax.x - bmin.x) * 0.5f, (bmax.y - bmin.y) * 0.5f, (bmax.z - bmin.z) * 0.5f};
             ground.chunks[ground.chunkCount++] = (MapGroundChunk){
                 .mesh = cm,
                 .center = center,
@@ -967,9 +1191,32 @@ MapGroundSurface MapProp_CreateGroundHeightfieldTiled(const char *heightmapPath,
         }
     }
 
-    ground.ready = (ground.chunkCount > 0);
+    if (ground.chunkCount <= 0)
+    {
+        MapProp_UnloadGround(&ground);
+        return (MapGroundSurface){0};
+    }
+
+    ground.ready = true;
     TraceLog(LOG_INFO, "GROUND_TILED: grid=%dx%d chunks=%d size=%.1fx%.1fm", w, h, ground.chunkCount, width, depth);
     return ground;
+}
+
+MapGroundSurface MapProp_CreateGroundHeightfieldTiled(const char *heightmapPath, float width, float depth,
+                                                      float totalHeight, float cliffDepth, float tileSize,
+                                                      const char *splatMapPath, const char *grassTexPath,
+                                                      const char *pathTexPath)
+{
+    Image image = LoadImage(heightmapPath);
+    if (!image.data || image.width < 2 || image.height < 2)
+    {
+        if (image.data)
+            UnloadImage(image);
+        TraceLog(LOG_WARNING, "Tiled heightfield load failed: %s", heightmapPath ? heightmapPath : "(null)");
+        return (MapGroundSurface){0};
+    }
+    return Ground_CreateHeightfieldTiledFromImage(image, width, depth, totalHeight, cliffDepth,
+                                                  tileSize, splatMapPath, grassTexPath, pathTexPath);
 }
 
 MapGroundSurface MapProp_CreateGroundHeightfield16(const char *heightmapPath, float width, float depth,
@@ -978,11 +1225,18 @@ MapGroundSurface MapProp_CreateGroundHeightfield16(const char *heightmapPath, fl
                                                    const char *pathTexPath)
 {
     Image image = LoadImage(heightmapPath);
-    if (image.data && (size_t)image.width * (size_t)image.height > 65535u)
+    if (!image.data || image.width < 2 || image.height < 2)
     {
-        UnloadImage(image);
-        return MapProp_CreateGroundHeightfieldTiled(heightmapPath, width, depth, totalHeight, cliffDepth,
-                                                   tileSize, splatMapPath, grassTexPath, pathTexPath);
+        if (image.data)
+            UnloadImage(image);
+        TraceLog(LOG_WARNING, "Packed heightfield load failed: %s", heightmapPath ? heightmapPath : "(null)");
+        return (MapGroundSurface){0};
+    }
+    if ((size_t)image.width * (size_t)image.height > 65535u)
+    {
+        // Pass the already-decoded image directly instead of reloading from disk.
+        return Ground_CreateHeightfieldTiledFromImage(image, width, depth, totalHeight, cliffDepth,
+                                                      tileSize, splatMapPath, grassTexPath, pathTexPath);
     }
     const char *legacy = getenv("WUXING_GROUND_MESH");
     Mesh mesh = Ground_CreateIndexedHeightfield(image, (Vector3){width, totalHeight, depth},
@@ -990,7 +1244,7 @@ MapGroundSurface MapProp_CreateGroundHeightfield16(const char *heightmapPath, fl
     UnloadImage(image);
     if (!mesh.vertices)
     {
-        TraceLog(LOG_WARNING, "Packed heightfield load failed: %s", heightmapPath);
+        TraceLog(LOG_WARNING, "Packed heightfield load failed: %s", heightmapPath ? heightmapPath : "(null)");
         return (MapGroundSurface){0};
     }
     TraceLog(LOG_INFO, "GROUND_MESH: vertices=%d triangles=%d indexed=%d", mesh.vertexCount,
@@ -1008,17 +1262,32 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
                                                  const char *pathTexPath)
 {
     Image heightmapImg = LoadImage(heightmapPath);
+    if (!heightmapImg.data || heightmapImg.width < 2 || heightmapImg.height < 2)
+    {
+        if (heightmapImg.data)
+            UnloadImage(heightmapImg);
+        TraceLog(LOG_WARNING, "Heightmap load failed: %s", heightmapPath ? heightmapPath : "(null)");
+        return (MapGroundSurface){0};
+    }
+
     Mesh mesh = GenMeshHeightmap(heightmapImg, (Vector3){width, totalHeight, depth});
+    if (!mesh.vertices || mesh.vertexCount < 3)
+    {
+        UnloadImage(heightmapImg);
+        UnloadMesh(mesh);
+        return (MapGroundSurface){0};
+    }
 
     if (mesh.normals != NULL && heightmapImg.width > 1 && heightmapImg.height > 1 &&
         mesh.triangleCount > 0 && width > 1e-4f && depth > 1e-4f)
     {
-        int mapX = heightmapImg.width;
-        int mapZ = heightmapImg.height;
-        Vector3 *gridNormals = (Vector3 *)MemAlloc((unsigned int)(mapX * mapZ) * sizeof(Vector3));
+        const int mapX = heightmapImg.width;
+        const int mapZ = heightmapImg.height;
+        const int totalGrid = mapX * mapZ;
+        Vector3 *gridNormals = (Vector3 *)MemAlloc((unsigned int)totalGrid * sizeof(Vector3));
         if (gridNormals != NULL)
         {
-            memset(gridNormals, 0, (size_t)(mapX * mapZ) * sizeof(Vector3));
+            memset(gridNormals, 0, (size_t)totalGrid * sizeof(Vector3));
             const float scaleX = (float)(mapX - 1) / width;
             const float scaleZ = (float)(mapZ - 1) / depth;
             const float *restrict verts = mesh.vertices;
@@ -1026,12 +1295,12 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
 
             for (int t = 0; t < mesh.triangleCount; t++)
             {
-                int b = t * 9;
-                float ax = verts[b + 0], ay = verts[b + 1], az = verts[b + 2];
-                float bx = verts[b + 3], by = verts[b + 4], bz = verts[b + 5];
-                float cx = verts[b + 6], cy = verts[b + 7], cz = verts[b + 8];
-                float e1x = bx - ax, e1y = by - ay, e1z = bz - az;
-                float e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+                const int b = t * 9;
+                const float ax = verts[b + 0], ay = verts[b + 1], az = verts[b + 2];
+                const float bx = verts[b + 3], by = verts[b + 4], bz = verts[b + 5];
+                const float cx = verts[b + 6], cy = verts[b + 7], cz = verts[b + 8];
+                const float e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+                const float e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
                 float fnx = e1y * e2z - e1z * e2y;
                 float fny = e1z * e2x - e1x * e2z;
                 float fnz = e1x * e2y - e1y * e2x;
@@ -1044,13 +1313,13 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
 
                 for (int k = 0; k < 3; k++)
                 {
-                    float vx = verts[b + k * 3 + 0];
-                    float vz = verts[b + k * 3 + 2];
-                    int ix = (int)(vx * scaleX + 0.5f);
-                    int iz = (int)(vz * scaleZ + 0.5f);
+                    const float vx = verts[b + k * 3 + 0];
+                    const float vz = verts[b + k * 3 + 2];
+                    const int ix = (int)(vx * scaleX + 0.5f);
+                    const int iz = (int)(vz * scaleZ + 0.5f);
                     if (ix >= 0 && ix < mapX && iz >= 0 && iz < mapZ)
                     {
-                        int gIdx = iz * mapX + ix;
+                        const int gIdx = iz * mapX + ix;
                         gridNormals[gIdx].x += fnx;
                         gridNormals[gIdx].y += fny;
                         gridNormals[gIdx].z += fnz;
@@ -1058,14 +1327,13 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
                 }
             }
 
-            int totalGrid = mapX * mapZ;
             for (int gIdx = 0; gIdx < totalGrid; gIdx++)
             {
-                Vector3 n = gridNormals[gIdx];
-                float lenSq = n.x * n.x + n.y * n.y + n.z * n.z;
+                const Vector3 n = gridNormals[gIdx];
+                const float lenSq = n.x * n.x + n.y * n.y + n.z * n.z;
                 if (lenSq > 1e-6f)
                 {
-                    float invLen = 1.0f / sqrtf(lenSq);
+                    const float invLen = 1.0f / sqrtf(lenSq);
                     gridNormals[gIdx] = (Vector3){n.x * invLen, n.y * invLen, n.z * invLen};
                 }
                 else
@@ -1076,13 +1344,13 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
 
             for (int i = 0; i < mesh.vertexCount; i++)
             {
-                float vx = verts[i * 3 + 0];
-                float vz = verts[i * 3 + 2];
-                int ix = (int)(vx * scaleX + 0.5f);
-                int iz = (int)(vz * scaleZ + 0.5f);
+                const float vx = verts[i * 3 + 0];
+                const float vz = verts[i * 3 + 2];
+                const int ix = (int)(vx * scaleX + 0.5f);
+                const int iz = (int)(vz * scaleZ + 0.5f);
                 if (ix >= 0 && ix < mapX && iz >= 0 && iz < mapZ)
                 {
-                    Vector3 n = gridNormals[iz * mapX + ix];
+                    const Vector3 n = gridNormals[iz * mapX + ix];
                     norms[i * 3 + 0] = n.x;
                     norms[i * 3 + 1] = n.y;
                     norms[i * 3 + 2] = n.z;
@@ -1115,7 +1383,7 @@ float MapProp_SampleGroundHeight(const MapGroundSurface *ground, Vector3 worldCe
     if (!ground || !ground->ready || ground->model.meshCount < 1)
         return worldCenter.y;
 
-    Vector3 pos = {
+    const Vector3 pos = {
         worldCenter.x + ground->drawOffset.x,
         worldCenter.y + ground->drawOffset.y,
         worldCenter.z + ground->drawOffset.z,
@@ -1127,9 +1395,9 @@ float MapProp_SampleGroundHeight(const MapGroundSurface *ground, Vector3 worldCe
     if (ground->lookup.built)
         return worldCenter.y;
 
-    Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
-    Ray ray = {(Vector3){x, worldCenter.y + 1000.0f, z}, (Vector3){0.0f, -1.0f, 0.0f}};
-    RayCollision hit = GetRayCollisionMesh(ray, ground->model.meshes[0], transform);
+    const Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
+    const Ray ray = {(Vector3){x, worldCenter.y + 1000.0f, z}, (Vector3){0.0f, -1.0f, 0.0f}};
+    const RayCollision hit = GetRayCollisionMesh(ray, ground->model.meshes[0], transform);
     if (hit.hit)
         return hit.point.y;
 
@@ -1145,8 +1413,12 @@ bool MapProp_SampleGroundSurface(const MapGroundSurface *ground, Vector3 worldCe
         *outNormal = (Vector3){0.0f, 1.0f, 0.0f};
     if (!ground || !ground->ready || ground->model.meshCount < 1)
         return false;
-    Vector3 pos = {worldCenter.x + ground->drawOffset.x, worldCenter.y + ground->drawOffset.y,
-                   worldCenter.z + ground->drawOffset.z};
+
+    const Vector3 pos = {
+        worldCenter.x + ground->drawOffset.x,
+        worldCenter.y + ground->drawOffset.y,
+        worldCenter.z + ground->drawOffset.z,
+    };
 
     float ly;
     Vector3 ln;
@@ -1161,9 +1433,9 @@ bool MapProp_SampleGroundSurface(const MapGroundSurface *ground, Vector3 worldCe
     if (ground->lookup.built)
         return false;
 
-    Ray ray = {(Vector3){x, worldCenter.y + 1000.0f, z}, (Vector3){0.0f, -1.0f, 0.0f}};
-    RayCollision hit = GetRayCollisionMesh(ray, ground->model.meshes[0],
-                                           MatrixTranslate(pos.x, pos.y, pos.z));
+    const Ray ray = {(Vector3){x, worldCenter.y + 1000.0f, z}, (Vector3){0.0f, -1.0f, 0.0f}};
+    const RayCollision hit = GetRayCollisionMesh(ray, ground->model.meshes[0],
+                                                 MatrixTranslate(pos.x, pos.y, pos.z));
     if (!hit.hit)
         return false;
     if (outPosition)
@@ -1175,11 +1447,11 @@ bool MapProp_SampleGroundSurface(const MapGroundSurface *ground, Vector3 worldCe
 
 void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
 {
-    if (!ground || !ground->ready)
+    if (!ground || !ground->ready || ground->model.materialCount < 1 || groundShader.id == 0)
         return;
 
     BeginShaderMode(groundShader);
-    bool firstShaderBind = (s_groundStateShaderId != groundShader.id);
+    const bool firstShaderBind = (s_groundStateShaderId != groundShader.id);
     if (firstShaderBind)
     {
         s_groundStateShaderId = groundShader.id;
@@ -1188,32 +1460,27 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         s_groundCachedRockEnabled = -1;
         s_groundCachedEcologyEnabled = -1;
         s_groundCachedThinBoost = -1.0f;
+        s_groundCachedWetness = -1.0f;
         s_groundHabitatDirty = true;
+        s_groundBiomeDirty = true;
     }
 
-    Vector4 islandShape = {ground->boundary.cornerRadius, ground->boundary.mistWidth, ground->boundary.groundInset, 0};
-    if (firstShaderBind ||
-        ground->boundary.rect.x != s_groundCachedIslandRect.x ||
-        ground->boundary.rect.y != s_groundCachedIslandRect.y ||
-        ground->boundary.rect.z != s_groundCachedIslandRect.z ||
-        ground->boundary.rect.w != s_groundCachedIslandRect.w)
+    const Vector4 islandShape = {ground->boundary.cornerRadius, ground->boundary.mistWidth, ground->boundary.groundInset, 0.0f};
+    if (firstShaderBind || !Ground_Vec4Eq(ground->boundary.rect, s_groundCachedIslandRect))
     {
         if (locIslandRect >= 0)
             SetShaderValue(groundShader, locIslandRect, &ground->boundary.rect, SHADER_UNIFORM_VEC4);
         s_groundCachedIslandRect = ground->boundary.rect;
     }
-    if (firstShaderBind ||
-        islandShape.x != s_groundCachedIslandShape.x ||
-        islandShape.y != s_groundCachedIslandShape.y ||
-        islandShape.z != s_groundCachedIslandShape.z)
+    if (firstShaderBind || !Ground_Vec4Eq(islandShape, s_groundCachedIslandShape))
     {
         if (locIslandShape >= 0)
             SetShaderValue(groundShader, locIslandShape, &islandShape, SHADER_UNIFORM_VEC4);
         s_groundCachedIslandShape = islandShape;
     }
 
-    unsigned int defaultTexId = rlGetTextureIdDefault();
-    EnvCloudShadowFrame cloud = Environment_GetCloudShadowFrame();
+    const unsigned int defaultTexId = rlGetTextureIdDefault();
+    const EnvCloudShadowFrame cloud = Environment_GetCloudShadowFrame();
     rlActiveTextureSlot(GROUND_CLOUD_TEXTURE_SLOT);
     rlEnableTexture(cloud.noiseTexture.id ? cloud.noiseTexture.id : defaultTexId);
     rlActiveTextureSlot(GROUND_RELIEF_TEXTURE_SLOT);
@@ -1221,7 +1488,7 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
     rlActiveTextureSlot(GROUND_DEBRIS_TEXTURE_SLOT);
     rlEnableTexture(ground->debrisTexture.id ? ground->debrisTexture.id : defaultTexId);
 
-    int ecologyEnabled = (ground->ecology && ground->ecology->ready) ? 1 : 0;
+    const int ecologyEnabled = (ground->ecology && ground->ecology->ready) ? 1 : 0;
     rlActiveTextureSlot(GROUND_ECOLOGY_TEXTURE_SLOT);
     rlEnableTexture((ecologyEnabled && ground->ecology->habitatTexture.id)
                         ? ground->ecology->habitatTexture.id
@@ -1231,21 +1498,21 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
                         ? ground->ecology->distanceTexture.id
                         : defaultTexId);
 
-    int rockEnabled = (ground->rockTexture.id != 0) ? 1 : 0;
+    const int rockEnabled = (ground->rockTexture.id != 0) ? 1 : 0;
     rlActiveTextureSlot(GROUND_ROCK_TEXTURE_SLOT);
     rlEnableTexture(rockEnabled ? ground->rockTexture.id : defaultTexId);
     rlActiveTextureSlot(GROUND_ROCK_NORMAL_SLOT);
     rlEnableTexture((rockEnabled && ground->rockNormalTexture.id) ? ground->rockNormalTexture.id : defaultTexId);
     rlActiveTextureSlot(0);
 
-    int reliefEnabled = (ground->reliefTexture.id != 0) ? 1 : 0;
+    const int reliefEnabled = (ground->reliefTexture.id != 0) ? 1 : 0;
     if (s_groundCachedReliefEnabled != reliefEnabled)
     {
         if (locGroundReliefEnabled >= 0)
             SetShaderValue(groundShader, locGroundReliefEnabled, &reliefEnabled, SHADER_UNIFORM_INT);
         s_groundCachedReliefEnabled = reliefEnabled;
     }
-    int debrisEnabled = (ground->debrisTexture.id != 0) ? 1 : 0;
+    const int debrisEnabled = (ground->debrisTexture.id != 0) ? 1 : 0;
     if (s_groundCachedDebrisEnabled != debrisEnabled)
     {
         if (locGroundDebrisEnabled >= 0)
@@ -1258,20 +1525,27 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
             SetShaderValue(groundShader, locGroundRockEnabled, &rockEnabled, SHADER_UNIFORM_INT);
         s_groundCachedRockEnabled = rockEnabled;
     }
-    if (firstShaderBind ||
-        ground->tiling.x != s_groundCachedTiling.x ||
-        ground->tiling.y != s_groundCachedTiling.y)
+    if (firstShaderBind || !Ground_Vec2Eq(ground->tiling, s_groundCachedTiling))
     {
         if (locGroundTiling >= 0)
             SetShaderValue(groundShader, locGroundTiling, &ground->tiling, SHADER_UNIFORM_VEC2);
         s_groundCachedTiling = ground->tiling;
     }
-    if (locGroundCloudUV >= 0)
+    if (locGroundCloudUV >= 0 && (firstShaderBind || !Ground_Vec4Eq(cloud.uvTransform, s_groundCachedCloudUV)))
+    {
         SetShaderValue(groundShader, locGroundCloudUV, &cloud.uvTransform, SHADER_UNIFORM_VEC4);
-    if (locGroundCloudShape >= 0)
+        s_groundCachedCloudUV = cloud.uvTransform;
+    }
+    if (locGroundCloudShape >= 0 && (firstShaderBind || !Ground_Vec4Eq(cloud.shape, s_groundCachedCloudShape)))
+    {
         SetShaderValue(groundShader, locGroundCloudShape, &cloud.shape, SHADER_UNIFORM_VEC4);
-    if (locGroundCloudProjection >= 0)
+        s_groundCachedCloudShape = cloud.shape;
+    }
+    if (locGroundCloudProjection >= 0 && (firstShaderBind || !Ground_Vec2Eq(cloud.projection, s_groundCachedCloudProj)))
+    {
         SetShaderValue(groundShader, locGroundCloudProjection, &cloud.projection, SHADER_UNIFORM_VEC2);
+        s_groundCachedCloudProj = cloud.projection;
+    }
 
     if (s_groundCachedEcologyEnabled != ecologyEnabled)
     {
@@ -1280,44 +1554,51 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         s_groundCachedEcologyEnabled = ecologyEnabled;
     }
     if (ecologyEnabled && locEcologyRect >= 0 &&
-        (firstShaderBind ||
-         ground->ecology->rect.x != s_groundCachedEcologyRect.x ||
-         ground->ecology->rect.y != s_groundCachedEcologyRect.y ||
-         ground->ecology->rect.z != s_groundCachedEcologyRect.z ||
-         ground->ecology->rect.w != s_groundCachedEcologyRect.w))
+        (firstShaderBind || !Ground_Vec4Eq(ground->ecology->rect, s_groundCachedEcologyRect)))
     {
         SetShaderValue(groundShader, locEcologyRect, &ground->ecology->rect, SHADER_UNIFORM_VEC4);
         s_groundCachedEcologyRect = ground->ecology->rect;
     }
 
-    Vector3 lightDir = Environment_GetSunDirection();
-    Color sunCol = Environment_GetSunColor();
-    Color ambCol = Environment_GetAmbientColor();
+    const Vector3 lightDir = Environment_GetSunDirection();
+    const Color sunCol = Environment_GetSunColor();
+    const Color ambCol = Environment_GetAmbientColor();
 
-    float lightDirArr[3] = {lightDir.x, lightDir.y, lightDir.z};
-    float sunScale = Environment_GetSunIntensity() * (1.0f / 255.0f);
-    float sunColArr[4] = {
+    const float sunScale = Environment_GetSunIntensity() * (1.0f / 255.0f);
+    const Vector4 sunColVec = {
         (float)sunCol.r * sunScale,
         (float)sunCol.g * sunScale,
         (float)sunCol.b * sunScale,
         (float)sunCol.a * (1.0f / 255.0f)};
-    float ambColArr[4] = {
+    const Vector4 ambColVec = {
         (float)ambCol.r * (1.0f / 255.0f),
         (float)ambCol.g * (1.0f / 255.0f),
         (float)ambCol.b * (1.0f / 255.0f),
         (float)ambCol.a * (1.0f / 255.0f)};
 
-    if (locLightDir >= 0)
-        SetShaderValue(groundShader, locLightDir, lightDirArr, SHADER_UNIFORM_VEC3);
-    if (locLightColor >= 0)
-        SetShaderValue(groundShader, locLightColor, sunColArr, SHADER_UNIFORM_VEC4);
-    if (locAmbientColor >= 0)
-        SetShaderValue(groundShader, locAmbientColor, ambColArr, SHADER_UNIFORM_VEC4);
-    if (locViewPos >= 0)
+    if (locLightDir >= 0 && (firstShaderBind || !Ground_Vec3Eq(lightDir, s_groundCachedLightDir)))
+    {
+        SetShaderValue(groundShader, locLightDir, &lightDir, SHADER_UNIFORM_VEC3);
+        s_groundCachedLightDir = lightDir;
+    }
+    if (locLightColor >= 0 && (firstShaderBind || !Ground_Vec4Eq(sunColVec, s_groundCachedLightCol)))
+    {
+        SetShaderValue(groundShader, locLightColor, &sunColVec, SHADER_UNIFORM_VEC4);
+        s_groundCachedLightCol = sunColVec;
+    }
+    if (locAmbientColor >= 0 && (firstShaderBind || !Ground_Vec4Eq(ambColVec, s_groundCachedAmbCol)))
+    {
+        SetShaderValue(groundShader, locAmbientColor, &ambColVec, SHADER_UNIFORM_VEC4);
+        s_groundCachedAmbCol = ambColVec;
+    }
+    if (locViewPos >= 0 && (firstShaderBind || !Ground_Vec3Eq(camera.position, s_groundCachedViewPos)))
+    {
         SetShaderValue(groundShader, locViewPos, &camera.position, SHADER_UNIFORM_VEC3);
+        s_groundCachedViewPos = camera.position;
+    }
     if (locTime >= 0)
     {
-        float timeVal = fmodf((float)GetTime(), 3600.0f);
+        const float timeVal = (float)fmod(GetTime(), 3600.0);
         SetShaderValue(groundShader, locTime, &timeVal, SHADER_UNIFORM_FLOAT);
     }
 
@@ -1381,17 +1662,26 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
 
     Vector4 seismicOriginDir = {0}, seismicParams = {0}, seismicProfile = {0};
     MapManager_GetGroundWaveParams(&seismicOriginDir, &seismicParams, &seismicProfile);
-    if (locSeismicOriginDir >= 0)
+    if (locSeismicOriginDir >= 0 && (firstShaderBind || !Ground_Vec4Eq(seismicOriginDir, s_groundCachedSeismicOrigin)))
+    {
         SetShaderValue(groundShader, locSeismicOriginDir, &seismicOriginDir, SHADER_UNIFORM_VEC4);
-    if (locSeismicParams >= 0)
+        s_groundCachedSeismicOrigin = seismicOriginDir;
+    }
+    if (locSeismicParams >= 0 && (firstShaderBind || !Ground_Vec4Eq(seismicParams, s_groundCachedSeismicParams)))
+    {
         SetShaderValue(groundShader, locSeismicParams, &seismicParams, SHADER_UNIFORM_VEC4);
-    if (locSeismicProfile >= 0)
+        s_groundCachedSeismicParams = seismicParams;
+    }
+    if (locSeismicProfile >= 0 && (firstShaderBind || !Ground_Vec4Eq(seismicProfile, s_groundCachedSeismicProfile)))
+    {
         SetShaderValue(groundShader, locSeismicProfile, &seismicProfile, SHADER_UNIFORM_VEC4);
+        s_groundCachedSeismicProfile = seismicProfile;
+    }
 
     if (locThinShadowBoost >= 0)
     {
-        GfxQuality q = GfxQuality_Get();
-        float thinShadowBoost = (q >= GFX_HIGH) ? 0.04f : ((q >= GFX_MED) ? 0.02f : 0.0f);
+        const GfxQuality q = GfxQuality_Get();
+        const float thinShadowBoost = (q >= GFX_HIGH) ? 0.04f : ((q >= GFX_MED) ? 0.02f : 0.0f);
         if (thinShadowBoost != s_groundCachedThinBoost)
         {
             SetShaderValue(groundShader, locThinShadowBoost, &thinShadowBoost, SHADER_UNIFORM_FLOAT);
@@ -1400,35 +1690,66 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
     }
     if (locGroundWetness >= 0)
     {
-        float wetness = MapProp_GetWetness();
-        SetShaderValue(groundShader, locGroundWetness, &wetness, SHADER_UNIFORM_FLOAT);
+        const float wetness = MapProp_GetWetness();
+        if (wetness != s_groundCachedWetness)
+        {
+            SetShaderValue(groundShader, locGroundWetness, &wetness, SHADER_UNIFORM_FLOAT);
+            s_groundCachedWetness = wetness;
+        }
     }
 
-    Vector3 pos = {
+    const Vector3 pos = {
         worldCenter.x + ground->drawOffset.x,
         worldCenter.y + ground->drawOffset.y,
         worldCenter.z + ground->drawOffset.z,
     };
-    if (locGroundOffset >= 0)
+    if (locGroundOffset >= 0 && (firstShaderBind || !Ground_Vec3Eq(pos, s_groundCachedOffset)))
+    {
         SetShaderValue(groundShader, locGroundOffset, &pos, SHADER_UNIFORM_VEC3);
-    if (ground->model.materialCount > 0)
-        MapShadow_AttachMaterial(&ground->model.materials[0]);
+        s_groundCachedOffset = pos;
+    }
+    MapShadow_AttachMaterial(&ground->model.materials[0]);
+
     if (ground->chunkCount > 0)
     {
         MapPropViewFrustum frustum;
-        bool cull = MapProp_BuildViewFrustum(&frustum);
-        Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
-        for (int c = 0; c < ground->chunkCount; c++)
+        const bool cull = MapProp_BuildViewFrustum(&frustum);
+        const Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
+        const Vector3 camPos = camera.position;
+
+        // Collect visible chunks and sort front-to-back to maximize GPU Early-Z rejection on hilly terrain.
+        int visIdx[MAP_GROUND_MAX_CHUNKS];
+        float visDistSq[MAP_GROUND_MAX_CHUNKS];
+        int visCount = 0;
+        const int chunkCount = (ground->chunkCount <= MAP_GROUND_MAX_CHUNKS)
+                                   ? ground->chunkCount
+                                   : MAP_GROUND_MAX_CHUNKS;
+
+        for (int c = 0; c < chunkCount; c++)
         {
             const MapGroundChunk *chunk = &ground->chunks[c];
-            if (cull)
+            const Vector3 wc = {chunk->center.x + pos.x, chunk->center.y + pos.y, chunk->center.z + pos.z};
+            if (cull && MapProp_FrustumCullsSphere(&frustum, wc, chunk->radius))
+                continue;
+
+            const float dx = wc.x - camPos.x;
+            const float dy = wc.y - camPos.y;
+            const float dz = wc.z - camPos.z;
+            const float dSq = dx * dx + dy * dy + dz * dz;
+
+            int ins = visCount++;
+            while (ins > 0 && visDistSq[ins - 1] > dSq)
             {
-                Vector3 wc = Vector3Add(chunk->center, pos);
-                if (MapProp_FrustumCullsSphere(&frustum, wc, chunk->radius))
-                    continue;
+                visIdx[ins] = visIdx[ins - 1];
+                visDistSq[ins] = visDistSq[ins - 1];
+                ins--;
             }
-            DrawMesh(chunk->mesh, ground->model.materials[0], transform);
+            visIdx[ins] = c;
+            visDistSq[ins] = dSq;
         }
+
+        for (int i = 0; i < visCount; i++)
+            DrawMesh(ground->chunks[visIdx[i]].mesh, ground->model.materials[0], transform);
     }
     else
     {
@@ -1469,9 +1790,7 @@ void MapProp_SetGroundHabitat(MapGroundSurface *ground,
         segmentCount = MAX_GROUND_PATH_SEGS;
     s_groundPathSegCount = segmentCount;
     for (int i = 0; i < segmentCount; i++)
-    {
         s_groundPathSegs[i] = pathSegments[i];
-    }
     s_groundLakeParams = lakeParams;
     s_groundHabitatDirty = true;
 }
@@ -1483,12 +1802,23 @@ void MapProp_DrawGroundShadowCaster(MapGroundSurface *ground, Vector3 worldCente
         return;
     Shader previous = ground->model.materials[0].shader;
     ground->model.materials[0].shader = depthShader;
-    Vector3 pos = Vector3Add(worldCenter, ground->drawOffset);
+    const Vector3 pos = Vector3Add(worldCenter, ground->drawOffset);
     if (ground->chunkCount > 0)
     {
-        Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
+        MapPropViewFrustum frustum;
+        const bool cull = MapProp_BuildViewFrustum(&frustum);
+        const Matrix transform = MatrixTranslate(pos.x, pos.y, pos.z);
         for (int c = 0; c < ground->chunkCount; c++)
-            DrawMesh(ground->chunks[c].mesh, ground->model.materials[0], transform);
+        {
+            const MapGroundChunk *chunk = &ground->chunks[c];
+            if (cull)
+            {
+                const Vector3 wc = {chunk->center.x + pos.x, chunk->center.y + pos.y, chunk->center.z + pos.z};
+                if (Ground_ShadowFrustumCullsSphere(&frustum, wc, chunk->radius))
+                    continue;
+            }
+            DrawMesh(chunk->mesh, ground->model.materials[0], transform);
+        }
     }
     else
     {
@@ -1500,7 +1830,7 @@ void MapProp_DrawGroundShadowCaster(MapGroundSurface *ground, Vector3 worldCente
 
 void MapProp_SetGroundTint(MapGroundSurface *ground, Color tint)
 {
-    if (!ground || !ground->ready)
+    if (!ground || !ground->ready || ground->model.materialCount < 1)
         return;
     tint.a = 255;
     ground->model.materials[0].maps[MATERIAL_MAP_DIFFUSE].color = tint;
@@ -1510,18 +1840,23 @@ void MapProp_SetGroundSurfaceMaps(MapGroundSurface *ground,
                                   const char *grassMaterialPath,
                                   const char *soilMaterialPath)
 {
-    if (!ground || !ground->ready || !grassMaterialPath || !soilMaterialPath)
+    if (!ground || !ground->ready || ground->model.materialCount < 1)
         return;
-    int filterMode = Ground_GetTerrainFilterMode();
-    Texture2D grassMaterial = MapLoadMippedTexture(grassMaterialPath, TEXTURE_WRAP_REPEAT);
-    Texture2D soilMaterial = MapLoadMippedTexture(soilMaterialPath, TEXTURE_WRAP_REPEAT);
-    if (grassMaterial.id != 0)
-        SetTextureFilter(grassMaterial, filterMode);
-    if (soilMaterial.id != 0)
-        SetTextureFilter(soilMaterial, filterMode);
-
-    ground->model.materials[0].maps[MATERIAL_MAP_ROUGHNESS].texture = grassMaterial;
-    ground->model.materials[0].maps[MATERIAL_MAP_EMISSION].texture = soilMaterial;
+    const int filterMode = Ground_GetTerrainFilterMode();
+    if (grassMaterialPath)
+    {
+        Texture2D grassMaterial = MapLoadMippedTexture(grassMaterialPath, TEXTURE_WRAP_REPEAT);
+        if (grassMaterial.id != 0)
+            SetTextureFilter(grassMaterial, filterMode);
+        ground->model.materials[0].maps[MATERIAL_MAP_ROUGHNESS].texture = grassMaterial;
+    }
+    if (soilMaterialPath)
+    {
+        Texture2D soilMaterial = MapLoadMippedTexture(soilMaterialPath, TEXTURE_WRAP_REPEAT);
+        if (soilMaterial.id != 0)
+            SetTextureFilter(soilMaterial, filterMode);
+        ground->model.materials[0].maps[MATERIAL_MAP_EMISSION].texture = soilMaterial;
+    }
 }
 
 void MapProp_SetGroundRockMaps(MapGroundSurface *ground,
@@ -1530,7 +1865,7 @@ void MapProp_SetGroundRockMaps(MapGroundSurface *ground,
 {
     if (!ground || !ground->ready)
         return;
-    int filterMode = Ground_GetTerrainFilterMode();
+    const int filterMode = Ground_GetTerrainFilterMode();
     ground->rockTexture = diffusePath ? MapLoadMippedTexture(diffusePath, TEXTURE_WRAP_REPEAT) : (Texture2D){0};
     ground->rockNormalTexture = normalPath ? MapLoadMippedTexture(normalPath, TEXTURE_WRAP_REPEAT) : (Texture2D){0};
     if (ground->rockTexture.id != 0)
@@ -1541,9 +1876,11 @@ void MapProp_SetGroundRockMaps(MapGroundSurface *ground,
 
 void MapProp_UnloadGround(MapGroundSurface *ground)
 {
-    if (!ground || !ground->ready)
+    if (!ground)
         return;
     GroundLookup_Free(&ground->lookup);
+    if (!ground->ready && ground->chunkCount <= 0 && ground->model.meshCount <= 0)
+        return;
     if (ground->ecology)
         MapProp_SetGroundEcology(ground, NULL);
     // Leave ResourceManager-cached textures intact; only clear borrowed references
@@ -1554,8 +1891,11 @@ void MapProp_UnloadGround(MapGroundSurface *ground)
     for (int c = 0; c < ground->chunkCount; c++)
         UnloadMesh(ground->chunks[c].mesh);
     ground->chunkCount = 0;
-    UnloadModel(ground->model);
+    if (ground->model.meshCount > 0 || ground->model.materialCount > 0)
+        UnloadModel(ground->model);
+    ground->model = (Model){0};
     ground->ready = false;
+    s_groundStateShaderId = 0;
 }
 
 void MapProp_SetGroundEcology(MapGroundSurface *ground, const MapEcology *ecology)
@@ -1579,6 +1919,8 @@ void MapProp_SetGroundDebrisMap(MapGroundSurface *ground, const char *debrisMapP
     if (!ground || !ground->ready)
         return;
     ground->debrisTexture = debrisMapPath ? MapLoadMippedTexture(debrisMapPath, TEXTURE_WRAP_REPEAT) : (Texture2D){0};
+    if (ground->debrisTexture.id != 0)
+        SetTextureFilter(ground->debrisTexture, Ground_GetTerrainFilterMode());
 }
 
 void MapProp_SetGroundBiomeProfile(const MapGroundBiomeProfile *profile)

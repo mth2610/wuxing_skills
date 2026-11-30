@@ -22,24 +22,38 @@ typedef struct
     int cap;
 } TreeMeshBuilder;
 
+static void TreeBuilder_Free(TreeMeshBuilder *b)
+{
+    if (!b)
+        return;
+    if (b->pos)
+        MemFree(b->pos);
+    if (b->norm)
+        MemFree(b->norm);
+    if (b->uv)
+        MemFree(b->uv);
+    if (b->col)
+        MemFree(b->col);
+    *b = (TreeMeshBuilder){0};
+}
+
 static bool TreeBuilder_Init(TreeMeshBuilder *b, int maxVerts)
 {
+    if (!b || maxVerts <= 0)
+        return false;
+    *b = (TreeMeshBuilder){0};
     b->pos = (Vector3 *)MemAlloc((unsigned int)maxVerts * (unsigned int)sizeof(Vector3));
     b->norm = (Vector3 *)MemAlloc((unsigned int)maxVerts * (unsigned int)sizeof(Vector3));
     b->uv = (Vector2 *)MemAlloc((unsigned int)maxVerts * (unsigned int)sizeof(Vector2));
     b->col = (unsigned char *)MemAlloc((unsigned int)maxVerts * 4u);
+    if (!b->pos || !b->norm || !b->uv || !b->col)
+    {
+        TreeBuilder_Free(b);
+        return false;
+    }
     b->count = 0;
     b->cap = maxVerts;
-    return b->pos && b->norm && b->uv && b->col;
-}
-
-static void TreeBuilder_Free(TreeMeshBuilder *b)
-{
-    if (b->pos) MemFree(b->pos);
-    if (b->norm) MemFree(b->norm);
-    if (b->uv) MemFree(b->uv);
-    if (b->col) MemFree(b->col);
-    *b = (TreeMeshBuilder){0};
+    return true;
 }
 
 static void TreeBuilder_PushTri(TreeMeshBuilder *b,
@@ -53,60 +67,76 @@ static void TreeBuilder_PushTri(TreeMeshBuilder *b,
         while (newCap < b->count + 3)
             newCap *= 2;
         Vector3 *np = (Vector3 *)MemRealloc(b->pos, (unsigned int)newCap * (unsigned int)sizeof(Vector3));
+        if (np)
+            b->pos = np;
         Vector3 *nn = (Vector3 *)MemRealloc(b->norm, (unsigned int)newCap * (unsigned int)sizeof(Vector3));
+        if (nn)
+            b->norm = nn;
         Vector2 *nu = (Vector2 *)MemRealloc(b->uv, (unsigned int)newCap * (unsigned int)sizeof(Vector2));
+        if (nu)
+            b->uv = nu;
         unsigned char *nc = (unsigned char *)MemRealloc(b->col, (unsigned int)newCap * 4u);
+        if (nc)
+            b->col = nc;
         if (!np || !nn || !nu || !nc)
             return;
-        b->pos = np;
-        b->norm = nn;
-        b->uv = nu;
-        b->col = nc;
         b->cap = newCap;
     }
-    Vector3 ps[3] = {p0, p1, p2};
-    Vector3 ns[3] = {n0, n1, n2};
-    Vector2 uvs[3] = {uv0, uv1, uv2};
-    Color cs[3] = {c0, c1, c2};
-    for (int k = 0; k < 3; k++)
-    {
-        int i = b->count++;
-        b->pos[i] = ps[k];
-        b->norm[i] = ns[k];
-        b->uv[i] = uvs[k];
-        b->col[i * 4 + 0] = cs[k].r;
-        b->col[i * 4 + 1] = cs[k].g;
-        b->col[i * 4 + 2] = cs[k].b;
-        b->col[i * 4 + 3] = cs[k].a;
-    }
+    const int i0 = b->count;
+    const int i1 = i0 + 1;
+    const int i2 = i0 + 2;
+    b->count = i0 + 3;
+
+    b->pos[i0] = p0;
+    b->norm[i0] = n0;
+    b->uv[i0] = uv0;
+    b->pos[i1] = p1;
+    b->norm[i1] = n1;
+    b->uv[i1] = uv1;
+    b->pos[i2] = p2;
+    b->norm[i2] = n2;
+    b->uv[i2] = uv2;
+
+    unsigned char *restrict col = b->col + (size_t)i0 * 4u;
+    col[0] = c0.r;
+    col[1] = c0.g;
+    col[2] = c0.b;
+    col[3] = c0.a;
+    col[4] = c1.r;
+    col[5] = c1.g;
+    col[6] = c1.b;
+    col[7] = c1.a;
+    col[8] = c2.r;
+    col[9] = c2.g;
+    col[10] = c2.b;
+    col[11] = c2.a;
 }
 
-static unsigned int Tree_HashVertKey(Vector3 p, Vector3 n, Vector2 uv, const unsigned char c[4])
+static inline int Tree_FastQuantize(float v, float scale)
 {
-    int px = (int)roundf(p.x * 2000.0f);
-    int py = (int)roundf(p.y * 2000.0f);
-    int pz = (int)roundf(p.z * 2000.0f);
-    int nx = (int)roundf(n.x * 250.0f);
-    int ny = (int)roundf(n.y * 250.0f);
-    int nz = (int)roundf(n.z * 250.0f);
-    int ux = (int)roundf(uv.x * 500.0f);
-    int uy = (int)roundf(uv.y * 500.0f);
-    unsigned int h = 2166136261u;
-    int vals[8] = {px, py, pz, nx, ny, nz, ux, uy};
-    for (int i = 0; i < 8; i++)
-    {
-        h ^= (unsigned int)vals[i];
-        h *= 16777619u;
-    }
-    unsigned int colPacked = ((unsigned int)c[0]) | ((unsigned int)c[1] << 8) |
-                             ((unsigned int)c[2] << 16) | ((unsigned int)c[3] << 24);
-    h ^= colPacked;
-    h *= 16777619u;
-    return h;
+    const float s = v * scale;
+    return (int)(s >= 0.0f ? (s + 0.5f) : (s - 0.5f));
 }
 
-static bool Tree_VertEqual(const TreeMeshBuilder *b, int a, int idx,
-                           const float *uPos, const float *uNorm, const float *uUv, const unsigned char *uCol)
+static inline unsigned int Tree_HashVertKey(Vector3 p, Vector3 n, Vector2 uv, const unsigned char c[4])
+{
+    unsigned int h = 2166136261u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(p.x, 2000.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(p.y, 2000.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(p.z, 2000.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(n.x, 250.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(n.y, 250.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(n.z, 250.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(uv.x, 500.0f)) * 16777619u;
+    h = (h ^ (unsigned int)Tree_FastQuantize(uv.y, 500.0f)) * 16777619u;
+    const unsigned int colPacked = ((unsigned int)c[0]) | ((unsigned int)c[1] << 8u) |
+                                   ((unsigned int)c[2] << 16u) | ((unsigned int)c[3] << 24u);
+    return (h ^ colPacked) * 16777619u;
+}
+
+static inline bool Tree_VertEqual(const TreeMeshBuilder *b, int a, int idx,
+                                  const float *restrict uPos, const float *restrict uNorm,
+                                  const float *restrict uUv, const unsigned char *restrict uCol)
 {
     const float epsP = 0.0006f;
     const float epsN = 0.006f;
@@ -128,7 +158,7 @@ static bool Tree_VertEqual(const TreeMeshBuilder *b, int a, int idx,
 static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
 {
     Mesh m = {0};
-    if (b->count < 3)
+    if (!b || b->count < 3)
         return m;
 
     int hashSize = 1;
@@ -146,12 +176,11 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
     int uniqueCount = 0;
     if (indexedOk)
     {
-        for (int i = 0; i < hashSize; i++)
-            buckets[i] = -1;
-        unsigned int mask = (unsigned int)(hashSize - 1);
+        memset(buckets, 0xff, (size_t)hashSize * sizeof(int));
+        const unsigned int mask = (unsigned int)(hashSize - 1);
         for (int i = 0; i < b->count; i++)
         {
-            unsigned int h = Tree_HashVertKey(b->pos[i], b->norm[i], b->uv[i], &b->col[i * 4]) & mask;
+            const unsigned int h = Tree_HashVertKey(b->pos[i], b->norm[i], b->uv[i], &b->col[i * 4]) & mask;
             int found = -1;
             for (int cur = buckets[h]; cur >= 0; cur = next[cur])
             {
@@ -185,27 +214,38 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
         }
     }
 
-    if (buckets) MemFree(buckets);
-    if (next) MemFree(next);
+    if (buckets)
+        MemFree(buckets);
+    if (next)
+        MemFree(next);
 
     if (indexedOk && uniqueCount > 0)
     {
+        float *sPos = (float *)MemRealloc(uPos, (unsigned int)uniqueCount * 3u * sizeof(float));
+        float *sNorm = (float *)MemRealloc(uNorm, (unsigned int)uniqueCount * 3u * sizeof(float));
+        float *sUv = (float *)MemRealloc(uUv, (unsigned int)uniqueCount * 2u * sizeof(float));
+        unsigned char *sCol = (unsigned char *)MemRealloc(uCol, (unsigned int)uniqueCount * 4u);
         m.vertexCount = uniqueCount;
         m.triangleCount = b->count / 3;
-        m.vertices = (float *)MemRealloc(uPos, (unsigned int)uniqueCount * 3u * sizeof(float));
-        m.normals = (float *)MemRealloc(uNorm, (unsigned int)uniqueCount * 3u * sizeof(float));
-        m.texcoords = (float *)MemRealloc(uUv, (unsigned int)uniqueCount * 2u * sizeof(float));
-        m.colors = (unsigned char *)MemRealloc(uCol, (unsigned int)uniqueCount * 4u);
+        m.vertices = sPos ? sPos : uPos;
+        m.normals = sNorm ? sNorm : uNorm;
+        m.texcoords = sUv ? sUv : uUv;
+        m.colors = sCol ? sCol : uCol;
         m.indices = indices;
         UploadMesh(&m, false);
         return m;
     }
 
-    if (uPos) MemFree(uPos);
-    if (uNorm) MemFree(uNorm);
-    if (uUv) MemFree(uUv);
-    if (uCol) MemFree(uCol);
-    if (indices) MemFree(indices);
+    if (uPos)
+        MemFree(uPos);
+    if (uNorm)
+        MemFree(uNorm);
+    if (uUv)
+        MemFree(uUv);
+    if (uCol)
+        MemFree(uCol);
+    if (indices)
+        MemFree(indices);
 
     m.vertexCount = b->count;
     m.triangleCount = b->count / 3;
@@ -215,7 +255,10 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
     m.colors = (unsigned char *)MemAlloc((unsigned int)m.vertexCount * 4u);
     if (!m.vertices || !m.normals || !m.texcoords || !m.colors)
     {
-        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors);
+        MemFree(m.vertices);
+        MemFree(m.normals);
+        MemFree(m.texcoords);
+        MemFree(m.colors);
         return (Mesh){0};
     }
     memcpy(m.vertices, b->pos, (size_t)m.vertexCount * 3u * sizeof(float));
@@ -226,33 +269,19 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
     return m;
 }
 
-static float Tree_NextRand(unsigned int *state)
+static inline float Tree_NextRand(unsigned int *state)
 {
-    *state = (*state * 1664525u + 1013904223u);
-    return (float)((*state >> 8) & 0x00ffffffu) / 16777216.0f;
+    return Nature_Random01(state);
 }
 
-static unsigned int Tree_HashBytes(const void *data, size_t len)
+static inline Color Tree_LerpColor(Color a, Color b, float t)
 {
-    const unsigned char *p = (const unsigned char *)data;
-    unsigned int h = 2166136261u;
-    for (size_t i = 0; i < len; i++)
-    {
-        h ^= (unsigned int)p[i];
-        h *= 16777619u;
-    }
-    return h;
-}
-
-static Color Tree_LerpColor(Color a, Color b, float t)
-{
-    float u = fminf(1.0f, fmaxf(0.0f, t));
+    const float u = (t > 0.0f) ? ((t < 1.0f) ? t : 1.0f) : 0.0f;
     return (Color){
         (unsigned char)((float)a.r + ((float)b.r - (float)a.r) * u),
         (unsigned char)((float)a.g + ((float)b.g - (float)a.g) * u),
         (unsigned char)((float)a.b + ((float)b.b - (float)a.b) * u),
-        (unsigned char)((float)a.a + ((float)b.a - (float)a.a) * u)
-    };
+        (unsigned char)((float)a.a + ((float)b.a - (float)a.a) * u)};
 }
 
 // Bit-exact 24-bit float32 instance state packing:
@@ -262,12 +291,15 @@ static Color Tree_LerpColor(Color a, Color b, float t)
 // bits [20..23] frostQ  (0..15)
 static float Tree_PackInstanceState(float phase, float dryness, float scorch, float frost)
 {
-    float pFrac = phase - floorf(phase);
-    unsigned int pQ = (unsigned int)fminf(255.0f, fmaxf(0.0f, floorf(pFrac * 255.0f + 0.5f)));
-    unsigned int dQ = (unsigned int)fminf(255.0f, fmaxf(0.0f, floorf(dryness * 255.0f + 0.5f)));
-    unsigned int sQ = (unsigned int)fminf(15.0f, fmaxf(0.0f, floorf(scorch * 15.0f + 0.5f)));
-    unsigned int fQ = (unsigned int)fminf(15.0f, fmaxf(0.0f, floorf(frost * 15.0f + 0.5f)));
-    unsigned int packed = pQ | (dQ << 8) | (sQ << 16) | (fQ << 20);
+    const float pFrac = isfinite(phase) ? (phase - floorf(phase)) : 0.0f;
+    const float dSafe = isfinite(dryness) ? dryness : 0.0f;
+    const float sSafe = isfinite(scorch) ? scorch : 0.0f;
+    const float fSafe = isfinite(frost) ? frost : 0.0f;
+    const unsigned int pQ = (unsigned int)fminf(255.0f, fmaxf(0.0f, floorf(pFrac * 255.0f + 0.5f)));
+    const unsigned int dQ = (unsigned int)fminf(255.0f, fmaxf(0.0f, floorf(dSafe * 255.0f + 0.5f)));
+    const unsigned int sQ = (unsigned int)fminf(15.0f, fmaxf(0.0f, floorf(sSafe * 15.0f + 0.5f)));
+    const unsigned int fQ = (unsigned int)fminf(15.0f, fmaxf(0.0f, floorf(fSafe * 15.0f + 0.5f)));
+    const unsigned int packed = pQ | (dQ << 8u) | (sQ << 16u) | (fQ << 20u);
     return (float)packed;
 }
 
@@ -286,6 +318,7 @@ static float Tree_PackInstanceState(float phase, float dryness, float scorch, fl
 #define TREE_ATLAS_W 2048
 #define TREE_ATLAS_H 1024
 #define TREE_CELL_SZ 512
+#define TREE_LEAF_ENV_LUT_N 256
 
 typedef enum
 {
@@ -299,21 +332,53 @@ typedef enum
     TREE_CELL_WILLOW_WHIP = 7
 } TreeAtlasCell;
 
-static void TreeAtlas_BlendPixel(unsigned char *px, int w, int h, int x, int y,
-                                 unsigned char r, unsigned char g, unsigned char b, float alpha)
+static float s_treeLeafEnvLut[TREE_LEAF_ENV_LUT_N + 1];
+static bool s_treeLeafEnvLutInit = false;
+
+static void TreeAtlas_InitLeafEnvLut(void)
 {
-    if (x < 0 || x >= w || y < 0 || y >= h || alpha <= 0.001f)
+    if (s_treeLeafEnvLutInit)
         return;
-    int idx = (y * w + x) * 4;
-    float aSrc = fminf(1.0f, fmaxf(0.0f, alpha));
-    float aDst = (float)px[idx + 3] * (1.0f / 255.0f);
-    float aOut = aSrc + aDst * (1.0f - aSrc);
+    for (int i = 0; i <= TREE_LEAF_ENV_LUT_N; i++)
+    {
+        const float u = (float)i / (float)TREE_LEAF_ENV_LUT_N;
+        const float s = fmaxf(0.0f, sinf(u * PI));
+        s_treeLeafEnvLut[i] = (s > 0.0f) ? powf(s, 0.78f) : 0.0f;
+    }
+    s_treeLeafEnvLut[0] = 0.0f;
+    s_treeLeafEnvLut[TREE_LEAF_ENV_LUT_N] = 0.0f;
+    s_treeLeafEnvLutInit = true;
+}
+
+static inline float TreeAtlas_SampleLeafEnv(float u)
+{
+    const float f = u * (float)TREE_LEAF_ENV_LUT_N;
+    int i0 = (int)f;
+    if (i0 < 0)
+        return 0.0f;
+    if (i0 >= TREE_LEAF_ENV_LUT_N)
+        return 0.0f;
+    const float frac = f - (float)i0;
+    return s_treeLeafEnvLut[i0] + (s_treeLeafEnvLut[i0 + 1] - s_treeLeafEnvLut[i0]) * frac;
+}
+
+static inline void TreeAtlas_BlendPixel(unsigned char *restrict px, int w, int h, int x, int y,
+                                        unsigned char r, unsigned char g, unsigned char b, float alpha)
+{
+    if ((unsigned int)x >= (unsigned int)w || (unsigned int)y >= (unsigned int)h || alpha <= 0.001f)
+        return;
+    const size_t idx = ((size_t)y * (size_t)w + (size_t)x) * 4u;
+    const float aSrc = (alpha < 1.0f) ? alpha : 1.0f;
+    const float aDst = (float)px[idx + 3] * (1.0f / 255.0f);
+    const float invSrc = 1.0f - aSrc;
+    const float aOut = aSrc + aDst * invSrc;
     if (aOut > 1e-4f)
     {
-        float invOut = 1.0f / aOut;
-        px[idx + 0] = (unsigned char)fminf(255.0f, ((float)r * aSrc + (float)px[idx + 0] * aDst * (1.0f - aSrc)) * invOut);
-        px[idx + 1] = (unsigned char)fminf(255.0f, ((float)g * aSrc + (float)px[idx + 1] * aDst * (1.0f - aSrc)) * invOut);
-        px[idx + 2] = (unsigned char)fminf(255.0f, ((float)b * aSrc + (float)px[idx + 2] * aDst * (1.0f - aSrc)) * invOut);
+        const float invOut = 1.0f / aOut;
+        const float dstW = aDst * invSrc;
+        px[idx + 0] = (unsigned char)fminf(255.0f, ((float)r * aSrc + (float)px[idx + 0] * dstW) * invOut);
+        px[idx + 1] = (unsigned char)fminf(255.0f, ((float)g * aSrc + (float)px[idx + 1] * dstW) * invOut);
+        px[idx + 2] = (unsigned char)fminf(255.0f, ((float)b * aSrc + (float)px[idx + 2] * dstW) * invOut);
         px[idx + 3] = (unsigned char)fminf(255.0f, aOut * 255.0f);
     }
 }
@@ -322,33 +387,42 @@ static void TreeAtlas_DrawStroke(unsigned char *px, int atlasW, int atlasH, int 
                                  float x0, float y0, float x1, float y1,
                                  float rad0, float rad1, Color c0, Color c1)
 {
-    float pad = fmaxf(rad0, rad1) + 1.5f;
-    int ix0 = (int)fmaxf(12.0f, floorf(fminf(x0, x1) - pad));
-    int ix1 = (int)fminf(499.0f, ceilf(fmaxf(x0, x1) + pad));
-    int iy0 = (int)fmaxf(12.0f, floorf(fminf(y0, y1) - pad));
-    int iy1 = (int)fminf(499.0f, ceilf(fmaxf(y0, y1) + pad));
+    const float pad = fmaxf(rad0, rad1) + 1.5f;
+    const int ix0 = (int)fmaxf(12.0f, floorf(fminf(x0, x1) - pad));
+    const int ix1 = (int)fminf(499.0f, ceilf(fmaxf(x0, x1) + pad));
+    const int iy0 = (int)fmaxf(12.0f, floorf(fminf(y0, y1) - pad));
+    const int iy1 = (int)fminf(499.0f, ceilf(fmaxf(y0, y1) + pad));
 
-    float dx = x1 - x0;
-    float dy = y1 - y0;
-    float lenSq = dx * dx + dy * dy;
-    float invLenSq = (lenSq > 1e-5f) ? (1.0f / lenSq) : 0.0f;
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float lenSq = dx * dx + dy * dy;
+    const float invLenSq = (lenSq > 1e-5f) ? (1.0f / lenSq) : 0.0f;
+    const float dr = (float)c1.r - (float)c0.r;
+    const float dg = (float)c1.g - (float)c0.g;
+    const float db = (float)c1.b - (float)c0.b;
+    const float dRad = rad1 - rad0;
 
     for (int y = iy0; y <= iy1; y++)
     {
+        const float py = (float)y - y0;
+        const float pyDy = py * dy;
         for (int x = ix0; x <= ix1; x++)
         {
-            float t = ((float)x - x0) * dx + ((float)y - y0) * dy;
-            t = fminf(1.0f, fmaxf(0.0f, t * invLenSq));
-            float cx = x0 + dx * t;
-            float cy = y0 + dy * t;
-            float d = sqrtf(((float)x - cx) * ((float)x - cx) + ((float)y - cy) * ((float)y - cy));
-            float rad = rad0 + (rad1 - rad0) * t;
-            if (d < rad + 1.0f)
+            const float pxRel = (float)x - x0;
+            float t = (pxRel * dx + pyDy) * invLenSq;
+            t = (t > 0.0f) ? ((t < 1.0f) ? t : 1.0f) : 0.0f;
+            const float ex = pxRel - dx * t;
+            const float ey = py - dy * t;
+            const float rad = rad0 + dRad * t;
+            const float rMax = rad + 1.0f;
+            const float dSq = ex * ex + ey * ey;
+            if (dSq < rMax * rMax)
             {
-                float cov = fminf(1.0f, fmaxf(0.0f, rad + 0.8f - d));
-                unsigned char r = (unsigned char)(c0.r + (c1.r - c0.r) * t);
-                unsigned char g = (unsigned char)(c0.g + (c1.g - c0.g) * t);
-                unsigned char b = (unsigned char)(c0.b + (c1.b - c0.b) * t);
+                const float d = sqrtf(dSq);
+                const float cov = fminf(1.0f, fmaxf(0.0f, rad + 0.8f - d));
+                const unsigned char r = (unsigned char)((float)c0.r + dr * t);
+                const unsigned char g = (unsigned char)((float)c0.g + dg * t);
+                const unsigned char b = (unsigned char)((float)c0.b + db * t);
                 TreeAtlas_BlendPixel(px, atlasW, atlasH, ox + x, oy + y, r, g, b, cov);
             }
         }
@@ -359,39 +433,73 @@ static void TreeAtlas_DrawLeaf(unsigned char *px, int atlasW, int atlasH, int ox
                                float cx, float cy, float ang, float len, float wid,
                                float lobeFreq, float lobeAmp, Color cBase, Color cTip)
 {
-    float ca = cosf(ang), sa = sinf(ang);
-    float rad = fmaxf(len, wid) + 2.5f;
-    int ix0 = (int)fmaxf(12.0f, floorf(cx - rad));
-    int ix1 = (int)fminf(499.0f, ceilf(cx + rad));
-    int iy0 = (int)fmaxf(12.0f, floorf(cy - rad));
-    int iy1 = (int)fminf(499.0f, ceilf(cy + rad));
+    float sa, ca;
+    Nature_FastSinCos(ang, &sa, &ca);
+    const float invLen = 1.0f / fmaxf(len, 1.0f);
+    const float maxHalfW = wid * (1.0f + fabsf(lobeAmp)) + 1.5f;
+    const float padL = 1.5f;
+
+    // Tight rotated AABB around the leaf blade (cuts ~4.8x..20x pixel iterations vs square bounds)
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    const float lxEnds[2] = {-padL, len + padL};
+    const float lyEnds[2] = {-maxHalfW, maxHalfW};
+    for (int a = 0; a < 2; a++)
+    {
+        for (int b = 0; b < 2; b++)
+        {
+            const float wx = cx + lxEnds[a] * ca - lyEnds[b] * sa;
+            const float wy = cy + lxEnds[a] * sa + lyEnds[b] * ca;
+            if (wx < minX)
+                minX = wx;
+            if (wx > maxX)
+                maxX = wx;
+            if (wy < minY)
+                minY = wy;
+            if (wy > maxY)
+                maxY = wy;
+        }
+    }
+    const int ix0 = (int)fmaxf(12.0f, floorf(minX));
+    const int ix1 = (int)fminf(499.0f, ceilf(maxX));
+    const int iy0 = (int)fmaxf(12.0f, floorf(minY));
+    const int iy1 = (int)fminf(499.0f, ceilf(maxY));
+
+    const float dr = (float)cTip.r - (float)cBase.r;
+    const float dg = (float)cTip.g - (float)cBase.g;
+    const float db = (float)cTip.b - (float)cBase.b;
+    const bool hasLobes = (lobeAmp > 0.001f);
+    const float lobeK = lobeFreq * PI;
 
     for (int y = iy0; y <= iy1; y++)
     {
+        const float ry = (float)y - cy;
+        const float rySa = ry * sa;
+        const float ryCa = ry * ca;
         for (int x = ix0; x <= ix1; x++)
         {
-            float rx = (float)x - cx;
-            float ry = (float)y - cy;
-            float lx = rx * ca + ry * sa;
-            float ly = -rx * sa + ry * ca;
-            float u = lx / fmaxf(len, 1.0f);
+            const float rx = (float)x - cx;
+            const float lx = rx * ca + rySa;
+            const float u = lx * invLen;
             if (u < 0.0f || u > 1.0f)
                 continue;
-            float env = powf(sinf(u * PI), 0.78f);
-            if (lobeAmp > 0.001f)
-                env *= (1.0f + lobeAmp * sinf(u * lobeFreq * PI));
-            float maxW = wid * env;
-            float ad = fabsf(ly);
+            const float ly = -rx * sa + ryCa;
+            const float ad = fabsf(ly);
+            if (ad > maxHalfW)
+                continue;
+
+            float env = TreeAtlas_SampleLeafEnv(u);
+            if (hasLobes)
+                env *= (1.0f + lobeAmp * sinf(u * lobeK));
+            const float maxW = wid * env;
             if (ad < maxW + 1.0f)
             {
-                float cov = fminf(1.0f, fmaxf(0.0f, maxW + 0.75f - ad));
-                // Subtle midrib crease and bilateral bevel so individual leaves read crisply
-                float rib = (ad < 1.35f) ? 0.86f : 1.0f;
-                float edgeLight = 0.94f + 0.10f * (ad / fmaxf(maxW, 1.0f));
-                float shade = rib * edgeLight;
-                unsigned char r = (unsigned char)fminf(255.0f, ((float)cBase.r + ((float)cTip.r - (float)cBase.r) * u) * shade);
-                unsigned char g = (unsigned char)fminf(255.0f, ((float)cBase.g + ((float)cTip.g - (float)cBase.g) * u) * shade);
-                unsigned char b = (unsigned char)fminf(255.0f, ((float)cBase.b + ((float)cTip.b - (float)cBase.b) * u) * shade);
+                const float cov = fminf(1.0f, fmaxf(0.0f, maxW + 0.75f - ad));
+                const float rib = (ad < 1.35f) ? 0.86f : 1.0f;
+                const float edgeLight = 0.94f + 0.10f * (ad / fmaxf(maxW, 1.0f));
+                const float shade = rib * edgeLight;
+                const unsigned char r = (unsigned char)fminf(255.0f, ((float)cBase.r + dr * u) * shade);
+                const unsigned char g = (unsigned char)fminf(255.0f, ((float)cBase.g + dg * u) * shade);
+                const unsigned char b = (unsigned char)fminf(255.0f, ((float)cBase.b + db * u) * shade);
                 TreeAtlas_BlendPixel(px, atlasW, atlasH, ox + x, oy + y, r, g, b, cov);
             }
         }
@@ -401,20 +509,27 @@ static void TreeAtlas_DrawLeaf(unsigned char *px, int atlasW, int atlasH, int ox
 static void TreeAtlas_DrawDisc(unsigned char *px, int atlasW, int atlasH, int ox, int oy,
                                float cx, float cy, float rad, Color cCenter, Color cEdge)
 {
-    int ix0 = (int)fmaxf(12.0f, floorf(cx - rad - 1.5f));
-    int ix1 = (int)fminf(499.0f, ceilf(cx + rad + 1.5f));
-    int iy0 = (int)fmaxf(12.0f, floorf(cy - rad - 1.5f));
-    int iy1 = (int)fminf(499.0f, ceilf(cy + rad + 1.5f));
+    const int ix0 = (int)fmaxf(12.0f, floorf(cx - rad - 1.5f));
+    const int ix1 = (int)fminf(499.0f, ceilf(cx + rad + 1.5f));
+    const int iy0 = (int)fmaxf(12.0f, floorf(cy - rad - 1.5f));
+    const int iy1 = (int)fminf(499.0f, ceilf(cy + rad + 1.5f));
+    const float rMaxSq = (rad + 1.0f) * (rad + 1.0f);
+    const float invRad = 1.0f / fmaxf(rad, 1.0f);
+
     for (int y = iy0; y <= iy1; y++)
     {
+        const float dy = (float)y - cy;
+        const float dySq = dy * dy;
         for (int x = ix0; x <= ix1; x++)
         {
-            float d = sqrtf(((float)x - cx) * ((float)x - cx) + ((float)y - cy) * ((float)y - cy));
-            if (d < rad + 1.0f)
+            const float dx = (float)x - cx;
+            const float dSq = dx * dx + dySq;
+            if (dSq < rMaxSq)
             {
-                float cov = fminf(1.0f, fmaxf(0.0f, rad + 0.7f - d));
-                float t = fminf(1.0f, d / fmaxf(rad, 1.0f));
-                Color c = Tree_LerpColor(cCenter, cEdge, t);
+                const float d = sqrtf(dSq);
+                const float cov = fminf(1.0f, fmaxf(0.0f, rad + 0.7f - d));
+                const float t = fminf(1.0f, d * invRad);
+                const Color c = Tree_LerpColor(cCenter, cEdge, t);
                 TreeAtlas_BlendPixel(px, atlasW, atlasH, ox + x, oy + y, c.r, c.g, c.b, cov);
             }
         }
@@ -425,16 +540,16 @@ static void TreeAtlas_DrawBlossom(unsigned char *px, int atlasW, int atlasH, int
                                   float cx, float cy, float radius, float rot,
                                   Color petalCore, Color petalTip, Color stamenCol)
 {
-    // 5 distinct rounded-oval peach petals with subtle notch separation & radiant center-to-tip gradient
     for (int p = 0; p < 5; p++)
     {
-        float a = rot + (float)p * (2.0f * PI / 5.0f);
-        float px0 = cx + cosf(a) * (radius * 0.16f);
-        float py0 = cy + sinf(a) * (radius * 0.16f);
+        const float a = rot + (float)p * (2.0f * PI / 5.0f);
+        float sa, ca;
+        Nature_FastSinCos(a, &sa, &ca);
+        const float px0 = cx + ca * (radius * 0.16f);
+        const float py0 = cy + sa * (radius * 0.16f);
         TreeAtlas_DrawLeaf(px, atlasW, atlasH, ox, oy, px0, py0, a,
                            radius * 0.96f, radius * 0.44f, 0.0f, 0.0f, petalCore, petalTip);
     }
-    // Deep crimson-magenta calyx/heart + tiny warm pollen center
     TreeAtlas_DrawDisc(px, atlasW, atlasH, ox, oy, cx, cy, radius * 0.28f, stamenCol, petalCore);
     TreeAtlas_DrawDisc(px, atlasW, atlasH, ox, oy, cx, cy, radius * 0.11f, (Color){248, 214, 132, 255}, stamenCol);
 }
@@ -444,57 +559,63 @@ static void TreeAtlas_BakeSpruceCell(unsigned char *px, int w, int h, int ox, in
 {
     unsigned int rng = 4401u;
     const Color pal[6] = {
-        {11, 30, 21, 255}, {16, 41, 28, 255}, {22, 54, 37, 255},
-        {29, 67, 46, 255}, {38, 80, 55, 255}, {47, 92, 65, 255}
-    };
+        {11, 30, 21, 255}, {16, 41, 28, 255}, {22, 54, 37, 255}, {29, 67, 46, 255}, {38, 80, 55, 255}, {47, 92, 65, 255}};
     const Color stemC0 = {58, 37, 24, 255};
     const Color stemC1 = {45, 28, 18, 255};
     const Color frostTip = {136, 168, 157, 255};
 
-    typedef struct { float t; int side; float len; float ang; } SideShoot;
+    typedef struct
+    {
+        float t;
+        int side;
+        float len;
+        float ang;
+    } SideShoot;
     const SideShoot shoots[10] = {
-        {0.14f, -1, 162.0f, -0.78f}, {0.17f,  1, 158.0f,  0.76f},
-        {0.30f, -1, 180.0f, -0.70f}, {0.33f,  1, 178.0f,  0.68f},
-        {0.48f, -1, 154.0f, -0.62f}, {0.51f,  1, 152.0f,  0.60f},
-        {0.65f, -1, 120.0f, -0.54f}, {0.68f,  1, 118.0f,  0.52f},
-        {0.80f, -1,  84.0f, -0.46f}, {0.83f,  1,  82.0f,  0.44f}
-    };
+        {0.14f, -1, 162.0f, -0.78f}, {0.17f, 1, 158.0f, 0.76f}, {0.30f, -1, 180.0f, -0.70f}, {0.33f, 1, 178.0f, 0.68f}, {0.48f, -1, 154.0f, -0.62f}, {0.51f, 1, 152.0f, 0.60f}, {0.65f, -1, 120.0f, -0.54f}, {0.68f, 1, 118.0f, 0.52f}, {0.80f, -1, 84.0f, -0.46f}, {0.83f, 1, 82.0f, 0.44f}};
 
-    float sx0 = 256.0f, sy0 = 492.0f, sx1 = 256.0f, sy1 = 36.0f;
+    const float sx0 = 256.0f, sy0 = 492.0f, sx1 = 256.0f, sy1 = 36.0f;
     for (int s = 0; s < 10; s++)
     {
-        float bx = sx0 + (sx1 - sx0) * shoots[s].t;
-        float by = sy0 + (sy1 - sy0) * shoots[s].t;
-        float angle = -PI * 0.5f + shoots[s].ang;
-        float ex = bx + cosf(angle) * shoots[s].len;
-        float ey = by + sinf(angle) * shoots[s].len;
+        const float bx = sx0 + (sx1 - sx0) * shoots[s].t;
+        const float by = sy0 + (sy1 - sy0) * shoots[s].t;
+        const float angle = -PI * 0.5f + shoots[s].ang;
+        float sa, ca;
+        Nature_FastSinCos(angle, &sa, &ca);
+        const float ex = bx + ca * shoots[s].len;
+        const float ey = by + sa * shoots[s].len;
         TreeAtlas_DrawStroke(px, w, h, ox, oy, bx, by, ex, ey, 3.8f * (1.0f - shoots[s].t * 0.5f), 1.2f, stemC0, stemC1);
 
-        int nCount = (int)(shoots[s].len * 0.48f);
+        const int nCount = (int)(shoots[s].len * 0.48f);
+        const float invN = (nCount > 1) ? (1.0f / (float)(nCount - 1)) : 0.0f;
         for (int i = 0; i < nCount; i++)
         {
-            float t = (float)i / (float)(nCount > 1 ? nCount - 1 : 1);
-            float nx = bx + (ex - bx) * t + (Tree_NextRand(&rng) - 0.5f) * 3.0f;
-            float ny = by + (ey - by) * t + (Tree_NextRand(&rng) - 0.5f) * 3.0f;
-            float side = (i & 1) ? -1.0f : 1.0f;
-            float nang = angle + side * (0.35f + Tree_NextRand(&rng) * 0.48f);
-            float nlen = (54.0f * (1.0f - shoots[s].t * 0.22f)) * (1.0f - t * 0.36f) * (0.78f + Tree_NextRand(&rng) * 0.44f);
-            int ci = (int)(Tree_NextRand(&rng) * 5.99f);
-            Color tipC = (Tree_NextRand(&rng) > 0.84f) ? frostTip : pal[ci < 5 ? ci + 1 : 5];
-            TreeAtlas_DrawStroke(px, w, h, ox, oy, nx, ny, nx + cosf(nang) * nlen, ny + sinf(nang) * nlen, 3.0f, 1.7f, pal[0], tipC);
+            const float t = (float)i * invN;
+            const float nx = bx + (ex - bx) * t + (Tree_NextRand(&rng) - 0.5f) * 3.0f;
+            const float ny = by + (ey - by) * t + (Tree_NextRand(&rng) - 0.5f) * 3.0f;
+            const float side = (i & 1) ? -1.0f : 1.0f;
+            const float nang = angle + side * (0.35f + Tree_NextRand(&rng) * 0.48f);
+            const float nlen = (54.0f * (1.0f - shoots[s].t * 0.22f)) * (1.0f - t * 0.36f) * (0.78f + Tree_NextRand(&rng) * 0.44f);
+            const int ci = (int)(Tree_NextRand(&rng) * 5.99f);
+            const Color tipC = (Tree_NextRand(&rng) > 0.84f) ? frostTip : pal[ci < 5 ? ci + 1 : 5];
+            float nsa, nca;
+            Nature_FastSinCos(nang, &nsa, &nca);
+            TreeAtlas_DrawStroke(px, w, h, ox, oy, nx, ny, nx + nca * nlen, ny + nsa * nlen, 3.0f, 1.7f, pal[0], tipC);
         }
     }
     TreeAtlas_DrawStroke(px, w, h, ox, oy, sx0, sy0, sx1, sy1, 6.2f, 1.8f, stemC0, stemC1);
     for (int i = 0; i < 115; i++)
     {
-        float t = (float)i / 114.0f;
-        float nx = sx0 + (Tree_NextRand(&rng) - 0.5f) * 4.5f;
-        float ny = (sy0 - 12.0f) + (sy1 - (sy0 - 12.0f)) * t;
-        float side = (i & 1) ? -1.0f : 1.0f;
-        float nang = -PI * 0.5f + side * (0.32f + Tree_NextRand(&rng) * 0.50f);
-        float nlen = 56.0f * (1.0f - t * 0.32f) * (0.78f + Tree_NextRand(&rng) * 0.44f);
-        int ci = 1 + (int)(Tree_NextRand(&rng) * 4.99f);
-        TreeAtlas_DrawStroke(px, w, h, ox, oy, nx, ny, nx + cosf(nang) * nlen, ny + sinf(nang) * nlen, 3.2f, 1.8f, pal[0], pal[ci]);
+        const float t = (float)i * (1.0f / 114.0f);
+        const float nx = sx0 + (Tree_NextRand(&rng) - 0.5f) * 4.5f;
+        const float ny = (sy0 - 12.0f) + (sy1 - (sy0 - 12.0f)) * t;
+        const float side = (i & 1) ? -1.0f : 1.0f;
+        const float nang = -PI * 0.5f + side * (0.32f + Tree_NextRand(&rng) * 0.50f);
+        const float nlen = 56.0f * (1.0f - t * 0.32f) * (0.78f + Tree_NextRand(&rng) * 0.44f);
+        const int ci = 1 + (int)(Tree_NextRand(&rng) * 4.99f);
+        float nsa, nca;
+        Nature_FastSinCos(nang, &nsa, &nca);
+        TreeAtlas_DrawStroke(px, w, h, ox, oy, nx, ny, nx + nca * nlen, ny + nsa * nlen, 3.2f, 1.8f, pal[0], pal[ci]);
     }
 }
 
@@ -503,28 +624,31 @@ static void TreeAtlas_BakeCedarCell(unsigned char *px, int w, int h, int ox, int
 {
     unsigned int rng = 5502u;
     const Color pal[5] = {
-        {13, 36, 28, 255}, {18, 47, 37, 255}, {23, 58, 45, 255}, {30, 72, 56, 255}, {44, 96, 78, 255}
-    };
+        {13, 36, 28, 255}, {18, 47, 37, 255}, {23, 58, 45, 255}, {30, 72, 56, 255}, {44, 96, 78, 255}};
     const float rayAngs[7] = {-0.56f, -0.34f, -0.14f, 0.02f, 0.18f, 0.38f, 0.58f};
     const float rayLens[7] = {280.0f, 352.0f, 415.0f, 440.0f, 405.0f, 338.0f, 264.0f};
     for (int r = 0; r < 7; r++)
     {
-        float ang = -PI * 0.5f + rayAngs[r];
-        float bx = 256.0f, by = 488.0f;
-        float ex = bx + cosf(ang) * rayLens[r];
-        float ey = by + sinf(ang) * rayLens[r];
+        const float ang = -PI * 0.5f + rayAngs[r];
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const float bx = 256.0f, by = 488.0f;
+        const float ex = bx + ca * rayLens[r];
+        const float ey = by + sa * rayLens[r];
         TreeAtlas_DrawStroke(px, w, h, ox, oy, bx, by, ex, ey, 3.2f, 1.2f, (Color){45, 32, 24, 255}, pal[1]);
         for (int i = 0; i < 32; i++)
         {
-            float t = (float)i / 31.0f;
-            float sx = bx + (ex - bx) * t;
-            float sy = by + (ey - by) * t;
+            const float t = (float)i * (1.0f / 31.0f);
+            const float sx = bx + (ex - bx) * t;
+            const float sy = by + (ey - by) * t;
             for (int sd = -1; sd <= 1; sd += 2)
             {
-                float nang = ang + (float)sd * (0.38f + Tree_NextRand(&rng) * 0.42f);
-                float nlen = (38.0f + Tree_NextRand(&rng) * 24.0f) * (1.0f - t * 0.42f);
-                int ci = (int)(Tree_NextRand(&rng) * 4.99f);
-                TreeAtlas_DrawStroke(px, w, h, ox, oy, sx, sy, sx + cosf(nang) * nlen, sy + sinf(nang) * nlen, 3.4f, 1.8f, pal[0], pal[ci]);
+                const float nang = ang + (float)sd * (0.38f + Tree_NextRand(&rng) * 0.42f);
+                const float nlen = (38.0f + Tree_NextRand(&rng) * 24.0f) * (1.0f - t * 0.42f);
+                const int ci = (int)(Tree_NextRand(&rng) * 4.99f);
+                float nsa, nca;
+                Nature_FastSinCos(nang, &nsa, &nca);
+                TreeAtlas_DrawStroke(px, w, h, ox, oy, sx, sy, sx + nca * nlen, sy + nsa * nlen, 3.4f, 1.8f, pal[0], pal[ci]);
             }
         }
     }
@@ -534,15 +658,14 @@ static void TreeAtlas_BakeCedarCell(unsigned char *px, int w, int h, int ox, int
 static void TreeAtlas_BakePineRosetteCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 6109u;
-    Color twigA = {68, 46, 32, 255};
-    Color twigB = {86, 62, 44, 255};
-    Color nDark = {24, 54, 34, 255};
-    Color nMid  = {46, 94, 52, 255};
-    Color nTip  = {88, 146, 76, 255};
+    const Color twigA = {68, 46, 32, 255};
+    const Color twigB = {86, 62, 44, 255};
+    const Color nDark = {24, 54, 34, 255};
+    const Color nMid = {46, 94, 52, 255};
+    const Color nTip = {88, 146, 76, 255};
 
-    // Crooked forked pine twig supporting 6 distinct star-burst needle fascicles
-    float bx = 256.0f, by = 486.0f;
-    float mx = 248.0f, my = 328.0f;
+    const float bx = 256.0f, by = 486.0f;
+    const float mx = 248.0f, my = 328.0f;
     TreeAtlas_DrawStroke(px, w, h, ox, oy, bx, by, mx, my, 5.5f, 3.6f, twigA, twigB);
 
     const float centers[6][3] = {
@@ -555,47 +678,44 @@ static void TreeAtlas_BakePineRosetteCell(unsigned char *px, int w, int h, int o
     };
     for (int k = 0; k < 6; k++)
     {
-        float cx = centers[k][0];
-        float cy = centers[k][1];
-        float rad = centers[k][2];
+        const float cx = centers[k][0];
+        const float cy = centers[k][1];
+        const float rad = centers[k][2];
         TreeAtlas_DrawStroke(px, w, h, ox, oy, mx, my, cx, cy, 3.0f, 1.8f, twigA, twigB);
 
-        // Radiating pine needle fascicles (half-fan to full star pom-pom)
-        int needles = 34;
+        const int needles = 34;
         for (int n = 0; n < needles; n++)
         {
-            float a = (float)n * (2.0f * PI / (float)needles) + (Tree_NextRand(&rng) - 0.5f) * 0.16f;
-            float nlen = rad * (0.74f + Tree_NextRand(&rng) * 0.34f);
-            Color tipC = (Tree_NextRand(&rng) > 0.35f) ? nTip : nMid;
-            TreeAtlas_DrawStroke(px, w, h, ox, oy, cx, cy,
-                                 cx + cosf(a) * nlen, cy + sinf(a) * nlen,
-                                 3.1f, 1.7f, nDark, tipC);
+            const float a = (float)n * (2.0f * PI / (float)needles) + (Tree_NextRand(&rng) - 0.5f) * 0.16f;
+            const float nlen = rad * (0.74f + Tree_NextRand(&rng) * 0.34f);
+            const Color tipC = (Tree_NextRand(&rng) > 0.35f) ? nTip : nMid;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            TreeAtlas_DrawStroke(px, w, h, ox, oy, cx, cy, cx + ca * nlen, cy + sa * nlen, 3.1f, 1.7f, nDark, tipC);
         }
         TreeAtlas_DrawDisc(px, w, h, ox, oy, cx, cy, 9.0f, twigA, nDark);
     }
 }
 
 // Cell 3: Xianxia Peach Blossom 5-Petal Bouquet Spray (Dao Hoa / Mai Hoa)
-// Rich multi-tone sakura/peach petals (deep crimson hearts -> rose-peach -> blush-ivory tips) + tender green loc non buds.
 static void TreeAtlas_BakePeachBlossomCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 6617u;
-    Color twigA     = {72, 46, 48, 255};
-    Color twigB     = {96, 62, 64, 255};
-    Color petalCore = {232, 110, 152, 255};
-    Color petalMid  = {248, 166, 196, 255};
-    Color petalTip  = {255, 246, 250, 255};
-    Color stamenCol = {158, 30, 74, 255};
-    Color budCore   = {192, 44, 92, 255};
-    Color budTip    = {244, 138, 174, 255};
-    Color leafBase  = {92, 146, 58, 255};
-    Color leafTip   = {156, 204, 96, 255};
+    const Color twigA = {72, 46, 48, 255};
+    const Color twigB = {96, 62, 64, 255};
+    const Color petalCore = {232, 110, 152, 255};
+    const Color petalMid = {248, 166, 196, 255};
+    const Color petalTip = {255, 246, 250, 255};
+    const Color stamenCol = {158, 30, 74, 255};
+    const Color budCore = {192, 44, 92, 255};
+    const Color budTip = {244, 138, 174, 255};
+    const Color leafBase = {92, 146, 58, 255};
+    const Color leafTip = {156, 204, 96, 255};
 
-    // Slender crooked dark-plum twigs hidden gently inside the floral bouquet
-    float p0x = 256.0f, p0y = 480.0f;
-    float p1x = 244.0f, p1y = 338.0f;
-    float p2x = 266.0f, p2y = 204.0f;
-    float p3x = 254.0f, p3y = 92.0f;
+    const float p0x = 256.0f, p0y = 480.0f;
+    const float p1x = 244.0f, p1y = 338.0f;
+    const float p2x = 266.0f, p2y = 204.0f;
+    const float p3x = 254.0f, p3y = 92.0f;
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p0x, p0y, p1x, p1y, 4.2f, 3.0f, twigA, twigB);
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p1x, p1y, p2x, p2y, 3.0f, 2.0f, twigA, twigB);
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p2x, p2y, p3x, p3y, 2.0f, 1.1f, twigB, twigB);
@@ -609,7 +729,6 @@ static void TreeAtlas_BakePeachBlossomCell(unsigned char *px, int w, int h, int 
     for (int b = 0; b < 4; b++)
         TreeAtlas_DrawStroke(px, w, h, ox, oy, branches[b][0], branches[b][1], branches[b][2], branches[b][3], 2.4f, 1.1f, twigA, twigB);
 
-    // 7 delicate tender spring-jade young leaf shoots (loc non) peeking organically around the twigs
     const float shoots[7][4] = {
         {178.0f, 320.0f, -2.35f, 44.0f},
         {332.0f, 296.0f, -0.72f, 42.0f},
@@ -622,7 +741,6 @@ static void TreeAtlas_BakePeachBlossomCell(unsigned char *px, int w, int h, int 
     for (int s = 0; s < 7; s++)
         TreeAtlas_DrawLeaf(px, w, h, ox, oy, shoots[s][0], shoots[s][1], shoots[s][2], shoots[s][3], 12.0f, 0.0f, 0.0f, leafBase, leafTip);
 
-    // 44 rich clustered 5-petal peach blossoms forming a lush, scalloped organic floral cloud (zero Swiss-cheese slabs!)
     const float clusterCenters[7][3] = {
         {148.0f, 294.0f, 76.0f},
         {362.0f, 276.0f, 76.0f},
@@ -634,32 +752,36 @@ static void TreeAtlas_BakePeachBlossomCell(unsigned char *px, int w, int h, int 
     };
     for (int c = 0; c < 7; c++)
     {
-        float cx = clusterCenters[c][0];
-        float cy = clusterCenters[c][1];
-        float spread = clusterCenters[c][2];
-        int perCluster = (c == 5) ? 8 : 6;
+        const float cx = clusterCenters[c][0];
+        const float cy = clusterCenters[c][1];
+        const float spread = clusterCenters[c][2];
+        const int perCluster = (c == 5) ? 8 : 6;
         for (int k = 0; k < perCluster; k++)
         {
-            float ang = (float)k * (2.0f * PI / (float)perCluster) + (Tree_NextRand(&rng) - 0.5f) * 0.55f;
-            float dist = (k == 0) ? (Tree_NextRand(&rng) * 12.0f) : (spread * (0.34f + 0.58f * Tree_NextRand(&rng)));
-            float fx = cx + cosf(ang) * dist;
-            float fy = cy + sinf(ang) * dist;
-            float rad = 20.0f + Tree_NextRand(&rng) * 14.0f;
-            float rot = Tree_NextRand(&rng) * 2.0f * PI;
-            Color pCore = (Tree_NextRand(&rng) > 0.42f) ? petalCore : petalMid;
+            const float ang = (float)k * (2.0f * PI / (float)perCluster) + (Tree_NextRand(&rng) - 0.5f) * 0.55f;
+            const float dist = (k == 0) ? (Tree_NextRand(&rng) * 12.0f) : (spread * (0.34f + 0.58f * Tree_NextRand(&rng)));
+            float sa, ca;
+            Nature_FastSinCos(ang, &sa, &ca);
+            const float fx = cx + ca * dist;
+            const float fy = cy + sa * dist;
+            const float rad = 20.0f + Tree_NextRand(&rng) * 14.0f;
+            const float rot = Tree_NextRand(&rng) * 2.0f * PI;
+            const Color pCore = (Tree_NextRand(&rng) > 0.42f) ? petalCore : petalMid;
             TreeAtlas_DrawBlossom(px, w, h, ox, oy, fx, fy, rad, rot, pCore, petalTip, stamenCol);
         }
     }
 
-    // 16 deep-crimson unopened blossom buds accentuating bouquet margins
     for (int i = 0; i < 16; i++)
     {
-        int ci = i % 7;
-        float a = Tree_NextRand(&rng) * 2.0f * PI;
-        float d = clusterCenters[ci][2] * (0.65f + 0.42f * Tree_NextRand(&rng));
-        float bx = clusterCenters[ci][0] + cosf(a) * d;
-        float by = clusterCenters[ci][1] + sinf(a) * d;
-        TreeAtlas_DrawDisc(px, w, h, ox, oy, bx, by, 7.5f + Tree_NextRand(&rng) * 4.5f, budCore, budTip);
+        const int ci = i % 7;
+        const float a = Tree_NextRand(&rng) * 2.0f * PI;
+        const float d = clusterCenters[ci][2] * (0.65f + 0.42f * Tree_NextRand(&rng));
+        float sa, ca;
+        Nature_FastSinCos(a, &sa, &ca);
+        TreeAtlas_DrawDisc(px, w, h, ox, oy,
+                           clusterCenters[ci][0] + ca * d,
+                           clusterCenters[ci][1] + sa * d,
+                           7.5f + Tree_NextRand(&rng) * 4.5f, budCore, budTip);
     }
 }
 
@@ -667,44 +789,44 @@ static void TreeAtlas_BakePeachBlossomCell(unsigned char *px, int w, int h, int 
 static void TreeAtlas_BakeOakBroadleafCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 6603u;
-    Color twigC = {94, 80, 68, 255};
-    Color leafCore = {152, 162, 144, 255};
-    Color leafMid  = {206, 214, 196, 255};
-    Color leafTip  = {248, 252, 242, 255};
+    const Color twigC = {94, 80, 68, 255};
+    const Color leafCore = {152, 162, 144, 255};
+    const Color leafMid = {206, 214, 196, 255};
+    const Color leafTip = {248, 252, 242, 255};
 
-    float sx0 = 256.0f, sy0 = 486.0f, sx1 = 256.0f, sy1 = 68.0f;
+    const float sx0 = 256.0f, sy0 = 486.0f, sx1 = 256.0f, sy1 = 68.0f;
     TreeAtlas_DrawStroke(px, w, h, ox, oy, sx0, sy0, sx1, sy1, 4.4f, 1.4f, twigC, twigC);
 
-    // 6 alternating airy side-twigs with well-separated lobed leaves (45% open sky holes!)
     for (int b = 0; b < 6; b++)
     {
-        float t = 0.16f + 0.74f * ((float)b / 5.0f);
-        float side = (b & 1) ? 1.0f : -1.0f;
-        float bx = sx0 + (Tree_NextRand(&rng) - 0.5f) * 6.0f;
-        float by = sy0 + (sy1 - sy0) * t;
-        float ang = -PI * 0.5f + side * (0.52f + Tree_NextRand(&rng) * 0.34f);
-        float blen = 158.0f * (1.0f - t * 0.32f) * (0.88f + Tree_NextRand(&rng) * 0.22f);
-        float ex = bx + cosf(ang) * blen;
-        float ey = by + sinf(ang) * blen;
+        const float t = 0.16f + 0.74f * ((float)b * 0.2f);
+        const float side = (b & 1) ? 1.0f : -1.0f;
+        const float bx = sx0 + (Tree_NextRand(&rng) - 0.5f) * 6.0f;
+        const float by = sy0 + (sy1 - sy0) * t;
+        const float ang = -PI * 0.5f + side * (0.52f + Tree_NextRand(&rng) * 0.34f);
+        const float blen = 158.0f * (1.0f - t * 0.32f) * (0.88f + Tree_NextRand(&rng) * 0.22f);
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const float ex = bx + ca * blen;
+        const float ey = by + sa * blen;
         TreeAtlas_DrawStroke(px, w, h, ox, oy, bx, by, ex, ey, 2.6f, 1.1f, twigC, twigC);
 
         for (int l = 0; l < 5; l++)
         {
-            float lt = 0.22f + 0.78f * ((float)l / 4.0f);
-            float lx = bx + (ex - bx) * lt;
-            float ly = by + (ey - by) * lt;
-            float lside = (l == 4) ? 0.0f : ((l & 1) ? 1.0f : -1.0f);
-            float lang = ang + lside * (0.68f + (Tree_NextRand(&rng) - 0.5f) * 0.24f);
-            float llen = 48.0f + Tree_NextRand(&rng) * 20.0f;
-            float lwid = 22.0f + Tree_NextRand(&rng) * 9.0f;
-            Color cA = (lt < 0.45f) ? leafCore : leafMid;
+            const float lt = 0.22f + 0.78f * ((float)l * 0.25f);
+            const float lx = bx + (ex - bx) * lt;
+            const float ly = by + (ey - by) * lt;
+            const float lside = (l == 4) ? 0.0f : ((l & 1) ? 1.0f : -1.0f);
+            const float lang = ang + lside * (0.68f + (Tree_NextRand(&rng) - 0.5f) * 0.24f);
+            const float llen = 48.0f + Tree_NextRand(&rng) * 20.0f;
+            const float lwid = 22.0f + Tree_NextRand(&rng) * 9.0f;
+            const Color cA = (lt < 0.45f) ? leafCore : leafMid;
             TreeAtlas_DrawLeaf(px, w, h, ox, oy, lx, ly, lang, llen, lwid, 5.0f, 0.14f, cA, leafTip);
         }
     }
-    // Terminal 5-leaf rosette at apex
     for (int l = 0; l < 5; l++)
     {
-        float lang = -PI * 0.5f + ((float)l - 2.0f) * 0.48f;
+        const float lang = -PI * 0.5f + ((float)l - 2.0f) * 0.48f;
         TreeAtlas_DrawLeaf(px, w, h, ox, oy, sx1, sy1 + 14.0f, lang, 54.0f, 24.0f, 5.0f, 0.14f, leafMid, leafTip);
     }
 }
@@ -713,64 +835,68 @@ static void TreeAtlas_BakeOakBroadleafCell(unsigned char *px, int w, int h, int 
 static void TreeAtlas_BakeBirchSprigCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 7105u;
-    Color twigC = {82, 74, 70, 255};
-    Color leafCore = {166, 174, 152, 255};
-    Color leafTip  = {250, 252, 240, 255};
+    const Color twigC = {82, 74, 70, 255};
+    const Color leafCore = {166, 174, 152, 255};
+    const Color leafTip = {250, 252, 240, 255};
 
-    float sx0 = 256.0f, sy0 = 486.0f, sx1 = 248.0f, sy1 = 56.0f;
+    const float sx0 = 256.0f, sy0 = 486.0f, sx1 = 248.0f, sy1 = 56.0f;
     TreeAtlas_DrawStroke(px, w, h, ox, oy, sx0, sy0, sx1, sy1, 3.2f, 1.0f, twigC, twigC);
 
     for (int b = 0; b < 8; b++)
     {
-        float t = 0.12f + 0.80f * ((float)b / 7.0f);
-        float side = (b & 1) ? 1.0f : -1.0f;
-        float bx = sx0 + (sx1 - sx0) * t;
-        float by = sy0 + (sy1 - sy0) * t;
-        float ang = -PI * 0.5f + side * (0.48f + Tree_NextRand(&rng) * 0.36f);
-        float blen = 148.0f * (1.0f - t * 0.35f);
-        float ex = bx + cosf(ang) * blen;
-        float ey = by + sinf(ang) * blen;
+        const float t = 0.12f + 0.80f * ((float)b * (1.0f / 7.0f));
+        const float side = (b & 1) ? 1.0f : -1.0f;
+        const float bx = sx0 + (sx1 - sx0) * t;
+        const float by = sy0 + (sy1 - sy0) * t;
+        const float ang = -PI * 0.5f + side * (0.48f + Tree_NextRand(&rng) * 0.36f);
+        const float blen = 148.0f * (1.0f - t * 0.35f);
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const float ex = bx + ca * blen;
+        const float ey = by + sa * blen;
         TreeAtlas_DrawStroke(px, w, h, ox, oy, bx, by, ex, ey, 1.8f, 0.9f, twigC, twigC);
 
         for (int l = 0; l < 4; l++)
         {
-            float lt = 0.28f + 0.72f * ((float)l / 3.0f);
-            float lx = bx + (ex - bx) * lt;
-            float ly = by + (ey - by) * lt;
-            float lside = (l == 3) ? 0.0f : ((l & 1) ? 1.0f : -1.0f);
-            float lang = ang + lside * 0.58f + (Tree_NextRand(&rng) - 0.5f) * 0.25f;
+            const float lt = 0.28f + 0.72f * ((float)l * (1.0f / 3.0f));
+            const float lx = bx + (ex - bx) * lt;
+            const float ly = by + (ey - by) * lt;
+            const float lside = (l == 3) ? 0.0f : ((l & 1) ? 1.0f : -1.0f);
+            const float lang = ang + lside * 0.58f + (Tree_NextRand(&rng) - 0.5f) * 0.25f;
             TreeAtlas_DrawLeaf(px, w, h, ox, oy, lx, ly, lang, 38.0f + Tree_NextRand(&rng) * 14.0f,
                                17.0f + Tree_NextRand(&rng) * 6.0f, 7.0f, 0.08f, leafCore, leafTip);
         }
     }
 }
 
-// Cell 6: Bamboo Slender Lanceolate Leaf Spray (Mac Truc — separated sword-like blades, zero webbed blobs!)
+// Cell 6: Bamboo Slender Lanceolate Leaf Spray (Mac Truc — separated sword-like blades)
 static void TreeAtlas_BakeBambooFanCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 7704u;
-    Color twigA    = {52, 78, 38, 255};
-    Color twigB    = {72, 102, 50, 255};
-    Color leafBase = {92, 134, 68, 255};
-    Color leafTip  = {178, 208, 128, 255};
+    const Color twigA = {52, 78, 38, 255};
+    const Color twigB = {72, 102, 50, 255};
+    const Color leafBase = {92, 134, 68, 255};
+    const Color leafTip = {178, 208, 128, 255};
 
-    // Sturdy central bamboo shoot & 4 alternating side branchlets (thick enough to never clip away in mipmaps)
-    float p0x = 256.0f, p0y = 486.0f;
-    float p1x = 248.0f, p1y = 336.0f;
-    float p2x = 262.0f, p2y = 198.0f;
-    float p3x = 254.0f, p3y = 92.0f;
+    const float p0x = 256.0f, p0y = 486.0f;
+    const float p1x = 248.0f, p1y = 336.0f;
+    const float p2x = 262.0f, p2y = 198.0f;
+    const float p3x = 254.0f, p3y = 92.0f;
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p0x, p0y, p1x, p1y, 4.4f, 3.2f, twigA, twigB);
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p1x, p1y, p2x, p2y, 3.2f, 2.4f, twigA, twigB);
     TreeAtlas_DrawStroke(px, w, h, ox, oy, p2x, p2y, p3x, p3y, 2.4f, 1.6f, twigB, twigB);
 
-    // 5 well-spaced nodal clusters, each with 3 cleanly separated slender lanceolate bamboo blades (>= 32 deg apart)
-    typedef struct { float sx, sy, ex, ey; float baseAng; } BambooShoot;
+    typedef struct
+    {
+        float sx, sy, ex, ey;
+        float baseAng;
+    } BambooShoot;
     const BambooShoot shoots[5] = {
         {249.0f, 354.0f, 146.0f, 326.0f, -2.55f},
         {254.0f, 314.0f, 366.0f, 286.0f, -0.58f},
         {258.0f, 224.0f, 152.0f, 196.0f, -2.42f},
         {260.0f, 192.0f, 360.0f, 168.0f, -0.70f},
-        {254.0f,  98.0f, 254.0f,  92.0f, -1.57f},
+        {254.0f, 98.0f, 254.0f, 92.0f, -1.57f},
     };
     const float bladeOffs[3] = {-0.62f, 0.0f, 0.62f};
     const float bladeLens[3] = {122.0f, 146.0f, 118.0f};
@@ -781,13 +907,13 @@ static void TreeAtlas_BakeBambooFanCell(unsigned char *px, int w, int h, int ox,
             TreeAtlas_DrawStroke(px, w, h, ox, oy, shoots[s].sx, shoots[s].sy, shoots[s].ex, shoots[s].ey, 2.8f, 1.8f, twigA, twigB);
         for (int l = 0; l < 3; l++)
         {
-            float ang = shoots[s].baseAng + bladeOffs[l] + (Tree_NextRand(&rng) - 0.5f) * 0.10f;
-            float len = bladeLens[l] * (0.90f + Tree_NextRand(&rng) * 0.16f);
-            // Slender 1:8 lanceolate bamboo blade (half-width 8.5..10px -> crisp sword silhouette, never webbed!)
-            float halfW = 8.2f + Tree_NextRand(&rng) * 2.0f;
-            float bx = shoots[s].ex + cosf(ang) * 8.0f;
-            float by = shoots[s].ey + sinf(ang) * 8.0f;
-            TreeAtlas_DrawLeaf(px, w, h, ox, oy, bx, by, ang, len, halfW, 0.0f, 0.0f, leafBase, leafTip);
+            const float ang = shoots[s].baseAng + bladeOffs[l] + (Tree_NextRand(&rng) - 0.5f) * 0.10f;
+            const float len = bladeLens[l] * (0.90f + Tree_NextRand(&rng) * 0.16f);
+            const float halfW = 8.2f + Tree_NextRand(&rng) * 2.0f;
+            float sa, ca;
+            Nature_FastSinCos(ang, &sa, &ca);
+            TreeAtlas_DrawLeaf(px, w, h, ox, oy, shoots[s].ex + ca * 8.0f, shoots[s].ey + sa * 8.0f,
+                               ang, len, halfW, 0.0f, 0.0f, leafBase, leafTip);
         }
     }
 }
@@ -796,24 +922,23 @@ static void TreeAtlas_BakeBambooFanCell(unsigned char *px, int w, int h, int ox,
 static void TreeAtlas_BakeWillowWhipCell(unsigned char *px, int w, int h, int ox, int oy)
 {
     unsigned int rng = 8211u;
-    Color stemC = {98, 126, 62, 255};
-    Color leafBase = {148, 186, 104, 255};
-    Color leafTip  = {224, 240, 168, 255};
+    const Color stemC = {98, 126, 62, 255};
+    const Color leafBase = {148, 186, 104, 255};
+    const Color leafTip = {224, 240, 168, 255};
 
-    // 3 gracefully curved pendulous willow whips with fuller mip-safe alternating leaves
     const float startX[3] = {144.0f, 256.0f, 368.0f};
     for (int s = 0; s < 3; s++)
     {
-        float x0 = startX[s];
-        float x1 = x0 + (Tree_NextRand(&rng) - 0.5f) * 44.0f;
+        const float x0 = startX[s];
+        const float x1 = x0 + (Tree_NextRand(&rng) - 0.5f) * 44.0f;
         TreeAtlas_DrawStroke(px, w, h, ox, oy, x0, 26.0f, x1, 486.0f, 2.6f, 1.1f, stemC, stemC);
         for (int l = 0; l < 16; l++)
         {
-            float t = (float)l / 15.0f;
-            float lx = x0 + (x1 - x0) * t;
-            float ly = 36.0f + t * 430.0f;
-            float side = (l & 1) ? 1.0f : -1.0f;
-            float lang = PI * 0.5f + side * (0.38f + Tree_NextRand(&rng) * 0.28f);
+            const float t = (float)l * (1.0f / 15.0f);
+            const float lx = x0 + (x1 - x0) * t;
+            const float ly = 36.0f + t * 430.0f;
+            const float side = (l & 1) ? 1.0f : -1.0f;
+            const float lang = PI * 0.5f + side * (0.38f + Tree_NextRand(&rng) * 0.28f);
             TreeAtlas_DrawLeaf(px, w, h, ox, oy, lx, ly, lang,
                                58.0f + Tree_NextRand(&rng) * 20.0f,
                                11.0f + Tree_NextRand(&rng) * 3.5f,
@@ -822,70 +947,133 @@ static void TreeAtlas_BakeWillowWhipCell(unsigned char *px, int w, int h, int ox
     }
 }
 
-// 5-pass RGB border dilation into alpha==0 texels (AGENT_CODE_STANDARD.md §3)
-// Prevents dark (0,0,0) halos around pink blossoms & bright leaves under trilinear mipmapping.
+// Zero-memcpy per-cell BFS wave RGB dilation into alpha==0 texels (AGENT_CODE_STANDARD.md §3).
+// Runs independently per 512x512 cell: zero cross-cell bleed, ~25x faster, ~4.5x less peak RAM,
+// and immune to dark (0,0,0) silhouette pixels.
 static void TreeAtlas_DilateTransparentRGB(unsigned char *px, int w, int h, int passes)
 {
-    size_t nBytes = (size_t)w * (size_t)h * 4u;
-    unsigned char *tmp = (unsigned char *)MemAlloc((unsigned int)nBytes);
-    if (!tmp)
-        return;
-
-    // Seed an occupancy mask (1 = has valid RGB) so dilation propagates outward per pass
-    unsigned char *valid = (unsigned char *)MemAlloc((unsigned int)((size_t)w * (size_t)h));
-    if (!valid)
+    const int cw = TREE_CELL_SZ;
+    const int ch = TREE_CELL_SZ;
+    const int cellPx = cw * ch;
+    unsigned char *valid = (unsigned char *)RL_MALLOC((size_t)cellPx);
+    int *qA = (int *)RL_MALLOC((size_t)cellPx * sizeof(int));
+    int *qB = (int *)RL_MALLOC((size_t)cellPx * sizeof(int));
+    if (!valid || !qA || !qB)
     {
-        MemFree(tmp);
+        RL_FREE(valid);
+        RL_FREE(qA);
+        RL_FREE(qB);
         return;
     }
-    for (int i = 0; i < w * h; i++)
-        valid[i] = (px[i * 4 + 3] > 8) ? 1u : 0u;
 
-    for (int pass = 0; pass < passes; pass++)
+    const int offs[4] = {-1, 1, -cw, cw};
+    const int atlasOffs[4] = {-4, 4, -w * 4, w * 4};
+
+    for (int cy = 0; cy < h; cy += ch)
     {
-        memcpy(tmp, px, nBytes);
-        for (int y = 1; y < h - 1; y++)
+        for (int cx = 0; cx < w; cx += cw)
         {
-            for (int x = 1; x < w - 1; x++)
+            for (int y = 0; y < ch; y++)
             {
-                int idx = y * w + x;
-                if (valid[idx])
-                    continue;
-                int sr = 0, sg = 0, sb = 0, cnt = 0;
-                const int offs[4] = {-1, 1, -w, w};
-                for (int k = 0; k < 4; k++)
+                const unsigned char *row = px + ((size_t)(cy + y) * (size_t)w + (size_t)cx) * 4u;
+                unsigned char *vRow = valid + y * cw;
+                for (int x = 0; x < cw; x++)
+                    vRow[x] = (row[x * 4 + 3] > 8) ? 1u : 0u;
+            }
+
+            int *curQ = qA;
+            int *nextQ = qB;
+            int curCount = 0;
+
+            for (int y = 1; y < ch - 1; y++)
+            {
+                const int rowBase = y * cw;
+                for (int x = 1; x < cw - 1; x++)
                 {
-                    int nIdx = idx + offs[k];
-                    if (valid[nIdx])
+                    const int idx = rowBase + x;
+                    if (valid[idx] == 0u &&
+                        (valid[idx - 1] == 1u || valid[idx + 1] == 1u ||
+                         valid[idx - cw] == 1u || valid[idx + cw] == 1u))
                     {
-                        sr += px[nIdx * 4 + 0];
-                        sg += px[nIdx * 4 + 1];
-                        sb += px[nIdx * 4 + 2];
-                        cnt++;
+                        valid[idx] = 2u;
+                        curQ[curCount++] = idx;
                     }
                 }
-                if (cnt > 0)
-                {
-                    tmp[idx * 4 + 0] = (unsigned char)(sr / cnt);
-                    tmp[idx * 4 + 1] = (unsigned char)(sg / cnt);
-                    tmp[idx * 4 + 2] = (unsigned char)(sb / cnt);
-                }
             }
-        }
-        memcpy(px, tmp, nBytes);
-        for (int y = 1; y < h - 1; y++)
-        {
-            for (int x = 1; x < w - 1; x++)
+
+            for (int pass = 0; pass < passes && curCount > 0; pass++)
             {
-                int idx = y * w + x;
-                if (!valid[idx] && (px[idx * 4 + 0] | px[idx * 4 + 1] | px[idx * 4 + 2]) != 0)
-                    valid[idx] = 1u;
+                // Wave write: only reads valid==1 neighbors, so in-place writes to valid==2 are exact.
+                for (int qi = 0; qi < curCount; qi++)
+                {
+                    const int idx = curQ[qi];
+                    const int lx = idx & (TREE_CELL_SZ - 1);
+                    const int ly = idx >> 9;
+                    unsigned char *dst = px + ((size_t)(cy + ly) * (size_t)w + (size_t)(cx + lx)) * 4u;
+                    int sr = 0, sg = 0, sb = 0, cnt = 0;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (valid[idx + offs[k]] == 1u)
+                        {
+                            const unsigned char *nb = dst + atlasOffs[k];
+                            sr += nb[0];
+                            sg += nb[1];
+                            sb += nb[2];
+                            cnt++;
+                        }
+                    }
+                    if (cnt > 0)
+                    {
+                        dst[0] = (unsigned char)(sr / cnt);
+                        dst[1] = (unsigned char)(sg / cnt);
+                        dst[2] = (unsigned char)(sb / cnt);
+                    }
+                }
+
+                for (int qi = 0; qi < curCount; qi++)
+                    valid[curQ[qi]] = 1u;
+
+                int nextCount = 0;
+                if (pass + 1 < passes)
+                {
+                    for (int qi = 0; qi < curCount; qi++)
+                    {
+                        const int idx = curQ[qi];
+                        const int lx = idx & (TREE_CELL_SZ - 1);
+                        const int ly = idx >> 9;
+                        if (lx > 1 && valid[idx - 1] == 0u)
+                        {
+                            valid[idx - 1] = 2u;
+                            nextQ[nextCount++] = idx - 1;
+                        }
+                        if (lx < cw - 2 && valid[idx + 1] == 0u)
+                        {
+                            valid[idx + 1] = 2u;
+                            nextQ[nextCount++] = idx + 1;
+                        }
+                        if (ly > 1 && valid[idx - cw] == 0u)
+                        {
+                            valid[idx - cw] = 2u;
+                            nextQ[nextCount++] = idx - cw;
+                        }
+                        if (ly < ch - 2 && valid[idx + cw] == 0u)
+                        {
+                            valid[idx + cw] = 2u;
+                            nextQ[nextCount++] = idx + cw;
+                        }
+                    }
+                }
+                int *tmpQ = curQ;
+                curQ = nextQ;
+                nextQ = tmpQ;
+                curCount = nextCount;
             }
         }
     }
 
-    MemFree(valid);
-    MemFree(tmp);
+    RL_FREE(valid);
+    RL_FREE(qA);
+    RL_FREE(qB);
 }
 
 static Texture2D s_treeFoliageAtlas = {0};
@@ -894,6 +1082,8 @@ static Texture2D Tree_GetFoliageAtlas(void)
 {
     if (s_treeFoliageAtlas.id != 0)
         return s_treeFoliageAtlas;
+
+    TreeAtlas_InitLeafEnvLut();
 
     unsigned char *px = (unsigned char *)MemAlloc((unsigned int)(TREE_ATLAS_W * TREE_ATLAS_H * 4));
     if (!px)
@@ -923,7 +1113,7 @@ static Texture2D Tree_GetFoliageAtlas(void)
     if (s_treeFoliageAtlas.id != 0)
     {
         GenTextureMipmaps(&s_treeFoliageAtlas);
-        SetTextureFilter(s_treeFoliageAtlas, TEXTURE_FILTER_TRILINEAR);
+        SetTextureFilter(s_treeFoliageAtlas, Ground_GetTerrainFilterMode());
         SetTextureWrap(s_treeFoliageAtlas, TEXTURE_WRAP_CLAMP);
     }
     return s_treeFoliageAtlas;
@@ -979,10 +1169,10 @@ static void TreeSkeleton_AddAnchor(TreeSkeleton *sk, Vector3 pos, Vector3 dir,
 {
     if (!sk || sk->anchorCount >= TREE_MAX_TWIG_ANCHORS)
         return;
-    Vector3 d = Vector3LengthSqr(dir) > 1e-6f ? Vector3Normalize(dir) : (Vector3){0.0f, 1.0f, 0.0f};
-    Vector3 ref = (fabsf(d.y) < 0.92f) ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
-    Vector3 right = Vector3Normalize(Vector3CrossProduct(ref, d));
-    Vector3 up = Vector3CrossProduct(d, right);
+    const Vector3 d = Vector3LengthSqr(dir) > 1e-6f ? Vector3Normalize(dir) : (Vector3){0.0f, 1.0f, 0.0f};
+    const Vector3 ref = (fabsf(d.y) < 0.92f) ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
+    const Vector3 right = Vector3Normalize(Vector3CrossProduct(ref, d));
+    const Vector3 up = Vector3CrossProduct(d, right);
     sk->anchors[sk->anchorCount++] = (TreeTwigAnchor){
         .pos = pos,
         .dir = d,
@@ -991,8 +1181,7 @@ static void TreeSkeleton_AddAnchor(TreeSkeleton *sk, Vector3 pos, Vector3 dir,
         .crownHeight01 = fminf(1.0f, fmaxf(0.0f, crownH01)),
         .compliance = fminf(1.0f, fmaxf(0.0f, compliance)),
         .order = order,
-        .lobeGroup = lobeGroup
-    };
+        .lobeGroup = lobeGroup};
 }
 
 static int TreeSkeleton_AddLobe(TreeSkeleton *sk, Vector3 center, float rx, float ry, float rz,
@@ -1000,7 +1189,7 @@ static int TreeSkeleton_AddLobe(TreeSkeleton *sk, Vector3 center, float rx, floa
 {
     if (!sk || sk->lobeCount >= TREE_MAX_CANOPY_LOBES)
         return (sk && sk->lobeCount > 0) ? (sk->lobeCount - 1) : 0;
-    int idx = sk->lobeCount++;
+    const int idx = sk->lobeCount++;
     sk->lobes[idx] = (TreeCanopyLobe){
         .center = center,
         .rx = fmaxf(0.25f, rx),
@@ -1009,15 +1198,14 @@ static int TreeSkeleton_AddLobe(TreeSkeleton *sk, Vector3 center, float rx, floa
         .normalBlend = fminf(1.0f, fmaxf(0.0f, normalBlend)),
         .cell = cell,
         .colCore = colCore,
-        .colTip = colTip
-    };
+        .colTip = colTip};
     return idx;
 }
 
 static void Tree_BasisFromDir(Vector3 dir, Vector3 *outRight, Vector3 *outFwd)
 {
-    Vector3 up = Vector3Normalize(dir);
-    Vector3 ref = (fabsf(up.y) < 0.92f) ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
+    const Vector3 up = Vector3Normalize(dir);
+    const Vector3 ref = (fabsf(up.y) < 0.92f) ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
     *outRight = Vector3Normalize(Vector3CrossProduct(ref, up));
     *outFwd = Vector3CrossProduct(up, *outRight);
 }
@@ -1025,20 +1213,18 @@ static void Tree_BasisFromDir(Vector3 dir, Vector3 *outRight, Vector3 *outFwd)
 // Minimal-twist Bishop parallel transport of (right, fwd) from oldT to newT
 static void Tree_TransportFrame(Vector3 oldT, Vector3 newT, Vector3 *ioRight, Vector3 *ioFwd)
 {
-    Vector3 axis = Vector3CrossProduct(oldT, newT);
-    float sinLen = Vector3Length(axis);
-    float cosAng = fminf(1.0f, fmaxf(-1.0f, Vector3DotProduct(oldT, newT)));
+    const Vector3 axis = Vector3CrossProduct(oldT, newT);
+    const float sinLen = Vector3Length(axis);
+    const float cosAng = fminf(1.0f, fmaxf(-1.0f, Vector3DotProduct(oldT, newT)));
     if (sinLen > 1e-5f)
     {
-        Vector3 k = Vector3Scale(axis, 1.0f / sinLen);
-        float ang = atan2f(sinLen, cosAng);
-        float ca = cosf(ang), sa = sinf(ang);
+        const Vector3 k = Vector3Scale(axis, 1.0f / sinLen);
+        const float ca = cosAng;
+        const float sa = sinLen;
         Vector3 r = *ioRight;
-        // Rodrigues rotation
-        Vector3 kXr = Vector3CrossProduct(k, r);
-        float kDr = Vector3DotProduct(k, r);
+        const Vector3 kXr = Vector3CrossProduct(k, r);
+        const float kDr = Vector3DotProduct(k, r);
         r = Vector3Add(Vector3Add(Vector3Scale(r, ca), Vector3Scale(kXr, sa)), Vector3Scale(k, kDr * (1.0f - ca)));
-        // Re-orthogonalize against newT
         r = Vector3Subtract(r, Vector3Scale(newT, Vector3DotProduct(r, newT)));
         if (Vector3LengthSqr(r) > 1e-6f)
             *ioRight = Vector3Normalize(r);
@@ -1047,7 +1233,7 @@ static void Tree_TransportFrame(Vector3 oldT, Vector3 newT, Vector3 *ioRight, Ve
 }
 
 // Continuous parallel-transport swept bark tube along pts[0..ptCount-1].
-// uv.x = -1.0 - 0.25 * branchOrder (bark sentinel + order); uv.y = continuous vStart..vEnd (zero ring banding!).
+// uv.x = -1.0 - 0.25 * branchOrder (bark sentinel + order); uv.y = continuous vStart..vEnd.
 static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const float *rads, int ptCount,
                                    int sides, Color colRoot, Color colTip,
                                    float compRoot, float compTip,
@@ -1061,6 +1247,17 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
     Vector3 ringN[24][13];
     Vector2 ringUV[24];
     Color ringC[24];
+
+    // Precompute azimuthal trig tables once for all rings along this branch
+    float cosTab[13], sinTab[13], angTab[13], flareTab[13];
+    const bool hasFlare = (rootFlare > 0.01f);
+    for (int j = 0; j <= sides; j++)
+    {
+        const float ang = ((float)(j % sides) / (float)sides) * (2.0f * PI);
+        angTab[j] = ang;
+        Nature_FastSinCos(ang, &sinTab[j], &cosTab[j]);
+        flareTab[j] = hasFlare ? (0.58f + 0.42f * cosf(ang * flareLobes + 0.4f)) : 0.0f;
+    }
 
     Vector3 tangents[24];
     for (int i = 0; i < ptCount; i++)
@@ -1077,47 +1274,44 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
 
     Vector3 right, fwd;
     Tree_BasisFromDir(tangents[0], &right, &fwd);
-    float barkSentinelX = -1.0f - 0.25f * (float)branchOrder;
+    const float barkSentinelX = -1.0f - 0.25f * (float)branchOrder;
+    const float invSegs = 1.0f / (float)(ptCount - 1);
+    const bool gnarlBark = (branchOrder <= 1 && flareLobes >= 4.5f);
 
     for (int i = 0; i < ptCount; i++)
     {
         if (i > 0)
             Tree_TransportFrame(tangents[i - 1], tangents[i], &right, &fwd);
 
-        float t = (float)i / (float)(ptCount - 1);
-        float vCoord = vStart + (vEnd - vStart) * t;
-        float comp = compRoot + (compTip - compRoot) * t;
+        const float t = (float)i * invSegs;
+        const float vCoord = vStart + (vEnd - vStart) * t;
+        const float comp = compRoot + (compTip - compRoot) * t;
         Color c = Tree_LerpColor(colRoot, colTip, t);
         c.a = (unsigned char)fminf(255.0f, fmaxf(0.0f, comp * 255.0f));
         ringC[i] = c;
         ringUV[i] = (Vector2){barkSentinelX, vCoord};
 
-        float flareDecay = (rootFlare > 0.01f) ? expf(-t * 4.6f) : 0.0f;
-        // Early-Z gnarled bark silhouette displacement (replaces fragment silhouette clipping at 0 pixel cost)
-        bool gnarlBark = (branchOrder <= 1 && flareLobes >= 4.5f);
-        float gnarlAmp = gnarlBark ? (0.085f * (1.0f - t * 0.45f)) : 0.0f;
+        const float flareScale = hasFlare ? (rootFlare * expf(-t * 4.6f)) : 0.0f;
+        const float gnarlAmp = gnarlBark ? (0.085f * (1.0f - t * 0.45f)) : 0.0f;
         for (int j = 0; j <= sides; j++)
         {
-            float ang = ((float)(j % sides) / (float)sides) * (2.0f * PI);
-            float ca = cosf(ang), sa = sinf(ang);
-            Vector3 radial = Vector3Add(Vector3Scale(right, ca), Vector3Scale(fwd, sa));
-            Vector3 tangentTheta = Vector3Add(Vector3Scale(right, -sa), Vector3Scale(fwd, ca));
-            float flute = (flareDecay > 0.01f)
-                              ? (1.0f + rootFlare * flareDecay * (0.58f + 0.42f * cosf(ang * flareLobes + 0.4f)))
-                              : 1.0f;
+            const float ca = cosTab[j], sa = sinTab[j];
+            const Vector3 radial = Vector3Add(Vector3Scale(right, ca), Vector3Scale(fwd, sa));
+            const Vector3 tangentTheta = Vector3Add(Vector3Scale(right, -sa), Vector3Scale(fwd, ca));
+            const float flute = (flareScale > 0.01f) ? (1.0f + flareScale * flareTab[j]) : 1.0f;
             float gnarl = 1.0f;
             float dGnarl = 0.0f;
             if (gnarlAmp > 0.001f)
             {
-                float p1 = ang * 3.0f + t * 5.2f;
-                float p2 = ang * 5.0f - t * 8.4f;
-                gnarl = 1.0f + gnarlAmp * (0.62f * sinf(p1) + 0.38f * cosf(p2));
-                dGnarl = gnarlAmp * (0.62f * 3.0f * cosf(p1) - 0.38f * 5.0f * sinf(p2));
+                float s1, c1, s2, c2;
+                Nature_FastSinCos(angTab[j] * 3.0f + t * 5.2f, &s1, &c1);
+                Nature_FastSinCos(angTab[j] * 5.0f - t * 8.4f, &s2, &c2);
+                gnarl = 1.0f + gnarlAmp * (0.62f * s1 + 0.38f * c2);
+                dGnarl = gnarlAmp * (0.62f * 3.0f * c1 - 0.38f * 5.0f * s2);
             }
-            float rad = rads[i] * flute * gnarl;
+            const float rad = rads[i] * flute * gnarl;
             ringP[i][j] = Vector3Add(pts[i], Vector3Scale(radial, rad));
-            // Analytical azimuthal normal perturbation from bark fluting
-            Vector3 perturbedN = Vector3Subtract(radial, Vector3Scale(tangentTheta, dGnarl * 0.55f));
+            const Vector3 perturbedN = Vector3Subtract(radial, Vector3Scale(tangentTheta, dGnarl * 0.55f));
             ringN[i][j] = Vector3Normalize(perturbedN);
         }
     }
@@ -1139,8 +1333,8 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
 
     if (capTip)
     {
-        int last = ptCount - 1;
-        Vector3 apex = Vector3Add(pts[last], Vector3Scale(tangents[last], fmaxf(rads[last] * 2.2f, 0.04f)));
+        const int last = ptCount - 1;
+        const Vector3 apex = Vector3Add(pts[last], Vector3Scale(tangents[last], fmaxf(rads[last] * 2.2f, 0.04f)));
         for (int j = 0; j < sides; j++)
         {
             TreeBuilder_PushTri(b,
@@ -1151,17 +1345,18 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
     }
 }
 
-static Vector3 Tree_EvalQuadBezier(Vector3 p0, Vector3 p1, Vector3 p2, float t)
+static inline Vector3 Tree_EvalQuadBezier(Vector3 p0, Vector3 p1, Vector3 p2, float t)
 {
-    float u = 1.0f - t;
+    const float u = 1.0f - t;
+    const float uu = u * u;
+    const float ut2 = 2.0f * u * t;
+    const float tt = t * t;
     return (Vector3){
-        u * u * p0.x + 2.0f * u * t * p1.x + t * t * p2.x,
-        u * u * p0.y + 2.0f * u * t * p1.y + t * t * p2.y,
-        u * u * p0.z + 2.0f * u * t * p1.z + t * t * p2.z
-    };
+        uu * p0.x + ut2 * p1.x + tt * p2.x,
+        uu * p0.y + ut2 * p1.y + tt * p2.y,
+        uu * p0.z + ut2 * p1.z + tt * p2.z};
 }
 
-// Helper: emit a smooth curved quadratic-Bezier branch + optional secondary/tertiary forks
 static void Tree_BuildCurvedLimb(TreeMeshBuilder *b, TreeSkeleton *sk,
                                  Vector3 p0, Vector3 p1, Vector3 p2,
                                  float r0, float r1, int segs, int sides,
@@ -1169,17 +1364,19 @@ static void Tree_BuildCurvedLimb(TreeMeshBuilder *b, TreeSkeleton *sk,
                                  float comp0, float comp1, float v0, float v1,
                                  int order, int lobeGroup, float crownH01)
 {
-    if (segs < 2) segs = 2;
-    if (segs > 10) segs = 10;
+    if (segs < 2)
+        segs = 2;
+    if (segs > 10)
+        segs = 10;
     Vector3 pts[11];
     float rads[11];
-    // Collar tuck: step start slightly backward along tangent so branch seats cleanly inside parent tube
-    Vector3 startTan = Vector3Normalize(Vector3Subtract(p1, p0));
+    const Vector3 startTan = Vector3Normalize(Vector3Subtract(p1, p0));
     pts[0] = Vector3Subtract(p0, Vector3Scale(startTan, r0 * 0.45f));
     rads[0] = r0 * 1.12f;
+    const float invSegs = 1.0f / (float)segs;
     for (int i = 1; i <= segs; i++)
     {
-        float t = (float)i / (float)segs;
+        const float t = (float)i * invSegs;
         pts[i] = Tree_EvalQuadBezier(p0, p1, p2, t);
         rads[i] = r0 + (r1 - r0) * powf(t, 0.85f);
     }
@@ -1187,7 +1384,7 @@ static void Tree_BuildCurvedLimb(TreeMeshBuilder *b, TreeSkeleton *sk,
                            comp0, comp1, v0, v1, order, 0.0f, 0.0f, order >= 2);
     if (sk)
     {
-        Vector3 tipDir = Vector3Normalize(Vector3Subtract(pts[segs], pts[segs - 1]));
+        const Vector3 tipDir = Vector3Normalize(Vector3Subtract(pts[segs], pts[segs - 1]));
         TreeSkeleton_AddAnchor(sk, pts[segs], tipDir, r1, crownH01, comp1, order, lobeGroup);
     }
 }
@@ -1196,96 +1393,102 @@ static void Tree_BuildCurvedLimb(TreeMeshBuilder *b, TreeSkeleton *sk,
 // STAGE 2 & 3b: CANOPY VOLUME SOLVER & 3D CUPPED SPRIG EMITTER
 // =========================================================================
 
-// Emits a single arched & cupped 3D sprig card with spherized lobe normal transfer,
-// analytical canopy shell AO, and integer-packed (leafRank, canopyShell) in UV.xy.
 static void Tree_EmitSprigCard(TreeMeshBuilder *b, Vector3 origin,
                                float yaw, float pitch, float roll,
                                float length, float width, float droop, float cup,
                                const TreeCanopyLobe *lobe, float leafRank,
                                float windFlex, int lenSegs, Color tintMod)
 {
-    int cell = lobe ? lobe->cell : TREE_CELL_OAK_BROADLEAF;
-    int colIdx = cell & 3;
-    int rowIdx = cell >> 2;
-    float uMin = (float)colIdx * 0.25f + 0.0045f;
-    float uMax = (float)(colIdx + 1) * 0.25f - 0.0045f;
-    float vMin = (float)rowIdx * 0.50f + 0.0090f;
-    float vMax = (float)(rowIdx + 1) * 0.50f - 0.0090f;
+    const int cell = lobe ? lobe->cell : TREE_CELL_OAK_BROADLEAF;
+    const int colIdx = cell & 3;
+    const int rowIdx = cell >> 2;
+    const float uMin = (float)colIdx * 0.25f + 0.0045f;
+    const float uMax = (float)(colIdx + 1) * 0.25f - 0.0045f;
+    const float vMin = (float)rowIdx * 0.50f + 0.0090f;
+    const float vMax = (float)(rowIdx + 1) * 0.50f - 0.0090f;
 
-    float cy = cosf(yaw), sy = sinf(yaw);
-    float cp = cosf(pitch), sp = sinf(pitch);
-    float cr = cosf(roll), sr = sinf(roll);
+    float sy, cy, sp, cp, sr, cr;
+    Nature_FastSinCos(yaw, &sy, &cy);
+    Nature_FastSinCos(pitch, &sp, &cp);
+    Nature_FastSinCos(roll, &sr, &cr);
 
-    Vector3 fwd = {sy * cp, -sp, cy * cp};
-    Vector3 baseRight = {cy, 0.0f, -sy};
-    Vector3 baseUp = Vector3CrossProduct(fwd, baseRight);
-    Vector3 right = Vector3Add(Vector3Scale(baseRight, cr), Vector3Scale(baseUp, sr));
-    Vector3 up = Vector3Subtract(Vector3Scale(baseUp, cr), Vector3Scale(baseRight, sr));
+    const Vector3 fwd = {sy * cp, -sp, cy * cp};
+    const Vector3 baseRight = {cy, 0.0f, -sy};
+    const Vector3 baseUp = Vector3CrossProduct(fwd, baseRight);
+    const Vector3 right = Vector3Add(Vector3Scale(baseRight, cr), Vector3Scale(baseUp, sr));
+    const Vector3 up = Vector3Subtract(Vector3Scale(baseUp, cr), Vector3Scale(baseRight, sr));
 
-    int rankBucket = (int)fminf(63.0f, fmaxf(0.0f, floorf(leafRank * 63.99f)));
-    // Evaluate lobe shell at card midpoint so every vertex of the card shares ONE integer bucket (clean mip gradients!)
+    const int rankBucket = (int)fminf(63.0f, fmaxf(0.0f, floorf(leafRank * 63.99f)));
     Vector3 cardMid = Vector3Add(origin, Vector3Scale(fwd, length * 0.55f));
     cardMid.y -= droop * 0.30f;
     float shell01 = 0.65f;
     if (lobe)
     {
-        Vector3 rel = {
+        const Vector3 rel = {
             (cardMid.x - lobe->center.x) / lobe->rx,
             (cardMid.y - lobe->center.y) / lobe->ry,
-            (cardMid.z - lobe->center.z) / lobe->rz
-        };
-        float rDist = fminf(1.0f, Vector3Length(rel));
-        float hBias = MapMath_SmoothStep01(-1.0f, 1.0f, rel.y);
+            (cardMid.z - lobe->center.z) / lobe->rz};
+        const float rDist = fminf(1.0f, Vector3Length(rel));
+        const float hBias = MapMath_SmoothStep01(-1.0f, 1.0f, rel.y);
         shell01 = fminf(1.0f, fmaxf(0.0f, rDist * 0.58f + hBias * 0.42f));
     }
-    int shellBucket = (int)fminf(63.0f, fmaxf(0.0f, floorf(shell01 * 63.99f)));
+    const int shellBucket = (int)fminf(63.0f, fmaxf(0.0f, floorf(shell01 * 63.99f)));
 
     Vector3 gridP[4][3];
     Vector3 gridN[4][3];
     Vector2 gridUV[4][3];
     Color gridC[4][3];
 
-    int rows = (lenSegs < 1) ? 1 : (lenSegs > 3 ? 3 : lenSegs);
-    Color baseCol = lobe ? Tree_LerpColor(lobe->colCore, lobe->colTip, shell01 * 0.55f) : WHITE;
-    Color tipCol  = lobe ? Tree_LerpColor(lobe->colCore, lobe->colTip, fminf(1.0f, 0.45f + shell01 * 0.55f)) : WHITE;
+    const int rows = (lenSegs < 1) ? 1 : (lenSegs > 3 ? 3 : lenSegs);
+    const float invRows = 1.0f / (float)rows;
+    const Color baseCol = lobe ? Tree_LerpColor(lobe->colCore, lobe->colTip, shell01 * 0.55f) : WHITE;
+    const Color tipCol = lobe ? Tree_LerpColor(lobe->colCore, lobe->colTip, fminf(1.0f, 0.45f + shell01 * 0.55f)) : WHITE;
+    const float tintR = (float)tintMod.r * (1.0f / 255.0f);
+    const float tintG = (float)tintMod.g * (1.0f / 255.0f);
+    const float tintB = (float)tintMod.b * (1.0f / 255.0f);
+    const float invRx = lobe ? (1.0f / lobe->rx) : 1.0f;
+    const float invRy = lobe ? (1.0f / lobe->ry) : 1.0f;
+    const float invRz = lobe ? (1.0f / lobe->rz) : 1.0f;
 
     for (int r = 0; r <= rows; r++)
     {
-        float t = (float)r / (float)rows;
-        float yDrop = -droop * t * t;
-        // Petiole-pinned wind compliance: base stays anchored to parent twig, tip flutters freely
-        float flex = windFlex * (0.28f + 0.72f * t);
-        unsigned char ca = (unsigned char)fminf(255.0f, fmaxf(0.0f, flex * 255.0f));
-        Color rowC = Tree_LerpColor(baseCol, tipCol, t);
-        Color col = {
-            (unsigned char)fminf(255.0f, (float)rowC.r * ((float)tintMod.r / 255.0f)),
-            (unsigned char)fminf(255.0f, (float)rowC.g * ((float)tintMod.g / 255.0f)),
-            (unsigned char)fminf(255.0f, (float)rowC.b * ((float)tintMod.b / 255.0f)),
-            ca
-        };
-        float vCoord = vMax + (vMin - vMax) * t;
+        const float t = (float)r * invRows;
+        const float yDrop = -droop * t * t;
+        const float flex = windFlex * (0.28f + 0.72f * t);
+        const unsigned char ca = (unsigned char)fminf(255.0f, fmaxf(0.0f, flex * 255.0f));
+        const Color rowC = Tree_LerpColor(baseCol, tipCol, t);
+        const Color col = {
+            (unsigned char)fminf(255.0f, (float)rowC.r * tintR),
+            (unsigned char)fminf(255.0f, (float)rowC.g * tintG),
+            (unsigned char)fminf(255.0f, (float)rowC.b * tintB),
+            ca};
+        const float vCoord = (float)shellBucket + vMax + (vMin - vMax) * t;
+        const float cupArch = -cup * (0.35f + 0.65f * sinf(t * PI));
+        const Vector3 rowBase = {
+            origin.x + fwd.x * (length * t),
+            origin.y + fwd.y * (length * t) + yDrop,
+            origin.z + fwd.z * (length * t)};
 
         for (int c = 0; c <= 2; c++)
         {
-            float s = (float)c - 1.0f; // -1, 0, +1
-            float cupLift = -cup * (s * s) * (0.35f + 0.65f * sinf(t * PI));
-            Vector3 pos = Vector3Add(origin, Vector3Scale(fwd, length * t));
-            pos = Vector3Add(pos, Vector3Scale(right, s * width * 0.5f));
-            pos = Vector3Add(pos, Vector3Scale(up, cupLift));
-            pos.y += yDrop;
+            const float s = (float)c - 1.0f;
+            const float cupLift = cupArch * (s * s);
+            const Vector3 pos = {
+                rowBase.x + right.x * (s * width * 0.5f) + up.x * cupLift,
+                rowBase.y + right.y * (s * width * 0.5f) + up.y * cupLift,
+                rowBase.z + right.z * (s * width * 0.5f) + up.z * cupLift};
 
-            Vector3 nGeom = Vector3Normalize(Vector3Add(up, Vector3Add(Vector3Scale(right, s * 0.25f), (Vector3){0.0f, 0.30f, 0.0f})));
+            const Vector3 nGeom = Vector3Normalize(Vector3Add(up, Vector3Add(Vector3Scale(right, s * 0.25f), (Vector3){0.0f, 0.30f, 0.0f})));
             Vector3 nFinal = nGeom;
             if (lobe && lobe->normalBlend > 0.01f)
             {
-                Vector3 rel = {
-                    (pos.x - lobe->center.x) / lobe->rx,
-                    (pos.y - lobe->center.y) / lobe->ry,
-                    (pos.z - lobe->center.z) / lobe->rz
-                };
+                const Vector3 rel = {
+                    (pos.x - lobe->center.x) * invRx,
+                    (pos.y - lobe->center.y) * invRy,
+                    (pos.z - lobe->center.z) * invRz};
                 if (Vector3LengthSqr(rel) > 1e-4f)
                 {
-                    Vector3 nLobe = Vector3Normalize(rel);
+                    const Vector3 nLobe = Vector3Normalize(rel);
                     nFinal = Vector3Normalize(Vector3Lerp(nGeom, nLobe, lobe->normalBlend));
                 }
             }
@@ -1294,8 +1497,7 @@ static void Tree_EmitSprigCard(TreeMeshBuilder *b, Vector3 origin,
             gridN[r][c] = nFinal;
             gridUV[r][c] = (Vector2){
                 (float)rankBucket + uMin + (uMax - uMin) * ((float)c * 0.5f),
-                (float)shellBucket + vCoord
-            };
+                vCoord};
             gridC[r][c] = col;
         }
     }
@@ -1305,30 +1507,31 @@ static void Tree_EmitSprigCard(TreeMeshBuilder *b, Vector3 origin,
         for (int c = 0; c < 2; c++)
         {
             TreeBuilder_PushTri(b, gridP[r][c], gridN[r][c], gridUV[r][c], gridC[r][c],
-                                   gridP[r + 1][c], gridN[r + 1][c], gridUV[r + 1][c], gridC[r + 1][c],
-                                   gridP[r + 1][c + 1], gridN[r + 1][c + 1], gridUV[r + 1][c + 1], gridC[r + 1][c + 1]);
+                                gridP[r + 1][c], gridN[r + 1][c], gridUV[r + 1][c], gridC[r + 1][c],
+                                gridP[r + 1][c + 1], gridN[r + 1][c + 1], gridUV[r + 1][c + 1], gridC[r + 1][c + 1]);
             TreeBuilder_PushTri(b, gridP[r][c], gridN[r][c], gridUV[r][c], gridC[r][c],
-                                   gridP[r + 1][c + 1], gridN[r + 1][c + 1], gridUV[r + 1][c + 1], gridC[r + 1][c + 1],
-                                   gridP[r][c + 1], gridN[r][c + 1], gridUV[r][c + 1], gridC[r][c + 1]);
+                                gridP[r + 1][c + 1], gridN[r + 1][c + 1], gridUV[r + 1][c + 1], gridC[r + 1][c + 1],
+                                gridP[r][c + 1], gridN[r][c + 1], gridUV[r][c + 1], gridC[r][c + 1]);
         }
     }
 }
 
-// 3-card volumetric conifer bough spray (preserved silhouette for mau_son Alpine Conifers)
 static void Tree_EmitConiferBough(TreeMeshBuilder *b, Vector3 origin, float yaw, float pitch,
                                   float length, float width, float droop,
                                   const TreeCanopyLobe *lobe, float leafRank,
                                   Color tintMod, float windFlex, int lod, unsigned int *rng)
 {
-    int segs = (lod == 0) ? 2 : 1;
+    const int segs = (lod == 0) ? 2 : 1;
     Tree_EmitSprigCard(b, origin, yaw, pitch, (Tree_NextRand(rng) - 0.5f) * 0.14f,
                        length, width, droop, width * 0.22f, lobe, leafRank, windFlex, segs, tintMod);
     if (lod <= 1)
     {
+        float sy, cy;
+        Nature_FastSinCos(yaw, &sy, &cy);
         for (int sd = -1; sd <= 1; sd += 2)
         {
-            Vector3 fOrig = {origin.x + sinf(yaw) * length * 0.14f, origin.y - 0.05f, origin.z + cosf(yaw) * length * 0.14f};
-            float subRank = fminf(0.99f, leafRank + (sd < 0 ? 0.08f : -0.05f));
+            const Vector3 fOrig = {origin.x + sy * length * 0.14f, origin.y - 0.05f, origin.z + cy * length * 0.14f};
+            const float subRank = fminf(0.99f, leafRank + (sd < 0 ? 0.08f : -0.05f));
             Tree_EmitSprigCard(b, fOrig,
                                yaw + (float)sd * (0.28f + Tree_NextRand(rng) * 0.16f),
                                pitch - 0.14f,
@@ -1340,55 +1543,44 @@ static void Tree_EmitConiferBough(TreeMeshBuilder *b, Vector3 origin, float yaw,
     }
 }
 
-// Multi-angle 3D cupped sprig tuft anchored on a twig tip inside a TreeCanopyLobe
 static void Tree_EmitVolumetricSprigTuft(TreeMeshBuilder *b, Vector3 anchor, float baseYaw,
                                          float cardLen, float cardWid, float droop,
                                          const TreeCanopyLobe *lobe, float baseRank,
                                          float windFlex, int lod, unsigned int *rng)
 {
-    int count = (lod == 0) ? 4 : (lod == 1 ? 2 : 1);
-    int segs = (lod == 0) ? 2 : 1;
+    const int count = (lod == 0) ? 4 : (lod == 1 ? 2 : 1);
+    const int segs = (lod == 0) ? 2 : 1;
     for (int i = 0; i < count; i++)
     {
-        float yaw = baseYaw + (float)i * (2.0f * PI / (float)count) + (Tree_NextRand(rng) - 0.5f) * 0.42f;
-        // Diverse pitches & rolls (including a soft dome-cap plane) prevent gaps from top-down isometric views
-        float pitch = (i == 0) ? (-0.08f + (Tree_NextRand(rng) - 0.5f) * 0.14f)
-                               : (-0.34f + (float)(i & 1) * 0.48f + (Tree_NextRand(rng) - 0.5f) * 0.22f);
-        float roll = ((i == 0) ? 0.14f : ((i == 1) ? -0.58f : ((i == 2) ? 0.62f : -0.32f))) + (Tree_NextRand(rng) - 0.5f) * 0.16f;
-        Vector3 orig = {
+        const float yaw = baseYaw + (float)i * (2.0f * PI / (float)count) + (Tree_NextRand(rng) - 0.5f) * 0.42f;
+        const float pitch = (i == 0) ? (-0.08f + (Tree_NextRand(rng) - 0.5f) * 0.14f)
+                                     : (-0.34f + (float)(i & 1) * 0.48f + (Tree_NextRand(rng) - 0.5f) * 0.22f);
+        const float roll = ((i == 0) ? 0.14f : ((i == 1) ? -0.58f : ((i == 2) ? 0.62f : -0.32f))) + (Tree_NextRand(rng) - 0.5f) * 0.16f;
+        const Vector3 orig = {
             anchor.x + (Tree_NextRand(rng) - 0.5f) * cardLen * 0.24f,
             anchor.y + (Tree_NextRand(rng) - 0.42f) * cardLen * 0.20f,
-            anchor.z + (Tree_NextRand(rng) - 0.5f) * cardLen * 0.24f
-        };
-        float len = cardLen * (0.92f + Tree_NextRand(rng) * 0.28f);
-        float wid = cardWid * (0.90f + Tree_NextRand(rng) * 0.26f);
-        float tv = 0.90f + Tree_NextRand(rng) * 0.16f;
-        Color tintMod = {
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            255
-        };
-        float rank = fminf(0.98f, fmaxf(0.02f, baseRank + (Tree_NextRand(rng) - 0.5f) * 0.16f));
+            anchor.z + (Tree_NextRand(rng) - 0.5f) * cardLen * 0.24f};
+        const float len = cardLen * (0.92f + Tree_NextRand(rng) * 0.28f);
+        const float wid = cardWid * (0.90f + Tree_NextRand(rng) * 0.26f);
+        const unsigned char tvByte = (unsigned char)fminf(255.0f, (0.90f + Tree_NextRand(rng) * 0.16f) * 255.0f);
+        const Color tintMod = {tvByte, tvByte, tvByte, 255};
+        const float rank = fminf(0.98f, fmaxf(0.02f, baseRank + (Tree_NextRand(rng) - 0.5f) * 0.16f));
         Tree_EmitSprigCard(b, orig, yaw, pitch, roll, len, wid, droop, wid * 0.26f,
                            lobe, rank, windFlex, segs, tintMod);
     }
 }
 
-// Dense 3D billowing floral cloud puff for Xianxia Peach Blossom (lush from top-down isometric & eye-level views!)
 static void Tree_EmitBlossomPuff(TreeMeshBuilder *b, Vector3 puffCenter, float puffRad,
                                  const TreeCanopyLobe *macroLobe, float baseRank,
                                  float windFlex, int lod, unsigned int *rng)
 {
-    int cards = (lod == 0) ? 6 : (lod == 1 ? 3 : 2);
-    int segs = (lod == 0) ? 2 : 1;
-    float sizeScale = (lod == 0) ? 1.0f : ((lod == 1) ? 1.24f : 1.52f);
+    const int cards = (lod == 0) ? 6 : (lod == 1 ? 3 : 2);
+    const int segs = (lod == 0) ? 2 : 1;
+    const float sizeScale = (lod == 0) ? 1.0f : ((lod == 1) ? 1.24f : 1.52f);
 
     for (int i = 0; i < cards; i++)
     {
-        float yaw = (float)i * (2.0f * PI / (float)cards) + (Tree_NextRand(rng) - 0.5f) * 0.45f;
-        // Card 0 & 1 cap the top/upper dome softly for lush top-down isometric coverage;
-        // Cards 2..5 wrap around the sides & lower flanks for full 3D cloud volume.
+        const float yaw = (float)i * (2.0f * PI / (float)cards) + (Tree_NextRand(rng) - 0.5f) * 0.45f;
         float pitch, roll, yOff, rOff;
         if (i == 0)
         {
@@ -1412,155 +1604,144 @@ static void Tree_EmitBlossomPuff(TreeMeshBuilder *b, Vector3 puffCenter, float p
             rOff = puffRad * (0.20f + 0.26f * Tree_NextRand(rng));
         }
 
-        Vector3 orig = {
-            puffCenter.x - sinf(yaw) * (puffRad * 0.36f) + cosf(yaw) * (rOff * 0.4f),
+        float sy, cy;
+        Nature_FastSinCos(yaw, &sy, &cy);
+        const Vector3 orig = {
+            puffCenter.x - sy * (puffRad * 0.36f) + cy * (rOff * 0.4f),
             puffCenter.y + yOff,
-            puffCenter.z - cosf(yaw) * (puffRad * 0.36f) - sinf(yaw) * (rOff * 0.4f)
-        };
-        float len = puffRad * (1.28f + Tree_NextRand(rng) * 0.28f) * sizeScale;
-        float wid = puffRad * (1.16f + Tree_NextRand(rng) * 0.26f) * sizeScale;
-        float tv = 0.92f + Tree_NextRand(rng) * 0.14f;
-        Color tintMod = {
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            (unsigned char)fminf(255.0f, 255.0f * tv),
-            255
-        };
-        float rank = fminf(0.98f, fmaxf(0.02f, baseRank + (Tree_NextRand(rng) - 0.5f) * 0.18f));
+            puffCenter.z - cy * (puffRad * 0.36f) - sy * (rOff * 0.4f)};
+        const float len = puffRad * (1.28f + Tree_NextRand(rng) * 0.28f) * sizeScale;
+        const float wid = puffRad * (1.16f + Tree_NextRand(rng) * 0.26f) * sizeScale;
+        const unsigned char tvByte = (unsigned char)fminf(255.0f, (0.92f + Tree_NextRand(rng) * 0.14f) * 255.0f);
+        const Color tintMod = {tvByte, tvByte, tvByte, 255};
+        const float rank = fminf(0.98f, fmaxf(0.02f, baseRank + (Tree_NextRand(rng) - 0.5f) * 0.18f));
         Tree_EmitSprigCard(b, orig, yaw, pitch, roll, len, wid, 0.18f, wid * 0.28f,
                            macroLobe, rank, windFlex, segs, tintMod);
     }
 }
 
-// Dedicated Hero Xianxia Peach Blossom Tree (Dao Co Thu):
-// Leaning gnarled dark-plum trunk, wide tiered arching boughs, crooked secondary forks,
-// and billowing 3D multi-tone blossom cloud puffs (full from top-down & eye-level, sheds cleanly when dry!).
 static void Tree_BuildPeachBlossom(TreeMeshBuilder *b, TreeSkeleton *sk, int lod, unsigned int *rng)
 {
-    int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
-    int boughSides = (lod == 0) ? 5 : 4;
+    const int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
+    const int boughSides = (lod == 0) ? 5 : 4;
 
-    Color barkA = {50, 32, 34, 255};
-    Color barkB = {78, 52, 50, 255};
-    // Warm-shaded plum-rose interior to luminous blush-ivory exterior so Cell 3's crimson hearts & green loc non pop!
-    Color colCore = {174, 116, 144, 255};
-    Color colTip  = {255, 248, 250, 255};
+    const Color barkA = {50, 32, 34, 255};
+    const Color barkB = {78, 52, 50, 255};
+    const Color colCore = {174, 116, 144, 255};
+    const Color colTip = {255, 248, 250, 255};
 
-    // Stage 1: Gnarled leaning dark-plum trunk (low fork at ~2.2m for classic wide Dao Co Thu poise)
-    int rings = (lod == 0) ? 9 : 6;
+    const int rings = (lod == 0) ? 9 : 6;
     Vector3 spine[10];
     float spineR[10];
-    float trunkH = 2.35f;
-    float baseR = 0.35f;
+    const float trunkH = 2.35f;
+    const float baseR = 0.35f;
     for (int s = 0; s < rings; s++)
     {
-        float t = (float)s / (float)(rings - 1);
-        float sx = 0.42f * t + 0.18f * sinf(t * PI * 1.4f);
-        float sz = 0.22f * sinf(t * PI * 1.1f);
+        const float t = (float)s / (float)(rings - 1);
+        const float sx = 0.42f * t + 0.18f * sinf(t * PI * 1.4f);
+        const float sz = 0.22f * sinf(t * PI * 1.1f);
         spine[s] = (Vector3){sx, -0.25f + t * (trunkH + 0.25f), sz};
         spineR[s] = baseR * powf(1.0f - t * 0.48f, 0.72f);
     }
     Tree_SweepBranchSpline(b, spine, spineR, rings, trunkSides, barkA, barkB,
                            0.0f, 0.20f, 0.0f, 0.42f, 0, 0.56f, 5.0f, false);
 
-    // 4 smooth surface-hugging root buttresses
     if (lod <= 1)
     {
         for (int r = 0; r < 4; r++)
         {
-            float a = (float)r * (PI * 0.5f) + 0.38f + (Tree_NextRand(rng) - 0.5f) * 0.25f;
-            Vector3 rp[4] = {
-                {spine[0].x + cosf(a) * 0.16f, 0.34f, spine[0].z + sinf(a) * 0.16f},
-                {spine[0].x + cosf(a) * 0.42f, 0.12f, spine[0].z + sinf(a) * 0.42f},
-                {spine[0].x + cosf(a) * 0.70f, -0.06f, spine[0].z + sinf(a) * 0.70f},
-                {spine[0].x + cosf(a) * 0.94f, -0.32f, spine[0].z + sinf(a) * 0.94f}
-            };
-            float rr[4] = {0.14f, 0.095f, 0.055f, 0.022f};
+            const float a = (float)r * (PI * 0.5f) + 0.38f + (Tree_NextRand(rng) - 0.5f) * 0.25f;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            const Vector3 rp[4] = {
+                {spine[0].x + ca * 0.16f, 0.34f, spine[0].z + sa * 0.16f},
+                {spine[0].x + ca * 0.42f, 0.12f, spine[0].z + sa * 0.42f},
+                {spine[0].x + ca * 0.70f, -0.06f, spine[0].z + sa * 0.70f},
+                {spine[0].x + ca * 0.94f, -0.32f, spine[0].z + sa * 0.94f}};
+            const float rr[4] = {0.14f, 0.095f, 0.055f, 0.022f};
             Tree_SweepBranchSpline(b, rp, rr, 4, 5, barkA, barkA, 0.0f, 0.0f, 0.0f, 0.14f, 1, 0.0f, 0.0f, true);
         }
     }
 
-    // Unified macro crown dome lobe for coherent sunlit-top -> plum-shadowed-underside cloud lighting!
-    int macroLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.45f, 3.35f, 0.10f},
-                                            3.65f, 1.85f, 3.65f, 0.78f,
-                                            TREE_CELL_PEACH_BLOSSOM, colCore, colTip);
+    const int macroLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.45f, 3.35f, 0.10f},
+                                                  3.65f, 1.85f, 3.65f, 0.78f,
+                                                  TREE_CELL_PEACH_BLOSSOM, colCore, colTip);
     const TreeCanopyLobe *macroLobe = &sk->lobes[macroLobeIdx];
 
-    // 6 wide, gracefully arching tiered scaffold boughs (3 wide sweeping lower tier + 3 asymmetric upper dome tier)
-    int boughCount = (lod == 2) ? 4 : 6;
+    const int boughCount = (lod == 2) ? 4 : 6;
     for (int i = 0; i < boughCount; i++)
     {
-        bool lowerTier = (i < 3);
-        float tTrunk = lowerTier ? (0.64f + 0.12f * (float)i) : (0.86f + 0.06f * (float)(i - 3));
+        const bool lowerTier = (i < 3);
+        const float tTrunk = lowerTier ? (0.64f + 0.12f * (float)i) : (0.86f + 0.06f * (float)(i - 3));
         int idx0 = (int)(tTrunk * (float)(rings - 1));
-        if (idx0 >= rings - 1) idx0 = rings - 2;
-        float subT = tTrunk * (float)(rings - 1) - (float)idx0;
-        Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
-        float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
+        if (idx0 >= rings - 1)
+            idx0 = rings - 2;
+        const float subT = tTrunk * (float)(rings - 1) - (float)idx0;
+        const Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
+        const float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
 
-        float ang = lowerTier
-                        ? ((float)i * (2.0f * PI / 3.0f) + 0.25f + (Tree_NextRand(rng) - 0.5f) * 0.28f)
-                        : ((float)(i - 3) * (2.0f * PI / 3.0f) + 1.32f + (Tree_NextRand(rng) - 0.5f) * 0.28f);
-        // Wide graceful spread (wider than tall!) with gentle horizontal arch
-        float reach = (lowerTier ? 3.25f : 2.35f) * (0.88f + Tree_NextRand(rng) * 0.24f);
-        float midLift = lowerTier ? (1.10f + Tree_NextRand(rng) * 0.30f) : (1.55f + Tree_NextRand(rng) * 0.35f);
-        float tipLift = lowerTier ? (1.28f + Tree_NextRand(rng) * 0.35f) : (2.15f + Tree_NextRand(rng) * 0.42f);
+        const float ang = lowerTier
+                              ? ((float)i * (2.0f * PI / 3.0f) + 0.25f + (Tree_NextRand(rng) - 0.5f) * 0.28f)
+                              : ((float)(i - 3) * (2.0f * PI / 3.0f) + 1.32f + (Tree_NextRand(rng) - 0.5f) * 0.28f);
+        const float reach = (lowerTier ? 3.25f : 2.35f) * (0.88f + Tree_NextRand(rng) * 0.24f);
+        const float midLift = lowerTier ? (1.10f + Tree_NextRand(rng) * 0.30f) : (1.55f + Tree_NextRand(rng) * 0.35f);
+        const float tipLift = lowerTier ? (1.28f + Tree_NextRand(rng) * 0.35f) : (2.15f + Tree_NextRand(rng) * 0.42f);
 
-        Vector3 dir = {cosf(ang), 0.0f, sinf(ang)};
-        Vector3 mid = {orig.x + dir.x * reach * 0.54f, orig.y + midLift, orig.z + dir.z * reach * 0.54f};
-        Vector3 tip = {orig.x + dir.x * reach, orig.y + tipLift, orig.z + dir.z * reach};
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const Vector3 mid = {orig.x + ca * reach * 0.54f, orig.y + midLift, orig.z + sa * reach * 0.54f};
+        const Vector3 tip = {orig.x + ca * reach, orig.y + tipLift, orig.z + sa * reach};
 
-        float r1Base = fmaxf(0.065f, rParent * 0.62f);
-        float r1Tip  = fmaxf(0.022f, r1Base * 0.32f);
+        const float r1Base = fmaxf(0.065f, rParent * 0.62f);
+        const float r1Tip = fmaxf(0.022f, r1Base * 0.32f);
         Tree_BuildCurvedLimb(b, sk, orig, mid, tip, r1Base, r1Tip, (lod == 0) ? 5 : 3, boughSides,
                              barkA, barkB, 0.20f, 0.54f, 0.42f, 0.78f, 1, macroLobeIdx, lowerTier ? 0.55f : 0.82f);
 
-        // Emit a lush mid-bough & tip blossom cloud puff
         Tree_EmitBlossomPuff(b, (Vector3){tip.x, tip.y + 0.22f, tip.z},
                              lowerTier ? 1.18f : 1.08f, macroLobe,
                              0.25f + 0.55f * Tree_NextRand(rng), 0.82f, lod, rng);
 
-        // Order 2 crooked flanking peach sub-branches + blossom puffs
-        int secCount = (lod == 0) ? 3 : (lod == 1 ? 2 : 1);
+        const int secCount = (lod == 0) ? 3 : (lod == 1 ? 2 : 1);
         for (int s = 0; s < secCount; s++)
         {
-            float st = 0.34f + 0.28f * (float)s;
-            Vector3 sOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
-            float side = (s == 1) ? -1.0f : 1.0f;
-            float sAng = ang + side * (0.64f + Tree_NextRand(rng) * 0.32f);
-            float sReach = reach * (0.46f - 0.05f * (float)s);
-            float sLift = (lowerTier ? 0.52f : 0.72f) + Tree_NextRand(rng) * 0.28f;
-            Vector3 sMid = {sOrig.x + cosf(sAng) * sReach * 0.52f, sOrig.y + sLift * 0.70f, sOrig.z + sinf(sAng) * sReach * 0.52f};
-            Vector3 sTip = {sOrig.x + cosf(sAng) * sReach, sOrig.y + sLift, sOrig.z + sinf(sAng) * sReach};
-            float r2Base = fmaxf(0.024f, r1Base * 0.46f * (1.0f - st * 0.30f));
+            const float st = 0.34f + 0.28f * (float)s;
+            const Vector3 sOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
+            const float side = (s == 1) ? -1.0f : 1.0f;
+            const float sAng = ang + side * (0.64f + Tree_NextRand(rng) * 0.32f);
+            const float sReach = reach * (0.46f - 0.05f * (float)s);
+            const float sLift = (lowerTier ? 0.52f : 0.72f) + Tree_NextRand(rng) * 0.28f;
+            float ssa, sca;
+            Nature_FastSinCos(sAng, &ssa, &sca);
+            const Vector3 sMid = {sOrig.x + sca * sReach * 0.52f, sOrig.y + sLift * 0.70f, sOrig.z + ssa * sReach * 0.52f};
+            const Vector3 sTip = {sOrig.x + sca * sReach, sOrig.y + sLift, sOrig.z + ssa * sReach};
+            const float r2Base = fmaxf(0.024f, r1Base * 0.46f * (1.0f - st * 0.30f));
             Tree_BuildCurvedLimb(b, sk, sOrig, sMid, sTip, r2Base, 0.010f, (lod == 0) ? 3 : 2, 4,
                                  barkB, barkB, 0.44f, 0.72f, 0.68f, 0.92f, 2, macroLobeIdx, lowerTier ? 0.62f : 0.88f);
 
-            // Order 3 fine crooked terminal peach shoots (visible when bare/dry!)
             if (lod == 0)
             {
                 for (int tw = 0; tw < 2; tw++)
                 {
-                    float twT = 0.50f + 0.42f * (float)tw;
-                    Vector3 twOrig = Tree_EvalQuadBezier(sOrig, sMid, sTip, twT);
-                    float twAng = sAng + ((tw == 0) ? 0.58f : -0.58f);
-                    float twLen = sReach * 0.44f;
-                    Vector3 twMid = {twOrig.x + cosf(twAng) * twLen * 0.5f, twOrig.y + 0.22f, twOrig.z + sinf(twAng) * twLen * 0.5f};
-                    Vector3 twTip = {twOrig.x + cosf(twAng) * twLen, twOrig.y + 0.34f, twOrig.z + sinf(twAng) * twLen};
+                    const float twT = 0.50f + 0.42f * (float)tw;
+                    const Vector3 twOrig = Tree_EvalQuadBezier(sOrig, sMid, sTip, twT);
+                    const float twAng = sAng + ((tw == 0) ? 0.58f : -0.58f);
+                    const float twLen = sReach * 0.44f;
+                    float tsa, tca;
+                    Nature_FastSinCos(twAng, &tsa, &tca);
+                    const Vector3 twMid = {twOrig.x + tca * twLen * 0.5f, twOrig.y + 0.22f, twOrig.z + tsa * twLen * 0.5f};
+                    const Vector3 twTip = {twOrig.x + tca * twLen, twOrig.y + 0.34f, twOrig.z + tsa * twLen};
                     Tree_BuildCurvedLimb(b, NULL, twOrig, twMid, twTip, fmaxf(0.012f, r2Base * 0.46f), 0.005f,
                                          2, 3, barkB, barkB, 0.62f, 0.80f, 0.86f, 1.0f, 3, macroLobeIdx, 0.75f);
                 }
             }
 
-            // Lush blossom puff seated over each secondary branch
             Tree_EmitBlossomPuff(b, (Vector3){sTip.x, sTip.y + 0.18f, sTip.z},
                                  lowerTier ? 1.02f : 0.96f, macroLobe,
                                  0.18f + 0.74f * Tree_NextRand(rng), 0.86f, lod, rng);
         }
     }
 
-    // Asymmetric upper-crown blossom billows (closes the top dome smoothly for top-down isometric view!)
-    Vector3 topP = spine[rings - 1];
+    const Vector3 topP = spine[rings - 1];
     Tree_EmitBlossomPuff(b, (Vector3){topP.x + 0.25f, topP.y + 2.05f, topP.z + 0.15f},
                          1.32f, macroLobe, 0.14f, 0.90f, lod, rng);
     Tree_EmitBlossomPuff(b, (Vector3){topP.x - 0.65f, topP.y + 1.65f, topP.z - 0.45f},
@@ -1575,24 +1756,23 @@ static void Tree_BuildPeachBlossom(TreeMeshBuilder *b, TreeSkeleton *sk, int lod
 
 static void Tree_BuildAlpineConifer(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeArchetype archetype, int lod, unsigned int *rng)
 {
-    bool isSlim = (archetype == MAP_TREE_COLUMNAR_TAIGA_SPRUCE);
-    bool isBroad = (archetype == MAP_TREE_OLD_GROWTH_FIR);
-    int cell = isSlim ? TREE_CELL_CEDAR : TREE_CELL_SPRUCE;
-    int trunkSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
-    int boughSides = (lod == 0) ? 5 : 4;
+    const bool isSlim = (archetype == MAP_TREE_COLUMNAR_TAIGA_SPRUCE);
+    const bool isBroad = (archetype == MAP_TREE_OLD_GROWTH_FIR);
+    const int cell = isSlim ? TREE_CELL_CEDAR : TREE_CELL_SPRUCE;
+    const int trunkSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
+    const int boughSides = (lod == 0) ? 5 : 4;
 
-    Color barkA = {54, 40, 30, 255};
-    Color barkB = {74, 58, 44, 255};
-    float H = isSlim ? 9.2f : (isBroad ? 8.2f : 8.6f);
-    float baseR = isSlim ? 0.24f : (isBroad ? 0.36f : 0.30f);
+    const Color barkA = {54, 40, 30, 255};
+    const Color barkB = {74, 58, 44, 255};
+    const float H = isSlim ? 9.2f : (isBroad ? 8.2f : 8.6f);
+    const float baseR = isSlim ? 0.24f : (isBroad ? 0.36f : 0.30f);
 
-    // Stage 1: Continuous parallel-transport trunk + 4 root buttresses + internal downward bough sticks
-    int trunkRings = (lod == 0) ? 9 : 6;
+    const int trunkRings = (lod == 0) ? 9 : 6;
     Vector3 trunkPts[10];
     float trunkR[10];
     for (int i = 0; i < trunkRings; i++)
     {
-        float t = (float)i / (float)(trunkRings - 1);
+        const float t = (float)i / (float)(trunkRings - 1);
         trunkPts[i] = (Vector3){sinf(t * 2.3f) * 0.09f, -0.25f + t * (H + 0.15f), cosf(t * 1.9f) * 0.07f - 0.07f};
         trunkR[i] = baseR * (1.0f - t * 0.93f);
     }
@@ -1603,66 +1783,71 @@ static void Tree_BuildAlpineConifer(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     {
         for (int r = 0; r < 4; r++)
         {
-            float a = (float)r * (PI * 0.5f) + 0.35f;
-            Vector3 rp[3] = {
-                {cosf(a) * 0.12f, 0.58f, sinf(a) * 0.12f},
-                {cosf(a) * 0.48f, 0.12f, sinf(a) * 0.48f},
-                {cosf(a) * 0.88f, -0.24f, sinf(a) * 0.88f}
-            };
-            float rr[3] = {0.13f, 0.08f, 0.025f};
+            const float a = (float)r * (PI * 0.5f) + 0.35f;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            const Vector3 rp[3] = {
+                {ca * 0.12f, 0.58f, sa * 0.12f},
+                {ca * 0.48f, 0.12f, sa * 0.48f},
+                {ca * 0.88f, -0.24f, sa * 0.88f}};
+            const float rr[3] = {0.13f, 0.08f, 0.025f};
             Tree_SweepBranchSpline(b, rp, rr, 3, 4, barkA, barkA, 0.0f, 0.0f, 0.0f, 0.15f, 1, 0.0f, 0.0f, true);
         }
     }
 
-    // Stage 2: Conical crown lobe for alpine spruce shading (gentle normal blend preserves crisp bough snow shelves)
-    int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.0f, H * 0.48f, 0.0f},
-                                       isSlim ? 1.8f : 2.8f, H * 0.46f, isSlim ? 1.8f : 2.8f,
-                                       0.24f, cell, (Color){148, 168, 156, 255}, (Color){244, 255, 248, 255});
+    const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.0f, H * 0.48f, 0.0f},
+                                             isSlim ? 1.8f : 2.8f, H * 0.46f, isSlim ? 1.8f : 2.8f,
+                                             0.24f, cell, (Color){148, 168, 156, 255}, (Color){244, 255, 248, 255});
     const TreeCanopyLobe *lobe = &sk->lobes[lobeIdx];
 
-    int whorls = (lod == 0) ? 12 : (lod == 1 ? 8 : 5);
+    const int whorls = (lod == 0) ? 12 : (lod == 1 ? 8 : 5);
+    const float invH = 1.0f / H;
     for (int wi = 0; wi < whorls; wi++)
     {
-        float t = (float)wi / (float)(whorls - 1);
-        float y = 0.85f + t * (H - 1.65f);
-        float tx = sinf((y / H) * 2.3f) * 0.09f;
-        float tz = cosf((y / H) * 1.9f) * 0.07f - 0.07f;
-        int bCount = (lod == 2) ? 4 : (wi < 4 ? 8 : (wi < 8 ? 7 : 5));
-        float bLen = (isSlim ? 1.75f : (isBroad ? 3.05f : 2.68f)) * (1.0f - powf(t, 0.88f) * 0.76f);
-        float bWid = (isSlim ? 1.12f : (isBroad ? 1.62f : 1.46f)) * (1.0f - powf(t, 0.82f) * 0.60f);
-        float droop = 0.55f * (1.0f - t * 0.78f);
-        float pitch = -0.22f + powf(t, 1.35f) * 0.46f;
+        const float t = (float)wi / (float)(whorls - 1);
+        const float y = 0.85f + t * (H - 1.65f);
+        const float tx = sinf((y * invH) * 2.3f) * 0.09f;
+        const float tz = cosf((y * invH) * 1.9f) * 0.07f - 0.07f;
+        const int bCount = (lod == 2) ? 4 : (wi < 4 ? 8 : (wi < 8 ? 7 : 5));
+        const float bLen = (isSlim ? 1.75f : (isBroad ? 3.05f : 2.68f)) * (1.0f - powf(t, 0.88f) * 0.76f);
+        const float bWid = (isSlim ? 1.12f : (isBroad ? 1.62f : 1.46f)) * (1.0f - powf(t, 0.82f) * 0.60f);
+        const float droop = 0.55f * (1.0f - t * 0.78f);
+        const float pitch = -0.22f + powf(t, 1.35f) * 0.46f;
 
         for (int bi = 0; bi < bCount; bi++)
         {
-            float yaw = (float)bi * (2.0f * PI / (float)bCount) + (float)wi * 0.68f + (Tree_NextRand(rng) - 0.5f) * 0.24f;
-            Vector3 orig = {tx, y + (Tree_NextRand(rng) - 0.5f) * 0.14f, tz};
-            float len = bLen * (0.86f + Tree_NextRand(rng) * 0.26f);
+            const float yaw = (float)bi * (2.0f * PI / (float)bCount) + (float)wi * 0.68f + (Tree_NextRand(rng) - 0.5f) * 0.24f;
+            const Vector3 orig = {tx, y + (Tree_NextRand(rng) - 0.5f) * 0.14f, tz};
+            const float len = bLen * (0.86f + Tree_NextRand(rng) * 0.26f);
 
-            // Real curved downward-arcing woody bough underneath (visible when dryness -> 1.0!)
             if (lod == 0 && (bi & 1) == 0 && wi < whorls - 2)
             {
-                Vector3 bMid = {orig.x + sinf(yaw) * len * 0.40f, orig.y - droop * 0.48f, orig.z + cosf(yaw) * len * 0.40f};
-                Vector3 bTip = {orig.x + sinf(yaw) * len * 0.74f, orig.y - droop * 0.52f + 0.06f, orig.z + cosf(yaw) * len * 0.74f};
+                float sy, cy;
+                Nature_FastSinCos(yaw, &sy, &cy);
+                const Vector3 bMid = {orig.x + sy * len * 0.40f, orig.y - droop * 0.48f, orig.z + cy * len * 0.40f};
+                const Vector3 bTip = {orig.x + sy * len * 0.74f, orig.y - droop * 0.52f + 0.06f, orig.z + cy * len * 0.74f};
                 Tree_BuildCurvedLimb(b, NULL, orig, bMid, bTip, 0.055f * (1.0f - t * 0.62f), 0.012f,
                                      3, boughSides, barkA, barkB, 0.18f + t * 0.18f, 0.42f + t * 0.25f,
                                      0.2f + t * 0.5f, 0.6f + t * 0.35f, 1, lobeIdx, t);
             }
 
-            float tv = 0.88f + Tree_NextRand(rng) * 0.20f;
-            Color tintMod = {(unsigned char)(240.0f * tv), (unsigned char)(255.0f * tv), (unsigned char)(245.0f * tv), 255};
-            float rank = fminf(0.96f, fmaxf(0.04f, 0.20f + 0.65f * t + (Tree_NextRand(rng) - 0.5f) * 0.24f));
+            const float tv = 0.88f + Tree_NextRand(rng) * 0.20f;
+            const Color tintMod = {
+                (unsigned char)fminf(255.0f, 240.0f * tv),
+                (unsigned char)fminf(255.0f, 255.0f * tv),
+                (unsigned char)fminf(255.0f, 245.0f * tv),
+                255};
+            const float rank = fminf(0.96f, fmaxf(0.04f, 0.20f + 0.65f * t + (Tree_NextRand(rng) - 0.5f) * 0.24f));
             Tree_EmitConiferBough(b, (Vector3){orig.x, orig.y + 0.06f, orig.z}, yaw, pitch,
                                   len, bWid * (0.88f + Tree_NextRand(rng) * 0.22f), droop,
                                   lobe, rank, tintMod, 0.35f + t * 0.60f, lod, rng);
         }
     }
 
-    // Sharp natural conifer apex (6 upright terminal needle shoots)
-    Vector3 apex = {sinf(2.3f) * 0.09f, H - 0.95f, cosf(1.9f) * 0.07f - 0.07f};
+    const Vector3 apex = {sinf(2.3f) * 0.09f, H - 0.95f, cosf(1.9f) * 0.07f - 0.07f};
     for (int i = 0; i < 6; i++)
     {
-        float yaw = (float)i * (PI / 3.0f) + 0.3f;
+        const float yaw = (float)i * (PI / 3.0f) + 0.3f;
         Tree_EmitSprigCard(b, (Vector3){apex.x, apex.y + (float)(i & 1) * 0.24f, apex.z},
                            yaw, -1.12f, 0.0f, 0.82f, 0.40f, 0.05f, 0.08f,
                            lobe, 0.18f + 0.12f * (float)i, 0.95f, 1, WHITE);
@@ -1671,119 +1856,116 @@ static void Tree_BuildAlpineConifer(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
 
 static void Tree_BuildBonsaiPine(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeArchetype archetype, int lod, unsigned int *rng)
 {
-    // Stage 1: Smooth S-swept gnarled Huangshan / Coastal / Mountain Pine trunk + 3-order bonsai boughs
-    bool isSnow = (archetype == MAP_TREE_GNARLED_MOUNTAIN_PINE);
-    bool isCoastal = (archetype == MAP_TREE_COASTAL_PINE);
-    int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
-    int boughSides = (lod == 0) ? 5 : 4;
+    const bool isSnow = (archetype == MAP_TREE_GNARLED_MOUNTAIN_PINE);
+    const bool isCoastal = (archetype == MAP_TREE_COASTAL_PINE);
+    const int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
+    const int boughSides = (lod == 0) ? 5 : 4;
 
-    Color barkA = isSnow ? (Color){66, 56, 48, 255} : (Color){78, 54, 40, 255};
-    Color barkB = isSnow ? (Color){102, 88, 78, 255} : (Color){114, 82, 58, 255};
-    Color padCore = isSnow ? (Color){58, 86, 68, 255} : (Color){62, 98, 58, 255};
-    Color padTip  = isSnow ? (Color){178, 206, 188, 255} : (Color){174, 212, 138, 255};
+    const Color barkA = isSnow ? (Color){66, 56, 48, 255} : (Color){78, 54, 40, 255};
+    const Color barkB = isSnow ? (Color){102, 88, 78, 255} : (Color){114, 82, 58, 255};
+    const Color padCore = isSnow ? (Color){58, 86, 68, 255} : (Color){62, 98, 58, 255};
+    const Color padTip = isSnow ? (Color){178, 206, 188, 255} : (Color){174, 212, 138, 255};
 
-    float lean = isCoastal ? 1.55f : (isSnow ? 0.88f : 1.12f);
-    float H = isCoastal ? 5.6f : 6.4f;
-    int rings = (lod == 0) ? 11 : 7;
+    const float lean = isCoastal ? 1.55f : (isSnow ? 0.88f : 1.12f);
+    const float H = isCoastal ? 5.6f : 6.4f;
+    const int rings = (lod == 0) ? 11 : 7;
     Vector3 spine[12];
     float spineR[12];
     for (int i = 0; i < rings; i++)
     {
-        float t = (float)i / (float)(rings - 1);
-        float sx = -0.32f + lean * (1.35f * t + 0.44f * sinf(t * PI * 1.65f));
-        float sz = 0.24f * sinf(t * PI * 2.0f + 0.4f);
+        const float t = (float)i / (float)(rings - 1);
+        const float sx = -0.32f + lean * (1.35f * t + 0.44f * sinf(t * PI * 1.65f));
+        const float sz = 0.24f * sinf(t * PI * 2.0f + 0.4f);
         spine[i] = (Vector3){sx, -0.25f + t * (H + 0.25f), sz};
         spineR[i] = 0.38f * powf(1.0f - t * 0.84f, 0.90f);
     }
     Tree_SweepBranchSpline(b, spine, spineR, rings, trunkSides, barkA, barkB,
                            0.0f, 0.36f, 0.0f, 0.72f, 0, 0.62f, 5.0f, true);
 
-    // 4 smooth hugging surface root buttresses
     if (lod <= 1)
     {
         for (int r = 0; r < 4; r++)
         {
-            float a = (float)r * (PI * 0.5f) + 0.45f;
-            Vector3 rp[4] = {
-                {spine[0].x + cosf(a) * 0.14f, 0.36f, spine[0].z + sinf(a) * 0.14f},
-                {spine[0].x + cosf(a) * 0.42f, 0.12f, spine[0].z + sinf(a) * 0.42f},
-                {spine[0].x + cosf(a) * 0.72f, -0.06f, spine[0].z + sinf(a) * 0.72f},
-                {spine[0].x + cosf(a) * 0.98f, -0.32f, spine[0].z + sinf(a) * 0.98f}
-            };
-            float rr[4] = {0.16f, 0.11f, 0.065f, 0.025f};
+            const float a = (float)r * (PI * 0.5f) + 0.45f;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            const Vector3 rp[4] = {
+                {spine[0].x + ca * 0.14f, 0.36f, spine[0].z + sa * 0.14f},
+                {spine[0].x + ca * 0.42f, 0.12f, spine[0].z + sa * 0.42f},
+                {spine[0].x + ca * 0.72f, -0.06f, spine[0].z + sa * 0.72f},
+                {spine[0].x + ca * 0.98f, -0.32f, spine[0].z + sa * 0.98f}};
+            const float rr[4] = {0.16f, 0.11f, 0.065f, 0.025f};
             Tree_SweepBranchSpline(b, rp, rr, 4, 5, barkA, barkA, 0.0f, 0.0f, 0.0f, 0.14f, 1, 0.0f, 0.0f, true);
         }
     }
 
-    // 6 cantilevered asymmetrical scaffold boughs -> crooked secondary elbows -> terminal twig forks
-    int boughCount = (lod == 2) ? 4 : 6;
+    const int boughCount = (lod == 2) ? 4 : 6;
     for (int bi = 0; bi < boughCount; bi++)
     {
-        float frac = (float)bi / (float)(boughCount - 1);
-        float tTrunk = 0.34f + frac * 0.62f;
+        const float frac = (float)bi / (float)(boughCount - 1);
+        const float tTrunk = 0.34f + frac * 0.62f;
         int idx0 = (int)(tTrunk * (float)(rings - 1));
-        if (idx0 >= rings - 1) idx0 = rings - 2;
-        float subT = tTrunk * (float)(rings - 1) - (float)idx0;
-        Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
-        float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
+        if (idx0 >= rings - 1)
+            idx0 = rings - 2;
+        const float subT = tTrunk * (float)(rings - 1) - (float)idx0;
+        const Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
+        const float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
 
-        float ang = isCoastal
-                        ? (-0.55f + (float)bi * 0.42f + (Tree_NextRand(rng) - 0.5f) * 0.25f)
-                        : ((float)bi * 2.28f + 0.35f + (Tree_NextRand(rng) - 0.5f) * 0.22f);
-        float reach = (2.65f - frac * 0.95f) * (0.90f + Tree_NextRand(rng) * 0.22f);
-        Vector3 dir = {cosf(ang), 0.0f, sinf(ang)};
-        // Classic Huangshan pine elbow: dips slightly outward, then sweeps gently upward at pad tip
-        Vector3 mid = {orig.x + dir.x * reach * 0.52f, orig.y - 0.16f + frac * 0.22f, orig.z + dir.z * reach * 0.52f};
-        Vector3 tip = {orig.x + dir.x * reach, orig.y + 0.34f + frac * 0.28f, orig.z + dir.z * reach};
+        const float ang = isCoastal
+                              ? (-0.55f + (float)bi * 0.42f + (Tree_NextRand(rng) - 0.5f) * 0.25f)
+                              : ((float)bi * 2.28f + 0.35f + (Tree_NextRand(rng) - 0.5f) * 0.22f);
+        const float reach = (2.65f - frac * 0.95f) * (0.90f + Tree_NextRand(rng) * 0.22f);
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const Vector3 mid = {orig.x + ca * reach * 0.52f, orig.y - 0.16f + frac * 0.22f, orig.z + sa * reach * 0.52f};
+        const Vector3 tip = {orig.x + ca * reach, orig.y + 0.34f + frac * 0.28f, orig.z + sa * reach};
 
-        float rB0 = fmaxf(0.065f, rParent * 0.62f);
-        float rB1 = rB0 * 0.34f;
-        int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){tip.x, tip.y + 0.22f, tip.z},
-                                           1.35f - frac * 0.22f, 0.48f, 1.35f - frac * 0.22f,
-                                           0.74f, TREE_CELL_PINE_ROSETTE, padCore, padTip);
+        const float rB0 = fmaxf(0.065f, rParent * 0.62f);
+        const float rB1 = rB0 * 0.34f;
+        const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){tip.x, tip.y + 0.22f, tip.z},
+                                                 1.35f - frac * 0.22f, 0.48f, 1.35f - frac * 0.22f,
+                                                 0.74f, TREE_CELL_PINE_ROSETTE, padCore, padTip);
 
         Tree_BuildCurvedLimb(b, sk, orig, mid, tip, rB0, rB1, (lod == 0) ? 5 : 3, boughSides,
                              barkA, barkB, 0.22f + frac * 0.14f, 0.52f + frac * 0.22f,
                              0.42f, 0.82f, 1, lobeIdx, 0.40f + frac * 0.58f);
 
-        // Order 2 crooked bonsai sub-boughs flanking the pad
-        int subForks = (lod == 0) ? 3 : (lod == 1 ? 2 : 0);
+        const int subForks = (lod == 0) ? 3 : (lod == 1 ? 2 : 0);
         for (int sf = 0; sf < subForks; sf++)
         {
-            float st = 0.42f + 0.32f * (float)sf;
-            Vector3 fOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
-            float fAng = ang + ((sf & 1) ? 0.72f : -0.72f) + (Tree_NextRand(rng) - 0.5f) * 0.22f;
-            float fReach = reach * (0.44f - 0.06f * (float)sf);
-            Vector3 fMid = {fOrig.x + cosf(fAng) * fReach * 0.55f, fOrig.y + 0.08f, fOrig.z + sinf(fAng) * fReach * 0.55f};
-            Vector3 fTip = {fOrig.x + cosf(fAng) * fReach, fOrig.y + 0.32f, fOrig.z + sinf(fAng) * fReach};
+            const float st = 0.42f + 0.32f * (float)sf;
+            const Vector3 fOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
+            const float fAng = ang + ((sf & 1) ? 0.72f : -0.72f) + (Tree_NextRand(rng) - 0.5f) * 0.22f;
+            const float fReach = reach * (0.44f - 0.06f * (float)sf);
+            float fsa, fca;
+            Nature_FastSinCos(fAng, &fsa, &fca);
+            const Vector3 fMid = {fOrig.x + fca * fReach * 0.55f, fOrig.y + 0.08f, fOrig.z + fsa * fReach * 0.55f};
+            const Vector3 fTip = {fOrig.x + fca * fReach, fOrig.y + 0.32f, fOrig.z + fsa * fReach};
             Tree_BuildCurvedLimb(b, sk, fOrig, fMid, fTip, rB0 * 0.48f, 0.016f, 3, 4,
                                  barkB, barkB, 0.40f, 0.66f, 0.65f, 0.94f, 2, lobeIdx, 0.45f + frac * 0.52f);
         }
     }
 
-    // Crown apex pad
-    Vector3 apex = spine[rings - 1];
-    int apexLobe = TreeSkeleton_AddLobe(sk, (Vector3){apex.x + 0.25f, apex.y + 0.32f, apex.z},
-                                        1.42f, 0.52f, 1.42f, 0.76f, TREE_CELL_PINE_ROSETTE, padCore, padTip);
+    const Vector3 apex = spine[rings - 1];
+    const int apexLobe = TreeSkeleton_AddLobe(sk, (Vector3){apex.x + 0.25f, apex.y + 0.32f, apex.z},
+                                              1.42f, 0.52f, 1.42f, 0.76f, TREE_CELL_PINE_ROSETTE, padCore, padTip);
     TreeSkeleton_AddAnchor(sk, (Vector3){apex.x + 0.18f, apex.y + 0.14f, apex.z}, (Vector3){0.2f, 1.0f, 0.0f}, 0.03f, 0.98f, 0.72f, 2, apexLobe);
 
-    // Stage 2 & 3: Populate each horizontal pine cloud pad with lush 3D star-fascicle rosettes
     for (int ai = 0; ai < sk->anchorCount; ai++)
     {
         const TreeTwigAnchor *a = &sk->anchors[ai];
         const TreeCanopyLobe *lobe = &sk->lobes[a->lobeGroup];
-        int rosettes = (lod == 0) ? 6 : (lod == 1 ? 3 : 2);
+        const int rosettes = (lod == 0) ? 6 : (lod == 1 ? 3 : 2);
         for (int r = 0; r < rosettes; r++)
         {
-            float yaw = (float)r * (2.0f * PI / (float)rosettes) + (float)ai * 0.9f + (Tree_NextRand(rng) - 0.5f) * 0.35f;
-            float pitch = -0.20f - Tree_NextRand(rng) * 0.24f; // Gently domed cushion, never flat pancake!
-            float roll = ((r & 1) ? 0.32f : -0.32f) + (Tree_NextRand(rng) - 0.5f) * 0.18f;
-            Vector3 orig = {
+            const float yaw = (float)r * (2.0f * PI / (float)rosettes) + (float)ai * 0.9f + (Tree_NextRand(rng) - 0.5f) * 0.35f;
+            const float pitch = -0.20f - Tree_NextRand(rng) * 0.24f;
+            const float roll = ((r & 1) ? 0.32f : -0.32f) + (Tree_NextRand(rng) - 0.5f) * 0.18f;
+            const Vector3 orig = {
                 a->pos.x + (Tree_NextRand(rng) - 0.5f) * 0.54f,
                 a->pos.y + 0.08f + (Tree_NextRand(rng) - 0.3f) * 0.24f,
-                a->pos.z + (Tree_NextRand(rng) - 0.5f) * 0.54f
-            };
-            float rank = fminf(0.98f, fmaxf(0.04f, 0.15f + 0.75f * Tree_NextRand(rng)));
+                a->pos.z + (Tree_NextRand(rng) - 0.5f) * 0.54f};
+            const float rank = fminf(0.98f, fmaxf(0.04f, 0.15f + 0.75f * Tree_NextRand(rng)));
             Tree_EmitSprigCard(b, orig, yaw, pitch, roll,
                                1.06f + Tree_NextRand(rng) * 0.30f, 0.98f + Tree_NextRand(rng) * 0.26f,
                                0.16f, 0.22f, lobe, rank, fminf(0.95f, a->compliance + 0.22f),
@@ -1794,101 +1976,94 @@ static void Tree_BuildBonsaiPine(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeAr
 
 static void Tree_BuildBambooGrove(TreeMeshBuilder *b, TreeSkeleton *sk, int lod, unsigned int *rng)
 {
-    // Stage 1: 5-6 gracefully cantilevered bamboo culms with raised nodal rings + alternating nodal side-twigs
-    int culmSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
-    Color culmBase  = {44, 78, 36, 255};
-    Color culmUpper = {86, 134, 58, 255};
-    Color nodeRing  = {34, 58, 26, 255};
-    // Deep cool bamboo-jade interior to natural sunlit jade tip (harmonizes with culms, no neon-lime!)
-    Color leafCore  = {36, 74, 38, 255};
-    Color leafTip   = {108, 158, 72, 255};
+    const int culmSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
+    const Color culmBase = {44, 78, 36, 255};
+    const Color culmUpper = {86, 134, 58, 255};
+    const Color nodeRing = {34, 58, 26, 255};
+    const Color leafCore = {36, 74, 38, 255};
+    const Color leafTip = {108, 158, 72, 255};
 
-    int culms = (lod == 2) ? 3 : 5;
-    const float ox[5] = {0.00f,  0.42f, -0.34f,  0.22f, -0.44f};
-    const float oz[5] = {0.00f,  0.28f,  0.36f, -0.38f, -0.22f};
-    const float hs[5] = {7.8f,   6.9f,   6.1f,   7.3f,   5.4f};
-    const float lx[5] = {0.95f, -0.82f,  0.65f,  0.72f, -0.68f};
-    const float lz[5] = {0.38f,  0.56f, -0.74f, -0.52f,  0.44f};
+    const int culms = (lod == 2) ? 3 : 5;
+    const float ox[5] = {0.00f, 0.42f, -0.34f, 0.22f, -0.44f};
+    const float oz[5] = {0.00f, 0.28f, 0.36f, -0.38f, -0.22f};
+    const float hs[5] = {7.8f, 6.9f, 6.1f, 7.3f, 5.4f};
+    const float lx[5] = {0.95f, -0.82f, 0.65f, 0.72f, -0.68f};
+    const float lz[5] = {0.38f, 0.56f, -0.74f, -0.52f, 0.44f};
 
     for (int c = 0; c < culms; c++)
     {
-        int segs = (lod == 0) ? 10 : 6;
+        const int segs = (lod == 0) ? 10 : 6;
         Vector3 pts[12];
         float rads[12];
-        float baseR = 0.086f - (float)c * 0.007f;
+        const float baseR = 0.086f - (float)c * 0.007f;
+        const float invSegs = 1.0f / (float)segs;
         for (int s = 0; s <= segs; s++)
         {
-            float t = (float)s / (float)segs;
-            // Graceful cubic whip-bow under upper foliage weight!
-            float bow = t * t * (0.45f + 0.55f * t);
+            const float t = (float)s * invSegs;
+            const float bow = t * t * (0.45f + 0.55f * t);
             pts[s] = (Vector3){
                 ox[c] + lx[c] * bow,
                 -0.18f + hs[c] * t,
-                oz[c] + lz[c] * bow
-            };
+                oz[c] + lz[c] * bow};
             rads[s] = baseR * (1.0f - t * 0.62f);
         }
         Tree_SweepBranchSpline(b, pts, rads, segs + 1, culmSides, culmBase, culmUpper,
                                0.05f, 0.85f, 0.0f, 1.0f, 0, 0.16f, 4.0f, true);
 
-        // Raised dark internode diaphragm bands
         if (lod <= 1)
         {
             for (int s = 1; s < segs; s++)
             {
-                Vector3 nPts[2] = {Vector3Lerp(pts[s - 1], pts[s], 0.94f), pts[s]};
-                float nRad[2] = {rads[s] * 1.22f, rads[s] * 1.15f};
-                float t = (float)s / (float)segs;
+                const Vector3 nPts[2] = {Vector3Lerp(pts[s - 1], pts[s], 0.94f), pts[s]};
+                const float nRad[2] = {rads[s] * 1.22f, rads[s] * 1.15f};
+                const float t = (float)s * invSegs;
                 Tree_SweepBranchSpline(b, nPts, nRad, 2, culmSides, nodeRing, nodeRing,
                                        t * 0.80f, t * 0.82f, t, t + 0.02f, 1, 0.0f, 0.0f, false);
             }
         }
 
-        // Upper-culm feathery foliage lobe
-        Vector3 lobeCtr = {ox[c] + lx[c] * 0.68f, hs[c] * 0.72f, oz[c] + lz[c] * 0.68f};
-        int lobeIdx = TreeSkeleton_AddLobe(sk, lobeCtr, 1.35f, hs[c] * 0.34f, 1.35f,
-                                           0.55f, TREE_CELL_BAMBOO_FAN, leafCore, leafTip);
+        const Vector3 lobeCtr = {ox[c] + lx[c] * 0.68f, hs[c] * 0.72f, oz[c] + lz[c] * 0.68f};
+        const int lobeIdx = TreeSkeleton_AddLobe(sk, lobeCtr, 1.35f, hs[c] * 0.34f, 1.35f,
+                                                 0.55f, TREE_CELL_BAMBOO_FAN, leafCore, leafTip);
 
-        // Real alternating nodal side-twigs on upper 58% of culm (clean bare lower bamboo stalks!)
         for (int s = 4; s <= segs; s++)
         {
-            float t = (float)s / (float)segs;
+            const float t = (float)s * invSegs;
             if (t < 0.42f)
                 continue;
-            int twigs = (lod == 0) ? 2 : 1;
+            const int twigs = (lod == 0) ? 2 : 1;
             for (int tw = 0; tw < twigs; tw++)
             {
-                float yaw = (float)c * 1.35f + (float)s * 2.15f + (float)tw * PI + (Tree_NextRand(rng) - 0.5f) * 0.35f;
-                float tLen = (0.52f + Tree_NextRand(rng) * 0.24f) * (1.12f - t * 0.36f);
-                Vector3 tMid = {pts[s].x + cosf(yaw) * tLen * 0.55f, pts[s].y + 0.14f, pts[s].z + sinf(yaw) * tLen * 0.55f};
-                Vector3 tTip = {pts[s].x + cosf(yaw) * tLen, pts[s].y + 0.04f, pts[s].z + sinf(yaw) * tLen};
+                const float yaw = (float)c * 1.35f + (float)s * 2.15f + (float)tw * PI + (Tree_NextRand(rng) - 0.5f) * 0.35f;
+                const float tLen = (0.52f + Tree_NextRand(rng) * 0.24f) * (1.12f - t * 0.36f);
+                float sy, cy;
+                Nature_FastSinCos(yaw, &sy, &cy);
+                const Vector3 tMid = {pts[s].x + cy * tLen * 0.55f, pts[s].y + 0.14f, pts[s].z + sy * tLen * 0.55f};
+                const Vector3 tTip = {pts[s].x + cy * tLen, pts[s].y + 0.04f, pts[s].z + sy * tLen};
                 if (lod == 0)
                 {
                     Tree_BuildCurvedLimb(b, NULL, pts[s], tMid, tTip, 0.018f, 0.007f, 2, 4,
                                          nodeRing, culmUpper, t * 0.78f, fminf(0.95f, t * 0.90f),
                                          t, fminf(1.0f, t + 0.12f), 2, lobeIdx, t);
                 }
-                // Anchor foliage right at mid-twig (never floating detached past the twig tip!)
                 TreeSkeleton_AddAnchor(sk, Vector3Lerp(pts[s], tTip, 0.42f), Vector3Subtract(tTip, pts[s]),
                                        0.012f, t, fminf(0.95f, t * 0.88f), 2, lobeIdx);
             }
         }
     }
 
-    // Stage 2 & 3: Attach cascading, outward-drooping slender bamboo sprays directly from nodal twigs
     for (int ai = 0; ai < sk->anchorCount; ai++)
     {
         const TreeTwigAnchor *a = &sk->anchors[ai];
         const TreeCanopyLobe *lobe = &sk->lobes[a->lobeGroup];
-        float baseYaw = atan2f(a->dir.x, a->dir.z);
-        int sprays = (lod == 0) ? 2 : 1;
+        const float baseYaw = atan2f(a->dir.x, a->dir.z);
+        const int sprays = (lod == 0) ? 2 : 1;
         for (int f = 0; f < sprays; f++)
         {
-            float yaw = baseYaw + ((f == 0) ? 0.28f : -0.32f) + (Tree_NextRand(rng) - 0.5f) * 0.30f;
-            // Positive pitch + graceful droop makes bamboo leaves cascade downward like real weeping bamboo shoots
-            float pitch = 0.12f + (float)f * 0.26f + (Tree_NextRand(rng) - 0.5f) * 0.18f;
-            float roll = ((f & 1) ? 0.48f : -0.48f) + (Tree_NextRand(rng) - 0.5f) * 0.18f;
-            float rank = fminf(0.97f, fmaxf(0.04f, 0.12f + 0.80f * Tree_NextRand(rng)));
+            const float yaw = baseYaw + ((f == 0) ? 0.28f : -0.32f) + (Tree_NextRand(rng) - 0.5f) * 0.30f;
+            const float pitch = 0.12f + (float)f * 0.26f + (Tree_NextRand(rng) - 0.5f) * 0.18f;
+            const float roll = ((f & 1) ? 0.48f : -0.48f) + (Tree_NextRand(rng) - 0.5f) * 0.18f;
+            const float rank = fminf(0.97f, fmaxf(0.04f, 0.12f + 0.80f * Tree_NextRand(rng)));
             Tree_EmitSprigCard(b, a->pos, yaw, pitch, roll,
                                1.08f + Tree_NextRand(rng) * 0.24f, 0.72f + Tree_NextRand(rng) * 0.18f,
                                0.38f, 0.16f, lobe, rank, fminf(0.98f, a->compliance + 0.12f),
@@ -1899,23 +2074,21 @@ static void Tree_BuildBambooGrove(TreeMeshBuilder *b, TreeSkeleton *sk, int lod,
 
 static void Tree_BuildWeepingWillow(TreeMeshBuilder *b, TreeSkeleton *sk, int lod, unsigned int *rng)
 {
-    int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
-    int boughSides = (lod == 0) ? 5 : 4;
-    Color barkA = {62, 50, 38, 255};
-    Color barkB = {88, 72, 54, 255};
-    Color leafCore = {68, 114, 48, 255};
-    Color leafTip  = {166, 214, 102, 255};
+    const int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
+    const int boughSides = (lod == 0) ? 5 : 4;
+    const Color barkA = {62, 50, 38, 255};
+    const Color barkB = {88, 72, 54, 255};
+    const Color leafCore = {68, 114, 48, 255};
+    const Color leafTip = {166, 214, 102, 255};
 
-    // Stage 1: Leaning furrowed trunk + buttress roots -> 6 overarching scaffold boughs -> crown ribs
-    Vector3 trunkPts[6] = {
+    const Vector3 trunkPts[6] = {
         {0.00f, -0.25f, 0.00f},
-        {0.10f,  0.48f, 0.06f},
-        {0.24f,  1.22f, 0.14f},
-        {0.40f,  1.95f, 0.20f},
-        {0.52f,  2.65f, 0.24f},
-        {0.58f,  3.18f, 0.26f}
-    };
-    float trunkR[6] = {0.46f, 0.39f, 0.34f, 0.30f, 0.25f, 0.18f};
+        {0.10f, 0.48f, 0.06f},
+        {0.24f, 1.22f, 0.14f},
+        {0.40f, 1.95f, 0.20f},
+        {0.52f, 2.65f, 0.24f},
+        {0.58f, 3.18f, 0.26f}};
+    const float trunkR[6] = {0.46f, 0.39f, 0.34f, 0.30f, 0.25f, 0.18f};
     Tree_SweepBranchSpline(b, trunkPts, trunkR, 6, trunkSides, barkA, barkB,
                            0.0f, 0.28f, 0.0f, 0.55f, 0, 0.58f, 6.0f, true);
 
@@ -1923,223 +2096,217 @@ static void Tree_BuildWeepingWillow(TreeMeshBuilder *b, TreeSkeleton *sk, int lo
     {
         for (int r = 0; r < 4; r++)
         {
-            float a = (float)r * (PI * 0.5f) + 0.25f;
-            Vector3 rp[3] = {
-                {cosf(a) * 0.22f, 0.55f, sinf(a) * 0.22f},
-                {cosf(a) * 0.68f, 0.08f, sinf(a) * 0.68f},
-                {cosf(a) * 1.18f, -0.26f, sinf(a) * 1.18f}
-            };
-            float rr[3] = {0.16f, 0.09f, 0.025f};
+            const float a = (float)r * (PI * 0.5f) + 0.25f;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            const Vector3 rp[3] = {
+                {ca * 0.22f, 0.55f, sa * 0.22f},
+                {ca * 0.68f, 0.08f, sa * 0.68f},
+                {ca * 1.18f, -0.26f, sa * 1.18f}};
+            const float rr[3] = {0.16f, 0.09f, 0.025f};
             Tree_SweepBranchSpline(b, rp, rr, 3, 4, barkA, barkA, 0.0f, 0.0f, 0.0f, 0.14f, 1, 0.0f, 0.0f, true);
         }
     }
 
-    int crownLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.55f, 4.35f, 0.25f},
-                                            3.35f, 2.15f, 3.35f, 0.68f, TREE_CELL_WILLOW_WHIP, leafCore, leafTip);
-    int capLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.55f, 4.95f, 0.25f},
-                                          2.65f, 1.35f, 2.65f, 0.78f, TREE_CELL_OAK_BROADLEAF, leafCore, leafTip);
+    const int crownLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.55f, 4.35f, 0.25f},
+                                                  3.35f, 2.15f, 3.35f, 0.68f, TREE_CELL_WILLOW_WHIP, leafCore, leafTip);
+    const int capLobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){0.55f, 4.95f, 0.25f},
+                                                2.65f, 1.35f, 2.65f, 0.78f, TREE_CELL_OAK_BROADLEAF, leafCore, leafTip);
 
-    int boughs = (lod == 2) ? 4 : 6;
+    const int boughs = (lod == 2) ? 4 : 6;
     for (int i = 0; i < boughs; i++)
     {
-        float ang = (float)i * (2.0f * PI / (float)boughs) + 0.30f;
-        float reach = 2.65f + Tree_NextRand(rng) * 0.85f;
-        Vector3 dir = {cosf(ang), 0.0f, sinf(ang)};
-        Vector3 orig = trunkPts[4];
-        Vector3 mid = {orig.x + dir.x * reach * 0.52f, orig.y + 1.85f, orig.z + dir.z * reach * 0.52f};
-        Vector3 tip = {orig.x + dir.x * reach, orig.y + 1.15f, orig.z + dir.z * reach};
+        const float ang = (float)i * (2.0f * PI / (float)boughs) + 0.30f;
+        const float reach = 2.65f + Tree_NextRand(rng) * 0.85f;
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const Vector3 orig = trunkPts[4];
+        const Vector3 mid = {orig.x + ca * reach * 0.52f, orig.y + 1.85f, orig.z + sa * reach * 0.52f};
+        const Vector3 tip = {orig.x + ca * reach, orig.y + 1.15f, orig.z + sa * reach};
         Tree_BuildCurvedLimb(b, sk, orig, mid, tip, 0.16f, 0.045f, (lod == 0) ? 5 : 3, boughSides,
                              barkA, barkB, 0.28f, 0.66f, 0.50f, 0.88f, 1, crownLobeIdx, 0.72f);
 
-        // Secondary flanking crown ribs + upper dome sprigs (eliminates bald top-down spider!)
         if (lod <= 1)
         {
             for (int sd = -1; sd <= 1; sd += 2)
             {
-                float fAng = ang + (float)sd * 0.46f;
-                Vector3 fOrig = Tree_EvalQuadBezier(orig, mid, tip, 0.48f);
-                Vector3 fMid = {fOrig.x + cosf(fAng) * 0.95f, fOrig.y + 0.55f, fOrig.z + sinf(fAng) * 0.95f};
-                Vector3 fTip = {fOrig.x + cosf(fAng) * 1.65f, fOrig.y - 0.12f, fOrig.z + sinf(fAng) * 1.65f};
+                const float fAng = ang + (float)sd * 0.46f;
+                float fsa, fca;
+                Nature_FastSinCos(fAng, &fsa, &fca);
+                const Vector3 fOrig = Tree_EvalQuadBezier(orig, mid, tip, 0.48f);
+                const Vector3 fMid = {fOrig.x + fca * 0.95f, fOrig.y + 0.55f, fOrig.z + fsa * 0.95f};
+                const Vector3 fTip = {fOrig.x + fca * 1.65f, fOrig.y - 0.12f, fOrig.z + fsa * 1.65f};
                 Tree_BuildCurvedLimb(b, sk, fOrig, fMid, fTip, 0.075f, 0.018f, 3, 4,
                                      barkB, barkB, 0.48f, 0.76f, 0.72f, 0.96f, 2, crownLobeIdx, 0.78f);
             }
         }
 
-        // Upper dome foliage cap (Cell 4 broadleaf tufts so isometric top-down view is lush!)
         Tree_EmitVolumetricSprigTuft(b, (Vector3){mid.x, mid.y + 0.25f, mid.z}, ang,
                                      1.15f, 1.05f, 0.28f, &sk->lobes[capLobeIdx],
                                      0.20f + 0.50f * Tree_NextRand(rng), 0.74f, lod, rng);
 
-        // Cascading weeping willow curtains (Cell 7) hanging along mid..tip
-        int curtains = (lod == 0) ? 7 : (lod == 1 ? 4 : 2);
+        const int curtains = (lod == 0) ? 7 : (lod == 1 ? 4 : 2);
+        const float invCurtains = (curtains > 1) ? (1.0f / (float)(curtains - 1)) : 0.0f;
         for (int c = 0; c < curtains; c++)
         {
-            float frac = 0.22f + 0.78f * ((float)c / (float)(curtains > 1 ? curtains - 1 : 1));
+            const float frac = 0.22f + 0.78f * ((float)c * invCurtains);
             Vector3 anc = Tree_EvalQuadBezier(orig, mid, tip, frac);
             anc.y += 0.22f;
-            float rank = fminf(0.98f, fmaxf(0.05f, 0.12f + 0.82f * Tree_NextRand(rng)));
+            const float rank = fminf(0.98f, fmaxf(0.05f, 0.12f + 0.82f * Tree_NextRand(rng)));
             Tree_EmitSprigCard(b, anc, ang + (Tree_NextRand(rng) - 0.5f) * 0.75f, 1.34f,
                                (Tree_NextRand(rng) - 0.5f) * 0.65f,
                                2.45f + Tree_NextRand(rng) * 0.95f, 0.88f, 0.12f, 0.14f,
                                &sk->lobes[crownLobeIdx], rank, 0.92f, lod == 0 ? 2 : 1, WHITE);
         }
     }
-    // Central apex cap cluster
     Tree_EmitVolumetricSprigTuft(b, (Vector3){0.55f, 4.95f, 0.25f}, 0.5f, 1.35f, 1.25f, 0.24f,
                                  &sk->lobes[capLobeIdx], 0.35f, 0.80f, lod, rng);
 }
 
 // Unified Sympodial Deciduous & Deadwood Builder:
-// Covers PEACH_BLOSSOM, MEADOW_OAK, MEADOW_BIRCH, FROSTED_BIRCH, ARID_ACACIA, FROZEN_DEADWOOD
+// Covers MEADOW_OAK, MEADOW_BIRCH, FROSTED_BIRCH, ARID_ACACIA, FROZEN_DEADWOOD
 static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeArchetype archetype, int lod, unsigned int *rng)
 {
-    bool isPeach   = (archetype == MAP_TREE_PEACH_BLOSSOM);
-    bool isBirch   = (archetype == MAP_TREE_MEADOW_BIRCH || archetype == MAP_TREE_FROSTED_BIRCH);
-    bool isFrosted = (archetype == MAP_TREE_FROSTED_BIRCH);
-    bool isAcacia  = (archetype == MAP_TREE_ARID_ACACIA);
-    bool isDead    = (archetype == MAP_TREE_FROZEN_DEADWOOD);
+    const bool isPeach = (archetype == MAP_TREE_PEACH_BLOSSOM);
+    const bool isBirch = (archetype == MAP_TREE_MEADOW_BIRCH || archetype == MAP_TREE_FROSTED_BIRCH);
+    const bool isFrosted = (archetype == MAP_TREE_FROSTED_BIRCH);
+    const bool isAcacia = (archetype == MAP_TREE_ARID_ACACIA);
+    const bool isDead = (archetype == MAP_TREE_FROZEN_DEADWOOD);
 
-    int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
-    int boughSides = (lod == 0) ? 5 : 4;
+    const int trunkSides = (lod == 0) ? 8 : (lod == 1 ? 6 : 4);
+    const int boughSides = (lod == 0) ? 5 : 4;
 
-    Color barkA = isBirch ? (Color){204, 202, 196, 255}
-                : (isDead ? (Color){62, 58, 55, 255}
-                : (isPeach ? (Color){58, 38, 36, 255}
-                : (isAcacia ? (Color){78, 64, 48, 255} : (Color){68, 50, 38, 255})));
-    Color barkB = isBirch ? (Color){238, 236, 230, 255}
-                : (isDead ? (Color){98, 92, 86, 255}
-                : (isPeach ? (Color){84, 56, 52, 255}
-                : (isAcacia ? (Color){106, 88, 66, 255} : (Color){96, 72, 52, 255})));
+    const Color barkA = isBirch ? (Color){204, 202, 196, 255}
+                                : (isDead ? (Color){62, 58, 55, 255}
+                                          : (isPeach ? (Color){58, 38, 36, 255}
+                                                     : (isAcacia ? (Color){78, 64, 48, 255} : (Color){68, 50, 38, 255})));
+    const Color barkB = isBirch ? (Color){238, 236, 230, 255}
+                                : (isDead ? (Color){98, 92, 86, 255}
+                                          : (isPeach ? (Color){84, 56, 52, 255}
+                                                     : (isAcacia ? (Color){106, 88, 66, 255} : (Color){96, 72, 52, 255})));
 
-    int leafCell = isPeach ? TREE_CELL_PEACH_BLOSSOM
-                 : (isBirch ? TREE_CELL_BIRCH_SPRIG
-                 : (isAcacia ? TREE_CELL_WILLOW_WHIP : TREE_CELL_OAK_BROADLEAF));
+    const int leafCell = isPeach ? TREE_CELL_PEACH_BLOSSOM
+                                 : (isBirch ? TREE_CELL_BIRCH_SPRIG
+                                            : (isAcacia ? TREE_CELL_WILLOW_WHIP : TREE_CELL_OAK_BROADLEAF));
 
-    // Rich core-to-tip botanical color ramp (deep shaded interior -> luminous sunlit crown)
-    Color colCore = isPeach   ? (Color){176, 82, 118, 255}
-                  : (isFrosted ? (Color){168, 108, 42, 255}
-                  : (isAcacia  ? (Color){84, 96, 46, 255}
-                  : (isBirch   ? (Color){66, 114, 48, 255}
-                               : (Color){44, 88, 42, 255})));
-    Color colTip  = isPeach   ? (Color){255, 206, 224, 255}
-                  : (isFrosted ? (Color){248, 194, 96, 255}
-                  : (isAcacia  ? (Color){174, 182, 92, 255}
-                  : (isBirch   ? (Color){164, 218, 104, 255}
-                               : (Color){126, 188, 82, 255})));
+    const Color colCore = isPeach ? (Color){176, 82, 118, 255}
+                                  : (isFrosted ? (Color){168, 108, 42, 255}
+                                               : (isAcacia ? (Color){84, 96, 46, 255}
+                                                           : (isBirch ? (Color){66, 114, 48, 255}
+                                                                      : (Color){44, 88, 42, 255})));
+    const Color colTip = isPeach ? (Color){255, 206, 224, 255}
+                                 : (isFrosted ? (Color){248, 194, 96, 255}
+                                              : (isAcacia ? (Color){174, 182, 92, 255}
+                                                          : (isBirch ? (Color){164, 218, 104, 255}
+                                                                     : (Color){126, 188, 82, 255})));
 
-    // Stage 1: Continuous curved trunk + flared root buttresses
-    float trunkH = isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
-    float baseR  = isBirch ? 0.22f : (isAcacia ? 0.28f : (isPeach ? 0.34f : (isDead ? 0.38f : 0.42f)));
-    int rings = (lod == 0) ? 9 : 6;
+    const float trunkH = isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
+    const float baseR = isBirch ? 0.22f : (isAcacia ? 0.28f : (isPeach ? 0.34f : (isDead ? 0.38f : 0.42f)));
+    const int rings = (lod == 0) ? 9 : 6;
     Vector3 spine[10];
     float spineR[10];
+    const float gnarl = isPeach ? 0.38f : (isDead ? 0.44f : (isBirch ? 0.22f : 0.28f));
+    const float taperExp = isBirch ? 0.88f : 0.62f;
     for (int s = 0; s < rings; s++)
     {
-        float t = (float)s / (float)(rings - 1);
-        float gnarl = isPeach ? 0.38f : (isDead ? 0.44f : (isBirch ? 0.22f : 0.28f));
-        float sx = sinf(t * 2.5f + 0.2f) * gnarl + t * (isPeach ? 0.26f : 0.12f);
-        float sz = cosf(t * 2.1f) * gnarl * 0.72f - gnarl * 0.72f;
+        const float t = (float)s / (float)(rings - 1);
+        const float sx = sinf(t * 2.5f + 0.2f) * gnarl + t * (isPeach ? 0.26f : 0.12f);
+        const float sz = cosf(t * 2.1f) * gnarl * 0.72f - gnarl * 0.72f;
         spine[s] = (Vector3){sx, -0.25f + t * (trunkH + 0.25f), sz};
-        // Sympodial trunk tapers gently until the main fork crown, birch tapers continuously to apex
-        float taperExp = isBirch ? 0.88f : 0.62f;
         spineR[s] = baseR * powf(1.0f - t * (isBirch ? 0.86f : 0.56f), taperExp);
     }
     Tree_SweepBranchSpline(b, spine, spineR, rings, trunkSides, barkA, barkB,
                            0.0f, isBirch ? 0.36f : 0.22f, 0.0f, 0.48f, 0,
                            isBirch ? 0.34f : 0.56f, 5.0f, isBirch || isDead);
 
-    // 4 smooth surface-hugging root buttresses
     if (lod <= 1 && !isBirch)
     {
         for (int r = 0; r < 4; r++)
         {
-            float a = (float)r * (PI * 0.5f) + 0.40f + (Tree_NextRand(rng) - 0.5f) * 0.30f;
-            Vector3 rp[4] = {
-                {spine[0].x + cosf(a) * (baseR * 0.45f), 0.34f, spine[0].z + sinf(a) * (baseR * 0.45f)},
-                {spine[0].x + cosf(a) * (baseR * 1.15f), 0.12f, spine[0].z + sinf(a) * (baseR * 1.15f)},
-                {spine[0].x + cosf(a) * (baseR * 1.85f), -0.06f, spine[0].z + sinf(a) * (baseR * 1.85f)},
-                {spine[0].x + cosf(a) * (baseR * 2.45f), -0.32f, spine[0].z + sinf(a) * (baseR * 2.45f)}
-            };
-            float rr[4] = {baseR * 0.40f, baseR * 0.28f, baseR * 0.16f, 0.025f};
+            const float a = (float)r * (PI * 0.5f) + 0.40f + (Tree_NextRand(rng) - 0.5f) * 0.30f;
+            float sa, ca;
+            Nature_FastSinCos(a, &sa, &ca);
+            const Vector3 rp[4] = {
+                {spine[0].x + ca * (baseR * 0.45f), 0.34f, spine[0].z + sa * (baseR * 0.45f)},
+                {spine[0].x + ca * (baseR * 1.15f), 0.12f, spine[0].z + sa * (baseR * 1.15f)},
+                {spine[0].x + ca * (baseR * 1.85f), -0.06f, spine[0].z + sa * (baseR * 1.85f)},
+                {spine[0].x + ca * (baseR * 2.45f), -0.32f, spine[0].z + sa * (baseR * 2.45f)}};
+            const float rr[4] = {baseR * 0.40f, baseR * 0.28f, baseR * 0.16f, 0.025f};
             Tree_SweepBranchSpline(b, rp, rr, 4, 5, barkA, barkA, 0.0f, 0.0f, 0.0f, 0.14f, 1, 0.0f, 0.0f, true);
         }
     }
 
-    // Order 1 Primary Scaffold Boughs -> Order 2 Secondary Limbs -> Order 3 Terminal Crooked Twigs
-    int primaryCount = (lod == 2) ? 4 : (isBirch ? 8 : (isAcacia ? 5 : 6));
+    const int primaryCount = (lod == 2) ? 4 : (isBirch ? 8 : (isAcacia ? 5 : 6));
     for (int i = 0; i < primaryCount; i++)
     {
-        float frac = (float)i / (float)(primaryCount > 1 ? primaryCount - 1 : 1);
-        float tTrunk = isBirch ? (0.34f + frac * 0.54f) : (0.58f + frac * 0.40f);
+        const float frac = (float)i / (float)(primaryCount > 1 ? primaryCount - 1 : 1);
+        const float tTrunk = isBirch ? (0.34f + frac * 0.54f) : (0.58f + frac * 0.40f);
         int idx0 = (int)(tTrunk * (float)(rings - 1));
-        if (idx0 >= rings - 1) idx0 = rings - 2;
-        float subT = tTrunk * (float)(rings - 1) - (float)idx0;
-        Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
-        float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
+        if (idx0 >= rings - 1)
+            idx0 = rings - 2;
+        const float subT = tTrunk * (float)(rings - 1) - (float)idx0;
+        const Vector3 orig = Vector3Lerp(spine[idx0], spine[idx0 + 1], subT);
+        const float rParent = spineR[idx0] + (spineR[idx0 + 1] - spineR[idx0]) * subT;
 
-        float ang = (float)i * 2.399963f + 0.35f + (Tree_NextRand(rng) - 0.5f) * 0.26f;
-        float crownProf = sinf(0.32f + frac * 2.35f);
-        float reach = (isAcacia ? 3.15f : (isBirch ? 1.85f : (isPeach ? 2.55f : (isDead ? 2.35f : 2.85f))))
-                    * (0.64f + 0.46f * crownProf) * (0.88f + Tree_NextRand(rng) * 0.24f);
-        float lift  = (isAcacia ? 1.35f : (isBirch ? 1.85f : (isPeach ? 1.75f : (isDead ? 1.95f : 2.15f))))
-                    * (0.72f + 0.36f * (1.0f - frac * 0.35f));
+        const float ang = (float)i * 2.399963f + 0.35f + (Tree_NextRand(rng) - 0.5f) * 0.26f;
+        const float crownProf = sinf(0.32f + frac * 2.35f);
+        const float reach = (isAcacia ? 3.15f : (isBirch ? 1.85f : (isPeach ? 2.55f : (isDead ? 2.35f : 2.85f)))) * (0.64f + 0.46f * crownProf) * (0.88f + Tree_NextRand(rng) * 0.24f);
+        const float lift = (isAcacia ? 1.35f : (isBirch ? 1.85f : (isPeach ? 1.75f : (isDead ? 1.95f : 2.15f)))) * (0.72f + 0.36f * (1.0f - frac * 0.35f));
 
-        Vector3 dir = {cosf(ang), 0.0f, sinf(ang)};
-        // Arching scaffold limb with gentle phototropic upward sweep
-        Vector3 mid = {
-            orig.x + dir.x * reach * 0.50f + (Tree_NextRand(rng) - 0.5f) * 0.28f,
+        float sa, ca;
+        Nature_FastSinCos(ang, &sa, &ca);
+        const Vector3 mid = {
+            orig.x + ca * reach * 0.50f + (Tree_NextRand(rng) - 0.5f) * 0.28f,
             orig.y + lift * (isAcacia ? 0.76f : 0.58f),
-            orig.z + dir.z * reach * 0.50f + (Tree_NextRand(rng) - 0.5f) * 0.28f
-        };
-        Vector3 tip = {
-            orig.x + dir.x * reach,
+            orig.z + sa * reach * 0.50f + (Tree_NextRand(rng) - 0.5f) * 0.28f};
+        const Vector3 tip = {
+            orig.x + ca * reach,
             orig.y + lift * (isAcacia ? 0.94f : 1.04f),
-            orig.z + dir.z * reach
-        };
+            orig.z + sa * reach};
 
-        // Pipe-model radius scaling (r_child ~ 0.62 * r_parent)
-        float r1Base = fmaxf(0.055f, rParent * 0.64f);
-        float r1Tip  = fmaxf(0.024f, r1Base * 0.36f);
+        const float r1Base = fmaxf(0.055f, rParent * 0.64f);
+        const float r1Tip = fmaxf(0.024f, r1Base * 0.36f);
 
-        // Stage 2: Dedicated Canopy Cloud Lobe centered over this scaffold bough's sub-crown
-        float lobeRX = isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.52f));
-        float lobeRY = isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.12f));
-        int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){(mid.x + tip.x) * 0.5f, tip.y + lobeRY * 0.22f, (mid.z + tip.z) * 0.5f},
-                                           lobeRX, lobeRY, lobeRX, 0.76f, leafCell, colCore, colTip);
+        const float lobeRX = isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.52f));
+        const float lobeRY = isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.12f));
+        const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){(mid.x + tip.x) * 0.5f, tip.y + lobeRY * 0.22f, (mid.z + tip.z) * 0.5f},
+                                                 lobeRX, lobeRY, lobeRX, 0.76f, leafCell, colCore, colTip);
 
         Tree_BuildCurvedLimb(b, sk, orig, mid, tip, r1Base, r1Tip, (lod == 0) ? 5 : 3, boughSides,
                              barkA, barkB, 0.20f + frac * 0.14f, 0.48f + frac * 0.16f,
                              0.42f, 0.76f, 1, lobeIdx, 0.42f + frac * 0.48f);
 
-        // Order 2 Secondary Limbs (2-3 per scaffold bough)
-        int secCount = (lod == 0) ? 3 : (lod == 1 ? 2 : 0);
+        const int secCount = (lod == 0) ? 3 : (lod == 1 ? 2 : 0);
         for (int s = 0; s < secCount; s++)
         {
-            float st = 0.36f + 0.30f * (float)s;
-            Vector3 sOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
-            float side = (s == 1) ? -1.0f : 1.0f;
-            float sAng = ang + side * (0.58f + Tree_NextRand(rng) * 0.34f);
-            float sReach = reach * (0.48f - 0.06f * (float)s);
-            float sLift = lift * (isAcacia ? 0.22f : (0.38f + Tree_NextRand(rng) * 0.20f));
-            Vector3 sMid = {sOrig.x + cosf(sAng) * sReach * 0.52f, sOrig.y + sLift * 0.65f, sOrig.z + sinf(sAng) * sReach * 0.52f};
-            Vector3 sTip = {sOrig.x + cosf(sAng) * sReach, sOrig.y + sLift, sOrig.z + sinf(sAng) * sReach};
-            float r2Base = fmaxf(0.026f, r1Base * 0.46f * (1.0f - st * 0.35f));
-            float r2Tip  = fmaxf(0.011f, r2Base * 0.35f);
+            const float st = 0.36f + 0.30f * (float)s;
+            const Vector3 sOrig = Tree_EvalQuadBezier(orig, mid, tip, st);
+            const float side = (s == 1) ? -1.0f : 1.0f;
+            const float sAng = ang + side * (0.58f + Tree_NextRand(rng) * 0.34f);
+            const float sReach = reach * (0.48f - 0.06f * (float)s);
+            const float sLift = lift * (isAcacia ? 0.22f : (0.38f + Tree_NextRand(rng) * 0.20f));
+            float ssa, sca;
+            Nature_FastSinCos(sAng, &ssa, &sca);
+            const Vector3 sMid = {sOrig.x + sca * sReach * 0.52f, sOrig.y + sLift * 0.65f, sOrig.z + ssa * sReach * 0.52f};
+            const Vector3 sTip = {sOrig.x + sca * sReach, sOrig.y + sLift, sOrig.z + ssa * sReach};
+            const float r2Base = fmaxf(0.026f, r1Base * 0.46f * (1.0f - st * 0.35f));
+            const float r2Tip = fmaxf(0.011f, r2Base * 0.35f);
 
             Tree_BuildCurvedLimb(b, sk, sOrig, sMid, sTip, r2Base, r2Tip, (lod == 0) ? 3 : 2, 4,
                                  barkB, barkB, 0.42f, 0.68f, 0.68f, 0.90f, 2, lobeIdx, 0.52f + frac * 0.44f);
 
-            // Order 3 Crooked Terminal Twigs (LOD0 only — gives unmistakable authentic bare-tree silhouette!)
             if (lod == 0)
             {
                 for (int tw = 0; tw < 2; tw++)
                 {
-                    float twT = 0.48f + 0.44f * (float)tw;
-                    Vector3 twOrig = Tree_EvalQuadBezier(sOrig, sMid, sTip, twT);
-                    float twAng = sAng + ((tw == 0) ? 0.64f : -0.64f) + (Tree_NextRand(rng) - 0.5f) * 0.30f;
-                    float twLen = sReach * 0.46f;
-                    Vector3 twMid = {twOrig.x + cosf(twAng) * twLen * 0.52f, twOrig.y + 0.24f, twOrig.z + sinf(twAng) * twLen * 0.52f};
-                    Vector3 twTip = {twOrig.x + cosf(twAng) * twLen, twOrig.y + (isAcacia ? 0.14f : 0.42f), twOrig.z + sinf(twAng) * twLen};
+                    const float twT = 0.48f + 0.44f * (float)tw;
+                    const Vector3 twOrig = Tree_EvalQuadBezier(sOrig, sMid, sTip, twT);
+                    const float twAng = sAng + ((tw == 0) ? 0.64f : -0.64f) + (Tree_NextRand(rng) - 0.5f) * 0.30f;
+                    const float twLen = sReach * 0.46f;
+                    float tsa, tca;
+                    Nature_FastSinCos(twAng, &tsa, &tca);
+                    const Vector3 twMid = {twOrig.x + tca * twLen * 0.52f, twOrig.y + 0.24f, twOrig.z + tsa * twLen * 0.52f};
+                    const Vector3 twTip = {twOrig.x + tca * twLen, twOrig.y + (isAcacia ? 0.14f : 0.42f), twOrig.z + tsa * twLen};
                     Tree_BuildCurvedLimb(b, sk, twOrig, twMid, twTip, fmaxf(0.014f, r2Base * 0.48f), 0.006f,
                                          2, 3, barkB, barkB, 0.60f, 0.78f, 0.84f, 1.0f, 3, lobeIdx, 0.62f + frac * 0.36f);
                 }
@@ -2147,22 +2314,23 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
         }
     }
 
-    // Upper leader crown fork & dome lobe (natural rounded top instead of flat lid)
-    Vector3 topP = spine[rings - 1];
-    int topLobe = TreeSkeleton_AddLobe(sk, (Vector3){topP.x, topP.y + (isAcacia ? 0.65f : 1.35f), topP.z},
-                                       isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
-                                       isAcacia ? 0.58f : 1.15f,
-                                       isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
-                                       0.78f, leafCell, colCore, colTip);
+    const Vector3 topP = spine[rings - 1];
+    const int topLobe = TreeSkeleton_AddLobe(sk, (Vector3){topP.x, topP.y + (isAcacia ? 0.65f : 1.35f), topP.z},
+                                             isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
+                                             isAcacia ? 0.58f : 1.15f,
+                                             isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
+                                             0.78f, leafCell, colCore, colTip);
     if (!isBirch)
     {
         for (int u = 0; u < 3; u++)
         {
-            float ua = (float)u * (2.0f * PI / 3.0f) + 0.5f;
-            float uReach = isAcacia ? 1.25f : 1.05f;
-            float uLift = isAcacia ? 0.85f : 1.55f;
-            Vector3 uMid = {topP.x + cosf(ua) * uReach * 0.5f, topP.y + uLift * 0.62f, topP.z + sinf(ua) * uReach * 0.5f};
-            Vector3 uTip = {topP.x + cosf(ua) * uReach, topP.y + uLift, topP.z + sinf(ua) * uReach};
+            const float ua = (float)u * (2.0f * PI / 3.0f) + 0.5f;
+            const float uReach = isAcacia ? 1.25f : 1.05f;
+            const float uLift = isAcacia ? 0.85f : 1.55f;
+            float usa, uca;
+            Nature_FastSinCos(ua, &usa, &uca);
+            const Vector3 uMid = {topP.x + uca * uReach * 0.5f, topP.y + uLift * 0.62f, topP.z + usa * uReach * 0.5f};
+            const Vector3 uTip = {topP.x + uca * uReach, topP.y + uLift, topP.z + usa * uReach};
             Tree_BuildCurvedLimb(b, sk, topP, uMid, uTip, fmaxf(0.045f, spineR[rings - 1] * 0.65f), 0.012f,
                                  3, 4, barkB, barkB, 0.36f, 0.72f, 0.65f, 0.96f, 2, topLobe, 0.94f);
         }
@@ -2173,23 +2341,29 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     }
 
     if (isDead)
-        return; // Pure bare 3-order deadwood skeleton!
+        return;
 
-    // Stage 3: Populate 3D cupped sprig tufts onto Order 1/2/3 twig anchors with spherized lobe normals
     float cardLen = isPeach ? 0.86f : (isBirch ? 0.82f : (isAcacia ? 0.96f : 0.94f));
     float cardWid = isPeach ? 0.82f : (isBirch ? 0.74f : (isAcacia ? 0.92f : 0.88f));
-    float droop   = isBirch ? 0.28f : (isAcacia ? 0.12f : 0.20f);
-    if (lod == 1) { cardLen *= 1.22f; cardWid *= 1.20f; }
-    if (lod == 2) { cardLen *= 1.55f; cardWid *= 1.52f; }
+    const float droop = isBirch ? 0.28f : (isAcacia ? 0.12f : 0.20f);
+    if (lod == 1)
+    {
+        cardLen *= 1.22f;
+        cardWid *= 1.20f;
+    }
+    if (lod == 2)
+    {
+        cardLen *= 1.55f;
+        cardWid *= 1.52f;
+    }
 
     for (int ai = 0; ai < sk->anchorCount; ai++)
     {
         const TreeTwigAnchor *a = &sk->anchors[ai];
         const TreeCanopyLobe *lobe = &sk->lobes[a->lobeGroup];
-        float baseYaw = atan2f(a->dir.x, a->dir.z);
-        // Outer Order-3 twigs get higher leafRank so outer canopy thins first during drying!
-        float baseRank = fminf(0.96f, fmaxf(0.05f, (a->order >= 3 ? 0.45f : 0.15f) + 0.48f * Tree_NextRand(rng)));
-        float scaleByOrder = (a->order >= 3) ? 0.84f : 1.04f;
+        const float baseYaw = atan2f(a->dir.x, a->dir.z);
+        const float baseRank = fminf(0.96f, fmaxf(0.05f, (a->order >= 3 ? 0.45f : 0.15f) + 0.48f * Tree_NextRand(rng)));
+        const float scaleByOrder = (a->order >= 3) ? 0.84f : 1.04f;
         Tree_EmitVolumetricSprigTuft(b, a->pos, baseYaw,
                                      cardLen * scaleByOrder, cardWid * scaleByOrder, droop,
                                      lobe, baseRank, fminf(0.98f, a->compliance + 0.16f), lod, rng);
@@ -2249,7 +2423,8 @@ static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
 
 static Shader s_treeShader = {0};
 static Shader s_treeShadowShader = {0};
-static bool s_treeShaderReady = false;
+static unsigned int s_treeShaderId = 0;
+static unsigned int s_treeShadowShaderId = 0;
 static int s_treeLocInstTex = -1;
 static int s_treeLocAtlasTex = -1;
 static int s_treeLocDrawDistSq = -1;
@@ -2264,40 +2439,42 @@ static int s_treeShadowLocBaseOffset = -1;
 static int s_treeShadowLocGlobalDryness = -1;
 static int s_treeShadowLocGlobalScorch = -1;
 
+// Tracks live shader IDs so hot-reloads re-bind uniform locations cleanly and transient failures recover.
 static Shader Tree_GetShader(void)
 {
-    if (!s_treeShaderReady)
+    s_treeShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_instanced.vs",
+                                              "maps/toolkit/shaders/tree_foliage.fs");
+    if (s_treeShader.id != 0 && s_treeShaderId != s_treeShader.id)
     {
-        s_treeShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_instanced.vs",
-                                                  "maps/toolkit/shaders/tree_foliage.fs");
-        s_treeShadowShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_shadow_instanced.vs",
-                                                        "maps/toolkit/shaders/tree_shadow.fs");
-        if (s_treeShader.id != 0)
-        {
-            s_treeLocInstTex = GetShaderLocation(s_treeShader, "u_treeInstanceTex");
-            s_treeLocAtlasTex = GetShaderLocation(s_treeShader, "u_treeFoliageAtlas");
-            s_treeLocDrawDistSq = GetShaderLocation(s_treeShader, "u_treeDrawDistSq");
-            s_treeLocBaseOffset = GetShaderLocation(s_treeShader, "u_instanceBaseOffset");
-            s_treeLocSnowAmount = GetShaderLocation(s_treeShader, "u_treeSnowAmount");
-            s_treeLocGlobalDryness = GetShaderLocation(s_treeShader, "u_treeGlobalDryness");
-            s_treeLocGlobalScorch = GetShaderLocation(s_treeShader, "u_treeGlobalScorch");
-            s_treeLocLodFade = GetShaderLocation(s_treeShader, "u_treeLodFade");
-        }
-        if (s_treeShadowShader.id != 0)
-        {
-            s_treeShadowLocInstTex = GetShaderLocation(s_treeShadowShader, "u_treeInstanceTex");
-            s_treeShadowLocAtlasTex = GetShaderLocation(s_treeShadowShader, "u_treeFoliageAtlas");
-            s_treeShadowLocBaseOffset = GetShaderLocation(s_treeShadowShader, "u_instanceBaseOffset");
-            s_treeShadowLocGlobalDryness = GetShaderLocation(s_treeShadowShader, "u_treeGlobalDryness");
-            s_treeShadowLocGlobalScorch = GetShaderLocation(s_treeShadowShader, "u_treeGlobalScorch");
-        }
-        Tree_GetFoliageAtlas();
-        s_treeShaderReady = true;
+        s_treeLocInstTex = GetShaderLocation(s_treeShader, "u_treeInstanceTex");
+        s_treeLocAtlasTex = GetShaderLocation(s_treeShader, "u_treeFoliageAtlas");
+        s_treeLocDrawDistSq = GetShaderLocation(s_treeShader, "u_treeDrawDistSq");
+        s_treeLocBaseOffset = GetShaderLocation(s_treeShader, "u_instanceBaseOffset");
+        s_treeLocSnowAmount = GetShaderLocation(s_treeShader, "u_treeSnowAmount");
+        s_treeLocGlobalDryness = GetShaderLocation(s_treeShader, "u_treeGlobalDryness");
+        s_treeLocGlobalScorch = GetShaderLocation(s_treeShader, "u_treeGlobalScorch");
+        s_treeLocLodFade = GetShaderLocation(s_treeShader, "u_treeLodFade");
+        s_treeShaderId = s_treeShader.id;
     }
+
+    s_treeShadowShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_shadow_instanced.vs",
+                                                    "maps/toolkit/shaders/tree_shadow.fs");
+    if (s_treeShadowShader.id != 0 && s_treeShadowShaderId != s_treeShadowShader.id)
+    {
+        s_treeShadowLocInstTex = GetShaderLocation(s_treeShadowShader, "u_treeInstanceTex");
+        s_treeShadowLocAtlasTex = GetShaderLocation(s_treeShadowShader, "u_treeFoliageAtlas");
+        s_treeShadowLocBaseOffset = GetShaderLocation(s_treeShadowShader, "u_instanceBaseOffset");
+        s_treeShadowLocGlobalDryness = GetShaderLocation(s_treeShadowShader, "u_treeGlobalDryness");
+        s_treeShadowLocGlobalScorch = GetShaderLocation(s_treeShadowShader, "u_treeGlobalScorch");
+        s_treeShadowShaderId = s_treeShadowShader.id;
+    }
+
+    if (s_treeFoliageAtlas.id == 0)
+        Tree_GetFoliageAtlas();
     return s_treeShader;
 }
 
-// Direct vector-basis Camera3D frustum test (zero matrix-layout assumptions, safe outside BeginMode3D)
+// Direct vector-basis Camera3D frustum test (safe outside BeginMode3D; supports both Perspective & Orthographic)
 typedef struct
 {
     Vector3 pos;
@@ -2308,46 +2485,68 @@ typedef struct
     float secY;
     float tanX;
     float secX;
+    float orthoHalfY;
+    float orthoHalfX;
     float maxDist;
+    bool isOrtho;
 } TreeCameraBasis;
 
 static TreeCameraBasis Tree_MakeCameraBasis(Camera3D cam, float maxDist)
 {
     TreeCameraBasis b = {0};
     b.pos = cam.position;
-    b.fwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
-    b.right = Vector3Normalize(Vector3CrossProduct(b.fwd, cam.up));
-    if (Vector3LengthSqr(b.right) < 1e-4f)
-        b.right = (Vector3){1.0f, 0.0f, 0.0f};
+    const Vector3 viewDir = Vector3Subtract(cam.target, cam.position);
+    b.fwd = (Vector3LengthSqr(viewDir) > 1e-6f) ? Vector3Normalize(viewDir) : (Vector3){0.0f, 0.0f, -1.0f};
+    const Vector3 upRef = (Vector3LengthSqr(cam.up) > 1e-6f) ? cam.up : (Vector3){0.0f, 1.0f, 0.0f};
+    Vector3 right = Vector3CrossProduct(b.fwd, upRef);
+    if (Vector3LengthSqr(right) < 1e-4f)
+        right = (Vector3){1.0f, 0.0f, 0.0f};
+    else
+        right = Vector3Normalize(right);
+    b.right = right;
     b.up = Vector3CrossProduct(b.right, b.fwd);
-    float sw = (float)GetScreenWidth();
-    float sh = (float)GetScreenHeight();
-    float aspect = (sh > 1.0f) ? (sw / sh) : (16.0f / 9.0f);
-    float halfFovY = fmaxf(0.10f, cam.fovy * 0.5f * DEG2RAD);
-    b.tanY = tanf(halfFovY);
-    b.secY = sqrtf(1.0f + b.tanY * b.tanY);
-    b.tanX = b.tanY * aspect;
-    b.secX = sqrtf(1.0f + b.tanX * b.tanX);
+
+    const float sw = (float)GetScreenWidth();
+    const float sh = (float)GetScreenHeight();
+    const float aspect = (sh > 1.0f) ? (sw / sh) : (16.0f / 9.0f);
+    b.isOrtho = (cam.projection == CAMERA_ORTHOGRAPHIC);
+    if (b.isOrtho)
+    {
+        b.orthoHalfY = fmaxf(1.0f, cam.fovy * 0.5f);
+        b.orthoHalfX = b.orthoHalfY * aspect;
+    }
+    else
+    {
+        const float halfFovY = fminf(1.50f, fmaxf(0.10f, cam.fovy * 0.5f * DEG2RAD));
+        b.tanY = tanf(halfFovY);
+        b.secY = sqrtf(1.0f + b.tanY * b.tanY);
+        b.tanX = b.tanY * aspect;
+        b.secX = sqrtf(1.0f + b.tanX * b.tanX);
+    }
     b.maxDist = maxDist;
     return b;
 }
 
-static bool Tree_SphereInCameraView(const TreeCameraBasis *b, Vector3 center, float radius)
+static inline bool Tree_SphereInCameraView(const TreeCameraBasis *b, Vector3 center, float radius)
 {
-    Vector3 d = Vector3Subtract(center, b->pos);
-    float z = Vector3DotProduct(d, b->fwd);
+    const float dx = center.x - b->pos.x;
+    const float dy = center.y - b->pos.y;
+    const float dz = center.z - b->pos.z;
+    const float z = dx * b->fwd.x + dy * b->fwd.y + dz * b->fwd.z;
     if (z < -radius || z > b->maxDist + radius)
         return false;
-    float y = Vector3DotProduct(d, b->up);
+    const float y = dx * b->up.x + dy * b->up.y + dz * b->up.z;
+    const float x = dx * b->right.x + dy * b->right.y + dz * b->right.z;
+    if (b->isOrtho)
+        return (fabsf(y) <= b->orthoHalfY + radius) && (fabsf(x) <= b->orthoHalfX + radius);
     if (fabsf(y) > z * b->tanY + radius * b->secY)
         return false;
-    float x = Vector3DotProduct(d, b->right);
     if (fabsf(x) > z * b->tanX + radius * b->secX)
         return false;
     return true;
 }
 
-static bool Tree_IsSnowArchetype(int a)
+static inline bool Tree_IsSnowArchetype(int a)
 {
     return (a == MAP_TREE_ALPINE_SNOW_SPRUCE ||
             a == MAP_TREE_GNARLED_MOUNTAIN_PINE ||
@@ -2395,7 +2594,7 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
     int counts[MAP_TREE_ARCHETYPE_COUNT] = {0};
     for (int i = 0; i < count; i++)
     {
-        int a = (int)placements[i].archetype;
+        const int a = (int)placements[i].archetype;
         if (a >= 0 && a < MAP_TREE_ARCHETYPE_COUNT)
             counts[a]++;
     }
@@ -2405,6 +2604,7 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
         if (counts[a] <= 0)
             continue;
         bool allLodsOk = true;
+        int loadedLods = 0;
         for (int lod = 0; lod < 3; lod++)
         {
             Mesh m = Tree_BuildArchetypeMesh((MapTreeArchetype)a, lod);
@@ -2414,28 +2614,42 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
                 break;
             }
             sys.models[a][lod] = LoadModelFromMesh(m);
+            loadedLods = lod + 1;
             if (sys.models[a][lod].materialCount > 0)
                 sys.models[a][lod].materials[0].shader = sh;
         }
         if (!allLodsOk)
+        {
+            for (int lod = 0; lod < loadedLods; lod++)
+            {
+                UnloadModel(sys.models[a][lod]);
+                sys.models[a][lod] = (Model){0};
+            }
             continue;
-        sys.modelLoaded[a] = true;
+        }
 
-        int typeCount = counts[a];
-        // Reserve 2x instance slots in visibleTexels/instanceTextures so trees in the 6m LOD cross-fade band
-        // can safely emit into both adjacent LOD ranges without ever overflowing the GPU texture.
-        int visCap = typeCount * 2;
-        int texelsNeeded = visCap * 2;
+        const int typeCount = counts[a];
+        // Reserve 2x instance slots so trees inside the 6m LOD cross-fade band never overflow the texture.
+        const int visCap = typeCount * 2;
+        const int texelsNeeded = visCap * 2;
         int rows = (texelsNeeded + 511) / 512;
-        if (rows < 1) rows = 1;
-        size_t allFloats = (size_t)typeCount * 8u;
-        size_t visFloats = (size_t)512 * (size_t)rows * 4u;
+        if (rows < 1)
+            rows = 1;
+        const size_t allFloats = (size_t)typeCount * 8u;
+        const size_t visFloats = (size_t)512 * (size_t)rows * 4u;
         float *allPx = (float *)MemAlloc((unsigned int)(allFloats * sizeof(float)));
         float *visPx = (float *)MemAlloc((unsigned int)(visFloats * sizeof(float)));
         if (!allPx || !visPx)
         {
-            if (allPx) MemFree(allPx);
-            if (visPx) MemFree(visPx);
+            if (allPx)
+                MemFree(allPx);
+            if (visPx)
+                MemFree(visPx);
+            for (int lod = 0; lod < 3; lod++)
+            {
+                UnloadModel(sys.models[a][lod]);
+                sys.models[a][lod] = (Model){0};
+            }
             continue;
         }
         memset(allPx, 0, allFloats * sizeof(float));
@@ -2447,11 +2661,11 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
             const MapTreePlacement *p = sys.placements ? &sys.placements[i] : &placements[i];
             if ((int)p->archetype != a)
                 continue;
-            int b = k * 8;
+            const int b = k * 8;
             Color tint = p->canopyTint;
             if (tint.r == 0 && tint.g == 0 && tint.b == 0)
                 tint = WHITE;
-            int packedRGB = ((int)tint.r << 16) | ((int)tint.g << 8) | (int)tint.b;
+            const int packedRGB = ((int)tint.r << 16) | ((int)tint.g << 8) | (int)tint.b;
             allPx[b + 0] = p->position.x;
             allPx[b + 1] = p->position.y;
             allPx[b + 2] = p->position.z;
@@ -2476,6 +2690,7 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
         {
             SetTextureFilter(sys.instanceTextures[a], TEXTURE_FILTER_POINT);
             SetTextureWrap(sys.instanceTextures[a], TEXTURE_WRAP_CLAMP);
+            sys.modelLoaded[a] = true;
             sys.instanceCounts[a] = typeCount;
             sys.allTexels[a] = allPx;
             sys.visibleTexels[a] = visPx;
@@ -2483,12 +2698,17 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
             sys.texHeight[a] = rows;
             sys.lodOffsets[a][0] = 0;
             sys.lodCounts[a][0] = typeCount;
-            sys.lastUploadedHash[a] = Tree_HashBytes(visPx, (size_t)typeCount * 8u * sizeof(float));
+            sys.lastUploadedHash[a] = 0u; // Forces first PrepareTreeSystem to sync culled LOD ranges
         }
         else
         {
             MemFree(allPx);
             MemFree(visPx);
+            for (int lod = 0; lod < 3; lod++)
+            {
+                UnloadModel(sys.models[a][lod]);
+                sys.models[a][lod] = (Model){0};
+            }
         }
     }
 
@@ -2537,53 +2757,143 @@ void MapProp_SetTreeState(MapTreeSystem *sys, MapTreeState state)
     }
 }
 
+typedef struct
+{
+    int index;
+    unsigned char lodMask; // bit 0 = LOD0, bit 1 = LOD1, bit 2 = LOD2
+} TreeVisEntry;
+
+static TreeVisEntry *s_treeVisScratch = NULL;
+static int s_treeVisScratchCap = 0;
+
+static bool Tree_EnsureVisScratch(int needed)
+{
+    if (needed <= s_treeVisScratchCap)
+        return true;
+    int newCap = (s_treeVisScratchCap > 0) ? s_treeVisScratchCap : 256;
+    while (newCap < needed)
+        newCap *= 2;
+    TreeVisEntry *buf = (TreeVisEntry *)MemRealloc(s_treeVisScratch, (unsigned int)newCap * (unsigned int)sizeof(TreeVisEntry));
+    if (!buf)
+        return false;
+    s_treeVisScratch = buf;
+    s_treeVisScratchCap = newCap;
+    return true;
+}
+
+// Single-pass frustum cull + LOD bucket classification + index-hash change detection.
+// Avoids duplicate frustum tests and skips both memcpy & GPU texture upload when visible sets are unchanged.
 void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
 {
     if (!sys || !sys->ready)
         return;
 
-    TreeCameraBasis camBasis = Tree_MakeCameraBasis(cam, sys->drawDistance + 28.0f);
-    float fdx = cam.position.x - cam.target.x;
-    float fdz = cam.position.z - cam.target.z;
-    float focalDist = sqrtf(fdx * fdx + fdz * fdz);
-    float zoomFactor = tanf(22.5f * DEG2RAD) / fmaxf(tanf(cam.fovy * 0.5f * DEG2RAD), 0.15f);
-    float lod0Dist = focalDist + sys->lod0Distance * zoomFactor;
-    float lod1Dist = focalDist + sys->lod1Distance * zoomFactor;
-    float fadeHalf = 3.0f; // 6m Bayer screen-door cross-fade band around LOD0/LOD1 and LOD1/LOD2
-    float drawDistSq = sys->drawDistance * sys->drawDistance;
-    float lod0LoSq = fmaxf(0.0f, lod0Dist - fadeHalf) * fmaxf(0.0f, lod0Dist - fadeHalf);
-    float lod0HiSq = (lod0Dist + fadeHalf) * (lod0Dist + fadeHalf);
-    float lod1LoSq = fmaxf(0.0f, lod1Dist - fadeHalf) * fmaxf(0.0f, lod1Dist - fadeHalf);
-    float lod1HiSq = (lod1Dist + fadeHalf) * (lod1Dist + fadeHalf);
+    const TreeCameraBasis camBasis = Tree_MakeCameraBasis(cam, sys->drawDistance + 28.0f);
+    const float fdx = cam.position.x - cam.target.x;
+    const float fdz = cam.position.z - cam.target.z;
+    const float focalDist = sqrtf(fdx * fdx + fdz * fdz);
+    const float zoomFactor = (cam.projection == CAMERA_ORTHOGRAPHIC)
+                                 ? 1.0f
+                                 : (tanf(22.5f * DEG2RAD) / fmaxf(tanf(cam.fovy * 0.5f * DEG2RAD), 0.15f));
+    const float lod0Dist = focalDist + sys->lod0Distance * zoomFactor;
+    const float lod1Dist = fmaxf(lod0Dist + 8.0f, focalDist + sys->lod1Distance * zoomFactor);
+    const float fadeHalf = 3.0f; // 6m Bayer screen-door cross-fade band
+    const float drawDistSq = sys->drawDistance * sys->drawDistance;
+    const float lod0Lo = fmaxf(0.0f, lod0Dist - fadeHalf);
+    const float lod0Hi = lod0Dist + fadeHalf;
+    const float lod1Lo = fmaxf(0.0f, lod1Dist - fadeHalf);
+    const float lod1Hi = lod1Dist + fadeHalf;
+    const float lod0LoSq = lod0Lo * lod0Lo;
+    const float lod0HiSq = lod0Hi * lod0Hi;
+    const float lod1LoSq = lod1Lo * lod1Lo;
+    const float lod1HiSq = lod1Hi * lod1Hi;
 
-    // Cache exact camera-scaled LOD thresholds on sys so DrawTreeSystem Bayer fade matches Prepare 1:1
     sys->effectiveLod0Dist = lod0Dist;
     sys->effectiveLod1Dist = lod1Dist;
 
+    const float camX = cam.position.x;
+    const float camY = cam.position.y;
+    const float camZ = cam.position.z;
+
     for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
     {
-        int n = sys->instanceCounts[a];
+        const int n = sys->instanceCounts[a];
         if (!sys->modelLoaded[a] || n <= 0 || !sys->allTexels[a] || !sys->visibleTexels[a] || sys->instanceTextures[a].id == 0)
             continue;
+        if (!Tree_EnsureVisScratch(n))
+            continue;
 
+        const float *restrict allSrc = sys->allTexels[a];
+        TreeVisEntry *restrict vis = s_treeVisScratch;
+        int visCount = 0;
         int counts[3] = {0, 0, 0};
+        unsigned int h = 2166136261u;
+
         for (int i = 0; i < n; i++)
         {
-            const float *src = &sys->allTexels[a][i * 8];
-            Vector3 pos = {src[0], src[1], src[2]};
-            float boundR = fmaxf(src[4], src[5]) * 5.2f;
-            float dx = pos.x - cam.position.x;
-            float dy = pos.y - cam.position.y;
-            float dz = pos.z - cam.position.z;
-            float dSq = dx * dx + dy * dy + dz * dz;
+            const float *src = allSrc + (size_t)i * 8u;
+            const float px = src[0];
+            const float py = src[1];
+            const float pz = src[2];
+            const float dx = px - camX;
+            const float dy = py - camY;
+            const float dz = pz - camZ;
+            const float dSq = dx * dx + dy * dy + dz * dz;
             if (dSq > drawDistSq)
                 continue;
-            Vector3 center = {pos.x, pos.y + src[5] * 3.5f, pos.z};
+
+            const float sxz = src[4];
+            const float sy = src[5];
+            const float boundR = ((sxz > sy) ? sxz : sy) * 5.2f;
+            const Vector3 center = {px, py + sy * 3.5f, pz};
             if (!Tree_SphereInCameraView(&camBasis, center, boundR))
                 continue;
-            if (dSq <= lod0HiSq) counts[0]++;
-            if (dSq >= lod0LoSq && dSq <= lod1HiSq) counts[1]++;
-            if (dSq >= lod1LoSq) counts[2]++;
+
+            unsigned char mask = 0u;
+            if (dSq <= lod0HiSq)
+            {
+                mask |= 1u;
+                counts[0]++;
+            }
+            if (dSq >= lod0LoSq && dSq <= lod1HiSq)
+            {
+                mask |= 2u;
+                counts[1]++;
+            }
+            if (dSq >= lod1LoSq)
+            {
+                mask |= 4u;
+                counts[2]++;
+            }
+            if (mask != 0u)
+            {
+                vis[visCount++] = (TreeVisEntry){i, mask};
+                h = (h ^ (((unsigned int)i << 3u) | (unsigned int)mask)) * 16777619u;
+            }
+        }
+
+        const int maxInstCap = (sys->texWidth[a] * sys->texHeight[a]) / 2;
+        int totalVis = counts[0] + counts[1] + counts[2];
+        if (totalVis > maxInstCap)
+        {
+            // Safety clamp against extreme FOV overlap so writes can never exceed instanceTextures bounds.
+            if (counts[2] > 0)
+            {
+                const int excess = totalVis - maxInstCap;
+                counts[2] = (counts[2] > excess) ? (counts[2] - excess) : 0;
+                totalVis = counts[0] + counts[1] + counts[2];
+            }
+            if (totalVis > maxInstCap && counts[1] > 0)
+            {
+                const int excess = totalVis - maxInstCap;
+                counts[1] = (counts[1] > excess) ? (counts[1] - excess) : 0;
+                totalVis = counts[0] + counts[1] + counts[2];
+            }
+            if (totalVis > maxInstCap)
+            {
+                counts[0] = maxInstCap;
+                totalVis = maxInstCap;
+            }
         }
 
         sys->lodOffsets[a][0] = 0;
@@ -2593,48 +2903,50 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
         sys->lodCounts[a][1] = counts[1];
         sys->lodCounts[a][2] = counts[2];
 
-        int totalVis = counts[0] + counts[1] + counts[2];
         if (totalVis <= 0)
             continue;
 
-        int writeIdx[3] = {sys->lodOffsets[a][0], sys->lodOffsets[a][1], sys->lodOffsets[a][2]};
-        for (int i = 0; i < n; i++)
-        {
-            const float *src = &sys->allTexels[a][i * 8];
-            Vector3 pos = {src[0], src[1], src[2]};
-            float boundR = fmaxf(src[4], src[5]) * 5.2f;
-            float dx = pos.x - cam.position.x;
-            float dy = pos.y - cam.position.y;
-            float dz = pos.z - cam.position.z;
-            float dSq = dx * dx + dy * dy + dz * dz;
-            if (dSq > drawDistSq)
-                continue;
-            Vector3 center = {pos.x, pos.y + src[5] * 3.5f, pos.z};
-            if (!Tree_SphereInCameraView(&camBasis, center, boundR))
-                continue;
-            if (dSq <= lod0HiSq)
-                memcpy(&sys->visibleTexels[a][(writeIdx[0]++) * 8], src, 8u * sizeof(float));
-            if (dSq >= lod0LoSq && dSq <= lod1HiSq)
-                memcpy(&sys->visibleTexels[a][(writeIdx[1]++) * 8], src, 8u * sizeof(float));
-            if (dSq >= lod1LoSq)
-                memcpy(&sys->visibleTexels[a][(writeIdx[2]++) * 8], src, 8u * sizeof(float));
-        }
+        h = Nature_HashU32(h ^ ((unsigned int)counts[0] * 73856093u) ^
+                           ((unsigned int)counts[1] * 19349663u) ^
+                           ((unsigned int)counts[2] * 83492791u));
+        if (h == 0u)
+            h = 1u;
 
-        unsigned int h = Tree_HashBytes(sys->visibleTexels[a], (size_t)totalVis * 8u * sizeof(float));
         if (h != sys->lastUploadedHash[a])
         {
+            float *restrict dstTex = sys->visibleTexels[a];
+            int writeIdx[3] = {sys->lodOffsets[a][0], sys->lodOffsets[a][1], sys->lodOffsets[a][2]};
+            const int endIdx[3] = {
+                sys->lodOffsets[a][0] + counts[0],
+                sys->lodOffsets[a][1] + counts[1],
+                sys->lodOffsets[a][2] + counts[2]};
+
+            for (int vi = 0; vi < visCount; vi++)
+            {
+                const float *src = allSrc + (size_t)vis[vi].index * 8u;
+                const unsigned char mask = vis[vi].lodMask;
+                if ((mask & 1u) && writeIdx[0] < endIdx[0])
+                    memcpy(dstTex + (size_t)(writeIdx[0]++) * 8u, src, 8u * sizeof(float));
+                if ((mask & 2u) && writeIdx[1] < endIdx[1])
+                    memcpy(dstTex + (size_t)(writeIdx[1]++) * 8u, src, 8u * sizeof(float));
+                if ((mask & 4u) && writeIdx[2] < endIdx[2])
+                    memcpy(dstTex + (size_t)(writeIdx[2]++) * 8u, src, 8u * sizeof(float));
+            }
+
             int rowsToUpload = (totalVis * 2 + 511) / 512;
-            if (rowsToUpload < 1) rowsToUpload = 1;
-            if (rowsToUpload > sys->texHeight[a]) rowsToUpload = sys->texHeight[a];
-            Rectangle rec = {0.0f, 0.0f, 512.0f, (float)rowsToUpload};
-            UpdateTextureRec(sys->instanceTextures[a], rec, sys->visibleTexels[a]);
+            if (rowsToUpload < 1)
+                rowsToUpload = 1;
+            if (rowsToUpload > sys->texHeight[a])
+                rowsToUpload = sys->texHeight[a];
+            const Rectangle rec = {0.0f, 0.0f, 512.0f, (float)rowsToUpload};
+            UpdateTextureRec(sys->instanceTextures[a], rec, dstTex);
             sys->lastUploadedHash[a] = h;
         }
     }
     sys->preparedThisFrame = true;
 }
 
-static void Tree_DrawMeshInstanced(const Mesh *mesh, int count)
+static inline void Tree_DrawMeshInstanced(const Mesh *mesh, int count)
 {
     if (!mesh || count <= 0)
         return;
@@ -2661,19 +2973,24 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     MapShadow_UpdateShader(sh);
     rlDisableBackfaceCulling();
 
-    float distSq = sys->drawDistance * sys->drawDistance;
-    float gDry = sys->globalDryness;
-    float gSco = sys->globalScorch;
-    if (s_treeLocDrawDistSq >= 0) SetShaderValue(sh, s_treeLocDrawDistSq, &distSq, SHADER_UNIFORM_FLOAT);
-    if (s_treeLocGlobalDryness >= 0) SetShaderValue(sh, s_treeLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
-    if (s_treeLocGlobalScorch >= 0) SetShaderValue(sh, s_treeLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
+    const float distSq = sys->drawDistance * sys->drawDistance;
+    const float gDry = sys->globalDryness;
+    const float gSco = sys->globalScorch;
+    if (s_treeLocDrawDistSq >= 0)
+        SetShaderValue(sh, s_treeLocDrawDistSq, &distSq, SHADER_UNIFORM_FLOAT);
+    if (s_treeLocGlobalDryness >= 0)
+        SetShaderValue(sh, s_treeLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
+    if (s_treeLocGlobalScorch >= 0)
+        SetShaderValue(sh, s_treeLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
     if (s_treeLocInstTex >= 0)
     {
         int unit0 = 0;
         SetShaderValue(sh, s_treeLocInstTex, &unit0, SHADER_UNIFORM_INT);
     }
-    Texture2D atlas = Tree_GetFoliageAtlas();
-    if (s_treeLocAtlasTex >= 0 && atlas.id != 0)
+
+    const Texture2D atlas = Tree_GetFoliageAtlas();
+    const bool atlasBound = (s_treeLocAtlasTex >= 0 && atlas.id != 0);
+    if (atlasBound)
     {
         int unit6 = 6;
         rlActiveTextureSlot(6);
@@ -2682,42 +2999,57 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
         rlActiveTextureSlot(0);
     }
 
-    Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
+    const Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
     SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
-    float globalSnow = MapProp_GetSnow();
+    const float globalSnow = MapProp_GetSnow();
+    const float eLod0 = (sys->effectiveLod0Dist > 1.0f) ? sys->effectiveLod0Dist : sys->lod0Distance;
+    const float eLod1 = (sys->effectiveLod1Dist > 1.0f) ? sys->effectiveLod1Dist : sys->lod1Distance;
+    float lastSnowAmt = -1.0f;
+
     for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
     {
         if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
             continue;
-        float snowAmt = 0.0f;
-        if (sys->snowCoverage >= 0.0f)
-            snowAmt = sys->snowCoverage;
-        else
-            snowAmt = Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f);
-        if (s_treeLocSnowAmount >= 0)
+        const int totalVis = sys->lodCounts[a][0] + sys->lodCounts[a][1] + sys->lodCounts[a][2];
+        if (totalVis <= 0)
+            continue;
+
+        const float snowAmt = (sys->snowCoverage >= 0.0f)
+                                  ? sys->snowCoverage
+                                  : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
+        if (s_treeLocSnowAmount >= 0 && snowAmt != lastSnowAmt)
+        {
             SetShaderValue(sh, s_treeLocSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+            lastSnowAmt = snowAmt;
+        }
 
         rlActiveTextureSlot(0);
         rlEnableTexture(sys->instanceTextures[a].id);
         for (int lod = 0; lod < 3; lod++)
         {
-            int count = sys->lodCounts[a][lod];
+            const int count = sys->lodCounts[a][lod];
             if (count <= 0)
                 continue;
-            int offset = sys->lodOffsets[a][lod];
+            const int offset = sys->lodOffsets[a][lod];
             if (s_treeLocBaseOffset >= 0)
                 SetShaderValue(sh, s_treeLocBaseOffset, &offset, SHADER_UNIFORM_INT);
             if (s_treeLocLodFade >= 0)
             {
-                float eLod0 = (sys->effectiveLod0Dist > 1.0f) ? sys->effectiveLod0Dist : sys->lod0Distance;
-                float eLod1 = (sys->effectiveLod1Dist > 1.0f) ? sys->effectiveLod1Dist : sys->lod1Distance;
                 float lodFade[4] = {eLod0, eLod1, 3.0f, (float)lod};
                 SetShaderValue(sh, s_treeLocLodFade, lodFade, SHADER_UNIFORM_VEC4);
             }
             Tree_DrawMeshInstanced(&sys->models[a][lod].meshes[0], count);
         }
     }
+
+    if (atlasBound)
+    {
+        rlActiveTextureSlot(6);
+        rlDisableTexture();
+    }
+    rlActiveTextureSlot(0);
+    rlDisableTexture();
     rlEnableBackfaceCulling();
     Nature_EndWindReceiverShader();
 }
@@ -2738,17 +3070,22 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
     Nature_UpdateShadowShader(sh, time, windDirection, windStrength,
                               false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     rlDisableBackfaceCulling();
-    float gDry = sys->globalDryness;
-    float gSco = sys->globalScorch;
-    if (s_treeShadowLocGlobalDryness >= 0) SetShaderValue(sh, s_treeShadowLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
-    if (s_treeShadowLocGlobalScorch >= 0) SetShaderValue(sh, s_treeShadowLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
+
+    const float gDry = sys->globalDryness;
+    const float gSco = sys->globalScorch;
+    if (s_treeShadowLocGlobalDryness >= 0)
+        SetShaderValue(sh, s_treeShadowLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
+    if (s_treeShadowLocGlobalScorch >= 0)
+        SetShaderValue(sh, s_treeShadowLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
     if (s_treeShadowLocInstTex >= 0)
     {
         int unit0 = 0;
         SetShaderValue(sh, s_treeShadowLocInstTex, &unit0, SHADER_UNIFORM_INT);
     }
-    Texture2D atlas = Tree_GetFoliageAtlas();
-    if (s_treeShadowLocAtlasTex >= 0 && atlas.id != 0)
+
+    const Texture2D atlas = Tree_GetFoliageAtlas();
+    const bool atlasBound = (s_treeShadowLocAtlasTex >= 0 && atlas.id != 0);
+    if (atlasBound)
     {
         int unit6 = 6;
         rlActiveTextureSlot(6);
@@ -2756,23 +3093,46 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         SetShaderValue(sh, s_treeShadowLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
         rlActiveTextureSlot(0);
     }
-    Matrix mvp = EnvShadow_GetLightVP();
+
+    const Matrix mvp = EnvShadow_GetLightVP();
     SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
     for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
     {
         if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
             continue;
-        int totalVis = sys->lodCounts[a][0] + sys->lodCounts[a][1] + sys->lodCounts[a][2];
-        if (totalVis <= 0)
+        const int nearMidCount = sys->lodCounts[a][0] + sys->lodCounts[a][1];
+        const int farCount = sys->lodCounts[a][2];
+        if (nearMidCount + farCount <= 0)
             continue;
+
         rlActiveTextureSlot(0);
         rlEnableTexture(sys->instanceTextures[a].id);
-        int offset = 0;
-        if (s_treeShadowLocBaseOffset >= 0)
-            SetShaderValue(sh, s_treeShadowLocBaseOffset, &offset, SHADER_UNIFORM_INT);
-        Tree_DrawMeshInstanced(&sys->models[a][1].meshes[0], totalVis);
+
+        // Cast shadows with LOD1 for close/mid trees and lightweight LOD2 for distant trees (~65% fewer shadow tris).
+        if (nearMidCount > 0)
+        {
+            int offset = 0;
+            if (s_treeShadowLocBaseOffset >= 0)
+                SetShaderValue(sh, s_treeShadowLocBaseOffset, &offset, SHADER_UNIFORM_INT);
+            Tree_DrawMeshInstanced(&sys->models[a][1].meshes[0], nearMidCount);
+        }
+        if (farCount > 0)
+        {
+            int offset = sys->lodOffsets[a][2];
+            if (s_treeShadowLocBaseOffset >= 0)
+                SetShaderValue(sh, s_treeShadowLocBaseOffset, &offset, SHADER_UNIFORM_INT);
+            Tree_DrawMeshInstanced(&sys->models[a][2].meshes[0], farCount);
+        }
     }
+
+    if (atlasBound)
+    {
+        rlActiveTextureSlot(6);
+        rlDisableTexture();
+    }
+    rlActiveTextureSlot(0);
+    rlDisableTexture();
     rlEnableBackfaceCulling();
     Nature_EndWindReceiverShader();
 }
@@ -2781,22 +3141,34 @@ Vector3 MapProp_ResolveTreeSystemCollision(const MapTreeSystem *sys, Vector3 pos
 {
     if (!sys || !sys->ready || !sys->placements || sys->totalPlacements <= 0)
         return pos;
-    for (int i = 0; i < sys->totalPlacements; i++)
+    const MapTreePlacement *restrict items = sys->placements;
+    const int total = sys->totalPlacements;
+    for (int i = 0; i < total; i++)
     {
-        const MapTreePlacement *p = &sys->placements[i];
-        float trunkR = (p->archetype == MAP_TREE_BAMBOO) ? (0.45f * p->scaleXZ)
-                     : (p->archetype == MAP_TREE_MEADOW_BIRCH || p->archetype == MAP_TREE_FROSTED_BIRCH) ? (0.30f * p->scaleXZ)
-                     : (0.48f * p->scaleXZ);
-        float minDist = trunkR + radius;
-        float dx = pos.x - p->position.x;
-        float dz = pos.z - p->position.z;
-        float dSq = dx * dx + dz * dz;
-        if (dSq < minDist * minDist && dSq > 1e-6f)
+        const MapTreePlacement *p = &items[i];
+        const float sxz = (p->scaleXZ > 0.1f) ? p->scaleXZ : 1.0f;
+        const float trunkR = (p->archetype == MAP_TREE_BAMBOO)                                                   ? (0.45f * sxz)
+                             : (p->archetype == MAP_TREE_MEADOW_BIRCH || p->archetype == MAP_TREE_FROSTED_BIRCH) ? (0.30f * sxz)
+                                                                                                                 : (0.48f * sxz);
+        const float minDist = trunkR + radius;
+        const float dx = pos.x - p->position.x;
+        const float dz = pos.z - p->position.z;
+        if (fabsf(dx) >= minDist || fabsf(dz) >= minDist)
+            continue;
+        const float dSq = dx * dx + dz * dz;
+        if (dSq < minDist * minDist)
         {
-            float d = sqrtf(dSq);
-            float push = (minDist - d) / d;
-            pos.x += dx * push;
-            pos.z += dz * push;
+            if (dSq > 1e-6f)
+            {
+                const float d = sqrtf(dSq);
+                const float push = (minDist - d) / d;
+                pos.x += dx * push;
+                pos.z += dz * push;
+            }
+            else
+            {
+                pos.x += minDist;
+            }
         }
     }
     return pos;
@@ -2815,15 +3187,19 @@ void MapFlora_EvaluateTreeUnderstorey(float x, float z,
         for (int i = 0; i < treeCount; i++)
         {
             const MapTreePlacement *t = &trees[i];
-            float canopyR = 3.2f * ((t->scaleXZ > 0.1f) ? t->scaleXZ : 1.0f);
-            float dx = x - t->position.x;
-            float dz = z - t->position.z;
-            float dSq = dx * dx + dz * dz;
-            float outerR = canopyR * 1.48f;
+            const float canopyR = 3.2f * ((t->scaleXZ > 0.1f) ? t->scaleXZ : 1.0f);
+            const float outerR = canopyR * 1.48f;
+            const float dx = x - t->position.x;
+            if (fabsf(dx) >= outerR)
+                continue;
+            const float dz = z - t->position.z;
+            if (fabsf(dz) >= outerR)
+                continue;
+            const float dSq = dx * dx + dz * dz;
             if (dSq >= outerR * outerR)
                 continue;
-            float d = sqrtf(dSq);
-            float rn = d / fmaxf(canopyR, 0.5f);
+            const float d = sqrtf(dSq);
+            const float rn = d / fmaxf(canopyR, 0.5f);
             if (rn < 0.30f)
             {
                 dens = 0.0f;
@@ -2831,24 +3207,26 @@ void MapFlora_EvaluateTreeUnderstorey(float x, float z,
             }
             else if (rn < 1.05f)
             {
-                // Bare dry canopies let more sunlight through to the understorey
-                float dryRelax = fminf(1.0f, fmaxf(0.0f, t->dryness)) * 0.65f;
-                float shadeT = (rn - 0.30f) / 0.75f;
-                float minDens = 0.45f + dryRelax * 0.45f;
+                const float dryRelax = fminf(1.0f, fmaxf(0.0f, t->dryness)) * 0.65f;
+                const float shadeT = (rn - 0.30f) * (1.0f / 0.75f);
+                const float minDens = 0.45f + dryRelax * 0.45f;
                 dens = fminf(dens, minDens + (0.93f - minDens) * shadeT);
                 hScale = fminf(hScale, 0.55f + 0.35f * shadeT);
             }
             if (rn >= 0.72f && rn <= 1.45f)
             {
-                float ring = 1.0f - fabsf(rn - 1.08f) / 0.38f;
+                const float ring = 1.0f - fabsf(rn - 1.08f) * (1.0f / 0.38f);
                 if (ring > 0.0f)
                     shrubBoost = fmaxf(shrubBoost, 1.0f + 2.2f * ring);
             }
         }
     }
-    if (outGrassDensityScale) *outGrassDensityScale = dens;
-    if (outGrassHeightScale) *outGrassHeightScale = hScale;
-    if (outShrubBoost) *outShrubBoost = shrubBoost;
+    if (outGrassDensityScale)
+        *outGrassDensityScale = dens;
+    if (outGrassHeightScale)
+        *outGrassHeightScale = hScale;
+    if (outShrubBoost)
+        *outShrubBoost = shrubBoost;
 }
 
 void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
@@ -2860,7 +3238,10 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
         if (sys->modelLoaded[a])
         {
             for (int lod = 0; lod < 3; lod++)
+            {
                 UnloadModel(sys->models[a][lod]);
+                sys->models[a][lod] = (Model){0};
+            }
             sys->modelLoaded[a] = false;
         }
         if (sys->instanceTextures[a].id != 0)
@@ -2868,9 +3249,20 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
             UnloadTexture(sys->instanceTextures[a]);
             sys->instanceTextures[a] = (Texture2D){0};
         }
-        if (sys->allTexels[a]) { MemFree(sys->allTexels[a]); sys->allTexels[a] = NULL; }
-        if (sys->visibleTexels[a]) { MemFree(sys->visibleTexels[a]); sys->visibleTexels[a] = NULL; }
+        if (sys->allTexels[a])
+        {
+            MemFree(sys->allTexels[a]);
+            sys->allTexels[a] = NULL;
+        }
+        if (sys->visibleTexels[a])
+        {
+            MemFree(sys->visibleTexels[a]);
+            sys->visibleTexels[a] = NULL;
+        }
         sys->instanceCounts[a] = 0;
+        sys->lodOffsets[a][0] = sys->lodOffsets[a][1] = sys->lodOffsets[a][2] = 0;
+        sys->lodCounts[a][0] = sys->lodCounts[a][1] = sys->lodCounts[a][2] = 0;
+        sys->lastUploadedHash[a] = 0u;
     }
     if (sys->placements)
     {
@@ -2878,5 +3270,6 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
         sys->placements = NULL;
     }
     sys->totalPlacements = 0;
+    sys->preparedThisFrame = false;
     sys->ready = false;
 }

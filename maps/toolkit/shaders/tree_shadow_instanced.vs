@@ -18,9 +18,7 @@ out vec2 fragTexCoord;
 
 vec4 FetchTreeTexel(int texelIdx)
 {
-    int tx = texelIdx & 511;
-    int ty = texelIdx >> 9;
-    return texelFetch(u_treeInstanceTex, ivec2(tx, ty), 0);
+    return texelFetch(u_treeInstanceTex, ivec2(texelIdx & 511, texelIdx >> 9), 0);
 }
 
 void main()
@@ -35,20 +33,21 @@ void main()
     float scaleY = t1.y;
 
     int packedState = int(floor(t1.z + 0.5));
-    float phase = float(packedState & 255) * (1.0 / 255.0);
+    float phase   = float(packedState & 255) * (1.0 / 255.0);
     float instDry = float((packedState >> 8) & 255) * (1.0 / 255.0);
     float instSco = float((packedState >> 16) & 15) * (1.0 / 15.0);
     float dryness = clamp(max(instDry, u_treeGlobalDryness), 0.0, 1.0);
-    float scorch = clamp(max(instSco, u_treeGlobalScorch), 0.0, 1.0);
+    float scorch  = clamp(max(instSco, u_treeGlobalScorch), 0.0, 1.0);
 
+    bool isFoliage = (vertexTexCoord.x >= 0.0);
     vec2 cleanUV = vertexTexCoord;
-    if (vertexTexCoord.x >= 0.0) {
+    if (isFoliage) {
         float rankBucket = floor(vertexTexCoord.x);
         float shellBucket = floor(vertexTexCoord.y);
         float leafRank = (rankBucket + 0.5) * (1.0 / 64.0);
         cleanUV = vertexTexCoord - vec2(rankBucket, shellBucket);
 
-        // Mirror visible-pass defoliation so dry trees cast crisp bare-branch shadows!
+        // Mirror visible-pass defoliation so dry trees cast crisp bare-branch shadows
         float retention = (1.0 - smoothstep(0.18, 0.94, dryness)) * (1.0 - smoothstep(0.35, 0.68, scorch));
         if (leafRank > retention) {
             fragTexCoord = vec2(0.0);
@@ -67,21 +66,22 @@ void main()
     );
 
     float compliance = vertexColor.a;
-    if (vertexTexCoord.x >= 0.0 && dryness > 0.05) {
+    if (isFoliage && dryness > 0.05) {
         float tipMask = clamp((compliance - 0.30) * 1.45, 0.0, 1.0);
         world.y -= dryness * 0.14 * tipMask * scaleY;
     }
 
-    float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
-    float stiffScale = 1.0 - 0.50 * dryness;
     if (compliance > 0.001) {
+        float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
+        float stiffScale = 1.0 - 0.50 * dryness;
         vec2 macroBend = NatureVegetationWindBend(instPos, vec2(phase, hNorm), u_time, u_windStrength, 0.90);
         vec2 impactBend = NatureDominantWindImpact(world);
         vec2 totalBend = (macroBend + impactBend) * stiffScale;
-        if (dot(totalBend, totalBend) > 1e-8) {
+        float bendSq = dot(totalBend, totalBend);
+        if (bendSq > 1e-8) {
             float trunkSway = hNorm * hNorm * 0.40;
             world.xz += totalBend * trunkSway;
-            world.y -= dot(totalBend, totalBend) * 0.06 * hNorm;
+            world.y -= bendSq * 0.06 * hNorm;
         }
     }
 

@@ -8,10 +8,22 @@
 // and a frustum built from it culls against a camera at the origin — every
 // object fails the test (see ENGINE_LANDMINES.md §28).
 
+#include <float.h>
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#define MAP_CULL_USE_NEON 1
+#elif defined(__SSE__)
+#include <xmmintrin.h>
+#define MAP_CULL_USE_SSE 1
+#endif
+
 typedef struct
 {
-    float p[6][4];
-} MapPropViewFrustum; // inside when a*x+b*y+c*z+d >= 0
+    float p[6][4];                      // AoS planes: inside when a*x + b*y + c*z + d >= 0
+    float nx[8], ny[8], nz[8], d[8];    // SoA padded [0..5, 0, 1] for branchless 4-wide SIMD
+    float absNx[8], absNy[8], absNz[8]; // |n| precomputed once per camera pass for AABB tests
+} MapPropViewFrustum;
 
 static Matrix s_cachedFrustumT = {0};
 static Matrix s_cachedFrustumP = {0};
@@ -24,8 +36,8 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
     if (!out)
         return false;
 
-    Matrix T = rlGetMatrixTransform();  // camera view, raylib row-vector order
-    Matrix P = rlGetMatrixProjection(); // projection, GPU layout (rows m[r], m[4+r], ...)
+    const Matrix T = rlGetMatrixTransform();  // camera view, raylib row-vector order
+    const Matrix P = rlGetMatrixProjection(); // projection, GPU layout (rows m[r], m[4+r], ...)
 
     if (s_cachedFrustumValid &&
         memcmp(&T, &s_cachedFrustumT, sizeof(Matrix)) == 0 &&
@@ -42,8 +54,9 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
 
     // No camera transform (called outside BeginMode3D, or a camera at the origin
     // looking down -Z): the frustum would be meaningless, so draw everything.
-    if (T.m0 == 1.0f && T.m5 == 1.0f && T.m10 == 1.0f && T.m15 == 1.0f &&
-        T.m12 == 0.0f && T.m13 == 0.0f && T.m14 == 0.0f &&
+    // Check translation first so active cameras short-circuit on the first compare.
+    if (T.m12 == 0.0f && T.m13 == 0.0f && T.m14 == 0.0f &&
+        T.m0 == 1.0f && T.m5 == 1.0f && T.m10 == 1.0f && T.m15 == 1.0f &&
         T.m1 == 0.0f && T.m2 == 0.0f && T.m3 == 0.0f && T.m4 == 0.0f &&
         T.m6 == 0.0f && T.m7 == 0.0f && T.m8 == 0.0f && T.m9 == 0.0f &&
         T.m11 == 0.0f)
@@ -56,61 +69,272 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
     const float Tx[4] = {T.m0, T.m4, T.m8, T.m12};
     const float Ty[4] = {T.m1, T.m5, T.m9, T.m13};
     const float Tz[4] = {T.m2, T.m6, T.m10, T.m14};
+    const float Tw[4] = {T.m3, T.m7, T.m11, T.m15};
 
     float clipPlane[4][4];
     for (int r = 0; r < 4; r++)
     {
         const float rx = p[r], ry = p[r + 4], rz = p[r + 8], rw = p[r + 12];
-        clipPlane[r][0] = rx * Tx[0] + ry * Ty[0] + rz * Tz[0];
-        clipPlane[r][1] = rx * Tx[1] + ry * Ty[1] + rz * Tz[1];
-        clipPlane[r][2] = rx * Tx[2] + ry * Ty[2] + rz * Tz[2];
-        clipPlane[r][3] = rx * Tx[3] + ry * Ty[3] + rz * Tz[3] + rw;
+        clipPlane[r][0] = rx * Tx[0] + ry * Ty[0] + rz * Tz[0] + rw * Tw[0];
+        clipPlane[r][1] = rx * Tx[1] + ry * Ty[1] + rz * Tz[1] + rw * Tw[1];
+        clipPlane[r][2] = rx * Tx[2] + ry * Ty[2] + rz * Tz[2] + rw * Tw[2];
+        clipPlane[r][3] = rx * Tx[3] + ry * Ty[3] + rz * Tz[3] + rw * Tw[3];
     }
 
+    MapPropViewFrustum tmp;
     for (int i = 0; i < 6; i++)
     {
-        int axis = i >> 1;                          // 0=x 1=y 2=z
-        float sign = ((i & 1) == 0) ? 1.0f : -1.0f; // w + / - clip
-        float a = clipPlane[3][0] + sign * clipPlane[axis][0];
-        float b = clipPlane[3][1] + sign * clipPlane[axis][1];
-        float c = clipPlane[3][2] + sign * clipPlane[axis][2];
-        float d = clipPlane[3][3] + sign * clipPlane[axis][3];
-        float lenSq = a * a + b * b + c * c;
-        if (!(lenSq > 1e-12f))
+        const int axis = i >> 1;                          // 0=x 1=y 2=z
+        const float sign = ((i & 1) == 0) ? 1.0f : -1.0f; // w + / - clip
+        const float a = clipPlane[3][0] + sign * clipPlane[axis][0];
+        const float b = clipPlane[3][1] + sign * clipPlane[axis][1];
+        const float c = clipPlane[3][2] + sign * clipPlane[axis][2];
+        const float d = clipPlane[3][3] + sign * clipPlane[axis][3];
+        const float lenSq = a * a + b * b + c * c;
+        if (!(lenSq > 1e-12f) || !isfinite(lenSq) || !isfinite(d))
         {
             s_cachedFrustumResult = false;
-            return false; // unset/NaN matrices: caller draws everything
+            return false; // unset/NaN/Inf matrices: caller draws everything
         }
-        float inv = 1.0f / sqrtf(lenSq);
-        out->p[i][0] = a * inv;
-        out->p[i][1] = b * inv;
-        out->p[i][2] = c * inv;
-        out->p[i][3] = d * inv;
+        const float inv = 1.0f / sqrtf(lenSq);
+        const float na = a * inv;
+        const float nb = b * inv;
+        const float nc = c * inv;
+        const float nd = d * inv;
+
+        tmp.p[i][0] = na;
+        tmp.p[i][1] = nb;
+        tmp.p[i][2] = nc;
+        tmp.p[i][3] = nd;
+
+        tmp.nx[i] = na;
+        tmp.ny[i] = nb;
+        tmp.nz[i] = nc;
+        tmp.d[i] = nd;
+
+        tmp.absNx[i] = fabsf(na);
+        tmp.absNy[i] = fabsf(nb);
+        tmp.absNz[i] = fabsf(nc);
     }
 
-    s_cachedFrustum = *out;
+    // Pad lanes 6..7 with duplicates of planes 0..1 so 2x4-wide SIMD stays exact.
+    for (int k = 0; k < 2; k++)
+    {
+        tmp.nx[6 + k] = tmp.nx[k];
+        tmp.ny[6 + k] = tmp.ny[k];
+        tmp.nz[6 + k] = tmp.nz[k];
+        tmp.d[6 + k] = tmp.d[k];
+        tmp.absNx[6 + k] = tmp.absNx[k];
+        tmp.absNy[6 + k] = tmp.absNy[k];
+        tmp.absNz[6 + k] = tmp.absNz[k];
+    }
+
+    s_cachedFrustum = tmp;
     s_cachedFrustumResult = true;
+    *out = tmp;
     return true;
 }
 
 // Conservative sphere test: cull only when the whole sphere is outside a plane.
-// Checks Left, Right, Near first as they reject the vast majority of off-screen isometric props.
+// Evaluates all 6 planes branchlessly via 4-wide SIMD (NEON/SSE) to avoid
+// branch mispredictions across scattered prop arrays. NaN inputs are never culled.
 static inline bool MapProp_FrustumCullsSphere(const MapPropViewFrustum *f, Vector3 c, float radius)
 {
+#if defined(MAP_CULL_USE_NEON)
+    const float32x4_t cx = vdupq_n_f32(c.x);
+    const float32x4_t cy = vdupq_n_f32(c.y);
+    const float32x4_t cz = vdupq_n_f32(c.z);
+    const float32x4_t negR = vdupq_n_f32(-radius);
+
+    float32x4_t d0 = vld1q_f32(f->d);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->nx), cx);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->ny), cy);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->nz), cz);
+
+    float32x4_t d1 = vld1q_f32(f->d + 4);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->nx + 4), cx);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->ny + 4), cy);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->nz + 4), cz);
+
+    const uint32x4_t mask = vorrq_u32(vcltq_f32(d0, negR), vcltq_f32(d1, negR));
+#if defined(__aarch64__)
+    return vmaxvq_u32(mask) != 0u;
+#else
+    const uint64x2_t m64 = vreinterpretq_u64_u32(mask);
+    return (vgetq_lane_u64(m64, 0) | vgetq_lane_u64(m64, 1)) != 0ull;
+#endif
+#elif defined(MAP_CULL_USE_SSE)
+    const __m128 cx = _mm_set1_ps(c.x);
+    const __m128 cy = _mm_set1_ps(c.y);
+    const __m128 cz = _mm_set1_ps(c.z);
+    const __m128 negR = _mm_set1_ps(-radius);
+
+    const __m128 d0 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nx), cx), _mm_mul_ps(_mm_loadu_ps(f->ny), cy)),
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nz), cz), _mm_loadu_ps(f->d)));
+
+    const __m128 d1 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nx + 4), cx), _mm_mul_ps(_mm_loadu_ps(f->ny + 4), cy)),
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nz + 4), cz), _mm_loadu_ps(f->d + 4)));
+
+    const __m128 mask = _mm_or_ps(_mm_cmplt_ps(d0, negR), _mm_cmplt_ps(d1, negR));
+    return _mm_movemask_ps(mask) != 0;
+#else
     const float negR = -radius;
-    if (f->p[0][0] * c.x + f->p[0][1] * c.y + f->p[0][2] * c.z + f->p[0][3] < negR)
-        return true;
-    if (f->p[1][0] * c.x + f->p[1][1] * c.y + f->p[1][2] * c.z + f->p[1][3] < negR)
-        return true;
-    if (f->p[4][0] * c.x + f->p[4][1] * c.y + f->p[4][2] * c.z + f->p[4][3] < negR)
-        return true;
-    if (f->p[2][0] * c.x + f->p[2][1] * c.y + f->p[2][2] * c.z + f->p[2][3] < negR)
-        return true;
-    if (f->p[3][0] * c.x + f->p[3][1] * c.y + f->p[3][2] * c.z + f->p[3][3] < negR)
-        return true;
-    if (f->p[5][0] * c.x + f->p[5][1] * c.y + f->p[5][2] * c.z + f->p[5][3] < negR)
-        return true;
-    return false;
+    int culled = 0;
+    for (int i = 0; i < 6; i++)
+    {
+        const float dist = f->nx[i] * c.x + f->ny[i] * c.y + f->nz[i] * c.z + f->d[i];
+        culled |= (dist < negR);
+    }
+    return culled != 0;
+#endif
+}
+
+// Conservative AABB test (center + positive halfExtents): much tighter than a
+// bounding sphere for flat ground/meadow chunks and tall cliffs under an
+// isometric 35-deg camera.
+static inline bool MapProp_FrustumCullsAABB(const MapPropViewFrustum *f, Vector3 center, Vector3 halfExtents)
+{
+#if defined(MAP_CULL_USE_NEON)
+    const float32x4_t cx = vdupq_n_f32(center.x);
+    const float32x4_t cy = vdupq_n_f32(center.y);
+    const float32x4_t cz = vdupq_n_f32(center.z);
+    const float32x4_t hx = vdupq_n_f32(halfExtents.x);
+    const float32x4_t hy = vdupq_n_f32(halfExtents.y);
+    const float32x4_t hz = vdupq_n_f32(halfExtents.z);
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+
+    float32x4_t d0 = vld1q_f32(f->d);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->nx), cx);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->ny), cy);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->nz), cz);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->absNx), hx);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->absNy), hy);
+    d0 = vmlaq_f32(d0, vld1q_f32(f->absNz), hz);
+
+    float32x4_t d1 = vld1q_f32(f->d + 4);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->nx + 4), cx);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->ny + 4), cy);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->nz + 4), cz);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->absNx + 4), hx);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->absNy + 4), hy);
+    d1 = vmlaq_f32(d1, vld1q_f32(f->absNz + 4), hz);
+
+    const uint32x4_t mask = vorrq_u32(vcltq_f32(d0, zero), vcltq_f32(d1, zero));
+#if defined(__aarch64__)
+    return vmaxvq_u32(mask) != 0u;
+#else
+    const uint64x2_t m64 = vreinterpretq_u64_u32(mask);
+    return (vgetq_lane_u64(m64, 0) | vgetq_lane_u64(m64, 1)) != 0ull;
+#endif
+#elif defined(MAP_CULL_USE_SSE)
+    const __m128 cx = _mm_set1_ps(center.x);
+    const __m128 cy = _mm_set1_ps(center.y);
+    const __m128 cz = _mm_set1_ps(center.z);
+    const __m128 hx = _mm_set1_ps(halfExtents.x);
+    const __m128 hy = _mm_set1_ps(halfExtents.y);
+    const __m128 hz = _mm_set1_ps(halfExtents.z);
+    const __m128 zero = _mm_setzero_ps();
+
+    const __m128 dist0 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nx), cx), _mm_mul_ps(_mm_loadu_ps(f->ny), cy)),
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nz), cz), _mm_loadu_ps(f->d)));
+    const __m128 r0 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->absNx), hx), _mm_mul_ps(_mm_loadu_ps(f->absNy), hy)),
+        _mm_mul_ps(_mm_loadu_ps(f->absNz), hz));
+
+    const __m128 dist1 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nx + 4), cx), _mm_mul_ps(_mm_loadu_ps(f->ny + 4), cy)),
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->nz + 4), cz), _mm_loadu_ps(f->d + 4)));
+    const __m128 r1 = _mm_add_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(f->absNx + 4), hx), _mm_mul_ps(_mm_loadu_ps(f->absNy + 4), hy)),
+        _mm_mul_ps(_mm_loadu_ps(f->absNz + 4), hz));
+
+    const __m128 mask = _mm_or_ps(
+        _mm_cmplt_ps(_mm_add_ps(dist0, r0), zero),
+        _mm_cmplt_ps(_mm_add_ps(dist1, r1), zero));
+    return _mm_movemask_ps(mask) != 0;
+#else
+    int culled = 0;
+    for (int i = 0; i < 6; i++)
+    {
+        const float dist = f->nx[i] * center.x + f->ny[i] * center.y + f->nz[i] * center.z + f->d[i];
+        const float effR = f->absNx[i] * halfExtents.x + f->absNy[i] * halfExtents.y + f->absNz[i] * halfExtents.z;
+        culled |= (dist + effR < 0.0f);
+    }
+    return culled != 0;
+#endif
+}
+
+// Bounding AABB (center + halfExtents) and tight enclosing sphere of a mesh in model space.
+// Any output pointer may be NULL. Ignores non-finite vertices so corrupt geometry cannot poison bounds.
+static void MapProp_MeshBoundsAABB(const Mesh *mesh, Vector3 *outCenter, Vector3 *outHalfExtents, float *outRadius)
+{
+    if (outCenter)
+        *outCenter = (Vector3){0};
+    if (outHalfExtents)
+        *outHalfExtents = (Vector3){0};
+    if (outRadius)
+        *outRadius = 0.0f;
+    if (!mesh || !mesh->vertices || mesh->vertexCount < 1)
+        return;
+
+    const float *restrict v = mesh->vertices;
+    const int count = mesh->vertexCount;
+    float minX = FLT_MAX, maxX = -FLT_MAX;
+    float minY = FLT_MAX, maxY = -FLT_MAX;
+    float minZ = FLT_MAX, maxZ = -FLT_MAX;
+    bool have = false;
+
+    for (int i = 0; i < count; i++, v += 3)
+    {
+        const float x = v[0], y = v[1], z = v[2];
+        if (!isfinite(x) || !isfinite(y) || !isfinite(z))
+            continue;
+        have = true;
+        if (x < minX)
+            minX = x;
+        if (x > maxX)
+            maxX = x;
+        if (y < minY)
+            minY = y;
+        if (y > maxY)
+            maxY = y;
+        if (z < minZ)
+            minZ = z;
+        if (z > maxZ)
+            maxZ = z;
+    }
+    if (!have)
+        return;
+
+    const float cx = (minX + maxX) * 0.5f;
+    const float cy = (minY + maxY) * 0.5f;
+    const float cz = (minZ + maxZ) * 0.5f;
+    if (outCenter)
+        *outCenter = (Vector3){cx, cy, cz};
+    if (outHalfExtents)
+        *outHalfExtents = (Vector3){(maxX - minX) * 0.5f, (maxY - minY) * 0.5f, (maxZ - minZ) * 0.5f};
+
+    if (outRadius)
+    {
+        float rSq = 0.0f;
+        v = mesh->vertices;
+        for (int i = 0; i < count; i++, v += 3)
+        {
+            const float x = v[0], y = v[1], z = v[2];
+            if (!isfinite(x) || !isfinite(y) || !isfinite(z))
+                continue;
+            const float dx = x - cx;
+            const float dy = y - cy;
+            const float dz = z - cz;
+            const float d = dx * dx + dy * dy + dz * dz;
+            if (d > rSq)
+                rSq = d;
+        }
+        *outRadius = sqrtf(rSq);
+    }
 }
 
 // Bounding sphere of a mesh in model space: the AABB centre and the farthest
@@ -119,52 +343,7 @@ static void MapProp_MeshBounds(const Mesh *mesh, Vector3 *outCenter, float *outR
 {
     if (!outCenter || !outRadius)
         return;
-    if (!mesh || !mesh->vertices || mesh->vertexCount < 1)
-    {
-        *outCenter = (Vector3){0};
-        *outRadius = 0.0f;
-        return;
-    }
-    const float *restrict v = mesh->vertices;
-    const int count = mesh->vertexCount;
-    float minX = v[0], maxX = v[0];
-    float minY = v[1], maxY = v[1];
-    float minZ = v[2], maxZ = v[2];
-    v += 3;
-    for (int i = 1; i < count; i++, v += 3)
-    {
-        float x = v[0];
-        float y = v[1];
-        float z = v[2];
-        if (x < minX)
-            minX = x;
-        else if (x > maxX)
-            maxX = x;
-        if (y < minY)
-            minY = y;
-        else if (y > maxY)
-            maxY = y;
-        if (z < minZ)
-            minZ = z;
-        else if (z > maxZ)
-            maxZ = z;
-    }
-    float cx = (minX + maxX) * 0.5f;
-    float cy = (minY + maxY) * 0.5f;
-    float cz = (minZ + maxZ) * 0.5f;
-    float rSq = 0.0f;
-    v = mesh->vertices;
-    for (int i = 0; i < count; i++, v += 3)
-    {
-        float dx = v[0] - cx;
-        float dy = v[1] - cy;
-        float dz = v[2] - cz;
-        float d = dx * dx + dy * dy + dz * dz;
-        if (d > rSq)
-            rSq = d;
-    }
-    *outCenter = (Vector3){cx, cy, cz};
-    *outRadius = sqrtf(rSq);
+    MapProp_MeshBoundsAABB(mesh, outCenter, NULL, outRadius);
 }
 
 // Tight conservative bounding sphere of a whole Model (all meshes) in model space.
@@ -176,12 +355,12 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
         return;
     *outRadius = 0.0f;
     *outCenter = (Vector3){0};
-    if (!model || model->meshCount < 1)
+    if (!model || !model->meshes || model->meshCount < 1)
         return;
 
-    float minX = 1e30f, maxX = -1e30f;
-    float minY = 1e30f, maxY = -1e30f;
-    float minZ = 1e30f, maxZ = -1e30f;
+    float minX = FLT_MAX, maxX = -FLT_MAX;
+    float minY = FLT_MAX, maxY = -FLT_MAX;
+    float minZ = FLT_MAX, maxZ = -FLT_MAX;
     bool have = false;
 
     for (int m = 0; m < model->meshCount; m++)
@@ -189,12 +368,14 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
         const Mesh *mesh = &model->meshes[m];
         if (!mesh->vertices || mesh->vertexCount < 1)
             continue;
-        have = true;
         const float *restrict v = mesh->vertices;
         const int count = mesh->vertexCount;
         for (int i = 0; i < count; i++, v += 3)
         {
-            float x = v[0], y = v[1], z = v[2];
+            const float x = v[0], y = v[1], z = v[2];
+            if (!isfinite(x) || !isfinite(y) || !isfinite(z))
+                continue;
+            have = true;
             if (x < minX)
                 minX = x;
             if (x > maxX)
@@ -212,9 +393,9 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
     if (!have)
         return;
 
-    float cx = (minX + maxX) * 0.5f;
-    float cy = (minY + maxY) * 0.5f;
-    float cz = (minZ + maxZ) * 0.5f;
+    const float cx = (minX + maxX) * 0.5f;
+    const float cy = (minY + maxY) * 0.5f;
+    const float cz = (minZ + maxZ) * 0.5f;
     float rSq = 0.0f;
 
     for (int m = 0; m < model->meshCount; m++)
@@ -226,10 +407,13 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
         const int count = mesh->vertexCount;
         for (int i = 0; i < count; i++, v += 3)
         {
-            float dx = v[0] - cx;
-            float dy = v[1] - cy;
-            float dz = v[2] - cz;
-            float d = dx * dx + dy * dy + dz * dz;
+            const float x = v[0], y = v[1], z = v[2];
+            if (!isfinite(x) || !isfinite(y) || !isfinite(z))
+                continue;
+            const float dx = x - cx;
+            const float dy = y - cy;
+            const float dz = z - cz;
+            const float d = dx * dx + dy * dy + dz * dz;
             if (d > rSq)
                 rSq = d;
         }

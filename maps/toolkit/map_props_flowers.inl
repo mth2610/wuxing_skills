@@ -2,17 +2,45 @@
 // 3D Far-LOD Blossoms, Front-to-Back Early-Z Batching, and Batched Shadow Casters).
 // Split from map_props_nature.inl for clean modular domain separation.
 
-static int s_flowerSpeciesOverride = -2; // -2 = uninitialized, -1 = Mixed, 0..7 = Single species
+static int s_flowerSpeciesOverride = -2; // -2 = uninitialized, -1 = Mixed, 0..12 = Single species
+static bool s_flowerEnvInit = false;
+static bool s_flowerRendererLegacy = false;
+static int s_flowerParametricEnvMode = -1; // -1 = auto, 0 = off, 1 = force on
+
+static void Nature_InitFlowerEnvFlags(void)
+{
+    if (s_flowerEnvInit)
+        return;
+    s_flowerEnvInit = true;
+
+    const char *renderer = getenv("WUXING_FLOWER_RENDERER");
+    s_flowerRendererLegacy = (renderer != NULL && strcmp(renderer, "legacy") == 0);
+
+    const char *envParam = getenv("WUXING_FLOWER_PARAMETRIC");
+    if (envParam != NULL && (strcmp(envParam, "0") == 0 || strcmp(envParam, "false") == 0))
+        s_flowerParametricEnvMode = 0;
+    else if (envParam != NULL && (strcmp(envParam, "1") == 0 || strcmp(envParam, "true") == 0))
+        s_flowerParametricEnvMode = 1;
+    else
+        s_flowerParametricEnvMode = -1;
+}
 
 static void Nature_InitFlowerSpeciesOverride(void)
 {
     if (s_flowerSpeciesOverride != -2)
         return;
     const char *envSp = getenv("WUXING_FLOWER_SPECIES");
-    if (envSp != NULL && envSp[0] >= '0' && envSp[0] <= '7')
-        s_flowerSpeciesOverride = (int)(envSp[0] - '0');
-    else
-        s_flowerSpeciesOverride = -1;
+    if (envSp != NULL && envSp[0] != '\0')
+    {
+        char *endPtr = NULL;
+        long parsed = strtol(envSp, &endPtr, 10);
+        if (endPtr != envSp && parsed >= 0 && parsed <= 12)
+        {
+            s_flowerSpeciesOverride = (int)parsed;
+            return;
+        }
+    }
+    s_flowerSpeciesOverride = -1;
 }
 
 void MapProp_SetFlowerSpeciesOverride(int speciesVariant)
@@ -31,21 +59,20 @@ int MapProp_GetFlowerSpeciesOverride(void)
 
 static inline int Nature_ResolveFlowerVariant(const MapFlowerPlacement *flower)
 {
-    Nature_InitFlowerSpeciesOverride();
+    if (s_flowerSpeciesOverride == -2)
+        Nature_InitFlowerSpeciesOverride();
     if (s_flowerSpeciesOverride >= 0)
         return (s_flowerSpeciesOverride <= 12) ? s_flowerSpeciesOverride : (s_flowerSpeciesOverride & 7);
-    int v = (int)flower->bloomVariant;
+    const int v = (int)flower->bloomVariant;
     return (v >= 0 && v <= 12) ? v : (v & 7);
 }
 
 static inline Color Nature_ResolveFlowerPetalColor(const MapFlowerPlacement *flower, int resolvedVariant)
 {
-    Nature_InitFlowerSpeciesOverride();
+    if (s_flowerSpeciesOverride == -2)
+        Nature_InitFlowerSpeciesOverride();
     if (s_flowerSpeciesOverride >= 0)
-    {
-        bool accent = (flower->phase > 0.72f);
-        return MapProp_GetFlowerSpeciesColor(resolvedVariant, accent);
-    }
+        return MapProp_GetFlowerSpeciesColor(resolvedVariant, flower->phase > 0.72f);
     return flower->petalColor;
 }
 
@@ -76,36 +103,31 @@ static int s_flowerBaseOffsetLoc[2] = {-1, -1};
 static Shader FlowerParametric_GetShader(bool shadow)
 {
     Shader *shader = shadow ? &s_flowerParametricShadowShader : &s_flowerParametricShader;
-    int pass = shadow ? 1 : 0;
-    if (shader->id == 0 || s_flowerCachedShaderId[pass] != shader->id)
+    const int pass = shadow ? 1 : 0;
+    *shader = ResourceManager_LoadShader(
+        shadow ? "maps/toolkit/shaders/flower_parametric_shadow.vs"
+               : "maps/toolkit/shaders/flower_parametric.vs",
+        shadow ? "maps/toolkit/shaders/nature_shadow.fs"
+               : "maps/toolkit/shaders/flower_parametric.fs");
+    if (shader->id != 0 && shader->id != rlGetShaderIdDefault() &&
+        shader->locs != NULL && s_flowerCachedShaderId[pass] != shader->id)
     {
-        if (shader->id == 0)
+        shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
+        shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
+        shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
+        shader->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*shader, "colDiffuse");
+        s_flowerInstanceTexLoc[pass] = GetShaderLocation(*shader, "u_flowerInstances");
+        s_flowerSpeciesOverrideLoc[pass] = GetShaderLocation(*shader, "u_speciesOverride");
+        s_flowerLodStrideLoc[pass] = GetShaderLocation(*shader, "u_lodStride");
+        s_flowerWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
+        s_flowerBaseOffsetLoc[pass] = GetShaderLocation(*shader, "u_instanceBaseOffset");
+        if (!shadow)
         {
-            *shader = ResourceManager_LoadShader(
-                shadow ? "maps/toolkit/shaders/flower_parametric_shadow.vs"
-                       : "maps/toolkit/shaders/flower_parametric.vs",
-                shadow ? "maps/toolkit/shaders/nature_shadow.fs"
-                       : "maps/toolkit/shaders/flower_parametric.fs");
+            MapShadow_ConfigureShader(*shader);
+            VFXLight_RegisterShader(*shader);
         }
-        if (shader->id != 0 && shader->locs != NULL)
-        {
-            shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
-            shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
-            shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
-            shader->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*shader, "colDiffuse");
-            s_flowerInstanceTexLoc[pass] = GetShaderLocation(*shader, "u_flowerInstances");
-            s_flowerSpeciesOverrideLoc[pass] = GetShaderLocation(*shader, "u_speciesOverride");
-            s_flowerLodStrideLoc[pass] = GetShaderLocation(*shader, "u_lodStride");
-            s_flowerWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
-            s_flowerBaseOffsetLoc[pass] = GetShaderLocation(*shader, "u_instanceBaseOffset");
-            if (!shadow)
-            {
-                MapShadow_ConfigureShader(*shader);
-                VFXLight_RegisterShader(*shader);
-            }
-            (void)Nature_GetCachedLocs(*shader);
-            s_flowerCachedShaderId[pass] = shader->id;
-        }
+        (void)Nature_GetCachedLocs(*shader);
+        s_flowerCachedShaderId[pass] = shader->id;
     }
     return *shader;
 }
@@ -132,34 +154,34 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
     int vCount = 0, iCount = 0;
 
     // 0. Stem (part = 0): 2 segments for LOD0, 1 segment for LOD1/LOD2
-    float tagStem = 0.0f;
+    const float tagStem = 0.0f;
     if (lod == 0)
     {
-        unsigned short b = (unsigned short)vCount;
+        const unsigned short b = (unsigned short)vCount;
         verts[vCount++] = (Vector3){tagStem, 0.0f, 0.0f};
         verts[vCount++] = (Vector3){tagStem, 1.0f, 0.0f};
         verts[vCount++] = (Vector3){tagStem, 0.0f, 0.5f};
         verts[vCount++] = (Vector3){tagStem, 1.0f, 0.5f};
         verts[vCount++] = (Vector3){tagStem, 0.5f, 1.0f};
-        indices[iCount++] = b + 0;
-        indices[iCount++] = b + 1;
-        indices[iCount++] = b + 2;
-        indices[iCount++] = b + 1;
-        indices[iCount++] = b + 3;
-        indices[iCount++] = b + 2;
-        indices[iCount++] = b + 2;
-        indices[iCount++] = b + 3;
-        indices[iCount++] = b + 4;
+        indices[iCount++] = (unsigned short)(b + 0);
+        indices[iCount++] = (unsigned short)(b + 1);
+        indices[iCount++] = (unsigned short)(b + 2);
+        indices[iCount++] = (unsigned short)(b + 1);
+        indices[iCount++] = (unsigned short)(b + 3);
+        indices[iCount++] = (unsigned short)(b + 2);
+        indices[iCount++] = (unsigned short)(b + 2);
+        indices[iCount++] = (unsigned short)(b + 3);
+        indices[iCount++] = (unsigned short)(b + 4);
     }
     else
     {
-        unsigned short b = (unsigned short)vCount;
+        const unsigned short b = (unsigned short)vCount;
         verts[vCount++] = (Vector3){tagStem, 0.0f, 0.0f};
         verts[vCount++] = (Vector3){tagStem, 1.0f, 0.0f};
         verts[vCount++] = (Vector3){tagStem, 0.5f, 1.0f};
-        indices[iCount++] = b + 0;
-        indices[iCount++] = b + 1;
-        indices[iCount++] = b + 2;
+        indices[iCount++] = (unsigned short)(b + 0);
+        indices[iCount++] = (unsigned short)(b + 1);
+        indices[iCount++] = (unsigned short)(b + 2);
     }
 
     // 1. Basal Sword Leaves (part = 1): 2 diamond leaves on LOD0
@@ -167,64 +189,67 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
     {
         for (int l = 0; l < 2; l++)
         {
-            float tagLeaf = (float)(1 * 16 + l);
-            unsigned short b = (unsigned short)vCount;
+            const float tagLeaf = (float)(1 * 16 + l);
+            const unsigned short b = (unsigned short)vCount;
             verts[vCount++] = (Vector3){tagLeaf, 0.5f, 0.0f};
             verts[vCount++] = (Vector3){tagLeaf, 1.0f, 0.38f};
             verts[vCount++] = (Vector3){tagLeaf, 0.5f, 1.0f};
             verts[vCount++] = (Vector3){tagLeaf, 0.0f, 0.38f};
-            indices[iCount++] = b + 0;
-            indices[iCount++] = b + 1;
-            indices[iCount++] = b + 2;
-            indices[iCount++] = b + 0;
-            indices[iCount++] = b + 2;
-            indices[iCount++] = b + 3;
+            indices[iCount++] = (unsigned short)(b + 0);
+            indices[iCount++] = (unsigned short)(b + 1);
+            indices[iCount++] = (unsigned short)(b + 2);
+            indices[iCount++] = (unsigned short)(b + 0);
+            indices[iCount++] = (unsigned short)(b + 2);
+            indices[iCount++] = (unsigned short)(b + 3);
         }
     }
 
     // 2. Outer Cupped Petals (part = 2): 6 diamond petals on LOD0, 6 tris on LOD1, 4 tris on LOD2
-    int outerCount = (lod == 2) ? 4 : 6;
+    const int outerCount = (lod == 2) ? 4 : 6;
     for (int p = 0; p < outerCount; p++)
     {
-        float tagPetal = (float)(2 * 16 + p);
-        unsigned short b = (unsigned short)vCount;
+        const float tagPetal = (float)(2 * 16 + p);
+        const unsigned short b = (unsigned short)vCount;
         if (lod == 0)
         {
             verts[vCount++] = (Vector3){tagPetal, 0.5f, 0.0f};
             verts[vCount++] = (Vector3){tagPetal, 1.0f, 0.45f};
             verts[vCount++] = (Vector3){tagPetal, 0.5f, 1.0f};
             verts[vCount++] = (Vector3){tagPetal, 0.0f, 0.45f};
-            indices[iCount++] = b + 0;
-            indices[iCount++] = b + 1;
-            indices[iCount++] = b + 2;
-            indices[iCount++] = b + 0;
-            indices[iCount++] = b + 2;
-            indices[iCount++] = b + 3;
+            indices[iCount++] = (unsigned short)(b + 0);
+            indices[iCount++] = (unsigned short)(b + 1);
+            indices[iCount++] = (unsigned short)(b + 2);
+            indices[iCount++] = (unsigned short)(b + 0);
+            indices[iCount++] = (unsigned short)(b + 2);
+            indices[iCount++] = (unsigned short)(b + 3);
         }
         else
         {
             verts[vCount++] = (Vector3){tagPetal, 0.5f, 0.0f};
             verts[vCount++] = (Vector3){tagPetal, 1.0f, 0.88f};
             verts[vCount++] = (Vector3){tagPetal, 0.0f, 0.88f};
-            indices[iCount++] = b + 0;
-            indices[iCount++] = b + 1;
-            indices[iCount++] = b + 2;
+            indices[iCount++] = (unsigned short)(b + 0);
+            indices[iCount++] = (unsigned short)(b + 1);
+            indices[iCount++] = (unsigned short)(b + 2);
         }
     }
 
     // 3. Inner Petals / Stamens (part = 3): 6 on LOD0, 3 on LOD1, 0 on LOD2
-    int innerCount = (lod == 0) ? 6 : ((lod == 1) ? 3 : 0);
+    const int innerCount = (lod == 0) ? 6 : ((lod == 1) ? 3 : 0);
     for (int p = 0; p < innerCount; p++)
     {
-        float tagInner = (float)(3 * 16 + p);
-        unsigned short b = (unsigned short)vCount;
+        const float tagInner = (float)(3 * 16 + p);
+        const unsigned short b = (unsigned short)vCount;
         verts[vCount++] = (Vector3){tagInner, 0.5f, 0.0f};
         verts[vCount++] = (Vector3){tagInner, 1.0f, 0.78f};
         verts[vCount++] = (Vector3){tagInner, 0.0f, 0.78f};
-        indices[iCount++] = b + 0;
-        indices[iCount++] = b + 1;
-        indices[iCount++] = b + 2;
+        indices[iCount++] = (unsigned short)(b + 0);
+        indices[iCount++] = (unsigned short)(b + 1);
+        indices[iCount++] = (unsigned short)(b + 2);
     }
+
+    if (vCount > FLOWER_TEMPLATE_MAX_VERTS || iCount > FLOWER_TEMPLATE_MAX_INDICES)
+        return false;
 
     tmpl->vao = rlLoadVertexArray();
     if (!tmpl->vao || !rlEnableVertexArray(tmpl->vao))
@@ -233,7 +258,7 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
         return false;
     }
     tmpl->vertices = rlLoadVertexBuffer(verts, vCount * (int)sizeof(Vector3), false);
-    rlSetVertexAttribute(0, 3, RL_FLOAT, false, sizeof(Vector3), 0);
+    rlSetVertexAttribute(0, 3, RL_FLOAT, false, (int)sizeof(Vector3), 0);
     rlEnableVertexAttribute(0);
     tmpl->indices = rlLoadVertexBufferElement(indices, iCount * (int)sizeof(unsigned short), false);
     rlDisableVertexArray();
@@ -249,14 +274,14 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
 
 static bool FlowerParametric_Init(void)
 {
-    const char *renderer = getenv("WUXING_FLOWER_RENDERER");
-    if (renderer && strcmp(renderer, "legacy") == 0)
+    Nature_InitFlowerEnvFlags();
+    if (s_flowerRendererLegacy)
         return false;
     if (s_flowerTemplatesReady)
         return true;
 
-    Shader vis = FlowerParametric_GetShader(false);
-    Shader shd = FlowerParametric_GetShader(true);
+    const Shader vis = FlowerParametric_GetShader(false);
+    const Shader shd = FlowerParametric_GetShader(true);
     if (vis.id == 0 || vis.id == rlGetShaderIdDefault() ||
         shd.id == 0 || shd.id == rlGetShaderIdDefault() ||
         s_flowerInstanceTexLoc[0] < 0)
@@ -277,9 +302,13 @@ static bool FlowerParametric_Init(void)
 
 static Model Nature_BuildFlowerShadowModel(const MapFlowerPlacement *placements, int count)
 {
+    if (!placements || count <= 0)
+        return (Model){0};
     Mesh mesh = Nature_AllocMesh(count * 6);
+    if (!mesh.vertices)
+        return (Model){0};
     int cursor = 0;
-    const Vector2 uv[6] = {
+    static const Vector2 uv[6] = {
         {0.0f, 0.0f},
         {0.0f, 1.0f},
         {1.0f, 1.0f},
@@ -292,13 +321,13 @@ static Model Nature_BuildFlowerShadowModel(const MapFlowerPlacement *placements,
     for (int i = 0; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
-        float width = fmaxf(flower->bloomRadius * 1.48f, 0.088f);
+        const float width = fmaxf(flower->bloomRadius * 1.48f, 0.088f);
         Vector3 root = flower->position;
         root.y += 0.016f;
-        Vector3 encoded = {flower->height * 1.08f, width, flower->phase};
+        const Vector3 encoded = {flower->height * 1.08f, width, flower->phase};
         for (int vertex = 0; vertex < 6; vertex++)
         {
-            Color shade = (vertex < 2 || vertex == 3) ? rootShade : tipShade;
+            const Color shade = (vertex < 2 || vertex == 3) ? rootShade : tipShade;
             Nature_SetVertex(&mesh, cursor, root, encoded, flower->phase, 0.0f, shade);
             mesh.texcoords[cursor * 2 + 0] = uv[vertex].x;
             mesh.texcoords[cursor * 2 + 1] = uv[vertex].y;
@@ -310,16 +339,31 @@ static Model Nature_BuildFlowerShadowModel(const MapFlowerPlacement *placements,
 
 static inline bool Nature_KeepFarFlower(const MapFlowerPlacement *flower)
 {
-    unsigned int ux, uz, up;
+    uint32_t ux, uz, up;
     memcpy(&ux, &flower->position.x, sizeof(ux));
     memcpy(&uz, &flower->position.z, sizeof(uz));
     memcpy(&up, &flower->phase, sizeof(up));
-    unsigned int seed = (ux * 73856093u) ^ (uz * 19349663u) ^ (up * 83492791u);
+    const unsigned int seed = (unsigned int)((ux * 73856093u) ^ (uz * 19349663u) ^ (up * 83492791u));
     return Nature_Hash01(seed) < 0.80f;
 }
 
 static Color Nature_GetSpeciesCenterColor(int variant)
 {
+    switch (variant)
+    {
+    case 8:
+        return (Color){238, 232, 214, 255}; // 8: Bạch Miên Cỏ Lau: lõi bông bạc kem
+    case 9:
+        return (Color){252, 204, 52, 255}; // 9: Kim Sa Liên: nhụy vàng nghệ rực
+    case 10:
+        return (Color){228, 168, 28, 255}; // 10: Hoàng Thứ Hoa: nhụy hổ phách khô hạn
+    case 11:
+        return (Color){255, 196, 64, 255}; // 11: Hỏa Liên Thảo: lõi dung nham phát sáng
+    case 12:
+        return (Color){242, 234, 198, 255}; // 12: Kim Ngân Linh Thảo: lõi tinh thể kim ngân
+    default:
+        break;
+    }
     switch (variant & 7)
     {
     case 0:
@@ -343,88 +387,92 @@ static Color Nature_GetSpeciesCenterColor(int variant)
     }
 }
 
-// [TỐI ƯU 3D FAR-LOD & SHADOW CASTER]:
-// Mỗi bông hoa ở xa được dựng bằng 1 tam giác thân + 3 cánh tam giác khum 3D (12 đỉnh = 4 tam giác/bông).
+// 3D Far-LOD & shadow caster: 1 stem tri + 3 cupped 3D petal tris (12 verts = 4 tris/flower).
 static Model Nature_BuildFlowerFarModel(const MapFlowerPlacement *placements, int count,
                                         Color stemColor, bool texturedBloom,
                                         int atlasColumns, int atlasRows)
 {
+    if (!placements || count <= 0)
+        return (Model){0};
+
     int selected = 0;
     for (int i = 0; i < count; i++)
     {
         if (Nature_KeepFarFlower(&placements[i]))
             selected++;
     }
-    bool forceFirst = (selected == 0);
+    const bool forceFirst = (selected == 0);
     if (forceFirst)
         selected = 1;
 
-    int vertsPerFarFlower = texturedBloom ? 6 : 12;
+    const int vertsPerFarFlower = texturedBloom ? 6 : 12;
     Mesh mesh = Nature_AllocMesh(selected * vertsPerFarFlower);
+    if (!mesh.vertices)
+        return (Model){0};
+
+    Nature_InitFlowerSpeciesOverride();
     int cursor = 0;
     const float invCols = 1.0f / (float)atlasColumns;
     const float invRows = 1.0f / (float)atlasRows;
     const float insetU = 0.008f * invCols;
     const float insetV = 0.008f * invRows;
     const int variantCount = atlasColumns * atlasRows;
+    const Color rootStemCol = Nature_ScaleColor(stemColor, 0.78f);
 
     for (int i = 0; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
         if (!Nature_KeepFarFlower(flower) && !(forceFirst && i == 0))
             continue;
-        int variant = Nature_ResolveFlowerVariant(flower);
-        Color petalCol = Nature_ResolveFlowerPetalColor(flower, variant);
-        Color centerCol = Nature_GetSpeciesCenterColor(variant);
+        const int variant = Nature_ResolveFlowerVariant(flower);
+        const Color petalCol = Nature_ResolveFlowerPetalColor(flower, variant);
+        const Color centerCol = Nature_GetSpeciesCenterColor(variant);
 
-        float phase = flower->phase;
-        float h = flower->height;
-        Vector3 base = flower->position;
-        float leanAngle = flower->rotationDeg * DEG2RAD * 0.73f + phase * 3.14f;
-        float lean = h * 0.22f;
+        const float phase = flower->phase;
+        const float h = flower->height;
+        const Vector3 base = flower->position;
+        const float leanAngle = flower->rotationDeg * DEG2RAD * 0.73f + phase * 3.14f;
+        const float lean = h * 0.22f;
         float sinLean, cosLean;
         Nature_FastSinCos(leanAngle, &sinLean, &cosLean);
-        Vector3 head = {base.x + cosLean * lean, base.y + h * 0.94f,
-                        base.z + sinLean * lean};
+        const Vector3 head = {base.x + cosLean * lean, base.y + h * 0.94f, base.z + sinLean * lean};
 
-        float stemAngle = flower->rotationDeg * DEG2RAD;
-        float sinStem, cosStem;
+        const float stemAngle = flower->rotationDeg * DEG2RAD;
+        float sinStem, cosStem, sinPhase, cosPhase;
         Nature_FastSinCos(stemAngle, &sinStem, &cosStem);
-        float sinPhase, cosPhase;
         Nature_FastSinCos(phase * 6.28f, &sinPhase, &cosPhase);
-        float tiltAmount = 0.22f + 0.08f * sinPhase;
+        const float tiltAmount = 0.22f + 0.08f * sinPhase;
 
-        Vector3 headNormal = Nature_FastNormalize((Vector3){cosLean * tiltAmount, 0.96f, sinLean * tiltAmount});
-        Vector3 refRight = {cosStem, 0.0f, sinStem};
-        Vector3 right = Nature_FastNormalize(Vector3Subtract(refRight, Vector3Scale(headNormal, Vector3DotProduct(refRight, headNormal))));
-        Vector3 forward = Vector3CrossProduct(headNormal, right);
-        float petalScale = flower->petalLengthScale > 0.0f ? flower->petalLengthScale : 1.0f;
-        float radius = flower->bloomRadius * petalScale * 1.25f;
+        const Vector3 headNormal = Nature_FastNormalize((Vector3){cosLean * tiltAmount, 0.96f, sinLean * tiltAmount});
+        const Vector3 refRight = {cosStem, 0.0f, sinStem};
+        const Vector3 right = Nature_FastNormalize(Vector3Subtract(refRight, Vector3Scale(headNormal, Vector3DotProduct(refRight, headNormal))));
+        const Vector3 forward = Vector3CrossProduct(headNormal, right);
+        const float petalScale = (flower->petalLengthScale > 0.0f) ? flower->petalLengthScale : 1.0f;
+        const float radius = flower->bloomRadius * petalScale * 1.25f;
 
         if (texturedBloom)
         {
-            int cell = variant % variantCount;
-            int column = cell % atlasColumns;
-            int row = cell / atlasColumns;
-            Vector4 uvRect = {
+            const int cell = variant % variantCount;
+            const int column = cell % atlasColumns;
+            const int row = cell / atlasColumns;
+            const Vector4 uvRect = {
                 (float)column * invCols + insetU,
                 (float)row * invRows + insetV,
                 (float)(column + 1) * invCols - insetU,
                 (float)(row + 1) * invRows - insetV,
             };
-            Vector3 p0 = Vector3Add(head, Vector3Scale(Vector3Add(Vector3Negate(right), Vector3Negate(forward)), radius));
-            Vector3 p1 = Vector3Add(head, Vector3Scale(Vector3Subtract(right, forward), radius));
-            Vector3 p2 = Vector3Add(head, Vector3Scale(Vector3Add(right, forward), radius));
-            Vector3 p3 = Vector3Add(head, Vector3Scale(Vector3Subtract(forward, right), radius));
+            const Vector3 p0 = Vector3Add(head, Vector3Scale(Vector3Add(Vector3Negate(right), Vector3Negate(forward)), radius));
+            const Vector3 p1 = Vector3Add(head, Vector3Scale(Vector3Subtract(right, forward), radius));
+            const Vector3 p2 = Vector3Add(head, Vector3Scale(Vector3Add(right, forward), radius));
+            const Vector3 p3 = Vector3Add(head, Vector3Scale(Vector3Subtract(forward, right), radius));
             Nature_AddTexturedBloom(&mesh, &cursor, p0, p1, p2, p3, headNormal,
                                     phase, petalCol, uvRect);
         }
         else
         {
-            float stemHalfW = fmaxf(0.012f, flower->bloomRadius * 0.16f);
-            Vector3 stemSide = Vector3Scale(right, stemHalfW);
-            Color rootStemCol = Nature_ScaleColor(stemColor, 0.78f);
-            int stemIdx = cursor;
+            const float stemHalfW = fmaxf(0.012f, flower->bloomRadius * 0.16f);
+            const Vector3 stemSide = Vector3Scale(right, stemHalfW);
+            const int stemIdx = cursor;
             Nature_SetVertex(&mesh, cursor++, Vector3Subtract(base, stemSide), right, phase, 0.0f, rootStemCol);
             Nature_SetVertex(&mesh, cursor++, Vector3Add(base, stemSide), right, phase, 0.0f, rootStemCol);
             Nature_SetVertex(&mesh, cursor++, head, headNormal, phase, 0.90f, stemColor);
@@ -432,23 +480,23 @@ static Model Nature_BuildFlowerFarModel(const MapFlowerPlacement *placements, in
             Nature_SetUv2(&mesh, stemIdx + 1, 1.0f, 0.0f);
             Nature_SetUv2(&mesh, stemIdx + 2, 0.0f, 0.9f);
 
-            Color cCore = Nature_LerpColor(centerCol, petalCol, 0.45f);
-            Color cTip = Nature_ScaleColor(petalCol, 1.08f);
-            float cupLift = (variant == 5) ? (-radius * 0.25f) : (radius * 0.28f);
-            Vector3 normalLift = Vector3Scale(headNormal, cupLift);
+            const Color cCore = Nature_LerpColor(centerCol, petalCol, 0.45f);
+            const Color cTip = Nature_ScaleColor(petalCol, 1.08f);
+            const float cupLift = (variant == 5) ? (-radius * 0.25f) : (radius * 0.28f);
+            const Vector3 normalLift = Vector3Scale(headNormal, cupLift);
             for (int p = 0; p < 3; p++)
             {
-                float aMid = stemAngle + (float)p * 2.0943951f;
+                const float aMid = stemAngle + (float)p * 2.0943951f;
                 float sinL, cosL, sinR, cosR;
                 Nature_FastSinCos(aMid - 0.72f, &sinL, &cosL);
                 Nature_FastSinCos(aMid + 0.72f, &sinR, &cosR);
-                Vector3 dL = Vector3Add(Vector3Scale(right, cosL * radius), Vector3Scale(forward, sinL * radius));
-                Vector3 dR = Vector3Add(Vector3Scale(right, cosR * radius), Vector3Scale(forward, sinR * radius));
-                Vector3 pL = Vector3Add(head, Vector3Add(dL, normalLift));
-                Vector3 pR = Vector3Add(head, Vector3Add(dR, normalLift));
-                Vector3 nPetal = Nature_FastNormalize(Vector3Add(headNormal, Vector3Scale(Vector3Add(dL, dR), 0.35f)));
+                const Vector3 dL = Vector3Add(Vector3Scale(right, cosL * radius), Vector3Scale(forward, sinL * radius));
+                const Vector3 dR = Vector3Add(Vector3Scale(right, cosR * radius), Vector3Scale(forward, sinR * radius));
+                const Vector3 pL = Vector3Add(head, Vector3Add(dL, normalLift));
+                const Vector3 pR = Vector3Add(head, Vector3Add(dR, normalLift));
+                const Vector3 nPetal = Nature_FastNormalize(Vector3Add(headNormal, Vector3Scale(Vector3Add(dL, dR), 0.35f)));
 
-                int baseIdx = cursor;
+                const int baseIdx = cursor;
                 Nature_SetVertex(&mesh, cursor++, head, nPetal, phase, 0.88f, cCore);
                 Nature_SetVertex(&mesh, cursor++, pL, nPetal, phase, 1.00f, cTip);
                 Nature_SetVertex(&mesh, cursor++, pR, nPetal, phase, 1.00f, cTip);
@@ -504,7 +552,6 @@ typedef struct
     float twistAmount;
 } PetalParams;
 
-// Tiền tính toán tham số hình học cánh hoa 1 lần/bông thay vì lặp lại powf/sinf/expf cho từng cánh
 typedef struct
 {
     float len;
@@ -530,17 +577,16 @@ static inline float Nature_EvalPetalWidth(float t, const PetalParams *p)
         Nature_FastSinCos(PI * powf(t, 0.55f), &s, &c);
         if (s <= 0.0f)
             return 0.0f;
-        float n = p->exponent > 0.0f ? p->exponent : 0.60f;
-        float baseTaper = fminf(1.0f, t * (1.0f / 0.15f));
+        const float n = (p->exponent > 0.0f) ? p->exponent : 0.60f;
+        const float baseTaper = fminf(1.0f, t * (1.0f / 0.15f));
         return p->wMax * powf(s, n) * baseTaper;
     }
     case PETAL_SHAPE_LANCEOLATE:
     {
-        float tPeak = p->tPeak > 0.05f ? p->tPeak : 0.30f;
+        const float tPeak = (p->tPeak > 0.05f) ? p->tPeak : 0.30f;
         if (t < tPeak)
             return p->wMax * sqrtf(t / tPeak);
-        else
-            return p->wMax * powf((1.0f - t) / (1.0f - tPeak), 1.80f);
+        return p->wMax * powf((1.0f - t) / (1.0f - tPeak), 1.80f);
     }
     case PETAL_SHAPE_OBCORDATE:
     {
@@ -548,23 +594,22 @@ static inline float Nature_EvalPetalWidth(float t, const PetalParams *p)
         Nature_FastSinCos(PI * t, &s, &c);
         if (s < 0.0f)
             s = 0.0f;
-        float wBase = p->wMax * powf(s, 1.20f);
+        const float wBase = p->wMax * powf(s, 1.20f);
         float notch = 0.0f;
         if (t > 0.80f)
         {
-            float dt = (t - 1.0f) * (1.0f / 0.08f);
-            float depth = p->notchDepth > 0.0f ? p->notchDepth : p->wMax * 0.40f;
+            const float dt = (t - 1.0f) * (1.0f / 0.08f);
+            const float depth = (p->notchDepth > 0.0f) ? p->notchDepth : (p->wMax * 0.40f);
             notch = depth * expf(-0.5f * dt * dt);
         }
         return fmaxf(0.003f, wBase - notch);
     }
     case PETAL_SHAPE_SPATULATE:
     {
-        float tPeak = p->tPeak > 0.05f ? p->tPeak : 0.75f;
+        const float tPeak = (p->tPeak > 0.05f) ? p->tPeak : 0.75f;
         if (t < tPeak)
             return p->wMax * powf(t / tPeak, 0.65f);
-        else
-            return p->wMax * powf((1.0f - t) / (1.0f - tPeak), 1.40f);
+        return p->wMax * powf((1.0f - t) / (1.0f - tPeak), 1.40f);
     }
     default:
     {
@@ -579,8 +624,8 @@ static inline float Nature_EvalPetalElevation(float t, const PetalParams *p)
 {
     float s, c;
     Nature_FastSinCos(t * 1.5707963f, &s, &c);
-    float t2 = t * t;
-    float conical = p->length * 0.26f * (t * 0.85f + 0.15f * t2);
+    const float t2 = t * t;
+    const float conical = p->length * 0.26f * (t * 0.85f + 0.15f * t2);
     return conical + p->curveAmount * (s * 1.25f - 0.25f * t2);
 }
 
@@ -638,46 +683,45 @@ static void Nature_AddParametricPetalCached(Mesh *mesh, int *cursor,
         side2 = Vector3Add(Vector3Scale(side, ec->cos2), Vector3Scale(headNormal, ec->sin2 * len * 0.16f));
     }
 
-    Vector3 p0 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t0), Vector3Scale(headNormal, ec->dy0)));
-    Vector3 p1 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t1), Vector3Scale(headNormal, ec->dy1)));
-    Vector3 p2 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t2), Vector3Scale(headNormal, ec->dy2)));
-    Vector3 pApex = Vector3Add(head, Vector3Add(Vector3Scale(dir, len), Vector3Scale(headNormal, ec->dyApex)));
+    const Vector3 p0 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t0), Vector3Scale(headNormal, ec->dy0)));
+    const Vector3 p1 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t1), Vector3Scale(headNormal, ec->dy1)));
+    const Vector3 p2 = Vector3Add(head, Vector3Add(Vector3Scale(dir, len * t2), Vector3Scale(headNormal, ec->dy2)));
+    const Vector3 pApex = Vector3Add(head, Vector3Add(Vector3Scale(dir, len), Vector3Scale(headNormal, ec->dyApex)));
 
-    Vector3 b0 = Vector3Add(Vector3Subtract(p0, Vector3Scale(side, ec->w0)), Vector3Scale(headNormal, ec->cup0));
-    Vector3 b1 = Vector3Add(Vector3Add(p0, Vector3Scale(side, ec->w0)), Vector3Scale(headNormal, ec->cup0));
+    const Vector3 b0 = Vector3Add(Vector3Subtract(p0, Vector3Scale(side, ec->w0)), Vector3Scale(headNormal, ec->cup0));
+    const Vector3 b1 = Vector3Add(Vector3Add(p0, Vector3Scale(side, ec->w0)), Vector3Scale(headNormal, ec->cup0));
 
-    Vector3 m0 = Vector3Add(Vector3Subtract(p1, Vector3Scale(side1, ec->w1)), Vector3Scale(headNormal, ec->cup1));
-    Vector3 m1 = Vector3Add(Vector3Add(p1, Vector3Scale(side1, ec->w1)), Vector3Scale(headNormal, ec->cup1));
+    const Vector3 m0 = Vector3Add(Vector3Subtract(p1, Vector3Scale(side1, ec->w1)), Vector3Scale(headNormal, ec->cup1));
+    const Vector3 m1 = Vector3Add(Vector3Add(p1, Vector3Scale(side1, ec->w1)), Vector3Scale(headNormal, ec->cup1));
 
-    Vector3 s1 = Vector3Add(Vector3Add(p2, Vector3Scale(side2, ec->w2)), Vector3Scale(headNormal, ec->cup2));
+    const Vector3 s1 = Vector3Add(Vector3Add(p2, Vector3Scale(side2, ec->w2)), Vector3Scale(headNormal, ec->cup2));
 
-    Vector3 baseN0 = Vector3Add(Vector3Scale(dir, 0.22f), Vector3Scale(headNormal, 0.86f));
-    Vector3 sideN0 = Vector3Scale(side, 0.40f);
-    Vector3 nL0 = Nature_FastNormalize(Vector3Add(baseN0, sideN0));
-    Vector3 nR0 = Nature_FastNormalize(Vector3Subtract(baseN0, sideN0));
+    const Vector3 baseN0 = Vector3Add(Vector3Scale(dir, 0.22f), Vector3Scale(headNormal, 0.86f));
+    const Vector3 sideN0 = Vector3Scale(side, 0.40f);
+    const Vector3 nL0 = Nature_FastNormalize(Vector3Add(baseN0, sideN0));
+    const Vector3 nR0 = Nature_FastNormalize(Vector3Subtract(baseN0, sideN0));
 
-    Vector3 baseN1 = Vector3Add(Vector3Scale(dir, 0.45f), Vector3Scale(headNormal, 0.76f));
-    Vector3 sideN1 = Vector3Scale(side1, 0.44f);
-    Vector3 nL1 = Nature_FastNormalize(Vector3Add(baseN1, sideN1));
-    Vector3 nR1 = Nature_FastNormalize(Vector3Subtract(baseN1, sideN1));
+    const Vector3 baseN1 = Vector3Add(Vector3Scale(dir, 0.45f), Vector3Scale(headNormal, 0.76f));
+    const Vector3 sideN1 = Vector3Scale(side1, 0.44f);
+    const Vector3 nL1 = Nature_FastNormalize(Vector3Add(baseN1, sideN1));
+    const Vector3 nR1 = Nature_FastNormalize(Vector3Subtract(baseN1, sideN1));
 
-    Vector3 nTip = Nature_FastNormalize(Vector3Add(Vector3Scale(dir, 0.72f), Vector3Scale(headNormal, 0.64f)));
+    const Vector3 nTip = Nature_FastNormalize(Vector3Add(Vector3Scale(dir, 0.72f), Vector3Scale(headNormal, 0.64f)));
 
-    int baseIdx = *cursor;
+    const int baseIdx = *cursor;
+    Nature_SetVertex(mesh, baseIdx + 0, b0, nL0, phase, 0.76f, cBase);
+    Nature_SetVertex(mesh, baseIdx + 1, b1, nR0, phase, 0.76f, cBase);
+    Nature_SetVertex(mesh, baseIdx + 2, m1, nR1, phase, 0.90f, cMid);
+    Nature_SetVertex(mesh, baseIdx + 3, b0, nL0, phase, 0.76f, cBase);
+    Nature_SetVertex(mesh, baseIdx + 4, m1, nR1, phase, 0.90f, cMid);
+    Nature_SetVertex(mesh, baseIdx + 5, m0, nL1, phase, 0.90f, cMid);
 
-    Nature_SetVertex(mesh, (*cursor)++, b0, nL0, phase, 0.76f, cBase);
-    Nature_SetVertex(mesh, (*cursor)++, b1, nR0, phase, 0.76f, cBase);
-    Nature_SetVertex(mesh, (*cursor)++, m1, nR1, phase, 0.90f, cMid);
-    Nature_SetVertex(mesh, (*cursor)++, b0, nL0, phase, 0.76f, cBase);
-    Nature_SetVertex(mesh, (*cursor)++, m1, nR1, phase, 0.90f, cMid);
-    Nature_SetVertex(mesh, (*cursor)++, m0, nL1, phase, 0.90f, cMid);
-
-    Nature_SetVertex(mesh, (*cursor)++, m0, nL1, phase, 0.90f, cMid);
-    Nature_SetVertex(mesh, (*cursor)++, m1, nR1, phase, 0.90f, cMid);
-    Nature_SetVertex(mesh, (*cursor)++, s1, nTip, phase, 0.96f, cTip);
-    Nature_SetVertex(mesh, (*cursor)++, m0, nL1, phase, 0.90f, cMid);
-    Nature_SetVertex(mesh, (*cursor)++, s1, nTip, phase, 0.96f, cTip);
-    Nature_SetVertex(mesh, (*cursor)++, pApex, nTip, phase, 1.00f, cTip);
+    Nature_SetVertex(mesh, baseIdx + 6, m0, nL1, phase, 0.90f, cMid);
+    Nature_SetVertex(mesh, baseIdx + 7, m1, nR1, phase, 0.90f, cMid);
+    Nature_SetVertex(mesh, baseIdx + 8, s1, nTip, phase, 0.96f, cTip);
+    Nature_SetVertex(mesh, baseIdx + 9, m0, nL1, phase, 0.90f, cMid);
+    Nature_SetVertex(mesh, baseIdx + 10, s1, nTip, phase, 0.96f, cTip);
+    Nature_SetVertex(mesh, baseIdx + 11, pApex, nTip, phase, 1.00f, cTip);
 
     Nature_SetUv2(mesh, baseIdx + 0, -0.65f, t0);
     Nature_SetUv2(mesh, baseIdx + 1, 0.65f, t0);
@@ -692,6 +736,7 @@ static void Nature_AddParametricPetalCached(Mesh *mesh, int *cursor,
     Nature_SetUv2(mesh, baseIdx + 9, -1.00f, t1);
     Nature_SetUv2(mesh, baseIdx + 10, 0.75f, t2);
     Nature_SetUv2(mesh, baseIdx + 11, 0.00f, 1.0f);
+    *cursor = baseIdx + 12;
 }
 
 // Đài nhụy 3D hình chóp tứ giác khum (12 đỉnh = 4 tam giác)
@@ -705,31 +750,32 @@ static void Nature_AddFlowerCenterDome(Mesh *mesh, int *cursor,
     static const float kMidCos[4] = {0.70710678f, -0.70710678f, -0.70710678f, 0.70710678f};
     static const float kMidSin[4] = {0.70710678f, 0.70710678f, -0.70710678f, -0.70710678f};
 
-    Vector3 apex = Vector3Add(head, Vector3Scale(headNormal, cHeight * 1.45f));
-    Vector3 rimLift = Vector3Add(head, Vector3Scale(headNormal, 0.004f));
-    Color apexColor = Nature_ScaleColor(centerColor, 1.25f);
-    Color rimColor = Nature_ScaleColor(centerColor, 0.52f);
+    const Vector3 apex = Vector3Add(head, Vector3Scale(headNormal, cHeight * 1.45f));
+    const Vector3 rimLift = Vector3Add(head, Vector3Scale(headNormal, 0.004f));
+    const Color apexColor = Nature_ScaleColor(centerColor, 1.25f);
+    const Color rimColor = Nature_ScaleColor(centerColor, 0.52f);
 
     for (int s = 0; s < 4; s++)
     {
-        Vector3 rad0 = Vector3Add(Vector3Scale(headRight, kQuadCos[s] * cR),
-                                  Vector3Scale(headForward, kQuadSin[s] * cR));
-        Vector3 rad1 = Vector3Add(Vector3Scale(headRight, kQuadCos[s + 1] * cR),
-                                  Vector3Scale(headForward, kQuadSin[s + 1] * cR));
-        Vector3 r0 = Vector3Add(rimLift, rad0);
-        Vector3 r1 = Vector3Add(rimLift, rad1);
+        const Vector3 rad0 = Vector3Add(Vector3Scale(headRight, kQuadCos[s] * cR),
+                                        Vector3Scale(headForward, kQuadSin[s] * cR));
+        const Vector3 rad1 = Vector3Add(Vector3Scale(headRight, kQuadCos[s + 1] * cR),
+                                        Vector3Scale(headForward, kQuadSin[s + 1] * cR));
+        const Vector3 r0 = Vector3Add(rimLift, rad0);
+        const Vector3 r1 = Vector3Add(rimLift, rad1);
 
-        Vector3 midRad = Vector3Add(Vector3Scale(headRight, kMidCos[s] * 0.55f),
-                                    Vector3Scale(headForward, kMidSin[s] * 0.55f));
-        Vector3 norm = Nature_FastNormalize(Vector3Add(midRad, Vector3Scale(headNormal, 0.84f)));
+        const Vector3 midRad = Vector3Add(Vector3Scale(headRight, kMidCos[s] * 0.55f),
+                                          Vector3Scale(headForward, kMidSin[s] * 0.55f));
+        const Vector3 norm = Nature_FastNormalize(Vector3Add(midRad, Vector3Scale(headNormal, 0.84f)));
 
-        int baseIdx = *cursor;
-        Nature_SetVertex(mesh, (*cursor)++, apex, headNormal, phase, 0.96f, apexColor);
-        Nature_SetVertex(mesh, (*cursor)++, r0, norm, phase, 0.86f, rimColor);
-        Nature_SetVertex(mesh, (*cursor)++, r1, norm, phase, 0.86f, rimColor);
+        const int baseIdx = *cursor;
+        Nature_SetVertex(mesh, baseIdx + 0, apex, headNormal, phase, 0.96f, apexColor);
+        Nature_SetVertex(mesh, baseIdx + 1, r0, norm, phase, 0.86f, rimColor);
+        Nature_SetVertex(mesh, baseIdx + 2, r1, norm, phase, 0.86f, rimColor);
         Nature_SetUv2(mesh, baseIdx + 0, 0.0f, 0.15f);
         Nature_SetUv2(mesh, baseIdx + 1, -0.5f, 0.05f);
         Nature_SetUv2(mesh, baseIdx + 2, 0.5f, 0.05f);
+        *cursor = baseIdx + 3;
     }
 }
 
@@ -738,29 +784,33 @@ static void FlowerParametric_PackPixels(const MapFlowerPlacement *placements, in
     for (int i = 0; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
-        int dstIdx = baseIndex + i;
-        int row = dstIdx >> 8;
-        int col = (dstIdx & 255) * 2;
-        int base = (row * 512 + col) * 4;
-        float fracPhase = flower->phase - floorf(flower->phase);
+        const int dstIdx = baseIndex + i;
+        const int row = dstIdx >> 8;
+        const int col = (dstIdx & 255) * 2;
+        const size_t base = ((size_t)row * 512u + (size_t)col) * 4u;
+        float fracPhase = isfinite(flower->phase) ? (flower->phase - floorf(flower->phase)) : 0.0f;
         if (fracPhase < 0.0f)
             fracPhase += 1.0f;
+        if (fracPhase > 0.9995f)
+            fracPhase = 0.9995f; // Strictly < 1.0 in float32 at 1200.0f
         int rawVar = (int)flower->bloomVariant;
         if (rawVar < 0 || rawVar > 12)
             rawVar &= 7;
-        float pScale = flower->petalLengthScale > 0.0f ? flower->petalLengthScale : 1.0f;
-        int packedRGB = ((int)flower->petalColor.r << 16) |
-                        ((int)flower->petalColor.g << 8) |
-                        (int)flower->petalColor.b;
+        const float pScale = (isfinite(flower->petalLengthScale) && flower->petalLengthScale > 0.0f)
+                                 ? flower->petalLengthScale
+                                 : 1.0f;
+        const int packedRGB = ((int)flower->petalColor.r << 16) |
+                              ((int)flower->petalColor.g << 8) |
+                              (int)flower->petalColor.b;
 
         pixels[base + 0] = flower->position.x;
         pixels[base + 1] = flower->position.y;
         pixels[base + 2] = flower->position.z;
-        pixels[base + 3] = (float)rawVar * 100.0f + fminf(fracPhase, 0.9999f);
+        pixels[base + 3] = (float)rawVar * 100.0f + fracPhase;
 
-        pixels[base + 4] = flower->height;
-        pixels[base + 5] = flower->bloomRadius * pScale;
-        pixels[base + 6] = flower->rotationDeg * DEG2RAD;
+        pixels[base + 4] = isfinite(flower->height) ? flower->height : 0.35f;
+        pixels[base + 5] = (isfinite(flower->bloomRadius) ? flower->bloomRadius : 0.08f) * pScale;
+        pixels[base + 6] = isfinite(flower->rotationDeg) ? (flower->rotationDeg * DEG2RAD) : 0.0f;
         pixels[base + 7] = (float)packedRGB;
     }
 }
@@ -773,10 +823,11 @@ static Texture2D FlowerParametric_CreateSharedAtlas(const MapFlowerPlacement *pl
     int rows = (totalCount + 255) / 256;
     if (rows < 1)
         rows = 1;
-    float *pixels = MemAlloc((unsigned int)(rows * 512 * 4) * sizeof(float));
+    const size_t floatCount = (size_t)rows * 512u * 4u;
+    float *pixels = (float *)MemAlloc((unsigned int)(floatCount * sizeof(float)));
     if (!pixels)
         return tex;
-    memset(pixels, 0, (size_t)(rows * 512 * 4) * sizeof(float));
+    memset(pixels, 0, floatCount * sizeof(float));
     FlowerParametric_PackPixels(placements, totalCount, pixels, 0);
     Image instImg = {
         .data = pixels,
@@ -800,88 +851,66 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                                          const char *petalTexturePath, float alphaCutoff,
                                          int atlasColumns, int atlasRows)
 {
+    (void)centerColor;
     MapFlowerField field = {0};
     if (!placements || count <= 0)
         return field;
-    Vector3 boundsMin = placements[0].position;
-    Vector3 boundsMax = placements[0].position;
-    boundsMin.x -= placements[0].bloomRadius * 1.5f;
-    boundsMin.z -= placements[0].bloomRadius * 1.5f;
-    boundsMax.x += placements[0].bloomRadius * 1.5f;
-    boundsMax.y += placements[0].height + placements[0].bloomRadius * 1.5f;
-    boundsMax.z += placements[0].bloomRadius * 1.5f;
-    (void)NatureShadow_GetShader();
-    field.textured = (petalTexturePath != NULL);
-    if (atlasColumns < 1)
-        atlasColumns = 1;
-    if (atlasRows < 1)
-        atlasRows = 1;
 
-    GfxQuality quality = GfxQuality_Get();
-    const int kStemAndFoliageVerts = 30;
-    int vertexCount = 0;
-    for (int i = 0; i < count; i++)
+    Nature_InitFlowerEnvFlags();
+    Nature_InitFlowerSpeciesOverride();
+
+    const float extent0 = placements[0].bloomRadius * 1.6f;
+    Vector3 boundsMin = {
+        placements[0].position.x - extent0,
+        placements[0].position.y,
+        placements[0].position.z - extent0};
+    Vector3 boundsMax = {
+        placements[0].position.x + extent0,
+        placements[0].position.y + placements[0].height + extent0,
+        placements[0].position.z + extent0};
+    for (int i = 1; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
-        int variant = Nature_ResolveFlowerVariant(flower);
-        float extent = flower->bloomRadius * 1.6f;
+        const float extent = flower->bloomRadius * 1.6f;
         boundsMin.x = fminf(boundsMin.x, flower->position.x - extent);
         boundsMin.y = fminf(boundsMin.y, flower->position.y);
         boundsMin.z = fminf(boundsMin.z, flower->position.z - extent);
         boundsMax.x = fmaxf(boundsMax.x, flower->position.x + extent);
         boundsMax.y = fmaxf(boundsMax.y, flower->position.y + flower->height + extent);
         boundsMax.z = fmaxf(boundsMax.z, flower->position.z + extent);
-        vertexCount += kStemAndFoliageVerts + Nature_FlowerBloomVertexCount(variant, field.textured);
     }
 
-    const char *envFlowerParametric = getenv("WUXING_FLOWER_PARAMETRIC");
-    bool useParametricFlowers = (GfxQuality_Get() >= GFX_MED);
-    if (envFlowerParametric && (strcmp(envFlowerParametric, "0") == 0 || strcmp(envFlowerParametric, "false") == 0))
-    {
-        useParametricFlowers = false;
-    }
-    else if (envFlowerParametric && (strcmp(envFlowerParametric, "1") == 0 || strcmp(envFlowerParametric, "true") == 0))
-    {
-        useParametricFlowers = true;
-    }
+    field.textured = (petalTexturePath != NULL);
+    if (atlasColumns < 1)
+        atlasColumns = 1;
+    if (atlasRows < 1)
+        atlasRows = 1;
+
+    const GfxQuality quality = GfxQuality_Get();
+    const bool useParametricFlowers = (s_flowerParametricEnvMode >= 0)
+                                          ? (s_flowerParametricEnvMode != 0)
+                                          : (quality >= GFX_MED);
+
     if (useParametricFlowers && !field.textured && FlowerParametric_Init())
     {
-        int rows = (count + 255) / 256;
-        if (rows < 1)
-            rows = 1;
-        float *pixels = MemAlloc((unsigned int)(rows * 512 * 4) * sizeof(float));
-        if (pixels)
+        Texture2D instTex = FlowerParametric_CreateSharedAtlas(placements, count);
+        if (instTex.id != 0)
         {
-            memset(pixels, 0, (size_t)(rows * 512 * 4) * sizeof(float));
-            FlowerParametric_PackPixels(placements, count, pixels, 0);
-            Image instImg = {
-                .data = pixels,
-                .width = 512,
-                .height = rows,
-                .mipmaps = 1,
-                .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32,
-            };
-            field.instanceTexture = LoadTextureFromImage(instImg);
-            MemFree(pixels);
-            if (field.instanceTexture.id != 0)
-            {
-                SetTextureFilter(field.instanceTexture, TEXTURE_FILTER_POINT);
-                SetTextureWrap(field.instanceTexture, TEXTURE_WRAP_CLAMP);
-                field.parametric = true;
-                field.instanceCount = count;
-                field.instanceOffset = 0;
-                field.ownsInstanceTexture = true;
-                field.farReady = true;
-                field.shadowReady = false;
-                field.alphaCutoff = 0.0f;
-                field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
-                field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
-                field.drawDistance = 125.0f;
-                field.lodDistance = 28.0f;
-                field.shadowDistance = 20.0f;
-                field.ready = true;
-                return field;
-            }
+            field.instanceTexture = instTex;
+            field.parametric = true;
+            field.instanceCount = count;
+            field.instanceOffset = 0;
+            field.ownsInstanceTexture = true;
+            field.farReady = true;
+            field.shadowReady = false;
+            field.alphaCutoff = 0.0f;
+            field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
+            field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
+            field.drawDistance = 125.0f;
+            field.lodDistance = 28.0f;
+            field.shadowDistance = 20.0f;
+            field.ready = true;
+            return field;
         }
     }
 
@@ -899,11 +928,23 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
         field.drawDistance = 56.0f;
         field.lodDistance = 18.0f;
         field.shadowDistance = 0.0f;
-        field.ready = field.model.meshCount > 0;
+        field.ready = (field.model.meshCount > 0);
         return field;
     }
 
+    (void)NatureShadow_GetShader();
+    const int kStemAndFoliageVerts = 30;
+    int vertexCount = 0;
+    for (int i = 0; i < count; i++)
+    {
+        const int variant = Nature_ResolveFlowerVariant(&placements[i]);
+        vertexCount += kStemAndFoliageVerts + Nature_FlowerBloomVertexCount(variant, field.textured);
+    }
+
     Mesh mesh = Nature_AllocMesh(vertexCount);
+    if (!mesh.vertices)
+        return (MapFlowerField){0};
+
     int cursor = 0;
     const float invCols = 1.0f / (float)atlasColumns;
     const float invRows = 1.0f / (float)atlasRows;
@@ -914,32 +955,32 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     for (int i = 0; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
-        int variant = Nature_ResolveFlowerVariant(flower);
-        Color petalColor = Nature_ResolveFlowerPetalColor(flower, variant);
+        const int variant = Nature_ResolveFlowerVariant(flower);
+        const Color petalColor = Nature_ResolveFlowerPetalColor(flower, variant);
 
-        float phase = flower->phase;
-        float h = flower->height;
-        Vector3 base = flower->position;
-        float petalScale = flower->petalLengthScale > 0.0f ? flower->petalLengthScale : 1.0f;
-        float r = flower->bloomRadius * petalScale;
-        float stemAngle = flower->rotationDeg * DEG2RAD;
+        const float phase = flower->phase;
+        const float h = flower->height;
+        const Vector3 base = flower->position;
+        const float petalScale = (flower->petalLengthScale > 0.0f) ? flower->petalLengthScale : 1.0f;
+        const float r = flower->bloomRadius * petalScale;
+        const float stemAngle = flower->rotationDeg * DEG2RAD;
 
         // 1. Basal leaf blades
-        float basalScale = (variant == 2) ? 0.12f : ((variant == 3) ? 1.42f : 1.0f);
-        Color basalRoot = {34, 58, 24, 255};
-        Color basalTip = {66, 112, 44, 255};
+        const float basalScale = (variant == 2) ? 0.12f : ((variant == 3) ? 1.42f : 1.0f);
+        const Color basalRoot = {34, 58, 24, 255};
+        const Color basalTip = {66, 112, 44, 255};
         for (int b = 0; b < 2; b++)
         {
-            float bAngle = stemAngle + (float)b * PI + 0.42f;
+            const float bAngle = stemAngle + (float)b * PI + 0.42f;
             float sinB, cosB;
             Nature_FastSinCos(bAngle, &sinB, &cosB);
-            Vector3 bDir = {cosB, 0.0f, sinB};
-            Vector3 bSide = {-bDir.z * 0.024f * basalScale, 0.0f, bDir.x * 0.024f * basalScale};
-            float bLen = fmaxf(0.090f, flower->bloomRadius * 1.20f) * basalScale;
-            Vector3 r0 = {base.x - bSide.x, base.y + 0.002f, base.z - bSide.z};
-            Vector3 r1 = {base.x + bSide.x, base.y + 0.002f, base.z + bSide.z};
-            Vector3 rTip = {base.x + bDir.x * bLen, base.y + 0.036f * basalScale, base.z + bDir.z * bLen};
-            int bIdx = cursor;
+            const Vector3 bDir = {cosB, 0.0f, sinB};
+            const Vector3 bSide = {-bDir.z * 0.024f * basalScale, 0.0f, bDir.x * 0.024f * basalScale};
+            const float bLen = fmaxf(0.090f, flower->bloomRadius * 1.20f) * basalScale;
+            const Vector3 r0 = {base.x - bSide.x, base.y + 0.002f, base.z - bSide.z};
+            const Vector3 r1 = {base.x + bSide.x, base.y + 0.002f, base.z + bSide.z};
+            const Vector3 rTip = {base.x + bDir.x * bLen, base.y + 0.036f * basalScale, base.z + bDir.z * bLen};
+            const int bIdx = cursor;
             Nature_SetVertex(&mesh, cursor++, r0, (Vector3){0.0f, 1.0f, 0.0f}, phase, 0.0f, basalRoot);
             Nature_SetVertex(&mesh, cursor++, r1, (Vector3){0.0f, 1.0f, 0.0f}, phase, 0.0f, basalRoot);
             Nature_SetVertex(&mesh, cursor++, rTip, (Vector3){0.0f, 1.0f, 0.0f}, phase, 0.32f, basalTip);
@@ -949,49 +990,47 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
         }
 
         // 2. Cuống hoa cong mềm mại 2 đoạn
-        float stemWidth = fmaxf(0.0052f, flower->bloomRadius * 0.078f);
-        float stemLeanAngle = stemAngle * 0.73f + phase * 3.14f;
-        float stemLean = h * 0.22f;
+        const float stemWidth = fmaxf(0.0052f, flower->bloomRadius * 0.078f);
+        const float stemLeanAngle = stemAngle * 0.73f + phase * 3.14f;
+        const float stemLean = h * 0.22f;
         float stemDirZ, stemDirX;
         Nature_FastSinCos(stemLeanAngle, &stemDirZ, &stemDirX);
-        Vector3 stemP0 = base;
-        Vector3 midStem = (Vector3){base.x + stemDirX * (stemLean * 0.38f), base.y + h * 0.52f, base.z + stemDirZ * (stemLean * 0.38f)};
-        Vector3 head = (Vector3){base.x + stemDirX * stemLean, base.y + h * 0.94f, base.z + stemDirZ * stemLean};
+        const Vector3 stemP0 = base;
+        const Vector3 midStem = {base.x + stemDirX * (stemLean * 0.38f), base.y + h * 0.52f, base.z + stemDirZ * (stemLean * 0.38f)};
+        const Vector3 head = {base.x + stemDirX * stemLean, base.y + h * 0.94f, base.z + stemDirZ * stemLean};
 
-        Color effStemCol = (variant == 2) ? (Color){78, 36, 38, 255} : stemColor;
+        const Color effStemCol = (variant == 2) ? (Color){78, 36, 38, 255} : stemColor;
         float sinStem, cosStem;
         Nature_FastSinCos(stemAngle, &sinStem, &cosStem);
-        Vector3 sideA = {cosStem * stemWidth, 0.0f, sinStem * stemWidth};
-        Vector3 normA = {-sinStem, 0.15f, cosStem};
+        const Vector3 sideA = {cosStem * stemWidth, 0.0f, sinStem * stemWidth};
+        const Vector3 normA = {-sinStem, 0.15f, cosStem};
 
-        Vector3 s0_0 = Vector3Subtract(stemP0, sideA);
-        Vector3 s0_1 = Vector3Add(stemP0, sideA);
-        Vector3 s0_2 = Vector3Add(midStem, Vector3Scale(sideA, 0.82f));
-        Vector3 s0_3 = Vector3Subtract(midStem, Vector3Scale(sideA, 0.82f));
+        const Vector3 s0_0 = Vector3Subtract(stemP0, sideA);
+        const Vector3 s0_1 = Vector3Add(stemP0, sideA);
+        const Vector3 s0_2 = Vector3Add(midStem, Vector3Scale(sideA, 0.82f));
+        const Vector3 s0_3 = Vector3Subtract(midStem, Vector3Scale(sideA, 0.82f));
         Nature_AddQuad(&mesh, &cursor, s0_0, s0_1, s0_2, s0_3, normA, phase, 0.0f, 0.5f,
                        Nature_ScaleColor(effStemCol, 0.75f), effStemCol);
 
-        Vector3 s1_0 = s0_3;
-        Vector3 s1_1 = s0_2;
-        Vector3 s1_2 = Vector3Add(head, Vector3Scale(sideA, 0.55f));
-        Vector3 s1_3 = Vector3Subtract(head, Vector3Scale(sideA, 0.55f));
-        Nature_AddQuad(&mesh, &cursor, s1_0, s1_1, s1_2, s1_3, normA, phase, 0.5f, 0.90f,
+        const Vector3 s1_2 = Vector3Add(head, Vector3Scale(sideA, 0.55f));
+        const Vector3 s1_3 = Vector3Subtract(head, Vector3Scale(sideA, 0.55f));
+        Nature_AddQuad(&mesh, &cursor, s0_3, s0_2, s1_2, s1_3, normA, phase, 0.5f, 0.90f,
                        effStemCol, Nature_ScaleColor(effStemCol, 1.08f));
 
         // 3. 2 Lá non giữa thân + 2 Đài hoa đỡ dưới đầu bông
-        float stemLeafScale = (variant == 2) ? 0.15f : 1.0f;
+        const float stemLeafScale = (variant == 2) ? 0.15f : 1.0f;
         for (int leaf = 0; leaf < 2; leaf++)
         {
-            float rootT = leaf == 0 ? 0.42f : 0.68f;
-            float leafAngle = stemLeanAngle + (leaf == 0 ? 1.45f : -1.45f);
+            const float rootT = (leaf == 0) ? 0.42f : 0.68f;
+            const float leafAngle = stemLeanAngle + ((leaf == 0) ? 1.45f : -1.45f);
             float sinL, cosL;
             Nature_FastSinCos(leafAngle, &sinL, &cosL);
-            Vector3 lDir = {cosL, 0.0f, sinL};
-            Vector3 lSide = {-lDir.z * 0.015f * stemLeafScale, 0.0f, lDir.x * 0.015f * stemLeafScale};
-            float lLen = fmaxf(0.054f, flower->bloomRadius * 0.82f) * stemLeafScale;
-            Vector3 lRoot = Vector3Lerp(stemP0, head, rootT);
-            Vector3 lTip = {lRoot.x + lDir.x * lLen, lRoot.y + lLen * 0.36f, lRoot.z + lDir.z * lLen};
-            int lIdx = cursor;
+            const Vector3 lDir = {cosL, 0.0f, sinL};
+            const Vector3 lSide = {-lDir.z * 0.015f * stemLeafScale, 0.0f, lDir.x * 0.015f * stemLeafScale};
+            const float lLen = fmaxf(0.054f, flower->bloomRadius * 0.82f) * stemLeafScale;
+            const Vector3 lRoot = Vector3Lerp(stemP0, head, rootT);
+            const Vector3 lTip = {lRoot.x + lDir.x * lLen, lRoot.y + lLen * 0.36f, lRoot.z + lDir.z * lLen};
+            const int lIdx = cursor;
             Nature_SetVertex(&mesh, cursor++, Vector3Subtract(lRoot, lSide), (Vector3){0, 1, 0}, phase, rootT, effStemCol);
             Nature_SetVertex(&mesh, cursor++, Vector3Add(lRoot, lSide), (Vector3){0, 1, 0}, phase, rootT, effStemCol);
             Nature_SetVertex(&mesh, cursor++, lTip, (Vector3){0, 1, 0}, phase, rootT + 0.25f, Nature_ScaleColor(effStemCol, 1.22f));
@@ -1000,19 +1039,19 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             Nature_SetUv2(&mesh, lIdx + 2, 0.0f, 0.6f);
         }
 
-        float calyxLen = r * 0.48f;
-        Color calyxColor = Nature_ScaleColor(effStemCol, 0.88f);
-        Color calyxTipColor = Nature_ScaleColor(calyxColor, 1.2f);
+        const float calyxLen = r * 0.48f;
+        const Color calyxColor = Nature_ScaleColor(effStemCol, 0.88f);
+        const Color calyxTipColor = Nature_ScaleColor(calyxColor, 1.2f);
         for (int c = 0; c < 2; c++)
         {
-            float cAngle = stemAngle + (float)c * PI + 0.785398f;
+            const float cAngle = stemAngle + (float)c * PI + 0.785398f;
             float sinC, cosC;
             Nature_FastSinCos(cAngle, &sinC, &cosC);
-            Vector3 cDir = {cosC, 0.0f, sinC};
-            Vector3 cSide = {-cDir.z * calyxLen * 0.35f, 0.0f, cDir.x * calyxLen * 0.35f};
-            Vector3 cBasePt = {head.x, head.y - stemWidth * 0.5f, head.z};
-            Vector3 cTipPt = {head.x + cDir.x * calyxLen, head.y + stemWidth * 0.2f, head.z + cDir.z * calyxLen};
-            int cIdx = cursor;
+            const Vector3 cDir = {cosC, 0.0f, sinC};
+            const Vector3 cSide = {-cDir.z * calyxLen * 0.35f, 0.0f, cDir.x * calyxLen * 0.35f};
+            const Vector3 cBasePt = {head.x, head.y - stemWidth * 0.5f, head.z};
+            const Vector3 cTipPt = {head.x + cDir.x * calyxLen, head.y + stemWidth * 0.2f, head.z + cDir.z * calyxLen};
+            const int cIdx = cursor;
             Nature_SetVertex(&mesh, cursor++, Vector3Subtract(cBasePt, cSide), (Vector3){0, 1, 0}, phase, 0.86f, calyxColor);
             Nature_SetVertex(&mesh, cursor++, Vector3Add(cBasePt, cSide), (Vector3){0, 1, 0}, phase, 0.86f, calyxColor);
             Nature_SetVertex(&mesh, cursor++, cTipPt, (Vector3){0, 1, 0}, phase, 0.92f, calyxTipColor);
@@ -1024,63 +1063,56 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
         // 4. Lắp ráp Đài Hoa 3D theo từng loài đặc trưng
         float sinPhase, cosPhase;
         Nature_FastSinCos(phase * 6.28f, &sinPhase, &cosPhase);
-        float tiltAmount = 0.22f + 0.08f * sinPhase;
-        Vector3 headNormal = Nature_FastNormalize((Vector3){stemDirX * tiltAmount, 0.96f, stemDirZ * tiltAmount});
-        Vector3 refRight = {cosStem, 0.0f, sinStem};
-        Vector3 headRight = Nature_FastNormalize(Vector3Subtract(refRight, Vector3Scale(headNormal, Vector3DotProduct(refRight, headNormal))));
-        Vector3 headForward = Vector3CrossProduct(headNormal, headRight);
-        Color effCenterColor = Nature_GetSpeciesCenterColor(variant);
-        if (centerColor.a > 0 && flower->bloomVariant < 0)
-            effCenterColor = centerColor;
+        const float tiltAmount = 0.22f + 0.08f * sinPhase;
+        const Vector3 headNormal = Nature_FastNormalize((Vector3){stemDirX * tiltAmount, 0.96f, stemDirZ * tiltAmount});
+        const Vector3 refRight = {cosStem, 0.0f, sinStem};
+        const Vector3 headRight = Nature_FastNormalize(Vector3Subtract(refRight, Vector3Scale(headNormal, Vector3DotProduct(refRight, headNormal))));
+        const Vector3 headForward = Vector3CrossProduct(headNormal, headRight);
+        const Color effCenterColor = Nature_GetSpeciesCenterColor(variant);
 
         if (field.textured)
         {
-            int cell = variant % variantCount;
-            int column = cell % atlasColumns;
-            int row = cell / atlasColumns;
-            Vector4 uvRect = {
+            const int cell = variant % variantCount;
+            const int column = cell % atlasColumns;
+            const int row = cell / atlasColumns;
+            const Vector4 uvRect = {
                 (float)column * invCols + insetU,
                 (float)row * invRows + insetV,
                 (float)(column + 1) * invCols - insetU,
                 (float)(row + 1) * invRows - insetV,
             };
 
-            Vector3 right = headRight;
-            Vector3 forward = headForward;
-            Vector3 p0 = {head.x + (-right.x - forward.x) * r, head.y, head.z + (-right.z - forward.z) * r};
-            Vector3 p1 = {head.x + (right.x - forward.x) * r, head.y, head.z + (right.z - forward.z) * r};
-            Vector3 p2 = {head.x + (right.x + forward.x) * r, head.y, head.z + (right.z + forward.z) * r};
-            Vector3 p3 = {head.x + (-right.x + forward.x) * r, head.y, head.z + (-right.z + forward.z) * r};
-            Nature_AddTexturedBloom(&mesh, &cursor, p0, p1, p2, p3, headNormal,
-                                    phase, petalColor, uvRect);
+            const Vector3 p0 = {head.x + (-headRight.x - headForward.x) * r, head.y, head.z + (-headRight.z - headForward.z) * r};
+            const Vector3 p1 = {head.x + (headRight.x - headForward.x) * r, head.y, head.z + (headRight.z - headForward.z) * r};
+            const Vector3 p2 = {head.x + (headRight.x + headForward.x) * r, head.y, head.z + (headRight.z + headForward.z) * r};
+            const Vector3 p3 = {head.x + (-headRight.x + headForward.x) * r, head.y, head.z + (-headRight.z + headForward.z) * r};
+            Nature_AddTexturedBloom(&mesh, &cursor, p0, p1, p2, p3, headNormal, phase, petalColor, uvRect);
 
-            float a1 = stemAngle + 0.785398f;
+            const float a1 = stemAngle + 0.785398f;
             float sinA1, cosA1;
             Nature_FastSinCos(a1, &sinA1, &cosA1);
-            Vector3 r1 = {cosA1 * r, 0.0f, sinA1 * r};
-            Vector3 f1 = {-sinA1 * r, 0.0f, cosA1 * r};
-            float vH = r * 0.75f;
-            Vector3 q0 = {head.x - r1.x, head.y - vH * 0.15f, head.z - r1.z};
-            Vector3 q1 = {head.x + r1.x, head.y - vH * 0.15f, head.z + r1.z};
-            Vector3 q2 = {head.x + r1.x, head.y + vH * 0.85f, head.z + r1.z};
-            Vector3 q3 = {head.x - r1.x, head.y + vH * 0.85f, head.z - r1.z};
-            Nature_AddTexturedBloom(&mesh, &cursor, q0, q1, q2, q3, f1,
-                                    phase, petalColor, uvRect);
+            const Vector3 r1 = {cosA1 * r, 0.0f, sinA1 * r};
+            const Vector3 f1 = {-sinA1 * r, 0.0f, cosA1 * r};
+            const float vH = r * 0.75f;
+            const Vector3 q0 = {head.x - r1.x, head.y - vH * 0.15f, head.z - r1.z};
+            const Vector3 q1 = {head.x + r1.x, head.y - vH * 0.15f, head.z + r1.z};
+            const Vector3 q2 = {head.x + r1.x, head.y + vH * 0.85f, head.z + r1.z};
+            const Vector3 q3 = {head.x - r1.x, head.y + vH * 0.85f, head.z - r1.z};
+            Nature_AddTexturedBloom(&mesh, &cursor, q0, q1, q2, q3, f1, phase, petalColor, uvRect);
 
-            Vector3 k0 = {head.x - f1.x, head.y - vH * 0.15f, head.z - f1.z};
-            Vector3 k1 = {head.x + f1.x, head.y - vH * 0.15f, head.z + f1.z};
-            Vector3 k2 = {head.x + f1.x, head.y + vH * 0.85f, head.z + f1.z};
-            Vector3 k3 = {head.x - f1.x, head.y + vH * 0.85f, head.z - f1.z};
-            Nature_AddTexturedBloom(&mesh, &cursor, k0, k1, k2, k3, r1,
-                                    phase, petalColor, uvRect);
+            const Vector3 k0 = {head.x - f1.x, head.y - vH * 0.15f, head.z - f1.z};
+            const Vector3 k1 = {head.x + f1.x, head.y - vH * 0.15f, head.z + f1.z};
+            const Vector3 k2 = {head.x + f1.x, head.y + vH * 0.85f, head.z + f1.z};
+            const Vector3 k3 = {head.x - f1.x, head.y + vH * 0.85f, head.z - f1.z};
+            Nature_AddTexturedBloom(&mesh, &cursor, k0, k1, k2, k3, r1, phase, petalColor, uvRect);
 
             Nature_AddFlowerCenterDome(&mesh, &cursor, head, headNormal, headRight, headForward, r * 0.22f, r * 0.10f, phase, effCenterColor);
         }
         else
         {
-            Color cBase = Nature_ScaleColor(petalColor, 0.68f);
-            Color cMid = petalColor;
-            Color cTip = Nature_ScaleColor(petalColor, 1.18f);
+            const Color cBase = Nature_ScaleColor(petalColor, 0.68f);
+            const Color cMid = petalColor;
+            const Color cTip = Nature_ScaleColor(petalColor, 1.18f);
 
             switch (variant & 7)
             {
@@ -1088,8 +1120,8 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             case 4:
             case 7:
             {
-                bool isLotus = (variant == 0 || variant == 7);
-                PetalParams pOuter = {
+                const bool isLotus = (variant == 0 || variant == 7);
+                const PetalParams pOuter = {
                     .shape = isLotus ? PETAL_SHAPE_OVAL : PETAL_SHAPE_OBCORDATE,
                     .wMax = r * (isLotus ? 0.44f : 0.48f),
                     .length = r * 1.06f,
@@ -1102,15 +1134,14 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                 Nature_PreparePetalEvalCache(&pOuter, &ecOuter);
                 for (int k = 0; k < 5; k++)
                 {
-                    float angle = (float)k * 1.256637f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3CrossProduct(headNormal, dir);
+                    Nature_FastSinCos((float)k * 1.256637f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3CrossProduct(headNormal, dir);
                     Nature_AddParametricPetalCached(&mesh, &cursor, head, headNormal, dir, side, &ecOuter,
                                                     phase, cBase, cMid, cTip);
                 }
-                PetalParams pInner = {
+                const PetalParams pInner = {
                     .shape = isLotus ? PETAL_SHAPE_OVAL : PETAL_SHAPE_OBCORDATE,
                     .wMax = r * 0.38f,
                     .length = r * 0.80f,
@@ -1121,15 +1152,14 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                 };
                 PetalEvalCache ecInner;
                 Nature_PreparePetalEvalCache(&pInner, &ecInner);
-                Color cInBase = Nature_LerpColor(effCenterColor, cBase, 0.65f);
-                Color cInMid = Nature_ScaleColor(cMid, 0.96f);
+                const Color cInBase = Nature_LerpColor(effCenterColor, cBase, 0.65f);
+                const Color cInMid = Nature_ScaleColor(cMid, 0.96f);
                 for (int k = 0; k < 3; k++)
                 {
-                    float angle = 0.628318f + (float)k * 2.094395f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3CrossProduct(headNormal, dir);
+                    Nature_FastSinCos(0.628318f + (float)k * 2.094395f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3CrossProduct(headNormal, dir);
                     Nature_AddParametricPetalCached(&mesh, &cursor, head, headNormal, dir, side, &ecInner,
                                                     phase, cInBase, cInMid, cTip);
                 }
@@ -1138,7 +1168,7 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             }
             case 1:
             {
-                PetalParams pDaisy = {
+                const PetalParams pDaisy = {
                     .shape = PETAL_SHAPE_OVAL,
                     .wMax = r * 0.36f,
                     .length = r * 1.18f,
@@ -1150,11 +1180,10 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                 Nature_PreparePetalEvalCache(&pDaisy, &ecDaisy);
                 for (int k = 0; k < 7; k++)
                 {
-                    float angle = (float)k * 0.8975979f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3CrossProduct(headNormal, dir);
+                    Nature_FastSinCos((float)k * 0.8975979f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3CrossProduct(headNormal, dir);
                     Nature_AddParametricPetalCached(&mesh, &cursor, head, headNormal, dir, side, &ecDaisy,
                                                     phase, cBase, cMid, cTip);
                 }
@@ -1163,7 +1192,7 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             }
             case 2:
             {
-                PetalParams pSpider = {
+                const PetalParams pSpider = {
                     .shape = PETAL_SHAPE_LANCEOLATE,
                     .wMax = r * 0.28f,
                     .length = r * 1.18f,
@@ -1175,30 +1204,28 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                 Nature_PreparePetalEvalCache(&pSpider, &ecSpider);
                 for (int k = 0; k < 6; k++)
                 {
-                    float angle = (float)k * 1.04719755f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3CrossProduct(headNormal, dir);
+                    Nature_FastSinCos((float)k * 1.04719755f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3CrossProduct(headNormal, dir);
                     Nature_AddParametricPetalCached(&mesh, &cursor, head, headNormal, dir, side, &ecSpider,
                                                     phase, cBase, cMid, cTip);
                 }
-                Color stamenBase = cMid;
-                Color stamenTip = effCenterColor;
-                float stamenLen = r * 1.48f;
-                float stamenLift = r * 0.72f;
+                const Color stamenBase = cMid;
+                const Color stamenTip = effCenterColor;
+                const float stamenLen = r * 1.48f;
+                const float stamenLift = r * 0.72f;
                 for (int k = 0; k < 6; k++)
                 {
-                    float angle = 0.5235988f + (float)k * 1.04719755f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3Scale(Vector3CrossProduct(headNormal, dir), r * 0.055f);
-                    Vector3 sL = Vector3Subtract(head, side);
-                    Vector3 sR = Vector3Add(head, side);
-                    Vector3 sApex = Vector3Add(head, Vector3Add(Vector3Scale(dir, stamenLen), Vector3Scale(headNormal, stamenLift)));
-                    Vector3 nStamen = Nature_FastNormalize(Vector3Add(headNormal, Vector3Scale(dir, 0.45f)));
-                    int sIdx = cursor;
+                    Nature_FastSinCos(0.5235988f + (float)k * 1.04719755f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3Scale(Vector3CrossProduct(headNormal, dir), r * 0.055f);
+                    const Vector3 sL = Vector3Subtract(head, side);
+                    const Vector3 sR = Vector3Add(head, side);
+                    const Vector3 sApex = Vector3Add(head, Vector3Add(Vector3Scale(dir, stamenLen), Vector3Scale(headNormal, stamenLift)));
+                    const Vector3 nStamen = Nature_FastNormalize(Vector3Add(headNormal, Vector3Scale(dir, 0.45f)));
+                    const int sIdx = cursor;
                     Nature_SetVertex(&mesh, cursor++, sL, nStamen, phase, 0.88f, stamenBase);
                     Nature_SetVertex(&mesh, cursor++, sR, nStamen, phase, 0.88f, stamenBase);
                     Nature_SetVertex(&mesh, cursor++, sApex, nStamen, phase, 1.00f, stamenTip);
@@ -1206,10 +1233,10 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                     Nature_SetUv2(&mesh, sIdx + 1, 0.8f, 0.2f);
                     Nature_SetUv2(&mesh, sIdx + 2, 0.0f, 1.0f);
                 }
-                Vector3 c0 = Vector3Add(head, Vector3Scale(headRight, -r * 0.16f));
-                Vector3 c1 = Vector3Add(head, Vector3Scale(headRight, r * 0.16f));
-                Vector3 c2 = Vector3Add(head, Vector3Add(Vector3Scale(headForward, r * 0.16f), Vector3Scale(headNormal, r * 0.12f)));
-                Vector3 c3 = Vector3Add(head, Vector3Add(Vector3Scale(headForward, -r * 0.16f), Vector3Scale(headNormal, r * 0.12f)));
+                const Vector3 c0 = Vector3Add(head, Vector3Scale(headRight, -r * 0.16f));
+                const Vector3 c1 = Vector3Add(head, Vector3Scale(headRight, r * 0.16f));
+                const Vector3 c2 = Vector3Add(head, Vector3Add(Vector3Scale(headForward, r * 0.16f), Vector3Scale(headNormal, r * 0.12f)));
+                const Vector3 c3 = Vector3Add(head, Vector3Add(Vector3Scale(headForward, -r * 0.16f), Vector3Scale(headNormal, r * 0.12f)));
                 Nature_SetVertex(&mesh, cursor++, c0, headNormal, phase, 0.92f, cBase);
                 Nature_SetVertex(&mesh, cursor++, c1, headNormal, phase, 0.92f, cBase);
                 Nature_SetVertex(&mesh, cursor++, c2, headNormal, phase, 0.96f, stamenTip);
@@ -1221,15 +1248,15 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             case 5:
             case 6:
             {
-                bool isBell = (variant == 5);
-                float spH = r * 2.1f;
-                float phaseSpiral = 0.48f;
+                const bool isBell = (variant == 5);
+                const float spH = r * 2.1f;
+                const float phaseSpiral = 0.48f;
                 for (int k = 0; k < 3; k++)
                 {
-                    float s = 0.24f + (float)k * 0.32f;
-                    Vector3 tierHead = Vector3Add(head, Vector3Scale(headNormal, spH * s));
-                    float bloomFactor = (s < 0.68f) ? 1.0f : fmaxf(0.48f, 1.0f - (s - 0.68f) * (1.0f / 0.35f));
-                    PetalParams pFloret = {
+                    const float s = 0.24f + (float)k * 0.32f;
+                    const Vector3 tierHead = Vector3Add(head, Vector3Scale(headNormal, spH * s));
+                    const float bloomFactor = (s < 0.68f) ? 1.0f : fmaxf(0.48f, 1.0f - (s - 0.68f) * (1.0f / 0.35f));
+                    const PetalParams pFloret = {
                         .shape = PETAL_SHAPE_OVAL,
                         .wMax = r * 0.28f * bloomFactor,
                         .length = r * 0.68f * bloomFactor,
@@ -1241,23 +1268,22 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                     Nature_PreparePetalEvalCache(&pFloret, &ecFloret);
                     for (int j = 0; j < 2; j++)
                     {
-                        float angle = (float)k * phaseSpiral + (float)j * PI;
                         float sinJ, cosJ;
-                        Nature_FastSinCos(angle, &sinJ, &cosJ);
-                        Vector3 dir = Vector3Add(Vector3Scale(headRight, cosJ), Vector3Scale(headForward, sinJ));
-                        Vector3 side = Vector3CrossProduct(headNormal, dir);
+                        Nature_FastSinCos((float)k * phaseSpiral + (float)j * PI, &sinJ, &cosJ);
+                        const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosJ), Vector3Scale(headForward, sinJ));
+                        const Vector3 side = Vector3CrossProduct(headNormal, dir);
                         Nature_AddParametricPetalCached(&mesh, &cursor, tierHead, headNormal, dir, side, &ecFloret,
                                                         phase, cBase, cMid, cTip);
                     }
                 }
-                Vector3 tipApex = Vector3Add(head, Vector3Scale(headNormal, spH));
+                const Vector3 tipApex = Vector3Add(head, Vector3Scale(headNormal, spH));
                 Nature_AddFlowerCenterDome(&mesh, &cursor, tipApex, headNormal, headRight, headForward, r * 0.16f, r * 0.18f, phase, effCenterColor);
                 break;
             }
             case 3:
             default:
             {
-                PetalParams pOrchid = {
+                const PetalParams pOrchid = {
                     .shape = PETAL_SHAPE_LANCEOLATE,
                     .wMax = r * 0.35f,
                     .length = r * 1.16f,
@@ -1269,11 +1295,10 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
                 Nature_PreparePetalEvalCache(&pOrchid, &ecOrchid);
                 for (int k = 0; k < 6; k++)
                 {
-                    float angle = (float)k * 1.04719755f;
                     float sinK, cosK;
-                    Nature_FastSinCos(angle, &sinK, &cosK);
-                    Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
-                    Vector3 side = Vector3CrossProduct(headNormal, dir);
+                    Nature_FastSinCos((float)k * 1.04719755f, &sinK, &cosK);
+                    const Vector3 dir = Vector3Add(Vector3Scale(headRight, cosK), Vector3Scale(headForward, sinK));
+                    const Vector3 side = Vector3CrossProduct(headNormal, dir);
                     Nature_AddParametricPetalCached(&mesh, &cursor, head, headNormal, dir, side, &ecOrchid,
                                                     phase, cBase, cMid, cTip);
                 }
@@ -1287,15 +1312,17 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     if (!field.textured)
         (void)Nature_IndexBladeMesh(&mesh);
 
-    field.textured = (petalTexturePath != NULL);
     field.model = Nature_ModelFromMesh(mesh, Nature_GetShader(true));
+    if (field.model.meshCount < 1)
+        return (MapFlowerField){0};
+
     field.farModel = Nature_BuildFlowerFarModel(placements, count, stemColor, field.textured,
                                                 atlasColumns, atlasRows);
-    field.farReady = field.farModel.meshCount > 0;
+    field.farReady = (field.farModel.meshCount > 0);
     if (quality >= GFX_MED)
         field.shadowModel = Nature_BuildFlowerShadowModel(placements, count);
-    field.shadowReady = field.shadowModel.meshCount > 0;
-    field.alphaCutoff = alphaCutoff > 0.0f ? fminf(alphaCutoff, 0.9f) : 0.35f;
+    field.shadowReady = (field.shadowModel.meshCount > 0);
+    field.alphaCutoff = (alphaCutoff > 0.0f) ? fminf(alphaCutoff, 0.9f) : 0.35f;
     field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
     field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
     field.drawDistance = 72.0f;
@@ -1304,8 +1331,10 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     if (field.textured)
     {
         Texture2D petalTexture = MapLoadMippedTexture(petalTexturePath, TEXTURE_WRAP_CLAMP);
-        field.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = petalTexture;
-        field.farModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = petalTexture;
+        if (field.model.materialCount > 0)
+            field.model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = petalTexture;
+        if (field.farReady && field.farModel.materialCount > 0)
+            field.farModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = petalTexture;
     }
     field.ready = true;
     return field;
@@ -1339,8 +1368,8 @@ static void Nature_SortFlowerFieldsFrontToBack(int *order, float *depth, int cou
     {
         for (int i = 1; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i - 1;
             while (j >= 0 && depth[j] > keyDepth)
             {
@@ -1356,11 +1385,11 @@ static void Nature_SortFlowerFieldsFrontToBack(int *order, float *depth, int cou
     static const int gaps[5] = {57, 23, 10, 4, 1};
     for (int g = 0; g < 5; g++)
     {
-        int gap = gaps[g];
+        const int gap = gaps[g];
         for (int i = gap; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i;
             while (j >= gap && depth[j - gap] > keyDepth)
             {
@@ -1413,38 +1442,46 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         drawOrder = s_batchOrder;
         drawDepth = s_batchDepth;
     }
-    int drawCount = 0;
 
     Nature_RefreshFrustumCache();
 
-    GfxQuality quality = GfxQuality_Get();
-    float rangeScale = quality >= GFX_HIGH  ? 1.0f
-                       : quality == GFX_MED ? 0.84f
-                       : quality == GFX_LOW ? 0.68f
-                                            : 0.55f;
-    float lodScale = quality >= GFX_HIGH  ? 1.0f
-                     : quality == GFX_MED ? 0.82f
-                     : quality == GFX_LOW ? 0.58f
-                                          : 0.45f;
-    float focalDx = camera.position.x - camera.target.x;
-    float focalDz = camera.position.z - camera.target.z;
-    float focalDistH = sqrtf(focalDx * focalDx + focalDz * focalDz);
-    float fovyRad = fmaxf(camera.fovy, 15.0f) * DEG2RAD;
-    float zoomFactor = 0.41421356f / tanf(fovyRad * 0.5f);
-    if (zoomFactor < 0.8f)
-        zoomFactor = 0.8f;
-    if (zoomFactor > 2.5f)
-        zoomFactor = 2.5f;
-    float hysteresis = quality >= GFX_HIGH ? 1.25f : 2.0f;
-    NatureShadowMode shadowMode = Nature_GetShadowMode();
-    bool realShadowActive = quality >= GFX_LOW && EnvShadow_IsEnabled() &&
-                            shadowMode != NATURE_SHADOW_PROJECTED_ONLY;
-    bool useProjectedShadows = !realShadowActive && quality >= GFX_MED &&
-                               shadowMode != NATURE_SHADOW_REAL_ONLY;
+    const GfxQuality quality = GfxQuality_Get();
+    const float rangeScale = quality >= GFX_HIGH  ? 1.0f
+                             : quality == GFX_MED ? 0.84f
+                             : quality == GFX_LOW ? 0.68f
+                                                  : 0.55f;
+    const float lodScale = quality >= GFX_HIGH  ? 1.0f
+                           : quality == GFX_MED ? 0.82f
+                           : quality == GFX_LOW ? 0.58f
+                                                : 0.45f;
+    const float focalDx = camera.position.x - camera.target.x;
+    const float focalDz = camera.position.z - camera.target.z;
+    const float focalDistH = sqrtf(focalDx * focalDx + focalDz * focalDz);
+    float zoomFactor = 1.0f;
+    if (camera.projection != CAMERA_ORTHOGRAPHIC)
+    {
+        const float fovyRad = fmaxf(camera.fovy, 15.0f) * DEG2RAD;
+        zoomFactor = 0.41421356f / tanf(fovyRad * 0.5f);
+        if (zoomFactor < 0.8f)
+            zoomFactor = 0.8f;
+        if (zoomFactor > 2.5f)
+            zoomFactor = 2.5f;
+    }
+    const float hysteresis = (quality >= GFX_HIGH) ? 1.25f : 2.0f;
+    const NatureShadowMode shadowMode = Nature_GetShadowMode();
+    const bool realShadowActive = (quality >= GFX_LOW) && EnvShadow_IsEnabled() &&
+                                  (shadowMode != NATURE_SHADOW_PROJECTED_ONLY);
+    const bool useProjectedShadows = !realShadowActive && (quality >= GFX_MED) &&
+                                     (shadowMode != NATURE_SHADOW_REAL_ONLY);
+    const float camX = camera.position.x;
+    const float camY = camera.position.y;
+    const float camZ = camera.position.z;
 
+    int drawCount = 0;
     bool anyShadow = false;
     bool anyParametric = false;
     bool anyLegacy = false;
+
     for (int i = 0; i < fieldCount; i++)
     {
         MapFlowerField *field = &fields[i];
@@ -1452,13 +1489,16 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         if (!field->ready)
             continue;
         s_natureRenderStats.flowerFieldsTested++;
-        Vector3 center = Vector3Add(field->boundsCenter, worldOffset);
+        const Vector3 center = {
+            field->boundsCenter.x + worldOffset.x,
+            field->boundsCenter.y + worldOffset.y,
+            field->boundsCenter.z + worldOffset.z};
 
-        float dx = camera.position.x - center.x;
-        float dy = camera.position.y - center.y;
-        float dz = camera.position.z - center.z;
-        float distSqXZ = dx * dx + dz * dz;
-        float maxDrawDist = field->drawDistance * rangeScale + field->boundsRadius;
+        const float dx = camX - center.x;
+        const float dy = camY - center.y;
+        const float dz = camZ - center.z;
+        const float distSqXZ = dx * dx + dz * dz;
+        const float maxDrawDist = field->drawDistance * rangeScale + field->boundsRadius;
         if (field->drawDistance > 0.0f && distSqXZ > maxDrawDist * maxDrawDist)
         {
             s_natureRenderStats.flowerFieldsDistanceCulled++;
@@ -1470,13 +1510,16 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
             continue;
         }
 
-        float centerDistance = sqrtf(distSqXZ);
-        float visibleDistance = centerDistance - field->boundsRadius;
+        const bool needLodDist = (field->farReady && field->lodDistance > 0.0f);
+        const bool needShadowDist = (field->shadowReady && useProjectedShadows && field->shadowDistance > 0.0f);
+        const float visibleDistance = (needLodDist || needShadowDist)
+                                          ? (sqrtf(distSqXZ) - field->boundsRadius)
+                                          : 0.0f;
         float threshold = 0.0f;
-        if (field->farReady && field->lodDistance > 0.0f)
+        if (needLodDist)
         {
-            float hSeed = field->boundsCenter.x * 0.1031f + field->boundsCenter.z * 0.3183f;
-            float spatialHash = hSeed - floorf(hSeed);
+            const float hSeed = field->boundsCenter.x * 0.1031f + field->boundsCenter.z * 0.3183f;
+            const float spatialHash = hSeed - floorf(hSeed);
             threshold = focalDistH + field->lodDistance * lodScale * zoomFactor + (spatialHash - 0.5f) * 3.0f;
             if (field->farLod)
             {
@@ -1506,13 +1549,12 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         else
             anyLegacy = true;
 
-        float maxContactDist = realShadowActive
-                                   ? fminf(field->shadowDistance, 16.0f)
-                                   : (field->shadowDistance * (quality >= GFX_HIGH ? 1.0f : 0.78f));
-        bool shadowInRange = field->shadowDistance <= 0.0f || visibleDistance <= maxContactDist;
         if (field->shadowReady && useProjectedShadows)
         {
-            if (shadowInRange)
+            const float maxContactDist = realShadowActive
+                                             ? fminf(field->shadowDistance, 16.0f)
+                                             : (field->shadowDistance * ((quality >= GFX_HIGH) ? 1.0f : 0.78f));
+            if (field->shadowDistance <= 0.0f || visibleDistance <= maxContactDist)
             {
                 f |= NATURE_FLOWER_BATCH_SHADOW;
                 anyShadow = true;
@@ -1524,10 +1566,9 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         }
         flags[i] = f;
 
-        float distSq3D = distSqXZ + dy * dy;
-        int slot = drawCount++;
+        const int slot = drawCount++;
         drawOrder[slot] = i;
-        drawDepth[slot] = distSq3D;
+        drawDepth[slot] = distSqXZ + dy * dy;
     }
     if (drawCount <= 0)
         return;
@@ -1535,151 +1576,223 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
     if (drawCount > 1)
         Nature_SortFlowerFieldsFrontToBack(drawOrder, drawDepth, drawCount);
 
-    Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+    const Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
 
     if (anyShadow)
     {
         Shader shadowShader = FlowerShadow_GetShader();
-        BeginShaderMode(shadowShader);
-        Nature_UpdateProjectedShadowShader(shadowShader, realShadowActive);
-        EndShaderMode();
-        rlDisableDepthMask();
-        BeginBlendMode(BLEND_MULTIPLIED);
-        for (int d = 0; d < drawCount; d++)
+        if (shadowShader.id != 0)
         {
-            int i = drawOrder[d];
-            if (!(flags[i] & NATURE_FLOWER_BATCH_SHADOW))
-                continue;
-            const Model *sm = &fields[i].shadowModel;
-            for (int sub = 0; sub < sm->meshCount; sub++)
-                DrawMesh(sm->meshes[sub], sm->materials[sm->meshMaterial[sub]], worldTransform);
-            s_natureRenderStats.flowerShadowDraws++;
+            BeginShaderMode(shadowShader);
+            Nature_UpdateProjectedShadowShader(shadowShader, realShadowActive);
+            EndShaderMode();
+            rlDisableDepthMask();
+            BeginBlendMode(BLEND_MULTIPLIED);
+            for (int d = 0; d < drawCount; d++)
+            {
+                const int i = drawOrder[d];
+                if (!(flags[i] & NATURE_FLOWER_BATCH_SHADOW))
+                    continue;
+                const Model *sm = &fields[i].shadowModel;
+                for (int sub = 0; sub < sm->meshCount; sub++)
+                    DrawMesh(sm->meshes[sub], sm->materials[sm->meshMaterial[sub]], worldTransform);
+                s_natureRenderStats.flowerShadowDraws++;
+            }
+            EndBlendMode();
+            rlEnableDepthMask();
         }
-        EndBlendMode();
-        rlEnableDepthMask();
     }
 
-    if (anyParametric)
+    if (anyParametric && s_flowerTemplatesReady)
     {
         Shader shader = FlowerParametric_GetShader(false);
-        Nature_BeginWindReceiverShader(shader);
-        Nature_UpdateShader(shader, time, windDirection, windStrength,
-                            false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-        rlDisableBackfaceCulling();
-
-        Matrix model = MatrixMultiply(worldTransform, rlGetMatrixTransform());
-        Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
-        SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
-        if (s_flowerWorldOffsetLoc[0] >= 0)
-            SetShaderValue(shader, s_flowerWorldOffsetLoc[0], &worldOffset, SHADER_UNIFORM_VEC3);
-        int spOverride = MapProp_GetFlowerSpeciesOverride();
-        if (s_flowerSpeciesOverrideLoc[0] >= 0)
-            SetShaderValue(shader, s_flowerSpeciesOverrideLoc[0], &spOverride, SHADER_UNIFORM_INT);
-        int unit0 = 0;
-        if (s_flowerInstanceTexLoc[0] >= 0)
-            SetShaderValue(shader, s_flowerInstanceTexLoc[0], &unit0, SHADER_UNIFORM_INT);
-
-        int activeLod = -1;
-        int activeStride = -1;
-        unsigned int activeTexId = 0;
-        for (int d = 0; d < drawCount; d++)
+        if (shader.id != 0 && shader.id != rlGetShaderIdDefault())
         {
-            int i = drawOrder[d];
-            MapFlowerField *field = &fields[i];
-            if (!field->parametric || field->instanceCount <= 0)
-                continue;
+            Nature_BeginWindReceiverShader(shader);
+            Nature_UpdateShader(shader, time, windDirection, windStrength,
+                                false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+            rlDisableBackfaceCulling();
 
-            int lod = 0;
-            int stride = (quality >= GFX_MED) ? 1 : 2;
-            if (flags[i] & NATURE_FLOWER_BATCH_VERY_FAR)
-            {
-                lod = 2;
-                stride = 2;
-            }
-            else if (flags[i] & NATURE_FLOWER_BATCH_FAR)
-            {
-                lod = (quality >= GFX_MED) ? 1 : 2;
-                stride = (quality >= GFX_MED) ? 1 : 2;
-            }
-            int instances = (stride > 1) ? ((field->instanceCount + stride - 1) / stride) : field->instanceCount;
-            if (instances <= 0)
-                continue;
+            const Matrix model = MatrixMultiply(worldTransform, rlGetMatrixTransform());
+            const Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
+            SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+            if (s_flowerWorldOffsetLoc[0] >= 0)
+                SetShaderValue(shader, s_flowerWorldOffsetLoc[0], &worldOffset, SHADER_UNIFORM_VEC3);
+            int spOverride = MapProp_GetFlowerSpeciesOverride();
+            if (s_flowerSpeciesOverrideLoc[0] >= 0)
+                SetShaderValue(shader, s_flowerSpeciesOverrideLoc[0], &spOverride, SHADER_UNIFORM_INT);
+            int unit0 = 0;
+            if (s_flowerInstanceTexLoc[0] >= 0)
+                SetShaderValue(shader, s_flowerInstanceTexLoc[0], &unit0, SHADER_UNIFORM_INT);
 
-            if (activeStride != stride && s_flowerLodStrideLoc[0] >= 0)
+            // Group draws by LOD (0 -> 1 -> 2) in front-to-back order: preserves Early-Z while
+            // capping VAO switches at <= 3 and coalescing contiguous shared-atlas runs into 1 draw call.
+            int activeStride = -1;
+            unsigned int activeTexId = 0;
+            for (int targetLod = 0; targetLod < FLOWER_PARAMETRIC_LODS; targetLod++)
             {
-                SetShaderValue(shader, s_flowerLodStrideLoc[0], &stride, SHADER_UNIFORM_INT);
-                activeStride = stride;
-            }
-            if (s_flowerBaseOffsetLoc[0] >= 0)
-                SetShaderValue(shader, s_flowerBaseOffsetLoc[0], &field->instanceOffset, SHADER_UNIFORM_INT);
+                bool vaoBound = false;
+                const FlowerParametricTemplate *tmpl = &s_flowerTemplates[targetLod];
 
-            if (activeTexId != field->instanceTexture.id)
+                unsigned int runTexId = 0;
+                int runStride = 1;
+                int runBaseOffset = 0;
+                int runInstances = 0;
+
+                for (int d = 0; d < drawCount; d++)
+                {
+                    const int i = drawOrder[d];
+                    const MapFlowerField *field = &fields[i];
+                    if (!field->parametric || field->instanceCount <= 0 || field->instanceTexture.id == 0)
+                        continue;
+
+                    int lod = 0;
+                    int stride = (quality >= GFX_MED) ? 1 : 2;
+                    if (flags[i] & NATURE_FLOWER_BATCH_VERY_FAR)
+                    {
+                        lod = 2;
+                        stride = 2;
+                    }
+                    else if (flags[i] & NATURE_FLOWER_BATCH_FAR)
+                    {
+                        lod = (quality >= GFX_MED) ? 1 : 2;
+                        stride = (quality >= GFX_MED) ? 1 : 2;
+                    }
+                    if (lod != targetLod)
+                        continue;
+
+                    const int instances = (stride > 1) ? ((field->instanceCount + stride - 1) / stride) : field->instanceCount;
+                    if (instances <= 0)
+                        continue;
+
+                    // Coalesce contiguous stride-1 slices sharing the same instance atlas
+                    if (runInstances > 0 &&
+                        stride == 1 && runStride == 1 &&
+                        field->instanceTexture.id == runTexId &&
+                        field->instanceOffset == runBaseOffset + runInstances)
+                    {
+                        runInstances += instances;
+                        continue;
+                    }
+
+                    if (runInstances > 0)
+                    {
+                        if (!vaoBound)
+                        {
+                            rlEnableVertexArray(tmpl->vao);
+                            vaoBound = true;
+                        }
+                        if (activeStride != runStride && s_flowerLodStrideLoc[0] >= 0)
+                        {
+                            SetShaderValue(shader, s_flowerLodStrideLoc[0], &runStride, SHADER_UNIFORM_INT);
+                            activeStride = runStride;
+                        }
+                        if (s_flowerBaseOffsetLoc[0] >= 0)
+                            SetShaderValue(shader, s_flowerBaseOffsetLoc[0], &runBaseOffset, SHADER_UNIFORM_INT);
+                        if (activeTexId != runTexId)
+                        {
+                            rlActiveTextureSlot(0);
+                            rlEnableTexture(runTexId);
+                            activeTexId = runTexId;
+                        }
+                        rlDrawVertexArrayElementsInstanced(0, tmpl->indexCount, NULL, runInstances);
+                        s_natureRenderStats.flowerDraws++;
+                        if (targetLod > 0)
+                            s_natureRenderStats.flowerFarDraws++;
+                        else
+                            s_natureRenderStats.flowerNearDraws++;
+                    }
+
+                    runTexId = field->instanceTexture.id;
+                    runStride = stride;
+                    runBaseOffset = field->instanceOffset;
+                    runInstances = instances;
+                }
+
+                if (runInstances > 0)
+                {
+                    if (!vaoBound)
+                    {
+                        rlEnableVertexArray(tmpl->vao);
+                        vaoBound = true;
+                    }
+                    if (activeStride != runStride && s_flowerLodStrideLoc[0] >= 0)
+                    {
+                        SetShaderValue(shader, s_flowerLodStrideLoc[0], &runStride, SHADER_UNIFORM_INT);
+                        activeStride = runStride;
+                    }
+                    if (s_flowerBaseOffsetLoc[0] >= 0)
+                        SetShaderValue(shader, s_flowerBaseOffsetLoc[0], &runBaseOffset, SHADER_UNIFORM_INT);
+                    if (activeTexId != runTexId)
+                    {
+                        rlActiveTextureSlot(0);
+                        rlEnableTexture(runTexId);
+                        activeTexId = runTexId;
+                    }
+                    rlDrawVertexArrayElementsInstanced(0, tmpl->indexCount, NULL, runInstances);
+                    s_natureRenderStats.flowerDraws++;
+                    if (targetLod > 0)
+                        s_natureRenderStats.flowerFarDraws++;
+                    else
+                        s_natureRenderStats.flowerNearDraws++;
+                }
+
+                if (vaoBound)
+                    rlDisableVertexArray();
+            }
+            if (activeTexId != 0)
             {
                 rlActiveTextureSlot(0);
-                rlEnableTexture(field->instanceTexture.id);
-                activeTexId = field->instanceTexture.id;
+                rlDisableTexture();
             }
-
-            FlowerParametricTemplate *tmpl = &s_flowerTemplates[lod];
-            if (activeLod != lod)
-            {
-                rlEnableVertexArray(tmpl->vao);
-                activeLod = lod;
-            }
-            rlDrawVertexArrayElementsInstanced(0, tmpl->indexCount, NULL, instances);
-
-            s_natureRenderStats.flowerDraws++;
-            if (lod > 0)
-                s_natureRenderStats.flowerFarDraws++;
-            else
-                s_natureRenderStats.flowerNearDraws++;
+            Nature_EndWindReceiverShader();
+            rlEnableBackfaceCulling();
         }
-        if (activeLod >= 0)
-            rlDisableVertexArray();
-        Nature_EndWindReceiverShader();
-        rlEnableBackfaceCulling();
     }
 
     if (anyLegacy)
     {
-        bool groupOpen = false;
-        bool groupTextured = false;
-        float groupAlpha = 0.0f;
-        for (int d = 0; d < drawCount; d++)
+        Shader shader = Nature_GetShader(true);
+        if (shader.id != 0)
         {
-            int i = drawOrder[d];
-            MapFlowerField *field = &fields[i];
-            if (field->parametric)
-                continue;
-            if (!groupOpen || field->textured != groupTextured || field->alphaCutoff != groupAlpha)
+            bool groupOpen = false;
+            bool groupTextured = false;
+            float groupAlpha = 0.0f;
+            for (int d = 0; d < drawCount; d++)
             {
-                if (groupOpen)
-                    Nature_EndWindReceiverShader();
-                Shader shader = Nature_GetShader(true);
-                Nature_BeginWindReceiverShader(shader);
-                Nature_UpdateShader(shader, time, windDirection, windStrength,
-                                    field->textured, field->alphaCutoff,
-                                    NATURE_WIND_RESPONSE_FLOWER);
-                if (!groupOpen)
-                    rlDisableBackfaceCulling();
-                groupOpen = true;
-                groupTextured = field->textured;
-                groupAlpha = field->alphaCutoff;
+                const int i = drawOrder[d];
+                const MapFlowerField *field = &fields[i];
+                if (field->parametric)
+                    continue;
+                if (!groupOpen || field->textured != groupTextured || field->alphaCutoff != groupAlpha)
+                {
+                    if (groupOpen)
+                        Nature_EndWindReceiverShader();
+                    Nature_BeginWindReceiverShader(shader);
+                    Nature_UpdateShader(shader, time, windDirection, windStrength,
+                                        field->textured, field->alphaCutoff,
+                                        NATURE_WIND_RESPONSE_FLOWER);
+                    if (!groupOpen)
+                        rlDisableBackfaceCulling();
+                    groupOpen = true;
+                    groupTextured = field->textured;
+                    groupAlpha = field->alphaCutoff;
+                }
+                const bool useFarModel = (flags[i] & NATURE_FLOWER_BATCH_FAR) != 0;
+                const Model *fm = useFarModel ? &field->farModel : &field->model;
+                for (int sub = 0; sub < fm->meshCount; sub++)
+                    DrawMesh(fm->meshes[sub], fm->materials[fm->meshMaterial[sub]], worldTransform);
+                s_natureRenderStats.flowerDraws++;
+                if (useFarModel)
+                    s_natureRenderStats.flowerFarDraws++;
+                else
+                    s_natureRenderStats.flowerNearDraws++;
             }
-            bool useFarModel = (flags[i] & NATURE_FLOWER_BATCH_FAR) != 0;
-            const Model *fm = useFarModel ? &field->farModel : &field->model;
-            for (int sub = 0; sub < fm->meshCount; sub++)
-                DrawMesh(fm->meshes[sub], fm->materials[fm->meshMaterial[sub]], worldTransform);
-            s_natureRenderStats.flowerDraws++;
-            if (useFarModel)
-                s_natureRenderStats.flowerFarDraws++;
-            else
-                s_natureRenderStats.flowerNearDraws++;
-        }
-        if (groupOpen)
-        {
-            Nature_EndWindReceiverShader();
-            rlEnableBackfaceCulling();
+            if (groupOpen)
+            {
+                Nature_EndWindReceiverShader();
+                rlEnableBackfaceCulling();
+            }
         }
     }
 }
@@ -1690,131 +1803,146 @@ void MapProp_DrawFlowerField(MapFlowerField *field, Vector3 worldOffset, float t
     MapProp_DrawFlowerFieldBatch(field, 1, worldOffset, time, windDirection, windStrength);
 }
 
-// [TỐI ƯU BATCHED SHADOW CASTER]:
-// Culling theo Frustum bóng đổ + giảm LOD/mật độ trên mobile để tối ưu tile binning Shadow Map
+// Batched Shadow Caster: frustum + distance culling, reduced LOD/density on mobile.
 void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldCount,
                                               Vector3 worldOffset, float time,
                                               Vector2 windDirection, float windStrength)
 {
-    GfxQuality quality = GfxQuality_Get();
+    const GfxQuality quality = GfxQuality_Get();
     if (!fields || fieldCount <= 0 || quality < GFX_MED ||
         Nature_GetShadowMode() == NATURE_SHADOW_PROJECTED_ONLY ||
         !Nature_ShadowCasterTypeEnabled(true))
         return;
 
-    Vector3 sunDir = Nature_FastNormalize(Environment_GetSunDirection());
+    const Vector3 sunDir = Nature_FastNormalize(Environment_GetSunDirection());
     if (fabsf(sunDir.y) > 0.98f)
         return;
 
     Nature_RefreshFrustumCache();
 
-    bool filterActive = Nature_ShadowCasterFilterActive();
-    Vector3 shadowFocus = EnvShadow_GetFocus();
-    float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
-    float groundRadius = extent / fmaxf(fabsf(sunDir.y), 0.32f);
-    float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.68f;
-    Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
+    const bool filterActive = Nature_ShadowCasterFilterActive();
+    const Vector3 shadowFocus = EnvShadow_GetFocus();
+    const float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
+    const float groundRadius = extent / fmaxf(fabsf(sunDir.y), 0.32f);
+    const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.68f;
+    const Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
 
-    bool paramBound = false;
-    Shader paramShd = {0};
-    int shadowLod = (quality >= GFX_HIGH) ? 1 : 2;
-    int shadowStride = (quality >= GFX_HIGH) ? 2 : 3;
-    unsigned int activeTexId = 0;
-
-    for (int i = 0; i < fieldCount; i++)
+    if (s_flowerTemplatesReady)
     {
-        MapFlowerField *field = &fields[i];
-        if (!field->ready || !field->parametric || field->instanceCount <= 0)
-            continue;
-        Vector3 center = Vector3Add(field->boundsCenter, worldOffset);
-        if (!filterActive)
+        bool paramBound = false;
+        Shader paramShd = {0};
+        const int shadowLod = (quality >= GFX_HIGH) ? 1 : 2;
+        int shadowStride = (quality >= GFX_HIGH) ? 2 : 3;
+        unsigned int activeTexId = 0;
+
+        for (int i = 0; i < fieldCount; i++)
         {
-            float dx = center.x - shadowFocus.x;
-            float dz = center.z - shadowFocus.z;
-            float distSq = dx * dx + dz * dz;
-            if (field->shadowDistance > 0.0f)
+            const MapFlowerField *field = &fields[i];
+            if (!field->ready || !field->parametric || field->instanceCount <= 0 || field->instanceTexture.id == 0)
+                continue;
+            const Vector3 center = Vector3Add(field->boundsCenter, worldOffset);
+            if (!filterActive)
             {
-                float maxDist = field->shadowDistance * qualityDistScale + field->boundsRadius + 2.0f;
-                if (distSq > maxDist * maxDist)
+                const float dx = center.x - shadowFocus.x;
+                const float dz = center.z - shadowFocus.z;
+                const float distSq = dx * dx + dz * dz;
+                if (field->shadowDistance > 0.0f)
+                {
+                    const float maxDist = field->shadowDistance * qualityDistScale + field->boundsRadius + 2.0f;
+                    if (distSq > maxDist * maxDist)
+                        continue;
+                }
+                const float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
+                if (distSq > covLimit * covLimit)
+                    continue;
+                const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+                if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
                     continue;
             }
-            float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
-            if (distSq > covLimit * covLimit)
-                continue;
-            Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
-            if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
-                continue;
-        }
 
-        if (!paramBound)
-        {
-            paramShd = FlowerParametric_GetShader(true);
-            Nature_BeginWindReceiverShader(paramShd);
-            Nature_UpdateShadowShader(paramShd, time, windDirection, windStrength,
-                                      false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-            Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
-            Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
-            SetShaderValueMatrix(paramShd, paramShd.locs[SHADER_LOC_MATRIX_MVP], mvp);
-            if (s_flowerWorldOffsetLoc[1] >= 0)
-                SetShaderValue(paramShd, s_flowerWorldOffsetLoc[1], &worldOffset, SHADER_UNIFORM_VEC3);
-            int spOverride = MapProp_GetFlowerSpeciesOverride();
-            if (s_flowerSpeciesOverrideLoc[1] >= 0)
-                SetShaderValue(paramShd, s_flowerSpeciesOverrideLoc[1], &spOverride, SHADER_UNIFORM_INT);
-            if (s_flowerLodStrideLoc[1] >= 0)
-                SetShaderValue(paramShd, s_flowerLodStrideLoc[1], &shadowStride, SHADER_UNIFORM_INT);
-            int unit0 = 0;
-            if (s_flowerInstanceTexLoc[1] >= 0)
-                SetShaderValue(paramShd, s_flowerInstanceTexLoc[1], &unit0, SHADER_UNIFORM_INT);
-            rlDisableBackfaceCulling();
-            rlEnableVertexArray(s_flowerTemplates[shadowLod].vao);
-            paramBound = true;
-        }
+            if (!paramBound)
+            {
+                paramShd = FlowerParametric_GetShader(true);
+                if (paramShd.id == 0 || paramShd.id == rlGetShaderIdDefault())
+                    break;
+                Nature_BeginWindReceiverShader(paramShd);
+                Nature_UpdateShadowShader(paramShd, time, windDirection, windStrength,
+                                          false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+                const Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+                const Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
+                SetShaderValueMatrix(paramShd, paramShd.locs[SHADER_LOC_MATRIX_MVP], mvp);
+                if (s_flowerWorldOffsetLoc[1] >= 0)
+                    SetShaderValue(paramShd, s_flowerWorldOffsetLoc[1], &worldOffset, SHADER_UNIFORM_VEC3);
+                int spOverride = MapProp_GetFlowerSpeciesOverride();
+                if (s_flowerSpeciesOverrideLoc[1] >= 0)
+                    SetShaderValue(paramShd, s_flowerSpeciesOverrideLoc[1], &spOverride, SHADER_UNIFORM_INT);
+                if (s_flowerLodStrideLoc[1] >= 0)
+                    SetShaderValue(paramShd, s_flowerLodStrideLoc[1], &shadowStride, SHADER_UNIFORM_INT);
+                int unit0 = 0;
+                if (s_flowerInstanceTexLoc[1] >= 0)
+                    SetShaderValue(paramShd, s_flowerInstanceTexLoc[1], &unit0, SHADER_UNIFORM_INT);
+                rlDisableBackfaceCulling();
+                rlEnableVertexArray(s_flowerTemplates[shadowLod].vao);
+                paramBound = true;
+            }
 
-        int instances = (field->instanceCount + shadowStride - 1) / shadowStride;
-        if (s_flowerBaseOffsetLoc[1] >= 0)
-            SetShaderValue(paramShd, s_flowerBaseOffsetLoc[1], &field->instanceOffset, SHADER_UNIFORM_INT);
-        if (activeTexId != field->instanceTexture.id)
-        {
-            rlActiveTextureSlot(0);
-            rlEnableTexture(field->instanceTexture.id);
-            activeTexId = field->instanceTexture.id;
+            const int instances = (field->instanceCount + shadowStride - 1) / shadowStride;
+            if (instances <= 0)
+                continue;
+            if (s_flowerBaseOffsetLoc[1] >= 0)
+                SetShaderValue(paramShd, s_flowerBaseOffsetLoc[1], &field->instanceOffset, SHADER_UNIFORM_INT);
+            if (activeTexId != field->instanceTexture.id)
+            {
+                rlActiveTextureSlot(0);
+                rlEnableTexture(field->instanceTexture.id);
+                activeTexId = field->instanceTexture.id;
+            }
+            rlDrawVertexArrayElementsInstanced(0, s_flowerTemplates[shadowLod].indexCount, NULL, instances);
+            s_natureRenderStats.flowerShadowDraws++;
         }
-        rlDrawVertexArrayElementsInstanced(0, s_flowerTemplates[shadowLod].indexCount, NULL, instances);
-    }
-    if (paramBound)
-    {
-        rlDisableVertexArray();
-        Nature_EndWindReceiverShader();
-        rlEnableBackfaceCulling();
+        if (paramBound)
+        {
+            rlDisableVertexArray();
+            if (activeTexId != 0)
+            {
+                rlActiveTextureSlot(0);
+                rlDisableTexture();
+            }
+            Nature_EndWindReceiverShader();
+            rlEnableBackfaceCulling();
+        }
     }
 
     Shader shader = NatureShadow_GetShader();
+    if (shader.id == 0)
+        return;
+
     bool shaderBound = false;
     bool lastTextured = false;
     float lastAlpha = -1.0f;
-    Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+    const Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
 
     for (int i = 0; i < fieldCount; i++)
     {
-        MapFlowerField *field = &fields[i];
+        const MapFlowerField *field = &fields[i];
         if (!field->ready || field->parametric)
             continue;
-        Vector3 center = Vector3Add(field->boundsCenter, worldOffset);
+        const Vector3 center = Vector3Add(field->boundsCenter, worldOffset);
         if (!filterActive)
         {
-            float dx = center.x - shadowFocus.x;
-            float dz = center.z - shadowFocus.z;
-            float distSq = dx * dx + dz * dz;
+            const float dx = center.x - shadowFocus.x;
+            const float dz = center.z - shadowFocus.z;
+            const float distSq = dx * dx + dz * dz;
             if (field->shadowDistance > 0.0f)
             {
-                float maxDist = field->shadowDistance * qualityDistScale + field->boundsRadius + 2.0f;
+                const float maxDist = field->shadowDistance * qualityDistScale + field->boundsRadius + 2.0f;
                 if (distSq > maxDist * maxDist)
                     continue;
             }
-            float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
+            const float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
             if (distSq > covLimit * covLimit)
                 continue;
-            Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+            const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
             if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
                 continue;
         }
@@ -1834,15 +1962,16 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
             lastAlpha = field->alphaCutoff;
         }
 
-        Model *castModel = (field->farReady && !field->textured)
-                               ? &field->farModel
-                               : &field->model;
+        const Model *castModel = (field->farReady && !field->textured)
+                                     ? &field->farModel
+                                     : &field->model;
         for (int sub = 0; sub < castModel->meshCount; sub++)
         {
             Material mat = castModel->materials[castModel->meshMaterial[sub]];
             mat.shader = shader;
             DrawMesh(castModel->meshes[sub], mat, worldTransform);
         }
+        s_natureRenderStats.flowerShadowDraws++;
     }
 
     if (shaderBound)
@@ -1863,10 +1992,7 @@ void MapProp_UnloadFlowerField(MapFlowerField *field)
     if (!field || !field->ready)
         return;
     if (field->instanceTexture.id != 0 && field->ownsInstanceTexture)
-    {
         UnloadTexture(field->instanceTexture);
-        field->instanceTexture = (Texture2D){0};
-    }
     field->instanceTexture = (Texture2D){0};
     field->ownsInstanceTexture = false;
     field->instanceOffset = 0;
@@ -1878,6 +2004,9 @@ void MapProp_UnloadFlowerField(MapFlowerField *field)
             UnloadModel(field->farModel);
         UnloadModel(field->model);
     }
+    field->model = (Model){0};
+    field->farModel = (Model){0};
+    field->shadowModel = (Model){0};
     field->parametric = false;
     field->instanceCount = 0;
     field->farReady = false;

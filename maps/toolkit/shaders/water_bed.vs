@@ -13,7 +13,8 @@ out vec2 fragTexCoord;
 out vec3 fragNormal;
 out vec4 fragColor;
 
-void main() {
+void main()
+{
     fragPosition = vertexPosition + u_modelPos;
     fragTexCoord = vertexTexCoord;
     float nLenSq = dot(vertexNormal, vertexNormal);

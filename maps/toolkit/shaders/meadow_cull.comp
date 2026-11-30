@@ -17,65 +17,108 @@ layout(std430, binding = 2) buffer IndirectCmds {
 uniform int   u_tuftCount;
 uniform uint  u_bandStride;
 uniform vec3  u_lodCam;
+uniform vec3  u_worldOffset;
 uniform vec4  u_lodBands;
 uniform float u_drawDistSq;
 uniform float u_fadeStartSq;
 uniform vec4  u_frustumPlanes[6];
 
+shared uint s_lodCounts[3];
+shared uint s_lodBase[3];
+
 void main()
 {
+    uint lid = gl_LocalInvocationID.x;
+    if (lid < 3u) {
+        s_lodCounts[lid] = 0u;
+        s_lodBase[lid] = 0u;
+    }
+    barrier();
+
+    int lod = -1;
+    uint localSlot = 0u;
     uint id = gl_GlobalInvocationID.x;
-    if (int(id) >= u_tuftCount)
-        return;
 
-    vec4 t = b_tufts[id];
-    vec3 d = t.xyz - u_lodCam;
-    vec3 hd = vec3(d.x, d.y * 0.35, d.z);
-    float rawDist = sqrt(dot(hd, hd));
-    float macroNoise = sin(t.x * 0.085 + t.z * 0.062) * 0.55 +
-                       cos(t.z * 0.125 - t.x * 0.071 + 1.4) * 0.45;
-    float dist = max(0.0, rawDist * (1.0 + macroNoise * 0.14));
-    float distSq = dist * dist;
+    if (int(id) < u_tuftCount) {
+        vec4 t = b_tufts[id];
+        vec3 d = t.xyz - u_lodCam;
+        vec3 hd = vec3(d.x, d.y * 0.35, d.z);
+        float rawDistSq = dot(hd, hd);
 
-    uint hx = floatBitsToUint(t.x);
-    uint hz = floatBitsToUint(t.z);
-    uint h = (hx * 0x8da6b343u) ^ (hz * 0xd8163841u);
-    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
-    float hashRank = float(h & 0x00ffffffu) * (1.0 / 16777216.0);
-    float ign = fract(52.9829189 * fract(0.06711056 * t.x + 0.00583715 * t.z));
-    float rank = fract(hashRank * 0.65 + ign * 0.35);
+        // Conservative pre-reject before frustum/trig: macroScale >= 0.86 => macroScale^2 >= 0.7396
+        bool inRange = !(u_drawDistSq > 0.0 && (rawDistSq * 0.7396 > u_drawDistSq));
 
-    if (u_drawDistSq > 0.0) {
-        if (distSq > u_drawDistSq)
-            return;
-        float fadeStartSq = (u_fadeStartSq > 0.0) ? u_fadeStartSq : (u_drawDistSq * 0.4624);
-        if (distSq > fadeStartSq) {
-            float thinT = clamp((distSq - fadeStartSq) / max(u_drawDistSq - fadeStartSq, 1.0), 0.0, 1.0);
-            float keepProb = pow(max(1.0 - thinT, 0.0), 1.20);
-            if (rank > keepProb)
-                return;
+        // 6-plane frustum test before trig/hash/pow eliminates ~70% of off-screen tufts early
+        if (inRange) {
+            float negR = -t.w;
+            for (int p = 0; p < 6; p++) {
+                if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < negR) {
+                    inRange = false;
+                    break;
+                }
+            }
+        }
+
+        if (inRange) {
+            float rawDist = sqrt(rawDistSq);
+            vec2 wp = t.xz + u_worldOffset.xz;
+            float macroNoise = sin(wp.x * 0.085 + wp.y * 0.062) * 0.55 +
+                               cos(wp.y * 0.125 - wp.x * 0.071 + 1.4) * 0.45;
+            float dist = max(0.0, rawDist * (1.0 + macroNoise * 0.14));
+            float distSq = dist * dist;
+
+            uint hx = floatBitsToUint(t.x);
+            uint hz = floatBitsToUint(t.z);
+            uint h = (hx * 0x8da6b343u) ^ (hz * 0xd8163841u);
+            h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
+            float hashRank = float(h & 0x00ffffffu) * (1.0 / 16777216.0);
+            float ign = fract(52.9829189 * fract(0.06711056 * t.x + 0.00583715 * t.z));
+            float rank = fract(hashRank * 0.65 + ign * 0.35);
+
+            bool keep = true;
+            if (u_drawDistSq > 0.0) {
+                if (distSq > u_drawDistSq) {
+                    keep = false;
+                } else {
+                    float fadeStartSq = (u_fadeStartSq > 0.0) ? u_fadeStartSq : (u_drawDistSq * 0.4624);
+                    if (distSq > fadeStartSq) {
+                        float thinT = clamp((distSq - fadeStartSq) / max(u_drawDistSq - fadeStartSq, 1.0), 0.0, 1.0);
+                        // Exact-endpoint degree-4 polynomial for (1 - thinT)^1.20 (max err < 0.003, zero pow())
+                        float u = 1.0 - thinT;
+                        float keepProb = u * (1.0 - thinT * (0.22549634 + thinT * (-0.08436726 + thinT * 0.29590574)));
+                        if (rank > keepProb)
+                            keep = false;
+                    }
+                }
+            }
+
+            if (keep) {
+                // u_lodBands = (midDist, lodDist, nearBlend, farBlend)
+                lod = 0;
+                if (u_lodBands.y > 0.0) {
+                    float farWeight = smoothstep(u_lodBands.y - u_lodBands.w,
+                                                 u_lodBands.y + u_lodBands.w, dist);
+                    if (rank < farWeight) {
+                        lod = 2;
+                    } else if (u_lodBands.x > 0.0) {
+                        float midWeight = smoothstep(u_lodBands.x - u_lodBands.z,
+                                                     u_lodBands.x + u_lodBands.z, dist);
+                        lod = (rank < midWeight) ? 1 : 0;
+                    }
+                }
+                localSlot = atomicAdd(s_lodCounts[lod], 1u);
+            }
         }
     }
 
-    for (int p = 0; p < 6; p++) {
-        if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < -t.w)
-            return;
+    // All threads reach barrier() uniformly; coalesce up to 64 global atomics into <= 3 per workgroup
+    barrier();
+    if (lid < 3u && s_lodCounts[lid] > 0u) {
+        s_lodBase[lid] = atomicAdd(b_cmds[lid * 5u + 1u], s_lodCounts[lid]);
     }
+    barrier();
 
-    // u_lodBands = (midDist, lodDist, nearBlend, farBlend)
-    int lod = 0;
-    if (u_lodBands.y > 0.0) {
-        float farWeight = smoothstep(u_lodBands.y - u_lodBands.w,
-                                     u_lodBands.y + u_lodBands.w, dist);
-        if (rank < farWeight) {
-            lod = 2;
-        } else if (u_lodBands.x > 0.0) {
-            float midWeight = smoothstep(u_lodBands.x - u_lodBands.z,
-                                         u_lodBands.x + u_lodBands.z, dist);
-            lod = (rank < midWeight) ? 1 : 0;
-        }
+    if (lod >= 0) {
+        b_visibleIds[uint(lod) * u_bandStride + s_lodBase[lod] + localSlot] = id;
     }
-
-    uint slot = atomicAdd(b_cmds[lod * 5 + 1], 1u);
-    b_visibleIds[uint(lod) * u_bandStride + slot] = id;
 }

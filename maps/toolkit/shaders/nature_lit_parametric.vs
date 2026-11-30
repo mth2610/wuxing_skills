@@ -33,19 +33,24 @@ out float v_fadeAlpha;
 #define NATURE_VISIBLE_TUFT_LOD
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 
+void EmitCulledBlade(void)
+{
+    fragPosition = vec3(0.0);
+    fragNormal = vec3(0.0, 1.0, 0.0);
+    fragColor = vec4(0.0);
+    fragHeight = 0.0;
+    fragTexCoord = vec2(0.0);
+    v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
+    v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
+    v_macroPatch = 0.0;
+    v_fadeAlpha = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+
 void main()
 {
     if (!NatureTuftUsesCurrentLod()) {
-        fragPosition = vec3(0.0);
-        fragNormal = vec3(0.0, 1.0, 0.0);
-        fragColor = vec4(0.0);
-        fragHeight = 0.0;
-        fragTexCoord = vec2(0.0);
-        v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_macroPatch = 0.0;
-        v_fadeAlpha = 0.0;
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        EmitCulledBlade();
         return;
     }
 
@@ -56,16 +61,7 @@ void main()
 
     // Early clip if perimeter fade collapsed the blade completely
     if (bladeColor.a <= 0.0) {
-        fragPosition = vec3(0.0);
-        fragNormal = vec3(0.0, 1.0, 0.0);
-        fragColor = vec4(0.0);
-        fragHeight = 0.0;
-        fragTexCoord = vec2(0.0);
-        v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_macroPatch = 0.0;
-        v_fadeAlpha = 0.0;
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        EmitCulledBlade();
         return;
     }
 
@@ -99,7 +95,7 @@ void main()
         vec2 windBend = NatureVegetationWindBend(
             rootWorld, bladeWindUV, u_time, u_windStrength * windCompliance, maxAllowedBend);
 
-        // [TỐI ƯU ALU]: Chỉ tính xung lực gió cục bộ và tương tác dẫm cỏ cho LOD 0 & LOD 1 (< 22m)
+        // Local blast impulses and trample map only apply to close/mid grass (LOD 0 & LOD 1)
         if (u_geometryLod < 2) {
             windBend += NatureDominantWindImpact(rootWorld) * (u_natureWindResponse.w * windCompliance);
 
@@ -117,7 +113,6 @@ void main()
             }
         }
 
-        // Gộp bước giới hạn biên độ gió và tính dispLen chỉ với 1 lệnh inversesqrt duy nhất
         float rawBendSq = dot(windBend, windBend);
         float rawBendLen = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
         if (rawBendLen > maxAllowedBend) {
@@ -132,7 +127,7 @@ void main()
         spineCenter.y   = rootLocal.y + bladeSpanY * (1.0 - 0.32 * bendRatio * h);
 
         if (u_geometryLod < 2) {
-            // Trực giao hóa Gram-Schmidt 3D chính xác cho lá cỏ cận cảnh / trung cảnh
+            // 3D Gram-Schmidt ribbon orthogonalization for near/mid blades
             float dMaskDh = 0.45 + 1.10 * h;
             vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);
             vec3 bentTangent = rawBentTan * inversesqrt(max(dot(rawBentTan, rawBentTan), 1e-8));
@@ -141,7 +136,6 @@ void main()
             bentSide = (bsLenSq > 1e-5) ? (bentSide * inversesqrt(bsLenSq)) : s_cachedSide;
             local = spineCenter + bentSide * (s_cachedHalfWidth * vertexPosition.x);
         } else {
-            // Fast-path cho cỏ xa (LOD 2): Tiết kiệm 2 lệnh inversesqrt và 2 tích vô hướng mỗi đỉnh
             local = spineCenter + s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
         }
         world = local + u_worldOffset;
@@ -164,15 +158,22 @@ void main()
 
     fragPosition = world;
     vec3 normDir = bentNormal * inversesqrt(max(dot(bentNormal, bentNormal), 1e-8));
-    // M3 Far-Canopy continuity: blend toward terrain upward canopy normal beyond 34m
-    float farBlend = clamp((s_cachedDistToCam - 34.0) / 14.0, 0.0, 0.65);
-    fragNormal = normalize(mix(normDir, vec3(0.0, 1.0, 0.0), farBlend));
-    float canopyWave = 1.0 + farBlend * 0.08 * sin(world.x * 0.15 + world.z * 0.11 - u_time * 1.8);
+    // M3 Far-Canopy continuity: blend toward terrain upward canopy normal beyond 34m (NaN-safe normalize)
+    float farBlend = clamp((s_cachedDistToCam - 34.0) * (1.0 / 14.0), 0.0, 0.65);
+    vec3 mixedNorm = mix(normDir, vec3(0.0, 1.0, 0.0), farBlend);
+    fragNormal = mixedNorm * inversesqrt(max(dot(mixedNorm, mixedNorm), 1e-8));
+
+    // Vectorized 3-lane trig for macro color patch + distant canopy wind shimmer
+    vec3 macroTrig = sin(vec3(
+        rootWorld.x * 0.082 + rootWorld.z * 0.054,
+        rootWorld.z * 0.110 - rootWorld.x * 0.048 + 2.7707963,
+        world.x * 0.15 + world.z * 0.11 - u_time * 1.8));
+    float canopyWave = 1.0 + farBlend * 0.08 * macroTrig.z;
     fragColor = vec4(bladeColor.rgb * canopyWave, windSheen);
     fragHeight = h;
     fragTexCoord = bladeSurfaceUV;
 
-    // Đồng bộ cự ly tính ma trận bóng (41.0m) vượt qua ngưỡng tắt shadowFade (40.0m) trong nature_surface.glsl
+    // 41.0m shadow matrix cutoff clears the 40.0m shadowFade envelope in nature_surface.glsl
     if (s_cachedDistToCam <= 41.0) {
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;
@@ -182,9 +183,7 @@ void main()
         v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
     }
 
-    // Neo màu mảng cỏ (macroPatch) theo gốc cây (rootWorld) để màu không bị trôi khi ngọn cỏ nghiêng theo gió
-    v_macroPatch = sin(rootWorld.x * 0.082 + rootWorld.z * 0.054) * 0.55 +
-                   cos(rootWorld.z * 0.110 - rootWorld.x * 0.048 + 1.2) * 0.45;
+    v_macroPatch = macroTrig.x * 0.55 + macroTrig.y * 0.45;
     v_fadeAlpha = bladeColor.a;
     gl_Position = mvp * vec4(local, 1.0);
 }

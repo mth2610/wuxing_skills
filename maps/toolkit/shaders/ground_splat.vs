@@ -27,33 +27,37 @@ void main()
 
     vec3 localPos = vertexPosition;
     vec3 wp = localPos + u_groundOffset;
+    vec3 displacedNormal = vertexNormal;
 
-    // Evaluate physical seismic wave deformation at this world position
+    // Evaluate physical seismic wave deformation & exact normal tilt at this world position
     vec2 seismicSlope = vec2(0.0);
     float seismicDY = EvaluateSeismicDisplacement(wp.xz, seismicSlope);
-    bool hasSeismic = (abs(seismicDY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8);
-    if (hasSeismic) {
+    if (abs(seismicDY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8) {
         localPos.y += seismicDY;
         wp.y += seismicDY;
+        vec3 tiltedN = displacedNormal - vec3(seismicSlope.x, 0.0, seismicSlope.y) * max(displacedNormal.y, 0.0);
+        displacedNormal = tiltedN * inversesqrt(max(dot(tiltedN, tiltedN), 1e-8));
     }
 
     vec4 worldVertex = vec4(localPos, 1.0);
     vec4 shaderPos = matModel * worldVertex;
     fragPosition = shaderPos.xyz;
 
-    fragNormal = vertexNormal;
-    fragWorldNormal = vertexNormal;
-
+    fragNormal = displacedNormal;
+    fragWorldNormal = displacedNormal;
     fragWorldPos = wp;
+
     v_lightSpace = u_lightVP * shaderPos;
     v_staticLightSpace = u_staticLightVP * shaderPos;
 
-    float patch = sin(wp.x * 0.12 + wp.z * 0.08) * 0.55
-                + cos(wp.x * -0.07 + wp.z * 0.16) * 0.45;
-    float macroA = sin(wp.x * 0.042 + wp.z * 0.028);
-    float macroB = sin(wp.x * -0.022 + wp.z * 0.048 + 1.35);
-    float field = 0.50 + 0.32 * macroA + 0.18 * macroB;
-    v_macroPatchAndField = vec2(patch, field);
+    // Single 4-wide vectorized trig for both macroPatch and macroField
+    vec4 macroWaves = sin(
+        wp.x * vec4(0.12, -0.07, 0.042, -0.022) +
+        wp.z * vec4(0.08,  0.16, 0.028,  0.048) +
+        vec4(0.0, 1.5707963, 0.0, 1.35));
+    v_macroPatchAndField = vec2(
+        macroWaves.x * 0.55 + macroWaves.y * 0.45,
+        0.50 + macroWaves.z * 0.32 + macroWaves.w * 0.18);
 
     gl_Position = mvp * worldVertex;
 }

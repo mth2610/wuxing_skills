@@ -19,13 +19,11 @@ out vec4 finalColor;
 
 void main()
 {
-    // Khôi phục tọa độ ngang [-1..1] không cần nhánh rẽ tại điểm nối thân-ngọn (0.76)
+    // Branchless lateral [-1..1] recovery across blade body and tapered tip
     float tipScale = clamp((1.0 - fragHeight) * 4.166667, 0.08, 1.0);
     float uNorm = clamp(fragTexCoord.x / tipScale, -1.0, 1.0);
 
-    // [TỐI ƯU VISUAL & ALU]: Khi nhìn mặt lưng của lá cỏ uốn cong (!gl_FrontFacing),
-    // giữ thành phần pháp tuyến trục Y hướng lên bầu trời (>= 0.30) thay vì đảo âm (-fragNormal.y),
-    // sau đó chuẩn hóa hợp nhất cả mặt trước và mặt sau chỉ bằng 1 lệnh inversesqrt() duy nhất.
+    // Keep skyward Y component positive on curved back-faces so undersides stay softly sky-lit
     vec3 rawN = gl_FrontFacing
         ? fragNormal
         : vec3(-fragNormal.x, max(abs(fragNormal.y), 0.30), -fragNormal.z);
@@ -37,13 +35,11 @@ void main()
     vec3 lit = GrassShade(albedo, fragPosition, baseNormal, fragHeight,
                           uNorm, v_lightSpace, v_staticLightSpace, v_macroPatch);
 
-    // Dynamic Wind-Wave Glint & Sheen (làm dịu ánh vàng để không gây bệt màu cỏ)
+    // Dynamic Wind-Wave Glint & Sheen (skipped when windSheen == 0)
     float windSheen = fragColor.a;
     if (windSheen > 0.001) {
         float archMask = smoothstep(0.14, 0.46, fragHeight) * (1.0 - smoothstep(0.72, 0.95, fragHeight));
-        vec3 sheenCol = u_lightColor * vec3(1.06, 1.04, 0.82) * (windSheen * 0.24 * archMask);
-        lit += sheenCol;
-        lit *= 1.0 + windSheen * 0.08;
+        lit = lit * (1.0 + windSheen * 0.08) + u_lightColor * (vec3(0.2544, 0.2496, 0.1968) * (windSheen * archMask));
     }
 
     // Hardware Early-Z preserved: far tufts taper to substrate in VS and thin stochastically in C/Compute.

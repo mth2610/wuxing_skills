@@ -31,49 +31,68 @@ float Tree_Hash31(vec3 p)
     return fract((p.x + p.y) * p.z);
 }
 
+// Vectorized 4-corner-at-a-time 3D value noise (2 vec4 hashes instead of 8 scalar vec3 calls)
+vec4 Tree_Hash31x4(vec4 px, vec4 py, vec4 pz)
+{
+    vec4 x = fract(px * 0.1031);
+    vec4 y = fract(py * 0.1031);
+    vec4 z = fract(pz * 0.1031);
+    vec4 d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+    x += d;
+    y += d;
+    z += d;
+    return fract((x + y) * z);
+}
+
 float Tree_Noise3D(vec3 p)
 {
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
-    float n000 = Tree_Hash31(i + vec3(0.0, 0.0, 0.0));
-    float n100 = Tree_Hash31(i + vec3(1.0, 0.0, 0.0));
-    float n010 = Tree_Hash31(i + vec3(0.0, 1.0, 0.0));
-    float n110 = Tree_Hash31(i + vec3(1.0, 1.0, 0.0));
-    float n001 = Tree_Hash31(i + vec3(0.0, 0.0, 1.0));
-    float n101 = Tree_Hash31(i + vec3(1.0, 0.0, 1.0));
-    float n011 = Tree_Hash31(i + vec3(0.0, 1.0, 1.0));
-    float n111 = Tree_Hash31(i + vec3(1.0, 1.0, 1.0));
-    float nx00 = mix(n000, n100, f.x);
-    float nx10 = mix(n010, n110, f.x);
-    float nx01 = mix(n001, n101, f.x);
-    float nx11 = mix(n011, n111, f.x);
-    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+    vec4 ix = i.xxxx + vec4(0.0, 1.0, 0.0, 1.0);
+    vec4 iy = i.yyyy + vec4(0.0, 0.0, 1.0, 1.0);
+    vec4 h0 = Tree_Hash31x4(ix, iy, i.zzzz);
+    vec4 h1 = Tree_Hash31x4(ix, iy, i.zzzz + 1.0);
+    vec4 h  = mix(h0, h1, f.z);
+    vec2 mx = mix(h.xz, h.yw, f.x);
+    return mix(mx.x, mx.y, f.y);
 }
 
 float Tree_Bayer4x4(vec2 fragXY)
 {
-    int x = int(mod(floor(fragXY.x), 4.0));
-    int y = int(mod(floor(fragXY.y), 4.0));
-    int idx = y * 4 + x;
+    ivec2 p = ivec2(fragXY) & 3;
     const float kBayer[16] = float[16](
         0.0625, 0.5625, 0.1875, 0.6875,
         0.8125, 0.3125, 0.9375, 0.4375,
         0.2500, 0.7500, 0.1250, 0.6250,
         1.0000, 0.5000, 0.8750, 0.3750
     );
-    return kBayer[idx];
+    return kBayer[(p.y << 2) | p.x];
 }
 
 void main()
 {
-    // Screen-door Bayer dithered LOD cross-fade (zero overhead outside the 6m transition band!)
+    // Compute screen-space derivatives in 100% uniform control flow before any discard/branch.
+    vec2 uvDx = dFdx(fragTexCoord);
+    vec2 uvDy = dFdy(fragTexCoord);
+    vec3 dPdx = dFdx(fragPosition);
+    vec3 dPdy = dFdy(fragPosition);
+
+    // Complementary screen-door Bayer LOD cross-fade (zero holes & zero double overdraw across LOD bands)
     if (v_lodVis < 0.995) {
-        if (v_lodVis <= 0.005 || v_lodVis < Tree_Bayer4x4(gl_FragCoord.xy))
-            discard;
+        float bayer = Tree_Bayer4x4(gl_FragCoord.xy);
+        if (v_lodVis < 0.0) {
+            float vis = -v_lodVis;
+            if (vis <= 0.005 || (1.0 - vis) >= bayer)
+                discard;
+        } else {
+            if (v_lodVis <= 0.005 || v_lodVis < bayer)
+                discard;
+        }
     }
 
-    float canopyMask = fragColor.a;
+    bool isFoliage = (fragTexCoord.x >= 0.0);
+    float canopyMask = isFoliage ? 1.0 : 0.0;
     vec3 albedo = fragColor.rgb;
     float dryness = v_treeState.x;
     float scorch = v_treeState.y;
@@ -86,13 +105,23 @@ void main()
     vec3 V = toCam * inversesqrt(distSq);
 
     vec3 emberGlow = vec3(0.0);
+    vec2 lumaGrad = vec2(0.0);
 
-    if (fragTexCoord.x >= 0.0) {
-        vec4 tex = texture(u_treeFoliageAtlas, fragTexCoord);
+    if (isFoliage) {
+        vec4 tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
+
+        // Compute leaf-vein luma derivatives BEFORE alpha discard (on 5-pass dilated RGB, outside Bayer band)
+        // so killed lanes under Vulkan/SPIR-V never corrupt neighbor gradients or create edge halos.
+        if (v_lodVis >= 0.995 && distSq < 900.0) {
+            float texLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+            lumaGrad = vec2(dFdx(texLuma), dFdy(texLuma));
+        }
+
         // Distance-compensated cutoff preserves thin bamboo/pine/blossom silhouettes across mipmaps
         float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
         if (tex.a < cutoff)
             discard;
+
         albedo = tex.rgb * fragColor.rgb;
 
         // 3D Canopy volumetric shell occlusion (rich shadowed core -> luminous sunlit outer crown)
@@ -101,7 +130,7 @@ void main()
         // Progressive chlorophyll senescence: lush -> golden amber -> parched russet straw
         if (dryness > 0.02) {
             float tipSen = clamp(dryness * 1.18 + (leafRank - 0.5) * 0.28, 0.0, 1.0);
-            vec3 autumnGold = vec3(0.84, 0.60, 0.20) * (0.68 + 0.36 * canopyShell);
+            vec3 autumnGold   = vec3(0.84, 0.60, 0.20) * (0.68 + 0.36 * canopyShell);
             vec3 parchedStraw = vec3(0.48, 0.35, 0.20) * (0.62 + 0.32 * canopyShell);
             vec3 dryCol = mix(autumnGold, parchedStraw, smoothstep(0.32, 0.85, tipSen));
             albedo = mix(albedo, dryCol, smoothstep(0.04, 0.72, tipSen) * 0.84);
@@ -112,87 +141,87 @@ void main()
         bool isPaleBirch = (albedo.r > 0.58 && albedo.b > 0.52);
         if (isPaleBirch) {
             float ringWave = sin(fragPosition.y * 26.0 + sin(fragPosition.x * 11.0 + fragPosition.z * 11.0) * 1.6);
-            float lenticel = smoothstep(0.74, 0.95, ringWave) * smoothstep(0.15, 0.85, Tree_Noise3D(fragPosition * 6.5));
+            float lenticel = smoothstep(0.74, 0.95, ringWave);
+            if (lenticel > 0.01) {
+                lenticel *= smoothstep(0.15, 0.85, Tree_Noise3D(fragPosition * 6.5));
+            }
             float paperGrain = sin(fragPosition.y * 9.0 + fragPosition.x * 4.0) * 0.5 + 0.5;
             albedo = mix(albedo * mix(0.92, 1.06, paperGrain), vec3(0.20, 0.19, 0.21), lenticel * 0.72);
-            // Dark rough basal birch collar near root
             float basalCollar = 1.0 - smoothstep(0.05, 0.95, v_localY);
             albedo = mix(albedo, vec3(0.18, 0.16, 0.15), basalCollar * 0.68);
         } else {
-            // Vertical longitudinal bark furrows (high-frequency in XZ, elongated along Y)
             float warp = Tree_Noise3D(vec3(fragPosition.x * 3.8, fragPosition.y * 1.2, fragPosition.z * 3.8));
             float vertFurrow = sin((fragPosition.x * 16.0 - fragPosition.z * 14.0) + warp * 5.2) * 0.5 + 0.5;
-            float fineGrain = Tree_Noise3D(vec3(fragPosition.x * 11.0, fragPosition.y * 3.2, fragPosition.z * 11.0));
+            float fineGrain = (distSq < 1225.0)
+                ? Tree_Noise3D(vec3(fragPosition.x * 11.0, fragPosition.y * 3.2, fragPosition.z * 11.0))
+                : 0.5;
             albedo *= mix(0.76, 1.14, vertFurrow * 0.62 + fineGrain * 0.38);
         }
 
-        // Sun-bleached weathered deadwood patina as tree dries
         if (dryness > 0.05) {
-            float crack = smoothstep(0.58, 0.92, Tree_Noise3D(fragPosition * 9.0));
+            float crack = (distSq < 1600.0) ? smoothstep(0.58, 0.92, Tree_Noise3D(fragPosition * 9.0)) : 0.25;
             vec3 bleachedWood = vec3(0.42, 0.39, 0.36) * mix(0.74, 1.14, crack);
             albedo = mix(albedo, bleachedWood, smoothstep(0.20, 1.0, dryness) * 0.64);
         }
 
-        // Charred carbon bark + restrained upper-twig ember fissures when scorched
         if (scorch > 0.02) {
-            vec3 charCol = vec3(0.06, 0.055, 0.052);
-            albedo = mix(albedo, charCol, scorch * (0.62 + 0.32 * barkT));
-            float emberNoise = Tree_Noise3D(fragPosition * 8.5);
-            float emberMask = smoothstep(0.55, 0.96, barkT) * smoothstep(0.52, 0.92, scorch) * smoothstep(0.58, 0.88, emberNoise);
-            emberGlow = vec3(1.55, 0.36, 0.06) * (emberMask * 0.62);
+            albedo = mix(albedo, vec3(0.06, 0.055, 0.052), scorch * (0.62 + 0.32 * barkT));
+            float scorchGate = smoothstep(0.55, 0.96, barkT) * smoothstep(0.52, 0.92, scorch);
+            if (scorchGate > 0.01) {
+                float emberMask = scorchGate * smoothstep(0.58, 0.88, Tree_Noise3D(fragPosition * 8.5));
+                emberGlow = vec3(1.55, 0.36, 0.06) * (emberMask * 0.62);
+            }
         }
 
         if (u_treeSnowAmount > 0.35) {
             float baseSnowCollar = (1.0 - smoothstep(0.05, 0.58, v_localY)) * smoothstep(0.35, 0.70, u_treeSnowAmount);
             albedo = mix(albedo, vec3(0.88, 0.92, 0.98), baseSnowCollar * 0.88);
-            float rootAO = mix(0.84, 1.0, smoothstep(0.0, 0.65, v_localY));
-            ao = rootAO * mix(0.82, 1.0, barkT);
+            ao = mix(0.84, 1.0, smoothstep(0.0, 0.65, v_localY)) * mix(0.82, 1.0, barkT);
         } else {
-            float rootAO = mix(0.62, 1.0, smoothstep(0.0, 0.72, v_localY));
-            ao = rootAO * mix(0.84, 1.0, barkT);
+            ao = mix(0.62, 1.0, smoothstep(0.0, 0.72, v_localY)) * mix(0.84, 1.0, barkT);
         }
     }
 
     vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
-    // Soften back-facing foliage normals so canopy undersides retain gentle volumetric lift
     if (!gl_FrontFacing) {
         N = -N;
-        if (canopyMask > 0.5) {
-            N = normalize(mix(N, vec3(0.0, 0.34, 0.0), 0.34));
+        if (isFoliage) {
+            vec3 liftN = mix(N, vec3(0.0, 0.34, 0.0), 0.34);
+            N = liftN * inversesqrt(max(dot(liftN, liftN), 1e-8));
         }
     }
 
-    // Analytic leaf-vein micro-normal perturbation from atlas luminance derivatives (zero extra sampler!)
-    if (canopyMask > 0.5 && distSq < 900.0) {
-        float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-        float nearFade = 1.0 - smoothstep(225.0, 900.0, distSq);
-        vec3 dPdx = dFdx(fragPosition);
-        vec3 dPdy = dFdy(fragPosition);
-        vec3 bump = (dPdx * dFdx(luma) + dPdy * dFdy(luma));
+    // Analytic leaf-vein micro-normal perturbation (zero extra sampler, killed-lane safe)
+    if (isFoliage && v_lodVis >= 0.995 && distSq < 900.0) {
+        vec3 bump = dPdx * lumaGrad.x + dPdy * lumaGrad.y;
         float bLenSq = dot(bump, bump);
         if (bLenSq > 1e-8) {
-            N = normalize(N - bump * (min(inversesqrt(bLenSq), 12.0) * 0.14 * nearFade));
+            float nearFade = 1.0 - smoothstep(225.0, 900.0, distSq);
+            vec3 nPert = N - bump * (min(inversesqrt(bLenSq), 12.0) * 0.14 * nearFade);
+            N = nPert * inversesqrt(max(dot(nPert, nPert), 1e-8));
         }
     }
 
     vec3 L = u_lightDir * inversesqrt(max(dot(u_lightDir, u_lightDir), 1e-8));
 
-    // Crisp World-Space Snow Accumulation calibrated so u_treeSnowAmount=0.70 => ~70% snow / ~30% green needles
+    // World-Space Snow Accumulation (gated by N.y > 0.28 so undersides & vertical trunks pay 0 noise ALU)
     float snowMask = 0.0;
-    if (u_treeSnowAmount > 0.02) {
+    if (u_treeSnowAmount > 0.02 && N.y > 0.28) {
         float upDot = N.y;
         float nMacro = Tree_Noise3D(fragPosition * 2.2);
-        float nMicro = Tree_Noise3D(fragPosition * 8.5);
+        float nMicro = (distSq < 900.0) ? Tree_Noise3D(fragPosition * 8.5) : 0.5;
         float breakup = (nMacro * 0.62 + nMicro * 0.38) - 0.5;
         float snowSens = mix(0.55, 1.0, canopyMask);
         float slopeCut = mix(0.66, 0.48, canopyMask);
         float effectiveSnow = clamp(u_treeSnowAmount * snowSens, 0.0, 1.0);
         float thresh = mix(1.06, slopeCut + 0.16, effectiveSnow);
-        snowMask = smoothstep(thresh - 0.10, thresh + 0.08, upDot + breakup * 0.48);
-        snowMask *= smoothstep(0.02, 0.12, u_treeSnowAmount);
-        snowMask *= smoothstep(0.28, 0.56, upDot);
-        vec3 crispSnow = mix(vec3(0.88, 0.93, 0.99), vec3(0.98, 0.99, 1.0), smoothstep(0.45, 0.92, upDot));
-        albedo = mix(albedo, crispSnow, snowMask * clamp(u_treeSnowAmount * 0.95, 0.0, 0.72));
+        snowMask = smoothstep(thresh - 0.10, thresh + 0.08, upDot + breakup * 0.48)
+                 * smoothstep(0.02, 0.12, u_treeSnowAmount)
+                 * smoothstep(0.28, 0.56, upDot);
+        if (snowMask > 0.005) {
+            vec3 crispSnow = mix(vec3(0.88, 0.93, 0.99), vec3(0.98, 0.99, 1.0), smoothstep(0.45, 0.92, upDot));
+            albedo = mix(albedo, crispSnow, snowMask * clamp(u_treeSnowAmount * 0.95, 0.0, 0.72));
+        }
     }
 
     float dynCov = 0.0;
@@ -201,47 +230,57 @@ void main()
         : 1.0;
     float cloudVis = 0.92;
     if (distSq < 1600.0) {
-        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 900.0) / 700.0, 0.0, 1.0));
+        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 900.0) * (1.0 / 700.0), 0.0, 1.0));
     }
     float directVis = shadow * cloudVis;
 
-    // Wrap diffuse for lush foliage clouds + thin-leaf diffuse transmission
     float ndlRaw = dot(N, L);
-    float ndl = mix(max(ndlRaw, 0.0), clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0), canopyMask);
-    float leafTransmit = max(-ndlRaw, 0.0) * 0.30 * canopyMask * directVis * (1.0 - dryness * 0.65);
+    float ndl = isFoliage ? clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0) : max(ndlRaw, 0.0);
 
-    // Backlit Mie Subsurface Scattering through needles/blossoms/leaves & snow edges
-    float backDot = max(dot(V, -L), 0.0);
-    float backLit = backDot * backDot * backDot;
-    float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
-    float rimDot = oneMinusNV * oneMinusNV * oneMinusNV;
-    vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
-    vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
-    float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask);
-    vec3 sss = u_lightColor * sssTint * ((backLit * 0.46 + rimDot * 0.16) * sssAmt * directVis)
-             + albedo * u_lightColor * leafTransmit;
-
-    // GPU Gems 3 Ch.4 waxy leaf cuticle specular (broad modified Blinn-Phong + Fresnel grazing sheen)
+    vec3 sss = vec3(0.0);
     vec3 leafSpec = vec3(0.0);
-    if (canopyMask > 0.5 && distSq < 1600.0) {
-        vec3 H = normalize(L + V);
-        float ndh = max(dot(N, H), 0.0);
-        float specPow = pow(ndh, 24.0);
-        float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
-        float fresnelSheen = rimDot * 0.18;
-        leafSpec = u_lightColor * ((specPow * 0.24 + fresnelSheen) * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
-    }
-
-    // Sunlit snow micro-crystal sparkle glints
     vec3 sparkle = vec3(0.0);
-    if (snowMask > 0.15 && distSq < 900.0) {
-        float sunFace = smoothstep(0.05, 0.45, ndlRaw);
-        vec3 cell = floor(fragPosition * 18.0 + V * 2.5);
-        float spk = smoothstep(0.965, 0.995, Tree_Hash31(cell));
-        sparkle = u_lightColor * (spk * snowMask * sunFace * 0.55 * directVis);
+
+    if (directVis > 0.005) {
+        float backDot = max(dot(V, -L), 0.0);
+        float backLit = backDot * backDot * backDot;
+        float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
+        float rimDot = oneMinusNV * oneMinusNV * oneMinusNV;
+
+        float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask);
+        if (sssAmt > 0.005 || isFoliage) {
+            vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
+            vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
+            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.30 * directVis * (1.0 - dryness * 0.65)) : 0.0;
+            sss = u_lightColor * sssTint * ((backLit * 0.46 + rimDot * 0.16) * sssAmt * directVis)
+                + albedo * u_lightColor * leafTransmit;
+        }
+
+        // GPU Gems 3 Ch.4 waxy leaf cuticle specular (exact ndh^24 via 5 multiplies, zero pow())
+        if (isFoliage && distSq < 1600.0 && ndlRaw > 0.0) {
+            vec3 halfSum = L + V;
+            vec3 H = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
+            float ndh = max(dot(N, H), 0.0);
+            float h2 = ndh * ndh;
+            float h4 = h2 * h2;
+            float h8 = h4 * h4;
+            float specPow = h8 * h8 * h8; // ndh^24
+            float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
+            leafSpec = u_lightColor * ((specPow * 0.24 + rimDot * 0.18) * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
+        }
+
+        // Sunlit snow micro-crystal sparkle glints
+        if (snowMask > 0.15 && distSq < 900.0 && ndlRaw > 0.05) {
+            float sunFace = smoothstep(0.05, 0.45, ndlRaw);
+            vec3 cell = floor(fragPosition * 18.0 + V * 2.5);
+            float spk = smoothstep(0.965, 0.995, Tree_Hash31(cell));
+            sparkle = u_lightColor * (spk * snowMask * sunFace * 0.55 * directVis);
+        }
     }
 
-    vec3 treeBounce = mix(vec3(0.55, 0.45, 0.40), vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount));
+    vec3 treeBounce = (u_treeSnowAmount > 0.25)
+        ? mix(vec3(0.55, 0.45, 0.40), vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
+        : vec3(0.55, 0.45, 0.40);
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, treeBounce);
     vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + leafSpec + sparkle + emberGlow;
 

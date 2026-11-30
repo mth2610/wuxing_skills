@@ -1,4 +1,4 @@
-// One immutable atlas shared by all LODs. Seven RGBA32F texels per blade,
+// One immutable atlas shared by all LODs. Five RGBA32F texels per blade,
 // 256 descriptors per row; template.z = local blade id + row role / 4.
 uniform sampler2D u_bladeParameters;
 uniform int u_bladeOffset;
@@ -74,8 +74,11 @@ float NatureHybridDist(vec3 worldRoot, vec3 camPos)
     vec3 diff = worldRoot - camPos;
     vec3 hd = vec3(diff.x, diff.y * 0.35, diff.z);
     float rawDist = sqrt(dot(hd, hd));
-    float macroNoise = sin(worldRoot.x * 0.085 + worldRoot.z * 0.062) * 0.55 +
-                       cos(worldRoot.z * 0.125 - worldRoot.x * 0.071 + 1.4) * 0.45;
+    // Single 2-lane vector sin() replaces separate scalar sin + cos (cos(x) = sin(x + pi/2))
+    vec2 sc = sin(vec2(
+        worldRoot.x * 0.085 + worldRoot.z * 0.062,
+        worldRoot.z * 0.125 - worldRoot.x * 0.071 + 2.9707963));
+    float macroNoise = sc.x * 0.55 + sc.y * 0.45;
     return max(0.0, rawDist * (1.0 + macroNoise * 0.14));
 }
 
@@ -103,7 +106,7 @@ bool NatureTuftUsesCurrentLod()
     uint x = floatBitsToUint(root.x);
     uint z = floatBitsToUint(root.z);
     uint h = (x * 0x8da6b343u) ^ (z * 0xd8163841u);
-    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
     float hashRank = float(h & 0x00ffffffu) * (1.0 / 16777216.0);
     float ign = fract(52.9829189 * fract(0.06711056 * root.x + 0.00583715 * root.z));
     float rank = fract(hashRank * 0.65 + ign * 0.35);
@@ -123,13 +126,11 @@ vec4 NatureBladeParameter(int blade, int column)
     return texelFetch(u_bladeParameters, ivec2((blade & 255) * 5 + column, blade >> 8), 0);
 }
 
+// Exact 24-bit integer unpack from unfiltered RGBA32F texelFetch (no +0.5 float32 ULP overflow on white)
 vec3 NatureUnpackRGB(float packed)
 {
-    float b = floor(packed * (1.0 / 65536.0));
-    float rem = packed - b * 65536.0;
-    float g = floor(rem * (1.0 / 256.0));
-    float r = rem - g * 256.0;
-    return vec3(r, g, b) * (1.0 / 255.0);
+    uint p = uint(max(packed, 0.0));
+    return vec3(float(p & 255u), float((p >> 8u) & 255u), float((p >> 16u) & 255u)) * (1.0 / 255.0);
 }
 
 void NatureApplyCanonicalLod(vec4 p0, inout vec4 p1, inout vec4 p2, inout vec4 p3)
@@ -150,6 +151,31 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     ivec2 baseCoord = ivec2((blade & 255) * 5, blade >> 8);
     vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
+
+#ifdef NATURE_VISIBLE_TUFT_LOD
+    vec3 worldRootPos = p0.xyz + u_worldOffset;
+    vec3 toCamVec = worldRootPos - u_tuftLodCamera;
+    float tcLenSq = max(dot(toCamVec, toCamVec), 1e-6);
+    float invDistToCam = inversesqrt(tcLenSq);
+    float distToCam;
+    if (s_cachedDistToCam >= 0.0) {
+        distToCam = s_cachedDistToCam;
+    } else {
+        distToCam = NatureHybridDist(worldRootPos, u_tuftLodCamera);
+        s_cachedDistToCam = distToCam;
+    }
+
+    // Early out before remaining texelFetches & Bézier/normal/color math when outside fade range
+    if (u_tuftFadeRange.y > 0.0 && distToCam >= u_tuftFadeRange.y) {
+        position = p0.xyz;
+        normal = vec3(0.0, 1.0, 0.0);
+        color = vec4(0.0);
+        windUV = vec2(p0.w, 0.0);
+        surfaceUV = vec2(0.0);
+        return;
+    }
+#endif
+
     vec4 p1 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 1, baseCoord.y), 0);
     vec4 p2 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 2, baseCoord.y), 0);
     vec4 p3 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 3, baseCoord.y), 0);
@@ -158,6 +184,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         : texelFetch(u_bladeParameters, ivec2(baseCoord.x + 4, baseCoord.y), 0);
     s_cachedClumpTexel = vec4(p0.xyz, clump.w);
     s_hasCachedClumpTexel = true;
+
     float metaFlags = floor(clump.w * (1.0 / 4096.0) + 0.001);
     int metaInt = int(metaFlags);
     bool isReed = (metaInt & 1) != 0;
@@ -192,18 +219,6 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     }
 
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    vec3 worldRootPos = p0.xyz + u_worldOffset;
-    vec3 toCamVec = worldRootPos - u_tuftLodCamera;
-    float tcLenSq = max(dot(toCamVec, toCamVec), 1e-6);
-    float invDistToCam = inversesqrt(tcLenSq);
-    float distToCam;
-    if (s_cachedDistToCam >= 0.0) {
-        distToCam = s_cachedDistToCam;
-    } else {
-        distToCam = NatureHybridDist(worldRootPos, u_tuftLodCamera);
-        s_cachedDistToCam = distToCam;
-    }
-
     vec3 viewSide3D = cross(tangent, toCamVec);
     float vsLenSq = dot(viewSide3D, viewSide3D);
     if (vsLenSq > 1e-5) {
@@ -229,7 +244,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     if (geometricNormal.y < 0.0) geometricNormal = -geometricNormal;
     if (geometricNormal.y < 0.28) {
         geometricNormal.y = 0.28;
-        geometricNormal *= inversesqrt(dot(geometricNormal, geometricNormal));
+        geometricNormal *= inversesqrt(max(dot(geometricNormal, geometricNormal), 1e-8));
     }
 
     float sinPiT = 4.0 * ut;
@@ -241,55 +256,50 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float tasselTaper = (t > 0.75) ? max(0.22, 1.0 - (t - 0.75) * 3.1) : 1.0;
         profile = stalk * tasselTaper;
     } else if (biomeForm == 1) {
-        // Xeric Tussock: stiff spiny bunchgrass needle tapering sharply to dry awn
         float sheath = 0.86 + 0.16 * (1.0 - smoothstep(0.0, 0.22, t));
         float taper = max(0.08, 1.0 - 0.68 * t - 0.24 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 2) {
-        // Alpine Mat: wider frost-bent tundra sedge blade
         float sheath = 1.08 + 0.14 * (1.0 - smoothstep(0.0, 0.20, t));
         float taper = max(0.14, 1.0 - 0.50 * t - 0.36 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 3) {
-        // Metallic Sedge: crisp sword-lancet blade
         float lancet = 0.94 + 0.24 * sinPiT;
         float taper = max(0.09, 1.0 - 0.58 * t - 0.33 * t2);
         profile = lancet * taper;
     } else {
-        // Taper smoothly to a sharp needle tip (0.10 floor resolved cleanly by HDR TAA)
         float sheath = 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.18, t));
         float taper = max(0.10, 1.0 - 0.56 * t - 0.34 * t2);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.54 * profile;
+    float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.105) * sinPiT;
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    // Subpixel guard halved (0.00042) with HDR TAA resolving fine tips without shimmer
-    float minPxHalfWidth = distToCam * 0.00042;
-    halfWidth = max(halfWidth, minPxHalfWidth);
-#elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Shadow pass: keep blades >= 1 shadow texel wide so sparse grass casts crisp shadows
-    halfWidth = max(halfWidth * 1.40, 0.020);
-#endif
+    halfWidth = max(halfWidth, distToCam * 0.00042);
 
-    float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.105) * sinPiT;
-    s_cachedTangent = tangent;
-    s_cachedSide = side;
-    s_cachedHalfWidth = halfWidth;
-    position = center + side * (halfWidth * sideSign) + geometricNormal * spineArch;
-
-#ifdef NATURE_VISIBLE_TUFT_LOD
+    // Apply perimeter fade consistently to spine and halfWidth BEFORE assembling position
+    // so s_cachedHalfWidth matches position exactly (eliminates wind-reconstructed spine shear).
     if (u_tuftFadeRange.y > 0.0 && distToCam > u_tuftFadeRange.x) {
         float perimeterFade = clamp((u_tuftFadeRange.y - distToCam) /
                                     max(u_tuftFadeRange.y - u_tuftFadeRange.x, 0.001), 0.0, 1.0);
         float scaleFade = smoothstep(0.0, 1.0, perimeterFade);
         float widthBoost = mix(1.20, 1.0, perimeterFade);
-        position = p0.xyz + (position - p0.xyz) * scaleFade;
-        s_cachedHalfWidth *= scaleFade * widthBoost;
+        center = p0.xyz + (center - p0.xyz) * scaleFade;
+        spineArch *= scaleFade;
+        halfWidth *= scaleFade * widthBoost;
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
+#elif defined(NATURE_BLADE_POSITION_ONLY)
+    // Shadow pass: keep blades >= 1 shadow texel wide so sparse grass casts crisp shadows
+    halfWidth = max(halfWidth * 1.40, 0.020);
 #endif
+
+    s_cachedTangent = tangent;
+    s_cachedSide = side;
+    s_cachedHalfWidth = halfWidth;
+    position = center + side * (halfWidth * sideSign) + geometricNormal * spineArch;
 
 #ifdef NATURE_BLADE_POSITION_ONLY
     normal = vec3(0.0, 1.0, 0.0);
@@ -329,11 +339,9 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float baseOcclusion = mix(0.92, 1.0, smoothstep(0.0, 0.24, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
-        // Hoarfrost rime on alpine sedge tips
         float rimeT = smoothstep(0.58, 0.96, t);
         smoothCol = mix(smoothCol, vec3(0.84, 0.90, 0.96), rimeT * 0.40);
     } else if (biomeForm == 3 && t > 0.65) {
-        // Subtle metallic-gold mineral edge glint on metallic sedge
         float minT = smoothstep(0.65, 0.96, t);
         smoothCol = mix(smoothCol, tipNorm * vec3(1.12, 1.08, 0.92), minT * 0.32);
     }

@@ -3,36 +3,27 @@
 
 static inline float Nature_FastInvSqrt(float x)
 {
-    if (x <= 1e-12f)
+    if (!(x > 1e-12f) || !isfinite(x))
         return 0.0f;
-    float xhalf = 0.5f * x;
-    union
-    {
-        float f;
-        uint32_t i;
-    } u = {x};
-    u.i = 0x5f375a86u - (u.i >> 1);
-    u.f = u.f * (1.5f - xhalf * u.f * u.f);
-    u.f = u.f * (1.5f - xhalf * u.f * u.f);
-    return u.f;
+    return 1.0f / sqrtf(x);
 }
 
 static inline Vector3 Nature_FastNormalize(Vector3 v)
 {
-    float lenSq = v.x * v.x + v.y * v.y + v.z * v.z;
-    if (lenSq <= 1e-12f)
+    const float lenSq = v.x * v.x + v.y * v.y + v.z * v.z;
+    if (!(lenSq > 1e-12f) || !isfinite(lenSq))
         return (Vector3){0.0f, 1.0f, 0.0f};
-    float invLen = Nature_FastInvSqrt(lenSq);
+    const float invLen = 1.0f / sqrtf(lenSq);
     return (Vector3){v.x * invLen, v.y * invLen, v.z * invLen};
 }
 
-static void Nature_AddTexturedQuadUV(Mesh *mesh, int *cursor,
-                                     Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
-                                     Vector3 normal, float phase, float h0, float h1,
-                                     Color c0, Color c1,
-                                     float u0, float v0, float u1, float v1)
+static inline void Nature_AddTexturedQuadUV(Mesh *mesh, int *cursor,
+                                            Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+                                            Vector3 normal, float phase, float h0, float h1,
+                                            Color c0, Color c1,
+                                            float u0, float v0, float u1, float v1)
 {
-    int base = *cursor;
+    const int base = *cursor;
     Nature_AddQuad(mesh, cursor, p0, p1, p2, p3, normal, phase, h0, h1, c0, c1);
     Nature_SetUv2(mesh, base + 0, u0, v1);
     Nature_SetUv2(mesh, base + 1, u1, v1);
@@ -42,31 +33,32 @@ static void Nature_AddTexturedQuadUV(Mesh *mesh, int *cursor,
     Nature_SetUv2(mesh, base + 5, u0, v0);
 }
 
-static void Nature_AddPointedBladeTip(Mesh *mesh, int *cursor, Vector3 p0, Vector3 p1,
-                                      Vector3 tip, Vector3 normal, float phase,
-                                      float h0, Color c0, Color c1)
+static inline void Nature_AddPointedBladeTip(Mesh *mesh, int *cursor, Vector3 p0, Vector3 p1,
+                                             Vector3 tip, Vector3 normal, float phase,
+                                             float h0, Color c0, Color c1)
 {
-    int base = *cursor;
-    Nature_SetVertex(mesh, (*cursor)++, p0, normal, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, p1, normal, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, tip, normal, phase, 1.0f, c1);
+    const int base = *cursor;
+    Nature_SetVertex(mesh, base + 0, p0, normal, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 1, p1, normal, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 2, tip, normal, phase, 1.0f, c1);
     Nature_SetUv2(mesh, base + 0, 0.0f, h0);
     Nature_SetUv2(mesh, base + 1, 1.0f, h0);
     Nature_SetUv2(mesh, base + 2, 0.5f, 1.0f);
+    *cursor = base + 3;
 }
 
-static void Nature_AddCurvedBladeQuad(Mesh *mesh, int *cursor,
-                                      Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
-                                      Vector3 n0, Vector3 n1, Vector3 n2, Vector3 n3,
-                                      float phase, float h0, float h1, Color c0, Color c1)
+static inline void Nature_AddCurvedBladeQuad(Mesh *mesh, int *cursor,
+                                             Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+                                             Vector3 n0, Vector3 n1, Vector3 n2, Vector3 n3,
+                                             float phase, float h0, float h1, Color c0, Color c1)
 {
-    int base = *cursor;
-    Nature_SetVertex(mesh, (*cursor)++, p0, n0, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, p1, n1, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, p2, n2, phase, h1, c1);
-    Nature_SetVertex(mesh, (*cursor)++, p0, n0, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, p2, n2, phase, h1, c1);
-    Nature_SetVertex(mesh, (*cursor)++, p3, n3, phase, h1, c1);
+    const int base = *cursor;
+    Nature_SetVertex(mesh, base + 0, p0, n0, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 1, p1, n1, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 2, p2, n2, phase, h1, c1);
+    Nature_SetVertex(mesh, base + 3, p0, n0, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 4, p2, n2, phase, h1, c1);
+    Nature_SetVertex(mesh, base + 5, p3, n3, phase, h1, c1);
     // Transverse coordinate u in [-1.0, +1.0] across blade width (for midrib & SSS translucency)
     Nature_SetUv2(mesh, base + 0, -1.0f, h0);
     Nature_SetUv2(mesh, base + 1, 1.0f, h0);
@@ -74,19 +66,21 @@ static void Nature_AddCurvedBladeQuad(Mesh *mesh, int *cursor,
     Nature_SetUv2(mesh, base + 3, -1.0f, h0);
     Nature_SetUv2(mesh, base + 4, 1.0f, h1);
     Nature_SetUv2(mesh, base + 5, -1.0f, h1);
+    *cursor = base + 6;
 }
 
-static void Nature_AddCurvedBladeTip(Mesh *mesh, int *cursor, Vector3 p0, Vector3 p1,
-                                     Vector3 tip, Vector3 n0, Vector3 n1, Vector3 nTip,
-                                     float phase, float h0, Color c0, Color c1)
+static inline void Nature_AddCurvedBladeTip(Mesh *mesh, int *cursor, Vector3 p0, Vector3 p1,
+                                            Vector3 tip, Vector3 n0, Vector3 n1, Vector3 nTip,
+                                            float phase, float h0, Color c0, Color c1)
 {
-    int base = *cursor;
-    Nature_SetVertex(mesh, (*cursor)++, p0, n0, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, p1, n1, phase, h0, c0);
-    Nature_SetVertex(mesh, (*cursor)++, tip, nTip, phase, 1.0f, c1);
+    const int base = *cursor;
+    Nature_SetVertex(mesh, base + 0, p0, n0, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 1, p1, n1, phase, h0, c0);
+    Nature_SetVertex(mesh, base + 2, tip, nTip, phase, 1.0f, c1);
     Nature_SetUv2(mesh, base + 0, -1.0f, h0);
     Nature_SetUv2(mesh, base + 1, 1.0f, h0);
     Nature_SetUv2(mesh, base + 2, 0.0f, 1.0f); // Tip apex is center spine (u = 0.0)
+    *cursor = base + 3;
 }
 
 static inline unsigned char Nature_ClampByte(int v)
@@ -97,10 +91,12 @@ static inline unsigned char Nature_ClampByte(int v)
 static Model Nature_BuildMeadowShadowChunk(const MapMeadowPlacement *placements, int count,
                                            float minX, float maxX, float minZ, float maxZ)
 {
+    if (!placements || count <= 0)
+        return (Model){0};
     int selected = 0;
     for (int i = 0; i < count; i++)
     {
-        Vector3 p = placements[i].position;
+        const Vector3 p = placements[i].position;
         if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ)
             selected++;
     }
@@ -108,6 +104,9 @@ static Model Nature_BuildMeadowShadowChunk(const MapMeadowPlacement *placements,
         return (Model){0};
 
     Mesh mesh = Nature_AllocMesh(selected * 6);
+    if (!mesh.vertices)
+        return (Model){0};
+
     int cursor = 0;
     const Vector2 uv[6] = {
         {0.0f, 0.0f},
@@ -127,11 +126,11 @@ static Model Nature_BuildMeadowShadowChunk(const MapMeadowPlacement *placements,
             continue;
         Vector3 root = clump->position;
         root.y += 0.0012f;
-        float width = fmaxf(clump->radius * 0.72f, 0.038f);
-        Vector3 encoded = {clump->height * 1.05f, width, clump->phase};
+        const float width = fmaxf(clump->radius * 0.72f, 0.038f);
+        const Vector3 encoded = {clump->height * 1.05f, width, clump->phase};
         for (int vertex = 0; vertex < 6; vertex++)
         {
-            Color shade = (vertex < 2 || vertex == 3) ? rootShade : tipShade;
+            const Color shade = (vertex < 2 || vertex == 3) ? rootShade : tipShade;
             Nature_SetVertex(&mesh, cursor, root, encoded, clump->phase, 0.0f, shade);
             mesh.texcoords[cursor * 2 + 0] = uv[vertex].x;
             mesh.texcoords[cursor * 2 + 1] = uv[vertex].y;
@@ -148,7 +147,10 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
                                      MapMeadowDistribution distribution,
                                      MapFoliageDensityFn densityFn, void *userData)
 {
-    if (!outPlacements || maxCount <= 0 || distribution.spacing <= 0.0f)
+    if (!outPlacements || maxCount <= 0 || !(distribution.spacing > 1e-4f) || !isfinite(distribution.spacing))
+        return 0;
+    if (distribution.maxBounds.x < distribution.minBounds.x ||
+        distribution.maxBounds.y < distribution.minBounds.y)
         return 0;
     if (distribution.jitter < 0.0f)
         distribution.jitter = 0.0f;
@@ -157,74 +159,97 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
 
     // Area-equivalent square strata + R2 low-discrepancy + smooth curl domain warp
     // breaks regular 60-degree hex corridors visible at 35-degree isometric camera tilt
-    float cellStep = distribution.spacing * 0.9306049f;
-    float rowSpacing = cellStep;
-    int columns = (int)ceilf((distribution.maxBounds.x - distribution.minBounds.x) /
-                             cellStep);
-    int rows = (int)ceilf((distribution.maxBounds.y - distribution.minBounds.y) /
-                          rowSpacing);
+    const float cellStep = distribution.spacing * 0.9306049f;
+    const float rowSpacing = cellStep;
+    const int columns = (int)ceilf((distribution.maxBounds.x - distribution.minBounds.x) / cellStep);
+    const int rows = (int)ceilf((distribution.maxBounds.y - distribution.minBounds.y) / rowSpacing);
+    if (columns <= 0 || rows <= 0)
+        return 0;
+
     unsigned int rng = distribution.seed ? distribution.seed : 1u;
     int count = 0;
     unsigned int accepted = 0;
     unsigned int selectionRng = rng ^ 0xa511e9b3u;
     const float jitterXScale = cellStep * distribution.jitter;
     const float jitterZScale = rowSpacing * distribution.jitter;
+    const float warpScale = cellStep * 0.62f * distribution.jitter;
     const float radiusSpan = distribution.maxRadius - distribution.minRadius;
     const float heightSpan = distribution.maxHeight - distribution.minHeight;
     const bool sampleGround = (ground != NULL && ground->ready);
     const float kR2G1 = 0.754877666f;
     const float kR2G2 = 0.569840291f;
+    const float kR2G3 = 0.324717957f;
+
+    // Hoist focal culling invariants out of the inner cell loop
+    const int fc = (distribution.focalCount > 0) ? ((distribution.focalCount < 4) ? distribution.focalCount : 4) : 0;
+    const float coreR = (distribution.focalCoreRadius > 1.0f) ? distribution.focalCoreRadius : 65.0f;
+    const float coreRSq = coreR * coreR;
+    const float outerR = (distribution.focalOuterRadius > coreR) ? distribution.focalOuterRadius : (coreR + 140.0f);
+    const float outerFloor = (distribution.focalOuterFloor > 0.0f) ? distribution.focalOuterFloor : 0.22f;
+    const float outerDrop = 1.0f - outerFloor;
 
     for (int row = 0; row < rows; row++)
     {
 #ifdef __ANDROID__
-        if ((row & 15) == 0) PollInputEvents();
+        if ((row & 15) == 0)
+            PollInputEvents();
 #endif
-        float baseZ = distribution.minBounds.y + ((float)row + 0.5f) * rowSpacing;
+        const float baseZ = distribution.minBounds.y + ((float)row + 0.5f) * rowSpacing;
+        const float baseZ43 = baseZ * 0.43f;
+        float sinZ31, cosZ31Tmp;
+        Nature_FastSinCos(baseZ * 0.31f, &sinZ31, &cosZ31Tmp);
+        const float warpZPhaseOff = sinZ31 * 1.4f;
+        const float rowR2x = (float)row * kR2G2;
+        const float rowR2z = (float)row * kR2G3;
+
         for (int column = 0; column < columns; column++)
         {
-            float baseX = distribution.minBounds.x + ((float)column + 0.5f) * cellStep;
-            float r2x = fmodf((float)column * kR2G1 + (float)row * kR2G2, 1.0f) - 0.5f;
-            float r2z = fmodf((float)column * kR2G2 + (float)row * 0.324717957f, 1.0f) - 0.5f;
-            float randX = Nature_Random01(&rng) - 0.5f;
-            float randZ = Nature_Random01(&rng) - 0.5f;
-            float warpX = sinf(baseZ * 0.43f + cosf(baseX * 0.27f) * 1.4f) * (cellStep * 0.62f);
-            float warpZ = cosf(baseX * 0.39f - sinf(baseZ * 0.31f) * 1.4f) * (cellStep * 0.62f);
-            float jx = (r2x * 0.55f + randX * 0.45f) * jitterXScale + warpX * distribution.jitter;
-            float jz = (r2z * 0.55f + randZ * 0.45f) * jitterZScale + warpZ * distribution.jitter;
-            float x = baseX + jx;
-            float z = baseZ + jz;
-            if (x < distribution.minBounds.x) x = distribution.minBounds.x;
-            if (x > distribution.maxBounds.x) x = distribution.maxBounds.x;
-            if (z < distribution.minBounds.y) z = distribution.minBounds.y;
-            if (z > distribution.maxBounds.y) z = distribution.maxBounds.y;
+            const float baseX = distribution.minBounds.x + ((float)column + 0.5f) * cellStep;
+            const float rawR2x = (float)column * kR2G1 + rowR2x;
+            const float rawR2z = (float)column * kR2G2 + rowR2z;
+            const float r2x = (rawR2x - floorf(rawR2x)) - 0.5f;
+            const float r2z = (rawR2z - floorf(rawR2z)) - 0.5f;
+            const float randX = Nature_Random01(&rng) - 0.5f;
+            const float randZ = Nature_Random01(&rng) - 0.5f;
 
-            if (distribution.focalCount > 0)
+            float sTmp, cosX27, sWarpX, sWarpZ, cosWarpZ;
+            Nature_FastSinCos(baseX * 0.27f, &sTmp, &cosX27);
+            Nature_FastSinCos(baseZ43 + cosX27 * 1.4f, &sWarpX, &sTmp);
+            Nature_FastSinCos(baseX * 0.39f - warpZPhaseOff, &sWarpZ, &cosWarpZ);
+
+            float x = baseX + (r2x * 0.55f + randX * 0.45f) * jitterXScale + sWarpX * warpScale;
+            float z = baseZ + (r2z * 0.55f + randZ * 0.45f) * jitterZScale + cosWarpZ * warpScale;
+            if (x < distribution.minBounds.x)
+                x = distribution.minBounds.x;
+            else if (x > distribution.maxBounds.x)
+                x = distribution.maxBounds.x;
+            if (z < distribution.minBounds.y)
+                z = distribution.minBounds.y;
+            else if (z > distribution.maxBounds.y)
+                z = distribution.maxBounds.y;
+
+            if (fc > 0)
             {
                 float minDistSq = 1e20f;
-                int fc = distribution.focalCount < 4 ? distribution.focalCount : 4;
                 for (int f = 0; f < fc; f++)
                 {
-                    float fdx = x - distribution.focalPoints[f].x;
-                    float fdz = z - distribution.focalPoints[f].y;
-                    float d2 = fdx * fdx + fdz * fdz;
+                    const float fdx = x - distribution.focalPoints[f].x;
+                    const float fdz = z - distribution.focalPoints[f].y;
+                    const float d2 = fdx * fdx + fdz * fdz;
                     if (d2 < minDistSq)
                         minDistSq = d2;
                 }
-                float coreR = (distribution.focalCoreRadius > 1.0f) ? distribution.focalCoreRadius : 65.0f;
-                if (minDistSq > coreR * coreR)
+                if (minDistSq > coreRSq)
                 {
-                    float outerR = (distribution.focalOuterRadius > coreR) ? distribution.focalOuterRadius : (coreR + 140.0f);
-                    float outerFloor = (distribution.focalOuterFloor > 0.0f) ? distribution.focalOuterFloor : 0.22f;
-                    float dist = sqrtf(minDistSq);
-                    float t = MapMath_SmoothStep01(coreR, outerR, dist);
-                    float keepProb = 1.0f - t * (1.0f - outerFloor);
+                    const float dist = sqrtf(minDistSq);
+                    const float t = MapMath_SmoothStep01(coreR, outerR, dist);
+                    const float keepProb = 1.0f - t * outerDrop;
                     if (Nature_Random01(&rng) > keepProb)
                         continue;
                 }
             }
 
-            float density = densityFn ? densityFn(x, z, userData) : 1.0f;
+            const float density = densityFn ? densityFn(x, z, userData) : 1.0f;
             if (density <= 0.0f)
             {
                 (void)Nature_NextRandom(&rng);
@@ -235,7 +260,7 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             else if (density >= 1.0f)
                 (void)Nature_NextRandom(&rng);
 
-            float y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter, x, z) : groundCenter.y;
+            const float y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter, x, z) : groundCenter.y;
             MapMeadowPlacement candidate;
             candidate.position = (Vector3){x, y + distribution.yOffset, z};
             candidate.radius = distribution.minRadius + radiusSpan * Nature_Random01(&rng);
@@ -249,9 +274,9 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             }
             else
             {
-                unsigned int slot = (unsigned int)(((uint64_t)Nature_NextRandom(&selectionRng) *
-                                                    (uint64_t)accepted) >>
-                                                   32);
+                const unsigned int slot = (unsigned int)(((uint64_t)Nature_NextRandom(&selectionRng) *
+                                                          (uint64_t)accepted) >>
+                                                         32);
                 if (slot < (unsigned int)maxCount)
                     outPlacements[slot] = candidate;
             }
@@ -262,13 +287,13 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
 
 static inline Vector3 Nature_EvalCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
 {
-    float omt = 1.0f - t;
-    float omt2 = omt * omt;
-    float omt3 = omt2 * omt;
-    float t2 = t * t;
-    float t3 = t2 * t;
-    float b1 = 3.0f * omt2 * t;
-    float b2 = 3.0f * omt * t2;
+    const float omt = 1.0f - t;
+    const float omt2 = omt * omt;
+    const float omt3 = omt2 * omt;
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float b1 = 3.0f * omt2 * t;
+    const float b2 = 3.0f * omt * t2;
     return (Vector3){
         omt3 * p0.x + b1 * p1.x + b2 * p2.x + t3 * p3.x,
         omt3 * p0.y + b1 * p1.y + b2 * p2.y + t3 * p3.y,
@@ -277,17 +302,14 @@ static inline Vector3 Nature_EvalCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2,
 
 static inline Vector3 Nature_EvalCubicBezierTangent(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
 {
-    float omt = 1.0f - t;
-    float c0 = 3.0f * omt * omt;
-    float c1 = 6.0f * omt * t;
-    float c2 = 3.0f * t * t;
-    float v0x = p1.x - p0.x, v0y = p1.y - p0.y, v0z = p1.z - p0.z;
-    float v1x = p2.x - p1.x, v1y = p2.y - p1.y, v1z = p2.z - p1.z;
-    float v2x = p3.x - p2.x, v2y = p3.y - p2.y, v2z = p3.z - p2.z;
+    const float omt = 1.0f - t;
+    const float c0 = 3.0f * omt * omt;
+    const float c1 = 6.0f * omt * t;
+    const float c2 = 3.0f * t * t;
     return (Vector3){
-        c0 * v0x + c1 * v1x + c2 * v2x,
-        c0 * v0y + c1 * v1y + c2 * v2y,
-        c0 * v0z + c1 * v1z + c2 * v2z};
+        c0 * (p1.x - p0.x) + c1 * (p2.x - p1.x) + c2 * (p3.x - p2.x),
+        c0 * (p1.y - p0.y) + c1 * (p2.y - p1.y) + c2 * (p3.y - p2.y),
+        c0 * (p1.z - p0.z) + c1 * (p2.z - p1.z) + c2 * (p3.z - p2.z)};
 }
 
 typedef struct
@@ -322,18 +344,20 @@ typedef struct
 
 static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeadowStyle style, NatureClumpContext *ctx)
 {
-    ctx->isReed = style.growthForm == MAP_MEADOW_GROWTH_REED ||
+    ctx->isReed = (style.growthForm == MAP_MEADOW_GROWTH_REED) ||
                   (style.growthForm == MAP_MEADOW_GROWTH_AUTO && clump->height > 0.95f);
-    ctx->isPampas = style.growthForm == MAP_MEADOW_GROWTH_PAMPAS;
-    ctx->biomeForm = (style.growthForm == MAP_MEADOW_GROWTH_XERIC_TUSSOCK) ? 1
-                   : (style.growthForm == MAP_MEADOW_GROWTH_ALPINE_MAT)    ? 2
-                   : (style.growthForm == MAP_MEADOW_GROWTH_METALLIC_SEDGE) ? 3
-                                                                           : 0;
+    ctx->isPampas = (style.growthForm == MAP_MEADOW_GROWTH_PAMPAS);
+    ctx->biomeForm = (style.growthForm == MAP_MEADOW_GROWTH_XERIC_TUSSOCK)    ? 1
+                     : (style.growthForm == MAP_MEADOW_GROWTH_ALPINE_MAT)     ? 2
+                     : (style.growthForm == MAP_MEADOW_GROWTH_METALLIC_SEDGE) ? 3
+                                                                              : 0;
     ctx->clumpAngle = clump->rotationDeg * DEG2RAD;
     Nature_FastSinCos(ctx->clumpAngle, &ctx->flowZ, &ctx->flowX);
 
-    ctx->clumpHashVal = Nature_Hash01((unsigned int)(clump->position.x * 37.1f) ^
-                                      (unsigned int)(clump->position.z * 53.7f) ^ 0xA539C291u);
+    // Cast via signed int32_t so negative world coordinates do not saturate to 0 on ARM64 (fcvtzu UB)
+    const uint32_t hx = (uint32_t)(int32_t)floorf(clump->position.x * 37.1f);
+    const uint32_t hz = (uint32_t)(int32_t)floorf(clump->position.z * 53.7f);
+    ctx->clumpHashVal = Nature_Hash01((unsigned int)((hx * 73856093u) ^ (hz * 19349663u) ^ 0xA539C291u));
     if (ctx->clumpHashVal < 0.24f)
         ctx->archetype = 0; // Grass A: Low Ground Turf (~24%)
     else if (ctx->clumpHashVal < 0.74f)
@@ -363,7 +387,7 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
     Nature_FastSinCos(clump->position.z * 0.14f - clump->position.x * 0.06f + 1.2f, &cf2, &tmpC);
     ctx->colorField = cf1 * 0.55f + cf2 * 0.45f;
 
-    float baseTone = 0.96f + ctx->colorField * 0.08f + (ctx->clumpHashVal - 0.5f) * 0.14f;
+    const float baseTone = 0.96f + ctx->colorField * 0.08f + (ctx->clumpHashVal - 0.5f) * 0.14f;
     ctx->baseRootR = (int)(style.rootColor.r * baseTone * 1.02f + 2.0f);
     ctx->baseRootG = (int)(style.rootColor.g * baseTone * 1.03f + 4.0f);
     ctx->baseRootB = (int)(style.rootColor.b * baseTone * 1.01f + 2.0f);
@@ -372,13 +396,9 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
     ctx->baseTipB = (int)(style.tipColor.b * baseTone * 0.95f);
 
     if (!ctx->isReed && !ctx->isPampas && ctx->botanical > 0.0f)
-    {
         ctx->canopy = MeadowCanopyColor(MeadowHabitat(clump->position.x, clump->position.z));
-    }
     else
-    {
         ctx->canopy = (Vector3){0.0f, 0.0f, 0.0f};
-    }
 }
 
 static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacement *clump,
@@ -388,19 +408,19 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
                                                            float widthMultiplier, bool computeAtan2)
 {
     const float golden = 2.39996323f;
-    bool isReed = ctx->isReed;
-    bool isPampas = ctx->isPampas;
-    float clumpAngle = ctx->clumpAngle;
-    float flowX = ctx->flowX;
-    float flowZ = ctx->flowZ;
+    const bool isReed = ctx->isReed;
+    const bool isPampas = ctx->isPampas;
+    const float clumpAngle = ctx->clumpAngle;
+    const float flowX = ctx->flowX;
+    const float flowZ = ctx->flowZ;
 
-    int bladeId = (bladesPerClump > 1 && bladesPerClump < style.bladesPerClump)
-                      ? blade * (style.bladesPerClump - 1) / (bladesPerClump - 1)
-                      : blade;
+    const int bladeId = (bladesPerClump > 1 && bladesPerClump < style.bladesPerClump)
+                            ? (blade * (style.bladesPerClump - 1) / (bladesPerClump - 1))
+                            : blade;
     unsigned int bladeSeed = (unsigned int)i * 747796405u + (unsigned int)bladeId * 2891336453u + 277803737u;
-    float bHash = Nature_Random01(&bladeSeed);
-    float bHash2 = Nature_Random01(&bladeSeed);
-    float bHash3 = Nature_Random01(&bladeSeed);
+    const float bHash = Nature_Random01(&bladeSeed);
+    const float bHash2 = Nature_Random01(&bladeSeed);
+    const float bHash3 = Nature_Random01(&bladeSeed);
 
     float height = 0.0f;
     float width = 0.0f;
@@ -417,32 +437,32 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
 
     if (isReed)
     {
-        float baseAngle = (float)blade * (2.0f * PI / (float)bladesPerClump);
-        float bladeAzimuth = baseAngle + (bHash - 0.5f) * 0.95f;
+        const float baseAngle = (float)blade * (2.0f * PI / (float)bladesPerClump);
+        const float bladeAzimuth = baseAngle + (bHash - 0.5f) * 0.95f;
         float radX, radZ;
         Nature_FastSinCos(bladeAzimuth, &radZ, &radX);
 
         const float windWeight = 0.65f;
         const float radWeight = 1.0f - windWeight;
-        float combX = radX * radWeight + flowX * windWeight;
-        float combZ = radZ * radWeight + flowZ * windWeight;
-        float combLenSq = combX * combX + combZ * combZ;
+        const float combX = radX * radWeight + flowX * windWeight;
+        const float combZ = radZ * radWeight + flowZ * windWeight;
+        const float combLenSq = combX * combX + combZ * combZ;
         if (combLenSq >= 1e-4f)
         {
-            float invLen = Nature_FastInvSqrt(combLenSq);
+            const float invLen = Nature_FastInvSqrt(combLenSq);
             dirX = combX * invLen;
             dirZ = combZ * invLen;
         }
         if (computeAtan2)
             bladeLeanAngle = atan2f(dirZ, dirX);
 
-        float collarRadius = clump->radius * 0.22f * (0.75f + 0.50f * bHash3);
-        float bx = clump->position.x + radX * collarRadius;
-        float bz = clump->position.z + radZ * collarRadius;
+        const float collarRadius = clump->radius * 0.22f * (0.75f + 0.50f * bHash3);
+        const float bx = clump->position.x + radX * collarRadius;
+        const float bz = clump->position.z + radZ * collarRadius;
 
-        float tierFrac = (float)blade / (float)bladesPerClump;
-        float pseudoWave = Nature_Hash01((unsigned int)(i * 13 + blade * 7)) * 2.0f - 1.0f;
-        float lengthScale = 0.85f + 0.30f * pseudoWave;
+        const float tierFrac = (float)blade / (float)bladesPerClump;
+        const float pseudoWave = Nature_Hash01((unsigned int)(i * 13 + blade * 7)) * 2.0f - 1.0f;
+        const float lengthScale = 0.85f + 0.30f * pseudoWave;
         height = clump->height * lengthScale;
         width = clump->radius * style.bladeWidthScale * widthMultiplier * (0.85f + 0.34f * bHash2);
         lean = height * (0.38f + 0.22f * tierFrac);
@@ -475,26 +495,26 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
     }
     else if (isPampas)
     {
-        float baseAzimuth = clumpAngle + (float)bladeId * golden + (bHash - 0.5f) * 0.65f;
+        const float baseAzimuth = clumpAngle + (float)bladeId * golden + (bHash - 0.5f) * 0.65f;
         float radX, radZ;
         Nature_FastSinCos(baseAzimuth, &radZ, &radX);
 
-        float windWeight = (bladeId < 2) ? 0.38f : 0.25f;
-        float combX = radX * (1.0f - windWeight) + flowX * windWeight;
-        float combZ = radZ * (1.0f - windWeight) + flowZ * windWeight;
-        float combLenSq = combX * combX + combZ * combZ;
+        const float windWeight = (bladeId < 2) ? 0.38f : 0.25f;
+        const float combX = radX * (1.0f - windWeight) + flowX * windWeight;
+        const float combZ = radZ * (1.0f - windWeight) + flowZ * windWeight;
+        const float combLenSq = combX * combX + combZ * combZ;
         if (combLenSq > 1e-4f)
         {
-            float invLen = Nature_FastInvSqrt(combLenSq);
+            const float invLen = Nature_FastInvSqrt(combLenSq);
             dirX = combX * invLen;
             dirZ = combZ * invLen;
         }
         if (computeAtan2)
             bladeLeanAngle = atan2f(dirZ, dirX);
 
-        float collarRadius = clump->radius * ((bladeId < 2) ? 0.12f : (0.24f + 0.12f * bHash3));
-        float bx = clump->position.x + radX * collarRadius;
-        float bz = clump->position.z + radZ * collarRadius;
+        const float collarRadius = clump->radius * ((bladeId < 2) ? 0.12f : (0.24f + 0.12f * bHash3));
+        const float bx = clump->position.x + radX * collarRadius;
+        const float bz = clump->position.z + radZ * collarRadius;
 
         if (bladeId == 0)
         {
@@ -531,17 +551,17 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
     }
     else if (bladesPerClump <= 2 && bladeSegments <= 2)
     {
-        float splay = bladesPerClump == 1 ? 0.0f : (blade == 0 ? -0.26f : 0.26f);
+        const float splay = (bladesPerClump == 1) ? 0.0f : ((blade == 0) ? -0.26f : 0.26f);
         bladeLeanAngle = clumpAngle + splay + (bHash - 0.5f) * 0.22f;
         Nature_FastSinCos(bladeLeanAngle, &dirZ, &dirX);
-        int denomBlades = style.bladesPerClump > 1 ? style.bladesPerClump : 1;
-        float diskFrac = ((float)bladeId + 0.5f) / (float)denomBlades;
-        float collarRadius = clump->radius * (0.20f + 0.72f * sqrtf(diskFrac)) * (0.86f + 0.26f * bHash3);
-        float rootAzimuth = clumpAngle + (float)bladeId * golden + (bHash3 - 0.5f) * 0.50f;
+        const int denomBlades = (style.bladesPerClump > 1) ? style.bladesPerClump : 1;
+        const float diskFrac = ((float)bladeId + 0.5f) / (float)denomBlades;
+        const float collarRadius = clump->radius * (0.20f + 0.72f * sqrtf(diskFrac)) * (0.86f + 0.26f * bHash3);
+        const float rootAzimuth = clumpAngle + (float)bladeId * golden + (bHash3 - 0.5f) * 0.50f;
         float radX, radZ;
         Nature_FastSinCos(rootAzimuth, &radZ, &radX);
-        float bx = clump->position.x + radX * collarRadius;
-        float bz = clump->position.z + radZ * collarRadius;
+        const float bx = clump->position.x + radX * collarRadius;
+        const float bz = clump->position.z + radZ * collarRadius;
 
         height = clump->height * (0.94f + 0.18f * bHash2);
         width = clump->radius * style.bladeWidthScale * widthMultiplier * 0.94f;
@@ -558,33 +578,32 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
     }
     else
     {
-        int archetype = ctx->archetype;
-        int denomBlades = style.bladesPerClump > 1 ? style.bladesPerClump : 1;
-        float bladeAngleStep = 2.0f * PI / (float)denomBlades;
-        float rootAzimuth = clumpAngle + (float)bladeId * bladeAngleStep + (bHash - 0.5f) * 0.35f;
+        const int archetype = ctx->archetype;
+        const int denomBlades = (style.bladesPerClump > 1) ? style.bladesPerClump : 1;
+        const float bladeAngleStep = 2.0f * PI / (float)denomBlades;
+        const float rootAzimuth = clumpAngle + (float)bladeId * bladeAngleStep + (bHash - 0.5f) * 0.35f;
         float radX, radZ;
         Nature_FastSinCos(rootAzimuth, &radZ, &radX);
-        float diskFrac = ((float)bladeId + 0.5f) / (float)denomBlades;
-        float collarScale = (ctx->biomeForm == 1) ? 0.48f : 1.0f;
-        float collarRadius = clump->radius * (0.12f + 0.36f * sqrtf(diskFrac)) * (0.86f + 0.28f * bHash3) * collarScale;
-        float bx = clump->position.x + radX * collarRadius;
-        float bz = clump->position.z + radZ * collarRadius;
+        const float diskFrac = ((float)bladeId + 0.5f) / (float)denomBlades;
+        const float collarScale = (ctx->biomeForm == 1) ? 0.48f : 1.0f;
+        const float collarRadius = clump->radius * (0.12f + 0.36f * sqrtf(diskFrac)) * (0.86f + 0.28f * bHash3) * collarScale;
+        const float bx = clump->position.x + radX * collarRadius;
+        const float bz = clump->position.z + radZ * collarRadius;
 
         // Cohesive wind-stream clump spread (48-58% radial rosette + 42-52% wind-flow alignment)
-        // so tufts form lush interlocking locks without spiky 360-degree wire-mesh cross-hatching
         float flowBias = (archetype == 0) ? (0.42f + 0.10f * (1.0f - diskFrac))
                                           : (0.48f + 0.12f * (1.0f - diskFrac));
         if (ctx->biomeForm == 1)
             flowBias *= 0.42f; // Xeric tussocks splay radially like spiny cushions
         else if (ctx->biomeForm == 2)
             flowBias = 0.72f; // Alpine mats lean cohesively with katabatic monsoon wind
-        float radialWeight = 1.0f - flowBias;
-        float splayX = radX * radialWeight + flowX * flowBias;
-        float splayZ = radZ * radialWeight + flowZ * flowBias;
-        float splayLenSq = splayX * splayX + splayZ * splayZ;
+        const float radialWeight = 1.0f - flowBias;
+        const float splayX = radX * radialWeight + flowX * flowBias;
+        const float splayZ = radZ * radialWeight + flowZ * flowBias;
+        const float splayLenSq = splayX * splayX + splayZ * splayZ;
         if (splayLenSq > 1e-4f)
         {
-            float invSplayLen = Nature_FastInvSqrt(splayLenSq);
+            const float invSplayLen = Nature_FastInvSqrt(splayLenSq);
             dirX = splayX * invSplayLen;
             dirZ = splayZ * invSplayLen;
         }
@@ -637,7 +656,6 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
 
         if (ctx->biomeForm == 1)
         {
-            // Xeric Tussock: spiky upright desert bunchgrass needles
             lengthScale *= 0.94f;
             widthScaleVal *= 0.84f;
             leanFactor *= 0.76f;
@@ -645,7 +663,6 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         }
         else if (ctx->biomeForm == 2)
         {
-            // Alpine Mat: low frost-weighed prostrate sedge
             lengthScale *= 0.72f;
             widthScaleVal *= 1.16f;
             leanFactor *= 1.15f;
@@ -653,7 +670,6 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         }
         else if (ctx->biomeForm == 3)
         {
-            // Metallic Sedge: crisp sword-lancet blades
             lengthScale *= 1.05f;
             widthScaleVal *= 0.92f;
             leanFactor *= 0.78f;
@@ -680,10 +696,10 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             droopY = height * (droopFactor + ctx->botanical * 0.08f * ctx->habit);
         }
 
-        float curlSign = ((bladeId & 1) == 0) ? 1.0f : -1.0f;
-        float curlAmt = (bHash - 0.5f) * 0.18f + curlSign * 0.08f;
-        float latX = -dirZ;
-        float latZ = dirX;
+        const float curlSign = ((bladeId & 1) == 0) ? 1.0f : -1.0f;
+        const float curlAmt = (bHash - 0.5f) * 0.18f + curlSign * 0.08f;
+        const float latX = -dirZ;
+        const float latZ = dirX;
 
         pBase = (Vector3){bx, clump->position.y - 0.014f, bz};
         pP1 = (Vector3){
@@ -700,7 +716,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             bz + dirZ * (lean * 1.10f) + latZ * (lean * 0.22f * curlAmt)};
 
         isSeedhead = (archetype == 3 && bladeId < 3);
-        float bladeJitter = (bHash - 0.5f) * 0.05f;
+        const float bladeJitter = (bHash - 0.5f) * 0.05f;
         int rR = ctx->baseRootR + (int)(style.rootColor.r * bladeJitter);
         int rG = ctx->baseRootG + (int)(style.rootColor.g * bladeJitter);
         int rB = ctx->baseRootB + (int)(style.rootColor.b * bladeJitter);
@@ -758,13 +774,17 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
 
     if (!isReed && !isPampas && ctx->botanical > 0.0f)
     {
-        float variation = 0.94f + 0.12f * bHash2;
-        Color canopyTip = {(unsigned char)(fminf(ctx->canopy.x * variation * 255.0f, 255.0f)),
-                           (unsigned char)(fminf(ctx->canopy.y * variation * 255.0f, 255.0f)),
-                           (unsigned char)(fminf(ctx->canopy.z * variation * 255.0f, 255.0f)), 255};
-        Color canopyRoot = {(unsigned char)(ctx->canopy.x * 0.22f * 255.0f),
-                            (unsigned char)(ctx->canopy.y * 0.32f * 255.0f),
-                            (unsigned char)(ctx->canopy.z * 0.18f * 255.0f), 255};
+        const float variation = 0.94f + 0.12f * bHash2;
+        const Color canopyTip = {
+            (unsigned char)fminf(ctx->canopy.x * variation * 255.0f, 255.0f),
+            (unsigned char)fminf(ctx->canopy.y * variation * 255.0f, 255.0f),
+            (unsigned char)fminf(ctx->canopy.z * variation * 255.0f, 255.0f),
+            255};
+        const Color canopyRoot = {
+            (unsigned char)fminf(ctx->canopy.x * 0.22f * 255.0f, 255.0f),
+            (unsigned char)fminf(ctx->canopy.y * 0.32f * 255.0f, 255.0f),
+            (unsigned char)fminf(ctx->canopy.z * 0.18f * 255.0f, 255.0f),
+            255};
         bladeRoot = Nature_LerpColor(bladeRoot, canopyRoot, ctx->botanical * 0.65f);
         bladeTip = Nature_LerpColor(bladeTip, canopyTip, ctx->botanical * 0.52f);
     }
@@ -775,7 +795,8 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
 
 // Single authoring implementation for expanded meshes and compact templates.
 static NatureBladeDescriptor Nature_DescribeMeadowBlade(const MapMeadowPlacement *clump,
-                                                        int i, int blade, MapMeadowStyle style, int bladesPerClump, int bladeSegments,
+                                                        int i, int blade, MapMeadowStyle style,
+                                                        int bladesPerClump, int bladeSegments,
                                                         float widthMultiplier)
 {
     NatureClumpContext ctx;
@@ -814,18 +835,31 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
 {
     if (sampleStride < 1)
         sampleStride = 1;
-    int selected = (indexCount + sampleStride - 1) / sampleStride;
+    if (bladeSegments < 1)
+        bladeSegments = 1;
+    if (bladeSegments > 6)
+        bladeSegments = 6;
+    if (bladesPerClump < 1)
+        bladesPerClump = 1;
+
+    const int selected = (indexCount + sampleStride - 1) / sampleStride;
     if (outPlacementCount)
         *outPlacementCount = selected;
-    if (selected <= 0)
+    if (!placements || !indices || selected <= 0)
         return (Model){0};
 
-    int verticesPerBlade = (bladeSegments - 1) * 6 + 3;
-    int extraPerClump = style.hasPlumes ? 18 : 0;
-    int vertexCount = selected * (bladesPerClump * verticesPerBlade + extraPerClump);
+    const int verticesPerBlade = (bladeSegments - 1) * 6 + 3;
+    const int extraPerClump = style.hasPlumes ? 18 : 0;
+    const int vertexCount = selected * (bladesPerClump * verticesPerBlade + extraPerClump);
     Mesh mesh = Nature_AllocMesh(vertexCount);
-    int cursor = 0;
+    if (!mesh.vertices)
+    {
+        if (outPlacementCount)
+            *outPlacementCount = 0;
+        return (Model){0};
+    }
 
+    int cursor = 0;
     const Vector3 terrainNormal = {0.0f, 1.0f, 0.0f};
     const float tipStart = (bladeSegments == 2) ? 0.54f : (bladeSegments > 2 ? 0.76f : 0.0f);
     const float invSegMinus1 = (bladeSegments > 1) ? (1.0f / (float)(bladeSegments - 1)) : 0.0f;
@@ -833,18 +867,17 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
     NatureKnotPrecomp knotTable[7];
     for (int k = 0; k <= bladeSegments; k++)
     {
-        float tk = (k == bladeSegments) ? 1.0f : (tipStart * (float)k * invSegMinus1);
-        float uk = 1.0f - tk;
-        float tk2 = tk * tk;
-        float fastPow18 = tk2 * (0.82f + 0.18f * tk);
-        float sheath = fminf(1.0f, 0.65f + 2.5f * tk);
-        float sVal, cVal;
+        const float tk = (k == bladeSegments) ? 1.0f : (tipStart * (float)k * invSegMinus1);
+        const float uk = 1.0f - tk;
+        const float tk2 = tk * tk;
+        const float fastPow18 = tk2 * (0.82f + 0.18f * tk);
+        const float sheath = fminf(1.0f, 0.65f + 2.5f * tk);
+        float sVal, cVal, sPiTk;
         Nature_FastSinCos(PI * fminf(tk * 1.35f, 1.0f), &sVal, &cVal);
-        float body = 0.82f + 0.32f * sVal;
-        float tipT = fmaxf(0.0f, (tk - 0.35f) * (1.0f / 0.65f));
-        float taper = fmaxf(0.28f, 1.0f - tipT * tipT * 0.72f);
-        float groundAnchor = fmaxf(0.0f, 1.0f - tk * 2.5f);
-        float sPiTk;
+        const float body = 0.82f + 0.32f * sVal;
+        const float tipT = fmaxf(0.0f, (tk - 0.35f) * (1.0f / 0.65f));
+        const float taper = fmaxf(0.28f, 1.0f - tipT * tipT * 0.72f);
+        const float groundAnchor = fmaxf(0.0f, 1.0f - tk * 2.5f);
         Nature_FastSinCos(PI * tk, &sPiTk, &cVal);
 
         knotTable[k].tk = tk;
@@ -860,36 +893,37 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
 
     for (int idx = 0; idx < indexCount; idx += sampleStride)
     {
-        int i = indices[idx];
+        const int i = indices[idx];
         const MapMeadowPlacement *clump = &placements[i];
-        Vector3 clumpSphereCenter = {clump->position.x, clump->position.y - 0.04f, clump->position.z};
+        const Vector3 clumpSphereCenter = {clump->position.x, clump->position.y - 0.04f, clump->position.z};
 
         NatureClumpContext clumpCtx;
         Nature_PrepareClumpContext(clump, style, &clumpCtx);
 
         for (int blade = 0; blade < bladesPerClump; blade++)
         {
-            NatureBladeDescriptor desc = Nature_DescribeMeadowBladeCtx(clump, &clumpCtx, i, blade,
-                                                                       style, bladesPerClump, bladeSegments, widthMultiplier, false);
-            bool isReed = desc.isReed;
-            float width = desc.width;
-            Vector3 pBase = desc.p0, pP1 = desc.p1, pP2 = desc.p2, pP3 = desc.p3;
-            Color bladeRoot = desc.rootColor, bladeTip = desc.tipColor;
-            Vector3 baseSide = {-desc.dirZ, 0.0f, desc.dirX};
+            const NatureBladeDescriptor desc = Nature_DescribeMeadowBladeCtx(clump, &clumpCtx, i, blade,
+                                                                             style, bladesPerClump, bladeSegments,
+                                                                             widthMultiplier, false);
+            const bool isReed = desc.isReed;
+            const float width = desc.width;
+            const Vector3 pBase = desc.p0, pP1 = desc.p1, pP2 = desc.p2, pP3 = desc.p3;
+            const Color bladeRoot = desc.rootColor, bladeTip = desc.tipColor;
+            const Vector3 baseSide = {-desc.dirZ, 0.0f, desc.dirX};
 
             NatureBladeKnot knots[7];
             for (int k = 0; k <= bladeSegments; k++)
             {
                 const NatureKnotPrecomp *kp = &knotTable[k];
-                float tk = kp->tk;
+                const float tk = kp->tk;
                 knots[k].t = tk;
-                Vector3 center = Nature_EvalCubicBezier(pBase, pP1, pP2, pP3, tk);
+                const Vector3 center = Nature_EvalCubicBezier(pBase, pP1, pP2, pP3, tk);
                 knots[k].center = center;
 
-                Vector3 T = Nature_FastNormalize(Nature_EvalCubicBezierTangent(pBase, pP1, pP2, pP3, tk));
-                Vector3 crossS = {-T.z, 0.0f, T.x};
-                float lenSSq = crossS.x * crossS.x + crossS.z * crossS.z;
-                Vector3 S = (lenSSq > 1e-6f) ? Vector3Scale(crossS, Nature_FastInvSqrt(lenSSq)) : baseSide;
+                const Vector3 T = Nature_FastNormalize(Nature_EvalCubicBezierTangent(pBase, pP1, pP2, pP3, tk));
+                const Vector3 crossS = {-T.z, 0.0f, T.x};
+                const float lenSSq = crossS.x * crossS.x + crossS.z * crossS.z;
+                const Vector3 S = (lenSSq > 1e-6f) ? Vector3Scale(crossS, Nature_FastInvSqrt(lenSSq)) : baseSide;
 
                 Vector3 Ngeo = {
                     S.y * T.z - S.z * T.y,
@@ -911,30 +945,30 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
 
                 if (k == bladeSegments)
                 {
-                    Vector3 dSphereTip = Nature_FastNormalize(Vector3Subtract(center, clumpSphereCenter));
-                    Vector3 nTargetTip = Nature_FastNormalize(Vector3Lerp(dSphereTip, terrainNormal, 0.56f));
+                    const Vector3 dSphereTip = Nature_FastNormalize(Vector3Subtract(center, clumpSphereCenter));
+                    const Vector3 nTargetTip = Nature_FastNormalize(Vector3Lerp(dSphereTip, terrainNormal, 0.56f));
                     knots[k].nTip = Nature_FastNormalize(Vector3Lerp(Ngeo, nTargetTip, 0.60f));
                 }
                 else
                 {
-                    float halfW = width * (isReed ? kp->reedProfile : kp->grassProfile);
-                    Vector3 fold = Vector3Scale(Ngeo, width * kp->foldScale);
-                    Vector3 offsetS = Vector3Scale(S, halfW);
+                    const float halfW = width * (isReed ? kp->reedProfile : kp->grassProfile);
+                    const Vector3 fold = Vector3Scale(Ngeo, width * kp->foldScale);
+                    const Vector3 offsetS = Vector3Scale(S, halfW);
 
-                    Vector3 pL = Vector3Add(Vector3Subtract(center, offsetS), fold);
-                    Vector3 pR = Vector3Add(Vector3Add(center, offsetS), fold);
+                    const Vector3 pL = Vector3Add(Vector3Subtract(center, offsetS), fold);
+                    const Vector3 pR = Vector3Add(Vector3Add(center, offsetS), fold);
                     knots[k].pL = pL;
                     knots[k].pR = pR;
 
-                    Vector3 dSphereL = Nature_FastNormalize(Vector3Subtract(pL, clumpSphereCenter));
-                    Vector3 dSphereR = Nature_FastNormalize(Vector3Subtract(pR, clumpSphereCenter));
+                    const Vector3 dSphereL = Nature_FastNormalize(Vector3Subtract(pL, clumpSphereCenter));
+                    const Vector3 dSphereR = Nature_FastNormalize(Vector3Subtract(pR, clumpSphereCenter));
 
-                    Vector3 nTargetL = Nature_FastNormalize(Vector3Lerp(dSphereL, terrainNormal, kp->terrainBlend));
-                    Vector3 nTargetR = Nature_FastNormalize(Vector3Lerp(dSphereR, terrainNormal, kp->terrainBlend));
+                    const Vector3 nTargetL = Nature_FastNormalize(Vector3Lerp(dSphereL, terrainNormal, kp->terrainBlend));
+                    const Vector3 nTargetR = Nature_FastNormalize(Vector3Lerp(dSphereR, terrainNormal, kp->terrainBlend));
 
-                    Vector3 spreadVec = Vector3Scale(S, kp->edgeSpread);
-                    Vector3 nMeshL = Nature_FastNormalize(Vector3Subtract(Ngeo, spreadVec));
-                    Vector3 nMeshR = Nature_FastNormalize(Vector3Add(Ngeo, spreadVec));
+                    const Vector3 spreadVec = Vector3Scale(S, kp->edgeSpread);
+                    const Vector3 nMeshL = Nature_FastNormalize(Vector3Subtract(Ngeo, spreadVec));
+                    const Vector3 nMeshR = Nature_FastNormalize(Vector3Add(Ngeo, spreadVec));
 
                     knots[k].nL = Nature_FastNormalize(Vector3Lerp(nMeshL, nTargetL, kp->normalLerp));
                     knots[k].nR = Nature_FastNormalize(Vector3Lerp(nMeshR, nTargetR, kp->normalLerp));
@@ -963,48 +997,42 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
 
         if (style.hasPlumes)
         {
-            float caneHeight = clump->height * 1.35f;
+            const float caneHeight = clump->height * 1.35f;
             float caneSway, caneCosTmp;
             Nature_FastSinCos((float)i * 1.7f, &caneSway, &caneCosTmp);
-            float caneAngle = clumpCtx.clumpAngle + 0.22f * caneSway;
-            float caneLean = caneHeight * 0.32f;
+            const float caneAngle = clumpCtx.clumpAngle + 0.22f * caneSway;
+            const float caneLean = caneHeight * 0.32f;
             float sinCane, cosCane;
             Nature_FastSinCos(caneAngle, &sinCane, &cosCane);
-            Vector3 caneP0 = {clump->position.x, clump->position.y, clump->position.z};
-            Vector3 caneP1 = {clump->position.x + cosCane * caneLean * 0.45f,
-                              clump->position.y + caneHeight * 0.55f,
-                              clump->position.z + sinCane * caneLean * 0.45f};
-            Vector3 caneP2 = {clump->position.x + cosCane * caneLean,
-                              clump->position.y + caneHeight,
-                              clump->position.z + sinCane * caneLean};
+            const Vector3 caneP0 = {clump->position.x, clump->position.y, clump->position.z};
+            const Vector3 caneP1 = {
+                clump->position.x + cosCane * caneLean * 0.45f,
+                clump->position.y + caneHeight * 0.55f,
+                clump->position.z + sinCane * caneLean * 0.45f};
+            const Vector3 caneP2 = {
+                clump->position.x + cosCane * caneLean,
+                clump->position.y + caneHeight,
+                clump->position.z + sinCane * caneLean};
 
-            const float tKnots[4] = {0.65f, 0.78f, 0.90f, 1.00f};
-            Vector3 plPts[4];
-            for (int k = 0; k < 4; k++)
-            {
-                float tk = tKnots[k];
-                float omtk = 1.0f - tk;
-                plPts[k] = (Vector3){
-                    omtk * omtk * caneP0.x + 2.0f * omtk * tk * caneP1.x + tk * tk * caneP2.x,
-                    omtk * omtk * caneP0.y + 2.0f * omtk * tk * caneP1.y + tk * tk * caneP2.y,
-                    omtk * omtk * caneP0.z + 2.0f * omtk * tk * caneP1.z + tk * tk * caneP2.z};
-            }
+            const float t0 = 0.65f, omt0 = 0.35f;
+            const Vector3 qBase = {
+                omt0 * omt0 * caneP0.x + 2.0f * omt0 * t0 * caneP1.x + t0 * t0 * caneP2.x,
+                omt0 * omt0 * caneP0.y + 2.0f * omt0 * t0 * caneP1.y + t0 * t0 * caneP2.y,
+                omt0 * omt0 * caneP0.z + 2.0f * omt0 * t0 * caneP1.z + t0 * t0 * caneP2.z};
+            const Vector3 qTip = caneP2;
 
-            Vector3 side = {-cosCane, 0.0f, -sinCane};
-            Vector3 norm = Nature_FastNormalize((Vector3){-sinCane, 0.25f, cosCane});
+            const Vector3 side = {-cosCane, 0.0f, -sinCane};
+            const Vector3 norm = Nature_FastNormalize((Vector3){-sinCane, 0.25f, cosCane});
+            const float plumeH = Vector3Length(Vector3Subtract(qTip, qBase));
+            const float halfW = fmaxf(0.12f, plumeH * 0.28f);
 
-            Vector3 qBase = plPts[0];
-            Vector3 qTip = plPts[3];
-            float plumeH = Vector3Length(Vector3Subtract(qTip, qBase));
-            float halfW = fmaxf(0.12f, plumeH * 0.28f);
+            const Vector3 q0 = {qBase.x - side.x * halfW, qBase.y, qBase.z - side.z * halfW};
+            const Vector3 q1 = {qBase.x + side.x * halfW, qBase.y, qBase.z + side.z * halfW};
+            const Vector3 q2 = {qTip.x + side.x * halfW * 0.70f, qTip.y, qTip.z + side.z * halfW * 0.70f};
+            const Vector3 q3 = {qTip.x - side.x * halfW * 0.70f, qTip.y, qTip.z - side.z * halfW * 0.70f};
 
-            Vector3 q0 = {qBase.x - side.x * halfW, qBase.y, qBase.z - side.z * halfW};
-            Vector3 q1 = {qBase.x + side.x * halfW, qBase.y, qBase.z + side.z * halfW};
-            Vector3 q2 = {qTip.x + side.x * halfW * 0.70f, qTip.y, qTip.z + side.z * halfW * 0.70f};
-            Vector3 q3 = {qTip.x - side.x * halfW * 0.70f, qTip.y, qTip.z - side.z * halfW * 0.70f};
-
-            Color c0 = {240, 234, 212, 255};
-            Color c1 = {250, 248, 236, 255};
+            const Color c0 = {240, 234, 212, 255};
+            const Color c1 = {250, 248, 236, 255};
 
             if (style.texturePath != NULL)
             {
@@ -1020,26 +1048,24 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
 
             const float tL0 = 0.32f, tL1 = 0.52f;
             const float omtL0 = 1.0f - tL0, omtL1 = 1.0f - tL1;
-            Vector3 leafRoot0 = {
+            const Vector3 leafRoot0 = {
                 omtL0 * omtL0 * caneP0.x + 2.0f * omtL0 * tL0 * caneP1.x + tL0 * tL0 * caneP2.x,
                 omtL0 * omtL0 * caneP0.y + 2.0f * omtL0 * tL0 * caneP1.y + tL0 * tL0 * caneP2.y,
                 omtL0 * omtL0 * caneP0.z + 2.0f * omtL0 * tL0 * caneP1.z + tL0 * tL0 * caneP2.z};
-            Vector3 leafRoot1 = {
+            const Vector3 leafRoot1 = {
                 omtL1 * omtL1 * caneP0.x + 2.0f * omtL1 * tL1 * caneP1.x + tL1 * tL1 * caneP2.x,
                 omtL1 * omtL1 * caneP0.y + 2.0f * omtL1 * tL1 * caneP1.y + tL1 * tL1 * caneP2.y,
                 omtL1 * omtL1 * caneP0.z + 2.0f * omtL1 * tL1 * caneP1.z + tL1 * tL1 * caneP2.z};
             float sinL0, cosL0, sinL1, cosL1;
             Nature_FastSinCos(caneAngle + 1.42f, &sinL0, &cosL0);
             Nature_FastSinCos(caneAngle - 1.42f, &sinL1, &cosL1);
-            Vector3 lDir0 = {cosL0, 0.0f, sinL0};
-            Vector3 lDir1 = {cosL1, 0.0f, sinL1};
-            Vector3 lSide0 = {-lDir0.z * 0.024f, 0.0f, lDir0.x * 0.024f};
-            Vector3 lSide1 = {-lDir1.z * 0.022f, 0.0f, lDir1.x * 0.022f};
-            Vector3 lTip0 = {leafRoot0.x + lDir0.x * 0.45f, leafRoot0.y - 0.12f, leafRoot0.z + lDir0.z * 0.45f};
-            Vector3 lTip1 = {leafRoot1.x + lDir1.x * 0.40f, leafRoot1.y - 0.10f, leafRoot1.z + lDir1.z * 0.40f};
-            Color leafCol = {88, 122, 50, 255};
-            Color leafTipCol = Nature_ScaleColor(leafCol, 1.15f);
-            Vector3 upN = {0.0f, 1.0f, 0.0f};
+            const Vector3 lSide0 = {-sinL0 * 0.024f, 0.0f, cosL0 * 0.024f};
+            const Vector3 lSide1 = {-sinL1 * 0.022f, 0.0f, cosL1 * 0.022f};
+            const Vector3 lTip0 = {leafRoot0.x + cosL0 * 0.45f, leafRoot0.y - 0.12f, leafRoot0.z + sinL0 * 0.45f};
+            const Vector3 lTip1 = {leafRoot1.x + cosL1 * 0.40f, leafRoot1.y - 0.10f, leafRoot1.z + sinL1 * 0.40f};
+            const Color leafCol = {88, 122, 50, 255};
+            const Color leafTipCol = Nature_ScaleColor(leafCol, 1.15f);
+            const Vector3 upN = {0.0f, 1.0f, 0.0f};
             Nature_AddCurvedBladeQuad(&mesh, &cursor,
                                       Vector3Subtract(leafRoot0, lSide0), Vector3Add(leafRoot0, lSide0),
                                       Vector3Add(lTip0, Vector3Scale(lSide0, 0.15f)), Vector3Subtract(lTip0, Vector3Scale(lSide0, 0.15f)),
@@ -1061,10 +1087,16 @@ static Model Nature_BuildMeadowChunk(const MapMeadowPlacement *placements, int c
                                      int bladesPerClump, int bladeSegments,
                                      float widthMultiplier, int *outPlacementCount)
 {
+    if (!placements || count <= 0)
+    {
+        if (outPlacementCount)
+            *outPlacementCount = 0;
+        return (Model){0};
+    }
     int matchCount = 0;
     for (int i = 0; i < count; i++)
     {
-        Vector3 p = placements[i].position;
+        const Vector3 p = placements[i].position;
         if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ)
             matchCount++;
     }
@@ -1084,7 +1116,7 @@ static Model Nature_BuildMeadowChunk(const MapMeadowPlacement *placements, int c
     int cursor = 0;
     for (int i = 0; i < count; i++)
     {
-        Vector3 p = placements[i].position;
+        const Vector3 p = placements[i].position;
         if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ)
             indices[cursor++] = i;
     }
@@ -1112,14 +1144,15 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
         style.bladeSegments = 1;
     if (style.bladeSegments > 6)
         style.bladeSegments = 6;
-    if (style.bladeWidthScale <= 0.0f)
+    if (!(style.bladeWidthScale > 0.0f) || !isfinite(style.bladeWidthScale))
         style.bladeWidthScale = 0.24f;
-    if (style.chunkSize <= 0.0f)
+    if (!(style.chunkSize > 0.0f) || !isfinite(style.chunkSize))
         style.chunkSize = 12.0f;
-    if (style.alphaCutoff <= 0.0f)
+    if (!(style.alphaCutoff > 0.0f) || !isfinite(style.alphaCutoff))
         style.alphaCutoff = 0.42f;
     if (style.alphaCutoff > 0.9f)
         style.alphaCutoff = 0.9f;
+
     if (style.growthForm == MAP_MEADOW_GROWTH_GRASS ||
         style.growthForm >= MAP_MEADOW_GROWTH_XERIC_TUSSOCK ||
         style.grassState != MAP_GRASS_STATE_LUSH ||
@@ -1141,22 +1174,30 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
             MapProp_SetGrassCondition(cond);
         }
     }
+
     if (NatureParametric_Create(&meadow, placements, count, style))
         return meadow;
+
     if (style.shadowDistance > 0.0f)
         (void)NatureShadow_GetShader();
+
     Texture2D foliageTexture = {0};
-    bool textured = style.texturePath != NULL;
+    bool textured = (style.texturePath != NULL);
     if (textured)
     {
-        GfxQuality q = GfxQuality_Get();
         foliageTexture = ResourceManager_LoadTexture(style.texturePath);
-        GenTextureMipmaps(&foliageTexture);
-        // Mobile TBDR: giảm Anisotropic từ 16x xuống 4x/Trilinear để tiết kiệm băng thông texture fragment
-        int filterMode = (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_16X
-                                         : (q == GFX_MED ? TEXTURE_FILTER_ANISOTROPIC_4X : TEXTURE_FILTER_TRILINEAR);
-        SetTextureFilter(foliageTexture, filterMode);
-        SetTextureWrap(foliageTexture, TEXTURE_WRAP_CLAMP);
+        if (foliageTexture.id != 0)
+        {
+            if (foliageTexture.mipmaps <= 1)
+                GenTextureMipmaps(&foliageTexture);
+            // Adaptive AF (8x High / 4x Med / Trilinear Low) keeps mobile TBDR bandwidth lean
+            SetTextureFilter(foliageTexture, Ground_GetTerrainFilterMode());
+            SetTextureWrap(foliageTexture, TEXTURE_WRAP_CLAMP);
+        }
+        else
+        {
+            textured = false;
+        }
     }
 
     float minX = placements[0].position.x;
@@ -1165,14 +1206,16 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
     float maxZ = minZ;
     for (int i = 1; i < count; i++)
     {
-        if (placements[i].position.x < minX)
-            minX = placements[i].position.x;
-        if (placements[i].position.x > maxX)
-            maxX = placements[i].position.x;
-        if (placements[i].position.z < minZ)
-            minZ = placements[i].position.z;
-        if (placements[i].position.z > maxZ)
-            maxZ = placements[i].position.z;
+        const float px = placements[i].position.x;
+        const float pz = placements[i].position.z;
+        if (px < minX)
+            minX = px;
+        if (px > maxX)
+            maxX = px;
+        if (pz < minZ)
+            minZ = pz;
+        if (pz > maxZ)
+            maxZ = pz;
     }
     maxX += 0.001f;
     maxZ += 0.001f;
@@ -1182,9 +1225,9 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
         columns = 1;
     if (rows < 1)
         rows = 1;
-    int capacity = columns * rows;
+    const int capacity = columns * rows;
 
-    float invChunkSize = 1.0f / style.chunkSize;
+    const float invChunkSize = 1.0f / style.chunkSize;
     int *bucketCounts = (int *)MemAlloc((unsigned int)capacity * sizeof(int));
     int *bucketOffsets = (int *)MemAlloc((unsigned int)(capacity + 1) * sizeof(int));
     int *sortedIndices = (int *)MemAlloc((unsigned int)count * sizeof(int));
@@ -1219,7 +1262,7 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
             row = 0;
         else if (row >= rows)
             row = rows - 1;
-        int cell = row * columns + col;
+        const int cell = row * columns + col;
         placementCell[i] = cell;
         bucketCounts[cell]++;
     }
@@ -1235,35 +1278,36 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
 
     for (int i = 0; i < count; i++)
     {
-        int cell = placementCell[i];
-        int dst = bucketOffsets[cell] + bucketCounts[cell]++;
+        const int cell = placementCell[i];
+        const int dst = bucketOffsets[cell] + bucketCounts[cell]++;
         sortedIndices[dst] = i;
     }
     MemFree(placementCell);
 
     meadow.lodDistance = style.lodDistance;
-    meadow.midLodDistance = style.midLodDistance > 0.0f ? style.midLodDistance
-                                                        : (style.lodDistance > 0.0f ? style.lodDistance * 0.48f : 0.0f);
+    meadow.midLodDistance = (style.midLodDistance > 0.0f)
+                                ? style.midLodDistance
+                                : (style.lodDistance > 0.0f ? style.lodDistance * 0.48f : 0.0f);
     meadow.drawDistance = style.drawDistance;
     meadow.shadowDistance = style.shadowDistance;
-    bool buildRealShadowLod = style.shadowDistance > 0.0f;
-    Shader mainShader = Nature_GetShader(textured);
-    Shader realShadowShader = buildRealShadowLod ? NatureShadow_GetShader() : (Shader){0};
+    const bool buildRealShadowLod = (style.shadowDistance > 0.0f);
+    const Shader mainShader = Nature_GetShader(textured);
+    const Shader realShadowShader = buildRealShadowLod ? NatureShadow_GetShader() : (Shader){0};
 
     for (int row = 0; row < rows; row++)
     {
         for (int column = 0; column < columns; column++)
         {
-            int cell = row * columns + column;
-            int cellCount = bucketCounts[cell];
+            const int cell = row * columns + column;
+            const int cellCount = bucketCounts[cell];
             if (cellCount <= 0)
                 continue;
             const int *cellIndices = &sortedIndices[bucketOffsets[cell]];
 
-            float x0 = minX + column * style.chunkSize;
-            float x1 = x0 + style.chunkSize;
-            float z0 = minZ + row * style.chunkSize;
-            float z1 = z0 + style.chunkSize;
+            const float x0 = minX + (float)column * style.chunkSize;
+            const float x1 = x0 + style.chunkSize;
+            const float z0 = minZ + (float)row * style.chunkSize;
+            const float z1 = z0 + style.chunkSize;
 
             float minY = placements[cellIndices[0]].position.y;
             float maxY = minY + placements[cellIndices[0]].height;
@@ -1275,25 +1319,25 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                 if (pl->position.y + pl->height > maxY)
                     maxY = pl->position.y + pl->height;
             }
-            float centerY = 0.5f * (minY + maxY);
-            float halfHeightY = 0.5f * (maxY - minY);
+            const float centerY = 0.5f * (minY + maxY);
+            const float halfHeightY = 0.5f * (maxY - minY);
 
             int nearCount = 0;
             Model nearModel = Nature_BuildMeadowChunkFromIndices(
                 placements, cellIndices, cellCount, style, 1,
                 style.bladesPerClump, style.bladeSegments, 1.0f, mainShader, &nearCount);
-            if (nearCount <= 0)
+            if (nearCount <= 0 || nearModel.meshCount <= 0)
                 continue;
 
-            int midBlades = style.bladesPerClump >= 5 ? 3
-                                                      : (style.bladesPerClump >= 3 ? 2 : style.bladesPerClump);
-            int midSegments = (style.bladeSegments >= 3) ? 2 : 1;
+            const int midBlades = (style.bladesPerClump >= 5) ? 3
+                                                              : (style.bladesPerClump >= 3 ? 2 : style.bladesPerClump);
+            const int midSegments = (style.bladeSegments >= 3) ? 2 : 1;
             int midCount = 0;
             Model midModel = Nature_BuildMeadowChunkFromIndices(
                 placements, cellIndices, cellCount, style, 1,
                 midBlades, midSegments, 1.32f, mainShader, &midCount);
 
-            int farBlades = 2;
+            const int farBlades = 2;
             int farCount = 0;
             Model farModel = Nature_BuildMeadowChunkFromIndices(
                 placements, cellIndices, cellCount, style, 1,
@@ -1309,18 +1353,21 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                     3, 2, 1.18f, realShadowShader, &realShadowCount);
             }
 
-            MapMeadowChunk *chunk = &meadow.chunks[meadow.chunkCount++];
             if (textured)
             {
-                nearModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
-                if (midCount > 0)
+                if (nearModel.materialCount > 0)
+                    nearModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
+                if (midCount > 0 && midModel.materialCount > 0)
                     midModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
-                farModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
-                if (realShadowCount > 0)
+                if (farCount > 0 && farModel.materialCount > 0)
+                    farModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
+                if (realShadowCount > 0 && realShadowModel.materialCount > 0)
                     realShadowModel.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = foliageTexture;
             }
-            float horizRadius = style.chunkSize * 0.72f + 1.5f;
-            float fullRadius = sqrtf(horizRadius * horizRadius + halfHeightY * halfHeightY);
+
+            const float horizRadius = style.chunkSize * 0.72f + 1.5f;
+            const float fullRadius = sqrtf(horizRadius * horizRadius + halfHeightY * halfHeightY);
+            MapMeadowChunk *chunk = &meadow.chunks[meadow.chunkCount++];
             *chunk = (MapMeadowChunk){
                 .nearModel = nearModel,
                 .midModel = midModel,
@@ -1331,9 +1378,9 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                 .radius = fullRadius,
                 .lodLevel = 0,
                 .farLod = false,
-                .midReady = (midCount > 0),
-                .shadowReady = shadowModel.meshCount > 0,
-                .realShadowReady = realShadowCount > 0,
+                .midReady = (midCount > 0 && midModel.meshCount > 0),
+                .shadowReady = (shadowModel.meshCount > 0),
+                .realShadowReady = (realShadowCount > 0 && realShadowModel.meshCount > 0),
                 .ready = true,
             };
         }
@@ -1352,11 +1399,13 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
     meadow.ready = true;
     meadow.textured = textured;
     meadow.alphaCutoff = style.alphaCutoff;
+
     long long rawVertices = 0, storedVertices = 0, indexBytes = 0;
     for (int i = 0; i < meadow.chunkCount; i++)
     {
-        Model models[4] = {meadow.chunks[i].nearModel, meadow.chunks[i].midModel,
-                           meadow.chunks[i].farModel, meadow.chunks[i].realShadowModel};
+        const Model models[4] = {
+            meadow.chunks[i].nearModel, meadow.chunks[i].midModel,
+            meadow.chunks[i].farModel, meadow.chunks[i].realShadowModel};
         for (int lod = 0; lod < 4; lod++)
         {
             for (int j = 0; j < models[lod].meshCount; j++)
@@ -1365,13 +1414,13 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                 rawVertices += (long long)mesh->triangleCount * 3;
                 storedVertices += mesh->vertexCount;
                 if (mesh->indices)
-                    indexBytes += (long long)mesh->triangleCount * 3 * sizeof(unsigned short);
+                    indexBytes += (long long)mesh->triangleCount * 3 * (long long)sizeof(unsigned short);
             }
         }
     }
     TraceLog(LOG_INFO, "MEADOW_MESH: chunks=%d raw_vertices=%lld stored_vertices=%lld vertex_bytes=%lld index_bytes=%lld",
              meadow.chunkCount, rawVertices, storedVertices,
-             storedVertices * (10 * sizeof(float) + 4), indexBytes);
+             storedVertices * (long long)(10 * sizeof(float) + 4), indexBytes);
     return meadow;
 }
 
@@ -1392,6 +1441,8 @@ typedef struct
     Vector3 viewUp;
     float tanHalfFovV;
     float tanHalfFovH;
+    float secHalfFovV; // Exact sphere-plane secant padding prevents 19.5% false edge culling
+    float secHalfFovH;
     float orthoHalfV;
     float orthoHalfH;
     bool isOrtho;
@@ -1403,8 +1454,8 @@ static NatureFrustumCache s_natureFrustumCache = {0};
 
 static inline void Nature_RefreshFrustumCache(void)
 {
-    int sw = GetScreenWidth();
-    int sh = GetScreenHeight();
+    const int sw = GetScreenWidth();
+    const int sh = GetScreenHeight();
     if (s_natureFrustumCache.valid &&
         s_natureFrustumCache.pos.x == camera.position.x &&
         s_natureFrustumCache.pos.y == camera.position.y &&
@@ -1433,8 +1484,8 @@ static inline void Nature_RefreshFrustumCache(void)
     s_natureFrustumCache.valid = true;
 
     Vector3 forward = Vector3Subtract(camera.target, camera.position);
-    float forwardLength = Vector3Length(forward);
-    if (forwardLength < 0.001f)
+    const float forwardLength = Vector3Length(forward);
+    if (!(forwardLength > 0.001f) || !isfinite(forwardLength))
     {
         s_natureFrustumCache.degenerate = true;
         return;
@@ -1442,23 +1493,27 @@ static inline void Nature_RefreshFrustumCache(void)
     forward = Vector3Scale(forward, 1.0f / forwardLength);
 
     Vector3 right = Vector3CrossProduct(forward, camera.up);
-    float rightLength = Vector3Length(right);
-    if (rightLength < 0.001f)
+    const float rightLength = Vector3Length(right);
+    if (!(rightLength > 0.001f) || !isfinite(rightLength))
     {
         s_natureFrustumCache.degenerate = true;
         return;
     }
     right = Vector3Scale(right, 1.0f / rightLength);
-    Vector3 viewUp = Vector3Normalize(Vector3CrossProduct(right, forward));
+    const Vector3 viewUp = Vector3Normalize(Vector3CrossProduct(right, forward));
 
-    float aspect = (float)sw / (float)(sh > 1 ? sh : 1);
-    float tanV = tanf(camera.fovy * DEG2RAD * 0.5f);
+    const float aspect = (float)(sw > 1 ? sw : 1) / (float)(sh > 1 ? sh : 1);
+    const float safeFovy = fminf(170.0f, fmaxf(5.0f, camera.fovy));
+    const float tanV = tanf(safeFovy * DEG2RAD * 0.5f);
+    const float tanH = tanV * aspect;
     s_natureFrustumCache.forward = forward;
     s_natureFrustumCache.right = right;
     s_natureFrustumCache.viewUp = viewUp;
     s_natureFrustumCache.tanHalfFovV = tanV;
-    s_natureFrustumCache.tanHalfFovH = tanV * aspect;
-    s_natureFrustumCache.orthoHalfV = camera.fovy * 0.5f;
+    s_natureFrustumCache.tanHalfFovH = tanH;
+    s_natureFrustumCache.secHalfFovV = sqrtf(1.0f + tanV * tanV);
+    s_natureFrustumCache.secHalfFovH = sqrtf(1.0f + tanH * tanH);
+    s_natureFrustumCache.orthoHalfV = fmaxf(0.5f, camera.fovy * 0.5f);
     s_natureFrustumCache.orthoHalfH = s_natureFrustumCache.orthoHalfV * aspect;
     s_natureFrustumCache.isOrtho = (camera.projection == CAMERA_ORTHOGRAPHIC);
     s_natureFrustumCache.degenerate = false;
@@ -1469,40 +1524,36 @@ static inline bool Nature_IsChunkVisibleFast(Vector3 center, float radius)
     if (s_natureFrustumCache.degenerate)
         return true;
 
-    float tx = center.x - s_natureFrustumCache.pos.x;
-    float ty = center.y - s_natureFrustumCache.pos.y;
-    float tz = center.z - s_natureFrustumCache.pos.z;
+    const float tx = center.x - s_natureFrustumCache.pos.x;
+    const float ty = center.y - s_natureFrustumCache.pos.y;
+    const float tz = center.z - s_natureFrustumCache.pos.z;
 
-    float depth = tx * s_natureFrustumCache.forward.x +
-                  ty * s_natureFrustumCache.forward.y +
-                  tz * s_natureFrustumCache.forward.z;
+    const float depth = tx * s_natureFrustumCache.forward.x +
+                        ty * s_natureFrustumCache.forward.y +
+                        tz * s_natureFrustumCache.forward.z;
     if (depth < -radius)
         return false;
 
-    float halfVertical;
-    float halfHorizontal;
+    const float sideDistance = fabsf(tx * s_natureFrustumCache.right.x +
+                                     ty * s_natureFrustumCache.right.y +
+                                     tz * s_natureFrustumCache.right.z);
     if (s_natureFrustumCache.isOrtho)
     {
-        halfVertical = s_natureFrustumCache.orthoHalfV;
-        halfHorizontal = s_natureFrustumCache.orthoHalfH;
-    }
-    else
-    {
-        float positiveDepth = depth > 0.0f ? depth : 0.0f;
-        halfVertical = s_natureFrustumCache.tanHalfFovV * positiveDepth;
-        halfHorizontal = s_natureFrustumCache.tanHalfFovH * positiveDepth;
+        if (sideDistance > s_natureFrustumCache.orthoHalfH + radius)
+            return false;
+        const float verticalDistance = fabsf(tx * s_natureFrustumCache.viewUp.x +
+                                             ty * s_natureFrustumCache.viewUp.y +
+                                             tz * s_natureFrustumCache.viewUp.z);
+        return verticalDistance <= s_natureFrustumCache.orthoHalfV + radius;
     }
 
-    float sideDistance = fabsf(tx * s_natureFrustumCache.right.x +
-                               ty * s_natureFrustumCache.right.y +
-                               tz * s_natureFrustumCache.right.z);
-    if (sideDistance > halfHorizontal + radius)
+    if (sideDistance > depth * s_natureFrustumCache.tanHalfFovH + radius * s_natureFrustumCache.secHalfFovH)
         return false;
 
-    float verticalDistance = fabsf(tx * s_natureFrustumCache.viewUp.x +
-                                   ty * s_natureFrustumCache.viewUp.y +
-                                   tz * s_natureFrustumCache.viewUp.z);
-    return verticalDistance <= halfVertical + radius;
+    const float verticalDistance = fabsf(tx * s_natureFrustumCache.viewUp.x +
+                                         ty * s_natureFrustumCache.viewUp.y +
+                                         tz * s_natureFrustumCache.viewUp.z);
+    return verticalDistance <= depth * s_natureFrustumCache.tanHalfFovV + radius * s_natureFrustumCache.secHalfFovV;
 }
 
 static bool Nature_IsChunkVisible(Vector3 center, float radius)
@@ -1513,13 +1564,13 @@ static bool Nature_IsChunkVisible(Vector3 center, float radius)
 
 static bool Nature_IntersectsDynamicShadowCoverage(Vector3 center, float radius)
 {
-    Vector3 focus = EnvShadow_GetFocus();
-    Vector3 sun = Nature_FastNormalize(Environment_GetSunDirection());
-    float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
-    float groundRadius = extent / fmaxf(fabsf(sun.y), 0.32f);
-    float dx = center.x - focus.x;
-    float dz = center.z - focus.z;
-    float limit = groundRadius + radius * 1.12f + 2.0f;
+    const Vector3 focus = EnvShadow_GetFocus();
+    const Vector3 sun = Nature_FastNormalize(Environment_GetSunDirection());
+    const float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
+    const float groundRadius = extent / fmaxf(fabsf(sun.y), 0.32f);
+    const float dx = center.x - focus.x;
+    const float dz = center.z - focus.z;
+    const float limit = groundRadius + radius * 1.12f + 2.0f;
     return dx * dx + dz * dz <= limit * limit;
 }
 
@@ -1530,29 +1581,41 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
     NatureParametricMeadow *data = meadow->parametric;
     if (!data->compact && !data->nearFirst)
         return;
-    NatureMeadowView view = NatureParametric_View(meadow);
+    const NatureMeadowView view = NatureParametric_View(meadow);
     if (NatureParametric_IsPrepared(meadow, worldOffset, view.bands))
         return;
     Nature_RefreshFrustumCache();
 
-    // Velocity-padded predictive frustum margin prevents edge pop-in during fast Khinh Cong / dashes
+    // Frame-cached velocity margin so valleyMeadow, reedMeadow and pampasMeadow share identical
+    // predictive frustum padding during fast Khinh Cong / dashes.
     static Vector3 s_prevCamPos = {0};
+    static unsigned int s_prevCamFrameId = 0;
+    static float s_cachedCamMove = 0.0f;
     static bool s_hasPrevCam = false;
-    float camMove = s_hasPrevCam ? Vector3Distance(camera.position, s_prevCamPos) : 0.0f;
-    s_prevCamPos = camera.position;
-    s_hasPrevCam = true;
-    float cullMargin = 2.0f + fminf(camMove * 1.5f, 4.0f);
+    if (s_prevCamFrameId != s_natureRenderFrameId)
+    {
+        s_cachedCamMove = s_hasPrevCam ? Vector3Distance(camera.position, s_prevCamPos) : 0.0f;
+        s_prevCamPos = camera.position;
+        s_prevCamFrameId = s_natureRenderFrameId;
+        s_hasPrevCam = true;
+    }
+    const float cullMargin = 2.0f + fminf(s_cachedCamMove * 1.5f, 4.0f);
 
     const bool hasDrawDist = (view.drawDistance > 0.0f);
+    const float camX = camera.position.x;
+    const float camZ = camera.position.z;
     for (int i = 0; i < meadow->chunkCount; i++)
     {
         MapMeadowChunk *chunk = &meadow->chunks[i];
-        Vector3 center = Vector3Add(chunk->center, worldOffset);
+        const Vector3 center = {
+            chunk->center.x + worldOffset.x,
+            chunk->center.y + worldOffset.y,
+            chunk->center.z + worldOffset.z};
         if (hasDrawDist)
         {
-            float dx = camera.position.x - center.x;
-            float dz = camera.position.z - center.z;
-            float maxDrawDist = view.drawDistance + chunk->radius + cullMargin;
+            const float dx = camX - center.x;
+            const float dz = camZ - center.z;
+            const float maxDrawDist = view.drawDistance + chunk->radius + cullMargin;
             if (dx * dx + dz * dz > maxDrawDist * maxDrawDist)
             {
                 chunk->visibleThisFrame = false;
@@ -1578,8 +1641,8 @@ static void Nature_SortChunksFrontToBack(int *order, float *depth, int count)
     {
         for (int i = 1; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i - 1;
             while (j >= 0 && depth[j] > keyDepth)
             {
@@ -1596,11 +1659,11 @@ static void Nature_SortChunksFrontToBack(int *order, float *depth, int count)
     static const int gaps[6] = {132, 57, 23, 10, 4, 1};
     for (int g = 0; g < 6; g++)
     {
-        int gap = gaps[g];
+        const int gap = gaps[g];
         for (int i = gap; i < count; i++)
         {
-            int keyIdx = order[i];
-            float keyDepth = depth[i];
+            const int keyIdx = order[i];
+            const float keyDepth = depth[i];
             int j = i;
             while (j >= gap && depth[j - gap] > keyDepth)
             {
@@ -1617,13 +1680,15 @@ static void Nature_SortChunksFrontToBack(int *order, float *depth, int count)
 void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float time,
                         Vector2 windDirection, float windStrength)
 {
-    if (!meadow || !meadow->ready)
+    if (!meadow || !meadow->ready || meadow->chunkCount <= 0)
         return;
-    GfxQuality quality = GfxQuality_Get();
-    NatureMeadowView view = NatureParametric_View(meadow);
-    float lodScale = view.lodScale, zoomFactor = view.zoomFactor;
-    float lodDistance = view.lodDistance, drawDistance = view.drawDistance;
-    Vector4 tuftBands = view.bands;
+    const GfxQuality quality = GfxQuality_Get();
+    const NatureMeadowView view = NatureParametric_View(meadow);
+    const float lodScale = view.lodScale;
+    const float zoomFactor = view.zoomFactor;
+    float lodDistance = view.lodDistance;
+    float drawDistance = view.drawDistance;
+    const Vector4 tuftBands = view.bands;
 
     // Thu hẹp nhẹ tầm vẽ & đẩy sớm LOD trên cấu hình thấp/mobile để bảo vệ ngân sách fillrate TBDR
     if (!meadow->parametric && quality == GFX_LOW)
@@ -1636,15 +1701,22 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
     Nature_RefreshFrustumCache();
 
-    float fdx = camera.position.x - camera.target.x;
-    float fdz = camera.position.z - camera.target.z;
-    float focalDist = (!meadow->parametric && lodDistance > 0.0f) ? sqrtf(fdx * fdx + fdz * fdz) : 0.0f;
+    const float fdx = camera.position.x - camera.target.x;
+    const float fdz = camera.position.z - camera.target.z;
+    const float focalDist = (!meadow->parametric && lodDistance > 0.0f) ? sqrtf(fdx * fdx + fdz * fdz) : 0.0f;
     bool hasAnyContactShadow = false;
 
+    const NatureShadowMode shadowMode = Nature_GetShadowMode();
+    const bool realShadowActive = (quality >= GFX_LOW) && EnvShadow_IsEnabled() &&
+                                  (shadowMode != NATURE_SHADOW_PROJECTED_ONLY);
+    const bool checkContactShadows = !realShadowActive && (quality >= GFX_MED) &&
+                                     (shadowMode != NATURE_SHADOW_REAL_ONLY) &&
+                                     (meadow->shadowDistance > 0.0f);
+
     NatureParametricMeadow *ordered = meadow->parametric;
-    bool useParametricOrder = (ordered && ordered->nearFirst);
-    bool alreadyPrepared = ordered && (ordered->compact || ordered->nearFirst) &&
-                           NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
+    const bool useParametricOrder = (ordered && ordered->nearFirst);
+    const bool alreadyPrepared = ordered && (ordered->compact || ordered->nearFirst) &&
+                                 NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
 
     // Phân nhóm trực tiếp theo 3 cấp LOD (Near -> Mid -> Far) để gom trạng thái VAO/IndexBuffer
     // và vẫn đảm bảo thứ tự Front-to-Back (Early-Z) trên GPU mobile.
@@ -1658,16 +1730,18 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     float *lodDepth[3] = {localDepth[0], localDepth[1], localDepth[2]};
     int lodCounts[3] = {0, 0, 0};
 
-    if (!useParametricOrder && meadow->chunkCount > 128)
+    if (!useParametricOrder && !alreadyPrepared && meadow->chunkCount > 128)
     {
         if (meadow->chunkCount > s_lodBufCapacity)
         {
-            int *grownOrder = (int *)RL_REALLOC(s_lodBufOrder, (size_t)meadow->chunkCount * 3 * sizeof(int));
-            float *grownDepth = (float *)RL_REALLOC(s_lodBufDepth, (size_t)meadow->chunkCount * 3 * sizeof(float));
+            int *grownOrder = (int *)RL_REALLOC(s_lodBufOrder, (size_t)meadow->chunkCount * 3u * sizeof(int));
+            if (grownOrder)
+                s_lodBufOrder = grownOrder;
+            float *grownDepth = (float *)RL_REALLOC(s_lodBufDepth, (size_t)meadow->chunkCount * 3u * sizeof(float));
+            if (grownDepth)
+                s_lodBufDepth = grownDepth;
             if (!grownOrder || !grownDepth)
                 return;
-            s_lodBufOrder = grownOrder;
-            s_lodBufDepth = grownDepth;
             s_lodBufCapacity = meadow->chunkCount;
         }
         for (int b = 0; b < 3; b++)
@@ -1677,38 +1751,47 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         }
     }
 
-    float baseFarDist = focalDist + lodDistance * lodScale * zoomFactor;
-    float baseMidDist = (meadow->midLodDistance > 0.0f)
-                            ? (focalDist + meadow->midLodDistance * lodScale * zoomFactor)
-                            : 0.0f;
-    float hysteresis = quality >= GFX_HIGH ? 1.1f : 1.8f;
+    const float baseFarDist = focalDist + lodDistance * lodScale * zoomFactor;
+    const float baseMidDist = (meadow->midLodDistance > 0.0f)
+                                  ? (focalDist + meadow->midLodDistance * lodScale * zoomFactor)
+                                  : 0.0f;
+    const float hysteresis = (quality >= GFX_HIGH) ? 1.1f : 1.8f;
 
     if (alreadyPrepared)
     {
         s_natureRenderStats.meadowChunksTested += meadow->chunkCount;
         s_natureRenderStats.meadowChunksVisible += ordered->drawCount;
-        for (int i = 0; i < meadow->chunkCount; i++)
+        if (checkContactShadows)
         {
-            if (meadow->chunks[i].visibleThisFrame && meadow->chunks[i].shadowReady)
+            for (int i = 0; i < meadow->chunkCount; i++)
             {
-                hasAnyContactShadow = true;
-                break;
+                if (meadow->chunks[i].visibleThisFrame && meadow->chunks[i].shadowReady)
+                {
+                    hasAnyContactShadow = true;
+                    break;
+                }
             }
         }
     }
     else
     {
+        const float camX = camera.position.x;
+        const float camY = camera.position.y;
+        const float camZ = camera.position.z;
         for (int i = 0; i < meadow->chunkCount; i++)
         {
             MapMeadowChunk *chunk = &meadow->chunks[i];
             chunk->visibleThisFrame = false;
             s_natureRenderStats.meadowChunksTested++;
-            Vector3 center = Vector3Add(chunk->center, worldOffset);
+            const Vector3 center = {
+                chunk->center.x + worldOffset.x,
+                chunk->center.y + worldOffset.y,
+                chunk->center.z + worldOffset.z};
 
-            float dx = camera.position.x - center.x;
-            float dz = camera.position.z - center.z;
-            float distanceSqXZ = dx * dx + dz * dz;
-            float maxDrawDist = drawDistance + chunk->radius;
+            const float dx = camX - center.x;
+            const float dz = camZ - center.z;
+            const float distanceSqXZ = dx * dx + dz * dz;
+            const float maxDrawDist = drawDistance + chunk->radius;
             if (drawDistance > 0.0f && distanceSqXZ > maxDrawDist * maxDrawDist)
             {
                 s_natureRenderStats.meadowDistanceCulled++;
@@ -1722,22 +1805,22 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
             s_natureRenderStats.meadowChunksVisible++;
             chunk->visibleThisFrame = true;
-            if (chunk->shadowReady)
+            if (checkContactShadows && chunk->shadowReady)
                 hasAnyContactShadow = true;
 
-            float dy = camera.position.y - center.y;
-            float distSq3D = distanceSqXZ + dy * dy;
+            const float dy = camY - center.y;
+            const float distSq3D = distanceSqXZ + dy * dy;
 
             if (!meadow->parametric)
             {
                 if (lodDistance > 0.0f)
                 {
-                    float hSeed = chunk->center.x * 0.1031f + chunk->center.z * 0.3183f;
-                    float spatialHash = hSeed - floorf(hSeed) - 0.5f;
-                    float farThreshold = baseFarDist + spatialHash * 4.0f;
-                    float midThreshold = (baseMidDist > 0.0f && chunk->midReady)
-                                             ? (baseMidDist + spatialHash * 2.5f)
-                                             : 0.0f;
+                    const float hSeed = chunk->center.x * 0.1031f + chunk->center.z * 0.3183f;
+                    const float spatialHash = hSeed - floorf(hSeed) - 0.5f;
+                    const float farThreshold = baseFarDist + spatialHash * 4.0f;
+                    const float midThreshold = (baseMidDist > 0.0f && chunk->midReady)
+                                                   ? (baseMidDist + spatialHash * 2.5f)
+                                                   : 0.0f;
 
                     if (midThreshold > 0.0f)
                     {
@@ -1787,9 +1870,9 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
             if (!useParametricOrder)
             {
-                int bucket = meadow->parametric ? 0
-                                                : ((chunk->lodLevel == 2) ? 2 : ((chunk->lodLevel == 1 && chunk->midReady) ? 1 : 0));
-                int slot = lodCounts[bucket]++;
+                const int bucket = meadow->parametric ? 0
+                                                      : ((chunk->lodLevel == 2) ? 2 : ((chunk->lodLevel == 1 && chunk->midReady) ? 1 : 0));
+                const int slot = lodCounts[bucket]++;
                 lodOrder[bucket][slot] = i;
                 lodDepth[bucket][slot] = distSq3D;
             }
@@ -1802,43 +1885,70 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         }
 
         if (ordered && (ordered->compact || ordered->nearFirst))
-        {
             NatureParametric_PrepareVisible(meadow, worldOffset, tuftBands);
-        }
     }
 
-    // Tính ma trận dịch chuyển thế giới 1 lần thay vì nhân ma trận mỗi chunk trong DrawModel
-    Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+    const bool compactNow = ordered && ordered->compact &&
+                            NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
+    const bool bandBatched = ordered && compactNow && ordered->canonical;
 
-    NatureShadowMode shadowMode = Nature_GetShadowMode();
-    bool realShadowActive = quality >= GFX_LOW && EnvShadow_IsEnabled() &&
-                            shadowMode != NATURE_SHADOW_PROJECTED_ONLY;
-    bool useProjectedShadows = !realShadowActive && hasAnyContactShadow && quality >= GFX_MED &&
-                               shadowMode != NATURE_SHADOW_REAL_ONLY;
-    if (useProjectedShadows && meadow->shadowDistance > 0.0f)
+    // Early-out before any shader bind, uniform upload, or GL/Vulkan state switch if nothing is visible.
+    const bool hasMainDraws = bandBatched
+                                  ? ((ordered->bandCount[0] + ordered->bandCount[1] + ordered->bandCount[2]) > 0)
+                                  : (meadow->parametric
+                                         ? ((useParametricOrder ? ordered->drawCount : lodCounts[0]) > 0)
+                                         : ((lodCounts[0] + lodCounts[1] + lodCounts[2]) > 0));
+    if (!hasMainDraws && !hasAnyContactShadow)
+        return;
+
+    const Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+
+    if (checkContactShadows && hasAnyContactShadow)
     {
-        float shadowScale = quality >= GFX_HIGH ? 1.0f : 0.76f;
-        float shadowDistance = meadow->shadowDistance * shadowScale;
+        const float shadowScale = (quality >= GFX_HIGH) ? 1.0f : 0.76f;
+        const float shadowDistance = meadow->shadowDistance * shadowScale;
         Shader shadowShader = FlowerShadow_GetShader();
-        BeginShaderMode(shadowShader);
-        Nature_UpdateProjectedShadowShader(shadowShader, realShadowActive);
-        EndShaderMode();
-        rlDisableDepthMask();
-        BeginBlendMode(BLEND_MULTIPLIED);
-        if (!useParametricOrder)
+        if (shadowShader.id != 0)
         {
-            for (int b = 0; b < 3; b++)
+            BeginShaderMode(shadowShader);
+            Nature_UpdateProjectedShadowShader(shadowShader, realShadowActive);
+            EndShaderMode();
+            rlDisableDepthMask();
+            BeginBlendMode(BLEND_MULTIPLIED);
+            if (!useParametricOrder && !alreadyPrepared)
             {
-                for (int k = 0; k < lodCounts[b]; k++)
+                for (int b = 0; b < 3; b++)
                 {
-                    int i = lodOrder[b][k];
-                    MapMeadowChunk *chunk = &meadow->chunks[i];
-                    if (!chunk->shadowReady)
+                    for (int k = 0; k < lodCounts[b]; k++)
+                    {
+                        const int i = lodOrder[b][k];
+                        const MapMeadowChunk *chunk = &meadow->chunks[i];
+                        if (!chunk->shadowReady)
+                            continue;
+                        const float dx = camera.position.x - (chunk->center.x + worldOffset.x);
+                        const float dz = camera.position.z - (chunk->center.z + worldOffset.z);
+                        const float maxShadowDist = shadowDistance + chunk->radius;
+                        if (dx * dx + dz * dz > maxShadowDist * maxShadowDist)
+                        {
+                            s_natureRenderStats.meadowShadowDistanceCulled++;
+                            continue;
+                        }
+                        for (int m = 0; m < chunk->shadowModel.meshCount; m++)
+                            DrawMesh(chunk->shadowModel.meshes[m], chunk->shadowModel.materials[chunk->shadowModel.meshMaterial[m]], worldTransform);
+                        s_natureRenderStats.meadowShadowDraws++;
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < meadow->chunkCount; i++)
+                {
+                    const MapMeadowChunk *chunk = &meadow->chunks[i];
+                    if (!chunk->visibleThisFrame || !chunk->shadowReady)
                         continue;
-                    Vector3 center = Vector3Add(chunk->center, worldOffset);
-                    float dx = camera.position.x - center.x;
-                    float dz = camera.position.z - center.z;
-                    float maxShadowDist = shadowDistance + chunk->radius;
+                    const float dx = camera.position.x - (chunk->center.x + worldOffset.x);
+                    const float dz = camera.position.z - (chunk->center.z + worldOffset.z);
+                    const float maxShadowDist = shadowDistance + chunk->radius;
                     if (dx * dx + dz * dz > maxShadowDist * maxShadowDist)
                     {
                         s_natureRenderStats.meadowShadowDistanceCulled++;
@@ -1849,37 +1959,19 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                     s_natureRenderStats.meadowShadowDraws++;
                 }
             }
+            EndBlendMode();
+            rlEnableDepthMask();
         }
-        else
-        {
-            for (int i = 0; i < meadow->chunkCount; i++)
-            {
-                MapMeadowChunk *chunk = &meadow->chunks[i];
-                if (!chunk->visibleThisFrame || !chunk->shadowReady)
-                    continue;
-                Vector3 center = Vector3Add(chunk->center, worldOffset);
-                float dx = camera.position.x - center.x;
-                float dz = camera.position.z - center.z;
-                float maxShadowDist = shadowDistance + chunk->radius;
-                if (dx * dx + dz * dz > maxShadowDist * maxShadowDist)
-                {
-                    s_natureRenderStats.meadowShadowDistanceCulled++;
-                    continue;
-                }
-                for (int m = 0; m < chunk->shadowModel.meshCount; m++)
-                    DrawMesh(chunk->shadowModel.meshes[m], chunk->shadowModel.materials[chunk->shadowModel.meshMaterial[m]], worldTransform);
-                s_natureRenderStats.meadowShadowDraws++;
-            }
-        }
-        EndBlendMode();
-        rlEnableDepthMask();
     }
 
-    bool compactNow = ordered && ordered->compact &&
-                      NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
+    if (!hasMainDraws)
+        return;
 
     Shader shader = meadow->parametric ? NatureParametric_Shader(false)
                                        : Nature_GetShader(meadow->textured);
+    if (shader.id == 0)
+        return;
+
     Nature_BeginWindReceiverShader(shader);
     Nature_UpdateShader(shader, time, windDirection, windStrength,
                         meadow->textured, meadow->alphaCutoff,
@@ -1889,7 +1981,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         NatureParametric_BindReceivers(shader, false);
         SetShaderValue(shader, s_natureTuftLodBandsLoc, &tuftBands, SHADER_UNIFORM_VEC4);
         SetShaderValue(shader, s_natureTuftLodCameraLoc, &camera.position, SHADER_UNIFORM_VEC3);
-        Vector2 fadeRange = {view.drawDistance * 0.66f, view.drawDistance};
+        const Vector2 fadeRange = {view.drawDistance * 0.66f, view.drawDistance};
         SetShaderValue(shader, s_natureTuftFadeRangeLoc, &fadeRange, SHADER_UNIFORM_VEC2);
     }
     if (!meadow->textured)
@@ -1901,7 +1993,6 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     }
     rlDisableBackfaceCulling();
 
-    bool bandBatched = ordered && compactNow && ordered->canonical;
     if (bandBatched)
     {
         for (int lod = 0; lod < 3; lod++)
@@ -1919,20 +2010,20 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     }
     else if (meadow->parametric)
     {
-        int drawCount = useParametricOrder ? ordered->drawCount : lodCounts[0];
+        const int drawCount = useParametricOrder ? ordered->drawCount : lodCounts[0];
         const int *drawOrder = useParametricOrder ? ordered->drawOrder : lodOrder[0];
-        bool hasPrecomputedDepth = !useParametricOrder;
+        const bool hasPrecomputedDepth = !useParametricOrder;
         NatureParametricMeadow *data = meadow->parametric;
 
         for (int draw = 0; draw < drawCount; draw++)
         {
-            int i = drawOrder[draw];
-            MapMeadowChunk *chunk = &meadow->chunks[i];
+            const int i = drawOrder[draw];
+            const MapMeadowChunk *chunk = &meadow->chunks[i];
             if (!chunk->visibleThisFrame)
                 continue;
-            float d = hasPrecomputedDepth ? sqrtf(lodDepth[0][draw]) : data->chunkDistCache[i];
-            float minDistance = fmaxf(0.0f, d - chunk->radius);
-            float maxDistance = d + chunk->radius;
+            const float d = hasPrecomputedDepth ? sqrtf(lodDepth[0][draw]) : data->chunkDistCache[i];
+            const float minDistance = fmaxf(0.0f, d - chunk->radius);
+            const float maxDistance = d + chunk->radius;
             for (int lod = 0; lod < 3; lod++)
             {
                 if (!NatureParametric_LodIntersectsSphere(lod, minDistance, maxDistance, tuftBands))
@@ -1984,25 +2075,89 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffset,
                                      float time, Vector2 windDirection, float windStrength)
 {
-    GfxQuality quality = GfxQuality_Get();
+    const GfxQuality quality = GfxQuality_Get();
 #ifdef __ANDROID__
     const GfxQuality minShadowTier = GFX_HIGH;
 #else
     const GfxQuality minShadowTier = GFX_MED;
 #endif
-    if (!meadow || !meadow->ready || quality < minShadowTier ||
+    if (!meadow || !meadow->ready || meadow->chunkCount <= 0 || quality < minShadowTier ||
         meadow->shadowDistance <= 0.0f ||
         Nature_GetShadowMode() == NATURE_SHADOW_PROJECTED_ONLY ||
         !Nature_ShadowCasterTypeEnabled(false))
         return;
 
-    Vector3 sunDir = Nature_FastNormalize(Environment_GetSunDirection());
+    const Vector3 sunDir = Nature_FastNormalize(Environment_GetSunDirection());
     if (fabsf(sunDir.y) > 0.98f)
         return;
 
     Nature_RefreshFrustumCache();
 
+    const Vector3 shadowFocus = EnvShadow_GetFocus();
+    const float halfExtent = EnvShadow_GetHalfExtent();
+    const float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
+    const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.62f;
+    const float sweepPad = (quality >= GFX_HIGH) ? 3.2f : 2.2f;
+    const float maxDist = fminf(meadow->shadowDistance * qualityDistScale + 4.0f, halfExtent + 4.0f);
+    const bool filterActive = Nature_ShadowCasterFilterActive();
+    const Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
+
+    // Cull first so empty shadow passes skip shader bind, uniform uploads, and state changes.
+    static int *s_shadowChunkBuf = NULL;
+    static int s_shadowChunkCap = 0;
+    int localShadowIdx[128];
+    int *shadowIdx = localShadowIdx;
+    if (meadow->chunkCount > 128)
+    {
+        if (meadow->chunkCount > s_shadowChunkCap)
+        {
+            int *grown = (int *)RL_REALLOC(s_shadowChunkBuf, (size_t)meadow->chunkCount * sizeof(int));
+            if (!grown)
+                return;
+            s_shadowChunkBuf = grown;
+            s_shadowChunkCap = meadow->chunkCount;
+        }
+        shadowIdx = s_shadowChunkBuf;
+    }
+
+    int shadowCount = 0;
+    for (int i = 0; i < meadow->chunkCount; i++)
+    {
+        const MapMeadowChunk *chunk = &meadow->chunks[i];
+        if (!chunk->realShadowReady)
+            continue;
+        const Vector3 center = {
+            chunk->center.x + worldOffset.x,
+            chunk->center.y + worldOffset.y,
+            chunk->center.z + worldOffset.z};
+        const float dx = center.x - shadowFocus.x;
+        const float dz = center.z - shadowFocus.z;
+        const float distSq = dx * dx + dz * dz;
+        const float limit = fminf(maxDist + chunk->radius * 0.35f, halfExtent + 2.0f);
+        if (distSq > limit * limit)
+            continue;
+        const Vector3 sweptCenter = {
+            center.x + shadowSweepOffset.x,
+            center.y + shadowSweepOffset.y,
+            center.z + shadowSweepOffset.z};
+        if (!Nature_IsChunkVisibleFast(sweptCenter, chunk->radius + sweepPad))
+            continue;
+        if (!filterActive)
+        {
+            const float covLimit = groundRadius + chunk->radius * 1.12f + 2.0f;
+            if (distSq > covLimit * covLimit)
+                continue;
+        }
+        shadowIdx[shadowCount++] = i;
+    }
+
+    if (shadowCount <= 0)
+        return;
+
     Shader shader = meadow->parametric ? NatureParametric_Shader(true) : NatureShadow_GetShader();
+    if (shader.id == 0)
+        return;
+
     Nature_BeginWindReceiverShader(shader);
     Nature_UpdateShadowShader(shader, time, windDirection, windStrength,
                               meadow->textured, meadow->alphaCutoff,
@@ -2011,49 +2166,22 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
         NatureParametric_BindReceivers(shader, true);
     rlDisableBackfaceCulling();
 
-    Vector3 shadowFocus = EnvShadow_GetFocus();
-    float halfExtent = EnvShadow_GetHalfExtent();
-    float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
-    // Mobile/Medium: thu gọn bán kính đổ bóng động của cỏ để tránh quá tải tile binning & shadow overdraw
-    float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.62f;
-    float sweepPad = (quality >= GFX_HIGH) ? 3.2f : 2.2f;
-    float maxDist = fminf(meadow->shadowDistance * qualityDistScale + 4.0f, halfExtent + 4.0f);
-    bool filterActive = Nature_ShadowCasterFilterActive();
-    Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
-    Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
-
-    for (int i = 0; i < meadow->chunkCount; i++)
+    const Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
+    for (int k = 0; k < shadowCount; k++)
     {
-        MapMeadowChunk *chunk = &meadow->chunks[i];
-        if (!chunk->realShadowReady)
-            continue;
-        Vector3 center = Vector3Add(chunk->center, worldOffset);
-        float dx = center.x - shadowFocus.x;
-        float dz = center.z - shadowFocus.z;
-        float distSq = dx * dx + dz * dz;
-        float limit = fminf(maxDist + chunk->radius * 0.35f, halfExtent + 2.0f);
-        if (distSq > limit * limit)
-            continue;
-        Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
-        if (!Nature_IsChunkVisibleFast(sweptCenter, chunk->radius + sweepPad))
-            continue;
-        if (!filterActive)
-        {
-            float covLimit = groundRadius + chunk->radius * 1.12f + 2.0f;
-            if (distSq > covLimit * covLimit)
-                continue;
-        }
+        const int i = shadowIdx[k];
         if (meadow->parametric)
         {
             NatureParametric_DrawChunk(meadow, i, 3, shader, worldOffset, false);
             s_natureRenderStats.meadowShadowDraws++;
             continue;
         }
-        const Model *sm = &chunk->realShadowModel;
+        const Model *sm = &meadow->chunks[i].realShadowModel;
         for (int sub = 0; sub < sm->meshCount; sub++)
             DrawMesh(sm->meshes[sub], sm->materials[sm->meshMaterial[sub]], worldTransform);
         s_natureRenderStats.meadowShadowDraws++;
     }
+
     if (meadow->parametric)
         NatureParametric_EndReceivers();
     Nature_EndWindReceiverShader();
@@ -2067,7 +2195,8 @@ void MapProp_UnloadMeadow(MapMeadowSurface *meadow)
     if (meadow->parametric)
     {
         NatureParametric_Destroy(meadow);
-        MemFree(meadow->chunks);
+        if (meadow->chunks)
+            MemFree(meadow->chunks);
         memset(meadow, 0, sizeof(*meadow));
         return;
     }
@@ -2082,7 +2211,8 @@ void MapProp_UnloadMeadow(MapMeadowSurface *meadow)
         if (meadow->chunks[i].realShadowReady)
             UnloadModel(meadow->chunks[i].realShadowModel);
     }
-    MemFree(meadow->chunks);
+    if (meadow->chunks)
+        MemFree(meadow->chunks);
     meadow->chunks = NULL;
     meadow->chunkCount = 0;
     meadow->shadowDistance = 0.0f;
