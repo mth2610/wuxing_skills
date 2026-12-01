@@ -7,6 +7,10 @@
 #include <math.h>
 #include <stdio.h>
 #include "raylib.h"
+typedef struct Camera3D { Vector3 position, target, up; float fovy; int projection; } Camera3D;
+#define LOG_INFO 3
+#define LOG_WARNING 4
+#define TraceLog(...) ((void)0)
 #include "environment/wind/wind_system.h"
 
 static WindMacroConfig testWind;
@@ -29,6 +33,12 @@ static void SetTextureWrap(Texture2D texture, int wrap) { (void)texture; (void)w
 static unsigned int locationQueries;
 static int GetShaderLocation(Shader shader, const char *name) { (void)shader; (void)name; locationQueries++; return 0; }
 static void SetShaderValue(Shader shader, int location, const void *value, int type) { (void)shader; (void)location; (void)value; (void)type; }
+static Vector3 Vector3Add(Vector3 a, Vector3 b) { return (Vector3){a.x+b.x,a.y+b.y,a.z+b.z}; }
+static Vector3 Vector3Scale(Vector3 a, float s) { return (Vector3){a.x*s,a.y*s,a.z*s}; }
+static float Vector3DotProduct(Vector3 a, Vector3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+static Vector3 Vector3CrossProduct(Vector3 a, Vector3 b) {
+    return (Vector3){a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x};
+}
 static Vector3 Vector3Normalize(Vector3 v) {
     float length = sqrtf(v.x*v.x + v.y*v.y + v.z*v.z);
     if (length > 0) { v.x /= length; v.y /= length; v.z /= length; }
@@ -36,6 +46,28 @@ static Vector3 Vector3Normalize(Vector3 v) {
 }
 static Vector3 Vector3Lerp(Vector3 a, Vector3 b, float t) {
     return (Vector3){ a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t, a.z + (b.z-a.z)*t };
+}
+static float Vector3Length(Vector3 v) {
+    return sqrtf(v.x*v.x + v.y*v.y + v.z*v.z);
+}
+static float Vector3DistanceSqr(Vector3 a, Vector3 b) {
+    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return dx*dx + dy*dy + dz*dz;
+}
+void Weather_Init(void) {}
+void Weather_Update(float dt) { (void)dt; }
+Vector3 Wind_EvaluateBackgroundVelocity(Vector3 pos, float time) {
+    (void)pos; (void)time; return (Vector3){0};
+}
+#include "core/motion/motion_fields.h"
+void MotionFields_SampleSpatialBodyAtOffset(Vector3 p, Vector3 v, const BodyPhysicalProperties *b,
+    const MediumProperties *m, const ReceiverConstraints *c, float dt, float offset,
+    unsigned int mask, MotionReceiver *r, FieldSample *out) {
+    (void)p;(void)v;(void)b;(void)m;(void)c;(void)dt;(void)offset;(void)mask;(void)r;
+    if (out) *out = (FieldSample){0};
+}
+int MotionFields_CollectFogCarvers(MotionFogCarverDesc *outCarvers, int maxCount) {
+    (void)outCarvers; (void)maxCount; return 0;
 }
 float MapManager_GetGroundHeightAt(float x, float z) { (void)x; (void)z; return 0; }
 bool MapManager_GetWaterInfoAt(float x, float z, float *surface, float *depth) {

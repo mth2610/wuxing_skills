@@ -1,6 +1,7 @@
 #version 330
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
+#include "maps/toolkit/shaders/seismic_displacement.glsl"
 
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -64,6 +65,14 @@ void main()
         instPos.y + lp.y,
         instPos.z - lp.x * s + lp.z * c
     );
+
+    vec2 seismicSlope;
+    float seismicY = EvaluateSeismicDisplacement(instPos.xz, seismicSlope);
+    if (abs(seismicY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8) {
+        world.y += seismicY;
+        vec2 clampedSlope = clamp(seismicSlope, vec2(-0.45), vec2(0.45));
+        world.xz -= clampedSlope * (lp.y * 0.65);
+    }
 
     float compliance = vertexColor.a;
     if (isFoliage && dryness > 0.05) {

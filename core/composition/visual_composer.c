@@ -117,9 +117,8 @@ void VFX_Compose_PrewarmCombat(void)
 
 Shader VFX_Compose_GetShockRingShader(void) { return s_shockShader.shader; }
 
-void VFX_Compose_Update(float dt)
+void VFX_Compose_UpdateProducers(float dt)
 {
-    MotionFields_Update(dt);
     (void)dt;
 // @gen:archetype_update begin
     VC_MeshParticleEmitter_Update(dt);
@@ -145,7 +144,7 @@ void VFX_Compose_Update(float dt)
     // between the markers from the archetype scan, so a hand-written call in
     // there is deleted by the next sync.
     // `dt` is already post-TimeFX_Apply, the scaled clock sequences run on;
-    // VFX_Sequence_Update takes the raw one itself for `unscaled` beats.
+    // VFX_Sequence_Update takes the unscaled sim clock itself for `unscaled` beats.
     VFX_Sequence_Update(dt);
     VC_RefParticles_Update(dt);   /* calibration target — vc_ref_particle.inl */
     VC_GuidedMotion_Update(dt);
@@ -188,10 +187,19 @@ void VFX_Compose_Update(float dt)
         VFX_ComposeLiquidBench(benchOrigin, 1.6f, 1.0f);
         LiquidBench_Update(dt);
     }
-    /* Choreography can update parent frames after field ages advance. Refresh
-     * bindings without advancing clocks before component GPU snapshots. */
-    MotionFields_RefreshFrames();
+}
+
+void VFX_Compose_UpdateConsumers(float dt)
+{
     VFX_FoliageSystem_Update(dt, NULL);
+}
+
+void VFX_Compose_Update(float dt)
+{
+    VFX_Compose_UpdateProducers(dt);
+    MotionFields_Update(dt);
+    MotionFields_RefreshFrames();
+    VFX_Compose_UpdateConsumers(dt);
 }
 
 void VFX_Compose_Draw3D(Camera3D cam)

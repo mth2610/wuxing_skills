@@ -568,7 +568,7 @@ void InitPhuQuocMap(void)
 
     AtmosphereProfile atmos = kPhuQuocToD[2].atmosphere;
     atmos.enabled = false;
-    Environment_SetAtmosphereProfile(&atmos);
+    if (!Environment_IsNightMode()) Environment_SetAtmosphereProfile(&atmos);
     VolumetricFog_SetGodRayIntensity(1.05f);
     VolumetricFog_SetDistantCoverage(0.55f);
     s_prevAtmoMode = Atmosphere_GetMode();

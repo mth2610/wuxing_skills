@@ -1614,6 +1614,21 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
         SetShaderValue(shader, s_waterLocLightColor, &s_waterCachedSunRgb, SHADER_UNIFORM_VEC3);
     if (s_waterLocAmbientColor >= 0)
         SetShaderValue(shader, s_waterLocAmbientColor, &s_waterCachedAmbientRgb, SHADER_UNIFORM_VEC3);
+    if (s_waterLocHazeColor >= 0)
+    {
+        AtmosphereProfile waterAtmos = Environment_GetAtmosphereProfile();
+        Vector3 hazeRgb = {
+            waterAtmos.color.r / 255.0f,
+            waterAtmos.color.g / 255.0f,
+            waterAtmos.color.b / 255.0f
+        };
+        SetShaderValue(shader, s_waterLocHazeColor, &hazeRgb, SHADER_UNIFORM_VEC3);
+    }
+    if (s_waterLocNightFactor >= 0)
+    {
+        float nightFactor = Environment_GetNightFactor();
+        SetShaderValue(shader, s_waterLocNightFactor, &nightFactor, SHADER_UNIFORM_FLOAT);
+    }
     if (s_waterLocViewPos >= 0)
         SetShaderValue(shader, s_waterLocViewPos, &camera.position, SHADER_UNIFORM_VEC3);
     if (s_waterLocModelPos >= 0)
@@ -2185,6 +2200,88 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
         water->waveFootstepTimer = 0.0f;
     }
 
+    // 2b. P4.2 Martial-arts MotionFields -> Water SWE coupling (coarse 6x6 overlap probe, zero cost when idle)
+    bool motionWaterActive = false;
+    if (water->waterDepth && water->velU && water->velV)
+    {
+        Vector3 mLo = {0}, mHi = {0};
+        if (MotionFields_GetAnchoredBounds(MOTION_RECEIVER_WATER | MOTION_RECEIVER_FOLIAGE, &mLo, &mHi))
+        {
+            const float halfX = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridRadius : water->config.radiusX;
+            const float halfZ = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridRadius : water->config.radiusZ;
+            const Vector3 center = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridCenter : water->config.center;
+            const float gMinX = center.x - halfX, gMaxX = center.x + halfX;
+            const float gMinZ = center.z - halfZ, gMaxZ = center.z + halfZ;
+            const float oMinX = fmaxf(gMinX, mLo.x), oMaxX = fminf(gMaxX, mHi.x);
+            const float oMinZ = fmaxf(gMinZ, mLo.z), oMaxZ = fminf(gMaxZ, mHi.z);
+            if (oMaxX > oMinX && oMaxZ > oMinZ && halfX > 0.05f && halfZ > 0.05f)
+            {
+                const BodyPhysicalProperties waterBody = {.massKg = 1.0f, .immersionFraction = 1.0f};
+                const ReceiverConstraints waterConstraints = {.mode = RECEIVER_FREE, .permittedAxes = {1, 1, 1}};
+                const float inv2HalfX = 1.0f / (2.0f * halfX);
+                const float inv2HalfZ = 1.0f / (2.0f * halfZ);
+                float peakMagSq = 0.0f;
+                Vector3 peakPos = {0};
+                const int kProbes = 6;
+                for (int pz = 0; pz < kProbes; pz++)
+                {
+                    const float wz = oMinZ + (oMaxZ - oMinZ) * (((float)pz + 0.5f) / (float)kProbes);
+                    int cz = (int)((wz - gMinZ) * inv2HalfZ * (float)(n - 1) + 0.5f);
+                    if (cz < 1 || cz >= n - 1) continue;
+                    for (int px = 0; px < kProbes; px++)
+                    {
+                        const float wx = oMinX + (oMaxX - oMinX) * (((float)px + 0.5f) / (float)kProbes);
+                        int cx = (int)((wx - gMinX) * inv2HalfX * (float)(n - 1) + 0.5f);
+                        if (cx < 1 || cx >= n - 1) continue;
+                        const int idx = cz * n + cx;
+                        if (water->waterDepth[idx] <= 0.02f) continue;
+
+                        const Vector3 probePos = {wx, center.y, wz};
+                        const MediumProperties med = {
+                            .densityKgM3 = 1.225f,
+                            .velocityMps = Wind_EvaluateBackgroundVelocity(probePos, (float)TimeFX_Elapsed())
+                        };
+                        FieldSample sample = {0};
+                        MotionFields_SampleBody(probePos, (Vector3){0}, &waterBody, &med, &waterConstraints,
+                                                dt, MOTION_RECEIVER_WATER | MOTION_RECEIVER_FOLIAGE, NULL, &sample);
+                        const float ax = sample.accelerationMps2.x + sample.forceNewtons.x;
+                        const float ay = sample.accelerationMps2.y + sample.forceNewtons.y;
+                        const float az = sample.accelerationMps2.z + sample.forceNewtons.z;
+                        const float airX = sample.mediumWeight > 0.0f ? (sample.mediumVelocityMps.x - med.velocityMps.x) : 0.0f;
+                        const float airZ = sample.mediumWeight > 0.0f ? (sample.mediumVelocityMps.z - med.velocityMps.z) : 0.0f;
+                        const float pushX = ax * 0.08f + airX * 0.12f;
+                        const float pushZ = az * 0.08f + airZ * 0.12f;
+                        const float magSq = pushX * pushX + pushZ * pushZ + ay * ay * 0.0064f;
+                        if (!isfinite(magSq) || magSq < 1e-4f) continue;
+
+                        motionWaterActive = true;
+                        const float dvx = fmaxf(-1.2f, fminf(1.2f, pushX * dt * 4.0f));
+                        const float dvz = fmaxf(-1.2f, fminf(1.2f, pushZ * dt * 4.0f));
+                        const float dh = fmaxf(-0.04f, fminf(0.04f, (ay * 0.008f - sqrtf(magSq) * 0.012f) * dt * 6.0f));
+                        water->velU[idx] = fmaxf(-3.5f, fminf(3.5f, water->velU[idx] + dvx));
+                        water->velV[idx] = fmaxf(-3.5f, fminf(3.5f, water->velV[idx] + dvz));
+                        water->waterDepth[idx] = fmaxf(0.01f, water->waterDepth[idx] + dh);
+                        if (magSq > peakMagSq)
+                        {
+                            peakMagSq = magSq;
+                            peakPos = probePos;
+                        }
+                    }
+                }
+                if (peakMagSq > 0.25f)
+                {
+                    static double s_lastMotionRippleTime = -10.0;
+                    const double nowSim = TimeFX_Elapsed();
+                    if (nowSim - s_lastMotionRippleTime >= 0.25)
+                    {
+                        s_lastMotionRippleTime = nowSim;
+                        MapProp_AddWaterRipple(water, peakPos, 3.0f, fminf(1.0f, sqrtf(peakMagSq) * 0.35f));
+                    }
+                }
+            }
+        }
+    }
+
     // 3. Saint-Venant Shallow Water Equations (SWE) Virtual Pipe Solver
     if (!water->waveFieldTex.id || !water->waterDepth || !water->fluxL)
         return;
@@ -2224,7 +2321,7 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     const float stepFric = step * 9.81f * water->manning * water->manning;
     const bool hydroActive = hydro && (rainVis > 0.01f || runoff > 0.01f);
 
-    if (interactorActive || hydroActive)
+    if (interactorActive || hydroActive || motionWaterActive)
     {
         if (water->waveStepRemainder < 0.0f)
             water->waveStepRemainder = 0.0f;

@@ -49,6 +49,11 @@ void Weather_Init(void)
     s_snowVisible = 0.0f;
 }
 
+void Weather_ResetImmediate(void)
+{
+    Weather_Init();
+}
+
 void Weather_Update(float dt)
 {
     if (dt <= 0.0f || !isfinite(dt))

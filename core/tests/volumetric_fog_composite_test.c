@@ -29,7 +29,7 @@ int main(void) {
     CHECK(Weight(1, 0, 1.0, 2.0) > 0.0, "nearby depths retain smooth support");
     CHECK(Weight(0, 0, 0.0, 0.0) == 1.0, "center sample prevents an empty denominator");
     CHECK(Weight(1, 1, 1.0, 0.5) == 0.0, "configured depth threshold controls rejection");
-    FILE *f = fopen("core/volumetric/shaders/volumetric_composite.fs", "rb");
+    FILE *f = fopen("environment/volumetric/shaders/volumetric_composite.fs", "rb");
     CHECK(f != NULL, "composite shader is readable");
     if (f) {
         char source[8000];

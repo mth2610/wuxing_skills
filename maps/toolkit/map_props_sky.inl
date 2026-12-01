@@ -93,7 +93,7 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
         }
         if (s_nightLoc >= 0)
         {
-            float nf = Environment_IsNightMode() ? 1.0f : 0.0f;
+            float nf = Environment_GetNightFactor();
             SetShaderValue(sky->shader, s_nightLoc, &nf, SHADER_UNIFORM_FLOAT);
         }
     }

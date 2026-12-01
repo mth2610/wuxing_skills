@@ -21,7 +21,7 @@ static void CheckSource(const char *path, const char *const *needles, int count)
     FILE *file = fopen(path, "rb");
     CHECK(file != NULL, "lighting source readable");
     if (!file) return;
-    char source[32768] = {0};
+    char source[65536] = {0};
     fread(source, 1, sizeof(source)-1, file);
     CHECK(fgetc(file) == EOF, "lighting wiring guard reads the complete source");
     fclose(file);
@@ -61,13 +61,13 @@ int main(void) {
     CHECK(0.70 * blocker * Phase(0, 0.75) == 0 && 0.70 * clear * Phase(0, 0.75) > 0,
           "authored intensity preserves illumination only on unblocked paths");
     /* Mirrors and wiring guards cannot certify GPU texture coordinates or visibility. */
-    const char *shader[] = {"texture(shadowMap, proj.xy).r", "proj.z <= shadowDepth + 0.0015",
-        "shadow = min(shadow, SampleShadowLS(u_staticShadowMap, staticPosLS))",
-        "u_sunColor * (directLight * miePhase)", "shadow * u_godRayIntensity",
-        "4.0 * 3.14159265 * pow", "u_staticLightVP * vec4(rayDir, 0.0)"};
-    CheckSource("core/volumetric/shaders/volumetric_fog.fs", shader, 7);
+    const char *shader[] = {"textureLod(shadowMap, proj.xy, 0.0).r", "proj.z <= shadowDepth + 0.0015",
+        "SampleShadowLS(u_staticShadowMap",
+        "u_sunColor*(u_godRayIntensity*miePhase)", "sunlight * shadow",
+        "4.0 * 3.14159265", "u_staticLightVP * vec4(rayDir, 0.0)"};
+    CheckSource("environment/volumetric/shaders/volumetric_fog.fs", shader, 7);
     const char *host[] = {"EnvShadow_HasStaticCache()", "EnvShadow_IsEnabled()", "EnvShadow_GetStaticShadowMap()"};
-    CheckSource("core/volumetric/volumetric_fog.c", host, 3);
+    CheckSource("environment/volumetric/volumetric_fog.c", host, 3);
     if (failures) return 1;
     puts("PASS: normalized Mie scattering and actual two-layer shadow illumination");
     return 0;

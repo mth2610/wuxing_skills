@@ -267,10 +267,7 @@ void Sandbox_FacePlayerToward(const PlayerEntity* player, Vector3 worldPos) {
 void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelState* uiState, Vector3* outMouseTarget) {
     Vector2 mousePos = GetMousePosition();
 
-    // Hotkey 'B' toggles Wuxia Wardrobe / Customization UI
-    if (IsKeyPressed(KEY_B)) {
-        UI_Wardrobe_Toggle(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
-    }
+    // Hotkey 'B' (Wardrobe) is handled centrally in main.c to avoid double-toggling.
 
     if (UI_Wardrobe_IsOpen()) {
         // While customizing wardrobe, freeze player gameplay input & movement
@@ -334,10 +331,13 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         TraceLog(LOG_INFO, "SANDBOX: Atmosphere Mode -> %s", (next == ATMO_MODE_WAR_EMBERS) ? "War Embers (Tàn tro)" : "Moonlight Dust (Bụi trăng)");
     }
 
-    // [F10 / 0] — Chuyển đổi bản đồ (DEFAULT_ARENA <-> VERDANT_PATH)
+    // [F10 / 0] — Chuyển đổi bản đồ
     if (IsKeyPressed(KEY_F10) || IsKeyPressed(KEY_ZERO)) {
         int next = (MapManager_GetActiveIndex() + 1) % MapManager_GetCount();
         MapManager_SetActiveIndex(next);
+        Vector3 arenaCenter; float arenaRadius;
+        MapManager_GetActiveBounds(&arenaCenter, &arenaRadius);
+        Entity_SetArenaBounds(arenaCenter, arenaRadius);
         TraceLog(LOG_INFO, "SANDBOX: Switched Map -> %s", MapManager_GetName(next));
     }
 

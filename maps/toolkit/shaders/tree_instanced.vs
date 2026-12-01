@@ -1,6 +1,7 @@
 #version 330
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
+#include "maps/toolkit/shaders/seismic_displacement.glsl"
 
 in vec3 vertexPosition;
 in vec2 vertexTexCoord; // .x < 0.0 => bark (x = -1 - 0.25*order, y = root-to-tip t); .x >= 0.0 => packed (rankBucket + u, shellBucket + v)
@@ -146,6 +147,15 @@ void main()
         instPos.y + lp.y,
         instPos.z - lp.x * s + lp.z * c
     );
+
+    // P4.2: Ground-wave seismic lift & trunk tilt
+    vec2 seismicSlope;
+    float seismicY = EvaluateSeismicDisplacement(instPos.xz, seismicSlope);
+    if (abs(seismicY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8) {
+        world.y += seismicY;
+        vec2 clampedSlope = clamp(seismicSlope, vec2(-0.45), vec2(0.45));
+        world.xz -= clampedSlope * (lp.y * 0.65);
+    }
 
     // Exact inverse-transpose scale for non-uniform scaleXZ != scaleY (preserves snow N.y & lighting)
     vec3 sn = vec3(vertexNormal.x * scaleY, vertexNormal.y * scaleXZ, vertexNormal.z * scaleY);

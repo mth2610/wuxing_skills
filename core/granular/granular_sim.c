@@ -582,7 +582,7 @@ void GranularSim_Update(float dt)
             float massKg = gm->referenceMassKg > 1e-5f ? gm->referenceMassKg : 0.012f;
             bool isBotanical = (gm->morphology == GRANULAR_MORPH_PLANAR_LAMINA ||
                                 gm->morphology == GRANULAR_MORPH_ELONGATED_TWIG);
-            unsigned int recvMask = MOTION_RECEIVER_PARTICLE | (isBotanical ? MOTION_RECEIVER_FOLIAGE : 0u);
+            unsigned int recvMask = MOTION_RECEIVER_PARTICLE | MOTION_RECEIVER_GRANULAR | (isBotanical ? MOTION_RECEIVER_FOLIAGE : 0u);
             MotionFieldSample sample = {0};
             MotionFields_Sample(s_cpuGrains[i].position, s_cpuGrains[i].velocity,
                                 massKg, dt, recvMask, NULL, &sample);

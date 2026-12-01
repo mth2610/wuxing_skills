@@ -723,7 +723,7 @@ void InitSongQuaoMap(void)
             .layerAltitude = 2.4f,
             .layerThickness = 3.4f,
             .layerDensity = 0.0052f}};
-    Environment_SetAtmosphereProfile(&atmos);
+    if (!Environment_IsNightMode()) Environment_SetAtmosphereProfile(&atmos);
     VolumetricFog_SetGodRayIntensity((s_skipMask & MAP_SKIP_GODRAYS) ? 0.0f : 0.85f);
     VolumetricFog_SetDistantCoverage(2.0f / 3.0f);
 

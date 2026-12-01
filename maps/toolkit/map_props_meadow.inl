@@ -1,5 +1,6 @@
 // Meadow System (Grass tufts, cubic Bézier blade generation, LODs, and meadow rendering).
 // Split from map_props_nature.inl for clean modular domain separation.
+#include <limits.h>
 
 static inline float Nature_FastInvSqrt(float x)
 {
@@ -100,7 +101,8 @@ static Model Nature_BuildMeadowShadowChunk(const MapMeadowPlacement *placements,
         if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ)
             selected++;
     }
-    if (selected <= 0)
+    if (selected <= 0 || selected > INT_MAX / 6 ||
+        (uint64_t)selected * 6u > UINT_MAX / (3u * sizeof(float)))
         return (Model){0};
 
     Mesh mesh = Nature_AllocMesh(selected * 6);
@@ -149,10 +151,15 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
 {
     if (!outPlacements || maxCount <= 0 || !(distribution.spacing > 1e-4f) || !isfinite(distribution.spacing))
         return 0;
-    if (distribution.maxBounds.x < distribution.minBounds.x ||
+    if (!isfinite(distribution.minBounds.x) || !isfinite(distribution.minBounds.y) ||
+        !isfinite(distribution.maxBounds.x) || !isfinite(distribution.maxBounds.y) ||
+        !isfinite(distribution.minRadius) || !isfinite(distribution.maxRadius) ||
+        !isfinite(distribution.minHeight) || !isfinite(distribution.maxHeight) ||
+        !isfinite(distribution.yOffset) || !isfinite(groundCenter.y) ||
+        distribution.maxBounds.x < distribution.minBounds.x ||
         distribution.maxBounds.y < distribution.minBounds.y)
         return 0;
-    if (distribution.jitter < 0.0f)
+    if (!isfinite(distribution.jitter) || distribution.jitter < 0.0f)
         distribution.jitter = 0.0f;
     if (distribution.jitter > 0.95f)
         distribution.jitter = 0.95f;
@@ -161,10 +168,14 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
     // breaks regular 60-degree hex corridors visible at 35-degree isometric camera tilt
     const float cellStep = distribution.spacing * 0.9306049f;
     const float rowSpacing = cellStep;
-    const int columns = (int)ceilf((distribution.maxBounds.x - distribution.minBounds.x) / cellStep);
-    const int rows = (int)ceilf((distribution.maxBounds.y - distribution.minBounds.y) / rowSpacing);
-    if (columns <= 0 || rows <= 0)
-        return 0;
+    const float columnsF = ceilf((distribution.maxBounds.x - distribution.minBounds.x) / cellStep);
+    const float rowsF = ceilf((distribution.maxBounds.y - distribution.minBounds.y) / rowSpacing);
+    if (!(columnsF > 0.0f) || !(rowsF > 0.0f) ||
+        (double)columnsF > INT_MAX || (double)rowsF > INT_MAX ||
+        (double)columnsF * rowsF > UINT_MAX)
+        return 0; // The 32-bit reservoir counter must not wrap.
+    const int columns = (int)columnsF;
+    const int rows = (int)rowsF;
 
     unsigned int rng = distribution.seed ? distribution.seed : 1u;
     int count = 0;
@@ -185,7 +196,7 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
     const float coreR = (distribution.focalCoreRadius > 1.0f) ? distribution.focalCoreRadius : 65.0f;
     const float coreRSq = coreR * coreR;
     const float outerR = (distribution.focalOuterRadius > coreR) ? distribution.focalOuterRadius : (coreR + 140.0f);
-    const float outerFloor = (distribution.focalOuterFloor > 0.0f) ? distribution.focalOuterFloor : 0.22f;
+    const float outerFloor = (distribution.focalOuterFloor > 0.0f) ? fminf(distribution.focalOuterFloor, 1.0f) : 0.22f;
     const float outerDrop = 1.0f - outerFloor;
 
     for (int row = 0; row < rows; row++)
@@ -250,7 +261,7 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             }
 
             const float density = densityFn ? densityFn(x, z, userData) : 1.0f;
-            if (density <= 0.0f)
+            if (!isfinite(density) || density <= 0.0f)
             {
                 (void)Nature_NextRandom(&rng);
                 continue;
@@ -260,9 +271,10 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             else if (density >= 1.0f)
                 (void)Nature_NextRandom(&rng);
 
-            const float y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter, x, z) : groundCenter.y;
+            // Reservoir selection depends on XZ and RNG only. Sample terrain once
+            // for the final survivors, not for discarded/replaced candidates.
             MapMeadowPlacement candidate;
-            candidate.position = (Vector3){x, y + distribution.yOffset, z};
+            candidate.position = (Vector3){x, 0.0f, z};
             candidate.radius = distribution.minRadius + radiusSpan * Nature_Random01(&rng);
             candidate.height = distribution.minHeight + heightSpan * Nature_Random01(&rng);
             candidate.rotationDeg = Nature_Random01(&rng) * 360.0f;
@@ -282,7 +294,21 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             }
         }
     }
-    return count;
+    int write = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        MapMeadowPlacement p = outPlacements[i];
+        if (!isfinite(p.position.x) || !isfinite(p.position.z) ||
+            !isfinite(p.radius) || !isfinite(p.height))
+            continue;
+        const float y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter,
+                                                                 p.position.x, p.position.z) : groundCenter.y;
+        p.position.y = y + distribution.yOffset;
+        if (!isfinite(p.position.y))
+            continue;
+        outPlacements[write++] = p;
+    }
+    return write;
 }
 
 static inline Vector3 Nature_EvalCubicBezier(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
@@ -355,8 +381,12 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
     Nature_FastSinCos(ctx->clumpAngle, &ctx->flowZ, &ctx->flowX);
 
     // Cast via signed int32_t so negative world coordinates do not saturate to 0 on ARM64 (fcvtzu UB)
-    const uint32_t hx = (uint32_t)(int32_t)floorf(clump->position.x * 37.1f);
-    const uint32_t hz = (uint32_t)(int32_t)floorf(clump->position.z * 53.7f);
+    const float fx = floorf(clump->position.x * 37.1f);
+    const float fz = floorf(clump->position.z * 53.7f);
+    const uint32_t hx = (isfinite(fx) && (double)fx >= INT32_MIN && (double)fx <= INT32_MAX)
+        ? (uint32_t)(int32_t)fx : 0u;
+    const uint32_t hz = (isfinite(fz) && (double)fz >= INT32_MIN && (double)fz <= INT32_MAX)
+        ? (uint32_t)(int32_t)fz : 0u;
     ctx->clumpHashVal = Nature_Hash01((unsigned int)((hx * 73856093u) ^ (hz * 19349663u) ^ 0xA539C291u));
     if (ctx->clumpHashVal < 0.24f)
         ctx->archetype = 0; // Grass A: Low Ground Turf (~24%)
@@ -824,6 +854,7 @@ typedef struct
     float terrainBlend;
     float edgeSpread;
     float normalLerp;
+    float b[4], tangent[3];
 } NatureKnotPrecomp;
 
 static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placements,
@@ -842,15 +873,20 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
     if (bladesPerClump < 1)
         bladesPerClump = 1;
 
-    const int selected = (indexCount + sampleStride - 1) / sampleStride;
     if (outPlacementCount)
-        *outPlacementCount = selected;
-    if (!placements || !indices || selected <= 0)
+        *outPlacementCount = 0;
+    if (!placements || !indices || indexCount <= 0)
         return (Model){0};
-
+    const int selected = 1 + (indexCount - 1) / sampleStride;
     const int verticesPerBlade = (bladeSegments - 1) * 6 + 3;
     const int extraPerClump = style.hasPlumes ? 18 : 0;
-    const int vertexCount = selected * (bladesPerClump * verticesPerBlade + extraPerClump);
+    const uint64_t vertexCount64 = (uint64_t)selected *
+        ((uint64_t)bladesPerClump * verticesPerBlade + extraPerClump);
+    if (vertexCount64 > INT_MAX || vertexCount64 > UINT_MAX / (3u * sizeof(float)))
+        return (Model){0};
+    const int vertexCount = (int)vertexCount64;
+    if (outPlacementCount)
+        *outPlacementCount = selected;
     Mesh mesh = Nature_AllocMesh(vertexCount);
     if (!mesh.vertices)
     {
@@ -881,6 +917,14 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
         Nature_FastSinCos(PI * tk, &sPiTk, &cVal);
 
         knotTable[k].tk = tk;
+        const float uk2 = uk * uk;
+        knotTable[k].b[0] = uk2 * uk;
+        knotTable[k].b[1] = 3.0f * uk2 * tk;
+        knotTable[k].b[2] = 3.0f * uk * tk2;
+        knotTable[k].b[3] = tk2 * tk;
+        knotTable[k].tangent[0] = 3.0f * uk * uk;
+        knotTable[k].tangent[1] = 6.0f * uk * tk;
+        knotTable[k].tangent[2] = 3.0f * tk * tk;
         knotTable[k].occ = 0.58f + 0.42f * (tk2 * (3.0f - 2.0f * tk));
         knotTable[k].sCurve = tk2 * (3.0f - 2.0f * tk);
         knotTable[k].reedProfile = 0.5f * (0.78f + 0.36f * sPiTk) * (1.0f - fastPow18);
@@ -891,9 +935,9 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
         knotTable[k].normalLerp = 0.58f + 0.24f * groundAnchor;
     }
 
-    for (int idx = 0; idx < indexCount; idx += sampleStride)
+    for (int selectedIndex = 0; selectedIndex < selected; ++selectedIndex)
     {
-        const int i = indices[idx];
+        const int i = indices[selectedIndex * sampleStride];
         const MapMeadowPlacement *clump = &placements[i];
         const Vector3 clumpSphereCenter = {clump->position.x, clump->position.y - 0.04f, clump->position.z};
 
@@ -911,16 +955,26 @@ static Model Nature_BuildMeadowChunkFromIndices(const MapMeadowPlacement *placem
             const Color bladeRoot = desc.rootColor, bladeTip = desc.tipColor;
             const Vector3 baseSide = {-desc.dirZ, 0.0f, desc.dirX};
 
+            const Vector3 d01 = Vector3Subtract(pP1, pBase);
+            const Vector3 d12 = Vector3Subtract(pP2, pP1);
+            const Vector3 d23 = Vector3Subtract(pP3, pP2);
             NatureBladeKnot knots[7];
             for (int k = 0; k <= bladeSegments; k++)
             {
                 const NatureKnotPrecomp *kp = &knotTable[k];
                 const float tk = kp->tk;
                 knots[k].t = tk;
-                const Vector3 center = Nature_EvalCubicBezier(pBase, pP1, pP2, pP3, tk);
+                const float *b = kp->b;
+                const float *c = kp->tangent;
+                const Vector3 center = {
+                    b[0]*pBase.x + b[1]*pP1.x + b[2]*pP2.x + b[3]*pP3.x,
+                    b[0]*pBase.y + b[1]*pP1.y + b[2]*pP2.y + b[3]*pP3.y,
+                    b[0]*pBase.z + b[1]*pP1.z + b[2]*pP2.z + b[3]*pP3.z};
                 knots[k].center = center;
-
-                const Vector3 T = Nature_FastNormalize(Nature_EvalCubicBezierTangent(pBase, pP1, pP2, pP3, tk));
+                const Vector3 T = Nature_FastNormalize((Vector3){
+                    c[0]*d01.x + c[1]*d12.x + c[2]*d23.x,
+                    c[0]*d01.y + c[1]*d12.y + c[2]*d23.y,
+                    c[0]*d01.z + c[1]*d12.z + c[2]*d23.z});
                 const Vector3 crossS = {-T.z, 0.0f, T.x};
                 const float lenSSq = crossS.x * crossS.x + crossS.z * crossS.z;
                 const Vector3 S = (lenSSq > 1e-6f) ? Vector3Scale(crossS, Nature_FastInvSqrt(lenSSq)) : baseSide;
@@ -1106,6 +1160,11 @@ static Model Nature_BuildMeadowChunk(const MapMeadowPlacement *placements, int c
             *outPlacementCount = 0;
         return (Model){0};
     }
+    if ((uint64_t)matchCount * sizeof(int) > UINT_MAX)
+    {
+        if (outPlacementCount) *outPlacementCount = 0;
+        return (Model){0};
+    }
     int *indices = (int *)MemAlloc((unsigned int)matchCount * sizeof(int));
     if (!indices)
     {
@@ -1136,6 +1195,14 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
     MapMeadowSurface meadow = {0};
     if (!placements || count <= 0)
         return meadow;
+    // Reject corrupt placements before either GPU packing or expanded mesh generation.
+    for (int i = 0; i < count; ++i)
+    {
+        const MapMeadowPlacement *p = &placements[i];
+        if (!isfinite(p->position.x) || !isfinite(p->position.y) || !isfinite(p->position.z) ||
+            !isfinite(p->radius) || !isfinite(p->height) || !isfinite(p->rotationDeg) || !isfinite(p->phase))
+            return meadow;
+    }
     if (style.bladesPerClump < 1)
         style.bladesPerClump = 1;
     if (style.bladesPerClump > 10)
@@ -1219,12 +1286,14 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
     }
     maxX += 0.001f;
     maxZ += 0.001f;
-    int columns = (int)ceilf((maxX - minX) / style.chunkSize);
-    int rows = (int)ceilf((maxZ - minZ) / style.chunkSize);
-    if (columns < 1)
-        columns = 1;
-    if (rows < 1)
-        rows = 1;
+    const float columnsF = fmaxf(1.0f, ceilf((maxX - minX) / style.chunkSize));
+    const float rowsF = fmaxf(1.0f, ceilf((maxZ - minZ) / style.chunkSize));
+    if ((double)columnsF * rowsF > INT_MAX - 1 ||
+        ((double)columnsF * rowsF + 1.0) * sizeof(int) > UINT_MAX ||
+        (uint64_t)count * sizeof(int) > UINT_MAX)
+        return meadow;
+    const int columns = (int)columnsF;
+    const int rows = (int)rowsF;
     const int capacity = columns * rows;
 
     const float invChunkSize = 1.0f / style.chunkSize;
@@ -1232,9 +1301,8 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
     int *bucketOffsets = (int *)MemAlloc((unsigned int)(capacity + 1) * sizeof(int));
     int *sortedIndices = (int *)MemAlloc((unsigned int)count * sizeof(int));
     int *placementCell = (int *)MemAlloc((unsigned int)count * sizeof(int));
-    meadow.chunks = (MapMeadowChunk *)MemAlloc((unsigned int)capacity * sizeof(MapMeadowChunk));
-
-    if (!bucketCounts || !bucketOffsets || !sortedIndices || !placementCell || !meadow.chunks)
+    // Allocate chunk objects only after the occupied cell count is known.
+    if (!bucketCounts || !bucketOffsets || !sortedIndices || !placementCell)
     {
         if (bucketCounts)
             MemFree(bucketCounts);
@@ -1250,26 +1318,23 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
         return (MapMeadowSurface){0};
     }
 
+    memset(bucketCounts, 0, (size_t)capacity * sizeof(*bucketCounts));
     for (int i = 0; i < count; i++)
     {
-        int col = (int)floorf((placements[i].position.x - minX) * invChunkSize);
-        int row = (int)floorf((placements[i].position.z - minZ) * invChunkSize);
-        if (col < 0)
-            col = 0;
-        else if (col >= columns)
-            col = columns - 1;
-        if (row < 0)
-            row = 0;
-        else if (row >= rows)
-            row = rows - 1;
+        const float cx = (placements[i].position.x - minX) * invChunkSize;
+        const float cz = (placements[i].position.z - minZ) * invChunkSize;
+        const int col = !(cx > 0.0f) ? 0 : ((double)cx >= columns ? columns - 1 : (int)cx);
+        const int row = !(cz > 0.0f) ? 0 : ((double)cz >= rows ? rows - 1 : (int)cz);
         const int cell = row * columns + col;
         placementCell[i] = cell;
         bucketCounts[cell]++;
     }
 
     int runningOffset = 0;
+    int occupied = 0;
     for (int c = 0; c < capacity; c++)
     {
+        occupied += bucketCounts[c] > 0;
         bucketOffsets[c] = runningOffset;
         runningOffset += bucketCounts[c];
         bucketCounts[c] = 0;
@@ -1283,6 +1348,15 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
         sortedIndices[dst] = i;
     }
     MemFree(placementCell);
+    if (occupied > 0 && (uint64_t)occupied * sizeof(MapMeadowChunk) <= UINT_MAX)
+        meadow.chunks = (MapMeadowChunk *)MemAlloc((unsigned int)((size_t)occupied * sizeof(MapMeadowChunk)));
+    if (!meadow.chunks)
+    {
+        MemFree(bucketCounts);
+        MemFree(bucketOffsets);
+        MemFree(sortedIndices);
+        return (MapMeadowSurface){0};
+    }
 
     meadow.lodDistance = style.lodDistance;
     meadow.midLodDistance = (style.midLodDistance > 0.0f)
@@ -1337,7 +1411,7 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                 placements, cellIndices, cellCount, style, 1,
                 midBlades, midSegments, 1.32f, mainShader, &midCount);
 
-            const int farBlades = 2;
+            const int farBlades = style.bladesPerClump < 2 ? style.bladesPerClump : 2;
             int farCount = 0;
             Model farModel = Nature_BuildMeadowChunkFromIndices(
                 placements, cellIndices, cellCount, style, 1,
@@ -1350,7 +1424,9 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
             {
                 realShadowModel = Nature_BuildMeadowChunkFromIndices(
                     placements, cellIndices, cellCount, style, 1,
-                    3, 2, 1.18f, realShadowShader, &realShadowCount);
+                    style.bladesPerClump < 3 ? style.bladesPerClump : 3,
+                    style.bladeSegments < 2 ? style.bladeSegments : 2,
+                    1.18f, realShadowShader, &realShadowCount);
             }
 
             if (textured)
@@ -1483,6 +1559,12 @@ static inline void Nature_RefreshFrustumCache(void)
     s_natureFrustumCache.screenH = sh;
     s_natureFrustumCache.valid = true;
 
+    if (sw <= 0 || sh <= 0 || !isfinite(camera.fovy) || camera.fovy <= 0.0f ||
+        (camera.projection != CAMERA_ORTHOGRAPHIC && camera.fovy >= 180.0f))
+    {
+        s_natureFrustumCache.degenerate = true;
+        return;
+    }
     Vector3 forward = Vector3Subtract(camera.target, camera.position);
     const float forwardLength = Vector3Length(forward);
     if (!(forwardLength > 0.001f) || !isfinite(forwardLength))
@@ -1503,7 +1585,7 @@ static inline void Nature_RefreshFrustumCache(void)
     const Vector3 viewUp = Vector3Normalize(Vector3CrossProduct(right, forward));
 
     const float aspect = (float)(sw > 1 ? sw : 1) / (float)(sh > 1 ? sh : 1);
-    const float safeFovy = fminf(170.0f, fmaxf(5.0f, camera.fovy));
+    const float safeFovy = camera.projection == CAMERA_ORTHOGRAPHIC ? 60.0f : camera.fovy;
     const float tanV = tanf(safeFovy * DEG2RAD * 0.5f);
     const float tanH = tanV * aspect;
     s_natureFrustumCache.forward = forward;
@@ -1521,7 +1603,9 @@ static inline void Nature_RefreshFrustumCache(void)
 
 static inline bool Nature_IsChunkVisibleFast(Vector3 center, float radius)
 {
-    if (s_natureFrustumCache.degenerate)
+    if (s_natureFrustumCache.degenerate || !s_natureFrustumCache.valid ||
+        !isfinite(radius) || radius < 0.0f || !isfinite(center.x) ||
+        !isfinite(center.y) || !isfinite(center.z))
         return true;
 
     const float tx = center.x - s_natureFrustumCache.pos.x;
@@ -1615,7 +1699,7 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
         {
             const float dx = camX - center.x;
             const float dz = camZ - center.z;
-            const float maxDrawDist = view.drawDistance + chunk->radius + cullMargin;
+            const float maxDrawDist = view.drawDistance / (data->compact ? 0.86f : 1.0f) + chunk->radius + cullMargin;
             if (dx * dx + dz * dz > maxDrawDist * maxDrawDist)
             {
                 chunk->visibleThisFrame = false;
@@ -1714,7 +1798,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                                      (meadow->shadowDistance > 0.0f);
 
     NatureParametricMeadow *ordered = meadow->parametric;
-    const bool useParametricOrder = (ordered && ordered->nearFirst);
+    const bool useParametricOrder = (ordered && (ordered->nearFirst || ordered->compact));
     const bool alreadyPrepared = ordered && (ordered->compact || ordered->nearFirst) &&
                                  NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
 
@@ -1734,6 +1818,9 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     {
         if (meadow->chunkCount > s_lodBufCapacity)
         {
+            if ((size_t)meadow->chunkCount > SIZE_MAX / (3u * sizeof(float)) ||
+                (size_t)meadow->chunkCount > SIZE_MAX / (3u * sizeof(int)))
+                return;
             int *grownOrder = (int *)RL_REALLOC(s_lodBufOrder, (size_t)meadow->chunkCount * 3u * sizeof(int));
             if (grownOrder)
                 s_lodBufOrder = grownOrder;
@@ -1746,8 +1833,8 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         }
         for (int b = 0; b < 3; b++)
         {
-            lodOrder[b] = s_lodBufOrder + b * s_lodBufCapacity;
-            lodDepth[b] = s_lodBufDepth + b * s_lodBufCapacity;
+            lodOrder[b] = s_lodBufOrder + (size_t)b * s_lodBufCapacity;
+            lodDepth[b] = s_lodBufDepth + (size_t)b * s_lodBufCapacity;
         }
     }
 
@@ -1791,7 +1878,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
             const float dx = camX - center.x;
             const float dz = camZ - center.z;
             const float distanceSqXZ = dx * dx + dz * dz;
-            const float maxDrawDist = drawDistance + chunk->radius;
+            const float maxDrawDist = drawDistance / ((ordered && ordered->compact) ? 0.86f : 1.0f) + chunk->radius;
             if (drawDistance > 0.0f && distanceSqXZ > maxDrawDist * maxDrawDist)
             {
                 s_natureRenderStats.meadowDistanceCulled++;
@@ -1868,6 +1955,11 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                 }
             }
 
+            if (!meadow->parametric && chunk->lodLevel == 2 && chunk->farModel.meshCount <= 0)
+            {
+                chunk->lodLevel = chunk->midReady ? 1 : 0;
+                chunk->farLod = false;
+            }
             if (!useParametricOrder)
             {
                 const int bucket = meadow->parametric ? 0
@@ -2026,10 +2118,13 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
             const float maxDistance = d + chunk->radius;
             for (int lod = 0; lod < 3; lod++)
             {
-                if (!NatureParametric_LodIntersectsSphere(lod, minDistance, maxDistance, tuftBands))
+                // CPU compact classification uses macro-warped, Y-weighted distance.
+                // Its exact counts supersede the legacy unweighted sphere test.
+                if (compactNow) {
+                    if (data->ranges[i].visibleCount[lod] == 0) continue;
+                } else if (!NatureParametric_LodIntersectsSphere(lod, minDistance, maxDistance, tuftBands)) {
                     continue;
-                if (compactNow && data->ranges[i].visibleCount[lod] == 0)
-                    continue;
+                }
                 NatureParametric_DrawChunk(meadow, i, lod, shader, worldOffset, compactNow);
                 if (lod == 2)
                     s_natureRenderStats.meadowFarDraws++;
@@ -2111,6 +2206,8 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     {
         if (meadow->chunkCount > s_shadowChunkCap)
         {
+            if ((size_t)meadow->chunkCount > SIZE_MAX / sizeof(int))
+                return;
             int *grown = (int *)RL_REALLOC(s_shadowChunkBuf, (size_t)meadow->chunkCount * sizeof(int));
             if (!grown)
                 return;
@@ -2205,7 +2302,8 @@ void MapProp_UnloadMeadow(MapMeadowSurface *meadow)
         UnloadModel(meadow->chunks[i].nearModel);
         if (meadow->chunks[i].midReady)
             UnloadModel(meadow->chunks[i].midModel);
-        UnloadModel(meadow->chunks[i].farModel);
+        if (meadow->chunks[i].farModel.meshCount > 0)
+            UnloadModel(meadow->chunks[i].farModel);
         if (meadow->chunks[i].shadowReady)
             UnloadModel(meadow->chunks[i].shadowModel);
         if (meadow->chunks[i].realShadowReady)

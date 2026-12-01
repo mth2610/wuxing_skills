@@ -158,6 +158,11 @@ Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect);
 Texture2D SceneTargets_GetDepthTexture(void);
 // Read this frame's linear depth after SnapshotDepth(), with no new request.
 Texture2D SceneTargets_GetCurrentDepthTexture(void);
+// Read the previous frame's linear depth & camera for temporal reprojection (P2.4).
+Texture2D SceneTargets_GetPreviousDepthTexture(void);
+bool SceneTargets_GetPreviousDepthCamera(SceneDepthCamera *out);
+// True if any refractive consumer requested a scene snapshot this frame.
+bool SceneTargets_HasSceneSnapshotRequest(void);
 // Current frame's raw scene attachments. Valid after SceneTargets_End().
 Texture2D SceneTargets_GetSceneTexture(void);
 // Live scene FBO for backend pipeline preparation. Zero until allocated.

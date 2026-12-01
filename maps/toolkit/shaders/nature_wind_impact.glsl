@@ -35,18 +35,25 @@ vec2 NatureDominantWindImpact(vec3 worldPosition)
 
         float invDist = inversesqrt(max(distSq, 1e-8));
         float distanceToImpact = distSq * invDist;
-        float dirLenSq = dot(u_windImpactDirection, u_windImpactDirection);
-        vec2 fallbackDir = (dirLenSq > 1e-8) ? (u_windImpactDirection * inversesqrt(dirLenSq)) : vec2(1.0, 0.0);
-        vec2 pushDirection = (distSq > 1e-8) ? (delta * invDist) : fallbackDir;
+        vec2 pushDirection;
+        if (distSq > 1e-8) {
+            pushDirection = delta * invDist;
+        } else {
+            // The direction uniform only needs normalization at the blast origin.
+            float dirLenSq = dot(u_windImpactDirection, u_windImpactDirection);
+            pushDirection = (dirLenSq > 1e-8)
+                ? u_windImpactDirection * inversesqrt(dirLenSq) : vec2(1.0, 0.0);
+        }
 
         // Asymmetric Friedlander-style wave profile (sharp front, smooth trailing wake)
         float signedDist = distanceToImpact - frontRadius;
-        float normDist = signedDist * invBandWidth * (signedDist >= 0.0 ? 1.0 : 0.74074074);
+        float signedBand = signedDist * invBandWidth;
+        float normDist = signedBand * (signedDist >= 0.0 ? 1.0 : 0.74074074);
         float absNorm = abs(normDist);
         float wavefront = 1.0 - smoothstep(0.25, 1.0, absNorm);
 
         // Chuyển mượt pha hút ngược (trailing suction recoil) bằng smoothstep
-        float trailingRecoil = mix(-0.15, 1.0, smoothstep(-0.75, -0.35, signedDist * invBandWidth));
+        float trailingRecoil = mix(-0.15, 1.0, smoothstep(-0.75, -0.35, signedBand));
         float tailFade = 1.0 - smoothstep(0.70, 1.0, u_windImpactAge);
 
         return pushDirection * (u_windImpactStrength * wavefront * tailFade * trailingRecoil);

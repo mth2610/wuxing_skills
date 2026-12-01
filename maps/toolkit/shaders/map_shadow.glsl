@@ -95,6 +95,11 @@ float MapShadowCompareBilinearTexel(highp sampler2D mapTexture, vec2 texelPos,
 float MapShadowCompareBilinear(highp sampler2D mapTexture, vec2 uv,
                                float compareDepth, float texelSize)
 {
+    // A missing/invalid resolution cannot define a bilinear texel footprint.
+    // Foliage uses this helper directly; keep a valid single-depth comparison
+    // instead of generating bogus coordinates from zero or non-finite texels.
+    if (!(texelSize > 0.0 && texelSize <= 1.0))
+        return MapShadowCompare(mapTexture, uv, compareDepth);
     float resolution = 1.0 / max(texelSize, 0.0000001);
     return MapShadowCompareBilinearTexel(
         mapTexture, uv * resolution - 0.5, compareDepth, texelSize);

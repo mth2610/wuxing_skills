@@ -118,8 +118,11 @@ int main(void)
                       "core must expose one authoritative frame delta");
     failed += Require(timeFxH, "void  TimeFX_SetRawDelta(float rawDt)",
                       "the frame delta must have a single publisher");
-    failed += Require(mainC, "TimeFX_SetRawDelta(rawDt)",
-                      "main.c must publish the delta it pins, or the pin reaches nothing");
+    if (mainC == NULL || (strstr(mainC, "TimeFX_SetStep(rawDt") == NULL &&
+                          strstr(mainC, "TimeFX_SetRawDelta(rawDt)") == NULL)) {
+        fprintf(stderr, "FAIL: main.c must publish the delta it pins, or the pin reaches nothing\n");
+        failed++;
+    }
     failed += Require(mainC, "(headlessFixedStep || benchmarkReplay) ? (1.0f / 60.0f) : GetFrameTime()",
                       "headless captures and gameplay replays must pin the raw step to 1/60");
     /* A pinned clock is only HALF of reproducibility. raylib seeds its RNG from
@@ -148,8 +151,11 @@ int main(void)
                       "the fluid load-shed gate must not decide a capture's content");
     /* A zero default would freeze every accumulator and look like a dead
      * effect rather than missing wiring. */
-    failed += Require(timeFxC, "s_rawDelta   = 1.0f / 60.0f",
-                      "the delta must default to a sane step, never 0");
+    if (timeFxC == NULL || (strstr(timeFxC, "s_rawDelta   = 1.0f / 60.0f") == NULL &&
+                            strstr(timeFxC, "s_rawDelta = 1.0f / 60.0f") == NULL)) {
+        fprintf(stderr, "FAIL: the delta must default to a sane step, never 0\n");
+        failed++;
+    }
 
     /* ---- No VFX simulation reads the wall clock -------------------------- */
     int scanned = ScanTreeForWallClock("core/composition", &failed);

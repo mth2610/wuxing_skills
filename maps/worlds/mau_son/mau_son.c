@@ -549,7 +549,7 @@ void InitMauSonMap(void)
     atmos.density.baseAltitude *= s_scaleY;
     atmos.density.layerAltitude *= s_scaleY;
     atmos.density.layerThickness *= s_scaleY;
-    Environment_SetAtmosphereProfile(&atmos);
+    if (!Environment_IsNightMode()) Environment_SetAtmosphereProfile(&atmos);
     VolumetricFog_SetGodRayIntensity(1.35f);
     VolumetricFog_SetDistantCoverage(0.62f);
     s_prevAtmoMode = Atmosphere_GetMode();
@@ -907,10 +907,10 @@ void DrawMauSonMap(void)
         MapProp_DrawFloraSystem(&s_flora);
     if (s_trees.ready)
         MapProp_DrawTreeSystem(&s_trees, s_flora.time, s_flora.windDirection, s_flora.windStrength);
-    if (!(s_skipMask & MAP_SKIP_SKY))
-        MapProp_DrawSkyDome(&s_sky);
     if (!(s_skipMask & MAP_SKIP_CLOUDSEA))
         MapProp_DrawCloudSea(&s_cloudSea, kMapCenter, CLOUD_SEA_Y);
+    if (!(s_skipMask & MAP_SKIP_SKY))
+        MapProp_DrawSkyDome(&s_sky);
 }
 
 void DrawTransparentMauSonMap(void)

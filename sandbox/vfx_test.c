@@ -2455,7 +2455,7 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
         s_hasTestPath = true;
     }
 
-    float dt = TimeFX_RawDelta();
+    float dt = TimeFX_SimDelta();
     (void)dt;
 
     /* P — chụp CHỈ vùng hiệu ứng ra autotest_output/vfx_<n>_<số>.png.
@@ -2485,12 +2485,7 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
     /* H — hiện/ẩn nhân vật tham chiếu tỉ lệ (Hide character reference). */
     if (IsKeyPressed(KEY_H))
         s_hideCharacterRef = !s_hideCharacterRef;
-    /* B — Mở/Đóng Tủ Đồ Hiệp Khách (Wardrobe / Equipment). */
-    if (IsKeyPressed(KEY_B)) {
-        PlayerWardrobe *pw = Sandbox_GetPlayerWardrobe();
-        ModularInstance *inst = Sandbox_GetPlayerModularInstance();
-        if (pw && inst) UI_Wardrobe_Toggle(pw, inst);
-    }
+    /* B (Wardrobe) is handled centrally in main.c to avoid double-toggling. */
     /* F3 — hiện/ẩn HUD debug (pool GPU particle, skill manager, core-test). */
     if (IsKeyPressed(KEY_F3))
         s_hideDebugOverlays = !s_hideDebugOverlays;
@@ -2972,7 +2967,7 @@ void VFXTest_Draw3D(void)
         if (s_guidedFrames[i].active)
             DrawCoreSphere(s_guidedFrames[i].position, 0.12f, 6, 8, ELEMENT_COLOR_EARTH);
 
-    float dt = TimeFX_RawDelta();
+    float dt = TimeFX_SimDelta();
 
     // -------------------------------------------------------------------------
     // DEMO MESSIAH VFX: [1] Mesh Distort | [2] SSS | [3] Capsule SDF
@@ -3076,11 +3071,7 @@ void VFXTest_Draw3D(void)
 
     if (s_isPlayingMesh)
     {
-        if (IsKeyPressed(KEY_V))
-        {
-            s_vfxAnimationPaused = !s_vfxAnimationPaused;
-            TraceLog(LOG_INFO, "[VFX] Animation %s", s_vfxAnimationPaused ? "PAUSED" : "RESUMED");
-        }
+        /* KEY_V pause is handled centrally in main.c via TimeFX_SimDelta(). */
         if (!s_vfxAnimationPaused)
         {
             s_meshTime += dt;
@@ -3698,7 +3689,7 @@ void VFXTest_Draw3D(void)
               }
               case 34: {
                   static float s_earthCrackAutoTimer = 0.0f;
-                  s_earthCrackAutoTimer += GetFrameTime();
+                  s_earthCrackAutoTimer += dt;
                   if (s_earthCrackAutoTimer >= 3.2f) {
                       s_earthCrackAutoTimer = 0.0f;
                       Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){5.5f, 0.0f, 2.2f});
@@ -3713,7 +3704,7 @@ void VFXTest_Draw3D(void)
               }
               case 35: {
                   static float s_earthSpikeAutoTimer = 0.0f;
-                  s_earthSpikeAutoTimer += GetFrameTime();
+                  s_earthSpikeAutoTimer += dt;
                   if (s_earthSpikeAutoTimer >= 3.2f) {
                       s_earthSpikeAutoTimer = 0.0f;
                       Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){3.5f, 0.0f, 1.5f});
@@ -3731,7 +3722,7 @@ void VFXTest_Draw3D(void)
               case 44: do { VFX_WoodVineConfig _cfg = VFXTest_BuildWoodVineConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodVine(&_cfg); } while(0); break;
               case 45: {
                   static float s_guidedEarthAutoTimer = 0.0f;
-                  s_guidedEarthAutoTimer += GetFrameTime();
+                  s_guidedEarthAutoTimer += dt;
                   if (s_guidedEarthAutoTimer >= 2.4f) {
                       s_guidedEarthAutoTimer = 0.0f;
                       Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){5.5f, 0.0f, 2.5f});
@@ -3742,7 +3733,7 @@ void VFXTest_Draw3D(void)
               }
               case 46: {
                   static float s_seismicWaveAutoTimer = 0.0f;
-                  s_seismicWaveAutoTimer += GetFrameTime();
+                  s_seismicWaveAutoTimer += dt;
                   if (s_seismicWaveAutoTimer >= 2.4f) {
                       s_seismicWaveAutoTimer = 0.0f;
                       Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){6.5f, 0.0f, 2.8f});
@@ -3754,7 +3745,7 @@ void VFXTest_Draw3D(void)
               case 47: {
                   static float s_guidedLiquidAutoTimer = 0.0f;
                   if (!VFX_GuidedLiquid_IsAnyActive()) {
-                      s_guidedLiquidAutoTimer += GetFrameTime();
+                      s_guidedLiquidAutoTimer += dt;
                       if (s_guidedLiquidAutoTimer >= 0.8f) {
                           s_guidedLiquidAutoTimer = 0.0f;
                           Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){5.5f, 0.0f, 2.0f});
@@ -3770,7 +3761,7 @@ void VFXTest_Draw3D(void)
               case 48: {
                   static float s_waterDragonAutoTimer = 0.0f;
                   if (!VFX_WaterDragon_IsAnyActive()) {
-                      s_waterDragonAutoTimer += GetFrameTime();
+                      s_waterDragonAutoTimer += dt;
                       if (s_waterDragonAutoTimer >= 1.2f) {
                           s_waterDragonAutoTimer = 0.0f;
                           Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){6.5f, 0.0f, 2.5f});
@@ -3786,7 +3777,7 @@ void VFXTest_Draw3D(void)
               case 49: {
                   static float s_tsunamiAutoTimer = 0.0f;
                   if (!VFX_Tsunami_IsAnyActive()) {
-                      s_tsunamiAutoTimer += GetFrameTime();
+                      s_tsunamiAutoTimer += dt;
                       if (s_tsunamiAutoTimer >= 0.8f) {
                           s_tsunamiAutoTimer = 0.0f;
                           Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){8.0f, 0.0f, 2.0f});
@@ -3801,7 +3792,7 @@ void VFXTest_Draw3D(void)
               case 50: {
                   static float s_metalBladesAutoTimer = 0.0f;
                   static int s_metalBladesHandle = -1;
-                  s_metalBladesAutoTimer += GetFrameTime();
+                  s_metalBladesAutoTimer += dt;
                   if (s_metalBladesHandle < 0 || s_metalBladesAutoTimer >= 2.2f) {
                       s_metalBladesAutoTimer = 0.0f;
                       VFX_MetalBladesConfig mcfg = VFX_MetalBlades_DefaultConfig();

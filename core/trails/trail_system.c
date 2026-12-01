@@ -2,6 +2,8 @@
 #include "core/trails/trail_ribbon.h"
 #include "core/time_fx.h" // TimeFX_Elapsed — pinned clock; GetTime() is wall clock
 #include "core/force_field.h"
+#include "core/motion/motion_fields.h"
+#include "environment/wind/wind_system.h"
 #include "core/composition/visual_composer.h"
 #include "core/geometry/procedural_mesh_utils.h"
 #include "core/resource_manager.h"
@@ -911,7 +913,8 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
     }
 
     const bool windActive = WindZone_IsActive();
-    if (t->forceField || windActive)
+    const bool motionActive = (MotionFields_GetGuideCount() > 0 || MotionFields_GetTargetCount() > 0);
+    if (t->forceField || windActive || motionActive)
     {
         Vector3 acc = (Vector3){0, 0, 0};
         if (t->forceField)
@@ -924,6 +927,14 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
             acc.x += windAcc.x;
             acc.y += windAcc.y;
             acc.z += windAcc.z;
+        }
+        else if (motionActive)
+        {
+            MotionFieldSample mfSample = {0};
+            MotionFields_Sample(t->position, t->velocity, 1.0f, dt, MOTION_RECEIVER_TRAIL, NULL, &mfSample);
+            acc.x += (mfSample.accelerationMps2.x + mfSample.forceNewtons.x) * 0.35f;
+            acc.y += (mfSample.accelerationMps2.y + mfSample.forceNewtons.y) * 0.35f;
+            acc.z += (mfSample.accelerationMps2.z + mfSample.forceNewtons.z) * 0.35f;
         }
         t->velocity.x += acc.x * dt;
         t->velocity.y += acc.y * dt;
@@ -977,7 +988,8 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
 static void UpdateWispPhysics(TrailEntity *t, float dt, float time)
 {
     const bool windActive = WindZone_IsActive();
-    if ((!t->forceField && !windActive) || t->historyCount < 2 || t->nodeRestLen <= 0.0f)
+    const bool motionActive = (MotionFields_GetGuideCount() > 0 || MotionFields_GetTargetCount() > 0);
+    if ((!t->forceField && !windActive && !motionActive) || t->historyCount < 2 || t->nodeRestLen <= 0.0f)
         return;
     float viscDamp = t->forceField ? ForceField_GetViscosityDamping(t->forceField, dt) : 1.0f;
     float restLen = t->nodeRestLen;
@@ -995,6 +1007,24 @@ static void UpdateWispPhysics(TrailEntity *t, float dt, float time)
             acc.x += windAcc.x;
             acc.y += windAcc.y;
             acc.z += windAcc.z;
+        }
+        else
+        {
+            Vector3 envWind = Wind_EvaluateVelocity(t->history[h], time);
+            if (isfinite(envWind.x) && isfinite(envWind.y) && isfinite(envWind.z))
+            {
+                acc.x += (envWind.x - t->nodeVelocity[h].x) * 0.15f;
+                acc.y += (envWind.y - t->nodeVelocity[h].y) * 0.15f;
+                acc.z += (envWind.z - t->nodeVelocity[h].z) * 0.15f;
+            }
+            if (motionActive)
+            {
+                MotionFieldSample mfSample = {0};
+                MotionFields_Sample(t->history[h], t->nodeVelocity[h], 1.0f, dt, MOTION_RECEIVER_TRAIL, NULL, &mfSample);
+                acc.x += (mfSample.accelerationMps2.x + mfSample.forceNewtons.x) * 0.35f;
+                acc.y += (mfSample.accelerationMps2.y + mfSample.forceNewtons.y) * 0.35f;
+                acc.z += (mfSample.accelerationMps2.z + mfSample.forceNewtons.z) * 0.35f;
+            }
         }
         float nodeDamp = viscDamp;
         if (t->nodeDrag > 0.0f && dt > 0.0f)

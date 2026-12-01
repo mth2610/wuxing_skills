@@ -13,7 +13,9 @@ void TAA_Shutdown(void);
 
 void TAA_SetEnabled(bool enabled);
 void TAA_InvalidateHistory(void);
+void TAA_ReleaseTargets(void);
 bool TAA_IsEnabled(void); // True when the current frame selected temporal AA.
+bool TAA_HasValidHistory(void); // True once >= 2 consecutive frames resolved (safe to skip FXAA / enable RCAS).
 
 // Call exactly once at the frame boundary, after setting the quality tier
 // and after SceneTargets resize, before any scene framebuffer/camera is open.

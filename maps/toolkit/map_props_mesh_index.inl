@@ -1,9 +1,13 @@
 // Initialization-only packing for static map meshes. Compare every authored
 // attribute byte; coincident positions with different normals/UVs stay distinct.
+// Static meshes only: boneWeights is shared by raylib layouts; do not depend
+// on the version-specific name of the bone index stream.
 static bool MapProp_IndexStaticMesh(Mesh *mesh)
 {
     if (!mesh || mesh->indices || mesh->vertexCount < 6 ||
-        mesh->vertexCount > 196605 || mesh->vertexCount != mesh->triangleCount * 3 ||
+        mesh->vertexCount > 196605 || mesh->vertexCount % 3 != 0 || mesh->triangleCount != mesh->vertexCount / 3 ||
+        mesh->vaoId || mesh->vboId || mesh->animVertices || mesh->animNormals ||
+        mesh->boneWeights ||
         !mesh->vertices || !mesh->normals)
         return false;
     int count = mesh->vertexCount;
@@ -17,27 +21,33 @@ static bool MapProp_IndexStaticMesh(Mesh *mesh)
         return false;
     }
     memset(table, 0, capacity * sizeof(unsigned int));
-    unsigned char *streams[5] = {
+    unsigned char *streams[6] = {
         (unsigned char *)mesh->vertices, (unsigned char *)mesh->normals,
-        (unsigned char *)mesh->texcoords, (unsigned char *)mesh->texcoords2, mesh->colors,
+        (unsigned char *)mesh->texcoords, (unsigned char *)mesh->texcoords2, mesh->colors, (unsigned char *)mesh->tangents,
     };
-    const unsigned int sizes[5] = {
-        3u * sizeof(float), 3u * sizeof(float), 2u * sizeof(float), 2u * sizeof(float), 4u,
+    const unsigned int sizes[6] = {
+        3u * sizeof(float), 3u * sizeof(float), 2u * sizeof(float), 2u * sizeof(float), 4u, 4u * sizeof(float),
     };
     unsigned int unique = 0;
     for (int i = 0; i < count; i++) {
         unsigned int hash = 2166136261u;
-        for (int stream = 0; stream < 5; stream++) {
+        for (int stream = 0; stream < 6; stream++) {
             if (!streams[stream]) continue;
             const unsigned char *bytes = streams[stream] + (unsigned int)i * sizes[stream];
-            for (unsigned int byte = 0; byte < sizes[stream]; byte++)
-                hash = (hash ^ bytes[byte]) * 16777619u;
+            // All stream sizes are multiples of four (raylib float32 / RGBA8).
+            // Word-wise hashing reduces the serial hash dependency chain.
+            for (unsigned int byte = 0; byte < sizes[stream]; byte += 4u) {
+                uint32_t word;
+                memcpy(&word, bytes + byte, sizeof(word));
+                hash = (hash ^ word) * 16777619u;
+            }
         }
+        hash = Nature_HashU32(hash);
         unsigned int slot = hash & (capacity - 1u);
         while (table[slot]) {
             unsigned int original = table[slot] - 1u;
             bool equal = true;
-            for (int stream = 0; stream < 5; stream++) {
+            for (int stream = 0; stream < 6; stream++) {
                 if (!streams[stream]) continue;
                 if (memcmp(streams[stream] + (unsigned int)i * sizes[stream],
                            streams[stream] + original * sizes[stream], sizes[stream]) != 0) {
@@ -69,7 +79,7 @@ static bool MapProp_IndexStaticMesh(Mesh *mesh)
     }
     for (unsigned int i = 0; i < unique; i++) {
         if (i == originals[i]) continue;
-        for (int stream = 0; stream < 5; stream++) {
+        for (int stream = 0; stream < 6; stream++) {
             if (!streams[stream]) continue;
             memcpy(streams[stream] + i * sizes[stream],
                    streams[stream] + originals[i] * sizes[stream], sizes[stream]);
@@ -77,7 +87,7 @@ static bool MapProp_IndexStaticMesh(Mesh *mesh)
     }
     MemFree(originals);
     // Reallocation failure only leaves an unused CPU tail, never lost geometry.
-    for (int stream = 0; stream < 5; stream++) {
+    for (int stream = 0; stream < 6; stream++) {
         if (!streams[stream]) continue;
         void *smaller = MemRealloc(streams[stream], unique * sizes[stream]);
         if (smaller) streams[stream] = smaller;
@@ -87,6 +97,7 @@ static bool MapProp_IndexStaticMesh(Mesh *mesh)
     mesh->texcoords = (float *)streams[2];
     mesh->texcoords2 = (float *)streams[3];
     mesh->colors = streams[4];
+    mesh->tangents = (float *)streams[5];
     mesh->indices = indices;
     mesh->vertexCount = (int)unique;
     return true;

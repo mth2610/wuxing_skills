@@ -344,7 +344,7 @@ static void WaterRing_SubmitSurface(void)
         Vector3 center = s_currentLiquidRingConfig.center;
         float flowSpeed = s_currentLiquidRingConfig.flowSpeed;
         float swirlSpeed = s_currentLiquidRingConfig.swirlSpeed;
-        float t = (float)GetTime();
+        float t = TimeFX_Elapsed();
 
         float ringThreshold = s_currentLiquidRingConfig.threshold > 0.05f ? s_currentLiquidRingConfig.threshold : 0.40f;
         LiquidMetaball3D_BeginBody(&s_waterRingMaterial, ringThreshold);

@@ -68,8 +68,10 @@ int main(void)
     /* `postfx_fxaa = 0` has to be a true A/B against the previous output, which means the
        composite still goes straight to the swapchain in that case rather than through a
        second, differently-sized draw. */
-    CHECK(Has(pfx, "if (useFxaa) BeginTextureMode(ldrTex);") &&
-          Has(pfx, "useFxaa ? (float)width : (float)GetRenderWidth()"),
+    CHECK((Has(pfx, "if (useFxaa) BeginTextureMode(ldrTex);") ||
+           Has(pfx, "PostFX_BeginOrSwitchTarget(ldrTex")) &&
+          (Has(pfx, "useFxaa ? (float)width : (float)GetRenderWidth()") ||
+           Has(pfx, "useFxaa ? (float)ldrTex.texture.width : (float)GetRenderWidth()")),
           "with FXAA off the composite still targets the swapchain directly");
 
     /* RT->RT full-frame convention. A positive source height here is an upside-down

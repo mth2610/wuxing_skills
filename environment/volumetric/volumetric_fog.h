@@ -57,4 +57,10 @@ FogRenderMode Fog_GetRenderMode(void);
 const char*   Fog_GetRenderModeName(FogRenderMode mode);
 void          Fog_CycleRenderMode(void);
 
+/* P2.4 — Temporal volumetric reconstruction (half-res ping-pong + prevDepth reprojection).
+ * Disabled by default unless WUXING_VOL_TEMPORAL=1 or enabled by caller/quality tier. */
+void VolumetricFog_SetTemporalEnabled(bool enabled);
+bool VolumetricFog_IsTemporalEnabled(void);
+void VolumetricFog_InvalidateTemporal(void);
+
 #endif // VOLUMETRIC_FOG_H

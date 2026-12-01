@@ -90,17 +90,40 @@ static AtmoAirContext Atmosphere_AirContext(void) {
 static Vector3 Atmosphere_Airflow(const AtmoAirContext *ctx,Vector3 position,float time) {
     if (ctx->uniformWind) return ctx->uniform;
     if (!ctx->hasMotion) return Wind_EvaluateVelocity(position,time);
-    BodyPhysicalProperties body={0}; /* tracer has no massive-body response */
+    BodyPhysicalProperties body={.massKg=0.05f,.immersionFraction=1.0f};
     MediumProperties medium={.densityKgM3=1.225f,
         .velocityMps=Wind_EvaluateBackgroundVelocity(position,time)};
     ReceiverConstraints constraints={.mode=RECEIVER_TRACER,.permittedAxes={1,1,1}};
-    FieldSample sample;
+    FieldSample sample={0};
     MotionFields_SampleBody(position,(Vector3){0},&body,&medium,&constraints,
         0,MOTION_RECEIVER_PARTICLE,NULL,&sample);
+    Vector3 vel;
     if (sample.mediumIsAbsolute && sample.mediumWeight>0 && AtmoFinite(sample.mediumVelocityMps))
-        return sample.mediumVelocityMps;
-    // No published legacy motion = background and full wind are identical.
-    return ctx->published ? Wind_EvaluateVelocity(position,time) : medium.velocityMps;
+        vel = sample.mediumVelocityMps;
+    else
+        vel = ctx->published ? Wind_EvaluateVelocity(position,time) : medium.velocityMps;
+
+    /* P4.2: Allow force-only shockwaves / pressure waves to push ambient motes
+     * with a bounded, dt-independent air-velocity nudge without disturbing
+     * absolute-medium flow tests. */
+    Vector3 wavePush = {
+        sample.accelerationMps2.x + sample.forceNewtons.x,
+        sample.accelerationMps2.y + sample.forceNewtons.y,
+        sample.accelerationMps2.z + sample.forceNewtons.z
+    };
+    if (AtmoFinite(wavePush)) {
+        float pushSq = wavePush.x * wavePush.x + wavePush.y * wavePush.y + wavePush.z * wavePush.z;
+        if (pushSq > 1e-6f) {
+            const float kMaxWaveSpeed = 18.0f;
+            float pushScale = 0.25f;
+            float mag = sqrtf(pushSq) * pushScale;
+            if (mag > kMaxWaveSpeed) pushScale *= (kMaxWaveSpeed / mag);
+            vel.x += wavePush.x * pushScale;
+            vel.y += wavePush.y * pushScale;
+            vel.z += wavePush.z * pushScale;
+        }
+    }
+    return vel;
 }
 
 static void SeedMote(Mote *m,const AtmoAirContext *air) {
@@ -325,6 +348,19 @@ void Atmosphere_Draw(Camera3D camera) {
         rlTexCoord2f(0,0);rlVertex3f(tl.x,tl.y,tl.z);
     }
     if (begun) { rlEnd();rlSetTexture(0);VFXRender_EndDraw(&scope); }
+}
+
+void Atmosphere_Reset(void) {
+    s_mode = ATMO_MODE_MOONLIGHT_DUST;
+    s_tint = (Color){ 160, 190, 235, 255 };
+    s_center = (Vector3){ 6.0f, 3.0f, 4.4f };
+    s_extent = (Vector3){ 15.0f, 5.0f, 15.0f };
+    s_count = 340;
+    AtmoCacheFade();
+    s_time = 0.0;
+    if (!s_ready) return;
+    AtmoAirContext air = Atmosphere_AirContext();
+    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i], &air);
 }
 
 void Atmosphere_Unload(void) {

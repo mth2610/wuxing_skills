@@ -46,9 +46,10 @@ void main()
     float zenithDamp = 1.0 / (1.0 + max(L.y - 0.38, 0.0) * 0.75);
     vec3 cloudSunLight = actLight * zenithDamp;
 
-    // Bầu trời nền tại chân trời
-    vec3 skyRay = vec3(v_viewVec.x, max(v_viewVec.y, 0.14), v_viewVec.z);
-    vec3 sky = MapSkyRadianceEx(skyRay, L, u_skyAmbient, u_hazeColor, cloudSunLight, u_nightFactor);
+    // Bầu trời nền tại chân trời — normalize viewDir trước khi clamp Y (sửa nadir singularity)
+    // và truyền actLight chưa bị zenithDamp để khớp 100% với sky_dome tại đường chân trời.
+    vec3 skyRay = vec3(viewDir.x, max(viewDir.y, 0.08), viewDir.z);
+    vec3 sky = MapSkyRadianceEx(skyRay, L, u_skyAmbient, u_hazeColor, actLight, u_nightFactor);
 
     // Chân trời hòa nhập 100% vào ánh sáng vòm trời xa ở dist >= 540m
     float horizon = smoothstep(130.0, 540.0, dist);
@@ -63,10 +64,12 @@ void main()
         float octaveWeight = distWeight * grazingWeight * detailFade;
 
         float n2 = (octaveWeight > 0.001) ? textureGrad(texture0, v_flowUVs.zw, uvDx2, uvDy2).r : 0.5;
-        vec2 warpedFlow1 = v_flowUVs.xy + (n2 - 0.5) * (0.056 * octaveWeight);
+        vec2 warpedFlow1 = v_flowUVs.xy + (n2 - 0.5) * (0.062 * octaveWeight);
         float n1 = textureGrad(texture0, warpedFlow1, uvDx1, uvDy1).r;
 
-        float density = mix(n1, n1 * 0.62 + n2 * 0.38, octaveWeight);
+        // Zero-tap procedural 3rd micro-billow modulation for crisp AAA puff silhouettes
+        float microBillow = 0.5 + 0.5 * sin(warpedFlow1.x * 18.849556 + cos(warpedFlow1.y * 15.707963));
+        float density = mix(n1, n1 * 0.58 + n2 * 0.34 + microBillow * 0.08, octaveWeight);
 
         // Reject pixels that are entirely sky before evaluating normals/light.
         // Density and edge fade are unchanged; only detail LOD is new.
@@ -88,31 +91,35 @@ void main()
 
             float edge = smoothstep(0.26, 0.78, density);
             float verticalAO = clamp(N.y * 0.42 + 0.58, 0.36, 1.0);
-            // Xấp xỉ hữu tỉ cho 1.0 - exp(-density * 2.6) để tiết kiệm hàm siêu việt exp()
-            float dScaled = density * 2.6;
-            float powderEffect = 1.0 - 1.0 / (1.0 + dScaled + 0.48 * dScaled * dScaled);
-            float cloudShading = clamp(edge * verticalAO * mix(0.84, 1.12, powderEffect), 0.0, 1.0);
-            vec3 cloudDarkTint = mix(CLOUD_DARK, vec3(0.08, 0.12, 0.24), u_nightFactor);
-            vec3 cloudLightTint = mix(CLOUD_LIGHT, vec3(0.62, 0.74, 0.96), u_nightFactor);
+            // Beer-Powder double-scattering approximation (rational, zero exp() ALU)
+            float dScaled = density * 2.8;
+            float powderEffect = 1.0 - 1.0 / (1.0 + dScaled + 0.52 * dScaled * dScaled);
+            float beerTrans = 1.0 / (1.0 + density * 1.15);
+            float cloudShading = clamp(edge * verticalAO * mix(0.80, 1.18, powderEffect * (0.55 + 0.45 * beerTrans)), 0.0, 1.0);
+            float nightMix = max(clamp(u_nightFactor, 0.0, 1.0), 1.0 - smoothstep(-0.10, 0.08, L.y));
+            vec3 cloudDarkTint = mix(CLOUD_DARK, vec3(0.08, 0.12, 0.24), nightMix);
+            vec3 cloudLightTint = mix(CLOUD_LIGHT, vec3(0.62, 0.74, 0.96), nightMix);
             vec3 cloudBase = mix(cloudDarkTint, cloudLightTint, cloudShading);
 
             float NdotL = max((dot(N, L) + 0.38) * 0.72, 0.0);
 
             float VdotL = max(dot(viewDir, L), 0.0);
             float v2 = VdotL * VdotL;
-            float silverLining = (v2 * v2) * (1.0 - edge * 0.42) * 0.68;
+            float silverLining = (v2 * v2) * (1.0 - edge * 0.42) * (0.72 * (1.0 - 0.75 * nightMix));
 
             vec3 totalLight = actAmbient * 0.82 + cloudSunLight * (NdotL * 0.84 + silverLining);
 
-            if (L.y < 0.08) {
-                vec3 moonRaw = vec3(-L.x, max(-L.y, 0.35), -L.z);
+            if (nightMix > 0.001) {
+                vec3 moonRaw = (u_nightFactor > 0.5)
+                    ? vec3(L.x, max(L.y, 0.30), L.z)
+                    : vec3(-L.x, max(-L.y, 0.35), -L.z);
                 vec3 moonDir = moonRaw * inversesqrt(max(dot(moonRaw, moonRaw), 1e-8));
                 float moonNdotL = max((dot(N, moonDir) + 0.32) * 0.74, 0.0);
                 float moonVdotL = max(dot(viewDir, moonDir), 0.0);
                 float m2 = moonVdotL * moonVdotL;
-                float moonSilver = (m2 * m2 * moonVdotL) * 0.42;
-                vec3 moonLight = vec3(0.55, 0.70, 0.98) * (moonNdotL * 0.40 + moonSilver);
-                totalLight += moonLight * (1.0 - smoothstep(-0.10, 0.08, L.y));
+                float moonSilver = (m2 * m2 * moonVdotL) * 0.48;
+                vec3 moonLight = vec3(0.55, 0.70, 0.98) * (moonNdotL * 0.42 + moonSilver);
+                totalLight += moonLight * nightMix;
             }
 
             vec3 cloudColor = cloudBase * totalLight * colDiffuse.rgb;

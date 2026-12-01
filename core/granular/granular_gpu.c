@@ -4,6 +4,7 @@
 #include "core/resource_manager.h"
 #include "core/shading/shader_preprocessor.h"
 #include "environment/env_shadow.h"
+#include "environment/wind/wind_system.h"
 #include "rlgl.h"
 #include "raymath.h"
 #include <math.h>
@@ -82,7 +83,7 @@ static float s_funnelImplosion = 0.0f;
 
 static struct {
     int phase, grainCount, gridCellCount, gridStamp;
-    int dt, time, motionTimeOffset, cellSize, receiverPoint, receiverNormal, gridOrigin;
+    int dt, time, motionTimeOffset, cellSize, receiverPoint, receiverNormal, gridOrigin, bgWindVel;
     int springStiffness, dashpotDamping, shearFrictionMu, rollingResistance;
     int cohesion, airDrag, saltationSplash;
     int impulseCenter, impulseRadius, impulseAccel, impulseSwirl;
@@ -197,6 +198,7 @@ bool GranularGpu_Init(void)
     s_compUni.receiverPoint     = rlGetLocationUniform(s_program, "u_receiverPoint");
     s_compUni.receiverNormal    = rlGetLocationUniform(s_program, "u_receiverNormal");
     s_compUni.gridOrigin        = rlGetLocationUniform(s_program, "u_gridOrigin");
+    s_compUni.bgWindVel         = rlGetLocationUniform(s_program, "u_bgWindVel");
     s_compUni.springStiffness   = rlGetLocationUniform(s_program, "u_springStiffness");
     s_compUni.dashpotDamping    = rlGetLocationUniform(s_program, "u_dashpotDamping");
     s_compUni.shearFrictionMu   = rlGetLocationUniform(s_program, "u_shearFrictionMu");
@@ -292,7 +294,7 @@ static MotionGpuBody GranularGpu_PackBodyForGrain(const GranularGrainState *g,
     float r = g->radius > 0.005f ? g->radius : 0.02f;
     bool isLamina = gm && (gm->morphology == GRANULAR_MORPH_PLANAR_LAMINA ||
                            gm->morphology == GRANULAR_MORPH_ELONGATED_TWIG);
-    unsigned int recvMask = MOTION_RECEIVER_PARTICLE | (isLamina ? MOTION_RECEIVER_FOLIAGE : 0u);
+    unsigned int recvMask = MOTION_RECEIVER_PARTICLE | MOTION_RECEIVER_GRANULAR | (isLamina ? MOTION_RECEIVER_FOLIAGE : 0u);
     MotionBodyProfile bodyProf = {
         .inverseMassKg = 1.0f / massKg,
         .gravityScale = 1.0f,
@@ -541,6 +543,11 @@ void GranularGpu_Update(float dt)
     rlSetUniform(s_compUni.receiverPoint, &s_receiverPoint.x, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(s_compUni.receiverNormal, &s_receiverNormal.x, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(s_compUni.gridOrigin, &s_receiverPoint.x, RL_SHADER_UNIFORM_VEC3, 1);
+    if (s_compUni.bgWindVel >= 0) {
+        Vector3 bgWind = Wind_EvaluateBackgroundVelocity(s_receiverPoint, s_elapsedTime);
+        if (!Granular_IsFiniteVec(bgWind)) bgWind = (Vector3){0};
+        rlSetUniform(s_compUni.bgWindVel, &bgWind.x, RL_SHADER_UNIFORM_VEC3, 1);
+    }
 
     rlSetUniform(s_compUni.springStiffness, &s_activeMat.springStiffness, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(s_compUni.dashpotDamping, &s_activeMat.dashpotDamping, RL_SHADER_UNIFORM_FLOAT, 1);
@@ -572,8 +579,10 @@ void GranularGpu_Update(float dt)
         rlSetUniform(s_compUni.time,&subTime,RL_SHADER_UNIFORM_FLOAT,1);
         float motionOffset=-(float)(2-sub)*subDt;
         if (s_compUni.motionTimeOffset>=0) rlSetUniform(s_compUni.motionTimeOffset,&motionOffset,RL_SHADER_UNIFORM_FLOAT,1);
+        /* Apply one-shot impulse on substep 0 only so it is never double-integrated. */
+        float subImpRadius = (sub == 0) ? s_impulseRadius : 0.0f;
+        rlSetUniform(s_compUni.impulseRadius, &subImpRadius, RL_SHADER_UNIFORM_FLOAT, 1);
         if (s_waveCount>0) {
-            for (int i=0;i<s_waveCount;i++) s_waveUpload[i].elapsed += subDt;
             rlUpdateShaderBuffer(s_waveSsbo,s_waveUpload,(unsigned int)(sizeof(GranularGpuWave)*s_waveCount),0);
         }
         // Phase 1: integrate + insert into grid
@@ -597,6 +606,9 @@ void GranularGpu_Update(float dt)
         rlComputeShaderDispatch(groups, 1, 1);
 
         tmp = s_stateA; s_stateA = s_stateB; s_stateB = tmp;
+        if (s_waveCount>0) {
+            for (int i=0;i<s_waveCount;i++) s_waveUpload[i].elapsed += subDt;
+        }
     }
 
     rlDisableShader();

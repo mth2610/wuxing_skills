@@ -30,9 +30,9 @@ int main(void) {
     CHECK(Coverage(1, 0) == 0, "zero coverage disables only global fog");
     CHECK(Coverage(0.7f, area) < Coverage(0.7f, 1), "coverage contracts far footprint");
     CHECK(0.4f * Coverage(0, area) + 0.08f == 0.08f, "local mist survives clear foreground");
-    char shader[16000], host[30000];
-    Read("core/volumetric/shaders/height_fog.fs", shader, sizeof(shader));
-    Read("core/volumetric/volumetric_fog.c", host, sizeof(host));
+    char shader[32000], host[65536];
+    Read("environment/volumetric/shaders/height_fog.fs", shader, sizeof(shader));
+    Read("environment/volumetric/volumetric_fog.c", host, sizeof(host));
     CHECK(strstr(shader, "dot(endPos - u_fogFocus, u_fogForward)") != NULL, "height fog frames receiver in world space");
     CHECK(strstr(shader, "smoothstep(0.12, 0.80, framedDepth)") != NULL, "height fog shares volumetric framing curve");
     CHECK(strstr(shader, "opticalDepth *= distantFade;") != NULL, "global optical depth follows coverage");

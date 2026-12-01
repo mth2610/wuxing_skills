@@ -4,6 +4,7 @@
 #include "core/gfx_quality.h"
 #include "core/resource_manager.h"
 #include "core/scene_targets.h"
+#include "core/time_fx.h"
 #include "core/tuning.h"
 #include "core/gas/gas_perf_internal.inl"
 #include "core/gas/gas_optics_internal.inl"
@@ -317,7 +318,7 @@ GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
         return GAS_VOLUME_INVALID;
     if (s_handle != GAS_VOLUME_INVALID && desc->priority < s_desc.priority)
         return GAS_VOLUME_INVALID;
-    if (desc->priority < GAS_PRIORITY_ULTIMATE && GetFrameTime() > 0.030f)
+    if (!TimeFX_IsDeterministic() && desc->priority < GAS_PRIORITY_ULTIMATE && GetFrameTime() > 0.030f)
         return GAS_VOLUME_INVALID;
 
     s_desc = *desc;
@@ -369,7 +370,6 @@ static void GasSystem_DenoiseRaymarch(Texture2D sceneDepth, int hasDepth,
         1.0f / (float)s_raymarchTarget.texture.height
     };
     BeginTextureMode(s_denoiseTarget);
-    ClearBackground(BLANK);
     BeginShaderMode(s_denoiseShader);
     SetShaderValue(s_denoiseShader, s_denoiseTexelSizeLoc, &texelSize,
                    SHADER_UNIFORM_VEC2);
@@ -511,7 +511,6 @@ void GasSystem_Prepare(Camera3D camera) {
     float residualSmoke = fminf(1.0f, fmaxf(0.0f, s_desc.residualSmoke));
 
     BeginTextureMode(s_raymarchTarget);
-    ClearBackground(BLANK);
     BeginShaderMode(s_raymarchShader);
     SetShaderValue(s_raymarchShader, s_locations.atlasInvSize, &atlasInvSize, SHADER_UNIFORM_VEC2);
     SetShaderValue(s_raymarchShader, s_locations.gridSize, &gridSize, SHADER_UNIFORM_VEC3);

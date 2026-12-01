@@ -130,8 +130,13 @@ static float Motion_Envelope(float age, float duration, float attack,
   return w * w * (3.0f - 2.0f * w);
 }
 
+static uint32_t s_gpuSceneEpoch = 1;
+static uint32_t s_gpuSceneCachedEpoch = 0;
+static MotionGpuScene s_gpuSceneCache;
+
 static void Motion_RebuildBroadphase(void)
 {
+  ++s_gpuSceneEpoch;
   int physTCount = 0;
   s_hasDirectional = false;
   for (int idx = 0; idx < s_activeTargetCount; ++idx)
@@ -145,7 +150,7 @@ static void Motion_RebuildBroadphase(void)
       continue;
     if (t->age < d->lifetime.startDelaySec)
       continue;
-    if (t->extKind == MOTION_EXT_DIRECTIONAL || t->extKind == MOTION_EXT_TERRAIN) s_hasDirectional = true;
+    if (t->pressureWave || t->extKind == MOTION_EXT_DIRECTIONAL || t->extKind == MOTION_EXT_TERRAIN) s_hasDirectional = true;
     if (t->extKind == MOTION_EXT_WAKE && !t->ext.wake.count) continue;
     unsigned int rMask =
         d->receiverMask ? d->receiverMask : MOTION_RECEIVER_ALL_COMPONENTS;
@@ -623,9 +628,10 @@ static float Motion_GuideWeightFromProjection(const MotionGuideRuntime *g,
 
 static void Motion_PublishWind(void)
 {
+  const int maxSources = MOTION_FIELDS_MAX_GUIDES * 9;
   VorticleData sources[MOTION_FIELDS_MAX_GUIDES * 9];
   int count = 0;
-  for (int idx = 0; idx < s_activeGuideCount; ++idx)
+  for (int idx = 0; idx < s_activeGuideCount && count < maxSources; ++idx)
   {
     MotionGuideRuntime *g = &s_guides[s_activeGuides[idx]];
     MotionGuideDesc *d = &g->desc;
@@ -635,7 +641,7 @@ static void Motion_PublishWind(void)
     float envelope = g->cachedEnvelope;
     if (envelope <= 0.0f)
       continue;
-    for (int node = 0; node < nodes; ++node)
+    for (int node = 0; node < nodes && count < maxSources; ++node)
     {
       float distance =
           nodes == 1 ? g->distance : d->path.length * (node + 0.5f) / nodes;
@@ -647,7 +653,7 @@ static void Motion_PublishWind(void)
           d->speed * Motion_Profile(d->speedScaleStart, d->speedScaleEnd,
                                     distance * g->invPathLength),
           d->flow.swirlSpeedMps, d->flow.turbulenceSpeedMps};
-      for (int component = 0; component < 3; ++component)
+      for (int component = 0; component < 3 && count < maxSources; ++component)
       {
         if (speeds[component] == 0.0f)
           continue;
@@ -662,6 +668,186 @@ static void Motion_PublishWind(void)
                                      : VORTICLE_TURBULENCE,
             .lifetime = 1,
             .maxLifetime = 1,
+            .active = true};
+      }
+    }
+  }
+
+  /* P4.1: Publish bounded wind airflow from typed martial-arts fields so Wind-only
+   * receivers (trees, cloth fallback, trails, water) respond cohesively without
+   * duplicating direct MotionFields sampling. */
+  const unsigned int kWindBridgeMask =
+      MOTION_RECEIVER_FOLIAGE | MOTION_RECEIVER_CLOTH |
+      MOTION_RECEIVER_WATER | MOTION_RECEIVER_FOG;
+  for (int idx = 0; idx < s_activeTargetCount && count < maxSources; ++idx)
+  {
+    const MotionTargetRuntime *t = &s_targets[s_activeTargets[idx]];
+    if (!t->handle || !t->typed)
+      continue;
+    const FieldDesc *d = &t->physical;
+    const unsigned int mask = d->receiverMask ? d->receiverMask : MOTION_RECEIVER_ALL_COMPONENTS;
+    if ((mask & kWindBridgeMask) == 0u)
+      continue;
+    const float lifeW = FieldLifetime_Weight(&d->lifetime, t->age);
+    if (!(lifeW > 0.01f))
+      continue;
+    const float lifeAge = t->age - d->lifetime.startDelaySec;
+    if (lifeAge < 0.0f)
+      continue;
+    const float dur = fmaxf(d->lifetime.durationSec, 0.05f);
+    const float remaining = fmaxf(0.01f, dur - lifeAge);
+
+    if (t->pressureWave)
+    {
+      const float maxR = fmaxf(t->waveSpeed * dur + t->waveHalfWidth, 0.5f);
+      const float peakF = d->forceLawCount > 0 ? fabsf(d->forceLaws[0].magnitudeNewtons) : 16.0f;
+      const float strength = Motion_Clamp(peakF * 0.45f * lifeW, 0.0f, 28.0f);
+      if (strength > 0.05f && isfinite(maxR))
+      {
+        sources[count++] = (VorticleData){
+            .position = t->transportFrame.position,
+            .direction = {1.0f, 0.0f, 0.0f},
+            .radius = maxR,
+            .strength = strength,
+            .type = VORTICLE_RADIAL_BLAST,
+            .lifetime = remaining,
+            .maxLifetime = dur,
+            .active = true};
+      }
+    }
+    else if (t->extKind == MOTION_EXT_DIRECTIONAL)
+    {
+      const MotionDirectionalWaveDesc *w = &t->ext.directional;
+      const float front = w->speedMps * lifeAge;
+      const float u = w->durationSec > 1e-4f ? Motion_Clamp(lifeAge / w->durationSec, 0.0f, 1.0f) : 0.0f;
+      const float coneR = fmaxf(w->startRadiusM + (w->endRadiusM - w->startRadiusM) * u, 0.5f);
+      const Vector3 dir = FieldTransform_Vector(&t->transportFrame, w->axis);
+      const Vector3 pos = {
+          t->transportFrame.position.x + dir.x * front,
+          t->transportFrame.position.y + dir.y * front,
+          t->transportFrame.position.z + dir.z * front};
+      const float strength = Motion_Clamp(fabsf(w->peakForceN) * 0.5f * lifeW, 0.0f, 28.0f);
+      if (strength > 0.05f && Motion_FiniteVector(pos) && Motion_FiniteVector(dir))
+      {
+        sources[count++] = (VorticleData){
+            .position = pos,
+            .direction = dir,
+            .radius = fmaxf(coneR, w->halfWidthM),
+            .strength = strength,
+            .type = VORTICLE_LINEAR_GUST,
+            .lifetime = remaining,
+            .maxLifetime = dur,
+            .active = true};
+      }
+    }
+    else if (t->extKind == MOTION_EXT_TERRAIN)
+    {
+      const MotionTerrainWaveDesc *w = &t->ext.terrain.desc;
+      const float maxR = fmaxf(w->speedMps * dur + w->halfWidthM, 0.5f);
+      const float strength = Motion_Clamp(fabsf(w->peakForceN) * 0.45f * lifeW, 0.0f, 28.0f);
+      if (strength > 0.05f && isfinite(maxR))
+      {
+        sources[count++] = (VorticleData){
+            .position = w->origin,
+            .direction = {1.0f, 0.0f, 0.0f},
+            .radius = maxR,
+            .strength = strength,
+            .type = VORTICLE_RADIAL_BLAST,
+            .lifetime = remaining,
+            .maxLifetime = dur,
+            .active = true};
+      }
+    }
+    else if (t->extKind == MOTION_EXT_TOROIDAL)
+    {
+      const MotionToroidalDesc *tr = &t->ext.torus;
+      const float r = fmaxf(tr->majorRadiusM + tr->tubeRadiusM + tr->expansionMps * lifeAge, 0.5f);
+      const float speed = fmaxf(fabsf(tr->swirlMps), fabsf(tr->circulationMps));
+      const float strength = Motion_Clamp(speed * lifeW, 0.0f, 28.0f);
+      const Vector3 axis = FieldTransform_Vector(&t->transportFrame, tr->axis);
+      const Vector3 pos = {
+          t->transportFrame.position.x + axis.x * (tr->travelSpeedMps * lifeAge),
+          t->transportFrame.position.y + axis.y * (tr->travelSpeedMps * lifeAge),
+          t->transportFrame.position.z + axis.z * (tr->travelSpeedMps * lifeAge)};
+      if (strength > 0.05f && Motion_FiniteVector(pos) && Motion_FiniteVector(axis))
+      {
+        sources[count++] = (VorticleData){
+            .position = pos,
+            .direction = axis,
+            .radius = r,
+            .strength = strength,
+            .type = VORTICLE_VORTEX,
+            .lifetime = remaining,
+            .maxLifetime = dur,
+            .active = true};
+      }
+    }
+    else if (t->extKind == MOTION_EXT_THERMAL)
+    {
+      const MotionThermalPlumeDesc *th = &t->ext.thermal;
+      const float r = fmaxf(fmaxf(th->baseRadiusM, th->topRadiusM), 0.5f);
+      const float strength = Motion_Clamp(th->updraftMps * lifeW, 0.0f, 28.0f);
+      const Vector3 axis = FieldTransform_Vector(&t->transportFrame, th->axis);
+      const Vector3 pos = {
+          t->transportFrame.position.x + axis.x * (th->heightM * 0.45f),
+          t->transportFrame.position.y + axis.y * (th->heightM * 0.45f),
+          t->transportFrame.position.z + axis.z * (th->heightM * 0.45f)};
+      if (strength > 0.05f && Motion_FiniteVector(pos) && Motion_FiniteVector(axis))
+      {
+        sources[count++] = (VorticleData){
+            .position = pos,
+            .direction = axis,
+            .radius = r,
+            .strength = strength,
+            .type = VORTICLE_LINEAR_GUST,
+            .lifetime = remaining,
+            .maxLifetime = dur,
+            .active = true};
+      }
+    }
+    else if (t->extKind == MOTION_EXT_WAKE && t->ext.wake.count >= 2)
+    {
+      const int n = t->ext.wake.count;
+      const MotionWakePoint *a = &t->ext.wake.points[n - 2];
+      const MotionWakePoint *b = &t->ext.wake.points[n - 1];
+      if (!b->breakBefore)
+      {
+        Vector3 dir = {b->position.x - a->position.x, b->position.y - a->position.y, b->position.z - a->position.z};
+        const float dirLen = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+        if (dirLen > 1e-4f)
+        {
+          dir.x /= dirLen; dir.y /= dirLen; dir.z /= dirLen;
+          const float velMag = sqrtf(b->velocity.x * b->velocity.x + b->velocity.y * b->velocity.y + b->velocity.z * b->velocity.z);
+          const float strength = Motion_Clamp(velMag * fabsf(t->ext.wake.desc.velocityScale) * lifeW, 0.0f, 28.0f);
+          if (strength > 0.05f)
+          {
+            sources[count++] = (VorticleData){
+                .position = b->position,
+                .direction = dir,
+                .radius = fmaxf(t->ext.wake.desc.radiusM, 0.5f),
+                .strength = strength,
+                .type = VORTICLE_LINEAR_GUST,
+                .lifetime = fmaxf(0.05f, t->ext.wake.desc.tailLifetimeSec),
+                .maxLifetime = fmaxf(0.05f, t->ext.wake.desc.tailLifetimeSec),
+                .active = true};
+          }
+        }
+      }
+    }
+    else if (d->flow.enabled && fabsf(d->flow.procedural.swirlSpeedMps) > 0.1f && d->volume.radiusM > 0.25f)
+    {
+      const float strength = Motion_Clamp(fabsf(d->flow.procedural.swirlSpeedMps) * lifeW, 0.0f, 28.0f);
+      const Vector3 axis = FieldTransform_Vector(&t->transportFrame, d->flow.axis);
+      if (strength > 0.05f && Motion_FiniteVector(axis))
+      {
+        sources[count++] = (VorticleData){
+            .position = t->transportFrame.position,
+            .direction = axis,
+            .radius = d->volume.radiusM,
+            .strength = strength,
+            .type = VORTICLE_VORTEX,
+            .lifetime = remaining,
+            .maxLifetime = dur,
             .active = true};
       }
     }
@@ -706,6 +892,7 @@ void MotionFields_Reset(void)
   s_hasDirectional = false;
   s_time = 0;
   s_updateDt = 0;
+  ++s_gpuSceneEpoch;
   Wind_SetMotionAirflow(NULL, 0);
 }
 
@@ -751,7 +938,7 @@ void MotionFields_Update(float dt)
                                s_targets[i].physical.lifetime.durationSec
                          : s_targets[i].desc.duration;
       if (!isfinite(s_targets[i].age) || (s_targets[i].age >= maxAge &&
-          ((s_targets[i].extKind != MOTION_EXT_DIRECTIONAL && s_targets[i].extKind != MOTION_EXT_TERRAIN) || previousAge >= maxAge)))
+          ((!s_targets[i].pressureWave && s_targets[i].extKind != MOTION_EXT_DIRECTIONAL && s_targets[i].extKind != MOTION_EXT_TERRAIN) || previousAge >= maxAge)))
         { s_targets[i].handle = 0; expired = true; }
       else
       {
@@ -917,8 +1104,12 @@ MotionFieldHandle MotionFields_CreateTarget(const MotionTargetDesc *d)
 bool MotionFields_IsAlive(MotionFieldHandle h)
 {
   MotionTargetRuntime *t = Motion_FindTarget(h);
-  return Motion_FindGuide(h) || (t && ((t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN) ||
-      t->age < t->physical.lifetime.durationSec));
+  if (Motion_FindGuide(h)) return true;
+  if (!t) return false;
+  if (!t->pressureWave && t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN)
+    return true;
+  float maxAge = t->physical.lifetime.startDelaySec + t->physical.lifetime.durationSec;
+  return t->age < maxAge;
 }
 
 void MotionFields_Stop(MotionFieldHandle h)
@@ -2009,6 +2200,7 @@ MotionFieldHandle MotionFields_SpawnPressureWave(Vector3 center,
     t->waveSpeed = speedMps;
     t->waveHalfWidth = halfWidthM;
     t->waveDecayDistance = decayDistanceM;
+    ++s_gpuSceneEpoch;
   }
   return handle;
 }
@@ -2051,6 +2243,8 @@ MotionFieldHandle MotionFields_SpawnToroidalFlow(const MotionToroidalDesc *d)
   MotionTargetRuntime *t=Motion_CreateExtended(d->center,axis,radius,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
   if (!t) return MOTION_FIELD_INVALID;
   t->extKind=MOTION_EXT_TOROIDAL;t->ext.torus=*d;t->ext.torus.axis=axis;
+  ++s_gpuSceneEpoch;
+  Motion_PublishWind();
   return t->handle;
 }
 MotionFieldHandle MotionFields_SpawnDirectionalPressureWave(const MotionDirectionalWaveDesc *d)
@@ -2066,6 +2260,7 @@ MotionFieldHandle MotionFields_SpawnDirectionalPressureWave(const MotionDirectio
   if (!t) return MOTION_FIELD_INVALID;
   t->extKind=MOTION_EXT_DIRECTIONAL;t->ext.directional=*d;t->ext.directional.axis=axis;
   Motion_RebuildBroadphase();
+  Motion_PublishWind();
   return t->handle;
 }
 MotionFieldHandle MotionFields_SpawnTerrainPressureWave(const MotionTerrainWaveDesc *d,
@@ -2098,7 +2293,9 @@ MotionFieldHandle MotionFields_SpawnTerrainPressureWave(const MotionTerrainWaveD
   memcpy(t->ext.terrain.heights,heights,sizeof(heights));memcpy(t->ext.terrain.valid,valid,sizeof(valid));
   t->physicalBoundsMin=(Vector3){x0,minY-.05f,z0};
   t->physicalBoundsMax=(Vector3){x0+15*cell,maxY+d->heightBandM,z0+15*cell};
-  Motion_RebuildBroadphase();return t->handle;
+  Motion_RebuildBroadphase();
+  Motion_PublishWind();
+  return t->handle;
 }
 MotionFieldHandle MotionFields_SpawnThermalPlume(const MotionThermalPlumeDesc *d)
 {
@@ -2111,6 +2308,8 @@ MotionFieldHandle MotionFields_SpawnThermalPlume(const MotionThermalPlumeDesc *d
   MotionTargetRuntime *t=Motion_CreateExtended(d->origin,axis,r,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
   if(!t) return MOTION_FIELD_INVALID;
   t->extKind=MOTION_EXT_THERMAL;t->ext.thermal=*d;t->ext.thermal.axis=axis;
+  ++s_gpuSceneEpoch;
+  Motion_PublishWind();
   return t->handle;
 }
 MotionFieldHandle MotionFields_CreateWake(const MotionWakeDesc *d)
@@ -2162,6 +2361,7 @@ bool MotionFields_EndWake(MotionFieldHandle handle)
   if (!t->ext.wake.ended) {
     t->ext.wake.ended=true;
     t->physical.lifetime.durationSec=fminf(t->physical.lifetime.durationSec,t->age+t->ext.wake.desc.tailLifetimeSec);
+    ++s_gpuSceneEpoch;
   }
   return true;
 }
@@ -2282,7 +2482,7 @@ bool MotionFields_SetObstacles(MotionFieldHandle handle,const MotionObstacle *ob
   MotionTargetRuntime *t=Motion_FindTarget(handle);
   if (!t || (!t->pressureWave && t->extKind==MOTION_EXT_NONE) || count<0 ||
       count>MOTION_MAX_FIELD_OBSTACLES || (count && !obstacles)) return false;
-  if (!count) {t->obstacleCount=0;return true;}
+  if (!count) {t->obstacleCount=0;++s_gpuSceneEpoch;return true;}
   if (!isfinite(response.shadowStrength) || response.shadowStrength<0 || response.shadowStrength>1 ||
       !isfinite(response.deflectionStrength) || response.deflectionStrength<0 || response.deflectionStrength>1 ||
       !isfinite(response.skinFraction) || response.skinFraction<.01f || response.skinFraction>1) return false;
@@ -2291,7 +2491,7 @@ bool MotionFields_SetObstacles(MotionFieldHandle handle,const MotionObstacle *ob
     const MotionObstacle *o=&obstacles[i];
     t->obstacles[i]=(MotionObstacle){o->center,{1/o->radii.x,1/o->radii.y,1/o->radii.z}};
   }
-  t->obstacleResponse=response;t->obstacleCount=count;return true;
+  t->obstacleResponse=response;t->obstacleCount=count;++s_gpuSceneEpoch;return true;
 }
 
 static void Motion_ExtSample(const MotionTargetRuntime *t,const FieldTransform *frame,
@@ -2302,7 +2502,7 @@ static void Motion_ExtSample(const MotionTargetRuntime *t,const FieldTransform *
   const FieldDesc *base=&t->physical;
   Vector3 axis=FieldTransform_Vector(frame,base->flow.axis);
   Vector3 rel=MotionVec_Sub(p,frame->position);
-  float life=FieldLifetime_Weight(&base->lifetime,age);
+  float life=FieldLifetime_Weight(&base->lifetime,age+base->lifetime.startDelaySec);
   if (t->extKind==MOTION_EXT_TERRAIN) {
     const MotionTerrainWaveDesc *d=&t->ext.terrain.desc;
     Vector3 horizontal={p.x-d->origin.x,0,p.z-d->origin.z};
@@ -2324,7 +2524,7 @@ static void Motion_ExtSample(const MotionTargetRuntime *t,const FieldTransform *
     Vector3 tangent=MotionVec_Normalize((Vector3){radial.x,-(n.x*radial.x+n.z*radial.z)/n.y,radial.z});
     w*=1-Motion_ExtSmooth(above/d->heightBandM);
     if(d->decayDistanceM>0){float a=d->decayDistanceM/(d->decayDistanceM+d->speedMps*crossAge);w*=a*a;}
-    w*=FieldLifetime_Weight(&base->lifetime,crossAge);
+    w*=FieldLifetime_Weight(&base->lifetime,crossAge+base->lifetime.startDelaySec);
     sample.forceNewtons=MotionVec_Scale(MotionVec_Add(tangent,MotionVec_Scale(n,d->liftRatio)),d->peakForceN*w);
   } else if(t->extKind==MOTION_EXT_THERMAL) {
     const MotionThermalPlumeDesc *d=&t->ext.thermal;
@@ -2361,7 +2561,7 @@ static void Motion_ExtSample(const MotionTargetRuntime *t,const FieldTransform *
     if (z<0 || !(r<radius)) return;
     w*=1-Motion_ExtSmooth((r/radius-.65f)/.35f);
     if (d->decayDistanceM>0) {float a=d->decayDistanceM/(d->decayDistanceM+front);w*=a*a;}
-    w*=FieldLifetime_Weight(&base->lifetime,crossAge);
+    w*=FieldLifetime_Weight(&base->lifetime,crossAge+base->lifetime.startDelaySec);
     sample.forceNewtons=MotionVec_Scale(axis,d->peakForceN*w);
   } else if (t->extKind==MOTION_EXT_TOROIDAL) {
     const MotionToroidalDesc *d=&t->ext.torus;
@@ -2553,7 +2753,7 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
     }
 
     float sampleAge = zeroOffset ? t->age : t->age + timeOffset;
-    if (sampleAge < d->lifetime.startDelaySec && t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN)
+    if (sampleAge < d->lifetime.startDelaySec && !t->pressureWave && t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN)
       continue;
 
     const FieldTransform *framePtr;
@@ -2572,27 +2772,69 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
     }
 
     if (t->extKind != MOTION_EXT_NONE) {
-      Motion_ExtSample(t,framePtr,p,v,medium,sampleAge,dt,timeOffset,out);
+      Motion_ExtSample(t,framePtr,p,v,medium,sampleAge - d->lifetime.startDelaySec,dt,timeOffset,out);
+      continue;
+    }
+    if (t->pressureWave) {
+      float lifeAge = sampleAge - d->lifetime.startDelaySec;
+      float duration = d->lifetime.durationSec;
+      Vector3 worldOffset = MotionVec_Sub(p, framePtr->position);
+      Vector3 localPos = FieldTransform_LocalVector(framePtr, worldOffset);
+      if (!Field_FiniteVector(localPos) || !Field_FiniteVector(worldOffset)) continue;
+      float dist = MotionVec_Length(localPos);
+      float w = 0.0f;
+      float evalLifeAge = lifeAge;
+      if (dt > 0.0f && t->waveSpeed > 1e-6f && t->waveHalfWidth > 1e-6f) {
+        float lifeStart = (timeOffset == 0.0f) ? (lifeAge - dt) : lifeAge;
+        float lifeEnd = lifeStart + dt;
+        float lo = fmaxf(0.0f, lifeStart);
+        float hi = fminf(duration, lifeEnd);
+        if (!(hi > lo)) continue;
+        float tA = fmaxf(lo, (dist - t->waveHalfWidth) / t->waveSpeed);
+        float tB = fminf(hi, (dist + t->waveHalfWidth) / t->waveSpeed);
+        if (!(tB > tA)) continue;
+        float u0 = fmaxf(-1.0f, fminf(1.0f, (dist - t->waveSpeed * tB) / t->waveHalfWidth));
+        float u1 = fmaxf(-1.0f, fminf(1.0f, (dist - t->waveSpeed * tA) / t->waveHalfWidth));
+        float f0 = u0 - u0 * u0 * u0 + 0.5f * u0 * u0 * u0 * fabsf(u0);
+        float f1 = u1 - u1 * u1 * u1 + 0.5f * u1 * u1 * u1 * fabsf(u1);
+        w = (f1 - f0) * (t->waveHalfWidth / (t->waveSpeed * dt));
+        if (!(w > 0.0f)) continue;
+        evalLifeAge = 0.5f * (tA + tB);
+      } else {
+        if (lifeAge < 0.0f || lifeAge >= duration) continue;
+        float waveRadius = t->waveSpeed * lifeAge;
+        float x = fabsf(dist - waveRadius) / t->waveHalfWidth;
+        if (!(x < 1.0f)) continue;
+        w = 1.0f - x * x * (3.0f - 2.0f * x);
+      }
+      float evalRadius = t->waveSpeed * evalLifeAge;
+      if (t->waveDecayDistance > 0.0f) {
+        float a = t->waveDecayDistance / (t->waveDecayDistance + evalRadius);
+        w *= a * a;
+      }
+      float lifeW = FieldLifetime_Weight(&d->lifetime, evalLifeAge + d->lifetime.startDelaySec);
+      if (!(lifeW > 0.0f)) continue;
+      FieldPreparedQuery q = {0};
+      q.frame = *framePtr;
+      q.worldOffset = worldOffset;
+      q.localPos = localPos;
+      q.hasPathSample = false;
+      q.volumeWeight = w;
+      q.lifetimeWeight = lifeW;
+      q.combinedWeight = w * lifeW;
+      FieldSample sample = Field_EvaluatePreparedCore(
+          d, evalLifeAge + d->lifetime.startDelaySec, p, v, body, medium, true, true, false, NULL, dt, &q, false);
+      if (t->obstacleCount) {
+        bool inside;
+        sample.forceNewtons = Motion_ObstacleFilter(t, framePtr->position, p, sample.forceNewtons, true, &inside);
+      }
+      FieldSample_Combine(out, &sample);
       continue;
     }
     /* Tính hình học & trọng số thể tích đúng 1 lần duy nhất cho cả Pass 0 và Pass 1 */
     FieldPreparedQuery q;
     if (!Field_PrepareQueryFast(d, sampleAge, p, framePtr, &q))
       continue;
-
-    if (t->pressureWave) {
-      float waveRadius = t->waveSpeed * (sampleAge-d->lifetime.startDelaySec);
-      float dist = MotionVec_Length(q.localPos);
-      float x = fabsf(dist-waveRadius)/t->waveHalfWidth;
-      if (!(x < 1.0f)) continue;
-      float w = 1.0f-x*x*(3.0f-2.0f*x);
-      if (t->waveDecayDistance > 0.0f) {
-        float a = t->waveDecayDistance/(t->waveDecayDistance+waveRadius);
-        w *= a*a;
-      }
-      q.volumeWeight = w;
-      q.combinedWeight = w*q.lifetimeWeight;
-    }
 
     if (t->physicalHasNonDrag)
     {
@@ -2605,10 +2847,6 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
       FieldSample sample = Field_EvaluatePreparedCore(
           d, sampleAge, p, v, body, medium, true, true, false, lanePtr, dt, &q,
           false);
-      if (t->pressureWave && t->obstacleCount) {
-        bool inside;
-        sample.forceNewtons=Motion_ObstacleFilter(t,framePtr->position,p,sample.forceNewtons,true,&inside);
-      }
       FieldSample_Combine(out, &sample);
     }
     if (t->physicalDragLawCount > 0)
@@ -2833,9 +3071,97 @@ void MotionFields_PackGpu(MotionGpuScene *out)
 {
   if (!out)
     return;
-  out->meta[0] = 0;
-  out->meta[1] = MOTION_GPU_ABI_VERSION;
-  out->meta[2] = out->meta[3] = 0;
+  if (s_gpuSceneCachedEpoch != s_gpuSceneEpoch)
+  {
+    s_gpuSceneCache.meta[0] = 0;
+    s_gpuSceneCache.meta[1] = MOTION_GPU_ABI_VERSION;
+    s_gpuSceneCache.meta[2] = s_gpuSceneCache.meta[3] = 0;
+    int maxGpuFields = (int)(sizeof(s_gpuSceneCache.fields) / sizeof(s_gpuSceneCache.fields[0]));
+    uint32_t hasDrag = 0;
+    for (int idx = 0; idx < s_activeTargetCount; idx++)
+    {
+      if ((int)s_gpuSceneCache.meta[0] >= maxGpuFields)
+        break;
+      const MotionTargetRuntime *t = &s_targets[s_activeTargets[idx]];
+      const FieldDesc *d = t->typed                   ? &t->physical
+                           : t->desc.usePhysicalField ? &t->desc.physicalField
+                                                      : NULL;
+      if (t->handle && d)
+      {
+        if (t->physicalDragLawCount > 0)
+          hasDrag = 1;
+        MotionGpuField *packed = &s_gpuSceneCache.fields[s_gpuSceneCache.meta[0]];
+        MotionGpu_PackField(d, t->handle, t->age, packed);
+        if (!packed->identity[0]) continue;
+        if (t->pressureWave) {
+          packed->identity[3] = MOTION_GPU_FLAG_PRESSURE_WAVE;
+          packed->halfExtents = (Vector4){t->waveSpeed, t->waveHalfWidth,
+                                        t->waveDecayDistance, -d->forceLaws[0].magnitudeNewtons};
+          packed->flowParams.w = 0;
+          packed->volume.w = 0;
+          memset(packed->laws, 0, sizeof(packed->laws));
+        }
+        if (t->extKind != MOTION_EXT_NONE) {
+          packed->flowParams.w=0;packed->volume.w=0;
+          memset(packed->laws,0,sizeof(packed->laws));
+          if (t->extKind==MOTION_EXT_TOROIDAL) {
+            const MotionToroidalDesc *x=&t->ext.torus;
+            packed->identity[3]=MOTION_GPU_FLAG_TOROIDAL;
+            packed->halfExtents=(Vector4){x->majorRadiusM,x->tubeRadiusM,x->circulationMps,x->swirlMps};
+            packed->capsuleA=(Vector4){x->travelSpeedMps,x->expansionMps,0,0};
+            packed->capsuleB.w=(float)x->priority;
+          } else if(t->extKind==MOTION_EXT_DIRECTIONAL) {
+            const MotionDirectionalWaveDesc *x=&t->ext.directional;
+            packed->identity[3]=MOTION_GPU_FLAG_DIRECTIONAL_WAVE;
+            packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
+            packed->capsuleA=(Vector4){x->startRadiusM,x->endRadiusM,0,0};
+          } else if(t->extKind==MOTION_EXT_TERRAIN) {
+            const MotionTerrainWaveDesc *x=&t->ext.terrain.desc;
+            packed->identity[3]=MOTION_GPU_FLAG_TERRAIN_WAVE;
+            packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
+            packed->capsuleA=(Vector4){t->ext.terrain.x0,t->ext.terrain.z0,t->ext.terrain.cell,x->heightBandM};
+            packed->capsuleB.x=x->liftRatio;
+            for(int j=0;j<64;j++) {
+              int k=4*j;const float *h=t->ext.terrain.heights;const unsigned char *v=t->ext.terrain.valid;
+              packed->points[j]=(Vector4){h[k],h[k+1],h[k+2],h[k+3]};
+              packed->tangents[j]=(Vector4){v[k],v[k+1],v[k+2],v[k+3]};
+            }
+          } else if(t->extKind==MOTION_EXT_THERMAL) {
+            const MotionThermalPlumeDesc *x=&t->ext.thermal;
+            packed->identity[3]=MOTION_GPU_FLAG_THERMAL_PLUME;
+            packed->halfExtents=(Vector4){x->heightM,x->baseRadiusM,x->topRadiusM,x->updraftMps};
+            packed->capsuleA=(Vector4){x->entrainmentMps,x->swirlMps,0,0};
+            packed->capsuleB.w=(float)x->priority;
+          } else {
+            const MotionWakeDesc *x=&t->ext.wake.desc;
+            packed->identity[3]=MOTION_GPU_FLAG_WAKE;
+            packed->halfExtents=(Vector4){x->radiusM,x->tailLifetimeSec,x->velocityScale,x->swirlMps};
+            packed->capsuleA=MotionGpu_V4(t->physicalBoundsMin,(float)t->ext.wake.count);
+            packed->capsuleB=MotionGpu_V4(t->physicalBoundsMax,(float)x->priority);
+            for(int j=0;j<t->ext.wake.count;j++) {
+              const MotionWakePoint *q=&t->ext.wake.points[j];
+              packed->points[j]=MotionGpu_V4(q->position,q->age);
+              packed->tangents[j]=MotionGpu_V4(q->velocity,q->breakBefore?1:0);
+            }
+          }
+        }
+        if (t->obstacleCount) {
+          packed->identity[3]|=MOTION_GPU_FLAG_OBSTACLES;
+          packed->flowParams=(Vector4){(float)t->obstacleCount,t->obstacleResponse.shadowStrength,t->obstacleResponse.deflectionStrength,0};
+          packed->flowAxis.w=t->obstacleResponse.skinFraction;
+          for(int j=0;j<t->obstacleCount;j++) {
+            packed->trajectory[j]=MotionGpu_V4(t->obstacles[j].center,0);
+            packed->normals[j]=MotionGpu_V4(t->obstacles[j].radii,0);
+          }
+        }
+        ++s_gpuSceneCache.meta[0];
+      }
+    }
+    s_gpuSceneCache.meta[2] = hasDrag;
+    s_gpuSceneCachedEpoch = s_gpuSceneEpoch;
+  }
+
+  memcpy(out->meta, s_gpuSceneCache.meta, sizeof(out->meta));
   out->zoneDirectionStrength = out->zoneNoise = (Vector4){0};
   const ForceField *zone = WindZone_GetField();
   if (zone && zone->layerCount > 0)
@@ -2849,88 +3175,11 @@ void MotionFields_PackGpu(MotionGpuScene *out)
     else
       out->zoneNoise.w = 1;
   }
-  int maxGpuFields = (int)(sizeof(out->fields) / sizeof(out->fields[0]));
-  uint32_t hasDrag = 0;
-  for (int idx = 0; idx < s_activeTargetCount; idx++)
+  if (s_gpuSceneCache.meta[0] > 0)
   {
-    if ((int)out->meta[0] >= maxGpuFields)
-      break;
-    const MotionTargetRuntime *t = &s_targets[s_activeTargets[idx]];
-    const FieldDesc *d = t->typed                   ? &t->physical
-                         : t->desc.usePhysicalField ? &t->desc.physicalField
-                                                    : NULL;
-    if (t->handle && d)
-    {
-      if (t->physicalDragLawCount > 0)
-        hasDrag = 1;
-      MotionGpuField *packed = &out->fields[out->meta[0]];
-      MotionGpu_PackField(d, t->handle, t->age, packed);
-      if (!packed->identity[0]) continue;
-      if (t->pressureWave) {
-        packed->identity[3] = MOTION_GPU_FLAG_PRESSURE_WAVE;
-        packed->halfExtents = (Vector4){t->waveSpeed, t->waveHalfWidth,
-                                      t->waveDecayDistance, -d->forceLaws[0].magnitudeNewtons};
-        packed->flowParams.w = 0;
-        packed->volume.w = 0;
-        memset(packed->laws, 0, sizeof(packed->laws));
-      }
-      if (t->extKind != MOTION_EXT_NONE) {
-        packed->flowParams.w=0;packed->volume.w=0;
-        memset(packed->laws,0,sizeof(packed->laws));
-        if (t->extKind==MOTION_EXT_TOROIDAL) {
-          const MotionToroidalDesc *x=&t->ext.torus;
-          packed->identity[3]=MOTION_GPU_FLAG_TOROIDAL;
-          packed->halfExtents=(Vector4){x->majorRadiusM,x->tubeRadiusM,x->circulationMps,x->swirlMps};
-          packed->capsuleA=(Vector4){x->travelSpeedMps,x->expansionMps,0,0};
-          packed->capsuleB.w=(float)x->priority;
-        } else if(t->extKind==MOTION_EXT_DIRECTIONAL) {
-          const MotionDirectionalWaveDesc *x=&t->ext.directional;
-          packed->identity[3]=MOTION_GPU_FLAG_DIRECTIONAL_WAVE;
-          packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
-          packed->capsuleA=(Vector4){x->startRadiusM,x->endRadiusM,0,0};
-        } else if(t->extKind==MOTION_EXT_TERRAIN) {
-          const MotionTerrainWaveDesc *x=&t->ext.terrain.desc;
-          packed->identity[3]=MOTION_GPU_FLAG_TERRAIN_WAVE;
-          packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
-          packed->capsuleA=(Vector4){t->ext.terrain.x0,t->ext.terrain.z0,t->ext.terrain.cell,x->heightBandM};
-          packed->capsuleB.x=x->liftRatio;
-          for(int j=0;j<64;j++) {
-            int k=4*j;const float *h=t->ext.terrain.heights;const unsigned char *v=t->ext.terrain.valid;
-            packed->points[j]=(Vector4){h[k],h[k+1],h[k+2],h[k+3]};
-            packed->tangents[j]=(Vector4){v[k],v[k+1],v[k+2],v[k+3]};
-          }
-        } else if(t->extKind==MOTION_EXT_THERMAL) {
-          const MotionThermalPlumeDesc *x=&t->ext.thermal;
-          packed->identity[3]=MOTION_GPU_FLAG_THERMAL_PLUME;
-          packed->halfExtents=(Vector4){x->heightM,x->baseRadiusM,x->topRadiusM,x->updraftMps};
-          packed->capsuleA=(Vector4){x->entrainmentMps,x->swirlMps,0,0};
-          packed->capsuleB.w=(float)x->priority;
-        } else {
-          const MotionWakeDesc *x=&t->ext.wake.desc;
-          packed->identity[3]=MOTION_GPU_FLAG_WAKE;
-          packed->halfExtents=(Vector4){x->radiusM,x->tailLifetimeSec,x->velocityScale,x->swirlMps};
-          packed->capsuleA=MotionGpu_V4(t->physicalBoundsMin,(float)t->ext.wake.count);
-          packed->capsuleB=MotionGpu_V4(t->physicalBoundsMax,(float)x->priority);
-          for(int j=0;j<t->ext.wake.count;j++) {
-            const MotionWakePoint *q=&t->ext.wake.points[j];
-            packed->points[j]=MotionGpu_V4(q->position,q->age);
-            packed->tangents[j]=MotionGpu_V4(q->velocity,q->breakBefore?1:0);
-          }
-        }
-      }
-      if (t->obstacleCount) {
-        packed->identity[3]|=MOTION_GPU_FLAG_OBSTACLES;
-        packed->flowParams=(Vector4){(float)t->obstacleCount,t->obstacleResponse.shadowStrength,t->obstacleResponse.deflectionStrength,0};
-        packed->flowAxis.w=t->obstacleResponse.skinFraction;
-        for(int j=0;j<t->obstacleCount;j++) {
-          packed->trajectory[j]=MotionGpu_V4(t->obstacles[j].center,0);
-          packed->normals[j]=MotionGpu_V4(t->obstacles[j].radii,0);
-        }
-      }
-      ++out->meta[0];
-    }
+    memcpy(out->fields, s_gpuSceneCache.fields,
+           (size_t)s_gpuSceneCache.meta[0] * sizeof(MotionGpuField));
   }
-  out->meta[2] = hasDrag;
 }
 
 void MotionFields_SampleBody(Vector3 p, Vector3 v,
@@ -3000,4 +3249,99 @@ void MotionFields_SampleAnchored(Vector3 p, Vector3 v, float mass, float dt,
       .airflowVelocity = sample.mediumVelocityMps,
       .captured =
           MotionVec_Dot(sample.forceNewtons, sample.forceNewtons) > 0.0f};
+}
+
+int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
+{
+  if (!out || maxCount <= 0) return 0;
+  int count = 0;
+  for (int idx = 0; idx < s_activeTargetCount && count < maxCount; ++idx) {
+    const MotionTargetRuntime *t = &s_targets[s_activeTargets[idx]];
+    if (!t->handle || !t->typed) continue;
+    const FieldDesc *d = &t->physical;
+    float lifeW = FieldLifetime_Weight(&d->lifetime, t->age);
+    if (!(lifeW > 0.01f)) continue;
+    float lifeAge = t->age - d->lifetime.startDelaySec;
+    if (lifeAge < 0.0f) continue;
+
+    if (t->pressureWave) {
+      float frontR = t->waveSpeed * lifeAge;
+      if (frontR <= 0.05f) continue;
+      out[count++] = (MotionFogCarverDesc){
+        .shape = 0, /* sphere */
+        .start = t->transportFrame.position,
+        .radius = frontR + t->waveHalfWidth,
+        .strength = Motion_Clamp(0.85f * lifeW, 0.0f, 1.0f),
+        .softness = Motion_Clamp(t->waveHalfWidth / fmaxf(frontR + t->waveHalfWidth, 0.1f), 0.12f, 0.85f),
+        .rimCompression = 0.65f * lifeW,
+        .rimWidth = fmaxf(0.45f, t->waveHalfWidth * 1.4f),
+      };
+    } else if (t->extKind == MOTION_EXT_DIRECTIONAL) {
+      const MotionDirectionalWaveDesc *w = &t->ext.directional;
+      float front = w->speedMps * lifeAge;
+      float u = w->durationSec > 1e-4f ? Motion_Clamp(lifeAge / w->durationSec, 0.0f, 1.0f) : 0.0f;
+      float coneR = w->startRadiusM + (w->endRadiusM - w->startRadiusM) * u;
+      out[count++] = (MotionFogCarverDesc){
+        .shape = 3, /* directional wave */
+        .start = t->transportFrame.position,
+        .end = FieldTransform_Vector(&t->transportFrame, d->flow.axis),
+        .radius = fmaxf(0.25f, w->halfWidthM),
+        .strength = Motion_Clamp(0.90f * lifeW, 0.0f, 1.0f),
+        .softness = 0.35f,
+        .rimCompression = 0.55f * lifeW,
+        .rimWidth = fmaxf(0.4f, w->halfWidthM * 1.25f),
+        .waveFrontDist = front,
+        .waveStartRadius = w->startRadiusM,
+        .waveEndRadius = fmaxf(coneR, 0.25f),
+      };
+    } else if (t->extKind == MOTION_EXT_TERRAIN) {
+      const MotionTerrainWaveDesc *w = &t->ext.terrain.desc;
+      float front = w->speedMps * lifeAge;
+      if (front <= 0.05f) continue;
+      out[count++] = (MotionFogCarverDesc){
+        .shape = 0, /* sphere */
+        .start = w->origin,
+        .radius = front + w->halfWidthM,
+        .strength = Motion_Clamp(0.70f * lifeW, 0.0f, 1.0f),
+        .softness = 0.35f,
+        .rimCompression = 0.75f * lifeW,
+        .rimWidth = fmaxf(0.5f, w->halfWidthM * 1.5f),
+      };
+    } else if (t->extKind == MOTION_EXT_WAKE && t->ext.wake.count >= 2) {
+      /* Emit latest wake segment as a capsule corridor through mist. */
+      int n = t->ext.wake.count;
+      const MotionWakePoint *a = &t->ext.wake.points[n - 2];
+      const MotionWakePoint *b = &t->ext.wake.points[n - 1];
+      if (!b->breakBefore) {
+        float elapsed = lifeAge - b->age;
+        float fade = t->ext.wake.desc.tailLifetimeSec > 1e-4f
+                         ? Motion_Clamp(1.0f - elapsed / t->ext.wake.desc.tailLifetimeSec, 0.0f, 1.0f)
+                         : 0.0f;
+        if (fade > 0.05f) {
+          out[count++] = (MotionFogCarverDesc){
+            .shape = 1, /* capsule */
+            .start = a->position,
+            .end = b->position,
+            .radius = fmaxf(0.35f, t->ext.wake.desc.radiusM),
+            .strength = Motion_Clamp(0.80f * fade, 0.0f, 1.0f),
+            .softness = 0.45f,
+            .rimCompression = 0.35f * fade,
+            .rimWidth = 0.45f,
+          };
+        }
+      }
+    } else if (d->flow.enabled && fabsf(d->flow.procedural.swirlSpeedMps) > 4.0f && d->volume.radiusM > 0.5f) {
+      /* Strong vortex eye creates a calm eye in surrounding mist. */
+      out[count++] = (MotionFogCarverDesc){
+        .shape = 0, /* sphere */
+        .start = t->transportFrame.position,
+        .radius = d->volume.radiusM * 0.38f,
+        .strength = Motion_Clamp(0.65f * lifeW, 0.0f, 1.0f),
+        .softness = 0.55f,
+        .rimCompression = 0.60f * lifeW,
+        .rimWidth = fmaxf(0.4f, d->volume.radiusM * 0.25f),
+      };
+    }
+  }
+  return count;
 }

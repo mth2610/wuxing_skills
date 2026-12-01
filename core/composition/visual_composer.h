@@ -50,6 +50,8 @@
 void VFX_Compose_PrewarmCombat(void);
 // The combat prewarm function loads the base shader used for both ring passes.
 Shader VFX_Compose_GetShockRingShader(void);
+void VFX_Compose_UpdateProducers(float dt);
+void VFX_Compose_UpdateConsumers(float dt);
 void VFX_Compose_Update(float dt);
 void VFX_Compose_Draw3D(Camera3D cam);
 

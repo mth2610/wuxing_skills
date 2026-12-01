@@ -29,7 +29,20 @@ uniform int       u_volumeCount;
 uniform vec4      u_volPosShape[8];     // xyz = position, w = shape
 uniform vec4      u_volExtentsDense[8]; // xyz = extents, w = density
 uniform vec4      u_volColorSoft[8];    // rgb = color, a = edgeSoftness
+uniform vec4      u_volAdvect[8];       // x = mode, y = speed, z = scale, w = strength
+uniform vec4      u_volEmit[8];         // rgb = HDR emission radiance, a = emissionProfile
+uniform vec4      u_volOptics[8];       // x = scatteringAlbedo, y = absorptionScale, z = phaseG, w = flags (bit0=ignoreFocus)
 uniform vec2      u_volYBounds;         // x = minY, y = maxY across active local fog volumes
+uniform float     u_volTime;
+
+// P2.1 Volumetric Density Carvers (up to 8 active carvers)
+uniform int       u_carverCount;
+uniform vec4      u_carvA[8];
+uniform vec4      u_carvB[8];
+uniform vec4      u_carvC[8];
+uniform vec4      u_carvD[8];
+
+#include "environment/volumetric/shaders/fog_media_common.glsl"
 
 // Perspective rays originate at the camera; orthographic rays are parallel.
 uniform float u_orthographic;
@@ -97,9 +110,9 @@ float LocalWeight(int i, vec3 pos) {
     float fade = 1.0-smoothstep(1.0-clamp(u_volColorSoft[i].a,0.1,0.99),1.0,dist);
     return fade*fade*(3.0-2.0*fade);
 }
-float LocalFade(vec3 pos, float t) {
+float LocalFade(vec3 pos, float t, float ignoreFocus) {
     float w = smoothstep(u_fogStart,u_fogStart+clamp(u_fogStart*0.35,1.2,8.0),t);
-    if (u_fogSpan > 0.0) {
+    if (u_fogSpan > 0.0 && ignoreFocus < 0.5) {
         vec2 d = pos.xz-u_fogFocus.xz;
         w *= smoothstep(1.0,3.0,length(d));
     }
@@ -107,14 +120,36 @@ float LocalFade(vec3 pos, float t) {
 }
 // Two-point Gaussian quadrature over the clipped interval; narrow volumes
 // cannot be missed simply because their centre lies between march samples.
-float LocalOpticalDepth(int i, vec3 origin, vec3 dir, vec2 span) {
-    float len = span.y-span.x;
-    if (len <= 0.0) return 0.0;
-    float mid = (span.x+span.y)*0.5, offset = len*0.2886751346;
-    float a = mid-offset, b = mid+offset;
-    vec3 pa = origin+dir*a, pb = origin+dir*b;
-    float w = LocalWeight(i,pa)*LocalFade(pa,a)+LocalWeight(i,pb)*LocalFade(pb,b);
-    return max(u_volExtentsDense[i].w,0.0)*len*0.5*w;
+void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
+                       out float outSigmaS, out float outSigmaA, out vec3 outEmit) {
+    outSigmaS = 0.0;
+    outSigmaA = 0.0;
+    outEmit = vec3(0.0);
+    float len = span.y - span.x;
+    if (len <= 0.0) return;
+    float mid = (span.x + span.y) * 0.5;
+    float offset = len * 0.2886751346;
+    float a = mid - offset, b = mid + offset;
+    vec3 pa = origin + dir * a, pb = origin + dir * b;
+    float ignoreFocus = u_volOptics[i].w;
+    float wa = LocalWeight(i, pa) * LocalFade(pa, a, ignoreFocus);
+    float wb = LocalWeight(i, pb) * LocalFade(pb, b, ignoreFocus);
+    float advA = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, a) : 1.0;
+    float advB = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, b) : 1.0;
+    float baseDen = max(u_volExtentsDense[i].w, 0.0);
+    float dA = u_carverCount > 0 ? FogApplyCarvers(pa, baseDen * wa * advA) : max(baseDen * wa * advA, 0.0);
+    float dB = u_carverCount > 0 ? FogApplyCarvers(pb, baseDen * wb * advB) : max(baseDen * wb * advB, 0.0);
+    float tauBase = 0.5 * len * (dA + dB);
+    float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
+    float absorbExtra = max(u_volOptics[i].y, 0.0);
+    outSigmaS = tauBase * albedo;
+    outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
+    if (max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5) {
+        int eProf = int(u_volEmit[i].a + 0.5);
+        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advA);
+        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advB);
+        outEmit = 0.5 * len * (eA + eB);
+    }
 }
 // Stable closed-form integration of exp(-k*max(y,0)).
 float PositiveHeightIntegral(float y0,float y1,float len,float k) {
@@ -160,13 +195,19 @@ void main() {
         opticalDepth += u_fogDensity*max(u_sigmoidParams.z,0.0)*L*max(average,0.0);
     }
     vec3 localFogAccum=vec3(0.0);
+    vec3 localEmitAccum=vec3(0.0);
+    float localScatterSum=0.0;
     float localDensitySum=0.0;
     if (u_volumeCount>0 && min(startPos.y,endPos.y)<=u_volYBounds.y && max(startPos.y,endPos.y)>=u_volYBounds.x) {
         for (int i=0;i<clamp(u_volumeCount,0,8);++i) {
             vec2 span=LocalInterval(i,rayOrigin,rayDir,tStart,rayDist);
-            float tau=LocalOpticalDepth(i,rayOrigin,rayDir,span);
-            localDensitySum+=tau;
-            localFogAccum+=u_volColorSoft[i].rgb*tau;
+            float segS, segA;
+            vec3 segE;
+            LocalSegmentMedia(i,rayOrigin,rayDir,span,segS,segA,segE);
+            localScatterSum+=segS;
+            localDensitySum+=(segS + segA);
+            localFogAccum+=u_volColorSoft[i].rgb*segS;
+            localEmitAccum+=segE;
         }
     }
     // Distant aerial perspective boost for distant terrain and sky horizon (14m..maxDist)
@@ -182,6 +223,14 @@ void main() {
         opticalDepth += valleyFactor * u_fogDensity * 0.45;
     }
 
+    // P2.1 Analytical carving on global height fog (two-point ray sample for smooth corridors)
+    if (u_carverCount > 0 && opticalDepth > 0.0001) {
+        vec3 midPos = mix(startPos, endPos, 0.5);
+        float cMid = FogApplyCarvers(midPos, 1.0);
+        float cEnd = FogApplyCarvers(endPos, 1.0);
+        opticalDepth *= max(0.0, 0.5 * (cMid + cEnd));
+    }
+
     // Distant profiles share the volumetric renderer's receiver footprint.
     // Apply it only to global atmosphere; local mist keeps its world placement.
     if (u_fogSpan > 0.0) {
@@ -192,9 +241,11 @@ void main() {
         float distantFade = u_distantCoverage > 0.0 ? smoothstep(0.12, 0.80, framedDepth) : 0.0;
         opticalDepth *= distantFade;
     }
+    float globalScatterTau = opticalDepth;
     opticalDepth += localDensitySum;
 
-    if (opticalDepth <= 0.0001) {
+    float hasEmit = max(localEmitAccum.r, max(localEmitAccum.g, localEmitAccum.b));
+    if (opticalDepth <= 0.0001 && hasEmit <= 0.0001) {
         finalColor = vec4(0.0);
         return;
     }
@@ -210,18 +261,22 @@ void main() {
     vec3 antiSunColor = mix(u_fogColor, vec3(0.68, 0.78, 0.90) * dot(u_fogColor, vec3(0.33333)), 0.42);
     vec3 directionalBase = mix(antiSunColor, u_fogColor, smoothstep(-0.55, 0.35, cosTheta));
     vec3 baseColor = directionalBase;
-    if (localDensitySum > 0.001) {
-        baseColor = mix(baseColor, localFogAccum / localDensitySum, clamp(localDensitySum / (opticalDepth + 0.001), 0.0, 1.0));
+    if (localScatterSum > 0.001) {
+        baseColor = mix(baseColor, localFogAccum / localScatterSum, clamp(localScatterSum / (globalScatterTau + localScatterSum + 0.001), 0.0, 1.0));
     }
 
     // Blend ambient fog with sunlight scattering
     float sunScatteringWeight = clamp(opticalDepth * 0.4, 0.0, 0.85);
     vec3 inScatteredRadiance = mix(baseColor * 0.95, baseColor * 0.5 + directSun, sunScatteringWeight);
 
-    // Beer-Lambert transmittance: T = exp(-tau)
+    // Beer-Lambert transmittance: T = exp(-tau) with exact small-tau emission factor Phi(tau)
     float transmittance = max(0.20,exp(-opticalDepth));
     float extinction = clamp(1.0 - transmittance, 0.0, 1.0);
+    float phi = FogPhiTau(opticalDepth);
+    float scatterFraction = (opticalDepth > 0.0001) ? clamp((globalScatterTau + localScatterSum) / opticalDepth, 0.0, 1.0) : 0.0;
+    vec3 totalRad = inScatteredRadiance * (extinction * scatterFraction) + localEmitAccum * phi;
+    totalRad = min(max(totalRad, vec3(0.0)), vec3(64.0));
 
     // Premultiplied alpha output
-    finalColor = vec4(inScatteredRadiance * extinction, extinction);
+    finalColor = vec4(totalRad, extinction);
 }

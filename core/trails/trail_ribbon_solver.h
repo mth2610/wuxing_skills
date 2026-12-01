@@ -197,7 +197,8 @@ static inline int TrailRibbon_Advance(TrailRibbonState *s, const TrailRibbonMate
             sub = *anchor;
             sub.position = MotionVec_Add(start, MotionVec_Scale(deltaAnchor, (float)(k + 1) * invSteps));
         }
-        TrailRibbon_Step(s, m, anchor ? &sub : NULL, sampleFn, user, -(float)(steps - k) * TRAIL_RIBBON_FIXED_DT);
+        float stepOffset = -fminf(dt, (float)(steps - k) * TRAIL_RIBBON_FIXED_DT);
+        TrailRibbon_Step(s, m, anchor ? &sub : NULL, sampleFn, user, stepOffset);
     }
     s->accumulator = fmaxf(0.0f, s->accumulator - (float)steps * TRAIL_RIBBON_FIXED_DT);
     return steps;

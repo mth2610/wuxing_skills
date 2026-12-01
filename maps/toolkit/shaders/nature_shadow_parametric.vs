@@ -55,10 +55,13 @@ void main()
         }
 
         float rawBendSq = dot(windBend, windBend);
-        float rawBendLen = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
-        if (rawBendLen > maxAllowedBend) {
-            windBend *= maxAllowedBend / rawBendLen;
+        float rawBendLen = 0.0;
+        if (rawBendSq > maxAllowedBend * maxAllowedBend) {
+            // Clamp using squared length; no sqrt + separate division.
+            windBend *= maxAllowedBend * inversesqrt(rawBendSq);
             rawBendLen = maxAllowedBend;
+        } else if (rawBendSq > 1e-10) {
+            rawBendLen = sqrt(rawBendSq);
         }
 
         float dispLen = rawBendLen * rootMask;
@@ -67,8 +70,7 @@ void main()
     }
 
     // Keep shadow casters synchronized with seismic ground displacement
-    vec2 seismicSlope = vec2(0.0);
-    float seismicDY = EvaluateSeismicDisplacement(local.xz + u_worldOffset.xz, seismicSlope);
+    float seismicDY = EvaluateSeismicHeight(local.xz + u_worldOffset.xz);
     if (abs(seismicDY) > 1e-5) {
         local.y += seismicDY;
     }

@@ -27,6 +27,25 @@ void MotionFields_SampleBody(Vector3 p,Vector3 v,const BodyPhysicalProperties *b
         *s=(FieldSample){.mediumVelocityMps={2,0,0},.mediumWeight=1,.mediumIsAbsolute=true};
 }
 static Vector3 Vector3Add(Vector3 a, Vector3 b) { return (Vector3){a.x+b.x,a.y+b.y,a.z+b.z}; }
+static Vector3 Vector3Subtract(Vector3 a, Vector3 b) { return (Vector3){a.x-b.x,a.y-b.y,a.z-b.z}; }
+static Vector3 Vector3Scale(Vector3 a, float s) { return (Vector3){a.x*s,a.y*s,a.z*s}; }
+static float Vector3LengthSqr(Vector3 a) { return a.x*a.x+a.y*a.y+a.z*a.z; }
+bool MotionFields_GetAnchoredBounds(unsigned int mask, Vector3 *lo, Vector3 *hi) {
+    (void)mask; if (lo) *lo = (Vector3){-100,-100,-100}; if (hi) *hi = (Vector3){100,100,100};
+    return s_absoluteFlow;
+}
+int Wind_GetPublishedMotionAirflowCount(void) { return 0; }
+int Wind_GetActiveCount(void) { return s_vortex ? 1 : 0; }
+WindMacroConfig Wind_GetMacro(void) { return (WindMacroConfig){0}; }
+WindGuidingGust Wind_GetGuidingWindState(void) { return (WindGuidingGust){0}; }
+#define RL_QUADS 7
+static void rlCheckRenderBatchLimit(int v) { (void)v; }
+static void rlSetTexture(unsigned int id) { (void)id; }
+static void rlBegin(int mode) { (void)mode; }
+static void rlEnd(void) {}
+static void rlColor4ub(unsigned char r,unsigned char g,unsigned char b,unsigned char a) { (void)r;(void)g;(void)b;(void)a; }
+static void rlTexCoord2f(float u,float v) { (void)u;(void)v; }
+static void rlVertex3f(float x,float y,float z) { (void)x;(void)y;(void)z; }
 static Image GenImageColor(int w, int h, Color c) { (void)w;(void)h;(void)c;return (Image){0}; }
 static void ImageDrawPixel(Image *i,int x,int y,Color c) { (void)i;(void)x;(void)y;(void)c; }
 static Texture2D LoadTextureFromImage(Image i) { (void)i;return (Texture2D){0}; }
@@ -56,9 +75,11 @@ static Vector3 RunVortex(float dt) {
 }
 int main(void) {
     Reset();s_air=(Vector3){9,0,0};s_absoluteFlow=true;
-    CHECK(Atmosphere_Airflow((Vector3){0},0).x==2,"Typed absolute tracer flow replaces Wind without duplication");
+    AtmoAirContext ctxAbs = Atmosphere_AirContext();
+    CHECK(Atmosphere_Airflow(&ctxAbs,(Vector3){0},0).x==2,"Typed absolute tracer flow replaces Wind without duplication");
     s_absoluteFlow=false;
-    CHECK(Atmosphere_Airflow((Vector3){0},0).x==9,"Legacy tracer retains aggregate Wind exactly");
+    AtmoAirContext ctxWind = Atmosphere_AirContext();
+    CHECK(Atmosphere_Airflow(&ctxWind,(Vector3){0},0).x==9,"Legacy tracer retains aggregate Wind exactly");
     Vector3 coarse=RunVortex(1.0f/30),fine=RunVortex(1.0f/240);
     float error=hypotf(coarse.x-fine.x,coarse.z-fine.z);
     printf("Converging vortex trajectory error: %.6f m\n",(double)error);
@@ -87,7 +108,8 @@ int main(void) {
     CHECK(fabsf(MoteBoundaryFade((Vector3){99,0,0})-MoteBoundaryFade((Vector3){-99,0,0}))<0.00001f,"Opposite recycling faces fade identically");
     srand(123);s_extent=(Vector3){15,5,15};
     float settling=0;
-    for(int i=0;i<100;i++) { Mote m={0};SeedMote(&m);settling+=m.drift.y; }
+    AtmoAirContext seedCtx = Atmosphere_AirContext();
+    for(int i=0;i<100;i++) { Mote m={0};SeedMote(&m,&seedCtx);settling+=m.drift.y; }
     CHECK(settling<0,"Moonlight dust settles rather than receiving perpetual lift");
     return failed?1:0;
 }

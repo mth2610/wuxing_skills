@@ -1,6 +1,10 @@
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
 #include "environment/environment_system.h"
+#include "environment/atmosphere.h"
+#include "environment/weather_system.h"
+#include "environment/wind/wind_system.h"
+#include "environment/volumetric/volumetric_fog.h"
 #include "post_process/post_fx.h"
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +21,11 @@ static int s_mapCount = 0;
 static bool s_initialized = false;
 static bool MapManager_Finite3(Vector3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 static int s_activeMapIndex = 0;
+static MapBeforeSwitchFn s_beforeSwitchCb = NULL;
+
+void MapManager_SetBeforeSwitchCallback(MapBeforeSwitchFn fn) {
+    s_beforeSwitchCb = fn;
+}
 
 static MapSpatialMetadata s_activeMetadata = {
     .spawnPoint = {6.0f, 0.0f, 4.4f},
@@ -68,8 +77,6 @@ int MapManager_CollectMotionObstacles(Vector3 center,float radiusM,MotionObstacl
 }
 
 #include "maps/maps_generated.h"
-
-#include "environment/wind/wind_system.h"
 
 static float MapManager_WindTerrainQuery(float worldX, float worldZ, void *userData) {
     (void)userData;
@@ -291,6 +298,11 @@ bool MapManager_SampleHeightfieldAt(float x,float z,float step,bool displaced,Ve
     if (!MapManager_SampleHeight(x,z,displaced,&h)) return false;
     if(outPosition) *outPosition=(Vector3){x,h,z};
     if(outNormal) {
+        const MapDefinition *m = &s_maps[s_activeMapIndex];
+        if (!displaced && !m->GetGroundHeight && !m->SampleGroundSurface) {
+            *outNormal = (Vector3){0,1,0};
+            return true;
+        }
         if(!isfinite(step)||step<=0) step=.1f;
         float a=0,b=0,c=0,d=0;
         bool ha=x-step!=x && MapManager_SampleHeight(x-step,z,displaced,&a);
@@ -301,6 +313,39 @@ bool MapManager_SampleHeightfieldAt(float x,float z,float step,bool displaced,Ve
     }
     return true;
 }
+/* Normalize without squaring unscaled components (overflow/underflow). */
+static bool MapManager_UnitSurfaceNormal(Vector3 n, Vector3 *out) {
+    if (!MapManager_Finite3(n)) return false;
+    float scale = fmaxf(fabsf(n.x), fmaxf(fabsf(n.y), fabsf(n.z)));
+    if (!(scale > 0.0f)) return false;
+    n.x /= scale; n.y /= scale; n.z /= scale;
+    float inv = 1.0f / sqrtf(n.x*n.x + n.y*n.y + n.z*n.z);
+    *out = (Vector3){n.x*inv, n.y*inv, n.z*inv};
+    return true;
+}
+
+bool MapManager_SampleVegetationSurfaceAt(float x, float z, float normalStepM,
+                                         Vector3 *outPosition, Vector3 *outNormal) {
+    if (s_mapCount == 0 || !isfinite(x) || !isfinite(z)) return false;
+    const MapDefinition *m = &s_maps[s_activeMapIndex];
+    if (m->SampleGroundSurface) {
+        Vector3 p = {x, 0, z}, n = {0, 1, 0};
+        if (m->SampleGroundSurface(x, z, &p, &n) && MapManager_Finite3(p) &&
+            (!outNormal || MapManager_UnitSurfaceNormal(n, &n))) {
+            if (outPosition) *outPosition = p;
+            if (outNormal) *outNormal = n;
+            return true;
+        }
+        // A mesh-only map has no alternate ground receiver. Do not plant
+        // vegetation on a fictitious plane or repeat a failed mesh query.
+        if (!m->GetGroundHeight) return false;
+    }
+    // Heightfield or flat map. Never bake dynamic seismic displacement into
+    // persistent vegetation roots; animate displacement in the render path.
+    return MapManager_SampleHeightfieldAt(x, z, normalStepM, false,
+                                         outPosition, outNormal);
+}
+
 bool MapManager_SampleGroundSurfaceAt(float x,float z,Vector3 *outPosition,Vector3 *outNormal) {
     Vector3 p={x,0,z},n={0,1,0};
     if(s_mapCount && isfinite(x) && isfinite(z)) {
@@ -359,7 +404,21 @@ void MapManager_DrawTransparent(void) {
     }
 }
 
+/* Clear transient vegetation state while the MapProp resources are still live.
+ * Keep static map geometry and all cached map ownership with the map itself. */
+static void MapManager_ResetVegetationInteraction(void) {
+    MapProp_ClearNatureInteraction();
+    MapProp_SetGrassState(MAP_GRASS_STATE_LUSH, 0.0f);
+    MapProp_ClearGrassBurnZones();
+}
+
 void MapManager_Unload(void) {
+    if (s_initialized && s_mapCount > 0) {
+        Wind_SetTerrainHeightQuery(NULL, NULL);
+        MapManager_ResetVegetationInteraction();
+        MapProp_SetGroundBiomeProfile(NULL);
+        MapProp_SetSnow(0.0f);
+    }
     for (int i = 0; i < s_mapCount; i++) {
         if (s_mapInitialized[i] && s_maps[i].Unload) s_maps[i].Unload();
         s_mapInitialized[i] = false;
@@ -390,20 +449,33 @@ int MapManager_GetActiveIndex(void) {
 
 void MapManager_SetActiveIndex(int index) {
     if (index >= 0 && index < s_mapCount) {
+        if (s_beforeSwitchCb) s_beforeSwitchCb();
+        // A wind terrain callback must not sample a map while its cached
+        // terrain/vegetation resources are being destroyed or rebuilt.
+        Wind_SetTerrainHeightQuery(NULL, NULL);
         s_activeMapIndex = index;
+        if (s_mapInitialized[index] && s_builtScale[index] != s_scaleMode) {
+            if (s_maps[index].Unload) s_maps[index].Unload();
+            s_mapInitialized[index] = false;
+        }
         // Clear the previous map's zones BEFORE Init so a zone-less map ends
         // up with zero zones instead of inheriting stale ones.
         s_zoneCount = 0;
         s_motionObstacleQuery=NULL;
         MapManager_ResetActiveMetadata();
-        // Maps remain loaded across switches; reset opt-in direct radiance
-        // and global biome/grass state before Init so legacy maps cannot
-        // inherit another map's HDR sun, arid biome, or grass dryness.
+        // Maps remain loaded across switches; reset opt-in direct radiance,
+        // wind, weather, fog volumes, atmosphere, and biome/grass state before Init
+        // so legacy maps cannot inherit another map's state.
         Environment_SetSunIntensity(1.0f);
         Environment_ResetGroundBounceTint();
         Environment_SetCloudShadowConfig(NULL);
         Environment_SetTimeOfDayPresets(NULL, NULL, 0);
         Environment_SetTimeOfDaySpeed(0.0f);
+        FogVolume_ClearAll();
+        VolumetricFog_SetDistantCoverage(1.0f);
+        Weather_ResetImmediate();
+        Wind_Reset();
+        Atmosphere_Reset();
         PostFX_ClearMapProfile();
         MapProp_SetGroundBiomeProfile(NULL);
         MapProp_SetRockAridMode(0.0f);
@@ -415,14 +487,7 @@ void MapManager_SetActiveIndex(int index) {
         MapProp_SetCliffAlpineMode(0.0f);
         MapProp_SetCliffMetallicMode(0.0f);
         MapProp_SetSnow(0.0f);
-        MapProp_SetGrassState(MAP_GRASS_STATE_LUSH, 0.0f);
-        MapProp_ClearGrassBurnZones();
-        if (s_mapInitialized[s_activeMapIndex] && s_builtScale[s_activeMapIndex] != s_scaleMode) {
-            if (s_maps[s_activeMapIndex].Unload) {
-                s_maps[s_activeMapIndex].Unload();
-            }
-            s_mapInitialized[s_activeMapIndex] = false;
-        }
+        MapManager_ResetVegetationInteraction();
         if (s_maps[s_activeMapIndex].Init) {
 #ifdef __ANDROID__
             PollInputEvents();

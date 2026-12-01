@@ -462,8 +462,9 @@ void VFX_FoliageSystem_Update(float dt, const ForceField *externalForceField)
                     p->pos.z >= fieldMin.z && p->pos.z <= fieldMax.z
                 );
                 if (inFieldBounds || p->motionReceiver.guide != 0) {
-                    MotionFields_SampleBody(p->pos,p->vel,&physicalBody,&medium,&constraints,
-                        step,MOTION_RECEIVER_FOLIAGE,&p->motionReceiver,&sample);
+                    const float substepOffset = -(remaining + step);
+                    MotionFields_SampleBodyAtOffset(p->pos,p->vel,&physicalBody,&medium,&constraints,
+                        step,substepOffset,MOTION_RECEIVER_FOLIAGE,&p->motionReceiver,&sample);
                 }
                 Vector3 resolvedAir = sample.mediumIsAbsolute ? sample.mediumVelocityMps :
                     MotionVec_Add(medium.velocityMps,sample.mediumVelocityMps);

@@ -13,6 +13,8 @@ typedef struct SceneDepthCamera {
     Camera3D camera;
     Matrix inverseViewProjection;
     float nearPlane, farPlane;
+    Matrix viewProjection;
+    bool hasViewProjection;
 } SceneDepthCamera;
 
 #endif // POST_PROCESS_CAMERA_CONTEXT_H

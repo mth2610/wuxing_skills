@@ -234,10 +234,11 @@ vec4 evalIntersectionSeams(vec3 unitPos, float t, out float hGround)
     float depthAura = 0.0;
     if (u_hasDepth > 0) {
         vec2 screenUV = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
-        float sceneRaw = texture(u_depthTex, screenUV).r;
-        if (sceneRaw < 0.9999) {
-            float sceneLinear = linearizeDepth(sceneRaw);
-            float fragLinear  = linearizeDepth(gl_FragCoord.z);
+        // SceneTargets_GetDepthTexture() stores linearized world-space distance in meters.
+        float sceneLinear = texture(u_depthTex, screenUV).r;
+        float farLimit = max(u_depthClip.y, 1.0) - 0.5;
+        if (sceneLinear > 0.0 && sceneLinear < farLimit) {
+            float fragLinear = max(-vViewPos.z, 0.0);
             float diff = sceneLinear - fragLinear;
             if (diff > -0.02 && diff < 0.65) {
                 float aboveMask = (u_groundEnabled > 0.5) ? smoothstep(0.03, 0.22, hGround) : 1.0;

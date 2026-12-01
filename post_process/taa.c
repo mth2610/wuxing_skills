@@ -201,6 +201,13 @@ void TAA_Shutdown(void)
     TAA_InvalidateHistory();
 }
 
+void TAA_ReleaseTargets(void)
+{
+    DestroyTargets();
+    TAA_InvalidateHistory();
+    s_idleFrames = 0;
+}
+
 void TAA_SetEnabled(bool enabled)
 {
     const char *env = getenv("WUXING_TAA");
@@ -208,11 +215,13 @@ void TAA_SetEnabled(bool enabled)
     if (s_enabled != enabled) {
         s_enabled = enabled;
         s_allocationFailed = false;
+        if (!enabled) DestroyTargets();
         TAA_InvalidateHistory();
     }
 }
 
 bool TAA_IsEnabled(void) { return s_frameActive; }
+bool TAA_HasValidHistory(void) { return s_frameActive && s_historyValid && s_historySamples >= 2; }
 
 /* Keep allocations through short movement bursts, reclaim after sustained
  * inactivity. Never free a target in the middle of a render pass. */

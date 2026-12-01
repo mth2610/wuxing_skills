@@ -266,7 +266,8 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     vec3 rawFaceN = vec3(worldNormal.x * 0.72, max(abs(worldNormal.y), 0.48), worldNormal.z * 0.72);
     vec3 faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
     if (distToCam < 18.0) {
-        float sideLenSq = 1.0 - faceNormal.y * faceNormal.y;
+        // Use the actual horizontal length; 1-y*y loses precision near vertical.
+        float sideLenSq = dot(faceNormal.xz, faceNormal.xz);
         if (sideLenSq > 1e-6) {
             float nearCurvatureFade = 1.0 - FastRamp(9.0, 17.0, distToCam);
             vec3 bladeSide = vec3(-faceNormal.z, 0.0, faceNormal.x) * inversesqrt(sideLenSq);
@@ -303,7 +304,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     vec3 emberGlow  = vec3(0.0);
     vec3 rootSubstrateTone = mix(vec3(0.138, 0.212, 0.078), vec3(0.20, 0.24, 0.30), frostNeutral);
 
-    if (distSq < 81.0) {
+    if (distSq < 81.0 && antiShimmer < 1.0) {
         float closeDetail = (1.0 - distSq * (1.0 / 81.0)) * (1.0 - antiShimmer);
         float vein = 1.0 - 0.065 * abs(sin(u * 9.424778)) * closeDetail;
         float edgeRoll = 1.0 - 0.085 * (u * u) * closeDetail;
@@ -346,6 +347,24 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 float singedTipEmber = smoothstep(0.58, 0.92, h) * smoothstep(0.35, 0.95, scorch);
                 emberGlow = vec3(2.45, 0.52, 0.07) * (max(frontierBand * 1.15, singedTipEmber * 0.75) * emberStrength);
             }
+        }
+    }
+
+    // P4.3: Localized timed frost & wet surface-state zones (zero cost when u_grassZoneKindMask == 0)
+    if (u_grassZoneKindMask != 0 && u_grassBurnZoneCount > 0) {
+        vec2 frostWet = GrassEvaluateFrostWet(worldPosition);
+        float frostAmt = frostWet.x;
+        float wetAmt   = frostWet.y;
+        if (frostAmt > 0.001) {
+            float rimeMask = clamp(frostAmt * (0.55 + 0.45 * h), 0.0, 1.0);
+            baseColor = mix(baseColor, vec3(0.68, 0.80, 0.90), rimeMask * 0.72);
+            rootSubstrateTone = mix(rootSubstrateTone, vec3(0.24, 0.30, 0.38), frostAmt * 0.65);
+            specScale *= (1.0 + 0.55 * frostAmt);
+            sssScale  *= (1.0 - 0.35 * frostAmt);
+        }
+        if (wetAmt > 0.001) {
+            baseColor *= mix(1.0, 0.72, wetAmt);
+            specScale *= (1.0 + 0.85 * wetAmt);
         }
     }
 
@@ -404,13 +423,17 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
             float canopy = (mix(0.72, 0.88, distRootLift) + mix(0.28, 0.12, distRootLift) * expCanopy) * verticalSelfShadow;
 
             vec3 specHighlight = vec3(0.0);
-            if (archWindow > 0.005 && distToCam < 22.0 && specScale > 0.01) {
+            // At antiShimmer == 1 the entire specular lobe is multiplied by zero.
+            if (archWindow > 0.005 && distToCam < 22.0 && specScale > 0.01 && antiShimmer < 1.0) {
                 vec3 halfSum = modelLightDir + viewDir;
                 vec3 halfDir = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
-                float NdotH = max(dot(faceNormal, halfDir), 0.0);
-                float tDotHUnnorm = halfDir.y - faceNormal.y * NdotH;
+                float signedNdotH = dot(faceNormal, halfDir);
+                float NdotH = max(signedNdotH, 0.0);
+                // Project the up vector onto the tangent plane using the signed
+                // dot product. Clamping first is wrong for backlit half vectors.
+                float tDotHUnnorm = halfDir.y - faceNormal.y * signedNdotH;
                 float shiftedTH = tDotHUnnorm - (h - 0.48) * 0.10;
-                float invTangentLenSq = 1.0 / max(1.0 - faceNormal.y * faceNormal.y, 1e-4);
+                float invTangentLenSq = 1.0 / max(dot(faceNormal.xz, faceNormal.xz), 1e-4);
                 float sinTHSq = clamp(1.0 - (shiftedTH * shiftedTH) * invTangentLenSq, 0.0, 1.0);
 
                 float distRoughness = clamp((distToCam - 8.0) * 0.07142857, 0.0, 1.0);

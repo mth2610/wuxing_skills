@@ -3,6 +3,7 @@
 #include "core/gfx_quality.h"
 #include "core/vfx_light.h"
 #include "environment/environment_system.h"
+#include "environment/volumetric/volumetric_fog.h"
 #include "environment/env_shadow.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -167,7 +168,9 @@ void SurfaceMaterial_UpdateFrame(Camera3D camera) {
 
     EnvFogConfig fog = Environment_GetFogConfig();
     Vector3 fogColor = ColorToVec3(fog.color);
-    float fogEnabled = fog.enabled ? 1.0f : 0.0f;
+    /* Suppress per-surface fog when post-process volumetric/height fog is active to prevent double-fogging. */
+    bool postFogActive = VolumetricFog_IsEnabled() && Fog_GetRenderMode() != FOG_MODE_OFF;
+    float fogEnabled = (fog.enabled && !postFogActive) ? 1.0f : 0.0f;
     SetShaderValue(s_shader, s_locFogColor,   &fogColor,    SHADER_UNIFORM_VEC3);
     SetShaderValue(s_shader, s_locFogStart,   &fog.start,   SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_shader, s_locFogEnd,     &fog.end,     SHADER_UNIFORM_FLOAT);

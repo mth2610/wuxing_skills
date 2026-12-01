@@ -109,7 +109,7 @@ void VFX_ComposeWoodFlower(const VFX_WoodFlowerConfig *config)
         socketCountToRender = 1;
 
         static float s_freeFlowerTimer = 0.0f;
-        s_freeFlowerTimer += GetFrameTime();
+        s_freeFlowerTimer += TimeFX_SimDelta();
         int targetCount = config->count > 0 ? config->count : 48;
 
         if (VFX_FoliageSystem_GetActiveCount() < targetCount && s_freeFlowerTimer > 1.4f)
@@ -137,7 +137,7 @@ void VFX_ComposeWoodFlower(const VFX_WoodFlowerConfig *config)
     // ── Mode A: Attached / Showcase Blooming Flowers ──────────────────────────
     bool isShadowPass = EnvShadow_IsCapturing();
     Vector3 sunDir = Vector3Normalize(Environment_GetSunDirection());
-    float time = (float)GetTime();
+    float time = TimeFX_Elapsed();
 
     // Vibrant celestial floral palette based on type and style — MAGICAL SPIRIT EMISSION
     Color petalBase, petalMid, petalTip, cGlowRim, stamenGlow, apexColor, podColor;

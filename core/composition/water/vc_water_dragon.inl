@@ -373,7 +373,7 @@ void VC_WaterDragon_Update(float dt)
 
 void VC_WaterDragon_Draw3D(Camera3D cam)
 {
-    float time = (float)GetTime();
+    float time = TimeFX_Elapsed();
 
     // Load dragon head texture cached globally
     static Texture2D s_dragonHeadTex = {0};

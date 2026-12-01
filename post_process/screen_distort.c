@@ -1,9 +1,11 @@
 /* Screen-space shockwaves and mesh refraction. Render-thread only. */
 #include "post_process/screen_distort.h"
 #include "post_process/scene_targets.h"
+#include "core/time_fx.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 
 static Shader distortShader, meshDistortShader;
 static bool s_initialized, s_distortReady, s_meshReady, s_meshActive;
@@ -31,16 +33,24 @@ static void UnloadOwnedShader(Shader *s) {
     *s = (Shader){0};
 }
 
+static int GetArrayLoc(Shader s, const char *base) {
+    int loc = GetShaderLocation(s, base);
+    if (loc >= 0) return loc;
+    char indexed[64];
+    snprintf(indexed, sizeof(indexed), "%s[0]", base);
+    return GetShaderLocation(s, indexed);
+}
+
 void ScreenDistort_Init(void) {
     if (s_initialized) return;
     s_initialized = true;
     // Both shaders are owned here, not borrowed from a resource cache.
-    distortShader = LoadShader(0, "core/shaders/distortion.fs");
+    distortShader = LoadShader(0, "post_process/shaders/distortion.fs");
     if (ShaderValid(distortShader)) {
-        centersLoc = GetShaderLocation(distortShader, "u_centers");
-        radiiLoc = GetShaderLocation(distortShader, "u_radii");
-        strengthsLoc = GetShaderLocation(distortShader, "u_strengths");
-        progressLoc = GetShaderLocation(distortShader, "u_progress");
+        centersLoc = GetArrayLoc(distortShader, "u_centers");
+        radiiLoc = GetArrayLoc(distortShader, "u_radii");
+        strengthsLoc = GetArrayLoc(distortShader, "u_strengths");
+        progressLoc = GetArrayLoc(distortShader, "u_progress");
         countLoc = GetShaderLocation(distortShader, "u_count");
         aspectLoc = GetShaderLocation(distortShader, "u_aspectRatio");
         s_distortReady = centersLoc >= 0 && radiiLoc >= 0 && strengthsLoc >= 0 &&
@@ -50,7 +60,7 @@ void ScreenDistort_Init(void) {
         UnloadOwnedShader(&distortShader);
         TraceLog(LOG_WARNING, "ScreenDistort: shockwave shader unavailable; using direct scene");
     }
-    meshDistortShader = LoadShader("core/shaders/distortion_mesh.vs", "core/shaders/distortion_mesh.fs");
+    meshDistortShader = LoadShader("post_process/shaders/distortion_mesh.vs", "post_process/shaders/distortion_mesh.fs");
     if (ShaderValid(meshDistortShader)) {
         meshDistortShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(meshDistortShader, "mvp");
         meshDistortShader.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(meshDistortShader, "matModel");
@@ -216,7 +226,7 @@ static bool BeginMeshPassInternal(Texture2D flowMap, float strength, Vector2 flo
     flowSpeed.x = isfinite(flowSpeed.x) ? flowSpeed.x : 0.0f;
     flowSpeed.y = isfinite(flowSpeed.y) ? flowSpeed.y : 0.0f;
     // Wrap only the scroll offset, not elapsed time, to avoid discontinuities in ripple.
-    double now = GetTime();
+    double now = (double)TimeFX_Elapsed();
     if (!isfinite(now)) now = 0.0;
     // Period of sin(time*8). Separate scrolling phase keeps long sessions precise.
     float time = (float)fmod(now, 0.7853981633974483);

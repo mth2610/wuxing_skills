@@ -14,9 +14,9 @@
  * matching block in meadow_palette.glsl, and fails on any mismatch. Edit both in one change.
  *
  * Four bands are blended by overlapping smoothsteps over habitat:
- *   deep moss    -> lush clover : habitat 0.15 .. 0.42
- *   lush clover  -> sunlit gold : habitat 0.38 .. 0.72
- *   sunlit gold  -> dry crest   : habitat 0.68 .. 0.92
+ *   deep moss    -> lush clover : habitat 0.14 .. 0.42
+ *   lush clover  -> sunlit gold : habitat 0.36 .. 0.70
+ *   sunlit gold  -> dry crest   : habitat 0.64 .. 0.90
  *
  * Colour-space note: this file passes the values through unchanged. Whether they are read as
  * linear or display-referred is decided by the consuming shader, not here.
@@ -40,8 +40,8 @@ static inline float MeadowHabitat(float x, float z)
     return w1 * 0.50f + w2 * 0.35f + w3 * 0.15f;
 }
 
-/* Same definition as GLSL smoothstep(): clamps to [0,1] first, so out-of-range (and NaN)
- * habitat resolves to the first / last band exactly like the shader does. */
+/* Same finite-input definition as GLSL smoothstep() for ordered edges.
+ * CPU NaN resolves to the first band; GLSL NaN behavior is not guaranteed. */
 static inline float MeadowSmoothstep(float edge0, float edge1, float x)
 {
     float denom = edge1 - edge0;

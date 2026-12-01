@@ -968,7 +968,15 @@ static AutoTestResult AutoTest_AtmosphereFogStep(int frameInCase, char *outReaso
   ok &= AutoTest_ExpectTrue(FogVolume_GetActiveCount() == 0,
                             "FogVolume_ClearAll emptied pool", outReason, outReasonSize);
 
-  int idPermanent = FogVolume_SpawnTransient((Vector3){ 10.0f, 0.0f, 10.0f }, 15.0f, (Color){ 200, 220, 255, 255 }, 0.5f, 0.0f); // permanent (lifetime <= 0)
+  LocalFogVolume permVol = {0};
+  permVol.shape = FOG_SHAPE_SPHERE;
+  permVol.position = (Vector3){ 10.0f, 0.0f, 10.0f };
+  permVol.extents = (Vector3){ 15.0f, 15.0f, 15.0f };
+  permVol.color = (Color){ 200, 220, 255, 255 };
+  permVol.density = 0.5f;
+  permVol.edgeSoftness = 0.8f;
+  permVol.maxLifetime = 0.0f;
+  int idPermanent = FogVolume_Create(&permVol);
   int idTransient = FogVolume_SpawnTransient((Vector3){ 0.0f, 0.0f, 0.0f }, 8.0f, (Color){ 100, 255, 100, 255 }, 0.8f, 0.5f);     // 0.5s lifetime
   ok &= AutoTest_ExpectTrue(idPermanent > 0 && idTransient > 0,
                             "Created 2 fog volumes with positive IDs", outReason, outReasonSize);

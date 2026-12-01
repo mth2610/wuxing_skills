@@ -38,7 +38,7 @@ int main(void) {
     }
     /* Mirror arithmetic cannot validate GPU output. Assert the load-bearing
        production expression so old shader math fails this regression. */
-    FILE *file = fopen("core/volumetric/shaders/volumetric_fog.fs", "rb");
+    FILE *file = fopen("environment/volumetric/shaders/volumetric_fog.fs", "rb");
     CHECK(file != NULL, "fog shader readable");
     if (!file) return 1;
     char source[22000] = {0};

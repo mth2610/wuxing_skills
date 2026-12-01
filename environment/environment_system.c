@@ -49,6 +49,36 @@ static LocalFogVolume s_fogVolumes[MAX_LOCAL_FOG_VOLUMES] = {0};
 static int s_activeFogIndices[MAX_LOCAL_FOG_VOLUMES] = {0};
 static int s_activeFogCount = 0;
 static int s_nextFogVolumeId = 1;
+static unsigned int s_fogFlags[MAX_LOCAL_FOG_VOLUMES] = {0};
+static FogVolumeAdvection s_fogAdvect[MAX_LOCAL_FOG_VOLUMES] = {0};
+static FogVolumeOptics s_fogOptics[MAX_LOCAL_FOG_VOLUMES] = {0};
+static bool s_fogOpticsSet[MAX_LOCAL_FOG_VOLUMES] = {0};
+
+typedef struct FogCarverRuntime {
+    int id;
+    bool active;
+    FogCarverShape shape;
+    Vector3 start;
+    Vector3 end;
+    float radius;
+    float strength;
+    float softness;
+    float rimCompression;
+    float rimWidth;
+    float duration;
+    float attackSec;
+    float fadeSec;
+    float age;
+    float waveSpeed;
+    float waveStartRadius;
+    float waveEndRadius;
+    Vector3 pathPoints[FOG_CARVER_MAX_PATH_POINTS];
+    int pathPointCount;
+} FogCarverRuntime;
+
+static FogCarverRuntime s_fogCarvers[MAX_FOG_CARVERS] = {0};
+static int s_activeCarverCount = 0;
+static int s_nextFogCarverId = 1;
 typedef struct FogMotionState {
     FogMotionResponse response;
     Vector3 inducedVelocity;
@@ -524,6 +554,10 @@ void Environment_Update(float dt)
             {
                 v->active = false; v->id = 0;
                 s_fogMotion[slot] = (FogMotionState){0};
+                s_fogFlags[slot] = 0;
+                s_fogAdvect[slot] = (FogVolumeAdvection){0};
+                s_fogOptics[slot] = (FogVolumeOptics){0};
+                s_fogOpticsSet[slot] = false;
                 continue;
             }
         }
@@ -541,6 +575,22 @@ void Environment_Update(float dt)
     }
     if (write != s_activeFogCount) s_fogPoolWarned = false;
     s_activeFogCount = write;
+
+    /* Tick transient fog carvers. */
+    if (s_activeCarverCount > 0) {
+        int live = 0;
+        for (int i = 0; i < MAX_FOG_CARVERS; ++i) {
+            if (!s_fogCarvers[i].active) continue;
+            s_fogCarvers[i].age += dt;
+            if (s_fogCarvers[i].duration > 0.0f && s_fogCarvers[i].age >= s_fogCarvers[i].duration) {
+                s_fogCarvers[i].active = false;
+                s_fogCarvers[i].id = 0;
+            } else {
+                ++live;
+            }
+        }
+        s_activeCarverCount = live;
+    }
 
     if (s_todSpeed == 0.0f || s_todCount <= 0) return;
     s_todCurrentTime = EnvWrap01(s_todCurrentTime + fmod((double)s_todSpeed * dt, 1.0));
@@ -686,6 +736,10 @@ int FogVolume_Create(const LocalFogVolume *volume)
     v.id = FogVolume_NextId(); v.active = true;
     s_fogVolumes[slot] = v;
     s_fogMotion[slot] = (FogMotionState){0};
+    s_fogFlags[slot] = 0;
+    s_fogAdvect[slot] = (FogVolumeAdvection){0};
+    s_fogOptics[slot] = (FogVolumeOptics){0};
+    s_fogOpticsSet[slot] = false;
     int i = s_activeFogCount++;
     while (i > 0 && s_activeFogIndices[i-1] > slot)
     {
@@ -710,9 +764,14 @@ void FogVolume_Destroy(int id)
 {
     int i = FogVolume_FindActiveIndex(id);
     if (i < 0) return;
-    LocalFogVolume *v = &s_fogVolumes[s_activeFogIndices[i]];
+    int slot = s_activeFogIndices[i];
+    LocalFogVolume *v = &s_fogVolumes[slot];
     v->active = false; v->id = 0;
-    s_fogMotion[s_activeFogIndices[i]] = (FogMotionState){0};
+    s_fogMotion[slot] = (FogMotionState){0};
+    s_fogFlags[slot] = 0;
+    s_fogAdvect[slot] = (FogVolumeAdvection){0};
+    s_fogOptics[slot] = (FogVolumeOptics){0};
+    s_fogOpticsSet[slot] = false;
     --s_activeFogCount;
     for (;i<s_activeFogCount;++i) s_activeFogIndices[i] = s_activeFogIndices[i+1];
     s_fogPoolWarned = false;
@@ -722,8 +781,13 @@ void FogVolume_ClearAll(void)
 {
     memset(s_fogVolumes,0,sizeof(s_fogVolumes));
     memset(s_fogMotion,0,sizeof(s_fogMotion));
+    memset(s_fogFlags,0,sizeof(s_fogFlags));
+    memset(s_fogAdvect,0,sizeof(s_fogAdvect));
+    memset(s_fogOptics,0,sizeof(s_fogOptics));
+    memset(s_fogOpticsSet,0,sizeof(s_fogOpticsSet));
     s_activeFogCount = 0;
     s_fogPoolWarned = false;
+    FogCarver_ClearAll();
     // Do not reset the ID counter: stale handles must not alias fresh volumes.
 }
 
@@ -735,7 +799,9 @@ int FogVolume_SpawnTransient(Vector3 pos, float radius, Color color, float densi
     v.extents = (Vector3){radius,radius,radius};
     v.color = color; v.density = density; v.edgeSoftness = 0.8f;
     v.lifetime = v.maxLifetime = duration;
-    return FogVolume_Create(&v);
+    int id = FogVolume_Create(&v);
+    if (id > 0) FogVolume_SetFlags(id, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
+    return id;
 }
 
 bool FogVolume_SetMotionResponse(int id, const FogMotionResponse *response)
@@ -759,6 +825,8 @@ void FogVolume_UpdateMotion(float dt)
     if (!(dt>0.0f) || !isfinite(dt)) return;
     // Bound long-frame motion; this is a bulk VFX approximation, not CFD.
     dt=fminf(dt,0.1f);
+    static float s_fogWindClock = 0.0f;
+    s_fogWindClock += dt;
     const ReceiverConstraints constraints={.mode=RECEIVER_FREE,.permittedAxes={1,1,1}};
     const BodyPhysicalProperties body={.massKg=1.0f,.immersionFraction=1.0f};
     for (int i=0;i<s_activeFogCount;++i) {
@@ -771,11 +839,21 @@ void FogVolume_UpdateMotion(float dt)
         Vector3 current=Vector3Add(base,state->inducedVelocity);
         MediumProperties medium={.densityKgM3=1.225f,.velocityMps=base};
         FieldSample sample={0};
+        unsigned int queryMask = cfg->receiverMask ? (cfg->receiverMask | MOTION_RECEIVER_FOG) : MOTION_RECEIVER_FOG;
         MotionFields_SampleSpatialBodyAtOffset(v->position,current,&body,&medium,&constraints,
-            dt,-dt,cfg->receiverMask,NULL,&sample);
+            dt,-dt,queryMask,NULL,&sample);
         bool hasFlow=sample.mediumWeight>0.0f && EnvFiniteVec3(sample.mediumVelocityMps);
         Vector3 target=hasFlow?sample.mediumVelocityMps:(Vector3){0};
-        float rate=hasFlow?cfg->flowCouplingPerSecond:cfg->relaxationPerSecond;
+        bool usedBgWind = false;
+        if (!hasFlow && v->maxLifetime > 0.0f) {
+            Vector3 bgWind = Wind_EvaluateBackgroundVelocity(v->position, s_fogWindClock);
+            if (EnvFiniteVec3(bgWind) && (bgWind.x * bgWind.x + bgWind.y * bgWind.y + bgWind.z * bgWind.z) > 1e-4f) {
+                target = (Vector3){ bgWind.x * 0.35f, bgWind.y * 0.20f, bgWind.z * 0.35f };
+                hasFlow = true;
+                usedBgWind = true;
+            }
+        }
+        float rate=hasFlow?(usedBgWind ? fminf(cfg->flowCouplingPerSecond, 1.5f) : cfg->flowCouplingPerSecond):cfg->relaxationPerSecond;
         double alpha=-expm1(-(double)rate*dt);
         double vel[3]={state->inducedVelocity.x,state->inducedVelocity.y,state->inducedVelocity.z};
         double goal[3]={target.x,target.y,target.z};
@@ -811,6 +889,259 @@ const LocalFogVolume *FogVolume_GetByIndex(int index)
 const LocalFogVolume *FogVolume_GetById(int id)
 {
     return FogVolume_GetByIndex(FogVolume_FindActiveIndex(id));
+}
+
+bool FogVolume_SetFlags(int id, unsigned int flags)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0) return false;
+    s_fogFlags[s_activeFogIndices[i]] = flags;
+    return true;
+}
+
+unsigned int FogVolume_GetFlags(int id)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    return i >= 0 ? s_fogFlags[s_activeFogIndices[i]] : 0u;
+}
+
+bool FogVolume_SetAdvection(int id, const FogVolumeAdvection *adv)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0) return false;
+    int slot = s_activeFogIndices[i];
+    if (!adv || adv->mode == FOG_ADVECT_NONE) {
+        s_fogAdvect[slot] = (FogVolumeAdvection){0};
+        return true;
+    }
+    FogVolumeAdvection cfg = *adv;
+    if (!isfinite(cfg.speed)) cfg.speed = 1.0f;
+    if (!isfinite(cfg.noiseScale) || cfg.noiseScale <= 0.0f) cfg.noiseScale = 0.35f;
+    if (!isfinite(cfg.strength)) cfg.strength = 0.5f;
+    cfg.strength = fminf(1.0f, fmaxf(0.0f, cfg.strength));
+    float axLen = Vector3Length(cfg.axis);
+    cfg.axis = (isfinite(axLen) && axLen > 1e-5f) ? Vector3Scale(cfg.axis, 1.0f / axLen) : (Vector3){0.0f, 1.0f, 0.0f};
+    s_fogAdvect[slot] = cfg;
+    return true;
+}
+
+bool FogVolume_GetAdvection(int id, FogVolumeAdvection *out)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0 || !out) return false;
+    *out = s_fogAdvect[s_activeFogIndices[i]];
+    return true;
+}
+
+bool FogVolume_SetOptics(int id, const FogVolumeOptics *optics)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0) return false;
+    int slot = s_activeFogIndices[i];
+    if (!optics) {
+        s_fogOptics[slot] = (FogVolumeOptics){0};
+        s_fogOpticsSet[slot] = false;
+        return true;
+    }
+    FogVolumeOptics cfg = *optics;
+    cfg.scatteringAlbedo = isfinite(cfg.scatteringAlbedo) ? fminf(1.0f, fmaxf(0.0f, cfg.scatteringAlbedo)) : 1.0f;
+    cfg.absorptionScale  = isfinite(cfg.absorptionScale) ? fmaxf(0.0f, cfg.absorptionScale) : 0.0f;
+    cfg.emissionIntensity = isfinite(cfg.emissionIntensity) ? fmaxf(0.0f, cfg.emissionIntensity) : 0.0f;
+    cfg.phaseG = isfinite(cfg.phaseG) ? fminf(0.85f, fmaxf(-0.8f, cfg.phaseG)) : 0.65f;
+    if (!EnvFiniteVec3(cfg.emissionColor)) cfg.emissionColor = (Vector3){0.0f, 0.0f, 0.0f};
+    cfg.emissionColor.x = fmaxf(0.0f, cfg.emissionColor.x);
+    cfg.emissionColor.y = fmaxf(0.0f, cfg.emissionColor.y);
+    cfg.emissionColor.z = fmaxf(0.0f, cfg.emissionColor.z);
+    s_fogOptics[slot] = cfg;
+    s_fogOpticsSet[slot] = true;
+    return true;
+}
+
+bool FogVolume_GetOptics(int id, FogVolumeOptics *out)
+{
+    int i = FogVolume_FindActiveIndex(id);
+    if (i < 0 || !out) return false;
+    int slot = s_activeFogIndices[i];
+    if (!s_fogOpticsSet[slot]) return false;
+    *out = s_fogOptics[slot];
+    return true;
+}
+
+static bool FogCarver_ValidateDesc(const FogCarverDesc *d, FogCarverRuntime *dst)
+{
+    if (!d || !EnvFiniteVec3(d->start)) return false;
+    if (!isfinite(d->strength) || d->strength <= 0.0f) return false;
+    dst->shape = d->shape;
+    dst->start = d->start;
+    dst->end = EnvFiniteVec3(d->end) ? d->end : (Vector3){0.0f, 1.0f, 0.0f};
+    dst->radius = (isfinite(d->radius) && d->radius > 0.01f) ? d->radius : 1.0f;
+    dst->strength = fminf(1.0f, fmaxf(0.0f, d->strength));
+    dst->softness = isfinite(d->softness) ? fminf(1.0f, fmaxf(0.05f, d->softness)) : 0.35f;
+    dst->rimCompression = isfinite(d->rimCompression) ? fminf(2.0f, fmaxf(0.0f, d->rimCompression)) : 0.0f;
+    dst->rimWidth = (isfinite(d->rimWidth) && d->rimWidth > 0.05f) ? d->rimWidth : 0.5f;
+    dst->duration = (isfinite(d->duration) && d->duration > 0.0f) ? d->duration : 0.0f;
+    dst->attackSec = (isfinite(d->attackSec) && d->attackSec > 0.0f) ? d->attackSec : 0.0f;
+    dst->fadeSec = (isfinite(d->fadeSec) && d->fadeSec > 0.0f) ? d->fadeSec : 0.0f;
+    dst->waveSpeed = (isfinite(d->waveSpeed) && d->waveSpeed > 0.0f) ? d->waveSpeed : 12.0f;
+    dst->waveStartRadius = (isfinite(d->waveStartRadius) && d->waveStartRadius > 0.05f) ? d->waveStartRadius : 1.0f;
+    dst->waveEndRadius = (isfinite(d->waveEndRadius) && d->waveEndRadius > 0.05f) ? d->waveEndRadius : 3.0f;
+    dst->pathPointCount = 0;
+    if (d->shape == FOG_CARVER_DIRECTIONAL_WAVE) {
+        float len = Vector3Length(dst->end);
+        if (!(len > 1e-5f)) return false;
+        dst->end = Vector3Scale(dst->end, 1.0f / len);
+    } else if (d->shape == FOG_CARVER_BOX) {
+        dst->end.x = fmaxf(0.05f, fabsf(dst->end.x));
+        dst->end.y = fmaxf(0.05f, fabsf(dst->end.y));
+        dst->end.z = fmaxf(0.05f, fabsf(dst->end.z));
+    } else if (d->shape == FOG_CARVER_PATH_TUBE) {
+        if (!d->pathPoints || d->pathPointCount < 2) return false;
+        int n = d->pathPointCount > FOG_CARVER_MAX_PATH_POINTS ? FOG_CARVER_MAX_PATH_POINTS : d->pathPointCount;
+        for (int i = 0; i < n; ++i) {
+            if (!EnvFiniteVec3(d->pathPoints[i])) return false;
+            dst->pathPoints[i] = d->pathPoints[i];
+        }
+        dst->pathPointCount = n;
+    }
+    return true;
+}
+
+static float FogCarver_Envelope(const FogCarverRuntime *c)
+{
+    if (c->duration <= 0.0f) return 1.0f;
+    if (c->age < 0.0f || c->age >= c->duration) return 0.0f;
+    float w = 1.0f;
+    if (c->attackSec > 0.0f && c->age < c->attackSec) {
+        float u = c->age / c->attackSec;
+        w *= u * u * (3.0f - 2.0f * u);
+    }
+    if (c->fadeSec > 0.0f && (c->duration - c->age) < c->fadeSec) {
+        float u = (c->duration - c->age) / c->fadeSec;
+        w *= u * u * (3.0f - 2.0f * u);
+    }
+    return fminf(1.0f, fmaxf(0.0f, w));
+}
+
+int FogCarver_Create(const FogCarverDesc *desc)
+{
+    FogCarverRuntime tmp = {0};
+    if (!FogCarver_ValidateDesc(desc, &tmp)) return 0;
+    for (int i = 0; i < MAX_FOG_CARVERS; ++i) {
+        if (!s_fogCarvers[i].active) {
+            if (s_nextFogCarverId <= 0 || s_nextFogCarverId >= INT_MAX - 1) s_nextFogCarverId = 1;
+            tmp.id = s_nextFogCarverId++;
+            tmp.active = true;
+            tmp.age = 0.0f;
+            s_fogCarvers[i] = tmp;
+            ++s_activeCarverCount;
+            return tmp.id;
+        }
+    }
+    return 0;
+}
+
+void FogCarver_Update(int id, const FogCarverDesc *desc)
+{
+    if (id <= 0 || !desc) return;
+    for (int i = 0; i < MAX_FOG_CARVERS; ++i) {
+        if (s_fogCarvers[i].active && s_fogCarvers[i].id == id) {
+            float prevAge = s_fogCarvers[i].age;
+            FogCarverRuntime tmp = {0};
+            if (!FogCarver_ValidateDesc(desc, &tmp)) return;
+            tmp.id = id;
+            tmp.active = true;
+            tmp.age = prevAge;
+            s_fogCarvers[i] = tmp;
+            return;
+        }
+    }
+}
+
+void FogCarver_Destroy(int id)
+{
+    if (id <= 0) return;
+    for (int i = 0; i < MAX_FOG_CARVERS; ++i) {
+        if (s_fogCarvers[i].active && s_fogCarvers[i].id == id) {
+            s_fogCarvers[i].active = false;
+            s_fogCarvers[i].id = 0;
+            if (s_activeCarverCount > 0) --s_activeCarverCount;
+            return;
+        }
+    }
+}
+
+void FogCarver_ClearAll(void)
+{
+    memset(s_fogCarvers, 0, sizeof(s_fogCarvers));
+    s_activeCarverCount = 0;
+}
+
+int FogCarver_GetActiveCount(void)
+{
+    return s_activeCarverCount;
+}
+
+int FogCarver_CollectGpu(Vector3 camPos, Vector3 camFwd, float maxDist,
+                         Vector4 *outA, Vector4 *outB, Vector4 *outC, Vector4 *outD,
+                         int maxCount)
+{
+    (void)camFwd;
+    if (!outA || !outB || !outC || !outD || maxCount <= 0) return 0;
+    int count = 0;
+    float maxDistSq = (maxDist > 1.0f ? maxDist + 30.0f : 180.0f);
+    maxDistSq *= maxDistSq;
+
+    /* 1. Explicit FogCarver pool entries (path tubes CPU-tessellated into capsule segments). */
+    for (int i = 0; i < MAX_FOG_CARVERS && count < maxCount; ++i) {
+        const FogCarverRuntime *c = &s_fogCarvers[i];
+        if (!c->active) continue;
+        float env = FogCarver_Envelope(c);
+        if (!(env > 0.005f)) continue;
+        if (c->shape == FOG_CARVER_PATH_TUBE) {
+            int segs = c->pathPointCount - 1;
+            int stride = (segs > (maxCount - count)) ? ((segs + (maxCount - count) - 1) / (maxCount - count)) : 1;
+            for (int s = 0; s < segs && count < maxCount; s += stride) {
+                int sEnd = (s + stride < c->pathPointCount) ? (s + stride) : (c->pathPointCount - 1);
+                Vector3 a = c->pathPoints[s];
+                Vector3 b = c->pathPoints[sEnd];
+                Vector3 mid = Vector3Scale(Vector3Add(a, b), 0.5f);
+                if (Vector3DistanceSqr(mid, camPos) > maxDistSq) continue;
+                outA[count] = (Vector4){a.x, a.y, a.z, 1.0f}; /* capsule */
+                outB[count] = (Vector4){b.x, b.y, b.z, c->radius};
+                outC[count] = (Vector4){c->strength * env, c->softness, c->rimCompression * env, 0.0f};
+                outD[count] = (Vector4){0.0f, 0.0f, c->rimWidth, 0.0f};
+                ++count;
+            }
+            continue;
+        }
+        if (Vector3DistanceSqr(c->start, camPos) > maxDistSq) continue;
+        float frontDist = (c->shape == FOG_CARVER_DIRECTIONAL_WAVE) ? (c->waveSpeed * c->age) : 0.0f;
+        float u = (c->duration > 1e-4f) ? fminf(1.0f, fmaxf(0.0f, c->age / c->duration)) : 0.0f;
+        float coneR = c->waveStartRadius + (c->waveEndRadius - c->waveStartRadius) * u;
+        outA[count] = (Vector4){c->start.x, c->start.y, c->start.z, (float)c->shape};
+        outB[count] = (Vector4){c->end.x, c->end.y, c->end.z, c->radius};
+        outC[count] = (Vector4){c->strength * env, c->softness, c->rimCompression * env, frontDist};
+        outD[count] = (Vector4){c->waveStartRadius, coneR, c->rimWidth, 0.0f};
+        ++count;
+    }
+
+    /* 2. Transient carvers emitted by active MotionFields (waves, wakes, vortex eyes). */
+    if (count < maxCount) {
+        MotionFogCarverDesc motionCarvers[8];
+        int remaining = maxCount - count;
+        if (remaining > 8) remaining = 8;
+        int mc = MotionFields_CollectFogCarvers(motionCarvers, remaining);
+        for (int i = 0; i < mc && count < maxCount; ++i) {
+            const MotionFogCarverDesc *m = &motionCarvers[i];
+            if (Vector3DistanceSqr(m->start, camPos) > maxDistSq) continue;
+            outA[count] = (Vector4){m->start.x, m->start.y, m->start.z, (float)m->shape};
+            outB[count] = (Vector4){m->end.x, m->end.y, m->end.z, m->radius};
+            outC[count] = (Vector4){m->strength, m->softness, m->rimCompression, m->waveFrontDist};
+            outD[count] = (Vector4){m->waveStartRadius, m->waveEndRadius, m->rimWidth, 0.0f};
+            ++count;
+        }
+    }
+    return count;
 }
 
 EnvFrameLighting Environment_GetFrameLighting(void)
@@ -878,6 +1209,7 @@ EnvCloudShadowFrame Environment_GetCloudShadowFrame(void)
         float sunElevation = fmaxf(-s_sunDirection.y, 0.15f);
         float daylight = EnvCloudClamp((-s_sunDirection.y - 0.02f) * (1.0f / 0.13f), 0.0f, 1.0f, 0.0f);
         daylight = daylight * daylight * (3.0f - 2.0f * daylight);
+        daylight *= (1.0f - Environment_GetNightFactor());
         s_cachedCloudFrame.noiseTexture = s_cloudNoise;
         s_cachedCloudFrame.uvTransform = (Vector4){
             1.0f / s_cloudShadow.worldSize, s_cloudDriftUV.x, s_cloudDriftUV.y,
@@ -1055,6 +1387,7 @@ void Environment_SetNightMode(bool enabled)
 {
     s_nightMode = enabled;
     s_nightModeResolved = true;
+    s_cloudFrameDirty = true;
 }
 
 bool Environment_IsNightMode(void)
@@ -1066,6 +1399,16 @@ bool Environment_IsNightMode(void)
         s_nightModeResolved = true;
     }
     return s_nightMode;
+}
+
+float Environment_GetNightFactor(void)
+{
+    if (Environment_IsNightMode()) return 1.0f;
+    float sunElev = -s_sunDirection.y;
+    float u = (0.08f - sunElev) / 0.20f;
+    if (u <= 0.0f) return 0.0f;
+    if (u >= 1.0f) return 1.0f;
+    return u * u * (3.0f - 2.0f * u);
 }
 
 void Environment_ApplyMoonlightNight(void)

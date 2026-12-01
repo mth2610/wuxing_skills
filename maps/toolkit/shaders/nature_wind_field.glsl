@@ -103,32 +103,29 @@ vec2 NatureGlobalWindXZ(vec3 worldPosition, float time)
 vec2 NatureVegetationWindBend(vec3 worldPosition, vec2 phaseUV,
                               float time, float compliance, float maxBend)
 {
+    // Avoid cache reads and procedural noise for a fully rigid/disabled blade.
+    if (compliance <= 1e-6 || maxBend <= 1e-5)
+        return vec2(0.0);
     vec2 velocity = NatureGlobalWindXZ(
         worldPosition, max(0.0, time - u_natureWindResponse.x));
-
-    float speedSq = dot(velocity, velocity);
-    if (speedSq <= 1e-8 || compliance <= 1e-6 || maxBend <= 1e-5)
+    if (dot(velocity, velocity) <= 1e-8)
         return vec2(0.0);
 
-    float invSpeed = inversesqrt(speedSq);
-    float speed = speedSq * invSpeed;
-    float bendLength = speed * compliance;
-    vec2 windDirection = velocity * invSpeed;
-    vec2 transverse = vec2(-windDirection.y, windDirection.x);
-
-    // Dual-harmonic flutter using both phaseUV channels without extra trig calls
-    float phase = mod(time * u_natureWindResponse.z, 6283.185307)
-                + dot(worldPosition.xz, vec2(0.55, -0.45))
-                + dot(phaseUV, vec2(6.2831853, 3.1415926));
-    float s1 = sin(phase);
-    float c1 = cos(phase);
-
-    // Factor s1 * u_natureWindResponse.y using sin(2*phase) = 2*s1*c1
-    float flutterScale = s1 * u_natureWindResponse.y;
-    float axialScale = bendLength * (1.0 + flutterScale * (0.38 + 0.24 * c1));
-    float lateralScale = bendLength * (flutterScale * (0.92 + 0.52 * c1));
-
-    vec2 bend = windDirection * axialScale + transverse * lateralScale;
+    // speed * normalize(velocity) == velocity. Both axial and transverse
+    // components share that factor, so no per-vertex wind normalization.
+    vec2 bend = velocity * compliance;
+    if (u_natureWindResponse.y != 0.0) {
+        float phase = mod(time * u_natureWindResponse.z, 6283.185307)
+                    + dot(worldPosition.xz, vec2(0.55, -0.45))
+                    + dot(phaseUV, vec2(6.2831853, 3.1415926));
+        float s1 = sin(phase);
+        float c1 = cos(phase);
+        float flutterScale = s1 * u_natureWindResponse.y;
+        float axialScale = 1.0 + flutterScale * (0.38 + 0.24 * c1);
+        float lateralScale = flutterScale * (0.92 + 0.52 * c1);
+        vec2 transverse = vec2(-bend.y, bend.x);
+        bend = bend * axialScale + transverse * lateralScale;
+    }
 
     // [TỐI ƯU ALU]: Chỉ tính inversesqrt(dispSq) khi độ uốn thực sự vượt ngưỡng kneeStart (70% maxBend)
     float dispSq = dot(bend, bend);

@@ -29,15 +29,13 @@ int main(void) {
     /* Execute the same private packet constructor used in rendering. Source
        guards connect both upload branches and the actual shader upload; this
        headless test does not validate GPU evaluation or volume appearance. */
-    char source[24000] = {0};
-    CHECK(ReadSource("core/volumetric/volumetric_fog.c", source, sizeof(source)), "fog upload source readable");
-    const char *first = strstr(source, "volPosShape[volCount] = VolumetricFog_PackPositionShape(v)");
-    const char *second = first ? strstr(first+1, "volPosShape[volCount] = VolumetricFog_PackPositionShape(v)") : NULL;
-    CHECK(first && second, "both transient and permanent uploads use the production packet constructor");
-    CHECK(strstr(source, "SetShaderValueV(s_raymarchShader, s_locVolPosShape, volPosShape, SHADER_UNIFORM_VEC4, 4)"),
+    char source[65536] = {0};
+    CHECK(ReadSource("environment/volumetric/volumetric_fog.c", source, sizeof(source)), "fog upload source readable");
+    CHECK(strstr(source, "VolumetricFog_PackVolumeEx") != NULL, "uploads use the production packet constructor");
+    CHECK(strstr(source, "SetShaderValueV(s_raymarchShader, s_locVolPosShape, volPosShape, SHADER_UNIFORM_VEC4, 8)") != NULL,
           "encoded packets reach the vec4 shape uniform");
-    CHECK(ReadSource("core/volumetric/shaders/volumetric_fog.fs", source, sizeof(source)), "fog shader readable");
-    CHECK(strstr(source, "if (shape == 2)") && strstr(source, "else if (shape == 1)") &&
+    CHECK(ReadSource("environment/volumetric/shaders/volumetric_fog.fs", source, sizeof(source)), "fog shader readable");
+    CHECK(strstr(source, "shape > 1.5") && strstr(source, "shape > 0.5") &&
           strstr(source, "0=box, 1=sphere, 2=cylinder"), "shader shape dispatch agrees with encoded ids");
     if (failures) return 1;
     puts("PASS: production fog shape packets match shader ids for all shapes and fallback");

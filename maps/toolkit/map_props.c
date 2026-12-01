@@ -29,7 +29,7 @@
 
 double MapProp_GetRenderTime(void)
 {
-    return TimeFX_IsDeterministic() ? (double)TimeFX_Elapsed() : GetTime();
+    return (double)TimeFX_Elapsed();
 }
 
 static inline void TilePlaneUVs(Mesh *mesh, float worldWidth, float worldLength, float tileSize)
@@ -78,33 +78,43 @@ static inline float Nature_Hash01(unsigned int x)
     return (float)(Nature_HashU32(x) & 0x00ffffffu) * (1.0f / 16777216.0f);
 }
 
-// Tính đồng thời sin và cos với phép rút gọn miền [-pi/2, pi/2] không gọi libm floorf()
-// và đa thức minimax bậc cao giúp tăng tốc khởi tạo/cập nhật hàng trăm nghìn prop.
+// Simultaneous sine/cosine for procedural plant geometry and animation.
+// Reduce to [-pi/4, pi/4] instead of [-pi/2, pi/2]: this keeps the
+// approximation close to a unit rotation even at quadrant boundaries.
+// The split high part is exact when multiplied by the bounded integer q.
 static inline void Nature_FastSinCos(float angleRad, float *restrict outSin, float *restrict outCos)
 {
-    if (!isfinite(angleRad)) { *outSin=0; *outCos=1; return; }
-    if (fabsf(angleRad)>8192.0f) { *outSin=sinf(angleRad); *outCos=cosf(angleRad); return; }
-    const float kInvPi = 0.31830988618379067f;
-    const float kPiHi = 3.14159250259399414f;
-    const float kPiLo = 1.5099579909783764e-7f;
-
-    float y = angleRad * kInvPi;
-    int q = (int)(y >= 0.0f ? (y + 0.5f) : (y - 0.5f));
-    float qf = (float)q;
-    float x = (angleRad - qf * kPiHi) - qf * kPiLo;
-    float x2 = x * x;
-
-    float s = ((-0.00019840874f * x2 + 0.0083333310f) * x2 - 0.16666667f) * (x * x2) + x;
-    float c = ((-0.0013888378f * x2 + 0.041666638f) * x2 - 0.5f) * x2 + 1.0f;
-
-    if (q & 1)
-    {
-        s = -s;
-        c = -c;
+    if (!isfinite(angleRad)) { *outSin = 0.0f; *outCos = 1.0f; return; }
+    if (fabsf(angleRad) > 8192.0f) {
+        *outSin = sinf(angleRad);
+        *outCos = cosf(angleRad);
+        return;
     }
-    *outSin = s;
-    *outCos = c;
+
+    const float kTwoOverPi = 0.63661977236758134f;
+    const float kHalfPiHi = 1.5703125f;
+    const float kHalfPiLo = 0.00048382679489661923f;
+    const float y = angleRad * kTwoOverPi;
+    const int q = (int)(y >= 0.0f ? y + 0.5f : y - 0.5f);
+    const float qf = (float)q;
+    const float x = (angleRad - qf * kHalfPiHi) - qf * kHalfPiLo;
+    const float x2 = x * x;
+
+    // Taylor polynomials of degree 7 and 8 on the smaller interval.
+    const float s = x + x * x2 * ((-1.0f/5040.0f * x2 + 1.0f/120.0f) * x2 - 1.0f/6.0f);
+    const float c = 1.0f + x2 * (((1.0f/40320.0f * x2 - 1.0f/720.0f) * x2 + 1.0f/24.0f) * x2 - 0.5f);
+
+    // Unsigned modulo gives a portable quadrant for negative angles too.
+    const unsigned int quadrant = (unsigned int)q & 3u;
+    if (quadrant & 1u) {
+        *outSin = (quadrant & 2u) ? -c : c;
+        *outCos = (quadrant & 2u) ? s : -s;
+    } else {
+        *outSin = (quadrant & 2u) ? -s : s;
+        *outCos = (quadrant & 2u) ? -c : c;
+    }
 }
+
 
 #include "maps/toolkit/map_props_texture.inl"
 #include "maps/toolkit/map_props_boundary.inl"

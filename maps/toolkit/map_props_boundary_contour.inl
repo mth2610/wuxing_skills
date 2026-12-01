@@ -65,8 +65,16 @@ bool MapProp_SetCloudSeaBoundaryContours(MapCloudSea *cloud,
     for (int l = 0; l < loopCount; l++)
     {
         int n = BoundaryContourCount(&loops[l]);
+        float arcLen = 0.0f;
         for (int i = 0; i < n; i++)
         {
+            if (i > 0)
+            {
+                Vector3 prev = loops[l].points[i - 1];
+                Vector3 curr = loops[l].points[i];
+                float dx = curr.x - prev.x, dz = curr.z - prev.z;
+                arcLen += sqrtf(dx * dx + dz * dz);
+            }
             Vector3 p0 = loops[l].points[(i + n - 2) % n];
             Vector3 p1 = loops[l].points[(i + n - 1) % n];
             Vector3 p2 = loops[l].points[i];
@@ -85,7 +93,7 @@ bool MapProp_SetCloudSeaBoundaryContours(MapCloudSea *cloud,
             float variation = 0.5f + 0.25f * sinf(p.x * 0.37f + p.z * 0.29f) + 0.25f * cosf(p.z * 0.41f - p.x * 0.17f);
             float width = 0.85f + 0.30f * variation;
             unsigned char alpha = (unsigned char)(255.0f * style->opacity * (0.65f + 0.35f * variation));
-            float uCoord = p.x * 0.071f + p.z * 0.113f;
+            float uCoord = arcLen * 0.085f;
 
             for (int side = 0; side < 2; side++)
             {

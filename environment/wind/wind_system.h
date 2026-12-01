@@ -23,6 +23,7 @@ void Wind_Init(void);
 void Wind_Update(float dt);
 void Wind_Unload(void);
 void Wind_Clear(void); // Xóa toàn bộ Vorticle đang hoạt động
+void Wind_Reset(void); // Xóa Vorticles/motion/guiding gust và đưa macro wind về mặc định (chuyển map)
 
 // -----------------------------------------------------------------------------
 // Cấu hình Gió vĩ mô (Macro Wind) & Địa hình

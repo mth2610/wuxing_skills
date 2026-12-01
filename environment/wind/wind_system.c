@@ -486,6 +486,26 @@ void Wind_Clear(void)
     s_guidingGust.intensity = 0.0f;
 }
 
+static double s_windElapsed = 0.0;
+
+void Wind_Reset(void)
+{
+    Wind_Clear();
+    memset(&s_guidingGust, 0, sizeof(s_guidingGust));
+    s_guidingTotalDist = 0.0f;
+    s_macroConfig = (WindMacroConfig){
+        .baseDirection = (Vector3){1.5f, 0.0f, 0.8f},
+        .gustAmplitude = 6.0f,
+        .noiseScale = 0.14f,
+        .noiseSpeed = 1.0f,
+        .terrainLiftK = 1.2f,
+        .heightGradientK = 1.0f,
+    };
+    Wind_RefreshMacroCache();
+    s_baseMemoValid = false;
+    s_windElapsed = 0.0;
+}
+
 void Wind_Unload(void)
 {
     Wind_Clear();
@@ -706,6 +726,7 @@ void Wind_Update(float dt)
         return;
     if (!(dt > 0.0f) || !isfinite(dt))
         return;
+    s_windElapsed += (double)dt;
     if (s_terrainQuery && !s_terrainGrid.built)
         s_baseMemoValid = false;
     Wind_StatsTick(dt);
@@ -1534,7 +1555,7 @@ void Wind_DrawDebug(Vector3 anchorPos)
     if (!s_initialized || !Wind_IsFiniteVec3(anchorPos))
         return;
 
-    Vector3 macroVel = Wind_GetMacroAt(anchorPos, (float)GetTime());
+    Vector3 macroVel = Wind_GetMacroAt(anchorPos, (float)s_windElapsed);
     Vector3 arrowStart = Vector3Add(anchorPos, (Vector3){0.0f, 2.2f, 0.0f});
     Vector3 arrowEnd = Vector3Add(arrowStart, Vector3Scale(macroVel, 1.2f));
     const Color arrowCol = (Color){0, 240, 255, 255};

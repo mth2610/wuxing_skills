@@ -202,41 +202,31 @@ def _find_complete_phrase_window(
     energy: np.ndarray,
     fps: float,
     cat: str,
-    min_dur: float = 1.0,
-    max_dur: float = 4.5,
+    min_dur: float = 1.8,
+    max_dur: float = 8.0,
 ) -> Tuple[int, int]:
     """Preserve complete moves:
-    - If clip <= max_dur: only trim dead stillness at start/end so the full move stays intact.
-    - If clip > max_dur: pick the highest-energy phrase [2.0s..max_dur] and expand/snap
-      its boundaries to real stillness/pause valleys so it starts & ends on clean transitions.
+    - If clip <= max_dur (8.0s): keep 100% of the clip [0 .. n-1] uncut so windup & finish stay intact.
+    - If clip > max_dur: pick the highest-energy phrase [4.0s..max_dur] and snap
+      its boundaries to real stillness/pause valleys.
     """
     n = len(energy)
     total_dur = (n - 1) / max(fps, 1.0)
-    idle_thr = 3.5 if cat == "taiji" else 6.0
     min_f = int(round(min_dur * fps))
     max_f = int(round(max_dur * fps))
 
-    # 1. Short/medium clip: keep the whole performance, just trim leading/trailing stillness
+    # 1. Keep 100% of any clip <= max_dur completely uncut
     if total_dur <= max_dur:
-        active = np.where(energy >= idle_thr)[0]
-        if len(active) == 0:
-            return 0, n - 1
-        pad = int(round(0.15 * fps))
-        i0 = max(0, int(active[0]) - pad)
-        i1 = min(n - 1, int(active[-1]) + pad)
-        if i1 - i0 < min_f:
-            return 0, n - 1
-        return i0, i1
+        return 0, n - 1
 
-    # 2. Long routine (> max_dur): find strongest ~3.0s core, then snap both edges to pause valleys
-    core_f = max(min_f, min(n - 1, int(round(3.0 * fps))))
+    # 2. Long routine (> max_dur): find strongest ~5.5s core, then snap both edges to pause valleys
+    core_f = max(min_f, min(n - 1, int(round(5.5 * fps))))
     csum = np.concatenate([[0.0], np.cumsum(energy)])
     scores = csum[core_f:] - csum[:-core_f]
     i0 = int(np.argmax(scores))
     i1 = min(n - 1, i0 + core_f)
 
-    # Snap i0 & i1 to lowest-energy pause/transition within +/-0.6s (clamped to [min_dur, max_dur])
-    snap_pad = int(round(0.60 * fps))
+    snap_pad = int(round(0.80 * fps))
     s_lo = max(0, i0 - snap_pad)
     s_hi = min(i1 - min_f, i0 + snap_pad)
     if s_hi > s_lo:
@@ -319,8 +309,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Filter, phrase-trim, audit, and preview KungFuAthleteBot GLBs.")
     parser.add_argument("--cats", default="sword,saber,spear_staff,taiji,fist,jump", help="Comma-separated categories")
     parser.add_argument("--top", type=int, default=9999, help="Max clips per category (default all passing)")
-    parser.add_argument("--min-dur", type=float, default=1.0, help="Min trimmed duration (s)")
-    parser.add_argument("--max-dur", type=float, default=4.5, help="Max complete-phrase duration (s)")
+    parser.add_argument("--min-dur", type=float, default=1.8, help="Min duration (s) to reject tiny camera-cut fragments")
+    parser.add_argument("--max-dur", type=float, default=8.0, help="Max complete-move duration (s)")
     parser.add_argument("--max-step", type=float, default=26.0, help="Max allowed per-frame joint step (deg)")
     parser.add_argument("--min-swing", type=float, default=40.0, help="Min joint excursion (deg) to reject frozen poses")
     parser.add_argument("--preview", action="store_true", help="Render 3D preview contact sheets per category")
@@ -356,7 +346,7 @@ def main() -> int:
             if not glb_path.exists():
                 continue
             times, hips, rots, _ = _load_single_clip_glb(glb_path)
-            if len(times) < 36 or times[-1] < 0.8:
+            if len(times) < 36 or times[-1] < args.min_dur:
                 continue
 
             fps = (len(times) - 1) / max(float(times[-1]), 1e-4)

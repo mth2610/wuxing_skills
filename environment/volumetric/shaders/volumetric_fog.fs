@@ -40,7 +40,27 @@ uniform int       u_volumeCount;
 uniform vec4      u_volPosShape[8];     // xyz = position, w = shape (0=box, 1=sphere, 2=cylinder)
 uniform vec4      u_volExtentsDense[8]; // xyz = extents, w = density
 uniform vec4      u_volColorSoft[8];    // rgb = color, a = edgeSoftness
+uniform vec4      u_volAdvect[8];       // x = mode, y = speed, z = scale, w = strength
+uniform vec4      u_volEmit[8];         // rgb = HDR emission radiance, a = emissionProfile
+uniform vec4      u_volOptics[8];       // x = scatteringAlbedo, y = absorptionScale, z = phaseG, w = flags (bit0=ignoreFocus)
 uniform vec2      u_volYBounds;         // x = minY, y = maxY across active local fog volumes
+uniform float     u_volTime;
+
+// P2.1 Volumetric Density Carvers (up to 8 active carvers)
+uniform int       u_carverCount;
+uniform vec4      u_carvA[8];           // xyz = start/center, w = shape (0=sphere,1=capsule,2=box,3=dirWave)
+uniform vec4      u_carvB[8];           // xyz = end/halfExtents/axis, w = radius/halfWidth
+uniform vec4      u_carvC[8];           // x = strength, y = softness, z = rimCompression, w = waveFrontDist
+uniform vec4      u_carvD[8];           // x = waveStartR, y = waveEndR, z = rimWidth, w = unused
+
+// P2.4 Optional Temporal Volumetric Reconstruction (half-res ping-pong)
+uniform float     u_temporalEnabled;    // >0.5 enables temporal reprojection blend
+uniform float     u_temporalPhase;      // frame-to-frame golden-ratio jitter phase
+uniform mat4      u_prevViewProj;
+uniform sampler2D u_prevVolTex;
+uniform sampler2D u_prevDepthTex;
+
+#include "environment/volumetric/shaders/fog_media_common.glsl"
 
 // Reconstruct world-space ray direction from screen UV and inverse ViewProj
 // Perspective rays originate at the camera; orthographic rays are parallel.
@@ -72,7 +92,7 @@ float SampleShadowLS(sampler2D shadowMap, vec4 posLS) {
     if (proj.z < 0.0 || proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
         return 1.0;
     }
-    float shadowDepth = texture(shadowMap, proj.xy).r;
+    float shadowDepth = textureLod(shadowMap, proj.xy, 0.0).r;
     return (proj.z <= shadowDepth + 0.0015) ? 1.0 : 0.0;
 }
 
@@ -120,9 +140,9 @@ float LocalWeight(int i, vec3 pos) {
     float fade = 1.0-smoothstep(1.0-clamp(u_volColorSoft[i].a,0.1,0.99),1.0,dist);
     return fade*fade*(3.0-2.0*fade);
 }
-float LocalFade(vec3 pos, float t) {
+float LocalFade(vec3 pos, float t, float ignoreFocus) {
     float w = smoothstep(u_fogStart,u_fogStart+clamp(u_fogStart*0.35,1.2,8.0),t);
-    if (u_fogSpan > 0.0) {
+    if (u_fogSpan > 0.0 && ignoreFocus < 0.5) {
         vec2 d = pos.xz-u_fogFocus.xz;
         w *= smoothstep(1.0,3.0,length(d));
     }
@@ -130,14 +150,36 @@ float LocalFade(vec3 pos, float t) {
 }
 // Two-point Gaussian quadrature over the clipped interval; narrow volumes
 // cannot be missed simply because their centre lies between march samples.
-float LocalOpticalDepth(int i, vec3 origin, vec3 dir, vec2 span) {
-    float len = span.y-span.x;
-    if (len <= 0.0) return 0.0;
-    float mid = (span.x+span.y)*0.5, offset = len*0.2886751346;
-    float a = mid-offset, b = mid+offset;
-    vec3 pa = origin+dir*a, pb = origin+dir*b;
-    float w = LocalWeight(i,pa)*LocalFade(pa,a)+LocalWeight(i,pb)*LocalFade(pb,b);
-    return max(u_volExtentsDense[i].w,0.0)*len*0.5*w;
+void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
+                       out float outSigmaS, out float outSigmaA, out vec3 outEmit) {
+    outSigmaS = 0.0;
+    outSigmaA = 0.0;
+    outEmit = vec3(0.0);
+    float len = span.y - span.x;
+    if (len <= 0.0) return;
+    float mid = (span.x + span.y) * 0.5;
+    float offset = len * 0.2886751346;
+    float a = mid - offset, b = mid + offset;
+    vec3 pa = origin + dir * a, pb = origin + dir * b;
+    float ignoreFocus = u_volOptics[i].w;
+    float wa = LocalWeight(i, pa) * LocalFade(pa, a, ignoreFocus);
+    float wb = LocalWeight(i, pb) * LocalFade(pb, b, ignoreFocus);
+    float advA = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, a) : 1.0;
+    float advB = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, b) : 1.0;
+    float baseDen = max(u_volExtentsDense[i].w, 0.0);
+    float dA = u_carverCount > 0 ? FogApplyCarvers(pa, baseDen * wa * advA) : max(baseDen * wa * advA, 0.0);
+    float dB = u_carverCount > 0 ? FogApplyCarvers(pb, baseDen * wb * advB) : max(baseDen * wb * advB, 0.0);
+    float tauBase = 0.5 * len * (dA + dB);
+    float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
+    float absorbExtra = max(u_volOptics[i].y, 0.0);
+    outSigmaS = tauBase * albedo;
+    outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
+    if (max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5) {
+        int eProf = int(u_volEmit[i].a + 0.5);
+        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advA);
+        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advB);
+        outEmit = 0.5 * len * (eA + eB);
+    }
 }
 
 void main() {
@@ -194,6 +236,9 @@ void main() {
     float dither = u_jitterTexel.x > 0.0
         ? texture(u_jitterTex, jitterUV).r * (255.0 / 256.0) + (0.5 / 256.0)
         : 0.5;
+    if (u_temporalEnabled > 0.5) {
+        dither = fract(dither + u_temporalPhase);
+    }
 
 
     // Normalized Mie phase: actual occluders determine spatial shaft structure.
@@ -240,26 +285,37 @@ void main() {
                 float diff = (samplePos.y-u_sigmoidParams.x)/max(u_sigmoidParams.y,0.001);
                 layer = u_sigmoidParams.z/(1.0+diff*diff);
             }
-            globalTau = globalDensity*(heightCoeff+layer)*fade*stepSize;
+            float rawGlobalDen = globalDensity*(heightCoeff+layer)*fade;
+            float carvedGlobalDen = u_carverCount > 0 ? FogApplyCarvers(samplePos, rawGlobalDen) : rawGlobalDen;
+            globalTau = carvedGlobalDen * stepSize;
         }
-        float opticalThickness = globalTau;
-        vec3 weightedColor = u_fogColor*globalTau;
-        float weightedT = t*globalTau;
+        float scatterTau = globalTau;
+        float absorbTau = 0.0;
+        vec3 weightedColor = u_fogColor * globalTau;
+        vec3 stepEmit = vec3(0.0);
+        float weightedT = t * globalTau;
         if (hitMask != 0) {
             for (int j=0;j<localCount;++j) {
                 if ((hitMask & (1<<j)) == 0) continue;
                 vec2 span = vec2(max(t0,localSpans[j].x),min(t1,localSpans[j].y));
-                float tau = LocalOpticalDepth(j,rayOrigin,rayDir,span);
-                opticalThickness += tau;
-                weightedColor += u_volColorSoft[j].rgb*tau;
-                weightedT += (span.x+span.y)*0.5*tau;
+                float segS, segA;
+                vec3 segE;
+                LocalSegmentMedia(j, rayOrigin, rayDir, span, segS, segA, segE);
+                scatterTau += segS;
+                absorbTau += segA;
+                weightedColor += u_volColorSoft[j].rgb * segS;
+                stepEmit += segE;
+                weightedT += (span.x + span.y) * 0.5 * (segS + segA);
             }
         }
-        if (opticalThickness <= 0.000001) continue;
-        vec3 fogColor = weightedColor/opticalThickness;
-        float lightT = weightedT/opticalThickness;
+        float opticalThickness = scatterTau + absorbTau;
+        float hasEmit = max(stepEmit.r, max(stepEmit.g, stepEmit.b));
+        if (opticalThickness <= 0.000001 && hasEmit <= 0.000001) continue;
+
+        vec3 fogColor = (scatterTau > 0.000001) ? (weightedColor / scatterTau) : u_fogColor;
+        float lightT = (opticalThickness > 0.000001) ? (weightedT / opticalThickness) : t;
         float shadow = 1.0;
-        if (directEnabled) {
+        if (directEnabled && scatterTau > 0.000001) {
             if (u_shadowEnabled > 0.5)
                 shadow = SampleShadowLS(u_shadowMap,camPosLS+rayDirLS*lightT);
             if (shadow > 0.0 && u_staticShadowEnabled > 0.5)
@@ -274,8 +330,15 @@ void main() {
         // premultiplied radiance consistent with the retained extinction.
         float stepTransmittance = clamp(exp(-opticalThickness), min(1.0,0.20 / transmittance), 1.0);
 
-        // In-scattering accumulation
-        vec3 stepRadiance = stepLight * (1.0 - stepTransmittance);
+        // Exact Beer-Lambert segment transfer with small-tau Taylor limit Phi(tau):
+        // handles both pure scattering (matches legacy bit-exact) and pure emission (sigma_t == 0).
+        float phi = FogPhiTau(opticalThickness);
+        vec3 scatterRad = stepLight * (scatterTau * phi);
+        vec3 emitRad = stepEmit * phi;
+        float floorScale = (opticalThickness > 0.00001)
+            ? clamp((1.0 - stepTransmittance) / max(1.0 - exp(-opticalThickness), 1e-6), 0.0, 1.0)
+            : 1.0;
+        vec3 stepRadiance = scatterRad * floorScale + emitRad;
         accumRadiance += transmittance * stepRadiance;
         transmittance *= stepTransmittance;
 
@@ -286,6 +349,31 @@ void main() {
         }
     }
 
-    // Output Premultiplied Alpha: RGB = In-scattering radiance, A = Opacity (1 - transmittance)
-    finalColor = vec4(accumRadiance, 1.0 - transmittance);
+    // Clamp radiance for FP16 safety (allows HDR > 1 to feed bloom without inf/NaN).
+    vec4 currOut = vec4(min(max(accumRadiance, vec3(0.0)), vec3(64.0)), clamp(1.0 - transmittance, 0.0, 1.0));
+
+    // P2.4 Optional Temporal Volumetric Reconstruction (weighted-T reprojection + depth/transmittance rejection)
+    if (u_temporalEnabled > 0.5) {
+        vec4 prevClip = u_prevViewProj * vec4(receiverPos, 1.0);
+        if (prevClip.w > 0.0001) {
+            vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
+            if (prevUV.x > 0.001 && prevUV.x < 0.999 && prevUV.y > 0.001 && prevUV.y < 0.999) {
+                float prevD = textureLod(u_prevDepthTex, prevUV, 0.0).r;
+                if (!(prevD > 0.001) || (u_depthFar > 0.0 && prevD >= u_depthFar * 0.999999)) prevD = u_maxDist;
+                float depthDiff = abs(prevD - sceneDepth) / max(sceneDepth, 1.0);
+                vec4 hist = textureLod(u_prevVolTex, prevUV, 0.0);
+                float transDiff = abs(hist.a - currOut.a);
+                // Drop history aggressively on depth disocclusion, strong carving, or rapid opacity change
+                float carverDrop = u_carverCount > 0 ? 0.45 : 1.0;
+                float keep = (1.0 - smoothstep(0.04, 0.14, depthDiff))
+                           * (1.0 - smoothstep(0.12, 0.32, transDiff))
+                           * carverDrop;
+                float blendWeight = clamp(0.72 * keep, 0.0, 0.72);
+                currOut = mix(currOut, clamp(hist, vec4(0.0), vec4(64.0, 64.0, 64.0, 1.0)), blendWeight);
+            }
+        }
+    }
+
+    // Output Premultiplied Alpha: RGB = In-scattering + emissive radiance, A = Opacity (1 - transmittance)
+    finalColor = currOut;
 }

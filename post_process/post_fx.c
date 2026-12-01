@@ -1,4 +1,5 @@
 #include "post_process/post_fx.h"
+#include "core/time_fx.h"
 #include "core/tuning.h"
 #include "post_process/scene_targets.h"
 #include "post_process/screen_distort.h"  // legacy declaration of SceneTargets_IsHDR
@@ -27,6 +28,7 @@ static int gtaoTexLoc = -1;
 static int gtaoEnabledLoc = -1;
 static int gtaoStrengthLoc = -1;
 static int gtaoTintLoc = -1;
+static int writeLumaAlphaLoc = -1;
 static Camera3D s_taaCamera = {0};
 static bool s_initialized = false;
 static bool s_mainInProgress = false;
@@ -427,6 +429,7 @@ void PostFX_Init(int width, int height)
   gtaoEnabledLoc = PostFX_UniformLocation(compositeShader, "u_gtaoEnabled");
   gtaoStrengthLoc = PostFX_UniformLocation(compositeShader, "u_gtaoStrength");
   gtaoTintLoc = PostFX_UniformLocation(compositeShader, "u_gtaoTint");
+  writeLumaAlphaLoc = PostFX_UniformLocation(compositeShader, "u_writeLumaAlpha");
   radialBlurEnabledLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurEnabled");
   radialBlurCenterLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurCenter");
   radialBlurStrengthLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurStrength");
@@ -902,19 +905,24 @@ void PostFX_Draw(const PostFXConfig *config)
   if (taaActive) srcTex = resolved;
   else if (!PostFX_ValidTexture(resolved) || resolved.width != width || resolved.height != height)
     TAA_InvalidateHistory();
+  /* Only suppress FXAA and enable RCAS once >= 2 consecutive frames have blended,
+     eliminating the 1st-frame settle pop on a raw jittered seed frame. */
+  bool taaSettled = taaActive && TAA_HasValidHistory();
 
   Texture2D gtaoTex = {0};
   if (PostFX_UsesGTAO()) {
     Texture2D depth = SceneTargets_GetCurrentDepthTexture();
-    /* SceneTargets stores linear view-Z at ceil(scene resolution / 2). */
-    if (PostFX_ValidTexture(depth) && depth.width == width / 2 + width % 2 &&
-        depth.height == height / 2 + height % 2)
+    /* SceneTargets stores linear view-Z at ceil(scene resolution / 2) or full-res. */
+    bool validDepthSize = PostFX_ValidTexture(depth) &&
+                          ((depth.width == width / 2 + width % 2 && depth.height == height / 2 + height % 2) ||
+                           (depth.width == width && depth.height == height));
+    if (validDepthSize)
       gtaoTex = GTAO_Render(depth, s_taaCamera);
   }
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
   // changes the active framebuffer and raylib's viewport/matrix state.
-  const bool wantFxaa = !taaActive && s_fxaa > 0.5f && PostFX_ValidShader(fxaaShader);
+  const bool wantFxaa = !taaSettled && s_fxaa > 0.5f && PostFX_ValidShader(fxaaShader);
   if (wantFxaa) PostFX_EnsureLdrTarget();
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?
@@ -1133,7 +1141,7 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, radialBlurFalloffLoc, &radialFalloff, SHADER_UNIFORM_FLOAT);
   }
   if (heatHazeParamsLoc >= 0) {
-    Vector4 hh = {s_heatHazeConfig.x, s_heatHazeConfig.x > 0.0f ? (float)GetTime() : 0.0f,
+    Vector4 hh = {s_heatHazeConfig.x, s_heatHazeConfig.x > 0.0f ? TimeFX_Elapsed() : 0.0f,
                   s_heatHazeConfig.y, s_heatHazeConfig.z};
     PostFX_SetUniform(compositeShader, heatHazeParamsLoc, &hh, SHADER_UNIFORM_VEC4);
   }
@@ -1142,8 +1150,12 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
   }
   if (rcasSharpnessLoc >= 0) {
-    float rcas = taaActive ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.25f, 0.0f, 1.0f) : 0.0f;
+    float rcas = taaSettled ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.25f, 0.0f, 1.0f) : 0.0f;
     PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
+  }
+  if (writeLumaAlphaLoc >= 0) {
+    float writeLuma = useFxaa ? 1.0f : 0.0f;
+    PostFX_SetUniform(compositeShader, writeLumaAlphaLoc, &writeLuma, SHADER_UNIFORM_FLOAT);
   }
   if (gtaoEnabledLoc >= 0) {
     float gtaoOn = (PostFX_ValidTexture(gtaoTex) && (!useFxaa || gtaoTex.id != ldrTex.texture.id)) ? 1.0f : 0.0f;

@@ -37,7 +37,7 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
         return false;
 
     const Matrix T = rlGetMatrixTransform();  // camera view, raylib row-vector order
-    const Matrix P = rlGetMatrixProjection(); // projection, GPU layout (rows m[r], m[4+r], ...)
+    const Matrix P = rlGetMatrixProjection(); // projection (raylib named matrix fields)
 
     if (s_cachedFrustumValid &&
         memcmp(&T, &s_cachedFrustumT, sizeof(Matrix)) == 0 &&
@@ -65,7 +65,16 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
         return false;
     }
 
-    const float *p = &P.m0;
+    // Matrix fields are declared m0,m4,m8,m12,m1,... in raylib, not
+    // m0,m1,m2,m3,... . Read named fields, never pointer-walk a struct.
+    // An explicitly transposed custom backend may opt into its legacy layout.
+#if defined(MAP_CULL_TRANSPOSED_PROJECTION) && MAP_CULL_TRANSPOSED_PROJECTION
+    const float p[4][4] = {{P.m0,P.m1,P.m2,P.m3}, {P.m4,P.m5,P.m6,P.m7},
+                           {P.m8,P.m9,P.m10,P.m11}, {P.m12,P.m13,P.m14,P.m15}};
+#else
+    const float p[4][4] = {{P.m0,P.m4,P.m8,P.m12}, {P.m1,P.m5,P.m9,P.m13},
+                           {P.m2,P.m6,P.m10,P.m14}, {P.m3,P.m7,P.m11,P.m15}};
+#endif
     const float Tx[4] = {T.m0, T.m4, T.m8, T.m12};
     const float Ty[4] = {T.m1, T.m5, T.m9, T.m13};
     const float Tz[4] = {T.m2, T.m6, T.m10, T.m14};
@@ -74,14 +83,14 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
     float clipPlane[4][4];
     for (int r = 0; r < 4; r++)
     {
-        const float rx = p[r], ry = p[r + 4], rz = p[r + 8], rw = p[r + 12];
+        const float rx = p[r][0], ry = p[r][1], rz = p[r][2], rw = p[r][3];
         clipPlane[r][0] = rx * Tx[0] + ry * Ty[0] + rz * Tz[0] + rw * Tw[0];
         clipPlane[r][1] = rx * Tx[1] + ry * Ty[1] + rz * Tz[1] + rw * Tw[1];
         clipPlane[r][2] = rx * Tx[2] + ry * Ty[2] + rz * Tz[2] + rw * Tw[2];
         clipPlane[r][3] = rx * Tx[3] + ry * Ty[3] + rz * Tz[3] + rw * Tw[3];
     }
 
-    MapPropViewFrustum tmp;
+    MapPropViewFrustum tmp = {0};
     for (int i = 0; i < 6; i++)
     {
         const int axis = i >> 1;                          // 0=x 1=y 2=z
@@ -101,6 +110,7 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
         const float nb = b * inv;
         const float nc = c * inv;
         const float nd = d * inv;
+        if (!isfinite(nd)) { s_cachedFrustumResult = false; return false; }
 
         tmp.p[i][0] = na;
         tmp.p[i][1] = nb;
@@ -140,6 +150,8 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
 // branch mispredictions across scattered prop arrays. NaN inputs are never culled.
 static inline bool MapProp_FrustumCullsSphere(const MapPropViewFrustum *f, Vector3 c, float radius)
 {
+    if (!f || !(radius >= 0.0f) || !isfinite(radius) ||
+        !isfinite(c.x) || !isfinite(c.y) || !isfinite(c.z)) return false;
 #if defined(MAP_CULL_USE_NEON)
     const float32x4_t cx = vdupq_n_f32(c.x);
     const float32x4_t cy = vdupq_n_f32(c.y);
@@ -181,13 +193,12 @@ static inline bool MapProp_FrustumCullsSphere(const MapPropViewFrustum *f, Vecto
     return _mm_movemask_ps(mask) != 0;
 #else
     const float negR = -radius;
-    int culled = 0;
     for (int i = 0; i < 6; i++)
     {
         const float dist = f->nx[i] * c.x + f->ny[i] * c.y + f->nz[i] * c.z + f->d[i];
-        culled |= (dist < negR);
+        if (dist < negR) return true;
     }
-    return culled != 0;
+    return false;
 #endif
 }
 
@@ -196,6 +207,9 @@ static inline bool MapProp_FrustumCullsSphere(const MapPropViewFrustum *f, Vecto
 // isometric 35-deg camera.
 static inline bool MapProp_FrustumCullsAABB(const MapPropViewFrustum *f, Vector3 center, Vector3 halfExtents)
 {
+    if (!f || !(halfExtents.x >= 0.0f) || !(halfExtents.y >= 0.0f) || !(halfExtents.z >= 0.0f) ||
+        !isfinite(halfExtents.x) || !isfinite(halfExtents.y) || !isfinite(halfExtents.z) ||
+        !isfinite(center.x) || !isfinite(center.y) || !isfinite(center.z)) return false;
 #if defined(MAP_CULL_USE_NEON)
     const float32x4_t cx = vdupq_n_f32(center.x);
     const float32x4_t cy = vdupq_n_f32(center.y);
@@ -256,14 +270,13 @@ static inline bool MapProp_FrustumCullsAABB(const MapPropViewFrustum *f, Vector3
         _mm_cmplt_ps(_mm_add_ps(dist1, r1), zero));
     return _mm_movemask_ps(mask) != 0;
 #else
-    int culled = 0;
     for (int i = 0; i < 6; i++)
     {
         const float dist = f->nx[i] * center.x + f->ny[i] * center.y + f->nz[i] * center.z + f->d[i];
         const float effR = f->absNx[i] * halfExtents.x + f->absNy[i] * halfExtents.y + f->absNz[i] * halfExtents.z;
-        culled |= (dist + effR < 0.0f);
+        if (dist + effR < 0.0f) return true;
     }
-    return culled != 0;
+    return false;
 #endif
 }
 
@@ -309,13 +322,13 @@ static void MapProp_MeshBoundsAABB(const Mesh *mesh, Vector3 *outCenter, Vector3
     if (!have)
         return;
 
-    const float cx = (minX + maxX) * 0.5f;
-    const float cy = (minY + maxY) * 0.5f;
-    const float cz = (minZ + maxZ) * 0.5f;
+    const float cx = minX * 0.5f + maxX * 0.5f;
+    const float cy = minY * 0.5f + maxY * 0.5f;
+    const float cz = minZ * 0.5f + maxZ * 0.5f;
     if (outCenter)
         *outCenter = (Vector3){cx, cy, cz};
     if (outHalfExtents)
-        *outHalfExtents = (Vector3){(maxX - minX) * 0.5f, (maxY - minY) * 0.5f, (maxZ - minZ) * 0.5f};
+        *outHalfExtents = (Vector3){maxX * 0.5f - minX * 0.5f, maxY * 0.5f - minY * 0.5f, maxZ * 0.5f - minZ * 0.5f};
 
     if (outRadius)
     {
@@ -393,9 +406,9 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
     if (!have)
         return;
 
-    const float cx = (minX + maxX) * 0.5f;
-    const float cy = (minY + maxY) * 0.5f;
-    const float cz = (minZ + maxZ) * 0.5f;
+    const float cx = minX * 0.5f + maxX * 0.5f;
+    const float cy = minY * 0.5f + maxY * 0.5f;
+    const float cz = minZ * 0.5f + maxZ * 0.5f;
     float rSq = 0.0f;
 
     for (int m = 0; m < model->meshCount; m++)

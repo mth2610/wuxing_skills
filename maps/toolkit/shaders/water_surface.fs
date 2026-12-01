@@ -37,6 +37,8 @@ uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
 uniform vec3 u_viewPos;
+uniform vec3 u_hazeColor;
+uniform float u_nightFactor;
 
 // Shallow Water Optical Parameters (Depth <= 1.5m)
 uniform float u_maxDepth;           // Max optical depth in meters
@@ -583,6 +585,7 @@ void main()
     vec2 lXZ = L.xz * inversesqrt(max(dot(L.xz, L.xz), 1e-8));
     float sunAzimuth = clamp(dot(rXZ, lXZ) * 0.5 + 0.5, 0.0, 1.0);
     float daySkyScale = clamp(dot(u_ambientColor, vec3(0.3333)) * 2.4, 0.14, 1.0);
+    float nightBlend = clamp(u_nightFactor, 0.0, 1.0);
 
     vec3 skyZenith, skyHorizon;
     if (isOcean) {
@@ -593,6 +596,11 @@ void main()
         skyHorizon = mix(u_ambientColor * 1.32 + vec3(0.10, 0.12, 0.14) * daySkyScale,
                          effectiveLight * 0.68, 0.24 + 0.34 * sunAzimuth * sunAzimuth);
     }
+    if (dot(u_hazeColor, vec3(1.0)) > 0.001) {
+        skyHorizon = mix(skyHorizon, u_hazeColor * (1.0 - 0.35 * nightBlend), 0.38);
+    }
+    skyZenith  = mix(skyZenith,  vec3(0.015, 0.032, 0.072), nightBlend * 0.75);
+    skyHorizon = mix(skyHorizon, vec3(0.055, 0.095, 0.165), nightBlend * 0.55);
     vec3 reflectedSky = mix(skyHorizon, skyZenith, skyAngle);
 
     if (!isOcean) {

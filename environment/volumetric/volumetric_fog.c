@@ -6,11 +6,15 @@
 #include "environment/env_shadow.h"
 #include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
+#include "core/shading/shader_preprocessor.h"
+#include "core/time_fx.h"
 #include "core/tuning.h"
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include "environment/volumetric/volumetric_fog_volume.inl"
 extern void rlvkPassMark(const char *label) __attribute__((weak));
@@ -30,7 +34,12 @@ static bool s_targetHdrRequested;
 
 static FogRenderMode s_fogRenderMode = FOG_MODE_HEIGHT;
 
-static RenderTexture2D s_volumetricTarget;
+/* P2.4: 2-slot ping-pong target; slot 1 allocated lazily only when temporal is enabled. */
+static RenderTexture2D s_volumetricTarget[2];
+static int             s_volCur = 0;
+static bool            s_temporalEnabled = false;
+static bool            s_volHistoryValid = false;
+static unsigned int    s_temporalFrameIdx = 0;
 static Shader          s_raymarchShader;
 static Shader          s_compositeShader;
 static Shader          s_heightFogShader;
@@ -61,7 +70,13 @@ static int s_locHfVolumeCount;
 static int s_locHfVolPosShape;
 static int s_locHfVolExtentsDense;
 static int s_locHfVolColorSoft;
+static int s_locHfVolAdvect;
+static int s_locHfVolEmit;
+static int s_locHfVolOptics;
 static int s_locHfVolYBounds;
+static int s_locHfVolTime;
+static int s_locHfCarverCount;
+static int s_locHfCarvA, s_locHfCarvB, s_locHfCarvC, s_locHfCarvD;
 
 // Uniform locations — raymarch
 static int s_locShadowMap;
@@ -98,7 +113,14 @@ static int s_locVolumeCount;
 static int s_locVolPosShape;
 static int s_locVolExtentsDense;
 static int s_locVolColorSoft;
+static int s_locVolAdvect;
+static int s_locVolEmit;
+static int s_locVolOptics;
 static int s_locVolYBounds;
+static int s_locVolTime;
+static int s_locCarverCount;
+static int s_locCarvA, s_locCarvB, s_locCarvC, s_locCarvD;
+static int s_locTemporalEnabled, s_locTemporalPhase, s_locPrevViewProj, s_locPrevVolTex, s_locPrevDepthTex;
 
 // Uniform locations — composite
 static int s_locCompFullDepth;
@@ -117,9 +139,30 @@ static int FogShaderLocation(Shader shader, const char *name) {
     return FogShaderValid(shader) ? GetShaderLocation(shader,name) : -1;
 }
 
+static int FogShaderArrayLoc(Shader shader, const char *base) {
+    int loc = FogShaderLocation(shader, base);
+    if (loc >= 0) return loc;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s[0]", base);
+    return FogShaderLocation(shader, buf);
+}
+
+static Shader FogLoadPreprocessedShader(const char *fsPath) {
+    if (!fsPath) return (Shader){0};
+    char *src = ShaderPreprocessor_Load(fsPath);
+    if (!src) return LoadShader(NULL, fsPath);
+    Shader sh = LoadShaderFromMemory(NULL, src);
+    RL_FREE(src);
+    return sh;
+}
+
 static void FogReleaseTarget(void) {
-    if (s_volumetricTarget.id != 0) UnloadRenderTexture(s_volumetricTarget);
-    s_volumetricTarget = (RenderTexture2D){0};
+    for (int i = 0; i < 2; ++i) {
+        if (s_volumetricTarget[i].id != 0) UnloadRenderTexture(s_volumetricTarget[i]);
+        s_volumetricTarget[i] = (RenderTexture2D){0};
+    }
+    s_volCur = 0;
+    s_volHistoryValid = false;
     s_lowWidth = s_lowHeight = 0;
 }
 
@@ -129,10 +172,18 @@ static void FogReleaseTarget(void) {
 static bool FogEnsureTarget(int width, int height) {
     if (width <= 0 || height <= 0) return false;
     int w = width/2 + width%2, h = height/2 + height%2;
-    if (s_volumetricTarget.id && s_volumetricTarget.texture.id &&
-        s_lowWidth == w && s_lowHeight == h && s_targetHdrRequested==SceneTargets_IsHDR()) return true;
+    bool preferHDR = SceneTargets_IsHDR();
+    bool slot0Ok = s_volumetricTarget[0].id && s_volumetricTarget[0].texture.id &&
+                   s_lowWidth == w && s_lowHeight == h && s_targetHdrRequested == preferHDR;
+    if (slot0Ok) {
+        if (s_temporalEnabled && !s_volumetricTarget[1].id) {
+            RenderTexture2D h1 = SceneTargets_CreatePostColorTarget(w, h, preferHDR);
+            if (h1.id && h1.texture.id) s_volumetricTarget[1] = h1;
+            else if (h1.id) UnloadRenderTexture(h1);
+        }
+        return true;
+    }
     if (w==s_failedWidth && h==s_failedHeight && s_retryFrames>0) { --s_retryFrames; return false; }
-    bool preferHDR=SceneTargets_IsHDR();
     RenderTexture2D next = SceneTargets_CreatePostColorTarget(w,h,preferHDR);
     if (!next.id || !next.texture.id) {
         if (next.id) UnloadRenderTexture(next);
@@ -141,9 +192,15 @@ static bool FogEnsureTarget(int width, int height) {
     }
     FogReleaseTarget();
     s_retryFrames=0;
-    s_volumetricTarget = next;
+    s_volumetricTarget[0] = next;
+    if (s_temporalEnabled) {
+        RenderTexture2D next1 = SceneTargets_CreatePostColorTarget(w,h,preferHDR);
+        if (next1.id && next1.texture.id) s_volumetricTarget[1] = next1;
+        else if (next1.id) UnloadRenderTexture(next1);
+    }
     s_targetHdrRequested=preferHDR;
     s_lowWidth=w; s_lowHeight=h;
+    s_volHistoryValid=false;
 
     return true;
 }
@@ -172,6 +229,15 @@ void VolumetricFog_Init(int width, int height) {
         SetTextureWrap(s_jitterTex, TEXTURE_WRAP_REPEAT);
     }
 
+    const char *envTemp = getenv("WUXING_VOL_TEMPORAL");
+    if (envTemp) s_temporalEnabled = atoi(envTemp) != 0;
+    const char *envMode = getenv("WUXING_FOG_MODE");
+    if (envMode) {
+        if (atoi(envMode) == 0) s_fogRenderMode = FOG_MODE_VOLUMETRIC;
+        else if (atoi(envMode) == 1) s_fogRenderMode = FOG_MODE_HEIGHT;
+        else if (atoi(envMode) == 2) s_fogRenderMode = FOG_MODE_OFF;
+    }
+
     const char *raymarchFs =
 #ifdef __ANDROID__
         "environment/volumetric/shaders/volumetric_fog.fs";
@@ -179,7 +245,7 @@ void VolumetricFog_Init(int width, int height) {
         FileExists("environment/volumetric/shaders/volumetric_fog.fs")
             ? "environment/volumetric/shaders/volumetric_fog.fs" : "core/volumetric/shaders/volumetric_fog.fs";
 #endif
-    s_raymarchShader = LoadShader(NULL, raymarchFs);
+    s_raymarchShader = FogLoadPreprocessedShader(raymarchFs);
     s_locDepthFar=FogShaderLocation(s_raymarchShader,"u_depthFar");
     s_locShadowMap         = FogShaderLocation(s_raymarchShader, "u_shadowMap");
     s_locStaticShadowMap   = FogShaderLocation(s_raymarchShader, "u_staticShadowMap");
@@ -216,9 +282,22 @@ void VolumetricFog_Init(int width, int height) {
     if (s_locVolPosShape < 0) s_locVolPosShape = FogShaderLocation(s_raymarchShader, "u_volPosShape[0]");
     s_locVolExtentsDense   = FogShaderLocation(s_raymarchShader, "u_volExtentsDense");
     if (s_locVolExtentsDense < 0) s_locVolExtentsDense = FogShaderLocation(s_raymarchShader, "u_volExtentsDense[0]");
-    s_locVolColorSoft      = FogShaderLocation(s_raymarchShader, "u_volColorSoft");
-    if (s_locVolColorSoft < 0) s_locVolColorSoft = FogShaderLocation(s_raymarchShader, "u_volColorSoft[0]");
+    s_locVolColorSoft      = FogShaderArrayLoc(s_raymarchShader, "u_volColorSoft");
+    s_locVolAdvect         = FogShaderArrayLoc(s_raymarchShader, "u_volAdvect");
+    s_locVolEmit           = FogShaderArrayLoc(s_raymarchShader, "u_volEmit");
+    s_locVolOptics         = FogShaderArrayLoc(s_raymarchShader, "u_volOptics");
     s_locVolYBounds        = FogShaderLocation(s_raymarchShader, "u_volYBounds");
+    s_locVolTime           = FogShaderLocation(s_raymarchShader, "u_volTime");
+    s_locCarverCount       = FogShaderLocation(s_raymarchShader, "u_carverCount");
+    s_locCarvA             = FogShaderArrayLoc(s_raymarchShader, "u_carvA");
+    s_locCarvB             = FogShaderArrayLoc(s_raymarchShader, "u_carvB");
+    s_locCarvC             = FogShaderArrayLoc(s_raymarchShader, "u_carvC");
+    s_locCarvD             = FogShaderArrayLoc(s_raymarchShader, "u_carvD");
+    s_locTemporalEnabled   = FogShaderLocation(s_raymarchShader, "u_temporalEnabled");
+    s_locTemporalPhase     = FogShaderLocation(s_raymarchShader, "u_temporalPhase");
+    s_locPrevViewProj      = FogShaderLocation(s_raymarchShader, "u_prevViewProj");
+    s_locPrevVolTex        = FogShaderLocation(s_raymarchShader, "u_prevVolTex");
+    s_locPrevDepthTex      = FogShaderLocation(s_raymarchShader, "u_prevDepthTex");
 
     const char *compositeFs =
 #ifdef __ANDROID__
@@ -227,7 +306,7 @@ void VolumetricFog_Init(int width, int height) {
         FileExists("environment/volumetric/shaders/volumetric_composite.fs")
             ? "environment/volumetric/shaders/volumetric_composite.fs" : "core/volumetric/shaders/volumetric_composite.fs";
 #endif
-    s_compositeShader = LoadShader(NULL, compositeFs);
+    s_compositeShader = FogLoadPreprocessedShader(compositeFs);
     s_locCompDepthFar=FogShaderLocation(s_compositeShader,"u_depthFar");
     s_locCompFullDepth     = FogShaderLocation(s_compositeShader, "u_fullResDepthTex");
     s_locCompLowTexel      = FogShaderLocation(s_compositeShader, "u_lowResTexel");
@@ -240,7 +319,7 @@ void VolumetricFog_Init(int width, int height) {
         FileExists("environment/volumetric/shaders/height_fog.fs")
             ? "environment/volumetric/shaders/height_fog.fs" : "core/volumetric/shaders/height_fog.fs";
 #endif
-    s_heightFogShader = LoadShader(NULL, heightFogFs);
+    s_heightFogShader = FogLoadPreprocessedShader(heightFogFs);
     s_locHfDepthFar=FogShaderLocation(s_heightFogShader,"u_depthFar");
     s_locHfInvViewProj        = FogShaderLocation(s_heightFogShader, "u_invViewProj");
     s_locHfOrthographic      = FogShaderLocation(s_heightFogShader,"u_orthographic");
@@ -267,9 +346,17 @@ void VolumetricFog_Init(int width, int height) {
     if (s_locHfVolPosShape < 0) s_locHfVolPosShape = FogShaderLocation(s_heightFogShader, "u_volPosShape[0]");
     s_locHfVolExtentsDense    = FogShaderLocation(s_heightFogShader, "u_volExtentsDense");
     if (s_locHfVolExtentsDense < 0) s_locHfVolExtentsDense = FogShaderLocation(s_heightFogShader, "u_volExtentsDense[0]");
-    s_locHfVolColorSoft       = FogShaderLocation(s_heightFogShader, "u_volColorSoft");
-    if (s_locHfVolColorSoft < 0) s_locHfVolColorSoft = FogShaderLocation(s_heightFogShader, "u_volColorSoft[0]");
+    s_locHfVolColorSoft       = FogShaderArrayLoc(s_heightFogShader, "u_volColorSoft");
+    s_locHfVolAdvect          = FogShaderArrayLoc(s_heightFogShader, "u_volAdvect");
+    s_locHfVolEmit            = FogShaderArrayLoc(s_heightFogShader, "u_volEmit");
+    s_locHfVolOptics          = FogShaderArrayLoc(s_heightFogShader, "u_volOptics");
     s_locHfVolYBounds         = FogShaderLocation(s_heightFogShader, "u_volYBounds");
+    s_locHfVolTime            = FogShaderLocation(s_heightFogShader, "u_volTime");
+    s_locHfCarverCount        = FogShaderLocation(s_heightFogShader, "u_carverCount");
+    s_locHfCarvA              = FogShaderArrayLoc(s_heightFogShader, "u_carvA");
+    s_locHfCarvB              = FogShaderArrayLoc(s_heightFogShader, "u_carvB");
+    s_locHfCarvC              = FogShaderArrayLoc(s_heightFogShader, "u_carvC");
+    s_locHfCarvD              = FogShaderArrayLoc(s_heightFogShader, "u_carvD");
 
     s_ready = true;
 }
@@ -294,8 +381,25 @@ void VolumetricFog_Resize(int width, int height) {
 }
 
 void Fog_SetRenderMode(FogRenderMode mode) {
-    if (mode >= FOG_MODE_VOLUMETRIC && mode <= FOG_MODE_OFF) s_fogRenderMode = mode;
+    if (mode >= FOG_MODE_VOLUMETRIC && mode <= FOG_MODE_OFF) {
+        if (s_fogRenderMode != mode) s_volHistoryValid = false;
+        s_fogRenderMode = mode;
+    }
 }
+
+void VolumetricFog_SetTemporalEnabled(bool enabled) {
+    if (s_temporalEnabled != enabled) {
+        s_temporalEnabled = enabled;
+        s_volHistoryValid = false;
+        if (!enabled && s_volumetricTarget[1].id) {
+            UnloadRenderTexture(s_volumetricTarget[1]);
+            s_volumetricTarget[1] = (RenderTexture2D){0};
+            s_volCur = 0;
+        }
+    }
+}
+bool VolumetricFog_IsTemporalEnabled(void) { return s_temporalEnabled; }
+void VolumetricFog_InvalidateTemporal(void) { s_volHistoryValid = false; }
 
 FogRenderMode Fog_GetRenderMode(void) {
     return s_fogRenderMode;
@@ -333,7 +437,8 @@ void VolumetricFog_PreFrame(void) {
     if (!s_ready || !VolumetricFog_IsEnabled()) return;
     if (FogResolveAvailable(GfxQuality_Get()) == FOG_MODE_OFF) return;
     AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
-    if (!atmos.enabled || ((!(atmos.density.baseDensity > 0.0f) || (atmos.start>3.0f && s_distantCoverage<=0.0f)) && FogVolume_GetActiveCount() == 0)) return;
+    bool hasGlobal = atmos.enabled && (atmos.density.baseDensity > 0.0f) && !(atmos.start > 3.0f && s_distantCoverage <= 0.0f);
+    if (!hasGlobal && FogVolume_GetActiveCount() == 0) return;
     int w=SceneTargets_GetWidth(), h=SceneTargets_GetHeight();
     if (w>0 && h>0) SceneTargets_RequestSoftDepthRegion((Rectangle){0,0,(float)w,(float)h});
 }
@@ -347,7 +452,8 @@ void VolumetricFog_Render(Camera3D camera) {
     if (renderMode == FOG_MODE_OFF) return;
 
     AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
-    if (!atmos.enabled || ((!(atmos.density.baseDensity > 0.0f) || (atmos.start>3.0f && s_distantCoverage<=0.0f)) && FogVolume_GetActiveCount() == 0)) return;
+    bool hasGlobal = atmos.enabled && (atmos.density.baseDensity > 0.0f) && !(atmos.start > 3.0f && s_distantCoverage <= 0.0f);
+    if (!hasGlobal && FogVolume_GetActiveCount() == 0) return;
 
     if (!SceneTargets_CanRunPostPass()) return;
     Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
@@ -406,6 +512,18 @@ void VolumetricFog_Render(Camera3D camera) {
     Vector3 sunColor = Vector3Scale(ColorToV3(Environment_GetSunColor()),
                                    Environment_GetSunIntensity());
     Vector3 fogColor = ColorToV3(atmos.color);
+    /* Wire AtmosphereProfile.optics.rayleighLMS & mieScattering coherently into fog. */
+    float mieScale = (isfinite(atmos.optics.mieScattering) && atmos.optics.mieScattering > 0.0f)
+        ? fminf(1.6f, fmaxf(0.5f, atmos.optics.mieScattering / 0.002f))
+        : 1.0f;
+    if (FogFiniteVector(atmos.optics.rayleighLMS) && Vector3LengthSqr(atmos.optics.rayleighLMS) > 1e-8f) {
+        Vector3 rNorm = Vector3Normalize(atmos.optics.rayleighLMS);
+        fogColor = (Vector3){
+            fminf(1.5f, fogColor.x * (0.88f + 0.20f * rNorm.x)),
+            fminf(1.5f, fogColor.y * (0.88f + 0.20f * rNorm.y)),
+            fminf(1.5f, fogColor.z * (0.88f + 0.20f * rNorm.z))
+        };
+    }
 
     int stepCount = (tier >= GFX_ULTRA) ? 18 : ((tier >= GFX_HIGH) ? 8 : 6);
     float maxDist = (isfinite(atmos.end) && atmos.end > 0.0f) ? atmos.end : 120.0f;
@@ -413,41 +531,108 @@ void VolumetricFog_Render(Camera3D camera) {
         atmos.start, Vector3Distance(camera.position, camera.target));
     Vector3 viewForward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
     if (!FogFiniteVector(viewForward) || Vector3LengthSqr(viewForward)<0.5f) return;
-    Vector3 fogForward = Vector3Normalize((Vector3){viewForward.x, 0.0f, viewForward.z});
+    Vector3 horizFwd = { viewForward.x, 0.0f, viewForward.z };
+    float horizLenSq = Vector3LengthSqr(horizFwd);
+    Vector3 fogForward = (horizLenSq > 1e-6f)
+        ? Vector3Scale(horizFwd, 1.0f / sqrtf(horizLenSq))
+        : (Vector3){ 0.0f, 0.0f, 1.0f };
     float halfViewHeight = camera.projection == CAMERA_ORTHOGRAPHIC ? camera.fovy * 0.5f
         : Vector3Distance(camera.position, camera.target) * tanf(camera.fovy * DEG2RAD * 0.5f);
     float fogSpan = atmos.start > 3.0f
         ? VolumetricFog_GroundSpan(halfViewHeight, viewForward.y) : 0.0f;
     Vector2 screenRes = { (float)s_lowWidth, (float)s_lowHeight };
-    float godRay = s_godRayIntensity;
+    float godRay = s_godRayIntensity * mieScale;
+    float volTime = TimeFX_Elapsed();
 
     float heightFalloff  = atmos.density.heightFalloff;
     float baseAltitude   = atmos.density.baseAltitude;
     float sigmoidEnabled = atmos.density.enableSigmoidLayer ? 1.0f : 0.0f;
     Vector3 sigmoidParams= { atmos.density.layerAltitude, atmos.density.layerThickness, atmos.density.layerDensity };
     float mieAniso       = atmos.optics.mieAnisotropy;
-    float density        = isfinite(atmos.density.baseDensity) ? fmaxf(0.0f,atmos.density.baseDensity) : 0.0f;
+    float density        = (atmos.enabled && isfinite(atmos.density.baseDensity)) ? fmaxf(0.0f,atmos.density.baseDensity) : 0.0f;
 
-    // Truy xuất tối đa 8 khối sương mù cục bộ (hồ nước, hoa, rừng, skill VFX)
-    // Ưu tiên các khối sương mù nhất thời (transient VFX) để chiêu thức luôn hiển thị
+    // Rank local fog volumes: transient VFX first, then nearest distance to camera.
     Vector4 volPosShape[8] = {0};
     Vector4 volExtentsDense[8] = {0};
     Vector4 volColorSoft[8] = {0};
+    Vector4 volAdvect[8] = {0};
+    Vector4 volEmit[8] = {0};
+    Vector4 volOptics[8] = {0};
     int volCount = 0;
     int totalActive = FogVolume_GetActiveCount();
 
-    // Keep stable transient-first priority, but do not waste a slot on a
-    // volume with no extinction or wholly beyond the raymarch distance.
-    for (int pass=0;pass<2 && volCount<8;++pass) {
-        for (int i=0;i<totalActive && volCount<8;++i) {
-            const LocalFogVolume *v=FogVolume_GetByIndex(i);
-            if (!v || (v->maxLifetime>0.0f)!=(pass==0)) continue;
-            if (!VolumetricFog_PackVolume(v,camera.position,viewForward,maxDist,orthographic>0.5f,
-                    &volPosShape[volCount],&volExtentsDense[volCount],&volColorSoft[volCount])) continue;
-            ++volCount;
+    typedef struct { int index; int priority; float distSq; } FogRank;
+    FogRank ranked[MAX_LOCAL_FOG_VOLUMES];
+    int rankedCount = 0;
+    for (int i = 0; i < totalActive && rankedCount < MAX_LOCAL_FOG_VOLUMES; ++i) {
+        const LocalFogVolume *v = FogVolume_GetByIndex(i);
+        if (!v || !v->active) continue;
+        ranked[rankedCount++] = (FogRank){
+            .index = i,
+            .priority = (v->maxLifetime > 0.0f) ? 0 : 1,
+            .distSq = Vector3DistanceSqr(v->position, camera.position)
+        };
+    }
+    /* Insertion sort (N <= 64, zero heap alloc) */
+    for (int i = 1; i < rankedCount; ++i) {
+        FogRank key = ranked[i];
+        int j = i - 1;
+        while (j >= 0 && (ranked[j].priority > key.priority ||
+                          (ranked[j].priority == key.priority && ranked[j].distSq > key.distSq))) {
+            ranked[j + 1] = ranked[j];
+            --j;
         }
+        ranked[j + 1] = key;
+    }
+
+    for (int r = 0; r < rankedCount && volCount < 8; ++r) {
+        const LocalFogVolume *v = FogVolume_GetByIndex(ranked[r].index);
+        if (!v) continue;
+        FogVolumeOptics opt = { .scatteringAlbedo = 1.0f, .absorptionScale = 0.0f, .phaseG = mieAniso };
+        bool hasOpt = FogVolume_GetOptics(v->id, &opt);
+        bool hasLegacyEmit = isfinite(v->emissive) && v->emissive > 0.001f;
+        bool hasEmit = (hasOpt && opt.emissionIntensity > 0.001f &&
+                        (opt.emissionColor.x > 0.0f || opt.emissionColor.y > 0.0f || opt.emissionColor.z > 0.0f)) ||
+                       hasLegacyEmit;
+        float lifeEnv = 1.0f;
+        if (!VolumetricFog_PackVolumeEx(v, camera.position, viewForward, maxDist, orthographic > 0.5f,
+                hasEmit, &volPosShape[volCount], &volExtentsDense[volCount], &volColorSoft[volCount], &lifeEnv))
+            continue;
+
+        FogVolumeAdvection adv = {0};
+        if (FogVolume_GetAdvection(v->id, &adv) && adv.mode != FOG_ADVECT_NONE) {
+            volAdvect[volCount] = (Vector4){ (float)adv.mode, adv.speed, adv.noiseScale, adv.strength };
+        }
+        if (hasOpt) {
+            float eScale = opt.emissionIntensity * (opt.lifetimeFadeEmission ? lifeEnv : 1.0f);
+            volEmit[volCount] = (Vector4){
+                opt.emissionColor.x * eScale,
+                opt.emissionColor.y * eScale,
+                opt.emissionColor.z * eScale,
+                (float)opt.emissionProfile
+            };
+        } else if (hasLegacyEmit) {
+            float eScale = v->emissive * lifeEnv;
+            volEmit[volCount] = (Vector4){
+                (v->color.r / 255.0f) * eScale,
+                (v->color.g / 255.0f) * eScale,
+                (v->color.b / 255.0f) * eScale,
+                0.0f
+            };
+        }
+        unsigned int flags = FogVolume_GetFlags(v->id);
+        volOptics[volCount] = (Vector4){
+            hasOpt ? opt.scatteringAlbedo : 1.0f,
+            hasOpt ? opt.absorptionScale : 0.0f,
+            hasOpt ? opt.phaseG : mieAniso,
+            (flags & FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE) ? 1.0f : 0.0f
+        };
+        ++volCount;
     }
     if ((density<=0.0f || (fogSpan>0.0f && s_distantCoverage<=0.0f)) && volCount==0) return;
+
+    Vector4 carvA[8] = {0}, carvB[8] = {0}, carvC[8] = {0}, carvD[8] = {0};
+    int carverCount = FogCarver_CollectGpu(camera.position, viewForward, maxDist, carvA, carvB, carvC, carvD, 8);
 
     Vector2 volYBounds = { -3.0f, 8.5f };
     if (volCount > 0) {
@@ -506,7 +691,18 @@ void VolumetricFog_Render(Camera3D camera) {
         if (volCount > 0 && s_locHfVolPosShape >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolPosShape, volPosShape, SHADER_UNIFORM_VEC4, 8);
         if (volCount > 0 && s_locHfVolExtentsDense >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, 8);
         if (volCount > 0 && s_locHfVolColorSoft >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, 8);
+        if (volCount > 0 && s_locHfVolAdvect >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolAdvect, volAdvect, SHADER_UNIFORM_VEC4, 8);
+        if (volCount > 0 && s_locHfVolEmit >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolEmit, volEmit, SHADER_UNIFORM_VEC4, 8);
+        if (volCount > 0 && s_locHfVolOptics >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolOptics, volOptics, SHADER_UNIFORM_VEC4, 8);
         if (s_locHfVolYBounds >= 0) SetShaderValue(s_heightFogShader, s_locHfVolYBounds, &volYBounds, SHADER_UNIFORM_VEC2);
+        if (s_locHfVolTime >= 0) SetShaderValue(s_heightFogShader, s_locHfVolTime, &volTime, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCarverCount >= 0) SetShaderValue(s_heightFogShader, s_locHfCarverCount, &carverCount, SHADER_UNIFORM_INT);
+        if (carverCount > 0) {
+            if (s_locHfCarvA >= 0) SetShaderValueV(s_heightFogShader, s_locHfCarvA, carvA, SHADER_UNIFORM_VEC4, 8);
+            if (s_locHfCarvB >= 0) SetShaderValueV(s_heightFogShader, s_locHfCarvB, carvB, SHADER_UNIFORM_VEC4, 8);
+            if (s_locHfCarvC >= 0) SetShaderValueV(s_heightFogShader, s_locHfCarvC, carvC, SHADER_UNIFORM_VEC4, 8);
+            if (s_locHfCarvD >= 0) SetShaderValueV(s_heightFogShader, s_locHfCarvD, carvD, SHADER_UNIFORM_VEC4, 8);
+        }
 
         Rectangle srcRect = { 0.0f, 0.0f, (float)sceneDepth.width, -(float)sceneDepth.height };
         Rectangle dstRect = { 0.0f, 0.0f, (float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight() };
@@ -525,8 +721,24 @@ void VolumetricFog_Render(Camera3D camera) {
         return;
     }
 
-    // --- PASS 1: Low-Res Volumetric Raymarch ---
-    BeginTextureMode(s_volumetricTarget);
+    // --- PASS 1: Low-Res Volumetric Raymarch (with optional P2.4 temporal ping-pong) ---
+    Texture2D prevDepthTex = {0};
+    SceneDepthCamera prevDepthCam = {0};
+    bool useTemporal = s_temporalEnabled && s_volHistoryValid &&
+                       s_volumetricTarget[1].id != 0 &&
+                       s_locTemporalEnabled >= 0 && s_locPrevVolTex >= 0 && s_locPrevDepthTex >= 0;
+    if (useTemporal) {
+        prevDepthTex = SceneTargets_GetPreviousDepthTexture();
+        if (!prevDepthTex.id || !SceneTargets_GetPreviousDepthCamera(&prevDepthCam))
+            useTemporal = false;
+    }
+    int writeSlot = (s_temporalEnabled && s_volumetricTarget[1].id) ? (1 - s_volCur) : 0;
+    int readSlot = s_volCur;
+    if (useTemporal) {
+        stepCount = (tier >= GFX_ULTRA) ? 10 : 6;
+    }
+
+    BeginTextureMode(s_volumetricTarget[writeSlot]);
     // Color-only target, full-screen overwrite. No clear, no blending, no
     // depth attachment. Flush before restoring blending so the batch cannot
     // accidentally use scene compositing state.
@@ -571,7 +783,32 @@ void VolumetricFog_Render(Camera3D camera) {
     if (volCount > 0 && s_locVolPosShape >= 0) SetShaderValueV(s_raymarchShader, s_locVolPosShape, volPosShape, SHADER_UNIFORM_VEC4, 8);
     if (volCount > 0 && s_locVolExtentsDense >= 0) SetShaderValueV(s_raymarchShader, s_locVolExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, 8);
     if (volCount > 0 && s_locVolColorSoft >= 0) SetShaderValueV(s_raymarchShader, s_locVolColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, 8);
+    if (volCount > 0 && s_locVolAdvect >= 0) SetShaderValueV(s_raymarchShader, s_locVolAdvect, volAdvect, SHADER_UNIFORM_VEC4, 8);
+    if (volCount > 0 && s_locVolEmit >= 0) SetShaderValueV(s_raymarchShader, s_locVolEmit, volEmit, SHADER_UNIFORM_VEC4, 8);
+    if (volCount > 0 && s_locVolOptics >= 0) SetShaderValueV(s_raymarchShader, s_locVolOptics, volOptics, SHADER_UNIFORM_VEC4, 8);
     if (s_locVolYBounds >= 0) SetShaderValue(s_raymarchShader, s_locVolYBounds, &volYBounds, SHADER_UNIFORM_VEC2);
+    if (s_locVolTime >= 0) SetShaderValue(s_raymarchShader, s_locVolTime, &volTime, SHADER_UNIFORM_FLOAT);
+    if (s_locCarverCount >= 0) SetShaderValue(s_raymarchShader, s_locCarverCount, &carverCount, SHADER_UNIFORM_INT);
+    if (carverCount > 0) {
+        if (s_locCarvA >= 0) SetShaderValueV(s_raymarchShader, s_locCarvA, carvA, SHADER_UNIFORM_VEC4, 8);
+        if (s_locCarvB >= 0) SetShaderValueV(s_raymarchShader, s_locCarvB, carvB, SHADER_UNIFORM_VEC4, 8);
+        if (s_locCarvC >= 0) SetShaderValueV(s_raymarchShader, s_locCarvC, carvC, SHADER_UNIFORM_VEC4, 8);
+        if (s_locCarvD >= 0) SetShaderValueV(s_raymarchShader, s_locCarvD, carvD, SHADER_UNIFORM_VEC4, 8);
+    }
+    if (s_locTemporalEnabled >= 0) {
+        float tOn = useTemporal ? 1.0f : 0.0f;
+        float tPhase = fmodf((float)(++s_temporalFrameIdx) * 0.61803398875f, 1.0f);
+        SetShaderValue(s_raymarchShader, s_locTemporalEnabled, &tOn, SHADER_UNIFORM_FLOAT);
+        if (s_locTemporalPhase >= 0) SetShaderValue(s_raymarchShader, s_locTemporalPhase, &tPhase, SHADER_UNIFORM_FLOAT);
+        if (useTemporal) {
+            Matrix prevVP = prevDepthCam.hasViewProjection
+                                ? prevDepthCam.viewProjection
+                                : MatrixInvert(prevDepthCam.inverseViewProjection);
+            if (s_locPrevViewProj >= 0) SetShaderValueMatrix(s_raymarchShader, s_locPrevViewProj, prevVP);
+            SetShaderValueTexture(s_raymarchShader, s_locPrevVolTex, s_volumetricTarget[readSlot].texture);
+            SetShaderValueTexture(s_raymarchShader, s_locPrevDepthTex, prevDepthTex);
+        }
+    }
 
     if (shadowEnabled > 0.5f)
         SetShaderValueTexture(s_raymarchShader, s_locShadowMap, shadowMap);
@@ -586,6 +823,8 @@ void VolumetricFog_Render(Camera3D camera) {
     EndShaderMode();
     rlEnableColorBlend();
     EndTextureMode();
+    s_volCur = writeSlot;
+    s_volHistoryValid = s_temporalEnabled && (s_volumetricTarget[1].id != 0);
     PASS_MARK("fog_raymarch");
 
     // --- PASS 2: Depth-Aware Bilateral Upsample & Composite into Scene Target ---
@@ -615,7 +854,7 @@ void VolumetricFog_Render(Camera3D camera) {
     Rectangle volSrcRect = { 0.0f, 0.0f, (float)s_lowWidth, -(float)s_lowHeight };
     /* Match actual SceneTargets dimensions under adaptive render scale. */
     Rectangle fullDstRect = { 0.0f, 0.0f, (float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight() };
-    DrawTexturePro(s_volumetricTarget.texture, volSrcRect, fullDstRect, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    DrawTexturePro(s_volumetricTarget[s_volCur].texture, volSrcRect, fullDstRect, (Vector2){ 0, 0 }, 0.0f, WHITE);
 
     EndShaderMode();
     EndBlendMode();

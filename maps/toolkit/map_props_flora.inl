@@ -1,5 +1,7 @@
 // Generalized Flora System (Meadows, Reeds, Wildflower Colonies)
 // Included into map_props.c — not a standalone compilation unit.
+#include <limits.h>
+#include <stdint.h>
 
 Color MapProp_GetFlowerSpeciesColor(int variant, bool accent)
 {
@@ -79,8 +81,8 @@ static inline void MapFlora_GetClusterEpicentersNorm(int clusterIndex, Vector2 o
     float clusterSeedAngle = (float)clusterIndex * 1.047f + 0.35f;
     for (int e = 0; e < 3; e++)
     {
-        float epAngle = clusterSeedAngle + (float)e * 2.094f + 0.35f * sinf((float)(clusterIndex * 7 + e * 3));
-        float epDist = 0.28f + 0.16f * cosf((float)(clusterIndex * 3 + e * 5));
+        float epAngle = clusterSeedAngle + (float)e * 2.094f + 0.35f * sinf((float)((int64_t)clusterIndex * 7 + e * 3));
+        float epDist = 0.28f + 0.16f * cosf((float)((int64_t)clusterIndex * 3 + e * 5));
         outEpicenters[e] = (Vector2){cosf(epAngle) * epDist, sinf(epAngle) * epDist};
     }
 }
@@ -88,16 +90,27 @@ static inline void MapFlora_GetClusterEpicentersNorm(int clusterIndex, Vector2 o
 int MapFlora_ExcludeFlowerPlacements(MapFlowerPlacement *placements, MapFloraFlowerCluster *clusters,
                                      int clusterCount, bool (*isExcluded)(float, float, void *), void *ctx)
 {
+    if (!placements || !clusters || clusterCount <= 0)
+        return 0;
+    int total = 0;
+    for (int c = 0; c < clusterCount; ++c)
+    {
+        const int n = clusters[c].flowerCount;
+        if (n > INT_MAX - total) return 0;
+        if (n > 0) total += n;
+    }
     int read = 0;
     int write = 0;
     for (int c = 0; c < clusterCount; c++)
     {
-        int end = read + clusters[c].flowerCount;
+        const int n = clusters[c].flowerCount;
+        if (n <= 0) { clusters[c].flowerCount = 0; continue; }
+        int end = read + n;
         int start = write;
         for (; read < end; read++)
         {
             MapFlowerPlacement flower = placements[read];
-            if (!isExcluded(flower.position.x, flower.position.z, ctx))
+            if (!isExcluded || !isExcluded(flower.position.x, flower.position.z, ctx))
                 placements[write++] = flower;
         }
         clusters[c].flowerCount = write - start;
@@ -129,7 +142,7 @@ void MapFlora_GenerateFlowerPlacements(
         int count = cl->flowerCount;
         if (count <= 0)
             continue;
-        if (placementCursor + count > totalFlowerCount)
+        if (count > totalFlowerCount - placementCursor)
             count = totalFlowerCount - placementCursor;
 
         int clusterStartIndex = placementCursor;
@@ -157,6 +170,7 @@ void MapFlora_GenerateFlowerPlacements(
             float z = cl->center.z;
             float radialNorm = 0.5f;
             bool foundValid = false;
+            float validX = x, validZ = z, validRadial = radialNorm;
             for (int attempt = 0; attempt < 32; attempt++)
             {
                 float angle = Nature_Random01(&rng) * (2.0f * PI);
@@ -170,7 +184,7 @@ void MapFlora_GenerateFlowerPlacements(
                 {
                     int tryColony = (colony + (attempt >> 2)) % 3;
                     // Organic sub-clump nuclei break up uniform Poisson/grid look
-                    float subNucleus = ((i * 7 + c * 13) & 3) * 0.25f;
+                    float subNucleus = (((unsigned int)i * 7u + (unsigned int)c * 13u) & 3u) * 0.25f;
                     float clumpTightness = (Nature_Random01(&rng) < 0.62f) ? (rVal * rVal * 0.65f) : (rVal * 1.08f);
                     float along = cosA * clumpTightness * 0.38f + (subNucleus - 0.375f) * 0.14f;
                     float across = sinA * clumpTightness * 0.20f + sinf(subNucleus * 6.283f) * 0.08f;
@@ -190,6 +204,7 @@ void MapFlora_GenerateFlowerPlacements(
                     continue;
 
                 foundValid = true;
+                validX = x; validZ = z; validRadial = radialNorm;
                 bool tooClose = false;
                 // Variable neighbor distance (3.8cm in dense tuft cores .. 9.2cm in outer drifts)
                 float minSep = (radialNorm < 0.38f) ? 0.038f : (0.056f + radialNorm * 0.036f);
@@ -214,7 +229,11 @@ void MapFlora_GenerateFlowerPlacements(
                 if (!tooClose || attempt >= 23)
                     break;
             }
-            if (!foundValid)
+            if (foundValid)
+            {
+                x = validX; z = validZ; radialNorm = validRadial;
+            }
+            else
             {
                 float a = Nature_Random01(&rng) * (2.0f * PI);
                 float r = Nature_Random01(&rng) * 1.2f;
@@ -389,7 +408,7 @@ void MapFlora_GenerateOpenWorldFlowerClusters(
         return;
 
     unsigned int rng = seed ? seed : 0xF10E25u;
-    int nearCount = (clusterCount * 2) / 5;
+    int nearCount = (int)((int64_t)clusterCount * 2 / 5);
     if (nearCount < 4 && clusterCount >= 4)
         nearCount = 4;
 
@@ -420,7 +439,7 @@ void MapFlora_GenerateOpenWorldFlowerClusters(
 
         float fy = sampleHeight ? sampleHeight(fx, fz, ctx) : 0.0f;
         int sp = speciesList[i % speciesCount];
-        int sp2 = speciesList[(i + 1) % speciesCount];
+        int sp2 = speciesList[((int64_t)i + 1) % speciesCount];
         float rx = 2.5f + Nature_Random01(&rng) * 0.9f;
         float rz = 2.3f + Nature_Random01(&rng) * 0.9f;
         outClusters[i] = (MapFloraFlowerCluster){
@@ -434,6 +453,50 @@ void MapFlora_GenerateOpenWorldFlowerClusters(
             .discalCenterColor = discalCenterColor,
         };
     }
+}
+
+// Per-generation direct-mapped cache: repeated queries in one Voronoi cell
+// reuse its nine feature positions and hashes. No persistent map state.
+#define FLORA_VORONOI_CACHE_SIZE 64u
+typedef struct {
+    float x, z, jx, jz;
+} FloraVoronoiFeature;
+typedef struct {
+    int x, z;
+    bool valid;
+    FloraVoronoiFeature feature[9];
+} FloraVoronoiCell;
+
+static inline const FloraVoronoiCell *Flora_GetVoronoiCell(FloraVoronoiCell *cache,
+                                                            int x, int z, unsigned int seed)
+{
+    const unsigned int key = (unsigned int)x * 73856093u ^ (unsigned int)z * 19349663u;
+    FloraVoronoiCell *cell = &cache[Nature_HashU32(key) & (FLORA_VORONOI_CACHE_SIZE - 1u)];
+    if (cell->valid && cell->x == x && cell->z == z)
+        return cell;
+    cell->x = x;
+    cell->z = z;
+    cell->valid = true;
+    int i = 0;
+    for (int dz = -1; dz <= 1; ++dz)
+    {
+        const int nz = z + dz;
+        const unsigned int rowHash = (unsigned int)nz * 19349663u ^ seed;
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const int nx = x + dx;
+            unsigned int ch = (unsigned int)nx * 73856093u ^ rowHash;
+            ch ^= ch >> 16;
+            ch *= 0x7feb352du;
+            ch ^= ch >> 15;
+            const float jx = (float)(ch & 0xffffu) * (1.0f / 65535.0f);
+            const float jz = (float)((ch >> 16) & 0xffffu) * (1.0f / 65535.0f);
+            cell->feature[i++] = (FloraVoronoiFeature){
+                (float)nx + 0.15f + 0.70f * jx,
+                (float)nz + 0.15f + 0.70f * jz, jx, jz};
+        }
+    }
+    return cell;
 }
 
 int MapFlora_GenerateMeadowPlacements(
@@ -473,6 +536,7 @@ int MapFlora_GenerateMeadowPlacements(
         dist,
         config.densityFn, config.densityUserData);
 
+    FloraVoronoiCell voronoiCache[FLORA_VORONOI_CACHE_SIZE] = {0};
     int writeCount = 0;
     for (int i = 0; i < count; i++)
     {
@@ -481,43 +545,40 @@ int MapFlora_GenerateMeadowPlacements(
         float cx = clump->position.x;
         float cz = clump->position.z;
 
-        const float voronoiScale = 0.48f; // ~2.08m patch size
-        float gx = cx * voronoiScale;
-        float gz = cz * voronoiScale;
-        int cellX = (int)floorf(gx);
-        int cellZ = (int)floorf(gz);
-        float bestDistSq = 99.0f;
-        float secondDistSq = 99.0f;
-        float patchHash = 0.5f;
-        float patchHash2 = 0.5f;
-        for (int dz = -1; dz <= 1; dz++)
+        // Reject fully excluded edge cells before noise/ecology/flower evaluation.
+        float taper = 1.0f;
+        if (config.edgeTaperFn)
         {
-            int nz = cellZ + dz;
-            unsigned int rowHash = (unsigned int)(nz * 19349663) ^ seed;
-            for (int dx = -1; dx <= 1; dx++)
+            taper = config.edgeTaperFn(cx, cz, config.edgeTaperUserData);
+            if (!isfinite(taper) || taper <= 0.01f)
+                continue;
+            taper = fminf(1.0f, fmaxf(0.28f, taper));
+        }
+        const float voronoiScale = 0.48f;
+        const float gx = cx * voronoiScale, gz = cz * voronoiScale;
+        const float floorX = floorf(gx), floorZ = floorf(gz);
+        if (!isfinite(floorX) || !isfinite(floorZ) ||
+            (double)floorX <= INT_MIN || (double)floorX >= INT_MAX ||
+            (double)floorZ <= INT_MIN || (double)floorZ >= INT_MAX)
+            continue;
+        const int cellX = (int)floorX, cellZ = (int)floorZ;
+        const FloraVoronoiCell *cell = Flora_GetVoronoiCell(voronoiCache, cellX, cellZ, seed);
+        float bestDistSq = 99.0f, secondDistSq = 99.0f;
+        float patchHash = 0.5f, patchHash2 = 0.5f;
+        for (int v = 0; v < 9; ++v)
+        {
+            const FloraVoronoiFeature *p = &cell->feature[v];
+            const float px = p->x - gx, pz = p->z - gz;
+            const float d2 = px * px + pz * pz;
+            if (d2 < bestDistSq)
             {
-                int nx = cellX + dx;
-                unsigned int ch = (unsigned int)(nx * 73856093) ^ rowHash;
-                ch ^= ch >> 16;
-                ch *= 0x7feb352du;
-                ch ^= ch >> 15;
-                float jx = (float)(ch & 0xffffu) * (1.0f / 65535.0f);
-                float jz = (float)((ch >> 16) & 0xffffu) * (1.0f / 65535.0f);
-                float px = ((float)nx + 0.15f + 0.70f * jx) - gx;
-                float pz = ((float)nz + 0.15f + 0.70f * jz) - gz;
-                float d2 = px * px + pz * pz;
-                if (d2 < bestDistSq)
-                {
-                    secondDistSq = bestDistSq;
-                    bestDistSq = d2;
-                    patchHash = jx;
-                    patchHash2 = jz;
-                }
-                else if (d2 < secondDistSq)
-                {
-                    secondDistSq = d2;
-                }
+                secondDistSq = bestDistSq;
+                bestDistSq = d2;
+                patchHash = p->jx;
+                patchHash2 = p->jz;
             }
+            else if (d2 < secondDistSq)
+                secondDistSq = d2;
         }
         float edgeDist = sqrtf(fmaxf(0.0f, secondDistSq)) - sqrtf(fmaxf(0.0f, bestDistSq));
         float clumpCore = fminf(1.0f, edgeDist * 1.65f);
@@ -528,7 +589,7 @@ int MapFlora_GenerateMeadowPlacements(
         float macroSwirl = sinf(cx * 0.026f + cz * 0.018f) * 32.0f + cosf(cz * 0.038f - cx * 0.022f) * 20.0f;
         float flowAngle = -16.0f + macroSwirl + wave1 * 22.0f + eddy * 14.0f + patchAngleOffset;
 
-        float hash = Nature_Hash01((unsigned int)i * 747796405u ^ (unsigned int)(cellX * 19349663) ^ (unsigned int)(cellZ * 83492791));
+        float hash = Nature_Hash01((unsigned int)i * 747796405u ^ ((unsigned int)cellX * 19349663u) ^ ((unsigned int)cellZ * 83492791u));
         clump->rotationDeg = flowAngle + (hash - 0.5f) * 38.0f;
 
         float localHeight = clump->height;
@@ -577,10 +638,6 @@ int MapFlora_GenerateMeadowPlacements(
 
         if (config.edgeTaperFn)
         {
-            float taper = config.edgeTaperFn(cx, cz, config.edgeTaperUserData);
-            if (taper <= 0.01f)
-                continue;
-            taper = fminf(1.0f, fmaxf(0.28f, taper));
             clump->height *= taper;
             clump->radius *= (0.72f + 0.28f * taper);
         }
@@ -620,9 +677,9 @@ int MapFlora_GenerateReedPlacements(
 
     unsigned int rng = config.seed ? config.seed : 0x9371a5u;
     int count = 0;
-    int maxAttempts = maxCount * 32;
+    const uint64_t maxAttempts = (uint64_t)maxCount * 32u;
 
-    for (int attempts = 0; attempts < maxAttempts && count < maxCount; attempts++)
+    for (uint64_t attempts = 0; attempts < maxAttempts && count < maxCount; attempts++)
     {
         float rx = groundCenter.x + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanX;
         float rz = groundCenter.z + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanZ;
@@ -702,9 +759,9 @@ int MapFlora_GeneratePampasPlacements(
 
     unsigned int rng = config.seed ? config.seed : 0x9371a5u;
     int count = 0;
-    int maxAttempts = maxCount * 14;
+    const uint64_t maxAttempts = (uint64_t)maxCount * 14u;
 
-    for (int attempts = 0; attempts < maxAttempts && count < maxCount; attempts++)
+    for (uint64_t attempts = 0; attempts < maxAttempts && count < maxCount; attempts++)
     {
         float rx = groundCenter.x + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanX;
         float rz = groundCenter.z + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanZ;
@@ -751,7 +808,10 @@ int MapFlora_GeneratePampasPlacements(
         {
             float flowerSupp = MapFlora_EvaluateFlowerSuppression(
                 rx, rz, config.flowerClusters, config.flowerClusterCount);
-            if (flowerSupp < 0.75f)
+            // Suppression is a density factor in [0.88, 1], not a hard mask.
+            // The old <0.75 test was unreachable. Use a stable independent hash.
+            if (flowerSupp < 1.0f &&
+                Nature_Hash01((unsigned int)attempts ^ config.seed ^ 0x8e9d5a31u) >= flowerSupp)
                 continue;
         }
 
@@ -805,7 +865,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .dryness = style.dryness,
                                                       .scorch = style.scorch,
                                                   });
-        flora.valleyGrassCount = grassCount;
+        flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
     }
 
     // 2. Shoreline & River Reeds
@@ -830,7 +890,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                     .dryness = style.dryness,
                                                     .scorch = style.scorch,
                                                 });
-        flora.reedCount = reedCount;
+        flora.reedCount = flora.reedMeadow.ready ? reedCount : 0;
     }
 
     // 3. Hillside Pampas Grass (Ghost of Tsushima Susuki Plumes)
@@ -851,7 +911,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .texturePath = NULL,
                                                       .growthForm = MAP_MEADOW_GROWTH_PAMPAS,
                                                   });
-        flora.pampasCount = style.pampasCount;
+        flora.pampasCount = flora.pampasMeadow.ready ? style.pampasCount : 0;
     }
 
     // 3b. 3D Cỏ Lau Plumes (Camera-Facing Fiber Ribbons, WebGL2 Low Preset)
@@ -864,8 +924,9 @@ MapFloraSystem MapProp_CreateFloraSystem(
         const MapMeadowPlacement *srcPlacements = useReeds ? reedPlacements : style.pampasPlacements;
         int srcCount = useReeds ? reedCount : style.pampasCount;
 
-        int plumeCount = (int)((float)srcCount * density);
-        if (plumeCount > 0 && srcPlacements)
+        density = fminf(1.0f, density);
+        int plumeCount = srcCount > 0 ? (int)fmin((double)srcCount, (double)((float)srcCount * density)) : 0;
+        if (plumeCount > 0 && srcPlacements && (size_t)plumeCount <= SIZE_MAX / sizeof(MapCoLauPlacement))
         {
             MapCoLauPlacement *placements = (MapCoLauPlacement *)RL_MALLOC((size_t)plumeCount * sizeof(MapCoLauPlacement));
             if (placements)
@@ -901,26 +962,31 @@ MapFloraSystem MapProp_CreateFloraSystem(
                     };
                 }
                 flora.coLauField = MapProp_CreateCoLauField(placements, idx);
-                flora.coLauCount = idx;
+                flora.coLauCount = flora.coLauField.ready ? idx : 0;
                 RL_FREE(placements);
             }
         }
     }
 
     // 4. Clustered Wildflower Fields: 100% Procedural 3D Petals + Unified Shared Atlas
-    if (flowerPlacements && clusters && clusterCount > 0)
+    int totalFlowers = 0;
+    bool validFlowerCounts = clusters && clusterCount > 0;
+    if (validFlowerCounts)
+    {
+        for (int i = 0; i < clusterCount; ++i)
+        {
+            const int n = clusters[i].flowerCount;
+            if (n > INT_MAX - totalFlowers) { validFlowerCounts = false; break; }
+            if (n > 0) totalFlowers += n;
+        }
+    }
+    if (flowerPlacements && validFlowerCounts && totalFlowers > 0 &&
+        (size_t)clusterCount <= SIZE_MAX / sizeof(MapFlowerField))
     {
         flora.flowerFields = (MapFlowerField *)RL_MALLOC((size_t)clusterCount * sizeof(MapFlowerField));
         if (flora.flowerFields)
         {
             flora.flowerClusterCount = clusterCount;
-            int totalFlowers = 0;
-            for (int i = 0; i < clusterCount; i++)
-            {
-                if (clusters[i].flowerCount > 0)
-                    totalFlowers += clusters[i].flowerCount;
-            }
-
             const char *envFlowerParametric = getenv("WUXING_FLOWER_PARAMETRIC");
             bool useSharedAtlas = (GfxQuality_Get() >= GFX_MED) &&
                                   !(envFlowerParametric && (strcmp(envFlowerParametric, "0") == 0 || strcmp(envFlowerParametric, "false") == 0)) &&
@@ -1000,7 +1066,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
             style.shrubPlacements, style.shrubCount,
             NULL, (Vector3){0},
             (style.shrubDrawDistance > 10.0f) ? style.shrubDrawDistance : 95.0f);
-        flora.shrubCount = style.shrubCount;
+        flora.shrubCount = flora.shrubs.ready ? style.shrubCount : 0;
     }
 
     flora.time = 0.0f;
@@ -1012,11 +1078,13 @@ MapFloraSystem MapProp_CreateFloraSystem(
 
 void MapProp_UpdateFloraSystem(MapFloraSystem *flora, Vector3 cameraTarget, float dt)
 {
-    if (!flora || !flora->ready)
+    if (!flora || !flora->ready || !isfinite(dt) || dt < 0.0f)
         return;
+    if (!isfinite(flora->time)) flora->time = 0.0f;
+    const float period = 62831.853f;
     flora->time += dt;
-    if (flora->time >= 62831.853f)
-        flora->time -= 62831.853f;
+    if (flora->time >= period)
+        flora->time = fmodf(flora->time, period);
 
     if (flora->valleyGrassCount > 0 && flora->valleyMeadow.parametric)
     {
@@ -1131,7 +1199,7 @@ void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)
 
 void MapProp_UnloadFloraSystem(MapFloraSystem *flora)
 {
-    if (!flora || !flora->ready)
+    if (!flora)
         return;
 
     if (flora->flowerFields)
@@ -1174,5 +1242,5 @@ void MapProp_UnloadFloraSystem(MapFloraSystem *flora)
         MapProp_UnloadMeadow(&flora->valleyMeadow);
         flora->valleyGrassCount = 0;
     }
-    flora->ready = false;
+    memset(flora, 0, sizeof(*flora));
 }

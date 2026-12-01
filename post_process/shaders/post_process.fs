@@ -55,6 +55,7 @@ uniform sampler2D u_gtaoTex;   // Half-res denoised Ground-Truth AO
 uniform float u_gtaoEnabled;
 uniform float u_gtaoStrength;
 uniform vec3  u_gtaoTint;      // Multi-bounce occlusion tint (0 = legacy neutral black)
+uniform float u_writeLumaAlpha; // 1.0 when feeding FXAA ldrTex, 0.0 when writing swapchain directly
 
 out vec4 finalColor;
 
@@ -325,5 +326,5 @@ void main() {
     // approximate triangular noise (not a claim of statistically independent RNG).
     float d1 = Noise(vec2(gl_FragCoord.y, -gl_FragCoord.x) + vec2(17.0, 31.0));
     vec3 outRgb = clamp(cleanRgb + vec3((d0 + d1 - 1.0) * (1.0 / 255.0)), 0.0, 1.0);
-    finalColor = vec4(outRgb, outLuma);
+    finalColor = vec4(outRgb, mix(1.0, outLuma, clamp(u_writeLumaAlpha, 0.0, 1.0)));
 }

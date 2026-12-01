@@ -34,8 +34,14 @@ static bool s_sceneSnapshotValid;
 static bool s_initialized;
 static bool s_inScenePass = false;
 
-// --- Soft particles: previous-frame depth snapshot ---
-static RenderTexture2D prevDepthTex;
+// --- Soft particles & temporal volumetric: 2-slot linear depth ping-pong ---
+static RenderTexture2D prevDepthTex[2];
+static int s_depthCur = 0;
+static bool s_prevDepthValid = false;
+static uint64_t s_prevDepthSerial = 0;
+static SceneDepthCamera s_prevSnapshotCamera;
+static bool s_prevSnapshotCameraValid = false;
+static float s_exposureAccumDt = 0.0f;
 static Shader depthCopyShader;
 static int depthCopyNearLoc;
 static int depthCopyFarLoc;
@@ -52,7 +58,7 @@ static Matrix s_softReprojection;
 static RenderTexture2D s_sceneSnapshot;
 static bool s_sceneSnapshotRequested = false;
 
-#define SOFT_PARTICLE_SHADER_CACHE_SIZE 8
+#define SOFT_PARTICLE_SHADER_CACHE_SIZE 24
 typedef struct
 {
   unsigned int shaderId;
@@ -254,6 +260,8 @@ static void SceneTargets_BeginAuxTarget(RenderTexture2D target)
     rlLoadIdentity();
     rlOrtho(0.0, (double)target.texture.width, (double)target.texture.height, 0.0, 0.0, 1.0);
     rlMatrixMode(RL_MODELVIEW);
+    /* Push preserves rlgl's software transform stack (3D view matrix, ENGINE_LANDMINES §28). */
+    rlPushMatrix();
     rlLoadIdentity();
   }
   else
@@ -269,6 +277,8 @@ static void SceneTargets_EndAuxTarget(void)
     rlDrawRenderBatchActive();
     rlEnableFramebuffer(renderTex.id);
     rlViewport(0, 0, s_targetWidth, s_targetHeight);
+    rlMatrixMode(RL_MODELVIEW);
+    rlPopMatrix();
     rlSetMatrixProjection(s_auxProjection);
     rlSetMatrixModelview(s_auxModelview);
     rlMatrixMode(RL_MODELVIEW);
@@ -292,7 +302,12 @@ static void SceneTargets_DestroySizedTargets(void)
 {
   rlDrawRenderBatchActive();
   DestroyTarget(&renderTex);
-  DestroyTarget(&prevDepthTex);
+  DestroyTarget(&prevDepthTex[0]);
+  DestroyTarget(&prevDepthTex[1]);
+  s_depthCur = 0;
+  s_prevDepthValid = false;
+  s_prevSnapshotCameraValid = false;
+  s_prevDepthSerial = 0;
   DestroyTarget(&s_bgLuma);
   DestroyTarget(&s_sceneSnapshot);
   s_bgLumaValid = s_depthValid = s_sceneSnapshotValid = s_sceneFinished = false;
@@ -302,6 +317,7 @@ static void SceneTargets_DestroySizedTargets(void)
   s_forceLuma = true;
   s_bgLumaThrottled = false;
   s_exposureUpdated = false;
+  s_exposureAccumDt = 0.0f;
   s_depthAllocationFailed = s_snapshotAllocationFailed = s_depthResizeFailed = false;
   s_sceneCameraValid = s_snapshotCameraValid = false;
 }
@@ -411,9 +427,6 @@ void SceneTargets_Init(int width, int height)
   if (ShaderValid(depthCopyShader)) {
     depthCopyNearLoc = GetShaderLocation(depthCopyShader, "u_near");
     depthCopyFarLoc = GetShaderLocation(depthCopyShader, "u_far");
-    float nearVal = SOFT_PARTICLE_SCENE_NEAR, farVal = SOFT_PARTICLE_SCENE_FAR;
-    if (depthCopyNearLoc >= 0) SetShaderValue(depthCopyShader, depthCopyNearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
-    if (depthCopyFarLoc >= 0) SetShaderValue(depthCopyShader, depthCopyFarLoc, &farVal, SHADER_UNIFORM_FLOAT);
   }
   /* A real far-plane value, not a black/white UNORM clear of linear depth. */
   float farDepth = SOFT_PARTICLE_SCENE_FAR;
@@ -767,12 +780,14 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
   speedUp = fmaxf(0.0f, speedUp);
 
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame == 0 ? INT_MAX : s_probeFrame - 1);
-  if (s_exposureUpdated && !probeActive && s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES &&
-      s_lumaSerial != s_frameSerial)
+  if (s_exposureUpdated && !probeActive && s_lumaSerial != s_frameSerial) {
+    s_exposureAccumDt = fminf(s_exposureAccumDt + dt, 0.25f);
     return;
+  }
 
   // Kẹp dt để tránh nhảy sáng đột ngột sau khi khựng frame hoặc chuyển map
-  float safeDt = fmaxf(0.0f, fminf(dt, 0.1f));
+  float safeDt = fmaxf(0.0f, fminf(dt + s_exposureAccumDt, 0.25f));
+  s_exposureAccumDt = 0.0f;
   const int dst = 1 - s_exposureCur;
 
   SceneTargets_BeginAuxTarget(s_exposure[dst]);
@@ -820,6 +835,7 @@ void SceneTargets_SnapshotDepth(void)
   s_depthRequested = false;
   if (!s_depthTextureActive) return;
   Shader copy = depthCopyShader;
+  bool useCameraShader = false;
   if (s_sceneCameraValid) {
     if (!s_cameraDepthShaderTried) {
       s_cameraDepthShaderTried = true;
@@ -833,43 +849,71 @@ void SceneTargets_SnapshotDepth(void)
         }
       }
     }
-    /* Do not mislabel a legacy perspective depth conversion as camera-aware. */
-    copy = cameraDepthCopyShader;
+    if (ShaderValid(cameraDepthCopyShader)) {
+      copy = cameraDepthCopyShader;
+      useCameraShader = true;
+    } else if (s_sceneCamera.camera.projection == CAMERA_PERSPECTIVE && ShaderValid(depthCopyShader)) {
+      /* Fallback to perspective depth_copy.fs when depth_copy_camera.fs is unavailable. */
+      copy = depthCopyShader;
+    } else {
+      return;
+    }
   }
   if (!ShaderValid(copy)) return;
   int div = s_fullResolutionDepth ? 1 : SOFT_DEPTH_DOWNSCALE;
   int w = DivUp(s_targetWidth,div), h = DivUp(s_targetHeight,div);
-  if ((!TargetValid(prevDepthTex) || prevDepthTex.texture.width!=w || prevDepthTex.texture.height!=h)
+
+  /* Rotate 2-slot ping-pong so previous frame's linear depth remains readable for temporal reprojection. */
+  int dstIdx = (s_depthValid && TargetValid(prevDepthTex[s_depthCur])) ? (1 - s_depthCur) : s_depthCur;
+  if ((!TargetValid(prevDepthTex[dstIdx]) || prevDepthTex[dstIdx].texture.width!=w || prevDepthTex[dstIdx].texture.height!=h)
       && !s_depthResizeFailed) {
     RenderTexture2D next=LoadLinearDepthTarget(w,h);
-    if (TargetValid(next)) { DestroyTarget(&prevDepthTex); prevDepthTex=next; s_depthValid=false; }
+    if (TargetValid(next)) { DestroyTarget(&prevDepthTex[dstIdx]); prevDepthTex[dstIdx]=next; }
     else s_depthResizeFailed=true;
   }
   /* On full-res allocation failure keep the previous half-res target, or
    * allocate a half-res fallback once if there was no target yet. */
-  if (!TargetValid(prevDepthTex) && s_fullResolutionDepth && !s_depthAllocationFailed) {
-    prevDepthTex=LoadLinearDepthTarget(DivUp(s_targetWidth,SOFT_DEPTH_DOWNSCALE),DivUp(s_targetHeight,SOFT_DEPTH_DOWNSCALE));
-    s_depthAllocationFailed=!TargetValid(prevDepthTex);
+  if (!TargetValid(prevDepthTex[dstIdx]) && s_fullResolutionDepth && !s_depthAllocationFailed) {
+    prevDepthTex[dstIdx]=LoadLinearDepthTarget(DivUp(s_targetWidth,SOFT_DEPTH_DOWNSCALE),DivUp(s_targetHeight,SOFT_DEPTH_DOWNSCALE));
+    s_depthAllocationFailed=!TargetValid(prevDepthTex[dstIdx]);
   }
-  if (!TargetValid(prevDepthTex) || !SceneTargets_PrepareRawDepth()) return;
+  if (!TargetValid(prevDepthTex[dstIdx]) || !SceneTargets_PrepareRawDepth()) return;
 
-  SceneTargets_BeginAuxTarget(prevDepthTex);
+  SceneTargets_BeginAuxTarget(prevDepthTex[dstIdx]);
   BeginShaderMode(copy);
-  if (s_sceneCameraValid) {
+  if (useCameraShader) {
     float ortho=s_sceneCamera.camera.projection==CAMERA_ORTHOGRAPHIC ? 1.0f : 0.0f;
     SetShaderValue(copy,s_cameraDepthNearLoc,&s_sceneCamera.nearPlane,SHADER_UNIFORM_FLOAT);
     SetShaderValue(copy,s_cameraDepthFarLoc,&s_sceneCamera.farPlane,SHADER_UNIFORM_FLOAT);
     SetShaderValue(copy,s_cameraDepthOrthoLoc,&ortho,SHADER_UNIFORM_FLOAT);
+  } else {
+    float nearVal = s_sceneCameraValid ? s_sceneCamera.nearPlane : SOFT_PARTICLE_SCENE_NEAR;
+    float farVal  = s_sceneCameraValid ? s_sceneCamera.farPlane  : SOFT_PARTICLE_SCENE_FAR;
+    if (depthCopyNearLoc >= 0) SetShaderValue(copy, depthCopyNearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
+    if (depthCopyFarLoc >= 0)  SetShaderValue(copy, depthCopyFarLoc, &farVal, SHADER_UNIFORM_FLOAT);
   }
   rlDisableColorBlend();
   DrawTexturePro(renderTex.depth,
                  (Rectangle){0, 0, (float)s_targetWidth, -(float)s_targetHeight},
-                 (Rectangle){0, 0, (float)prevDepthTex.texture.width, (float)prevDepthTex.texture.height},
+                 (Rectangle){0, 0, (float)prevDepthTex[dstIdx].texture.width, (float)prevDepthTex[dstIdx].texture.height},
                  (Vector2){0, 0}, 0.0f, WHITE);
   rlDrawRenderBatchActive();
   rlEnableColorBlend();
   EndShaderMode();
   SceneTargets_EndAuxTarget();
+
+  if (s_depthValid && dstIdx != s_depthCur && TargetValid(prevDepthTex[s_depthCur]) &&
+      s_frameSerial - s_depthSerial == 1u) {
+    s_prevDepthValid = true;
+    s_prevDepthSerial = s_depthSerial;
+    s_prevSnapshotCameraValid = s_snapshotCameraValid;
+    if (s_snapshotCameraValid) s_prevSnapshotCamera = s_snapshotCamera;
+  } else {
+    s_prevDepthValid = false;
+    s_prevSnapshotCameraValid = false;
+  }
+
+  s_depthCur = dstIdx;
   s_depthValid = true;
   s_depthSerial = s_frameSerial;
   s_snapshotCameraValid = s_sceneCameraValid;
@@ -969,6 +1013,8 @@ bool SceneTargets_CanRunPostPass(void)
 void SceneTargets_InvalidateDepthHistory(void)
 {
   s_depthValid = false;
+  s_prevDepthValid = false;
+  s_prevSnapshotCameraValid = false;
   s_depthRequested = true;
   s_softReprojectionMode = 0;
 }
@@ -985,7 +1031,7 @@ void SceneTargets_InvalidateViewHistory(void)
 
 static bool HasCurrentDepth(void)
 {
-  return s_depthValid && TargetValid(prevDepthTex) &&
+  return s_depthValid && TargetValid(prevDepthTex[s_depthCur]) &&
          s_frameSerial - s_depthSerial == (s_inScenePass ? 1u : 0u);
 }
 
@@ -993,13 +1039,34 @@ Texture2D SceneTargets_GetDepthTexture(void)
 {
   /* Legacy consumers may sample while rendering and queue the next snapshot. */
   s_depthRequested = true;
-  return HasCurrentDepth() ? prevDepthTex.texture : (Texture2D){0};
+  return HasCurrentDepth() ? prevDepthTex[s_depthCur].texture : (Texture2D){0};
 }
 
 Texture2D SceneTargets_GetCurrentDepthTexture(void)
 {
   return s_sceneFinished && !s_inScenePass && HasCurrentDepth()
-             ? prevDepthTex.texture : (Texture2D){0};
+             ? prevDepthTex[s_depthCur].texture : (Texture2D){0};
+}
+
+Texture2D SceneTargets_GetPreviousDepthTexture(void)
+{
+  int prevIdx = 1 - s_depthCur;
+  return s_sceneFinished && !s_inScenePass && s_prevDepthValid &&
+         TargetValid(prevDepthTex[prevIdx]) && s_frameSerial - s_prevDepthSerial == 1u
+             ? prevDepthTex[prevIdx].texture : (Texture2D){0};
+}
+
+bool SceneTargets_GetPreviousDepthCamera(SceneDepthCamera *out)
+{
+  if (!out || !s_prevSnapshotCameraValid || !SceneTargets_GetPreviousDepthTexture().id)
+    return false;
+  *out = s_prevSnapshotCamera;
+  return true;
+}
+
+bool SceneTargets_HasSceneSnapshotRequest(void)
+{
+  return s_sceneSnapshotRequested;
 }
 
 Texture2D SceneTargets_GetSceneTexture(void) { return renderTex.texture; }
@@ -1060,7 +1127,7 @@ void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
     SetShaderValueMatrix(shader,locs->reprojectionLoc,s_softReprojection);
     locs->reprojectionSerial=s_frameSerial; locs->reprojectionUploaded=true;
   }
-  Texture2D depth = hasDepth ? prevDepthTex.texture : s_farDepth;
+  Texture2D depth = hasDepth ? prevDepthTex[s_depthCur].texture : s_farDepth;
   if (!depth.id) return;
 
   if (locs->depthLoc >= 0)

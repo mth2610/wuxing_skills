@@ -67,7 +67,7 @@ int main(void) {
     }
     if (VolumetricFog_DistantDepth(1.0f, 0.0f) >= 0.12f) failures++;
     char shader[18000] = {0};
-    FILE *file = fopen("core/volumetric/shaders/volumetric_fog.fs", "rb");
+    FILE *file = fopen("environment/volumetric/shaders/volumetric_fog.fs", "rb");
     if (!file) return 1;
     fread(shader, 1, sizeof(shader) - 1, file);
     fclose(file);

@@ -49,7 +49,13 @@ float TimeFX_Apply(float rawDt);   // call once per frame; returns rawDt * curre
  * the dt main.c already passes them.
  */
 void  TimeFX_SetRawDelta(float rawDt); // main.c, once per frame, before anything simulates
+// Full per-frame clock publication: rawDt (UI/perf), unscaledSimDt (0 when paused/frozen,
+// unscaled during hitstop/slow-mo for CameraFX and unscaled sequences), simDt (0 when paused,
+// scaled by hitstop & slow-mo). Advances TimeFX_Elapsed() by simDt only.
+void  TimeFX_SetStep(float rawDt, float unscaledSimDt, float simDt);
 float TimeFX_RawDelta(void);
+float TimeFX_UnscaledSimDelta(void);
+float TimeFX_SimDelta(void);
 
 /*
  * Accumulated elapsed seconds, from the same pinned delta.

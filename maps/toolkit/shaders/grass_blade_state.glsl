@@ -17,6 +17,7 @@ uniform vec4 u_grassStateParams;
 // C API (MapProp_AddGrassBurnZone) packs: .xy = worldXZ, .z = radius, .w = scorchStrength
 // Legacy fallback supported when .w < 0.0: .xz = worldXZ, abs(.w) = radius
 uniform int u_grassBurnZoneCount;
+uniform int u_grassZoneKindMask; // 2 bits per zone: 0=SCORCH, 1=FROST, 2=WET
 uniform vec4 u_grassBurnZones[8];
 
 // Fast spatial organic noise for patch-coherent yellowing / drying
@@ -40,10 +41,11 @@ vec2 GrassEvaluateLocalState(vec3 worldPos)
     }
 
     float patchVar = u_grassStateParams.w;
-    float patchNoise = (patchVar > 0.001 || zoneCount > 0) ? GrassStatePatchNoise(worldPos.xz) : 0.5;
+    bool varyDryness = baseDry > 0.001 && baseDry < 0.999 && patchVar > 0.001;
+    float patchNoise = (varyDryness || zoneCount > 0) ? GrassStatePatchNoise(worldPos.xz) : 0.5;
 
     float dryness = baseDry;
-    if (dryness > 0.001 && dryness < 0.999 && patchVar > 0.001) {
+    if (varyDryness) {
         dryness = clamp(dryness + (patchNoise - 0.5) * 0.32 * patchVar, 0.0, 1.0);
     }
 
@@ -52,6 +54,8 @@ vec2 GrassEvaluateLocalState(vec3 worldPos)
 
     for (int i = 0; i < 8; i++) {
         if (i >= zoneCount) break;
+        int zoneKind = (u_grassZoneKindMask >> (i * 2)) & 3;
+        if (zoneKind != 0) continue;
         vec4 zone = u_grassBurnZones[i];
 
         // Hỗ trợ đồng thời chuẩn đóng gói từ C API (.xy = centerXZ, .z = radius, .w = strength)
@@ -59,7 +63,7 @@ vec2 GrassEvaluateLocalState(vec3 worldPos)
         bool useLegacyLayout = (zone.w < 0.0 || zone.z <= 0.001);
         vec2 zoneCenterXZ = useLegacyLayout ? zone.xz : zone.xy;
         float radius = useLegacyLayout ? abs(zone.w) : zone.z;
-        if (radius <= 0.001) continue;
+        if (radius <= 0.001 || (!useLegacyLayout && zone.w <= 0.0)) continue;
 
         vec2 dXZ = worldPos.xz - zoneCenterXZ;
         float distSq = dot(dXZ, dXZ);
@@ -83,6 +87,46 @@ vec2 GrassEvaluateLocalState(vec3 worldPos)
     }
 
     return vec2(dryness, scorch);
+}
+
+// Evaluates local (frost, wet) weights from non-scorch surface-state zones.
+// Fast-paths to vec2(0.0) when u_grassZoneKindMask == 0.
+vec2 GrassEvaluateFrostWet(vec3 worldPos)
+{
+    int zoneCount = clamp(u_grassBurnZoneCount, 0, 8);
+    if (zoneCount <= 0 || u_grassZoneKindMask == 0) {
+        return vec2(0.0);
+    }
+
+    float patchNoise = GrassStatePatchNoise(worldPos.xz);
+    float raggedScale = 0.88 + 0.24 * patchNoise;
+    float frost = 0.0;
+    float wet = 0.0;
+
+    for (int i = 0; i < 8; i++) {
+        if (i >= zoneCount) break;
+        int zoneKind = (u_grassZoneKindMask >> (i * 2)) & 3;
+        if (zoneKind == 0) continue;
+
+        vec4 zone = u_grassBurnZones[i];
+        float radius = zone.z;
+        if (radius <= 0.001) continue;
+
+        vec2 dXZ = worldPos.xz - zone.xy;
+        float distSq = dot(dXZ, dXZ);
+        float raggedRadius = radius * raggedScale;
+        if (distSq >= raggedRadius * raggedRadius) continue;
+
+        float dist = distSq * inversesqrt(max(distSq, 1e-8));
+        float t = 1.0 - clamp(dist / max(raggedRadius, 0.09), 0.0, 1.0);
+        float w = t * t * (3.0 - 2.0 * t) * clamp(zone.w, 0.0, 1.0);
+        if (zoneKind == 1) {
+            frost = max(frost, w);
+        } else if (zoneKind == 2) {
+            wet = max(wet, w);
+        }
+    }
+    return vec2(frost, wet);
 }
 
 // Applies morphological posture deformation to a grass blade vertex in the Vertex Shader:

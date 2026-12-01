@@ -77,23 +77,28 @@ void main()
     }
     vec3 mean=m1*(1.0/9.0);
     vec3 sigma=sqrt(max(m2*(1.0/9.0)-mean*mean,vec3(0.0)));
-    // React to both arrival AND departure of emissive color. Relative RGB
-    // difference also catches hue changes at the same peak intensity.
-    float reactive = smoothstep(1.25,3.5,max(currPeak,histPeak)) *
-                     smoothstep(0.10,0.65,difference/max(0.25,max(currPeak,histPeak)));
+    // React to both arrival AND departure of emissive color AND LDR/mid-range
+    // moving objects/VFX (kiếm khí, trails, smoke, fire, actors) without motion vectors.
+    vec3 histYCoCg = RGBToYCoCg(Compress(hist));
+    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.015));
+    float ldrReactive = smoothstep(2.0, 4.5, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
+                        smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
+    float reactive = max(hdrReactive, ldrReactive * 0.85);
     float gamma=mix(1.25,0.80,reactive);
     // Intersect variance box and actual neighborhood bounds; always include
     // the current sample, so thin HDR features cannot be erased by clipping.
     vec3 low=min(center,max(lo,mean-gamma*sigma));
     vec3 high=max(center,min(hi,mean+gamma*sigma));
-    vec3 clipped=ClipHistory(center,RGBToYCoCg(Compress(hist)),low,high);
+    vec3 clipped=ClipHistory(center,histYCoCg,low,high);
     float age=clamp(u_historySamples,1.0,8.0);
     // Arrival is weighted more strongly than departure: tone-space blending
     // otherwise attenuates a newly appearing very bright HDR pixel.
     float arrival = smoothstep(0.10,0.65,(currPeak-histPeak)/max(0.25,currPeak));
     float reactiveWeight = mix(0.90,0.98,arrival);
     float currentWeight=max(1.0/(age+1.0),mix(0.11,reactiveWeight,reactive));
-    vec3 resolved=Decompress(mix(YCoCgToRGB(clipped),centerComp,currentWeight));
+    vec3 clippedRgb = max(YCoCgToRGB(clipped), vec3(0.0));
+    vec3 resolved=Decompress(mix(clippedRgb,centerComp,currentWeight));
     // Numerical guard near the compression asymptote; no amplification beyond
     // the brightest current neighborhood sample, and no per-channel hue clamp.
     resolved=Finite(resolved) ? max(resolved,vec3(0.0)) : curr;

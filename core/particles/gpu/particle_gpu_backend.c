@@ -690,6 +690,11 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
         d.impact_pad1 = (float)cfg.blendMode;
         ++s_motionLiveCount;
     } else {
+        float invMass = (cfg.dynamics && isfinite(cfg.dynamics->inverseMassKg) && cfg.dynamics->inverseMassKg > 0.0f)
+                            ? cfg.dynamics->inverseMassKg : 1.0f;
+        d.vx += cfg.initialImpulseNs.x * invMass;
+        d.vy += cfg.initialImpulseNs.y * invMass;
+        d.vz += cfg.initialImpulseNs.z * invMass;
         d.impact_pad1 = (float)VFX_BLEND_ADDITIVE;
     }
     int blendBit = (int)d.impact_pad1;

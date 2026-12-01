@@ -23,7 +23,7 @@ static double OpticalDepth(double phase, int rotate) {
 static int SourceHas(const char *path, const char *needle) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    char source[22000];
+    char source[65536];
     size_t n = fread(source, 1, sizeof(source)-1, f);
     fclose(f);
     source[n] = '\0';
@@ -58,13 +58,13 @@ int main(void) {
     CHECK(fabs(newSum/COUNT-exact) < exact*0.01, "smooth volume preserves mean optical depth within one percent");
     /* Numeric transport/data guards cannot certify GPU appearance. Wiring below
        ties this mirror to the shader; matched captures remain required. */
-    const char *shader = "core/volumetric/shaders/volumetric_fog.fs";
+    const char *shader = "environment/volumetric/shaders/volumetric_fog.fs";
     CHECK(!SourceHas(shader, "Bayer4x4"), "raymarch has no repeating Bayer grid");
     CHECK(SourceHas(shader, "texture(u_jitterTex, jitterUV)"), "raymarch reads the immutable sampling texture");
     CHECK(SourceHas(shader, "fract(dither + float(i) * 0.61803398875)"), "intervals decorrelate the ray phase");
     CHECK(SourceHas(shader, "float stepSize = t1 - t0;"), "optical path length remains unchanged");
     CHECK(!SourceHas(shader, "ComputeCanopyGodRay"), "fog has no independently animated synthetic canopy");
-    CHECK(SourceHas("core/volumetric/volumetric_fog.c", "SetShaderValueTexture(s_raymarchShader, s_locJitterTex, s_jitterTex)"), "sampling texture is bound in the raymarch scope");
+    CHECK(SourceHas("environment/volumetric/volumetric_fog.c", "SetShaderValueTexture(s_raymarchShader, s_locJitterTex, s_jitterTex)"), "sampling texture is bound in the raymarch scope");
     printf("sampling optical-depth variance %.7f -> %.7f; mean error %.4f%%\n",
            oldVariance, newVariance, 100.0*fabs(newSum/COUNT-exact)/exact);
     if (failures) return 1;

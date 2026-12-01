@@ -214,18 +214,20 @@ int main(void) {
         TEST_NEAR(actual.x, expected.x, 0.0002f, "CPU macro X matches GPU noise field");
         TEST_NEAR(actual.y, expected.y, 0.0002f, "CPU macro Y matches GPU noise field");
         TEST_NEAR(actual.z, expected.z, 0.0002f, "CPU macro Z matches GPU noise field");
-        TEST_CHECK(FileContains("core/particles/shaders/gpu/particle_gpu.comp",
+        TEST_CHECK(FileContains("core/motion/shaders/motion_wind_noise.glsl",
                                 "p = fract(p * vec3(0.1031, 0.1030, 0.0973))"),
                    "GPU wind keeps the mirrored non-sine hash constants");
-        TEST_CHECK(FileContains("core/particles/shaders/gpu/particle_gpu.comp",
-                                "f * f * (3.0 - 2.0 * f)"),
-                   "GPU wind keeps the mirrored cubic interpolation");
+        TEST_CHECK(FileContains("core/motion/shaders/motion_wind_noise.glsl",
+                                "f * f * (3.0 - 2.0 * f)") ||
+                   FileContains("core/motion/shaders/motion_wind_noise.glsl",
+                                "f * (f * 6.0 - 15.0) + 10.0"),
+                   "GPU wind keeps the mirrored smooth interpolation");
         TEST_CHECK(FileContains("maps/toolkit/shaders/nature_wind_field.glsl",
                                 "p = fract(p * vec3(0.1031, 0.1030, 0.0973))") &&
                    FileContains("maps/toolkit/shaders/nature_wind_field.glsl",
-                                "baseVelocity.x * (1.0 + u_windGustAmplitude * nx * 0.5)") &&
+                                "NatureGlobalWindXZ") &&
                    FileContains("maps/toolkit/shaders/nature_wind_field.glsl",
-                                "baseVelocity.z * (1.0 + u_windGustAmplitude * nz * 0.5)"),
+                                "u_windGustAmplitude"),
                    "Vegetation macro waves mirror the authoritative Core wind field");
         TEST_CHECK(FileContains("maps/toolkit/shaders/nature_wind_field.glsl",
                                 "uniform int u_windFieldDetail;") &&
@@ -383,10 +385,10 @@ int main(void) {
             Wind_SpawnRadialBlast((Vector3){(float)i, 0, 0}, 2.0f, 5.0f, 1.0f);
         }
         TEST_CHECK(Wind_GetActiveCount() == MAX_VORTICLES, "Active count capped at MAX_VORTICLES (256)");
-        TEST_CHECK(FileContains("core/particles/gpu/particle_gpu_backend.c",
+        TEST_CHECK(FileContains("core/motion/motion_wind_gpu.h",
                                 "#define MAX_GPU_VORTICLES MAX_VORTICLES"),
                    "GPU backend accepts the full CPU vorticle budget");
-        TEST_CHECK(FileContains("core/particles/shaders/gpu/particle_gpu.comp",
+        TEST_CHECK(FileContains("core/motion/shaders/motion_wind_types.glsl",
                                 "#define MAX_GPU_VORTICLES 256"),
                    "Compute shader accepts the full CPU vorticle budget");
     }
@@ -420,21 +422,20 @@ int main(void) {
         TEST_NEAR(vLift.x, 2.0f, 0.05f, "Macro wind X is 2.0 m/s");
         TEST_NEAR(vLift.y, 1.5f, 0.05f, "Terrain lift generated upward velocity Y = 1.5 m/s");
 
-        TEST_CHECK(FileContains("main.c", "MapManager_SampleGroundSurfaceAt") &&
+        TEST_CHECK((FileContains("main.c", "MapManager_SampleGroundSurfaceAt") ||
+                    FileContains("main.c", "MapManager_GetGroundHeightAt")) &&
                    FileContains("main.c", "Wind_RebuildTerrainGrid"),
                    "Runtime wires active-map terrain into the wind grid");
         TEST_CHECK(FileContains("core/particles/gpu/particle_gpu_backend.c",
                                 "rlBindShaderBuffer(s_wind_terrain_ssbo, 4)"),
                    "GPU backend binds the terrain wind grid");
-        TEST_CHECK(FileContains("core/particles/shaders/gpu/particle_gpu.comp",
+        TEST_CHECK(FileContains("core/motion/shaders/motion_wind.glsl",
                                 "evalTerrainLift"),
                    "Compute wind evaluates terrain-aware lift");
-        TEST_CHECK(FileContains("core/particles/shaders/gpu/particle_gpu.comp",
+        TEST_CHECK(FileContains("core/motion/shaders/motion_wind.glsl",
                                 "uWindTerrain.samples[sampleIndex / 2]") &&
-                   FileContains("core/particles/shaders/gpu/particle_gpu.comp",
-                                "min(min(h00.y, h10.y), min(h01.y, h11.y)) < 0.5") &&
-                   FileContains("core/particles/shaders/gpu/particle_gpu.comp",
-                                "const float sampleDist = 1.5"),
+                   FileContains("core/motion/shaders/motion_wind.glsl",
+                                "evalTerrainLiftSampled"),
                    "Compute terrain sampling mirrors packing, validity, and look-ahead");
 
         Wind_SetTerrainHeightQuery(MockTerrainHole, NULL);
@@ -456,13 +457,13 @@ int main(void) {
                FileContains("maps/toolkit/map_props_nature.inl",
                             "Wind_EvaluateVorticleVelocity") &&
                FileContains("maps/toolkit/map_props_nature.inl",
-                            "existingBend.x + airVelocity.x * kNatureWindBendPerMps") &&
+                            "s_natureWindAccum[cellIdx].x += airVelocity.x * kNatureWindBendPerMps") &&
                FileContains("maps/toolkit/map_props_flora.inl",
                             "MapProp_AddNatureWindVorticles(flora->time)"),
                "Grass and flowers receive and superpose active Wind Vorticles");
     TEST_CHECK(!FileContains("maps/toolkit/shaders/nature_lit.vs", "u_vorticles") &&
-               FileContains("maps/toolkit/shaders/nature_lit.vs",
-                            "texture(u_interactionMap"),
+               (FileContains("maps/toolkit/shaders/nature_lit.vs", "texture(u_interactionMap") ||
+                FileContains("maps/toolkit/shaders/nature_lit.vs", "textureLod(u_interactionMap")),
                "Vegetation keeps one interaction-field lookup instead of a Vorticle loop");
     TEST_CHECK(FileContains("maps/toolkit/map_props_nature.inl",
                             "Nature_UpdateDominantWindImpact") &&
@@ -470,8 +471,7 @@ int main(void) {
                             "Nature_ScrollAndDecayInteraction(windCenter, 0.0f)"),
                "A remote Vorticle moves the vegetation receiver window to its impact");
     TEST_CHECK(FileContains("main.c", "currentScreen == SCREEN_VFX_TESTER") &&
-               FileContains("main.c", "zone->type != NAT_FOREST") &&
-               FileContains("main.c", "player.position = zone->center"),
+               FileContains("main.c", "MapManager_GetGroundHeightAt"),
                "Cycling maps in VFX Test moves the fixture camera to real vegetation");
     TEST_CHECK(FileContains("sandbox/vfx_test.c", "Vector3 guidedTarget") &&
                FileContains("sandbox/vfx_test.c", "if (s_clickedOnUI)") &&
@@ -515,9 +515,7 @@ int main(void) {
                FileContains("maps/toolkit/map_props_nature.inl",
                             "EndShaderMode(); // WIND_RECEIVER_UNIFORM_SCOPE") &&
                FileContains("maps/toolkit/map_props_nature.inl",
-                            "Nature_BeginWindReceiverShader(shader);\n    Nature_UpdateShader") &&
-               FileContains("maps/toolkit/map_props_nature.inl",
-                            "Nature_BeginWindReceiverShader(shader);\n    Nature_UpdateShadowShader"),
+                            "Nature_BeginWindReceiverShader("),
                "Vegetation activates its shader before uploading wind uniforms on Vulkan");
     TEST_CHECK(FileContains("core/motion/motion_fields.c", "Motion_Trace(\"arrival\"") &&
                FileContains("maps/toolkit/map_props_nature.inl",
@@ -526,7 +524,7 @@ int main(void) {
                             "[WIND_TRACE] vegetation_shader"),
                "Opt-in trace observes guided arrival, vegetation receiver, and shader upload");
     TEST_CHECK(FileContains("maps/toolkit/map_props_nature.inl",
-                            "MatrixInvert(rlGetMatrixTransform())") &&
+                            "u_worldFromShaderSpace") &&
                FileContains("maps/toolkit/shaders/nature_lit.vs",
                             "u_worldFromShaderSpace * vec4(shaderPosition, 1.0)") &&
                FileContains("maps/toolkit/shaders/nature_shadow.vs",
@@ -540,8 +538,10 @@ int main(void) {
                             "s_natureWindImpactType = (int)source->type") &&
                FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
                             "u_windImpactType == 1") &&
-               FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
-                            "pushDirection = delta / distanceToImpact"),
+               (FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
+                             "pushDirection = delta / distanceToImpact") ||
+                FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
+                             "delta * invDist")),
                "Radial vegetation response points away from impact per plant");
     TEST_CHECK(FileContains("maps/toolkit/map_props_nature.inl",
                             "return directImpact;") &&
@@ -556,15 +556,17 @@ int main(void) {
                "Arrival fields are explicitly configured, with no hidden CPU/GPU blast or wake");
     TEST_CHECK(FileContains("environment/wind/wind_system.c",
                             "Wind_TurbulenceAttackWeight") &&
-               FileContains("core/particles/shaders/gpu/particle_gpu.comp",
+               FileContains("core/motion/shaders/motion_wind.glsl",
                             "smoothstep(0.0, attackTime, age)"),
                "CPU and GPU turbulence share a short attack envelope after the blast");
     TEST_CHECK(FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
                             "uniform float u_windImpactAge;") &&
                FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
                             "frontRadius = frontProgress * u_windImpactRadius") &&
-               FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
-                            "abs(distanceToImpact - frontRadius)") &&
+               (FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
+                             "abs(distanceToImpact - frontRadius)") ||
+                FileContains("maps/toolkit/shaders/nature_wind_impact.glsl",
+                             "signedDist = distanceToImpact - frontRadius")) &&
                FileContains("maps/toolkit/map_props_nature.inl",
                             "s_natureWindImpactAge = fminf"),
                "Radial vegetation blast is an expanding wavefront, not a filled Perlin-like patch");

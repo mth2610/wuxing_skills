@@ -180,9 +180,11 @@ Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
 {
     // Must run at 2D time, after SceneTargets_SnapshotDepth, with the same
     // perspective camera as the depth image. Reject stale-size snapshots.
+    bool validDepthSize = (linearDepth.width == s_halfW && linearDepth.height == s_halfH) ||
+                          (linearDepth.width == s_width && linearDepth.height == s_height);
     if (!GTAO_IsEnabled() || camera.projection != CAMERA_PERSPECTIVE ||
         !isfinite(camera.fovy) || camera.fovy <= 0.1f || camera.fovy >= 179.0f ||
-        !linearDepth.id || linearDepth.width != s_halfW || linearDepth.height != s_halfH ||
+        !linearDepth.id || !validDepthSize ||
         (s_aoRaw.texture.id && linearDepth.id == s_aoRaw.texture.id) ||
         (s_aoDenoised.texture.id && linearDepth.id == s_aoDenoised.texture.id)) return (Texture2D){0};
 

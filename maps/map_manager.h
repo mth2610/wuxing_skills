@@ -56,6 +56,15 @@ bool MapManager_SampleGroundSurfaceAt(float x, float z, Vector3 *outPosition, Ve
 bool MapManager_SampleBaseHeight(float x,float z,void *userData,float *outHeight);
 /* Valid heightfield (including flat maps), optional dynamic displacement and normal. */
 bool MapManager_SampleHeightfieldAt(float x,float z,float normalStepM,bool displaced,Vector3 *outPosition,Vector3 *outNormal);
+/* Static ground receiver for vegetation placement/cache generation.
+ * Prefer the exact mesh (one query, normalized normal if requested); otherwise
+ * use the registered heightfield, or the flat-map convention if neither exists.
+ * A missing/invalid mesh-only receiver returns false. Outputs are optional and
+ * remain untouched on failure. No dynamic ground displacement is applied.
+ * normalStepM is used only by the heightfield fallback. Water, biome, playable
+ * bounds and species/slope filtering are the caller's responsibility. */
+bool MapManager_SampleVegetationSurfaceAt(float x, float z, float normalStepM,
+                                         Vector3 *outPosition, Vector3 *outNormal);
 /* Rebuild static wind terrain after terrain editing; not per-frame deformation. */
 void MapManager_RebuildWindTerrain(void);
 
@@ -89,6 +98,9 @@ const char* MapManager_GetName(int index);
 int MapManager_GetActiveIndex(void);
 // Valid activation resets direct solar intensity to legacy 1 before map Init;
 void MapManager_SetActiveIndex(int index);
+// Optional engine-level hook invoked right before switching active maps (tears down motion/VFX state).
+typedef void (*MapBeforeSwitchFn)(void);
+void MapManager_SetBeforeSwitchCallback(MapBeforeSwitchFn fn);
 
 typedef struct {
     Vector3 spawnPoint;

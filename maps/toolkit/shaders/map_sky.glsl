@@ -3,22 +3,31 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
     float rayLenSq = max(dot(ray, ray), 1e-8);
     ray *= inversesqrt(rayLenSq);
 
-    float daylight = (nightOverride > 0.5) ? 0.0 : smoothstep(-0.12, 0.08, sun.y);
+    float nightClamped = clamp(nightOverride, 0.0, 1.0);
+    float sunDay = smoothstep(-0.12, 0.08, sun.y);
+    float daylight = (1.0 - nightClamped) * sunDay;
     float night = 1.0 - daylight;
 
-    float zenithFactor = smoothstep(0.0, 0.65, max(ray.y, 0.0));
-    vec3 horizonColor = haze * 0.78 + direct * 0.045;
+    float mu = max(ray.y, 0.0);
+    float zenithFactor = smoothstep(0.0, 0.65, mu);
+    // Analytical Rayleigh + Ozone twilight atmospheric scattering blended with map palette
+    float airmass = clamp(1.0 / (mu + 0.085), 1.0, 12.0);
+    float twilight = smoothstep(0.32, -0.04, sun.y);
+    vec3 rayleighScatter = vec3(0.24, 0.52, 1.0) * (1.0 - exp(-0.16 * airmass));
+    vec3 ozoneTwilight = exp(-vec3(0.18, 0.35, 0.04) * (airmass * twilight * 0.45));
+    vec3 horizonColor = (haze * 0.78 + direct * 0.045) * mix(vec3(1.0), ozoneTwilight, 0.55);
 
-    // Morning dawn warmth along the horizon facing the sun
+    // Morning/evening twilight warmth along the horizon facing the sun
     float horizLenSq = dot(ray.xz, ray.xz);
     float sunHorizLenSq = dot(sun.xz, sun.xz);
     if (horizLenSq > 1e-6 && sunHorizLenSq > 1e-6) {
         float sunAzimuth = dot(ray.xz, sun.xz) * inversesqrt(horizLenSq * sunHorizLenSq);
-        vec3 dawnColor = direct * vec3(1.12, 0.72, 0.42);
-        horizonColor = mix(horizonColor, dawnColor, smoothstep(-0.2, 0.85, sunAzimuth) * (1.0 - zenithFactor) * 0.45);
+        vec3 dawnColor = direct * mix(vec3(1.12, 0.72, 0.42), vec3(1.28, 0.56, 0.28), twilight);
+        horizonColor = mix(horizonColor, dawnColor, smoothstep(-0.2, 0.85, sunAzimuth) * (1.0 - zenithFactor) * (0.45 + 0.22 * twilight));
     }
 
-    vec3 zenithColor  = ambient * vec3(0.35, 0.52, 0.82) + vec3(0.036, 0.048, 0.065);
+    vec3 zenithBase = ambient * vec3(0.35, 0.52, 0.82) + vec3(0.036, 0.048, 0.065);
+    vec3 zenithColor = mix(zenithBase, zenithBase * (0.75 + 0.45 * rayleighScatter) * ozoneTwilight, 0.38);
     vec3 daySky = mix(horizonColor, zenithColor, zenithFactor);
 
     // Deep ethereal night sky (midnight navy at horizon, deep cosmos at zenith)
@@ -66,7 +75,8 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
                 vec3 moonHalo = vec3(0.36, 0.52, 0.88) * (m16 * 0.12 + m64 * 0.38);
                 float moonDisc = smoothstep(0.9987, 0.9992, moonCos);
                 if (moonDisc > 0.001) {
-                    vec3 mRight = normalize(cross(vec3(0.0, 1.0, 0.0), moonDir));
+                    vec3 refUp = abs(moonDir.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+                    vec3 mRight = normalize(cross(refUp, moonDir));
                     vec3 mUp = cross(moonDir, mRight);
                     vec2 mUV = vec2(dot(ray, mRight), dot(ray, mUp)) * 24.0;
                     float maria = sin(mUV.x * 1.7 + 0.6) * cos(mUV.y * 1.4 - 0.3) * 0.5 + 0.5;
@@ -103,10 +113,15 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
             float c16 = c8 * c8;
 
             float disc = smoothstep(0.999983, 0.999995, cosine);
+            // Analytical Mie forward-scattering aureole (Henyey-Greenstein g=0.78)
+            float gMie = 0.78;
+            float mieDen = max(1.0 + gMie * gMie - 2.0 * gMie * cosine, 0.002);
+            float miePhase = (1.0 - gMie * gMie) / (4.0 * 3.14159265 * mieDen * sqrt(mieDen));
+            float mieGlow = min(miePhase * 0.025, 0.35) * (1.0 - zenithFactor * 0.45);
             float horizonGlow = (1.0 - zenithFactor) * c4 * 0.04;
             float warmHalo = c4 * 0.08 * (1.0 - zenithFactor * 0.5);
             vec3 haloTint = vec3(1.15, 0.95, 0.72);
-            sunRadiance = direct * (horizonGlow + c16 * 0.18 + disc * 4.0) + direct * haloTint * warmHalo;
+            sunRadiance = direct * (horizonGlow + c16 * 0.18 + mieGlow + disc * 4.0) + direct * haloTint * warmHalo;
         }
 
         // 2-layer procedural sunset cirrus/cumulus clouds above horizon

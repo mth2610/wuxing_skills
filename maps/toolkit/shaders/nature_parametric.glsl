@@ -74,12 +74,18 @@ float NatureHybridDist(vec3 worldRoot, vec3 camPos)
     vec3 diff = worldRoot - camPos;
     vec3 hd = vec3(diff.x, diff.y * 0.35, diff.z);
     float rawDist = sqrt(dot(hd, hd));
-    // Single 2-lane vector sin() replaces separate scalar sin + cos (cos(x) = sin(x + pi/2))
-    vec2 sc = sin(vec2(
-        worldRoot.x * 0.085 + worldRoot.z * 0.062,
-        worldRoot.z * 0.125 - worldRoot.x * 0.071 + 2.9707963));
-    float macroNoise = sc.x * 0.55 + sc.y * 0.45;
+    // Match meadow_cull.comp rather than shifting the cosine phase.
+    float macroNoise = sin(worldRoot.x * 0.085 + worldRoot.z * 0.062) * 0.55 +
+                       cos(worldRoot.z * 0.125 - worldRoot.x * 0.071 + 1.4) * 0.45;
     return max(0.0, rawDist * (1.0 + macroNoise * 0.14));
+}
+
+float NatureLodWeight(float center, float halfWidth, float d)
+{
+    float lo = center - halfWidth;
+    float hi = center + halfWidth;
+    if (!(hi - lo > 1e-5)) return d >= hi ? 1.0 : 0.0;
+    return smoothstep(lo, hi, d);
 }
 
 bool NatureTuftUsesCurrentLod()
@@ -103,6 +109,15 @@ bool NatureTuftUsesCurrentLod()
 
     s_cachedDistToCam = d;
 
+    float farWeight = NatureLodWeight(u_tuftLodBands.y, u_tuftLodBands.w, d);
+    float midWeight = u_tuftLodBands.x > 0.0
+        ? NatureLodWeight(u_tuftLodBands.x, u_tuftLodBands.z, d) : 0.0;
+    // Interior bands have deterministic LOD; do not evaluate a rank there.
+    if (farWeight >= 1.0) return u_tuftLodLevel == 2;
+    if (farWeight <= 0.0) {
+        if (midWeight >= 1.0) return u_tuftLodLevel == 1;
+        if (midWeight <= 0.0) return u_tuftLodLevel == 0;
+    }
     uint x = floatBitsToUint(root.x);
     uint z = floatBitsToUint(root.z);
     uint h = (x * 0x8da6b343u) ^ (z * 0xd8163841u);
@@ -111,11 +126,6 @@ bool NatureTuftUsesCurrentLod()
     float ign = fract(52.9829189 * fract(0.06711056 * root.x + 0.00583715 * root.z));
     float rank = fract(hashRank * 0.65 + ign * 0.35);
 
-    float farWeight = smoothstep(u_tuftLodBands.y - u_tuftLodBands.w,
-                                 u_tuftLodBands.y + u_tuftLodBands.w, d);
-    float midWeight = u_tuftLodBands.x > 0.0
-        ? smoothstep(u_tuftLodBands.x - u_tuftLodBands.z,
-                     u_tuftLodBands.x + u_tuftLodBands.z, d) : 0.0;
     int selected = rank < farWeight ? 2 : (rank < midWeight ? 1 : 0);
     return selected == u_tuftLodLevel;
 }
@@ -127,9 +137,9 @@ vec4 NatureBladeParameter(int blade, int column)
 }
 
 // Exact 24-bit integer unpack from unfiltered RGBA32F texelFetch (no +0.5 float32 ULP overflow on white)
-vec3 NatureUnpackRGB(float packed)
+vec3 NatureUnpackRGB(float packedColor)
 {
-    uint p = uint(max(packed, 0.0));
+    uint p = uint(max(packedColor, 0.0));
     return vec3(float(p & 255u), float((p >> 8u) & 255u), float((p >> 16u) & 255u)) * (1.0 / 255.0);
 }
 
@@ -150,43 +160,44 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     int blade = NatureBladeId(localBlade);
 
     ivec2 baseCoord = ivec2((blade & 255) * 5, blade >> 8);
-    vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
-
+    // Texel 4 stores the placement center shared by every blade in this tuft.
+    // Only blade zero can reuse the legacy LOD probe's metadata (other blades
+    // have their own lean angle and flags).
+    vec4 clump = (s_hasCachedClumpTexel && localBlade == 0)
+        ? s_cachedClumpTexel
+        : texelFetch(u_bladeParameters, ivec2(baseCoord.x + 4, baseCoord.y), 0);
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    vec3 worldRootPos = p0.xyz + u_worldOffset;
-    vec3 toCamVec = worldRootPos - u_tuftLodCamera;
-    float tcLenSq = max(dot(toCamVec, toCamVec), 1e-6);
-    float invDistToCam = inversesqrt(tcLenSq);
     float distToCam;
     if (s_cachedDistToCam >= 0.0) {
         distToCam = s_cachedDistToCam;
     } else {
-        distToCam = NatureHybridDist(worldRootPos, u_tuftLodCamera);
+        distToCam = NatureHybridDist(clump.xyz + u_worldOffset, u_tuftLodCamera);
         s_cachedDistToCam = distToCam;
     }
 
-    // Early out before remaining texelFetches & Bézier/normal/color math when outside fade range
+    // Reject a whole tuft coherently, before reading its four control points.
     if (u_tuftFadeRange.y > 0.0 && distToCam >= u_tuftFadeRange.y) {
-        position = p0.xyz;
+        position = clump.xyz;
         normal = vec3(0.0, 1.0, 0.0);
         color = vec4(0.0);
-        windUV = vec2(p0.w, 0.0);
+        windUV = vec2(0.0);
         surfaceUV = vec2(0.0);
         return;
     }
 #endif
-
+    vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
+#ifdef NATURE_VISIBLE_TUFT_LOD
+    // View assistance still uses the individual blade root, not the tuft center.
+    vec3 toCamVec = p0.xyz + u_worldOffset - u_tuftLodCamera;
+#endif
     vec4 p1 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 1, baseCoord.y), 0);
     vec4 p2 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 2, baseCoord.y), 0);
     vec4 p3 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 3, baseCoord.y), 0);
-    vec4 clump = (s_hasCachedClumpTexel && localBlade == 0)
-        ? s_cachedClumpTexel
-        : texelFetch(u_bladeParameters, ivec2(baseCoord.x + 4, baseCoord.y), 0);
     s_cachedClumpTexel = vec4(p0.xyz, clump.w);
     s_hasCachedClumpTexel = true;
 
-    float metaFlags = floor(clump.w * (1.0 / 4096.0) + 0.001);
-    int metaInt = int(metaFlags);
+    uint packedMeta = uint(max(clump.w, 0.0));
+    int metaInt = int(packedMeta >> 12u);
     bool isReed = (metaInt & 1) != 0;
     bool isSeedhead = (metaInt & 2) != 0;
     int biomeForm = (metaInt >> 2) & 3; // 0=default, 1=xeric tussock, 2=alpine mat, 3=metallic sedge
@@ -214,7 +225,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     if (sideLenSq > 1e-6) {
         side *= inversesqrt(sideLenSq);
     } else {
-        float leanAngle = (clump.w - metaFlags * 4096.0) * (6.2831853 / 4096.0);
+        float leanAngle = float(packedMeta & 4095u) * (6.2831853 / 4096.0);
         side = vec3(-sin(leanAngle), 0.0, cos(leanAngle));
     }
 
@@ -226,7 +237,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         if (dot(side, viewSide3D) < 0.0) viewSide3D = -viewSide3D;
         if (u_geometryLod < 2) {
             vec3 naturalNormal = cross(side, tangent);
-            vec3 viewDir = toCamVec * invDistToCam;
+            vec3 viewDir = toCamVec * inversesqrt(max(dot(toCamVec, toCamVec), 1e-6));
             float edgeOn = 1.0 - abs(dot(naturalNormal, viewDir));
             float distScale = clamp((distToCam - 4.0) * 0.05, 0.0, 1.0);
             float viewAssist = mix(0.12, 0.55, distScale);

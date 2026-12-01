@@ -1135,10 +1135,23 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
         Vector3 wind = windFn ? windFn(heads[b], windUser) : windVelocity;
         if (!FiniteVec(wind)) wind = (Vector3){0};
         float wScale = bone->windInfluence * 1.8f;
-        windAccel[b] = (Vector3){
+        Vector3 extAccel = {
             (wind.x - charDragVel.x) * wScale,
-            (wind.y - charDragVel.y) * wScale - 9.81f * bone->gravityFactor,
+            (wind.y - charDragVel.y) * wScale,
             (wind.z - charDragVel.z) * wScale
+        };
+        float extMagSq = extAccel.x * extAccel.x + extAccel.y * extAccel.y + extAccel.z * extAccel.z;
+        if (extMagSq > 35.0f * 35.0f)
+        {
+            float inv = 35.0f / sqrtf(extMagSq);
+            extAccel.x *= inv;
+            extAccel.y *= inv;
+            extAccel.z *= inv;
+        }
+        windAccel[b] = (Vector3){
+            extAccel.x,
+            extAccel.y - 9.81f * bone->gravityFactor,
+            extAccel.z
         };
         if (!FiniteVec(windAccel[b]))
             windAccel[b] = (Vector3){0.0f, -9.81f * bone->gravityFactor, 0.0f};

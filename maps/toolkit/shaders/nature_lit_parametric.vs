@@ -114,10 +114,13 @@ void main()
         }
 
         float rawBendSq = dot(windBend, windBend);
-        float rawBendLen = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
-        if (rawBendLen > maxAllowedBend) {
-            windBend *= maxAllowedBend / rawBendLen;
+        float rawBendLen = 0.0;
+        if (rawBendSq > maxAllowedBend * maxAllowedBend) {
+            // Clamp using squared length; no sqrt + separate division.
+            windBend *= maxAllowedBend * inversesqrt(rawBendSq);
             rawBendLen = maxAllowedBend;
+        } else if (rawBendSq > 1e-10) {
+            rawBendLen = sqrt(rawBendSq);
         }
 
         vec2 dispXZ = windBend * rootMask;
@@ -128,7 +131,8 @@ void main()
 
         if (u_geometryLod < 2) {
             // 3D Gram-Schmidt ribbon orthogonalization for near/mid blades
-            float dMaskDh = 0.45 + 1.10 * h;
+            // Exact derivative of rootMask = 0.42*h + 0.58*h*h.
+            float dMaskDh = 0.42 + 1.16 * h;
             vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);
             vec3 bentTangent = rawBentTan * inversesqrt(max(dot(rawBentTan, rawBentTan), 1e-8));
             vec3 bentSide = s_cachedSide - bentTangent * dot(s_cachedSide, bentTangent);
@@ -160,21 +164,26 @@ void main()
     vec3 normDir = bentNormal * inversesqrt(max(dot(bentNormal, bentNormal), 1e-8));
     // M3 Far-Canopy continuity: blend toward terrain upward canopy normal beyond 34m (NaN-safe normalize)
     float farBlend = clamp((s_cachedDistToCam - 34.0) * (1.0 / 14.0), 0.0, 0.65);
-    vec3 mixedNorm = mix(normDir, vec3(0.0, 1.0, 0.0), farBlend);
-    fragNormal = mixedNorm * inversesqrt(max(dot(mixedNorm, mixedNorm), 1e-8));
-
-    // Vectorized 3-lane trig for macro color patch + distant canopy wind shimmer
-    vec3 macroTrig = sin(vec3(
+    // Near grass already has a normalized normal; the second normalization
+    // and canopy shimmer only contribute when the far blend is nonzero.
+    fragNormal = normDir;
+    float canopyWave = 1.0;
+    if (farBlend > 0.0 || dot(bentNormal, bentNormal) < 1e-8) {
+        vec3 mixedNorm = mix(normDir, vec3(0.0, 1.0, 0.0), farBlend);
+        fragNormal = mixedNorm * inversesqrt(max(dot(mixedNorm, mixedNorm), 1e-8));
+        canopyWave += farBlend * 0.08 * sin(world.x * 0.15 + world.z * 0.11 - u_time * 1.8);
+    }
+    vec2 macroTrig = sin(vec2(
         rootWorld.x * 0.082 + rootWorld.z * 0.054,
-        rootWorld.z * 0.110 - rootWorld.x * 0.048 + 2.7707963,
-        world.x * 0.15 + world.z * 0.11 - u_time * 1.8));
-    float canopyWave = 1.0 + farBlend * 0.08 * macroTrig.z;
+        rootWorld.z * 0.110 - rootWorld.x * 0.048 + 2.7707963));
     fragColor = vec4(bladeColor.rgb * canopyWave, windSheen);
     fragHeight = h;
     fragTexCoord = bladeSurfaceUV;
 
-    // 41.0m shadow matrix cutoff clears the 40.0m shadowFade envelope in nature_surface.glsl
-    if (s_cachedDistToCam <= 41.0) {
+    // Receiver shading uses Euclidean distance, not the macro-warped LOD metric.
+    // Keep the existing 1m guard beyond the 40m shadow fade envelope.
+    vec3 shadowViewDelta = world - u_viewPos;
+    if (dot(shadowViewDelta, shadowViewDelta) <= 41.0 * 41.0) {
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;
         v_staticLightSpace = u_staticLightVP * world4;

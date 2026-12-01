@@ -1,6 +1,8 @@
 // Batched, shader-driven meadow/flower/water surfaces. All geometry is built
 // once at map init and submitted as a small number of opaque draw calls.
 
+#include <limits.h>
+
 static Shader s_natureOpaqueShader = {0};
 static Shader s_natureCutoutShader = {0};
 static Shader s_natureShadowShader = {0};
@@ -24,6 +26,8 @@ static int s_waterLocWaterShape = -1;
 static int s_waterLocLightDir = -1;
 static int s_waterLocLightColor = -1;
 static int s_waterLocAmbientColor = -1;
+static int s_waterLocHazeColor = -1;
+static int s_waterLocNightFactor = -1;
 static int s_waterLocViewPos = -1;
 static int s_waterLocMaxDepth = -1;
 static int s_waterLocAbsorption = -1;
@@ -307,6 +311,7 @@ typedef struct
     int natureWindResponse;
     int grassStateParams;
     int grassBurnZoneCount;
+    int grassZoneKindMask;
     int grassBurnZones;
     int lightTravel;
     int shadowTint;
@@ -342,6 +347,7 @@ static void Nature_InvalidateShaderStateCache(void)
         s_natureShaderLocCache[i].lastShadowFrameId = 0;
         s_natureShaderLocCache[i].lastWindCacheEnabled = -1;
         s_natureShaderLocCache[i].lastGrassStateVersion = 0;
+        s_natureShaderLocCache[i].staticConstantsUploaded = false;
     }
 }
 
@@ -399,6 +405,7 @@ static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
     locs->natureWindResponse = GetShaderLocation(shader, "u_natureWindResponse");
     locs->grassStateParams = GetShaderLocation(shader, "u_grassStateParams");
     locs->grassBurnZoneCount = GetShaderLocation(shader, "u_grassBurnZoneCount");
+    locs->grassZoneKindMask = GetShaderLocation(shader, "u_grassZoneKindMask");
     locs->grassBurnZones = GetShaderLocation(shader, "u_grassBurnZones");
     locs->lightTravel = GetShaderLocation(shader, "u_lightTravel");
     locs->shadowTint = GetShaderLocation(shader, "u_shadowTint");
@@ -494,7 +501,11 @@ static void Nature_VerifyMacroCache(void)
 
 static void Nature_UpdateMacroCache(float time)
 {
-    if (s_natureWindMacro.gustAmplitude <= 0.0001f ||
+    if (!isfinite(time) || !isfinite(s_natureWindMacro.gustAmplitude) ||
+        !isfinite(s_natureWindMacro.noiseScale) || !isfinite(s_natureWindMacro.noiseSpeed) ||
+        !isfinite(s_natureWindMacro.baseDirection.x) || !isfinite(s_natureWindMacro.baseDirection.y) ||
+        !isfinite(s_natureWindMacro.baseDirection.z) ||
+        s_natureWindMacro.gustAmplitude <= 0.0001f ||
         Vector3LengthSqr(s_natureWindMacro.baseDirection) < 0.00000001f ||
         s_natureWindMacro.noiseScale > 0.15f ||
         !isfinite(camera.target.x) || !isfinite(camera.target.y) || !isfinite(camera.target.z))
@@ -516,18 +527,71 @@ static void Nature_UpdateMacroCache(float time)
         camera.target.y,
     };
     float sampleTime = fmaxf(0.0f, time - 0.035f);
-    const bool sameMacro = Vector3Equals(s_natureWindMacro.baseDirection, s_natureMacroCachedConfig.baseDirection) &&
+    const bool sameMacro = s_natureWindMacro.baseDirection.x == s_natureMacroCachedConfig.baseDirection.x &&
+                           s_natureWindMacro.baseDirection.y == s_natureMacroCachedConfig.baseDirection.y &&
+                           s_natureWindMacro.baseDirection.z == s_natureMacroCachedConfig.baseDirection.z &&
                            s_natureWindMacro.gustAmplitude == s_natureMacroCachedConfig.gustAmplitude &&
                            s_natureWindMacro.noiseScale == s_natureMacroCachedConfig.noiseScale &&
-                           s_natureWindMacro.noiseSpeed == s_natureMacroCachedConfig.noiseSpeed;
-    const bool sameRegion = s_natureMacroReady && sameMacro &&
-                            region.x == s_natureMacroRegion.x && region.y == s_natureMacroRegion.y &&
-                            fabsf(region.w - s_natureMacroRegion.w) < 0.25f;
+                           s_natureWindMacro.noiseSpeed == s_natureMacroCachedConfig.noiseSpeed &&
+                           s_natureWindMacro.terrainLiftK == s_natureMacroCachedConfig.terrainLiftK;
+    const bool compatibleCache = s_natureMacroReady && sameMacro &&
+                                 fabsf(region.w - s_natureMacroRegion.w) < 0.25f &&
+                                 interval == s_natureMacroTimeRange.y;
+    const bool sameRegion = compatibleCache &&
+                            region.x == s_natureMacroRegion.x && region.y == s_natureMacroRegion.y;
 
     if (sameRegion &&
         sampleTime >= s_natureMacroTimeRange.x &&
         sampleTime <= s_natureMacroTimeRange.x + s_natureMacroTimeRange.y)
         return;
+
+    // Spatial scroll within the existing two temporal slices. Retain exact
+    // world-space samples and evaluate only newly exposed rows/columns.
+    if (compatibleCache && !sameRegion &&
+        sampleTime >= s_natureMacroTimeRange.x &&
+        sampleTime <= s_natureMacroTimeRange.x + s_natureMacroTimeRange.y)
+    {
+        const int n = NATURE_MACRO_RESOLUTION;
+        const double sx = ((double)region.x - s_natureMacroRegion.x) / cellSize;
+        const double sz = ((double)region.y - s_natureMacroRegion.y) / cellSize;
+        if (isfinite(sx) && isfinite(sz) && fabs(sx) < n && fabs(sz) < n &&
+            sx == round(sx) && sz == round(sz))
+        {
+            const int dx = (int)sx, dz = (int)sz;
+            Color shifted[NATURE_MACRO_RESOLUTION * NATURE_MACRO_RESOLUTION];
+            const float startX = region.x - kNatureMacroWorldSize * 0.5f + 0.5f * cellSize;
+            const float startZ = region.y - kNatureMacroWorldSize * 0.5f + 0.5f * cellSize;
+            const float t0 = s_natureMacroTimeRange.x;
+            const float t1 = t0 + s_natureMacroTimeRange.y;
+            const float invScale = 1.0f / s_natureMacroScale;
+            for (int z = 0; z < n; ++z)
+            {
+                const int oldZ = z + dz;
+                for (int x = 0; x < n; ++x)
+                {
+                    const int oldX = x + dx;
+                    if ((unsigned)oldX < (unsigned)n && (unsigned)oldZ < (unsigned)n)
+                    {
+                        shifted[z*n+x] = s_natureMacroPixels[oldZ*n+oldX];
+                        continue;
+                    }
+                    const Vector3 pos = {startX + x * cellSize, s_natureMacroRegion.w,
+                                         startZ + z * cellSize};
+                    const Vector3 a = Wind_GetMacroAt(pos, t0);
+                    const Vector3 b = Wind_GetMacroAt(pos, t1);
+                    shifted[z*n+x] = (Color){Nature_EncodeMacroComponentFast(a.x, invScale),
+                                             Nature_EncodeMacroComponentFast(a.z, invScale),
+                                             Nature_EncodeMacroComponentFast(b.x, invScale),
+                                             Nature_EncodeMacroComponentFast(b.z, invScale)};
+                }
+            }
+            memcpy(s_natureMacroPixels, shifted, sizeof(shifted));
+            s_natureMacroRegion.x = region.x;
+            s_natureMacroRegion.y = region.y;
+            UpdateTexture(s_natureMacroTexture, s_natureMacroPixels);
+            return;
+        }
+    }
 
     const bool canShiftSlice = sameRegion &&
                                (sampleTime >= s_natureMacroTimeRange.x + s_natureMacroTimeRange.y) &&
@@ -536,7 +600,10 @@ static void Nature_UpdateMacroCache(float time)
     if (canShiftSlice)
         sampleTime = s_natureMacroTimeRange.x + s_natureMacroTimeRange.y;
 
+    // The reused slice must retain the same sampling height as its successor.
+    const float referenceY = canShiftSlice ? s_natureMacroRegion.w : region.w;
     s_natureMacroRegion = region;
+    s_natureMacroRegion.w = referenceY;
     s_natureMacroTimeRange = (Vector2){sampleTime, interval};
     s_natureMacroCachedConfig = s_natureWindMacro;
     const float baseSpeed = Vector3Length(s_natureWindMacro.baseDirection);
@@ -544,6 +611,11 @@ static void Nature_UpdateMacroCache(float time)
     const float maxBase = fmaxf(fabsf(s_natureWindMacro.baseDirection.x),
                                 fabsf(s_natureWindMacro.baseDirection.z));
     s_natureMacroScale = fmaxf(1.0f, maxBase * (1.0f + gust) + gust * fmaxf(baseSpeed, 2.0f));
+    if (!isfinite(s_natureMacroScale) || !isfinite(region.x) || !isfinite(region.y))
+    {
+        s_natureMacroReady = false;
+        return;
+    }
     const float invMacroScale = 1.0f / s_natureMacroScale;
 
     const float futureTime = sampleTime + interval;
@@ -652,7 +724,7 @@ static inline Vector2 Nature_DecodeInteractionPixel(Color pixel)
 static inline Color Nature_EncodeInteractionPixel(Vector2 bend)
 {
     const float magSq = bend.x * bend.x + bend.y * bend.y;
-    if (magSq <= 0.00000001f)
+    if (!isfinite(magSq) || magSq <= 0.00000001f)
         return Nature_EmptyInteractionPixel();
     float magnitude = sqrtf(magSq);
     if (magnitude > kNatureInteractionMaxBend)
@@ -678,7 +750,10 @@ static inline float Nature_GetCachedCellGroundY(int index, float worldX, float w
     const float cached = s_natureCellGroundY[index];
     if (cached > NATURE_GROUND_Y_INVALID * 0.1f)
         return cached;
-    const float y = MapManager_GetGroundHeightAt(worldX, worldZ);
+    // Cache the static terrain, not a transient seismic displacement.
+    float y;
+    if (!MapManager_SampleBaseHeight(worldX, worldZ, NULL, &y) || !isfinite(y))
+        return NAN;
     s_natureCellGroundY[index] = y;
     return y;
 }
@@ -718,13 +793,18 @@ static void Nature_InitInteraction(void)
         s_natureWindAccum[i] = (Vector2){0.0f, 0.0f};
         s_natureCellGroundY[i] = NATURE_GROUND_Y_INVALID;
     }
-    Image image = GenImageColor(NATURE_INTERACTION_RESOLUTION,
-                                NATURE_INTERACTION_RESOLUTION, empty);
+    // The CPU pixels already exist; avoid a second allocation and fill.
+    Image image = {.data = s_natureInteractionPixels,
+                   .width = NATURE_INTERACTION_RESOLUTION,
+                   .height = NATURE_INTERACTION_RESOLUTION, .mipmaps = 1,
+                   .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     s_natureInteractionTexture = LoadTextureFromImage(image);
-    UnloadImage(image);
-    SetTextureFilter(s_natureInteractionTexture, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(s_natureInteractionTexture, TEXTURE_WRAP_CLAMP);
     s_natureInteractionReady = (s_natureInteractionTexture.id != 0);
+    if (s_natureInteractionReady)
+    {
+        SetTextureFilter(s_natureInteractionTexture, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(s_natureInteractionTexture, TEXTURE_WRAP_CLAMP);
+    }
 }
 
 // Fast row-wise 2D grid scroll for float arrays (fills uncovered margins with fillVal)
@@ -786,12 +866,41 @@ static void Nature_ScrollVec2Grid(Vector2 *restrict grid, Vector2 *restrict scra
     memcpy(grid, scratch, (size_t)(N * N) * sizeof(Vector2));
 }
 
+// Clip before converting to int: large world positions, radii and teleports
+// must never cause undefined float-to-int conversions or huge loops.
+static bool Nature_ClipGridRect(double minX, double maxX, double minZ, double maxZ,
+                                double originX, double originZ, double invCell,
+                                int *x0, int *x1, int *z0, int *z1)
+{
+    const int n = NATURE_INTERACTION_RESOLUTION;
+    double a = floor((minX - originX) * invCell);
+    double b = ceil((maxX - originX) * invCell);
+    double c = floor((minZ - originZ) * invCell);
+    double d = ceil((maxZ - originZ) * invCell);
+    if (!isfinite(a) || !isfinite(b) || !isfinite(c) || !isfinite(d) ||
+        minX > maxX || minZ > maxZ || b < 0 || a >= n || d < 0 || c >= n)
+        return false;
+    *x0 = (int)fmax(0, a); *x1 = (int)fmin(n - 1, b);
+    *z0 = (int)fmax(0, c); *z1 = (int)fmin(n - 1, d);
+    return *x0 <= *x1 && *z0 <= *z1;
+}
+
+static int Nature_SafeGridShift(float next, float previous, float invCell)
+{
+    const double shift = ((double)next - previous) * invCell;
+    const int n = NATURE_INTERACTION_RESOLUTION;
+    if (!isfinite(shift) || shift >= n) return n;
+    if (shift <= -n) return -n;
+    return (int)round(shift);
+}
+
 static void Nature_ScrollAndDecayInteraction(Vector2 newCenter, float dt)
 {
     const int N = NATURE_INTERACTION_RESOLUTION;
     const float invCellSize = (float)N / kNatureInteractionWorldSize;
-    const int shiftX = (int)roundf((newCenter.x - s_natureInteractionCenter.x) * invCellSize);
-    const int shiftY = (int)roundf((newCenter.y - s_natureInteractionCenter.y) * invCellSize);
+    if (!isfinite(newCenter.x) || !isfinite(newCenter.y)) return;
+    const int shiftX = Nature_SafeGridShift(newCenter.x, s_natureInteractionCenter.x, invCellSize);
+    const int shiftY = Nature_SafeGridShift(newCenter.y, s_natureInteractionCenter.y, invCellSize);
     const float decay = (dt > 0.0f) ? expf(-dt * 2.15f) : 1.0f;
     const float kClearThreshold = 1.5f / 255.0f;
     const Color empty = Nature_EmptyInteractionPixel();
@@ -848,6 +957,9 @@ static void Nature_ScrollAndDecayInteraction(Vector2 newCenter, float dt)
         return;
     }
 
+    // A texture containing only wind still belongs to the previous origin.
+    // Force a refresh even when there is no persistent trampling state.
+    if (s_natureLastUploadHadWind) s_natureInteractionScrolled = true;
     if (abs(shiftX) >= N || abs(shiftY) >= N)
     {
         const bool hadActiveState = s_natureInteractionHasData || s_natureForceAwake;
@@ -982,6 +1094,7 @@ void MapProp_BeginNatureInteraction(Vector3 focus, float dt)
 {
     Nature_InitInteraction();
     s_natureForceDt = isfinite(dt) ? fminf(fmaxf(dt, 0.0f), 0.1f) : 0.0f;
+    MapProp_UpdateSurfaceStateZones(s_natureForceDt);
     s_natureInteractionUploadTimer += s_natureForceDt;
     s_natureInteractionScrolled = false;
     s_natureInteractorAddedThisFrame = false;
@@ -1021,29 +1134,21 @@ void MapProp_BeginNatureInteraction(Vector3 focus, float dt)
 void MapProp_AddNatureInteractor(Vector3 position, float radius, float strength)
 {
     if (!s_natureInteractionOpen || !(radius > 0.0f) || !(strength > 0.0f) ||
-        !isfinite(position.x) || !isfinite(position.z))
+        !isfinite(position.x) || !isfinite(position.z) ||
+        !isfinite(radius) || !isfinite(strength))
         return;
-    s_natureInteractorAddedThisFrame = true;
     const float cellSize = kNatureInteractionWorldSize / NATURE_INTERACTION_RESOLUTION;
     const float invCellSize = (float)NATURE_INTERACTION_RESOLUTION / kNatureInteractionWorldSize;
     const float halfSize = kNatureInteractionWorldSize * 0.5f;
     const float originX = s_natureInteractionCenter.x - halfSize;
     const float originZ = s_natureInteractionCenter.y - halfSize;
 
-    int minX = (int)floorf((position.x - radius - originX) * invCellSize);
-    int maxX = (int)ceilf((position.x + radius - originX) * invCellSize);
-    int minY = (int)floorf((position.z - radius - originZ) * invCellSize);
-    int maxY = (int)ceilf((position.z + radius - originZ) * invCellSize);
-    if (minX < 0)
-        minX = 0;
-    if (minY < 0)
-        minY = 0;
-    if (maxX >= NATURE_INTERACTION_RESOLUTION)
-        maxX = NATURE_INTERACTION_RESOLUTION - 1;
-    if (maxY >= NATURE_INTERACTION_RESOLUTION)
-        maxY = NATURE_INTERACTION_RESOLUTION - 1;
-    if (minX > maxX || minY > maxY)
+    int minX, maxX, minY, maxY;
+    if (!Nature_ClipGridRect((double)position.x - radius, (double)position.x + radius,
+                             (double)position.z - radius, (double)position.z + radius,
+                             originX, originZ, invCellSize, &minX, &maxX, &minY, &maxY))
         return;
+    s_natureInteractorAddedThisFrame = true;
 
     const float radiusSq = radius * radius;
     const float invRadius = 1.0f / radius;
@@ -1065,7 +1170,7 @@ void MapProp_AddNatureInteractor(Vector3 position, float radius, float strength)
             if (distSq >= radiusSq)
                 continue;
             const float distance = sqrtf(distSq);
-            float falloff = 1.0f - distance * invRadius;
+            float falloff = 1.0f - (isfinite(invRadius) ? distance * invRadius : distance / radius);
             falloff *= falloff;
             const float bend = strengthNorm * falloff;
             const int idx = row + x;
@@ -1107,7 +1212,9 @@ static int Nature_UpdateDominantWindImpact(const VorticleData *vorticles,
     for (int i = 0; i < vorticleCount; i++)
     {
         const VorticleData *vorticle = &vorticles[i];
-        if (!vorticle->active || vorticle->radius <= 0.0f)
+        if (!vorticle->active || !(vorticle->radius > 0.0f) || !isfinite(vorticle->radius) ||
+            !isfinite(vorticle->strength) || !isfinite(vorticle->position.x) ||
+            !isfinite(vorticle->position.y) || !isfinite(vorticle->position.z))
             continue;
         const float lifetimeWeight = (vorticle->maxLifetime > 0.0001f)
                                          ? fmaxf(0.0f, vorticle->lifetime / vorticle->maxLifetime)
@@ -1138,7 +1245,7 @@ static int Nature_UpdateDominantWindImpact(const VorticleData *vorticles,
     }
 
     if (!s_natureInteractorAddedThisFrame && !s_natureInteractionHasData &&
-        strongestFocus != directImpact)
+        !s_natureForceAwake && strongestFocus != directImpact)
     {
         const float cellSize = kNatureInteractionWorldSize / NATURE_INTERACTION_RESOLUTION;
         const float invCellSize = (float)NATURE_INTERACTION_RESOLUTION / kNatureInteractionWorldSize;
@@ -1216,41 +1323,53 @@ static int Nature_UpdateDominantWindImpact(const VorticleData *vorticles,
     return directImpact;
 }
 
+// Exact transition for m*x'' + c*x' + k*x = F, with F held constant
+// over one substep. Shared coefficients are computed once, not per cell.
+typedef struct { float xx, xv, vx, vv, xf, vf; } NatureSpringStep;
+
+static NatureSpringStep Nature_MakeSpringStep(float dt)
+{
+    const float k = 0.30f;
+    const float invMass = 1.0f / kNatureCanopyMassKg;
+    const float gamma = 0.5f * 0.018f * invMass;
+    const float omega = sqrtf(k * invMass - gamma * gamma);
+    const float e = expf(-gamma * dt);
+    const float c = cosf(omega * dt), sn = sinf(omega * dt) / omega;
+    NatureSpringStep t = {e * (c + gamma * sn), e * sn,
+                          -e * k * invMass * sn, e * (c - gamma * sn), 0, 0};
+    t.xf = (1.0f - t.xx) / k;
+    t.vf = -t.vx / k;
+    return t;
+}
+
 static inline void Nature_AdvanceAnchoredCellFast(Vector2 *bend, Vector2 *velocity,
                                                   float forceX, float forceZ,
-                                                  float step, float accelScale,
-                                                  float invImplicitDrag)
+                                                  const NatureSpringStep *t)
 {
-    const float stiffnessNPerM = 0.30f;
     const float maxBendSq = kNatureInteractionMaxBend * kNatureInteractionMaxBend;
-
-    float bx = bend->x;
-    float by = bend->y;
-    float vx = (velocity->x + (forceX - stiffnessNPerM * bx) * accelScale) * invImplicitDrag;
-    float vy = (velocity->y + (forceZ - stiffnessNPerM * by) * accelScale) * invImplicitDrag;
-    bx += vx * step;
-    by += vy * step;
-
+    if (!isfinite(forceX)) forceX = 0.0f;
+    if (!isfinite(forceZ)) forceZ = 0.0f;
+    float bx = t->xx * bend->x + t->xv * velocity->x + t->xf * forceX;
+    float by = t->xx * bend->y + t->xv * velocity->y + t->xf * forceZ;
+    float vx = t->vx * bend->x + t->vv * velocity->x + t->vf * forceX;
+    float vy = t->vx * bend->y + t->vv * velocity->y + t->vf * forceZ;
     const float lenSq = bx * bx + by * by;
+    if (!isfinite(lenSq) || !isfinite(vx) || !isfinite(vy))
+    {
+        *bend = (Vector2){0}; *velocity = (Vector2){0};
+        return;
+    }
     if (lenSq > maxBendSq)
     {
         const float invLen = 1.0f / sqrtf(lenSq);
-        const float nx = bx * invLen;
-        const float ny = by * invLen;
+        const float nx = bx * invLen, ny = by * invLen;
         bx = nx * kNatureInteractionMaxBend;
         by = ny * kNatureInteractionMaxBend;
         const float outwardSpeed = vx * nx + vy * ny;
-        if (outwardSpeed > 0.0f)
-        {
-            vx -= nx * outwardSpeed;
-            vy -= ny * outwardSpeed;
-        }
+        if (outwardSpeed > 0.0f) { vx -= nx * outwardSpeed; vy -= ny * outwardSpeed; }
     }
-
-    bend->x = bx;
-    bend->y = by;
-    velocity->x = vx;
-    velocity->y = vy;
+    *bend = (Vector2){bx, by};
+    *velocity = (Vector2){vx, vy};
 }
 
 static inline Vector3 Nature_AnchoredAirForce(Vector3 velocity, Vector3 airflow, float dt, float invDt)
@@ -1265,16 +1384,20 @@ static inline Vector3 Nature_AnchoredAirForce(Vector3 velocity, Vector3 airflow,
     float forceScale = drag * speed;
     if (dt > 0.0f)
     {
-        const float speedScale = 2.0f / (1.0f + sqrtf(1.0f + 4.0f * drag * speed * dt * (1.0f / kNatureCanopyMassKg)));
-        forceScale = kNatureCanopyMassKg * (1.0f - speedScale) * invDt;
+        const float denominator = 1.0f + sqrtf(1.0f + 4.0f * drag * speed * dt * (1.0f / kNatureCanopyMassKg));
+        forceScale = 4.0f * drag * speed * (dt * invDt) / (denominator * denominator);
     }
     return (Vector3){relative.x * forceScale, relative.y * forceScale, relative.z * forceScale};
 }
 
 static void Nature_AddAnchoredMotion(void)
 {
-    Vector3 minimum, maximum;
-    const bool fieldsActive = MotionFields_GetAnchoredBounds(MOTION_RECEIVER_FOLIAGE, &minimum, &maximum);
+    Vector3 minimum = {0}, maximum = {0};
+    bool fieldsActive = MotionFields_GetAnchoredBounds(MOTION_RECEIVER_FOLIAGE, &minimum, &maximum);
+    if (fieldsActive && (!isfinite(minimum.x) || !isfinite(minimum.z) ||
+                         !isfinite(maximum.x) || !isfinite(maximum.z) ||
+                         minimum.x > maximum.x || minimum.z > maximum.z))
+        fieldsActive = false;
     if (!fieldsActive && !s_natureForceAwake)
         return;
 
@@ -1295,59 +1418,29 @@ static void Nature_AddAnchoredMotion(void)
     if (steps > maxSubsteps)
         steps = maxSubsteps;
     const float rawStep = (s_natureForceDt > 1e-6f) ? (s_natureForceDt / (float)steps) : 0.0f;
-    const float clampedStep = fminf(rawStep, 1.0f / 60.0f);
+    // Exact spring transition allows the full bounded frame dt even on LOW.
+    const float clampedStep = rawStep;
     const float invStep = (clampedStep > 1e-6f) ? (1.0f / clampedStep) : 0.0f;
-    const float invMass = 1.0f / kNatureCanopyMassKg;
-    const float accelScale = clampedStep * invMass;
-    const float invImplicitDrag = 1.0f / (1.0f + (0.018f * invMass) * clampedStep);
+    const NatureSpringStep spring = Nature_MakeSpringStep(clampedStep);
 
-    int gridMinX = 0, gridMaxX = N - 1;
-    int gridMinY = 0, gridMaxY = N - 1;
-    const float padMinX = minimum.x - kNatureInteractionMaxBend;
-    const float padMaxX = maximum.x + kNatureInteractionMaxBend;
-    const float padMinZ = minimum.z - kNatureInteractionMaxBend;
-    const float padMaxZ = maximum.z + kNatureInteractionMaxBend;
-
-    if (fieldsActive && !s_natureForceAwake)
+    int gridMinX = N, gridMaxX = -1, gridMinY = N, gridMaxY = -1;
+    const double padMinX = (double)minimum.x - kNatureInteractionMaxBend;
+    const double padMaxX = (double)maximum.x + kNatureInteractionMaxBend;
+    const double padMinZ = (double)minimum.z - kNatureInteractionMaxBend;
+    const double padMaxZ = (double)maximum.z + kNatureInteractionMaxBend;
+    int fx0, fx1, fz0, fz1;
+    fieldsActive = fieldsActive && Nature_ClipGridRect(padMinX, padMaxX, padMinZ, padMaxZ,
+                                                      originX, originZ, invCellSize,
+                                                      &fx0, &fx1, &fz0, &fz1);
+    if (fieldsActive) { gridMinX = fx0; gridMaxX = fx1; gridMinY = fz0; gridMaxY = fz1; }
+    if (s_natureForceAwake)
     {
-        gridMinX = (int)floorf((padMinX - originX) * invCellSize);
-        gridMaxX = (int)ceilf((padMaxX - originX) * invCellSize);
-        gridMinY = (int)floorf((padMinZ - originZ) * invCellSize);
-        gridMaxY = (int)ceilf((padMaxZ - originZ) * invCellSize);
+        if (s_natureAwakeMinX < gridMinX) gridMinX = s_natureAwakeMinX;
+        if (s_natureAwakeMaxX > gridMaxX) gridMaxX = s_natureAwakeMaxX;
+        if (s_natureAwakeMinY < gridMinY) gridMinY = s_natureAwakeMinY;
+        if (s_natureAwakeMaxY > gridMaxY) gridMaxY = s_natureAwakeMaxY;
     }
-    else if (!fieldsActive && s_natureForceAwake)
-    {
-        gridMinX = s_natureAwakeMinX;
-        gridMaxX = s_natureAwakeMaxX;
-        gridMinY = s_natureAwakeMinY;
-        gridMaxY = s_natureAwakeMaxY;
-    }
-    else
-    {
-        const int fGridMinX = (int)floorf((padMinX - originX) * invCellSize);
-        const int fGridMaxX = (int)ceilf((padMaxX - originX) * invCellSize);
-        const int fGridMinY = (int)floorf((padMinZ - originZ) * invCellSize);
-        const int fGridMaxY = (int)ceilf((padMaxZ - originZ) * invCellSize);
-        gridMinX = (fGridMinX < s_natureAwakeMinX) ? fGridMinX : s_natureAwakeMinX;
-        gridMaxX = (fGridMaxX > s_natureAwakeMaxX) ? fGridMaxX : s_natureAwakeMaxX;
-        gridMinY = (fGridMinY < s_natureAwakeMinY) ? fGridMinY : s_natureAwakeMinY;
-        gridMaxY = (fGridMaxY > s_natureAwakeMaxY) ? fGridMaxY : s_natureAwakeMaxY;
-    }
-
-    if (gridMinX < 0)
-        gridMinX = 0;
-    if (gridMinY < 0)
-        gridMinY = 0;
-    if (gridMaxX >= N)
-        gridMaxX = N - 1;
-    if (gridMaxY >= N)
-        gridMaxY = N - 1;
-    if (gridMinX > gridMaxX || gridMinY > gridMaxY)
-    {
-        if (!fieldsActive)
-            s_natureForceAwake = false;
-        return;
-    }
+    if (gridMinX > gridMaxX || gridMinY > gridMaxY) return;
 
     bool awake = false;
     float maxBend = 0.0f;
@@ -1397,28 +1490,37 @@ static void Nature_AddAnchoredMotion(void)
                 {
                     const float groundY = Nature_GetCachedCellGroundY(index, rootX, rootZ);
                     if (!isfinite(groundY))
-                        continue;
-                    const float rootY = groundY + kNatureWindSampleHeight;
-                    for (int substep = 0; substep < steps; substep++)
                     {
-                        FieldSample sample = {0};
-                        const Vector3 tipVelocity = {velocity->x, 0.0f, velocity->y};
-                        const Vector3 position = {rootX + bend->x, rootY, rootZ + bend->y};
-                        MotionFields_SampleBody(position, tipVelocity, &kBody, &kMedium,
-                                                &kConstraints, clampedStep, MOTION_RECEIVER_FOLIAGE, NULL, &sample);
-                        const Vector3 airForce = sample.hasDragForce
-                                                     ? (Vector3){0}
-                                                     : Nature_AnchoredAirForce(tipVelocity, sample.mediumVelocityMps, clampedStep, invStep);
-                        const float fx = sample.forceNewtons.x + airForce.x + sample.accelerationMps2.x * kNatureCanopyMassKg;
-                        const float fz = sample.forceNewtons.z + airForce.z + sample.accelerationMps2.z * kNatureCanopyMassKg;
-                        Nature_AdvanceAnchoredCellFast(bend, velocity, fx, fz, clampedStep, accelScale, invImplicitDrag);
+                        // A missing receiver must still relax an existing bend.
+                        for (int substep = 0; substep < steps; substep++)
+                            Nature_AdvanceAnchoredCellFast(bend, velocity, 0.0f, 0.0f, &spring);
+                    }
+                    else
+                    {
+                        const float rootY = groundY + kNatureWindSampleHeight;
+                        for (int substep = 0; substep < steps; substep++)
+                        {
+                            FieldSample sample = {0};
+                            const Vector3 tipVelocity = {velocity->x, 0.0f, velocity->y};
+                            const Vector3 position = {rootX + bend->x, rootY, rootZ + bend->y};
+                            const float substepOffset = -(float)(steps - substep) * clampedStep;
+                            MotionFields_SampleBodyAtOffset(position, tipVelocity, &kBody, &kMedium,
+                                                            &kConstraints, clampedStep, substepOffset,
+                                                            MOTION_RECEIVER_FOLIAGE, NULL, &sample);
+                            const Vector3 airForce = sample.hasDragForce
+                                                         ? (Vector3){0}
+                                                         : Nature_AnchoredAirForce(tipVelocity, sample.mediumVelocityMps, clampedStep, invStep);
+                            const float fx = sample.forceNewtons.x + airForce.x + sample.accelerationMps2.x * kNatureCanopyMassKg;
+                            const float fz = sample.forceNewtons.z + airForce.z + sample.accelerationMps2.z * kNatureCanopyMassKg;
+                            Nature_AdvanceAnchoredCellFast(bend, velocity, fx, fz, &spring);
+                        }
                     }
                 }
                 else
                 {
                     // Pure damped spring recovery outside active motion fields (zero ground query / field sample)
                     for (int substep = 0; substep < steps; substep++)
-                        Nature_AdvanceAnchoredCellFast(bend, velocity, 0.0f, 0.0f, clampedStep, accelScale, invImplicitDrag);
+                        Nature_AdvanceAnchoredCellFast(bend, velocity, 0.0f, 0.0f, &spring);
                 }
             }
 
@@ -1517,6 +1619,11 @@ void MapProp_AddNatureWindVorticles(float time)
 
     int vorticleCount = 0;
     const VorticleData *vorticles = Wind_GetActiveVorticles(&vorticleCount);
+    if (!vorticles || vorticleCount < 0) vorticleCount = 0;
+    const int publishedCount = Wind_GetPublishedMotionAirflowCount();
+    Vector3 motionFoliageLo = {0}, motionFoliageHi = {0};
+    const bool hasFoliageMotion = MotionFields_GetAnchoredBounds(
+        MOTION_RECEIVER_FOLIAGE, &motionFoliageLo, &motionFoliageHi);
     const int directImpact = Nature_UpdateDominantWindImpact(vorticles, vorticleCount, time);
 
     const float cellSize = kNatureInteractionWorldSize / NATURE_INTERACTION_RESOLUTION;
@@ -1527,22 +1634,20 @@ void MapProp_AddNatureWindVorticles(float time)
 
     for (int i = 0; i < vorticleCount; i++)
     {
-        const VorticleData *vorticle = &vorticles[i];
-        if (i == directImpact || !vorticle->active || vorticle->radius <= 0.0f)
+        if (hasFoliageMotion && i < publishedCount)
             continue;
-        int minX = (int)floorf((vorticle->position.x - vorticle->radius - fieldMinX) * invCellSize);
-        int maxX = (int)ceilf((vorticle->position.x + vorticle->radius - fieldMinX) * invCellSize);
-        int minY = (int)floorf((vorticle->position.z - vorticle->radius - fieldMinZ) * invCellSize);
-        int maxY = (int)ceilf((vorticle->position.z + vorticle->radius - fieldMinZ) * invCellSize);
-        if (minX < 0)
-            minX = 0;
-        if (minY < 0)
-            minY = 0;
-        if (maxX >= NATURE_INTERACTION_RESOLUTION)
-            maxX = NATURE_INTERACTION_RESOLUTION - 1;
-        if (maxY >= NATURE_INTERACTION_RESOLUTION)
-            maxY = NATURE_INTERACTION_RESOLUTION - 1;
-        if (minX > maxX || minY > maxY)
+        const VorticleData *vorticle = &vorticles[i];
+        if (i == directImpact || !vorticle->active || !(vorticle->radius > 0.0f) ||
+            !isfinite(vorticle->radius) || !isfinite(vorticle->strength) ||
+            !isfinite(vorticle->position.y))
+            continue;
+        int minX, maxX, minY, maxY;
+        if (!Nature_ClipGridRect((double)vorticle->position.x - vorticle->radius,
+                                 (double)vorticle->position.x + vorticle->radius,
+                                 (double)vorticle->position.z - vorticle->radius,
+                                 (double)vorticle->position.z + vorticle->radius,
+                                 fieldMinX, fieldMinZ, invCellSize,
+                                 &minX, &maxX, &minY, &maxY))
             continue;
 
         const float vRadSq = vorticle->radius * vorticle->radius;
@@ -1569,7 +1674,7 @@ void MapProp_AddNatureWindVorticles(float time)
                 const Vector3 samplePosition = {sampleX, groundY + kNatureWindSampleHeight, sampleZ};
                 const Vector3 airVelocity = Wind_EvaluateVorticleVelocity(vorticle, samplePosition, time);
                 const float speedXZSq = airVelocity.x * airVelocity.x + airVelocity.z * airVelocity.z;
-                if (speedXZSq <= 1e-8f)
+                if (!isfinite(speedXZSq) || speedXZSq <= 1e-8f)
                     continue;
                 s_natureWindAccum[cellIdx].x += airVelocity.x * kNatureWindBendPerMps;
                 s_natureWindAccum[cellIdx].y += airVelocity.z * kNatureWindBendPerMps;
@@ -1732,6 +1837,10 @@ void MapProp_ClearNatureInteraction(void)
 #define NATURE_MAX_BURN_ZONES 8
 static MapGrassCondition s_natureGrassCondition = {0.0f, 0.0f, 0.0f, 0.65f};
 static Vector4 s_natureBurnZones[NATURE_MAX_BURN_ZONES] = {0};
+static int s_natureBurnZoneKinds[NATURE_MAX_BURN_ZONES] = {0};
+static float s_natureBurnZoneAges[NATURE_MAX_BURN_ZONES] = {0};
+static float s_natureBurnZoneDurations[NATURE_MAX_BURN_ZONES] = {0};
+static float s_natureBurnZoneBaseStrengths[NATURE_MAX_BURN_ZONES] = {0};
 static int s_natureBurnZoneCount = 0;
 
 static inline void Nature_BumpGrassStateVersion(void)
@@ -1811,41 +1920,54 @@ void MapProp_ClearGrassBurnZones(void)
         return;
     s_natureBurnZoneCount = 0;
     memset(s_natureBurnZones, 0, sizeof(s_natureBurnZones));
+    memset(s_natureBurnZoneKinds, 0, sizeof(s_natureBurnZoneKinds));
+    memset(s_natureBurnZoneAges, 0, sizeof(s_natureBurnZoneAges));
+    memset(s_natureBurnZoneDurations, 0, sizeof(s_natureBurnZoneDurations));
+    memset(s_natureBurnZoneBaseStrengths, 0, sizeof(s_natureBurnZoneBaseStrengths));
     Nature_BumpGrassStateVersion();
 }
 
-void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStrength)
+void MapProp_AddSurfaceStateZone(Vector3 position, float radius,
+                                 MapSurfaceStateKind kind, float strength,
+                                 float durationSec)
 {
-    if (!(radius > 0.05f) || !(scorchStrength > 0.001f) ||
-        !isfinite(position.x) || !isfinite(position.z) || !isfinite(radius) || !isfinite(scorchStrength))
+    if (!(radius > 0.05f) || !(strength > 0.001f) ||
+        !isfinite(position.x) || !isfinite(position.z) || !isfinite(radius) || !isfinite(strength))
         return;
-    scorchStrength = fminf(fmaxf(scorchStrength, 0.0f), 1.5f);
+    const int k = (kind == MAP_SURFACE_FROST) ? 1 : ((kind == MAP_SURFACE_WET) ? 2 : 0);
+    const float dur = (isfinite(durationSec) && durationSec > 0.0f) ? durationSec : 0.0f;
+    strength = fminf(fmaxf(strength, 0.0f), 1.5f);
     const float mergeRadSq = (radius * 0.35f) * (radius * 0.35f);
     for (int i = 0; i < s_natureBurnZoneCount; i++)
     {
+        if (s_natureBurnZoneKinds[i] != k)
+            continue;
         const float dx = s_natureBurnZones[i].x - position.x;
         const float dz = s_natureBurnZones[i].y - position.z;
         if (dx * dx + dz * dz < mergeRadSq)
         {
             const float nextR = fmaxf(s_natureBurnZones[i].z, radius);
-            const float nextS = fmaxf(s_natureBurnZones[i].w, scorchStrength);
-            if (nextR != s_natureBurnZones[i].z || nextS != s_natureBurnZones[i].w)
-            {
-                s_natureBurnZones[i].z = nextR;
-                s_natureBurnZones[i].w = nextS;
-                Nature_BumpGrassStateVersion();
-            }
+            const float nextS = fmaxf(s_natureBurnZoneBaseStrengths[i], strength);
+            s_natureBurnZones[i].z = nextR;
+            s_natureBurnZones[i].w = nextS;
+            s_natureBurnZoneBaseStrengths[i] = nextS;
+            s_natureBurnZoneAges[i] = 0.0f;
+            if (dur == 0.0f || s_natureBurnZoneDurations[i] == 0.0f)
+                s_natureBurnZoneDurations[i] = 0.0f;
+            else
+                s_natureBurnZoneDurations[i] = fmaxf(s_natureBurnZoneDurations[i], dur);
+            Nature_BumpGrassStateVersion();
             return;
         }
     }
+    int slot = -1;
     if (s_natureBurnZoneCount < NATURE_MAX_BURN_ZONES)
     {
-        s_natureBurnZones[s_natureBurnZoneCount++] =
-            (Vector4){position.x, position.z, radius, scorchStrength};
+        slot = s_natureBurnZoneCount++;
     }
     else
     {
-        int replaceIdx = 0;
+        slot = 0;
         float minWeight = s_natureBurnZones[0].z * s_natureBurnZones[0].w;
         for (int i = 1; i < NATURE_MAX_BURN_ZONES; i++)
         {
@@ -1853,13 +1975,71 @@ void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStreng
             if (w < minWeight)
             {
                 minWeight = w;
-                replaceIdx = i;
+                slot = i;
             }
         }
-        s_natureBurnZones[replaceIdx] =
-            (Vector4){position.x, position.z, radius, scorchStrength};
     }
+    s_natureBurnZones[slot] = (Vector4){position.x, position.z, radius, strength};
+    s_natureBurnZoneKinds[slot] = k;
+    s_natureBurnZoneAges[slot] = 0.0f;
+    s_natureBurnZoneDurations[slot] = dur;
+    s_natureBurnZoneBaseStrengths[slot] = strength;
     Nature_BumpGrassStateVersion();
+}
+
+void MapProp_UpdateSurfaceStateZones(float dt)
+{
+    if (s_natureBurnZoneCount <= 0 || !(dt > 0.0f) || !isfinite(dt))
+        return;
+    bool changed = false;
+    int dst = 0;
+    for (int i = 0; i < s_natureBurnZoneCount; i++)
+    {
+        const float dur = s_natureBurnZoneDurations[i];
+        if (dur > 0.0f)
+        {
+            s_natureBurnZoneAges[i] += dt;
+            if (s_natureBurnZoneAges[i] >= dur)
+            {
+                changed = true;
+                continue;
+            }
+            const float fadeStart = dur * 0.75f;
+            float env = 1.0f;
+            if (s_natureBurnZoneAges[i] > fadeStart)
+            {
+                const float t = (s_natureBurnZoneAges[i] - fadeStart) / fmaxf(dur - fadeStart, 1e-4f);
+                env = 1.0f - fminf(fmaxf(t, 0.0f), 1.0f);
+            }
+            const float newW = s_natureBurnZoneBaseStrengths[i] * env;
+            if (fabsf(newW - s_natureBurnZones[i].w) > 0.005f)
+            {
+                s_natureBurnZones[i].w = newW;
+                changed = true;
+            }
+        }
+        if (dst != i)
+        {
+            s_natureBurnZones[dst] = s_natureBurnZones[i];
+            s_natureBurnZoneKinds[dst] = s_natureBurnZoneKinds[i];
+            s_natureBurnZoneAges[dst] = s_natureBurnZoneAges[i];
+            s_natureBurnZoneDurations[dst] = s_natureBurnZoneDurations[i];
+            s_natureBurnZoneBaseStrengths[dst] = s_natureBurnZoneBaseStrengths[i];
+        }
+        dst++;
+    }
+    if (dst != s_natureBurnZoneCount)
+    {
+        s_natureBurnZoneCount = dst;
+        changed = true;
+    }
+    if (changed)
+        Nature_BumpGrassStateVersion();
+}
+
+void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStrength)
+{
+    MapProp_AddSurfaceStateZone(position, radius, MAP_SURFACE_SCORCH, scorchStrength, 0.0f);
 }
 
 static void Nature_UploadGrassStateUniforms(Shader shader)
@@ -1878,6 +2058,13 @@ static void Nature_UploadGrassStateUniforms(Shader shader)
         SetShaderValue(shader, locs->grassStateParams, &stateVec, SHADER_UNIFORM_VEC4);
     if (locs->grassBurnZoneCount >= 0)
         SetShaderValue(shader, locs->grassBurnZoneCount, &s_natureBurnZoneCount, SHADER_UNIFORM_INT);
+    if (locs->grassZoneKindMask >= 0)
+    {
+        int kindMask = 0;
+        for (int i = 0; i < s_natureBurnZoneCount && i < NATURE_MAX_BURN_ZONES; i++)
+            kindMask |= ((s_natureBurnZoneKinds[i] & 3) << (i * 2));
+        SetShaderValue(shader, locs->grassZoneKindMask, &kindMask, SHADER_UNIFORM_INT);
+    }
     if (s_natureBurnZoneCount > 0 && locs->grassBurnZones >= 0)
     {
         SetShaderValueV(shader, locs->grassBurnZones, s_natureBurnZones,
@@ -1991,6 +2178,8 @@ static Shader Water_GetShader(void)
         s_waterLocLightDir = GetShaderLocation(s_waterShader, "u_lightDir");
         s_waterLocLightColor = GetShaderLocation(s_waterShader, "u_lightColor");
         s_waterLocAmbientColor = GetShaderLocation(s_waterShader, "u_ambientColor");
+        s_waterLocHazeColor = GetShaderLocation(s_waterShader, "u_hazeColor");
+        s_waterLocNightFactor = GetShaderLocation(s_waterShader, "u_nightFactor");
         s_waterLocViewPos = GetShaderLocation(s_waterShader, "u_viewPos");
         s_waterLocMaxDepth = GetShaderLocation(s_waterShader, "u_maxDepth");
         s_waterLocAbsorption = GetShaderLocation(s_waterShader, "u_absorption");
@@ -2298,7 +2487,7 @@ static inline void Nature_AddQuad4(Mesh *mesh, int *cursor, Vector3 p0, Vector3 
 static Mesh Nature_AllocMesh(int vertexCount)
 {
     Mesh mesh = {0};
-    if (vertexCount <= 0)
+    if (vertexCount <= 0 || (size_t)vertexCount > UINT_MAX / (3u * sizeof(float)))
         return mesh;
     mesh.vertexCount = vertexCount;
     mesh.triangleCount = vertexCount / 3;

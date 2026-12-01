@@ -195,6 +195,7 @@ add_executable(wuxing
     core/uv/surface_flow.c
     core/force_field.c
     core/motion/motion_fields.c
+    core/motion/motion_env_recipe.c
     core/motion/analytic_flow.c
     core/motion/sheet_aerodynamics.c
     core/particles/particle_system.c
@@ -401,6 +402,7 @@ file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders)
 configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_fog.fs COPYONLY)
 configure_file(environment/volumetric/shaders/volumetric_composite.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_composite.fs COPYONLY)
 configure_file(environment/volumetric/shaders/height_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/height_fog.fs COPYONLY)
+configure_file(environment/volumetric/shaders/fog_media_common.glsl ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/fog_media_common.glsl COPYONLY)
 # Backward-compatibility copies for core/volumetric/shaders
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/core/volumetric/shaders)
 configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/core/volumetric/shaders/volumetric_fog.fs COPYONLY)
@@ -418,10 +420,14 @@ configure_file(post_process/shaders/distortion.fs ${CMAKE_CURRENT_BINARY_DIR}/po
 configure_file(post_process/shaders/distortion_mesh.vs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/distortion_mesh.vs COPYONLY)
 configure_file(post_process/shaders/distortion_mesh.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/distortion_mesh.fs COPYONLY)
 configure_file(post_process/shaders/depth_copy.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/depth_copy.fs COPYONLY)
+configure_file(post_process/shaders/depth_copy_camera.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/depth_copy_camera.fs COPYONLY)
+configure_file(post_process/shaders/taa.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/taa.fs COPYONLY)
 configure_file(post_process/shaders/exposure.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/exposure.fs COPYONLY)
 configure_file(post_process/shaders/bg_luma.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/bg_luma.fs COPYONLY)
 configure_file(post_process/shaders/gtao.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/gtao.fs COPYONLY)
 configure_file(post_process/shaders/gtao_denoise.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/gtao_denoise.fs COPYONLY)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common)
+configure_file(core/shaders/common/soft_particle.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/soft_particle.glsl COPYONLY)
 
 # Backward-compatibility copies for core/shaders (and external visual tests)
 configure_file(core/shaders/bloom_bright.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/bloom_bright.fs COPYONLY)

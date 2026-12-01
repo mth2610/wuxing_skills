@@ -28,8 +28,8 @@ void MetaballFX_Init(int width, int height) {
   // (đặc trưng của kỹ thuật metaball, không phải nhược điểm).
   int w = width / 2;
   int h = height / 2;
-  maskTex = LoadRenderTexture(w, h);
-  blurTex = LoadRenderTexture(w, h);
+  maskTex = SceneTargets_CreatePostColorTarget(w, h, false);
+  blurTex = SceneTargets_CreatePostColorTarget(w, h, false);
 
   SetTextureFilter(maskTex.texture, TEXTURE_FILTER_BILINEAR);
   SetTextureWrap(maskTex.texture, TEXTURE_WRAP_CLAMP);

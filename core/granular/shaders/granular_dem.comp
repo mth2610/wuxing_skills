@@ -43,6 +43,7 @@ uniform float u_cellSize;
 uniform vec3 u_receiverPoint;
 uniform vec3 u_receiverNormal;
 uniform vec3 u_gridOrigin;
+uniform vec3 u_bgWindVel;
 uniform int u_waveCount;
 
 // Material DEM parameters
@@ -543,7 +544,7 @@ void main() {
             extAcc += waveAcc;
         }
 
-        motionAdvanceStep(pos, vel, mBody, vec3(0.0), extAcc, 0.0, u_time, u_dt, u_motionTimeOffset);
+        motionAdvanceStep(pos, vel, mBody, u_bgWindVel, extAcc, 0.0, u_time, u_dt, u_motionTimeOffset);
         g.position_radius.xyz = pos;
         g.velocity_life.xyz = vel;
         motionBodies[id] = mBody;

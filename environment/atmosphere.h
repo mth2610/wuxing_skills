@@ -49,6 +49,7 @@ AtmosphereMode Atmosphere_GetMode(void);
 
 void Atmosphere_Update(float dt, Camera3D camera);
 void Atmosphere_Draw(Camera3D camera);
+void Atmosphere_Reset(void);
 void Atmosphere_Unload(void);
 
 #endif // ATMOSPHERE_H

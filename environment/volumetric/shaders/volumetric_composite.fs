@@ -19,7 +19,7 @@ float DepthWeight(float a,float b) {
     return 1.0-smoothstep(0.0,max(u_depthThreshold,0.001),abs(a-b));
 }
 void main() {
-    float depth=texture(u_fullResDepthTex,fragTexCoord).r;
+    float depth=textureLod(u_fullResDepthTex,fragTexCoord,0.0).r;
     ivec2 size=textureSize(texture0,0);
     vec2 pos=fragTexCoord*vec2(size)-0.5;
     ivec2 base=ivec2(floor(pos));
@@ -30,7 +30,7 @@ void main() {
         ivec2 q=clamp(base+ivec2(x,y),ivec2(0),size-1);
         vec2 uv=(vec2(q)+0.5)*u_lowResTexel;
         float spatial=(x==0?1.0-f.x:f.x)*(y==0?1.0-f.y:f.y);
-        float w=spatial*DepthWeight(depth,texture(u_fullResDepthTex,uv).r);
+        float w=spatial*DepthWeight(depth,textureLod(u_fullResDepthTex,uv,0.0).r);
         if (w>0.0) {
             sum+=texelFetch(texture0,q,0)*w;
             total+=w;

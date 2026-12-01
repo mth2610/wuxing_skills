@@ -2,6 +2,8 @@
 #include "character/modular_character.h"
 #include "core/resource_manager.h"
 #include "core/surface_material.h"
+#include "core/time_fx.h"
+#include "core/motion/motion_fields.h"
 #include "environment/wind/wind_system.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -1143,9 +1145,51 @@ void ModularInstance_Init(ModularInstance *inst, ModularTier tier)
     inst->active = true;
 }
 
+typedef struct {
+    float time;
+    float dt;
+    bool  hasMotion;
+} ModularClothWindCtx;
+
 static Vector3 ModularInstance_SampleWind(Vector3 worldPos, void *userData)
 {
-    return Wind_EvaluateVelocity(worldPos, *(const float *)userData);
+    const ModularClothWindCtx *ctx = (const ModularClothWindCtx *)userData;
+    const float t = ctx ? ctx->time : 0.0f;
+    if (!ctx || !ctx->hasMotion)
+        return Wind_EvaluateVelocity(worldPos, t);
+
+    Vector3 bgWind = Wind_EvaluateBackgroundVelocity(worldPos, t);
+    BodyPhysicalProperties clothBody = {.massKg = 0.35f, .immersionFraction = 1.0f};
+    MediumProperties medium = {.densityKgM3 = 1.225f, .velocityMps = bgWind};
+    ReceiverConstraints constraints = {.mode = RECEIVER_FREE, .permittedAxes = {1, 1, 1}};
+    FieldSample sample = {0};
+    MotionFields_SampleBody(worldPos, (Vector3){0}, &clothBody, &medium, &constraints,
+                            ctx->dt, MOTION_RECEIVER_CLOTH | MOTION_RECEIVER_FOLIAGE, NULL, &sample);
+
+    Vector3 vel = (sample.mediumIsAbsolute && sample.mediumWeight > 0.0f &&
+                   isfinite(sample.mediumVelocityMps.x) && isfinite(sample.mediumVelocityMps.y) && isfinite(sample.mediumVelocityMps.z))
+                      ? sample.mediumVelocityMps
+                      : bgWind;
+    Vector3 forcePush = {
+        sample.accelerationMps2.x + sample.forceNewtons.x * 0.65f,
+        sample.accelerationMps2.y + sample.forceNewtons.y * 0.65f,
+        sample.accelerationMps2.z + sample.forceNewtons.z * 0.65f
+    };
+    if (isfinite(forcePush.x) && isfinite(forcePush.y) && isfinite(forcePush.z))
+    {
+        vel.x += forcePush.x * 0.25f;
+        vel.y += forcePush.y * 0.25f;
+        vel.z += forcePush.z * 0.25f;
+    }
+    float spdSq = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z;
+    if (spdSq > 22.0f * 22.0f)
+    {
+        float inv = 22.0f / sqrtf(spdSq);
+        vel.x *= inv;
+        vel.y *= inv;
+        vel.z *= inv;
+    }
+    return vel;
 }
 
 static int RegisterSlotClothIfActive(ModularInstance *inst, ModularSlot slot, int *garmentCount)
@@ -1314,10 +1358,16 @@ void ModularInstance_UpdateCloth(ModularInstance *inst, float dt)
     inst->lastClothStepTime = now;
 
     float safeScale = (inst->scale > 0.0001f) ? inst->scale : 1.0f;
-    float windClock = (float)now;
+    float elapsed = (float)TimeFX_Elapsed();
+    Vector3 mLo = {0}, mHi = {0};
+    ModularClothWindCtx windCtx = {
+        .time = (elapsed > 0.0f && isfinite(elapsed)) ? elapsed : (float)now,
+        .dt = dt,
+        .hasMotion = MotionFields_GetAnchoredBounds(MOTION_RECEIVER_CLOTH | MOTION_RECEIVER_FOLIAGE, &mLo, &mHi)
+    };
 
     SpringBone_UpdateWithWind(&inst->springBones, &inst->animState, inst->position, inst->yaw,
-                              safeScale, dt, ModularInstance_SampleWind, &windClock);
+                              safeScale, dt, ModularInstance_SampleWind, &windCtx);
 }
 
 // -----------------------------------------------------------------------------

@@ -23,6 +23,8 @@
 #include "environment/volumetric/volumetric_fog.h"
 #include "environment/wind/wind_system.h"
 #include "core/motion/motion_fields.h"
+#include "core/motion/motion_env_recipe.h"
+#include "maps/toolkit/map_props.h"
 #include "sandbox/skill_debugger.h"
 #include "skills/skill_manager.h"
 #include "core/trails/trail_system.h"
@@ -224,6 +226,91 @@ static void PrewarmWardrobePipeline(const Mesh *mesh, Shader shader, bool socket
 }
 #endif
 
+static void Main_OnBeforeMapSwitch(void) {
+    MotionFields_Reset();
+    MotionFrame_Reset();
+    WindZone_Clear();
+    GranularSim_ClearMapBed();
+    GranularSim_Reset();
+    SceneTargets_InvalidateViewHistory();
+    TAA_InvalidateHistory();
+}
+
+static int Main_RecipeSpawnFogVolume(Vector3 pos, float radius, float height, Color color,
+                                     float density, float lifetimeSec, Vector3 driftVel,
+                                     int advectMode, float advectStrength,
+                                     Color emissionColor, float emissionStrength) {
+    (void)height;
+    (void)driftVel;
+    int id = FogVolume_SpawnTransient(pos, radius, color, density, lifetimeSec);
+    if (id <= 0) return 0;
+    FogVolume_SetFlags(id, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
+    if (advectMode > 0 && advectStrength > 0.0f) {
+        FogVolumeAdvection adv = {
+            .mode = (FogAdvectionMode)advectMode,
+            .speed = 2.2f,
+            .noiseScale = 0.35f,
+            .strength = advectStrength,
+            .axis = {0.0f, 1.0f, 0.0f}
+        };
+        FogVolume_SetAdvection(id, &adv);
+    }
+    if (emissionStrength > 0.0f) {
+        FogVolumeOptics opt = {
+            .scatteringAlbedo = 0.85f,
+            .absorptionScale = 0.15f,
+            .emissionColor = {emissionColor.r / 255.0f, emissionColor.g / 255.0f, emissionColor.b / 255.0f},
+            .emissionIntensity = emissionStrength,
+            .phaseG = 0.45f,
+            .emissionProfile = FOG_EMIT_RADIAL,
+            .lifetimeFadeEmission = true
+        };
+        FogVolume_SetOptics(id, &opt);
+    }
+    return id;
+}
+
+static void Main_RecipeDestroyFogVolume(int id) {
+    FogVolume_Destroy(id);
+}
+
+static int Main_RecipeSpawnFogCarver(int shape, Vector3 start, Vector3 end, float radius,
+                                     float strength, float rimBoost, float durationSec) {
+    FogCarverDesc d = {0};
+    d.shape = (FogCarverShape)shape;
+    d.start = start;
+    d.end = end;
+    d.radius = radius;
+    d.strength = strength;
+    d.softness = 0.40f;
+    d.rimCompression = rimBoost;
+    d.rimWidth = 0.55f;
+    d.duration = durationSec;
+    d.attackSec = 0.08f;
+    d.fadeSec = 0.30f;
+    return FogCarver_Create(&d);
+}
+
+static void Main_RecipeDestroyFogCarver(int id) {
+    FogCarver_Destroy(id);
+}
+
+static void Main_RecipeAddSurfaceStateZone(Vector3 pos, float radius, int kind,
+                                           float strength, float durationSec) {
+    MapProp_AddSurfaceStateZone(pos, radius, (MapSurfaceStateKind)kind, strength, durationSec);
+}
+
+static void Main_RegisterMotionRecipeHooks(void) {
+    MotionRecipeEnvHooks hooks = {
+        .spawnFogVolume = Main_RecipeSpawnFogVolume,
+        .destroyFogVolume = Main_RecipeDestroyFogVolume,
+        .spawnFogCarver = Main_RecipeSpawnFogCarver,
+        .destroyFogCarver = Main_RecipeDestroyFogCarver,
+        .addSurfaceStateZone = Main_RecipeAddSurfaceStateZone
+    };
+    MotionRecipe_SetEnvHooks(&hooks);
+}
+
 static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
   rlDrawRenderBatchActive();
   rlMatrixMode(RL_PROJECTION);
@@ -275,9 +362,11 @@ static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
   rlMultMatrixf(MatrixToFloat(matView));
   if (publishDepth) {
     // Build from the exact frustum arguments, before any backend clip remap.
+    Matrix vp = MatrixMultiply(matView, depthProjection);
     SceneDepthCamera dc = { .camera = camera,
-      .inverseViewProjection = MatrixInvert(MatrixMultiply(matView, depthProjection)),
-      .nearPlane = nearPlane, .farPlane = farPlane };
+      .inverseViewProjection = MatrixInvert(vp),
+      .nearPlane = nearPlane, .farPlane = farPlane,
+      .viewProjection = vp, .hasViewProjection = true };
     if (!SceneTargets_SetDepthCamera(&dc)) SceneTargets_InvalidateDepthHistory();
   }
   rlEnableDepthTest();
@@ -653,7 +742,7 @@ int main(int argc, char **argv) {
   // assets under assets/audio/). Headless autotest/render modes skip it.
   if (!headlessMode) Audio_Init();
 
-  rlSetClipPlanes(0.001f, 150.0f);
+  rlSetClipPlanes(1.0f, 1000.0f);
 
 #ifndef PLATFORM_ANDROID
   // Tự động sinh các texture cơ bản nếu thiếu trong thư mục assets/textures
@@ -862,6 +951,8 @@ int main(int argc, char **argv) {
       }
     }
   }
+  MapManager_SetBeforeSwitchCallback(Main_OnBeforeMapSwitch);
+  Main_RegisterMotionRecipeHooks();
   MapManager_Init();
   // MapManager V4 owns the static/base-height provider; do not replace it with a displaced mesh sampler.
   Combat_Init();
@@ -1064,8 +1155,10 @@ int main(int argc, char **argv) {
 #if !defined(PERFORMANCE_CAPTURE)
     if (!headlessMode) {
       int targetFPS = 0;
-      if (currentScreen == SCREEN_MAIN_MENU || currentScreen == SCREEN_LOBBY)
+      if (currentScreen == SCREEN_MAIN_MENU || currentScreen == SCREEN_LOBBY) {
           targetFPS = 30;
+          TAA_ReleaseTargets();
+      }
       else if (currentScreen == SCREEN_GAME && !benchmarkGameplay)
           targetFPS = GameScreen_GetTargetFPS();
       static int previousTargetFPS = -1;
@@ -1148,10 +1241,7 @@ int main(int argc, char **argv) {
         s_lastScaledQuality = resolvedQuality;
         RenderScale_SetScale(QualityToRenderScale(resolvedQuality));
     }
-    TimeFX_SetRawDelta(rawDt);
     ModularSystem_BeginFrame(++renderFrameSerial, rawDt);
-    float dt = headlessFixedStep ? rawDt : TimeFX_Apply(rawDt);
-    g_totalElapsed += dt;
 
     // Android EGL present diagnostic (WUXING_PRESENT_TEST=1): bypasses ALL game
     // rendering and draws only a solid color + shapes. RESOLVED 14/07/2026:
@@ -1170,6 +1260,8 @@ int main(int argc, char **argv) {
 
     // -------------------------------------------------------------------------
     // TIME CONTROL FOR DEBUGGING / SCREENSHOTTING
+    // Resolved BEFORE TimeFX_SetStep so pause/slow-mo/hitstop/debugger freeze
+    // govern TimeFX_Elapsed(), g_totalElapsed, and all simulation phases consistently.
     // -------------------------------------------------------------------------
     if (!renderVFXMode) {
         if (IsKeyPressed(KEY_V)) g_gamePaused = !g_gamePaused;
@@ -1217,21 +1309,28 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (!renderVFXMode) SkillDebugger_CheckInput();
+
+    float unscaledSimDt = rawDt;
+    float dt = TimeFX_Apply(rawDt);
     if (g_gamePaused) {
         if (g_stepNextFrame) {
+            unscaledSimDt = 1.0f / 60.0f;
             dt = 1.0f / 60.0f; // Force exactly 1 frame of time
             g_stepNextFrame = false;
         } else {
+            unscaledSimDt = 0.0f;
             dt = 0.0f;
         }
     } else if (g_slowMotion) {
         dt *= 0.1f; // Slow motion 10% speed
     }
-    
-    if (!renderVFXMode) SkillDebugger_CheckInput();
     if (g_isDebuggerCapturing) {
+        unscaledSimDt = 0.0f;
         dt = 0.0f; // Freeze time during automated screenshot capture
     }
+    TimeFX_SetStep(rawDt, unscaledSimDt, dt);
+    g_totalElapsed += dt;
 
     // Combat event frame boundary: last frame's clash events stay peekable
     // through this frame's skill updates, then get cleared here.
@@ -1401,7 +1500,7 @@ int main(int argc, char **argv) {
         if (uiState.requestedBackToMenu) currentScreen = SCREEN_MAIN_MENU;
 
         UpdateSandbox(&player, &enemy, dt, &uiState, &mouseTarget3D);
-        CameraFX_Update(&camera, dt);
+        CameraFX_Update(&camera, unscaledSimDt);
     } else if (currentScreen == SCREEN_VFX_TESTER) {
         if (benchmarkSeconds > 0.0 && renderVFXMode && renderVFXIndex >= 0 &&
             !captureGuide && !captureNeutralSmoke && renderVFXFrame > 0 && renderVFXFrame % 240 == 0) {
@@ -1759,7 +1858,7 @@ int main(int argc, char **argv) {
         if (VFXTest_UpdateAndHandleInput(player.position, mouseTarget3D, testAtlasTex, globalParticleTex)) {
             currentScreen = SCREEN_MAIN_MENU;
         }
-        if (!renderVFXMode) CameraFX_Update(&camera, dt);
+        if (!renderVFXMode) CameraFX_Update(&camera, unscaledSimDt);
     } else if (currentScreen == SCREEN_GAME) {
         // Pump network BEFORE GameScreen_Update so arriving snapshots, hero ID
         // assignment, and 60 FPS remote interpolation are up-to-date before
@@ -1844,7 +1943,7 @@ int main(int argc, char **argv) {
             player.position = (Vector3){ -11.0f, 0.0f, 4.4f }; // sandbox home
             Entity_SetPosition(player.agentId, player.position);
         }
-        CameraFX_Update(&camera, dt);
+        CameraFX_Update(&camera, unscaledSimDt);
     }
 
     // Boss AI then Đấu Pháp resolve — boss casts submit through skills into
@@ -1973,8 +2072,9 @@ int main(int argc, char **argv) {
 #endif
     if (benchmarkVisible) profileAcquireSeconds = GetTime() - profileAcquireSeconds;
 
-    // Map switches may originate in main.c or inside GameScreen_Update. Keep a
-    // local terrain tile around gameplay without coupling MapManager to wind.
+    // =========================================================================
+    // SIMULATION PHASE 1 — Producers & Choreography (spawn/mutate fields & wind)
+    // =========================================================================
     if (benchmarkVisible) updateTime[0] = GetTime();
     WindRefreshTerrainGrid(player.position, false);
 
@@ -1984,28 +2084,21 @@ int main(int argc, char **argv) {
     UpdateSkillManager(dt, enemy.position, 0.35f);
     DamageVolume_Update(dt);
     if (benchmarkVisible) updateTime[3] = GetTime();
-    VFX_Compose_Update(dt);
+    VFX_Compose_UpdateProducers(dt);
     EmitterSystem_Update(dt);
     StatusVFX_Update(dt);
     Afterimage_Update(dt);
     VFXModel_Update(dt);
-    if (benchmarkVisible) updateTime[4] = GetTime();
-    LiquidImpact_Update(dt);
-    ParticleManager_Update(dt);
-    GranularSim_Update(dt);
-    Net_PumpSubFrame();
-    if (benchmarkVisible) updateTime[5] = GetTime();
-    GasSystem_Update(dt);
-    if (benchmarkVisible) updateTime[6] = GetTime();
-    UpdateTrailSystem(dt);
-    VFXLight_Update(dt);
-    // Đợt E1a — decay any live radial burst and project its focal point.
-    // Must use the SAME camera the scene is rendered with, and must run
-    // before PostFX_Draw.
-    PostFX_UpdateTransient(camera, dt);
-    VFXLight_DebugTestLight(player.position);   // tuning.cfg → vfx_light_test = 1
-    DecalSystem_Update(dt);
-    ScreenDistort_Update(dt);
+
+    // =========================================================================
+    // SIMULATION PHASE 2 — Field & Environment Clock Advance + Snapshot Publish
+    // MotionFields advances ONCE here (after all producers, before all consumers).
+    // Wind_Update runs BEFORE consumers so particles, trails, grass, fog & motes
+    // observe current-frame vorticles, guiding gusts, and turbulence envelopes.
+    // =========================================================================
+    MotionFields_Update(dt);
+    MotionFields_RefreshFrames();
+    Wind_Update(dt);
     Environment_Update(dt);
 
     // WUXING_VFX_DAYLIGHT=1 keeps the map and floods it with light instead of
@@ -2029,11 +2122,30 @@ int main(int argc, char **argv) {
         Environment_SetAmbientColor((Color){205, 214, 230, 255});
     }
 
+    // =========================================================================
+    // SIMULATION PHASE 3 — Physics & VFX Consumers (consistent [t-dt, t] window)
+    // =========================================================================
+    if (benchmarkVisible) updateTime[4] = GetTime();
+    VFX_Compose_UpdateConsumers(dt);
+    LiquidImpact_Update(dt);
+    ParticleManager_Update(dt);
+    GranularSim_Update(dt);
+    Net_PumpSubFrame();
+    if (benchmarkVisible) updateTime[5] = GetTime();
+    GasSystem_Update(dt);
+    if (benchmarkVisible) updateTime[6] = GetTime();
+    UpdateTrailSystem(dt);
+    VFXLight_Update(dt);
+    // Đợt E1a — decay any live radial burst and project its focal point.
+    // Must use the SAME camera the scene is rendered with, and must run
+    // before PostFX_Draw.
+    PostFX_UpdateTransient(camera, unscaledSimDt);
+    VFXLight_DebugTestLight(player.position);   // tuning.cfg → vfx_light_test = 1
+    DecalSystem_Update(dt);
+    ScreenDistort_Update(dt);
+
     if (benchmarkVisible) updateTime[7] = GetTime();
     MapManager_Update(dt);
-    Wind_Update(dt);               // Ghost of Tsushima: Tick Vorticles decay
-    // Motion age is owned by the existing simulation scheduler (not main).
-    // Do not advance MotionFields a second time. Only opt-in fog receivers tick here.
     FogVolume_UpdateMotion(dt);
     Atmosphere_Update(dt, camera); // G3 — drift dust motes
 
@@ -2322,26 +2434,26 @@ int main(int argc, char **argv) {
     VFX_Compose_SubmitScreenSpaceVFX();
 
     // Glass shields refract the COMPLETE scene (characters, trails, atmosphere
-    // all drawn by now). Copy it at 2D time while renderTex is still only a
-    // source — the copy must not happen inside the 3D pass (landmine #15) —
-    // then draw the shields in a dedicated world-space pass in copy-then-draw
-    // order.
-    SceneTargets_SnapshotScene();
-    MyBeginMode3D(camera, false);
-    /* Scene FBO + VIEWPORT. EndTextureMode (inside SceneTargets_End) restored the
-       window viewport, so without this the whole refraction layer projects 1/scale
-       too large and shifted off the cast point at any render scale < 1.0. */
-    SceneTargets_BeginWorldRefraction();
-    VFX_ShieldShell_DrawRefraction(camera);
-    VFX_Compose_DrawRefraction(camera);
-    VFXTest_DrawRefraction(camera);
-    if (LiquidMetaball3D_HasBlobs()) {
-        LiquidMetaball3D_Draw(camera, NULL, 0.0f);
+    // all drawn by now). Only open this extra 3D pass when a refractive
+    // consumer actually requested a snapshot or has active 3D metaball blobs.
+    if (SceneTargets_HasSceneSnapshotRequest() || LiquidMetaball3D_HasBlobs()) {
+        SceneTargets_SnapshotScene();
+        MyBeginMode3D(camera, false);
+        /* Scene FBO + VIEWPORT. EndTextureMode (inside SceneTargets_End) restored the
+           window viewport, so without this the whole refraction layer projects 1/scale
+           too large and shifted off the cast point at any render scale < 1.0. */
+        SceneTargets_BeginWorldRefraction();
+        VFX_ShieldShell_DrawRefraction(camera);
+        VFX_Compose_DrawRefraction(camera);
+        VFXTest_DrawRefraction(camera);
+        if (LiquidMetaball3D_HasBlobs()) {
+            LiquidMetaball3D_Draw(camera, NULL, 0.0f);
+        }
+        MyEndMode3D();
+        /* Back to the window viewport: the 2D composites below draw with the window
+           ortho that EndTextureMode restored and expect it to map the full screen. */
+        SceneTargets_EndWorldRefraction();
     }
-    MyEndMode3D();
-    /* Back to the window viewport: the 2D composites below draw with the window
-       ortho that EndTextureMode restored and expect it to map the full screen. */
-    SceneTargets_EndWorldRefraction();
     if (benchmarkVisible) profileScreenVfxSeconds = GetTime();
     CompositeScreenSpaceVFX(camera);
     if (benchmarkVisible) profileScreenVfxSeconds = GetTime() - profileScreenVfxSeconds;
@@ -2360,12 +2472,13 @@ int main(int argc, char **argv) {
      * target: it has to sit inside the post chain to be worth anything (it
      * exists to answer "is the banding the effect or the pipeline"), and there
      * is nowhere to put it on the direct path. */
+    const bool hasVisibleDistort = ScreenDistort_HasVisibleSources(camera);
+    if (hasVisibleDistort) TAA_InvalidateHistory();
     const bool needsDistortCopy =
-        ScreenDistort_HasVisibleSources(camera) || GradientProbe_IsActive();
+        hasVisibleDistort || GradientProbe_IsActive();
     if (needsDistortCopy)
     {
         PostFX_Begin();
-        ClearBackground(BLACK);
         ScreenDistort_Draw(camera);
         /* Gradient probe (phím G / WUXING_GRADIENT_PROBE=1). Phải nằm TRONG đây: đích
          * là target HDR mà VFX ghi vào, nên nó ăn nguyên chuỗi bloom -> tone map ->
@@ -2401,10 +2514,11 @@ int main(int argc, char **argv) {
         }
     }
 
-    ClearBackground(BLACK);
     /* AUTO EXPOSURE (§7.5) — 2D time, so BeginTextureMode is legal, and before
        the composite that consumes it. Metered from the pre-VFX background, so a
-       spell cannot drive the exposure applied to itself. */
+       spell cannot drive the exposure applied to itself.
+       Stray swapchain ClearBackground(BLACK) removed: PostFX_Draw overwrites
+       100% of swapchain pixels with blending disabled. */
     SceneTargets_UpdateExposure(dt, 0.18f, 0.10f, 2.5f, 0.8f);
     if (benchmarkVisible) profileTime[8] = GetTime();
     PASS_MARK("exposure");
@@ -2564,7 +2678,7 @@ int main(int argc, char **argv) {
      * forces the controller on there, which is how the ladder and the resize
      * path are tested without a window. */
     if (!headlessFixedStep || RenderScale_AdaptiveForced())
-        RenderScale_Frame(submitMs, GetFrameTime(), GetRenderWidth(), GetRenderHeight());
+        RenderScale_Frame(submitMs, GetFrameTime() * 1000.0f, GetRenderWidth(), GetRenderHeight());
     bool benchmarkDurationComplete = false;
     if (benchmarkVisible) {
         profileTime[11] = GetTime();
@@ -2682,6 +2796,7 @@ int main(int argc, char **argv) {
   DecalSystem_Unload();
   ScreenDistort_Unload();
   GasSystem_Unload();
+  PostFX_Unload();
   SceneTargets_Unload();
   LiquidSurface_Unload();
   LiquidMetaball3D_Unload();

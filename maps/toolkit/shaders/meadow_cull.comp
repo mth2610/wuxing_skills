@@ -26,6 +26,85 @@ uniform vec4  u_frustumPlanes[6];
 shared uint s_lodCounts[3];
 shared uint s_lodBase[3];
 
+// Deterministic rank: preserve the legacy hash and IGN distribution.
+float TuftRank(vec2 root)
+{
+    uint hx = floatBitsToUint(root.x);
+    uint hz = floatBitsToUint(root.y);
+    uint h = (hx * 0x8da6b343u) ^ (hz * 0xd8163841u);
+    h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
+    float hashRank = float(h & 0x00ffffffu) * (1.0 / 16777216.0);
+    float ign = fract(52.9829189 * fract(0.06711056 * root.x + 0.00583715 * root.y));
+    return fract(hashRank * 0.65 + ign * 0.35);
+}
+
+// Match the C smoothstep guard for degenerate blend ranges; avoid undefined
+// GLSL smoothstep(edge0, edge1, x) when the two edges coincide.
+float LodWeight(float center, float halfWidth, float dist)
+{
+    float lo = center - halfWidth;
+    float hi = center + halfWidth;
+    if (!(hi - lo > 1e-5)) return dist >= hi ? 1.0 : 0.0;
+    if (dist <= lo) return 0.0;
+    if (dist >= hi) return 1.0;
+    return smoothstep(lo, hi, dist);
+}
+
+int ClassifyTuft(vec4 t)
+{
+    vec3 d = t.xyz - u_lodCam;
+    vec3 hd = vec3(d.x, d.y * 0.35, d.z);
+    float rawDistSq = dot(hd, hd);
+    bool hasFade = u_drawDistSq > 0.0;
+
+    // Preserve the conservative pre-reject and the six-plane sphere test.
+    if (hasFade && rawDistSq * 0.7396 > u_drawDistSq) return -1;
+    float negR = -t.w;
+    for (int p = 0; p < 6; p++) {
+        if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < negR)
+            return -1;
+    }
+
+    bool hasLod = u_lodBands.y > 0.0;
+    if (!hasFade && !hasLod) return 0;
+
+    // Keep the original floating-point distance expression (and world-space warp).
+    vec2 wp = t.xz + u_worldOffset.xz;
+    float macroNoise = sin(wp.x * 0.085 + wp.y * 0.062) * 0.55 +
+                       cos(wp.y * 0.125 - wp.x * 0.071 + 1.4) * 0.45;
+    float dist = max(0.0, sqrt(rawDistSq) * (1.0 + macroNoise * 0.14));
+    float distSq = dist * dist;
+    if (hasFade && distSq > u_drawDistSq) return -1;
+
+    float rank = -1.0; // computed lazily only in a stochastic transition
+    if (hasFade) {
+        float fadeStartSq = (u_fadeStartSq > 0.0) ? u_fadeStartSq : (u_drawDistSq * 0.4624);
+        if (distSq > fadeStartSq) {
+            float thinT = clamp((distSq - fadeStartSq) / max(u_drawDistSq - fadeStartSq, 1.0), 0.0, 1.0);
+            float u = 1.0 - thinT;
+            float keepProb = u * (1.0 - thinT * (0.22549634 + thinT * (-0.08436726 + thinT * 0.29590574)));
+            rank = TuftRank(t.xz);
+            if (rank > keepProb) return -1;
+        }
+    }
+    if (!hasLod) return 0;
+
+    // Interior of each LOD band needs no rank. Keep far-before-mid ordering
+    // even when blend ranges overlap. Rank is always in [0,1).
+    float farWeight = LodWeight(u_lodBands.y, u_lodBands.w, dist);
+    if (farWeight >= 1.0) return 2;
+    if (farWeight > 0.0) {
+        if (rank < 0.0) rank = TuftRank(t.xz);
+        if (rank < farWeight) return 2;
+    }
+    if (u_lodBands.x <= 0.0) return 0;
+    float midWeight = LodWeight(u_lodBands.x, u_lodBands.z, dist);
+    if (midWeight >= 1.0) return 1;
+    if (midWeight <= 0.0) return 0;
+    if (rank < 0.0) rank = TuftRank(t.xz);
+    return rank < midWeight ? 1 : 0;
+}
+
 void main()
 {
     uint lid = gl_LocalInvocationID.x;
@@ -35,83 +114,16 @@ void main()
     }
     barrier();
 
+    uint id = gl_GlobalInvocationID.x;
     int lod = -1;
     uint localSlot = 0u;
-    uint id = gl_GlobalInvocationID.x;
-
-    if (int(id) < u_tuftCount) {
-        vec4 t = b_tufts[id];
-        vec3 d = t.xyz - u_lodCam;
-        vec3 hd = vec3(d.x, d.y * 0.35, d.z);
-        float rawDistSq = dot(hd, hd);
-
-        // Conservative pre-reject before frustum/trig: macroScale >= 0.86 => macroScale^2 >= 0.7396
-        bool inRange = !(u_drawDistSq > 0.0 && (rawDistSq * 0.7396 > u_drawDistSq));
-
-        // 6-plane frustum test before trig/hash/pow eliminates ~70% of off-screen tufts early
-        if (inRange) {
-            float negR = -t.w;
-            for (int p = 0; p < 6; p++) {
-                if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < negR) {
-                    inRange = false;
-                    break;
-                }
-            }
-        }
-
-        if (inRange) {
-            float rawDist = sqrt(rawDistSq);
-            vec2 wp = t.xz + u_worldOffset.xz;
-            float macroNoise = sin(wp.x * 0.085 + wp.y * 0.062) * 0.55 +
-                               cos(wp.y * 0.125 - wp.x * 0.071 + 1.4) * 0.45;
-            float dist = max(0.0, rawDist * (1.0 + macroNoise * 0.14));
-            float distSq = dist * dist;
-
-            uint hx = floatBitsToUint(t.x);
-            uint hz = floatBitsToUint(t.z);
-            uint h = (hx * 0x8da6b343u) ^ (hz * 0xd8163841u);
-            h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
-            float hashRank = float(h & 0x00ffffffu) * (1.0 / 16777216.0);
-            float ign = fract(52.9829189 * fract(0.06711056 * t.x + 0.00583715 * t.z));
-            float rank = fract(hashRank * 0.65 + ign * 0.35);
-
-            bool keep = true;
-            if (u_drawDistSq > 0.0) {
-                if (distSq > u_drawDistSq) {
-                    keep = false;
-                } else {
-                    float fadeStartSq = (u_fadeStartSq > 0.0) ? u_fadeStartSq : (u_drawDistSq * 0.4624);
-                    if (distSq > fadeStartSq) {
-                        float thinT = clamp((distSq - fadeStartSq) / max(u_drawDistSq - fadeStartSq, 1.0), 0.0, 1.0);
-                        // Exact-endpoint degree-4 polynomial for (1 - thinT)^1.20 (max err < 0.003, zero pow())
-                        float u = 1.0 - thinT;
-                        float keepProb = u * (1.0 - thinT * (0.22549634 + thinT * (-0.08436726 + thinT * 0.29590574)));
-                        if (rank > keepProb)
-                            keep = false;
-                    }
-                }
-            }
-
-            if (keep) {
-                // u_lodBands = (midDist, lodDist, nearBlend, farBlend)
-                lod = 0;
-                if (u_lodBands.y > 0.0) {
-                    float farWeight = smoothstep(u_lodBands.y - u_lodBands.w,
-                                                 u_lodBands.y + u_lodBands.w, dist);
-                    if (rank < farWeight) {
-                        lod = 2;
-                    } else if (u_lodBands.x > 0.0) {
-                        float midWeight = smoothstep(u_lodBands.x - u_lodBands.z,
-                                                     u_lodBands.x + u_lodBands.z, dist);
-                        lod = (rank < midWeight) ? 1 : 0;
-                    }
-                }
-                localSlot = atomicAdd(s_lodCounts[lod], 1u);
-            }
-        }
+    if (u_tuftCount > 0 && id < uint(u_tuftCount)) {
+        lod = ClassifyTuft(b_tufts[id]);
+        if (lod >= 0) localSlot = atomicAdd(s_lodCounts[lod], 1u);
     }
 
-    // All threads reach barrier() uniformly; coalesce up to 64 global atomics into <= 3 per workgroup
+    // Preserve the existing workgroup aggregation: at most three global
+    // atomics per 64 tufts. No lane may skip either barrier.
     barrier();
     if (lid < 3u && s_lodCounts[lid] > 0u) {
         s_lodBase[lid] = atomicAdd(b_cmds[lid * 5u + 1u], s_lodCounts[lid]);

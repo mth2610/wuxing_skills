@@ -152,16 +152,27 @@ vec3 WaterSpecularBRDF(vec3 N, vec3 V, vec3 L, float roughness, vec3 f0) {
     return min(D * vis * F, vec3(8.0));
 }
 
+bool SampleSceneDistance(vec2 uv, out float outDistance) {
+    float d = textureLod(u_sceneDepthTex, uv, 0.0).r;
+    if (u_hasSceneDepth == 2) {
+        if (!(d > 0.0) || d >= 990.0) return false;
+        outDistance = d;
+        return true;
+    }
+    if (d >= 0.99999) return false;
+    outDistance = ViewDistance(d);
+    return true;
+}
+
 /* Returns 0 = foreground occluder (reject offset completely), 1 = depth-layer edge
  * (pull back gently), 2 = clean background match. */
 int ClassifyRefractSample(vec2 uv, float baseSceneDistance, float fluidDistance) {
     if (u_hasSceneDepth == 0) return 2;
-    float sceneDepth = textureLod(u_sceneDepthTex, uv, 0.0).r;
     bool baseHasGeometry = baseSceneDistance < 1e19;
-    bool sampleHasGeometry = sceneDepth < 0.99999;
+    float sampleDistance = 1e20;
+    bool sampleHasGeometry = SampleSceneDistance(uv, sampleDistance);
     if (baseHasGeometry != sampleHasGeometry) return 1;
     if (!sampleHasGeometry) return 2;
-    float sampleDistance = ViewDistance(sceneDepth);
     if (sampleDistance <= fluidDistance + 0.002) return 0;
     float layerTolerance = max(0.060, baseSceneDistance * 0.018);
     return (abs(sampleDistance - baseSceneDistance) <= layerTolerance) ? 2 : 1;
@@ -180,9 +191,8 @@ vec4 TraceSSR(vec3 rayOrigin, vec3 rayDir) {
         vec2 sampleUV = clip.xy / clip.w * 0.5 + 0.5;
         if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0) break;
 
-        float sceneDepth = textureLod(u_sceneDepthTex, sampleUV, 0.0).r;
-        if (sceneDepth < 0.99999) {
-            float sceneDist = ViewDistance(sceneDepth);
+        float sceneDist = 1e20;
+        if (SampleSceneDistance(sampleUV, sceneDist)) {
             float rayDist = -currentRay.z;
 
             if (rayDist >= sceneDist && rayDist - sceneDist < 0.25) {
@@ -279,13 +289,10 @@ void main() {
     vec3 V = normalize(-positionView);
     float fluidDistance = -positionView.z;
 
-    float sceneDepthAtSurface = 1.0;
     float sceneDistanceAtSurface = 1e20;
     float intersectionVisibility = 1.0;
     if (u_hasSceneDepth != 0) {
-        sceneDepthAtSurface = textureLod(u_sceneDepthTex, fragTexCoord, 0.0).r;
-        if (sceneDepthAtSurface < 0.99999) {
-            sceneDistanceAtSurface = ViewDistance(sceneDepthAtSurface);
+        if (SampleSceneDistance(fragTexCoord, sceneDistanceAtSurface)) {
             float frontGap = sceneDistanceAtSurface - fluidDistance;
             if (frontGap <= -0.002) discard;
             intersectionVisibility = smoothstep(-0.002, 0.012, frontGap);
@@ -387,7 +394,7 @@ void main() {
 
     float sceneGap = 1.0;
     float waterColumnDepth = kernelThickness;
-    if (sceneDepthAtSurface < 0.99999) {
+    if (sceneDistanceAtSurface < 1e19) {
         float depthGap = max(sceneDistanceAtSurface - fluidDistance, 0.0);
         sceneGap = depthGap;
         waterColumnDepth = min(kernelThickness, max(0.022, depthGap * 1.25));

@@ -26,17 +26,17 @@ void main() {
     float up = max(SafeFloat(u_speedUp, 0.0), 0.0);
     float e = clamp(prev, minExp, 1.0);
     if (dt > 0.0 && (down > 0.0 || up > 0.0)) {
-        // No redundant oversampling of very small luma targets after resize.
+        // No redundant oversampling of very small luma targets after resize (8x8 grid).
         ivec2 n = ivec2(clamp(vec2(SafeFloat(u_lumaSize.x, 1.0),
-                                    SafeFloat(u_lumaSize.y, 1.0)), vec2(1.0), vec2(12.0)));
+                                    SafeFloat(u_lumaSize.y, 1.0)), vec2(1.0), vec2(8.0)));
         vec2 invN = 1.0 / vec2(n);
         float log2Sum = 0.0;
         float wSum = 0.0;
-        for (int y = 0; y < 12; ++y) {
+        for (int y = 0; y < 8; ++y) {
             if (y >= n.y) break;
             float vy = (float(y) + 0.5) * invN.y;
             float dy = abs(vy - 0.5) * 2.0;
-            for (int x = 0; x < 12; ++x) {
+            for (int x = 0; x < 8; ++x) {
                 if (x >= n.x) break;
                 float vx = (float(x) + 0.5) * invN.x;
                 float dx = abs(vx - 0.5) * 2.0;

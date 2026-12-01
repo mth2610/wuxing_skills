@@ -134,7 +134,7 @@ void MapProp_DrawCloudSea(const MapCloudSea *cloud, Vector3 worldCenter, float y
     // Same periodic UV cycle in live play and deterministic fixtures.
     float t=isfinite(now)?(float)fmod(now,1000.0):0.0f;
     if(t<0.0f)t+=1000.0f;
-    float night=Environment_IsNightMode()?1.0f:0.0f;
+    float night=Environment_GetNightFactor();
     int bank=(cloud->mistReady || cloud->boundary.rect.z>0.0f)?1:0;
 
     // Retain the explicit shader scope and flush; custom Vulkan backends can
@@ -166,10 +166,13 @@ void MapProp_DrawIslandMist(const MapCloudSea *cloud, Vector3 worldCenter)
     if (!cloud || !cloud->ready || !cloud->mistReady || !CloudSea_Finite3(worldCenter) ||
         !CloudSea_ValidModel(cloud->mistModel)) return;
     Color sun=Environment_GetSunColor(), ambient=Environment_GetAmbientColor();
-    Color tint={
-        (unsigned char)fminf(255.0f,(float)ambient.r+(float)sun.r*0.55f),
-        (unsigned char)fminf(255.0f,(float)ambient.g+(float)sun.g*0.55f),
-        (unsigned char)fminf(255.0f,(float)ambient.b+(float)sun.b*0.55f),255};
+    AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
+    float nf = Environment_GetNightFactor();
+    float dayScale = 1.0f - 0.65f * nf;
+    float r = fminf(255.0f, ((float)ambient.r * 0.55f + (float)atmos.color.r * 0.45f + (float)sun.r * 0.40f) * dayScale);
+    float g = fminf(255.0f, ((float)ambient.g * 0.55f + (float)atmos.color.g * 0.45f + (float)sun.g * 0.40f) * dayScale);
+    float b = fminf(255.0f, ((float)ambient.b * 0.55f + (float)atmos.color.b * 0.45f + (float)sun.b * 0.40f) * dayScale);
+    Color tint={ (unsigned char)r, (unsigned char)g, (unsigned char)b, 255 };
     rlDrawRenderBatchActive();
     rlDisableDepthMask();
     rlDisableBackfaceCulling();

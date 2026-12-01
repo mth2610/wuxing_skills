@@ -634,7 +634,7 @@ void InitNinhThuanMap(void)
 
     AtmosphereProfile atmos = kNinhThuanToD[2].atmosphere;
     atmos.enabled = false;
-    Environment_SetAtmosphereProfile(&atmos);
+    if (!Environment_IsNightMode()) Environment_SetAtmosphereProfile(&atmos);
     VolumetricFog_SetGodRayIntensity(0.95f);
     VolumetricFog_SetDistantCoverage(0.40f);
     s_prevAtmoMode = Atmosphere_GetMode();

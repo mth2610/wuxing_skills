@@ -10,13 +10,25 @@
 // Returns capture time for deterministic fixtures and wall time during play.
 double MapProp_GetRenderTime(void);
 
-// Shared math helper for smooth monotonic transitions (branchless clamp, NaN-safe)
+// Shared math helper for smooth monotonic transitions (LOD, habitat masks).
+// Preserve the legacy step for equal/reversed/nearly equal edges and the
+// ordinary float path for normal scene distances. A finite pair of edges
+// can still overflow a float subtraction; use double only in that case.
 static inline float MapMath_SmoothStep01(float edge0, float edge1, float x)
 {
     const float span = edge1 - edge0;
     if (!(span > 1e-5f))
         return (x >= edge0) ? 1.0f : 0.0f;
-    float t = (x - edge0) / span;
+    float t;
+    if (isfinite(span)) {
+        t = (x - edge0) / span;
+    } else if (isfinite(edge0) && isfinite(edge1)) {
+        t = (float)(((double)x - (double)edge0) /
+                    ((double)edge1 - (double)edge0));
+    } else {
+        // Keep the existing behavior for non-finite endpoints.
+        t = (x - edge0) / span;
+    }
     t = (t > 0.0f) ? ((t < 1.0f) ? t : 1.0f) : 0.0f;
     return t * t * (3.0f - 2.0f * t);
 }
@@ -515,8 +527,19 @@ void MapProp_ClearNatureInteraction(void);
 void MapProp_SetGrassState(MapGrassState state, float emberIntensity);
 void MapProp_SetGrassCondition(MapGrassCondition condition);
 MapGrassCondition MapProp_GetGrassCondition(void);
+typedef enum
+{
+    MAP_SURFACE_SCORCH = 0,
+    MAP_SURFACE_FROST  = 1,
+    MAP_SURFACE_WET    = 2
+} MapSurfaceStateKind;
+
 void MapProp_ClearGrassBurnZones(void);
 void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStrength);
+void MapProp_AddSurfaceStateZone(Vector3 position, float radius,
+                                 MapSurfaceStateKind kind, float strength,
+                                 float durationSec);
+void MapProp_UpdateSurfaceStateZones(float dt);
 
 typedef struct
 {

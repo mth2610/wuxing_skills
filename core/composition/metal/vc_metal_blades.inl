@@ -580,7 +580,7 @@ void VC_MetalBlades_Draw3D(Camera3D cam)
     if (s_bladeShader.id == 0) return;
     s_bladeDrawMat.shader = s_bladeShader;
 
-    float now = (float)GetTime();
+    float now = TimeFX_Elapsed();
     if (s_bladeLocTime >= 0) SetShaderValue(s_bladeShader, s_bladeLocTime, &now, SHADER_UNIFORM_FLOAT);
 
     for (int a = 0; a < VC_METAL_BLADES_MAX_ARRAYS; a++) {

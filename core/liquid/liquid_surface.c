@@ -1540,8 +1540,11 @@ void LiquidSurface_Composite(void)
 
     Vector2 texel = {1.0f / (float)s_smoothB.texture.width, 1.0f / (float)s_smoothB.texture.height};
     Vector2 sceneTexel = {1.0f / (float)sceneTexW, 1.0f / (float)sceneTexH};
-    Texture2D sceneDepth = SceneTargets_GetRawDepthTexture();
-    int has = sceneDepth.id ? 1 : 0;
+    /* Use the separate linear-depth snapshot instead of renderTex.depth to avoid
+     * a Vulkan read/write attachment feedback hazard while compositing into renderTex (§15). */
+    Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
+    SceneTargets_RequestDepth();
+    int has = sceneDepth.id ? 2 : 0;
     int qualityTier = (int)GfxQuality_Get();
 
     Vector3 sunRaw = Vector3Negate(Environment_GetSunDirection());

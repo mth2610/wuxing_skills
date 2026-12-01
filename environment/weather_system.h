@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 void Weather_Init(void);
+void Weather_ResetImmediate(void);
 void Weather_Update(float dt);
 
 // Rain mode (intensity: 0 = dry, 1 = ~65 mm/h heavy, 2 = storm)

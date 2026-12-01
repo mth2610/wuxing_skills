@@ -650,6 +650,49 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
         if(!dragPass) mExtendedField(fi,pos,vel,ordinary,lifeAge,dt,offset,s);
         return;
     }
+    if((motionFields[fi].identity.w & MOTION_GPU_FLAG_PRESSURE_WAVE)!=0u) {
+        if(dragPass) return;
+        vec4 wave=motionFields[fi].halfExtents;
+        if(!(wave.x>0.0 && wave.y>0.0)) return;
+        vec3 centerP,frameVP;mFrame(fi,age,centerP,frameVP);
+        vec3 offP=pos-centerP;
+        if(!mFinite(offP)) return;
+        float dist=length(offP);
+        float w=0.0;
+        float evalLifeAge=lifeAge;
+        if(dt>0.0) {
+            float lifeStart=(offset==0.0)?(lifeAge-dt):lifeAge;
+            float lo=max(0.0,lifeStart);
+            float hi=min(duration,lifeStart+dt);
+            if(!(hi>lo)) return;
+            float tA=max(lo,(dist-wave.y)/wave.x);
+            float tB=min(hi,(dist+wave.y)/wave.x);
+            if(!(tB>tA)) return;
+            float u0=clamp((dist-wave.x*tB)/wave.y,-1.0,1.0);
+            float u1=clamp((dist-wave.x*tA)/wave.y,-1.0,1.0);
+            float f0=u0-u0*u0*u0+0.5*u0*u0*u0*abs(u0);
+            float f1=u1-u1*u1*u1+0.5*u1*u1*u1*abs(u1);
+            w=(f1-f0)*(wave.y/(wave.x*dt));
+            if(!(w>0.0)) return;
+            evalLifeAge=0.5*(tA+tB);
+        } else {
+            if(lifeAge<0.0 || lifeAge>=duration) return;
+            float front=wave.x*lifeAge;
+            float u=abs(dist-front)/wave.y;
+            if(!(u<1.0)) return;
+            w=1.0-u*u*(3.0-2.0*u);
+        }
+        float lifeP=1.0;
+        if(motionFields[fi].frameVelocity.w>0.0) lifeP*=clamp(evalLifeAge/motionFields[fi].frameVelocity.w,0.0,1.0);
+        if(motionFields[fi].angularVelocity.w>0.0) lifeP*=clamp((duration-evalLifeAge)/motionFields[fi].angularVelocity.w,0.0,1.0);
+        if(lifeP<=0.0) return;
+        lifeP=lifeP*lifeP*(3.0-2.0*lifeP);
+        float evalFront=wave.x*evalLifeAge;
+        if(wave.z>0.0) {float a=wave.z/(wave.z+evalFront);w*=a*a;}
+        bool inside;vec3 force=mObstacleFilter(fi,centerP,pos,mNorm(offP)*(wave.w*w*lifeP),true,inside);
+        if(mFinite(force)) s.force+=force;
+        return;
+    }
     if(lifeAge<0.0 || lifeAge>=duration) return;
     float life=1.0;
     if(motionFields[fi].frameVelocity.w>0.0) life*=clamp(lifeAge/motionFields[fi].frameVelocity.w,0.0,1.0);
@@ -659,19 +702,6 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
     vec3 center,frameV;mFrame(fi,age,center,frameV);mat3 axes=mAxes(fi);
     vec3 off=pos-center,p=transpose(axes)*off;int shape=int(motionFields[fi].identity.y);
     if(shape<0 || shape>3 || !mFinite(p)) return;
-    if((motionFields[fi].identity.w & MOTION_GPU_FLAG_PRESSURE_WAVE)!=0u) {
-        if(dragPass) return;
-        vec4 wave=motionFields[fi].halfExtents;
-        if(!(wave.x>0.0 && wave.y>0.0)) return;
-        float dist=length(p),front=wave.x*lifeAge;
-        float u=abs(dist-front)/wave.y;
-        if(!(u<1.0)) return;
-        float w=1.0-u*u*(3.0-2.0*u);
-        if(wave.z>0.0) {float a=wave.z/(wave.z+front);w*=a*a;}
-        bool inside;vec3 force=mObstacleFilter(fi,center,pos,mNorm(off)*(wave.w*w*life),true,inside);
-        if(mFinite(force)) s.force+=force;
-        return;
-    }
     if(shape==3 && mCount(motionFields[fi].halfExtents.w,64)<2) return;
     float radius=motionFields[fi].volume.x;
     if(shape==0 && dot(off,off)>radius*radius) return;

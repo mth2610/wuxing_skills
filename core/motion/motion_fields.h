@@ -24,7 +24,12 @@ typedef enum {
   MOTION_RECEIVER_ALL = 3, /* Historical particle + foliage mask. */
   MOTION_RECEIVER_TRAIL = 4,
   MOTION_RECEIVER_MESH = 8,
-  MOTION_RECEIVER_ALL_COMPONENTS = 15
+  MOTION_RECEIVER_ALL_COMPONENTS = 15,
+  MOTION_RECEIVER_FOG = 16,
+  MOTION_RECEIVER_CLOTH = 32,
+  MOTION_RECEIVER_WATER = 64,
+  MOTION_RECEIVER_GRANULAR = 128,
+  MOTION_RECEIVER_ALL_ENV = 255
 } MotionReceiverMask;
 typedef enum {
   MOTION_FORMATION_STREAM,
@@ -390,4 +395,23 @@ bool MotionFields_GetPathTransport(MotionFieldHandle field,
  * on an explicitly selected guide before its first spatial query. */
 bool MotionFields_Capture(MotionFieldHandle guide, Vector3 position,
                           MotionReceiver *receiver);
+
+/* Compact fog-carving descriptor exported by active pressure waves, directional
+ * waves, wakes, and vortex eyes so Environment/VolumetricFog can carve mist
+ * without calling MotionFields_Sample per raymarch step. */
+typedef struct MotionFogCarverDesc {
+  int shape;              /* 0=sphere, 1=capsule, 2=box, 3=directional_wave */
+  Vector3 start;          /* center or capsule start or wave origin */
+  Vector3 end;            /* capsule end, box halfExtents, or wave axis */
+  float radius;           /* sphere/capsule radius or wave halfWidth */
+  float strength;         /* [0..1] density reduction */
+  float softness;         /* [0.05..1] edge softness */
+  float rimCompression;   /* [0..2] rim density compression */
+  float rimWidth;         /* meters */
+  float waveFrontDist;    /* directional wave front distance */
+  float waveStartRadius;  /* directional wave start radius */
+  float waveEndRadius;    /* directional wave end radius */
+} MotionFogCarverDesc;
+
+int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount);
 #endif

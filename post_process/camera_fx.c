@@ -5,6 +5,7 @@
 
 static float currentTrauma = 0.0f;
 static float decayRate = 1.2f; // Tốc độ giảm rung chấn mỗi giây (hoàn tất giảm rung sau ~0.8s)
+static float s_shakeTime = 0.0f;
 
 void CameraFX_Shake(float trauma)
 {
@@ -25,26 +26,31 @@ static inline float NoiseFast(int seed, float baseTime)
 
 void CameraFX_Update(Camera3D *camera, float dt)
 {
+  if (!camera) return;
   if (currentTrauma <= 0.0001f)
   {
     currentTrauma = 0.0f;
+    camera->up = (Vector3){0.0f, 1.0f, 0.0f};
     return;
   }
 
-  // Giảm dần chấn động
+  // Giảm dần chấn động (unscaledSimDt keeps shake alive during hitstop)
   currentTrauma = Clamp(currentTrauma - decayRate * dt, 0.0f, 1.0f);
   if (currentTrauma <= 0.0001f)
   {
     currentTrauma = 0.0f;
+    camera->up = (Vector3){0.0f, 1.0f, 0.0f};
     return;
   }
 
-  float baseTime = TimeFX_Elapsed() * 28.0f;
+  s_shakeTime = fmodf(s_shakeTime + dt * 28.0f, 628.31853f);
+  float baseTime = s_shakeTime;
   float shake = currentTrauma * currentTrauma;
 
-  const float maxTranslationX = 22.0f;
-  const float maxTranslationY = 18.0f;
-  const float maxTranslationZ = 15.0f;
+  /* Meter-scale shake amplitudes (1 unit = 1 meter). */
+  const float maxTranslationX = 0.22f;
+  const float maxTranslationY = 0.18f;
+  const float maxTranslationZ = 0.15f;
   const float maxRoll = 3.5f * DEG2RAD;
 
   float offsetX = maxTranslationX * shake * NoiseFast(0, baseTime);
@@ -52,8 +58,11 @@ void CameraFX_Update(Camera3D *camera, float dt)
   float offsetZ = maxTranslationZ * shake * NoiseFast(2, baseTime);
   float offsetRoll = maxRoll * shake * NoiseFast(3, baseTime);
 
+  Vector3 worldUp = {0.0f, 1.0f, 0.0f};
   Vector3 forward = Vector3Normalize(Vector3Subtract(camera->target, camera->position));
-  Vector3 right = Vector3Normalize(Vector3CrossProduct(forward, camera->up));
+  Vector3 right = Vector3CrossProduct(forward, worldUp);
+  if (Vector3LengthSqr(right) < 1e-6f) right = (Vector3){1.0f, 0.0f, 0.0f};
+  else right = Vector3Normalize(right);
   Vector3 up = Vector3CrossProduct(right, forward);
 
   Vector3 translationOffset = {
@@ -63,5 +72,6 @@ void CameraFX_Update(Camera3D *camera, float dt)
 
   camera->position = Vector3Add(camera->position, translationOffset);
   camera->target = Vector3Add(camera->target, translationOffset);
-  camera->up = Vector3RotateByAxisAngle(camera->up, forward, offsetRoll);
+  /* Apply roll relative to orthogonalized worldUp so roll never accumulates across frames. */
+  camera->up = Vector3RotateByAxisAngle(up, forward, offsetRoll);
 }

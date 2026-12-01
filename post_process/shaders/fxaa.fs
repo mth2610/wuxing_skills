@@ -63,7 +63,7 @@ void main()
     // Guard against luminance overshoot on thin bright features
     float lB = fxaaLuma(rgbB);
     vec3 aa = (lB < lMin || lB > lMax) ? rgbA : rgbB;
-    aa = mix(aa, rgbB, subpix);
+    if (lB >= lMin && lB <= lMax) aa = mix(rgbA, rgbB, 1.0 - subpix * 0.5);
 
     // Giảm làm nét trực tiếp trên đúng cạnh vừa được khử răng cưa để không làm gắt lại răng cưa
     float edgeAtten = 1.0 - clamp(range * 1.5, 0.0, 0.75);

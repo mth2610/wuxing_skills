@@ -141,6 +141,94 @@ int FogVolume_GetActiveCount(void);
 const LocalFogVolume *FogVolume_GetByIndex(int index);
 const LocalFogVolume *FogVolume_GetById(int id);
 
+/* --- P2 Volumetric Fog Extensions (backward-compatible sidecars) --- */
+#define FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE (1u << 0)
+
+bool FogVolume_SetFlags(int id, unsigned int flags);
+unsigned int FogVolume_GetFlags(int id);
+
+typedef enum {
+    FOG_ADVECT_NONE = 0,
+    FOG_ADVECT_CURL = 1,
+    FOG_ADVECT_VORTEX = 2,
+    FOG_ADVECT_TOROIDAL = 3,
+    FOG_ADVECT_THERMAL_PLUME = 4,
+    FOG_ADVECT_SHEAR_WAKE = 5
+} FogAdvectionMode;
+
+typedef struct FogVolumeAdvection {
+    FogAdvectionMode mode;
+    float speed;        /* m/s or rad/s */
+    float noiseScale;   /* spatial frequency (default 0.35) */
+    float strength;     /* [0..1] density modulation amplitude */
+    Vector3 axis;       /* flow/vortex axis */
+} FogVolumeAdvection;
+
+bool FogVolume_SetAdvection(int id, const FogVolumeAdvection *adv);
+bool FogVolume_GetAdvection(int id, FogVolumeAdvection *out);
+
+typedef enum {
+    FOG_EMIT_UNIFORM = 0,
+    FOG_EMIT_RADIAL = 1,
+    FOG_EMIT_DENSITY = 2,
+    FOG_EMIT_NOISE = 3,
+    FOG_EMIT_TEMPERATURE = 4
+} FogEmissionProfile;
+
+typedef struct FogVolumeOptics {
+    float scatteringAlbedo;    /* sigma_s / sigma_t in [0..1], default 1.0 */
+    float absorptionScale;     /* extra absorption multiplier >= 0, default 0.0 */
+    Vector3 emissionColor;     /* linear RGB radiance (HDR > 1 allowed for bloom) */
+    float emissionIntensity;   /* scalar radiance multiplier >= 0 */
+    float phaseG;              /* Henyey-Greenstein g in [-0.8..0.85] */
+    FogEmissionProfile emissionProfile;
+    bool lifetimeFadeEmission; /* scale emission by lifetime envelope */
+} FogVolumeOptics;
+
+bool FogVolume_SetOptics(int id, const FogVolumeOptics *optics);
+bool FogVolume_GetOptics(int id, FogVolumeOptics *out);
+
+#define MAX_FOG_CARVERS 32
+#define FOG_CARVER_MAX_PATH_POINTS 16
+
+typedef enum {
+    FOG_CARVER_SPHERE = 0,
+    FOG_CARVER_CAPSULE = 1,
+    FOG_CARVER_BOX = 2,
+    FOG_CARVER_DIRECTIONAL_WAVE = 3,
+    FOG_CARVER_PATH_TUBE = 4
+} FogCarverShape;
+
+typedef struct FogCarverDesc {
+    FogCarverShape shape;
+    Vector3 start;            /* center for sphere/box/dir_wave, start for capsule */
+    Vector3 end;              /* end for capsule, halfExtents for box, axis for dir_wave */
+    float radius;             /* radius for sphere/capsule/path_tube, halfWidth for dir_wave */
+    float strength;           /* [0..1] density reduction */
+    float softness;           /* [0.05..1.0] boundary softness */
+    float rimCompression;     /* [0..2.0] rim density compression (only where baseDensity > 0) */
+    float rimWidth;           /* meters (default 0.5) */
+    float duration;           /* <=0 persistent, >0 transient */
+    float attackSec;          /* attack envelope */
+    float fadeSec;            /* recovery / fade envelope */
+    float waveSpeed;          /* directional wave speed m/s */
+    float waveStartRadius;    /* directional wave start radius */
+    float waveEndRadius;      /* directional wave end radius */
+    const Vector3 *pathPoints;/* path tube points (CPU-tessellated into capsules) */
+    int pathPointCount;
+} FogCarverDesc;
+
+int  FogCarver_Create(const FogCarverDesc *desc);
+void FogCarver_Update(int id, const FogCarverDesc *desc);
+void FogCarver_Destroy(int id);
+void FogCarver_ClearAll(void);
+int  FogCarver_GetActiveCount(void);
+/* Packs up to maxCount visible carvers (explicit pool + MotionFields carvers)
+ * into 4 vec4 arrays for volumetric_fog.fs and height_fog.fs. */
+int  FogCarver_CollectGpu(Vector3 camPos, Vector3 camFwd, float maxDist,
+                          Vector4 *outA, Vector4 *outB, Vector4 *outC, Vector4 *outD,
+                          int maxCount);
+
 #define MAX_TIME_OF_DAY_PRESETS 8
 
 typedef struct
@@ -206,6 +294,8 @@ float Environment_GetTimeOfDay(void);
 
 void Environment_SetNightMode(bool enabled);
 bool Environment_IsNightMode(void);
+/* Continuous [0..1] night factor driven by explicit night mode or sun elevation (ToD). */
+float Environment_GetNightFactor(void);
 void Environment_ApplyMoonlightNight(void);
 
 #endif // ENVIRONMENT_SYSTEM_H
