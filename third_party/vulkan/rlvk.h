@@ -336,6 +336,31 @@ RLVKAPI void rlvkPresent(void);                     // Present the current frame
 RLVKAPI void rlvkBeginFrameCommands(void);
 RLVKAPI void rlvkGetViewport(int *x, int *y, int *width, int *height);
 
+typedef enum rlvkPipelinePrewarmResult
+{
+    RLVK_PREWARM_PIPELINE_SKIPPED = 0,
+    RLVK_PREWARM_PIPELINE_HIT,
+    RLVK_PREWARM_PIPELINE_CREATED
+} rlvkPipelinePrewarmResult;
+
+enum
+{
+    RLVK_PREWARM_BLEND_DISABLED = -1,
+    RLVK_PREWARM_BLEND_MIN = -2, // RL_BLEND_CUSTOM, ONE, ZERO, GL_MIN
+    RLVK_PREWARM_CULL_DISABLED = -1
+};
+
+// Resolve the normal solid mesh pipeline for a live VAO, shader and target (0 = swapchain).
+// Modes are built-in RL_BLEND_* and RL_CULL_FACE_* or the constants above. This does not
+// record commands or change current draw state. Call on the render thread during loading.
+// Retains spare cache entries for runtime variants. SKIPPED leaves lazy creation available.
+RLVKAPI rlvkPipelinePrewarmResult rlvkPrewarmMeshPipeline(unsigned int shaderId, unsigned int vaoId,
+                                                        unsigned int framebufferId, bool depthTest, bool depthWrite,
+                                                        int blendMode, int cullFace);
+// Same contract for the regular immediate-mode triangle/quad batch.
+RLVKAPI rlvkPipelinePrewarmResult rlvkPrewarmBatchPipeline(unsigned int shaderId, unsigned int framebufferId,
+                                                         bool depthTest, bool depthWrite, int blendMode, int cullFace);
+
 //------------------------------------------------------------------------------------
 // Functions Declaration - Format capability query
 //------------------------------------------------------------------------------------

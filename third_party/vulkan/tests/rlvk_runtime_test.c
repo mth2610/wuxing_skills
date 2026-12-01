@@ -188,6 +188,88 @@ static void testDeferredRetirement(void)
         vkDestroySampler(RLVK.device, samplers[i], RLVK_ALLOC);
 }
 
+static void testPipelinePrewarm(void)
+{
+    const float triangle[] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    const unsigned int vao = rlLoadVertexArray();
+    const unsigned int vbo = rlLoadVertexBuffer(triangle, sizeof(triangle), false);
+    rlEnableVertexArray(vao);
+    rlEnableVertexBuffer(vbo);
+    rlSetVertexAttribute(0, 3, RL_FLOAT, false, 0, 0);
+    rlDisableVertexBuffer();
+    rlDisableVertexArray();
+
+    const unsigned int fb = rlLoadFramebuffer();
+    const unsigned int color = rlLoadTexture(NULL, 16, 16, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    const unsigned int depth = rlLoadTextureDepth(16, 16, false);
+    rlFramebufferAttach(fb, color, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlFramebufferAttach(fb, depth, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+    const int samples = rlvkSetFramebufferSamples(fb, 4);
+
+    unsigned char drawState[sizeof(RLVK.State)];
+    memcpy(drawState, &RLVK.State, sizeof(drawState));
+    const struct rlvkScope previousScope = RLVK.scope;
+    const int beforeCount = RLVK.pipelineCount;
+    CHECK(rlvkPrewarmMeshPipeline(0, vao, fb, true, true, RL_BLEND_ALPHA, RL_CULL_FACE_BACK) ==
+              RLVK_PREWARM_PIPELINE_CREATED && RLVK.pipelineCount == beforeCount + 1,
+          "mesh prewarm creates a compatible pipeline without a surface");
+    CHECK(rlvkPrewarmMeshPipeline(0, vao, fb, true, true, RL_BLEND_ALPHA, RL_CULL_FACE_BACK) ==
+              RLVK_PREWARM_PIPELINE_HIT && RLVK.pipelineCount == beforeCount + 1,
+          "repeated mesh prewarm reuses the cached pipeline");
+    CHECK(rlvkPrewarmMeshPipeline(0, 0, fb, true, true, RL_BLEND_ALPHA, RL_CULL_FACE_BACK) ==
+              RLVK_PREWARM_PIPELINE_SKIPPED && RLVK.pipelineCount == beforeCount + 1,
+          "invalid prewarm request leaves the pipeline cache intact");
+    CHECK(memcmp(drawState, &RLVK.State, sizeof(drawState)) == 0 &&
+          memcmp(&previousScope, &RLVK.scope, sizeof(previousScope)) == 0 &&
+          !RLVK.frameActive && !RLVK.scopeOpen,
+          "prewarm preserves draw state and leaves command recording closed");
+
+    RLVK.scope.fbSlot = fb;
+    RLVK.scope.colorFormats[0] = RLVK.textureSlots[color].format;
+    RLVK.scope.colorCount = 1;
+    RLVK.scope.samples = samples;
+    RLVK.scope.depthResolve = samples > 1;
+    RLVK.State.cullEnabled = true;
+    RLVK.State.cullMode = RL_CULL_FACE_BACK;
+    RLVK.State.depthTest = true;
+    RLVK.State.depthWrite = true;
+    RLVK.State.colorBlendEnabled = true;
+    RLVK.State.blendMode = RL_BLEND_ALPHA;
+    const unsigned short layout =
+        rlvkGetMeshVertexLayout(&RLVK.vertexArrays[vao], &RLVK.shaderSlots[RLVK.defaultShaderSlot], 1);
+    const rlvkPipelineKey meshKey = rlvkCurrentPipelineKey(1, layout, RLVK.defaultShaderSlot);
+    CHECK(rlvkGetPipeline(&meshKey, NULL) != VK_NULL_HANDLE && RLVK.pipelineCount == beforeCount + 1,
+          "normal mesh lookup reuses the prewarmed depth/MSAA variant");
+
+    const unsigned int shadow = rlLoadFramebuffer();
+    rlFramebufferAttach(shadow, color, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    CHECK(rlvkPrewarmBatchPipeline(0, shadow, false, false, RLVK_PREWARM_BLEND_MIN, RLVK_PREWARM_CULL_DISABLED) ==
+              RLVK_PREWARM_PIPELINE_CREATED && RLVK.pipelineCount == beforeCount + 2,
+          "batch prewarm creates the MIN blend variant");
+    RLVK.scope.fbSlot = shadow;
+    RLVK.scope.samples = 1;
+    RLVK.scope.depthResolve = false;
+    RLVK.State.cullEnabled = false;
+    RLVK.State.depthTest = false;
+    RLVK.State.depthWrite = false;
+    RLVK.State.blendMode = RL_BLEND_CUSTOM;
+    RLVK.State.blendSrc = 1;
+    RLVK.State.blendDst = 0;
+    RLVK.State.blendEq = 0x8007;
+    const rlvkPipelineKey batchKey = rlvkCurrentPipelineKey(1, RLVK_VLAYOUT_BATCH, RLVK.defaultShaderSlot);
+    CHECK(rlvkGetPipeline(&batchKey, NULL) != VK_NULL_HANDLE && RLVK.pipelineCount == beforeCount + 2,
+          "normal batch lookup reuses the prewarmed MIN blend variant");
+
+    memcpy(&RLVK.State, drawState, sizeof(drawState));
+    RLVK.scope = previousScope;
+    rlUnloadFramebuffer(shadow);
+    rlUnloadFramebuffer(fb);
+    rlUnloadTexture(depth);
+    rlUnloadTexture(color);
+    rlUnloadVertexBuffer(vbo);
+    rlUnloadVertexArray(vao);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -219,6 +301,7 @@ int main(int argc, char **argv)
     CHECK(rlGetVersion() >= 0, "rlglInit survived");
     CHECK(RLVK.pipelineCache != VK_NULL_HANDLE, "pipeline cache initialized after optional disk seed");
     testDeferredRetirement();
+    testPipelinePrewarm();
 
     // 2. Texture staging roundtrip: upload a deterministic RGBA8 pattern, read it back
     {

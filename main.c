@@ -190,6 +190,40 @@ static bool ParseCaptureVector(const char *text, Vector3 *out)
 extern void rlvkPassMark(const char *label) __attribute__((weak));
 #define PASS_MARK(label) do { if (rlvkPassMark) rlvkPassMark(label); } while (0)
 
+typedef struct RenderPrewarmTargets {
+    unsigned int sceneFbo;
+    unsigned int shadowFbo;
+    Shader shadowShader;
+    int width, height, samples;
+} RenderPrewarmTargets;
+
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+typedef struct RenderPrewarmStats {
+    RenderPrewarmTargets targets;
+    unsigned int created, hits, skipped;
+} RenderPrewarmStats;
+
+static void CountPipelinePrewarm(RenderPrewarmStats *stats, rlvkPipelinePrewarmResult result)
+{
+    if (result == RLVK_PREWARM_PIPELINE_CREATED) stats->created++;
+    else if (result == RLVK_PREWARM_PIPELINE_HIT) stats->hits++;
+    else stats->skipped++;
+}
+
+static void PrewarmWardrobePipeline(const Mesh *mesh, Shader shader, bool socket, void *userData)
+{
+    RenderPrewarmStats *stats = userData;
+    const RenderPrewarmTargets *targets = &stats->targets;
+    if (targets->sceneFbo != 0)
+        CountPipelinePrewarm(stats, rlvkPrewarmMeshPipeline(shader.id, mesh->vaoId,
+            targets->sceneFbo, true, true, RL_BLEND_ALPHA, RL_CULL_FACE_BACK));
+    if (targets->shadowFbo != 0 && targets->shadowShader.id != 0)
+        CountPipelinePrewarm(stats, rlvkPrewarmMeshPipeline(targets->shadowShader.id, mesh->vaoId,
+            targets->shadowFbo, false, false, RLVK_PREWARM_BLEND_MIN,
+            socket ? RLVK_PREWARM_CULL_DISABLED : RL_CULL_FACE_BACK));
+}
+#endif
+
 static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
   rlDrawRenderBatchActive();
   rlMatrixMode(RL_PROJECTION);
@@ -430,6 +464,7 @@ int main(int argc, char **argv) {
   bool benchmarkVisible = false;
   bool benchmarkReplay = false;
   int benchmarkStartFrame = 60;
+  double benchmarkSeconds = 0.0;
   int         netHostPort     = 0;      // --host [port]
   const char *netJoinIp       = NULL;   // --join <ip> [port]
   int         netJoinPort     = NET_DEFAULT_PORT;
@@ -473,6 +508,14 @@ int main(int argc, char **argv) {
           benchmarkVisible = true;
       else if (strcmp(argv[i], "--benchmark-replay") == 0)
           benchmarkReplay = true;
+      else if (strcmp(argv[i], "--benchmark-seconds") == 0) {
+          char *end = NULL;
+          if (i + 1 < argc) benchmarkSeconds = strtod(argv[++i], &end);
+          if (!end || end == argv[i] || *end || !isfinite(benchmarkSeconds) || benchmarkSeconds <= 0.0) {
+              fprintf(stderr, "--benchmark-seconds needs a positive finite duration.\n");
+              return 2;
+          }
+      }
       else if (strcmp(argv[i], "--profile-start-frame") == 0 && i + 1 < argc) {
           char *end=NULL;long frame=strtol(argv[++i],&end,10);
           if(!argv[i][0] || *end || frame<0 || frame>1000000) {
@@ -503,14 +546,19 @@ int main(int argc, char **argv) {
   }
 
   const bool benchmarkGameplay = benchmarkVisible && !renderVFXMode &&
-      exploreRealmArg >= 0 && exploreRealmArg < 5 && exploreMaxFrames > 0;
+      exploreRealmArg >= 0 && exploreRealmArg < 5 &&
+      (exploreMaxFrames > 0 || benchmarkSeconds > 0.0);
+  if (benchmarkSeconds > 0.0 && !benchmarkVisible) {
+      fprintf(stderr, "--benchmark-seconds requires --benchmark-visible.\n");
+      return 2;
+  }
   if ((captureVFXUI && !renderVFXMode) ||
       (captureSizeSet && !renderVFXMode && !benchmarkGameplay)) {
       fprintf(stderr, "--capture-ui requires a fixture. --size supports fixtures and gameplay benchmarks.\n");
       return 2;
   }
   if (benchmarkVisible && !renderVFXMode && !benchmarkGameplay) {
-      fprintf(stderr, "--benchmark-visible requires a fixture or --explore-realm <0..4> --explore-frames <N>.\n");
+      fprintf(stderr, "--benchmark-visible requires a fixture or --explore-realm <0..4> with --explore-frames or --benchmark-seconds.\n");
       return 2;
   }
   if (benchmarkReplay && !benchmarkGameplay) {
@@ -519,7 +567,8 @@ int main(int argc, char **argv) {
   }
   if (benchmarkGameplay &&
       (netHostPort || netJoinIp || netHostOnline || netJoinCode || customMapName ||
-       benchmarkStartFrame >= exploreMaxFrames || captureOriginSet || captureEyeSet)) {
+       (exploreMaxFrames > 0 && benchmarkStartFrame >= exploreMaxFrames) ||
+       captureOriginSet || captureEyeSet)) {
       fprintf(stderr, "Gameplay benchmarks use the selected realm offline and need frames after --profile-start-frame.\n");
       return 2;
   }
@@ -997,21 +1046,42 @@ int main(int argc, char **argv) {
           benchmarkVisible, GetRenderWidth(), GetRenderHeight(), GfxQuality_Get(),
           1.0 / 60.0, 20260814u);
   }
+  const bool captureCharacterRef = renderVFXIndex == -1 ||
+      (benchmarkSeconds > 0.0 && !captureGuide && !captureNeutralSmoke && renderVFXIndex != 999);
+  double benchmarkWallStart = -1.0;
+  int appliedTargetFPS = 0;
+  bool combatAssetsReady = false;
+  uint64_t wardrobeEpoch = 0;
+  RenderPrewarmTargets previousPrewarmTargets = {0};
+  ModularLoadout previousWarmLoadout = {0};
+  uint32_t previousWarmOccupancy = 0;
+  bool previousWarmHideBody = false;
+  uint64_t localWarmEpoch = 0;
   while (autoTestMode     ? !AutoTest_IsFinished()      :
          visualVerifyMode ? !VisualVerify_IsFinished()  :
-         renderVFXMode    ? (renderVFXFrame <= renderVFXWarmup) :
+         renderVFXMode    ? (benchmarkSeconds > 0.0 || renderVFXFrame <= renderVFXWarmup) :
          !WindowShouldClose()) {
 #if !defined(PERFORMANCE_CAPTURE)
     if (!headlessMode) {
-      const int targetFPS = (currentScreen == SCREEN_MAIN_MENU ||
-                             currentScreen == SCREEN_LOBBY) ? 30 : 0;
+      int targetFPS = 0;
+      if (currentScreen == SCREEN_MAIN_MENU || currentScreen == SCREEN_LOBBY)
+          targetFPS = 30;
+      else if (currentScreen == SCREEN_GAME && !benchmarkGameplay)
+          targetFPS = GameScreen_GetTargetFPS();
       static int previousTargetFPS = -1;
       if (targetFPS != previousTargetFPS) {
         SetTargetFPS(targetFPS);
+        appliedTargetFPS = targetFPS;
         previousTargetFPS = targetFPS;
       }
     }
 #endif
+    if ((!headlessMode || benchmarkVisible) && !combatAssetsReady &&
+        (currentScreen == SCREEN_GAME || currentScreen == SCREEN_SKILL_SANDBOX ||
+         currentScreen == SCREEN_VFX_TESTER)) {
+        VFX_Compose_PrewarmCombat();
+        combatAssetsReady = true;
+    }
     /* Profile the visible window, including any implicit waits. Fixture
      * captures use fixed simulation steps and gameplay uses the live clock. */
     double profileTime[12] = {0};
@@ -1333,6 +1403,11 @@ int main(int argc, char **argv) {
         UpdateSandbox(&player, &enemy, dt, &uiState, &mouseTarget3D);
         CameraFX_Update(&camera, dt);
     } else if (currentScreen == SCREEN_VFX_TESTER) {
+        if (benchmarkSeconds > 0.0 && renderVFXMode && renderVFXIndex >= 0 &&
+            !captureGuide && !captureNeutralSmoke && renderVFXFrame > 0 && renderVFXFrame % 240 == 0) {
+            VFXTest_SetRenderTarget(renderVFXIndex, player.position);
+            TraceLog(LOG_INFO, "BENCHMARK_FIXTURE_RECAST: frame=%d", renderVFXFrame);
+        }
         static float vfxCameraAngle = SANDBOX_CAMERA_DEFAULT_YAW;
         static float vfxCamDist = SANDBOX_CAMERA_DEFAULT_DISTANCE / SANDBOX_CAMERA_DEFAULT_ZOOM; // Zoom 1.8x default (10.0f)
         static float vfxCamPitch = SANDBOX_CAMERA_PITCH_DEGREES;
@@ -1701,10 +1776,10 @@ int main(int argc, char **argv) {
                             : MUS_ARENA_NIGHT);
         GameScreen_Update(&player, &camera, dt);
         if (benchmarkGameplay && exploreFrame == 0) {
-            TraceLog(LOG_INFO, "GAMEPLAY_BENCHMARK: realm=%d map=%s scale=%d size=%dx%d quality=%d msaa=%d replay=%d start=%d frames=%d",
+            TraceLog(LOG_INFO, "GAMEPLAY_BENCHMARK: realm=%d map=%s scale=%d size=%dx%d quality=%d msaa=%d replay=%d start=%d frames=%d fps_cap=%d seconds=%.3f",
                      exploreRealmArg, MapManager_GetName(MapManager_GetActiveIndex()), MapManager_GetScaleMode(),
                      SceneTargets_GetWidth(), SceneTargets_GetHeight(), GfxQuality_Get(), SceneTargets_GetSceneSamples(),
-                     benchmarkReplay, benchmarkStartFrame, exploreMaxFrames);
+                     benchmarkReplay, benchmarkStartFrame, exploreMaxFrames, appliedTargetFPS, benchmarkSeconds);
         }
         if (getenv("WUXING_NET_DEBUG_POS")) {
             static float s_hb = 0.0f;
@@ -1964,6 +2039,59 @@ int main(int argc, char **argv) {
 
     if (benchmarkVisible) updateTime[8] = GetTime();
     SkillDebugger_PreRender();
+    const bool prepareRenderAssets = !headlessMode || benchmarkVisible;
+    ModularPreparedMeshFn visitPipeline = NULL;
+    void *visitData = NULL;
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    RenderPrewarmStats warmStats = {0};
+    visitPipeline = PrewarmWardrobePipeline;
+    visitData = &warmStats;
+#endif
+    if (prepareRenderAssets) {
+        const RenderPrewarmTargets targets = {
+            SceneTargets_GetFramebufferId(), EnvShadow_GetFramebufferId(), EnvShadow_GetDepthShader(),
+            SceneTargets_GetWidth(), SceneTargets_GetHeight(), SceneTargets_GetSceneSamples()
+        };
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+        warmStats.targets = targets;
+#endif
+        const RenderPrewarmTargets *prev = &previousPrewarmTargets;
+        if (wardrobeEpoch == 0 || targets.sceneFbo != prev->sceneFbo ||
+            targets.shadowFbo != prev->shadowFbo || targets.shadowShader.id != prev->shadowShader.id ||
+            targets.width != prev->width || targets.height != prev->height || targets.samples != prev->samples) {
+            previousPrewarmTargets = targets;
+            wardrobeEpoch++;
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+            const Shader ring = VFX_Compose_GetShockRingShader();
+            if (ring.id != 0 && targets.sceneFbo != 0) {
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(ring.id, targets.sceneFbo,
+                    true, false, RL_BLEND_ALPHA, RLVK_PREWARM_CULL_DISABLED));
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(ring.id, targets.sceneFbo,
+                    true, false, RL_BLEND_ALPHA_PREMULTIPLY, RLVK_PREWARM_CULL_DISABLED));
+            }
+#endif
+        }
+        const ModularInstance *localWardrobe = Wardrobe_GetGlobalModularInstance();
+        if (localWardrobe && localWardrobe->active &&
+            (localWarmEpoch != wardrobeEpoch || localWardrobe->hideBaseBody != previousWarmHideBody ||
+             localWardrobe->occupiedSlotsMask != previousWarmOccupancy ||
+             memcmp(localWardrobe->loadout.itemIndices, previousWarmLoadout.itemIndices,
+                    sizeof(previousWarmLoadout.itemIndices)) != 0)) {
+            ModularInstance_Prewarm(localWardrobe, visitPipeline, visitData);
+            previousWarmLoadout = localWardrobe->loadout;
+            previousWarmOccupancy = localWardrobe->occupiedSlotsMask;
+            previousWarmHideBody = localWardrobe->hideBaseBody;
+            localWarmEpoch = wardrobeEpoch;
+        }
+    }
+    if (currentScreen == SCREEN_GAME)
+        GameScreen_PrepareRender(&player, TimeFX_RawDelta(),
+                                 prepareRenderAssets ? wardrobeEpoch : 0, visitPipeline, visitData);
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    if (benchmarkVisible && (warmStats.created || warmStats.hits || warmStats.skipped))
+        TraceLog(LOG_INFO, "PIPELINE_PREWARM: created=%u cached=%u skipped=%u",
+                 warmStats.created, warmStats.hits, warmStats.skipped);
+#endif
 
     if (benchmarkVisible) profileTime[1] = GetTime();
     if (benchmarkVisible) profileTime[2] = GetTime();
@@ -2002,7 +2130,7 @@ int main(int argc, char **argv) {
             Formation_Draw();
         }
         if (currentScreen == SCREEN_VFX_TESTER) {
-            if ((!renderVFXMode || renderVFXIndex == -1) && !VFXTest_ShouldHideCharacterRef() && CharacterModel_IsLoaded()) {
+            if ((!renderVFXMode || captureCharacterRef) && !VFXTest_ShouldHideCharacterRef() && CharacterModel_IsLoaded()) {
                 CharacterModel_Draw(&player.anim, player.position, s_vfxPlayerYaw, 1.0f, WHITE);
             }
             BeginShaderMode(EnvShadow_GetDepthShader());
@@ -2153,7 +2281,7 @@ int main(int argc, char **argv) {
         VFXTest_SetCamera(camera); // để phím P chụp đúng vùng hiệu ứng
         VFXTest_Draw3D();
 
-        if ((!renderVFXMode || renderVFXIndex == -1) && !VFXTest_ShouldHideCharacterRef()) {
+        if ((!renderVFXMode || captureCharacterRef) && !VFXTest_ShouldHideCharacterRef()) {
             if (CharacterModel_IsLoaded()) {
                 CharacterModel_Draw(&player.anim, player.position, s_vfxPlayerYaw, 1.0f, WHITE);
             } else {
@@ -2437,10 +2565,19 @@ int main(int argc, char **argv) {
      * path are tested without a window. */
     if (!headlessFixedStep || RenderScale_AdaptiveForced())
         RenderScale_Frame(submitMs, GetFrameTime(), GetRenderWidth(), GetRenderHeight());
+    bool benchmarkDurationComplete = false;
     if (benchmarkVisible) {
         profileTime[11] = GetTime();
         const int profileFrame = renderVFXMode ? renderVFXFrame : exploreFrame;
         if (profileFrame >= benchmarkStartFrame) {
+            if (benchmarkSeconds > 0.0) {
+                if (benchmarkWallStart < 0.0) benchmarkWallStart = profileTime[0];
+                const double elapsed = profileTime[11] - benchmarkWallStart;
+                benchmarkDurationComplete = elapsed >= benchmarkSeconds;
+                if (benchmarkDurationComplete)
+                    TraceLog(LOG_INFO, "BENCHMARK_DURATION: first=%d last=%d seconds=%.3f",
+                             benchmarkStartFrame, profileFrame, elapsed);
+            }
             TraceLog(LOG_INFO, "UPDATE_PROFILE: frame=%d screen=%.3f terrain=%.3f tuning=%.3f skills=%.3f compose=%.3f particles=%.3f gas=%.3f other=%.3f map=%.3f",
                 profileFrame, (updateTime[0]-profileTime[0]-profileAcquireSeconds)*1000.0,
                 (updateTime[1]-updateTime[0])*1000.0, (updateTime[2]-updateTime[1])*1000.0,
@@ -2462,7 +2599,7 @@ int main(int argc, char **argv) {
 
     if (autoTestMode)     AutoTest_RunFrame();
     if (visualVerifyMode) VisualVerify_RunFrame(g_totalElapsed);
-    if (exploreMaxFrames > 0) {
+    if (benchmarkGameplay || exploreMaxFrames > 0) {
         exploreFrame++;
         if ((exploreFrame % 30) == 0) {
             TraceLog(LOG_INFO, "[EXPLORE_PROBE] frame=%d mode=%s path=%s ping=%dms snapHz=%d peers=%d hero=%d",
@@ -2474,7 +2611,7 @@ int main(int argc, char **argv) {
                      Net_GetPeerCount(),
                      Net_GetLocalHeroAgentId());
         }
-        if (exploreFrame >= exploreMaxFrames) {
+        if (benchmarkDurationComplete || (exploreMaxFrames > 0 && exploreFrame >= exploreMaxFrames)) {
             if (benchmarkGameplay && captureOutSet) {
                 Image img = LoadImageFromScreen();
                 captureExportFailed = !ExportImage(img, renderVFXOut);
@@ -2491,7 +2628,7 @@ int main(int argc, char **argv) {
             s_benchCount++;
         }
         renderVFXFrame++;
-        if (renderVFXFrame >= renderVFXWarmup) {
+        if (benchmarkDurationComplete || (benchmarkSeconds <= 0.0 && renderVFXFrame >= renderVFXWarmup)) {
             if (s_benchCount > 0) {
                 float avgMs = (float)(s_benchTimeSum / s_benchCount * 1000.0);
                 TraceLog(LOG_INFO, "BENCHMARK_FRAMETIME: frames=%d avg_ms=%.2f fps=%.1f",

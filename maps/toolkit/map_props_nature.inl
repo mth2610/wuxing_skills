@@ -1589,6 +1589,17 @@ void MapProp_AddNatureWindVorticles(float time)
     Nature_AddAnchoredMotion();
 }
 
+static void Nature_UploadInteractionPixels(const Color *pixels)
+{
+    static Color uploaded[NATURE_INTERACTION_RESOLUTION * NATURE_INTERACTION_RESOLUTION];
+
+    // Retain all simulation steps. Only the texture write can be omitted.
+    if (s_natureInteractionUploadValid && memcmp(uploaded, pixels, sizeof(uploaded)) == 0)
+        return;
+    UpdateTexture(s_natureInteractionTexture, pixels);
+    memcpy(uploaded, pixels, sizeof(uploaded));
+}
+
 void MapProp_EndNatureInteraction(void)
 {
     if (!s_natureInteractionOpen || !s_natureInteractionReady)
@@ -1606,7 +1617,7 @@ void MapProp_EndNatureInteraction(void)
     {
         if (!hasActiveWind)
         {
-            UpdateTexture(s_natureInteractionTexture, s_natureInteractionPixels);
+            Nature_UploadInteractionPixels(s_natureInteractionPixels);
             s_natureInteractionUploadValid = true;
             s_natureLastUploadHadWind = false;
         }
@@ -1642,7 +1653,7 @@ void MapProp_EndNatureInteraction(void)
                     }
                 }
             }
-            UpdateTexture(s_natureInteractionTexture, s_natureInteractionScratch);
+            Nature_UploadInteractionPixels(s_natureInteractionScratch);
             s_natureInteractionUploadValid = true;
             s_natureLastUploadHadWind = true;
         }

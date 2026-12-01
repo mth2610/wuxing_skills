@@ -27,6 +27,9 @@ typedef enum {
 GameState GameScreen_GetState(void);
 void GameScreen_Init(PlayerEntity *player);   // once at startup; resets the match
 void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt);
+void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
+                              uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData);
+int GameScreen_GetTargetFPS(void);
 void GameScreen_Draw3D(const PlayerEntity *player);
 void GameScreen_DrawHUD(const PlayerEntity *player); // HP/mana bars, boss bar, state overlays
 bool GameScreen_RequestedBackToMenu(void);
@@ -66,20 +69,13 @@ only).
   waits for the host. BOSS mode keeps ENTER → back-to-menu.
 - HUD: team scoreboard "THANH LONG n — m BACH HO" (top center, replaces
   the boss bar slot); INTRO title card reads "SONG DAU".
-- **Rendering other heroes** (`GameScreen_Draw3D`): every non-local
-  ARCH_HERO (remote players + bots) is drawn with the SAME character model
-  as the local player — never the procedural stick figure, so an opponent
-  can't be mistaken for a minion orb. Each gets a per-agent
-  `CharacterAnimState` (static arrays keyed by agentId) whose walk/idle +
-  facing are inferred from the position delta between frames (no intent
-  stream client-side). Tint: cool (ally) vs warm (enemy) relative to the
-  local player's team — friend/foe at a glance, No Tutorial. Multiple
-  animated instances on one shared model is safe here because
-  `CharacterModel_Draw` updates+renders atomically per call (OpenGL
-  synchronizes buffer upload vs. draw) — the "one instance only" caveat in
-  character/ applies to update-all-then-draw, not this interleaving.
-
-Details:
+- **Rendering other heroes.** Call `GameScreen_PrepareRender` once after updates and before
+  shadow capture. In `game_screen.c` it updates remote locomotion and facing, so shadow and
+  color draws consume the same per-agent pose. `GameScreen_Draw3D` submits remote
+  wardrobe instances with their ally or enemy tint. A nonzero wardrobe epoch enables asset
+  preparation. Changing the epoch prepares equipped remote meshes for the current targets.
+- **Frame cap.** `GameScreen_GetTargetFPS` returns the gameplay HUD setting. Zero
+  signifies uncapped. `main.c` applies the setting on the gameplay screen.
 - Spawns: player `(2, 0, 4.4)`, boss `(10, 0, 4.4)` — inside the entities
   ring-out circle (center `(6,0,4.4)`, r=18) which matches DEFAULT_ARENA.
 - **Default loadout** (Step 0): GLACIAL_CANNON / FIRE / STONE_PRISON /
@@ -144,6 +140,8 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-01 | Codex | Target-dependent wardrobe preparation | `game_screen.c` | Ground-truth |
+| 2026-12-01 | Codex | Gameplay render preparation and frame cap | `game_screen.c`, `main.c` | Ground-truth |
 | 2026-11-30 | Codex | Offline Explore benchmark replay | `game_screen.c`, `main.c` | Ground-truth |
 | 2026-07-20 | Claude | Doc migration: moved from root `game/docs/API.md` to `game/docs/API.md` per `DOC_ARCHITECTURE.md` (no content restructuring — see open note below) | root `game/docs/API.md` (read directly) | Ground-truth |
 

@@ -173,10 +173,15 @@ void main()
         distToPath = decodedDist.r * 5.1 - 0.5;
         float signedShore = decodedDist.g * 5.5 - 3.1;
 
-        float shoreWarp = sin(fragWorldPos.x * 0.34 + fragWorldPos.z * 0.27) * 0.10
-                        + cos(fragWorldPos.z * 0.76 - fragWorldPos.x * 0.58) * 0.05
-                        + sin(fragWorldPos.x * 1.85 + fragWorldPos.z * 1.55) * 0.03;
-        smoothSignedShore = signedShore + shoreWarp;
+        // With the maximum 0.18 m warp, distances past 1.64 m stay beyond
+        // the 1.45 m wet fringe. Magma bounce uses the full warped distance.
+        smoothSignedShore = signedShore;
+        if (hasVolcanic || signedShore < 1.64) {
+            float shoreWarp = sin(fragWorldPos.x * 0.34 + fragWorldPos.z * 0.27) * 0.10
+                            + cos(fragWorldPos.z * 0.76 - fragWorldPos.x * 0.58) * 0.05
+                            + sin(fragWorldPos.x * 1.85 + fragWorldPos.z * 1.55) * 0.03;
+            smoothSignedShore += shoreWarp;
+        }
         if (smoothSignedShore < 0.0) {
             lakeDepthFactor = clamp(-smoothSignedShore * (1.0 / 2.6), 0.0, 1.0);
             shoreFactor = 1.0;
@@ -304,7 +309,9 @@ void main()
         }
         wCliff = clamp(max(wSlope, max(rockCliff, outerAbyssMask)), 0.0, 1.0) * (1.0 - shoreFactor * 0.99);
 
-        if (u_ecologyEnabled != 0) {
+        // The bank noise spans ±0.54 m. Past 1.30 m, the resulting distance
+        // remains beyond every bank blend, including the 0.75 m alpine band.
+        if (u_ecologyEnabled != 0 && smoothSignedShore < 1.30) {
             vec2 warpXZ = fragWorldPos.xz + vec2(
                 sin(fragWorldPos.z * 0.41 + fragWorldPos.x * 0.19) * 0.35,
                 cos(fragWorldPos.x * 0.37 - fragWorldPos.z * 0.23) * 0.35);
@@ -400,11 +407,14 @@ void main()
 
         if (highDetailGround && camDistSqXZ < 144.0 && u_aridBiomeFactor < 0.5) {
             float closeWeight = (1.0 - camDistSqXZ * (1.0 / 144.0)) * detailResolve;
-            float fiberA = sin(fragWorldPos.x * 26.0 + fragWorldPos.z * 19.0)
-                         * cos(fragWorldPos.x * -17.0 + fragWorldPos.z * 29.0);
-            float fiberB = sin(fragWorldPos.x * 54.0 - fragWorldPos.z * 48.0);
-            float microFiber = (fiberA * 0.65 + fiberB * 0.35) * closeWeight;
-            blendedGrass *= 1.0 + microFiber * 0.14;
+            float microFiber = 0.0;
+            if (closeWeight != 0.0) {
+                float fiberA = sin(fragWorldPos.x * 26.0 + fragWorldPos.z * 19.0)
+                             * cos(fragWorldPos.x * -17.0 + fragWorldPos.z * 29.0);
+                float fiberB = sin(fragWorldPos.x * 54.0 - fragWorldPos.z * 48.0);
+                microFiber = (fiberA * 0.65 + fiberB * 0.35) * closeWeight;
+                blendedGrass *= 1.0 + microFiber * 0.14;
+            }
             fineGrassLuma = clamp(fineGrassLuma + microFiber * 0.08, 0.05, 0.95);
         }
 
@@ -752,7 +762,7 @@ void main()
             float gravelAO = 1.0 - pebbleCrevice * 0.22 * shingleBar;
             vec3 riverbedBed = mix(sandBase, pebbleMineral, gravelHighlight * 0.38 * shingleBar) * gravelAO;
 
-            if (highDetailGround && camDistSqXZ < 400.0) {
+            if (highDetailGround && camDistSqXZ < 400.0 && detailResolve > 0.0) {
                 float cosP1 = cos(sandPhase1);
                 float cosP2 = cos(sandPhase2);
                 vec2 rippleNorm = clamp(vec2(cosP1 + cosP2 * 0.6, cosP1 - cosP2 * 0.5) * 0.048, vec2(-0.22), vec2(0.22));

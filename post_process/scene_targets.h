@@ -160,6 +160,8 @@ Texture2D SceneTargets_GetDepthTexture(void);
 Texture2D SceneTargets_GetCurrentDepthTexture(void);
 // Current frame's raw scene attachments. Valid after SceneTargets_End().
 Texture2D SceneTargets_GetSceneTexture(void);
+// Live scene FBO for backend pipeline preparation. Zero until allocated.
+unsigned int SceneTargets_GetFramebufferId(void);
 /* After the last scene depth write and with its target closed, materialize the
  * current raw-depth snapshot before a consumer reopens the scene. On native
  * sampled-depth backends this is a no-op; it does not permit live feedback.

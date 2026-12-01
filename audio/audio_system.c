@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -98,6 +99,18 @@ static void Audio_ScanMusicDir(void) {
     }
 }
 
+static uint32_t s_audioRandom = 1;
+
+static uint32_t Audio_NextRandom(void)
+{
+    uint32_t value = s_audioRandom;
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    s_audioRandom = value;
+    return value;
+}
+
 void Audio_Init(void) {
     InitAudioDevice();
     s_ready = IsAudioDeviceReady();
@@ -111,7 +124,8 @@ void Audio_Init(void) {
         s_sfxMissing[i] = false;
         s_sfxVoiceCursor[i] = 0;
     }
-    srand((unsigned int)time(NULL));
+    s_audioRandom = (uint32_t)time(NULL);
+    if (s_audioRandom == 0) s_audioRandom = 1;
     Audio_ScanMusicDir();
     TraceLog(LOG_INFO, "[AUDIO] ready (drop assets under assets/audio/ to hear them)");
 }
@@ -156,9 +170,9 @@ static void Audio_PlayRandomTrack(MusicId id) {
     if (s_musicTrackCount <= 0) return;
     int idx = 0;
     if (s_musicTrackCount > 1) {
-        idx = rand() % s_musicTrackCount;
+        idx = Audio_NextRandom() % s_musicTrackCount;
         if (idx == s_lastTrackIdx)
-            idx = (idx + 1 + (rand() % (s_musicTrackCount - 1))) % s_musicTrackCount;
+            idx = (idx + 1 + (Audio_NextRandom() % (s_musicTrackCount - 1))) % s_musicTrackCount;
     }
     const char *path = s_musicTracks[idx];
     s_music = LoadMusicStream(path);
@@ -245,7 +259,7 @@ static Sound *ResolveSfx(SfxId id) {
             return NULL;
         }
     }
-    int var = (s_sfxVariantCount[id] > 1) ? (rand() % s_sfxVariantCount[id]) : 0;
+    int var = (s_sfxVariantCount[id] > 1) ? (Audio_NextRandom() % s_sfxVariantCount[id]) : 0;
     int slot = s_sfxVoiceCursor[id];
     s_sfxVoiceCursor[id] = (slot + 1) % AUDIO_SFX_ALIASES;
     Sound *voice = (slot == 0) ? &s_sfx[id][var] : &s_sfxAliases[id][var][slot - 1];

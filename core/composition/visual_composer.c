@@ -108,6 +108,15 @@ static bool LiquidBench_EnvEnabled(void)
     return enabled != 0;
 }
 
+void VFX_Compose_PrewarmCombat(void)
+{
+    // Keep the known first-hit resources ready before the first combat update.
+    (void)VFX_SurfaceRegistry_Get(VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA);
+    ShockRing_InitShader();
+}
+
+Shader VFX_Compose_GetShockRingShader(void) { return s_shockShader.shader; }
+
 void VFX_Compose_Update(float dt)
 {
     MotionFields_Update(dt);

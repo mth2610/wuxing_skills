@@ -885,7 +885,7 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
 
     const float faceSearchRadius = 0.025f; // 2.5 cm
     const float faceSearchD2 = faceSearchRadius * faceSearchRadius;
-    RefitGrid faceGrid;
+    RefitGrid faceGrid = {0};
     bool hasFaceGrid = doShrinkWrap && RefitGrid_Build(&faceGrid, facePoints, faceCount, faceSearchRadius);
 
     for (int m = 0; m < clone.meshCount; m++)
@@ -1513,6 +1513,94 @@ static inline void DrawBatchBody(Model model, const ModularMinionBatchItem *item
                 (Vector3){item->scale, item->scale, item->scale}, item->tint);
 }
 
+typedef struct {
+    int bodyIndex;
+    Model body;
+    bool fullOutfit, torso, legs;
+} ModularRenderLoadout;
+
+static ModularRenderLoadout GetRenderLoadout(const ModularInstance *inst)
+{
+    int bodyIndex = VisibleItem(inst, MODULAR_SLOT_BASE_BODY)
+        ? inst->loadout.itemIndices[MODULAR_SLOT_BASE_BODY] : -1;
+    Model body = (bodyIndex >= 0) ? s_itemRegistry[bodyIndex].model : CharacterModel_GetModel();
+    bool fullOutfit = VisibleItem(inst, MODULAR_SLOT_FULL_OUTFIT);
+    bool torso = fullOutfit || VisibleItem(inst, MODULAR_SLOT_TORSO);
+    bool legs = torso || VisibleItem(inst, MODULAR_SLOT_LEGS);
+    return (ModularRenderLoadout){bodyIndex, body, fullOutfit, torso, legs};
+}
+
+static bool RenderShowItem(const ModularInstance *inst, ModularSlot slot, bool fullOutfit)
+{
+    return VisibleItem(inst, slot) &&
+        (!fullOutfit || slot == MODULAR_SLOT_FULL_OUTFIT ||
+         !(inst->occupiedSlotsMask & (UINT32_C(1) << slot)));
+}
+
+static Model ResolveRenderableBody(const ModularInstance *inst, const ModularRenderLoadout *loadout)
+{
+    return ModularVboCache_GetSlotModel(inst, loadout->bodyIndex >= 0 ? MODULAR_SLOT_BASE_BODY : -1,
+                                        loadout->bodyIndex, loadout->body);
+}
+
+static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
+                                const ModularRenderLoadout *loadout)
+{
+    int itemIndex = inst->loadout.itemIndices[slot];
+    Model model = s_itemRegistry[itemIndex].model;
+    return GroomSlotToIdx(slot) >= 0
+        ? GroomRefit_GetModel(inst, slot, itemIndex, model, loadout->bodyIndex, loadout->body)
+        : ModularVboCache_GetSlotModel(inst, slot, itemIndex, model);
+}
+
+static void VisitPreparedMeshes(Model model, bool socket, ModularPreparedMeshFn visit, void *userData)
+{
+    if (!visit || !ValidModel(model) || model.materialCount <= 0 || !model.materials) return;
+    for (int index = 0; index < model.meshCount; index++)
+    {
+        int material = model.meshMaterial ? model.meshMaterial[index] : 0;
+        if (material < 0 || material >= model.materialCount) material = 0;
+        visit(&model.meshes[index], model.materials[material].shader, socket, userData);
+    }
+}
+
+void ModularInstance_Prewarm(const ModularInstance *inst, ModularPreparedMeshFn visit, void *userData)
+{
+    if (!inst || !inst->active || !CharacterModel_IsLoaded()) return;
+
+    ModularRenderLoadout loadout = GetRenderLoadout(inst);
+    if (!inst->hideBaseBody)
+    {
+        Model model = ResolveRenderableBody(inst, &loadout);
+        CharacterModel_PrewarmSkin(model, &inst->animState, loadout.torso, loadout.legs,
+                                    inst->useUniqueGpuBuffers);
+        VisitPreparedMeshes(model, false, visit, userData);
+    }
+
+    for (int slot = 0; slot < MODULAR_SLOT_COUNT; slot++)
+    {
+        if (slot == MODULAR_SLOT_BASE_BODY || !RenderShowItem(inst, (ModularSlot)slot, loadout.fullOutfit))
+            continue;
+        const ModularItemDef *item = &s_itemRegistry[inst->loadout.itemIndices[slot]];
+        if (!ValidModel(item->model)) continue;
+        if (item->isSkinned || slot == MODULAR_SLOT_FULL_OUTFIT)
+        {
+            Model model = ResolveSkinnedItem(inst, (ModularSlot)slot, &loadout);
+            CharacterModel_PrewarmSkin(model, &inst->animState, false,
+                                        (slot == MODULAR_SLOT_LEGS) && loadout.torso,
+                                        inst->useUniqueGpuBuffers);
+            VisitPreparedMeshes(model, false, visit, userData);
+        }
+        else
+        {
+            if (slot == MODULAR_SLOT_HEADGEAR || slot == MODULAR_SLOT_MASK ||
+                slot == MODULAR_SLOT_WAIST || slot == MODULAR_SLOT_BACK)
+                (void)GetBodyBounds(loadout.bodyIndex, loadout.body);
+            VisitPreparedMeshes(item->model, true, visit, userData);
+        }
+    }
+}
+
 void ModularInstance_Draw(ModularInstance *inst)
 {
     if (!inst || !inst->active || !ValidWorld(inst->position, inst->yaw, inst->scale))
@@ -1531,29 +1619,19 @@ void ModularInstance_Draw(ModularInstance *inst)
         ? &inst->springBones
         : NULL;
 
-    // Pre-check slot visibility flags once per draw call.
-    int activeBodyIdx = inst->loadout.itemIndices[MODULAR_SLOT_BASE_BODY];
-    if (!VisibleItem(inst, MODULAR_SLOT_BASE_BODY)) activeBodyIdx = -1;
-    const Model activeBodySrc = (activeBodyIdx >= 0)
-        ? s_itemRegistry[activeBodyIdx].model
-        : CharacterModel_GetModel();
-
-    const bool hasFullOutfit = VisibleItem(inst, MODULAR_SLOT_FULL_OUTFIT);
-    const bool hasTorso = hasFullOutfit || VisibleItem(inst, MODULAR_SLOT_TORSO);
-    const bool hasLegs = hasTorso || VisibleItem(inst, MODULAR_SLOT_LEGS);
+    const ModularRenderLoadout loadout = GetRenderLoadout(inst);
+    const bool hasFullOutfit = loadout.fullOutfit;
 
     // 1. Draw base body with CPU skinning (only when body is visible)
     if (!inst->hideBaseBody)
     {
-        Model masterModel = (activeBodyIdx >= 0)
-            ? ModularVboCache_GetSlotModel(inst, MODULAR_SLOT_BASE_BODY, activeBodyIdx, activeBodySrc)
-            : ModularVboCache_GetSlotModel(inst, -1, -1, activeBodySrc);
+        Model masterModel = ResolveRenderableBody(inst, &loadout);
 
         if (ValidModel(masterModel))
         {
-            CharacterModel_DrawCustomEx(masterModel, &inst->animState,
-                                        inst->position, inst->yaw, inst->scale, inst->tint,
-                                        hasTorso, hasLegs);
+            CharacterModel_DrawModularPart(masterModel, &inst->animState,
+                                           inst->position, inst->yaw, inst->scale, inst->tint,
+                                           loadout.torso, loadout.legs, NULL, inst->useUniqueGpuBuffers);
         }
     }
 
@@ -1564,13 +1642,12 @@ void ModularInstance_Draw(ModularInstance *inst)
         const ModularItemDef *foItem = &s_itemRegistry[fullOutfitIdx];
         if (ValidModel(foItem->model))
         {
-            Model foModel = GroomRefit_GetModel(inst, MODULAR_SLOT_FULL_OUTFIT, fullOutfitIdx,
-                                                foItem->model, activeBodyIdx, activeBodySrc);
+            Model foModel = ResolveSkinnedItem(inst, MODULAR_SLOT_FULL_OUTFIT, &loadout);
             // Pass cloth ONLY if this garment actually owns `cloth*` bones so rigid outfits keep SkinCache hits.
             const SpringBoneSystem *itemCloth = foItem->hasClothBones ? cloth : NULL;
-            CharacterModel_DrawCustomCloth(foModel, &inst->animState,
+            CharacterModel_DrawModularPart(foModel, &inst->animState,
                                            inst->position, inst->yaw, inst->scale, inst->tint,
-                                           itemCloth);
+                                           false, false, itemCloth, inst->useUniqueGpuBuffers);
         }
     }
 
@@ -1610,9 +1687,7 @@ void ModularInstance_Draw(ModularInstance *inst)
     {
         if (s == MODULAR_SLOT_BASE_BODY || s == MODULAR_SLOT_FULL_OUTFIT)
             continue;
-        if (hasFullOutfit && (inst->occupiedSlotsMask & (UINT32_C(1) << s)))
-            continue;
-        if (!VisibleItem(inst, s))
+        if (!RenderShowItem(inst, (ModularSlot)s, hasFullOutfit))
             continue;
 
         int itemIdx = inst->loadout.itemIndices[s];
@@ -1622,15 +1697,13 @@ void ModularInstance_Draw(ModularInstance *inst)
 
         if (item->isSkinned)
         {
-            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && hasTorso;
-            Model drawModel = (GroomSlotToIdx(s) >= 0)
-                ? GroomRefit_GetModel(inst, s, itemIdx, item->model, activeBodyIdx, activeBodySrc)
-                : ModularVboCache_GetSlotModel(inst, s, itemIdx, item->model);
+            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso;
+            Model drawModel = ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
             // Only pass cloth solver for garments with `cloth*` bones (saves full skinning + VBO upload on hair/pants/boots/bracers).
             const SpringBoneSystem *itemCloth = item->hasClothBones ? cloth : NULL;
-            CharacterModel_DrawCustomClothEx(drawModel, &inst->animState,
-                                             inst->position, inst->yaw, inst->scale, inst->tint,
-                                             false, deflateUnderRobe, itemCloth);
+            CharacterModel_DrawModularPart(drawModel, &inst->animState,
+                                           inst->position, inst->yaw, inst->scale, inst->tint,
+                                           false, deflateUnderRobe, itemCloth, inst->useUniqueGpuBuffers);
         }
         else
         {
@@ -1647,7 +1720,7 @@ void ModularInstance_Draw(ModularInstance *inst)
             {
                 if (!hasBodyBounds)
                 {
-                    cachedBounds = GetBodyBounds(activeBodyIdx, activeBodySrc);
+                    cachedBounds = GetBodyBounds(loadout.bodyIndex, loadout.body);
                     hasBodyBounds = true;
                 }
                 if ((s == MODULAR_SLOT_HEADGEAR || s == MODULAR_SLOT_MASK) && cachedBounds.valid)

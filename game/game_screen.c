@@ -39,6 +39,7 @@
 #include "rlgl.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef PI
@@ -130,6 +131,9 @@ static CharacterAnimState s_remoteAnim[MAX_AGENTS];
 static Vector3 s_remotePrevPos[MAX_AGENTS];
 static float s_remoteYaw[MAX_AGENTS];
 static bool s_remoteAnimInit[MAX_AGENTS];
+static uint64_t s_remoteWardrobeWarmEpoch[MAX_AGENTS];
+static bool s_remoteRenderSeen[MAX_AGENTS];
+static int s_targetFpsCap;
 static ModularInstance s_remoteModular[MAX_AGENTS];
 static bool s_remoteModularInit[MAX_AGENTS];
 static bool s_desktopMeditateReq = false;
@@ -193,6 +197,14 @@ static void EnsureRemoteModularInit(int agentId)
         PlayerWardrobe_Init(&rw, "Remote_Hero");
     }
     PlayerWardrobe_ApplyToInstance(&rw, &s_remoteModular[agentId]);
+    if (s_benchmarkReplay) {
+        for (int slot = 0; slot < MODULAR_SLOT_COUNT; ++slot) {
+            if (rw.equippedIds[slot][0] != '\0')
+                TraceLog(LOG_INFO, "BENCH_REPLAY_OUTFIT agent=%d slot=%d item=%s",
+                         agentId, slot, rw.equippedIds[slot]);
+        }
+    }
+    s_remoteWardrobeWarmEpoch[agentId] = 0;
     s_remoteModularInit[agentId] = true;
 }
 
@@ -272,7 +284,8 @@ static void SyncRemoteWardrobeAndCasts(int localAgentId)
                 rpw.equippedIds[s][WARDROBE_ID_MAX_LEN - 1] = '\0';
             }
         }
-        PlayerWardrobe_ApplyToInstance(&rpw, &s_remoteModular[aid]);
+        if (PlayerWardrobe_ApplyToInstance(&rpw, &s_remoteModular[aid]))
+            s_remoteWardrobeWarmEpoch[aid] = 0;
     }
 
     NetCastEvent casts[16];
@@ -528,6 +541,7 @@ static void ResetMatch(PlayerEntity *player)
     for (int i = 0; i < MAX_AGENTS; i++)
     {
         s_remoteAnimInit[i] = false;
+        s_remoteRenderSeen[i] = false;
         s_remoteModularInit[i] = false;
     }
 
@@ -833,6 +847,11 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     case 3: rdef = OWRealm_GetDesertEarth();  break;
                     case 4: rdef = OWRealm_GetPhuQuocMetal(); break;
                     default: rdef = OWRealm_GetSongQuao(1);   break;
+                }
+                // Realm population must be independent of random calls during the intro.
+                if (s_benchmarkReplay) {
+                    SetRandomSeed(20260814u);
+                    srand(20260814u);
                 }
                 OW_Init(rdef, !Net_ClientDrivesWorld());
             }
@@ -2019,6 +2038,69 @@ static Color MinionElementColor(int elem)
     }
 }
 
+int GameScreen_GetTargetFPS(void) { return s_targetFpsCap; }
+
+static void GameScreen_CycleTargetFPS(void)
+{
+    switch (s_targetFpsCap) {
+    case 60: s_targetFpsCap = 45; break;
+    case 45: s_targetFpsCap = 30; break;
+    case 30: s_targetFpsCap = 0; break;
+    default: s_targetFpsCap = 60; break;
+    }
+}
+
+void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
+                              uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData)
+{
+    if (s_state == GAME_DEFEAT || !CharacterModel_IsLoaded()) return;
+
+    for (int i = 0; i < MAX_AGENTS; i++) {
+        const Agent *a = Entity_GetAgent(i);
+        if (!a || i == player->agentId || a->archetype != ARCH_HERO) continue;
+        if (!s_remoteRenderSeen[i]) {
+            s_remotePrevPos[i] = a->position;
+            s_remoteRenderSeen[i] = true;
+        }
+        if (!s_remoteAnimInit[i]) {
+            CharacterModel_ResetState(&s_remoteAnim[i]);
+            s_remoteAnimInit[i] = true;
+        }
+
+        float dx = a->position.x - s_remotePrevPos[i].x;
+        float dy = a->position.y - s_remotePrevPos[i].y;
+        float dz = a->position.z - s_remotePrevPos[i].z;
+        float moved = sqrtf(dx * dx + dz * dz);
+        if (fabsf(a->facingYaw) > 0.0001f)
+            s_remoteYaw[i] = a->facingYaw;
+        else if (moved > 0.001f)
+            s_remoteYaw[i] = atan2f(dx, dz);
+
+        float groundY = MapManager_GetGroundHeightAt(a->position.x, a->position.z);
+        float speed = (frameDt > 0.0001f) ? (moved / frameDt) : 0.0f;
+        CharacterAnimSlot remoteSlot = CHAR_ANIM_IDLE;
+        if (a->position.y > groundY + 0.25f)
+        {
+            remoteSlot = (dy >= -0.005f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+        }
+        else if (a->isMeditating)
+        {
+            remoteSlot = CHAR_ANIM_MEDITATE;
+        }
+        else if (speed > 0.35f)
+        {
+            remoteSlot = CHAR_ANIM_RUN;
+        }
+        CharacterModel_UpdateLocomotion(&s_remoteAnim[i], frameDt, remoteSlot);
+        s_remotePrevPos[i] = a->position;
+        EnsureRemoteModularInit(i);
+        if (wardrobeEpoch != 0 && s_remoteWardrobeWarmEpoch[i] != wardrobeEpoch) {
+            ModularInstance_Prewarm(&s_remoteModular[i], visit, userData);
+            s_remoteWardrobeWarmEpoch[i] = wardrobeEpoch;
+        }
+    }
+}
+
 void GameScreen_Draw3D(const PlayerEntity *player)
 {
     if (s_state == GAME_DEFEAT)
@@ -2042,7 +2124,6 @@ void GameScreen_Draw3D(const PlayerEntity *player)
     // a row is safe (each pose renders before the next Draw remaps it).
     const Agent *self = Entity_GetAgent(player->agentId);
     AgentTeam myTeam = self ? self->team : TEAM_ALLY;
-    float frameDt = TimeFX_RawDelta();
     for (int i = 0; i < MAX_AGENTS; i++)
     {
         const Agent *a = Entity_GetAgent(i);
@@ -2056,42 +2137,6 @@ void GameScreen_Draw3D(const PlayerEntity *player)
                                              : (Color){255, 170, 150, 255};
             if (CharacterModel_IsLoaded())
             {
-                if (!s_remoteAnimInit[i])
-                {
-                    CharacterModel_ResetState(&s_remoteAnim[i]);
-                    s_remotePrevPos[i] = a->position;
-                    s_remoteAnimInit[i] = true;
-                }
-                if (!EnvShadow_IsCapturing())
-                {
-                    float dx = a->position.x - s_remotePrevPos[i].x;
-                    float dy = a->position.y - s_remotePrevPos[i].y;
-                    float dz = a->position.z - s_remotePrevPos[i].z;
-                    float moved = sqrtf(dx * dx + dz * dz);
-                    if (fabsf(a->facingYaw) > 0.0001f)
-                        s_remoteYaw[i] = a->facingYaw;
-                    else if (moved > 0.001f)
-                        s_remoteYaw[i] = atan2f(dx, dz);
-
-                    float groundY = MapManager_GetGroundHeightAt(a->position.x, a->position.z);
-                    float speed = (frameDt > 0.0001f) ? (moved / frameDt) : 0.0f;
-                    CharacterAnimSlot remoteSlot = CHAR_ANIM_IDLE;
-                    if (a->position.y > groundY + 0.25f)
-                    {
-                        remoteSlot = (dy >= -0.005f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
-                    }
-                    else if (a->isMeditating)
-                    {
-                        remoteSlot = CHAR_ANIM_MEDITATE;
-                    }
-                    else if (speed > 0.35f)
-                    {
-                        remoteSlot = CHAR_ANIM_RUN;
-                    }
-                    CharacterModel_UpdateLocomotion(&s_remoteAnim[i], frameDt, remoteSlot);
-                    s_remotePrevPos[i] = a->position;
-                }
-                EnsureRemoteModularInit(i);
                 ModularInstance_DrawWithState(&s_remoteModular[i], &s_remoteAnim[i], a->position, s_remoteYaw[i], 1.0f, tint);
             }
             else
@@ -2436,15 +2481,13 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
     {
         static float s_hudFrameMsAvg = 16.6f;
-        static int   s_targetFpsCap  = 30;
         float curMs = GetFrameTime() * 1000.0f;
         if (curMs > 0.1f && curMs < 250.0f)
             s_hudFrameMsAvg += (curMs - s_hudFrameMsAvg) * 0.08f;
 
         if (IsKeyPressed(KEY_F4))
         {
-            s_targetFpsCap = (s_targetFpsCap == 60) ? 45 : (s_targetFpsCap == 45) ? 30 : 60;
-            SetTargetFPS(s_targetFpsCap);
+            GameScreen_CycleTargetFPS();
         }
 
         float rx = sw - 16.0f * s;
@@ -2490,12 +2533,11 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         WuxiaUI_DrawTextRight(teleTxt, sw - 16.0f * s, ry + btnH + 6.0f * s, 11.0f * s,
                               (s_hudFrameMsAvg <= 18.0f) ? WUXIA_JADE : WUXIA_GOLD_BRIGHT);
 
-        float capW = 68.0f * s;
+        float capW = (s_targetFpsCap ? 68.0f : 94.0f) * s;
         if (WuxiaUI_DrawIconPill((Rectangle){ sw - 16.0f * s - capW, ry + btnH + 22.0f * s, capW, 22.0f * s },
-                                 WUXIA_ICON_GEAR, TextFormat("%d", s_targetFpsCap), touchHud ? NULL : "F4",
-                                 (s_targetFpsCap < 60) ? WUXIA_GOLD : WUXIA_TEXT_MUTED, s_targetFpsCap < 60)) {
-            s_targetFpsCap = (s_targetFpsCap == 60) ? 45 : (s_targetFpsCap == 45) ? 30 : 60;
-            SetTargetFPS(s_targetFpsCap);
+                                 WUXIA_ICON_GEAR, s_targetFpsCap ? TextFormat("%d", s_targetFpsCap) : "Uncapped",
+                                 touchHud ? NULL : "F4", WUXIA_TEXT_MUTED, s_targetFpsCap != 0)) {
+            GameScreen_CycleTargetFPS();
         }
         float shdW = 74.0f * s;
         if (WuxiaUI_DrawIconPill((Rectangle){ sw - 16.0f * s - capW - shdW - 6.0f * s, ry + btnH + 22.0f * s, shdW, 22.0f * s },

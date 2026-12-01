@@ -111,3 +111,16 @@
 - **Symptom:** Wide sleeves and front/back robe flaps (`cloth_sleeve_*`, `cloth_skirt_*`) collapse straight into arms, thighs, and knees, exposing bare limbs or inner pants.
 - **Cause:** In Mixamo rigs (`player.glb`), `LeftUpLeg`/`RightUpLeg` are rotated $180^\circ$ around $X$ and `LeftArm`/`RightArm`/`ForeArm` have their child joints at $+Y$, so local $+Y$ always points **distally** along the limb (and local $-Z$ points forward on `UpLeg`). Passing negative $Y$ offsets to `SpringBone_AddCollider` places thigh colliders up inside the torso and arm colliders behind the shoulder/elbow.
 - **Rule:** Limb collider `localOffset.y` must be **positive** along `UpLeg`/`Leg` and `Arm`/`ForeArm` (and `localOffset.z <= 0` on `UpLeg` for forward clearance). Pair with segment-vs-sphere collision in `SpringBone_Simulate` and `DEFLATE_FLAG_ARM` + under-robe `MODULAR_SLOT_LEGS` deflation in `CharacterModel_DrawCustomClothEx`.
+
+### Optional refit-grid cleanup
+
+- **Symptom.** A first wardrobe draw can abort inside the allocator.
+- **Cause.** In `modular_character.c`, a disabled face shrink-wrap skips grid
+  construction and still reaches grid cleanup.
+- **Rule.** Zero-initialize the face grid so cleanup is valid on both paths.
+
+## Patch Log
+
+| Date | Editor | Section edited | Source | Tier |
+|---|---|---|---|---|
+| 2026-12-01 | Codex | Optional refit-grid cleanup | `modular_character.c` | Ground-truth |

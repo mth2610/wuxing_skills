@@ -1003,6 +1003,7 @@ Texture2D SceneTargets_GetCurrentDepthTexture(void)
 }
 
 Texture2D SceneTargets_GetSceneTexture(void) { return renderTex.texture; }
+unsigned int SceneTargets_GetFramebufferId(void) { return renderTex.id; }
 bool SceneTargets_PrepareRawDepth(void)
 {
   if (!s_depthTextureActive || !s_sceneFinished || s_inScenePass || s_worldRefraction)

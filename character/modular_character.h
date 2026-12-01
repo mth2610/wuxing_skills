@@ -157,6 +157,13 @@ void ModularInstance_UpdateCloth(ModularInstance *inst, float dt);
 // garments' own `cloth_*` bones. Called automatically when the loadout changes.
 void ModularInstance_RebuildCloth(ModularInstance *inst);
 
+// The optional visitor receives each prepared mesh with its color material shader.
+// A socket uses the rigid attachment draw path, whose shadow draw disables face culling.
+typedef void (*ModularPreparedMeshFn)(const Mesh *mesh, Shader shader, bool socket, void *userData);
+// Prepare mesh clones, garment refits and socket bounds on the render thread after
+// assigning the loadout. The visitor must not modify the wardrobe or its models.
+void ModularInstance_Prewarm(const ModularInstance *inst, ModularPreparedMeshFn visit, void *userData);
+
 // Draws a Hero or Boss instance with all equipped clothing and socketed attachments
 void ModularInstance_Draw(ModularInstance *inst);
 void ModularInstance_DrawWithState(ModularInstance *inst, const CharacterAnimState *state,

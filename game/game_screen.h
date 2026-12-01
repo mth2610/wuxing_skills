@@ -17,6 +17,7 @@
 
 #include "raylib.h"
 #include "sandbox/sandbox_core.h"
+#include "character/modular_character.h"
 #include <stdbool.h>
 
 // Module 7 (Game Mode) state machine — the Phase 0 match loop against Boss
@@ -64,6 +65,13 @@ void GameScreen_Init(PlayerEntity *player);
 // Match state machine tick + control intents + camera (wheel/Q/E orbit).
 // Call only while this screen is active.
 void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt);
+
+// Resolve remote poses and prepare newly equipped assets before shadow and color draws.
+void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
+                              uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData);
+
+// User-selected software frame cap, with zero indicating uncapped.
+int GameScreen_GetTargetFPS(void);
 
 // Draws the player's own character mesh + fake shadow. Call inside the
 // existing MyBeginMode3D/MyEndMode3D block, alongside where

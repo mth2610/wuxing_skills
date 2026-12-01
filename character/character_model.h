@@ -19,7 +19,7 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-#define CHAR_ANIM_MAX_VARIANTS 16
+#define CHAR_ANIM_MAX_VARIANTS 64
 
 typedef enum {
     // Locomotion
@@ -164,6 +164,14 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
                                       float yawRadians, float scale, Color tint,
                                       bool deflateTorso, bool deflateLegs,
                                       const struct SpringBoneSystem *spring);
+
+// Render-thread preparation for a modular mesh. Does not step its animation.
+void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
+                                bool deflateTorso, bool deflateLegs, bool privateBuffers);
+// Only exclusively owned modular buffers opt into pass-local skinning culling.
+void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
+                                     float yawRadians, float scale, Color tint, bool deflateTorso,
+                                     bool deflateLegs, const struct SpringBoneSystem *spring, bool privateBuffers);
 
 // Clones a skinned Model's GPU VBOs and CPU anim buffers (sharing materials/skeleton/textures)
 // so each remote hero has independent GPU vertex buffers on Vulkan (no pose overwrite).

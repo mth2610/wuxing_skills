@@ -935,6 +935,10 @@ void UpdateMauSonMap(float dt)
     if (s_trees.ready)
         MapProp_PrepareTreeSystem(&s_trees, camera);
     MapProp_UpdateWaterSurface(&s_glacialWater, dt);
+    if (!(s_skipMask & MAP_SKIP_WATER))
+    {
+        MapProp_PrepareWaterSurface(&s_glacialWater);
+    }
     MapProp_UpdateSnow(dt);
 
     MapDem_UpdateShadowFocusAndStaticCache(

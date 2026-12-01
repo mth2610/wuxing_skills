@@ -786,6 +786,10 @@ void UpdateLySonMap(float dt)
     if (s_trees.ready)
         MapProp_PrepareTreeSystem(&s_trees, camera);
     MapProp_UpdateWaterSurface(&s_coastalSea, dt);
+    if (!(s_skipMask & MAP_SKIP_WATER))
+    {
+        MapProp_PrepareWaterSurface(&s_coastalSea);
+    }
     MapProp_UpdateVolcanoVentSystem(&s_vents, camera.target, dt);
 
     MapDem_UpdateShadowFocusAndStaticCache(

@@ -665,8 +665,9 @@ static VkPipeline rlvkBuildPipeline(const rlvkPipelineKey *key)
     return pipeline;
 }
 
-// Get (or build and cache) the pipeline for a state key
-static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key)
+// Get (or build and cache) the pipeline for a state key. A prewarm may use only
+// part of the table so uncommon runtime variants keep space for lazy creation.
+static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewarmResult *prewarm)
 {
     // Direct hot-field pre-filter before full 64-byte comparison: immune to parallel-array
     // desynchronization when rlUnloadShaderProgram swap-removes entries from RLVK.pipelines[],
@@ -684,9 +685,14 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key)
             (k->colorFormats[0] == key->colorFormats[0]) &&
             (memcmp(k, key, sizeof(rlvkPipelineKey)) == 0))
         {
+            if (prewarm)
+                *prewarm = RLVK_PREWARM_PIPELINE_HIT;
             return RLVK.pipelines[i].pipeline;
         }
     }
+
+    if (prewarm && count >= RLVK_MAX_PIPELINES - RLVK_MAX_PIPELINES / 4)
+        return VK_NULL_HANDLE;
 
     if (RLVK.pipelineCount >= RLVK_MAX_PIPELINES)
     {
@@ -702,15 +708,98 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key)
     RLVK.pipelines[RLVK.pipelineCount].pipeline = pipeline;
     RLVK.pipelineHashes[RLVK.pipelineCount] = rlvkHashPipelineKey(key);
     RLVK.pipelineCount++;
+    if (prewarm)
+        *prewarm = RLVK_PREWARM_PIPELINE_CREATED;
     return pipeline;
 }
 
-static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, unsigned short vertexLayout, u32 shaderSlot)
+static rlvkPipelinePrewarmResult rlvkPrewarmPipeline(u32 shaderSlot, unsigned short vertexLayout,
+                                                     u32 framebufferId, bool depthTest, bool depthWrite,
+                                                     int blendMode, int cullFace)
 {
-    if (s_pipelineFastValid && (RLVK.State.stateGeneration == s_lastGeneration) &&
-        (shaderSlot == s_lastShaderSlot) && (vertexLayout == s_lastVertexLayout) && (topology == s_lastTopology))
-        return true;
+    if (!isGpuReady || shaderSlot >= RLVK_MAX_SHADER_SLOTS || !RLVK.shaderSlots[shaderSlot].inUse ||
+        !RLVK.shaderSlots[shaderSlot].vertMod || !RLVK.shaderSlots[shaderSlot].fragMod ||
+        framebufferId >= RLVK_MAX_FRAMEBUFFER_SLOTS ||
+        (cullFace != RL_CULL_FACE_FRONT && cullFace != RL_CULL_FACE_BACK && cullFace != RLVK_PREWARM_CULL_DISABLED) ||
+        (blendMode != RLVK_PREWARM_BLEND_MIN && blendMode != RLVK_PREWARM_BLEND_DISABLED &&
+         (blendMode < RL_BLEND_ALPHA || blendMode > RL_BLEND_ALPHA_PREMULTIPLY)))
+        return RLVK_PREWARM_PIPELINE_SKIPPED;
 
+    rlvkPipelineKey key = {0};
+    if (framebufferId == 0)
+    {
+        if (!RLVK.swapchain)
+            return RLVK_PREWARM_PIPELINE_SKIPPED;
+        key.colorFormats[0] = RLVK.swapchainFormat;
+        key.colorCount = 1;
+        key.depthFormat = RLVK.depthFormat ? RLVK.depthFormat : VK_FORMAT_D32_SFLOAT;
+        key.samples = (unsigned char)RLVK.msaaSamples;
+    }
+    else
+    {
+        const rlvkFramebufferSlot *fb = &RLVK.fbSlots[framebufferId];
+        if (!fb->inUse)
+            return RLVK_PREWARM_PIPELINE_SKIPPED;
+        rlvkTextureSlot *colors[8] = {0};
+        rlvkTextureSlot *depth = NULL;
+        const u32 colorCount = rlvkGetFramebufferAttachments(fb, colors, &depth);
+        if (!colorCount && !depth)
+            return RLVK_PREWARM_PIPELINE_SKIPPED;
+        for (u32 a = 0; a < colorCount; ++a)
+            key.colorFormats[a] = colors[a]->format;
+        const bool msaa = rlvkFramebufferUsesMsaa(fb, colorCount, depth);
+        key.colorCount = (unsigned char)colorCount;
+        key.depthFormat = depth ? depth->format : VK_FORMAT_UNDEFINED;
+        key.samples = msaa ? fb->samples : 1u;
+        key.depthResolve = msaa && depth;
+    }
+
+    key.shaderSlot = (unsigned short)shaderSlot;
+    key.topology = 1; // triangle list
+    key.vertexLayout = vertexLayout;
+    key.cullMode = cullFace == RLVK_PREWARM_CULL_DISABLED ? VK_CULL_MODE_NONE :
+                   (cullFace == RL_CULL_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT);
+    key.polygonMode = VK_POLYGON_MODE_FILL;
+    key.depthTest = depthTest;
+    key.depthWrite = depthWrite;
+    if (blendMode == RLVK_PREWARM_BLEND_MIN)
+    {
+        key.blendMode = RL_BLEND_CUSTOM;
+        key.blendSrcRGB = 1; // GL_ONE
+        key.blendDstRGB = 0; // GL_ZERO
+        key.blendEqRGB = 0x8007; // GL_MIN
+    }
+    else
+        key.blendMode = (blendMode == RLVK_PREWARM_BLEND_DISABLED) ? RLVK_BLEND_DISABLED : (unsigned char)blendMode;
+
+    rlvkPipelinePrewarmResult prewarm = RLVK_PREWARM_PIPELINE_SKIPPED;
+    (void)rlvkGetPipeline(&key, &prewarm);
+    return prewarm;
+}
+
+rlvkPipelinePrewarmResult rlvkPrewarmMeshPipeline(unsigned int shaderId, unsigned int vaoId,
+                                                    unsigned int framebufferId, bool depthTest, bool depthWrite,
+                                                    int blendMode, int cullFace)
+{
+    const u32 shaderSlot = shaderId ? shaderId : RLVK.defaultShaderSlot;
+    if (shaderSlot >= RLVK_MAX_SHADER_SLOTS || vaoId == 0 || vaoId >= RLVK_MAX_VAO_SLOTS ||
+        !RLVK.vertexArrays[vaoId].inUse || !rlvkMeshBufferReady(RLVK.vertexArrays[vaoId].posSlot))
+        return RLVK_PREWARM_PIPELINE_SKIPPED;
+    const unsigned short layout = rlvkGetMeshVertexLayout(&RLVK.vertexArrays[vaoId], &RLVK.shaderSlots[shaderSlot], 1);
+    if (layout & RLVK_VLAYOUT_MESH_INSTANCED)
+        return RLVK_PREWARM_PIPELINE_SKIPPED;
+    return rlvkPrewarmPipeline(shaderSlot, layout, framebufferId, depthTest, depthWrite, blendMode, cullFace);
+}
+
+rlvkPipelinePrewarmResult rlvkPrewarmBatchPipeline(unsigned int shaderId, unsigned int framebufferId,
+                                                     bool depthTest, bool depthWrite, int blendMode, int cullFace)
+{
+    const u32 shaderSlot = shaderId ? shaderId : RLVK.defaultShaderSlot;
+    return rlvkPrewarmPipeline(shaderSlot, RLVK_VLAYOUT_BATCH, framebufferId, depthTest, depthWrite, blendMode, cullFace);
+}
+
+static rlvkPipelineKey rlvkCurrentPipelineKey(unsigned char topology, unsigned short vertexLayout, u32 shaderSlot)
+{
     VkFormat scopeDepthFormat = RLVK.depthFormat ? RLVK.depthFormat : VK_FORMAT_D32_SFLOAT;
     bool scopeHasDepth = true;
     if (RLVK.scope.fbSlot != 0 && RLVK.scope.fbSlot < RLVK_MAX_FRAMEBUFFER_SLOTS)
@@ -763,7 +852,17 @@ static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, 
         }
     }
 
-    VkPipeline pipeline = rlvkGetPipeline(&key);
+    return key;
+}
+
+static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, unsigned short vertexLayout, u32 shaderSlot)
+{
+    if (s_pipelineFastValid && (RLVK.State.stateGeneration == s_lastGeneration) &&
+        (shaderSlot == s_lastShaderSlot) && (vertexLayout == s_lastVertexLayout) && (topology == s_lastTopology))
+        return true;
+
+    const rlvkPipelineKey key = rlvkCurrentPipelineKey(topology, vertexLayout, shaderSlot);
+    VkPipeline pipeline = rlvkGetPipeline(&key, NULL);
     if (pipeline == VK_NULL_HANDLE)
         return false;
 

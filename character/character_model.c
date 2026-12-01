@@ -1,6 +1,7 @@
 #include "character/character_model.h"
 #include "character/spring_bone.h"
 #include "character/wardrobe_system.h"
+#include "character/skin_clip_bounds.h"
 #include "core/resource_manager.h"
 #include "core/surface_material.h"
 #include "core/mesh_adjacency.h"
@@ -16,7 +17,7 @@
 #include <limits.h>
 
 #define ANIM_FPS 60.0f
-#define CHAR_MAX_TOTAL_ANIMATIONS 256
+#define CHAR_MAX_TOTAL_ANIMATIONS 1024
 #define CHAR_MAX_SKIN_BONES 128
 
 // 4-way set-associative skinning cache: 32 sets x 4 ways = 128 slots (O(1) lookup,
@@ -454,8 +455,13 @@ static inline int SkinCache_SetBase(const Mesh *meshes)
     return (int)((h >> 27) & (CHAR_SKIN_CACHE_SETS - 1u)) * CHAR_SKIN_CACHE_WAYS;
 }
 
+static void DeflatedMeshCache_Clear(const Mesh *owner);
+static void BindBoundsCache_Clear(const Mesh *owner);
+
 static void SkinCache_InvalidateAll(void)
 {
+    DeflatedMeshCache_Clear(NULL);
+    BindBoundsCache_Clear(NULL);
     memset(s_skinCache, 0, sizeof(s_skinCache));
     s_skinCacheSeq = 0;
 }
@@ -2165,13 +2171,266 @@ static void SkinMeshNoDeflatePosOnly(const Mesh *mesh, int boneCount,
     }
 }
 
+static Vector3 DeflateBindPosition(Vector3 source, const float *weights,
+                                   const unsigned char *indices, int boneCount,
+                                   const uint8_t *flagsByBone, const float *armY, const float *armZ,
+                                   unsigned int mask)
+{
+    float vx = source.x, vy = source.y, vz = source.z;
+    const bool deflateTorso = (mask & 1u) != 0;
+    const bool deflateLegs = (mask & 2u) != 0;
+    float torsoWeight = 0.0f;
+    float legWeight = 0.0f;
+    float armWeight = 0.0f;
+    float armCenterYAcc = 0.0f;
+    float armCenterZAcc = 0.0f;
+
+    for (int j = 0; j < 4; ++j)
+    {
+        float bw = weights[j];
+        int bi = indices[j];
+        if (bw > 0.001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
+        {
+            uint8_t flags = flagsByBone[bi];
+            if (flags & DEFLATE_FLAG_TORSO)
+                torsoWeight += bw;
+            if (flags & DEFLATE_FLAG_ARM)
+            {
+                armWeight += bw;
+                armCenterYAcc += armY[bi] * bw;
+                armCenterZAcc += armZ[bi] * bw;
+            }
+            if ((flags & DEFLATE_FLAG_LEG) || ((flags & DEFLATE_FLAG_HIPS) && vy <= 1.05f))
+                legWeight += bw;
+        }
+    }
+
+    if (deflateTorso && torsoWeight > 0.12f)
+    {
+        float shrink = 1.0f - (0.16f * torsoWeight);
+        if (shrink < 0.82f) shrink = 0.82f;
+        vx *= shrink;
+        vz *= shrink;
+    }
+    if (deflateTorso && armWeight > 0.12f)
+    {
+        // Arms extend along +/-X in T-pose; retract Y/Z radially toward the arm bone axis.
+        float shrink = 1.0f - (0.28f * armWeight);
+        if (shrink < 0.68f) shrink = 0.68f;
+        float invArmW = 1.0f / armWeight;
+        float armCY = armCenterYAcc * invArmW;
+        float armCZ = armCenterZAcc * invArmW;
+        vy = armCY + (vy - armCY) * shrink;
+        vz = armCZ + (vz - armCZ) * shrink;
+    }
+    if (deflateLegs && legWeight > 0.12f)
+    {
+        float shrink = 1.0f - (0.22f * legWeight);
+        if (shrink < 0.75f) shrink = 0.75f;
+        float legCenterX = (vx > 0.0f) ? 0.10f : -0.10f;
+        if (fabsf(vx) < 0.035f) legCenterX = 0.0f;
+        vx = legCenterX + (vx - legCenterX) * shrink;
+        vz *= shrink;
+    }
+    return (Vector3){vx, vy, vz};
+}
+
+#define CHAR_DEFLATED_MESH_CACHE_SLOTS 32
+#define CHAR_DEFLATED_MESH_MAX_VERTICES 131072
+
+static struct {
+    const Mesh *owner;
+    const Transform *bindPose;
+    const Mesh *mesh;
+    unsigned int mask;
+    Vector3 *positions;
+} s_deflatedMeshCache[CHAR_DEFLATED_MESH_CACHE_SLOTS];
+static unsigned int s_nextDeflatedMesh;
+
+static void DeflatedMeshCache_Clear(const Mesh *owner)
+{
+    for (int i = 0; i < CHAR_DEFLATED_MESH_CACHE_SLOTS; ++i) {
+        if (owner && s_deflatedMeshCache[i].owner != owner) continue;
+        free(s_deflatedMeshCache[i].positions);
+        memset(&s_deflatedMeshCache[i], 0, sizeof(s_deflatedMeshCache[i]));
+    }
+}
+
+static const Vector3 *DeflatedMeshCache_Get(Model model, const Mesh *mesh,
+                                           const uint8_t *flags, const float *armY,
+                                           const float *armZ, unsigned int mask)
+{
+    if (mesh->vertexCount > CHAR_DEFLATED_MESH_MAX_VERTICES) return NULL;
+    for (int i = 0; i < CHAR_DEFLATED_MESH_CACHE_SLOTS; ++i) {
+        if (s_deflatedMeshCache[i].mesh == mesh &&
+            s_deflatedMeshCache[i].bindPose == model.skeleton.bindPose &&
+            s_deflatedMeshCache[i].mask == mask)
+            return s_deflatedMeshCache[i].positions;
+    }
+
+    Vector3 *positions = malloc((size_t)mesh->vertexCount * sizeof(*positions));
+    if (!positions) return NULL;
+    for (int v = 0; v < mesh->vertexCount; ++v) {
+        const float *src = &mesh->vertices[v * 3];
+        positions[v] = DeflateBindPosition((Vector3){src[0], src[1], src[2]},
+            &mesh->boneWeights[v * 4], &mesh->boneIndices[v * 4],
+            model.skeleton.boneCount, flags, armY, armZ, mask);
+    }
+
+    const unsigned int slot = s_nextDeflatedMesh++ % CHAR_DEFLATED_MESH_CACHE_SLOTS;
+    free(s_deflatedMeshCache[slot].positions);
+    s_deflatedMeshCache[slot].owner = model.meshes;
+    s_deflatedMeshCache[slot].bindPose = model.skeleton.bindPose;
+    s_deflatedMeshCache[slot].mesh = mesh;
+    s_deflatedMeshCache[slot].mask = mask;
+    s_deflatedMeshCache[slot].positions = positions;
+    return positions;
+}
+
+typedef struct {
+    const Mesh *meshes;
+    int meshCount;
+    BoundingBox bounds;
+    bool valid;
+} CharacterBindBounds;
+
+static CharacterBindBounds s_bindBounds[CHAR_SKIN_CACHE_SETS * 4];
+
+static void BindBoundsCache_Clear(const Mesh *owner)
+{
+    if (!owner)
+    {
+        memset(s_bindBounds, 0, sizeof(s_bindBounds));
+        return;
+    }
+    int base = SkinCache_SetBase(owner);
+    for (int way = 0; way < CHAR_SKIN_CACHE_WAYS; way++)
+    {
+        CharacterBindBounds *entry = &s_bindBounds[base + way];
+        if (entry->meshes == owner) *entry = (CharacterBindBounds){0};
+    }
+}
+
+static bool GetCharacterBindBounds(Model model, bool prepare, BoundingBox *bounds)
+{
+    int base = SkinCache_SetBase(model.meshes);
+    CharacterBindBounds *entry = NULL;
+    for (int way = 0; way < CHAR_SKIN_CACHE_WAYS; way++)
+    {
+        CharacterBindBounds *current = &s_bindBounds[base + way];
+        if (current->meshes == model.meshes && current->meshCount == model.meshCount)
+        {
+            *bounds = current->bounds;
+            return current->valid;
+        }
+        if (!current->meshes && !entry) entry = current;
+    }
+    // Bounds scans belong to wardrobe preparation. Unknown or evicted bounds
+    // simply leave this model on the normal draw path.
+    if (!prepare || !entry) return false;
+    {
+        *entry = (CharacterBindBounds){ .meshes = model.meshes, .meshCount = model.meshCount };
+        BoundingBox all = {
+            {FLT_MAX, FLT_MAX, FLT_MAX},
+            {-FLT_MAX, -FLT_MAX, -FLT_MAX}
+        };
+        for (int m = 0; m < model.meshCount; m++)
+        {
+            const Mesh *mesh = &model.meshes[m];
+            if (mesh->vertexCount <= 0) continue;
+            if (!mesh->vertices || mesh->vertexCount > INT_MAX / 3) return false;
+            for (int v = 0; v < mesh->vertexCount; v++)
+            {
+                const float *p = &mesh->vertices[v * 3];
+                if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2])) return false;
+                all.min.x = fminf(all.min.x, p[0]);
+                all.min.y = fminf(all.min.y, p[1]);
+                all.min.z = fminf(all.min.z, p[2]);
+                all.max.x = fmaxf(all.max.x, p[0]);
+                all.max.y = fmaxf(all.max.y, p[1]);
+                all.max.z = fmaxf(all.max.z, p[2]);
+            }
+        }
+        entry->valid = all.min.x <= all.max.x;
+        entry->bounds = all;
+    }
+    *bounds = entry->bounds;
+    return entry->valid;
+}
+
+void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
+                                bool deflateTorso, bool deflateLegs, bool privateBuffers)
+{
+    if (!s_loaded || !state || !model.meshes || model.meshCount <= 0) return;
+    if (privateBuffers)
+    {
+        BoundingBox bounds;
+        (void)GetCharacterBindBounds(model, true, &bounds);
+    }
+    const unsigned int mask = (deflateTorso ? 1u : 0u) | (deflateLegs ? 2u : 0u);
+    if (!mask || state->activeAnimIndex < 0 || state->activeAnimIndex >= s_animCount) return;
+    const ModelAnimation *anim = &s_animations[state->activeAnimIndex];
+    const SkeletonCacheEntry *skel = SkeletonCache_Get(&model, AnimIsFromBank(anim), anim->boneCount);
+    if (!skel) return;
+
+    for (int m = 0; m < model.meshCount; m++)
+    {
+        const Mesh *mesh = &model.meshes[m];
+        if (mesh->vertices && mesh->animVertices && mesh->boneWeights && mesh->boneIndices &&
+            mesh->vertexCount > 0)
+            (void)DeflatedMeshCache_Get(model, mesh, skel->deflateFlags, skel->armY, skel->armZ, mask);
+    }
+}
+
+static bool SkinOutsideCurrentPass(Model model, const Matrix *mvp, bool deflateTorso, bool deflateLegs,
+                                   const uint8_t *deflateFlags, const float *armY, const float *armZ)
+{
+    BoundingBox bind;
+    if (!mvp || !GetCharacterBindBounds(model, false, &bind)) return false;
+
+    // Deflation is a contraction towards the torso center, leg center, or arm
+    // bone axis. Enclose every target, including the weighted arm centers.
+    if (deflateTorso)
+    {
+        bind.min.x = fminf(bind.min.x, 0.0f);
+        bind.max.x = fmaxf(bind.max.x, 0.0f);
+        bind.min.z = fminf(bind.min.z, 0.0f);
+        bind.max.z = fmaxf(bind.max.z, 0.0f);
+        for (int b = 0; b < model.skeleton.boneCount; b++)
+        {
+            if (!(deflateFlags[b] & DEFLATE_FLAG_ARM)) continue;
+            if (!isfinite(armY[b]) || !isfinite(armZ[b])) return false;
+            bind.min.y = fminf(bind.min.y, armY[b]);
+            bind.max.y = fmaxf(bind.max.y, armY[b]);
+            bind.min.z = fminf(bind.min.z, armZ[b]);
+            bind.max.z = fmaxf(bind.max.z, armZ[b]);
+        }
+    }
+    if (deflateLegs)
+    {
+        bind.min.x = fminf(bind.min.x, -0.10f);
+        bind.max.x = fmaxf(bind.max.x, 0.10f);
+        bind.min.z = fminf(bind.min.z, 0.0f);
+        bind.max.z = fmaxf(bind.max.z, 0.0f);
+    }
+    // Inside or intersecting the bind box already prevents any rejection.
+    if (!Character_ClipOutside(bind, *mvp)) return false;
+
+    BoundingBox posed = bind;
+    for (int b = 0; b < model.skeleton.boneCount; b++)
+    {
+        if (!Character_IncludeBoneBound(&posed, bind, model.boneMatrices[b])) return false;
+    }
+    return Character_ClipOutside(posed, *mvp);
+}
+
 static void SkinMeshWithDeflate(const Mesh *mesh, int boneCount,
                                 const Mat3x4 * restrict skinMats,
                                 const Mat3x3 * restrict normMats,
                                 const uint8_t * restrict deflateFlags,
                                 const float * restrict armY,
                                 const float * restrict armZ,
-                                bool deflateTorso, bool deflateLegs, bool hasNormals)
+                                unsigned int mask, bool hasNormals, const Vector3 *bindPositions)
 {
     const float * restrict srcV = mesh->vertices;
     const float * restrict srcN = hasNormals ? mesh->normals : NULL;
@@ -2197,59 +2456,10 @@ static void SkinMeshWithDeflate(const Mesh *mesh, int boneCount,
             (int)mesh->boneIndices[bc + 3]
         };
 
-        float torsoWeight = 0.0f;
-        float legWeight = 0.0f;
-        float armWeight = 0.0f;
-        float armCenterYAcc = 0.0f;
-        float armCenterZAcc = 0.0f;
-
-        for (int j = 0; j < 4; ++j)
-        {
-            float bw = ws[j];
-            int bi = bis[j];
-            if (bw > 0.001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
-            {
-                uint8_t flags = deflateFlags[bi];
-                if (flags & DEFLATE_FLAG_TORSO)
-                    torsoWeight += bw;
-                if (flags & DEFLATE_FLAG_ARM)
-                {
-                    armWeight += bw;
-                    armCenterYAcc += armY[bi] * bw;
-                    armCenterZAcc += armZ[bi] * bw;
-                }
-                if ((flags & DEFLATE_FLAG_LEG) || ((flags & DEFLATE_FLAG_HIPS) && vy <= 1.05f))
-                    legWeight += bw;
-            }
-        }
-
-        if (deflateTorso && torsoWeight > 0.12f)
-        {
-            float shrink = 1.0f - (0.16f * torsoWeight);
-            if (shrink < 0.82f) shrink = 0.82f;
-            vx *= shrink;
-            vz *= shrink;
-        }
-        if (deflateTorso && armWeight > 0.12f)
-        {
-            // Arms extend along +/-X in T-pose; retract Y/Z radially toward the arm bone axis.
-            float shrink = 1.0f - (0.28f * armWeight);
-            if (shrink < 0.68f) shrink = 0.68f;
-            float invArmW = 1.0f / armWeight;
-            float armCY = armCenterYAcc * invArmW;
-            float armCZ = armCenterZAcc * invArmW;
-            vy = armCY + (vy - armCY) * shrink;
-            vz = armCZ + (vz - armCZ) * shrink;
-        }
-        if (deflateLegs && legWeight > 0.12f)
-        {
-            float shrink = 1.0f - (0.22f * legWeight);
-            if (shrink < 0.75f) shrink = 0.75f;
-            float legCenterX = (vx > 0.0f) ? 0.10f : -0.10f;
-            if (fabsf(vx) < 0.035f) legCenterX = 0.0f;
-            vx = legCenterX + (vx - legCenterX) * shrink;
-            vz *= shrink;
-        }
+        const Vector3 vBind = bindPositions ? bindPositions[v] :
+            DeflateBindPosition((Vector3){vx, vy, vz}, &weights[bc],
+                &mesh->boneIndices[bc], boneCount, deflateFlags, armY, armZ, mask);
+        vx = vBind.x; vy = vBind.y; vz = vBind.z;
 
         float outVx = 0.0f, outVy = 0.0f, outVz = 0.0f;
         float outNx = 0.0f, outNy = 0.0f, outNz = 0.0f;
@@ -2320,10 +2530,16 @@ static void SkinMeshWithDeflate(const Mesh *mesh, int boneCount,
     }
 }
 
-static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAnimation *anim, float frame, bool oneShot,
+typedef enum {
+    CHARACTER_SKIN_FAILED,
+    CHARACTER_SKIN_UPLOADED,
+    CHARACTER_SKIN_OUTSIDE_PASS
+} CharacterSkinResult;
+
+static CharacterSkinResult CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAnimation *anim, float frame, bool oneShot,
                                                       const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
                                                       bool deflateTorso, bool deflateLegs,
-                                                      const SpringBoneSystem *spring)
+                                                      const SpringBoneSystem *spring, const Matrix *mvp, bool shadow)
 {
     if (!model.boneMatrices || !model.skeleton.bones || !model.skeleton.bindPose ||
         !model.meshes || model.meshCount <= 0 || model.skeleton.boneCount <= 0 ||
@@ -2337,6 +2553,7 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
     static long s_clothVertsMax = 0;
     static double s_clothLoopMs = 0.0, s_clothUploadMs = 0.0;
     static int s_clothUploadCalls = 0;
+    static unsigned int s_colorCulls = 0, s_shadowCulls = 0;
     if (s_profileOn < 0)
         s_profileOn = (getenv("WUXING_SKIN_PROFILE") != NULL) ? 1 : 0;
     const double skinStart = s_profileOn ? GetTime() : 0.0;
@@ -2549,10 +2766,13 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
         armZ = dynArmZ;
     }
 
-    // CPU skinning vertex deformation pass
+    // Pose data is already current for socket/gameplay consumers. An invisible
+    // model can now skip its vertex skinning and GPU uploads for this pass.
+    const bool culled = SkinOutsideCurrentPass(model, mvp, deflateTorso, deflateLegs,
+                                               deflateFlags, armY, armZ);
     double loopMs = 0.0, uploadMs = 0.0;
     int uploadCalls = 0;
-    for (int m = 0; m < model.meshCount; m++)
+    for (int m = 0; !culled && m < model.meshCount; m++)
     {
         const double meshStart = s_profileOn ? GetTime() : 0.0;
         const Mesh *mesh = &model.meshes[m];
@@ -2571,8 +2791,11 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
         }
         else
         {
+            const unsigned int mask = (deflateTorso ? 1u : 0u) | (deflateLegs ? 2u : 0u);
+            const Vector3 *bindPositions = DeflatedMeshCache_Get(model, mesh, deflateFlags,
+                                                                armY, armZ, mask);
             SkinMeshWithDeflate(mesh, boneCount, skinMats, normMats, deflateFlags,
-                                armY, armZ, deflateTorso, deflateLegs, hasNormals);
+                                armY, armZ, mask, hasNormals, bindPositions);
         }
 
         if (s_profileOn)
@@ -2605,6 +2828,16 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
         free(dynArmZ);
     }
 
+    if (culled)
+    {
+        if (s_profileOn)
+        {
+            if (shadow) s_shadowCulls++;
+            else s_colorCulls++;
+        }
+        return CHARACTER_SKIN_OUTSIDE_PASS;
+    }
+
     if (s_profileOn)
     {
         long modelVerts = 0;
@@ -2633,6 +2866,10 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
         }
         if (s_clothCalls + s_rigidCalls >= 120)
         {
+            if (s_colorCulls || s_shadowCulls)
+                TraceLog(LOG_INFO, "[SKIN PROFILE] offscreen skips color=%u shadow=%u",
+                         s_colorCulls, s_shadowCulls);
+            s_colorCulls = s_shadowCulls = 0;
             if (s_clothCalls > 0)
             {
                 TraceLog(LOG_INFO, "[SKIN PROFILE] cloth %.2f ms/frame (loop %.2f, upload %.2f in %.1f calls) over %d frames (%ld verts/frame, max %ld)",
@@ -2654,7 +2891,7 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
             s_clothUploadCalls = 0;
         }
     }
-    return true;
+    return CHARACTER_SKIN_UPLOADED;
 }
 
 static void BoneDebugDump(Model m, const ModelAnimation *anim, const char *tag, int frame)
@@ -2693,14 +2930,59 @@ static void BoneDebugDump(Model m, const ModelAnimation *anim, const char *tag, 
 extern bool EnvShadow_IsCapturing(void);
 extern Shader EnvShadow_GetDepthShader(void);
 
+static bool CharacterClipMatrix(Model model, Vector3 position, float yawDegrees, float scale,
+                                bool shadow, Matrix *mvp)
+{
+#if defined(WUXING_USE_VULKAN) && !defined(__ANDROID__)
+    static int enabled = -1;
+    if (enabled < 0)
+    {
+        const char *setting = getenv("WUXING_DISABLE_CHARACTER_CULL");
+        enabled = !(setting && setting[0] == '1');
+    }
+    if (!enabled || rlIsStereoRenderEnabled() || !model.materials || model.materialCount <= 0)
+        return false;
+
+    if (!shadow)
+    {
+        // These stock vertex shaders only transform the CPU-posed geometry.
+        // Arbitrary vertex-displacing custom shaders need their own bounds.
+        unsigned int surface = SurfaceMaterial_GetShader().id;
+        unsigned int fallback = rlGetShaderIdDefault();
+        for (int i = 0; i < model.materialCount; i++)
+        {
+            unsigned int shader = model.materials[i].shader.id;
+            if (!shader || (shader != surface && shader != fallback)) return false;
+        }
+    }
+
+    // Use the DrawModelEx and DrawMesh multiplication order. The rlvk color
+    // pass's pushed view is in the transform. Shadow may use modelview too.
+    Matrix scaleMatrix = MatrixScale(scale, scale, scale);
+    Matrix rotation = MatrixRotate((Vector3){0.0f, 1.0f, 0.0f}, yawDegrees * DEG2RAD);
+    Matrix translation = MatrixTranslate(position.x, position.y, position.z);
+    Matrix world = MatrixMultiply(model.transform,
+        MatrixMultiply(MatrixMultiply(scaleMatrix, rotation), translation));
+    Matrix modelMatrix = MatrixMultiply(world, rlGetMatrixTransform());
+    Matrix modelView = MatrixMultiply(modelMatrix, rlGetMatrixModelview());
+    *mvp = MatrixMultiply(modelView, rlGetMatrixProjection());
+    return true;
+#else
+    (void)model; (void)position; (void)yawDegrees; (void)scale; (void)shadow; (void)mvp;
+    return false;
+#endif
+}
+
 static void CharacterModel_DrawCustomInternal(Model customModel, const CharacterAnimState *state, Vector3 position,
                                               float yawRadians, float scale, Color tint,
                                               bool deflateTorso, bool deflateLegs,
-                                              const SpringBoneSystem *spring)
+                                              const SpringBoneSystem *spring, bool privateBuffers)
 {
     if (!state || !s_loaded || customModel.meshCount <= 0 || !customModel.meshes)
         return;
 
+    const bool shadow = EnvShadow_IsCapturing();
+    const float yawDegrees = yawRadians * RAD2DEG;
     int animIndex = state->activeAnimIndex;
     if (animIndex >= 0 && animIndex < s_animCount && customModel.skeleton.boneCount > 0)
     {
@@ -2728,9 +3010,14 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
         if (!SkinCache_IsHit(&key))
         {
             SkinCache_InvalidateMesh(customModel.meshes);
-            if (CharacterModel_UpdateSkinnedMeshWithCloth(customModel, anim, frameSample,
-                    state->oneShotActive, prevAnim, state->prevFrame, crossAlpha,
-                    deflateTorso, deflateLegs, spring))
+            Matrix mvp;
+            const bool cull = privateBuffers &&
+                CharacterClipMatrix(customModel, position, yawDegrees, scale, shadow, &mvp);
+            CharacterSkinResult result = CharacterModel_UpdateSkinnedMeshWithCloth(customModel,
+                anim, frameSample, state->oneShotActive, prevAnim, state->prevFrame, crossAlpha,
+                deflateTorso, deflateLegs, spring, cull ? &mvp : NULL, shadow);
+            if (result == CHARACTER_SKIN_OUTSIDE_PASS) return;
+            if (result == CHARACTER_SKIN_UPLOADED)
                 SkinCache_Store(&key);
         }
     }
@@ -2739,8 +3026,7 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
         SkinCache_InvalidateMesh(customModel.meshes);
     }
 
-    float yawDegrees = yawRadians * RAD2DEG;
-    if (EnvShadow_IsCapturing() && customModel.materialCount > 0 && customModel.materials != NULL)
+    if (shadow && customModel.materialCount > 0 && customModel.materials != NULL)
     {
         Shader depthShader = EnvShadow_GetDepthShader();
         Shader savedStack[16];
@@ -2773,7 +3059,7 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
 void CharacterModel_DrawCustomEx(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint, bool deflateTorso, bool deflateLegs)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, NULL);
+                                      deflateTorso, deflateLegs, NULL, false);
 }
 
 void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -2781,7 +3067,7 @@ void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState 
                                     const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      false, false, spring);
+                                      false, false, spring, false);
 }
 
 void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -2790,7 +3076,15 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
                                       const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, spring);
+                                      deflateTorso, deflateLegs, spring, false);
+}
+
+void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
+                                     float yawRadians, float scale, Color tint, bool deflateTorso,
+                                     bool deflateLegs, const SpringBoneSystem *spring, bool privateBuffers)
+{
+    CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
+                                      deflateTorso, deflateLegs, spring, privateBuffers);
 }
 
 void CharacterModel_DrawCustom(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint)
@@ -2881,6 +3175,8 @@ void CharacterModel_UnloadSkinnedClone(Model *m)
 {
     if (!m || m->meshCount <= 0 || !m->meshes) return;
     SkinCache_InvalidateMesh(m->meshes);
+    DeflatedMeshCache_Clear(m->meshes);
+    BindBoundsCache_Clear(m->meshes);
     for (int i = 0; i < m->meshCount; ++i)
     {
         Mesh *mesh = &m->meshes[i];

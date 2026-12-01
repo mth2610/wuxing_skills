@@ -692,6 +692,7 @@ void EnvShadow_EndCapture(void)
 }
 
 Shader EnvShadow_GetDepthShader(void) { return s_depthShader; }
+unsigned int EnvShadow_GetFramebufferId(void) { return s_ready && s_enabled ? s_fboId : 0; }
 Matrix EnvShadow_GetLightVP(void) { return s_lightVP; }
 // The R32F color attachment the depth shader wrote gl_FragCoord.z into (depth-as-color).
 Texture2D EnvShadow_GetShadowMap(void) { return s_shadowMapTex; }

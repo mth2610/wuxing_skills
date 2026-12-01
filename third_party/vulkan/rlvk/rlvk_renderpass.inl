@@ -383,6 +383,28 @@ static void rlvkCloseFramebufferColorsForSwitch(VkCommandBuffer cmdBuffer, u32 i
                                           });
 }
 
+static u32 rlvkGetFramebufferAttachments(const rlvkFramebufferSlot *f, rlvkTextureSlot *colors[8],
+                                          rlvkTextureSlot **depth)
+{
+    u32 colorCount = 0;
+    for (u32 c = 0; c < f->colorCount && c < 8; c++)
+    {
+        const u32 slot = f->colorTextures[c];
+        if (slot && slot < RLVK_MAX_TEXTURE_SLOTS && RLVK.textureSlots[slot].image)
+            colors[colorCount++] = &RLVK.textureSlots[slot];
+    }
+    const u32 slot = f->depthTexture;
+    *depth = (f->hasDepth && slot && slot < RLVK_MAX_TEXTURE_SLOTS && RLVK.textureSlots[slot].image)
+                 ? &RLVK.textureSlots[slot] : NULL;
+    return colorCount;
+}
+
+static bool rlvkFramebufferUsesMsaa(const rlvkFramebufferSlot *f, u32 colorCount, const rlvkTextureSlot *depth)
+{
+    return f->samples > 1 && f->msColorImage != VK_NULL_HANDLE && colorCount == 1 &&
+           (!depth || f->msDepthImage != VK_NULL_HANDLE);
+}
+
 void rlEnableFramebuffer(unsigned int id)
 {
     if (RLVK.State.currentFramebufferSlot != id)
@@ -401,22 +423,11 @@ void rlEnableFramebuffer(unsigned int id)
     u32 frameIndex = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
     VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
     rlvkFramebufferSlot *f = &RLVK.fbSlots[id];
-    u32 colorCount = 0;
     rlvkTextureSlot *colors[8] = {0};
-    for (u32 c = 0; c < f->colorCount && c < 8; c++)
-    {
-        u32 texSlot = f->colorTextures[c];
-        if (!texSlot || texSlot >= RLVK_MAX_TEXTURE_SLOTS)
-            continue;
-        rlvkTextureSlot *t = &RLVK.textureSlots[texSlot];
-        if (t->image)
-            colors[colorCount++] = t;
-    }
+    rlvkTextureSlot *fbDepth = NULL;
+    u32 colorCount = rlvkGetFramebufferAttachments(f, colors, &fbDepth);
     rlvkTextureSlot *color = colorCount ? colors[0] : NULL;
-    rlvkTextureSlot *fbDepth = (f->hasDepth && f->depthTexture && f->depthTexture < RLVK_MAX_TEXTURE_SLOTS)
-                                   ? &RLVK.textureSlots[f->depthTexture]
-                                   : NULL;
-    if (!color && !(fbDepth && fbDepth->image))
+    if (!color && !fbDepth)
         return; // nothing attached yet
 
     u32 previousId = RLVK.scope.fbSlot;
@@ -428,8 +439,7 @@ void rlEnableFramebuffer(unsigned int id)
         rlvkCloseFramebufferColorsForSwitch(cmdBuffer, previousId);
     }
 
-    bool fbMsaa = (f->samples > 1) && (f->msColorImage != VK_NULL_HANDLE) && (colorCount == 1) &&
-                  (!(fbDepth && fbDepth->image) || (f->msDepthImage != VK_NULL_HANDLE));
+    bool fbMsaa = rlvkFramebufferUsesMsaa(f, colorCount, fbDepth);
     int fbW = color ? color->width : fbDepth->width;
     int fbH = color ? color->height : fbDepth->height;
 
@@ -441,7 +451,7 @@ void rlEnableFramebuffer(unsigned int id)
     for (u32 c = 0; c < colorCount; c++)
         RLVK.scope.colorFormats[c] = colors[c]->format;
     RLVK.scope.samples = fbMsaa ? f->samples : 1u;
-    RLVK.scope.depthResolve = fbMsaa && fbDepth && fbDepth->image && (f->msDepthImage != VK_NULL_HANDLE);
+    RLVK.scope.depthResolve = fbMsaa && fbDepth;
     RLVK.scope.flipY = false;
     RLVK.scopeOpen = false;
     RLVK.pendingClearColor = false;
@@ -798,29 +808,17 @@ static void rlvkOpenSwapchainScope(VkCommandBuffer cmdBuffer)
 static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
 {
     rlvkFramebufferSlot *f = &RLVK.fbSlots[id];
-    u32 colorCount = 0;
     rlvkTextureSlot *colors[8] = {0};
-    for (u32 c = 0; c < f->colorCount && c < 8; c++)
-    {
-        u32 texSlot = f->colorTextures[c];
-        if (!texSlot || texSlot >= RLVK_MAX_TEXTURE_SLOTS)
-            continue;
-        rlvkTextureSlot *t = &RLVK.textureSlots[texSlot];
-        if (t->image)
-            colors[colorCount++] = t;
-    }
+    rlvkTextureSlot *depth = NULL;
+    u32 colorCount = rlvkGetFramebufferAttachments(f, colors, &depth);
     rlvkTextureSlot *color = colorCount ? colors[0] : NULL;
-    rlvkTextureSlot *depth = (f->hasDepth && f->depthTexture && f->depthTexture < RLVK_MAX_TEXTURE_SLOTS)
-                                 ? &RLVK.textureSlots[f->depthTexture]
-                                 : NULL;
-    if (!color && !(depth && depth->image))
+    if (!color && !depth)
         return;
 
     VkImageMemoryBarrier2 batchedBarriers[11];
     u32 barrierCount = 0;
 
-    bool fbMsaa = (f->samples > 1) && (f->msColorImage != VK_NULL_HANDLE) && (colorCount == 1) &&
-                  (!(depth && depth->image) || (f->msDepthImage != VK_NULL_HANDLE));
+    bool fbMsaa = rlvkFramebufferUsesMsaa(f, colorCount, depth);
     if (fbMsaa)
     {
         if (f->msColorLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)

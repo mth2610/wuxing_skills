@@ -46,6 +46,10 @@
 // ── Per-frame drivers ───────────────────────────────────────────────────────
 // The pooled components (character aura) and the E3 sequencer ride these two
 // calls, already wired in main.c. A new pooled component needs no main.c edit.
+// Load shared first-hit assets while entering a playable screen.
+void VFX_Compose_PrewarmCombat(void);
+// The combat prewarm function loads the base shader used for both ring passes.
+Shader VFX_Compose_GetShockRingShader(void);
 void VFX_Compose_Update(float dt);
 void VFX_Compose_Draw3D(Camera3D cam);
 

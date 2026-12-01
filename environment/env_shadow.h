@@ -56,6 +56,7 @@ bool       EnvShadow_IsCapturing(void);  // true between Begin/EndCapture — sc
                                           // fill/geometry re-rendered into the map every frame.
 
 Shader     EnvShadow_GetDepthShader(void); // assign to casters during BeginCapture..EndCapture
+unsigned int EnvShadow_GetFramebufferId(void); // dynamic capture target or zero
 Matrix     EnvShadow_GetLightVP(void);     // combined light view*projection, for the main pass
 Texture2D  EnvShadow_GetShadowMap(void);   // sampleable depth texture, for the main pass
 

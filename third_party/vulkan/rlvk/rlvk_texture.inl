@@ -442,6 +442,35 @@ void rlSetVertexAttributeDefault(int loc, const void *v, int t, int c)
     (void)c;
 }
 
+static bool rlvkMeshBufferReady(u32 slot)
+{
+    return slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].buffer != VK_NULL_HANDLE;
+}
+
+static unsigned short rlvkGetMeshVertexLayout(const rlvkVertexArray *vao, const rlvkShaderSlot *shader, int instances)
+{
+    unsigned short layout = RLVK_VLAYOUT_MESH;
+    if (rlvkMeshBufferReady(vao->uvSlot))
+        layout |= RLVK_VLAYOUT_MESH_UV;
+    if (rlvkMeshBufferReady(vao->normalSlot))
+        layout |= RLVK_VLAYOUT_MESH_NORMAL;
+    if (rlvkMeshBufferReady(vao->colorSlot))
+        layout |= RLVK_VLAYOUT_MESH_COLOR;
+
+    if (instances >= 1 && rlvkMeshBufferReady(vao->instSlot) && shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX] >= 0)
+        return layout | RLVK_VLAYOUT_MESH_INSTANCED;
+    if (shader->attribLocs[RLVK_ATTRIB_BONEIDS] >= 0 && shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS] >= 0)
+    {
+        const bool realBones = rlvkMeshBufferReady(vao->boneIdSlot) && rlvkMeshBufferReady(vao->boneWtSlot);
+        return layout | (realBones ? RLVK_VLAYOUT_MESH_BONES : RLVK_VLAYOUT_MESH_BONES_DUMMY);
+    }
+    if (rlvkMeshBufferReady(vao->uv2Slot) && shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0)
+        layout |= RLVK_VLAYOUT_MESH_UV2;
+    if (rlvkMeshBufferReady(vao->tangentSlot) && shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0)
+        layout |= RLVK_VLAYOUT_MESH_TANGENT;
+    return layout;
+}
+
 // Record a mesh draw (DrawMesh path, direct or indirect)
 static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instances, u32 indirectSsboId, u32 indirectOffsetBytes)
 {
@@ -453,7 +482,7 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
     if (!vao || vao >= RLVK_MAX_VAO_SLOTS || !RLVK.vertexArrays[vao].inUse)
         return;
     rlvkVertexArray *a = &RLVK.vertexArrays[vao];
-    if (a->posSlot == 0 || a->posSlot >= RLVK_MAX_BUFFER_SLOTS || RLVK.bufferSlots[a->posSlot].buffer == VK_NULL_HANDLE)
+    if (!rlvkMeshBufferReady(a->posSlot))
         return;
 
     rlvkBeginFrame();
@@ -462,9 +491,6 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
     u32 frameIndex = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
     VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
 
-    bool hasUV = (a->uvSlot != 0) && (a->uvSlot < RLVK_MAX_BUFFER_SLOTS) && (RLVK.bufferSlots[a->uvSlot].buffer != VK_NULL_HANDLE);
-    bool hasNormal = (a->normalSlot != 0) && (a->normalSlot < RLVK_MAX_BUFFER_SLOTS) && (RLVK.bufferSlots[a->normalSlot].buffer != VK_NULL_HANDLE);
-    bool hasColor = (a->colorSlot != 0) && (a->colorSlot < RLVK_MAX_BUFFER_SLOTS) && (RLVK.bufferSlots[a->colorSlot].buffer != VK_NULL_HANDLE);
     VkBuffer dummy = RLVK.bufferSlots[RLVK.dummyAttribSlot].buffer;
 
     rlvkShaderSlot *shader = &RLVK.shaderSlots[RLVK.State.activeShaderSlot];
@@ -493,39 +519,15 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
         }
     }
 
-    bool wantUV2 = (a->uv2Slot != 0) && (a->uv2Slot < RLVK_MAX_BUFFER_SLOTS) &&
-                   (RLVK.bufferSlots[a->uv2Slot].buffer != VK_NULL_HANDLE) &&
-                   (shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0);
-    bool wantTan = (a->tangentSlot != 0) && (a->tangentSlot < RLVK_MAX_BUFFER_SLOTS) &&
-                   (RLVK.bufferSlots[a->tangentSlot].buffer != VK_NULL_HANDLE) &&
-                   (shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0);
-    bool wantBones = (shader->attribLocs[RLVK_ATTRIB_BONEIDS] >= 0) && (shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS] >= 0);
-    bool wantInst = (instances >= 1) && a->instSlot && (a->instSlot < RLVK_MAX_BUFFER_SLOTS) &&
-                    (RLVK.bufferSlots[a->instSlot].buffer != VK_NULL_HANDLE) &&
-                    (shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX] >= 0);
-    bool realBones = (a->boneIdSlot != 0) && (a->boneWtSlot != 0) &&
-                     (a->boneIdSlot < RLVK_MAX_BUFFER_SLOTS) && (a->boneWtSlot < RLVK_MAX_BUFFER_SLOTS) &&
-                     (RLVK.bufferSlots[a->boneIdSlot].buffer != VK_NULL_HANDLE) &&
-                     (RLVK.bufferSlots[a->boneWtSlot].buffer != VK_NULL_HANDLE);
-
-    unsigned short vertexLayout = RLVK_VLAYOUT_MESH;
-    if (hasUV)
-        vertexLayout |= RLVK_VLAYOUT_MESH_UV;
-    if (hasNormal)
-        vertexLayout |= RLVK_VLAYOUT_MESH_NORMAL;
-    if (hasColor)
-        vertexLayout |= RLVK_VLAYOUT_MESH_COLOR;
-    if (wantInst)
-        vertexLayout |= RLVK_VLAYOUT_MESH_INSTANCED;
-    else if (wantBones)
-        vertexLayout |= realBones ? RLVK_VLAYOUT_MESH_BONES : RLVK_VLAYOUT_MESH_BONES_DUMMY;
-    else
-    {
-        if (wantUV2)
-            vertexLayout |= RLVK_VLAYOUT_MESH_UV2;
-        if (wantTan)
-            vertexLayout |= RLVK_VLAYOUT_MESH_TANGENT;
-    }
+    const unsigned short vertexLayout = rlvkGetMeshVertexLayout(a, shader, instances);
+    const bool hasUV = (vertexLayout & RLVK_VLAYOUT_MESH_UV) != 0;
+    const bool hasNormal = (vertexLayout & RLVK_VLAYOUT_MESH_NORMAL) != 0;
+    const bool hasColor = (vertexLayout & RLVK_VLAYOUT_MESH_COLOR) != 0;
+    const bool wantInst = (vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED) != 0;
+    const bool realBones = (vertexLayout & RLVK_VLAYOUT_MESH_BONES) != 0;
+    const bool wantBones = realBones || (vertexLayout & RLVK_VLAYOUT_MESH_BONES_DUMMY) != 0;
+    const bool wantUV2 = (vertexLayout & RLVK_VLAYOUT_MESH_UV2) != 0;
+    const bool wantTan = (vertexLayout & RLVK_VLAYOUT_MESH_TANGENT) != 0;
 
     int rlvkTexSlot = RLVK.State.activeTextureSlots[0] ? (int)RLVK.State.activeTextureSlots[0] : (int)RLVK.State.currentTextureSlot;
     rlvkBindingSig bsig = {

@@ -915,6 +915,11 @@ void UpdatePhuQuocMap(float dt)
         MapProp_PrepareTreeSystem(&s_trees, camera);
     MapProp_UpdateWaterSurface(&s_coastalSea, dt);
     MapProp_UpdateWaterSurface(&s_mineralWater, dt);
+    if (!(s_skipMask & MAP_SKIP_WATER))
+    {
+        MapProp_PrepareWaterSurface(&s_coastalSea);
+        MapProp_PrepareWaterSurface(&s_mineralWater);
+    }
 
     MapDem_UpdateShadowFocusAndStaticCache(
         camera.target, &s_lastShadowFocus, &s_staticShadowCenter,

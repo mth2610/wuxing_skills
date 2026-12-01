@@ -40,9 +40,16 @@ static void GasSim_ClearBoundary(const GasSim *sim, float *field) {
     }
 }
 
+static inline float GasSim_ClampBacktrace(float value, float maximum)
+{
+    // Match max(0, min(value, maximum)), including a NaN backtrace.
+    if (!(value < maximum)) return maximum;
+    return value > 0.0f ? value : 0.0f;
+}
+
 static void GasSim_Advect3(const GasSim *sim,
                            const float *src0, const float *src1, const float *src2,
-                           float *dst0, float *dst1, float *dst2,
+                           float *restrict dst0, float *restrict dst1, float *restrict dst2,
                            float dt, float diss0, float diss1, float diss2)
 {
     float decay0 = expf(-fmaxf(0.0f, diss0) * dt);
@@ -64,9 +71,9 @@ static void GasSim_Advect3(const GasSim *sim,
                 float py = (float)y - sim->velocityY[i] * dt;
                 float pz = (float)z - sim->velocityZ[i] * dt;
 
-                px = fmaxf(0.0f, fminf(px, maxX));
-                py = fmaxf(0.0f, fminf(py, maxY));
-                pz = fmaxf(0.0f, fminf(pz, maxZ));
+                px = GasSim_ClampBacktrace(px, maxX);
+                py = GasSim_ClampBacktrace(py, maxY);
+                pz = GasSim_ClampBacktrace(pz, maxZ);
 
                 /* Coordinates are nonnegative after clamping. */
                 int x0 = (int)px;
@@ -296,6 +303,26 @@ float GasSim_GetMeanAbsDivergence(const GasSim *sim) {
     return count > 0 ? (float)(sum / (double)count) : 0.0f;
 }
 
+static void GasSim_PressureIteration(int width, int height, int depth,
+                                     const float *restrict divergence,
+                                     const float *restrict pressure,
+                                     float *restrict next)
+{
+    const int plane = width * height;
+    const float inv6 = 1.0f / 6.0f;
+    for (int z = 1; z < depth - 1; ++z) {
+        for (int y = 1; y < height - 1; ++y) {
+            int i = z * plane + y * width + 1;
+            for (int x = 1; x < width - 1; ++x, ++i) {
+                next[i] = (divergence[i] +
+                    pressure[i - 1] + pressure[i + 1] +
+                    pressure[i - width] + pressure[i + width] +
+                    pressure[i - plane] + pressure[i + plane]) * inv6;
+            }
+        }
+    }
+}
+
 void GasSim_ProjectVelocity(GasSim *sim, int pressureIterations) {
     if (sim == NULL || sim->cellCount <= 0) return;
     if (pressureIterations < 1) pressureIterations = 1;
@@ -328,24 +355,8 @@ void GasSim_ProjectVelocity(GasSim *sim, int pressureIterations) {
 
     float *pressure = sim->pressure;
     float *scratch = sim->pressureScratch;
-    const float inv6 = 1.0f / 6.0f;
     for (int iteration = 0; iteration < pressureIterations; ++iteration) {
-        for (int z = 1; z < d - 1; ++z) {
-            int zOffset = z * strideZ;
-            for (int y = 1; y < h - 1; ++y) {
-                int rowOffset = zOffset + y * strideY;
-                int i = rowOffset + 1;
-                for (int x = 1; x < w - 1; ++x, ++i) {
-                    scratch[i] = (sim->divergence[i] +
-                        pressure[i - 1] +
-                        pressure[i + 1] +
-                        pressure[i - strideY] +
-                        pressure[i + strideY] +
-                        pressure[i - strideZ] +
-                        pressure[i + strideZ]) * inv6;
-                }
-            }
-        }
+        GasSim_PressureIteration(w, h, d, sim->divergence, pressure, scratch);
         GasSim_Swap(&pressure, &scratch);
     }
 
