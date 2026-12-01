@@ -2,6 +2,7 @@
 // prop_lit (maps/toolkit/prop_lit.h) depending on whether normal/roughness
 // paths are given. #include'd once from map_props.c — not a standalone
 // translation unit.
+#include <float.h>
 
 static inline float Rock_Smoothstep(float edge0, float edge1, float x)
 {
@@ -1494,11 +1495,15 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
     }
 }
 
+static void RockSupp_Reset(void);
+
 void MapProp_PopulateRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
                                Vector3 groundCenter, const MapRockItem *items, int itemCount)
 {
     if (!sys || !items || itemCount <= 0)
         return;
+    // The caller may have rescaled the same static source array since last map load.
+    RockSupp_Reset();
     for (int i = 0; i < itemCount; i++)
     {
         const MapRockItem *item = &items[i];
@@ -1573,126 +1578,169 @@ void MapProp_AddCragPlacements(MapRockSystem *sys, const MapGroundSurface *groun
     }
 }
 
-static const MapRockItem *s_rockSuppItems = NULL;
+// Conservative CSR over rock influence AABBs. Only one immutable source array
+// is cached, just like the former suppression hash. No radius-dependent scan cap.
+#define ROCK_SUPP_MAX_GRID 128
+#define ROCK_SUPP_MAX_REFS (4u * 1024u * 1024u)
+static const MapRockItem *s_rockSuppItems;
 static int s_rockSuppCount = -1;
-static float s_rockSuppMaxR = 4.0f;
-#define ROCK_SUPP_HASH_BUCKETS 512
-#define ROCK_SUPP_HASH_CELL 8.0f
-static int s_rockSuppHead[ROCK_SUPP_HASH_BUCKETS];
-static int *s_rockSuppNext = NULL;
-static int s_rockSuppNextCap = 0;
+static int s_rockSuppN;
+static double s_rockSuppMinX, s_rockSuppMinZ, s_rockSuppMaxX, s_rockSuppMaxZ;
+static double s_rockSuppInvX, s_rockSuppInvZ;
+static unsigned int *s_rockSuppOffsets;
+static int *s_rockSuppIds;
 
-static inline unsigned int RockSuppHashCell(int cx, int cz)
+static void RockSupp_Reset(void)
 {
-    return (((unsigned int)cx * 73856093u) ^ ((unsigned int)cz * 19349663u)) & (ROCK_SUPP_HASH_BUCKETS - 1u);
+    RL_FREE(s_rockSuppOffsets);
+    RL_FREE(s_rockSuppIds);
+    s_rockSuppOffsets = NULL;
+    s_rockSuppIds = NULL;
+    s_rockSuppItems = NULL;
+    s_rockSuppCount = -1;
+    s_rockSuppN = 0;
 }
 
-static void EnsureRockSuppressionHash(const MapRockItem *items, int itemCount)
+static inline bool RockSupp_Valid(const MapRockItem *r)
 {
-    if (s_rockSuppItems == items && s_rockSuppCount == itemCount)
+    return isfinite(r->position.x) && isfinite(r->position.z) &&
+           isfinite(r->radiusScale) && r->radiusScale > 1e-4f;
+}
+
+static inline double RockSupp_Reach(const MapRockItem *r)
+{
+    // Pad for the rounding in float subtraction and squared-distance tests.
+    const double reach = (double)(r->radiusScale * 0.72f);
+    return reach + 8.0 * FLT_EPSILON * fmax(1.0, reach);
+}
+
+static inline int RockSupp_Cell(double x, double origin, double inv, int n)
+{
+    double f = (x - origin) * inv;
+    return f <= 0.0 ? 0 : (f >= n ? n - 1 : (int)f);
+}
+
+static void RockSupp_Range(const MapRockItem *r, int *x0, int *x1, int *z0, int *z1)
+{
+    const double pad = RockSupp_Reach(r);
+    *x0 = RockSupp_Cell((double)r->position.x - pad, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
+    *x1 = RockSupp_Cell((double)r->position.x + pad, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
+    *z0 = RockSupp_Cell((double)r->position.z - pad, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
+    *z1 = RockSupp_Cell((double)r->position.z + pad, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
+}
+
+static void RockSupp_Ensure(const MapRockItem *items, int count)
+{
+    if (s_rockSuppItems == items && s_rockSuppCount == count)
         return;
-    if (itemCount > s_rockSuppNextCap)
-    {
-        RL_FREE(s_rockSuppNext);
-        s_rockSuppNextCap = itemCount + 64;
-        s_rockSuppNext = (int *)RL_MALLOC((size_t)s_rockSuppNextCap * sizeof(int));
-    }
-    memset(s_rockSuppHead, 0xff, sizeof(s_rockSuppHead));
-    if (!s_rockSuppNext)
-        return;
-    float maxR = 2.0f;
-    const float invCell = 1.0f / ROCK_SUPP_HASH_CELL;
-    for (int i = 0; i < itemCount; i++)
-    {
-        const float r = items[i].radiusScale * 0.72f;
-        if (r > maxR)
-            maxR = r;
-        const int cx = (int)Rock_FastFloorI32(items[i].position.x * invCell);
-        const int cz = (int)Rock_FastFloorI32(items[i].position.z * invCell);
-        const unsigned int b = RockSuppHashCell(cx, cz);
-        s_rockSuppNext[i] = s_rockSuppHead[b];
-        s_rockSuppHead[b] = i;
-    }
-    s_rockSuppMaxR = maxR;
+    RockSupp_Reset();
+    // Remember failed builds as well; queries fall back to linear scan instead
+    // of attempting allocation again for every blade of grass.
     s_rockSuppItems = items;
-    s_rockSuppCount = itemCount;
+    s_rockSuppCount = count;
+    if (count < 16)
+        return;
+    double loX = DBL_MAX, loZ = DBL_MAX, hiX = -DBL_MAX, hiZ = -DBL_MAX;
+    for (int i = 0; i < count; ++i)
+    {
+        const MapRockItem *r = items + i;
+        if (!RockSupp_Valid(r)) continue;
+        double pad = RockSupp_Reach(r);
+        loX = fmin(loX, (double)r->position.x - pad);
+        hiX = fmax(hiX, (double)r->position.x + pad);
+        loZ = fmin(loZ, (double)r->position.z - pad);
+        hiZ = fmax(hiZ, (double)r->position.z + pad);
+    }
+    if (!(hiX > loX && hiZ > loZ)) return;
+    int n = 8;
+    while (n < ROCK_SUPP_MAX_GRID && n * n < count) n *= 2;
+    s_rockSuppN = n;
+    s_rockSuppMinX = loX; s_rockSuppMaxX = hiX;
+    s_rockSuppMinZ = loZ; s_rockSuppMaxZ = hiZ;
+    s_rockSuppInvX = (double)n / (hiX - loX);
+    s_rockSuppInvZ = (double)n / (hiZ - loZ);
+    const int cells = n * n;
+    unsigned int *offsets = RL_CALLOC((size_t)cells + 1u, sizeof(*offsets));
+    if (!offsets) return;
+    unsigned int refs = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        if (!RockSupp_Valid(items + i)) continue;
+        int x0, x1, z0, z1;
+        RockSupp_Range(items + i, &x0, &x1, &z0, &z1);
+        unsigned int add = (unsigned int)((x1 - x0 + 1) * (z1 - z0 + 1));
+        if (add > ROCK_SUPP_MAX_REFS - refs) { RL_FREE(offsets); return; }
+        refs += add;
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) ++offsets[z*n + x + 1];
+    }
+    if (!refs) { RL_FREE(offsets); return; }
+    for (int i = 0; i < cells; ++i) offsets[i+1] += offsets[i];
+    int *ids = RL_MALLOC((size_t)refs * sizeof(*ids));
+    if (!ids) { RL_FREE(offsets); return; }
+    for (int i = 0; i < count; ++i)
+    {
+        if (!RockSupp_Valid(items + i)) continue;
+        int x0, x1, z0, z1;
+        RockSupp_Range(items + i, &x0, &x1, &z0, &z1);
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) ids[offsets[z*n+x]++] = i;
+    }
+    for (int i = cells; i > 0; --i) offsets[i] = offsets[i-1];
+    offsets[0] = 0;
+    s_rockSuppOffsets = offsets;
+    s_rockSuppIds = ids;
+}
+
+static inline float RockSupp_EvaluateOne(float x, float z, const MapRockItem *item)
+{
+    if (!RockSupp_Valid(item)) return 1.0f;
+    const float r = item->radiusScale;
+    const float maxR = r * 0.72f;
+    const float dx = x - item->position.x;
+    if (fabsf(dx) > maxR) return 1.0f;
+    const float dz = z - item->position.z;
+    if (fabsf(dz) > maxR) return 1.0f;
+    // Keep the exact old float32 falloff for ordinary geometry; use normalized
+    // double precision only for radii whose squared values would overflow.
+    if (maxR > 1e18f)
+    {
+        double d = hypot((double)x - item->position.x, (double)z - item->position.z);
+        if (d <= (double)(r * 0.42f)) return 0.0f;
+        if (d >= maxR) return 1.0f;
+        float t = (float)((d - (double)(r * 0.42f)) / (double)(r * 0.30f));
+        return t*t*(3.0f - 2.0f*t);
+    }
+    const float distSq = dx*dx + dz*dz;
+    if (distSq > maxR*maxR) return 1.0f;
+    const float coreR = r * 0.42f;
+    if (distSq <= coreR*coreR) return 0.0f;
+    const float t = (sqrtf(distSq) - coreR) / (r * 0.30f);
+    return t*t*(3.0f - 2.0f*t);
 }
 
 float MapProp_EvaluateRockSuppression(float x, float z, const MapRockItem *items, int itemCount)
 {
-    if (!items || itemCount <= 0)
-        return 1.0f;
-    EnsureRockSuppressionHash(items, itemCount);
-    if (!s_rockSuppNext)
+    if (!items || itemCount <= 0 || !isfinite(x) || !isfinite(z)) return 1.0f;
+    RockSupp_Ensure(items, itemCount);
+    unsigned int begin = 0, end = (unsigned int)itemCount;
+    const int *ids = NULL;
+    if (s_rockSuppOffsets)
     {
-        float suppression = 1.0f;
-        for (int i = 0; i < itemCount; i++)
-        {
-            const float r = items[i].radiusScale;
-            if (r <= 1e-4f)
-                continue;
-            const float maxR = r * 0.72f;
-            const float dx = x - items[i].position.x;
-            if (fabsf(dx) > maxR)
-                continue;
-            const float dz = z - items[i].position.z;
-            if (fabsf(dz) > maxR)
-                continue;
-            const float distSq = dx * dx + dz * dz;
-            if (distSq > maxR * maxR)
-                continue;
-            const float coreR = r * 0.42f;
-            if (distSq <= coreR * coreR)
-                return 0.0f;
-            const float dist = sqrtf(distSq);
-            const float t = (dist - coreR) / (r * 0.30f);
-            const float fade = t * t * (3.0f - 2.0f * t);
-            if (fade < suppression)
-                suppression = fade;
-        }
-        return suppression;
+        if (x < s_rockSuppMinX || x > s_rockSuppMaxX || z < s_rockSuppMinZ || z > s_rockSuppMaxZ)
+            return 1.0f;
+        int cx = RockSupp_Cell(x, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
+        int cz = RockSupp_Cell(z, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
+        int c = cz*s_rockSuppN + cx;
+        begin = s_rockSuppOffsets[c]; end = s_rockSuppOffsets[c+1];
+        ids = s_rockSuppIds;
     }
-
-    const float invCell = 1.0f / ROCK_SUPP_HASH_CELL;
-    const int px = (int)Rock_FastFloorI32(x * invCell);
-    const int pz = (int)Rock_FastFloorI32(z * invCell);
-    int span = (int)ceilf(s_rockSuppMaxR * invCell);
-    if (span < 1)
-        span = 1;
-    if (span > 3)
-        span = 3;
-
     float suppression = 1.0f;
-    for (int dzc = -span; dzc <= span; dzc++)
+    for (unsigned int i = begin; i < end; ++i)
     {
-        for (int dxc = -span; dxc <= span; dxc++)
-        {
-            const unsigned int b = RockSuppHashCell(px + dxc, pz + dzc);
-            for (int i = s_rockSuppHead[b]; i >= 0; i = s_rockSuppNext[i])
-            {
-                const float r = items[i].radiusScale;
-                if (r <= 1e-4f)
-                    continue;
-                const float maxR = r * 0.72f;
-                const float dx = x - items[i].position.x;
-                if (fabsf(dx) > maxR)
-                    continue;
-                const float dz = z - items[i].position.z;
-                if (fabsf(dz) > maxR)
-                    continue;
-                const float distSq = dx * dx + dz * dz;
-                if (distSq > maxR * maxR)
-                    continue;
-                const float coreR = r * 0.42f;
-                if (distSq <= coreR * coreR)
-                    return 0.0f;
-                const float dist = sqrtf(distSq);
-                const float t = (dist - coreR) / (r * 0.30f);
-                const float fade = t * t * (3.0f - 2.0f * t);
-                if (fade < suppression)
-                    suppression = fade;
-            }
-        }
+        float fade = RockSupp_EvaluateOne(x, z, items + (ids ? ids[i] : (int)i));
+        if (fade <= 0.0f) return 0.0f;
+        if (fade < suppression) suppression = fade;
     }
     return suppression;
 }
@@ -1816,11 +1864,8 @@ void MapProp_UnloadRockSystem(MapRockSystem *sys)
         s_rockHashItems = NULL;
         s_rockHashCount = -1;
     }
-    if (s_rockSuppItems == sys->items)
-    {
-        s_rockSuppItems = NULL;
-        s_rockSuppCount = -1;
-    }
+    // The suppression source can be a separate map-owned placement array.
+    RockSupp_Reset();
     if (sys->items)
     {
         RL_FREE(sys->items);

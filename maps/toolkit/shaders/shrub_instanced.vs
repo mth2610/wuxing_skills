@@ -107,8 +107,10 @@ void main()
     // Ride ground seismic wave deformation so shrubs stay rooted during earth/boss impacts
     vec2 seismicSlope = vec2(0.0);
     float seismicDY = EvaluateSeismicDisplacement(instPos.xz, seismicSlope);
-    if (abs(seismicDY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8) {
-        world.y += seismicDY;
+    // Use the same root translation as the shadow pass. Keep the existing
+    // artistic slope-dependent normal adjustment for lighting only.
+    world.y += seismicDY;
+    if (dot(seismicSlope, seismicSlope) > 1e-8) {
         wn = PerturbNormalWithSeismicWave(wn, seismicSlope);
     }
 

@@ -1,11 +1,13 @@
 // ============================================================================
 // 3D Cỏ Lau (Pampas Plume / Silvergrass) GPU Instanced Flora Pipeline
 // Dual-LOD Template Architecture:
-// - LOD 0: 100 strands (516 vertices, 324 triangles) for close-up hero fidelity
-// - LOD 1: 44 strands (229 vertices, 144 triangles) for mid/far & mobile TBDR
+// - LOD 0: 56 strands (296 vertices, 192 triangles)
+// - LOD 1: 24 strands (129 vertices, 84 triangles)
 // Features: Camera-facing strand ribbon expansion, backscattering SSS,
 // Kajiya-Kay fiber specular, Frustum + Early-Z sorting, and lightweight shadow pass.
 // ============================================================================
+
+#include <limits.h>
 
 #define CO_LAU_HIGH_STRANDS 56
 #define CO_LAU_LOW_STRANDS 24
@@ -27,6 +29,7 @@ static unsigned int s_coLauCachedShaderId[2] = {0, 0};
 static int s_coLauInstanceTexLoc[2] = {-1, -1};
 static int s_coLauLodStrideLoc[2] = {-1, -1};
 static int s_coLauWorldOffsetLoc[2] = {-1, -1};
+static int s_coLauShadowLightDirLoc = -1;
 
 static inline float CoLau_Mulberry32(unsigned int *state)
 {
@@ -289,8 +292,14 @@ static bool CoLau_BuildTemplateMesh(Mesh *outMesh, int strands, int cylFacets, i
     mesh.texcoords2 = NULL;
     mesh.indices = NULL;
 
+    if (mesh.vaoId == 0)
+    {
+        // CPU arrays have already been released; clean up any partial GPU allocation.
+        if (mesh.vboId) UnloadMesh(mesh);
+        return false;
+    }
     *outMesh = mesh;
-    return (mesh.vaoId != 0);
+    return true;
 }
 
 static bool CoLau_BuildTemplate(void)
@@ -333,6 +342,8 @@ static Shader CoLau_GetShader(bool shadow)
             s_coLauInstanceTexLoc[pass] = GetShaderLocation(*shader, "u_coLauInstances");
             s_coLauLodStrideLoc[pass] = GetShaderLocation(*shader, "u_lodStride");
             s_coLauWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
+            if (shadow)
+                s_coLauShadowLightDirLoc = GetShaderLocation(*shader, "u_lightDir");
             if (!shadow)
             {
                 MapShadow_ConfigureShader(*shader);
@@ -369,31 +380,54 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
     if (!CoLau_Init())
         return field;
 
-    int rows = (count + 255) / 256;
-    float *pixels = (float *)MemAlloc((size_t)(rows * 512 * 4) * sizeof(float));
+    const int rows = 1 + (count - 1) / 256;
+    const size_t rowBytes = 512u * 4u * sizeof(float);
+    if ((size_t)rows > (size_t)INT_MAX / rowBytes)
+        return field;
+    const size_t atlasBytes = (size_t)rows * rowBytes;
+    float *pixels = (float *)MemAlloc((unsigned int)atlasBytes);
     if (!pixels)
         return field;
 
-    Vector3 boundsMin = {1e9f, 1e9f, 1e9f};
-    Vector3 boundsMax = {-1e9f, -1e9f, -1e9f};
+    // Initialize only the unused tail, never upload uninitialized heap bytes.
+    const size_t usedBytes = (size_t)count * 8u * sizeof(float);
+    memset((unsigned char *)pixels + usedBytes, 0, atlasBytes - usedBytes);
+    Vector3 boundsMin = {INFINITY, INFINITY, INFINITY};
+    Vector3 boundsMax = {-INFINITY, -INFINITY, -INFINITY};
 
     for (int i = 0; i < count; i++)
     {
         const MapCoLauPlacement *p = &placements[i];
-        float h = (p->height > 0.5f) ? p->height : 2.80f;
-        float sc = (p->scale > 0.1f) ? p->scale : 1.0f;
-        float rPad = 0.45f * sc;
+        if (!isfinite(p->position.x) || !isfinite(p->position.y) || !isfinite(p->position.z))
+        {
+            MemFree(pixels);
+            return field;
+        }
+        float h = (isfinite(p->height) && p->height > 0.5f) ? p->height : 2.80f;
+        float sc = (isfinite(p->scale) && p->scale > 0.1f) ? p->scale : 1.0f;
+        // Match shader minimums and its vertical scale (stemH * sc).
+        const float renderedH = fmaxf(h, 1.2f);
+        const float renderedSc = fmaxf(sc, 0.4f);
+        const float top = renderedH * renderedSc;
+        const float bendPad = renderedH * 0.42f;
+        const float rPad = 0.45f * renderedSc + bendPad;
+        const float bottom = 0.08f * bendPad + 0.05f * renderedSc;
+        if (!isfinite(top) || !isfinite(rPad))
+        {
+            MemFree(pixels);
+            return field;
+        }
 
         if (p->position.x - rPad < boundsMin.x)
             boundsMin.x = p->position.x - rPad;
-        if (p->position.y < boundsMin.y)
-            boundsMin.y = p->position.y;
+        if (p->position.y - bottom < boundsMin.y)
+            boundsMin.y = p->position.y - bottom;
         if (p->position.z - rPad < boundsMin.z)
             boundsMin.z = p->position.z - rPad;
         if (p->position.x + rPad > boundsMax.x)
             boundsMax.x = p->position.x + rPad;
-        if (p->position.y + h > boundsMax.y)
-            boundsMax.y = p->position.y + h;
+        if (p->position.y + top + 0.05f * renderedSc > boundsMax.y)
+            boundsMax.y = p->position.y + top + 0.05f * renderedSc;
         if (p->position.z + rPad > boundsMax.z)
             boundsMax.z = p->position.z + rPad;
 
@@ -404,12 +438,20 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
         pixels[base + 0] = p->position.x;
         pixels[base + 1] = p->position.y;
         pixels[base + 2] = p->position.z;
-        pixels[base + 3] = p->phase;
+        pixels[base + 3] = isfinite(p->phase) ? p->phase : 0.0f;
 
         pixels[base + 4] = h;
         pixels[base + 5] = sc;
-        pixels[base + 6] = p->rotationDeg * DEG2RAD;
+        pixels[base + 6] = isfinite(p->rotationDeg) ? p->rotationDeg * DEG2RAD : 0.0f;
         pixels[base + 7] = (float)packedRGB;
+    }
+
+    const Vector3 boundsCenter = Vector3Add(Vector3Scale(boundsMin, 0.5f), Vector3Scale(boundsMax, 0.5f));
+    const float boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f + 0.5f;
+    if (!isfinite(boundsCenter.x) || !isfinite(boundsCenter.y) || !isfinite(boundsCenter.z) || !isfinite(boundsRadius))
+    {
+        MemFree(pixels);
+        return field;
     }
 
     Image instImg = {
@@ -427,8 +469,8 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
         SetTextureFilter(field.instanceTexture, TEXTURE_FILTER_POINT);
         SetTextureWrap(field.instanceTexture, TEXTURE_WRAP_CLAMP);
         field.instanceCount = count;
-        field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
-        field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f + 0.5f;
+        field.boundsCenter = boundsCenter;
+        field.boundsRadius = boundsRadius;
         field.drawDistance = 85.0f;
         field.lodDistance = 34.0f;
         field.shadowDistance = 28.0f;
@@ -487,7 +529,7 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
         return;
 
     Shader shader = CoLau_GetShader(false);
-    if (shader.id == 0 || shader.id == rlGetShaderIdDefault())
+    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
         return;
 
     Nature_RefreshFrustumCache();
@@ -511,11 +553,16 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     {
         if (fieldCount > s_coLauCapacity)
         {
+            if ((size_t)fieldCount > (size_t)INT_MAX / sizeof(float) ||
+                (size_t)fieldCount > (size_t)INT_MAX / sizeof(int))
+                return;
             int *grownOrder = (int *)RL_REALLOC(s_coLauOrder, (size_t)fieldCount * sizeof(int));
-            float *grownDepth = (float *)RL_REALLOC(s_coLauDepth, (size_t)fieldCount * sizeof(float));
-            if (!grownOrder || !grownDepth)
+            if (!grownOrder)
                 return;
             s_coLauOrder = grownOrder;
+            float *grownDepth = (float *)RL_REALLOC(s_coLauDepth, (size_t)fieldCount * sizeof(float));
+            if (!grownDepth)
+                return;
             s_coLauDepth = grownDepth;
             s_coLauCapacity = fieldCount;
         }
@@ -585,7 +632,7 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
         float lodDistSq = lodDist * lodDist;
         bool isFar = (distSq > lodDistSq);
 
-        // Mobile GFX_LOW dùng trực tiếp LOD 1 (144 tris) để tiết kiệm vertex/fragment TBDR
+        // Mobile GFX_LOW dùng trực tiếp LOD 1 (84 tris) để tiết kiệm vertex/fragment TBDR
         bool useLowMesh = (quality == GFX_LOW) || isFar;
         const Mesh *targetMesh = useLowMesh ? &s_coLauLodMesh : &s_coLauMesh;
 
@@ -596,7 +643,7 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
             stride = (quality == GFX_LOW && distSq > veryFarDist * veryFarDist) ? 3 : 2;
         }
 
-        int instances = (stride > 1) ? ((field->instanceCount + stride - 1) / stride) : field->instanceCount;
+        int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
         if (instances <= 0)
             continue;
 
@@ -654,7 +701,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
         return;
 
     Shader shd = CoLau_GetShader(true);
-    if (shd.id == 0 || shd.id == rlGetShaderIdDefault())
+    if (shd.id == 0 || shd.id == rlGetShaderIdDefault() || !shd.locs)
         return;
 
     Nature_RefreshFrustumCache();
@@ -701,6 +748,11 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             Nature_BeginWindReceiverShader(shd);
             Nature_UpdateShadowShader(shd, time, windDirection, windStrength,
                                       false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+            if (s_coLauShadowLightDirLoc >= 0)
+            {
+                const Vector3 lightDir = Vector3Negate(sunDir);
+                SetShaderValue(shd, s_coLauShadowLightDirLoc, &lightDir, SHADER_UNIFORM_VEC3);
+            }
 
             Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
             Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
@@ -721,7 +773,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             bound = true;
         }
 
-        int instances = (field->instanceCount + stride - 1) / stride;
+        int instances = (1 + (field->instanceCount - 1) / stride);
         if (instances <= 0)
             continue;
 

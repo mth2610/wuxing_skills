@@ -18,6 +18,8 @@
 #include "rlgl.h"
 
 #include <math.h>
+#include <limits.h>
+#include <float.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +38,6 @@ static float s_heightRange = SONG_QUAO_HEIGHT_RANGE;
 // Broad valley meadow coverage across the celestial island plateau and rolling hills
 // Sized above total accepted plateau tufts (~58k) so reservoir sampling never evicts foreground tufts (LANDMINES.md §135)
 #define GRASS_TUFT_CAPACITY 90000
-#define FLOWER_COUNT SONG_QUAO_TOTAL_FLOWERS
 #define REED_COUNT 800
 #define PAMPAS_COUNT 420
 
@@ -131,6 +132,28 @@ static float SongQuaoSampleSignedShore(float x, float z)
 
 // --- Map-Specific Flora Biome Shaping ---
 
+// The sum of the absolute bank noise amplitudes is 0.74 m. Outside
+// the transition band the smoothstep is exactly saturated; skip 10 trig calls.
+static float SongQuaoBankFade(float x, float z, float signedShore)
+{
+    if (signedShore >= 1.02f) return 1.0f;
+    if (signedShore <= -0.82f) return 0.0f;
+    float bankNoiseMacro = sinf(x * 0.28f + z * 0.22f) * 0.28f + cosf(z * 0.48f - x * 0.36f) * 0.18f;
+    float bankNoiseMed = sinf(x * 1.15f - z * 0.88f) * 0.12f + cosf(z * 1.55f + x * 1.25f) * 0.08f;
+    float bankNoiseMicro = sinf(x * 3.40f + z * 2.80f) * 0.05f + cosf(z * 4.60f - x * 3.80f) * 0.03f;
+    float rosetteGrain = sinf(x * 9.2f + z * 6.8f) * cosf(z * 8.4f - x * 10.1f);
+    float rosetteJut = sinf(x * 1.85f + 1.2f) * cosf(z * 1.75f - 0.8f);
+
+    // Dynamic bank setback (GPU Gems 3 Continuous Riverbank Ecology):
+    // Reeds & riverbank sedges grow right down into the waterline (-0.04m .. 0.02m);
+    // Gravel bars & pebble beaches transition smoothly without harsh empty trenches
+    float bankThreshold = -0.02f - rosetteJut * 0.03f + rosetteGrain * 0.015f;
+    float varShore = signedShore + bankNoiseMacro + bankNoiseMed + bankNoiseMicro;
+    if (varShore < bankThreshold)
+        return 0.0f;
+    return MapMath_SmoothStep01(bankThreshold, bankThreshold + 0.24f, varShore);
+}
+
 static float SongQuaoGrassDensity(float x, float z, void *userData)
 {
     (void)userData;
@@ -165,21 +188,9 @@ static float SongQuaoGrassDensity(float x, float z, void *userData)
     // Exact metric signed shoreline distance matching ground_splat.fs:
     // Multi-octave organic bank setback (macro meanders + medium scallops + micro promontories)
     // so grass clusters into natural rosettes instead of an artificial parallel wall.
-    float signedShore = SongQuaoSampleSignedShore(x, z);
-    float bankNoiseMacro = sinf(x * 0.28f + z * 0.22f) * 0.28f + cosf(z * 0.48f - x * 0.36f) * 0.18f;
-    float bankNoiseMed   = sinf(x * 1.15f - z * 0.88f) * 0.12f + cosf(z * 1.55f + x * 1.25f) * 0.08f;
-    float bankNoiseMicro = sinf(x * 3.40f + z * 2.80f) * 0.05f + cosf(z * 4.60f - x * 3.80f) * 0.03f;
-    float rosetteGrain   = sinf(x * 9.2f + z * 6.8f) * cosf(z * 8.4f - x * 10.1f);
-    float rosetteJut     = sinf(x * 1.85f + 1.2f) * cosf(z * 1.75f - 0.8f);
-
-    // Dynamic bank setback (GPU Gems 3 Continuous Riverbank Ecology):
-    // Reeds & riverbank sedges grow right down into the waterline (-0.04m .. 0.02m);
-    // Gravel bars & pebble beaches transition smoothly without harsh empty trenches
-    float bankThreshold = -0.02f - rosetteJut * 0.03f + rosetteGrain * 0.015f;
-    float varShore = signedShore + bankNoiseMacro + bankNoiseMed + bankNoiseMicro;
-    if (varShore < bankThreshold)
+    float shoreFade = SongQuaoBankFade(x, z, SongQuaoSampleSignedShore(x, z));
+    if (shoreFade <= 0.0f)
         return 0.0f;
-    float shoreFade = MapMath_SmoothStep01(bankThreshold, bankThreshold + 0.24f, varShore);
 
     float rockSuppression = MapProp_EvaluateRockSuppression(
         x, z, s_scaledRocks, SONG_QUAO_ROCK_ITEM_COUNT);
@@ -226,6 +237,86 @@ static float SongQuaoGrassDensity(float x, float z, void *userData)
     return (density > 0.0f) ? ((density < 1.0f) ? density : 1.0f) : 0.0f;
 }
 
+// Init-only conservative terrain eligibility field. Each cell certifies ALL
+// heightfield samples within the 0.78m neighbor stencil, not just its center.
+#define SQ_RIM_GRID 32
+static unsigned char s_rimSafe[SQ_RIM_GRID * SQ_RIM_GRID];
+static bool s_rimCacheReady;
+
+static void SongQuaoBuildRimCache(void)
+{
+    s_rimCacheReady = false;
+    memset(s_rimSafe, 0, sizeof(s_rimSafe));
+    const MapGroundLookup *g = &s_ground.lookup;
+    if (!s_ground.ready || !g->built || !g->hfHeights || g->hfW < 2 || g->hfH < 2 ||
+        !isfinite(g->hfWidth) || !isfinite(g->hfDepth) || !isfinite(g->hfTotalHeight) ||
+        g->hfWidth <= 1e-6f || g->hfDepth <= 1e-6f || g->hfTotalHeight < 0.0f ||
+        !isfinite(MAP_WIDTH) || !isfinite(MAP_DEPTH) || MAP_WIDTH <= 0.0f || MAP_DEPTH <= 0.0f)
+        return;
+    const float ox = kMapCenter.x + s_ground.drawOffset.x;
+    const float oy = kMapCenter.y + s_ground.drawOffset.y;
+    const float oz = kMapCenter.z + s_ground.drawOffset.z;
+    // Limit the fast path to normal map scales; fallback handles other cases.
+    if (!isfinite(ox) || !isfinite(oy) || !isfinite(oz) ||
+        fabsf(ox) + fabsf(oz) + fabsf(oy) + g->hfWidth + g->hfDepth + g->hfTotalHeight > 100000.0f ||
+        g->hfW > 16384 || g->hfH > 16384) return;
+    const double ixScale = (double)(g->hfW - 1) / g->hfWidth;
+    const double izScale = (double)(g->hfH - 1) / g->hfDepth;
+    const double heightScale = (double)g->hfTotalHeight / 65535.0;
+    // More than the 0.78m stencil; extra grid vertices and error margin below.
+    const double pad = 0.82;
+    for (int cz = 0; cz < SQ_RIM_GRID; ++cz)
+    for (int cx = 0; cx < SQ_RIM_GRID; ++cx)
+    {
+        double lx = (double)MAP_WIDTH * cx / SQ_RIM_GRID - ox - pad;
+        double hx = (double)MAP_WIDTH * (cx+1) / SQ_RIM_GRID - ox + pad;
+        double lz = (double)MAP_DEPTH * cz / SQ_RIM_GRID - oz - pad;
+        double hz = (double)MAP_DEPTH * (cz+1) / SQ_RIM_GRID - oz + pad;
+        if (lx < 0 || lz < 0 || hx > g->hfWidth || hz > g->hfDepth) continue;
+        int x0 = (int)floor(lx * ixScale) - 1, x1 = (int)ceil(hx * ixScale) + 1;
+        int z0 = (int)floor(lz * izScale) - 1, z1 = (int)ceil(hz * izScale) + 1;
+        if (x0 < 0) x0 = 0;
+        if (z0 < 0) z0 = 0;
+        if (x1 >= g->hfW) x1 = g->hfW - 1;
+        if (z1 >= g->hfH) z1 = g->hfH - 1;
+        unsigned int lo = 65535, hi = 0, dx = 0, dz = 0;
+        for (int z = z0; z <= z1; ++z)
+        {
+            const unsigned short *row = g->hfHeights + (size_t)z * (size_t)g->hfW;
+            for (int x = x0; x <= x1; ++x)
+            {
+                unsigned int h = row[x];
+                if (h < lo) lo = h;
+                if (h > hi) hi = h;
+                if (x < x1) { unsigned int d = (unsigned int)abs((int)row[x+1] - (int)h); if (d > dx) dx = d; }
+                if (z < z1) { unsigned int d = (unsigned int)abs((int)row[x+g->hfW] - (int)h); if (d > dz) dz = d; }
+            }
+        }
+        // A convex interpolation cannot leave the corner height range. The
+        // bilinear gradient components are bounded by adjacent corner deltas.
+        const double eps = fmax(0.02, 16.0 * FLT_EPSILON * (g->hfTotalHeight + fabsf(oy) + 1.0));
+        double minY = (double)lo * heightScale + oy;
+        double spanY = (double)(hi-lo) * heightScale;
+        const double deltaError = 4.0 * FLT_EPSILON * g->hfTotalHeight;
+        double sx = ((double)dx * heightScale + deltaError) * ixScale;
+        double sz = ((double)dz * heightScale + deltaError) * izScale;
+        bool smallDrop = spanY < 0.40 - eps;
+        // n.y > .63 (margin above the stricter .62 of the two neighbor tests).
+        bool gentle = minY > -0.30 + eps && sx*sx + sz*sz < 1.0/(0.63*0.63)-1.0;
+        if (minY > (double)GRASS_CLIFF_MIN_Y + eps && (smallDrop || gentle))
+            s_rimSafe[cz*SQ_RIM_GRID + cx] = 1;
+    }
+    s_rimCacheReady = true;
+}
+
+static bool SongQuaoRimIsSafe(float x, float z)
+{
+    if (!s_rimCacheReady || !(x >= 0.0f && z >= 0.0f && x < MAP_WIDTH && z < MAP_DEPTH)) return false;
+    int cx = (int)((double)x * SQ_RIM_GRID / MAP_WIDTH);
+    int cz = (int)((double)z * SQ_RIM_GRID / MAP_DEPTH);
+    return cx >= 0 && cx < SQ_RIM_GRID && cz >= 0 && cz < SQ_RIM_GRID && s_rimSafe[cz*SQ_RIM_GRID+cx];
+}
+
 static float SongQuaoEdgeTaper(float cx, float cz, void *userData)
 {
     (void)userData;
@@ -240,7 +331,8 @@ static float SongQuaoEdgeTaper(float cx, float cz, void *userData)
     static const float kDirX[4] = {1.0f, -1.0f, 0.0f, 0.0f};
     static const float kDirZ[4] = {0.0f, 0.0f, 1.0f, -1.0f};
     float rimTaper = 1.0f;
-    for (int d = 0; d < 4; d++)
+    const int rimDirections = SongQuaoRimIsSafe(cx, cz) ? 0 : 4;
+    for (int d = 0; d < rimDirections; d++)
     {
         Vector3 pNear, nNear;
         bool okNear = MapProp_SampleGroundSurface(&s_ground, kMapCenter, cx + kDirX[d] * 0.42f, cz + kDirZ[d] * 0.42f,
@@ -313,22 +405,47 @@ static bool SongQuaoIsFlowerExcluded(float x, float z, void *ctx)
 
 static void FreeFloraScratch(void)
 {
-    if (s_grassPlacements) { MemFree(s_grassPlacements); s_grassPlacements = NULL; }
-    if (s_flowerPlacements) { MemFree(s_flowerPlacements); s_flowerPlacements = NULL; }
-    if (s_reedPlacements) { MemFree(s_reedPlacements); s_reedPlacements = NULL; }
-    if (s_pampasPlacements) { MemFree(s_pampasPlacements); s_pampasPlacements = NULL; }
+    if (s_grassPlacements)
+    {
+        MemFree(s_grassPlacements);
+        s_grassPlacements = NULL;
+    }
+    if (s_flowerPlacements)
+    {
+        MemFree(s_flowerPlacements);
+        s_flowerPlacements = NULL;
+    }
+    if (s_reedPlacements)
+    {
+        MemFree(s_reedPlacements);
+        s_reedPlacements = NULL;
+    }
+    if (s_pampasPlacements)
+    {
+        MemFree(s_pampasPlacements);
+        s_pampasPlacements = NULL;
+    }
 }
 
 static void BuildFloraPlacements(void)
 {
     FreeFloraScratch();
+    s_grassCount = s_flowerCount = s_reedCount = s_pampasCount = 0;
+    int flowerCapacity = 0;
+    for (int i = 0; i < SONG_QUAO_FLOWER_CLUSTER_COUNT; ++i) {
+        int n = s_scaledFlowerClusters[i].flowerCount;
+        if (n <= 0) continue;
+        if (n > INT_MAX - flowerCapacity) return;
+        flowerCapacity += n;
+    }
+    if ((size_t)flowerCapacity > UINT_MAX / sizeof(MapFlowerPlacement)) return;
     int reedCap = (s_scaleXZ > 1.5f) ? 2200 : REED_COUNT;
     int pampasCap = (s_scaleXZ > 1.5f) ? 1200 : PAMPAS_COUNT;
     s_grassPlacements = (MapMeadowPlacement *)MemAlloc((size_t)GRASS_TUFT_CAPACITY * sizeof(MapMeadowPlacement));
-    s_flowerPlacements = (MapFlowerPlacement *)MemAlloc((size_t)FLOWER_COUNT * sizeof(MapFlowerPlacement));
+    s_flowerPlacements = flowerCapacity ? (MapFlowerPlacement *)MemAlloc((unsigned int)flowerCapacity * sizeof(MapFlowerPlacement)) : NULL;
     s_reedPlacements = (MapMeadowPlacement *)MemAlloc((size_t)reedCap * sizeof(MapMeadowPlacement));
     s_pampasPlacements = (MapMeadowPlacement *)MemAlloc((size_t)pampasCap * sizeof(MapMeadowPlacement));
-    if (!s_grassPlacements || !s_flowerPlacements || !s_reedPlacements || !s_pampasPlacements)
+    if (!s_grassPlacements || (flowerCapacity > 0 && !s_flowerPlacements) || !s_reedPlacements || !s_pampasPlacements)
     {
         FreeFloraScratch();
         return;
@@ -336,7 +453,11 @@ static void BuildFloraPlacements(void)
     Vector2 minB = {10.0f, 8.0f};
     Vector2 maxB = {MAP_WIDTH - 10.0f, MAP_DEPTH - 8.0f};
     float spacing = (s_scaleXZ > 1.5f) ? 0.44f : 0.30f;
+    // Immutable only for the duration of this initialization phase.
+    MapFlora_BeginFlowerInfluenceIndex(s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
+                                        (Vector4){0, 0, MAP_WIDTH, MAP_DEPTH});
     // 1. Lush interlocking meadow across the floating island plateau
+    SongQuaoBuildRimCache();
     s_grassCount = MapFlora_GenerateMeadowPlacements(
         s_grassPlacements, GRASS_TUFT_CAPACITY, &s_ground, kMapCenter,
         (MapFloraMeadowConfig){
@@ -355,6 +476,7 @@ static void BuildFloraPlacements(void)
             .focalOuterRadius = 180.0f,
             .focalOuterFloor = 0.09f,
         });
+    s_rimCacheReady = false;
     TraceLog(LOG_INFO, "SONG_QUAO_MEADOW: placements=%d capacity=%d",
              s_grassCount, GRASS_TUFT_CAPACITY);
 
@@ -392,10 +514,15 @@ static void BuildFloraPlacements(void)
 
     // 4. Multi-species Wildflower Colonies
     MapFlora_GenerateFlowerPlacements(
-        s_flowerPlacements, FLOWER_COUNT,
+        s_flowerPlacements, flowerCapacity,
         s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
         SongQuaoSampleGroundHeight, SongQuaoIsFlowerExcluded, NULL, 0x9371a5u);
-    s_flowerCount = FLOWER_COUNT;
+    MapFlora_EndFlowerInfluenceIndex();
+    // The fixed-count generator can fall back to a rejected candidate after
+    // exhausting attempts. Compact the final ranges before creating the atlas.
+    s_flowerCount = MapFlora_ExcludeFlowerPlacements(
+        s_flowerPlacements, s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
+        SongQuaoIsFlowerExcluded, NULL);
 }
 
 #define SONG_QUAO_MAX_SHRUBS 720
@@ -543,7 +670,7 @@ static void DrawSongQuaoShadowCasters(Shader depthShader, void *userData)
     if (!(s_skipMask & MAP_SKIP_SHADOWCASTERS) && !(s_skipMask & MAP_SKIP_FLORA))
     {
         MapProp_DrawFloraShadowCasters(&s_flora);
-        if (s_trees.ready)
+        if (s_trees.ready && !(s_skipMask & MAP_SKIP_TREES))
             MapProp_DrawTreeSystemShadowCasters(&s_trees, depthShader, s_flora.time, s_flora.windDirection, s_flora.windStrength);
     }
 }
@@ -557,38 +684,45 @@ static void CaptureSongQuaoStaticShadows(void)
 
 void InitSongQuaoMap(void)
 {
-    s_scaleXZ = MapManager_GetWorldScaleXZ();
-    s_scaleY  = MapManager_GetWorldScaleY();
+    if (!s_ready) {
+        s_scaleXZ = MapManager_GetWorldScaleXZ();
+        s_scaleY = MapManager_GetWorldScaleY();
+    }
     s_mapWidth = SONG_QUAO_MAP_WIDTH * s_scaleXZ;
     s_mapDepth = SONG_QUAO_MAP_DEPTH * s_scaleXZ;
     s_heightRange = SONG_QUAO_HEIGHT_RANGE * s_scaleY;
     kMapCenter = (Vector3){s_mapWidth * 0.5f, 0.0f, s_mapDepth * 0.5f};
-    s_floraWindowCenter = kMapCenter;
-    s_staticShadowCenter = kMapCenter;
+    if (!s_ready) {
+        s_floraWindowCenter = kMapCenter;
+        s_staticShadowCenter = kMapCenter;
+    }
 
     MapManager_SetActiveMetadata(&(MapSpatialMetadata){
         .spawnPoint = {94.15f * s_scaleXZ, 0.0f, 150.0f * s_scaleXZ},
         .arenaCenter = {94.15f * s_scaleXZ, 0.0f, 150.0f * s_scaleXZ},
         .arenaRadius = 135.0f * s_scaleXZ,
         .hasPlayableRect = true,
-        .minX = 6.0f * s_scaleXZ, .maxX = 182.0f * s_scaleXZ,
-        .minZ = 6.0f * s_scaleXZ, .maxZ = 294.0f * s_scaleXZ,
+        .minX = 6.0f * s_scaleXZ,
+        .maxX = 182.0f * s_scaleXZ,
+        .minZ = 6.0f * s_scaleXZ,
+        .maxZ = 294.0f * s_scaleXZ,
     });
 
     s_songQuaoZones[0] = (MapZone){NAT_RIVER, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, 0.0f, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}, SONG_QUAO_LAKE_RADIUS_X * s_scaleXZ};
     s_songQuaoZones[1] = (MapZone){NAT_FOREST, {94.15f * s_scaleXZ, 0.0f, 150.0f * s_scaleXZ}, 35.0f * s_scaleXZ};
     s_songQuaoZones[2] = (MapZone){NAT_FOREST, {110.0f * s_scaleXZ, 0.0f, 100.0f * s_scaleXZ}, 25.0f * s_scaleXZ};
 
-    for (int i = 0; i < SONG_QUAO_FLOWER_CLUSTER_COUNT; i++)
-    {
-        s_scaledFlowerClusters[i] = SONG_QUAO_FLOWER_CLUSTERS[i];
-        s_scaledFlowerClusters[i].center.x *= s_scaleXZ;
-        s_scaledFlowerClusters[i].center.z *= s_scaleXZ;
-        s_scaledFlowerClusters[i].radius.x *= (1.0f + 0.12f * (s_scaleXZ - 1.0f));
-        s_scaledFlowerClusters[i].radius.y *= (1.0f + 0.12f * (s_scaleXZ - 1.0f));
+    if (!s_ready) {
+        for (int i = 0; i < SONG_QUAO_FLOWER_CLUSTER_COUNT; i++) {
+            s_scaledFlowerClusters[i] = SONG_QUAO_FLOWER_CLUSTERS[i];
+            s_scaledFlowerClusters[i].center.x *= s_scaleXZ;
+            s_scaledFlowerClusters[i].center.z *= s_scaleXZ;
+            s_scaledFlowerClusters[i].radius.x *= (1.0f + 0.12f * (s_scaleXZ - 1.0f));
+            s_scaledFlowerClusters[i].radius.y *= (1.0f + 0.12f * (s_scaleXZ - 1.0f));
+        }
     }
     // Apply dedicated highland valley wind profile
-    s_prevWindMacro = Wind_GetMacro();
+    if (!s_ready) s_prevWindMacro = Wind_GetMacro();
     WindMacroConfig sqWind = {
         .baseDirection = {3.20f, 0.0f, 1.65f},
         .gustAmplitude = 1.45f,
@@ -617,64 +751,15 @@ void InitSongQuaoMap(void)
             .shadowColor = {40, 52, 75, 130},
             .fog = {.enabled = true, .color = {230, 220, 215, 255}, .start = 15.0f, .end = 150.0f, .density = 0.012f},
             .atmosphere = {
-                .color = {230, 220, 215, 255}, .start = 15.0f, .end = 150.0f, .enabled = true,
-                .optics = {.rayleighLMS = {0.0095f, 0.0165f, 0.0310f}, .mieScattering = 0.0055f, .mieAnisotropy = 0.82f, .multipleScatteringAmp = 2.4f},
-                .density = {.baseDensity = 0.012f, .heightFalloff = 0.28f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.006f}
-            }
-        },
+                .color = {230, 220, 215, 255}, .start = 15.0f, .end = 150.0f, .enabled = true, .optics = {.rayleighLMS = {0.0095f, 0.0165f, 0.0310f}, .mieScattering = 0.0055f, .mieAnisotropy = 0.82f, .multipleScatteringAmp = 2.4f}, .density = {.baseDensity = 0.012f, .heightFalloff = 0.28f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.006f}}},
         // 12:00 High Celestial Noon: brilliant white-gold overhead sun, lush sky ambient
-        {
-            .ambientColor = {110, 130, 155, 255},
-            .sunColor = {255, 246, 220, 255},
-            .sunDirection = {0.20f, -0.95f, -0.22f},
-            .shadowColor = {48, 65, 88, 150},
-            .fog = {.enabled = true, .color = {225, 235, 245, 255}, .start = 22.0f, .end = 180.0f, .density = 0.008f},
-            .atmosphere = {
-                .color = {225, 235, 245, 255}, .start = 22.0f, .end = 180.0f, .enabled = true,
-                .optics = {.rayleighLMS = {0.0080f, 0.0140f, 0.0260f}, .mieScattering = 0.0035f, .mieAnisotropy = 0.78f, .multipleScatteringAmp = 2.0f},
-                .density = {.baseDensity = 0.009f, .heightFalloff = 0.24f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.004f}
-            }
-        },
+        {.ambientColor = {110, 130, 155, 255}, .sunColor = {255, 246, 220, 255}, .sunDirection = {0.20f, -0.95f, -0.22f}, .shadowColor = {48, 65, 88, 150}, .fog = {.enabled = true, .color = {225, 235, 245, 255}, .start = 22.0f, .end = 180.0f, .density = 0.008f}, .atmosphere = {.color = {225, 235, 245, 255}, .start = 22.0f, .end = 180.0f, .enabled = true, .optics = {.rayleighLMS = {0.0080f, 0.0140f, 0.0260f}, .mieScattering = 0.0035f, .mieAnisotropy = 0.78f, .multipleScatteringAmp = 2.0f}, .density = {.baseDensity = 0.009f, .heightFalloff = 0.24f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.004f}}},
         // 16:30 Golden Hour (Primary Artistic Target - Raking Warm Sun & Jade Shadows)
-        {
-            .ambientColor = {96, 122, 156, 255},
-            .sunColor = {255, 202, 138, 255},
-            .sunDirection = {0.58f, -0.285f, -0.76f},
-            .shadowColor = {40, 58, 78, 140},
-            .fog = {.enabled = true, .color = {236, 228, 218, 255}, .start = 18.0f, .end = 165.0f, .density = 0.0112f},
-            .atmosphere = {
-                .color = {236, 228, 218, 255}, .start = 18.0f, .end = 165.0f, .enabled = true,
-                .optics = {.rayleighLMS = {0.0088f, 0.0152f, 0.0285f}, .mieScattering = 0.0042f, .mieAnisotropy = 0.80f, .multipleScatteringAmp = 2.25f},
-                .density = {.baseDensity = 0.0112f, .heightFalloff = 0.26f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.0040f}
-            }
-        },
+        {.ambientColor = {96, 122, 156, 255}, .sunColor = {255, 202, 138, 255}, .sunDirection = {0.58f, -0.285f, -0.76f}, .shadowColor = {40, 58, 78, 140}, .fog = {.enabled = true, .color = {236, 228, 218, 255}, .start = 18.0f, .end = 165.0f, .density = 0.0112f}, .atmosphere = {.color = {236, 228, 218, 255}, .start = 18.0f, .end = 165.0f, .enabled = true, .optics = {.rayleighLMS = {0.0088f, 0.0152f, 0.0285f}, .mieScattering = 0.0042f, .mieAnisotropy = 0.80f, .multipleScatteringAmp = 2.25f}, .density = {.baseDensity = 0.0112f, .heightFalloff = 0.26f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.0040f}}},
         // 18:30 Crimson Sunset: deep orange-red horizon sun, slate-blue shadows
-        {
-            .ambientColor = {65, 80, 115, 255},
-            .sunColor = {255, 145, 85, 255},
-            .sunDirection = {-0.88f, -0.18f, -0.44f},
-            .shadowColor = {35, 45, 68, 140},
-            .fog = {.enabled = true, .color = {245, 195, 165, 255}, .start = 14.0f, .end = 140.0f, .density = 0.014f},
-            .atmosphere = {
-                .color = {245, 195, 165, 255}, .start = 14.0f, .end = 140.0f, .enabled = true,
-                .optics = {.rayleighLMS = {0.0120f, 0.0185f, 0.0350f}, .mieScattering = 0.0068f, .mieAnisotropy = 0.85f, .multipleScatteringAmp = 2.6f},
-                .density = {.baseDensity = 0.014f, .heightFalloff = 0.30f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.007f}
-            }
-        },
+        {.ambientColor = {65, 80, 115, 255}, .sunColor = {255, 145, 85, 255}, .sunDirection = {-0.88f, -0.18f, -0.44f}, .shadowColor = {35, 45, 68, 140}, .fog = {.enabled = true, .color = {245, 195, 165, 255}, .start = 14.0f, .end = 140.0f, .density = 0.014f}, .atmosphere = {.color = {245, 195, 165, 255}, .start = 14.0f, .end = 140.0f, .enabled = true, .optics = {.rayleighLMS = {0.0120f, 0.0185f, 0.0350f}, .mieScattering = 0.0068f, .mieAnisotropy = 0.85f, .multipleScatteringAmp = 2.6f}, .density = {.baseDensity = 0.014f, .heightFalloff = 0.30f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.007f}}},
         // 22:00 Midnight Moonlight: crisp silver-cyan lunar key light, deep indigo shadows & mist
-        {
-            .ambientColor = {34, 52, 92, 255},
-            .sunColor = {192, 218, 255, 255},
-            .sunDirection = {0.48f, -0.46f, -0.74f},
-            .shadowColor = {8, 14, 32, 200},
-            .fog = {.enabled = true, .color = {20, 30, 62, 255}, .start = 16.0f, .end = 155.0f, .density = 0.0150f},
-            .atmosphere = {
-                .color = {20, 30, 62, 255}, .start = 16.0f, .end = 155.0f, .enabled = true,
-                .optics = {.rayleighLMS = {0.0045f, 0.0085f, 0.0220f}, .mieScattering = 0.0048f, .mieAnisotropy = 0.82f, .multipleScatteringAmp = 1.85f},
-                .density = {.baseDensity = 0.0135f, .heightFalloff = 0.28f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.0060f}
-            }
-        }
-    };
+        {.ambientColor = {34, 52, 92, 255}, .sunColor = {192, 218, 255, 255}, .sunDirection = {0.48f, -0.46f, -0.74f}, .shadowColor = {8, 14, 32, 200}, .fog = {.enabled = true, .color = {20, 30, 62, 255}, .start = 16.0f, .end = 155.0f, .density = 0.0150f}, .atmosphere = {.color = {20, 30, 62, 255}, .start = 16.0f, .end = 155.0f, .enabled = true, .optics = {.rayleighLMS = {0.0045f, 0.0085f, 0.0220f}, .mieScattering = 0.0048f, .mieAnisotropy = 0.82f, .multipleScatteringAmp = 1.85f}, .density = {.baseDensity = 0.0135f, .heightFalloff = 0.28f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.0060f}}}};
     static const float kSongQuaoTimes[5] = {0.25f, 0.50f, 0.6875f, 0.7708f, 0.92f};
     Environment_SetTimeOfDayPresets(kSongQuaoToD, kSongQuaoTimes, 5);
     Environment_SetTimeOfDay(0.6875f); // 16:30 default
@@ -697,7 +782,7 @@ void InitSongQuaoMap(void)
         .highlightTint = {1.06f, 1.01f, 0.91f}, // Warm golden amber sun highlights
         .bloomThreshold = 1.28f,                // Catches water glints, cloud crests & grass SSS
         .bloomKnee = 0.42f,
-        .hueRestore = 0.65f,                    // Filmic hue restore: prevents neon lime skew under ACES
+        .hueRestore = 0.65f, // Filmic hue restore: prevents neon lime skew under ACES
     };
     if (s_skipMask & MAP_SKIP_GRADE)
         PostFX_ClearMapProfile();
@@ -715,15 +800,9 @@ void InitSongQuaoMap(void)
             .mieScattering = 0.0042f,
             .mieAnisotropy = 0.80f,
             .multipleScatteringAmp = 2.25f},
-        .density = {
-            .baseDensity = 0.0112f,
-            .heightFalloff = 0.26f,
-            .baseAltitude = -1.5f,
-            .enableSigmoidLayer = true,
-            .layerAltitude = 2.4f,
-            .layerThickness = 3.4f,
-            .layerDensity = 0.0052f}};
-    if (!Environment_IsNightMode()) Environment_SetAtmosphereProfile(&atmos);
+        .density = {.baseDensity = 0.0112f, .heightFalloff = 0.26f, .baseAltitude = -1.5f, .enableSigmoidLayer = true, .layerAltitude = 2.4f, .layerThickness = 3.4f, .layerDensity = 0.0052f}};
+    if (!Environment_IsNightMode())
+        Environment_SetAtmosphereProfile(&atmos);
     VolumetricFog_SetGodRayIntensity((s_skipMask & MAP_SKIP_GODRAYS) ? 0.0f : 0.85f);
     VolumetricFog_SetDistantCoverage(2.0f / 3.0f);
 
@@ -753,16 +832,16 @@ void InitSongQuaoMap(void)
         EnvShadow_SetMapCasterCallback(DrawSongQuaoShadowCasters, NULL);
         EnvShadow_InvalidateStaticCache();
         if (s_scaleXZ > 1.5f)
-    {
-        float sdx = camera.target.x - s_staticShadowCenter.x;
-        float sdz = camera.target.z - s_staticShadowCenter.z;
-        if (sdx * sdx + sdz * sdz > 70.0f * 70.0f)
         {
-            s_staticShadowCenter = camera.target;
-            EnvShadow_InvalidateStaticCache();
+            float sdx = camera.target.x - s_staticShadowCenter.x;
+            float sdz = camera.target.z - s_staticShadowCenter.z;
+            if (sdx * sdx + sdz * sdz > 70.0f * 70.0f)
+            {
+                s_staticShadowCenter = camera.target;
+                EnvShadow_InvalidateStaticCache();
+            }
         }
-    }
-    CaptureSongQuaoStaticShadows();
+        CaptureSongQuaoStaticShadows();
         MapManager_SetZones(s_songQuaoZones, SONG_QUAO_ZONE_COUNT);
         return;
     }
@@ -849,8 +928,7 @@ void InitSongQuaoMap(void)
         s_river.boundsCenter = (Vector3){
             s_river.boundsCenter.x * s_scaleXZ,
             s_river.boundsCenter.y * s_scaleY,
-            s_river.boundsCenter.z * s_scaleXZ
-        };
+            s_river.boundsCenter.z * s_scaleXZ};
         s_river.boundsRadius *= s_scaleXZ;
     }
 
@@ -929,8 +1007,7 @@ void InitSongQuaoMap(void)
                     .radius = fmaxf(0.018f, 0.024f * d->scale),
                     .lifetime = 999.0f,
                     .seed = seed,
-                    .materialId = mId
-                };
+                    .materialId = mId};
             }
 #ifndef __ANDROID__
             GranularSim_SeedMapBedFromGrains(bedGrains, grainCap);
@@ -966,17 +1043,17 @@ void InitSongQuaoMap(void)
         });
 
     // [VISUAL AAA & 60+ FPS FLORA]:
-    // - Bản lá thanh mảnh tự nhiên (bladeWidthScale = 0.065f ~ 2.1cm) đan kết rosettes mềm mại
+    // - Bản lá thanh mảnh tự nhiên
     s_flora = MapProp_CreateFloraSystem(
         s_grassPlacements, s_grassCount,
         s_reedPlacements, s_reedCount,
         s_flowerPlacements, s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
         (MapFloraStyle){
-            .grassRootColor = {35, 54, 20, 255},  // Deep velvety moss-jade root matching ground_splat.fs
+            .grassRootColor = {35, 54, 20, 255}, // Deep velvety moss-jade root matching ground_splat.fs
             .grassTipColor = {98, 132, 62, 255}, // Muted olive tips let reed plumes read against the meadow.
             .bladesPerClump = 6,
             .bladeSegments = 4,
-            .bladeWidthScale = 0.060f,
+            .bladeWidthScale = 0.13f,
             .lodDistance = 36.0f,
             .midLodDistance = 24.0f,
             .drawDistance = 122.0f,
@@ -1013,7 +1090,7 @@ void InitSongQuaoMap(void)
     }
     CaptureSongQuaoStaticShadows();
     MapManager_SetZones(s_songQuaoZones, SONG_QUAO_ZONE_COUNT);
-    extern void ResolveCollisionSongQuaoMap(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY);
+    extern void ResolveCollisionSongQuaoMap(Vector3 * pos, float agentRadius, float stepHeight, float *inOutGroundY);
     MapManager_RegisterCollisionHooks("SONG_QUAO", ResolveCollisionSongQuaoMap);
 
     s_fluff = MapProp_CreateFluffSystem(64, 0x6a1f29u);
@@ -1060,7 +1137,7 @@ void InitSongQuaoMap(void)
 
 void UpdateSongQuaoMap(float dt)
 {
-    if (!s_ready)
+    if (!s_ready || !isfinite(dt) || dt < 0.0f)
         return;
 
     // Direct player grass parting: forward player position into the 64x64 nature interaction field

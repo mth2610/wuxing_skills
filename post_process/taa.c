@@ -12,6 +12,7 @@ static RenderTexture2D s_history[2];
 static Shader s_taaShader;
 static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locFirstFrame = -1;
 static int s_locHistorySamples = -1;
+static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1;
 static int s_width, s_height, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
 static bool s_enabled = true, s_initialized, s_frameActive, s_historyValid;
@@ -168,6 +169,9 @@ void TAA_Init(int width, int height)
         s_locTexelSize = GetShaderLocation(s_taaShader, "u_texelSize");
         s_locFirstFrame = GetShaderLocation(s_taaShader, "u_firstFrame");
         s_locHistorySamples = GetShaderLocation(s_taaShader, "u_historySamples");
+        s_locCurrDepthTex = GetShaderLocation(s_taaShader, "u_currDepthTex");
+        s_locPrevDepthTex = GetShaderLocation(s_taaShader, "u_prevDepthTex");
+        s_locDepthValid = GetShaderLocation(s_taaShader, "u_depthValid");
     }
     if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
         s_locTexelSize < 0 || s_locFirstFrame < 0 || s_locHistorySamples < 0) {
@@ -195,6 +199,7 @@ void TAA_Shutdown(void)
     if (s_taaShader.id) UnloadShader(s_taaShader);
     s_taaShader = (Shader){0};
     s_locHistoryTex = s_locTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
+    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = -1;
     s_width = s_height = s_format = 0;
     s_initialized = s_allocationFailed = false;
     s_idleFrames = 0;
@@ -294,12 +299,23 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     float texel[2] = {1.0f/(float)s_width, 1.0f/(float)s_height};
     float first = s_historyValid ? 0.0f : 1.0f;
     float samples = (float)s_historySamples;
+    Texture2D currDepth = SceneTargets_GetCurrentDepthTexture();
+    Texture2D prevDepth = SceneTargets_GetPreviousDepthTexture();
+    bool hasDepthPair = s_historyValid &&
+                        currDepth.id != 0 && prevDepth.id != 0 &&
+                        currDepth.width == prevDepth.width && currDepth.height == prevDepth.height &&
+                        currDepth.id != dst.texture.id && prevDepth.id != dst.texture.id &&
+                        currDepth.id != hist.id && prevDepth.id != hist.id;
+    float depthValid = hasDepthPair ? 1.0f : 0.0f;
     BeginTextureMode(dst);
     BeginShaderMode(s_taaShader);
     SetShaderValueTexture(s_taaShader, s_locHistoryTex, hist);
     SetShaderValue(s_taaShader, s_locTexelSize, texel, SHADER_UNIFORM_VEC2);
     SetShaderValue(s_taaShader, s_locFirstFrame, &first, SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_taaShader, s_locHistorySamples, &samples, SHADER_UNIFORM_FLOAT);
+    if (s_locCurrDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locCurrDepthTex, hasDepthPair ? currDepth : currHdr);
+    if (s_locPrevDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locPrevDepthTex, hasDepthPair ? prevDepth : currHdr);
+    if (s_locDepthValid >= 0) SetShaderValue(s_taaShader, s_locDepthValid, &depthValid, SHADER_UNIFORM_FLOAT);
     rlDisableColorBlend();
     rlDisableDepthTest();
     rlDisableDepthMask();

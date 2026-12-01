@@ -2,6 +2,8 @@
 // 3D Far-LOD Blossoms, Front-to-Back Early-Z Batching, and Batched Shadow Casters).
 // Split from map_props_nature.inl for clean modular domain separation.
 
+#include <limits.h>
+
 static int s_flowerSpeciesOverride = -2; // -2 = uninitialized, -1 = Mixed, 0..12 = Single species
 static bool s_flowerEnvInit = false;
 static bool s_flowerRendererLegacy = false;
@@ -304,6 +306,8 @@ static Model Nature_BuildFlowerShadowModel(const MapFlowerPlacement *placements,
 {
     if (!placements || count <= 0)
         return (Model){0};
+    if (count > INT_MAX / 6)
+        return (Model){0};
     Mesh mesh = Nature_AllocMesh(count * 6);
     if (!mesh.vertices)
         return (Model){0};
@@ -406,6 +410,8 @@ static Model Nature_BuildFlowerFarModel(const MapFlowerPlacement *placements, in
         selected = 1;
 
     const int vertsPerFarFlower = texturedBloom ? 6 : 12;
+    if (selected > INT_MAX / vertsPerFarFlower)
+        return (Model){0};
     Mesh mesh = Nature_AllocMesh(selected * vertsPerFarFlower);
     if (!mesh.vertices)
         return (Model){0};
@@ -820,14 +826,16 @@ static Texture2D FlowerParametric_CreateSharedAtlas(const MapFlowerPlacement *pl
     Texture2D tex = {0};
     if (!placements || totalCount <= 0)
         return tex;
-    int rows = (totalCount + 255) / 256;
-    if (rows < 1)
-        rows = 1;
-    const size_t floatCount = (size_t)rows * 512u * 4u;
-    float *pixels = (float *)MemAlloc((unsigned int)(floatCount * sizeof(float)));
+    const int rows = 1 + (totalCount - 1) / 256;
+    const size_t rowBytes = 512u * 4u * sizeof(float);
+    if ((size_t)rows > (size_t)INT_MAX / rowBytes)
+        return tex;
+    const size_t atlasBytes = (size_t)rows * rowBytes;
+    float *pixels = (float *)MemAlloc((unsigned int)atlasBytes);
     if (!pixels)
         return tex;
-    memset(pixels, 0, floatCount * sizeof(float));
+    const size_t usedBytes = (size_t)totalCount * 8u * sizeof(float);
+    memset((unsigned char *)pixels + usedBytes, 0, atlasBytes - usedBytes);
     FlowerParametric_PackPixels(placements, totalCount, pixels, 0);
     Image instImg = {
         .data = pixels,
@@ -859,6 +867,8 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     Nature_InitFlowerEnvFlags();
     Nature_InitFlowerSpeciesOverride();
 
+    if (atlasColumns > 0 && atlasRows > 0 && atlasColumns > INT_MAX / atlasRows)
+        return field;
     const float extent0 = placements[0].bloomRadius * 1.6f;
     Vector3 boundsMin = {
         placements[0].position.x - extent0,
@@ -938,7 +948,10 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     for (int i = 0; i < count; i++)
     {
         const int variant = Nature_ResolveFlowerVariant(&placements[i]);
-        vertexCount += kStemAndFoliageVerts + Nature_FlowerBloomVertexCount(variant, field.textured);
+        const int added = kStemAndFoliageVerts + Nature_FlowerBloomVertexCount(variant, field.textured);
+        if (vertexCount > INT_MAX - added)
+            return (MapFlowerField){0};
+        vertexCount += added;
     }
 
     Mesh mesh = Nature_AllocMesh(vertexCount);
@@ -1425,6 +1438,9 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
     {
         if (fieldCount > s_batchCapacity)
         {
+            if ((size_t)fieldCount > (size_t)INT_MAX / sizeof(float) ||
+                (size_t)fieldCount > (size_t)INT_MAX / sizeof(int))
+                return;
             unsigned char *grownFlags = (unsigned char *)RL_REALLOC(s_batchFlags, (size_t)fieldCount);
             if (grownFlags)
                 s_batchFlags = grownFlags;
@@ -1661,7 +1677,7 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
                     if (lod != targetLod)
                         continue;
 
-                    const int instances = (stride > 1) ? ((field->instanceCount + stride - 1) / stride) : field->instanceCount;
+                    const int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
                     if (instances <= 0)
                         continue;
 
@@ -1886,7 +1902,7 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
                 paramBound = true;
             }
 
-            const int instances = (field->instanceCount + shadowStride - 1) / shadowStride;
+            const int instances = (1 + (field->instanceCount - 1) / shadowStride);
             if (instances <= 0)
                 continue;
             if (s_flowerBaseOffsetLoc[1] >= 0)

@@ -5,9 +5,12 @@ out vec4 finalColor;
 
 uniform sampler2D texture0;
 uniform sampler2D u_historyTex;
+uniform sampler2D u_currDepthTex;
+uniform sampler2D u_prevDepthTex;
 uniform vec2 u_texelSize;
 uniform float u_firstFrame;
 uniform float u_historySamples; // Number of consecutive resolved frames, capped at 8
+uniform float u_depthValid;     // >0.5 when curr/prev linear view-Z depth pair is valid
 
 float Peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
 bool Finite(vec3 c) { return !any(isnan(c)) && !any(isinf(c)); }
@@ -63,6 +66,7 @@ void main()
     vec3 centerComp = Compress(curr);
     vec3 center = RGBToYCoCg(centerComp);
     vec3 m1=center, m2=center*center, lo=center, hi=center;
+    vec3 crossLo=center, crossHi=center;
     float neighborhoodPeak=currPeak;
     // Both source and history have clamp-to-edge sampling. Current samples are
     // the complete 3x3 neighborhood; no added texture or render pass.
@@ -73,30 +77,66 @@ void main()
             neighborhoodPeak = max(neighborhoodPeak,Peak(sampleRGB));
             vec3 v = RGBToYCoCg(Compress(sampleRGB));
             m1+=v; m2+=v*v; lo=min(lo,v); hi=max(hi,v);
+            if (x==0 || y==0) { crossLo=min(crossLo,v); crossHi=max(crossHi,v); }
         }
     }
     vec3 mean=m1*(1.0/9.0);
     vec3 sigma=sqrt(max(m2*(1.0/9.0)-mean*mean,vec3(0.0)));
+    // Rounded AABB (average of 3x3 box and 5-tap cross) trims diagonal corners
+    // that otherwise allow diagonally swaying grass blades to escape clipping.
+    vec3 roundLo = 0.5 * (lo + crossLo);
+    vec3 roundHi = 0.5 * (hi + crossHi);
+
+    // Depth disocclusion at a stationary camera directly flags moving geometry
+    // (swaying grass/plumes, animated characters, projectiles) without motion vectors.
+    float depthReactive = 0.0;
+    if (u_depthValid > 0.5) {
+        float dCurr = texture(u_currDepthTex, fragTexCoord).r;
+        float dPrev = texture(u_prevDepthTex, fragTexCoord).r;
+        bool cValid = dCurr > 0.01 && dCurr < 220.0;
+        bool pValid = dPrev > 0.01 && dPrev < 220.0;
+        if (cValid && pValid) {
+            float relDepth = abs(dCurr - dPrev) / max(min(dCurr, dPrev), 0.5);
+            depthReactive = smoothstep(0.008, 0.035, relDepth);
+        } else if (cValid != pValid) {
+            depthReactive = 1.0;
+        }
+    }
+
     // React to both arrival AND departure of emissive color AND LDR/mid-range
-    // moving objects/VFX (kiếm khí, trails, smoke, fire, actors) without motion vectors.
+    // moving objects/VFX/foliage (kiếm khí, trails, smoke, fire, actors, swaying grass).
     vec3 histYCoCg = RGBToYCoCg(Compress(hist));
     vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.015));
-    float ldrReactive = smoothstep(2.0, 4.5, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    float ldrReactive = smoothstep(1.75, 3.75, max(normDelta.x, max(normDelta.y, normDelta.z)));
     float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
                         smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
-    float reactive = max(hdrReactive, ldrReactive * 0.85);
-    float gamma=mix(1.25,0.80,reactive);
-    // Intersect variance box and actual neighborhood bounds; always include
+    // High-variance foliage guard: in dense meadows sigma is wide so normDelta
+    // stays small even when thin blades sway across pixels. Track direct
+    // luma/chroma temporal divergence so swaying blades flush stale history.
+    float lumaDiff = abs(center.x - histYCoCg.x) / max(max(center.x, histYCoCg.x), 0.06);
+    float chromaDiff = length(center.yz - histYCoCg.yz) / max(max(center.x, histYCoCg.x), 0.08);
+    float temporalDelta = max(lumaDiff, chromaDiff * 1.25);
+    float foliageReactive = smoothstep(0.18, 0.48, temporalDelta) *
+                            smoothstep(0.030, 0.095, sigma.x);
+    float reactive = max(max(hdrReactive, depthReactive), max(ldrReactive * 0.80, foliageReactive * 0.42));
+    float gamma=mix(1.10,0.75,reactive);
+    // Intersect variance box and rounded neighborhood bounds; always include
     // the current sample, so thin HDR features cannot be erased by clipping.
-    vec3 low=min(center,max(lo,mean-gamma*sigma));
-    vec3 high=max(center,min(hi,mean+gamma*sigma));
+    vec3 low=min(center,max(roundLo,mean-gamma*sigma));
+    vec3 high=max(center,min(roundHi,mean+gamma*sigma));
     vec3 clipped=ClipHistory(center,histYCoCg,low,high);
+    // Clip-driven reactivity: cap at 0.42 so clipped foliage flushes ghost trails
+    // in ~4 frames without exposing raw +-0.5px Halton subpixel jitter.
+    float histDist = length(histYCoCg - center);
+    float clipDist = length(histYCoCg - clipped);
+    float clipFrac = (histDist > 1e-4) ? clamp(clipDist / histDist, 0.0, 1.0) : 0.0;
+    float reactiveFinal = max(reactive, smoothstep(0.15, 0.65, clipFrac) * 0.42);
     float age=clamp(u_historySamples,1.0,8.0);
     // Arrival is weighted more strongly than departure: tone-space blending
     // otherwise attenuates a newly appearing very bright HDR pixel.
     float arrival = smoothstep(0.10,0.65,(currPeak-histPeak)/max(0.25,currPeak));
     float reactiveWeight = mix(0.90,0.98,arrival);
-    float currentWeight=max(1.0/(age+1.0),mix(0.11,reactiveWeight,reactive));
+    float currentWeight=max(1.0/(age+1.0),mix(0.11,reactiveWeight,reactiveFinal));
     vec3 clippedRgb = max(YCoCgToRGB(clipped), vec3(0.0));
     vec3 resolved=Decompress(mix(clippedRgb,centerComp,currentWeight));
     // Numerical guard near the compression asymptote; no amplification beyond

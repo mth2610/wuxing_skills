@@ -1,5 +1,8 @@
 // Ground plane — splatmap blend of grass/path textures (maps/toolkit/shaders/ground_splat.fs).
 // #include'd once from map_props.c — not a standalone translation unit.
+#include <limits.h>
+#include <float.h>
+#include <stdint.h>
 
 // Biến toàn cục (static) để lưu trữ Shader và vị trí các biến (Uniform Locations)
 // Giúp tối ưu hiệu năng, tránh việc phải tìm location mỗi frame.
@@ -191,7 +194,10 @@ static inline void GroundLookup_Tri(const MapGroundLookup *g, int t,
 static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
 {
     GroundLookup_Free(g);
-    if (g == NULL || mesh == NULL || mesh->vertices == NULL || mesh->triangleCount < 1)
+    if (g == NULL || mesh == NULL || mesh->vertices == NULL || mesh->triangleCount < 1 ||
+        mesh->triangleCount > INT_MAX / 3 || mesh->vertexCount < 1 ||
+        mesh->vertexCount > INT_MAX / 3 ||
+        (!mesh->indices && mesh->triangleCount > mesh->vertexCount / 3))
         return false;
 
     g->verts = mesh->vertices;
@@ -202,6 +208,9 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     const float *restrict verts = g->verts;
     const unsigned short *restrict indices = g->indices;
     const int triCount = g->triCount;
+    if (indices)
+        for (int i = 0; i < triCount * 3; ++i)
+            if (indices[i] >= mesh->vertexCount) return false;
 
     float minX = FLT_MAX, maxX = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
     bool haveValid = false;
@@ -238,6 +247,7 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     // Pad upper span slightly so points lying exactly on maxX / maxZ map into cell (n - 1)
     spanX *= 1.00001f;
     spanZ *= 1.00001f;
+    if (!isfinite(spanX) || !isfinite(spanZ)) return false;
 
     int n = (int)sqrtf((float)triCount * 0.5f);
     if (n < 4)
@@ -261,6 +271,7 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
     const int maxCellX = g->nx - 1;
     const int maxCellZ = g->nz - 1;
 
+    unsigned int totalRefs = 0;
     for (int pass = 0; pass < 2; pass++)
     {
         for (int t = 0; t < triCount; t++)
@@ -287,6 +298,13 @@ static bool GroundLookup_Build(MapGroundLookup *g, const Mesh *mesh)
                 z0 = 0;
             if (z1 > maxCellZ)
                 z1 = maxCellZ;
+            if (pass == 0)
+            {
+                unsigned int add = (unsigned int)((x1-x0+1)*(z1-z0+1));
+                if (add > (unsigned int)(INT_MAX / (int)sizeof(int)) - totalRefs)
+                { GroundLookup_Free(g); return false; }
+                totalRefs += add;
+            }
             for (int z = z0; z <= z1; z++)
             {
                 const int rowOffset = z * n;
@@ -346,8 +364,8 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
         const float invD = 1.0f / g->hfDepth;
         const float u = lx * invW * wm1;
         const float v = lz * invD * hm1;
-        int ix = (int)u;
-        int iz = (int)v;
+        int ix = u >= wm1 ? g->hfW - 2 : (int)u;
+        int iz = v >= hm1 ? g->hfH - 2 : (int)v;
         if (ix >= g->hfW - 1)
             ix = g->hfW - 2;
         if (iz >= g->hfH - 1)
@@ -360,16 +378,18 @@ static bool GroundLookup_Sample(const MapGroundLookup *g, float lx, float lz,
         const float tz = v - (float)iz;
         const float scaleY = g->hfTotalHeight * (1.0f / 65535.0f);
         const int w = g->hfW;
-        const int row0 = iz * w + ix;
-        const int row1 = row0 + w;
+        const size_t row0 = (size_t)iz * (size_t)w + (size_t)ix;
+        const size_t row1 = row0 + (size_t)w;
         const float h00 = (float)g->hfHeights[row0] * scaleY;
-        const float h10 = (float)g->hfHeights[row0 + 1] * scaleY;
-        const float h01 = (float)g->hfHeights[row1] * scaleY;
         const float h11 = (float)g->hfHeights[row1 + 1] * scaleY;
+        // Height-only queries need only the three corners of the chosen triangle.
+        const bool upper = tx >= tz;
+        const float h10 = (upper || outNormal) ? (float)g->hfHeights[row0 + 1] * scaleY : 0.0f;
+        const float h01 = (!upper || outNormal) ? (float)g->hfHeights[row1] * scaleY : 0.0f;
 
         // Matches the rendered quad triangulation in Ground_CreateHeightfieldTiledFromImage:
         // diagonal runs (0,0)->(1,1): tri (a,d,c) for tx >= tz, tri (a,b,d) for tx < tz.
-        const float y = (tx >= tz)
+        const float y = upper
                             ? (h00 + tx * (h10 - h00) + tz * (h11 - h10))
                             : (h00 + tx * (h11 - h01) + tz * (h01 - h00));
         if (outY)
@@ -968,7 +988,11 @@ static MapGroundSurface Ground_CreateHeightfieldTiledFromImage(Image image, floa
                                                                const char *splatMapPath, const char *grassTexPath,
                                                                const char *pathTexPath)
 {
-    if (!image.data || image.width < 2 || image.height < 2)
+    if (!image.data || image.width < 2 || image.height < 2 ||
+        !isfinite(width) || !isfinite(depth) || !isfinite(totalHeight) || !isfinite(cliffDepth) ||
+        width <= 1e-6f || depth <= 1e-6f || totalHeight < 0.0f ||
+        (size_t)image.width > (size_t)INT_MAX / (size_t)image.height ||
+        image.width > INT_MAX / MAP_GROUND_CHUNK_GRID || image.height > INT_MAX / MAP_GROUND_CHUNK_GRID)
     {
         if (image.data)
             UnloadImage(image);
@@ -1079,7 +1103,8 @@ static MapGroundSurface Ground_CreateHeightfieldTiledFromImage(Image image, floa
                 MemFree(cm.normals);
                 MemFree(cm.texcoords);
                 MemFree(cm.indices);
-                continue;
+                MapProp_UnloadGround(&ground);
+                return (MapGroundSurface){0};
             }
 
             for (int lz = 0; lz < tw_h; lz++)
@@ -1382,7 +1407,7 @@ MapGroundSurface MapProp_CreateGroundHeightmap(const char *heightmapPath, float 
 
 float MapProp_SampleGroundHeight(const MapGroundSurface *ground, Vector3 worldCenter, float x, float z)
 {
-    if (!ground || !ground->ready || ground->model.meshCount < 1)
+    if (!ground || !ground->ready || ground->model.meshCount < 1 || !isfinite(x) || !isfinite(z))
         return worldCenter.y;
 
     const Vector3 pos = {
@@ -1413,7 +1438,7 @@ bool MapProp_SampleGroundSurface(const MapGroundSurface *ground, Vector3 worldCe
         *outPosition = (Vector3){x, worldCenter.y, z};
     if (outNormal)
         *outNormal = (Vector3){0.0f, 1.0f, 0.0f};
-    if (!ground || !ground->ready || ground->model.meshCount < 1)
+    if (!ground || !ground->ready || ground->model.meshCount < 1 || !isfinite(x) || !isfinite(z))
         return false;
 
     const Vector3 pos = {

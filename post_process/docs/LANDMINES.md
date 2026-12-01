@@ -184,6 +184,12 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 - **Cause:** The temporal resolve reprojected the entire frame using the regional soft-particle depth snapshot. Texels outside the requested rectangle could contain older depth, and the shader retained substantial history weight during movement.
 - **Rule:** Select AA before setting the scene projection. Use spatial AA with zero projection jitter during camera motion. Invalidate history on pose changes and resume same-pixel HDR accumulation after the camera settles (`taa.c`).
 
+### Stationary-camera TAA ghosts swaying grass and animated foliage
+
+- **Symptom:** On dense meadows (`song_quao`), swaying grass blades and pampas plumes smear into multi-frame ghost trails whenever wind blows or grass springs back after player movement.
+- **Cause:** `taa.fs` had no motion vectors and only triggered `ldrReactive` via `abs(hist - mean) / sigma`. In high-contrast foliage `sigma` is wide, so moving blades stayed below the reactivity threshold and blended 89% stale history (`currentWeight = 0.11`) inside a wide 3×3 box.
+- **Rule:** In `taa.c` / `taa.fs`, bind the 2-slot linear depth ping-pong (`SceneTargets_GetCurrentDepthTexture` / `SceneTargets_GetPreviousDepthTexture`) for stationary-camera depth disocclusion rejection, use rounded cross+box neighborhood bounds, and drive reactivity from both history clip fraction (`clipFrac`) and high-variance temporal luma/chroma divergence.
+
 ### Bloom extraction decoupled from auto-exposure & pure additive bloom on snow
 
 - **Symptom:** On bright snow maps (`mau_son`), diffuse snow self-blooms into a milky veil while colored VFX halos turn faint/white.
@@ -195,3 +201,4 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
 | 2026-11-26 | Codex | Temporal AA during camera movement | scene_targets.c, taa.c, shaders/taa.fs | Ground-truth |
+| 2026-12-01 | Antigravity | Stationary-camera TAA foliage ghosting | post_process/taa.c, post_process/shaders/taa.fs | Ground-truth |

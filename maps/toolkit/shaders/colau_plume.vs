@@ -30,6 +30,8 @@ uniform int u_lodStride;
 
 out vec3 v_color;
 out vec2 v_strandUV;
+out float v_plumeFade;
+flat out float v_isStrand;
 out float v_distToCam;
 out vec3 v_worldPos;
 out vec3 v_normal;
@@ -59,7 +61,8 @@ void main()
     float cYaw = cos(yaw);
     float sYaw = sin(yaw);
 
-    int packedColor = int(floor(tex1.w + 0.5));
+    // Packed RGB24 is an exact integer in float32; adding 0.5 corrupts high codes.
+    int packedColor = int(max(tex1.w, 0.0));
     vec3 instanceTint = vec3(
         float((packedColor >> 16) & 255) * (1.0 / 255.0),
         float((packedColor >> 8) & 255) * (1.0 / 255.0),
@@ -79,8 +82,9 @@ void main()
     pModel.y *= (stemH / 1.65);
 
     vec3 localPos = RotY(pModel, cYaw, sYaw);
-    vec3 T = normalize(RotY(vertexTangent.xyz, cYaw, sYaw));
-    vec3 N = normalize(RotY(vertexNormal, cYaw, sYaw));
+    float yScale = stemH / 1.65;
+    vec3 T = normalize(RotY(vertexTangent.xyz * vec3(1.0, yScale, 1.0), cYaw, sYaw));
+    vec3 N = normalize(RotY(vertexNormal * vec3(1.0, 1.0 / yScale, 1.0), cYaw, sYaw));
 
     vec3 rootWorld = rootLocal + u_worldOffset;
     vec3 worldPos = rootWorld + localPos;
@@ -107,10 +111,12 @@ void main()
     }
 
     float bendSq = dot(windBend, windBend);
-    float bendMag = (bendSq > 1e-10) ? sqrt(bendSq) : 0.0;
-    if (bendMag > maxAllowedBend) {
-        windBend *= (maxAllowedBend / bendMag);
+    float bendMag = 0.0;
+    if (bendSq > maxAllowedBend * maxAllowedBend) {
+        windBend *= maxAllowedBend * inversesqrt(bendSq);
         bendMag = maxAllowedBend;
+    } else if (bendSq > 1e-10) {
+        bendMag = sqrt(bendSq);
     }
 
     // Stem bend (quadratic with height)
@@ -132,13 +138,17 @@ void main()
     vec3 toCam = u_viewPos - worldPos;
     float distSq = max(dot(toCam, toCam), 1e-6);
     float invDist = inversesqrt(distSq);
-    float distToCam = distSq * invDist;
     vec3 V = toCam * invDist;
 
     if (isStrand > 0.5) {
         vec3 sd = cross(T, V);
         float sdLenSq = dot(sd, sd);
-        sd = (sdLenSq > 1e-6) ? (sd * inversesqrt(sdLenSq)) : vec3(0.0, 1.0, 0.0);
+        if (sdLenSq <= 1e-6) {
+            vec3 ref = abs(T.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            sd = cross(T, ref);
+            sdLenSq = dot(sd, sd);
+        }
+        sd *= inversesqrt(max(sdLenSq, 1e-8));
         float strandWidth = 0.015 * sc;
         vec3 expand = sd * (v * strandWidth) * (0.65 + 0.75 * rd) * pow(max(0.0, 1.0 - u * 0.94), 0.68);
         worldPos += expand;
@@ -169,8 +179,11 @@ void main()
         vec3 halfSum = L + V;
         vec3 H = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8));
         float th = dot(T, H);
-        float specSin = sqrt(max(1.0 - th * th, 0.0));
-        float spec = pow(specSin, 32.0);
+        float specBase = max(1.0 - th * th, 0.0);
+        float spec2 = specBase * specBase;
+        float spec4 = spec2 * spec2;
+        float spec8 = spec4 * spec4;
+        float spec = spec8 * spec8;
 
         // Albedo: stem core -> plume tint -> light silver/amber tips
         vec3 stemCore = vec3(0.38, 0.32, 0.20);
@@ -192,14 +205,18 @@ void main()
         alFactor = 1.0;
     }
 
-    alFactor *= 1.0 - smoothstep(64.0, 84.0, distToCam);
+    vec3 shadowDelta = worldPos - u_viewPos;
+    float shadowDistSq = dot(shadowDelta, shadowDelta);
+    float distToCam = sqrt(shadowDistSq);
+    v_plumeFade = alFactor * (1.0 - smoothstep(64.0, 84.0, distToCam));
+    v_isStrand = isStrand;
     v_color = litColor;
-    v_strandUV = vec2(v, alFactor);
+    v_strandUV = vec2(v, u);
     v_distToCam = distToCam;
     v_worldPos = worldPos;
     v_normal = N;
 
-    if (distSq <= 36.5 * 36.5) {
+    if (shadowDistSq <= 41.0 * 41.0) {
         vec4 world4 = vec4(worldPos, 1.0);
         v_lightSpace = u_lightVP * world4;
         v_staticLightSpace = u_staticLightVP * world4;

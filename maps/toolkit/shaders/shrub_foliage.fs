@@ -28,15 +28,15 @@ void main()
     float scorch = v_shrubParams.z;
     float frost = v_shrubParams.w;
 
-    // Flip back-faces before the single inversesqrt so vertical underside blades stay unit-length
+    // Woody surfaces use a true back-face flip; only foliage gets the
+    // upward-facing artistic lift used for thin leaves.
     vec3 rawN = gl_FrontFacing
         ? fragNormal
-        : vec3(-fragNormal.x, max(abs(fragNormal.y), 0.20), -fragNormal.z);
+        : mix(-fragNormal, vec3(-fragNormal.x, max(abs(fragNormal.y), 0.20), -fragNormal.z), foliageMask);
     vec3 N = rawN * inversesqrt(max(dot(rawN, rawN), 1e-8));
 
     vec3 toCam = u_viewPos - fragPosition;
     float distSq = max(dot(toCam, toCam), 1e-6);
-    vec3 V = toCam * inversesqrt(distSq);
     vec3 L = u_lightDir * inversesqrt(max(dot(u_lightDir, u_lightDir), 1e-8));
 
     // Physiological dryness, scorch, and alpine frost modulation
@@ -75,6 +75,7 @@ void main()
     // Waxy cuticle Fresnel sheen & backlit Mie SSS (skipped on woody stems and shadowed/charred parts)
     vec3 foliageAcc = vec3(0.0);
     if (foliageMask > 0.01) {
+        vec3 V = toCam * inversesqrt(distSq);
         float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
         float om2 = oneMinusNV * oneMinusNV;
         float sageSheen = (om2 * om2) * mix(0.14, 0.32, dryness) * foliageMask * (1.0 - scorch * 0.8);

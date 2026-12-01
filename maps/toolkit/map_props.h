@@ -527,19 +527,23 @@ void MapProp_ClearNatureInteraction(void);
 void MapProp_SetGrassState(MapGrassState state, float emberIntensity);
 void MapProp_SetGrassCondition(MapGrassCondition condition);
 MapGrassCondition MapProp_GetGrassCondition(void);
+void MapProp_ClearGrassBurnZones(void);
+void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStrength);
+
+// Surface state zones: restore declarations required by the newer nature module.
+// Verify these numeric values against the original engine/recipe enum before use.
 typedef enum
 {
     MAP_SURFACE_SCORCH = 0,
-    MAP_SURFACE_FROST  = 1,
-    MAP_SURFACE_WET    = 2
+    MAP_SURFACE_FROST = 1,
+    MAP_SURFACE_WET = 2
 } MapSurfaceStateKind;
 
-void MapProp_ClearGrassBurnZones(void);
-void MapProp_AddGrassBurnZone(Vector3 position, float radius, float scorchStrength);
 void MapProp_AddSurfaceStateZone(Vector3 position, float radius,
                                  MapSurfaceStateKind kind, float strength,
                                  float durationSec);
 void MapProp_UpdateSurfaceStateZones(float dt);
+
 
 typedef struct
 {
@@ -905,6 +909,13 @@ void MapFlora_GenerateOpenWorldFlowerClusters(
     bool (*isExcluded)(float x, float z, void *ctx),
     void *ctx,
     unsigned int seed);
+
+// Optional scoped index for init-time flower influence queries. Cluster centers,
+// radii, pointer and count must remain unchanged until End. Single-threaded.
+// False means the original linear evaluation remains available.
+bool MapFlora_BeginFlowerInfluenceIndex(const MapFloraFlowerCluster *clusters,
+                                       int count, Vector4 rect);
+void MapFlora_EndFlowerInfluenceIndex(void);
 
 float MapFlora_EvaluateFlowerUnderstorey(
     float x, float z,

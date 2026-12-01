@@ -173,7 +173,9 @@ void main()
         // Xấp xỉ hữu tỉ cho exp(-s * s * 26.0)
         float s26 = s * s * 26.0;
         float centerRib = (1.0 / (1.0 + s26 + 0.48 * s26 * s26)) * (1.0 - t * 0.55);
-        float sideVeins = (distSq < 256.0) ? (sin(s * 26.0 - t * 14.0) * 0.5 + 0.5) : 0.5;
+        float veinDetail = 1.0 - smoothstep(144.0, 256.0, distSq);
+        float veinPhase = s * 26.0 - t * 14.0;
+        float sideVeins = (veinDetail > 0.0) ? (0.5 + sin(veinPhase) * 0.5 * veinDetail) : 0.5;
         float veinMask = mix(centerRib, sideVeins * (1.0 - s * 0.40), 0.38) * (1.0 - t * 0.30);
         membraneThickness = clamp(0.16 + veinMask * 0.56 + (1.0 - t) * 0.32, 0.10, 1.0);
         float veinContrast = (u_sssParams.w > 0.01) ? u_sssParams.w : 0.92;
@@ -182,8 +184,8 @@ void main()
         albedo *= mix(0.84, 1.06, 1.0 - veinMask * 0.38 * veinContrast) * throatCup * (1.0 + edgeRoll * 0.08);
 
         // Petal vein micro-normal relief for silky specular catchlights & cupped petal curvature
-        if (part == 2 && distSq < 256.0) {
-            float veinSlope = cos(s * 26.0 - t * 14.0) * sign(v_uv.x - 0.5) * (1.0 - s * 0.40) * 0.16;
+        if (part == 2 && veinDetail > 0.0) {
+            float veinSlope = cos(veinPhase) * sign(v_uv.x - 0.5) * (1.0 - s * 0.40) * (0.16 * veinDetail);
             vec3 sideVec = cross(vec3(0.0, 1.0, 0.0), N);
             float svLenSq = dot(sideVec, sideVec);
             if (svLenSq > 1e-6) {

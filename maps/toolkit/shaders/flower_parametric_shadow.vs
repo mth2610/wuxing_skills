@@ -50,7 +50,8 @@ void main()
         : ((rawSpecies <= 12) ? rawSpecies : (rawSpecies & 7));
 
     float stemH = max(tex1.x, 0.16);
-    float petalR = clamp(tex1.y * 0.92, 0.042, stemH * 0.16);
+    float maxPetalR = stemH * 0.16;
+    float petalR = clamp(tex1.y * 0.92, min(0.042, maxPetalR), maxPetalR);
     float yaw = tex1.z;
     float cosYaw = cos(yaw);
     float sinYaw = sin(yaw);
@@ -81,10 +82,12 @@ void main()
     }
 
     float rawBendSq = dot(windBend, windBend);
-    float bendMag = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
-    if (bendMag > maxAllowedBend) {
-        windBend *= maxAllowedBend / bendMag;
+    float bendMag = 0.0;
+    if (rawBendSq > maxAllowedBend * maxAllowedBend) {
+        windBend *= maxAllowedBend * inversesqrt(rawBendSq);
         bendMag = maxAllowedBend;
+    } else if (rawBendSq > 1e-10) {
+        bendMag = sqrt(rawBendSq);
     }
 
     float archCurve = (sp == 5) ? 0.34 : 0.14;

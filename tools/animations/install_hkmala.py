@@ -64,48 +64,109 @@ def _rot_from_a_to_b(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.eye(3, dtype=np.float64) + K + (K @ K) * (1.0 / (1.0 + c))
 
 
+def _ground_hips_per_frame(hips: np.ndarray, rots: np.ndarray) -> np.ndarray:
+    """Compute exact per-frame Hips Y so neither ankles (<0.08m) nor toes (<0.025m) penetrate the floor."""
+    n = len(hips)
+    hips_y = np.zeros(n, dtype=np.float64)
+    zero_h = np.zeros(3, dtype=np.float64)
+    for f in range(n):
+        wP, _ = fk_from_channels(zero_h, rots[:, f])
+        # Required Hips Y so L/R ankles >= 0.080m and L/R toes >= 0.025m
+        req_y = max(
+            ANKLE_GROUND_Y - float(wP[16, 1]),
+            ANKLE_GROUND_Y - float(wP[19, 1]),
+            0.025 - float(wP[50, 1]),
+            0.025 - float(wP[51, 1]),
+        )
+        hips_y[f] = req_y
+    if n >= 5:
+        kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float64)
+        padded = np.pad(hips_y, 2, mode="edge")
+        hips_y = np.convolve(padded, kernel, mode="valid")
+    out = hips.copy()
+    out[:, 0] = 0.0
+    out[:, 1] = hips_y
+    out[:, 2] = 0.0
+    return out
+
+
+def _level_planted_ankles(hips: np.ndarray, rots: np.ndarray) -> np.ndarray:
+    """Fix noisy DirtyMoCap ankle roll/pitch when a foot is planted on the floor (keep yaw & airborne kicks intact)."""
+    from tools.animations.rig_core import build_foot_frame, quat_slerp
+
+    n = len(hips)
+    out = rots.copy()
+    for f in range(n):
+        wP, wR = fk_from_channels(hips[f], out[:, f])
+        lowest_y = min(float(wP[16, 1]), float(wP[19, 1]))
+        for foot_bi, leg_bi, toe_bi in ((16, 15, 50), (19, 18, 51)):
+            foot_h = float(wP[foot_bi, 1]) - lowest_y
+            # Smooth weight: 1.0 when planted on ground, 0.0 when lifted > 0.10m
+            w_plant = float(np.clip(1.0 - foot_h / 0.10, 0.0, 1.0))
+            if w_plant < 0.05:
+                continue
+            # Extract current horizontal foot yaw from Ankle -> Toe vector
+            ft_vec = wP[toe_bi] - wP[foot_bi]
+            horiz_len = math.hypot(float(ft_vec[0]), float(ft_vec[2]))
+            if horiz_len < 1e-4:
+                continue
+            foot_yaw_deg = math.degrees(math.atan2(float(ft_vec[0]), float(ft_vec[2])))
+            R_flat_world = build_foot_frame(foot_yaw_deg, pitch_deg=0.0, roll_deg=0.0)
+            q_flat_loc = mat_to_quat(wR[leg_bi].T @ R_flat_world)
+            # Blend 75% toward flat-on-floor when planted (keeps subtle organic ankle flex without crooked roll!)
+            q_new = quat_slerp(out[foot_bi, f], q_flat_loc, 0.75 * w_plant)
+            if f > 0 and np.dot(q_new, out[foot_bi, f - 1]) < 0.0:
+                q_new = -q_new
+            out[foot_bi, f] = q_new
+    return out
+
+
 def _ensure_upright_and_grounded(hips: np.ndarray, rots: np.ndarray) -> tuple[np.ndarray, np.ndarray, bool]:
-    """Detect if clip is lying down in ANY horizontal direction (X/Z) and stand it upright (+Y)."""
-    wP0, _ = fk_from_channels(hips[0], rots[:, 0])
-    spine_vec = wP0[5] - wP0[0]  # Hips -> Head
-    spine_len = float(np.linalg.norm(spine_vec))
-    u_spine = spine_vec / max(spine_len, 1e-8)
+    """Align the clip-wide mean gravity up-axis to +Y (zero tilt), level planted ankles, and ground feet cleanly."""
+    n = rots.shape[1]
+    step = max(1, n // 40)
+    up_vecs = []
+    for f in range(0, n, step):
+        wP, _ = fk_from_channels(hips[f], rots[:, f])
+        mid_ankle = 0.5 * (wP[16] + wP[19])
+        v_body = wP[5] - mid_ankle  # MidAnkle -> Head (true full-body vertical axis!)
+        ln = float(np.linalg.norm(v_body))
+        if ln > 0.3:
+            up_vecs.append(v_body / ln)
+
     fixed = False
+    if up_vecs:
+        mean_up = np.mean(up_vecs, axis=0)
+        mean_up = mean_up / max(float(np.linalg.norm(mean_up)), 1e-8)
+        tilt_deg = math.degrees(math.acos(float(np.clip(mean_up[1], -1.0, 1.0))))
+        if tilt_deg > 2.0:
+            fixed = True
+            R_upright = _rot_from_a_to_b(mean_up, np.array([0.0, 1.0, 0.0], dtype=np.float64))
+            for f in range(n):
+                R_new = R_upright @ quat_to_mat(rots[0, f])
+                q_new = mat_to_quat(R_new)
+                if f > 0 and np.dot(q_new, rots[0, f - 1]) < 0.0:
+                    q_new = -q_new
+                rots[0, f] = q_new
 
-    if u_spine[1] < 0.55:
-        fixed = True
-        R_upright = _rot_from_a_to_b(u_spine, np.array([0.0, 1.0, 0.0], dtype=np.float64))
+            # Re-align frame 0 facing yaw to +Z
+            fwd0 = quat_to_mat(rots[0, 0]) @ np.array([0.0, 0.0, 1.0])
+            yaw0_deg = math.degrees(math.atan2(fwd0[0], fwd0[2]))
+            R_align = rot_y(-yaw0_deg)
+            for f in range(n):
+                R_new = R_align @ quat_to_mat(rots[0, f])
+                q_new = mat_to_quat(R_new)
+                if f > 0 and np.dot(q_new, rots[0, f - 1]) < 0.0:
+                    q_new = -q_new
+                rots[0, f] = q_new
 
-        for f in range(rots.shape[1]):
-            R_new = R_upright @ quat_to_mat(rots[0, f])
-            q_new = mat_to_quat(R_new)
-            if f > 0 and np.dot(q_new, rots[0, f - 1]) < 0.0:
-                q_new = -q_new
-            rots[0, f] = q_new
-
-        hips = (R_upright @ hips.T).T
-        hips[:, 0] = 0.0
-        hips[:, 2] = 0.0
-
-        # Re-align frame 0 facing yaw to +Z
-        fwd0 = quat_to_mat(rots[0, 0]) @ np.array([0.0, 0.0, 1.0])
-        yaw0_deg = math.degrees(math.atan2(fwd0[0], fwd0[2]))
-        R_align = rot_y(-yaw0_deg)
-        for f in range(rots.shape[1]):
-            R_new = R_align @ quat_to_mat(rots[0, f])
-            q_new = mat_to_quat(R_new)
-            if f > 0 and np.dot(q_new, rots[0, f - 1]) < 0.0:
-                q_new = -q_new
-            rots[0, f] = q_new
-
-        # Re-ground lowest ankle to ANKLE_GROUND_Y (0.08m)
-        min_ys = []
-        for f in range(len(hips)):
-            wP, _ = fk_from_channels(hips[f], rots[:, f])
-            min_ys.append(min(wP[16, 1], wP[19, 1]))
-        hips[:, 1] += ANKLE_GROUND_Y - float(np.min(min_ys))
-
-    return hips, rots, fixed
+    # 1. Ground first so planted feet are identified accurately
+    hips = _ground_hips_per_frame(hips, rots)
+    # 2. Level crooked/noisy ankles on planted feet
+    rots = _level_planted_ankles(hips, rots)
+    # 3. Re-ground cleanly after ankle leveling
+    hips = _ground_hips_per_frame(hips, rots)
+    return hips, rots, True
 
 
 def main() -> int:

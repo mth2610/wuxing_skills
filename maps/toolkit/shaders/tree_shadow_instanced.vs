@@ -33,7 +33,8 @@ void main()
     float scaleXZ = t1.x;
     float scaleY = t1.y;
 
-    int packedState = int(floor(t1.z + 0.5));
+    // Atlas stores an exact integer in float32. Do not add 0.5 (rounding at 2^23).
+    int packedState = int(max(t1.z, 0.0));
     float phase   = float(packedState & 255) * (1.0 / 255.0);
     float instDry = float((packedState >> 8) & 255) * (1.0 / 255.0);
     float instSco = float((packedState >> 16) & 15) * (1.0 / 15.0);

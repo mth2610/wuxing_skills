@@ -78,20 +78,32 @@ void main()
     vec3 dPdx = dFdx(fragPosition);
     vec3 dPdy = dFdy(fragPosition);
 
-    // Complementary screen-door Bayer LOD cross-fade (zero holes & zero double overdraw across LOD bands)
+    // Complementary Bayer masks for coincident surfaces; actual LOD silhouettes
+    // can still differ. Delay discard until after the uniform derivative calls.
+    bool lodRejected = false;
     if (v_lodVis < 0.995) {
         float bayer = Tree_Bayer4x4(gl_FragCoord.xy);
         if (v_lodVis < 0.0) {
             float vis = -v_lodVis;
-            if (vis <= 0.005 || (1.0 - vis) >= bayer)
-                discard;
+            lodRejected = vis <= 0.005 || (1.0 - vis) >= bayer;
         } else {
-            if (v_lodVis <= 0.005 || v_lodVis < bayer)
-                discard;
+            lodRejected = v_lodVis <= 0.005 || v_lodVis < bayer;
         }
     }
 
+    // textureGrad is legal in divergent flow; dFdx/dFdy are not. Reject
+    // crossfade pixels before the texture fetch, but keep their lanes alive
+    // until the luma derivatives have been evaluated after reconvergence.
+    // Luma gradients are only used on fully visible foliage (no Bayer mask).
     bool isFoliage = (fragTexCoord.x >= 0.0);
+    vec4 tex = vec4(1.0);
+    if (isFoliage && !lodRejected)
+        tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
+    float texLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+    vec2 lumaGrad = vec2(dFdx(texLuma), dFdy(texLuma));
+    if (lodRejected)
+        discard;
+
     float canopyMask = isFoliage ? 1.0 : 0.0;
     vec3 albedo = fragColor.rgb;
     float dryness = v_treeState.x;
@@ -102,20 +114,10 @@ void main()
 
     vec3 toCam = u_viewPos - fragPosition;
     float distSq = max(dot(toCam, toCam), 1e-6);
-    vec3 V = toCam * inversesqrt(distSq);
 
     vec3 emberGlow = vec3(0.0);
-    vec2 lumaGrad = vec2(0.0);
 
     if (isFoliage) {
-        vec4 tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
-
-        // Compute leaf-vein luma derivatives BEFORE alpha discard (on 5-pass dilated RGB, outside Bayer band)
-        // so killed lanes under Vulkan/SPIR-V never corrupt neighbor gradients or create edge halos.
-        if (v_lodVis >= 0.995 && distSq < 900.0) {
-            float texLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-            lumaGrad = vec2(dFdx(texLuma), dFdy(texLuma));
-        }
 
         // Distance-compensated cutoff preserves thin bamboo/pine/blossom silhouettes across mipmaps
         float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
@@ -229,7 +231,7 @@ void main()
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
     float cloudVis = 0.92;
-    if (distSq < 1600.0) {
+    if (shadow > 0.0 && distSq < 1600.0) {
         cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 900.0) * (1.0 / 700.0), 0.0, 1.0));
     }
     float directVis = shadow * cloudVis;
@@ -242,6 +244,7 @@ void main()
     vec3 sparkle = vec3(0.0);
 
     if (directVis > 0.005) {
+        vec3 V = toCam * inversesqrt(distSq);
         float backDot = max(dot(V, -L), 0.0);
         float backLit = backDot * backDot * backDot;
         float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);

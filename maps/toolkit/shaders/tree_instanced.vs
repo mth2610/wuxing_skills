@@ -111,7 +111,8 @@ void main()
     float scaleXZ = t1.x;
     float scaleY = t1.y;
 
-    int packedState = int(floor(t1.z + 0.5));
+    // Atlas stores an exact integer in float32. Do not add 0.5 (rounding at 2^23).
+    int packedState = int(max(t1.z, 0.0));
     float phase   = float(packedState & 255) * (1.0 / 255.0);
     float instDry = float((packedState >> 8) & 255) * (1.0 / 255.0);
     float instSco = float((packedState >> 16) & 15) * (1.0 / 15.0);
@@ -173,8 +174,8 @@ void main()
     }
 
     // 3-stage phase-coupled wind sway driven by live Wind_GetMacro + local impacts
-    float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
     if (compliance > 0.001) {
+        float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
         float stiffScale = 1.0 - 0.50 * dryness;
         vec2 macroBend = NatureVegetationWindBend(instPos, vec2(phase, hNorm), u_time, u_windStrength, 0.90);
         vec2 impactBend = NatureDominantWindImpact(world);
@@ -200,7 +201,8 @@ void main()
 
     vec3 colRGB = vertexColor.rgb;
     if (isFoliage) {
-        int packedRGB = int(floor(t1.w + 0.5));
+        // All RGB24 values are exactly representable; adding 0.5 corrupts high odd codes.
+        int packedRGB = int(max(t1.w, 0.0));
         vec3 tint = vec3(
             float((packedRGB >> 16) & 255),
             float((packedRGB >> 8) & 255),

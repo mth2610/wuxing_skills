@@ -14,6 +14,14 @@ uniform float u_time;
 uniform float u_windStrength;
 uniform vec3 u_lightDir;
 
+uniform sampler2D u_interactionMap;
+uniform vec2 u_interactionCenter;
+uniform float u_interactionWorldSize;
+uniform float u_interactionMaxBend;
+uniform int u_interactionEnabled;
+
+out vec2 fragTexCoord;
+
 uniform sampler2D u_coLauInstances;
 uniform int u_lodStride;
 
@@ -49,26 +57,40 @@ void main()
     pModel.y *= (stemH / 1.65);
 
     vec3 localPos = RotY(pModel, cYaw, sYaw);
-    vec3 T = normalize(RotY(vertexTangent.xyz, cYaw, sYaw));
+    float yScale = stemH / 1.65;
+    vec3 T = normalize(RotY(vertexTangent.xyz * vec3(1.0, yScale, 1.0), cYaw, sYaw));
 
     vec3 rootWorld = rootLocal + u_worldOffset;
-    vec3 worldPos = rootWorld + localPos;
 
     float h = clamp(vertexPosition.y / 1.65, 0.0, 1.0);
-    float maxAllowedBend = stemH * 0.42;
+    float maxAllowedBend = min(max(u_interactionMaxBend * 0.85, 0.05), stemH * 0.42);
     vec2 windBend = NatureVegetationWindBend(
         rootWorld, vec2(seed, 0.85), u_time, u_windStrength, maxAllowedBend);
     windBend += NatureDominantWindImpact(rootWorld) * 0.85;
 
+    if (u_interactionEnabled != 0 && u_interactionWorldSize > 0.0001) {
+        vec2 uvOffset = (rootWorld.xz - u_interactionCenter) / u_interactionWorldSize;
+        float maxAxis = max(abs(uvOffset.x), abs(uvOffset.y));
+        if (maxAxis < 0.5) {
+            vec2 interactionUV = uvOffset + 0.5;
+            vec3 sampleValue = textureLod(u_interactionMap, interactionUV, 0.0).rgb;
+            vec2 pushDirection = sampleValue.rg * 2.0 - 1.0;
+            float edgeFeather = clamp((0.50 - maxAxis) * 12.5, 0.0, 1.0);
+            edgeFeather *= edgeFeather * (3.0 - 2.0 * edgeFeather);
+            windBend += pushDirection * (sampleValue.b * edgeFeather * maxAllowedBend);
+        }
+    }
+
     float bendSq = dot(windBend, windBend);
-    float bendMag = (bendSq > 1e-10) ? sqrt(bendSq) : 0.0;
-    if (bendMag > maxAllowedBend) {
-        windBend *= (maxAllowedBend / bendMag);
+    float bendMag = 0.0;
+    if (bendSq > maxAllowedBend * maxAllowedBend) {
+        windBend *= maxAllowedBend * inversesqrt(bendSq);
         bendMag = maxAllowedBend;
+    } else if (bendSq > 1e-10) {
+        bendMag = sqrt(bendSq);
     }
 
     vec3 stemOffset = vec3(windBend.x, -0.08 * bendMag, windBend.y) * (h * h);
-    worldPos += stemOffset;
     localPos += stemOffset;
 
     // Face the light source for shadow casting
@@ -78,11 +100,18 @@ void main()
     if (isStrand > 0.5) {
         vec3 sd = cross(T, L);
         float sdLenSq = dot(sd, sd);
-        sd = (sdLenSq > 1e-6) ? (sd * inversesqrt(sdLenSq)) : vec3(0.0, 1.0, 0.0);
+        if (sdLenSq <= 1e-6) {
+            vec3 ref = abs(T.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            sd = cross(T, ref);
+            sdLenSq = dot(sd, sd);
+        }
+        sd *= inversesqrt(max(sdLenSq, 1e-8));
         float strandWidth = 0.016 * sc;
         vec3 expand = sd * (v * strandWidth) * (0.65 + 0.75 * rd) * pow(max(0.0, 1.0 - u * 0.94), 0.68);
         localPos += expand;
     }
 
+    // Same untextured shadow contract as flower_parametric_shadow.vs.
+    fragTexCoord = vec2(-1.0, u);
     gl_Position = mvp * vec4(rootLocal + localPos, 1.0);
 }

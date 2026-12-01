@@ -63,7 +63,9 @@ bool MapDem_InitIsland(MapDemIsland *dem,
                        const char *splatPath,
                        const char *waterHeightPath)
 {
-    if (!dem || mapWidth <= 0.0f || mapDepth <= 0.0f)
+    if (!dem || !isfinite(mapWidth) || !isfinite(mapDepth) ||
+        !isfinite(heightRange) || !isfinite(cliffDepth) ||
+        mapWidth <= 0.0f || mapDepth <= 0.0f)
         return false;
     memset(dem, 0, sizeof(*dem));
     dem->mapWidth = mapWidth;
@@ -120,7 +122,7 @@ static inline Color MapDem_ReadPixelFast(const Image *img, int x, int y)
 {
     if (img->format == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
     {
-        return ((const Color *)img->data)[y * img->width + x];
+        return ((const Color *)img->data)[(size_t)y * (size_t)img->width + (size_t)x];
     }
     return GetImageColor(*img, x, y);
 }
@@ -128,7 +130,9 @@ static inline Color MapDem_ReadPixelFast(const Image *img, int x, int y)
 Color MapDem_SampleSplat(const MapDemIsland *dem, float x, float z)
 {
     if (!dem || !dem->splatLoaded || !dem->splatImage.data ||
-        dem->splatImage.width <= 0 || dem->splatImage.height <= 0)
+        dem->splatImage.width <= 0 || dem->splatImage.height <= 0 ||
+        !isfinite(x) || !isfinite(z) || !isfinite(dem->mapWidth) || !isfinite(dem->mapDepth) ||
+        !(dem->mapWidth > 0.0f) || !(dem->mapDepth > 0.0f))
         return (Color){255, 0, 0, 0};
 
     int w = dem->splatImage.width;
@@ -145,6 +149,8 @@ float MapDem_SampleWaterHeight(const MapDemIsland *dem, float x, float z)
 {
     if (!dem || !dem->waterHeightLoaded || !dem->waterHeightImage.data ||
         dem->waterHeightImage.width < 2 || dem->waterHeightImage.height < 2 ||
+        !isfinite(x) || !isfinite(z) || !isfinite(dem->mapWidth) || !isfinite(dem->mapDepth) ||
+        !(dem->mapWidth > 0.0f) || !(dem->mapDepth > 0.0f) ||
         x < 0.0f || z < 0.0f || x > dem->mapWidth || z > dem->mapDepth)
     {
         return dem ? -dem->cliffDepth : -8.0f;
@@ -154,8 +160,8 @@ float MapDem_SampleWaterHeight(const MapDemIsland *dem, float x, float z)
     int h = dem->waterHeightImage.height;
     float fx = (x / dem->mapWidth) * (float)(w - 1);
     float fz = (z / dem->mapDepth) * (float)(h - 1);
-    int ix = (int)fx;
-    int iz = (int)fz;
+    int ix = fx >= (float)(w - 1) ? w - 2 : (int)fx;
+    int iz = fz >= (float)(h - 1) ? h - 2 : (int)fz;
     if (ix < 0)
         ix = 0;
     else if (ix > w - 2)
@@ -170,7 +176,7 @@ float MapDem_SampleWaterHeight(const MapDemIsland *dem, float x, float z)
     Color c00, c10, c01, c11;
     if (dem->waterHeightImage.format == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
     {
-        const Color *row0 = &((const Color *)dem->waterHeightImage.data)[iz * w + ix];
+        const Color *row0 = &((const Color *)dem->waterHeightImage.data)[(size_t)iz * (size_t)w + (size_t)ix];
         const Color *row1 = row0 + w;
         c00 = row0[0];
         c10 = row0[1];
@@ -207,7 +213,7 @@ static inline bool MapDem_IsSplatAbyssCandidate(const MapDemIsland *dem, float x
 
 bool MapDem_IsAbyss(const MapDemIsland *dem, const MapGroundSurface *ground, float x, float z)
 {
-    if (!dem || !dem->ready || x < 1.0f || x > dem->mapWidth - 1.0f || z < 1.0f || z > dem->mapDepth - 1.0f)
+    if (!dem || !dem->ready || !isfinite(x) || !isfinite(z) || x < 1.0f || x > dem->mapWidth - 1.0f || z < 1.0f || z > dem->mapDepth - 1.0f)
         return true;
 
     if (MapDem_IsSplatAbyssCandidate(dem, x, z))
@@ -221,7 +227,7 @@ bool MapDem_IsAbyss(const MapDemIsland *dem, const MapGroundSurface *ground, flo
 
 float MapDem_GetGroundHeight(const MapDemIsland *dem, const MapGroundSurface *ground, float x, float z)
 {
-    if (!dem || !dem->ready || !ground ||
+    if (!dem || !dem->ready || !ground || !isfinite(x) || !isfinite(z) ||
         x < 1.0f || x > dem->mapWidth - 1.0f || z < 1.0f || z > dem->mapDepth - 1.0f)
         return -100.0f;
 
@@ -234,7 +240,7 @@ float MapDem_GetGroundHeight(const MapDemIsland *dem, const MapGroundSurface *gr
 bool MapDem_SampleGroundSurface(const MapDemIsland *dem, const MapGroundSurface *ground,
                                 float x, float z, Vector3 *outPosition, Vector3 *outNormal)
 {
-    if (!dem || !dem->ready || !ground ||
+    if (!dem || !dem->ready || !ground || !isfinite(x) || !isfinite(z) ||
         x < 1.0f || x > dem->mapWidth - 1.0f || z < 1.0f || z > dem->mapDepth - 1.0f)
     {
         if (outPosition)

@@ -5,6 +5,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
+#include <limits.h>
 
 #ifndef PI
 #define PI 3.14159265358979323846f
@@ -131,7 +132,6 @@ static Mesh Debris_BuildTwigMesh(void)
     Vector3 vFTip = pF;
 
     int cursor = 0;
-    Vector3 up = {0.0f, 1.0f, 0.0f};
     const Vector3 tris[5][3] = {
         {v0L, v1L, v1R},
         {v0L, v1R, v0R},
@@ -141,10 +141,14 @@ static Mesh Debris_BuildTwigMesh(void)
 
     for (int t = 0; t < 5; t++)
     {
+        Vector3 a = tris[t][0], b = tris[t][1], c = tris[t][2];
+        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(b,a), Vector3Subtract(c,a)));
+        bool flip = n.y < 0.0f;
+        if (flip) n = Vector3Negate(n);
         for (int k = 0; k < 3; k++)
         {
-            Vector3 v = tris[t][k];
-            Nature_SetVertex(&mesh, cursor, v, up, 0.0f, 0.0f, WHITE);
+            Vector3 v = tris[t][flip && k != 0 ? 3-k : k];
+            Nature_SetVertex(&mesh, cursor, v, n, 0.0f, 0.0f, WHITE);
             Nature_SetUv2(&mesh, cursor, v.x * 10.0f, 0.5f);
             cursor++;
         }
@@ -193,11 +197,10 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
     const MapGroundSurface *ground, Vector3 worldCenter, float drawDistance)
 {
     MapDebrisSystem debris = {0};
-    if (!placements || count <= 0)
+    if (!placements || count <= 0 || (size_t)count > UINT_MAX / sizeof(MapDebrisPlacement))
         return debris;
 
-    debris.placementCount = count;
-    debris.drawDistance = (drawDistance > 5.0f) ? drawDistance : 35.0f;
+    debris.drawDistance = (isfinite(drawDistance) && drawDistance > 5.0f) ? drawDistance : 35.0f;
     debris.placements = (MapDebrisPlacement *)MemAlloc((size_t)count * sizeof(MapDebrisPlacement));
     if (!debris.placements)
         return debris;
@@ -216,6 +219,9 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
 
             MapDebrisPlacement p = placements[i];
             p.type = (MapDebrisType)itemType;
+            if (!isfinite(p.position.x) || !isfinite(p.position.y) ||
+                !isfinite(p.position.z) || !isfinite(p.scale) || p.scale <= 0.0f ||
+                !isfinite(p.rotationDeg)) continue;
             if (ground && ground->ready)
             {
                 Vector3 pos, normal;
@@ -226,11 +232,12 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
                 }
             }
 
+            if (!isfinite(p.position.x) || !isfinite(p.position.y) || !isfinite(p.position.z)) continue;
             switch (p.type)
             {
             case MAP_DEBRIS_LEAF:
             {
-                float hueVar = (float)((i * 37) % 10) * 0.1f;
+                float hueVar = (float)(((i % 10) * 37) % 10) * 0.1f;
                 p.color = (Color){
                     (unsigned char)(190.0f + 35.0f * hueVar),
                     (unsigned char)(95.0f + 35.0f * hueVar),
@@ -240,8 +247,8 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
             }
             case MAP_DEBRIS_PEBBLE:
             {
-                int variant = (i * 29) % 3;
-                float shade = (float)((i * 31) % 10) * 0.1f;
+                int variant = ((i % 3) * 29) % 3;
+                float shade = (float)(((i % 10) * 31) % 10) * 0.1f;
                 unsigned char val = (unsigned char)(135.0f + 25.0f * shade);
                 if (variant == 0)
                 {
@@ -262,7 +269,7 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
             }
             case MAP_DEBRIS_TWIG:
             {
-                float shade = (float)((i * 41) % 10) * 0.1f;
+                float shade = (float)(((i % 10) * 41) % 10) * 0.1f;
                 p.color = (Color){
                     (unsigned char)(85.0f + 20.0f * shade),
                     (unsigned char)(54.0f + 15.0f * shade),
@@ -281,21 +288,28 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
     }
     debris.placementCount = writeCursor;
 
+    if (writeCursor == 0) {
+        MemFree(debris.placements);
+        return (MapDebrisSystem){0};
+    }
     Shader shader = Nature_GetShader(false);
-
-    debris.models[MAP_DEBRIS_LEAF] = Nature_ModelFromMesh(Debris_BuildLeafMesh(), shader);
-    debris.modelLoaded[MAP_DEBRIS_LEAF] = true;
-
-    debris.models[MAP_DEBRIS_PEBBLE] = Nature_ModelFromMesh(Debris_BuildPebbleMesh(), shader);
-    debris.modelLoaded[MAP_DEBRIS_PEBBLE] = true;
-
-    debris.models[MAP_DEBRIS_TWIG] = Nature_ModelFromMesh(Debris_BuildTwigMesh(), shader);
-    debris.modelLoaded[MAP_DEBRIS_TWIG] = true;
-
-    if (MAP_DEBRIS_MOSS < MAP_DEBRIS_TYPE_COUNT)
-    {
-        debris.models[MAP_DEBRIS_MOSS] = Nature_ModelFromMesh(Debris_BuildMossMesh(), shader);
-        debris.modelLoaded[MAP_DEBRIS_MOSS] = true;
+    bool needed[MAP_DEBRIS_TYPE_COUNT] = {0};
+    for (int i = 0; i < writeCursor; ++i) needed[debris.placements[i].type] = true;
+    for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; ++t) {
+        if (!needed[t]) continue;
+        Mesh mesh = {0};
+        switch (t) {
+            case MAP_DEBRIS_LEAF: mesh = Debris_BuildLeafMesh(); break;
+            case MAP_DEBRIS_PEBBLE: mesh = Debris_BuildPebbleMesh(); break;
+            case MAP_DEBRIS_TWIG: mesh = Debris_BuildTwigMesh(); break;
+            case MAP_DEBRIS_MOSS: mesh = Debris_BuildMossMesh(); break;
+        }
+        if (!mesh.vertices || mesh.vertexCount <= 0) continue;
+        Model model = Nature_ModelFromMesh(mesh, shader);
+        if (model.meshCount > 0 && model.meshes) {
+            debris.models[t] = model;
+            debris.modelLoaded[t] = true;
+        }
     }
 
     // Build GPU RGBA32F instance textures per debris type (2 texels per instance)
@@ -306,26 +320,30 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
         while (cursor + typeCount < debris.placementCount && debris.placements[cursor + typeCount].type == t)
             typeCount++;
         debris.instanceCounts[t] = typeCount;
-        if (typeCount > 0)
+        if (typeCount > 0 && debris.modelLoaded[t])
         {
-            int texels = typeCount * 2;
-            int rows = (texels + 511) / 512;
-            float *pixels = (float *)MemAlloc((unsigned int)(512 * rows * 4) * sizeof(float));
+            int rows = 1 + (typeCount - 1) / 256;
+            const size_t rowBytes = 512u * 4u * sizeof(float);
+            if ((size_t)rows > UINT_MAX / rowBytes) { cursor += typeCount; continue; }
+            const size_t bytes = (size_t)rows * rowBytes;
+            float *pixels = (float *)MemAlloc((unsigned int)bytes);
             if (pixels)
             {
-                memset(pixels, 0, (size_t)(512 * rows * 4) * sizeof(float));
+                size_t used = (size_t)typeCount * 8u * sizeof(float);
+                if (used < bytes) memset((unsigned char *)pixels + used, 0, bytes - used);
                 for (int k = 0; k < typeCount; k++)
                 {
                     const MapDebrisPlacement *p = &debris.placements[cursor + k];
                     float s = p->scale * ((p->type == MAP_DEBRIS_LEAF) ? 1.15f : 1.55f);
                     int packedRGB = ((int)p->color.r << 16) | ((int)p->color.g << 8) | (int)p->color.b;
-                    int b = k * 8;
+                    size_t b = (size_t)k * 8u;
                     pixels[b + 0] = p->position.x;
                     pixels[b + 1] = p->position.y;
                     pixels[b + 2] = p->position.z;
                     pixels[b + 3] = p->rotationDeg * DEG2RAD;
                     pixels[b + 4] = s;
                     pixels[b + 5] = (float)packedRGB;
+                    pixels[b + 6] = pixels[b + 7] = 0.0f;
                 }
                 Image instImg = {
                     .data = pixels,
@@ -379,8 +397,11 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
     if (!debris || !debris->ready || debris->placementCount <= 0 || !debris->placements)
         return;
 
+    bool drawn[MAP_DEBRIS_TYPE_COUNT] = {0};
     Shader instShader = Debris_GetInstancedShader();
-    if (instShader.id != 0 && instShader.id != rlGetShaderIdDefault())
+    if (instShader.id != 0 && instShader.id != rlGetShaderIdDefault() &&
+        instShader.locs && instShader.locs[SHADER_LOC_MATRIX_MVP] >= 0 &&
+        s_debrisInstTexLoc >= 0 && s_debrisDrawDistSqLoc >= 0)
     {
         Nature_BeginWindReceiverShader(instShader);
         Nature_UpdateShader(instShader, (float)fmod(MapProp_GetRenderTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
@@ -412,14 +433,21 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
 
             rlActiveTextureSlot(0);
             rlEnableTexture(debris->instanceTextures[t].id);
-            rlEnableVertexArray(mesh->vaoId);
+            if (!rlEnableVertexArray(mesh->vaoId)) continue;
             rlDrawVertexArrayInstanced(0, mesh->vertexCount, debris->instanceCounts[t]);
             rlDisableVertexArray();
+            drawn[t] = true;
         }
+        rlDisableTexture();
         rlEnableBackfaceCulling();
         Nature_EndWindReceiverShader();
-        return;
     }
+
+    bool needsFallback = false;
+    for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; ++t)
+        if (!drawn[t] && debris->modelLoaded[t] && debris->instanceCounts[t] > 0)
+            needsFallback = true;
+    if (!needsFallback) return;
 
     Shader shader = Nature_GetShader(false);
     Nature_BeginWindReceiverShader(shader);
@@ -441,7 +469,7 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
     for (int i = 0; i < debris->placementCount; i++)
     {
         const MapDebrisPlacement *p = &debris->placements[i];
-        if ((int)p->type < 0 || p->type >= MAP_DEBRIS_TYPE_COUNT || !debris->modelLoaded[p->type])
+        if (p->type >= MAP_DEBRIS_TYPE_COUNT || drawn[p->type] || !debris->modelLoaded[p->type])
             continue;
 
         float dx = p->position.x - cameraPosition.x;
@@ -450,7 +478,8 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         float distSq = dx * dx + dy * dy + dz * dz;
         if (distSq > maxDistSq)
             continue;
-        if (!Nature_IsChunkVisible(p->position, 0.35f))
+        // Conservative radius including the longest twig and instance scale.
+        if (!Nature_IsChunkVisible(p->position, fmaxf(0.35f, p->scale * 0.16f)))
             continue;
 
         // Closed convex pebbles & moss domes can keep backface culling enabled; flat leaves/twigs disable it
@@ -471,8 +500,10 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         DrawModelEx(model, p->position, rotAxis, p->rotationDeg, scale, p->color);
     }
 
-    if (cullingDisabled)
+    if (cullingDisabled) {
+        rlDrawRenderBatchActive();
         rlEnableBackfaceCulling();
+    }
     Nature_EndWindReceiverShader();
 }
 

@@ -44,10 +44,10 @@ void main()
     vec2 perpendicular = vec2(-direction.y, direction.x);
 
     // Giới hạn mềm tiệm cận (Soft-knee asymptotic clamp) chiều dài bóng
-    float rawLength = travelLenSq * invLen;
     const float MAX_LEN = 3.2;
-    float clampedLength = (rawLength * MAX_LEN) * inversesqrt(rawLength * rawLength + MAX_LEN * MAX_LEN);
-    vec2 safeTravel = direction * clampedLength;
+    vec2 safeTravel = (travelLenSq > 1e-6)
+        ? travel * (MAX_LEN * inversesqrt(travelLenSq + MAX_LEN * MAX_LEN))
+        : vec2(0.0);
 
     vec3 position = vertexPosition;
     position.xz += safeTravel * (plantHeight * along * u_projectionScale);

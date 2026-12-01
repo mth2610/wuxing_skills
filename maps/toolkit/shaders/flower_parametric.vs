@@ -223,12 +223,14 @@ void main()
         : ((rawSpecies <= 12) ? rawSpecies : (rawSpecies & 7));
 
     float stemH = max(tex1.x, 0.16);
-    float petalR = clamp(tex1.y * 0.92, 0.042, stemH * 0.16);
+    float maxPetalR = stemH * 0.16;
+    float petalR = clamp(tex1.y * 0.92, min(0.042, maxPetalR), maxPetalR);
     float yaw = tex1.z;
     float cosYaw = cos(yaw);
     float sinYaw = sin(yaw);
 
-    int packedColor = int(floor(tex1.w + 0.5));
+    // Packed RGB24 is an exact integer in float32; adding 0.5 corrupts high codes.
+    int packedColor = int(max(tex1.w, 0.0));
     v_customTint = vec3(
         float((packedColor >> 16) & 255) * (1.0 / 255.0),
         float((packedColor >> 8) & 255) * (1.0 / 255.0),
@@ -260,14 +262,18 @@ void main()
     }
 
     float rawBendSq = dot(windBend, windBend);
-    float bendMag = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
-    if (bendMag > maxAllowedBend) {
-        windBend *= maxAllowedBend / bendMag;
+    float bendMag = 0.0;
+    if (rawBendSq > maxAllowedBend * maxAllowedBend) {
+        windBend *= maxAllowedBend * inversesqrt(rawBendSq);
         bendMag = maxAllowedBend;
+    } else if (rawBendSq > 1e-10) {
+        bendMag = sqrt(rawBendSq);
     }
 
-    float flutter = sin(mod(u_time * 4.2, 6283.185307) + seed * 6.2831853 + float(idx) * 1.047) *
-                    (0.12 + 1.85 * min(u_windStrength, 0.25));
+    float flutter = 0.0;
+    if (part >= 2)
+        flutter = sin(mod(u_time * 4.2, 6283.185307) + seed * 6.2831853 + float(idx) * 1.047) *
+                  (0.12 + 1.85 * min(u_windStrength, 0.25));
 
     vec3 localPos, localNormal;
     float ao;
@@ -286,7 +292,7 @@ void main()
     v_ao = ao;
 
     vec3 toCam = worldPos - u_viewPos;
-    if (dot(toCam, toCam) <= 36.5 * 36.5) {
+    if (dot(toCam, toCam) <= 41.0 * 41.0) {
         vec4 world4 = vec4(worldPos, 1.0);
         v_lightSpace = u_lightVP * world4;
         v_staticLightSpace = u_staticLightVP * world4;

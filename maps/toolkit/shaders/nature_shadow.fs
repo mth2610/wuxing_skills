@@ -13,7 +13,7 @@ void main()
 {
     // [VULKAN / SPIR-V FIX & BANDWIDTH OPTIMIZATION]:
     // - Khi u_useTexture == 0 (Hoa & Cỏ 3D Zero-Discard), không đọc texture và không dùng discard,
-    //   giữ 100% tốc độ phần cứng Early-Z trong lượt ghi Shadow Map!
+    //   tránh chi phí alpha test; Early-Z thực tế phụ thuộc compiler/driver và pipeline.
     // - Khi u_useTexture != 0: Tính dFdx/dFdy trong nhánh đồng nhất và chỉ đọc textureGrad cho phần
     //   cánh hoa có texture (fragTexCoord.x >= 0.0), bỏ qua đọc texture trên toàn bộ thân/đài hoa.
     if (u_useTexture != 0) {

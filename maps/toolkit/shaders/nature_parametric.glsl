@@ -280,7 +280,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         profile = lancet * taper;
     } else {
         float sheath = 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.18, t));
-        float taper = max(0.10, 1.0 - 0.56 * t - 0.34 * t2);
+        float taper = max(0.22, 1.0 - 0.50 * t - 0.28 * t2);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.54 * profile;
@@ -288,7 +288,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    halfWidth = max(halfWidth, distToCam * 0.00042);
+    halfWidth = max(halfWidth, distToCam * 0.00078);
 
     // Apply perimeter fade consistently to spine and halfWidth BEFORE assembling position
     // so s_cachedHalfWidth matches position exactly (eliminates wind-reconstructed spine shear).

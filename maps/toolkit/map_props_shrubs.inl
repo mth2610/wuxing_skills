@@ -6,6 +6,7 @@
 #include "rlgl.h"
 #include <math.h>
 #include <string.h>
+#include <limits.h>
 
 typedef struct
 {
@@ -15,6 +16,7 @@ typedef struct
     unsigned char *col;
     int count;
     int cap;
+    bool failed; // Never upload a silently truncated botanical mesh.
 } ShrubMeshBuilder;
 
 static void ShrubBuilder_Free(ShrubMeshBuilder *b)
@@ -34,7 +36,7 @@ static void ShrubBuilder_Free(ShrubMeshBuilder *b)
 
 static bool ShrubBuilder_Init(ShrubMeshBuilder *b, int maxVerts)
 {
-    if (!b || maxVerts <= 0)
+    if (!b || maxVerts <= 0 || (size_t)maxVerts > UINT_MAX / sizeof(Vector3))
         return false;
     *b = (ShrubMeshBuilder){0};
     b->pos = (Vector3 *)MemAlloc((unsigned int)maxVerts * (unsigned int)sizeof(Vector3));
@@ -56,11 +58,26 @@ static void ShrubBuilder_PushTri(ShrubMeshBuilder *b,
                                  Vector3 p1, Vector3 n1, Vector2 uv1, Color c1,
                                  Vector3 p2, Vector3 n2, Vector2 uv2, Color c2)
 {
+    if (!b || b->failed)
+        return;
+    if (b->count > INT_MAX - 3)
+    {
+        b->failed = true;
+        return;
+    }
     if (b->count + 3 > b->cap)
     {
-        int newCap = (b->cap > 0) ? (b->cap * 2) : 2048;
-        while (newCap < b->count + 3)
-            newCap *= 2;
+        const size_t maxCap = UINT_MAX / sizeof(Vector3) < INT_MAX
+                                  ? UINT_MAX / sizeof(Vector3) : INT_MAX;
+        if ((size_t)b->count + 3u > maxCap)
+        {
+            b->failed = true;
+            return;
+        }
+        size_t grown = b->cap > 0 ? (size_t)b->cap * 2u : 2048u;
+        if (grown > maxCap) grown = maxCap;
+        if (grown < (size_t)b->count + 3u) grown = (size_t)b->count + 3u;
+        const int newCap = (int)grown;
         Vector3 *np = (Vector3 *)MemRealloc(b->pos, (unsigned int)newCap * (unsigned int)sizeof(Vector3));
         if (np)
             b->pos = np;
@@ -74,7 +91,10 @@ static void ShrubBuilder_PushTri(ShrubMeshBuilder *b,
         if (nc)
             b->col = nc;
         if (!np || !nn || !nu || !nc)
+        {
+            b->failed = true;
             return;
+        }
         b->cap = newCap;
     }
     const int i0 = b->count;
@@ -154,12 +174,16 @@ static inline bool Shrub_VertEqual(const ShrubMeshBuilder *b, int a, int idx,
 static Mesh ShrubBuilder_ToMesh(ShrubMeshBuilder *b)
 {
     Mesh m = {0};
-    if (!b || b->count < 3)
+    if (!b || b->failed || b->count < 3 ||
+        (size_t)b->count > UINT_MAX / (3u * sizeof(float)))
         return m;
 
     int hashSize = 1;
-    while (hashSize < b->count * 2)
-        hashSize <<= 1;
+    while ((size_t)hashSize < (size_t)b->count * 2u &&
+           hashSize <= INT_MAX / 2 && (size_t)hashSize <= UINT_MAX / (2u * sizeof(int)))
+        hashSize *= 2;
+    if ((size_t)hashSize < (size_t)b->count * 2u)
+        return m;
     int *buckets = (int *)MemAlloc((unsigned int)hashSize * (unsigned int)sizeof(int));
     int *next = (int *)MemAlloc((unsigned int)b->count * (unsigned int)sizeof(int));
     float *uPos = (float *)MemAlloc((unsigned int)b->count * 3u * sizeof(float));
@@ -1097,13 +1121,75 @@ typedef struct
     float packedTexel1[4];
 } ShrubInstanceRecord;
 
+// Consecutive records retain their original ordering (including LOD compaction).
+// Optional coarse root bounds: reject an entire block only by the same root-distance
+// rule as the per-instance loop. No assumption about spatial sort or frustum shape.
+#define SHRUB_CULL_BLOCK_SIZE 64
+
 typedef struct
 {
+    Vector3 minRoot, maxRoot;
+    bool valid;
+} ShrubCullBlock;
+
+static ShrubCullBlock *Shrub_BuildCullBlocks(const ShrubInstanceRecord *records, int count)
+{
+    if (count < SHRUB_CULL_BLOCK_SIZE) return NULL;
+    const int n = 1 + (count - 1) / SHRUB_CULL_BLOCK_SIZE;
+    if ((size_t)n > UINT_MAX / sizeof(ShrubCullBlock)) return NULL;
+    ShrubCullBlock *blocks = (ShrubCullBlock *)MemAlloc((unsigned int)((size_t)n * sizeof(*blocks)));
+    if (!blocks) return NULL; // optional acceleration, never lose instances
+    for (int b = 0; b < n; ++b) {
+        const int begin = b * SHRUB_CULL_BLOCK_SIZE;
+        const int end = begin + ((count - begin < SHRUB_CULL_BLOCK_SIZE) ? count - begin : SHRUB_CULL_BLOCK_SIZE);
+        ShrubCullBlock *box = &blocks[b];
+        box->minRoot = box->maxRoot = records[begin].position;
+        box->valid = true;
+        for (int i = begin; i < end; ++i) {
+            const Vector3 v = records[i].position;
+            if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z)) {
+                box->valid = false;
+                break;
+            }
+            box->minRoot.x = fminf(box->minRoot.x, v.x);
+            box->minRoot.y = fminf(box->minRoot.y, v.y);
+            box->minRoot.z = fminf(box->minRoot.z, v.z);
+            box->maxRoot.x = fmaxf(box->maxRoot.x, v.x);
+            box->maxRoot.y = fmaxf(box->maxRoot.y, v.y);
+            box->maxRoot.z = fmaxf(box->maxRoot.z, v.z);
+        }
+    }
+    return blocks;
+}
+
+static inline float Shrub_BlockAxisDistance(float lo, float hi, float offset, float eye)
+{
+    // Same addition/subtraction order as the individual root test. This is
+    // a lower bound even with floating-origin offsets and float rounding.
+    const float a = (lo + offset) - eye;
+    const float b = (hi + offset) - eye;
+    if (a > 0.0f) return a;
+    if (b < 0.0f) return -b;
+    return 0.0f;
+}
+
+static inline bool Shrub_BlockOutsideDistance(const ShrubCullBlock *box,
+                                              Vector3 offset, Vector3 eye, float maxDistSq)
+{
+    if (!box->valid) return false;
+    const float dx = Shrub_BlockAxisDistance(box->minRoot.x, box->maxRoot.x, offset.x, eye.x);
+    const float dy = Shrub_BlockAxisDistance(box->minRoot.y, box->maxRoot.y, offset.y, eye.y);
+    const float dz = Shrub_BlockAxisDistance(box->minRoot.z, box->maxRoot.z, offset.z, eye.z);
+    return dx*dx + dy*dy + dz*dz > maxDistSq;
+}
+
+typedef struct
+{
+    ShrubCullBlock *blocks[MAP_SHRUB_ARCHETYPE_COUNT];
     ShrubInstanceRecord *records[MAP_SHRUB_ARCHETYPE_COUNT];
     float *uploadScratch[MAP_SHRUB_ARCHETYPE_COUNT][2];
     int texRows[MAP_SHRUB_ARCHETYPE_COUNT];
-    unsigned int lastHash[MAP_SHRUB_ARCHETYPE_COUNT][2];
-    int lastUploadedCount[MAP_SHRUB_ARCHETYPE_COUNT][2];
+    float preparedDrawDistance, preparedLodDistance;
     bool prepared;
     Camera3D preparedCamera;
     Vector3 preparedOffset;
@@ -1145,12 +1231,13 @@ static void Shrub_PackInstance(const MapShrubPlacement *p, ShrubInstanceRecord *
     out->packedTexel1[3] = (float)packedRGB;
 }
 
-#define SHRUB_HASH_BUCKETS 2048
+#define SHRUB_HASH_MIN_BUCKETS 2048u
+#define SHRUB_HASH_MAX_BUCKETS (1u << 22)
 
-static inline unsigned int Shrub_CellHash(int gx, int gz)
+static inline unsigned int Shrub_CellHash(int gx, int gz, unsigned int bucketMask)
 {
     const unsigned int h = ((unsigned int)gx * 73856093u) ^ ((unsigned int)gz * 19349663u);
-    return h & (SHRUB_HASH_BUCKETS - 1u);
+    return Nature_HashU32(h) & bucketMask;
 }
 
 int MapFlora_GenerateShrubPlacements(
@@ -1172,43 +1259,49 @@ int MapFlora_GenerateShrubPlacements(
 
     const float spanX = config.maxBounds.x - config.minBounds.x;
     const float spanZ = config.maxBounds.y - config.minBounds.y;
-    if (!(spanX > 1.0f) || !(spanZ > 1.0f))
+    if (!isfinite(spanX) || !isfinite(spanZ) || !(spanX > 1.0f) || !(spanZ > 1.0f) ||
+        !isfinite(minSpacingSq) || (size_t)config.maxCount > UINT_MAX / sizeof(int))
         return 0;
-
-    int *hashHeads = (int *)MemAlloc(SHRUB_HASH_BUCKETS * sizeof(int));
-    int *hashNext = (int *)MemAlloc((size_t)config.maxCount * sizeof(int));
-    int *cellBucket = (int *)MemAlloc((size_t)config.maxCount * sizeof(int));
-    if (!hashHeads || !hashNext || !cellBucket)
-    {
-        if (hashHeads)
-            MemFree(hashHeads);
-        if (hashNext)
-            MemFree(hashNext);
-        if (cellBucket)
-            MemFree(cellBucket);
-        return 0;
-    }
-    memset(hashHeads, 0xff, SHRUB_HASH_BUCKETS * sizeof(int));
 
     const bool useGrid = config.useStratifiedGrid ||
                          ((spanX * spanZ) > (float)config.maxCount * minSpacingSq * 2.5f);
     float gridStep = 1.0f;
     int cols = 1, rows = 1;
-    int totalCandidates = config.maxCount * 28;
+    uint64_t candidateCount = (uint64_t)config.maxCount * 28u;
     if (useGrid)
     {
         const float targetSamples = (float)config.maxCount * 8.0f;
-        gridStep = fmaxf(minSpacing * 1.15f, sqrtf((spanX * spanZ) / fmaxf(targetSamples, 1.0f)));
-        if (config.focalCount > 0 && gridStep > 10.0f)
-            gridStep = 10.0f;
-        cols = (int)ceilf(spanX / gridStep);
-        rows = (int)ceilf(spanZ / gridStep);
-        if (cols < 1)
-            cols = 1;
-        if (rows < 1)
-            rows = 1;
-        totalCandidates = cols * rows;
+        // Preserve the original float arithmetic for ordinary map sizes.
+        float area = spanX * spanZ;
+        if (!isfinite(area)) return 0;
+        gridStep = fmaxf(minSpacing * 1.15f, sqrtf(area / fmaxf(targetSamples, 1.0f)));
+        if (config.focalCount > 0 && gridStep > 10.0f) gridStep = 10.0f;
+        const float cf = ceilf(spanX / gridStep), rf = ceilf(spanZ / gridStep);
+        if (!isfinite(cf) || !isfinite(rf) || (double)cf > INT_MAX || (double)rf > INT_MAX)
+            return 0;
+        cols = cf > 1.0f ? (int)cf : 1;
+        rows = rf > 1.0f ? (int)rf : 1;
+        candidateCount = (uint64_t)cols * (uint64_t)rows;
     }
+    if (candidateCount > INT_MAX) return 0;
+    const int totalCandidates = (int)candidateCount;
+
+    // Power-of-two table sized for the retained reservoir, bounded to 16 MiB.
+    unsigned int bucketCount = SHRUB_HASH_MIN_BUCKETS;
+    while (bucketCount < (unsigned int)config.maxCount && bucketCount < SHRUB_HASH_MAX_BUCKETS)
+        bucketCount *= 2u;
+    const unsigned int bucketMask = bucketCount - 1u;
+    int *hashHeads = (int *)MemAlloc(bucketCount * (unsigned int)sizeof(int));
+    int *hashNext = (int *)MemAlloc((unsigned int)config.maxCount * (unsigned int)sizeof(int));
+    int *cellBucket = (int *)MemAlloc((unsigned int)config.maxCount * (unsigned int)sizeof(int));
+    if (!hashHeads || !hashNext || !cellBucket)
+    {
+        if (hashHeads) MemFree(hashHeads);
+        if (hashNext) MemFree(hashNext);
+        if (cellBucket) MemFree(cellBucket);
+        return 0;
+    }
+    memset(hashHeads, 0xff, (size_t)bucketCount * sizeof(int));
 
     const int fc = (config.focalCount > 0) ? ((config.focalCount < 4) ? config.focalCount : 4) : 0;
     const float focalCoreR = (config.focalCoreRadius > 1.0f) ? config.focalCoreRadius : 55.0f;
@@ -1235,10 +1328,12 @@ int MapFlora_GenerateShrubPlacements(
             z = config.minBounds.y + Nature_Random01(&rng) * spanZ;
         }
 
+        if (!isfinite(x) || !isfinite(z)) continue;
         Vector3 pos, normal;
         if (!MapProp_SampleGroundSurface(ground, groundCenter, x, z, &pos, &normal))
             continue;
-        if (normal.y < 0.68f || pos.y < -0.15f)
+        if (!isfinite(normal.y) || !isfinite(pos.x) || !isfinite(pos.y) || !isfinite(pos.z) ||
+            normal.y < 0.68f || pos.y < -0.15f)
             continue;
 
         if (config.sampleWaterClearance)
@@ -1301,22 +1396,26 @@ int MapFlora_GenerateShrubPlacements(
         if (config.customDensityFn)
         {
             const float custom = config.customDensityFn(x, z, config.ctx);
-            if (custom <= 0.0f)
+            if (!isfinite(custom) || custom <= 0.0f)
                 continue;
             density *= custom;
         }
         if (Nature_Random01(&rng) > fminf(1.0f, density))
             continue;
 
-        // O(1) 2D Spatial Hash check for minimum spacing
-        const int gx = (int)floorf(x * invCellSize);
-        const int gz = (int)floorf(z * invCellSize);
+        // 2D spatial hash check for minimum spacing (expected short chains).
+        const float cellX = floorf(x * invCellSize), cellZ = floorf(z * invCellSize);
+        if (!isfinite(cellX) || !isfinite(cellZ) ||
+            (double)cellX < (double)INT_MIN + 1.0 || (double)cellX > (double)INT_MAX - 1.0 ||
+            (double)cellZ < (double)INT_MIN + 1.0 || (double)cellZ > (double)INT_MAX - 1.0) continue;
+        const int gx = (int)cellX;
+        const int gz = (int)cellZ;
         bool tooClose = false;
         for (int oz = -1; oz <= 1 && !tooClose; oz++)
         {
             for (int ox = -1; ox <= 1 && !tooClose; ox++)
             {
-                int idx = hashHeads[Shrub_CellHash(gx + ox, gz + oz)];
+                int idx = hashHeads[Shrub_CellHash(gx + ox, gz + oz, bucketMask)];
                 while (idx >= 0)
                 {
                     const float dx = x - outPlacements[idx].position.x;
@@ -1449,7 +1548,7 @@ int MapFlora_GenerateShrubPlacements(
         {
             const int idx = count++;
             outPlacements[idx] = cand;
-            const unsigned int b = Shrub_CellHash(gx, gz);
+            const unsigned int b = Shrub_CellHash(gx, gz, bucketMask);
             cellBucket[idx] = (int)b;
             hashNext[idx] = hashHeads[b];
             hashHeads[b] = idx;
@@ -1471,7 +1570,7 @@ int MapFlora_GenerateShrubPlacements(
                     pp = &hashNext[*pp];
                 }
                 outPlacements[slot] = cand;
-                const unsigned int b = Shrub_CellHash(gx, gz);
+                const unsigned int b = Shrub_CellHash(gx, gz, bucketMask);
                 cellBucket[slot] = (int)b;
                 hashNext[slot] = hashHeads[b];
                 hashHeads[b] = (int)slot;
@@ -1490,12 +1589,13 @@ float MapFlora_EvaluateShrubUnderstorey(
     const MapShrubPlacement *shrubs,
     int shrubCount)
 {
-    if (!shrubs || shrubCount <= 0)
+    if (!shrubs || shrubCount <= 0 || !isfinite(x) || !isfinite(z))
         return 0.0f;
     float best = 0.0f;
     for (int i = 0; i < shrubCount; i++)
     {
         const float maxR = shrubs[i].scaleXZ * 1.45f + 0.85f;
+        if (!isfinite(maxR) || maxR <= 0.0f) continue;
         const float dx = x - shrubs[i].position.x;
         if (fabsf(dx) >= maxR)
             continue;
@@ -1508,6 +1608,7 @@ float MapFlora_EvaluateShrubUnderstorey(
             const float w = 1.0f - sqrtf(d2) / maxR;
             if (w > best)
                 best = w;
+            if (best == 1.0f) return best;
         }
     }
     return best;
@@ -1522,7 +1623,7 @@ MapShrubSystem MapProp_CreateShrubSystem(
     if (!placements || count <= 0)
         return sys;
 
-    sys.drawDistance = (drawDistance > 10.0f) ? drawDistance : 95.0f;
+    sys.drawDistance = (isfinite(drawDistance) && drawDistance > 10.0f) ? drawDistance : 95.0f;
     sys.lodDistance = 28.0f;
 
     Shader sh = Shrub_GetShader();
@@ -1548,6 +1649,10 @@ MapShrubSystem MapProp_CreateShrubSystem(
         if (typeCount <= 0)
             continue;
 
+        const size_t rowsWide = ((size_t)typeCount + 255u) / 256u;
+        if (rowsWide > UINT_MAX / (512u * 4u * sizeof(float)) ||
+            (size_t)typeCount > UINT_MAX / sizeof(ShrubInstanceRecord)) continue;
+        const int rows = (int)rowsWide;
         Mesh m0 = Shrub_BuildArchetypeMesh((MapShrubArchetype)a, 0);
         Mesh m1 = Shrub_BuildArchetypeMesh((MapShrubArchetype)a, 1);
         if (!m0.vertices || !m1.vertices)
@@ -1559,10 +1664,6 @@ MapShrubSystem MapProp_CreateShrubSystem(
             continue;
         }
 
-        const int texels = typeCount * 2;
-        int rows = (texels + 511) / 512;
-        if (rows < 1)
-            rows = 1;
         const size_t scratchFloats = (size_t)512 * (size_t)rows * 4u;
 
         ShrubInstanceRecord *recs = (ShrubInstanceRecord *)MemAlloc((unsigned int)((size_t)typeCount * sizeof(ShrubInstanceRecord)));
@@ -1609,7 +1710,9 @@ MapShrubSystem MapProp_CreateShrubSystem(
             .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32,
         };
         Texture2D tex0 = LoadTextureFromImage(img0);
-        Texture2D tex1 = LoadTextureFromImage(img0);
+        Image img1 = img0;
+        img1.data = scratch1; // Match the persistent CPU mirror from the first frame.
+        Texture2D tex1 = LoadTextureFromImage(img1);
         if (tex0.id == 0 || tex1.id == 0)
         {
             if (tex0.id != 0)
@@ -1642,18 +1745,39 @@ MapShrubSystem MapProp_CreateShrubSystem(
         sys.visibleCounts[a][1] = 0;
 
         state->records[a] = recs;
+        state->blocks[a] = Shrub_BuildCullBlocks(recs, typeCount);
         state->uploadScratch[a][0] = scratch0;
         state->uploadScratch[a][1] = scratch1;
         state->texRows[a] = rows;
-        state->lastHash[a][0] = 0u;
-        state->lastHash[a][1] = 0u;
-        state->lastUploadedCount[a][0] = -1;
-        state->lastUploadedCount[a][1] = -1;
+
     }
 
+    bool anyLoaded = false;
+    for (int a = 0; a < MAP_SHRUB_ARCHETYPE_COUNT; ++a)
+        anyLoaded |= sys.modelLoaded[a];
+    if (!anyLoaded) {
+        MemFree(state);
+        return (MapShrubSystem){0};
+    }
     sys.internalState = state;
     sys.ready = true;
     return sys;
+}
+
+// Instance atlas: 256 records/row (two RGBA32F texels per record).
+// CPU staging mirrors the uploaded texture. Only changed rows need uploading.
+static void Shrub_UploadDirtyRows(Texture2D tex, const float *pixels, int first, int last)
+{
+    if (first > last || tex.id == 0) return;
+    // Some custom backends may only support row-zero subimage uploads.
+#if defined(MAP_VEGETATION_UPLOAD_FROM_ZERO) && MAP_VEGETATION_UPLOAD_FROM_ZERO
+    const int y0 = 0;
+#else
+    const int y0 = first / 256;
+#endif
+    const int y1 = last / 256;
+    const Rectangle rec = {0.0f, (float)y0, 512.0f, (float)(y1 - y0 + 1)};
+    UpdateTextureRec(tex, rec, pixels + (size_t)y0 * 512u * 4u);
 }
 
 void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
@@ -1668,13 +1792,17 @@ void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
 
     if (state->prepared &&
         state->preparedQuality == quality &&
+        state->preparedDrawDistance == sys->drawDistance &&
+        state->preparedLodDistance == sys->lodDistance &&
         state->preparedScreenW == sw &&
         state->preparedScreenH == sh &&
         state->preparedCamera.projection == camera.projection &&
         Vector3DistanceSqr(state->preparedCamera.position, camera.position) < 0.0049f &&
         Vector3DistanceSqr(state->preparedCamera.target, camera.target) < 0.0049f &&
         Vector3DistanceSqr(state->preparedCamera.up, camera.up) < 0.0001f &&
-        Vector3DistanceSqr(state->preparedOffset, worldOffset) < 0.0001f &&
+        state->preparedOffset.x == worldOffset.x &&
+        state->preparedOffset.y == worldOffset.y &&
+        state->preparedOffset.z == worldOffset.z &&
         fabsf(state->preparedCamera.fovy - camera.fovy) < 0.05f)
     {
         return;
@@ -1705,18 +1833,27 @@ void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
 
         int vis0 = 0;
         int vis1 = 0;
-        unsigned int h0 = 2166136261u;
-        unsigned int h1 = 2166136261u;
+        int firstDirty[2] = {sys->totalCounts[a], sys->totalCounts[a]};
+        int lastDirty[2] = {-1, -1};
         float *restrict dst0 = state->uploadScratch[a][0];
         float *restrict dst1 = state->uploadScratch[a][1];
         const ShrubInstanceRecord *restrict recs = state->records[a];
         const int total = sys->totalCounts[a];
 
+        const ShrubCullBlock *blocks = state->blocks[a];
         for (int i = 0; i < total; i++)
         {
+            if (blocks && (i % SHRUB_CULL_BLOCK_SIZE) == 0 &&
+                Shrub_BlockOutsideDistance(&blocks[i / SHRUB_CULL_BLOCK_SIZE], worldOffset,
+                                           camera.position, maxDistSq)) {
+                const int remaining = total - i;
+                i += (remaining < SHRUB_CULL_BLOCK_SIZE ? remaining : SHRUB_CULL_BLOCK_SIZE) - 1;
+                continue;
+            }
             const float wx = recs[i].position.x + worldOffset.x;
             const float wy = recs[i].position.y + worldOffset.y;
             const float wz = recs[i].position.z + worldOffset.z;
+            if (!isfinite(wx) || !isfinite(wy) || !isfinite(wz)) continue;
             const float dx = wx - camX;
             const float dy = wy - camY;
             const float dz = wz - camZ;
@@ -1728,72 +1865,31 @@ void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
             if (!Nature_IsChunkVisibleFast(sphereCenter, recs[i].boundRadius))
                 continue;
 
-            if (distSq <= lodDistSq)
+            const int lod = distSq <= lodDistSq ? 0 : 1;
+            const int slot = lod == 0 ? vis0++ : vis1++;
+            float *dst = (lod == 0 ? dst0 : dst1) + (size_t)slot * 8u;
+            if (memcmp(dst, recs[i].packedTexel0, 4u * sizeof(float)) != 0 ||
+                memcmp(dst + 4, recs[i].packedTexel1, 4u * sizeof(float)) != 0)
             {
-                float *dst = dst0 + (size_t)vis0 * 8u;
                 memcpy(dst, recs[i].packedTexel0, 4u * sizeof(float));
                 memcpy(dst + 4, recs[i].packedTexel1, 4u * sizeof(float));
-                h0 = (h0 ^ (unsigned int)(i + 1)) * 16777619u;
-                vis0++;
-            }
-            else
-            {
-                float *dst = dst1 + (size_t)vis1 * 8u;
-                memcpy(dst, recs[i].packedTexel0, 4u * sizeof(float));
-                memcpy(dst + 4, recs[i].packedTexel1, 4u * sizeof(float));
-                h1 = (h1 ^ (unsigned int)(i + 1)) * 16777619u;
-                vis1++;
+                if (slot < firstDirty[lod]) firstDirty[lod] = slot;
+                lastDirty[lod] = slot; // slots are emitted in increasing order per LOD
             }
         }
-
         sys->visibleCounts[a][0] = vis0;
         sys->visibleCounts[a][1] = vis1;
+        Shrub_UploadDirtyRows(sys->instanceTextures[a][0], dst0, firstDirty[0], lastDirty[0]);
+        Shrub_UploadDirtyRows(sys->instanceTextures[a][1], dst1, firstDirty[1], lastDirty[1]);
 
-        if (vis0 > 0 && sys->instanceTextures[a][0].id != 0)
-        {
-            if (h0 != state->lastHash[a][0] || vis0 != state->lastUploadedCount[a][0])
-            {
-                int rowsToUpload = (vis0 * 2 + 511) / 512;
-                if (rowsToUpload < 1)
-                    rowsToUpload = 1;
-                if (rowsToUpload > state->texRows[a])
-                    rowsToUpload = state->texRows[a];
-                const Rectangle rec = {0.0f, 0.0f, 512.0f, (float)rowsToUpload};
-                UpdateTextureRec(sys->instanceTextures[a][0], rec, dst0);
-                state->lastHash[a][0] = h0;
-                state->lastUploadedCount[a][0] = vis0;
-            }
-        }
-        else
-        {
-            state->lastUploadedCount[a][0] = 0;
-        }
-
-        if (vis1 > 0 && sys->instanceTextures[a][1].id != 0)
-        {
-            if (h1 != state->lastHash[a][1] || vis1 != state->lastUploadedCount[a][1])
-            {
-                int rowsToUpload = (vis1 * 2 + 511) / 512;
-                if (rowsToUpload < 1)
-                    rowsToUpload = 1;
-                if (rowsToUpload > state->texRows[a])
-                    rowsToUpload = state->texRows[a];
-                const Rectangle rec = {0.0f, 0.0f, 512.0f, (float)rowsToUpload};
-                UpdateTextureRec(sys->instanceTextures[a][1], rec, dst1);
-                state->lastHash[a][1] = h1;
-                state->lastUploadedCount[a][1] = vis1;
-            }
-        }
-        else
-        {
-            state->lastUploadedCount[a][1] = 0;
-        }
     }
 
     state->prepared = true;
     state->preparedCamera = camera;
     state->preparedOffset = worldOffset;
     state->preparedQuality = quality;
+    state->preparedDrawDistance = sys->drawDistance;
+    state->preparedLodDistance = sys->lodDistance;
     state->preparedScreenW = sw;
     state->preparedScreenH = sh;
 }
@@ -1883,6 +1979,7 @@ static Shader s_shrubShadowShader = {0};
 static unsigned int s_shrubShadowShaderId = 0;
 static int s_shrubShadowLocInstTex = -1;
 static int s_shrubShadowLocBaseOffset = -1;
+static int s_shrubShadowLocWorldOffset = -1;
 
 void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffset,
                                     float time, Vector2 windDirection, float windStrength)
@@ -1910,6 +2007,7 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
     {
         s_shrubShadowLocInstTex = GetShaderLocation(s_shrubShadowShader, "u_shrubInstanceTex");
         s_shrubShadowLocBaseOffset = GetShaderLocation(s_shrubShadowShader, "u_instanceBaseOffset");
+        s_shrubShadowLocWorldOffset = GetShaderLocation(s_shrubShadowShader, "u_worldOffset");
         s_shrubShadowShaderId = s_shrubShadowShader.id;
     }
 
@@ -1927,8 +2025,13 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
         int zero = 0;
         SetShaderValue(s_shrubShadowShader, s_shrubShadowLocBaseOffset, &zero, SHADER_UNIFORM_INT);
     }
-    const Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
-    const Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
+    // New shadow VS evaluates deformation in absolute world coordinates.
+    // Preserve the old local-space MVP only when loading a legacy shader.
+    Matrix mvp = EnvShadow_GetLightVP();
+    if (s_shrubShadowLocWorldOffset >= 0)
+        SetShaderValue(s_shrubShadowShader, s_shrubShadowLocWorldOffset, &worldOffset, SHADER_UNIFORM_VEC3);
+    else
+        mvp = MatrixMultiply(MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z), mvp);
     SetShaderValueMatrix(s_shrubShadowShader, s_shrubShadowShader.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
     for (int a = 0; a < MAP_SHRUB_ARCHETYPE_COUNT; a++)
@@ -1973,6 +2076,8 @@ void MapProp_UnloadShrubSystem(MapShrubSystem *sys)
         }
         if (state)
         {
+            if (state->blocks[a])
+                MemFree(state->blocks[a]);
             if (state->records[a])
                 MemFree(state->records[a]);
             if (state->uploadScratch[a][0])

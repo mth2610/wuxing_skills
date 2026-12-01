@@ -49,14 +49,14 @@ void main()
         }
 
         float rawBendSq = dot(windBend, windBend);
-        float rawBendLen = (rawBendSq > 1e-10) ? (rawBendSq * inversesqrt(rawBendSq)) : 0.0;
-        if (rawBendLen > maxAllowedBend) {
-            windBend *= maxAllowedBend / rawBendLen;
-            rawBendLen = maxAllowedBend;
+        // Only squared displacement is required for vertical compression.
+        // Avoid sqrt in the common unclamped path; preserve the tiny-bend cutoff.
+        float limitSq = maxAllowedBend * maxAllowedBend;
+        if (rawBendSq > limitSq) {
+            windBend *= maxAllowedBend * inversesqrt(rawBendSq);
+            rawBendSq = limitSq;
         }
-
-        float dispLen = rawBendLen * rootMask;
-        float dispSq = dispLen * dispLen;
+        float dispSq = rawBendSq > 1e-10 ? rawBendSq * rootMask * rootMask : 0.0;
         float effHeight = max(abs(local.y), 0.15);
         local.xz += windBend * rootMask;
         local.y  -= dispSq / (effHeight * 3.6 + dispSq * (0.28 / effHeight));

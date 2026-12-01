@@ -9,6 +9,7 @@
 #include "raymath.h"
 #include <math.h>
 #include <stdlib.h>
+#include <limits.h>
 
 #ifndef PI
 #define PI 3.14159265358979323846f
@@ -22,26 +23,8 @@ static inline float Fluff_Random01(unsigned int *rng)
 
 static inline void Fluff_FastSinCos(float angleRad, float *restrict outSin, float *restrict outCos)
 {
-    const float kInvPi = 0.31830988618379067f;
-    const float kPiHi = 3.14159250259399414f;
-    const float kPiLo = 1.5099579909783764e-7f;
-
-    float y = angleRad * kInvPi;
-    int q = (int)(y >= 0.0f ? (y + 0.5f) : (y - 0.5f));
-    float qf = (float)q;
-    float x = (angleRad - qf * kPiHi) - qf * kPiLo;
-    float x2 = x * x;
-
-    float s = ((-0.00019840874f * x2 + 0.0083333310f) * x2 - 0.16666667f) * (x * x2) + x;
-    float c = ((-0.0013888378f * x2 + 0.041666638f) * x2 - 0.5f) * x2 + 1.0f;
-
-    if (q & 1)
-    {
-        s = -s;
-        c = -c;
-    }
-    *outSin = s;
-    *outCos = c;
+    // Shared quadrant-reduced implementation; no unbounded float-to-int cast.
+    Nature_FastSinCos(angleRad, outSin, outCos);
 }
 
 static inline int Fluff_GetActiveCount(int totalCount)
@@ -50,14 +33,14 @@ static inline int Fluff_GetActiveCount(int totalCount)
     if (q >= GFX_HIGH)
         return totalCount;
     if (q == GFX_MED)
-        return (totalCount * 3 + 3) >> 2;
-    return (totalCount + 1) >> 1;
+        return totalCount - totalCount / 4;
+    return totalCount / 2 + totalCount % 2;
 }
 
 MapFluffSystem MapProp_CreateFluffSystem(int count, unsigned int seed)
 {
     MapFluffSystem sys = {0};
-    if (count <= 0)
+    if (count <= 0 || (size_t)count > UINT_MAX / sizeof(MapFluffParticle))
         return sys;
 
     sys.particles = (MapFluffParticle *)MemAlloc((unsigned int)count * sizeof(MapFluffParticle));
@@ -66,25 +49,28 @@ MapFluffSystem MapProp_CreateFluffSystem(int count, unsigned int seed)
     sys.count = count;
 
     // Generate soft circular dandelion spore texture (16x16)
-    Image img = GenImageColor(16, 16, (Color){0, 0, 0, 0});
+    // Straight-alpha texture: keep transparent texels white to prevent dark
+    // fringes under bilinear filtering. The upload consumes this image synchronously.
+    Color pixels[16 * 16];
     for (int y = 0; y < 16; y++)
     {
-        float dy = ((float)y - 7.5f) * (1.0f / 7.5f);
-        float dy2 = dy * dy;
+        const float dy = ((float)y - 7.5f) * (1.0f / 7.5f);
         for (int x = 0; x < 16; x++)
         {
-            float dx = ((float)x - 7.5f) * (1.0f / 7.5f);
-            float r2 = dx * dx + dy2;
-            if (r2 < 1.0f)
-            {
-                float a = powf(1.0f - sqrtf(r2), 1.7f);
-                ImageDrawPixel(&img, x, y, (Color){255, 255, 255, (unsigned char)(a * 255.0f)});
-            }
+            const float dx = ((float)x - 7.5f) * (1.0f / 7.5f);
+            const float r2 = dx * dx + dy * dy;
+            const float a = r2 < 1.0f ? powf(1.0f - sqrtf(r2), 1.7f) : 0.0f;
+            pixels[y * 16 + x] = (Color){255, 255, 255, (unsigned char)(a * 255.0f)};
         }
     }
+    Image img = {pixels, 16, 16, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     sys.texture = LoadTextureFromImage(img);
+    if (!sys.texture.id) {
+        MemFree(sys.particles);
+        return (MapFluffSystem){0};
+    }
     SetTextureFilter(sys.texture, TEXTURE_FILTER_BILINEAR);
-    UnloadImage(img);
+    SetTextureWrap(sys.texture, TEXTURE_WRAP_CLAMP);
 
     unsigned int rng = seed ? seed : 0x6a1f29u;
     for (int i = 0; i < count; i++)
@@ -111,13 +97,15 @@ void MapProp_UpdateFluffSystem(MapFluffSystem *fluff, Vector3 cameraTarget,
                                const MapGroundSurface *ground, Vector3 groundCenter,
                                float minGroundY, float dt)
 {
-    if (!fluff || !fluff->ready || !fluff->particles || dt <= 0.0f)
+    if (!fluff || !fluff->ready || !fluff->particles || !isfinite(dt) || dt <= 0.0f ||
+        !isfinite(cameraTarget.x) || !isfinite(cameraTarget.z) || !isfinite(minGroundY))
         return;
 
     const float windDirX = 0.78f;
     const float windDirY = -0.04f;
     const float windDirZ = 0.62f;
-    const float time = fmodf((float)MapProp_GetRenderTime(), 628.31853f);
+    const double renderTime = MapProp_GetRenderTime();
+    const float time = isfinite(renderTime) ? (float)fmod(renderTime, 628.3185307179586477) : 0.0f;
     const float tWave = time * 1.35f;
     const float tLift = time * 0.85f;
     const bool hasGround = (ground != NULL && ground->ready);
@@ -152,12 +140,17 @@ void MapProp_UpdateFluffSystem(MapFluffSystem *fluff, Vector3 cameraTarget,
         p->position.y += (windDirY * spd + lift * 0.07f) * dt;
         p->position.z += (windDirZ * spd - wave * 0.09f) * dt;
         p->rot += p->rotSpeed * dt;
+        // Keep angles bounded even during long-running maps. Preserve normal
+        // per-frame float arithmetic; recover from an invalid angle.
+        if (!isfinite(p->rot)) p->rot = 0.0f;
+        else if (fabsf(p->rot) >= 2.0f * PI)
+            p->rot = fmodf(p->rot, 2.0f * PI);
 
         float dx = p->position.x - cameraTarget.x;
         float dz = p->position.z - cameraTarget.z;
         float distSq = dx * dx + dz * dz;
 
-        if (distSq > 256.0f || p->position.y < minGroundY)
+        if (!isfinite(distSq) || !isfinite(p->position.y) || distSq > 256.0f || p->position.y < minGroundY)
         {
             int dirSlot = i % 11;
             float spawnDist = 14.5f + (float)(i % 7) * 0.25f;
@@ -168,6 +161,7 @@ void MapProp_UpdateFluffSystem(MapFluffSystem *fluff, Vector3 cameraTarget,
             if (hasGround)
                 gy = MapProp_SampleGroundHeight(ground, groundCenter, p->position.x, p->position.z);
 
+            if (!isfinite(gy)) gy = minGroundY;
             p->position.y = fmaxf(gy + 0.5f, minGroundY + 0.8f) + (float)(i % 5) * 0.65f;
         }
     }
@@ -180,22 +174,27 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
 
     Vector3 forward = Vector3Subtract(cam.target, cam.position);
     float fwdLenSq = forward.x * forward.x + forward.y * forward.y + forward.z * forward.z;
-    if (fwdLenSq < 1e-6f)
+    if (!isfinite(fwdLenSq) || fwdLenSq < 1e-6f)
         return;
     forward = Vector3Scale(forward, 1.0f / sqrtf(fwdLenSq));
 
     Vector3 right = Vector3CrossProduct(forward, cam.up);
     float rightLenSq = right.x * right.x + right.y * right.y + right.z * right.z;
-    if (rightLenSq < 1e-6f)
-        return;
+    if (!isfinite(rightLenSq) || rightLenSq < 1e-6f) {
+        const Vector3 axis = fabsf(forward.y) < 0.9f ? (Vector3){0,1,0} : (Vector3){1,0,0};
+        right = Vector3CrossProduct(forward, axis);
+        rightLenSq = right.x*right.x + right.y*right.y + right.z*right.z;
+    }
     right = Vector3Scale(right, 1.0f / sqrtf(rightLenSq));
     Vector3 up = Vector3CrossProduct(right, forward);
 
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
-    float aspect = (float)sw / (float)(sh > 1 ? sh : 1);
     bool isOrtho = (cam.projection == CAMERA_ORTHOGRAPHIC);
-    float tanHalfFovV = tanf(cam.fovy * DEG2RAD * 0.5f);
+    if (sw <= 0 || sh <= 0 || !isfinite(cam.fovy) || cam.fovy <= 0.0f ||
+        (!isOrtho && cam.fovy >= 180.0f)) return;
+    float aspect = (float)sw / (float)sh;
+    float tanHalfFovV = isOrtho ? 0.0f : tanf(cam.fovy * DEG2RAD * 0.5f);
     float tanHalfFovH = tanHalfFovV * aspect;
     float orthoHalfV = cam.fovy * 0.5f;
     float orthoHalfH = orthoHalfV * aspect;
@@ -208,12 +207,7 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
     int activeCount = Fluff_GetActiveCount(fluff->count);
     const MapFluffParticle *restrict particles = fluff->particles;
 
-    rlDisableDepthMask();
-    rlDisableBackfaceCulling();
-    BeginBlendMode(BLEND_ALPHA);
-
-    rlSetTexture(fluff->texture.id);
-    rlBegin(RL_QUADS);
+    bool batchStarted = false;
 
     // Ngưỡng bình phương khoảng cách để bỏ qua sqrtf & SmoothStep ở vùng giữa [1.8m .. 12.0m]
     const float kNearFadeEndSq = 3.24f;   // 1.8^2
@@ -226,24 +220,27 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
         float dy = p->position.y - cam.position.y;
         float dz = p->position.z - cam.position.z;
         float distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > 256.0f || distSq < 0.36f)
+        if (!isfinite(distSq) || distSq > 256.0f || distSq < 0.36f ||
+            !isfinite(p->size) || p->size <= 0.0f || !isfinite(p->opacity))
             continue;
 
         // Frustum culling từng hạt trước khi tính sin/cos và đẩy đỉnh
         float depth = dx * forward.x + dy * forward.y + dz * forward.z;
         float halfSize = p->size * 0.5f;
-        if (depth < -halfSize)
+        // A rotated square projects up to sqrt(2)*halfSize onto either axis.
+        const float extent = halfSize * 1.4142135623730951f;
+        if (depth < -extent)
             continue;
 
         float halfV = isOrtho ? orthoHalfV : (tanHalfFovV * (depth > 0.0f ? depth : 0.0f));
         float halfH = isOrtho ? orthoHalfH : (tanHalfFovH * (depth > 0.0f ? depth : 0.0f));
 
         float sideDist = fabsf(dx * right.x + dy * right.y + dz * right.z);
-        if (sideDist > halfH + halfSize)
+        if (sideDist > halfH + extent)
             continue;
 
         float vertDist = fabsf(dx * up.x + dy * up.y + dz * up.z);
-        if (vertDist > halfV + halfSize)
+        if (vertDist > halfV + extent)
             continue;
 
         float fade = p->opacity;
@@ -256,7 +253,7 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
             fade *= (1.0f - MapMath_SmoothStep01(12.0f, 16.0f, sqrtf(distSq)));
         }
 
-        unsigned char alpha = (unsigned char)(255.0f * fade);
+        unsigned char alpha = (unsigned char)(255.0f * fminf(fmaxf(fade, 0.0f), 1.0f));
         if (alpha < 4)
             continue;
 
@@ -277,6 +274,17 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
         float py = p->position.y;
         float pz = p->position.z;
 
+        if (!batchStarted) {
+            // Flush earlier geometry before changing depth-write state; flush
+            // this transparent batch before restoring it (rlgl is deferred).
+            rlDrawRenderBatchActive();
+            BeginBlendMode(BLEND_ALPHA);
+            rlDisableDepthMask();
+            rlDisableBackfaceCulling();
+            rlSetTexture(fluff->texture.id);
+            rlBegin(RL_QUADS);
+            batchStarted = true;
+        }
         rlColor4ub(baseR, baseG, baseB, alpha);
         rlTexCoord2f(0.0f, 1.0f);
         rlVertex3f(px - rxx - ryx, py - rxy - ryy, pz - rxz - ryz);
@@ -288,7 +296,9 @@ void MapProp_DrawFluffSystem(const MapFluffSystem *fluff, Camera3D cam)
         rlVertex3f(px - rxx + ryx, py - rxy + ryy, pz - rxz + ryz);
     }
 
+    if (!batchStarted) return;
     rlEnd();
+    rlDrawRenderBatchActive();
     rlSetTexture(0);
 
     EndBlendMode();
