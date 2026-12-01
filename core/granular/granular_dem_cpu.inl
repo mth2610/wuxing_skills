@@ -326,17 +326,25 @@ const GranularMaterialProfile *GranularSim_GetMaterialProfile(GranularMaterialId
     return &k_granularMaterials[id];
 }
 
-static inline int GranularCpu_CellIndex(Vector3 p, Vector3 origin, float cellSize)
-{
-    int gx = ((int)floorf((p.x - origin.x) / cellSize)) & GRANULAR_CPU_GRID_MASK;
-    int gy = ((int)floorf((p.y - origin.y) / cellSize)) & GRANULAR_CPU_GRID_MASK;
-    int gz = ((int)floorf((p.z - origin.z) / cellSize)) & GRANULAR_CPU_GRID_MASK;
+/* Preserve the normal float path; only use modulo before casting when
+ * coordinates exceed the range of int. The grid is periodic. */
+static inline int GranularCpu_WrapCell(float p, float origin, float cellSize) {
+    float q = floorf((p-origin)/cellSize);
+    if (q >= -2147483648.0f && q < 2147483648.0f)
+        return ((unsigned int)(int)q) & GRANULAR_CPU_GRID_MASK;
+    double v = floor(((double)p-(double)origin)/(double)cellSize);
+    return (int)(fmod(v, GRANULAR_CPU_GRID_DIM) + GRANULAR_CPU_GRID_DIM) & GRANULAR_CPU_GRID_MASK;
+}
+static inline int GranularCpu_CellIndex(Vector3 p, Vector3 origin, float cellSize) {
+    int gx=GranularCpu_WrapCell(p.x,origin.x,cellSize);
+    int gy=GranularCpu_WrapCell(p.y,origin.y,cellSize);
+    int gz=GranularCpu_WrapCell(p.z,origin.z,cellSize);
     return (gz * GRANULAR_CPU_GRID_DIM + gy) * GRANULAR_CPU_GRID_DIM + gx;
 }
 
 static inline float GranularCpu_WaveEnvelope(const GranularWaveDesc *w)
 {
-    if (!w || w->kind == GRANULAR_WAVE_NONE || w->duration <= 0.0f) return 0.0f;
+    if (!w || w->kind == GRANULAR_WAVE_NONE || !(w->duration > 0.0f)) return 0.0f;
     if (w->elapsed < 0.0f || w->elapsed >= w->duration) return 0.0f;
     float env = 1.0f;
     if (w->attackTime > 1e-4f && w->elapsed < w->attackTime) {
@@ -619,30 +627,45 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
                                                 float dt, float elapsedTime,
                                                 Vector3 receiverPoint, Vector3 receiverNormal)
 {
-    if (!grains || count <= 0 || dt <= 0.0f) return 0.0f;
+    dt = Granular_StepTime(dt);
+    if (!grains || count <= 0 || dt <= 0.0f || !Granular_IsFiniteVec(receiverPoint)) return 0.0f;
+    if (!isfinite(elapsedTime)) elapsedTime = 0.0f;
+    if (!waves) waveCount=0;
+    if (waveCount > GRANULAR_MAX_ACTIVE_WAVES) waveCount=GRANULAR_MAX_ACTIVE_WAVES;
+    if (waveCount < 0) waveCount=0;
+    for (int i=0;i<waveCount;i++) if (!Granular_IsValidWave(&waves[i])) waves[i].kind=GRANULAR_WAVE_NONE;
     if (count > GRANULAR_CPU_MAX_GRAINS) count = GRANULAR_CPU_MAX_GRAINS;
 
     float nLen = sqrtf(receiverNormal.x * receiverNormal.x +
                        receiverNormal.y * receiverNormal.y +
                        receiverNormal.z * receiverNormal.z);
-    Vector3 rNorm = (nLen > 1e-5f)
+    Vector3 rNorm = (isfinite(nLen) && nLen > 1e-5f)
         ? (Vector3){receiverNormal.x / nLen, receiverNormal.y / nLen, receiverNormal.z / nLen}
         : (Vector3){0.0f, 1.0f, 0.0f};
 
     float maxRadius = 0.02f;
     for (int i = 0; i < count; i++) {
+        if (!Granular_IsValidGrain(&grains[i])) { grains[i].lifetime=0.0f; continue; }
         if (grains[i].radius > maxRadius) maxRadius = grains[i].radius;
     }
-    float cellSize = maxRadius * 2.2f;
+    float cellSize = maxRadius * 2.3f;
     if (cellSize < 0.04f) cellSize = 0.04f;
 
     static int s_cpuHeads[GRANULAR_CPU_GRID_CELLS];
     static int s_cpuNext[GRANULAR_CPU_MAX_GRAINS];
     static Vector3 s_forces[GRANULAR_CPU_MAX_GRAINS];
     static int s_coord[GRANULAR_CPU_MAX_GRAINS];
+    static int s_cells[GRANULAR_CPU_MAX_GRAINS];
+    static Vector3 s_waveAcc[GRANULAR_CPU_MAX_GRAINS];
+    static float s_effWind[GRANULAR_CPU_MAX_GRAINS];
+    static bool s_headsInitialized;
+    if (!s_headsInitialized) {
+        for (int c=0;c<GRANULAR_CPU_GRID_CELLS;c++) s_cpuHeads[c]=-1;
+        s_headsInitialized=true;
+    }
 
     const int substeps = 4;
-    float subDt = fminf(dt, 1.0f / 30.0f) / (float)substeps;
+    float subDt = dt / (float)substeps;
     float totalShearWork = 0.0f;
 
     for (int step = 0; step < substeps; step++) {
@@ -653,16 +676,26 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             }
         }
 
-        for (int c = 0; c < GRANULAR_CPU_GRID_CELLS; c++) s_cpuHeads[c] = -1;
+        /* Wave recycling may move grains. Resolve all such moves BEFORE
+         * inserting into the grid; neighbor queries see one consistent snapshot. */
+        for (int i=0;i<count;i++) {
+            s_waveAcc[i]=(Vector3){0}; s_effWind[i]=0.0f;
+            if (grains[i].lifetime<=0.0f || waveCount==0) continue;
+            const GranularMaterialProfile *mat=matOverride?matOverride:GranularSim_GetMaterialProfile((GranularMaterialId)grains[i].materialId);
+            GranularCpu_EvaluateWaves(&grains[i],mat,waves,waveCount,simTime,&s_waveAcc[i],&s_effWind[i]);
+            if (!Granular_IsValidGrain(&grains[i])) grains[i].lifetime=0.0f;
+        }
 
         for (int i = 0; i < count; i++) {
             s_forces[i] = (Vector3){0.0f, 0.0f, 0.0f};
             s_coord[i] = 0;
+            s_cells[i] = -1;
             if (grains[i].lifetime <= 0.0f) {
                 s_cpuNext[i] = -1;
                 continue;
             }
             int cell = GranularCpu_CellIndex(grains[i].position, receiverPoint, cellSize);
+            s_cells[i]=cell;
             s_cpuNext[i] = s_cpuHeads[cell];
             s_cpuHeads[cell] = i;
         }
@@ -697,9 +730,8 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             }
 
             // Unified Kinodynamic Wave evaluation + Shields entrainment gate
-            float effWind = 0.0f;
-            Vector3 waveAcc = {0.0f, 0.0f, 0.0f};
-            GranularCpu_EvaluateWaves(&grains[i], mat, waves, waveCount, simTime, &waveAcc, &effWind);
+            float effWind=s_effWind[i];
+            Vector3 waveAcc=s_waveAcc[i];
             if (grains[i].flags == 1u) {
                 if (effWind >= mat->criticalEntrainmentMps) {
                     grains[i].flags = 0u; // Break static repose lock!
@@ -713,7 +745,7 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
                 acc.z += waveAcc.z;
             }
 
-            int cell = GranularCpu_CellIndex(posI, receiverPoint, cellSize);
+            int cell = s_cells[i];
             int cz = cell / (GRANULAR_CPU_GRID_DIM * GRANULAR_CPU_GRID_DIM);
             int cy = (cell / GRANULAR_CPU_GRID_DIM) % GRANULAR_CPU_GRID_DIM;
             int cx = cell % GRANULAR_CPU_GRID_DIM;
@@ -735,12 +767,20 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
                                 float sumR = radI + grains[j].radius;
                                 float interactR = sumR * (mat->cohesion > 0.0f ? 1.15f : 1.0f);
 
-                                if (distSq > 1e-8f && distSq < interactR * interactR) {
+                                if (distSq < interactR * interactR) {
                                     float dist = sqrtf(distSq);
-                                    float invDist = 1.0f / dist;
-                                    float nX = rx * invDist;
-                                    float nY = ry * invDist;
-                                    float nZ = rz * invDist;
+                                    float nX,nY,nZ;
+                                    if (dist > 1e-4f) {
+                                        float invDist=1.0f/dist;
+                                        nX=rx*invDist;nY=ry*invDist;nZ=rz*invDist;
+                                    } else {
+                                        /* Exact/near coincidence: deterministic antisymmetric normal.
+                                         * Same unordered-pair hash on CPU and GLSL. */
+                                        unsigned int lo=(unsigned int)(i<j?i:j),hi=(unsigned int)(i<j?j:i);
+                                        unsigned int axis=(lo*73856093u ^ hi*19349663u)%3u;
+                                        float sign=i<j?1.0f:-1.0f;
+                                        nX=axis==0u?sign:0.0f;nY=axis==1u?sign:0.0f;nZ=axis==2u?sign:0.0f;
+                                    }
                                     float overlap = sumR - dist;
 
                                     if (overlap > 0.0f) {
@@ -817,7 +857,7 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             float distToPlane = dx * rNorm.x + dy * rNorm.y + dz * rNorm.z;
             float pen = grains[i].radius - distToPlane;
 
-            bool groundContact = false;
+            bool groundContact = pen >= -1e-5f;
             if (pen > 0.0f) {
                 groundContact = true;
                 grains[i].position.x += rNorm.x * pen;
@@ -879,10 +919,15 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             float ao = (float)totalContacts / 7.0f;
             if (ao > 1.0f) ao = 1.0f;
             grains[i].contactAO = ao;
-            grains[i].lifetime -= subDt;
+            grains[i].lifetime = fmaxf(0.0f,grains[i].lifetime-subDt);
+            if (!Granular_IsFiniteVec(grains[i].position) || !Granular_IsFiniteVec(grains[i].velocity)) {
+                grains[i].position=(Vector3){0}; grains[i].velocity=(Vector3){0}; grains[i].lifetime=0.0f;
+            }
         }
+        /* Clear only cells that were inserted, not all 32768 cells. */
+        for (int i=0;i<count;i++) if (s_cells[i]>=0) s_cpuHeads[s_cells[i]]=-1;
     }
-    return totalShearWork;
+    return isfinite(totalShearWork)?totalShearWork:0.0f;
 }
 
 float GranularSim_StepCpuDeterministic(GranularGrainState *grains, int count,

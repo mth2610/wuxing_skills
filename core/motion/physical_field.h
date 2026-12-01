@@ -2,7 +2,16 @@
 #define CORE_PHYSICAL_FIELD_H
 #include <stddef.h>
 #include "core/motion/motion_flow.h"
+#include "core/force_field.h"
+#include <math.h>
+#include <float.h>
 #define FIELD_MAX_FORCE_LAWS 8
+
+static inline bool Field_FiniteVector(Vector3 p)
+{
+  return isfinite(p.x) && isfinite(p.y) && isfinite(p.z);
+}
+
 
 /* All geometry is metres in a rigid local frame. Scaling is explicit in
  * geometry dimensions; transforms never scale positions or velocities. */
@@ -116,6 +125,10 @@ static inline GuideTuning GuideTuning_Derive(const BodyPhysicalProperties *body,
       out.maxForceNewtons * 0.25f);
   out.turbulenceSpeedMps =
       sqrtf(out.turbulenceForceNewtons * out.eddyLengthM / body->massKg);
+  if (!isfinite(out.stiffnessNPerM) || !isfinite(out.maxForceNewtons) ||
+      !isfinite(out.forwardForceNewtons) || !isfinite(out.settlingTimeSec) ||
+      !isfinite(out.turbulenceForceNewtons) || !isfinite(out.turbulenceSpeedMps))
+    return (GuideTuning){0};
   return out;
 }
 
@@ -183,6 +196,9 @@ typedef struct FieldSample
 static inline BodyPhysicalProperties BodyPhysicalProperties_Sphere(
     float massKg, float densityKgM3, float dragCoefficient)
 {
+  if (!isfinite(massKg) || massKg <= 0.0f || !isfinite(densityKgM3) ||
+      densityKgM3 <= 0.0f || !isfinite(dragCoefficient) || dragCoefficient < 0.0f)
+    return (BodyPhysicalProperties){0};
   BodyPhysicalProperties b = {.massKg = massKg,
                               .densityKgM3 = densityKgM3,
                               .dragCoefficient = dragCoefficient,
@@ -193,6 +209,9 @@ static inline BodyPhysicalProperties BodyPhysicalProperties_Sphere(
     float radius = cbrtf(b.volumeM3 * 0.2387324146f);
     b.projectedAreaM2 = 3.1415926536f * radius * radius;
   }
+  if (!isfinite(b.volumeM3) || b.volumeM3 <= 0.0f ||
+      !isfinite(b.projectedAreaM2) || b.projectedAreaM2 <= 0.0f)
+    return (BodyPhysicalProperties){0};
   return b;
 }
 
@@ -237,7 +256,8 @@ static inline BodyPhysicalProperties BodyPhysicalProperties_Lamina(
   b.projectedAreaM2 = areaM2;
   b.dragCoefficient = material->dragCoefficient;
   b.immersionFraction = 1;
-  if (!isfinite(b.massKg) || !isfinite(b.volumeM3) || !isfinite(b.densityKgM3))
+  if (!isfinite(b.massKg) || !isfinite(b.volumeM3) || !isfinite(b.densityKgM3) ||
+      b.massKg <= 0.0f || b.volumeM3 <= 0.0f || b.densityKgM3 <= 0.0f)
     return (BodyPhysicalProperties){0};
   return b;
 }
@@ -274,7 +294,7 @@ static inline Vector3 FieldTransform_LocalVector(const FieldTransform *t, Vector
 static inline Vector3 Field_NormalizeAxisOrUp(Vector3 axis)
 {
   float lenSq = MotionVec_Dot(axis, axis);
-  if (lenSq < 0.01f)
+  if (!isfinite(lenSq) || lenSq < 0.01f)
     return (Vector3){0, 1, 0};
   if (fabsf(lenSq - 1.0f) <= 1e-5f)
     return axis;
@@ -283,6 +303,9 @@ static inline Vector3 Field_NormalizeAxisOrUp(Vector3 axis)
 
 static inline float FieldLifetime_Weight(const FieldLifetime *l, float age)
 {
+  if (!l || !isfinite(age) || !isfinite(l->startDelaySec) ||
+      !isfinite(l->durationSec) || !isfinite(l->attackSec) || !isfinite(l->fadeSec) ||
+      l->durationSec <= 0.0f) return 0.0f;
   age -= l->startDelaySec;
   if (age < 0.0f || age >= l->durationSec)
     return 0.0f;
@@ -298,7 +321,11 @@ static inline FieldTransform FieldTrajectory_TransformFrom(
     const FieldDesc *d, const FieldTransform *base, float age)
 {
   FieldTransform t = *base;
-  if (d->trajectory.mode == FIELD_TRAJECTORY_PATH)
+  if (d->trajectory.mode == FIELD_TRAJECTORY_PATH &&
+      d->trajectory.path.count >= 2 && d->trajectory.path.count <= MOTION_PATH_MAX_POINTS &&
+      isfinite(d->trajectory.path.length) && d->trajectory.path.length > 0.0f &&
+      isfinite(d->trajectory.speedMps) && isfinite(age) &&
+      isfinite(fmaxf(age - d->lifetime.startDelaySec, 0.0f) * d->trajectory.speedMps))
   {
     MotionPathSample p = MotionPath_Sample(
         &d->trajectory.path,
@@ -456,7 +483,11 @@ static inline Vector3 ForceLaw_Evaluate(
 /* Flow channels blend; force and acceleration channels accumulate. */
 static inline void FieldSample_Combine(FieldSample *out, const FieldSample *in)
 {
-  for (int i = 0; i < in->controllerCount &&
+  if (!out || !in || out == in) return;
+  if (out->controllerCount < 0) out->controllerCount = 0;
+  if (out->controllerCount > FIELD_MAX_CONTROLLER_RESPONSES)
+    out->controllerCount = FIELD_MAX_CONTROLLER_RESPONSES;
+  for (int i = 0; i < in->controllerCount && i < FIELD_MAX_CONTROLLER_RESPONSES &&
                   out->controllerCount < FIELD_MAX_CONTROLLER_RESPONSES;
        i++)
     out->controllers[out->controllerCount++] = in->controllers[i];
@@ -522,6 +553,8 @@ static inline Vector3 FieldFlow_PotentialAt(
                    : FieldFlow_CharacteristicRadius(volume) * 0.25f;
   if (eddy <= 0.0f || !isfinite(eddy))
     return (Vector3){0};
+  if (MotionFlow_CurlOctaves(&flow->procedural)>1)
+    return MotionVec_Scale(MotionFlow_AnalyticSpectrum(&flow->procedural,p,time,eddy).potential,weight);
   float invEddy = 1.0f / eddy;
   float phase = time * flow->procedural.turbulenceSpeedMps * invEddy;
   Vector3 q = {p.x * invEddy + phase * 0.37f,
@@ -568,12 +601,47 @@ static inline bool FieldVolume_IsDeepInCore(
   return false;
 }
 
+/* Analytic gradient of the authored cubic volume envelope. The closest
+ * point gives the distance gradient for sphere/capsule/path away from ties.
+ * Box edges and equidistant path segments are piecewise differentiable. */
+static inline Vector3 FieldVolume_WeightGradient(const FieldVolume *v,Vector3 p,
+    const MotionPathSample *pathSample,float weight) {
+  if (!(weight>0.0f && weight<1.0f)) return (Vector3){0};
+  float d; Vector3 grad;
+  if (v->shape==FIELD_BOX) {
+    Vector3 h=v->halfExtentsM;
+    Vector3 q={fabsf(p.x)/h.x,fabsf(p.y)/h.y,fabsf(p.z)/h.z};
+    if(q.x>=q.y && q.x>=q.z) {d=q.x;grad=(Vector3){copysignf(1.0f/h.x,p.x),0,0};}
+    else if(q.y>=q.z) {d=q.y;grad=(Vector3){0,copysignf(1.0f/h.y,p.y),0};}
+    else {d=q.z;grad=(Vector3){0,0,copysignf(1.0f/h.z,p.z)};}
+  } else {
+    Vector3 nearest={0};
+    if(v->shape==FIELD_PATH_TUBE && pathSample) nearest=pathSample->position;
+    else if(v->shape==FIELD_CAPSULE) {
+      Vector3 delta=MotionVec_Sub(v->capsuleEnd,v->capsuleStart);
+      float sq=MotionVec_Dot(delta,delta);
+      float t=sq>1e-12f?Motion_Clamp(MotionVec_Dot(MotionVec_Sub(p,v->capsuleStart),delta)/sq,0,1):0;
+      nearest=MotionVec_Add(v->capsuleStart,MotionVec_Scale(delta,t));
+    }
+    Vector3 diff=MotionVec_Sub(p,nearest);
+    float len=MotionVec_Length(diff);
+    if(!(len>0.0f)||!(v->radiusM>0.0f)) return (Vector3){0};
+    d=len/v->radiusM;grad=MotionVec_Scale(diff,(1.0f/len)/v->radiusM);
+  }
+  float inv=1.0f/fmaxf(1.0f-v->coreFraction,.0001f);
+  float x=Motion_Clamp((d-v->coreFraction)*inv,0,1);
+  return MotionVec_Scale(grad,-6.0f*x*(1.0f-x)*inv);
+}
+
 static inline Vector3 FieldFlow_EvaluateWithWeightAt(
     const FlowField *flow, const FieldVolume *volume, Vector3 p, float time,
     const MotionPathSample *pathSample, float weight)
 {
   Vector3 out = {0};
-  if (weight <= 0.0f || !MotionFlow_IsValid(&flow->procedural))
+  if (!flow || !volume || !isfinite(weight) || weight <= 0.0f ||
+      !Field_FiniteVector(p) || !isfinite(time) ||
+      (volume->shape == FIELD_PATH_TUBE && !pathSample) ||
+      !MotionFlow_IsValid(&flow->procedural))
     return out;
   float radius = FieldFlow_CharacteristicRadius(volume);
   Vector3 center = {0}, axis = Field_NormalizeAxisOrUp(flow->axis);
@@ -610,6 +678,13 @@ static inline Vector3 FieldFlow_EvaluateWithWeightAt(
                              flow->procedural.swirlSpeedMps / radius * weight));
   }
 
+  if (flow->procedural.turbulenceSpeedMps > 0.0f && MotionFlow_CurlOctaves(&flow->procedural)>1)
+  {
+    float eddy=flow->procedural.eddyLengthM>0.0f?flow->procedural.eddyLengthM:radius*.25f;
+    Vector3 grad=FieldVolume_WeightGradient(volume,p,pathSample,weight);
+    return MotionVec_Add(out,MotionFlow_WeightedAnalyticCurl(
+        MotionFlow_AnalyticSpectrum(&flow->procedural,p,time,eddy),weight,grad));
+  }
   if (flow->procedural.turbulenceSpeedMps > 0.0f)
   {
     float eddy = flow->procedural.eddyLengthM > 0.0f
@@ -628,54 +703,19 @@ static inline Vector3 FieldFlow_EvaluateWithWeightAt(
     float amp = flow->procedural.turbulenceSpeedMps * eddy;
     float scale = amp / (2.0f * h);
 
-    float ax_y, ax_z, ay_x, ay_z, az_x, az_y;
-    if (weight >= 1.0f && FieldVolume_IsDeepInCore(volume, p, h, pathSample))
+    Vector3 wp = {1.0f, 1.0f, 1.0f}, wm = wp;
+    if (!(weight >= 1.0f && FieldVolume_IsDeepInCore(volume, p, h, pathSample)))
     {
-      /* Fast-path: cả 6 điểm dịch chuyển đều nằm trong vùng lõi (weight == 1.0f) */
-      ax_y = Noise_Perlin3D(q.x + step + 31.416f, q.y + 31.416f, q.z + 31.416f) -
-             Noise_Perlin3D(q.x - step + 31.416f, q.y + 31.416f, q.z + 31.416f);
-      ax_z = Noise_Perlin3D(q.x + step + 67.234f, q.y + 67.234f, q.z + 67.234f) -
-             Noise_Perlin3D(q.x - step + 67.234f, q.y + 67.234f, q.z + 67.234f);
-
-      ay_x = Noise_Perlin3D(q.x, q.y + step, q.z) -
-             Noise_Perlin3D(q.x, q.y - step, q.z);
-      ay_z = Noise_Perlin3D(q.x + 67.234f, q.y + step + 67.234f, q.z + 67.234f) -
-             Noise_Perlin3D(q.x + 67.234f, q.y - step + 67.234f, q.z + 67.234f);
-
-      az_x = Noise_Perlin3D(q.x, q.y, q.z + step) -
-             Noise_Perlin3D(q.x, q.y, q.z - step);
-      az_y = Noise_Perlin3D(q.x + 31.416f, q.y + 31.416f, q.z + step + 31.416f) -
-             Noise_Perlin3D(q.x + 31.416f, q.y + 31.416f, q.z - step + 31.416f);
+      wp.x = FieldVolume_WeightFastAt(volume, (Vector3){p.x + h, p.y, p.z}, pathSample);
+      wm.x = FieldVolume_WeightFastAt(volume, (Vector3){p.x - h, p.y, p.z}, pathSample);
+      wp.y = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y + h, p.z}, pathSample);
+      wm.y = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y - h, p.z}, pathSample);
+      wp.z = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y, p.z + h}, pathSample);
+      wm.z = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y, p.z - h}, pathSample);
     }
-    else
-    {
-      float wxPos = FieldVolume_WeightFastAt(volume, (Vector3){p.x + h, p.y, p.z}, pathSample);
-      float wxNeg = FieldVolume_WeightFastAt(volume, (Vector3){p.x - h, p.y, p.z}, pathSample);
-      float wyPos = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y + h, p.z}, pathSample);
-      float wyNeg = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y - h, p.z}, pathSample);
-      float wzPos = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y, p.z + h}, pathSample);
-      float wzNeg = FieldVolume_WeightFastAt(volume, (Vector3){p.x, p.y, p.z - h}, pathSample);
-
-      ax_y = (wxPos > 0.0f ? wxPos * Noise_Perlin3D(q.x + step + 31.416f, q.y + 31.416f, q.z + 31.416f) : 0.0f) -
-             (wxNeg > 0.0f ? wxNeg * Noise_Perlin3D(q.x - step + 31.416f, q.y + 31.416f, q.z + 31.416f) : 0.0f);
-      ax_z = (wxPos > 0.0f ? wxPos * Noise_Perlin3D(q.x + step + 67.234f, q.y + 67.234f, q.z + 67.234f) : 0.0f) -
-             (wxNeg > 0.0f ? wxNeg * Noise_Perlin3D(q.x - step + 67.234f, q.y + 67.234f, q.z + 67.234f) : 0.0f);
-
-      ay_x = (wyPos > 0.0f ? wyPos * Noise_Perlin3D(q.x, q.y + step, q.z) : 0.0f) -
-             (wyNeg > 0.0f ? wyNeg * Noise_Perlin3D(q.x, q.y - step, q.z) : 0.0f);
-      ay_z = (wyPos > 0.0f ? wyPos * Noise_Perlin3D(q.x + 67.234f, q.y + step + 67.234f, q.z + 67.234f) : 0.0f) -
-             (wyNeg > 0.0f ? wyNeg * Noise_Perlin3D(q.x + 67.234f, q.y - step + 67.234f, q.z + 67.234f) : 0.0f);
-
-      az_x = (wzPos > 0.0f ? wzPos * Noise_Perlin3D(q.x, q.y, q.z + step) : 0.0f) -
-             (wzNeg > 0.0f ? wzNeg * Noise_Perlin3D(q.x, q.y, q.z - step) : 0.0f);
-      az_y = (wzPos > 0.0f ? wzPos * Noise_Perlin3D(q.x + 31.416f, q.y + 31.416f, q.z + step + 31.416f) : 0.0f) -
-             (wzNeg > 0.0f ? wzNeg * Noise_Perlin3D(q.x + 31.416f, q.y + 31.416f, q.z - step + 31.416f) : 0.0f);
-    }
-
-    out = MotionVec_Add(
-        out, (Vector3){(ay_z - az_y) * scale,
-                       (az_x - ax_z) * scale,
-                       (ax_y - ay_x) * scale});
+    if (isfinite(scale))
+      out = MotionVec_Add(out, MotionVec_Scale(
+          Noise_Curl3DWeightedDifferences(q, step, wp, wm), scale));
   }
   return out;
 }
@@ -684,6 +724,8 @@ static inline Vector3 FieldFlow_EvaluateAt(
     const FlowField *flow, const FieldVolume *volume, Vector3 p, float time,
     const MotionPathSample *pathSample)
 {
+  if (!flow || !volume || !Field_FiniteVector(p) || !isfinite(time))
+    return (Vector3){0};
   MotionPathSample localSample;
   if (volume && volume->shape == FIELD_PATH_TUBE && !pathSample)
   {
@@ -702,23 +744,33 @@ static inline Vector3 FieldFlow_Evaluate(
   return FieldFlow_EvaluateAt(flow, volume, p, time, NULL);
 }
 
-static inline bool Field_FiniteVector(Vector3 p)
-{
-  return isfinite(p.x) && isfinite(p.y) && isfinite(p.z);
-}
 
 static inline Vector3 Field_LimitVector(Vector3 value, float maximum)
 {
+  if (!Field_FiniteVector(value) || !isfinite(maximum) || maximum <= 0.0f)
+    return (Vector3){0};
   float lenSq = MotionVec_Dot(value, value);
-  return (lenSq > maximum * maximum && lenSq > 1e-16f)
-             ? MotionVec_Scale(value, maximum / sqrtf(lenSq))
-             : value;
+  if (isfinite(lenSq) && lenSq > 1e-16f)
+    return lenSq > maximum * maximum
+               ? MotionVec_Scale(value, maximum / sqrtf(lenSq)) : value;
+  /* Handle overflow and very small vectors without changing normal arithmetic. */
+  double len = sqrt((double)value.x * value.x + (double)value.y * value.y +
+                    (double)value.z * value.z);
+  if (len > maximum)
+    return (Vector3){(float)(value.x * (maximum / len)),
+                     (float)(value.y * (maximum / len)),
+                     (float)(value.z * (maximum / len))};
+  return value;
 }
 
 static inline Vector3 Guide_ImplicitForce(
     Vector3 error, Vector3 relativeVelocity, float stiffness, float mass,
     float weight, float dt)
 {
+  if (!Field_FiniteVector(error) || !Field_FiniteVector(relativeVelocity) ||
+      !isfinite(stiffness) || stiffness < 0.0f || !isfinite(mass) || mass <= 0.0f ||
+      !isfinite(weight) || weight <= 0.0f || !isfinite(dt) || dt < 0.0f)
+    return (Vector3){0};
   stiffness *= weight;
   float damping = 2.0f * sqrtf(stiffness * mass);
   float denominator = 1.0f + (damping + stiffness * dt) * dt / mass;
@@ -732,7 +784,10 @@ static inline void FieldSample_AddController(
     FieldSample *sample, Vector3 drive, Vector3 sampled, float isotropic,
     float axial, Vector3 axis, float cap, float dt)
 {
-  if (dt <= 0.0f || sample->controllerCount >= FIELD_MAX_CONTROLLER_RESPONSES)
+  if (!sample || !isfinite(dt) || dt <= 0.0f || sample->controllerCount < 0 ||
+      sample->controllerCount >= FIELD_MAX_CONTROLLER_RESPONSES ||
+      !Field_FiniteVector(drive) || !Field_FiniteVector(sampled) || !Field_FiniteVector(axis) ||
+      !isfinite(isotropic) || !isfinite(axial) || !isfinite(cap) || cap < 0.0f)
     return;
   FieldControllerResponse *r = &sample->controllers[sample->controllerCount++];
   r->driveNewtons = drive;
@@ -790,12 +845,16 @@ static inline bool Field_PrepareQueryFast(
     const FieldDesc *d, float age, Vector3 position,
     const FieldTransform *preparedFrame, FieldPreparedQuery *out)
 {
+  if (!d || !out || !Field_FiniteVector(position)) return false;
   float lifetime = FieldLifetime_Weight(&d->lifetime, age);
   if (lifetime <= 0.0f)
     return false;
   out->frame = preparedFrame ? *preparedFrame : FieldTrajectory_Transform(d, age);
   out->worldOffset = MotionVec_Sub(position, out->frame.position);
   out->localPos = FieldTransform_LocalVector(&out->frame, out->worldOffset);
+  if (!Field_FiniteVector(out->localPos) || !Field_FiniteVector(out->worldOffset) ||
+      !Field_FiniteVector(out->frame.frameVelocityMps) ||
+      !Field_FiniteVector(out->frame.angularVelocityRadPerSec)) return false;
   out->hasPathSample = false;
 
   const MotionPathSample *pathPtr = NULL;
@@ -810,7 +869,7 @@ static inline bool Field_PrepareQueryFast(
   }
 
   float volWeight = FieldVolume_WeightFastAt(&d->volume, out->localPos, pathPtr);
-  if (volWeight <= 0.0f)
+  if (!isfinite(volWeight) || volWeight <= 0.0f)
     return false;
 
   out->lifetimeWeight = lifetime;
@@ -826,7 +885,8 @@ static inline void Field_AccumulateDragPassFast(
     Vector3 velocity, const BodyPhysicalProperties *body,
     const MediumProperties *medium, FieldSample *ioSample)
 {
-  if (dragLawCount <= 0 || combinedWeight <= 0.0f)
+  if (!d || !body || !medium || !ioSample || dragLawCount <= 0 ||
+      !isfinite(combinedWeight) || combinedWeight <= 0.0f)
     return;
   Vector3 flow = medium->velocityMps;
   if (ioSample->mediumWeight > 0.0f)
@@ -843,6 +903,8 @@ static inline void Field_AccumulateDragPassFast(
   float stepDragCoeff = totalWeight * baseDragCoeff;
   Vector3 dragForce = MotionVec_Scale(relative, stepDragCoeff * relSpeed);
 
+  if (!Field_FiniteVector(dragForce) || !isfinite(stepDragCoeff) || stepDragCoeff < 0.0f)
+    return;
   ioSample->hasDragForce = true;
   ioSample->dragForceNewtons = MotionVec_Add(ioSample->dragForceNewtons, dragForce);
   ioSample->forceNewtons = MotionVec_Add(ioSample->forceNewtons, dragForce);
@@ -871,6 +933,8 @@ static inline FieldSample Field_EvaluatePreparedCore(
     bool validateLaws)
 {
   FieldSample out = {0};
+  if (!d || !q || !body || !medium || d->forceLawCount < 0 ||
+      d->forceLawCount > FIELD_MAX_FORCE_LAWS) return out;
   const FieldTransform *t = &q->frame;
   Vector3 p = q->localPos;
   const MotionPathSample *pathSample =
@@ -908,10 +972,14 @@ static inline FieldSample Field_EvaluatePreparedCore(
       continue;
     if (validateLaws)
     {
-      if (!Field_FiniteVector(law.forceNewtons) ||
+      if (law.type < FORCE_LAW_NEWTONS || law.type > FORCE_LAW_CURL_FORCE ||
+          !Field_FiniteVector(law.forceNewtons) ||
           !Field_FiniteVector(law.accelerationMps2) ||
           !Field_FiniteVector(law.center) || !isfinite(law.magnitudeNewtons) ||
-          !isfinite(law.springStiffnessNPerM) || !isfinite(law.dampingNsPerM) ||
+          !isfinite(law.springStiffnessNPerM) || law.springStiffnessNPerM < 0.0f ||
+          !isfinite(law.dampingNsPerM) || law.dampingNsPerM < 0.0f ||
+          ((law.type == FORCE_LAW_PATH_GUIDE || law.type == FORCE_LAW_MOVING_GUIDE) &&
+           law.magnitudeNewtons < 0.0f) ||
           !isfinite(law.forwardForceNewtons) || law.forwardForceNewtons < 0.0f)
         return (FieldSample){0};
     }
@@ -1083,6 +1151,7 @@ static inline FieldSample Field_EvaluatePreparedCore(
               body, medium, flow),
           w);
     }
+    if (!Field_FiniteVector(f)) return (FieldSample){0};
     if (law.type == FORCE_LAW_DRAG)
     {
       out.dragForceNewtons = MotionVec_Add(out.dragForceNewtons, f);
@@ -1095,6 +1164,10 @@ static inline FieldSample Field_EvaluatePreparedCore(
     else
       out.forceNewtons = MotionVec_Add(out.forceNewtons, f);
   }
+  if (!Field_FiniteVector(out.forceNewtons) || !Field_FiniteVector(out.accelerationMps2) ||
+      !Field_FiniteVector(out.mediumVelocityMps) || !Field_FiniteVector(out.dragForceNewtons) ||
+      !isfinite(out.mediumWeight) || !isfinite(out.dragCoefficientKgPerM))
+    return (FieldSample){0};
   return out;
 }
 

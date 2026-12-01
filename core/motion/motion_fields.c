@@ -37,6 +37,9 @@ typedef struct
   Vector3 guideBoundsMin, guideBoundsMax;
 } MotionGuideRuntime;
 
+typedef struct { Vector3 position, velocity; float age; bool breakBefore; } MotionWakePoint;
+typedef enum { MOTION_EXT_NONE, MOTION_EXT_TOROIDAL, MOTION_EXT_DIRECTIONAL, MOTION_EXT_WAKE, MOTION_EXT_TERRAIN, MOTION_EXT_THERMAL } MotionExtKind;
+
 typedef struct
 {
   MotionTargetDesc desc;
@@ -59,6 +62,21 @@ typedef struct
   FieldTransform transportFrame;
   float cachedSampleAge;
   FieldTransform cachedSampleFrame;
+  bool physicalBoundsCached;
+  bool pressureWave;
+  float waveSpeed, waveHalfWidth, waveDecayDistance;
+  MotionExtKind extKind;
+  int obstacleCount;
+  MotionObstacleResponse obstacleResponse;
+  /* Internal radii store reciprocals; public proxies use metres. */
+  MotionObstacle obstacles[MOTION_MAX_FIELD_OBSTACLES];
+  union {
+    MotionToroidalDesc torus;
+    MotionDirectionalWaveDesc directional;
+    MotionThermalPlumeDesc thermal;
+    struct { MotionTerrainWaveDesc desc; float x0,z0,cell; float heights[256]; unsigned char valid[256]; } terrain;
+    struct { MotionWakeDesc desc; int count; bool ended; MotionWakePoint points[MOTION_WAKE_MAX_SAMPLES]; } wake;
+  } ext;
 } MotionTargetRuntime;
 
 static MotionGuideRuntime s_guides[MOTION_FIELDS_MAX_GUIDES];
@@ -84,6 +102,7 @@ static int s_activePhysicalGuideCount = 0;
  * the particle is somewhere else, all five still cost their bounds test. */
 static Vector3 s_physicalUnionMin, s_physicalUnionMax;
 static bool s_physicalUnionValid = false;
+static bool s_hasDirectional = false;
 
 static uint32_t s_generation;
 static float s_time;
@@ -114,6 +133,7 @@ static float Motion_Envelope(float age, float duration, float attack,
 static void Motion_RebuildBroadphase(void)
 {
   int physTCount = 0;
+  s_hasDirectional = false;
   for (int idx = 0; idx < s_activeTargetCount; ++idx)
   {
     int i = s_activeTargets[idx];
@@ -125,6 +145,8 @@ static void Motion_RebuildBroadphase(void)
       continue;
     if (t->age < d->lifetime.startDelaySec)
       continue;
+    if (t->extKind == MOTION_EXT_DIRECTIONAL || t->extKind == MOTION_EXT_TERRAIN) s_hasDirectional = true;
+    if (t->extKind == MOTION_EXT_WAKE && !t->ext.wake.count) continue;
     unsigned int rMask =
         d->receiverMask ? d->receiverMask : MOTION_RECEIVER_ALL_COMPONENTS;
     s_physicalTargetBroadphase[physTCount++] = (MotionBroadphaseEntry){
@@ -148,10 +170,9 @@ static void Motion_RebuildBroadphase(void)
   }
   s_activePhysicalGuideCount = physGCount;
 
-  /* Only without guides: a guide is a moving path, has no precomputed box here,
-   * and is tested by projecting onto the path instead. */
+  /* Union covers targets only; guides are sampled separately. */
   s_physicalUnionValid = false;
-  if (physTCount > 0 && physGCount == 0)
+  if (physTCount > 0)
   {
     s_physicalUnionMin = s_physicalTargetBroadphase[0].boundsMin;
     s_physicalUnionMax = s_physicalTargetBroadphase[0].boundsMax;
@@ -327,10 +348,19 @@ static void Motion_CachePhysicalTarget(MotionTargetRuntime *target)
   if (!d)
     return;
 
+  if (target->extKind == MOTION_EXT_WAKE || target->extKind == MOTION_EXT_TERRAIN) return; /* world history bounds maintained at record time */
   FieldTransform t = FieldTrajectory_Transform(d, target->age);
+  const FieldTransform previous = target->transportFrame;
+  bool cached = target->physicalBoundsCached;
   target->transportFrame = t;
   target->cachedSampleAge = target->age;
   target->cachedSampleFrame = t;
+  if (cached &&
+      previous.position.x == t.position.x && previous.position.y == t.position.y && previous.position.z == t.position.z &&
+      previous.axisX.x == t.axisX.x && previous.axisX.y == t.axisX.y && previous.axisX.z == t.axisX.z &&
+      previous.axisY.x == t.axisY.x && previous.axisY.y == t.axisY.y && previous.axisY.z == t.axisY.z &&
+      previous.axisZ.x == t.axisZ.x && previous.axisZ.y == t.axisZ.y && previous.axisZ.z == t.axisZ.z)
+    return;
 
   Vector3 lo = {FLT_MAX, FLT_MAX, FLT_MAX}, hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
   float radius = d->volume.radiusM;
@@ -368,9 +398,11 @@ static void Motion_CachePhysicalTarget(MotionTargetRuntime *target)
   target->physicalBoundsMin = lo;
   target->physicalBoundsMax = hi;
 
-  Motion_InspectPhysicalLaws(d, &target->physicalDragLawCount,
-                             &target->physicalHasNonDrag,
-                             &target->physicalHasPathLane);
+  if (!cached)
+    Motion_InspectPhysicalLaws(d, &target->physicalDragLawCount,
+                               &target->physicalHasNonDrag,
+                               &target->physicalHasPathLane);
+  target->physicalBoundsCached = true;
 }
 
 static inline bool Motion_InBroadphaseBounds(const MotionBroadphaseEntry *b,
@@ -671,6 +703,7 @@ void MotionFields_Reset(void)
   s_activeGuideCount = 0;
   s_activePhysicalGuideCount = 0;
   s_physicalUnionValid = false;
+  s_hasDirectional = false;
   s_time = 0;
   s_updateDt = 0;
   Wind_SetMotionAirflow(NULL, 0);
@@ -681,9 +714,12 @@ void MotionFields_Update(float dt)
   if (!isfinite(dt) || dt <= 0)
     return;
   s_time += dt;
+  if (!isfinite(s_time)) s_time = 0.0f;
   s_updateDt = dt;
-  for (int i = 0; i < MOTION_FIELDS_MAX_GUIDES; i++)
+  bool expired = false;
+  for (int idx = 0; idx < s_activeGuideCount; ++idx)
   {
+    int i = s_activeGuides[idx];
     if (s_guides[i].handle)
     {
       float invLen = s_guides[i].desc.path.length > 1e-6f
@@ -698,22 +734,25 @@ void MotionFields_Update(float dt)
                                  s_guides[i].distance * invLen));
       s_guides[i].age += dt;
       if (s_guides[i].age >= s_guides[i].desc.duration)
-        s_guides[i].handle = 0;
+        { s_guides[i].handle = 0; expired = true; }
       else
         Motion_CacheGuideBounds(&s_guides[i]);
     }
   }
-  for (int i = 0; i < MOTION_FIELDS_MAX_TARGETS; i++)
+  for (int idx = 0; idx < s_activeTargetCount; ++idx)
   {
+    int i = s_activeTargets[idx];
     if (s_targets[i].handle)
     {
+      float previousAge = s_targets[i].age;
       s_targets[i].age += dt;
       float maxAge = s_targets[i].typed
                          ? s_targets[i].physical.lifetime.startDelaySec +
                                s_targets[i].physical.lifetime.durationSec
                          : s_targets[i].desc.duration;
-      if (s_targets[i].age >= maxAge)
-        s_targets[i].handle = 0;
+      if (!isfinite(s_targets[i].age) || (s_targets[i].age >= maxAge &&
+          ((s_targets[i].extKind != MOTION_EXT_DIRECTIONAL && s_targets[i].extKind != MOTION_EXT_TERRAIN) || previousAge >= maxAge)))
+        { s_targets[i].handle = 0; expired = true; }
       else
       {
         Motion_UpdateBoundFrame(&s_targets[i]);
@@ -721,7 +760,8 @@ void MotionFields_Update(float dt)
       }
     }
   }
-  Motion_RebuildActiveLists();
+  if (expired) Motion_RebuildActiveLists();
+  else Motion_RebuildBroadphase();
   Motion_PublishWind();
 }
 
@@ -744,6 +784,15 @@ void MotionFields_RefreshFrames(void)
   }
 }
 
+/* All registry-owned path data is canonicalized, including nested legacy fields. */
+static void Motion_CanonicalizePhysicalPaths(FieldDesc *d)
+{
+  if (d->volume.shape == FIELD_PATH_TUBE)
+    (void)MotionPath_Build(&d->volume.path, d->volume.path.points, d->volume.path.count);
+  if (d->trajectory.mode == FIELD_TRAJECTORY_PATH)
+    (void)MotionPath_Build(&d->trajectory.path, d->trajectory.path.points, d->trajectory.path.count);
+}
+
 static bool Motion_ValidPhysical(const FieldDesc *d);
 
 static bool Motion_ValidLegacyLayers(const ForceField *f)
@@ -751,10 +800,14 @@ static bool Motion_ValidLegacyLayers(const ForceField *f)
   if (f->layerCount < 0 || f->layerCount > FORCE_FIELD_MAX_LAYERS)
     return false;
   for (int i = 0; i < f->layerCount; ++i)
-    if (f->layers[i].type == FORCE_VECTOR_TEXTURE ||
-        f->layers[i].type == FORCE_VISCOSITY ||
-        f->layers[i].type == FORCE_RECEIVER_PLANE)
+  {
+    const ForceLayer *l = &f->layers[i];
+    if (l->type < FORCE_GRAVITY_DIR || l->type > FORCE_VORTEX_AXIS || l->type == FORCE_VISCOSITY ||
+        !Motion_FiniteVector(l->origin) || !Motion_FiniteVector(l->direction) ||
+        !isfinite(l->strength) || !isfinite(l->radius) || !isfinite(l->falloff) ||
+        !isfinite(l->noiseScale) || !isfinite(l->noiseSpeed))
       return false;
+  }
   return true;
 }
 
@@ -816,6 +869,11 @@ MotionFieldHandle MotionFields_CreateGuide(const MotionGuideDesc *d)
       s_guides[i] =
           (MotionGuideRuntime){.desc = *d, .handle = Motion_NewHandle(i)};
       s_guides[i].desc.path = checked;
+      if (d->usePhysicalField)
+        Motion_CanonicalizePhysicalPaths(&s_guides[i].desc.physicalField);
+      for (int j=0; j<d->arrival.targetCount; ++j)
+        if (s_guides[i].desc.arrival.targets[j].usePhysicalField)
+          Motion_CanonicalizePhysicalPaths(&s_guides[i].desc.arrival.targets[j].physicalField);
       if (s_guides[i].desc.controller.maxForceNewtons <= 0)
         s_guides[i].desc.controller = (GuideController){d->maxForceNewtons, 1};
       if (!s_guides[i].desc.receiverMask)
@@ -838,6 +896,8 @@ MotionFieldHandle MotionFields_CreateTarget(const MotionTargetDesc *d)
     {
       s_targets[i] = (MotionTargetRuntime){
           .desc = *d, .handle = Motion_NewHandle(MOTION_FIELDS_MAX_GUIDES + i)};
+      if (d->usePhysicalField)
+        Motion_CanonicalizePhysicalPaths(&s_targets[i].desc.physicalField);
       if (!s_targets[i].desc.receiverMask)
         s_targets[i].desc.receiverMask = MOTION_RECEIVER_ALL_COMPONENTS;
       Motion_CachePhysicalTarget(&s_targets[i]);
@@ -856,13 +916,16 @@ MotionFieldHandle MotionFields_CreateTarget(const MotionTargetDesc *d)
 
 bool MotionFields_IsAlive(MotionFieldHandle h)
 {
-  return Motion_FindGuide(h) || Motion_FindTarget(h);
+  MotionTargetRuntime *t = Motion_FindTarget(h);
+  return Motion_FindGuide(h) || (t && ((t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN) ||
+      t->age < t->physical.lifetime.durationSec));
 }
 
 void MotionFields_Stop(MotionFieldHandle h)
 {
   MotionGuideRuntime *g = Motion_FindGuide(h);
   MotionTargetRuntime *t = Motion_FindTarget(h);
+  if (!g && !t) return;
   if (g)
     g->handle = 0;
   if (t)
@@ -1305,7 +1368,7 @@ bool MotionFields_GetAnchoredBounds(unsigned int mask, Vector3 *lo,
     FieldDesc *d = t->typed                   ? &t->physical
                    : t->desc.usePhysicalField ? &t->desc.physicalField
                                               : NULL;
-    if (d && ((d->receiverMask ? d->receiverMask
+    if (d && (t->extKind != MOTION_EXT_WAKE || t->ext.wake.count > 0) && ((d->receiverMask ? d->receiverMask
                                : MOTION_RECEIVER_ALL_COMPONENTS) &
               mask))
     {
@@ -1434,7 +1497,8 @@ MotionArrivalMode MotionFields_AdvanceReceiver(MotionReceiver *r,
                                                Vector3 before, Vector3 after,
                                                Vector3 velocity)
 {
-  if (!r || r->arrived)
+  if (!r || r->arrived || !Motion_FiniteVector(before) ||
+      !Motion_FiniteVector(after) || !Motion_FiniteVector(velocity))
     return MOTION_ARRIVAL_RELEASE;
   MotionGuideRuntime *g = Motion_FindGuide(r->guide);
   if (!g)
@@ -1507,6 +1571,7 @@ static bool Motion_ValidPhysical(const FieldDesc *d)
       d->volume.shape < FIELD_SPHERE || d->volume.shape > FIELD_PATH_TUBE ||
       !isfinite(d->lifetime.durationSec) || d->lifetime.durationSec <= 0 ||
       !isfinite(d->lifetime.startDelaySec) || d->lifetime.startDelaySec < 0 ||
+      !isfinite(d->lifetime.startDelaySec + d->lifetime.durationSec) ||
       !isfinite(d->lifetime.attackSec) || d->lifetime.attackSec < 0 ||
       !isfinite(d->lifetime.fadeSec) || d->lifetime.fadeSec < 0 ||
       !isfinite(d->volume.coreFraction) || d->volume.coreFraction < 0 ||
@@ -1589,12 +1654,7 @@ MotionFieldHandle MotionFields_CreateField(const FieldDesc *d)
           .handle = Motion_NewHandle(MOTION_FIELDS_MAX_GUIDES + i)};
       if (!t->physical.receiverMask)
         t->physical.receiverMask = MOTION_RECEIVER_ALL_COMPONENTS;
-      if (d->volume.shape == FIELD_PATH_TUBE)
-        MotionPath_Build(&t->physical.volume.path, d->volume.path.points,
-                         d->volume.path.count);
-      if (d->trajectory.mode == FIELD_TRAJECTORY_PATH)
-        MotionPath_Build(&t->physical.trajectory.path,
-                         d->trajectory.path.points, d->trajectory.path.count);
+      Motion_CanonicalizePhysicalPaths(&t->physical);
       Motion_CachePhysicalTarget(t);
       Motion_RebuildActiveLists();
       return t->handle;
@@ -1606,7 +1666,7 @@ bool MotionFields_SetTransform(MotionFieldHandle handle,
                                const FieldTransform *transform)
 {
   MotionTargetRuntime *target = Motion_FindTarget(handle);
-  if (!target || !target->typed || !transform)
+  if (!target || !target->typed || !transform || target->extKind == MOTION_EXT_WAKE || target->extKind == MOTION_EXT_TERRAIN)
     return false;
   FieldDesc candidate = target->physical;
   candidate.transform = *transform;
@@ -1624,7 +1684,7 @@ bool MotionFields_BindFrame(MotionFieldHandle handle, MotionFrameHandle frame,
                             const FieldTransform *localFrame)
 {
   MotionTargetRuntime *target = Motion_FindTarget(handle);
-  if (!target || !target->typed)
+  if (!target || !target->typed || target->extKind == MOTION_EXT_WAKE || target->extKind == MOTION_EXT_TERRAIN)
     return false;
   if (!frame)
   {
@@ -1918,6 +1978,459 @@ MotionFieldHandle MotionFields_SpawnRadialBurst(Vector3 center, float radiusM,
   return MotionFields_CreateField(&d);
 }
 
+/* Expanding spherical force shell; GPU extension uses reserved lanes. */
+MotionFieldHandle MotionFields_SpawnPressureWave(Vector3 center,
+    float speedMps, float halfWidthM, float peakForceN, float decayDistanceM,
+    float durationSec, float attackSec, float fadeSec, unsigned int mask)
+{
+  if (!Motion_FiniteVector(center) || !isfinite(speedMps) || speedMps <= 0 ||
+      !isfinite(halfWidthM) || halfWidthM <= 0 ||
+      !isfinite(peakForceN) || !isfinite(decayDistanceM) || decayDistanceM < 0 ||
+      !isfinite(durationSec) || durationSec <= 0 ||
+      !isfinite(attackSec) || attackSec < 0 || !isfinite(fadeSec) || fadeSec < 0)
+    return MOTION_FIELD_INVALID;
+  float radius = speedMps * durationSec + halfWidthM;
+  if (!isfinite(radius) || radius <= 0 || !isfinite(radius*radius))
+    return MOTION_FIELD_INVALID;
+  FieldDesc d = MotionField_Default();
+  d.volume.shape = FIELD_SPHERE;
+  d.volume.radiusM = radius;
+  d.volume.coreFraction = 0.0f;
+  d.transform.position = center;
+  d.lifetime = (FieldLifetime){.durationSec=durationSec,.attackSec=attackSec,.fadeSec=fadeSec};
+  d.receiverMask = mask;
+  d.forceLawCount = 1;
+  d.forceLaws[0] = (ForceLaw){.type=FORCE_LAW_RADIAL_ATTRACTION,
+                              .magnitudeNewtons=-peakForceN};
+  MotionFieldHandle handle = MotionFields_CreateField(&d);
+  MotionTargetRuntime *t = Motion_FindTarget(handle);
+  if (t) {
+    t->pressureWave = true;
+    t->waveSpeed = speedMps;
+    t->waveHalfWidth = halfWidthM;
+    t->waveDecayDistance = decayDistanceM;
+  }
+  return handle;
+}
+
+
+/* Extended analytic fields intentionally use a zero Newton placeholder in the
+ * ordinary descriptor: old shaders fail closed, and all lifecycle/bounds/mask
+ * machinery stays shared. The dedicated evaluator supplies the real response. */
+static bool Motion_ExtLifetime(float duration,float attack,float fade)
+{
+  return isfinite(duration) && duration>0 && isfinite(attack) && attack>=0 &&
+         isfinite(fade) && fade>=0;
+}
+static bool Motion_ExtRadius(float r)
+{
+  return isfinite(r) && r>1e-5f && isfinite(r*r);
+}
+static MotionTargetRuntime *Motion_CreateExtended(Vector3 center,Vector3 axis,
+    float radius,float duration,float attack,float fade,unsigned int mask)
+{
+  if (!Motion_FiniteVector(center) || !Motion_ExtRadius(radius) ||
+      !Motion_ExtLifetime(duration,attack,fade)) return NULL;
+  FieldDesc d=MotionField_Default();
+  d.transform.position=center; d.volume.radiusM=radius;
+  d.lifetime=(FieldLifetime){.durationSec=duration,.attackSec=attack,.fadeSec=fade};
+  d.receiverMask=mask; d.flow.axis=axis;
+  d.forceLawCount=1; d.forceLaws[0].type=FORCE_LAW_NEWTONS;
+  return Motion_FindTarget(MotionFields_CreateField(&d));
+}
+MotionFieldHandle MotionFields_SpawnToroidalFlow(const MotionToroidalDesc *d)
+{
+  if (!d || !Motion_FiniteVector(d->axis) || !Motion_ExtRadius(d->majorRadiusM) ||
+      !Motion_ExtRadius(d->tubeRadiusM) || d->majorRadiusM<=d->tubeRadiusM ||
+      !isfinite(d->circulationMps) || !isfinite(d->swirlMps) ||
+      !isfinite(d->travelSpeedMps) || !isfinite(d->expansionMps) || d->expansionMps<0 ||
+      d->priority < -16777215 || d->priority > 16777215) return MOTION_FIELD_INVALID;
+  Vector3 axis=MotionVec_Normalize(d->axis);
+  if (MotionVec_Dot(axis,axis)<0.5f) return MOTION_FIELD_INVALID;
+  float radius=d->majorRadiusM+d->tubeRadiusM+(fabsf(d->travelSpeedMps)+d->expansionMps)*d->durationSec;
+  MotionTargetRuntime *t=Motion_CreateExtended(d->center,axis,radius,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
+  if (!t) return MOTION_FIELD_INVALID;
+  t->extKind=MOTION_EXT_TOROIDAL;t->ext.torus=*d;t->ext.torus.axis=axis;
+  return t->handle;
+}
+MotionFieldHandle MotionFields_SpawnDirectionalPressureWave(const MotionDirectionalWaveDesc *d)
+{
+  if (!d || !Motion_FiniteVector(d->axis) || !Motion_ExtRadius(d->speedMps) ||
+      !Motion_ExtRadius(d->halfWidthM) || !Motion_ExtRadius(d->startRadiusM) ||
+      !Motion_ExtRadius(d->endRadiusM) || !isfinite(d->peakForceN) ||
+      !isfinite(d->decayDistanceM) || d->decayDistanceM<0) return MOTION_FIELD_INVALID;
+  Vector3 axis=MotionVec_Normalize(d->axis);
+  if (MotionVec_Dot(axis,axis)<0.5f) return MOTION_FIELD_INVALID;
+  float radius=d->speedMps*d->durationSec+d->halfWidthM+fmaxf(d->startRadiusM,d->endRadiusM);
+  MotionTargetRuntime *t=Motion_CreateExtended(d->origin,axis,radius,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
+  if (!t) return MOTION_FIELD_INVALID;
+  t->extKind=MOTION_EXT_DIRECTIONAL;t->ext.directional=*d;t->ext.directional.axis=axis;
+  Motion_RebuildBroadphase();
+  return t->handle;
+}
+MotionFieldHandle MotionFields_SpawnTerrainPressureWave(const MotionTerrainWaveDesc *d,
+    MotionTerrainHeightFn fn,void *userData)
+{
+  if (s_activeTargetCount>=MOTION_FIELDS_MAX_TARGETS || !d || !fn || !Motion_FiniteVector(d->origin) || !Motion_ExtRadius(d->speedMps) ||
+      !Motion_ExtRadius(d->halfWidthM) || !Motion_ExtRadius(d->heightBandM) ||
+      !isfinite(d->peakForceN) || !isfinite(d->decayDistanceM) || d->decayDistanceM<0 ||
+      !isfinite(d->liftRatio) || fabsf(d->liftRatio)>10 ||
+      !Motion_ExtLifetime(d->durationSec,d->attackSec,d->fadeSec)) return MOTION_FIELD_INVALID;
+  float r=d->speedMps*d->durationSec+d->halfWidthM;
+  if (!Motion_ExtRadius(r)) return MOTION_FIELD_INVALID;
+  float x0=d->origin.x-r,z0=d->origin.z-r,cell=2*r/15;
+  if (!isfinite(x0)||!isfinite(z0)||!isfinite(cell)||cell<=0 ||
+      x0+cell==x0 || z0+cell==z0 || !isfinite(x0+15*cell)||!isfinite(z0+15*cell)) return MOTION_FIELD_INVALID;
+  float heights[256]={0},minY=FLT_MAX,maxY=-FLT_MAX;
+  unsigned char valid[256]={0};int cells=0;
+  for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+    int i=z*16+x;float h=0;
+    if(fn(x0+x*cell,z0+z*cell,userData,&h) && isfinite(h) && fabsf(h)<1e18f) {
+      heights[i]=h;valid[i]=1;minY=fminf(minY,h);maxY=fmaxf(maxY,h);
+    }
+  }
+  for(int z=0;z<15;z++) for(int x=0;x<15;x++) {int i=z*16+x;if(valid[i]&&valid[i+1]&&valid[i+16]&&valid[i+17]) cells++;}
+  if(!cells || !isfinite(maxY+d->heightBandM)) return MOTION_FIELD_INVALID;
+  MotionTargetRuntime *t=Motion_CreateExtended(d->origin,(Vector3){0,1,0},r,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
+  if(!t) return MOTION_FIELD_INVALID;
+  t->extKind=MOTION_EXT_TERRAIN;t->ext.terrain.desc=*d;
+  t->ext.terrain.x0=x0;t->ext.terrain.z0=z0;t->ext.terrain.cell=cell;
+  memcpy(t->ext.terrain.heights,heights,sizeof(heights));memcpy(t->ext.terrain.valid,valid,sizeof(valid));
+  t->physicalBoundsMin=(Vector3){x0,minY-.05f,z0};
+  t->physicalBoundsMax=(Vector3){x0+15*cell,maxY+d->heightBandM,z0+15*cell};
+  Motion_RebuildBroadphase();return t->handle;
+}
+MotionFieldHandle MotionFields_SpawnThermalPlume(const MotionThermalPlumeDesc *d)
+{
+  if(!d || !Motion_FiniteVector(d->axis) || !Motion_ExtRadius(d->heightM) ||
+      !Motion_ExtRadius(d->baseRadiusM) || !Motion_ExtRadius(d->topRadiusM) ||
+      !isfinite(d->updraftMps) || d->updraftMps<0 || !isfinite(d->entrainmentMps) || d->entrainmentMps<0 ||
+      !isfinite(d->swirlMps) || d->priority<-16777215 || d->priority>16777215) return MOTION_FIELD_INVALID;
+  Vector3 axis=MotionVec_Normalize(d->axis);if(MotionVec_Dot(axis,axis)<.5f) return MOTION_FIELD_INVALID;
+  float r=d->heightM+fmaxf(d->baseRadiusM,d->topRadiusM);
+  MotionTargetRuntime *t=Motion_CreateExtended(d->origin,axis,r,d->durationSec,d->attackSec,d->fadeSec,d->receiverMask);
+  if(!t) return MOTION_FIELD_INVALID;
+  t->extKind=MOTION_EXT_THERMAL;t->ext.thermal=*d;t->ext.thermal.axis=axis;
+  return t->handle;
+}
+MotionFieldHandle MotionFields_CreateWake(const MotionWakeDesc *d)
+{
+  if (!d || !Motion_ExtRadius(d->radiusM) || !Motion_ExtLifetime(d->tailLifetimeSec,0,0) ||
+      !Motion_ExtLifetime(d->emissionDurationSec,0,0) || !isfinite(d->velocityScale) ||
+      !isfinite(d->swirlMps) || d->priority < -16777215 || d->priority > 16777215)
+    return MOTION_FIELD_INVALID;
+  MotionTargetRuntime *t=Motion_CreateExtended((Vector3){0},(Vector3){0,1,0},d->radiusM,
+      d->emissionDurationSec+d->tailLifetimeSec,0,0,d->receiverMask);
+  if (!t) return MOTION_FIELD_INVALID;
+  t->extKind=MOTION_EXT_WAKE;t->ext.wake.desc=*d;
+  Motion_RebuildBroadphase();
+  return t->handle;
+}
+bool MotionFields_RecordWake(MotionFieldHandle handle,Vector3 pos,Vector3 vel,bool discontinuity)
+{
+  MotionTargetRuntime *t=Motion_FindTarget(handle);
+  if (!t || t->extKind!=MOTION_EXT_WAKE || t->ext.wake.ended ||
+      t->age>t->ext.wake.desc.emissionDurationSec || !Motion_FiniteVector(pos) ||
+      !Motion_FiniteVector(vel) || !isfinite(MotionVec_Dot(pos,pos)) || !isfinite(MotionVec_Dot(vel,vel))) return false;
+  MotionWakePoint *points=t->ext.wake.points;
+  int n=t->ext.wake.count;
+  if (n && t->age==points[n-1].age && !discontinuity) {
+    discontinuity=points[n-1].breakBefore; --n;
+  } else if (n>=2 && !discontinuity && !points[n-1].breakBefore &&
+             points[n-1].age-points[n-2].age <
+                t->ext.wake.desc.tailLifetimeSec/(MOTION_WAKE_MAX_SAMPLES-2)) {
+    /* Keep a live head, then commit it once it spans the adaptive cadence.
+     * High FPS does not consume the whole history before the tail can fade. */
+    --n;
+  }
+  if (n==MOTION_WAKE_MAX_SAMPLES) {
+    memmove(points,points+1,(MOTION_WAKE_MAX_SAMPLES-1)*sizeof(*points)); --n;
+  }
+  points[n++]=(MotionWakePoint){pos,vel,t->age,discontinuity};
+  t->ext.wake.count=n;
+  float r=t->ext.wake.desc.radiusM;
+  Vector3 lo={FLT_MAX,FLT_MAX,FLT_MAX},hi={-FLT_MAX,-FLT_MAX,-FLT_MAX};
+  for(int i=0;i<n;i++) Motion_ExpandBounds(points[i].position,r,&lo,&hi);
+  t->physicalBoundsMin=lo;t->physicalBoundsMax=hi;
+  Motion_RebuildBroadphase();
+  return true;
+}
+bool MotionFields_EndWake(MotionFieldHandle handle)
+{
+  MotionTargetRuntime *t=Motion_FindTarget(handle);
+  if (!t || t->extKind!=MOTION_EXT_WAKE) return false;
+  if (!t->ext.wake.ended) {
+    t->ext.wake.ended=true;
+    t->physical.lifetime.durationSec=fminf(t->physical.lifetime.durationSec,t->age+t->ext.wake.desc.tailLifetimeSec);
+  }
+  return true;
+}
+static inline float Motion_ExtSmooth(float x) { x=Motion_Clamp(x,0,1);return x*x*(3-2*x); }
+/* Integral average of 1-3*x^2+2*x^3 on an interval on one side of zero.
+ * Endpoint moments avoid subtracting nearly equal antiderivatives. */
+static inline float Motion_ExtLobeMean(float a,float b)
+{
+  a=fabsf(a);b=fabsf(b);
+  return Motion_Clamp(1-(a*a+a*b+b*b)+.5f*(a+b)*(a*a+b*b),0,1);
+}
+static float Motion_DirectionalWeight(float age,float dt,float axial,float axialVel,
+    const MotionDirectionalWaveDesc *d,float *crossTime,float *crossAge)
+{
+  *crossTime=0;*crossAge=age;
+  if(dt<=0) return age>=0 && age<d->durationSec ?
+    1-Motion_ExtSmooth(fabsf(axial-d->speedMps*age)/d->halfWidthM):0;
+  float lo=fmaxf(0,-age),hi=fminf(dt,d->durationSec-age);
+  if (axialVel>0) lo=fmaxf(lo,-axial/axialVel);
+  else if (axialVel<0) hi=fminf(hi,-axial/axialVel);
+  else if (axial<0) return 0;
+  if (!(hi>lo)) return 0;
+  float x=(axial-d->speedMps*age)/d->halfWidthM;
+  float rate=(axialVel-d->speedMps)/d->halfWidthM;
+  if (!isfinite(x) || !isfinite(rate)) return 0;
+  if (fabsf(rate)*dt<1e-6f) {
+    if (!(fabsf(x)<1)) return 0;
+  } else {
+    float a=(-1-x)/rate,b=(1-x)/rate;
+    lo=fmaxf(lo,fminf(a,b));hi=fminf(hi,fmaxf(a,b));
+    if (!(hi>lo)) return 0;
+  }
+  float a=Motion_Clamp(x+rate*lo,-1,1),b=Motion_Clamp(x+rate*hi,-1,1);
+  float mean;
+  if (a*b<0) {float f=fabsf(a)/(fabsf(a)+fabsf(b));mean=f*Motion_ExtLobeMean(a,0)+(1-f)*Motion_ExtLobeMean(0,b);}
+  else mean=Motion_ExtLobeMean(a,b);
+  *crossTime=lo+(hi-lo)*.5f;*crossAge=age+*crossTime;
+  return mean*((hi-lo)/dt);
+}
+static bool Motion_TerrainSample(const MotionTargetRuntime *t,Vector3 p,float *height,Vector3 *normal)
+{
+  float cell=t->ext.terrain.cell;
+  float x=(p.x-t->ext.terrain.x0)/cell,z=(p.z-t->ext.terrain.z0)/cell;
+  if(!(x>=0 && x<=15 && z>=0 && z<=15)) return false;
+  int ix=(int)fminf(x,14),iz=(int)fminf(z,14),i=iz*16+ix;
+  const unsigned char *valid=t->ext.terrain.valid;const float *h=t->ext.terrain.heights;
+  if(!valid[i]||!valid[i+1]||!valid[i+16]||!valid[i+17]) return false;
+  float u=x-ix,w=z-iz,a=h[i],b=h[i+1],c=h[i+16],d=h[i+17];
+  float ab=a+(b-a)*u,cd=c+(d-c)*u;
+  *height=ab+(cd-ab)*w;
+  float dx=((b-a)*(1-w)+(d-c)*w)/cell,dz=((c-a)*(1-u)+(d-b)*u)/cell;
+  *normal=MotionVec_Normalize((Vector3){-dx,1,-dz});
+  return isfinite(*height) && MotionVec_Dot(*normal,*normal)>.5f;
+}
+/* Ellipsoid-space segment distance gives an inexpensive soft shadow. The
+ * nearest normal removes only inward velocity/force, not outward/tangential
+ * components. Pressure shadow uses the source-to-receiver segment; flows
+ * only use local deflection. No ambient wind or unrelated field is modified. */
+static Vector3 Motion_ObstacleLocal(Vector3 p, Vector3 center, Vector3 inv) {
+  return (Vector3){(p.x-center.x)*inv.x,(p.y-center.y)*inv.y,(p.z-center.z)*inv.z};
+}
+static float Motion_ObstacleSmooth(float x) {
+  x=Motion_Clamp(x,0,1); return x*x*(3-2*x);
+}
+static Vector3 Motion_ObstacleFilter(const MotionTargetRuntime *t, Vector3 source,
+                                     Vector3 p, Vector3 value, bool pressure,
+                                     bool *inside) {
+  *inside=false;
+  if (!t->obstacleCount) return value;
+  const MotionObstacleResponse c=t->obstacleResponse;
+  float transmission=1;
+  for (int i=0;i<t->obstacleCount;i++) {
+    Vector3 center=t->obstacles[i].center,inv=t->obstacles[i].radii;
+    Vector3 b=Motion_ObstacleLocal(p,center,inv);
+    float b2=MotionVec_Dot(b,b);
+    if (!(b2>=0) || !isfinite(b2)) continue;
+    if (b2<1) { *inside=true; return (Vector3){0}; }
+    float limit=1+c.skinFraction;
+    if (pressure && c.shadowStrength>0) {
+      Vector3 a=Motion_ObstacleLocal(source,center,inv);
+      float a2=MotionVec_Dot(a,a);
+      /* Ignore a source embedded in a coarse proxy. A receiver inside any
+       * proxy is still rejected, so terrain and rock overlap is harmless. */
+      if (a2>=1 && isfinite(a2) &&
+          !(fminf(a.x,b.x)>limit || fmaxf(a.x,b.x)<-limit ||
+            fminf(a.y,b.y)>limit || fmaxf(a.y,b.y)<-limit ||
+            fminf(a.z,b.z)>limit || fmaxf(a.z,b.z)<-limit)) {
+        Vector3 d=MotionVec_Sub(b,a);float d2=MotionVec_Dot(d,d);
+        if (d2>1e-12f && isfinite(d2)) {
+          float u=Motion_Clamp(-MotionVec_Dot(a,d)/d2,0,1);
+          if (u>0 && u<1) {
+            Vector3 nearest=MotionVec_Add(a,MotionVec_Scale(d,u));
+            float q=MotionVec_Dot(nearest,nearest);
+            if (q<limit*limit) {
+              float hit=1-Motion_ObstacleSmooth((sqrtf(fmaxf(q,0))-1)/c.skinFraction);
+              transmission=fminf(transmission,1-c.shadowStrength*hit);
+            }
+          }
+        }
+      }
+    }
+    if (c.deflectionStrength>0 && b2<limit*limit) {
+      Vector3 gradient={b.x*inv.x,b.y*inv.y,b.z*inv.z};
+      float maxComponent=fmaxf(fabsf(gradient.x),fmaxf(fabsf(gradient.y),fabsf(gradient.z)));
+      Vector3 n=maxComponent>0?MotionVec_Normalize(MotionVec_Scale(gradient,1/maxComponent)):(Vector3){0};
+      float inward=MotionVec_Dot(value,n);
+      if (inward<0) {
+        float w=c.deflectionStrength*(1-Motion_ObstacleSmooth((sqrtf(b2)-1)/c.skinFraction));
+        value=MotionVec_Sub(value,MotionVec_Scale(n,inward*w));
+      }
+    }
+  }
+  return MotionVec_Scale(value,transmission);
+}
+
+bool MotionFields_SetObstacles(MotionFieldHandle handle,const MotionObstacle *obstacles,
+                              int count,MotionObstacleResponse response) {
+  MotionTargetRuntime *t=Motion_FindTarget(handle);
+  if (!t || (!t->pressureWave && t->extKind==MOTION_EXT_NONE) || count<0 ||
+      count>MOTION_MAX_FIELD_OBSTACLES || (count && !obstacles)) return false;
+  if (!count) {t->obstacleCount=0;return true;}
+  if (!isfinite(response.shadowStrength) || response.shadowStrength<0 || response.shadowStrength>1 ||
+      !isfinite(response.deflectionStrength) || response.deflectionStrength<0 || response.deflectionStrength>1 ||
+      !isfinite(response.skinFraction) || response.skinFraction<.01f || response.skinFraction>1) return false;
+  for (int i=0;i<count;i++) if (!MotionObstacle_IsValid(&obstacles[i])) return false;
+  for (int i=0;i<count;i++) {
+    const MotionObstacle *o=&obstacles[i];
+    t->obstacles[i]=(MotionObstacle){o->center,{1/o->radii.x,1/o->radii.y,1/o->radii.z}};
+  }
+  t->obstacleResponse=response;t->obstacleCount=count;return true;
+}
+
+static void Motion_ExtSample(const MotionTargetRuntime *t,const FieldTransform *frame,
+    Vector3 p,Vector3 v,const MediumProperties *medium,float age,float dt,float offset,FieldSample *out)
+{
+  FieldSample sample={0};
+  Vector3 obstaclePosition=p;
+  const FieldDesc *base=&t->physical;
+  Vector3 axis=FieldTransform_Vector(frame,base->flow.axis);
+  Vector3 rel=MotionVec_Sub(p,frame->position);
+  float life=FieldLifetime_Weight(&base->lifetime,age);
+  if (t->extKind==MOTION_EXT_TERRAIN) {
+    const MotionTerrainWaveDesc *d=&t->ext.terrain.desc;
+    Vector3 horizontal={p.x-d->origin.x,0,p.z-d->origin.z};
+    float dist=MotionVec_Length(horizontal);if(!isfinite(dist) || dist<=1e-5f) return;
+    Vector3 radial=MotionVec_Scale(horizontal,1/dist);
+    /* Linearized radial speed during this substep (exact on a radial line). */
+    MotionDirectionalWaveDesc wave={.speedMps=d->speedMps,.halfWidthM=d->halfWidthM,.durationSec=d->durationSec};
+    float crossTime,crossAge,start=offset==0 && dt>0?age-dt:age;
+    float w=Motion_DirectionalWeight(start,dt,dist,MotionVec_Dot(v,radial),&wave,&crossTime,&crossAge);
+    if(!(w>0)) return;
+    Vector3 at=MotionVec_Add(p,MotionVec_Scale(v,crossTime)),n;float ground;
+    if(!Motion_TerrainSample(t,at,&ground,&n)) return;
+    obstaclePosition=at;
+    float above=at.y-ground;if(above<-.05f || !(above<d->heightBandM)) return;
+    radial=MotionVec_Normalize((Vector3){at.x-d->origin.x,0,at.z-d->origin.z});
+    if(MotionVec_Dot(radial,radial)<.5f || n.y<=1e-5f) return;
+    /* Lift the horizontal radial vector onto the heightfield tangent plane;
+     * its XZ projection remains radial even on cross-slopes. */
+    Vector3 tangent=MotionVec_Normalize((Vector3){radial.x,-(n.x*radial.x+n.z*radial.z)/n.y,radial.z});
+    w*=1-Motion_ExtSmooth(above/d->heightBandM);
+    if(d->decayDistanceM>0){float a=d->decayDistanceM/(d->decayDistanceM+d->speedMps*crossAge);w*=a*a;}
+    w*=FieldLifetime_Weight(&base->lifetime,crossAge);
+    sample.forceNewtons=MotionVec_Scale(MotionVec_Add(tangent,MotionVec_Scale(n,d->liftRatio)),d->peakForceN*w);
+  } else if(t->extKind==MOTION_EXT_THERMAL) {
+    const MotionThermalPlumeDesc *d=&t->ext.thermal;
+    if(!(life>0)) return;
+    float z=MotionVec_Dot(rel,axis),u=z/d->heightM;
+    if(!(u>0 && u<1)) return;
+    float radius=d->baseRadiusM+(d->topRadiusM-d->baseRadiusM)*u;
+    Vector3 radial=MotionVec_Sub(rel,MotionVec_Scale(axis,z));
+    float q=MotionVec_Dot(radial,radial)/(radius*radius);if(!(q<1)) return;
+    float w=(1-q)*(1-q)*Motion_ExtSmooth(u/.12f)*Motion_ExtSmooth((1-u)/.22f)*life;
+    Vector3 direction=MotionVec_Scale(radial,1/radius);
+    Vector3 perturb=MotionVec_Add(MotionVec_Scale(axis,d->updraftMps),
+        MotionVec_Add(MotionVec_Scale(direction,-d->entrainmentMps*(1-u)),MotionVec_Scale(MotionVec_Cross(axis,direction),d->swirlMps)));
+    perturb=MotionVec_Add(perturb,MotionVec_Add(frame->frameVelocityMps,MotionVec_Cross(frame->angularVelocityRadPerSec,rel)));
+    Vector3 deltaAir=MotionVec_Scale(perturb,w);
+    if(t->obstacleCount) {
+      bool inside;deltaAir=Motion_ObstacleFilter(t,frame->position,p,deltaAir,false,&inside);
+      if(inside) return;
+    }
+    sample.mediumVelocityMps=MotionVec_Add(medium->velocityMps,deltaAir);
+    sample.mediumWeight=w;sample.mediumPriority=d->priority;sample.mediumIsAbsolute=true;
+  } else if (t->extKind==MOTION_EXT_DIRECTIONAL) {
+    const MotionDirectionalWaveDesc *d=&t->ext.directional;
+    float start=offset==0 && dt>0?age-dt:age;
+    float axial=MotionVec_Dot(rel,axis),axialVel=MotionVec_Dot(v,axis),crossTime,crossAge;
+    float w=Motion_DirectionalWeight(start,dt,axial,axialVel,d,&crossTime,&crossAge);
+    if (!(w>0)) return;
+    rel=MotionVec_Add(rel,MotionVec_Scale(v,crossTime));
+    obstaclePosition=MotionVec_Add(p,MotionVec_Scale(v,crossTime));
+    float z=MotionVec_Dot(rel,axis);
+    float front=d->speedMps*crossAge;
+    float radius=d->startRadiusM+(d->endRadiusM-d->startRadiusM)*Motion_Clamp(crossAge/d->durationSec,0,1);
+    float r=MotionVec_Length(MotionVec_Sub(rel,MotionVec_Scale(axis,z)));
+    if (z<0 || !(r<radius)) return;
+    w*=1-Motion_ExtSmooth((r/radius-.65f)/.35f);
+    if (d->decayDistanceM>0) {float a=d->decayDistanceM/(d->decayDistanceM+front);w*=a*a;}
+    w*=FieldLifetime_Weight(&base->lifetime,crossAge);
+    sample.forceNewtons=MotionVec_Scale(axis,d->peakForceN*w);
+  } else if (t->extKind==MOTION_EXT_TOROIDAL) {
+    const MotionToroidalDesc *d=&t->ext.torus;
+    if (!(life>0)) return;
+    float R=d->majorRadiusM+d->expansionMps*age;
+    rel=MotionVec_Sub(rel,MotionVec_Scale(axis,d->travelSpeedMps*age));
+    float z=MotionVec_Dot(rel,axis);
+    Vector3 radial=MotionVec_Sub(rel,MotionVec_Scale(axis,z));
+    float rho=MotionVec_Length(radial),x=(rho-R)/d->tubeRadiusM,y=z/d->tubeRadiusM;
+    float q=x*x+y*y;
+    if (!(q<1) || !(rho>1e-5f)) return;
+    radial=MotionVec_Scale(radial,1/rho);
+    float w=(1-q)*(1-q)*life;
+    Vector3 circulation=MotionVec_Scale(MotionVec_Sub(MotionVec_Scale(radial,y),MotionVec_Scale(axis,x)),d->circulationMps*(R/rho));
+    Vector3 perturb=MotionVec_Add(circulation,MotionVec_Add(MotionVec_Scale(MotionVec_Cross(axis,radial),d->swirlMps),
+      MotionVec_Add(MotionVec_Scale(axis,d->travelSpeedMps),MotionVec_Scale(radial,d->expansionMps))));
+    perturb=MotionVec_Add(perturb,MotionVec_Add(frame->frameVelocityMps,MotionVec_Cross(frame->angularVelocityRadPerSec,MotionVec_Sub(p,frame->position))));
+    Vector3 deltaAir=MotionVec_Scale(perturb,w);
+    if(t->obstacleCount) {
+      bool inside;deltaAir=Motion_ObstacleFilter(t,frame->position,p,deltaAir,false,&inside);
+      if(inside) return;
+    }
+    sample.mediumVelocityMps=MotionVec_Add(medium->velocityMps,deltaAir);
+    sample.mediumWeight=w;sample.mediumPriority=d->priority;sample.mediumIsAbsolute=true;
+  } else if (t->extKind==MOTION_EXT_WAKE) {
+    const MotionWakeDesc *d=&t->ext.wake.desc;
+    if (age<0 || age>=base->lifetime.durationSec) return;
+    float best=0;Vector3 perturb={0};
+    for (int i=0;i<t->ext.wake.count;i++) {
+      const MotionWakePoint *b=&t->ext.wake.points[i];
+      const MotionWakePoint *a=(i>0 && !b->breakBefore)?b-1:b;
+      if (a->age>age || age-b->age>=d->tailLifetimeSec) continue;
+      Vector3 segment=MotionVec_Sub(b->position,a->position);
+      float sq=MotionVec_Dot(segment,segment),span=b->age-a->age;
+      float maxT=span>0?Motion_Clamp((age-a->age)/span,0,1):1;
+      float minT=span>0?Motion_Clamp((age-d->tailLifetimeSec-a->age)/span,0,1):0;
+      if (minT>maxT) continue;
+      float u=sq>1e-10f?Motion_Clamp(MotionVec_Dot(MotionVec_Sub(p,a->position),segment)/sq,minT,maxT):maxT;
+      float born=a->age+span*u,elapsed=age-born;
+      if (elapsed<0 || elapsed>=d->tailLifetimeSec) continue;
+      Vector3 delta=MotionVec_Sub(p,MotionVec_Add(a->position,MotionVec_Scale(segment,u)));
+      float r2=MotionVec_Dot(delta,delta)/(d->radiusM*d->radiusM);
+      if (!(r2<1)) continue;
+      float w=(1-r2)*(1-r2)*(1-Motion_ExtSmooth(elapsed/d->tailLifetimeSec));
+      if (!(w>best)) continue;
+      Vector3 source=MotionVec_Add(a->velocity,MotionVec_Scale(MotionVec_Sub(b->velocity,a->velocity),u));
+      Vector3 tangent=MotionVec_Normalize(segment);
+      if (MotionVec_Dot(tangent,tangent)<.5f) tangent=MotionVec_Normalize(source);
+      perturb=MotionVec_Add(MotionVec_Scale(source,d->velocityScale),MotionVec_Scale(MotionVec_Cross(tangent,delta),d->swirlMps/d->radiusM));
+      best=w;
+    }
+    if (!(best>0)) return;
+    Vector3 deltaAir=MotionVec_Scale(perturb,best);
+    if(t->obstacleCount) {
+      bool inside;deltaAir=Motion_ObstacleFilter(t,frame->position,p,deltaAir,false,&inside);
+      if(inside) return;
+    }
+    sample.mediumVelocityMps=MotionVec_Add(medium->velocityMps,deltaAir);
+    sample.mediumWeight=best;sample.mediumPriority=d->priority;sample.mediumIsAbsolute=true;
+  }
+  if (t->obstacleCount && (t->extKind==MOTION_EXT_DIRECTIONAL || t->extKind==MOTION_EXT_TERRAIN)) {
+    bool inside;
+    sample.forceNewtons=Motion_ObstacleFilter(t,frame->position,obstaclePosition,sample.forceNewtons,true,&inside);
+    if (inside) return;
+  }
+  if (Motion_FiniteVector(sample.forceNewtons) && Motion_FiniteVector(sample.mediumVelocityMps))
+    FieldSample_Combine(out,&sample);
+}
+
 /* Tái sử dụng trực tiếp localPos và nearestPath từ FieldPreparedQuery (khi đã
  * biết volumeWeight > 0), tránh hoàn toàn việc biến đổi và chiếu lại đường dẫn. */
 static bool Motion_PhysicalPathLanePrepared(const FieldDesc *d,
@@ -2002,24 +2515,24 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
     return;
 
   bool zeroOffset = (timeOffset == 0.0f);
-  /* p is outside every target's box at once: the loop below would reject it on
-   * its first bounds test, for every target. Guides have no box (see the union
-   * build), so this is only armed when there are none. */
-  if (zeroOffset && s_physicalUnionValid &&
-      !Motion_InUnionBounds(p, 0.0f))
+  /* Skip the entire target pass outside the union, even with live guides. */
+  float sweepPad=s_hasDirectional && dt>0?MotionVec_Length(v)*dt:0;
+  const bool outsideTargets = zeroOffset && s_physicalUnionValid &&
+      !Motion_InUnionBounds(p, sweepPad);
+  if (outsideTargets && (spatialOnly || s_activePhysicalGuideCount == 0))
     return;
 
   CachedDragPassItem dragQueue[MOTION_FIELDS_MAX_TARGETS + MOTION_FIELDS_MAX_GUIDES];
   int dragCount = 0;
 
   /* Pass 0: Duyệt qua mảng Broadphase phẳng */
-  for (int idx = 0; idx < s_activePhysicalTargetCount; ++idx)
+  for (int idx = 0; !outsideTargets && idx < s_activePhysicalTargetCount; ++idx)
   {
     const MotionBroadphaseEntry *bp = &s_physicalTargetBroadphase[idx];
     if (!(bp->receiverMask & mask))
       continue;
 
-    if (zeroOffset && !Motion_InBroadphaseBounds(bp, p, 0.0f))
+    if (zeroOffset && !Motion_InBroadphaseBounds(bp, p, sweepPad))
       continue;
 
     MotionTargetRuntime *t = &s_targets[bp->runtimeIndex];
@@ -2035,12 +2548,12 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
       float frameSpeedSq = MotionVec_Dot(fVel, fVel);
       if (frameSpeedSq > 0.0f)
         speed += sqrtf(frameSpeedSq);
-      if (!Motion_InBroadphaseBounds(bp, p, speed * dtBack))
+      if (!Motion_InBroadphaseBounds(bp, p, speed * dtBack + sweepPad))
         continue;
     }
 
-    float sampleAge = zeroOffset ? t->age : fmaxf(t->age + timeOffset, 0.0f);
-    if (sampleAge < d->lifetime.startDelaySec)
+    float sampleAge = zeroOffset ? t->age : t->age + timeOffset;
+    if (sampleAge < d->lifetime.startDelaySec && t->extKind != MOTION_EXT_DIRECTIONAL && t->extKind != MOTION_EXT_TERRAIN)
       continue;
 
     const FieldTransform *framePtr;
@@ -2058,10 +2571,28 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
       framePtr = &t->cachedSampleFrame;
     }
 
+    if (t->extKind != MOTION_EXT_NONE) {
+      Motion_ExtSample(t,framePtr,p,v,medium,sampleAge,dt,timeOffset,out);
+      continue;
+    }
     /* Tính hình học & trọng số thể tích đúng 1 lần duy nhất cho cả Pass 0 và Pass 1 */
     FieldPreparedQuery q;
     if (!Field_PrepareQueryFast(d, sampleAge, p, framePtr, &q))
       continue;
+
+    if (t->pressureWave) {
+      float waveRadius = t->waveSpeed * (sampleAge-d->lifetime.startDelaySec);
+      float dist = MotionVec_Length(q.localPos);
+      float x = fabsf(dist-waveRadius)/t->waveHalfWidth;
+      if (!(x < 1.0f)) continue;
+      float w = 1.0f-x*x*(3.0f-2.0f*x);
+      if (t->waveDecayDistance > 0.0f) {
+        float a = t->waveDecayDistance/(t->waveDecayDistance+waveRadius);
+        w *= a*a;
+      }
+      q.volumeWeight = w;
+      q.combinedWeight = w*q.lifetimeWeight;
+    }
 
     if (t->physicalHasNonDrag)
     {
@@ -2074,6 +2605,10 @@ static void Motion_SamplePhysical(Vector3 p, Vector3 v,
       FieldSample sample = Field_EvaluatePreparedCore(
           d, sampleAge, p, v, body, medium, true, true, false, lanePtr, dt, &q,
           false);
+      if (t->pressureWave && t->obstacleCount) {
+        bool inside;
+        sample.forceNewtons=Motion_ObstacleFilter(t,framePtr->position,p,sample.forceNewtons,true,&inside);
+      }
       FieldSample_Combine(out, &sample);
     }
     if (t->physicalDragLawCount > 0)
@@ -2328,7 +2863,71 @@ void MotionFields_PackGpu(MotionGpuScene *out)
     {
       if (t->physicalDragLawCount > 0)
         hasDrag = 1;
-      MotionGpu_PackField(d, t->handle, t->age, &out->fields[out->meta[0]++]);
+      MotionGpuField *packed = &out->fields[out->meta[0]];
+      MotionGpu_PackField(d, t->handle, t->age, packed);
+      if (!packed->identity[0]) continue;
+      if (t->pressureWave) {
+        packed->identity[3] = MOTION_GPU_FLAG_PRESSURE_WAVE;
+        packed->halfExtents = (Vector4){t->waveSpeed, t->waveHalfWidth,
+                                      t->waveDecayDistance, -d->forceLaws[0].magnitudeNewtons};
+        packed->flowParams.w = 0;
+        packed->volume.w = 0;
+        memset(packed->laws, 0, sizeof(packed->laws));
+      }
+      if (t->extKind != MOTION_EXT_NONE) {
+        packed->flowParams.w=0;packed->volume.w=0;
+        memset(packed->laws,0,sizeof(packed->laws));
+        if (t->extKind==MOTION_EXT_TOROIDAL) {
+          const MotionToroidalDesc *x=&t->ext.torus;
+          packed->identity[3]=MOTION_GPU_FLAG_TOROIDAL;
+          packed->halfExtents=(Vector4){x->majorRadiusM,x->tubeRadiusM,x->circulationMps,x->swirlMps};
+          packed->capsuleA=(Vector4){x->travelSpeedMps,x->expansionMps,0,0};
+          packed->capsuleB.w=(float)x->priority;
+        } else if(t->extKind==MOTION_EXT_DIRECTIONAL) {
+          const MotionDirectionalWaveDesc *x=&t->ext.directional;
+          packed->identity[3]=MOTION_GPU_FLAG_DIRECTIONAL_WAVE;
+          packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
+          packed->capsuleA=(Vector4){x->startRadiusM,x->endRadiusM,0,0};
+        } else if(t->extKind==MOTION_EXT_TERRAIN) {
+          const MotionTerrainWaveDesc *x=&t->ext.terrain.desc;
+          packed->identity[3]=MOTION_GPU_FLAG_TERRAIN_WAVE;
+          packed->halfExtents=(Vector4){x->speedMps,x->halfWidthM,x->decayDistanceM,x->peakForceN};
+          packed->capsuleA=(Vector4){t->ext.terrain.x0,t->ext.terrain.z0,t->ext.terrain.cell,x->heightBandM};
+          packed->capsuleB.x=x->liftRatio;
+          for(int j=0;j<64;j++) {
+            int k=4*j;const float *h=t->ext.terrain.heights;const unsigned char *v=t->ext.terrain.valid;
+            packed->points[j]=(Vector4){h[k],h[k+1],h[k+2],h[k+3]};
+            packed->tangents[j]=(Vector4){v[k],v[k+1],v[k+2],v[k+3]};
+          }
+        } else if(t->extKind==MOTION_EXT_THERMAL) {
+          const MotionThermalPlumeDesc *x=&t->ext.thermal;
+          packed->identity[3]=MOTION_GPU_FLAG_THERMAL_PLUME;
+          packed->halfExtents=(Vector4){x->heightM,x->baseRadiusM,x->topRadiusM,x->updraftMps};
+          packed->capsuleA=(Vector4){x->entrainmentMps,x->swirlMps,0,0};
+          packed->capsuleB.w=(float)x->priority;
+        } else {
+          const MotionWakeDesc *x=&t->ext.wake.desc;
+          packed->identity[3]=MOTION_GPU_FLAG_WAKE;
+          packed->halfExtents=(Vector4){x->radiusM,x->tailLifetimeSec,x->velocityScale,x->swirlMps};
+          packed->capsuleA=MotionGpu_V4(t->physicalBoundsMin,(float)t->ext.wake.count);
+          packed->capsuleB=MotionGpu_V4(t->physicalBoundsMax,(float)x->priority);
+          for(int j=0;j<t->ext.wake.count;j++) {
+            const MotionWakePoint *q=&t->ext.wake.points[j];
+            packed->points[j]=MotionGpu_V4(q->position,q->age);
+            packed->tangents[j]=MotionGpu_V4(q->velocity,q->breakBefore?1:0);
+          }
+        }
+      }
+      if (t->obstacleCount) {
+        packed->identity[3]|=MOTION_GPU_FLAG_OBSTACLES;
+        packed->flowParams=(Vector4){(float)t->obstacleCount,t->obstacleResponse.shadowStrength,t->obstacleResponse.deflectionStrength,0};
+        packed->flowAxis.w=t->obstacleResponse.skinFraction;
+        for(int j=0;j<t->obstacleCount;j++) {
+          packed->trajectory[j]=MotionGpu_V4(t->obstacles[j].center,0);
+          packed->normals[j]=MotionGpu_V4(t->obstacles[j].radii,0);
+        }
+      }
+      ++out->meta[0];
     }
   }
   out->meta[2] = hasDrag;

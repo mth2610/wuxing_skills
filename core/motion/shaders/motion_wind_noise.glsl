@@ -1,3 +1,5 @@
+#ifndef WUXING_MOTION_WIND_NOISE_GLSL
+#define WUXING_MOTION_WIND_NOISE_GLSL
 // Shared production Wind noise; preserves legacy sampling.
 vec3 hash3(vec3 p) {
     p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -6,6 +8,7 @@ vec3 hash3(vec3 p) {
 }
 
 float noiseScalar(vec3 p) {
+    if(any(isnan(p)) || any(isinf(p))) return 0.0;
     vec3 i = floor(p);
     vec3 f = fract(p);
     vec3 u = f * f * (3.0 - 2.0 * f);
@@ -38,3 +41,5 @@ vec3 curlNoise3(vec3 p) {
     return vec3(dy2 - dz, dz2 - dx, dx2 - dy) / (2.0 * e);
 }
 
+
+#endif

@@ -2,10 +2,27 @@
 #include "character/player_profile.h"
 #include "skills/skill_manager.h"
 #include "raylib.h"
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <direct.h>
+// Avoid including windows.h alongside raylib (conflicting API names).
+#if defined(_MSC_VER)
+__declspec(dllimport) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
+#else
+__attribute__((dllimport)) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
+#endif
+#elif defined(__unix__) || defined(__APPLE__)
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 
 /* Testing mode: unlock all registered martial arts skills even on existing saves. */
 #define PROFILE_TEST_UNLOCK_ALL_SKILLS 1
@@ -17,7 +34,7 @@ static bool s_globalPersistenceEnabled = true;
 static bool s_dirty = false;
 static float s_dirtyFlushTimer = 0.0f;
 
-static const char *kDefaultStarterSkills[PROFILE_SKILL_SLOTS] = {
+static const char *const kDefaultStarterSkills[PROFILE_SKILL_SLOTS] = {
     "TTQP_PHA_LANG_QUYEN",
     "TTQP_NGHICH_LUU_CAM_NA",
     "TTQP_BANG_TRIEU_DAO_HAI",
@@ -26,6 +43,15 @@ static const char *kDefaultStarterSkills[PROFILE_SKILL_SLOTS] = {
     "TTQP_THUY_KINH_QUYEN_THUAN",
     "TTQP_TRIEU_TICH_LINH_TUYEN"
 };
+
+static inline void CopyStrBounded(char *dst, size_t dstCap, const char *src) {
+    if (!dst || dstCap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    for (; i + 1 < dstCap && src[i] != '\0'; ++i)
+        dst[i] = src[i];
+    dst[i] = '\0';
+}
 
 static uint32_t ComputeProfileHash(const PlayerProfile *p) {
     uint32_t h = 2166136261u;
@@ -58,7 +84,7 @@ static void InitDefaultProfile(PlayerProfile *p) {
     }
 
     for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
-        snprintf(p->equippedSkillNames[s], PROFILE_SKILL_NAME_LEN, "%s", kDefaultStarterSkills[s]);
+        CopyStrBounded(p->equippedSkillNames[s], PROFILE_SKILL_NAME_LEN, kDefaultStarterSkills[s]);
         int idx = Skill_GetIndexByName(kDefaultStarterSkills[s]);
         if (idx >= 0 && idx < MAX_PROFILE_SKILLS) {
             p->skillUnlocked[idx] = true;
@@ -67,116 +93,396 @@ static void InitDefaultProfile(PlayerProfile *p) {
     p->integrityHash = ComputeProfileHash(p);
 }
 
-static bool ParseJsonInt(const char *json, const char *key, int *outVal) {
-    char pat[96];
-    snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) return false;
-    p = strchr(p + strlen(pat), ':');
-    if (!p) return false;
-    p++;
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    if (*p == '\0') return false;
-    *outVal = atoi(p);
+// -----------------------------------------------------------------------------
+// Bounded Single-Pass JSON Parser (O(N), handles escapes, unsigned 32-bit, nulls)
+// -----------------------------------------------------------------------------
+
+static inline const char *JsonWs(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    return p;
+}
+
+static inline int JsonHex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool JsonCodeUnit(const char **p, unsigned *u) {
+    *u = 0;
+    for (int i = 0; i < 4; ++i) {
+        int h = JsonHex(**p);
+        if (h < 0) return false;
+        *u = (*u << 4) | (unsigned)h;
+        ++*p;
+    }
     return true;
 }
 
-static bool ParseJsonString(const char *json, const char *key, char *out, int outSize) {
-    char pat[96];
-    snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(json, pat);
-    if (!p) return false;
-    p = strchr(p + strlen(pat), ':');
-    if (!p) return false;
-    p = strchr(p, '\"');
-    if (!p) return false;
-    p++;
-    const char *end = strchr(p, '\"');
-    if (!end) return false;
-    int len = (int)(end - p);
-    if (len >= outSize) len = outSize - 1;
-    memcpy(out, p, (size_t)len);
-    out[len] = '\0';
+static const char *JsonReadStringToken(const char *p, char *out, size_t cap, bool *outOk) {
+    if (outOk) *outOk = false;
+    if (!p || *p++ != '"') return NULL;
+    size_t n = 0;
+    bool fits = true;
+    while (*p && *p != '"') {
+        unsigned char bytes[4];
+        size_t count = 1;
+        unsigned c = (unsigned char)*p++;
+        if (c < 32u) return NULL;
+        if (c == '\\') {
+            c = (unsigned char)*p;
+            if (!c) return NULL;
+            ++p;
+            switch (c) {
+            case '"': case '\\': case '/': break;
+            case 'b': c = 8; break;
+            case 'f': c = 12; break;
+            case 'n': c = 10; break;
+            case 'r': c = 13; break;
+            case 't': c = 9; break;
+            case 'u': {
+                if (!JsonCodeUnit(&p, &c)) return NULL;
+                if (c >= 0xd800u && c <= 0xdbffu) {
+                    if (*p != '\\' || p[1] != 'u') return NULL;
+                    p += 2;
+                    unsigned low;
+                    if (!JsonCodeUnit(&p, &low) || low < 0xdc00u || low > 0xdfffu) return NULL;
+                    c = 0x10000u + ((c - 0xd800u) << 10) + (low - 0xdc00u);
+                } else if (c >= 0xdc00u && c <= 0xdfffu) {
+                    return NULL;
+                }
+                if (c == 0u && out) fits = false;
+                if (c >= 0x10000u) {
+                    bytes[0] = (unsigned char)(0xf0u | (c >> 18));
+                    bytes[1] = (unsigned char)(0x80u | ((c >> 12) & 63u));
+                    bytes[2] = (unsigned char)(0x80u | ((c >> 6) & 63u));
+                    bytes[3] = (unsigned char)(0x80u | (c & 63u));
+                    count = 4;
+                } else if (c >= 0x800u) {
+                    bytes[0] = (unsigned char)(0xe0u | (c >> 12));
+                    bytes[1] = (unsigned char)(0x80u | ((c >> 6) & 63u));
+                    bytes[2] = (unsigned char)(0x80u | (c & 63u));
+                    count = 3;
+                } else if (c >= 0x80u) {
+                    bytes[0] = (unsigned char)(0xc0u | (c >> 6));
+                    bytes[1] = (unsigned char)(0x80u | (c & 63u));
+                    count = 2;
+                }
+                break;
+            }
+            default: return NULL;
+            }
+        }
+        if (count == 1) bytes[0] = (unsigned char)c;
+        if (out && fits) {
+            if (n >= cap || count >= cap - n) fits = false;
+            else { memcpy(out + n, bytes, count); n += count; }
+        }
+    }
+    if (*p != '"') return NULL;
+    if (out) {
+        if (fits && n < cap) {
+            out[n] = '\0';
+            if (outOk) *outOk = true;
+        } else {
+            out[0] = '\0';
+        }
+    } else if (outOk) {
+        *outOk = true;
+    }
+    return p + 1;
+}
+
+static const char *JsonSkipValue(const char *p, unsigned depth) {
+    if (!p || depth > 32u) return NULL;
+    p = JsonWs(p);
+    if (*p == '"') return JsonReadStringToken(p, NULL, 0, NULL);
+    if (*p == '{' || *p == '[') {
+        bool isObj = (*p == '{');
+        char close = isObj ? '}' : ']';
+        p = JsonWs(p + 1);
+        if (*p == close) return p + 1;
+        for (;;) {
+            if (isObj) {
+                p = JsonReadStringToken(p, NULL, 0, NULL);
+                if (!p) return NULL;
+                p = JsonWs(p);
+                if (*p != ':') return NULL;
+                ++p;
+            }
+            p = JsonSkipValue(p, depth + 1u);
+            if (!p) return NULL;
+            p = JsonWs(p);
+            if (*p == close) return p + 1;
+            if (*p != ',') return NULL;
+            p = JsonWs(p + 1);
+        }
+    }
+    if (strncmp(p, "true", 4) == 0 || strncmp(p, "null", 4) == 0) return p + 4;
+    if (strncmp(p, "false", 5) == 0) return p + 5;
+    if (*p == '-' || (*p >= '0' && *p <= '9')) {
+        if (*p == '-') ++p;
+        if (*p < '0' || *p > '9') return NULL;
+        while (*p >= '0' && *p <= '9') ++p;
+        if (*p == '.') {
+            ++p;
+            if (*p < '0' || *p > '9') return NULL;
+            while (*p >= '0' && *p <= '9') ++p;
+        }
+        if (*p == 'e' || *p == 'E') {
+            ++p;
+            if (*p == '+' || *p == '-') ++p;
+            if (*p < '0' || *p > '9') return NULL;
+            while (*p >= '0' && *p <= '9') ++p;
+        }
+        return p;
+    }
+    return NULL;
+}
+
+static bool ParseNonNegIntToken(const char *begin, const char *end, int *outVal) {
+    if (!begin || begin >= end) return false;
+    if (*begin != '-' && (*begin < '0' || *begin > '9')) return false;
+    errno = 0;
+    char *pEnd = NULL;
+    long long v = strtoll(begin, &pEnd, 10);
+    if (pEnd != end || errno == ERANGE) return false;
+    if (v < 0) v = 0;
+    if (v > INT_MAX) v = INT_MAX;
+    *outVal = (int)v;
+    return true;
+}
+
+static bool ParseUint32Token(const char *begin, const char *end, uint32_t *outVal) {
+    if (!begin || begin >= end) return false;
+    if (*begin < '0' || *begin > '9') return false;
+    errno = 0;
+    char *pEnd = NULL;
+    unsigned long long v = strtoull(begin, &pEnd, 10);
+    if (pEnd != end || errno == ERANGE) return false;
+    if (v > UINT32_MAX) v = UINT32_MAX;
+    *outVal = (uint32_t)v;
+    return true;
+}
+
+static bool ParseSuffixIndex(const char *s, int maxCount, int *outIdx) {
+    if (!s || *s < '0' || *s > '9') return false;
+    int val = 0;
+    while (*s) {
+        if (*s < '0' || *s > '9') return false;
+        int d = *s++ - '0';
+        if (val > (INT_MAX - d) / 10) return false;
+        val = val * 10 + d;
+    }
+    if (val < 0 || val >= maxCount) return false;
+    *outIdx = val;
     return true;
 }
 
 bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
-    if (!out || !filePath || !FileExists(filePath)) return false;
+    if (!out || !filePath || !filePath[0] || !FileExists(filePath)) return false;
     char *text = LoadFileText(filePath);
     if (!text) return false;
 
-    InitDefaultProfile(out);
-    ParseJsonInt(text, "gold", &out->gold);
-    ParseJsonInt(text, "daTauPoints", &out->daTauPoints);
-    ParseJsonInt(text, "daTauTokens", &out->daTauTokens);
-    ParseJsonInt(text, "herbs", &out->herbs);
-    ParseJsonInt(text, "daTauStreak", &out->daTauStreak);
-    ParseJsonInt(text, "daTauTotalCompleted", &out->daTauTotalCompleted);
-
-    for (int pt = 0; pt < POTION_TYPE_COUNT; pt++) {
-        char key[32];
-        snprintf(key, sizeof(key), "potion_%d", pt);
-        ParseJsonInt(text, key, &out->potions[pt]);
+    const char *p = text;
+    if ((unsigned char)p[0] == 0xEFu && (unsigned char)p[1] == 0xBBu && (unsigned char)p[2] == 0xBFu)
+        p += 3;
+    p = JsonWs(p);
+    if (*p != '{') {
+        UnloadFileText(text);
+        return false;
     }
 
-    for (int e = 0; e < 5; e++) {
-        char key[32];
-        snprintf(key, sizeof(key), "stone_%d", e);
-        ParseJsonInt(text, key, &out->elementalStones[e]);
-    }
-    for (int st = 0; st < PROFILE_MAX_SETS; st++) {
-        char key[32];
-        snprintf(key, sizeof(key), "scroll_%d", st);
-        ParseJsonInt(text, key, &out->setScrolls[st]);
-    }
-    ParseJsonInt(text, "pvpMatchesToday", &out->pvpMatchesToday);
-    int dayStamp = 0;
-    if (ParseJsonInt(text, "pvpDayStamp", &dayStamp) && dayStamp >= 0) {
-        out->pvpDayStamp = (uint32_t)dayStamp;
-    }
+    PlayerProfile parsed;
+    InitDefaultProfile(&parsed);
 
-    for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
-        char key[32];
-        snprintf(key, sizeof(key), "slot_%d", s);
-        char buf[PROFILE_SKILL_NAME_LEN] = {0};
-        if (ParseJsonString(text, key, buf, sizeof(buf)) && buf[0] != '\0') {
-            snprintf(out->equippedSkillNames[s], PROFILE_SKILL_NAME_LEN, "%s", buf);
+    bool ok = true;
+    p = JsonWs(p + 1);
+    while (*p && *p != '}') {
+        char key[96];
+        bool keyOk = false;
+        const char *afterKey = JsonReadStringToken(p, key, sizeof(key), &keyOk);
+        if (!afterKey) { ok = false; break; }
+        p = JsonWs(afterKey);
+        if (*p != ':') { ok = false; break; }
+        p = JsonWs(p + 1);
+
+        const char *valBegin = p;
+        const char *valEnd = JsonSkipValue(p, 0);
+        if (!valEnd) { ok = false; break; }
+
+        if (keyOk) {
+            int iv = 0;
+            uint32_t uv = 0;
+            int idx = 0;
+
+            if (strcmp(key, "gold") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.gold = iv;
+            } else if (strcmp(key, "daTauPoints") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauPoints = iv;
+            } else if (strcmp(key, "daTauTokens") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauTokens = iv;
+            } else if (strcmp(key, "herbs") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.herbs = iv;
+            } else if (strcmp(key, "daTauStreak") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauStreak = iv;
+            } else if (strcmp(key, "daTauTotalCompleted") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauTotalCompleted = iv;
+            } else if (strcmp(key, "pvpMatchesToday") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.pvpMatchesToday = iv;
+            } else if (strcmp(key, "pvpDayStamp") == 0) {
+                if (ParseUint32Token(valBegin, valEnd, &uv)) parsed.pvpDayStamp = uv;
+            } else if (strncmp(key, "potion_", 7) == 0) {
+                if (ParseSuffixIndex(key + 7, POTION_TYPE_COUNT, &idx) &&
+                    ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    parsed.potions[idx] = iv;
+                }
+            } else if (strncmp(key, "stone_", 6) == 0) {
+                if (ParseSuffixIndex(key + 6, 5, &idx) &&
+                    ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    parsed.elementalStones[idx] = iv;
+                }
+            } else if (strncmp(key, "scroll_", 7) == 0) {
+                if (ParseSuffixIndex(key + 7, PROFILE_MAX_SETS, &idx) &&
+                    ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    parsed.setScrolls[idx] = iv;
+                }
+            } else if (strncmp(key, "slot_", 5) == 0) {
+                if (ParseSuffixIndex(key + 5, PROFILE_SKILL_SLOTS, &idx) && *valBegin == '"') {
+                    char buf[PROFILE_SKILL_NAME_LEN];
+                    bool strOk = false;
+                    if (JsonReadStringToken(valBegin, buf, sizeof(buf), &strOk) == valEnd && strOk && buf[0] != '\0') {
+                        CopyStrBounded(parsed.equippedSkillNames[idx], PROFILE_SKILL_NAME_LEN, buf);
+                    }
+                }
+            } else if (strncmp(key, "sk_unl_", 7) == 0) {
+                int sIdx = Skill_GetIndexByName(key + 7);
+                if (sIdx >= 0 && sIdx < MAX_PROFILE_SKILLS && ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    parsed.skillUnlocked[sIdx] = (iv != 0);
+                }
+            } else if (strncmp(key, "sk_lvl_", 7) == 0) {
+                int sIdx = Skill_GetIndexByName(key + 7);
+                if (sIdx >= 0 && sIdx < MAX_PROFILE_SKILLS && ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    if (iv < 1) iv = 1;
+                    if (iv > 10) iv = 10;
+                    parsed.skillLevel[sIdx] = (uint8_t)iv;
+                }
+            } else if (strncmp(key, "sk_xp_", 6) == 0) {
+                int sIdx = Skill_GetIndexByName(key + 6);
+                if (sIdx >= 0 && sIdx < MAX_PROFILE_SKILLS && ParseUint32Token(valBegin, valEnd, &uv)) {
+                    parsed.skillXp[sIdx] = uv;
+                }
+            }
+        }
+
+        p = JsonWs(valEnd);
+        if (*p == ',') {
+            p = JsonWs(p + 1);
+            if (*p == '}') { ok = false; break; }
+        } else if (*p == '}') {
+            break;
+        } else {
+            ok = false;
+            break;
         }
     }
 
-    int count = GetRegisteredSkillCount();
-    if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
-    for (int i = 0; i < count; i++) {
-        const char *name = GetRegisteredSkillName(i);
-        if (!name || name[0] == '\0') continue;
-        char kUnl[64], kLvl[64], kXp[64];
-        snprintf(kUnl, sizeof(kUnl), "sk_unl_%s", name);
-        snprintf(kLvl, sizeof(kLvl), "sk_lvl_%s", name);
-        snprintf(kXp, sizeof(kXp), "sk_xp_%s", name);
-        int v = 0;
-        if (ParseJsonInt(text, kUnl, &v)) out->skillUnlocked[i] = (v != 0);
-#if PROFILE_TEST_UNLOCK_ALL_SKILLS
-        out->skillUnlocked[i] = true;
-#endif
-        if (ParseJsonInt(text, kLvl, &v)) {
-            if (v < 1) v = 1;
-            if (v > 10) v = 10;
-            out->skillLevel[i] = (uint8_t)v;
-        }
-        if (ParseJsonInt(text, kXp, &v) && v >= 0) {
-            out->skillXp[i] = (uint32_t)v;
-        }
+    if (ok && *p == '}') {
+        p = JsonWs(p + 1);
+        if (*p != '\0') ok = false;
+    } else {
+        ok = false;
     }
 
     UnloadFileText(text);
-    out->integrityHash = ComputeProfileHash(out);
+    if (!ok) {
+        TraceLog(LOG_WARNING, "PLAYER_PROFILE: Corrupt JSON in '%s'; ignoring save", filePath);
+        return false;
+    }
+
+#if PROFILE_TEST_UNLOCK_ALL_SKILLS
+    int count = GetRegisteredSkillCount();
+    if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
+    for (int i = 0; i < count; i++) {
+        parsed.skillUnlocked[i] = true;
+    }
+#endif
+
+    parsed.integrityHash = ComputeProfileHash(&parsed);
+    *out = parsed;
     return true;
 }
 
+// -----------------------------------------------------------------------------
+// Atomic Persistence (Creates parent directories, writes .tmp, atomic rename)
+// -----------------------------------------------------------------------------
+
+static void EnsureParentDirectories(const char *filePath) {
+    if (!filePath || !*filePath) return;
+    size_t len = strlen(filePath);
+    if (len == 0 || len >= 512) return;
+
+    char dirBuf[512];
+    memcpy(dirBuf, filePath, len + 1);
+    for (size_t i = 1; i < len; ++i) {
+        if (dirBuf[i] == '/' || dirBuf[i] == '\\') {
+#if defined(_WIN32)
+            if (i == 2 && dirBuf[1] == ':') continue;
+#endif
+            char saved = dirBuf[i];
+            dirBuf[i] = '\0';
+            if (dirBuf[0] != '\0' && !DirectoryExists(dirBuf)) {
+#if defined(_WIN32)
+                (void)_mkdir(dirBuf);
+#elif defined(__unix__) || defined(__APPLE__)
+                (void)mkdir(dirBuf, 0755);
+#endif
+            }
+            dirBuf[i] = saved;
+        }
+    }
+}
+
+static void JsonWriteEscaped(FILE *f, const char *s, size_t cap) {
+    fputc('"', f);
+    for (size_t i = 0; i < cap && s[i]; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { fputc('\\', f); fputc(c, f); }
+        else if (c < 32u) fprintf(f, "\\u%04x", (unsigned)c);
+        else fputc(c, f);
+    }
+    fputc('"', f);
+}
+
+static void JsonWritePrefixedKey(FILE *f, const char *prefix, const char *suffix, size_t suffixCap) {
+    fputc('"', f);
+    fputs(prefix, f);
+    for (size_t i = 0; i < suffixCap && suffix[i]; ++i) {
+        unsigned char c = (unsigned char)suffix[i];
+        if (c == '"' || c == '\\') { fputc('\\', f); fputc(c, f); }
+        else if (c < 32u) fprintf(f, "\\u%04x", (unsigned)c);
+        else fputc(c, f);
+    }
+    fputc('"', f);
+}
+
 bool PlayerProfile_SaveToFile(const PlayerProfile *p, const char *filePath) {
-    if (!p || !filePath) return false;
-    FILE *f = fopen(filePath, "wb");
-    if (!f) return false;
+    if (!p || !filePath || !filePath[0]) return false;
+
+    size_t pathLen = strlen(filePath);
+    if (pathLen > SIZE_MAX - 5) return false;
+    char *tempPath = (char *)malloc(pathLen + 5);
+    if (!tempPath) return false;
+    memcpy(tempPath, filePath, pathLen);
+    memcpy(tempPath + pathLen, ".tmp", 5);
+
+    EnsureParentDirectories(filePath);
+    FILE *f = fopen(tempPath, "wb");
+    if (!f) {
+        free(tempPath);
+        return false;
+    }
 
     uint32_t hash = ComputeProfileHash(p);
     fprintf(f, "{\n");
@@ -200,31 +506,66 @@ bool PlayerProfile_SaveToFile(const PlayerProfile *p, const char *filePath) {
     fprintf(f, "  \"pvpMatchesToday\": %d,\n", p->pvpMatchesToday);
     fprintf(f, "  \"pvpDayStamp\": %u,\n", (unsigned int)p->pvpDayStamp);
     for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
-        fprintf(f, "  \"slot_%d\": \"%s\",\n", s, p->equippedSkillNames[s]);
+        fprintf(f, "  \"slot_%d\": ", s);
+        JsonWriteEscaped(f, p->equippedSkillNames[s], PROFILE_SKILL_NAME_LEN);
+        fputs(",\n", f);
     }
+
     int count = GetRegisteredSkillCount();
     if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
     for (int i = 0; i < count; i++) {
         const char *name = GetRegisteredSkillName(i);
         if (!name || name[0] == '\0') continue;
         if (!p->skillUnlocked[i] && p->skillLevel[i] <= 1 && p->skillXp[i] == 0) continue;
-        fprintf(f, "  \"sk_unl_%s\": %d,\n", name, p->skillUnlocked[i] ? 1 : 0);
-        fprintf(f, "  \"sk_lvl_%s\": %d,\n", name, (int)p->skillLevel[i]);
-        fprintf(f, "  \"sk_xp_%s\": %u,\n", name, (unsigned int)p->skillXp[i]);
+        fputs("  ", f);
+        JsonWritePrefixedKey(f, "sk_unl_", name, PROFILE_SKILL_NAME_LEN);
+        fprintf(f, ": %d,\n", p->skillUnlocked[i] ? 1 : 0);
+        fputs("  ", f);
+        JsonWritePrefixedKey(f, "sk_lvl_", name, PROFILE_SKILL_NAME_LEN);
+        fprintf(f, ": %d,\n", (int)p->skillLevel[i]);
+        fputs("  ", f);
+        JsonWritePrefixedKey(f, "sk_xp_", name, PROFILE_SKILL_NAME_LEN);
+        fprintf(f, ": %u,\n", (unsigned int)p->skillXp[i]);
     }
     fprintf(f, "  \"integrityHash\": %u\n", (unsigned int)hash);
     fprintf(f, "}\n");
-    fclose(f);
-    return true;
+
+    bool ok = !ferror(f);
+    if (fflush(f) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+
+    if (ok) {
+#if defined(_WIN32)
+        ok = MoveFileExA(tempPath, filePath, 1ul /* REPLACE_EXISTING */ | 8ul /* WRITE_THROUGH */) != 0;
+#else
+        ok = (rename(tempPath, filePath) == 0);
+#endif
+    }
+    if (!ok) {
+        remove(tempPath);
+        TraceLog(LOG_WARNING, "PLAYER_PROFILE: Failed to save '%s'", filePath);
+    }
+    free(tempPath);
+    return ok;
 }
+
+// -----------------------------------------------------------------------------
+// Global Profile & Progression API
+// -----------------------------------------------------------------------------
 
 void PlayerProfile_InitGlobal(const char *savePath) {
     if (savePath && savePath != s_savePath && savePath[0] != '\0') {
-        snprintf(s_savePath, sizeof(s_savePath), "%s", savePath);
+        if (strlen(savePath) < sizeof(s_savePath)) {
+            CopyStrBounded(s_savePath, sizeof(s_savePath), savePath);
+        } else {
+            TraceLog(LOG_WARNING, "PLAYER_PROFILE: Save path too long; keeping '%s'", s_savePath);
+        }
     }
     if (!PlayerProfile_LoadFromFile(&s_profile, s_savePath)) {
         InitDefaultProfile(&s_profile);
     }
+    s_dirty = false;
+    s_dirtyFlushTimer = 0.0f;
     s_initialized = true;
 }
 
@@ -245,10 +586,18 @@ void PlayerProfile_SetGlobalPersistenceEnabled(bool enabled) {
 
 bool PlayerProfile_SaveGlobal(void) {
     if (!s_initialized) return false;
-    s_dirty = false;
-    s_dirtyFlushTimer = 0.0f;
     s_profile.integrityHash = ComputeProfileHash(&s_profile);
-    return !s_globalPersistenceEnabled || PlayerProfile_SaveToFile(&s_profile, s_savePath);
+    if (!s_globalPersistenceEnabled) {
+        s_dirty = false;
+        s_dirtyFlushTimer = 0.0f;
+        return true;
+    }
+    bool ok = PlayerProfile_SaveToFile(&s_profile, s_savePath);
+    s_dirtyFlushTimer = 0.0f;
+    if (ok) {
+        s_dirty = false;
+    }
+    return ok;
 }
 
 void PlayerProfile_MarkDirty(void) {
@@ -258,7 +607,9 @@ void PlayerProfile_MarkDirty(void) {
 
 void PlayerProfile_FlushIfDirty(float dt, bool forceNow) {
     if (!s_initialized || !s_dirty) return;
-    s_dirtyFlushTimer += dt;
+    if (isfinite(dt) && dt > 0.0f) {
+        s_dirtyFlushTimer += dt;
+    }
     if (forceNow || s_dirtyFlushTimer >= 12.0f) {
         PlayerProfile_SaveGlobal();
     }
@@ -289,15 +640,39 @@ uint32_t PlayerProfile_XpForNextLevel(int currentLevel) {
 bool PlayerProfile_AddSkillXp(int skillIndex, uint32_t xpAmount) {
     PlayerProfile *p = PlayerProfile_GetGlobal();
     if (skillIndex < 0 || skillIndex >= MAX_PROFILE_SKILLS) return false;
-    if (!p->skillUnlocked[skillIndex]) p->skillUnlocked[skillIndex] = true;
-    if (p->skillLevel[skillIndex] < 1) p->skillLevel[skillIndex] = 1;
-    if (p->skillLevel[skillIndex] >= 10) return false;
 
-    p->skillXp[skillIndex] += xpAmount;
+    bool modified = false;
+    if (!p->skillUnlocked[skillIndex]) {
+        p->skillUnlocked[skillIndex] = true;
+        modified = true;
+    }
+    if (p->skillLevel[skillIndex] < 1) {
+        p->skillLevel[skillIndex] = 1;
+        modified = true;
+    }
+    if (p->skillLevel[skillIndex] >= 10) {
+        if (p->skillXp[skillIndex] != 0) {
+            p->skillXp[skillIndex] = 0;
+            modified = true;
+        }
+        if (modified) p->integrityHash = ComputeProfileHash(p);
+        return false;
+    }
+    if (xpAmount == 0u) {
+        if (modified) p->integrityHash = ComputeProfileHash(p);
+        return false;
+    }
+
+    // Saturating add prevents uint32_t wraparound on huge XP grants.
+    if (xpAmount > UINT32_MAX - p->skillXp[skillIndex])
+        p->skillXp[skillIndex] = UINT32_MAX;
+    else
+        p->skillXp[skillIndex] += xpAmount;
+
     bool leveledUp = false;
     while (p->skillLevel[skillIndex] < 10) {
         uint32_t req = PlayerProfile_XpForNextLevel((int)p->skillLevel[skillIndex]);
-        if (req == 0 || p->skillXp[skillIndex] < req) break;
+        if (req == 0u || p->skillXp[skillIndex] < req) break;
         p->skillXp[skillIndex] -= req;
         p->skillLevel[skillIndex]++;
         leveledUp = true;
@@ -313,12 +688,15 @@ void PlayerProfile_EquipSkillSlot(int slot, int skillIndex) {
     PlayerProfile *p = PlayerProfile_GetGlobal();
     if (slot < 0 || slot >= PROFILE_SKILL_SLOTS) return;
     if (skillIndex < 0) {
-        p->equippedSkillNames[slot][0] = '\0';
+        if (p->equippedSkillNames[slot][0] != '\0') {
+            p->equippedSkillNames[slot][0] = '\0';
+            p->integrityHash = ComputeProfileHash(p);
+        }
         return;
     }
     const char *name = GetRegisteredSkillName(skillIndex);
     if (name && name[0] != '\0') {
-        snprintf(p->equippedSkillNames[slot], PROFILE_SKILL_NAME_LEN, "%s", name);
+        CopyStrBounded(p->equippedSkillNames[slot], PROFILE_SKILL_NAME_LEN, name);
         p->integrityHash = ComputeProfileHash(p);
     }
 }
@@ -366,7 +744,11 @@ void PlayerProfile_GetSkillScaling(int skillIndex, bool isPvP,
 void PlayerProfile_AddPotion(PotionType type, int count) {
     if (type < 0 || type >= POTION_TYPE_COUNT || count <= 0) return;
     PlayerProfile *p = PlayerProfile_GetGlobal();
-    p->potions[type] += count;
+    if (p->potions[type] < 0) p->potions[type] = 0;
+    if (count > INT_MAX - p->potions[type])
+        p->potions[type] = INT_MAX;
+    else
+        p->potions[type] += count;
     p->integrityHash = ComputeProfileHash(p);
 }
 

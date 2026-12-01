@@ -18,7 +18,8 @@ bool TAA_IsEnabled(void); // True when the current frame selected temporal AA.
 // Call exactly once at the frame boundary, after setting the quality tier
 // and after SceneTargets resize, before any scene framebuffer/camera is open.
 // History allocation is lazy and may happen here.
-// Jitter advances only when the camera has settled.
+// Jitter advances only when the camera has settled. Idle history is released
+// after 300 inactive NextFrame calls; a short movement burst retains it.
 void TAA_NextFrame(Camera3D camera, int width, int height);
 
 // Returns current frame's subpixel jitter in pixels [-0.5, +0.5]. Zero when TAA is off.
@@ -28,7 +29,8 @@ void TAA_GetJitterPixels(float *outJitterX, float *outJitterY);
 // and before bloom/composite, once per frame. Falls back to currHdr when inactive.
 // A repeated call with the same input in a frame returns the cached result.
 // Call InvalidateHistory at frame boundaries for camera cuts/map changes.
-// Install taa.c and taa.fs together (u_historySamples is required).
+// Requires existing compatible taa.fs (u_historySamples is required).
+// Caller uses standard 2D state (depth test off, depth mask and blending on).
 Texture2D TAA_Resolve(Texture2D currHdr);
 
 #endif // POST_PROCESS_TAA_H

@@ -9,6 +9,7 @@
 #include "core/motion/motion_profile.h"
 #include "core/wind/wind_types.h"
 #include <stdint.h>
+#include "core/motion/motion_obstacles.h"
 #define MOTION_FIELDS_MAX_GUIDES 16
 #define MOTION_FIELDS_MAX_TARGETS 32
 #define MOTION_ARRIVAL_MAX_TARGETS 3
@@ -134,9 +135,15 @@ typedef struct MotionFieldSample {
 MotionGuideDesc MotionGuide_Default(void);
 MotionTargetDesc MotionTarget_Default(void);
 FieldDesc MotionField_Default(void);
-/* Copies descriptors and paths into the existing generation-checked target
- * pool. CPU sampling only; never silently submitted to legacy GPU packing. */
+/* Copies descriptors and paths into the generation-checked target pool.
+ * Typed fields are packed by MotionFields_PackGpu for the typed GPU path. */
 MotionFieldHandle MotionFields_CreateField(const FieldDesc *desc);
+/* Opt-in for spherical/directional/terrain pressure, torus, wake and thermal
+ * plume only. Copies at most 24 static world-space proxies. Count=0 clears.
+ * For a moving effect collect a corridor-sized snapshot or refresh it. A map
+ * switch must stop old fields. Invalid input leaves the previous snapshot intact. */
+bool MotionFields_SetObstacles(MotionFieldHandle handle, const MotionObstacle *obstacles,
+                              int count, MotionObstacleResponse response);
 /* Updates the base frame of an owned typed field without resetting its age,
  * handle or receiver lanes. Does not move receivers. frameVelocityMps is
  * metadata for field laws, not an implicit position integration request.
@@ -190,6 +197,94 @@ MotionFieldHandle MotionFields_SpawnRadialBurst(Vector3 center, float radiusM,
                                                 float outwardForceN, float upwardAccelMps2,
                                                 float turbulenceSpeedMps, float durationSec,
                                                 float attackSec, float fadeSec);
+
+/* CPU/GPU expanding spherical pressure shell, using the same owned field
+ * registry, receiver masks and lifetime controls as typed fields.
+ * Positive peakForceN pushes out, negative pulls in. HalfWidth is the
+ * half thickness of the front; decayDistance=0 disables radial decay.
+ * Packed using the reserved pressure-wave flag; not published to Wind.
+ * GPU support requires matching motion_fields.glsl and a typed receiver.
+ * Narrow fronts require receiver substeps (speedMps * dt <= halfWidthM).
+ * This is a prescribed Newton force, not a fluid pressure solver. */
+MotionFieldHandle MotionFields_SpawnPressureWave(Vector3 center,
+    float speedMps, float halfWidthM, float peakForceN, float decayDistanceM,
+    float durationSec, float attackSec, float fadeSec, unsigned int receiverMask);
+
+/* Analytic VFX primitives, world-space spawn. All use the existing target pool.
+ * Axis is normalized on creation. Zero receiverMask selects all components.
+ * Toroidal flow and wake are absolute medium = ordinary air + local perturbation;
+ * equal priorities blend using the existing FlowField contract. They are not
+ * Wind vorticles and require a receiver with airflow coupling. */
+#define MOTION_WAKE_MAX_SAMPLES 64
+
+typedef struct MotionToroidalDesc {
+  Vector3 center, axis;
+  float majorRadiusM, tubeRadiusM;
+  float circulationMps, swirlMps; /* signed poloidal / azimuthal circulation */
+  float travelSpeedMps, expansionMps; /* signed axial travel, nonnegative expansion */
+  float durationSec, attackSec, fadeSec;
+  int priority;
+  unsigned int receiverMask;
+} MotionToroidalDesc;
+MotionFieldHandle MotionFields_SpawnToroidalFlow(const MotionToroidalDesc *desc);
+
+typedef struct MotionDirectionalWaveDesc {
+  Vector3 origin, axis;
+  float speedMps, halfWidthM, peakForceN, decayDistanceM;
+  float startRadiusM, endRadiusM; /* equal = disk, increasing = cone, decreasing = converging */
+  float durationSec, attackSec, fadeSec;
+  unsigned int receiverMask;
+} MotionDirectionalWaveDesc;
+/* Axial force front. dt>0 integrates the axial envelope over the substep using
+ * constant receiver velocity; transverse/lifetime/decay use crossing midpoint.
+ * Negative time offsets denote step start; zero offset denotes step end.
+ * dt=0 samples instantaneously. No terrain occlusion or fluid pressure solve. */
+MotionFieldHandle MotionFields_SpawnDirectionalPressureWave(const MotionDirectionalWaveDesc *desc);
+
+/* Ground wave snapshots a local 16x16 heightfield at creation. Callback is
+ * borrowed only during Spawn; false marks a missing sample. Horizontal radial
+ * travel, not geodesic travel. World anchored; no transform/frame binding. */
+#define MOTION_TERRAIN_WAVE_GRID_SIZE 16
+typedef bool (*MotionTerrainHeightFn)(float x,float z,void *userData,float *outHeight);
+typedef struct MotionTerrainWaveDesc {
+    Vector3 origin;
+    float speedMps, halfWidthM, peakForceN, decayDistanceM;
+    float heightBandM, liftRatio;
+    float durationSec, attackSec, fadeSec;
+    unsigned int receiverMask;
+} MotionTerrainWaveDesc;
+MotionFieldHandle MotionFields_SpawnTerrainPressureWave(const MotionTerrainWaveDesc *desc,
+    MotionTerrainHeightFn sampleHeight,void *userData);
+
+/* Artistic convective plume: widening updraft, inward entrainment and optional
+ * swirl, expressed as an absolute medium perturbation (m/s), not a heat solver. */
+typedef struct MotionThermalPlumeDesc {
+    Vector3 origin, axis;
+    float heightM, baseRadiusM, topRadiusM;
+    float updraftMps, entrainmentMps, swirlMps;
+    float durationSec, attackSec, fadeSec;
+    int priority;
+    unsigned int receiverMask;
+} MotionThermalPlumeDesc;
+MotionFieldHandle MotionFields_SpawnThermalPlume(const MotionThermalPlumeDesc *desc);
+
+typedef struct MotionWakeDesc {
+  float radiusM, tailLifetimeSec, emissionDurationSec;
+  float velocityScale, swirlMps; /* source velocity transfer, signed swirl */
+  int priority;
+  unsigned int receiverMask;
+} MotionWakeDesc;
+/* Record once per simulation tick, after MotionFields_Update and before
+ * receivers/upload. Positions/velocities are world space. A discontinuity
+ * breaks the segment, without deleting the older wake. Same-age samples replace
+ * the last sample unless discontinuous. Adaptive time cadence retains a live
+ * head and limits oversampling at high FPS; oldest record is evicted at capacity.
+ * Very sharp turns between retained points are approximated by straight segments.
+ * Stop removes immediately; EndWake stops recording and lets the tail decay. */
+MotionFieldHandle MotionFields_CreateWake(const MotionWakeDesc *desc);
+bool MotionFields_RecordWake(MotionFieldHandle handle, Vector3 position,
+                             Vector3 velocityMps, bool discontinuity);
+bool MotionFields_EndWake(MotionFieldHandle handle);
 
 /* Shared sinuous tornado spine & 3-zone meteorological funnel radius profile
  * (sweeping ground base skirt + tapered waist + expanding anvil crown).

@@ -82,6 +82,8 @@ static inline float Nature_Hash01(unsigned int x)
 // và đa thức minimax bậc cao giúp tăng tốc khởi tạo/cập nhật hàng trăm nghìn prop.
 static inline void Nature_FastSinCos(float angleRad, float *restrict outSin, float *restrict outCos)
 {
+    if (!isfinite(angleRad)) { *outSin=0; *outCos=1; return; }
+    if (fabsf(angleRad)>8192.0f) { *outSin=sinf(angleRad); *outCos=cosf(angleRad); return; }
     const float kInvPi = 0.31830988618379067f;
     const float kPiHi = 3.14159250259399414f;
     const float kPiLo = 1.5099579909783764e-7f;
@@ -112,6 +114,64 @@ static inline void Nature_FastSinCos(float angleRad, float *restrict outSin, flo
 #include "maps/toolkit/map_props_strip.inl"
 #include "maps/toolkit/map_props_mesh_index.inl"
 #include "maps/toolkit/map_props_rocks.inl"
+
+/* Shape proxies are derived from the close-model family bounds, not the
+ * generated authoring table: placements have already been rescaled/reseated.
+ * Bounds across variants avoid relying on the private variant-selection hash.
+ * These are approximate ellipsoids, not exact rock-mesh collision geometry. */
+typedef struct {float radius,minY,maxY;bool valid;} MapRockMotionBounds;
+static void MapProp_IncludeMotionRockBounds(MapRockMotionBounds *b,const MapRockSet *rock) {
+    if (!rock->ready || !isfinite(rock->localRadiusXZ) || rock->localRadiusXZ<=0 ||
+        !isfinite(rock->localMinY) || !isfinite(rock->localMaxY) || rock->localMaxY<=rock->localMinY) return;
+    if (!b->valid) {
+        *b=(MapRockMotionBounds){rock->localRadiusXZ,rock->localMinY,rock->localMaxY,true};
+    } else {
+        b->radius=fmaxf(b->radius,rock->localRadiusXZ);
+        b->minY=fminf(b->minY,rock->localMinY);b->maxY=fmaxf(b->maxY,rock->localMaxY);
+    }
+}
+int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys,Vector3 center,float radiusM,
+                                      MotionObstacle *out,int capacity) {
+    if (!sys || !sys->ready || !sys->items || sys->count<=0 || sys->capacity<=0 || !out ||
+        capacity<=0 || !MotionObstacle_Finite3(center) || !isfinite(radiusM) || radiusM<0) return 0;
+    if (capacity>MOTION_MAX_FIELD_OBSTACLES) capacity=MOTION_MAX_FIELD_OBSTACLES;
+    MapRockMotionBounds bounds[MAP_ROCK_ARCHETYPE_COUNT]={0};
+    for(int a=0;a<MAP_ROCK_ARCHETYPE_COUNT;a++) {
+        MapProp_IncludeMotionRockBounds(&bounds[a],&sys->models[a]);
+        for(int v=0;v<MAP_ROCK_VARIANTS_PER_ARCHETYPE-1;v++)
+            MapProp_IncludeMotionRockBounds(&bounds[a],&sys->variants[a][v]);
+    }
+    /* Legacy families may still be used by the private rock renderer. */
+    MapProp_IncludeMotionRockBounds(&bounds[MAP_ROCK_BOULDER],&sys->boulders);
+    MapProp_IncludeMotionRockBounds(&bounds[MAP_ROCK_CRAG],&sys->crags);
+    MapProp_IncludeMotionRockBounds(&bounds[MAP_ROCK_RIVER_STONE],&sys->riverStones);
+    double distances[MOTION_MAX_FIELD_OBSTACLES],centers[MOTION_MAX_FIELD_OBSTACLES];
+    const double range2=(double)radiusM*radiusM;
+    int n=0,count=sys->count<sys->capacity?sys->count:sys->capacity;
+    for(int i=0;i<count;i++) {
+        const MapRockItem *r=&sys->items[i];
+        int a=(int)r->archetype;
+        if(a<0 || a>=MAP_ROCK_ARCHETYPE_COUNT || a==MAP_ROCK_SCREE || !bounds[a].valid ||
+           !isfinite(r->radiusScale) || r->radiusScale<=0 || !isfinite(r->heightScale) || r->heightScale<=0) continue;
+        MapRockMotionBounds b=bounds[a];
+        float rx=b.radius*r->radiusScale;
+        float ry=(b.maxY*.5f-b.minY*.5f)*r->heightScale;
+        MotionObstacle o={{r->position.x,r->position.y+(b.maxY*.5f+b.minY*.5f)*r->heightScale,r->position.z},{rx,ry,rx}};
+        if(!MotionObstacle_IsValid(&o)) continue;
+        double x=fabs((double)center.x-o.center.x),y=fabs((double)center.y-o.center.y),z=fabs((double)center.z-o.center.z);
+        double dx=fmax(0,x-o.radii.x),dy=fmax(0,y-o.radii.y),dz=fmax(0,z-o.radii.z);
+        double d=dx*dx+dy*dy+dz*dz,cd=x*x+y*y+z*z;
+        if(d>range2) continue;
+        int k=n;
+        while(k>0 && (d<distances[k-1] || (d==distances[k-1] && cd<centers[k-1]))) k--;
+        if(k>=capacity) continue;
+        int last=n<capacity?n:capacity-1;
+        for(int j=last;j>k;j--){out[j]=out[j-1];distances[j]=distances[j-1];centers[j]=centers[j-1];}
+        out[k]=o;distances[k]=d;centers[k]=cd;if(n<capacity)n++;
+    }
+    return n;
+}
+
 #include "maps/toolkit/map_props_cloud.inl"
 #include "maps/toolkit/map_props_cliff.inl"
 #include "maps/toolkit/map_props_sky.inl"

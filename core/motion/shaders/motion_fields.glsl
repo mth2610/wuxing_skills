@@ -1,4 +1,14 @@
 // Component-neutral spatial Motion ABI v1. Scene/body bindings remain 5/6.
+#ifndef WUXING_MOTION_FIELDS_GLSL
+#define WUXING_MOTION_FIELDS_GLSL
+#define MOTION_GPU_FLAG_PRESSURE_WAVE 32u
+#define MOTION_GPU_FLAG_TOROIDAL 64u
+#define MOTION_GPU_FLAG_DIRECTIONAL_WAVE 128u
+#define MOTION_GPU_FLAG_WAKE 256u
+#define MOTION_GPU_FLAG_MULTISCALE_FLOW 512u
+#define MOTION_GPU_FLAG_TERRAIN_WAVE 1024u
+#define MOTION_GPU_FLAG_THERMAL_PLUME 2048u
+#define MOTION_GPU_FLAG_OBSTACLES 4096u
 struct MotionGpuLaw { vec4 forceType, accelerationMagnitude, centerStiffness, params, procedural; };
 struct MotionGpuField {
     uvec4 identity;
@@ -20,6 +30,10 @@ layout(std430,binding=5) readonly buffer MotionSceneBuffer {
     MotionGpuField motionFields[];
 };
 layout(std430,binding=6) buffer MotionBodyBuffer { MotionGpuBody motionBodies[]; };
+bool mFinite(vec3 p) { return !any(isnan(p)) && !any(isinf(p)); }
+bool mFiniteFloat(float x) { return !isnan(x) && !isinf(x); }
+int mCount(float x,int cap) {return mFiniteFloat(x)?int(clamp(x,0.0,float(cap))):0;}
+int mFieldCount() {return motionMeta.y==1u?int(min(min(motionMeta.x,32u),uint(motionFields.length()))):0;}
 // Replaced const int motionPerm[256] with a stateless integer hash: a 256-element
 // dynamically-indexed constant array causes Mali Vulkan's alloca2const pass to OOM.
 int mPerm(int i) {
@@ -35,7 +49,11 @@ float mGrad(int hash,vec3 p) {
     return ((h&1)!=0?-u:u)+((h&2)!=0?-v:v);
 }
 float motionPerlin(vec3 p) {
-    ivec3 cell=ivec3(floor(p))&ivec3(255);vec3 q=fract(p);
+    if(!mFinite(p)) return 0.0;
+    // Periodic lattice; reduce before int conversion only for extreme coordinates.
+    vec3 cellFloor=floor(p);
+    ivec3 cell=all(lessThan(abs(cellFloor),vec3(2147483520.0)))?
+        (ivec3(cellFloor)&ivec3(255)):ivec3(mod(cellFloor,256.0));vec3 q=fract(p);
     vec3 u=q*q*q*(q*(q*6.0-15.0)+10.0);
     int a=mPerm(cell.x)+cell.y,b=mPerm(cell.x+1)+cell.y;
     int aa=mPerm(a)+cell.z,ab=mPerm(a+1)+cell.z;
@@ -45,8 +63,14 @@ float motionPerlin(vec3 p) {
         mix(mix(mGrad(mPerm(aa+1),q-vec3(0,0,1)),mGrad(mPerm(ba+1),q-vec3(1,0,1)),u.x),
         mix(mGrad(mPerm(ab+1),q-vec3(0,1,1)),mGrad(mPerm(bb+1),q-vec3(1,1,1)),u.x),u.y),u.z);
 }
-vec3 mNorm(vec3 v) { float n=length(v);return n>1e-6?v/n:vec3(0); }
-vec3 mLimit(vec3 v,float cap) { float n=length(v);return n>cap && n>0.0?v*(max(cap,0.0)/n):v; }
+vec3 mNorm(vec3 v) { float q=dot(v,v);return q>1e-12 && mFiniteFloat(q)?v*inversesqrt(q):vec3(0); }
+vec3 mLimit(vec3 v,float cap) {
+    if(!mFinite(v) || !mFiniteFloat(cap) || cap<=0.0) return vec3(0);
+    float q=dot(v,v), c=cap*cap;
+    if(mFiniteFloat(q)) return q>c?v*(cap*inversesqrt(q)):v;
+    float m=max(abs(v.x),max(abs(v.y),abs(v.z)));vec3 u=v/m;
+    return (cap/m<length(u))?u*(cap/length(u)):v;
+}
 vec3 mRotate(vec3 v,vec3 axis,float angle) {
     float c=cos(angle),s=sin(angle);
     return v*c+cross(axis,v)*s+axis*dot(axis,v)*(1.0-c);
@@ -63,7 +87,7 @@ vec3 mLegacyCurl(vec3 p) {
 mat3 mAxes(int fi) { return mat3(motionFields[fi].axisX.xyz,motionFields[fi].axisY.xyz,motionFields[fi].axisZ.xyz); }
 struct MPath { vec3 p,t,n,b; };
 MPath mPath(int fi,vec3 p) {
-    int count=int(motionFields[fi].halfExtents.w);float best=1e30;
+    int count=mCount(motionFields[fi].halfExtents.w,64);float best=1e30;
     int bestSeg=0;vec3 bestPos=vec3(0);
     for(int i=0;i<count-1;i++) {
         vec3 a=motionFields[fi].points[i].xyz,d=motionFields[fi].points[i+1].xyz-a;
@@ -84,6 +108,7 @@ float mWeight(int fi,vec3 p,vec3 nearest) {
     int shape=int(motionFields[fi].identity.y);
     float r=motionFields[fi].volume.x,core=motionFields[fi].volume.y;
     if(shape==2) {
+        if(any(lessThanEqual(motionFields[fi].halfExtents.xyz,vec3(0)))) return 0.0;
         vec3 q=abs(p)/motionFields[fi].halfExtents.xyz;
         float d=max(q.x,max(q.y,q.z));
         if(d<=core) return 1.0;
@@ -91,6 +116,7 @@ float mWeight(int fi,vec3 p,vec3 nearest) {
         float x=(d-core)/max(1.0-core,.0001);
         return 1.0-x*x*(3.0-2.0*x);
     }
+    if(!(r>0.0)) return 0.0;
     vec3 diff;
     if(shape==1) {
         vec3 a=motionFields[fi].capsuleA.xyz,v=motionFields[fi].capsuleB.xyz-a;
@@ -109,28 +135,156 @@ float mRadius(int fi) {
     vec3 h=motionFields[fi].halfExtents.xyz;
     return motionFields[fi].identity.y==2u?min(h.x,min(h.y,h.z)):motionFields[fi].volume.x;
 }
-vec3 mCurl(int fi,vec3 p,float age,float speed,float eddy,float w) {
-    if(speed<=0.0 || w<=0.0) return vec3(0);
+// Curl of the weighted vector potential, matching the CPU boundary formula.
+// The GPU lattice hash remains intentionally different (Mali compiler workaround).
+vec3 mCurl(int fi,vec3 p,vec3 nearest,float age,float speed,float eddy,float life) {
+    if(speed<=0.0 || life<=0.0) return vec3(0);
     if(eddy<=0.0) eddy=mRadius(fi)*.25;
-    vec3 q=p/eddy+age*speed/eddy*vec3(.37,.51,.29);
+    if(!(eddy>0.0)) return vec3(0);
+    float invEddy=1.0/eddy;
+    vec3 q=p*invEddy+age*speed*invEddy*vec3(.37,.51,.29);
     const float step=0.02;
-    const vec3 c31=vec3(31.416), c67=vec3(67.234);
-    float ax_y=motionPerlin(q+vec3(step,0,0)+c31)-motionPerlin(q-vec3(step,0,0)+c31);
-    float ax_z=motionPerlin(q+vec3(step,0,0)+c67)-motionPerlin(q-vec3(step,0,0)+c67);
-    float ay_x=motionPerlin(q+vec3(0,step,0))    -motionPerlin(q-vec3(0,step,0));
-    float ay_z=motionPerlin(q+vec3(0,step,0)+c67)-motionPerlin(q-vec3(0,step,0)+c67);
-    float az_x=motionPerlin(q+vec3(0,0,step))    -motionPerlin(q-vec3(0,0,step));
-    float az_y=motionPerlin(q+vec3(0,0,step)+c31)-motionPerlin(q-vec3(0,0,step)+c31);
-    return vec3(ay_z-az_y,az_x-ax_z,ax_y-ay_x)*(speed*w/(2.0*step));
+    float h=eddy*step;
+    if(!mFinite(q) || !(h>0.0) || !mFiniteFloat(h)) return vec3(0);
+    int shape=int(motionFields[fi].identity.y);
+    float core=motionFields[fi].volume.y;
+    float cr=motionFields[fi].volume.x*core-h;
+    vec3 diff=p-(shape==3?nearest:vec3(0));
+    bool deep=core>0.0 && ((shape==0 || shape==3) && cr>0.0 && dot(diff,diff)<=cr*cr);
+    if(shape==2) deep=all(lessThanEqual(abs(p)+vec3(h),motionFields[fi].halfExtents.xyz*core));
+    vec3 wp=vec3(1),wm=vec3(1);
+    if(!deep) {
+        wp=vec3(mWeight(fi,p+vec3(h,0,0),nearest),mWeight(fi,p+vec3(0,h,0),nearest),mWeight(fi,p+vec3(0,0,h),nearest));
+        wm=vec3(mWeight(fi,p-vec3(h,0,0),nearest),mWeight(fi,p-vec3(0,h,0),nearest),mWeight(fi,p-vec3(0,0,h),nearest));
+    }
+    const vec3 dx=vec3(step,0,0),dy=vec3(0,step,0),dz=vec3(0,0,step);
+    const vec3 c31=vec3(31.416),c67=vec3(67.234);
+    float ax_y=wp.x*motionPerlin(q+dx+c31)-wm.x*motionPerlin(q-dx+c31);
+    float ax_z=wp.x*motionPerlin(q+dx+c67)-wm.x*motionPerlin(q-dx+c67);
+    float ay_x=wp.y*motionPerlin(q+dy)-wm.y*motionPerlin(q-dy);
+    float ay_z=wp.y*motionPerlin(q+dy+c67)-wm.y*motionPerlin(q-dy+c67);
+    float az_x=wp.z*motionPerlin(q+dz)-wm.z*motionPerlin(q-dz);
+    float az_y=wp.z*motionPerlin(q+dz+c31)-wm.z*motionPerlin(q-dz+c31);
+    return vec3(ay_z-az_y,az_x-ax_z,ax_y-ay_x)*(speed*life/(2.0*step));
+}
+// Opt-in analytical curl spectrum. Same hash and gradient convention as
+// MotionFlow_HashNoiseDerivative; no dynamic permutation table on Mali.
+vec3 mHashGradient(int h) {
+    h &= 15;
+    float u=(h&1)!=0?-1.0:1.0,v=(h&2)!=0?-1.0:1.0;
+    vec3 g=vec3(0);
+    if(h<8) g.x=u;else g.y=u;
+    if(h<4) g.y+=v;else if(h==12||h==14) g.x+=v;else g.z+=v;
+    return g;
+}
+// xyz=gradient in noise coordinates, w=value.
+vec4 mNoiseDerivative(vec3 p) {
+    if(!mFinite(p)) return vec4(0);
+    vec3 cellFloor=floor(p);
+    ivec3 cell=all(lessThan(abs(cellFloor),vec3(2147483520.0)))?
+        (ivec3(cellFloor)&ivec3(255)):ivec3(mod(cellFloor,256.0));
+    vec3 q=fract(p),u=q*q*q*(q*(q*6.0-15.0)+10.0);
+    vec3 du=q*(q-1.0);du=30.0*du*du;
+    vec4 result=vec4(0);
+    for(int x=0;x<2;x++) {
+        int hx=mPerm(cell.x+x)+cell.y;
+        float wx=x!=0?u.x:1.0-u.x,dx=x!=0?du.x:-du.x;
+        for(int y=0;y<2;y++) {
+            int hy=mPerm(hx+y)+cell.z;
+            float wy=y!=0?u.y:1.0-u.y,dy=y!=0?du.y:-du.y;
+            for(int z=0;z<2;z++) {
+                float wz=z!=0?u.z:1.0-u.z,dz=z!=0?du.z:-du.z;
+                vec3 g=mHashGradient(mPerm(hy+z));
+                float v=dot(g,q-vec3(float(x),float(y),float(z))),w=wx*wy*wz;
+                result+=vec4(w*g+vec3(dx*wy*wz,wx*dy*wz,wx*wy*dz)*v,w*v);
+            }
+        }
+    }
+    return result;
+}
+vec3 mWeightGradient(int fi,vec3 p,vec3 nearest,float weight) {
+    if(!(weight>0.0 && weight<1.0)) return vec3(0);
+    int shape=int(motionFields[fi].identity.y);
+    float d;vec3 grad;
+    if(shape==2) {
+        vec3 h=motionFields[fi].halfExtents.xyz,q=abs(p)/h;
+        if(q.x>=q.y && q.x>=q.z) {d=q.x;grad=vec3((p.x<0.0?-1.0:1.0)/h.x,0,0);}
+        else if(q.y>=q.z) {d=q.y;grad=vec3(0,(p.y<0.0?-1.0:1.0)/h.y,0);}
+        else {d=q.z;grad=vec3(0,0,(p.z<0.0?-1.0:1.0)/h.z);}
+    } else {
+        vec3 center=shape==3?nearest:vec3(0);
+        if(shape==1) {
+            vec3 a=motionFields[fi].capsuleA.xyz,delta=motionFields[fi].capsuleB.xyz-a;
+            float sq=dot(delta,delta);float t=sq>1e-12?clamp(dot(p-a,delta)/sq,0.0,1.0):0.0;
+            center=a+t*delta;
+        }
+        vec3 diff=p-center;float len=length(diff),r=motionFields[fi].volume.x;
+        if(!(len>0.0) || !(r>0.0)) return vec3(0);
+        d=len/r;grad=diff*((1.0/len)/r);
+    }
+    float core=motionFields[fi].volume.y,inv=1.0/max(1.0-core,.0001);
+    float x=clamp((d-core)*inv,0.0,1.0);
+    return grad*(-6.0*x*(1.0-x)*inv);
+}
+// Legacy mCurl stays unchanged. 2..4 selects the analytic spectrum.
+vec3 mCurlSpectrum(int fi,vec3 p,vec3 nearest,float age,float speed,float eddy,
+                   float life,vec3 config) {
+    int count=mCount(config.x,4);
+    if(count<2) return mCurl(fi,p,nearest,age,speed,eddy,life);
+    if(!(speed>0.0) || !(life>0.0)) return vec3(0);
+    if(eddy<=0.0) eddy=mRadius(fi)*.25;
+    if(!(eddy>0.0)||!mFiniteFloat(eddy)||!mFiniteFloat(age)) return vec3(0);
+    float w=mWeight(fi,p,nearest);
+    if(!(w>0.0)) return vec3(0);
+    vec3 grad=mWeightGradient(fi,p,nearest,w);
+    float lac=config.y>=1.25&&config.y<=4.0?config.y:2.0;
+    float persistence=config.z>0.0&&config.z<=1.0?config.z:.5;
+    float gain=1.0,sum=0.0;
+    vec3 potential=vec3(0),curl=vec3(0);
+    for(int i=0;i<count;i++,gain*=persistence,eddy/=lac) {
+        sum+=gain;
+        float inv=1.0/eddy,phase=age*speed*inv,amp=speed*gain;
+        vec3 q=p*inv+phase*vec3(.37,.51,.29)+float(i)*vec3(17.7,37.3,73.1);
+        if(!mFinite(q)||!mFiniteFloat(amp*eddy)) continue;
+        vec4 a=mNoiseDerivative(q),b=mNoiseDerivative(q+vec3(31.416)),c=mNoiseDerivative(q+vec3(67.234));
+        potential+=vec3(a.w,b.w,c.w)*(amp*eddy);
+        curl+=vec3(c.y-b.z,a.z-c.x,b.x-a.y)*amp;
+    }
+    vec3 result=(curl*w+cross(grad,potential))*(life/sum);
+    return mFinite(result)?result:vec3(0);
+}
+vec3 mFlowCurl(int fi,vec3 p,vec3 nearest,float age,float life) {
+    // Do not read cold path lanes at all for ordinary one-octave flow.
+    if((motionFields[fi].identity.w & MOTION_GPU_FLAG_MULTISCALE_FLOW)==0u)
+        return mCurl(fi,p,nearest,age,motionFields[fi].flowParams.x,motionFields[fi].flowParams.z,life);
+    vec3 config=vec3(motionFields[fi].normals[0].w,motionFields[fi].normals[1].w,motionFields[fi].normals[2].w);
+    return mCurlSpectrum(fi,p,nearest,age,motionFields[fi].flowParams.x,motionFields[fi].flowParams.z,life,config);
+}
+vec3 mLawCurl(int fi,vec3 p,vec3 nearest,float age,float life,MotionGpuLaw law) {
+    return mCurlSpectrum(fi,p,nearest,age,law.procedural.x,law.procedural.z,life,vec3(law.procedural.w,law.params.zw));
+}
+// Compatibility overload for external shader consumers of the old signature.
+// w is combined spatial and lifetime weight; derive the lifetime factor.
+vec3 mCurl(int fi,vec3 p,float age,float speed,float eddy,float w) {
+    vec3 nearest=vec3(0);
+    if(motionFields[fi].identity.y==3u) {
+        if(mCount(motionFields[fi].halfExtents.w,64)<2) return vec3(0);
+        nearest=mPath(fi,p).p;
+    }
+    float spatial=mWeight(fi,p,nearest);
+    return spatial>0.0?mCurl(fi,p,nearest,age,speed,eddy,clamp(w/spatial,0.0,1.0)):vec3(0);
 }
 void mFrame(int fi,float age,out vec3 center,out vec3 velocity) {
     center=motionFields[fi].position.xyz;velocity=motionFields[fi].frameVelocity.xyz;
-    int count=int(motionFields[fi].axisX.w);if(count<2) return;
+    int count=mCount(motionFields[fi].axisX.w,64);if(count<2) return;
     float last=motionFields[fi].trajectory[count-1].w;
     float dist=clamp(max(age-motionFields[fi].axisY.w,0.0)*motionFields[fi].position.w,0.0,last);
-    int s=0;while(s<count-2 && motionFields[fi].trajectory[s+1].w<dist) s++;
+    int lo=0,hi=count-1;
+    while(hi-lo>1) {int mid=(lo+hi)/2;if(motionFields[fi].trajectory[mid].w<dist) lo=mid;else hi=mid;}
+    int s=lo;
     vec4 a=motionFields[fi].trajectory[s],b=motionFields[fi].trajectory[s+1];
-    float t=(dist-a.w)/(b.w-a.w);mat3 axes=mAxes(fi);
+    float span=b.w-a.w;if(!(span>0.0)) return;
+    float t=clamp((dist-a.w)/span,0.0,1.0);mat3 axes=mAxes(fi);
     center+=axes*mix(a.xyz,b.xyz,t);
     if(dist<last) velocity+=axes*mNorm(b.xyz-a.xyz)*motionFields[fi].position.w;
 }
@@ -138,30 +292,32 @@ void mFrame(int fi,float age,out vec3 center,out vec3 velocity) {
 // solve, state readback or extra scene ABI. Generation identity fails closed.
 int mFindPathTransport(uint handle) {
     if(handle==0u) return -1;
-    for(int fi=0;fi<int(motionMeta.x);fi++)
+    for(int fi=0;fi<mFieldCount();fi++)
         if(motionFields[fi].identity.x==handle && motionFields[fi].identity.y==3u &&
-           motionFields[fi].halfExtents.w>=2.0) return fi;
+           mCount(motionFields[fi].halfExtents.w,64)>=2) return fi;
     return -1;
 }
 vec3 mPathTransportDerivative(int fi,int knot,int count) {
     int a=max(knot-1,0),b=min(knot+1,count-1);
     vec4 p=motionFields[fi].points[a],q=motionFields[fi].points[b];
-    return (q.xyz-p.xyz)/(q.w-p.w);
+    float span=q.w-p.w;return span>0.0?(q.xyz-p.xyz)/span:vec3(0);
 }
 MPath mPathTransportFrame(int fi,float distance) {
-    int count=int(motionFields[fi].halfExtents.w);
+    int count=mCount(motionFields[fi].halfExtents.w,64);
     float d=clamp(distance,0.0,motionFields[fi].points[count-1].w);
     int lo=0,hi=count-1;
     while(hi-lo>1) {int mid=(lo+hi)/2;if(motionFields[fi].points[mid].w<=d) lo=mid;else hi=mid;}
     if(lo==count-1) lo--;
     int b=lo+1;
     vec4 p=motionFields[fi].points[lo],q=motionFields[fi].points[b];
-    float span=q.w-p.w,t=(d-p.w)/span,t2=t*t,t3=t2*t;
+    float span=q.w-p.w,t=span>0.0?clamp((d-p.w)/span,0.0,1.0):0.0,t2=t*t,t3=t2*t;
     vec3 aSlope=mPathTransportDerivative(fi,lo,count),bSlope=mPathTransportDerivative(fi,b,count);
     vec3 position=(2.0*t3-3.0*t2+1.0)*p.xyz+(-2.0*t3+3.0*t2)*q.xyz
         +span*(t3-2.0*t2+t)*aSlope+span*(t3-t2)*bSlope;
     float blend=t2*(3.0-2.0*t);
     vec3 tangent=mNorm(mix(aSlope,bSlope,blend));
+    if(dot(tangent,tangent)<.5) tangent=mNorm(q.xyz-p.xyz);
+    if(dot(tangent,tangent)<.5) tangent=vec3(0,0,1);
     vec3 normal=mix(motionFields[fi].normals[lo].xyz,motionFields[fi].normals[b].xyz,blend);
     normal-=tangent*dot(normal,tangent);
     if(length(normal)<1e-5) {
@@ -184,7 +340,7 @@ vec3 mPathTransportSample(int fi,float distance,vec3 lane) {
 // their original ABI and ownership. No path projection or iterative solve.
 vec3 mPathTransportAdvance(int fi,float distance,vec3 birthLane,float lag,float dt,inout MotionGpuBody body) {
     MPath q=mPathTransportFrame(fi,distance);
-    int pathCount=int(motionFields[fi].halfExtents.w);
+    int pathCount=mCount(motionFields[fi].halfExtents.w,64);
     if(distance<=0.0 || distance>=motionFields[fi].points[pathCount-1].w) {
         body.laneOffsets[0]=vec4(0);body.laneOffsets[1]=vec4(0);
         return mPathTransportWorld(fi,q,vec3(0));
@@ -196,7 +352,8 @@ vec3 mPathTransportAdvance(int fi,float distance,vec3 birthLane,float lag,float 
     float c=cos(angle),sn=sin(angle);
     vec3 base=mLimit(vec3(0,birthLane.y*c-birthLane.z*sn,birthLane.y*sn+birthLane.z*c),radius);
     float room=max(0.0,radius-length(base));
-    vec3 displacement=body.laneOffsets[0].xyz,velocity=body.laneOffsets[1].xyz;
+    vec3 displacement=vec3(0,body.laneOffsets[0].yz),velocity=vec3(0,body.laneOffsets[1].yz);
+    if(!mFinite(displacement) || !mFinite(velocity)) {displacement=vec3(0);velocity=vec3(0);}
     vec3 lane=base+displacement,local=q.p+q.n*lane.y+q.b*lane.z;
     vec3 localVelocity=q.n*velocity.y+q.b*velocity.z;
     float lifeAge=age-motionFields[fi].axisY.w,duration=motionFields[fi].axisZ.w;
@@ -209,16 +366,16 @@ vec3 mPathTransportAdvance(int fi,float distance,vec3 birthLane,float lag,float 
     vec3 force=vec3(0),acc=vec3(0),air=vec3(0);float stiffness=0.0;
     if(flowOn) {
         air=motionFields[fi].flowVelocity.xyz*w;
-        if(motionFields[fi].flowParams.x>0.0)
-            air+=mCurl(fi,local,age,motionFields[fi].flowParams.x,motionFields[fi].flowParams.z,w);
+        if(w>0.0 && motionFields[fi].flowParams.x>0.0)
+            air+=mFlowCurl(fi,local,q.p,age,life);
     }
-    for(int j=0;j<int(motionFields[fi].flowParams.w);j++) {
+    for(int j=0;j<mCount(motionFields[fi].flowParams.w,8);j++) {
         MotionGpuLaw law=motionFields[fi].laws[j];int type=int(law.forceType.w);
         if(type==6) stiffness=max(stiffness,law.centerStiffness.w>0.0?law.centerStiffness.w:law.accelerationMagnitude.w/radius);
         else if(type==8) {
             float speed=law.procedural.x;
             if(speed>0.0 && law.accelerationMagnitude.w>0.0 && w>0.0)
-                force+=mLimit(mCurl(fi,local,age,speed,law.procedural.z,w)*
+                force+=mLimit(mLawCurl(fi,local,q.p,age,life,law)*
                     (law.accelerationMagnitude.w/speed),law.accelerationMagnitude.w*w);
         } else if(type==0) force+=law.forceType.xyz*w;
         else if(type==1) acc+=law.accelerationMagnitude.xyz*w;
@@ -240,8 +397,9 @@ vec3 mPathTransportAdvance(int fi,float distance,vec3 birthLane,float lag,float 
         vec3 normal=displacement/len;displacement=normal*room;
         float outward=dot(velocity,normal);if(outward>0.0) velocity-=normal*outward;
     }
+    if(!mFinite(displacement) || !mFinite(velocity)) {displacement=vec3(0);velocity=vec3(0);}
     body.laneOffsets[0]=vec4(displacement,0);body.laneOffsets[1]=vec4(velocity,0);
-    int count=int(motionFields[fi].halfExtents.w);
+    int count=mCount(motionFields[fi].halfExtents.w,64);
     float total=motionFields[fi].points[count-1].w,d=clamp(distance,0.0,total);
     float edge=clamp(min(d,total-d)/radius,0.0,1.0);edge=edge*edge*(3.0-2.0*edge);
     return mPathTransportWorld(fi,q,(base+displacement)*edge);
@@ -276,12 +434,223 @@ void mController(inout MSample s,vec3 drive,vec3 axis,float response,float cap,f
         s.force+=mLimit(force,cap);
     }
 }
+
+float mExtSmooth(float x) {x=clamp(x,0.0,1.0);return x*x*(3.0-2.0*x);}
+float mExtLife(int fi,float age) {
+    float duration=motionFields[fi].axisZ.w;
+    if(age<0.0 || age>=duration) return 0.0;
+    float w=1.0;
+    if(motionFields[fi].frameVelocity.w>0.0) w*=clamp(age/motionFields[fi].frameVelocity.w,0.0,1.0);
+    if(motionFields[fi].angularVelocity.w>0.0) w*=clamp((duration-age)/motionFields[fi].angularVelocity.w,0.0,1.0);
+    return mExtSmooth(w);
+}
+float mExtLobeMean(float a,float b) {
+    a=abs(a);b=abs(b);return clamp(1.0-(a*a+a*b+b*b)+.5*(a+b)*(a*a+b*b),0.0,1.0);
+}
+float mDirectionalWeight(float age,float dt,float axial,float axialVel,vec4 wave,float duration,out float crossTime,out float crossAge) {
+    crossTime=0.0;crossAge=age;
+    if(dt<=0.0) return age>=0.0 && age<duration?1.0-mExtSmooth(abs(axial-wave.x*age)/wave.y):0.0;
+    float lo=max(0.0,-age),hi=min(dt,duration-age);
+    if(axialVel>0.0) lo=max(lo,-axial/axialVel);
+    else if(axialVel<0.0) hi=min(hi,-axial/axialVel);
+    else if(axial<0.0) return 0.0;
+    if(!(hi>lo)) return 0.0;
+    float x=(axial-wave.x*age)/wave.y,rate=(axialVel-wave.x)/wave.y;
+    if(!mFiniteFloat(x) || !mFiniteFloat(rate)) return 0.0;
+    if(abs(rate)*dt<1e-6) {if(!(abs(x)<1.0)) return 0.0;}
+    else {
+        float a=(-1.0-x)/rate,b=(1.0-x)/rate;
+        lo=max(lo,min(a,b));hi=min(hi,max(a,b));if(!(hi>lo)) return 0.0;
+    }
+    float a=clamp(x+rate*lo,-1.0,1.0),b=clamp(x+rate*hi,-1.0,1.0),mean;
+    if(a*b<0.0) {float f=abs(a)/(abs(a)+abs(b));mean=f*mExtLobeMean(a,0.0)+(1.0-f)*mExtLobeMean(0.0,b);}
+    else mean=mExtLobeMean(a,b);
+    crossTime=lo+(hi-lo)*.5;crossAge=age+crossTime;
+    return mean*((hi-lo)/dt);
+}
+void mExtBlend(inout MSample s,vec3 air,float w,int priority) {
+    if(!(w>0.0) || !mFinite(air)) return;
+    if(s.weight<=0.0 || priority>s.priority) {s.air=air;s.weight=w;s.priority=priority;}
+    else if(priority==s.priority) {s.air=(s.air*s.weight+air*w)/(s.weight+w);s.weight+=w;}
+}
+// Same 16x16 grid and bilinear derivative as CPU. One vec4 per four cells.
+float mTerrainHeight(int fi,int i) { return motionFields[fi].points[i/4][i%4]; }
+bool mTerrainValid(int fi,int i) { return motionFields[fi].tangents[i/4][i%4]>.5; }
+bool mTerrainSample(int fi,vec3 p,out float h,out vec3 n) {
+    vec4 grid=motionFields[fi].capsuleA;
+    if(!(grid.z>0.0)) return false;
+    vec2 q=(p.xz-grid.xy)/grid.z;
+    if(!all(greaterThanEqual(q,vec2(0))) || !all(lessThanEqual(q,vec2(15)))) return false;
+    ivec2 cell=ivec2(min(q,vec2(14)));int i=cell.y*16+cell.x;
+    if(!mTerrainValid(fi,i)||!mTerrainValid(fi,i+1)||!mTerrainValid(fi,i+16)||!mTerrainValid(fi,i+17)) return false;
+    vec2 f=q-vec2(cell);
+    float a=mTerrainHeight(fi,i),b=mTerrainHeight(fi,i+1),c=mTerrainHeight(fi,i+16),d=mTerrainHeight(fi,i+17);
+    float ab=a+(b-a)*f.x,cd=c+(d-c)*f.x;
+    h=ab+(cd-ab)*f.y;
+    float dx=((b-a)*(1.0-f.y)+(d-c)*f.y)/grid.z,dz=((c-a)*(1.0-f.x)+(d-b)*f.x)/grid.z;
+    n=mNorm(vec3(-dx,1,-dz));return mFiniteFloat(h) && dot(n,n)>.5;
+}
+vec3 mObstacleFilter(int fi,vec3 source,vec3 pos,vec3 value,bool pressure,out bool inside) {
+    inside=false;
+    if((motionFields[fi].identity.w&MOTION_GPU_FLAG_OBSTACLES)==0u) return value;
+    vec3 config=motionFields[fi].flowParams.xyz;
+    float skin=motionFields[fi].flowAxis.w,limit=1.0+skin,transmission=1.0;
+    if(!(skin>=.01 && skin<=1.0)) return value;
+    for(int i=0;i<mCount(config.x,24);i++) {
+        vec3 center=motionFields[fi].trajectory[i].xyz,inv=motionFields[fi].normals[i].xyz;
+        vec3 b=(pos-center)*inv;float b2=dot(b,b);
+        if(!(b2>=0.0) || !mFiniteFloat(b2)) continue;
+        if(b2<1.0) {inside=true;return vec3(0);}
+        if(pressure && config.y>0.0) {
+            vec3 a=(source-center)*inv;float a2=dot(a,a);
+            if(a2>=1.0 && mFiniteFloat(a2) &&
+                !any(greaterThan(min(a,b),vec3(limit))) &&
+                !any(lessThan(max(a,b),vec3(-limit)))) {
+                vec3 d=b-a;float d2=dot(d,d);
+                if(d2>1e-12 && mFiniteFloat(d2)) {
+                    float u=clamp(-dot(a,d)/d2,0.0,1.0);
+                    if(u>0.0 && u<1.0) {
+                        vec3 nearest=a+d*u;float q=dot(nearest,nearest);
+                        if(q<limit*limit) {
+                            float hit=1.0-mExtSmooth((sqrt(max(q,0.0))-1.0)/skin);
+                            transmission=min(transmission,1.0-config.y*hit);
+                        }
+                    }
+                }
+            }
+        }
+        if(config.z>0.0 && b2<limit*limit) {
+            vec3 gradient=b*inv;
+            float maxComponent=max(abs(gradient.x),max(abs(gradient.y),abs(gradient.z)));
+            vec3 n=maxComponent>0.0?mNorm(gradient/maxComponent):vec3(0);
+            float inward=dot(value,n);
+            if(inward<0.0) {
+                float w=config.z*(1.0-mExtSmooth((sqrt(b2)-1.0)/skin));
+                value-=n*(inward*w);
+            }
+        }
+    }
+    return value*transmission;
+}
+void mObstacleBlend(int fi,vec3 pos,vec3 ordinary,vec3 perturb,float w,int priority,inout MSample s) {
+    if((motionFields[fi].identity.w&MOTION_GPU_FLAG_OBSTACLES)==0u) {
+        mExtBlend(s,ordinary+perturb*w,w,priority);return;
+    }
+    bool inside;vec3 delta=mObstacleFilter(fi,vec3(0),pos,perturb*w,false,inside);
+    if(!inside) mExtBlend(s,ordinary+delta,w,priority);
+}
+
+void mExtendedField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float age,float dt,float offset,inout MSample s) {
+    uint flags=motionFields[fi].identity.w;
+    vec4 data=motionFields[fi].halfExtents;
+    vec3 center,frameV;mFrame(fi,age,center,frameV);
+    vec3 axis=mAxes(fi)*motionFields[fi].flowAxis.xyz,rel=pos-center;
+    float life=mExtLife(fi,age);
+    if((flags&MOTION_GPU_FLAG_TERRAIN_WAVE)!=0u) {
+        if(!(data.x>0.0 && data.y>0.0)) return;
+        vec3 origin=motionFields[fi].position.xyz;
+        vec3 horizontal=vec3(pos.x-origin.x,0,pos.z-origin.z);
+        float dist=length(horizontal);if(!mFiniteFloat(dist) || dist<=1e-5) return;
+        vec3 radial=horizontal/dist;
+        float start=offset==0.0 && dt>0.0?age-dt:age,crossTime,crossAge;
+        float w=mDirectionalWeight(start,dt,dist,dot(vel,radial),data,motionFields[fi].axisZ.w,crossTime,crossAge);
+        if(!(w>0.0)) return;
+        vec3 at=pos+vel*crossTime,n;float ground;
+        if(!mTerrainSample(fi,at,ground,n)) return;
+        float above=at.y-ground,band=motionFields[fi].capsuleA.w;
+        if(above<-.05 || !(above<band) || !(band>0.0)) return;
+        radial=mNorm(vec3(at.x-origin.x,0,at.z-origin.z));
+        if(dot(radial,radial)<.5 || n.y<=1e-5) return;
+        vec3 tangent=mNorm(vec3(radial.x,-dot(n.xz,radial.xz)/n.y,radial.z));
+        w*=1.0-mExtSmooth(above/band);
+        if(data.z>0.0){float a=data.z/(data.z+data.x*crossAge);w*=a*a;}
+        vec3 force=(tangent+n*motionFields[fi].capsuleB.x)*(data.w*w*mExtLife(fi,crossAge));
+        bool inside;force=mObstacleFilter(fi,origin,at,force,true,inside);
+        if(mFinite(force)) s.force+=force;
+    } else if((flags&MOTION_GPU_FLAG_THERMAL_PLUME)!=0u) {
+        if(!(life>0.0 && data.x>0.0)) return;
+        float z=dot(rel,axis),u=z/data.x;
+        if(!(u>0.0 && u<1.0)) return;
+        float radius=data.y+(data.z-data.y)*u;
+        vec3 radial=rel-axis*z;
+        float q=dot(radial,radial)/(radius*radius);if(!(q<1.0)) return;
+        float w=(1.0-q)*(1.0-q)*mExtSmooth(u/.12)*mExtSmooth((1.0-u)/.22)*life;
+        vec3 direction=radial/radius;
+        vec3 perturb=axis*data.w-direction*(motionFields[fi].capsuleA.x*(1.0-u))+cross(axis,direction)*motionFields[fi].capsuleA.y;
+        perturb+=frameV+cross(motionFields[fi].angularVelocity.xyz,rel);
+        mObstacleBlend(fi,pos,ordinary,perturb,w,int(motionFields[fi].capsuleB.w),s);
+    } else if((flags&MOTION_GPU_FLAG_DIRECTIONAL_WAVE)!=0u) {
+        if(!(data.x>0.0 && data.y>0.0)) return;
+        float start=offset==0.0 && dt>0.0?age-dt:age,crossTime,crossAge;
+        float duration=motionFields[fi].axisZ.w;
+        float w=mDirectionalWeight(start,dt,dot(rel,axis),dot(vel,axis),data,duration,crossTime,crossAge);
+        if(!(w>0.0)) return;
+        rel+=vel*crossTime;
+        float z=dot(rel,axis),front=data.x*crossAge;
+        float radius=motionFields[fi].capsuleA.x+(motionFields[fi].capsuleA.y-motionFields[fi].capsuleA.x)*clamp(crossAge/duration,0.0,1.0);
+        float r=length(rel-axis*z);
+        if(z<0.0 || !(r<radius)) return;
+        w*=1.0-mExtSmooth((r/radius-.65)/.35);
+        if(data.z>0.0) {float a=data.z/(data.z+front);w*=a*a;}
+        vec3 force=axis*(data.w*w*mExtLife(fi,crossAge));
+        bool inside;force=mObstacleFilter(fi,center,pos+vel*crossTime,force,true,inside);
+        if(mFinite(force)) s.force+=force;
+    } else if((flags&MOTION_GPU_FLAG_TOROIDAL)!=0u) {
+        if(!(life>0.0 && data.y>0.0)) return;
+        float travel=motionFields[fi].capsuleA.x,expansion=motionFields[fi].capsuleA.y;
+        float R=data.x+expansion*age;
+        rel-=axis*(travel*age);
+        float z=dot(rel,axis);vec3 radial=rel-axis*z;
+        float rho=length(radial),x=(rho-R)/data.y,y=z/data.y,q=x*x+y*y;
+        if(!(q<1.0) || !(rho>1e-5)) return;
+        radial/=rho;
+        float w=(1.0-q)*(1.0-q)*life;
+        vec3 perturb=(radial*y-axis*x)*(data.z*(R/rho))+cross(axis,radial)*data.w+axis*travel+radial*expansion;
+        perturb+=frameV+cross(motionFields[fi].angularVelocity.xyz,pos-center);
+        mObstacleBlend(fi,pos,ordinary,perturb,w,int(motionFields[fi].capsuleB.w),s);
+    } else if((flags&MOTION_GPU_FLAG_WAKE)!=0u) {
+        if(!(age>=0.0 && age<motionFields[fi].axisZ.w && data.x>0.0 && data.y>0.0)) return;
+        int n=mCount(motionFields[fi].capsuleA.w,64);
+        if(n==0 || any(lessThan(pos,motionFields[fi].capsuleA.xyz)) || any(greaterThan(pos,motionFields[fi].capsuleB.xyz))) return;
+        float best=0.0;vec3 perturb=vec3(0);
+        for(int i=0;i<n;i++) {
+            vec4 b=motionFields[fi].points[i],bv=motionFields[fi].tangents[i];
+            int j=(i>0 && bv.w<.5)?i-1:i;
+            vec4 a=motionFields[fi].points[j];
+            if(a.w>age || age-b.w>=data.y) continue;
+            vec3 segment=b.xyz-a.xyz;
+            float sq=dot(segment,segment),span=b.w-a.w;
+            float maxT=span>0.0?clamp((age-a.w)/span,0.0,1.0):1.0;
+            float minT=span>0.0?clamp((age-data.y-a.w)/span,0.0,1.0):0.0;
+            if(minT>maxT) continue;
+            float u=sq>1e-10?clamp(dot(pos-a.xyz,segment)/sq,minT,maxT):maxT;
+            float elapsed=age-(a.w+span*u);
+            if(elapsed<0.0 || elapsed>=data.y) continue;
+            vec3 delta=pos-(a.xyz+segment*u);
+            float r2=dot(delta,delta)/(data.x*data.x);
+            if(!(r2<1.0)) continue;
+            float w=(1.0-r2)*(1.0-r2)*(1.0-mExtSmooth(elapsed/data.y));
+            if(!(w>best)) continue;
+            vec3 av=motionFields[fi].tangents[j].xyz,source=av+(bv.xyz-av)*u,tangent=mNorm(segment);
+            if(dot(tangent,tangent)<.5) tangent=mNorm(source);
+            perturb=source*data.z+cross(tangent,delta)*(data.w/data.x);best=w;
+        }
+        mObstacleBlend(fi,pos,ordinary,perturb,best,int(motionFields[fi].capsuleB.w),s);
+    }
+}
+
 void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,float dt,
     float offset,inout MotionGpuBody body,inout MSample s,bool dragPass) {
+    if(motionFields[fi].identity.x==0u) return;
     if(dragPass && (motionFields[fi].identity.w & 8u)==0u) return;
     if((motionFields[fi].identity.z & body.meta.z)==0u) return;
-    float age=max(motionFields[fi].volume.z+offset,0.0),lifeAge=age-motionFields[fi].axisY.w;
-    float duration=motionFields[fi].axisZ.w;if(lifeAge<0.0 || lifeAge>=duration) return;
+    float age=motionFields[fi].volume.z+offset,lifeAge=age-motionFields[fi].axisY.w;
+    float duration=motionFields[fi].axisZ.w;
+    if((motionFields[fi].identity.w & (MOTION_GPU_FLAG_TOROIDAL|MOTION_GPU_FLAG_DIRECTIONAL_WAVE|MOTION_GPU_FLAG_WAKE|MOTION_GPU_FLAG_TERRAIN_WAVE|MOTION_GPU_FLAG_THERMAL_PLUME))!=0u) {
+        if(!dragPass) mExtendedField(fi,pos,vel,ordinary,lifeAge,dt,offset,s);
+        return;
+    }
+    if(lifeAge<0.0 || lifeAge>=duration) return;
     float life=1.0;
     if(motionFields[fi].frameVelocity.w>0.0) life*=clamp(lifeAge/motionFields[fi].frameVelocity.w,0.0,1.0);
     if(motionFields[fi].angularVelocity.w>0.0) life*=clamp((duration-lifeAge)/motionFields[fi].angularVelocity.w,0.0,1.0);
@@ -289,6 +658,21 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
     life=life*life*(3.0-2.0*life);
     vec3 center,frameV;mFrame(fi,age,center,frameV);mat3 axes=mAxes(fi);
     vec3 off=pos-center,p=transpose(axes)*off;int shape=int(motionFields[fi].identity.y);
+    if(shape<0 || shape>3 || !mFinite(p)) return;
+    if((motionFields[fi].identity.w & MOTION_GPU_FLAG_PRESSURE_WAVE)!=0u) {
+        if(dragPass) return;
+        vec4 wave=motionFields[fi].halfExtents;
+        if(!(wave.x>0.0 && wave.y>0.0)) return;
+        float dist=length(p),front=wave.x*lifeAge;
+        float u=abs(dist-front)/wave.y;
+        if(!(u<1.0)) return;
+        float w=1.0-u*u*(3.0-2.0*u);
+        if(wave.z>0.0) {float a=wave.z/(wave.z+front);w*=a*a;}
+        bool inside;vec3 force=mObstacleFilter(fi,center,pos,mNorm(off)*(wave.w*w*life),true,inside);
+        if(mFinite(force)) s.force+=force;
+        return;
+    }
+    if(shape==3 && mCount(motionFields[fi].halfExtents.w,64)<2) return;
     float radius=motionFields[fi].volume.x;
     if(shape==0 && dot(off,off)>radius*radius) return;
     if(shape==2) {
@@ -326,7 +710,7 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
         if(shape==3) local+=path.t*motionFields[fi].capsuleA.w*w;
         local+=cross(flowAxis,radial)*(swirl*invRadius*w);
         if(motionFields[fi].flowParams.x>0.0)
-            local+=mCurl(fi,p,age,motionFields[fi].flowParams.x,motionFields[fi].flowParams.z,w);
+            local+=mFlowCurl(fi,p,path.p,age,life);
         flow=(frameV+cross(motionFields[fi].angularVelocity.xyz,off))*w+axes*local;
         if(motionFields[fi].flowAxis.w>0.5) flow+=ordinary;
         float weight=w*motionFields[fi].flowVelocity.w;int priority=int(motionFields[fi].capsuleB.w);
@@ -351,7 +735,7 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
                 if(slot<0) {
                     for(int j=0;j<4;j++) {
                         bool alive=false;
-                        for(int k=0;k<int(motionMeta.x);k++)
+                        for(int k=0;k<mFieldCount();k++)
                             if(body.laneHandles[j]==motionFields[k].identity.x) {alive=true;break;}
                         if(!alive) {slot=j;break;}
                     }
@@ -367,7 +751,7 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
             if(hasLane) lane=body.laneOffsets[slot].xyz;
         }
     }
-    for(int j=0;j<int(motionFields[fi].flowParams.w);j++) {
+    for(int j=0;j<mCount(motionFields[fi].flowParams.w,8);j++) {
         MotionGpuLaw law=motionFields[fi].laws[j];int type=int(law.forceType.w);
         if((type==5)!=dragPass) continue;
         float cap=law.accelerationMagnitude.w*w,k=law.centerStiffness.w;
@@ -404,7 +788,7 @@ void mSampleField(int fi,vec3 pos,vec3 vel,vec3 ordinary,float rho,float mass,fl
             }
         } else if(type==8) {
             float speed=law.procedural.x;
-            if(speed>0.0 && cap>0.0) s.force+=axes*mLimit(mCurl(fi,p,age,speed,law.procedural.z,w)*(law.accelerationMagnitude.w/speed),cap);
+            if(speed>0.0 && cap>0.0) s.force+=axes*mLimit(mLawCurl(fi,p,path.p,age,life,law)*(law.accelerationMagnitude.w/speed),cap);
         } else if(type==0) s.force+=axes*law.forceType.xyz*w;
         else if(type==1) s.acc+=axes*law.accelerationMagnitude.xyz*w;
         else if(type==2) s.force+=mNorm(goal-pos)*cap;
@@ -477,11 +861,15 @@ vec3 motionZone(vec3 p,float time) {
 // optional legacy acceleration. Persistent lane state remains in body.
 void motionAdvanceStep(inout vec3 pos,inout vec3 vel,inout MotionGpuBody body,
     vec3 ordinary,vec3 externalAcceleration,float viscosity,float time,float dt,float offset) {
-    float invMass=body.body0.x,mass=1.0/invMass,rho=body.body2.z>0.0?body.body2.z:1.225;
+    if(!(dt>0.0) || !mFiniteFloat(dt) || !mFinite(pos) || !mFinite(vel)) return;
+    float invMass=body.body0.x;if(!(invMass>0.0) || !mFiniteFloat(invMass)) return;
+    vec3 oldPos=pos,oldVel=vel;
+    float mass=1.0/invMass,rho=body.body2.z>0.0?body.body2.z:1.225;
         MSample s;s.force=vec3(0);s.acc=vec3(0);s.air=ordinary;s.dragAir=vec3(0);
         s.weight=0.0;s.priority=0;s.dragK=0.0;s.buoyancy=false;s.drag=false;s.count=0;
         int maxPass = motionMeta.z != 0u ? 2 : 1;
-        for(int pass=0;pass<maxPass;pass++) for(int fi=0;fi<int(motionMeta.x);fi++)
+        int fieldCount=mFieldCount();
+        for(int pass=0;pass<maxPass;pass++) for(int fi=0;fi<fieldCount;fi++)
             mSampleField(fi,pos,vel,ordinary,rho,mass,dt,offset,body,s,pass!=0);
         vec3 acceleration=body.acceleration.xyz+s.acc+(body.force.xyz+s.force)*invMass;
         acceleration+=externalAcceleration;
@@ -506,4 +894,7 @@ void motionAdvanceStep(inout vec3 pos,inout vec3 vel,inout MotionGpuBody body,
         if(body.body0.w>0.0) vel=mLimit(vel,body.body0.w);
         if(viscosity>0.0) vel*=exp(-viscosity*dt);
         pos+=vel*dt;
+    if(!mFinite(pos) || !mFinite(vel)) {pos=oldPos;vel=oldVel;}
 }
+
+#endif // WUXING_MOTION_FIELDS_GLSL

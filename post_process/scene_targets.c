@@ -3,9 +3,11 @@
 #include "core/vfx_render.h"
 #include "post_process/render_target_probe.h"
 #include "rlgl.h"
+#include "raymath.h"
 #include <math.h>
 #include <stdint.h>
 #include <limits.h>
+#include <string.h>
 #include <stdlib.h> // getenv/atoi (WUXING_NO_HDR, WUXING_MSAA)
 
 #define SOFT_PARTICLE_SCENE_NEAR 1.0f
@@ -19,6 +21,8 @@ static RenderTexture2D renderTex;
 /* A full snapshot is shared by GTAO and soft particles.  A cropped snapshot
  * cannot be exposed as a valid full-screen texture to either consumer. */
 static bool s_depthRequested;
+static bool s_fullResolutionDepth;
+static bool s_depthResizeFailed;
 static bool s_depthValid;
 static bool s_sceneFinished;
 static bool s_worldRefraction;
@@ -35,6 +39,14 @@ static RenderTexture2D prevDepthTex;
 static Shader depthCopyShader;
 static int depthCopyNearLoc;
 static int depthCopyFarLoc;
+static Shader cameraDepthCopyShader;
+static int s_cameraDepthNearLoc, s_cameraDepthFarLoc, s_cameraDepthOrthoLoc;
+static SceneDepthCamera s_sceneCamera, s_snapshotCamera;
+static bool s_sceneCameraValid, s_snapshotCameraValid, s_cameraDepthShaderTried;
+// Mode 0: same UV; 1: full clip reprojection; 3: XY-only clip translation (TAA jitter).
+static int s_softReprojectionMode;
+static bool s_softReprojectionEnabled = true;
+static Matrix s_softReprojection;
 
 // --- Refraction tap: sample-safe copy of the finished scene ---
 static RenderTexture2D s_sceneSnapshot;
@@ -46,6 +58,11 @@ typedef struct
   unsigned int shaderId;
   const int *shaderLocs;
   int depthLoc, nearLoc, farLoc, resLoc;
+  int orthoLoc, modeLoc, reprojectionLoc;
+  float nearValue, farValue, orthoValue;
+  int modeValue;
+  uint64_t reprojectionSerial;
+  bool reprojectionUploaded;
 } SoftParticleShaderCacheEntry;
 static SoftParticleShaderCacheEntry s_softCache[SOFT_PARTICLE_SHADER_CACHE_SIZE];
 static int s_softCacheCount = 0;
@@ -62,15 +79,22 @@ static inline SoftParticleShaderCacheEntry *GetSoftParticleLocs(Shader shader)
                   ? s_softCacheCount++
                   : (int)(s_softCacheNext++ % SOFT_PARTICLE_SHADER_CACHE_SIZE);
   SoftParticleShaderCacheEntry *entry = &s_softCache[index];
+  *entry = (SoftParticleShaderCacheEntry){0};
   entry->shaderId = shader.id;
   entry->shaderLocs = shader.locs;
   entry->depthLoc = GetShaderLocation(shader, "u_cameraDepthTex");
   entry->nearLoc = GetShaderLocation(shader, "u_cameraNear");
   entry->farLoc = GetShaderLocation(shader, "u_cameraFar");
   entry->resLoc = GetShaderLocation(shader, "u_resolution");
+  entry->orthoLoc = GetShaderLocation(shader, "u_cameraOrthographic");
+  entry->modeLoc = GetShaderLocation(shader, "u_softDepthMode");
+  entry->reprojectionLoc = GetShaderLocation(shader, "u_softDepthReprojection");
+  entry->orthoValue = -1.0f;
+  entry->modeValue = -1;
 
   float nearVal = SOFT_PARTICLE_SCENE_NEAR;
   float farVal = SOFT_PARTICLE_SCENE_FAR;
+  entry->nearValue=nearVal; entry->farValue=farVal;
   if (entry->nearLoc >= 0)
     SetShaderValue(shader, entry->nearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
   if (entry->farLoc >= 0)
@@ -157,6 +181,17 @@ static void ConfigureTarget(RenderTexture2D t, int filter)
   SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
 }
 
+RenderTexture2D SceneTargets_CreatePostColorTarget(int width, int height, bool preferHDR)
+{
+  if (s_inScenePass || s_worldRefraction || !s_initialized) return (RenderTexture2D){0};
+  RenderTexture2D t = {0};
+  if (preferHDR && s_hdrActive)
+    t = LoadColorOnlyTarget(width,height,RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
+  if (!TargetValid(t)) t = LoadColorOnlyTarget(width,height,RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+  ConfigureTarget(t,TEXTURE_FILTER_POINT);
+  return t;
+}
+
 static int DivUp(int n, int d) { return n / d + (n % d != 0); }
 
 #define SOFT_DEPTH_DOWNSCALE 2
@@ -165,7 +200,7 @@ static int DivUp(int n, int d) { return n / d + (n % d != 0); }
 
 static RenderTexture2D s_bgLuma;
 static Shader s_bgLumaShader;
-static int s_bgLumaTexelLoc = -1;
+static int s_bgLumaTexelLoc = -1, s_bgLumaDstTexelLoc = -1;
 static bool s_bgLumaValid = false;
 static int s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
 static bool s_bgLumaThrottled;
@@ -266,7 +301,9 @@ static void SceneTargets_DestroySizedTargets(void)
   s_targetWidth = s_targetHeight = 0;
   s_forceLuma = true;
   s_bgLumaThrottled = false;
-  s_depthAllocationFailed = s_snapshotAllocationFailed = false;
+  s_exposureUpdated = false;
+  s_depthAllocationFailed = s_snapshotAllocationFailed = s_depthResizeFailed = false;
+  s_sceneCameraValid = s_snapshotCameraValid = false;
 }
 
 /* Transactional mandatory scene allocation: retain old scene on resize failure.
@@ -350,11 +387,14 @@ void SceneTargets_Init(int width, int height)
   if (width < 8 || height < 8 || s_inScenePass || s_worldRefraction) return;
   if (s_initialized) SceneTargets_Unload();
   s_initialized = true;
+  s_softReprojectionEnabled = getenv("WUXING_NO_SOFT_DEPTH_REPROJECT") == NULL;
   s_bgLumaShader = LoadSceneShader("post_process/shaders/bg_luma.fs");
   s_exposureShader = LoadSceneShader("post_process/shaders/exposure.fs");
   depthCopyShader = LoadSceneShader("post_process/shaders/depth_copy.fs");
-  if (ShaderValid(s_bgLumaShader))
+  if (ShaderValid(s_bgLumaShader)) {
     s_bgLumaTexelLoc = GetShaderLocation(s_bgLumaShader, "u_srcTexel");
+    s_bgLumaDstTexelLoc = GetShaderLocation(s_bgLumaShader, "u_dstTexel");
+  }
   if (ShaderValid(s_exposureShader)) {
     s_expLocLuma = GetShaderLocation(s_exposureShader, "u_lumaTex");
     s_expLocSize = GetShaderLocation(s_exposureShader, "u_lumaSize");
@@ -409,11 +449,15 @@ void SceneTargets_Unload(void)
   if (ShaderValid(s_bgLumaShader)) UnloadShader(s_bgLumaShader);
   if (ShaderValid(s_exposureShader)) UnloadShader(s_exposureShader);
   if (ShaderValid(depthCopyShader)) UnloadShader(depthCopyShader);
+  if (ShaderValid(cameraDepthCopyShader)) UnloadShader(cameraDepthCopyShader);
+  cameraDepthCopyShader = (Shader){0};
+  s_cameraDepthShaderTried = false;
   s_bgLumaShader = s_exposureShader = depthCopyShader = (Shader){0};
   s_exposureReady = s_exposureUpdated = false;
   s_exposureCur = 0;
   s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
   s_sceneSnapshotRequested = s_depthRequested = false;
+  s_fullResolutionDepth = false;
   s_softCacheCount = 0;
   s_softCacheNext = 0;
   s_frameSerial = s_depthSerial = s_lumaSerial = s_lumaThrottleSerial = s_exposureSerial = 0;
@@ -428,6 +472,8 @@ void SceneTargets_Begin(void)
   s_inScenePass = true;
   s_sceneFinished = false;
   s_sceneSnapshotValid = false;
+  s_sceneCameraValid = false;
+  s_softReprojectionMode = 0;
   ++s_frameSerial;
 }
 
@@ -682,6 +728,10 @@ void SceneTargets_CaptureBackgroundLuma(void)
     float texel[2] = {1.0f / (float)sw, 1.0f / (float)sh};
     SetShaderValue(s_bgLumaShader, s_bgLumaTexelLoc, texel, SHADER_UNIFORM_VEC2);
   }
+  if (s_bgLumaDstTexelLoc >= 0) {
+    const float dstTexel[2] = {1.0f / (float)lw, 1.0f / (float)lh};
+    SetShaderValue(s_bgLumaShader, s_bgLumaDstTexelLoc, dstTexel, SHADER_UNIFORM_VEC2);
+  }
   rlDisableColorBlend();
   DrawTexturePro(renderTex.texture,
                  (Rectangle){0, 0, (float)sw, -(float)sh},
@@ -768,16 +818,49 @@ void SceneTargets_SnapshotDepth(void)
   if (!s_depthRequested || !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
   if (s_depthValid && s_depthSerial == s_frameSerial) return;
   s_depthRequested = false;
-  if (!s_depthTextureActive || !ShaderValid(depthCopyShader)) return;
-  if (!TargetValid(prevDepthTex) && !s_depthAllocationFailed) {
-    prevDepthTex = LoadLinearDepthTarget(DivUp(s_targetWidth, SOFT_DEPTH_DOWNSCALE),
-                                         DivUp(s_targetHeight, SOFT_DEPTH_DOWNSCALE));
-    s_depthAllocationFailed = !TargetValid(prevDepthTex);
+  if (!s_depthTextureActive) return;
+  Shader copy = depthCopyShader;
+  if (s_sceneCameraValid) {
+    if (!s_cameraDepthShaderTried) {
+      s_cameraDepthShaderTried = true;
+      cameraDepthCopyShader = LoadSceneShader("post_process/shaders/depth_copy_camera.fs");
+      if (ShaderValid(cameraDepthCopyShader)) {
+        s_cameraDepthNearLoc = GetShaderLocation(cameraDepthCopyShader,"u_near");
+        s_cameraDepthFarLoc = GetShaderLocation(cameraDepthCopyShader,"u_far");
+        s_cameraDepthOrthoLoc = GetShaderLocation(cameraDepthCopyShader,"u_orthographic");
+        if (s_cameraDepthNearLoc<0 || s_cameraDepthFarLoc<0 || s_cameraDepthOrthoLoc<0) {
+          UnloadShader(cameraDepthCopyShader); cameraDepthCopyShader=(Shader){0};
+        }
+      }
+    }
+    /* Do not mislabel a legacy perspective depth conversion as camera-aware. */
+    copy = cameraDepthCopyShader;
+  }
+  if (!ShaderValid(copy)) return;
+  int div = s_fullResolutionDepth ? 1 : SOFT_DEPTH_DOWNSCALE;
+  int w = DivUp(s_targetWidth,div), h = DivUp(s_targetHeight,div);
+  if ((!TargetValid(prevDepthTex) || prevDepthTex.texture.width!=w || prevDepthTex.texture.height!=h)
+      && !s_depthResizeFailed) {
+    RenderTexture2D next=LoadLinearDepthTarget(w,h);
+    if (TargetValid(next)) { DestroyTarget(&prevDepthTex); prevDepthTex=next; s_depthValid=false; }
+    else s_depthResizeFailed=true;
+  }
+  /* On full-res allocation failure keep the previous half-res target, or
+   * allocate a half-res fallback once if there was no target yet. */
+  if (!TargetValid(prevDepthTex) && s_fullResolutionDepth && !s_depthAllocationFailed) {
+    prevDepthTex=LoadLinearDepthTarget(DivUp(s_targetWidth,SOFT_DEPTH_DOWNSCALE),DivUp(s_targetHeight,SOFT_DEPTH_DOWNSCALE));
+    s_depthAllocationFailed=!TargetValid(prevDepthTex);
   }
   if (!TargetValid(prevDepthTex) || !SceneTargets_PrepareRawDepth()) return;
 
   SceneTargets_BeginAuxTarget(prevDepthTex);
-  BeginShaderMode(depthCopyShader);
+  BeginShaderMode(copy);
+  if (s_sceneCameraValid) {
+    float ortho=s_sceneCamera.camera.projection==CAMERA_ORTHOGRAPHIC ? 1.0f : 0.0f;
+    SetShaderValue(copy,s_cameraDepthNearLoc,&s_sceneCamera.nearPlane,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(copy,s_cameraDepthFarLoc,&s_sceneCamera.farPlane,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(copy,s_cameraDepthOrthoLoc,&ortho,SHADER_UNIFORM_FLOAT);
+  }
   rlDisableColorBlend();
   DrawTexturePro(renderTex.depth,
                  (Rectangle){0, 0, (float)s_targetWidth, -(float)s_targetHeight},
@@ -789,14 +872,115 @@ void SceneTargets_SnapshotDepth(void)
   SceneTargets_EndAuxTarget();
   s_depthValid = true;
   s_depthSerial = s_frameSerial;
+  s_snapshotCameraValid = s_sceneCameraValid;
+  if (s_sceneCameraValid) s_snapshotCamera = s_sceneCamera;
 }
 
 void SceneTargets_RequestDepth(void) { s_depthRequested = true; }
+
+void SceneTargets_SetFullResolutionDepth(bool enabled)
+{
+  if (s_fullResolutionDepth==enabled) return;
+  s_fullResolutionDepth=enabled;
+  s_depthResizeFailed=s_depthAllocationFailed=false;
+  s_depthRequested=true;
+}
+
+static bool SceneTargets_FiniteMatrix(Matrix matrix)
+{
+  float m[16];
+  memcpy(m, &matrix, sizeof m);
+  bool nonzero = false;
+  for (int i = 0; i < 16; ++i) {
+    if (!isfinite(m[i])) return false;
+    nonzero |= m[i] != 0.0f;
+  }
+  return nonzero;
+}
+
+static bool SceneTargets_CameraCut(const SceneDepthCamera *a, const SceneDepthCamera *b)
+{
+  if (a->camera.projection != b->camera.projection || a->nearPlane != b->nearPlane ||
+      a->farPlane != b->farPlane) return true;
+  const Camera3D *c = &a->camera, *p = &b->camera;
+  if (fabsf(c->fovy - p->fovy) > 0.2f * p->fovy) return true;
+  Vector3 v = Vector3Subtract(c->target,c->position);
+  Vector3 old = Vector3Subtract(p->target,p->position);
+  float vv = Vector3LengthSqr(v), oo = Vector3LengthSqr(old);
+  if (!(vv > 1e-10f) || !(oo > 1e-10f) || !isfinite(vv) || !isfinite(oo)) return true;
+  v = Vector3Scale(v, 1.0f/sqrtf(vv)); old = Vector3Scale(old,1.0f/sqrtf(oo));
+  if (v.x*old.x + v.y*old.y + v.z*old.z < 0.9063078f) return true; // 25 degrees
+  float limit = fmaxf(2.0f, 0.35f * sqrtf(oo));
+  return Vector3LengthSqr(Vector3Subtract(c->position,p->position)) > limit*limit;
+}
+
+bool SceneTargets_SetDepthCamera(const SceneDepthCamera *value)
+{
+  if (!s_inScenePass || !value || !isfinite(value->nearPlane) || !isfinite(value->farPlane) ||
+      value->nearPlane<=0 || value->farPlane<=value->nearPlane ||
+      (value->camera.projection!=CAMERA_ORTHOGRAPHIC && value->camera.projection!=CAMERA_PERSPECTIVE)) return false;
+  /* Matrix is in raylib's GL clip-space convention, not Vulkan-remapped. */
+  if (!SceneTargets_FiniteMatrix(value->inverseViewProjection)) return false;
+  const Camera3D *c=&value->camera;
+  if (!isfinite(c->position.x)||!isfinite(c->position.y)||!isfinite(c->position.z)||
+      !isfinite(c->target.x)||!isfinite(c->target.y)||!isfinite(c->target.z)||
+      !isfinite(c->up.x)||!isfinite(c->up.y)||!isfinite(c->up.z)||!isfinite(c->fovy)||c->fovy<=0) return false;
+  s_sceneCamera=*value; s_sceneCameraValid=true;
+  s_softReprojectionMode=0;
+  if (s_depthValid && s_frameSerial - s_depthSerial == 1u) {
+    if (!s_snapshotCameraValid || SceneTargets_CameraCut(value,&s_snapshotCamera)) {
+      SceneTargets_InvalidateDepthHistory();
+    } else if (s_softReprojectionEnabled &&
+               memcmp(&value->inverseViewProjection, &s_snapshotCamera.inverseViewProjection,
+                      sizeof(Matrix)) != 0) {
+      Matrix previousVP = MatrixInvert(s_snapshotCamera.inverseViewProjection);
+      // raymath multiplication convention: first current inverse VP, then previous VP.
+      Matrix clipToClip = MatrixMultiply(value->inverseViewProjection, previousVP);
+      if (SceneTargets_FiniteMatrix(previousVP) && SceneTargets_FiniteMatrix(clipToClip)) {
+        s_softReprojection = clipToClip;
+        s_softReprojectionMode = 3;
+        // Pure TAA jitter changes only the homogeneous X/Y offset. Avoid a
+        // matrix multiply and second depth conversion at each particle pixel.
+        float16 m = MatrixToFloatV(clipToClip);
+        for (int i = 0; i < 16; ++i) {
+          if (i == 12 || i == 13) continue;
+          if (fabsf(m.v[i] - (i % 5 == 0 ? 1.0f : 0.0f)) > 1e-5f) {
+            s_softReprojectionMode = 1;
+            break;
+          }
+        }
+      } else SceneTargets_InvalidateDepthHistory();
+    }
+  }
+  return true;
+}
+
+bool SceneTargets_GetCurrentDepthCamera(SceneDepthCamera *out)
+{
+  if (!out || !s_snapshotCameraValid || !SceneTargets_GetCurrentDepthTexture().id) return false;
+  *out=s_snapshotCamera; return true;
+}
+
+bool SceneTargets_CanRunPostPass(void)
+{
+  return TargetValid(renderTex) && s_sceneFinished && !s_inScenePass && !s_worldRefraction;
+}
 
 void SceneTargets_InvalidateDepthHistory(void)
 {
   s_depthValid = false;
   s_depthRequested = true;
+  s_softReprojectionMode = 0;
+}
+
+void SceneTargets_InvalidateViewHistory(void)
+{
+  SceneTargets_InvalidateDepthHistory();
+  // Do not expose another map's background contrast to new effects. Keep the
+  // exposure adaptation value itself, but require fresh metering.
+  s_bgLumaValid = false;
+  s_bgLumaThrottled = false;
+  s_forceLuma = true;
 }
 
 static bool HasCurrentDepth(void)
@@ -847,9 +1031,35 @@ void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
   if (!TargetValid(renderTex) || !ShaderValid(shader) || textureSlot <= 0) return;
   SoftParticleShaderCacheEntry *locs = GetSoftParticleLocs(shader);
   if (locs == NULL) return;
+  const SceneDepthCamera *dc = s_inScenePass ? (s_sceneCameraValid?&s_sceneCamera:NULL) :
+                               (s_snapshotCameraValid && HasCurrentDepth()?&s_snapshotCamera:NULL);
+  float nearVal=dc?dc->nearPlane:SOFT_PARTICLE_SCENE_NEAR;
+  float farVal=dc?dc->farPlane:SOFT_PARTICLE_SCENE_FAR;
+  if (locs->nearLoc>=0 && locs->nearValue!=nearVal) {
+    SetShaderValue(shader,locs->nearLoc,&nearVal,SHADER_UNIFORM_FLOAT);locs->nearValue=nearVal;
+  }
+  if (locs->farLoc>=0 && locs->farValue!=farVal) {
+    SetShaderValue(shader,locs->farLoc,&farVal,SHADER_UNIFORM_FLOAT);locs->farValue=farVal;
+  }
 
   if (locs->depthLoc >= 0) s_depthRequested = true;
-  Texture2D depth = HasCurrentDepth() ? prevDepthTex.texture : s_farDepth;
+  bool hasDepth = HasCurrentDepth();
+  float ortho = dc && dc->camera.projection == CAMERA_ORTHOGRAPHIC ? 1.0f : 0.0f;
+  int mode = hasDepth ? (s_inScenePass ? s_softReprojectionMode : 0) : 2;
+  // Custom shaders lacking the new reprojection interface keep their old UV path.
+  if ((mode == 1 || mode == 3) && locs->reprojectionLoc < 0) mode = 0;
+  if (locs->orthoLoc >= 0 && locs->orthoValue != ortho) {
+    SetShaderValue(shader,locs->orthoLoc,&ortho,SHADER_UNIFORM_FLOAT);locs->orthoValue=ortho;
+  }
+  if (locs->modeLoc >= 0 && locs->modeValue != mode) {
+    SetShaderValue(shader,locs->modeLoc,&mode,SHADER_UNIFORM_INT);locs->modeValue=mode;
+  }
+  if ((mode == 1 || mode == 3) && locs->modeLoc >= 0 && locs->reprojectionLoc >= 0 &&
+      (!locs->reprojectionUploaded || locs->reprojectionSerial != s_frameSerial)) {
+    SetShaderValueMatrix(shader,locs->reprojectionLoc,s_softReprojection);
+    locs->reprojectionSerial=s_frameSerial; locs->reprojectionUploaded=true;
+  }
+  Texture2D depth = hasDepth ? prevDepthTex.texture : s_farDepth;
   if (!depth.id) return;
 
   if (locs->depthLoc >= 0)

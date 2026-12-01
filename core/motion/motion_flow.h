@@ -1,6 +1,7 @@
 #ifndef CORE_MOTION_FLOW_H
 #define CORE_MOTION_FLOW_H
 #include "core/force_field.h"
+#include <stdint.h>
 #include "core/motion/motion_path.h"
 
 /* ============================================================
@@ -36,8 +37,19 @@ static const unsigned char s_mfPerm[512] = { MF_PERM_ROW, MF_PERM_ROW };
 static const float s_mfGradTable[16][3] = {
     {1.0f, 1.0f, 0.0f}, {-1.0f, 1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {-1.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, 1.0f}, {1.0f, 0.0f, -1.0f}, {-1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 1.0f}, {0.0f, -1.0f, 1.0f}, {0.0f, 1.0f, -1.0f}, {0.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 1.0f}, {-1.0f, 1.0f, 0.0f}, {0.0f, -1.0f, -1.0f}};
 
+/* The permutation lattice repeats every 256 units. Reduce only extreme
+ * coordinates, before any float-to-int conversion. */
+static inline float MotionFlow_SafeNoiseCoordinate(float x)
+{
+  if (!isfinite(x)) return 0.0f;
+  if (x >= 2147483648.0f || x <= -2147483648.0f)
+    return fmodf(x, 256.0f);
+  return x;
+}
+
 static inline int MotionFlow_FastFloor(float x)
 {
+  x = MotionFlow_SafeNoiseCoordinate(x);
   int xi = (int)x;
   return x < (float)xi ? xi - 1 : xi;
 }
@@ -61,6 +73,13 @@ static inline float MotionFlow_Grad(int hash, float x, float y, float z)
 static inline void Noise_Perlin3D_PairX(float xp, float xm, float y, float z,
                                         float *outP, float *outM)
 {
+  if (!outP || !outM) return;
+  if (!isfinite(xp) || !isfinite(xm) || !isfinite(y) || !isfinite(z)) { *outP = *outM = 0.0f; return; }
+  xp = MotionFlow_SafeNoiseCoordinate(xp);
+  xm = MotionFlow_SafeNoiseCoordinate(xm);
+  y = MotionFlow_SafeNoiseCoordinate(y);
+  z = MotionFlow_SafeNoiseCoordinate(z);
+
   int iy = MotionFlow_FastFloor(y);
   int iz = MotionFlow_FastFloor(z);
   int Y = iy & 255;
@@ -139,6 +158,13 @@ static inline void Noise_Perlin3D_PairX(float xp, float xm, float y, float z,
 static inline void Noise_Perlin3D_PairY(float x, float yp, float ym, float z,
                                         float *outP, float *outM)
 {
+  if (!outP || !outM) return;
+  if (!isfinite(x) || !isfinite(yp) || !isfinite(ym) || !isfinite(z)) { *outP = *outM = 0.0f; return; }
+  x = MotionFlow_SafeNoiseCoordinate(x);
+  yp = MotionFlow_SafeNoiseCoordinate(yp);
+  ym = MotionFlow_SafeNoiseCoordinate(ym);
+  z = MotionFlow_SafeNoiseCoordinate(z);
+
   int ix = MotionFlow_FastFloor(x);
   int iz = MotionFlow_FastFloor(z);
   int X = ix & 255;
@@ -220,6 +246,13 @@ static inline void Noise_Perlin3D_PairY(float x, float yp, float ym, float z,
 static inline void Noise_Perlin3D_PairZ(float x, float y, float zp, float zm,
                                         float *outP, float *outM)
 {
+  if (!outP || !outM) return;
+  if (!isfinite(x) || !isfinite(y) || !isfinite(zp) || !isfinite(zm)) { *outP = *outM = 0.0f; return; }
+  x = MotionFlow_SafeNoiseCoordinate(x);
+  y = MotionFlow_SafeNoiseCoordinate(y);
+  zp = MotionFlow_SafeNoiseCoordinate(zp);
+  zm = MotionFlow_SafeNoiseCoordinate(zm);
+
   int ix = MotionFlow_FastFloor(x);
   int iy = MotionFlow_FastFloor(y);
   int X = ix & 255;
@@ -303,7 +336,134 @@ typedef struct MotionFlowDesc
 {
   float turbulenceSpeedMps, swirlSpeedMps;
   float eddyLengthM;
+  /* Zero/one = exact legacy single-octave implementation. 2..4 opt in to
+   * analytical hash-based curl. Zero lacunarity/persistence selects 2/.5. */
+  int curlOctaves;
+  float curlLacunarity, curlPersistence;
 } MotionFlowDesc;
+#define MOTION_CURL_MAX_OCTAVES 4
+
+static inline int MotionFlow_CurlOctaves(const MotionFlowDesc *f) {
+  return f && f->curlOctaves>=2 && f->curlOctaves<=MOTION_CURL_MAX_OCTAVES ? f->curlOctaves:1;
+}
+static inline float MotionFlow_CurlLacunarity(const MotionFlowDesc *f) {
+  return f->curlLacunarity>=1.25f && f->curlLacunarity<=4.0f ? f->curlLacunarity:2.0f;
+}
+static inline float MotionFlow_CurlPersistence(const MotionFlowDesc *f) {
+  return f->curlPersistence>0.0f && f->curlPersistence<=1.0f ? f->curlPersistence:0.5f;
+}
+/* Apply a caller-selected quality budget to a descriptor before creation.
+ * A budget of 1 selects the legacy algorithm (not analytical octave 1). */
+static inline void MotionFlow_SetCurlQuality(MotionFlowDesc *f,int maxOctaves) {
+  if (!f || f->curlOctaves<2) return;
+  if (maxOctaves<1) maxOctaves=1;
+  if (f->curlOctaves>maxOctaves) f->curlOctaves=maxOctaves;
+}
+
+typedef struct MotionFlowNoiseDerivative { float value; Vector3 gradient; } MotionFlowNoiseDerivative;
+typedef struct MotionFlowSpectrum { Vector3 potential, curl; } MotionFlowSpectrum;
+/* Matches mPerm/mGrad in the GPU evaluator, without a dynamically indexed
+ * constant table in GLSL. Unsigned wrap is intentional. */
+static inline unsigned MotionFlow_HashPerm(unsigned i) {
+  /* CPU-only LUT of the exact unsigned GPU hash for i&255. GLSL keeps
+   * the arithmetic hash to avoid Mali's dynamic constant-array bug. */
+  static const uint8_t perm[256]={
+    0,167,152,69,49,82,232,243,99,75,164,76,140,110,231,253,
+    174,207,172,226,72,122,173,49,24,132,221,173,102,61,250,32,
+    57,223,247,65,89,226,153,210,145,75,245,112,251,0,98,21,
+    14,101,101,227,187,16,130,4,204,126,123,145,213,37,5,30,
+    181,50,107,177,40,96,239,173,120,129,30,112,87,171,97,87,
+    135,85,56,7,167,10,129,165,187,1,97,131,231,201,231,81,
+    69,1,16,71,12,203,224,97,188,198,195,151,170,163,206,46,
+    235,25,161,59,60,248,203,36,170,204,43,20,83,155,61,16,
+    218,28,101,161,214,136,131,206,81,93,164,254,39,97,90,203,
+    21,103,3,59,60,195,5,82,174,109,255,81,43,5,174,118,
+    36,143,170,169,112,231,244,236,78,136,112,18,2,19,74,56,
+    52,48,68,68,36,202,227,0,8,221,63,59,139,175,228,56,
+    60,21,216,102,129,1,80,124,69,63,43,125,26,113,136,254,
+    170,71,70,140,43,123,220,23,153,102,32,166,226,195,150,226,
+    59,95,248,157,95,214,19,209,189,170,51,97,151,31,73,248,
+    240,208,152,51,12,11,6,76,167,76,79,159,123,41,5,135
+  };
+  return perm[i&255u];
+}
+static inline Vector3 MotionFlow_HashGradient(unsigned h) {
+  h &= 15u;
+  float u=(h&1u)?-1.0f:1.0f,v=(h&2u)?-1.0f:1.0f;
+  Vector3 g={0};
+  if(h<8u) g.x=u; else g.y=u;
+  if(h<4u) g.y+=v; else if(h==12u || h==14u) g.x+=v; else g.z+=v;
+  return g;
+}
+static inline float MotionFlow_FadeDerivative(float t) {
+  float a=t*(t-1.0f); return 30.0f*a*a;
+}
+/* Differentiate the corner interpolation analytically: d(w*g·r)=dw*g·r+w*g.
+ * Only eight corner gradients per potential channel, no finite differences. */
+static inline MotionFlowNoiseDerivative MotionFlow_HashNoiseDerivative(Vector3 p) {
+  MotionFlowNoiseDerivative out={0};
+  if(!isfinite(p.x)||!isfinite(p.y)||!isfinite(p.z)) return out;
+  p.x=MotionFlow_SafeNoiseCoordinate(p.x);p.y=MotionFlow_SafeNoiseCoordinate(p.y);p.z=MotionFlow_SafeNoiseCoordinate(p.z);
+  int ix=MotionFlow_FastFloor(p.x),iy=MotionFlow_FastFloor(p.y),iz=MotionFlow_FastFloor(p.z);
+  unsigned cx=(unsigned)ix&255u,cy=(unsigned)iy&255u,cz=(unsigned)iz&255u;
+  Vector3 q={p.x-(float)ix,p.y-(float)iy,p.z-(float)iz};
+  Vector3 u={MotionFlow_Fade(q.x),MotionFlow_Fade(q.y),MotionFlow_Fade(q.z)};
+  Vector3 du={MotionFlow_FadeDerivative(q.x),MotionFlow_FadeDerivative(q.y),MotionFlow_FadeDerivative(q.z)};
+  for(unsigned x=0;x<2;x++) {
+    unsigned hx=MotionFlow_HashPerm(cx+x)+cy;
+    float wx=x?u.x:1-u.x,dx=x?du.x:-du.x;
+    for(unsigned y=0;y<2;y++) {
+      unsigned hy=MotionFlow_HashPerm(hx+y)+cz;
+      float wy=y?u.y:1-u.y,dy=y?du.y:-du.y;
+      for(unsigned z=0;z<2;z++) {
+        float wz=z?u.z:1-u.z,dz=z?du.z:-du.z;
+        Vector3 g=MotionFlow_HashGradient(MotionFlow_HashPerm(hy+z));
+        float dot=MotionVec_Dot(g,(Vector3){q.x-x,q.y-y,q.z-z});
+        float w=wx*wy*wz;
+        out.value+=w*dot;
+        out.gradient.x+=w*g.x+dx*wy*wz*dot;
+        out.gradient.y+=w*g.y+wx*dy*wz*dot;
+        out.gradient.z+=w*g.z+wx*wy*dz*dot;
+      }
+    }
+  }
+  return out;
+}
+static inline bool MotionFlow_FiniteVector(Vector3 v) {
+  return isfinite(v.x)&&isfinite(v.y)&&isfinite(v.z);
+}
+/* Spectrum of vector potentials A_i = speed*gain_i*eddy_i*N_i.
+ * Spatial derivatives cancel eddy_i, giving comparable velocity units per
+ * octave. Normalize by sum of gains (not an exact RMS/peak normalization).
+ * The boundary term is applied once after summing all octave potentials. */
+static inline MotionFlowSpectrum MotionFlow_AnalyticSpectrum(const MotionFlowDesc *f,
+    Vector3 p,float time,float eddy) {
+  MotionFlowSpectrum out={0};
+  if(!f || !(eddy>0.0f) || !isfinite(eddy) || !isfinite(time) ||
+     !MotionFlow_FiniteVector(p) || !(f->turbulenceSpeedMps>0.0f) || !isfinite(f->turbulenceSpeedMps)) return out;
+  int count=MotionFlow_CurlOctaves(f);
+  float lac=MotionFlow_CurlLacunarity(f),persist=MotionFlow_CurlPersistence(f),gain=1,sum=0;
+  float speed=f->turbulenceSpeedMps;
+  for(int i=0;i<count;i++,gain*=persist,eddy/=lac) {
+    sum+=gain;
+    float inv=1.0f/eddy,phase=time*speed*inv,amp=speed*gain;
+    Vector3 q={p.x*inv+phase*.37f+i*17.7f,p.y*inv+phase*.51f+i*37.3f,p.z*inv+phase*.29f+i*73.1f};
+    if(!MotionFlow_FiniteVector(q)||!isfinite(amp*eddy)) continue;
+    MotionFlowNoiseDerivative a=MotionFlow_HashNoiseDerivative(q),
+      b=MotionFlow_HashNoiseDerivative(MotionVec_Add(q,(Vector3){31.416f,31.416f,31.416f})),
+      c=MotionFlow_HashNoiseDerivative(MotionVec_Add(q,(Vector3){67.234f,67.234f,67.234f}));
+    out.potential=MotionVec_Add(out.potential,MotionVec_Scale((Vector3){a.value,b.value,c.value},amp*eddy));
+    out.curl=MotionVec_Add(out.curl,MotionVec_Scale((Vector3){c.gradient.y-b.gradient.z,a.gradient.z-c.gradient.x,b.gradient.x-a.gradient.y},amp));
+  }
+  out.potential=MotionVec_Scale(out.potential,1.0f/sum);
+  out.curl=MotionVec_Scale(out.curl,1.0f/sum);
+  if(!MotionFlow_FiniteVector(out.potential)||!MotionFlow_FiniteVector(out.curl)) return (MotionFlowSpectrum){0};
+  return out;
+}
+static inline Vector3 MotionFlow_WeightedAnalyticCurl(MotionFlowSpectrum a,float w,Vector3 gradW) {
+  Vector3 v=MotionVec_Add(MotionVec_Scale(a.curl,w),MotionVec_Cross(gradW,a.potential));
+  return MotionFlow_FiniteVector(v)?v:(Vector3){0};
+}
 
 typedef enum
 {
@@ -315,7 +475,11 @@ static inline bool MotionFlow_IsValid(const MotionFlowDesc *flow)
 {
   return flow && isfinite(flow->turbulenceSpeedMps) &&
          flow->turbulenceSpeedMps >= 0 && isfinite(flow->swirlSpeedMps) &&
-         isfinite(flow->eddyLengthM) && flow->eddyLengthM >= 0;
+         isfinite(flow->eddyLengthM) && flow->eddyLengthM >= 0 &&
+         flow->curlOctaves >= 0 && flow->curlOctaves <= MOTION_CURL_MAX_OCTAVES &&
+         (flow->curlOctaves < 2 ||
+          ((flow->curlLacunarity == 0.0f || (flow->curlLacunarity>=1.25f && flow->curlLacunarity<=4.0f)) &&
+           (flow->curlPersistence == 0.0f || (flow->curlPersistence>0.0f && flow->curlPersistence<=1.0f))));
 }
 
 static inline float MotionFlow_BandNorm(float x)
@@ -365,6 +529,8 @@ static inline Vector3 MotionFlow_Potential(const MotionFlowDesc *flow,
   if (band == 0.0f)
     return (Vector3){0};
   float length = flow->eddyLengthM > 0.0f ? flow->eddyLengthM : radius * 0.25f;
+  if (MotionFlow_CurlOctaves(flow)>1)
+    return MotionVec_Scale(MotionFlow_AnalyticSpectrum(flow,p,time,length).potential,band);
   float invLength = 1.0f / length;
   float phase = time * flow->turbulenceSpeedMps * invLength;
   Vector3 q =
@@ -382,7 +548,10 @@ static inline Vector3 MotionFlow_Evaluate(const MotionFlowDesc *flow, Vector3 p,
                                           MotionFlowDomain domain)
 {
   Vector3 result = {0};
-  if (!MotionFlow_IsValid(flow) || !isfinite(radius) || radius <= 0.0f)
+  if (!MotionFlow_IsValid(flow) || !isfinite(radius) || radius <= 0.0f ||
+      !isfinite(time) || !isfinite(p.x) || !isfinite(p.y) || !isfinite(p.z) ||
+      !isfinite(center.x) || !isfinite(center.y) || !isfinite(center.z) ||
+      (domain != MOTION_FLOW_SPHERE && domain != MOTION_FLOW_TUBE))
     return result;
   if (flow->swirlSpeedMps == 0.0f && flow->turbulenceSpeedMps <= 0.0f)
     return result;
@@ -397,6 +566,8 @@ static inline Vector3 MotionFlow_Evaluate(const MotionFlowDesc *flow, Vector3 p,
   float distSq = MotionVec_Dot(dVec, dVec);
   float radiusSq = radius * radius;
   float invRadius = 1.0f / radius;
+  if (!isfinite(distSq) || !isfinite(radiusSq) || !isfinite(invRadius))
+    return result;
 
   if (flow->swirlSpeedMps != 0.0f && distSq < radiusSq)
   {
@@ -405,6 +576,16 @@ static inline Vector3 MotionFlow_Evaluate(const MotionFlowDesc *flow, Vector3 p,
                                  MotionFlow_BandNorm(sqrtf(distSq) * invRadius));
   }
 
+  if (flow->turbulenceSpeedMps > 0.0f && MotionFlow_CurlOctaves(flow)>1)
+  {
+    if (distSq>=radiusSq) return result;
+    float dist=sqrtf(distSq),x=dist*invRadius;
+    float w=MotionFlow_BandNorm(x);
+    Vector3 grad=dist>0.0f?MotionVec_Scale(dVec,-MotionFlow_FadeDerivative(x)*invRadius/dist):(Vector3){0};
+    float eddy=flow->eddyLengthM>0.0f?flow->eddyLengthM:radius*.25f;
+    result=MotionVec_Add(result,MotionFlow_WeightedAnalyticCurl(MotionFlow_AnalyticSpectrum(flow,p,time,eddy),w,grad));
+    return MotionFlow_FiniteVector(result)?result:(Vector3){0};
+  }
   if (flow->turbulenceSpeedMps > 0.0f)
   {
     float h = radius * 0.005f;
@@ -417,7 +598,10 @@ static inline Vector3 MotionFlow_Evaluate(const MotionFlowDesc *flow, Vector3 p,
     float scale = flow->turbulenceSpeedMps * length;
     float phase = time * flow->turbulenceSpeedMps * invLength;
 
+    if (!(h > 0.0f) || !isfinite(invLength) || !isfinite(scale) ||
+        !isfinite(phase) || !isfinite(1.0f/(2.0f*h))) return result;
     float step = h * invLength;
+    if (!isfinite(step)) return result;
     float qx0 = p.x * invLength + phase * 0.37f;
     float qy0 = p.y * invLength + phase * 0.51f;
     float qz0 = p.z * invLength + phase * 0.29f;
@@ -478,6 +662,6 @@ static inline Vector3 MotionFlow_Evaluate(const MotionFlowDesc *flow, Vector3 p,
         MotionVec_Scale((Vector3){ay_z - az_y, az_x - ax_z, ax_y - ay_x},
                         1.0f / twoH));
   }
-  return result;
+  return isfinite(result.x) && isfinite(result.y) && isfinite(result.z) ? result : (Vector3){0};
 }
 #endif

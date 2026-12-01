@@ -10,49 +10,179 @@
 #include <stdint.h>
 #include <math.h>
 #include <limits.h>
+
 #if defined(_WIN32)
+#include <direct.h>
 // Avoid including windows.h alongside raylib (conflicting API names).
 #if defined(_MSC_VER)
 __declspec(dllimport) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
 #else
 __attribute__((dllimport)) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
 #endif
+#elif defined(__unix__) || defined(__APPLE__)
+#include <sys/stat.h>
+#include <sys/types.h>
 #endif
 
 static WardrobeCatalogItem s_catalog[WARDROBE_MAX_CATALOG_ITEMS];
 static int s_catalogCount = 0;
 static bool s_catalogInitialized = false;
-// Fixed-capacity open addressing: catalog entries retain their original stable addresses.
-#define WARDROBE_HASH_CAP (2u * WARDROBE_MAX_CATALOG_ITEMS + 1u)
-static int s_idIndex[WARDROBE_HASH_CAP]; // index + 1; zero means empty
-static size_t Wardrobe_IdHash(const char *id)
+
+// Power-of-two open-addressing hash tables (max load factor 50%, O(1) bitwise masking).
+// Catalog entries retain their original stable addresses inside s_catalog[].
+#define WARDROBE_HASH_CAP  512u
+#define WARDROBE_HASH_MASK (WARDROBE_HASH_CAP - 1u)
+static int s_idIndex[WARDROBE_HASH_CAP];   // catalog index + 1; 0 means empty
+static int s_pathIndex[WARDROBE_HASH_CAP]; // catalog index + 1; 0 means empty
+
+// -----------------------------------------------------------------------------
+// String & Path Helpers
+// -----------------------------------------------------------------------------
+
+static inline void CopyStrBounded(char *dst, size_t dstCap, const char *src)
+{
+    if (!dst || dstCap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    for (; i + 1 < dstCap && src[i] != '\0'; ++i)
+        dst[i] = src[i];
+    dst[i] = '\0';
+}
+
+static inline void CopyPathNormalized(char *dst, size_t dstCap, const char *src)
+{
+    if (!dst || dstCap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    while (src[0] == '.' && (src[1] == '/' || src[1] == '\\'))
+        src += 2;
+    size_t i = 0;
+    for (; i + 1 < dstCap && src[i] != '\0'; ++i)
+        dst[i] = (src[i] == '\\') ? '/' : src[i];
+    dst[i] = '\0';
+}
+
+static inline char Wardrobe_PathChar(char c)
+{
+    return (c == '\\') ? '/' : c;
+}
+
+static inline const char *Wardrobe_SkipDotSlash(const char *p)
+{
+    while (p[0] == '.' && (p[1] == '/' || p[1] == '\\'))
+        p += 2;
+    return p;
+}
+
+static bool Wardrobe_PathEqual(const char *a, const char *b)
+{
+    a = Wardrobe_SkipDotSlash(a);
+    b = Wardrobe_SkipDotSlash(b);
+    while (*a && *b && Wardrobe_PathChar(*a) == Wardrobe_PathChar(*b))
+    {
+        ++a;
+        ++b;
+    }
+    return !*a && !*b;
+}
+
+static bool StrEqIgnoreCase(const char *a, const char *b)
+{
+    if (!a || !b) return false;
+    while (*a && *b)
+    {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+            return false;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool HasGlbExtension(const char *path)
+{
+    if (!path) return false;
+    const char *dot = strrchr(path, '.');
+    return dot != NULL && StrEqIgnoreCase(dot, ".glb");
+}
+
+static inline uint32_t Wardrobe_IdHash(const char *id)
 {
     uint32_t h = 2166136261u;
-    while (*id) h = (h ^ (unsigned char)*id++) * 16777619u;
-    return (size_t)h % WARDROBE_HASH_CAP;
+    while (*id)
+        h = (h ^ (unsigned char)*id++) * 16777619u;
+    return h & WARDROBE_HASH_MASK;
 }
+
+static inline uint32_t Wardrobe_PathHash(const char *path)
+{
+    path = Wardrobe_SkipDotSlash(path);
+    uint32_t h = 2166136261u;
+    while (*path)
+        h = (h ^ (unsigned char)Wardrobe_PathChar(*path++)) * 16777619u;
+    return h & WARDROBE_HASH_MASK;
+}
+
 static size_t Wardrobe_IdBucket(const char *id)
 {
-    size_t b = Wardrobe_IdHash(id);
-    while (s_idIndex[b] && strcmp(s_catalog[s_idIndex[b]-1].id, id) != 0)
-        if (++b == WARDROBE_HASH_CAP) b = 0;
+    size_t b = (size_t)Wardrobe_IdHash(id);
+    while (s_idIndex[b] && strcmp(s_catalog[s_idIndex[b] - 1].id, id) != 0)
+        b = (b + 1u) & WARDROBE_HASH_MASK;
     return b;
 }
-static bool Wardrobe_ValidId(const char *id)
+
+static void Wardrobe_PathHashInsert(int catalogIdx)
+{
+    const char *path = s_catalog[catalogIdx].modelPath;
+    if (!path[0]) return;
+    size_t b = (size_t)Wardrobe_PathHash(path);
+    while (s_pathIndex[b])
+    {
+        if (Wardrobe_PathEqual(s_catalog[s_pathIndex[b] - 1].modelPath, path))
+            return;
+        b = (b + 1u) & WARDROBE_HASH_MASK;
+    }
+    s_pathIndex[b] = catalogIdx + 1;
+}
+
+static void Wardrobe_RebuildPathHash(void)
+{
+    memset(s_pathIndex, 0, sizeof(s_pathIndex));
+    for (int i = 0; i < s_catalogCount; ++i)
+        Wardrobe_PathHashInsert(i);
+}
+
+static inline bool Wardrobe_ValidId(const char *id)
 {
     if (!id || !*id) return false;
-    for (size_t i=0; i<WARDROBE_ID_MAX_LEN; ++i) if (!id[i]) return true;
+    for (size_t i = 0; i < WARDROBE_ID_MAX_LEN; ++i)
+        if (!id[i]) return true;
     return false;
 }
-static bool Wardrobe_ValidSlot(ModularSlot slot)
-{ return (int)slot >= 0 && (int)slot < MODULAR_SLOT_COUNT; }
-static ModularSlot Wardrobe_ItemSlot(const WardrobeCatalogItem *item)
-{ return item->itemType == ITEM_TYPE_FULL_OUTFIT ? MODULAR_SLOT_FULL_OUTFIT : item->slot; }
-static bool Wardrobe_IsOccupied(uint32_t mask, int slot)
-{ return slot >= 0 && slot < 32 && slot != MODULAR_SLOT_FULL_OUTFIT && (mask & (UINT32_C(1) << slot)) != 0; }
-static int Wardrobe_CollectionCount(const PlayerWardrobe *pw)
-{ return pw->unlockedCount < 0 || pw->unlockedCount > WARDROBE_MAX_COLLECTION ? 0 : pw->unlockedCount; }
 
+static inline bool Wardrobe_ValidSlot(ModularSlot slot)
+{
+    return (int)slot >= 0 && (int)slot < MODULAR_SLOT_COUNT;
+}
+
+static inline ModularSlot Wardrobe_ItemSlot(const WardrobeCatalogItem *item)
+{
+    return (item->itemType == ITEM_TYPE_FULL_OUTFIT) ? MODULAR_SLOT_FULL_OUTFIT : item->slot;
+}
+
+static inline bool Wardrobe_IsOccupied(uint32_t mask, int slot)
+{
+    return slot >= 0 && slot < 32 && slot != MODULAR_SLOT_FULL_OUTFIT &&
+           (mask & (UINT32_C(1) << slot)) != 0;
+}
+
+static inline int Wardrobe_CollectionCount(const PlayerWardrobe *pw)
+{
+    return (pw->unlockedCount < 0 || pw->unlockedCount > WARDROBE_MAX_COLLECTION) ? 0 : pw->unlockedCount;
+}
+
+// -----------------------------------------------------------------------------
+// Default Curated Catalog
+// -----------------------------------------------------------------------------
 
 static void RegisterDefaultItems(void)
 {
@@ -301,6 +431,7 @@ void Wardrobe_InitCatalog(void)
     s_catalogCount = 0;
     memset(s_catalog, 0, sizeof(s_catalog));
     memset(s_idIndex, 0, sizeof(s_idIndex));
+    memset(s_pathIndex, 0, sizeof(s_pathIndex));
     s_catalogInitialized = true;
 
     RegisterDefaultItems();
@@ -310,8 +441,9 @@ void Wardrobe_InitCatalog(void)
 }
 
 // -----------------------------------------------------------------------------
-// Equipment folder auto-discovery
+// Equipment Folder Auto-Discovery
 // -----------------------------------------------------------------------------
+
 static ModularSlot Wardrobe_SlotFromFolderName(const char *folder)
 {
     if (!folder)
@@ -404,26 +536,24 @@ static Color Wardrobe_AutoColor(const char *id)
 {
     unsigned int h = 2166136261u;
     for (int i = 0; id[i] != '\0'; i++)
-    {
         h = (h ^ (unsigned char)id[i]) * 16777619u;
-    }
-    unsigned char r = (unsigned char)(90 + (h & 0x5F));
-    unsigned char g = (unsigned char)(90 + ((h >> 8) & 0x5F));
-    unsigned char b = (unsigned char)(90 + ((h >> 16) & 0x5F));
+    unsigned char r = (unsigned char)(90 + (h & 0x5Fu));
+    unsigned char g = (unsigned char)(90 + ((h >> 8) & 0x5Fu));
+    unsigned char b = (unsigned char)(90 + ((h >> 16) & 0x5Fu));
     return (Color){r, g, b, 255};
 }
 
-static char Wardrobe_PathChar(char c) { return c=='\\' ? '/' : c; }
-static bool Wardrobe_PathEqual(const char *a,const char *b)
-{
-    while(*a && *b && Wardrobe_PathChar(*a)==Wardrobe_PathChar(*b)) { ++a; ++b; }
-    return !*a && !*b;
-}
 bool Wardrobe_HasModelPath(const char *modelPath)
 {
-    if(!modelPath || !*modelPath) return false;
-    for(int i=0;i<s_catalogCount;++i)
-        if(Wardrobe_PathEqual(s_catalog[i].modelPath,modelPath)) return true;
+    if (!modelPath || !*modelPath || s_catalogCount <= 0)
+        return false;
+    size_t b = (size_t)Wardrobe_PathHash(modelPath);
+    while (s_pathIndex[b])
+    {
+        if (Wardrobe_PathEqual(s_catalog[s_pathIndex[b] - 1].modelPath, modelPath))
+            return true;
+        b = (b + 1u) & WARDROBE_HASH_MASK;
+    }
     return false;
 }
 
@@ -432,17 +562,19 @@ static bool ExtractSlotSubfolder(const char *path, const char *equipmentRoot, ch
 {
     if (!path || !equipmentRoot || !outFolder || maxLen <= 1)
         return false;
+    path = Wardrobe_SkipDotSlash(path);
+    equipmentRoot = Wardrobe_SkipDotSlash(equipmentRoot);
     size_t rootLen = strlen(equipmentRoot);
     while (rootLen > 0 && (equipmentRoot[rootLen - 1] == '/' || equipmentRoot[rootLen - 1] == '\\'))
-    {
         rootLen--;
-    }
 
     const char *sub = NULL;
-    size_t matched=0;
-    while(matched<rootLen && path[matched] && Wardrobe_PathChar(path[matched])==Wardrobe_PathChar(equipmentRoot[matched])) ++matched;
-    if (matched == rootLen &&
-        (path[rootLen] == '/' || path[rootLen] == '\\'))
+    size_t matched = 0;
+    while (matched < rootLen && path[matched] &&
+           Wardrobe_PathChar(path[matched]) == Wardrobe_PathChar(equipmentRoot[matched]))
+        ++matched;
+
+    if (matched == rootLen && (path[rootLen] == '/' || path[rootLen] == '\\'))
     {
         sub = path + rootLen + 1;
     }
@@ -465,23 +597,38 @@ static bool ExtractSlotSubfolder(const char *path, const char *equipmentRoot, ch
     return (n > 0 && (sub[n] == '/' || sub[n] == '\\'));
 }
 
+static int CompareFilePaths(const void *a, const void *b)
+{
+    const char *pa = *(const char *const *)a;
+    const char *pb = *(const char *const *)b;
+    if (!pa && !pb) return 0;
+    if (!pa) return -1;
+    if (!pb) return 1;
+    return strcmp(pa, pb);
+}
+
 int Wardrobe_ScanEquipmentFolders(const char *equipmentRoot)
 {
-    if (!equipmentRoot || !*equipmentRoot || !DirectoryExists(equipmentRoot) || s_catalogCount >= WARDROBE_MAX_CATALOG_ITEMS)
+    if (!equipmentRoot || !*equipmentRoot || !DirectoryExists(equipmentRoot) ||
+        s_catalogCount >= WARDROBE_MAX_CATALOG_ITEMS)
         return 0;
 
     FilePathList files = LoadDirectoryFilesEx(equipmentRoot, NULL, true);
-    if (files.count <= 0)
+    if (files.count == 0 || !files.paths)
     {
         UnloadDirectoryFiles(files);
         return 0;
     }
 
+    // Sort paths so auto-discovered catalog order is deterministic across OS/filesystems.
+    if (files.count > 1)
+        qsort(files.paths, (size_t)files.count, sizeof(char *), CompareFilePaths);
+
     int added = 0;
-    for (unsigned int i = 0; files.paths && i < files.count && s_catalogCount < WARDROBE_MAX_CATALOG_ITEMS; i++)
+    for (unsigned int i = 0; i < files.count && s_catalogCount < WARDROBE_MAX_CATALOG_ITEMS; i++)
     {
         const char *path = files.paths[i];
-        if (!path || !IsFileExtension(path, ".glb"))
+        if (!path || !HasGlbExtension(path))
             continue;
         if (Wardrobe_HasModelPath(path))
             continue;
@@ -497,15 +644,21 @@ int Wardrobe_ScanEquipmentFolders(const char *equipmentRoot)
             continue;
         }
 
-        const char *stem = GetFileNameWithoutExt(path);
-        if (!Wardrobe_ValidId(stem))
+        // Copy out of Raylib's static GetFileNameWithoutExt buffer immediately.
+        const char *rawStem = GetFileNameWithoutExt(path);
+        if (!Wardrobe_ValidId(rawStem))
             continue;
+        char stem[WARDROBE_ID_MAX_LEN];
+        CopyStrBounded(stem, sizeof(stem), rawStem);
         if (Wardrobe_GetCatalogItem(stem) != NULL)
             continue;
 
         WardrobeCatalogItem item = {0};
-        if (strlen(path) >= sizeof(item.modelPath)) continue;
-        strncpy(item.id, stem, sizeof(item.id) - 1);
+        const char *cleanPath = Wardrobe_SkipDotSlash(path);
+        if (strlen(cleanPath) >= sizeof(item.modelPath))
+            continue;
+
+        CopyStrBounded(item.id, sizeof(item.id), stem);
         Wardrobe_AutoDisplayName(stem, item.name, sizeof(item.name));
         snprintf(item.description, sizeof(item.description),
                  "Trang bị tự động nhận diện từ %s/%s. Chỉ số sẽ được cân bằng khi có bản thiết kế chính thức.",
@@ -517,20 +670,18 @@ int Wardrobe_ScanEquipmentFolders(const char *equipmentRoot)
         item.element = WARDROBE_ELEM_NONE;
         item.rarity = WARDROBE_RARITY_COMMON;
         item.unlockType = UNLOCK_TYPE_DEFAULT;
-        strncpy(item.unlockHint, "Tự động nhận diện", sizeof(item.unlockHint) - 1);
+        CopyStrBounded(item.unlockHint, sizeof(item.unlockHint), "Tự động nhận diện");
         item.stats.speedMultiplier = 1.0f;
         item.isSkinned = Wardrobe_FolderIsSkinned(slot);
         if (!item.isSkinned)
-        {
-            strncpy(item.boneSocket, Wardrobe_DefaultSocket(slot), sizeof(item.boneSocket) - 1);
-        }
-        strncpy(item.modelPath, path, sizeof(item.modelPath) - 1);
+            CopyStrBounded(item.boneSocket, sizeof(item.boneSocket), Wardrobe_DefaultSocket(slot));
+        CopyPathNormalized(item.modelPath, sizeof(item.modelPath), cleanPath);
         item.uiColor = Wardrobe_AutoColor(item.id);
 
         if (Wardrobe_RegisterItem(&item))
         {
             added++;
-            TraceLog(LOG_INFO, "WARDROBE: Auto-discovered '%s' -> slot %d (%s)", item.id, (int)slot, path);
+            TraceLog(LOG_INFO, "WARDROBE: Auto-discovered '%s' -> slot %d (%s)", item.id, (int)slot, item.modelPath);
         }
     }
 
@@ -545,404 +696,656 @@ void Wardrobe_ShutdownCatalog(void)
     s_catalogCount = 0;
     memset(s_catalog, 0, sizeof(s_catalog));
     memset(s_idIndex, 0, sizeof(s_idIndex));
+    memset(s_pathIndex, 0, sizeof(s_pathIndex));
     s_catalogInitialized = false;
     TraceLog(LOG_INFO, "WARDROBE: Catalog shutdown.");
 }
 
 static ModularSlot ParseSlotName(const char *name)
 {
-    if (!name)
+    if (!name || !*name)
         return (ModularSlot)-1;
-    if (strcmp(name, "base_body") == 0)
-        return MODULAR_SLOT_BASE_BODY;
-    if (strcmp(name, "hair") == 0)
-        return MODULAR_SLOT_HAIR;
-    if (strcmp(name, "eyebrows") == 0)
-        return MODULAR_SLOT_EYEBROWS;
-    if (strcmp(name, "beard") == 0)
-        return MODULAR_SLOT_BEARD;
-    if (strcmp(name, "headgear") == 0)
-        return MODULAR_SLOT_HEADGEAR;
-    if (strcmp(name, "mask") == 0)
-        return MODULAR_SLOT_MASK;
-    if (strcmp(name, "torso") == 0)
-        return MODULAR_SLOT_TORSO;
-    if (strcmp(name, "legs") == 0)
-        return MODULAR_SLOT_LEGS;
-    if (strcmp(name, "boots") == 0)
-        return MODULAR_SLOT_BOOTS;
-    if (strcmp(name, "bracers") == 0)
-        return MODULAR_SLOT_BRACERS;
-    if (strcmp(name, "waist") == 0)
-        return MODULAR_SLOT_WAIST;
-    if (strcmp(name, "back") == 0)
-        return MODULAR_SLOT_BACK;
-    if (strcmp(name, "weapon_r") == 0)
-        return MODULAR_SLOT_WEAPON_R;
-    if (strcmp(name, "weapon_l") == 0)
-        return MODULAR_SLOT_WEAPON_L;
-    if (strcmp(name, "full_outfit") == 0)
-        return MODULAR_SLOT_FULL_OUTFIT;
+    if (StrEqIgnoreCase(name, "base_body"))   return MODULAR_SLOT_BASE_BODY;
+    if (StrEqIgnoreCase(name, "hair"))        return MODULAR_SLOT_HAIR;
+    if (StrEqIgnoreCase(name, "eyebrows"))    return MODULAR_SLOT_EYEBROWS;
+    if (StrEqIgnoreCase(name, "beard"))       return MODULAR_SLOT_BEARD;
+    if (StrEqIgnoreCase(name, "headgear"))    return MODULAR_SLOT_HEADGEAR;
+    if (StrEqIgnoreCase(name, "mask"))        return MODULAR_SLOT_MASK;
+    if (StrEqIgnoreCase(name, "torso"))       return MODULAR_SLOT_TORSO;
+    if (StrEqIgnoreCase(name, "legs"))        return MODULAR_SLOT_LEGS;
+    if (StrEqIgnoreCase(name, "boots"))       return MODULAR_SLOT_BOOTS;
+    if (StrEqIgnoreCase(name, "bracers"))     return MODULAR_SLOT_BRACERS;
+    if (StrEqIgnoreCase(name, "waist"))       return MODULAR_SLOT_WAIST;
+    if (StrEqIgnoreCase(name, "back"))        return MODULAR_SLOT_BACK;
+    if (StrEqIgnoreCase(name, "weapon_r"))    return MODULAR_SLOT_WEAPON_R;
+    if (StrEqIgnoreCase(name, "weapon_l"))    return MODULAR_SLOT_WEAPON_L;
+    if (StrEqIgnoreCase(name, "full_outfit")) return MODULAR_SLOT_FULL_OUTFIT;
     return (ModularSlot)-1;
 }
 
 static WardrobeElement ParseElementName(const char *name)
 {
-    if (!name)
-        return WARDROBE_ELEM_NONE;
-    if (strcmp(name, "metal") == 0 || strcmp(name, "kim") == 0)
-        return WARDROBE_ELEM_METAL;
-    if (strcmp(name, "wood") == 0 || strcmp(name, "moc") == 0)
-        return WARDROBE_ELEM_WOOD;
-    if (strcmp(name, "water") == 0 || strcmp(name, "thuy") == 0)
-        return WARDROBE_ELEM_WATER;
-    if (strcmp(name, "fire") == 0 || strcmp(name, "hoa") == 0)
-        return WARDROBE_ELEM_FIRE;
-    if (strcmp(name, "earth") == 0 || strcmp(name, "tho") == 0)
-        return WARDROBE_ELEM_EARTH;
-    if (strcmp(name, "taiji") == 0 || strcmp(name, "thai_cuc") == 0)
-        return WARDROBE_ELEM_TAIJI;
+    if (!name) return WARDROBE_ELEM_NONE;
+    if (StrEqIgnoreCase(name, "metal") || StrEqIgnoreCase(name, "kim"))      return WARDROBE_ELEM_METAL;
+    if (StrEqIgnoreCase(name, "wood")  || StrEqIgnoreCase(name, "moc"))      return WARDROBE_ELEM_WOOD;
+    if (StrEqIgnoreCase(name, "water") || StrEqIgnoreCase(name, "thuy"))     return WARDROBE_ELEM_WATER;
+    if (StrEqIgnoreCase(name, "fire")  || StrEqIgnoreCase(name, "hoa"))      return WARDROBE_ELEM_FIRE;
+    if (StrEqIgnoreCase(name, "earth") || StrEqIgnoreCase(name, "tho"))      return WARDROBE_ELEM_EARTH;
+    if (StrEqIgnoreCase(name, "taiji") || StrEqIgnoreCase(name, "thai_cuc")) return WARDROBE_ELEM_TAIJI;
     return WARDROBE_ELEM_NONE;
 }
 
 static WardrobeRarity ParseRarityName(const char *name)
 {
-    if (!name)
-        return WARDROBE_RARITY_COMMON;
-    if (strcmp(name, "uncommon") == 0)
-        return WARDROBE_RARITY_UNCOMMON;
-    if (strcmp(name, "rare") == 0)
-        return WARDROBE_RARITY_RARE;
-    if (strcmp(name, "epic") == 0)
-        return WARDROBE_RARITY_EPIC;
-    if (strcmp(name, "legendary") == 0)
-        return WARDROBE_RARITY_LEGENDARY;
+    if (!name) return WARDROBE_RARITY_COMMON;
+    if (StrEqIgnoreCase(name, "uncommon"))  return WARDROBE_RARITY_UNCOMMON;
+    if (StrEqIgnoreCase(name, "rare"))      return WARDROBE_RARITY_RARE;
+    if (StrEqIgnoreCase(name, "epic"))      return WARDROBE_RARITY_EPIC;
+    if (StrEqIgnoreCase(name, "legendary")) return WARDROBE_RARITY_LEGENDARY;
     return WARDROBE_RARITY_COMMON;
 }
 
 static WardrobeUnlockType ParseUnlockType(const char *name)
 {
-    if (!name)
-        return UNLOCK_TYPE_DEFAULT;
-    if (strcmp(name, "exploration") == 0)
-        return UNLOCK_TYPE_EXPLORATION;
-    if (strcmp(name, "boss_drop") == 0)
-        return UNLOCK_TYPE_BOSS_DROP;
-    if (strcmp(name, "crafting") == 0)
-        return UNLOCK_TYPE_CRAFTING;
-    if (strcmp(name, "achievement") == 0)
-        return UNLOCK_TYPE_ACHIEVEMENT;
+    if (!name) return UNLOCK_TYPE_DEFAULT;
+    if (StrEqIgnoreCase(name, "exploration")) return UNLOCK_TYPE_EXPLORATION;
+    if (StrEqIgnoreCase(name, "boss_drop"))   return UNLOCK_TYPE_BOSS_DROP;
+    if (StrEqIgnoreCase(name, "crafting"))    return UNLOCK_TYPE_CRAFTING;
+    if (StrEqIgnoreCase(name, "achievement")) return UNLOCK_TYPE_ACHIEVEMENT;
     return UNLOCK_TYPE_DEFAULT;
 }
 
-// Small bounded JSON reader. Values are spans into the original file; no mutation,
-// fixed-size object copies or substring searches through unrelated fields.
+// -----------------------------------------------------------------------------
+// Bounded Single-Pass JSON Reader (Zero-copy spans, O(N) object/array iteration)
+// -----------------------------------------------------------------------------
+
 typedef struct { const char *begin, *end; } WardJson;
-static const char *JsonWs(const char *p) { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p; return p; }
-static int JsonHex(char c) { if (c >= '0' && c <= '9') return c-'0'; if (c >= 'a' && c <= 'f') return c-'a'+10; if (c >= 'A' && c <= 'F') return c-'A'+10; return -1; }
+
+static inline const char *JsonWs(const char *p)
+{
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    return p;
+}
+
+static inline int JsonHex(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static bool JsonCodeUnit(const char **p, unsigned *u)
 {
     *u = 0;
-    for (int i=0; i<4; ++i) { int h=JsonHex(**p); if (h<0) return false; *u=(*u<<4)|(unsigned)h; ++*p; }
+    for (int i = 0; i < 4; ++i)
+    {
+        int h = JsonHex(**p);
+        if (h < 0) return false;
+        *u = (*u << 4) | (unsigned)h;
+        ++*p;
+    }
     return true;
 }
+
 static const char *JsonString(const char *p, char *out, size_t cap)
 {
-    if (*p++ != '"') return NULL;
-    size_t n=0; bool fits=true;
-    while (*p && *p != '"') {
-        unsigned char bytes[4]; size_t count=1; unsigned c=(unsigned char)*p++;
-        if (c<32) return NULL;
-        if (c=='\\') {
-            c=(unsigned char)*p; if (!c) return NULL; ++p;
-            switch(c) {
+    if (!p || *p++ != '"') return NULL;
+    size_t n = 0;
+    bool fits = true;
+    while (*p && *p != '"')
+    {
+        unsigned char bytes[4];
+        size_t count = 1;
+        unsigned c = (unsigned char)*p++;
+        if (c < 32u) return NULL;
+        if (c == '\\')
+        {
+            c = (unsigned char)*p;
+            if (!c) return NULL;
+            ++p;
+            switch (c)
+            {
             case '"': case '\\': case '/': break;
-            case 'b': c=8; break; case 'f': c=12; break; case 'n': c=10; break; case 'r': c=13; break; case 't': c=9; break;
-            case 'u': {
-                if (!JsonCodeUnit(&p,&c)) return NULL;
-                if (c>=0xd800 && c<=0xdbff) {
-                    if (*p!='\\' || p[1]!='u') return NULL;
-                    p+=2; unsigned low; if (!JsonCodeUnit(&p,&low) || low<0xdc00 || low>0xdfff) return NULL;
-                    c=0x10000+((c-0xd800)<<10)+(low-0xdc00);
-                } else if (c>=0xdc00 && c<=0xdfff) return NULL;
-                if (c==0 && out) fits=false; // C strings cannot represent embedded NUL.
-                if(c>=0x10000) { bytes[0]=0xf0|(c>>18); bytes[1]=0x80|((c>>12)&63); bytes[2]=0x80|((c>>6)&63); bytes[3]=0x80|(c&63); count=4; }
-                else if(c>=0x800) { bytes[0]=0xe0|(c>>12); bytes[1]=0x80|((c>>6)&63); bytes[2]=0x80|(c&63); count=3; }
-                else if(c>=0x80) { bytes[0]=0xc0|(c>>6); bytes[1]=0x80|(c&63); count=2; }
+            case 'b': c = 8; break;
+            case 'f': c = 12; break;
+            case 'n': c = 10; break;
+            case 'r': c = 13; break;
+            case 't': c = 9; break;
+            case 'u':
+            {
+                if (!JsonCodeUnit(&p, &c)) return NULL;
+                if (c >= 0xd800u && c <= 0xdbffu)
+                {
+                    if (*p != '\\' || p[1] != 'u') return NULL;
+                    p += 2;
+                    unsigned low;
+                    if (!JsonCodeUnit(&p, &low) || low < 0xdc00u || low > 0xdfffu) return NULL;
+                    c = 0x10000u + ((c - 0xd800u) << 10) + (low - 0xdc00u);
+                }
+                else if (c >= 0xdc00u && c <= 0xdfffu)
+                {
+                    return NULL;
+                }
+                if (c == 0u && out) fits = false; // C strings cannot represent embedded NUL.
+                if (c >= 0x10000u)
+                {
+                    bytes[0] = (unsigned char)(0xf0u | (c >> 18));
+                    bytes[1] = (unsigned char)(0x80u | ((c >> 12) & 63u));
+                    bytes[2] = (unsigned char)(0x80u | ((c >> 6) & 63u));
+                    bytes[3] = (unsigned char)(0x80u | (c & 63u));
+                    count = 4;
+                }
+                else if (c >= 0x800u)
+                {
+                    bytes[0] = (unsigned char)(0xe0u | (c >> 12));
+                    bytes[1] = (unsigned char)(0x80u | ((c >> 6) & 63u));
+                    bytes[2] = (unsigned char)(0x80u | (c & 63u));
+                    count = 3;
+                }
+                else if (c >= 0x80u)
+                {
+                    bytes[0] = (unsigned char)(0xc0u | (c >> 6));
+                    bytes[1] = (unsigned char)(0x80u | (c & 63u));
+                    count = 2;
+                }
                 break;
             }
             default: return NULL;
             }
         }
-        if(count==1) bytes[0]=(unsigned char)c;
-        if(out && fits) { if(n>=cap || count>=cap-n) fits=false; else { memcpy(out+n,bytes,count); n+=count; } }
-    }
-    if(*p!='"') return NULL;
-    if(out) { if(!fits || n>=cap) return NULL; out[n]='\0'; }
-    return p+1;
-}
-static bool JsonDigit(char c) { return c>='0' && c<='9'; }
-static const char *JsonNumber(const char *p)
-{
-    if(*p=='-') ++p;
-    if(*p=='0') ++p;
-    else { if(*p<'1'||*p>'9') return NULL; do { ++p; } while(JsonDigit(*p)); }
-    if(*p=='.') { ++p; if(!JsonDigit(*p)) return NULL; do { ++p; } while(JsonDigit(*p)); }
-    if(*p=='e'||*p=='E') { ++p; if(*p=='+'||*p=='-') ++p; if(!JsonDigit(*p)) return NULL; do { ++p; } while(JsonDigit(*p)); }
-    return p;
-}
-static const char *JsonSkip(const char *p, unsigned depth)
-{
-    if(depth>64) return NULL;
-    p=JsonWs(p);
-    if(*p=='"') return JsonString(p,NULL,0);
-    if(*p=='{' || *p=='[') {
-        bool object=*p=='{'; char close=object?'}':']'; p=JsonWs(p+1);
-        if(*p==close) return p+1;
-        for(;;) {
-            if(object) { p=JsonString(p,NULL,0); if(!p) return NULL; p=JsonWs(p); if(*p!=':') return NULL; ++p; }
-            p=JsonSkip(p,depth+1); if(!p) return NULL; p=JsonWs(p);
-            if(*p==close) return p+1;
-            if(*p!=',') return NULL;
-            p=JsonWs(p+1);
+        if (count == 1) bytes[0] = (unsigned char)c;
+        if (out && fits)
+        {
+            if (n >= cap || count >= cap - n) fits = false;
+            else { memcpy(out + n, bytes, count); n += count; }
         }
     }
-    if(strncmp(p,"true",4)==0 || strncmp(p,"null",4)==0) return p+4;
-    if(strncmp(p,"false",5)==0) return p+5;
+    if (*p != '"') return NULL;
+    if (out)
+    {
+        if (!fits || n >= cap) return NULL;
+        out[n] = '\0';
+    }
+    return p + 1;
+}
+
+static inline bool JsonDigit(char c) { return c >= '0' && c <= '9'; }
+
+static const char *JsonNumber(const char *p)
+{
+    if (*p == '-') ++p;
+    if (*p == '0') ++p;
+    else
+    {
+        if (*p < '1' || *p > '9') return NULL;
+        do { ++p; } while (JsonDigit(*p));
+    }
+    if (*p == '.')
+    {
+        ++p;
+        if (!JsonDigit(*p)) return NULL;
+        do { ++p; } while (JsonDigit(*p));
+    }
+    if (*p == 'e' || *p == 'E')
+    {
+        ++p;
+        if (*p == '+' || *p == '-') ++p;
+        if (!JsonDigit(*p)) return NULL;
+        do { ++p; } while (JsonDigit(*p));
+    }
+    return p;
+}
+
+static const char *JsonSkip(const char *p, unsigned depth)
+{
+    if (!p || depth > 64u) return NULL;
+    p = JsonWs(p);
+    if (*p == '"') return JsonString(p, NULL, 0);
+    if (*p == '{' || *p == '[')
+    {
+        bool object = (*p == '{');
+        char close = object ? '}' : ']';
+        p = JsonWs(p + 1);
+        if (*p == close) return p + 1;
+        for (;;)
+        {
+            if (object)
+            {
+                p = JsonString(p, NULL, 0);
+                if (!p) return NULL;
+                p = JsonWs(p);
+                if (*p != ':') return NULL;
+                ++p;
+            }
+            p = JsonSkip(p, depth + 1u);
+            if (!p) return NULL;
+            p = JsonWs(p);
+            if (*p == close) return p + 1;
+            if (*p != ',') return NULL;
+            p = JsonWs(p + 1);
+        }
+    }
+    if (strncmp(p, "true", 4) == 0 || strncmp(p, "null", 4) == 0) return p + 4;
+    if (strncmp(p, "false", 5) == 0) return p + 5;
     return JsonNumber(p);
 }
+
 static bool JsonRoot(const char *text, WardJson *v)
 {
-    if(!text) return false;
+    if (!text) return false;
     // Optional UTF-8 BOM.
-    if(strncmp(text,"\xef\xbb\xbf",3)==0) text+=3;
-    v->begin=JsonWs(text); v->end=JsonSkip(v->begin,0);
-    return v->end && *JsonWs(v->end)=='\0';
+    if ((unsigned char)text[0] == 0xEFu && (unsigned char)text[1] == 0xBBu && (unsigned char)text[2] == 0xBFu)
+        text += 3;
+    v->begin = JsonWs(text);
+    v->end = JsonSkip(v->begin, 0);
+    return v->end != NULL && *JsonWs(v->end) == '\0';
 }
+
+// Single-pass member iterator for JSON objects (O(1) per field).
+static bool JsonNextMember(WardJson obj, const char **cursor, char *keyOut, size_t keyCap, WardJson *valOut)
+{
+    if (!obj.begin || *obj.begin != '{') return false;
+    const char *p = JsonWs(*cursor ? *cursor : obj.begin + 1);
+    if (p >= obj.end || *p == '}') return false;
+
+    const char *afterKey = JsonString(p, keyOut, keyCap);
+    if (!afterKey)
+    {
+        // Key longer than keyCap: skip cleanly and expose empty key.
+        afterKey = JsonString(p, NULL, 0);
+        if (!afterKey) return false;
+        if (keyOut && keyCap > 0) keyOut[0] = '\0';
+    }
+    p = JsonWs(afterKey);
+    if (p >= obj.end || *p != ':') return false;
+    p = JsonWs(p + 1);
+    const char *valEnd = JsonSkip(p, 0);
+    if (!valEnd || valEnd > obj.end) return false;
+
+    valOut->begin = p;
+    valOut->end = valEnd;
+    p = JsonWs(valEnd);
+    *cursor = (*p == ',') ? (p + 1) : p;
+    return true;
+}
+
+static bool JsonNext(WardJson array, const char **cursor, WardJson *v)
+{
+    if (!array.begin || *array.begin != '[') return false;
+    const char *p = JsonWs(*cursor ? *cursor : array.begin + 1);
+    if (p >= array.end || *p == ']') return false;
+    const char *end = JsonSkip(p, 0);
+    if (!end || end > array.end) return false;
+    v->begin = p;
+    v->end = end;
+    p = JsonWs(end);
+    *cursor = (*p == ',') ? (p + 1) : p;
+    return true;
+}
+
 static WardJson JsonField(WardJson obj, const char *key)
 {
-    if(!obj.begin || *obj.begin!='{') return (WardJson){0};
-    const char *p=JsonWs(obj.begin+1);
-    while(p<obj.end && *p!='}') {
-        char name[64]; const char *after=JsonString(p,NULL,0);
-        if(!after) break;
-        bool match=JsonString(p,name,sizeof(name)) && strcmp(name,key)==0;
-        p=JsonWs(JsonWs(after)+1); const char *end=JsonSkip(p,0); if(!end) break;
-        if(match) return (WardJson){p,end};
-        p=JsonWs(end); if(*p!=',') break; p=JsonWs(p+1);
+    const char *cursor = NULL;
+    char k[64];
+    WardJson v;
+    while (JsonNextMember(obj, &cursor, k, sizeof(k), &v))
+    {
+        if (k[0] && strcmp(k, key) == 0)
+            return v;
     }
     return (WardJson){0};
 }
+
 static bool JsonReadString(WardJson v, char *out, size_t cap)
 {
-    if(!v.begin || *v.begin!='"' || !cap) return false;
-    // Validate size first without altering caller's value on failure.
+    if (!v.begin || *v.begin != '"' || !cap) return false;
     char local[512];
-    char *tmp=cap<=sizeof(local)?local:malloc(cap); if(!tmp) return false;
-    bool ok=JsonString(v.begin,tmp,cap)==v.end;
-    if(ok) memcpy(out,tmp,strlen(tmp)+1);
-    if(tmp!=local) free(tmp);
+    char *tmp = (cap <= sizeof(local)) ? local : (char *)malloc(cap);
+    if (!tmp) return false;
+    bool ok = (JsonString(v.begin, tmp, cap) == v.end);
+    if (ok) memcpy(out, tmp, strlen(tmp) + 1);
+    if (tmp != local) free(tmp);
     return ok;
 }
-static bool ParseJsonStringVal(WardJson obj,const char *key,char *out,size_t cap) { return JsonReadString(JsonField(obj,key),out,cap); }
-static bool ParseJsonBoolVal(WardJson obj,const char *key,bool fallback)
+
+static bool JsonFloat(WardJson v, float *out)
 {
-    WardJson v=JsonField(obj,key); if(!v.begin) return fallback;
-    if(*v.begin=='t') return true;
-    if(*v.begin=='f') return false;
-    return fallback;
+    if (!v.begin || (*v.begin != '-' && !JsonDigit(*v.begin))) return false;
+    char *end;
+    float n = strtof(v.begin, &end);
+    if (end != v.end || !isfinite(n)) return false;
+    *out = n;
+    return true;
 }
-static bool JsonFloat(WardJson v,float *out)
+
+static int JsonFloatArray(WardJson arr, float *values, int max)
 {
-    if(!v.begin || (*v.begin!='-' && !JsonDigit(*v.begin))) return false;
-    char *end; float n=strtof(v.begin,&end);
-    if(end!=v.end || !isfinite(n)) return false;
-    *out=n; return true;
-}
-static float ParseJsonFloatVal(WardJson obj,const char *key,float fallback)
-{ float n; return JsonFloat(JsonField(obj,key),&n)?n:fallback; }
-static bool JsonNext(WardJson array,const char **cursor,WardJson *v)
-{
-    if(!array.begin || *array.begin!='[') return false;
-    const char *p=JsonWs(*cursor ? *cursor : array.begin+1);
-    if(*p==']') return false;
-    const char *end=JsonSkip(p,0); if(!end || end>array.end) return false;
-    *v=(WardJson){p,end}; p=JsonWs(end); *cursor=(*p==',')?p+1:p; return true;
-}
-static int JsonFloatArray(WardJson arr,float *values,int max)
-{
-    const char *p=NULL; WardJson v; int count=0;
-    while(JsonNext(arr,&p,&v)) { if(count>=max || !JsonFloat(v,&values[count])) return -1; ++count; }
+    const char *p = NULL;
+    WardJson v;
+    int count = 0;
+    while (JsonNext(arr, &p, &v))
+    {
+        if (count >= max || !JsonFloat(v, &values[count])) return -1;
+        ++count;
+    }
     return count;
 }
-static Vector3 ParseJsonVec3Val(WardJson obj,const char *key,Vector3 fallback)
-{ float v[3]; return JsonFloatArray(JsonField(obj,key),v,3)==3?(Vector3){v[0],v[1],v[2]}:fallback; }
-static Color ParseJsonColorVal(WardJson obj,const char *key,Color fallback)
+
+static bool JsonVec3(WardJson v, Vector3 *out)
 {
-    float v[4]={255,255,255,255}; int n=JsonFloatArray(JsonField(obj,key),v,4);
-    if(n!=3 && n!=4) return fallback;
-    for(int i=0;i<4;++i) v[i]=fminf(255.0f,fmaxf(0.0f,v[i]));
-    return (Color){(unsigned char)v[0],(unsigned char)v[1],(unsigned char)v[2],(unsigned char)v[3]};
+    float arr[3];
+    if (JsonFloatArray(v, arr, 3) != 3) return false;
+    *out = (Vector3){arr[0], arr[1], arr[2]};
+    return true;
+}
+
+static bool JsonColor(WardJson v, Color *out)
+{
+    float arr[4] = {255.0f, 255.0f, 255.0f, 255.0f};
+    int n = JsonFloatArray(v, arr, 4);
+    if (n != 3 && n != 4) return false;
+    for (int i = 0; i < 4; ++i)
+        arr[i] = fminf(255.0f, fmaxf(0.0f, arr[i]));
+    *out = (Color){(unsigned char)arr[0], (unsigned char)arr[1], (unsigned char)arr[2], (unsigned char)arr[3]};
+    return true;
+}
+
+static bool JsonBool(WardJson v, bool fallback)
+{
+    if (!v.begin) return fallback;
+    if (*v.begin == 't') return true;
+    if (*v.begin == 'f') return false;
+    return fallback;
 }
 
 static bool Wardrobe_LoadItemObject(WardJson obj)
 {
-        char idBuf[WARDROBE_ID_MAX_LEN] = {0};
-        if (!ParseJsonStringVal(obj, "id", idBuf, sizeof(idBuf)) || !Wardrobe_ValidId(idBuf)) return false;
+    char idBuf[WARDROBE_ID_MAX_LEN] = {0};
+    WardJson idField = JsonField(obj, "id");
+    if (!JsonReadString(idField, idBuf, sizeof(idBuf)) || !Wardrobe_ValidId(idBuf))
+        return false;
 
-        WardrobeCatalogItem item = {0};
-        const WardrobeCatalogItem *existing = (idBuf[0] != '\0') ? Wardrobe_GetCatalogItem(idBuf) : NULL;
-        if (existing)
+    WardrobeCatalogItem item = {0};
+    const WardrobeCatalogItem *existing = Wardrobe_GetCatalogItem(idBuf);
+    if (existing)
+    {
+        item = *existing;
+    }
+    else
+    {
+        item.slot = (ModularSlot)-1;
+        item.itemType = ITEM_TYPE_MODULAR;
+        item.stats.speedMultiplier = 1.0f;
+        item.uiColor = WHITE;
+    }
+    CopyStrBounded(item.id, sizeof(item.id), idBuf);
+
+    bool hasSlot = (existing != NULL);
+    bool hasIsSkinned = false;
+    bool hasBoneSocket = false;
+    bool hasOccupiedSlots = false;
+
+    const char *cursor = NULL;
+    char key[64];
+    WardJson val;
+    while (JsonNextMember(obj, &cursor, key, sizeof(key), &val))
+    {
+        if (strcmp(key, "name") == 0)
+            JsonReadString(val, item.name, sizeof(item.name));
+        else if (strcmp(key, "description") == 0)
+            JsonReadString(val, item.description, sizeof(item.description));
+        else if (strcmp(key, "source") == 0)
+            JsonReadString(val, item.source, sizeof(item.source));
+        else if (strcmp(key, "item_type") == 0)
         {
-            item = *existing;
+            char typeBuf[32];
+            if (JsonReadString(val, typeBuf, sizeof(typeBuf)))
+            {
+                if (StrEqIgnoreCase(typeBuf, "full_outfit"))
+                {
+                    item.itemType = ITEM_TYPE_FULL_OUTFIT;
+                    if (!hasOccupiedSlots) item.occupiedSlots = MODULAR_OCCUPIED_OUTFIT;
+                }
+                else
+                {
+                    item.itemType = ITEM_TYPE_MODULAR;
+                    if (!hasOccupiedSlots) item.occupiedSlots = 0;
+                }
+            }
         }
+        else if (strcmp(key, "unlock_type") == 0)
+        {
+            char unlockBuf[32];
+            if (JsonReadString(val, unlockBuf, sizeof(unlockBuf)))
+                item.unlockType = ParseUnlockType(unlockBuf);
+        }
+        else if (strcmp(key, "unlock_hint") == 0)
+            JsonReadString(val, item.unlockHint, sizeof(item.unlockHint));
+        else if (strcmp(key, "slot") == 0)
+        {
+            char slotBuf[32];
+            if (!JsonReadString(val, slotBuf, sizeof(slotBuf))) return false;
+            ModularSlot parsed = ParseSlotName(slotBuf);
+            if (!Wardrobe_ValidSlot(parsed)) return false;
+            item.slot = parsed;
+            hasSlot = true;
+            if (parsed == MODULAR_SLOT_FULL_OUTFIT)
+            {
+                item.itemType = ITEM_TYPE_FULL_OUTFIT;
+                if (!hasOccupiedSlots) item.occupiedSlots = MODULAR_OCCUPIED_OUTFIT;
+            }
+        }
+        else if (strcmp(key, "occupied_slots") == 0)
+        {
+            if (val.begin && *val.begin == '[')
+            {
+                uint32_t mask = 0;
+                const char *ap = NULL;
+                WardJson sv;
+                while (JsonNext(val, &ap, &sv))
+                {
+                    char sb[32];
+                    if (JsonReadString(sv, sb, sizeof(sb)))
+                    {
+                        ModularSlot ms = ParseSlotName(sb);
+                        if (Wardrobe_ValidSlot(ms) && ms != MODULAR_SLOT_FULL_OUTFIT)
+                            mask |= (UINT32_C(1) << (int)ms);
+                    }
+                }
+                item.occupiedSlots = mask;
+                hasOccupiedSlots = true;
+            }
+        }
+        else if (strcmp(key, "element") == 0)
+        {
+            char elemBuf[32];
+            if (JsonReadString(val, elemBuf, sizeof(elemBuf)))
+                item.element = ParseElementName(elemBuf);
+        }
+        else if (strcmp(key, "rarity") == 0)
+        {
+            char rarBuf[32];
+            if (JsonReadString(val, rarBuf, sizeof(rarBuf)))
+                item.rarity = ParseRarityName(rarBuf);
+        }
+        else if (strcmp(key, "is_skinned") == 0)
+        {
+            item.isSkinned = JsonBool(val, item.isSkinned);
+            hasIsSkinned = true;
+        }
+        else if (strcmp(key, "hide_base_body") == 0)
+        {
+            item.hideBaseBody = JsonBool(val, item.hideBaseBody);
+        }
+        else if (strcmp(key, "bone_socket") == 0)
+        {
+            if (JsonReadString(val, item.boneSocket, sizeof(item.boneSocket)))
+                hasBoneSocket = true;
+        }
+        else if (strcmp(key, "socket_offset_pos") == 0)
+            JsonVec3(val, &item.socketOffsetPos);
+        else if (strcmp(key, "socket_offset_rot") == 0)
+            JsonVec3(val, &item.socketOffsetRot);
+        else if (strcmp(key, "model_path") == 0)
+        {
+            char pathBuf[sizeof(item.modelPath)];
+            if (!JsonReadString(val, pathBuf, sizeof(pathBuf))) return false;
+            CopyPathNormalized(item.modelPath, sizeof(item.modelPath), pathBuf);
+        }
+        else if (strcmp(key, "ui_color") == 0)
+            JsonColor(val, &item.uiColor);
+        else if (strcmp(key, "stats") == 0 && val.begin && *val.begin == '{')
+        {
+            const char *sc = NULL;
+            char sk[64];
+            WardJson sv;
+            while (JsonNextMember(val, &sc, sk, sizeof(sk), &sv))
+            {
+                float f;
+                if (strcmp(sk, "bonus_health") == 0 && JsonFloat(sv, &f))
+                    item.stats.bonusHealth = f;
+                else if (strcmp(sk, "bonus_mana") == 0 && JsonFloat(sv, &f))
+                    item.stats.bonusMana = f;
+                else if (strcmp(sk, "speed_multiplier") == 0 && JsonFloat(sv, &f))
+                    item.stats.speedMultiplier = f;
+                else if (strcmp(sk, "elemental_bonus") == 0 && JsonFloat(sv, &f))
+                    item.stats.elementalBonus = f;
+                else if (strcmp(sk, "elemental_resist") == 0 && JsonFloat(sv, &f))
+                    item.stats.elementalResist = f;
+                else if (strcmp(sk, "mana_regen_bonus") == 0 && JsonFloat(sv, &f))
+                    item.stats.manaRegenBonus = f;
+                else if (strcmp(sk, "special_perk") == 0)
+                    JsonReadString(sv, item.stats.specialPerk, sizeof(item.stats.specialPerk));
+            }
+        }
+    }
+
+    // Resolve slot/isSkinned/socket defaults after all fields are parsed (order-independent).
+    if (!hasSlot)
+    {
+        if (item.itemType == ITEM_TYPE_FULL_OUTFIT)
+            item.slot = MODULAR_SLOT_FULL_OUTFIT;
         else
-        {
-            item.itemType = ITEM_TYPE_MODULAR;
-            item.stats.speedMultiplier = 1.0f;
-            item.uiColor = WHITE;
-        }
-
-        if (idBuf[0] != '\0')
-        {
-            strncpy(item.id, idBuf, sizeof(item.id) - 1);
-            item.id[sizeof(item.id) - 1] = '\0';
-        }
-        ParseJsonStringVal(obj, "name", item.name, sizeof(item.name));
-        ParseJsonStringVal(obj, "description", item.description, sizeof(item.description));
-        ParseJsonStringVal(obj, "source", item.source, sizeof(item.source));
-
-        char typeBuf[32] = "";
-        if (ParseJsonStringVal(obj, "item_type", typeBuf, sizeof(typeBuf)))
-        {
-            if (strcmp(typeBuf, "full_outfit") == 0)
-            {
-                item.itemType = ITEM_TYPE_FULL_OUTFIT;
-                item.occupiedSlots = MODULAR_OCCUPIED_OUTFIT;
-            }
-            else
-            {
-                item.itemType = ITEM_TYPE_MODULAR;
-                item.occupiedSlots = 0;
-            }
-        }
-
-        char unlockBuf[32] = "";
-        if (ParseJsonStringVal(obj, "unlock_type", unlockBuf, sizeof(unlockBuf)))
-        {
-            item.unlockType = ParseUnlockType(unlockBuf);
-        }
-        ParseJsonStringVal(obj, "unlock_hint", item.unlockHint, sizeof(item.unlockHint));
-
-        char slotBuf[32] = "";
-        if (JsonField(obj, "slot").begin)
-        {
-            if (!ParseJsonStringVal(obj, "slot", slotBuf, sizeof(slotBuf))) return false;
-            item.slot = ParseSlotName(slotBuf);
-            if (!Wardrobe_ValidSlot(item.slot)) return false;
-            if (item.slot == MODULAR_SLOT_FULL_OUTFIT)
-            {
-                item.itemType = ITEM_TYPE_FULL_OUTFIT;
-                item.occupiedSlots = MODULAR_OCCUPIED_OUTFIT;
-            }
-        }
-
-        char elemBuf[32] = "";
-        if (ParseJsonStringVal(obj, "element", elemBuf, sizeof(elemBuf)))
-        {
-            item.element = ParseElementName(elemBuf);
-        }
-
-        char rarBuf[32] = "";
-        if (ParseJsonStringVal(obj, "rarity", rarBuf, sizeof(rarBuf)))
-        {
-            item.rarity = ParseRarityName(rarBuf);
-        }
-
-        item.isSkinned = ParseJsonBoolVal(obj, "is_skinned", existing ? existing->isSkinned : Wardrobe_FolderIsSkinned(item.slot));
-        item.hideBaseBody = ParseJsonBoolVal(obj, "hide_base_body", existing ? existing->hideBaseBody : false);
-
-        if (!existing && !item.isSkinned) snprintf(item.boneSocket, sizeof(item.boneSocket), "%s", Wardrobe_DefaultSocket(item.slot));
-        ParseJsonStringVal(obj, "bone_socket", item.boneSocket, sizeof(item.boneSocket));
-        item.socketOffsetPos = ParseJsonVec3Val(obj, "socket_offset_pos", item.socketOffsetPos);
-        item.socketOffsetRot = ParseJsonVec3Val(obj, "socket_offset_rot", item.socketOffsetRot);
-        if (JsonField(obj, "model_path").begin && !ParseJsonStringVal(obj, "model_path", item.modelPath, sizeof(item.modelPath))) return false;
-        item.uiColor = ParseJsonColorVal(obj, "ui_color", item.uiColor);
-
-        WardJson statsBlock = JsonField(obj, "stats");
-        if (statsBlock.begin && *statsBlock.begin == '{')
-        {
-            item.stats.bonusHealth = ParseJsonFloatVal(statsBlock, "bonus_health", item.stats.bonusHealth);
-            item.stats.bonusMana = ParseJsonFloatVal(statsBlock, "bonus_mana", item.stats.bonusMana);
-            item.stats.speedMultiplier = ParseJsonFloatVal(statsBlock, "speed_multiplier", item.stats.speedMultiplier);
-            item.stats.elementalBonus = ParseJsonFloatVal(statsBlock, "elemental_bonus", item.stats.elementalBonus);
-            item.stats.elementalResist = ParseJsonFloatVal(statsBlock, "elemental_resist", item.stats.elementalResist);
-            item.stats.manaRegenBonus = ParseJsonFloatVal(statsBlock, "mana_regen_bonus", item.stats.manaRegenBonus);
-            ParseJsonStringVal(statsBlock, "special_perk", item.stats.specialPerk, sizeof(item.stats.specialPerk));
-        }
+            return false;
+    }
+    if (!hasIsSkinned && !existing)
+        item.isSkinned = Wardrobe_FolderIsSkinned(item.slot);
+    if (!hasBoneSocket && !existing && !item.isSkinned)
+        CopyStrBounded(item.boneSocket, sizeof(item.boneSocket), Wardrobe_DefaultSocket(item.slot));
 
     return Wardrobe_RegisterItem(&item);
 }
 
-// Support the original array and object wrappers, but only direct item IDs.
+// Support array and object wrappers, but only direct item objects with an "id".
 static void Wardrobe_LoadItemTree(WardJson v, int *accepted, int *rejected)
 {
-    if (*v.begin == '{') {
-        if (JsonField(v,"id").begin) {
-            if (Wardrobe_LoadItemObject(v)) ++*accepted; else ++*rejected;
+    if (!v.begin) return;
+    if (*v.begin == '{')
+    {
+        if (JsonField(v, "id").begin)
+        {
+            if (Wardrobe_LoadItemObject(v)) ++*accepted;
+            else ++*rejected;
             return;
         }
-        const char *p=JsonWs(v.begin+1);
-        while (*p!='}') {
-            p=JsonWs(JsonString(p,NULL,0)); p=JsonWs(p+1);
-            const char *end=JsonSkip(p,0);
-            if (*p=='{' || *p=='[') Wardrobe_LoadItemTree((WardJson){p,end},accepted,rejected);
-            p=JsonWs(end); if (*p!=',') break; p=JsonWs(p+1);
+        const char *cursor = NULL;
+        char k[64];
+        WardJson child;
+        while (JsonNextMember(v, &cursor, k, sizeof(k), &child))
+        {
+            if (child.begin && (*child.begin == '{' || *child.begin == '['))
+                Wardrobe_LoadItemTree(child, accepted, rejected);
         }
-    } else if (*v.begin=='[') {
-        const char *p=NULL; WardJson child;
-        while(JsonNext(v,&p,&child)) Wardrobe_LoadItemTree(child,accepted,rejected);
+    }
+    else if (*v.begin == '[')
+    {
+        const char *p = NULL;
+        WardJson child;
+        while (JsonNext(v, &p, &child))
+            Wardrobe_LoadItemTree(child, accepted, rejected);
     }
 }
+
 bool Wardrobe_LoadCatalogFromFile(const char *jsonPath)
 {
     if (!jsonPath || !*jsonPath) return false;
-    char *text=LoadFileText(jsonPath); if(!text) return false;
-    WardJson root; int accepted=0,rejected=0;
-    bool ok=JsonRoot(text,&root) && (*root.begin=='{' || *root.begin=='[');
-    if(ok) Wardrobe_LoadItemTree(root,&accepted,&rejected);
+    char *text = LoadFileText(jsonPath);
+    if (!text) return false;
+    WardJson root;
+    int accepted = 0, rejected = 0;
+    bool ok = JsonRoot(text, &root) && (*root.begin == '{' || *root.begin == '[');
+    if (ok) Wardrobe_LoadItemTree(root, &accepted, &rejected);
     UnloadFileText(text);
-    if(!ok || rejected) TraceLog(LOG_WARNING,"WARDROBE: Invalid catalog or entries (%d rejected): %s",rejected,jsonPath);
-    return ok && rejected==0;
+    if (!ok || rejected)
+        TraceLog(LOG_WARNING, "WARDROBE: Invalid catalog or entries (%d rejected): %s", rejected, jsonPath);
+    return ok && rejected == 0;
 }
 
 bool Wardrobe_RegisterItem(const WardrobeCatalogItem *item)
 {
-    if (!item || !Wardrobe_ValidId(item->id) || !Wardrobe_ValidSlot(item->slot)) return false;
+    if (!item || !Wardrobe_ValidId(item->id) || !Wardrobe_ValidSlot(item->slot))
+        return false;
+
     WardrobeCatalogItem value = *item;
     // Ensure external callers cannot publish unterminated string fields.
-#define TERMINATE(field) value.field[sizeof(value.field)-1] = '\0'
-    TERMINATE(name); TERMINATE(description); TERMINATE(source); TERMINATE(unlockHint);
-    TERMINATE(boneSocket); TERMINATE(modelPath); TERMINATE(stats.specialPerk);
+#define TERMINATE(field) value.field[sizeof(value.field) - 1] = '\0'
+    TERMINATE(name);
+    TERMINATE(description);
+    TERMINATE(source);
+    TERMINATE(unlockHint);
+    TERMINATE(boneSocket);
+    TERMINATE(modelPath);
+    TERMINATE(stats.specialPerk);
 #undef TERMINATE
-    if (value.slot==MODULAR_SLOT_FULL_OUTFIT || value.itemType==ITEM_TYPE_FULL_OUTFIT) {
-        value.slot=MODULAR_SLOT_FULL_OUTFIT; value.itemType=ITEM_TYPE_FULL_OUTFIT;
+
+    if (value.modelPath[0])
+    {
+        char normPath[sizeof(value.modelPath)];
+        CopyPathNormalized(normPath, sizeof(normPath), value.modelPath);
+        CopyStrBounded(value.modelPath, sizeof(value.modelPath), normPath);
     }
+
+    if (value.slot == MODULAR_SLOT_FULL_OUTFIT || value.itemType == ITEM_TYPE_FULL_OUTFIT)
+    {
+        value.slot = MODULAR_SLOT_FULL_OUTFIT;
+        value.itemType = ITEM_TYPE_FULL_OUTFIT;
+    }
+
     if (!isfinite(value.stats.bonusHealth) || !isfinite(value.stats.bonusMana) ||
         !isfinite(value.stats.speedMultiplier) || !isfinite(value.stats.elementalBonus) ||
         !isfinite(value.stats.elementalResist) || !isfinite(value.stats.manaRegenBonus) ||
         !isfinite(value.socketOffsetPos.x) || !isfinite(value.socketOffsetPos.y) || !isfinite(value.socketOffsetPos.z) ||
-        !isfinite(value.socketOffsetRot.x) || !isfinite(value.socketOffsetRot.y) || !isfinite(value.socketOffsetRot.z)) return false;
-    size_t b=Wardrobe_IdBucket(value.id);
-    if (s_idIndex[b]) { s_catalog[s_idIndex[b]-1]=value; return true; }
-    if(s_catalogCount>=WARDROBE_MAX_CATALOG_ITEMS) return false;
-    s_catalog[s_catalogCount]=value; s_idIndex[b]=++s_catalogCount;
+        !isfinite(value.socketOffsetRot.x) || !isfinite(value.socketOffsetRot.y) || !isfinite(value.socketOffsetRot.z))
+        return false;
+
+    size_t b = Wardrobe_IdBucket(value.id);
+    if (s_idIndex[b])
+    {
+        int idx = s_idIndex[b] - 1;
+        bool pathChanged = !Wardrobe_PathEqual(s_catalog[idx].modelPath, value.modelPath);
+        s_catalog[idx] = value;
+        if (pathChanged)
+            Wardrobe_RebuildPathHash();
+        return true;
+    }
+
+    if (s_catalogCount >= WARDROBE_MAX_CATALOG_ITEMS)
+        return false;
+
+    int newIdx = s_catalogCount++;
+    s_catalog[newIdx] = value;
+    s_idIndex[b] = newIdx + 1;
+    Wardrobe_PathHashInsert(newIdx);
     return true;
 }
+
 const WardrobeCatalogItem *Wardrobe_GetCatalogItem(const char *id)
 {
-    if(!Wardrobe_ValidId(id)) return NULL;
-    int i=s_idIndex[Wardrobe_IdBucket(id)]; return i? &s_catalog[i-1]:NULL;
+    if (!Wardrobe_ValidId(id) || s_catalogCount <= 0)
+        return NULL;
+    int i = s_idIndex[Wardrobe_IdBucket(id)];
+    return i ? &s_catalog[i - 1] : NULL;
 }
 
 const WardrobeCatalogItem *Wardrobe_GetCatalogItemByIndex(int index)
@@ -966,7 +1369,7 @@ void PlayerWardrobe_Init(PlayerWardrobe *pw, const char *playerId)
     if (!pw)
         return;
     memset(pw, 0, sizeof(PlayerWardrobe));
-    strncpy(pw->playerId, playerId ? playerId : "Hero_1", sizeof(pw->playerId) - 1);
+    CopyStrBounded(pw->playerId, sizeof(pw->playerId), playerId ? playerId : "Hero_1");
 
     Wardrobe_InitCatalog();
 
@@ -987,10 +1390,7 @@ void PlayerWardrobe_Init(PlayerWardrobe *pw, const char *playerId)
     for (int i = 0; i < WARDROBE_MAX_PRESETS; i++)
     {
         snprintf(pw->presets[i].name, sizeof(pw->presets[i].name), "Diện Mạo %d", i + 1);
-        for (int s = 0; s < MODULAR_SLOT_COUNT; s++)
-        {
-            strncpy(pw->presets[i].equippedIds[s], pw->equippedIds[s], WARDROBE_ID_MAX_LEN - 1);
-        }
+        memcpy(pw->presets[i].equippedIds, pw->equippedIds, sizeof(pw->equippedIds));
     }
     pw->activePresetIndex = 0;
 }
@@ -999,10 +1399,12 @@ bool PlayerWardrobe_HasItem(const PlayerWardrobe *pw, const char *itemId)
 {
     if (!pw || !Wardrobe_ValidId(itemId))
         return false;
-    char c0 = itemId[0];
-    for (int i = 0; i < Wardrobe_CollectionCount(pw); i++)
+    const char c0 = itemId[0];
+    const int count = Wardrobe_CollectionCount(pw);
+    for (int i = 0; i < count; i++)
     {
-        if (pw->unlockedIds[i][0] == c0 && Wardrobe_ValidId(pw->unlockedIds[i]) && strcmp(pw->unlockedIds[i], itemId) == 0)
+        if (pw->unlockedIds[i][0] == c0 &&
+            strncmp(pw->unlockedIds[i], itemId, WARDROBE_ID_MAX_LEN) == 0)
             return true;
     }
     return false;
@@ -1017,7 +1419,7 @@ bool PlayerWardrobe_UnlockItem(PlayerWardrobe *pw, const char *itemId)
 
     if (pw->unlockedCount >= 0 && pw->unlockedCount < WARDROBE_MAX_COLLECTION)
     {
-        memmove(pw->unlockedIds[pw->unlockedCount++], itemId, strlen(itemId)+1);
+        CopyStrBounded(pw->unlockedIds[pw->unlockedCount++], WARDROBE_ID_MAX_LEN, itemId);
         const WardrobeCatalogItem *cat = Wardrobe_GetCatalogItem(itemId);
         TraceLog(LOG_INFO, "WARDROBE: Player '%s' discovered new item: '%s' (%s)",
                  pw->playerId, cat ? cat->name : itemId, itemId);
@@ -1039,21 +1441,20 @@ bool PlayerWardrobe_Equip(PlayerWardrobe *pw, const char *itemId)
 
     ModularSlot slot = Wardrobe_ItemSlot(cat);
     if (!Wardrobe_ValidSlot(slot)) return false;
-    // Preserve existing auto-unlock semantics, but never equip if the collection is full.
-    if (!PlayerWardrobe_HasItem(pw, itemId) && !PlayerWardrobe_UnlockItem(pw, itemId)) return false;
+    // Preserve auto-unlock semantics, but never equip if the collection is full.
+    if (!PlayerWardrobe_HasItem(pw, itemId) && !PlayerWardrobe_UnlockItem(pw, itemId))
+        return false;
 
     if (cat->itemType == ITEM_TYPE_FULL_OUTFIT || slot == MODULAR_SLOT_FULL_OUTFIT)
     {
-        memmove(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT], cat->id, strlen(cat->id)+1);
+        CopyStrBounded(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT], WARDROBE_ID_MAX_LEN, cat->id);
     }
     else
     {
         // Preserve outfit switching semantics: other covered equipment stays stored.
         if (slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_LEGS)
-        {
             pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT][0] = '\0';
-        }
-        memmove(pw->equippedIds[slot], cat->id, strlen(cat->id)+1);
+        CopyStrBounded(pw->equippedIds[slot], WARDROBE_ID_MAX_LEN, cat->id);
     }
 
     pw->activeStance = PlayerWardrobe_GetCombatStance(pw);
@@ -1083,9 +1484,9 @@ CombatStance PlayerWardrobe_GetCombatStance(const PlayerWardrobe *pw)
 {
     if (!pw)
         return COMBAT_STANCE_UNARMED;
-    const WardrobeCatalogItem *weapon=Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_WEAPON_R]);
-    const WardrobeCatalogItem *outfit=Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT]);
-    if (weapon && Wardrobe_ItemSlot(weapon)==MODULAR_SLOT_WEAPON_R &&
+    const WardrobeCatalogItem *weapon = Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_WEAPON_R]);
+    const WardrobeCatalogItem *outfit = Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT]);
+    if (weapon && Wardrobe_ItemSlot(weapon) == MODULAR_SLOT_WEAPON_R &&
         !(outfit && Wardrobe_IsOccupied(outfit->occupiedSlots, MODULAR_SLOT_WEAPON_R)))
     {
         return COMBAT_STANCE_SWORD;
@@ -1097,30 +1498,44 @@ bool PlayerWardrobe_ApplyToInstance(const PlayerWardrobe *pw, ModularInstance *i
 {
     if (!pw || !inst) return false;
     ModularSystem_Init();
-    const WardrobeCatalogItem *full=Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT]);
-    uint32_t occupied=full && Wardrobe_ItemSlot(full)==MODULAR_SLOT_FULL_OUTFIT ? full->occupiedSlots : 0;
-    bool hide=full && Wardrobe_ItemSlot(full)==MODULAR_SLOT_FULL_OUTFIT && full->hideBaseBody;
+
+    const WardrobeCatalogItem *full = Wardrobe_GetCatalogItem(pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT]);
+    uint32_t occupied = (full && Wardrobe_ItemSlot(full) == MODULAR_SLOT_FULL_OUTFIT) ? full->occupiedSlots : 0u;
+    bool hide = (full && Wardrobe_ItemSlot(full) == MODULAR_SLOT_FULL_OUTFIT && full->hideBaseBody);
+
     int indices[MODULAR_SLOT_COUNT];
-    // Resolve all registry indices first. Do not change instance state on registry failure.
-    for (int s=0; s<MODULAR_SLOT_COUNT; ++s) {
-        indices[s]=-1;
-        const char *id=pw->equippedIds[s];
+    // Resolve all registry indices first; do not mutate instance state on registry failure.
+    for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
+    {
+        indices[s] = -1;
+        const char *id = pw->equippedIds[s];
         if (!*id) continue;
-        const WardrobeCatalogItem *cat=Wardrobe_GetCatalogItem(id);
-        if (!cat || Wardrobe_ItemSlot(cat)!=(ModularSlot)s) {
-            TraceLog(LOG_WARNING,"WARDROBE: Invalid equipped item in slot %d",s);
+
+        const WardrobeCatalogItem *cat = Wardrobe_GetCatalogItem(id);
+        if (!cat || Wardrobe_ItemSlot(cat) != (ModularSlot)s)
+        {
+            TraceLog(LOG_WARNING, "WARDROBE: Invalid equipped item in slot %d", s);
             return false;
         }
-        if (cat->hideBaseBody && !Wardrobe_IsOccupied(occupied,s)) hide=true;
-        int reg=ModularSystem_FindItem(cat->id);
-        if (reg<0) reg=ModularSystem_RegisterItem(cat->id,cat->slot,cat->isSkinned,
-            cat->boneSocket[0]?cat->boneSocket:NULL,cat->socketOffsetPos,cat->socketOffsetRot,cat->modelPath);
-        if (reg<0) return false;
-        indices[s]=reg;
+        if (cat->hideBaseBody && !Wardrobe_IsOccupied(occupied, s))
+            hide = true;
+
+        int reg = ModularSystem_FindItem(cat->id);
+        if (reg < 0)
+        {
+            reg = ModularSystem_RegisterItem(cat->id, cat->slot, cat->isSkinned,
+                                             cat->boneSocket[0] ? cat->boneSocket : NULL,
+                                             cat->socketOffsetPos, cat->socketOffsetRot,
+                                             cat->modelPath);
+        }
+        if (reg < 0) return false;
+        indices[s] = reg;
     }
-    inst->occupiedSlotsMask=occupied; inst->hideBaseBody=hide;
-    for (int s=0; s<MODULAR_SLOT_COUNT; ++s)
-        ModularInstance_EquipIndex(inst,(ModularSlot)s,indices[s]);
+
+    inst->occupiedSlotsMask = occupied;
+    inst->hideBaseBody = hide;
+    for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
+        ModularInstance_EquipIndex(inst, (ModularSlot)s, indices[s]);
     return true;
 }
 
@@ -1131,10 +1546,16 @@ WardrobeItemStats PlayerWardrobe_GetTotalStats(const PlayerWardrobe *pw)
     if (!pw)
         return total;
 
-    int fullOutfitSlot = MODULAR_SLOT_FULL_OUTFIT;
-    const char *fullOutfitId = pw->equippedIds[fullOutfitSlot];
-    const WardrobeCatalogItem *fullCat = (fullOutfitId && fullOutfitId[0]) ? Wardrobe_GetCatalogItem(fullOutfitId) : NULL;
-    uint32_t occupied = fullCat && Wardrobe_ItemSlot(fullCat)==MODULAR_SLOT_FULL_OUTFIT ? fullCat->occupiedSlots : 0;
+    const char *fullOutfitId = pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT];
+    const WardrobeCatalogItem *fullCat = (fullOutfitId && fullOutfitId[0])
+        ? Wardrobe_GetCatalogItem(fullOutfitId)
+        : NULL;
+    uint32_t occupied = (fullCat && Wardrobe_ItemSlot(fullCat) == MODULAR_SLOT_FULL_OUTFIT)
+        ? fullCat->occupiedSlots
+        : 0u;
+
+    int bestPerkScore = -1;
+    const char *bestPerk = NULL;
 
     for (int s = 0; s < MODULAR_SLOT_COUNT; s++)
     {
@@ -1146,20 +1567,30 @@ WardrobeItemStats PlayerWardrobe_GetTotalStats(const PlayerWardrobe *pw)
             continue;
 
         const WardrobeCatalogItem *item = Wardrobe_GetCatalogItem(itemId);
-        if (!item || Wardrobe_ItemSlot(item)!=(ModularSlot)s)
+        if (!item || Wardrobe_ItemSlot(item) != (ModularSlot)s)
             continue;
 
         total.bonusHealth += item->stats.bonusHealth;
         total.bonusMana += item->stats.bonusMana;
-        total.speedMultiplier *= item->stats.speedMultiplier > 0.0f ? item->stats.speedMultiplier : 1.0f;
+        total.speedMultiplier *= (item->stats.speedMultiplier > 0.0f) ? item->stats.speedMultiplier : 1.0f;
         total.elementalBonus += item->stats.elementalBonus;
         total.elementalResist += item->stats.elementalResist;
         total.manaRegenBonus += item->stats.manaRegenBonus;
-        if (item->stats.specialPerk[0] && total.specialPerk[0] == '\0')
+
+        // Highlight the highest-rarity equipped gear perk (preferring equipment over base body on ties).
+        if (item->stats.specialPerk[0])
         {
-            strncpy(total.specialPerk, item->stats.specialPerk, sizeof(total.specialPerk) - 1);
+            int score = ((int)item->rarity * 2) + ((s != MODULAR_SLOT_BASE_BODY) ? 1 : 0);
+            if (score > bestPerkScore)
+            {
+                bestPerkScore = score;
+                bestPerk = item->stats.specialPerk;
+            }
         }
     }
+
+    if (bestPerk)
+        CopyStrBounded(total.specialPerk, sizeof(total.specialPerk), bestPerk);
     return total;
 }
 
@@ -1169,8 +1600,7 @@ bool PlayerWardrobe_SavePreset(PlayerWardrobe *pw, int presetIndex, const char *
         return false;
     if (presetName && presetName[0])
     {
-        size_t n=strlen(presetName); if(n>=sizeof(pw->presets[presetIndex].name)) n=sizeof(pw->presets[presetIndex].name)-1;
-        memmove(pw->presets[presetIndex].name,presetName,n); pw->presets[presetIndex].name[n]=0;
+        CopyStrBounded(pw->presets[presetIndex].name, sizeof(pw->presets[presetIndex].name), presetName);
     }
     else
     {
@@ -1178,8 +1608,7 @@ bool PlayerWardrobe_SavePreset(PlayerWardrobe *pw, int presetIndex, const char *
     }
     for (int s = 0; s < MODULAR_SLOT_COUNT; s++)
     {
-        memcpy(pw->presets[presetIndex].equippedIds[s], pw->equippedIds[s], WARDROBE_ID_MAX_LEN);
-        pw->presets[presetIndex].equippedIds[s][WARDROBE_ID_MAX_LEN-1]=0;
+        CopyStrBounded(pw->presets[presetIndex].equippedIds[s], WARDROBE_ID_MAX_LEN, pw->equippedIds[s]);
     }
     pw->activePresetIndex = presetIndex;
     return true;
@@ -1192,10 +1621,10 @@ bool PlayerWardrobe_LoadPreset(PlayerWardrobe *pw, int presetIndex)
     for (int s = 0; s < MODULAR_SLOT_COUNT; s++)
     {
         const char *id = pw->presets[presetIndex].equippedIds[s];
-        const WardrobeCatalogItem *cat=Wardrobe_GetCatalogItem(id);
-        if (cat && Wardrobe_ItemSlot(cat)==(ModularSlot)s && PlayerWardrobe_HasItem(pw, id))
+        const WardrobeCatalogItem *cat = Wardrobe_GetCatalogItem(id);
+        if (cat && Wardrobe_ItemSlot(cat) == (ModularSlot)s && PlayerWardrobe_HasItem(pw, id))
         {
-            memmove(pw->equippedIds[s], id, strlen(id)+1);
+            CopyStrBounded(pw->equippedIds[s], WARDROBE_ID_MAX_LEN, id);
         }
         else if (s != MODULAR_SLOT_BASE_BODY)
         {
@@ -1208,143 +1637,359 @@ bool PlayerWardrobe_LoadPreset(PlayerWardrobe *pw, int presetIndex)
 }
 
 // -----------------------------------------------------------------------------
-// Persistence (Save / Load)
+// Persistence (Atomic Save / Single-Pass Load)
 // -----------------------------------------------------------------------------
 
 static const char *const s_slotKeys[MODULAR_SLOT_COUNT] = {
-    [MODULAR_SLOT_BASE_BODY]="base_body", [MODULAR_SLOT_TORSO]="torso",
-    [MODULAR_SLOT_LEGS]="legs", [MODULAR_SLOT_BOOTS]="boots", [MODULAR_SLOT_BRACERS]="bracers",
-    [MODULAR_SLOT_HEADGEAR]="headgear", [MODULAR_SLOT_MASK]="mask", [MODULAR_SLOT_HAIR]="hair",
-    [MODULAR_SLOT_EYEBROWS]="eyebrows", [MODULAR_SLOT_BEARD]="beard", [MODULAR_SLOT_WAIST]="waist",
-    [MODULAR_SLOT_BACK]="back", [MODULAR_SLOT_WEAPON_R]="weapon_r", [MODULAR_SLOT_WEAPON_L]="weapon_l",
-    [MODULAR_SLOT_FULL_OUTFIT]="full_outfit"
+    [MODULAR_SLOT_BASE_BODY]   = "base_body",
+    [MODULAR_SLOT_TORSO]       = "torso",
+    [MODULAR_SLOT_LEGS]        = "legs",
+    [MODULAR_SLOT_BOOTS]       = "boots",
+    [MODULAR_SLOT_BRACERS]     = "bracers",
+    [MODULAR_SLOT_HEADGEAR]    = "headgear",
+    [MODULAR_SLOT_MASK]        = "mask",
+    [MODULAR_SLOT_HAIR]        = "hair",
+    [MODULAR_SLOT_EYEBROWS]    = "eyebrows",
+    [MODULAR_SLOT_BEARD]       = "beard",
+    [MODULAR_SLOT_WAIST]       = "waist",
+    [MODULAR_SLOT_BACK]        = "back",
+    [MODULAR_SLOT_WEAPON_R]    = "weapon_r",
+    [MODULAR_SLOT_WEAPON_L]    = "weapon_l",
+    [MODULAR_SLOT_FULL_OUTFIT] = "full_outfit"
 };
+
+static void EnsureParentDirectories(const char *filePath)
+{
+    if (!filePath || !*filePath) return;
+    size_t len = strlen(filePath);
+    if (len == 0 || len >= 512) return;
+
+    char dirBuf[512];
+    memcpy(dirBuf, filePath, len + 1);
+
+    for (size_t i = 1; i < len; ++i)
+    {
+        if (dirBuf[i] == '/' || dirBuf[i] == '\\')
+        {
+#if defined(_WIN32)
+            // Skip drive prefix like "C:/"
+            if (i == 2 && dirBuf[1] == ':') continue;
+#endif
+            char saved = dirBuf[i];
+            dirBuf[i] = '\0';
+            if (dirBuf[0] != '\0' && !DirectoryExists(dirBuf))
+            {
+#if defined(_WIN32)
+                (void)_mkdir(dirBuf);
+#elif defined(__unix__) || defined(__APPLE__)
+                (void)mkdir(dirBuf, 0755);
+#endif
+            }
+            dirBuf[i] = saved;
+        }
+    }
+}
+
 static void JsonWriteString(FILE *f, const char *s, size_t cap)
 {
-    fputc('"',f);
-    for(size_t i=0;i<cap && s[i];++i) {
-        unsigned char c=(unsigned char)s[i];
-        if(c=='"'||c=='\\') { fputc('\\',f); fputc(c,f); }
-        else if(c<32) fprintf(f,"\\u%04x",(unsigned)c);
-        else fputc(c,f);
+    fputc('"', f);
+    for (size_t i = 0; i < cap && s[i]; ++i)
+    {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { fputc('\\', f); fputc(c, f); }
+        else if (c < 32u) fprintf(f, "\\u%04x", (unsigned)c);
+        else fputc(c, f);
     }
-    fputc('"',f);
+    fputc('"', f);
 }
-static void JsonWriteEquipment(FILE *f, const char *ids)
+
+static void JsonWriteEquipment(FILE *f, const char ids[MODULAR_SLOT_COUNT][WARDROBE_ID_MAX_LEN])
 {
-    fputc('{',f); bool first=true;
-    for(int s=0;s<MODULAR_SLOT_COUNT;++s) if(s_slotKeys[s]) {
-        if(!first) fputc(',',f);
-        first=false;
-        fprintf(f,"\n    \"%s\": ",s_slotKeys[s]);
-        JsonWriteString(f,ids+(size_t)s*WARDROBE_ID_MAX_LEN,WARDROBE_ID_MAX_LEN);
+    fputc('{', f);
+    bool first = true;
+    for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
+    {
+        if (!s_slotKeys[s]) continue;
+        if (!first) fputc(',', f);
+        first = false;
+        fprintf(f, "\n    \"%s\": ", s_slotKeys[s]);
+        JsonWriteString(f, ids[s], WARDROBE_ID_MAX_LEN);
     }
-    fputs("\n  }",f);
+    fputs("\n  }", f);
 }
+
 bool PlayerWardrobe_SaveToFile(const PlayerWardrobe *pw, const char *filePath)
 {
-    if(!pw || !filePath || !*filePath || pw->unlockedCount<0 || pw->unlockedCount>WARDROBE_MAX_COLLECTION) return false;
-    size_t n=strlen(filePath); if(n>SIZE_MAX-5) return false;
-    char *temp=malloc(n+5); if(!temp) return false;
-    memcpy(temp,filePath,n); memcpy(temp+n,".tmp",5);
-    FILE *f=fopen(temp,"wb"); if(!f) { free(temp); return false; }
-    fputs("{\n  \"player_id\": ",f); JsonWriteString(f,pw->playerId,sizeof(pw->playerId));
-    fputs(",\n  \"equipped\": ",f); JsonWriteEquipment(f,(const char *)&pw->equippedIds);
-    fputs(",\n  \"unlocked\": [",f);
-    for(int i=0;i<pw->unlockedCount;++i) {
-        if(i) fputc(',',f);
-        JsonWriteString(f,pw->unlockedIds[i],WARDROBE_ID_MAX_LEN);
+    if (!pw || !filePath || !*filePath || pw->unlockedCount < 0 || pw->unlockedCount > WARDROBE_MAX_COLLECTION)
+        return false;
+
+    size_t n = strlen(filePath);
+    if (n > SIZE_MAX - 5) return false;
+    char *temp = (char *)malloc(n + 5);
+    if (!temp) return false;
+    memcpy(temp, filePath, n);
+    memcpy(temp + n, ".tmp", 5);
+
+    EnsureParentDirectories(filePath);
+    FILE *f = fopen(temp, "wb");
+    if (!f)
+    {
+        free(temp);
+        return false;
     }
-    fputs("],\n  \"presets\": [\n",f);
-    for(int i=0;i<WARDROBE_MAX_PRESETS;++i) {
-        if(i) fputs(",\n",f);
-        fputs("  {\"name\": ",f); JsonWriteString(f,pw->presets[i].name,sizeof(pw->presets[i].name));
-        fputs(", \"equipped\": ",f); JsonWriteEquipment(f,(const char *)&pw->presets[i].equippedIds); fputc('}',f);
+
+    int safeActivePreset = (pw->activePresetIndex >= 0 && pw->activePresetIndex < WARDROBE_MAX_PRESETS)
+        ? pw->activePresetIndex
+        : 0;
+
+    fputs("{\n  \"player_id\": ", f);
+    JsonWriteString(f, pw->playerId, sizeof(pw->playerId));
+    fputs(",\n  \"equipped\": ", f);
+    JsonWriteEquipment(f, pw->equippedIds);
+    fputs(",\n  \"unlocked\": [", f);
+    for (int i = 0; i < pw->unlockedCount; ++i)
+    {
+        if (i) fputc(',', f);
+        JsonWriteString(f, pw->unlockedIds[i], WARDROBE_ID_MAX_LEN);
     }
-    fprintf(f,"\n  ],\n  \"active_preset\": %d\n}\n",pw->activePresetIndex);
-    bool ok=!ferror(f); if(fflush(f)!=0) ok=false; if(fclose(f)!=0) ok=false;
-    if(ok) {
+    fputs("],\n  \"presets\": [\n", f);
+    for (int i = 0; i < WARDROBE_MAX_PRESETS; ++i)
+    {
+        if (i) fputs(",\n", f);
+        fputs("  {\"name\": ", f);
+        JsonWriteString(f, pw->presets[i].name, sizeof(pw->presets[i].name));
+        fputs(", \"equipped\": ", f);
+        JsonWriteEquipment(f, pw->presets[i].equippedIds);
+        fputc('}', f);
+    }
+    fprintf(f, "\n  ],\n  \"active_preset\": %d\n}\n", safeActivePreset);
+
+    bool ok = !ferror(f);
+    if (fflush(f) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (ok)
+    {
 #if defined(_WIN32)
-        ok=MoveFileExA(temp,filePath,1ul /* REPLACE_EXISTING */ | 8ul /* WRITE_THROUGH */)!=0;
+        ok = MoveFileExA(temp, filePath, 1ul /* REPLACE_EXISTING */ | 8ul /* WRITE_THROUGH */) != 0;
 #else
-        ok=rename(temp,filePath)==0;
+        ok = (rename(temp, filePath) == 0);
 #endif
     }
-    if(!ok) { remove(temp); TraceLog(LOG_WARNING,"WARDROBE: Failed to save '%s'",filePath); }
-    free(temp); return ok;
+    if (!ok)
+    {
+        remove(temp);
+        TraceLog(LOG_WARNING, "WARDROBE: Failed to save '%s'", filePath);
+    }
+    free(temp);
+    return ok;
 }
-static bool Wardrobe_ReadEquipment(WardJson obj, PlayerWardrobe *pw, char ids[MODULAR_SLOT_COUNT][WARDROBE_ID_MAX_LEN], bool unlock)
+
+static bool Wardrobe_ReadEquipment(WardJson obj, PlayerWardrobe *pw,
+                                   char ids[MODULAR_SLOT_COUNT][WARDROBE_ID_MAX_LEN], bool unlock)
 {
-    if(!obj.begin || *obj.begin!='{') return false;
-    for(int s=0;s<MODULAR_SLOT_COUNT;++s) {
-        if(!s_slotKeys[s]) continue;
-        WardJson v=JsonField(obj,s_slotKeys[s]);
-        if(!v.begin) continue;
-        if(*v.begin=='n') { ids[s][0]=0; continue; }
+    if (!obj.begin || *obj.begin != '{') return false;
+    const char *cursor = NULL;
+    char key[64];
+    WardJson v;
+    while (JsonNextMember(obj, &cursor, key, sizeof(key), &v))
+    {
+        ModularSlot s = ParseSlotName(key);
+        if (!Wardrobe_ValidSlot(s)) continue;
+        if (*v.begin == 'n') { ids[s][0] = '\0'; continue; }
+
         char id[WARDROBE_ID_MAX_LEN];
-        if(!JsonReadString(v,id,sizeof(id))) return false;
-        if(!*id) { ids[s][0]=0; continue; }
-        const WardrobeCatalogItem *cat=Wardrobe_GetCatalogItem(id);
-        if(!cat || Wardrobe_ItemSlot(cat)!=(ModularSlot)s) {
-            TraceLog(LOG_WARNING,"WARDROBE: Skipping unavailable or wrong-slot item '%s'",id);
+        if (!JsonReadString(v, id, sizeof(id))) return false;
+        if (!*id) { ids[s][0] = '\0'; continue; }
+
+        const WardrobeCatalogItem *cat = Wardrobe_GetCatalogItem(id);
+        if (!cat || Wardrobe_ItemSlot(cat) != s)
+        {
+            TraceLog(LOG_WARNING, "WARDROBE: Skipping unavailable or wrong-slot item '%s'", id);
             continue;
         }
-        if(!PlayerWardrobe_HasItem(pw,id) && (!unlock || !PlayerWardrobe_UnlockItem(pw,id))) continue;
-        memcpy(ids[s],id,strlen(id)+1);
+        if (!PlayerWardrobe_HasItem(pw, id) && (!unlock || !PlayerWardrobe_UnlockItem(pw, id)))
+            continue;
+        CopyStrBounded(ids[s], WARDROBE_ID_MAX_LEN, id);
     }
     return true;
 }
-bool PlayerWardrobe_LoadFromFile(PlayerWardrobe *pw, const char *filePath)
+
+static bool EquipFallbackBaseBody(PlayerWardrobe *pw)
 {
-    if(!pw || !filePath || !*filePath) return false;
-    char *text=LoadFileText(filePath); if(!text) return false;
-    WardJson root;
-    if(!JsonRoot(text,&root) || *root.begin!='{') { UnloadFileText(text); return false; }
-    WardJson equipped=JsonField(root,"equipped"), unlocked=JsonField(root,"unlocked");
-    if(!equipped.begin || *equipped.begin!='{' || (unlocked.begin && *unlocked.begin!='[')) { UnloadFileText(text); return false; }
-    PlayerWardrobe *next=malloc(sizeof(*next)); if(!next) { UnloadFileText(text); return false; }
-    PlayerWardrobe_Init(next,"Player_1");
-    WardJson player=JsonField(root,"player_id");
-    bool ok=!player.begin || JsonReadString(player,next->playerId,sizeof(next->playerId));
-    memset(next->equippedIds,0,sizeof(next->equippedIds));
-    const char *p=NULL; WardJson v;
-    while(ok && JsonNext(unlocked,&p,&v)) {
-        char id[WARDROBE_ID_MAX_LEN];
-        if(!JsonReadString(v,id,sizeof(id)) || !Wardrobe_ValidId(id)) { ok=false; break; }
-        if(!PlayerWardrobe_HasItem(next,id) && !PlayerWardrobe_UnlockItem(next,id)) ok=false;
-    }
-    if(ok) ok=Wardrobe_ReadEquipment(equipped,next,next->equippedIds,true);
-    if(ok && !next->equippedIds[MODULAR_SLOT_BASE_BODY][0]) {
-        if(!PlayerWardrobe_Equip(next,"male_body") && !PlayerWardrobe_Equip(next,"male_body_v5")) ok=false;
-    }
-    WardJson presets=JsonField(root,"presets");
-    if(ok && presets.begin) {
-        if(*presets.begin!='[') ok=false;
-        p=NULL; int i=0;
-        while(ok && JsonNext(presets,&p,&v)) {
-            if(i>=WARDROBE_MAX_PRESETS) break; // forward compatible with larger preset arrays
-            WardJson name=JsonField(v,"name"), eq=JsonField(v,"equipped");
-            if(*v.begin!='{' || (name.begin && !JsonReadString(name,next->presets[i].name,sizeof(next->presets[i].name)))) { ok=false; break; }
-            memset(next->presets[i].equippedIds,0,sizeof(next->presets[i].equippedIds));
-            if(!Wardrobe_ReadEquipment(eq,next,next->presets[i].equippedIds,false)) { ok=false; break; }
-            ++i;
+    if (PlayerWardrobe_Equip(pw, "male_body_v5") || PlayerWardrobe_Equip(pw, "male_body"))
+        return true;
+    for (int i = 0; i < s_catalogCount; ++i)
+    {
+        if (Wardrobe_ItemSlot(&s_catalog[i]) == MODULAR_SLOT_BASE_BODY)
+        {
+            if (PlayerWardrobe_Equip(pw, s_catalog[i].id))
+                return true;
         }
     }
-    if(ok && !presets.begin) {
-        for(int i=0;i<WARDROBE_MAX_PRESETS;++i)
-            memcpy(next->presets[i].equippedIds,next->equippedIds,sizeof(next->equippedIds));
+    return false;
+}
+
+bool PlayerWardrobe_LoadFromFile(PlayerWardrobe *pw, const char *filePath)
+{
+    if (!pw || !filePath || !*filePath) return false;
+    char *text = LoadFileText(filePath);
+    if (!text) return false;
+
+    WardJson root;
+    if (!JsonRoot(text, &root) || *root.begin != '{')
+    {
+        UnloadFileText(text);
+        return false;
     }
-    float active;
-    if(JsonFloat(JsonField(root,"active_preset"),&active) && active>=0 && active<WARDROBE_MAX_PRESETS && floorf(active)==active)
-        next->activePresetIndex=(int)active;
-    if(ok) { next->activeStance=PlayerWardrobe_GetCombatStance(next); *pw=*next; }
-    free(next); UnloadFileText(text); return ok;
+
+    WardJson player = {0}, equipped = {0}, unlocked = {0}, presets = {0}, activePreset = {0};
+    {
+        const char *rc = NULL;
+        char rk[64];
+        WardJson rv;
+        while (JsonNextMember(root, &rc, rk, sizeof(rk), &rv))
+        {
+            if (strcmp(rk, "player_id") == 0)          player = rv;
+            else if (strcmp(rk, "equipped") == 0)      equipped = rv;
+            else if (strcmp(rk, "unlocked") == 0)      unlocked = rv;
+            else if (strcmp(rk, "presets") == 0)       presets = rv;
+            else if (strcmp(rk, "active_preset") == 0) activePreset = rv;
+        }
+    }
+
+    if (!equipped.begin || *equipped.begin != '{' || (unlocked.begin && *unlocked.begin != '['))
+    {
+        UnloadFileText(text);
+        return false;
+    }
+
+    PlayerWardrobe *next = (PlayerWardrobe *)malloc(sizeof(*next));
+    if (!next)
+    {
+        UnloadFileText(text);
+        return false;
+    }
+
+    Wardrobe_InitCatalog();
+    memset(next, 0, sizeof(*next));
+    CopyStrBounded(next->playerId, sizeof(next->playerId), "Player_1");
+    for (int i = 0; i < WARDROBE_MAX_PRESETS; ++i)
+        snprintf(next->presets[i].name, sizeof(next->presets[i].name), "Diện Mạo %d", i + 1);
+
+    bool ok = !player.begin || JsonReadString(player, next->playerId, sizeof(next->playerId));
+
+    if (unlocked.begin)
+    {
+        const char *p = NULL;
+        WardJson v;
+        while (ok && JsonNext(unlocked, &p, &v))
+        {
+            char id[WARDROBE_ID_MAX_LEN];
+            if (!JsonReadString(v, id, sizeof(id)) || !Wardrobe_ValidId(id))
+            {
+                ok = false;
+                break;
+            }
+            if (!PlayerWardrobe_HasItem(next, id) && !PlayerWardrobe_UnlockItem(next, id))
+                ok = false;
+        }
+    }
+
+    if (ok)
+        ok = Wardrobe_ReadEquipment(equipped, next, next->equippedIds, true);
+
+    if (ok && !next->equippedIds[MODULAR_SLOT_BASE_BODY][0])
+    {
+        if (!EquipFallbackBaseBody(next))
+            ok = false;
+    }
+
+    // Best-effort unlock of newly added starter defaults if collection has space.
+    if (ok)
+    {
+        static const char *const kStarterDefaults[] = {
+            "male_body", "male_body_v5", "ao_giao_linh", "ao_tien_hiep", "quan_wuxia", "chien_hai_van_du"
+        };
+        for (size_t i = 0; i < sizeof(kStarterDefaults) / sizeof(kStarterDefaults[0]); ++i)
+        {
+            if (next->unlockedCount >= WARDROBE_MAX_COLLECTION) break;
+            if (!PlayerWardrobe_HasItem(next, kStarterDefaults[i]))
+                (void)PlayerWardrobe_UnlockItem(next, kStarterDefaults[i]);
+        }
+    }
+
+    if (ok && presets.begin)
+    {
+        if (*presets.begin != '[')
+        {
+            ok = false;
+        }
+        else
+        {
+            const char *p = NULL;
+            WardJson v;
+            int i = 0;
+            while (ok && JsonNext(presets, &p, &v))
+            {
+                if (i >= WARDROBE_MAX_PRESETS) break; // forward compatible with larger preset arrays
+                if (*v.begin != '{') { ok = false; break; }
+                WardJson name = {0}, eq = {0};
+                const char *pc = NULL;
+                char pk[64];
+                WardJson pv;
+                while (JsonNextMember(v, &pc, pk, sizeof(pk), &pv))
+                {
+                    if (strcmp(pk, "name") == 0) name = pv;
+                    else if (strcmp(pk, "equipped") == 0) eq = pv;
+                }
+                if (name.begin && !JsonReadString(name, next->presets[i].name, sizeof(next->presets[i].name)))
+                {
+                    ok = false;
+                    break;
+                }
+                memset(next->presets[i].equippedIds, 0, sizeof(next->presets[i].equippedIds));
+                if (!Wardrobe_ReadEquipment(eq, next, next->presets[i].equippedIds, false))
+                {
+                    ok = false;
+                    break;
+                }
+                ++i;
+            }
+            // Populate any missing trailing presets from active loadout.
+            for (; ok && i < WARDROBE_MAX_PRESETS; ++i)
+                memcpy(next->presets[i].equippedIds, next->equippedIds, sizeof(next->equippedIds));
+        }
+    }
+    else if (ok)
+    {
+        for (int i = 0; i < WARDROBE_MAX_PRESETS; ++i)
+            memcpy(next->presets[i].equippedIds, next->equippedIds, sizeof(next->equippedIds));
+    }
+
+    float active = 0.0f;
+    if (ok && activePreset.begin && JsonFloat(activePreset, &active) &&
+        active >= 0.0f && active < (float)WARDROBE_MAX_PRESETS && floorf(active) == active)
+    {
+        next->activePresetIndex = (int)active;
+    }
+
+    if (ok)
+    {
+        next->activeStance = PlayerWardrobe_GetCombatStance(next);
+        *pw = *next;
+    }
+
+    free(next);
+    UnloadFileText(text);
+    return ok;
 }
 
 // -----------------------------------------------------------------------------
-// Global Wardrobe State Implementation
+// Global Wardrobe State Implementation (Single-Threaded)
 // -----------------------------------------------------------------------------
+
 static PlayerWardrobe s_globalWardrobe;
+static PlayerWardrobe s_globalCommitScratch;
 static ModularInstance s_globalModularInst;
 static bool s_globalWardrobeInitialized = false;
 static bool s_globalPersistenceEnabled = true;
@@ -1362,21 +2007,23 @@ void Wardrobe_InitGlobal(const char *savePath)
     Wardrobe_InitCatalog();
     ModularSystem_Init();
 
-    if (savePath && savePath[0] && strlen(savePath)<sizeof(s_globalSavePath))
+    if (savePath && savePath[0] && strlen(savePath) < sizeof(s_globalSavePath))
     {
-        strncpy(s_globalSavePath, savePath, sizeof(s_globalSavePath) - 1);
-        s_globalSavePath[sizeof(s_globalSavePath) - 1] = '\0';
+        CopyStrBounded(s_globalSavePath, sizeof(s_globalSavePath), savePath);
     }
-
-    else if (savePath && savePath[0]) TraceLog(LOG_WARNING,"WARDROBE: Save path too long; using default path");
+    else if (savePath && savePath[0])
+    {
+        TraceLog(LOG_WARNING, "WARDROBE: Save path too long; using default path");
+    }
 
     ModularInstance_Init(&s_globalModularInst, MODULAR_TIER_HERO);
 
     if (FileExists(s_globalSavePath))
     {
-        if (!PlayerWardrobe_LoadFromFile(&s_globalWardrobe, s_globalSavePath)) {
-            TraceLog(LOG_WARNING,"WARDROBE: Save invalid; using defaults without overwriting original");
-            PlayerWardrobe_Init(&s_globalWardrobe,"Hero_Player");
+        if (!PlayerWardrobe_LoadFromFile(&s_globalWardrobe, s_globalSavePath))
+        {
+            TraceLog(LOG_WARNING, "WARDROBE: Save invalid; using defaults without overwriting original");
+            PlayerWardrobe_Init(&s_globalWardrobe, "Hero_Player");
         }
     }
     else
@@ -1387,7 +2034,7 @@ void Wardrobe_InitGlobal(const char *savePath)
     }
 
     if (!PlayerWardrobe_ApplyToInstance(&s_globalWardrobe, &s_globalModularInst))
-        TraceLog(LOG_WARNING,"WARDROBE: Initial modular instance synchronization failed");
+        TraceLog(LOG_WARNING, "WARDROBE: Initial modular instance synchronization failed");
     s_globalWardrobeInitialized = true;
     TraceLog(LOG_INFO, "WARDROBE: Global wardrobe initialized with save '%s'", s_globalSavePath);
 }
@@ -1422,29 +2069,33 @@ bool Wardrobe_ApplyGlobal(void)
 }
 
 // Global mutation is single-threaded, like the rest of the wardrobe module.
-static bool Wardrobe_CommitGlobal(PlayerWardrobe *next)
+static bool Wardrobe_CommitGlobal(const PlayerWardrobe *next)
 {
-    if (!PlayerWardrobe_ApplyToInstance(next, &s_globalModularInst)) return false;
-    s_globalWardrobe=*next;
-    if (!Wardrobe_SaveGlobal()) {
-        TraceLog(LOG_WARNING,"WARDROBE: Applied in memory, but saving failed");
+    if (!PlayerWardrobe_ApplyToInstance(next, &s_globalModularInst))
+        return false;
+    s_globalWardrobe = *next;
+    if (!Wardrobe_SaveGlobal())
+    {
+        TraceLog(LOG_WARNING, "WARDROBE: Applied in memory, but saving failed");
         return false;
     }
     return true;
 }
+
 bool Wardrobe_EquipGlobal(const char *itemId)
 {
-    if (!s_globalWardrobeInitialized) Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
-    PlayerWardrobe *next=malloc(sizeof(*next)); if(!next) return false;
-    *next=s_globalWardrobe;
-    bool ok=PlayerWardrobe_Equip(next,itemId) && Wardrobe_CommitGlobal(next);
-    free(next); return ok;
+    if (!s_globalWardrobeInitialized)
+        Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
+    s_globalCommitScratch = s_globalWardrobe;
+    return PlayerWardrobe_Equip(&s_globalCommitScratch, itemId) &&
+           Wardrobe_CommitGlobal(&s_globalCommitScratch);
 }
+
 bool Wardrobe_UnequipGlobal(ModularSlot slot)
 {
-    if (!s_globalWardrobeInitialized) Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
-    PlayerWardrobe *next=malloc(sizeof(*next)); if(!next) return false;
-    *next=s_globalWardrobe;
-    bool ok=PlayerWardrobe_Unequip(next,slot) && Wardrobe_CommitGlobal(next);
-    free(next); return ok;
+    if (!s_globalWardrobeInitialized)
+        Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
+    s_globalCommitScratch = s_globalWardrobe;
+    return PlayerWardrobe_Unequip(&s_globalCommitScratch, slot) &&
+           Wardrobe_CommitGlobal(&s_globalCommitScratch);
 }

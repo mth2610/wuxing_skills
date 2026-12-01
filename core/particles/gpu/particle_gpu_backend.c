@@ -111,22 +111,26 @@ static inline const ForceField *FieldAt(int slot)
     return (const ForceField *)s_fieldLeases[slot].field;
 }
 
-static Vector3 s_fieldAxisOrigin[MAX_GPU_FORCE_FIELDS];
-static Vector3 s_fieldAxisDir[MAX_GPU_FORCE_FIELDS];
+static GpuParticleFieldLeaseKey s_fieldKeys[MAX_GPU_FORCE_FIELDS];
+static Vector3 FieldAxisOrigin(int i) { const float *a=s_fieldKeys[i].origin; return (Vector3){a[0],a[1],a[2]}; }
+static Vector3 FieldAxisDir(int i) { const float *a=s_fieldKeys[i].direction; return (Vector3){a[0],a[1],a[2]}; }
 static int s_fieldCount = 0;
+static int s_uploadedFieldSpan=0, s_uploadedPathSpan=0;
+static ForceFieldGPU s_uploadedFields[MAX_GPU_FORCE_FIELDS];
 
 static int RegisterField(const ForceField *ff, Vector3 axisOrigin, Vector3 axisDir,
                          float remainingLife)
 {
-    int idx = GpuParticleFieldLease_Register(s_fieldLeases, MAX_GPU_FORCE_FIELDS,
-                                            ff, remainingLife);
+    if (!ff) return -1;
+    GpuParticleFieldLeaseKey key = {{axisOrigin.x,axisOrigin.y,axisOrigin.z},
+                                    {axisDir.x,axisDir.y,axisDir.z}};
+    int idx = GpuParticleFieldLease_RegisterKeyed(s_fieldLeases, s_fieldKeys,
+                         MAX_GPU_FORCE_FIELDS, ff, &key, remainingLife);
     if (idx < 0) {
         if (ff && remainingLife > 0.0f)
-            TraceLog(LOG_WARNING, "GPU_PARTICLES: force field registry full (%d), ignoring", MAX_GPU_FORCE_FIELDS);
+            TraceLog(LOG_WARNING, "GPU_PARTICLES: force field registry full or invalid key (%d), rejecting", MAX_GPU_FORCE_FIELDS);
         return -1;
     }
-    s_fieldAxisOrigin[idx] = axisOrigin;
-    s_fieldAxisDir[idx] = axisDir;
     if (idx >= s_fieldCount) s_fieldCount = idx + 1;
     return idx;
 }
@@ -134,6 +138,23 @@ static int RegisterField(const ForceField *ff, Vector3 axisOrigin, Vector3 axisD
 static const ParticleTravelPath *s_pathRegistry[MAX_GPU_TRAVEL_PATHS];
 static int s_pathRefs[MAX_GPU_TRAVEL_PATHS];
 static int s_activePathSlots;
+static ParticleTravelPathGPU s_uploadedPaths[MAX_GPU_TRAVEL_PATHS];
+
+/* A contiguous dirty interval keeps dispatch ordering and avoids many tiny
+ * driver calls. CPU/GPU records are byte-stable (zeroed before packing). */
+static void UploadChangedRecords(unsigned int ssbo, const void *current,
+                                 void *previous, size_t stride, int count)
+{
+    const unsigned char *a=(const unsigned char *)current;
+    unsigned char *b=(unsigned char *)previous;
+    int first=0,last=count-1;
+    while(first<count && memcmp(a+(size_t)first*stride,b+(size_t)first*stride,stride)==0) first++;
+    if(first==count) return;
+    while(last>first && memcmp(a+(size_t)last*stride,b+(size_t)last*stride,stride)==0) last--;
+    size_t off=(size_t)first*stride, bytes=(size_t)(last-first+1)*stride;
+    rlUpdateShaderBuffer(ssbo,a+off,(unsigned int)bytes,(unsigned int)off);
+    memcpy(b+off,a+off,bytes);
+}
 static EmissionChildrenHandle s_particleImpactIndex[MAX_GPU_PARTICLES];
 static int s_particleImpactCount[MAX_GPU_PARTICLES];
 
@@ -252,6 +273,19 @@ static int s_cpu_back_proj_loc = -1;
 static float s_elapsed_time = 0.0f;
 
 static GpuParticleData s_cpu_pool[MAX_GPU_PARTICLES];
+static Vector3 s_windJitter[MAX_GPU_PARTICLES];
+static bool s_windJitterReady;
+static void PrepareWindJitter(void) {
+    if(s_windJitterReady) return;
+    for(int i=0;i<MAX_GPU_PARTICLES;i++) {
+        float seed=(float)i;
+        float a=sinf(seed*127.1f)*43758.5453f;
+        float b=sinf(seed*269.5f)*43758.5453f;
+        float c=sinf(seed*419.2f)*43758.5453f;
+        s_windJitter[i]=(Vector3){(a-floorf(a)-0.5f)*3.0f,(b-floorf(b)-0.5f)*3.0f,(c-floorf(c)-0.5f)*3.0f};
+    }
+    s_windJitterReady=true;
+}
 
 static int s_spawn_cursor = 0;
 static bool s_hasSpawned = false;
@@ -272,7 +306,7 @@ static Texture2D s_vectorFieldTex[GPU_VECTOR_FIELD_SLOTS] = {0};
 
 static inline unsigned char ClampFloatToByte(float v)
 {
-    if (v <= 0.0f) return 0;
+    if (!(v > 0.0f)) return 0;
     if (v >= 255.0f) return 255;
     return (unsigned char)(v + 0.5f);
 }
@@ -282,22 +316,22 @@ static void ComputeCameraBasis(Camera3D camera, Vector3 *outViewDir,
 {
     Vector3 viewDir = Vector3Subtract(camera.position, camera.target);
     float viewLenSq = Vector3LengthSqr(viewDir);
-    if (viewLenSq > 1e-8f)
+    if (isfinite(viewLenSq) && viewLenSq > 1e-8f)
         viewDir = Vector3Scale(viewDir, 1.0f / sqrtf(viewLenSq));
     else
         viewDir = (Vector3){0.0f, 0.0f, 1.0f};
 
     Vector3 right = Vector3CrossProduct(camera.up, viewDir);
     float rightLenSq = Vector3LengthSqr(right);
-    if (rightLenSq < 1e-8f) {
+    if (!(rightLenSq >= 1e-8f) || !isfinite(rightLenSq)) {
         right = Vector3CrossProduct((Vector3){0.0f, 1.0f, 0.0f}, viewDir);
         rightLenSq = Vector3LengthSqr(right);
-        if (rightLenSq < 1e-8f) {
+        if (!(rightLenSq >= 1e-8f) || !isfinite(rightLenSq)) {
             right = Vector3CrossProduct((Vector3){1.0f, 0.0f, 0.0f}, viewDir);
             rightLenSq = Vector3LengthSqr(right);
         }
     }
-    if (rightLenSq > 1e-8f)
+    if (isfinite(rightLenSq) && rightLenSq > 1e-8f)
         right = Vector3Scale(right, 1.0f / sqrtf(rightLenSq));
     else
         right = (Vector3){1.0f, 0.0f, 0.0f};
@@ -336,6 +370,7 @@ static unsigned int CompileComputeShader(const char *path)
             int prefix = (int)(hit - src);
             int suffix = src_len - prefix - from_len;
             patched = (char *)RL_MALLOC(src_len - from_len + to_len + 1);
+            if (!patched) {RL_FREE(src); return 0;}
             memcpy(patched, src, prefix);
             memcpy(patched + prefix, to, to_len);
             memcpy(patched + prefix + to_len, hit + from_len, suffix + 1);
@@ -385,6 +420,7 @@ void GpuParticleSystem_Init(void)
     s_spawn_start_this_frame = -1;
     s_spawn_count_this_frame = 0;
     s_fieldCount = 0;
+    s_uploadedFieldSpan=s_uploadedPathSpan=0;
     memset(s_fieldLeases, 0, sizeof(s_fieldLeases));
     s_surfaceRevision = 0;
     s_surfaceCachedRevision = 0;
@@ -453,7 +489,7 @@ void GpuParticleSystem_Init(void)
             s_comp_loc_vecField[slot] = rlGetLocationUniform(s_compute_prog, uname);
         }
 
-        s_ssbo = rlLoadShaderBuffer(MAX_GPU_PARTICLES * (ptrdiff_t)sizeof(GpuParticleData), NULL, RL_DYNAMIC_DRAW);
+        s_ssbo = rlLoadShaderBuffer(MAX_GPU_PARTICLES * (ptrdiff_t)sizeof(GpuParticleData), s_cpu_pool, RL_DYNAMIC_DRAW);
         s_surface_index_ssbo = rlLoadShaderBuffer(MAX_GPU_PARTICLES * (ptrdiff_t)sizeof(GpuSurfaceIndex), NULL, RL_DYNAMIC_DRAW);
         s_ff_ssbo = rlLoadShaderBuffer(MAX_GPU_FORCE_FIELDS * (ptrdiff_t)sizeof(ForceFieldGPU), NULL, RL_DYNAMIC_DRAW);
         s_path_ssbo = rlLoadShaderBuffer(MAX_GPU_TRAVEL_PATHS * (ptrdiff_t)sizeof(ParticleTravelPathGPU), NULL, RL_DYNAMIC_DRAW);
@@ -464,9 +500,22 @@ void GpuParticleSystem_Init(void)
         s_uploaded_wind_terrain_version = ~0u;
 
         s_draw_shader_gpu = ResourceManager_LoadShader(ssbo_vs_path, fs_path);
-        if (s_draw_shader_gpu.id == 0)
+        /* Do not expose uninitialized slots: shader dispatch rounds up to 256. */
+        memset(s_uploadedFields,0,sizeof(s_uploadedFields));
+        memset(s_uploadedPaths,0,sizeof(s_uploadedPaths));
+        if(s_ff_ssbo) rlUpdateShaderBuffer(s_ff_ssbo,s_uploadedFields,sizeof(s_uploadedFields),0);
+        if(s_path_ssbo) rlUpdateShaderBuffer(s_path_ssbo,s_uploadedPaths,sizeof(s_uploadedPaths),0);
+        memset(&s_motionScene,0,sizeof(s_motionScene));
+        s_motionScene.meta[1]=MOTION_GPU_ABI_VERSION;
+        if(s_motion_scene_ssbo) rlUpdateShaderBuffer(s_motion_scene_ssbo,&s_motionScene,offsetof(MotionGpuScene,fields),0);
+        if (s_draw_shader_gpu.id == 0 || s_draw_shader_gpu.id == rlGetShaderIdDefault() ||
+            !s_ssbo || !s_surface_index_ssbo || !s_ff_ssbo || !s_path_ssbo || !s_wind_ssbo ||
+            !s_wind_terrain_ssbo || !s_motion_scene_ssbo || !s_motion_body_ssbo)
         {
-            TraceLog(LOG_WARNING, "GPU_PARTICLES: draw shader compile failed, fallback CPU");
+compute_failed:
+            TraceLog(LOG_WARNING, "GPU_PARTICLES: compute resources unavailable, fallback CPU");
+            if(s_draw_vao) {rlUnloadVertexArray(s_draw_vao);s_draw_vao=0;}
+            if(s_draw_quad_vbo) {rlUnloadVertexBuffer(s_draw_quad_vbo);s_draw_quad_vbo=0;}
             rlDisableShader();
             rlUnloadShaderProgram(s_compute_prog);
             s_compute_prog = 0;
@@ -502,8 +551,10 @@ void GpuParticleSystem_Init(void)
             -1.0f,  1.0f, 0.0f,
         };
         s_draw_vao = rlLoadVertexArray();
+        if(!s_draw_vao) goto compute_failed;
         rlEnableVertexArray(s_draw_vao);
         s_draw_quad_vbo = rlLoadVertexBuffer(quadTemplate, sizeof(quadTemplate), false);
+        if(!s_draw_quad_vbo) {rlDisableVertexArray(); goto compute_failed;}
         rlSetVertexAttribute(0, 3, RL_FLOAT, 0, 0, 0);
         rlEnableVertexAttribute(0);
         rlDisableVertexArray();
@@ -535,11 +586,45 @@ cpu_path:
 // ---------------------------------------------------------------------------
 bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
 {
-    if (!s_initialized)
-        return false;
+    if (!s_initialized || !isfinite(cfg.position.x) || !isfinite(cfg.position.y) || !isfinite(cfg.position.z) ||
+        !isfinite(cfg.velocity.x) || !isfinite(cfg.velocity.y) || !isfinite(cfg.velocity.z) ||
+        !isfinite(cfg.radius) || cfg.radius<=0.0f || !isfinite(cfg.lifetime) || cfg.lifetime<=0.0f || !isfinite(cfg.drag)) return false;
+    /* Keep both ring modulo and high-water semantics, without signed overflow. */
+    if(s_spawn_cursor>=2*MAX_GPU_PARTICLES) s_spawn_cursor-=MAX_GPU_PARTICLES;
     int idx = s_spawn_cursor % MAX_GPU_PARTICLES;
-    if (s_use_compute && !EmissionGpu_SetParent((unsigned int)idx,
-            cfg.emissionConfig, cfg.emitterId)) {
+    const float safeLife = cfg.lifetime > 1e-6f ? cfg.lifetime : 1e-6f;
+    if (cfg.travelPath) {
+        bool pathAvailable = false;
+        if (ParticleTravel_WaypointCount(cfg.travelPath) <= 0) return false;
+        for (int k=0;k<MAX_GPU_TRAVEL_PATHS;k++)
+            if (s_pathRegistry[k] == cfg.travelPath || s_pathRefs[k] == 0) { pathAvailable=true; break; }
+        /* The overwritten resident may release its last reference. */
+        if (!pathAvailable && s_cpu_pool[idx].active >= 0.5f) {
+            int oldSlot=(int)s_cpu_pool[idx].route_pad0;
+            pathAvailable=oldSlot>=0 && oldSlot<MAX_GPU_TRAVEL_PATHS && s_pathRefs[oldSlot]==1;
+        }
+        if (!pathAvailable) return false;
+    }
+    GpuParticleFieldLease savedLeases[MAX_GPU_FORCE_FIELDS];
+    GpuParticleFieldLeaseKey savedKeys[MAX_GPU_FORCE_FIELDS];
+    int savedCount=s_fieldCount;
+    bool hasFields = cfg.forceField || (cfg.travelPath && cfg.travelPath->arrivalForceField);
+    if (hasFields) {
+        memcpy(savedLeases,s_fieldLeases,sizeof(savedLeases));
+        memcpy(savedKeys,s_fieldKeys,sizeof(savedKeys));
+    }
+    int forceSlot=RegisterField(cfg.forceField,cfg.axisOrigin,cfg.axisDir,safeLife);
+    bool ready=!cfg.forceField || forceSlot>=0;
+    if (ready && cfg.travelPath && cfg.travelPath->arrivalForceField)
+        ready=RegisterField(cfg.travelPath->arrivalForceField,(Vector3){0},(Vector3){0},safeLife)>=0;
+    if (ready && s_use_compute)
+        ready=EmissionGpu_SetParent((unsigned int)idx,cfg.emissionConfig,cfg.emitterId);
+    if (!ready) {
+        if (hasFields) {
+            memcpy(s_fieldLeases,savedLeases,sizeof(savedLeases));
+            memcpy(s_fieldKeys,savedKeys,sizeof(savedKeys));
+            s_fieldCount=savedCount;
+        }
         return false;
     }
     s_hasSpawned = true;
@@ -576,20 +661,16 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
     d.ceg = boost;
     d.ceb = boost;
     d.cea = cfg.colorEnd.a * (1.0f / 255.0f);
-    float safeLife = cfg.lifetime > 1e-6f ? cfg.lifetime : 1e-6f;
     d.life_rem = safeLife;
     d.life_max = safeLife;
     d.phase = (float)GetRandomValue(0, 10000) * 0.0001f;
     d.active = 1.0f;
-    d.ff_index = (float)RegisterField(cfg.forceField, cfg.axisOrigin, cfg.axisDir, safeLife);
+    d.ff_index = (float)forceSlot;
     d.ff_pad0 = cfg.stretchStrength;
     d.ff_pad1 = cfg.collisionEnabled ? cfg.collisionElasticity : -1.0f;
     d.ff_pad2 = cfg.collisionFloorY;
     d.emitter_id = (float)cfg.emitterId;
     d.render_mode = (float)cfg.renderMode;
-    if (cfg.travelPath)
-        (void)RegisterField(cfg.travelPath->arrivalForceField,
-                            (Vector3){0}, (Vector3){0}, safeLife);
     d.route_pad0 = (float)RegisterPath(cfg.travelPath);
     d.route_pad1 = 0.0f;
     d.impact_age = 0.0f;
@@ -631,7 +712,7 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
     {
         if (s_spawn_start_this_frame == -1)
             s_spawn_start_this_frame = idx;
-        s_spawn_count_this_frame++;
+        if(s_spawn_count_this_frame<MAX_GPU_PARTICLES) s_spawn_count_this_frame++;
     }
     return true;
 }
@@ -662,6 +743,7 @@ static int LegacyDustRandom(int min, int max, void *user)
 
 void GpuParticleSystem_Update(float dt)
 {
+    if(!isfinite(dt) || dt<=0.0f) return;
     if (!GpuParticleWork_BeginUpdate(s_initialized, s_use_compute,
                                      s_hasSpawned, dt,
                                      &s_elapsed_time))
@@ -714,25 +796,10 @@ void GpuParticleSystem_Update(float dt)
         if (s_motionLiveCount > 0 || EmissionGpu_HasChildren()) {
             MotionFields_PackGpu(&s_motionScene);
             rlUpdateShaderBuffer(s_motion_scene_ssbo, &s_motionScene,
-                offsetof(MotionGpuScene, fields) + s_motionScene.meta[0] * sizeof(MotionGpuField), 0);
+                offsetof(MotionGpuScene, fields) + (s_motionScene.meta[0]>MOTION_GPU_MAX_FIELDS?MOTION_GPU_MAX_FIELDS:s_motionScene.meta[0]) * sizeof(MotionGpuField), 0);
         }
-        // Re-pack mọi force field đang hoạt động
-        if (s_fieldCount > 0)
-        {
-            ForceFieldGPU packed[MAX_GPU_FORCE_FIELDS];
-            for (int i = 0; i < s_fieldCount; i++)
-            {
-                const ForceField *ff = FieldAt(i);
-                if (ff)
-                    ForceField_PackGPU(ff, s_fieldAxisOrigin[i],
-                                       s_fieldAxisDir[i], &packed[i]);
-                else
-                    memset(&packed[i], 0, sizeof(packed[i]));
-            }
-            rlUpdateShaderBuffer(s_ff_ssbo, packed, s_fieldCount * (ptrdiff_t)sizeof(ForceFieldGPU), 0);
-        }
-
-        if (s_activePathSlots > 0) {
+        /* Travel packing can register arrival force fields; it must precede the force upload. */
+        if (s_activePathSlots > 0 || s_uploadedPathSpan>0) {
             ParticleTravelPathGPU packed[MAX_GPU_TRAVEL_PATHS];
             int highestSlot = -1;
             memset(packed, 0, sizeof(packed));
@@ -742,10 +809,30 @@ void GpuParticleSystem_Update(float dt)
                     highestSlot = i;
                 }
             }
-            if (highestSlot >= 0) {
-                rlUpdateShaderBuffer(s_path_ssbo, packed,
-                                     (highestSlot + 1) * (ptrdiff_t)sizeof(packed[0]), 0);
+            int span=highestSlot+1;
+            int uploadSpan=span>s_uploadedPathSpan?span:s_uploadedPathSpan;
+            if (uploadSpan>0) {
+                UploadChangedRecords(s_path_ssbo,packed,s_uploadedPaths,sizeof(packed[0]),uploadSpan);
             }
+            s_uploadedPathSpan=span;
+        }
+
+        // Re-pack mọi force field đang hoạt động
+        if (s_fieldCount > 0 || s_uploadedFieldSpan>0)
+        {
+            ForceFieldGPU packed[MAX_GPU_FORCE_FIELDS];
+            int uploadSpan=s_fieldCount>s_uploadedFieldSpan?s_fieldCount:s_uploadedFieldSpan;
+            for (int i = 0; i < uploadSpan; i++)
+            {
+                const ForceField *ff = i<s_fieldCount?FieldAt(i):NULL;
+                if (ff)
+                    ForceField_PackGPU(ff, FieldAxisOrigin(i),
+                                       FieldAxisDir(i), &packed[i]);
+                else
+                    memset(&packed[i], 0, sizeof(packed[i]));
+            }
+            UploadChangedRecords(s_ff_ssbo,packed,s_uploadedFields,sizeof(packed[0]),uploadSpan);
+            s_uploadedFieldSpan=s_fieldCount;
         }
 
         rlEnableShader(s_compute_prog);
@@ -870,8 +957,8 @@ void GpuParticleSystem_Update(float dt)
                 Vector3 pos = {p->px, p->py, p->pz};
                 Vector3 vel = {p->vx, p->vy, p->vz};
                 Vector3 acc = ForceField_Evaluate(ff, pos, vel, s_elapsed_time,
-                                                  s_fieldAxisOrigin[forceIndex],
-                                                  s_fieldAxisDir[forceIndex]);
+                                                  FieldAxisOrigin(forceIndex),
+                                                  FieldAxisDir(forceIndex));
                 p->vx += acc.x * dt;
                 p->vy += acc.y * dt;
                 p->vz += acc.z * dt;
@@ -908,19 +995,9 @@ void GpuParticleSystem_Update(float dt)
             p->route_pad1 = (float)waypoint;
         } else {
             if (p->wind_influence > 0.0f) {
-                // Jitter per-particle: dùng floorf thay vì fmodf+branch để khớp GLSL fract() và nhanh hơn
-                float seed = (float)i;
-                float s1 = sinf(seed * 127.1f) * 43758.5453f;
-                float s2 = sinf(seed * 269.5f) * 43758.5453f;
-                float s3 = sinf(seed * 419.2f) * 43758.5453f;
-                float h1 = s1 - floorf(s1);
-                float h2 = s2 - floorf(s2);
-                float h3 = s3 - floorf(s3);
-                Vector3 samplePos = {
-                    p->px + (h1 - 0.5f) * 3.0f,
-                    p->py + (h2 - 0.5f) * 3.0f,
-                    p->pz + (h3 - 0.5f) * 3.0f
-                };
+                PrepareWindJitter();
+                Vector3 jitter=s_windJitter[i];
+                Vector3 samplePos={p->px+jitter.x,p->py+jitter.y,p->pz+jitter.z};
                 Vector3 windVel = Wind_EvaluateVelocity(samplePos, s_elapsed_time);
                 float blendRate = baseWindBlend * p->wind_influence;
                 p->vx += (windVel.x - p->vx) * blendRate;
@@ -950,6 +1027,10 @@ void GpuParticleSystem_Update(float dt)
                 .velocity = {p->vx, p->vy, p->vz}});
             ReleasePath(pathIndex);
             p->route_pad0 = -1.0f;
+            if (s_motionBodies[i].meta[0]) {
+                --s_motionLiveCount;
+                s_motionBodies[i].meta[0]=0;
+            }
             EmissionImpact_Release(impactIndex);
             s_particleImpactIndex[i] = 0;
             s_particleImpactCount[i] = 0;

@@ -1,7 +1,9 @@
+#ifndef WUXING_MOTION_WIND_GLSL
+#define WUXING_MOTION_WIND_GLSL
 // Shared production Wind evaluation. Requires motion_wind_types/noise.
 vec2 terrainHeightValidity(int sampleIndex) {
-    vec4 packed = uWindTerrain.samples[sampleIndex / 2];
-    return ((sampleIndex & 1) == 0) ? packed.xy : packed.zw;
+    vec4 samplePair = uWindTerrain.samples[sampleIndex / 2];
+    return ((sampleIndex & 1) == 0) ? samplePair.xy : samplePair.zw;
 }
 
 bool sampleTerrainHeight(vec2 worldXZ, out float height) {
@@ -12,7 +14,7 @@ bool sampleTerrainHeight(vec2 worldXZ, out float height) {
 
     vec2 grid = (worldXZ - uWindTerrain.origin_cell.xy) / cell;
     float gridMax = float(WIND_TERRAIN_GRID_SIZE - 1);
-    if (grid.x < 0.0 || grid.y < 0.0 || grid.x > gridMax || grid.y > gridMax)
+    if (!(grid.x >= 0.0 && grid.y >= 0.0 && grid.x <= gridMax && grid.y <= gridMax))
         return false;
 
     ivec2 base = ivec2(floor(grid));
@@ -31,19 +33,17 @@ bool sampleTerrainHeight(vec2 worldXZ, out float height) {
     float nearHeight = mix(h00.x, h10.x, fraction.x);
     float farHeight = mix(h01.x, h11.x, fraction.x);
     height = mix(nearHeight, farHeight, fraction.y);
-    return true;
+    return !isnan(height) && !isinf(height);
 }
 
-float evalTerrainLift(vec3 pos, vec3 macroVelocity) {
+float evalTerrainLiftSampled(vec3 pos, vec3 macroVelocity, bool hasH0, float h0) {
     float liftK = uWind.macro_params.w;
     float speedXZ = length(macroVelocity.xz);
-    if (liftK <= 0.0 || speedXZ <= 1e-3) return 0.0;
+    if (liftK <= 0.0 || speedXZ <= 1e-3 || !hasH0) return 0.0;
 
     const float sampleDist = 1.5;
     vec2 directionXZ = macroVelocity.xz / speedXZ;
-    float h0 = 0.0;
     float h1 = 0.0;
-    bool hasH0 = sampleTerrainHeight(pos.xz, h0);
     bool hasH1 = sampleTerrainHeight(pos.xz + directionXZ * sampleDist, h1);
     if (!hasH0 || !hasH1) return 0.0;
 
@@ -51,6 +51,14 @@ float evalTerrainLift(vec3 pos, vec3 macroVelocity) {
     return clamp(positiveSlope * speedXZ * liftK, 0.0, 12.0);
 }
 
+// Preserve standalone helper for other shader consumers.
+float evalTerrainLift(vec3 pos, vec3 macroVelocity) {
+    float h0=0.0; bool valid=sampleTerrainHeight(pos.xz,h0);
+    return evalTerrainLiftSampled(pos,macroVelocity,valid,h0);
+}
+int windCount(float x) {
+    return (isnan(x)||isinf(x))?0:int(clamp(x,0.0,float(MAX_GPU_VORTICLES))+0.5);
+}
 // Động lực học luồng gió mô phỏng theo Ghost of Tsushima Wind System
 vec3 evalWindVelocityMode(vec3 pos, float time, bool background) {
     vec3 totalVel = vec3(0.0);
@@ -79,9 +87,10 @@ vec3 evalWindVelocityMode(vec3 pos, float time, bool background) {
 
     // 2. Điều biến vận tốc theo cao độ (Atmospheric Boundary Layer Height Gradient)
     float heightK = uWind.macro_extra.x;
+    float h0 = 0.0;
+    bool hasGround = (heightK>0.0 || uWind.macro_params.w>0.0) && sampleTerrainHeight(pos.xz,h0);
     if (heightK > 0.0) {
-        float h0 = 0.0;
-        if (sampleTerrainHeight(pos.xz, h0)) {
+        if (hasGround) {
             float hRel = max(pos.y - h0, 0.0);
             float low = min(hRel / 2.5, 1.0);
             float high = (hRel > 2.5) ? min((hRel - 2.5) / 9.5, 1.0) : 0.0;
@@ -92,26 +101,30 @@ vec3 evalWindVelocityMode(vec3 pos, float time, bool background) {
     }
 
     // 3. Nâng luồng gió theo dốc địa hình từ lưới dùng chung CPU/GPU.
-    totalVel.y += evalTerrainLift(pos, totalVel);
+    totalVel.y += evalTerrainLiftSampled(pos,totalVel,hasGround,h0);
 
     // 3. Các xoáy khí cục bộ (Vorticles: Linear Gust, Radial Blast, Vortex)
-    int vortCount = int(uWind.macro_params.z + 0.5);
-    for (int i = background?int(uWind.macro_extra.y):0; i < vortCount && i < MAX_GPU_VORTICLES; ++i) {
+    int vortCount = windCount(uWind.macro_params.z);
+    int first = background?min(windCount(uWind.macro_extra.y),vortCount):0;
+    for (int i = first; i < vortCount; ++i) {
         vec3 vPos = uWind.vorticles[i].pos_radius.xyz;
         float vRadius = uWind.vorticles[i].pos_radius.w;
         vec3 delta = pos - vPos;
         float distSq = dot(delta, delta);
         float rSq = vRadius * vRadius;
-        if (distSq >= rSq || rSq < 1e-6) continue;
+        if (!(vRadius>0.0 && rSq>=1e-6 && distSq<rSq)) continue;
 
         float dist = sqrt(distSq);
         float spatialAtten = 1.0 - (dist / vRadius);
         float lifetime = uWind.vorticles[i].params.y;
         float maxLifetime = uWind.vorticles[i].params.z;
         float temporalAtten = (maxLifetime > 1e-4) ? (lifetime / maxLifetime) : 1.0;
+        if (!(temporalAtten>0.0) || isinf(temporalAtten)) continue;
         float weight = spatialAtten * temporalAtten;
 
-        int vType = int(uWind.vorticles[i].params.x + 0.5);
+        float typeValue=uWind.vorticles[i].params.x;
+        if(!(typeValue>=0.0 && typeValue<=3.0)) continue;
+        int vType = int(typeValue + 0.5);
         vec3 vDir = uWind.vorticles[i].dir_strength.xyz;
         float vStrength = uWind.vorticles[i].dir_strength.w;
 
@@ -141,8 +154,8 @@ vec3 evalWindVelocityMode(vec3 pos, float time, bool background) {
             }
         } else if (vType == 3) { // VORTICLE_TURBULENCE
             // Nhiễu hash-gradient 3D cục bộ: 3 kênh decorrelated
-            float ns = vDir.x; // noiseScale packed in direction.x
-            float spd = vDir.y; // noiseSpeed packed in direction.y
+            float ns = vDir.x; // noiseScale samplePair in direction.x
+            float spd = vDir.y; // noiseSpeed samplePair in direction.y
             float attackTime = max(vDir.z, 0.0);
             float age = max(maxLifetime - lifetime, 0.0);
             float attackWeight = attackTime > 1e-4
@@ -156,7 +169,7 @@ vec3 evalWindVelocityMode(vec3 pos, float time, bool background) {
             totalVel += vec3(nx * turbStrength, ny * turbStrength, nz * turbStrength);
         }
     }
-    return totalVel;
+    return any(isnan(totalVel)) || any(isinf(totalVel))?vec3(0):totalVel;
 }
 
 vec3 evalGuidingWind(vec3 pos,float time) {
@@ -174,12 +187,15 @@ vec3 evalGuidingWind(vec3 pos,float time) {
     flow+=vec3(noiseScalar(vec3(pos.x*.35,pos.y*.35+time*1.5,pos.z*.35)),
         noiseScalar(vec3(pos.x*.35+17.3,pos.y*.35-time*1.2,pos.z*.35+19.7)),
         noiseScalar(vec3(pos.x*.35-23.5,pos.y*.35,pos.z*.35+time*1.6)))*vec3(.8,.4,.8)*w;
-    float h0,h1;bool hasH0=sampleTerrainHeight(pos.xz,h0),hasH1=sampleTerrainHeight(pos.xz+dir.xz*2.4,h1);
+    float h0,h1;bool hasH0=sampleTerrainHeight(pos.xz,h0);
+    bool hasH1=hasH0 && sampleTerrainHeight(pos.xz+dir.xz*2.4,h1);
     if(hasH0) {
         if(hasH1 && h1>h0) flow.y+=min((h1-h0)/2.4*speed*.45*w,6.0);
         if(pos.y<h0+1.2) flow.y+=min((h0+1.2-pos.y)*3.0*w,8.0);
     }
-    return flow;
+    return any(isnan(flow)) || any(isinf(flow))?vec3(0):flow;
 }
 vec3 evalWindVelocity(vec3 pos,float time) { return evalWindVelocityMode(pos,time,false)+evalGuidingWind(pos,time); }
 vec3 evalMotionBackgroundWind(vec3 pos,float time) { return evalWindVelocityMode(pos,time,true)+evalGuidingWind(pos,time); }
+
+#endif

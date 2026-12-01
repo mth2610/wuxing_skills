@@ -18,7 +18,7 @@
 #endif
 #include "raymath.h"
 #include "environment/environment_system.h"
-#include "core/scene_targets.h"
+#include "post_process/scene_targets.h"
 #if HAS_SKILL_SHIELD
 #include "skills/water/water_shield/shield_skill.h"
 #endif
@@ -36,6 +36,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
+#include <limits.h>
+#include "maps/map_manager.h"
 
 extern PlayerEntity player;
 
@@ -110,7 +113,7 @@ static CastPortal activePortals[MAX_ACTIVE_PORTALS];
 
 typedef struct
 {
-  char name[32];
+  char name[128];
   Color color;
   int forcePathType;
   int forceAnchorType;
@@ -138,7 +141,66 @@ static bool builtInRegistered = false;
 // Item 16: cooldown gating state, keyed by (skillIndex, agentId) — each
 // caster gets an independent cooldown per skill. 0.0f = ready to cast.
 static float skillCooldownRemaining[MAX_SKILLS][SKILL_MANAGER_MAX_AGENTS];
-static int skillCooldownPendingCount[MAX_SKILLS];
+/* Sparse active agents: same per-tick float subtraction as the old array.
+ * The mask is updated transactionally whenever a cooldown changes. */
+#define COOLDOWN_WORDS ((SKILL_MANAGER_MAX_AGENTS + 31) / 32)
+static uint32_t s_cooldownMask[MAX_SKILLS][COOLDOWN_WORDS];
+static uint64_t s_activeCooldownSkills;
+static unsigned LowBit32(uint32_t bits)
+{
+#if defined(__GNUC__) || defined(__clang__)
+  return (unsigned)__builtin_ctz(bits);
+#else
+  unsigned i=0; while (!(bits & 1u)) { bits >>= 1; ++i; } return i;
+#endif
+}
+static void SetCooldownValue(int skill, int agent, float seconds)
+{
+  skillCooldownRemaining[skill][agent] = seconds;
+  uint32_t *word = &s_cooldownMask[skill][agent/32];
+  uint32_t bit = UINT32_C(1) << (agent%32);
+  uint64_t skillBit = UINT64_C(1) << skill;
+  if (seconds > 0.0f) { *word |= bit; s_activeCooldownSkills |= skillBit; }
+  else {
+    *word &= ~bit;
+    if (!*word) {
+      for (int w=0; w<COOLDOWN_WORDS; ++w) if (s_cooldownMask[skill][w]) return;
+      s_activeCooldownSkills &= ~skillBit;
+    }
+  }
+}
+static void TickCooldowns(float dt)
+{
+  uint64_t skills=s_activeCooldownSkills;
+  while (skills) {
+    uint32_t lo=(uint32_t)skills;
+    int s=(int)(lo ? LowBit32(lo) : 32u+LowBit32((uint32_t)(skills>>32)));
+    skills &= skills-1;
+    if (s >= registeredSkillCount) continue;
+    bool any=false;
+    for (int w=0; w<COOLDOWN_WORDS; ++w) {
+      uint32_t bits=s_cooldownMask[s][w], alive=bits;
+      if (bits == UINT32_MAX) {
+        // Dense fast path: no bit scan for a completely occupied word.
+        float *row=&skillCooldownRemaining[s][w*32];
+        for (unsigned b=0; b<32; ++b) {
+          float rem=row[b]-dt;
+          if (rem<=0.0f) { rem=0.0f; alive &= ~(UINT32_C(1)<<b); }
+          row[b]=rem;
+        }
+      } else while (bits) {
+        unsigned b=LowBit32(bits); bits &= bits-1;
+        int a=w*32+(int)b;
+        float rem=skillCooldownRemaining[s][a]-dt;
+        if (rem <= 0.0f) { rem=0.0f; alive &= ~(UINT32_C(1)<<b); }
+        skillCooldownRemaining[s][a]=rem;
+      }
+      s_cooldownMask[s][w]=alive;
+      any |= alive!=0;
+    }
+    if (!any) s_activeCooldownSkills &= ~(UINT64_C(1)<<s);
+  }
+}
 
 // Item 14: optional per-skill abort callback, registered separately from
 // RegisterSkill() so it stays backward compatible. Receives the agentId
@@ -212,9 +274,13 @@ static void DrawCircleLines3D(Vector3 center, float radius, Color color)
   }
 }
 
+static bool SkillFinite3(Vector3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
+
 static void AddCastPortal(Vector3 pos, Color portalColor, CastPathType pathType,
                           float sizeScale, Vector3 target)
 {
+  (void)target;
+  if (!SkillFinite3(pos) || !isfinite(sizeScale) || sizeScale <= 0.0f) return;
   for (int i = 0; i < MAX_ACTIVE_PORTALS; i++)
   {
     if (!activePortals[i].active)
@@ -235,6 +301,7 @@ static void AddCastPortal(Vector3 pos, Color portalColor, CastPathType pathType,
 void AddFloatingText(Vector3 pos, const char *text, Color color,
                      float size, float maxLife)
 {
+  if (!text || !SkillFinite3(pos) || !isfinite(size) || size <= 0 || !isfinite(maxLife) || maxLife <= 0) return;
   for (int i = 0; i < MAX_FLOATING_TEXTS; i++)
   {
     if (!floatingTexts[i].active)
@@ -314,13 +381,13 @@ int RegisterSkill(const char *name, Color color,
 {
   if (!builtInRegistered)
     EnsureBuiltInRegistered();
-  if (registeredSkillCount >= MAX_SKILLS)
-    return -1;
+  if (!name || !*name || strlen(name) >= sizeof(skillRegistry[0].name)) return -1;
   for (int i = 0; i < registeredSkillCount; i++)
   {
     if (strcmp(skillRegistry[i].name, name) == 0)
       return i;
   }
+  if (registeredSkillCount >= MAX_SKILLS) return -1;
   int index = registeredSkillCount++;
   snprintf(skillRegistry[index].name, sizeof(skillRegistry[index].name), "%s",
            name);
@@ -386,6 +453,11 @@ int Skill_GetIndexByName(const char *name)
 void InitSkillManager(int screenWidth, int screenHeight)
 {
   EnsureBuiltInRegistered();
+  memset(skillCooldownRemaining,0,sizeof(skillCooldownRemaining));
+  memset(s_cooldownMask,0,sizeof(s_cooldownMask));
+  s_activeCooldownSkills=0;
+  SkillManager_InvalidateShaderCache();
+  g_skillManagerTime=0.0f;
   for (int i = 0; i < registeredSkillCount; i++)
   {
     if (skillRegistry[i].init)
@@ -404,32 +476,14 @@ void InitSkillManager(int screenWidth, int screenHeight)
 void UpdateSkillManager(float dt, Vector3 enemyPos, float enemyRadius)
 {
   EnsureBuiltInRegistered();
+  if (!isfinite(dt) || dt < 0.0f) return;
+  if (!SkillFinite3(enemyPos)) enemyPos = g_currentEnemyPos;
+  if (!isfinite(enemyRadius)) enemyRadius = 0.0f;
   g_currentEnemyPos = enemyPos;
   g_currentEnemyRadius = enemyRadius;
-  g_skillManagerTime += dt;
+  if (isfinite(g_skillManagerTime + dt)) g_skillManagerTime += dt;
 
-  for (int i = 0; i < registeredSkillCount; i++)
-  {
-    if (skillCooldownPendingCount[i] <= 0)
-      continue;
-    float *cd = skillCooldownRemaining[i];
-    for (int a = 0; a < SKILL_MANAGER_MAX_AGENTS; a++)
-    {
-      float v = cd[a];
-      if (v <= 0.0f)
-        continue;
-      v -= dt;
-      if (v <= 0.0f)
-      {
-        cd[a] = 0.0f;
-        skillCooldownPendingCount[i]--;
-      }
-      else
-      {
-        cd[a] = v;
-      }
-    }
-  }
+  TickCooldowns(dt);
 
   if (slowTimer > 0.0f)
     slowTimer -= dt;
@@ -443,9 +497,9 @@ void UpdateSkillManager(float dt, Vector3 enemyPos, float enemyRadius)
     {
       burnTickAccumulator = 0.0f;
       Vector3 tickPos = enemyPos;
-      tickPos.x += (float)GetRandomValue(-20, 20);
-      tickPos.y += (float)GetRandomValue(-20, 20);
-      tickPos.z += (float)GetRandomValue(-20, 20);
+      tickPos.x += (float)GetRandomValue(-20, 20)*0.01f;
+      tickPos.y += (float)GetRandomValue(-20, 20)*0.01f;
+      tickPos.z += (float)GetRandomValue(-20, 20)*0.01f;
       AddFloatingText(tickPos, "12", RED, 16.0f, 0.4f);
     }
   }
@@ -481,7 +535,7 @@ void UpdateSkillManager(float dt, Vector3 enemyPos, float enemyRadius)
     if (floatingTexts[i].active)
     {
       floatingTexts[i].lifetime -= dt;
-      floatingTexts[i].position.y += 55.0f * dt;
+      floatingTexts[i].position.y += 0.55f * dt;
       if (floatingTexts[i].lifetime <= 0.0f)
         floatingTexts[i].active = false;
     }
@@ -504,6 +558,7 @@ void DrawSkillManagerWorld3D(void)
         currentScale = progress / 0.2f;
       else if (progress > 0.8f)
         currentScale = (1.0f - progress) / 0.2f;
+      if (!(currentScale > 0.0f)) continue;
       float r = activePortals[i].size * currentScale;
       Color col = activePortals[i].color;
 
@@ -544,7 +599,7 @@ void DrawSkillManagerWorld3D(void)
             activePortals[i].position.x + r * 0.85f * cosf(angleOffset),
             activePortals[i].position.y,
             activePortals[i].position.z + r * 0.85f * sinf(angleOffset)};
-        DrawSphere(sparkPos, 3.0f * currentScale,
+        DrawSphere(sparkPos, 0.03f * currentScale,
                    ColorAlpha(col, 0.95f * currentScale));
       }
       if (activePortals[i].isGround)
@@ -606,6 +661,7 @@ void DrawSkillManagerOverlay(void)
 
 void UnloadSkillManager(void)
 {
+  SkillManager_InvalidateShaderCache();
   EnsureBuiltInRegistered();
   for (int i = 0; i < registeredSkillCount; i++)
   {
@@ -621,8 +677,10 @@ bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
                SkillParams params)
 {
   EnsureBuiltInRegistered();
-  if (skillIndex < 0 || skillIndex >= registeredSkillCount)
-    return false;
+  if (skillIndex < 0 || skillIndex >= registeredSkillCount || !skillRegistry[skillIndex].cast ||
+      !SkillFinite3(startPos) || !SkillFinite3(target) || !isfinite(params.sizeScale) || !isfinite(params.damage) ||
+      params.pathPointCount < 0 || params.pathPointCount > 32) return false;
+  for (int i=0;i<params.pathPointCount;++i) if (!SkillFinite3(params.pathPoints[i])) return false;
 
   // Mana gate — real skills (fire/tube/glacial_cannon/stone_prison/...) cost
   // mana; basic attacks (entities/entities.h's Entity_ExecuteBasicAttack)
@@ -643,7 +701,7 @@ bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
         (CastAnchorType)skillRegistry[skillIndex].forceAnchorType;
   if (skillRegistry[skillIndex].forceQuantity != -1)
     params.quantity = skillRegistry[skillIndex].forceQuantity;
-  if (skillRegistry[skillIndex].forceSizeScale > 0.0f)
+  if (isfinite(skillRegistry[skillIndex].forceSizeScale) && skillRegistry[skillIndex].forceSizeScale > 0.0f)
     params.sizeScale = skillRegistry[skillIndex].forceSizeScale;
 
   Vector3 adjustedStartPos = startPos;
@@ -679,7 +737,7 @@ bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
     {
       Vector3 dir = Vector3Normalize(Vector3Subtract(target, startPos));
       adjustedStartPos = Vector3Add(startPos, Vector3Scale(dir, 0.35f));
-      adjustedStartPos.y = 0.02f;
+      adjustedStartPos.y = MapManager_GetGroundHeightAt(adjustedStartPos.x, adjustedStartPos.z) + 0.02f;
       adjustedTarget = target;
       if (params.showPortal)
         AddCastPortal(adjustedStartPos, skillColor, CAST_PATH_UNDERGROUND,
@@ -688,7 +746,7 @@ bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
     else
     {
       adjustedStartPos = target;
-      adjustedStartPos.y = 0.02f;
+      adjustedStartPos.y = MapManager_GetGroundHeightAt(adjustedStartPos.x, adjustedStartPos.z) + 0.02f;
       adjustedTarget = (Vector3){target.x, target.y + 1.0f, target.z};
       if (params.showPortal)
         AddCastPortal(adjustedStartPos, skillColor, CAST_PATH_UNDERGROUND,
@@ -716,8 +774,7 @@ bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
   default:
     break;
   }
-  if (skillRegistry[skillIndex].cast)
-    skillRegistry[skillIndex].cast(agentId, adjustedStartPos, adjustedTarget, params);
+  skillRegistry[skillIndex].cast(agentId, adjustedStartPos, adjustedTarget, params);
   return true;
 }
 
@@ -745,7 +802,7 @@ bool IsAnySkillShocking(void)
 
 void AddRootToEnemy(float duration)
 {
-  if (duration > rootTimer)
+  if (isfinite(duration) && duration > rootTimer)
   {
     rootTimer = duration;
   }
@@ -753,7 +810,7 @@ void AddRootToEnemy(float duration)
 
 void AddSlowToEnemy(float duration)
 {
-  if (duration > slowTimer)
+  if (isfinite(duration) && duration > slowTimer)
   {
     slowTimer = duration;
   }
@@ -878,7 +935,8 @@ static void UpdateFluidSkillWrapper(float dt, Vector3 enemyPos,
   UpdateFluidSkill(dt);
   int numWater =
       GetFluidSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numWater - 1; i >= 0; i--)
+  if (numWater > MAX_TEMP_PROJECTILES) numWater = MAX_TEMP_PROJECTILES;
+  for (int i = numWater > 0 ? numWater - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
@@ -904,7 +962,8 @@ static void UpdateTubeSkillWrapper(float dt, Vector3 enemyPos,
 {
   UpdateTubeSkill(dt);
   int numTube = GetTubeSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numTube - 1; i >= 0; i--)
+  if (numTube > MAX_TEMP_PROJECTILES) numTube = MAX_TEMP_PROJECTILES;
+  for (int i = numTube > 0 ? numTube - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
@@ -931,7 +990,8 @@ static void UpdateMetalSkillWrapper(float dt, Vector3 enemyPos,
   UpdateMetalSkill(dt);
   int numMetal =
       GetMetalSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numMetal - 1; i >= 0; i--)
+  if (numMetal > MAX_TEMP_PROJECTILES) numMetal = MAX_TEMP_PROJECTILES;
+  for (int i = numMetal > 0 ? numMetal - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
@@ -958,7 +1018,8 @@ static void UpdateFireSkillWrapper(float dt, Vector3 enemyPos,
 {
   UpdateFireSkill(dt);
   int numFire = GetFireSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numFire - 1; i >= 0; i--)
+  if (numFire > MAX_TEMP_PROJECTILES) numFire = MAX_TEMP_PROJECTILES;
+  for (int i = numFire > 0 ? numFire - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
@@ -992,11 +1053,12 @@ static void UpdateWoodSkillWrapper(float dt, Vector3 enemyPos,
 {
   UpdateWoodSkill(dt);
   int numWood = GetWoodSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numWood - 1; i >= 0; i--)
+  if (numWood > MAX_TEMP_PROJECTILES) numWood = MAX_TEMP_PROJECTILES;
+  for (int i = numWood > 0 ? numWood - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
-            (numWood + enemyRadius))
+            (tempProjectiles[i].radius + enemyRadius))
     {
       DeactivateWoodProjectile(i);
       AddFloatingText(tempProjectiles[i].position, "30", LIME, 22.0f, 0.7f);
@@ -1014,7 +1076,8 @@ static void UpdateElectricSkillWrapper(float dt, Vector3 enemyPos,
   UpdateElectricSkill(dt);
   int numElectric =
       GetElectricSkillProjectiles(tempProjectiles, MAX_TEMP_PROJECTILES);
-  for (int i = numElectric - 1; i >= 0; i--)
+  if (numElectric > MAX_TEMP_PROJECTILES) numElectric = MAX_TEMP_PROJECTILES;
+  for (int i = numElectric > 0 ? numElectric - 1 : -1; i >= 0; i--)
   {
     if (tempProjectiles[i].active &&
         Vector3Distance(tempProjectiles[i].position, enemyPos) <
@@ -1050,10 +1113,10 @@ ProjectedPoint ProjectPointCached(Vector3 worldPos, Camera3D cam)
       (Vector3DotProduct(camDir, Vector3Subtract(worldPos, cam.position)) <=
        0.0f);
   pt.screenPos = GetWorldToScreen(worldPos, cam);
-  pt.depthFactor = Clamp(
-      (((float)GetScreenHeight() * 0.5f) / tanf(cam.fovy * 0.5f * DEG2RAD)) /
-          (Vector3Distance(cam.position, worldPos) + 0.1f),
-      0.2f, 3.0f);
+  float factor=cam.projection == CAMERA_ORTHOGRAPHIC
+      ? (float)GetScreenHeight()/fmaxf(cam.fovy,0.001f)
+      : (((float)GetScreenHeight()*0.5f)/tanf(cam.fovy*0.5f*DEG2RAD))/(Vector3Distance(cam.position,worldPos)+0.1f);
+  pt.depthFactor = isfinite(factor) ? Clamp(factor,0.2f,3.0f) : 1.0f;
   return pt;
 }
 
@@ -1068,6 +1131,7 @@ static int staticOccluderCount = 0;
 
 void RegisterStaticOccluder(Vector3 center, float radius, float height)
 {
+  if (!SkillFinite3(center) || !isfinite(radius) || !isfinite(height) || radius <= 0 || height <= 0) return;
   if (staticOccluderCount < 16)
     staticOccluders[staticOccluderCount++] =
         (StaticOccluder){center, radius, height};
@@ -1077,42 +1141,24 @@ void ClearStaticOccluders(void) { staticOccluderCount = 0; }
 
 float GetLineOfSightVisibility(Vector3 viewPoint, Vector3 targetPoint)
 {
-  for (int idx = 0; idx < staticOccluderCount; idx++)
-  {
-    StaticOccluder oc = staticOccluders[idx];
-    Vector2 A = {viewPoint.x, viewPoint.z}, B = {targetPoint.x, targetPoint.z},
-            C = {oc.center.x, oc.center.z};
-    Vector2 D = {B.x - A.x, B.y - A.y}, V = {A.x - C.x, A.y - C.y};
-    float a = D.x * D.x + D.y * D.y;
-    if (a < 1e-6f)
-    {
-      if (V.x * V.x + V.y * V.y - oc.radius * oc.radius <= 0.0f &&
-          viewPoint.y >= 0.0f && viewPoint.y <= oc.height)
-        return 0.0f;
-      continue;
+  if (!SkillFinite3(viewPoint) || !SkillFinite3(targetPoint)) return 1.0f;
+  const double dx=(double)targetPoint.x-viewPoint.x, dz=(double)targetPoint.z-viewPoint.z;
+  const double dy=(double)targetPoint.y-viewPoint.y, a=dx*dx+dz*dz;
+  for (int idx=0;idx<staticOccluderCount;++idx) {
+    const StaticOccluder *oc=&staticOccluders[idx];
+    double lo=0.0,hi=1.0, y=(double)viewPoint.y-oc->center.y;
+    // Clip to the vertical slab first, including vertical rays.
+    if (dy==0.0) { if(y<0.0 || y>oc->height) continue; }
+    else {
+      double t0=-y/dy,t1=((double)oc->height-y)/dy;
+      lo=fmax(lo,fmin(t0,t1)); hi=fmin(hi,fmax(t0,t1));
+      if(lo>hi) continue;
     }
-    float discriminant =
-        (2.0f * (V.x * D.x + V.y * D.y)) * (2.0f * (V.x * D.x + V.y * D.y)) -
-        4.0f * a * (V.x * V.x + V.y * V.y - oc.radius * oc.radius);
-    if (discriminant >= 0.0f)
-    {
-      float sqrtDisc = sqrtf(discriminant);
-      float u_start = fmaxf(
-          0.0f, (-(2.0f * (V.x * D.x + V.y * D.y)) - sqrtDisc) / (2.0f * a));
-      float u_end = fminf(1.0f, (-(2.0f * (V.x * D.x + V.y * D.y)) + sqrtDisc) /
-                                    (2.0f * a));
-      if (u_start <= u_end)
-      {
-        float y_min =
-            fminf(viewPoint.y + u_start * (targetPoint.y - viewPoint.y),
-                  viewPoint.y + u_end * (targetPoint.y - viewPoint.y));
-        float y_max =
-            fmaxf(viewPoint.y + u_start * (targetPoint.y - viewPoint.y),
-                  viewPoint.y + u_end * (targetPoint.y - viewPoint.y));
-        if (fmaxf(y_min, 0.0f) <= fminf(y_max, oc.height))
-          return 0.0f;
-      }
-    }
+    double x=(double)viewPoint.x-oc->center.x,z=(double)viewPoint.z-oc->center.z;
+    // The nearest point on the clipped interval suffices: no quadratic root.
+    double t=a>0.0 ? fmax(lo,fmin(hi,-(x*dx+z*dz)/a)) : lo;
+    x+=t*dx; z+=t*dz;
+    if(x*x+z*z <= (double)oc->radius*oc->radius) return 0.0f;
   }
   return 1.0f;
 }
@@ -1230,6 +1276,7 @@ void ClearAccumulatedKnockback(void)
 
 void ApplyAoEDamage(Vector3 position, float radius, float damage, float knockback)
 {
+  if (!SkillFinite3(position) || !isfinite(radius) || radius < 0 || !isfinite(damage) || !isfinite(knockback)) return;
   float dx = g_currentEnemyPos.x - position.x;
   float dz = g_currentEnemyPos.z - position.z;
   float distSq = dx * dx + dz * dz;
@@ -1238,7 +1285,8 @@ void ApplyAoEDamage(Vector3 position, float radius, float damage, float knockbac
   if (distSq <= hitRad * hitRad)
   {
     char dmgStr[32];
-    snprintf(dmgStr, sizeof(dmgStr), "%d", (int)damage);
+    int shownDamage = (double)damage >= INT_MAX ? INT_MAX : (double)damage <= INT_MIN ? INT_MIN : (int)damage;
+    snprintf(dmgStr, sizeof(dmgStr), "%d", shownDamage);
     AddFloatingText(g_currentEnemyPos, dmgStr, RED, 26.0f, 0.7f);
     AddFloatingText(g_currentEnemyPos, "HIT!", ORANGE, 18.0f, 0.8f);
 
@@ -1252,24 +1300,45 @@ void ApplyAoEDamage(Vector3 position, float radius, float damage, float knockbac
   }
 }
 
+#define SKILL_SHADER_CACHE_SIZE 16
+typedef struct { unsigned int id; const int *locs; int time,view,res,light,lightView,model; } SkillShaderCache;
+static SkillShaderCache s_shaderCache[SKILL_SHADER_CACHE_SIZE];
+static unsigned s_shaderCacheNext;
+void SkillManager_InvalidateShaderCache(void)
+{
+  memset(s_shaderCache,0,sizeof(s_shaderCache)); s_shaderCacheNext=0;
+}
+static const SkillShaderCache *SkillShaderLocs(Shader shader)
+{
+  for(int i=0;i<SKILL_SHADER_CACHE_SIZE;++i)
+    if(s_shaderCache[i].id==shader.id && s_shaderCache[i].locs==shader.locs) return &s_shaderCache[i];
+  SkillShaderCache *c=&s_shaderCache[s_shaderCacheNext++%SKILL_SHADER_CACHE_SIZE];
+  *c=(SkillShaderCache){shader.id,shader.locs,
+    GetShaderLocation(shader,"u_time"),GetShaderLocation(shader,"viewPos"),
+    GetShaderLocation(shader,"u_resolution"),GetShaderLocation(shader,"u_lightDir"),
+    GetShaderLocation(shader,"u_lightDirView"),GetShaderLocation(shader,"matModel")};
+  return c;
+}
+
 void SkillManager_BeginShader(Shader shader)
 {
   if (shader.id == 0 || shader.locs == NULL)
     return; // guard: invalid shader → no-op
-  int timeLoc = GetShaderLocation(shader, "u_time");
+  const SkillShaderCache *locations=SkillShaderLocs(shader);
+  int timeLoc = locations->time;
   if (timeLoc >= 0)
   {
     SetShaderValue(shader, timeLoc, &g_skillManagerTime, SHADER_UNIFORM_FLOAT);
   }
 
-  int viewPosLoc = GetShaderLocation(shader, "viewPos");
+  int viewPosLoc = locations->view;
   if (viewPosLoc >= 0)
   {
     Vector3 viewPos = camera.position;
     SetShaderValue(shader, viewPosLoc, &viewPos, SHADER_UNIFORM_VEC3);
   }
 
-  int resLoc = GetShaderLocation(shader, "u_resolution");
+  int resLoc = locations->res;
   if (resLoc >= 0)
   {
     /* The scene target, not the window: with an adaptive render scale the world
@@ -1285,7 +1354,7 @@ void SkillManager_BeginShader(Shader shader)
   // pointing down from sky to ground). Shaders' dot(normal, lightDir)
   // convention needs the opposite: direction FROM the surface TOWARD the
   // light (Y positive). Negate here once so no shader has to remember to.
-  int lightDirLoc = GetShaderLocation(shader, "u_lightDir");
+  int lightDirLoc = locations->light;
   if (lightDirLoc >= 0)
   {
     Vector3 lightDir = Vector3Negate(Environment_GetSunDirection());
@@ -1294,7 +1363,7 @@ void SkillManager_BeginShader(Shader shader)
 
   /* Opt-in view-space lighting contract. Keep u_lightDir world-space for all
    * legacy shaders; only shaders that explicitly declare this name adopt it. */
-  int lightDirViewLoc = GetShaderLocation(shader, "u_lightDirView");
+  int lightDirViewLoc = locations->lightView;
   if (lightDirViewLoc >= 0)
   {
     Vector3 lightDir = Vector3Negate(Environment_GetSunDirection());
@@ -1323,7 +1392,7 @@ void SkillManager_BeginShader(Shader shader)
   // gây vỡ FlowMap/texture binding → toàn bộ mesh hiện trắng dù vẫn đúng hình
   // dạng). Phải tra location bằng tên qua GetShaderLocation() để lấy -1 thật
   // khi uniform không tồn tại, thay vì tin vào slot mặc định chưa từng ghi.
-  int matModelLoc = GetShaderLocation(shader, "matModel");
+  int matModelLoc = locations->model;
   if (matModelLoc >= 0)
   {
     Matrix identity = MatrixIdentity();
@@ -1365,45 +1434,24 @@ void SkillManager_TriggerCooldown(int skillIndex, int agentId, float cooldownSec
     return;
   if (agentId < 0 || agentId >= SKILL_MANAGER_MAX_AGENTS)
     return;
-  if (cooldownSeconds < 0.0f)
-    cooldownSeconds = 0.0f;
-  if (skillCooldownRemaining[skillIndex][agentId] <= 0.0f && cooldownSeconds > 0.0f)
-    skillCooldownPendingCount[skillIndex]++;
-  skillCooldownRemaining[skillIndex][agentId] = cooldownSeconds;
+  if (!isfinite(cooldownSeconds)) return;
+  SetCooldownValue(skillIndex, agentId, fmaxf(cooldownSeconds, 0.0f));
 }
 
 void SkillManager_ResetAgentCooldowns(int agentId)
 {
   if (agentId < 0 || agentId >= SKILL_MANAGER_MAX_AGENTS)
     return;
-  for (int s = 0; s < MAX_SKILLS; s++)
-  {
-    if (skillCooldownRemaining[s][agentId] > 0.0f)
-    {
-      skillCooldownRemaining[s][agentId] = 0.0f;
-      if (skillCooldownPendingCount[s] > 0)
-        skillCooldownPendingCount[s]--;
-    }
-  }
+  for (int s = 0; s < MAX_SKILLS; ++s)
+    if (skillCooldownRemaining[s][agentId] > 0.0f) SetCooldownValue(s, agentId, 0.0f);
 }
 
 void SkillManager_ReduceAgentCooldowns(int agentId, float seconds)
 {
-  if (agentId < 0 || agentId >= SKILL_MANAGER_MAX_AGENTS || seconds <= 0.0f)
-    return;
-  for (int s = 0; s < MAX_SKILLS; s++)
-  {
+  if (agentId < 0 || agentId >= SKILL_MANAGER_MAX_AGENTS || !isfinite(seconds) || seconds <= 0.0f) return;
+  for (int s = 0; s < MAX_SKILLS; ++s)
     if (skillCooldownRemaining[s][agentId] > 0.0f)
-    {
-      skillCooldownRemaining[s][agentId] -= seconds;
-      if (skillCooldownRemaining[s][agentId] <= 0.0f)
-      {
-        skillCooldownRemaining[s][agentId] = 0.0f;
-        if (skillCooldownPendingCount[s] > 0)
-          skillCooldownPendingCount[s]--;
-      }
-    }
-  }
+      SetCooldownValue(s, agentId, fmaxf(0.0f, skillCooldownRemaining[s][agentId]-seconds));
 }
 
 // --- Item 14: optional abort/interrupt registration ---
@@ -1454,6 +1502,7 @@ void RegisterSkillTunables(int skillIndex, const SkillTunableEntry *entries, int
 {
   if (skillIndex < 0 || skillIndex >= MAX_SKILLS)
     return;
+  if (!entries || count < 0) count = 0;
   if (count > MAX_SKILL_TUNABLES)
     count = MAX_SKILL_TUNABLES;
   for (int i = 0; i < count; i++)
@@ -1465,6 +1514,7 @@ int Skill_GetTunables(int skillIndex, SkillTunableEntry *outEntries, int maxEntr
 {
   if (skillIndex < 0 || skillIndex >= MAX_SKILLS)
     return 0;
+  if (!outEntries || maxEntries <= 0) return 0;
   int count = skillTunableCount[skillIndex];
   if (count > maxEntries)
     count = maxEntries;
@@ -1479,6 +1529,7 @@ int SkillTunables_Flatten(const SkillTunableEntry *entries, int count,
                           char outKeys[][TUNING_MAX_KEY_LEN], float *outValues,
                           int maxKeys)
 {
+  if (!entries || !outKeys || !outValues || count <= 0 || maxKeys <= 0) return 0;
   int n = 0;
   for (int i = 0; i < count; i++)
   {
@@ -1510,6 +1561,7 @@ void SkillTunables_Unflatten(const SkillTunableEntry *entries, int count,
                              const char *const *keys, const float *values,
                              int keyCount)
 {
+  if (!entries || !keys || !values || count <= 0 || keyCount <= 0) return;
   for (int i = 0; i < count; i++)
   {
     const SkillTunableEntry *e = &entries[i];
@@ -1521,7 +1573,7 @@ void SkillTunables_Unflatten(const SkillTunableEntry *entries, int count,
         snprintf(wantKey, TUNING_MAX_KEY_LEN, "%s_t%d", e->label, k);
         for (int j = 0; j < keyCount; j++)
         {
-          if (strcmp(keys[j], wantKey) == 0)
+          if (keys[j] && isfinite(values[j]) && strcmp(keys[j], wantKey) == 0)
           {
             e->curve->stops[k].value = values[j];
             break;
@@ -1533,7 +1585,7 @@ void SkillTunables_Unflatten(const SkillTunableEntry *entries, int count,
     {
       for (int j = 0; j < keyCount; j++)
       {
-        if (strcmp(keys[j], e->label) == 0)
+        if (keys[j] && isfinite(values[j]) && strcmp(keys[j], e->label) == 0)
         {
           *e->value = values[j];
           break;
@@ -1549,12 +1601,13 @@ bool SkillTunables_LoadPersisted(const char *path, SkillTunableEntry *entries, i
   static float flatValues[SKILL_TUNABLES_MAX_FLAT_KEYS];
   static const char *flatKeyPtrs[SKILL_TUNABLES_MAX_FLAT_KEYS];
 
+  if (!path || !entries || count <= 0 || count > MAX_SKILL_TUNABLES) return false;
   int n = SkillTunables_Flatten(entries, count, flatKeys, flatValues, SKILL_TUNABLES_MAX_FLAT_KEYS);
   for (int i = 0; i < n; i++)
     flatKeyPtrs[i] = flatKeys[i];
 
   bool ok = Tuning_LoadFloatsFromPath(path, flatKeyPtrs, flatValues, n);
-  SkillTunables_Unflatten(entries, count, flatKeyPtrs, flatValues, n);
+  if (ok) SkillTunables_Unflatten(entries, count, flatKeyPtrs, flatValues, n);
   return ok;
 }
 
@@ -1584,9 +1637,10 @@ void SkillManager_SetNearbyTargetsProvider(NearbyTargetsProviderFn fn)
 int SkillManager_GetNearbyTargets(Vector3 center, float radius,
                                   int *outIds, int maxIds)
 {
-  if (!s_nearbyTargetsProvider || !outIds || maxIds <= 0)
+  if (!s_nearbyTargetsProvider || !outIds || maxIds <= 0 || !SkillFinite3(center) || !isfinite(radius) || radius < 0)
     return 0;
-  return s_nearbyTargetsProvider(center, radius, outIds, maxIds);
+  int n=s_nearbyTargetsProvider(center, radius, outIds, maxIds);
+  return n < 0 ? 0 : (n > maxIds ? maxIds : n);
 }
 
 // The single legacy test "enemy"'s agentId (see skill_manager.h) — lets skill
@@ -1606,6 +1660,7 @@ int SkillManager_GetEnemyAgentId(void)
 
 void SkillManager_RegisterWall(Vector3 position, int element, float radius, float refreshDuration)
 {
+  if (!SkillFinite3(position) || !isfinite(radius) || radius <= 0 || !isfinite(refreshDuration) || refreshDuration < 0) return;
   // Refresh an existing slot at ~the same spot (same skill instance
   // pinging again this tick) instead of always taking a new one.
   for (int i = 0; i < MAX_WALLS; i++)
@@ -1633,26 +1688,25 @@ void SkillManager_RegisterWall(Vector3 position, int element, float radius, floa
 
 bool SkillManager_FindNearbyWall(Vector3 casterPos, float checkRadius, Vector3 *outWallPos, int *outElement)
 {
-  for (int i = 0; i < MAX_WALLS; i++)
-  {
-    if (s_walls[i].timer <= 0.0f)
-      continue;
-    if (Vector3Distance(casterPos, s_walls[i].position) <= checkRadius + s_walls[i].radius)
-    {
-      if (outWallPos)
-        *outWallPos = s_walls[i].position;
-      if (outElement)
-        *outElement = s_walls[i].element;
-      return true;
-    }
+  if (!SkillFinite3(casterPos) || !isfinite(checkRadius) || checkRadius < 0) return false;
+  int best=-1; double bestD=INFINITY;
+  for(int i=0;i<MAX_WALLS;++i) {
+    if(s_walls[i].timer<=0.0f) continue;
+    double x=(double)casterPos.x-s_walls[i].position.x,y=(double)casterPos.y-s_walls[i].position.y,z=(double)casterPos.z-s_walls[i].position.z;
+    double d=x*x+y*y+z*z,r=(double)checkRadius+s_walls[i].radius;
+    if(d<=r*r && d<bestD) {best=i;bestD=d;}
   }
-  return false;
+  if(best<0) return false;
+  if(outWallPos) *outWallPos=s_walls[best].position;
+  if(outElement) *outElement=s_walls[best].element;
+  return true;
 }
 
 void RegisterSkillManaCost(int skillIndex, float cost)
 {
   if (skillIndex < 0 || skillIndex >= MAX_SKILLS)
     return;
+  if (!isfinite(cost) || cost < 0.0f) return;
   s_skillManaCost[skillIndex] = cost;
   s_skillManaCostSet[skillIndex] = true;
 }
@@ -1670,6 +1724,7 @@ void RegisterSkillCooldown(int skillIndex, float seconds)
 {
   if (skillIndex < 0 || skillIndex >= MAX_SKILLS)
     return;
+  if (!isfinite(seconds)) return;
   if (seconds < 0.0f) seconds = 0.0f;
   s_skillCooldown[skillIndex] = seconds;
   s_skillCooldownSet[skillIndex] = true;
@@ -1688,6 +1743,7 @@ void RegisterSkillCastAnimSeconds(int skillIndex, float seconds)
 {
   if (skillIndex < 0 || skillIndex >= MAX_SKILLS)
     return;
+  if (!isfinite(seconds) || seconds < 0.0f) return;
   s_skillCastAnimSecs[skillIndex] = seconds;
   s_skillCastAnimSecsSet[skillIndex] = true;
 }
@@ -1713,7 +1769,7 @@ static SkillAnimTriggerEntry s_animTriggers[MAX_SKILL_ANIM_TRIGGERS];
 
 void Skill_RequestAnim(int agentId, const char *clipName, float seconds)
 {
-  if (!clipName || clipName[0] == '\0')
+  if (!isfinite(seconds) || seconds < 0.0f || !clipName || clipName[0] == '\0')
     return;
   // Overwrite any older pending trigger for the same agentId first, or pick a free slot
   int freeSlot = -1;

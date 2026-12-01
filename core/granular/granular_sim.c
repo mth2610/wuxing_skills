@@ -21,6 +21,7 @@ static Vector3 s_receiverPoint = {0.0f, 0.0f, 0.0f};
 static Vector3 s_receiverNormal = {0.0f, 1.0f, 0.0f};
 static float s_totalShearWork = 0.0f;
 static float s_simElapsedTime = 0.0f;
+static float s_lastSimDt=1.0f/60.0f;
 
 static GranularWaveDesc s_waves[GRANULAR_MAX_ACTIVE_WAVES];
 static int s_waveCount = 0;
@@ -74,6 +75,8 @@ bool GranularSim_Init(void)
 
 void GranularSim_Unload(void)
 {
+    GranularSim_Reset();
+    GranularSim_ClearMapBed();
     GranularGpu_Unload();
     s_cpuGrainCount = 0;
     s_usingGpu = false;
@@ -86,6 +89,11 @@ void GranularSim_Reset(void)
     s_cpuGrainCount = 0;
     s_totalShearWork = 0.0f;
     s_simElapsedTime = 0.0f;
+    s_lastSimDt=1.0f/60.0f;
+    s_cpuImpRadius=0;
+    s_cpuFunnelActive=false; s_cpuFunnelHasPrev=false;
+    s_cpuFunnelSpinDown=s_cpuFunnelSpinDownT=s_cpuFunnelImplosion=0;
+    s_cpuFunnelVel=(Vector3){0};
     s_waveCount = 0;
     memset(s_waves, 0, sizeof(s_waves));
     GranularGpu_Clear();
@@ -94,16 +102,21 @@ void GranularSim_Reset(void)
 int GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
                              Vector3 receiverPoint, Vector3 receiverNormal)
 {
-    if (!grains || count <= 0) return 0;
+    if (!grains || count <= 0 || !Granular_IsFiniteVec(receiverPoint)) return 0;
     if (!s_granularInit) GranularSim_Init();
 
+    int quality=GfxQuality_Get();
+    int cap=s_usingGpu && GranularGpu_IsAvailable() ?
+        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
+    if (count>cap) count=cap;
+    for(int i=0;i<count;i++) if(!Granular_IsValidGrain(&grains[i])) return 0;
     GranularMaterialId matId = (GranularMaterialId)grains[0].materialId;
     if (matId < 0 || matId >= GRANULAR_MAT_COUNT) matId = GRANULAR_MAT_DESERT_SAND;
     s_activeMatId = matId;
     const GranularMaterialProfile *mat = GranularSim_GetMaterialProfile(matId);
 
     s_receiverPoint = receiverPoint;
-    s_receiverNormal = Vector3LengthSqr(receiverNormal) > 1e-5f
+    s_receiverNormal = isfinite(Vector3LengthSqr(receiverNormal)) && Vector3LengthSqr(receiverNormal) > 1e-5f
         ? Vector3Normalize(receiverNormal) : (Vector3){0.0f, 1.0f, 0.0f};
 
     float maxR = 0.03f;
@@ -112,9 +125,8 @@ int GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
     }
 
     if (s_usingGpu && GranularGpu_IsAvailable()) {
-        int cap = GfxQuality_Get() <= GFX_LOW ? 1024 : (GfxQuality_Get() >= GFX_HIGH ? GRANULAR_GPU_MAX_GRAINS : 2048);
         int spawnN = count > cap ? cap : count;
-        GranularGpu_UploadGrains(grains, spawnN, s_receiverPoint, s_receiverNormal, maxR * 2.2f, mat);
+        GranularGpu_UploadGrains(grains, spawnN, s_receiverPoint, s_receiverNormal, maxR * 2.3f, mat);
         s_cpuGrainCount = 0;
         return spawnN;
     }
@@ -128,20 +140,27 @@ int GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
 int GranularSim_AppendCluster(const GranularGrainState *grains, int count,
                               Vector3 receiverPoint, Vector3 receiverNormal)
 {
-    if (!grains || count <= 0) return 0;
+    if (!grains || count <= 0 || !Granular_IsFiniteVec(receiverPoint)) return 0;
     if (!s_granularInit) GranularSim_Init();
 
     if (GranularSim_GetActiveCount() <= 0) {
         return GranularSim_SpawnCluster(grains, count, receiverPoint, receiverNormal);
     }
 
+    int quality=GfxQuality_Get();
+    int cap=s_usingGpu && GranularGpu_IsAvailable() ?
+        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
+    int available=cap-GranularSim_GetActiveCount();
+    if(available<=0) return 0;
+    if(count>available) count=available;
     float maxR = 0.03f;
     for (int i = 0; i < count; i++) {
+        if(!Granular_IsValidGrain(&grains[i])) return 0;
         if (grains[i].radius > maxR) maxR = grains[i].radius;
     }
 
     if (s_usingGpu && GranularGpu_IsAvailable()) {
-        return GranularGpu_AppendGrains(grains, count, receiverPoint, receiverNormal, maxR * 2.2f);
+        return GranularGpu_AppendGrains(grains, count, receiverPoint, receiverNormal, maxR * 2.3f);
     }
 
     int avail = GRANULAR_CPU_MAX_GRAINS - s_cpuGrainCount;
@@ -156,7 +175,7 @@ int GranularSim_ScatterBed(Vector3 center, float radius, int count,
                            const GranularMaterialId *palette, int paletteCount,
                            float grainRadius, float lifetime, unsigned int seed)
 {
-    if (count <= 0 || radius <= 0.0f) return 0;
+    if (count <= 0 || !Granular_IsFiniteVec(center) || !isfinite(radius) || radius <= 0.0f || !isfinite(grainRadius) || !isfinite(lifetime)) return 0;
     if (!palette || paletteCount <= 0) {
         static const GranularMaterialId k_defaultPal[1] = {GRANULAR_MAT_DRY_LEAF};
         palette = k_defaultPal;
@@ -198,7 +217,7 @@ int GranularSim_ScatterBed(Vector3 center, float radius, int count,
 
 int GranularSim_SpawnWave(const GranularWaveDesc *wave)
 {
-    if (!wave || wave->kind == GRANULAR_WAVE_NONE || wave->duration <= 0.0f) return -1;
+    if (!Granular_IsValidWave(wave)) return -1;
     for (int i = 0; i < s_waveCount; i++) {
         if (s_waves[i].kind == GRANULAR_WAVE_NONE || s_waves[i].elapsed >= s_waves[i].duration) {
             s_waves[i] = *wave;
@@ -234,6 +253,7 @@ void GranularSim_ClearWaves(void)
 void GranularSim_ApplyForceImpulse(Vector3 center, float radius,
                                    Vector3 forceAccel, float swirlRadPerSec)
 {
+    if (!Granular_IsFiniteVec(center) || !Granular_IsFiniteVec(forceAccel) || !isfinite(radius) || !isfinite(swirlRadPerSec)) return;
     if (s_mapBedCount > 0 && radius > 0.01f) {
         Vector3 wakeImp = {forceAccel.x * 0.12f, fmaxf(forceAccel.y * 0.12f, 1.4f), forceAccel.z * 0.12f};
         GranularSim_WakeMapBedNear(center, radius, wakeImp);
@@ -252,6 +272,9 @@ void GranularSim_SetTornadoFunnelEx(Vector3 basePos, float baseRadius, float top
                                     float height, float swirlSpeed, float updraftSpeed,
                                     float swayAmp, float implosionPull, bool active)
 {
+    if (active && (!Granular_IsFiniteVec(basePos) || !isfinite(baseRadius) || baseRadius<=0 ||
+        !isfinite(topRadius) || topRadius<=0 || !isfinite(height) || height<=0 ||
+        !isfinite(swirlSpeed) || !isfinite(updraftSpeed) || !isfinite(swayAmp) || !isfinite(implosionPull))) return;
     if (active) {
         s_cpuFunnelActive = true;
         s_cpuFunnelBase = basePos;
@@ -274,11 +297,12 @@ void GranularSim_SetTornadoFunnelEx(Vector3 basePos, float baseRadius, float top
         s_cpuFunnelSpinDown = 0.0f;
         s_cpuFunnelSpinDownT = 0.0f;
         if (s_cpuFunnelHasPrev) {
-            float dtEst = 1.0f / 60.0f; /* skill calls once per frame */
+            float dtEst = fmaxf(s_lastSimDt,0.001f); /* last simulated frame */
             Vector3 v = Vector3Scale(Vector3Subtract(basePos, s_cpuFunnelPrevBase), 1.0f / dtEst);
             float spd = Vector3Length(v);
-            if (spd > 25.0f) v = Vector3Scale(v, 25.0f / spd); /* reject teleports */
-            s_cpuFunnelVel = Vector3Lerp(s_cpuFunnelVel, v, 0.45f);
+            if (!isfinite(spd)) v=(Vector3){0};
+            else if (spd > 25.0f) v = Vector3Scale(v, 25.0f / spd);
+            s_cpuFunnelVel = Vector3Lerp(s_cpuFunnelVel, v, 1.0f-expf(-35.8702f*dtEst));
         } else {
             s_cpuFunnelVel = (Vector3){0};
             s_cpuFunnelHasPrev = true;
@@ -346,8 +370,16 @@ void GranularSim_ReleaseHaboobBurst(Vector3 epicenter, float radius,
 
 void GranularSim_Update(float dt)
 {
+    dt=Granular_StepTime(dt);
     if (!s_granularInit || dt <= 0.0f) return;
+    s_lastSimDt=dt;
+    float startTime=s_simElapsedTime;
     s_simElapsedTime += dt;
+    /* Expired waves must never wake sleeping debris. */
+    for (int i=0;i<s_waveCount;i++) {
+        if (!Granular_IsValidWave(&s_waves[i]) || s_waves[i].elapsed>=s_waves[i].duration)
+            s_waves[i].kind=GRANULAR_WAVE_NONE;
+    }
 
     if (s_mapBedCount > 0) {
         if (s_cpuFunnelActive) {
@@ -356,9 +388,20 @@ void GranularSim_Update(float dt)
         }
         for (int i = 0; i < s_waveCount; i++) {
             if (s_waves[i].kind != GRANULAR_WAVE_NONE) {
-                float wR = fmaxf(s_waves[i].radius, s_waves[i].topRadius);
+                const GranularWaveDesc *w=&s_waves[i];
+                float wR = fmaxf(w->radius, w->topRadius);
+                Vector3 wakeCenter=w->origin;
+                if (w->kind==GRANULAR_WAVE_TRAVELLING_JET) {
+                    Vector3 dir=Vector3Normalize(w->direction);
+                    if (Vector3LengthSqr(dir)<1e-5f) dir=(Vector3){1,0,0};
+                    float length=w->length>0.5f?w->length:12.0f;
+                    float front=Clamp(w->waveSpeed*(w->elapsed+dt),0.0f,length);
+                    wakeCenter=Vector3Add(w->origin,Vector3Scale(dir,front));
+                    wR=fmaxf(0.2f,w->radius+(w->topRadius-w->radius)*(front/length));
+                    wR+=fabsf(w->waveSpeed)*dt; /* conservative swept XZ wake approximation */
+                }
                 if (wR > 0.1f) {
-                    GranularSim_WakeMapBedNear(s_waves[i].origin, wR,
+                    GranularSim_WakeMapBedNear(wakeCenter, wR,
                                                (Vector3){0.0f, fmaxf(s_waves[i].liftAccel * 0.15f, 1.4f), 0.0f});
                 }
             }
@@ -380,7 +423,15 @@ void GranularSim_Update(float dt)
         return;
     }
 
-    if (s_cpuGrainCount <= 0) return;
+    if (s_cpuGrainCount <= 0) {
+        for(int i=0;i<s_waveCount;i++) if(s_waves[i].kind!=GRANULAR_WAVE_NONE) s_waves[i].elapsed+=dt;
+        s_cpuImpRadius=0.0f;
+        if (s_cpuFunnelSpinDownT>0.0f) {
+            s_cpuFunnelSpinDownT=fmaxf(0.0f,s_cpuFunnelSpinDownT-dt);
+            if(s_cpuFunnelSpinDownT==0.0f) {s_cpuFunnelActive=false;s_cpuFunnelSpinDown=0;s_cpuFunnelVel=(Vector3){0};}
+        }
+        return;
+    }
 
     if (s_cpuImpRadius > 0.001f) {
         for (int i = 0; i < s_cpuGrainCount; i++) {
@@ -417,8 +468,7 @@ void GranularSim_Update(float dt)
     }
 
     if (s_cpuFunnelActive) {
-        static float s_cpuFunnelTime = 0.0f;
-        s_cpuFunnelTime += dt;
+        const float s_cpuFunnelTime=s_simElapsedTime;
         const float sd = s_cpuFunnelSpinDown;
         const float conf = sd > 0.0f ? (1.0f - 0.25f * sd) : 1.0f;
         for (int i = 0; i < s_cpuGrainCount; i++) {
@@ -555,13 +605,17 @@ void GranularSim_Update(float dt)
 
     s_totalShearWork += GranularSim_StepCpuDeterministicWithWaves(
         s_cpuGrains, s_cpuGrainCount, NULL, s_waves, s_waveCount,
-        dt, s_simElapsedTime, s_receiverPoint, s_receiverNormal);
+        dt, startTime, s_receiverPoint, s_receiverNormal);
 
+    /* CPU has no external per-grain handles; stable compaction reclaims slots. */
     int alive = 0;
     for (int i = 0; i < s_cpuGrainCount; i++) {
-        if (s_cpuGrains[i].lifetime > 0.0f) alive++;
+        if (s_cpuGrains[i].lifetime > 0.0f) {
+            if (alive!=i) s_cpuGrains[alive]=s_cpuGrains[i];
+            alive++;
+        }
     }
-    if (alive == 0) s_cpuGrainCount = 0;
+    s_cpuGrainCount=alive;
 }
 
 static void GranularSim_DrawCpuFallback(Camera3D camera, const GranularMaterialProfile *fallbackMat)
@@ -773,6 +827,11 @@ int GranularSim_SeedMapBedFromGrains(const GranularGrainState *grains, int count
     }
     if (count > GRANULAR_MAP_BED_MAX) count = GRANULAR_MAP_BED_MAX;
 
+    for(int i=0;i<count;i++) {
+        GranularGrainState check=grains[i];
+        if (check.lifetime<=0.0f) check.lifetime=999.0f;
+        if(!Granular_IsValidGrain(&check)) return 0;
+    }
     float minX = grains[0].position.x, maxX = grains[0].position.x;
     float minZ = grains[0].position.z, maxZ = grains[0].position.z;
     for (int i = 1; i < count; i++) {
@@ -785,6 +844,7 @@ int GranularSim_SeedMapBedFromGrains(const GranularGrainState *grains, int count
     float spanX = maxX - minX;
     float spanZ = maxZ - minZ;
     float maxSpan = (spanX > spanZ) ? spanX : spanZ;
+    if (!isfinite(maxSpan)) return 0;
     s_bedMinX = minX - 0.5f;
     s_bedMinZ = minZ - 0.5f;
     s_bedCellSpan = (maxSpan + 1.0f) / (float)GRANULAR_BED_GRID_DIM;
@@ -820,7 +880,7 @@ int GranularSim_SeedMapBed(Vector3 center, float radius, int count,
                             unsigned int seed)
 {
     if (!s_granularInit) GranularSim_Init();
-    if (count <= 0 || radius <= 0.1f) return 0;
+    if (count <= 0 || !Granular_IsFiniteVec(center) || !isfinite(radius) || radius <= 0.1f) return 0;
     if (count > GRANULAR_MAP_BED_MAX) count = GRANULAR_MAP_BED_MAX;
 
     static const GranularMaterialId kDefaultMats[5] = {
@@ -868,35 +928,38 @@ int GranularSim_SeedMapBed(Vector3 center, float radius, int count,
 
 int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
 {
-    if (s_mapBedCount <= 0 || radius <= 0.05f) return 0;
-
-    int minCx = (int)floorf((center.x - radius - s_bedMinX) / s_bedCellSpan);
-    int maxCx = (int)floorf((center.x + radius - s_bedMinX) / s_bedCellSpan);
-    int minCz = (int)floorf((center.z - radius - s_bedMinZ) / s_bedCellSpan);
-    int maxCz = (int)floorf((center.z + radius - s_bedMinZ) / s_bedCellSpan);
-    if (maxCx < 0 || minCx >= GRANULAR_BED_GRID_DIM || maxCz < 0 || minCz >= GRANULAR_BED_GRID_DIM) {
-        return 0;
-    }
-    if (minCx < 0) minCx = 0;
-    if (maxCx >= GRANULAR_BED_GRID_DIM) maxCx = GRANULAR_BED_GRID_DIM - 1;
-    if (minCz < 0) minCz = 0;
-    if (maxCz >= GRANULAR_BED_GRID_DIM) maxCz = GRANULAR_BED_GRID_DIM - 1;
+    if (s_mapBedCount<=0 || !isfinite(radius) || radius<=0.05f ||
+        !Granular_IsFiniteVec(center) || !Granular_IsFiniteVec(impulse)) return 0;
+    /* Use double and clamp before converting to int: huge/negative coordinates
+     * cannot overflow the cast even when the query is entirely outside. */
+    double x0=((double)center.x-radius-s_bedMinX)/s_bedCellSpan;
+    double x1=((double)center.x+radius-s_bedMinX)/s_bedCellSpan;
+    double z0=((double)center.z-radius-s_bedMinZ)/s_bedCellSpan;
+    double z1=((double)center.z+radius-s_bedMinZ)/s_bedCellSpan;
+    if(x1<0 || z1<0 || x0>=GRANULAR_BED_GRID_DIM || z0>=GRANULAR_BED_GRID_DIM) return 0;
+    int minCx=(int)fmax(0.0,x0), maxCx=(int)fmin(GRANULAR_BED_GRID_DIM-1,x1);
+    int minCz=(int)fmax(0.0,z0), maxCz=(int)fmin(GRANULAR_BED_GRID_DIM-1,z1);
 
     enum { MAX_WAKE_BATCH = 64 };
+    int quality=GfxQuality_Get();
+    int capacity=s_usingGpu && GranularGpu_IsAvailable() ?
+        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
+    int budget=capacity-GranularSim_GetActiveCount();
+    if(budget<=0) return 0;
+    if(budget>MAX_WAKE_BATCH) budget=MAX_WAKE_BATCH;
     GranularGrainState woken[MAX_WAKE_BATCH];
     int wokenIdx[MAX_WAKE_BATCH];
     int wokenCount = 0;
-    float r2 = radius * radius;
+    double r2 = (double)radius * radius;
 
-    for (int cz = minCz; cz <= maxCz && wokenCount < MAX_WAKE_BATCH; cz++) {
-        for (int cx = minCx; cx <= maxCx && wokenCount < MAX_WAKE_BATCH; cx++) {
+    for (int cz = minCz; cz <= maxCz && wokenCount < budget; cz++) {
+        for (int cx = minCx; cx <= maxCx && wokenCount < budget; cx++) {
             int idx = s_bedCellHead[cz * GRANULAR_BED_GRID_DIM + cx];
-            while (idx >= 0 && wokenCount < MAX_WAKE_BATCH) {
+            while (idx >= 0 && wokenCount < budget) {
                 if (!s_bedAwake[idx]) {
-                    float dx = s_mapBed[idx].position.x - center.x;
-                    float dz = s_mapBed[idx].position.z - center.z;
+                    double dx = (double)s_mapBed[idx].position.x - center.x;
+                    double dz = (double)s_mapBed[idx].position.z - center.z;
                     if (dx * dx + dz * dz <= r2) {
-                        s_bedAwake[idx] = 1;
                         woken[wokenCount] = s_mapBed[idx];
                         woken[wokenCount].velocity = (Vector3){
                             impulse.x + (s_mapBed[idx].seed - 0.5f) * 1.4f,
@@ -904,6 +967,7 @@ int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
                             impulse.z + (0.5f - s_mapBed[idx].seed) * 1.4f
                         };
                         woken[wokenCount].lifetime = 5.0f;
+                        woken[wokenCount].flags=0u;
                         wokenIdx[wokenCount] = idx;
                         wokenCount++;
                     }
@@ -913,13 +977,13 @@ int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
         }
     }
 
-    if (wokenCount > 0) {
-        if (s_usingGpu && GranularGpu_IsAvailable()) {
-            GranularGpu_HideBedIndices(wokenIdx, wokenCount);
-        }
-        GranularSim_AppendCluster(woken, wokenCount, center, (Vector3){0.0f, 1.0f, 0.0f});
-    }
-    return wokenCount;
+    if(wokenCount<=0) return 0;
+    int accepted=GranularSim_AppendCluster(woken,wokenCount,center,(Vector3){0,1,0});
+    if(accepted<0) accepted=0;
+    if(accepted>wokenCount) accepted=wokenCount;
+    for(int i=0;i<accepted;i++) s_bedAwake[wokenIdx[i]]=1;
+    if(accepted>0 && s_usingGpu && GranularGpu_IsAvailable()) GranularGpu_HideBedIndices(wokenIdx,accepted);
+    return accepted;
 }
 
 int GranularSim_GetActiveCount(void)

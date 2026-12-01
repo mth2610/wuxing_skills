@@ -23,7 +23,7 @@
 
 #define MODULAR_MAX_SKINNED_PARTS  8
 #define MODULAR_MAX_SOCKETS        8
-#define MODULAR_MAX_ITEMS        128
+#define MODULAR_MAX_ITEMS        256
 #define MODULAR_MAX_MINION_BATCH  64
 
 // Equipment slots (15 granular slots supporting Modular & Full Outfits)
@@ -47,10 +47,10 @@ typedef enum {
 } ModularSlot;
 
 // Occupied slot bitmasks for Full Outfits
-#define MODULAR_OCCUPIED_TORSO    (1 << MODULAR_SLOT_TORSO)
-#define MODULAR_OCCUPIED_LEGS     (1 << MODULAR_SLOT_LEGS)
-#define MODULAR_OCCUPIED_BOOTS    (1 << MODULAR_SLOT_BOOTS)
-#define MODULAR_OCCUPIED_BRACERS  (1 << MODULAR_SLOT_BRACERS)
+#define MODULAR_OCCUPIED_TORSO    (UINT32_C(1) << MODULAR_SLOT_TORSO)
+#define MODULAR_OCCUPIED_LEGS     (UINT32_C(1) << MODULAR_SLOT_LEGS)
+#define MODULAR_OCCUPIED_BOOTS    (UINT32_C(1) << MODULAR_SLOT_BOOTS)
+#define MODULAR_OCCUPIED_BRACERS  (UINT32_C(1) << MODULAR_SLOT_BRACERS)
 #define MODULAR_OCCUPIED_OUTFIT   (MODULAR_OCCUPIED_TORSO | MODULAR_OCCUPIED_LEGS)
 
 // Entity performance tier
@@ -69,6 +69,7 @@ typedef struct {
     Matrix      localOffset;    // Local translation/rotation at attachment point
     Model       model;
     bool        loaded;
+    bool        hasClothBones;  // Precomputed: true if model skeleton contains any `cloth*` bone
 } ModularItemDef;
 
 // Active loadout for an entity (what it wears and wields)
@@ -116,7 +117,7 @@ int  ModularSystem_RegisterItem(const char *id, ModularSlot slot, bool isSkinned
                                 const char *boneSocket, Vector3 offsetPos, Vector3 offsetRotEuler,
                                 const char *modelGlbPath);
 
-// Lookup item by ID
+// Lookup item by ID (O(1) hash lookup)
 int  ModularSystem_FindItem(const char *id);
 
 // Read-only access to a registered item's definition (NULL when the index is
@@ -130,9 +131,17 @@ const ModularItemDef* ModularSystem_GetItem(int index);
 // Initializes an instance with a default loadout
 void ModularInstance_Init(ModularInstance *inst, ModularTier tier);
 
+// Releases per-instance cloned VBOs and auto-refitted vertex buffers.
+// Must be called when a ModularInstance (e.g. remote hero / boss) is destroyed.
+void ModularInstance_ReleaseRenderCache(ModularInstance *inst);
+
 // Equips an item into a slot
 bool ModularInstance_Equip(ModularInstance *inst, ModularSlot slot, const char *itemId);
 bool ModularInstance_EquipIndex(ModularInstance *inst, ModularSlot slot, int itemIndex);
+
+// Atomically commits a complete loadout once, rebuilding cloth only if skinned garments changed.
+bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *loadout,
+                                  uint32_t occupiedSlotsMask, bool hideBaseBody);
 
 // Advances animation playback for an instance
 void ModularInstance_Update(ModularInstance *inst, float dt, bool isMoving);

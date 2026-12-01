@@ -125,6 +125,18 @@ void FogVolume_Update(int id, const LocalFogVolume *volume);
 void FogVolume_Destroy(int id);
 void FogVolume_ClearAll(void);
 int FogVolume_SpawnTransient(Vector3 pos, float radius, Color color, float density, float duration);
+// Opt-in artistic bulk advection; existing LocalFogVolume layout is unchanged.
+// Call UpdateMotion ONCE after MotionFields_Update(dt), independently of render.
+// Environment_Update retains authored drift/lifetime; this adds induced motion.
+typedef struct FogMotionResponse {
+    unsigned int receiverMask;       // use MOTION_RECEIVER_PARTICLE, etc.
+    float flowCouplingPerSecond;     // approach field medium velocity
+    float forceToAcceleration;       // effective inverse mass (1/kg); 0 disables force/acceleration
+    float relaxationPerSecond;       // decay when outside field
+    float maxSpeedMps;                // cap induced velocity (positive)
+} FogMotionResponse;
+bool FogVolume_SetMotionResponse(int id, const FogMotionResponse *response);
+void FogVolume_UpdateMotion(float dt);
 int FogVolume_GetActiveCount(void);
 const LocalFogVolume *FogVolume_GetByIndex(int index);
 const LocalFogVolume *FogVolume_GetById(int id);

@@ -20,7 +20,8 @@ static Texture2D s_resolvedSource, s_resolvedTexture;
 static Camera3D s_cameraAnchor;
 static bool s_hasCameraAnchor;
 static int s_steadyFrames;
-enum { TAA_SETTLE_FRAMES = 5, TAA_MAX_HISTORY = 8 };
+static unsigned int s_idleFrames;
+enum { TAA_SETTLE_FRAMES = 5, TAA_MAX_HISTORY = 8, TAA_IDLE_RELEASE_FRAMES = 300 };
 static float s_jitterX, s_jitterY;
 
 /* Halton(2,3), eight samples, recentered to exactly zero mean per cycle.
@@ -119,11 +120,15 @@ static float DistanceSquared(Vector3 a, Vector3 b)
 }
 static bool ValidCamera(Camera3D c)
 {
+    double x=(double)c.target.x-c.position.x, y=(double)c.target.y-c.position.y, z=(double)c.target.z-c.position.z;
+    double ux=c.up.x, uy=c.up.y, uz=c.up.z;
+    double d2=x*x+y*y+z*z, u2=ux*ux+uy*uy+uz*uz;
+    double cx=y*uz-z*uy, cy=z*ux-x*uz, cz=x*uy-y*ux;
     return c.projection == CAMERA_PERSPECTIVE && Finite3(c.position) &&
            Finite3(c.target) && Finite3(c.up) && isfinite(c.fovy) &&
            c.fovy > 0.0f && c.fovy < 180.0f &&
-           DistanceSquared(c.position,c.target) > 1e-12f &&
-           DistanceSquared(c.up,(Vector3){0}) > 1e-12f;
+           d2 > 1e-12 && u2 > 1e-12 && d2 < 1e30 && u2 < 1e30 &&
+           cx*cx+cy*cy+cz*cz > 1e-12*d2*u2;
 }
 static bool SameCameraPose(Camera3D a, Camera3D b)
 {
@@ -155,6 +160,7 @@ void TAA_Init(int width, int height)
     s_height = s_width ? height : 0;
     s_format = SceneFormat();
     s_allocationFailed = false;
+    s_idleFrames = 0;
     s_taaShader = LoadShader(0, "post_process/shaders/taa.fs");
     if (s_taaShader.id == rlGetShaderIdDefault()) s_taaShader = (Shader){0};
     if (s_taaShader.id && s_taaShader.locs) {
@@ -191,6 +197,7 @@ void TAA_Shutdown(void)
     s_locHistoryTex = s_locTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
     s_width = s_height = s_format = 0;
     s_initialized = s_allocationFailed = false;
+    s_idleFrames = 0;
     TAA_InvalidateHistory();
 }
 
@@ -207,6 +214,15 @@ void TAA_SetEnabled(bool enabled)
 
 bool TAA_IsEnabled(void) { return s_frameActive; }
 
+/* Keep allocations through short movement bursts, reclaim after sustained
+ * inactivity. Never free a target in the middle of a render pass. */
+static void TAA_IdleFrame(void)
+{
+    if (s_idleFrames < TAA_IDLE_RELEASE_FRAMES) ++s_idleFrames;
+    if (s_idleFrames == TAA_IDLE_RELEASE_FRAMES && (s_history[0].id || s_history[1].id))
+        DestroyTargets();
+}
+
 void TAA_NextFrame(Camera3D camera, int width, int height)
 {
     /* Call at a frame boundary, before any framebuffer or camera is opened. */
@@ -214,19 +230,23 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_frameActive = s_resolvedThisFrame = false;
     s_resolvedSource = s_resolvedTexture = (Texture2D){0};
     s_jitterX = s_jitterY = 0.0f;
-    if (!s_initialized || !s_enabled || !s_taaShader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
+    if (!s_initialized) return;
+    if (width >= 8 && height >= 8) TAA_Resize(width, height);
+    if (!s_enabled || !s_taaShader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
         TAA_InvalidateHistory();
+        TAA_IdleFrame();
         return;
     }
-    TAA_Resize(width, height);
     if (!s_hasCameraAnchor || !SameCameraPose(camera, s_cameraAnchor)) {
         TAA_InvalidateHistory();
         s_cameraAnchor = camera;
         s_hasCameraAnchor = true;
+        TAA_IdleFrame();
         return;
     }
-    if (s_steadyFrames < TAA_SETTLE_FRAMES && ++s_steadyFrames < TAA_SETTLE_FRAMES) return;
+    if (s_steadyFrames < TAA_SETTLE_FRAMES && ++s_steadyFrames < TAA_SETTLE_FRAMES) { TAA_IdleFrame(); return; }
     if (!EnsureTargets()) return;
+    s_idleFrames = 0;
     s_frameActive = true;
     s_jitterX = s_jitter[s_frameIdx].x;
     s_jitterY = s_jitter[s_frameIdx].y;
@@ -272,9 +292,12 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     SetShaderValue(s_taaShader, s_locFirstFrame, &first, SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_taaShader, s_locHistorySamples, &samples, SHADER_UNIFORM_FLOAT);
     rlDisableColorBlend();
+    rlDisableDepthTest();
+    rlDisableDepthMask();
     DrawTexturePro(currHdr, (Rectangle){0,0,(float)s_width,-(float)s_height},
                    (Rectangle){0,0,(float)s_width,(float)s_height}, (Vector2){0}, 0.0f, WHITE);
     rlDrawRenderBatchActive();
+    rlEnableDepthMask();
     rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();

@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdint.h>
 #include <limits.h>
@@ -17,7 +18,43 @@
 #define ANIM_FPS 60.0f
 #define CHAR_MAX_TOTAL_ANIMATIONS 256
 #define CHAR_MAX_SKIN_BONES 128
-#define CHAR_SKIN_CACHE_SLOTS 32
+
+// 4-way set-associative skinning cache: 32 sets x 4 ways = 128 slots (O(1) lookup,
+// prevents shadow-pass / main-pass cache thrashing with 20+ modular characters).
+#define CHAR_SKIN_CACHE_SETS 32
+#define CHAR_SKIN_CACHE_WAYS 4
+#define CHAR_SKIN_CACHE_SLOTS (CHAR_SKIN_CACHE_SETS * CHAR_SKIN_CACHE_WAYS)
+
+// Cached static skeleton metadata (topological order, bind/invBind matrices,
+// pre-resolved bone name mappings, and deflate flags) keyed by RM-owned pointers.
+#define CHAR_SKEL_CACHE_SLOTS 24
+#define CHAR_BONE_HASH_SIZE 256
+
+#define DEFLATE_FLAG_TORSO (1u << 0)
+#define DEFLATE_FLAG_LEG   (1u << 1)
+#define DEFLATE_FLAG_HIPS  (1u << 2)
+#define DEFLATE_FLAG_ARM   (1u << 3)
+
+typedef struct
+{
+    float m0, m1, m2;
+    float m4, m5, m6;
+    float m8, m9, m10;
+    float m12, m13, m14;
+} Mat3x4;
+
+typedef struct
+{
+    float m0, m1, m2;
+    float m4, m5, m6;
+    float m8, m9, m10;
+} Mat3x3;
+
+typedef struct
+{
+    int16_t index;
+    uint32_t hash;
+} BoneHashSlot;
 
 // A cache entry describes the actual uploaded pose, not just its integer frame.
 // Render-thread only; source models and their immutable buffers remain RM-owned.
@@ -33,63 +70,41 @@ typedef struct
     uint64_t lastUseSeq;
 } SkinCacheEntry;
 
+typedef struct
+{
+    const BoneInfo *bonesPtr;
+    const Transform *bindPosePtr;
+    int boneCount;
+    int animBoneCount;
+    bool fromBank;
+    int firstParent;
+    char firstBoneName[32];
+    uint64_t lastUseSeq;
+
+    uint8_t topoOrder[CHAR_MAX_SKIN_BONES];
+    int16_t safeParent[CHAR_MAX_SKIN_BONES];
+    int16_t animBoneIdx[CHAR_MAX_SKIN_BONES];
+    uint8_t bindValid[CHAR_MAX_SKIN_BONES];
+    uint8_t bindUnitScale[CHAR_MAX_SKIN_BONES];
+    uint8_t deflateFlags[CHAR_MAX_SKIN_BONES];
+    float armY[CHAR_MAX_SKIN_BONES];
+    float armZ[CHAR_MAX_SKIN_BONES];
+    Quaternion bindRotNorm[CHAR_MAX_SKIN_BONES];
+    Quaternion invBindRotNorm[CHAR_MAX_SKIN_BONES];
+    Matrix bindPoseMat[CHAR_MAX_SKIN_BONES];
+    Matrix invBindPoseMat[CHAR_MAX_SKIN_BONES];
+} SkeletonCacheEntry;
+
 static SkinCacheEntry s_skinCache[CHAR_SKIN_CACHE_SLOTS];
-static uint64_t s_skinCacheSeq;
+static uint64_t s_skinCacheSeq = 0;
 
-static void SkinCache_InvalidateAll(void)
-{
-    memset(s_skinCache, 0, sizeof(s_skinCache));
-    s_skinCacheSeq = 0;
-}
+static SkeletonCacheEntry s_skelCache[CHAR_SKEL_CACHE_SLOTS];
+static uint64_t s_skelCacheSeq = 0;
 
-static void SkinCache_InvalidateMesh(const Mesh *meshes)
-{
-    if (!meshes) return;
-    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
-        if (s_skinCache[i].meshesPtr == meshes)
-            s_skinCache[i] = (SkinCacheEntry){0};
-}
-
-static bool SkinCache_IsHit(const SkinCacheEntry *key)
-{
-    if (!key->meshesPtr) return false;
-    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
-    {
-        SkinCacheEntry *e = &s_skinCache[i];
-        if (e->meshesPtr != key->meshesPtr) continue;
-        if (e->boneMatrices == key->boneMatrices && e->spring == key->spring &&
-            e->animIndex == key->animIndex && e->frame == key->frame &&
-            e->prevAnimIndex == key->prevAnimIndex && e->prevFrame == key->prevFrame &&
-            e->crossAlpha == key->crossAlpha && e->oneShot == key->oneShot &&
-            e->deflateMask == key->deflateMask && e->clothStamp == key->clothStamp)
-        {
-            e->lastUseSeq = ++s_skinCacheSeq;
-            return true;
-        }
-        return false;
-    }
-    return false;
-}
-
-static void SkinCache_Store(const SkinCacheEntry *key)
-{
-    if (!key->meshesPtr) return;
-    int target = 0, empty = -1;
-    for (int i = 0; i < CHAR_SKIN_CACHE_SLOTS; ++i)
-    {
-        if (s_skinCache[i].meshesPtr == key->meshesPtr)
-        {
-            target = i;
-            empty = -1;
-            break;
-        }
-        if (!s_skinCache[i].meshesPtr && empty < 0) empty = i;
-        if (s_skinCache[i].lastUseSeq < s_skinCache[target].lastUseSeq) target = i;
-    }
-    if (empty >= 0) target = empty;
-    s_skinCache[target] = *key;
-    s_skinCache[target].lastUseSeq = ++s_skinCacheSeq;
-}
+static BoneHashSlot s_bankBoneHash[CHAR_BONE_HASH_SIZE];
+static BoneHashSlot s_modelBoneHash[CHAR_BONE_HASH_SIZE];
+static bool s_bankBoneHashValid = false;
+static bool s_modelBoneHashValid = false;
 
 static Model s_model;
 static ModelAnimation s_animPool[CHAR_MAX_TOTAL_ANIMATIONS];
@@ -98,6 +113,9 @@ static int s_animCount = 0;
 static bool s_animFromBank[CHAR_MAX_TOTAL_ANIMATIONS];
 static char s_animLowerNames[CHAR_MAX_TOTAL_ANIMATIONS][64];
 static bool s_loaded = false;
+
+static char s_bankBoneNames[CHAR_MAX_SKIN_BONES][32];
+static int s_bankBoneCount = 0;
 
 static MeshAdjacency s_charAdjacency;
 static bool s_charAdjacencyBuilt = false;
@@ -168,9 +186,345 @@ static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
     [CHAR_ANIM_CAST] = {"cast", "spell", "flourish", NULL},
     [CHAR_ANIM_MEDITATE] = {"meditate", "meditation", "thiendinh", "charge", NULL},
     [CHAR_ANIM_HIT] = {"hit", "hurt", "damage", NULL},
-    [CHAR_ANIM_KNOCKDOWN] = {"down", "fall", "knockdown", NULL},
+    [CHAR_ANIM_KNOCKDOWN] = {"knockdown", "down", "fall", NULL},
     [CHAR_ANIM_DEATH] = {"death", "die", "defeat", NULL},
 };
+
+// -----------------------------------------------------------------------------
+// Fast math helpers (strictly matching Raylib's column-vector matrix convention)
+// -----------------------------------------------------------------------------
+
+static inline Quaternion QuaternionNormalizeSafe(Quaternion q)
+{
+    float lenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (!isfinite(lenSq) || lenSq < 1e-12f)
+        return QuaternionIdentity();
+    if (fabsf(lenSq - 1.0f) < 1e-6f)
+        return q;
+    float inv = 1.0f / sqrtf(lenSq);
+    return (Quaternion){q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+}
+
+static inline Quaternion SafeQuatFromTo(Vector3 from, Vector3 to)
+{
+    float dot = from.x * to.x + from.y * to.y + from.z * to.z;
+    if (dot >= 0.999999f)
+        return QuaternionIdentity();
+    if (dot <= -0.999999f)
+    {
+        // Antiparallel: pick a stable orthogonal rotation axis for 180-degree turn.
+        Vector3 axis = Vector3CrossProduct((Vector3){1.0f, 0.0f, 0.0f}, from);
+        if (Vector3LengthSqr(axis) < 1e-6f)
+            axis = Vector3CrossProduct((Vector3){0.0f, 1.0f, 0.0f}, from);
+        axis = Vector3Normalize(axis);
+        return (Quaternion){axis.x, axis.y, axis.z, 0.0f};
+    }
+    Vector3 cross = Vector3CrossProduct(from, to);
+    return QuaternionNormalizeSafe((Quaternion){cross.x, cross.y, cross.z, 1.0f + dot});
+}
+
+// Directly computes MatrixMultiply(MatrixMultiply(Scale(s), QuatToMat(q)), Translate(t))
+// = T * R * S in column-vector notation. `q` must be unit-length.
+static inline Matrix TrsToMatrix(Vector3 t, Quaternion q, Vector3 s)
+{
+    float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+    float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+    float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+
+    float r00 = 1.0f - 2.0f * (yy + zz);
+    float r10 = 2.0f * (xy + wz);
+    float r20 = 2.0f * (xz - wy);
+
+    float r01 = 2.0f * (xy - wz);
+    float r11 = 1.0f - 2.0f * (xx + zz);
+    float r21 = 2.0f * (yz + wx);
+
+    float r02 = 2.0f * (xz + wy);
+    float r12 = 2.0f * (yz - wx);
+    float r22 = 1.0f - 2.0f * (xx + yy);
+
+    Matrix m;
+    m.m0 = r00 * s.x; m.m4 = r01 * s.y; m.m8  = r02 * s.z; m.m12 = t.x;
+    m.m1 = r10 * s.x; m.m5 = r11 * s.y; m.m9  = r12 * s.z; m.m13 = t.y;
+    m.m2 = r20 * s.x; m.m6 = r21 * s.y; m.m10 = r22 * s.z; m.m14 = t.z;
+    m.m3 = 0.0f;      m.m7 = 0.0f;      m.m11 = 0.0f;      m.m15 = 1.0f;
+    return m;
+}
+
+// Analytical inverse of T * R * S: (T * R * S)^-1 = S^-1 * R^T * T^-1.
+// `q` must be unit-length and s.{x,y,z} must be non-zero finite.
+static inline Matrix TrsToInverseMatrix(Vector3 t, Quaternion q, Vector3 s)
+{
+    float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+    float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+    float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+
+    float invSx = 1.0f / s.x;
+    float invSy = 1.0f / s.y;
+    float invSz = 1.0f / s.z;
+
+    // Row 0 = col0(R)^T * invSx, Row 1 = col1(R)^T * invSy, Row 2 = col2(R)^T * invSz
+    float a00 = (1.0f - 2.0f * (yy + zz)) * invSx;
+    float a01 = (2.0f * (xy + wz)) * invSx;
+    float a02 = (2.0f * (xz - wy)) * invSx;
+
+    float a10 = (2.0f * (xy - wz)) * invSy;
+    float a11 = (1.0f - 2.0f * (xx + zz)) * invSy;
+    float a12 = (2.0f * (yz + wx)) * invSy;
+
+    float a20 = (2.0f * (xz + wy)) * invSz;
+    float a21 = (2.0f * (yz - wx)) * invSz;
+    float a22 = (1.0f - 2.0f * (xx + yy)) * invSz;
+
+    Matrix m;
+    m.m0 = a00; m.m4 = a01; m.m8  = a02; m.m12 = -(a00 * t.x + a01 * t.y + a02 * t.z);
+    m.m1 = a10; m.m5 = a11; m.m9  = a12; m.m13 = -(a10 * t.x + a11 * t.y + a12 * t.z);
+    m.m2 = a20; m.m6 = a21; m.m10 = a22; m.m14 = -(a20 * t.x + a21 * t.y + a22 * t.z);
+    m.m3 = 0.0f; m.m7 = 0.0f; m.m11 = 0.0f; m.m15 = 1.0f;
+    return m;
+}
+
+// Fast affine 3x4 multiply matching Raylib's MatrixMultiply(left, right) = right * left.
+static inline Matrix AffineMultiply(Matrix left, Matrix right)
+{
+    Matrix r;
+    r.m0  = left.m0 * right.m0  + left.m1 * right.m4  + left.m2 * right.m8;
+    r.m1  = left.m0 * right.m1  + left.m1 * right.m5  + left.m2 * right.m9;
+    r.m2  = left.m0 * right.m2  + left.m1 * right.m6  + left.m2 * right.m10;
+    r.m3  = 0.0f;
+
+    r.m4  = left.m4 * right.m0  + left.m5 * right.m4  + left.m6 * right.m8;
+    r.m5  = left.m4 * right.m1  + left.m5 * right.m5  + left.m6 * right.m9;
+    r.m6  = left.m4 * right.m2  + left.m5 * right.m6  + left.m6 * right.m10;
+    r.m7  = 0.0f;
+
+    r.m8  = left.m8 * right.m0  + left.m9 * right.m4  + left.m10 * right.m8;
+    r.m9  = left.m8 * right.m1  + left.m9 * right.m5  + left.m10 * right.m9;
+    r.m10 = left.m8 * right.m2  + left.m9 * right.m6  + left.m10 * right.m10;
+    r.m11 = 0.0f;
+
+    r.m12 = left.m12 * right.m0 + left.m13 * right.m4 + left.m14 * right.m8  + right.m12;
+    r.m13 = left.m12 * right.m1 + left.m13 * right.m5 + left.m14 * right.m9  + right.m13;
+    r.m14 = left.m12 * right.m2 + left.m13 * right.m6 + left.m14 * right.m10 + right.m14;
+    r.m15 = 1.0f;
+    return r;
+}
+
+static inline bool IsUnitScale(Vector3 s)
+{
+    return fabsf(s.x - 1.0f) < 1e-4f && fabsf(s.y - 1.0f) < 1e-4f && fabsf(s.z - 1.0f) < 1e-4f;
+}
+
+static inline bool IsValidScale(Vector3 s)
+{
+    return isfinite(s.x) && isfinite(s.y) && isfinite(s.z) &&
+           fabsf(s.x) >= 1e-8f && fabsf(s.y) >= 1e-8f && fabsf(s.z) >= 1e-8f;
+}
+
+static inline Mat3x4 PackMat3x4(Matrix m)
+{
+    return (Mat3x4){
+        m.m0, m.m1, m.m2,
+        m.m4, m.m5, m.m6,
+        m.m8, m.m9, m.m10,
+        m.m12, m.m13, m.m14
+    };
+}
+
+static inline Mat3x3 ComputeNormalMat3x3(Matrix bm, bool isOrtho)
+{
+    if (isOrtho)
+    {
+        return (Mat3x3){
+            bm.m0, bm.m1, bm.m2,
+            bm.m4, bm.m5, bm.m6,
+            bm.m8, bm.m9, bm.m10
+        };
+    }
+
+    // Cofactor matrix divided by determinant (inverse-transpose of upper-left 3x3).
+    float c0  = bm.m5 * bm.m10 - bm.m9 * bm.m6;
+    float c1  = bm.m8 * bm.m6  - bm.m4 * bm.m10;
+    float c2  = bm.m4 * bm.m9  - bm.m8 * bm.m5;
+    float c4  = bm.m9 * bm.m2  - bm.m1 * bm.m10;
+    float c5  = bm.m0 * bm.m10 - bm.m8 * bm.m2;
+    float c6  = bm.m8 * bm.m1  - bm.m0 * bm.m9;
+    float c8  = bm.m1 * bm.m6  - bm.m5 * bm.m2;
+    float c9  = bm.m4 * bm.m2  - bm.m0 * bm.m6;
+    float c10 = bm.m0 * bm.m5  - bm.m4 * bm.m1;
+    float det = bm.m0 * c0 + bm.m1 * c1 + bm.m2 * c2;
+    if (isfinite(det) && fabsf(det) > 1e-12f)
+    {
+        float inv = 1.0f / det;
+        return (Mat3x3){
+            c0 * inv, c1 * inv, c2 * inv,
+            c4 * inv, c5 * inv, c6 * inv,
+            c8 * inv, c9 * inv, c10 * inv
+        };
+    }
+    return (Mat3x3){
+        1.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 1.0f
+    };
+}
+
+// -----------------------------------------------------------------------------
+// O(1) Bone-name hash table helpers (FNV-1a)
+// -----------------------------------------------------------------------------
+
+static inline uint32_t HashBoneName(const char *name)
+{
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
+    {
+        h ^= (uint32_t)(*p);
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+
+static void BoneHash_Clear(BoneHashSlot table[CHAR_BONE_HASH_SIZE])
+{
+    for (int i = 0; i < CHAR_BONE_HASH_SIZE; ++i)
+    {
+        table[i].index = -1;
+        table[i].hash = 0;
+    }
+}
+
+static void BoneHash_Insert(BoneHashSlot table[CHAR_BONE_HASH_SIZE], const char *name, int index)
+{
+    if (!name || !*name || index < 0 || index >= CHAR_MAX_SKIN_BONES) return;
+    uint32_t h = HashBoneName(name);
+    uint32_t slot = h & (CHAR_BONE_HASH_SIZE - 1u);
+    for (int step = 0; step < CHAR_BONE_HASH_SIZE; ++step)
+    {
+        uint32_t idx = (slot + (uint32_t)step) & (CHAR_BONE_HASH_SIZE - 1u);
+        if (table[idx].index < 0)
+        {
+            table[idx].index = (int16_t)index;
+            table[idx].hash = h;
+            return;
+        }
+    }
+}
+
+static int BoneHash_LookupBank(const char *name)
+{
+    if (!s_bankBoneHashValid || !name || !*name) return -1;
+    uint32_t h = HashBoneName(name);
+    uint32_t slot = h & (CHAR_BONE_HASH_SIZE - 1u);
+    for (int step = 0; step < CHAR_BONE_HASH_SIZE; ++step)
+    {
+        uint32_t idx = (slot + (uint32_t)step) & (CHAR_BONE_HASH_SIZE - 1u);
+        int16_t bi = s_bankBoneHash[idx].index;
+        if (bi < 0) return -1;
+        if (s_bankBoneHash[idx].hash == h && strcmp(s_bankBoneNames[bi], name) == 0)
+            return (int)bi;
+    }
+    return -1;
+}
+
+static int BoneHash_LookupModel(const char *name)
+{
+    if (!s_modelBoneHashValid || !name || !*name || !s_model.skeleton.bones) return -1;
+    uint32_t h = HashBoneName(name);
+    uint32_t slot = h & (CHAR_BONE_HASH_SIZE - 1u);
+    for (int step = 0; step < CHAR_BONE_HASH_SIZE; ++step)
+    {
+        uint32_t idx = (slot + (uint32_t)step) & (CHAR_BONE_HASH_SIZE - 1u);
+        int16_t bi = s_modelBoneHash[idx].index;
+        if (bi < 0) return -1;
+        if (s_modelBoneHash[idx].hash == h && strcmp(s_model.skeleton.bones[bi].name, name) == 0)
+            return (int)bi;
+    }
+    return -1;
+}
+
+// -----------------------------------------------------------------------------
+// Skin cache (4-way set-associative, O(1) hit/store/invalidate)
+// -----------------------------------------------------------------------------
+
+static inline int SkinCache_SetBase(const Mesh *meshes)
+{
+    uintptr_t ptr = (uintptr_t)meshes;
+    uint32_t h = (uint32_t)((ptr >> 6) ^ (ptr >> 13));
+    h *= 2654435761u;
+    return (int)((h >> 27) & (CHAR_SKIN_CACHE_SETS - 1u)) * CHAR_SKIN_CACHE_WAYS;
+}
+
+static void SkinCache_InvalidateAll(void)
+{
+    memset(s_skinCache, 0, sizeof(s_skinCache));
+    s_skinCacheSeq = 0;
+}
+
+static void SkeletonCache_InvalidateAll(void)
+{
+    memset(s_skelCache, 0, sizeof(s_skelCache));
+    s_skelCacheSeq = 0;
+}
+
+static void SkinCache_InvalidateMesh(const Mesh *meshes)
+{
+    if (!meshes) return;
+    int base = SkinCache_SetBase(meshes);
+    for (int w = 0; w < CHAR_SKIN_CACHE_WAYS; ++w)
+    {
+        if (s_skinCache[base + w].meshesPtr == meshes)
+            s_skinCache[base + w] = (SkinCacheEntry){0};
+    }
+}
+
+static bool SkinCache_IsHit(const SkinCacheEntry *key)
+{
+    if (!key->meshesPtr) return false;
+    int base = SkinCache_SetBase(key->meshesPtr);
+    for (int w = 0; w < CHAR_SKIN_CACHE_WAYS; ++w)
+    {
+        SkinCacheEntry *e = &s_skinCache[base + w];
+        if (e->meshesPtr != key->meshesPtr) continue;
+        if (e->boneMatrices == key->boneMatrices && e->spring == key->spring &&
+            e->animIndex == key->animIndex && e->frame == key->frame &&
+            e->prevAnimIndex == key->prevAnimIndex && e->prevFrame == key->prevFrame &&
+            e->crossAlpha == key->crossAlpha && e->oneShot == key->oneShot &&
+            e->deflateMask == key->deflateMask && e->clothStamp == key->clothStamp)
+        {
+            e->lastUseSeq = ++s_skinCacheSeq;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+static void SkinCache_Store(const SkinCacheEntry *key)
+{
+    if (!key->meshesPtr) return;
+    int base = SkinCache_SetBase(key->meshesPtr);
+    int target = base;
+    int empty = -1;
+    for (int w = 0; w < CHAR_SKIN_CACHE_WAYS; ++w)
+    {
+        int i = base + w;
+        if (s_skinCache[i].meshesPtr == key->meshesPtr)
+        {
+            target = i;
+            empty = -1;
+            break;
+        }
+        if (!s_skinCache[i].meshesPtr && empty < 0) empty = i;
+        if (s_skinCache[i].lastUseSeq < s_skinCache[target].lastUseSeq) target = i;
+    }
+    if (empty >= 0) target = empty;
+    s_skinCache[target] = *key;
+    s_skinCache[target].lastUseSeq = ++s_skinCacheSeq;
+}
+
+// -----------------------------------------------------------------------------
+// String & JSON utilities
+// -----------------------------------------------------------------------------
 
 static void ToLowerCopy(char *dst, const char *src, int maxLen)
 {
@@ -182,6 +536,17 @@ static void ToLowerCopy(char *dst, const char *src, int maxLen)
         dst[i] = (char)tolower((unsigned char)src[i]);
     }
     dst[i] = '\0';
+}
+
+static bool EqualsIgnoreCaseN(const char *a, size_t aLen, const char *b)
+{
+    size_t i = 0;
+    for (; i < aLen && b[i] != '\0'; ++i)
+    {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+            return false;
+    }
+    return i == aLen && b[i] == '\0';
 }
 
 static bool SlotContainsAnim(CharacterAnimSlot slot, int animIdx)
@@ -210,91 +575,7 @@ static bool AddSlotIndex(CharacterAnimSlot slot, int animIdx)
     return false;
 }
 
-// Lightweight JSON manifest parser for assets/characters/player_anims.json
-static void LoadAnimManifest(const char *manifestPath)
-{
-    if (!manifestPath || !manifestPath[0])
-        return;
-    char *text = LoadFileText(manifestPath);
-    if (!text)
-        return;
-
-    size_t textSize = strlen(text);
-    if (textSize >= INT_MAX) { UnloadFileText(text); return; }
-    int textLen = (int)textSize;
-    char *lowerText = (char *)malloc((size_t)textLen + 1);
-    if (!lowerText)
-    {
-        UnloadFileText(text);
-        return;
-    }
-    ToLowerCopy(lowerText, text, textLen + 1);
-
-    TraceLog(LOG_INFO, "CHARACTER_MODEL: Loading animation manifest from %s", manifestPath);
-
-    for (int slot = 0; slot < CHAR_ANIM_COUNT; slot++)
-    {
-        char slotKey[64];
-        char quotedKey[72];
-        ToLowerCopy(slotKey, s_slotNames[slot], sizeof(slotKey));
-        snprintf(quotedKey, sizeof(quotedKey), "\"%s\"", slotKey);
-
-        char *pos = strstr(lowerText, quotedKey);
-        if (pos)
-        {
-            size_t offset = (size_t)(pos - lowerText);
-            char *colon = strchr(text + offset, ':');
-            if (colon)
-            {
-                char *arrStart = strchr(colon, '[');
-                char *arrEnd = arrStart ? strchr(arrStart, ']') : strchr(colon, '\n');
-                if (!arrEnd)
-                    arrEnd = colon + strlen(colon);
-
-                int len = (int)(arrEnd - colon);
-                char lineBuf[1024];
-                if (len >= (int)sizeof(lineBuf))
-                    len = sizeof(lineBuf) - 1;
-                strncpy(lineBuf, colon, len);
-                lineBuf[len] = '\0';
-
-                // Extract quoted clip names
-                char *p = lineBuf;
-                bool slotCleared = false;
-                while ((p = strchr(p, '\"')) != NULL)
-                {
-                    p++; // skip opening quote
-                    char *closeQ = strchr(p, '\"');
-                    if (!closeQ)
-                        break;
-                    *closeQ = '\0';
-
-                    int idx = CharacterModel_FindAnimIndex(p);
-                    if (idx >= 0)
-                    {
-                        if (!slotCleared)
-                        {
-                            CharacterModel_ClearSlotVariants((CharacterAnimSlot)slot);
-                            slotCleared = true;
-                        }
-                        CharacterModel_AddSlotVariant((CharacterAnimSlot)slot, idx);
-                        TraceLog(LOG_INFO, "CHARACTER_MODEL: Manifest mapped slot %s variant %d -> \"%s\" (clip %d)",
-                                 s_slotNames[slot], s_slots[slot].count - 1, s_animations[idx].name, idx);
-                    }
-                    p = closeQ + 1;
-                }
-            }
-        }
-    }
-
-    free(lowerText);
-    UnloadFileText(text);
-}
-
-static char s_bankBoneNames[CHAR_MAX_SKIN_BONES][32];
-static int s_bankBoneCount = 0;
-
-// Small bounded JSON reader used only during loading. No reads beyond the GLB chunk.
+// Small bounded JSON reader used during loading. Never reads beyond `end`.
 static const char *JsonSpace(const char *p, const char *end)
 {
     while (p < end && isspace((unsigned char)*p)) ++p;
@@ -369,6 +650,124 @@ static const char *JsonMember(const char *p, const char *end, const char *name)
         p = JsonSpace(p, end);
         if (p >= end || *p++ != ',') return NULL;
     }
+}
+
+static void ManifestAddClipFromToken(CharacterAnimSlot slot, bool *slotCleared,
+                                     const char *strStart, const char *strEnd)
+{
+    if (!strStart || !strEnd || strEnd <= strStart + 2) return;
+    size_t len = (size_t)(strEnd - strStart - 2);
+    if (len == 0 || len >= 64) return;
+
+    char clipName[64];
+    memcpy(clipName, strStart + 1, len);
+    clipName[len] = '\0';
+
+    int idx = CharacterModel_FindAnimIndex(clipName);
+    if (idx >= 0)
+    {
+        if (!(*slotCleared))
+        {
+            CharacterModel_ClearSlotVariants(slot);
+            *slotCleared = true;
+        }
+        CharacterModel_AddSlotVariant(slot, idx);
+        TraceLog(LOG_INFO, "CHARACTER_MODEL: Manifest mapped slot %s variant %d -> \"%s\" (clip %d)",
+                 s_slotNames[slot], s_slots[slot].count - 1, s_animations[idx].name, idx);
+    }
+}
+
+// Structured JSON manifest parser for assets/characters/player_anims.json.
+// Avoids substring false-matches, handles both arrays and single strings, and has no line length cap.
+static void LoadAnimManifest(const char *manifestPath)
+{
+    if (!manifestPath || !manifestPath[0])
+        return;
+    char *text = LoadFileText(manifestPath);
+    if (!text)
+        return;
+
+    size_t textSize = strlen(text);
+    const char *p = text;
+    const char *end = text + textSize;
+    p = JsonSpace(p, end);
+    if (p >= end || *p != '{')
+    {
+        UnloadFileText(text);
+        return;
+    }
+
+    TraceLog(LOG_INFO, "CHARACTER_MODEL: Loading animation manifest from %s", manifestPath);
+    p = JsonSpace(p + 1, end);
+    while (p < end && *p != '}')
+    {
+        const char *keyStart = p;
+        const char *keyEnd = JsonStringEnd(p, end);
+        if (!keyEnd) break;
+        p = JsonSpace(keyEnd, end);
+        if (p >= end || *p++ != ':') break;
+        p = JsonSpace(p, end);
+        if (p >= end) break;
+
+        int matchedSlot = -1;
+        size_t keyLen = (size_t)(keyEnd - keyStart - 2);
+        for (int slot = 0; slot < CHAR_ANIM_COUNT; ++slot)
+        {
+            if (EqualsIgnoreCaseN(keyStart + 1, keyLen, s_slotNames[slot]))
+            {
+                matchedSlot = slot;
+                break;
+            }
+        }
+
+        if (matchedSlot >= 0 && *p == '[')
+        {
+            bool slotCleared = false;
+            p = JsonSpace(p + 1, end);
+            while (p < end && *p != ']')
+            {
+                if (*p == '"')
+                {
+                    const char *strEnd = JsonStringEnd(p, end);
+                    if (!strEnd) { p = end; break; }
+                    ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
+                    p = strEnd;
+                }
+                else
+                {
+                    p = JsonSkip(p, end, 0);
+                    if (!p) { p = end; break; }
+                }
+                p = JsonSpace(p, end);
+                if (p < end && *p == ',')
+                    p = JsonSpace(p + 1, end);
+                else if (p < end && *p != ']')
+                    { p = end; break; }
+            }
+            if (p < end && *p == ']') ++p;
+        }
+        else if (matchedSlot >= 0 && *p == '"')
+        {
+            const char *strEnd = JsonStringEnd(p, end);
+            if (!strEnd) break;
+            bool slotCleared = false;
+            ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
+            p = strEnd;
+        }
+        else
+        {
+            p = JsonSkip(p, end, 0);
+            if (!p) break;
+        }
+
+        p = JsonSpace(p, end);
+        if (p < end && *p == ',')
+            p = JsonSpace(p + 1, end);
+        else
+            break;
+    }
+
+    UnloadFileText(text);
 }
 
 static uint32_t ReadLE32(const unsigned char *p)
@@ -465,13 +864,62 @@ static void RegisterAnimation(const ModelAnimation *a, bool fromBank)
     ++s_animCount;
 }
 
+static bool IsUnarmedAutoMatchSlot(CharacterAnimSlot slot)
+{
+    switch (slot)
+    {
+        case CHAR_ANIM_IDLE:
+        case CHAR_ANIM_WALK:
+        case CHAR_ANIM_RUN:
+        case CHAR_ANIM_JUMP:
+        case CHAR_ANIM_DODGE:
+        case CHAR_ANIM_BLOCK:
+        case CHAR_ANIM_PARRY:
+        case CHAR_ANIM_CAST:
+        case CHAR_ANIM_HIT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool ShouldExcludeClipForSlot(CharacterAnimSlot slot, const char *lowerName)
+{
+    if (IsUnarmedAutoMatchSlot(slot) && strstr(lowerName, "sword") != NULL)
+        return true;
+
+    if (slot == CHAR_ANIM_JUMP)
+    {
+        if (strstr(lowerName, "jump_down") != NULL ||
+            strstr(lowerName, "jumping_down") != NULL ||
+            strstr(lowerName, "jumpdown") != NULL ||
+            strstr(lowerName, "jump_slash") != NULL)
+            return true;
+    }
+    else if (slot == CHAR_ANIM_KNOCKDOWN)
+    {
+        if (strstr(lowerName, "jump_down") != NULL ||
+            strstr(lowerName, "jumping_down") != NULL ||
+            strstr(lowerName, "jumpdown") != NULL ||
+            strstr(lowerName, "fall_a_loop") != NULL)
+            return true;
+    }
+    return false;
+}
+
 bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
 {
     s_loaded = false;
     SkinCache_InvalidateAll();
+    SkeletonCache_InvalidateAll();
+    BoneHash_Clear(s_bankBoneHash);
+    BoneHash_Clear(s_modelBoneHash);
+    s_bankBoneHashValid = false;
+    s_modelBoneHashValid = false;
     s_animCount = 0;
     s_bankBoneCount = 0;
     s_charAdjacencyBuilt = false;
+    s_model = (Model){0};
 
     for (int i = 0; i < CHAR_ANIM_COUNT; i++)
     {
@@ -486,12 +934,19 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     s_model = ResourceManager_LoadModel(meshPath);
     if (s_model.meshCount <= 0 || !s_model.meshes)
     {
+        s_model = (Model){0};
         return false;
     }
 
     SurfaceMaterial_Apply(&s_model);
 
-    s_animCount = 0;
+    if (s_model.skeleton.bones != NULL && s_model.skeleton.boneCount > 0 &&
+        s_model.skeleton.boneCount <= CHAR_MAX_SKIN_BONES)
+    {
+        for (int b = 0; b < s_model.skeleton.boneCount; ++b)
+            BoneHash_Insert(s_modelBoneHash, s_model.skeleton.bones[b].name, b);
+        s_modelBoneHashValid = true;
+    }
 
     // 1. Check embedded animations in meshPath
     int embCount = 0;
@@ -505,20 +960,25 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     }
 
     // 2. Check external animation bank path
-    s_bankBoneCount = 0;
     if (animBankPath && animBankPath[0] != '\0' && strcmp(meshPath, animBankPath) != 0)
     {
         s_bankBoneCount = LoadGlbSkinBoneNames(animBankPath, s_bankBoneNames);
         if (s_bankBoneCount > 0)
         {
+            for (int b = 0; b < s_bankBoneCount; ++b)
+                BoneHash_Insert(s_bankBoneHash, s_bankBoneNames[b], b);
+            s_bankBoneHashValid = true;
             TraceLog(LOG_INFO, "CHARACTER_MODEL: Parsed %d joint names from animation bank %s ([0]=%s, [1]=%s, [2]=%s)",
                      s_bankBoneCount, animBankPath,
                      s_bankBoneNames[0],
                      (s_bankBoneCount > 1) ? s_bankBoneNames[1] : "-",
                      (s_bankBoneCount > 2) ? s_bankBoneNames[2] : "-");
         }
-        if (s_bankBoneCount == 0)
+        else
+        {
             TraceLog(LOG_WARNING, "CHARACTER_MODEL: Bank joint names unavailable; using legacy model-order fallback");
+        }
+
         int bankCount = 0;
         ModelAnimation *bankAnims = ResourceManager_LoadModelAnimations(animBankPath, &bankCount);
         if (bankAnims && bankCount > 0)
@@ -551,6 +1011,7 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     {
         TraceLog(LOG_WARNING, "CHARACTER_MODEL: %s has no animations and bank (%s) returned none",
                  meshPath, animBankPath ? animBankPath : "NULL");
+        s_model = (Model){0};
         return false;
     }
 
@@ -565,18 +1026,22 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
                  (float)s_animations[a].keyframeCount / ANIM_FPS);
     }
 
-    // Auto-match slots based on keywords
+    // Auto-match slots based on keywords (filtering cross-category false positives such as
+    // sword clips polluting unarmed slots or jump_down polluting jump/knockdown).
     for (int slot = 0; slot < CHAR_ANIM_COUNT; slot++)
     {
+        CharacterAnimSlot s = (CharacterAnimSlot)slot;
         for (int a = 0; a < s_animCount; a++)
         {
             const char *lowerName = s_animLowerNames[a];
+            if (ShouldExcludeClipForSlot(s, lowerName))
+                continue;
 
             for (int k = 0; k < 6 && s_keywords[slot][k] != NULL; k++)
             {
                 if (strstr(lowerName, s_keywords[slot][k]) != NULL)
                 {
-                    AddSlotIndex((CharacterAnimSlot)slot, a);
+                    AddSlotIndex(s, a);
                     break;
                 }
             }
@@ -584,6 +1049,13 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     }
 
     // Fallbacks for unassigned slots
+    if (s_slots[CHAR_ANIM_IDLE].count == 0)
+    {
+        if (s_slots[CHAR_ANIM_SWORD_IDLE].count > 0)
+            AddSlotIndex(CHAR_ANIM_IDLE, s_slots[CHAR_ANIM_SWORD_IDLE].indices[0]);
+        else
+            AddSlotIndex(CHAR_ANIM_IDLE, 0);
+    }
     if (s_slots[CHAR_ANIM_RUN].count == 0 && s_slots[CHAR_ANIM_WALK].count > 0)
     {
         AddSlotIndex(CHAR_ANIM_RUN, s_slots[CHAR_ANIM_WALK].indices[0]);
@@ -684,6 +1156,7 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
     CharacterModel_PrintInfo();
 
     SkinCache_InvalidateAll();
+    SkeletonCache_InvalidateAll();
     s_loaded = true;
     return true;
 }
@@ -718,16 +1191,20 @@ void CharacterModel_ResetState(CharacterAnimState *state)
 
 static void CharacterModel_BeginBlend(CharacterAnimState *state, int oldAnimIdx, int oldFrame, float blendSecs)
 {
-    if (!state || oldAnimIdx < 0 || oldAnimIdx >= s_animCount || blendSecs <= 0.001f)
+    if (!state || oldAnimIdx < 0 || oldAnimIdx >= s_animCount || !isfinite(blendSecs) || blendSecs <= 0.001f)
     {
         if (state)
         {
             state->prevAnimIndex = -1;
+            state->prevFrame = 0;
             state->blendTimer = 0.0f;
             state->blendDuration = 0.0f;
         }
         return;
     }
+    int maxFrame = s_animations[oldAnimIdx].keyframeCount - 1;
+    if (oldFrame < 0) oldFrame = 0;
+    if (oldFrame > maxFrame) oldFrame = maxFrame;
     state->prevAnimIndex = oldAnimIdx;
     state->prevFrame = oldFrame;
     state->blendTimer = 0.0f;
@@ -759,10 +1236,18 @@ static void AdvanceLoop(CharacterAnimState *state, int count, double advance)
 {
     if (count <= 0) { state->frame = 0; state->frameTimer = 0.0f; return; }
     double phase = fmod(advance, (double)count);
-    if (phase < 0.0) phase += count;
-    state->frame = (int)phase;
-    state->frameTimer = (float)(phase - state->frame);
-    // A float rounding to 1 must not leave the state outside its invariant.
+    if (phase < 0.0) phase += (double)count;
+    int frame = (int)phase;
+    // Guard IEEE-754 edge case where tiny negative phase + count rounds to count.
+    if (frame < 0 || frame >= count)
+    {
+        state->frame = 0;
+        state->frameTimer = 0.0f;
+        return;
+    }
+    state->frame = frame;
+    state->frameTimer = (float)(phase - (double)frame);
+    if (state->frameTimer < 0.0f) state->frameTimer = 0.0f;
     if (state->frameTimer >= 1.0f)
     {
         state->frame = (state->frame + 1) % count;
@@ -816,12 +1301,13 @@ void CharacterModel_UpdateLocomotion(CharacterAnimState *state, float dt, Charac
     double speed = state->oneShotSpeed;
     if (!isfinite(speed) || speed <= 0.0) speed = 1.0;
     double rate = ANIM_FPS * speed;
-    double remaining = (count - phase) / rate;
+    double remaining = ((double)count - phase) / rate;
     if ((double)dt < remaining)
     {
         double next = phase + (double)dt * rate;
-        state->frame = next < count ? (int)next : count - 1;
-        state->frameTimer = (float)(next - state->frame);
+        state->frame = next < (double)count ? (int)next : count - 1;
+        state->frameTimer = (float)(next - (double)state->frame);
+        if (state->frameTimer < 0.0f) state->frameTimer = 0.0f;
         if (state->frameTimer >= 1.0f) state->frameTimer = 0.99999994f;
         return;
     }
@@ -1036,29 +1522,38 @@ int CharacterModel_FindAnimIndex(const char *name)
 
     char lowerTarget[64];
     ToLowerCopy(lowerTarget, name, sizeof(lowerTarget));
+
+    // 1. Direct exact match
     for (int i = 0; i < s_animCount; ++i)
-        if (strcmp(s_animLowerNames[i], lowerTarget) == 0) return i;
+    {
+        if (strcmp(s_animLowerNames[i], lowerTarget) == 0)
+            return i;
+    }
+
+    // 2. Alias expansion (only re-run exact match if an alias matched)
+    bool aliased = false;
     for (int a = 0; a < (int)(sizeof(kAliases) / sizeof(kAliases[0])); a++)
     {
         if (strcmp(lowerTarget, kAliases[a].alias) == 0)
         {
             ToLowerCopy(lowerTarget, kAliases[a].target, sizeof(lowerTarget));
+            aliased = true;
             break;
         }
     }
-
-    // 1. Exact match
-    for (int i = 0; i < s_animCount; i++)
+    if (aliased)
     {
-        const char *lowerClip = s_animLowerNames[i];
-        if (strcmp(lowerClip, lowerTarget) == 0)
-            return i;
+        for (int i = 0; i < s_animCount; i++)
+        {
+            if (strcmp(s_animLowerNames[i], lowerTarget) == 0)
+                return i;
+        }
     }
-    // 2. Substring match
+
+    // 3. Substring match
     for (int i = 0; i < s_animCount; i++)
     {
-        const char *lowerClip = s_animLowerNames[i];
-        if (strstr(lowerClip, lowerTarget) != NULL)
+        if (strstr(s_animLowerNames[i], lowerTarget) != NULL)
             return i;
     }
     return -1;
@@ -1103,100 +1598,215 @@ void CharacterModel_PrintInfo(void)
     TraceLog(LOG_INFO, "====================================================================");
 }
 
-#define DEFLATE_FLAG_TORSO (1u << 0)
-#define DEFLATE_FLAG_LEG (1u << 1)
-#define DEFLATE_FLAG_HIPS (1u << 2)
-#define DEFLATE_FLAG_ARM (1u << 3)
+// -----------------------------------------------------------------------------
+// Bone name lookup & Skeleton metadata cache
+// -----------------------------------------------------------------------------
 
-
-
-static Matrix BindPoseMatrixOf(const Model *model, int boneIndex)
+static inline bool AnimIsFromBank(const ModelAnimation *anim)
 {
-    Transform *bp = &model->skeleton.bindPose[boneIndex];
-    return MatrixMultiply(MatrixMultiply(MatrixScale(bp->scale.x, bp->scale.y, bp->scale.z),
-                                         QuaternionToMatrix(bp->rotation)),
-                          MatrixTranslate(bp->translation.x, bp->translation.y, bp->translation.z));
+    if (!anim) return false;
+    if (anim >= s_animPool && anim < s_animPool + s_animCount)
+        return s_animFromBank[anim - s_animPool];
+    return false;
 }
 
-// Lookup bone index by name in the animation bank's own skins[0].joints table first
-// (immune to joint-order differences between player.glb, body GLBs, and humanoid_anims.glb).
-static int FindAnimBoneIndexByName(const ModelAnimation *anim, const char *boneName, int hintIdx)
+static int FindAnimBoneIndexByNameEx(bool fromBank, int animBoneCount, const char *boneName, int hintIdx)
 {
-    if (!anim || !boneName || !*boneName || anim->boneCount <= 0)
+    if (!boneName || !*boneName || animBoneCount <= 0)
         return -1;
 
-    if (s_animFromBank[anim - s_animations] && s_bankBoneCount > 0 && anim->boneCount == s_bankBoneCount)
+    if (fromBank && s_bankBoneCount > 0 && animBoneCount == s_bankBoneCount)
     {
         if (hintIdx >= 0 && hintIdx < s_bankBoneCount &&
             strcmp(boneName, s_bankBoneNames[hintIdx]) == 0)
         {
             return hintIdx;
         }
-        for (int a = 0; a < s_bankBoneCount; a++)
-        {
-            if (strcmp(boneName, s_bankBoneNames[a]) == 0)
-            {
-                return a;
-            }
-        }
-        return -1;
+        return BoneHash_LookupBank(boneName);
     }
 
     if (s_model.skeleton.bones != NULL)
     {
-        if (hintIdx >= 0 && hintIdx < s_model.skeleton.boneCount && hintIdx < anim->boneCount &&
+        if (hintIdx >= 0 && hintIdx < s_model.skeleton.boneCount && hintIdx < animBoneCount &&
             strcmp(boneName, s_model.skeleton.bones[hintIdx].name) == 0)
         {
             return hintIdx;
         }
-        for (int a = 0; a < s_model.skeleton.boneCount && a < anim->boneCount; a++)
+        if (s_modelBoneHashValid)
+        {
+            int found = BoneHash_LookupModel(boneName);
+            return (found >= 0 && found < animBoneCount) ? found : -1;
+        }
+        for (int a = 0; a < s_model.skeleton.boneCount && a < animBoneCount; a++)
         {
             if (strcmp(boneName, s_model.skeleton.bones[a].name) == 0)
-            {
                 return a;
-            }
         }
         return -1;
     }
 
-    return (hintIdx >= 0 && hintIdx < anim->boneCount) ? hintIdx : -1;
+    return (hintIdx >= 0 && hintIdx < animBoneCount) ? hintIdx : -1;
 }
 
-// Trích xuất Quaternion xoay thuần túy từ ma trận biến đổi 4x4 (loại bỏ scale & translation)
+static inline int FindAnimBoneIndexByName(const ModelAnimation *anim, const char *boneName, int hintIdx)
+{
+    if (!anim) return -1;
+    return FindAnimBoneIndexByNameEx(AnimIsFromBank(anim), anim->boneCount, boneName, hintIdx);
+}
+
+static uint8_t ClassifyDeflateFlags(const char *name)
+{
+    if (!name) return 0;
+    if (strstr(name, "Spine")) return DEFLATE_FLAG_TORSO;
+    if (strstr(name, "Shoulder")) return DEFLATE_FLAG_TORSO | DEFLATE_FLAG_ARM;
+    if (strstr(name, "UpLeg") || strstr(name, "Leg")) return DEFLATE_FLAG_LEG;
+    if (strstr(name, "Hips")) return DEFLATE_FLAG_HIPS;
+    if (strstr(name, "Arm")) return DEFLATE_FLAG_ARM;
+    return 0;
+}
+
+static void TopoVisitBone(const BoneInfo *bones, int boneCount, int b,
+                          uint8_t *state, int16_t *safeParent, uint8_t *topoOrder, int *outCount)
+{
+    if (state[b] != 0) return;
+    state[b] = 1; // visiting
+
+    int p = bones[b].parent;
+    if (p >= 0 && p < boneCount && p != b)
+    {
+        if (state[p] == 0)
+            TopoVisitBone(bones, boneCount, p, state, safeParent, topoOrder, outCount);
+        safeParent[b] = (state[p] == 2) ? (int16_t)p : (int16_t)-1;
+    }
+    else
+    {
+        safeParent[b] = -1;
+    }
+
+    state[b] = 2; // visited
+    topoOrder[(*outCount)++] = (uint8_t)b;
+}
+
+static const SkeletonCacheEntry *SkeletonCache_Get(const Model *model, bool fromBank, int animBoneCount)
+{
+    const int boneCount = model->skeleton.boneCount;
+    const BoneInfo *bones = model->skeleton.bones;
+    const Transform *bindPose = model->skeleton.bindPose;
+    if (boneCount <= 0 || boneCount > CHAR_MAX_SKIN_BONES || !bones || !bindPose)
+        return NULL;
+
+    int lruIdx = 0;
+    int emptyIdx = -1;
+    for (int i = 0; i < CHAR_SKEL_CACHE_SLOTS; ++i)
+    {
+        SkeletonCacheEntry *e = &s_skelCache[i];
+        if (e->bonesPtr == bones && e->bindPosePtr == bindPose &&
+            e->boneCount == boneCount && e->animBoneCount == animBoneCount &&
+            e->fromBank == fromBank && e->firstParent == bones[0].parent &&
+            strncmp(e->firstBoneName, bones[0].name, sizeof(e->firstBoneName)) == 0)
+        {
+            e->lastUseSeq = ++s_skelCacheSeq;
+            return e;
+        }
+        if (!e->bonesPtr && emptyIdx < 0) emptyIdx = i;
+        if (e->lastUseSeq < s_skelCache[lruIdx].lastUseSeq) lruIdx = i;
+    }
+
+    int slot = (emptyIdx >= 0) ? emptyIdx : lruIdx;
+    SkeletonCacheEntry *e = &s_skelCache[slot];
+    e->bonesPtr = bones;
+    e->bindPosePtr = bindPose;
+    e->boneCount = boneCount;
+    e->animBoneCount = animBoneCount;
+    e->fromBank = fromBank;
+    e->firstParent = bones[0].parent;
+    memcpy(e->firstBoneName, bones[0].name, sizeof(e->firstBoneName) - 1);
+    e->firstBoneName[sizeof(e->firstBoneName) - 1] = '\0';
+    e->lastUseSeq = ++s_skelCacheSeq;
+
+    // Build parent-before-child topological evaluation order once.
+    uint8_t visitState[CHAR_MAX_SKIN_BONES] = {0};
+    int topoCount = 0;
+    for (int b = 0; b < boneCount; ++b)
+    {
+        if (visitState[b] == 0)
+            TopoVisitBone(bones, boneCount, b, visitState, e->safeParent, e->topoOrder, &topoCount);
+    }
+
+    // Precompute bind matrices, inverse bind matrices, anim mappings, and deflate flags once.
+    for (int b = 0; b < boneCount; ++b)
+    {
+        const Transform bp = bindPose[b];
+        e->animBoneIdx[b] = (int16_t)FindAnimBoneIndexByNameEx(fromBank, animBoneCount, bones[b].name, b);
+        e->deflateFlags[b] = ClassifyDeflateFlags(bones[b].name);
+        e->armY[b] = bp.translation.y;
+        e->armZ[b] = bp.translation.z;
+
+        Quaternion qBind = QuaternionNormalizeSafe(bp.rotation);
+        e->bindRotNorm[b] = qBind;
+        e->invBindRotNorm[b] = QuaternionInvert(qBind);
+
+        if (IsValidScale(bp.scale) &&
+            isfinite(bp.translation.x) && isfinite(bp.translation.y) && isfinite(bp.translation.z))
+        {
+            e->bindValid[b] = 1;
+            e->bindUnitScale[b] = IsUnitScale(bp.scale) ? 1 : 0;
+            e->bindPoseMat[b] = TrsToMatrix(bp.translation, qBind, bp.scale);
+            e->invBindPoseMat[b] = TrsToInverseMatrix(bp.translation, qBind, bp.scale);
+        }
+        else
+        {
+            e->bindValid[b] = 0;
+            e->bindUnitScale[b] = 0;
+            e->bindPoseMat[b] = MatrixIdentity();
+            e->invBindPoseMat[b] = MatrixIdentity();
+        }
+    }
+
+    return e;
+}
+
+static Matrix BindPoseMatrixOf(const Model *model, int boneIndex)
+{
+    const Transform *bp = &model->skeleton.bindPose[boneIndex];
+    return TrsToMatrix(bp->translation, QuaternionNormalizeSafe(bp->rotation), bp->scale);
+}
+
+// Extracts pure rotation quaternion from a 4x4 affine matrix (removes scale, shear, and reflection).
 static Quaternion MatrixToRotationQuatClean(Matrix m)
 {
-    Vector3 col0 = {m.m0, m.m1, m.m2};
-    Vector3 col1 = {m.m4, m.m5, m.m6};
-    Vector3 col2 = {m.m8, m.m9, m.m10};
-    float sx = Vector3Length(col0);
-    float sy = Vector3Length(col1);
-    float sz = Vector3Length(col2);
-    if (sx > 1e-6f)
+    float sx = sqrtf(m.m0 * m.m0 + m.m1 * m.m1 + m.m2 * m.m2);
+    float sy = sqrtf(m.m4 * m.m4 + m.m5 * m.m5 + m.m6 * m.m6);
+    float sz = sqrtf(m.m8 * m.m8 + m.m9 * m.m9 + m.m10 * m.m10);
+    if (!isfinite(sx) || !isfinite(sy) || !isfinite(sz) ||
+        sx <= 1e-6f || sy <= 1e-6f || sz <= 1e-6f)
     {
-        m.m0 /= sx;
-        m.m1 /= sx;
-        m.m2 /= sx;
+        return QuaternionIdentity();
     }
-    if (sy > 1e-6f)
+    float invSx = 1.0f / sx;
+    float invSy = 1.0f / sy;
+    float invSz = 1.0f / sz;
+    m.m0 *= invSx; m.m1 *= invSx; m.m2 *= invSx;
+    m.m4 *= invSy; m.m5 *= invSy; m.m6 *= invSy;
+    m.m8 *= invSz; m.m9 *= invSz; m.m10 *= invSz;
+
+    float det = m.m0 * (m.m5 * m.m10 - m.m9 * m.m6)
+              - m.m4 * (m.m1 * m.m10 - m.m9 * m.m2)
+              + m.m8 * (m.m1 * m.m6  - m.m5 * m.m2);
+    if (det < 0.0f)
     {
-        m.m4 /= sy;
-        m.m5 /= sy;
-        m.m6 /= sy;
-    }
-    if (sz > 1e-6f)
-    {
-        m.m8 /= sz;
-        m.m9 /= sz;
-        m.m10 /= sz;
+        m.m0 = -m.m0; m.m1 = -m.m1; m.m2 = -m.m2;
     }
     m.m12 = m.m13 = m.m14 = 0.0f;
     m.m3 = m.m7 = m.m11 = 0.0f;
     m.m15 = 1.0f;
-    return QuaternionFromMatrix(m);
+    return QuaternionNormalizeSafe(QuaternionFromMatrix(m));
 }
 
-static bool ApplyClothBonePose(Model *model, int boneIndex, const char *boneName,
-                               Matrix bindPoseMatrix, const SpringBoneSystem *spring)
+static bool ApplyClothBonePoseCached(Model *model, int boneIndex, int parentIdx, const char *boneName,
+                                     Matrix invBindPoseMat, Quaternion qBind,
+                                     Matrix parentBindPoseMat, Quaternion invParentBindRot,
+                                     const SpringBoneSystem *spring)
 {
     if (!spring)
         return false;
@@ -1206,77 +1816,72 @@ static bool ApplyClothBonePose(Model *model, int boneIndex, const char *boneName
         return false;
     if (!SpringBone_GetBindPose(spring, boneName, &bindHead, &bindDir))
         return false;
-    if (Vector3LengthSqr(dirModel) < 1.0e-6f || Vector3LengthSqr(bindDir) < 1.0e-6f)
+    float dirLenSq = Vector3LengthSqr(dirModel);
+    float bindDirLenSq = Vector3LengthSqr(bindDir);
+    if (!isfinite(dirLenSq) || !isfinite(bindDirLenSq) || dirLenSq < 1.0e-6f || bindDirLenSq < 1.0e-6f)
         return false;
     (void)bindHead;
 
-    Transform bp = model->skeleton.bindPose[boneIndex];
-    Quaternion qBind = QuaternionNormalize(bp.rotation);
-
-    // 1. Tính Quaternion xoay delta của xương cha trong không gian Model:
-    //    qPoseParent = qBindParent * qDelta  =>  qDelta = inv(qBindParent) * qPoseParent
+    // 1. Parent rotation delta in model space: qDelta = qPoseParent * inv(qBindParent)
     Quaternion qParentDelta = QuaternionIdentity();
-    int parentIdx = model->skeleton.bones[boneIndex].parent;
     if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount)
     {
-        Quaternion qBindParent = QuaternionNormalize(model->skeleton.bindPose[parentIdx].rotation);
-        Matrix poseParentMat = MatrixMultiply(BindPoseMatrixOf(model, parentIdx), model->boneMatrices[parentIdx]);
-        Quaternion qPoseParent = QuaternionNormalize(MatrixToRotationQuatClean(poseParentMat));
-        // Trong quy ước row-vector của Raylib, xoay tuần tự q1 rồi q2 là QuaternionMultiply(q2, q1)
-        qParentDelta = QuaternionMultiply(qPoseParent, QuaternionInvert(qBindParent));
+        Matrix poseParentMat = AffineMultiply(parentBindPoseMat, model->boneMatrices[parentIdx]);
+        Quaternion qPoseParent = MatrixToRotationQuatClean(poseParentMat);
+        qParentDelta = QuaternionMultiply(qPoseParent, invParentBindRot);
     }
 
-    // 2. Xoay bindDir theo xương cha trước -> refDir
-    Vector3 refDir = Vector3Normalize(Vector3RotateByQuaternion(bindDir, qParentDelta));
+    // 2. Rotate bindDir by parent delta -> refDir
+    Vector3 bindDirNorm = Vector3Scale(bindDir, 1.0f / sqrtf(bindDirLenSq));
+    Vector3 dirModelNorm = Vector3Scale(dirModel, 1.0f / sqrtf(dirLenSq));
+    Vector3 refDir = Vector3Normalize(Vector3RotateByQuaternion(bindDirNorm, qParentDelta));
 
-    // 3. Tính Quaternion xoay dư (swing) từ refDir sang dirModel của SpringBone
-    Quaternion qSwing = QuaternionFromVector3ToVector3(refDir, Vector3Normalize(dirModel));
+    // 3. Safe swing quaternion from refDir to dirModelNorm (handles 180-degree flips cleanly)
+    Quaternion qSwing = SafeQuatFromTo(refDir, dirModelNorm);
 
-    // 4. Tổng hợp xoay: qBind -> qParentDelta -> qSwing
+    // 4. Combine rotation: qBind -> qParentDelta -> qSwing
     Quaternion qFinal = QuaternionMultiply(qParentDelta, qBind);
-    qFinal = QuaternionMultiply(qSwing, qFinal);
-    qFinal = QuaternionNormalize(qFinal);
+    qFinal = QuaternionNormalizeSafe(QuaternionMultiply(qSwing, qFinal));
 
-    // 5. Dựng ma trận Global Pose tại vị trí headModel mới
-    Matrix pose = MatrixMultiply(
-        MatrixMultiply(MatrixScale(bp.scale.x, bp.scale.y, bp.scale.z), QuaternionToMatrix(qFinal)),
-        MatrixTranslate(headModel.x, headModel.y, headModel.z));
-
-    model->boneMatrices[boneIndex] = MatrixMultiply(MatrixInvert(bindPoseMatrix), pose);
+    // 5. Build Global Pose at headModel and compute skinning matrix
+    const Transform bp = model->skeleton.bindPose[boneIndex];
+    Matrix pose = TrsToMatrix(headModel, qFinal, bp.scale);
+    model->boneMatrices[boneIndex] = AffineMultiply(invBindPoseMat, pose);
     return true;
 }
 
-// Evaluates bone `b` after ensuring its parent has already been evaluated.
-// Fixes glTF post-order joint arrays where child bones precede parent bones.
-static void EvaluateBoneHierarchyRecursive(Model *model, int b, const ModelAnimation *anim,
-                                           int currentFrame, int nextFrame, float blend,
-                                           const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
-                                           const SpringBoneSystem *spring, unsigned char *evaluated)
+// Fallback recursive evaluator for rare models with > CHAR_MAX_SKIN_BONES bones.
+static void EvaluateBoneHierarchyFallback(Model *model, int b, const ModelAnimation *anim,
+                                          int currentFrame, int nextFrame, float blend,
+                                          const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
+                                          const SpringBoneSystem *spring, unsigned char *evaluated)
 {
     if (b < 0 || b >= model->skeleton.boneCount || evaluated[b])
         return;
 
-    evaluated[b] = 1; // visiting: prevents cycles from recursing forever
+    evaluated[b] = 1;
     int parentIdx = model->skeleton.bones[b].parent;
     if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount && !evaluated[parentIdx])
     {
-        EvaluateBoneHierarchyRecursive(model, parentIdx, anim, currentFrame, nextFrame, blend,
-                                       prevAnim, prevFrame, crossAlpha, spring, evaluated);
+        EvaluateBoneHierarchyFallback(model, parentIdx, anim, currentFrame, nextFrame, blend,
+                                      prevAnim, prevFrame, crossAlpha, spring, evaluated);
     }
-
     if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount && evaluated[parentIdx] != 2)
         parentIdx = -1;
+
     const char *boneName = model->skeleton.bones[b].name;
-    int animBoneIdx = FindAnimBoneIndexByName(anim, boneName, b);
-    Matrix bindPoseMatrix = BindPoseMatrixOf(model, b);
-    Vector3 bindScale = model->skeleton.bindPose[b].scale;
-    if (!isfinite(bindScale.x) || !isfinite(bindScale.y) || !isfinite(bindScale.z) ||
-        fabsf(bindScale.x) < 1e-8f || fabsf(bindScale.y) < 1e-8f || fabsf(bindScale.z) < 1e-8f)
+    const Transform bp = model->skeleton.bindPose[b];
+    if (!IsValidScale(bp.scale))
     {
-        if (model->currentPose) model->currentPose[b] = model->skeleton.bindPose[b];
+        if (model->currentPose) model->currentPose[b] = bp;
         evaluated[b] = 2;
         return;
     }
+
+    Quaternion qBind = QuaternionNormalizeSafe(bp.rotation);
+    Matrix bindPoseMat = TrsToMatrix(bp.translation, qBind, bp.scale);
+    Matrix invBindPoseMat = TrsToInverseMatrix(bp.translation, qBind, bp.scale);
+    int animBoneIdx = FindAnimBoneIndexByName(anim, boneName, b);
 
     if (animBoneIdx >= 0 && anim->keyframeCount > 0)
     {
@@ -1288,56 +1893,431 @@ static void EvaluateBoneHierarchyRecursive(Model *model, int b, const ModelAnima
             t.rotation = QuaternionSlerp(t.rotation, next.rotation, blend);
             t.scale = Vector3Lerp(t.scale, next.scale, blend);
         }
-        Vector3 tr = t.translation, scl = t.scale;
-        Quaternion rot = t.rotation;
-
         if (prevAnim != NULL && prevAnim->keyframeCount > 0 && crossAlpha < 1.0f)
         {
             int prevBoneIdx = FindAnimBoneIndexByName(prevAnim, boneName, b);
             int pf = (prevFrame >= 0 && prevFrame < prevAnim->keyframeCount) ? prevFrame : 0;
             if (prevBoneIdx >= 0 && prevAnim->keyframePoses && prevAnim->keyframePoses[pf])
             {
-                tr = Vector3Lerp(prevAnim->keyframePoses[pf][prevBoneIdx].translation, tr, crossAlpha);
-                rot = QuaternionSlerp(prevAnim->keyframePoses[pf][prevBoneIdx].rotation, rot, crossAlpha);
-                scl = Vector3Lerp(prevAnim->keyframePoses[pf][prevBoneIdx].scale, scl, crossAlpha);
+                const Transform pt = prevAnim->keyframePoses[pf][prevBoneIdx];
+                t.translation = Vector3Lerp(pt.translation, t.translation, crossAlpha);
+                t.rotation = QuaternionSlerp(pt.rotation, t.rotation, crossAlpha);
+                t.scale = Vector3Lerp(pt.scale, t.scale, crossAlpha);
             }
         }
-
-        Transform sampled = {0};
-        sampled.translation = tr; sampled.rotation = rot; sampled.scale = scl;
-        if (model->currentPose) model->currentPose[b] = sampled;
-        Transform *cp = &sampled;
-        Matrix currentPoseMatrix = MatrixMultiply(
-            MatrixMultiply(MatrixScale(cp->scale.x, cp->scale.y, cp->scale.z),
-                           QuaternionToMatrix(cp->rotation)),
-            MatrixTranslate(cp->translation.x, cp->translation.y, cp->translation.z));
-
-        model->boneMatrices[b] = MatrixMultiply(MatrixInvert(bindPoseMatrix), currentPoseMatrix);
+        t.rotation = QuaternionNormalizeSafe(t.rotation);
+        if (model->currentPose) model->currentPose[b] = t;
+        Matrix poseMat = TrsToMatrix(t.translation, t.rotation, t.scale);
+        model->boneMatrices[b] = AffineMultiply(invBindPoseMat, poseMat);
     }
-    else if (!ApplyClothBonePose(model, b, boneName, bindPoseMatrix, spring))
+    else
     {
-        if (parentIdx >= 0 && parentIdx < model->skeleton.boneCount)
+        Matrix parentBind = (parentIdx >= 0) ? BindPoseMatrixOf(model, parentIdx) : MatrixIdentity();
+        Quaternion invParentRot = (parentIdx >= 0)
+            ? QuaternionInvert(QuaternionNormalizeSafe(model->skeleton.bindPose[parentIdx].rotation))
+            : QuaternionIdentity();
+        if (!ApplyClothBonePoseCached(model, b, parentIdx, boneName, invBindPoseMat, qBind,
+                                      parentBind, invParentRot, spring))
         {
-            // Rigidly inherit parent skinning transform so un-animated child bones
-            // (e.g. 5-finger / toe bones during legacy 20-bone clips) stay glued to Hand/Foot.
-            model->boneMatrices[b] = model->boneMatrices[parentIdx];
+            model->boneMatrices[b] = (parentIdx >= 0) ? model->boneMatrices[parentIdx] : MatrixIdentity();
+        }
+        if (model->currentPose)
+        {
+            Matrix pose = AffineMultiply(bindPoseMat, model->boneMatrices[b]);
+            Transform *cp = &model->currentPose[b];
+            cp->translation = (Vector3){pose.m12, pose.m13, pose.m14};
+            cp->scale = (Vector3){
+                Vector3Length((Vector3){pose.m0, pose.m1, pose.m2}),
+                Vector3Length((Vector3){pose.m4, pose.m5, pose.m6}),
+                Vector3Length((Vector3){pose.m8, pose.m9, pose.m10})
+            };
+            cp->rotation = MatrixToRotationQuatClean(pose);
+        }
+    }
+    evaluated[b] = 2;
+}
+
+// -----------------------------------------------------------------------------
+// Specialized CPU vertex skinning inner loops
+// -----------------------------------------------------------------------------
+
+static void SkinMeshNoDeflateWithNormals(const Mesh *mesh, int boneCount,
+                                         const Mat3x4 * restrict skinMats,
+                                         const Mat3x3 * restrict normMats)
+{
+    const float * restrict srcV = mesh->vertices;
+    const float * restrict srcN = mesh->normals;
+    float * restrict dstV = mesh->animVertices;
+    float * restrict dstN = mesh->animNormals;
+    const float * restrict weights = mesh->boneWeights;
+    const int vertCount = mesh->vertexCount;
+
+    for (int v = 0; v < vertCount; ++v)
+    {
+        const int v3 = v * 3;
+        const int bc = v * 4;
+        const float vx = srcV[v3];
+        const float vy = srcV[v3 + 1];
+        const float vz = srcV[v3 + 2];
+        const float nx = srcN[v3];
+        const float ny = srcN[v3 + 1];
+        const float nz = srcN[v3 + 2];
+
+        const float w0 = weights[bc];
+        const float w1 = weights[bc + 1];
+        const float w2 = weights[bc + 2];
+        const float w3 = weights[bc + 3];
+
+        // Fast path 1: single-bone rigid vertex (most common on limbs, torso, head, gear)
+        if (w1 == 0.0f && w2 == 0.0f && w3 == 0.0f)
+        {
+            int b0 = mesh->boneIndices[bc];
+            if (w0 > 0.0001f && w0 < 1e6f && (unsigned int)b0 < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[b0];
+                const Mat3x3 *nm = &normMats[b0];
+                dstV[v3]     = bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12;
+                dstV[v3 + 1] = bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13;
+                dstV[v3 + 2] = bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14;
+
+                float outNx = nm->m0 * nx + nm->m4 * ny + nm->m8  * nz;
+                float outNy = nm->m1 * nx + nm->m5 * ny + nm->m9  * nz;
+                float outNz = nm->m2 * nx + nm->m6 * ny + nm->m10 * nz;
+                float lenSq = outNx * outNx + outNy * outNy + outNz * outNz;
+                if (lenSq > 1e-12f && lenSq < 1e12f)
+                {
+                    if (fabsf(lenSq - 1.0f) > 1e-4f)
+                    {
+                        float inv = 1.0f / sqrtf(lenSq);
+                        outNx *= inv; outNy *= inv; outNz *= inv;
+                    }
+                    dstN[v3] = outNx; dstN[v3 + 1] = outNy; dstN[v3 + 2] = outNz;
+                }
+                else
+                {
+                    dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
+                }
+            }
+            else
+            {
+                dstV[v3] = vx; dstV[v3 + 1] = vy; dstV[v3 + 2] = vz;
+                dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
+            }
+            continue;
+        }
+
+        // Fast path 2: two-bone joint vertex (knees, elbows, shoulders, waist)
+        float outVx = 0.0f, outVy = 0.0f, outVz = 0.0f;
+        float outNx = 0.0f, outNy = 0.0f, outNz = 0.0f;
+        float weightSum = 0.0f;
+
+        if (w2 == 0.0f && w3 == 0.0f)
+        {
+            int b0 = mesh->boneIndices[bc];
+            int b1 = mesh->boneIndices[bc + 1];
+            if (w0 > 0.0001f && w0 < 1e6f && (unsigned int)b0 < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[b0];
+                const Mat3x3 *nm = &normMats[b0];
+                outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12) * w0;
+                outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13) * w0;
+                outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * w0;
+                outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8  * nz) * w0;
+                outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9  * nz) * w0;
+                outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * w0;
+                weightSum += w0;
+            }
+            if (w1 > 0.0001f && w1 < 1e6f && (unsigned int)b1 < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[b1];
+                const Mat3x3 *nm = &normMats[b1];
+                outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12) * w1;
+                outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13) * w1;
+                outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * w1;
+                outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8  * nz) * w1;
+                outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9  * nz) * w1;
+                outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * w1;
+                weightSum += w1;
+            }
         }
         else
         {
-            model->boneMatrices[b] = MatrixIdentity();
+            const float ws[4] = {w0, w1, w2, w3};
+            for (int j = 0; j < 4; ++j)
+            {
+                float bw = ws[j];
+                int bi = mesh->boneIndices[bc + j];
+                if (bw > 0.0001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
+                {
+                    const Mat3x4 *bm = &skinMats[bi];
+                    const Mat3x3 *nm = &normMats[bi];
+                    outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12) * bw;
+                    outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13) * bw;
+                    outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * bw;
+                    outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8  * nz) * bw;
+                    outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9  * nz) * bw;
+                    outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * bw;
+                    weightSum += bw;
+                }
+            }
+        }
+
+        if (weightSum > 0.0f && isfinite(weightSum))
+        {
+            if (fabsf(weightSum - 1.0f) > 1e-6f)
+            {
+                float inv = 1.0f / weightSum;
+                outVx *= inv; outVy *= inv; outVz *= inv;
+            }
+            dstV[v3] = outVx; dstV[v3 + 1] = outVy; dstV[v3 + 2] = outVz;
+
+            float lenSq = outNx * outNx + outNy * outNy + outNz * outNz;
+            if (lenSq > 1e-12f && lenSq < 1e12f)
+            {
+                if (fabsf(lenSq - 1.0f) > 1e-4f)
+                {
+                    float inv = 1.0f / sqrtf(lenSq);
+                    outNx *= inv; outNy *= inv; outNz *= inv;
+                }
+                dstN[v3] = outNx; dstN[v3 + 1] = outNy; dstN[v3 + 2] = outNz;
+            }
+            else
+            {
+                dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
+            }
+        }
+        else
+        {
+            dstV[v3] = vx; dstV[v3 + 1] = vy; dstV[v3 + 2] = vz;
+            dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
         }
     }
-    if (animBoneIdx < 0 && model->currentPose)
+}
+
+static void SkinMeshNoDeflatePosOnly(const Mesh *mesh, int boneCount,
+                                     const Mat3x4 * restrict skinMats)
+{
+    const float * restrict srcV = mesh->vertices;
+    float * restrict dstV = mesh->animVertices;
+    const float * restrict weights = mesh->boneWeights;
+    const int vertCount = mesh->vertexCount;
+
+    for (int v = 0; v < vertCount; ++v)
     {
-        Matrix pose = MatrixMultiply(bindPoseMatrix, model->boneMatrices[b]);
-        Transform *cp = &model->currentPose[b];
-        cp->translation = (Vector3){pose.m12, pose.m13, pose.m14};
-        cp->scale = (Vector3){Vector3Length((Vector3){pose.m0, pose.m1, pose.m2}),
-                              Vector3Length((Vector3){pose.m4, pose.m5, pose.m6}),
-                              Vector3Length((Vector3){pose.m8, pose.m9, pose.m10})};
-        cp->rotation = QuaternionNormalize(MatrixToRotationQuatClean(pose));
+        const int v3 = v * 3;
+        const int bc = v * 4;
+        const float vx = srcV[v3];
+        const float vy = srcV[v3 + 1];
+        const float vz = srcV[v3 + 2];
+
+        const float w0 = weights[bc];
+        const float w1 = weights[bc + 1];
+        const float w2 = weights[bc + 2];
+        const float w3 = weights[bc + 3];
+
+        if (w1 == 0.0f && w2 == 0.0f && w3 == 0.0f)
+        {
+            int b0 = mesh->boneIndices[bc];
+            if (w0 > 0.0001f && w0 < 1e6f && (unsigned int)b0 < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[b0];
+                dstV[v3]     = bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12;
+                dstV[v3 + 1] = bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13;
+                dstV[v3 + 2] = bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14;
+            }
+            else
+            {
+                dstV[v3] = vx; dstV[v3 + 1] = vy; dstV[v3 + 2] = vz;
+            }
+            continue;
+        }
+
+        float outVx = 0.0f, outVy = 0.0f, outVz = 0.0f;
+        float weightSum = 0.0f;
+        const float ws[4] = {w0, w1, w2, w3};
+        for (int j = 0; j < 4; ++j)
+        {
+            float bw = ws[j];
+            int bi = mesh->boneIndices[bc + j];
+            if (bw > 0.0001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[bi];
+                outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12) * bw;
+                outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13) * bw;
+                outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * bw;
+                weightSum += bw;
+            }
+        }
+
+        if (weightSum > 0.0f && isfinite(weightSum))
+        {
+            if (fabsf(weightSum - 1.0f) > 1e-6f)
+            {
+                float inv = 1.0f / weightSum;
+                outVx *= inv; outVy *= inv; outVz *= inv;
+            }
+            dstV[v3] = outVx; dstV[v3 + 1] = outVy; dstV[v3 + 2] = outVz;
+        }
+        else
+        {
+            dstV[v3] = vx; dstV[v3 + 1] = vy; dstV[v3 + 2] = vz;
+        }
     }
-    evaluated[b] = 2;
+}
+
+static void SkinMeshWithDeflate(const Mesh *mesh, int boneCount,
+                                const Mat3x4 * restrict skinMats,
+                                const Mat3x3 * restrict normMats,
+                                const uint8_t * restrict deflateFlags,
+                                const float * restrict armY,
+                                const float * restrict armZ,
+                                bool deflateTorso, bool deflateLegs, bool hasNormals)
+{
+    const float * restrict srcV = mesh->vertices;
+    const float * restrict srcN = hasNormals ? mesh->normals : NULL;
+    float * restrict dstV = mesh->animVertices;
+    float * restrict dstN = hasNormals ? mesh->animNormals : NULL;
+    const float * restrict weights = mesh->boneWeights;
+    const int vertCount = mesh->vertexCount;
+
+    for (int v = 0; v < vertCount; ++v)
+    {
+        const int v3 = v * 3;
+        const int bc = v * 4;
+        float vx = srcV[v3];
+        float vy = srcV[v3 + 1];
+        float vz = srcV[v3 + 2];
+
+        // Load all 4 bone indices & weights once and reuse for both deflation and skinning.
+        const float ws[4] = {weights[bc], weights[bc + 1], weights[bc + 2], weights[bc + 3]};
+        const int bis[4] = {
+            (int)mesh->boneIndices[bc],
+            (int)mesh->boneIndices[bc + 1],
+            (int)mesh->boneIndices[bc + 2],
+            (int)mesh->boneIndices[bc + 3]
+        };
+
+        float torsoWeight = 0.0f;
+        float legWeight = 0.0f;
+        float armWeight = 0.0f;
+        float armCenterYAcc = 0.0f;
+        float armCenterZAcc = 0.0f;
+
+        for (int j = 0; j < 4; ++j)
+        {
+            float bw = ws[j];
+            int bi = bis[j];
+            if (bw > 0.001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
+            {
+                uint8_t flags = deflateFlags[bi];
+                if (flags & DEFLATE_FLAG_TORSO)
+                    torsoWeight += bw;
+                if (flags & DEFLATE_FLAG_ARM)
+                {
+                    armWeight += bw;
+                    armCenterYAcc += armY[bi] * bw;
+                    armCenterZAcc += armZ[bi] * bw;
+                }
+                if ((flags & DEFLATE_FLAG_LEG) || ((flags & DEFLATE_FLAG_HIPS) && vy <= 1.05f))
+                    legWeight += bw;
+            }
+        }
+
+        if (deflateTorso && torsoWeight > 0.12f)
+        {
+            float shrink = 1.0f - (0.16f * torsoWeight);
+            if (shrink < 0.82f) shrink = 0.82f;
+            vx *= shrink;
+            vz *= shrink;
+        }
+        if (deflateTorso && armWeight > 0.12f)
+        {
+            // Arms extend along +/-X in T-pose; retract Y/Z radially toward the arm bone axis.
+            float shrink = 1.0f - (0.28f * armWeight);
+            if (shrink < 0.68f) shrink = 0.68f;
+            float invArmW = 1.0f / armWeight;
+            float armCY = armCenterYAcc * invArmW;
+            float armCZ = armCenterZAcc * invArmW;
+            vy = armCY + (vy - armCY) * shrink;
+            vz = armCZ + (vz - armCZ) * shrink;
+        }
+        if (deflateLegs && legWeight > 0.12f)
+        {
+            float shrink = 1.0f - (0.22f * legWeight);
+            if (shrink < 0.75f) shrink = 0.75f;
+            float legCenterX = (vx > 0.0f) ? 0.10f : -0.10f;
+            if (fabsf(vx) < 0.035f) legCenterX = 0.0f;
+            vx = legCenterX + (vx - legCenterX) * shrink;
+            vz *= shrink;
+        }
+
+        float outVx = 0.0f, outVy = 0.0f, outVz = 0.0f;
+        float outNx = 0.0f, outNy = 0.0f, outNz = 0.0f;
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+        if (hasNormals)
+        {
+            nx = srcN[v3];
+            ny = srcN[v3 + 1];
+            nz = srcN[v3 + 2];
+        }
+
+        float weightSum = 0.0f;
+        for (int j = 0; j < 4; ++j)
+        {
+            float bw = ws[j];
+            int bi = bis[j];
+            if (bw > 0.0001f && bw < 1e6f && (unsigned int)bi < (unsigned int)boneCount)
+            {
+                const Mat3x4 *bm = &skinMats[bi];
+                outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8  * vz + bm->m12) * bw;
+                outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9  * vz + bm->m13) * bw;
+                outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * bw;
+                weightSum += bw;
+                if (hasNormals)
+                {
+                    const Mat3x3 *nm = &normMats[bi];
+                    outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8  * nz) * bw;
+                    outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9  * nz) * bw;
+                    outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * bw;
+                }
+            }
+        }
+
+        if (weightSum > 0.0f && isfinite(weightSum))
+        {
+            if (fabsf(weightSum - 1.0f) > 1e-6f)
+            {
+                float inv = 1.0f / weightSum;
+                outVx *= inv; outVy *= inv; outVz *= inv;
+            }
+            dstV[v3] = outVx; dstV[v3 + 1] = outVy; dstV[v3 + 2] = outVz;
+            if (hasNormals)
+            {
+                float lenSq = outNx * outNx + outNy * outNy + outNz * outNz;
+                if (lenSq > 1e-12f && lenSq < 1e12f)
+                {
+                    if (fabsf(lenSq - 1.0f) > 1e-4f)
+                    {
+                        float inv = 1.0f / sqrtf(lenSq);
+                        outNx *= inv; outNy *= inv; outNz *= inv;
+                    }
+                    dstN[v3] = outNx; dstN[v3 + 1] = outNy; dstN[v3 + 2] = outNz;
+                }
+                else
+                {
+                    dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
+                }
+            }
+        }
+        else
+        {
+            dstV[v3] = vx; dstV[v3 + 1] = vy; dstV[v3 + 2] = vz;
+            if (hasNormals)
+            {
+                dstN[v3] = nx; dstN[v3 + 1] = ny; dstN[v3 + 2] = nz;
+            }
+        }
+    }
 }
 
 static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAnimation *anim, float frame, bool oneShot,
@@ -1356,7 +2336,7 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
     static long s_clothVerts = 0, s_rigidVerts = 0;
     static long s_clothVertsMax = 0;
     static double s_clothLoopMs = 0.0, s_clothUploadMs = 0.0;
-    static int s_uploadCalls = 0, s_clothUploadCalls = 0;
+    static int s_clothUploadCalls = 0;
     if (s_profileOn < 0)
         s_profileOn = (getenv("WUXING_SKIN_PROFILE") != NULL) ? 1 : 0;
     const double skinStart = s_profileOn ? GetTime() : 0.0;
@@ -1367,254 +2347,263 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
     if (oneShot) phase = fmin(phase, (double)(anim->keyframeCount - 1));
     else phase = fmod(phase, (double)anim->keyframeCount);
     int currentFrame = (int)phase;
+    if (currentFrame < 0) currentFrame = 0;
+    if (currentFrame >= anim->keyframeCount) currentFrame = anim->keyframeCount - 1;
     int nextFrame = currentFrame + 1;
     if (nextFrame >= anim->keyframeCount) nextFrame = oneShot ? currentFrame : 0;
-    float blend = (float)(phase - currentFrame);
+    float blend = (float)(phase - (double)currentFrame);
+    if (blend < 0.0f) blend = 0.0f;
+    if (blend > 1.0f) blend = 1.0f;
     if (!anim->keyframePoses[currentFrame] || !anim->keyframePoses[nextFrame]) return false;
 
-    typedef struct {
-        Matrix normal;
-        unsigned char flags;
-        float armY, armZ;
-    } BoneWork;
-    BoneWork stack[CHAR_MAX_SKIN_BONES];
-    unsigned char evaluatedStack[CHAR_MAX_SKIN_BONES] = {0};
-    BoneWork *work = stack;
-    unsigned char *evaluated = evaluatedStack;
-    if (boneCount > CHAR_MAX_SKIN_BONES)
-    {
-        if ((size_t)boneCount > SIZE_MAX / sizeof(*work)) return false;
-        work = malloc((size_t)boneCount * sizeof(*work));
-        evaluated = calloc((size_t)boneCount, sizeof(*evaluated));
-        if (!work || !evaluated) { free(work); free(evaluated); return false; }
-    }
     bool needNormals = false;
     for (int m = 0; m < model.meshCount; ++m)
-        if (model.meshes[m].normals && model.meshes[m].animNormals) { needNormals = true; break; }
-
-    // Defined fallback even if a malformed hierarchy contains a cycle.
-    for (int b = 0; b < boneCount; ++b) model.boneMatrices[b] = MatrixIdentity();
-    for (int b = 0; b < boneCount; ++b)
     {
-        EvaluateBoneHierarchyRecursive(&model, b, anim, currentFrame, nextFrame, blend,
-                                       prevAnim, prevFrame, crossAlpha, spring, evaluated);
-        if (needNormals)
+        if (model.meshes[m].normals && model.meshes[m].animNormals)
         {
-            Matrix bm = model.boneMatrices[b];
-            // Avoid inverting singular transforms (e.g. zero scale in a bad clip).
-            float c0 = bm.m5*bm.m10 - bm.m9*bm.m6;
-            float c1 = bm.m8*bm.m6 - bm.m4*bm.m10;
-            float c2 = bm.m4*bm.m9 - bm.m8*bm.m5;
-            float c4 = bm.m9*bm.m2 - bm.m1*bm.m10;
-            float c5 = bm.m0*bm.m10 - bm.m8*bm.m2;
-            float c6 = bm.m8*bm.m1 - bm.m0*bm.m9;
-            float c8 = bm.m1*bm.m6 - bm.m5*bm.m2;
-            float c9 = bm.m4*bm.m2 - bm.m0*bm.m6;
-            float c10 = bm.m0*bm.m5 - bm.m4*bm.m1;
-            float det = bm.m0*c0 + bm.m1*c1 + bm.m2*c2;
-            Matrix nm = MatrixIdentity();
-            if (isfinite(det) && fabsf(det) > 1e-12f)
-            {
-                float inv = 1.0f / det;
-                // Cofactor matrix, arranged in raylib's column-major fields.
-                nm.m0 = c0*inv; nm.m1 = c1*inv; nm.m2 = c2*inv;
-                nm.m4 = c4*inv; nm.m5 = c5*inv; nm.m6 = c6*inv;
-                nm.m8 = c8*inv; nm.m9 = c9*inv; nm.m10 = c10*inv;
-            }
-            work[b].normal = nm;
-        }
-        work[b].flags = 0;
-        if (needDeflate)
-        {
-            const char *name = model.skeleton.bones[b].name;
-            if (strstr(name, "Spine")) work[b].flags = DEFLATE_FLAG_TORSO;
-            else if (strstr(name, "Shoulder")) work[b].flags = DEFLATE_FLAG_TORSO | DEFLATE_FLAG_ARM;
-            else if (strstr(name, "UpLeg") || strstr(name, "Leg")) work[b].flags = DEFLATE_FLAG_LEG;
-            else if (strstr(name, "Hips")) work[b].flags = DEFLATE_FLAG_HIPS;
-            else if (strstr(name, "Arm")) work[b].flags = DEFLATE_FLAG_ARM;
-            work[b].armY = model.skeleton.bindPose[b].translation.y;
-            work[b].armZ = model.skeleton.bindPose[b].translation.z;
+            needNormals = true;
+            break;
         }
     }
 
+    Mat3x4 skinMatsStack[CHAR_MAX_SKIN_BONES];
+    Mat3x3 normMatsStack[CHAR_MAX_SKIN_BONES];
+    uint8_t deflateFlagsStack[CHAR_MAX_SKIN_BONES];
+    float armYStack[CHAR_MAX_SKIN_BONES];
+    float armZStack[CHAR_MAX_SKIN_BONES];
+
+    Mat3x4 *skinMats = skinMatsStack;
+    Mat3x3 *normMats = normMatsStack;
+    const uint8_t *deflateFlags = deflateFlagsStack;
+    const float *armY = armYStack;
+    const float *armZ = armZStack;
+
+    uint8_t *dynDeflateFlags = NULL;
+    float *dynArmY = NULL;
+    float *dynArmZ = NULL;
+
+    const bool useCrossFade = (prevAnim != NULL && prevAnim->keyframeCount > 0 &&
+                               crossAlpha < 1.0f && prevAnim->keyframePoses != NULL);
+    const int safePrevFrame = useCrossFade
+        ? ((prevFrame >= 0 && prevFrame < prevAnim->keyframeCount) ? prevFrame : 0)
+        : 0;
+    const Transform *prevPoseArr = (useCrossFade && prevAnim->keyframePoses[safePrevFrame])
+        ? prevAnim->keyframePoses[safePrevFrame]
+        : NULL;
+    const Transform *currPoseArr = anim->keyframePoses[currentFrame];
+    const Transform *nextPoseArr = anim->keyframePoses[nextFrame];
+
+    const bool animFromBank = AnimIsFromBank(anim);
+    const SkeletonCacheEntry *skel = (boneCount <= CHAR_MAX_SKIN_BONES)
+        ? SkeletonCache_Get(&model, animFromBank, anim->boneCount)
+        : NULL;
+
+    if (skel != NULL)
+    {
+        // Fast cached path: iterative topological order, zero strcmp, zero strstr, zero MatrixInvert.
+        const SkeletonCacheEntry *prevSkel = NULL;
+        if (prevPoseArr != NULL)
+        {
+            bool prevFromBank = AnimIsFromBank(prevAnim);
+            if (prevFromBank == animFromBank && prevAnim->boneCount == anim->boneCount)
+                prevSkel = skel;
+            else
+                prevSkel = SkeletonCache_Get(&model, prevFromBank, prevAnim->boneCount);
+        }
+
+        uint8_t boneIsOrtho[CHAR_MAX_SKIN_BONES];
+
+        for (int oi = 0; oi < boneCount; ++oi)
+        {
+            const int b = (int)skel->topoOrder[oi];
+            if (!skel->bindValid[b])
+            {
+                model.boneMatrices[b] = MatrixIdentity();
+                if (model.currentPose) model.currentPose[b] = model.skeleton.bindPose[b];
+                boneIsOrtho[b] = 1;
+                skinMats[b] = PackMat3x4(model.boneMatrices[b]);
+                if (needNormals) normMats[b] = ComputeNormalMat3x3(model.boneMatrices[b], true);
+                continue;
+            }
+
+            const int animBoneIdx = (int)skel->animBoneIdx[b];
+            const int parentIdx = (int)skel->safeParent[b];
+
+            if (animBoneIdx >= 0)
+            {
+                Transform t = currPoseArr[animBoneIdx];
+                if (blend > 0.0f && nextFrame != currentFrame)
+                {
+                    const Transform next = nextPoseArr[animBoneIdx];
+                    t.translation = Vector3Lerp(t.translation, next.translation, blend);
+                    t.rotation = QuaternionSlerp(t.rotation, next.rotation, blend);
+                    t.scale = Vector3Lerp(t.scale, next.scale, blend);
+                }
+
+                if (prevPoseArr != NULL && prevSkel != NULL)
+                {
+                    int prevBoneIdx = (int)prevSkel->animBoneIdx[b];
+                    if (prevBoneIdx >= 0)
+                    {
+                        const Transform pt = prevPoseArr[prevBoneIdx];
+                        t.translation = Vector3Lerp(pt.translation, t.translation, crossAlpha);
+                        t.rotation = QuaternionSlerp(pt.rotation, t.rotation, crossAlpha);
+                        t.scale = Vector3Lerp(pt.scale, t.scale, crossAlpha);
+                    }
+                }
+
+                t.rotation = QuaternionNormalizeSafe(t.rotation);
+                if (model.currentPose) model.currentPose[b] = t;
+
+                Matrix poseMat = TrsToMatrix(t.translation, t.rotation, t.scale);
+                model.boneMatrices[b] = AffineMultiply(skel->invBindPoseMat[b], poseMat);
+                boneIsOrtho[b] = (skel->bindUnitScale[b] && IsUnitScale(t.scale)) ? 1 : 0;
+            }
+            else
+            {
+                Matrix parentBind = (parentIdx >= 0) ? skel->bindPoseMat[parentIdx] : MatrixIdentity();
+                Quaternion invParentRot = (parentIdx >= 0) ? skel->invBindRotNorm[parentIdx] : QuaternionIdentity();
+                if (ApplyClothBonePoseCached(&model, b, parentIdx, model.skeleton.bones[b].name,
+                                             skel->invBindPoseMat[b], skel->bindRotNorm[b],
+                                             parentBind, invParentRot, spring))
+                {
+                    boneIsOrtho[b] = skel->bindUnitScale[b];
+                }
+                else if (parentIdx >= 0)
+                {
+                    model.boneMatrices[b] = model.boneMatrices[parentIdx];
+                    boneIsOrtho[b] = boneIsOrtho[parentIdx];
+                }
+                else
+                {
+                    model.boneMatrices[b] = MatrixIdentity();
+                    boneIsOrtho[b] = 1;
+                }
+
+                if (model.currentPose)
+                {
+                    Matrix pose = AffineMultiply(skel->bindPoseMat[b], model.boneMatrices[b]);
+                    Transform *cp = &model.currentPose[b];
+                    cp->translation = (Vector3){pose.m12, pose.m13, pose.m14};
+                    cp->scale = (Vector3){
+                        Vector3Length((Vector3){pose.m0, pose.m1, pose.m2}),
+                        Vector3Length((Vector3){pose.m4, pose.m5, pose.m6}),
+                        Vector3Length((Vector3){pose.m8, pose.m9, pose.m10})
+                    };
+                    cp->rotation = MatrixToRotationQuatClean(pose);
+                }
+            }
+
+            skinMats[b] = PackMat3x4(model.boneMatrices[b]);
+            if (needNormals)
+                normMats[b] = ComputeNormalMat3x3(model.boneMatrices[b], boneIsOrtho[b] != 0);
+        }
+
+        deflateFlags = skel->deflateFlags;
+        armY = skel->armY;
+        armZ = skel->armZ;
+    }
+    else
+    {
+        // Dynamic fallback path for unusually large skeletons (> CHAR_MAX_SKIN_BONES).
+        if ((size_t)boneCount > SIZE_MAX / sizeof(Mat3x4)) return false;
+        skinMats = (Mat3x4 *)malloc((size_t)boneCount * sizeof(Mat3x4));
+        normMats = needNormals ? (Mat3x3 *)malloc((size_t)boneCount * sizeof(Mat3x3)) : NULL;
+        unsigned char *evaluated = (unsigned char *)calloc((size_t)boneCount, sizeof(unsigned char));
+        if (needDeflate)
+        {
+            dynDeflateFlags = (uint8_t *)malloc((size_t)boneCount * sizeof(uint8_t));
+            dynArmY = (float *)malloc((size_t)boneCount * sizeof(float));
+            dynArmZ = (float *)malloc((size_t)boneCount * sizeof(float));
+        }
+        if (!skinMats || (needNormals && !normMats) || !evaluated ||
+            (needDeflate && (!dynDeflateFlags || !dynArmY || !dynArmZ)))
+        {
+            free(skinMats);
+            free(normMats);
+            free(evaluated);
+            free(dynDeflateFlags);
+            free(dynArmY);
+            free(dynArmZ);
+            return false;
+        }
+
+        for (int b = 0; b < boneCount; ++b) model.boneMatrices[b] = MatrixIdentity();
+        for (int b = 0; b < boneCount; ++b)
+        {
+            EvaluateBoneHierarchyFallback(&model, b, anim, currentFrame, nextFrame, blend,
+                                          prevAnim, prevFrame, crossAlpha, spring, evaluated);
+            skinMats[b] = PackMat3x4(model.boneMatrices[b]);
+            if (needNormals)
+                normMats[b] = ComputeNormalMat3x3(model.boneMatrices[b], false);
+            if (needDeflate)
+            {
+                dynDeflateFlags[b] = ClassifyDeflateFlags(model.skeleton.bones[b].name);
+                dynArmY[b] = model.skeleton.bindPose[b].translation.y;
+                dynArmZ[b] = model.skeleton.bindPose[b].translation.z;
+            }
+        }
+        free(evaluated);
+        deflateFlags = dynDeflateFlags;
+        armY = dynArmY;
+        armZ = dynArmZ;
+    }
 
     // CPU skinning vertex deformation pass
-    double s_loopMs = 0.0, s_uploadMs = 0.0;
-    s_uploadCalls = 0;
+    double loopMs = 0.0, uploadMs = 0.0;
+    int uploadCalls = 0;
     for (int m = 0; m < model.meshCount; m++)
     {
         const double meshStart = s_profileOn ? GetTime() : 0.0;
-        Mesh mesh = model.meshes[m];
-        if (mesh.boneWeights == NULL || mesh.boneIndices == NULL ||
-            mesh.animVertices == NULL || mesh.vertices == NULL || mesh.vertexCount <= 0 ||
-            mesh.vertexCount > INT_MAX / (4 * (int)sizeof(float)))
+        const Mesh *mesh = &model.meshes[m];
+        if (mesh->boneWeights == NULL || mesh->boneIndices == NULL ||
+            mesh->animVertices == NULL || mesh->vertices == NULL || mesh->vertexCount <= 0 ||
+            mesh->vertexCount > INT_MAX / (4 * (int)sizeof(float)))
             continue;
 
-        const int vertexValuesCount = mesh.vertexCount * 3;
-        const bool hasNormals = (mesh.normals != NULL && mesh.animNormals != NULL);
-        int boneCounter = 0;
-
-
-        for (int vCounter = 0; vCounter < vertexValuesCount; vCounter += 3)
+        const bool hasNormals = (mesh->normals != NULL && mesh->animNormals != NULL);
+        if (!needDeflate)
         {
-            float vx = mesh.vertices[vCounter];
-            float vy = mesh.vertices[vCounter + 1];
-            float vz = mesh.vertices[vCounter + 2];
-
-            // Automatic body deflation to eliminate clipping through equipped outerwear
-            if (needDeflate)
-            {
-                float torsoWeight = 0.0f;
-                float legWeight = 0.0f;
-                float armWeight = 0.0f;
-                float armCenterYAcc = 0.0f;
-                float armCenterZAcc = 0.0f;
-                int tempCounter = boneCounter;
-                for (int j = 0; j < 4; j++, tempCounter++)
-                {
-                    float bw = mesh.boneWeights[tempCounter];
-                    int bi = mesh.boneIndices[tempCounter];
-                    if (isfinite(bw) && bw > 0.001f && bi >= 0 && bi < boneCount)
-                    {
-                        unsigned char flags = work[bi].flags;
-                        if (flags & DEFLATE_FLAG_TORSO)
-                        {
-                            torsoWeight += bw;
-                        }
-                        else if ((flags & DEFLATE_FLAG_LEG) || ((flags & DEFLATE_FLAG_HIPS) && vy <= 1.05f))
-                        {
-                            legWeight += bw;
-                        }
-                        else if (flags & DEFLATE_FLAG_ARM)
-                        {
-                            armWeight += bw;
-                            armCenterYAcc += work[bi].armY * bw;
-                            armCenterZAcc += work[bi].armZ * bw;
-                        }
-                    }
-                }
-
-                // Trong CharacterModel_UpdateSkinnedMeshWithCloth (character_model.c):
-                if (deflateTorso && torsoWeight > 0.12f)
-                {
-                    float shrink = 1.0f - (0.16f * torsoWeight);
-                    if (shrink < 0.82f)
-                        shrink = 0.82f;
-                    vx *= shrink;
-                    vz *= shrink;
-                }
-
-                if (deflateTorso && armWeight > 0.12f)
-                {
-                    // Arms extend along ±X in T-pose; retract Y/Z radially toward the arm bone axis.
-                    float shrink = 1.0f - (0.28f * armWeight);
-                    if (shrink < 0.68f)
-                        shrink = 0.68f;
-                    float armCY = armCenterYAcc / armWeight;
-                    float armCZ = armCenterZAcc / armWeight;
-                    vy = armCY + (vy - armCY) * shrink;
-                    vz = armCZ + (vz - armCZ) * shrink;
-                }
-
-                if (deflateLegs && legWeight > 0.12f)
-                {
-                    float shrink = 1.0f - (0.22f * legWeight);
-                    if (shrink < 0.75f)
-                        shrink = 0.75f;
-                    float legCenterX = (vx > 0.0f) ? 0.10f : -0.10f;
-                    if (fabsf(vx) < 0.035f)
-                        legCenterX = 0.0f; // Pelvis center
-                    vx = legCenterX + (vx - legCenterX) * shrink;
-                    vz *= shrink;
-                }
-            }
-
-            float outVx = 0.0f, outVy = 0.0f, outVz = 0.0f;
-            float outNx = 0.0f, outNy = 0.0f, outNz = 0.0f;
-            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
             if (hasNormals)
-            {
-                nx = mesh.normals[vCounter];
-                ny = mesh.normals[vCounter + 1];
-                nz = mesh.normals[vCounter + 2];
-            }
-
-            float weightSum = 0.0f;
-            for (int j = 0; j < 4; j++, boneCounter++)
-            {
-                float boneWeight = mesh.boneWeights[boneCounter];
-                int boneIdx = mesh.boneIndices[boneCounter];
-
-                if (!isfinite(boneWeight) || boneWeight <= 0.0001f || boneIdx < 0 || boneIdx >= boneCount)
-                    continue;
-
-                const Matrix *bm = &model.boneMatrices[boneIdx];
-                outVx += (bm->m0 * vx + bm->m4 * vy + bm->m8 * vz + bm->m12) * boneWeight;
-                outVy += (bm->m1 * vx + bm->m5 * vy + bm->m9 * vz + bm->m13) * boneWeight;
-                outVz += (bm->m2 * vx + bm->m6 * vy + bm->m10 * vz + bm->m14) * boneWeight;
-                weightSum += boneWeight;
-
-                if (hasNormals)
-                {
-                    const Matrix *nm = &work[boneIdx].normal;
-                    outNx += (nm->m0 * nx + nm->m4 * ny + nm->m8 * nz) * boneWeight;
-                    outNy += (nm->m1 * nx + nm->m5 * ny + nm->m9 * nz) * boneWeight;
-                    outNz += (nm->m2 * nx + nm->m6 * ny + nm->m10 * nz) * boneWeight;
-                }
-            }
-
-            if (weightSum > 0.0f && isfinite(weightSum))
-            {
-                if (fabsf(weightSum - 1.0f) > 1e-6f)
-                {
-                    float inv = 1.0f / weightSum;
-                    outVx *= inv; outVy *= inv; outVz *= inv;
-                }
-            }
-            else { outVx = vx; outVy = vy; outVz = vz; outNx = nx; outNy = ny; outNz = nz; }
-            mesh.animVertices[vCounter] = outVx;
-            mesh.animVertices[vCounter + 1] = outVy;
-            mesh.animVertices[vCounter + 2] = outVz;
-            if (hasNormals)
-            {
-                float lengthSq = outNx*outNx + outNy*outNy + outNz*outNz;
-                if (isfinite(lengthSq) && lengthSq > 1e-12f)
-                {
-                    if (fabsf(lengthSq - 1.0f) > 1e-5f)
-                    {
-                        float inv = 1.0f / sqrtf(lengthSq);
-                        outNx *= inv; outNy *= inv; outNz *= inv;
-                    }
-                }
-                else { outNx = nx; outNy = ny; outNz = nz; }
-                mesh.animNormals[vCounter] = outNx;
-                mesh.animNormals[vCounter + 1] = outNy;
-                mesh.animNormals[vCounter + 2] = outNz;
-            }
+                SkinMeshNoDeflateWithNormals(mesh, boneCount, skinMats, normMats);
+            else
+                SkinMeshNoDeflatePosOnly(mesh, boneCount, skinMats);
+        }
+        else
+        {
+            SkinMeshWithDeflate(mesh, boneCount, skinMats, normMats, deflateFlags,
+                                armY, armZ, deflateTorso, deflateLegs, hasNormals);
         }
 
         if (s_profileOn)
-        {
-            double nowMs = GetTime();
-            s_loopMs += nowMs - meshStart;
-        }
-        if (mesh.vboId != NULL)
+            loopMs += GetTime() - meshStart;
+
+        if (mesh->vboId != NULL)
         {
             const double upStart = s_profileOn ? GetTime() : 0.0;
-            UpdateMeshBuffer(mesh, SHADER_LOC_VERTEX_POSITION, mesh.animVertices, mesh.vertexCount * 3 * sizeof(float), 0);
+            UpdateMeshBuffer(*mesh, SHADER_LOC_VERTEX_POSITION, mesh->animVertices,
+                             mesh->vertexCount * 3 * (int)sizeof(float), 0);
             if (hasNormals)
             {
-                UpdateMeshBuffer(mesh, SHADER_LOC_VERTEX_NORMAL, mesh.animNormals, mesh.vertexCount * 3 * sizeof(float), 0);
+                UpdateMeshBuffer(*mesh, SHADER_LOC_VERTEX_NORMAL, mesh->animNormals,
+                                 mesh->vertexCount * 3 * (int)sizeof(float), 0);
             }
             if (s_profileOn)
             {
-                s_uploadCalls++;
-                s_uploadMs += GetTime() - upStart;
+                uploadCalls++;
+                uploadMs += GetTime() - upStart;
             }
         }
     }
 
-    if (work != stack) { free(work); free(evaluated); }
+    if (skinMats != skinMatsStack)
+    {
+        free(skinMats);
+        free(normMats);
+        free(dynDeflateFlags);
+        free(dynArmY);
+        free(dynArmZ);
+    }
 
     if (s_profileOn)
     {
@@ -1632,9 +2621,9 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
             s_clothCalls++;
             if (modelVerts > s_clothVertsMax)
                 s_clothVertsMax = modelVerts;
-            s_clothLoopMs += s_loopMs * 1000.0;
-            s_clothUploadMs += s_uploadMs * 1000.0;
-            s_clothUploadCalls += s_uploadCalls;
+            s_clothLoopMs += loopMs * 1000.0;
+            s_clothUploadMs += uploadMs * 1000.0;
+            s_clothUploadCalls += uploadCalls;
         }
         else
         {
@@ -1670,8 +2659,11 @@ static bool CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAn
 
 static void BoneDebugDump(Model m, const ModelAnimation *anim, const char *tag, int frame)
 {
+    static int s_debugOn = -1;
     static int s_dumps = 0;
-    if (s_dumps >= 3 || !getenv("WUXING_BONE_DEBUG"))
+    if (s_debugOn < 0)
+        s_debugOn = (getenv("WUXING_BONE_DEBUG") != NULL) ? 1 : 0;
+    if (!s_debugOn || s_dumps >= 3)
         return;
     if (!m.skeleton.bones || !m.skeleton.bindPose || !anim || !anim->keyframePoses ||
         frame < 0 || frame >= anim->keyframeCount || !anim->keyframePoses[frame]) return;
@@ -1742,7 +2734,10 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
                 SkinCache_Store(&key);
         }
     }
-    else SkinCache_InvalidateMesh(customModel.meshes);
+    else
+    {
+        SkinCache_InvalidateMesh(customModel.meshes);
+    }
 
     float yawDegrees = yawRadians * RAD2DEG;
     if (EnvShadow_IsCapturing() && customModel.materialCount > 0 && customModel.materials != NULL)
@@ -1754,7 +2749,7 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
         if (matCount > 16)
         {
             if ((size_t)matCount > SIZE_MAX / sizeof(*savedShaders)) return;
-            savedShaders = malloc((size_t)matCount * sizeof(*savedShaders));
+            savedShaders = (Shader *)malloc((size_t)matCount * sizeof(*savedShaders));
             if (!savedShaders) return;
         }
         for (int i = 0; i < matCount; i++)
@@ -1820,7 +2815,7 @@ Model CharacterModel_CloneSkinnedModel(Model src)
         (size_t)src.meshCount > SIZE_MAX / sizeof(Mesh)) return (Model){0};
 
     Model dst = src;
-    dst.meshes = calloc((size_t)src.meshCount, sizeof(Mesh));
+    dst.meshes = (Mesh *)calloc((size_t)src.meshCount, sizeof(Mesh));
     dst.boneMatrices = NULL;
     dst.currentPose = NULL;
     if (!dst.meshes) return (Model){0};
@@ -1828,13 +2823,13 @@ Model CharacterModel_CloneSkinnedModel(Model src)
     if (bones > SIZE_MAX / sizeof(Matrix) || bones > SIZE_MAX / sizeof(Transform)) goto fail;
     if (bones && src.boneMatrices)
     {
-        dst.boneMatrices = malloc(bones * sizeof(Matrix));
+        dst.boneMatrices = (Matrix *)malloc(bones * sizeof(Matrix));
         if (!dst.boneMatrices) goto fail;
         memcpy(dst.boneMatrices, src.boneMatrices, bones * sizeof(Matrix));
     }
     if (bones && (src.currentPose || src.skeleton.bindPose))
     {
-        dst.currentPose = malloc(bones * sizeof(Transform));
+        dst.currentPose = (Transform *)malloc(bones * sizeof(Transform));
         if (!dst.currentPose) goto fail;
         memcpy(dst.currentPose, src.currentPose ? src.currentPose : src.skeleton.bindPose, bones * sizeof(Transform));
     }
@@ -1851,19 +2846,23 @@ Model CharacterModel_CloneSkinnedModel(Model src)
         size_t bytes = (size_t)m->vertexCount * 3 * sizeof(float);
         if (bytes && original->animVertices)
         {
-            m->animVertices = malloc(bytes);
+            m->animVertices = (float *)malloc(bytes);
             if (!m->animVertices) goto fail;
             memcpy(m->animVertices, original->vertices ? original->vertices : original->animVertices, bytes);
         }
         if (bytes && original->animNormals)
         {
-            m->animNormals = malloc(bytes);
+            m->animNormals = (float *)malloc(bytes);
             if (!m->animNormals) goto fail;
             memcpy(m->animNormals, original->normals ? original->normals : original->animNormals, bytes);
         }
     }
     SkinCache_InvalidateMesh(dst.meshes);
-    for (int i = 0; i < src.meshCount; ++i) UploadMesh(&dst.meshes[i], true);
+    for (int i = 0; i < src.meshCount; ++i)
+    {
+        if (dst.meshes[i].vertexCount > 0)
+            UploadMesh(&dst.meshes[i], true);
+    }
     return dst;
 fail:
     // No GPU uploads have happened; only free memory owned by this clone.
@@ -1911,7 +2910,7 @@ MeshAdjacency *CharacterModel_GetAdjacency(void)
 {
     if (!s_charAdjacencyBuilt && s_loaded)
     {
-        if (s_model.meshCount > 0)
+        if (s_model.meshCount > 0 && s_model.meshes != NULL)
         {
             MeshAdjacency_Build(&s_charAdjacency, s_model.meshes[0]);
             s_charAdjacencyBuilt = true;
@@ -1945,10 +2944,11 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
         int i0 = mesh.indices[tri * 3 + 0];
         int i1 = mesh.indices[tri * 3 + 1];
         int i2 = mesh.indices[tri * 3 + 2];
-        if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= mesh.vertexCount || i1 >= mesh.vertexCount || i2 >= mesh.vertexCount) return false;
+        if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= mesh.vertexCount || i1 >= mesh.vertexCount || i2 >= mesh.vertexCount)
+            return false;
 
-        float r1 = (float)GetRandomValue(0, 10000) / 10000.0f;
-        float r2 = (float)GetRandomValue(0, 10000) / 10000.0f;
+        float r1 = (float)GetRandomValue(0, 10000) * 0.0001f;
+        float r2 = (float)GetRandomValue(0, 10000) * 0.0001f;
         if (r1 + r2 > 1.0f)
         {
             r1 = 1.0f - r1;
@@ -1956,33 +2956,30 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
         }
         float r3 = 1.0f - r1 - r2;
 
-        localPos.x = r1 * vBuf[i0 * 3 + 0] + r2 * vBuf[i1 * 3 + 0] + r3 * vBuf[i2 * 3 + 0];
-        localPos.y = r1 * vBuf[i0 * 3 + 1] + r2 * vBuf[i1 * 3 + 1] + r3 * vBuf[i2 * 3 + 1];
-        localPos.z = r1 * vBuf[i0 * 3 + 2] + r2 * vBuf[i1 * 3 + 2] + r3 * vBuf[i2 * 3 + 2];
+        if (outWorldPos)
+        {
+            localPos.x = r1 * vBuf[i0 * 3 + 0] + r2 * vBuf[i1 * 3 + 0] + r3 * vBuf[i2 * 3 + 0];
+            localPos.y = r1 * vBuf[i0 * 3 + 1] + r2 * vBuf[i1 * 3 + 1] + r3 * vBuf[i2 * 3 + 1];
+            localPos.z = r1 * vBuf[i0 * 3 + 2] + r2 * vBuf[i1 * 3 + 2] + r3 * vBuf[i2 * 3 + 2];
+        }
 
-        if (nBuf)
+        if (outWorldNormal && nBuf)
         {
             localNorm.x = r1 * nBuf[i0 * 3 + 0] + r2 * nBuf[i1 * 3 + 0] + r3 * nBuf[i2 * 3 + 0];
             localNorm.y = r1 * nBuf[i0 * 3 + 1] + r2 * nBuf[i1 * 3 + 1] + r3 * nBuf[i2 * 3 + 1];
             localNorm.z = r1 * nBuf[i0 * 3 + 2] + r2 * nBuf[i1 * 3 + 2] + r3 * nBuf[i2 * 3 + 2];
-            float nLenSq = localNorm.x * localNorm.x + localNorm.y * localNorm.y + localNorm.z * localNorm.z;
-            if (nLenSq > 1e-6f)
-            {
-                float invN = 1.0f / sqrtf(nLenSq);
-                localNorm.x *= invN;
-                localNorm.y *= invN;
-                localNorm.z *= invN;
-            }
         }
     }
     else
     {
         int vIdx = GetRandomValue(0, mesh.vertexCount - 1);
-        localPos.x = vBuf[vIdx * 3 + 0];
-        localPos.y = vBuf[vIdx * 3 + 1];
-        localPos.z = vBuf[vIdx * 3 + 2];
-
-        if (nBuf)
+        if (outWorldPos)
+        {
+            localPos.x = vBuf[vIdx * 3 + 0];
+            localPos.y = vBuf[vIdx * 3 + 1];
+            localPos.z = vBuf[vIdx * 3 + 2];
+        }
+        if (outWorldNormal && nBuf)
         {
             localNorm.x = nBuf[vIdx * 3 + 0];
             localNorm.y = nBuf[vIdx * 3 + 1];
@@ -1990,28 +2987,28 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
         }
     }
 
-    float c = cosf(yawRadians);
-    float s = sinf(yawRadians);
-
-    Vector3 scaledPos = (Vector3){localPos.x * scale, localPos.y * scale, localPos.z * scale};
-    Vector3 rotatedPos = (Vector3){
-        scaledPos.x * c + scaledPos.z * s,
-        scaledPos.y,
-        -scaledPos.x * s + scaledPos.z * c};
+    float c = (yawRadians == 0.0f) ? 1.0f : cosf(yawRadians);
+    float s = (yawRadians == 0.0f) ? 0.0f : sinf(yawRadians);
 
     if (outWorldPos)
     {
-        *outWorldPos = Vector3Add(rotatedPos, position);
+        float sx = localPos.x * scale;
+        float sy = localPos.y * scale;
+        float sz = localPos.z * scale;
+        outWorldPos->x = sx * c + sz * s + position.x;
+        outWorldPos->y = sy + position.y;
+        outWorldPos->z = -sx * s + sz * c + position.z;
     }
 
     if (outWorldNormal)
     {
-        Vector3 rotatedNorm = (Vector3){
+        Vector3 rotatedNorm = {
             localNorm.x * c + localNorm.z * s,
             localNorm.y,
-            -localNorm.x * s + localNorm.z * c};
+            -localNorm.x * s + localNorm.z * c
+        };
         float rnLenSq = rotatedNorm.x * rotatedNorm.x + rotatedNorm.y * rotatedNorm.y + rotatedNorm.z * rotatedNorm.z;
-        if (rnLenSq > 1e-6f)
+        if (isfinite(rnLenSq) && rnLenSq > 1e-6f)
         {
             float invLen = 1.0f / sqrtf(rnLenSq);
             rotatedNorm.x *= invLen;
@@ -2028,79 +3025,137 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
     return true;
 }
 
+static bool SampleBoneTransformFromState(const CharacterAnimState *state, int animIdx,
+                                         const char *boneName, int hintIdx, Transform *outT)
+{
+    if (animIdx < 0 || animIdx >= s_animCount) return false;
+    const ModelAnimation *anim = &s_animations[animIdx];
+    if (!anim->keyframePoses || anim->keyframeCount <= 0) return false;
+
+    int frame = state ? state->frame : 0;
+    if (frame < 0 || frame >= anim->keyframeCount) return false;
+
+    int animBoneIdx = FindAnimBoneIndexByName(anim, boneName, hintIdx);
+    if (animBoneIdx < 0 || !anim->keyframePoses[frame]) return false;
+
+    int nextFrame = frame + 1;
+    if (nextFrame >= anim->keyframeCount)
+        nextFrame = (state && state->oneShotActive) ? frame : 0;
+    if (!anim->keyframePoses[nextFrame])
+        nextFrame = frame;
+
+    float blend = state ? state->frameTimer : 0.0f;
+    if (!isfinite(blend) || blend < 0.0f) blend = 0.0f;
+    if (blend > 1.0f) blend = 1.0f;
+
+    Transform t = anim->keyframePoses[frame][animBoneIdx];
+    if (blend > 0.0f && nextFrame != frame)
+    {
+        const Transform t1 = anim->keyframePoses[nextFrame][animBoneIdx];
+        t.translation = Vector3Lerp(t.translation, t1.translation, blend);
+        t.rotation = QuaternionSlerp(t.rotation, t1.rotation, blend);
+        t.scale = Vector3Lerp(t.scale, t1.scale, blend);
+    }
+
+    if (state && state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
+        state->blendDuration > 0.0f && state->blendTimer < state->blendDuration)
+    {
+        const ModelAnimation *pa = &s_animations[state->prevAnimIndex];
+        int pBoneIdx = FindAnimBoneIndexByName(pa, boneName, hintIdx);
+        int pf = (state->prevFrame >= 0 && state->prevFrame < pa->keyframeCount) ? state->prevFrame : 0;
+        if (pBoneIdx >= 0 && pa->keyframeCount > 0 && pa->keyframePoses != NULL && pa->keyframePoses[pf])
+        {
+            float crossAlpha = Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f);
+            const Transform tp = pa->keyframePoses[pf][pBoneIdx];
+            t.translation = Vector3Lerp(tp.translation, t.translation, crossAlpha);
+            t.rotation = QuaternionSlerp(tp.rotation, t.rotation, crossAlpha);
+            t.scale = Vector3Lerp(tp.scale, t.scale, crossAlpha);
+        }
+    }
+
+    t.rotation = QuaternionNormalizeSafe(t.rotation);
+    *outT = t;
+    return true;
+}
+
 bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimState *state, Matrix *outBoneMatrix)
 {
-    if (!s_loaded || !boneName || !outBoneMatrix || s_model.skeleton.boneCount <= 0 || !s_model.skeleton.bones)
+    if (!s_loaded || !boneName || !*boneName || !outBoneMatrix ||
+        s_model.skeleton.boneCount <= 0 || !s_model.skeleton.bones)
         return false;
 
     int boneIdx = -1;
-    for (int i = 0; i < s_model.skeleton.boneCount; i++)
+    if (s_modelBoneHashValid)
     {
-        if (strcmp(s_model.skeleton.bones[i].name, boneName) == 0)
+        boneIdx = BoneHash_LookupModel(boneName);
+    }
+    else
+    {
+        for (int i = 0; i < s_model.skeleton.boneCount; i++)
         {
-            boneIdx = i;
-            break;
+            if (strcmp(s_model.skeleton.bones[i].name, boneName) == 0)
+            {
+                boneIdx = i;
+                break;
+            }
         }
     }
     if (boneIdx < 0)
         return false;
 
-    int animIdx = (state) ? state->activeAnimIndex : -1;
-    int frame = (state) ? state->frame : 0;
-    bool hasAnim = (animIdx >= 0 && animIdx < s_animCount && s_animations[animIdx].keyframePoses != NULL);
-
+    int animIdx = state ? state->activeAnimIndex : -1;
     Transform t;
-    int animBoneIdx = hasAnim ? FindAnimBoneIndexByName(&s_animations[animIdx], boneName, boneIdx) : -1;
-    if (hasAnim && animBoneIdx >= 0 && frame >= 0 && frame < s_animations[animIdx].keyframeCount)
+    if (SampleBoneTransformFromState(state, animIdx, boneName, boneIdx, &t))
     {
-        int nextFrame = frame + 1;
-        if (nextFrame >= s_animations[animIdx].keyframeCount) nextFrame = state && state->oneShotActive ? frame : 0;
-        float blend = (state) ? state->frameTimer : 0.0f;
-        if (!isfinite(blend) || blend < 0.0f)
-            blend = 0.0f;
-        if (blend > 1.0f)
-            blend = 1.0f;
+        *outBoneMatrix = TrsToMatrix(t.translation, t.rotation, t.scale);
+        return true;
+    }
 
-        Transform t0 = s_animations[animIdx].keyframePoses[frame][animBoneIdx];
-        Transform t1 = s_animations[animIdx].keyframePoses[nextFrame][animBoneIdx];
-        t.translation = Vector3Lerp(t0.translation, t1.translation, blend);
-        t.rotation = QuaternionSlerp(t0.rotation, t1.rotation, blend);
-        t.scale = Vector3Lerp(t0.scale, t1.scale, blend);
-
-        if (state && state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
-            state->blendDuration > 0.0f && state->blendTimer < state->blendDuration)
+    // If the queried bone is not directly animated (e.g. finger or weapon socket in a 20-bone clip),
+    // rigidly inherit from the nearest animated ancestor instead of reading stale s_model.currentPose.
+    if (animIdx >= 0 && animIdx < s_animCount && s_model.skeleton.bindPose != NULL)
+    {
+        int cur = s_model.skeleton.bones[boneIdx].parent;
+        int steps = 0;
+        while (cur >= 0 && cur < s_model.skeleton.boneCount && steps < s_model.skeleton.boneCount)
         {
-            const ModelAnimation *pa = &s_animations[state->prevAnimIndex];
-            int pBoneIdx = FindAnimBoneIndexByName(pa, boneName, boneIdx);
-            int pf = (state->prevFrame >= 0 && state->prevFrame < pa->keyframeCount) ? state->prevFrame : 0;
-            if (pBoneIdx >= 0 && pa->keyframeCount > 0 && pa->keyframePoses != NULL && pa->keyframePoses[pf])
+            Transform ancT;
+            if (SampleBoneTransformFromState(state, animIdx, s_model.skeleton.bones[cur].name, cur, &ancT))
             {
-                float crossAlpha = Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f);
-                Transform tp = pa->keyframePoses[pf][pBoneIdx];
-                t.translation = Vector3Lerp(tp.translation, t.translation, crossAlpha);
-                t.rotation = QuaternionSlerp(tp.rotation, t.rotation, crossAlpha);
-                t.scale = Vector3Lerp(tp.scale, t.scale, crossAlpha);
+                Transform ancBind = s_model.skeleton.bindPose[cur];
+                if (IsValidScale(ancBind.scale))
+                {
+                    Matrix ancPose = TrsToMatrix(ancT.translation, ancT.rotation, ancT.scale);
+                    Matrix ancInvBind = TrsToInverseMatrix(ancBind.translation,
+                                                           QuaternionNormalizeSafe(ancBind.rotation),
+                                                           ancBind.scale);
+                    Matrix skinMat = AffineMultiply(ancInvBind, ancPose);
+                    Matrix childBind = BindPoseMatrixOf(&s_model, boneIdx);
+                    *outBoneMatrix = AffineMultiply(childBind, skinMat);
+                    return true;
+                }
+                break;
             }
+            int nextParent = s_model.skeleton.bones[cur].parent;
+            if (nextParent == cur) break;
+            cur = nextParent;
+            ++steps;
         }
     }
-    else if (hasAnim && s_model.currentPose != NULL)
-    {
-        t = s_model.currentPose[boneIdx];
-    }
-    else if (s_model.skeleton.bindPose != NULL)
+
+    if (s_model.skeleton.bindPose != NULL)
     {
         t = s_model.skeleton.bindPose[boneIdx];
+    }
+    else if (s_model.currentPose != NULL)
+    {
+        t = s_model.currentPose[boneIdx];
     }
     else
     {
         return false;
     }
 
-    Matrix localTrans = MatrixTranslate(t.translation.x, t.translation.y, t.translation.z);
-    Matrix localRot = QuaternionToMatrix(t.rotation);
-    Matrix localScale = MatrixScale(t.scale.x, t.scale.y, t.scale.z);
-    Matrix mat = MatrixMultiply(MatrixMultiply(localScale, localRot), localTrans);
-
-    *outBoneMatrix = mat;
+    *outBoneMatrix = TrsToMatrix(t.translation, QuaternionNormalizeSafe(t.rotation), t.scale);
     return true;
 }

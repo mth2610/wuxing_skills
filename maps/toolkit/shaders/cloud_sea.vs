@@ -27,9 +27,9 @@ void main()
     vec3 worldPos = vertexPosition + u_cloudOffset;
     v_viewVec = worldPos - u_viewPos;
 
-    // Chuẩn hóa an toàn tại đỉnh để giảm tải cho Fragment Shader
-    float nLenSq = dot(vertexNormal, vertexNormal);
-    v_normal = (nLenSq > 1e-8) ? (vertexNormal * inversesqrt(nLenSq)) : vec3(0.0, 1.0, 0.0);
+    // The generated plane already has unit normals. Normalize after interpolation
+    // in the fragment shader; retain this attribute for the material contract.
+    v_normal = vertexNormal;
 
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }

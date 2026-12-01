@@ -20,6 +20,8 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
 
 static float s_scaleXZ = 1.0f;
 static float s_scaleY = 1.0f;
@@ -149,6 +151,86 @@ static int s_reedCount = 0;
 static int s_shrubCount = 0;
 static int s_flowerCount = 0;
 
+/* Static 32x32 broadphase for the original grass shelter calculation. The
+ * generated map is immutable after BuildNinhThuanRocks. Candidate bitsets
+ * retain ascending placement order; the original narrowphase is unchanged. */
+#define NINH_ROCK_GRID 32
+#define NINH_ROCK_WORDS ((NINH_THUAN_ROCK_COUNT + 32 + 31)/32)
+static uint32_t s_rockShelterGrid[NINH_ROCK_GRID*NINH_ROCK_GRID][NINH_ROCK_WORDS];
+static const MapRockItem *s_shelterItems;
+static int s_shelterCount=-1;
+static double s_shelterInvX,s_shelterInvZ;
+static int NinhThuanShelterCell(double v,double inv) {
+    double k=v*inv;
+    if(k<=0) return 0;
+    if(k>=NINH_ROCK_GRID) return NINH_ROCK_GRID-1;
+    return (int)k;
+}
+static void BuildNinhThuanRockShelterGrid(void) {
+    s_shelterCount=-1;s_shelterItems=NULL;
+    if(!s_rocks.items || s_rocks.count<0 || s_rocks.count>NINH_THUAN_ROCK_COUNT+32 ||
+       !(MAP_WIDTH>0) || !(MAP_DEPTH>0) || !isfinite(MAP_WIDTH) || !isfinite(MAP_DEPTH)) return;
+    memset(s_rockShelterGrid,0,sizeof(s_rockShelterGrid));
+    s_shelterInvX=NINH_ROCK_GRID/(double)MAP_WIDTH;
+    s_shelterInvZ=NINH_ROCK_GRID/(double)MAP_DEPTH;
+    for(int i=0;i<s_rocks.count;i++) {
+        const MapRockItem *rk=&s_rocks.items[i];
+        if(rk->archetype==MAP_ROCK_SCREE) continue;
+        if(!isfinite(rk->position.x) || !isfinite(rk->position.z) ||
+           !isfinite(rk->radiusScale) || rk->radiusScale<0) return;
+        /* Use the same float radius as narrowphase, conservatively padded
+         * by a tiny amount to cover floating-point subtraction roundoff. */
+        double r=(double)(rk->radiusScale+3.4f)+.0001*(1+fabs(rk->position.x)+fabs(rk->position.z)+rk->radiusScale);
+        int x0=NinhThuanShelterCell((double)rk->position.x-r,s_shelterInvX);
+        int x1=NinhThuanShelterCell((double)rk->position.x+r,s_shelterInvX);
+        int z0=NinhThuanShelterCell((double)rk->position.z-r,s_shelterInvZ);
+        int z1=NinhThuanShelterCell((double)rk->position.z+r,s_shelterInvZ);
+        for(int z=z0;z<=z1;z++) for(int x=x0;x<=x1;x++)
+            s_rockShelterGrid[z*NINH_ROCK_GRID+x][i/32]|=UINT32_C(1)<<(i%32);
+    }
+    s_shelterItems=s_rocks.items;s_shelterCount=s_rocks.count;
+}
+static bool NinhThuanRockShelterOne(const MapRockItem *rk,float x,float z,float *shelter) {
+    if(rk->archetype==MAP_ROCK_SCREE) return true;
+    float dx=x-rk->position.x,dz=z-rk->position.z;
+    float d2=dx*dx+dz*dz,maxR=rk->radiusScale+3.4f;
+    if(d2<maxR*maxR) {
+        float dist=sqrtf(d2)-rk->radiusScale*0.90f;
+        if(dist<0.05f) return false;
+        float w=fmaxf(0.0f,1.0f-dist/2.8f);
+        if(w>*shelter) *shelter=w;
+    }
+    return true;
+}
+static unsigned int NinhThuanFirstBit(uint32_t bits) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (unsigned int)__builtin_ctz(bits); /* caller guarantees nonzero */
+#else
+    unsigned int i=0;while(!(bits&1u)){bits>>=1;i++;}return i;
+#endif
+}
+static bool NinhThuanRockShelter(float x,float z,float *shelter) {
+    *shelter=0;
+    if(!s_rocks.items) return true;
+    if(s_shelterCount!=s_rocks.count || s_shelterItems!=s_rocks.items ||
+       !isfinite(x) || !isfinite(z) || x<0 || z<0 || x>MAP_WIDTH || z>MAP_DEPTH) {
+        for(int i=0;i<s_rocks.count;i++) if(!NinhThuanRockShelterOne(&s_rocks.items[i],x,z,shelter)) return false;
+        return true;
+    }
+    int cx=NinhThuanShelterCell(x,s_shelterInvX),cz=NinhThuanShelterCell(z,s_shelterInvZ);
+    const uint32_t *cell=s_rockShelterGrid[cz*NINH_ROCK_GRID+cx];
+    int words=(s_shelterCount+31)/32;
+    for(int j=0;j<words;j++) {
+        uint32_t bits=cell[j];
+        while(bits) {
+            unsigned int i=(unsigned int)(j*32)+NinhThuanFirstBit(bits);
+            bits&=bits-1;
+            if(!NinhThuanRockShelterOne(&s_rocks.items[i],x,z,shelter)) return false;
+        }
+    }
+    return true;
+}
+
 static float NinhThuanDryGrassDensity(float x, float z, void *user)
 {
     (void)user;
@@ -166,34 +248,19 @@ static float NinhThuanDryGrassDensity(float x, float z, void *user)
     float oasisDist = hypotf(x - NINH_THUAN_LAKE_CENTER_X * s_scaleXZ, z - NINH_THUAN_LAKE_CENTER_Z * s_scaleXZ);
     float oasisFringe = (oasisDist < 24.0f * s_scaleXZ) ? (1.0f - fmaxf(0.0f, (oasisDist - 12.0f * s_scaleXZ) / (12.0f * s_scaleXZ))) * 0.65f : 0.0f;
 
-    float rockShelter = 0.0f;
-    for (int i = 0; i < s_rocks.count; i++)
-    {
-        const MapRockItem *rk = &s_rocks.items[i];
-        if (rk->archetype == MAP_ROCK_SCREE)
-            continue;
-        float rkx = rk->position.x;
-        float rkz = rk->position.z;
-        float rScale = rk->radiusScale;
-        float dx = x - rkx;
-        float dz = z - rkz;
-        float d2 = dx * dx + dz * dz;
-        float maxR = rScale + 3.4f;
-        if (d2 < maxR * maxR)
-        {
-            float dist = sqrtf(d2) - rScale * 0.90f;
-            if (dist < 0.05f)
-                return 0.0f; // never place inside boulder footprint
-            float w = fmaxf(0.0f, 1.0f - dist / 2.8f);
-            if (w > rockShelter)
-                rockShelter = w;
-        }
-    }
+    float rockShelter;
+    if (!NinhThuanRockShelter(x,z,&rockShelter)) return 0.0f;
 
     float patch = sinf(x * 0.14f + z * 0.10f) * cosf(z * 0.17f - x * 0.12f);
     float pocket = (patch > 0.48f) ? ((patch - 0.48f) * 0.85f) : 0.0f;
     float shrubNurse = MapFlora_EvaluateShrubUnderstorey(x, z, s_shrubPlacements, s_shrubCount);
     return fminf(0.85f, rockShelter * 0.65f + oasisFringe + pocket + shrubNurse * 0.55f);
+}
+
+/* Register on both fresh load and cached map activation. Query uses the
+ * runtime rock placements, including open-world scaling and stacked tors. */
+static int NinhThuanMotionObstacles(Vector3 center,float radiusM,MotionObstacle *out,int capacity) {
+    return s_ready ? MapProp_CollectRockMotionObstacles(&s_rocks,center,radiusM,out,capacity) : 0;
 }
 
 static void BuildNinhThuanRocks(void)
@@ -625,6 +692,7 @@ void InitNinhThuanMap(void)
     }
     CaptureNinhThuanStaticShadows();
         MapManager_SetZones(s_ninhThuanZones, NINH_THUAN_ZONE_COUNT);
+        MapManager_SetMotionObstacleQuery(NinhThuanMotionObstacles);
         return;
     }
 
@@ -737,6 +805,7 @@ void InitNinhThuanMap(void)
     MapProp_SetWaterTerrainSource(&s_oasis, NinhThuanOasisBed, NinhThuanOasisSurface, NULL);
 
     BuildNinhThuanRocks();
+    BuildNinhThuanRockShelterGrid();
     s_floraWindowCenter = (s_scaleXZ > 1.5f)
                               ? (Vector3){160.0f * s_scaleXZ, 0.0f, 222.0f * s_scaleXZ}
                               : kMapCenter;
@@ -865,6 +934,7 @@ void InitNinhThuanMap(void)
 #endif
 
     s_ready = true;
+    MapManager_SetMotionObstacleQuery(NinhThuanMotionObstacles);
     EnvShadow_SetMapCasterCallback(DrawNinhThuanShadowCasters, NULL);
     EnvShadow_InvalidateStaticCache();
     if (s_scaleXZ > 1.5f)
@@ -874,7 +944,6 @@ void InitNinhThuanMap(void)
     }
     CaptureNinhThuanStaticShadows();
     MapManager_SetZones(s_ninhThuanZones, NINH_THUAN_ZONE_COUNT);
-    extern void ResolveCollisionNinhThuanMap(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY);
     MapManager_RegisterCollisionHooks("NINH_THUAN", ResolveCollisionNinhThuanMap);
 }
 
@@ -967,6 +1036,7 @@ void UnloadNinhThuanMap(void)
     MapProp_UnloadFloraSystem(&s_flora);
     MapProp_UnloadTreeSystem(&s_trees);
     GranularSim_ClearMapBed();
+    s_shelterCount=-1;s_shelterItems=NULL;
     MapProp_UnloadRockSystem(&s_rocks);
     if (s_cliff.ready)
         MapProp_UnloadCliffSkirt(&s_cliff);

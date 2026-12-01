@@ -29,6 +29,18 @@ extern "C"
    * components reach about +-4.6, so size `strength` accordingly. */
   Vector3 Noise_Curl3D(float x, float y, float z, float scale);
 
+  /* Raw curl of weighted Perlin potentials, using paired lattice samples.
+   * q is in noise coordinates, step in (0,1], weights in [0,1] per axis.
+   * Caller supplies the world-space derivative scale (e.g. amplitude/(2*h)).
+   * Unit weights reproduce the existing physical-field interior stencil. */
+  Vector3 Noise_Curl3DWeightedDifferences(Vector3 q, float step,
+                                          Vector3 positiveWeights, Vector3 negativeWeights);
+
+  /* Opt-in CPU-only multiscale curl. 1..4 octaves, lacunarity 1..4,
+   * persistence 0..1. No new ForceType or GPU layout changes. */
+  Vector3 Noise_Curl3DFractal(Vector3 p, float scale, int octaves,
+                              float lacunarity, float persistence);
+
   /* ============================================================
    * FORCE PRIMITIVES - basic force kinds
    * ============================================================ */
@@ -149,7 +161,7 @@ typedef struct ForceField
   void ForceField_Clear(ForceField *ff);
 
   /* Append a ForceLayer. Returns false if the field is full
-   * (>= FORCE_FIELD_MAX_LAYERS) or ff is NULL. */
+   * (>= FORCE_FIELD_MAX_LAYERS), ff is NULL, or layer data is invalid. */
   bool ForceField_AddLayer(ForceField *ff, ForceLayer layer);
 
   /* Total acceleration at position pos with velocity vel (needed by
@@ -167,7 +179,8 @@ typedef struct ForceField
                               float time, Vector3 axisOrigin, Vector3 axisDir);
 
   /* Damping factor to multiply into velocity, combined from every
-   * FORCE_VISCOSITY layer of the field. Returns 1.0 when there is none. */
+   * FORCE_VISCOSITY layer of the field. Rates must be finite and nonnegative.
+   * Returns 1.0 when there is none or dt is invalid/nonpositive. */
   float ForceField_GetViscosityDamping(const ForceField *ff, float dt);
 
   /* Particle backends call after integration; other ForceField consumers are
@@ -226,7 +239,7 @@ typedef struct ForceField
    * pass these two extra parameters. When this changed, the function had no
    * callers in the repo (unused), so no call site needed updating.
    *
-   * ff or out == NULL is a no-op. */
+   * out == NULL is a no-op; ff == NULL clears the output. */
   void ForceField_PackGPU(const ForceField *ff, Vector3 axisOrigin,
                           Vector3 axisDir, ForceFieldGPU *out);
 

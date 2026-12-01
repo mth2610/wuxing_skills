@@ -106,6 +106,7 @@ typedef struct {
 
 ProjectedPoint ProjectPointCached(Vector3 worldPos, Camera3D cam);
 
+// center is cylinder base in world space, height extends upward.
 void RegisterStaticOccluder(Vector3 center, float radius, float height);
 void ClearStaticOccluders(void);
 float GetLineOfSightVisibility(Vector3 viewPoint, Vector3 targetPoint);
@@ -126,6 +127,8 @@ void AddKnockbackToEnemy(Vector3 force);
 
 // New Combat and Shader API functions for Core API test
 void ApplyAoEDamage(Vector3 position, float radius, float damage, float knockback);
+// Invalidate after shader hot reload / backend reset (locations may be recycled).
+void SkillManager_InvalidateShaderCache(void);
 void SkillManager_BeginShader(Shader shader);
 void SkillManager_EndShader(void);
 

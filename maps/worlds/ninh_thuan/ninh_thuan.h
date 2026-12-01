@@ -16,5 +16,6 @@ bool GetWaterInfoNinhThuanMap(float x, float z, float *outSurfaceY, float *outWa
 void SetWaterInteractorNinhThuanMap(Vector3 position, Vector3 velocity, float radius);
 void AddWaterRippleNinhThuanMap(Vector3 position, float radius, float intensity);
 void SetRainNinhThuanMap(float intensity);
+void ResolveCollisionNinhThuanMap(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY);
 
 #endif // NINH_THUAN_MAP_H

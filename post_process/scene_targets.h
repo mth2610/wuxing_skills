@@ -14,6 +14,7 @@
  * blending first (post_fx.c's composite explains what happens when it does not).
  */
 #include "raylib.h"
+#include "post_process/camera_context.h"
 
 // Khởi tạo scene targets. Render thread only, outside an active pass.
 void SceneTargets_Init(int width, int height);
@@ -34,6 +35,21 @@ void SceneTargets_Resize(int width, int height);
 // values > 1.0 until PostFX tone-maps. false = LDR RGBA8 fallback (GLES2).
 // This is the AUTHORITATIVE HDR flag; PostFX_Init matches it. Valid after Init.
 bool SceneTargets_IsHDR(void);
+/* Caller-owned color-only post target, RGBA16F if HDR preferred/supported,
+ * otherwise RGBA8. Point/clamp sampling; no depth attachment. Fully overwrite
+ * every pixel with blending disabled. Allocate outside active passes and free
+ * with UnloadRenderTexture. Vulkan marks private FBO discard-on-begin. */
+RenderTexture2D SceneTargets_CreatePostColorTarget(int width,int height,bool preferHDR);
+/* True only after SceneTargets_End and outside world refraction. */
+bool SceneTargets_CanRunPostPass(void);
+/* Optional persistent resolution policy (default half each axis). Applied on
+ * next requested snapshot; allocation failure retains available half-res data. */
+void SceneTargets_SetFullResolutionDepth(bool enabled);
+/* Optional camera-aware linearization. Publish once per scene after camera
+ * matrices are established. Requires depth_copy_camera.fs. Legacy path unchanged
+ * without publication. Caller must still invalidate previous depth on cuts. */
+bool SceneTargets_SetDepthCamera(const SceneDepthCamera *value);
+bool SceneTargets_GetCurrentDepthCamera(SceneDepthCamera *out);
 
 // Actual samples used by the scene target: 2/4 = hardware MSAA on the offscreen
 // HDR target (rlvk/Vulkan only — FLAG_MSAA_4X_HINT reaches the swapchain, which no geometry is
@@ -127,8 +143,10 @@ void SceneTargets_SnapshotDepth(void);
 void SceneTargets_RequestSoftDepthRegion(Rectangle screenRegion);
 /* Optional: request full linear depth before SnapshotDepth() for same-frame GTAO. */
 void SceneTargets_RequestDepth(void);
-/* Optional: call before rendering after a camera cut/teleport. */
+/* Call before rendering after a camera cut/teleport; camera metadata also rejects major projection/pose changes. */
 void SceneTargets_InvalidateDepthHistory(void);
+// Map/screen discontinuity: drop depth and cached background luminance, keep exposure adaptation.
+void SceneTargets_InvalidateViewHistory(void);
 
 /* GetWorldToScreen rectangle (window px) -> scene-target px. Identity at scale 1.0. */
 Rectangle SceneTargets_WindowRectToTarget(Rectangle windowRect);

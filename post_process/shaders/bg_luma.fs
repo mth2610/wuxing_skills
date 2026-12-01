@@ -4,6 +4,7 @@
 in vec2 fragTexCoord;
 uniform sampler2D texture0;
 uniform vec2 u_srcTexel;
+uniform vec2 u_dstTexel; // actual destination footprint in source UV
 out vec4 finalColor;
 
 float SafeCompressedLuma(vec3 rgb) {
@@ -15,19 +16,24 @@ float SafeCompressedLuma(vec3 rgb) {
 }
 
 void main() {
-    // 4x4 stratified bilinear taps at offsets -6,-2,2,6 source pixels.
-    // The old four taps undersampled a nominal 16x16 footprint severely.
-    // This is a sparse approximation, not an exact area filter.
+    // Preserve -6,-2,2,6 pixel offsets at a 16x downsample; use the actual
+    // destination footprint for odd sizes. Very small targets need fewer taps.
     vec2 halfTexel = clamp(u_srcTexel * 0.5, 0.0, 0.5);
+    vec2 footprint = (u_dstTexel.x > 0.0 && u_dstTexel.y > 0.0)
+        ? u_dstTexel : u_srcTexel * 16.0;
+    ivec2 n = ivec2(clamp(ceil(footprint / max(u_srcTexel, vec2(1e-8)) * 0.5), 1.0, 4.0));
+    vec2 invN = 1.0 / vec2(n);
     float sum = 0.0;
     for (int y = 0; y < 4; ++y) {
+        if (y >= n.y) break;
         for (int x = 0; x < 4; ++x) {
-            vec2 offset = (vec2(float(x), float(y)) * 4.0 - 6.0) * u_srcTexel;
+            if (x >= n.x) break;
+            vec2 offset = ((vec2(float(x), float(y)) + 0.5) * invN - 0.5) * footprint;
             vec2 uv = clamp(fragTexCoord + offset, halfTexel, 1.0 - halfTexel);
             sum += SafeCompressedLuma(texture(texture0, uv).rgb);
         }
     }
-    float avgCompressed = sum * (1.0 / 16.0);
+    float avgCompressed = sum * invN.x * invN.y;
     float luma = avgCompressed / max(1.0 - avgCompressed * 0.25, 0.2);
     finalColor = vec4(vec3(clamp(luma, 0.0, 1.0)), 1.0);
 }

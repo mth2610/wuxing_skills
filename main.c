@@ -14,6 +14,7 @@
 #include "post_process/render_scale.h"
 #include "sandbox/sandbox_core.h"
 #include "post_process/scene_targets.h"
+#include "post_process/camera_context.h"
 #include "post_process/screen_distort.h"
 #include "core/vfx_render.h"
 #include "core/surface_material.h"
@@ -155,18 +156,12 @@ static int s_windTerrainMapIndex = -1;
 static Vector2 s_windTerrainCenter = {0};
 static bool s_windTerrainGridReady = false;
 
-static float WindTerrainHeightFromActiveMap(float x, float z, void *userData)
-{
-  (void)userData;
-  Vector3 surfacePosition;
-  Vector3 surfaceNormal;
-  if (!MapManager_SampleGroundSurfaceAt(x, z, &surfacePosition, &surfaceNormal))
-    return NAN;
-  return surfacePosition.y;
-}
-
 static void WindRefreshTerrainGrid(Vector3 focus, bool force)
 {
+  if (MapManager_GetCount() <= 0 || !isfinite(focus.x) || !isfinite(focus.z)) {
+    s_windTerrainGridReady = false;
+    return;
+  }
   int mapIndex = MapManager_GetActiveIndex();
   float dx = focus.x - s_windTerrainCenter.x;
   float dz = focus.z - s_windTerrainCenter.y;
@@ -195,12 +190,17 @@ static bool ParseCaptureVector(const char *text, Vector3 *out)
 extern void rlvkPassMark(const char *label) __attribute__((weak));
 #define PASS_MARK(label) do { if (rlvkPassMark) rlvkPassMark(label); } while (0)
 
-static void MyBeginMode3D(Camera3D camera) {
+static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
   rlDrawRenderBatchActive();
   rlMatrixMode(RL_PROJECTION);
   rlPushMatrix();
   rlLoadIdentity();
-  float aspect = (float)GetScreenWidth() / (float)GetScreenHeight();
+  int tw = SceneTargets_GetWidth(), th = SceneTargets_GetHeight();
+  if (tw <= 0) tw = GetScreenWidth();
+  if (th <= 0) th = GetScreenHeight();
+  const float aspect = (float)(tw > 0 ? tw : 1) / (float)(th > 0 ? th : 1);
+  Matrix depthProjection = MatrixIdentity();
+  float nearPlane = 1.0f, farPlane = 1000.0f;
 
   if (camera.projection == CAMERA_PERSPECTIVE) {
     // near/far real-world-scaled (root CLAUDE.md "Standard coordinates &
@@ -216,17 +216,22 @@ static void MyBeginMode3D(Camera3D camera) {
     double right = top * aspect;
     float jx = 0.0f, jy = 0.0f;
     TAA_GetJitterPixels(&jx, &jy);
-    int tw = SceneTargets_GetWidth();
-    int th = SceneTargets_GetHeight();
-    if (tw <= 0) tw = GetScreenWidth();
-    if (th <= 0) th = GetScreenHeight();
+    if (tw <= 0) tw = 1;
+    if (th <= 0) th = 1;
+    if (!isfinite(jx)) jx = 0.0f;
+    if (!isfinite(jy)) jy = 0.0f;
     double jitX = (double)jx * (2.0 * right) / (double)tw;
     double jitY = (double)jy * (2.0 * top) / (double)th;
     rlFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, 1.0, 1000.0);
+    if (publishDepth)
+      depthProjection = MatrixFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, 1.0, 1000.0);
   } else if (camera.projection == CAMERA_ORTHOGRAPHIC) {
     double top = camera.fovy / 2.0;
     double right = top * aspect;
+    nearPlane = 0.0001f; farPlane = 150.0f;
     rlOrtho(-right, right, -top, top, 0.0001, 150.0);
+    if (publishDepth)
+      depthProjection = MatrixOrtho(-right, right, -top, top, 0.0001, 150.0);
   }
 
   rlMatrixMode(RL_MODELVIEW);
@@ -234,6 +239,13 @@ static void MyBeginMode3D(Camera3D camera) {
   rlLoadIdentity();
   Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
   rlMultMatrixf(MatrixToFloat(matView));
+  if (publishDepth) {
+    // Build from the exact frustum arguments, before any backend clip remap.
+    SceneDepthCamera dc = { .camera = camera,
+      .inverseViewProjection = MatrixInvert(MatrixMultiply(matView, depthProjection)),
+      .nearPlane = nearPlane, .farPlane = farPlane };
+    if (!SceneTargets_SetDepthCamera(&dc)) SceneTargets_InvalidateDepthHistory();
+  }
   rlEnableDepthTest();
 }
 
@@ -643,7 +655,8 @@ int main(int argc, char **argv) {
   ScreenDistort_Init();
   LiquidSurface_Init(screenWidth, screenHeight);
   LiquidMetaball3D_Init();
-  PostFX_Init(RenderScale_GetWidth(), RenderScale_GetHeight());
+  PostFX_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+              SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
   SurfaceMaterial_Init(); // G2 — must precede InitSandbox (CharacterModel_Load applies it)
   GasSystem_Init(screenWidth, screenHeight);
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
@@ -787,8 +800,21 @@ int main(int argc, char **argv) {
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
 #endif
+  // Dev: WUXING_MAP_SCALE=open_world|moba sets MapScaleMode before WUXING_MAP init
+  {
+    const char *wantScale = getenv("WUXING_MAP_SCALE");
+    if (!benchmarkGameplay && wantScale != NULL && wantScale[0] != '\0') {
+      if (strcasecmp(wantScale, "open_world") == 0 || strcasecmp(wantScale, "ow") == 0) {
+        MapManager_SetScaleMode(MAP_SCALE_OPEN_WORLD);
+        TraceLog(LOG_INFO, "WUXING_MAP_SCALE: MAP_SCALE_OPEN_WORLD");
+      } else if (strcasecmp(wantScale, "moba") == 0) {
+        MapManager_SetScaleMode(MAP_SCALE_MOBA);
+        TraceLog(LOG_INFO, "WUXING_MAP_SCALE: MAP_SCALE_MOBA");
+      }
+    }
+  }
   MapManager_Init();
-  Wind_SetTerrainHeightQuery(WindTerrainHeightFromActiveMap, NULL);
+  // MapManager V4 owns the static/base-height provider; do not replace it with a displaced mesh sampler.
   Combat_Init();
 
   EnemyEntity enemy;
@@ -927,19 +953,6 @@ int main(int argc, char **argv) {
   // sandbox screen so AutoTest_RunFrame/VisualVerify actually tick (the menu
   // branch `continue;`s past them, which used to hang autotest forever).
   if (autoTestMode || visualVerifyMode) currentScreen = SCREEN_SKILL_SANDBOX;
-  // Dev: WUXING_MAP_SCALE=open_world|moba sets MapScaleMode before WUXING_MAP init
-  {
-    const char *wantScale = getenv("WUXING_MAP_SCALE");
-    if (!benchmarkGameplay && wantScale != NULL && wantScale[0] != '\0') {
-      if (strcasecmp(wantScale, "open_world") == 0 || strcasecmp(wantScale, "ow") == 0) {
-        MapManager_SetScaleMode(MAP_SCALE_OPEN_WORLD);
-        TraceLog(LOG_INFO, "WUXING_MAP_SCALE: MAP_SCALE_OPEN_WORLD");
-      } else if (strcasecmp(wantScale, "moba") == 0) {
-        MapManager_SetScaleMode(MAP_SCALE_MOBA);
-        TraceLog(LOG_INFO, "WUXING_MAP_SCALE: MAP_SCALE_MOBA");
-      }
-    }
-  }
   // Dev: WUXING_MAP=<name substring> forces the active map (case-insensitive)
   // so headless verify/screenshot runs can target a specific world.
   {
@@ -1037,8 +1050,12 @@ int main(int argc, char **argv) {
       int rw = 0, rh = 0;
       if (RenderScale_TakeResize(&rw, &rh))
       {
+        int oldW = SceneTargets_GetWidth(), oldH = SceneTargets_GetHeight();
         SceneTargets_Resize(rw, rh);
-        PostFX_Resize(rw, rh);
+        int actualW = SceneTargets_GetWidth(), actualH = SceneTargets_GetHeight();
+        // A failed transactional scene resize retains the old dimensions.
+        if (actualW > 0 && actualH > 0 && (actualW != oldW || actualH != oldH))
+          PostFX_Resize(actualW, actualH);
       }
     }
     const double frameClockStart = GetTime();
@@ -1093,7 +1110,7 @@ int main(int argc, char **argv) {
             if (pw && inst) UI_Wardrobe_Toggle(pw, inst);
         }
         if (IsKeyPressed(KEY_M)) g_slowMotion = !g_slowMotion;
-        if (IsKeyPressed(KEY_K) || VFXTest_ConsumeMapCycleRequest()) {
+        if ((IsKeyPressed(KEY_K) || VFXTest_ConsumeMapCycleRequest()) && MapManager_GetCount() > 0) {
             int nextMap = (MapManager_GetActiveIndex() + 1) % MapManager_GetCount();
             MapManager_SetActiveIndex(nextMap);
             Vector3 center; float radius;
@@ -1940,6 +1957,9 @@ int main(int argc, char **argv) {
     if (benchmarkVisible) updateTime[7] = GetTime();
     MapManager_Update(dt);
     Wind_Update(dt);               // Ghost of Tsushima: Tick Vorticles decay
+    // Motion age is owned by the existing simulation scheduler (not main).
+    // Do not advance MotionFields a second time. Only opt-in fog receivers tick here.
+    FogVolume_UpdateMotion(dt);
     Atmosphere_Update(dt, camera); // G3 — drift dust motes
 
     if (benchmarkVisible) updateTime[8] = GetTime();
@@ -2038,6 +2058,15 @@ int main(int argc, char **argv) {
     }
     const bool vfxBgActive = s_vfxBgOn && currentScreen == SCREEN_VFX_TESTER;
 
+    // Check at the render boundary, after GameScreen/skill updates that can switch maps.
+    static int lastRenderedMap = -1, lastRenderedScreen = -1;
+    int renderedMap = MapManager_GetActiveIndex();
+    if (lastRenderedMap != renderedMap || lastRenderedScreen != (int)currentScreen) {
+      SceneTargets_InvalidateViewHistory();
+      TAA_InvalidateHistory();
+      lastRenderedMap = renderedMap;
+      lastRenderedScreen = (int)currentScreen;
+    }
     TAA_SetEnabled(GfxQuality_Get() >= GFX_HIGH);
     TAA_NextFrame(camera, SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth(),
                   SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight());
@@ -2051,7 +2080,7 @@ int main(int argc, char **argv) {
         ClearBackground(GetColor(0x111111FF));
     }
 
-    MyBeginMode3D(camera);
+    MyBeginMode3D(camera, true);
     // Đợt E / E2 — one place binds the VFX light pool to every registered lit
     // shader (characters, ground, path, props). Doing it per-surface inside each
     // draw function did not scale: a new ground shader meant hunting for its
@@ -2081,12 +2110,6 @@ int main(int argc, char **argv) {
         DrawSandbox3D(&player, &enemy, mouseTarget3D, &uiState);
     }
 
-    DrawDecalVFXLayers(camera);
-
-    if (!g_debugHideMeshes) {
-        DrawSkillManagerWorld3D();
-    }
-
     // Shared composition pools (including one-shot LightningArc) must render
     // in every 3D game scene, not only the VFX tester and skill sandbox.
     // Their body/emission submissions own their target switches internally.
@@ -2108,10 +2131,16 @@ int main(int argc, char **argv) {
     if (SceneTargets_NeedsBackgroundLuma()) {
         MyEndMode3D();
         SceneTargets_CaptureBackgroundLuma();
-        MyBeginMode3D(camera);
+        MyBeginMode3D(camera, false);
     }
     if (benchmarkVisible) profileTime[5] = GetTime();
     PASS_MARK("luma");
+
+    DrawDecalVFXLayers(camera);
+
+    if (!g_debugHideMeshes) {
+        DrawSkillManagerWorld3D();
+    }
 
     VFX_Compose_Draw3D(camera);
     GranularSim_DrawBody(camera);
@@ -2170,7 +2199,7 @@ int main(int argc, char **argv) {
     // then draw the shields in a dedicated world-space pass in copy-then-draw
     // order.
     SceneTargets_SnapshotScene();
-    MyBeginMode3D(camera);
+    MyBeginMode3D(camera, false);
     /* Scene FBO + VIEWPORT. EndTextureMode (inside SceneTargets_End) restored the
        window viewport, so without this the whole refraction layer projects 1/scale
        too large and shifted off the cast point at any render scale < 1.0. */
@@ -2506,6 +2535,8 @@ int main(int argc, char **argv) {
 
   Wardrobe_SaveGlobal();
 
+  // Maps release owned meshes and restore environment hooks while their dependencies live.
+  MapManager_Unload();
   UnloadTexture(globalParticleTex);
   UnloadTexture(testAtlasTex);
   ParticleManager_Unload();
@@ -2528,7 +2559,6 @@ int main(int argc, char **argv) {
   Audio_StopAllAndUnloadAliases();
   VFXModel_Unload();
   ResourceManager_Unload();
-  MapManager_Unload();
   Net_Shutdown();
   Audio_Shutdown();
   CloseWindow();

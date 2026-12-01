@@ -6,6 +6,7 @@
 #include "rlgl.h"
 #include <math.h>
 #include <stdlib.h>
+#include <float.h>
 
 #define ATMO_MAX_MOTES 512
 
@@ -24,32 +25,42 @@ typedef struct {
 } Mote;
 
 static Mote      s_motes[ATMO_MAX_MOTES];
-static int       s_count  = 0;
+static int       s_count  = 340;
 static Texture2D s_dotTex = {0};
 static Vector3   s_center = { 6.0f, 3.0f, 4.4f };
 static Vector3   s_extent = { 15.0f, 5.0f, 15.0f };
 static Color          s_tint   = { 160, 190, 235, 255 };
 static AtmosphereMode s_mode   = ATMO_MODE_MOONLIGHT_DUST;
-static float          s_time   = 0.0f;
+static double         s_time   = 0.0;
+static Vector3 s_invFadeWidth={1.0f/2.25f,1.0f/0.75f,1.0f/2.25f};
 static bool           s_ready  = false;
 
 static inline float Rand01(void) { return (float)rand() / (float)RAND_MAX; }
 static inline float RandRange(float a, float b) { return a + (b - a) * Rand01(); }
 
+static bool AtmoFinite(Vector3 v) { return isfinite(v.x)&&isfinite(v.y)&&isfinite(v.z); }
+static float AtmoExtent(float e) { return isfinite(e)&&e>0.0f?fminf(e,1.0e6f):0.0f; }
+static void AtmoCacheFade(void) {
+    s_invFadeWidth=(Vector3){1.0f/fmaxf(s_extent.x*.15f,.001f),1.0f/fmaxf(s_extent.y*.15f,.001f),1.0f/fmaxf(s_extent.z*.15f,.001f)};
+}
 static inline float WrapAxis(float p, float center, float ext) {
-    if (ext <= 0.0f) return center;
-    float rel = p - center;
-    rel -= floorf((rel + ext) / (2.0f * ext)) * (2.0f * ext);
-    return center + rel;
+    if (!(ext>0.0f) || !isfinite(p)) return center;
+    float rel=p-center;
+    if (rel>=-ext && rel<ext) return p;
+    if (rel>=ext && rel<3.0f*ext) return p-2.0f*ext;
+    if (rel< -ext && rel>=-3.0f*ext) return p+2.0f*ext;
+    double r=fmod((double)p-center+ext,2.0*(double)ext);
+    if (r<0.0) r+=2.0*(double)ext;
+    return (float)((double)center+r-ext);
 }
 
 static float MoteBoundaryFade(Vector3 pos) {
     float dx = s_extent.x - fabsf(pos.x - s_center.x);
     float dy = s_extent.y - fabsf(pos.y - s_center.y);
     float dz = s_extent.z - fabsf(pos.z - s_center.z);
-    float fx = fminf(fmaxf(dx / fmaxf(s_extent.x * 0.15f, 0.001f), 0.0f), 1.0f);
-    float fy = fminf(fmaxf(dy / fmaxf(s_extent.y * 0.15f, 0.001f), 0.0f), 1.0f);
-    float fz = fminf(fmaxf(dz / fmaxf(s_extent.z * 0.15f, 0.001f), 0.0f), 1.0f);
+    float fx = fminf(fmaxf(dx * s_invFadeWidth.x, 0.0f), 1.0f);
+    float fy = fminf(fmaxf(dy * s_invFadeWidth.y, 0.0f), 1.0f);
+    float fz = fminf(fmaxf(dz * s_invFadeWidth.z, 0.0f), 1.0f);
     return fx * fx * (3.0f - 2.0f * fx) *
            fy * fy * (3.0f - 2.0f * fy) *
            fz * fz * (3.0f - 2.0f * fz);
@@ -58,7 +69,27 @@ static float MoteBoundaryFade(Vector3 pos) {
 /* Legacy guide Wind publication remains the tracer approximation. Generic
  * fields provide absolute medium velocity directly; ignore legacy direct flow
  * here so the same published source cannot arrive by both channels. */
-static Vector3 Atmosphere_Airflow(Vector3 position,float time) {
+typedef struct AtmoAirContext {
+    bool hasMotion, uniformWind, published;
+    Vector3 uniform;
+} AtmoAirContext;
+
+static AtmoAirContext Atmosphere_AirContext(void) {
+    AtmoAirContext ctx={0};
+    Vector3 lo,hi;
+    ctx.hasMotion=MotionFields_GetAnchoredBounds(MOTION_RECEIVER_PARTICLE,&lo,&hi);
+    ctx.published=Wind_GetPublishedMotionAirflowCount()>0;
+    WindMacroConfig wind=Wind_GetMacro();
+    ctx.uniformWind=!ctx.hasMotion && Wind_GetActiveCount()==0 &&
+        wind.gustAmplitude<=1e-4f && wind.heightGradientK<=0.0f && wind.terrainLiftK<=0.0f &&
+        !Wind_GetGuidingWindState().active;
+    if (ctx.uniformWind) ctx.uniform=Wind_EvaluateVelocity(s_center,(float)s_time);
+    return ctx;
+}
+
+static Vector3 Atmosphere_Airflow(const AtmoAirContext *ctx,Vector3 position,float time) {
+    if (ctx->uniformWind) return ctx->uniform;
+    if (!ctx->hasMotion) return Wind_EvaluateVelocity(position,time);
     BodyPhysicalProperties body={0}; /* tracer has no massive-body response */
     MediumProperties medium={.densityKgM3=1.225f,
         .velocityMps=Wind_EvaluateBackgroundVelocity(position,time)};
@@ -66,11 +97,13 @@ static Vector3 Atmosphere_Airflow(Vector3 position,float time) {
     FieldSample sample;
     MotionFields_SampleBody(position,(Vector3){0},&body,&medium,&constraints,
         0,MOTION_RECEIVER_PARTICLE,NULL,&sample);
-    return sample.mediumIsAbsolute && sample.mediumWeight>0 ?
-        sample.mediumVelocityMps : Wind_EvaluateVelocity(position,time);
+    if (sample.mediumIsAbsolute && sample.mediumWeight>0 && AtmoFinite(sample.mediumVelocityMps))
+        return sample.mediumVelocityMps;
+    // No published legacy motion = background and full wind are identical.
+    return ctx->published ? Wind_EvaluateVelocity(position,time) : medium.velocityMps;
 }
 
-static void SeedMote(Mote *m) {
+static void SeedMote(Mote *m,const AtmoAirContext *air) {
     m->pos = (Vector3){
         s_center.x + RandRange(-s_extent.x, s_extent.x),
         s_center.y + RandRange(-s_extent.y, s_extent.y),
@@ -112,13 +145,18 @@ static void SeedMote(Mote *m) {
         m->size    = RandRange(0.035f, 0.10f);
         m->bright  = RandRange(0.5f, 1.0f);
     }
-    m->velocity = Vector3Add(Atmosphere_Airflow(m->pos, s_time), m->drift);
+    m->velocity = Vector3Add(Atmosphere_Airflow(air,m->pos,(float)s_time), m->drift);
 }
 
 void Atmosphere_Init(void) {
+    if (s_ready) return;
+    // Diagnostic disable must avoid texture creation and all seeding work.
+    if (getenv("WUXING_NO_ATMO") != NULL) return;
+    s_time=0.0;
     // Soft round dot with a tight, punchy core — reads as a glint when additive.
     const int R = 32;
     Image img = GenImageColor(R, R, (Color){0, 0, 0, 0});
+    if (!img.data) return;
     for (int y = 0; y < R; y++)
         for (int x = 0; x < R; x++) {
             float dx = (x - R * 0.5f + 0.5f) / (R * 0.5f);
@@ -130,25 +168,31 @@ void Atmosphere_Init(void) {
         }
     s_dotTex = LoadTextureFromImage(img);
     UnloadImage(img);
+    if (!s_dotTex.id) return;
     SetTextureFilter(s_dotTex, TEXTURE_FILTER_BILINEAR);
 
-    s_count = 340;
-    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i]);
+    AtmoAirContext air=Atmosphere_AirContext();
+    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i],&air);
     s_ready = true;
-    if (getenv("WUXING_NO_ATMO") != NULL) s_ready = false; // perf-diagnostic toggle
+
 }
 
 void Atmosphere_Configure(Vector3 center, Vector3 extent, int count, Color tint) {
+    if (!AtmoFinite(center)) return;
     s_center = center;
-    s_extent = extent;
+    s_extent = (Vector3){AtmoExtent(extent.x),AtmoExtent(extent.y),AtmoExtent(extent.z)};
+    AtmoCacheFade();
     s_tint   = tint;
     if (count < 0) count = 0;
     if (count > ATMO_MAX_MOTES) count = ATMO_MAX_MOTES;
     s_count = count;
-    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i]);
+    if (!s_ready || !s_count) return;
+    AtmoAirContext air=Atmosphere_AirContext();
+    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i],&air);
 }
 
 void Atmosphere_SetMode(AtmosphereMode mode) {
+    if (mode<ATMO_MODE_MOONLIGHT_DUST || mode>ATMO_MODE_ALPINE_SPINDRIFT) return;
     s_mode = mode;
     if (mode == ATMO_MODE_WAR_EMBERS) {
         s_tint = (Color){ 255, 120, 24, 255 }; // Sắc cam than hồng rực lửa
@@ -161,7 +205,9 @@ void Atmosphere_SetMode(AtmosphereMode mode) {
     } else {
         s_tint = (Color){ 160, 190, 235, 255 }; // Sắc trăng lạnh
     }
-    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i]);
+    if (!s_ready || !s_count) return;
+    AtmoAirContext air=Atmosphere_AirContext();
+    for (int i = 0; i < s_count; i++) SeedMote(&s_motes[i],&air);
 }
 
 AtmosphereMode Atmosphere_GetMode(void) {
@@ -170,17 +216,27 @@ AtmosphereMode Atmosphere_GetMode(void) {
 
 void Atmosphere_Update(float dt, Camera3D camera) {
     if (!s_ready || dt <= 0.0f || !isfinite(dt)) return;
+    if (!AtmoFinite(camera.target) || s_count<=0) return;
+    // Ambient tracers are decorative. Discard exceptional backlog instead of
+    // running thousands of queries or teleporting through a long stalled step.
+    dt=fminf(dt,8.0f/60.0f);
     s_time += dt;
     // Volume locked to the look-at point so the field always fills the view.
     s_center = camera.target;
 
     // Bound integration intervals in sharply turning/converging airflow. Cap
     // catch-up work after exceptional stalls; ordinary frames use <= 1/60 s.
-    int steps = (int)fminf(ceilf(dt * 60.0f), 64.0f);
+    AtmoAirContext air=Atmosphere_AirContext();
+    int steps = air.uniformWind?1:(int)fminf(ceilf(dt * 60.0f),8.0f);
+    if (steps<1) steps=1;
     float stepDt = dt / (float)steps;
     for (int i = 0; i < s_count; i++) {
         Mote *m = &s_motes[i];
+        if (!AtmoFinite(m->pos)||!AtmoFinite(m->velocity)) SeedMote(m,&air);
         m->phase += dt * m->swaySpd;
+        // All authored twinkle frequencies are multiples of 0.1, so 20*pi
+        // is a common phase period; avoids precision loss over long sessions.
+        if (m->phase>=62.831853f) m->phase-=62.831853f;
         // Size changes drag response time, not eventual air speed.
         float response = (s_mode == ATMO_MODE_WAR_EMBERS ? 3.0f : 2.0f) *
                          0.06f / fmaxf(m->size, 0.02f);
@@ -194,9 +250,10 @@ void Atmosphere_Update(float dt, Camera3D camera) {
                 m->pos.y + m->velocity.y * stepDt * 0.5f,
                 m->pos.z + m->velocity.z * stepDt * 0.5f
             };
-            float sampleTime = s_time - dt + ((float)step + 0.5f) * stepDt;
+            float sampleTime = (float)(s_time - dt + ((double)step + 0.5) * stepDt);
             Vector3 target = Vector3Add(
-                Atmosphere_Airflow(midpoint, sampleTime), m->drift);
+                Atmosphere_Airflow(&air,midpoint,sampleTime), m->drift);
+            if (!AtmoFinite(target)) target=m->drift;
             // Exact drag relaxation and displacement for this midpoint sample.
             Vector3 displacement = {
                 target.x * stepDt + (m->velocity.x - target.x) * lag,
@@ -214,33 +271,65 @@ void Atmosphere_Update(float dt, Camera3D camera) {
 }
 
 void Atmosphere_Draw(Camera3D camera) {
-    if (!s_ready || s_count <= 0) return;
-
-    // Low-energy background radiance still uses the common scope; semantic
-    // passes share the authoritative HDR scene and allocate no extra target.
-    VFXRenderScope scope = VFXRender_BeginDraw(
-        VFX_RENDER_PASS_EMISSION, VFX_SURFACE_ADDITIVE, false);
-
-    for (int i = 0; i < s_count; i++) {
-        const Mote *m = &s_motes[i];
-        float tw = (s_mode == ATMO_MODE_WAR_EMBERS)
-            ? (0.4f + 0.6f * sinf(m->phase * 2.8f) * sinf(m->phase * 1.3f))
-            : (0.7f + 0.3f * sinf(m->phase * 1.7f));
-        float b = m->bright * tw * MoteBoundaryFade(m->pos);
-        int r = (int)(s_tint.r * b);
-        int g = (int)(s_tint.g * b);
-        int bCh = (int)(s_tint.b * b);
-        Color c = { (unsigned char)(r > 255 ? 255 : (r < 0 ? 0 : r)),
-                    (unsigned char)(g > 255 ? 255 : (g < 0 ? 0 : g)),
-                    (unsigned char)(bCh > 255 ? 255 : (bCh < 0 ? 0 : bCh)), 255 };
-        DrawBillboard(camera, s_dotTex, m->pos, m->size, c);
+    if (!s_ready || s_count <= 0 || !s_dotTex.id ||
+        !AtmoFinite(camera.position)||!AtmoFinite(camera.target)||!AtmoFinite(camera.up)) return;
+    Vector3 forward=Vector3Subtract(camera.target,camera.position);
+    float len2=Vector3LengthSqr(forward);
+    if (!(len2>1e-12f)||!isfinite(len2)) return;
+    forward=Vector3Scale(forward,1.0f/sqrtf(len2));
+    Vector3 right={forward.y*camera.up.z-forward.z*camera.up.y,
+                   forward.z*camera.up.x-forward.x*camera.up.z,
+                   forward.x*camera.up.y-forward.y*camera.up.x};
+    len2=Vector3LengthSqr(right);
+    if (!(len2>1e-12f)||!isfinite(len2)) return;
+    right=Vector3Scale(right,1.0f/sqrtf(len2));
+    Vector3 up={right.y*forward.z-right.z*forward.y,
+                right.z*forward.x-right.x*forward.z,
+                right.x*forward.y-right.y*forward.x};
+    // One camera basis and one shared textured quad batch. Keep additive VFX
+    // state ownership in the existing render scope. Spherical glints face the
+    // actual view plane (including camera pitch/roll).
+    VFXRenderScope scope={0};
+    bool begun=false;
+    for (int i=0;i<s_count;++i) {
+        const Mote *m=&s_motes[i];
+        if (!AtmoFinite(m->pos)) continue;
+        Vector3 delta=Vector3Subtract(m->pos,camera.position);
+        if (delta.x*forward.x+delta.y*forward.y+delta.z*forward.z < -m->size) continue;
+        float fade=MoteBoundaryFade(m->pos);
+        if (!(fade>0.0f)) continue;
+        float tw=s_mode==ATMO_MODE_WAR_EMBERS ?
+            .4f+.6f*sinf(m->phase*2.8f)*sinf(m->phase*1.3f) : .7f+.3f*sinf(m->phase*1.7f);
+        float b=m->bright*tw*fade;
+        if (!(b>=1.0f/255.0f)) continue;
+        Color c={(unsigned char)fminf(255.0f,s_tint.r*b),
+                 (unsigned char)fminf(255.0f,s_tint.g*b),
+                 (unsigned char)fminf(255.0f,s_tint.b*b),255};
+        if (!(c.r||c.g||c.b)) continue;
+        if (!begun) {
+            scope=VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION,VFX_SURFACE_ADDITIVE,false);
+            if (!scope.active) return;
+            rlCheckRenderBatchLimit(s_count*4);
+            rlSetTexture(s_dotTex.id);rlBegin(RL_QUADS);begun=true;
+        }
+        // CCW facing camera, UV origin at top-left.
+        Vector3 r=Vector3Scale(right,m->size*.5f),u=Vector3Scale(up,m->size*.5f);
+        Vector3 bl=Vector3Subtract(Vector3Subtract(m->pos,r),u);
+        Vector3 br=Vector3Subtract(Vector3Add(m->pos,r),u);
+        Vector3 tr=Vector3Add(Vector3Add(m->pos,r),u);
+        Vector3 tl=Vector3Add(Vector3Subtract(m->pos,r),u);
+        rlColor4ub(c.r,c.g,c.b,c.a);
+        rlTexCoord2f(0,1);rlVertex3f(bl.x,bl.y,bl.z);
+        rlTexCoord2f(1,1);rlVertex3f(br.x,br.y,br.z);
+        rlTexCoord2f(1,0);rlVertex3f(tr.x,tr.y,tr.z);
+        rlTexCoord2f(0,0);rlVertex3f(tl.x,tl.y,tl.z);
     }
-
-    VFXRender_EndDraw(&scope);
+    if (begun) { rlEnd();rlSetTexture(0);VFXRender_EndDraw(&scope); }
 }
 
 void Atmosphere_Unload(void) {
     if (s_dotTex.id != 0) UnloadTexture(s_dotTex);
     s_dotTex = (Texture2D){0};
     s_ready = false;
+    s_time=0.0;
 }

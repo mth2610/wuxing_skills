@@ -3,6 +3,7 @@
 #include "raylib.h"
 #include <math.h>
 #include <stdbool.h>
+#include <float.h>
 #define MOTION_PATH_MAX_POINTS 64
 
 typedef struct MotionPath
@@ -50,6 +51,13 @@ static inline float MotionVec_Length(Vector3 a)
 static inline Vector3 MotionVec_Normalize(Vector3 a)
 {
   float lSq = MotionVec_Dot(a, a);
+  if (!isfinite(lSq)) {
+    if (!isfinite(a.x) || !isfinite(a.y) || !isfinite(a.z))
+      return (Vector3){0};
+    float m = fmaxf(fabsf(a.x), fmaxf(fabsf(a.y), fabsf(a.z)));
+    Vector3 b = {a.x/m, a.y/m, a.z/m};
+    return MotionVec_Scale(b, 1.0f/sqrtf(MotionVec_Dot(b,b)));
+  }
   if (lSq <= 1e-12f)
     return (Vector3){0};
   if (fabsf(lSq - 1.0f) <= 1e-5f)
@@ -58,9 +66,15 @@ static inline Vector3 MotionVec_Normalize(Vector3 a)
 }
 static inline Vector3 MotionVec_Limit(Vector3 a, float maximum)
 {
-  if (maximum <= 0.0f)
+  if (!isfinite(a.x) || !isfinite(a.y) || !isfinite(a.z))
+    return (Vector3){0};
+  if (maximum <= 0.0f || !isfinite(maximum))
     return a;
   float lSq = MotionVec_Dot(a, a);
+  if (!isfinite(lSq) || maximum > sqrtf(FLT_MAX)) {
+    double len = sqrt((double)a.x*a.x + (double)a.y*a.y + (double)a.z*a.z);
+    return len > maximum ? MotionVec_Scale(MotionVec_Normalize(a), maximum) : a;
+  }
   return lSq > maximum * maximum ? MotionVec_Scale(a, maximum / sqrtf(lSq)) : a;
 }
 static inline float Motion_Clamp(float x, float a, float b)
@@ -95,15 +109,19 @@ static inline bool MotionPath_Build(MotionPath *path, const Vector3 *points,
 {
   if (!path)
     return false;
-  *path = (MotionPath){0};
-  if (!points || count < 2 || count > MOTION_PATH_MAX_POINTS)
+  MotionPath *destination = path;
+  MotionPath built = {0};
+  path = &built;
+  if (!points || count < 2 || count > MOTION_PATH_MAX_POINTS) {
+    *destination = (MotionPath){0};
     return false;
+  }
   for (int i = 0; i < count; i++)
   {
     if (!isfinite(points[i].x) || !isfinite(points[i].y) ||
         !isfinite(points[i].z))
     {
-      path->count = 0;
+      *destination = (MotionPath){0};
       return false;
     }
     if (path->count)
@@ -116,7 +134,7 @@ static inline bool MotionPath_Build(MotionPath *path, const Vector3 *points,
   }
   if (path->count < 2)
   {
-    path->count = 0;
+    *destination = (MotionPath){0};
     return false;
   }
   for (int i = 0; i < path->count - 1; i++)
@@ -126,6 +144,11 @@ static inline bool MotionPath_Build(MotionPath *path, const Vector3 *points,
     path->tangents[i] =
         len > 1e-6f ? MotionVec_Scale(delta, 1.0f / len) : (Vector3){0, 0, 1};
     path->distance[i + 1] = path->distance[i] + len;
+    if (!isfinite(len) || !isfinite(path->distance[i+1]) ||
+        !(path->distance[i+1] > path->distance[i])) {
+      *destination = (MotionPath){0};
+      return false;
+    }
     path->normals[i] = MotionPath_TransportNormal(
         i ? path->normals[i - 1] : (Vector3){0, 1, 0},
         i ? path->tangents[i - 1] : path->tangents[i], path->tangents[i]);
@@ -133,14 +156,22 @@ static inline bool MotionPath_Build(MotionPath *path, const Vector3 *points,
   path->length = path->distance[path->count - 1];
   path->tangents[path->count - 1] = path->tangents[path->count - 2];
   path->normals[path->count - 1] = path->normals[path->count - 2];
+  *destination = built;
   return true;
+}
+
+/* Build validates every knot; this cheap query guard does not rescan the path. */
+static inline bool MotionPath_IsUsable(const MotionPath *p)
+{
+  return p && p->count >= 2 && p->count <= MOTION_PATH_MAX_POINTS &&
+         isfinite(p->length) && p->length > 0.0f;
 }
 
 static inline MotionPathSample MotionPath_Sample(const MotionPath *path,
                                                  float distance)
 {
   MotionPathSample out = {0};
-  if (!path || path->count < 2)
+  if (!MotionPath_IsUsable(path) || !isfinite(distance))
     return out;
   float d = Motion_Clamp(distance, 0.0f, path->length);
   out.distance = d;
@@ -183,7 +214,7 @@ static inline MotionPathSample
 MotionPath_Project(const MotionPath *path, Vector3 p, int first, int last)
 {
   MotionPathSample best = {0};
-  if (!path || path->count < 2)
+  if (!MotionPath_IsUsable(path) || !isfinite(p.x) || !isfinite(p.y) || !isfinite(p.z))
     return best;
   int maxSeg = path->count - 2;
   if (first < 0)
@@ -195,7 +226,7 @@ MotionPath_Project(const MotionPath *path, Vector3 p, int first, int last)
   if (last > maxSeg)
     last = maxSeg;
 
-  float bestSq = 1e30f;
+  float bestSq = INFINITY;
   float bestAlong = 0.0f;
   int bestSegment = first;
 
@@ -225,6 +256,7 @@ MotionPath_Project(const MotionPath *path, Vector3 p, int first, int last)
     }
   }
 
+  if (!isfinite(bestSq)) return (MotionPathSample){0};
   best.tangent = path->tangents[bestSegment];
   best.normal = path->normals[bestSegment];
   best.binormal = MotionVec_Cross(best.tangent, best.normal);

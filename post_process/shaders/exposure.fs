@@ -27,7 +27,8 @@ void main() {
     float e = clamp(prev, minExp, 1.0);
     if (dt > 0.0 && (down > 0.0 || up > 0.0)) {
         // No redundant oversampling of very small luma targets after resize.
-        ivec2 n = ivec2(clamp(u_lumaSize, vec2(1.0), vec2(12.0)));
+        ivec2 n = ivec2(clamp(vec2(SafeFloat(u_lumaSize.x, 1.0),
+                                    SafeFloat(u_lumaSize.y, 1.0)), vec2(1.0), vec2(12.0)));
         vec2 invN = 1.0 / vec2(n);
         float log2Sum = 0.0;
         float wSum = 0.0;
@@ -52,7 +53,8 @@ void main() {
             float avg = exp2(log2Sum / wSum);
             float target = clamp(grey / max(avg, 1e-4), minExp, 1.0);
             float rate = target < prev ? down : up;
-            float k = 1.0 - exp(-rate * dt);
+            float x = rate * dt;
+            float k = x < 0.001 ? x * (1.0 - 0.5 * x) : 1.0 - exp(-x);
             e = clamp(mix(prev, target, clamp(k, 0.0, 1.0)), minExp, 1.0);
         }
     }

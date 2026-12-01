@@ -143,25 +143,26 @@ struct ParticleConfig {
   float facingAspect;
 };
 
+static inline bool ParticleConfig_IsZeroVector(Vector3 v) {
+  return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f;
+}
+
+/* Zero remains the legacy "unspecified" sentinel; explicit zero cannot override
+ * a populated alias. Merge independent channels instead of using position or
+ * sprite animation as a proxy for the entire physics/animation block. */
 static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
+  if (!cfg) return;
   // 1. Populate unified from legacy flat fields if legacy is set and unified is empty
   if (cfg->general.life == 0.0f && cfg->lifetime != 0.0f) {
     cfg->general.life = cfg->lifetime;
-    cfg->general.priority = 0;
-    cfg->general.tag = 0;
   }
   if (cfg->geometry.radius == 0.0f && cfg->radius != 0.0f) {
     cfg->geometry.radius = cfg->radius;
-    cfg->geometry.scale = 1.0f;
-    cfg->geometry.width = 0.0f;
-    cfg->geometry.length = 0.0f;
+    if (cfg->geometry.scale == 0.0f) cfg->geometry.scale = 1.0f;
   }
-  if (cfg->physics.position.x == 0.0f && cfg->physics.position.y == 0.0f && cfg->physics.position.z == 0.0f) {
-    cfg->physics.position = cfg->position;
-    cfg->physics.velocity = cfg->velocity;
-    cfg->physics.speed = 0.0f;
-    cfg->physics.forceField = cfg->forceField;
-  }
+  if (ParticleConfig_IsZeroVector(cfg->physics.position)) cfg->physics.position = cfg->position;
+  if (ParticleConfig_IsZeroVector(cfg->physics.velocity)) cfg->physics.velocity = cfg->velocity;
+  if (!cfg->physics.forceField) cfg->physics.forceField = cfg->forceField;
   if (cfg->physics.windInfluence == 0.0f && cfg->windInfluence != 0.0f) {
     cfg->physics.windInfluence = cfg->windInfluence;
   }
@@ -177,8 +178,6 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
   }
   if (cfg->physics.travelPath == NULL && cfg->travelPath != NULL) {
     cfg->physics.travelPath = cfg->travelPath;
-    cfg->physics.onTargetEmit = cfg->onTargetEmit;
-    cfg->physics.onTargetEmitCount = cfg->onTargetEmitCount;
   }
   if (cfg->physics.onTargetEmit == NULL && cfg->onTargetEmit != NULL) {
     cfg->physics.onTargetEmit = cfg->onTargetEmit;
@@ -188,19 +187,17 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
     cfg->physics.collisionEnabled = cfg->collisionEnabled;
     cfg->physics.collisionElasticity = cfg->collisionElasticity;
     cfg->physics.collisionFloorY = cfg->collisionFloorY;
-    cfg->physics.onCollisionEmit = cfg->onCollisionEmit;
-    cfg->physics.onCollisionEmitCount = cfg->onCollisionEmitCount;
   }
   if (cfg->animation.spriteAnim == NULL && cfg->spriteAnim != NULL) {
     cfg->animation.spriteAnim = cfg->spriteAnim;
     cfg->animation.spriteAnimRate = cfg->spriteAnimRate;
     cfg->animation.spriteFlipX = cfg->spriteFlipX;
     cfg->animation.spriteFlipY = cfg->spriteFlipY;
-    cfg->animation.radiusCurve = cfg->radiusCurve;
-    cfg->animation.speedCurve = cfg->speedCurve;
-    cfg->animation.alphaCurve = cfg->alphaCurve;
-    cfg->animation.emissiveCurve = cfg->emissiveCurve;
   }
+  if (!cfg->animation.radiusCurve) cfg->animation.radiusCurve = cfg->radiusCurve;
+  if (!cfg->animation.speedCurve) cfg->animation.speedCurve = cfg->speedCurve;
+  if (!cfg->animation.alphaCurve) cfg->animation.alphaCurve = cfg->alphaCurve;
+  if (!cfg->animation.emissiveCurve) cfg->animation.emissiveCurve = cfg->emissiveCurve;
   if (cfg->render.gradient == NULL && cfg->gradient != NULL) {
     cfg->render.gradient = cfg->gradient;
     cfg->render.colorStart = cfg->colorStart;
@@ -252,8 +249,6 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
   }
   if (cfg->travelPath == NULL && cfg->physics.travelPath != NULL) {
     cfg->travelPath = cfg->physics.travelPath;
-    cfg->onTargetEmit = cfg->physics.onTargetEmit;
-    cfg->onTargetEmitCount = cfg->physics.onTargetEmitCount;
   }
   if (cfg->followTarget == NULL && cfg->physics.followTarget != NULL) {
     cfg->followTarget = cfg->physics.followTarget;
@@ -262,10 +257,12 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
     cfg->followStrength = cfg->physics.followStrength;
     cfg->followCurve = cfg->physics.followCurve;
   }
-  if (cfg->position.x == 0.0f && cfg->position.y == 0.0f && cfg->position.z == 0.0f) {
-    cfg->position = cfg->physics.position;
-    cfg->velocity = cfg->physics.velocity;
-  }
+  if (ParticleConfig_IsZeroVector(cfg->position)) cfg->position = cfg->physics.position;
+  if (ParticleConfig_IsZeroVector(cfg->velocity)) cfg->velocity = cfg->physics.velocity;
+  if (cfg->windInfluence == 0.0f) cfg->windInfluence = cfg->physics.windInfluence;
+  if (!cfg->onTargetEmit) { cfg->onTargetEmit=cfg->physics.onTargetEmit; cfg->onTargetEmitCount=cfg->physics.onTargetEmitCount; }
+  if (!cfg->physics.onCollisionEmit) { cfg->physics.onCollisionEmit=cfg->onCollisionEmit; cfg->physics.onCollisionEmitCount=cfg->onCollisionEmitCount; }
+  if (!cfg->onCollisionEmit) { cfg->onCollisionEmit=cfg->physics.onCollisionEmit; cfg->onCollisionEmitCount=cfg->physics.onCollisionEmitCount; }
   if (cfg->drag == 0.0f && cfg->physics.drag != 0.0f) {
     cfg->drag = cfg->physics.drag;
   }
@@ -273,8 +270,6 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
     cfg->collisionEnabled = cfg->physics.collisionEnabled;
     cfg->collisionElasticity = cfg->physics.collisionElasticity;
     cfg->collisionFloorY = cfg->physics.collisionFloorY;
-    cfg->onCollisionEmit = cfg->physics.onCollisionEmit;
-    cfg->onCollisionEmitCount = cfg->physics.onCollisionEmitCount;
   }
   if (cfg->spriteAnim == NULL && cfg->animation.spriteAnim != NULL) {
     cfg->spriteAnim = cfg->animation.spriteAnim;
@@ -282,12 +277,10 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
     cfg->spriteFlipX = cfg->animation.spriteFlipX;
     cfg->spriteFlipY = cfg->animation.spriteFlipY;
   }
-  if (cfg->radiusCurve == NULL && cfg->animation.radiusCurve != NULL) {
-    cfg->radiusCurve = cfg->animation.radiusCurve;
-    cfg->speedCurve = cfg->animation.speedCurve;
-    cfg->alphaCurve = cfg->animation.alphaCurve;
-    cfg->emissiveCurve = cfg->animation.emissiveCurve;
-  }
+  if (!cfg->radiusCurve) cfg->radiusCurve = cfg->animation.radiusCurve;
+  if (!cfg->speedCurve) cfg->speedCurve = cfg->animation.speedCurve;
+  if (!cfg->alphaCurve) cfg->alphaCurve = cfg->animation.alphaCurve;
+  if (!cfg->emissiveCurve) cfg->emissiveCurve = cfg->animation.emissiveCurve;
   if (cfg->gradient == NULL && cfg->render.gradient != NULL) {
     cfg->gradient = cfg->render.gradient;
   }
@@ -467,23 +460,21 @@ typedef struct ParticleRadialBurstConfig {
 } ParticleRadialBurstConfig;
 
 static inline void ParticleRadialBurstConfig_Unify(ParticleRadialBurstConfig *cfg) {
+  if (!cfg) return;
   // 1. Populate unified from legacy flat fields if legacy is set and unified is empty
   if (cfg->general.life == 0.0f && cfg->lifetimeMax != 0.0f) {
     cfg->general.life = (cfg->lifetimeMin + cfg->lifetimeMax) * 0.5f;
-    cfg->general.priority = 0;
-    cfg->general.tag = 0;
   }
   if (cfg->geometry.radius == 0.0f && cfg->radiusMax != 0.0f) {
     cfg->geometry.radius = (cfg->radiusMin + cfg->radiusMax) * 0.5f;
-    cfg->geometry.scale = 1.0f;
-    cfg->geometry.width = 0.0f;
-    cfg->geometry.length = 0.0f;
+    if (cfg->geometry.scale == 0.0f) cfg->geometry.scale = 1.0f;
   }
   if (cfg->physics.speed == 0.0f && cfg->speedMax != 0.0f) {
     cfg->physics.speed = (cfg->speedMin + cfg->speedMax) * 0.5f;
-    cfg->physics.velocity = (Vector3){0.0f, cfg->upwardBias, 0.0f};
-    cfg->physics.forceField = cfg->forceField;
+    if (ParticleConfig_IsZeroVector(cfg->physics.velocity))
+      cfg->physics.velocity = (Vector3){0.0f, cfg->upwardBias, 0.0f};
   }
+  if (!cfg->physics.forceField) cfg->physics.forceField = cfg->forceField;
   if (cfg->render.gradient == NULL && cfg->gradient != NULL) {
     cfg->render.gradient = cfg->gradient;
     cfg->render.colorStart = cfg->colorStart;

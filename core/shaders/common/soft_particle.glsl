@@ -1,64 +1,63 @@
-// ============================================================
-// WUXING — Soft Particles (Fragment Shader - ALU & Visually Optimized)
-// Include trong .fs của skill khi cần particle/decal tự fade alpha
-// thay vì cắt cứng (clipping) khi va chạm rìa hình học khác (đá,
-// đài, thực thể...).
-//
-// Yêu cầu: skill gọi ScreenDistort_BindDepthForSoftParticles(shader, slot)
-// (core/screen_distort.h) mỗi frame trước khi Draw, và
-// ScreenDistort_UnbindSoftParticleDepth(slot) ngay sau khi vẽ xong.
-//
-// QUAN TRỌNG: nếu mesh có khả năng nửa-chìm/giao cắt hình học khác,
-// skill code PHẢI gọi rlDisableDepthTest() quanh draw call — không chỉ
-// rlDisableDepthMask().
-//
-// Cung cấp:
-//   SoftParticle_LinearDepth() — tuyến tính hoá giá trị depth [0..1] (Rút gọn đại số)
-//   SoftParticle_Factor()      — [0..1] S-curve alpha fade factor + Near-plane fade
-// ============================================================
-
+#ifndef WUXING_SOFT_PARTICLE_GLSL
+#define WUXING_SOFT_PARTICLE_GLSL
+// Shared linear view-axis depth (R32F), conventional window depth [0,1].
+// Declare u_resolution in the including shader, as before. Bind through
+// SceneTargets_BindDepthForSoftParticles and unbind after drawing.
+// Disable hardware depth TEST as well as depth WRITE for intersecting billboards
+// if the shader must control the contact fade. History is not a collision test.
 uniform sampler2D u_cameraDepthTex;
 uniform float u_cameraNear;
 uniform float u_cameraFar;
+uniform float u_cameraOrthographic;
+// 0 = same-screen UV (also the backward-compatible default),
+// 1 = full reprojection, 2 = no scene depth, 3 = XY-only clip translation (TAA jitter).
+uniform int u_softDepthMode;
+uniform mat4 u_softDepthReprojection;
 
-// depthSample: giá trị đọc trực tiếp từ depth texture hoặc gl_FragCoord.z,
-// đều ở dạng [0..1] non-linear. Trả về khoảng cách thật (world units) tới camera.
-// Đã rút gọn đại số từ công thức NDC [-1..1] về [0..1], tiết kiệm 4 phép tính ALU.
+vec2 SoftParticle_Planes() {
+    float n = u_cameraNear, f = u_cameraFar;
+    if (!(n > 0.0 && f > n) || isinf(n) || isinf(f)) return vec2(1.0, 1000.0);
+    return vec2(n, f);
+}
+float SoftParticle_LinearDepthAt(float depthSample, vec2 planes) {
+    float d = clamp(depthSample, 0.0, 1.0);
+    if (u_cameraOrthographic > 0.5) return mix(planes.x, planes.y, d);
+    if (d >= 1.0) return planes.y;
+    return clamp(planes.x / max(1.0 - d + d * (planes.x / planes.y), 1e-30), planes.x, planes.y);
+}
 float SoftParticle_LinearDepth(float depthSample) {
-    return (u_cameraNear * u_cameraFar) /
-           max(u_cameraFar - depthSample * (u_cameraFar - u_cameraNear), 1e-5);
+    if (isnan(depthSample) || isinf(depthSample)) depthSample = 1.0;
+    return SoftParticle_LinearDepthAt(depthSample, SoftParticle_Planes());
 }
 
-// fadeDistance : khoảng cách (world units) mà alpha mờ dần về 0 khi fragment
-//                tiến gần bề mặt cảnh phía sau (thường 5 - 30 cho hạt nhỏ).
-// Trả về [0..1]: 1.0 = không bị che (alpha gốc giữ nguyên),
-//                0.0 = ngay sát/đâm xuyên bề mặt (alpha về 0, không còn vết cắt cứng).
-// Nhân trực tiếp vào finalColor.a của fragment.
 float SoftParticle_Factor(float fadeDistance) {
-    vec2 screenUV = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
-    
-    // Dùng textureLod(..., 0.0) để bỏ qua bước tính đạo hàm mipmap (dFdx/dFdy) không cần thiết
-    // trên depth buffer R32F đã được tuyến tính hóa sẵn.
-    float sceneLinear = textureLod(u_cameraDepthTex, screenUV, 0.0).r;
-
-    // FAIL-OPEN SAFETY: Nếu depth buffer rỗng/chưa ghi (<= near plane), trả về 1.0
-    // để tránh làm tàng hình toàn bộ particle trên màn hình.
-    float safeNear = max(u_cameraNear, 0.01);
-    if (sceneLinear <= safeNear) return 1.0;
-
-    float fragLinear = SoftParticle_LinearDepth(gl_FragCoord.z);
-
-    // 1. Độ mờ tiếp xúc bề mặt (Scene Geometry Intersection Fade)
-    float invFade = 1.0 / max(fadeDistance, 1e-4);
-    float surfaceT = clamp((sceneLinear - fragLinear) * invFade, 0.0, 1.0);
-    // Đường cong Hermite S-Curve giúp triệt tiêu hiện tượng viền gắt Mach-Band tại rìa cắt
-    float surfaceFade = surfaceT * surfaceT * (3.0 - 2.0 * surfaceT);
-
-    // 2. Độ mờ khi áp sát ống kính (Camera Near-Plane Fade)
-    // Ngăn chặn hiện tượng particle cắt ngang mặt camera gây chớp hình đột ngột
-    float nearFadeSpan = max(fadeDistance * 0.35, 0.25);
-    float camT = clamp((fragLinear - safeNear) / nearFadeSpan, 0.0, 1.0);
+    if (!(fadeDistance > 0.0) || isinf(fadeDistance)) fadeDistance = 1e-4;
+    vec2 planes = SoftParticle_Planes();
+    float fragLinear = SoftParticle_LinearDepthAt(gl_FragCoord.z, planes);
+    float camT = clamp((fragLinear - planes.x) / max(fadeDistance * 0.35, 0.25), 0.0, 1.0);
     float camFade = camT * (2.0 - camT);
+    if (u_softDepthMode == 2 || camFade <= 0.0) return camFade;
 
-    return surfaceFade * camFade;
+    vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
+    float comparisonDepth = fragLinear;
+    if (u_softDepthMode == 3) {
+        uv += u_softDepthReprojection[3].xy * 0.5;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return camFade;
+    } else if (u_softDepthMode == 1) {
+        // Reproject the current fragment's world point into the previous frame.
+        // Both cameras have the same depth convention/planes (otherwise history
+        // is invalidated by SceneTargets). Assumes static scene geometry.
+        vec4 prev = u_softDepthReprojection * vec4(uv * 2.0 - 1.0, gl_FragCoord.z * 2.0 - 1.0, 1.0);
+        if (!(prev.w > 1e-6) || any(isnan(prev)) || any(isinf(prev))) return camFade;
+        vec3 ndc = prev.xyz / prev.w;
+        if (any(greaterThan(abs(ndc), vec3(1.0)))) return camFade;
+        uv = ndc.xy * 0.5 + 0.5;
+        comparisonDepth = SoftParticle_LinearDepthAt(ndc.z * 0.5 + 0.5, planes);
+    }
+    float sceneLinear = textureLod(u_cameraDepthTex, uv, 0.0).r;
+    // Invalid samples fail open for contact fade, but retain near-camera fade.
+    if (!(sceneLinear > 0.0) || isinf(sceneLinear)) return camFade;
+    float t = clamp((sceneLinear - comparisonDepth) / max(fadeDistance, 1e-4), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t) * camFade;
 }
+#endif

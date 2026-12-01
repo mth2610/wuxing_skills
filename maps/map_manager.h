@@ -2,6 +2,12 @@
 #define MAP_MANAGER_H
 
 #include "raylib.h"
+#include "core/motion/motion_obstacles.h"
+
+/* Active-map-only provider. Re-register during every map Init. */
+void MapManager_SetMotionObstacleQuery(MotionObstacleQueryFn query);
+int MapManager_CollectMotionObstacles(Vector3 center, float radiusM,
+                                     MotionObstacle *out, int capacity);
 
 typedef bool (*MapGroundSurfaceSampleFn)(float x, float z, Vector3 *outPosition, Vector3 *outNormal);
 
@@ -44,7 +50,14 @@ void MapManager_Unload(void);
 // (this project's flat-ground convention) if the active map has no
 // GetGroundHeight hook registered.
 float MapManager_GetGroundHeightAt(float x, float z);
+/* True means exact mesh receiver, false may still return heightfield fallback. */
 bool MapManager_SampleGroundSurfaceAt(float x, float z, Vector3 *outPosition, Vector3 *outNormal);
+/* Callback compatible with MotionTerrainHeightFn; undisplaced height. */
+bool MapManager_SampleBaseHeight(float x,float z,void *userData,float *outHeight);
+/* Valid heightfield (including flat maps), optional dynamic displacement and normal. */
+bool MapManager_SampleHeightfieldAt(float x,float z,float normalStepM,bool displaced,Vector3 *outPosition,Vector3 *outNormal);
+/* Rebuild static wind terrain after terrain editing; not per-frame deformation. */
+void MapManager_RebuildWindTerrain(void);
 
 // Dynamic ground displacement hook (e.g. seismic wave heaving through the terrain).
 // When registered, MapManager_GetGroundHeightAt adds this displacement to the map's base height.

@@ -43,16 +43,26 @@ uniform vec4      u_volColorSoft[8];    // rgb = color, a = edgeSoftness
 uniform vec2      u_volYBounds;         // x = minY, y = maxY across active local fog volumes
 
 // Reconstruct world-space ray direction from screen UV and inverse ViewProj
-vec3 ReconstructRayDir(vec2 uv) {
-    vec4 clip = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-    vec4 world = u_invViewProj * clip;
-    return normalize(world.xyz / world.w - u_camPos);
+// Perspective rays originate at the camera; orthographic rays are parallel.
+uniform float u_orthographic;
+uniform float u_depthFar; // 0 = legacy depth encoding
+void ReconstructRay(vec2 uv, out vec3 origin, out vec3 direction) {
+    vec2 xy = uv * 2.0 - 1.0;
+    if (u_orthographic > 0.5) {
+        vec4 nearP = u_invViewProj * vec4(xy, -1.0, 1.0);
+        direction = u_viewForward;
+        origin = nearP.xyz / nearP.w;
+        origin -= direction * dot(origin-u_camPos,direction);
+    } else {
+        vec4 farP = u_invViewProj * vec4(xy, 1.0, 1.0);
+        origin = u_camPos;
+        direction = normalize(farP.xyz / farP.w - origin);
+    }
 }
 
-// Henyey-Greenstein phase function for forward crepuscular scattering
 float HenyeyGreenstein(float cosTheta, float g) {
     float g2 = g * g;
-    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001), 1.5));
+    return (1.0 - g2) / (4.0 * 3.14159265 * (max(1.0 + g2 - 2.0 * g * cosTheta, 0.001) * sqrt(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001))));
 }
 
 // Shadow factor from directional shadow map (1.0 = lit, 0.0 = shadowed)
@@ -66,52 +76,76 @@ float SampleShadowLS(sampler2D shadowMap, vec4 posLS) {
     return (proj.z <= shadowDepth + 0.0015) ? 1.0 : 0.0;
 }
 
-// Đánh giá các khối sương mù cục bộ (hồ nước, vạt hoa, hốc rừng)
-float EvaluateLocalFog(vec3 worldPos, inout vec3 inoutFogColor) {
-    float localDense = 0.0;
-    for (int i = 0; i < u_volumeCount; i++) {
-        vec3 center = u_volPosShape[i].xyz;
-        int shape = int(u_volPosShape[i].w + 0.5);
-        vec3 extents = u_volExtentsDense[i].xyz;
-        float baseDen = u_volExtentsDense[i].w;
-        vec3 col = u_volColorSoft[i].rgb;
-        float softness = clamp(u_volColorSoft[i].a, 0.1, 0.99);
-
-        vec3 delta = abs(worldPos - center);
-        float maxR = max(extents.x, extents.z);
-        if (delta.y >= extents.y || delta.x >= maxR || delta.z >= maxR) continue;
-        float dist = 0.0;
-
-        if (shape == 2) {
-            // Cylinder (lake surface mist)
-            float r = length(worldPos.xz - center.xz) / max(extents.x, 0.001);
-            float h = delta.y / max(extents.y, 0.001);
-            dist = max(r, h);
-        } else if (shape == 1) {
-            // Sphere
-            dist = length((worldPos - center) / max(extents, vec3(0.001)));
-        } else {
-            // Box
-            vec3 d = delta / max(extents, vec3(0.001));
-            dist = max(max(d.x, d.y), d.z);
-        }
-
-        if (dist < 1.0) {
-            float fade = 1.0 - smoothstep(1.0 - softness, 1.0, dist);
-            fade = smoothstep(0.0, 1.0, fade);
-            float volumeVal = baseDen * fade;
-            localDense += volumeVal;
-            inoutFogColor = mix(inoutFogColor, col, clamp(fade * 0.85, 0.0, 1.0));
-        }
+// Intersections are clipped to the actual ray interval (metres).
+bool ClipSlab(float p, float d, inout vec2 span) {
+    if (abs(d) < 1e-8) return abs(p) < 1.0;
+    vec2 t = (vec2(-1.0, 1.0) - p) / d;
+    span = vec2(max(span.x, min(t.x,t.y)), min(span.y,max(t.x,t.y)));
+    return span.y > span.x;
+}
+bool ClipRound(vec3 p, vec3 d, inout vec2 span) {
+    float a = dot(d,d);
+    if (a < 1e-16) return dot(p,p) < 1.0;
+    // Closest approach avoids cancellation in b*b-a*c for distant small fog.
+    float t = -dot(p,d)/a;
+    vec3 closest = p+d*t;
+    float room = 1.0-dot(closest,closest);
+    if (room <= 0.0) return false;
+    float r = sqrt(room/a);
+    span = vec2(max(span.x,t-r), min(span.y,t+r));
+    return span.y > span.x;
+}
+vec2 LocalInterval(int i, vec3 origin, vec3 dir, float lo, float hi) {
+    vec3 inv = 1.0 / max(u_volExtentsDense[i].xyz,vec3(0.001));
+    vec3 p = (origin-u_volPosShape[i].xyz)*inv, d = dir*inv;
+    vec2 span = vec2(lo,hi);
+    float shape = u_volPosShape[i].w;
+    bool hit;
+    if (shape > 1.5) {
+        hit = ClipSlab(p.y,d.y,span);
+        if (hit) hit = ClipRound(vec3(p.x,0.0,p.z),vec3(d.x,0.0,d.z),span);
+    } else if (shape > 0.5) hit = ClipRound(p,d,span);
+    else {
+        hit = ClipSlab(p.x,d.x,span);
+        if (hit) hit = ClipSlab(p.y,d.y,span);
+        if (hit) hit = ClipSlab(p.z,d.z,span);
     }
-    return localDense;
+    return hit ? span : vec2(1.0,0.0);
+}
+float LocalWeight(int i, vec3 pos) {
+    vec3 q = abs(pos-u_volPosShape[i].xyz)/max(u_volExtentsDense[i].xyz,vec3(0.001));
+    float shape = u_volPosShape[i].w;
+    float dist = shape > 1.5 ? max(length(q.xz),q.y) :
+                 shape > 0.5 ? length(q) : max(q.x,max(q.y,q.z));
+    float fade = 1.0-smoothstep(1.0-clamp(u_volColorSoft[i].a,0.1,0.99),1.0,dist);
+    return fade*fade*(3.0-2.0*fade);
+}
+float LocalFade(vec3 pos, float t) {
+    float w = smoothstep(u_fogStart,u_fogStart+clamp(u_fogStart*0.35,1.2,8.0),t);
+    if (u_fogSpan > 0.0) {
+        vec2 d = pos.xz-u_fogFocus.xz;
+        w *= smoothstep(1.0,3.0,length(d));
+    }
+    return w;
+}
+// Two-point Gaussian quadrature over the clipped interval; narrow volumes
+// cannot be missed simply because their centre lies between march samples.
+float LocalOpticalDepth(int i, vec3 origin, vec3 dir, vec2 span) {
+    float len = span.y-span.x;
+    if (len <= 0.0) return 0.0;
+    float mid = (span.x+span.y)*0.5, offset = len*0.2886751346;
+    float a = mid-offset, b = mid+offset;
+    vec3 pa = origin+dir*a, pb = origin+dir*b;
+    float w = LocalWeight(i,pa)*LocalFade(pa,a)+LocalWeight(i,pb)*LocalFade(pb,b);
+    return max(u_volExtentsDense[i].w,0.0)*len*0.5*w;
 }
 
 void main() {
     float sceneDepth = texture(texture0, fragTexCoord).r;
-    if (sceneDepth <= 0.001) sceneDepth = u_maxDist;
+    if (!(sceneDepth > 0.001) || (u_depthFar>0.0 && sceneDepth>=u_depthFar*0.999999)) sceneDepth = u_maxDist;
 
-    vec3 rayDir = ReconstructRayDir(fragTexCoord);
+    vec3 rayOrigin, rayDir;
+    ReconstructRay(fragTexCoord, rayOrigin, rayDir);
     // The depth snapshot stores view-axis Z, not distance along this pixel ray.
     float rayDist = min(sceneDepth / max(dot(rayDir, u_viewForward), 0.001), u_maxDist);
     float marchStart = max(u_fogStart, 0.8);
@@ -123,9 +157,9 @@ void main() {
         return;
     }
 
-    vec3 receiverPos = u_camPos + rayDir * rayDist;
-    int steps = clamp(u_stepCount, 8, 32);
-    vec3 startRayPos = u_camPos + rayDir * marchStart;
+    vec3 receiverPos = rayOrigin + rayDir * rayDist;
+    int steps = clamp(u_stepCount, 4, 32);
+    vec3 startRayPos = rayOrigin + rayDir * marchStart;
     float volMinY = (u_volYBounds.y > u_volYBounds.x) ? u_volYBounds.x : -3.0;
     float volMaxY = (u_volYBounds.y > u_volYBounds.x) ? u_volYBounds.y : 8.5;
     bool rayMayHitVolumes = (u_volumeCount > 0)
@@ -133,6 +167,27 @@ void main() {
         && (max(startRayPos.y, receiverPos.y) >= volMinY);
 
 
+    int localCount = clamp(u_volumeCount,0,8);
+    vec2 localSpans[8];
+    int hitMask = 0;
+    if (rayMayHitVolumes) {
+        for (int i=0; i<localCount; ++i) {
+            localSpans[i] = LocalInterval(i,rayOrigin,rayDir,marchStart,rayDist);
+            if (localSpans[i].y > localSpans[i].x) hitMask |= (1 << i);
+        }
+    }
+    float frameFade = 1.0;
+    if (u_fogSpan > 0.0) {
+        float framedDepth = dot(receiverPos-u_fogFocus,u_fogForward)/max(u_fogSpan,0.001);
+        if (u_distantCoverage < 1.0)
+            framedDepth = 1.0+(framedDepth-1.0)/max(u_distantCoverage,0.0001);
+        frameFade = u_distantCoverage > 0.0 ? smoothstep(0.12,0.80,framedDepth) : 0.0;
+    }
+    float globalDensity = max(u_fogDensity,0.0)*frameFade;
+    if (globalDensity <= 0.0 && hitMask == 0) { finalColor=vec4(0.0); return; }
+    float fadeWidth = clamp(u_fogStart*0.35,1.2,8.0);
+    float invSteps = 1.0/float(steps);
+    bool directEnabled = u_godRayIntensity > 0.0 && max(u_sunColor.r,max(u_sunColor.g,u_sunColor.b)) > 0.0;
     // Static ranks avoid frame-to-frame flicker without a history buffer. The
     // balanced tile and interval rotation avoid a coherent short screen grid.
     vec2 jitterUV = fract((floor(fragTexCoord * u_screenResolution) + 0.5) * u_jitterTexel);
@@ -144,23 +199,29 @@ void main() {
     // Normalized Mie phase: actual occluders determine spatial shaft structure.
     vec3 sunToLight = normalize(-u_sunDir);
     float cosTheta = dot(rayDir, sunToLight);
-    float miePhase = HenyeyGreenstein(cosTheta, clamp(u_mieAnisotropy, 0.4, 0.75));
+    float miePhase = directEnabled ? HenyeyGreenstein(cosTheta, clamp(u_mieAnisotropy, 0.4, 0.75)) : 0.0;
+    vec3 sunlight = u_sunColor*(u_godRayIntensity*miePhase);
 
     vec3 accumRadiance = vec3(0.0);
     float transmittance = 1.0;
 
     // Linear projection of ray into light space: posLS = camPosLS + rayDirLS * t
     // Replaces 4x4 matrix multiplication at every ray step with 1 MAD
-    vec4 camPosLS = u_lightVP * vec4(u_camPos, 1.0);
-    vec4 rayDirLS = u_lightVP * vec4(rayDir, 0.0);
-    vec4 staticCamPosLS = u_staticLightVP * vec4(u_camPos, 1.0);
-    vec4 staticRayDirLS = u_staticLightVP * vec4(rayDir, 0.0);
+    vec4 camPosLS = vec4(0.0), rayDirLS = vec4(0.0), staticCamPosLS = vec4(0.0), staticRayDirLS = vec4(0.0);
+    if (directEnabled && u_shadowEnabled > 0.5) {
+        camPosLS = u_lightVP * vec4(rayOrigin, 1.0);
+        rayDirLS = u_lightVP * vec4(rayDir, 0.0);
+    }
+    if (directEnabled && u_staticShadowEnabled > 0.5) {
+        staticCamPosLS = u_staticLightVP * vec4(rayOrigin, 1.0);
+        staticRayDirLS = u_staticLightVP * vec4(rayDir, 0.0);
+    }
 
     for (int i = 0; i < steps; i++) {
         // Concentrate samples near the receiver so thin ground mist survives
         // at far zoom. Each sample integrates its own exact interval length.
-        float u0 = float(i) / float(steps);
-        float u1 = float(i + 1) / float(steps);
+        float u0 = float(i) * invSteps;
+        float u1 = float(i + 1) * invSteps;
         float t0 = marchStart + marchDist * (1.0 - (1.0 - u0) * (1.0 - u0));
         float t1 = marchStart + marchDist * (1.0 - (1.0 - u1) * (1.0 - u1));
         float stepSize = t1 - t0;
@@ -168,66 +229,50 @@ void main() {
             ? fract(dither + float(i) * 0.61803398875) : 0.5;
         float t = mix(t0, t1, 0.25 + 0.5 * samplePhase);
 
-        vec3 samplePos = u_camPos + rayDir * t;
+        vec3 samplePos = rayOrigin + rayDir * t;
 
-        // Near-start profiles retain their distance fade. Distant profiles frame
-        // the atmosphere by receiver depth, independently of local volumes.
-        float fadeWidth = clamp(u_fogStart * 0.35, 1.2, 8.0);
-        float nearFade = smoothstep(u_fogStart, u_fogStart + fadeWidth, t);
-        float localFade = nearFade;
-        if (u_fogSpan > 0.0) {
-            // Horizontal depth behind focus; elevated foreground objects stay clear.
-            float behindFocus = dot(receiverPos - u_fogFocus, u_fogForward);
-            float framedDepth = behindFocus / max(u_fogSpan, 0.001);
-            if (u_distantCoverage < 1.0)
-                framedDepth = 1.0 + (framedDepth - 1.0) / max(u_distantCoverage, 0.0001);
-            nearFade = u_distantCoverage > 0.0 ? smoothstep(0.12, 0.80, framedDepth) : 0.0;
-            // Local mist retains its world placement, with a soft player clearance.
-            localFade *= smoothstep(1.0, 3.0, length(samplePos.xz - u_fogFocus.xz));
+        float globalTau = 0.0;
+        if (globalDensity > 0.0) {
+            float fade = u_fogSpan > 0.0 ? 1.0 : smoothstep(u_fogStart,u_fogStart+fadeWidth,t);
+            float heightCoeff = exp(-u_heightFalloff*max(samplePos.y-u_baseAltitude,0.0));
+            float layer = 0.0;
+            if (u_sigmoidEnabled > 0.5) {
+                float diff = (samplePos.y-u_sigmoidParams.x)/max(u_sigmoidParams.y,0.001);
+                layer = u_sigmoidParams.z/(1.0+diff*diff);
+            }
+            globalTau = globalDensity*(heightCoeff+layer)*fade*stepSize;
         }
-        if (nearFade <= 0.00001 && localFade <= 0.00001) continue;
-
-        // 1. Exponential ground mist (clings to low ground, decays upward)
-        float h = max(samplePos.y - u_baseAltitude, 0.0);
-        float heightCoeff = exp(-u_heightFalloff * h);
-
-        // 2. Sigmoid inversion / lake vapor blanket
-        float sigmoidDensity = 0.0;
-        if (u_sigmoidEnabled > 0.5) {
-            float diff = (samplePos.y - u_sigmoidParams.x) / max(u_sigmoidParams.y, 0.001);
-            sigmoidDensity = (1.0 / (1.0 + diff * diff)) * u_sigmoidParams.z;
+        float opticalThickness = globalTau;
+        vec3 weightedColor = u_fogColor*globalTau;
+        float weightedT = t*globalTau;
+        if (hitMask != 0) {
+            for (int j=0;j<localCount;++j) {
+                if ((hitMask & (1<<j)) == 0) continue;
+                vec2 span = vec2(max(t0,localSpans[j].x),min(t1,localSpans[j].y));
+                float tau = LocalOpticalDepth(j,rayOrigin,rayDir,span);
+                opticalThickness += tau;
+                weightedColor += u_volColorSoft[j].rgb*tau;
+                weightedT += (span.x+span.y)*0.5*tau;
+            }
         }
-
-        // 3. Local fog volumes (lake, meadow, forest hollows)
-        vec3 fogColor = u_fogColor;
-        float localDensity = 0.0;
-        if (rayMayHitVolumes && localFade > 0.00001 && samplePos.y <= volMaxY && samplePos.y >= volMinY) {
-            localDensity = EvaluateLocalFog(samplePos, fogColor);
+        if (opticalThickness <= 0.000001) continue;
+        vec3 fogColor = weightedColor/opticalThickness;
+        float lightT = weightedT/opticalThickness;
+        float shadow = 1.0;
+        if (directEnabled) {
+            if (u_shadowEnabled > 0.5)
+                shadow = SampleShadowLS(u_shadowMap,camPosLS+rayDirLS*lightT);
+            if (shadow > 0.0 && u_staticShadowEnabled > 0.5)
+                shadow = min(shadow,SampleShadowLS(u_staticShadowMap,staticCamPosLS+staticRayDirLS*lightT));
         }
-
-        // Fog density is independent of the authored light modulation.
-        float density = u_fogDensity * (heightCoeff + sigmoidDensity) * nearFade
-                      + localDensity * localFade;
-        if (density <= 0.00001) continue;
-
-        // Sunlight visibility from the actual directional-light shadow map
-        vec4 posLS = camPosLS + rayDirLS * t;
-        float shadow = u_shadowEnabled > 0.5 ? SampleShadowLS(u_shadowMap, posLS) : 1.0;
-        if (u_staticShadowEnabled > 0.5) {
-            vec4 staticPosLS = staticCamPosLS + staticRayDirLS * t;
-            shadow = min(shadow, SampleShadowLS(u_staticShadowMap, staticPosLS));
-        }
-        float directLight = shadow * u_godRayIntensity;
-
         // Radiance calculation: warm golden sunlight in-scattering + luminous morning sky ambient
-        vec3 directTerm = u_sunColor * (directLight * miePhase);
+        vec3 directTerm = sunlight * shadow;
         vec3 ambientTerm = fogColor * 0.85;
         vec3 stepLight = directTerm + ambientTerm;
 
-        float opticalThickness = density * stepSize;
         // Apply the visibility floor before integrating in-scattering, keeping
         // premultiplied radiance consistent with the retained extinction.
-        float stepTransmittance = max(exp(-opticalThickness), 0.20 / transmittance);
+        float stepTransmittance = clamp(exp(-opticalThickness), min(1.0,0.20 / transmittance), 1.0);
 
         // In-scattering accumulation
         vec3 stepRadiance = stepLight * (1.0 - stepTransmittance);
@@ -235,7 +280,7 @@ void main() {
         transmittance *= stepTransmittance;
 
         // Soft floor so fog never completely blinds the player
-        if (transmittance <= 0.20) {
+        if (transmittance <= 0.200001) {
             transmittance = 0.20;
             break;
         }

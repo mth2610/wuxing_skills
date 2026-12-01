@@ -10,14 +10,15 @@ void VolumetricFog_Init(int width, int height);
 // Giải phóng tài nguyên
 void VolumetricFog_Unload(void);
 
-// Cập nhật khi kích thước cửa sổ thay đổi
+// Resize notification; actual SceneTargets size drives lazy fog target allocation.
 void VolumetricFog_Resize(int width, int height);
 
 // Gọi trong 3D pass để yêu cầu snapshot depth cho volumetric raymarch
 void VolumetricFog_PreFrame(void);
 
+// Call after SceneTargets_End + SceneTargets_SnapshotDepth; never during 3D.
 // Thực thi render pass sương mù thể tích & God-rays, sau đó hòa trộn vào Scene HDR
-// Direct radiance uses normalized Henyey-Greenstein Mie scattering and enabled
+// Volumetric direct radiance uses normalized Henyey-Greenstein Mie scattering and enabled
 // dynamic/static directional-shadow visibility; no synthetic canopy is added.
 // Density controls extinction independently. The 0.20 transmittance floor is
 // applied before in-scattering so premultiplied radiance and opacity agree.

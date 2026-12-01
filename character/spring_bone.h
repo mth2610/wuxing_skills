@@ -17,12 +17,13 @@
 
 #include "raylib.h"
 #include <stdbool.h>
+#include <stdint.h>
 
-struct Model;
 struct CharacterAnimState;
 
 #define SPRING_BONE_MAX 48
 #define SPRING_COLLIDER_MAX 18
+#define SPRING_BONE_HASH_SIZE 128
 
 typedef enum {
     SPRING_COLLIDER_SPHERE = 0,
@@ -32,14 +33,19 @@ typedef enum {
 typedef struct {
     SpringColliderType type;
     char boneName[32];      // Anchor bone in skeleton (e.g. "mixamorig:Hips", "mixamorig:LeftUpLeg")
+    uint32_t boneNameHash;  // Precomputed FNV-1a hash of boneName
     Vector3 localOffset;    // Center offset relative to anchor bone
     float radius;           // Collision sphere radius in meters
+    float worldRadius;      // Scaled world-space collision radius (updated during Simulate)
     Vector3 worldPos;       // Computed world position
+    bool isArmCollider;     // Precomputed flag: true if boneName contains "Arm"
 } SpringCollider;
 
 typedef struct {
     char name[32];          // Bone name (e.g. "cloth_skirt_f_l", "cloth_sleeve_l_01")
     char parentBone[32];    // Chain anchor skeleton bone (non-cloth), same for every segment
+    uint32_t nameHash;      // Precomputed FNV-1a hash of name
+    uint32_t parentBoneHash;// Precomputed FNV-1a hash of parentBone
 
     // Chain topology, resolved once at registration.
     int parentSpring;       // >= 0: head follows that segment's tip (2nd/3rd segment)
@@ -69,6 +75,11 @@ typedef struct {
     float maxAngleDeg;      // Angular cone limit in degrees from rest vector
     float boneRadius;       // Margin for collision resolution against colliders
 
+    // Cached trig / classification (auto-refreshed if maxAngleDeg is modified externally)
+    float cachedMaxAngleDeg;
+    float cosLimit;
+    float sinLimit;
+    bool isSleeve;
     bool initialized;
 } SpringBone;
 
@@ -79,8 +90,15 @@ typedef struct SpringBoneSystem {
     SpringCollider colliders[SPRING_COLLIDER_MAX];
     int colliderCount;
 
+    // O(1) name -> bone index open-addressing lookup table (-1 = empty)
+    int8_t nameHashTable[SPRING_BONE_HASH_SIZE];
+    bool hashBuilt;
+
     Vector3 prevCharPos;
     float prevCharYaw;
+    float prevCharScale;
+    bool hasPrevPose;
+
     unsigned int stamp;     // Pose revision; changes on init/reset/register/update (render thread)
     bool initialized;
 } SpringBoneSystem;
@@ -104,7 +122,7 @@ void SpringBone_SetupWuxiaDefaults(SpringBoneSystem *sys);
 // so no per-asset table is needed. Existing bones registered by earlier calls
 // are kept (the instance may wear torso + legs + back at once), and the default
 // collider set is installed once. Returns the number of segments added.
-int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const struct Model *model);
+int SpringBone_RegisterModelCloth(SpringBoneSystem *sys, const Model *model);
 
 // Registers a single spring bone (chain root, anchored to a skeleton bone)
 int SpringBone_Add(SpringBoneSystem *sys, const char *name, const char *parentBone,
@@ -138,6 +156,11 @@ bool SpringBone_GetBoneModelPose(const SpringBoneSystem *sys, const char *boneNa
 // Queries the bind-pose frame a segment was registered with (model space), used
 // to build the bone override matrix the renderer applies to that bone.
 bool SpringBone_GetBindPose(const SpringBoneSystem *sys, const char *boneName, Vector3 *outHead, Vector3 *outDir);
+
+// Single-lookup query returning both simulated model-space pose and bind pose.
+bool SpringBone_GetSkinData(const SpringBoneSystem *sys, const char *boneName,
+                            Vector3 *outHead, Vector3 *outDir,
+                            Vector3 *outBindHead, Vector3 *outBindDir);
 
 // Generates an orientation matrix for socket attachments driven by a spring bone
 bool SpringBone_GetBoneMatrix(const SpringBoneSystem *sys, const char *boneName, Matrix *outMatrix);

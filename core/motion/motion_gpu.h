@@ -2,9 +2,26 @@
 #define CORE_MOTION_GPU_H
 #include "core/motion/motion_fields.h"
 #include <string.h>
+#include <stddef.h>
 /* Versioned sidecar ABI; the existing 144-byte render particle ABI is unchanged.
  * Every member occupies complete std430 vec4/uvec4 lanes. Handles stay uint32. */
 #define MOTION_GPU_ABI_VERSION 1
+/* Reserved flag: halfExtents = speed, halfWidth, decayDistance, peakForceN.
+ * No ordinary laws are packed, so older evaluators safely ignore the wave. */
+#define MOTION_GPU_FLAG_PRESSURE_WAVE 32u
+#define MOTION_GPU_FLAG_TOROIDAL 64u
+#define MOTION_GPU_FLAG_DIRECTIONAL_WAVE 128u
+#define MOTION_GPU_FLAG_WAKE 256u
+#define MOTION_GPU_FLAG_MULTISCALE_FLOW 512u
+#define MOTION_GPU_FLAG_TERRAIN_WAVE 1024u
+#define MOTION_GPU_FLAG_THERMAL_PLUME 2048u
+#define MOTION_GPU_FLAG_OBSTACLES 4096u
+/* Special primitives only: trajectory.xyz=center, normals.xyz=inverse radii;
+ * flowParams.xyz=count, shadow, deflection; flowAxis.w=skin. */
+typedef char MotionGpuObstacleCapacity[(MOTION_MAX_FIELD_OBSTACLES<=MOTION_PATH_MAX_POINTS)?1:-1];
+typedef char MotionGpuTerrainCapacity[(MOTION_TERRAIN_WAVE_GRID_SIZE*MOTION_TERRAIN_WAVE_GRID_SIZE==4*MOTION_PATH_MAX_POINTS)?1:-1];
+/* Extended records reuse reserved vec4 lanes; see motion_fields.c/GLSL. */
+typedef char MotionGpuWakeCapacity[(MOTION_WAKE_MAX_SAMPLES==MOTION_PATH_MAX_POINTS)?1:-1];
 #define MOTION_GPU_MAX_FIELDS MOTION_FIELDS_MAX_TARGETS
 typedef struct MotionGpuLaw {
   Vector4 forceType, accelerationMagnitude, centerStiffness, params;
@@ -34,10 +51,25 @@ typedef struct MotionGpuBody {
 typedef char MotionGpuLawLayout[(sizeof(MotionGpuLaw)==80)?1:-1];
 typedef char MotionGpuFieldLayout[(sizeof(MotionGpuField)==4960)?1:-1];
 typedef char MotionGpuBodyLayout[(sizeof(MotionGpuBody)==192)?1:-1];
+/* Offset guards catch same-size ABI drift as well as size changes. */
+typedef char MotionGpuFieldLawOffset[(offsetof(MotionGpuField,laws)==4320)?1:-1];
+typedef char MotionGpuFieldPathOffset[(offsetof(MotionGpuField,trajectory)==224)?1:-1];
+typedef char MotionGpuBodyLaneOffset[(offsetof(MotionGpuBody,laneOffsets)==128)?1:-1];
+typedef char MotionGpuSceneFieldOffset[(offsetof(MotionGpuScene,fields)==48)?1:-1];
+static inline float MotionGpu_FiniteOr(float x,float fallback) {return isfinite(x)?x:fallback;}
 static inline Vector4 MotionGpu_V4(Vector3 p,float w) { return (Vector4){p.x,p.y,p.z,w}; }
 static inline void MotionGpu_PackField(const FieldDesc *d,MotionFieldHandle handle,
     float age,MotionGpuField *out) {
+  if (!out) return;
   memset(out,0,sizeof(*out));
+  if (!d || !handle || !isfinite(age) || age<0 ||
+      d->volume.shape<FIELD_SPHERE || d->volume.shape>FIELD_PATH_TUBE ||
+      d->trajectory.mode<FIELD_TRAJECTORY_STATIC || d->trajectory.mode>FIELD_TRAJECTORY_PATH ||
+      (d->volume.shape==FIELD_PATH_TUBE && (d->volume.path.count<2 || d->volume.path.count>MOTION_PATH_MAX_POINTS)) ||
+      (d->trajectory.mode==FIELD_TRAJECTORY_PATH && (d->trajectory.path.count<2 || d->trajectory.path.count>MOTION_PATH_MAX_POINTS))) return;
+  int lawCount=d->forceLawCount;
+  if(lawCount<0) lawCount=0;
+  if(lawCount>FIELD_MAX_FORCE_LAWS) lawCount=FIELD_MAX_FORCE_LAWS;
   int trajectoryCount=d->trajectory.mode==FIELD_TRAJECTORY_PATH?d->trajectory.path.count:0;
   int volumeCount=d->volume.shape==FIELD_PATH_TUBE?d->volume.path.count:0;
   if(trajectoryCount<0) trajectoryCount=0;
@@ -82,7 +114,7 @@ static inline void MotionGpu_PackField(const FieldDesc *d,MotionFieldHandle hand
   }
   float eddy = d->flow.procedural.eddyLengthM > 0.0f ? d->flow.procedural.eddyLengthM : (r * 0.25f);
   out->flowParams = (Vector4){d->flow.procedural.turbulenceSpeedMps, d->flow.procedural.swirlSpeedMps,
-    eddy, (float)d->forceLawCount};
+    eddy, (float)lawCount};
   for(int i=0;i<trajectoryCount;i++)
     out->trajectory[i]=MotionGpu_V4(d->trajectory.path.points[i],d->trajectory.path.distance[i]);
   for(int i=0;i<volumeCount;i++) {
@@ -90,7 +122,15 @@ static inline void MotionGpu_PackField(const FieldDesc *d,MotionFieldHandle hand
     out->tangents[i]=MotionGpu_V4(d->volume.path.tangents[i],0);
     out->normals[i]=MotionGpu_V4(d->volume.path.normals[i],0);
   }
-  for(int i=0;i<d->forceLawCount;i++) {
+  /* Reserved ordinary-field lanes, unused by path transport (.xyz only).
+   * Older evaluators ignore the extension and render one legacy octave. */
+  if (d->flow.enabled && d->flow.procedural.turbulenceSpeedMps>0.0f && MotionFlow_CurlOctaves(&d->flow.procedural)>1) {
+    out->identity[3]|=MOTION_GPU_FLAG_MULTISCALE_FLOW;
+    out->normals[0].w=(float)MotionFlow_CurlOctaves(&d->flow.procedural);
+    out->normals[1].w=MotionFlow_CurlLacunarity(&d->flow.procedural);
+    out->normals[2].w=MotionFlow_CurlPersistence(&d->flow.procedural);
+  }
+  for(int i=0;i<lawCount;i++) {
     const ForceLaw *l=&d->forceLaws[i];MotionGpuLaw *g=&out->laws[i];
     if(l->type==FORCE_LAW_DRAG) out->identity[3]|=8u;
     if(l->type==FORCE_LAW_PATH_GUIDE || l->type==FORCE_LAW_MOVING_GUIDE) out->identity[3]|=16u;
@@ -100,6 +140,11 @@ static inline void MotionGpu_PackField(const FieldDesc *d,MotionFieldHandle hand
     g->params=(Vector4){l->dampingNsPerM,l->forwardForceNewtons,0,0};
     float lawEddy = l->procedural.eddyLengthM > 0.0f ? l->procedural.eddyLengthM : (r * 0.25f);
     g->procedural=(Vector4){l->procedural.turbulenceSpeedMps,l->procedural.swirlSpeedMps,lawEddy,0};
+    if (l->type==FORCE_LAW_CURL_FORCE && MotionFlow_CurlOctaves(&l->procedural)>1) {
+      g->procedural.w=(float)MotionFlow_CurlOctaves(&l->procedural);
+      g->params.z=MotionFlow_CurlLacunarity(&l->procedural);
+      g->params.w=MotionFlow_CurlPersistence(&l->procedural);
+    }
   }
 }
 static inline MotionGpuBody MotionGpu_PackBodyForReceiver(const MotionBodyProfile *profile,
@@ -111,7 +156,16 @@ static inline MotionGpuBody MotionGpu_PackBodyForReceiver(const MotionBodyProfil
   out.body1=(Vector4){p->windAccelerationScale,p->windCouplingHz,p->windSusceptibility,p->steeringFrequencyHz};
   out.body2=(Vector4){p->aerodynamicAreaM2,p->aerodynamicDragCoefficient,p->airDensityKgM3,p->densityKgM3};
   out.body3=(Vector4){p->maxSteeringAccelMps2,0,0,0};
-  out.acceleration=MotionGpu_V4(acceleration,0);out.force=MotionGpu_V4(force,0);
+  /* Body profile may come directly from an emitter, not the validated registry. */
+  out.body0=(Vector4){MotionGpu_FiniteOr(out.body0.x,1),MotionGpu_FiniteOr(out.body0.y,0),
+      MotionGpu_FiniteOr(out.body0.z,0),MotionGpu_FiniteOr(out.body0.w,0)};
+  out.body1=(Vector4){MotionGpu_FiniteOr(out.body1.x,0),MotionGpu_FiniteOr(out.body1.y,0),
+      MotionGpu_FiniteOr(out.body1.z,0),MotionGpu_FiniteOr(out.body1.w,0)};
+  out.body2=(Vector4){MotionGpu_FiniteOr(out.body2.x,0),MotionGpu_FiniteOr(out.body2.y,0),
+      MotionGpu_FiniteOr(out.body2.z,0),MotionGpu_FiniteOr(out.body2.w,0)};
+  out.body3.x=MotionGpu_FiniteOr(out.body3.x,0);
+  out.acceleration=MotionGpu_V4(MotionProfile_FiniteVector(acceleration)?acceleration:(Vector3){0},0);
+  out.force=MotionGpu_V4(MotionProfile_FiniteVector(force)?force:(Vector3){0},0);
   return out;
 }
 /* Legacy particle adapter preserves its receiver selection and defaults. */

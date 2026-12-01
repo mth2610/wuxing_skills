@@ -12,7 +12,8 @@ uniform float u_far;
 void main() {
     float z = texture(texture0, fragTexCoord).r;
     float n = (u_near > 0.0 && !isinf(u_near)) ? u_near : 1.0;
-    float f = (u_far > n && !isinf(u_far)) ? u_far : max(1000.0, n);
+    float f = u_far;
+    if (!(f > n) || isinf(f)) { n = 1.0; f = 1000.0; }
     if (isnan(z) || isinf(z)) z = 1.0;
     z = clamp(z, 0.0, 1.0);
     // Algebraically equivalent to 2*n*f/(f+n-(2*z-1)*(f-n)),

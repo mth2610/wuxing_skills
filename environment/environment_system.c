@@ -2,6 +2,7 @@
 #include "environment/weather_system.h"
 #include "environment/wind/wind_system.h"
 #include "core/resource_manager.h"
+#include "core/motion/motion_fields.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
@@ -48,6 +49,12 @@ static LocalFogVolume s_fogVolumes[MAX_LOCAL_FOG_VOLUMES] = {0};
 static int s_activeFogIndices[MAX_LOCAL_FOG_VOLUMES] = {0};
 static int s_activeFogCount = 0;
 static int s_nextFogVolumeId = 1;
+typedef struct FogMotionState {
+    FogMotionResponse response;
+    Vector3 inducedVelocity;
+    bool enabled;
+} FogMotionState;
+static FogMotionState s_fogMotion[MAX_LOCAL_FOG_VOLUMES];
 
 static unsigned int s_lightingVersion = 1;
 
@@ -516,6 +523,7 @@ void Environment_Update(float dt)
             if (v->lifetime <= 0.0f)
             {
                 v->active = false; v->id = 0;
+                s_fogMotion[slot] = (FogMotionState){0};
                 continue;
             }
         }
@@ -677,6 +685,7 @@ int FogVolume_Create(const LocalFogVolume *volume)
     while (s_fogVolumes[slot].active) ++slot;
     v.id = FogVolume_NextId(); v.active = true;
     s_fogVolumes[slot] = v;
+    s_fogMotion[slot] = (FogMotionState){0};
     int i = s_activeFogCount++;
     while (i > 0 && s_activeFogIndices[i-1] > slot)
     {
@@ -703,6 +712,7 @@ void FogVolume_Destroy(int id)
     if (i < 0) return;
     LocalFogVolume *v = &s_fogVolumes[s_activeFogIndices[i]];
     v->active = false; v->id = 0;
+    s_fogMotion[s_activeFogIndices[i]] = (FogMotionState){0};
     --s_activeFogCount;
     for (;i<s_activeFogCount;++i) s_activeFogIndices[i] = s_activeFogIndices[i+1];
     s_fogPoolWarned = false;
@@ -711,6 +721,7 @@ void FogVolume_Destroy(int id)
 void FogVolume_ClearAll(void)
 {
     memset(s_fogVolumes,0,sizeof(s_fogVolumes));
+    memset(s_fogMotion,0,sizeof(s_fogMotion));
     s_activeFogCount = 0;
     s_fogPoolWarned = false;
     // Do not reset the ID counter: stale handles must not alias fresh volumes.
@@ -725,6 +736,71 @@ int FogVolume_SpawnTransient(Vector3 pos, float radius, Color color, float densi
     v.color = color; v.density = density; v.edgeSoftness = 0.8f;
     v.lifetime = v.maxLifetime = duration;
     return FogVolume_Create(&v);
+}
+
+bool FogVolume_SetMotionResponse(int id, const FogMotionResponse *response)
+{
+    int i=FogVolume_FindActiveIndex(id);
+    if (i<0) return false;
+    FogMotionState *state=&s_fogMotion[s_activeFogIndices[i]];
+    if (!response || response->receiverMask==0) {
+        *state=(FogMotionState){0}; return true;
+    }
+    if (!isfinite(response->flowCouplingPerSecond) || response->flowCouplingPerSecond<0 ||
+        !isfinite(response->forceToAcceleration) || response->forceToAcceleration<0 ||
+        !isfinite(response->relaxationPerSecond) || response->relaxationPerSecond<0 ||
+        !isfinite(response->maxSpeedMps) || response->maxSpeedMps<=0) return false;
+    // Retain the induced velocity when editing the response of a live volume.
+    state->response=*response; state->enabled=true; return true;
+}
+
+void FogVolume_UpdateMotion(float dt)
+{
+    if (!(dt>0.0f) || !isfinite(dt)) return;
+    // Bound long-frame motion; this is a bulk VFX approximation, not CFD.
+    dt=fminf(dt,0.1f);
+    const ReceiverConstraints constraints={.mode=RECEIVER_FREE,.permittedAxes={1,1,1}};
+    const BodyPhysicalProperties body={.massKg=1.0f,.immersionFraction=1.0f};
+    for (int i=0;i<s_activeFogCount;++i) {
+        int slot=s_activeFogIndices[i];
+        FogMotionState *state=&s_fogMotion[slot];
+        if (!state->enabled) continue;
+        LocalFogVolume *v=&s_fogVolumes[slot];
+        const FogMotionResponse *cfg=&state->response;
+        Vector3 base=v->maxLifetime>0.0f?v->driftVelocity:(Vector3){0};
+        Vector3 current=Vector3Add(base,state->inducedVelocity);
+        MediumProperties medium={.densityKgM3=1.225f,.velocityMps=base};
+        FieldSample sample={0};
+        MotionFields_SampleSpatialBodyAtOffset(v->position,current,&body,&medium,&constraints,
+            dt,-dt,cfg->receiverMask,NULL,&sample);
+        bool hasFlow=sample.mediumWeight>0.0f && EnvFiniteVec3(sample.mediumVelocityMps);
+        Vector3 target=hasFlow?sample.mediumVelocityMps:(Vector3){0};
+        float rate=hasFlow?cfg->flowCouplingPerSecond:cfg->relaxationPerSecond;
+        double alpha=-expm1(-(double)rate*dt);
+        double vel[3]={state->inducedVelocity.x,state->inducedVelocity.y,state->inducedVelocity.z};
+        double goal[3]={target.x,target.y,target.z};
+        if (hasFlow && sample.mediumIsAbsolute) { goal[0]-=base.x; goal[1]-=base.y; goal[2]-=base.z; }
+        double a[3]={sample.accelerationMps2.x,sample.accelerationMps2.y,sample.accelerationMps2.z};
+        // Medium relaxation is the artistic drag law; do not also integrate
+        // sampled physical drag force against the same medium.
+        double f[3]={(double)sample.forceNewtons.x-sample.dragForceNewtons.x,
+                     (double)sample.forceNewtons.y-sample.dragForceNewtons.y,
+                     (double)sample.forceNewtons.z-sample.dragForceNewtons.z};
+        for(int axis=0;axis<3;++axis) {
+            vel[axis]+=(goal[axis]-vel[axis])*alpha;
+            if (cfg->forceToAcceleration>0.0f && isfinite(a[axis]) && isfinite(f[axis]))
+                vel[axis]+=(a[axis]+f[axis]*cfg->forceToAcceleration)*dt;
+        }
+        double speed=hypot(hypot(vel[0],vel[1]),vel[2]);
+        if (!isfinite(speed)) { state->inducedVelocity=(Vector3){0}; continue; }
+        double scale=speed>cfg->maxSpeedMps?cfg->maxSpeedMps/speed:1.0;
+        for(int axis=0;axis<3;++axis) vel[axis]*=scale;
+        double x=(double)v->position.x+vel[0]*dt, y=(double)v->position.y+vel[1]*dt, z=(double)v->position.z+vel[2]*dt;
+        if (fabs(x)<=FLT_MAX && fabs(y)<=FLT_MAX && fabs(z)<=FLT_MAX) {
+            state->inducedVelocity=(Vector3){(float)vel[0],(float)vel[1],(float)vel[2]};
+            v->position=(Vector3){(float)x,(float)y,(float)z};
+        } else state->inducedVelocity=(Vector3){0};
+    }
 }
 
 int FogVolume_GetActiveCount(void) { return s_activeFogCount; }

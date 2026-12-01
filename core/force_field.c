@@ -29,6 +29,23 @@
 #define FF_WINDZONE_MIN_DIR_LEN 0.0001f
 
 #define FF_PERLIN_MASK 255
+/* Leave headroom for +1 and curl offsets before converting to int. */
+#define FF_NOISE_SAFE_COORD 1073741824.0f
+
+static inline bool FF_FiniteVec(Vector3 v)
+{
+  return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
+static inline bool FF_NoiseFinite(float x, float y, float z)
+{
+  return isfinite(x) && isfinite(y) && isfinite(z);
+}
+
+static inline float FF_PeriodicCoord(float x)
+{
+  return fabsf(x) >= FF_NOISE_SAFE_COORD ? fmodf(x, 256.0f) : x;
+}
 
 /* ============================================================
  * PERLIN NOISE 3D
@@ -82,6 +99,10 @@ static inline float FF_PerlinGrad(int hash, float x, float y, float z)
 
 static inline float FF_PerlinImpl(float x, float y, float z)
 {
+  if (!FF_NoiseFinite(x, y, z)) return 0.0f;
+  x = FF_PeriodicCoord(x);
+  y = FF_PeriodicCoord(y);
+  z = FF_PeriodicCoord(z);
   int ix = FF_FastFloor(x);
   int iy = FF_FastFloor(y);
   int iz = FF_FastFloor(z);
@@ -381,6 +402,10 @@ static inline float FF_ValueHash(int ix, int iy, int iz)
 
 float Noise_Value3D(float x, float y, float z)
 {
+  /* Value hash is not 256-periodic: reject coordinates beyond safe lattice range. */
+  if (!FF_NoiseFinite(x, y, z) || fabsf(x) >= FF_NOISE_SAFE_COORD ||
+      fabsf(y) >= FF_NOISE_SAFE_COORD || fabsf(z) >= FF_NOISE_SAFE_COORD)
+    return 0.0f;
   int ix = FF_FastFloor(x);
   int iy = FF_FastFloor(y);
   int iz = FF_FastFloor(z);
@@ -416,6 +441,10 @@ float Noise_Value3D(float x, float y, float z)
 
 static inline Vector3 FF_CurlImpl(float sx, float sy, float sz)
 {
+  if (!FF_NoiseFinite(sx, sy, sz)) return (Vector3){0};
+  sx = FF_PeriodicCoord(sx);
+  sy = FF_PeriodicCoord(sy);
+  sz = FF_PeriodicCoord(sz);
   const float bx1 = sx + FF_CURL_OFFSET_1;
   const float by1 = sy + FF_CURL_OFFSET_1;
   const float bz1 = sz + FF_CURL_OFFSET_1;
@@ -447,9 +476,104 @@ Vector3 Noise_Curl3D(float x, float y, float z, float scale)
   return FF_CurlImpl(x * scale, y * scale, z * scale);
 }
 
+/* Raw weighted differences in noise space, preserving the Physical Field
+ * stencil and operation order. No normalization by 2h here. */
+Vector3 Noise_Curl3DWeightedDifferences(Vector3 q, float step,
+                                        Vector3 wp, Vector3 wm)
+{
+  if (!FF_FiniteVec(q) || !FF_FiniteVec(wp) || !FF_FiniteVec(wm) ||
+      !isfinite(step) || step <= 0.0f || step > 1.0f) return (Vector3){0};
+  q.x = FF_PeriodicCoord(q.x);
+  q.y = FF_PeriodicCoord(q.y);
+  q.z = FF_PeriodicCoord(q.z);
+  float p, m;
+  float ax_y, ax_z, ay_x, ay_z, az_x, az_y;
+  if (wp.x > 0.0f && wm.x > 0.0f)
+    FF_PerlinPairX(q.x + step + 31.416f, q.x - step + 31.416f, q.y + 31.416f, q.z + 31.416f, &p, &m);
+  else
+  {
+    p = wp.x > 0.0f ? FF_PerlinImpl(q.x + step + 31.416f, q.y + 31.416f, q.z + 31.416f) : 0.0f;
+    m = wm.x > 0.0f ? FF_PerlinImpl(q.x - step + 31.416f, q.y + 31.416f, q.z + 31.416f) : 0.0f;
+  }
+  ax_y = wp.x * p - wm.x * m;
+  if (wp.x > 0.0f && wm.x > 0.0f)
+    FF_PerlinPairX(q.x + step + 67.234f, q.x - step + 67.234f, q.y + 67.234f, q.z + 67.234f, &p, &m);
+  else
+  {
+    p = wp.x > 0.0f ? FF_PerlinImpl(q.x + step + 67.234f, q.y + 67.234f, q.z + 67.234f) : 0.0f;
+    m = wm.x > 0.0f ? FF_PerlinImpl(q.x - step + 67.234f, q.y + 67.234f, q.z + 67.234f) : 0.0f;
+  }
+  ax_z = wp.x * p - wm.x * m;
+  if (wp.y > 0.0f && wm.y > 0.0f)
+    FF_PerlinPairY(q.x, q.y + step, q.y - step, q.z, &p, &m);
+  else
+  {
+    p = wp.y > 0.0f ? FF_PerlinImpl(q.x, q.y + step, q.z) : 0.0f;
+    m = wm.y > 0.0f ? FF_PerlinImpl(q.x, q.y - step, q.z) : 0.0f;
+  }
+  ay_x = wp.y * p - wm.y * m;
+  if (wp.y > 0.0f && wm.y > 0.0f)
+    FF_PerlinPairY(q.x + 67.234f, q.y + step + 67.234f, q.y - step + 67.234f, q.z + 67.234f, &p, &m);
+  else
+  {
+    p = wp.y > 0.0f ? FF_PerlinImpl(q.x + 67.234f, q.y + step + 67.234f, q.z + 67.234f) : 0.0f;
+    m = wm.y > 0.0f ? FF_PerlinImpl(q.x + 67.234f, q.y - step + 67.234f, q.z + 67.234f) : 0.0f;
+  }
+  ay_z = wp.y * p - wm.y * m;
+  if (wp.z > 0.0f && wm.z > 0.0f)
+    FF_PerlinPairZ(q.x, q.y, q.z + step, q.z - step, &p, &m);
+  else
+  {
+    p = wp.z > 0.0f ? FF_PerlinImpl(q.x, q.y, q.z + step) : 0.0f;
+    m = wm.z > 0.0f ? FF_PerlinImpl(q.x, q.y, q.z - step) : 0.0f;
+  }
+  az_x = wp.z * p - wm.z * m;
+  if (wp.z > 0.0f && wm.z > 0.0f)
+    FF_PerlinPairZ(q.x + 31.416f, q.y + 31.416f, q.z + step + 31.416f, q.z - step + 31.416f, &p, &m);
+  else
+  {
+    p = wp.z > 0.0f ? FF_PerlinImpl(q.x + 31.416f, q.y + 31.416f, q.z + step + 31.416f) : 0.0f;
+    m = wm.z > 0.0f ? FF_PerlinImpl(q.x + 31.416f, q.y + 31.416f, q.z - step + 31.416f) : 0.0f;
+  }
+  az_y = wp.z * p - wm.z * m;
+  return (Vector3){ay_z - az_y, az_x - ax_z, ax_y - ay_x};
+}
+
+/* Opt-in CPU-only fractal curl. Normalize octave weights, not the vector: 
+ * vector normalization would change the divergence of the field. */
+Vector3 Noise_Curl3DFractal(Vector3 p, float scale, int octaves,
+                             float lacunarity, float persistence)
+{
+  if (!FF_FiniteVec(p) || !isfinite(scale) || scale <= 0.0f ||
+      !isfinite(lacunarity) || lacunarity < 1.0f || lacunarity > 4.0f ||
+      !isfinite(persistence) || persistence < 0.0f || persistence > 1.0f ||
+      octaves <= 0) return (Vector3){0};
+  if (octaves > 4) octaves = 4;
+  Vector3 sum = {0};
+  float weight = 1.0f, total = 0.0f;
+  for (int i = 0; i < octaves && weight > 0.0f; ++i)
+  {
+    if (!isfinite(scale)) break;
+    Vector3 n = Noise_Curl3D(p.x, p.y, p.z, scale);
+    sum.x += n.x * weight; sum.y += n.y * weight; sum.z += n.z * weight;
+    total += weight;
+    weight *= persistence; scale *= lacunarity;
+  }
+  return total > 0.0f ? Vector3Scale(sum, 1.0f / total) : (Vector3){0};
+}
+
 /* ============================================================
  * FORCE FIELD BASICS
  * ============================================================ */
+
+static inline bool FF_LayerValid(const ForceLayer *l)
+{
+  return l->type >= FORCE_GRAVITY_DIR && l->type <= FORCE_RECEIVER_PLANE &&
+         FF_FiniteVec(l->origin) && FF_FiniteVec(l->direction) &&
+         isfinite(l->strength) && isfinite(l->radius) &&
+         isfinite(l->falloff) && isfinite(l->noiseScale) && isfinite(l->noiseSpeed) &&
+         (l->type != FORCE_VISCOSITY || l->strength >= 0.0f);
+}
 
 void ForceField_Clear(ForceField *ff)
 {
@@ -459,7 +583,7 @@ void ForceField_Clear(ForceField *ff)
 
 bool ForceField_AddLayer(ForceField *ff, ForceLayer layer)
 {
-  if (!ff)
+  if (!ff || !FF_LayerValid(&layer))
     return false;
   if (ff->layerCount < 0)
     ff->layerCount = 0;
@@ -515,7 +639,7 @@ static FF_NOINLINE bool FF_AxisFrame_Build(FF_AxisFrame *f, float px, float py,
 {
   float lenSq = axisDir.x * axisDir.x + axisDir.y * axisDir.y +
                 axisDir.z * axisDir.z;
-  if (!(lenSq >= FF_MIN_AXIS_LEN_SQ))
+  if (!FF_FiniteVec(axisOrigin) || !isfinite(lenSq) || !(lenSq >= FF_MIN_AXIS_LEN_SQ))
     return false;
 
   float adx = axisDir.x, ady = axisDir.y, adz = axisDir.z;
@@ -537,7 +661,7 @@ static FF_NOINLINE bool FF_AxisFrame_Build(FF_AxisFrame *f, float px, float py,
   float rz = tz - adz * along;
 
   float distSq = rx * rx + ry * ry + rz * rz;
-  if (!(distSq >= FF_MIN_AXIS_DIST_SQ))
+  if (!isfinite(distSq) || !(distSq >= FF_MIN_AXIS_DIST_SQ))
     return false;
 
   float dist = sqrtf(distSq);
@@ -565,7 +689,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
                             float time, Vector3 axisOrigin, Vector3 axisDir)
 {
   float total_ax = 0.0f, total_ay = 0.0f, total_az = 0.0f;
-  if (!ff)
+  if (!ff || !FF_FiniteVec(pos) || !FF_FiniteVec(vel) || !isfinite(time))
     return (Vector3){0.0f, 0.0f, 0.0f};
 
   const int count = FF_ClampedLayerCount(ff);
@@ -585,7 +709,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
       continue;
 
     if (type == FORCE_VISCOSITY || type == FORCE_VECTOR_TEXTURE ||
-        type == FORCE_RECEIVER_PLANE)
+        type == FORCE_RECEIVER_PLANE || !FF_LayerValid(L))
       continue;
 
     float atten = 1.0f;
@@ -633,7 +757,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
         dz = pz - L->origin.z;
         relDistSq = dx * dx + dy * dy + dz * dz;
       }
-      if (!(relDistSq >= FF_MIN_POINT_DIST_SQ))
+      if (!isfinite(relDistSq) || !(relDistSq >= FF_MIN_POINT_DIST_SQ))
         break;
       float dist = (relDist >= 0.0f) ? relDist : sqrtf(relDistSq);
       float k = -strength / (dist * (dist + 1.0f));
@@ -647,7 +771,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
     {
       float ax = L->direction.x, ay = L->direction.y, az = L->direction.z;
       float alenSq = ax * ax + ay * ay + az * az;
-      if (!(alenSq > 0.0f))
+      if (!isfinite(alenSq) || !(alenSq > 0.0f))
         break;
       if (fabsf(alenSq - 1.0f) > 1e-5f)
       {
@@ -670,7 +794,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
       float rad_z = dz - az * proj;
 
       float distSq = rad_x * rad_x + rad_y * rad_y + rad_z * rad_z;
-      if (!(distSq >= FF_MIN_AXIS_DIST_SQ))
+      if (!isfinite(distSq) || !(distSq >= FF_MIN_AXIS_DIST_SQ))
         break;
 
       float dist = sqrtf(distSq);
@@ -762,9 +886,12 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
       break;
     }
 
-    total_ax += acc_x * atten;
-    total_ay += acc_y * atten;
-    total_az += acc_z * atten;
+    Vector3 next = {total_ax + acc_x * atten, total_ay + acc_y * atten,
+                    total_az + acc_z * atten};
+    if (FF_FiniteVec(next))
+    {
+      total_ax = next.x; total_ay = next.y; total_az = next.z;
+    }
   }
 
   return (Vector3){total_ax, total_ay, total_az};
@@ -772,7 +899,7 @@ Vector3 ForceField_Evaluate(const ForceField *ff, Vector3 pos, Vector3 vel,
 
 float ForceField_GetViscosityDamping(const ForceField *ff, float dt)
 {
-  if (!ff)
+  if (!ff || !isfinite(dt) || dt <= 0.0f)
     return 1.0f;
 
   const int count = FF_ClampedLayerCount(ff);
@@ -780,7 +907,7 @@ float ForceField_GetViscosityDamping(const ForceField *ff, float dt)
   for (int i = 0; i < count; i++)
   {
     const ForceLayer *L = &ff->layers[i];
-    if (L->type == FORCE_VISCOSITY)
+    if (L->type == FORCE_VISCOSITY && FF_LayerValid(L))
       rate += L->strength;
   }
   if (rate == 0.0f)
@@ -791,13 +918,14 @@ float ForceField_GetViscosityDamping(const ForceField *ff, float dt)
 void ForceField_ResolveParticleContacts(const ForceField *ff, float radius,
                                         Vector3 *position, Vector3 *velocity)
 {
-  if (!ff || !position || !velocity)
+  if (!ff || !position || !velocity || !isfinite(radius) || radius < 0.0f ||
+      !FF_FiniteVec(*position) || !FF_FiniteVec(*velocity))
     return;
   const int count = FF_ClampedLayerCount(ff);
   for (int i = 0; i < count; ++i)
   {
     const ForceLayer *layer = &ff->layers[i];
-    if (layer->type == FORCE_RECEIVER_PLANE)
+    if (layer->type == FORCE_RECEIVER_PLANE && FF_LayerValid(layer))
       ParticlePlane_Resolve(layer->origin, layer->direction, radius,
                             layer->strength, layer->falloff, position, velocity);
   }
@@ -819,7 +947,7 @@ void ForceField_PackGPU(const ForceField *ff, Vector3 axisOrigin,
   bool axisOk = false;
   float lenSq = axisDir.x * axisDir.x + axisDir.y * axisDir.y +
                 axisDir.z * axisDir.z;
-  if (lenSq >= FF_MIN_AXIS_LEN_SQ)
+  if (FF_FiniteVec(axisOrigin) && isfinite(lenSq) && lenSq >= FF_MIN_AXIS_LEN_SQ)
   {
     if (fabsf(lenSq - 1.0f) > 1e-5f)
     {
@@ -836,8 +964,12 @@ void ForceField_PackGPU(const ForceField *ff, Vector3 axisOrigin,
   for (int i = 0; i < count; i++)
   {
     const ForceLayer *L = &ff->layers[i];
-    if ((!(fabsf(L->strength) >= FF_MIN_STRENGTH) || !isfinite(L->strength)) &&
-        L->type != FORCE_RECEIVER_PLANE)
+    if (!FF_LayerValid(L)) continue;
+    if (L->type == FORCE_VISCOSITY)
+    {
+      if (L->strength == 0.0f) continue;
+    }
+    else if (L->type != FORCE_RECEIVER_PLANE && fabsf(L->strength) < FF_MIN_STRENGTH)
       continue;
 
     Vector3 o = L->origin;
@@ -868,11 +1000,13 @@ static bool g_windZoneActive = false;
 
 void WindZone_Set(Vector3 direction, float strength, float noiseAmp, float noiseFreq)
 {
+  if (!FF_FiniteVec(direction) || !isfinite(strength) ||
+      !isfinite(noiseAmp) || !isfinite(noiseFreq)) return;
   ForceField_Clear(&g_windZone);
 
   float len = sqrtf(direction.x * direction.x + direction.y * direction.y +
                     direction.z * direction.z);
-  if (len > FF_WINDZONE_MIN_DIR_LEN)
+  if (isfinite(len) && len > FF_WINDZONE_MIN_DIR_LEN)
   {
     float invLen = 1.0f / len;
     direction.x *= invLen;

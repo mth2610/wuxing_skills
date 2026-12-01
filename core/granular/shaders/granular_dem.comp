@@ -38,6 +38,7 @@ uniform int u_gridCellCount;
 uniform int u_gridStamp;
 uniform float u_dt;
 uniform float u_time;
+uniform float u_motionTimeOffset; // start of DEM substep relative to Motion registry snapshot
 uniform float u_cellSize;
 uniform vec3 u_receiverPoint;
 uniform vec3 u_receiverNormal;
@@ -72,18 +73,26 @@ uniform float u_funnelUpdraftSpeed;
 uniform float u_funnelSwayAmp;
 uniform float u_funnelImplosion;
 
-#define GRANULAR_HEAD_STRIDE 4096
+#define GRANULAR_HEAD_STRIDE 8192
 
+bool grainFinite(vec3 v) {return !any(isnan(v)) && !any(isinf(v));}
+/* Existing stamped-list ABI: 1..4096 encode IDs 0..4095. Do not wrap
+ * an unrepresentable grain into an unrelated index or stamp. */
+bool gridStampValid() {return u_gridStamp>=0 && u_gridStamp<=262143;}
 int encodeHead(uint id) {
     return u_gridStamp * GRANULAR_HEAD_STRIDE + int(id) + 1;
 }
 
 int decodeHead(int stored) {
-    return (stored / GRANULAR_HEAD_STRIDE == u_gridStamp) ? (stored % GRANULAR_HEAD_STRIDE - 1) : -1;
+    if (stored<=0 || !gridStampValid() || stored / GRANULAR_HEAD_STRIDE != u_gridStamp) return -1;
+    int n=stored % GRANULAR_HEAD_STRIDE - 1;
+    return n>=0 && n<min(u_grainCount,min(source.length(),next.length()))?n:-1;
 }
 
 int cellIndex(vec3 p) {
-    ivec3 c = ivec3(floor((p - u_gridOrigin) / u_cellSize)) & ivec3(31);
+    vec3 grid=(p-u_gridOrigin)/u_cellSize;
+    if (!grainFinite(grid)) return -1;
+    ivec3 c = ivec3(mod(floor(grid),32.0));
     return (c.z * 32 + c.y) * 32 + c.x;
 }
 
@@ -178,7 +187,7 @@ float waveEnvelope(GranularWave w) {
 void evaluateWaves(inout GranularGrain g, GrainPhys gp, out vec3 waveAcc, out float effWind) {
     waveAcc = vec3(0.0);
     effWind = 0.0;
-    int count = min(u_waveCount, 4);
+    int count = clamp(u_waveCount,0,min(4,waves.length()));
     for (int wi = 0; wi < count; wi++) {
         GranularWave w = waves[wi];
         float env = waveEnvelope(w);
@@ -199,9 +208,10 @@ void evaluateWaves(inout GranularGrain g, GrainPhys gp, out vec3 waveAcc, out fl
 
         if (kind == 1) {
             vec3 rel = g.position_radius.xyz - origin;
-            float d = length(rel);
             float rad = max(radius, 0.05);
-            if (d < rad) {
+            float dsq=dot(rel,rel);
+            if (dsq < rad*rad) {
+                float d=sqrt(dsq);
                 float f = 1.0 - d / rad;
                 f = f * f * env;
                 waveAcc += dir * (axialSpd * f);
@@ -343,15 +353,22 @@ void evaluateWaves(inout GranularGrain g, GrainPhys gp, out vec3 waveAcc, out fl
 
 void collideReceiver(inout GranularGrain g, GrainPhys gp, out bool onGround) {
     onGround = false;
-    float dist = dot(g.position_radius.xyz - u_receiverPoint, u_receiverNormal);
+    float normalSq=dot(u_receiverNormal,u_receiverNormal);
+    if (!(normalSq>1e-12) || isinf(normalSq)) return;
+    vec3 normal=abs(normalSq-1.0)<1e-5?u_receiverNormal:u_receiverNormal*inversesqrt(normalSq);
+    float dist = dot(g.position_radius.xyz - u_receiverPoint, normal);
     float pen = g.position_radius.w - dist;
-    if (pen <= 0.0) return;
+    if (pen <= 0.0) {
+        // Phase 1 already projects to the plane; phase 2 still needs contact
+        // classification for repose lock, without applying friction twice.
+        onGround=pen>=-1e-5; return;
+    }
 
     onGround = true;
-    g.position_radius.xyz += u_receiverNormal * pen;
+    g.position_radius.xyz += normal * pen;
 
-    float vn = dot(g.velocity_life.xyz, u_receiverNormal);
-    vec3 vt = g.velocity_life.xyz - u_receiverNormal * vn;
+    float vn = dot(g.velocity_life.xyz, normal);
+    vec3 vt = g.velocity_life.xyz - normal * vn;
 
     if (vn < 0.0) {
         float impactSpeed = -vn;
@@ -369,24 +386,34 @@ void collideReceiver(inout GranularGrain g, GrainPhys gp, out bool onGround) {
         float damp = exp(-(6.0 + 14.0 * gp.frictionMu) * u_dt);
         vt *= damp;
     }
-    g.velocity_life.xyz = vt + u_receiverNormal * vn;
+    g.velocity_life.xyz = vt + normal * vn;
 }
 
 void main() {
     uint id = gl_GlobalInvocationID.x;
     if (u_phase == 0) {
-        if (id < uint(u_gridCellCount)) heads[id] = 0;
+        if (id < uint(max(0,min(u_gridCellCount,heads.length())))) heads[id] = 0;
         return;
     }
-    if (id >= uint(u_grainCount)) return;
+    if (id >= uint(max(0,min(u_grainCount,min(source.length(),dest.length()))))) return;
+    if (u_phase!=1 && u_phase!=2) return;
 
     GranularGrain g = source[id];
+    if (!(u_dt>0.0) || isinf(u_dt)) {dest[id]=g;return;}
+    if (!grainFinite(g.position_radius.xyz) || !grainFinite(g.velocity_life.xyz) ||
+        isnan(g.velocity_life.w) || isinf(g.velocity_life.w) ||
+        !(g.position_radius.w>0.0) || isinf(g.position_radius.w)) {
+        g.position_radius=vec4(0.0);g.velocity_life=vec4(0.0);dest[id]=g;return;
+    }
     if (g.velocity_life.w <= 0.0) {
         dest[id] = g;
         return;
     }
 
-    GrainPhys gp = getGrainPhysics(int(g.meta_ao.y + 0.5));
+    float material=g.meta_ao.y;
+    GrainPhys gp = getGrainPhysics(material>=0.0 && material<=13.0?int(material+0.5):0);
+    bool gridValid=gridStampValid() && u_cellSize>0.0 && !isinf(u_cellSize) &&
+        u_gridCellCount>=32768 && heads.length()>=32768 && id<uint(next.length()) && id<4096u;
 
     if (u_phase == 1) {
         vec3 extAcc = vec3(0.0);
@@ -405,6 +432,7 @@ void main() {
             }
         }
 
+        if (id>=uint(motionBodies.length())) {dest[id]=g;return;}
         MotionGpuBody mBody = motionBodies[id];
         vec3 pos = g.position_radius.xyz;
         vec3 vel = g.velocity_life.xyz;
@@ -498,6 +526,9 @@ void main() {
             extAcc.z += sin(phase * 1.13) * gp.liftCoeff * 2.4;
         }
 
+        // Commit funnel-local state before evaluateWaves (which also mutates g).
+        g.position_radius.xyz=pos;
+        g.velocity_life.xyz=vel;
         vec3 waveAcc;
         float effWind;
         evaluateWaves(g, gp, waveAcc, effWind);
@@ -512,7 +543,7 @@ void main() {
             extAcc += waveAcc;
         }
 
-        motionAdvanceStep(pos, vel, mBody, vec3(0.0), extAcc, 0.0, u_time, u_dt, 0.0);
+        motionAdvanceStep(pos, vel, mBody, vec3(0.0), extAcc, 0.0, u_time, u_dt, u_motionTimeOffset);
         g.position_radius.xyz = pos;
         g.velocity_life.xyz = vel;
         motionBodies[id] = mBody;
@@ -533,8 +564,13 @@ void main() {
 
         g.velocity_life.w -= u_dt;
 
-        int cell = cellIndex(g.position_radius.xyz);
-        next[id] = decodeHead(atomicExchange(heads[cell], encodeHead(id)));
+        if (!grainFinite(g.position_radius.xyz) || !grainFinite(g.velocity_life.xyz)) {
+            g.position_radius=vec4(0.0);g.velocity_life=vec4(0.0);
+        }
+        if (gridValid && g.velocity_life.w>0.0) {
+            int cell = cellIndex(g.position_radius.xyz);
+            if (cell>=0) next[id] = decodeHead(atomicExchange(heads[cell], encodeHead(id)));
+        }
         dest[id] = g;
         return;
     }
@@ -546,7 +582,10 @@ void main() {
     vec3 acc = vec3(0.0);
     int contacts = 0;
 
-    int cell = cellIndex(posI);
+    int cell = gridValid?cellIndex(posI):-1;
+    // A missing/oversized grid must not trigger illegal accesses. Keep phase 1
+    // integration and omit DEM neighbor contacts in that case.
+    if (cell<0) {dest[id]=g;return;}
     ivec3 base = ivec3(cell % 32, (cell / 32) % 32, cell / (32 * 32));
 
     for (int z = -1; z <= 1; z++) {
@@ -554,15 +593,25 @@ void main() {
             for (int x = -1; x <= 1; x++) {
                 ivec3 c = (base + ivec3(x, y, z)) & ivec3(31);
                 int n = decodeHead(heads[(c.z * 32 + c.y) * 32 + c.x]);
-                while (n >= 0) {
+                // Bounded even for corrupt/cyclic chains; valid lists visit
+                // each representable grain at most once.
+                int remaining=min(u_grainCount,4096);
+                while (n >= 0 && n<min(u_grainCount,min(source.length(),next.length())) && remaining-- > 0) {
                     if (n != int(id) && source[n].velocity_life.w > 0.0) {
                         vec3 r = source[n].position_radius.xyz - posI;
                         float distSq = dot(r, r);
                         float sumR = radI + source[n].position_radius.w;
                         float interactR = sumR * (gp.cohesion > 0.0 ? 1.15 : 1.0);
-                        if (distSq > 1e-8 && distSq < interactR * interactR) {
+                        if (distSq < interactR * interactR) {
                             float dist = sqrt(distSq);
-                            vec3 nDir = r / dist;
+                            vec3 nDir;
+                            if (dist > 1e-4) nDir=r/dist;
+                            else {
+                                uint lo=min(id,uint(n)),hi=max(id,uint(n));
+                                uint axis=(lo*73856093u ^ hi*19349663u)%3u;
+                                float sign=id<uint(n)?1.0:-1.0;
+                                nDir=vec3(axis==0u?sign:0.0,axis==1u?sign:0.0,axis==2u?sign:0.0);
+                            }
                             float overlap = sumR - dist;
                             if (overlap > 0.0) {
                                 contacts++;
@@ -590,7 +639,9 @@ void main() {
                             }
                         }
                     }
-                    n = next[n];
+                    int following=next[n];
+                    if (following==n) break;
+                    n=following;
                 }
             }
         }
@@ -615,5 +666,8 @@ void main() {
     }
 
     g.meta_ao.z = clamp(float(totalContacts) / 7.0, 0.0, 1.0);
+    if (!grainFinite(g.position_radius.xyz) || !grainFinite(g.velocity_life.xyz)) {
+        g.position_radius=vec4(0.0);g.velocity_life=vec4(0.0);
+    }
     dest[id] = g;
 }

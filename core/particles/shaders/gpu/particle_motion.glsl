@@ -11,7 +11,7 @@ vec3 fieldCurlNoise(vec3 p) {
 
 void motionIntegrate(uint idx, inout GpuParticleData particle) {
     float dt = min(u_dt, 1.0 / 30.0);
-    if (dt <= 0.0) return;
+    if (!(dt > 0.0) || isnan(dt) || isinf(dt) || idx >= uint(motionBodies.length())) return;
 
     MotionGpuBody body = motionBodies[idx];
     vec3 pos = particle.pos_radius.xyz;
@@ -19,7 +19,7 @@ void motionIntegrate(uint idx, inout GpuParticleData particle) {
     float viscosity = 0.0;
     vec3 externalAcceleration = vec3(0.0);
 
-    int ffIdx = int(particle.ff_data.x);
+    int ffIdx = particleSlot(particle.ff_data.x, uFields.length());
     if (ffIdx >= 0 && ffIdx < int(uFields.length())) {
         externalAcceleration = evalForceField(ffIdx, pos, vel, u_time, viscosity);
     }

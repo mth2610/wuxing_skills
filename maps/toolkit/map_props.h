@@ -3,6 +3,7 @@
 
 #include "raylib.h"
 #include "map_ecology.h"
+#include "core/motion/motion_obstacles.h"
 #include <stdbool.h>
 #include <math.h>
 
@@ -29,7 +30,8 @@ static inline Vector3 MapProp_SnapShadowFocus(Vector3 target, float gridSize)
     const float inv = 1.0f / step;
     const float sx = isfinite(target.x) ? (floorf(target.x * inv + 0.5f) * step) : 0.0f;
     const float sz = isfinite(target.z) ? (floorf(target.z * inv + 0.5f) * step) : 0.0f;
-    return (Vector3){sx, 0.0f, sz};
+    return (Vector3){isfinite(sx)?sx:(isfinite(target.x)?target.x:0.0f), 0.0f,
+                     isfinite(sz)?sz:(isfinite(target.z)?target.z:0.0f)};
 }
 
 // Subtractive GPU profiling skip mask (WUXING_MAP_SKIP or WUXING_SONGQUAO_SKIP)
@@ -291,6 +293,11 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                                         float agentRadius, float stepHeight,
                                         float *inOutGroundY);
 void MapProp_UnloadRockSystem(MapRockSystem *sys);
+/* Approximate ellipsoids from runtime placements and model extents, nearest
+ * overlapping candidates first. Skips scree and unloaded/invalid models.
+ * Include skin/corridor padding in radiusM when collecting. No allocations. */
+int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys, Vector3 center,
+                                      float radiusM, MotionObstacle *out, int capacity);
 void MapProp_PopulateRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
                                Vector3 groundCenter, const MapRockItem *items, int itemCount);
 void MapProp_AddCragPlacements(MapRockSystem *sys, const MapGroundSurface *ground,
@@ -338,6 +345,8 @@ void MapProp_SetCloudSeaIslandBoundary(MapCloudSea *cloud, const MapIslandBounda
 void MapProp_DrawCloudSea(const MapCloudSea *cloud, Vector3 worldCenter, float yOffset);
 void MapProp_DrawIslandMist(const MapCloudSea *cloud, Vector3 worldCenter);
 void MapProp_UnloadCloudSea(MapCloudSea *cloud);
+// Call after hot reload or backend uniform-state reset.
+void MapProp_InvalidateCloudSeaShaderCache(void);
 
 #define MAX_CLIFF_CHUNKS 48
 

@@ -4,6 +4,7 @@
 #include "raylib.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <math.h>
 
 #define GRANULAR_GPU_MAX_GRAINS 4096
 #define GRANULAR_CPU_MAX_GRAINS 768
@@ -105,6 +106,33 @@ typedef struct {
     uint32_t flags;             // 0=free, 1=resting, 2=saltating
 } GranularGrainState;
 
+/* Shared CPU/GPU input validation. No change to the packed layouts. */
+static inline bool Granular_IsFiniteVec(Vector3 v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+static inline bool Granular_IsValidGrain(const GranularGrainState *g) {
+    return g && Granular_IsFiniteVec(g->position) && Granular_IsFiniteVec(g->velocity) &&
+        isfinite(g->radius) && g->radius > 0.0f && g->radius <= 1e15f &&
+        isfinite(g->lifetime) && g->lifetime > 0.0f && isfinite(g->seed) &&
+        isfinite(g->contactAO);
+}
+static inline bool Granular_IsValidWave(const GranularWaveDesc *w) {
+    return w && w->kind >= GRANULAR_WAVE_RADIAL_IMPULSE &&
+        w->kind <= GRANULAR_WAVE_TRAVELLING_JET &&
+        Granular_IsFiniteVec(w->origin) && Granular_IsFiniteVec(w->direction) &&
+        Granular_IsFiniteVec(w->stormVelocity) && isfinite(w->radius) &&
+        isfinite(w->topRadius) && isfinite(w->length) && isfinite(w->axialSpeed) &&
+        isfinite(w->waveSpeed) && isfinite(w->swirlSpeed) && isfinite(w->inwardPull) &&
+        isfinite(w->liftAccel) && isfinite(w->analyticLock) &&
+        isfinite(w->duration) && w->duration > 0.0f && isfinite(w->attackTime) &&
+        isfinite(w->fadeTime) && isfinite(w->elapsed) && isfinite(w->spinDown) &&
+        isfinite(w->implosionPull) && isfinite(w->swayAmp);
+}
+/* Simulation advances at most 1/30 s per update, including source lifetimes. */
+static inline float Granular_StepTime(float dt) {
+    return isfinite(dt) && dt > 0.0f ? fminf(dt, 1.0f/30.0f) : 0.0f;
+}
+
 typedef struct {
     bool    active;
     int     activeCount;
@@ -115,6 +143,7 @@ typedef struct {
 const GranularMaterialProfile *GranularSim_GetMaterialProfile(GranularMaterialId id);
 bool GranularSim_Init(void);
 void GranularSim_Unload(void);
+/* Reset dynamic grains/waves/funnel; preserves the map bed and its wake flags. */
 void GranularSim_Reset(void);
 int  GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
                               Vector3 receiverPoint, Vector3 receiverNormal);

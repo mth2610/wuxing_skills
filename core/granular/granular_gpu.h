@@ -8,6 +8,7 @@
 bool GranularGpu_Init(void);
 void GranularGpu_Unload(void);
 bool GranularGpu_IsAvailable(void);
+/* Requires valid prefix of grains; invalid input leaves the current pool unchanged. */
 void GranularGpu_UploadGrains(const GranularGrainState *grains, int count,
                               Vector3 receiverPoint, Vector3 receiverNormal,
                               float cellSize, const GranularMaterialProfile *mat);

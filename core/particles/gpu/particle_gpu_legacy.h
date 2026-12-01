@@ -42,7 +42,7 @@ typedef struct {
     Color   colorEnd;
     float   radius;
     float   lifetime;  // giây
-    float   drag;      // 0.0 = không cản, 0.98 = cản nhẹ, 1.0 = dừng ngay
+    float   drag;      // Linear damping rate (s^-1), exp(-drag * dt)
 
     // Optional force field. NULL = zero acceleration. Compute and CPU/VBO
     // fallback paths evaluate the same field contract.
@@ -53,10 +53,10 @@ typedef struct {
 
     // Trục động cho layer FORCE_RADIAL_AXIS/FORCE_VORTEX_AXIS bên trong
     // forceField (giống tham số axisOrigin/axisDir của ForceField_Evaluate).
-    // Bỏ qua nếu forceField không chứa layer axis-type nào. Registry lưu trục
-    // theo slot (keyed theo con trỏ forceField) và cập nhật lại mỗi lần một
-    // particle mới đăng ký cùng con trỏ đó — tất cả particle spawn cùng
-    // frame với cùng forceField sẽ dùng chung trục mới nhất.
+    // Zero cả hai nếu forceField không dùng dynamic axis. Registry lưu snapshot trục theo slot (field pointer + axisOrigin + axisDir).
+    // Các trục khác nhau không ghi đè nhau; mỗi tổ hợp chiếm một slot, kể cả
+    // field hiện chưa có axis-type (field có thể được chỉnh sửa khi đang sống).
+    // Trục được giữ nguyên suốt lease, không tự cập nhật khi spawn hạt khác.
     Vector3 axisOrigin;
     Vector3 axisDir;
 

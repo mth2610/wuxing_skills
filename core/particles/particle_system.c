@@ -24,6 +24,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include <float.h>
 
 #define MAX_PARTICLES 2000
 typedef char ParticleEmissionCapacity[(MAX_PARTICLES == EMISSION_PARTICLE_PARENT_CAPACITY) ? 1 : -1];
@@ -224,9 +225,10 @@ typedef struct
 static ParticleInternal g_Particles[MAX_PARTICLES];
 static float s_particleTime = 0.0f;
 
-static int s_freeHead = 0;
+static int s_freeHead = MAX_PARTICLES; /* Init builds the free list. */
 static int s_nextFree[MAX_PARTICLES];
 static int s_activeIds[MAX_PARTICLES];
+static int s_drawIds[MAX_PARTICLES]; /* Rendering must not reorder simulation. */
 static int s_activeCount = 0;
 static int s_slotListIndex[MAX_PARTICLES];
 
@@ -234,6 +236,9 @@ static int s_slotListIndex[MAX_PARTICLES];
 static bool s_depthSortDirty = true;
 static Vector3 s_lastSortCamPos = {0};
 static Vector3 s_lastSortCamTarget = {0};
+static Vector3 s_lastSortCamUp = {0};
+static float s_lastSortFovy;
+static int s_lastSortProjection, s_lastSortWidth, s_lastSortHeight;
 
 static Texture2D s_defaultParticleSprite = {0};
 static Texture2D s_elementSparkSprite = {0};
@@ -268,7 +273,7 @@ static inline void Particle_Deactivate(int idx)
 
 static inline int Particle_AllocSlot(void)
 {
-  if (s_freeHead >= MAX_PARTICLES)
+  if (s_freeHead < 0 || s_freeHead >= MAX_PARTICLES || s_activeCount >= MAX_PARTICLES)
     return -1;
   int idx = s_freeHead;
   s_freeHead = s_nextFree[idx];
@@ -351,9 +356,25 @@ void ParticleSystem_SpawnLegacy(ParticleConfig config)
   ParticleSystem_SpawnFromEmitter(config, -1, 0);
 }
 
+static inline bool PS_FiniteVector(Vector3 v)
+{
+  return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
+static inline unsigned char PS_Byte(float value)
+{
+  if (!(value > 0.0f)) return 0;
+  if (value >= 255.0f) return 255;
+  return (unsigned char)value;
+}
+
 void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode)
 {
   ParticleConfig_Unify(&config);
+  if (s_freeHead >= MAX_PARTICLES || !PS_FiniteVector(config.position) ||
+      !PS_FiniteVector(config.velocity) || !isfinite(config.lifetime) || config.lifetime <= 0.0f ||
+      !isfinite(config.radius) || config.radius <= 0.0f)
+    return;
   if (!ParticleField_CpuSupported(config.forceField) ||
       (config.travelPath && !ParticleField_CpuSupported(config.travelPath->arrivalForceField)))
   {
@@ -420,17 +441,20 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   p->dynamicsInitialImpulseNs = config.physics.initialImpulseNs;
   p->dynamicsInitialAccelerationMps2 = config.physics.initialAccelerationMps2;
   p->dynamicsConstantForceNewtons = config.physics.constantForceNewtons;
-  p->dynamicsImpulsePending = p->dynamics != NULL;
+  p->dynamicsImpulsePending = p->dynamics != NULL || p->receiveMotionFields || p->spatialMotionOnly;
   p->gradient = config.gradient;
   p->spriteAnim = config.spriteAnim;
-  p->spriteAnimPhase = config.spriteAnimPhase;
-  p->spriteAnimRate = config.spriteAnimRate > 0.0f ? config.spriteAnimRate : 1.0f;
+  p->spriteAnimPhase = isfinite(config.spriteAnimPhase) ? config.spriteAnimPhase : 0.0f;
+  p->spriteAnimRate = isfinite(config.spriteAnimRate) && config.spriteAnimRate > 0.0f ? config.spriteAnimRate : 1.0f;
   p->spriteFlipX = config.spriteFlipX;
   p->spriteFlipY = config.spriteFlipY;
   p->followTarget = config.followTarget;
   p->followTargetGeneration = config.followTargetGeneration;
   p->followGeneration = config.followGeneration;
-  p->followTargetLast = config.followTarget ? *config.followTarget : (Vector3){0};
+  if (p->followTargetGeneration && *p->followTargetGeneration != p->followGeneration)
+    p->followTarget = NULL;
+  p->followTargetLast = p->followTarget ? *p->followTarget : (Vector3){0};
+  if (!PS_FiniteVector(p->followTargetLast)) p->followTarget = NULL;
   p->followStrength = config.followStrength;
   p->followCurve = config.followCurve;
   p->texId = config.render.texture.id;
@@ -484,8 +508,8 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   p->speedCurve = config.speedCurve;
   p->alphaCurve = config.alphaCurve;
   p->emissiveCurve = config.emissiveCurve;
-  p->rotation = config.rotation;
-  p->angularVelocity = config.angularVelocity;
+  p->rotation = isfinite(config.rotation) ? config.rotation : 0.0f;
+  p->angularVelocity = isfinite(config.angularVelocity) ? config.angularVelocity : 0.0f;
   p->active = true;
 
   p->children = EmissionChildren_Bind(targetIdx, &config);
@@ -494,7 +518,7 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   p->stretchStrength = config.render.stretchStrength;
   p->stretchMinSpeed = config.render.stretchMinSpeed;
   float initSpeedSq = p->vx * p->vx + p->vy * p->vy + p->vz * p->vz;
-  if (initSpeedSq > 1e-6f)
+  if (isfinite(initSpeedSq) && initSpeedSq > 1e-6f)
   {
     float invSpd = 1.0f / sqrtf(initSpeedSq);
     p->lastStretchDir = (Vector3){p->vx * invSpd, p->vy * invSpd, p->vz * invSpd};
@@ -505,15 +529,16 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   }
 
   p->collisionEnabled = config.physics.collisionEnabled;
-  p->collisionElasticity = config.physics.collisionElasticity;
-  p->collisionFloorY = config.physics.collisionFloorY;
+  p->collisionElasticity = isfinite(config.physics.collisionElasticity) ? Clamp(config.physics.collisionElasticity, 0.0f, 1.0f) : 0.0f;
+  p->collisionFloorY = isfinite(config.physics.collisionFloorY) ? config.physics.collisionFloorY : 0.0f;
   p->trailLength = config.render.trailLength;
+  if (p->trailLength < 0) p->trailLength = 0;
   if (p->trailLength > 8)
     p->trailLength = 8; // clamp to static buffer size
   p->trailWidthRatio = config.render.trailWidthRatio;
   p->trailColorStart = config.render.trailColorStart;
   p->trailColorEnd = config.render.trailColorEnd;
-  p->trailStepTime = (config.render.trailStepTime > 0.0f) ? config.render.trailStepTime : 0.015f;
+  p->trailStepTime = (isfinite(config.render.trailStepTime) && config.render.trailStepTime > 0.0f) ? config.render.trailStepTime : 0.015f;
   p->trailOnly = (p->trailLength > 0) ? config.render.trailOnly : 0;
   p->trailSmooth = config.render.trailSmooth;
   p->trailHistoryTimer = 0.0f;
@@ -534,7 +559,7 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   p->facingAspect = config.render.facingAspect > 0.0f ? config.render.facingAspect : 1.0f;
   p->meshModel = config.render.meshModel;
   p->meshRotation = (Vector3){0.0f, 0.0f, 0.0f};
-  p->meshRotationRate = config.render.meshRotationRate;
+  p->meshRotationRate = PS_FiniteVector(config.render.meshRotationRate) ? config.render.meshRotationRate : (Vector3){0};
 }
 
 static inline bool PS_PointInAABB(Vector3 p, Vector3 lo, Vector3 hi, float pad)
@@ -544,10 +569,58 @@ static inline bool PS_PointInAABB(Vector3 p, Vector3 lo, Vector3 hi, float pad)
          p.z >= lo.z - pad && p.z <= hi.z + pad;
 }
 
+/* History[0] is always the live head. Insert every crossed sample time,
+ * keeping only the newest maxLen-1 anchors. Work is bounded even after a hitch. */
+static void PS_UpdateTrail(ParticleInternal *p, float dt)
+{
+  const int maxLen = p->trailLength < 8 ? p->trailLength : 8;
+  if (maxLen <= 0) return;
+  const Vector3 head = {p->x,p->y,p->z};
+  if (maxLen == 1 || p->trailHistoryCount == 0) {
+    p->trailHistory[0] = head;
+    p->trailHistoryCount = 1;
+    p->trailHistoryTimer = 0;
+    return;
+  }
+  const Vector3 old = p->trailHistory[0];
+  const double step = p->trailStepTime;
+  if (!(step > 0.0) || !isfinite(step)) {
+    p->trailHistory[0]=head; p->trailHistoryCount=1; p->trailHistoryTimer=0;
+    return;
+  }
+  const double total = (double)p->trailHistoryTimer + dt;
+  const double crossed = total < step ? 0.0 : floor(total / step);
+  const double rem = total < step ? total : fmod(total, step);
+  const int samples = crossed >= maxLen-1 ? maxLen-1 : (int)crossed;
+  int count = p->trailHistoryCount;
+  if (count > maxLen) count = maxLen;
+  if (count == 1) { p->trailHistory[1] = old; count=2; }
+  int keep = count-1;
+  if (keep > maxLen-1-samples) keep = maxLen-1-samples;
+  if (samples > 0) {
+    memmove(&p->trailHistory[1+samples], &p->trailHistory[1], (size_t)keep*sizeof(Vector3));
+    for (int k=0;k<samples;k++) {
+      float u=(float)fmin(1.0,fmax(0.0,1.0-(rem+k*step)/(double)dt));
+      p->trailHistory[1+k]=Vector3Lerp(old,head,u);
+    }
+  }
+  p->trailHistory[0]=head;
+  p->trailHistoryCount=(unsigned char)(1+samples+keep);
+  p->trailHistoryTimer=(float)rem;
+}
+
+static inline bool PS_FiniteParticle(const ParticleInternal *p)
+{
+  return PS_FiniteVector((Vector3){p->x,p->y,p->z}) &&
+         PS_FiniteVector((Vector3){p->vx,p->vy,p->vz}) &&
+         isfinite(p->rotation) && PS_FiniteVector(p->meshRotation);
+}
+
 void UpdateParticles(float dt)
 {
   if (dt <= 0.0f || !isfinite(dt))
     return;
+  if ((double)s_particleTime + dt > FLT_MAX) return;
   s_particleTime += dt;
   if (s_activeCount == 0)
     return;
@@ -555,6 +628,11 @@ void UpdateParticles(float dt)
   s_depthSortDirty = true;
   const bool windActive = WindZone_IsActive();
   const int activeWindVorticles = Wind_GetActiveCount();
+  const WindMacroConfig macro = Wind_GetMacro();
+  const WindGuidingGust guiding = Wind_GetGuidingWindState();
+  const bool spatialWind = activeWindVorticles > 0 ||
+      macro.gustAmplitude > 1e-4f || macro.terrainLiftK > 0.0f ||
+      macro.heightGradientK > 0.0f || guiding.active;
 
   // Tiền tính toán Broadphase AABB cho toàn bộ Motion Fields có tác động lên Particle
   Vector3 motionLo = {0}, motionHi = {0};
@@ -562,9 +640,9 @@ void UpdateParticles(float dt)
       (MotionFields_GetGuideCount() + MotionFields_GetTargetCount()) > 0 &&
       MotionFields_GetAnchoredBounds(MOTION_RECEIVER_PARTICLE, &motionLo, &motionHi);
 
-  // Nếu không có vorticle cục bộ, gió nền là đồng nhất trong không gian -> lấy mẫu 1 lần cho cả frame
+  // Cache only truly position-independent wind. Macro gusts and terrain also vary spatially.
   const MediumProperties uniformBaseMedium =
-      (activeWindVorticles == 0)
+      (!spatialWind)
           ? Wind_EvaluateBackgroundMedium((Vector3){0, 0, 0}, s_particleTime, (Vector3){0, 0, 0})
           : (MediumProperties){0};
 
@@ -580,6 +658,7 @@ void UpdateParticles(float dt)
     p->meshRotation.y += p->meshRotationRate.y * dt;
     p->meshRotation.z += p->meshRotationRate.z * dt;
 
+    if (!PS_FiniteParticle(p) || !isfinite(p->lifetime)) { Particle_Deactivate(i); continue; }
     if (p->lifetime <= 0.0f)
     {
       EmissionChildrenHandle deadChildren = p->children;
@@ -596,6 +675,8 @@ void UpdateParticles(float dt)
 
     float invMaxLife = 1.0f / p->maxLifetime;
     float ageT = 1.0f - Clamp(p->lifetime * invMaxLife, 0.0f, 1.0f);
+    float speedMul = p->speedCurve ? SkillCurve_Eval(p->speedCurve, ageT) : 1.0f;
+    if (!isfinite(speedMul)) speedMul = 1.0f;
 
     if (p->followTarget != NULL &&
         (p->followTargetGeneration == NULL ||
@@ -604,6 +685,11 @@ void UpdateParticles(float dt)
       Vector3 now = *p->followTarget;
       float strength = p->followStrength *
                        (p->followCurve ? SkillCurve_Eval(p->followCurve, ageT) : (1.0f - ageT));
+      if (!PS_FiniteVector(now) || !isfinite(strength)) {
+        p->followTarget = NULL;
+        strength = 0.0f;
+        now = p->followTargetLast;
+      }
       p->x += (now.x - p->followTargetLast.x) * strength;
       p->y += (now.y - p->followTargetLast.y) * strength;
       p->z += (now.z - p->followTargetLast.z) * strength;
@@ -614,9 +700,9 @@ void UpdateParticles(float dt)
       p->followTarget = NULL;
     }
 
+    if (!PS_FiniteParticle(p)) { Particle_Deactivate(i); continue; }
     if (p->children != 0)
     {
-      float speedMul = p->speedCurve ? SkillCurve_Eval(p->speedCurve, ageT) : 1.0f;
       EmissionChildren_Publish(p->children, &(EmissionEvent){.kind = EMISSION_EVENT_LIVE,
                                                              .position = {p->x, p->y, p->z},
                                                              .velocity = {p->vx, p->vy, p->vz},
@@ -634,6 +720,8 @@ void UpdateParticles(float dt)
                         : NULL;
     }
 
+    Vector3 axisOrigin = p->travelImpactActive ? (Vector3){0} : p->forceAxisOrigin;
+    Vector3 axisDir = p->travelImpactActive ? (Vector3){0} : p->forceAxisDir;
     if (p->receiveMotionFields || p->spatialMotionOnly)
     {
       ParticleDynamicsProfile fallback = {.inverseMassKg = 1.0f, .gravityScale = 0.0f, .windCouplingHz = 3.5f, .windSusceptibility = p->windInfluence};
@@ -651,22 +739,12 @@ void UpdateParticles(float dt)
       BodyPhysicalProperties physicalBody = MotionBody_GetPhysicalProperties(body);
       ReceiverConstraints constraints = {.mode = RECEIVER_FREE, .permittedAxes = {1.0f, 1.0f, 1.0f}};
       Vector3 gravityVec = {0.0f, -9.81f * body->gravityScale, 0.0f};
-      MediumProperties baseMedium;
-      if (activeWindVorticles > 0)
-      {
-        baseMedium = Wind_EvaluateBackgroundMedium(position, s_particleTime, gravityVec);
-      }
-      else
-      {
-        baseMedium = uniformBaseMedium;
-        baseMedium.gravityMps2 = gravityVec;
-      }
-      if (body->airDensityKgM3 > 0.0f)
-        baseMedium.densityKgM3 = body->airDensityKgM3;
+      MediumProperties baseMedium = uniformBaseMedium;
+      baseMedium.gravityMps2 = gravityVec;
 
       // Kiểm tra nhanh xem hạt có nằm gần bất kỳ MotionField nào hoặc đang bị Guide bắt giữ không
       float speedEst = fabsf(velocity.x) + fabsf(velocity.y) + fabsf(velocity.z);
-      float sweepPad = speedEst * remaining + 1.0f;
+      float sweepPad = speedEst * remaining * fabsf(speedMul) + 1.0f;
       bool canHitMotionFields = (p->motionReceiver.guide != 0) ||
                                 (hasAnyMotionFields && PS_PointInAABB(position, motionLo, motionHi, sweepPad));
 
@@ -681,16 +759,12 @@ void UpdateParticles(float dt)
         float sampleTime = s_particleTime + timeOffset;
         remaining -= step;
 
-        MediumProperties medium = baseMedium;
-        if (substepIdx > 0 && activeWindVorticles > 0)
-        {
-          medium = Wind_EvaluateBackgroundMedium(position, sampleTime, gravityVec);
-          if (body->airDensityKgM3 > 0.0f)
-            medium.densityKgM3 = body->airDensityKgM3;
-        }
+        MediumProperties medium = spatialWind ? Wind_EvaluateBackgroundMedium(position, sampleTime, gravityVec) : baseMedium;
+        medium.gravityMps2 = gravityVec;
+        if (body->airDensityKgM3 > 0.0f) medium.densityKgM3 = body->airDensityKgM3;
 
         FieldSample sample = {0};
-        if (canHitMotionFields)
+        if (hasAnyMotionFields || p->motionReceiver.guide != 0)
         {
           if (p->spatialMotionOnly)
             MotionFields_SampleSpatialBodyAtOffset(position, velocity, &physicalBody, &medium, &constraints,
@@ -703,7 +777,7 @@ void UpdateParticles(float dt)
         Vector3 acceleration = p->dynamicsInitialAccelerationMps2;
         if (activeField)
           acceleration = MotionVec_Add(acceleration, ForceField_Evaluate(
-                                                         activeField, position, velocity, sampleTime, p->forceAxisOrigin, p->forceAxisDir));
+                                                         activeField, position, velocity, sampleTime, axisOrigin, axisDir));
         if (windActive)
           acceleration = MotionVec_Add(acceleration, MotionVec_Scale(
                                                          WindZone_Evaluate(position, velocity, sampleTime), body->windAccelerationScale * body->windSusceptibility));
@@ -714,8 +788,9 @@ void UpdateParticles(float dt)
           velocity = MotionVec_Scale(velocity, ForceField_GetViscosityDamping(activeField, step));
 
         Vector3 previous = position;
-        position = MotionVec_Add(position, MotionVec_Scale(velocity, step));
+        position = MotionVec_Add(position, MotionVec_Scale(velocity, step * speedMul));
 
+        if (!PS_FiniteVector(position) || !PS_FiniteVector(velocity)) { destroyed=true; break; }
         if (p->motionReceiver.guide != 0)
         {
           bool wasArrived = p->motionReceiver.arrived;
@@ -732,6 +807,7 @@ void UpdateParticles(float dt)
                 p->dynamics = &p->dynamicsStorage;
                 body = p->dynamics;
                 physicalBody = MotionBody_GetPhysicalProperties(body);
+                gravityVec = (Vector3){0.0f, -9.81f * body->gravityScale, 0.0f};
               }
             }
             EmissionChildren_Publish(p->children, &(EmissionEvent){.kind = EMISSION_EVENT_ARRIVAL,
@@ -767,7 +843,7 @@ void UpdateParticles(float dt)
       BodyPhysicalProperties physicalBody = MotionBody_GetPhysicalProperties(d);
       Vector3 gravityVec = {0.0f, -9.81f * d->gravityScale, 0.0f};
       MediumProperties medium;
-      if (activeWindVorticles > 0)
+      if (spatialWind)
       {
         medium = Wind_EvaluateBackgroundMedium(position, s_particleTime, gravityVec);
       }
@@ -809,8 +885,8 @@ void UpdateParticles(float dt)
       if (activeField)
       {
         Vector3 fieldAcceleration = ForceField_Evaluate(
-            activeField, position, velocity, p->lifetime,
-            p->forceAxisOrigin, p->forceAxisDir);
+            activeField, position, velocity, s_particleTime,
+            axisOrigin, axisDir);
         acceleration.x += fieldAcceleration.x;
         acceleration.y += fieldAcceleration.y;
         acceleration.z += fieldAcceleration.z;
@@ -874,9 +950,10 @@ void UpdateParticles(float dt)
       p->vx = velocity.x;
       p->vy = velocity.y;
       p->vz = velocity.z;
-      p->x += velocity.x * dt;
-      p->y += velocity.y * dt;
-      p->z += velocity.z * dt;
+      p->x += velocity.x * dt * speedMul;
+      p->y += velocity.y * dt * speedMul;
+      p->z += velocity.z * dt * speedMul;
+      if (!PS_FiniteParticle(p)) { Particle_Deactivate(i); continue; }
       if (p->travelPath && !p->travelImpactActive &&
           ParticleTravel_AdvancePhysical(p->travelPath, position,
                                          (Vector3){p->x, p->y, p->z}, &p->travelWaypoint,
@@ -900,7 +977,7 @@ void UpdateParticles(float dt)
         p->vz = enteredVelocity.z;
         p->travelImpactActive = true;
         p->travelImpactAge = 0.0f;
-        continue;
+        goto particle_trail;
       }
       goto particle_contacts;
     }
@@ -910,8 +987,8 @@ void UpdateParticles(float dt)
     {
       Vector3 pos = {p->x, p->y, p->z};
       Vector3 vel = {p->vx, p->vy, p->vz};
-      Vector3 force = ForceField_Evaluate(activeField, pos, vel, p->lifetime,
-                                          p->forceAxisOrigin, p->forceAxisDir);
+      Vector3 force = ForceField_Evaluate(activeField, pos, vel, s_particleTime,
+                                          axisOrigin, axisDir);
       p->vx += force.x * dt;
       p->vy += force.y * dt;
       p->vz += force.z * dt;
@@ -938,7 +1015,6 @@ void UpdateParticles(float dt)
       p->vz *= dragFactor;
     }
 
-    float speedMul = p->speedCurve ? SkillCurve_Eval(p->speedCurve, ageT) : 1.0f;
     float step = dt * speedMul;
     bool reachedTarget = false;
     if (p->travelPath && !p->travelImpactActive)
@@ -962,7 +1038,7 @@ void UpdateParticles(float dt)
       p->z += p->vz * step;
       if (p->windInfluence > 0.0f)
       {
-        Vector3 windVel = (activeWindVorticles > 0)
+        Vector3 windVel = (spatialWind)
                               ? Wind_EvaluateVelocity((Vector3){p->x, p->y, p->z}, s_particleTime)
                               : uniformBaseMedium.velocityMps;
         Vector3 vel = (Vector3){p->vx, p->vy, p->vz};
@@ -973,10 +1049,13 @@ void UpdateParticles(float dt)
       }
     }
 
+    if (!PS_FiniteParticle(p)) { Particle_Deactivate(i); continue; }
     if (reachedTarget)
     {
       if (p->travelPath->arrivalForceField)
       {
+        EmissionChildren_Publish(p->children, &(EmissionEvent){.kind = EMISSION_EVENT_ARRIVAL,
+            .position = {p->x,p->y,p->z}, .velocity = {p->vx,p->vy,p->vz}});
         Vector3 position = {p->x, p->y, p->z};
         Vector3 velocity = {p->vx, p->vy, p->vz};
         ParticleTravel_ApplyImpactEntry(p->travelPath, &position, &velocity);
@@ -988,7 +1067,7 @@ void UpdateParticles(float dt)
         p->vz = velocity.z;
         p->travelImpactActive = true;
         p->travelImpactAge = 0.0f;
-        continue;
+        goto particle_trail;
       }
       EmissionChildrenHandle arrChildren = p->children;
       p->children = (EmissionChildrenHandle){0};
@@ -1003,6 +1082,7 @@ void UpdateParticles(float dt)
     }
 
   particle_contacts:
+    if (!PS_FiniteParticle(p)) { Particle_Deactivate(i); continue; }
     if (activeField)
     {
       Vector3 position = {p->x, p->y, p->z};
@@ -1047,57 +1127,15 @@ void UpdateParticles(float dt)
       }
     }
 
-    // Particle Trail History Update
-    if (p->trailLength > 0)
-    {
-      int maxLen = p->trailLength;
-      if (maxLen > 8)
-        maxLen = 8;
-
-      p->trailHistoryTimer += dt;
-      if (p->trailHistoryCount == 1)
-      {
-        // Đẩy vị trí spawn xuống slot [1] và dùng slot [0] làm đầu đọc trực tiếp (live head)
-        if (maxLen >= 2)
-        {
-          p->trailHistory[1] = p->trailHistory[0];
-          p->trailHistory[0] = (Vector3){p->x, p->y, p->z};
-          p->trailHistoryCount = 2;
-        }
-        else
-        {
-          p->trailHistory[0] = (Vector3){p->x, p->y, p->z};
-        }
-      }
-      else if (p->trailHistoryTimer >= p->trailStepTime || p->trailHistoryCount == 0)
-      {
-        p->trailHistoryTimer -= p->trailStepTime;
-        if (p->trailHistoryTimer >= p->trailStepTime)
-          p->trailHistoryTimer = 0.0f;
-
-        int limit = (p->trailHistoryCount < maxLen) ? p->trailHistoryCount : maxLen - 1;
-        for (int h = limit; h > 0; h--)
-        {
-          p->trailHistory[h] = p->trailHistory[h - 1];
-        }
-        p->trailHistory[0] = (Vector3){p->x, p->y, p->z};
-        if (p->trailHistoryCount < maxLen)
-        {
-          p->trailHistoryCount++;
-        }
-      }
-      else
-      {
-        // Giữ điểm đầu tiên của trail luôn bám sát vị trí hạt hiện tại mỗi frame
-        p->trailHistory[0] = (Vector3){p->x, p->y, p->z};
-      }
-    }
+  particle_trail:
+    if (!PS_FiniteParticle(p)) { Particle_Deactivate(i); continue; }
+    PS_UpdateTrail(p, dt);
   }
 }
 
 static float s_particleDepths[MAX_PARTICLES];
 
-// Chuỗi gap Ciura tối ưu cho Shell Sort, kết hợp khóa phụ (texId, blendMode) khi cùng độ sâu
+// Chuỗi gap Ciura tối ưu cho Shell Sort, khóa phụ (texId, blendMode) chỉ khi độ sâu bằng nhau
 // để gom batch trên Vulkan mà vẫn bảo toàn thứ tự Back-to-Front.
 static void SortParticlesByDepth(int *ids, int count, const float *depths)
 {
@@ -1120,11 +1158,11 @@ static void SortParticlesByDepth(int *ids, int count, const float *depths)
         float prevDepth = depths[prev];
         float diff = prevDepth - tempDepth;
         bool swap = false;
-        if (diff > 1e-4f)
+        if (diff > 0.0f)
         {
           swap = true;
         }
-        else if (diff >= -1e-4f)
+        else if (diff == 0.0f)
         {
           // Khi 2 hạt có cùng độ sâu (ví dụ cùng nổ ra từ 1 vị trí), gom nhóm theo blendMode & texId
           if (g_Particles[prev].blendMode > tempBlend ||
@@ -1473,38 +1511,26 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
   if (s_activeCount == 0)
     return;
 
-  Vector3 viewDir = {camera.position.x - camera.target.x,
-                     camera.position.y - camera.target.y,
-                     camera.position.z - camera.target.z};
-  float viewLen = sqrtf(viewDir.x * viewDir.x + viewDir.y * viewDir.y + viewDir.z * viewDir.z);
-  if (viewLen > 0.0f)
-  {
-    float invViewLen = 1.0f / viewLen;
-    viewDir.x *= invViewLen;
-    viewDir.y *= invViewLen;
-    viewDir.z *= invViewLen;
+  if (!PS_FiniteVector(camera.position) || !PS_FiniteVector(camera.target) || !PS_FiniteVector(camera.up) || !isfinite(camera.fovy)) return;
+  Vector3 viewDir = Vector3Subtract(camera.position,camera.target);
+  float viewSq=Vector3LengthSqr(viewDir);
+  viewDir = isfinite(viewSq) && viewSq > 1e-12f ? Vector3Scale(viewDir,1.0f/sqrtf(viewSq)) : (Vector3){0,0,1};
+  Vector3 right=Vector3CrossProduct(camera.up,viewDir);
+  float rightSq=Vector3LengthSqr(right);
+  if (!isfinite(rightSq) || rightSq < 1e-12f) {
+    right=Vector3CrossProduct(fabsf(viewDir.y)<0.9f?(Vector3){0,1,0}:(Vector3){1,0,0},viewDir);
+    rightSq=Vector3LengthSqr(right);
   }
-
-  Vector3 right = {camera.up.y * viewDir.z - camera.up.z * viewDir.y,
-                   camera.up.z * viewDir.x - camera.up.x * viewDir.z,
-                   camera.up.x * viewDir.y - camera.up.y * viewDir.x};
-
-  float rightLen = sqrtf(right.x * right.x + right.y * right.y + right.z * right.z);
-  if (rightLen > 0.0f)
-  {
-    float invRightLen = 1.0f / rightLen;
-    right.x *= invRightLen;
-    right.y *= invRightLen;
-    right.z *= invRightLen;
-  }
-
-  Vector3 up = {viewDir.y * right.z - viewDir.z * right.y,
-                viewDir.z * right.x - viewDir.x * right.z,
-                viewDir.x * right.y - viewDir.y * right.x};
+  right=Vector3Scale(right,1.0f/sqrtf(rightSq));
+  Vector3 up=Vector3CrossProduct(viewDir,right);
 
   // Kiểm tra xem Camera hoặc danh sách Particle có thay đổi kể từ pass trước không.
+  int screenWidth=GetScreenWidth(), screenHeight=GetScreenHeight();
   bool camChanged = (Vector3DistanceSqr(camera.position, s_lastSortCamPos) > 1e-6f) ||
-                    (Vector3DistanceSqr(camera.target, s_lastSortCamTarget) > 1e-6f);
+                    (Vector3DistanceSqr(camera.target, s_lastSortCamTarget) > 1e-6f) ||
+                    (Vector3DistanceSqr(camera.up,s_lastSortCamUp)>1e-6f) ||
+                    camera.fovy!=s_lastSortFovy || camera.projection!=s_lastSortProjection ||
+                    screenWidth!=s_lastSortWidth || screenHeight!=s_lastSortHeight;
   bool needSortAndBounds = s_depthSortDirty || camChanged;
 
   if (needSortAndBounds)
@@ -1513,10 +1539,11 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
     {
       Rectangle bounds = {0};
       bool hasBounds = false;
-      float screenW = (float)GetScreenWidth();
-      float screenH = (float)GetScreenHeight();
+      float screenW = (float)screenWidth;
+      float screenH = (float)screenHeight;
+      bool ortho = camera.projection == CAMERA_ORTHOGRAPHIC;
       float halfFovy = camera.fovy * DEG2RAD * 0.5f;
-      float tanHalfFovy = fmaxf(tanf(halfFovy), 1e-5f);
+      float tanHalfFovy = ortho ? fmaxf(camera.fovy * 0.5f,1e-5f) : fmaxf(tanf(halfFovy), 1e-5f);
       float projScale = screenH / (2.0f * tanHalfFovy);
       float invAspect = (screenW > 1.0f) ? (screenH / screenW) : 1.0f;
 
@@ -1536,7 +1563,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
         // Chiếu trực tiếp bằng hệ trục trực chuẩn (right, up, -viewDir) thay vì gọi GetWorldToScreen
         float viewX = dx * right.x + dy * right.y + dz * right.z;
         float viewY = dx * up.x + dy * up.y + dz * up.z;
-        float invZ = 1.0f / (forwardDist * tanHalfFovy);
+        float invZ = 1.0f / ((ortho ? 1.0f : forwardDist) * tanHalfFovy);
         float ndcX = viewX * invZ * invAspect;
         float ndcY = viewY * invZ;
         Vector2 center = {
@@ -1549,9 +1576,11 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
           float lr = Clamp(p->lifetime / p->maxLifetime, 0.0f, 1.0f);
           drawRadius *= SkillCurve_Eval(p->radiusCurve, 1.0f - lr);
         }
+        if (!isfinite(drawRadius) || drawRadius <= 0.0f) continue;
         float stretchMax = (p->stretchStrength > 0.0f || p->facingMode == VFX_FACING_VELOCITY) ? 3.5f : 1.0f;
         float softDepthRadius = drawRadius * fmaxf(p->facingAspect, stretchMax);
-        float radiusPx = softDepthRadius * projScale / forwardDist;
+        float radiusPx = softDepthRadius * projScale / (ortho ? 1.0f : forwardDist);
+        if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(radiusPx)) continue;
         Rectangle r = {center.x - radiusPx, center.y - radiusPx, radiusPx * 2.0f, radiusPx * 2.0f};
         if (!hasBounds)
         {
@@ -1580,15 +1609,15 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       ParticleInternal *p = &g_Particles[idx];
       s_particleDepths[idx] = p->x * viewDir.x + p->y * viewDir.y + p->z * viewDir.z;
     }
-    SortParticlesByDepth(s_activeIds, s_activeCount, s_particleDepths);
-
-    for (int a = 0; a < s_activeCount; a++)
-    {
-      s_slotListIndex[s_activeIds[a]] = a;
-    }
+    memcpy(s_drawIds, s_activeIds, (size_t)s_activeCount * sizeof(s_drawIds[0]));
+    SortParticlesByDepth(s_drawIds, s_activeCount, s_particleDepths);
 
     s_lastSortCamPos = camera.position;
     s_lastSortCamTarget = camera.target;
+    s_lastSortCamUp=camera.up;
+    s_lastSortFovy=camera.fovy;
+    s_lastSortProjection=camera.projection;
+    s_lastSortWidth=screenWidth; s_lastSortHeight=screenHeight;
     s_depthSortDirty = false;
   }
 
@@ -1615,7 +1644,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
 
   for (int a = 0; a < s_activeCount; a++)
   {
-    ParticleInternal *p = &g_Particles[s_activeIds[a]];
+    ParticleInternal *p = &g_Particles[s_drawIds[a]];
     if (layerFilter == 0 && p->blendMode != VFX_BLEND_ALPHA)
       continue;
     if (layerFilter == 1 && p->blendMode == VFX_BLEND_ALPHA)
@@ -1637,7 +1666,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
     {
       drawRadius *= SkillCurve_Eval(p->radiusCurve, invRatio);
     }
-    if (drawRadius <= 1e-5f)
+    if (!isfinite(drawRadius) || drawRadius <= 1e-5f)
       continue;
 
     // Culling nhanh các hạt billboard nằm hoàn toàn phía sau lưng camera
@@ -1668,8 +1697,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
     if (p->alphaCurve)
     {
       float mul = SkillCurve_Eval(p->alphaCurve, invRatio);
-      int a_val = (int)((float)p->colorStart.a * mul);
-      c.a = (unsigned char)(a_val < 0 ? 0 : (a_val > 255 ? 255 : a_val));
+      c.a = PS_Byte((float)p->colorStart.a * mul);
     }
     if (c.a == 0 && p->meshModel.meshCount == 0)
       continue;
@@ -1677,12 +1705,9 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
     if (p->emissiveCurve)
     {
       float mul = SkillCurve_Eval(p->emissiveCurve, invRatio);
-      int r = (int)((float)c.r * mul);
-      c.r = (unsigned char)(r > 255 ? 255 : (r < 0 ? 0 : r));
-      int g = (int)((float)c.g * mul);
-      c.g = (unsigned char)(g > 255 ? 255 : (g < 0 ? 0 : g));
-      int b = (int)((float)c.b * mul);
-      c.b = (unsigned char)(b > 255 ? 255 : (b < 0 ? 0 : b));
+      c.r = PS_Byte((float)c.r * mul);
+      c.g = PS_Byte((float)c.g * mul);
+      c.b = PS_Byte((float)c.b * mul);
     }
 
     c = VFXContrast_ApplyColor(
@@ -1696,7 +1721,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       float heat = 1.0f;
       if (p->emissiveCurve)
         heat = SkillCurve_Eval(p->emissiveCurve, invRatio);
-      if (heat < 0.0f)
+      if (!(heat > 0.0f))
         heat = 0.0f;
       else if (heat > 1.0f)
         heat = 1.0f;
@@ -1723,9 +1748,12 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       Matrix meshTransform = MatrixMultiply(MatrixMultiply(p->meshModel.transform, matScale),
                                             MatrixMultiply(matRot, matTrans));
 
-      for (int m = 0; m < p->meshModel.meshCount; m++)
+      for (int m = 0; p->meshModel.meshes && p->meshModel.materials && p->meshModel.meshMaterial && m < p->meshModel.meshCount; m++)
       {
-        Material mat = p->meshModel.materials[p->meshModel.meshMaterial[m]];
+        int materialIndex=p->meshModel.meshMaterial[m];
+        if (materialIndex<0 || materialIndex>=p->meshModel.materialCount) continue;
+        Material mat = p->meshModel.materials[materialIndex];
+        if (!mat.maps) continue;
         Color origColor = mat.maps[MATERIAL_MAP_DIFFUSE].color;
         mat.maps[MATERIAL_MAP_DIFFUSE].color = c;
         DrawMesh(p->meshModel.meshes[m], mat, meshTransform);
@@ -2214,7 +2242,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
   int trailBlend = -1;
   for (int a = 0; a < s_activeCount; a++)
   {
-    ParticleInternal *p = &g_Particles[s_activeIds[a]];
+    ParticleInternal *p = &g_Particles[s_drawIds[a]];
     if (p->renderMode == 3)
       continue;
     if (p->trailLength > 0 && p->trailHistoryCount >= 2)
@@ -2223,21 +2251,23 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
         continue;
       if (layerFilter == 1 && p->blendMode == VFX_BLEND_ALPHA)
         continue;
-      int want = (layerFilter == 0 || p->blendMode == VFX_BLEND_ALPHA) ? BLEND_ALPHA
-                 : (p->blendMode == VFX_BLEND_PREMULTIPLIED)           ? BLEND_ALPHA_PREMULTIPLY
-                                                                       : BLEND_ADDITIVE;
-      if (want != trailBlend)
-      {
-        if (trailBlend >= 0)
-          EndBlendMode();
-        BeginBlendMode(want);
-        trailBlend = want;
-      }
       RibbonPoint trailPoints[PS_TRAIL_MAX_RIBBON_PTS];
       int count = p->trailHistoryCount;
       if (count > p->trailLength)
         count = p->trailLength;
 
+      /* A sample exactly on the live head is valid history, but don't feed
+       * zero-length consecutive segments into the ribbon frame builder. */
+      Vector3 history[8];
+      int distinct=0;
+      for (int k=0;k<count;k++) {
+        Vector3 point=p->trailHistory[k];
+        if (!PS_FiniteVector(point)) continue;
+        if (distinct && Vector3DistanceSqr(point,history[distinct-1]) <= 1e-10f) continue;
+        history[distinct++]=point;
+      }
+      count=distinct;
+      if (count<2) continue;
       float lifeRatio = Clamp(p->lifetime / p->maxLifetime, 0.0f, 1.0f);
       float invRatio = 1.0f - lifeRatio;
       Color baseColor = p->colorStart;
@@ -2252,8 +2282,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       if (p->alphaCurve)
       {
         float mul = SkillCurve_Eval(p->alphaCurve, invRatio);
-        int a_val = (int)((float)p->colorStart.a * mul);
-        baseColor.a = (unsigned char)(a_val < 0 ? 0 : (a_val > 255 ? 255 : a_val));
+        baseColor.a = PS_Byte((float)p->colorStart.a * mul);
       }
 
       float baseAlpha = (float)baseColor.a * (1.0f / 255.0f);
@@ -2274,7 +2303,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       {
         for (int k = 0; k < count - 1; k++)
         {
-          intervals[k] = PS_KnotInterval(p->trailHistory[k], p->trailHistory[k + 1]);
+          intervals[k] = PS_KnotInterval(history[k], history[k + 1]);
         }
       }
 
@@ -2284,6 +2313,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
       if (p->radiusCurve)
         drawRadius *= SkillCurve_Eval(p->radiusCurve, invRatio);
       float baseWidth = drawRadius * p->trailWidthRatio;
+      if (!isfinite(baseWidth) || baseWidth <= 0.0f) continue;
 
       for (int o = 0; o < outCount; o++)
       {
@@ -2299,7 +2329,7 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
         Vector3 pos;
         if (sub == 1 || ft <= 0.0001f)
         {
-          pos = p->trailHistory[h];
+          pos = history[h];
         }
         else
         {
@@ -2317,8 +2347,8 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
           float t2 = t1 + dt12;
           float t3 = t2 + dt23;
 
-          pos = PS_CatmullRomPrecomputed(p->trailHistory[i0], p->trailHistory[i1],
-                                         p->trailHistory[i2], p->trailHistory[i3],
+          pos = PS_CatmullRomPrecomputed(history[i0], history[i1],
+                                         history[i2], history[i3],
                                          t0, t1, t2, t3, ft);
         }
 
@@ -2347,6 +2377,16 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
         }
       }
 
+      int want = (layerFilter == 0 || p->blendMode == VFX_BLEND_ALPHA) ? BLEND_ALPHA
+                 : (p->blendMode == VFX_BLEND_PREMULTIPLIED)           ? BLEND_ALPHA_PREMULTIPLY
+                                                                       : BLEND_ADDITIVE;
+      if (want != trailBlend)
+      {
+        if (trailBlend >= 0)
+          EndBlendMode();
+        BeginBlendMode(want);
+        trailBlend = want;
+      }
       DrawRibbonStripProfiledEx(
           trailPoints, outCount, trailTex, camera, RIBBON_CAMERA_FACING,
           (Vector3){0.0f, 1.0f, 0.0f}, p->contrastProfile,
@@ -2379,6 +2419,11 @@ void DrawParticlesEmission(Camera3D camera, Texture2D texture)
 void UnloadParticleSystem(void)
 {
   InitParticleSystem();
+  s_freeHead = MAX_PARTICLES;
+  s_particleTime = 0.0f;
+  s_litShader = (Shader){0}; /* ResourceManager owns shader storage. */
+  s_litShaderTried = false;
+  s_litActive = s_softBound = false;
   if (s_defaultParticleSprite.id != 0)
   {
     UnloadTexture(s_defaultParticleSprite);
@@ -2506,15 +2551,23 @@ int ParticleSystem_GetSurfaceSamples(int emitterId, ParticleSurfaceSample *outSa
 
 void ParticleSystem_SpawnRadialBurst(Vector3 origin, float sizeScale, const ParticleRadialBurstConfig *cfg)
 {
-  if (cfg == NULL)
+  if (cfg == NULL || !isfinite(sizeScale) || sizeScale <= 0.0f || !PS_FiniteVector(origin))
     return;
 
   ParticleRadialBurstConfig localCfg = *cfg;
   ParticleRadialBurstConfig_Unify(&localCfg);
   cfg = &localCfg;
 
-  int count = GetRandomValue(cfg->countMin, cfg->countMax);
-  count = (int)((float)count * sizeScale);
+  int minCount=cfg->countMin, maxCount=cfg->countMax;
+  if (minCount<0) minCount=0;
+  if (maxCount<0) maxCount=0;
+  if (minCount>maxCount) { int tmp=minCount; minCount=maxCount; maxCount=tmp; }
+  /* Keep random integer arithmetic and per-call work bounded. */
+  const int burstLimit=10240; /* 8192 GPU + 2000 CPU, rounded up. */
+  if (minCount>burstLimit) minCount=burstLimit;
+  if (maxCount>burstLimit) maxCount=burstLimit;
+  double scaled=(double)GetRandomValue(minCount,maxCount)*sizeScale;
+  int count=scaled>=burstLimit?burstLimit:(int)scaled;
 
   for (int s = 0; s < count; s++)
   {
@@ -2568,6 +2621,7 @@ Texture2D ParticleSystem_DefaultSprite(void)
   const float radius = 0.84f;
   const float invFeather = 1.0f / 0.22f;
   Image img = GenImageColor(N, N, BLANK);
+  if (!img.data) return (Texture2D){0};
   Color *pixels = (Color *)img.data;
   for (int y = 0; y < N; ++y)
   {
@@ -2588,7 +2642,7 @@ Texture2D ParticleSystem_DefaultSprite(void)
     }
   }
   s_defaultParticleSprite = LoadTextureFromImage(img);
-  SetTextureFilter(s_defaultParticleSprite, TEXTURE_FILTER_BILINEAR);
+  if (s_defaultParticleSprite.id) SetTextureFilter(s_defaultParticleSprite, TEXTURE_FILTER_BILINEAR);
   UnloadImage(img);
   return s_defaultParticleSprite;
 }
@@ -2603,6 +2657,7 @@ Texture2D ParticleSystem_ElementSparkSprite(void)
   const float radius = 0.84f;
   const float invFeather = 1.0f / 0.22f;
   Image img = GenImageColor(N, N, BLANK);
+  if (!img.data) return (Texture2D){0};
   Color *pixels = (Color *)img.data;
   for (int y = 0; y < N; ++y)
   {
@@ -2620,7 +2675,7 @@ Texture2D ParticleSystem_ElementSparkSprite(void)
     }
   }
   s_elementSparkSprite = LoadTextureFromImage(img);
-  SetTextureFilter(s_elementSparkSprite, TEXTURE_FILTER_BILINEAR);
+  if (s_elementSparkSprite.id) SetTextureFilter(s_elementSparkSprite, TEXTURE_FILTER_BILINEAR);
   UnloadImage(img);
   return s_elementSparkSprite;
 }
@@ -2631,6 +2686,7 @@ Texture2D ParticleSystem_GlowSprite(void)
     return s_glowSprite;
   const int N = 128;
   Image img = GenImageColor(N, N, BLANK);
+  if (!img.data) return (Texture2D){0};
   Color *pixels = (Color *)img.data;
   const float half = N * 0.5f;
   const float invHalf = 1.0f / half;
@@ -2647,7 +2703,7 @@ Texture2D ParticleSystem_GlowSprite(void)
     }
   }
   s_glowSprite = LoadTextureFromImage(img);
-  SetTextureFilter(s_glowSprite, TEXTURE_FILTER_BILINEAR);
+  if (s_glowSprite.id) SetTextureFilter(s_glowSprite, TEXTURE_FILTER_BILINEAR);
   UnloadImage(img);
   return s_glowSprite;
 }
@@ -2664,6 +2720,7 @@ Texture2D ParticleSystem_SparkCapsuleSprite(void)
   const float invFeather = 1.0f / 0.090f;
   const float invCoreRadius = 1.0f / (capsuleRadius * 0.72f);
   Image img = GenImageColor(N, N, BLANK);
+  if (!img.data) return (Texture2D){0};
   Color *pixels = (Color *)img.data;
   for (int y = 0; y < N; ++y)
   {
@@ -2687,7 +2744,7 @@ Texture2D ParticleSystem_SparkCapsuleSprite(void)
     }
   }
   s_sparkCapsuleSprite = LoadTextureFromImage(img);
-  SetTextureFilter(s_sparkCapsuleSprite, TEXTURE_FILTER_BILINEAR);
+  if (s_sparkCapsuleSprite.id) SetTextureFilter(s_sparkCapsuleSprite, TEXTURE_FILTER_BILINEAR);
   UnloadImage(img);
   return s_sparkCapsuleSprite;
 }

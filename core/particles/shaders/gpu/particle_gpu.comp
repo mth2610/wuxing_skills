@@ -100,6 +100,18 @@ float calcAttenuation(vec3 origin, float radius, float falloff, vec3 pos) {
     return omt * omt;
 }
 
+/* Discrete metadata is stored as float by the legacy ABI. Range-check
+ * before converting; in particular -1 must stay the no-slot sentinel. */
+int particleSlot(float value, int count) {
+    if (isnan(value) || isinf(value) || value < -0.5 || value >= float(count)-0.5)
+        return -1;
+    return int(floor(value+0.5));
+}
+int particleCount(float value, int maximum) {
+    if (isnan(value) || isinf(value)) return 0;
+    return int(floor(clamp(value,0.0,float(maximum))+0.5));
+}
+bool particleFinite(vec3 v) {return !any(isnan(v)) && !any(isinf(v));}
 bool motionPhysicalNoise = false;
 float fieldNoiseScalar(vec3 p);
 vec3 fieldCurlNoise(vec3 p);
@@ -115,7 +127,7 @@ vec3 evalForceField(int idx, vec3 pos, vec3 vel, float time, out float outTotalV
     for (int i = 0; i < n; i++) {
         ForceLayerGPU L = uFields[idx].layers[i];
 
-        int   type     = int(L.params0.w + 0.5);
+        int   type     = particleSlot(L.params0.w, FT_RECEIVER_PLANE+1);
         vec3  o        = L.origin.xyz;
         vec3  dir      = L.direction.xyz;
         float strength = L.params0.x;
@@ -125,13 +137,14 @@ vec3 evalForceField(int idx, vec3 pos, vec3 vel, float time, out float outTotalV
         float nSpeed   = L.params1.y;
 
         if (type == FT_VISCOSITY) {
-            outTotalVisc += strength;
+            outTotalVisc += max(strength,0.0);
             continue;
         }
         if (type == FT_RECEIVER_PLANE) {
             continue;
         }
 
+        if (type < 0) continue;
         float atten = 1.0;
         vec3  acc   = vec3(0.0);
 
@@ -231,7 +244,8 @@ vec3 evalForceField(int idx, vec3 pos, vec3 vel, float time, out float outTotalV
             if (halfExtent.x > 1e-4 && halfExtent.y > 1e-4) {
                 vec2 uv = (pos.xz - o.xz) / (2.0 * halfExtent) + 0.5;
                 if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-                    int slot = int(nScale + 0.5);
+                    int slot = particleSlot(nScale,2);
+                    if (slot < 0) continue;
                     vec4 texel = (slot == 1) ? textureLod(uVectorField1, uv, 0.0)
                                               : textureLod(uVectorField0, uv, 0.0);
                     vec2 flow = texel.rg * 2.0 - 1.0;
@@ -293,12 +307,11 @@ vec3 computeTransportedOffset(int pathIndex, int waypoint, int finalIndex, vec3 
 // finite steering guides that result instead of erasing field deflection.
 bool evalTravelPath(int pathIndex, inout vec3 pos, inout vec3 vel,
                     inout float waypointValue, float dt, vec3 formationOffset) {
-    if (pathIndex < 0 || pathIndex >= MAX_GPU_TRAVEL_PATHS) return false;
-    int count = clamp(int(uTravelPaths[pathIndex].params.x + 0.5),
-                      0, TRAVEL_MAX_WAYPOINTS);
+    if (pathIndex < 0 || pathIndex >= min(MAX_GPU_TRAVEL_PATHS,uTravelPaths.length())) return false;
+    int count = particleCount(uTravelPaths[pathIndex].params.x,TRAVEL_MAX_WAYPOINTS);
     if (count <= 0) return false;
     int finalIndex = count - 1;
-    int waypoint = clamp(int(waypointValue + 0.5), 0, finalIndex);
+    int waypoint = particleCount(waypointValue,finalIndex);
 
     vec3 transportedOffset = computeTransportedOffset(pathIndex, waypoint, finalIndex, formationOffset);
 
@@ -361,12 +374,13 @@ bool evalTravelPath(int pathIndex, inout vec3 pos, inout vec3 vel,
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    if (idx >= uint(particles.length())) return;
+    if (idx >= uint(particles.length()) || !(u_dt > 0.0) || isinf(u_dt)) return;
 
     // TỐI ƯU BĂNG THÔNG SSBO: Chỉ đọc 16 bytes (life_data) trước để kiểm tra hạt còn sống không.
     // Tránh nạp lãng phí toàn bộ 144 bytes (9 vec4) cho các slot trống hoặc vừa hết hạn!
     vec4 life = particles[idx].life_data;
     if (life.w < 0.5) return;
+    if (any(isnan(life)) || any(isinf(life))) {particles[idx].life_data=vec4(0.0);return;}
 
     life.x -= u_dt;
     if (life.x <= 0.0) {
@@ -377,21 +391,26 @@ void main() {
     GpuParticleData p = particles[idx];
     p.life_data = life;
 
-    int forceIndex = int(p.ff_data.x);
+    if (!particleFinite(p.pos_radius.xyz) || !particleFinite(p.vel_drag.xyz)) {
+        particles[idx].life_data=vec4(0.0); return;
+    }
+    int forceIndex = particleSlot(p.ff_data.x,uFields.length());
     bool isMotionBody = (idx < uint(motionBodies.length()) && motionBodies[idx].meta.x != 0u);
 
     if (isMotionBody) {
         motionPhysicalNoise = true;
         motionIntegrate(idx, p);
     } else {
-        int pathIndex = int(p.route_data.z);
+        int pathIndex = particleSlot(p.route_data.z,min(MAX_GPU_TRAVEL_PATHS,uTravelPaths.length()));
+        if (pathIndex >= 0 && particleCount(uTravelPaths[pathIndex].params.x,TRAVEL_MAX_WAYPOINTS)==0)
+            pathIndex=-1;
         bool impactActive = p.impact_data.y > 0.5;
         if (impactActive) {
             p.impact_data.x += u_dt;
             if (pathIndex >= 0 && pathIndex < MAX_GPU_TRAVEL_PATHS &&
                 (uTravelPaths[pathIndex].radii.z <= 0.0 ||
                  p.impact_data.x <= uTravelPaths[pathIndex].radii.z)) {
-                forceIndex = int(uTravelPaths[pathIndex].arrival.x + 0.5);
+                forceIndex = particleSlot(uTravelPaths[pathIndex].arrival.x,uFields.length());
             } else {
                 forceIndex = -1;
             }
@@ -434,7 +453,7 @@ void main() {
         if (reachedTarget) {
             if (pathIndex >= 0 && pathIndex < MAX_GPU_TRAVEL_PATHS &&
                 uTravelPaths[pathIndex].arrival.x >= -0.5) {
-                int ptCount = int(uTravelPaths[pathIndex].params.x + 0.5);
+                int ptCount = particleCount(uTravelPaths[pathIndex].params.x,TRAVEL_MAX_WAYPOINTS);
                 vec3 targetPos = ptCount > 0 ? uTravelPaths[pathIndex].points[ptCount - 1].xyz : p.pos_radius.xyz;
                 vec3 radial = p.pos_radius.xyz - targetPos;
                 float radialSq = dot(radial, radial);
@@ -465,7 +484,7 @@ void main() {
         int count = clamp(uFields[forceIndex].meta.x, 0, FF_MAX_LAYERS);
         for (int i = 0; i < count; ++i) {
             ForceLayerGPU layer = uFields[forceIndex].layers[i];
-            if (int(layer.params0.w + 0.5) != FT_RECEIVER_PLANE) continue;
+            if (particleSlot(layer.params0.w,FT_RECEIVER_PLANE+1) != FT_RECEIVER_PLANE) continue;
             float normalLenSq = dot(layer.direction.xyz, layer.direction.xyz);
             if (normalLenSq < 1e-12) continue;
             vec3 normal = layer.direction.xyz * inversesqrt(normalLenSq);
@@ -499,6 +518,9 @@ void main() {
         }
     }
 
+    if (!particleFinite(p.pos_radius.xyz) || !particleFinite(p.vel_drag.xyz)) {
+        particles[idx].life_data=vec4(0.0); return;
+    }
     // Chỉ ghi lại đúng 5 vec4 có thay đổi (80 bytes) thay vì ghi đè cả 9 vec4 (144 bytes)
     particles[idx].pos_radius  = p.pos_radius;
     particles[idx].vel_drag    = p.vel_drag;

@@ -1,3 +1,5 @@
+#ifndef WUXING_MOTION_WIND_TYPES_GLSL
+#define WUXING_MOTION_WIND_TYPES_GLSL
 // Shared Wind storage ABI, bindings 3/4.
 #define MAX_GPU_VORTICLES 256
 
@@ -10,7 +12,7 @@ struct VorticleGPU {
 struct WindGPU {
     vec4 macro_dir_amp;   // xyz = baseDirection, w = gustAmplitude
     vec4 macro_params;    // x = noiseScale, y = noiseSpeed, z = activeCount, w = terrainLiftK
-    vec4 macro_extra;     // x = heightGradientK, yzw = reserved
+    vec4 macro_extra;     // x = heightGradientK, y = Motion prefix count, zw = reserved
     VorticleGPU vorticles[MAX_GPU_VORTICLES];
     vec4 guidingOrigin, guidingTarget, guidingDirection;
 };
@@ -33,3 +35,5 @@ layout(std430, binding = 4) readonly buffer WindTerrainBuffer {
     WindTerrainGPU uWindTerrain;
 };
 
+
+#endif
