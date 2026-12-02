@@ -1,4 +1,6 @@
 #include "vfx_test.h"
+#include "sandbox/vfx_recorder.h"
+#include <ctype.h>
 #include "core/particles/gpu/particle_gpu_legacy.h"
 #include "post_process/camera_fx.h"
 #include "core/motion/motion_body.h"
@@ -1616,6 +1618,41 @@ static bool VFXTest_IsNewFxNamed(const char *name)
            strcmp(s_newFxNames[s_testIndex], name) == 0;
 }
 
+static bool VFXTest_StrCaseEq(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+        a++; b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool VFXTest_StrCaseContains(const char *haystack, const char *needle)
+{
+    if (!needle[0]) return true;
+    for (const char *h = haystack; *h; ++h) {
+        const char *p = h, *q = needle;
+        while (*p && *q && tolower((unsigned char)*p) == tolower((unsigned char)*q)) {
+            p++; q++;
+        }
+        if (!*q) return true;
+    }
+    return false;
+}
+
+int VFXTest_FindNewFxByName(const char *name)
+{
+    if (!name || !name[0]) return -1;
+    int count = VFXTest_NewFxCount();
+    for (int i = 0; i < count; ++i) {
+        if (s_newFxNames[i] && VFXTest_StrCaseEq(s_newFxNames[i], name)) return i;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (s_newFxNames[i] && VFXTest_StrCaseContains(s_newFxNames[i], name)) return i;
+    }
+    return -1;
+}
+
 // @gen:newfx_categories begin
 // NEWFX_CAT_FIRE=0 WATER=1 WOOD=2 METAL=3 EARTH=4 TAIJI=5 COMMON=6
 static const int s_newFxCategories[] = {
@@ -1749,7 +1786,7 @@ static void VFXTest_ApplyTimeOfDay(float hour)
 
 typedef struct VFXTest_UILayout {
     Rectangle header, inspector, browser, help, metrics[3], cameraStatus;
-    Rectangle timeSlider, mapButton, gfxButton, fogButton;
+    Rectangle timeSlider, mapButton, gfxButton, fogButton, recButton;
     int inspectorRows, browserColumns, browserRows;
     float rowHeight, browserCellWidth;
 } VFXTest_UILayout;
@@ -1834,6 +1871,8 @@ static VFXTest_UILayout VFXTest_UIGetLayout(void)
     ui.browserRows = (int)((ui.browser.height - 100.0f) / 40.0f);
     if (ui.browserRows < 1) ui.browserRows = 1;
     ui.help = (Rectangle){12.0f, statusBottom + 12.0f, fminf(480.0f, w - 24.0f), fminf(320.0f, h - statusBottom - 32.0f)};
+    float recW = 156.0f;
+    ui.recButton = (Rectangle){w - 12.0f - recW, statusBottom + 6.0f, recW, 28.0f};
     return ui;
 }
 
@@ -1912,6 +1951,7 @@ bool VFXTest_IsPointerOverUI(void)
     if (CheckCollisionPointRec(mouse, ui.mapButton)) return true;
     if (CheckCollisionPointRec(mouse, ui.gfxButton)) return true;
     if (CheckCollisionPointRec(mouse, ui.fogButton)) return true;
+    if (!s_isPanelOpen && !s_vfxHelpOpen && CheckCollisionPointRec(mouse, ui.recButton)) return true;
     for (int i = 0; i < 3; ++i) if (CheckCollisionPointRec(mouse, ui.metrics[i])) return true;
     if (s_isPanelOpen || s_vfxHelpOpen) return true; /* Modal panels own their backdrop. */
     if (s_inspectorParamCount > 0 && CheckCollisionPointRec(mouse, ui.inspector)) return true;
@@ -2074,6 +2114,9 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
     }
     if (VFXTest_UIButtonReleased(ui.gfxButton)) {
         GfxQuality_Cycle();
+    }
+    if (!s_isPanelOpen && !s_vfxHelpOpen && VFXTest_UIButtonReleased(ui.recButton)) {
+        VFXRecorder_Toggle(60);
     }
     Vector2 mouse = GetMousePosition();
     Rectangle timeHit = {ui.timeSlider.x, ui.timeSlider.y, ui.timeSlider.width, ui.timeSlider.height};
@@ -2327,6 +2370,30 @@ static void VFXTest_UIDraw(void)
     const char *tierName = GfxQuality_GetName(tier);
     VFXTest_UIDrawButton(ui.gfxButton, TextFormat("GFX: %s", tierName), tier >= GFX_HIGH);
 
+    // Video recorder button (below header right, clear of inspector)
+    if (!s_isPanelOpen && !s_vfxHelpOpen) {
+        bool rec = VFXRecorder_IsRecording();
+        if (rec) {
+            float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 6.0f);
+            Color recBg = (Color){(unsigned char)(155 + 50 * pulse), 28, 28, 245};
+            DrawRectangleRounded(ui.recButton, 0.16f, 4, recBg);
+            DrawRectangleRoundedLines(ui.recButton, 0.16f, 4, (Color){255, 110, 110, 255});
+            const char *lbl = TextFormat("Stop %.1fs (%df)", VFXRecorder_GetElapsedSeconds(), VFXRecorder_GetFrameCount());
+            VFXTest_UIText(lbl, ui.recButton, 12, RAYWHITE);
+        } else {
+            VFXTest_UIDrawButton(ui.recButton, "  Rec Video (X)", false);
+            DrawCircle((int)(ui.recButton.x + 14.0f), (int)(ui.recButton.y + ui.recButton.height * 0.5f), 4.5f, (Color){230, 65, 65, 255});
+        }
+        float toastT = VFXRecorder_GetLastSavedTimer();
+        if (!rec && toastT > 0.0f && VFXRecorder_GetLastSavedPath()[0]) {
+            float alpha = fminf(1.0f, toastT);
+            Rectangle toast = {ui.recButton.x - 180.0f, ui.recButton.y + ui.recButton.height + 4.0f, ui.recButton.width + 180.0f, 22.0f};
+            DrawRectangleRounded(toast, 0.2f, 4, (Color){18, 44, 30, (unsigned char)(225 * alpha)});
+            DrawRectangleRoundedLines(toast, 0.2f, 4, (Color){70, 200, 120, (unsigned char)(240 * alpha)});
+            VFXTest_UIText(TextFormat("Saved: %s", VFXRecorder_GetLastSavedPath()), toast, 11, (Color){180, 255, 205, (unsigned char)(255 * alpha)});
+        }
+    }
+
     // Interactive Time of Day (Sun & Moon) Slider
     DrawRectangleRounded(ui.timeSlider, 0.15f, 4, (Color){20, 26, 35, 235});
     DrawRectangleRoundedLines(ui.timeSlider, 0.15f, 4, (Color){55, 68, 85, 255});
@@ -2418,7 +2485,7 @@ static void VFXTest_UIDraw(void)
         DrawRectangleRounded(ui.help, 0.035f, 4, (Color){15, 20, 27, 248});
         const char *lines[] = {"Preview controls", "Click the scene to cast. Q/E orbit, wheel zoom.",
             "Tab / CapsLock: select. /: next, Shift+/: previous.", "Guided: comma/period edit; Shift+comma/period preset.",
-            "V: fixture clock. H: character. B: wardrobe. U: hide UI.", "F3: diagnostics. N: background. R: reset view.",
+            "V: fixture clock. H: character. B: wardrobe. U: hide UI.", "F3: diagnostics. X: rec MP4. N: bg. R: reset view.",
             "Wood: ; burst, ' homing, backslash detach.", "Demos: 1 mesh, 2 SSS, 3 particles, 4 slash,",
             "5 Iaido, 6 wind, 7 path flow. Z/C: actions."};
         for (int i = 0; i < 9; ++i) VFXTest_UIText(lines[i], (Rectangle){ui.help.x + 8, ui.help.y + 8 + i * 26.0f, ui.help.width - 16, 24}, i == 0 ? 14 : 12, i == 0 ? RAYWHITE : LIGHTGRAY);
@@ -2741,6 +2808,10 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
     // -------------------------------------------------------------------------
     // PREFAB TESTER UI INPUT
     // -------------------------------------------------------------------------
+    VFXRecorder_TickToast(TimeFX_RawDelta());
+    if (IsKeyPressed(KEY_X)) {
+        VFXRecorder_Toggle(60);
+    }
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     if (VFXTest_UIHandleInput(playerPos)) return true;
 

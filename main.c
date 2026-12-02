@@ -33,6 +33,7 @@
 #include "ui/ui_hub.h"
 #include "core/vfx_light.h"
 #include "sandbox/vfx_test.h" // MỚI: Chỉ giữ duy nhất file test này để điều phối
+#include "sandbox/vfx_recorder.h"
 #include "core/resource_manager.h"
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
 #include <sys/stat.h>
@@ -531,14 +532,18 @@ int main(int argc, char **argv) {
   int screenWidth = 1280;
   int screenHeight = 720;
 
-  // --render-vfx <index> [--warmup <frames>] [--out <path>]
-  // Renders NEWFX tab entry <index> headlessly, saves PNG, exits.
+  // --render-vfx <index|name> [--warmup <frames>] [--record-frames <N>] [--record-fps <fps>] [--out <path>]
+  // Renders NEWFX tab entry <index|name> headlessly, saves PNG or MP4, exits.
   bool        renderVFXMode   = false;
   bool        captureVFXUI    = false;
   bool        captureSizeSet  = false;
   int         renderVFXIndex  = 0;
+  const char *renderVFXName   = NULL;
   bool        captureGuide = false; // --render-guide: key-7 cast, without emitted fixture particles
   int         renderVFXWarmup = 90;
+  bool        warmupSet       = false;
+  int         recordVFXFrames = 0;
+  int         recordVFXFps    = 60;
   const char *renderVFXOut    = "autotest_output/vfx_eval.png";
   bool        captureOutSet   = false;
   const char *customMapName   = NULL;
@@ -576,8 +581,28 @@ int main(int argc, char **argv) {
           exploreRealmArg = atoi(argv[++i]);
       else if (strcmp(argv[i], "--explore-frames") == 0 && i + 1 < argc)
           exploreMaxFrames = atoi(argv[++i]);
-      else if (strcmp(argv[i], "--render-vfx") == 0 && i + 1 < argc)
-          { renderVFXIndex = atoi(argv[++i]); renderVFXMode = true; }
+      else if (strcmp(argv[i], "--render-vfx") == 0 && i + 1 < argc) {
+          const char *arg = argv[++i];
+          char *end = NULL;
+          long val = strtol(arg, &end, 10);
+          if (arg[0] && end && *end == '\0') renderVFXIndex = (int)val;
+          else renderVFXName = arg;
+          renderVFXMode = true;
+      }
+      else if (strcmp(argv[i], "--record-frames") == 0 && i + 1 < argc) {
+          recordVFXFrames = atoi(argv[++i]);
+          if (recordVFXFrames < 1 || recordVFXFrames > 36000) {
+              fprintf(stderr, "--record-frames must be within 1..36000.\n");
+              return 2;
+          }
+      }
+      else if (strcmp(argv[i], "--record-fps") == 0 && i + 1 < argc) {
+          recordVFXFps = atoi(argv[++i]);
+          if (recordVFXFps < 1 || recordVFXFps > 240) {
+              fprintf(stderr, "--record-fps must be within 1..240.\n");
+              return 2;
+          }
+      }
       else if (strcmp(argv[i], "--render-guide") == 0)
           { captureGuide = true; renderVFXMode = true; }
       else if (strcmp(argv[i], "--render-neutral-smoke") == 0)
@@ -614,7 +639,7 @@ int main(int argc, char **argv) {
           benchmarkStartFrame=(int)frame;
       }
       else if (strcmp(argv[i], "--warmup") == 0 && i + 1 < argc)
-          renderVFXWarmup = atoi(argv[++i]);
+          { renderVFXWarmup = atoi(argv[++i]); warmupSet = true; }
       else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
           { renderVFXOut = argv[++i]; captureOutSet = true; }
       else if (strcmp(argv[i], "--map") == 0 && i + 1 < argc)
@@ -667,12 +692,21 @@ int main(int argc, char **argv) {
   }
   Vector3 resolvedCaptureTarget = captureTargetSet ? captureTarget
       : Vector3Add(captureOrigin, (Vector3){0, 0.2f, 0});
-  if (renderVFXMode && (renderVFXWarmup < 1 ||
+  if (recordVFXFrames > 0) {
+      if (!renderVFXMode) {
+          fprintf(stderr, "--record-frames requires --render-vfx, --render-guide, or --render-neutral-smoke.\n");
+          return 2;
+      }
+      if (!warmupSet) renderVFXWarmup = 0;
+      if (!captureOutSet) renderVFXOut = "autotest_output/vfx_record.mp4";
+  }
+  if (renderVFXMode && ((recordVFXFrames == 0 && renderVFXWarmup < 1) ||
+      (recordVFXFrames > 0 && renderVFXWarmup < 0) ||
       (captureEyeSet && (Vector3Distance(captureEye,
           resolvedCaptureTarget) < 0.35f ||
           hypotf(captureEye.x - resolvedCaptureTarget.x,
                  captureEye.z - resolvedCaptureTarget.z) < 0.001f)))) {
-      fprintf(stderr, "Capture needs positive warmup, eye >= 0.35 metre from target and a nonvertical view.\n");
+      fprintf(stderr, "Capture needs positive warmup (or >=0 with --record-frames), eye >= 0.35 metre from target and a nonvertical view.\n");
       return 2;
   }
 
@@ -1115,6 +1149,15 @@ int main(int argc, char **argv) {
   uint64_t renderFrameSerial = 0;
   if (renderVFXMode) {
       currentScreen    = SCREEN_VFX_TESTER;
+      if (renderVFXName) {
+          int resolved = VFXTest_FindNewFxByName(renderVFXName);
+          if (resolved < 0) {
+              fprintf(stderr, "Unknown NEWFX fixture name: '%s'\n", renderVFXName);
+              CloseWindow();
+              return 2;
+          }
+          renderVFXIndex = resolved;
+      }
       if (!captureOriginSet) {
           captureOrigin = MapManager_GetActiveSpawnPoint();
       }
@@ -1150,7 +1193,7 @@ int main(int argc, char **argv) {
   uint64_t localWarmEpoch = 0;
   while (autoTestMode     ? !AutoTest_IsFinished()      :
          visualVerifyMode ? !VisualVerify_IsFinished()  :
-         renderVFXMode    ? (benchmarkSeconds > 0.0 || renderVFXFrame <= renderVFXWarmup) :
+         renderVFXMode    ? (benchmarkSeconds > 0.0 || renderVFXFrame <= renderVFXWarmup + recordVFXFrames) :
          !WindowShouldClose()) {
 #if !defined(PERFORMANCE_CAPTURE)
     if (!headlessMode) {
@@ -2669,6 +2712,15 @@ int main(int argc, char **argv) {
     const float submitMs = (float)((GetTime() - frameClockStart) * 1000.0);
     PASS_MARK("frame_end");
     EndDrawing();
+    if (renderVFXMode && recordVFXFrames > 0 && renderVFXFrame == renderVFXWarmup && !VFXRecorder_IsRecording()) {
+        if (!VFXRecorder_Start(renderVFXOut, recordVFXFps)) {
+            captureExportFailed = true;
+            break;
+        }
+    }
+    if (VFXRecorder_IsRecording()) {
+        VFXRecorder_CaptureFrame();
+    }
     /* ADAPTIVE RENDER SCALE, part 2: decide with the SUBMIT time — the wall
      * time from the top of the frame to just before present, which excludes the
      * vsync wait. A delivered interval saturates at one refresh under
@@ -2742,7 +2794,12 @@ int main(int argc, char **argv) {
             s_benchCount++;
         }
         renderVFXFrame++;
-        if (benchmarkDurationComplete || (benchmarkSeconds <= 0.0 && renderVFXFrame >= renderVFXWarmup)) {
+        if (recordVFXFrames > 0) {
+            if (renderVFXFrame >= renderVFXWarmup + recordVFXFrames) {
+                captureExportFailed = !VFXRecorder_Stop();
+                break;
+            }
+        } else if (benchmarkDurationComplete || (benchmarkSeconds <= 0.0 && renderVFXFrame >= renderVFXWarmup)) {
             if (s_benchCount > 0) {
                 float avgMs = (float)(s_benchTimeSum / s_benchCount * 1000.0);
                 TraceLog(LOG_INFO, "BENCHMARK_FRAMETIME: frames=%d avg_ms=%.2f fps=%.1f",
@@ -2784,6 +2841,9 @@ int main(int argc, char **argv) {
       exitCode = VisualVerify_GetExitCode();
   }
 
+  if (VFXRecorder_IsRecording()) {
+      VFXRecorder_Stop();
+  }
   Wardrobe_SaveGlobal();
 
   // Maps release owned meshes and restore environment hooks while their dependencies live.

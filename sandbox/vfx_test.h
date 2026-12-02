@@ -43,6 +43,10 @@ bool VFXTest_ShouldHideDebugOverlays(void);
 // s_isPlayingMesh. Call once before the main loop, then run warmup frames.
 void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos);
 
+// Resolves a NEWFX fixture index by case-insensitive name (exact match first,
+// then substring). Returns -1 if not found.
+int VFXTest_FindNewFxByName(const char *name);
+
 // Capture-only neutral smoke; independent of the generated NEWFX catalog.
 // Neutral means no elemental tint, not a white unshaded calibration material.
 void VFXTest_SetNeutralSmokeRenderTarget(Vector3 spawnPos);

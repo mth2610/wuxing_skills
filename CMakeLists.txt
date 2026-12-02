@@ -317,6 +317,7 @@ add_executable(wuxing
     sandbox/sandbox_core.c
     sandbox/ui_panel.c
     sandbox/vfx_test.c
+    sandbox/vfx_recorder.c
     sandbox/skill_debugger.c
     sandbox/auto_test.c
     sandbox/colour_probe.c
