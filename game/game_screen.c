@@ -153,7 +153,7 @@ static void EnsureRemoteModularInit(int agentId)
     if (agentId < 0 || agentId >= MAX_AGENTS || s_remoteModularInit[agentId])
         return;
     ModularInstance_Init(&s_remoteModular[agentId], MODULAR_TIER_HERO);
-    s_remoteModular[agentId].useUniqueGpuBuffers = true;
+    s_remoteModular[agentId].useUniqueGpuBuffers = !CharacterModel_IsGpuSkinningEnabled();
     PlayerWardrobe rw;
     AIBotProfile botProf;
     if (AI_GetHeroBotProfile(agentId, &botProf))
@@ -178,16 +178,19 @@ static void EnsureRemoteModularInit(int agentId)
                 MODULAR_SLOT_WAIST, MODULAR_SLOT_WEAPON_R
             };
             uint32_t rng = (uint32_t)botProf.outfitSeed * 2654435761u + 17u;
+            bool botEquippedTorso = false;
             for (int k = 0; k < (int)(sizeof(kBotWearSlots) / sizeof(kBotWearSlots[0])); k++)
             {
                 ModularSlot sl = kBotWearSlots[k];
                 if (sl == MODULAR_SLOT_HEADGEAR && (rng % 3u) != 0u) continue; // Some bots bare-headed
+                if (sl == MODULAR_SLOT_LEGS && botEquippedTorso) continue; // Under-robe pants hidden by full robe
                 if (slotCounts[sl] > 0)
                 {
                     rng = rng * 1664525u + 1013904223u;
                     const WardrobeCatalogItem *pick = slotChoices[sl][rng % (uint32_t)slotCounts[sl]];
                     PlayerWardrobe_UnlockItem(&rw, pick->id);
                     PlayerWardrobe_Equip(&rw, pick->id);
+                    if (sl == MODULAR_SLOT_TORSO) botEquippedTorso = true;
                 }
             }
         }

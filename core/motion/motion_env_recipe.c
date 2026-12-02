@@ -143,18 +143,9 @@ MotionRecipeInstance MotionRecipe_ConeBlast(const MotionRecipeConeBlastDesc *des
         Recipe_AddField(&inst, MotionFields_SpawnToroidalFlow(&torus));
     }
 
-    if (desc->carveFog && s_hooks.spawnFogCarver) {
-        const float reach = speed * desc->durationSec;
-        Vector3 endPt = {
-            desc->origin.x + dir.x * reach,
-            desc->origin.y + dir.y * reach,
-            desc->origin.z + dir.z * reach
-        };
-        /* shape 1 = capsule corridor */
-        int cid = s_hooks.spawnFogCarver(1, desc->origin, endPt, fmaxf(startR, endR * 0.55f),
-                                         0.90f, 0.55f, desc->durationSec);
-        Recipe_AddFogCarver(&inst, cid);
-    }
+    /* Note: MotionDirectionalWaveDesc already emits a live moving fog carver via
+     * MotionFields_CollectFogCarvers; avoid spawning a duplicate static capsule carver. */
+    (void)desc->carveFog;
     return inst;
 }
 
@@ -208,13 +199,8 @@ MotionRecipeInstance MotionRecipe_GroundWave(const MotionRecipeGroundWaveDesc *d
     void *ud = desc->terrainFn ? desc->terrainUserData : &fallbackY;
     Recipe_AddField(&inst, MotionFields_SpawnTerrainPressureWave(&tw, fn, ud));
 
-    if (desc->carveFog && s_hooks.spawnFogCarver) {
-        /* shape 0 = sphere shockwave carver with rim dust compression */
-        int cid = s_hooks.spawnFogCarver(0, desc->origin, desc->origin,
-                                         fminf(speed * desc->durationSec * 0.65f, 12.0f),
-                                         0.80f, 0.75f, desc->durationSec);
-        Recipe_AddFogCarver(&inst, cid);
-    }
+    /* Terrain pressure wave emits its own live expanding carver via MotionFields_CollectFogCarvers. */
+    (void)desc->carveFog;
     if (desc->applySurfaceState && s_hooks.addSurfaceStateZone) {
         float surfR = fminf(fmaxf(halfW * 2.5f, speed * desc->durationSec * 0.4f), 10.0f);
         s_hooks.addSurfaceStateZone(desc->origin, surfR, (int)desc->surfaceKind, 0.90f,
@@ -265,13 +251,8 @@ MotionRecipeInstance MotionRecipe_BladeWake(const MotionRecipeBladeWakeDesc *des
         Recipe_AddField(&inst, wh);
     }
 
-    if (desc->carveFog && s_hooks.spawnFogCarver) {
-        /* shape 1 = capsule corridor along blade path */
-        int cid = s_hooks.spawnFogCarver(1, desc->startPos, desc->endPos,
-                                         fmaxf(0.35f, wd.radiusM), 0.88f, 0.40f,
-                                         desc->emissionDurationSec + desc->tailLifetimeSec);
-        Recipe_AddFogCarver(&inst, cid);
-    }
+    /* Blade wake emits its own live corridor carver via MotionFields_CollectFogCarvers. */
+    (void)desc->carveFog;
     return inst;
 }
 

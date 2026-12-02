@@ -17,10 +17,10 @@ static const float kLadder[] = {1.00f, 0.92f, 0.85f, 0.78f, 0.72f, 0.68f};
 #define UP_MS 12.2f                 /* Nâng bậc khi thực sự nhẹ (< 12.2 ms) */
 #define COMFORT_MS 14.2f            /* Ngưỡng an toàn để xóa bộ đếm quá tải */
 #define EMERGENCY_MS 16.0f          /* Vượt ngưỡng này sẽ rớt khỏi mốc 60 Hz */
-#define EMERGENCY_WINDOWS 4         /* ~1.3 s quá tải liên tục là hạ ngay để cứu FPS */
+#define EMERGENCY_WINDOWS 3         /* ~1.0 s quá tải liên tục là hạ ngay để cứu FPS */
 #define EMERGENCY_LIMIT 5           /* Đủ để đi hết thang xuống mức sàn */
 #define UP_LIMIT (LADDER_COUNT - 1) /* Cho phép hồi phục lại đủ các bậc khi tải nặng đã qua */
-#define FLOOR_DEFAULT 0.68f         /* Mở sàn xuống 0.68 khi bật WUXING_RENDER_SCALE_ADAPTIVE=1 */
+#define FLOOR_DEFAULT 0.68f         /* Cho phép hạ tối đa về 0.68 trên iGPU để vượt ngưỡng 60 Hz FIFO VSync; overridable qua WUXING_RENDER_SCALE_MIN */
 #define MAX_SAMPLE_SPIKE_MS 33.3f   /* Chặn 1-frame OS/IO hitch làm sai lệch trung bình 20 frames */
 
 static int s_level = START_RUNG;
@@ -126,9 +126,10 @@ void RenderScale_Init(int displayWidth, int displayHeight)
   s_level = START_RUNG;
   const char *adaptiveEnv = getenv("WUXING_RENDER_SCALE_ADAPTIVE");
   const char *captureEnv = getenv("WUXING_CAPTURE_FRAMES");
-  if (captureEnv != NULL && adaptiveEnv == NULL && fixed == NULL && startEnv == NULL)
+  const char *autotestEnv = getenv("WUXING_AUTOTEST");
+  if ((captureEnv != NULL || autotestEnv != NULL) && adaptiveEnv == NULL && fixed == NULL && startEnv == NULL)
   {
-    /* Headless captures default to native 1.00 fixed scale for reproducibility
+    /* Headless captures and autotests default to native 1.00 fixed scale for reproducibility
      * unless explicitly overridden via WUXING_RENDER_SCALE* env vars. */
     s_level = 0;
     s_adaptive = false;
@@ -139,8 +140,9 @@ void RenderScale_Init(int displayWidth, int displayHeight)
   }
   else
   {
-    /* Native 1.00 fixed resolution by default; users select UNLIT/LOW/MED/HIGH/ULTRA explicitly. */
-    s_adaptive = false;
+    /* Adaptive render scale keeps fast GPUs at native 1.00 while stepping down
+     * gracefully on integrated GPUs when sustained frame time exceeds 16.0 ms. */
+    s_adaptive = true;
   }
   if (startEnv != NULL)
   {

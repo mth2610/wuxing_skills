@@ -82,6 +82,7 @@ static MapTreeSystem s_trees;
 static WindMacroConfig s_prevWindMacro = {0};
 
 static MapMeadowPlacement *s_grassPlacements = NULL;
+static unsigned int *s_grassPlacementSeeds = NULL;
 static MapFlowerPlacement *s_flowerPlacements = NULL;
 static MapMeadowPlacement *s_reedPlacements = NULL;
 static MapMeadowPlacement *s_pampasPlacements = NULL;
@@ -152,6 +153,62 @@ static float SongQuaoBankFade(float x, float z, float signedShore)
     if (varShore < bankThreshold)
         return 0.0f;
     return MapMath_SmoothStep01(bankThreshold, bankThreshold + 0.24f, varShore);
+}
+
+// Scenic tree placements are shared by the canopy queries and mesh builder.
+static const MapTreePlacement kSongQuaoTrees[] = {
+    // Peach Blossom grove near central clearing & upper path
+    {.position = {76.0f, 0.0f, 134.0f}, .scaleXZ = 1.15f, .scaleY = 1.10f, .rotationDeg = 25.0f, .phase = 0.12f, .canopyTint = {255, 224, 232, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
+    {.position = {112.0f, 0.0f, 162.0f}, .scaleXZ = 1.25f, .scaleY = 1.18f, .rotationDeg = 140.0f, .phase = 0.41f, .canopyTint = {255, 214, 226, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
+    {.position = {82.0f, 0.0f, 168.0f}, .scaleXZ = 1.05f, .scaleY = 1.00f, .rotationDeg = 275.0f, .phase = 0.73f, .canopyTint = {255, 232, 238, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
+    // Weeping Willows leaning over lake & river bends
+    {.position = {SONG_QUAO_LAKE_CENTER_X - 16.0f, 0.0f, SONG_QUAO_LAKE_CENTER_Z + 9.0f}, .scaleXZ = 1.20f, .scaleY = 1.15f, .rotationDeg = 45.0f, .phase = 0.22f, .canopyTint = {225, 245, 210, 255}, .archetype = MAP_TREE_WEEPING_WILLOW},
+    {.position = {SONG_QUAO_LAKE_CENTER_X + 18.0f, 0.0f, SONG_QUAO_LAKE_CENTER_Z - 11.0f}, .scaleXZ = 1.10f, .scaleY = 1.10f, .rotationDeg = 200.0f, .phase = 0.58f, .canopyTint = {215, 240, 200, 255}, .archetype = MAP_TREE_WEEPING_WILLOW},
+    // Ancient Pines on outer ridges
+    {.position = {58.0f, 0.0f, 118.0f}, .scaleXZ = 1.35f, .scaleY = 1.30f, .rotationDeg = 60.0f, .phase = 0.15f, .canopyTint = {230, 245, 225, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
+    {.position = {134.0f, 0.0f, 112.0f}, .scaleXZ = 1.40f, .scaleY = 1.35f, .rotationDeg = 185.0f, .phase = 0.67f, .canopyTint = {225, 240, 220, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
+    {.position = {62.0f, 0.0f, 195.0f}, .scaleXZ = 1.25f, .scaleY = 1.20f, .rotationDeg = 310.0f, .phase = 0.89f, .canopyTint = {235, 248, 228, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
+    {.position = {128.0f, 0.0f, 205.0f}, .scaleXZ = 1.30f, .scaleY = 1.28f, .rotationDeg = 95.0f, .phase = 0.34f, .canopyTint = {228, 242, 222, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
+    // Jade Bamboo clusters
+    {.position = {68.0f, 0.0f, 146.0f}, .scaleXZ = 1.00f, .scaleY = 1.10f, .rotationDeg = 15.0f, .phase = 0.05f, .canopyTint = {232, 250, 220, 255}, .archetype = MAP_TREE_BAMBOO},
+    {.position = {69.5f, 0.0f, 147.8f}, .scaleXZ = 0.90f, .scaleY = 0.98f, .rotationDeg = 110.0f, .phase = 0.28f, .canopyTint = {226, 245, 214, 255}, .archetype = MAP_TREE_BAMBOO},
+    {.position = {67.2f, 0.0f, 148.5f}, .scaleXZ = 1.08f, .scaleY = 1.18f, .rotationDeg = 225.0f, .phase = 0.51f, .canopyTint = {238, 252, 225, 255}, .archetype = MAP_TREE_BAMBOO},
+    {.position = {122.0f, 0.0f, 142.0f}, .scaleXZ = 1.05f, .scaleY = 1.12f, .rotationDeg = 40.0f, .phase = 0.19f, .canopyTint = {232, 250, 220, 255}, .archetype = MAP_TREE_BAMBOO},
+    {.position = {123.4f, 0.0f, 140.6f}, .scaleXZ = 0.92f, .scaleY = 1.02f, .rotationDeg = 165.0f, .phase = 0.63f, .canopyTint = {226, 245, 214, 255}, .archetype = MAP_TREE_BAMBOO},
+    // Lush Meadow Oaks & Silver-White Birches (learned spline-tube + arched frond algorithm)
+    {.position = {72.0f, 0.0f, 122.0f}, .scaleXZ = 1.15f, .scaleY = 1.12f, .rotationDeg = 35.0f, .phase = 0.14f, .canopyTint = {226, 246, 206, 255}, .archetype = MAP_TREE_MEADOW_OAK},
+    {.position = {118.0f, 0.0f, 178.0f}, .scaleXZ = 1.22f, .scaleY = 1.18f, .rotationDeg = 155.0f, .phase = 0.48f, .canopyTint = {230, 248, 210, 255}, .archetype = MAP_TREE_MEADOW_OAK},
+    {.position = {78.0f, 0.0f, 184.0f}, .scaleXZ = 1.05f, .scaleY = 1.10f, .rotationDeg = 70.0f, .phase = 0.31f, .canopyTint = {236, 250, 216, 255}, .archetype = MAP_TREE_MEADOW_BIRCH},
+    {.position = {116.0f, 0.0f, 128.0f}, .scaleXZ = 1.08f, .scaleY = 1.14f, .rotationDeg = 240.0f, .phase = 0.77f, .canopyTint = {232, 248, 212, 255}, .archetype = MAP_TREE_MEADOW_BIRCH},
+};
+#define SONG_QUAO_TREE_COUNT ((int)(sizeof(kSongQuaoTrees) / sizeof(kSongQuaoTrees[0])))
+static MapTreePlacement s_scaledTrees[SONG_QUAO_TREE_COUNT];
+
+#define SONG_QUAO_MAX_SHRUBS 720
+static MapShrubPlacement s_songQuaoShrubs[SONG_QUAO_MAX_SHRUBS];
+static int s_songQuaoShrubCount;
+static bool s_layeredEcology;
+
+static float SongQuaoCanopyShrubDensity(float x, float z, void *ctx)
+{
+    (void)ctx;
+    float cover, edge;
+    MapFlora_EvaluateTreeUnderstorey(x, z, s_scaledTrees, SONG_QUAO_TREE_COUNT,
+                                    &cover, NULL, &edge);
+    // Emphasize the drip line and keep the densest root collar clear.
+    return cover * edge;
+}
+
+static float SongQuaoUnderstoreyHeight(float x, float z, void *ctx)
+{
+    (void)ctx;
+    float canopyHeight;
+    MapFlora_EvaluateTreeUnderstorey(x, z, s_scaledTrees, SONG_QUAO_TREE_COUNT,
+                                    NULL, &canopyHeight, NULL);
+    const float shrub = MapFlora_EvaluateShrubUnderstorey(x, z, s_songQuaoShrubs,
+                                                         s_songQuaoShrubCount);
+    // The grass layer continues under the shrub and yields at its crown center.
+    return canopyHeight * (1.0f - 0.34f * shrub * shrub);
 }
 
 static float SongQuaoGrassDensity(float x, float z, void *userData)
@@ -405,6 +462,11 @@ static bool SongQuaoIsFlowerExcluded(float x, float z, void *ctx)
 
 static void FreeFloraScratch(void)
 {
+    if (s_grassPlacementSeeds)
+    {
+        MemFree(s_grassPlacementSeeds);
+        s_grassPlacementSeeds = NULL;
+    }
     if (s_grassPlacements)
     {
         MemFree(s_grassPlacements);
@@ -425,6 +487,45 @@ static void FreeFloraScratch(void)
         MemFree(s_pampasPlacements);
         s_pampasPlacements = NULL;
     }
+}
+
+static void SongQuaoApplyCanopyDensity(void)
+{
+    if (s_grassCount <= 0) return;
+    s_grassPlacementSeeds = MemAlloc((unsigned int)s_grassCount * sizeof(*s_grassPlacementSeeds));
+    if (!s_grassPlacementSeeds) return;
+
+    int retained = 0;
+    // Thin only within the canopy after the legacy layout and reservoir have
+    // resolved. Keep each surviving tuft's original botanical seed.
+    for (int i = 0; i < s_grassCount; ++i)
+    {
+        const MapMeadowPlacement p = s_grassPlacements[i];
+        float cover;
+        MapFlora_EvaluateTreeUnderstorey(p.position.x, p.position.z,
+                                        s_scaledTrees, SONG_QUAO_TREE_COUNT, &cover, NULL, NULL);
+        unsigned int bits = (unsigned int)i + 0x51a7c3u;
+        bits = (bits ^ (bits >> 16)) * 0x7feb352du;
+        bits = (bits ^ (bits >> 15)) * 0x846ca68bu;
+        bits ^= bits >> 16;
+        const float rank = (float)(bits & 0x00ffffffu) * (1.0f / 16777216.0f);
+        if (rank >= cover) continue;
+        s_grassPlacements[retained] = p;
+        s_grassPlacementSeeds[retained++] = (unsigned int)i;
+    }
+    s_grassCount = retained;
+}
+
+static void BuildFlowerPlacements(int capacity)
+{
+    MapFlora_GenerateFlowerPlacements(
+        s_flowerPlacements, capacity,
+        s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
+        SongQuaoSampleGroundHeight, SongQuaoIsFlowerExcluded, NULL, 0x9371a5u);
+    // Reject the fixed-count generator's last-resort candidates outside the habitat.
+    s_flowerCount = MapFlora_ExcludeFlowerPlacements(
+        s_flowerPlacements, s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
+        SongQuaoIsFlowerExcluded, NULL);
 }
 
 static void BuildFloraPlacements(void)
@@ -456,6 +557,7 @@ static void BuildFloraPlacements(void)
     // Immutable only for the duration of this initialization phase.
     MapFlora_BeginFlowerInfluenceIndex(s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
                                         (Vector4){0, 0, MAP_WIDTH, MAP_DEPTH});
+    if (s_layeredEcology) BuildFlowerPlacements(flowerCapacity);
     // 1. Lush interlocking meadow across the floating island plateau
     SongQuaoBuildRimCache();
     s_grassCount = MapFlora_GenerateMeadowPlacements(
@@ -470,12 +572,14 @@ static void BuildFloraPlacements(void)
             .flowerClusters = s_scaledFlowerClusters,
             .flowerClusterCount = SONG_QUAO_FLOWER_CLUSTER_COUNT,
             .edgeTaperFn = SongQuaoEdgeTaper,
+            .heightScaleFn = s_layeredEcology ? SongQuaoUnderstoreyHeight : NULL,
             .focalPoints = {{94.15f * s_scaleXZ, 150.0f * s_scaleXZ}, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}},
             .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
             .focalCoreRadius = 62.0f,
             .focalOuterRadius = 180.0f,
             .focalOuterFloor = 0.09f,
         });
+    if (s_layeredEcology) SongQuaoApplyCanopyDensity();
     s_rimCacheReady = false;
     TraceLog(LOG_INFO, "SONG_QUAO_MEADOW: placements=%d capacity=%d",
              s_grassCount, GRASS_TUFT_CAPACITY);
@@ -512,22 +616,9 @@ static void BuildFloraPlacements(void)
     TraceLog(LOG_INFO, "SONG_QUAO_PAMPAS: placements=%d capacity=%d",
              s_pampasCount, pampasCap);
 
-    // 4. Multi-species Wildflower Colonies
-    MapFlora_GenerateFlowerPlacements(
-        s_flowerPlacements, flowerCapacity,
-        s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
-        SongQuaoSampleGroundHeight, SongQuaoIsFlowerExcluded, NULL, 0x9371a5u);
+    if (!s_layeredEcology) BuildFlowerPlacements(flowerCapacity);
     MapFlora_EndFlowerInfluenceIndex();
-    // The fixed-count generator can fall back to a rejected candidate after
-    // exhausting attempts. Compact the final ranges before creating the atlas.
-    s_flowerCount = MapFlora_ExcludeFlowerPlacements(
-        s_flowerPlacements, s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
-        SongQuaoIsFlowerExcluded, NULL);
 }
-
-#define SONG_QUAO_MAX_SHRUBS 720
-static MapShrubPlacement s_songQuaoShrubs[SONG_QUAO_MAX_SHRUBS];
-static int s_songQuaoShrubCount = 0;
 
 static float SongQuaoShrubWaterClearance(float x, float z, void *ctx)
 {
@@ -536,6 +627,27 @@ static float SongQuaoShrubWaterClearance(float x, float z, void *ctx)
     if (signedShore < 0.85f)
         return 0.0f;
     return 1.0f;
+}
+
+static void BuildShrubPlacements(void)
+{
+    s_songQuaoShrubCount = MapFlora_GenerateShrubPlacements(
+        s_songQuaoShrubs, &s_ground, kMapCenter,
+        (MapShrubDistributionConfig){
+            .minBounds = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ},
+            .maxBounds = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ},
+            .maxCount = (s_scaleXZ > 1.5f) ? SONG_QUAO_MAX_SHRUBS : 180,
+            .minSpacing = 2.60f,
+            .seed = 0x5A8811u,
+            .rocks = s_scaledRocks,
+            .rockCount = SONG_QUAO_ROCK_ITEM_COUNT,
+            .sampleWaterClearance = SongQuaoShrubWaterClearance,
+            .customDensityFn = s_layeredEcology ? SongQuaoCanopyShrubDensity : NULL,
+            .useStratifiedGrid = (s_scaleXZ > 1.5f),
+            .focalPoints = {{94.15f * s_scaleXZ, 150.0f * s_scaleXZ}, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}},
+            .focalCount = 2,
+            .focalCoreRadius = (s_scaleXZ > 1.5f) ? 68.0f : 32.0f,
+        });
 }
 
 static void BuildRocks(void)
@@ -1023,27 +1135,38 @@ void InitSongQuaoMap(void)
 #endif
     }
 
-    BuildFloraPlacements();
+    const char *ecologyMode = getenv("WUXING_SONGQUAO_ECOLOGY");
+    s_layeredEcology = ecologyMode && strcmp(ecologyMode, "layered") == 0;
+    for (int i = 0; i < SONG_QUAO_TREE_COUNT; ++i)
+    {
+        s_scaledTrees[i] = kSongQuaoTrees[i];
+        s_scaledTrees[i].position.x *= s_scaleXZ;
+        s_scaledTrees[i].position.z *= s_scaleXZ;
+    }
 
-    s_songQuaoShrubCount = MapFlora_GenerateShrubPlacements(
-        s_songQuaoShrubs, &s_ground, kMapCenter,
-        (MapShrubDistributionConfig){
-            .minBounds = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ},
-            .maxBounds = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ},
-            .maxCount = (s_scaleXZ > 1.5f) ? SONG_QUAO_MAX_SHRUBS : 180,
-            .minSpacing = 2.60f,
-            .seed = 0x5A8811u,
-            .rocks = s_scaledRocks,
-            .rockCount = SONG_QUAO_ROCK_ITEM_COUNT,
-            .sampleWaterClearance = SongQuaoShrubWaterClearance,
-            .useStratifiedGrid = (s_scaleXZ > 1.5f),
-            .focalPoints = {{94.15f * s_scaleXZ, 150.0f * s_scaleXZ}, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}},
-            .focalCount = 2,
-            .focalCoreRadius = (s_scaleXZ > 1.5f) ? 68.0f : 32.0f,
-        });
+    const double placementStart = GetTime();
+    if (s_layeredEcology)
+    {
+        MapFlora_BeginTreeInfluenceIndex(s_scaledTrees, SONG_QUAO_TREE_COUNT);
+        BuildShrubPlacements();
+        MapFlora_BeginShrubInfluenceIndex(s_songQuaoShrubs, s_songQuaoShrubCount);
+    }
+    BuildFloraPlacements();
+    if (s_layeredEcology)
+    {
+        MapFlora_EndShrubInfluenceIndex();
+        MapFlora_EndTreeInfluenceIndex();
+    }
+    else BuildShrubPlacements();
+    TraceLog(LOG_INFO, "SONG_QUAO_PLACEMENT: ecology=%s ms=%.3f trees=%d shrubs=%d flowers=%d",
+             s_layeredEcology ? "layered" : "legacy", (GetTime() - placementStart) * 1000.0,
+             SONG_QUAO_TREE_COUNT, s_songQuaoShrubCount, s_flowerCount);
+
+
 
     // [VISUAL AAA & 60+ FPS FLORA]:
     // - Bản lá thanh mảnh tự nhiên
+    const double geometryStart = GetTime();
     s_flora = MapProp_CreateFloraSystem(
         s_grassPlacements, s_grassCount,
         s_reedPlacements, s_reedCount,
@@ -1074,7 +1197,9 @@ void InitSongQuaoMap(void)
             .shrubPlacements = s_songQuaoShrubs,
             .shrubCount = s_songQuaoShrubCount,
             .shrubDrawDistance = 95.0f,
+            .grassPlacementSeeds = s_grassPlacementSeeds,
         });
+    const double floraMs = (GetTime() - geometryStart) * 1000.0;
     FreeFloraScratch();
 
     EnvShadow_SetMapCasterCallback(DrawSongQuaoShadowCasters, NULL);
@@ -1095,43 +1220,11 @@ void InitSongQuaoMap(void)
 
     s_fluff = MapProp_CreateFluffSystem(64, 0x6a1f29u);
 
-    // Scenic Xianxia trees & bamboo groves along valley ridges and riverbanks
-    {
-        static const MapTreePlacement kSongQuaoTrees[] = {
-            // Peach Blossom grove near central clearing & upper path
-            {.position = {76.0f, 0.0f, 134.0f}, .scaleXZ = 1.15f, .scaleY = 1.10f, .rotationDeg = 25.0f, .phase = 0.12f, .canopyTint = {255, 224, 232, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
-            {.position = {112.0f, 0.0f, 162.0f}, .scaleXZ = 1.25f, .scaleY = 1.18f, .rotationDeg = 140.0f, .phase = 0.41f, .canopyTint = {255, 214, 226, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
-            {.position = {82.0f, 0.0f, 168.0f}, .scaleXZ = 1.05f, .scaleY = 1.00f, .rotationDeg = 275.0f, .phase = 0.73f, .canopyTint = {255, 232, 238, 255}, .archetype = MAP_TREE_PEACH_BLOSSOM},
-            // Weeping Willows leaning over lake & river bends
-            {.position = {SONG_QUAO_LAKE_CENTER_X - 16.0f, 0.0f, SONG_QUAO_LAKE_CENTER_Z + 9.0f}, .scaleXZ = 1.20f, .scaleY = 1.15f, .rotationDeg = 45.0f, .phase = 0.22f, .canopyTint = {225, 245, 210, 255}, .archetype = MAP_TREE_WEEPING_WILLOW},
-            {.position = {SONG_QUAO_LAKE_CENTER_X + 18.0f, 0.0f, SONG_QUAO_LAKE_CENTER_Z - 11.0f}, .scaleXZ = 1.10f, .scaleY = 1.10f, .rotationDeg = 200.0f, .phase = 0.58f, .canopyTint = {215, 240, 200, 255}, .archetype = MAP_TREE_WEEPING_WILLOW},
-            // Ancient Pines on outer ridges
-            {.position = {58.0f, 0.0f, 118.0f}, .scaleXZ = 1.35f, .scaleY = 1.30f, .rotationDeg = 60.0f, .phase = 0.15f, .canopyTint = {230, 245, 225, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
-            {.position = {134.0f, 0.0f, 112.0f}, .scaleXZ = 1.40f, .scaleY = 1.35f, .rotationDeg = 185.0f, .phase = 0.67f, .canopyTint = {225, 240, 220, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
-            {.position = {62.0f, 0.0f, 195.0f}, .scaleXZ = 1.25f, .scaleY = 1.20f, .rotationDeg = 310.0f, .phase = 0.89f, .canopyTint = {235, 248, 228, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
-            {.position = {128.0f, 0.0f, 205.0f}, .scaleXZ = 1.30f, .scaleY = 1.28f, .rotationDeg = 95.0f, .phase = 0.34f, .canopyTint = {228, 242, 222, 255}, .archetype = MAP_TREE_ANCIENT_PINE},
-            // Jade Bamboo clusters
-            {.position = {68.0f, 0.0f, 146.0f}, .scaleXZ = 1.00f, .scaleY = 1.10f, .rotationDeg = 15.0f, .phase = 0.05f, .canopyTint = {232, 250, 220, 255}, .archetype = MAP_TREE_BAMBOO},
-            {.position = {69.5f, 0.0f, 147.8f}, .scaleXZ = 0.90f, .scaleY = 0.98f, .rotationDeg = 110.0f, .phase = 0.28f, .canopyTint = {226, 245, 214, 255}, .archetype = MAP_TREE_BAMBOO},
-            {.position = {67.2f, 0.0f, 148.5f}, .scaleXZ = 1.08f, .scaleY = 1.18f, .rotationDeg = 225.0f, .phase = 0.51f, .canopyTint = {238, 252, 225, 255}, .archetype = MAP_TREE_BAMBOO},
-            {.position = {122.0f, 0.0f, 142.0f}, .scaleXZ = 1.05f, .scaleY = 1.12f, .rotationDeg = 40.0f, .phase = 0.19f, .canopyTint = {232, 250, 220, 255}, .archetype = MAP_TREE_BAMBOO},
-            {.position = {123.4f, 0.0f, 140.6f}, .scaleXZ = 0.92f, .scaleY = 1.02f, .rotationDeg = 165.0f, .phase = 0.63f, .canopyTint = {226, 245, 214, 255}, .archetype = MAP_TREE_BAMBOO},
-            // Lush Meadow Oaks & Silver-White Birches (learned spline-tube + arched frond algorithm)
-            {.position = {72.0f, 0.0f, 122.0f}, .scaleXZ = 1.15f, .scaleY = 1.12f, .rotationDeg = 35.0f, .phase = 0.14f, .canopyTint = {226, 246, 206, 255}, .archetype = MAP_TREE_MEADOW_OAK},
-            {.position = {118.0f, 0.0f, 178.0f}, .scaleXZ = 1.22f, .scaleY = 1.18f, .rotationDeg = 155.0f, .phase = 0.48f, .canopyTint = {230, 248, 210, 255}, .archetype = MAP_TREE_MEADOW_OAK},
-            {.position = {78.0f, 0.0f, 184.0f}, .scaleXZ = 1.05f, .scaleY = 1.10f, .rotationDeg = 70.0f, .phase = 0.31f, .canopyTint = {236, 250, 216, 255}, .archetype = MAP_TREE_MEADOW_BIRCH},
-            {.position = {116.0f, 0.0f, 128.0f}, .scaleXZ = 1.08f, .scaleY = 1.14f, .rotationDeg = 240.0f, .phase = 0.77f, .canopyTint = {232, 248, 212, 255}, .archetype = MAP_TREE_MEADOW_BIRCH},
-        };
-        MapTreePlacement scaledTrees[sizeof(kSongQuaoTrees) / sizeof(kSongQuaoTrees[0])];
-        int treeCount = (int)(sizeof(kSongQuaoTrees) / sizeof(kSongQuaoTrees[0]));
-        for (int i = 0; i < treeCount; i++)
-        {
-            scaledTrees[i] = kSongQuaoTrees[i];
-            scaledTrees[i].position.x *= s_scaleXZ;
-            scaledTrees[i].position.z *= s_scaleXZ;
-        }
-        s_trees = MapProp_CreateTreeSystem(scaledTrees, treeCount, &s_ground, kMapCenter, fminf(120.0f * s_scaleXZ, 185.0f));
-    }
+    const double treeStart = GetTime();
+    s_trees = MapProp_CreateTreeSystem(s_scaledTrees, SONG_QUAO_TREE_COUNT, &s_ground,
+                                      kMapCenter, fminf(120.0f * s_scaleXZ, 185.0f));
+    TraceLog(LOG_INFO, "SONG_QUAO_VEGETATION_INIT: flora_ms=%.3f trees_ms=%.3f", floraMs,
+             (GetTime() - treeStart) * 1000.0);
     s_ready = true;
 }
 

@@ -1388,31 +1388,34 @@ static unsigned int ClothTest_HashAllMeshes(const Model *model) {
     if (!model) return h;
     for (int m = 0; m < model->meshCount; m++) {
         const Mesh *mesh = &model->meshes[m];
-        if (!mesh->animVertices) continue;
-        int count = mesh->vertexCount * 3;
-        for (int i = 0; i < count; i++) {
-            float v = mesh->animVertices[i];
-            unsigned int bits = 0;
-            memcpy(&bits, &v, sizeof(bits));
-            h = (h ^ bits) * 16777619u;
+        if (!mesh->vertices && !mesh->animVertices) continue;
+        for (int v = 0; v < mesh->vertexCount; v++) {
+            Vector3 p = {0};
+            if (!CharacterModel_EvalSkinnedVertex(*model, m, v, &p)) continue;
+            float coords[3] = { p.x, p.y, p.z };
+            for (int c = 0; c < 3; c++) {
+                unsigned int bits = 0;
+                memcpy(&bits, &coords[c], sizeof(bits));
+                h = (h ^ bits) * 16777619u;
+            }
         }
     }
     return h;
 }
 
-// Bounds of the last CPU-skinned garment. Used to catch a garment that collapsed
+// Bounds of the last skinned garment. Used to catch a garment that collapsed
 // onto its parent bone (hem at the hips) or exploded sideways (sleeves splayed).
 static void ClothTest_SkinnedBounds(const Model *model, float *outMinY, float *outMaxAbsX) {
     float minY = 1.0e9f, maxAbsX = 0.0f;
     if (model) {
         for (int m = 0; m < model->meshCount; m++) {
             const Mesh *mesh = &model->meshes[m];
-            if (!mesh->animVertices) continue;
+            if (!mesh->vertices && !mesh->animVertices) continue;
             for (int v = 0; v < mesh->vertexCount; v++) {
-                float x = mesh->animVertices[v * 3 + 0];
-                float y = mesh->animVertices[v * 3 + 1];
-                if (y < minY) minY = y;
-                if (fabsf(x) > maxAbsX) maxAbsX = fabsf(x);
+                Vector3 p = {0};
+                if (!CharacterModel_EvalSkinnedVertex(*model, m, v, &p)) continue;
+                if (p.y < minY) minY = p.y;
+                if (fabsf(p.x) > maxAbsX) maxAbsX = fabsf(p.x);
             }
         }
     }

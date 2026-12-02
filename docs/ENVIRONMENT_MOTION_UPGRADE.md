@@ -211,3 +211,29 @@ Status legend: `TODO` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `BENCHMARKED`
 ### 5.4 Known Limitations & Unverified Platforms
 - **Android / Mali GPU hardware:** Not locally connected. All Mali Vulkan/GLSL constraints (`textureLod` in divergent branches, no `dFdx`/`dFdy` in divergent flow, non-sin hash noise, FP16 HDR clamp `<= 64.0`, `RLVK_MAX_SHADER_UNIFORMS = 160` budget, base-name-first uniform array lookups) were enforced statically and validated on macOS MoltenVK, but **on-device Mali runtime verification remains pending**.
 - **Pre-existing unrelated failures:** The 5 `WUXING_AUTOTEST=1` failures (`net_wire_format`, `character_animation_system` missing `withdrawing_sword` clip in user's modified `humanoid_anims.glb`, `ui_wardrobe_system`, `skill_use_xp_and_pvp_nullification`, `net_p2p_explore_optimization`) were present at baseline and outside scope.
+
+---
+
+## 6. Reusable Showcase VFX & Flagship Skill Integration (`TESTED` & Visually Verified)
+
+To make all P0–P4 MotionField, Volumetric Fog Carving/Advection/Emission, Timed Surface-State Zone (`SCORCH`/`FROST`/`WET`), and Environmental Coupling upgrades immediately visible in-game and reusable by future skills:
+
+- **New Reusable Composition:** `core/composition/common/vc_martial_env_burst.inl` (`VFX_ComposeMartialEnvBurst` / `VFX_ComposeMartialEnvBurstEx` / `VFX_KillMartialEnvBurst`), wired into `core/composition/visual_composer.h/.c` and registered as **`MARTIAL ENV BURST`** (index `54`) in `sandbox/vfx_test.c` (`<` / `>` cycles all 6 presets + full Inspector controls):
+  - `0: CONE BLAST (GIANG LONG)` — Directional wave + toroidal vortex + ambient mist carving + golden dragon ribbons & particles.
+  - `1: GROUND WAVE (DIA CHAN)` — Terrain-following pressure wave + shockwave mist carver + timed `WET` ground zone + debris/dust.
+  - `2: BLADE WAKE (KIEM KHI)` — High-speed blade wake corridor + mist tunnel carver + steel-cyan ribbons & sever line.
+  - `3: THERMAL PLUME (HOA HE)` — Buoyant thermal plume + glowing HDR emissive fire-smoke volume + timed `SCORCH` grass zone + embers.
+  - `4: COLD DOWNDRAFT (BANG HE)` — Swirling cold downdraft + dense icy mist volume + timed `FROST` rime grass zone + ice ribbons.
+  - `5: FORMATION RING (PHAP TRAN)` — Toroidal spirit-qi circulation + glowing jade-cyan vortex mist + calm carved center eye + orbiting ribbons.
+- **4 Flagship Gameplay Skills Wired to `MotionRecipe_*`:**
+  - `skills/fire/gltbc_khang_long_huu_hoi_skill/gltbc_khang_long_huu_hoi_skill.c`: `MotionRecipe_ConeBlast` on launch + `MotionRecipe_ThermalPlume` (glowing smoke + `SCORCH`) on impact.
+  - `skills/earth/btbc_dia_liet_chan_ba_skill/btbc_dia_liet_chan_ba_skill.c`: `MotionRecipe_GroundWave` (terrain-following wave + fog carver + `WET` zone).
+  - `skills/metal/tcdk_nhat_kiem_doan_thien_skill/tcdk_nhat_kiem_doan_thien_skill.c`: `MotionRecipe_BladeWake` along dash path (wake + fog corridor).
+  - `skills/water/ice_crystal_lance_skill/ice_crystal_lance_skill.c`: `MotionRecipe_ColdDowndraft` at target (cold mist + timed `FROST` grass zone).
+- **Verification:**
+  - `cmake --build build -j4`: PASS (0 errors); all 3 Python validators PASS; `frame_delta_determinism` (89 sources) PASS; `environment_martial_coupling` (32/32) PASS.
+  - **Bright-Background Matrix (`scripts/render_vfx_matrix.sh "MARTIAL ENV BURST" 25 55 90`):**
+    - Frame 55 (`white`): `cover% = 22.0%`, `darken% = 99.7%`, `structure = 0.080`, `absvar = 9.7`.
+    - Frame 90 (`white`): `cover% = 27.1%`, `darken% = 99.9%`, `structure = 0.097`, `absvar = 11.4`.
+    - Visually verified `dark_w55.png` and `white_w55.png`: clear volumetric mist carving with rim compression, swirling motion-coupled particles, and curved ribbons on both dark and pure white plates.
+  - **Real-Map Visual Captures (`/tmp/env_upgrade_martial_vfx/song_quao_preset_{0,3,4}.png`):** Verified mist carving + grass/river coupling (`preset 0`), HDR glowing orange thermal smoke plume + scorched grass (`preset 3`), and dense icy downdraft mist + frosted silver-blue rime grass (`preset 4`).

@@ -121,7 +121,7 @@ void VFXLight_GetStats(int *active, int *max) {
 // per frame: there are a handful of lit shaders (character, ground, props), and
 // GetShaderLocation is a driver round-trip that has no business running 60 times
 // a second per uniform.
-#define VFXLIGHT_SHADER_CACHE 8
+#define VFXLIGHT_SHADER_CACHE 16
 
 // The SHADER-side array size, which is NOT MAX_VFX_LIGHTS. That one is the POOL
 // size (16); the uniform arrays declared in vfx_lights.glsl hold 4. Uploading

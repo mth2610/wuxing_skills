@@ -354,6 +354,8 @@ endforeach()
 file(GLOB_RECURSE MAP_ASSETS CONFIGURE_DEPENDS 
     "maps/**/*.fs"
     "maps/**/*.vs"
+    "maps/**/*.glsl"
+    "maps/**/*.comp"
     "maps/**/*.png"
 )
 foreach(asset_path ${MAP_ASSETS})
@@ -403,6 +405,8 @@ configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_
 configure_file(environment/volumetric/shaders/volumetric_composite.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_composite.fs COPYONLY)
 configure_file(environment/volumetric/shaders/height_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/height_fog.fs COPYONLY)
 configure_file(environment/volumetric/shaders/fog_media_common.glsl ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/fog_media_common.glsl COPYONLY)
+configure_file(core/shaders/surface_lit_skinned.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/surface_lit_skinned.vs COPYONLY)
+configure_file(environment/shaders/shadow_depth_skinned.vs ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/shadow_depth_skinned.vs COPYONLY)
 # Backward-compatibility copies for core/volumetric/shaders
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/core/volumetric/shaders)
 configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/core/volumetric/shaders/volumetric_fog.fs COPYONLY)

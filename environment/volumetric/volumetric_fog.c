@@ -429,6 +429,41 @@ void VolumetricFog_SetDistantCoverage(float areaRatio) {
 }
 float VolumetricFog_GetDistantCoverage(void) { return s_distantCoverage; }
 
+static Camera3D s_lastFogCam = {0};
+static bool s_hasLastFogCam = false;
+static int s_lastFogVolCount = -1;
+
+static bool FogHasVisibleLocalVolume(Camera3D cam, float maxDist) {
+    int count = FogVolume_GetActiveCount();
+    if (count <= 0) return false;
+    Vector3 fwd = Vector3Subtract(cam.target, cam.position);
+    float fwdLenSq = Vector3LengthSqr(fwd);
+    if (!(fwdLenSq > 1e-8f)) return true; // degenerate cam -> conservative
+    fwd = Vector3Scale(fwd, 1.0f / sqrtf(fwdLenSq));
+    float halfFovRad = (cam.projection == CAMERA_ORTHOGRAPHIC)
+        ? (60.0f * DEG2RAD)
+        : fminf(fmaxf(cam.fovy, 10.0f), 170.0f) * 0.5f * DEG2RAD;
+    // Generous cone cos (covers horizontal aspect up to 2.5:1 + margin)
+    float cosCone = cosf(fminf(halfFovRad * 1.65f + 0.15f, 1.55f));
+    for (int i = 0; i < count; ++i) {
+        const LocalFogVolume *v = FogVolume_GetByIndex(i);
+        if (!v || !v->active) continue;
+        float r = fmaxf(v->extents.x, fmaxf(v->extents.y, v->extents.z));
+        if (!(r > 0.0f) || !isfinite(r)) continue;
+        float boundR = r * 1.5f;
+        Vector3 toV = Vector3Subtract(v->position, cam.position);
+        float distSq = Vector3LengthSqr(toV);
+        float maxR = maxDist + boundR;
+        if (distSq > maxR * maxR) continue;
+        if (distSq <= boundR * boundR) return true; // camera inside/near volume
+        float dist = sqrtf(distSq);
+        float along = Vector3DotProduct(toV, fwd);
+        if (along + boundR < 0.0f) continue; // strictly behind camera
+        if (along + boundR >= dist * cosCone) return true;
+    }
+    return false;
+}
+
 void VolumetricFog_PreFrame(void) {
     if (!s_tuningRegistered) {
         s_tuningRegistered = true;
@@ -438,7 +473,11 @@ void VolumetricFog_PreFrame(void) {
     if (FogResolveAvailable(GfxQuality_Get()) == FOG_MODE_OFF) return;
     AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
     bool hasGlobal = atmos.enabled && (atmos.density.baseDensity > 0.0f) && !(atmos.start > 3.0f && s_distantCoverage <= 0.0f);
-    if (!hasGlobal && FogVolume_GetActiveCount() == 0) return;
+    int activeVols = FogVolume_GetActiveCount();
+    if (!hasGlobal && activeVols == 0) return;
+    if (!hasGlobal && s_hasLastFogCam && activeVols <= s_lastFogVolCount &&
+        !FogHasVisibleLocalVolume(s_lastFogCam, 220.0f))
+        return;
     int w=SceneTargets_GetWidth(), h=SceneTargets_GetHeight();
     if (w>0 && h>0) SceneTargets_RequestSoftDepthRegion((Rectangle){0,0,(float)w,(float)h});
 }
@@ -453,7 +492,11 @@ void VolumetricFog_Render(Camera3D camera) {
 
     AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
     bool hasGlobal = atmos.enabled && (atmos.density.baseDensity > 0.0f) && !(atmos.start > 3.0f && s_distantCoverage <= 0.0f);
-    if (!hasGlobal && FogVolume_GetActiveCount() == 0) return;
+    int activeVols = FogVolume_GetActiveCount();
+    s_lastFogCam = camera;
+    s_hasLastFogCam = true;
+    s_lastFogVolCount = activeVols;
+    if (!hasGlobal && (activeVols == 0 || !FogHasVisibleLocalVolume(camera, 220.0f))) return;
 
     if (!SceneTargets_CanRunPostPass()) return;
     Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();

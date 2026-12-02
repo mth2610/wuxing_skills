@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <math.h>
 #include <time.h>
+#include <vulkan/vulkan.h>
 
 #include "raylib.h"
 
@@ -23,9 +24,39 @@ void TraceLog(int logLevel, const char *text, ...)
     va_end(args);
 }
 
+enum BufferFailure { BUFFER_FAILURE_NONE, BUFFER_FAILURE_CREATE, BUFFER_FAILURE_ALLOCATE, BUFFER_FAILURE_BIND };
+static enum BufferFailure bufferFailure;
+
+static VkResult testCreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
+                                 const VkAllocationCallbacks *allocator, VkBuffer *buffer)
+{
+    if (bufferFailure == BUFFER_FAILURE_CREATE) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    return vkCreateBuffer(device, info, allocator, buffer);
+}
+
+static VkResult testAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
+                                   const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
+{
+    if (bufferFailure == BUFFER_FAILURE_ALLOCATE) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    return vkAllocateMemory(device, info, allocator, memory);
+}
+
+static VkResult testBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
+                                     VkDeviceSize offset)
+{
+    if (bufferFailure == BUFFER_FAILURE_BIND) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    return vkBindBufferMemory(device, buffer, memory, offset);
+}
+
+#define vkCreateBuffer testCreateBuffer
+#define vkAllocateMemory testAllocateMemory
+#define vkBindBufferMemory testBindBufferMemory
 #define TRACELOG(level, ...) TraceLog(level, __VA_ARGS__)
 #define RLVK_IMPLEMENTATION
 #include "rlvk.h"
+#undef vkBindBufferMemory
+#undef vkAllocateMemory
+#undef vkCreateBuffer
 
 static int g_failures = 0;
 #define CHECK(cond, name) do { \
@@ -36,6 +67,31 @@ static int g_failures = 0;
 #include "rlvk_particle_motion_test.h"
 #include "rlvk_ribbon_motion_test.h"
 #include "rlvk_emitter_events_test.h"
+
+static int countOccupiedBufferSlots(void)
+{
+    int occupied = 0;
+    for (u32 i = 1; i < RLVK_MAX_BUFFER_SLOTS; i++)
+        if (RLVK.bufferSlots[i].inUse) occupied++;
+    return occupied;
+}
+
+static void testShaderBufferAllocationFailure(void)
+{
+    const int occupied = countOccupiedBufferSlots();
+    const ill localBytes = s_memLocalBytes;
+
+    bufferFailure = BUFFER_FAILURE_CREATE;
+    CHECK(rlLoadShaderBuffer(64, NULL, RL_DYNAMIC_COPY) == 0, "SSBO create failure returns zero");
+    bufferFailure = BUFFER_FAILURE_ALLOCATE;
+    CHECK(rlLoadShaderBuffer(64, NULL, RL_DYNAMIC_COPY) == 0, "SSBO device memory failure returns zero");
+    bufferFailure = BUFFER_FAILURE_BIND;
+    CHECK(rlLoadShaderBuffer(64, NULL, RL_DYNAMIC_COPY) == 0, "SSBO bind failure returns zero");
+    bufferFailure = BUFFER_FAILURE_NONE;
+
+    CHECK(countOccupiedBufferSlots() == occupied, "failed SSBOs release their reserved slots");
+    CHECK(s_memLocalBytes == localBytes, "failed SSBOs release their device memory accounting");
+}
 
 static void testDiskCacheContract(const char *rejectedFile)
 {
@@ -300,6 +356,7 @@ int main(int argc, char **argv)
     rlglInit(640, 480);
     CHECK(rlGetVersion() >= 0, "rlglInit survived");
     CHECK(RLVK.pipelineCache != VK_NULL_HANDLE, "pipeline cache initialized after optional disk seed");
+    testShaderBufferAllocationFailure();
     testDeferredRetirement();
     testPipelinePrewarm();
 

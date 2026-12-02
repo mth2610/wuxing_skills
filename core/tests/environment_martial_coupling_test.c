@@ -140,24 +140,24 @@ int main(void)
     /* 4a. ConeBlast */
     MotionRecipeConeBlastDesc cb = MotionRecipe_ConeBlastDefault();
     MotionRecipeInstance inst1 = MotionRecipe_ConeBlast(&cb);
-    CHECK(inst1.valid && inst1.fieldCount == 2 && inst1.fogCarverCount == 1, "ConeBlast spawns wave+torus+carver");
+    CHECK(inst1.valid && inst1.fieldCount == 2, "ConeBlast spawns wave+torus (live carver via MotionFields)");
     MotionRecipe_Stop(&inst1);
-    CHECK(!inst1.valid && s_mockCarverDestroyed == 1, "ConeBlast stops cleanly");
+    CHECK(!inst1.valid, "ConeBlast stops cleanly");
 
     /* 4b. GroundWave */
     MotionRecipeGroundWaveDesc gw = MotionRecipe_GroundWaveDefault();
     gw.applySurfaceState = true;
     gw.surfaceKind = MOTION_SURFACE_WET;
     MotionRecipeInstance inst2 = MotionRecipe_GroundWave(&gw);
-    CHECK(inst2.valid && inst2.fieldCount == 1 && inst2.fogCarverCount == 1 && s_lastSurfaceKind == MOTION_SURFACE_WET,
-          "GroundWave spawns terrain wave+carver+surface zone");
+    CHECK(inst2.valid && inst2.fieldCount == 1 && s_lastSurfaceKind == MOTION_SURFACE_WET,
+          "GroundWave spawns terrain wave+surface zone (live carver via MotionFields)");
     MotionRecipe_Stop(&inst2);
     CHECK(!inst2.valid, "GroundWave stops cleanly");
 
     /* 4c. BladeWake */
     MotionRecipeBladeWakeDesc bw = MotionRecipe_BladeWakeDefault();
     MotionRecipeInstance inst3 = MotionRecipe_BladeWake(&bw);
-    CHECK(inst3.valid && inst3.fieldCount == 1 && inst3.fogCarverCount == 1, "BladeWake spawns wake+carver");
+    CHECK(inst3.valid && inst3.fieldCount == 1, "BladeWake spawns wake (live carver via MotionFields)");
     MotionRecipe_Stop(&inst3);
     CHECK(!inst3.valid, "BladeWake stops cleanly");
 

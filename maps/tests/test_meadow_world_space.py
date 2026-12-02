@@ -129,7 +129,7 @@ def close(actual, expected):
 
 def check_shader_world_math():
     paths = ROOT / "maps/toolkit/shaders"
-    visible = (paths / "nature_lit_parametric.vs").read_text()
+    visible = (paths / "nature_lit_parametric.glsl").read_text()
     shadow = (paths / "nature_shadow_parametric.vs").read_text()
     root = (paths / "nature_parametric.glsl").read_text()
     expressions = {

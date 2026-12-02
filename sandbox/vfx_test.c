@@ -870,6 +870,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_EarthCrack_GetParams(VFX_EarthCrack_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST"))
+    {
+        s_inspectorParamCount = VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1445,6 +1449,10 @@ static void VFXTest_StopFixtures(void)
         VFX_KillDragonQi(s_vfxFixtureHandle[53]);
     s_vfxFixtureHandle[53] = -1;
     s_vfxFixtureLastTime[53] = -1.0f;
+    if (s_vfxFixtureHandle[54] >= 0)
+        VFX_KillMartialEnvBurst(s_vfxFixtureHandle[54]);
+    s_vfxFixtureHandle[54] = -1;
+    s_vfxFixtureLastTime[54] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1591,7 +1599,7 @@ static const char* s_newFxNames[] = {
     "SWEEP SLASH", "MOTION RIBBON TRAIL", "VACUUM RING", "[TRAIL/FLOW] VOLUME TRAIL", "FISSURE STREAK", "STONE PILLAR",
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
-    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI"
+    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST"
 };
 // @gen:newfx_names end
 
@@ -1616,7 +1624,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 6, 6, 6, 4, 4, 0, 0, 5, 1,
     1, 2, 2, 2, 2, 4, 4, 1, 1, 1,
-    3, 4, 5, 6,
+    3, 4, 5, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2268,6 +2276,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("GUIDED MOTION")) return s_guidedFixturePresetNames[s_guidedFixturePreset];
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);
+    if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME")) return VFX_SmokeStyle_Name(s_smokeVolumeFixtureStyle);
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
     if (VFXTest_IsNewFxNamed("DECAL")) return VFX_DecalVariant_Name(s_decalFixtureVariant);
@@ -3407,6 +3416,23 @@ void VFXTest_Draw3D(void)
                 }
             }
         }
+        else if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_MartialEnvBurstConfig *mcfg = VFX_MartialEnvBurst_GetLiveConfig();
+                VFX_MartialEnvPreset nextPreset = (VFX_MartialEnvPreset)(((int)mcfg->preset + direction + VFX_MARTIAL_ENV_PRESET_COUNT) % VFX_MARTIAL_ENV_PRESET_COUNT);
+                VFX_MartialEnvBurst_ApplyPreset(mcfg, nextPreset);
+                VFXTest_RefreshInspectorParams(true);
+                if (s_vfxFixtureHandle[54] >= 0) {
+                    VFX_KillMartialEnvBurst(s_vfxFixtureHandle[54]);
+                    s_vfxFixtureHandle[54] = -1;
+                }
+                s_vfxFixtureHandle[54] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
+                TraceLog(LOG_INFO, "MARTIAL ENV BURST preset: %s (> next; , previous)", VFX_MartialEnvBurstPreset_Name(mcfg->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("GUIDED LIQUID"))
         {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
@@ -3816,6 +3842,15 @@ void VFXTest_Draw3D(void)
                   s_vfxFixtureLastTime[53] = s_meshTime;
                   if (s_vfxFixtureHandle[53] < 0)
                       s_vfxFixtureHandle[53] = VFX_ComposeDragonQi(s_prefabStartPos, VC_MAT_FIRE);
+                  break;
+              }
+              case 54: {
+                  if (s_meshTime < s_vfxFixtureLastTime[54] && s_vfxFixtureHandle[54] >= 0)
+                      VFX_KillMartialEnvBurst(s_vfxFixtureHandle[54]);
+                  if (s_meshTime < s_vfxFixtureLastTime[54]) s_vfxFixtureHandle[54] = -1;
+                  s_vfxFixtureLastTime[54] = s_meshTime;
+                  if (s_vfxFixtureHandle[54] < 0)
+                      s_vfxFixtureHandle[54] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
                   break;
               }
           }

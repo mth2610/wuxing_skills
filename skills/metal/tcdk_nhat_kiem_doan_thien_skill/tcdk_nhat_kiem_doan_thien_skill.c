@@ -4,6 +4,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
+#include "core/motion/motion_env_recipe.h"
 #include "core/afterimage.h"
 #include "core/time_fx.h"
 #include "core/wind/wind_system.h"
@@ -34,6 +35,7 @@ typedef struct {
     float   damage;
     float   sizeScale;
     bool    hitIds[MAX_AGENTS];
+    MotionRecipeInstance wakeRecipe;
 } NhatKiemInst;
 
 static NhatKiemInst s_inst[MAX_NKDT_INST];
@@ -46,6 +48,7 @@ static void AbortTcdkNhatKiem(int agentId)
 {
     for (int i = 0; i < MAX_NKDT_INST; i++) {
         if (s_inst[i].active && s_inst[i].ownerAgentId == agentId) {
+            MotionRecipe_Stop(&s_inst[i].wakeRecipe);
             s_inst[i].active = false;
         }
     }
@@ -158,6 +161,17 @@ void UpdateTcdkNhatKiemDoanThienSkill(float dt, Vector3 enemyPos, float enemyRad
             VFX_MartialShockCone_Spawn(pA, inst->dir, VC_MAT_METAL, 3.2f * inst->sizeScale, 1.05f * inst->sizeScale, 0.24f);
             VFX_SpawnShockRing(pA, inst->dir, VC_MAT_METAL, 1.8f * inst->sizeScale, 0.26f);
             Wind_SpawnGust(pA, inst->dir, 2.0f * inst->sizeScale, 11.0f, 0.22f);
+            {
+                MotionRecipeBladeWakeDesc bw = MotionRecipe_BladeWakeDefault();
+                bw.startPos = pA;
+                bw.endPos = pB;
+                bw.bladeVelocityMps = Vector3Scale(inst->dir, 24.0f);
+                bw.radiusM = 0.95f * inst->sizeScale;
+                bw.tailLifetimeSec = 0.90f;
+                bw.emissionDurationSec = 0.35f;
+                bw.carveFog = true;
+                inst->wakeRecipe = MotionRecipe_BladeWake(&bw);
+            }
         }
 
         if (inst->elapsed <= dashEnd) {
@@ -229,5 +243,8 @@ void DrawTcdkNhatKiemDoanThienSkill(void)
 
 void UnloadTcdkNhatKiemDoanThienSkill(void)
 {
-    for (int i = 0; i < MAX_NKDT_INST; i++) s_inst[i].active = false;
+    for (int i = 0; i < MAX_NKDT_INST; i++) {
+        MotionRecipe_Stop(&s_inst[i].wakeRecipe);
+        s_inst[i].active = false;
+    }
 }

@@ -25,6 +25,11 @@ uniform vec4  u_frustumPlanes[6];
 
 shared uint s_lodCounts[3];
 shared uint s_lodBase[3];
+shared int s_blockLod;
+
+const int BLOCK_REJECT = -3;
+const int BLOCK_PARTIAL = -2;
+const int BLOCK_INSIDE = -1;
 
 // Deterministic rank: preserve the legacy hash and IGN distribution.
 float TuftRank(vec2 root)
@@ -50,7 +55,54 @@ float LodWeight(float center, float halfWidth, float dist)
     return smoothstep(lo, hi, dist);
 }
 
-int ClassifyTuft(vec4 t)
+int ClassifyBlock()
+{
+    // The C bake appends two records per workgroup after all stable tuft IDs.
+    uint index = uint(u_tuftCount) + gl_WorkGroupID.x * 2u;
+    vec4 minimum = b_tufts[index];
+    vec3 maximum = b_tufts[index + 1u].xyz;
+    if (minimum.w < 0.0) return BLOCK_PARTIAL;
+
+    // Bound the shader's Y-weighted, +/-14% world-space distance warp.
+    // Widen both ends to keep floating-point edge cases on the exact path.
+    vec3 minDelta = minimum.xyz - u_lodCam;
+    vec3 maxDelta = maximum - u_lodCam;
+    vec3 farDelta = max(abs(minDelta), abs(maxDelta));
+    vec3 nearDelta = max(max(minDelta, -maxDelta), vec3(0.0));
+    farDelta.y *= 0.35;
+    nearDelta.y *= 0.35;
+    float nearest = max(length(nearDelta) * 0.859 - 0.01, 0.0);
+    bool hasFade = u_drawDistSq > 0.0;
+    if (hasFade && nearest * nearest > u_drawDistSq) return BLOCK_REJECT;
+
+    bool inside = true;
+    vec3 maxAbsRoot = max(abs(minimum.xyz), abs(maximum));
+    for (int p = 0; p < 6; p++) {
+        vec4 plane = u_frustumPlanes[p];
+        vec3 left = min(plane.xyz * minimum.xyz, plane.xyz * maximum);
+        vec3 right = max(plane.xyz * minimum.xyz, plane.xyz * maximum);
+        float tolerance = (1.0 + abs(plane.w) + dot(abs(plane.xyz), maxAbsRoot) +
+                           minimum.w) * (1.0 / 65536.0);
+        float positive = (right.x + right.y + right.z) + plane.w;
+        if (positive + minimum.w < -tolerance) return BLOCK_REJECT;
+        float negative = (left.x + left.y + left.z) + plane.w;
+        inside = inside && negative >= tolerance;
+    }
+    if (!inside) return BLOCK_PARTIAL;
+
+    float farthest = length(farDelta) * 1.141 + 0.01;
+    float fadeStartSq = u_fadeStartSq > 0.0 ? u_fadeStartSq : u_drawDistSq * 0.4624;
+    if (hasFade && farthest * farthest > min(fadeStartSq, u_drawDistSq)) return BLOCK_INSIDE;
+    if (u_lodBands.y <= 0.0) return 0;
+    if (nearest > u_lodBands.y + u_lodBands.w) return 2;
+    if (farthest < u_lodBands.y - u_lodBands.w) {
+        if (u_lodBands.x <= 0.0 || farthest < u_lodBands.x - u_lodBands.z) return 0;
+        if (nearest > u_lodBands.x + u_lodBands.z) return 1;
+    }
+    return BLOCK_INSIDE;
+}
+
+int ClassifyTuft(vec4 t, bool testFrustum)
 {
     vec3 d = t.xyz - u_lodCam;
     vec3 hd = vec3(d.x, d.y * 0.35, d.z);
@@ -59,10 +111,12 @@ int ClassifyTuft(vec4 t)
 
     // Preserve the conservative pre-reject and the six-plane sphere test.
     if (hasFade && rawDistSq * 0.7396 > u_drawDistSq) return -1;
-    float negR = -t.w;
-    for (int p = 0; p < 6; p++) {
-        if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < negR)
-            return -1;
+    if (testFrustum) {
+        float negR = -t.w;
+        for (int p = 0; p < 6; p++) {
+            if (dot(u_frustumPlanes[p].xyz, t.xyz) + u_frustumPlanes[p].w < negR)
+                return -1;
+        }
     }
 
     bool hasLod = u_lodBands.y > 0.0;
@@ -107,18 +161,34 @@ int ClassifyTuft(vec4 t)
 
 void main()
 {
+    uint first = gl_WorkGroupID.x * gl_WorkGroupSize.x;
+    if (u_tuftCount <= 0 || first >= uint(u_tuftCount)) return;
     uint lid = gl_LocalInvocationID.x;
+    if (lid == 0u) s_blockLod = ClassifyBlock();
     if (lid < 3u) {
         s_lodCounts[lid] = 0u;
         s_lodBase[lid] = 0u;
     }
     barrier();
 
-    uint id = gl_GlobalInvocationID.x;
+    int blockLod = s_blockLod;
+    if (blockLod == BLOCK_REJECT) return;
+
+    uint liveCount = min(gl_WorkGroupSize.x, uint(u_tuftCount) - first);
+    uint id = first + lid;
+    if (blockLod >= 0) {
+        // A fully visible single-LOD block needs just one global reservation.
+        if (lid == 0u) s_lodBase[0] = atomicAdd(b_cmds[uint(blockLod) * 5u + 1u], liveCount);
+        barrier();
+        if (lid < liveCount)
+            b_visibleIds[uint(blockLod) * u_bandStride + s_lodBase[0] + lid] = id;
+        return;
+    }
+
     int lod = -1;
     uint localSlot = 0u;
-    if (u_tuftCount > 0 && id < uint(u_tuftCount)) {
-        lod = ClassifyTuft(b_tufts[id]);
+    if (lid < liveCount) {
+        lod = ClassifyTuft(b_tufts[id], blockLod == BLOCK_PARTIAL);
         if (lod >= 0) localSlot = atomicAdd(s_lodCounts[lod], 1u);
     }
 

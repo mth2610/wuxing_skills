@@ -14,6 +14,7 @@ void GTAO_SetEnabled(bool enabled);
 // True if AO is enabled and the horizon shader/config are available. Does
 // not require allocated AO targets, so it can drive depth snapshot requests.
 bool GTAO_IsEnabled(void);
+bool GTAO_IsExplicitlyEnabled(void);
 
 // At 2D time after SceneTargets_SnapshotDepth(): input is CURRENT positive
 // linear view-Z at ceil(sceneWidth/2) x ceil(sceneHeight/2), not raw depth.

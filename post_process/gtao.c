@@ -1,4 +1,5 @@
 #include "post_process/gtao.h"
+#include "core/gfx_quality.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stdlib.h>
@@ -9,10 +10,10 @@ extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __
 
 static RenderTexture2D s_aoRaw, s_aoDenoised;
 static Shader s_gtaoShader, s_denoiseShader;
-static int s_locTexelSize = -1, s_locProjScale = -1, s_locRadius = -1, s_locBias = -1;
+static int s_locTexelSize = -1, s_locProjScale = -1, s_locRadius = -1, s_locBias = -1, s_locMaxSteps = -1;
 static int s_locDenDepthTex = -1, s_locDenTexelSize = -1;
 static int s_width, s_height, s_halfW, s_halfH;
-static bool s_initialized, s_enabled = true, s_allocationFailed;
+static bool s_initialized, s_enabled = true, s_explicitEnvEnable = false, s_allocationFailed;
 static bool s_denoiseAllocationFailed;
 
 static int HalfSize(int v) { return v/2 + v%2; }
@@ -98,6 +99,7 @@ void GTAO_Init(int width, int height)
 {
     if (s_initialized) GTAO_Shutdown();
     const char *env = getenv("WUXING_GTAO");
+    s_explicitEnvEnable = (env != NULL && atoi(env) != 0);
     if (env) s_enabled = atoi(env) != 0;
     s_initialized = true;
     s_gtaoShader = LoadCustomShader("post_process/shaders/gtao.fs");
@@ -106,6 +108,7 @@ void GTAO_Init(int width, int height)
         s_locProjScale = GetShaderLocation(s_gtaoShader,"u_projScale");
         s_locRadius = GetShaderLocation(s_gtaoShader,"u_radius");
         s_locBias = GetShaderLocation(s_gtaoShader,"u_bias");
+        s_locMaxSteps = GetShaderLocation(s_gtaoShader,"u_maxSteps");
         if (s_locTexelSize < 0 || s_locProjScale < 0 || s_locRadius < 0 || s_locBias < 0) {
             TraceLog(LOG_WARNING,"GTAO: missing horizon shader uniforms");
             UnloadShader(s_gtaoShader);
@@ -146,7 +149,7 @@ void GTAO_Shutdown(void)
     if (ShaderValid(s_denoiseShader)) UnloadShader(s_denoiseShader);
     s_gtaoShader = s_denoiseShader = (Shader){0};
     s_width = s_height = s_halfW = s_halfH = 0;
-    s_locTexelSize = s_locProjScale = s_locRadius = s_locBias = -1;
+    s_locTexelSize = s_locProjScale = s_locRadius = s_locBias = s_locMaxSteps = -1;
     s_locDenDepthTex = s_locDenTexelSize = -1;
     s_initialized = s_allocationFailed = s_denoiseAllocationFailed = false;
 }
@@ -157,6 +160,11 @@ void GTAO_SetEnabled(bool enabled)
     if (env) enabled = atoi(env) != 0;
     if (enabled && !s_enabled) s_allocationFailed = s_denoiseAllocationFailed = false;
     s_enabled = enabled;
+}
+
+bool GTAO_IsExplicitlyEnabled(void)
+{
+    return s_explicitEnvEnable;
 }
 
 bool GTAO_IsEnabled(void)
@@ -202,6 +210,10 @@ Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
     SetShaderValue(s_gtaoShader,s_locProjScale,projScale,SHADER_UNIFORM_VEC2);
     SetShaderValue(s_gtaoShader,s_locRadius,&radius,SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
+    if (s_locMaxSteps >= 0) {
+        float maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 3.0f : 2.0f;
+        SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
+    }
     DrawFullscreen(linearDepth);
     EndShaderMode();
     if (!TargetValid(s_aoDenoised)) {

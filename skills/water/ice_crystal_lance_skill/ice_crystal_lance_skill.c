@@ -1,5 +1,6 @@
 #include "skills/water/ice_crystal_lance_skill/ice_crystal_lance_skill.h"
 #include "core/composition/visual_composer.h"
+#include "core/motion/motion_env_recipe.h"
 #include "core/presets/vfx_presets.h"
 #include "core/skill_boilerplate.h"
 #include "entities/entities.h"
@@ -36,6 +37,7 @@ typedef struct {
     bool hitDealt;
     float damage;
     float knockback;
+    MotionRecipeInstance frostRecipe;
 } IceCrystalLanceInstance;
 
 static IceCrystalLanceInstance s_lances[MAX_ICE_LANCE_INSTANCES];
@@ -48,6 +50,7 @@ static void AbortIceCrystalLance(int agentId) {
                 VFX_KillIceCrystal(s_lances[i].crystalHandle);
                 s_lances[i].crystalHandle = -1;
             }
+            MotionRecipe_Stop(&s_lances[i].frostRecipe);
             s_lances[i].active = false;
         }
     }
@@ -158,6 +161,17 @@ void CastIceCrystalLanceSkill(int agentId, Vector3 startPos, Vector3 target, Ski
     VFX_FreezePatch_Spawn(groundTarget, 2.5f * scale, 0.35f, ICE_LANCE_HOLD_SECS, 0.55f,
                           ELEMENT_COLOR_WATER, WHITE);
     VFX_ComposeMistVeil(groundStart, 1.5f * scale, 0.45f);
+    {
+        MotionRecipeColdDowndraftDesc cd = MotionRecipe_ColdDowndraftDefault();
+        cd.origin = groundTarget;
+        cd.radiusM = 3.2f * scale;
+        cd.heightM = 2.2f * scale;
+        cd.durationSec = inst->totalLifetime + 0.6f;
+        cd.spawnFogVolume = true;
+        cd.frostGround = true;
+        cd.frostDurationSec = 7.0f;
+        inst->frostRecipe = MotionRecipe_ColdDowndraft(&cd);
+    }
     PlayCastSound(EFFECT_PRESET_ICE_SHATTER);
 }
 
@@ -214,6 +228,7 @@ void UnloadIceCrystalLanceSkill(void) {
         if (s_lances[i].active && s_lances[i].crystalHandle >= 0) {
             VFX_KillIceCrystal(s_lances[i].crystalHandle);
         }
+        MotionRecipe_Stop(&s_lances[i].frostRecipe);
         s_lances[i].active = false;
         s_lances[i].crystalHandle = -1;
     }

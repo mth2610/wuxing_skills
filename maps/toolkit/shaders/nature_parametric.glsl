@@ -1,6 +1,7 @@
-// One immutable atlas shared by all LODs. Five RGBA32F texels per blade,
-// 256 descriptors per row; template.z = local blade id + row role / 4.
+// One immutable RGBA32F atlas shared by all LODs, 256 descriptors per row.
+// Four columns use relative packed offsets; five columns are the float fallback.
 uniform sampler2D u_bladeParameters;
+uniform int u_bladeParameterColumns;
 uniform int u_bladeOffset;
 uniform int u_bladesPerTuft;
 
@@ -68,6 +69,17 @@ int NatureBladeId(int localBlade)
     return u_bladeOffset + (tuft - u_chunkTuftOffset) * u_bladesPerTuft + localBlade;
 }
 
+int NatureBladeColumns()
+{
+    return u_bladeParameterColumns == 4 ? 4 : 5;
+}
+
+vec2 NatureUnpackOffsetPair(float lane)
+{
+    uint bits = uint(lane);
+    return vec2(float(bits & 4095u), float(bits >> 12u)) - vec2(2047.0);
+}
+
 #ifdef NATURE_VISIBLE_TUFT_LOD
 float NatureHybridDist(vec3 worldRoot, vec3 camPos)
 {
@@ -98,8 +110,9 @@ bool NatureTuftUsesCurrentLod()
     if (u_tuftLodBands.y <= 0.0) return u_tuftLodLevel == 0;
 
     int blade = NatureBladeId(0);
+    int columns = NatureBladeColumns();
     s_cachedClumpTexel = texelFetch(u_bladeParameters,
-        ivec2((blade & 255) * 5 + 4, blade >> 8), 0);
+        ivec2((blade & 255) * columns + columns - 1, blade >> 8), 0);
     s_hasCachedClumpTexel = true;
     vec3 root = s_cachedClumpTexel.xyz;
     vec3 worldRoot = root + u_worldOffset;
@@ -131,11 +144,6 @@ bool NatureTuftUsesCurrentLod()
 }
 #endif
 
-vec4 NatureBladeParameter(int blade, int column)
-{
-    return texelFetch(u_bladeParameters, ivec2((blade & 255) * 5 + column, blade >> 8), 0);
-}
-
 // Exact 24-bit integer unpack from unfiltered RGBA32F texelFetch (no +0.5 float32 ULP overflow on white)
 vec3 NatureUnpackRGB(float packedColor)
 {
@@ -159,13 +167,14 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     int localBlade = int(floor(vertexPosition.z));
     int blade = NatureBladeId(localBlade);
 
-    ivec2 baseCoord = ivec2((blade & 255) * 5, blade >> 8);
-    // Texel 4 stores the placement center shared by every blade in this tuft.
+    int columns = NatureBladeColumns();
+    ivec2 baseCoord = ivec2((blade & 255) * columns, blade >> 8);
+    // The final texel stores the exact tuft center shared by its blades.
     // Only blade zero can reuse the legacy LOD probe's metadata (other blades
     // have their own lean angle and flags).
     vec4 clump = (s_hasCachedClumpTexel && localBlade == 0)
         ? s_cachedClumpTexel
-        : texelFetch(u_bladeParameters, ivec2(baseCoord.x + 4, baseCoord.y), 0);
+        : texelFetch(u_bladeParameters, baseCoord + ivec2(columns - 1, 0), 0);
 #ifdef NATURE_VISIBLE_TUFT_LOD
     float distToCam;
     if (s_cachedDistToCam >= 0.0) {
@@ -186,13 +195,28 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     }
 #endif
     vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
+    vec4 p1 = texelFetch(u_bladeParameters, baseCoord + ivec2(1, 0), 0);
+    vec4 p2 = texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0);
+    vec4 p3;
+    if (columns == 4) {
+        float quantum = p2.z;
+        vec2 a = NatureUnpackOffsetPair(p0.x);
+        vec2 b = NatureUnpackOffsetPair(p0.y);
+        vec2 c = NatureUnpackOffsetPair(p0.z);
+        vec2 d = NatureUnpackOffsetPair(p1.x);
+        vec2 e = NatureUnpackOffsetPair(p1.y);
+        vec2 f = NatureUnpackOffsetPair(p1.z);
+        p0.xyz = clump.xyz + vec3(a, b.x) * quantum;
+        p1.xyz = clump.xyz + vec3(b.y, c) * quantum;
+        p3 = vec4(clump.xyz + vec3(e.y, f) * quantum, p2.y);
+        p2 = vec4(clump.xyz + vec3(d, e.x) * quantum, p2.x);
+    } else {
+        p3 = texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0);
+    }
 #ifdef NATURE_VISIBLE_TUFT_LOD
     // View assistance still uses the individual blade root, not the tuft center.
     vec3 toCamVec = p0.xyz + u_worldOffset - u_tuftLodCamera;
 #endif
-    vec4 p1 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 1, baseCoord.y), 0);
-    vec4 p2 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 2, baseCoord.y), 0);
-    vec4 p3 = texelFetch(u_bladeParameters, ivec2(baseCoord.x + 3, baseCoord.y), 0);
     s_cachedClumpTexel = vec4(p0.xyz, clump.w);
     s_hasCachedClumpTexel = true;
 

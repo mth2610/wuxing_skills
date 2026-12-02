@@ -103,7 +103,8 @@ def main():
         "sp == 10",
         "sp == 11",
         "sp == 12",
-        "distSq < 256.0",
+        "smoothstep(144.0, 256.0, distSq)",
+        "fwidth(veinPhase)",
     ], errors)
 
     check_file_contains("maps/worlds/ninh_thuan/ninh_thuan.c", [

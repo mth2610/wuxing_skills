@@ -472,7 +472,7 @@ def validate_shaders():
     with tempfile.TemporaryDirectory(prefix="meadow-shaders-") as directory:
         work = pathlib.Path(directory)
         for version in ("330", "300 es"):
-            for name, stage in (("nature_lit_parametric.vs", "vert"),
+            for name, stage in (("nature_lit_parametric_gl.vs", "vert"),
                                 ("nature_shadow_parametric.vs", "vert"),
                                 ("nature_opaque.fs", "frag"), ("nature_shadow.fs", "frag")):
                 text = expand(ROOT / "maps/toolkit/shaders" / name)

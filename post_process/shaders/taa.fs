@@ -11,6 +11,7 @@ uniform vec2 u_texelSize;
 uniform float u_firstFrame;
 uniform float u_historySamples; // Number of consecutive resolved frames, capped at 8
 uniform float u_depthValid;     // >0.5 when curr/prev linear view-Z depth pair is valid
+uniform float u_fastTaps;       // >0.5 on GFX_HIGH: 5-tap cross neighborhood instead of 9-tap 3x3
 
 float Peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
 bool Finite(vec3 c) { return !any(isnan(c)) && !any(isinf(c)); }
@@ -68,24 +69,43 @@ void main()
     vec3 m1=center, m2=center*center, lo=center, hi=center;
     vec3 crossLo=center, crossHi=center;
     float neighborhoodPeak=currPeak;
-    // Both source and history have clamp-to-edge sampling. Current samples are
-    // the complete 3x3 neighborhood; no added texture or render pass.
-    for (int y=-1; y<=1; ++y) {
-        for (int x=-1; x<=1; ++x) {
-            if (x==0 && y==0) continue;
-            vec3 sampleRGB = SafeColor(texture(texture0,fragTexCoord+vec2(float(x),float(y))*u_texelSize).rgb,curr);
-            neighborhoodPeak = max(neighborhoodPeak,Peak(sampleRGB));
+    // Both source and history have clamp-to-edge sampling. On GFX_HIGH, use the
+    // 5-tap axial cross (44% fewer full-res RGBA16F fetches); on GFX_ULTRA, use full 3x3.
+    vec3 mean, sigma, roundLo, roundHi;
+    if (u_fastTaps > 0.5) {
+        vec2 offsets[4] = vec2[4](
+            vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
+        );
+        for (int k = 0; k < 4; ++k) {
+            vec3 sampleRGB = SafeColor(texture(texture0, fragTexCoord + offsets[k] * u_texelSize).rgb, curr);
+            neighborhoodPeak = max(neighborhoodPeak, Peak(sampleRGB));
             vec3 v = RGBToYCoCg(Compress(sampleRGB));
-            m1+=v; m2+=v*v; lo=min(lo,v); hi=max(hi,v);
-            if (x==0 || y==0) { crossLo=min(crossLo,v); crossHi=max(crossHi,v); }
+            m1 += v; m2 += v * v;
+            crossLo = min(crossLo, v);
+            crossHi = max(crossHi, v);
         }
+        mean = m1 * (1.0 / 5.0);
+        sigma = sqrt(max(m2 * (1.0 / 5.0) - mean * mean, vec3(0.0)));
+        roundLo = crossLo;
+        roundHi = crossHi;
+    } else {
+        for (int y=-1; y<=1; ++y) {
+            for (int x=-1; x<=1; ++x) {
+                if (x==0 && y==0) continue;
+                vec3 sampleRGB = SafeColor(texture(texture0,fragTexCoord+vec2(float(x),float(y))*u_texelSize).rgb,curr);
+                neighborhoodPeak = max(neighborhoodPeak,Peak(sampleRGB));
+                vec3 v = RGBToYCoCg(Compress(sampleRGB));
+                m1+=v; m2+=v*v; lo=min(lo,v); hi=max(hi,v);
+                if (x==0 || y==0) { crossLo=min(crossLo,v); crossHi=max(crossHi,v); }
+            }
+        }
+        mean = m1 * (1.0 / 9.0);
+        sigma = sqrt(max(m2 * (1.0 / 9.0) - mean * mean, vec3(0.0)));
+        // Rounded AABB (average of 3x3 box and 5-tap cross) trims diagonal corners
+        // that otherwise allow diagonally swaying grass blades to escape clipping.
+        roundLo = 0.5 * (lo + crossLo);
+        roundHi = 0.5 * (hi + crossHi);
     }
-    vec3 mean=m1*(1.0/9.0);
-    vec3 sigma=sqrt(max(m2*(1.0/9.0)-mean*mean,vec3(0.0)));
-    // Rounded AABB (average of 3x3 box and 5-tap cross) trims diagonal corners
-    // that otherwise allow diagonally swaying grass blades to escape clipping.
-    vec3 roundLo = 0.5 * (lo + crossLo);
-    vec3 roundHi = 0.5 * (hi + crossHi);
 
     // Depth disocclusion at a stationary camera directly flags moving geometry
     // (swaying grass/plumes, animated characters, projectiles) without motion vectors.

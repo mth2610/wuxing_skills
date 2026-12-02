@@ -139,6 +139,11 @@ void main()
     int sp = int(floor(v_species + 0.5));
     float t = v_uv.y;
     float s = abs(v_uv.x - 0.5) * 2.0;
+    float veinPhase = s * 26.0 - t * 14.0;
+    // Derivatives run before the material branch so neighboring stem/petal
+    // fragments still provide a valid footprint. Fade the oscillation toward
+    // its mean as the phase approaches half a cycle per pixel.
+    float veinFootprint = fwidth(veinPhase);
 
     vec3 albedo;
     vec3 sssTint;
@@ -173,8 +178,8 @@ void main()
         // Xấp xỉ hữu tỉ cho exp(-s * s * 26.0)
         float s26 = s * s * 26.0;
         float centerRib = (1.0 / (1.0 + s26 + 0.48 * s26 * s26)) * (1.0 - t * 0.55);
-        float veinDetail = 1.0 - smoothstep(144.0, 256.0, distSq);
-        float veinPhase = s * 26.0 - t * 14.0;
+        float veinDetail = (1.0 - smoothstep(144.0, 256.0, distSq)) *
+                           (1.0 - smoothstep(1.0, 3.1415927, veinFootprint));
         float sideVeins = (veinDetail > 0.0) ? (0.5 + sin(veinPhase) * 0.5 * veinDetail) : 0.5;
         float veinMask = mix(centerRib, sideVeins * (1.0 - s * 0.40), 0.38) * (1.0 - t * 0.30);
         membraneThickness = clamp(0.16 + veinMask * 0.56 + (1.0 - t) * 0.32, 0.10, 1.0);

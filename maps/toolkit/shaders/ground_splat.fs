@@ -155,8 +155,8 @@ void main()
 
     vec3 viewVec = viewPos - fragWorldPos;
     float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
-    bool nearDualScale = highDetailGround && (camDistSqXZ < 225.0);
-    float dualScaleFade = 1.0 - smoothstep(144.0, 225.0, camDistSqXZ);
+    bool nearDualScale = highDetailGround && (camDistSqXZ < 144.0);
+    float dualScaleFade = 1.0 - smoothstep(81.0, 144.0, camDistSqXZ);
 
     // ---- 3. Distance to Path & Continuous 16-bit Shoreline ----
     vec4 ecology = vec4(1.0, 0.6, 0.0, 0.5);
@@ -352,7 +352,7 @@ void main()
     vec2 litterClasses = vec2(0.5);
     float reliefShadow = 1.0;
 
-    if (highDetailGround && soilPossible && u_groundReliefEnabled != 0 && detailResolve > 0.10 && camDistSqXZ < 400.0) {
+    if (highDetailGround && soilPossible && weights.x > 0.003 && u_groundReliefEnabled != 0 && detailResolve > 0.10 && camDistSqXZ < 400.0) {
         float combinedSoil = weights.y + weights.w;
         float dominantWeight = max(max(weights.x, combinedSoil), weights.z);
         float boundaryBlend = 1.0 - smoothstep(0.84, 0.97, dominantWeight);
@@ -587,47 +587,50 @@ void main()
             vec3 rockNormY = vec3(0.0, 0.0, 1.0);
             vec3 rockNormZ = vec3(0.0, 0.0, 1.0);
 
-            float triThresh = highDetailGround ? 0.02 : 0.14;
+            float triThresh = highDetailGround ? 0.15 : 0.18;
+            vec3 keptW = triWeights * step(vec3(triThresh), triWeights);
+            triWeights = keptW / max(keptW.x + keptW.y + keptW.z, 0.0001);
+            bool nearRockDetail = nearDualScale && (camDistSqXZ < 100.0);
             if (u_groundRockEnabled != 0) {
-                if (triWeights.x > triThresh) {
+                if (triWeights.x > 0.0) {
                     rockTexX  = textureGrad(u_groundRock, triUVx, triDxX, triDyX).rgb;
                     rockNormX = textureGrad(u_groundRockNormal, triUVx, triDxX, triDyX).rgb * 2.0 - 1.0;
-                    if (nearDualScale) {
+                    if (nearRockDetail && triWeights.x > 0.35) {
                         vec2 dUV = triUVx * 3.2;
                         rockTexX  = mix(rockTexX,  textureGrad(u_groundRock, dUV, triDxX * 3.2, triDyX * 3.2).rgb * 1.08, 0.35 * dualScaleFade);
                         rockNormX = mix(rockNormX, textureGrad(u_groundRockNormal, dUV, triDxX * 3.2, triDyX * 3.2).rgb * 2.0 - 1.0, 0.42 * dualScaleFade);
                     }
                 }
-                if (triWeights.y > triThresh) {
+                if (triWeights.y > 0.0) {
                     rockTexY  = textureGrad(u_groundRock, triUVy, triDxY, triDyY).rgb;
                     rockNormY = textureGrad(u_groundRockNormal, triUVy, triDxY, triDyY).rgb * 2.0 - 1.0;
-                    if (nearDualScale) {
+                    if (nearRockDetail && triWeights.y > 0.35) {
                         vec2 dUV = triUVy * 3.2;
                         rockTexY  = mix(rockTexY,  textureGrad(u_groundRock, dUV, triDxY * 3.2, triDyY * 3.2).rgb * 1.08, 0.35 * dualScaleFade);
                         rockNormY = mix(rockNormY, textureGrad(u_groundRockNormal, dUV, triDxY * 3.2, triDyY * 3.2).rgb * 2.0 - 1.0, 0.42 * dualScaleFade);
                     }
                 }
-                if (triWeights.z > triThresh) {
+                if (triWeights.z > 0.0) {
                     rockTexZ  = textureGrad(u_groundRock, triUVz, triDxZ, triDyZ).rgb;
                     rockNormZ = textureGrad(u_groundRockNormal, triUVz, triDxZ, triDyZ).rgb * 2.0 - 1.0;
-                    if (nearDualScale) {
+                    if (nearRockDetail && triWeights.z > 0.35) {
                         vec2 dUV = triUVz * 3.2;
                         rockTexZ  = mix(rockTexZ,  textureGrad(u_groundRock, dUV, triDxZ * 3.2, triDyZ * 3.2).rgb * 1.08, 0.35 * dualScaleFade);
                         rockNormZ = mix(rockNormZ, textureGrad(u_groundRockNormal, dUV, triDxZ * 3.2, triDyZ * 3.2).rgb * 2.0 - 1.0, 0.42 * dualScaleFade);
                     }
                 }
             } else {
-                if (triWeights.x > triThresh) {
+                if (triWeights.x > 0.0) {
                     rockTexX = textureGrad(texPath, triUVx, triDxX, triDyX).rgb;
-                    if (nearDualScale) rockTexX = mix(rockTexX, textureGrad(texPath, triUVx * 2.8, triDxX * 2.8, triDyX * 2.8).rgb, 0.32 * dualScaleFade);
+                    if (nearRockDetail && triWeights.x > 0.35) rockTexX = mix(rockTexX, textureGrad(texPath, triUVx * 2.8, triDxX * 2.8, triDyX * 2.8).rgb, 0.32 * dualScaleFade);
                 }
-                if (triWeights.y > triThresh) {
+                if (triWeights.y > 0.0) {
                     rockTexY = textureGrad(texPath, triUVy, triDxY, triDyY).rgb;
-                    if (nearDualScale) rockTexY = mix(rockTexY, textureGrad(texPath, triUVy * 2.8, triDxY * 2.8, triDyY * 2.8).rgb, 0.32 * dualScaleFade);
+                    if (nearRockDetail && triWeights.y > 0.35) rockTexY = mix(rockTexY, textureGrad(texPath, triUVy * 2.8, triDxY * 2.8, triDyY * 2.8).rgb, 0.32 * dualScaleFade);
                 }
-                if (triWeights.z > triThresh) {
+                if (triWeights.z > 0.0) {
                     rockTexZ = textureGrad(texPath, triUVz, triDxZ, triDyZ).rgb;
-                    if (nearDualScale) rockTexZ = mix(rockTexZ, textureGrad(texPath, triUVz * 2.8, triDxZ * 2.8, triDyZ * 2.8).rgb, 0.32 * dualScaleFade);
+                    if (nearRockDetail && triWeights.z > 0.35) rockTexZ = mix(rockTexZ, textureGrad(texPath, triUVz * 2.8, triDxZ * 2.8, triDyZ * 2.8).rgb, 0.32 * dualScaleFade);
                 }
             }
             vec3 triRock = rockTexX * triWeights.x + rockTexY * triWeights.y + rockTexZ * triWeights.z;
@@ -727,9 +730,11 @@ void main()
             vec3 sandBase = mix(drySand, wetSand, wetLevel);
             sandBase = mix(sandBase, submergedSand, clamp(lakeDepthFactor * 1.35, 0.0, 1.0));
 
-            vec3 microSediment = textureGrad(texPath, fragWorldPos.xz * 1.85, wpDx * 1.85, wpDy * 1.85).rgb;
+            vec3 microSediment = (camDistSqXZ < 400.0)
+                ? textureGrad(texPath, fragWorldPos.xz * 1.85, wpDx * 1.85, wpDy * 1.85).rgb
+                : colorDirt.rgb;
             float bankCutSlope = clamp((1.0 - geomWorldNormal.y) * 2.8, 0.0, 1.0);
-            if (highDetailGround && bankCutSlope > 0.05) {
+            if (highDetailGround && bankCutSlope > 0.15 && camDistSqXZ < 225.0) {
                 bool xMajor = abs(geomWorldNormal.x) > abs(geomWorldNormal.z);
                 vec2 sideUV = (xMajor ? fragWorldPos.zy : fragWorldPos.xy) * 1.85;
                 vec2 sideDx = (xMajor ? wpDx3.zy : wpDx3.xy) * 1.85;
@@ -746,7 +751,9 @@ void main()
             vec2 gravelUV = tiledUV * 1.65;
             vec2 gravelDx = uvDx * 1.65;
             vec2 gravelDy = uvDy * 1.65;
-            vec3 fineGravelTex = textureGrad(texPath, gravelUV, gravelDx, gravelDy).rgb;
+            vec3 fineGravelTex = (camDistSqXZ < 400.0)
+                ? textureGrad(texPath, gravelUV, gravelDx, gravelDy).rgb
+                : colorDirt.rgb;
 
             float barNoise = sin(fragWorldPos.x * 0.65 + fragWorldPos.z * 0.50)
                            * cos(fragWorldPos.z * 0.85 - fragWorldPos.x * 0.40);
@@ -762,7 +769,7 @@ void main()
             float gravelAO = 1.0 - pebbleCrevice * 0.22 * shingleBar;
             vec3 riverbedBed = mix(sandBase, pebbleMineral, gravelHighlight * 0.38 * shingleBar) * gravelAO;
 
-            if (highDetailGround && camDistSqXZ < 400.0 && detailResolve > 0.0) {
+            if (highDetailGround && camDistSqXZ < 144.0 && detailResolve > 0.0) {
                 float cosP1 = cos(sandPhase1);
                 float cosP2 = cos(sandPhase2);
                 vec2 rippleNorm = clamp(vec2(cosP1 + cosP2 * 0.6, cosP1 - cosP2 * 0.5) * 0.048, vec2(-0.22), vec2(0.22));
@@ -807,7 +814,7 @@ void main()
     }
 
     float rockContactAO = 1.0;
-    float debrisMaxDistSq = mix(1024.0, 25600.0, anySpecialBiome);
+    float debrisMaxDistSq = mix(1024.0, 3600.0, anySpecialBiome);
     float volcanicEmberGlow = 0.0;
     float metallicVeinMask = 0.0;
     vec3 metallicVeinF0 = vec3(0.04);
@@ -897,8 +904,8 @@ void main()
 
     // ---- 10. Tangent Frame, Analytic-AA Micro-Ripples & Specular AA ----
     vec4 soilMaterial = vec4(0.5, 0.5, 1.0, 0.8);
-    if (highDetailGround && hasSoil && camDistSqXZ < 400.0) {
-        float soilMatFade = 1.0 - smoothstep(225.0, 400.0, camDistSqXZ);
+    if (highDetailGround && hasSoil && camDistSqXZ < 225.0) {
+        float soilMatFade = 1.0 - smoothstep(100.0, 225.0, camDistSqXZ);
         vec4 sampledSoilMat = textureGrad(texSoilMaterial, tiledUV * 0.85, dirtUvDx, dirtUvDy);
         soilMaterial = mix(soilMaterial, sampledSoilMat, soilMatFade);
     }
@@ -1039,7 +1046,7 @@ void main()
     float effectiveNdotL = mix(soilWrapNdotL, grassWrapNdotL, wGrass * 0.76) * horizonEnvelope * (0.85 + 0.15 * cavityAO);
 
     float dynShadowCoverage;
-    float rawShadow = MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, normal, light, dynShadowCoverage);
+    float rawShadow = MapShadowVisibilityCovLSDist(v_lightSpace, v_staticLightSpace, normal, light, camDistSqXZ, dynShadowCoverage);
     float canopyFarField = wGrass * (1.0 - dynShadowCoverage)
                          * (1.0 - smoothstep(900.0, 2025.0, camDistSqXZ))
                          * smoothstep(0.08, 0.60, ecology.r);

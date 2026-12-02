@@ -90,7 +90,8 @@ float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 a
     float n0 = FogFbm3D((worldPos - flowVel * p0) * scale, lod);
     float n1 = FogFbm3D((worldPos - flowVel * p1) * scale + vec3(13.7, 29.3, 47.1), lod);
     float n = mix(n0, n1, blend);
-    return mix(1.0, 0.25 + 1.35 * n, strength);
+    float wisp = smoothstep(0.18, 0.88, n);
+    return mix(1.0, 0.08 + 1.65 * wisp, strength);
 }
 
 // P2.3 Emission profile modulation (0=uniform, 1=radial, 2=density, 3=noise, 4=temperature ramp)
@@ -155,13 +156,18 @@ float FogApplyCarvers(vec3 pos, float baseDensity) {
             float dAxial = max(-z, z - (front + halfW));
             sd = max(dAxial, rRad - coneR);
         }
-        float softBand = max(soft * max(u_carvB[i].w, 0.35), 0.12);
-        float carveMask = 1.0 - smoothstep(-softBand, softBand, sd);
+        float softBand = max(soft * max(u_carvB[i].w, 0.55), 0.55);
+        float edgeNoise = (FogValueNoise3D(pos * 0.52 + vec3(3.1, 1.7, 5.3)) - 0.5) * max(softBand * 1.45, 0.65);
+        float sdOrg = sd + edgeNoise;
+        float carveMask = 1.0 - smoothstep(-softBand, softBand, sdOrg);
         keepFactor = min(keepFactor, 1.0 - carveMask * strength);
-        if (rimAmp > 0.001 && sd > 0.0 && sd < rimWidth * 2.5) {
-            float rNorm = sd / rimWidth;
-            rimBoost += exp(-rNorm * rNorm) * rimAmp * strength;
+        if (rimAmp > 0.001 && sdOrg > -softBand && sdOrg < rimWidth * 3.0) {
+            float rCenter = rimWidth * 0.65;
+            float rSigma = max(rimWidth * 0.65, 0.35);
+            float rNorm = (sdOrg - rCenter) / rSigma;
+            float outerMask = smoothstep(-softBand * 0.6, rCenter, sdOrg);
+            rimBoost += exp(-rNorm * rNorm) * outerMask * rimAmp * strength * 0.65;
         }
     }
-    return max(0.0, baseDensity * keepFactor + baseDensity * min(rimBoost, 1.5));
+    return max(0.0, baseDensity * keepFactor + baseDensity * min(rimBoost, 1.25));
 }

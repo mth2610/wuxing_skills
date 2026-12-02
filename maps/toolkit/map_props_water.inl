@@ -1977,6 +1977,11 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     if (!water || !water->ready || !(dt > 0.0f) || !isfinite(dt))
         return;
 
+    // Large ocean patches use shader-driven Gerstner/shoreline waves, never CPU SWE
+    if (water->config.shape == WATER_SHAPE_RECT &&
+        (water->config.radiusX > 80.0f || water->config.radiusZ > 80.0f))
+        return;
+
     const int n = WATER_FIELD_SIZE;
     const int cellCount = n * n;
 
@@ -2214,7 +2219,9 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
             const float gMinZ = center.z - halfZ, gMaxZ = center.z + halfZ;
             const float oMinX = fmaxf(gMinX, mLo.x), oMaxX = fminf(gMaxX, mHi.x);
             const float oMinZ = fmaxf(gMinZ, mLo.z), oMaxZ = fminf(gMaxZ, mHi.z);
-            if (oMaxX > oMinX && oMaxZ > oMinZ && halfX > 0.05f && halfZ > 0.05f)
+            if (oMaxX > oMinX && oMaxZ > oMinZ &&
+                mLo.y <= center.y + 4.5f && mHi.y >= center.y - 4.5f &&
+                halfX > 0.05f && halfZ > 0.05f)
             {
                 const BodyPhysicalProperties waterBody = {.massKg = 1.0f, .immersionFraction = 1.0f};
                 const ReceiverConstraints waterConstraints = {.mode = RECEIVER_FREE, .permittedAxes = {1, 1, 1}};
@@ -2320,6 +2327,11 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     const float stormLift = Water_StormLift();
     const float stepFric = step * 9.81f * water->manning * water->manning;
     const bool hydroActive = hydro && (rainVis > 0.01f || runoff > 0.01f);
+    if (hydro && !water->windowHasWater && !hydroActive)
+    {
+        water->waveStepRemainder = -1.0f;
+        return;
+    }
 
     if (interactorActive || hydroActive || motionWaterActive)
     {
@@ -2925,6 +2937,99 @@ void MapProp_BuildOceanShoreField(MapWaterSurface *water, const MapGroundSurface
         SetTextureFilter(water->flowFieldTex, TEXTURE_FILTER_BILINEAR);
         SetTextureWrap(water->flowFieldTex, TEXTURE_WRAP_CLAMP);
         water->hydrologyReady = true;
+    }
+
+    // Cull ocean patch triangles buried strictly inside dry interior land so the GPU
+    // never rasterizes hidden ocean quads beneath the terrain island.
+    if (water->waterModel.meshCount > 0)
+    {
+        Mesh *mesh = &water->waterModel.meshes[0];
+        if (!mesh->indices && mesh->vertices && mesh->texcoords && mesh->colors && mesh->triangleCount > 0)
+        {
+            const float wxBase = water->config.center.x;
+            const float wzBase = water->config.center.z;
+            const float gMinX = center.x + ground->drawOffset.x;
+            const float gMaxX = gMinX + width;
+            const float gMinZ = center.z + ground->drawOffset.z;
+            const float gMaxZ = gMinZ + depth;
+            const int marginCells = 2;
+            int keptTris = 0;
+            const int origTris = mesh->triangleCount;
+
+            for (int tri = 0; tri < origTris; tri++)
+            {
+                const int vBase = tri * 3;
+                bool allBuried = true;
+                for (int k = 0; k < 3; k++)
+                {
+                    const int vi = vBase + k;
+                    const float wx = wxBase + mesh->vertices[vi * 3 + 0];
+                    const float wz = wzBase + mesh->vertices[vi * 3 + 2];
+                    if (wx < gMinX || wx > gMaxX || wz < gMinZ || wz > gMaxZ)
+                    {
+                        allBuried = false;
+                        break;
+                    }
+                    const int gi = (int)floorf((wx - minX) * invCell + 0.5f);
+                    const int gj = (int)floorf((wz - minZ) * invCell + 0.5f);
+                    if (gi < marginCells || gi >= res - marginCells ||
+                        gj < marginCells || gj >= res - marginCells)
+                    {
+                        allBuried = false;
+                        break;
+                    }
+                    // Require vertex and its margin ring to be strictly dry in distGrid
+                    bool dryRing = (distGrid[gj * res + gi] <= 0.0f &&
+                                    distGrid[gj * res + (gi - marginCells)] <= 0.0f &&
+                                    distGrid[gj * res + (gi + marginCells)] <= 0.0f &&
+                                    distGrid[(gj - marginCells) * res + gi] <= 0.0f &&
+                                    distGrid[(gj + marginCells) * res + gi] <= 0.0f);
+                    if (!dryRing)
+                    {
+                        allBuried = false;
+                        break;
+                    }
+                    Vector3 gp = {0}, gn = {0};
+                    if (!MapProp_SampleGroundSurface(ground, center, wx, wz, &gp, &gn) ||
+                        gp.y <= seaY + 2.5f)
+                    {
+                        allBuried = false;
+                        break;
+                    }
+                }
+                if (!allBuried)
+                {
+                    if (keptTris != tri)
+                    {
+                        const int dstV = keptTris * 3;
+                        memcpy(&mesh->vertices[dstV * 3], &mesh->vertices[vBase * 3], 9u * sizeof(float));
+                        memcpy(&mesh->texcoords[dstV * 2], &mesh->texcoords[vBase * 2], 6u * sizeof(float));
+                        memcpy(&mesh->colors[dstV * 4], &mesh->colors[vBase * 4], 12u * sizeof(unsigned char));
+                    }
+                    keptTris++;
+                }
+            }
+
+            if (keptTris > 0 && keptTris < origTris)
+            {
+                mesh->triangleCount = keptTris;
+                mesh->vertexCount = keptTris * 3;
+                if (mesh->vboId)
+                {
+                    if (mesh->vboId[0] > 0)
+                        rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices,
+                                             mesh->vertexCount * 3 * (int)sizeof(float), 0);
+                    if (mesh->vboId[1] > 0)
+                        rlUpdateVertexBuffer(mesh->vboId[1], mesh->texcoords,
+                                             mesh->vertexCount * 2 * (int)sizeof(float), 0);
+                    if (mesh->vboId[3] > 0)
+                        rlUpdateVertexBuffer(mesh->vboId[3], mesh->colors,
+                                             mesh->vertexCount * 4 * (int)sizeof(unsigned char), 0);
+                }
+                TraceLog(LOG_INFO, "MapProp: ocean interior cull %d -> %d tris (-%d)",
+                         origTris, keptTris, origTris - keptTris);
+            }
+        }
     }
 
     free(distGrid);

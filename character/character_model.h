@@ -168,6 +168,10 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
 // Render-thread preparation for a modular mesh. Does not step its animation.
 void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
                                 bool deflateTorso, bool deflateLegs, bool privateBuffers);
+// GPU hardware skinning helpers (4-bone LBS in vertex shader via u_boneRows[192]).
+bool CharacterModel_IsGpuSkinningEnabled(void);
+void CharacterModel_EnsureGpuSkinAttribs(Model *model);
+bool CharacterModel_EvalSkinnedVertex(Model model, int meshIndex, int vertIndex, Vector3 *outPos);
 // Only exclusively owned modular buffers opt into pass-local skinning culling.
 void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
                                      float yawRadians, float scale, Color tint, bool deflateTorso,

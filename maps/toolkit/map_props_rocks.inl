@@ -1578,27 +1578,13 @@ void MapProp_AddCragPlacements(MapRockSystem *sys, const MapGroundSurface *groun
     }
 }
 
-// Conservative CSR over rock influence AABBs. Only one immutable source array
-// is cached, just like the former suppression hash. No radius-dependent scan cap.
-#define ROCK_SUPP_MAX_GRID 128
-#define ROCK_SUPP_MAX_REFS (4u * 1024u * 1024u)
-static const MapRockItem *s_rockSuppItems;
-static int s_rockSuppCount = -1;
-static int s_rockSuppN;
-static double s_rockSuppMinX, s_rockSuppMinZ, s_rockSuppMaxX, s_rockSuppMaxZ;
-static double s_rockSuppInvX, s_rockSuppInvZ;
-static unsigned int *s_rockSuppOffsets;
-static int *s_rockSuppIds;
+// Remember failed builds as well so the allocation is attempted once per
+// immutable placement array.
+static InfluenceIndex s_rockSuppIndex;
 
 static void RockSupp_Reset(void)
 {
-    RL_FREE(s_rockSuppOffsets);
-    RL_FREE(s_rockSuppIds);
-    s_rockSuppOffsets = NULL;
-    s_rockSuppIds = NULL;
-    s_rockSuppItems = NULL;
-    s_rockSuppCount = -1;
-    s_rockSuppN = 0;
+    Influence_Clear(&s_rockSuppIndex);
 }
 
 static inline bool RockSupp_Valid(const MapRockItem *r)
@@ -1607,89 +1593,29 @@ static inline bool RockSupp_Valid(const MapRockItem *r)
            isfinite(r->radiusScale) && r->radiusScale > 1e-4f;
 }
 
-static inline double RockSupp_Reach(const MapRockItem *r)
+static bool RockSupp_Bounds(const void *source, int id, InfluenceBounds *bounds)
 {
-    // Pad for the rounding in float subtraction and squared-distance tests.
+    const MapRockItem *r = (const MapRockItem *)source + id;
+    if (!RockSupp_Valid(r)) return false;
     const double reach = (double)(r->radiusScale * 0.72f);
-    return reach + 8.0 * FLT_EPSILON * fmax(1.0, reach);
-}
-
-static inline int RockSupp_Cell(double x, double origin, double inv, int n)
-{
-    double f = (x - origin) * inv;
-    return f <= 0.0 ? 0 : (f >= n ? n - 1 : (int)f);
-}
-
-static void RockSupp_Range(const MapRockItem *r, int *x0, int *x1, int *z0, int *z1)
-{
-    const double pad = RockSupp_Reach(r);
-    *x0 = RockSupp_Cell((double)r->position.x - pad, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
-    *x1 = RockSupp_Cell((double)r->position.x + pad, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
-    *z0 = RockSupp_Cell((double)r->position.z - pad, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
-    *z1 = RockSupp_Cell((double)r->position.z + pad, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
+    const double pad = reach + 8.0 * FLT_EPSILON * fmax(1.0, reach);
+    *bounds = (InfluenceBounds){
+        r->position.x - pad, r->position.z - pad,
+        r->position.x + pad, r->position.z + pad
+    };
+    return true;
 }
 
 static void RockSupp_Ensure(const MapRockItem *items, int count)
 {
-    if (s_rockSuppItems == items && s_rockSuppCount == count)
-        return;
-    RockSupp_Reset();
-    // Remember failed builds as well; queries fall back to linear scan instead
-    // of attempting allocation again for every blade of grass.
-    s_rockSuppItems = items;
-    s_rockSuppCount = count;
-    if (count < 16)
-        return;
-    double loX = DBL_MAX, loZ = DBL_MAX, hiX = -DBL_MAX, hiZ = -DBL_MAX;
-    for (int i = 0; i < count; ++i)
-    {
-        const MapRockItem *r = items + i;
-        if (!RockSupp_Valid(r)) continue;
-        double pad = RockSupp_Reach(r);
-        loX = fmin(loX, (double)r->position.x - pad);
-        hiX = fmax(hiX, (double)r->position.x + pad);
-        loZ = fmin(loZ, (double)r->position.z - pad);
-        hiZ = fmax(hiZ, (double)r->position.z + pad);
-    }
-    if (!(hiX > loX && hiZ > loZ)) return;
-    int n = 8;
-    while (n < ROCK_SUPP_MAX_GRID && n * n < count) n *= 2;
-    s_rockSuppN = n;
-    s_rockSuppMinX = loX; s_rockSuppMaxX = hiX;
-    s_rockSuppMinZ = loZ; s_rockSuppMaxZ = hiZ;
-    s_rockSuppInvX = (double)n / (hiX - loX);
-    s_rockSuppInvZ = (double)n / (hiZ - loZ);
-    const int cells = n * n;
-    unsigned int *offsets = RL_CALLOC((size_t)cells + 1u, sizeof(*offsets));
-    if (!offsets) return;
-    unsigned int refs = 0;
-    for (int i = 0; i < count; ++i)
-    {
-        if (!RockSupp_Valid(items + i)) continue;
-        int x0, x1, z0, z1;
-        RockSupp_Range(items + i, &x0, &x1, &z0, &z1);
-        unsigned int add = (unsigned int)((x1 - x0 + 1) * (z1 - z0 + 1));
-        if (add > ROCK_SUPP_MAX_REFS - refs) { RL_FREE(offsets); return; }
-        refs += add;
-        for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) ++offsets[z*n + x + 1];
-    }
-    if (!refs) { RL_FREE(offsets); return; }
-    for (int i = 0; i < cells; ++i) offsets[i+1] += offsets[i];
-    int *ids = RL_MALLOC((size_t)refs * sizeof(*ids));
-    if (!ids) { RL_FREE(offsets); return; }
-    for (int i = 0; i < count; ++i)
-    {
-        if (!RockSupp_Valid(items + i)) continue;
-        int x0, x1, z0, z1;
-        RockSupp_Range(items + i, &x0, &x1, &z0, &z1);
-        for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) ids[offsets[z*n+x]++] = i;
-    }
-    for (int i = cells; i > 0; --i) offsets[i] = offsets[i-1];
-    offsets[0] = 0;
-    s_rockSuppOffsets = offsets;
-    s_rockSuppIds = ids;
+    if (s_rockSuppIndex.source == items && s_rockSuppIndex.count == count) return;
+    int side = 8;
+    while (side < 128 && side * side < count) side *= 2;
+    if (count < 16) RockSupp_Reset();
+    else Influence_Build(&s_rockSuppIndex, items, count, side, NULL,
+                         RockSupp_Bounds, 4u * 1024u * 1024u);
+    s_rockSuppIndex.source = items;
+    s_rockSuppIndex.count = count;
 }
 
 static inline float RockSupp_EvaluateOne(float x, float z, const MapRockItem *item)
@@ -1723,22 +1649,13 @@ float MapProp_EvaluateRockSuppression(float x, float z, const MapRockItem *items
 {
     if (!items || itemCount <= 0 || !isfinite(x) || !isfinite(z)) return 1.0f;
     RockSupp_Ensure(items, itemCount);
-    unsigned int begin = 0, end = (unsigned int)itemCount;
-    const int *ids = NULL;
-    if (s_rockSuppOffsets)
-    {
-        if (x < s_rockSuppMinX || x > s_rockSuppMaxX || z < s_rockSuppMinZ || z > s_rockSuppMaxZ)
-            return 1.0f;
-        int cx = RockSupp_Cell(x, s_rockSuppMinX, s_rockSuppInvX, s_rockSuppN);
-        int cz = RockSupp_Cell(z, s_rockSuppMinZ, s_rockSuppInvZ, s_rockSuppN);
-        int c = cz*s_rockSuppN + cx;
-        begin = s_rockSuppOffsets[c]; end = s_rockSuppOffsets[c+1];
-        ids = s_rockSuppIds;
-    }
+    int candidateCount;
+    const int *ids = Influence_Query(&s_rockSuppIndex, items, itemCount, x, z,
+                                     false, &candidateCount);
     float suppression = 1.0f;
-    for (unsigned int i = begin; i < end; ++i)
+    for (int i = 0; i < candidateCount; ++i)
     {
-        float fade = RockSupp_EvaluateOne(x, z, items + (ids ? ids[i] : (int)i));
+        float fade = RockSupp_EvaluateOne(x, z, items + (ids ? ids[i] : i));
         if (fade <= 0.0f) return 0.0f;
         if (fade < suppression) suppression = fade;
     }

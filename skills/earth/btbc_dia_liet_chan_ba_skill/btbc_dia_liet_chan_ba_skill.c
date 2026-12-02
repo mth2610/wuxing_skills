@@ -3,6 +3,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
+#include "core/motion/motion_env_recipe.h"
 #include "core/material/material_system.h"
 #include "core/wind/wind_system.h"
 #include "post_process/camera_fx.h"
@@ -38,6 +39,7 @@ typedef struct {
     int       hitIds[MAX_DLCB_HIT];
     int       hitCount;
     int       waveHandles[DLCB_WAVE_COUNT];
+    MotionRecipeInstance groundRecipe;
 } DiaLietInst;
 
 static DiaLietInst s_inst[MAX_DLCB_INST];
@@ -91,6 +93,13 @@ static void DrawSculptedBasaltRidge(float w, float h, float d, int seed) {
     rlEnd();
 }
 
+static bool DiaLiet_SampleGround(float x, float z, void *ud, float *outH) {
+    (void)ud;
+    if (!outH) return false;
+    *outH = MapManager_GetGroundHeightAt(x, z);
+    return true;
+}
+
 static void KillDiaLietHandles(DiaLietInst *inst) {
     for (int k = 0; k < DLCB_WAVE_COUNT; k++) {
         if (inst->waveHandles[k] >= 0) {
@@ -98,6 +107,7 @@ static void KillDiaLietHandles(DiaLietInst *inst) {
             inst->waveHandles[k] = -1;
         }
     }
+    MotionRecipe_Stop(&inst->groundRecipe);
 }
 
 static void AbortBtbcDiaLiet(int agentId) {
@@ -191,6 +201,21 @@ void CastBtbcDiaLietChanBaSkill(int agentId, Vector3 startPos, Vector3 target, S
 
     VFX_ComposeGroundDustRing(anchor, VC_MAT_EARTH, 1.05f * scale, 0.50f);
     Wind_SpawnRadialBlast(anchor, 2.0f * scale, 6.0f, 0.22f);
+    {
+        MotionRecipeGroundWaveDesc gw = MotionRecipe_GroundWaveDefault();
+        gw.origin = anchor;
+        gw.speedMps = DLCB_SPEED;
+        gw.halfWidthM = 1.25f * scale;
+        gw.heightBandM = 2.6f * scale;
+        gw.peakForceN = 32.0f * scale;
+        gw.durationSec = fmaxf(0.45f, range / DLCB_SPEED);
+        gw.terrainFn = DiaLiet_SampleGround;
+        gw.carveFog = true;
+        gw.applySurfaceState = true;
+        gw.surfaceKind = MOTION_SURFACE_WET;
+        gw.surfaceDurationSec = 5.0f;
+        inst->groundRecipe = MotionRecipe_GroundWave(&gw);
+    }
     PlayCastSound(EFFECT_PRESET_EARTH_CRACK);
     CameraFX_Shake(0.28f);
 }

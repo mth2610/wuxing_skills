@@ -525,10 +525,8 @@ int VFXModel_RegisterAsset(const char *glbPath) {
                 rlSetVertexAttribute(8, 4, RL_FLOAT, false, 0, 0);
                 rlEnableVertexAttribute(8);
 
-                if (mesh->vboId) {
-                    if (mesh->vboId[7] == 0) mesh->vboId[7] = idVbo;
-                    if (mesh->vboId[8] == 0) mesh->vboId[8] = wtVbo;
-                }
+                (void)idVbo;
+                (void)wtVbo;
                 rlDisableVertexArray();
             }
         }

@@ -163,8 +163,10 @@ void main()
         float shoreWarp = ((edgeMacro - 0.5) * 0.022 + (edgeMicro - 0.5) * 0.012 + (swirl - 0.5) * 0.008) + 0.005;
         terrainMeniscusDepth = max(fragWaterDepth - shoreWarp, 0.0);
         terrainShoreEdgeFade = smoothstep(0.001, 0.072, terrainMeniscusDepth);
-        if (terrainShoreEdgeFade < 0.002)
-            discard;
+        if (terrainShoreEdgeFade < 0.002) {
+            finalColor = vec4(0.0);
+            return;
+        }
     }
 
     // Local current from DEM-bound SWE velocity field
@@ -202,8 +204,10 @@ void main()
             float shoreFine  = textureGrad(texture0, fragWorldXZ * 2.1,  xzDx * 2.1,  xzDy * 2.1).r;
             float shoreBreakup = (shoreNoise - 0.5) * 0.045 + (shoreFine - 0.5) * 0.012;
             radialEdgeFade = 1.0 - smoothstep(0.91 + shoreBreakup, 1.0, radial);
-            if (radialEdgeFade < 0.002)
-                discard;
+            if (radialEdgeFade < 0.002) {
+                finalColor = vec4(0.0);
+                return;
+            }
         }
         shoreFade = 1.0 - smoothstep(0.75, 0.98, radial);
     }
@@ -234,8 +238,10 @@ void main()
         float owShoreScale = max(1.0, u_lakeRadii.x * (1.0 / 420.0));
         if (u_flowFieldEnabled > 0) {
             vec4 shoreData = textureGrad(u_flowFieldTex, fragLakeCoord * 0.5 + 0.5, lakeDx, lakeDy);
-            if (shoreData.b <= 0.0015)
-                discard;
+            if (shoreData.b <= 0.0015) {
+                finalColor = vec4(0.0);
+                return;
+            }
             float shoreResolution = float(textureSize(u_flowFieldTex, 0).x);
             fineOceanShore = step(1024.0, shoreResolution);
             float cellCorrection = mix(1.2, 0.45, fineOceanShore) * owShoreScale * (512.0 / shoreResolution);
@@ -293,7 +299,7 @@ void main()
         slope = (d0 * (cosP.x * 0.38) + d1 * (cosP.y * 0.32) + d2 * (cosP.z * 0.18) + d3 * (cosP.w * 0.12))
               * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
 
-        if (distSq < 2500.0) {
+        if (distSq < 2500.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.015) {
             const vec2 eps = vec2(0.065, 0.0);
             float detScale = u_detailScale * 0.72;
             vec2 detDx0 = xzDx * detScale;
@@ -313,7 +319,7 @@ void main()
                 vec2 s0 = vec2(textureGrad(texture0, uv0 + eps.xy, detDx0, detDy0).r,
                                textureGrad(texture0, uv0 + eps.yx, detDx0, detDy0).r) - n0;
 
-                if (distSq < 576.0) {
+                if (distSq < 196.0) {
                     vec2 uv1 = baseUV - flowAdvect * phase1 + vec2(3.7, 5.1);
                     float n1 = textureGrad(texture0, uv1, detDx0, detDy0).r;
                     vec2 s1 = vec2(textureGrad(texture0, uv1 + eps.xy, detDx0, detDy0).r,
@@ -724,8 +730,10 @@ void main()
     } else {
         float surfaceAlpha = opticalWaterAlpha * shoreEdgeFade;
         alpha = clamp(surfaceAlpha + brokenFoam * 0.45 * smoothstep(0.002, 0.065, meniscusDepth) * shoreEdgeFade, 0.0, 0.92);
-        if (alpha < 0.002)
-            discard;
+        if (alpha < 0.002) {
+            finalColor = vec4(0.0);
+            return;
+        }
     }
 
     // ── 9. ENERGY-CONSERVING COMPOSITION ─────────────────────────────────────

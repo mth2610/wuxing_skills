@@ -4,6 +4,7 @@
 #include "character/skin_clip_bounds.h"
 #include "core/resource_manager.h"
 #include "core/surface_material.h"
+#include "environment/env_shadow.h"
 #include "core/mesh_adjacency.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -2237,6 +2238,98 @@ static Vector3 DeflateBindPosition(Vector3 source, const float *weights,
 
 #define CHAR_DEFLATED_MESH_CACHE_SLOTS 32
 #define CHAR_DEFLATED_MESH_MAX_VERTICES 131072
+#define CHAR_GPU_SKIN_MAX_BONES 64
+#define CHAR_GPU_SKIN_MESH_CACHE_SLOTS 256
+
+typedef struct {
+    const Mesh *owner;
+    const Mesh *mesh;
+    unsigned int vaoId;
+    unsigned int boneIdVbo;
+    unsigned int boneWtVbo;
+} GpuSkinMeshEntry;
+
+static GpuSkinMeshEntry s_gpuSkinMeshCache[CHAR_GPU_SKIN_MESH_CACHE_SLOTS];
+static int s_gpuSkinMeshCount = 0;
+
+bool CharacterModel_IsGpuSkinningEnabled(void)
+{
+    static int s_envEnabled = -1;
+    if (s_envEnabled < 0)
+    {
+        const char *env = getenv("WUXING_GPU_SKIN");
+        s_envEnabled = (env && env[0] == '0' && env[1] == '\0') ? 0 : 1;
+    }
+    return (s_envEnabled != 0) &&
+           SurfaceMaterial_HasSkinnedShader() &&
+           EnvShadow_HasSkinnedDepthShader();
+}
+
+static GpuSkinMeshEntry *GpuSkinMeshCache_Find(const Mesh *mesh, unsigned int vaoId)
+{
+    if (!mesh || vaoId == 0) return NULL;
+    for (int i = 0; i < s_gpuSkinMeshCount; ++i)
+    {
+        if (s_gpuSkinMeshCache[i].mesh == mesh && s_gpuSkinMeshCache[i].vaoId == vaoId)
+            return &s_gpuSkinMeshCache[i];
+    }
+    return NULL;
+}
+
+static void GpuSkinMeshCache_Clear(const Mesh *owner)
+{
+    int write = 0;
+    for (int i = 0; i < s_gpuSkinMeshCount; ++i)
+    {
+        GpuSkinMeshEntry *e = &s_gpuSkinMeshCache[i];
+        if (!owner || e->owner == owner)
+        {
+            if (e->boneIdVbo > 0) rlUnloadVertexBuffer(e->boneIdVbo);
+            if (e->boneWtVbo > 0) rlUnloadVertexBuffer(e->boneWtVbo);
+            continue;
+        }
+        if (write != i) s_gpuSkinMeshCache[write] = *e;
+        write++;
+    }
+    s_gpuSkinMeshCount = write;
+}
+
+void CharacterModel_EnsureGpuSkinAttribs(Model *model)
+{
+    if (!model || !model->meshes || model->meshCount <= 0 || model->skeleton.boneCount <= 0)
+        return;
+    for (int m = 0; m < model->meshCount; ++m)
+    {
+        Mesh *mesh = &model->meshes[m];
+        if (!mesh->boneIndices || !mesh->boneWeights || mesh->vertexCount <= 0 || mesh->vaoId == 0)
+            continue;
+        if (GpuSkinMeshCache_Find(mesh, mesh->vaoId) != NULL)
+            continue;
+        if (s_gpuSkinMeshCount >= CHAR_GPU_SKIN_MESH_CACHE_SLOTS)
+            continue;
+        if (rlEnableVertexArray(mesh->vaoId))
+        {
+            unsigned int idVbo = rlLoadVertexBuffer(
+                mesh->boneIndices, mesh->vertexCount * 4 * (int)sizeof(unsigned char), false);
+            rlSetVertexAttribute(7, 4, RL_UNSIGNED_BYTE, false, 0, 0);
+            rlEnableVertexAttribute(7);
+
+            unsigned int wtVbo = rlLoadVertexBuffer(
+                mesh->boneWeights, mesh->vertexCount * 4 * (int)sizeof(float), false);
+            rlSetVertexAttribute(8, 4, RL_FLOAT, false, 0, 0);
+            rlEnableVertexAttribute(8);
+
+            rlDisableVertexArray();
+            s_gpuSkinMeshCache[s_gpuSkinMeshCount++] = (GpuSkinMeshEntry){
+                .owner = model->meshes,
+                .mesh = mesh,
+                .vaoId = mesh->vaoId,
+                .boneIdVbo = idVbo,
+                .boneWtVbo = wtVbo,
+            };
+        }
+    }
+}
 
 static struct {
     const Mesh *owner;
@@ -2244,13 +2337,18 @@ static struct {
     const Mesh *mesh;
     unsigned int mask;
     Vector3 *positions;
+    unsigned int vaoId;
+    unsigned int posVboId;
 } s_deflatedMeshCache[CHAR_DEFLATED_MESH_CACHE_SLOTS];
 static unsigned int s_nextDeflatedMesh;
 
 static void DeflatedMeshCache_Clear(const Mesh *owner)
 {
+    GpuSkinMeshCache_Clear(owner);
     for (int i = 0; i < CHAR_DEFLATED_MESH_CACHE_SLOTS; ++i) {
         if (owner && s_deflatedMeshCache[i].owner != owner) continue;
+        if (s_deflatedMeshCache[i].vaoId > 0) rlUnloadVertexArray(s_deflatedMeshCache[i].vaoId);
+        if (s_deflatedMeshCache[i].posVboId > 0) rlUnloadVertexBuffer(s_deflatedMeshCache[i].posVboId);
         free(s_deflatedMeshCache[i].positions);
         memset(&s_deflatedMeshCache[i], 0, sizeof(s_deflatedMeshCache[i]));
     }
@@ -2278,13 +2376,93 @@ static const Vector3 *DeflatedMeshCache_Get(Model model, const Mesh *mesh,
     }
 
     const unsigned int slot = s_nextDeflatedMesh++ % CHAR_DEFLATED_MESH_CACHE_SLOTS;
+    if (s_deflatedMeshCache[slot].vaoId > 0) rlUnloadVertexArray(s_deflatedMeshCache[slot].vaoId);
+    if (s_deflatedMeshCache[slot].posVboId > 0) rlUnloadVertexBuffer(s_deflatedMeshCache[slot].posVboId);
     free(s_deflatedMeshCache[slot].positions);
     s_deflatedMeshCache[slot].owner = model.meshes;
     s_deflatedMeshCache[slot].bindPose = model.skeleton.bindPose;
     s_deflatedMeshCache[slot].mesh = mesh;
     s_deflatedMeshCache[slot].mask = mask;
     s_deflatedMeshCache[slot].positions = positions;
+    s_deflatedMeshCache[slot].vaoId = 0;
+    s_deflatedMeshCache[slot].posVboId = 0;
     return positions;
+}
+
+static unsigned int DeflatedMeshCache_GetGpuVao(Model model, const Mesh *mesh,
+                                                const uint8_t *flags, const float *armY,
+                                                const float *armZ, unsigned int mask)
+{
+    if (!mesh || !mesh->vboId || mesh->vertexCount <= 0 || mask == 0) return 0;
+    const Vector3 *positions = DeflatedMeshCache_Get(model, mesh, flags, armY, armZ, mask);
+    if (!positions) return 0;
+
+    int found = -1;
+    for (int i = 0; i < CHAR_DEFLATED_MESH_CACHE_SLOTS; ++i) {
+        if (s_deflatedMeshCache[i].mesh == mesh &&
+            s_deflatedMeshCache[i].bindPose == model.skeleton.bindPose &&
+            s_deflatedMeshCache[i].mask == mask) {
+            found = i;
+            break;
+        }
+    }
+    if (found < 0) return 0;
+    if (s_deflatedMeshCache[found].vaoId > 0)
+        return s_deflatedMeshCache[found].vaoId;
+
+    const GpuSkinMeshEntry *skin = GpuSkinMeshCache_Find(mesh, mesh->vaoId);
+    if (!skin || skin->boneIdVbo == 0 || skin->boneWtVbo == 0)
+        return 0;
+
+    unsigned int posVbo = rlLoadVertexBuffer(
+        positions, mesh->vertexCount * 3 * (int)sizeof(float), false);
+    if (posVbo == 0) return 0;
+
+    unsigned int vao = rlLoadVertexArray();
+    if (vao == 0 || !rlEnableVertexArray(vao))
+    {
+        if (vao > 0) rlUnloadVertexArray(vao);
+        rlUnloadVertexBuffer(posVbo);
+        return 0;
+    }
+
+    rlEnableVertexBuffer(posVbo);
+    rlSetVertexAttribute(0, 3, RL_FLOAT, false, 0, 0);
+    rlEnableVertexAttribute(0);
+
+    if (mesh->vboId[1] > 0)
+    {
+        rlEnableVertexBuffer(mesh->vboId[1]);
+        rlSetVertexAttribute(1, 2, RL_FLOAT, false, 0, 0);
+        rlEnableVertexAttribute(1);
+    }
+    if (mesh->vboId[2] > 0)
+    {
+        rlEnableVertexBuffer(mesh->vboId[2]);
+        rlSetVertexAttribute(2, 3, RL_FLOAT, false, 0, 0);
+        rlEnableVertexAttribute(2);
+    }
+    if (mesh->vboId[3] > 0)
+    {
+        rlEnableVertexBuffer(mesh->vboId[3]);
+        rlSetVertexAttribute(3, 4, RL_UNSIGNED_BYTE, true, 0, 0);
+        rlEnableVertexAttribute(3);
+    }
+    rlEnableVertexBuffer(skin->boneIdVbo);
+    rlSetVertexAttribute(7, 4, RL_UNSIGNED_BYTE, false, 0, 0);
+    rlEnableVertexAttribute(7);
+
+    rlEnableVertexBuffer(skin->boneWtVbo);
+    rlSetVertexAttribute(8, 4, RL_FLOAT, false, 0, 0);
+    rlEnableVertexAttribute(8);
+
+    if (mesh->indices && mesh->vboId[6] > 0)
+        rlEnableVertexBufferElement(mesh->vboId[6]);
+
+    rlDisableVertexArray();
+    s_deflatedMeshCache[found].posVboId = posVbo;
+    s_deflatedMeshCache[found].vaoId = vao;
+    return vao;
 }
 
 typedef struct {
@@ -2362,7 +2540,12 @@ void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
                                 bool deflateTorso, bool deflateLegs, bool privateBuffers)
 {
     if (!s_loaded || !state || !model.meshes || model.meshCount <= 0) return;
-    if (privateBuffers)
+    const bool gpuSkin = CharacterModel_IsGpuSkinningEnabled() &&
+                         model.skeleton.boneCount > 0 &&
+                         model.skeleton.boneCount <= CHAR_GPU_SKIN_MAX_BONES;
+    if (gpuSkin)
+        CharacterModel_EnsureGpuSkinAttribs(&model);
+    if (privateBuffers || gpuSkin)
     {
         BoundingBox bounds;
         (void)GetCharacterBindBounds(model, true, &bounds);
@@ -2376,9 +2559,13 @@ void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
     for (int m = 0; m < model.meshCount; m++)
     {
         const Mesh *mesh = &model.meshes[m];
-        if (mesh->vertices && mesh->animVertices && mesh->boneWeights && mesh->boneIndices &&
-            mesh->vertexCount > 0)
-            (void)DeflatedMeshCache_Get(model, mesh, skel->deflateFlags, skel->armY, skel->armZ, mask);
+        if (mesh->vertices && mesh->boneWeights && mesh->boneIndices && mesh->vertexCount > 0)
+        {
+            if (gpuSkin)
+                (void)DeflatedMeshCache_GetGpuVao(model, mesh, skel->deflateFlags, skel->armY, skel->armZ, mask);
+            else if (mesh->animVertices)
+                (void)DeflatedMeshCache_Get(model, mesh, skel->deflateFlags, skel->armY, skel->armZ, mask);
+        }
     }
 }
 
@@ -2539,7 +2726,8 @@ typedef enum {
 static CharacterSkinResult CharacterModel_UpdateSkinnedMeshWithCloth(Model model, const ModelAnimation *anim, float frame, bool oneShot,
                                                       const ModelAnimation *prevAnim, int prevFrame, float crossAlpha,
                                                       bool deflateTorso, bool deflateLegs,
-                                                      const SpringBoneSystem *spring, const Matrix *mvp, bool shadow)
+                                                      const SpringBoneSystem *spring, const Matrix *mvp, bool shadow,
+                                                      bool gpuSkinOnly)
 {
     if (!model.boneMatrices || !model.skeleton.bones || !model.skeleton.bindPose ||
         !model.meshes || model.meshCount <= 0 || model.skeleton.boneCount <= 0 ||
@@ -2772,7 +2960,7 @@ static CharacterSkinResult CharacterModel_UpdateSkinnedMeshWithCloth(Model model
                                                deflateFlags, armY, armZ);
     double loopMs = 0.0, uploadMs = 0.0;
     int uploadCalls = 0;
-    for (int m = 0; !culled && m < model.meshCount; m++)
+    for (int m = 0; !culled && !gpuSkinOnly && m < model.meshCount; m++)
     {
         const double meshStart = s_profileOn ? GetTime() : 0.0;
         const Mesh *mesh = &model.meshes[m];
@@ -2984,8 +3172,17 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
     const bool shadow = EnvShadow_IsCapturing();
     const float yawDegrees = yawRadians * RAD2DEG;
     int animIndex = state->activeAnimIndex;
-    if (animIndex >= 0 && animIndex < s_animCount && customModel.skeleton.boneCount > 0)
+    const bool hasAnimRig = (animIndex >= 0 && animIndex < s_animCount && customModel.skeleton.boneCount > 0);
+    const bool gpuSkin = hasAnimRig &&
+                         customModel.skeleton.boneCount <= CHAR_GPU_SKIN_MAX_BONES &&
+                         customModel.boneMatrices != NULL &&
+                         CharacterModel_IsGpuSkinningEnabled();
+
+    if (hasAnimRig)
     {
+        if (gpuSkin)
+            CharacterModel_EnsureGpuSkinAttribs(&customModel);
+
         const ModelAnimation *anim = &s_animations[animIndex];
         BoneDebugDump(customModel, anim, "model", state->frame);
         bool isBlending = state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
@@ -3011,19 +3208,116 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
         {
             SkinCache_InvalidateMesh(customModel.meshes);
             Matrix mvp;
-            const bool cull = privateBuffers &&
+            const bool cull = (privateBuffers || gpuSkin) &&
                 CharacterClipMatrix(customModel, position, yawDegrees, scale, shadow, &mvp);
             CharacterSkinResult result = CharacterModel_UpdateSkinnedMeshWithCloth(customModel,
                 anim, frameSample, state->oneShotActive, prevAnim, state->prevFrame, crossAlpha,
-                deflateTorso, deflateLegs, spring, cull ? &mvp : NULL, shadow);
+                deflateTorso, deflateLegs, spring, cull ? &mvp : NULL, shadow, gpuSkin);
             if (result == CHARACTER_SKIN_OUTSIDE_PASS) return;
             if (result == CHARACTER_SKIN_UPLOADED)
                 SkinCache_Store(&key);
+        }
+        else if (gpuSkin)
+        {
+            // Even on pose cache hit, cull off-frustum draws in the current pass.
+            Matrix mvp;
+            if (CharacterClipMatrix(customModel, position, yawDegrees, scale, shadow, &mvp))
+            {
+                const SkeletonCacheEntry *skel = SkeletonCache_Get(&customModel, AnimIsFromBank(anim), anim->boneCount);
+                if (skel && SkinOutsideCurrentPass(customModel, &mvp, deflateTorso, deflateLegs,
+                                                   skel->deflateFlags, skel->armY, skel->armZ))
+                    return;
+            }
         }
     }
     else
     {
         SkinCache_InvalidateMesh(customModel.meshes);
+    }
+
+    if (gpuSkin)
+    {
+        const int boneCount = customModel.skeleton.boneCount;
+        Vector4 boneRows[CHAR_GPU_SKIN_MAX_BONES * 3];
+        for (int b = 0; b < boneCount; ++b)
+        {
+            const Matrix bm = customModel.boneMatrices[b];
+            boneRows[b * 3 + 0] = (Vector4){ bm.m0, bm.m4, bm.m8,  bm.m12 };
+            boneRows[b * 3 + 1] = (Vector4){ bm.m1, bm.m5, bm.m9,  bm.m13 };
+            boneRows[b * 3 + 2] = (Vector4){ bm.m2, bm.m6, bm.m10, bm.m14 };
+        }
+
+        Shader skinSh = shadow ? EnvShadow_GetSkinnedDepthShader() : SurfaceMaterial_GetSkinnedShader();
+        if (shadow)
+            EnvShadow_SetSkinnedBoneRows(boneRows, boneCount);
+        else
+            SurfaceMaterial_SetSkinnedBoneRows(boneRows, boneCount);
+
+        Matrix matScale = MatrixScale(scale, scale, scale);
+        Matrix matRotation = MatrixRotate((Vector3){0.0f, 1.0f, 0.0f}, yawRadians);
+        Matrix matTranslation = MatrixTranslate(position.x, position.y, position.z);
+        Matrix matTransform = MatrixMultiply(MatrixMultiply(matScale, matRotation), matTranslation);
+        Matrix finalTransform = MatrixMultiply(customModel.transform, matTransform);
+
+        bool pruneSmallShadowSubmeshes = false;
+        if (shadow && customModel.meshCount > 4)
+        {
+            for (int m = 0; m < customModel.meshCount; ++m)
+            {
+                if (customModel.meshes[m].vertexCount >= 5000)
+                {
+                    pruneSmallShadowSubmeshes = true;
+                    break;
+                }
+            }
+        }
+
+        const unsigned int deflateMask = (deflateTorso ? 1u : 0u) | (deflateLegs ? 2u : 0u);
+        const SkeletonCacheEntry *deflateSkel = NULL;
+        if (deflateMask != 0)
+        {
+            const ModelAnimation *anim = &s_animations[animIndex];
+            deflateSkel = SkeletonCache_Get(&customModel, AnimIsFromBank(anim), anim->boneCount);
+        }
+
+        for (int m = 0; m < customModel.meshCount; ++m)
+        {
+            const Mesh *srcMesh = &customModel.meshes[m];
+            if (pruneSmallShadowSubmeshes && srcMesh->vertexCount < 5000)
+                continue;
+            int matIdx = customModel.meshMaterial ? customModel.meshMaterial[m] : 0;
+            if (matIdx < 0 || matIdx >= customModel.materialCount || !customModel.materials)
+                continue;
+
+            Mesh drawMesh = *srcMesh;
+            if (deflateMask != 0 && deflateSkel != NULL &&
+                srcMesh->vertices && srcMesh->boneWeights && srcMesh->boneIndices && srcMesh->vertexCount > 0)
+            {
+                unsigned int deflatedVao = DeflatedMeshCache_GetGpuVao(
+                    customModel, srcMesh, deflateSkel->deflateFlags,
+                    deflateSkel->armY, deflateSkel->armZ, deflateMask);
+                if (deflatedVao > 0)
+                    drawMesh.vaoId = deflatedVao;
+            }
+
+            Material drawMat = customModel.materials[matIdx];
+            drawMat.shader = skinSh;
+            if (!shadow)
+            {
+                Color orig = drawMat.maps[MATERIAL_MAP_DIFFUSE].color;
+                drawMat.maps[MATERIAL_MAP_DIFFUSE].color = (Color){
+                    (unsigned char)(((int)orig.r * (int)tint.r) / 255),
+                    (unsigned char)(((int)orig.g * (int)tint.g) / 255),
+                    (unsigned char)(((int)orig.b * (int)tint.b) / 255),
+                    (unsigned char)(((int)orig.a * (int)tint.a) / 255),
+                };
+            }
+            DrawMesh(drawMesh, drawMat, finalTransform);
+        }
+
+        if (shadow)
+            rlEnableShader(EnvShadow_GetDepthShader().id);
+        return;
     }
 
     if (shadow && customModel.materialCount > 0 && customModel.materials != NULL)
@@ -3215,6 +3509,54 @@ MeshAdjacency *CharacterModel_GetAdjacency(void)
     return s_charAdjacencyBuilt ? &s_charAdjacency : NULL;
 }
 
+bool CharacterModel_EvalSkinnedVertex(Model model, int meshIndex, int vertIndex, Vector3 *outPos)
+{
+    if (!outPos || !model.meshes || meshIndex < 0 || meshIndex >= model.meshCount)
+        return false;
+    const Mesh *mesh = &model.meshes[meshIndex];
+    if (vertIndex < 0 || vertIndex >= mesh->vertexCount)
+        return false;
+
+    if (CharacterModel_IsGpuSkinningEnabled() &&
+        model.boneMatrices != NULL && model.skeleton.boneCount > 0 &&
+        mesh->vertices != NULL && mesh->boneIndices != NULL && mesh->boneWeights != NULL)
+    {
+        const float px = mesh->vertices[vertIndex * 3 + 0];
+        const float py = mesh->vertices[vertIndex * 3 + 1];
+        const float pz = mesh->vertices[vertIndex * 3 + 2];
+        const unsigned char *ids = &mesh->boneIndices[vertIndex * 4];
+        const float *wts = &mesh->boneWeights[vertIndex * 4];
+        const float wSum = wts[0] + wts[1] + wts[2] + wts[3];
+        if (wSum > 0.0001f)
+        {
+            const float invSum = 1.0f / wSum;
+            float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+            const int maxBone = model.skeleton.boneCount - 1;
+            for (int k = 0; k < 4; ++k)
+            {
+                const float w = wts[k] * invSum;
+                if (w <= 0.0f) continue;
+                int bi = (int)ids[k];
+                if (bi < 0) bi = 0;
+                if (bi > maxBone) bi = maxBone;
+                const Matrix bm = model.boneMatrices[bi];
+                rx += (bm.m0 * px + bm.m4 * py + bm.m8 * pz + bm.m12) * w;
+                ry += (bm.m1 * px + bm.m5 * py + bm.m9 * pz + bm.m13) * w;
+                rz += (bm.m2 * px + bm.m6 * py + bm.m10 * pz + bm.m14) * w;
+            }
+            *outPos = (Vector3){rx, ry, rz};
+            return true;
+        }
+        *outPos = (Vector3){px, py, pz};
+        return true;
+    }
+
+    const float *vBuf = (mesh->animVertices != NULL) ? mesh->animVertices : mesh->vertices;
+    if (!vBuf) return false;
+    *outPos = (Vector3){vBuf[vertIndex * 3 + 0], vBuf[vertIndex * 3 + 1], vBuf[vertIndex * 3 + 2]};
+    return true;
+}
+
 bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float scale,
                                        Vector3 *outWorldPos, Vector3 *outWorldNormal)
 {
@@ -3254,9 +3596,14 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
 
         if (outWorldPos)
         {
-            localPos.x = r1 * vBuf[i0 * 3 + 0] + r2 * vBuf[i1 * 3 + 0] + r3 * vBuf[i2 * 3 + 0];
-            localPos.y = r1 * vBuf[i0 * 3 + 1] + r2 * vBuf[i1 * 3 + 1] + r3 * vBuf[i2 * 3 + 1];
-            localPos.z = r1 * vBuf[i0 * 3 + 2] + r2 * vBuf[i1 * 3 + 2] + r3 * vBuf[i2 * 3 + 2];
+            Vector3 p0 = {0}, p1 = {0}, p2 = {0};
+            if (!CharacterModel_EvalSkinnedVertex(s_model, meshIdx, i0, &p0) ||
+                !CharacterModel_EvalSkinnedVertex(s_model, meshIdx, i1, &p1) ||
+                !CharacterModel_EvalSkinnedVertex(s_model, meshIdx, i2, &p2))
+                return false;
+            localPos.x = r1 * p0.x + r2 * p1.x + r3 * p2.x;
+            localPos.y = r1 * p0.y + r2 * p1.y + r3 * p2.y;
+            localPos.z = r1 * p0.z + r2 * p1.z + r3 * p2.z;
         }
 
         if (outWorldNormal && nBuf)
@@ -3271,9 +3618,8 @@ bool CharacterModel_SampleSurfacePoint(Vector3 position, float yawRadians, float
         int vIdx = GetRandomValue(0, mesh.vertexCount - 1);
         if (outWorldPos)
         {
-            localPos.x = vBuf[vIdx * 3 + 0];
-            localPos.y = vBuf[vIdx * 3 + 1];
-            localPos.z = vBuf[vIdx * 3 + 2];
+            if (!CharacterModel_EvalSkinnedVertex(s_model, meshIdx, vIdx, &localPos))
+                return false;
         }
         if (outWorldNormal && nBuf)
         {

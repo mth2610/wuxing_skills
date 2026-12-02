@@ -281,6 +281,31 @@ float MapStaticShadowVisibilityLS(vec4 lightSpace, float slope)
     return mix(1.0, visibility, fade);
 }
 
+float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDistSqXZ)
+{
+    if (u_staticShadowEnabled < 0.5 || lightSpace.w <= 0.0001)
+        return 1.0;
+    vec3 projected = lightSpace.xyz * (0.5 / lightSpace.w) + 0.5;
+    if (projected.z <= 0.0 || projected.z >= 1.0 ||
+        projected.x <= 0.0 || projected.x >= 1.0 ||
+        projected.y <= 0.0 || projected.y >= 1.0)
+        return 1.0;
+    float fade = MapShadowCoverageFade(projected.xy);
+    if (fade <= 0.0)
+        return 1.0;
+    float compareDepth = projected.z - mix(0.0012, 0.0032, slope);
+    float visibility;
+    if (camDistSqXZ > 484.0) {
+        visibility = MapShadowCompare(staticShadowMap, projected.xy, compareDepth);
+    } else {
+        float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
+        visibility = MapShadowFilteredVisibilityTier(
+            staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.65, 0.0,
+            staticQuality);
+    }
+    return mix(1.0, visibility, fade);
+}
+
 float MapStaticShadowVisibility(vec3 worldPos, float slope)
 {
     return MapStaticShadowVisibilityLS(u_staticLightVP * vec4(worldPos, 1.0), slope);
@@ -328,6 +353,41 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
         return 0.0;
 
     return min(dynamicShadow, MapStaticShadowVisibilityLS(statLS, slope));
+}
+
+float MapShadowVisibilityCovLSDist(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, float camDistSqXZ, out float dynamicCoverage)
+{
+    dynamicCoverage = 0.0;
+    if (u_shadowEnabled < 0.5 && u_staticShadowEnabled < 0.5)
+        return 1.0;
+
+    float normLenSq = dot(normal, normal) * dot(lightDir, lightDir);
+    float cosTheta = dot(normal, lightDir) * inversesqrt(max(normLenSq, 1e-12));
+    float slope = 1.0 - clamp(cosTheta, 0.0, 1.0);
+
+    vec4 dynLS = lightSpace;
+    vec4 statLS = staticLightSpace;
+#ifdef MAP_SHADOW_NORMAL_OFFSET_TEXELS
+    float nLenSq = dot(normal, normal);
+    if (nLenSq > 1e-12) {
+        vec3 nUnit = normal * inversesqrt(nLenSq);
+        vec3 pushOffset = nUnit * (float(MAP_SHADOW_NORMAL_OFFSET_TEXELS) * (0.35 + 0.65 * slope));
+        if (u_shadowEnabled > 0.5 && u_shadowTexel > 0.0) {
+            float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+            dynLS.xyz += (u_lightVP * vec4(pushOffset * dynTexel, 0.0)).xyz;
+        }
+        if (u_staticShadowEnabled > 0.5 && u_staticShadowTexel > 0.0) {
+            float statTexel = MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
+            statLS.xyz += (u_staticLightVP * vec4(pushOffset * statTexel, 0.0)).xyz;
+        }
+    }
+#endif
+
+    float dynamicShadow = MapDynamicShadowVisibilityCovLS(dynLS, slope, dynamicCoverage);
+    if (dynamicShadow <= 0.001)
+        return 0.0;
+
+    return min(dynamicShadow, MapStaticShadowVisibilityLSDist(statLS, slope, camDistSqXZ));
 }
 
 float MapShadowVisibilityCov(vec3 worldPos, vec3 normal, vec3 lightDir, out float dynamicCoverage)

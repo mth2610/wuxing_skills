@@ -123,6 +123,7 @@ static inline void Nature_FastSinCos(float angleRad, float *restrict outSin, flo
 #include "maps/toolkit/map_props_ground.inl"
 #include "maps/toolkit/map_props_strip.inl"
 #include "maps/toolkit/map_props_mesh_index.inl"
+#include "maps/toolkit/map_props_influence.inl"
 #include "maps/toolkit/map_props_rocks.inl"
 
 /* Shape proxies are derived from the close-model family bounds, not the

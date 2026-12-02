@@ -20,6 +20,9 @@
 
 void   SurfaceMaterial_Init(void);
 Shader SurfaceMaterial_GetShader(void);
+Shader SurfaceMaterial_GetSkinnedShader(void);
+bool   SurfaceMaterial_HasSkinnedShader(void);
+void   SurfaceMaterial_SetSkinnedBoneRows(const Vector4 *rows, int boneCount);
 
 // Assign the surface shader to every material of `model`. Safe no-op if the
 // model has no materials or SurfaceMaterial_Init hasn't run.

@@ -777,7 +777,8 @@ static void PostFX_BeginOrSwitchTarget(RenderTexture2D target, bool *inTextureMo
 static bool PostFX_UsesGTAO(void)
 {
   return s_initialized && PostFX_ValidShader(compositeShader) &&
-         GfxQuality_Get() >= GFX_HIGH && gtaoEnabledLoc >= 0 && gtaoTexLoc >= 0 &&
+         (GfxQuality_Get() >= GFX_ULTRA || GTAO_IsExplicitlyEnabled()) &&
+         gtaoEnabledLoc >= 0 && gtaoTexLoc >= 0 &&
          !(s_mapProfile.enabled && s_mapProfile.gtaoStrength < 0.0f) &&
          s_taaCamera.projection == CAMERA_PERSPECTIVE &&
          s_taaCamera.fovy > 0.1f && s_taaCamera.fovy < 179.0f &&

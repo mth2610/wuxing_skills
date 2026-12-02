@@ -381,10 +381,12 @@ static void BuildNinhThuanFlora(void)
         .focalOuterRadius = 210.0f,
         .focalOuterFloor = 0.14f,
     };
+    MapFlora_BeginShrubInfluenceIndex(s_shrubPlacements, s_shrubCount);
     s_grassCount = MapProp_GenerateMeadowPlacements(
         s_grassPlacements, maxGrass,
         &s_ground, kMapCenter,
         dist, NinhThuanDryGrassDensity, NULL);
+    MapFlora_EndShrubInfluenceIndex();
 
     // Organic oasis shoreline reeds + 3D Cỏ Lau plumes hugging the true oasis water margin
     s_reedCount = 0;

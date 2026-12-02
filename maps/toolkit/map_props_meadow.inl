@@ -447,7 +447,8 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
     const int bladeId = (bladesPerClump > 1 && bladesPerClump < style.bladesPerClump)
                             ? (blade * (style.bladesPerClump - 1) / (bladesPerClump - 1))
                             : blade;
-    unsigned int bladeSeed = (unsigned int)i * 747796405u + (unsigned int)bladeId * 2891336453u + 277803737u;
+    const unsigned int placementSeed = style.placementSeeds ? style.placementSeeds[i] : (unsigned int)i;
+    unsigned int bladeSeed = placementSeed * 747796405u + (unsigned int)bladeId * 2891336453u + 277803737u;
     const float bHash = Nature_Random01(&bladeSeed);
     const float bHash2 = Nature_Random01(&bladeSeed);
     const float bHash3 = Nature_Random01(&bladeSeed);
@@ -491,7 +492,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         const float bz = clump->position.z + radZ * collarRadius;
 
         const float tierFrac = (float)blade / (float)bladesPerClump;
-        const float pseudoWave = Nature_Hash01((unsigned int)(i * 13 + blade * 7)) * 2.0f - 1.0f;
+        const float pseudoWave = Nature_Hash01(placementSeed * 13u + (unsigned int)blade * 7u) * 2.0f - 1.0f;
         const float lengthScale = 0.85f + 0.30f * pseudoWave;
         height = clump->height * lengthScale;
         width = clump->radius * style.bladeWidthScale * widthMultiplier * (0.85f + 0.34f * bHash2);
@@ -1798,7 +1799,6 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                                      (meadow->shadowDistance > 0.0f);
 
     NatureParametricMeadow *ordered = meadow->parametric;
-    const bool useParametricOrder = (ordered && (ordered->nearFirst || ordered->compact));
     const bool alreadyPrepared = ordered && (ordered->compact || ordered->nearFirst) &&
                                  NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
 
@@ -1814,7 +1814,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     float *lodDepth[3] = {localDepth[0], localDepth[1], localDepth[2]};
     int lodCounts[3] = {0, 0, 0};
 
-    if (!useParametricOrder && !alreadyPrepared && meadow->chunkCount > 128)
+    if (!alreadyPrepared && meadow->chunkCount > 128)
     {
         if (meadow->chunkCount > s_lodBufCapacity)
         {
@@ -1865,6 +1865,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         const float camX = camera.position.x;
         const float camY = camera.position.y;
         const float camZ = camera.position.z;
+        const Vector3 forward = ordered && ordered->nearFirst ? NatureParametric_CameraForward() : (Vector3){0};
         for (int i = 0; i < meadow->chunkCount; i++)
         {
             MapMeadowChunk *chunk = &meadow->chunks[i];
@@ -1960,35 +1961,30 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                 chunk->lodLevel = chunk->midReady ? 1 : 0;
                 chunk->farLod = false;
             }
-            if (!useParametricOrder)
-            {
-                const int bucket = meadow->parametric ? 0
-                                                      : ((chunk->lodLevel == 2) ? 2 : ((chunk->lodLevel == 1 && chunk->midReady) ? 1 : 0));
-                const int slot = lodCounts[bucket]++;
-                lodOrder[bucket][slot] = i;
-                lodDepth[bucket][slot] = distSq3D;
-            }
+            const int bucket = ordered ? 0
+                                       : ((chunk->lodLevel == 2) ? 2 : ((chunk->lodLevel == 1 && chunk->midReady) ? 1 : 0));
+            const int slot = lodCounts[bucket]++;
+            lodOrder[bucket][slot] = i;
+            lodDepth[bucket][slot] = ordered ? -(dx * forward.x + dy * forward.y + dz * forward.z) : distSq3D;
         }
 
-        if (!useParametricOrder)
+        if (!ordered || ordered->nearFirst)
         {
             for (int b = 0; b < 3; b++)
                 Nature_SortChunksFrontToBack(lodOrder[b], lodDepth[b], lodCounts[b]);
         }
-
-        if (ordered && (ordered->compact || ordered->nearFirst))
-            NatureParametric_PrepareVisible(meadow, worldOffset, tuftBands);
     }
 
-    const bool compactNow = ordered && ordered->compact &&
-                            NatureParametric_IsPrepared(meadow, worldOffset, tuftBands);
-    const bool bandBatched = ordered && compactNow && ordered->canonical;
+    // Stale or missing preparation uses shader-side LOD rejection. Uploads and
+    // compute dispatches remain in MapProp_PrepareMeadow outside scene drawing.
+    const bool compactNow = alreadyPrepared && ordered->compact;
+    const bool bandBatched = compactNow && ordered->canonical;
 
     // Early-out before any shader bind, uniform upload, or GL/Vulkan state switch if nothing is visible.
     const bool hasMainDraws = bandBatched
                                   ? ((ordered->bandCount[0] + ordered->bandCount[1] + ordered->bandCount[2]) > 0)
                                   : (meadow->parametric
-                                         ? ((useParametricOrder ? ordered->drawCount : lodCounts[0]) > 0)
+                                         ? ((alreadyPrepared ? ordered->drawCount : lodCounts[0]) > 0)
                                          : ((lodCounts[0] + lodCounts[1] + lodCounts[2]) > 0));
     if (!hasMainDraws && !hasAnyContactShadow)
         return;
@@ -2007,7 +2003,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
             EndShaderMode();
             rlDisableDepthMask();
             BeginBlendMode(BLEND_MULTIPLIED);
-            if (!useParametricOrder && !alreadyPrepared)
+            if (!alreadyPrepared)
             {
                 for (int b = 0; b < 3; b++)
                 {
@@ -2102,10 +2098,10 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     }
     else if (meadow->parametric)
     {
-        const int drawCount = useParametricOrder ? ordered->drawCount : lodCounts[0];
-        const int *drawOrder = useParametricOrder ? ordered->drawOrder : lodOrder[0];
-        const bool hasPrecomputedDepth = !useParametricOrder;
+        const int drawCount = alreadyPrepared ? ordered->drawCount : lodCounts[0];
+        const int *drawOrder = alreadyPrepared ? ordered->drawOrder : lodOrder[0];
         NatureParametricMeadow *data = meadow->parametric;
+        const Vector3 localEye = Vector3Subtract(camera.position, worldOffset);
 
         for (int draw = 0; draw < drawCount; draw++)
         {
@@ -2113,9 +2109,16 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
             const MapMeadowChunk *chunk = &meadow->chunks[i];
             if (!chunk->visibleThisFrame)
                 continue;
-            const float d = hasPrecomputedDepth ? sqrtf(lodDepth[0][draw]) : data->chunkDistCache[i];
-            const float minDistance = fmaxf(0.0f, d - chunk->radius);
-            const float maxDistance = d + chunk->radius;
+            float minDistance = 0.0f;
+            float maxDistance = 0.0f;
+            if (!compactNow)
+            {
+                Vector3 delta = Vector3Subtract(chunk->center, localEye);
+                delta.y *= 0.35f;
+                const float d = Vector3Length(delta);
+                minDistance = fmaxf(0.0f, d - chunk->radius) * 0.859f;
+                maxDistance = (d + chunk->radius) * 1.141f;
+            }
             for (int lod = 0; lod < 3; lod++)
             {
                 // CPU compact classification uses macro-warped, Y-weighted distance.

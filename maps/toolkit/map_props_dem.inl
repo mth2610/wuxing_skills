@@ -347,8 +347,12 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
             MapProp_DrawFloraShadowCasters(ctx->flora);
 
         if (ctx->trees && ctx->trees->ready)
-            MapProp_DrawTreeSystemShadowCasters(ctx->trees, depthShader,
-                                               (float)MapProp_GetRenderTime(), (Vector2){1.0f, 0.0f}, 1.0f);
+        {
+            const float time = ctx->flora ? ctx->flora->time : (float)MapProp_GetRenderTime();
+            const Vector2 direction = ctx->flora ? ctx->flora->windDirection : (Vector2){1.0f, 0.0f};
+            const float strength = ctx->flora ? ctx->flora->windStrength : 1.0f;
+            MapProp_DrawTreeSystemShadowCasters(ctx->trees, depthShader, time, direction, strength);
+        }
     }
 
     if (ctx->ores)

@@ -1,5 +1,6 @@
 #include "taa.h"
 #include "scene_targets.h"
+#include "core/gfx_quality.h"
 #include "rlgl.h"
 #include <math.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@ static RenderTexture2D s_history[2];
 static Shader s_taaShader;
 static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locFirstFrame = -1;
 static int s_locHistorySamples = -1;
-static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1;
+static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1, s_locFastTaps = -1;
 static int s_width, s_height, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
 static bool s_enabled = true, s_initialized, s_frameActive, s_historyValid;
@@ -172,6 +173,7 @@ void TAA_Init(int width, int height)
         s_locCurrDepthTex = GetShaderLocation(s_taaShader, "u_currDepthTex");
         s_locPrevDepthTex = GetShaderLocation(s_taaShader, "u_prevDepthTex");
         s_locDepthValid = GetShaderLocation(s_taaShader, "u_depthValid");
+        s_locFastTaps = GetShaderLocation(s_taaShader, "u_fastTaps");
     }
     if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
         s_locTexelSize < 0 || s_locFirstFrame < 0 || s_locHistorySamples < 0) {
@@ -316,6 +318,10 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     if (s_locCurrDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locCurrDepthTex, hasDepthPair ? currDepth : currHdr);
     if (s_locPrevDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locPrevDepthTex, hasDepthPair ? prevDepth : currHdr);
     if (s_locDepthValid >= 0) SetShaderValue(s_taaShader, s_locDepthValid, &depthValid, SHADER_UNIFORM_FLOAT);
+    if (s_locFastTaps >= 0) {
+        float fastTaps = (GfxQuality_Get() >= GFX_ULTRA) ? 0.0f : 1.0f;
+        SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
+    }
     rlDisableColorBlend();
     rlDisableDepthTest();
     rlDisableDepthMask();

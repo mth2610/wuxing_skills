@@ -3,6 +3,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
+#include "core/motion/motion_env_recipe.h"
 #include "core/vfx_model/vfx_model.h"
 #include "core/vfx_light.h"
 #include "core/time_fx.h"
@@ -42,6 +43,8 @@ typedef struct {
     float               sparkTimer;
     float               damage;
     float               sizeScale;
+    MotionRecipeInstance castRecipe;
+    MotionRecipeInstance impactRecipe;
 } KhangLongInst;
 
 static KhangLongInst s_inst[MAX_KLHH_INST];
@@ -59,6 +62,8 @@ static void ReleaseDragonInstance(KhangLongInst *inst)
         VFX_KillTrail(inst->ribbonHandle);
         inst->ribbonHandle = -1;
     }
+    MotionRecipe_Stop(&inst->castRecipe);
+    MotionRecipe_Stop(&inst->impactRecipe);
     inst->active = false;
 }
 
@@ -154,6 +159,20 @@ static void TriggerDragonImpact(KhangLongInst *inst, Vector3 impactPos)
     }
 
     VFX_ComposeDragonSlam(impactPos, inst->sizeScale * 1.05f, true);
+    {
+        MotionRecipeThermalPlumeDesc tp = MotionRecipe_ThermalPlumeDefault();
+        tp.origin = (Vector3){ impactPos.x, MapManager_GetGroundHeightAt(impactPos.x, impactPos.z), impactPos.z };
+        tp.heightM = 5.2f * inst->sizeScale;
+        tp.baseRadiusM = 1.45f * inst->sizeScale;
+        tp.topRadiusM = 3.0f * inst->sizeScale;
+        tp.durationSec = 2.6f;
+        tp.emissionColor = (Color){ 255, 192, 68, 255 };
+        tp.emissionStrength = 2.4f;
+        tp.spawnFogVolume = true;
+        tp.scorchGround = true;
+        tp.scorchDurationSec = 7.0f;
+        inst->impactRecipe = MotionRecipe_ThermalPlume(&tp);
+    }
 
     int targets[12];
     int cnt = Entity_GetNearbyTargets(impactPos, KLHH_HIT_RADIUS * inst->sizeScale, targets, 12);
@@ -263,6 +282,19 @@ void CastGltbcKhangLongHuuHoiSkill(int agentId, Vector3 startPos, Vector3 target
     inst->ribbonHandle = VFX_ComposeTrail(&inst->ribbonXform, VC_MAT_HOLY, 0.16f * scale, 0.42f, TRAIL_PRESET_DRAGON);
 
     VFX_ComposePalmPrint(palmOrigin, dir, 1.15f * scale, 0.24f);
+    {
+        MotionRecipeConeBlastDesc cb = MotionRecipe_ConeBlastDefault();
+        cb.origin = palmOrigin;
+        cb.direction = dir;
+        cb.speedMps = KLHH_SPEED_MPS;
+        cb.startRadiusM = 0.85f * scale;
+        cb.endRadiusM = 3.2f * scale;
+        cb.peakForceN = 28.0f * scale;
+        cb.swirlMps = 9.5f;
+        cb.durationSec = KLHH_WINDUP_SECS + flightSecs;
+        cb.carveFog = true;
+        inst->castRecipe = MotionRecipe_ConeBlast(&cb);
+    }
     PlayCastSound(EFFECT_PRESET_FIRE_EXPLOSION);
 }
 

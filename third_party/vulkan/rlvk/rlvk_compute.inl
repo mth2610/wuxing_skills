@@ -317,22 +317,48 @@ unsigned int rlLoadShaderBuffer(unsigned int size, const void *data, int usageHi
         b->memory = VK_NULL_HANDLE;
         b->mapped = NULL;
     }
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkResult result = vkCreateBuffer(RLVK.device,
+                                     &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                                           .size = size,
+                                                           .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                                           .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
+                                     RLVK_ALLOC, &buffer);
+    if (result != VK_SUCCESS)
+    {
+        TRACELOG(RL_LOG_ERROR, "VK: vkCreateBuffer (SSBO) => %d", (int)result);
+        goto failed;
+    }
+    VkMemoryRequirements memReq;
+    vkGetBufferMemoryRequirements(RLVK.device, buffer, &memReq);
+    VkDeviceMemory memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memory == VK_NULL_HANDLE)
+    {
+        vkDestroyBuffer(RLVK.device, buffer, RLVK_ALLOC);
+        goto failed;
+    }
+    result = vkBindBufferMemory(RLVK.device, buffer, memory, 0);
+    if (result != VK_SUCCESS)
+    {
+        TRACELOG(RL_LOG_ERROR, "VK: vkBindBufferMemory (SSBO) => %d", (int)result);
+        vkDestroyBuffer(RLVK.device, buffer, RLVK_ALLOC);
+        vkFreeMemory(RLVK.device, memory, RLVK_ALLOC);
+        s_memLocalBytes -= (ill)memReq.size;
+        goto failed;
+    }
+
+    b->buffer = buffer;
+    b->memory = memory;
     b->sizeBytes = size;
     b->usageHint = usageHint;
     b->isIndex = false;
-    RLVK_CHECK(vkCreateBuffer(RLVK.device,
-                              &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                                    .size = size,
-                                                    .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, // particle systems & GPU-culled indirect draws
-                                                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
-                              RLVK_ALLOC, &b->buffer));
-    VkMemoryRequirements memReq;
-    vkGetBufferMemoryRequirements(RLVK.device, b->buffer, &memReq);
-    b->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    vkBindBufferMemory(RLVK.device, b->buffer, b->memory, 0);
     if (data)
-        rlvkUploadBuffer(b->buffer, 0, data, size);
+        rlvkUploadBuffer(buffer, 0, data, size);
     return slot;
+
+failed:
+    *b = (rlvkBufferSlot){0};
+    return RLVK_INVALID_SLOT;
 }
 
 // Unload shader storage buffer object (SSBO): fence-gated like every other GPU object

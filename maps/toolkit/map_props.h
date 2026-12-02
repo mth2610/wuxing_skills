@@ -456,6 +456,7 @@ typedef struct
     MapGrassState grassState;
     float dryness;
     float scorch;
+    const unsigned int *placementSeeds; // Optional stable IDs indexed by the input array, borrowed during creation.
 } MapMeadowStyle;
 
 typedef struct
@@ -762,6 +763,9 @@ int MapFlora_GenerateShrubPlacements(
     Vector3 groundCenter,
     MapShrubDistributionConfig config);
 
+// Optional init-time scope. Placement coordinates and scales must stay immutable.
+bool MapFlora_BeginShrubInfluenceIndex(const MapShrubPlacement *shrubs, int count);
+void MapFlora_EndShrubInfluenceIndex(void);
 float MapFlora_EvaluateShrubUnderstorey(
     float x, float z,
     const MapShrubPlacement *shrubs,
@@ -825,6 +829,7 @@ typedef struct
     const MapShrubPlacement *shrubPlacements;
     int shrubCount;
     float shrubDrawDistance;
+    const unsigned int *grassPlacementSeeds; // Optional stable IDs, borrowed during creation.
 } MapFloraStyle;
 
 typedef struct
@@ -871,6 +876,8 @@ typedef struct
     float focalCoreRadius;
     float focalOuterRadius;
     float focalOuterFloor;
+    MapFoliageDensityFn heightScaleFn;  // Optional after authored flower and terrain taper
+    void *heightScaleUserData;
 } MapFloraMeadowConfig;
 
 int MapFlora_GenerateMeadowPlacements(
@@ -1499,6 +1506,7 @@ typedef struct MapTreeSystem
     float globalScorch;  // 0.0..1.0 global minimum scorch override (zero mesh rebuild)
     bool preparedThisFrame;
     bool ready;
+    void *shadowState; // Private immutable caster atlas and mesh bounds.
 } MapTreeSystem;
 
 MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int count,
@@ -1513,6 +1521,10 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
                                          float time, Vector2 windDirection, float windStrength);
 Vector3 MapProp_ResolveTreeSystemCollision(const MapTreeSystem *sys, Vector3 pos, float radius);
 void MapProp_UnloadTreeSystem(MapTreeSystem *sys);
+
+// Optional init-time scope. Placement coordinates and scales must stay immutable.
+bool MapFlora_BeginTreeInfluenceIndex(const MapTreePlacement *trees, int count);
+void MapFlora_EndTreeInfluenceIndex(void);
 
 // Ecological guild helper: evaluate root-collar exclusion, canopy shade, and drip-line shrub mantle boost
 void MapFlora_EvaluateTreeUnderstorey(float x, float z,

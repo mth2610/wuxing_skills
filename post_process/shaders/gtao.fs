@@ -8,6 +8,7 @@ uniform vec2 u_texelSize;
 uniform vec2 u_projScale;   // tan(fovY/2) * scene aspect, tan(fovY/2)
 uniform float u_radius;
 uniform float u_bias;
+uniform float u_maxSteps;
 
 const float PI = 3.14159265359;
 const float HALF_PI = 1.57079632679;
@@ -88,17 +89,18 @@ void main()
 {
     vec2 uv = SnapUV(fragTexCoord);
     float z = texture(texture0, uv).r;
-    if (!ValidDepth(z) || z >= 140.0 || !(u_radius > 0.0)) {
+    if (!ValidDepth(z) || z >= 70.0 || !(u_radius > 0.0)) {
         finalColor = vec4(1.0); return;
     }
-    float distFade = 1.0-smoothstep(45.0,140.0,z);
+    float distFade = 1.0-smoothstep(28.0,70.0,z);
     // Radius in HALF-RES pixels. 0.5 converts NDC to UV. Equal pixel
     // offsets in x/y correspond to equal angular offsets, even on ultrawide.
     float radiusPx = min(0.5*u_radius/max(z*u_projScale.y,0.0001)/u_texelSize.y,
                          0.065/u_texelSize.y);
     float pixelFade = smoothstep(0.75,2.0,radiusPx);
     if (radiusPx <= 0.75) { finalColor = vec4(1.0); return; }
-    int steps = radiusPx < 2.5 ? 1 : (radiusPx < 5.0 ? 2 : 3);
+    int maxSteps = (u_maxSteps > 0.5) ? int(u_maxSteps + 0.5) : 3;
+    int steps = min(maxSteps, radiusPx < 2.5 ? 1 : (radiusPx < 5.0 ? 2 : 3));
     vec3 p = ReconstructViewPos(uv,z);
     vec3 v = normalize(-p);
     vec3 normal = ReconstructViewNormal(uv,p,z,v);

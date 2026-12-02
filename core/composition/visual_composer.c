@@ -51,6 +51,7 @@
 #include "common/common.inl"
 #include "common/vc_talisman.inl"
 #include "common/vc_dragon_qi.inl"
+#include "common/vc_martial_env_burst.inl"
 #include "common/vc_combat_readability.inl"
 #include "common/vc_martial_shockcone.inl"
 #include "fire/flame_volume.inl"   // F3 — reads vc_smoke_puff.inl's sheet, so it comes after it
@@ -133,6 +134,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_FlameJet_Update(dt);
     VC_GasMaterialLab_Update(dt);
     VC_MotionFieldRibbons_Update(dt);
+    VC_MartialEnvBurst_Update(dt);
     VC_FlameEmitter_Update(dt);
 // @gen:archetype_update end
     LightningArc_Update(dt);
@@ -218,6 +220,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_FlameJet_Draw3D(cam);
     VC_GasMaterialLab_Draw3D(cam);
     VC_MotionFieldRibbons_Draw3D(cam);
+    VC_MartialEnvBurst_Draw3D(cam);
     VC_FlameEmitter_Draw3D(cam);
 // @gen:archetype_draw end
     LightningArc_Draw3D(cam);

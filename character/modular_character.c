@@ -1606,11 +1606,17 @@ static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
 static void VisitPreparedMeshes(Model model, bool socket, ModularPreparedMeshFn visit, void *userData)
 {
     if (!visit || !ValidModel(model) || model.materialCount <= 0 || !model.materials) return;
+    const bool useSkinnedShader = !socket &&
+                                  model.skeleton.boneCount > 0 &&
+                                  model.skeleton.boneCount <= 64 &&
+                                  CharacterModel_IsGpuSkinningEnabled();
+    const Shader skinnedShader = useSkinnedShader ? SurfaceMaterial_GetSkinnedShader() : (Shader){0};
     for (int index = 0; index < model.meshCount; index++)
     {
         int material = model.meshMaterial ? model.meshMaterial[index] : 0;
         if (material < 0 || material >= model.materialCount) material = 0;
-        visit(&model.meshes[index], model.materials[material].shader, socket, userData);
+        Shader sh = useSkinnedShader ? skinnedShader : model.materials[material].shader;
+        visit(&model.meshes[index], sh, socket, userData);
     }
 }
 
@@ -1737,6 +1743,13 @@ void ModularInstance_Draw(ModularInstance *inst)
     {
         if (s == MODULAR_SLOT_BASE_BODY || s == MODULAR_SLOT_FULL_OUTFIT)
             continue;
+        if (isShadow)
+        {
+            if (s == MODULAR_SLOT_EYEBROWS || s == MODULAR_SLOT_BEARD || s == MODULAR_SLOT_MASK)
+                continue;
+            if (s == MODULAR_SLOT_LEGS && (loadout.torso || hasFullOutfit))
+                continue;
+        }
         if (!RenderShowItem(inst, (ModularSlot)s, hasFullOutfit))
             continue;
 

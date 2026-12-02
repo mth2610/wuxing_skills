@@ -283,107 +283,41 @@ void MapFlora_GenerateFlowerPlacements(
 // because they also seed the three procedural epicenters. No approximation of
 // the influence function; allocation failure or an out-of-grid query uses the
 // original linear scan. Build/end on the map initialization thread only.
-#define FLORA_INFLUENCE_GRID 32
-#define FLORA_INFLUENCE_CELLS (FLORA_INFLUENCE_GRID * FLORA_INFLUENCE_GRID)
-#define FLORA_INFLUENCE_MAX_REFS 1048576u
-static struct {
-    const MapFloraFlowerCluster *clusters;
-    int count;
-    Vector4 rect;
-    unsigned int offsets[FLORA_INFLUENCE_CELLS + 1];
-    int *ids;
-    bool ready;
-} s_floraInfluence;
+static InfluenceIndex s_floraInfluence;
 
 void MapFlora_EndFlowerInfluenceIndex(void)
 {
-    if (s_floraInfluence.ids) MemFree(s_floraInfluence.ids);
-    memset(&s_floraInfluence, 0, sizeof(s_floraInfluence));
+    Influence_Clear(&s_floraInfluence);
 }
 
-static int Flora_InfluenceCell(double v, double origin, double span)
+static bool Flora_FlowerInfluenceBounds(const void *source, int id, InfluenceBounds *bounds)
 {
-    double g = (v - origin) * (double)FLORA_INFLUENCE_GRID / span;
-    if (g <= 0.0) return 0;
-    if (g >= FLORA_INFLUENCE_GRID) return FLORA_INFLUENCE_GRID - 1;
-    return (int)g;
+    const MapFloraFlowerCluster *cl = (const MapFloraFlowerCluster *)source + id;
+    float rx = cl->radius.x > 0.1f ? cl->radius.x : 10.0f;
+    float rz = cl->radius.y > 0.1f ? cl->radius.y : rx;
+    // Understorey uses 0.88; suppression uses 0.70. Pad the original float subtraction.
+    double bx = nextafterf(rx * 0.88f, INFINITY);
+    double bz = nextafterf(rz * 0.88f, INFINITY);
+    *bounds = (InfluenceBounds){
+        cl->center.x - bx, cl->center.z - bz,
+        cl->center.x + bx, cl->center.z + bz
+    };
+    return true;
 }
 
 bool MapFlora_BeginFlowerInfluenceIndex(const MapFloraFlowerCluster *clusters,
                                         int count, Vector4 rect)
 {
-    MapFlora_EndFlowerInfluenceIndex();
-    if (!clusters || count < 5 || count > 65536 ||
-        !isfinite(rect.x) || !isfinite(rect.y) || !isfinite(rect.z) ||
-        !isfinite(rect.w) || rect.z <= 0.0f || rect.w <= 0.0f)
+    if (count < 5 || count > 65536)
+    {
+        MapFlora_EndFlowerInfluenceIndex();
         return false;
-    unsigned int cursor[FLORA_INFLUENCE_CELLS] = {0};
-    unsigned int total = 0;
-    // Two passes: count references, then fill a compact CSR candidate list.
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int c = 0; c < count; ++c) {
-            const MapFloraFlowerCluster *cl = &clusters[c];
-            float rx = cl->radius.x > 0.1f ? cl->radius.x : 10.0f;
-            float rz = cl->radius.y > 0.1f ? cl->radius.y : rx;
-            // Understorey uses 0.88; suppression uses 0.70. Expand by one
-            // float ULP to cover rounding of the original float subtraction.
-            double bx = nextafterf(rx * 0.88f, INFINITY);
-            double bz = nextafterf(rz * 0.88f, INFINITY);
-            if (!isfinite(cl->center.x) || !isfinite(cl->center.z) ||
-                !isfinite(bx) || !isfinite(bz)) goto fail;
-            double loX = (double)cl->center.x - bx, hiX = (double)cl->center.x + bx;
-            double loZ = (double)cl->center.z - bz, hiZ = (double)cl->center.z + bz;
-            if (hiX < rect.x || loX > (double)rect.x + rect.z ||
-                hiZ < rect.y || loZ > (double)rect.y + rect.w) continue;
-            int x0 = Flora_InfluenceCell(loX, rect.x, rect.z);
-            int x1 = Flora_InfluenceCell(hiX, rect.x, rect.z);
-            int z0 = Flora_InfluenceCell(loZ, rect.y, rect.w);
-            int z1 = Flora_InfluenceCell(hiZ, rect.y, rect.w);
-            for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) {
-                int cell = z * FLORA_INFLUENCE_GRID + x;
-                if (pass == 0) {
-                    if (total >= FLORA_INFLUENCE_MAX_REFS) goto fail;
-                    ++total; ++cursor[cell];
-                } else {
-                    s_floraInfluence.ids[cursor[cell]++] = c;
-                }
-            }
-        }
-        if (pass == 0) {
-            for (int i = 0; i < FLORA_INFLUENCE_CELLS; ++i) {
-                s_floraInfluence.offsets[i+1] = s_floraInfluence.offsets[i] + cursor[i];
-                cursor[i] = s_floraInfluence.offsets[i];
-            }
-            if (total) {
-                s_floraInfluence.ids = (int *)MemAlloc(total * (unsigned int)sizeof(int));
-                if (!s_floraInfluence.ids) goto fail;
-            }
-        }
     }
-    s_floraInfluence.clusters = clusters;
-    s_floraInfluence.count = count;
-    s_floraInfluence.rect = rect;
-    s_floraInfluence.ready = true;
-    return true;
-fail:
-    MapFlora_EndFlowerInfluenceIndex();
-    return false;
-}
-
-static const int *Flora_InfluenceCandidates(const MapFloraFlowerCluster *clusters,
-                                            int count, float x, float z, int *n)
-{
-    *n = count;
-    const Vector4 r = s_floraInfluence.rect;
-    if (!s_floraInfluence.ready || clusters != s_floraInfluence.clusters ||
-        count != s_floraInfluence.count || !isfinite(x) || !isfinite(z) ||
-        x < r.x || z < r.y || (double)x > (double)r.x + r.z ||
-        (double)z > (double)r.y + r.w) return NULL;
-    int cell = Flora_InfluenceCell(z, r.y, r.w) * FLORA_INFLUENCE_GRID +
-               Flora_InfluenceCell(x, r.x, r.z);
-    unsigned int start = s_floraInfluence.offsets[cell];
-    *n = (int)(s_floraInfluence.offsets[cell+1] - start);
-    return *n ? s_floraInfluence.ids + start : NULL;
+    const InfluenceBounds domain = {
+        rect.x, rect.y, (double)rect.x + rect.z, (double)rect.y + rect.w
+    };
+    return Influence_Build(&s_floraInfluence, clusters, count, 32, &domain,
+                           Flora_FlowerInfluenceBounds, 1048576u);
 }
 
 float MapFlora_EvaluateFlowerUnderstorey(
@@ -399,7 +333,8 @@ float MapFlora_EvaluateFlowerUnderstorey(
     bool hitAny = false;
 
     int candidateCount;
-    const int *candidates = Flora_InfluenceCandidates(clusters, clusterCount, x, z, &candidateCount);
+    const int *candidates = Influence_Query(&s_floraInfluence, clusters, clusterCount, x, z,
+                                            true, &candidateCount);
     for (int ci = 0; ci < candidateCount; ++ci)
     {
         int c = candidates ? candidates[ci] : ci;
@@ -457,7 +392,8 @@ float MapFlora_EvaluateFlowerSuppression(
     bool hitAny = false;
 
     int candidateCount;
-    const int *candidates = Flora_InfluenceCandidates(clusters, clusterCount, x, z, &candidateCount);
+    const int *candidates = Influence_Query(&s_floraInfluence, clusters, clusterCount, x, z,
+                                            true, &candidateCount);
     for (int ci = 0; ci < candidateCount; ++ci)
     {
         int c = candidates ? candidates[ci] : ci;
@@ -754,6 +690,11 @@ int MapFlora_GenerateMeadowPlacements(
             clump->height *= taper;
             clump->radius *= (0.72f + 0.28f * taper);
         }
+        if (config.heightScaleFn)
+        {
+            float scale = config.heightScaleFn(cx, cz, config.heightScaleUserData);
+            if (isfinite(scale) && scale > 0.0f) clump->height *= scale;
+        }
         outPlacements[writeCount++] = *clump;
     }
 
@@ -977,6 +918,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .grassState = style.grassState,
                                                       .dryness = style.dryness,
                                                       .scorch = style.scorch,
+                                                      .placementSeeds = style.grassPlacementSeeds,
                                                   });
         flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
     }

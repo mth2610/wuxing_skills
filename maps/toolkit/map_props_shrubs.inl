@@ -1196,7 +1196,123 @@ typedef struct
     int preparedQuality;
     int preparedScreenW;
     int preparedScreenH;
+    Texture2D shadowTextures[MAP_SHRUB_ARCHETYPE_COUNT];
+    struct ShrubShadowBlock *shadowBlocks[MAP_SHRUB_ARCHETYPE_COUNT];
 } ShrubInternalState;
+
+// Small spatially coherent blocks let the caster use a few contiguous
+// atlas ranges; geometry in blocks crossing the edge is clipped on the GPU.
+#define SHRUB_SHADOW_BLOCK_SIZE 16
+
+typedef struct ShrubShadowBlock
+{
+    Vector3 min, max;
+} ShrubShadowBlock;
+
+typedef struct
+{
+    uint32_t key;
+    int source;
+} ShrubShadowEntry;
+
+static uint32_t ShrubShadow_SpreadBits(uint32_t n)
+{
+    n = (n | (n << 8)) & 0x00ff00ffu;
+    n = (n | (n << 4)) & 0x0f0f0f0fu;
+    n = (n | (n << 2)) & 0x33333333u;
+    return (n | (n << 1)) & 0x55555555u;
+}
+
+static uint32_t ShrubShadow_Quantize(float x, float lo, float hi)
+{
+    if (!isfinite(x) || !(hi > lo))
+        return 0;
+    const double t = ((double)x - lo) / ((double)hi - lo);
+    return (uint32_t)(65535.0 * fmin(fmax(t, 0.0), 1.0));
+}
+
+static int ShrubShadow_CompareEntries(const void *lhs, const void *rhs)
+{
+    const ShrubShadowEntry *a = lhs;
+    const ShrubShadowEntry *b = rhs;
+    if (a->key != b->key)
+        return a->key < b->key ? -1 : 1;
+    return (a->source > b->source) - (a->source < b->source);
+}
+
+static void ShrubShadow_Build(ShrubInternalState *state, int archetype,
+                              const ShrubInstanceRecord *records, int count,
+                              const Mesh *mesh, Image image)
+{
+    if (count <= 0)
+        return;
+    const size_t texelBytes = 512u * (size_t)image.height * 4u * sizeof(float);
+    const size_t blockCount = 1u + (size_t)(count - 1) / SHRUB_SHADOW_BLOCK_SIZE;
+    float *pixels = MemAlloc((unsigned int)texelBytes);
+    ShrubShadowEntry *order = MemAlloc((unsigned int)((size_t)count * sizeof(*order)));
+    ShrubShadowBlock *blocks = MemAlloc((unsigned int)(blockCount * sizeof(*blocks)));
+    if (!pixels || !order || !blocks)
+        goto cleanup;
+
+    BoundingBox roots = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+    for (int i = 0; i < count; i++)
+    {
+        const Vector3 p = records[i].position;
+        // Preserve the existing treatment of invalid roots by leaving this
+        // archetype on the CPU-visible fallback if a bad record is present.
+        if (!isfinite(p.x) || !isfinite(p.y) || !isfinite(p.z))
+            goto cleanup;
+        roots.min = Vector3Min(roots.min, p);
+        roots.max = Vector3Max(roots.max, p);
+    }
+    for (int i = 0; i < count; i++)
+    {
+        const Vector3 p = records[i].position;
+        const uint32_t x = ShrubShadow_Quantize(p.x, roots.min.x, roots.max.x);
+        const uint32_t z = ShrubShadow_Quantize(p.z, roots.min.z, roots.max.z);
+        order[i] = (ShrubShadowEntry){ShrubShadow_SpreadBits(x) | (ShrubShadow_SpreadBits(z) << 1), i};
+    }
+    qsort(order, (size_t)count, sizeof(*order), ShrubShadow_CompareEntries);
+
+    memset(pixels, 0, texelBytes);
+    const NatureCasterMeshBounds meshBounds = Nature_GetCasterMeshBounds(mesh);
+    for (int i = 0; i < count; i++)
+    {
+        const ShrubInstanceRecord *record = &records[order[i].source];
+        float *dst = pixels + (size_t)i * 8u;
+        memcpy(dst, record->packedTexel0, 4u * sizeof(float));
+        memcpy(dst + 4, record->packedTexel1, 4u * sizeof(float));
+        const Vector3 root = record->position;
+        const float radius = meshBounds.radiusXZ * record->packedTexel1[0];
+        const float heightScale = record->packedTexel1[1];
+        const Vector3 low = {root.x - radius, root.y + meshBounds.minY * heightScale, root.z - radius};
+        const Vector3 high = {root.x + radius, root.y + meshBounds.maxY * heightScale, root.z + radius};
+        ShrubShadowBlock *block = &blocks[i / SHRUB_SHADOW_BLOCK_SIZE];
+        if ((i % SHRUB_SHADOW_BLOCK_SIZE) == 0)
+            *block = (ShrubShadowBlock){low, high};
+        else
+        {
+            block->min = Vector3Min(block->min, low);
+            block->max = Vector3Max(block->max, high);
+        }
+    }
+
+    image.data = pixels;
+    state->shadowTextures[archetype] = LoadTextureFromImage(image);
+    if (state->shadowTextures[archetype].id != 0)
+    {
+        state->shadowBlocks[archetype] = blocks;
+        blocks = NULL;
+    }
+
+cleanup:
+    if (pixels)
+        MemFree(pixels);
+    if (order)
+        MemFree(order);
+    if (blocks)
+        MemFree(blocks);
+}
 
 static void Shrub_PackInstance(const MapShrubPlacement *p, ShrubInstanceRecord *out)
 {
@@ -1238,6 +1354,20 @@ static inline unsigned int Shrub_CellHash(int gx, int gz, unsigned int bucketMas
 {
     const unsigned int h = ((unsigned int)gx * 73856093u) ^ ((unsigned int)gz * 19349663u);
     return Nature_HashU32(h) & bucketMask;
+}
+
+static bool Shrub_RockShelterBounds(const void *source, int id, InfluenceBounds *bounds)
+{
+    const MapRockItem *rock = (const MapRockItem *)source + id;
+    if (rock->archetype == MAP_ROCK_SCREE) return false;
+    const float reach = rock->radiusScale + 4.5f;
+    if (reach < 0.0f) return false;
+    const double pad = nextafterf(reach, INFINITY);
+    *bounds = (InfluenceBounds){
+        rock->position.x - pad, rock->position.z - pad,
+        rock->position.x + pad, rock->position.z + pad
+    };
+    return true;
 }
 
 int MapFlora_GenerateShrubPlacements(
@@ -1303,6 +1433,15 @@ int MapFlora_GenerateShrubPlacements(
     }
     memset(hashHeads, 0xff, (size_t)bucketCount * sizeof(int));
 
+    InfluenceIndex rockShelterIndex = {0};
+    if (config.rockCount >= 16)
+    {
+        int side = 8;
+        while (side < 128 && side * side < config.rockCount) side *= 2;
+        Influence_Build(&rockShelterIndex, config.rocks, config.rockCount, side, NULL,
+                        Shrub_RockShelterBounds, 1048576u);
+    }
+
     const int fc = (config.focalCount > 0) ? ((config.focalCount < 4) ? config.focalCount : 4) : 0;
     const float focalCoreR = (config.focalCoreRadius > 1.0f) ? config.focalCoreRadius : 55.0f;
     const float focalCoreRSq = focalCoreR * focalCoreR;
@@ -1347,9 +1486,12 @@ int MapFlora_GenerateShrubPlacements(
         if (config.rocks && config.rockCount > 0)
         {
             bool insideRock = false;
-            for (int r = 0; r < config.rockCount; r++)
+            int candidateCount;
+            const int *ids = Influence_Query(&rockShelterIndex, config.rocks, config.rockCount,
+                                             x, z, false, &candidateCount);
+            for (int r = 0; r < candidateCount; r++)
             {
-                const MapRockItem *rk = &config.rocks[r];
+                const MapRockItem *rk = &config.rocks[ids ? ids[r] : r];
                 if (rk->archetype == MAP_ROCK_SCREE)
                     continue;
                 const float leeMax = rk->radiusScale + 4.5f;
@@ -1581,7 +1723,41 @@ int MapFlora_GenerateShrubPlacements(
     MemFree(hashHeads);
     MemFree(hashNext);
     MemFree(cellBucket);
+    Influence_Clear(&rockShelterIndex);
     return count;
+}
+
+static InfluenceIndex s_shrubInfluence;
+
+static float Shrub_InfluenceRadius(const MapShrubPlacement *shrub)
+{
+    return shrub->scaleXZ * 1.45f + 0.85f;
+}
+
+static bool Shrub_InfluenceBounds(const void *source, int id, InfluenceBounds *bounds)
+{
+    const MapShrubPlacement *shrub = (const MapShrubPlacement *)source + id;
+    const float radius = Shrub_InfluenceRadius(shrub);
+    if (!isfinite(radius) || radius <= 0.0f) return false;
+    const double reach = nextafterf(radius, INFINITY);
+    *bounds = (InfluenceBounds){
+        shrub->position.x - reach, shrub->position.z - reach,
+        shrub->position.x + reach, shrub->position.z + reach
+    };
+    return true;
+}
+
+bool MapFlora_BeginShrubInfluenceIndex(const MapShrubPlacement *shrubs, int count)
+{
+    int side = 8;
+    while (side < 128 && side * side < count) side *= 2;
+    return Influence_Build(&s_shrubInfluence, shrubs, count, side, NULL,
+                           Shrub_InfluenceBounds, 1048576u);
+}
+
+void MapFlora_EndShrubInfluenceIndex(void)
+{
+    Influence_Clear(&s_shrubInfluence);
 }
 
 float MapFlora_EvaluateShrubUnderstorey(
@@ -1592,14 +1768,18 @@ float MapFlora_EvaluateShrubUnderstorey(
     if (!shrubs || shrubCount <= 0 || !isfinite(x) || !isfinite(z))
         return 0.0f;
     float best = 0.0f;
-    for (int i = 0; i < shrubCount; i++)
+    int candidateCount;
+    const int *ids = Influence_Query(&s_shrubInfluence, shrubs, shrubCount, x, z,
+                                     false, &candidateCount);
+    for (int i = 0; i < candidateCount; i++)
     {
-        const float maxR = shrubs[i].scaleXZ * 1.45f + 0.85f;
+        const MapShrubPlacement *shrub = &shrubs[ids ? ids[i] : i];
+        const float maxR = Shrub_InfluenceRadius(shrub);
         if (!isfinite(maxR) || maxR <= 0.0f) continue;
-        const float dx = x - shrubs[i].position.x;
+        const float dx = x - shrub->position.x;
         if (fabsf(dx) >= maxR)
             continue;
-        const float dz = z - shrubs[i].position.z;
+        const float dz = z - shrub->position.z;
         if (fabsf(dz) >= maxR)
             continue;
         const float d2 = dx * dx + dz * dz;
@@ -1749,6 +1929,8 @@ MapShrubSystem MapProp_CreateShrubSystem(
         state->uploadScratch[a][0] = scratch0;
         state->uploadScratch[a][1] = scratch1;
         state->texRows[a] = rows;
+        if (!Nature_UseLegacyCasterPath())
+            ShrubShadow_Build(state, a, recs, typeCount, &m1, img0);
 
     }
 
@@ -1981,23 +2163,45 @@ static int s_shrubShadowLocInstTex = -1;
 static int s_shrubShadowLocBaseOffset = -1;
 static int s_shrubShadowLocWorldOffset = -1;
 
+static bool ShrubShadow_BlockCulled(const MapPropViewFrustum *frustum, const ShrubShadowBlock *block,
+                                    Vector3 offset, float maxBend, float seismicAmplitude)
+{
+    Vector3 low = Vector3Add(block->min, offset);
+    Vector3 high = Vector3Add(block->max, offset);
+    low.y -= 0.14f * maxBend * maxBend + 0.12f * seismicAmplitude;
+    high.y += 1.92f * seismicAmplitude;
+    const Vector3 halfHigh = Vector3Scale(high, 0.5f);
+    const Vector3 halfLow = Vector3Scale(low, 0.5f);
+    const Vector3 center = Vector3Add(halfHigh, halfLow);
+    const Vector3 radii = Vector3Subtract(halfHigh, halfLow);
+    const Vector3 extent = {radii.x + maxBend + 0.01f, radii.y + 0.01f, radii.z + maxBend + 0.01f};
+    return MapProp_FrustumCullsAABB(frustum, center, extent);
+}
+
 void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffset,
                                     float time, Vector2 windDirection, float windStrength)
 {
     if (!sys || !sys->ready || GfxQuality_Get() < GFX_HIGH)
         return;
 
+    const ShrubInternalState *state = sys->internalState;
     bool anyShadow = false;
     for (int a = 0; a < MAP_SHRUB_ARCHETYPE_COUNT; a++)
     {
-        if (sys->modelLoaded[a] && sys->visibleCounts[a][0] > 0 && sys->instanceTextures[a][0].id != 0)
+        if (sys->modelLoaded[a] &&
+            ((state && state->shadowTextures[a].id != 0) ||
+             (sys->visibleCounts[a][0] > 0 && sys->instanceTextures[a][0].id != 0)))
         {
             anyShadow = true;
             break;
         }
     }
     if (!anyShadow)
+    {
+        if (Nature_ShouldTraceCasters())
+            Nature_TraceCasters("shrub", (NatureCasterCounters){0});
         return;
+    }
 
     s_shrubShadowShader = ResourceManager_LoadShader("maps/toolkit/shaders/shrub_shadow_instanced.vs",
                                                      "maps/toolkit/shaders/nature_shadow.fs");
@@ -2020,31 +2224,67 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
         int unit0 = 0;
         SetShaderValue(s_shrubShadowShader, s_shrubShadowLocInstTex, &unit0, SHADER_UNIFORM_INT);
     }
-    if (s_shrubShadowLocBaseOffset >= 0)
-    {
-        int zero = 0;
-        SetShaderValue(s_shrubShadowShader, s_shrubShadowLocBaseOffset, &zero, SHADER_UNIFORM_INT);
-    }
     // New shadow VS evaluates deformation in absolute world coordinates.
     // Preserve the old local-space MVP only when loading a legacy shader.
-    Matrix mvp = EnvShadow_GetLightVP();
+    const Matrix lightVP = EnvShadow_GetLightVP();
+    Matrix mvp = lightVP;
     if (s_shrubShadowLocWorldOffset >= 0)
         SetShaderValue(s_shrubShadowShader, s_shrubShadowLocWorldOffset, &worldOffset, SHADER_UNIFORM_VEC3);
     else
         mvp = MatrixMultiply(MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z), mvp);
     SetShaderValueMatrix(s_shrubShadowShader, s_shrubShadowShader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+    const MapPropViewFrustum frustum = Nature_CasterFrustum(lightVP);
+    const float seismicAmplitude = Nature_CasterSeismicAmplitude();
+    const float maxBend = fmaxf(kNatureInteractionMaxBend * 0.72f, 0.04f);
+    NatureCasterCounters counters = {0};
 
     for (int a = 0; a < MAP_SHRUB_ARCHETYPE_COUNT; a++)
     {
         if (!sys->modelLoaded[a] || sys->lod1Models[a].meshCount < 1 || !sys->lod1Models[a].meshes)
             continue;
+        if (state && state->shadowTextures[a].id != 0 && s_shrubShadowLocBaseOffset >= 0)
+        {
+            rlActiveTextureSlot(0);
+            rlEnableTexture(state->shadowTextures[a].id);
+            const int count = sys->totalCounts[a];
+            const int blockCount = 1 + (count - 1) / SHRUB_SHADOW_BLOCK_SIZE;
+            int runStart = -1;
+            for (int b = 0; b <= blockCount; b++)
+            {
+                const int first = b < blockCount ? b * SHRUB_SHADOW_BLOCK_SIZE : count;
+                if (b < blockCount && !ShrubShadow_BlockCulled(&frustum,
+                        &state->shadowBlocks[a][b], worldOffset, maxBend, seismicAmplitude))
+                {
+                    if (runStart < 0)
+                        runStart = first;
+                }
+                else if (runStart >= 0)
+                {
+                    SetShaderValue(s_shrubShadowShader, s_shrubShadowLocBaseOffset, &runStart, SHADER_UNIFORM_INT);
+                    Shrub_DrawMeshInstanced(&sys->lod1Models[a].meshes[0], first - runStart);
+                    counters.lightSpace += (unsigned int)(first - runStart);
+                    counters.draws++;
+                    runStart = -1;
+                }
+            }
+            continue;
+        }
         const int visCount = sys->visibleCounts[a][0];
         if (visCount <= 0 || sys->instanceTextures[a][0].id == 0)
             continue;
         rlActiveTextureSlot(0);
         rlEnableTexture(sys->instanceTextures[a][0].id);
+        if (s_shrubShadowLocBaseOffset >= 0)
+        {
+            const int zero = 0;
+            SetShaderValue(s_shrubShadowShader, s_shrubShadowLocBaseOffset, &zero, SHADER_UNIFORM_INT);
+        }
         Shrub_DrawMeshInstanced(&sys->lod1Models[a].meshes[0], visCount);
+        counters.fallback += (unsigned int)visCount;
+        counters.draws++;
     }
+    if (Nature_ShouldTraceCasters())
+        Nature_TraceCasters("shrub", counters);
     rlActiveTextureSlot(0);
     rlDisableTexture();
     rlEnableBackfaceCulling();
@@ -2076,6 +2316,10 @@ void MapProp_UnloadShrubSystem(MapShrubSystem *sys)
         }
         if (state)
         {
+            if (state->shadowTextures[a].id != 0)
+                UnloadTexture(state->shadowTextures[a]);
+            if (state->shadowBlocks[a])
+                MemFree(state->shadowBlocks[a]);
             if (state->blocks[a])
                 MemFree(state->blocks[a]);
             if (state->records[a])

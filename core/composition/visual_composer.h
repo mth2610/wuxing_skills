@@ -2493,6 +2493,36 @@ void VFX_MetalMagneticZone_Kill(int handle);
 void VC_MetalMagneticZone_Update(float dt);
 void VC_MetalMagneticZone_Draw3D(Camera3D cam);
 
+/* Reusable Martial-Arts Environment & Motion Field Burst (P4 showcase + skill primitive) */
+typedef enum {
+    VFX_MARTIAL_ENV_CONE_BLAST = 0,
+    VFX_MARTIAL_ENV_GROUND_WAVE = 1,
+    VFX_MARTIAL_ENV_BLADE_WAKE = 2,
+    VFX_MARTIAL_ENV_THERMAL_PLUME = 3,
+    VFX_MARTIAL_ENV_COLD_DOWNDRAFT = 4,
+    VFX_MARTIAL_ENV_FORMATION_RING = 5,
+    VFX_MARTIAL_ENV_PRESET_COUNT
+} VFX_MartialEnvPreset;
+
+typedef struct {
+    VFX_MartialEnvPreset preset;
+    float scale;
+    float forceGain;
+    float loopSeconds;
+    bool  carveMist;
+    bool  spawnAmbientMist;
+    bool  applySurfaceZone;
+} VFX_MartialEnvBurstConfig;
+
+const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset);
+VFX_MartialEnvBurstConfig VFX_MartialEnvBurst_DefaultConfig(void);
+void VFX_MartialEnvBurst_ApplyPreset(VFX_MartialEnvBurstConfig *cfg, VFX_MartialEnvPreset preset);
+VFX_MartialEnvBurstConfig *VFX_MartialEnvBurst_GetLiveConfig(void);
+int  VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurstConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int  VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialEnvBurstConfig *cfg, bool loop);
+int  VFX_ComposeMartialEnvBurst(Vector3 origin);
+void VFX_KillMartialEnvBurst(int handle);
+
 // @gen:vc_declarations begin
 void VFX_ComposeBlackHole(VC_MaterialId matId, Vector3 pos, float radius, float time);
 void VFX_ComposeContactSpark(Vector3 pos, VC_MaterialId matId, float scale, float severity01);

@@ -426,3 +426,13 @@
 - **Symptom:** Texture orientation changes abruptly where a flank turns from X-facing to Z-facing. Bump lighting can rotate away from the grain, and the cliff lighting can flatten the actual slope.
 - **Cause:** Hard side-axis selection changes the sampled UV abruptly. Mesh UV tangents describe a different projection. Weighting axis normals alone also biases the result toward the dominant axis.
 - **Rule:** Use continuous axis weights, compute explicit UV derivatives before per-pixel sampling branches, and blend relief in the same world axes as the texture projection. Project the blended relief onto the geometric tangent plane so a neutral normal sample preserves the mesh normal. See `prop_lit.fs` and `cliff_rock.fs`.
+
+### Camera visibility drops or duplicates vegetation shadow casters
+
+- **Symptom:** A tree or shrub can stop casting onto visible ground as the camera turns, and tree cross-fades can draw overlapping shadow LODs.
+- **Cause:** The tree camera lists intentionally repeat a source tree across a LOD boundary. The shrub camera list contains only view-visible roots for its near mesh. Both are designed for lit submission.
+- **Rule:** Select dynamic tree and shrub casters from immutable records using the uploaded light VP and deformed mesh bounds. Keep one caster LOD per tree. See `map_props_trees.inl` and `map_props_shrubs.inl`.
+
+## Patch Log
+
+- 02/12/2026: Documented camera-list hazards in vegetation depth passes. Ground-truth from `map_props_trees.inl` and `map_props_shrubs.inl`.

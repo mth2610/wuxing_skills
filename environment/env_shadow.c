@@ -42,6 +42,9 @@ static unsigned int s_depthTexId = 0;
 static unsigned int s_colorTexId = 0;
 static int s_resolution = 0;
 static Shader s_depthShader;
+static Shader s_skinnedDepthShader;
+static bool s_skinnedDepthReady = false;
+static int s_locSkinnedDepthBoneRows = -1;
 static Matrix s_lightView, s_lightProj, s_lightVP;
 static Vector3 s_shadowFocus = ARENA_CENTER;
 static float s_shadowHalfExtent = ARENA_RADIUS + 2.0f;
@@ -316,6 +319,18 @@ void EnvShadow_Init(void)
     {
         TraceLog(LOG_WARNING, "ENV_SHADOW: shader failed to compile, shadow map disabled");
         return;
+    }
+
+    s_skinnedDepthReady = false;
+    s_locSkinnedDepthBoneRows = -1;
+    s_skinnedDepthShader = ResourceManager_LoadShader("environment/shaders/shadow_depth_skinned.vs",
+                                                      "environment/shaders/shadow_depth.fs");
+    if (s_skinnedDepthShader.id != 0)
+    {
+        s_locSkinnedDepthBoneRows = GetShaderLocation(s_skinnedDepthShader, "u_boneRows[0]");
+        if (s_locSkinnedDepthBoneRows < 0)
+            s_locSkinnedDepthBoneRows = GetShaderLocation(s_skinnedDepthShader, "u_boneRows");
+        s_skinnedDepthReady = (s_locSkinnedDepthBoneRows >= 0);
     }
 
     // The color attachment IS the shadow map: the caster shader writes gl_FragCoord.z into it
@@ -692,6 +707,17 @@ void EnvShadow_EndCapture(void)
 }
 
 Shader EnvShadow_GetDepthShader(void) { return s_depthShader; }
+Shader EnvShadow_GetSkinnedDepthShader(void) { return s_skinnedDepthReady ? s_skinnedDepthShader : s_depthShader; }
+bool EnvShadow_HasSkinnedDepthShader(void) { return s_skinnedDepthReady; }
+
+void EnvShadow_SetSkinnedBoneRows(const Vector4 *rows, int boneCount)
+{
+    if (!s_skinnedDepthReady || !rows || boneCount <= 0)
+        return;
+    if (boneCount > 64)
+        boneCount = 64;
+    SetShaderValueV(s_skinnedDepthShader, s_locSkinnedDepthBoneRows, rows, SHADER_UNIFORM_VEC4, boneCount * 3);
+}
 unsigned int EnvShadow_GetFramebufferId(void) { return s_ready && s_enabled ? s_fboId : 0; }
 Matrix EnvShadow_GetLightVP(void) { return s_lightVP; }
 // The R32F color attachment the depth shader wrote gl_FragCoord.z into (depth-as-color).
