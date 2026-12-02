@@ -1,5 +1,6 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/skill_manager.h"
+#include "skills/wood/toi_tam_chuong/toi_tam_chuong.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,7 +65,8 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     10.00f, /* CLEANSE */
     0.50f,  /* MANA */
     5.00f,  /* SPEED */
-    3.00f   /* CDR */
+    3.00f,  /* CDR */
+    8.0f * TTC_SAP_MARK_ROOT_SECS / TTC_SAP_MARK_STACKS,
 };
 
 /* Radar axis: 0=Công, 1=Thủ, 2=Khống, 3=Trợ */
@@ -92,7 +94,8 @@ static const int kFxAxis[VH_FX_COUNT] = {
     1, /* CLEANSE */
     3, /* MANA */
     3, /* SPEED */
-    3  /* CDR */
+    3, /* CDR */
+    2  /* SAP_MARK */
 };
 
 static const VoHocSkillDef kVoHocSkills[] = {
@@ -734,7 +737,8 @@ static const VoHocSkillDef kVoHocSkills[] = {
             { VH_FX_MARK,  VH_TGT_ENEMY, 2.0f }
         },
         .fxCount = 5
-    }
+    },
+#include "skills/wood/toi_tam_chuong/toi_tam_chuong_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -761,6 +765,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_THIEN_CANG_DOAN_KIM_KIEM: return "Thiên Cang Đoạn Kim Kiếm Pháp";
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Liệt Hỏa Phần Thiên Cước";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long Thập Bát Chưởng";
+        case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm Chưởng";
         default: return "Cơ Bản";
     }
 }
@@ -899,6 +904,8 @@ bool VoHoc_IsSkillRoleCompatibleWithSlot(const char *skillName, int slot) {
 bool VoHoc_ValidateAll(char *errBuf, int errLen) {
     for (int setId = 1; setId < VH_SET_COUNT; setId++) {
         int strikes = 0, supports = 0, elem = -1;
+        int visualTiers[4] = { 0 };
+        bool sapSchool = setId == VH_SET_TOI_TAM_CHUONG;
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
         float burstExp = 0.0f;
@@ -923,9 +930,14 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
                 return false;
             }
             /* C2: standalone V >= 0.95 * B */
-            if (ev.value < VH_STANDALONE_MIN * ev.budget) {
+            VoHocSkillDef standalone = *d;
+            for (int f = 0; f < standalone.fxCount; f++) {
+                if (standalone.fx[f].fx == VH_FX_SAP_MARK) standalone.fx[f].amount = 0.0f;
+            }
+            float standaloneValue = VoHoc_Evaluate(&standalone).value;
+            if (standaloneValue < VH_STANDALONE_MIN * ev.budget) {
                 snprintf(errBuf, (size_t)errLen, "C2: %s standalone V=%.1f < 0.95*B=%.1f",
-                         d->skillName, ev.value, VH_STANDALONE_MIN * ev.budget);
+                         d->skillName, standaloneValue, VH_STANDALONE_MIN * ev.budget);
                 return false;
             }
 
@@ -937,9 +949,18 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
             }
 
             /* C4 single-cast hard CC <= 1.0s & C6 max effects */
-            if (d->fxCount > 5) {
-                snprintf(errBuf, (size_t)errLen, "C6: %s fxCount=%d > 5", d->skillName, d->fxCount);
+            int effectCap = sapSchool ? 4 : 5;
+            if (d->fxCount > effectCap) {
+                snprintf(errBuf, (size_t)errLen, "C6: %s fxCount=%d > %d",
+                         d->skillName, d->fxCount, effectCap);
                 return false;
+            }
+            if (sapSchool) {
+                if (d->vfxTier < 1 || d->vfxTier > 3) {
+                    snprintf(errBuf, (size_t)errLen, "C10: %s has invalid VFX tier", d->skillName);
+                    return false;
+                }
+                visualTiers[d->vfxTier]++;
             }
             for (int f = 0; f < d->fxCount; f++) {
                 VoHocFx fx = d->fx[f].fx;
@@ -951,7 +972,8 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
                     }
                     hardCcDirect += d->fx[f].amount;
                 }
-                if (d->role == VH_ROLE_STRIKE && fx == VH_FX_DMG) {
+                if (d->role == VH_ROLE_STRIKE &&
+                    (fx == VH_FX_DMG || (sapSchool && (fx == VH_FX_POISON_DMG || fx == VH_FX_BLEED)))) {
                     burstExp += d->fx[f].amount * kHitProb[d->hit];
                 }
             }
@@ -967,6 +989,12 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
                      setId, strikes, supports);
             return false;
         }
+        if (sapSchool && (visualTiers[1] < 2 || visualTiers[2] < 2 ||
+                          visualTiers[2] > 3 || visualTiers[3] > 2 ||
+                          visualTiers[1] + 2 * visualTiers[2] + 3 * visualTiers[3] > 13)) {
+            snprintf(errBuf, (size_t)errLen, "C10: set %d invalid VFX tier distribution", setId);
+            return false;
+        }
         /* C3: 5-Strike expected burst <= 90 */
         if (burstExp > VH_BURST_CAP) {
             snprintf(errBuf, (size_t)errLen, "C3: set %d burst=%.1f > %.1f",
@@ -974,9 +1002,9 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
             return false;
         }
         /* C4: total hard CC (direct + 0.75s mark freeze) <= 2.5s */
-        if (hardCcDirect + 0.75f > VH_HARD_CC_SET) {
-            snprintf(errBuf, (size_t)errLen, "C4: set %d hardCC=%.2fs > 2.5s",
-                     setId, hardCcDirect + 0.75f);
+        float hardCc = hardCcDirect + (sapSchool ? 0.0f : 0.75f);
+        if (hardCc > VH_HARD_CC_SET) {
+            snprintf(errBuf, (size_t)errLen, "C4: set %d hardCC=%.2fs > 2.5s", setId, hardCc);
             return false;
         }
         /* C6: set CC share <= 45% */

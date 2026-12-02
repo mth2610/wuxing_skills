@@ -2440,7 +2440,97 @@ void VC_MetalBlades_Update(float dt);
 void VC_MetalBlades_Draw3D(Camera3D cam);
 void VC_MetalBlades_DrawShadowPass(void);
 
+// ── Unified Slash VFX Engine (Ported from AAA Sword Slash VFX Studio Pro) ────
+// 3D cupped/twisted multi-row crescent grid (segU x segV) + 9 lazy 256x256
+// seamless 3-channel procedural textures + 10 distinct GPU shader modes.
+// Pure slash only (zero bundled particles, decals, or wake rings).
+typedef enum {
+    VFX_SLASH_SHAPE_ARC = 0,       // Crescent (single cupped 3D slash)
+    VFX_SLASH_SHAPE_CROSS,         // X-Cross (twin staggered intersecting slashes)
+    VFX_SLASH_SHAPE_WHIRLWIND,     // 350-deg full wrap-around spin slash
+    VFX_SLASH_SHAPE_CRESCENT_WAVE, // Advancing flying crescent wave
+    VFX_SLASH_SHAPE_SEVER_LINE,    // Straight spatial sever cut-line
+    VFX_SLASH_SHAPE_WEAPON_RIBBON  // Live weapon-bound Catmull-Rom ribbon
+} VFX_SlashShape;
+
+typedef enum {
+    VFX_SLASH_TEX_AIR_MACH = 0,
+    VFX_SLASH_TEX_SUMIE_BRUSH,
+    VFX_SLASH_TEX_WATER_CAUSTICS,
+    VFX_SLASH_TEX_FLAME_PLASMA,
+    VFX_SLASH_TEX_LIGHTNING_ARCS,
+    VFX_SLASH_TEX_VORONOI_ICE,
+    VFX_SLASH_TEX_SACRED_RUNES,
+    VFX_SLASH_TEX_VOID_COSMOS,
+    VFX_SLASH_TEX_CRACKED_MAGMA,
+    VFX_SLASH_TEX_SILK_RIBBON,
+    VFX_SLASH_TEX_COUNT
+} VFX_SlashTexId;
+
+typedef enum {
+    VFX_SLASH_PRESET_AIR_MACH = 0,      // 1. Vô Ảnh (Air Mach)
+    VFX_SLASH_PRESET_FLAME_PLASMA,      // 2. Hỏa Diệm (Solar Fire)
+    VFX_SLASH_PRESET_SUMIE_INK,         // 3. Thủy Mặc (Sumi-e Brush + Vermilion)
+    VFX_SLASH_PRESET_VOID_COSMOS,       // 4. Hư Không (Black Hole + Starlight)
+    VFX_SLASH_PRESET_WATER_CAUSTICS,    // 5. Thủy Triều (Voronoi Water + Foam)
+    VFX_SLASH_PRESET_LIGHTNING_ARCS,    // 6. Lôi Điện (High-Voltage Plasma)
+    VFX_SLASH_PRESET_VORONOI_ICE,       // 7. Băng Sương (Voronoi Ice Facets)
+    VFX_SLASH_PRESET_BLOOD_MOON,        // 8. Huyết Nguyệt (Black Cursed + Crimson)
+    VFX_SLASH_PRESET_SACRED_RUNES,      // 9. Thánh Ấn (Golden Mandala Runes)
+    VFX_SLASH_PRESET_CRACKED_MAGMA,     // 10. Địa Liệt (Basalt Crust + Lava Veins)
+    VFX_SLASH_PRESET_JADE_WIND,         // 11. Phong Nhẫn (Silky Emerald Wind)
+    VFX_SLASH_PRESET_COUNT
+} VFX_SlashPreset;
+
+typedef struct {
+    VFX_SlashShape  shape;
+    VFX_SlashPreset preset;
+    VFX_SlashTexId  texId;
+    int             shaderMode;   // 0..9 matching slash_vfx.fs u_mode
+    Vector3         origin;
+    Vector3         dir;
+    Vector3         planeNormal;
+    Vector3         endPos;       // endpoint for VFX_SLASH_SHAPE_SEVER_LINE
+    float           radius;       // arc radius (m)
+    float           width;        // radial blade width (m)
+    float           arcDeg;       // signed arc sweep (+CCW, -CW)
+    float           range;        // travel distance for CRESCENT_WAVE
+    float           tiltDeg;      // plane tilt off horizontal (deg)
+    float           twist;        // 3D blade twist (rad, default 0.24)
+    float           duration;
+    float           scale;
+    float           texScale;
+    float           texContrast;
+    float           glow;
+    float           airEdge;
+    float           distortion;   // Screen-space optical refraction strength (0..3.0)
+    float           chromatic;    // Optical RGB chromatic dispersion (0..2.5)
+    Color           coreColor;
+    Color           midColor;
+    Color           edgeColor;
+} VFX_SlashConfig;
+
+VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset);
+const char     *VFX_SlashPreset_Name(VFX_SlashPreset preset);
+VFX_SlashConfig *VFX_Slash_GetLiveConfig(void);
+void            VFX_Slash_ApplyPreset(VFX_SlashConfig *cfg, VFX_SlashPreset preset);
+int             VFX_Slash_GetParams(VFX_SlashConfig *cfg, VFX_ParamDef *out, int maxCount);
+int             VFX_Slash_Spawn(const VFX_SlashConfig *cfg);
+void            VFX_Slash_Kill(int handle);
+void            VFX_Slash_DrawImmediate(const VFX_SlashConfig *cfg, float t01, Camera3D cam);
+Texture2D       VFX_Slash_GetMask(void);
+Texture2D       VFX_Slash_GetHaloMask(void);
+
+// Weapon-linked helpers (tightly integrated with character/weapon_trail.h & ModularInstance_GetBladeKinematics)
+int  VFX_Slash_SpawnFromWeapon(VFX_SlashPreset preset, Vector3 worldBase, Vector3 worldTip,
+                               Vector3 swingDir, Vector3 planeNormal,
+                               float arcDeg, float duration, float scale);
+int  VFX_Slash_BeginWeaponRibbon(VFX_SlashPreset preset, float duration, float scale);
+void VFX_Slash_FeedWeaponSample(int handle, Vector3 worldBase, Vector3 worldTip);
+void VFX_Slash_EndWeaponRibbon(int handle);
+
 // ── Metal Element: Thiên Cang Đoạn Kim Kiếm Pháp VFX Primitives ──────────────
+// Legacy slash wrappers delegate to VFX_Slash_Spawn with Steel/Iaido presets.
 int  VFX_MetalSlash_Spawn(Vector3 origin, Vector3 dir, Vector3 planeNormal,
                           float radius, float arcDeg, float duration,
                           float scale, bool groundScar);

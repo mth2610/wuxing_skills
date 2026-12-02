@@ -20,6 +20,7 @@ typedef enum {
     VH_SET_THIEN_CANG_DOAN_KIM_KIEM = 3, /* Bộ Kim 7 chiêu (Thiên Cang Đoạn Kim Kiếm Pháp) */
     VH_SET_LIET_HOA_PHAN_THIEN_CUOC = 4, /* Bộ Hỏa 7 chiêu (Liệt Hỏa Phần Thiên Cước) */
     VH_SET_GIANG_LONG_THAP_BAT_CHUONG = 5, /* Bộ Hỏa 7 chiêu (Giáng Long Thập Bát Chưởng) */
+    VH_SET_TOI_TAM_CHUONG = 6,
     VH_SET_COUNT
 } VoHocSetId;
 
@@ -80,6 +81,7 @@ typedef enum {
     VH_FX_MANA,
     VH_FX_SPEED,
     VH_FX_CDR,
+    VH_FX_SAP_MARK,
     VH_FX_COUNT
 } VoHocFx;
 
@@ -113,6 +115,7 @@ typedef struct {
     float       baseDamage;     /* Direct PvP Lv.1 base damage (0 for pure support) */
     VoHocEffect fx[VO_HOC_MAX_FX_PER_SKILL];
     int         fxCount;
+    int         vfxTier;        /* 1 compact, 2 medium, 3 signature */
 } VoHocSkillDef;
 
 typedef struct {

@@ -49,6 +49,7 @@
 // The surviving compositions. F0 (28/07/2026) deleted the rest; see
 // visual_composer.h for what remains and why.
 #include "common/common.inl"
+#include "common/vc_slash.inl"
 #include "common/vc_talisman.inl"
 #include "common/vc_dragon_qi.inl"
 #include "common/vc_martial_env_burst.inl"
@@ -168,6 +169,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_MetalParryGuard_Update(dt);
     VC_MetalMagneticZone_Update(dt);
     VC_ShockRingPool_Update(dt);
+    VC_Slash_Update(dt);
     VC_MartialShockCone_Update(dt);
     VC_HydroTether_Update(dt);
     VC_WaterMirror_Update(dt);
@@ -242,6 +244,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_MetalParryGuard_Draw3D(cam);
     VC_MetalMagneticZone_Draw3D(cam);
     VC_ShockRingPool_Draw3D(cam);
+    VC_Slash_Draw3D(cam);
     VC_MartialShockCone_Draw3D(cam);
     VC_HydroTether_Draw3D(cam);
     VC_WaterMirror_Draw3D(cam);
@@ -252,6 +255,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
 void VFX_Compose_DrawRefraction(Camera3D cam)
 {
     VC_Crystal_DrawRefraction(cam);
+    VC_Slash_DrawRefraction(cam);
 }
 
 /* Screen-space VFX producers that must submit their particle streams before the

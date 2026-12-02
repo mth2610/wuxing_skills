@@ -46,6 +46,13 @@
 #include "skills/earth/earth_pillar_prison_skill/earth_pillar_prison_skill.h"
 #include "skills/earth/sand_storm_skill/sand_storm_skill.h"
 #include "skills/earth/btbc_ban_thach_kim_cang_giap_skill/btbc_ban_thach_kim_cang_giap_skill.h"
+#include "skills/wood/be_can_chuong_skill/be_can_chuong_skill.h"
+#include "skills/wood/dan_can_chuong_skill/dan_can_chuong_skill.h"
+#include "skills/wood/doan_mach_chuong_skill/doan_mach_chuong_skill.h"
+#include "skills/wood/duong_can_hoi_tuc_skill/duong_can_hoi_tuc_skill.h"
+#include "skills/wood/hoanh_mach_chuong_skill/hoanh_mach_chuong_skill.h"
+#include "skills/wood/thon_mach_chuong_skill/thon_mach_chuong_skill.h"
+#include "skills/wood/thu_mach_ho_tam_skill/thu_mach_ho_tam_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -90,6 +97,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("EARTH_PILLAR_PRISON", ELEMENT_COLOR_EARTH, InitEarthPillarPrisonSkill, CastEarthPillarPrisonSkill, UpdateEarthPillarPrisonSkill, DrawEarthPillarPrisonSkill, UnloadEarthPillarPrisonSkill);
     RegisterSkill("SAND_STORM", ELEMENT_COLOR_EARTH, InitSandStormSkill, CastSandStormSkill, UpdateSandStormSkill, DrawSandStormSkill, UnloadSandStormSkill);
     RegisterSkill("BTBC_BAN_THACH_KIM_CANG_GIAP", ELEMENT_COLOR_EARTH, InitBtbcBanThachKimCangGiapSkill, CastBtbcBanThachKimCangGiapSkill, UpdateBtbcBanThachKimCangGiapSkill, DrawBtbcBanThachKimCangGiapSkill, UnloadBtbcBanThachKimCangGiapSkill);
+    RegisterSkill("TTC_BE_CAN_CHUONG", ELEMENT_COLOR_WOOD, InitTtcBeCanChuongSkill, CastTtcBeCanChuongSkill, UpdateTtcBeCanChuongSkill, DrawTtcBeCanChuongSkill, UnloadTtcBeCanChuongSkill);
+    RegisterSkill("TTC_DAN_CAN_CHUONG", ELEMENT_COLOR_WOOD, InitTtcDanCanChuongSkill, CastTtcDanCanChuongSkill, UpdateTtcDanCanChuongSkill, DrawTtcDanCanChuongSkill, UnloadTtcDanCanChuongSkill);
+    RegisterSkill("TTC_DOAN_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcDoanMachChuongSkill, CastTtcDoanMachChuongSkill, UpdateTtcDoanMachChuongSkill, DrawTtcDoanMachChuongSkill, UnloadTtcDoanMachChuongSkill);
+    RegisterSkill("TTC_DUONG_CAN_HOI_TUC", ELEMENT_COLOR_WOOD, InitTtcDuongCanHoiTucSkill, CastTtcDuongCanHoiTucSkill, UpdateTtcDuongCanHoiTucSkill, DrawTtcDuongCanHoiTucSkill, UnloadTtcDuongCanHoiTucSkill);
+    RegisterSkill("TTC_HOANH_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcHoanhMachChuongSkill, CastTtcHoanhMachChuongSkill, UpdateTtcHoanhMachChuongSkill, DrawTtcHoanhMachChuongSkill, UnloadTtcHoanhMachChuongSkill);
+    RegisterSkill("TTC_THON_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcThonMachChuongSkill, CastTtcThonMachChuongSkill, UpdateTtcThonMachChuongSkill, DrawTtcThonMachChuongSkill, UnloadTtcThonMachChuongSkill);
+    RegisterSkill("TTC_THU_MACH_HO_TAM", ELEMENT_COLOR_WOOD, InitTtcThuMachHoTamSkill, CastTtcThuMachHoTamSkill, UpdateTtcThuMachHoTamSkill, DrawTtcThuMachHoTamSkill, UnloadTtcThuMachHoTamSkill);
 }
 
 #endif // SKILLS_GENERATED_H

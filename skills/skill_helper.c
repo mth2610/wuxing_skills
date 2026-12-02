@@ -1139,5 +1139,37 @@ void SkillHelper_SpawnMeleeImpact(int agentId, Vector3 hitPos)
 
     VFX_ComposeContactSpark(chestPos, mat, 1.15f, 0.85f);
     VFX_ComposeImpactDust(groundPos, mat, 0.85f, 0.60f);
-Wind_SpawnRadialBlast(chestPos, 4.5f, 4.5f, 0.45f);
+    Wind_SpawnRadialBlast(chestPos, 4.5f, 4.5f, 0.45f);
+}
+
+int SkillHelper_SpawnWeaponSlash(const struct CharacterAnimState *anim,
+                                 Vector3 charPos, float yaw,
+                                 VFX_SlashPreset preset, float arcDeg,
+                                 float duration, float scale)
+{
+    Vector3 fwd = { sinf(yaw), 0.0f, cosf(yaw) };
+    Vector3 basePos = { charPos.x, charPos.y + 1.05f, charPos.z };
+    Vector3 tipPos  = Vector3Add(basePos, Vector3Scale(fwd, 0.85f));
+    Vector3 swingDir = fwd;
+    Vector3 planeNormal = { 0.0f, 1.0f, 0.0f };
+
+    if (anim && CharacterModel_IsLoaded()) {
+        Vector3 bBase = {0}, bTip = {0}, sDir = {0}, pNorm = {0};
+        if (SkillHelper_GetBoneWorldPos(anim, charPos, yaw, "mixamorig:RightHand",
+                                        (Vector3){ 0.0f, 0.10f, 0.0f }, &bBase) &&
+            SkillHelper_GetBoneWorldPos(anim, charPos, yaw, "mixamorig:RightHand",
+                                        (Vector3){ 0.0f, 0.85f, 0.0f }, &bTip)) {
+            basePos = bBase;
+            tipPos  = bTip;
+        }
+        if (SkillHelper_SampleBoneSwingPlane(anim, charPos, yaw, "mixamorig:RightHand",
+                                             (Vector3){ 0.0f, 0.85f, 0.0f },
+                                             NULL, &sDir, &pNorm)) {
+            swingDir    = sDir;
+            planeNormal = pNorm;
+        }
+    }
+
+    return VFX_Slash_SpawnFromWeapon(preset, basePos, tipPos, swingDir, planeNormal,
+                                     arcDeg, duration, scale);
 }

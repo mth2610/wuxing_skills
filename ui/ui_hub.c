@@ -18,6 +18,7 @@ static int   s_modalTab = 0;      // 0 = Võ Học 7 Ô, 1 = Tiệm Dã Tẩu
 static int   s_selectedSlot = 0;  // 0..6
 static int   s_setFilter = -1;    // -1 = Tất cả, 0 = Cơ Bản, 1..VH_SET_COUNT-1 = Bộ Võ Học
 static float s_skillScrollY = 0.0f;
+static int   s_shopSkillPage = 0;
 static bool  s_joinBoxOpen = false;
 
 static const char *kRealmNames[5] = {
@@ -68,8 +69,9 @@ static const char *VoHocFilterShortLabel(int filterId) {
         case VH_SET_THIEN_CANG_DOAN_KIM_KIEM: return "Kim";
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Hỏa";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long";
+        case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm";
         case VH_SET_NONE: return "Cơ Bản";
-        default: return "Khác";
+        default: return VoHoc_GetSetName((VoHocSetId)filterId);
     }
 }
 
@@ -80,9 +82,32 @@ static Color VoHocFilterColor(int filterId) {
         case VH_SET_THIEN_CANG_DOAN_KIM_KIEM: return ELEMENT_COLOR_METAL;
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return ELEMENT_COLOR_FIRE;
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return WUXIA_GOLD;
+        case VH_SET_TOI_TAM_CHUONG: return ELEMENT_COLOR_WOOD;
         case VH_SET_NONE: return WUXIA_TEXT_MUTED;
         default: return WUXIA_GOLD;
     }
+}
+
+static float DrawVoHocSetFilters(float x, float y, float width) {
+    const int count = VH_SET_COUNT + 1;
+    const float gap = 5.0f;
+    const float height = 30.0f;
+    int columns = (int)((width + gap) / 73.0f);
+    if (columns < 1) columns = 1;
+    if (columns > count) columns = count;
+    float buttonW = (width - gap * (columns - 1)) / columns;
+    for (int f = 0; f < count; f++) {
+        int setId = (f == 0) ? -1 : ((f < VH_SET_COUNT) ? f : VH_SET_NONE);
+        Rectangle rect = { x + (f % columns) * (buttonW + gap),
+                           y + (f / columns) * (height + gap), buttonW, height };
+        if (WuxiaUI_DrawButton(rect, VoHocFilterShortLabel(setId), VoHocFilterColor(setId),
+                               s_setFilter == setId, 12.0f)) {
+            s_setFilter = setId;
+            s_skillScrollY = 0.0f;
+            s_shopSkillPage = 0;
+        }
+    }
+    return y + ((count + columns - 1) / columns) * (height + gap);
 }
 
 static void EquipFullVoHocSet(VoHocSetId setId) {
@@ -111,6 +136,7 @@ void UI_Hub_Init(void) {
     s_selectedSlot = 0;
     s_setFilter = -1;
     s_skillScrollY = 0.0f;
+    s_shopSkillPage = 0;
     s_joinBoxOpen = false;
 }
 
@@ -228,31 +254,8 @@ void UI_Hub_UpdateDrawModal(void) {
                                     domSet, tierTxt, sum.avgQ, sum.radar[0], sum.radar[1], sum.radar[2], sum.radar[3]),
                          rightX, p.y + 104.0f, 12.0f, WUXIA_JADE);
 
-        // Set filter pills: Tất cả | Thủy | Thổ | Kim | Hỏa | Giáng Long | Cơ Bản
-        static const int kFilters[7] = {
-            -1,
-            VH_SET_THUY_TRIEU_QUYEN_PHAP,
-            VH_SET_BAN_THACH_BAT_CUC_QUYEN,
-            VH_SET_THIEN_CANG_DOAN_KIM_KIEM,
-            VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-            VH_SET_GIANG_LONG_THAP_BAT_CHUONG,
-            VH_SET_NONE
-        };
-        float filterY = p.y + 126.0f;
-        float pillGap = 5.0f;
-        float pillW = (rightW - pillGap * 6.0f) / 7.0f;
-        for (int f = 0; f < 7; f++) {
-            Rectangle fr = { rightX + f * (pillW + pillGap), filterY, pillW, 30.0f };
-            bool active = (s_setFilter == kFilters[f]);
-            if (WuxiaUI_DrawButton(fr, VoHocFilterShortLabel(kFilters[f]),
-                                   VoHocFilterColor(kFilters[f]), active, 12.0f)) {
-                s_setFilter = kFilters[f];
-                s_skillScrollY = 0.0f;
-            }
-        }
-
         // Optional 1-click "Trang bị đủ 7 chiêu" banner when a specific Võ Học set is filtered
-        float listHeaderY = filterY + 38.0f;
+        float listHeaderY = DrawVoHocSetFilters(rightX, p.y + 126.0f, rightW) + 3.0f;
         if (s_setFilter > VH_SET_NONE && s_setFilter < VH_SET_COUNT) {
             Rectangle eqAllBtn = { rightX, listHeaderY, rightW, 32.0f };
             const char *setFullName = VoHoc_GetSetName((VoHocSetId)s_setFilter);
@@ -391,15 +394,45 @@ void UI_Hub_UpdateDrawModal(void) {
                                     prof->setScrolls[VH_SET_THUY_TRIEU_QUYEN_PHAP]),
                          p.x + 20.0f, p.y + 126.0f, 12.5f, WUXIA_AZURE);
 
-        int vis = 0;
+        float cardTop = DrawVoHocSetFilters(p.x + 20.0f, p.y + 148.0f, p.width - 40.0f) + 2.0f;
         int total = GetRegisteredSkillCount();
-        float cardW = (p.width - 52.0f) * 0.5f;
-        for (int i = 0; i < total && i < MAX_PROFILE_SKILLS; i++) {
+        if (total > MAX_PROFILE_SKILLS) total = MAX_PROFILE_SKILLS;
+        int locked[MAX_PROFILE_SKILLS];
+        int lockedCount = 0;
+        for (int i = 0; i < total; i++) {
             if (!IsSkillSelectable(i) || prof->skillUnlocked[i]) continue;
+            const VoHocSkillDef *def = VoHoc_FindByName(GetRegisteredSkillName(i));
+            int setId = def ? (int)def->setId : VH_SET_NONE;
+            if (s_setFilter >= 0 && s_setFilter != setId) continue;
+            locked[lockedCount++] = i;
+        }
+
+        const float rowHeight = 54.0f;
+        int rows = (int)((p.y + 320.0f - cardTop) / rowHeight);
+        if (rows < 1) rows = 1;
+        int pageSize = rows * 2;
+        int lastPage = lockedCount > 0 ? (lockedCount - 1) / pageSize : 0;
+        if (s_shopSkillPage > lastPage) s_shopSkillPage = lastPage;
+        if (lastPage > 0) {
+            float buttonX = p.x + p.width - 115.0f;
+            float buttonY = p.y + 99.0f;
+            if (s_shopSkillPage > 0 &&
+                WuxiaUI_DrawButton((Rectangle){ buttonX, buttonY, 24.0f, 22.0f },
+                                   "<", WUXIA_GOLD, false, 12.0f)) s_shopSkillPage--;
+            if (s_shopSkillPage < lastPage &&
+                WuxiaUI_DrawButton((Rectangle){ buttonX + 70.0f, buttonY, 24.0f, 22.0f },
+                                   ">", WUXIA_GOLD, false, 12.0f)) s_shopSkillPage++;
+            WuxiaUI_DrawText(TextFormat("%d/%d", s_shopSkillPage + 1, lastPage + 1),
+                             buttonX + 29.0f, buttonY + 4.0f, 11.0f, WUXIA_TEXT_MUTED);
+        }
+
+        float cardW = (p.width - 52.0f) * 0.5f;
+        int pageStart = s_shopSkillPage * pageSize;
+        for (int vis = 0; vis < pageSize && pageStart + vis < lockedCount; vis++) {
+            int i = locked[pageStart + vis];
             int col = vis % 2;
             int row = vis / 2;
-            if (row >= 3) break;
-            Rectangle kr = { p.x + 20.0f + col * (cardW + 12.0f), p.y + 150.0f + row * 54.0f, cardW, 46.0f };
+            Rectangle kr = { p.x + 20.0f + col * (cardW + 12.0f), cardTop + row * rowHeight, cardW, 46.0f };
             int costGold = 300, elem = 0, costStones = 6;
             VoHocSetId setId = VH_SET_NONE;
             const char *skName = GetRegisteredSkillName(i);
@@ -421,10 +454,9 @@ void UI_Hub_UpdateDrawModal(void) {
                     PlayerProfile_SaveGlobal();
                 }
             }
-            vis++;
         }
-        if (vis == 0) {
-            WuxiaUI_DrawText("Đã mở khóa toàn bộ Võ Học hiện có!", p.x + 24.0f, p.y + 165.0f, 15.5f, WUXIA_JADE);
+        if (lockedCount == 0) {
+            WuxiaUI_DrawText("Đã mở khóa toàn bộ Võ Học trong mục này!", p.x + 24.0f, cardTop + 10.0f, 15.5f, WUXIA_JADE);
         }
 
         // Alchemy / Potion Counter

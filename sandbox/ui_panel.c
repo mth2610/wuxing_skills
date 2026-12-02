@@ -1,4 +1,5 @@
 #include "sandbox/ui_panel.h"
+#include "sandbox/auto_test.h"
 #include "sandbox/sandbox_core.h"
 #include "sandbox/vfx_recorder.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
@@ -393,16 +394,6 @@ static void SkillPicker_BuildLayout(float topY, float rightColX) {
   s_pickerGroupCount = 0;
   s_pickerItemCount = 0;
 
-  static const VoHocSetId kSetOrder[] = {
-    VH_SET_THUY_TRIEU_QUYEN_PHAP,
-    VH_SET_GIANG_LONG_THAP_BAT_CHUONG,
-    VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-    VH_SET_BAN_THACH_BAT_CUC_QUYEN,
-    VH_SET_THIEN_CANG_DOAN_KIM_KIEM,
-    VH_SET_NONE,
-  };
-  const int kSetOrderCount = (int)(sizeof(kSetOrder) / sizeof(kSetOrder[0]));
-
   int cols = (s_pickerViewport.width >= 420.0f) ? 2 : 1;
   float colGap = 8.0f;
   float rowGap = 6.0f;
@@ -414,8 +405,14 @@ static void SkillPicker_BuildLayout(float topY, float rightColX) {
   for (int elem = 0; elem < PICKER_ELEM_COUNT; elem++) {
     if (s_selectedElementFilter >= 0 && s_selectedElementFilter != elem) continue;
 
-    for (int si = 0; si < kSetOrderCount; si++) {
-      VoHocSetId setId = kSetOrder[si];
+    for (int pass = 1; pass <= VH_SET_COUNT; pass++) {
+      VoHocSetId setId = pass < VH_SET_COUNT ? (VoHocSetId)pass : VH_SET_NONE;
+      // Keep Giáng Long ahead of Liệt Hỏa within the Fire tab.
+      if (setId == VH_SET_LIET_HOA_PHAN_THIEN_CUOC) {
+        setId = VH_SET_GIANG_LONG_THAP_BAT_CHUONG;
+      } else if (setId == VH_SET_GIANG_LONG_THAP_BAT_CHUONG) {
+        setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC;
+      }
       int matchedSlots[PICKER_MAX_ITEMS];
       int matchedCount = 0;
       const char *resolvedSetName = NULL;
@@ -704,6 +701,30 @@ static void UIPanel_UpdateLayout(void) {
   SkillPicker_BuildLayout(top, UIPanel_RightColX());
 }
 
+static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int reasonSize) {
+  (void)frame;
+  int previousFilter = s_selectedElementFilter;
+  float previousScroll = s_pickerScrollY;
+  bool ok = true;
+
+  for (int filter = -1; filter < PICKER_ELEM_COUNT; filter++) {
+    s_selectedElementFilter = filter;
+    UIPanel_UpdateLayout();
+    int expected = s_elemTabCounts[filter + 1];
+    if (s_pickerItemCount != expected) {
+      snprintf(reason, (size_t)reasonSize, "%s tab has %d cards, expected %d",
+               filter < 0 ? "Tất cả" : Picker_ElementName(filter), s_pickerItemCount, expected);
+      ok = false;
+      break;
+    }
+  }
+
+  s_selectedElementFilter = previousFilter;
+  s_pickerScrollY = previousScroll;
+  UIPanel_UpdateLayout();
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
 void InitUIPanel(void) {
   s_uiFont = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 32);
   s_uiFontSm = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 20);
@@ -711,6 +732,9 @@ void InitUIPanel(void) {
     skillOrder[i] = i;
   }
   UIPanel_UpdateLayout();
+  if (AutoTest_IsEnabled()) {
+    AutoTest_Register("sandbox_skill_picker", AutoTest_SkillPickerLayout, 1);
+  }
 }
 
 void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {

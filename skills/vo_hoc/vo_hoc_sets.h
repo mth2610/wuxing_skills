@@ -63,8 +63,8 @@ bool VoHoc_OnNhatKiemConsume(int casterId, int targetId, int nhatKiemSkillIndex,
                              int luuTinhSkillIndex, float *outMult);
 
 /* Liệt Hỏa Phần Thiên Cước: adds `stacks` of Hỏa Chước Ấn (element 2, duration 4.5s).
- * - Tương Sinh (Mộc -> Hỏa): if target has Wood mark (1) or STATUS_POISON, consumes
- *   Wood mark (if present) for +1 Hỏa Chước Ấn and restores 5 Mana to caster.
+ * - Tương Sinh (Mộc -> Hỏa): consumes Wood mark, or reads Poison, for up to one
+ *   Hỏa Chước Ấn plus Mana within 10% of the activating Fire skill's value.
  * - At 3 stacks (Nhiệt Bạo): triggers 12.5 HP Burn over 3.0s (~10.6 UL), clears stacks,
  *   sets 3.0s Kháng Hỏa Chước, spawns Shader-Puff ember detonation.
  * - Tiểu Thành (>= 4 pieces) — Dư Hỏa Phản Lực: on 3-stack trigger, refunds 8 Mana
@@ -81,6 +81,7 @@ bool VoHoc_OnPhanThienConsume(int casterId, int targetId, int phanThienSkillInde
                               int xichDiemSkillIndex, float *outMult);
 
 /* Giáng Long Thập Bát Chưởng: adds `stacks` of Long Ấn (element 2, duration 4.5s).
+ * - Shares the Wood-to-Fire budget with Hỏa Chước Ấn.
  * - At 3 stacks (Long Uy Bạo Phát): triggers Burn + Dragon Slam ember burst.
  * - Tiểu Thành (>= 4 pieces): refunds 8 Mana and reduces cooldowns by 0.8s (6s ICD). */
 bool VoHoc_ApplyDragonMark(int casterId, int targetId, int stacks);

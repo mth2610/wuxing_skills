@@ -5,34 +5,9 @@
 // 4. VFX_FirePhoenixWard_Spawn   : 3D orbiting sculpted crimson-gold Phoenix Feathers (Hỏa Vũ)
 // 5. VFX_FireScorchFormation_Spawn: Terrain-draped SDF scorching formation + rim braziers (C11)
 
-#define VC_FIRE_KICK_MAX       12
-#define VC_FIRE_CRESCENT_MAX   8
 #define VC_FIRE_CYCLONE_MAX    6
 #define VC_FIRE_PHOENIX_MAX    6
 #define VC_FIRE_FORMATION_MAX  6
-
-typedef struct {
-    bool active;
-    Vector3 origin;
-    Vector3 dir;
-    Vector3 planeNormal;
-    float radius;
-    float arcRad;
-    float elapsed;
-    float duration;
-    float scale;
-} VC_FireKickArcInst;
-
-typedef struct {
-    bool active;
-    Vector3 origin;
-    Vector3 dir;
-    float range;
-    float coneRad;
-    float elapsed;
-    float duration;
-    float scale;
-} VC_FireCrescentInst;
 
 typedef struct {
     bool active;
@@ -68,8 +43,6 @@ typedef struct {
     float fadeTimer;
 } VC_FireFormationInst;
 
-static VC_FireKickArcInst   s_fireKickArcs[VC_FIRE_KICK_MAX] = {0};
-static VC_FireCrescentInst  s_fireCrescents[VC_FIRE_CRESCENT_MAX] = {0};
 static VC_FireCycloneInst   s_fireCyclones[VC_FIRE_CYCLONE_MAX] = {0};
 static VC_FirePhoenixInst   s_firePhoenixes[VC_FIRE_PHOENIX_MAX] = {0};
 static VC_FireFormationInst s_fireFormations[VC_FIRE_FORMATION_MAX] = {0};
@@ -78,73 +51,37 @@ static int s_fireMartialNextId = 1;
 static void FireMartial_DrawDualRibbon(const RibbonPoint *bodyPts, const RibbonPoint *corePts,
                                        int count, Camera3D cam, RibbonMode mode, Vector3 normal)
 {
-    Texture2D tex = MetalSlash_GetMask();
-    {
-        VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, false);
-        rlDrawRenderBatchActive();
-        rlDisableBackfaceCulling();
-        DrawRibbonStripEx(bodyPts, count, tex, cam, mode, normal);
-        rlDrawRenderBatchActive();
-        rlEnableBackfaceCulling();
-        VFXRender_EndDraw(&scope);
-    }
-    {
-        VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION, VFX_SURFACE_PREMULTIPLIED, false);
-        rlDrawRenderBatchActive();
-        rlDisableBackfaceCulling();
-        DrawRibbonStripEx(corePts, count, tex, cam, mode, normal);
-        rlDrawRenderBatchActive();
-        rlEnableBackfaceCulling();
-        VFXRender_EndDraw(&scope);
-    }
+    VFXSlash_DrawDualRibbon(bodyPts, corePts, NULL, count, cam, mode, normal);
 }
 
 int VFX_FireKickArc_Spawn(Vector3 origin, Vector3 dir, Vector3 planeNormal,
                           float radius, float arcDeg, float duration, float scale)
 {
-    int slot = -1;
-    for (int i = 0; i < VC_FIRE_KICK_MAX; i++) {
-        if (!s_fireKickArcs[i].active) { slot = i; break; }
-    }
-    if (slot < 0) slot = 0;
-    Vector3 d = (Vector3LengthSqr(dir) > 1e-5f) ? Vector3Normalize(dir) : (Vector3){ 0.0f, 0.0f, 1.0f };
-    Vector3 n = (Vector3LengthSqr(planeNormal) > 1e-5f) ? Vector3Normalize(planeNormal) : (Vector3){ 0.0f, 1.0f, 0.0f };
-    n = Vector3Subtract(n, Vector3Scale(d, Vector3DotProduct(n, d)));
-    n = (Vector3LengthSqr(n) > 1e-5f) ? Vector3Normalize(n) : (Vector3){ 0.0f, 1.0f, 0.0f };
-
-    VC_FireKickArcInst *inst = &s_fireKickArcs[slot];
-    inst->active      = true;
-    inst->origin      = origin;
-    inst->dir         = d;
-    inst->planeNormal = n;
-    inst->radius      = (radius > 0.2f) ? radius : 1.65f;
-    inst->arcRad      = Clamp(fabsf(arcDeg), 40.0f, 260.0f) * DEG2RAD * ((arcDeg < 0.0f) ? -1.0f : 1.0f);
-    inst->elapsed     = 0.0f;
-    inst->duration    = (duration > 0.06f) ? duration : 0.28f;
-    inst->scale       = (scale > 0.1f) ? scale : 1.0f;
-    return slot + 1;
+    VFX_SlashConfig cfg = VFX_Slash_DefaultConfig(VFX_SLASH_PRESET_FLAME_PLASMA);
+    cfg.shape       = VFX_SLASH_SHAPE_ARC;
+    cfg.origin      = origin;
+    cfg.dir         = dir;
+    cfg.planeNormal = planeNormal;
+    cfg.radius      = (radius > 0.2f) ? radius : 1.85f;
+    cfg.width       = cfg.radius * 0.52f;
+    cfg.arcDeg      = arcDeg;
+    cfg.duration    = (duration > 0.06f) ? duration : 0.36f;
+    cfg.scale       = (scale > 0.1f) ? scale : 1.0f;
+    return VFX_Slash_Spawn(&cfg);
 }
 
 int VFX_FireCrescentWave_Spawn(Vector3 origin, Vector3 dir, float range,
                                float coneDeg, float duration, float scale)
 {
-    int slot = -1;
-    for (int i = 0; i < VC_FIRE_CRESCENT_MAX; i++) {
-        if (!s_fireCrescents[i].active) { slot = i; break; }
-    }
-    if (slot < 0) slot = 0;
-    Vector3 d = { dir.x, 0.0f, dir.z };
-    d = (Vector3LengthSqr(d) > 1e-5f) ? Vector3Normalize(d) : (Vector3){ 0.0f, 0.0f, 1.0f };
-    VC_FireCrescentInst *inst = &s_fireCrescents[slot];
-    inst->active   = true;
-    inst->origin   = origin;
-    inst->dir      = d;
-    inst->range    = (range > 0.5f) ? range : 5.6f;
-    inst->coneRad  = Clamp(coneDeg, 40.0f, 140.0f) * DEG2RAD;
-    inst->elapsed  = 0.0f;
-    inst->duration = (duration > 0.08f) ? duration : 0.38f;
-    inst->scale    = (scale > 0.1f) ? scale : 1.0f;
-    return slot + 1;
+    VFX_SlashConfig cfg = VFX_Slash_DefaultConfig(VFX_SLASH_PRESET_FLAME_PLASMA);
+    cfg.shape    = VFX_SLASH_SHAPE_CRESCENT_WAVE;
+    cfg.origin   = origin;
+    cfg.dir      = dir;
+    cfg.range    = (range > 0.5f) ? range : 5.6f;
+    cfg.arcDeg   = fmaxf(coneDeg, 130.0f);
+    cfg.duration = (duration > 0.08f) ? duration : 0.45f;
+    cfg.scale    = (scale > 0.1f) ? scale : 1.0f;
+    return VFX_Slash_Spawn(&cfg);
 }
 
 int VFX_FireCyclone_Spawn(Vector3 center, float radius, float height, float duration)
@@ -278,16 +215,6 @@ void VFX_FireScorchFormation_Stop(int handle)
 
 static void VC_FireMartial_Update(float dt)
 {
-    for (int i = 0; i < VC_FIRE_KICK_MAX; i++) {
-        if (!s_fireKickArcs[i].active) continue;
-        s_fireKickArcs[i].elapsed += dt;
-        if (s_fireKickArcs[i].elapsed >= s_fireKickArcs[i].duration) s_fireKickArcs[i].active = false;
-    }
-    for (int i = 0; i < VC_FIRE_CRESCENT_MAX; i++) {
-        if (!s_fireCrescents[i].active) continue;
-        s_fireCrescents[i].elapsed += dt;
-        if (s_fireCrescents[i].elapsed >= s_fireCrescents[i].duration) s_fireCrescents[i].active = false;
-    }
     for (int i = 0; i < VC_FIRE_CYCLONE_MAX; i++) {
         if (!s_fireCyclones[i].active) continue;
         s_fireCyclones[i].elapsed += dt;
@@ -326,66 +253,6 @@ static void VC_FireMartial_Draw3D(Camera3D cam)
     static RibbonPoint corePts[24];
     const Color sootDark = { 195, 42, 10, 255 };
     const Color flameHot = { 255, 195, 78, 255 };
-
-    /* 1. Swept Fire Kick Arcs (clean translucent crimson-amber outer glow + hot core) */
-    for (int i = 0; i < VC_FIRE_KICK_MAX; i++) {
-        const VC_FireKickArcInst *inst = &s_fireKickArcs[i];
-        if (!inst->active) continue;
-        float t01 = Clamp(inst->elapsed / inst->duration, 0.0f, 1.0f);
-        float headU = 1.0f - powf(1.0f - Clamp(t01 / 0.42f, 0.0f, 1.0f), 2.0f);
-        float tailU = Clamp((t01 - 0.16f) / 0.84f, 0.0f, 1.0f);
-        if (headU - tailU <= 0.03f) continue;
-        float fade = powf(1.0f - t01, 0.65f);
-
-        Vector3 right = Vector3Normalize(Vector3CrossProduct(inst->planeNormal, inst->dir));
-        const int N = 20;
-        for (int k = 0; k < N; k++) {
-            float s = (float)k / (float)(N - 1);
-            float u = tailU + (headU - tailU) * s;
-            float ang = (u - 0.5f) * inst->arcRad;
-            Vector3 radial = Vector3Add(Vector3Scale(inst->dir, cosf(ang)), Vector3Scale(right, sinf(ang)));
-            Vector3 p = Vector3Add(inst->origin, Vector3Scale(radial, inst->radius * inst->scale));
-            float taper = powf(s, 0.55f) * sinf(s * PI);
-            bodyPts[k].position  = p;
-            bodyPts[k].halfWidth = 0.34f * inst->scale * taper;
-            bodyPts[k].tint      = ColorAlpha(sootDark, Clamp(0.48f * fade * s, 0.0f, 1.0f));
-            bodyPts[k].v         = s;
-            corePts[k].position  = Vector3Add(p, Vector3Scale(radial, 0.08f * inst->scale));
-            corePts[k].halfWidth = 0.16f * inst->scale * taper;
-            corePts[k].tint      = VC_Premultiply(flameHot, Clamp(0.96f * fade * s, 0.0f, 1.0f));
-            corePts[k].v         = s;
-        }
-        FireMartial_DrawDualRibbon(bodyPts, corePts, N, cam, RIBBON_FIXED_NORMAL, inst->planeNormal);
-    }
-
-    /* 2. Continuous 110-deg Advancing Fire Crescent Wave (Viêm Hồ Bán Nguyệt Cước) */
-    for (int i = 0; i < VC_FIRE_CRESCENT_MAX; i++) {
-        const VC_FireCrescentInst *inst = &s_fireCrescents[i];
-        if (!inst->active) continue;
-        float t01 = Clamp(inst->elapsed / inst->duration, 0.0f, 1.0f);
-        float ease = 1.0f - powf(1.0f - t01, 2.0f);
-        float dist = 0.75f + (inst->range - 0.75f) * ease;
-        float fade = (t01 < 0.72f) ? 1.0f : (1.0f - (t01 - 0.72f) / 0.28f);
-        Vector3 right = { -inst->dir.z, 0.0f, inst->dir.x };
-        const int N = 22;
-        for (int k = 0; k < N; k++) {
-            float s = (float)k / (float)(N - 1);
-            float ang = (s - 0.5f) * inst->coneRad;
-            Vector3 radial = Vector3Add(Vector3Scale(inst->dir, cosf(ang)), Vector3Scale(right, sinf(ang)));
-            Vector3 p = Vector3Add(inst->origin, Vector3Scale(radial, dist));
-            p.y = VFX_GroundHeightFromMap(p.x, p.z, NULL) + 0.78f;
-            float arch = sinf(s * PI);
-            bodyPts[k].position  = Vector3Subtract(p, Vector3Scale(radial, 0.18f));
-            bodyPts[k].halfWidth = 0.42f * inst->scale * arch;
-            bodyPts[k].tint      = ColorAlpha(sootDark, Clamp(0.50f * fade * arch, 0.0f, 1.0f));
-            bodyPts[k].v         = s;
-            corePts[k].position  = p;
-            corePts[k].halfWidth = 0.20f * inst->scale * arch;
-            corePts[k].tint      = VC_Premultiply(flameHot, Clamp(0.98f * fade * arch, 0.0f, 1.0f));
-            corePts[k].v         = s;
-        }
-        FireMartial_DrawDualRibbon(bodyPts, corePts, N, cam, RIBBON_FIXED_NORMAL, (Vector3){ 0.0f, 1.0f, 0.0f });
-    }
 
     /* 3. Hollow-Center 3D Helical Fire Cyclone (Phần Thiên Toàn Phong Cước) */
     for (int i = 0; i < VC_FIRE_CYCLONE_MAX; i++) {

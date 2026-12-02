@@ -348,4 +348,12 @@ bool SkillHelper_SampleBoneSwingPlane(const struct CharacterAnimState *anim,
                                       Vector3 localTipOffset, Vector3 *outPivot,
                                       Vector3 *outSlashDir, Vector3 *outPlaneNormal);
 
+// Weapon-linked Unified Slash helper: samples the character's right-hand weapon
+// hilt/tip (matching character/weapon_trail.c's 0.10m..0.85m blade span) and
+// spawns a VFX_Slash preset locked 1:1 to the blade's reach and swing plane.
+int  SkillHelper_SpawnWeaponSlash(const struct CharacterAnimState *anim,
+                                  Vector3 charPos, float yaw,
+                                  VFX_SlashPreset preset, float arcDeg,
+                                  float duration, float scale);
+
 #endif // SKILL_HELPER_H

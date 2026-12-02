@@ -148,6 +148,8 @@ float SkillManager_GetCooldownRemaining(int skillIndex, int agentId);
 // its mirrored mana was already debited by the host, so the real gate would
 // randomly reject the replay. Never leave this on outside that replay.
 void SkillManager_SetFreeCast(bool on);
+// Sample during Cast to keep a deferred instance visual-only when replayed by a client.
+bool SkillManager_IsFreeCast(void);
 void SkillManager_TriggerCooldown(int skillIndex, int agentId, float cooldownSeconds);
 // Clears every skill's cooldown for one agent id. Entity_SpawnAgent calls
 // this — agent pool slots are REUSED after death, and without the reset a

@@ -810,6 +810,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
         s_liveMotionRibbonConfig.preset = (int)s_motionRibbonFixturePreset;
         s_inspectorParamCount = VFX_MotionRibbon_GetParams(&s_liveMotionRibbonConfig, s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("SWEEP SLASH"))
+    {
+        s_inspectorParamCount = VFX_Slash_GetParams(VFX_Slash_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("GUIDED FIRE"))
     {
         s_inspectorParamCount = VFX_Fire_GetParams(VFX_Fire_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -1396,6 +1400,9 @@ static void VFXTest_StopFixtures(void)
 {
     VFXTest_ClearGuidedFrames();
     VFX_KillFire(0);
+    if (s_vfxFixtureHandle[28] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[28]);
+    s_vfxFixtureHandle[28] = -1;
+    s_vfxFixtureLastTime[28] = -1.0f;
     VFX_KillGasShockwave(s_gasShockwaveFixtureHandle);
     s_gasShockwaveFixtureHandle = 0;
     VFXTest_InitFixtures();
@@ -2065,6 +2072,11 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_EarthSpikeConfig *scfg = VFX_EarthSpike_GetLiveConfig();
             VFX_EarthSpike_ApplyPreset(scfg, scfg->preset);
             VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
+            VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+            VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
+            s_vfxFixtureHandle[28] = -1;
+            VFXTest_RefreshInspectorParams(true);
         } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
             VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
             VFX_EarthCrack_ApplyPreset(ccfg, ccfg->preset);
@@ -2202,6 +2214,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){3.5f, 0.0f, 1.5f});
                 target.y = MapManager_GetGroundHeightAt(target.x, target.z);
                 VFX_ComposeEarthSpikeEx(s_prefabStartPos, target, scfg);
+            } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
+                VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                if (strcmp(param->name, "Preset") == 0) {
+                    VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
+                }
+                s_vfxFixtureHandle[28] = -1;
             } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                 VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
@@ -2252,6 +2270,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){3.5f, 0.0f, 1.5f});
                         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
                         VFX_ComposeEarthSpikeEx(s_prefabStartPos, target, scfg);
+                    } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
+                        VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                        if (strcmp(param->name, "Preset") == 0) {
+                            VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
+                        }
+                        s_vfxFixtureHandle[28] = -1;
                     } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                         VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
@@ -2326,6 +2350,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);
     if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("SWEEP SLASH")) return VFX_SlashPreset_Name(VFX_Slash_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME")) return VFX_SmokeStyle_Name(s_smokeVolumeFixtureStyle);
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
     if (VFXTest_IsNewFxNamed("DECAL")) return VFX_DecalVariant_Name(s_decalFixtureVariant);
@@ -3418,6 +3443,21 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "RUNE CIRCLE variant: %s (>, next; <, previous)", VFX_RuneCircleVariant_Name(rc->variant));
             }
         }
+        else if (VFXTest_IsNewFxNamed("SWEEP SLASH"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                VFX_SlashPreset nextPreset = (VFX_SlashPreset)(((int)slcfg->preset + direction + VFX_SLASH_PRESET_COUNT) % VFX_SLASH_PRESET_COUNT);
+                VFX_Slash_ApplyPreset(slcfg, nextPreset);
+                s_vfxFixtureHandle[28] = -1;
+                s_vfxFixtureLastTime[28] = -1.0f;
+                s_meshTime = 0.0f;
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "SWEEP SLASH preset: %s (>, next; <, previous)", VFX_SlashPreset_Name(slcfg->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("GUIDED FIRE"))
         {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
@@ -3750,7 +3790,23 @@ void VFXTest_Draw3D(void)
                   break;
               }
               case 26: VFX_ComposeSmokeVolume(s_prefabStartPos, 1.5f, 1.0f, s_smokeVolumeFixtureStyle); break;
-              case 28: VFX_ComposeSweepSlash(s_prefabStartPos, (Vector3){1.0f, 0.0f, 0.0f}, VC_MAT_FIRE, 1.0f, 90.0f, progress); break;
+              case 28:
+              {
+                  VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                  float cycle = fmaxf(0.85f, slcfg->duration + 0.45f);
+                  if (s_vfxFixtureHandle[28] < 0 || s_vfxFixtureLastTime[28] < 0.0f ||
+                      s_meshTime < s_vfxFixtureLastTime[28] ||
+                      (s_meshTime - s_vfxFixtureLastTime[28]) >= cycle) {
+                      VFX_SlashConfig instCfg = *slcfg;
+                      instCfg.origin = Vector3Add(s_prefabStartPos, (Vector3){ 0.0f, 1.05f, 0.0f });
+                      instCfg.dir = (Vector3){ 1.0f, 0.0f, 0.0f };
+                      instCfg.planeNormal = (Vector3){ 0.0f, 0.0f, 0.0f }; // derive from preset tiltDeg
+                      instCfg.endPos = Vector3Add(instCfg.origin, (Vector3){ 4.5f, 0.15f, 0.0f });
+                      s_vfxFixtureHandle[28] = VFX_Slash_Spawn(&instCfg);
+                      s_vfxFixtureLastTime[28] = s_meshTime;
+                  }
+                  break;
+              }
               case 29:
               {
                   float a = s_meshTime * 1.35f;

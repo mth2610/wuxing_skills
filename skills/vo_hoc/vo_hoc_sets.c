@@ -3,6 +3,7 @@
 #include "skills/skill_manager.h"
 #include "core/composition/visual_composer.h"
 #include "raylib.h"
+#include <math.h>
 
 /* Per-agent ICD for Đại Thành Nộ Hải cooldown reset (10s) */
 static double s_noHaiResetLastTime[MAX_AGENTS];
@@ -226,20 +227,30 @@ bool VoHoc_OnNhatKiemConsume(int casterId, int targetId, int nhatKiemSkillIndex,
     return false;
 }
 
+/* A Fire hit can spend Wood sap on a stack, mana, or both, up to 10% of its V. */
+static int ConsumeWoodFeed(int casterId, int targetId)
+{
+    bool marked = Entity_GetMarkStacks(targetId, 1) > 0;
+    if (!marked && !Entity_HasStatus(targetId, STATUS_POISON)) return 0;
+    const Agent *caster = Entity_GetAgent(casterId);
+    const Agent *target = Entity_GetAgent(targetId);
+    if (!caster || !target || target->markImmune[2] > 0.0f) return 0;
+    const VoHocSkillDef *cast = VoHoc_FindByName(GetRegisteredSkillName(caster->lastCastSkillIndex));
+    if (!cast || cast->element != 2) return 0;
+
+    const float stackValue = 12.5f * 0.85f / 3.0f;
+    float budget = 0.10f * VoHoc_Evaluate(cast).value;
+    int bonus = budget >= stackValue ? 1 : 0;
+    if (marked) Entity_ConsumeMarks(targetId, 1);
+    Entity_RestoreMana(casterId, fminf(5.0f, (budget - (float)bonus * stackValue) / 0.50f));
+    return bonus;
+}
+
 bool VoHoc_ApplyFireMark(int casterId, int targetId, int stacks) {
     if (stacks <= 0) return false;
     int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_LIET_HOA_PHAN_THIEN_CUOC);
 
-    /* Tương Sinh: Mộc (1) -> Hỏa (2) (Mộc Sinh Hỏa): Wood mark or Poison -> +1 Hỏa Chước Ấn & +5 Mana */
-    int bonus = 0;
-    if (Entity_GetMarkStacks(targetId, 1) > 0) {
-        Entity_ConsumeMarks(targetId, 1);
-        Entity_RestoreMana(casterId, 5.0f);
-        bonus = 1;
-    } else if (Entity_HasStatus(targetId, STATUS_POISON)) {
-        Entity_RestoreMana(casterId, 5.0f);
-        bonus = 1;
-    }
+    int bonus = ConsumeWoodFeed(casterId, targetId);
 
     int total = Entity_AddMark(targetId, 2, stacks + bonus, 3, 4.5f);
     if (total >= 3) {
@@ -296,15 +307,7 @@ bool VoHoc_ApplyDragonMark(int casterId, int targetId, int stacks) {
     if (stacks <= 0) return false;
     int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_GIANG_LONG_THAP_BAT_CHUONG);
 
-    int bonus = 0;
-    if (Entity_GetMarkStacks(targetId, 1) > 0) {
-        Entity_ConsumeMarks(targetId, 1);
-        Entity_RestoreMana(casterId, 5.0f);
-        bonus = 1;
-    } else if (Entity_HasStatus(targetId, STATUS_POISON)) {
-        Entity_RestoreMana(casterId, 5.0f);
-        bonus = 1;
-    }
+    int bonus = ConsumeWoodFeed(casterId, targetId);
 
     int total = Entity_AddMark(targetId, 2, stacks + bonus, 3, 4.5f);
     if (total >= 3) {

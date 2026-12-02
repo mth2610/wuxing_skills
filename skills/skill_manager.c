@@ -672,6 +672,7 @@ void UnloadSkillManager(void)
 
 static bool s_freeCast = false; // net client VFX replay (see header)
 void SkillManager_SetFreeCast(bool on) { s_freeCast = on; }
+bool SkillManager_IsFreeCast(void) { return s_freeCast; }
 
 bool CastSkill(int skillIndex, int agentId, Vector3 startPos, Vector3 target,
                SkillParams params)
