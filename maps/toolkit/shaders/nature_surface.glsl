@@ -259,9 +259,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float lLenSq = dot(u_lightDir, u_lightDir);
     vec3 lightDir = (lLenSq > 1e-8) ? (u_lightDir * inversesqrt(lLenSq)) : vec3(0.0, 1.0, 0.0);
 
-    float unresolved = max(FastRamp(0.50, 1.65, fwU), FastRamp(0.14, 0.42, fwH));
-    float tipConvergence = FastRamp(0.70, 0.96, h);
-    float antiShimmer = max(max(unresolved, FastRamp(6.0, 18.0, distToCam)), tipConvergence * 0.90);
+    float unresolved = max(FastRamp(0.35, 1.15, fwU), FastRamp(0.12, 0.36, fwH));
+    float tipConvergence = FastRamp(0.68, 0.96, h);
+    float antiShimmer = max(max(unresolved, FastRamp(6.0, 18.0, distToCam)), tipConvergence * 0.92);
 
     vec3 rawFaceN = vec3(worldNormal.x * 0.72, max(abs(worldNormal.y), 0.48), worldNormal.z * 0.72);
     vec3 faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
@@ -450,9 +450,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 specHighlight = anisoSpec + vec3(waxySpec * 0.34) * baseColor;
             }
 
-            // Mie forward/backlit SSS (skipped on lower 14% root zone & fully scorched blades)
+            // Mie forward/backlit SSS (tapered on unresolved subpixel tips to prevent bright shimmer)
             vec3 jadeTrans = vec3(0.0);
-            float sssWindow = FastRamp(0.14, 0.52, h) * (1.0 - FastRamp(0.88, 1.0, h) * 0.20);
+            float sssWindow = FastRamp(0.14, 0.52, h) * (1.0 - FastRamp(0.80, 1.0, h) * 0.42) * mix(1.0, 0.65, unresolved);
             if (sssWindow > 0.001 && sssScale > 0.01) {
                 vec3 rawDistortedSun = lightDir + faceNormal * 0.32;
                 float forwardScatter = max(-dot(rawDistortedSun, viewDir) * inversesqrt(max(dot(rawDistortedSun, rawDistortedSun), 1e-8)), 0.0);

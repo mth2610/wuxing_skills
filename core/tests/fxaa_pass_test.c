@@ -89,15 +89,13 @@ int main(void)
     CHECK(!Has(fs, "0.2126"),
           "FXAA does not use linear-luminance weights");
 
-    /* The +-8 texel clamp is what keeps a one-pixel-wide bright feature — which is
-       exactly what a shell rim is — from having unrelated colour dragged into it. */
-    CHECK(Has(fs, "vec2(-8.0), vec2(8.0)"),
-          "the search direction is clamped, so thin bright features are not eaten");
+    /* True FXAA 3.11 Quality: 3x3 cardinal+diagonal neighborhood, bounded edge-endpoint
+       search along the edge normal, and subpixel aliasing offset (0.75) for thin tips/hems. */
+    CHECK(Has(fs, "edgeHorz") && Has(fs, "edgeVert") && Has(fs, "kSteps"),
+          "FXAA 3.11 Quality classifies edge orientation and searches bounded edge endpoints");
 
-    /* Overshoot guard: the wide four-tap average can leave the local luma range, which
-       shows as a fringe hugging the edge. */
-    CHECK(Has(fs, "(lB < lMin || lB > lMax) ? rgbA : rgbB"),
-          "the wide average falls back to the narrow one when it overshoots");
+    CHECK(Has(fs, "subpixOffset") && Has(fs, "max(pixelOffset, subpixOffset)"),
+          "FXAA 3.11 Quality applies perpendicular subpixel aliasing blending");
 
     /* Behavioural: the threshold must reject gentle gradients and near-black noise, and
        accept a real silhouette. The measured ShieldShell edge is 188 -> 252 of 255. */

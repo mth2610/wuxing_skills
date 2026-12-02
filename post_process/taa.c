@@ -319,7 +319,9 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     if (s_locPrevDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locPrevDepthTex, hasDepthPair ? prevDepth : currHdr);
     if (s_locDepthValid >= 0) SetShaderValue(s_taaShader, s_locDepthValid, &depthValid, SHADER_UNIFORM_FLOAT);
     if (s_locFastTaps >= 0) {
-        float fastTaps = (GfxQuality_Get() >= GFX_ULTRA) ? 0.0f : 1.0f;
+        /* Full 3x3 rounded neighborhood on HIGH/ULTRA preserves diagonal
+           clothing & foliage silhouettes without false subpixel clipping. */
+        float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
         SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
     }
     rlDisableColorBlend();

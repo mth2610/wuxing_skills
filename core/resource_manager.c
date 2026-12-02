@@ -449,6 +449,39 @@ Model ResourceManager_LoadModel(const char *filePath) {
 
   Model model = LoadModel(filePath);
 
+  // Generate mipmaps + trilinear/anisotropic filtering on embedded GLB/model textures
+  // (clothing brocade, hems, trims, normal maps) to prevent minification shimmer.
+  if (model.materialCount > 0 && model.materials != NULL) {
+    static const int kMapSlots[] = {
+        MATERIAL_MAP_ALBEDO, MATERIAL_MAP_METALNESS, MATERIAL_MAP_NORMAL,
+        MATERIAL_MAP_ROUGHNESS, MATERIAL_MAP_OCCLUSION, MATERIAL_MAP_EMISSION
+    };
+    unsigned int seenTexIds[64];
+    int seenCount = 0;
+    for (int m = 0; m < model.materialCount; m++) {
+      if (model.materials[m].maps == NULL) continue;
+      for (int s = 0; s < (int)(sizeof(kMapSlots) / sizeof(kMapSlots[0])); s++) {
+        Texture2D *tex = &model.materials[m].maps[kMapSlots[s]].texture;
+        if (tex->id <= 1 || tex->width < 4 || tex->height < 4) continue;
+        bool alreadySeen = false;
+        for (int k = 0; k < seenCount; k++) {
+          if (seenTexIds[k] == tex->id) { alreadySeen = true; break; }
+        }
+        if (alreadySeen) continue;
+        if (seenCount < 64) seenTexIds[seenCount++] = tex->id;
+        if (tex->mipmaps <= 1) {
+          GenTextureMipmaps(tex);
+        }
+        if (tex->mipmaps > 1) {
+          SetTextureFilter(*tex, TEXTURE_FILTER_TRILINEAR);
+          SetTextureFilter(*tex, TEXTURE_FILTER_ANISOTROPIC_4X);
+        } else {
+          SetTextureFilter(*tex, TEXTURE_FILTER_BILINEAR);
+        }
+      }
+    }
+  }
+
   for (int i = 0; i < MAX_CACHED_MODELS; i++) {
     if (!s_models[i].active) {
       s_models[i].model = model;

@@ -136,6 +136,20 @@ void main()
             vec3 bentSide = s_cachedSide - bentTangent * dot(s_cachedSide, bentTangent);
             float bsLenSq = dot(bentSide, bentSide);
             bentSide = (bsLenSq > 1e-5) ? (bentSide * inversesqrt(bsLenSq)) : s_cachedSide;
+            // Re-enforce view-facing assist after wind bending so swayed tips never turn edge-on.
+            vec3 toCamBend = (spineCenter + u_worldOffset) - u_viewPos;
+            vec3 viewSideBend = cross(bentTangent, toCamBend);
+            float vsbLenSq = dot(viewSideBend, viewSideBend);
+            if (vsbLenSq > 1e-5) {
+                viewSideBend *= inversesqrt(vsbLenSq);
+                if (dot(bentSide, viewSideBend) < 0.0) viewSideBend = -viewSideBend;
+                vec3 bentN = cross(bentSide, bentTangent);
+                vec3 vDir = toCamBend * inversesqrt(max(dot(toCamBend, toCamBend), 1e-6));
+                float edgeOnBend = 1.0 - abs(dot(bentN, vDir));
+                float bendAssist = edgeOnBend * edgeOnBend * mix(0.45, 0.85, smoothstep(0.35, 0.92, h));
+                vec3 adjSide = mix(bentSide, viewSideBend, bendAssist);
+                bentSide = adjSide * inversesqrt(max(dot(adjSide, adjSide), 1e-8));
+            }
             local = spineCenter + bentSide * (s_cachedHalfWidth * vertexPosition.x);
         } else {
             local = spineCenter + s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);

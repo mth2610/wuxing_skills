@@ -907,7 +907,10 @@ void PostFX_Draw(const PostFXConfig *config)
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
   // changes the active framebuffer and raylib's viewport/matrix state.
-  const bool wantFxaa = !taaSettled && s_fxaa > 0.5f && PostFX_ValidShader(fxaaShader);
+  // Keep FXAA 3.11 active even when stationary TAA is settled: static TAA-resolved
+  // areas early-exit FXAA's contrast check, while animated clothing silhouettes and
+  // swaying grass tips (which flush temporal history) still receive spatial AA.
+  const bool wantFxaa = s_fxaa > 0.5f && PostFX_ValidShader(fxaaShader);
   if (wantFxaa) PostFX_EnsureLdrTarget();
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?
@@ -1130,7 +1133,9 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
   }
   if (rcasSharpnessLoc >= 0) {
-    float rcas = taaSettled ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.25f, 0.0f, 1.0f) : 0.0f;
+    /* Only run composite RCAS when TAA is settled and FXAA is disabled; never
+       pre-sharpen reactive/un-antialiased edges ahead of FXAA. */
+    float rcas = (taaSettled && !useFxaa) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.12f, 0.0f, 1.0f) : 0.0f;
     PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
   }
   if (writeLumaAlphaLoc >= 0) {
@@ -1185,10 +1190,11 @@ void PostFX_Draw(const PostFXConfig *config)
       if (sharpen < 0.0f)
       {
         const float scale = RenderScale_GetScale();
-        // CAS sharpening: 0.04 micro-crispness at native 1.0, scaling up to ~0.21 at 0.78x
-        sharpen = (scale > 0.01f) ? (0.04f + 0.60f * (1.0f / scale - 1.0f)) : 0.04f;
-        if (sharpen > 0.24f)
-          sharpen = 0.24f;
+        // Zero sharpening at native 1.0 (avoid re-sharpening 1px grass tips / hems);
+        // gentle contrast recovery only when upscaling from sub-native render scale.
+        sharpen = (scale > 0.01f && scale < 0.999f) ? (0.35f * (1.0f / scale - 1.0f)) : 0.0f;
+        if (sharpen > 0.14f)
+          sharpen = 0.14f;
       }
       sharpen = PostFX_Clamp(sharpen, 0.0f, 1.0f);
       PostFX_SetUniform(fxaaShader, fxaaSharpenLoc, &sharpen, SHADER_UNIFORM_FLOAT);

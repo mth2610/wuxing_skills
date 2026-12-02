@@ -190,6 +190,12 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 - **Cause:** `taa.fs` had no motion vectors and only triggered `ldrReactive` via `abs(hist - mean) / sigma`. In high-contrast foliage `sigma` is wide, so moving blades stayed below the reactivity threshold and blended 89% stale history (`currentWeight = 0.11`) inside a wide 3×3 box.
 - **Rule:** In `taa.c` / `taa.fs`, bind the 2-slot linear depth ping-pong (`SceneTargets_GetCurrentDepthTexture` / `SceneTargets_GetPreviousDepthTexture`) for stationary-camera depth disocclusion rejection, use rounded cross+box neighborhood bounds, and drive reactivity from both history clip fraction (`clipFrac`) and high-variance temporal luma/chroma divergence.
 
+### Center-only TAA depth rejection + disabling FXAA causes 1px flicker on silhouettes and grass tips
+
+- **Symptom:** Grass tips and animated clothing silhouettes break into dotted lines and shimmer severely whenever the camera settles into TAA, and thin 1px edges still staircase during camera motion.
+- **Cause:** Three compounding defects: (1) `taa.fs` compared center-only `dCurr` vs `dPrev`, so ±0.5px Halton jitter across any silhouette edge false-triggered `depthReactive = 1.0` (`currentWeight = 0.90–0.98`) while `post_fx.c` turned FXAA off (`!taaSettled`) and ran composite RCAS (`0.25`) on the raw jittered edge; (2) `fxaa.fs` sampled only 4 diagonal corners with no edge-endpoint search or 3×3 subpixel AA; (3) edge-on/wind-bent grass tips dropped below diagonal 1× coverage (`< 1.5px`) and loaded GLB clothing textures had `mipmaps == 1`.
+- **Rule:** Compare `dPrev` against the 5-tap current depth interval `[dMin, dMax]` in `taa.fs`, keep full 3×3 rounded YCoCg bounds on `GFX_HIGH`/`ULTRA`, keep FXAA 3.11 Quality (3×3 neighborhood + bounded edge search + subpixel AA) active after TAA with zero native sharpening (and composite RCAS off when FXAA is active), maintain diagonal-safe view-assisted grass tip width in `nature_parametric.glsl`/`nature_lit_parametric.glsl`, and generate mipmaps + trilinear/4× anisotropic filtering in `ResourceManager_LoadModel`.
+
 ### Bloom extraction decoupled from auto-exposure & pure additive bloom on snow
 
 - **Symptom:** On bright snow maps (`mau_son`), diffuse snow self-blooms into a milky veil while colored VFX halos turn faint/white.
@@ -202,3 +208,4 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 |---|---|---|---|---|
 | 2026-11-26 | Codex | Temporal AA during camera movement | scene_targets.c, taa.c, shaders/taa.fs | Ground-truth |
 | 2026-12-01 | Antigravity | Stationary-camera TAA foliage ghosting | post_process/taa.c, post_process/shaders/taa.fs | Ground-truth |
+| 2026-12-02 | Gemini | TAA depth-interval rejection, FXAA 3.11 Quality & subpixel edge AA | post_process/post_fx.c, post_process/taa.c, post_process/shaders/taa.fs, post_process/shaders/fxaa.fs, core/resource_manager.c, core/shaders/surface_lit.fs, maps/toolkit/shaders/nature_parametric.glsl | Ground-truth |

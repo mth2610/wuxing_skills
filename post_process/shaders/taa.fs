@@ -109,16 +109,39 @@ void main()
 
     // Depth disocclusion at a stationary camera directly flags moving geometry
     // (swaying grass/plumes, animated characters, projectiles) without motion vectors.
+    // Compare previous depth against the current 5-tap depth interval [dMin, dMax] so
+    // +-0.5px Halton subpixel jitter across a static/thin silhouette edge (clothing hem,
+    // grass tip) matches its neighbor instead of false-triggering history rejection.
     float depthReactive = 0.0;
     if (u_depthValid > 0.5) {
         float dCurr = texture(u_currDepthTex, fragTexCoord).r;
         float dPrev = texture(u_prevDepthTex, fragTexCoord).r;
-        bool cValid = dCurr > 0.01 && dCurr < 220.0;
         bool pValid = dPrev > 0.01 && dPrev < 220.0;
-        if (cValid && pValid) {
-            float relDepth = abs(dCurr - dPrev) / max(min(dCurr, dPrev), 0.5);
-            depthReactive = smoothstep(0.008, 0.035, relDepth);
-        } else if (cValid != pValid) {
+        bool cValid = dCurr > 0.01 && dCurr < 220.0;
+        float dMin = cValid ? dCurr : 1e6;
+        float dMax = cValid ? dCurr : 0.0;
+        bool anyCurrValid = cValid;
+        bool anyCurrInvalid = !cValid;
+        vec2 dOff[4] = vec2[4](
+            vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
+        );
+        for (int k = 0; k < 4; ++k) {
+            float dn = texture(u_currDepthTex, fragTexCoord + dOff[k] * u_texelSize).r;
+            if (dn > 0.01 && dn < 220.0) {
+                dMin = min(dMin, dn);
+                dMax = max(dMax, dn);
+                anyCurrValid = true;
+            } else {
+                anyCurrInvalid = true;
+            }
+        }
+        if (pValid && anyCurrValid) {
+            float outside = max(0.0, max(dMin - dPrev, dPrev - dMax));
+            float relDepth = outside / max(min(dPrev, dMin), 0.5);
+            depthReactive = smoothstep(0.015, 0.055, relDepth);
+        } else if (pValid && !anyCurrValid) {
+            depthReactive = 1.0;
+        } else if (!pValid && !anyCurrInvalid) {
             depthReactive = 1.0;
         }
     }
@@ -126,37 +149,38 @@ void main()
     // React to both arrival AND departure of emissive color AND LDR/mid-range
     // moving objects/VFX/foliage (kiếm khí, trails, smoke, fire, actors, swaying grass).
     vec3 histYCoCg = RGBToYCoCg(Compress(hist));
-    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.015));
-    float ldrReactive = smoothstep(1.75, 3.75, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.018));
+    float ldrReactive = smoothstep(2.0, 4.0, max(normDelta.x, max(normDelta.y, normDelta.z)));
     float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
                         smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
-    // High-variance foliage guard: in dense meadows sigma is wide so normDelta
-    // stays small even when thin blades sway across pixels. Track direct
-    // luma/chroma temporal divergence so swaying blades flush stale history.
+    // High-variance foliage guard: track direct luma/chroma temporal divergence so
+    // swaying blades flush ghost trails without exposing raw +-0.5px Halton jitter.
     float lumaDiff = abs(center.x - histYCoCg.x) / max(max(center.x, histYCoCg.x), 0.06);
     float chromaDiff = length(center.yz - histYCoCg.yz) / max(max(center.x, histYCoCg.x), 0.08);
     float temporalDelta = max(lumaDiff, chromaDiff * 1.25);
-    float foliageReactive = smoothstep(0.18, 0.48, temporalDelta) *
-                            smoothstep(0.030, 0.095, sigma.x);
-    float reactive = max(max(hdrReactive, depthReactive), max(ldrReactive * 0.80, foliageReactive * 0.42));
-    float gamma=mix(1.10,0.75,reactive);
+    float foliageReactive = smoothstep(0.22, 0.55, temporalDelta) *
+                            smoothstep(0.035, 0.110, sigma.x);
+    float hardReactive = max(hdrReactive, depthReactive);
+    float softReactive = max(ldrReactive * 0.45, foliageReactive * 0.36);
+    float gamma = mix(1.25, 0.85, hardReactive);
     // Intersect variance box and rounded neighborhood bounds; always include
     // the current sample, so thin HDR features cannot be erased by clipping.
-    vec3 low=min(center,max(roundLo,mean-gamma*sigma));
-    vec3 high=max(center,min(roundHi,mean+gamma*sigma));
-    vec3 clipped=ClipHistory(center,histYCoCg,low,high);
-    // Clip-driven reactivity: cap at 0.42 so clipped foliage flushes ghost trails
-    // in ~4 frames without exposing raw +-0.5px Halton subpixel jitter.
+    vec3 low = min(center, max(roundLo, mean - gamma * sigma));
+    vec3 high = max(center, min(roundHi, mean + gamma * sigma));
+    vec3 clipped = ClipHistory(center, histYCoCg, low, high);
+    // Cap soft/clip reactivity so swaying foliage and breathing cloth flush ghosts
+    // in ~3-4 frames while preserving multi-frame subpixel anti-aliasing.
     float histDist = length(histYCoCg - center);
     float clipDist = length(histYCoCg - clipped);
     float clipFrac = (histDist > 1e-4) ? clamp(clipDist / histDist, 0.0, 1.0) : 0.0;
-    float reactiveFinal = max(reactive, smoothstep(0.15, 0.65, clipFrac) * 0.42);
-    float age=clamp(u_historySamples,1.0,8.0);
+    float softBlend = max(softReactive, smoothstep(0.20, 0.72, clipFrac) * 0.34);
+    float age = clamp(u_historySamples, 1.0, 8.0);
     // Arrival is weighted more strongly than departure: tone-space blending
     // otherwise attenuates a newly appearing very bright HDR pixel.
-    float arrival = smoothstep(0.10,0.65,(currPeak-histPeak)/max(0.25,currPeak));
-    float reactiveWeight = mix(0.90,0.98,arrival);
-    float currentWeight=max(1.0/(age+1.0),mix(0.11,reactiveWeight,reactiveFinal));
+    float arrival = smoothstep(0.10, 0.65, (currPeak - histPeak) / max(0.25, currPeak));
+    float hardWeight = mix(0.82, 0.96, arrival);
+    float targetWeight = max(mix(0.10, 0.36, softBlend), mix(0.10, hardWeight, hardReactive));
+    float currentWeight = max(1.0 / (age + 1.0), targetWeight);
     vec3 clippedRgb = max(YCoCgToRGB(clipped), vec3(0.0));
     vec3 resolved=Decompress(mix(clippedRgb,centerComp,currentWeight));
     // Numerical guard near the compression asymptote; no amplification beyond

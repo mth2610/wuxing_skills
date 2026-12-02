@@ -162,6 +162,11 @@ void main() {
         vec3 nTex = texture(normalMap, fragTexCoord).rgb * 2.0 - 1.0;
         N = normalize(fragTBN * nTex);
     }
+    // Geometric normal-derivative AA (Kaplanyan/Toksvig): attenuates 1px rim and
+    // specular sparkle on high-curvature clothing hems, sleeves, folds, and trims.
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float normalVar = clamp(max(dot(dNdx, dNdx), dot(dNdy, dNdy)), 0.0, 1.0);
     vec3 L = normalize(u_sunToLight);
     vec3 V = normalize(u_viewPos - fragWorldPos);
     vec3 H = normalize(L + V);
@@ -188,10 +193,11 @@ void main() {
 
     // Dual hero rim — omnipresent sky ambient edge keeps the silhouette readable against dark water/cliffs,
     // plus directional sun kicker that catches golden-hour backlight.
-    float fres = pow(1.0 - max(dot(N, V), 0.0), u_rimPower);
+    float rimEdgeAA = 1.0 - normalVar * 0.45;
+    float fres = pow(1.0 - max(dot(N, V), 0.0), max(u_rimPower * (1.0 - normalVar * 0.25), 1.0));
     float moonFacing = smoothstep(-0.2, 0.6, dot(N, -L));
-    vec3 skyRim = u_rimColor * (fres * u_rimStrength * 0.45);
-    vec3 sunRim = u_sunColor * (fres * u_rimStrength * 0.70 * moonFacing);
+    vec3 skyRim = u_rimColor * (fres * u_rimStrength * 0.45 * rimEdgeAA);
+    vec3 sunRim = u_sunColor * (fres * u_rimStrength * 0.70 * moonFacing * rimEdgeAA);
     vec3 rim = skyRim + sunRim;
 
     vec3 emissive = u_emissiveColor; // additive, BEFORE fog so bloom nurses it
@@ -202,8 +208,10 @@ void main() {
     vec3 color = ambient + diffuse + vfxLit + rim + emissive;
 
     // --- MED adds (tier >= 2): Blinn spec sheen + matcap ---
+    float specAA = 1.0 / (1.0 + normalVar * 2.5);
     if (u_qualityTier >= 2) {
-        float spec = pow(max(dot(N, H), 0.0), u_shininess) * u_specStrength;
+        float effShininess = u_shininess / (1.0 + u_shininess * normalVar * 0.55);
+        float spec = pow(max(dot(N, H), 0.0), effShininess) * u_specStrength * specAA;
         spec *= smoothstep(0.0, 0.15, ndl);
         color += u_sunColor * spec * shadow;
 
@@ -226,7 +234,8 @@ void main() {
             vec3  T = normalize(fragTBN[0]);
             float ToH = dot(T, H);
             float aniso = sqrt(max(0.0, 1.0 - ToH * ToH));
-            color += u_sunColor * pow(aniso, u_anisoShininess) * u_specStrength * shadow;
+            float effAnisoShininess = u_anisoShininess / (1.0 + u_anisoShininess * normalVar * 0.55);
+            color += u_sunColor * pow(aniso, effAnisoShininess) * u_specStrength * specAA * shadow;
         }
     }
 

@@ -264,12 +264,14 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
             vec3 viewDir = toCamVec * inversesqrt(max(dot(toCamVec, toCamVec), 1e-6));
             float edgeOn = 1.0 - abs(dot(naturalNormal, viewDir));
             float distScale = clamp((distToCam - 4.0) * 0.05, 0.0, 1.0);
-            float viewAssist = mix(0.12, 0.55, distScale);
-            viewAssist = mix(viewAssist, mix(0.32, 0.82, distScale), edgeOn * edgeOn);
+            float tipAssist = smoothstep(0.35, 0.92, t);
+            float viewAssist = mix(0.16, 0.58, distScale);
+            float edgeAssist = mix(mix(0.52, 0.86, distScale), 0.90, tipAssist);
+            viewAssist = mix(viewAssist, edgeAssist, edgeOn * edgeOn);
             vec3 mixedSide = mix(side, viewSide3D, viewAssist);
             side = mixedSide * inversesqrt(max(dot(mixedSide, mixedSide), 1e-8));
         } else {
-            vec3 mixedSide = mix(side, viewSide3D, 0.58);
+            vec3 mixedSide = mix(side, viewSide3D, 0.64);
             side = mixedSide * inversesqrt(max(dot(mixedSide, mixedSide), 1e-8));
         }
     }
@@ -285,26 +287,26 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float sinPiT = 4.0 * ut;
     float profile;
     if (isReed) {
-        profile = (0.82 + 0.36 * sinPiT) * (1.0 - t2 * (0.68 + 0.24 * t));
+        profile = (0.82 + 0.36 * sinPiT) * max(0.18, 1.0 - t2 * (0.64 + 0.20 * t));
     } else if (isSeedhead) {
         float stalk = min(1.0, 0.54 + 1.35 * t);
-        float tasselTaper = (t > 0.75) ? max(0.22, 1.0 - (t - 0.75) * 3.1) : 1.0;
+        float tasselTaper = (t > 0.75) ? max(0.24, 1.0 - (t - 0.75) * 3.0) : 1.0;
         profile = stalk * tasselTaper;
     } else if (biomeForm == 1) {
         float sheath = 0.86 + 0.16 * (1.0 - smoothstep(0.0, 0.22, t));
-        float taper = max(0.08, 1.0 - 0.68 * t - 0.24 * t2);
+        float taper = max(0.18, 1.0 - 0.60 * t - 0.22 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 2) {
         float sheath = 1.08 + 0.14 * (1.0 - smoothstep(0.0, 0.20, t));
-        float taper = max(0.14, 1.0 - 0.50 * t - 0.36 * t2);
+        float taper = max(0.20, 1.0 - 0.48 * t - 0.32 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 3) {
         float lancet = 0.94 + 0.24 * sinPiT;
-        float taper = max(0.09, 1.0 - 0.58 * t - 0.33 * t2);
+        float taper = max(0.18, 1.0 - 0.54 * t - 0.28 * t2);
         profile = lancet * taper;
     } else {
         float sheath = 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.18, t));
-        float taper = max(0.22, 1.0 - 0.50 * t - 0.28 * t2);
+        float taper = max(0.26, 1.0 - 0.48 * t - 0.26 * t2);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.54 * profile;
@@ -312,7 +314,10 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    halfWidth = max(halfWidth, distToCam * 0.00078);
+    // Diagonal-safe >= ~1.6px screen-space width floor prevents 1x rasterization
+    // from dropping pixels along slender grass tips into broken dotted lines.
+    float minHalfWidth = distToCam * 0.00095;
+    halfWidth = max(halfWidth, minHalfWidth);
 
     // Apply perimeter fade consistently to spine and halfWidth BEFORE assembling position
     // so s_cachedHalfWidth matches position exactly (eliminates wind-reconstructed spine shear).
@@ -323,7 +328,8 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float widthBoost = mix(1.20, 1.0, perimeterFade);
         center = p0.xyz + (center - p0.xyz) * scaleFade;
         spineArch *= scaleFade;
-        halfWidth *= scaleFade * widthBoost;
+        halfWidth = max(halfWidth * scaleFade * widthBoost,
+                        minHalfWidth * smoothstep(0.0, 0.20, perimeterFade));
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
