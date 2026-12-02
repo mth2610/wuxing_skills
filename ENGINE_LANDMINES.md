@@ -1980,10 +1980,17 @@ and index binding 1; compute rebinds its own field buffer at binding 1.
   4.3-6.5 ms/draw across runs minutes apart on this machine). Sources: `maps/docs/LANDMINES.md`
   ("Deleting the whole ground draw..." and "Ground shader is texture-sample bound").
 
+## Reusing Vulkan indirect buffers across frames
+
+- **Symptom.** Synchronization validation reports a write-after-read when an upload resets an indirect command buffer.
+- **Cause.** The earlier compute-to-draw dependency covers the reader. Another frame can still be consuming the buffer when the next frame prepares to overwrite it.
+- **Rule.** Prepare the named indirect and visible-ID buffers with `rlvkShaderBuffersPrepareWrite` before the next reset and dispatch. See `third_party/vulkan/docs/HANDOFF.md` §7.37.
+
 ## Patch Log
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-02 | Codex | Reusing Vulkan indirect buffers across frames | `third_party/vulkan/rlvk/rlvk_compute.inl`, two-submit synchronization validation | Ground-truth |
 | 2026-10-23 | DeepSeek | Fill-bound frame: pixel count is the lever | `post_process/render_scale.*` + scene/post resize + 7 size-coupling fixes; paired song_quao runs (1.00 vs 0.85) | Ground-truth |
 | 2026-10-22 | DeepSeek | A resolution A/B prices a clear plus its fill | `environment/env_shadow.c` shadow-capture A/B (`WUXING_SHADOW_RES`, depth-attachment removal, `SKIP=shadowcasters`); `environment/docs/LANDMINES.md` | Ground-truth |
 | 2026-10-22 | DeepSeek | Isolated subsystem cost vs frame marginal | `maps/docs/LANDMINES.md` ground entries; song_quao paired full-frame runs (ground skipped vs full) | Ground-truth |

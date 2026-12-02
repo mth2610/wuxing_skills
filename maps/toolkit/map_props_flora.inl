@@ -1091,6 +1091,9 @@ MapFloraSystem MapProp_CreateFloraSystem(
                     fld.farReady = true;
                     fld.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
                     fld.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
+                    if (!Nature_UseLegacyCasterPath())
+                        fld.shadowBoundsReady = FlowerParametric_BuildCasterBounds(
+                            &flowerPlacements[placementOffset], count, &fld.shadowBounds);
                     fld.ready = true;
                     flora.flowerFields[i] = fld;
                 }

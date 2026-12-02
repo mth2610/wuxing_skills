@@ -324,6 +324,10 @@ RLVKAPI bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
 // Issue an indexed indirect draw from a device-local SSBO (VkDrawIndexedIndirectCommand at
 // offsetBytes) using the currently bound VAO, shader, and descriptors.
 RLVKAPI void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes);
+// Order reuse of up to eight shader buffers after earlier indirect, shader or
+// transfer accesses on the graphics queue. Call before the first copy or compute
+// write to these buffers. For frame work, call before opening the render pass.
+RLVKAPI void rlvkShaderBuffersPrepareWrite(const unsigned int *ids, unsigned int count);
 // Materialize the latest closed framebuffer depth for later raw-depth consumers. Copies only
 // when its twin is dirty/uninitialized; native sampled depth is unchanged. Explicit request,
 // so callers should invoke this only when a consumer needs depth. Returns false for an invalid

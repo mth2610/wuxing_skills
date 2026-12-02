@@ -555,7 +555,6 @@ void InitMauSonMap(void)
     s_prevAtmoMode = Atmosphere_GetMode();
     Atmosphere_SetMode(ATMO_MODE_ALPINE_SPINDRIFT);
     Atmosphere_Configure(s_floraWindowCenter, (Vector3){32.0f, 4.5f, 32.0f}, 340, (Color){224, 238, 255, 255});
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
 
     EnvCloudShadowConfig cloudConfig = {
         .enabled = true,

@@ -429,10 +429,11 @@
 
 ### Camera visibility drops or duplicates vegetation shadow casters
 
-- **Symptom:** A tree or shrub can stop casting onto visible ground as the camera turns, and tree cross-fades can draw overlapping shadow LODs.
-- **Cause:** The tree camera lists intentionally repeat a source tree across a LOD boundary. The shrub camera list contains only view-visible roots for its near mesh. Both are designed for lit submission.
-- **Rule:** Select dynamic tree and shrub casters from immutable records using the uploaded light VP and deformed mesh bounds. Keep one caster LOD per tree. See `map_props_trees.inl` and `map_props_shrubs.inl`.
+- **Symptom:** A vegetation caster can drop its shadow on visible ground as the camera turns, and tree cross-fades can draw overlapping shadow LODs.
+- **Cause:** The lit tree and shrub lists use camera visibility and tree lists repeat trees across LOD boundaries. A sun-offset sphere tested against the camera also misses field casters whose actual light projection enters view.
+- **Rule:** Test vegetation against the uploaded light VP with bounds covering the caster mesh, decoded blade geometry and deformation. Keep one caster LOD per tree. See `map_props_trees.inl` and `map_props_meadow.inl`.
 
 ## Patch Log
 
 - 02/12/2026: Documented camera-list hazards in vegetation depth passes. Ground-truth from `map_props_trees.inl` and `map_props_shrubs.inl`.
+- 02/12/2026: Extended camera-visibility lesson to batched field casters. Ground-truth from `map_props_meadow.inl` and `map_props_flowers.inl`.

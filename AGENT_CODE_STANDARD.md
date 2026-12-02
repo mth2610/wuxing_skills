@@ -100,6 +100,7 @@
 - DEM terrain and water must share grid diagonals and quantized heights; preserve projected metre units, NoData and provenance. Label geology/ecology proxies and reconstructed bathymetry as inferred.
 - Meadow habitat and canopy colors must agree between the CPU blade bake, ecology texture and distant ground. Keep `meadow_palette.h` and its GLSL counterpart synchronized; contour mist thresholds must remain below interior relief. Canonical GPU LOD reconstruction must retain the CPU authoring tip floor, bend and droop; compare all visible and shadow descriptors.
 - A compressed vegetation atlas keeps integer color and metadata exact and bounds control-point error in metres. Verify the actual active layout in the renderer log before comparing captures or timings.
+- Reused Vulkan indirect and visible-ID buffers need a dependency before the next reset or compute write. Prepare those buffers from the update path using `rlvkShaderBuffersPrepareWrite`.
 - Typed fields keep Newton force, acceleration and medium velocity separate. Direct Motion receivers sample ordinary Wind excluding Motion publication; authored drag/buoyancy replace automatic material approximations. Legacy packed force IDs and units never change.
 - Rooted objects consume Motion Newton forces through their own mass/spring/damping; stateless queries must not capture free-particle lanes or fire arrival callbacks.
 - Anchored vegetation samples airflow near terrain/canopy height, not at the airborne source height; a horizontal-axis swirl has different bending directions at those heights.
@@ -120,6 +121,7 @@
 - Large-map directional shadows keep static casters in a world-fixed cached layer and dynamic casters in the camera-following layer; bind both samplers explicitly, and invalidate/rebuild the static cache when the sun direction changes.
 - Before adding foliage shadow casters, check receiver filter width and ambient fill: a valid shadow can disappear under nearly unattenuated sky lighting.
 - Distant volumetric fog starts beyond the camera focus across zoom levels, fades in spatially, and scales beam haze with god-ray intensity; a fixed near-plane cutoff can wash out the player.
+- Never apply full-screen or map-wide heat-wave / heat-haze distortion (`PostFX_SetHeatHaze` / `u_heatHazeParams` removed); screen-space distortion is restricted to localized VFX/skills (`ScreenDistort_AddSource` / mesh refraction) only when explicitly permitted.
 - Before changing a public function's behavior: `grep -r` across `skills/` for callers. Breaking changes must be documented (`core/docs/API.md` etc.) BEFORE landing, per `CLAUDE.md` cross-module rule.
 - No dynamic allocation in core runtime paths — static pools matching existing patterns (`MAX_DECALS`, `MAX_VFX_LIGHTS`, `MAX_DISTORTION_SOURCES`).
 - Place fixed-rate gas fronts at their scheduled event times so catch-up rings keep distinct positions.
@@ -189,6 +191,8 @@
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-02 | Codex | §10.1 Vegetation atlas precision and indirect output reuse | `maps/toolkit/map_props_meadow_atlas.inl`, `third_party/vulkan/rlvk/rlvk_compute.inl`, matched runtime checks | Ground-truth |
+| 2026-12-02 | Gemini | §10.1 Map-wide heat-wave ban | post_process/post_fx.c, post_process/shaders/post_process.fs, maps/worlds/*, open_world/ow_weather.c | Ground-truth |
 | 2026-11-26 | Codex | §7 Temporal AA and regional depth | post_process/taa.c, post_process/scene_targets.c | Ground-truth |
 | 2026-10-12 | Codex | §10.1 DEM units and terrain/water correspondence | maps/pipeline/dem_pipeline.py; maps/toolkit/map_props_heightfield.inl; focused numerical tests | Ground-truth |
 | 2026-10-09 | Codex | §10.1 Adaptive quality and lit Low fallback | core/gfx_quality.h; core/volumetric/volumetric_fog_quality.h; core/shaders/surface_lit.fs | Ground-truth |

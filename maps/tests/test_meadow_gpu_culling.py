@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Compare the production flat and hierarchical meadow paths on Vulkan."""
+
+import argparse
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SHADER = ROOT / "maps/toolkit/shaders/meadow_cull.comp"
+SOURCE = ROOT / "maps/toolkit/map_props_meadow_parametric.inl"
+
+PREAMBLE = r'''
+#include <assert.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "maps/toolkit/map_props.h"
+
+void TraceLog(int level, const char *format, ...)
+{
+    if (level < LOG_WARNING) return;
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputc('\n', stderr);
+}
+
+#define TRACELOG(level, ...) TraceLog(level, __VA_ARGS__)
+#define RLVK_IMPLEMENTATION
+#include "rlvk.h"
+
+static Vector3 Vector3Min(Vector3 a, Vector3 b)
+{
+    return (Vector3){fminf(a.x, b.x), fminf(a.y, b.y), fminf(a.z, b.z)};
+}
+
+static Vector3 Vector3Max(Vector3 a, Vector3 b)
+{
+    return (Vector3){fmaxf(a.x, b.x), fmaxf(a.y, b.y), fmaxf(a.z, b.z)};
+}
+'''
+
+TEST = r'''
+enum { GROUP = NATURE_GPU_CULL_GROUP_SIZE, GROUPS = 96, MAX_TUFTS = GROUP * GROUPS };
+
+typedef struct
+{
+    unsigned int program, bounds, ids, commands;
+} Culling;
+
+static void SetUniform(Culling cull, const char *name, const void *values, int type, int count)
+{
+    const int location = rlGetLocationUniform(cull.program, name);
+    assert(location >= 0);
+    rlSetUniform(location, values, type, count);
+}
+
+static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vector3 offset,
+                     Vector4 bands, float drawDistance, float margin, float yaw,
+                     unsigned char *result)
+{
+    const unsigned int stride = MAX_TUFTS;
+    const float drawSq = drawDistance * drawDistance;
+    const float fadeSq = drawSq * 0.4624f;
+    const float cs = cosf(yaw);
+    const float sn = sinf(yaw);
+    const float shiftX = cs * camera.x + sn * camera.z;
+    const float shiftZ = cs * camera.z - sn * camera.x;
+    const Vector4 planes[6] = {
+        {cs, 0.0f, sn, margin - shiftX}, {-cs, 0.0f, -sn, margin + shiftX},
+        {-sn, 0.0f, cs, margin - shiftZ}, {sn, 0.0f, -cs, margin + shiftZ},
+        {0.0f, 1.0f, 0.0f, margin - camera.y}, {0.0f, -1.0f, 0.0f, margin + camera.y},
+    };
+    const unsigned int initial[15] = {42, 0, 0, 0, 0, 24, 0, 0, 0, 0, 9, 0, 0, 0, 0};
+    unsigned int commands[15];
+    static unsigned int ids[MAX_TUFTS * 3 + 1];
+    memset(ids, 0xff, sizeof(ids));
+    rlUpdateShaderBuffer(cull.ids, ids, sizeof(ids), 0);
+    rlUpdateShaderBuffer(cull.commands, initial, sizeof(initial), 0);
+    rlEnableShader(cull.program);
+    SetUniform(cull, "u_tuftCount", &count, RL_SHADER_UNIFORM_INT, 1);
+    SetUniform(cull, "u_useBlockCulling", &useBlocks, RL_SHADER_UNIFORM_INT, 1);
+    SetUniform(cull, "u_bandStride", &stride, RL_SHADER_UNIFORM_UINT, 1);
+    SetUniform(cull, "u_lodCam", &camera, RL_SHADER_UNIFORM_VEC3, 1);
+    SetUniform(cull, "u_worldOffset", &offset, RL_SHADER_UNIFORM_VEC3, 1);
+    SetUniform(cull, "u_lodBands", &bands, RL_SHADER_UNIFORM_VEC4, 1);
+    SetUniform(cull, "u_drawDistSq", &drawSq, RL_SHADER_UNIFORM_FLOAT, 1);
+    SetUniform(cull, "u_fadeStartSq", &fadeSq, RL_SHADER_UNIFORM_FLOAT, 1);
+    SetUniform(cull, "u_frustumPlanes", planes, RL_SHADER_UNIFORM_VEC4, 6);
+    rlBindShaderBuffer(cull.bounds, 0);
+    rlBindShaderBuffer(cull.ids, 1);
+    rlBindShaderBuffer(cull.commands, 2);
+    const unsigned int groups = count > 0 ? (unsigned int)((count + GROUP - 1) / GROUP) : 1;
+    rlComputeShaderDispatch(groups, 1, 1);
+    rlDisableShader();
+    rlReadShaderBuffer(cull.commands, commands, sizeof(commands), 0);
+    rlReadShaderBuffer(cull.ids, ids, sizeof(ids), 0);
+
+    memset(result, 0xff, MAX_TUFTS);
+    for (int lod = 0; lod < 3; lod++)
+    {
+        const unsigned int bandCount = commands[lod * 5 + 1];
+        assert(bandCount <= (unsigned int)count);
+        commands[lod * 5 + 1] = 0;
+        const unsigned int *band = ids + lod * stride;
+        for (unsigned int i = 0; i < bandCount; i++)
+        {
+            assert(band[i] < (unsigned int)count);
+            assert(result[band[i]] == 255);
+            result[band[i]] = (unsigned char)lod;
+        }
+        for (unsigned int i = bandCount; i < stride; i++)
+            assert(band[i] == UINT32_MAX);
+    }
+    assert(ids[MAX_TUFTS * 3] == UINT32_MAX);
+    assert(memcmp(commands, initial, sizeof(initial)) == 0);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    FILE *file = fopen(argv[1], "rb");
+    assert(file && fseek(file, 0, SEEK_END) == 0);
+    const long length = ftell(file);
+    assert(length > 0 && fseek(file, 0, SEEK_SET) == 0);
+    char *shaderSource = calloc((size_t)length + 1, 1);
+    assert(shaderSource && fread(shaderSource, 1, (size_t)length, file) == (size_t)length);
+    fclose(file);
+
+    rlglInit(64, 64);
+    Culling cull = {0};
+    const unsigned int stage = rlLoadShader(shaderSource, RL_COMPUTE_SHADER);
+    assert(stage && stage != UINT32_MAX);
+    cull.program = rlLoadShaderProgramCompute(stage);
+    assert(cull.program && cull.program != UINT32_MAX);
+    free(shaderSource);
+
+    static Vector4 bounds[MAX_TUFTS + 2 * GROUPS];
+    static MapMeadowPlacement placements[MAX_TUFTS];
+    static int order[MAX_TUFTS];
+    static unsigned char flat[MAX_TUFTS], hierarchical[MAX_TUFTS];
+    cull.bounds = rlLoadShaderBuffer(sizeof(bounds), NULL, RL_DYNAMIC_COPY);
+    cull.ids = rlLoadShaderBuffer((MAX_TUFTS * 3 + 1) * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+    cull.commands = rlLoadShaderBuffer(15 * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+    assert(cull.bounds && cull.ids && cull.commands);
+
+    const int counts[] = {0, 1, GROUP - 1, GROUP, GROUP + 1, MAX_TUFTS - 17, MAX_TUFTS};
+    unsigned int classifications[4] = {0};
+    int cases = 0;
+    for (unsigned int dataset = 0; dataset < sizeof(counts) / sizeof(*counts); dataset++)
+    {
+        const int count = counts[dataset];
+        const float translation = dataset == 5 ? 250000.0f : 0.0f;
+        for (int i = 0; i < count; i++)
+        {
+            const int group = i / GROUP;
+            const int lane = i % GROUP;
+            const int src = count - 1 - i;
+            order[i] = src;
+            placements[src] = (MapMeadowPlacement){
+                .position = {translation + (float)(group % 12 - 6) * 12.0f + (float)(lane % 8) * 0.17f,
+                             7.0f + (float)(group % 11 - 5) * 3.0f + (float)(lane % 5) * 0.2f,
+                             -translation + (float)(group / 12 - 4) * 9.0f + (float)(lane / 8) * 0.23f},
+                .height = 0.4f + (float)(lane % 12) * 0.18f,
+                .radius = 0.1f + (float)(lane % 9) * 0.08f,
+            };
+        }
+        NatureParametric_BuildGpuBounds(bounds, placements, order, count);
+        if (count > GROUP) bounds[count + 2].w = -1.0f;
+        rlUpdateShaderBuffer(cull.bounds, bounds, sizeof(bounds), 0);
+        for (int fixture = 0; fixture < 9; fixture++)
+        {
+            const Vector3 eye = {translation + (float)(fixture - 4) * 6.2f,
+                                 8.0f + (float)fixture * 3.7f,
+                                 -translation + (float)(fixture % 3 - 1) * 11.0f};
+            const Vector3 offset = {-translation + 90.0f, -9.0f, translation - 126.0f};
+            const Vector4 bands = {fixture % 4 ? 19.0f : 0.0f, fixture == 8 ? 0.0f : 43.0f,
+                                   fixture % 3 ? 4.0f : 0.0f, fixture == 5 ? 9.0f : 5.0f};
+            const float range = fixture % 3 ? 52.0f : 0.0f;
+            const float margin = 22.0f + (float)(fixture % 3) * 15.0f;
+            const float yaw = (float)fixture * 0.31f;
+            Dispatch(cull, count, 0, eye, offset, bands, range, margin, yaw, flat);
+            Dispatch(cull, count, 1, eye, offset, bands, range, margin, yaw, hierarchical);
+            for (int i = 0; i < count; i++)
+            {
+                if (flat[i] != hierarchical[i])
+                {
+                    fprintf(stderr, "count=%d fixture=%d tuft=%d flat=%u block=%u\n",
+                            count, fixture, i, (unsigned int)flat[i], (unsigned int)hierarchical[i]);
+                    return 1;
+                }
+                classifications[flat[i] == 255 ? 3 : flat[i]]++;
+            }
+            cases++;
+        }
+    }
+    for (int item = 0; item < 4; item++) assert(classifications[item] > 0);
+
+    // A diagnostic invalidates the first block deliberately. The flat mode
+    // must ignore its metadata, proving the differential exercised both modes.
+    bounds[MAX_TUFTS] = (Vector4){10000, 0, 0, 1};
+    bounds[MAX_TUFTS + 1] = (Vector4){10001, 1, 1, 0};
+    rlUpdateShaderBuffer(cull.bounds, bounds, sizeof(bounds), 0);
+    const Vector3 origin = {0};
+    const Vector4 noLod = {0};
+    Dispatch(cull, MAX_TUFTS, 0, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, flat);
+    Dispatch(cull, MAX_TUFTS, 1, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, hierarchical);
+    for (int i = 0; i < MAX_TUFTS; i++)
+    {
+        assert(flat[i] == 0);
+        assert(hierarchical[i] == (i < GROUP ? 255 : 0));
+    }
+    printf("PASS: %d Vulkan flat/block pairs, selector verified, exact tuft sets [LOD0=%u LOD1=%u LOD2=%u culled=%u]\n",
+           cases, classifications[0], classifications[1], classifications[2], classifications[3]);
+    rlUnloadShaderBuffer(cull.bounds);
+    rlUnloadShaderBuffer(cull.ids);
+    rlUnloadShaderBuffer(cull.commands);
+    rlglClose();
+    return 0;
+}
+'''
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raylib-include", type=pathlib.Path, required=True)
+    parser.add_argument("--vulkan-sdk", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    sdk = args.vulkan_sdk.resolve()
+    source = SOURCE.read_text()
+    group_size = re.search(r"^#define NATURE_GPU_CULL_GROUP_SIZE (\d+)$", source, re.M)
+    block = re.search(r"^static void NatureParametric_BuildGpuBounds\(.*?^}", source, re.M | re.S)
+    assert group_size and block
+    assert re.search(r"local_size_x\s*=\s*" + group_size[1] + r"\b", SHADER.read_text())
+    backend = ROOT / "third_party/vulkan"
+    env = dict(os.environ, VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation")
+    moltenvk = sdk / "share/vulkan/icd.d/MoltenVK_icd.json"
+    if moltenvk.exists():
+        env["VK_ICD_FILENAMES"] = str(moltenvk)
+    layers = sdk / "share/vulkan/explicit_layer.d"
+    if layers.exists():
+        env["VK_LAYER_PATH"] = str(layers)
+
+    with tempfile.TemporaryDirectory(prefix="meadow-gpu-cull-") as directory:
+        work = pathlib.Path(directory)
+        test_src = work / "test.c"
+        test_src.write_text(PREAMBLE + "\n" + group_size[0] + "\n" + block[0] + TEST)
+        test = work / "test"
+        subprocess.run([
+            "cc", "-std=c11", "-I" + str(ROOT), "-I" + str(args.raylib_include),
+            "-I" + str(backend), "-I" + str(backend / "include"),
+            "-I" + str(sdk / "include"), "-L" + str(sdk / "lib"), "-lvulkan",
+            "-Wl,-rpath," + str(sdk / "lib"), "-lm", str(test_src), "-o", str(test),
+        ], check=True)
+        subprocess.run([str(test), str(SHADER)], env=env, cwd=work, check=True)
+
+
+if __name__ == "__main__":
+    main()

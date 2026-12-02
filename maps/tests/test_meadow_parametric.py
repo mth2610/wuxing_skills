@@ -474,15 +474,18 @@ def validate_shaders():
         for version in ("330", "300 es"):
             for name, stage in (("nature_lit_parametric_gl.vs", "vert"),
                                 ("nature_shadow_parametric.vs", "vert"),
+                                ("nature_shadow.vs", "vert"),
                                 ("nature_opaque.fs", "frag"), ("nature_shadow.fs", "frag")):
                 text = expand(ROOT / "maps/toolkit/shaders" / name)
                 text = re.sub(r'^#version[^\n]+', '#version '+version, text, count=1)
                 if version.endswith("es"):
                     text = text.replace("#version 300 es", "#version 300 es\nprecision highp float;\nprecision highp int;", 1)
-                shader = work / name
+                shader = work / f"{name}.{stage}"
                 shader.write_text(text)
                 subprocess.run([validator, "-S", stage, str(shader)], check=True)
-    print("PASS: production visible/shadow vertex/fragment shaders compile GLSL330 and GLES300")
+            subprocess.run([validator, "-l", str(work / "nature_shadow.vs.vert"),
+                            str(work / "nature_shadow.fs.frag")], check=True)
+    print("PASS: production meadow shaders compile GLSL330 and GLES300, and expanded shadow shaders link")
 
 
 if __name__ == "__main__":

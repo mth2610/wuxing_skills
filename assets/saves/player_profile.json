@@ -1,18 +1,18 @@
 {
-  "gold": 397295,
-  "daTauPoints": 53885,
+  "gold": 399365,
+  "daTauPoints": 54119,
   "daTauTokens": 198,
-  "herbs": 379,
-  "daTauStreak": 188,
-  "daTauTotalCompleted": 188,
+  "herbs": 381,
+  "daTauStreak": 189,
+  "daTauTotalCompleted": 189,
   "potion_0": 1,
   "potion_1": 0,
   "potion_2": 2,
   "potion_3": 71,
-  "stone_0": 245,
+  "stone_0": 246,
   "stone_1": 36,
   "stone_2": 115,
-  "stone_3": 1846,
+  "stone_3": 1847,
   "stone_4": 12,
   "pvpMatchesToday": 13,
   "pvpDayStamp": 0,
@@ -155,5 +155,5 @@
   "sk_unl_BTBC_BAN_THACH_KIM_CANG_GIAP": 1,
   "sk_lvl_BTBC_BAN_THACH_KIM_CANG_GIAP": 1,
   "sk_xp_BTBC_BAN_THACH_KIM_CANG_GIAP": 0,
-  "integrityHash": 1431572326
+  "integrityHash": 1526190688
 }

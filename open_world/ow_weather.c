@@ -68,27 +68,22 @@ static void ApplyWeatherEnvironment(const OWWeatherProfileDef *p) {
 
     EnvFogConfig fog = s_baseFog;
     if (p->type == OW_WEATHER_STORM) {
-        // Sandstorm / element storm: dense golden-ochre dust veil + strong heat shimmer
+        // Sandstorm / element storm: dense golden-ochre dust veil
         fog.enabled = true;
         fog.color = (Color){ 216, 162, 102, 255 };
         fog.start = fminf(s_baseFog.start, 24.0f);
         fog.end   = fminf(s_baseFog.end,   145.0f);
         fog.density = fmaxf(s_baseFog.density, 0.011f);
-        PostFX_SetHeatHaze(0.0010f, 0.50f, 0.92f);
     } else if (p->type == OW_WEATHER_SPIRIT_PHENOM) {
-        // Mirage / Spirit tide: shimmering horizon haze + warm amber lift
+        // Mirage / Spirit tide: horizon haze + warm amber lift
         fog.color = (Color){ 238, 198, 148, 255 };
         fog.start = fminf(s_baseFog.start, 40.0f);
         fog.end   = fminf(s_baseFog.end,   195.0f);
-        PostFX_SetHeatHaze(0.0016f, 0.48f, 0.92f);
     } else if (p->type == OW_WEATHER_CATACLYSM) {
-        // Meteor / solar cataclysm: fiery horizon tint + mid shimmer
+        // Meteor / solar cataclysm: fiery horizon tint
         fog.color = (Color){ 228, 138, 92, 255 };
         fog.start = fminf(s_baseFog.start, 35.0f);
         fog.end   = fminf(s_baseFog.end,   180.0f);
-        PostFX_SetHeatHaze(0.0012f, 0.50f, 0.92f);
-    } else {
-        PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     }
     Environment_SetFogConfig(fog);
 
@@ -183,7 +178,6 @@ void OWWeather_Clear(void) {
         Environment_SetFogConfig(s_baseFog);
         s_hasBaseFog = false;
     }
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     memset(s_profiles, 0, sizeof(s_profiles));
     s_profileCount   = 0;
     s_currentIdx     = 0;

@@ -704,9 +704,13 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
     if (shd.id == 0 || shd.id == rlGetShaderIdDefault() || !shd.locs)
         return;
 
-    Nature_RefreshFrustumCache();
-
-    bool filterActive = Nature_ShadowCasterFilterActive();
+    const bool legacy = Nature_UseLegacyCasterPath();
+    const bool filterActive = Nature_ShadowCasterFilterActive();
+    if (legacy && !filterActive)
+        Nature_RefreshFrustumCache();
+    const Matrix lightVP = EnvShadow_GetLightVP();
+    const MapPropViewFrustum lightFrustum = (legacy || filterActive) ? (MapPropViewFrustum){0}
+        : Nature_CasterFrustum(lightVP);
     Vector3 shadowFocus = EnvShadow_GetFocus();
     float halfExtent = EnvShadow_GetHalfExtent();
     float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
@@ -738,8 +742,15 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
             if (distSq > covLimit * covLimit)
                 continue;
-            Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
-            if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+            if (legacy)
+            {
+                const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+                if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+                    continue;
+            }
+            // The creation bounds already cover the light-facing strand
+            // expansion and the full fixed wind envelope.
+            else if (MapProp_FrustumCullsSphere(&lightFrustum, center, field->boundsRadius))
                 continue;
         }
 
@@ -755,7 +766,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             }
 
             Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
-            Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
+            Matrix mvp = MatrixMultiply(model, lightVP);
             SetShaderValueMatrix(shd, shd.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
             if (s_coLauWorldOffsetLoc[1] >= 0)

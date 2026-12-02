@@ -854,6 +854,29 @@ static Texture2D FlowerParametric_CreateSharedAtlas(const MapFlowerPlacement *pl
     return tex;
 }
 
+static bool FlowerParametric_BuildCasterBounds(const MapFlowerPlacement *placements, int count, BoundingBox *out)
+{
+    if (!placements || count <= 0)
+        return false;
+    BoundingBox bounds = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+    for (int i = 0; i < count; i++)
+    {
+        const MapFlowerPlacement *flower = &placements[i];
+        const Vector3 root = flower->position;
+        if (!isfinite(root.x) || !isfinite(root.y) || !isfinite(root.z))
+            return false;
+        const float stem = fmaxf(isfinite(flower->height) ? flower->height : 0.35f, 0.16f);
+        // flower_parametric_shadow.vs: stem arch peaks at .34h and the
+        // rotated head offsets fit in .20h. Leaf reach is at most .461h
+        // plus width, which is bounded by .036h + .016m.
+        const float reach = 0.54f * stem + 0.016f;
+        bounds.min = Vector3Min(bounds.min, (Vector3){root.x - reach, root.y, root.z - reach});
+        bounds.max = Vector3Max(bounds.max, (Vector3){root.x + reach, root.y + 1.20f * stem, root.z + reach});
+    }
+    *out = bounds;
+    return true;
+}
+
 MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, int count,
                                          Color stemColor, Color centerColor,
                                          const char *petalTexturePath, float alphaCutoff,
@@ -916,6 +939,8 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
             field.alphaCutoff = 0.0f;
             field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
             field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
+            if (!Nature_UseLegacyCasterPath())
+                field.shadowBoundsReady = FlowerParametric_BuildCasterBounds(placements, count, &field.shadowBounds);
             field.drawDistance = 125.0f;
             field.lodDistance = 28.0f;
             field.shadowDistance = 20.0f;
@@ -935,6 +960,8 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
         field.alphaCutoff = 0.35f;
         field.boundsCenter = Vector3Scale(Vector3Add(boundsMin, boundsMax), 0.5f);
         field.boundsRadius = Vector3Distance(boundsMin, boundsMax) * 0.5f;
+        if (!Nature_UseLegacyCasterPath())
+            field.shadowBoundsReady = Nature_BuildCasterMeshBounds(&field.model, &field.shadowBounds);
         field.drawDistance = 56.0f;
         field.lodDistance = 18.0f;
         field.shadowDistance = 0.0f;
@@ -1332,6 +1359,11 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     field.farModel = Nature_BuildFlowerFarModel(placements, count, stemColor, field.textured,
                                                 atlasColumns, atlasRows);
     field.farReady = (field.farModel.meshCount > 0);
+    if (!Nature_UseLegacyCasterPath())
+    {
+        const Model *caster = (field.farReady && !field.textured) ? &field.farModel : &field.model;
+        field.shadowBoundsReady = Nature_BuildCasterMeshBounds(caster, &field.shadowBounds);
+    }
     if (quality >= GFX_MED)
         field.shadowModel = Nature_BuildFlowerShadowModel(placements, count);
     field.shadowReady = (field.shadowModel.meshCount > 0);
@@ -1834,9 +1866,17 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
     if (fabsf(sunDir.y) > 0.98f)
         return;
 
-    Nature_RefreshFrustumCache();
-
+    const bool legacy = Nature_UseLegacyCasterPath();
     const bool filterActive = Nature_ShadowCasterFilterActive();
+    if (legacy && !filterActive)
+        Nature_RefreshFrustumCache();
+    const Matrix lightVP = EnvShadow_GetLightVP();
+    const MapPropViewFrustum lightFrustum = (legacy || filterActive) ? (MapPropViewFrustum){0}
+        : Nature_CasterFrustum(lightVP);
+    const float parametricBend = kNatureInteractionMaxBend * 0.85f;
+    const float expandedBend = kNatureInteractionMaxBend * Nature_GetWindResponse(NATURE_WIND_RESPONSE_FLOWER).w;
+    const float expandedDrop = expandedBend * expandedBend / (0.15f * 3.6f);
+    const float expandedSeismic = (legacy || filterActive) ? 0.0f : Nature_CasterSeismicAmplitude();
     const Vector3 shadowFocus = EnvShadow_GetFocus();
     const float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
     const float groundRadius = extent / fmaxf(fabsf(sunDir.y), 0.32f);
@@ -1871,8 +1911,14 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
                 const float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
                 if (distSq > covLimit * covLimit)
                     continue;
-                const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
-                if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+                if (legacy)
+                {
+                    const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+                    if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+                        continue;
+                }
+                else if (field->shadowBoundsReady && Nature_CasterCullsBox(&lightFrustum, field->shadowBounds,
+                                                                           worldOffset, parametricBend, 0.0f, 0.0f))
                     continue;
             }
 
@@ -1885,7 +1931,7 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
                 Nature_UpdateShadowShader(paramShd, time, windDirection, windStrength,
                                           false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
                 const Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
-                const Matrix mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
+                const Matrix mvp = MatrixMultiply(model, lightVP);
                 SetShaderValueMatrix(paramShd, paramShd.locs[SHADER_LOC_MATRIX_MVP], mvp);
                 if (s_flowerWorldOffsetLoc[1] >= 0)
                     SetShaderValue(paramShd, s_flowerWorldOffsetLoc[1], &worldOffset, SHADER_UNIFORM_VEC3);
@@ -1958,8 +2004,16 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
             const float covLimit = groundRadius + field->boundsRadius * 1.12f + 2.0f;
             if (distSq > covLimit * covLimit)
                 continue;
-            const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
-            if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+            if (legacy)
+            {
+                const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+                if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
+                    continue;
+            }
+            else if (field->shadowBoundsReady && Nature_CasterCullsBox(&lightFrustum, field->shadowBounds,
+                                                                       worldOffset, expandedBend,
+                                                                       expandedDrop + 0.12f * expandedSeismic,
+                                                                       1.92f * expandedSeismic))
                 continue;
         }
 

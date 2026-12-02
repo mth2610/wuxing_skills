@@ -73,10 +73,12 @@ typedef struct
     unsigned int tuftBoundsSsbo;
     unsigned int visibleIdsSsbo;
     unsigned int indirectSsbo;
+    int gpuBlockCulling;
     bool gpuCullReady;
 } NatureParametricMeadow;
 
 extern void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes) __attribute__((weak));
+extern void rlvkShaderBuffersPrepareWrite(const unsigned int *ids, unsigned int count) __attribute__((weak));
 
 typedef struct
 {
@@ -218,6 +220,7 @@ static int s_cullLodBandsLoc = -1;
 static int s_cullDrawDistSqLoc = -1;
 static int s_cullFadeStartSqLoc = -1;
 static int s_cullFrustumLoc = -1;
+static int s_cullBlockCullingLoc = -1;
 static bool s_meadowCullTried = false;
 static int s_natureWorldOffsetLoc[2] = {-1, -1};
 static int s_natureWindFieldDetailLoc[2] = {-1, -1};
@@ -549,6 +552,19 @@ static void NatureParametric_BuildGpuBounds(Vector4 *bounds, const MapMeadowPlac
     }
 }
 
+static float NatureParametric_GrowBladeCasterBounds(BoundingBox *bounds, const NatureBladeDescriptor *d,
+                                                    float shadowWidthScale, float quantum)
+{
+    // Bézier positions lie inside their control hull. The shadow shader's
+    // widest shape profile is the alpine sheath (1.22), plus the spine arch.
+    const Vector3 minimum = Vector3Min(Vector3Min(d->p0, d->p1), Vector3Min(d->p2, d->p3));
+    const Vector3 maximum = Vector3Max(Vector3Max(d->p0, d->p1), Vector3Max(d->p2, d->p3));
+    bounds->min = Vector3Min(bounds->min, minimum);
+    bounds->max = Vector3Max(bounds->max, maximum);
+    const float width = fabsf(d->width) * shadowWidthScale;
+    return fmaxf(width * (0.54f * 1.22f * 1.40f), 0.020f) + width * 0.145f + 0.5f * quantum;
+}
+
 static Texture2D NatureParametric_CreateAtlas(
     NatureParametricMeadow *data, const MapMeadowSurface *meadow,
     const MapMeadowPlacement *placements, const int *sortedIndices,
@@ -570,6 +586,9 @@ static Texture2D NatureParametric_CreateAtlas(
     const float biomeMetaBase = (float)(biomeForm * 16384);
     const float kTwoPi = 6.2831853f;
     const float kInvTwoPi = 1.0f / 6.2831853f;
+    const bool legacyCasters = Nature_UseLegacyCasterPath();
+    const float shadowWidthScale = data->canonical
+        ? powf((float)blades[0] / (float)blades[3], 0.35f) * 1.06f : 1.0f;
 
     int cursor = 0;
     for (int lod = 0; lod < atlasLods; lod++)
@@ -577,6 +596,11 @@ static Texture2D NatureParametric_CreateAtlas(
         for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
         {
             data->ranges[chunk].offset[lod] = cursor;
+            MapMeadowChunk *drawChunk = &meadow->chunks[chunk];
+            const bool buildCasterBounds = !legacyCasters && drawChunk->realShadowReady &&
+                                           (data->canonical || lod == 3);
+            BoundingBox casterBounds = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+            float casterPad = 0.0f;
             const int start = data->ranges[chunk].tuftOffset;
             const int end = start + data->ranges[chunk].count;
             for (int t = start; t < end; t++)
@@ -616,7 +640,20 @@ static Texture2D NatureParametric_CreateAtlas(
                         }
                     }
                     else memcpy(v, values, sizeof(values));
+                    if (buildCasterBounds)
+                    {
+                        const float quantum = (columns == NATURE_PACKED_PARAMETER_COLUMNS) ? v[2].z : 0.0f;
+                        casterPad = fmaxf(casterPad, NatureParametric_GrowBladeCasterBounds(
+                            &casterBounds, &d, shadowWidthScale, quantum));
+                    }
                 }
+            }
+            if (buildCasterBounds && end > start)
+            {
+                const Vector3 pad = {casterPad, casterPad, casterPad};
+                drawChunk->shadowBounds = (BoundingBox){Vector3Subtract(casterBounds.min, pad),
+                                                       Vector3Add(casterBounds.max, pad)};
+                drawChunk->shadowBoundsReady = true;
             }
         }
     }
@@ -905,11 +942,13 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
             goto failed;
 
     if (data->canonical && data->compact && s_natureGpuIndirectLoc >= 0 &&
-        rlvkDrawVertexArrayElementsIndirect != NULL)
+        rlvkDrawVertexArrayElementsIndirect != NULL && rlvkShaderBuffersPrepareWrite != NULL)
     {
         const char *gpuCullEnv = getenv("WUXING_MEADOW_GPU_CULL");
         if (!gpuCullEnv || strcmp(gpuCullEnv, "0") != 0)
         {
+            const char *useBlocks = getenv("WUXING_MEADOW_GPU_BLOCKS");
+            data->gpuBlockCulling = (!useBlocks || strcmp(useBlocks, "0") != 0) ? 1 : 0;
             if (!s_meadowCullTried)
             {
                 s_meadowCullTried = true;
@@ -930,12 +969,13 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                         s_cullDrawDistSqLoc = rlGetLocationUniform(s_meadowCullProg, "u_drawDistSq");
                         s_cullFadeStartSqLoc = rlGetLocationUniform(s_meadowCullProg, "u_fadeStartSq");
                         s_cullFrustumLoc = rlGetLocationUniform(s_meadowCullProg, "u_frustumPlanes");
+                        s_cullBlockCullingLoc = rlGetLocationUniform(s_meadowCullProg, "u_useBlockCulling");
                     }
                 }
             }
             if (s_meadowCullProg > 0 && s_cullTuftCountLoc >= 0 && s_cullBandStrideLoc >= 0 &&
                 s_cullLodCamLoc >= 0 && s_cullWorldOffsetLoc >= 0 && s_cullLodBandsLoc >= 0 && s_cullDrawDistSqLoc >= 0 &&
-                s_cullFadeStartSqLoc >= 0 && s_cullFrustumLoc >= 0)
+                s_cullFadeStartSqLoc >= 0 && s_cullFrustumLoc >= 0 && s_cullBlockCullingLoc >= 0)
             {
                 const int groupCount = (count + NATURE_GPU_CULL_GROUP_SIZE - 1) / NATURE_GPU_CULL_GROUP_SIZE;
                 const unsigned int boundsBytes = (unsigned int)((size_t)(count + 2 * groupCount) * sizeof(Vector4));
@@ -1018,8 +1058,10 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     meadow->shadowDistance = style.shadowDistance;
     meadow->alphaCutoff = style.alphaCutoff;
     meadow->ready = true;
-    TraceLog(LOG_INFO, "MEADOW_PARAMETRIC: chunks=%d tufts=%d parameter_bytes=%lld atlas_columns=%d shared_atlas=1 canonical=%d compact=%d gpu_cull=%d immutable_templates=%d",
-             meadow->chunkCount, count, parameterBytes, data->parameterColumns, data->canonical ? 1 : 0, data->compact ? 1 : 0, data->gpuCullReady ? 1 : 0, geometryLods);
+    TraceLog(LOG_INFO, "MEADOW_PARAMETRIC: chunks=%d tufts=%d parameter_bytes=%lld atlas_columns=%d shared_atlas=1 canonical=%d compact=%d gpu_cull=%d gpu_blocks=%d immutable_templates=%d",
+             meadow->chunkCount, count, parameterBytes, data->parameterColumns,
+             data->canonical ? 1 : 0, data->compact ? 1 : 0, data->gpuCullReady ? 1 : 0,
+             data->gpuCullReady ? data->gpuBlockCulling : 0, geometryLods);
     return true;
 
 failed:
@@ -1233,6 +1275,8 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             0u,
             0u,
         };
+        const unsigned int outputs[] = {data->indirectSsbo, data->visibleIdsSsbo};
+        rlvkShaderBuffersPrepareWrite(outputs, sizeof(outputs) / sizeof(outputs[0]));
         rlUpdateShaderBuffer(data->indirectSsbo, initCmds, sizeof(initCmds), 0);
 
         const float aspect = (GetScreenHeight() > 0) ? ((float)GetScreenWidth() / (float)GetScreenHeight()) : 1.0f;
@@ -1297,6 +1341,7 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             rlSetUniform(s_cullFadeStartSqLoc, &fadeStartSq, RL_SHADER_UNIFORM_FLOAT, 1);
         if (s_cullFrustumLoc >= 0)
             rlSetUniform(s_cullFrustumLoc, planes, RL_SHADER_UNIFORM_VEC4, 6);
+        rlSetUniform(s_cullBlockCullingLoc, &data->gpuBlockCulling, RL_SHADER_UNIFORM_INT, 1);
         rlBindShaderBuffer(data->tuftBoundsSsbo, 0);
         rlBindShaderBuffer(data->visibleIdsSsbo, 1);
         rlBindShaderBuffer(data->indirectSsbo, 2);

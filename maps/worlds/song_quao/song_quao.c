@@ -195,8 +195,8 @@ static float SongQuaoCanopyShrubDensity(float x, float z, void *ctx)
     float cover, edge;
     MapFlora_EvaluateTreeUnderstorey(x, z, s_scaledTrees, SONG_QUAO_TREE_COUNT,
                                     &cover, NULL, &edge);
-    // Emphasize the drip line and keep the densest root collar clear.
-    return cover * edge;
+    // This pass supplements the authored shrubs at canopy edges.
+    return cover * (edge - 1.0f);
 }
 
 static float SongQuaoUnderstoreyHeight(float x, float z, void *ctx)
@@ -631,23 +631,49 @@ static float SongQuaoShrubWaterClearance(float x, float z, void *ctx)
 
 static void BuildShrubPlacements(void)
 {
-    s_songQuaoShrubCount = MapFlora_GenerateShrubPlacements(
-        s_songQuaoShrubs, &s_ground, kMapCenter,
-        (MapShrubDistributionConfig){
-            .minBounds = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ},
-            .maxBounds = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ},
-            .maxCount = (s_scaleXZ > 1.5f) ? SONG_QUAO_MAX_SHRUBS : 180,
-            .minSpacing = 2.60f,
-            .seed = 0x5A8811u,
-            .rocks = s_scaledRocks,
-            .rockCount = SONG_QUAO_ROCK_ITEM_COUNT,
-            .sampleWaterClearance = SongQuaoShrubWaterClearance,
-            .customDensityFn = s_layeredEcology ? SongQuaoCanopyShrubDensity : NULL,
-            .useStratifiedGrid = (s_scaleXZ > 1.5f),
-            .focalPoints = {{94.15f * s_scaleXZ, 150.0f * s_scaleXZ}, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}},
-            .focalCount = 2,
-            .focalCoreRadius = (s_scaleXZ > 1.5f) ? 68.0f : 32.0f,
-        });
+    MapShrubDistributionConfig distribution = {
+        .minBounds = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ},
+        .maxBounds = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ},
+        .maxCount = (s_scaleXZ > 1.5f) ? SONG_QUAO_MAX_SHRUBS : 180,
+        .minSpacing = 2.60f,
+        .seed = 0x5A8811u,
+        .rocks = s_scaledRocks,
+        .rockCount = SONG_QUAO_ROCK_ITEM_COUNT,
+        .sampleWaterClearance = SongQuaoShrubWaterClearance,
+        .useStratifiedGrid = (s_scaleXZ > 1.5f),
+        .focalPoints = {{94.15f * s_scaleXZ, 150.0f * s_scaleXZ}, {SONG_QUAO_LAKE_CENTER_X * s_scaleXZ, SONG_QUAO_LAKE_CENTER_Z * s_scaleXZ}},
+        .focalCount = 2,
+        .focalCoreRadius = (s_scaleXZ > 1.5f) ? 68.0f : 32.0f,
+    };
+    s_songQuaoShrubCount = MapFlora_GenerateShrubPlacements(s_songQuaoShrubs, &s_ground,
+                                                           kMapCenter, distribution);
+    const int available = distribution.maxCount - s_songQuaoShrubCount;
+    if (!s_layeredEcology || available <= 0) return;
+
+    MapShrubPlacement canopyShrubs[2 * SONG_QUAO_TREE_COUNT];
+    const int canopyCapacity = (int)(sizeof(canopyShrubs) / sizeof(canopyShrubs[0]));
+    distribution.maxCount = available < canopyCapacity ? available : canopyCapacity;
+    distribution.seed = 0xa8c477u;
+    distribution.customDensityFn = SongQuaoCanopyShrubDensity;
+    const int count = MapFlora_GenerateShrubPlacements(canopyShrubs, &s_ground,
+                                                      kMapCenter, distribution);
+    const float spacingSq = distribution.minSpacing * distribution.minSpacing;
+    for (int i = 0; i < count; ++i)
+    {
+        const Vector3 p = canopyShrubs[i].position;
+        bool separated = true;
+        for (int j = 0; j < s_songQuaoShrubCount; ++j)
+        {
+            const float dx = p.x - s_songQuaoShrubs[j].position.x;
+            const float dz = p.z - s_songQuaoShrubs[j].position.z;
+            if (dx * dx + dz * dz < spacingSq)
+            {
+                separated = false;
+                break;
+            }
+        }
+        if (separated) s_songQuaoShrubs[s_songQuaoShrubCount++] = canopyShrubs[i];
+    }
 }
 
 static void BuildRocks(void)
@@ -779,7 +805,7 @@ static void SpawnSongQuaoMistVolumes(void)
 static void DrawSongQuaoShadowCasters(Shader depthShader, void *userData)
 {
     (void)userData;
-    if (!(s_skipMask & MAP_SKIP_SHADOWCASTERS) && !(s_skipMask & MAP_SKIP_FLORA))
+    if (!(s_skipMask & (MAP_SKIP_SHADOWCASTERS | MAP_SKIP_FLORA | MAP_SKIP_VEGETATION_DEPTH)))
     {
         MapProp_DrawFloraShadowCasters(&s_flora);
         if (s_trees.ready && !(s_skipMask & MAP_SKIP_TREES))
@@ -900,7 +926,6 @@ void InitSongQuaoMap(void)
         PostFX_ClearMapProfile();
     else
         PostFX_SetMapProfile(postProfile);
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
 
     AtmosphereProfile atmos = {
         .color = {236, 228, 218, 255},
@@ -1233,6 +1258,8 @@ void UpdateSongQuaoMap(float dt)
     if (!s_ready || !isfinite(dt) || dt < 0.0f)
         return;
 
+    MapProp_ResetNatureRenderStats();
+
     // Direct player grass parting: forward player position into the 64x64 nature interaction field
     MapProp_BeginNatureInteraction(camera.target, dt);
     MapProp_AddNatureWindVorticles(s_flora.time);
@@ -1273,7 +1300,6 @@ void DrawSongQuaoMap(void)
 {
     if (!s_ready)
         return;
-    MapProp_ResetNatureRenderStats();
 
     // Thứ tự chuẩn Early-Z / TBDR HSR:
     // Vẽ Đá & Địa hình mặt đất trước để Depth Buffer cắt bỏ toàn bộ cỏ/hoa bị khuất sau đồi.
@@ -1312,7 +1338,6 @@ void UnloadSongQuaoMap(void)
     Wind_SetMacro(&s_prevWindMacro);
     ColorGradeLut_UseNeutral();
     PostFX_ClearMapProfile();
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     Environment_SetSunIntensity(1.0f);
     if (!s_ready)
         return;

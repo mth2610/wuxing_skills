@@ -1,6 +1,7 @@
 #version 330
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
+#include "maps/toolkit/shaders/seismic_displacement.glsl"
 
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -60,6 +61,14 @@ void main()
         float effHeight = max(abs(local.y), 0.15);
         local.xz += windBend * rootMask;
         local.y  -= dispSq / (effHeight * 3.6 + dispSq * (0.28 / effHeight));
+    }
+
+    if (u_seismicProfile.w > 0.5) {
+        // Sample the same post-wind world point as the visible shader.
+        // Roots receive ground translation even though they skip wind.
+        vec3 shaderPosition = vec3(matModel * vec4(local, 1.0));
+        vec3 world = vec3(u_worldFromShaderSpace * vec4(shaderPosition, 1.0));
+        local.y += EvaluateSeismicHeight(world.xz);
     }
 
     fragTexCoord = vertexTexCoord2;

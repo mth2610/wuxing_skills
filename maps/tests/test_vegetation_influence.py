@@ -24,6 +24,7 @@ STUB = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct {float x, y;} Vector2;
 typedef struct {float x, y, z;} Vector3;
@@ -32,6 +33,7 @@ typedef struct {Vector3 center; Vector2 radius;} MapFloraFlowerCluster;
 typedef struct {Vector3 position; float radiusScale;} MapRockItem;
 typedef struct {Vector3 position; float scaleXZ, dryness;} MapTreePlacement;
 typedef struct {Vector3 position; float scaleXZ;} MapShrubPlacement;
+typedef struct {Vector3 position; float height, radius, rotationDeg, phase;} MapMeadowPlacement;
 static int failAllocation;
 static void *testCalloc(size_t n, size_t bytes) {
     return failAllocation == 1 ? NULL : calloc(n, bytes);
@@ -47,6 +49,14 @@ static float MapMath_SmoothStep01(float lo, float hi, float x) {
     float t = fminf(1, fmaxf(0, (x - lo) / (hi - lo)));
     return t * t * (3 - 2 * t);
 }
+
+#define SONG_QUAO_TREE_COUNT 1
+static MapTreePlacement s_scaledTrees[SONG_QUAO_TREE_COUNT] = {{{0,0,0},1,0}};
+static MapMeadowPlacement canopyTestPlacements[200];
+static MapMeadowPlacement *s_grassPlacements = canopyTestPlacements;
+static unsigned int *s_grassPlacementSeeds;
+static int s_grassCount;
+#define MemAlloc testMalloc
 """
 
 MAIN = r"""
@@ -67,6 +77,38 @@ static void Sample(int i, float out[7]) {
     out[6] = MapFlora_EvaluateShrubUnderstorey(x, z, shrubs, PLACEMENTS);
 }
 
+static void CheckCanopyThinning(void) {
+    const int count = sizeof canopyTestPlacements / sizeof canopyTestPlacements[0];
+    MapMeadowPlacement authored[200];
+    for (int i = 0; i < count; ++i) {
+        const float x = (i - 100) * 0.10f;
+        authored[i] = (MapMeadowPlacement){{x,0,0}, 0.45f, 0.25f, 0.0f, i * 0.01f};
+    }
+    s_grassCount = count;
+    memcpy(s_grassPlacements, authored, sizeof authored);
+    failAllocation = 2;
+    SongQuaoApplyCanopyDensity();
+    assert(!s_grassPlacementSeeds && s_grassCount == count);
+    assert(memcmp(s_grassPlacements, authored, sizeof authored) == 0);
+
+    failAllocation = 0;
+    SongQuaoApplyCanopyDensity();
+    assert(s_grassPlacementSeeds && s_grassCount > 150 && s_grassCount < count);
+    bool retained[200] = {0};
+    for (int i = 0; i < s_grassCount; ++i) {
+        unsigned int seed = s_grassPlacementSeeds[i];
+        assert(seed < (unsigned int)count && !retained[seed]);
+        assert(memcmp(&s_grassPlacements[i], &authored[seed], sizeof authored[0]) == 0);
+        retained[seed] = true;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (fabsf(authored[i].position.x) > 4.75f) assert(retained[i]);
+        if (fabsf(authored[i].position.x) < 0.30f) assert(!retained[i]);
+    }
+    free(s_grassPlacementSeeds);
+    s_grassPlacementSeeds = NULL;
+}
+
 int main(void) {
     for (int i = 0; i < PLACEMENTS; ++i) {
         const float x = (i * 29 % 169) - 83.25f;
@@ -82,7 +124,9 @@ int main(void) {
     assert(!MapFlora_BeginFlowerInfluenceIndex(flowers, PLACEMENTS, domain));
     assert(!MapFlora_BeginTreeInfluenceIndex(trees, PLACEMENTS));
     assert(!MapFlora_BeginShrubInfluenceIndex(shrubs, PLACEMENTS));
+    clock_t start = clock();
     for (int i = 0; i < QUERIES; ++i) Sample(i, expected[i]);
+    const clock_t linear = clock() - start;
     assert(!s_rockSuppIndex.offsets);
     RockSupp_Reset();
     failAllocation = 2;
@@ -91,11 +135,13 @@ int main(void) {
     assert(MapFlora_BeginFlowerInfluenceIndex(flowers, PLACEMENTS, domain));
     assert(MapFlora_BeginTreeInfluenceIndex(trees, PLACEMENTS));
     assert(MapFlora_BeginShrubInfluenceIndex(shrubs, PLACEMENTS));
+    start = clock();
     for (int i = 0; i < QUERIES; ++i) {
         float actual[7];
         Sample(i, actual);
         assert(memcmp(actual, expected[i], sizeof actual) == 0);
     }
+    const clock_t indexed = clock() - start;
     assert(s_rockSuppIndex.offsets);
     assert(MapProp_EvaluateRockSuppression(FLT_MAX, -FLT_MAX, rocks, PLACEMENTS) == 1);
     assert(MapFlora_EvaluateShrubUnderstorey(NAN, 0, shrubs, PLACEMENTS) == 0);
@@ -106,7 +152,11 @@ int main(void) {
     MapFlora_EndShrubInfluenceIndex();
     RockSupp_Reset();
     assert(!s_floraInfluence.offsets && !s_treeInfluence.offsets && !s_shrubInfluence.offsets);
+    CheckCanopyThinning();
     printf("Ecology CSR: %d point queries × 7 bit-identical indexed and linear results\n", QUERIES);
+    printf("Synthetic batched queries, CPU milliseconds %.3f linear and %.3f indexed\n",
+           1000.0 * (double)linear / CLOCKS_PER_SEC,
+           1000.0 * (double)indexed / CLOCKS_PER_SEC);
 }
 """
 
@@ -123,6 +173,8 @@ source = "".join((
             "void MapProp_UnloadTreeSystem"),
     excerpt("map_props_shrubs.inl", "static InfluenceIndex s_shrubInfluence;",
             "MapShrubSystem MapProp_CreateShrubSystem"),
+    excerpt("../worlds/song_quao/song_quao.c", "static void SongQuaoApplyCanopyDensity",
+            "static void BuildFlowerPlacements"),
     MAIN,
 ))
 
@@ -130,6 +182,6 @@ with tempfile.TemporaryDirectory() as temporary:
     out = Path(temporary)
     (out / "test.c").write_text(source)
     flags = ["-fsanitize=address,undefined,float-cast-overflow"] if os.getenv("SANITIZE") else []
-    subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", *flags,
+    subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", *flags,
                     str(out / "test.c"), "-lm", "-o", str(out / "test")], check=True)
     subprocess.run([str(out / "test")], check=True)

@@ -144,25 +144,11 @@ static float s_lutStrengthOverride = 0.0f;
 static float s_contrastOverride = 0.0f;
 static float s_saturationOverride = 0.0f;
 static PostFXMapProfile s_mapProfile = {0};
-static Vector3 s_heatHazeConfig = {0.0f, 0.48f, 0.92f};
-static int heatHazeParamsLoc = -1;
 
 void PostFX_SetMapProfile(PostFXMapProfile profile) { s_mapProfile = profile; }
 void PostFX_ClearMapProfile(void) {
   s_mapProfile = (PostFXMapProfile){0};
-  s_heatHazeConfig = (Vector3){0.0f, 0.48f, 0.92f};
   if (s_initialized) TAA_InvalidateHistory();
-}
-void PostFX_SetHeatHaze(float strength, float bandStartY, float bandEndY) {
-  float start = PostFX_Clamp(PostFX_Finite(bandStartY, 0.48f), 0.0f, 1.0f);
-  float end = PostFX_Clamp(PostFX_Finite(bandEndY, 0.92f), 0.0f, 1.0f);
-  if (start > end) { float tmp = start; start = end; end = tmp; }
-  // Avoid an undefined smoothstep when both band edges coincide.
-  if (end - start < 0.0001f) {
-    start = fminf(start, 0.9999f);
-    end = fminf(1.0f, start + 0.0001f);
-  }
-  s_heatHazeConfig = (Vector3){fmaxf(0.0f, PostFX_Finite(strength, 0.0f)), start, end};
 }
 
 // Uniform locations — radial blur (E1a, lives in the composite shader)
@@ -434,7 +420,6 @@ void PostFX_Init(int width, int height)
   radialBlurCenterLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurCenter");
   radialBlurStrengthLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurStrength");
   radialBlurFalloffLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurFalloff");
-  heatHazeParamsLoc = PostFX_UniformLocation(compositeShader, "u_heatHazeParams");
   streakEnabledLoc = PostFX_UniformLocation(dsShader, "u_streakEnabled");
   streakStrengthLoc = PostFX_UniformLocation(dsShader, "u_streakStrength");
   streakAngleLoc = PostFX_UniformLocation(dsShader, "u_streakAngle");
@@ -469,7 +454,6 @@ void PostFX_Unload(void)
   s_burstDuration = s_burstElapsed = s_burstCurrent = s_burstStrength = 0.0f;
   s_monochrome = 0.0f;
   s_mapProfile = (PostFXMapProfile){0};
-  s_heatHazeConfig = (Vector3){0.0f, 0.48f, 0.92f};
 }
 
 void PostFX_Begin(void)
@@ -1140,11 +1124,6 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, radialBlurCenterLoc, &radialCenter, SHADER_UNIFORM_VEC2);
     PostFX_SetUniform(compositeShader, radialBlurStrengthLoc, &radialStrength, SHADER_UNIFORM_FLOAT);
     PostFX_SetUniform(compositeShader, radialBlurFalloffLoc, &radialFalloff, SHADER_UNIFORM_FLOAT);
-  }
-  if (heatHazeParamsLoc >= 0) {
-    Vector4 hh = {s_heatHazeConfig.x, s_heatHazeConfig.x > 0.0f ? TimeFX_Elapsed() : 0.0f,
-                  s_heatHazeConfig.y, s_heatHazeConfig.z};
-    PostFX_SetUniform(compositeShader, heatHazeParamsLoc, &hh, SHADER_UNIFORM_VEC4);
   }
   if (sceneTexelLoc >= 0) {
     float st[2] = {1.0f / (float)width, 1.0f / (float)height};

@@ -3804,6 +3804,7 @@ static const char *sc_ubo_arena(void)
 
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
 extern void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes);
+extern void rlvkShaderBuffersPrepareWrite(const unsigned int *ids, unsigned int count);
 
 static const char *sc_lazy_scope_clear(void)
 {
@@ -3842,14 +3843,16 @@ static const char *sc_indirect_draw(void)
         "#version 430\n"
         "layout(local_size_x = 1) in;\n"
         "layout(std430, binding = 0) buffer Cmd { uint cmd[5]; };\n"
+        "layout(std430, binding = 1) writeonly buffer VisibleIds { uint visibleIds[]; };\n"
         "void main() {\n"
-        "    cmd[0] = 6u; cmd[1] = 1u; cmd[2] = 0u; cmd[3] = 0u; cmd[4] = 0u;\n"
+        "    atomicAdd(cmd[1], 1u); visibleIds[0] = 0u;\n"
         "}\n";
     const char *VS =
-        "#version 330\n"
+        "#version 430\n"
         "in vec3 vertexPosition;\n"
+        "layout(std430, binding = 0) readonly buffer VisibleIds { uint visibleIds[]; };\n"
         "uniform mat4 mvp;\n"
-        "void main() { gl_Position = mvp * vec4(vertexPosition, 1.0); }\n";
+        "void main() { gl_Position = mvp * vec4(vertexPosition + vec3(float(visibleIds[gl_InstanceID])), 1.0); }\n";
     const char *FS =
         "#version 330\n"
         "out vec4 finalColor;\n"
@@ -3859,8 +3862,11 @@ static const char *sc_indirect_draw(void)
     unsigned int csProg = rlLoadShaderProgramCompute(csId);
     Shader sh = LoadShaderFromMemory(VS, FS);
 
-    unsigned int initCmd[5] = {0, 0, 0, 0, 0};
-    unsigned int indirectSsbo = rlLoadShaderBuffer(sizeof(initCmd), initCmd, RL_DYNAMIC_COPY);
+    const unsigned int initCmd[5] = {6u, 0u, 0u, 0u, 0u};
+    const unsigned int hiddenId = 1000u;
+    unsigned int indirectSsbo = rlLoadShaderBuffer(sizeof(initCmd), NULL, RL_DYNAMIC_COPY);
+    unsigned int idsSsbo = rlLoadShaderBuffer(sizeof(hiddenId), &hiddenId, RL_DYNAMIC_COPY);
+    const unsigned int outputs[] = {indirectSsbo, idsSsbo};
 
     Mesh quad = GenMeshPlane(4.0f, 4.0f, 1, 1);
 
@@ -3868,17 +3874,22 @@ static const char *sc_indirect_draw(void)
 
     for (int f = 0; f < 3; f++)
     {
+        BeginDrawing();
+        rlvkBeginFrameCommands();
+        rlvkShaderBuffersPrepareWrite(outputs, 2u);
+        rlUpdateShaderBuffer(indirectSsbo, initCmd, sizeof(initCmd), 0u);
         rlEnableShader(csProg);
         rlBindShaderBuffer(indirectSsbo, 0);
+        rlBindShaderBuffer(idsSsbo, 1);
         rlComputeShaderDispatch(1, 1, 1);
         rlDisableShader();
 
-        BeginDrawing();
         ClearBackground(BLACK);
         BeginMode3D(cam);
         rlEnableShader(sh.id);
         Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
         rlSetUniformMatrix(sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
+        rlBindShaderBuffer(idsSsbo, 0);
         rlEnableVertexArray(quad.vaoId);
         rlvkDrawVertexArrayElementsIndirect(indirectSsbo, 0);
         rlDisableVertexArray();
@@ -3892,6 +3903,7 @@ static const char *sc_indirect_draw(void)
     UnloadImage(im);
     UnloadMesh(quad);
     rlUnloadShaderBuffer(indirectSsbo);
+    rlUnloadShaderBuffer(idsSsbo);
     UnloadShader(sh);
     rlUnloadShaderProgram(csProg);
     bool ok = (c.r >= 180 && c.g < 80 && c.b < 80);

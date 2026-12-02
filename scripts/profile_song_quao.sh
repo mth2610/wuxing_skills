@@ -7,67 +7,52 @@ if [[ ! -x "$BIN" ]]; then
     exit 1
 fi
 
-WARMUP=55
-START_FRAME=40
-ORIGIN="94,0.5,150"
-FAR_EYE="104,9,162"
-CLOSE_EYE="95.5,1.3,151.8"
-OUT_DIR="/tmp/song_quao_profile"
+WARMUP="${WUXING_PROFILE_WARMUP:-105}"
+START_FRAME="${WUXING_PROFILE_START_FRAME:-65}"
+OUT_DIR="${1:-/tmp/song_quao_profile}"
 mkdir -p "$OUT_DIR"
 
+export WUXING_TUNING="${WUXING_TUNING:-none}"
+export WUXING_GFX_QUALITY="${WUXING_GFX_QUALITY:-3}"
+export WUXING_MAP_SCALE=moba
+export WUXING_RENDER_SCALE=1
+export RLVK_PROFILE="${RLVK_PROFILE:-1}"
+export RLVK_GPU_TRACE="${RLVK_GPU_TRACE:-1}"
+export RLVK_UNCAPPED_PRESENT="${RLVK_UNCAPPED_PRESENT:-1}"
+export WUXING_MEADOW_SUBMISSION_TRACE="${WUXING_MEADOW_SUBMISSION_TRACE:-1}"
+export WUXING_VEGETATION_SHADOW_TRACE="${WUXING_VEGETATION_SHADOW_TRACE:-1}"
+
+logs=()
 measure_pass() {
-    local label=$1
-    local skip_env=$2
-    local eye=$3
-    local out_png="$OUT_DIR/${label}.png"
-    
-    local line
-    line=$(env WUXING_MAP=song_quao WUXING_SONGQUAO_SKIP="$skip_env" "$BIN" \
+    local label=$1 skip=$2 origin=$3 eye=$4
+    local log="$OUT_DIR/$label.log"
+    if ! env WUXING_MAP=song_quao WUXING_SONGQUAO_SKIP="$skip" "$BIN" \
         --benchmark-visible --profile-start-frame "$START_FRAME" --warmup "$WARMUP" \
-        --render-neutral-smoke --origin "$ORIGIN" --eye "$eye" --out "$out_png" 2>&1 \
-        | grep "BENCHMARK_FRAMETIME" | tail -1 || true)
-    
-    if [[ -n "$line" ]]; then
-        local avg_ms
-        avg_ms=$(echo "$line" | sed -E 's/.*avg_ms=([0-9.]+).*/\1/')
-        local fps
-        fps=$(echo "$line" | sed -E 's/.*fps=([0-9.]+).*/\1/')
-        printf "%-26s : %6.2f ms  (%5.1f FPS)\n" "$label" "$avg_ms" "$fps"
-    else
-        printf "%-26s : FAILED\n" "$label"
+        --size 1280,720 --render-neutral-smoke --origin "$origin" --eye "$eye" \
+        --out "$OUT_DIR/$label.png" > "$log" 2>&1; then
+        printf 'Sông Quao profile failed, log at %s\n' "$log" >&2
+        return 1
     fi
+    if ! rg 'BENCHMARK_FRAMETIME' "$log" >/dev/null; then
+        printf 'No frame timings in %s\n' "$log" >&2
+        return 1
+    fi
+    logs+=("$log")
 }
 
-printf "\n=======================================================\n"
-printf "       SONG QUAO SUBTRACTIVE GPU PROFILING (FAR VIEW)    \n"
-printf "=======================================================\n"
-measure_pass "Full Map" "" "$FAR_EYE"
-measure_pass "Skip Flora (Grass/Flower)" "flora" "$FAR_EYE"
-measure_pass "Skip Ground" "ground" "$FAR_EYE"
-measure_pass "Skip Rocks" "rocks" "$FAR_EYE"
-measure_pass "Skip Water" "water" "$FAR_EYE"
-measure_pass "Skip Sky & CloudSea" "sky,cloudsea" "$FAR_EYE"
-measure_pass "Skip Shadow Casters" "shadowcasters" "$FAR_EYE"
-measure_pass "Bare Engine (All Skipped)" "ground,rocks,debris,flora,sky,cloudsea,water,mist,shadowcasters" "$FAR_EYE"
+# World coordinates follow the current DEM. The native center is near Y=5m.
+center="94,5.35,150"
+eye="104,12,162"
+measure_pass center "" "$center" "$eye"
+measure_pass center_without_meadow meadow "$center" "$eye"
+measure_pass center_without_vegetation_depth vegetationdepth "$center" "$eye"
+measure_pass center_without_shadow_casters shadowcasters "$center" "$eye"
+measure_pass center_without_flora flora "$center" "$eye"
+measure_pass grazing "" "92,5.55,149" "91,6.4,152"
+measure_pass canopy "" "76,9.5,134" "88,11,147"
+measure_pass flowers "" "101.12,3.4,171" "104,6.8,177"
+measure_pass shore "" "139.4,2.65,171.7" "137,5,176"
+measure_pass panorama "" "94,5.35,150" "20,78,30"
 
-printf "\n=======================================================\n"
-printf "      SONG QUAO SUBTRACTIVE GPU PROFILING (CLOSE VIEW)   \n"
-printf "=======================================================\n"
-measure_pass "Full Map (Close)" "" "$CLOSE_EYE"
-measure_pass "Skip Flora (Close)" "flora" "$CLOSE_EYE"
-measure_pass "Skip Ground (Close)" "ground" "$CLOSE_EYE"
-measure_pass "Skip Shadow Casters (Close)" "shadowcasters" "$CLOSE_EYE"
-
-printf "\n=======================================================\n"
-printf "      DEFAULT ARENA BASELINE (PostFX + Volumetric Fog)   \n"
-printf "=======================================================\n"
-arena_line=$(env WUXING_MAP=default_arena "$BIN" \
-    --benchmark-visible --profile-start-frame "$START_FRAME" --warmup "$WARMUP" \
-    --render-neutral-smoke --origin 6,0,4.4 --eye 16,9,16 --out "$OUT_DIR/arena.png" 2>&1 \
-    | grep "BENCHMARK_FRAMETIME" | tail -1 || true)
-if [[ -n "$arena_line" ]]; then
-    arena_ms=$(echo "$arena_line" | sed -E 's/.*avg_ms=([0-9.]+).*/\1/')
-    arena_fps=$(echo "$arena_line" | sed -E 's/.*fps=([0-9.]+).*/\1/')
-    printf "%-26s : %6.2f ms  (%5.1f FPS)\n" "Default Arena" "$arena_ms" "$arena_fps"
-fi
-printf "=======================================================\n\n"
+python3 scripts/summarize_frame_profile.py "${logs[@]}"
+printf 'Logs and frame captures at %s\n' "$OUT_DIR"

@@ -42,6 +42,7 @@
 - **A VFX comes out as small rectangles in scrambled positions/colors, intermittently, worse with more instances or while the camera moves** — NOT a geometry or blend bug: the per-frame arena filled up and the UBO push was **skipped**, so the draw ran on the previous push (stale `mvp` + stale uniforms). Any effect that changes a uniform *per instance* (one flush per instance) triggers it first. Call sites that can drain must reserve the UBO block up front. → §7.28, scenario `ubo_arena`
 
 ### Ring / lifecycle GPU faults
+- **Resetting a shared indirect command buffer hits a write-after-read hazard across submissions.** Prepare the reused indirect and visible-ID buffers before reset and compute writes. See HANDOFF §7.37.
 - **Device lost (GPU timeout) after heavy VFX ran a while** — ring/fence lifecycle desync, not a value bug. Fix the FIRST unchecked step (`vkAcquireNextImageKHR`). → §7.3
 - **Present/readback lifecycle faults.** → §7.6
 - **`VUID-…-oldLayout-01211` ×30 in the validated suite** — two independent layout-transition causes. → §7.9
@@ -226,4 +227,5 @@ These are decisions, not accidents — don't "simplify" them away: driver quirks
 | 2026-10-04 | Codex | Rejected pipeline cache recovery | `rlvk_pipeline.inl`, headless runtime with isolated rejected disk blob | Ground-truth |
 | 2026-10-05 | Codex | Non-mip sampler LOD and physical mip generation | `rlvk_matrix.inl`, `rlvk_texture.inl`, `tests/rlvk_visual_test.c mipmap_filter` red/green validation | Ground-truth |
 | 2026-10-08 | Codex | Corrupt persisted pipeline cache startup abort | `rlvk_pipeline.inl`, `tests/rlvk_runtime_test.c`, preserved offending cache and captured MoltenVK stack | Ground-truth |
+| 2026-12-02 | Codex | Indirect buffer reuse across submissions | `rlvk_compute.inl`, `rlvk_core.inl`, two-submit synchronization probe | Ground-truth |
 | 2026-11-30 | Codex | Active-frame resource retirement overflow | `rlvk_platform.inl`, `tests/rlvk_runtime_test.c` and startup captures | Ground-truth |

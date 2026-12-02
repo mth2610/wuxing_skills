@@ -675,6 +675,24 @@ retirement queue high-water mark and the number of expansions.
 **Guard.** The headless runtime test verifies that the burst retains every sampler
 in order and drains the entire slot.
 
+### 7.37 Reusing an indirect command buffer across frames (2026-12-02)
+
+**Symptom.** A two-submit probe with synchronization validation reported a
+write-after-read when the second transfer reset the indirect command buffer
+read by the first indexed draw.
+
+**Cause.** The compute dispatch barrier publishes output to later draws. The
+next buffer reset also needs an execution dependency on earlier indirect and
+shader reads. The frame ring can keep another submission in flight.
+
+**Rule.** Call `rlvkShaderBuffersPrepareWrite` for the reused command and
+visible-ID buffers before their next reset and compute write. The reset's
+transfer barrier includes storage writes for read-modify-write atomics.
+
+**Guard.** The same two-submit probe reaches both submissions without a
+synchronization error after the fix. The `indirect_draw` visual scenario also
+exercises the reset, compute dispatch, and indexed indirect draw sequence.
+
 ## 8. What remains
 
 ### 8.1 Confirm in-game — **DONE (2026-07-17, user-confirmed)**
@@ -1758,3 +1776,4 @@ platform hooks. GL-vs-Vulkan stays a build-time choice per binary (both define t
 | 2026-08-16 | Codex | §7.33 runtime teardown | `rlvk_core.inl`, `rlvk_shader.inl`, `tests/rlvk_runtime_test.c` | Ground-truth |
 | 2026-10-08 | Codex | §7.35 verified persisted cache and atomic replacement | `rlvk_pipeline.inl`, `tests/rlvk_runtime_test.c`, captured MoltenVK startup stack | Ground-truth |
 | 2026-11-30 | Codex | §7.36 active-frame resource retirement | `rlvk_platform.inl`, `rlvk_core.inl`, `tests/rlvk_runtime_test.c`, five map startup captures | Ground-truth |
+| 2026-12-02 | Codex | §7.37 indirect buffer reuse | `rlvk_compute.inl`, `rlvk_core.inl`, two-submit synchronization probe | Ground-truth |

@@ -145,6 +145,39 @@ static bool MapProp_BuildViewFrustum(MapPropViewFrustum *out)
     return true;
 }
 
+// Extract planes from the exact world-space MVP uploaded by the caster.
+// This matrix is already combined, independent of current rlgl view state.
+static MapPropViewFrustum Nature_CasterFrustum(Matrix lightVP)
+{
+    const float rows[4][4] = {
+        {lightVP.m0, lightVP.m4, lightVP.m8, lightVP.m12},
+        {lightVP.m1, lightVP.m5, lightVP.m9, lightVP.m13},
+        {lightVP.m2, lightVP.m6, lightVP.m10, lightVP.m14},
+        {lightVP.m3, lightVP.m7, lightVP.m11, lightVP.m15},
+    };
+    MapPropViewFrustum frustum = {0};
+    for (int i = 0; i < 8; i++)
+    {
+        const float *row = rows[(i % 6) / 2];
+        const float sign = (i % 2 == 0) ? 1.0f : -1.0f;
+        const float x = rows[3][0] + sign * row[0];
+        const float y = rows[3][1] + sign * row[1];
+        const float z = rows[3][2] + sign * row[2];
+        const float d = rows[3][3] + sign * row[3];
+        const float len = sqrtf(x * x + y * y + z * z);
+        if (!(len > 0.0f) || !isfinite(len) || !isfinite(d))
+            return (MapPropViewFrustum){0};
+        frustum.nx[i] = x / len;
+        frustum.ny[i] = y / len;
+        frustum.nz[i] = z / len;
+        frustum.d[i] = d / len;
+        frustum.absNx[i] = fabsf(frustum.nx[i]);
+        frustum.absNy[i] = fabsf(frustum.ny[i]);
+        frustum.absNz[i] = fabsf(frustum.nz[i]);
+    }
+    return frustum;
+}
+
 // Conservative sphere test: cull only when the whole sphere is outside a plane.
 // Evaluates all 6 planes branchlessly via 4-wide SIMD (NEON/SSE) to avoid
 // branch mispredictions across scattered prop arrays. NaN inputs are never culled.
@@ -280,6 +313,26 @@ static inline bool MapProp_FrustumCullsAABB(const MapPropViewFrustum *f, Vector3
 #endif
 }
 
+// Apply a world-space offset and bound dynamic displacement before the
+// light-plane test. An invalid extent keeps the caster conservatively.
+static bool Nature_CasterCullsBox(const MapPropViewFrustum *f, BoundingBox bounds,
+                                  Vector3 offset, float padXZ, float padBelow, float padAbove)
+{
+    const Vector3 halfMin = Vector3Scale(bounds.min, 0.5f);
+    const Vector3 halfMax = Vector3Scale(bounds.max, 0.5f);
+    Vector3 center = Vector3Add(Vector3Add(halfMin, halfMax), offset);
+    center.y += (padAbove - padBelow) * 0.5f;
+    Vector3 extents = Vector3Subtract(halfMax, halfMin);
+    const float scale = fmaxf(
+        fmaxf(fmaxf(fabsf(center.x), fabsf(center.y)), fabsf(center.z)),
+        fmaxf(fmaxf(fabsf(offset.x), fabsf(offset.y)), fabsf(offset.z)));
+    const float epsilon = 0.01f + 8.0f * FLT_EPSILON * scale;
+    extents.x += padXZ + epsilon;
+    extents.y += (padBelow + padAbove) * 0.5f + epsilon;
+    extents.z += padXZ + epsilon;
+    return MapProp_FrustumCullsAABB(f, center, extents);
+}
+
 // Bounding AABB (center + halfExtents) and tight enclosing sphere of a mesh in model space.
 // Any output pointer may be NULL. Ignores non-finite vertices so corrupt geometry cannot poison bounds.
 static void MapProp_MeshBoundsAABB(const Mesh *mesh, Vector3 *outCenter, Vector3 *outHalfExtents, float *outRadius)
@@ -357,6 +410,31 @@ static void MapProp_MeshBounds(const Mesh *mesh, Vector3 *outCenter, float *outR
     if (!outCenter || !outRadius)
         return;
     MapProp_MeshBoundsAABB(mesh, outCenter, NULL, outRadius);
+}
+
+static bool Nature_BuildCasterMeshBounds(const Model *model, BoundingBox *out)
+{
+    if (!model || !model->meshes || model->meshCount <= 0)
+        return false;
+
+    BoundingBox bounds = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+    for (int i = 0; i < model->meshCount; i++)
+    {
+        const Mesh *mesh = &model->meshes[i];
+        if (!mesh->vertices || mesh->vertexCount <= 0)
+            return false;
+        for (int v = 0; v < mesh->vertexCount; v++)
+        {
+            const float *point = mesh->vertices + (size_t)v * 3u;
+            const Vector3 p = {point[0], point[1], point[2]};
+            if (!isfinite(p.x) || !isfinite(p.y) || !isfinite(p.z))
+                return false;
+            bounds.min = Vector3Min(bounds.min, p);
+            bounds.max = Vector3Max(bounds.max, p);
+        }
+    }
+    *out = bounds;
+    return true;
 }
 
 // Tight conservative bounding sphere of a whole Model (all meshes) in model space.

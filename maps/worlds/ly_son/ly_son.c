@@ -469,7 +469,6 @@ void InitLySonMap(void)
     s_prevAtmoMode = Atmosphere_GetMode();
     Atmosphere_SetMode(ATMO_MODE_WAR_EMBERS);
     Atmosphere_Configure(s_floraWindowCenter, (Vector3){32.0f, 4.5f, 32.0f}, 380, (Color){255, 132, 48, 255});
-    PostFX_SetHeatHaze(0.0008f, 0.72f, 0.96f);
 
     EnvCloudShadowConfig cloudConfig = {
         .enabled = true,
@@ -804,7 +803,6 @@ void UnloadLySonMap(void)
     Atmosphere_SetMode(s_prevAtmoMode);
     ColorGradeLut_UseNeutral();
     PostFX_ClearMapProfile();
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     Environment_SetSunIntensity(1.0f);
     MapProp_SetGroundBiomeProfile(NULL);
     MapProp_SetRockAridMode(0.0f);

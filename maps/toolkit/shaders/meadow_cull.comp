@@ -22,6 +22,7 @@ uniform vec4  u_lodBands;
 uniform float u_drawDistSq;
 uniform float u_fadeStartSq;
 uniform vec4  u_frustumPlanes[6];
+uniform int   u_useBlockCulling;
 
 shared uint s_lodCounts[3];
 shared uint s_lodBase[3];
@@ -164,7 +165,7 @@ void main()
     uint first = gl_WorkGroupID.x * gl_WorkGroupSize.x;
     if (u_tuftCount <= 0 || first >= uint(u_tuftCount)) return;
     uint lid = gl_LocalInvocationID.x;
-    if (lid == 0u) s_blockLod = ClassifyBlock();
+    if (lid == 0u) s_blockLod = u_useBlockCulling != 0 ? ClassifyBlock() : BLOCK_PARTIAL;
     if (lid < 3u) {
         s_lodCounts[lid] = 0u;
         s_lodBase[lid] = 0u;

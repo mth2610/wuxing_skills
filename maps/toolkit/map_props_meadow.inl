@@ -1460,6 +1460,8 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                 .realShadowReady = (realShadowCount > 0 && realShadowModel.meshCount > 0),
                 .ready = true,
             };
+            if (chunk->realShadowReady && !Nature_UseLegacyCasterPath())
+                chunk->shadowBoundsReady = Nature_BuildCasterMeshBounds(&realShadowModel, &chunk->shadowBounds);
         }
     }
 
@@ -2189,7 +2191,15 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     if (fabsf(sunDir.y) > 0.98f)
         return;
 
-    Nature_RefreshFrustumCache();
+    const bool legacy = Nature_UseLegacyCasterPath();
+    if (legacy)
+        Nature_RefreshFrustumCache();
+    const MapPropViewFrustum lightFrustum = legacy ? (MapPropViewFrustum){0}
+        : Nature_CasterFrustum(EnvShadow_GetLightVP());
+    const float bend = kNatureInteractionMaxBend * Nature_GetWindResponse(NATURE_WIND_RESPONSE_GRASS).w;
+    const float seismic = legacy ? 0.0f : Nature_CasterSeismicAmplitude();
+    // Expanded vertices use a compression denominator bounded by 0.15 * 3.6.
+    const float drop = meadow->parametric ? 0.18f * bend : bend * bend / (0.15f * 3.6f);
 
     const Vector3 shadowFocus = EnvShadow_GetFocus();
     const float halfExtent = EnvShadow_GetHalfExtent();
@@ -2236,11 +2246,15 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
         const float limit = fminf(maxDist + chunk->radius * 0.35f, halfExtent + 2.0f);
         if (distSq > limit * limit)
             continue;
-        const Vector3 sweptCenter = {
-            center.x + shadowSweepOffset.x,
-            center.y + shadowSweepOffset.y,
-            center.z + shadowSweepOffset.z};
-        if (!Nature_IsChunkVisibleFast(sweptCenter, chunk->radius + sweepPad))
+        if (legacy)
+        {
+            const Vector3 sweptCenter = Vector3Add(center, shadowSweepOffset);
+            if (!Nature_IsChunkVisibleFast(sweptCenter, chunk->radius + sweepPad))
+                continue;
+        }
+        else if (chunk->shadowBoundsReady && Nature_CasterCullsBox(&lightFrustum, chunk->shadowBounds,
+                                                                  worldOffset, bend, drop + 0.12f * seismic,
+                                                                  1.92f * seismic))
             continue;
         if (!filterActive)
         {

@@ -2578,62 +2578,11 @@ static NatureCasterMeshBounds Nature_GetCasterMeshBounds(const Mesh *mesh)
     return bounds;
 }
 
-// Extract planes from the exact world-space MVP uploaded by the caster.
-// This matrix is already combined, independent of current rlgl view state.
-static MapPropViewFrustum Nature_CasterFrustum(Matrix lightVP)
-{
-    const float rows[4][4] = {
-        {lightVP.m0, lightVP.m4, lightVP.m8, lightVP.m12},
-        {lightVP.m1, lightVP.m5, lightVP.m9, lightVP.m13},
-        {lightVP.m2, lightVP.m6, lightVP.m10, lightVP.m14},
-        {lightVP.m3, lightVP.m7, lightVP.m11, lightVP.m15},
-    };
-    MapPropViewFrustum frustum = {0};
-    for (int i = 0; i < 8; i++)
-    {
-        const float *row = rows[(i % 6) / 2];
-        const float sign = (i % 2 == 0) ? 1.0f : -1.0f;
-        const float x = rows[3][0] + sign * row[0];
-        const float y = rows[3][1] + sign * row[1];
-        const float z = rows[3][2] + sign * row[2];
-        const float d = rows[3][3] + sign * row[3];
-        const float len = sqrtf(x * x + y * y + z * z);
-        if (!(len > 0.0f) || !isfinite(len) || !isfinite(d))
-            return (MapPropViewFrustum){0};
-        frustum.nx[i] = x / len;
-        frustum.ny[i] = y / len;
-        frustum.nz[i] = z / len;
-        frustum.d[i] = d / len;
-        frustum.absNx[i] = fabsf(frustum.nx[i]);
-        frustum.absNy[i] = fabsf(frustum.ny[i]);
-        frustum.absNz[i] = fabsf(frustum.nz[i]);
-    }
-    return frustum;
-}
-
-static float Nature_CasterSeismicAmplitude(void)
-{
-    Vector4 params, profile;
-    MapManager_GetGroundWaveParams(NULL, &params, &profile);
-    return (profile.w > 0.5f && params.z > 0.0001f) ? params.z : 0.0f;
-}
-
 typedef struct
 {
     Texture2D textures[MAP_TREE_ARCHETYPE_COUNT];
     NatureCasterMeshBounds meshBounds[MAP_TREE_ARCHETYPE_COUNT][2];
 } TreeShadowState;
-
-static bool Nature_UseLegacyCasterPath(void)
-{
-    static int legacy = -1;
-    if (legacy < 0)
-    {
-        const char *path = getenv("WUXING_VEGETATION_SHADOW_PATH");
-        legacy = path && strcmp(path, "legacy") == 0;
-    }
-    return legacy != 0;
-}
 
 static bool Nature_ShouldTraceCasters(void)
 {

@@ -2,11 +2,13 @@
 """Run production light-frustum and shrub atlas code without a renderer."""
 
 import argparse
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 
 from test_meadow_parametric import function, typedef
+from test_meadow_world_space import Matrix, Vector, close, vec3, vec4
 
 
 TOOLKIT = Path(__file__).resolve().parents[1] / "toolkit"
@@ -30,6 +32,7 @@ typedef struct { int vertexCount; float *vertices; } Mesh;
 typedef struct { unsigned int id; } Texture2D;
 typedef struct { void *data; int height; } Image;
 typedef struct { float x, y; } Vector2;
+typedef struct { unsigned char r, g, b, a; } Color;
 typedef struct { int id; } Shader;
 
 typedef struct { float time; Vector2 windDirection; float windStrength; } MapFloraSystem;
@@ -43,7 +46,8 @@ typedef struct {
 } MapRockItem;
 typedef struct { bool ready; int count; MapRockItem *items; } MapRockSystem;
 typedef struct { Shader shader; } Material;
-typedef struct { int materialCount; Material *materials; } Model;
+typedef struct { int materialCount; Material *materials; int meshCount; Mesh *meshes; } Model;
+typedef struct { Vector3 position; float height; } MapFlowerPlacement;
 typedef struct { bool ready; Model model; } MapRockSet;
 typedef struct {
     MapFloraSystem *flora;
@@ -279,14 +283,118 @@ static void CheckDemWindSnapshot(void)
     assert(shadowDirection.x == 1.0f && shadowDirection.y == 0.0f);
 }
 
+static void CheckMeadowAndFlowerBounds(void)
+{
+    const Matrix light = {
+        .m0 = 0.71f, .m4 = 0.1f, .m8 = -0.70f,
+        .m1 = -0.32f, .m5 = 0.89f, .m9 = -0.32f,
+        .m2 = 0.62f, .m6 = 0.44f, .m10 = 0.62f, .m15 = 1,
+    };
+    const MapPropViewFrustum frustum = Nature_CasterFrustum(light);
+    // Control points are deliberately off the root heuristic. Culling
+    // includes the whole Bezier hull, width and atlas quantization error.
+    const NatureBladeDescriptor blade = {
+        .p0 = {0, 0, 0}, .p1 = {0.5f, 2.7f, 0.7f},
+        .p2 = {5.0f, 3.8f, 2.0f}, .p3 = {6.2f, 0.2f, 5.5f},
+        .width = 1.2f,
+    };
+    BoundingBox bladeBox = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+    const float widthScale = 1.8f;
+    const float quantum = 0.03f;
+    const float halfWidthPad = NatureParametric_GrowBladeCasterBounds(&bladeBox, &blade, widthScale, quantum);
+    const Vector3 pad = {halfWidthPad, halfWidthPad, halfWidthPad};
+    bladeBox.min = Vector3Subtract(bladeBox.min, pad);
+    bladeBox.max = Vector3Add(bladeBox.max, pad);
+    int retained = 0;
+    for (int i = 0; i <= 100; i++)
+    {
+        const float t = i / 100.0f;
+        const float u = 1.0f - t;
+        Vector3 p = Vector3Add(
+            Vector3Add(Vector3Scale(blade.p0, u*u*u), Vector3Scale(blade.p1, 3*u*u*t)),
+            Vector3Add(Vector3Scale(blade.p2, 3*u*t*t), Vector3Scale(blade.p3, t*t*t)));
+        const float width = blade.width * widthScale;
+        p.x += width * 0.54f * 1.22f * 1.40f + 0.5f * quantum + 0.65f;
+        p.y += width * 0.145f + 0.5f * quantum + 1.92f;
+        // Move the sampling point close to each light plane with a world offset.
+        for (int k = 0; k < 8; k++)
+        {
+            const Vector3 offset = {-p.x + 0.25f * k, -p.y + 0.1f * k, -p.z - 0.2f * k};
+            if (InLightClip(light, Vector3Add(p, offset)))
+            {
+                retained++;
+                assert(!Nature_CasterCullsBox(&frustum, bladeBox, offset, 0.65f, 0.24f, 1.92f));
+            }
+        }
+    }
+    assert(retained > 300);
+    assert(Nature_CasterCullsBox(&frustum, bladeBox, (Vector3){100, 100, 100}, 0.65f, 0.24f, 1.92f));
+
+    const MapFlowerPlacement flowers[] = {
+        {.position = {12.0f, 3.0f, 15.0f}, .height = 15.0f},
+        {.position = {14.0f, 1.0f, 16.0f}, .height = 0.1f},
+    };
+    BoundingBox flowerBox;
+    assert(FlowerParametric_BuildCasterBounds(flowers, 2, &flowerBox));
+    assert(flowerBox.min.y == 1.0f && flowerBox.max.y == 21.0f);
+    const float bend = 0.4675f; // Flower GPU clamp with interaction and impact.
+    const float h = flowers[0].height;
+    const Vector3 tallHead = Vector3Add(flowers[0].position, (Vector3){0.54f * h + bend, 1.20f * h, 0});
+    const Vector3 offset = {-tallHead.x, -tallHead.y, -tallHead.z};
+    assert(InLightClip(light, Vector3Add(tallHead, offset)));
+    assert(!Nature_CasterCullsBox(&frustum, flowerBox, offset, bend, 0.0f, 0.0f));
+    assert(Nature_CasterCullsBox(&frustum, flowerBox, (Vector3){0}, bend, 0.0f, 0.0f));
+    assert(!FlowerParametric_BuildCasterBounds(NULL, 0, &flowerBox));
+
+    float a[] = {-1, 0, 0, 2, 1, 0};
+    float b[] = {0, -3, 4};
+    Mesh meshes[] = {{2, a}, {1, b}};
+    Model expanded = {.meshCount = 2, .meshes = meshes};
+    BoundingBox meshBox;
+    assert(Nature_BuildCasterMeshBounds(&expanded, &meshBox));
+    assert(meshBox.min.x == -1 && meshBox.max.x == 2 && meshBox.min.y == -3 && meshBox.max.z == 4);
+    assert(!Nature_CasterCullsBox(&frustum, meshBox, (Vector3){0, 3, -4}, 0.51f, 0.49f, 0));
+    b[0] = NAN;
+    assert(!Nature_BuildCasterMeshBounds(&expanded, &meshBox));
+
+    // A root below the light can rise into it during an active ground wave.
+    const Matrix ortho = {.m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1};
+    const MapPropViewFrustum lightBox = Nature_CasterFrustum(ortho);
+    const BoundingBox buried = {{-0.1f, -2.0f, 0}, {0.1f, -1.5f, 0.1f}};
+    assert(Nature_CasterCullsBox(&lightBox, buried, (Vector3){0}, 0.51f, 0.49f, 0.0f));
+    assert(!Nature_CasterCullsBox(&lightBox, buried, (Vector3){0}, 0.51f, 0.61f, 1.92f));
+}
+
 int main(void)
 {
     CheckTree();
     CheckShrubs();
     CheckDemWindSnapshot();
-    puts("PASS: light-space casters, deformation bounds, Morton atlas parity, allocation fallback and DEM wind parity");
+    CheckMeadowAndFlowerBounds();
+    puts("PASS: light-space casters, mesh and parametric bounds, atlas parity, allocation fallback and DEM wind parity");
 }
 """
+
+
+def check_expanded_shadow_seismic_position():
+    shader = (TOOLKIT / "shaders/nature_shadow.vs").read_text()
+    body = shader[shader.index("if (u_seismicProfile.w > 0.5)"):]
+    assert shader.index("local.xz += windBend") < shader.index(body)
+    assert "local.y += EvaluateSeismicHeight(world.xz);" in body
+    assert '#include "maps/toolkit/shaders/seismic_displacement.glsl"' in shader
+    shader_position = re.search(r"vec3 shaderPosition = ([^;]+);", body).group(1)
+    world_position = re.search(r"vec3 world = ([^;]+);", body).group(1)
+    light_view = Matrix([[0, 0, 1, 24], [0, 1, 0, -5], [-1, 0, 0, 60], [0, 0, 0, 1]])
+    inverse_light = Matrix([[0, 0, -1, 60], [0, 1, 0, 5], [1, 0, 0, -24], [0, 0, 0, 1]])
+    offset = Vector((-8, 2, 11))
+    model = Matrix([[1, 0, 0, offset[0]], [0, 1, 0, offset[1]], [0, 0, 1, offset[2]], [0, 0, 0, 1]])
+    scope = dict(vec3=vec3, vec4=vec4, matModel=light_view * model,
+                 u_worldFromShaderSpace=inverse_light)
+    for local in (Vector((33, 0.1, 24)), Vector((33.08, 0.53, 23.96))):
+        scope["local"] = local
+        scope["shaderPosition"] = eval(shader_position, {"__builtins__": {}}, scope)
+        close(eval(world_position, {"__builtins__": {}}, scope), local + offset)
+    print("PASS: expanded caster samples seismic height after wind in world coordinates")
 
 
 def main():
@@ -298,17 +406,25 @@ def main():
     shrubs = (TOOLKIT / "map_props_shrubs.inl").read_text()
     cull = (TOOLKIT / "map_props_cull.inl").read_text()
     dem = (TOOLKIT / "map_props_dem.inl").read_text()
+    meadow = (TOOLKIT / "map_props_meadow.inl").read_text()
+    parametric = (TOOLKIT / "map_props_meadow_parametric.inl").read_text()
+    flowers = (TOOLKIT / "map_props_flowers.inl").read_text()
     declarations = [
         typedef(cull, "MapPropViewFrustum"),
         typedef(trees, "NatureCasterMeshBounds"),
         typedef(shrubs, "ShrubInstanceRecord"),
         typedef(shrubs, "ShrubCullBlock"),
         typedef(shrubs, "ShrubInternalState"),
+        typedef(meadow, "NatureBladeDescriptor"),
     ]
     functions = [
         function(cull, "MapProp_FrustumCullsAABB"),
         function(trees, "Nature_GetCasterMeshBounds"),
-        function(trees, "Nature_CasterFrustum"),
+        function(cull, "Nature_CasterFrustum"),
+        function(cull, "Nature_CasterCullsBox"),
+        function(cull, "Nature_BuildCasterMeshBounds"),
+        function(parametric, "NatureParametric_GrowBladeCasterBounds"),
+        function(flowers, "FlowerParametric_BuildCasterBounds"),
         function(trees, "Tree_ClassifyCaster"),
         shrubs[shrubs.index("#define SHRUB_SHADOW_BLOCK_SIZE"):shrubs.index("static void Shrub_PackInstance")],
         function(shrubs, "ShrubShadow_BlockCulled"),
@@ -323,6 +439,7 @@ def main():
             command.extend(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
         subprocess.run([*command, str(source), "-lm", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+    check_expanded_shadow_seismic_position()
 
 
 if __name__ == "__main__":

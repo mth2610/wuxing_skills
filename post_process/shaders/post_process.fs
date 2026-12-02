@@ -45,7 +45,6 @@ uniform float u_radialBlurEnabled;
 uniform vec2  u_radialBlurCenter;   // screen UV [0..1] of the focal point
 uniform float u_radialBlurStrength; // sample offset scale (~0.15 = strong)
 uniform float u_radialBlurFalloff;  // UV radius where the blur reaches full strength
-uniform vec4  u_heatHazeParams;     // .x = strength (0 = off), .y = time, .z = bandStartY, .w = bandEndY
 
 uniform float u_hueRestore;    // shipping default 0.6 (§12.1); 0 = the old per-channel curve
 uniform float u_shoulderView;  // diagnostic, 0 = off
@@ -128,26 +127,9 @@ vec3 toneMapScene(vec3 x) {
 
 void main() {
     vec2 uv = fragTexCoord;
-    // Output-space vignette must not wobble with heat haze.
     vec2 screenCenter = uv - vec2(0.5);
     float screenDistSq = dot(screenCenter, screenCenter);
     float d0 = Noise(gl_FragCoord.xy);
-
-    // 0b. Subtle distant desert heat-haze shimmer (zero cost when strength <= 0)
-    if (u_heatHazeParams.x > 0.0001) {
-        float bandStart = clamp(u_heatHazeParams.z, 0.0, 1.0);
-        float bandEnd = clamp(u_heatHazeParams.w, bandStart, 1.0);
-        float bandWidth = max(bandEnd - bandStart, 0.0001);
-        float hBand = smoothstep(bandStart, bandStart + min(0.14, bandWidth * 0.5), uv.y)
-                    * (1.0 - smoothstep(bandEnd - min(0.10, bandWidth * 0.5), bandEnd, uv.y));
-        if (hBand > 0.001) {
-            float t = u_heatHazeParams.y;
-            float waveX = sin(uv.y * 95.0 - t * 4.2 + uv.x * 18.0) * 0.65
-                        + cos(uv.y * 165.0 + t * 6.5 - uv.x * 27.0) * 0.35;
-            float waveY = cos(uv.x * 78.0 - t * 3.4 + uv.y * 42.0) * 0.5;
-            uv = SafeUV(uv + vec2(waveX, waveY) * (u_heatHazeParams.x * hBand), u_sceneTexel);
-        }
-    }
 
     // 1. Scene fetch. Avoid sharpening pixels that will be smeared by blur.
     vec3 sceneCol = SceneSample(uv);

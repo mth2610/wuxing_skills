@@ -299,6 +299,70 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
      * which every path that must observe the result already calls. */
 }
 
+void rlvkShaderBuffersPrepareWrite(const unsigned int *ids, unsigned int count)
+{
+    if (!isGpuReady || !ids || !count)
+        return;
+    if (count > RLVK_SYNC1_MAX_BARRIERS)
+    {
+        TRACELOG(RL_LOG_WARNING, "RLVK: too many shader buffers in write preparation (%u)", count);
+        return;
+    }
+
+    VkBufferMemoryBarrier2 barriers[RLVK_SYNC1_MAX_BARRIERS];
+    u32 barrierCount = 0;
+    for (unsigned int i = 0; i < count; i++)
+    {
+        const unsigned int id = ids[i];
+        if (!id || id >= RLVK_MAX_BUFFER_SLOTS || !RLVK.bufferSlots[id].inUse ||
+            RLVK.bufferSlots[id].buffer == VK_NULL_HANDLE)
+            continue;
+
+        barriers[barrierCount++] = (VkBufferMemoryBarrier2){
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                             VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = RLVK.bufferSlots[id].buffer,
+            .size = VK_WHOLE_SIZE,
+        };
+    }
+    if (!barrierCount)
+        return;
+
+    VkCommandBuffer cmdBuffer;
+    u32 openFb = 0;
+    if (RLVK.frameActive)
+    {
+        cmdBuffer = RLVK.cmdBuffers[RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT];
+        openFb = RLVK.scope.fbSlot;
+        if (openFb)
+            rlDisableFramebuffer();
+        rlvkCloseScopeIfOpen(cmdBuffer);
+    }
+    else
+    {
+        cmdBuffer = rlvkComputeBatchAcquire();
+        if (cmdBuffer == VK_NULL_HANDLE)
+            return;
+    }
+    vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = barrierCount,
+        .pBufferMemoryBarriers = barriers,
+    });
+    if (openFb)
+        rlEnableFramebuffer(openFb);
+}
+
 // Load shader storage buffer object (SSBO): DEVICE_LOCAL storage buffer, optional initial data
 unsigned int rlLoadShaderBuffer(unsigned int size, const void *data, int usageHint)
 {

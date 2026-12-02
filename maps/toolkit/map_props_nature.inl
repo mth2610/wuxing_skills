@@ -2896,6 +2896,24 @@ static void Nature_UpdateShadowShader(Shader shader, float time, Vector2 windDir
     }
 }
 
+static bool Nature_UseLegacyCasterPath(void)
+{
+    static int legacy = -1;
+    if (legacy < 0)
+    {
+        const char *path = getenv("WUXING_VEGETATION_SHADOW_PATH");
+        legacy = path && strcmp(path, "legacy") == 0;
+    }
+    return legacy != 0;
+}
+
+static float Nature_CasterSeismicAmplitude(void)
+{
+    Vector4 params, profile;
+    MapManager_GetGroundWaveParams(NULL, &params, &profile);
+    return (profile.w > 0.5f && params.z > 0.0001f) ? params.z : 0.0f;
+}
+
 #include "maps/toolkit/map_props_meadow.inl"
 #include "maps/toolkit/map_props_flowers.inl"
 #include "maps/toolkit/map_props_colau.inl"

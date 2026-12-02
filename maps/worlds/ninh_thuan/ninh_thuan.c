@@ -642,7 +642,6 @@ void InitNinhThuanMap(void)
     s_prevAtmoMode = Atmosphere_GetMode();
     Atmosphere_SetMode(ATMO_MODE_DESERT_DUST);
     Atmosphere_Configure(kMapCenter, (Vector3){28.0f, 1.8f, 28.0f}, 360, (Color){248, 220, 174, 255});
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     EnvCloudShadowConfig cloudConfig = {
         .enabled = true,
         .strength = 0.22f,
@@ -1011,7 +1010,6 @@ void UnloadNinhThuanMap(void)
     Atmosphere_SetMode(s_prevAtmoMode);
     ColorGradeLut_UseNeutral();
     PostFX_ClearMapProfile();
-    PostFX_SetHeatHaze(0.0f, 0.0f, 0.0f);
     Environment_SetSunIntensity(1.0f);
     MapProp_SetGroundBiomeProfile(NULL);
     MapProp_SetRockAridMode(0.0f);

@@ -475,6 +475,8 @@ typedef struct
     bool realShadowReady;
     bool visibleThisFrame;
     bool ready;
+    BoundingBox shadowBounds;
+    bool shadowBoundsReady;
 } MapMeadowChunk;
 
 typedef struct
@@ -629,6 +631,8 @@ typedef struct
     int instanceOffset;
     bool ownsInstanceTexture;
     bool parametric;
+    BoundingBox shadowBounds;
+    bool shadowBoundsReady;
 } MapFlowerField;
 
 MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, int count,

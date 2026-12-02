@@ -19,11 +19,7 @@ uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
 
-uniform sampler2D u_interactionMap;
-uniform vec2 u_interactionCenter;
-uniform float u_interactionWorldSize;
-uniform float u_interactionMaxBend;
-uniform int u_interactionEnabled;
+#include "maps/toolkit/shaders/colau_wind.glsl"
 
 uniform sampler2D u_coLauInstances;
 uniform int u_lodStride;
@@ -91,48 +87,9 @@ void main()
 
     // Macro wind sway
     float h = clamp(vertexPosition.y / 1.65, 0.0, 1.0);
-    float maxAllowedBend = min(max(u_interactionMaxBend * 0.85, 0.05), stemH * 0.42);
-    vec2 windBend = NatureVegetationWindBend(
-        rootWorld, vec2(seed, 0.85), u_time, u_windStrength, maxAllowedBend);
-    windBend += NatureDominantWindImpact(rootWorld) * 0.85;
-
-    // Player / skill interaction push
-    if (u_interactionEnabled != 0 && u_interactionWorldSize > 0.0001) {
-        vec2 uvOffset = (rootWorld.xz - u_interactionCenter) / u_interactionWorldSize;
-        float maxAxis = max(abs(uvOffset.x), abs(uvOffset.y));
-        if (maxAxis < 0.5) {
-            vec2 interactionUV = uvOffset + 0.5;
-            vec3 sampleValue = textureLod(u_interactionMap, interactionUV, 0.0).rgb;
-            vec2 pushDirection = sampleValue.rg * 2.0 - 1.0;
-            float edgeFeather = clamp((0.50 - maxAxis) * 12.5, 0.0, 1.0);
-            edgeFeather *= edgeFeather * (3.0 - 2.0 * edgeFeather);
-            windBend += pushDirection * (sampleValue.b * edgeFeather * maxAllowedBend);
-        }
-    }
-
-    float bendSq = dot(windBend, windBend);
-    float bendMag = 0.0;
-    if (bendSq > maxAllowedBend * maxAllowedBend) {
-        windBend *= maxAllowedBend * inversesqrt(bendSq);
-        bendMag = maxAllowedBend;
-    } else if (bendSq > 1e-10) {
-        bendMag = sqrt(bendSq);
-    }
-
-    // Stem bend (quadratic with height)
-    vec3 stemOffset = vec3(windBend.x, -0.08 * bendMag, windBend.y) * (h * h);
-    worldPos += stemOffset;
-    localPos += stemOffset;
-
-    // Micro strand flutter
-    if (isStrand > 0.5) {
-        float tFlut = u_time * 5.2 + rd * 40.0;
-        float sa = sin(tFlut);
-        float ca = cos(tFlut * 0.94);
-        vec3 flutter = vec3(sa, 0.35 * sa * ca, ca) * 0.016 * pow(u, 1.4) * (0.6 + 0.4 * u_windStrength) * sc;
-        worldPos += flutter;
-        localPos += flutter;
-    }
+    vec3 windOffset = CoLauWindOffset(rootWorld, seed, stemH, h, u, rd, sc, isStrand);
+    worldPos += windOffset;
+    localPos += windOffset;
 
     // Camera-facing ribbon expansion for strands
     vec3 toCam = u_viewPos - worldPos;
