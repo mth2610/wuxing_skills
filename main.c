@@ -2604,11 +2604,13 @@ int main(int argc, char **argv) {
         if (s_worstWindow >= 1) { s_worstWindow = 0; s_msWorst = msNow; }
         if (currentScreen == SCREEN_VFX_TESTER)
             VFXTest_SetPerformanceTelemetry(GetFPS(), s_msAvg, s_msWorst);
+        else if (currentScreen == SCREEN_SKILL_SANDBOX)
+            UIPanel_SetPerformanceTelemetry(GetFPS(), s_msAvg);
 
         if (currentScreen == SCREEN_SKILL_SANDBOX) {
             DrawUIPanel(&uiState);
             DrawSandboxTouchControls(&player);
-            if (uiState.isPanelOpen) {
+            if (UIPanel_IsHelpOpen()) {
                 DrawSandboxHUD();
             }
         } else if (currentScreen == SCREEN_VFX_TESTER && (!renderVFXMode || captureVFXUI)) {
@@ -2636,8 +2638,9 @@ int main(int argc, char **argv) {
             GameScreen_DrawHUD(&player);
         }
 
-        const bool showRootDiagnostics = currentScreen != SCREEN_VFX_TESTER ||
-                                         !VFXTest_ShouldHideDebugOverlays();
+        const bool showRootDiagnostics = (currentScreen != SCREEN_VFX_TESTER &&
+                                          currentScreen != SCREEN_SKILL_SANDBOX) ||
+                                         (currentScreen == SCREEN_VFX_TESTER && !VFXTest_ShouldHideDebugOverlays());
         // Frame-time readout. FPS alone cannot be tuned with: it is a reciprocal, so equal FPS
         // steps are unequal amounts of work (60->50 is 3.3 ms, 30->25 is 6.7 ms), and under vsync
         // it snaps to refresh divisors and hides every partial win. Milliseconds are LINEAR in the

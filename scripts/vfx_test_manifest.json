@@ -273,18 +273,6 @@
       "trigger_call": "VFX_ComposeMistVeil($POS, 5.5f, 4.5f)"
     },
     {
-      "source": "common/vc_motion_field_ribbons.inl",
-      "fn": "VFX_ComposeMotionFieldRibbons",
-      "label": "MOTION FIELD RIBBONS",
-      "category": "common",
-      "fixture": "static",
-      "lifecycle": "trail",
-      "_auto": true,
-      "type": "continuous",
-      "spawn_call": "VFX_ComposeMotionFieldRibbons($POS)",
-      "kill_fn": "VFX_KillMotionFieldRibbons"
-    },
-    {
       "source": "common/vc_optical_flare.inl",
       "fn": "VFX_ComposeOpticalFlare",
       "label": "OPTICAL FLARE",
@@ -376,17 +364,6 @@
       "type": "continuous",
       "spawn_call": "VFX_ComposeSmokeColumn($POS, VC_MAT_METAL, 0.55f, 5.0f, VFX_COLUMN_SMOKE, true)",
       "kill_fn": "VFX_SmokeColumn_Stop"
-    },
-    {
-      "source": "common/vc_smoke_puff.inl",
-      "fn": "VFX_ComposeSmokePuff",
-      "label": "SMOKE PUFF",
-      "category": "common",
-      "fixture": "burst",
-      "lifecycle": "event",
-      "_auto": true,
-      "type": "oneshot",
-      "trigger_call": "VFX_ComposeSmokePuff($POS, VC_MAT_FIRE, 1.5f, 1.0f)"
     },
     {
       "source": "common/vc_smoke_volume.inl",

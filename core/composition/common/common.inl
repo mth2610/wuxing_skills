@@ -4,8 +4,6 @@
 // ORDER MATTERS in exactly two places, because these are pasted into ONE
 // translation unit and later files read earlier files' statics:
 //   - vc_common.inl first: it defines the shared draw/colour helpers.
-//   - vc_smoke_puff.inl before vc_energy_burst.inl and fire/flame_volume.inl:
-//     both call SmokePuff_InitShared() and read its sheet.
 // Everything else here is independent.
 //
 // F0 (28/07/2026) deleted every composition predating the Đợt E/F rebuild; what
@@ -14,9 +12,8 @@
 // than editing it here, or the next sync will overwrite the edit.
 
 // @gen:common_includes begin
-// 20 include(s) — auto-managed by sync_vfx_test.py
+// 19 include(s) — auto-managed by sync_vfx_test.py
 #include "vc_common.inl"
-#include "vc_smoke_puff.inl"
 #include "vc_smoke_volume.inl"
 #include "vc_rune_circle.inl"
 #include "vc_dissolve_exit.inl"

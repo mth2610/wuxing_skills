@@ -1,5 +1,8 @@
 #include "sandbox/ui_panel.h"
 #include "sandbox/sandbox_core.h"
+#include "sandbox/vfx_recorder.h"
+#include "skills/vo_hoc/vo_hoc_codex.h"
+#include "skills/skills_vfx_manifest.h"
 #include "ui/ui_wardrobe.h"
 #include "entities/entities.h"
 #include "core/particles/gpu/particle_gpu_legacy.h"
@@ -13,17 +16,46 @@
 #include <string.h>
 
 // Real TTF font instead of raylib's small-size-unreadable default bitmap
-// font — drop a .ttf at assets/fonts/ui_font.ttf to pick it up (falls back
-// to the default font automatically if that file isn't there yet, see
-// ResourceManager_LoadFont). baseSize 32 keeps the atlas sharp when drawn
-// smaller via DrawTextEx.
+// font — ResourceManager_LoadFont loads full Vietnamese Unicode codepoints.
+// s_uiFontSm (20px) keeps 11–16px Vietnamese diacritics razor-sharp.
 static Font s_uiFont;
+static Font s_uiFontSm;
 
+static Font UIPickFont(float fontSize) {
+  if (fontSize <= 16.0f && s_uiFontSm.texture.id > 0) return s_uiFontSm;
+  return s_uiFont;
+}
 static void UIText(const char *text, float x, float y, float fontSize, Color color) {
-  DrawTextEx(s_uiFont, text, (Vector2){x, y}, fontSize, 1.0f, color);
+  DrawTextEx(UIPickFont(fontSize), text, (Vector2){x, y}, fontSize, 0.8f, color);
 }
 static float UITextWidth(const char *text, float fontSize) {
-  return MeasureTextEx(s_uiFont, text, fontSize, 1.0f).x;
+  return MeasureTextEx(UIPickFont(fontSize), text, fontSize, 0.8f).x;
+}
+
+// Draws UTF-8 text truncated cleanly with "..." if wider than maxWidth.
+static void UITextClipped(const char *text, float x, float y, float fontSize, float maxWidth, Color color) {
+  if (!text || text[0] == '\0') return;
+  if (UITextWidth(text, fontSize) <= maxWidth) {
+    UIText(text, x, y, fontSize, color);
+    return;
+  }
+  char buf[128];
+  size_t len = strlen(text);
+  if (len >= sizeof(buf) - 4) len = sizeof(buf) - 4;
+  memcpy(buf, text, len);
+  buf[len] = '\0';
+  while (len > 0) {
+    // Step back to a UTF-8 lead byte so we never cut a Vietnamese glyph in half.
+    len--;
+    while (len > 0 && ((unsigned char)buf[len] & 0xC0) == 0x80) len--;
+    buf[len] = '\0';
+    char trial[132];
+    snprintf(trial, sizeof(trial), "%s...", buf);
+    if (UITextWidth(trial, fontSize) <= maxWidth) {
+      UIText(trial, x, y, fontSize, color);
+      return;
+    }
+  }
 }
 
 static Rectangle rectQty[5];
@@ -33,11 +65,38 @@ static float sizes[3] = {1.0f, 1.5f, 2.0f};
 static Rectangle rectAnchor[2];
 static Rectangle rectPath[3];
 static Rectangle rectPortalToggle;
-static Rectangle skillButtons[64];
 static Rectangle togglePanelBtn;
 static Rectangle backBtn;
 static Rectangle wardrobeBtn;
+static Rectangle helpBtn;
+static Rectangle dummyToggleBtn;
+static Rectangle recBtn;
+static Rectangle headerBar;
 static bool s_wardrobeArmed = false;
+static bool s_helpOpen = false;
+static bool s_dummyBarOpen = false;
+static bool s_recArmed = false;
+static float s_uiTelemetryFps = 0.0f;
+static float s_uiTelemetryFrameMs = 0.0f;
+
+void UIPanel_SetPerformanceTelemetry(float fps, float frameTimeMs) {
+  s_uiTelemetryFps = fps;
+  s_uiTelemetryFrameMs = frameTimeMs;
+}
+
+bool UIPanel_IsHelpOpen(void) {
+  return s_helpOpen;
+}
+
+static void UIDrawSleekButton(Rectangle rect, const char *label, bool active, bool hover) {
+  Color bg = active ? (Color){43, 86, 112, 250}
+                    : (hover ? (Color){36, 46, 59, 245} : (Color){24, 30, 39, 240});
+  Color border = active ? SKYBLUE : (hover ? (Color){120, 145, 170, 255} : (Color){74, 88, 106, 255});
+  DrawRectangleRounded(rect, 0.16f, 4, bg);
+  DrawRectangleRoundedLines(rect, 0.16f, 4, border);
+  float tw = UITextWidth(label, 12.0f);
+  UIText(label, rect.x + (rect.width - tw) * 0.5f, rect.y + (rect.height - 12.0f) * 0.5f, 12.0f, RAYWHITE);
+}
 
 // --- Training dummy CC test buttons (entities/entities.h §12) ---
 static Rectangle dummyStunBtn;
@@ -50,10 +109,362 @@ static Rectangle sunTimeSlider;
 static bool isDraggingSunSlider = false;
 static float sunTimeNorm = 0.35f; // Initial default morning/day (~0.35)
 
-static int hoverSkillIndex = -1;
 static int skillOrder[64];
-static int draggedSkillSlot = -1;
-static Vector2 dragOffset = { 0, 0 };
+
+// =============================================================================
+// Hierarchical Vietnamese Skill Picker (Hệ -> Bộ Võ Học -> Chiêu Thức)
+// =============================================================================
+#define PICKER_ELEM_COUNT 6 // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim, 5=Thái Cực
+#define PICKER_TAB_COUNT  7 // 0=Tất cả, 1..6=elements 0..5
+#define PICKER_MAX_GROUPS 32
+#define PICKER_MAX_ITEMS  64
+
+typedef struct {
+  char displayName[96];
+  const char *setName;
+  const char *roleLabel;
+  VoHocSetId setId;
+  int element;        // 0..5
+  bool isSupport;
+  bool isVoHoc;
+  float mana;
+  float cooldown;
+} SkillDisplayMeta;
+
+typedef struct {
+  int element;
+  VoHocSetId setId;
+  const char *setName;
+  int skillCount;
+  Rectangle headerRect; // content-space (before scroll)
+} SkillPickerGroup;
+
+typedef struct {
+  int skillIdx;
+  Rectangle cardRect;   // content-space (before scroll)
+  SkillDisplayMeta meta;
+} SkillPickerItem;
+
+static Rectangle s_pickerCard;
+static Rectangle s_pickerViewport;
+static Rectangle s_pickerFooter;
+static Rectangle s_pickerScrollTrack;
+static Rectangle s_elemTabRects[PICKER_TAB_COUNT];
+static int s_elemTabCounts[PICKER_TAB_COUNT];
+static int s_selectedElementFilter = -1; // -1 = Tất cả, 0..5 = specific element
+static float s_pickerScrollY = 0.0f;
+static float s_pickerContentH = 0.0f;
+static bool s_isDraggingPickerScroll = false;
+static float s_pickerScrollDragOffset = 0.0f;
+static int s_hoverSkillIdx = -1;
+static int s_activeSkillIdxForLayout = 0;
+
+static Color Picker_VfxCatColor(SkillVfxCategory cat) {
+  switch (cat) {
+    case SKILL_VFX_CAT_COMPOSITION: return (Color){ 242, 198, 108, 255 };
+    case SKILL_VFX_CAT_LIQUID:      return (Color){  88, 192, 248, 255 };
+    case SKILL_VFX_CAT_PARTICLE:    return (Color){ 246, 134,  92, 255 };
+    case SKILL_VFX_CAT_TRAIL:       return (Color){  92, 228, 224, 255 };
+    case SKILL_VFX_CAT_MODEL:       return (Color){ 214, 152, 248, 255 };
+    case SKILL_VFX_CAT_MOTION:      return (Color){ 102, 224, 156, 255 };
+    case SKILL_VFX_CAT_LIGHT_CAM:   return (Color){ 252, 232, 128, 255 };
+    default:                        return (Color){ 190, 200, 214, 255 };
+  }
+}
+
+static float Picker_ComputeVfxFooterHeight(int skillIdx, float panelW) {
+  const char *regName = GetRegisteredSkillName(skillIdx);
+  const SkillVfxManifestEntry *vfx = SkillVfxManifest_Find(regName);
+  if (!vfx || vfx->count <= 0) {
+    return 54.0f;
+  }
+  float innerW = fmaxf(120.0f, panelW - 24.0f);
+  float curX = 0.0f;
+  int rows = 1;
+  const float gapX = 5.0f;
+  for (int i = 0; i < vfx->count; i++) {
+    float pillW = UITextWidth(vfx->tags[i].label, 11.5f) + 20.0f;
+    if (curX > 0.0f && curX + pillW > innerW) {
+      rows++;
+      curX = 0.0f;
+    }
+    curX += pillW + gapX;
+  }
+  float h = 44.0f + rows * 24.0f + 8.0f;
+  if (h > 168.0f) h = 168.0f;
+  return h;
+}
+
+static SkillPickerGroup s_pickerGroups[PICKER_MAX_GROUPS];
+static int s_pickerGroupCount = 0;
+static SkillPickerItem s_pickerItems[PICKER_MAX_ITEMS];
+static int s_pickerItemCount = 0;
+
+static const char *Picker_ElementName(int elem) {
+  switch (elem) {
+    case 0: return "Thủy";
+    case 1: return "Mộc";
+    case 2: return "Hỏa";
+    case 3: return "Thổ";
+    case 4: return "Kim";
+    case 5: return "Thái Cực";
+    default: return "Khác";
+  }
+}
+
+static Color Picker_ElementColor(int elem) {
+  switch (elem) {
+    case 0: return (Color){ 64, 174, 240, 255 }; // Thủy
+    case 1: return (Color){ 68, 212, 134, 255 }; // Mộc
+    case 2: return (Color){ 242, 98, 76, 255 };  // Hỏa
+    case 3: return (Color){ 234, 158, 62, 255 }; // Thổ
+    case 4: return (Color){ 186, 202, 216, 255 };// Kim
+    case 5: return (Color){ 182, 118, 238, 255 };// Thái Cực
+    default: return (Color){ 226, 192, 118, 255 };
+  }
+}
+
+static int Picker_InferElementFromColor(Color c) {
+  const Color kRef[PICKER_ELEM_COUNT] = {
+    ELEMENT_COLOR_WATER,
+    ELEMENT_COLOR_WOOD,
+    ELEMENT_COLOR_FIRE,
+    ELEMENT_COLOR_EARTH,
+    ELEMENT_COLOR_METAL,
+    ELEMENT_COLOR_TAIJI,
+  };
+  int bestElem = 0;
+  int bestDist = 999999;
+  for (int i = 0; i < PICKER_ELEM_COUNT; i++) {
+    int dr = (int)c.r - (int)kRef[i].r;
+    int dg = (int)c.g - (int)kRef[i].g;
+    int db = (int)c.b - (int)kRef[i].b;
+    int d = dr * dr + dg * dg + db * db;
+    if (d < bestDist) {
+      bestDist = d;
+      bestElem = i;
+    }
+  }
+  return bestElem;
+}
+
+static void Picker_ResolveSkillMeta(int skillIdx, SkillDisplayMeta *out) {
+  memset(out, 0, sizeof(*out));
+  const char *regName = GetRegisteredSkillName(skillIdx);
+  if (!regName) regName = "UNKNOWN";
+
+  const VoHocSkillDef *vh = VoHoc_FindByName(regName);
+  if (vh != NULL) {
+    snprintf(out->displayName, sizeof(out->displayName), "%s",
+             vh->displayName ? vh->displayName : regName);
+    out->setId = vh->setId;
+    out->setName = VoHoc_GetSetName(vh->setId);
+    out->element = (vh->element >= 0 && vh->element < PICKER_ELEM_COUNT)
+                       ? vh->element
+                       : Picker_InferElementFromColor(GetRegisteredSkillColor(skillIdx));
+    out->isSupport = (vh->role == VH_ROLE_SUPPORT);
+    out->roleLabel = out->isSupport ? "Trợ" : "Đả";
+    out->isVoHoc = true;
+    out->mana = vh->mana;
+    out->cooldown = vh->cooldown;
+    return;
+  }
+
+  // Standalone / legacy skills not in VoHoc codex
+  typedef struct {
+    const char *regName;
+    const char *viName;
+    int element;
+  } BasicSkillMap;
+
+  static const BasicSkillMap kBasicMap[] = {
+    { "TIDAL_STREAM",        "Triều Lưu Xung Kích",   0 },
+    { "ICE_CRYSTAL_LANCE",   "Băng Tinh Thương",      0 },
+    { "WATER_SHIELD",        "Thủy Kính Hộ Thuẫn",    0 },
+    { "WATER_PROJECTILE",    "Thủy Tiễn",             0 },
+    { "VINE_SNARE",          "Đằng Mạn Triền Nhiễu",  1 },
+    { "WOOD_ROOTS",          "Cổ Mộc Trói Buộc",      1 },
+    { "INFERNO_SURGE",       "Liệt Diễm Cuồng Triều", 2 },
+    { "FIRE_BALL",           "Hỏa Cầu Thuật",         2 },
+    { "EARTH_DISC_VOLLEY",   "Thạch Luân Liên Kích",  3 },
+    { "EARTH_PILLAR_PRISON", "Thạch Trụ Lao Ngục",    3 },
+    { "SAND_STORM",          "Cuồng Sa Bão Táp",      3 },
+    { "METAL_BLADE_STORM",   "Kiếm Nhận Cuồng Phong", 4 },
+    { "METAL_PROJECTILE",    "Kim Châm Phi Đao",      4 },
+    { "GALAXY_SPIRAL",       "Ngân Hà Toàn Qua",      5 },
+    { "LIGHTNING",           "Thiên Lôi Dẫn",         5 },
+    { "WIND_STORM",          "Cửu Tiêu Cuồng Phong",  5 },
+  };
+
+  out->setId = VH_SET_NONE;
+  out->setName = "Chiêu Thức Cơ Bản";
+  out->roleLabel = "Cơ bản";
+  out->isSupport = false;
+  out->isVoHoc = false;
+  out->mana = 0.0f;
+  out->cooldown = 0.0f;
+
+  for (int i = 0; i < (int)(sizeof(kBasicMap) / sizeof(kBasicMap[0])); i++) {
+    if (strcmp(regName, kBasicMap[i].regName) == 0) {
+      snprintf(out->displayName, sizeof(out->displayName), "%s", kBasicMap[i].viName);
+      out->element = kBasicMap[i].element;
+      return;
+    }
+  }
+
+  // Fallback: prettify SNAKE_CASE into Title Case and infer element from color
+  out->element = Picker_InferElementFromColor(GetRegisteredSkillColor(skillIdx));
+  bool capNext = true;
+  size_t wi = 0;
+  for (size_t ri = 0; regName[ri] != '\0' && wi + 1 < sizeof(out->displayName); ri++) {
+    char c = regName[ri];
+    if (c == '_') {
+      out->displayName[wi++] = ' ';
+      capNext = true;
+    } else if (capNext) {
+      out->displayName[wi++] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+      capNext = false;
+    } else {
+      out->displayName[wi++] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+  }
+  out->displayName[wi] = '\0';
+}
+
+static float Picker_MaxScroll(void) {
+  float m = s_pickerContentH - s_pickerViewport.height;
+  return m > 0.0f ? m : 0.0f;
+}
+
+static void SkillPicker_BuildLayout(float topY, float rightColX) {
+  float sh = (float)GetScreenHeight();
+  float panelX = 12.0f;
+  float panelY = topY + 76.0f;
+  float maxAvailW = rightColX - panelX - 18.0f;
+  float panelW = fminf(576.0f, maxAvailW);
+  if (panelW < 360.0f) panelW = fmaxf(320.0f, maxAvailW);
+  float panelH = fmaxf(260.0f, sh - panelY - 14.0f);
+
+  s_pickerCard = (Rectangle){ panelX, panelY, panelW, panelH };
+
+  // Element filter tabs row (below 34px title header)
+  float tabPadX = 10.0f;
+  float tabGap = 5.0f;
+  float tabY = panelY + 36.0f;
+  float tabH = 28.0f;
+  float availTabW = panelW - tabPadX * 2.0f - tabGap * (PICKER_TAB_COUNT - 1);
+  // Slightly wider tabs for "Tất cả" (0) and "Thái Cực" (6)
+  static const float kTabWeights[PICKER_TAB_COUNT] = { 1.15f, 0.92f, 0.88f, 0.90f, 0.88f, 0.86f, 1.32f };
+  float totalWeight = 0.0f;
+  for (int t = 0; t < PICKER_TAB_COUNT; t++) totalWeight += kTabWeights[t];
+  float tx = panelX + tabPadX;
+  for (int t = 0; t < PICKER_TAB_COUNT; t++) {
+    float tw = availTabW * (kTabWeights[t] / totalWeight);
+    s_elemTabRects[t] = (Rectangle){ tx, tabY, tw, tabH };
+    tx += tw + tabGap;
+  }
+
+  float footerH = Picker_ComputeVfxFooterHeight(s_activeSkillIdxForLayout, panelW);
+  s_pickerFooter = (Rectangle){ panelX, panelY + panelH - footerH, panelW, footerH };
+
+  float vpY = tabY + tabH + 8.0f;
+  float vpH = fmaxf(80.0f, s_pickerFooter.y - vpY - 4.0f);
+  s_pickerViewport = (Rectangle){ panelX + 10.0f, vpY, panelW - 24.0f, vpH };
+  s_pickerScrollTrack = (Rectangle){ s_pickerViewport.x + s_pickerViewport.width + 5.0f,
+                                     vpY + 2.0f, 5.0f, fmaxf(20.0f, vpH - 4.0f) };
+
+  // Resolve metadata for all registered skills & count per element
+  int skillCount = GetRegisteredSkillCount();
+  if (skillCount > PICKER_MAX_ITEMS) skillCount = PICKER_MAX_ITEMS;
+
+  SkillDisplayMeta metas[PICKER_MAX_ITEMS];
+  for (int t = 0; t < PICKER_TAB_COUNT; t++) s_elemTabCounts[t] = 0;
+  for (int i = 0; i < skillCount; i++) {
+    int idx = skillOrder[i];
+    if (idx < 0 || idx >= skillCount) idx = i;
+    Picker_ResolveSkillMeta(idx, &metas[i]);
+    s_elemTabCounts[0]++;
+    if (metas[i].element >= 0 && metas[i].element < PICKER_ELEM_COUNT) {
+      s_elemTabCounts[metas[i].element + 1]++;
+    }
+  }
+
+  // Group hierarchically: Element (0..5) -> Martial Arts Set (named sets first, then VH_SET_NONE)
+  s_pickerGroupCount = 0;
+  s_pickerItemCount = 0;
+
+  static const VoHocSetId kSetOrder[] = {
+    VH_SET_THUY_TRIEU_QUYEN_PHAP,
+    VH_SET_GIANG_LONG_THAP_BAT_CHUONG,
+    VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
+    VH_SET_BAN_THACH_BAT_CUC_QUYEN,
+    VH_SET_THIEN_CANG_DOAN_KIM_KIEM,
+    VH_SET_NONE,
+  };
+  const int kSetOrderCount = (int)(sizeof(kSetOrder) / sizeof(kSetOrder[0]));
+
+  int cols = (s_pickerViewport.width >= 420.0f) ? 2 : 1;
+  float colGap = 8.0f;
+  float rowGap = 6.0f;
+  float cardW = (s_pickerViewport.width - colGap * (cols - 1)) / (float)cols;
+  float cardH = 38.0f;
+  float headerH = 26.0f;
+  float curY = 2.0f;
+
+  for (int elem = 0; elem < PICKER_ELEM_COUNT; elem++) {
+    if (s_selectedElementFilter >= 0 && s_selectedElementFilter != elem) continue;
+
+    for (int si = 0; si < kSetOrderCount; si++) {
+      VoHocSetId setId = kSetOrder[si];
+      int matchedSlots[PICKER_MAX_ITEMS];
+      int matchedCount = 0;
+      const char *resolvedSetName = NULL;
+
+      for (int i = 0; i < skillCount; i++) {
+        if (metas[i].element == elem && metas[i].setId == setId) {
+          matchedSlots[matchedCount++] = i;
+          if (!resolvedSetName) resolvedSetName = metas[i].setName;
+        }
+      }
+      if (matchedCount == 0) continue;
+
+      if (s_pickerGroupCount < PICKER_MAX_GROUPS) {
+        SkillPickerGroup *g = &s_pickerGroups[s_pickerGroupCount++];
+        g->element = elem;
+        g->setId = setId;
+        g->setName = resolvedSetName ? resolvedSetName : "Chiêu Thức Cơ Bản";
+        g->skillCount = matchedCount;
+        g->headerRect = (Rectangle){ s_pickerViewport.x, curY, s_pickerViewport.width, headerH };
+      }
+      curY += headerH + 6.0f;
+
+      for (int m = 0; m < matchedCount; m++) {
+        if (s_pickerItemCount >= PICKER_MAX_ITEMS) break;
+        int slot = matchedSlots[m];
+        int col = m % cols;
+        int row = m / cols;
+        SkillPickerItem *it = &s_pickerItems[s_pickerItemCount++];
+        it->skillIdx = skillOrder[slot];
+        if (it->skillIdx < 0 || it->skillIdx >= skillCount) it->skillIdx = slot;
+        it->meta = metas[slot];
+        it->cardRect = (Rectangle){
+          s_pickerViewport.x + col * (cardW + colGap),
+          curY + row * (cardH + rowGap),
+          cardW,
+          cardH
+        };
+      }
+
+      int rows = (matchedCount + cols - 1) / cols;
+      curY += rows * (cardH + rowGap) + 8.0f;
+    }
+  }
+
+  s_pickerContentH = curY + 4.0f;
+  float maxS = Picker_MaxScroll();
+  if (s_pickerScrollY > maxS) s_pickerScrollY = maxS;
+  if (s_pickerScrollY < 0.0f) s_pickerScrollY = 0.0f;
+}
 
 // --- Sandbox live-tuning panel (RegisterSkillTunables consumers only) ---
 // Refreshed whenever the selected skill changes; drag a slider to write
@@ -104,14 +515,28 @@ static Rectangle tunableTabRects[TUNABLE_MAX_TABS];
 // or how many tunables a phase ends up with.
 // Top Y values tightened (was 340/380) to match the compacted control block
 // above (Quantity..GPU status now ends around y=240 instead of y=340).
-#define TUNABLE_PANEL_X 770.0f
-#define TUNABLE_TAB_ROW_TOP 360.0f
-#define TUNABLE_TAB_ROW_H 30.0f
-#define TUNABLE_PANEL_TOP 400.0f
-#define TUNABLE_LABEL_ROW_H 22.0f
-#define TUNABLE_SLIDER_ROW_H 28.0f
-#define TUNABLE_ROW_GAP 14.0f
-#define TUNABLE_BOTTOM_MARGIN 20.0f
+#define TUNABLE_PANEL_X (UIPanel_RightColX() + 14.0f)
+#define TUNABLE_TAB_ROW_TOP (UIPanel_TopY() + 266.0f)
+#define TUNABLE_TAB_ROW_H 28.0f
+#define TUNABLE_PANEL_TOP (UIPanel_TopY() + 302.0f)
+#define TUNABLE_LABEL_ROW_H 20.0f
+#define TUNABLE_SLIDER_ROW_H 26.0f
+#define TUNABLE_ROW_GAP 12.0f
+#define TUNABLE_BOTTOM_MARGIN 16.0f
+
+static float UIPanel_TopY(void) {
+#if defined(PLATFORM_ANDROID)
+  return 92.0f;
+#else
+  return 16.0f;
+#endif
+}
+
+static float UIPanel_RightColX(void) {
+  float w = (float)GetScreenWidth();
+  float x = w - 506.0f;
+  return (x > 690.0f) ? x : 690.0f;
+}
 
 static float tunableScrollY = 0.0f;   // 0 = scrolled to top
 static float tunableContentH = 0.0f;  // total content height (content-space)
@@ -228,83 +653,80 @@ static void RefreshTunableLayout(int skillIndex) {
   rectTunableSave = (Rectangle){TUNABLE_PANEL_X + 420.0f, TUNABLE_TAB_ROW_TOP - 44.0f, 130, 34};
 }
 
-void InitUIPanel(void) {
-  s_uiFont = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 32);
+static void UIPanel_UpdateLayout(void) {
+  float w = (float)GetScreenWidth();
+  float top = UIPanel_TopY();
+  headerBar = (Rectangle){12.0f, top, w - 24.0f, 40.0f};
 
-  // Taller than a mouse-era 32px so they are reliable TOUCH targets (a finger tap a few px
-  // off-center was missing the old thin buttons - see the Android back-button hit issue).
-  // NOTE: the whole panel starts at y=95, not the top edge. Android reserves the top 84px as a
-  // MANDATORY system-gesture inset (notification-shade pull) - confirmed on the Mali A33 via
-  // `dumpsys window` (`mandatorySystemGestures frame=[0,0][2400,84] sideHint=TOP`). Real finger
-  // taps on anything inside that band are intermittently stolen by the OS ("highlights but no
-  // action / hên xui" - the touch never reaches the app; verified with TOUCHDBG: taps there log
-  // nothing while an adb-injected tap, which bypasses the OS gesture layer, works). This band is
-  // MANDATORY and cannot be excluded via setSystemGestureExclusionRects, so the only fix is to
-  // keep interactive UI out of it. Every Y below (and TUNABLE_*_TOP) is shifted down together so
-  // relative layout is unchanged - do NOT move a single row back up into y<84.
-  togglePanelBtn = (Rectangle){20, 95, 175, 32};
-  backBtn = (Rectangle){200, 95, 155, 32};
+  float rightEdge = headerBar.x + headerBar.width - 6.0f;
+  float btnY = top + 5.0f;
+  float backW = 62.0f, helpW = 62.0f, wardW = 86.0f, skillW = 68.0f, dummyW = 68.0f;
+  float gap = 6.0f;
 
-  // Compacted Training dummy CC test row
-  dummyStunBtn   = (Rectangle){365, 95, 95, 32};
-  dummyLaunchBtn = (Rectangle){465, 95, 105, 32};
-  dummyPullBtn   = (Rectangle){575, 95, 90, 32};
-  dummyResetBtn  = (Rectangle){670, 95, 95, 32};
+  backBtn = (Rectangle){rightEdge - backW, btnY, backW, 30.0f};
+  helpBtn = (Rectangle){backBtn.x - gap - helpW, btnY, helpW, 30.0f};
+  wardrobeBtn = (Rectangle){helpBtn.x - gap - wardW, btnY, wardW, 30.0f};
+  togglePanelBtn = (Rectangle){wardrobeBtn.x - gap - skillW, btnY, skillW, 30.0f};
+  dummyToggleBtn = (Rectangle){togglePanelBtn.x - gap - dummyW, btnY, dummyW, 30.0f};
 
-  // Time-of-day / Sun position slider on top bar
-  sunTimeSlider  = (Rectangle){775, 95, 230, 32};
+  float leftStart = headerBar.x + 12.0f + 135.0f + 125.0f;
+  float sliderW = dummyToggleBtn.x - 10.0f - leftStart;
+  if (sliderW < 130.0f) sliderW = 130.0f;
+  if (sliderW > 220.0f) sliderW = 220.0f;
+  sunTimeSlider = (Rectangle){dummyToggleBtn.x - 10.0f - sliderW, btnY, sliderW, 30.0f};
 
-  // Wardrobe / Tu Do button on top bar
-  wardrobeBtn    = (Rectangle){1015, 95, 120, 32};
+  float recW = 156.0f;
+  recBtn = (Rectangle){w - 12.0f - recW, top + 46.0f, recW, 28.0f};
 
-  // Compacted row pitch (36px, was 50px) and button height (28px, was 35px)
-  // so this whole control block takes noticeably less vertical space,
-  // leaving more room for the (now wider) tuning panel below it.
+  // Dummy CC bar below header left
+  dummyStunBtn   = (Rectangle){12.0f, top + 46.0f, 76.0f, 26.0f};
+  dummyLaunchBtn = (Rectangle){94.0f, top + 46.0f, 82.0f, 26.0f};
+  dummyPullBtn   = (Rectangle){182.0f, top + 46.0f, 74.0f, 26.0f};
+  dummyResetBtn  = (Rectangle){262.0f, top + 46.0f, 78.0f, 26.0f};
+
+  // Right-side skill params block (below Rec button so zero overlap)
+  float rx = UIPanel_RightColX() + 74.0f;
+  float ry = top + 84.0f;
   for (int i = 0; i < 5; i++) {
-    rectQty[i] = (Rectangle){870 + i * 55, 100, 46, 28};
+    rectQty[i] = (Rectangle){rx + i * 48.0f, ry, 42.0f, 26.0f};
   }
   for (int i = 0; i < 3; i++) {
-    rectSize[i] = (Rectangle){870 + i * 92, 136, 84, 28};
+    rectSize[i] = (Rectangle){rx + i * 82.0f, ry + 32.0f, 76.0f, 26.0f};
   }
   for (int i = 0; i < 2; i++) {
-    rectAnchor[i] = (Rectangle){870 + i * 140, 172, 132, 28};
+    rectAnchor[i] = (Rectangle){rx + i * 136.0f, ry + 64.0f, 130.0f, 26.0f};
   }
   for (int i = 0; i < 3; i++) {
-    rectPath[i] = (Rectangle){870 + i * 92, 208, 88, 28};
+    rectPath[i] = (Rectangle){rx + i * 92.0f, ry + 96.0f, 86.0f, 26.0f};
   }
-  rectPortalToggle = (Rectangle){870, 244, 190, 28};
+  rectPortalToggle = (Rectangle){UIPanel_RightColX() + 14.0f, ry + 128.0f, 150.0f, 26.0f};
 
-  int skillCount = GetRegisteredSkillCount();
-  if (skillCount > 64)
-    skillCount = 64;
+  SkillPicker_BuildLayout(top, UIPanel_RightColX());
+}
 
-  // Sắp xếp lưới nút bấm cho tối đa 64 kỹ năng (6 cột) để tránh tràn màn hình
-  float buttonWidth = 110.0f;
-  float buttonHeight = 35.0f;
-  float spacingX = 8.0f;
-  float spacingY = 8.0f;
-  int columns = 6;
-
-  for (int i = 0; i < skillCount; i++) {
-    int col = i % columns;
-    int row = i / columns;
-    skillButtons[i] = (Rectangle){
-        20.0f + col * (buttonWidth + spacingX),
-        140.0f + row * (buttonHeight + spacingY),
-        buttonWidth,
-        buttonHeight
-    };
-  }
-
+void InitUIPanel(void) {
+  s_uiFont = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 32);
+  s_uiFontSm = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 20);
   for (int i = 0; i < 64; i++) {
     skillOrder[i] = i;
   }
+  UIPanel_UpdateLayout();
 }
 
 void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
+  s_activeSkillIdxForLayout = state->activeSkillIndex;
+  UIPanel_UpdateLayout();
+  VFXRecorder_TickToast(GetFrameTime());
+  if (IsKeyPressed(KEY_O)) {
+    VFXRecorder_Toggle(60);
+  }
   state->clickedOnUI = false;
   state->requestedBackToMenu = false;
-  hoverSkillIndex = -1;
+  s_hoverSkillIdx = -1;
+
+  if (CheckCollisionPointRec(mousePos, headerBar)) {
+    state->clickedOnUI = true;
+  }
 
   // Robust touch tap for the top buttons: arm while the touch is DOWN over the button, fire on
   // RELEASE over it. IsMouseButtonPressed (down-edge) was unreliable on Android here - on the
@@ -370,10 +792,32 @@ void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
     }
   }
 
+  static bool s_helpArmed = false, s_dummyToggleArmed = false;
+  Rectangle helpHit = { helpBtn.x, helpBtn.y - 8, helpBtn.width, helpBtn.height + 34 };
+  bool isOverHelp = CheckCollisionPointRec(mousePos, helpHit);
+  if (isOverHelp) { state->clickedOnUI = true; if (downNow) s_helpArmed = true; }
+  if (s_helpArmed && !downNow) {
+    s_helpArmed = false;
+    if (isOverHelp) { s_helpOpen = !s_helpOpen; return; }
+  }
+
+  Rectangle dummyTogHit = { dummyToggleBtn.x, dummyToggleBtn.y - 8, dummyToggleBtn.width, dummyToggleBtn.height + 34 };
+  bool isOverDummyTog = CheckCollisionPointRec(mousePos, dummyTogHit);
+  if (isOverDummyTog) { state->clickedOnUI = true; if (downNow) s_dummyToggleArmed = true; }
+  if (s_dummyToggleArmed && !downNow) {
+    s_dummyToggleArmed = false;
+    if (isOverDummyTog) { s_dummyBarOpen = !s_dummyBarOpen; return; }
+  }
+
+  bool isOverRec = CheckCollisionPointRec(mousePos, recBtn);
+  if (isOverRec) { state->clickedOnUI = true; if (downNow) s_recArmed = true; }
+  if (s_recArmed && !downNow) {
+    s_recArmed = false;
+    if (isOverRec) { VFXRecorder_Toggle(60); return; }
+  }
+
   // --- Training dummy CC test buttons (entities/entities.h §12) ---
-  // Fixed test constants, sized per root CLAUDE.md scale rules (force
-  // 3.0-7.0f vs. real gravity 9.81f) — not wired through RegisterSkillTunables
-  // since that registry is keyed to a skill's activeSkillIndex, not the dummy.
+  if (s_dummyBarOpen) {
   int dummyId = Sandbox_GetTrainingDummyAgentId();
   if (CheckCollisionPointRec(mousePos, dummyStunBtn)) {
     state->clickedOnUI = true;
@@ -401,6 +845,7 @@ void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
       Sandbox_ResetTrainingDummy();
     }
+  }
   }
 
   // --- Time-of-day / Sun position slider interaction ---
@@ -464,91 +909,123 @@ void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
     state->activeSkillIndex = skillOrder[0];
   }
 
-  // Kiểm tra hover nút chiêu thức
-  for (int i = 0; i < availableCount; i++) {
-    if (CheckCollisionPointRec(mousePos, skillButtons[i])) {
-      hoverSkillIndex = i;
-      break;
+  // --- Hierarchical Skill Picker interaction ---
+  bool overPickerCard = CheckCollisionPointRec(mousePos, s_pickerCard);
+  if (overPickerCard || s_isDraggingPickerScroll) {
+    state->clickedOnUI = true;
+  }
+
+  // Mouse wheel scroll inside picker viewport
+  if (CheckCollisionPointRec(mousePos, s_pickerViewport) ||
+      CheckCollisionPointRec(mousePos, s_pickerScrollTrack)) {
+    float wheel = GetMouseWheelMove();
+    if (wheel != 0.0f) {
+      s_pickerScrollY -= wheel * 42.0f;
+      float maxS = Picker_MaxScroll();
+      if (s_pickerScrollY < 0.0f) s_pickerScrollY = 0.0f;
+      if (s_pickerScrollY > maxS) s_pickerScrollY = maxS;
     }
   }
 
-  // CHỐT CHẶN HOVER CHỐNG CLICK XUYÊN UI XUỐNG ĐẤT
-  bool isMouseOverAnyUI = false;
-  if (hoverSkillIndex != -1)
-    isMouseOverAnyUI = true;
-  for (int i = 0; i < 5; i++)
-    if (CheckCollisionPointRec(mousePos, rectQty[i]))
-      isMouseOverAnyUI = true;
-  for (int i = 0; i < 3; i++)
-    if (CheckCollisionPointRec(mousePos, rectSize[i]))
-      isMouseOverAnyUI = true;
-  for (int i = 0; i < 2; i++)
-    if (CheckCollisionPointRec(mousePos, rectAnchor[i]))
-      isMouseOverAnyUI = true;
-  for (int i = 0; i < 3; i++)
-    if (CheckCollisionPointRec(mousePos, rectPath[i]))
-      isMouseOverAnyUI = true;
-  if (CheckCollisionPointRec(mousePos, rectPortalToggle))
-    isMouseOverAnyUI = true;
-
-  if (isMouseOverAnyUI || draggedSkillSlot != -1) {
-    state->clickedOnUI = true;
-  }
-
-  // Xử lý kéo thả và click chuột
-  if (draggedSkillSlot != -1) {
-    state->clickedOnUI = true;
-    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-      int targetSlot = -1;
-      for (int i = 0; i < availableCount; i++) {
-        if (CheckCollisionPointRec(mousePos, skillButtons[i])) {
-          targetSlot = i;
-          break;
-        }
+  // Scrollbar drag
+  float pickerMaxScroll = Picker_MaxScroll();
+  if (pickerMaxScroll > 0.0f) {
+    float thumbH = fmaxf(28.0f, s_pickerScrollTrack.height * (s_pickerViewport.height / s_pickerContentH));
+    float thumbY = s_pickerScrollTrack.y +
+                   (s_pickerScrollTrack.height - thumbH) * (s_pickerScrollY / pickerMaxScroll);
+    Rectangle thumbHit = { s_pickerScrollTrack.x - 5.0f, thumbY, s_pickerScrollTrack.width + 10.0f, thumbH };
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mousePos, thumbHit)) {
+      s_isDraggingPickerScroll = true;
+      s_pickerScrollDragOffset = mousePos.y - thumbY;
+    }
+    if (s_isDraggingPickerScroll) {
+      if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        float denom = fmaxf(1.0f, s_pickerScrollTrack.height - thumbH);
+        float t = (mousePos.y - s_pickerScrollDragOffset - s_pickerScrollTrack.y) / denom;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        s_pickerScrollY = t * pickerMaxScroll;
+      } else {
+        s_isDraggingPickerScroll = false;
       }
-      if (targetSlot != -1 && targetSlot != draggedSkillSlot) {
-        // Hoán đổi vị trí trong danh sách sắp xếp
-        int temp = skillOrder[draggedSkillSlot];
-        skillOrder[draggedSkillSlot] = skillOrder[targetSlot];
-        skillOrder[targetSlot] = temp;
-        state->activeSkillIndex = skillOrder[targetSlot];
-      }
-      draggedSkillSlot = -1;
     }
   } else {
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-      // Click vào phím kỹ năng -> Bắt đầu kéo thả và chọn làm chiêu active
-      if (hoverSkillIndex != -1) {
-        draggedSkillSlot = hoverSkillIndex;
-        dragOffset = (Vector2){ mousePos.x - skillButtons[hoverSkillIndex].x, mousePos.y - skillButtons[hoverSkillIndex].y };
-        state->activeSkillIndex = skillOrder[hoverSkillIndex];
-        state->clickedOnUI = true;
-      }
+    s_isDraggingPickerScroll = false;
+  }
 
-      // Các nút thông số khác
-      for (int i = 0; i < 5; i++) {
-        if (CheckCollisionPointRec(mousePos, rectQty[i])) {
-          state->currentParams.quantity = i + 1;
+  // Element filter tabs click
+  if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    for (int t = 0; t < PICKER_TAB_COUNT; t++) {
+      if (CheckCollisionPointRec(mousePos, s_elemTabRects[t])) {
+        int newFilter = (t == 0) ? -1 : (t - 1);
+        if (newFilter != s_selectedElementFilter) {
+          s_selectedElementFilter = newFilter;
+          s_pickerScrollY = 0.0f;
+          SkillPicker_BuildLayout(UIPanel_TopY(), UIPanel_RightColX());
         }
+        state->clickedOnUI = true;
+        break;
       }
-      for (int i = 0; i < 3; i++) {
-        if (CheckCollisionPointRec(mousePos, rectSize[i])) {
-          state->currentParams.sizeScale = sizes[i];
+    }
+  }
+
+  // Skill cards hover & click (clipped to viewport)
+  if (CheckCollisionPointRec(mousePos, s_pickerViewport) && !s_isDraggingPickerScroll) {
+    for (int i = 0; i < s_pickerItemCount; i++) {
+      Rectangle r = s_pickerItems[i].cardRect;
+      r.y = s_pickerViewport.y + r.y - s_pickerScrollY;
+      if (r.y + r.height < s_pickerViewport.y || r.y > s_pickerViewport.y + s_pickerViewport.height) {
+        continue;
+      }
+      if (CheckCollisionPointRec(mousePos, r)) {
+        s_hoverSkillIdx = s_pickerItems[i].skillIdx;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+          state->activeSkillIndex = s_pickerItems[i].skillIdx;
+          state->clickedOnUI = true;
         }
+        break;
       }
-      for (int i = 0; i < 2; i++) {
-        if (CheckCollisionPointRec(mousePos, rectAnchor[i])) {
-          state->currentParams.anchorType = (CastAnchorType)i;
-        }
+    }
+  }
+
+  // Right-side parameter controls hover/click
+  bool isMouseOverRightUI = false;
+  for (int i = 0; i < 5; i++)
+    if (CheckCollisionPointRec(mousePos, rectQty[i])) isMouseOverRightUI = true;
+  for (int i = 0; i < 3; i++)
+    if (CheckCollisionPointRec(mousePos, rectSize[i])) isMouseOverRightUI = true;
+  for (int i = 0; i < 2; i++)
+    if (CheckCollisionPointRec(mousePos, rectAnchor[i])) isMouseOverRightUI = true;
+  for (int i = 0; i < 3; i++)
+    if (CheckCollisionPointRec(mousePos, rectPath[i])) isMouseOverRightUI = true;
+  if (CheckCollisionPointRec(mousePos, rectPortalToggle)) isMouseOverRightUI = true;
+  if (isMouseOverRightUI) {
+    state->clickedOnUI = true;
+  }
+
+  if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    for (int i = 0; i < 5; i++) {
+      if (CheckCollisionPointRec(mousePos, rectQty[i])) {
+        state->currentParams.quantity = i + 1;
       }
-      for (int i = 0; i < 3; i++) {
-        if (CheckCollisionPointRec(mousePos, rectPath[i])) {
-          state->currentParams.pathType = (CastPathType)i;
-        }
+    }
+    for (int i = 0; i < 3; i++) {
+      if (CheckCollisionPointRec(mousePos, rectSize[i])) {
+        state->currentParams.sizeScale = sizes[i];
       }
-      if (CheckCollisionPointRec(mousePos, rectPortalToggle)) {
-        state->currentParams.showPortal = !state->currentParams.showPortal;
+    }
+    for (int i = 0; i < 2; i++) {
+      if (CheckCollisionPointRec(mousePos, rectAnchor[i])) {
+        state->currentParams.anchorType = (CastAnchorType)i;
       }
+    }
+    for (int i = 0; i < 3; i++) {
+      if (CheckCollisionPointRec(mousePos, rectPath[i])) {
+        state->currentParams.pathType = (CastPathType)i;
+      }
+    }
+    if (CheckCollisionPointRec(mousePos, rectPortalToggle)) {
+      state->currentParams.showPortal = !state->currentParams.showPortal;
     }
   }
 
@@ -624,6 +1101,8 @@ void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
 }
 
 void DrawUIPanel(const UIPanelState *state) {
+  s_activeSkillIdxForLayout = state->activeSkillIndex;
+  UIPanel_UpdateLayout();
   rlDrawRenderBatchActive();
   EndShaderMode();
   BeginBlendMode(BLEND_ALPHA);
@@ -639,84 +1118,89 @@ void DrawUIPanel(const UIPanelState *state) {
 
   Vector2 mousePos = GetMousePosition();
 
-  // Vẽ nút Ẩn/Hiện Bảng Điều Khiển
-  bool isOverToggle = CheckCollisionPointRec(mousePos, togglePanelBtn);
-  Color toggleCol = state->isPanelOpen ? (isOverToggle ? RED : MAROON) : (isOverToggle ? LIME : DARKGREEN);
-  DrawRectangleRounded(togglePanelBtn, 0.2f, 10, toggleCol);
-  DrawRectangleRoundedLines(togglePanelBtn, 0.2f, 10, WHITE);
-
-  const char *toggleText = state->isPanelOpen ? "[X] AN BANG DIEU KHIEN" : "[+] HIEN BANG DIEU KHIEN";
-  float toggleTextW = UITextWidth(toggleText, 13);
-  UIText(toggleText, togglePanelBtn.x + (togglePanelBtn.width - toggleTextW) / 2, togglePanelBtn.y + 9, 13, WHITE);
-
-  // Vẽ nút Back
-  bool isOverBack = CheckCollisionPointRec(mousePos, backBtn);
-  Color backCol = isOverBack ? MAROON : DARKGRAY;
-  DrawRectangleRounded(backBtn, 0.2f, 10, backCol);
-  DrawRectangleRoundedLines(backBtn, 0.2f, 10, WHITE);
-
-  const char *backText = "[<] QUAY LAI MENU";
-  float backTextW = UITextWidth(backText, 13);
-  UIText(backText, backBtn.x + (backBtn.width - backTextW) / 2, backBtn.y + 9, 13, WHITE);
-
-  // Vẽ các nút test CC cho training dummy
+  // Unified sleek dark-slate top header (matching VFX Test Screen)
+  DrawRectangleRounded(headerBar, 0.12f, 4, (Color){15, 20, 27, 230});
   {
-    struct { Rectangle rect; const char *label; Color col; } dummyBtns[4] = {
-      { dummyStunBtn,   "STUN DUMMY",  GetColor(0xB8860BFF) },
-      { dummyLaunchBtn, "LAUNCH DUMMY",MAROON },
-      { dummyPullBtn,   "PULL DUMMY",  DARKBLUE },
-      { dummyResetBtn,  "RESET DUMMY", DARKGRAY },
+    SkillDisplayMeta activeMeta;
+    Picker_ResolveSkillMeta(state->activeSkillIndex, &activeMeta);
+    Color elemCol = Picker_ElementColor(activeMeta.element);
+    DrawCircle((int)(headerBar.x + 14.0f), (int)(headerBar.y + headerBar.height * 0.5f), 4.0f, elemCol);
+    const char *activeLabel = activeMeta.displayName[0] ? activeMeta.displayName : "SKILL SANDBOX";
+    float maxTitleW = fmaxf(120.0f, sunTimeSlider.x - (headerBar.x + 26.0f) - 125.0f);
+    UITextClipped(activeLabel, headerBar.x + 24.0f, headerBar.y + 12.0f, 14.0f, maxTitleW, (Color){244, 238, 226, 255});
+    float nameW = fminf(UITextWidth(activeLabel, 14.0f), maxTitleW);
+    UIText(TextFormat("%.0f FPS  %.1f ms", s_uiTelemetryFps, s_uiTelemetryFrameMs),
+           headerBar.x + 36.0f + nameW, headerBar.y + 13.0f, 12.0f, (Color){155, 168, 184, 230});
+  }
+
+  // Header buttons
+  UIDrawSleekButton(dummyToggleBtn, "Dummy", s_dummyBarOpen, CheckCollisionPointRec(mousePos, dummyToggleBtn));
+  UIDrawSleekButton(togglePanelBtn, "Skills", state->isPanelOpen, CheckCollisionPointRec(mousePos, togglePanelBtn));
+  UIDrawSleekButton(wardrobeBtn, "Tu Do (B)", UI_Wardrobe_IsOpen(), CheckCollisionPointRec(mousePos, wardrobeBtn));
+  UIDrawSleekButton(helpBtn, "Help", s_helpOpen, CheckCollisionPointRec(mousePos, helpBtn));
+  UIDrawSleekButton(backBtn, "Back", false, CheckCollisionPointRec(mousePos, backBtn));
+
+  // Optional Dummy CC strip below header left
+  if (s_dummyBarOpen) {
+    struct { Rectangle rect; const char *label; } dummyBtns[4] = {
+      { dummyStunBtn,   "Stun" },
+      { dummyLaunchBtn, "Launch" },
+      { dummyPullBtn,   "Pull" },
+      { dummyResetBtn,  "Reset" },
     };
     for (int i = 0; i < 4; i++) {
-      bool isOver = CheckCollisionPointRec(mousePos, dummyBtns[i].rect);
-      Color col = isOver ? ColorBrightness(dummyBtns[i].col, 0.3f) : dummyBtns[i].col;
-      DrawRectangleRounded(dummyBtns[i].rect, 0.2f, 10, col);
-      DrawRectangleRoundedLines(dummyBtns[i].rect, 0.2f, 10, WHITE);
-      float tw = UITextWidth(dummyBtns[i].label, 11);
-      UIText(dummyBtns[i].label, dummyBtns[i].rect.x + (dummyBtns[i].rect.width - tw) / 2, dummyBtns[i].rect.y + 10, 11, WHITE);
+      UIDrawSleekButton(dummyBtns[i].rect, dummyBtns[i].label, false, CheckCollisionPointRec(mousePos, dummyBtns[i].rect));
     }
   }
 
-  // Vẽ thanh trượt điều khiển thời gian trong ngày (Mặt trời / Time of Day)
+  // Video recorder button below header right (matching VFX Test Screen)
   {
-    bool isOver = CheckCollisionPointRec(mousePos, sunTimeSlider);
-    DrawRectangleRounded(sunTimeSlider, 0.25f, 8, ColorAlpha(GetColor(0x181822FF), 0.88f));
-    DrawRectangleRoundedLines(sunTimeSlider, 0.25f, 8, isOver || isDraggingSunSlider ? GOLD : DARKGRAY);
-
-    // Track line
-    float trackX = sunTimeSlider.x + 8.0f;
-    float trackW = sunTimeSlider.width - 16.0f;
-    float trackY = sunTimeSlider.y + sunTimeSlider.height * 0.70f;
-    DrawLine((int)trackX, (int)trackY, (int)(trackX + trackW), (int)trackY, ColorAlpha(WHITE, 0.35f));
-
-    // Solar icon / knob
-    float knobX = trackX + sunTimeNorm * trackW;
-    DrawCircle((int)knobX, (int)trackY, 7.0f, GOLD);
-    DrawCircleLines((int)knobX, (int)trackY, 7.0f, WHITE);
-
-    // Sun time text label
-    const char *timeLabel = "DAWN";
-    if (sunTimeNorm > 0.18f && sunTimeNorm < 0.38f) timeLabel = "MORNING";
-    else if (sunTimeNorm >= 0.38f && sunTimeNorm < 0.62f) timeLabel = "NOON";
-    else if (sunTimeNorm >= 0.62f && sunTimeNorm < 0.82f) timeLabel = "AFTERNOON";
-    else if (sunTimeNorm >= 0.82f) timeLabel = "DUSK";
-
-    char sunText[48];
-    snprintf(sunText, sizeof(sunText), "SUN: %s (%.0f%%)", timeLabel, sunTimeNorm * 100.0f);
-    UIText(sunText, sunTimeSlider.x + 10.0f, sunTimeSlider.y + 4.0f, 11, isOver || isDraggingSunSlider ? YELLOW : LIGHTGRAY);
+    bool rec = VFXRecorder_IsRecording();
+    if (rec) {
+      float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 6.0f);
+      Color recBg = (Color){(unsigned char)(155 + 50 * pulse), 28, 28, 245};
+      DrawRectangleRounded(recBtn, 0.16f, 4, recBg);
+      DrawRectangleRoundedLines(recBtn, 0.16f, 4, (Color){255, 110, 110, 255});
+      const char *lbl = TextFormat("Stop %.1fs (%df)", VFXRecorder_GetElapsedSeconds(), VFXRecorder_GetFrameCount());
+      float lw = UITextWidth(lbl, 12.0f);
+      UIText(lbl, recBtn.x + (recBtn.width - lw) * 0.5f, recBtn.y + 8.0f, 12.0f, RAYWHITE);
+    } else {
+      UIDrawSleekButton(recBtn, "  Rec Video (O)", false, CheckCollisionPointRec(mousePos, recBtn));
+      DrawCircle((int)(recBtn.x + 14.0f), (int)(recBtn.y + recBtn.height * 0.5f), 4.5f, (Color){230, 65, 65, 255});
+    }
+    float toastT = VFXRecorder_GetLastSavedTimer();
+    if (!rec && toastT > 0.0f && VFXRecorder_GetLastSavedPath()[0]) {
+      float alpha = fminf(1.0f, toastT);
+      Rectangle toast = {recBtn.x - 180.0f, recBtn.y + recBtn.height + 4.0f, recBtn.width + 180.0f, 22.0f};
+      DrawRectangleRounded(toast, 0.2f, 4, (Color){18, 44, 30, (unsigned char)(225 * alpha)});
+      DrawRectangleRoundedLines(toast, 0.2f, 4, (Color){70, 200, 120, (unsigned char)(240 * alpha)});
+      const char *savedTxt = TextFormat("Saved: %s", VFXRecorder_GetLastSavedPath());
+      UIText(savedTxt, toast.x + 8.0f, toast.y + 5.0f, 11.0f, (Color){180, 255, 205, (unsigned char)(255 * alpha)});
+    }
   }
 
-  // Vẽ nút Tủ Đồ Hiệp Khách (Wardrobe)
+  // Sun Time-of-Day slider inside header
   {
-    bool isOverWardrobe = CheckCollisionPointRec(mousePos, wardrobeBtn);
-    bool isWardrobeOpen = UI_Wardrobe_IsOpen();
-    Color wardCol = isWardrobeOpen ? (Color){ 70, 55, 20, 255 } : (isOverWardrobe ? (Color){ 50, 42, 22, 255 } : (Color){ 30, 26, 18, 255 });
-    DrawRectangleRounded(wardrobeBtn, 0.2f, 10, wardCol);
-    DrawRectangleRoundedLines(wardrobeBtn, 0.2f, 10, isWardrobeOpen ? GOLD : (isOverWardrobe ? (Color){ 255, 215, 90, 255 } : (Color){ 180, 145, 75, 220 }));
+    bool isOver = CheckCollisionPointRec(mousePos, sunTimeSlider);
+    DrawRectangleRounded(sunTimeSlider, 0.16f, 4, (Color){20, 26, 35, 235});
+    DrawRectangleRoundedLines(sunTimeSlider, 0.16f, 4, isOver || isDraggingSunSlider ? SKYBLUE : (Color){55, 68, 85, 255});
 
-    const char *wardText = "[+] TU DO (B)";
-    float wardTextW = UITextWidth(wardText, 13);
-    UIText(wardText, wardrobeBtn.x + (wardrobeBtn.width - wardTextW) / 2, wardrobeBtn.y + 9, 13, GOLD);
+    float trackX = sunTimeSlider.x + 68.0f;
+    float trackW = fmaxf(36.0f, sunTimeSlider.width - 78.0f);
+    float trackY = sunTimeSlider.y + sunTimeSlider.height * 0.5f;
+    DrawRectangleRounded((Rectangle){trackX, trackY - 3.0f, trackW, 6.0f}, 0.5f, 2, (Color){38, 48, 62, 240});
+    DrawRectangleRounded((Rectangle){trackX, trackY - 3.0f, fmaxf(4.0f, sunTimeNorm * trackW), 6.0f}, 0.5f, 2, (Color){245, 175, 75, 255});
+
+    float knobX = trackX + sunTimeNorm * trackW;
+    DrawCircle((int)knobX, (int)trackY, 6.0f, (Color){255, 235, 170, 255});
+    DrawCircleLines((int)knobX, (int)trackY, 6.0f, (Color){30, 40, 55, 255});
+
+    const char *timeLabel = "Dawn";
+    if (sunTimeNorm > 0.18f && sunTimeNorm < 0.38f) timeLabel = "Morn";
+    else if (sunTimeNorm >= 0.38f && sunTimeNorm < 0.62f) timeLabel = "Noon";
+    else if (sunTimeNorm >= 0.62f && sunTimeNorm < 0.82f) timeLabel = "Pm";
+    else if (sunTimeNorm >= 0.82f) timeLabel = "Dusk";
+    UIText(TextFormat("Sun %s", timeLabel), sunTimeSlider.x + 6.0f, sunTimeSlider.y + 9.0f, 11.0f, (Color){255, 218, 130, 255});
   }
 
   // Nếu bảng điều khiển đang đóng, không vẽ gì thêm
@@ -725,57 +1209,243 @@ void DrawUIPanel(const UIPanelState *state) {
     return;
   }
 
-  // Đồng bộ danh sách hiển thị với các chiêu thức thực tế (tối đa 64)
-  int availableCount = GetRegisteredSkillCount();
-  if (availableCount > 64) availableCount = 64;
+  // ===========================================================================
+  // Hierarchical Vietnamese Skill Picker Card (Hệ -> Bộ Võ Học -> Chiêu Thức)
+  // ===========================================================================
+  {
+    const Color kGold = (Color){ 226, 192, 118, 255 };
+    const Color kTextPrimary = (Color){ 242, 238, 228, 255 };
+    const Color kTextMuted = (Color){ 152, 165, 182, 235 };
 
-  // Vẽ nút chiêu thức
-  for (int i = 0; i < availableCount; i++) {
-    int skillIdx = skillOrder[i];
-    bool isSelected = (state->activeSkillIndex == skillIdx);
-    bool isHover = (hoverSkillIndex == i);
-    Color baseColor = GetRegisteredSkillColor(skillIdx);
+    // Main dark ink card matching right-side panel
+    DrawRectangleRounded(s_pickerCard, 0.025f, 6, (Color){ 13, 18, 25, 236 });
+    DrawRectangleRoundedLines(s_pickerCard, 0.025f, 6, (Color){ 64, 78, 96, 220 });
+    // Subtle top gold accent hairline
+    DrawRectangle((int)(s_pickerCard.x + 14.0f), (int)(s_pickerCard.y + 1.0f),
+                  (int)(s_pickerCard.width - 28.0f), 2, ColorAlpha(kGold, 0.65f));
 
-    // Nếu đang bị kéo thả, vẽ placeholder trống mờ ảo tại ô gốc
-    if (draggedSkillSlot == i) {
-      DrawRectangleRounded(skillButtons[i], 0.3f, 10, ColorAlpha(DARKGRAY, 0.15f));
-      DrawRectangleRoundedLines(skillButtons[i], 0.3f, 10, ColorAlpha(WHITE, 0.3f));
-      continue;
+    // Title bar inside card
+    UIText("BẢNG CHIÊU THỨC", s_pickerCard.x + 14.0f, s_pickerCard.y + 10.0f, 15.0f, kGold);
+    const char *countStr = (s_selectedElementFilter < 0)
+                               ? TextFormat("%d chiêu • 6 hệ", s_pickerItemCount)
+                               : TextFormat("Hệ %s • %d chiêu",
+                                            Picker_ElementName(s_selectedElementFilter),
+                                            s_pickerItemCount);
+    float countW = UITextWidth(countStr, 12.0f);
+    UIText(countStr, s_pickerCard.x + s_pickerCard.width - countW - 14.0f,
+           s_pickerCard.y + 12.0f, 12.0f, kTextMuted);
+
+    // Level 1: Element filter tabs (Tất cả | Thủy | Mộc | Hỏa | Thổ | Kim | Thái Cực)
+    for (int t = 0; t < PICKER_TAB_COUNT; t++) {
+      Rectangle r = s_elemTabRects[t];
+      int elemId = (t == 0) ? -1 : (t - 1);
+      bool isActive = (s_selectedElementFilter == elemId);
+      bool isHover = CheckCollisionPointRec(mousePos, r);
+      Color accent = (elemId < 0) ? kGold : Picker_ElementColor(elemId);
+      const char *label = (elemId < 0) ? "Tất cả" : Picker_ElementName(elemId);
+
+      Color bg = isActive ? ColorAlpha(accent, 0.24f)
+                          : (isHover ? (Color){ 30, 38, 50, 235 } : (Color){ 20, 26, 35, 220 });
+      Color border = isActive ? accent
+                              : (isHover ? ColorAlpha(accent, 0.65f) : (Color){ 52, 64, 80, 195 });
+      DrawRectangleRounded(r, 0.22f, 4, bg);
+      DrawRectangleRoundedLines(r, 0.22f, 4, border);
+
+      if (isActive) {
+        DrawRectangle((int)(r.x + 6.0f), (int)(r.y + r.height - 2.5f),
+                      (int)fmaxf(4.0f, r.width - 12.0f), 2, accent);
+      }
+
+      float fs = 12.5f;
+      float tw = UITextWidth(label, fs);
+      float dotSpace = (elemId >= 0) ? 9.0f : 0.0f;
+      float startX = r.x + (r.width - (tw + dotSpace)) * 0.5f;
+      if (elemId >= 0) {
+        DrawCircle((int)(startX + 3.0f), (int)(r.y + r.height * 0.5f), 3.0f, accent);
+        startX += dotSpace;
+      }
+      Color txtCol = isActive ? WHITE : (s_elemTabCounts[t] > 0 ? kTextPrimary : (Color){ 105, 114, 128, 200 });
+      UIText(label, startX, r.y + (r.height - fs) * 0.5f, fs, txtCol);
     }
 
-    Color btnColor = isSelected ? baseColor
-                                : (isHover ? ColorAlpha(baseColor, 0.6f)
-                                           : ColorAlpha(baseColor, 0.3f));
+    // Divider below tabs
+    DrawLine((int)(s_pickerCard.x + 10.0f), (int)(s_pickerViewport.y - 4.0f),
+             (int)(s_pickerCard.x + s_pickerCard.width - 10.0f), (int)(s_pickerViewport.y - 4.0f),
+             (Color){ 48, 60, 76, 175 });
 
-    DrawRectangleRounded(skillButtons[i], 0.3f, 10, btnColor);
-    DrawRectangleRoundedLines(skillButtons[i], 0.3f, 10, WHITE);
+    // Level 2: Scrollable list grouped by Martial Arts Set (Bộ Võ Học)
+    rlDrawRenderBatchActive();
+    BeginScissorMode((int)s_pickerViewport.x, (int)s_pickerViewport.y,
+                     (int)s_pickerViewport.width, (int)s_pickerViewport.height);
 
-    const char *skillName = GetRegisteredSkillName(skillIdx);
-    char btnText[64];
-    snprintf(btnText, sizeof(btnText), "%s", skillName);
+    // Draw set section headers
+    for (int g = 0; g < s_pickerGroupCount; g++) {
+      const SkillPickerGroup *grp = &s_pickerGroups[g];
+      Rectangle hr = grp->headerRect;
+      hr.y = s_pickerViewport.y + hr.y - s_pickerScrollY;
+      if (hr.y + hr.height < s_pickerViewport.y - 4.0f ||
+          hr.y > s_pickerViewport.y + s_pickerViewport.height + 4.0f) {
+        continue;
+      }
 
-    float textWidth = UITextWidth(btnText, 12);
-    UIText(btnText, skillButtons[i].x + (skillButtons[i].width - textWidth) / 2,
-           skillButtons[i].y + 11, 12, WHITE);
-  }
+      Color elemCol = Picker_ElementColor(grp->element);
+      // Subtle tinted header ribbon
+      DrawRectangleRounded(hr, 0.16f, 4, ColorAlpha(elemCol, 0.10f));
+      DrawRectangle((int)hr.x, (int)(hr.y + 3.0f), 3, (int)(hr.height - 6.0f), elemCol);
 
-  // Vẽ nút đang bị kéo lơ lửng theo chuột
-  if (draggedSkillSlot != -1 && draggedSkillSlot < availableCount) {
-    int skillIdx = skillOrder[draggedSkillSlot];
-    Color baseColor = GetRegisteredSkillColor(skillIdx);
-    Rectangle dragRect = {
-      mousePos.x - dragOffset.x,
-      mousePos.y - dragOffset.y,
-      skillButtons[draggedSkillSlot].width,
-      skillButtons[draggedSkillSlot].height
-    };
-    Color btnColor = ColorAlpha(baseColor, 0.8f);
-    DrawRectangleRounded(dragRect, 0.3f, 10, btnColor);
-    DrawRectangleRoundedLines(dragRect, 0.3f, 10, YELLOW); // Highlight màu vàng lấp lánh khi kéo
-    
-    const char *skillName = GetRegisteredSkillName(skillIdx);
-    float textWidth = UITextWidth(skillName, 12);
-    UIText(skillName, dragRect.x + (dragRect.width - textWidth) / 2, dragRect.y + 11, 12, WHITE);
+      // Compact element pill inside header (especially helpful when viewing "Tất cả")
+      const char *elemTag = Picker_ElementName(grp->element);
+      float tagW = UITextWidth(elemTag, 11.0f) + 12.0f;
+      Rectangle tagRect = { hr.x + 9.0f, hr.y + 4.0f, tagW, hr.height - 8.0f };
+      DrawRectangleRounded(tagRect, 0.35f, 4, ColorAlpha(elemCol, 0.22f));
+      DrawRectangleRoundedLines(tagRect, 0.35f, 4, ColorAlpha(elemCol, 0.72f));
+      UIText(elemTag, tagRect.x + 6.0f, tagRect.y + (tagRect.height - 11.0f) * 0.5f, 11.0f, elemCol);
+
+      // Martial Arts Set name in Vietnamese
+      const char *cntLbl = TextFormat("%d chiêu", grp->skillCount);
+      float cntW = UITextWidth(cntLbl, 11.5f);
+      float titleX = tagRect.x + tagRect.width + 8.0f;
+      float titleMaxW = fmaxf(40.0f, (hr.x + hr.width - cntW - 12.0f) - titleX);
+      Color setTitleCol = (grp->setId == VH_SET_NONE) ? (Color){ 198, 208, 222, 245 } : (Color){ 246, 226, 174, 255 };
+      UITextClipped(grp->setName, titleX, hr.y + (hr.height - 13.5f) * 0.5f, 13.5f, titleMaxW, setTitleCol);
+      UIText(cntLbl, hr.x + hr.width - cntW - 8.0f, hr.y + (hr.height - 11.5f) * 0.5f, 11.5f, kTextMuted);
+    }
+
+    // Draw skill cards
+    for (int i = 0; i < s_pickerItemCount; i++) {
+      const SkillPickerItem *it = &s_pickerItems[i];
+      Rectangle cr = it->cardRect;
+      cr.y = s_pickerViewport.y + cr.y - s_pickerScrollY;
+      if (cr.y + cr.height < s_pickerViewport.y - 4.0f ||
+          cr.y > s_pickerViewport.y + s_pickerViewport.height + 4.0f) {
+        continue;
+      }
+
+      bool isSelected = (state->activeSkillIndex == it->skillIdx);
+      bool isHover = (s_hoverSkillIdx == it->skillIdx);
+      Color elemCol = Picker_ElementColor(it->meta.element);
+
+      Color bg = isSelected ? ColorAlpha(elemCol, 0.26f)
+                            : (isHover ? (Color){ 32, 42, 56, 242 } : (Color){ 21, 27, 37, 228 });
+      Color border = isSelected ? elemCol
+                                : (isHover ? ColorAlpha(elemCol, 0.72f) : (Color){ 52, 64, 82, 185 });
+
+      DrawRectangleRounded(cr, 0.16f, 4, bg);
+      DrawRectangleRoundedLines(cr, 0.16f, 4, border);
+
+      // Left vertical element accent bar
+      float barW = isSelected ? 4.0f : 3.0f;
+      DrawRectangle((int)(cr.x + 1.0f), (int)(cr.y + 4.0f), (int)barW, (int)(cr.height - 8.0f),
+                    isSelected ? elemCol : ColorAlpha(elemCol, 0.78f));
+
+      // Right-side role badge ("Đả" / "Trợ" / "Cơ bản")
+      const char *badge = it->meta.roleLabel;
+      float badgeFs = 11.0f;
+      float badgeW = UITextWidth(badge, badgeFs) + 12.0f;
+      Rectangle badgeR = { cr.x + cr.width - badgeW - 7.0f, cr.y + (cr.height - 18.0f) * 0.5f, badgeW, 18.0f };
+      Color badgeBg, badgeFg;
+      if (!it->meta.isVoHoc) {
+        badgeBg = (Color){ 46, 56, 70, 185 };
+        badgeFg = (Color){ 176, 188, 204, 235 };
+      } else if (it->meta.isSupport) {
+        badgeBg = (Color){ 28, 96, 86, 195 };
+        badgeFg = (Color){ 126, 236, 210, 255 };
+      } else {
+        badgeBg = (Color){ 116, 40, 44, 195 };
+        badgeFg = (Color){ 255, 174, 162, 255 };
+      }
+      DrawRectangleRounded(badgeR, 0.35f, 4, badgeBg);
+      UIText(badge, badgeR.x + 6.0f, badgeR.y + (badgeR.height - badgeFs) * 0.5f, badgeFs, badgeFg);
+
+      // Vietnamese skill display name (never overflows)
+      float nameX = cr.x + 11.0f;
+      float nameMaxW = fmaxf(40.0f, badgeR.x - nameX - 7.0f);
+      Color nameCol = isSelected ? WHITE : (isHover ? (Color){ 252, 248, 238, 255 } : kTextPrimary);
+      UITextClipped(it->meta.displayName, nameX, cr.y + (cr.height - 13.5f) * 0.5f, 13.5f, nameMaxW, nameCol);
+    }
+
+    rlDrawRenderBatchActive();
+    EndScissorMode();
+
+    // Sleek vertical scrollbar when content overflows
+    float maxS = Picker_MaxScroll();
+    if (maxS > 0.0f) {
+      DrawRectangleRounded(s_pickerScrollTrack, 0.5f, 2, (Color){ 32, 40, 52, 180 });
+      float thumbH = fmaxf(28.0f, s_pickerScrollTrack.height * (s_pickerViewport.height / s_pickerContentH));
+      float thumbY = s_pickerScrollTrack.y +
+                     (s_pickerScrollTrack.height - thumbH) * (s_pickerScrollY / maxS);
+      Rectangle thumbR = { s_pickerScrollTrack.x, thumbY, s_pickerScrollTrack.width, thumbH };
+      Color thumbCol = s_isDraggingPickerScroll ? kGold : (Color){ 112, 132, 156, 220 };
+      DrawRectangleRounded(thumbR, 0.5f, 2, thumbCol);
+    }
+
+    // Bottom Selected Skill VFX Inspector (lists all VFX used by active skill)
+    {
+      Rectangle footerBg = { s_pickerFooter.x + 1.0f, s_pickerFooter.y,
+                             s_pickerFooter.width - 2.0f, s_pickerFooter.height - 1.0f };
+      DrawRectangleRec(footerBg, (Color){ 17, 23, 33, 244 });
+      DrawLine((int)(s_pickerFooter.x + 8.0f), (int)s_pickerFooter.y,
+               (int)(s_pickerFooter.x + s_pickerFooter.width - 8.0f), (int)s_pickerFooter.y,
+               ColorAlpha(kGold, 0.45f));
+
+      int selIdx = state->activeSkillIndex;
+      SkillDisplayMeta selMeta;
+      Picker_ResolveSkillMeta(selIdx, &selMeta);
+      Color selElemCol = Picker_ElementColor(selMeta.element);
+
+      // Row 1: Selected skill name + set/stats
+      float row1Y = s_pickerFooter.y + 7.0f;
+      DrawCircle((int)(s_pickerFooter.x + 16.0f), (int)(row1Y + 6.5f), 3.5f, selElemCol);
+      const char *statsTxt = selMeta.isVoHoc
+                                 ? TextFormat("%s  •  Nội lực %.0f  •  Hồi %.1fs",
+                                              selMeta.setName, selMeta.mana, selMeta.cooldown)
+                                 : TextFormat("Hệ %s  •  %s",
+                                              Picker_ElementName(selMeta.element), selMeta.setName);
+      float statsW = UITextWidth(statsTxt, 11.5f);
+      float nameMaxW = fmaxf(80.0f, s_pickerFooter.width - statsW - 40.0f);
+      UITextClipped(selMeta.displayName, s_pickerFooter.x + 26.0f, row1Y, 13.0f, nameMaxW, WHITE);
+      UIText(statsTxt, s_pickerFooter.x + s_pickerFooter.width - statsW - 12.0f, row1Y + 1.0f, 11.5f, kTextMuted);
+
+      // Row 2: VFX heading + count
+      const char *regName = GetRegisteredSkillName(selIdx);
+      const SkillVfxManifestEntry *vfx = SkillVfxManifest_Find(regName);
+      int vfxCount = vfx ? vfx->count : 0;
+      float row2Y = row1Y + 18.0f;
+      UIText(TextFormat("VFX sử dụng (%d):", vfxCount),
+             s_pickerFooter.x + 12.0f, row2Y, 11.5f, kGold);
+
+      // Rows 3+: Color-coded flow-wrapped VFX pills
+      float pillsStartX = s_pickerFooter.x + 12.0f;
+      float pillsMaxX = s_pickerFooter.x + s_pickerFooter.width - 12.0f;
+      float curX = pillsStartX;
+      float curY = row2Y + 17.0f;
+      const float pillH = 20.0f;
+      const float gapX = 5.0f;
+      const float gapY = 4.0f;
+
+      if (vfxCount == 0) {
+        UIText("Chưa có dữ liệu VFX cho chiêu này", pillsStartX, curY + 2.0f, 11.5f, kTextMuted);
+      } else {
+        for (int i = 0; i < vfxCount; i++) {
+          const char *lbl = vfx->tags[i].label;
+          Color catCol = Picker_VfxCatColor(vfx->tags[i].category);
+          float pillW = UITextWidth(lbl, 11.5f) + 20.0f;
+          if (curX > pillsStartX && curX + pillW > pillsMaxX) {
+            curX = pillsStartX;
+            curY += pillH + gapY;
+          }
+          if (curY + pillH > s_pickerFooter.y + s_pickerFooter.height - 2.0f) {
+            break;
+          }
+          Rectangle pr = { curX, curY, pillW, pillH };
+          DrawRectangleRounded(pr, 0.35f, 4, ColorAlpha(catCol, 0.16f));
+          DrawRectangleRoundedLines(pr, 0.35f, 4, ColorAlpha(catCol, 0.62f));
+          DrawCircle((int)(pr.x + 7.5f), (int)(pr.y + pr.height * 0.5f), 2.5f, catCol);
+          UIText(lbl, pr.x + 13.0f, pr.y + (pr.height - 11.5f) * 0.5f, 11.5f, (Color){ 242, 240, 234, 255 });
+          curX += pillW + gapX;
+        }
+      }
+    }
   }
 
   // Single background card behind the whole right-side control column
@@ -785,15 +1455,16 @@ void DrawUIPanel(const UIPanelState *state) {
   {
     float panelBottom = (currentTunableCount > 0)
                              ? TUNABLE_PANEL_TOP + TunableViewportH() + 10.0f
-                             : 250.0f;
-    float panelRight = TUNABLE_PANEL_X + TunableSliderWidth() + 40.0f; // + scrollbar/margin
-    Rectangle bg = {755.0f, 15.0f, panelRight - 755.0f, panelBottom - 15.0f};
-    DrawRectangleRounded(bg, 0.02f, 8, ColorAlpha(BLACK, 0.55f));
-    DrawRectangleRoundedLines(bg, 0.02f, 8, ColorAlpha(WHITE, 0.25f));
+                             : rectPortalToggle.y + 96.0f;
+    float panelX = UIPanel_RightColX();
+    float panelRight = TUNABLE_PANEL_X + TunableSliderWidth() + 34.0f;
+    Rectangle bg = {panelX, UIPanel_TopY() + 76.0f, panelRight - panelX, panelBottom - (UIPanel_TopY() + 76.0f)};
+    DrawRectangleRounded(bg, 0.03f, 6, (Color){15, 20, 27, 232});
+    DrawRectangleRoundedLines(bg, 0.03f, 6, (Color){55, 68, 85, 220});
   }
 
   // Quantity
-  UIText("Quantity:", 770, rectQty[0].y + 5, 14, LIGHTGRAY);
+  UIText("Qty:", UIPanel_RightColX() + 14.0f, rectQty[0].y + 5, 13, LIGHTGRAY);
   for (int i = 0; i < 5; i++) {
     bool isSelected = (state->currentParams.quantity == (i + 1));
     bool isHover = CheckCollisionPointRec(mousePos, rectQty[i]);
@@ -804,7 +1475,7 @@ void DrawUIPanel(const UIPanelState *state) {
   }
 
   // Size
-  UIText("Size:", 770, rectSize[0].y + 5, 14, LIGHTGRAY);
+  UIText("Size:", UIPanel_RightColX() + 14.0f, rectSize[0].y + 5, 13, LIGHTGRAY);
   for (int i = 0; i < 3; i++) {
     bool isSelected = (state->currentParams.sizeScale == sizes[i]);
     bool isHover = CheckCollisionPointRec(mousePos, rectSize[i]);
@@ -817,7 +1488,7 @@ void DrawUIPanel(const UIPanelState *state) {
   }
 
   // Anchor
-  UIText("Anchor:", 770, rectAnchor[0].y + 5, 14, LIGHTGRAY);
+  UIText("Anchor:", UIPanel_RightColX() + 14.0f, rectAnchor[0].y + 5, 13, LIGHTGRAY);
   const char *anchorNames[] = {"CASTER (SELF)", "TARGET (ENEMY)"};
   for (int i = 0; i < 2; i++) {
     bool isSelected = (state->currentParams.anchorType == (CastAnchorType)i);
@@ -831,7 +1502,7 @@ void DrawUIPanel(const UIPanelState *state) {
   }
 
   // Path
-  UIText("Path:", 770, rectPath[0].y + 5, 14, LIGHTGRAY);
+  UIText("Path:", UIPanel_RightColX() + 14.0f, rectPath[0].y + 5, 13, LIGHTGRAY);
   const char *pathNames[] = {"PROJECTILE", "FALLING", "RISING"};
   for (int i = 0; i < 3; i++) {
     bool isSelected = (state->currentParams.pathType == (CastPathType)i);
@@ -855,17 +1526,17 @@ void DrawUIPanel(const UIPanelState *state) {
 
   // GPU Particle status
   {
-    float bx = rectPortalToggle.x;
-    float by = rectPortalToggle.y + 36;
+    float bx = rectPortalToggle.x + 158.0f;
+    float by = rectPortalToggle.y;
     bool compute = GpuParticleSystem_IsComputeActive();
     int  active  = GpuParticleSystem_ActiveCount();
 
     Color modeColor = compute ? (Color){80, 220, 80, 255} : (Color){220, 180, 60, 255};
     const char *modeText = compute ? "GPU: COMPUTE" : "GPU: CPU/VBO";
-    DrawRectangleRounded((Rectangle){bx, by, 190, 26}, 0.2f, 8, (Color){20, 20, 20, 180});
-    DrawRectangleRoundedLines((Rectangle){bx, by, 190, 26}, 0.2f, 8, modeColor);
-    UIText(modeText, bx + 8, by + 5, 12, modeColor);
-    UIText(TextFormat("particles: %d/%d", active, MAX_GPU_PARTICLES), bx, by + 28, 11, LIGHTGRAY);
+    DrawRectangleRounded((Rectangle){bx, by, 140, 26}, 0.2f, 4, (Color){20, 26, 35, 220});
+    DrawRectangleRoundedLines((Rectangle){bx, by, 140, 26}, 0.2f, 4, modeColor);
+    UIText(modeText, bx + 8, by + 6, 11, modeColor);
+    UIText(TextFormat("particles: %d/%d", active, MAX_GPU_PARTICLES), rectPortalToggle.x, by + 32, 11, LIGHTGRAY);
   }
 
   // Sandbox live-tuning sliders — only drawn for skills that called

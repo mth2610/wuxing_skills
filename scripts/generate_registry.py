@@ -97,8 +97,137 @@ def main():
             out.write(f'    RegisterSkill("{s["name"]}", {s["color"]}, Init{s["prefix"]}Skill, Cast{s["prefix"]}Skill, Update{s["prefix"]}Skill, Draw{s["prefix"]}Skill, Unload{s["prefix"]}Skill);\n')
         out.write("}\n\n")
         out.write("#endif // SKILLS_GENERATED_H\n")
-        
-    print(f"Generated config and registry.")
+
+    # 3. Sinh bảng kê VFX cho từng chiêu thức (skills/skills_vfx_manifest.h)
+    vfx_patterns = [
+        # (regex, label, category_enum)
+        (r"VFXModel_Spawn\b",                    "VFXModel (Rồng Khí)",     "SKILL_VFX_CAT_MODEL"),
+        (r"Material_Get\s*\(\s*MAT_ROCK",        "Mesh 3D (Đá)",            "SKILL_VFX_CAT_MODEL"),
+        (r"LiquidSWE_Spawn\b",                   "LiquidSWE",               "SKILL_VFX_CAT_LIQUID"),
+        (r"LiquidImpact_SpawnWater\b",           "LiquidImpact (SSF)",      "SKILL_VFX_CAT_LIQUID"),
+        (r"GranularSim_Init\b",                  "GranularSim (Cát/Bão)",   "SKILL_VFX_CAT_LIQUID"),
+        (r"VFX_ComposeTsunami",                  "Tsunami",                 "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeGuidedFire\b",             "GuidedFire",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeFireballBurst\b",          "FireballBurst",           "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FirePhoenixWard_Spawn\b",         "FirePhoenixWard",         "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FireKickArc_Spawn\b",             "FireKickArc",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FireCyclone_Spawn\b",             "FireCyclone",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FireCrescentWave_Spawn\b",        "FireCrescentWave",        "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FireScorchFormation_Spawn\b",     "FireScorchFormation",     "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposePalmPrint\b",              "PalmPrint",               "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeDragonSlam\b",             "DragonSlam",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeIceCrystal",               "IceCrystal",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_DrawIceCrystalBurst\b",           "IceCrystalBurst",         "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FreezePatch_Spawn\b",             "FreezePatch",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeMistVeil",                 "MistVeil",                "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeWaterRing\b",              "WaterRing",               "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_HydroTether_Spawn\b",             "HydroTether",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FlowShield_Spawn\b",              "FlowShield",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_WaterMirror_Spawn\b",             "WaterMirror",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeWoodVine\b",               "WoodVine",                "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeWoodVineSeedSprout\b",     "VineSeedSprout",          "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalSlash_Spawn\b",              "MetalSlash",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalSeverLine_Spawn\b",          "MetalSeverLine",          "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalIaidoCoil_Draw\b",           "MetalIaidoCoil",          "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalCrescentWave_Spawn\b",       "MetalCrescentWave",       "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeMetalBlades\b",            "MetalBlades",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalMagneticZone_Spawn\b",       "MetalMagneticZone",       "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalParryGuard_Spawn\b",         "MetalParryGuard",         "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalResonanceArray_Spawn\b",     "MetalResonanceArray",     "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MetalLance_Spawn\b",              "MetalLance",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeSeismicWave",              "SeismicWave",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeEarthSpike",               "EarthSpike",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeGuidedEarth",              "GuidedEarth",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeEarthCrackRadial\b",       "EarthCrackRadial",        "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeEarthCrackAB\b",           "EarthCrackAB",            "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_StoneArmor_Spawn\b",              "StoneArmor",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_StoneFormationZone_Spawn\b",      "StoneFormationZone",      "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_MartialShockCone_Spawn\b",        "MartialShockCone",        "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_SpawnShockRing\b",                "ShockRing",               "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeRuneCircle\b",             "RuneCircle",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeDecalVariant\b",           "Decal (Scorch)",          "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeCleanseBurst\b",           "CleanseBurst",            "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeDeflectFlash\b",           "DeflectFlash",            "SKILL_VFX_CAT_COMPOSITION"),
+        (r"Afterimage_Spawn\b",                  "Afterimage",              "SKILL_VFX_CAT_COMPOSITION"),
+        (r"StatusVFX_Attach\b",                  "StatusVFX",               "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeTrail\b",                  "TrailRibbon",             "SKILL_VFX_CAT_TRAIL"),
+        (r"SkillHelper_StartMeleeTrails\b",      "MeleeTrails",             "SKILL_VFX_CAT_TRAIL"),
+        (r"VFX_ComposeEmberBurst\b",             "EmberBurst",              "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_ComposeImpactDust",               "ImpactDust",              "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_ComposeGroundDustRing\b",         "GroundDustRing",          "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_ComposeContactSpark",             "ContactSpark",            "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_ComposeDebrisShards\b",           "DebrisShards",            "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_Foliage_SpawnFreeLeaves\b",       "FoliageLeaves",           "SKILL_VFX_CAT_PARTICLE"),
+        (r"GpuParticleSystem_Spawn\b",           "GPU Particles",           "SKILL_VFX_CAT_PARTICLE"),
+        (r"SpawnParticle\b",                     "Particle + ForceField",   "SKILL_VFX_CAT_PARTICLE"),
+        (r"MotionRecipe_ConeBlast\b",            "Motion: ConeBlast",       "SKILL_VFX_CAT_MOTION"),
+        (r"MotionRecipe_ThermalPlume\b",         "Motion: ThermalPlume",    "SKILL_VFX_CAT_MOTION"),
+        (r"MotionRecipe_GroundWave\b",           "Motion: GroundWave",      "SKILL_VFX_CAT_MOTION"),
+        (r"MotionRecipe_BladeWake\b",            "Motion: BladeWake",       "SKILL_VFX_CAT_MOTION"),
+        (r"MotionRecipe_ColdDowndraft\b",        "Motion: ColdDowndraft",   "SKILL_VFX_CAT_MOTION"),
+        (r"Wind_SpawnRadialBlast\b",             "WindBlast",               "SKILL_VFX_CAT_MOTION"),
+        (r"Wind_SpawnGust\b",                    "WindGust",                "SKILL_VFX_CAT_MOTION"),
+        (r"VFXLight_Spawn\b",                    "VFXLight",                "SKILL_VFX_CAT_LIGHT_CAM"),
+        (r"CameraFX_Shake\b",                    "CameraShake",             "SKILL_VFX_CAT_LIGHT_CAM"),
+    ]
+
+    def scan_vfx_in_dir(dir_path):
+        src = ""
+        if os.path.isdir(dir_path):
+            for fn in sorted(os.listdir(dir_path)):
+                if fn.endswith(".c") or fn.endswith(".inl"):
+                    with open(os.path.join(dir_path, fn), "r", encoding="utf-8", errors="ignore") as sf:
+                        src += "\n" + sf.read()
+        found = []
+        seen = set()
+        for pat, label, cat in vfx_patterns:
+            if label not in seen and re.search(pat, src):
+                seen.add(label)
+                found.append((label, cat))
+                if len(found) >= 14:
+                    break
+        return found
+
+    manifest_entries = [
+        ("TIDAL_STREAM",  scan_vfx_in_dir(os.path.join(skills_dir, "water", "water_stream"))),
+        ("INFERNO_SURGE", scan_vfx_in_dir(os.path.join(skills_dir, "fire", "fire_ball"))),
+    ]
+    for s in generated_skills:
+        skill_dir = os.path.dirname(os.path.join(root_dir, s["include"]))
+        manifest_entries.append((s["name"], scan_vfx_in_dir(skill_dir)))
+
+    manifest_path = os.path.join(skills_dir, "skills_vfx_manifest.h")
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        mf.write("// AUTOMATICALLY GENERATED BY SCRIPTS/GENERATE_REGISTRY.PY - DO NOT MODIFY MANUAL\n")
+        mf.write("#ifndef SKILLS_VFX_MANIFEST_H\n#define SKILLS_VFX_MANIFEST_H\n\n")
+        mf.write("#include <stddef.h>\n#include <string.h>\n\n")
+        mf.write("typedef enum {\n")
+        mf.write("    SKILL_VFX_CAT_COMPOSITION = 0,\n")
+        mf.write("    SKILL_VFX_CAT_LIQUID,\n")
+        mf.write("    SKILL_VFX_CAT_PARTICLE,\n")
+        mf.write("    SKILL_VFX_CAT_TRAIL,\n")
+        mf.write("    SKILL_VFX_CAT_MODEL,\n")
+        mf.write("    SKILL_VFX_CAT_MOTION,\n")
+        mf.write("    SKILL_VFX_CAT_LIGHT_CAM\n")
+        mf.write("} SkillVfxCategory;\n\n")
+        mf.write("typedef struct {\n    const char *label;\n    SkillVfxCategory category;\n} SkillVfxTag;\n\n")
+        mf.write("#define SKILL_VFX_MAX_TAGS 14\n\n")
+        mf.write("typedef struct {\n    const char *skillName;\n    int count;\n    SkillVfxTag tags[SKILL_VFX_MAX_TAGS];\n} SkillVfxManifestEntry;\n\n")
+        mf.write("static const SkillVfxManifestEntry kSkillVfxManifest[] = {\n")
+        for sname, tags in manifest_entries:
+            mf.write(f'    {{ "{sname}", {len(tags)}, {{\n')
+            for lbl, cat in tags:
+                mf.write(f'        {{ "{lbl}", {cat} }},\n')
+            mf.write("    }},\n")
+        mf.write("};\n\n")
+        mf.write("static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {\n")
+        mf.write("    if (!skillName) return NULL;\n")
+        mf.write("    size_t count = sizeof(kSkillVfxManifest) / sizeof(kSkillVfxManifest[0]);\n")
+        mf.write("    for (size_t i = 0; i < count; i++) {\n")
+        mf.write("        if (strcmp(kSkillVfxManifest[i].skillName, skillName) == 0) return &kSkillVfxManifest[i];\n")
+        mf.write("    }\n    return NULL;\n}\n\n#endif // SKILLS_VFX_MANIFEST_H\n")
+
+    print(f"Generated config, registry, and VFX manifest.")
 
 if __name__ == "__main__":
     main()

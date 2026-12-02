@@ -24,4 +24,8 @@ void DrawUIPanel(const UIPanelState *state);
 // Lấy chỉ số kỹ năng đã đăng ký thực tế tại vị trí sắp xếp thứ orderIndex
 int GetSkillAtOrderIndex(int orderIndex);
 
+// Telemetry & Help state for clean header integration
+void UIPanel_SetPerformanceTelemetry(float fps, float frameTimeMs);
+bool UIPanel_IsHelpOpen(void);
+
 #endif // UI_PANEL_H

@@ -102,7 +102,6 @@ FIXTURE_PRESET_VARIANTS = {
 }
 
 LIFECYCLE_SPECS = {
-    "VFX_ComposeMotionFieldRibbons": ("trail", "static", "continuous"),
     "VFX_ComposeSmokeVolume":       ("emitter", "timed",      "continuous"),
     "VFX_ComposeAmbientFire":       ("emitter", "timed",      "continuous"),
     "VFX_ComposeFlame":             ("emitter", "timed",      "continuous"),
@@ -157,7 +156,6 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeRibbonTrail":        ("trail",   "follower",   "continuous"),
     "VFX_ComposeRuneCircle":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeShockRing":          ("draw",    "timed",      "continuous"),
-    "VFX_ComposeSmokePuff":          ("event",   "burst",      "oneshot"),
     "VFX_ComposeMistVeil":           ("event",   "burst",      "oneshot"),
     "VFX_ComposeSweepSlash":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeVolumeTrail":        ("trail",   "follower",   "continuous"),
@@ -971,12 +969,6 @@ def update_subdir_includes(comp_dir, manifest=None, dry_run=False, archetypes=No
         appended = sorted(f for f in on_disk
                           if f not in referenced and f not in exclude)
         want = kept + appended
-        # SmokePuff exports shared sheet state consumed by EnergyBurst and
-        # ImpactPackage. It must precede those .inl bodies in the common TU.
-        if subdir == "common" and "vc_smoke_puff.inl" in want:
-            want.remove("vc_smoke_puff.inl")
-            smoke_at = 1 if want and want[0] == "vc_common.inl" else 0
-            want.insert(smoke_at, "vc_smoke_puff.inl")
 
         if not (adopted or appended or dangling_gen or dangling_manual or excluded_out) and want == cur_gen:
             continue

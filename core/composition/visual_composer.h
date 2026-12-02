@@ -55,12 +55,7 @@ void VFX_Compose_UpdateConsumers(float dt);
 void VFX_Compose_Update(float dt);
 void VFX_Compose_Draw3D(Camera3D cam);
 
-/* Integration fixture: shared field, free/head-anchored ribbons and timed
- * particle emission. Releases the head at 2s and repeats every 4s. */
-int VFX_ComposeMotionFieldRibbons(Vector3 pos);
-void VFX_KillMotionFieldRibbons(int handle);
-
-// ── Primary: one-shot lightning arc ────────────────────────────────────────
+/* ── Primary: one-shot lightning arc ──────────────────────────────────────── */
 // A bounded, flickering geometric arc between arbitrary world-space endpoints.
 // `from` may be the character's cast socket and `to` the hit/click point. The
 // result owns itself through its travel plus `postImpactDuration`; SetEndpoints supports a moving source,
@@ -125,19 +120,6 @@ void VFX_ComposeLightningGroundRicochet(Vector3 impactPos, VC_MaterialId materia
 // into a per-instance FlameEmitter; its sandbox fixture is therefore timed.
 
 // ── F2. Smoke / dust puff ───────────────────────────────────────────────────
-// Layered alpha sprites with per-sprite spin that grow while they fade,
-// deliberately dark so the lighting pass supplies the brightness. Draw with
-// BLEND_ALPHA; a glowing puff is this plus a SECOND additive draw, never this
-// one flipped to additive. `density` 0..1 scales the sprite count. Needs
-// particle lighting on: tuning.cfg → particle_lighting_strength.
-void VFX_ComposeCloudPuff(Vector3 pos, VC_MaterialId matId, float scale, float density);
-void VFX_ComposeSmokePuff(Vector3 pos, VC_MaterialId matId, float scale, float density);
-int  VFX_SmokeEmitter_Spawn(Vector3 pos, VC_MaterialId matId, float scale, float density);
-void VFX_SmokeEmitter_SetTransform(int handle, Vector3 pos, Vector3 wind);
-void VFX_SmokeEmitter_SetDensity(int handle, float density01);
-void VFX_SmokeEmitter_Stop(int handle);
-void VFX_KillSmokeEmitter(int handle);
-
 // ── Primary VFX: Smoke Volume (UE5 Niagara Architecture) ────────────────────
 // Five semantic styles: heavy roil, dark puff, light puff, wispy smoke, and
 // a self-emissive energy wisp. The energy variant uses its own plasma surface

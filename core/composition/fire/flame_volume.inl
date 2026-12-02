@@ -41,6 +41,43 @@ static ForceField s_fvolFld = {0};
 static ParticleConfig s_fvolSmokeSeed; // what a dying body ember becomes
 static bool s_fvolInit = false;
 
+#define SMOKE_PUFF_VARIANTS 3
+static Texture2D s_smokePuffTex[SMOKE_PUFF_VARIANTS] = {0};
+static SkillCurve s_smokePuffGrow = {0};
+static SkillCurve s_smokePuffFade = {0};
+static ForceField s_smokePuffFld = {0};
+static bool s_smokePuffInit = false;
+
+static void SmokePuff_InitShared(void)
+{
+    if (s_smokePuffInit) return;
+    FloatCurve_AddStop(&s_smokePuffGrow, 0.0f, 0.45f);
+    FloatCurve_AddStop(&s_smokePuffGrow, 0.25f, 1.0f);
+    FloatCurve_AddStop(&s_smokePuffGrow, 1.0f, 2.2f);
+    FloatCurve_AddStop(&s_smokePuffFade, 0.0f, 0.0f);
+    FloatCurve_AddStop(&s_smokePuffFade, 0.12f, 1.0f);
+    FloatCurve_AddStop(&s_smokePuffFade, 0.55f, 0.75f);
+    FloatCurve_AddStop(&s_smokePuffFade, 1.0f, 0.0f);
+    ForceField_AddLayer(&s_smokePuffFld, (ForceLayer){
+        .type = FORCE_GRAVITY_DIR,
+        .direction = {0.0f, 1.0f, 0.0f},
+        .strength = 0.35f,
+    });
+    ForceField_AddLayer(&s_smokePuffFld, (ForceLayer){
+        .type = FORCE_DRAG,
+        .strength = 1.6f,
+    });
+    static const char *paths[SMOKE_PUFF_VARIANTS] = {
+        "assets/textures/smoke_puff_01.png",
+        "assets/textures/smoke_puff_02.png",
+        "assets/textures/smoke_puff_03.png",
+    };
+    for (int i = 0; i < SMOKE_PUFF_VARIANTS; i++) {
+        s_smokePuffTex[i] = ResourceManager_LoadTexture(paths[i]);
+    }
+    s_smokePuffInit = true;
+}
+
 static float s_fvolCoreAlpha = 0.55f;
 // Probability that a dying flame puff emits one independent smoke particle.
 // Zero is clean fire; smoke never comes from the packed flame shader.

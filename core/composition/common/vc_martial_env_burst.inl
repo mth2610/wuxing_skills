@@ -2,33 +2,26 @@
 #define VC_MARTIAL_ENV_BURST_INL
 
 /* ============================================================================
- * MARTIAL ENV BURST — Reusable Martial-Arts MotionField & Environment VFX
+ * MARTIAL ENV BURST — Primary Volumetric Fog & MotionField Environment VFX
  *
- * Couples all 6 P4 MotionRecipe_* primitives (ConeBlast, GroundWave, BladeWake,
- * ThermalPlume, ColdDowndraft, FormationRing) with:
+ * Pure volumetric fog + MotionRecipe_* primitives (ConeBlast, GroundWave,
+ * BladeWake, ThermalPlume, ColdDowndraft, FormationRing):
  *   - Organic noise-warped volumetric fog carving (live MotionField carvers)
- *   - HDR emissive advected volumetric mist/smoke
+ *   - Advected / emissive volumetric fog volumes
  *   - Timed SCORCH / FROST / WET surface-state zones on grass
- *   - Randomized 3D turbulent motion-coupled wisps, smoke puffs, and fine sparks
- *   - Graceful sweeping TrailRibbon qi streams physically deformed by the field
- *   - Foreground martial impact beat + VFX light
+ *   - Zero secondary particles, ribbons, decals, or mesh bursts
  * ============================================================================ */
 
 #include "core/composition/visual_composer.h"
 #include "core/motion/motion_env_recipe.h"
-#include "core/particles/particle_manager.h"
-#include "core/vfx_light.h"
-#include "core/vfx_render.h"
 #include "environment/environment_system.h"
 #include "raymath.h"
 #include <math.h>
 #include <stdbool.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define VC_MARTIAL_ENV_BURST_CAPACITY 8
-#define VC_MARTIAL_ENV_MAX_RIBBONS    3
 
 typedef struct {
     bool active;
@@ -37,63 +30,13 @@ typedef struct {
     Vector3 dir;
     VFX_MartialEnvBurstConfig cfg;
     float age;
-    float emitAccum;
-    uint32_t rng;
     MotionRecipeInstance recipe;
     int ambientMistId;
-    int ribbons[VC_MARTIAL_ENV_MAX_RIBBONS];
-    Color wispStart;
-    Color wispEnd;
-    Color sparkStart;
-    Color sparkEnd;
-    VC_MaterialId matId;
 } VC_MartialEnvBurstInst;
 
 static VC_MartialEnvBurstInst s_martialEnvBursts[VC_MARTIAL_ENV_BURST_CAPACITY];
 static VFX_MartialEnvBurstConfig s_liveMartialEnvCfg;
 static bool s_liveMartialEnvInit = false;
-
-static const MotionBodyProfile s_martialEnvWispProf = {
-    .inverseMassKg = 18.0f,
-    .gravityScale = 0.02f,
-    .linearDragPerSecond = 0.85f,
-    .windCouplingHz = 3.6f,
-    .windSusceptibility = 1.0f,
-    .terminalSpeedMps = 13.0f
-};
-
-static const MotionBodyProfile s_martialEnvSparkProf = {
-    .inverseMassKg = 55.0f,
-    .gravityScale = 0.08f,
-    .linearDragPerSecond = 0.45f,
-    .windCouplingHz = 4.2f,
-    .windSusceptibility = 1.0f,
-    .terminalSpeedMps = 18.0f
-};
-
-static const MotionBodyProfile s_martialEnvRibbonProf = {
-    .inverseMassKg = 130.0f,
-    .gravityScale = 0.02f,
-    .linearDragPerSecond = 0.35f,
-    .windCouplingHz = 3.2f,
-    .windSusceptibility = 1.0f,
-    .terminalSpeedMps = 12.0f
-};
-
-static inline float VC_MartialEnv_Rand01(uint32_t *state)
-{
-    uint32_t x = *state;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    *state = x ? x : 0x6D2B79F5u;
-    return (float)(x & 0x00FFFFFFu) * (1.0f / 16777216.0f);
-}
-
-static inline float VC_MartialEnv_RandRange(uint32_t *state, float lo, float hi)
-{
-    return lo + (hi - lo) * VC_MartialEnv_Rand01(state);
-}
 
 const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset)
 {
@@ -221,47 +164,6 @@ static bool VC_MartialEnv_SampleGround(float x, float z, void *ud, float *outHei
     return true;
 }
 
-static void VC_MartialEnvBurst_SpawnCloudBatch(VC_MartialEnvBurstInst *s, int wispCount, int sparkCount)
-{
-    (void)wispCount;
-    const float sc = Clamp(s->cfg.scale > 0.1f ? s->cfg.scale : 1.0f, 0.4f, 2.5f);
-    const Vector3 dir = s->dir;
-    const Vector3 right = (Vector3){ -dir.z, 0.0f, dir.x };
-    const float gy = VFX_GroundHeightFromMap(s->origin.x, s->origin.z, NULL);
-
-    /* Spawn only fine, crisp sparks/embers/frost motes (no large untextured round dots). */
-    for (int i = 0; i < sparkCount; i++) {
-        float ang = VC_MartialEnv_RandRange(&s->rng, 0.0f, 2.0f * PI);
-        float rad = sqrtf(VC_MartialEnv_Rand01(&s->rng)) * 2.2f * sc;
-        float fwdBias = (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST || s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE)
-                        ? VC_MartialEnv_RandRange(&s->rng, -0.2f, 3.2f) * sc
-                        : 0.0f;
-        float h = VC_MartialEnv_RandRange(&s->rng, 0.25f, 1.75f) * sc;
-
-        ParticleConfig p = {0};
-        p.position = (Vector3){
-            s->origin.x + right.x * (cosf(ang) * rad) + dir.x * (sinf(ang) * rad * 0.5f + fwdBias),
-            gy + h,
-            s->origin.z + right.z * (cosf(ang) * rad) + dir.z * (sinf(ang) * rad * 0.5f + fwdBias)
-        };
-        p.velocity = (Vector3){
-            VC_MartialEnv_RandRange(&s->rng, -1.6f, 1.6f) + dir.x * 2.2f,
-            VC_MartialEnv_RandRange(&s->rng, 0.35f, 2.0f),
-            VC_MartialEnv_RandRange(&s->rng, -1.6f, 1.6f) + dir.z * 2.2f
-        };
-        p.radius = VC_MartialEnv_RandRange(&s->rng, 0.014f, 0.032f) * sc;
-        p.lifetime = VC_MartialEnv_RandRange(&s->rng, 0.55f, 1.35f);
-        p.colorStart = s->sparkStart;
-        p.colorEnd = s->sparkEnd;
-        p.physics.dynamics = &s_martialEnvSparkProf;
-        p.physics.spatialMotionOnly = true;
-        p.physics.receiveMotionFields = true;
-        p.render.appearance = VFX_APPEARANCE_INHERIT;
-        p.render.blendMode = VFX_BLEND_ALPHA;
-        ParticleManager_SpawnCompatibility(p);
-    }
-}
-
 static void VC_MartialEnvBurst_Clear(VC_MartialEnvBurstInst *s)
 {
     if (!s) return;
@@ -270,37 +172,22 @@ static void VC_MartialEnvBurst_Clear(VC_MartialEnvBurstInst *s)
         FogVolume_Destroy(s->ambientMistId);
         s->ambientMistId = 0;
     }
-    for (int i = 0; i < VC_MARTIAL_ENV_MAX_RIBBONS; i++) {
-        if (s->ribbons[i] >= 0) {
-            KillTrail(s->ribbons[i]);
-            s->ribbons[i] = -1;
-        }
-    }
 }
 
 static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
 {
     VC_MartialEnvBurst_Clear(s);
     s->age = 0.0f;
-    s->emitAccum = 0.0f;
 
     const float sc = Clamp(s->cfg.scale > 0.1f ? s->cfg.scale : 1.0f, 0.4f, 2.5f);
     const float fg = Clamp(s->cfg.forceGain > 0.1f ? s->cfg.forceGain : 1.0f, 0.25f, 3.0f);
     const float dur = Clamp(s->cfg.loopSeconds > 0.8f ? s->cfg.loopSeconds - 0.35f : 2.4f, 0.9f, 5.5f);
     const Vector3 pos = s->origin;
     const Vector3 dir = s->dir;
-    const Vector3 right = (Vector3){ -dir.z, 0.0f, dir.x };
     const Vector3 groundPos = { pos.x, VFX_GroundHeightFromMap(pos.x, pos.z, NULL), pos.z };
     const Vector3 emitCenter = { pos.x, groundPos.y + 0.95f * sc, pos.z };
 
-    TrailPresetId ribbonPreset = TRAIL_PRESET_DRAGON;
-    s->wispStart  = (Color){ 48, 36, 22, 165 };
-    s->wispEnd    = (Color){ 24, 18, 12, 0 };
-    s->sparkStart = (Color){ 255, 224, 128, 255 };
-    s->sparkEnd   = (Color){ 225, 108, 28, 0 };
-    s->matId      = VC_MAT_HOLY;
-
-    /* 1. Soft, wide wispy battlefield mist bank for carving presets (never a tight spotlight ball) */
+    /* 1. Soft, wide wispy battlefield mist bank for carving presets */
     if (s->cfg.spawnAmbientMist &&
         (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST ||
          s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
@@ -319,7 +206,7 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
         }
     }
 
-    /* 2. Spawn the real P4 MotionRecipe + organic foreground martial beat */
+    /* 2. Spawn the volumetric fog + MotionField recipe (zero particles/ribbons) */
     switch (s->cfg.preset) {
         case VFX_MARTIAL_ENV_CONE_BLAST: {
             MotionRecipeConeBlastDesc d = MotionRecipe_ConeBlastDefault();
@@ -333,17 +220,6 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.durationSec = fminf(dur, 1.6f);
             d.carveFog = s->cfg.carveMist;
             s->recipe = MotionRecipe_ConeBlast(&d);
-
-            s->wispStart  = (Color){ 64, 44, 20, 155 };
-            s->wispEnd    = (Color){ 28, 18, 10, 0 };
-            s->sparkStart = (Color){ 255, 232, 138, 255 };
-            s->sparkEnd   = (Color){ 235, 118, 28, 0 };
-            s->matId      = VC_MAT_HOLY;
-            ribbonPreset  = TRAIL_PRESET_DRAGON;
-            VFX_MartialShockCone_Spawn(emitCenter, dir, VC_MAT_HOLY, 4.6f * sc, 1.65f * sc, 0.48f);
-            VFX_ComposePalmPrint(emitCenter, dir, 1.30f * sc, 0.36f);
-            VFX_ComposeSmokePuff(Vector3Add(emitCenter, Vector3Scale(dir, 1.4f * sc)), VC_MAT_FIRE, 1.25f * sc, 0.65f);
-            VFXLight_Spawn(emitCenter, (Color){ 255, 214, 112, 255 }, 3.8f * sc, 0.55f, VFX_PRIORITY_LOW);
             break;
         }
         case VFX_MARTIAL_ENV_GROUND_WAVE: {
@@ -361,17 +237,6 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.surfaceKind = MOTION_SURFACE_WET;
             d.surfaceDurationSec = dur + 1.2f;
             s->recipe = MotionRecipe_GroundWave(&d);
-
-            s->wispStart  = (Color){ 68, 54, 38, 175 };
-            s->wispEnd    = (Color){ 36, 28, 20, 0 };
-            s->sparkStart = (Color){ 224, 182, 108, 255 };
-            s->sparkEnd   = (Color){ 112, 82, 48, 0 };
-            s->matId      = VC_MAT_EARTH;
-            ribbonPreset  = TRAIL_PRESET_SMOKE;
-            VFX_ComposeGroundDustRing(groundPos, VC_MAT_EARTH, 1.65f * sc, 0.90f);
-            VFX_ComposeImpactDust(groundPos, VC_MAT_EARTH, 1.45f * sc, 0.85f);
-            VFX_ComposeDebrisShards(groundPos, (Vector3){ dir.x * 2.5f, 3.6f, dir.z * 2.5f }, VC_MAT_EARTH, 0.055f * sc, 12);
-            VFXLight_Spawn(emitCenter, (Color){ 224, 168, 86, 255 }, 3.2f * sc, 0.45f, VFX_PRIORITY_LOW);
             break;
         }
         case VFX_MARTIAL_ENV_BLADE_WAKE: {
@@ -387,16 +252,6 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.swirlMps = 6.5f * fg;
             d.carveFog = s->cfg.carveMist;
             s->recipe = MotionRecipe_BladeWake(&d);
-
-            s->wispStart  = (Color){ 28, 48, 68, 155 };
-            s->wispEnd    = (Color){ 14, 24, 38, 0 };
-            s->sparkStart = (Color){ 188, 244, 255, 255 };
-            s->sparkEnd   = (Color){ 72, 165, 235, 0 };
-            s->matId      = VC_MAT_METAL;
-            ribbonPreset  = TRAIL_PRESET_BLADE;
-            VFX_MetalSeverLine_Spawn(pA, pB, 0.65f, sc * 1.25f);
-            VFX_MartialShockCone_Spawn(pA, dir, VC_MAT_METAL, 4.0f * sc, 1.20f * sc, 0.36f);
-            VFXLight_Spawn(emitCenter, (Color){ 156, 228, 255, 255 }, 3.4f * sc, 0.40f, VFX_PRIORITY_LOW);
             break;
         }
         case VFX_MARTIAL_ENV_THERMAL_PLUME: {
@@ -414,16 +269,6 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.scorchGround = s->cfg.applySurfaceZone;
             d.scorchDurationSec = dur + 1.5f;
             s->recipe = MotionRecipe_ThermalPlume(&d);
-
-            s->wispStart  = (Color){ 42, 26, 20, 185 };
-            s->wispEnd    = (Color){ 20, 16, 14, 0 };
-            s->sparkStart = (Color){ 255, 178, 58, 255 };
-            s->sparkEnd   = (Color){ 215, 42, 12, 0 };
-            s->matId      = VC_MAT_FIRE;
-            ribbonPreset  = TRAIL_PRESET_FIRE_JET;
-            VFX_ComposeEmberBurst(groundPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_FIRE, 1.2f * sc, 0.85f);
-            VFX_ComposeSmokePuff(emitCenter, VC_MAT_FIRE, 1.4f * sc, 0.75f);
-            VFXLight_Spawn(emitCenter, (Color){ 255, 124, 34, 255 }, 4.2f * sc, dur * 0.7f, VFX_PRIORITY_LOW);
             break;
         }
         case VFX_MARTIAL_ENV_COLD_DOWNDRAFT: {
@@ -438,15 +283,6 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.frostGround = s->cfg.applySurfaceZone;
             d.frostDurationSec = dur + 1.5f;
             s->recipe = MotionRecipe_ColdDowndraft(&d);
-
-            s->wispStart  = (Color){ 42, 74, 108, 155 };
-            s->wispEnd    = (Color){ 24, 48, 72, 0 };
-            s->sparkStart = (Color){ 212, 248, 255, 255 };
-            s->sparkEnd   = (Color){ 96, 186, 245, 0 };
-            s->matId      = VC_MAT_WATER;
-            ribbonPreset  = TRAIL_PRESET_ICE_SHARD;
-            VFX_ComposeMistVeil(groundPos, 2.8f * sc, 0.95f);
-            VFXLight_Spawn(emitCenter, (Color){ 142, 218, 255, 255 }, 3.8f * sc, dur * 0.7f, VFX_PRIORITY_LOW);
             break;
         }
         case VFX_MARTIAL_ENV_FORMATION_RING:
@@ -463,48 +299,9 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             d.spawnFogVolume = true;
             d.carveCenterEye = s->cfg.carveMist;
             s->recipe = MotionRecipe_FormationRing(&d);
-
-            s->wispStart  = (Color){ 22, 62, 58, 165 };
-            s->wispEnd    = (Color){ 12, 34, 38, 0 };
-            s->sparkStart = (Color){ 148, 255, 228, 255 };
-            s->sparkEnd   = (Color){ 46, 182, 168, 0 };
-            s->matId      = VC_MAT_WOOD;
-            ribbonPreset  = TRAIL_PRESET_WOOD_SPIRAL;
-            VFX_SpawnShockRing(groundPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_WOOD, 3.2f * sc, 0.85f);
-            VFXLight_Spawn(emitCenter, (Color){ 108, 245, 214, 255 }, 4.2f * sc, dur * 0.75f, VFX_PRIORITY_LOW);
             break;
         }
     }
-
-    /* 3. Graceful sweeping TrailRibbon qi streams anchored in the flow */
-    for (int i = 0; i < VC_MARTIAL_ENV_MAX_RIBBONS; i++) {
-        float ang = (float)i * (2.0f * PI / (float)VC_MARTIAL_ENV_MAX_RIBBONS);
-        float rad = (s->cfg.preset == VFX_MARTIAL_ENV_FORMATION_RING) ? (2.2f * sc) : (0.65f * sc);
-        Vector3 head = {
-            emitCenter.x + (right.x * cosf(ang) + dir.x * sinf(ang)) * rad,
-            emitCenter.y + (-0.15f + 0.28f * (float)i) * sc,
-            emitCenter.z + (right.z * cosf(ang) + dir.z * sinf(ang)) * rad
-        };
-        TrailRibbonConfig rc = TrailRibbon_Default();
-        rc.nodeCount = 36;
-        rc.lengthM = 3.6f * sc;
-        rc.widthM = 0.24f * sc;
-        rc.lifetimeSec = fminf(dur, 2.2f);
-        rc.material.body = s_martialEnvRibbonProf;
-        rc.material.bendCompliance = 0.06f;
-        rc.initialVelocity = (s->cfg.preset == VFX_MARTIAL_ENV_FORMATION_RING)
-            ? (Vector3){ -sinf(ang) * 5.2f, 0.45f, cosf(ang) * 5.2f }
-            : (Vector3){ dir.x * 6.5f + right.x * (cosf(ang) * 2.2f), 0.75f + 0.3f * sinf(ang), dir.z * 6.5f + right.z * (cosf(ang) * 2.2f) };
-        rc.tailDirection = (Vector3){ -dir.x, -0.15f, -dir.z };
-        rc.mode = TRAIL_RIBBON_FREE;
-        rc.attachment = 0;
-        rc.headPosition = head;
-        VFX_TrailRibbonApplyPreset(&rc, ribbonPreset, s->matId);
-        s->ribbons[i] = TrailRibbon_Spawn(&rc);
-    }
-
-    /* 4. Initial randomized volumetric burst of wisps + fine sparks */
-    VC_MartialEnvBurst_SpawnCloudBatch(s, 28, 36);
 }
 
 int VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialEnvBurstConfig *cfg, bool loop)
@@ -519,7 +316,6 @@ int VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialE
     }
     VC_MartialEnvBurstInst *s = &s_martialEnvBursts[slot];
     memset(s, 0, sizeof(*s));
-    for (int r = 0; r < VC_MARTIAL_ENV_MAX_RIBBONS; r++) s->ribbons[r] = -1;
 
     s->active = true;
     s->loop = loop;
@@ -528,8 +324,6 @@ int VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialE
     float fl = Vector3Length(fwd);
     s->dir = (fl > 1e-4f) ? Vector3Scale(fwd, 1.0f / fl) : (Vector3){ 0.0f, 0.0f, 1.0f };
     s->cfg = cfg ? *cfg : *VFX_MartialEnvBurst_GetLiveConfig();
-    s->rng = 0x9E3779B9u ^ (uint32_t)(slot * 2654435761u) ^ (uint32_t)((int)(origin.x * 37.0f + origin.z * 73.0f));
-    if (s->rng == 0u) s->rng = 0x12345678u;
 
     VC_MartialEnvBurst_StartPulse(s);
     return slot;
@@ -564,15 +358,6 @@ static void VC_MartialEnvBurst_Update(float dt)
             } else {
                 VC_MartialEnvBurst_Clear(s);
                 s->active = false;
-            }
-            continue;
-        }
-        /* Organic turbulent trickle during the active phase (randomized 3D volume, never a circle) */
-        if (s->age < cycle * 0.55f) {
-            s->emitAccum += dt;
-            if (s->emitAccum >= 0.06f) {
-                s->emitAccum -= 0.06f;
-                VC_MartialEnvBurst_SpawnCloudBatch(s, 4, 6);
             }
         }
     }

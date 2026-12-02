@@ -54,7 +54,7 @@
 #include "common/vc_martial_env_burst.inl"
 #include "common/vc_combat_readability.inl"
 #include "common/vc_martial_shockcone.inl"
-#include "fire/flame_volume.inl"   // F3 — reads vc_smoke_puff.inl's sheet, so it comes after it
+#include "fire/flame_volume.inl"   // F3 — owns its fallback smoke sprites
 #include "fire/vc_fireball_burst.inl" // one-shot primary; shares FVol's owned packed-sheet assets
 
 // ── Restored after F0 (owner, 28/07/2026) ───────────────────────────────────
@@ -89,7 +89,6 @@
 #include "common/vc_gas_shockwave.inl"
 #include "common/vc_flame_jet.inl"
 #include "common/vc_gas_material_lab.inl"
-#include "common/vc_motion_field_ribbons.inl"
 // @gen:archetype_includes end
 
 /* Five-body liquid stress lab.
@@ -133,13 +132,11 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_GasShockwave_Update(dt);
     VC_FlameJet_Update(dt);
     VC_GasMaterialLab_Update(dt);
-    VC_MotionFieldRibbons_Update(dt);
     VC_MartialEnvBurst_Update(dt);
     VC_FlameEmitter_Update(dt);
 // @gen:archetype_update end
     LightningArc_Update(dt);
     LightningRicochet_Update(dt);
-    SmokeEmitter_Update(dt);
     VC_SmokeVolumeEmitter_Update(dt);
     // E3 — the choreography layer rides the same single main.c wiring. Kept
     // OUTSIDE the generated block on purpose: sync_vfx_test.py rewrites what is
@@ -219,13 +216,11 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_GasShockwave_Draw3D(cam);
     VC_FlameJet_Draw3D(cam);
     VC_GasMaterialLab_Draw3D(cam);
-    VC_MotionFieldRibbons_Draw3D(cam);
     VC_MartialEnvBurst_Draw3D(cam);
     VC_FlameEmitter_Draw3D(cam);
 // @gen:archetype_draw end
     LightningArc_Draw3D(cam);
     VC_RefBands_Draw3D(cam);   /* calibration target — see vc_ref_bands.inl */
-    SmokeEmitter_Draw3D(cam);
     VFX_FoliageSystem_Draw();
     VC_GuidedEarth_Draw3D(cam);
     VC_SeismicWave_Draw3D(cam);
