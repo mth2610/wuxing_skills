@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "core/gas/gas_profile_internal.inl"
+#include "environment/volumetric/gas_profile_internal.inl"
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -51,13 +51,13 @@ int main(void) {
     CHECK((unsigned long long)high.targetWidth *
           (unsigned long long)high.targetHeight * 8ull < 1024ull * 1024ull);
 
-    FILE *file = fopen("core/gas/gas_system.c", "rb");
+    FILE *file = fopen("environment/volumetric/volumetric_gas.c", "rb");
     CHECK(file != NULL);
     static char source[65536];
     size_t count = fread(source, 1, sizeof(source) - 1u, file);
     fclose(file);
     source[count] = '\0';
-    CHECK(strstr(source, "GasSystem_ReconfigureIfIdle()") != NULL);
+    CHECK(strstr(source, "VolumetricGas_ReconfigureIfIdle()") != NULL);
     CHECK(strstr(source, "deferred until the active volume retires") != NULL);
     puts("gas_quality_profile_test: PASS");
     return 0;

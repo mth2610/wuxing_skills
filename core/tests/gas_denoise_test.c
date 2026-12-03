@@ -100,7 +100,7 @@ static int TestDepthRejection(void) {
 }
 
 static int TestSourceContract(void) {
-    char *shader = ReadFile("core/gas/shaders/gas_denoise.fs");
+    char *shader = ReadFile("environment/volumetric/shaders/gas_denoise.fs");
     CHECK(shader != NULL);
     CHECK(Count(shader, "texture(texture0") == 4);
     CHECK(strstr(shader, "vec2(-0.5, -0.5)") != NULL);
@@ -112,11 +112,11 @@ static int TestSourceContract(void) {
     CHECK(strstr(shader, "exp2(-abs(sampleDepth - centerDepth) * 1.5)") != NULL);
     free(shader);
 
-    char *host = ReadFile("core/gas/gas_system.c");
+    char *host = ReadFile("environment/volumetric/volumetric_gas.c");
     CHECK(host != NULL);
     CHECK(strstr(host, "s_denoiseTarget") != NULL);
-    CHECK(strstr(host, "core/gas/shaders/gas_denoise.fs") != NULL);
-    CHECK(strstr(host, "GasSystem_DenoiseRaymarch(") != NULL);
+    CHECK(strstr(host, "environment/volumetric/shaders/gas_denoise.fs") != NULL);
+    CHECK(strstr(host, "VolumetricGas_DenoiseRaymarch(") != NULL);
     CHECK(strstr(host, "s_denoiseTarget.texture") != NULL);
     CHECK(strstr(host, "s_denoiseSceneDepthLoc") != NULL);
     CHECK(strstr(host, "s_denoiseHasSceneDepthLoc") != NULL);

@@ -1,6 +1,7 @@
 #include "environment/volumetric/volumetric_fog.h"
 #include "environment/volumetric/volumetric_fog_distance.h"
 #include "environment/volumetric/volumetric_fog_quality.h"
+#include "environment/volumetric/volumetric_render_internal.h"
 #include "environment/volumetric/fog_blue_noise.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h"
@@ -534,21 +535,12 @@ void VolumetricFog_Render(Camera3D camera) {
     float aspect = (float)sceneWidth / (float)sceneHeight;
     float orthographic = camera.projection == CAMERA_ORTHOGRAPHIC ? 1.0f : 0.0f;
     if (!isfinite(camera.fovy) || camera.fovy <= 0.0f || (orthographic < 0.5f && camera.fovy >= 179.0f)) return;
-    if (exactCamera) invViewProj=depthCamera.inverseViewProjection;
-    else {
-    Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
-    Matrix matProj;
-    if (camera.projection == CAMERA_ORTHOGRAPHIC) {
-        double top = camera.fovy * 0.5;
-        double right = top * aspect;
-        matProj = MatrixOrtho(-right, right, -top, top, 0.0001, 150.0);
+    if (exactCamera) {
+        invViewProj = depthCamera.inverseViewProjection;
     } else {
-        double top = tan(camera.fovy * 0.5 * DEG2RAD);
-        double right = top * aspect;
-        matProj = MatrixFrustum(-right, right, -top, top, 1.0, 1000.0);
-    }
-    Matrix matViewProj = MatrixMultiply(matView, matProj);
-    invViewProj = MatrixInvert(matViewProj);
+        Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
+        Matrix matProj = Volumetric_MakeProjection(camera, aspect);
+        invViewProj = MatrixInvert(MatrixMultiply(matView, matProj));
     }
 
     Vector3 sunDir   = Environment_GetSunDirection();

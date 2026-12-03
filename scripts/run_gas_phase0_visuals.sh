@@ -32,6 +32,6 @@ for kind in $KINDS; do
     echo "GAS PHASE 0: kind=$kind bloom=$bloom quality=$QUALITY warmup=$WARMUP"
     env WUXING_TUNING="$config" WUXING_GFX_QUALITY="$QUALITY" \
         WUXING_VFX_MATRIX_OUT="$OUT_ROOT/${kind}_${bloom}_${QUALITY}" \
-        scripts/render_vfx_matrix.sh "GAS PLUME" "$WARMUP"
+        scripts/render_vfx_matrix.sh "[GAS] GAS PLUME" "$WARMUP"
   done
 done

@@ -20,7 +20,6 @@ HEADERS=(
   core/liquid/liquid_orb.h
   core/liquid/liquid_medium.h
   core/liquid/liquid_ballistic.h
-  core/gas/gas_system.h
   core/force_field.h
   core/motion/motion_path.h core/motion/motion_path_transport.h core/motion/motion_flow.h core/motion/physical_field.h
   core/motion/motion_frame.h core/motion/motion_fields.h core/motion/motion_recipe.h core/motion/motion_body.h
@@ -61,6 +60,7 @@ cat <<'PREAMBLE'
 >
 > - **How to USE these APIs** (patterns, worked examples, contracts, the "why"): [`API_GUIDE.md`](API_GUIDE.md) — the prose companion to this index.
 > - **Struct fields / enum semantics:** open the header named in each section (structs are listed by name).
+> - **Simulated volumetric VFX:** [Environment Volumetric API](../../environment/volumetric/docs/API.md).
 > - **Composition layer** (`VFX_Compose*`, material/motion split): guidance in [`COMPOSITION_API.md`](COMPOSITION_API.md).
 > - **Authoring a skill** (recipes, archetype skeletons): [`RECIPE.md`](../../skills/docs/RECIPE.md), [`SKELETONS.md`](../../skills/docs/SKELETONS.md).
 > - **Traps:** [`LANDMINES.md`](LANDMINES.md) (core-local) + [`ENGINE_LANDMINES.md`](../../ENGINE_LANDMINES.md) (cross-cutting — read before touching GL/shaders).

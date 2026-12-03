@@ -6,7 +6,7 @@
 
 #include "raylib.h"
 typedef struct Camera3D { int unused; } Camera3D;
-#include "core/gas/gas_system.h"
+#include "environment/volumetric/volumetric_gas.h"
 
 #ifndef PI
 #define PI 3.1415926535f
@@ -56,7 +56,7 @@ const VFX_ElementMaterial *VFX_Material(VC_MaterialId id) {
     return &material;
 }
 
-GasVolumeDesc GasVolume_Preset(GasKind kind) {
+GasVolumeDesc VolumetricGas_Preset(GasKind kind) {
     GasVolumeDesc desc = {0};
     desc.kind = kind;
     desc.densityScale = 1.0f;
@@ -64,26 +64,26 @@ GasVolumeDesc GasVolume_Preset(GasKind kind) {
     return desc;
 }
 
-GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
+GasVolumeHandle VolumetricGas_Create(const GasVolumeDesc *desc) {
     if (desc == NULL) return GAS_VOLUME_INVALID;
     s_mockLastVolume = *desc;
     s_mockAliveGas = s_mockNextGas++;
     return s_mockAliveGas;
 }
 
-void GasVolume_Destroy(GasVolumeHandle handle) {
+void VolumetricGas_Destroy(GasVolumeHandle handle) {
     if (handle == s_mockAliveGas) {
         s_mockAliveGas = GAS_VOLUME_INVALID;
         ++s_mockDestroyCount;
     }
 }
 
-bool GasVolume_IsAlive(GasVolumeHandle handle) {
+bool VolumetricGas_IsAlive(GasVolumeHandle handle) {
     return handle != GAS_VOLUME_INVALID && handle == s_mockAliveGas;
 }
 
-void GasVolume_Inject(GasVolumeHandle handle, const GasInjection *injection) {
-    if (!GasVolume_IsAlive(handle) || injection == NULL || injection->density <= 0.0f)
+void VolumetricGas_Inject(GasVolumeHandle handle, const GasInjection *injection) {
+    if (!VolumetricGas_IsAlive(handle) || injection == NULL || injection->density <= 0.0f)
         return;
     if (s_mockInjectionCount < TEST_MAX_INJECTIONS)
         s_mockInjections[s_mockInjectionCount] = *injection;
@@ -175,9 +175,9 @@ int main(void) {
     VFX_GasVortex_Stop(handle);
     for (int i = 0; i < 10; ++i) VC_GasVortex_Update(1.0f / 60.0f);
     CHECK(s_mockInjectionCount == beforeStop, "Stop must end vortex feeding immediately");
-    CHECK(GasVolume_IsAlive(s_mockAliveGas), "Stop must preserve the dissipating gas");
+    CHECK(VolumetricGas_IsAlive(s_mockAliveGas), "Stop must preserve the dissipating gas");
     for (int i = 0; i < 30; ++i) VC_GasVortex_Update(1.0f / 60.0f);
-    CHECK(!GasVolume_IsAlive(s_mockAliveGas), "vortex must release its volume after decay");
+    CHECK(!VolumetricGas_IsAlive(s_mockAliveGas), "vortex must release its volume after decay");
     CHECK(s_mockDestroyCount >= 4, "every test vortex must release its gas handle");
 
     puts("gas_vortex_runtime_test: PASS");

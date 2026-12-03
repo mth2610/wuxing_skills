@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "core/gas/gas_sim.h"
-#include "core/gas/gas_sim.c"
+#include "environment/volumetric/gas_sim.h"
+#include "environment/volumetric/gas_sim.c"
 
 #define CHECK(condition) do { \
     if (!(condition)) { \

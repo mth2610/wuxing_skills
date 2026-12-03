@@ -33,6 +33,8 @@ def main():
             print(f"{i}\t{n}")
         return 0
     want = sys.argv[1].strip().upper()
+    if want == "SHOCK RING":
+        want = "SHOCKWAVE"
     if want not in table:
         print(f"unknown fixture '{sys.argv[1]}'", file=sys.stderr)
         print("known: " + ", ".join(table), file=sys.stderr)

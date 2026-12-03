@@ -38,14 +38,14 @@ loaders isolated until a VFX is deliberately migrated and visually approved.
 
 ### A raymarched RenderTexture needs the inverse of its final display flip
 
-**Symptom.** `core/gas/gas_system.c` injected at the exact clicked world point,
+**Symptom.** `environment/volumetric/volumetric_gas.c` injected at the exact clicked world point,
 but the plume rendered above or below it. Reversing atlas Y made buoyancy look
 upward while keeping the source displaced; reversing the complete atlas row
 then produced two unequal parallel plumes.
 
-**Cause.** `core/gas/gas_system.c::GasSystem_Composite` displays the completed
+**Cause.** `environment/volumetric/volumetric_gas.c::Volumetric_CompositeVFX` displays the completed
 raymarch target with a negative source height. A displayed screen Y therefore
-reaches `core/gas/shaders/gas_volume.fs` as `1-screenY`; reconstructing directly
+reaches `environment/volumetric/shaders/gas_volume.fs` as `1-screenY`; reconstructing directly
 from `fragTexCoord` casts the wrong world ray. A Vulkan micro-repro measured the
 error against `GetWorldToScreen`: direct UV missed by 61.79 px, while undoing
 the flip missed by only 1.51 px. Atlas reversal only compensated the apparent
@@ -56,7 +56,7 @@ The same correction owns scene depth: sampling depth at the uncorrected
 `fragTexCoord` while reconstructing with corrected `uv` pairs the current ray
 with the vertically opposite scene row.
 
-**Rule.** Keep `GasSystem_UploadAtlas` in direct `(tileY*height+y)` order, undo
+**Rule.** Keep `VolumetricGas_UploadAtlas` in direct `(tileY*height+y)` order, undo
 the RenderTexture display inversion once in `gas_volume.fs` for inverse
 projection, and sample scene depth with that same corrected `uv`; then retain
 the final negative-height draw. Guard the atlas and ray boundaries
@@ -114,15 +114,15 @@ single capture — is worth reaching for far earlier than it was here.
 
 - **Symptom:** Fire and smoke advect in the right direction but remain soft
   tubes with little tearing; fire is one orange tone with no readable hot core.
-- **Cause:** `core/gas/gas_sim.c` previously combined semi-Lagrangian advection,
+- **Cause:** `environment/volumetric/gas_sim.c` previously combined semi-Lagrangian advection,
   buoyancy and pressure projection without restoring dissipated curl, while
-  `core/gas/shaders/gas_volume.fs` mapped all density through one body color and
+  `environment/volumetric/shaders/gas_volume.fs` mapped all density through one body color and
   all heat through one emission color.
 - **Rule:** Preserve small eddies with bounded vorticity confinement, erode only
   low-density boundaries with multiplicative world-space `fbm3`, and gate a
   narrow orange-to-yellow-to-near-white core from pre-erosion reaction,
   temperature and density. Keep multi-octave breakup HIGH-only;
-  `core/gas/shaders/gas_volume.fs` uses single-octave `vnoise3` on MED/LOW.
+  `environment/volumetric/shaders/gas_volume.fs` uses single-octave `vnoise3` on MED/LOW.
   Raymarch striping is the separate promoted rule in `ENGINE_LANDMINES.md`.
 
 ### A fire volume cannot shade its hot body like cooling smoke
@@ -3602,11 +3602,11 @@ after the head was gone the strip kept drifting and fading in open space.
   along their entire perimeter, even over dark blue scenes where smoke should be
   lighter than the background.
 - **Cause:** `gas_volume.fs` outputs premultiplied RGBA `(body * a + glow, a)`.
-  The intermediate passes in `core/gas/gas_system.c` (`s_raymarchTarget` and
+  The intermediate passes in `environment/volumetric/volumetric_gas.c` (`s_raymarchTarget` and
   `s_denoiseTarget`) were rendered under raylib's default `BLEND_ALPHA`.
   The hardware blend unit multiplied RGB by alpha a second (and in denoise, a third)
   time against the cleared target (`dst.rgb = src.rgb * src.a`). When final
-  `GasSystem_Composite` blended with `BLEND_ALPHA_PREMULTIPLY`, the color term
+  `Volumetric_CompositeVFX` blended with `BLEND_ALPHA_PREMULTIPLY`, the color term
   was nearly zero while alpha subtracted background light (`bg * (1 - a)`),
   creating a dark border.
 - **Rule:** intermediate offscreen render target draws that output premultiplied
@@ -4037,6 +4037,7 @@ World-space GPU ribbon camera transforms: see `ENGINE_LANDMINES.md`,
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-03 | Codex | Simulated gas solver, shader and compositor locations | `environment/volumetric/volumetric_gas.c`, `environment/volumetric/gas_sim.c`, `environment/volumetric/shaders/gas_volume.fs` | Ground-truth |
 | 2026-10-09 | Codex | Bounded field response without longitudinal drift | core/motion/motion_path_transport.h; core/tests/motion_path_response_test.c | Ground-truth |
 | 2026-10-09 | Codex | Force guidance versus prescribed spline transport | core/motion/motion_path_transport.h; core/trails/trail_ribbon.c; core/tests/ribbon_path_transport_test.c | Ground-truth |
 | 2026-10-08 | Codex | Burst chain transport and point-source emission | core/composition/common/vc_guided_motion.inl; core/tests/test_guided_motion.py; core/tests/guided_ribbon_path_test.c | Ground-truth |

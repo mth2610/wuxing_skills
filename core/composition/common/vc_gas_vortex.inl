@@ -1,4 +1,4 @@
-// Volumetric energy vortex — orbiting sources over core/gas.
+// Volumetric energy vortex — orbiting sources using Environment Volumetric.
 //
 // Unlike GasPlume's fixed source, this archetype writes a moving ring of hot,
 // reactive gas into the volume. Tangential velocity establishes rotation,
@@ -143,7 +143,7 @@ static void GasVortex_EmitPulse(VC_GasVortex *vortex, float envelope,
     injection.density = 0.62f * pulseMass * intensity * s_gasVortexDensityMul;
     injection.temperature = 0.72f * pulseMass * intensity;
     injection.reaction = 1.25f * pulseMass * intensity * s_gasVortexEmissionMul;
-    GasVolume_Inject(vortex->gasHandle, &injection);
+    VolumetricGas_Inject(vortex->gasHandle, &injection);
 
     /* Advance per emitted pulse rather than per rendered frame. The spatial
      * coil therefore has the same pitch at 30, 60, and 120 fps. */
@@ -169,7 +169,7 @@ int VFX_GasVortex_Spawn(Vector3 pos, VC_MaterialId mat,
     config.intensity = GasVortex_Clamp01(config.intensity);
 
     const VFX_ElementMaterial *element = VFX_Material(mat);
-    GasVolumeDesc volume = GasVolume_Preset(GAS_ENERGY);
+    GasVolumeDesc volume = VolumetricGas_Preset(GAS_ENERGY);
     volume.priority = config.priority;
     float belowSource = config.radius * 0.18f;
     float diameterWithMargin = config.radius * 2.25f;
@@ -189,7 +189,7 @@ int VFX_GasVortex_Spawn(Vector3 pos, VC_MaterialId mat,
     volume.temperatureDissipation = 0.72f;
     volume.reactionDissipation = 0.65f;
 
-    GasVolumeHandle gasHandle = GasVolume_Create(&volume);
+    GasVolumeHandle gasHandle = VolumetricGas_Create(&volume);
     if (gasHandle == GAS_VOLUME_INVALID) return 0;
 
     s_gasVortexSerial++;
@@ -235,7 +235,7 @@ void VFX_KillGasVortex(int handle)
 {
     VC_GasVortex *vortex = GasVortex_Find(handle);
     if (vortex == NULL) return;
-    GasVolume_Destroy(vortex->gasHandle);
+    VolumetricGas_Destroy(vortex->gasHandle);
     *vortex = (VC_GasVortex){0};
 }
 
@@ -244,8 +244,8 @@ static void VC_GasVortex_Update(float dt)
     VC_GasVortex *vortex = &s_gasVortex;
     if (!vortex->active || dt <= 0.0f) return;
     vortex->elapsed += dt;
-    if (!GasVolume_IsAlive(vortex->gasHandle) || vortex->elapsed >= vortex->endTime) {
-        GasVolume_Destroy(vortex->gasHandle);
+    if (!VolumetricGas_IsAlive(vortex->gasHandle) || vortex->elapsed >= vortex->endTime) {
+        VolumetricGas_Destroy(vortex->gasHandle);
         *vortex = (VC_GasVortex){0};
         return;
     }

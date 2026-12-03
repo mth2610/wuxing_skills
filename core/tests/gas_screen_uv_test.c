@@ -19,7 +19,7 @@ int main(void) {
     CHECK(fabsf(sceneDepthTextureY - clickedScreenY) < 0.000001f,
           "scene depth and reconstructed ray must address the same vertical point");
 
-    FILE *file = fopen("core/gas/shaders/gas_volume.fs", "rb");
+    FILE *file = fopen("environment/volumetric/shaders/gas_volume.fs", "rb");
     CHECK(file != NULL, "gas shader must exist");
     static char source[32768];
     size_t count = fread(source, 1, sizeof(source) - 1u, file);
@@ -35,7 +35,7 @@ int main(void) {
     CHECK(strstr(source, "vec2 uv = fragTexCoord;") == NULL,
           "raymarch must not reconstruct from the vertically displaced ray");
 
-    file = fopen("core/gas/gas_system.c", "rb");
+    file = fopen("environment/volumetric/volumetric_gas.c", "rb");
     CHECK(file != NULL, "gas renderer source must exist");
     count = fread(source, 1, sizeof(source) - 1u, file);
     fclose(file);

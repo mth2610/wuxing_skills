@@ -80,7 +80,7 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
   that rasterises into it, must use `SceneTargets_GetWidth()/GetHeight()`. Anything that draws
   into the post chain uses `PostFX_GetWidth()/GetHeight()` (equal to the scene size) or the
   source texture's own `width/height`. Audit list fixed when the scale was introduced:
-  `environment/volumetric/volumetric_fog.c` (both composites), `core/gas/gas_system.c`,
+  `environment/volumetric/volumetric_fog.c` (both composites), `environment/volumetric/volumetric_gas.c`,
   `core/liquid/liquid_surface.c` (composite dest + `sceneTexel`), `core/metaball_fx.c`,
   `core/liquid/liquid_metaball3d.c` (`u_resolution`), `skills/skill_manager.c` (`u_resolution`),
   `post_process/screen_distort.c` (identity copy + mesh resolution). Aspect ratios may keep
@@ -206,6 +206,7 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-03 | Codex | Simulated gas compositor location | `environment/volumetric/volumetric_gas.c` | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA during camera movement | scene_targets.c, taa.c, shaders/taa.fs | Ground-truth |
 | 2026-12-01 | Antigravity | Stationary-camera TAA foliage ghosting | post_process/taa.c, post_process/shaders/taa.fs | Ground-truth |
 | 2026-12-02 | Gemini | TAA depth-interval rejection, FXAA 3.11 Quality & subpixel edge AA | post_process/post_fx.c, post_process/taa.c, post_process/shaders/taa.fs, post_process/shaders/fxaa.fs, core/resource_manager.c, core/shaders/surface_lit.fs, maps/toolkit/shaders/nature_parametric.glsl | Ground-truth |

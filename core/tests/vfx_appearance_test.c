@@ -164,7 +164,7 @@ int main(void)
         CHECK(Near(0.0f * body * 0.0f + 0.0f, 0.0f));
         CHECK(Near(0.0f * body * 0.0f + emission, emission));
     }
-    CHECK(Has("core/shaders/shock_ring.fs",
+    CHECK(Has("core/shaders/shockwave_disc.fs",
               "VFX_ResolveBody"));
     CHECK(Has("core/trails/shaders/trail_deform.fs",
               "VFX_ResolveEmission"));

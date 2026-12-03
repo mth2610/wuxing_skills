@@ -52,7 +52,10 @@ PROJECT_SOURCE_FILES   := main.c \
                           environment/env_shadow.c \
                           environment/atmosphere.c \
                           environment/weather_system.c \
+                          environment/volumetric/volumetric.c \
                           environment/volumetric/volumetric_fog.c \
+                          environment/volumetric/volumetric_gas.c \
+                          environment/volumetric/gas_sim.c \
                           environment/wind/wind_system.c \
                           maps/map_manager.c \
                           skills/skill_manager.c \
@@ -93,8 +96,6 @@ PROJECT_SOURCE_FILES   := main.c \
                           core/liquid/liquid_swe.c \
                           core/granular/granular_sim.c \
                           core/granular/granular_gpu.c \
-                          core/gas/gas_sim.c \
-                          core/gas/gas_system.c \
                           core/path_spline.c \
                           post_process/post_fx.c \
                           post_process/gtao.c \

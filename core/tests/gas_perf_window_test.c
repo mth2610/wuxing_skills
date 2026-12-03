@@ -3,8 +3,8 @@
 #include <stdio.h>
 
 typedef struct Camera3D { int unused; } Camera3D;
-#include "core/gas/gas_system.h"
-#include "core/gas/gas_perf_internal.inl"
+#include "environment/volumetric/volumetric_gas.h"
+#include "environment/volumetric/gas_perf_internal.inl"
 
 #define CHECK(condition, message) do { \
     if (!(condition)) { fprintf(stderr, "FAIL: %s\n", message); return 1; } \

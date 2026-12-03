@@ -1,4 +1,4 @@
-#include "core/gas/gas_sim.h"
+#include "environment/volumetric/gas_sim.h"
 
 #include <math.h>
 #include <stddef.h>

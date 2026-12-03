@@ -39,7 +39,7 @@
 #include "core/geometry/procedural_mesh_utils.h" // GroundHeightSampleFn (H2 ground wave)
 #include "core/trails/trail_recipe.h"            // TrailPresetId + what a preset row contains
 #include "core/trails/trail_ribbon.h"
-#include "core/gas/gas_system.h"                 // Volumetric smoke/fire/energy simulation
+#include "environment/volumetric/volumetric_gas.h"                 // Volumetric smoke/fire/energy simulation
 #include "core/liquid/liquid_motion.h"
 #include "core/composition/common/vc_params.h"   // Universal VFX Parameter System
 
@@ -48,7 +48,8 @@
 // calls, already wired in main.c. A new pooled component needs no main.c edit.
 // Load shared first-hit assets while entering a playable screen.
 void VFX_Compose_PrewarmCombat(void);
-// The combat prewarm function loads the base shader used for both ring passes.
+// The combat prewarm function loads the shader used for both disc passes.
+Shader VFX_Compose_GetShockwaveShader(void);
 Shader VFX_Compose_GetShockRingShader(void);
 void VFX_Compose_UpdateProducers(float dt);
 void VFX_Compose_UpdateConsumers(float dt);
@@ -1276,6 +1277,12 @@ int  VFX_GasShockwave_Spawn(Vector3 pos, VC_MaterialId mat,
 void VFX_GasShockwave_Stop(int handle);
 void VFX_KillGasShockwave(int handle);
 
+// One-shot qi impact at a caller-supplied ground contact point.
+// The horizontal component of direction orients the fan. Returns 0 on refusal.
+int VFX_ComposePalmQiImpact(Vector3 impact, Vector3 direction, VC_MaterialId material,
+                            GasPriority priority);
+void VFX_KillPalmQiImpact(int handle);
+
 // ── PRIMARY. Volumetric flame jet ──────────────────────────────────────────
 // A directed cone of simulated fire from start to end. Each fixed-rate pulse
 // lays overlapping lobes along the whole segment, so the attack reads
@@ -1436,34 +1443,66 @@ void VFX_ComposeRuneCircle(Vector3 center, Vector3 normal, VC_MaterialId mat, fl
 void VFX_ComposeCoreGlow(Vector3 center, VC_MaterialId mat, float radius, float intensity01);
 
 
-// ── PRIMARY. Shock ring ─────────────────────────────────────────────────────
-// The expanding ring, OFF the ground: an impact in the air, a parry, a barrier
-// breaking. `VFX_ComposeGroundWave` raycasts the terrain and stands a lip UP out
-// of it; this shares none of that — but the height function is the smaller half
-// of the difference.
-//
-// The larger half: a ground ring is never seen edge-on (you look down at the
-// floor), while a mid-air ring is seen from every angle including exactly along
-// its own plane, where a flat annulus is a LINE. So this ring's cross-section is
-// a LENS with real thickness out of its plane, drawn on both faces. It also
-// takes an ORIENTATION, which a ground wave cannot: `normal` is the plane it
-// expands in — (0,1,0) gives the horizontal pose.
-//
-// Additive and unlit with AUTHORED shading (a lit material in the night arena is
-// black-on-black, ENGINE_LANDMINES §3). CONTINUOUS: call every frame with `t01`
-// running 0 → 1. `radius` is where the front arrives at t01 = 1, in metres.
+// ── PRIMARY. Shockwave disc and sphere ─────────────────────────────────────
+// Progress runs from 0 to 1. Radius is the target front radius in metres.
+// VC_MAT_COUNT selects the preset palette. A material ID supplies element colours.
+typedef enum {
+    VFX_SHOCKWAVE_SWORD_QI = 0,
+    VFX_SHOCKWAVE_GOLD,
+    VFX_SHOCKWAVE_BLOOD,
+    VFX_SHOCKWAVE_FROST,
+    VFX_SHOCKWAVE_THUNDER,
+    VFX_SHOCKWAVE_EIGHT_WINDS,
+    VFX_SHOCKWAVE_VARIANT_COUNT
+} VFX_ShockwaveVariant;
+
+typedef struct {
+    VFX_ShockwaveVariant variant;
+    float intensity;
+    float thickness;
+    float arcSpan;       // total angle in radians
+    Vector3 arcForward;  // projected into the disc plane
+    bool inward;
+    unsigned int seed;
+} VFX_ShockwaveDesc;
+
+typedef struct {
+    VFX_ShockwaveVariant variant;
+    float intensity;
+    unsigned int seed;
+} VFX_ShockwaveSphereDesc;
+
+VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant);
+const char *VFX_ShockwaveVariant_Name(VFX_ShockwaveVariant variant);
+int VFX_Shockwave_GetParams(VFX_ShockwaveDesc *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeShockwave(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                          float radius, float t01);
+void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                            float radius, float t01, const VFX_ShockwaveDesc *desc);
+int VFX_SpawnShockwave(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                        float radius, float duration);
+int VFX_SpawnShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                          float radius, float duration, const VFX_ShockwaveDesc *desc);
+
+VFX_ShockwaveSphereDesc VFX_ShockwaveSphere_DefaultDesc(VFX_ShockwaveVariant variant);
+int VFX_ShockwaveSphere_GetParams(VFX_ShockwaveSphereDesc *cfg,
+                                 VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeShockwaveSphere(Vector3 center, VC_MaterialId mat, float radius, float t01);
+void VFX_ComposeShockwaveSphereEx(Vector3 center, VC_MaterialId mat, float radius,
+                                  float t01, const VFX_ShockwaveSphereDesc *desc);
+
+// Source and saved-value compatibility for existing gameplay callers.
 void VFX_ComposeShockRing(Vector3 center, Vector3 normal, VC_MaterialId mat,
                           float radius, float t01);
-int  VFX_SpawnShockRing(Vector3 center, Vector3 normal, VC_MaterialId mat,
+int VFX_SpawnShockRing(Vector3 center, Vector3 normal, VC_MaterialId mat,
                         float radius, float duration);
 
-// Shockwave presets — all share the single swept bell mesh + shock_ring.fs.
 typedef enum {
-    VFX_SHOCK_RING_IMPACT = 0,   // Razor leading edge + torn Wuxia wake (default)
-    VFX_SHOCK_RING_PARRY,        // Crisp deflect rim, minimal wake, tight envelope
-    VFX_SHOCK_RING_SONIC,        // Cool-white vapour rim + dark pressure-drop trough
-    VFX_SHOCK_RING_PULSE,        // Soft feathered Qi wave, low emission
-    VFX_SHOCK_RING_CONCUSSIVE,   // Heavy blast, strong soot occlusion, deep streaks
+    VFX_SHOCK_RING_IMPACT = 0,
+    VFX_SHOCK_RING_PARRY,
+    VFX_SHOCK_RING_SONIC,
+    VFX_SHOCK_RING_PULSE,
+    VFX_SHOCK_RING_CONCUSSIVE,
     VFX_SHOCK_RING_VARIANT_COUNT
 } VFX_ShockRingVariant;
 

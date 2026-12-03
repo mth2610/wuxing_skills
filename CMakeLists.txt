@@ -165,7 +165,10 @@ add_executable(wuxing
     environment/env_shadow.c
     environment/atmosphere.c
     environment/weather_system.c
+    environment/volumetric/volumetric.c
     environment/volumetric/volumetric_fog.c
+    environment/volumetric/volumetric_gas.c
+    environment/volumetric/gas_sim.c
     environment/wind/wind_system.c
     # --- Audio System ---
     audio/audio_system.c
@@ -209,8 +212,6 @@ add_executable(wuxing
     core/liquid/liquid_metaball3d.c
     core/liquid/liquid_flow.c
     core/liquid/liquid_swe.c
-    core/gas/gas_sim.c
-    core/gas/gas_system.c
     core/granular/granular_sim.c
     core/granular/granular_gpu.c
     core/path_spline.c
@@ -406,6 +407,8 @@ configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_
 configure_file(environment/volumetric/shaders/volumetric_composite.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_composite.fs COPYONLY)
 configure_file(environment/volumetric/shaders/height_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/height_fog.fs COPYONLY)
 configure_file(environment/volumetric/shaders/fog_media_common.glsl ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/fog_media_common.glsl COPYONLY)
+configure_file(environment/volumetric/shaders/gas_volume.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/gas_volume.fs COPYONLY)
+configure_file(environment/volumetric/shaders/gas_denoise.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/gas_denoise.fs COPYONLY)
 configure_file(core/shaders/surface_lit_skinned.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/surface_lit_skinned.vs COPYONLY)
 configure_file(environment/shaders/shadow_depth_skinned.vs ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/shadow_depth_skinned.vs COPYONLY)
 # Backward-compatibility copies for core/volumetric/shaders
@@ -458,8 +461,11 @@ configure_file(core/shaders/tsunami_swe.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shad
 configure_file(core/shaders/tsunami_swe.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/tsunami_swe.vs COPYONLY)
 configure_file(core/shaders/freeze_patch.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/freeze_patch.fs COPYONLY)
 configure_file(core/shaders/freeze_patch.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/freeze_patch.vs COPYONLY)
-configure_file(core/shaders/shock_ring.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shock_ring.fs COPYONLY)
-configure_file(core/shaders/shock_ring.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shock_ring.vs COPYONLY)
+configure_file(core/shaders/shockwave_disc.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_disc.fs COPYONLY)
+configure_file(core/shaders/shockwave_disc.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_disc.vs COPYONLY)
+configure_file(core/shaders/shockwave_sphere.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_sphere.fs COPYONLY)
+configure_file(core/shaders/shockwave_sphere.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_sphere.vs COPYONLY)
+configure_file(core/shaders/common/shockwave_disc.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/shockwave_disc.glsl COPYONLY)
 configure_file(core/shaders/glass_shell.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/glass_shell.fs COPYONLY)
 configure_file(core/shaders/glass_shell.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/glass_shell.vs COPYONLY)
 configure_file(core/shaders/mesh_surface_aura.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/mesh_surface_aura.fs COPYONLY)
@@ -481,9 +487,6 @@ configure_file(core/liquid/shaders/liquid_depth_narrow_range.fs ${CMAKE_CURRENT_
 configure_file(core/liquid/shaders/liquid_surface.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_surface.fs COPYONLY)
 configure_file(core/liquid/shaders/liquid_metaball3d.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_metaball3d.vs COPYONLY)
 configure_file(core/liquid/shaders/liquid_metaball3d.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_metaball3d.fs COPYONLY)
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/core/gas/shaders)
-configure_file(core/gas/shaders/gas_volume.fs ${CMAKE_CURRENT_BINARY_DIR}/core/gas/shaders/gas_volume.fs COPYONLY)
-configure_file(core/gas/shaders/gas_denoise.fs ${CMAKE_CURRENT_BINARY_DIR}/core/gas/shaders/gas_denoise.fs COPYONLY)
 
 configure_file(core/shaders/common/vs_header.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/vs_header.glsl COPYONLY)
 configure_file(core/shaders/common/fs_header.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/fs_header.glsl COPYONLY)

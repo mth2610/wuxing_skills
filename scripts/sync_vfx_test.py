@@ -126,6 +126,7 @@ LIFECYCLE_SPECS = {
     # point and one GasPlume handle, so it follows the same static lifecycle.
     "VFX_ComposeGasMaterialLab":     ("trail",   "static",     "continuous"),
     "VFX_ComposeGasShockwave":       ("event",   "burst",      "oneshot"),
+    "VFX_ComposePalmQiImpact":       ("event",   "burst",      "oneshot"),
     "VFX_ComposeGasVortex":          ("trail",   "static",     "continuous"),
     "VFX_ComposeFlameJet":           ("event",   "burst",      "oneshot"),
     "VFX_ComposeFireballBurst":      ("event",   "burst",      "oneshot"),
@@ -155,7 +156,8 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeProjectile":         ("trail",   "follower",   "continuous"),
     "VFX_ComposeRibbonTrail":        ("trail",   "follower",   "continuous"),
     "VFX_ComposeRuneCircle":         ("draw",    "timed",      "continuous"),
-    "VFX_ComposeShockRing":          ("draw",    "timed",      "continuous"),
+    "VFX_ComposeShockwave":          ("draw",    "timed",      "continuous"),
+    "VFX_ComposeShockwaveSphere":    ("draw",    "timed",      "continuous"),
     "VFX_ComposeMistVeil":           ("event",   "burst",      "oneshot"),
     "VFX_ComposeSweepSlash":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeVolumeTrail":        ("trail",   "follower",   "continuous"),
@@ -272,6 +274,8 @@ FIXTURE_EVENT_OVERRIDES = {
     # The selected preset and inspector edits apply on every fixture cast.
     "VFX_ComposeGasShockwave":
         "VFXTest_FireGasShockwave($POS)",
+    "VFX_ComposePalmQiImpact":
+        "VFXTest_FirePalmQiImpact($POS)",
     # The panel preview uses a generic line; direct world clicks use the real
     # player socket and click target in sandbox/vfx_test.c.
     "VFX_ComposeLightningArc":
@@ -291,6 +295,9 @@ FIXTURE_EVENT_OVERRIDES = {
 # elemental visual. Inference remains useful for the broad registry, while
 # these authored names keep the tester panel describing the actual effect.
 FIXTURE_METADATA_OVERRIDES = {
+    "VFX_ComposePalmQiImpact": {"category": "common", "modules": ["volumetric"]},
+    "VFX_ComposeShockwave": {"category": "common"},
+    "VFX_ComposeShockwaveSphere": {"category": "common"},
     "VFX_ComposeAmbientFire": {
         "label": "GUIDED FIRE",
     },
@@ -308,7 +315,7 @@ FIXTURE_METADATA_OVERRIDES = {
     },
     "VFX_ComposeGasPlume": {
         "label": "[GAS] GAS PLUME",
-        "modules": ["gas"],
+        "modules": ["volumetric"],
     },
     "VFX_ComposeEmberBurst": {
         "label": "[PARTICLE] EMBER BURST",
@@ -350,6 +357,10 @@ FIXTURE_METADATA_OVERRIDES = {
 # merged dict so the entry itself says which fixture kind it belongs to — the
 # spawn table's contract (persistent, handle-owning) is not this one's.
 FIXTURE_DRAW_OVERRIDES = {
+    "VFX_ComposeShockwave":
+        "VFX_ComposeShockwaveEx($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveDesc())",
+    "VFX_ComposeShockwaveSphere":
+        "VFX_ComposeShockwaveSphereEx(Vector3Add($POS, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveSphereDesc())",
     "VFX_ComposeAmbientFire":
         "VFX_ComposeFireEx($POS, VFX_Fire_GetLiveConfig())",
     "VFX_ComposeSmokeVolume":
@@ -664,6 +675,10 @@ def infer_entry(fn_name, info, available_fns):
         entry["type"] = fixture_type
         entry["spawn_call"] = call
         entry["kill_fn"] = kill_fn
+    elif fixture == 'burst' and fixture_type == 'oneshot' and return_type == 'int' and kill_fn:
+        entry["type"] = fixture_type
+        entry["trigger_call"] = call
+        entry["kill_fn"] = kill_fn
     elif return_type == 'int' and kill_fn:
         # Attached/persistent compositions have no transform to drive here
         # (aura follows its agent internally), but must be explicitly released
@@ -759,7 +774,12 @@ def source_fixture_entries(inl_fns, excluded):
         by_source.setdefault(info[2], []).append((fn, info))
 
     entries = []
-    for source in sorted(by_source):
+    # Append newer fixtures in allocation order to keep existing capture indices stable.
+    appended_sources = {
+        "common/vc_shockwave_sphere.inl": 1,
+        "common/vc_palm_qi_impact.inl": 2,
+    }
+    for source in sorted(by_source, key=lambda path: (appended_sources.get(path, 0), path)):
         candidates = by_source[source]
         stem = os.path.basename(source)[3:-4] if os.path.basename(source).startswith('vc_') else ''
         expected = 'VFX_Compose' + ''.join(part.title() for part in stem.split('_'))
@@ -1360,6 +1380,11 @@ def gen_fire_function(entries):
                       # refreshed each frame; returning false enters the
                       # generated continuous fixture path after the spawn.
                       "        return false;" if e["fn"] == "VFX_ComposeMeshParticleEmitter" else "        return true;"]
+        elif e.get("kill_fn"):
+            lines += [f"    case {idx}:",
+                      f"        if (s_vfxFixtureHandle[{idx}] >= 0) {e['kill_fn']}(s_vfxFixtureHandle[{idx}]);",
+                      f"        s_vfxFixtureHandle[{idx}] = {rexpand(e['trigger_call'])};",
+                      "        return true;"]
         else:
             # Selector-driven burst fixtures must remain active after their
             # first emission so UpdateAndHandleInput can receive > / , keys.
@@ -1373,8 +1398,7 @@ def gen_fire_function(entries):
 
 def gen_stop_function(entries):
     """Generate the one release point for every fixture that owns a handle."""
-    owned = [(i, e) for i, e in enumerate(entries)
-             if e["type"] in ("continuous", "persistent") and e.get("kill_fn")]
+    owned = [(i, e) for i, e in enumerate(entries) if e.get("kill_fn")]
     lines = ["// @gen:newfx_stop begin"]
     for idx, e in owned:
         lines += [f"    if (s_vfxFixtureHandle[{idx}] >= 0)",

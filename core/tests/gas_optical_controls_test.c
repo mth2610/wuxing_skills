@@ -1,7 +1,7 @@
 #include <math.h>
 #include <stdio.h>
 
-#include "core/gas/gas_optics_internal.inl"
+#include "environment/volumetric/gas_optics_internal.inl"
 
 #define CHECK(condition) do { \
     if (!(condition)) { \

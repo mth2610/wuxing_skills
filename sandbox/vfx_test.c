@@ -187,15 +187,25 @@ static float MotionRibbonFixtureLifetime(TrailPresetId preset);
 static float MotionRibbonFixtureWidth(TrailPresetId preset);
 static Vector3 MotionRibbon_EvaluateTrajectory(TrailPresetId preset, float t, Vector3 origin);
 static VFX_FlameStyle s_ambientFireFixtureStyle = VFX_FLAME_STYLE_NIAGARA_ROIL;
-static VFX_ShockRingDesc s_shockRingFixtureDesc;
-static bool s_shockRingFixtureDescInit = false;
-static VFX_ShockRingDesc *VFXTest_GetShockRingDesc(void)
+static VFX_ShockwaveDesc s_shockwaveFixtureDesc;
+static bool s_shockwaveFixtureDescInit = false;
+static VFX_ShockwaveDesc *VFXTest_GetShockwaveDesc(void)
 {
-    if (!s_shockRingFixtureDescInit) {
-        s_shockRingFixtureDesc = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_IMPACT);
-        s_shockRingFixtureDescInit = true;
+    if (!s_shockwaveFixtureDescInit) {
+        s_shockwaveFixtureDesc = VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_SWORD_QI);
+        s_shockwaveFixtureDescInit = true;
     }
-    return &s_shockRingFixtureDesc;
+    return &s_shockwaveFixtureDesc;
+}
+static VFX_ShockwaveSphereDesc s_shockwaveSphereFixtureDesc;
+static bool s_shockwaveSphereFixtureDescInit = false;
+static VFX_ShockwaveSphereDesc *VFXTest_GetShockwaveSphereDesc(void)
+{
+    if (!s_shockwaveSphereFixtureDescInit) {
+        s_shockwaveSphereFixtureDesc = VFX_ShockwaveSphere_DefaultDesc(VFX_SHOCKWAVE_SWORD_QI);
+        s_shockwaveSphereFixtureDescInit = true;
+    }
+    return &s_shockwaveSphereFixtureDesc;
 }
 static VFX_ShieldDesc s_shieldFixtureDesc;
 static bool s_shieldFixtureDescInit = false;
@@ -823,9 +833,14 @@ static void VFXTest_RefreshInspectorParams(bool force)
         s_inspectorParamCount = VFX_GasShockwave_GetParams(VFX_GasShockwave_GetLiveConfig(),
                                                          s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
-    else if (VFXTest_IsNewFxNamed("SHOCK RING"))
+    else if (VFXTest_IsNewFxNamed("SHOCKWAVE"))
     {
-        s_inspectorParamCount = VFX_ShockRing_GetParams(VFXTest_GetShockRingDesc(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+        s_inspectorParamCount = VFX_Shockwave_GetParams(VFXTest_GetShockwaveDesc(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE"))
+    {
+        s_inspectorParamCount = VFX_ShockwaveSphere_GetParams(VFXTest_GetShockwaveSphereDesc(),
+                                                            s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
     else if (VFXTest_IsNewFxNamed("RUNE CIRCLE"))
     {
@@ -1465,6 +1480,10 @@ static void VFXTest_StopFixtures(void)
         VFX_KillMartialEnvBurst(s_vfxFixtureHandle[52]);
     s_vfxFixtureHandle[52] = -1;
     s_vfxFixtureLastTime[52] = -1.0f;
+    if (s_vfxFixtureHandle[55] >= 0)
+        VFX_KillPalmQiImpact(s_vfxFixtureHandle[55]);
+    s_vfxFixtureHandle[55] = -1;
+    s_vfxFixtureLastTime[55] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1475,6 +1494,13 @@ static void VFXTest_FireGasShockwave(Vector3 pos)
     config.priority = GAS_PRIORITY_ULTIMATE;
     int handle = VFX_GasShockwave_Spawn(pos, VC_MAT_VOID, &config);
     if (handle > 0) s_gasShockwaveFixtureHandle = handle;
+}
+
+static int VFXTest_FirePalmQiImpact(Vector3 impact)
+{
+    impact.y = MapManager_GetGroundHeightAt(impact.x, impact.z);
+    Vector3 direction = {1.50f, -1.50f, -0.20f};
+    return VFX_ComposePalmQiImpact(impact, direction, VC_MAT_QI, GAS_PRIORITY_ULTIMATE);
 }
 
 // All burst fixtures live here. UI clicks and automated render warm-up both
@@ -1585,6 +1611,10 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_ComposeGranularSandEx(pos, target, VFX_GranularSand_GetLiveConfig());
         return false;
     }
+    case 55:
+        if (s_vfxFixtureHandle[55] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[55]);
+        s_vfxFixtureHandle[55] = VFXTest_FirePalmQiImpact(pos);
+        return true;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1600,18 +1630,18 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 54 entries — auto-managed by sync_vfx_test.py
+// 56 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
     "IMPACT DUST", "LIGHT SHAFT", "LIGHTNING ARC", "LIGHTNING IMPACT", "MESH PARTICLE EMITTER", "MESH SURFACE AURA",
     "MIST VEIL", "OPTICAL FLARE", "REF BANDS", "REF PARTICLES", "RUNE CIRCLE",
-    "SHIELD SHELL", "SHOCK RING", "SMOKE COLUMN", "[PARTICLE] SMOKE VOLUME", "SURFACE PARTICLE RING",
+    "SHIELD SHELL", "SHOCKWAVE", "SMOKE COLUMN", "[PARTICLE] SMOKE VOLUME", "SURFACE PARTICLE RING",
     "SWEEP SLASH", "MOTION RIBBON TRAIL", "VACUUM RING", "[TRAIL/FLOW] VOLUME TRAIL", "FISSURE STREAK", "STONE PILLAR",
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
     "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
-    "MARTIAL SHOCK CONE"
+    "MARTIAL SHOCK CONE", "SHOCKWAVE SPHERE", "PALM QI IMPACT",
 };
 // @gen:newfx_names end
 
@@ -1653,6 +1683,7 @@ static bool VFXTest_StrCaseContains(const char *haystack, const char *needle)
 int VFXTest_FindNewFxByName(const char *name)
 {
     if (!name || !name[0]) return -1;
+    if (VFXTest_StrCaseEq(name, "SHOCK RING")) name = "SHOCKWAVE";
     int count = VFXTest_NewFxCount();
     for (int i = 0; i < count; ++i) {
         if (s_newFxNames[i] && VFXTest_StrCaseEq(s_newFxNames[i], name)) return i;
@@ -1671,7 +1702,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 6, 4, 4, 0, 0, 5, 1, 1, 2,
     2, 2, 2, 4, 4, 1, 1, 1, 3, 4,
-    5, 6, 6, 6,
+    5, 6, 6, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2364,7 +2395,8 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("IMPACT DUST")) return VFX_ImpactDustVariant_Name(s_impactDustFixtureVariant);
     if (VFXTest_IsNewFxNamed("GUIDED FIRE")) return VFX_FirePreset_Name(VFX_Fire_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GAS SHOCKWAVE")) return VFX_GasShockwavePreset_Name(VFX_GasShockwave_GetLiveConfig()->preset);
-    if (VFXTest_IsNewFxNamed("SHOCK RING")) return VFX_ShockRingVariant_Name(VFXTest_GetShockRingDesc()->variant);
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveDesc()->variant);
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveSphereDesc()->variant);
     if (VFXTest_IsNewFxNamed("RUNE CIRCLE")) return VFX_RuneCircleVariant_Name(VFX_RuneCircle_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("SHIELD SHELL")) return VFX_ShieldPreset_Name(VFXTest_GetShieldDesc()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED EARTH")) return VFX_GuidedEarthPreset_Name(VFX_GuidedEarth_GetLiveConfig()->preset);
@@ -3425,15 +3457,19 @@ void VFXTest_Draw3D(void)
                 VFX_Shield_TriggerImpact(s_vfxFixtureHandle[23], hitPt);
             }
         }
-        else if (VFXTest_IsNewFxNamed("SHOCK RING"))
+        else if (VFXTest_IsNewFxNamed("SHOCKWAVE") || VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
             if (direction != 0)
             {
-                VFX_ShockRingDesc *sd = VFXTest_GetShockRingDesc();
-                sd->variant = (VFX_ShockRingVariant)(((int)sd->variant + direction + VFX_SHOCK_RING_VARIANT_COUNT) % VFX_SHOCK_RING_VARIANT_COUNT);
+                bool sphere = VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE");
+                VFX_ShockwaveVariant *variant = sphere ? &VFXTest_GetShockwaveSphereDesc()->variant
+                                                     : &VFXTest_GetShockwaveDesc()->variant;
+                *variant = (VFX_ShockwaveVariant)(((int)*variant + direction + VFX_SHOCKWAVE_VARIANT_COUNT) %
+                                                 VFX_SHOCKWAVE_VARIANT_COUNT);
                 VFXTest_RefreshInspectorParams(true);
-                TraceLog(LOG_INFO, "SHOCK RING preset: %s (>, next; <, previous)", VFX_ShockRingVariant_Name(sd->variant));
+                TraceLog(LOG_INFO, "%s preset: %s (>, next; <, previous)",
+                         sphere ? "SHOCKWAVE SPHERE" : "SHOCKWAVE", VFX_ShockwaveVariant_Name(*variant));
             }
         }
         else if (VFXTest_IsNewFxNamed("RUNE CIRCLE"))
@@ -3796,7 +3832,7 @@ void VFXTest_Draw3D(void)
                   VFX_ComposeRuneCircleVariant(pos, nrm, rc->variant, rc->radius, progress, 4);
                   break;
               }
-              case 24: VFX_ComposeShockRingEx(s_prefabStartPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_FIRE, 1.5f, progress, VFXTest_GetShockRingDesc()); break;
+              case 24: VFX_ComposeShockwaveEx(s_prefabStartPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveDesc()); break;
               case 25:
               {
                   if (s_meshTime < s_vfxFixtureLastTime[25] && s_vfxFixtureHandle[25] >= 0)
@@ -4007,6 +4043,7 @@ void VFXTest_Draw3D(void)
                   VFX_ComposeMartialShockConeEx(coneOrigin, coneDir, progress, VFX_MartialShockCone_GetLiveConfig(), 0x53484F43u);
                   break;
               }
+              case 54: VFX_ComposeShockwaveSphereEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveSphereDesc()); break;
           }
 // @gen:newfx_draw end
         }
@@ -4083,6 +4120,57 @@ void VFXTest_DrawHUD(void)
     // @gen:vfx_ui_draw begin
     VFXTest_UIDraw();
     // @gen:vfx_ui_draw end
+}
+
+static int VFXTest_ShockwaveCapturePreset(const char *value, int count)
+{
+    if (!value || !*value) return -1;
+    char *end = NULL;
+    long preset = strtol(value, &end, 10);
+    if (end == value || *end) return -1;
+    return (int)((preset % count + count) % count);
+}
+
+static void VFXTest_ApplyShockwaveCaptureOptions(void)
+{
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) {
+        int preset = VFXTest_ShockwaveCapturePreset(getenv("WUXING_SHOCKWAVE_SPHERE_PRESET"),
+                                                   VFX_SHOCKWAVE_VARIANT_COUNT);
+        if (preset >= 0) VFXTest_GetShockwaveSphereDesc()->variant = (VFX_ShockwaveVariant)preset;
+        return;
+    }
+    if (!VFXTest_IsNewFxNamed("SHOCKWAVE")) return;
+
+    VFX_ShockwaveDesc *desc = VFXTest_GetShockwaveDesc();
+    const char *value = getenv("WUXING_SHOCKWAVE_PRESET");
+    if (value && *value) {
+        int preset = VFXTest_ShockwaveCapturePreset(value, VFX_SHOCKWAVE_VARIANT_COUNT);
+        if (preset >= 0) desc->variant = (VFX_ShockwaveVariant)preset;
+    } else {
+        static const VFX_ShockwaveVariant legacyPresets[] = {
+            VFX_SHOCKWAVE_GOLD, VFX_SHOCKWAVE_SWORD_QI, VFX_SHOCKWAVE_FROST,
+            VFX_SHOCKWAVE_EIGHT_WINDS, VFX_SHOCKWAVE_BLOOD
+        };
+        int preset = VFXTest_ShockwaveCapturePreset(getenv("WUXING_SHOCK_RING_PRESET"),
+                                                   (int)(sizeof(legacyPresets) / sizeof(legacyPresets[0])));
+        if (preset >= 0) desc->variant = legacyPresets[preset];
+    }
+
+    value = getenv("WUXING_SHOCKWAVE_ARC");
+    if (!value || !*value) value = getenv("WUXING_SHOCK_RING_ARC");
+    if (value && *value) {
+        char *end = NULL;
+        float span = strtof(value, &end);
+        if (end != value && !*end && isfinite(span)) desc->arcSpan = span;
+    }
+
+    value = getenv("WUXING_SHOCKWAVE_INWARD");
+    if (!value || !*value) value = getenv("WUXING_SHOCK_RING_INWARD");
+    if (value && *value) {
+        char *end = NULL;
+        long inward = strtol(value, &end, 10);
+        if (end != value && !*end) desc->inward = inward != 0;
+    }
 }
 
 void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
@@ -4164,19 +4252,7 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         VFX_EarthSpike_ApplyPreset(VFX_EarthSpike_GetLiveConfig(), (VFX_EarthSpikePreset)ep);
     }
 
-    const char *envShockP = getenv("WUXING_SHOCK_RING_PRESET");
-    if (envShockP && *envShockP) {
-        int srp = (atoi(envShockP) % VFX_SHOCK_RING_VARIANT_COUNT + VFX_SHOCK_RING_VARIANT_COUNT) % VFX_SHOCK_RING_VARIANT_COUNT;
-        VFXTest_GetShockRingDesc()->variant = (VFX_ShockRingVariant)srp;
-    }
-    const char *envShockArc = getenv("WUXING_SHOCK_RING_ARC");
-    if (envShockArc && *envShockArc) {
-        VFXTest_GetShockRingDesc()->arcSpan = strtof(envShockArc, NULL);
-    }
-    const char *envShockIn = getenv("WUXING_SHOCK_RING_INWARD");
-    if (envShockIn && *envShockIn) {
-        VFXTest_GetShockRingDesc()->inward = (atoi(envShockIn) != 0);
-    }
+    VFXTest_ApplyShockwaveCaptureOptions();
 
     const char *envRuneV = getenv("WUXING_RUNE_CIRCLE_VARIANT");
     if (envRuneV && *envRuneV) {

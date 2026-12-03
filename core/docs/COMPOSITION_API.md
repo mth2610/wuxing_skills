@@ -158,7 +158,7 @@ Automatically assign shader, texture, material, and manage the appropriate blend
   low-priority point light. The three semantic profiles remain preview-only
   until dark/light-background visual approval.
 - `VFX_GasPlume_Spawn(pos, material, config)`: creates one depth-aware simulated
-  smoke, fire, or energy plume through `core/gas`. The fixed-rate injector is
+  smoke, fire, or energy plume through `environment/volumetric`. The fixed-rate injector is
   frame-rate independent; `VFX_GasPlume_Stop` ends feeding but lets the volume
   dissipate, while `VFX_KillGasPlume` removes it immediately. Mobile v1 admits
   one plume, so keep the returned handle and treat a zero result as admission
@@ -178,13 +178,13 @@ Automatically assign shader, texture, material, and manage the appropriate blend
   second, so deterministic 60 Hz captures at frames 40/90/140 land on those
   three kinds. The lab uses a larger comparison volume and preset palettes by
   default; `VFX_KillGasMaterialLab` releases its current plume. It still obeys
-  Gas v1's one-volume limit and must not be used as a gameplay effect.
+  the simulated gas renderer's one-volume limit and must not be used as a gameplay effect.
 - `VFX_GasVortex_Spawn(pos, material, config)`: creates a depth-aware energy-gas
-  vortex through `core/gas`. A moving source climbs a narrowing orbit while
+  vortex through `environment/volumetric`. A moving source climbs a narrowing orbit while
   injecting tangential, inward, and upward velocity, producing a luminous
   spiral instead of the plume's fixed vertical column. Injection spacing is
   carried across frames; `VFX_GasVortex_Stop` preserves the dissipating coil
-  and `VFX_KillGasVortex` removes it immediately. It shares Gas v1's single
+  and `VFX_KillGasVortex` removes it immediately. It shares the simulated gas renderer's single
   admitted volume, so a zero handle is a normal admission failure.
 - `VFX_GasShockwave_ApplyPreset` fills a config with the authored geometry,
   timing and motion for Pressure Front, Dust Surge, Thermal Bloom, Vortex Wake
@@ -194,14 +194,21 @@ Automatically assign shader, texture, material, and manage the appropriate blend
   The active wave snapshots its config. `VFX_GasShockwave_Stop` ends
   injection and fades the simulated wake. `VFX_KillGasShockwave` removes it
   immediately. Spawn returns zero for zero intensity or failed admission.
-  Gas Shockwave shares the gas system's single admitted volume. Source
+  Gas Shockwave shares the volumetric renderer's single simulated gas slot. Source
   `core/composition/common/vc_gas_shockwave.inl`.
+- `VFX_ComposePalmQiImpact(impact, direction, material, priority)` starts a
+  simulated qi compression burst at the supplied world-space ground contact.
+  The horizontal component of `direction` orients a low fan of rebounding
+  qi. The burst fades into a colored wake and retires in about one second.
+  A zero handle means the volume was refused. Call
+  `VFX_KillPalmQiImpact` to release it early. In the VFX Tester, select
+  **PALM QI IMPACT** to preview the effect with the Qi material.
 - `VFX_ComposeFlameJet(start, end, material, config)`: fires a directed primary
   cone of simulated flame. Every fixed-rate pulse lays four overlapping lobes
   from the narrow nozzle to the broad flame front, while velocity and mild
   turbulence carry the body toward `end`. Reaction burns out before retained
   density, producing a cooling smoky tail without a separate sprite layer.
-  `VFX_FlameJet_Spawn` exposes Stop/Kill lifecycle control. It shares Gas v1's
+  `VFX_FlameJet_Spawn` exposes Stop/Kill lifecycle control. It shares the simulated gas renderer's
   single admitted volume and may replace an equal/lower-priority gas effect.
 - `VFX_ComposeStrandTrail`: the sin-wave strand trail. `VFX_STRAND_ENERGY` = bright filaments, `VFX_STRAND_SMOKE` = heavy occluding smoke (this replaced `VFX_ComposeSmokeTrail`).
 - `VFX_ComposeFissureStreak(start, end, width, progress, time)` (`vc_earth.inl`, rewritten 2026-07-10, fixed a 2nd time the same day): uses `ProceduralMesh_BuildFissure` (`pm_magic_effects.inl`) to build a 5-vertex cross-section (edge–shoulder–bottom–shoulder–edge) along the centerline, jittered by a noise seed derived from `start`/`end` (stable across frames, not re-randomized every call) — a built-in light "midpoint displacement" style. 3 layers: ① structural mesh drawn with `ProceduralMesh_DrawFissureShaded` (dedicated geometry for a crack shape — see note below), ② an "ember seam" — a wide quad strip (`width*0.55`) running along the crack's bottom, `BLEND_ADDITIVE`, alpha pulsing with `time` (kept dim — earth is the least-glowing element, not lava); ③ sparse dust falling near the leading edge of the spreading crack (probability-gated per frame, not scattered along the whole length). `progress` (0..1) controls how many cross-section slices are drawn → the crack "runs" A→B; `time` is used only for the ember seam's pulse.
@@ -438,21 +445,24 @@ Run `python3 scripts/sync_vfx_test.py` after every `VFX_Compose*` add/remove.
 
 ---
 
-## Shock Ring Variants (`core/composition/common/vc_shock_ring.inl`)
-`VFX_ComposeShockRing` / `VFX_SpawnShockRing` default to `VFX_SHOCK_RING_IMPACT`.
-Use `VFX_ComposeShockRingEx` / `VFX_SpawnShockRingEx` with `VFX_ShockRingDesc` (from `VFX_ShockRing_DefaultDesc(variant)`) for:
+## Shockwave Disc and Sphere
 
-| Variant | Use case | Character |
-|---|---|---|
-| `VFX_SHOCK_RING_IMPACT` | Normal hits, mid-air explosions | Scalloped pressure front with localized ignition and a wake that disperses into wisps |
-| `VFX_SHOCK_RING_PARRY` | Block, parry, deflect | Narrow metal-like edge with travelling highlights and a falling echo |
-| `VFX_SHOCK_RING_SONIC` | Dash start, Mach punch, sword-qi | Cool compression front, dark trough and a widening vapour rebound |
-| `VFX_SHOCK_RING_PULSE` | Buff, cleanse, heal, Thiền Định | Slow, soft Qi veil with a broader trailing current |
-| `VFX_SHOCK_RING_CONCUSSIVE` | Heavy hits, boss slams, finishers | A raised pressure front that billows into smoke |
+Call `VFX_ComposeShockwaveEx` for the planar effect or `VFX_ComposeShockwaveSphereEx` for the expanding shell. Both draw from normalized progress `t01` and take a target radius in metres. Both use the preset colours when passed `VC_MAT_COUNT`, or an elemental palette when passed a material. Call `VFX_SpawnShockwaveEx` to play the disc once with a duration in seconds.
 
-`arcSpan` is the total angle in radians, centered on the projection of `arcForward` into the plane. `inward` contracts the ring from its target radius and puts the wake behind the inward-moving crest. `intensity` scales coverage and emission, `thickness` scales the lens section, and a `seed` of `0` selects the automatic seed.
+| Preset | Disc shape |
+|---|---|
+| `VFX_SHOCKWAVE_SWORD_QI` | Two blue sword-energy arcs |
+| `VFX_SHOCKWAVE_GOLD` | Gold front with a swirling corona |
+| `VFX_SHOCKWAVE_BLOOD` | Three red lobes with torn filaments |
+| `VFX_SHOCKWAVE_FROST` | Pale blue front with sharp ice-like ridges |
+| `VFX_SHOCKWAVE_THUNDER` | Violet front with branching arcs |
+| `VFX_SHOCKWAVE_EIGHT_WINDS` | Eight teal pressure lobes |
 
-The preset profiles live in `core/shaders/shock_ring.fs`. Soft coverage and short-lived emission are resolved into the body and emission passes.
+The disc combines a planar front and trailing echo with a curved aerodynamic lip. Its descriptor controls intensity, lip thickness, arc angle, arc direction, inward motion and seed. A zero seed is derived from the position, with a salt for pooled casts. The arc angle is measured in radians around the disc normal. Inward motion contracts the front and leaves the wake outside it.
+
+The sphere uses the same palettes with an expanding, procedurally deformed surface and a brief inner flash. It uses the same geometry helper as Shield Shell and has its own descriptor, shader and fixture.
+
+The legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points forward to the disc. Impact maps to Gold, Parry to Sword Qi, Sonic to Frost, Pulse to Eight Winds and Concussive to Blood.
 
 ## Patch Log
 
@@ -461,3 +471,7 @@ The preset profiles live in `core/shaders/shock_ring.fs`. Soft coverage and shor
 | 2026-11-26 | Codex | Shock Ring Variants | `vc_shock_ring.inl`, `shock_ring.fs` | Ground-truth |
 | 2026-11-26 | Codex | Remove Shatter from Shock Ring Variants | `visual_composer.h` | Ground-truth |
 | 2026-11-28 | Codex | Gas Shockwave presets and lifecycle | `vc_gas_shockwave.inl` | Ground-truth |
+| 2026-12-03 | Codex | Shock Ring Variants | `vc_shock_ring.inl`, `shock_ring.fs` | Ground-truth |
+| 2026-12-03 | Codex | Simulated volumes | `environment/volumetric/volumetric_gas.h` | Ground-truth |
+| 2026-12-03 | Codex | Palm Qi Impact | `core/composition/common/vc_palm_qi_impact.inl`, `sandbox/vfx_test.c` | Ground-truth |
+| 2026-12-03 | Codex | Shockwave Disc and Sphere | `vc_shockwave.inl`, `vc_shockwave_sphere.inl` | Ground-truth |

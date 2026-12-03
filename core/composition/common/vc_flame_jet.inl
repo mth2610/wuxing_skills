@@ -1,4 +1,4 @@
-// PRIMARY. Volumetric flame jet — a directed fire body over core/gas.
+// PRIMARY. Volumetric flame jet — a directed fire body using Environment Volumetric.
 //
 // Four overlapping lobes populate the whole start->end segment on every
 // fixed-rate pulse. The authored cone supplies an immediate readable attack;
@@ -154,7 +154,7 @@ static void FlameJet_EmitPulse(VC_FlameJet *jet, float envelope, float pulseRate
                                 (1.0f - 0.12f * t);
         injection.reaction = 1.18f * pulseMass * intensity *
                              (1.0f - 0.10f * t) * s_flameJetEmissionMul;
-        GasVolume_Inject(jet->gasHandle, &injection);
+        VolumetricGas_Inject(jet->gasHandle, &injection);
     }
 }
 
@@ -198,7 +198,7 @@ int VFX_FlameJet_Spawn(Vector3 start, Vector3 end, VC_MaterialId mat,
     };
 
     const VFX_ElementMaterial *element = VFX_Material(mat);
-    GasVolumeDesc volume = GasVolume_Preset(GAS_FIRE);
+    GasVolumeDesc volume = VolumetricGas_Preset(GAS_FIRE);
     volume.priority = config.priority;
     volume.center = Vector3Scale(Vector3Add(minimum, maximum), 0.5f);
     volume.size = Vector3Subtract(maximum, minimum);
@@ -224,7 +224,7 @@ int VFX_FlameJet_Spawn(Vector3 start, Vector3 end, VC_MaterialId mat,
      * for its entire decay lifetime. */
     volume.reactionDissipation = 0.95f;
 
-    GasVolumeHandle gasHandle = GasVolume_Create(&volume);
+    GasVolumeHandle gasHandle = VolumetricGas_Create(&volume);
     if (gasHandle == GAS_VOLUME_INVALID) return 0;
 
     s_flameJetSerial++;
@@ -276,7 +276,7 @@ void VFX_KillFlameJet(int handle)
 {
     VC_FlameJet *jet = FlameJet_Find(handle);
     if (jet == NULL) return;
-    GasVolume_Destroy(jet->gasHandle);
+    VolumetricGas_Destroy(jet->gasHandle);
     *jet = (VC_FlameJet){0};
 }
 
@@ -285,8 +285,8 @@ static void VC_FlameJet_Update(float dt)
     VC_FlameJet *jet = &s_flameJet;
     if (!jet->active || dt <= 0.0f) return;
     jet->elapsed += dt;
-    if (!GasVolume_IsAlive(jet->gasHandle) || jet->elapsed >= jet->endTime) {
-        GasVolume_Destroy(jet->gasHandle);
+    if (!VolumetricGas_IsAlive(jet->gasHandle) || jet->elapsed >= jet->endTime) {
+        VolumetricGas_Destroy(jet->gasHandle);
         *jet = (VC_FlameJet){0};
         return;
     }

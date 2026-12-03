@@ -5,7 +5,6 @@
 #include "core/liquid/liquid_surface.h"
 #include "core/liquid/liquid_metaball3d.h"
 #include "core/liquid/liquid_flow.h"
-#include "core/gas/gas_system.h"
 #include "core/metaball_fx.h"
 #include "core/particles/particle_manager.h"
 #include "core/granular/granular_sim.h"
@@ -20,7 +19,7 @@
 #include "core/surface_material.h"
 #include "core/gfx_quality.h"
 #include "environment/atmosphere.h"
-#include "environment/volumetric/volumetric_fog.h"
+#include "environment/volumetric/volumetric.h"
 #include "environment/wind/wind_system.h"
 #include "core/motion/motion_fields.h"
 #include "core/motion/motion_env_recipe.h"
@@ -503,11 +502,11 @@ static void CompositeScreenSpaceVFX(Camera3D camera)
 {
   bool hasLiquid = LiquidSurface_HasPending();
   bool hasMetaballs = MetaballFX_HasRegisteredBlobs();
-  bool hasGas = GasSystem_HasPending();
-  if (!hasLiquid && !hasMetaballs && !hasGas) return;
+  bool hasVolumetricVFX = Volumetric_HasPendingVFX();
+  if (!hasLiquid && !hasMetaballs && !hasVolumetricVFX) return;
   if (hasLiquid) LiquidSurface_Capture(camera);
   if (hasMetaballs) MetaballFX_Prepare(camera, ELEMENT_COLOR_WATER, 0.3f, 0.12f);
-  if (hasGas) GasSystem_Prepare(camera);
+  if (hasVolumetricVFX) Volumetric_PrepareVFX(camera);
 
   rlDrawRenderBatchActive();
   rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
@@ -522,7 +521,7 @@ static void CompositeScreenSpaceVFX(Camera3D camera)
   VFXRender_BeginPass(VFX_RENDER_PASS_BODY);
   if (hasLiquid) LiquidSurface_Composite();
   if (hasMetaballs) MetaballFX_Composite();
-  if (hasGas) GasSystem_Composite();
+  if (hasVolumetricVFX) Volumetric_CompositeVFX();
   VFXRender_EndPass();
 
   rlDrawRenderBatchActive();
@@ -849,14 +848,13 @@ int main(int argc, char **argv) {
   PostFX_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
               SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
   SurfaceMaterial_Init(); // G2 — must precede InitSandbox (CharacterModel_Load applies it)
-  GasSystem_Init(screenWidth, screenHeight);
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
 #endif
   Atmosphere_Init();      // G3 — ambient dust motes over the arena
   Atmosphere_Configure((Vector3){6.0f, 3.0f, 4.4f}, (Vector3){15.0f, 5.0f, 15.0f},
                        340, (Color){160, 190, 235, 255});
-  VolumetricFog_Init(screenWidth, screenHeight); // Ghost of Tsushima Volumetric Fog & God-Rays
+  Volumetric_Init(screenWidth, screenHeight);
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
 #endif
@@ -2194,7 +2192,7 @@ int main(int argc, char **argv) {
     GranularSim_Update(dt);
     Net_PumpSubFrame();
     if (benchmarkVisible) updateTime[5] = GetTime();
-    GasSystem_Update(dt);
+    Volumetric_Update(dt);
     if (benchmarkVisible) updateTime[6] = GetTime();
     UpdateTrailSystem(dt);
     VFXLight_Update(dt);
@@ -2236,11 +2234,11 @@ int main(int argc, char **argv) {
             previousPrewarmTargets = targets;
             wardrobeEpoch++;
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
-            const Shader ring = VFX_Compose_GetShockRingShader();
-            if (ring.id != 0 && targets.sceneFbo != 0) {
-                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(ring.id, targets.sceneFbo,
+            const Shader wave = VFX_Compose_GetShockwaveShader();
+            if (wave.id != 0 && targets.sceneFbo != 0) {
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(wave.id, targets.sceneFbo,
                     true, false, RL_BLEND_ALPHA, RLVK_PREWARM_CULL_DISABLED));
-                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(ring.id, targets.sceneFbo,
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(wave.id, targets.sceneFbo,
                     true, false, RL_BLEND_ALPHA_PREMULTIPLY, RLVK_PREWARM_CULL_DISABLED));
             }
 #endif
@@ -2877,14 +2875,13 @@ int main(int argc, char **argv) {
   UnloadTrailSystem();
   DecalSystem_Unload();
   ScreenDistort_Unload();
-  GasSystem_Unload();
+  Volumetric_Unload();
   PostFX_Unload();
   SceneTargets_Unload();
   LiquidSurface_Unload();
   LiquidMetaball3D_Unload();
   LiquidFlow_Unload();
   Atmosphere_Unload();
-  VolumetricFog_Unload();
   Wind_Unload();
   MetaballFX_Unload();
   UnloadSkillManager();

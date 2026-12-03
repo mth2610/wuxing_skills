@@ -5,7 +5,7 @@
 
 #include "raylib.h"
 typedef struct Camera3D { int unused; } Camera3D;
-#include "core/gas/gas_system.h"
+#include "environment/volumetric/volumetric_gas.h"
 
 typedef int VC_MaterialId;
 typedef struct {

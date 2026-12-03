@@ -182,7 +182,7 @@ static void GasShockwave_EnsureTuning(void)
 
 static VC_GasShockwave *GasShockwave_Find(int handle)
 {
-    if (handle != s_gasShockwave.serial || !GasVolume_IsAlive(s_gasShockwave.gasHandle))
+    if (handle != s_gasShockwave.serial || !VolumetricGas_IsAlive(s_gasShockwave.gasHandle))
         return NULL;
     return &s_gasShockwave;
 }
@@ -276,7 +276,7 @@ static void GasShockwave_EmitRing(const VC_GasShockwave *wave, double eventTime)
             .temperature = style->heat * pulseMass * strength,
             .reaction = style->reaction * pulseMass * strength * wave->reactionMultiplier
         };
-        GasVolume_Inject(wave->gasHandle, &injection);
+        VolumetricGas_Inject(wave->gasHandle, &injection);
         float nextCosine = cosine * stepCos - sine * stepSin;
         sine = sine * stepCos + cosine * stepSin;
         cosine = nextCosine;
@@ -316,7 +316,7 @@ int VFX_GasShockwave_Spawn(Vector3 pos, VC_MaterialId mat,
     double firstRingTime = fmin(0.5 * ringInterval, 0.25 * config.expandDuration);
 
     const VFX_ElementMaterial *element = VFX_Material(mat);
-    GasVolumeDesc volume = GasVolume_Preset(style->kind);
+    GasVolumeDesc volume = VolumetricGas_Preset(style->kind);
     volume.priority = config.priority;
     float belowSource = config.radius * 0.19f;
     float diameter = config.radius * 2.82f + fminf(config.outwardSpeed * 0.28f, config.radius * 0.30f);
@@ -335,7 +335,7 @@ int VFX_GasShockwave_Spawn(Vector3 pos, VC_MaterialId mat,
     volume.reactionDissipation = style->reactionDecay;
     volume.residualSmoke = style->residualSmoke;
 
-    GasVolumeHandle gasHandle = GasVolume_Create(&volume);
+    GasVolumeHandle gasHandle = VolumetricGas_Create(&volume);
     if (gasHandle == GAS_VOLUME_INVALID) return 0;
 
     s_gasShockwaveSerial = (s_gasShockwaveSerial % 0x0FFFu) + 1u;
@@ -372,7 +372,7 @@ void VFX_KillGasShockwave(int handle)
 {
     VC_GasShockwave *wave = GasShockwave_Find(handle);
     if (wave == NULL) return;
-    GasVolume_Destroy(wave->gasHandle);
+    VolumetricGas_Destroy(wave->gasHandle);
     *wave = (VC_GasShockwave){0};
 }
 
@@ -381,8 +381,8 @@ static void VC_GasShockwave_Update(float dt)
     VC_GasShockwave *wave = &s_gasShockwave;
     if (wave->gasHandle == GAS_VOLUME_INVALID || !isfinite(dt) || dt <= 0.0f) return;
     wave->elapsed += fminf(dt, 0.25f);
-    if (!GasVolume_IsAlive(wave->gasHandle) || wave->elapsed >= wave->endTime) {
-        GasVolume_Destroy(wave->gasHandle);
+    if (!VolumetricGas_IsAlive(wave->gasHandle) || wave->elapsed >= wave->endTime) {
+        VolumetricGas_Destroy(wave->gasHandle);
         *wave = (VC_GasShockwave){0};
         return;
     }
@@ -408,7 +408,7 @@ static void VC_GasShockwave_Update(float dt)
     float fadeDuration = fminf(0.56f, wave->config.decayDuration);
     float remaining = (float)(wave->endTime - wave->elapsed);
     if (remaining < fadeDuration)
-        GasVolume_SetVisibility(wave->gasHandle, GasShockwave_SmoothStep(0.0f, fadeDuration, remaining));
+        VolumetricGas_SetVisibility(wave->gasHandle, GasShockwave_SmoothStep(0.0f, fadeDuration, remaining));
 }
 
 /* GasSystem owns compositing. The archetype dispatcher pairs Update and Draw3D. */

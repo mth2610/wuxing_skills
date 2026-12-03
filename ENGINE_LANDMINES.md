@@ -1170,7 +1170,7 @@ FAILS that round-trip — a guard that cannot fail on the old code is not a guar
   `screenY` to raymarch `fragTexCoord.y = 1-screenY`. Passing that coordinate
   directly into inverse projection casts a vertically displaced ray. Vulkan
   scenario `gas_projection` measured 61.79 px error with direct UV and 1.51 px
-  after the inverse; `core/gas/shaders/gas_volume.fs` is the concrete consumer.
+  after the inverse; `environment/volumetric/shaders/gas_volume.fs` is the concrete consumer.
 - **Rule:** For a raymarch rendered to a texture and displayed with negative
   source height, undo that display flip before inverse projection, but sample
   FBO textures such as scene depth at the original framebuffer UV; never
@@ -1772,7 +1772,7 @@ fields and mask chains generally, not about that tail.*
 - **Symptom:** A low-resolution volume carries stable horizontal or vertical
   stripes even though the simulated density itself contains no such layers; the
   bands survive color tuning and become clearer after bilinear upsampling.
-- **Cause:** `core/gas/shaders/gas_volume.fs` started every pixel at the same
+- **Cause:** `environment/volumetric/shaders/gas_volume.fs` started every pixel at the same
   half-step along its ray. Atlas quantization and finite-step integration error
   were therefore spatially correlated, so the low-resolution composite enlarged
   the error into bands. This is the same sampling-coherence family as SSF's
@@ -1990,6 +1990,7 @@ and index binding 1; compute rebinds its own field buffer at binding 1.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-03 | Codex | Simulated gas shader locations | `environment/volumetric/shaders/gas_volume.fs` | Ground-truth |
 | 2026-12-02 | Codex | Reusing Vulkan indirect buffers across frames | `third_party/vulkan/rlvk/rlvk_compute.inl`, two-submit synchronization validation | Ground-truth |
 | 2026-10-23 | DeepSeek | Fill-bound frame: pixel count is the lever | `post_process/render_scale.*` + scene/post resize + 7 size-coupling fixes; paired song_quao runs (1.00 vs 0.85) | Ground-truth |
 | 2026-10-22 | DeepSeek | A resolution A/B prices a clear plus its fill | `environment/env_shadow.c` shadow-capture A/B (`WUXING_SHADOW_RES`, depth-attachment removal, `SKIP=shadowcasters`); `environment/docs/LANDMINES.md` | Ground-truth |

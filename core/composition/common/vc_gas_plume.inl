@@ -1,4 +1,4 @@
-// Volumetric gas plume — an authored emitter over core/gas.
+// Volumetric gas plume — an authored emitter using Environment Volumetric.
 //
 // The gas grid is the shape. This archetype only owns lifecycle and a
 // frame-rate-independent sequence of injection events; it never draws proxy
@@ -168,7 +168,7 @@ static void GasPlume_EmitPulse(VC_GasPlume *plume, float envelope)
         injection.temperature = 0.30f * pulseMass * intensity;
         injection.reaction = 0.0f;
     }
-    GasVolume_Inject(plume->gasHandle, &injection);
+    VolumetricGas_Inject(plume->gasHandle, &injection);
 }
 
 int VFX_GasPlume_Spawn(Vector3 pos, VC_MaterialId mat,
@@ -201,7 +201,7 @@ int VFX_GasPlume_Spawn(Vector3 pos, VC_MaterialId mat,
     config.intensity = GasPlume_Clamp01(config.intensity);
 
     const VFX_ElementMaterial *element = VFX_Material(mat);
-    GasVolumeDesc volume = GasVolume_Preset(config.kind);
+    GasVolumeDesc volume = VolumetricGas_Preset(config.kind);
     volume.priority = config.priority;
     /* Keep the authored height above the source, but reserve a shallow buffer
      * below it. Otherwise the spherical source is cut in half by grid y=0 and
@@ -232,7 +232,7 @@ int VFX_GasPlume_Spawn(Vector3 pos, VC_MaterialId mat,
     volume.emissionGain *= config.intensity * fireOpticalGain *
                            s_gasPlumeEmissionMul;
 
-    GasVolumeHandle gasHandle = GasVolume_Create(&volume);
+    GasVolumeHandle gasHandle = VolumetricGas_Create(&volume);
     if (gasHandle == GAS_VOLUME_INVALID) return 0;
 
     s_gasPlumeSerial++;
@@ -286,7 +286,7 @@ void VFX_KillGasPlume(int handle)
 {
     VC_GasPlume *plume = GasPlume_Find(handle);
     if (plume == NULL) return;
-    GasVolume_Destroy(plume->gasHandle);
+    VolumetricGas_Destroy(plume->gasHandle);
     *plume = (VC_GasPlume){0};
 }
 
@@ -295,8 +295,8 @@ static void VC_GasPlume_Update(float dt)
     VC_GasPlume *plume = &s_gasPlume;
     if (!plume->active || dt <= 0.0f) return;
     plume->elapsed += dt;
-    if (!GasVolume_IsAlive(plume->gasHandle) || plume->elapsed >= plume->endTime) {
-        GasVolume_Destroy(plume->gasHandle);
+    if (!VolumetricGas_IsAlive(plume->gasHandle) || plume->elapsed >= plume->endTime) {
+        VolumetricGas_Destroy(plume->gasHandle);
         *plume = (VC_GasPlume){0};
         return;
     }

@@ -86,9 +86,9 @@ int main(void) {
 
     char *source = ReadText("core/composition/common/vc_gas_plume.inl");
     CHECK(source != NULL, "gas plume archetype must exist");
-    CHECK(strstr(source, "GasVolume_Create") != NULL, "plume must create a gas volume");
-    CHECK(strstr(source, "GasVolume_Inject") != NULL, "plume must inject simulated gas");
-    CHECK(strstr(source, "GasVolume_Destroy") != NULL, "plume kill must release its volume");
+    CHECK(strstr(source, "VolumetricGas_Create") != NULL, "plume must create a gas volume");
+    CHECK(strstr(source, "VolumetricGas_Inject") != NULL, "plume must inject simulated gas");
+    CHECK(strstr(source, "VolumetricGas_Destroy") != NULL, "plume kill must release its volume");
     CHECK(strstr(source, "VFX_Material") != NULL, "plume colors must come from the material table");
     CHECK(strstr(source, "pulseAccumulator += dt * pulseRate") != NULL,
           "plume injection must be driven by a carried rate accumulator");

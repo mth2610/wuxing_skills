@@ -17,7 +17,7 @@ int main(void) {
     CHECK(topRow == height - 1, "grid top must map to the highest atlas v row");
     CHECK(topRow > bottomRow, "positive buoyancy must increase sampled atlas v");
 
-    FILE *file = fopen("core/gas/gas_system.c", "rb");
+    FILE *file = fopen("environment/volumetric/volumetric_gas.c", "rb");
     CHECK(file != NULL, "gas renderer source must exist");
     static char source[65536];
     size_t count = fread(source, 1, sizeof(source) - 1u, file);

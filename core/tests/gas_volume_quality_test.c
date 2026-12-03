@@ -392,7 +392,7 @@ static int TestBackgroundAdaptiveOptics(void) {
 }
 
 static int TestShaderContract(void) {
-    char *shader = ReadFile("core/gas/shaders/gas_volume.fs");
+    char *shader = ReadFile("environment/volumetric/shaders/gas_volume.fs");
     CHECK(shader != NULL);
     CHECK(strstr(shader, "float Gas_RayJitter(vec2 pixel)") != NULL);
     CHECK(strstr(shader, "travel = nearHit + stepLength * Gas_RayJitter(gl_FragCoord.xy)") != NULL);
@@ -451,7 +451,7 @@ static int TestShaderContract(void) {
     CHECK(strstr(shader, "if (u_kind == 1)") != NULL);
     free(shader);
 
-    char *host = ReadFile("core/gas/gas_system.c");
+    char *host = ReadFile("environment/volumetric/volumetric_gas.c");
     CHECK(host != NULL);
     CHECK(strstr(host, "GetShaderLocation(s_raymarchShader, \"u_qualityTier\")") != NULL);
     CHECK(strstr(host, "int qualityTier = s_profile.effectiveTier") != NULL);

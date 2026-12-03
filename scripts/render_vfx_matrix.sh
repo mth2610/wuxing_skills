@@ -70,7 +70,7 @@ WARMUPS=("$@"); [ ${#WARMUPS[@]} -gt 0 ] || WARMUPS=(40 90 140)
 # exists to close: main.c owns the frame chain, the headless capture path and the tuning
 # init, so a change there is as invisible-until-rebuilt as any .inl — and the guard would
 # have waved through a run measuring the previous binary.
-NEWER=$(find main.c core skills sandbox \( -name '*.c' -o -name '*.h' -o -name '*.inl' \) \
+NEWER=$(find main.c core environment/volumetric skills sandbox \( -name '*.c' -o -name '*.h' -o -name '*.inl' \) \
              -not -path 'core/tests/*' \
              -newer ./build/wuxing 2>/dev/null | head -5 || true)
 if [ -n "$NEWER" ]; then

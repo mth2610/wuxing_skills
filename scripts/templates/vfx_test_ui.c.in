@@ -362,6 +362,8 @@ static bool VFXTest_UIVariantUsesShift(void)
 
 static const char *VFXTest_UIActiveVariant(void)
 {
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveDesc()->variant);
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveSphereDesc()->variant);
     if (VFXTest_IsNewFxNamed("GUIDED MOTION")) return s_guidedFixturePresetNames[s_guidedFixturePreset];
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);

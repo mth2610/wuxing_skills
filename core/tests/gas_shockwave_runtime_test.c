@@ -6,7 +6,7 @@
 
 #include "raylib.h"
 typedef struct Camera3D { int unused; } Camera3D;
-#include "core/gas/gas_system.h"
+#include "environment/volumetric/volumetric_gas.h"
 #include "core/composition/common/vc_params.h"
 
 #ifndef PI
@@ -66,7 +66,7 @@ const VFX_ElementMaterial *VFX_Material(VC_MaterialId id) {
     return &material;
 }
 
-GasVolumeDesc GasVolume_Preset(GasKind kind) {
+GasVolumeDesc VolumetricGas_Preset(GasKind kind) {
     GasVolumeDesc desc = {0};
     desc.kind = kind;
     desc.densityScale = 1.0f;
@@ -74,7 +74,7 @@ GasVolumeDesc GasVolume_Preset(GasKind kind) {
     return desc;
 }
 
-GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
+GasVolumeHandle VolumetricGas_Create(const GasVolumeDesc *desc) {
     if (desc == NULL || s_mockRejectCreate) return GAS_VOLUME_INVALID;
     s_mockLastVolume = *desc;
     s_mockVisibility = 1.0f;
@@ -82,23 +82,23 @@ GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
     return s_mockAliveGas;
 }
 
-void GasVolume_Destroy(GasVolumeHandle handle) {
+void VolumetricGas_Destroy(GasVolumeHandle handle) {
     if (handle == s_mockAliveGas) {
         s_mockAliveGas = GAS_VOLUME_INVALID;
         ++s_mockDestroyCount;
     }
 }
 
-bool GasVolume_IsAlive(GasVolumeHandle handle) {
+bool VolumetricGas_IsAlive(GasVolumeHandle handle) {
     return handle != GAS_VOLUME_INVALID && handle == s_mockAliveGas;
 }
 
-void GasVolume_SetVisibility(GasVolumeHandle handle, float visibility) {
-    if (GasVolume_IsAlive(handle)) s_mockVisibility = visibility;
+void VolumetricGas_SetVisibility(GasVolumeHandle handle, float visibility) {
+    if (VolumetricGas_IsAlive(handle)) s_mockVisibility = visibility;
 }
 
-void GasVolume_Inject(GasVolumeHandle handle, const GasInjection *injection) {
-    if (!GasVolume_IsAlive(handle) || injection == NULL || injection->density <= 0.0f)
+void VolumetricGas_Inject(GasVolumeHandle handle, const GasInjection *injection) {
+    if (!VolumetricGas_IsAlive(handle) || injection == NULL || injection->density <= 0.0f)
         return;
     if (s_mockInjectionCount < TEST_MAX_INJECTIONS)
         s_mockInjections[s_mockInjectionCount] = *injection;
@@ -150,7 +150,7 @@ static int TestPresets(void) {
         CHECK(handle && s_mockLastVolume.kind == kinds[p], "preset must choose its gas material");
         config.intensity = 0.0f;
         CHECK(VFX_GasShockwave_Spawn((Vector3){0}, 0, &config) == 0 &&
-              GasVolume_IsAlive(s_mockAliveGas), "zero intensity must not replace an active gas volume");
+              VolumetricGas_IsAlive(s_mockAliveGas), "zero intensity must not replace an active gas volume");
         for (int i = 0; i < 60; ++i) VC_GasShockwave_Update(1.0f / 60.0f);
         CHECK(s_mockInjectionCount > 4 * TEST_SHOCKWAVE_SPOKES, "preset must emit from its snapshot");
         if (p == VFX_GAS_SHOCKWAVE_PRESET_DOUBLE_PULSE) {
@@ -271,12 +271,12 @@ int main(void) {
     for (int i = 0; i < 10; ++i) VC_GasShockwave_Update(1.0f / 60.0f);
     CHECK(s_mockInjectionCount == beforeStop,
           "Stop must end shockwave feeding immediately");
-    CHECK(GasVolume_IsAlive(s_mockAliveGas),
+    CHECK(VolumetricGas_IsAlive(s_mockAliveGas),
           "Stop must preserve the already-laid energy smoke");
     CHECK(s_mockVisibility > 0.0f && s_mockVisibility < 1.0f,
           "Stop must fade optical depth before destroying the wake");
     for (int i = 0; i < 30; ++i) VC_GasShockwave_Update(1.0f / 60.0f);
-    CHECK(!GasVolume_IsAlive(s_mockAliveGas),
+    CHECK(!VolumetricGas_IsAlive(s_mockAliveGas),
           "shockwave must release its volume after dissipation");
     CHECK(s_mockDestroyCount >= 4, "every test shockwave must release its gas handle");
 

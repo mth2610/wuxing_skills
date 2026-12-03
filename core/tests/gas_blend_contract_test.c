@@ -2,7 +2,7 @@
  *
  * Premultiplied RGBA volumes must write directly into intermediate targets
  * without BLEND_ALPHA folding alpha into RGB a second/third time.
- * This test asserts that both GasSystem_Prepare and GasSystem_DenoiseRaymarch
+ * This test asserts that both Volumetric_PrepareVFX and VolumetricGas_DenoiseRaymarch
  * wrap their DrawTexturePro calls inside a disabled-blend window with a batch flush.
  */
 #include <stdio.h>
@@ -49,31 +49,31 @@ static int CountWindowsWithFlush(const char *text) {
 }
 
 int main(void) {
-    char *source = ReadFile("core/gas/gas_system.c");
-    CHECK(source != NULL, "failed to read core/gas/gas_system.c");
+    char *source = ReadFile("environment/volumetric/volumetric_gas.c");
+    CHECK(source != NULL, "failed to read environment/volumetric/volumetric_gas.c");
 
-    /* Exactly two offscreen passes in gas_system.c: raymarch and denoise */
+    /* Exactly two offscreen passes in volumetric_gas.c: raymarch and denoise */
     int validWindows = CountWindowsWithFlush(source);
     CHECK(validWindows >= 2,
-          "gas_system.c must have at least 2 disabled-blend windows with batch flush");
+          "volumetric_gas.c must have at least 2 disabled-blend windows with batch flush");
 
-    /* Verify GasSystem_Prepare has rlDisableColorBlend before DrawTexturePro */
-    const char *prepare = strstr(source, "void GasSystem_Prepare(");
-    CHECK(prepare != NULL, "GasSystem_Prepare must exist");
+    /* Verify Volumetric_PrepareVFX has rlDisableColorBlend before DrawTexturePro */
+    const char *prepare = strstr(source, "void Volumetric_PrepareVFX(");
+    CHECK(prepare != NULL, "Volumetric_PrepareVFX must exist");
     const char *prepareDraw = strstr(prepare, "DrawTexturePro(s_atlas");
-    CHECK(prepareDraw != NULL, "GasSystem_Prepare must draw atlas");
+    CHECK(prepareDraw != NULL, "Volumetric_PrepareVFX must draw atlas");
     const char *prepareDisable = strstr(prepare, "rlDisableColorBlend()");
     CHECK(prepareDisable != NULL && prepareDisable < prepareDraw,
-          "GasSystem_Prepare must disable blend before DrawTexturePro");
+          "Volumetric_PrepareVFX must disable blend before DrawTexturePro");
 
-    /* Verify GasSystem_DenoiseRaymarch has rlDisableColorBlend before DrawTexturePro */
-    const char *denoise = strstr(source, "static void GasSystem_DenoiseRaymarch(");
-    CHECK(denoise != NULL, "GasSystem_DenoiseRaymarch must exist");
+    /* Verify VolumetricGas_DenoiseRaymarch has rlDisableColorBlend before DrawTexturePro */
+    const char *denoise = strstr(source, "static void VolumetricGas_DenoiseRaymarch(");
+    CHECK(denoise != NULL, "VolumetricGas_DenoiseRaymarch must exist");
     const char *denoiseDraw = strstr(denoise, "DrawTexturePro(s_raymarchTarget.texture");
-    CHECK(denoiseDraw != NULL, "GasSystem_DenoiseRaymarch must draw raymarch target");
+    CHECK(denoiseDraw != NULL, "VolumetricGas_DenoiseRaymarch must draw raymarch target");
     const char *denoiseDisable = strstr(denoise, "rlDisableColorBlend()");
     CHECK(denoiseDisable != NULL && denoiseDisable < denoiseDraw,
-          "GasSystem_DenoiseRaymarch must disable blend before DrawTexturePro");
+          "VolumetricGas_DenoiseRaymarch must disable blend before DrawTexturePro");
 
     free(source);
     puts("gas_blend_contract_test: PASS");

@@ -88,6 +88,7 @@
 #include "common/vc_gas_plume.inl"
 #include "common/vc_gas_vortex.inl"
 #include "common/vc_gas_shockwave.inl"
+#include "common/vc_palm_qi_impact.inl"
 #include "common/vc_flame_jet.inl"
 #include "common/vc_gas_material_lab.inl"
 // @gen:archetype_includes end
@@ -113,10 +114,113 @@ void VFX_Compose_PrewarmCombat(void)
 {
     // Keep the known first-hit resources ready before the first combat update.
     (void)VFX_SurfaceRegistry_Get(VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA);
-    ShockRing_InitShader();
+    Shockwave_InitShader();
 }
 
-Shader VFX_Compose_GetShockRingShader(void) { return s_shockShader.shader; }
+Shader VFX_Compose_GetShockwaveShader(void) { return s_shockwaveDisc.shader; }
+Shader VFX_Compose_GetShockRingShader(void) { return VFX_Compose_GetShockwaveShader(); }
+
+static const VFX_ShockwaveVariant k_legacyShockwaveStyles[VFX_SHOCK_RING_VARIANT_COUNT] = {
+    VFX_SHOCKWAVE_GOLD, VFX_SHOCKWAVE_SWORD_QI, VFX_SHOCKWAVE_FROST,
+    VFX_SHOCKWAVE_EIGHT_WINDS, VFX_SHOCKWAVE_BLOOD
+};
+
+static VFX_ShockwaveDesc Shockwave_FromLegacy(const VFX_ShockRingDesc *desc)
+{
+    if (!desc) return VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_GOLD);
+    unsigned int variant = (unsigned int)desc->variant;
+    return (VFX_ShockwaveDesc){
+        .variant = variant < VFX_SHOCK_RING_VARIANT_COUNT
+            ? k_legacyShockwaveStyles[variant] : VFX_SHOCKWAVE_GOLD,
+        .intensity = desc->intensity, .thickness = desc->thickness,
+        .arcSpan = desc->arcSpan, .arcForward = desc->arcForward,
+        .inward = desc->inward, .seed = desc->seed,
+    };
+}
+
+static const char *k_shockVariantNames[VFX_SHOCK_RING_VARIANT_COUNT] = {
+    "IMPACT", "PARRY", "SONIC", "PULSE", "CONCUSSIVE"
+};
+
+void VFX_ComposeShockRingEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                            float radius, float t01, const VFX_ShockRingDesc *desc)
+{
+    VFX_ShockwaveDesc d = Shockwave_FromLegacy(desc);
+    VFX_ComposeShockwaveEx(center, normal, mat, radius, t01, &d);
+}
+
+void VFX_ComposeShockRing(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                          float radius, float t01)
+{
+    VFX_ComposeShockwave(center, normal, mat, radius, t01);
+}
+
+int VFX_SpawnShockRingEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                          float radius, float duration, const VFX_ShockRingDesc *desc)
+{
+    VFX_ShockwaveDesc d = Shockwave_FromLegacy(desc);
+    return VFX_SpawnShockwaveEx(center, normal, mat, radius, duration, &d);
+}
+
+int VFX_SpawnShockRing(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                        float radius, float duration)
+{
+    return VFX_SpawnShockwave(center, normal, mat, radius, duration);
+}
+
+VFX_ShockRingDesc VFX_ShockRing_DefaultDesc(VFX_ShockRingVariant variant)
+{
+    if (variant < 0 || variant >= VFX_SHOCK_RING_VARIANT_COUNT)
+        variant = VFX_SHOCK_RING_IMPACT;
+    VFX_ShockRingDesc d = {0};
+    d.variant = variant;
+    d.intensity = 1.0f;
+    d.thickness = 1.0f;
+    d.arcSpan = 2.0f * PI;
+    d.arcForward = (Vector3){ 0.0f, 0.0f, 1.0f };
+    d.inward = false;
+    d.seed = 0;
+    return d;
+}
+
+const char *VFX_ShockRingVariant_Name(VFX_ShockRingVariant variant)
+{
+    if (variant < 0 || variant >= VFX_SHOCK_RING_VARIANT_COUNT)
+        return "IMPACT";
+    return k_shockVariantNames[variant];
+}
+
+int VFX_ShockRing_GetParams(VFX_ShockRingDesc *cfg, VFX_ParamDef *out, int max)
+{
+    if (!cfg || !out || max <= 0) return 0;
+    int n = 0;
+
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Preset", .group = "Shock Ring", .type = VFX_PARAM_ENUM,
+        .valPtr = (void *)&cfg->variant,
+        .enumNames = k_shockVariantNames,
+        .enumCount = VFX_SHOCK_RING_VARIANT_COUNT,
+        .minInt = 0, .maxInt = VFX_SHOCK_RING_VARIANT_COUNT - 1, .stepFloat = 1.0f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Intensity", .group = "Shock Ring", .type = VFX_PARAM_FLOAT,
+        .valPtr = (void *)&cfg->intensity, .minFloat = 0.25f, .maxFloat = 2.5f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Thickness", .group = "Shock Ring", .type = VFX_PARAM_FLOAT,
+        .valPtr = (void *)&cfg->thickness, .minFloat = 0.25f, .maxFloat = 2.5f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Arc Span", .group = "Shock Ring", .type = VFX_PARAM_FLOAT,
+        .valPtr = (void *)&cfg->arcSpan, .minFloat = 0.5f, .maxFloat = 2.0f * PI, .stepFloat = 0.25f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Inward", .group = "Shock Ring", .type = VFX_PARAM_BOOL,
+        .valPtr = (void *)&cfg->inward
+    };
+
+    return n;
+}
 
 void VFX_Compose_UpdateProducers(float dt)
 {
@@ -131,6 +235,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_GasPlume_Update(dt);
     VC_GasVortex_Update(dt);
     VC_GasShockwave_Update(dt);
+    VC_PalmQiImpact_Update(dt);
     VC_FlameJet_Update(dt);
     VC_GasMaterialLab_Update(dt);
     VC_MartialEnvBurst_Update(dt);
@@ -168,7 +273,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_MetalResonanceArray_Update(dt);
     VC_MetalParryGuard_Update(dt);
     VC_MetalMagneticZone_Update(dt);
-    VC_ShockRingPool_Update(dt);
+    Shockwave_Update(dt);
     VC_Slash_Update(dt);
     VC_MartialShockCone_Update(dt);
     VC_HydroTether_Update(dt);
@@ -216,6 +321,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_GasPlume_Draw3D(cam);
     VC_GasVortex_Draw3D(cam);
     VC_GasShockwave_Draw3D(cam);
+    VC_PalmQiImpact_Draw3D(cam);
     VC_FlameJet_Draw3D(cam);
     VC_GasMaterialLab_Draw3D(cam);
     VC_MartialEnvBurst_Draw3D(cam);
@@ -243,7 +349,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_MetalResonanceArray_Draw3D(cam);
     VC_MetalParryGuard_Draw3D(cam);
     VC_MetalMagneticZone_Draw3D(cam);
-    VC_ShockRingPool_Draw3D(cam);
+    Shockwave_DrawPool();
     VC_Slash_Draw3D(cam);
     VC_MartialShockCone_Draw3D(cam);
     VC_HydroTether_Draw3D(cam);

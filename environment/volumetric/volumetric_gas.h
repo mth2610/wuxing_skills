@@ -1,5 +1,5 @@
-#ifndef WUXING_GAS_SYSTEM_H
-#define WUXING_GAS_SYSTEM_H
+#ifndef WUXING_VOLUMETRIC_GAS_H
+#define WUXING_VOLUMETRIC_GAS_H
 
 #include "raylib.h"
 
@@ -78,25 +78,19 @@ typedef struct GasPerfStats {
 } GasPerfStats;
 
 /* Returns a tuned starting point for smoke, fire, or magical energy gas. */
-GasVolumeDesc GasVolume_Preset(GasKind kind);
+GasVolumeDesc VolumetricGas_Preset(GasKind kind);
 
 /* Mobile-first v1 owns one simulated volume. A higher-priority request may
  * replace the current volume; rejected requests return GAS_VOLUME_INVALID. */
-GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc);
-void GasVolume_Destroy(GasVolumeHandle handle);
-bool GasVolume_IsAlive(GasVolumeHandle handle);
-void GasVolume_Inject(GasVolumeHandle handle, const GasInjection *injection);
+GasVolumeHandle VolumetricGas_Create(const GasVolumeDesc *desc);
+void VolumetricGas_Destroy(GasVolumeHandle handle);
+bool VolumetricGas_IsAlive(GasVolumeHandle handle);
+void VolumetricGas_Inject(GasVolumeHandle handle, const GasInjection *injection);
 /* Fade optical depth without changing the simulated field or its lifetime. */
-void GasVolume_SetVisibility(GasVolumeHandle handle, float visibility);
+void VolumetricGas_SetVisibility(GasVolumeHandle handle, float visibility);
 
-/* Engine lifecycle and screen-space compositor hooks. */
-void GasSystem_Init(int width, int height);
-void GasSystem_Update(float dt);
-bool GasSystem_HasPending(void);
-void GasSystem_Prepare(Camera3D camera);
-void GasSystem_Composite(void);
-GasPerfStats GasSystem_GetPerfStats(void);
-void GasSystem_ResetPerfStats(void);
-void GasSystem_Unload(void);
+/* Diagnostics for the simulated volume. */
+GasPerfStats VolumetricGas_GetPerfStats(void);
+void VolumetricGas_ResetPerfStats(void);
 
 #endif

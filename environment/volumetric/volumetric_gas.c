@@ -1,14 +1,17 @@
-#include "core/gas/gas_system.h"
+#include "environment/volumetric/volumetric_gas.h"
+#include "environment/volumetric/volumetric.h"
+#include "environment/volumetric/volumetric_gas_internal.h"
+#include "environment/volumetric/volumetric_render_internal.h"
 
-#include "core/gas/gas_sim.h"
+#include "environment/volumetric/gas_sim.h"
 #include "core/gfx_quality.h"
 #include "core/resource_manager.h"
-#include "core/scene_targets.h"
 #include "core/time_fx.h"
 #include "core/tuning.h"
-#include "core/gas/gas_perf_internal.inl"
-#include "core/gas/gas_optics_internal.inl"
-#include "core/gas/gas_profile_internal.inl"
+#include "environment/volumetric/gas_perf_internal.inl"
+#include "environment/volumetric/gas_optics_internal.inl"
+#include "environment/volumetric/gas_profile_internal.inl"
+#include "post_process/scene_targets.h"
 #include "raymath.h"
 #include "rlgl.h"
 
@@ -87,43 +90,11 @@ static int s_screenWidth;
 static int s_screenHeight;
 static int s_deferredTier = -1;
 
-static Vector3 GasSystem_Color3(Color color) {
+static Vector3 VolumetricGas_Color3(Color color) {
     return (Vector3){color.r / 255.0f, color.g / 255.0f, color.b / 255.0f};
 }
 
-static RenderTexture2D GasSystem_LoadColorTarget(int width, int height, int format) {
-    RenderTexture2D target = {0};
-    target.id = rlLoadFramebuffer();
-    if (!target.id) return target;
-    rlEnableFramebuffer(target.id);
-    target.texture.id = rlLoadTexture(NULL, width, height, format, 1);
-    target.texture.width = width;
-    target.texture.height = height;
-    target.texture.format = format;
-    target.texture.mipmaps = 1;
-    rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0,
-                        RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(target.id))
-        TraceLog(LOG_WARNING, "GasSystem: raymarch target incomplete");
-    rlDisableFramebuffer();
-    SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(target.texture, TEXTURE_WRAP_CLAMP);
-    return target;
-}
-
-static Matrix GasSystem_MakeProjection(Camera3D camera) {
-    float aspect = (float)GetScreenWidth() / (float)GetScreenHeight();
-    if (camera.projection == CAMERA_ORTHOGRAPHIC) {
-        double top = camera.fovy * 0.5;
-        double right = top * aspect;
-        return MatrixOrtho(-right, right, -top, top, 0.0001, 150.0);
-    }
-    double top = tan(camera.fovy * 0.5 * DEG2RAD);
-    double right = top * aspect;
-    return MatrixFrustum(-right, right, -top, top, 1.0, 1000.0);
-}
-
-static void GasSystem_CacheLocations(void) {
+static void VolumetricGas_CacheLocations(void) {
     s_locations.atlasInvSize = GetShaderLocation(s_raymarchShader, "u_atlasInvSize");
     s_locations.gridSize = GetShaderLocation(s_raymarchShader, "u_gridSize");
     s_locations.tilesX = GetShaderLocation(s_raymarchShader, "u_tilesX");
@@ -151,7 +122,7 @@ static void GasSystem_CacheLocations(void) {
     s_locations.residualSmoke = GetShaderLocation(s_raymarchShader, "u_residualSmoke");
 }
 
-static void GasSystem_RebuildProfile(int requestedTier) {
+static void VolumetricGas_RebuildProfile(int requestedTier) {
     if (s_atlas.id) UnloadTexture(s_atlas);
     if (s_raymarchTarget.id) UnloadRenderTexture(s_raymarchTarget);
     if (s_denoiseTarget.id) UnloadRenderTexture(s_denoiseTarget);
@@ -173,18 +144,21 @@ static void GasSystem_RebuildProfile(int requestedTier) {
     SetTextureFilter(s_atlas, TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(s_atlas, TEXTURE_WRAP_CLAMP);
 
-    int format = SceneTargets_IsHDR() ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
-                                      : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-    s_raymarchTarget = GasSystem_LoadColorTarget(s_profile.targetWidth,
-                                                 s_profile.targetHeight, format);
-    s_denoiseTarget = GasSystem_LoadColorTarget(s_profile.targetWidth,
-                                                s_profile.targetHeight, format);
+    const bool preferHDR = SceneTargets_IsHDR();
+    s_raymarchTarget = SceneTargets_CreatePostColorTarget(
+        s_profile.targetWidth, s_profile.targetHeight, preferHDR);
+    s_denoiseTarget = SceneTargets_CreatePostColorTarget(
+        s_profile.targetWidth, s_profile.targetHeight, preferHDR);
+    if (s_raymarchTarget.texture.id)
+        SetTextureFilter(s_raymarchTarget.texture, TEXTURE_FILTER_BILINEAR);
+    if (s_denoiseTarget.texture.id)
+        SetTextureFilter(s_denoiseTarget.texture, TEXTURE_FILTER_BILINEAR);
     s_atlasDirty = false;
     s_densityDirty = false;
     s_totalDensity = 0.0f;
     s_prepared = false;
     s_accumulator = 0.0f;
-    GasSystem_ResetPerfStats();
+    VolumetricGas_ResetPerfStats();
     TraceLog(LOG_INFO,
              "GasSystem: tier %d, %dx%dx%d grid, %dx%d atlas (%u bytes), "
              "%dx%d target, %d steps",
@@ -194,7 +168,7 @@ static void GasSystem_RebuildProfile(int requestedTier) {
              s_profile.raymarchSteps);
 }
 
-static void GasSystem_ReconfigureIfIdle(void) {
+static void VolumetricGas_ReconfigureIfIdle(void) {
     int requestedTier = (int)GfxQuality_Get();
     if (!GasQualityProfile_NeedsRebuild(s_profile, requestedTier)) {
         s_deferredTier = -1;
@@ -211,11 +185,11 @@ static void GasSystem_ReconfigureIfIdle(void) {
         }
         return;
     }
-    GasSystem_RebuildProfile(requestedTier);
+    VolumetricGas_RebuildProfile(requestedTier);
     s_deferredTier = -1;
 }
 
-static unsigned int GasSystem_UploadAtlas(void) {
+static unsigned int VolumetricGas_UploadAtlas(void) {
     if (!s_atlasDirty || !s_atlas.id) return 0;
     /* Populated tiles are overwritten here. Unused tiles stay zeroed by RebuildProfile. */
     for (int z = 0; z < s_sim.depth; ++z) {
@@ -239,7 +213,7 @@ static unsigned int GasSystem_UploadAtlas(void) {
     return s_profile.atlasBytes;
 }
 
-static void GasSystem_EnsurePerfTuning(void) {
+static void VolumetricGas_EnsurePerfTuning(void) {
     if (s_perfTuningReady) return;
     s_perfTuningReady = true;
     const char *env = getenv("WUXING_GAS_PERF");
@@ -248,7 +222,7 @@ static void GasSystem_EnsurePerfTuning(void) {
     Tuning_RegisterFloat("gas_bg_adapt", &s_bgAdapt, 1.0f);
 }
 
-GasVolumeDesc GasVolume_Preset(GasKind kind) {
+GasVolumeDesc VolumetricGas_Preset(GasKind kind) {
     GasVolumeDesc desc = {0};
     desc.kind = kind;
     desc.priority = GAS_PRIORITY_CAST;
@@ -292,13 +266,13 @@ GasVolumeDesc GasVolume_Preset(GasKind kind) {
     return desc;
 }
 
-void GasSystem_Init(int width, int height) {
+void VolumetricGas_Init(int width, int height) {
     if (s_initialized) return;
     s_screenWidth = width;
     s_screenHeight = height;
     s_config = GasSim_DefaultConfig();
-    s_raymarchShader = ResourceManager_LoadShader(NULL, "core/gas/shaders/gas_volume.fs");
-    s_denoiseShader = ResourceManager_LoadShader(NULL, "core/gas/shaders/gas_denoise.fs");
+    s_raymarchShader = ResourceManager_LoadShader(NULL, "environment/volumetric/shaders/gas_volume.fs");
+    s_denoiseShader = ResourceManager_LoadShader(NULL, "environment/volumetric/shaders/gas_denoise.fs");
     s_denoiseTexelSizeLoc = GetShaderLocation(s_denoiseShader, "u_texelSize");
     s_denoiseSceneDepthLoc = GetShaderLocation(s_denoiseShader,
                                                 "u_sceneDepthTex");
@@ -306,14 +280,14 @@ void GasSystem_Init(int width, int height) {
                                                    "u_hasSceneDepth");
     s_denoiseInverseProjectionLoc = GetShaderLocation(s_denoiseShader,
                                                        "u_inverseProjection");
-    GasSystem_CacheLocations();
-    GasSystem_RebuildProfile((int)GfxQuality_Get());
+    VolumetricGas_CacheLocations();
+    VolumetricGas_RebuildProfile((int)GfxQuality_Get());
     s_initialized = true;
 }
 
-GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
+GasVolumeHandle VolumetricGas_Create(const GasVolumeDesc *desc) {
     if (!s_initialized || desc == NULL) return GAS_VOLUME_INVALID;
-    GasSystem_ReconfigureIfIdle();
+    VolumetricGas_ReconfigureIfIdle();
     if (desc->size.x <= 0.0f || desc->size.y <= 0.0f || desc->size.z <= 0.0f)
         return GAS_VOLUME_INVALID;
     if (s_handle != GAS_VOLUME_INVALID && desc->priority < s_desc.priority)
@@ -351,7 +325,7 @@ GasVolumeHandle GasVolume_Create(const GasVolumeDesc *desc) {
     return s_handle;
 }
 
-void GasVolume_Destroy(GasVolumeHandle handle) {
+void VolumetricGas_Destroy(GasVolumeHandle handle) {
     if (handle == GAS_VOLUME_INVALID || handle != s_handle) return;
     s_handle = GAS_VOLUME_INVALID;
     s_lifetime = 0.0f;
@@ -361,7 +335,7 @@ void GasVolume_Destroy(GasVolumeHandle handle) {
     /* The next admitted volume clears the grid before injection. */
 }
 
-static void GasSystem_DenoiseRaymarch(Texture2D sceneDepth, int hasDepth,
+static void VolumetricGas_DenoiseRaymarch(Texture2D sceneDepth, int hasDepth,
                                       Matrix inverseProjection) {
     if (!s_raymarchTarget.id || !s_denoiseTarget.id || !s_denoiseShader.id)
         return;
@@ -393,17 +367,17 @@ static void GasSystem_DenoiseRaymarch(Texture2D sceneDepth, int hasDepth,
     EndTextureMode();
 }
 
-bool GasVolume_IsAlive(GasVolumeHandle handle) {
+bool VolumetricGas_IsAlive(GasVolumeHandle handle) {
     return handle != GAS_VOLUME_INVALID && handle == s_handle && s_lifetime > 0.0f;
 }
 
-void GasVolume_SetVisibility(GasVolumeHandle handle, float visibility) {
-    if (GasVolume_IsAlive(handle))
+void VolumetricGas_SetVisibility(GasVolumeHandle handle, float visibility) {
+    if (VolumetricGas_IsAlive(handle))
         s_visibility = fminf(1.0f, fmaxf(0.0f, visibility));
 }
 
-void GasVolume_Inject(GasVolumeHandle handle, const GasInjection *injection) {
-    if (!GasVolume_IsAlive(handle) || injection == NULL || injection->radius <= 0.0f)
+void VolumetricGas_Inject(GasVolumeHandle handle, const GasInjection *injection) {
+    if (!VolumetricGas_IsAlive(handle) || injection == NULL || injection->radius <= 0.0f)
         return;
     Vector3 minimum = Vector3Subtract(s_desc.center, Vector3Scale(s_desc.size, 0.5f));
     GasSimInjection source = {0};
@@ -423,7 +397,7 @@ void GasVolume_Inject(GasVolumeHandle handle, const GasInjection *injection) {
     s_densityDirty = true;
 }
 
-static float GasSystem_TotalDensity(void) {
+static float VolumetricGas_TotalDensity(void) {
     if (s_densityDirty) {
         s_totalDensity = GasSim_GetTotalDensity(&s_sim);
         s_densityDirty = false;
@@ -431,9 +405,9 @@ static float GasSystem_TotalDensity(void) {
     return s_totalDensity;
 }
 
-void GasSystem_Update(float dt) {
+void Volumetric_Update(float dt) {
     if (!s_initialized) return;
-    GasSystem_ReconfigureIfIdle();
+    VolumetricGas_ReconfigureIfIdle();
     if (s_handle == GAS_VOLUME_INVALID || dt <= 0.0f) return;
     s_perfFrame = (GasPerfFrameSample){0};
     s_perfFrameActive = true;
@@ -441,7 +415,7 @@ void GasSystem_Update(float dt) {
     if (dt > 0.25f) dt = 0.25f;
     s_lifetime -= dt;
     if (s_lifetime <= 0.0f) {
-        GasVolume_Destroy(s_handle);
+        VolumetricGas_Destroy(s_handle);
         s_perfFrame.updateCpuMs = (float)((GetTime() - updateStart) * 1000.0);
         return;
     }
@@ -456,27 +430,27 @@ void GasSystem_Update(float dt) {
     }
     if (substeps == GAS_MAX_SUBSTEPS && s_accumulator > s_profile.fixedStep)
         s_accumulator = s_profile.fixedStep;
-    if (s_lifetime < s_desc.lifetime * 0.5f && GasSystem_TotalDensity() < 0.001f)
-        GasVolume_Destroy(s_handle);
+    if (s_lifetime < s_desc.lifetime * 0.5f && VolumetricGas_TotalDensity() < 0.001f)
+        VolumetricGas_Destroy(s_handle);
     s_perfFrame.simSubsteps = substeps;
     s_perfFrame.updateCpuMs = (float)((GetTime() - updateStart) * 1000.0);
 }
 
-bool GasSystem_HasPending(void) {
+bool Volumetric_HasPendingVFX(void) {
     return s_initialized && s_handle != GAS_VOLUME_INVALID &&
-           s_visibility > 0.0f && GasSystem_TotalDensity() > 0.001f;
+           s_visibility > 0.0f && VolumetricGas_TotalDensity() > 0.001f;
 }
 
-void GasSystem_Prepare(Camera3D camera) {
+void Volumetric_PrepareVFX(Camera3D camera) {
     s_prepared = false;
-    if (!GasSystem_HasPending() || !s_raymarchTarget.id || !s_raymarchShader.id) return;
-    GasSystem_EnsurePerfTuning();
+    if (!Volumetric_HasPendingVFX() || !s_raymarchTarget.id || !s_raymarchShader.id) return;
+    VolumetricGas_EnsurePerfTuning();
     if (!s_perfFrameActive) {
         s_perfFrame = (GasPerfFrameSample){0};
         s_perfFrameActive = true;
     }
     double uploadStart = GetTime();
-    unsigned int uploadBytes = GasSystem_UploadAtlas();
+    unsigned int uploadBytes = VolumetricGas_UploadAtlas();
     if (uploadBytes > 0) {
         s_perfFrame.atlasUploadCpuMs =
             (float)((GetTime() - uploadStart) * 1000.0);
@@ -484,7 +458,8 @@ void GasSystem_Prepare(Camera3D camera) {
     }
     double raymarchStart = GetTime();
 
-    Matrix projection = GasSystem_MakeProjection(camera);
+    float aspect = (float)GetScreenWidth() / (float)GetScreenHeight();
+    Matrix projection = Volumetric_MakeProjection(camera, aspect);
     Matrix inverseProjection = MatrixInvert(projection);
     Matrix viewToWorld = MatrixInvert(GetCameraMatrix(camera));
     Vector3 cameraForward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
@@ -494,8 +469,8 @@ void GasSystem_Prepare(Camera3D camera) {
     Vector3 gridSize = {(float)s_sim.width, (float)s_sim.height, (float)s_sim.depth};
     Vector2 atlasInvSize = {1.0f / (float)s_atlas.width,
                             1.0f / (float)s_atlas.height};
-    Vector3 bodyColor = GasSystem_Color3(s_desc.bodyColor);
-    Vector3 emissionColor = GasSystem_Color3(s_desc.emissionColor);
+    Vector3 bodyColor = VolumetricGas_Color3(s_desc.bodyColor);
+    Vector3 emissionColor = VolumetricGas_Color3(s_desc.emissionColor);
     Texture2D sceneDepth = SceneTargets_GetRawDepthTexture();
     int hasDepth = sceneDepth.id ? 1 : 0;
     int orthographic = camera.projection == CAMERA_ORTHOGRAPHIC ? 1 : 0;
@@ -511,6 +486,8 @@ void GasSystem_Prepare(Camera3D camera) {
     float residualSmoke = fminf(1.0f, fmaxf(0.0f, s_desc.residualSmoke));
 
     BeginTextureMode(s_raymarchTarget);
+    // Rays that miss the medium discard, so the target needs transparent pixels there.
+    ClearBackground(BLANK);
     BeginShaderMode(s_raymarchShader);
     SetShaderValue(s_raymarchShader, s_locations.atlasInvSize, &atlasInvSize, SHADER_UNIFORM_VEC2);
     SetShaderValue(s_raymarchShader, s_locations.gridSize, &gridSize, SHADER_UNIFORM_VEC3);
@@ -552,7 +529,7 @@ void GasSystem_Prepare(Camera3D camera) {
     rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();
-    GasSystem_DenoiseRaymarch(sceneDepth, hasDepth, inverseProjection);
+    VolumetricGas_DenoiseRaymarch(sceneDepth, hasDepth, inverseProjection);
     s_perfFrame.raymarchSubmitCpuMs =
         (float)((GetTime() - raymarchStart) * 1000.0);
     s_perfFrame.gridWidth = s_sim.width;
@@ -564,7 +541,7 @@ void GasSystem_Prepare(Camera3D camera) {
     s_prepared = true;
 }
 
-void GasSystem_Composite(void) {
+void Volumetric_CompositeVFX(void) {
     if (!s_prepared) return;
     s_prepared = false;
     double compositeStart = GetTime();
@@ -581,7 +558,7 @@ void GasSystem_Composite(void) {
     s_perfFrame.compositeSubmitCpuMs =
         (float)((GetTime() - compositeStart) * 1000.0);
 
-    GasSystem_EnsurePerfTuning();
+    VolumetricGas_EnsurePerfTuning();
     bool published = GasPerfWindow_Add(&s_perfWindow, &s_perfFrame,
                                        GetFrameTime(), &s_perfStats);
     s_perfFrameActive = false;
@@ -602,18 +579,18 @@ void GasSystem_Composite(void) {
     }
 }
 
-GasPerfStats GasSystem_GetPerfStats(void) {
+GasPerfStats VolumetricGas_GetPerfStats(void) {
     return s_perfStats;
 }
 
-void GasSystem_ResetPerfStats(void) {
+void VolumetricGas_ResetPerfStats(void) {
     GasPerfWindow_Reset(&s_perfWindow);
     s_perfFrame = (GasPerfFrameSample){0};
     s_perfStats = (GasPerfStats){0};
     s_perfFrameActive = false;
 }
 
-void GasSystem_Unload(void) {
+void VolumetricGas_Unload(void) {
     if (!s_initialized) return;
     if (s_atlas.id) UnloadTexture(s_atlas);
     if (s_raymarchTarget.id) UnloadRenderTexture(s_raymarchTarget);
@@ -626,5 +603,5 @@ void GasSystem_Unload(void) {
     s_prepared = false;
     s_profile = (GasQualityProfile){0};
     s_deferredTier = -1;
-    GasSystem_ResetPerfStats();
+    VolumetricGas_ResetPerfStats();
 }

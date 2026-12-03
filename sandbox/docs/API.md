@@ -29,6 +29,8 @@ The inspector scrolls long lists and sizes short lists to their row count. Wheel
 
 Fixtures opens the browser; Help exposes demo shortcuts and compact force-test buttons. The toolbar Fog button displays the current mode and cycles None → Height Map → Raymarch through the existing fog API; Height Map selects analytical height fog. `<`/`>` preserves authored fixture preset controls. `V` toggles the fixture animation clock; it does not pause particle, gas, or liquid simulation. `U` hides the tester controls.
 
+The `SHOCKWAVE` and `SHOCKWAVE SPHERE` fixtures cycle through six presets with comma and period. In `vfx_test.c`, `WUXING_SHOCKWAVE_PRESET` selects the disc preset, `WUXING_SHOCKWAVE_ARC` sets its total angle in radians, and `WUXING_SHOCKWAVE_INWARD=1` contracts the disc. `WUXING_SHOCKWAVE_SPHERE_PRESET` selects the sphere preset independently. Both preset controls use indices 0–5. The engine capture name `SHOCK RING` and the `WUXING_SHOCK_RING_*` variables remain aliases for the disc.
+
 `SandboxCamera_OrbitPositionAtPitch(playerPosition, yaw, zoomDistance, pitchDegrees)` in [`../sandbox_core.h`](../sandbox_core.h) changes orbit elevation while preserving the legacy camera-to-target radius at each zoom setting. `SandboxCamera_OrbitPosition(...)` retains the default 18-degree pitch for existing callers. Camera tilt buttons participate in the same UI pointer capture as parameter controls.
 
 In the VFX screen, `7` / keypad `7` casts a field-only forward guide from the character's facing direction. The 12-metre path bends slightly and rises from waist height. Its 3 m/s travelling pulse uses a 2.0 m reference radius tapering from 2.40 to 1.70 m, preserved receiver lanes, 1.8 m/s swirl, 0.35 m/s turbulence and a 0.22 N force budget. A 0.25 s attack and 0.8 s fade soften entry/exit; duration derives from path length and speed. Existing free/settled Wood foliage receives the guide force; rooted grass/reeds/flowers receive Newton forces through a mass/spring/damping response with spatial attraction and rebound. Ambient tracers receive the bounded local Wind approximation. The guide expires without a target field or explosion.
@@ -39,6 +41,7 @@ In the VFX screen, `7` / keypad `7` casts a field-only forward guide from the ch
 
 | Date | Section | Source | Tier |
 |---|---|---|---|
+| 2026-12-03 | Shockwave fixture capture controls | vfx_test.c | Ground-truth |
 | 2026-10-08 | Toolbar fog mode control | scripts/templates/vfx_test_ui.c.in; core/volumetric/volumetric_fog.h | Ground-truth |
 | 2026-10-07 | Deterministic repeated Guided Particle captures | vfx_test.c; scripts/sync_vfx_test.py | Ground-truth |
 | 2026-10-07 | Guided inspector travel/flow ratio edits and default-preserving capture | vfx_test.c; scripts/sync_vfx_test.py; scripts/templates/vfx_test_ui.c.in | Ground-truth |

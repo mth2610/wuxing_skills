@@ -8,7 +8,7 @@
     "$CONTROL2": "second elevated Bezier control point",
     "$VELOCITY": "default launch velocity",
     "$TIME": "running fixture time",
-    "$PROG": "looping normalized progress (0\u21921 over 2 seconds)",
+    "$PROG": "looping normalized progress (0→1 over 2 seconds)",
     "$SEED": "position-derived deterministic seed",
     "$XFORM": "stable transform for follower effects"
   },
@@ -121,7 +121,7 @@
       "spawn_call": "VFX_ComposeGasPlume($POS, VC_MAT_FIRE, NULL)",
       "kill_fn": "VFX_KillGasPlume",
       "modules": [
-        "gas"
+        "volumetric"
       ]
     },
     {
@@ -343,15 +343,15 @@
       "kill_fn": "VFX_KillShieldShell"
     },
     {
-      "source": "common/vc_shock_ring.inl",
-      "fn": "VFX_ComposeShockRing",
-      "label": "SHOCK RING",
+      "source": "common/vc_shockwave.inl",
+      "fn": "VFX_ComposeShockwave",
+      "label": "SHOCKWAVE",
       "category": "common",
       "fixture": "timed",
       "lifecycle": "draw",
       "_auto": true,
       "type": "continuous",
-      "draw_call": "VFX_ComposeShockRing($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_FIRE, 1.5f, $PROG)"
+      "draw_call": "VFX_ComposeShockwaveEx($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveDesc())"
     },
     {
       "source": "common/vc_smoke_column.inl",
@@ -598,6 +598,32 @@
       "_auto": true,
       "type": "continuous",
       "draw_call": "do { VFX_WoodVineConfig _cfg = VFXTest_BuildWoodVineConfig($POS, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodVine(&_cfg); } while(0)"
+    },
+    {
+      "source": "common/vc_shockwave_sphere.inl",
+      "fn": "VFX_ComposeShockwaveSphere",
+      "label": "SHOCKWAVE SPHERE",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": true,
+      "type": "continuous",
+      "draw_call": "VFX_ComposeShockwaveSphereEx(Vector3Add($POS, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveSphereDesc())"
+    },
+    {
+      "source": "common/vc_palm_qi_impact.inl",
+      "fn": "VFX_ComposePalmQiImpact",
+      "label": "PALM QI IMPACT",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": true,
+      "type": "oneshot",
+      "trigger_call": "VFXTest_FirePalmQiImpact($POS)",
+      "kill_fn": "VFX_KillPalmQiImpact",
+      "modules": [
+        "volumetric"
+      ]
     }
   ],
   "schema": 2
