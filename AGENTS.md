@@ -60,23 +60,6 @@ NEWFX indices are positional, so pruning one entry renumbers every entry after i
 document holding a number silently starts pointing at a different effect
 (`scripts/vfx_fixture_index.py --list` resolves them).
 
-Two rules the harness exists to enforce, both of which produced wrong conclusions here first:
-- **Never compare screenshots at different apparent size** — background and scale become
-  inseparable, and at a smaller size every structure merges.
-- **The background reference is a rendered plate**, never derived from the frame: the
-  background's own bloom breaks any in-frame estimate.
-
-### Where to write
-- **No progress / status / backlog / plan / spec / handoff docs.** They were deleted on
-  20/08/2026 and are not to be recreated: they went stale faster than the code and every
-  session paid to re-read them. Session state belongs in the session. Only two doc
-  archetypes survive — **API** (what exists) and **LANDMINES** (traps already paid for).
-- **A reusable lesson learned from a bug** → your module's **`docs/LANDMINES.md`**, as **Symptom → Cause → Rule**. If another module could hit it, **promote to `ENGINE_LANDMINES.md`** (leave a one-line pointer behind).
-- **API changed** (signature/struct/enum) → edit the `.h`. `core/docs/API.md` is **generated** (`scripts/gen_core_api_index.sh`) — never hand-edit it; usage prose goes in `core/docs/API_GUIDE.md`. Other modules' `API.md` are hand-written — edit the specific section, never rewrite the file.
-- **A new code rule / gotcha for all agents** → `AGENT_CODE_STANDARD.md` (same turn as the code).
-- *How to WRITE a doc* (fact vs inferred, patch log, edit scope): `DOC_MAINTENANCE.md`. *How docs are ORGANIZED* (the 2 archetypes, placement): `DOC_ARCHITECTURE.md`.
-
-Never edit another module's files — ask that module's agent. Never read/list/touch `build/`, `_deps/`, `android.wuxing_skills/`, and never read/list/touch `unreal-engine-starter-content-main/` unless explicitly permitted by the user.
 
 ## Module Agents — Ownership split
 
