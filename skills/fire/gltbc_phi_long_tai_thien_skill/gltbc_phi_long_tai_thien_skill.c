@@ -17,7 +17,7 @@
 #define MAX_PLTT_INST    3
 #define PLTT_SPINE_BONES 24
 #define PLTT_BASE_SCALE  0.42f
-#define PLTT_DIVE_SECS   0.52f
+#define PLTT_DIVE_SECS   0.46f
 #define PLTT_DISSOLVE    0.38f
 #define PLTT_HIT_RADIUS  2.65f
 
@@ -30,6 +30,7 @@ typedef struct {
     Matrix              ribbonXform;
     VFX_DragonCurveSpec curve;
     Vector3             impactPoint;
+    float               chordLen;
     float               headArc;
     float               elapsed;
     float               damage;
@@ -124,7 +125,7 @@ void CastGltbcPhiLongTaiThienSkill(int agentId, Vector3 startPos, Vector3 target
     inst->impactPoint  = impactPt;
     inst->damage       = baseDmg * lvlMult;
     inst->sizeScale    = scale;
-    inst->headArc      = 0.2f;
+    inst->headArc      = 0.0f;
 
     inst->curve.kind     = VFX_DRAGON_CURVE_DIVE_SLAM;
     inst->curve.origin   = (Vector3){ anchor.x, anchor.y + 1.4f, anchor.z };
@@ -132,13 +133,18 @@ void CastGltbcPhiLongTaiThienSkill(int agentId, Vector3 startPos, Vector3 target
     inst->curve.right    = (Vector3){ -dir.z, 0.0f, dir.x };
     inst->curve.groundY  = impactPt.y;
     inst->curve.scale    = scale;
-    inst->curve.range    = clampedDist / 0.65f;
-    inst->curve.latAmp   = 0.85f * scale;
-    inst->curve.verAmp   = 0.25f * scale;
+    inst->curve.range    = clampedDist;
+    inst->curve.latAmp   = 0.72f * scale;
+    inst->curve.verAmp   = 0.22f * scale;
     inst->curve.waveSign = (GetRandomValue(0, 1) == 0) ? 1.0f : -1.0f;
 
-    Color flameBody = (Color){ 228, 192, 86, 255 };
-    Color flameGlow = (Color){ 255, 242, 166, 255 };
+    float dropH    = (inst->curve.origin.y + 3.2f * scale) - (impactPt.y + 0.08f);
+    inst->chordLen = sqrtf(clampedDist * clampedDist + dropH * dropH);
+    if (inst->chordLen < 0.5f) inst->chordLen = 0.5f;
+
+    /* Unified VC_MAT_HOLY Imperial Gold Qi palette */
+    Color flameBody = (Color){ 228, 184, 76, 255 };
+    Color flameGlow = (Color){ 255, 238, 154, 255 };
 
     int asset = VFX_DragonQi_GetAsset();
     if (asset >= 0) {
@@ -147,27 +153,35 @@ void CastGltbcPhiLongTaiThienSkill(int agentId, Vector3 startPos, Vector3 target
         mp.scale         = PLTT_BASE_SCALE * scale;
         mp.loop          = true;
         mp.lifetime      = PLTT_DIVE_SECS + PLTT_DISSOLVE + 0.15f;
-        mp.fadeInTime    = 0.10f;
-        mp.fadeOutTime   = PLTT_DISSOLVE;
+        mp.fadeInTime    = 0.08f;
+        mp.fadeOutTime   = PLTT_DISSOLVE * 0.75f;
         mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
         mp.tint          = flameBody;
         mp.glowColor     = flameGlow;
-        mp.glowIntensity = 3.10f;
-        mp.opacity       = 0.80f;
+        mp.glowIntensity = 2.85f;
+        mp.opacity       = 0.82f;
         inst->modelHandle = VFXModel_Spawn(asset, &mp);
         if (inst->modelHandle >= 0) {
+            VFXModel_SetSpineReveal(inst->modelHandle, 0.0f, 0.30f);
             VFXModel_SetSpinePathOverride(inst->modelHandle, PLTT_SPINE_BONES,
                                           inst->headArc, PLTT_BASE_SCALE * scale,
                                           1.75f, 0.55f, VFX_DragonCurve_Evaluate, &inst->curve);
         }
     }
 
-    Vector3 startHead = VFX_DragonCurve_Evaluate(0.2f, &inst->curve);
+    Vector3 startHead = VFX_DragonCurve_Evaluate(0.0f, &inst->curve);
     inst->ribbonXform  = MatrixTranslate(startHead.x, startHead.y, startHead.z);
-    inst->ribbonHandle = VFX_ComposeTrail(&inst->ribbonXform, VC_MAT_HOLY, 0.18f * scale, 0.45f, TRAIL_PRESET_DRAGON);
-    /* Telegraph ground ring at landing target */
+    inst->ribbonHandle = VFX_ComposeTrail(&inst->ribbonXform, VC_MAT_HOLY, 0.12f * scale, 0.18f, TRAIL_PRESET_DRAGON);
+
+    /* Subtle Golden Qi takeoff pulse at caster's feet to link leap with dragon emergence */
+    VFX_ShockRingDesc takeoff = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
+    takeoff.intensity = 0.75f;
+    VFX_SpawnShockRingEx((Vector3){ anchor.x, MapManager_GetGroundHeightAt(anchor.x, anchor.z) + 0.05f, anchor.z },
+                         (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 1.15f * scale, 0.24f, &takeoff);
+
+    /* Converging Golden Qi landing seal at target */
     VFX_ComposePalmPrint((Vector3){ impactPt.x, impactPt.y + 0.05f, impactPt.z },
-                         (Vector3){ 0.0f, 1.0f, 0.0f }, 1.6f * scale, PLTT_DIVE_SECS);
+                         (Vector3){ 0.0f, 1.0f, 0.0f }, 1.65f * scale, PLTT_DIVE_SECS);
     PlayCastSound(EFFECT_PRESET_FIRE_EXPLOSION);
 }
 
@@ -183,18 +197,22 @@ void UpdateGltbcPhiLongTaiThienSkill(float dt, Vector3 enemyPos, float enemyRadi
         inst->elapsed += dt;
         float dtRatio = Clamp(inst->elapsed / PLTT_DIVE_SECS, 0.0f, 1.0f);
         float revStart = 0.0f;
+        float revEnd   = Clamp(0.28f + 0.72f * (inst->elapsed / 0.16f), 0.28f, 1.0f);
 
         if (!inst->impacted) {
-            /* Accelerating downward corkscrew plunge */
-            inst->headArc = 0.2f + inst->curve.range * (0.45f * dtRatio + 0.55f * dtRatio * dtRatio);
+            /* Accelerating downward corkscrew plunge — hits exact impactPoint at dtRatio == 1 */
+            inst->headArc = inst->chordLen * (0.35f * dtRatio + 0.65f * dtRatio * dtRatio);
         } else {
-            float pt = Clamp((inst->elapsed - PLTT_DIVE_SECS) / PLTT_DISSOLVE, 0.0f, 1.0f);
-            inst->headArc = inst->curve.range + 1.2f * pt;
-            revStart = pt;
+            /* Keep driving the dragon body downward into the crater so the tail whips in cleanly */
+            float postSec = inst->elapsed - PLTT_DIVE_SECS;
+            float pt = Clamp(postSec / PLTT_DISSOLVE, 0.0f, 1.0f);
+            float plungeSpeed = fmaxf(inst->chordLen / PLTT_DIVE_SECS, 11.0f);
+            inst->headArc = inst->chordLen + plungeSpeed * postSec;
+            revStart = Clamp(pt * 1.15f, 0.0f, 1.0f);
         }
 
         if (inst->modelHandle >= 0) {
-            VFXModel_SetSpineReveal(inst->modelHandle, revStart, 1.0f);
+            VFXModel_SetSpineReveal(inst->modelHandle, revStart, revEnd);
             VFXModel_SetSpinePathOverride(inst->modelHandle, PLTT_SPINE_BONES,
                                           inst->headArc, PLTT_BASE_SCALE * inst->sizeScale,
                                           1.75f, inst->impacted ? 0.72f : 0.55f,
@@ -211,7 +229,7 @@ void UpdateGltbcPhiLongTaiThienSkill(float dt, Vector3 enemyPos, float enemyRadi
 
             Vector3 slamPos = inst->impactPoint;
             slamPos.y += 0.25f;
-            VFX_ComposeDragonSlam(slamPos, inst->sizeScale * 1.20f, true);
+            VFX_ComposeDragonSlam(slamPos, inst->sizeScale * 1.20f, false);
 
             int targets[16];
             int cnt = Entity_GetNearbyTargets(slamPos, PLTT_HIT_RADIUS * inst->sizeScale, targets, 16);

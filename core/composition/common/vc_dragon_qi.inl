@@ -73,17 +73,32 @@ Vector3 VFX_DragonCurve_Evaluate(float s, void *userData)
     }
 
     if (spec->kind == VFX_DRAGON_CURVE_DIVE_SLAM) {
-        /* Arcs down from high aerial origin toward target ground */
-        float total = fmaxf(spec->range, 2.0f);
-        float u = Clamp(s / total, -0.35f, 1.25f);
-        float ang = spec->phaseOffset + s * 1.35f * spec->waveSign;
-        float rad = spec->latAmp * (1.0f - 0.65f * Clamp(u, 0.0f, 1.0f));
-        Vector3 p = Vector3Add(spec->origin, Vector3Scale(dir, s * 0.65f));
-        p = Vector3Add(p, Vector3Scale(right, sinf(ang) * rad));
-        float gY = MapManager_GetGroundHeightAt(p.x, p.z);
-        float startY = spec->origin.y + 3.6f * sc;
-        float endY   = gY + 0.35f;
-        p.y = startY + (endY - startY) * Clamp(u, 0.0f, 1.0f);
+        /* Single C-infinity analytic curve (zero piecewise kinks, true chord-length speed).
+         * spec->range is the horizontal distance from spec->origin to impactPoint.
+         * Smooth aerial arch for u < 1, hits exact impactPoint at u == 1, plunges into ground for u > 1. */
+        float horizDist = fmaxf(spec->range, 1.5f);
+        float dropH     = 3.2f * sc;
+        float startY    = spec->origin.y + dropH;
+        float endY      = spec->groundY + 0.08f;
+        float dy        = startY - endY;
+        float chordLen  = sqrtf(horizDist * horizDist + dy * dy);
+        if (chordLen < 0.5f) chordLen = 0.5f;
+
+        float u = s / chordLen;
+
+        /* Linear chord advance + smooth Gaussian aerial arch that vanishes cleanly at u == 1 */
+        float fwdDist  = u * horizDist;
+        float archLift = 0.68f * sc * (1.0f - u) * expf(-3.2f * (u - 0.25f) * (u - 0.25f));
+        float baseY    = startY + (endY - startY) * u + archLift;
+
+        /* Smooth C-infinity lateral serpentine taper (full S-wave in sky -> 0 at impact) */
+        float waveEnv = 0.5f * (1.0f - tanhf((u - 0.72f) * 4.8f));
+        float ang     = spec->phaseOffset + s * 1.05f * spec->waveSign;
+        float lat     = sinf(ang) * spec->latAmp * waveEnv;
+
+        Vector3 p = Vector3Add(spec->origin, Vector3Scale(dir, fwdDist));
+        p = Vector3Add(p, Vector3Scale(right, lat));
+        p.y = baseY + cosf(ang) * spec->verAmp * waveEnv * 0.45f;
         return p;
     }
 
@@ -119,16 +134,27 @@ Vector3 VFX_DragonCurve_Evaluate(float s, void *userData)
 
 void VFX_ComposeDragonSlam(Vector3 impactPos, float scale, bool withGroundCrack)
 {
+    (void)withGroundCrack;
     float sc = (scale > 0.1f) ? scale : 1.0f;
     Vector3 gp = { impactPos.x, MapManager_GetGroundHeightAt(impactPos.x, impactPos.z) + 0.04f, impactPos.z };
-    VFX_ComposeFireballBurst(impactPos, VC_MAT_HOLY, 1.05f * sc, 0.92f);
-    VFX_SpawnShockRing(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 2.2f * sc, 0.34f);
-    VFX_ComposeEmberBurst(impactPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 1.25f * sc, 0.95f);
-    if (withGroundCrack) {
-        VFX_ComposeEarthCrackRadial(gp, 1.95f * sc, NULL);
-    }
+
+    /* 1. Ground-hugging Golden Qi shockwave + silky Golden Energy Wisp ring moving outward in lockstep */
+    VFX_ShockRingDesc outerRing = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_IMPACT);
+    outerRing.intensity = 1.10f;
+    VFX_SpawnShockRingEx(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 2.35f * sc, 0.36f, &outerRing);
+
+    VFX_ComposeSurfaceParticleRing(gp, VC_MAT_HOLY, 1.30f * sc, 0.85f,
+                                   VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP);
+
+    /* 2. Translucent upward Golden Qi pressure cone where the dragon plunges into the earth */
+    VFX_MartialShockCone_Spawn(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
+                               2.10f * sc, 1.55f * sc, 0.28f);
+
+    /* 3. Refined golden sparks */
+    VFX_ComposeEmberBurst(impactPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 0.85f * sc, 0.62f);
+
     Wind_SpawnRadialBlast(impactPos, 3.2f * sc, 8.5f, 0.22f);
-    VFXLight_Spawn(impactPos, (Color){ 255, 240, 162, 255 }, 4.2f * sc, 0.35f, VFX_PRIORITY_HIGH_ULTIMATE);
+    VFXLight_Spawn(impactPos, (Color){ 255, 234, 146, 255 }, 3.8f * sc, 0.30f, VFX_PRIORITY_HIGH_ULTIMATE);
 }
 
 void VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float duration)
@@ -136,8 +162,13 @@ void VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float durat
     float r = (radius > 0.1f) ? radius : 1.4f;
     float d = (duration > 0.05f) ? duration : 0.32f;
     Vector3 n = (Vector3Length(normal) > 1e-4f) ? Vector3Normalize(normal) : (Vector3){ 0.0f, 1.0f, 0.0f };
-    VFX_SpawnShockRing(pos, n, VC_MAT_HOLY, r, d);
-    VFX_SpawnShockRing(pos, n, VC_MAT_HOLY, r * 0.58f, d * 0.78f);
-    VFX_ComposeEmberBurst(pos, n, VC_MAT_HOLY, r * 0.62f, 0.85f);
-    VFXLight_Spawn(pos, (Color){ 255, 242, 168, 255 }, r * 2.1f, d, VFX_PRIORITY_HIGH_ULTIMATE);
+
+    /* Single clean inward-converging Golden Qi ring drawing energy into the landing point */
+    VFX_ShockRingDesc gather = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
+    gather.inward    = true;
+    gather.intensity = 0.82f;
+    gather.thickness = 0.82f;
+    VFX_SpawnShockRingEx(pos, n, VC_MAT_HOLY, r, d, &gather);
+
+    VFXLight_Spawn(pos, (Color){ 255, 228, 134, 255 }, r * 1.15f, d, VFX_PRIORITY_HIGH_ULTIMATE);
 }

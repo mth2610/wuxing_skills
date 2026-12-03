@@ -553,6 +553,19 @@ static const ColorGradient *FVol_HeatGradient(VC_MaterialId matId)
         return g;
     }
 
+    if (matId == VC_MAT_HOLY)
+    {
+        // Authored Celestial Golden Qi progression (pure gold -> champagne white-gold,
+        // matching VC_MAT_HOLY with no reddish-orange hue clash).
+        ColorGradient_AddStop(g, 0.00f, (Color){72, 46, 10, 255});
+        ColorGradient_AddStop(g, 0.16f, (Color){142, 98, 22, 255});
+        ColorGradient_AddStop(g, 0.38f, (Color){214, 168, 54, 255});
+        ColorGradient_AddStop(g, 0.65f, (Color){252, 218, 102, 255});
+        ColorGradient_AddStop(g, 0.86f, (Color){255, 242, 168, 255});
+        ColorGradient_AddStop(g, 1.00f, (Color){255, 255, 244, 255});
+        return g;
+    }
+
     // Derived: the same falloff shape carrying the element's own identity.
     const VFX_ElementMaterial *mat = VFX_Material(matId);
     Color body = mat->body;
