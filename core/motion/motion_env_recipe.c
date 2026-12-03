@@ -251,8 +251,12 @@ MotionRecipeInstance MotionRecipe_BladeWake(const MotionRecipeBladeWakeDesc *des
         Recipe_AddField(&inst, wh);
     }
 
-    /* Blade wake emits its own live corridor carver via MotionFields_CollectFogCarvers. */
-    (void)desc->carveFog;
+    if (desc->carveFog && s_hooks.spawnFogCarver) {
+        /* shape 1 = capsule sword-qi rift carving cleanly through mist */
+        int cid = s_hooks.spawnFogCarver(1, desc->startPos, desc->endPos,
+                                         wd.radiusM, 0.96f, 1.45f, wd.tailLifetimeSec);
+        Recipe_AddFogCarver(&inst, cid);
+    }
     return inst;
 }
 
@@ -268,9 +272,9 @@ MotionRecipeThermalPlumeDesc MotionRecipe_ThermalPlumeDefault(void)
         .entrainmentMps = 3.2f,
         .swirlMps = 3.5f,
         .durationSec = 3.0f,
-        .smokeColor = {90, 52, 36, 255},
-        .emissionColor = {255, 118, 32, 255},
-        .emissionStrength = 2.4f,
+        .smokeColor = {48, 32, 26, 255},
+        .emissionColor = {255, 112, 24, 255},
+        .emissionStrength = 2.6f,
         .receiverMask = MOTION_RECEIVER_ALL_ENV,
         .spawnFogVolume = true,
         .scorchGround = true,
@@ -303,11 +307,12 @@ MotionRecipeInstance MotionRecipe_ThermalPlume(const MotionRecipeThermalPlumeDes
     Recipe_AddField(&inst, MotionFields_SpawnThermalPlume(&tp));
 
     if (desc->spawnFogVolume && s_hooks.spawnFogVolume) {
-        /* advectMode 3 = FOG_ADVECT_PLUME */
-        int vid = s_hooks.spawnFogVolume(desc->origin, fmaxf(tp.baseRadiusM, tp.topRadiusM * 0.75f),
-                                         tp.heightM * 0.85f, desc->smokeColor, 0.42f, desc->durationSec,
-                                         (Vector3){0.0f, tp.updraftMps * 0.18f, 0.0f},
-                                         3, 0.75f, desc->emissionColor, fmaxf(0.0f, desc->emissionStrength));
+        /* advectMode 4 = FOG_ADVECT_THERMAL_PLUME; center elevated so the rising column stands above ground */
+        Vector3 plumeCenter = { desc->origin.x, desc->origin.y + tp.heightM * 0.48f, desc->origin.z };
+        int vid = s_hooks.spawnFogVolume(plumeCenter, fmaxf(tp.baseRadiusM, tp.topRadiusM * 0.85f),
+                                         tp.heightM, desc->smokeColor, 0.62f, desc->durationSec,
+                                         (Vector3){0.0f, tp.updraftMps * 0.04f, 0.0f},
+                                         4, 0.92f, desc->emissionColor, fmaxf(0.0f, desc->emissionStrength));
         Recipe_AddFogVolume(&inst, vid);
     }
     if (desc->scorchGround && s_hooks.addSurfaceStateZone) {
@@ -363,11 +368,20 @@ MotionRecipeInstance MotionRecipe_ColdDowndraft(const MotionRecipeColdDowndraftD
     Recipe_AddField(&inst, MotionFields_SpawnToroidalFlow(&coldRing));
 
     if (desc->spawnFogVolume && s_hooks.spawnFogVolume) {
-        /* advectMode 1 = FOG_ADVECT_CURL, subtle icy emission */
-        int vid = s_hooks.spawnFogVolume(desc->origin, rad, h, desc->mistColor, 0.48f, desc->durationSec,
-                                         (Vector3){0.0f, -0.15f, 0.0f},
-                                         1, 0.45f, (Color){140, 210, 255, 255}, 0.55f);
+        /* advectMode 1 = FOG_ADVECT_CURL, low ground-hugging frost mist blanket */
+        float mistH = fmaxf(0.95f, h * 0.55f);
+        Vector3 mistCenter = { desc->origin.x, desc->origin.y + mistH * 0.45f, desc->origin.z };
+        int vid = s_hooks.spawnFogVolume(mistCenter, rad * 1.12f, mistH, desc->mistColor, 0.58f, desc->durationSec,
+                                         (Vector3){0.0f, -0.04f, 0.0f},
+                                         1, 0.92f, (Color){145, 220, 255, 255}, 0.50f);
         Recipe_AddFogVolume(&inst, vid);
+    }
+    if (desc->spawnFogVolume && s_hooks.spawnFogCarver) {
+        /* Central cold downdraft impact depression with compressed rim */
+        Vector3 eyePos = { desc->origin.x, desc->origin.y + 0.35f, desc->origin.z };
+        int cid = s_hooks.spawnFogCarver(0, eyePos, eyePos,
+                                         fmaxf(0.45f, rad * 0.24f), 0.72f, 1.15f, desc->durationSec);
+        Recipe_AddFogCarver(&inst, cid);
     }
     if (desc->frostGround && s_hooks.addSurfaceStateZone) {
         s_hooks.addSurfaceStateZone(desc->origin, rad * 1.1f,
@@ -424,16 +438,16 @@ MotionRecipeInstance MotionRecipe_FormationRing(const MotionRecipeFormationRingD
     Recipe_AddField(&inst, MotionFields_SpawnToroidalFlow(&ring));
 
     if (desc->spawnFogVolume && s_hooks.spawnFogVolume) {
-        /* advectMode 2 = FOG_ADVECT_VORTEX */
-        int vid = s_hooks.spawnFogVolume(desc->center, majorR + tubeR, fmaxf(1.8f, tubeR * 2.0f),
-                                         desc->qiColor, 0.34f, desc->durationSec, (Vector3){0},
-                                         2, 0.85f, desc->qiColor, fmaxf(0.0f, desc->emissionStrength));
+        /* advectMode 3 = FOG_ADVECT_TOROIDAL (sculpted hollow 3D swirling qi ring) */
+        int vid = s_hooks.spawnFogVolume(desc->center, majorR + tubeR, fmaxf(1.35f, tubeR * 1.45f),
+                                         desc->qiColor, 0.56f, desc->durationSec, (Vector3){0},
+                                         3, 0.95f, desc->qiColor, fmaxf(0.0f, desc->emissionStrength));
         Recipe_AddFogVolume(&inst, vid);
     }
     if (desc->carveCenterEye && s_hooks.spawnFogCarver) {
         /* shape 0 = sphere calm eye in center of formation */
         int cid = s_hooks.spawnFogCarver(0, desc->center, desc->center,
-                                         fmaxf(0.5f, majorR * 0.42f), 0.78f, 0.65f, desc->durationSec);
+                                         fmaxf(0.6f, majorR * 0.52f), 0.92f, 0.85f, desc->durationSec);
         Recipe_AddFogCarver(&inst, cid);
     }
     return inst;

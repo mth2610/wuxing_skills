@@ -2670,6 +2670,35 @@ void VFX_ComposeMeditateAura(Vector3 pos, float progress01, float time);
 void VFX_DrawAgentStatusVisual(const VFX_AgentStatusVisual *v, Camera3D cam);
 
 // ── Shared Martial Shock-Cone, Water Tether/Mirror, & Fire Martial Primitives ──
+typedef enum {
+    VFX_SHOCKCONE_MACH_PUNCH = 0,
+    VFX_SHOCKCONE_QI_VORTEX,
+    VFX_SHOCKCONE_CONCUSSIVE_BREAKER,
+    VFX_SHOCKCONE_PRESET_COUNT
+} VFX_MartialShockConePreset;
+
+typedef struct {
+    VFX_MartialShockConePreset preset;
+    VC_MaterialId material;
+    float length;
+    float maxRadius;
+    float intensity;
+    float swirl;
+    bool showRings;
+    bool showStreaks;
+} VFX_MartialShockConeConfig;
+
+const char *VFX_MartialShockConePreset_Name(VFX_MartialShockConePreset preset);
+VFX_MartialShockConeConfig VFX_MartialShockCone_DefaultConfig(void);
+void VFX_MartialShockCone_ApplyPreset(VFX_MartialShockConeConfig *cfg, VFX_MartialShockConePreset preset);
+VFX_MartialShockConeConfig *VFX_MartialShockCone_GetLiveConfig(void);
+int  VFX_MartialShockCone_GetParams(VFX_MartialShockConeConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
+                                   const VFX_MartialShockConeConfig *cfg, unsigned int seed);
+void VFX_ComposeMartialShockCone(Vector3 origin, Vector3 dir, VC_MaterialId mat,
+                                 float length, float maxRadius, float t01);
+int  VFX_MartialShockCone_SpawnEx(Vector3 origin, Vector3 dir,
+                                  const VFX_MartialShockConeConfig *cfg, float duration);
 int  VFX_MartialShockCone_Spawn(Vector3 origin, Vector3 dir, VC_MaterialId mat,
                                 float length, float maxRadius, float duration);
 

@@ -3286,10 +3286,10 @@ int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
         .start = t->transportFrame.position,
         .end = FieldTransform_Vector(&t->transportFrame, d->flow.axis),
         .radius = fmaxf(0.25f, w->halfWidthM),
-        .strength = Motion_Clamp(0.90f * lifeW, 0.0f, 1.0f),
-        .softness = 0.35f,
-        .rimCompression = 0.55f * lifeW,
-        .rimWidth = fmaxf(0.4f, w->halfWidthM * 1.25f),
+        .strength = Motion_Clamp(0.95f * lifeW, 0.0f, 1.0f),
+        .softness = 0.26f,
+        .rimCompression = 1.15f * lifeW,
+        .rimWidth = fmaxf(0.4f, w->halfWidthM * 1.15f),
         .waveFrontDist = front,
         .waveStartRadius = w->startRadiusM,
         .waveEndRadius = fmaxf(coneR, 0.25f),
@@ -3302,10 +3302,10 @@ int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
         .shape = 0, /* sphere */
         .start = w->origin,
         .radius = front + w->halfWidthM,
-        .strength = Motion_Clamp(0.70f * lifeW, 0.0f, 1.0f),
-        .softness = 0.35f,
-        .rimCompression = 0.75f * lifeW,
-        .rimWidth = fmaxf(0.5f, w->halfWidthM * 1.5f),
+        .strength = Motion_Clamp(0.95f * lifeW, 0.0f, 1.0f),
+        .softness = 0.24f,
+        .rimCompression = 1.35f * lifeW,
+        .rimWidth = fmaxf(0.45f, w->halfWidthM * 1.25f),
       };
     } else if (t->extKind == MOTION_EXT_WAKE && t->ext.wake.count >= 2) {
       /* Emit latest wake segment as a capsule corridor through mist. */
@@ -3323,10 +3323,10 @@ int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
             .start = a->position,
             .end = b->position,
             .radius = fmaxf(0.35f, t->ext.wake.desc.radiusM),
-            .strength = Motion_Clamp(0.80f * fade, 0.0f, 1.0f),
-            .softness = 0.45f,
-            .rimCompression = 0.35f * fade,
-            .rimWidth = 0.45f,
+            .strength = Motion_Clamp(0.96f * fade, 0.0f, 1.0f),
+            .softness = 0.22f,
+            .rimCompression = 1.25f * fade,
+            .rimWidth = 0.50f,
           };
         }
       }

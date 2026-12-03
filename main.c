@@ -241,29 +241,48 @@ static int Main_RecipeSpawnFogVolume(Vector3 pos, float radius, float height, Co
                                      float density, float lifetimeSec, Vector3 driftVel,
                                      int advectMode, float advectStrength,
                                      Color emissionColor, float emissionStrength) {
-    (void)height;
-    (void)driftVel;
-    int id = FogVolume_SpawnTransient(pos, radius, color, density, lifetimeSec);
+    LocalFogVolume vol = {0};
+    vol.shape = FOG_SHAPE_CYLINDER;
+    vol.position = pos;
+    vol.extents = (Vector3){ fmaxf(0.4f, radius), fmaxf(0.35f, height * 0.5f), fmaxf(0.4f, radius) };
+    vol.color = color;
+    vol.density = density;
+    vol.edgeSoftness = (advectMode == FOG_ADVECT_THERMAL_PLUME) ? 0.48f : 0.55f;
+    vol.driftVelocity = driftVel;
+    vol.lifetime = lifetimeSec;
+    vol.maxLifetime = lifetimeSec;
+    vol.active = true;
+
+    int id = FogVolume_Create(&vol);
     if (id <= 0) return 0;
     FogVolume_SetFlags(id, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
     if (advectMode > 0 && advectStrength > 0.0f) {
+        float advSpeed = (advectMode == FOG_ADVECT_THERMAL_PLUME) ? 2.8f :
+                         ((advectMode == FOG_ADVECT_TOROIDAL) ? 2.6f : 2.0f);
+        float advScale = (advectMode == FOG_ADVECT_CURL) ? 0.68f :
+                         ((advectMode == FOG_ADVECT_TOROIDAL) ? 0.58f : 0.52f);
         FogVolumeAdvection adv = {
             .mode = (FogAdvectionMode)advectMode,
-            .speed = 2.2f,
-            .noiseScale = 0.35f,
+            .speed = advSpeed,
+            .noiseScale = advScale,
             .strength = advectStrength,
             .axis = {0.0f, 1.0f, 0.0f}
         };
         FogVolume_SetAdvection(id, &adv);
     }
     if (emissionStrength > 0.0f) {
+        FogEmissionProfile eProf = (advectMode == FOG_ADVECT_THERMAL_PLUME)
+            ? FOG_EMIT_TEMPERATURE
+            : FOG_EMIT_DENSITY;
+        float albedo = (advectMode == FOG_ADVECT_THERMAL_PLUME) ? 0.45f :
+                       ((advectMode == FOG_ADVECT_CURL) ? 0.92f : 0.82f);
         FogVolumeOptics opt = {
-            .scatteringAlbedo = 0.85f,
-            .absorptionScale = 0.15f,
+            .scatteringAlbedo = albedo,
+            .absorptionScale = 1.0f - albedo,
             .emissionColor = {emissionColor.r / 255.0f, emissionColor.g / 255.0f, emissionColor.b / 255.0f},
             .emissionIntensity = emissionStrength,
             .phaseG = 0.45f,
-            .emissionProfile = FOG_EMIT_RADIAL,
+            .emissionProfile = eProf,
             .lifetimeFadeEmission = true
         };
         FogVolume_SetOptics(id, &opt);

@@ -366,6 +366,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);
     if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) return VFX_MartialShockConePreset_Name(VFX_MartialShockCone_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME")) return VFX_SmokeStyle_Name(s_smokeVolumeFixtureStyle);
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
     if (VFXTest_IsNewFxNamed("DECAL")) return VFX_DecalVariant_Name(s_decalFixtureVariant);

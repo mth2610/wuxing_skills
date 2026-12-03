@@ -167,8 +167,10 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
     float advA = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, a) : 1.0;
     float advB = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, b) : 1.0;
     float baseDen = max(u_volExtentsDense[i].w, 0.0);
-    float dA = u_carverCount > 0 ? FogApplyCarvers(pa, baseDen * wa * advA) : max(baseDen * wa * advA, 0.0);
-    float dB = u_carverCount > 0 ? FogApplyCarvers(pb, baseDen * wb * advB) : max(baseDen * wb * advB, 0.0);
+    float rawA = max(baseDen * wa * advA, 0.0);
+    float rawB = max(baseDen * wb * advB, 0.0);
+    float dA = u_carverCount > 0 ? FogApplyCarvers(pa, rawA) : rawA;
+    float dB = u_carverCount > 0 ? FogApplyCarvers(pb, rawB) : rawB;
     float tauBase = 0.5 * len * (dA + dB);
     float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
     float absorbExtra = max(u_volOptics[i].y, 0.0);
@@ -176,8 +178,10 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
     outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
     if (max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5) {
         int eProf = int(u_volEmit[i].a + 0.5);
-        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advA);
-        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advB);
+        float carveA = (u_carverCount > 0 && rawA > 1e-6) ? clamp(dA / rawA, 0.0, 1.4) : 1.0;
+        float carveB = (u_carverCount > 0 && rawB > 1e-6) ? clamp(dB / rawB, 0.0, 1.4) : 1.0;
+        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advA) * carveA;
+        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advB) * carveB;
         outEmit = 0.5 * len * (eA + eB);
     }
 }

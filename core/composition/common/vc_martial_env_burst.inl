@@ -187,21 +187,58 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
     const Vector3 groundPos = { pos.x, VFX_GroundHeightFromMap(pos.x, pos.z, NULL), pos.z };
     const Vector3 emitCenter = { pos.x, groundPos.y + 0.95f * sc, pos.z };
 
-    /* 1. Soft, wide wispy battlefield mist bank for carving presets */
+    /* 1. Sculpted low battlefield mist blanket for carving presets (cylinder carpet, not a giant sphere) */
     if (s->cfg.spawnAmbientMist &&
         (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST ||
          s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
          s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE)) {
-        Vector3 mistPos = Vector3Add(groundPos, Vector3Scale(dir, 2.6f * sc));
-        mistPos.y += 0.65f * sc;
-        int mid = FogVolume_SpawnTransient(mistPos, 6.2f * sc, (Color){ 155, 178, 205, 255 }, 0.28f, dur);
+        bool centered = (s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
+                         s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE);
+        float mistRad = (s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE) ? (7.4f * sc) : (6.4f * sc);
+        float mistH   = (s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE) ? (0.85f * sc) : (1.20f * sc);
+        Vector3 mistPos = centered
+            ? groundPos
+            : Vector3Add(groundPos, Vector3Scale(dir, 1.35f * sc));
+        mistPos.y += mistH * 0.52f;
+
+        LocalFogVolume mistVol = {0};
+        mistVol.shape = FOG_SHAPE_CYLINDER;
+        mistVol.position = mistPos;
+        mistVol.extents = (Vector3){ mistRad, mistH, mistRad };
+        mistVol.color = (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST)
+            ? (Color){ 198, 204, 218, 255 }
+            : ((s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE)
+                ? (Color){ 182, 198, 214, 255 }
+                : (Color){ 170, 212, 238, 255 });
+        mistVol.density = 0.58f;
+        mistVol.edgeSoftness = 0.46f;
+        mistVol.lifetime = dur;
+        mistVol.maxLifetime = dur;
+        mistVol.active = true;
+
+        int mid = FogVolume_Create(&mistVol);
         if (mid > 0) {
             FogVolume_SetFlags(mid, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
             FogVolumeAdvection adv = {
-                .mode = FOG_ADVECT_CURL, .speed = 1.6f, .noiseScale = 0.48f,
-                .strength = 0.85f, .axis = { 0.0f, 1.0f, 0.0f }
+                .mode = FOG_ADVECT_CURL, .speed = 1.6f, .noiseScale = 0.62f,
+                .strength = 0.88f, .axis = { 0.0f, 1.0f, 0.0f }
             };
             FogVolume_SetAdvection(mid, &adv);
+            Color rimTint = (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST)
+                ? (Color){ 255, 206, 130, 255 }
+                : ((s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE)
+                    ? (Color){ 210, 224, 240, 255 }
+                    : (Color){ 155, 230, 255, 255 });
+            FogVolumeOptics opt = {
+                .scatteringAlbedo = 0.88f,
+                .absorptionScale = 0.12f,
+                .emissionColor = { rimTint.r / 255.0f, rimTint.g / 255.0f, rimTint.b / 255.0f },
+                .emissionIntensity = 0.36f,
+                .phaseG = 0.48f,
+                .emissionProfile = FOG_EMIT_DENSITY,
+                .lifetimeFadeEmission = true
+            };
+            FogVolume_SetOptics(mid, &opt);
             s->ambientMistId = mid;
         }
     }
@@ -210,14 +247,14 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
     switch (s->cfg.preset) {
         case VFX_MARTIAL_ENV_CONE_BLAST: {
             MotionRecipeConeBlastDesc d = MotionRecipe_ConeBlastDefault();
-            d.origin = emitCenter;
+            d.origin = Vector3Subtract(emitCenter, Vector3Scale(dir, 2.2f * sc));
             d.direction = dir;
-            d.speedMps = 13.5f * sc;
-            d.startRadiusM = 0.9f * sc;
-            d.endRadiusM = 3.8f * sc;
+            d.speedMps = 6.2f * sc;
+            d.startRadiusM = 0.85f * sc;
+            d.endRadiusM = 3.2f * sc;
             d.peakForceN = 32.0f * fg;
             d.swirlMps = 10.5f * fg;
-            d.durationSec = fminf(dur, 1.6f);
+            d.durationSec = fminf(dur, 1.85f);
             d.carveFog = s->cfg.carveMist;
             s->recipe = MotionRecipe_ConeBlast(&d);
             break;
@@ -225,12 +262,12 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
         case VFX_MARTIAL_ENV_GROUND_WAVE: {
             MotionRecipeGroundWaveDesc d = MotionRecipe_GroundWaveDefault();
             d.origin = groundPos;
-            d.speedMps = 11.5f * sc;
-            d.halfWidthM = 1.35f * sc;
-            d.heightBandM = 2.8f * sc;
+            d.speedMps = 4.2f * sc;
+            d.halfWidthM = 1.15f * sc;
+            d.heightBandM = 2.4f * sc;
             d.peakForceN = 36.0f * fg;
             d.liftRatio = 0.55f;
-            d.durationSec = fminf(dur, 1.5f);
+            d.durationSec = fminf(dur, 1.95f);
             d.terrainFn = VC_MartialEnv_SampleGround;
             d.carveFog = s->cfg.carveMist;
             d.applySurfaceState = s->cfg.applySurfaceZone;
@@ -240,16 +277,17 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
             break;
         }
         case VFX_MARTIAL_ENV_BLADE_WAKE: {
-            Vector3 pA = Vector3Add(emitCenter, Vector3Scale(dir, -1.2f * sc));
-            Vector3 pB = Vector3Add(emitCenter, Vector3Scale(dir, 5.4f * sc));
+            Vector3 slashCenter = { pos.x, groundPos.y + 0.55f * sc, pos.z };
+            Vector3 pA = Vector3Add(slashCenter, Vector3Scale(dir, -4.4f * sc));
+            Vector3 pB = Vector3Add(slashCenter, Vector3Scale(dir, 4.6f * sc));
             MotionRecipeBladeWakeDesc d = MotionRecipe_BladeWakeDefault();
             d.startPos = pA;
             d.endPos = pB;
             d.bladeVelocityMps = Vector3Scale(dir, 22.0f * fg);
-            d.radiusM = 1.05f * sc;
-            d.tailLifetimeSec = fminf(dur * 0.65f, 1.4f);
-            d.emissionDurationSec = 0.55f;
-            d.swirlMps = 6.5f * fg;
+            d.radiusM = 1.15f * sc;
+            d.tailLifetimeSec = fminf(dur * 0.85f, 2.0f);
+            d.emissionDurationSec = dur;
+            d.swirlMps = 8.5f * fg;
             d.carveFog = s->cfg.carveMist;
             s->recipe = MotionRecipe_BladeWake(&d);
             break;
@@ -274,8 +312,8 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
         case VFX_MARTIAL_ENV_COLD_DOWNDRAFT: {
             MotionRecipeColdDowndraftDesc d = MotionRecipe_ColdDowndraftDefault();
             d.origin = groundPos;
-            d.radiusM = 4.2f * sc;
-            d.heightM = 2.4f * sc;
+            d.radiusM = 4.6f * sc;
+            d.heightM = 1.9f * sc;
             d.downdraftMps = 5.0f * fg;
             d.outwardSpeedMps = 6.2f * fg;
             d.durationSec = dur;
@@ -288,14 +326,14 @@ static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
         case VFX_MARTIAL_ENV_FORMATION_RING:
         default: {
             MotionRecipeFormationRingDesc d = MotionRecipe_FormationRingDefault();
-            d.center = emitCenter;
+            d.center = (Vector3){ pos.x, groundPos.y + 0.85f * sc, pos.z };
             d.axis = (Vector3){ 0.0f, 1.0f, 0.0f };
-            d.majorRadiusM = 3.2f * sc;
-            d.tubeRadiusM = 1.05f * sc;
+            d.majorRadiusM = 3.5f * sc;
+            d.tubeRadiusM = 0.95f * sc;
             d.circulationMps = 4.5f * fg;
             d.swirlMps = 10.5f * fg;
             d.durationSec = dur;
-            d.emissionStrength = 2.0f;
+            d.emissionStrength = 2.1f;
             d.spawnFogVolume = true;
             d.carveCenterEye = s->cfg.carveMist;
             s->recipe = MotionRecipe_FormationRing(&d);
@@ -331,7 +369,7 @@ int VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialE
 
 int VFX_ComposeMartialEnvBurst(Vector3 origin)
 {
-    return VFX_ComposeMartialEnvBurstEx(origin, (Vector3){ 0.0f, 0.0f, 1.0f },
+    return VFX_ComposeMartialEnvBurstEx(origin, (Vector3){ 0.97f, 0.0f, 0.24f },
                                         VFX_MartialEnvBurst_GetLiveConfig(), true);
 }
 

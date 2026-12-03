@@ -559,7 +559,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
     c.texContrast = 1.25f;
     c.glow        = 0.00f;
     c.airEdge     = 0.00f;
-    c.distortion  = 1.55f;
+    c.distortion  = 0.00f;
     c.chromatic   = 0.45f;
     c.coreColor   = (Color){ 235, 250, 255, 255 };
     c.midColor    = (Color){ 140, 217, 255, 255 };
@@ -591,7 +591,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.35f;
             c.glow        = 1.65f;
             c.airEdge     = 0.12f;
-            c.distortion  = 1.15f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.45f;
             c.duration    = 0.62f;
             break;
@@ -606,7 +606,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.55f;
             c.glow        = 0.55f;
             c.airEdge     = 0.05f;
-            c.distortion  = 0.55f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.20f;
             c.duration    = 0.66f;
             break;
@@ -621,7 +621,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.40f;
             c.glow        = 1.55f;
             c.airEdge     = 0.22f;
-            c.distortion  = 2.10f;
+            c.distortion  = 0.00f;
             c.chromatic   = 1.45f;
             c.duration    = 0.72f;
             break;
@@ -636,7 +636,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.30f;
             c.glow        = 1.15f;
             c.airEdge     = 0.25f;
-            c.distortion  = 1.45f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.75f;
             c.duration    = 0.65f;
             break;
@@ -651,7 +651,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.50f;
             c.glow        = 1.95f;
             c.airEdge     = 0.20f;
-            c.distortion  = 1.05f;
+            c.distortion  = 0.00f;
             c.chromatic   = 1.25f;
             c.duration    = 0.48f;
             break;
@@ -666,7 +666,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.40f;
             c.glow        = 1.25f;
             c.airEdge     = 0.30f;
-            c.distortion  = 1.35f;
+            c.distortion  = 0.00f;
             c.chromatic   = 1.10f;
             c.duration    = 0.66f;
             break;
@@ -681,7 +681,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.45f;
             c.glow        = 1.45f;
             c.airEdge     = 0.10f;
-            c.distortion  = 1.10f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.65f;
             c.duration    = 0.64f;
             break;
@@ -696,7 +696,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.45f;
             c.glow        = 1.65f;
             c.airEdge     = 0.16f;
-            c.distortion  = 0.75f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.40f;
             c.duration    = 0.68f;
             break;
@@ -711,7 +711,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.55f;
             c.glow        = 1.65f;
             c.airEdge     = 0.10f;
-            c.distortion  = 1.25f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.55f;
             c.duration    = 0.70f;
             break;
@@ -726,7 +726,7 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.texContrast = 1.15f;
             c.glow        = 1.05f;
             c.airEdge     = 0.22f;
-            c.distortion  = 1.55f;
+            c.distortion  = 0.00f;
             c.chromatic   = 0.70f;
             c.duration    = 0.54f;
             break;

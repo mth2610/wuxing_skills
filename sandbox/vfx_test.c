@@ -883,6 +883,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE"))
+    {
+        s_inspectorParamCount = VFX_MartialShockCone_GetParams(VFX_MartialShockCone_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1596,7 +1600,7 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 53 entries — auto-managed by sync_vfx_test.py
+// 54 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
@@ -1606,7 +1610,8 @@ static const char* s_newFxNames[] = {
     "SWEEP SLASH", "MOTION RIBBON TRAIL", "VACUUM RING", "[TRAIL/FLOW] VOLUME TRAIL", "FISSURE STREAK", "STONE PILLAR",
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
-    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST"
+    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
+    "MARTIAL SHOCK CONE"
 };
 // @gen:newfx_names end
 
@@ -1666,7 +1671,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 6, 4, 4, 0, 0, 5, 1, 1, 2,
     2, 2, 2, 4, 4, 1, 1, 1, 3, 4,
-    5, 6, 6,
+    5, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2350,6 +2355,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);
     if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) return VFX_MartialShockConePreset_Name(VFX_MartialShockCone_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SWEEP SLASH")) return VFX_SlashPreset_Name(VFX_Slash_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME")) return VFX_SmokeStyle_Name(s_smokeVolumeFixtureStyle);
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
@@ -3550,6 +3556,18 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "MARTIAL ENV BURST preset: %s (> next; , previous)", VFX_MartialEnvBurstPreset_Name(mcfg->preset));
             }
         }
+        else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_MartialShockConeConfig *scfg = VFX_MartialShockCone_GetLiveConfig();
+                VFX_MartialShockConePreset nextPreset = (VFX_MartialShockConePreset)(((int)scfg->preset + direction + VFX_SHOCKCONE_PRESET_COUNT) % VFX_SHOCKCONE_PRESET_COUNT);
+                VFX_MartialShockCone_ApplyPreset(scfg, nextPreset);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "MARTIAL SHOCK CONE preset: %s (> next; < previous)", VFX_MartialShockConePreset_Name(scfg->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("GUIDED LIQUID"))
         {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
@@ -3981,6 +3999,12 @@ void VFXTest_Draw3D(void)
                   s_vfxFixtureLastTime[52] = s_meshTime;
                   if (s_vfxFixtureHandle[52] < 0)
                       s_vfxFixtureHandle[52] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
+                  break;
+              }
+              case 53: {
+                  Vector3 coneOrigin = { s_prefabStartPos.x - 1.1f, s_prefabStartPos.y + 0.95f, s_prefabStartPos.z - 0.35f };
+                  Vector3 coneDir = Vector3Normalize((Vector3){ 1.0f, 0.0f, 0.32f });
+                  VFX_ComposeMartialShockConeEx(coneOrigin, coneDir, progress, VFX_MartialShockCone_GetLiveConfig(), 0x53484F43u);
                   break;
               }
           }
