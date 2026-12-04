@@ -920,7 +920,6 @@ void InitSongQuaoMap(void)
         .highlightTint = {1.06f, 1.01f, 0.91f}, // Warm golden amber sun highlights
         .bloomThreshold = 1.28f,                // Catches water glints, cloud crests & grass SSS
         .bloomKnee = 0.42f,
-        .hueRestore = 0.65f, // Filmic hue restore: prevents neon lime skew under ACES
     };
     if (s_skipMask & MAP_SKIP_GRADE)
         PostFX_ClearMapProfile();

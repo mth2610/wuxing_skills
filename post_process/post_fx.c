@@ -1090,7 +1090,10 @@ void PostFX_Draw(const PostFXConfig *config)
   PostFX_BindSampler(compositeShader, exposureTexLoc, compositeAuto > 0.0f ? exposureTex : srcTex);
 
   float effectiveHueRestore = (s_hueRestore >= 0.0f && isfinite(s_hueRestore)) ? s_hueRestore :
-      (s_mapProfile.enabled && s_mapProfile.hueRestore > 0.0f ? s_mapProfile.hueRestore : 0.60f);
+      (s_mapProfile.enabled && s_mapProfile.hueRestore > 0.0f ? s_mapProfile.hueRestore : 0.0f);
+  /* Default 0 (off): full-screen hue restore fakes occlusion on bright scenery and
+     double-pushes chroma on top of saturation 1.55 (flat/"bet" colour). A/B 04/12/2026:
+     structure +15%, white-bg darken 22.5% -> 0.1%. Per-map/tuning override still works. */
   effectiveHueRestore = PostFX_Clamp(effectiveHueRestore, 0.0f, 1.0f);
   PostFX_SetUniform(compositeShader, hueRestoreLoc, &effectiveHueRestore, SHADER_UNIFORM_FLOAT);
   float shoulderView = PostFX_Finite(s_shoulderView, 0.0f);

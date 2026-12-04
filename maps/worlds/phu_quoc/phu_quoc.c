@@ -559,7 +559,6 @@ void InitPhuQuocMap(void)
         .highlightTint = {1.08f, 1.00f, 0.88f},
         .bloomThreshold = 1.22f,
         .bloomKnee = 0.44f,
-        .hueRestore = 0.62f,
     };
     if (s_skipMask & MAP_SKIP_GRADE)
         PostFX_ClearMapProfile();

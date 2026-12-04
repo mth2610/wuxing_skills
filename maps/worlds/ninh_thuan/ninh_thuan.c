@@ -627,7 +627,6 @@ void InitNinhThuanMap(void)
         .highlightTint = {1.08f, 0.99f, 0.89f},
         .bloomThreshold = 1.10f,
         .bloomKnee = 0.42f,
-        .hueRestore = 0.62f,
     };
     if (s_skipMask & MAP_SKIP_GRADE)
         PostFX_ClearMapProfile();

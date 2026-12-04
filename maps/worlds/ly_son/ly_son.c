@@ -454,7 +454,6 @@ void InitLySonMap(void)
         .highlightTint = {1.10f, 0.96f, 0.84f},
         .bloomThreshold = 1.30f,
         .bloomKnee = 0.44f,
-        .hueRestore = 0.62f,
     };
     if (s_skipMask & MAP_SKIP_GRADE)
         PostFX_ClearMapProfile();

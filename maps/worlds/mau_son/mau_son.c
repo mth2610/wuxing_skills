@@ -534,7 +534,6 @@ void InitMauSonMap(void)
         .highlightTint = {1.03f, 1.01f, 0.97f},
         .bloomThreshold = 1.48f,
         .bloomKnee = 0.28f,
-        .hueRestore = 0.62f,
         .gtaoStrength = 0.38f,
         .gtaoTint = {0.64f, 0.80f, 1.08f},
         .bloomScatter = 0.72f,

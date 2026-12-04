@@ -161,7 +161,7 @@ typedef struct {
   float   exposure;
   float   bloomThreshold; // Optional per-map override (>0.0 overrides config bloomThreshold)
   float   bloomKnee;      // Optional per-map override (>0.0 overrides default knee)
-  float   hueRestore;     // >0 per-map override; 0 = default 0.60.
+  float   hueRestore;     // >0 per-map override; 0 = default (off).
                           // tuning postfx_hue_restore >=0 overrides; -1 uses map/default.
   float   gtaoStrength;   // Optional (>0 overrides default 0.42; <0 disables GTAO)
   Vector3 gtaoTint;       // Optional multi-bounce occlusion tint (0,0,0 = legacy neutral black)
