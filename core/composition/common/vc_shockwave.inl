@@ -133,10 +133,54 @@ int VFX_Shockwave_GetParams(VFX_ShockwaveDesc *cfg, VFX_ParamDef *out, int max)
     return n;
 }
 
+// Terrain conform: a flat disc is cut by any ground that rises above its plane.
+// Heights are sampled once per frame on a 24-point ring (ground queries are
+// raycasts - never per vertex) and blended radially from the centre.
+#define SHOCKWAVE_TERRAIN_SAMPLES 24
+typedef struct {
+    bool on;
+    float refRadius;
+    float dy[SHOCKWAVE_TERRAIN_SAMPLES + 1];
+} ShockwaveTerrain;
+static ShockwaveTerrain s_shockTerrain;
+
+static float Shockwave_TerrainOffset(float turns, float radius)
+{
+    if (!s_shockTerrain.on) return 0.0f;
+    float u = turns - floorf(turns);
+    float f = u * (float)SHOCKWAVE_TERRAIN_SAMPLES;
+    int i = (int)f;
+    if (i >= SHOCKWAVE_TERRAIN_SAMPLES) i = SHOCKWAVE_TERRAIN_SAMPLES - 1;
+    float t = f - (float)i;
+    float d = s_shockTerrain.dy[i] + (s_shockTerrain.dy[i + 1] - s_shockTerrain.dy[i]) * t;
+    float k = radius / s_shockTerrain.refRadius;
+    return d * (k < 0.0f ? 0.0f : (k > 1.5f ? 1.5f : k));
+}
+
+static void Shockwave_SampleTerrain(Vector3 center, Vector3 n, Vector3 axisA, Vector3 axisB,
+                                    float ringRadius)
+{
+    s_shockTerrain.on = false;
+    if (n.y < 0.7f) return;                      // wall/tilted discs keep their plane
+    float g0 = VFX_GroundHeightFromMap(center.x, center.z, NULL);
+    if (!(g0 > -1000.0f)) return;
+    s_shockTerrain.refRadius = fmaxf(ringRadius, 0.25f);
+    for (int i = 0; i < SHOCKWAVE_TERRAIN_SAMPLES; ++i) {
+        float a = 2.0f * PI * (float)i / (float)SHOCKWAVE_TERRAIN_SAMPLES;
+        float x = center.x + (axisA.x * cosf(a) + axisB.x * sinf(a)) * s_shockTerrain.refRadius;
+        float z = center.z + (axisA.z * cosf(a) + axisB.z * sinf(a)) * s_shockTerrain.refRadius;
+        float g = VFX_GroundHeightFromMap(x, z, NULL);
+        s_shockTerrain.dy[i] = (g > -1000.0f) ? g - g0 : 0.0f;
+    }
+    s_shockTerrain.dy[SHOCKWAVE_TERRAIN_SAMPLES] = s_shockTerrain.dy[0];
+    s_shockTerrain.on = true;
+}
+
 static void Shockwave_DiscVertex(Vector3 center, Vector3 normal, Vector3 ray,
                                  float radius, float u, float v)
 {
     Vector3 p = Vector3Add(center, Vector3Scale(ray, radius));
+    p.y += Shockwave_TerrainOffset(u, radius);
     rlNormal3f(normal.x, normal.y, normal.z);
     rlTexCoord2f(u, v);
     rlVertex3f(p.x, p.y, p.z);
@@ -237,6 +281,7 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
     Vector4 motion = {t01, front, Shockwave_Seed(center, d.seed), style.swirl};
     Vector4 shape = {radius, d.inward ? -1.0f : 1.0f, arcCenter, arcHalfSpan};
     Vector3 gains = {intensity, fmaxf(0.15f, s_shockwaveBand), style.seconds};
+    Shockwave_SampleTerrain(center, n, axisA, axisB, radius * front);
     rlDrawRenderBatchActive();
     rlDisableBackfaceCulling();
 
@@ -262,6 +307,7 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
         VFXRender_EndDraw(&scope);
     }
 
+    s_shockTerrain.on = false;
     rlEnableBackfaceCulling();
     rlDrawRenderBatchActive();
 }
