@@ -1511,6 +1511,7 @@ typedef struct MapTreeSystem
     bool preparedThisFrame;
     bool ready;
     void *shadowState; // Private immutable caster atlas and mesh bounds.
+    float effectiveLeafLod0Dist; // Camera-space distance for broadleaf geometry.
 } MapTreeSystem;
 
 MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int count,

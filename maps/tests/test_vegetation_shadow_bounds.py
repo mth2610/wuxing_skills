@@ -156,16 +156,19 @@ static void CheckTree(void)
     assert(bounds[0].minY == -0.1f && bounds[0].maxY == 1.0f);
 
     float data[8] = {0, 0, 0, 0, 1, 1, 0, 0};
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0) == 1);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0, 0) == 1);
     // The camera may be hundreds of metres away from the light-space caster.
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){300, 0, 0}, 4, 0.9f, 0) == 2);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){300, 0, 0}, 4, 0.9f, 0, 0) == 2);
     data[0] = 2.0f;
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0) == 0);
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 1) == 1);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0, 0) == 0);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 1, 0) == 1);
+    data[0] = 1.95f;
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0, 0) == 0);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0, 0.17f) == 1);
     data[0] = -0.1f;
     data[1] = -2.4f;
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0) == 0);
-    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 1) == 2);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 0, 0) == 0);
+    assert(Tree_ClassifyCaster(data, bounds, &frustum, (Vector3){0}, 4, 0.9f, 1, 0) == 2);
 
     const Matrix light = {
         .m0 = 0.051f, .m4 = 0.021f, .m8 = -0.040f, .m12 = 0.20f,
@@ -191,7 +194,7 @@ static void CheckTree(void)
             if (InLightClip(light, deformedTip))
             {
                 inside++;
-                assert(Tree_ClassifyCaster(data, bounds, &rotated, (Vector3){0}, 100, 1.3f, 1) > 0);
+                assert(Tree_ClassifyCaster(data, bounds, &rotated, (Vector3){0}, 100, 1.3f, 1, 0) > 0);
             }
         }
     }

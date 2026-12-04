@@ -76,6 +76,7 @@ void main()
     }
 
     float compliance = vertexColor.a;
+    bool individualBlade = isFoliage && (cleanUV.x >= 0.75 || cleanUV.y >= 0.5);
     if (isFoliage && dryness > 0.05) {
         float tipMask = clamp((compliance - 0.30) * 1.45, 0.0, 1.0);
         world.y -= dryness * 0.14 * tipMask * scaleY;
@@ -90,7 +91,19 @@ void main()
         float bendSq = dot(totalBend, totalBend);
         if (bendSq > 1e-8) {
             float trunkSway = hNorm * hNorm * 0.40;
-            world.xz += totalBend * trunkSway;
+            vec2 sway = totalBend * trunkSway;
+            if (individualBlade) {
+                // Follow the caster leaf through the same branch sway and tip flutter as the lit pass.
+                float branchPhase = u_time * 2.1 + phase * 6.283 + lp.x * 0.85 + lp.z * 0.92;
+                float gustMag = min(sqrt(bendSq) * 0.35, 0.24);
+                sway += vec2(sin(branchPhase), cos(branchPhase * 0.87)) * (gustMag * 0.32 * compliance);
+                if (compliance > 0.38) {
+                    float tipFlutterMask = clamp((compliance - 0.38) * 1.62, 0.0, 1.0);
+                    float frondPhase = u_time * 4.6 + phase * 12.566 + lp.x * 2.4 + lp.z * 2.7;
+                    sway += vec2(sin(frondPhase), cos(frondPhase * 1.13)) * (gustMag * 0.20 * tipFlutterMask);
+                }
+            }
+            world.xz += sway;
             world.y -= bendSq * 0.06 * hNorm;
         }
     }

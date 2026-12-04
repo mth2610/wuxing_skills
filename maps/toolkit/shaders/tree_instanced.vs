@@ -24,7 +24,7 @@ uniform vec4 u_treeLodFade; // x = lod0Dist, y = lod1Dist, z = fadeHalfWidth, w 
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;    // rgb = vertex color * instance tint, a = canopy mask (0=bark, 1=foliage)
-out vec2 fragTexCoord; // Clean [0..1] atlas UV for foliage; bark sentinel & continuous t for bark
+out vec2 fragTexCoord; // Clean atlas UV for foliage, bark sentinel and height for bark
 out float v_localY;
 out float v_lodVis;    // [0..1] for even LODs (0, 2); negative [-1..0) for odd LOD1 (complementary Bayer)
 out vec4 v_treeState;  // x = dryness, y = scorch, z = canopyShell [0..1], w = leafRank [0..1]
@@ -128,9 +128,9 @@ void main()
     if (isFoliage) {
         float rankBucket = floor(vertexTexCoord.x);
         float shellBucket = floor(vertexTexCoord.y);
-        leafRank = (rankBucket + 0.5) * (1.0 / 64.0);
         canopyShell = (shellBucket + 0.5) * (1.0 / 64.0);
         cleanUV = vertexTexCoord - vec2(rankBucket, shellBucket);
+        leafRank = (rankBucket + 0.5) * (1.0 / 64.0);
 
         // Zero-overdraw progressive vertex-shader leaf shedding as tree dries or scorches
         float retention = (1.0 - smoothstep(0.18, 0.94, dryness)) * (1.0 - smoothstep(0.35, 0.68, scorch));

@@ -7,7 +7,7 @@
 in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;    // .rgb = vertex albedo * tint, .a = canopy mask (0=bark, 1=foliage)
-in vec2 fragTexCoord; // .x < 0.0 => bark (y=continuous root-to-tip t); .x >= 0.0 => foliage atlas UV
+in vec2 fragTexCoord; // x < 0: bark, otherwise foliage atlas UV
 in float v_localY;
 in float v_lodVis;
 in vec4 v_treeState;  // x = dryness, y = scorch, z = canopyShell [0..1], w = leafRank [0..1]
@@ -96,6 +96,7 @@ void main()
     // until the luma derivatives have been evaluated after reconvergence.
     // Luma gradients are only used on fully visible foliage (no Bayer mask).
     bool isFoliage = (fragTexCoord.x >= 0.0);
+    bool individualBlade = isFoliage && (fragTexCoord.x >= 0.75 || fragTexCoord.y >= 0.5);
     vec4 tex = vec4(1.0);
     if (isFoliage && !lodRejected)
         tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
@@ -119,12 +120,11 @@ void main()
 
     if (isFoliage) {
 
-        // Distance-compensated cutoff preserves thin bamboo/pine/blossom silhouettes across mipmaps
+        // Preserve the silhouette as the atlas filters down to its coarser mips.
         float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
         if (tex.a < cutoff)
             discard;
-
-        albedo = tex.rgb * fragColor.rgb;
+        albedo *= tex.rgb;
 
         // 3D Canopy volumetric shell occlusion (rich shadowed core -> luminous sunlit outer crown)
         ao = mix(0.56, 1.06, smoothstep(0.05, 0.92, canopyShell));
@@ -187,14 +187,14 @@ void main()
     vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
     if (!gl_FrontFacing) {
         N = -N;
-        if (isFoliage) {
+        if (isFoliage && !individualBlade) {
             vec3 liftN = mix(N, vec3(0.0, 0.34, 0.0), 0.34);
             N = liftN * inversesqrt(max(dot(liftN, liftN), 1e-8));
         }
     }
 
     // Analytic leaf-vein micro-normal perturbation (zero extra sampler, killed-lane safe)
-    if (isFoliage && v_lodVis >= 0.995 && distSq < 900.0) {
+    if (isFoliage && !individualBlade && v_lodVis >= 0.995 && distSq < 900.0) {
         vec3 bump = dPdx * lumaGrad.x + dPdy * lumaGrad.y;
         float bLenSq = dot(bump, bump);
         if (bLenSq > 1e-8) {
@@ -238,6 +238,8 @@ void main()
 
     float ndlRaw = dot(N, L);
     float ndl = isFoliage ? clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0) : max(ndlRaw, 0.0);
+    if (individualBlade)
+        ndl = clamp((ndlRaw + 0.24) * (1.0 / 1.24), 0.0, 1.0);
 
     vec3 sss = vec3(0.0);
     vec3 leafSpec = vec3(0.0);
@@ -251,7 +253,14 @@ void main()
         float rimDot = oneMinusNV * oneMinusNV * oneMinusNV;
 
         float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask);
-        if (sssAmt > 0.005 || isFoliage) {
+        if (individualBlade) {
+            bool flower = fragTexCoord.y < 0.5;
+            vec3 transmitted = flower ? albedo * vec3(1.10, 0.85, 0.88)
+                                      : mix(albedo, albedo.g * vec3(0.94, 1.0, 0.38), 0.44);
+            float backLight = max(-ndlRaw, 0.0) * (0.78 + 0.22 * backLit);
+            sss = u_lightColor * transmitted * (0.42 * backLight * directVis)
+                * (1.0 - 0.55 * dryness) * (1.0 - 0.78 * snowMask);
+        } else if (sssAmt > 0.005 || isFoliage) {
             vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
             vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
             float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.30 * directVis * (1.0 - dryness * 0.65)) : 0.0;
@@ -269,7 +278,14 @@ void main()
             float h8 = h4 * h4;
             float specPow = h8 * h8 * h8; // ndh^24
             float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
-            leafSpec = u_lightColor * ((specPow * 0.24 + rimDot * 0.18) * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
+            float spec = specPow * 0.24 + rimDot * 0.18;
+            if (individualBlade) {
+                // Broad cuticle lobe across the folded normals, faded before it goes subpixel.
+                float distanceFade = 1.0 - smoothstep(144.0, 1225.0, distSq);
+                float strength = fragTexCoord.y < 0.5 ? 0.05 : 0.16;
+                spec = h8 * h4 * strength * distanceFade;
+            }
+            leafSpec = u_lightColor * (spec * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
         }
 
         // Sunlit snow micro-crystal sparkle glints

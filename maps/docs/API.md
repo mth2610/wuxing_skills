@@ -209,7 +209,7 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
    - `WUXING_SONGQUAO_ECOLOGY=layered` selects Sông Quao's canopy and shrub understorey preview. It resolves trees and shrubs before flowers and meadow, supplements authored shrubs near drip lines, then shapes grass density through the canopy and grass height through both plant layers. `MapFloraMeadowConfig.heightScaleFn` scales height after flower and cliff taper. `MapMeadowStyle.placementSeeds` lets a caller retain each tuft's authoring seed after it compacts placements. The default Sông Quao placement uses the authored layout and seeds. Both modes use the existing signed shore field and terrain eligibility checks.
    - `MapProp_CreateFloraSystem`, `MapProp_UpdateFloraSystem`, `MapProp_DrawFloraSystem`, `MapProp_DrawFloraShadowCasters`, `MapProp_UnloadFloraSystem`.
    - **Biome Small Shrubs & Xerophytic Scrub (`map_props_shrubs.inl`)**: GPU-instanced, 100% opaque (zero alpha-discard) 2-LOD procedural shrubs (`MAP_SHRUB_XERIC_THORN`, `MAP_SHRUB_DESERT_SAGE`, `MAP_SHRUB_ARID_AGAVE`, `MAP_SHRUB_GNARLED_DEADWOOD`, `MAP_SHRUB_LUSH_AZALEA`, `MAP_SHRUB_ALPINE_JUNIPER`) with CPU Frustum + Distance Compaction (`MapProp_PrepareShrubSystem`), Core Wind + `u_interactionMap` parting, waxy silver-sage Fresnel sheen, backlit SSS, root contact AO, and `dryness`/`scorch`/`frost` modulation. Ecological distribution via `MapFlora_GenerateShrubPlacements` (supports `useStratifiedGrid` with O(1) spatial hash and `focalPoints` weighting for Open World) and nurse-plant grass clustering via `MapFlora_EvaluateShrubUnderstorey`. Integrated into `MapFloraStyle` (`shrubPlacements`, `shrubCount`, `shrubDrawDistance`, `grassGrowthForm`).
-   - **Procedural 3D Trees & Vitality System (`map_props_trees.inl`, `shaders/tree_instanced.vs`, `shaders/tree_foliage.fs`)**: GPU-instanced 3-LOD indexed trees across 14 archetypes built via a decoupled 3-stage botanical pipeline: (1) `TreeSkeleton` continuous Bishop parallel-transport spline trunks, exponential root buttresses, and da Vinci pipe-model multi-order branching (Orders 0–3); (2) `TreeCanopyLobe` ellipsoidal crown solver with spherized lobe normal transfer, 3D shell AO, and per-tuft senescence `leafRank`; (3) 2048×1024 8-cell RGB-dilated procedural sprig atlas (`Spruce`, `Cedar`, `Pine Rosette`, `Peach Blossom`, `Oak Broadleaf`, `Birch Sprig`, `Bamboo Hand-Fan`, `Willow Whip`) with 3D cupped cross-tufts and petiole-pinned wind sway. Zero-rebuild GPU transitions from lush to autumn, withered, bare deadwood, or scorched snags via per-placement `MapTreePlacement.dryness`/`scorch` or `MapProp_SetTreeCondition` / `MapProp_SetTreeState` (synchronized across visible and shadow passes).
+   - **Procedural 3D Trees & Vitality System (`map_props_trees.inl`)**. The 14 archetypes share an indexed, GPU-instanced, three-LOD pipeline. `TreeSkeleton` builds spline trunks, buttresses and branches. `TreeCanopyLobe` provides crown volume, shell occlusion and senescence. Oak, birch, frost birch, acacia, willow, bamboo and peach place individual organs along curved shoots at every LOD. The shared atlas stores organ silhouettes and albedo alongside the conifer sprigs. Set `MapTreePlacement.dryness` and `scorch` per tree or use `MapProp_SetTreeCondition` and `MapProp_SetTreeState` for system-wide changes. State changes are evaluated on the GPU in both passes.
     - **Open World Focal-Graded Distribution (`MapMeadowDistribution`, `MapFloraMeadowConfig`, `MapFlora_GenerateOpenWorldFlowerClusters`)**: Supports `focalPoints[4]`, `focalCount`, `focalCoreRadius`, `focalOuterRadius`, and `focalOuterFloor` to smoothly grade meadow/shrub density around gameplay hubs without reservoir eviction thinning (`LANDMINES.md` §135), and `MapFlora_GenerateOpenWorldFlowerClusters` distributes physical-radius flower colonies across near/mid/far Open World rings.
    - **Biome Grass Growth Forms (`MapMeadowGrowthForm`) & Desert/Volcanic/Metallic Wildflowers (`MapFlowerSpeciesVariant` 9–12)**: `MAP_MEADOW_GROWTH_XERIC_TUSSOCK` (spiny desert bunchgrass), `MAP_MEADOW_GROWTH_ALPINE_MAT` (prostrate frost-rimmed sedge), `MAP_MEADOW_GROWTH_METALLIC_SEDGE` (mineral lancet blades), plus `MAP_FLOWER_SPECIES_SA_LIEN` (9), `MAP_FLOWER_SPECIES_HOANG_THU` (10), `MAP_FLOWER_SPECIES_HOA_LIEN` (11), and `MAP_FLOWER_SPECIES_KIM_NGAN` (12) using a unified shared flower instance atlas (`u_instanceBaseOffset`).
 
@@ -266,6 +266,14 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
    - Thresholded scree coverage (`smoothstep(0.72, 0.95, rockScree)`): Preserves continuous green grass turf and moss substrate underneath 3D clumps on rolling hills, eliminating brown barren patches on gentle slopes.
 
 ### Reusable meadow, flower, and water surfaces
+
+Broadleaf detail cross-fades into the mid mesh at the equivalent of 26 m at
+45° vertical FOV on High and Ultra, and 18 m at lower tiers. Lower LODs retain
+spaced pairs along each shoot and size the surviving leaves to compensate for
+their reduced count (`map_props_trees.inl`). The lit shader uses two-sided
+transmission and fades the wider cuticle highlight with distance
+(`tree_foliage.fs`). The caster shader applies branch sway and flutter to
+individual foliage (`tree_shadow_instanced.vs`).
 
 On High and Ultra, `MapProp_DrawTreeSystemShadowCasters` selects from an
 immutable tree atlas using the active directional light volume. Each tree
@@ -1179,6 +1187,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-04 | Codex | Broadleaf shoot geometry, atlas, LOD, and leaf lighting | `map_props_trees.inl`, `tree_foliage.fs`, `tree_shadow_instanced.vs` | Ground-truth |
 | 2026-12-02 | Codex | Ecology influence scopes, meadow atlas and petal filtering | `map_props_influence.inl`, `map_props_meadow_parametric.inl`, `flower_parametric.fs` | Ground-truth |
 | 2026-12-02 | Codex | Meadow, flower and cỏ lau light-space caster bounds | `map_props_meadow.inl`, `map_props_flowers.inl`, `map_props_colau.inl` | Ground-truth |
 | 2026-11-27 | Codex | Rock variant LOD and lighting setup | `map_props.h`, `map_props_rocks.inl`, `prop_lit.fs` | Ground-truth |
