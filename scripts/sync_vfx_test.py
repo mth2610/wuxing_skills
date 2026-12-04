@@ -117,10 +117,6 @@ LIFECYCLE_SPECS = {
     # a tuning knob is what let a stale `strandtrail_style` silently render the
     # wrong style for two sessions (core/docs/PROGRESS.md §1).
     "VFX_ComposeTrail":              ("trail",   "follower",   "continuous"),
-    # Handle-owning like the trails, but its source does NOT move: the column
-    # rises from a fixed point, so the fixture is a position rather than a
-    # follower transform.
-    "VFX_ComposeSmokeColumn":        ("trail",   "static",     "continuous"),
     "VFX_ComposeGasPlume":           ("trail",   "static",     "continuous"),
     # Diagnostic-only sequential smoke/fire/energy bench. It owns a stable
     # point and one GasPlume handle, so it follows the same static lifecycle.
@@ -138,9 +134,6 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeRiftBolt":           ("trail",   "follower",   "continuous"),
     "VFX_ComposeLightningArc":       ("event",   "burst",      "oneshot"),
     "VFX_ComposeLightningGroundRicochet": ("event", "burst",    "oneshot"),
-    # The moving counterpart (vc_smoke_trail.inl) — first arg is a
-    # followTransform like VFX_ComposeVolumeTrail, unlike the column above.
-    "VFX_ComposeSmokeTrail":         ("trail",   "follower",   "continuous"),
     "VFX_ComposeDebrisShards":       ("event",   "burst",      "oneshot"),
     "VFX_ComposeDetonationBurst":    ("event",   "burst",      "oneshot"),
     "VFX_ComposeDissolveExit":       ("draw",    "timed",      "continuous"),
@@ -218,23 +211,7 @@ FIXTURE_SPAWN_OVERRIDES = {
         "VFX_ComposeStrandTrail($XFORM, VC_MAT_FIRE, 0.0f, 2.0f, VFX_STRAND_ENERGY)",
     "VFX_ComposeShieldShell":
         "VFX_Shield_SpawnEx($POS, VC_MAT_WATER, 1.5f, 1.0f, VFXTest_GetShieldDesc())",
-    # The kind is an enum and the inferred call would pass a bare 0; the
-    # inferred radius (1.5 m) is a fireball, not a column. funnel=true,
-    # height=5.0 — the owner's own hand-tuned values (05/08/2026); do not
-    # revert these to "cylinder first" defaults on a future sync without
-    # checking with them first. A sync silently reverting a hand-tuned
-    # override to a stale default is exactly the confusion that prompted
-    # this comment: the shape function was untouched, only this fixture's
-    # test parameters regressed.
-    "VFX_ComposeSmokeColumn":
-        "VFX_ComposeSmokeColumn($POS, VC_MAT_METAL, 0.55f, 5.0f, VFX_COLUMN_SMOKE, true)",
-    # Same "cylinder first" reasoning as the column above, and radius sized
-    # per root CLAUDE.md's mesh convention (0.10-0.20f) rather than copying
-    # the column's 0.55f (right for a standing pillar, oversized for a
-    # moving trail — the funnel's "head" always pins to exactly 1.0x this
-    # value, so an oversized radius reads as fat even with the taper working).
-    "VFX_ComposeSmokeTrail":
-        "VFX_ComposeSmokeTrail($XFORM, VC_MAT_METAL, 0.18f, 1.0f, VFX_COLUMN_SMOKE, true)",
+    "VFX_ComposeVolumeTrail": "VFXTest_SpawnVolumeTrail($POS, $XFORM)",
 }
 
 # One-shot event fixtures sometimes need authored parameters too. Keep this
@@ -606,15 +583,6 @@ def infer_kill_fn(fn_name, available_fns):
     if fn_name in ('VFX_ComposeEnergyTrail', 'VFX_ComposeStrandTrail',
                    'VFX_ComposeSmokeStrandTrail'):
         return 'KillTrail'
-    # The column releases by stopping its FEED and letting the laid material
-    # drain — cutting it out of existence pops. No VFX_KillSmokeColumn exists
-    # and inventing one here would generate a call to a missing symbol.
-    if fn_name == 'VFX_ComposeSmokeColumn':
-        return 'VFX_SmokeColumn_Stop'
-    # Same reasoning, own pool/handle space (vc_smoke_trail.inl) — no
-    # VFX_KillSmokeTrail exists, the release is VFX_SmokeTrail_Stop.
-    if fn_name == 'VFX_ComposeSmokeTrail':
-        return 'VFX_SmokeTrail_Stop'
     # Same convention once more (vc_rift_bolt.inl): a bolt in flight is STOPPED
     # so the husk dims over its own ramp. VFX_KillRiftBolt exists and would be
     # picked by the generic rule below, but it cuts mid-frame, which is the
@@ -1461,6 +1429,9 @@ def gen_draw_block(entries):
     lines.append(f"{INDENT}switch (s_testIndex) {{")
     for idx, e in enumerate(entries):
         if e["type"] != "continuous": continue
+        if e["fn"] == "VFX_ComposeVolumeTrail":
+            # The timed wake samples this fixture in the update phase.
+            continue
         if e.get("fixture") == "follower":
             spawn_call = expand(e['spawn_call']).replace(
                 "&s_vfxFixtureXf[s_testIndex]", f"&s_vfxFixtureXf[{idx}]")
@@ -1975,7 +1946,11 @@ def regenerate_shared_ui(content):
         raise SystemExit("[sync_vfx_test] prefab input anchor missing")
     end = content.index("    // Click outside UI", start)
     content = content[:start] + '''    bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    if (VFXTest_UIHandleInput(playerPos)) return true;
+    if (VFXTest_UIHandleInput(playerPos)) {
+        VFXTest_StopFixtures();
+        s_isPlayingMesh = false;
+        return true;
+    }
 
 ''' + content[end:]
     # Migrate legacy circular buttons to compact Help controls, preserving

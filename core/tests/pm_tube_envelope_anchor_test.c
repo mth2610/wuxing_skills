@@ -24,7 +24,7 @@
 // Amplitude scales that product uniformly — it cannot move where the product
 // is zero. This file measures the product for the smoke column and the smoke
 // trail on the SAME layer numbers (they are a verbatim copy of each other,
-// see core/composition/common/vc_smoke_trail.inl).
+// see core/composition/common/vc_volume_trail.inl).
 //
 // WHAT THIS CANNOT SEE: whether the churn looks like smoke. That needs eyes.
 //
@@ -238,7 +238,7 @@ static int FileHas(const char *path, const char *needle) {
 static void Test_MirrorMatchesSource(void) {
   const char *pm = "core/geometry/pm_tube.inl";
   const char *hh = "core/geometry/procedural_mesh_utils.h";
-  const char *st = "core/composition/common/vc_smoke_trail.inl";
+  const char *st = "core/composition/common/vc_volume_trail.inl";
   const char *uv = "core/uv/uv_deform.c";
 
   CHECK(FileHas(uv, "if (kind == UV_ENV_HEAD_WELD) return SmoothStep(start, end, c) * c;") &&
@@ -265,17 +265,16 @@ static void Test_MirrorMatchesSource(void) {
         "the radius-only name is gone from the header and from pm_tube.inl, "
         "not merely aliased");
 
-  CHECK(FileHas(st, "c->tube.anchorAtTail = true;"),
-        "the smoke trail — the only caller that flips the anchor — is on the "
-        "new field");
-  CHECK(FileHas(st, "c->tube.centerlineAmp = c->radius * 1.6f;"),
+  CHECK(FileHas(st, "tube.anchorAtTail = !profile->fixed;"),
+        "the shared volume uses the moving-source anchor for wakes");
+  CHECK(FileHas(st, "tube.centerlineAmp = profile->fixed ? 0.0f : profile->radius * profile->sway;"),
         "the moving smoke trail keeps SmokeColumn's ring-scale billow, rather "
         "than reducing the volume to a straight textured sweep");
 
   // The shipped numbers this file's arithmetic depends on.
-  CHECK(FileHas(st, "if (funnel) { c->tube.radiusTailFrac = 0.08f; c->tube.radiusPow = 1.45f; }"),
-        "the moving funnel has a near-point mouth without disabling its taper");
-  CHECK(FileHas(st, ".latticeMul = 1.0f, .latticeAroundMul = 1.0f, .env = UV_ENV_HEAD_WELD, .envStart = 0.0f, .envEnd = 0.22f,"),
+  CHECK(FileHas(st, "tube.radiusTailFrac = profile->narrowRadius;"),
+        "each preset controls the narrow end without changing its attachment");
+  CHECK(FileHas(st, ".env = UV_ENV_HEAD_WELD, .envStart = 0.0f, .envEnd = 0.22f,"),
         "layer 0's envelope (HEAD_WELD, 0..0.22) is current");
   CHECK(FileHas(st, ".env = UV_ENV_HEAD_WELD_SQ, .envStart = 0.0f, .envEnd = 0.35f,"),
         "layer 1's envelope (HEAD_WELD_SQ, 0..0.35) is current");

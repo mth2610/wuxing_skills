@@ -84,7 +84,6 @@
 #include "common/vc_volume_trail.inl"
 #include "common/vc_debris_shards.inl"
 #include "common/vc_shield_shell.inl"
-#include "common/vc_smoke_column.inl"
 #include "common/vc_gas_plume.inl"
 #include "common/vc_gas_vortex.inl"
 #include "common/vc_gas_shockwave.inl"
@@ -231,7 +230,6 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_VolumeTrail_Update(dt);
     VC_DebrisShards_Update(dt);
     VC_ShieldShell_Update(dt);
-    VC_SmokeColumn_Update(dt);
     VC_GasPlume_Update(dt);
     VC_GasVortex_Update(dt);
     VC_GasShockwave_Update(dt);
@@ -317,7 +315,6 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_VolumeTrail_Draw3D(cam);
     VC_DebrisShards_Draw3D(cam);
     VC_ShieldShell_Draw3D(cam);
-    VC_SmokeColumn_Draw3D(cam);
     VC_GasPlume_Draw3D(cam);
     VC_GasVortex_Draw3D(cam);
     VC_GasShockwave_Draw3D(cam);

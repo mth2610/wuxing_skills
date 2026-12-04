@@ -280,7 +280,7 @@ static void Test_TubeNeedsASeamlessSheet(void)
     // owner named that shape from the picture twice before anyone read the UV,
     // and the second time only because the first fix had been reported as done.
     CHECK(FileHas("core/composition/common/vc_volume_trail.inl",
-                  "cfg.layers = v->layers;"),
+                  "config.layers = trail->layers;"),
           "the volume owns its tube layer stack");
     CHECK(FileHas("core/trails/trail_system.c", "static Texture2D s_tubeFlatTex = {0};"),
           "the trail system owns a flat fallback so a tube cannot get a banded one");
@@ -447,8 +447,8 @@ static void Test_MirrorStillMatchesSource(void)
     // stops; fatal on a volumetric trail, where the flow IS the effect.
     CHECK(FileHas(pm, "+ uvOffset;"),
           "the tube's v coordinate can still be offset, which is what makes it flow");
-    CHECK(FileHas("core/composition/common/vc_smoke_trail.inl",
-                  "c->tube.useTransportFrame = true;"),
+    CHECK(FileHas("core/composition/common/vc_volume_trail.inl",
+                  "tube.useTransportFrame = true;"),
           "with transport on, because a trail's path genuinely curves");
     CHECK(!FileHas(c, "ringNrm[rI][j] = Vector3Add"),
           "the hand-rolled ring loop is gone");

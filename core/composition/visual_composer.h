@@ -1739,37 +1739,28 @@ void VFX_KillTrail(int handle);
 void VFX_Trail_Extinguish(int handle);
 const TrailRecipe *VFX_TrailGetPresetRecipe(TrailPresetId preset);
 
-// ── PRIMARY. Volume trail ───────────────────────────────────────────────────
-// A swept VOLUME, and nothing else. The tube that `VFX_TRAIL_HAZE` proved out on
-// 30/07 existed only as a STYLE of the swept weapon trail, so reaching it meant
-// taking the weapon trail's cloth, its per-style aspect table and its spark
-// layer along with it. Smoke, fire, a dragon's breath and (once P4 lands) a
-// beam want the volume and none of those three.
-//
-// It reuses TRAIL_SHAPE_TUBE wholesale. There is exactly ONE tube in this tree
-// and this is not a second one.
-//
-// `kind` selects THREE things: the sheet, how hard the surface is deformed by
-// noise, and how fast that sheet flows over it. Everything structural — the
-// teardrop profile, the caps, the layer stack, the tier ladder, the aspect law —
-// is shared, and that is the point: three kinds are a PARAMETER, not three
-// implementations (VFX_PLAN §4.1).
-//
-// Shipping currently accepts only VOL_ENERGY. VOL_SMOKE and VOL_FIRE remain
-// reserved compatibility values until owner visual approval; P2 SmokeEmitter
-// and FlameEmitter own those primitives instead.
-//
-// `radius` is the tube's radius in METRES at its widest, and it is a CEILING:
-// it is also capped against the length the emitter has actually travelled (a
-// volume runs about 1:2.5, full width against its own length), so an emitter
-// that has barely moved gets a wisp instead of a ball. `lifetime` is the tail's
-// memory in seconds, clamped to 1.0 s by TRAIL_HISTORY_COUNT.
-//
-// ONE-SHOT + POOLED, exactly like the swept trail: call once from a state
-// transition, keep the handle, release it. Calling it every frame stacks volumes
-// until the pool (8) recycles. `followTransform` is caller-owned and must
-// outlive the handle. Kill stops the FEED rather than cutting the volume out of
-// existence, so it drains its own history and fades.
+// Swept volumes share one renderer and handle pool. Presets either feed a
+// shaped plume along a world-space axis or leave a wake along a moving source.
+// Spawn once per activation. Stop detaches the source immediately and lets
+// the remaining material fade. Kill releases it immediately.
+typedef enum {
+    VFX_VOLUME_TRAIL_SMOKE_PLUME = 0,
+    VFX_VOLUME_TRAIL_STEAM_VENT,
+    VFX_VOLUME_TRAIL_FLAME_JET,
+    VFX_VOLUME_TRAIL_SOOT_WAKE,
+    VFX_VOLUME_TRAIL_FROST_WAKE,
+    VFX_VOLUME_TRAIL_ARCANE_WAKE,
+    VFX_VOLUME_TRAIL_INCENSE_THREAD,
+    VFX_VOLUME_TRAIL_CINDER_COLUMN,
+    VFX_VOLUME_TRAIL_JADE_VORTEX,
+    VFX_VOLUME_TRAIL_GROUND_FOG,
+    VFX_VOLUME_TRAIL_EMBER_WAKE,
+    VFX_VOLUME_TRAIL_DUST_SKID,
+    VFX_VOLUME_TRAIL_INK_WAKE,
+    VFX_VOLUME_TRAIL_THUNDER_WAKE,
+    VFX_VOLUME_TRAIL_PRESET_COUNT,
+} VFX_VolumeTrailPreset;
+
 typedef enum {
     VFX_VOLUME_SMOKE  = 0, // absorbing gaseous volume wake (smoke, dark miasma, dust)
     VFX_VOLUME_FIRE   = 1, // blazing flame volume wake
@@ -1782,31 +1773,58 @@ typedef enum {
     VOL_FIRE   = VFX_VOLUME_FIRE,
 } VFX_VolumeKind;
 
-// ── H. Smoke / fire COLUMN — a volume that rises from a FIXED source ────────
-//
-// Not VFX_ComposeVolumeTrail with different numbers. A volume trail is what a
-// MOVING emitter leaves behind — its shape is the path, and it deliberately has
-// no force field. A column's emitter does not move at all: the whole shape is
-// what happens to the material after it is emitted, so the force field IS the
-// effect. Two archetypes over one primitive (TRAIL_SHAPE_TUBE).
-//
-// `pos` is the source, in world metres. `radius` is the tube radius at the
-// source; `funnel` decides whether it stays that width (cylinder) or widens
-// with height (TRAIL_WIDTH_ENVELOPE_SMOKE_WIDEN). `height` is advisory — the
-// column's real reach is rise speed x history length, and the value is logged
-// so the two can be compared.
-//
-// ONE-SHOT + POOLED. Call once, keep the handle, release it with
-// VFX_SmokeColumn_Stop — which stops the FEED and lets the laid material drain
-// and fade. Calling it every frame stacks columns until the pool (6) recycles.
+typedef struct {
+    int preset;            // VFX_VolumeTrailPreset, stored as int for the inspector
+    VFX_VolumeKind kind;
+    int material;          // VC_MaterialId, or VC_MAT_COUNT for the authored tint
+    Color tint;            // default palette for this preset
+    bool fixed;
+    float radius;
+    float span;            // plume reach in metres, or wake history in seconds
+    float narrowRadius;    // fraction of the radius at the source
+    float taper;
+    float noise;
+    float scroll;
+    float tile;
+    float opacity;         // optical density multiplier
+    float emission;        // core and corona multiplier for light-emitting media
+    float churn;
+    float offset;
+    float rise;            // m/s, signed for moving wakes
+    float sway;
+    float helix;
+    float fade;            // seconds after Stop
+    float aspect;          // vertical scale of the swept section
+    float puffs;           // radius modulation, as a fraction
+    float puffRate;        // convected pulses per second
+    float bend;            // plume tip deflection in radii
+    float turns;           // number of centreline turns along the plume
+    float tailFade;        // start of old-end fade along the sweep
+} VFX_VolumeTrailConfig;
+
+VFX_VolumeTrailConfig VFX_VolumeTrail_DefaultConfig(void);
+void VFX_VolumeTrail_ApplyPreset(VFX_VolumeTrailConfig *cfg, VFX_VolumeTrailPreset preset);
+int VFX_VolumeTrail_GetParams(VFX_VolumeTrailConfig *cfg, VFX_ParamDef *out, int max);
+int VFX_VolumeTrail_SpawnEx(const VFX_VolumeTrailConfig *cfg, Vector3 origin,
+                           Vector3 axis, const Matrix *followTransform);
+// Edit an active configured trail without clearing its history or clock.
+// Source mode is fixed at spawn. A mode change requires a new instance.
+bool VFX_VolumeTrail_UpdateConfig(int handle, const VFX_VolumeTrailConfig *cfg);
+bool VFX_VolumeTrail_IsActive(int handle);
+
+const char *VFX_VolumeTrailPreset_Name(VFX_VolumeTrailPreset preset);
+// Fixed presets use origin and axis (zero means up). Wake presets require a
+// caller-owned transform valid until Stop or Kill, and sample its translation.
+// Scale multiplies the authored dimensions. Pass 1 for the default size.
+// Returns a nonnegative handle, or -1 for invalid input or an exhausted pool.
+int VFX_VolumeTrail_Spawn(VFX_VolumeTrailPreset preset, Vector3 origin,
+                         Vector3 axis, const Matrix *followTransform, float scale);
+
 typedef enum {
     VFX_COLUMN_SMOKE = 0,
     VFX_COLUMN_FIRE,
     VFX_COLUMN_STEAM,
     VFX_COLUMN_ENERGY,
-    // Not a kind — the count. Range-check against THIS, never the last kind by
-    // name: a check written against a named member starts clamping silently the
-    // day someone appends one (core/docs/LANDMINES.md).
     VFX_COLUMN_KIND_COUNT
 } VFX_ColumnKind;
 

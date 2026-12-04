@@ -128,7 +128,9 @@ uniform float u_volNormalSrc;
  * UBO của rlvk, ENGINE_LANDMINES §8). */
 uniform float u_volErode;       /* 0 = tắt (mặc định); 1 = cắn mạnh nhất */
 uniform float u_volErodeBand;   /* bề rộng vùng tưa tính ngược vào trong, theo b/R */
-uniform float u_volBloom;       /* 0 = tắt (khói thường); > 0 = HDR gain cho lõi năng lượng phát sáng */
+uniform float u_volBloom;       // HDR gain of the core
+uniform float u_volEmission;    // Radiance scale
+uniform float u_volOutput;      // 0 straight alpha, 1 premultiplied body and glow, 2 additive glow
 
 void main()
 {
@@ -225,7 +227,7 @@ void main()
     // session on. There used to be a `u_volViewSrc` switch between the two;
     // it is gone, because one of its two options is now known-wrong and a
     // permanent switch over a settled question only rots.
-    vec3 V = normalize(-fragPosition);
+    vec3 V = -fragPosition * inversesqrt(max(dot(fragPosition, fragPosition), 1e-12));
     // NGUON PHAP TUYEN — cong tac, them 06/08/2026.
     //
     // 0 = attribute `fragNormal` (duong cu). 1 = dao ham man hinh cua chinh
@@ -259,11 +261,14 @@ void main()
     //
     // d = SHADING. Lay tu nguon duoc chon, va abs() lo phan dau — nen nhanh
     // dFdx khong con can ep dau nua.
-    vec3 Nattr = normalize(fragNormal);
+    vec3 Nattr = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-12));
     float facing = dot(Nattr, V);
-    vec3 N = (u_volNormalSrc > 0.5)
-                 ? normalize(cross(dFdx(fragPosition), dFdy(fragPosition)))
-                 : Nattr;
+    vec3 N = Nattr;
+    if (u_volNormalSrc > 0.5) {
+        vec3 geometric = cross(dFdx(fragPosition), dFdy(fragPosition));
+        float lengthSquared = dot(geometric, geometric);
+        if (lengthSquared > 1e-12) N = geometric * inversesqrt(lengthSquared);
+    }
     float d = clamp(abs(dot(N, V)), 0.0, 1.0);
     // `d`, NOT `1.0 - d` — sửa 06/08/2026, và cái dấu đó là cả con bọ.
     //
@@ -315,7 +320,7 @@ void main()
     float body = calcOpticalDepthBody(d, u_volMask.y);
     float rimTerm = calcOpticalDepthRim(d, u_volMask.y);
     float thickBase = combineOpticalDepth(body, rimTerm, u_volMask.x, u_volRim);
-    float depth = (u_volBloom > 0.0) ? pow(d, 1.2) : max(thickBase, pow(d, 0.85) * 0.75 + rimTerm * 0.35);
+    float depth = (u_volOutput > 0.5) ? pow(d, 1.2) : max(thickBase, pow(d, 0.85) * 0.75 + rimTerm * 0.35);
     // rim vẫn giữ: cùng chiều tăng với depth nên không đục lỗ ở giữa, chỉ
     // làm mềm thêm đúng vùng sát viền. u_volMask.z vẫn là "độ mềm viền".
     float rim = smoothstep(0.0, max(u_volMask.z, 0.001), d);
@@ -328,7 +333,7 @@ void main()
     // tiling + its own scroll, so the tear moves decorrelated from `pattern`.
     if (u_volErode > 0.001) {
         float bR = sqrt(max(0.0, 1.0 - d * d));
-        float edgeBias = smoothstep(1.0 - u_volErodeBand, 1.0, bR);  // 0 thân, 1 rìa
+        float edgeBias = smoothstep(1.0 - max(u_volErodeBand, 0.001), 1.0, bR);  // 0 thân, 1 rìa
         vec2 nuv = fragTexCoord * 3.0 + vec2(0.15, 0.09) * u_time;
         float n = texture(texture0, nuv).a;
         edge *= EDGE_EROSION_MASK(n, edgeBias, u_volErode);
@@ -596,15 +601,16 @@ void main()
         return;
     }
 
-    float effPattern = (u_volBloom > 0.0)
+    float effPattern = (u_volOutput > 0.5)
                            ? mix(0.38, 1.0, sqrt(clamp(pattern, 0.0, 1.0)))
                            : pattern;
-    float alpha = effPattern * fade * edge * u_volMask.w;
+    float opticalDepth = max(effPattern * edge * u_volMask.w, 0.0);
+    float alpha = (1.0 - exp(-opticalDepth)) * clamp(fade, 0.0, 1.0);
     if (u_volDebug < 0.5 && alpha < 0.003) discard;
 
     vec3 colour = s1.rgb * vColor.rgb * colDiffuse.rgb;
 
-    if (u_volBloom > 0.0)
+    if (u_volOutput > 0.5)
     {
         // 1. Vi dao động xung điện cao tần (Micro-shimmer & High-frequency pulse)
         // Chạy dọc theo luồng năng lượng để dải plasma luôn "sống", có xung điện sực sôi
@@ -632,8 +638,10 @@ void main()
 
         vec3 carrierRgb = colour * 0.48;
         float carrierCov = clamp(alpha * 0.62, 0.0, 0.82);
-        finalColor = VFX_ResolvePremultiplied(carrierRgb, 1.0, carrierCov,
-                                              coronaGlow + hotCore, 1.0, 1.0);
+        vec3 emission = coronaGlow + hotCore;
+        finalColor = u_volOutput > 1.5
+            ? VFX_ResolveEmission(emission, u_volEmission, 1.0, 1.0)
+            : VFX_ResolvePremultiplied(carrierRgb, 1.0, carrierCov, emission, 1.0, u_volEmission);
     }
     else
     {

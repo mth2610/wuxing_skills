@@ -20,7 +20,10 @@ static const float kLadder[] = {1.00f, 0.92f, 0.85f, 0.78f, 0.72f, 0.68f};
 #define EMERGENCY_WINDOWS 3         /* ~1.0 s quá tải liên tục là hạ ngay để cứu FPS */
 #define EMERGENCY_LIMIT 5           /* Đủ để đi hết thang xuống mức sàn */
 #define UP_LIMIT (LADDER_COUNT - 1) /* Cho phép hồi phục lại đủ các bậc khi tải nặng đã qua */
-#define FLOOR_DEFAULT 0.68f         /* Cho phép hạ tối đa về 0.68 trên iGPU để vượt ngưỡng 60 Hz FIFO VSync; overridable qua WUXING_RENDER_SCALE_MIN */
+/* Native by default on every platform. On heavy foliage maps stepping down still misses
+ * 60 Hz yet makes grass soft/noisy after upscale+TAA+FXAA. Opt in with
+ * WUXING_RENDER_SCALE_MIN=0.68 (floor) on devices that need it. */
+#define FLOOR_DEFAULT 1.00f
 #define MAX_SAMPLE_SPIKE_MS 33.3f   /* Chặn 1-frame OS/IO hitch làm sai lệch trung bình 20 frames */
 
 static int s_level = START_RUNG;

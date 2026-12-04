@@ -464,6 +464,41 @@ The sphere uses the same palettes with an expanding, procedurally deformed surfa
 
 The legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points forward to the disc. Impact maps to Gold, Parry to Sword Qi, Sonic to Frost, Pulse to Eight Winds and Concussive to Blood.
 
+## Volume Trail
+
+`VFX_VolumeTrail_Spawn` feeds a swept tube from a fixed source or a moving transform, according to the preset. Fourteen presets share one pool and material pipeline. Keep the returned handle and call `VFX_VolumeTrail_Stop` to detach the source immediately and fade the remaining material. Use `VFX_KillVolumeTrail` for immediate removal. The compatibility functions `VFX_ComposeSmokeColumn`, `VFX_ComposeSmokeTrail`, and `VFX_ComposeVolumeTrail` also use this pool.
+
+| Preset | Motion and shape | Use |
+|---|---|---|
+| Smoke Plume | Thin source, swaying stalk and broad upper billows | Incense, braziers and lingering impact smoke |
+| Steam Vent | Short, fast flow spreading into a broad fog plume | Hot terrain, vents and Fire–Water reactions |
+| Flame Jet | Directed, narrow stream with a luminous core | Sustained casts and elemental vents |
+| Soot Wake | Broad wake whose older sections lift and churn | Cinders, rolling debris and heavy projectile exhaust |
+| Frost Wake | Short trail that sinks as it disperses | Ice projectiles and cold dashes |
+| Arcane Wake | Fine luminous core and helical contour | Qi projectiles and fast magical movement |
+| Incense Thread | Narrow smoke that bends as it rises | Incense burners and ritual props |
+| Cinder Column | Expanding pulses of ember-colored gas | Braziers, vents and sustained fire effects |
+| Jade Vortex | A rising helix around a fixed axis | Wood or qi channeling |
+| Ground Fog | A low, flattened sweep that disperses near the surface | Ground mist and cold vents |
+| Ember Wake | Bulbous, luminous pockets that lift as they age | Moving flame and meteor trails |
+| Dust Skid | Broad, flat, settling ochre clouds | Ground dashes and sliding debris |
+| Ink Wake | Heavy violet curls that sink behind the source | Ink spells and void projectiles |
+| Thunder Wake | A short, bright, pulsing violet wake | Lightning dashes and quick projectiles |
+
+Fixed presets use a world-space origin and direction. A zero direction points upward. Moving presets use a caller-owned transform that must remain valid until Stop or Kill. The scale multiplies radius, deformation displacement and fixed plume reach. Wake memory is authored per preset in seconds.
+
+Moving wakes sample the transform on a 60 Hz clock. Lift and settling are evaluated from each sample’s birth time and position. Nodes expire by elapsed time, and teleports start a fresh path. Release detaches the transform and lets the existing wake drift and fade. Tube sections narrow through tight bends, and the shader converts optical depth to bounded opacity. The swept mesh shader estimates optical depth from the visible chord.
+
+In the VFX Tester, select **[TRAIL/FLOW] VOLUME TRAIL** to open the parameter panel. Change **Preset** with its controls or **Shift+,** and **Shift+.**. Shape, motion, flow and optics edits update the active preview. Scroll the panel for the fade controls and use **Release** or **Restart** to audition the fade. Selecting a preset reloads its authored values.
+
+For gameplay, initialize a `VFX_VolumeTrailConfig` with `VFX_VolumeTrail_DefaultConfig` or `VFX_VolumeTrail_ApplyPreset` and pass it to `VFX_VolumeTrail_SpawnEx`. Use `VFX_VolumeTrail_UpdateConfig` to edit a running effect while preserving its history and phase. Spawn a new instance when switching its source mode.
+
+Headless captures accept a preset name or its zero-based index via `WUXING_VOLUME_TRAIL_PRESET`. Add `--capture-ui` to a direct `--render-vfx` call to include the parameter panel.
+
+```bash
+WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLOW] VOLUME TRAIL' 120
+```
+
 ## Patch Log
 
 | Date | Editor | Section edited | Based on source | Tier |
@@ -475,3 +510,6 @@ The legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points forwar
 | 2026-12-03 | Codex | Simulated volumes | `environment/volumetric/volumetric_gas.h` | Ground-truth |
 | 2026-12-03 | Codex | Palm Qi Impact | `core/composition/common/vc_palm_qi_impact.inl`, `sandbox/vfx_test.c` | Ground-truth |
 | 2026-12-03 | Codex | Shockwave Disc and Sphere | `vc_shockwave.inl`, `vc_shockwave_sphere.inl` | Ground-truth |
+| 2026-12-04 | Codex | Volume Trail presets and lifecycle | `core/composition/common/vc_volume_trail.inl` | Ground-truth |
+| 2026-12-04 | Codex | Live Volume Trail inspector and eight additional presets | `core/composition/visual_composer.h` | Ground-truth |
+| 2026-12-04 | Codex | Volume Trail timing, geometry and optics audit | `core/trails/trail_volume_wake.inl` | Ground-truth |

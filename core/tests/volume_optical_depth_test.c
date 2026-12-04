@@ -261,7 +261,7 @@ static void Test_MirrorMatchesSource(void) {
 
   // The power. silhouette_test.c's Test_ThePowerMustBeAtLeastTwo is what
   // makes 2.0 the floor, so the constant that feeds u_volMask.y matters here.
-  CHECK(FileHas("core/trails/trail_system.c", "float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f, s_volDensity};") &&
+  CHECK(FileHas("core/trails/trail_system.c", "float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f,") &&
             FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_depth_pow\", &s_volDepthPow, 2.0f);"),
         "the power defaults to 2.0 — silhouette_test.c showed that below 1 "
         "the boundary is a step again, whichever direction the term runs");

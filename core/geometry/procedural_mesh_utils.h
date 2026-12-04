@@ -294,6 +294,11 @@ typedef struct
    * vector tham chiếu toàn cục làm roll mặt cắt đổi theo hướng tiếp tuyến, nên
    * UV bị xoắn dọc thân (đo được 14% một vòng quấn). */
   bool useTransportFrame;
+  float sectionAspect; // scale along the transported up axis, 0 = circular
+  float puffAmplitude;  // fractional widening of the section
+  float puffCycles;     // cycles per unit of noise coordinates
+  float puffPhase;      // cycles, supplied by the emitter clock
+  float fadeOutStart;   // 0 = renderer default, otherwise normalized from source
 } PMTubeConfig;
 
 typedef struct

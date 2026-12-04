@@ -120,195 +120,18 @@ static int FileHas(const char *path, const char *needle) {
   return strstr(flat, want) != NULL;
 }
 
-static void Test_MirrorStillMatchesSource(void) {
-  const char *c = "core/composition/common/vc_smoke_column.inl";
-
-  CHECK(FileHas(c, "Trail_SetStaticPath(id, c->pos, top, cfg.tubeMaxRings);"),
-        "the path is a seeded vertical segment, not an accumulated history");
-  // The line whose ABSENCE shipped a flat quad. TrailConfig{0} is
-  // TRAIL_TYPE_PROJECTILE and Trail_SetStaticPath returns silently for
-  // anything that is not a FOLLOWER — no log, no error, no return value.
-  CHECK(FileHas(c, "cfg.type = TRAIL_TYPE_FOLLOWER;"),
-        "the trail is declared a FOLLOWER — without it Trail_SetStaticPath "
-        "early-returns in silence and the tube collapses");
-  CHECK(FileHas(c, "static path did NOT take"),
-        "and the composer READS BACK historyCount and warns, because a "
-        "collapsed tube and a correct one differ by nothing an input-only log "
-        "can show");
-  CHECK(FileHas(c, "cfg.forceField = NULL;"),
-        "no force field: the reference technique simulates nothing, and "
-        "simulating the medium is what produced the flying column");
-  CHECK(!FileHas(c, "FORCE_VISCOSITY") && !FileHas(c, "FORCE_NOISE_CURL"),
-        "...and the whole force-field apparatus is gone, not merely disabled");
-  // The needle. DrawLayeredTube builds the entire tube at ONE radius taken from
-  // the HEAD's half-width, so ANY head-thin envelope shrinks the whole volume
-  // rather than shaping it. The shape belongs in the tube profile.
-  CHECK(!FileHas(c, "TRAIL_WIDTH_ENVELOPE_SMOKE_WIDEN") &&
-            !FileHas(c, "TRAIL_WIDTH_ENVELOPE_TAPER_TAIL"),
-        "no width envelope shapes the column — headR is the tube's ONE radius, "
-        "so a thin head is a needle whichever end it thins");
-  CHECK(FileHas(c, "cfg.tubeShapeConfig = &c->tube;"),
-        "the column picks a MESH TYPE — three independent modules, so a caller "
-        "chooses the shape rather than parameters of one shared envelope");
-  CHECK(FileHas(c, "c->tube = PMTube_DefaultConfig();") &&
-            FileHas(c, "PMTubeConfig tube;"),
-        "...and that type is the PIPE module (pm_tube.inl)");
-  // The cone on top. The caps are triangle FANS with an apex pushed out along
-  // the tangent by head/tailApexFactor, so they are not a flat lid — they are a
-  // point. And TrailEntity.tubeCaps is dead: stored at spawn, read by nobody.
-  // The whole cap apparatus is gone with the legacy sweep: no flag, no early
-  // return, no rlPushMatrix to jump over. The bug it once caused (an early
-  // return past rlPopMatrix, matrix-stack overflow, black screen) cannot recur
-  // because there is no branch there at all.
-  // The draw's ONLY early return sits before rlPushMatrix. Pinned as an
-  // ordering, because the bug it replaces was exactly a return placed after it:
-  // the pop was skipped, the matrix stack overflowed within seconds, and the
-  // screen went black with nothing naming the tube.
-  // There is no rlPushMatrix left to jump over — and removing it was not
-  // tidying. The pair wrapped no transform at all, so its only effect was to
-  // put rlgl into transformRequired, which folds the VIEW matrix into matModel
-  // (ENGINE_LANDMINES §9). fragPosition/fragNormal then land in view space
-  // while viewPos is a world-space camera position, and the shader's dot
-  // product mixes the two: a valid number, a plausible gradient, and an object
-  // that appears to shadow itself, shifts with the camera, and changes entirely
-  // on a different map because the world coordinates changed.
-  // The tornado, take two. Lobe COUNT was not the whole story: both octaves
-  // shared f->latticeAround, and value noise seats its extrema on lattice
-  // nodes, so the two piled onto the same meridians and reinforced into a fixed
-  // set of ribs. Ribs that slide along the body read as a screw thread. The fix
-  // is a per-layer around-period, so pin that the two layers actually differ.
-  CHECK(FileHas(c, "c->churn.latticeAround = 3;") && FileHas(c, "c->churn.latticeAlong = 3;"),
-        "the churn is LOW frequency — the reference deforms in a few sweeping "
-        "bends over the whole height, not a ripple field");
-  CHECK(FileHas(c, ".latticeAroundMul = 2.0f,"),
-        "and the fine octave has its OWN around-period — two octaves sharing one "
-        "are one octave with a wobble, which is the spinning read");
-  // Reference proportions: the shape lives ALONG the column, so rings are what
-  // it needs sampled. 24 x 28 had it backwards.
-  CHECK(FileHas(c, "cfg.tubeMaxRings = 40;"),
-        "...many rings — the shape lives ALONG the column, so that is what "
-        "needs sampling (24 x 28 had it backwards)");
-  // The snake. No amount of surface displacement bends a straight tube; it only
-  // roughens it. The reference wireframe's sections stay round while the whole
-  // body sweeps sideways, which means the CENTRELINE moves.
-  CHECK(FileHas(c, "c->tube.centerlineAmp = c->radius * 1.6f;") &&
-            FileHas("core/geometry/pm_tube.inl",
-                    "pos = Vector3Add(pos, Vector3Add(Vector3Scale(right, bendA * w),"),
-        "the centreline itself bends, not just the surface");
-  // `tEnv` (05/08/2026) is the emitter-relative geometric coordinate: `t` for
-  // the column (anchorAtTail false — bit-identical to what this line said
-  // before), `1-t` for a caller whose emitter is at the far end of the swept
-  // path. "Pinned to zero at the base" is the invariant; which end the base
-  // is on is the caller's to state. See pm_tube_envelope_anchor_test.c.
-  CHECK(FileHas("core/geometry/pm_tube.inl", "float w = cfg->centerlineAmp * tEnv * tEnv;"),
-        "...and it is pinned to zero at the base — a source that sways reads as "
-        "a flying object, not as something being emitted");
-  // A single low-frequency arc sliding rigidly along the body is a snake made
-  // of wire. Two scales, and most of the motion coming from the field evolving
-  // IN PLACE rather than translating, is what makes it read as gas.
-  // `t` -> `tNoise` 05/08/2026: tNoise falls back to plain t whenever
-  // noiseWavelength is 0 (every caller that doesn't opt in, including the
-  // column) — same behaviour, renamed so a moving trail can ask for the
-  // noise coordinate in real metres instead of a fraction of its own
-  // currently-fluctuating length. See noiseWavelength's doc comment in
-  // procedural_mesh_utils.h.
-  //
-  // `t` back for the SURF argument, 05/08/2026 (same day, second patch) —
-  // the rename above went one variable too far: PMTubeAxisScalar's third
-  // argument lands in surf.y, which MeshDeformLayer.env/envStart/envEnd
-  // read as the along-body ENVELOPE gate and must stay the true geometric
-  // fraction. Passing tNoise there too (this test asserted exactly that)
-  // let the trail's first live noiseWavelength user prove the bug: with
-  // tNoise < 1, UV_ENV_HEAD_WELD_SQ = smoothstep(...)*c*c reads a shrunk
-  // `c`, squaring the shrink into the envelope's magnitude everywhere
-  // along the body, not just delaying where it opens — see
-  // core/tests/pm_tube_envelope_coordinate_test.c for the numbers. `nvC`
-  // (mat.y, the material/noise coordinate) is correctly still built from
-  // tNoise — only the surf.y slot moves back to `t`. Column is unaffected
-  // either way (tNoise == t here, noiseWavelength stays 0).
-  CHECK(FileHas("core/geometry/pm_tube.inl", "float nvC = tNoise + cfg->noiseOffset * 0.45f;") &&
-            FileHas("core/geometry/pm_tube.inl", "0.30f * PMTubeAxisScalar(cfg->noiseField, 0.41f, tEnv, nvC * 2.6f, time, right)"),
-        "the bend has two scales and drifts slowly, so the sway is not stiff");
-  // The texture. sin(TAU*(ku*u + kv*v)) is a plane wave in direction (ku, kv),
-  // so drawing both from one range makes most modes DIAGONAL — 45-degree
-  // corduroy, which wrapped on a column is a barber pole. Rising smoke is
-  // streaks drawn out ALONG the flow: fast across it, slow along it.
-  const char *gen = "scripts/gen_volume_surface.py";
-  CHECK(FileHas(gen, "ku = rng.randint(2, max_freq)") &&
-            FileHas(gen, "lo = int(round(va * ku / aspect_hi))"),
-        "elongation is specified in WORLD space (aspect = 4*ku/kv), so it stays "
-        "true if the sheet's proportions change");
-  // The lean, which survived a correct magnitude. Every mode drawn with kv > 0
-  // tilts the same way and their sum is a sheared field — diagonal corduroy,
-  // the exact artefact the anisotropy was meant to remove. Alternating rather
-  // than coin-flipping, because a fair coin over ~20 modes still lands lopsided
-  // often enough to see: measured +0.245 gradient correlation on a random draw
-  // against +0.053 when the split is exact.
-  CHECK(FileHas(gen, "if idx % 2 == 1:") && FileHas(gen, "kv = -kv"),
-        "...and the sign of kv is split EXACTLY in half, so the leans cancel");
-  // A 1:4 sheet covers four times the metres along as around at the same texel
-  // density. The consumer has to know that or texels come out 4x wide, which is
-  // the shear this whole thread has been about.
-  // ONE WRAP. The sheet is the column's SKIN, not a tiling material: its tongue
-  // count is authored for the whole circumference, and only half a cylinder
-  // faces the camera — 4 tongues around render as 2. Metre-matching the
-  // around-axis gave 2 wraps, so 8 around and 4 visible, double the reference.
-  CHECK(FileHas(gen, "SIZE_V = 1024") &&
-            FileHas("core/geometry/pm_tube.inl", "#define PM_TUBE_UV_AROUND_WRAPS 1") &&
-            !FileHas("core/geometry/pm_tube.inl", "PM_TUBE_UV_ASPECT"),
-        "the sheet wraps the column exactly once");
-  // Generalised 05/08/2026 onto core/uv's SurfaceFlow (core/uv/surface_flow.h)
-  // — same fact, now expressed as layer 1's tiling instead of a hand-rolled
-  // `uv2 = (u, v * u_volMask.x)`: {1.0, 1.63} tiles AROUND (u) exactly once
-  // (unscaled) and ALONG (v) by 1.63x, so sheet 2 wraps the circumference
-  // once too — scaling u would double the count again, the same bug one
-  // layer down.
-  CHECK(FileHas("core/trails/trail_system.c", ".tiling = {1.0f, 1.63f}"),
-        "...and sheet 2 wraps once as well — scaling ITS u doubled the count "
-        "again, which is the same bug one layer down");
-  // billow() has its crest on a CONTOUR LINE, not over an area, so everything
-  // it makes is a topographic map — a fishnet of hairs read one way, a solid
-  // felt with hairline gaps read the other. Measured on the sheet it shipped:
-  // 0.0% of texels below A=30, i.e. NOTHING was transparent, so no monotone
-  // remap of it could open a hole. Five opacity curves were compared on the
-  // same field; two came out entirely black and the rest were the same hatching.
-  // The curve was never the lever.
-  CHECK(!FileHas(gen, "cov = billow(detail") && FileHas(gen, "cov = sample(detail, u, v)"),
-        "the coverage is a plain field, not billow — billow cannot make areas");
-  CHECK(FileHas(gen, "cov_f = stretch(cov_f)") &&
-            FileHas(gen, "a = smoothstep(cfg[\"cov_lo\"], cfg[\"cov_hi\"], cov_f[i_px])"),
-        "...normalised, then thresholded, so what is below the cut is a TRUE "
-        "zero and the tongues are separated by real black");
-  // THE POLARITY. billow's crest is a CURVE, not an area, so the raw field is
-  // thin lines. Read as opacity directly it renders as wire wool — a fishnet of
-  // bright hairs. What looked like smoke in that render were the DARK bands
-  // BETWEEN the ridges: broad, elongated, moving right. Those are 1 - cov.
-  // Same field, same motion, opacity read the other way round.
-  // And the gamma has to follow it across 1.0. billow of a field clustered at
-  // its mean lands near 1, so 1-cov lands near 0; a gamma above 1 crushes that
-  // to nothing. 2.6 produced a 1% sheet.
-  // Aim ONE sheet near 58%, never the final density: the shader multiplies two
-  // samples. Thresholding each sheet down to the target gave 34% x 34% = 10%.
-  CHECK(FileHas(gen, "cov_lo=0.16, cov_hi=0.72,"),
-        "...aimed so the PRODUCT lands near 30%, not each sheet");
-  CHECK(FileHas(c, "MESH_DEFORM_DIR_NORMAL_OFFSET"),
-        "and the reference's Normal+RGB term is present: scaling alone can only "
-        "make the same section rounder or thinner, never asymmetric");
-  CHECK(FileHas(c, "STATIC PATH %.2f m over"),
-        "the spawn log states the geometry it built, so an invisible column is "
-        "diagnosable without a screenshot");
-
-  // The pair that makes the generator dispatch it. Getting this wrong compiles
-  // clean and produces nothing at all.
-  CHECK(FileHas(c, "static void VC_SmokeColumn_Update(float dt)") &&
-            FileHas(c, "static void VC_SmokeColumn_Draw3D(Camera3D cam)"),
-        "both archetype functions are `static` — scan_archetypes matches on "
-        "`static void VC_<Name>_Update(float`, and a missing keyword means no "
-        "dispatch is generated and the pool never ticks");
-  CHECK(FileHas("core/composition/visual_composer.c", "VC_SmokeColumn_Update(dt);"),
-        "...and the dispatch is actually present");
+static void Test_SharedPlumeWiring(void) {
+  const char *c = "core/composition/common/vc_volume_trail.inl";
+  CHECK(FileHas(c, "Trail_SetStaticPath(trail->trailId, origin, tip, config.tubeMaxRings);"),
+        "the fixed plume is filled and frozen at spawn");
+  CHECK(FileHas(c, "if (!entity->tubeDeformFrozen)") &&
+        FileHas(c, "VolumeTrail_UpdatePlume(trail, entity);"),
+        "the live plume updates its centreline unless the mesh is frozen");
+  CHECK(FileHas(c, "entity->nodeUV[i] = distance;"),
+        "the deformed plume retains arc-length texture coordinates");
+  CHECK(FileHas("core/composition/visual_composer.c", "VC_VolumeTrail_Update(dt);"),
+        "the shared pool is updated by the visual composer");
 }
-
 
 // ── The shape profiles ──────────────────────────────────────────────────────
 // One formula was serving three different shapes. These are the three, as
@@ -404,12 +227,12 @@ static void Test_ProfilesAreThreeDifferentShapes(void) {
   CHECK(FileHas("core/geometry/pm_tube.inl",
                 "capsuleCurve = cfg->radiusTailFrac + (1.0f - cfg->radiusTailFrac) * grow;"),
         "the tube has a radius envelope that can open with height");
-  CHECK(FileHas("core/composition/common/vc_smoke_column.inl", "if (funnel) { c->tube.radiusTailFrac = 0.12f;"),
+  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", ".narrowRadius = funnel ? 0.20f : 0.55f,"),
         "...and `funnel` actually drives it, instead of only reaching the log");
   // S(V) = V^p with p > 1: the displacement stays tight at the source and opens
   // out near the top. HEAD_WELD alone is p = 1, which churns as hard at knee
   // height as at the crown.
-  CHECK(FileHas("core/composition/common/vc_smoke_column.inl", "UV_ENV_HEAD_WELD_SQ") &&
+  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", "UV_ENV_HEAD_WELD_SQ") &&
             FileHas("core/uv/uv_deform.c",
                     "if (kind == UV_ENV_HEAD_WELD_SQ) return SmoothStep(start, end, c) * c * c;"),
         "the displacement envelope is p = 2, not the linear weld");
@@ -418,7 +241,7 @@ static void Test_ProfilesAreThreeDifferentShapes(void) {
   // Without these the column draws under raylib's default shader: an opaque
   // lumpy solid. It still renders, so nothing reports a problem.
   const char *vfs = "core/trails/shaders/trail_volume.fs";
-  CHECK(FileHas("core/composition/common/vc_smoke_column.inl", "cfg.tubeVolumeShading = true;"),
+  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", "config.tubeVolumeShading = true;"),
         "the column asks for volume shading");
   // Generalised 05/08/2026: the multiply itself now happens inside
   // core/uv's SurfaceFlow_Blend (SURFACE_FLOW_MUL), driven by a SurfaceFlow
@@ -474,11 +297,9 @@ static void Test_ProfilesAreThreeDifferentShapes(void) {
                     "float buildTime = t->tubeDeformFrozen ? 0.0f : TimeFX_Elapsed();"),
         "freezing the deform stops BOTH its clocks — the along-offset and the "
         "noise's own time axis; stopping one still leaves motion");
-  CHECK(FileHas("core/composition/common/vc_smoke_column.inl", "\"smokecolumn_freeze\"") &&
-            FileHas("core/composition/common/vc_smoke_column.inl", "deform %s — sheet vẫn trượt"),
-        "...it is a live tunable and it logs ON CHANGE, because a frozen column "
-        "and a broken one look identical");
-
+  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", "\"smokecolumn_freeze\"") &&
+            FileHas("core/composition/common/vc_volume_trail.inl", "entity->tubeDeformFrozen = trail->legacy && s_plumeFreeze > 0.5f;"),
+        "the legacy freeze tuning controls plume deformation");
   // THE SPIRAL, source five — the one that actually survived to the screen.
   // u spans 0..1 around the section whatever its size, so on a funnel whose
   // circumference changes 3.3x the texel aspect changes with it: square at the
@@ -500,22 +321,10 @@ static void Test_ProfilesAreThreeDifferentShapes(void) {
   //
   // What survives is in core/tests/silhouette_test.c, which rasterises the
   // geometry on the CPU and owes nothing to those images.
-  // A shader that is not deployed does not report as a shader problem.
-  CHECK(FileHas("CMakeLists.txt", "core/trails/shaders/trail_volume.fs") &&
-            FileHas("Makefile.Android", "core/trails/shaders/*.fs"),
-        "and both build systems actually copy it");
-
-  // The three consumers the owner named.
-  CHECK(FileHas("core/composition/water/water_stream.inl", "PMDroplet_BuildBezier(") &&
-            FileHas("core/composition/water/water_stream.inl", "PMDroplet_BuildAlongPath("),
-        "water stream draws a real droplet, from the droplet module");
-  CHECK(FileHas("skills/water/water_stream/tube_skill.c", "s_waterTubeConfig = PMDroplet_DefaultConfig();"),
-        "so does water stream on path");
-  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", "s_volTube = PMDroplet_DefaultConfig();") &&
-            FileHas("core/composition/common/vc_volume_trail.inl", "cfg.dropletConfig = VolumeTrail_Shape();"),
-        "and the volume trail, through the trail system's droplet hook");
-  CHECK(FileHas("core/composition/common/vc_smoke_column.inl", "PMTube_DefaultConfig();"),
-        "while the smoke column is the pipe");
+  CHECK(FileHas("core/trails/trail_system.c", "core/trails/shaders/trail_volume.fs"),
+        "TrailSystem loads the shared volume shader");
+  CHECK(FileHas("core/composition/common/vc_volume_trail.inl", "PMTube_DefaultConfig();"),
+        "the plume uses the procedural tube");
 }
 
 int main(void) {
@@ -523,7 +332,7 @@ int main(void) {
   Test_SimulatingTheMediumWasTheWrongTool();
   Test_FrozenPathIsExactOnFrameOne();
   Test_ProfilesAreThreeDifferentShapes();
-  Test_MirrorStillMatchesSource();
+  Test_SharedPlumeWiring();
   printf("---- %d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

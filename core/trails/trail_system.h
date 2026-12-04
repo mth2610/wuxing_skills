@@ -560,6 +560,19 @@ static inline void TrailConfig_Unify(TrailConfig *cfg)
 }
 
 // ── OPTIMIZED STRUCT PADDING (Đã sắp xếp theo kích thước dữ liệu giảm dần) ────
+typedef struct {
+    float density;
+    float emission;
+} TrailVolumeOptics;
+
+typedef struct {
+    double time;
+    double nextSample;
+    double birth[TRAIL_HISTORY_COUNT];
+    float memory;
+    float lift;
+} TrailVolumeWake;
+
 typedef struct TrailEntity
 {
     // 1. Con trỏ (Pointers) - 8 bytes mỗi biến
@@ -717,6 +730,9 @@ typedef struct TrailEntity
     bool tubeVolumeShading;
     bool tubeDeformFrozen;
     bool useFlowMap; // Bật/Tắt tính năng Flowmap
+    // Caller-owned, like tubeShapeConfig. NULL selects the legacy optics.
+    const TrailVolumeOptics *volumeOptics;
+    TrailVolumeWake *volumeWake;
 } TrailEntity;
 
 // ── Function Declarations ───────────────────────────────────────────────────

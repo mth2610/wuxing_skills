@@ -2144,6 +2144,7 @@ int main(int argc, char **argv) {
     UpdateSkillManager(dt, enemy.position, 0.35f);
     DamageVolume_Update(dt);
     if (benchmarkVisible) updateTime[3] = GetTime();
+    if (currentScreen == SCREEN_VFX_TESTER) VFXTest_UpdateVolumeTrail(dt);
     VFX_Compose_UpdateProducers(dt);
     EmitterSystem_Update(dt);
     StatusVFX_Update(dt);

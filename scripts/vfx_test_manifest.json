@@ -354,18 +354,6 @@
       "draw_call": "VFX_ComposeShockwaveEx($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveDesc())"
     },
     {
-      "source": "common/vc_smoke_column.inl",
-      "fn": "VFX_ComposeSmokeColumn",
-      "label": "SMOKE COLUMN",
-      "category": "common",
-      "fixture": "static",
-      "lifecycle": "trail",
-      "_auto": true,
-      "type": "continuous",
-      "spawn_call": "VFX_ComposeSmokeColumn($POS, VC_MAT_METAL, 0.55f, 5.0f, VFX_COLUMN_SMOKE, true)",
-      "kill_fn": "VFX_SmokeColumn_Stop"
-    },
-    {
       "source": "common/vc_smoke_volume.inl",
       "fn": "VFX_ComposeSmokeVolume",
       "label": "[PARTICLE] SMOKE VOLUME",
@@ -459,7 +447,7 @@
       "lifecycle": "trail",
       "_auto": true,
       "type": "continuous",
-      "spawn_call": "VFX_ComposeVolumeTrail($XFORM, VC_MAT_FIRE, 1.5f, 2.0f, VOL_ENERGY, false)",
+      "spawn_call": "VFXTest_SpawnVolumeTrail($POS, $XFORM)",
       "kill_fn": "VFX_KillVolumeTrail",
       "modules": [
         "trail",

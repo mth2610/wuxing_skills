@@ -218,7 +218,7 @@ static void Test_MirrorMatchesSource(void) {
         "the mesh carries the anchor, so the draw call cannot lose it");
 
   // The shipped fade constants this file's arithmetic assumes.
-  CHECK(FileHas(ts, "PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, 0.72f, mpt);"),
+  CHECK(FileHas(ts, "PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, fadeOutStart, mpt);"),
         "the call site's fade constants (0.10 / 0.72) are unchanged");
 
   // The other three consumers of the same anchor must still be wired — if a

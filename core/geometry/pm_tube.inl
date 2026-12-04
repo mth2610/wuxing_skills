@@ -70,7 +70,7 @@ static float PMTubeShapeDeformNoise(const PMTubeConfig *cfg, int radialSegs, int
                                float tGeo, float tNoise, float time, Vector3 normal,
                                Vector3 tangent, Vector3 *outOffset) {
     outOffset->x = outOffset->y = outOffset->z = 0.0f;
-    if (cfg->noiseAmp <= 0.0f && cfg->noiseField == NULL) return 0.0f;
+    if (cfg->noiseAmp <= 0.0f) return 0.0f;
 
     float uu = (float)j / (float)radialSegs;
     /* tNoise + offset: chỗ phình chạy DỌC ống thay vì đứng ở một tỉ lệ cố
@@ -130,45 +130,27 @@ static float PMTubeAxisScalar(const MeshDeformField *field, float uu, float t,
     return d.radiusDelta;
 }
 
-static void PMTubeSamplePath(const Vector3 *path, int pathCount, float t, Vector3 *outPos, Vector3 *outTangent) {
-    if (pathCount <= 0) return;
-    if (pathCount == 1) {
-        *outPos = path[0];
-        *outTangent = (Vector3){0.0f, 1.0f, 0.0f};
-        return;
+// Arc lengths and tangents are prepared once for all rings. Coincident
+// samples carry no direction, so they never enter the transport frame.
+#define PM_TUBE_PATH_POINTS 128
+
+static void PMTubeSamplePath(const Vector3 *points, const Vector3 *directions,
+                             const float *distance, int count, float t,
+                             Vector3 *position, Vector3 *tangent)
+{
+    float target = t * distance[count - 1];
+    int lo = 0, hi = count - 1;
+    while (hi - lo > 1)
+    {
+        int mid = lo + (hi - lo) / 2;
+        if (distance[mid] <= target) lo = mid;
+        else hi = mid;
     }
-    
-    float segLengths[128];
-    float totalLength = 0.0f;
-    int limit = pathCount - 1;
-    if (limit > 127) limit = 127;
-    
-    for (int i = 0; i < limit; i++) {
-        segLengths[i] = Vector3Distance(path[i], path[i+1]);
-        totalLength += segLengths[i];
-    }
-    
-    if (totalLength <= 0.0f) {
-        *outPos = path[0];
-        *outTangent = (Vector3){0.0f, 1.0f, 0.0f};
-        return;
-    }
-    
-    float targetDist = t * totalLength;
-    float currentDist = 0.0f;
-    
-    for (int i = 0; i < limit; i++) {
-        if (currentDist + segLengths[i] >= targetDist) {
-            float localT = (segLengths[i] > 0.0f) ? ((targetDist - currentDist) / segLengths[i]) : 0.0f;
-            *outPos = Vector3Lerp(path[i], path[i+1], localT);
-            *outTangent = Vector3Normalize(Vector3Subtract(path[i+1], path[i]));
-            return;
-        }
-        currentDist += segLengths[i];
-    }
-    
-    *outPos = path[pathCount - 1];
-    *outTangent = Vector3Normalize(Vector3Subtract(path[pathCount - 1], path[pathCount - 2]));
+    float fraction = Clamp((target - distance[lo]) / (distance[hi] - distance[lo]), 0.0f, 1.0f);
+    *position = Vector3Lerp(points[lo], points[hi], fraction);
+    Vector3 segment = Vector3Normalize(Vector3Subtract(points[hi], points[lo]));
+    Vector3 forward = Vector3Normalize(Vector3Lerp(directions[lo], directions[hi], fraction));
+    *tangent = Vector3DotProduct(forward, segment) > 0.10f ? forward : segment;
 }
 
 void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
@@ -176,7 +158,46 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
                                       float startT, float endT, float time,
                                       int segments, int radialSegs,
                                       const PMTubeConfig *cfg) {
-    if (out == NULL || pathPoints == NULL || pathCount <= 0) return;
+    if (!out) return;
+    out->segments = 0;
+    out->radialSegs = 0;
+    if (!pathPoints || pathCount < 2 || segments < 1 || radialSegs < 3 ||
+        !isfinite(baseRadius) || baseRadius <= 0.0f || !isfinite(startT) || !isfinite(endT))
+        return;
+
+    startT = Clamp(startT, 0.0f, 1.0f);
+    endT = Clamp(endT, 0.0f, 1.0f);
+    if (fabsf(endT - startT) < 1e-6f) return;
+
+    Vector3 points[PM_TUBE_PATH_POINTS], directions[PM_TUBE_PATH_POINTS];
+    float distance[PM_TUBE_PATH_POINTS] = {0};
+    int count = 0;
+    for (int i = 0; i < pathCount && count < PM_TUBE_PATH_POINTS; i++)
+    {
+        Vector3 point = pathPoints[i];
+        if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z)) return;
+        float step = count > 0 ? Vector3Distance(points[count - 1], point) : 0.0f;
+        if (!isfinite(step)) return;
+        if (count)
+        {
+            float nextDistance = distance[count - 1] + step;
+            if (step <= 1e-5f || nextDistance <= distance[count - 1]) continue;
+            distance[count] = nextDistance;
+        }
+        points[count++] = point;
+    }
+    if (count < 2 || !isfinite(distance[count - 1])) return;
+
+    Vector3 incoming = Vector3Normalize(Vector3Subtract(points[1], points[0]));
+    directions[0] = incoming;
+    for (int i = 1; i < count - 1; i++)
+    {
+        Vector3 outgoing = Vector3Normalize(Vector3Subtract(points[i + 1], points[i]));
+        directions[i] = Vector3DotProduct(incoming, outgoing) > -0.90f ?
+            Vector3Normalize(Vector3Add(incoming, outgoing)) : outgoing;
+        incoming = outgoing;
+    }
+    directions[count - 1] = incoming;
 
     PMTubeConfig defaultCfg;
     if (cfg == NULL) { defaultCfg = PMTube_DefaultConfig(); cfg = &defaultCfg; }
@@ -192,10 +213,7 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
      * không biết gì về lưới nó đang bẻ: nó trả về [-1,1] dù vành cách nhau 5 cm
      * hay 5 m. Chặn theo bán kính là chặn sai thứ, vì cái vỡ không phải mặt cắt
      * mà là quan hệ giữa HAI vành liền nhau. */
-    float pathLen = 0.0f;
-    for (int k = 0; k + 1 < pathCount && k < 127; k++)
-        pathLen += Vector3Distance(pathPoints[k], pathPoints[k + 1]);
-    float spanLen = pathLen * fabsf(endT - startT);
+    float spanLen = distance[count - 1] * fabsf(endT - startT);
     float ringGap = (segments > 0) ? (spanLen / (float)segments) : baseRadius;
     if (ringGap <= 1e-5f) ringGap = baseRadius;
     float offsetLimit = ringGap * PM_TUBE_MAX_OFFSET_RINGS;
@@ -211,12 +229,25 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
     Vector3 prevTangent = (Vector3){0};
     bool haveCarried = false;
 
+    Vector3 positions[TUBE_MESH_MAX_SEGMENTS + 1], tangents[TUBE_MESH_MAX_SEGMENTS + 1];
+    float bendLimit[TUBE_MESH_MAX_SEGMENTS + 1];
+    for (int i = 0; i <= segments; i++)
+    {
+        float t = (float)i / (float)segments;
+        PMTubeSamplePath(points, directions, distance, count, startT + t * (endT - startT),
+                         &positions[i], &tangents[i]);
+        if (endT < startT) tangents[i] = Vector3Negate(tangents[i]);
+    }
+    for (int i = 0; i <= segments; i++)
+    {
+        int before = i > 0 ? i - 1 : i;
+        int after = i < segments ? i + 1 : i;
+        float tangentChange = Vector3Distance(tangents[before], tangents[after]);
+        bendLimit[i] = 0.83f * ringGap * (float)(after - before) / fmaxf(tangentChange, 1e-5f);
+    }
+
     for (int i = 0; i <= segments; i++) {
         float t = (float)i / (float)segments;
-        float currentT = startT + t * (endT - startT);
-        if (currentT < 0.0f) currentT = 0.0f;
-        if (currentT > 1.0f) currentT = 1.0f;
-
         /* Toạ độ nhiễu tính theo MÉT THẬT, không theo phân số của tổng chiều
          * dài path hiện tại — xem doc field noiseWavelength ở
          * procedural_mesh_utils.h. 0 (mặc định) giữ nguyên hành vi cũ (= t),
@@ -240,9 +271,8 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
          * giờ là toạ độ vật chất tNoise. */
         float tEnv = cfg->anchorAtTail ? (1.0f - t) : t;
 
-        Vector3 pos;
-        Vector3 tangent;
-        PMTubeSamplePath(pathPoints, pathCount, currentT, &pos, &tangent);
+        Vector3 pos = positions[i];
+        Vector3 tangent = tangents[i];
 
         Vector3 right, up;
         if (cfg->useTransportFrame && haveCarried) {
@@ -350,6 +380,20 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
         /* Bán kính DANH NGHĨA của vành — tính MỘT lần trước vòng j, không lặp
          * lại ở ba chỗ. Cũng là mẫu số để đo biên độ churn tách khỏi taper. */
         float nominalRadius = baseRadius * capsuleCurve * headWeight;
+        if (cfg->puffAmplitude > 0.0f) {
+            float coord = cfg->anchorAtTail && cfg->noiseWavelength > 0.0f ?
+                -t * spanLen / cfg->noiseWavelength : t;
+            float wave = 0.5f + 0.5f * sinf(2.0f * PI * (coord * cfg->puffCycles - cfg->puffPhase));
+            nominalRadius *= 1.0f + cfg->puffAmplitude * tEnv * wave * wave;
+        }
+        float sectionAspect = cfg->sectionAspect > 0.0f ? cfg->sectionAspect : 1.0f;
+        int previousRing = i > 0 ? i - 1 : i;
+        int nextRing = i < segments ? i + 1 : i;
+        // Fade the radius into tight turns before the inside wall can fold.
+        float maxRadius = fminf(bendLimit[i], fminf(bendLimit[previousRing], bendLimit[nextRing]));
+        float twistEnvelope = fminf(tEnv * 5.0f, 1.0f);
+
+
 
         float wobble = cfg->wobbleAmplitude * sinf(t * PI * cfg->wobbleFrequency + time * cfg->wobbleSpeed);
         Vector3 twistedUp = Vector3Add(Vector3Scale(up, cosf(wobble)), Vector3Scale(right, sinf(wobble)));
@@ -362,7 +406,7 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
             float phi = (float)j * (2.0f * PI) / (float)radialSegs;
             float deform1 = sinf(t * cfg->deform1FreqT + phi * cfg->deform1FreqPhi + time * cfg->deform1Speed);
             float deform2 = sinf(t * cfg->deform2FreqT - phi * cfg->deform2FreqPhi - time * cfg->deform2Speed);
-            float deform = 1.0f + deform1 * cfg->deform1Amp + deform2 * cfg->deform2Amp;
+            float deform = 1.0f + twistEnvelope * (deform1 * cfg->deform1Amp + deform2 * cfg->deform2Amp);
             Vector3 dOffset;
             deform += PMTubeShapeDeformNoise(cfg, radialSegs, j, tEnv, tNoise, time, normal,
                                         tangent, &dOffset);
@@ -388,8 +432,16 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
                                                  PM_TUBE_MAX_OFFSET_RADIUS_FRAC,
                                                  offsetLimit);
 
-            out->rings[i][j] = Vector3Add(
-                Vector3Add(pos, Vector3Scale(normal, finalRadius)), dOffset);
+            Vector3 radialOffset = Vector3Scale(normal, finalRadius);
+            if (sectionAspect != 1.0f) {
+                float upOffset = Vector3DotProduct(Vector3Add(radialOffset, dOffset), twistedUp);
+                dOffset = Vector3Add(dOffset, Vector3Scale(twistedUp, upOffset * (sectionAspect - 1.0f)));
+            }
+            Vector3 vertex = Vector3Add(radialOffset, dOffset);
+            float radiusSquared = Vector3LengthSqr(vertex);
+            if (radiusSquared > maxRadius * maxRadius)
+                vertex = Vector3Scale(vertex, maxRadius / sqrtf(radiusSquared));
+            out->rings[i][j] = Vector3Add(pos, vertex);
 
         }
 

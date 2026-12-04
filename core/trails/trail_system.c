@@ -75,9 +75,11 @@ typedef struct
     int erodeBand;
     int debug;
     int bloom;
+    int emission;
+    int output;
 } VolumeShaderLocs;
 
-static VolumeShaderLocs s_volLocs = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+static VolumeShaderLocs s_volLocs = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
 /* THE VOLUME TUBE'S TWO-SHEET PAN, GENERALISED 05/08/2026 — was a bespoke
  * u_volPan uniform + hand-rolled shader math, now core/uv's SurfaceFlow
@@ -402,6 +404,8 @@ static void EnsureTrailVolumeShader(void)
     s_volLocs.erodeBand = GetShaderLocation(s_volumeShader, "u_volErodeBand");
     s_volLocs.debug = GetShaderLocation(s_volumeShader, "u_volDebug");
     s_volLocs.bloom = GetShaderLocation(s_volumeShader, "u_volBloom");
+    s_volLocs.emission = GetShaderLocation(s_volumeShader, "u_volEmission");
+    s_volLocs.output = GetShaderLocation(s_volumeShader, "u_volOutput");
 
     SurfaceFlow_Clear(&s_volFlow);
     SurfaceFlow_AddLayer(&s_volFlow, (SurfaceFlowLayer){
@@ -713,6 +717,20 @@ static inline bool IsTrailVisible(const TrailEntity *t, Camera3D camera)
         float halfSpan = Vector3Distance(head, tail) * 0.5f;
         if (halfSpan > radius)
             radius = halfSpan;
+
+        if (t->tubeVolumeShading && t->tubeShapeConfig)
+        {
+            float pathRadiusSquared = 0.0f;
+            for (int i = 0; i < t->historyCount; i++)
+            {
+                int index = GetHistoryNodeIndex(t, i);
+                pathRadiusSquared = fmaxf(pathRadiusSquared, Vector3DistanceSqr(center, t->history[index]));
+            }
+            const PMTubeConfig *tube = t->tubeShapeConfig;
+            float width = t->thickness * fmaxf(1.0f, tube->sectionAspect) *
+                          (1.0f + tube->puffAmplitude + fabsf(tube->deform1Amp) + fabsf(tube->deform2Amp));
+            radius = sqrtf(pathRadiusSquared) + width + tube->centerlineAmp;
+        }
     }
 
     radius += t->distortionStrength + t->helixRadius + 1.5f;
@@ -1395,6 +1413,8 @@ int SpawnTrailEntity(TrailConfig config)
         EnsureTrailVolumeShader();
     t->tubeSingleSided = config.tubeSingleSided;
     t->tubeNoiseAmp = config.tubeNoiseAmp;
+    t->volumeOptics = NULL;
+    t->volumeWake = NULL;
     t->dropletConfig = config.dropletConfig;
     t->tubeShapeConfig = config.tubeShapeConfig;
     t->prevAttachPos = config.pos;
@@ -1517,7 +1537,8 @@ void UpdateFollowerPosition(int id, Vector3 newTipPos)
     int prevAnchor = (t->historyCount > 1)
                          ? ((t->historyHead - 1 + TRAIL_HISTORY_COUNT) % TRAIL_HISTORY_COUNT)
                          : t->historyHead;
-    float distToAnchorSqr = Vector3DistanceSqr(newTipPos, t->history[prevAnchor]);
+    const Vector3 *restPath = t->volumeWake ? t->nodeHome : t->history;
+    float distToAnchorSqr = Vector3DistanceSqr(newTipPos, restPath[prevAnchor]);
 
     bool shouldInsert = (t->historyCount == 1) ||
                         (t->minVertexDistance <= 0.0f) ||
@@ -1529,7 +1550,7 @@ void UpdateFollowerPosition(int id, Vector3 newTipPos)
         t->historyHead = (t->historyHead + 1) % TRAIL_HISTORY_COUNT;
         GrowHistoryTowardMaxNodes(t);
 
-        float step = Vector3Distance(newTipPos, t->history[prev]);
+        float step = Vector3Distance(newTipPos, restPath[prev]);
         if (step < 1e-4f)
             step = (t->spacingMeters > 1e-4f) ? t->spacingMeters : 1e-4f;
         t->nodeRest[t->historyHead] = step;
@@ -1636,6 +1657,8 @@ static void FollowerCut(TrailEntity *t, Vector3 tip)
     t->sampleAcc = 0.0f;
     t->hasSpacingAnchor = false;
 }
+
+#include "trail_volume_wake.inl"
 
 void Trail_SetLateralOffset(int id, Vector3 worldOffset)
 {
@@ -1782,7 +1805,9 @@ void UpdateTrailSystem(float dt)
             }
         }
 
-        if (t->type == TRAIL_TYPE_FOLLOWER && t->attachedTransform != NULL)
+        if (t->volumeWake)
+            TrailVolume_UpdateWake(i, t, dt);
+        else if (t->type == TRAIL_TYPE_FOLLOWER && t->attachedTransform != NULL)
         {
             Vector3 localPos = t->attachLocalOffset;
             if (t->orbitRadius > 0.0f)
@@ -1862,7 +1887,7 @@ void UpdateTrailSystem(float dt)
             t->angle += TRAIL_PORTAL_SPIN_DEG_PER_SEC * dt;
             break;
         case TRAIL_TYPE_FOLLOWER:
-            UpdateFollowerPhysics(i, t, dt, time);
+            if (!t->volumeWake) UpdateFollowerPhysics(i, t, dt, time);
             break;
         }
 
@@ -2018,7 +2043,11 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
     int headNode = NodeIndexForSegRatio(t, drawCount, 0);
 
     if (shape == 2 && tubeCfg.noiseWavelength > 0.0f)
-        tubeCfg.noiseOffset += fmodf(t->nodeUV[tailNode], 8192.0f) / tubeCfg.noiseWavelength;
+    {
+        double oldest = t->nodeUV[tailNode];
+        tubeCfg.noiseOffset += (float)(fmod(oldest, 8192.0) / tubeCfg.noiseWavelength);
+        tubeCfg.puffPhase += (float)remainder(oldest / tubeCfg.noiseWavelength * tubeCfg.puffCycles, 1.0);
+    }
 
     if (shape == 1)
         PMDroplet_BuildAlongPath(&dropMesh, path, n, headR, 0.0f, 1.0f,
@@ -2068,7 +2097,8 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
         if (shape == 2 && TrailUsesVolumeShader(t))
         {
             Color base = (Color){col.r, col.g, col.b, (unsigned char)a};
-            PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, 0.72f, mpt);
+            float fadeOutStart = tubeCfg.fadeOutStart > 0.0f ? tubeCfg.fadeOutStart : 0.72f;
+            PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, fadeOutStart, mpt);
         }
         else
         {
@@ -2691,7 +2721,13 @@ typedef struct
     float maskTiling;
     VFXContrastProfileId contrastProfile;
     bool useFlowMap;
+    TrailVolumeOptics volumeOptics;
 } RenderGroup;
+
+static TrailVolumeOptics TrailGetVolumeOptics(const TrailEntity *t)
+{
+    return t->volumeOptics ? *t->volumeOptics : (TrailVolumeOptics){1.0f, 1.0f};
+}
 
 static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
                                     BlendMode bm, Shader sh, Texture2D tex)
@@ -2702,6 +2738,9 @@ static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
         g->dissolve != t->dissolve || g->maskTiling != t->maskTiling)
         return false;
     if (g->contrastProfile != t->material.contrastProfile)
+        return false;
+    TrailVolumeOptics optics = TrailGetVolumeOptics(t);
+    if (g->volumeOptics.density != optics.density || g->volumeOptics.emission != optics.emission)
         return false;
     if (!t->useFlowMap)
         return true;
@@ -2788,6 +2827,7 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             groups[groupCount].maskTiling = t->maskTiling;
             groups[groupCount].contrastProfile = t->material.contrastProfile;
             groups[groupCount].useFlowMap = t->useFlowMap;
+            groups[groupCount].volumeOptics = TrailGetVolumeOptics(t);
             groupCount++;
         }
     }
@@ -2815,7 +2855,8 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
         if (s_volumeShader.id != 0 && fullShader.id == s_volumeShader.id)
         {
             SurfaceFlow_Apply(&s_volFlow, fullShader, &s_volFlowLocs, time);
-            float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f, s_volDensity};
+            float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f,
+                             s_volDensity * groups[g].volumeOptics.density};
             if (s_volLocs.mask >= 0)
                 SetShaderValue(fullShader, s_volLocs.mask, mask, SHADER_UNIFORM_VEC4);
             if (s_volLocs.viewPos >= 0)
@@ -2836,9 +2877,14 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             if (s_volLocs.debug >= 0)
                 SetShaderValue(fullShader, s_volLocs.debug, &s_volDebug, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.bloom >= 0)
+                SetShaderValue(fullShader, s_volLocs.bloom, &s_volBloom, SHADER_UNIFORM_FLOAT);
+            if (s_volLocs.emission >= 0)
+                SetShaderValue(fullShader, s_volLocs.emission, &groups[g].volumeOptics.emission, SHADER_UNIFORM_FLOAT);
+            if (s_volLocs.output >= 0)
             {
-                float bloomGain = (groups[g].bm == BLEND_ADDITIVE || groups[g].bm == BLEND_ALPHA_PREMULTIPLY) ? s_volBloom : 0.0f;
-                SetShaderValue(fullShader, s_volLocs.bloom, &bloomGain, SHADER_UNIFORM_FLOAT);
+                float output = groups[g].bm == BLEND_ADDITIVE ? 2.0f :
+                               (groups[g].bm == BLEND_ALPHA_PREMULTIPLY ? 1.0f : 0.0f);
+                SetShaderValue(fullShader, s_volLocs.output, &output, SHADER_UNIFORM_FLOAT);
             }
             static bool announced = false;
             if (!announced)

@@ -759,8 +759,17 @@ static int          s_inspectorSelectedParam = 0;
 static int          s_lastInspectedFixtureIndex = -999;
 static bool         s_vfxAnimationPaused = false;
 
+static VFX_VolumeTrailConfig s_liveVolumeTrailConfig;
+static bool s_liveVolumeTrailConfigInit = false;
+static bool s_volumeTrailPreviewReleased = false;
+static double s_volumeTrailPreviewTime = 0.0;
+
 static void VFXTest_InitLiveConfigs(void)
 {
+    if (!s_liveVolumeTrailConfigInit) {
+        s_liveVolumeTrailConfig = VFX_VolumeTrail_DefaultConfig();
+        s_liveVolumeTrailConfigInit = true;
+    }
     if (!s_liveMotionRibbonConfigInit) {
         s_liveMotionRibbonConfig = VFX_MotionRibbon_DefaultConfig();
         s_liveMotionRibbonConfig.preset = (int)s_motionRibbonFixturePreset;
@@ -823,6 +832,11 @@ static void VFXTest_RefreshInspectorParams(bool force)
     else if (VFXTest_IsNewFxNamed("SWEEP SLASH"))
     {
         s_inspectorParamCount = VFX_Slash_GetParams(VFX_Slash_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
+    {
+        s_inspectorParamCount = VFX_VolumeTrail_GetParams(&s_liveVolumeTrailConfig,
+                                                        s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
     else if (VFXTest_IsNewFxNamed("GUIDED FIRE"))
     {
@@ -1417,11 +1431,13 @@ static void VFXTest_InitFixtures(void)
 // calls use each composition's public Kill API; trails then drain naturally.
 static void VFXTest_StopFixtures(void)
 {
+    s_volumeTrailPreviewReleased = false;
+    s_volumeTrailPreviewTime = 0.0;
     VFXTest_ClearGuidedFrames();
     VFX_KillFire(0);
-    if (s_vfxFixtureHandle[28] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[28]);
-    s_vfxFixtureHandle[28] = -1;
-    s_vfxFixtureLastTime[28] = -1.0f;
+    if (s_vfxFixtureHandle[27] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[27]);
+    s_vfxFixtureHandle[27] = -1;
+    s_vfxFixtureLastTime[27] = -1.0f;
     VFX_KillGasShockwave(s_gasShockwaveFixtureHandle);
     s_gasShockwaveFixtureHandle = 0;
     VFXTest_InitFixtures();
@@ -1460,30 +1476,26 @@ static void VFXTest_StopFixtures(void)
         VFX_KillShieldShell(s_vfxFixtureHandle[23]);
     s_vfxFixtureHandle[23] = -1;
     s_vfxFixtureLastTime[23] = -1.0f;
-    if (s_vfxFixtureHandle[25] >= 0)
-        VFX_SmokeColumn_Stop(s_vfxFixtureHandle[25]);
-    s_vfxFixtureHandle[25] = -1;
-    s_vfxFixtureLastTime[25] = -1.0f;
-    if (s_vfxFixtureHandle[29] >= 0)
-        VFX_KillTrail(s_vfxFixtureHandle[29]);
-    s_vfxFixtureHandle[29] = -1;
-    s_vfxFixtureLastTime[29] = -1.0f;
-    if (s_vfxFixtureHandle[31] >= 0)
-        VFX_KillVolumeTrail(s_vfxFixtureHandle[31]);
-    s_vfxFixtureHandle[31] = -1;
-    s_vfxFixtureLastTime[31] = -1.0f;
+    if (s_vfxFixtureHandle[28] >= 0)
+        VFX_KillTrail(s_vfxFixtureHandle[28]);
+    s_vfxFixtureHandle[28] = -1;
+    s_vfxFixtureLastTime[28] = -1.0f;
+    if (s_vfxFixtureHandle[30] >= 0)
+        VFX_KillVolumeTrail(s_vfxFixtureHandle[30]);
+    s_vfxFixtureHandle[30] = -1;
+    s_vfxFixtureLastTime[30] = -1.0f;
+    if (s_vfxFixtureHandle[50] >= 0)
+        VFX_KillDragonQi(s_vfxFixtureHandle[50]);
+    s_vfxFixtureHandle[50] = -1;
+    s_vfxFixtureLastTime[50] = -1.0f;
     if (s_vfxFixtureHandle[51] >= 0)
-        VFX_KillDragonQi(s_vfxFixtureHandle[51]);
+        VFX_KillMartialEnvBurst(s_vfxFixtureHandle[51]);
     s_vfxFixtureHandle[51] = -1;
     s_vfxFixtureLastTime[51] = -1.0f;
-    if (s_vfxFixtureHandle[52] >= 0)
-        VFX_KillMartialEnvBurst(s_vfxFixtureHandle[52]);
-    s_vfxFixtureHandle[52] = -1;
-    s_vfxFixtureLastTime[52] = -1.0f;
-    if (s_vfxFixtureHandle[55] >= 0)
-        VFX_KillPalmQiImpact(s_vfxFixtureHandle[55]);
-    s_vfxFixtureHandle[55] = -1;
-    s_vfxFixtureLastTime[55] = -1.0f;
+    if (s_vfxFixtureHandle[54] >= 0)
+        VFX_KillPalmQiImpact(s_vfxFixtureHandle[54]);
+    s_vfxFixtureHandle[54] = -1;
+    s_vfxFixtureLastTime[54] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1535,8 +1547,8 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         if (s_vfxFixtureHandle[23] >= 0) VFX_KillShieldShell(s_vfxFixtureHandle[23]);
         s_vfxFixtureHandle[23] = VFX_Shield_SpawnEx(pos, VC_MAT_WATER, 1.5f, 1.0f, VFXTest_GetShieldDesc());
         return true;
-    case 27: VFX_ComposeSurfaceParticleRing(pos, s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ? VC_MAT_LIGHTNING : VC_MAT_EARTH, 1.5f, 1.0f, s_surfaceParticleRingFixtureVariant); return false;
-    case 32: {
+    case 26: VFX_ComposeSurfaceParticleRing(pos, s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ? VC_MAT_LIGHTNING : VC_MAT_EARTH, 1.5f, 1.0f, s_surfaceParticleRingFixtureVariant); return false;
+    case 31: {
         Vector3 target = Vector3Add(pos, (Vector3){5.5f, 0.0f, 2.2f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
@@ -1546,14 +1558,14 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_ComposeEarthCrack(ccfg);
         return true;
     }
-    case 33: {
+    case 32: {
         Vector3 target = Vector3Add(pos, (Vector3){3.5f, 0.0f, 1.5f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         VFX_ComposeEarthSpikeEx(pos, target, VFX_EarthSpike_GetLiveConfig());
         return true;
     }
-    case 35: VFX_ComposeFireballBurst(pos, VC_MAT_FIRE, 1.5f, 1.0f); return true;
-    case 37: {
+    case 34: VFX_ComposeFireballBurst(pos, VC_MAT_FIRE, 1.5f, 1.0f); return true;
+    case 36: {
         VFX_IceCrystalConfig *icfg = VFX_IceCrystal_GetLiveConfig();
         bool isDirectional = (icfg->preset == VFX_ICE_PRESET_FROST_SPIKE_WAVE ||
                               icfg->preset == VFX_ICE_PRESET_ICE_LANCE_VOLLEY ||
@@ -1571,49 +1583,49 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_ComposeIceCrystalEx(src, pos, icfg);
         return true;
     }
-    case 43: {
+    case 42: {
         Vector3 target = Vector3Add(pos, (Vector3){5.5f, 0.0f, 2.5f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         Vector3 castSocket = Vector3Add(pos, (Vector3){0.0f, 0.78f, 0.0f});
         VFX_ComposeGuidedEarthEx(castSocket, target, VFX_GuidedEarth_GetLiveConfig());
         return true;
     }
-    case 44: {
+    case 43: {
         Vector3 target = Vector3Add(pos, (Vector3){6.5f, 0.0f, 2.8f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         Vector3 castSocket = Vector3Add(pos, (Vector3){0.0f, 0.05f, 0.0f});
         VFX_ComposeSeismicWaveEx(castSocket, target, VFX_SeismicWave_GetLiveConfig());
         return true;
     }
-    case 45: {
+    case 44: {
         Vector3 target = Vector3Add(pos, (Vector3){5.5f, 0.0f, 2.0f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         Vector3 castSocket = Vector3Add(pos, (Vector3){0.0f, 0.75f, 0.0f});
         VFX_ComposeGuidedLiquidEx(castSocket, target, VFX_GuidedLiquid_GetLiveConfig());
         return true;
     }
-    case 46: {
+    case 45: {
         Vector3 target = Vector3Add(pos, (Vector3){6.5f, 0.0f, 2.5f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         Vector3 castSocket = Vector3Add(pos, (Vector3){0.0f, 0.85f, 0.0f});
         VFX_ComposeWaterDragonEx(castSocket, target, VFX_WaterDragon_GetLiveConfig());
         return true;
     }
-    case 47: {
+    case 46: {
         Vector3 target = Vector3Add(pos, (Vector3){8.0f, 0.0f, 2.0f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         VFX_ComposeTsunamiEx(pos, target, VFX_Tsunami_GetLiveConfig());
         return true;
     }
-    case 49: {
+    case 48: {
         Vector3 target = Vector3Add(pos, (Vector3){5.0f, 0.0f, 1.8f});
         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
         VFX_ComposeGranularSandEx(pos, target, VFX_GranularSand_GetLiveConfig());
         return false;
     }
-    case 55:
-        if (s_vfxFixtureHandle[55] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[55]);
-        s_vfxFixtureHandle[55] = VFXTest_FirePalmQiImpact(pos);
+    case 54:
+        if (s_vfxFixtureHandle[54] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[54]);
+        s_vfxFixtureHandle[54] = VFXTest_FirePalmQiImpact(pos);
         return true;
     default: return false;
     }
@@ -1630,13 +1642,13 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 56 entries — auto-managed by sync_vfx_test.py
+// 55 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
     "IMPACT DUST", "LIGHT SHAFT", "LIGHTNING ARC", "LIGHTNING IMPACT", "MESH PARTICLE EMITTER", "MESH SURFACE AURA",
     "MIST VEIL", "OPTICAL FLARE", "REF BANDS", "REF PARTICLES", "RUNE CIRCLE",
-    "SHIELD SHELL", "SHOCKWAVE", "SMOKE COLUMN", "[PARTICLE] SMOKE VOLUME", "SURFACE PARTICLE RING",
+    "SHIELD SHELL", "SHOCKWAVE", "[PARTICLE] SMOKE VOLUME", "SURFACE PARTICLE RING",
     "SWEEP SLASH", "MOTION RIBBON TRAIL", "VACUUM RING", "[TRAIL/FLOW] VOLUME TRAIL", "FISSURE STREAK", "STONE PILLAR",
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
@@ -1700,9 +1712,9 @@ static const int s_newFxCategories[] = {
     6, 3, 6, 6, 0, 0, 6, 6, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 6, 1, 6,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 4, 4, 0, 0, 5, 1, 1, 2,
-    2, 2, 2, 4, 4, 1, 1, 1, 3, 4,
-    5, 6, 6, 6, 6, 6,
+    6, 4, 4, 0, 0, 5, 1, 1, 2, 2,
+    2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
+    6, 6, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -1872,7 +1884,8 @@ static VFXTest_UILayout VFXTest_UIGetLayout(void)
     rightCursor -= (mapW + 6.0f);
     ui.mapButton = (Rectangle){rightCursor + 6.0f, top + 5.0f, mapW, 30.0f};
 
-    if (w >= 1150.0f) {
+    const float wideControlsWidth = 124.0f + 70.0f + 76.0f + 100.0f + 194.0f + 8.0f + 130.0f;
+    if (rightCursor - ui.header.x >= wideControlsWidth) {
         float leftCursor = ui.header.x + 124.0f;
         ui.metrics[0] = (Rectangle){leftCursor, top, 66.0f, 40.0f}; leftCursor += 70.0f;
         ui.metrics[1] = (Rectangle){leftCursor, top, 72.0f, 40.0f}; leftCursor += 76.0f;
@@ -1928,6 +1941,12 @@ static Rectangle VFXTest_UIHeaderButton(VFXTest_UILayout ui, int index)
     if (index == 1) return (Rectangle){rightEdge - backW - 4.0f - helpW, ui.header.y + 5.0f, helpW, 30.0f};
     if (index == 0) return (Rectangle){rightEdge - backW - 4.0f - helpW - 4.0f - fixW, ui.header.y + 5.0f, fixW, 30.0f};
     return (Rectangle){rightEdge - backW - 4.0f - helpW - 4.0f - fixW - 4.0f - wardW, ui.header.y + 5.0f, wardW, 30.0f};
+}
+
+static Rectangle VFXTest_UIVolumeReleaseButton(VFXTest_UILayout ui)
+{
+    return (Rectangle){ui.inspector.x + ui.inspector.width - 86.0f,
+                       ui.inspector.y + 7.0f, 76.0f, 25.0f};
 }
 
 static Rectangle VFXTest_UIInspectorRow(VFXTest_UILayout ui, int visibleRow)
@@ -2061,10 +2080,36 @@ static void VFXTest_UILogParameter(int index)
     TraceLog(LOG_INFO, "[VFXUI] %s / %s: %s", s_inspectorParams[index].group, s_inspectorParams[index].name, value);
 }
 
+static void VFXTest_SetVolumeTrailPreset(VFX_VolumeTrailPreset preset)
+{
+    VFX_VolumeTrail_ApplyPreset(&s_liveVolumeTrailConfig, preset);
+    s_liveVolumeTrailConfigInit = true;
+    s_volumeTrailPreviewReleased = false;
+    s_volumeTrailPreviewTime = 0.0;
+    VFX_KillVolumeTrail(s_vfxFixtureHandle[s_testIndex]);
+    s_vfxFixtureHandle[s_testIndex] = -1;
+    s_meshTime = 0.0f;
+    s_vfxInspectorScroll = 0;
+    VFXTest_RefreshInspectorParams(true);
+}
+
+static void VFXTest_VolumeTrailParameterEdited(const VFX_ParamDef *param, int previousPreset)
+{
+    if (!VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL")) return;
+    if (param->valPtr == &s_liveVolumeTrailConfig.preset)
+    {
+        if (s_liveVolumeTrailConfig.preset != previousPreset)
+            VFXTest_SetVolumeTrailPreset((VFX_VolumeTrailPreset)s_liveVolumeTrailConfig.preset);
+    }
+    else
+        VFX_VolumeTrail_UpdateConfig(s_vfxFixtureHandle[s_testIndex], &s_liveVolumeTrailConfig);
+}
+
 static void VFXTest_UIEditParameter(int index, int direction)
 {
     VFX_ParamDef *param = &s_inspectorParams[index];
     if (!param->valPtr) return;
+    int previousVolumePreset = s_liveVolumeTrailConfig.preset;
     if (param->type == VFX_PARAM_FLOAT) {
         float *value = (float *)param->valPtr;
         float before = *value;
@@ -2082,6 +2127,8 @@ static void VFXTest_UIEditParameter(int index, int direction)
     } else {
         VFX_Param_CyclePrev(param);
     }
+
+    VFXTest_VolumeTrailParameterEdited(param, previousVolumePreset);
 
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
         VFXTest_MotionRibbonParameterEdited(param);
@@ -2111,7 +2158,7 @@ static void VFXTest_UIEditParameter(int index, int direction)
         } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
             VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
             VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
-            s_vfxFixtureHandle[28] = -1;
+            s_vfxFixtureHandle[27] = -1;
             VFXTest_RefreshInspectorParams(true);
         } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
             VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
@@ -2218,6 +2265,19 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 break;
             }
     } else if (!s_vfxHelpOpen && s_inspectorParamCount > 0) {
+        if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") &&
+            VFXTest_UIButtonReleased(VFXTest_UIVolumeReleaseButton(ui)))
+        {
+            if (s_volumeTrailPreviewReleased)
+            {
+                VFX_KillVolumeTrail(s_vfxFixtureHandle[s_testIndex]);
+                s_vfxFixtureHandle[s_testIndex] = -1;
+                s_volumeTrailPreviewTime = 0.0;
+            }
+            else
+                VFX_VolumeTrail_Stop(s_vfxFixtureHandle[s_testIndex]);
+            s_volumeTrailPreviewReleased = !s_volumeTrailPreviewReleased;
+        }
         int maxScroll = s_inspectorParamCount - ui.inspectorRows;
         if (maxScroll < 0) maxScroll = 0;
         if (CheckCollisionPointRec(GetMousePosition(), ui.inspector)) s_vfxInspectorScroll -= (int)GetMouseWheelMove();
@@ -2225,7 +2285,8 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
         if (s_vfxInspectorScroll > maxScroll) s_vfxInspectorScroll = maxScroll;
 
         Vector2 mouse = GetMousePosition();
-        if (s_vfxDraggingSlider >= 0 && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        if (s_vfxDraggingSlider >= 0 && s_vfxDraggingSlider < s_inspectorParamCount &&
+            IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             s_vfxPointerCaptured = true;
             int visRow = s_vfxDraggingSlider - s_vfxInspectorScroll;
             Rectangle rect = VFXTest_UIInspectorRow(ui, visRow);
@@ -2233,11 +2294,13 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
             float t = fmaxf(0.0f, fminf(1.0f, (mouse.x - track.x) / track.width));
             VFX_ParamDef *param = &s_inspectorParams[s_vfxDraggingSlider];
             float before = (param->type == VFX_PARAM_FLOAT && param->valPtr) ? *(float*)param->valPtr : 0.0f;
+            int previousVolumePreset = s_liveVolumeTrailConfig.preset;
             VFX_Param_SetNormalized(param, t);
             if (param->type == VFX_PARAM_FLOAT) {
                 s_inspectorParamCount = VFXTest_GuidedParameterEdited(param, before,
                     s_inspectorParams, s_inspectorParamCount, VFX_TEST_MAX_INSPECTOR_PARAMS);
             }
+            VFXTest_VolumeTrailParameterEdited(param, previousVolumePreset);
             VFXTest_UILogParameter(s_vfxDraggingSlider);
             if (VFXTest_IsNewFxNamed("STONE PILLAR")) {
                 VFX_EarthSpikeConfig *scfg = VFX_EarthSpike_GetLiveConfig();
@@ -2255,7 +2318,7 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 if (strcmp(param->name, "Preset") == 0) {
                     VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
                 }
-                s_vfxFixtureHandle[28] = -1;
+                s_vfxFixtureHandle[27] = -1;
             } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                 VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
@@ -2289,11 +2352,13 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                     float t = fmaxf(0.0f, fminf(1.0f, (mouse.x - track.x) / track.width));
                     VFX_ParamDef *param = &s_inspectorParams[index];
                     float before = (param->type == VFX_PARAM_FLOAT && param->valPtr) ? *(float*)param->valPtr : 0.0f;
+                    int previousVolumePreset = s_liveVolumeTrailConfig.preset;
                     VFX_Param_SetNormalized(param, t);
                     if (param->type == VFX_PARAM_FLOAT) {
                         s_inspectorParamCount = VFXTest_GuidedParameterEdited(param, before,
                             s_inspectorParams, s_inspectorParamCount, VFX_TEST_MAX_INSPECTOR_PARAMS);
                     }
+                    VFXTest_VolumeTrailParameterEdited(param, previousVolumePreset);
                     VFXTest_UILogParameter(index);
                     if (VFXTest_IsNewFxNamed("STONE PILLAR")) {
                         VFX_EarthSpikeConfig *scfg = VFX_EarthSpike_GetLiveConfig();
@@ -2311,7 +2376,7 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         if (strcmp(param->name, "Preset") == 0) {
                             VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
                         }
-                        s_vfxFixtureHandle[28] = -1;
+                        s_vfxFixtureHandle[27] = -1;
                     } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                         VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
@@ -2361,18 +2426,83 @@ static void VFXTest_UIText(const char *text, Rectangle rect, int fontSize, Color
     DrawText(text, (int)rect.x + xOffset, (int)rect.y + (int)(rect.height - fontSize) / 2, fontSize, color);
 }
 
+static void VFXTest_UIFittedText(const char *text, Rectangle rect, int fontSize, Color color)
+{
+    if (!text || rect.width <= 0.0f || rect.height <= 0.0f) return;
+    if (MeasureText(text, fontSize) + 8 <= rect.width)
+    {
+        VFXTest_UIText(text, rect, fontSize, color);
+        return;
+    }
+    char fitted[128];
+    size_t length = strlen(text);
+    if (length > sizeof(fitted) - 4) length = sizeof(fitted) - 4;
+    while (length > 0)
+    {
+        while (length > 0 && ((unsigned char)text[length] & 0xC0u) == 0x80u)
+            length--;
+        memcpy(fitted, text, length);
+        memcpy(fitted + length, "...", 4);
+        if (MeasureText(fitted, fontSize) + 8 <= rect.width)
+        {
+            VFXTest_UIText(fitted, rect, fontSize, color);
+            return;
+        }
+        if (length > 0) length--;
+    }
+}
+
 static void VFXTest_UIDrawButton(Rectangle rect, const char *text, bool active)
 {
     bool hover = CheckCollisionPointRec(GetMousePosition(), rect);
     Color fill = active ? (Color){48, 83, 90, 245} : (hover ? (Color){48, 57, 68, 245} : (Color){28, 35, 44, 245});
     DrawRectangleRounded(rect, 0.15f, 4, fill);
     DrawRectangleRoundedLines(rect, 0.15f, 4, active ? SKYBLUE : (Color){75, 85, 97, 255});
-    VFXTest_UIText(text, rect, 12, active ? SKYBLUE : RAYWHITE);
+    VFXTest_UIFittedText(text, rect, 12, active ? SKYBLUE : RAYWHITE);
+}
+
+static int VFXTest_SpawnVolumeTrail(Vector3 origin, const Matrix *transform)
+{
+    Vector3 axis = {0.0f, 1.0f, 0.0f};
+    if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_FLAME_JET)
+    {
+        origin.y += 0.9f;
+        axis = (Vector3){0.92f, 0.32f, 0.25f};
+    }
+    else if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_GROUND_FOG)
+    {
+        origin.y += 0.58f;
+        axis = (Vector3){0.89f, 0.03f, 0.45f};
+    }
+    return VFX_VolumeTrail_SpawnEx(&s_liveVolumeTrailConfig, origin, axis, transform);
+}
+
+void VFXTest_UpdateVolumeTrail(float dt)
+{
+    if (!s_isPlayingMesh || s_volumeTrailPreviewReleased ||
+        !VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
+        return;
+
+    int index = s_testIndex;
+    if (!s_vfxAnimationPaused && isfinite(dt) && dt > 0.0f)
+        s_volumeTrailPreviewTime += dt;
+
+    // Update the source before TrailSystem samples it. Fixed presets only
+    // read the origin and axis at spawn.
+    float angle = (float)remainder(s_volumeTrailPreviewTime * 1.9 - 2.6, 10.0 * PI);
+    float height = s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_DUST_SKID ?
+        0.54f : 1.20f + 0.28f * cosf(1.2f * angle);
+    Vector3 pos = Vector3Add(s_prefabStartPos,
+        (Vector3){2.35f * sinf(angle), height, 2.35f * cosf(angle)});
+    s_vfxFixtureXf[index] = MatrixTranslate(pos.x, pos.y, pos.z);
+    if (!VFX_VolumeTrail_IsActive(s_vfxFixtureHandle[index]))
+        s_vfxFixtureHandle[index] = VFXTest_SpawnVolumeTrail(s_prefabStartPos, &s_vfxFixtureXf[index]);
 }
 
 static bool VFXTest_UIVariantUsesShift(void)
 {
     return VFXTest_IsNewFxNamed("GUIDED MOTION") ||
+           VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
            VFXTest_IsNewFxNamed("SEISMIC WAVE") ||
@@ -2384,6 +2514,7 @@ static const char *VFXTest_UIActiveVariant(void)
 {
     if (VFXTest_IsNewFxNamed("GUIDED MOTION")) return s_guidedFixturePresetNames[s_guidedFixturePreset];
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
+    if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL")) return VFX_VolumeTrailPreset_Name((VFX_VolumeTrailPreset)s_liveVolumeTrailConfig.preset);
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) return MotionRibbonFixturePresetName(s_motionRibbonFixturePreset);
     if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) return VFX_MartialShockConePreset_Name(VFX_MartialShockCone_GetLiveConfig()->preset);
@@ -2419,7 +2550,9 @@ static void VFXTest_UIDraw(void)
     const char *name = s_testCategory == TEST_CAT_NEWFX && s_testIndex >= 0 && s_testIndex < VFXTest_NewFxCount()
                        ? s_newFxNames[s_testIndex] : "MESH PREVIEW";
     Rectangle title = {ui.header.x + 6.0f, ui.header.y, 115.0f, 40.0f};
-    VFXTest_UIText(name, title, 13, RAYWHITE);
+    if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL")) name = "Volume Trail";
+    title.width = fminf(title.width, ui.mapButton.x - title.x - 4.0f);
+    VFXTest_UIFittedText(name, title, 13, RAYWHITE);
     VFXTest_UIDrawButton(VFXTest_UIHeaderButton(ui, 0), "Fixtures", s_isPanelOpen);
     VFXTest_UIDrawButton(VFXTest_UIHeaderButton(ui, 1), "Help", s_vfxHelpOpen);
     VFXTest_UIDrawButton(VFXTest_UIHeaderButton(ui, 2), "Back", false);
@@ -2503,6 +2636,9 @@ static void VFXTest_UIDraw(void)
         DrawRectangleRounded(ui.inspector, 0.035f, 4, (Color){15, 20, 27, 235});
         bool nextCast = VFXTest_IsNewFxNamed("GUIDED MOTION") || VFXTest_IsNewFxNamed("GAS SHOCKWAVE");
         VFXTest_UIText(nextCast ? "Parameters - next cast" : "Parameters", (Rectangle){ui.inspector.x + 8, ui.inspector.y + 6, ui.inspector.width - 16, 28}, 14, RAYWHITE);
+        if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
+            VFXTest_UIDrawButton(VFXTest_UIVolumeReleaseButton(ui),
+                                s_volumeTrailPreviewReleased ? "Restart" : "Release", false);
         for (int row = 0; row < ui.inspectorRows && row + s_vfxInspectorScroll < s_inspectorParamCount; ++row) {
             int index = row + s_vfxInspectorScroll;
             Rectangle rect = VFXTest_UIInspectorRow(ui, row);
@@ -2553,7 +2689,7 @@ static void VFXTest_UIDraw(void)
     if (s_vfxHelpOpen) {
         DrawRectangleRounded(ui.help, 0.035f, 4, (Color){15, 20, 27, 248});
         const char *lines[] = {"Preview controls", "Click the scene to cast. Q/E orbit, wheel zoom.",
-            "Tab / CapsLock: select. /: next, Shift+/: previous.", "Guided: comma/period edit; Shift+comma/period preset.",
+            "Tab / CapsLock: select. /: next, Shift+/: previous.", "Comma/period edit. Shift+comma/period cycles presets.",
             "V: fixture clock. H: character. B: wardrobe. U: hide UI.", "F3: diagnostics. X: rec MP4. N: bg. R: reset view.",
             "Wood: ; burst, ' homing, backslash detach.", "Demos: 1 mesh, 2 SSS, 3 particles, 4 slash,",
             "5 Iaido, 6 wind, 7 path flow. Z/C: actions."};
@@ -2882,7 +3018,11 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
         VFXRecorder_Toggle(60);
     }
     bool clicked = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    if (VFXTest_UIHandleInput(playerPos)) return true;
+    if (VFXTest_UIHandleInput(playerPos)) {
+        VFXTest_StopFixtures();
+        s_isPlayingMesh = false;
+        return true;
+    }
 
     // Click outside UI → spawn
     if (clicked && !s_clickedOnUI)
@@ -3353,6 +3493,17 @@ void VFXTest_Draw3D(void)
                          MotionRibbonFixturePresetName(s_motionRibbonFixturePreset));
             }
         }
+        else if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") &&
+                 (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)))
+        {
+            int step = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (step != 0)
+            {
+                int count = VFX_VOLUME_TRAIL_PRESET_COUNT;
+                int next = (s_liveVolumeTrailConfig.preset + step + count) % count;
+                VFXTest_SetVolumeTrailPreset((VFX_VolumeTrailPreset)next);
+            }
+        }
         else if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -3493,8 +3644,8 @@ void VFXTest_Draw3D(void)
                 VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
                 VFX_SlashPreset nextPreset = (VFX_SlashPreset)(((int)slcfg->preset + direction + VFX_SLASH_PRESET_COUNT) % VFX_SLASH_PRESET_COUNT);
                 VFX_Slash_ApplyPreset(slcfg, nextPreset);
-                s_vfxFixtureHandle[28] = -1;
-                s_vfxFixtureLastTime[28] = -1.0f;
+                s_vfxFixtureHandle[27] = -1;
+                s_vfxFixtureLastTime[27] = -1.0f;
                 s_meshTime = 0.0f;
                 VFXTest_RefreshInspectorParams(true);
                 TraceLog(LOG_INFO, "SWEEP SLASH preset: %s (>, next; <, previous)", VFX_SlashPreset_Name(slcfg->preset));
@@ -3584,11 +3735,11 @@ void VFXTest_Draw3D(void)
                 VFX_MartialEnvPreset nextPreset = (VFX_MartialEnvPreset)(((int)mcfg->preset + direction + VFX_MARTIAL_ENV_PRESET_COUNT) % VFX_MARTIAL_ENV_PRESET_COUNT);
                 VFX_MartialEnvBurst_ApplyPreset(mcfg, nextPreset);
                 VFXTest_RefreshInspectorParams(true);
-                if (s_vfxFixtureHandle[52] >= 0) {
-                    VFX_KillMartialEnvBurst(s_vfxFixtureHandle[52]);
-                    s_vfxFixtureHandle[52] = -1;
+                if (s_vfxFixtureHandle[51] >= 0) {
+                    VFX_KillMartialEnvBurst(s_vfxFixtureHandle[51]);
+                    s_vfxFixtureHandle[51] = -1;
                 }
-                s_vfxFixtureHandle[52] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
+                s_vfxFixtureHandle[51] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
                 TraceLog(LOG_INFO, "MARTIAL ENV BURST preset: %s (> next; , previous)", VFX_MartialEnvBurstPreset_Name(mcfg->preset));
             }
         }
@@ -3833,48 +3984,38 @@ void VFXTest_Draw3D(void)
                   break;
               }
               case 24: VFX_ComposeShockwaveEx(s_prefabStartPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveDesc()); break;
-              case 25:
-              {
-                  if (s_meshTime < s_vfxFixtureLastTime[25] && s_vfxFixtureHandle[25] >= 0)
-                      VFX_SmokeColumn_Stop(s_vfxFixtureHandle[25]);
-                  if (s_meshTime < s_vfxFixtureLastTime[25]) s_vfxFixtureHandle[25] = -1;
-                  s_vfxFixtureLastTime[25] = s_meshTime;
-                  if (s_vfxFixtureHandle[25] < 0)
-                      s_vfxFixtureHandle[25] = VFX_ComposeSmokeColumn(s_prefabStartPos, VC_MAT_METAL, 0.55f, 5.0f, VFX_COLUMN_SMOKE, true);
-                  break;
-              }
-              case 26: VFX_ComposeSmokeVolume(s_prefabStartPos, 1.5f, 1.0f, s_smokeVolumeFixtureStyle); break;
-              case 28:
+              case 25: VFX_ComposeSmokeVolume(s_prefabStartPos, 1.5f, 1.0f, s_smokeVolumeFixtureStyle); break;
+              case 27:
               {
                   VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
                   float cycle = fmaxf(0.85f, slcfg->duration + 0.45f);
-                  if (s_vfxFixtureHandle[28] < 0 || s_vfxFixtureLastTime[28] < 0.0f ||
-                      s_meshTime < s_vfxFixtureLastTime[28] ||
-                      (s_meshTime - s_vfxFixtureLastTime[28]) >= cycle) {
+                  if (s_vfxFixtureHandle[27] < 0 || s_vfxFixtureLastTime[27] < 0.0f ||
+                      s_meshTime < s_vfxFixtureLastTime[27] ||
+                      (s_meshTime - s_vfxFixtureLastTime[27]) >= cycle) {
                       VFX_SlashConfig instCfg = *slcfg;
                       instCfg.origin = Vector3Add(s_prefabStartPos, (Vector3){ 0.0f, 1.05f, 0.0f });
                       instCfg.dir = (Vector3){ 1.0f, 0.0f, 0.0f };
                       instCfg.planeNormal = (Vector3){ 0.0f, 0.0f, 0.0f }; // derive from preset tiltDeg
                       instCfg.endPos = Vector3Add(instCfg.origin, (Vector3){ 4.5f, 0.15f, 0.0f });
-                      s_vfxFixtureHandle[28] = VFX_Slash_Spawn(&instCfg);
-                      s_vfxFixtureLastTime[28] = s_meshTime;
+                      s_vfxFixtureHandle[27] = VFX_Slash_Spawn(&instCfg);
+                      s_vfxFixtureLastTime[27] = s_meshTime;
                   }
                   break;
               }
-              case 29:
+              case 28:
               {
                   float a = s_meshTime * 1.35f;
                   Vector3 fixturePos = Vector3Add(s_prefabStartPos,
                       (Vector3){3.0f * sinf(a), 1.5f + 0.45f * sinf(a * 0.7f), 2.1f * cosf(a * 1.3f)});
-                  if (s_meshTime < s_vfxFixtureLastTime[29] && s_vfxFixtureHandle[29] >= 0)
-                      VFX_KillTrail(s_vfxFixtureHandle[29]);
-                  if (s_meshTime < s_vfxFixtureLastTime[29]) s_vfxFixtureHandle[29] = -1;
-                  s_vfxFixtureLastTime[29] = s_meshTime;
-                  s_vfxFixtureXf[29] = MatrixTranslate(fixturePos.x, fixturePos.y, fixturePos.z);
-                  if (s_vfxFixtureHandle[29] < 0) {
+                  if (s_meshTime < s_vfxFixtureLastTime[28] && s_vfxFixtureHandle[28] >= 0)
+                      VFX_KillTrail(s_vfxFixtureHandle[28]);
+                  if (s_meshTime < s_vfxFixtureLastTime[28]) s_vfxFixtureHandle[28] = -1;
+                  s_vfxFixtureLastTime[28] = s_meshTime;
+                  s_vfxFixtureXf[28] = MatrixTranslate(fixturePos.x, fixturePos.y, fixturePos.z);
+                  if (s_vfxFixtureHandle[28] < 0) {
                       VFXTest_InitLiveConfigs();
-                      s_vfxFixtureHandle[29] = VFX_ComposeTrail(
-                          &s_vfxFixtureXf[29],
+                      s_vfxFixtureHandle[28] = VFX_ComposeTrail(
+                          &s_vfxFixtureXf[28],
                           (VC_MaterialId)s_liveMotionRibbonConfig.material,
                           s_liveMotionRibbonConfig.width,
                           s_liveMotionRibbonConfig.lifetime,
@@ -3882,22 +4023,8 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 30: VFX_ComposeVacuumRing(s_currentPlayerPos, 2.2f, progress); break;
-              case 31:
-              {
-                  float a = s_meshTime * 1.35f;
-                  Vector3 fixturePos = Vector3Add(s_prefabStartPos,
-                      (Vector3){3.0f * sinf(a), 1.5f + 0.45f * sinf(a * 0.7f), 2.1f * cosf(a * 1.3f)});
-                  if (s_meshTime < s_vfxFixtureLastTime[31] && s_vfxFixtureHandle[31] >= 0)
-                      VFX_KillVolumeTrail(s_vfxFixtureHandle[31]);
-                  if (s_meshTime < s_vfxFixtureLastTime[31]) s_vfxFixtureHandle[31] = -1;
-                  s_vfxFixtureLastTime[31] = s_meshTime;
-                  s_vfxFixtureXf[33] = MatrixTranslate(fixturePos.x, fixturePos.y, fixturePos.z);
-                  if (s_vfxFixtureHandle[31] < 0)
-                      s_vfxFixtureHandle[31] = VFX_ComposeVolumeTrail(&s_vfxFixtureXf[33], VC_MAT_FIRE, 1.5f, 2.0f, VOL_ENERGY, false);
-                  break;
-              }
-              case 32: {
+              case 29: VFX_ComposeVacuumRing(s_currentPlayerPos, 2.2f, progress); break;
+              case 31: {
                   static float s_earthCrackAutoTimer = 0.0f;
                   s_earthCrackAutoTimer += dt;
                   if (s_earthCrackAutoTimer >= 3.2f) {
@@ -3912,7 +4039,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 33: {
+              case 32: {
                   static float s_earthSpikeAutoTimer = 0.0f;
                   s_earthSpikeAutoTimer += dt;
                   if (s_earthSpikeAutoTimer >= 3.2f) {
@@ -3923,14 +4050,14 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 34: VFX_ComposeFireEx(s_prefabStartPos, VFX_Fire_GetLiveConfig()); break;
-              case 36: VFX_ComposeBlackHole(VC_MAT_FIRE, s_prefabStartPos, 1.5f, s_meshTime); break;
-              case 38: VFX_ComposeWaterStream(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(Vector3Lerp(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 0.33f), (Vector3){0.0f, 0.9f, 0.7f}), Vector3Add(Vector3Lerp(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 0.66f), (Vector3){0.0f, 0.5f, -0.7f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 1.5f, progress, s_meshTime); break;
-              case 39: do { VFX_WoodFlowerConfig _cfg = VFXTest_BuildWoodFlowerConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodFlower(&_cfg); } while(0); break;
-              case 40: do { VFX_WoodLeavesConfig _cfg = VFXTest_BuildWoodLeavesConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodLeaves(&_cfg); } while(0); break;
-              case 41: do { VFX_WoodPetalConfig _cfg = VFXTest_BuildWoodPetalConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodPetals(&_cfg); } while(0); break;
-              case 42: do { VFX_WoodVineConfig _cfg = VFXTest_BuildWoodVineConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodVine(&_cfg); } while(0); break;
-              case 43: {
+              case 33: VFX_ComposeFireEx(s_prefabStartPos, VFX_Fire_GetLiveConfig()); break;
+              case 35: VFX_ComposeBlackHole(VC_MAT_FIRE, s_prefabStartPos, 1.5f, s_meshTime); break;
+              case 37: VFX_ComposeWaterStream(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(Vector3Lerp(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 0.33f), (Vector3){0.0f, 0.9f, 0.7f}), Vector3Add(Vector3Lerp(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 0.66f), (Vector3){0.0f, 0.5f, -0.7f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), 1.5f, progress, s_meshTime); break;
+              case 38: do { VFX_WoodFlowerConfig _cfg = VFXTest_BuildWoodFlowerConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodFlower(&_cfg); } while(0); break;
+              case 39: do { VFX_WoodLeavesConfig _cfg = VFXTest_BuildWoodLeavesConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodLeaves(&_cfg); } while(0); break;
+              case 40: do { VFX_WoodPetalConfig _cfg = VFXTest_BuildWoodPetalConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodPetals(&_cfg); } while(0); break;
+              case 41: do { VFX_WoodVineConfig _cfg = VFXTest_BuildWoodVineConfig(s_prefabStartPos, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodVine(&_cfg); } while(0); break;
+              case 42: {
                   static float s_guidedEarthAutoTimer = 0.0f;
                   s_guidedEarthAutoTimer += dt;
                   if (s_guidedEarthAutoTimer >= 2.4f) {
@@ -3941,7 +4068,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 44: {
+              case 43: {
                   static float s_seismicWaveAutoTimer = 0.0f;
                   s_seismicWaveAutoTimer += dt;
                   if (s_seismicWaveAutoTimer >= 2.4f) {
@@ -3952,7 +4079,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 45: {
+              case 44: {
                   static float s_guidedLiquidAutoTimer = 0.0f;
                   if (!VFX_GuidedLiquid_IsAnyActive()) {
                       s_guidedLiquidAutoTimer += dt;
@@ -3968,7 +4095,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 46: {
+              case 45: {
                   static float s_waterDragonAutoTimer = 0.0f;
                   if (!VFX_WaterDragon_IsAnyActive()) {
                       s_waterDragonAutoTimer += dt;
@@ -3984,7 +4111,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 47: {
+              case 46: {
                   static float s_tsunamiAutoTimer = 0.0f;
                   if (!VFX_Tsunami_IsAnyActive()) {
                       s_tsunamiAutoTimer += dt;
@@ -3999,7 +4126,7 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 48: {
+              case 47: {
                   static float s_metalBladesAutoTimer = 0.0f;
                   static int s_metalBladesHandle = -1;
                   s_metalBladesAutoTimer += dt;
@@ -4013,37 +4140,37 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
-              case 50: {
+              case 49: {
                   VFX_TalismanConfig *tcfg = VFX_Talisman_GetLiveConfig();
                   tcfg->origin = s_prefabStartPos;
                   VFX_ComposeTalisman(tcfg);
                   break;
               }
+              case 50: {
+                  if (s_meshTime < s_vfxFixtureLastTime[50] && s_vfxFixtureHandle[50] >= 0)
+                      VFX_KillDragonQi(s_vfxFixtureHandle[50]);
+                  if (s_meshTime < s_vfxFixtureLastTime[50]) s_vfxFixtureHandle[50] = -1;
+                  s_vfxFixtureLastTime[50] = s_meshTime;
+                  if (s_vfxFixtureHandle[50] < 0)
+                      s_vfxFixtureHandle[50] = VFX_ComposeDragonQi(s_prefabStartPos, VC_MAT_FIRE);
+                  break;
+              }
               case 51: {
                   if (s_meshTime < s_vfxFixtureLastTime[51] && s_vfxFixtureHandle[51] >= 0)
-                      VFX_KillDragonQi(s_vfxFixtureHandle[51]);
+                      VFX_KillMartialEnvBurst(s_vfxFixtureHandle[51]);
                   if (s_meshTime < s_vfxFixtureLastTime[51]) s_vfxFixtureHandle[51] = -1;
                   s_vfxFixtureLastTime[51] = s_meshTime;
                   if (s_vfxFixtureHandle[51] < 0)
-                      s_vfxFixtureHandle[51] = VFX_ComposeDragonQi(s_prefabStartPos, VC_MAT_FIRE);
+                      s_vfxFixtureHandle[51] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
                   break;
               }
               case 52: {
-                  if (s_meshTime < s_vfxFixtureLastTime[52] && s_vfxFixtureHandle[52] >= 0)
-                      VFX_KillMartialEnvBurst(s_vfxFixtureHandle[52]);
-                  if (s_meshTime < s_vfxFixtureLastTime[52]) s_vfxFixtureHandle[52] = -1;
-                  s_vfxFixtureLastTime[52] = s_meshTime;
-                  if (s_vfxFixtureHandle[52] < 0)
-                      s_vfxFixtureHandle[52] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
-                  break;
-              }
-              case 53: {
                   Vector3 coneOrigin = { s_prefabStartPos.x - 1.1f, s_prefabStartPos.y + 0.95f, s_prefabStartPos.z - 0.35f };
                   Vector3 coneDir = Vector3Normalize((Vector3){ 1.0f, 0.0f, 0.32f });
                   VFX_ComposeMartialShockConeEx(coneOrigin, coneDir, progress, VFX_MartialShockCone_GetLiveConfig(), 0x53484F43u);
                   break;
               }
-              case 54: VFX_ComposeShockwaveSphereEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveSphereDesc()); break;
+              case 53: VFX_ComposeShockwaveSphereEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveSphereDesc()); break;
           }
 // @gen:newfx_draw end
         }
@@ -4181,6 +4308,28 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     s_prefabStartPos = spawnPos;
     s_isPlayingMesh = true;
     s_meshTime = 0.0f;
+
+    if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
+    {
+        VFX_VolumeTrailPreset selected = VFX_VOLUME_TRAIL_SMOKE_PLUME;
+        const char *value = getenv("WUXING_VOLUME_TRAIL_PRESET");
+        if (value && *value)
+        {
+            char *end = NULL;
+            long index = strtol(value, &end, 10);
+            if (end != value && !*end && index >= 0 && index < VFX_VOLUME_TRAIL_PRESET_COUNT)
+                selected = (VFX_VolumeTrailPreset)index;
+            else
+                for (int i = 0; i < VFX_VOLUME_TRAIL_PRESET_COUNT; i++)
+                    if (VFXTest_StrCaseEq(value, VFX_VolumeTrailPreset_Name((VFX_VolumeTrailPreset)i)))
+                    {
+                        selected = (VFX_VolumeTrailPreset)i;
+                        break;
+                    }
+        }
+        VFXTest_SetVolumeTrailPreset(selected);
+        TraceLog(LOG_INFO, "VOLUME TRAIL capture: %s", VFX_VolumeTrailPreset_Name(selected));
+    }
 
     const char *gasShockwavePreset = getenv("WUXING_GAS_SHOCKWAVE_PRESET");
     if (VFXTest_IsNewFxNamed("GAS SHOCKWAVE") && gasShockwavePreset && *gasShockwavePreset) {

@@ -933,8 +933,7 @@
       "seam": "tileable_both_axes",
       "provenance": "packed 4-channel STRAND material sheet, all channels TILE. NOT interchangeable with smoke_strand.png, which is a SHAPE stretched once over a trail. Built by scripts/gen_volume_surface.py. The 'ORPHANED since 2026-08-03' note this carried was stale: the consumer it was generated ahead of arrived, and the empty consumers list then printed it as orphaned at every configure while three live effects read it. R9 says an orphan is deleted, so a stale empty list is an instruction to delete a sheet that is in use. Corrected 25/08/2026 against a grep of the enum id.",
       "consumers": [
-        "VFX_ComposeSmokeTrail (vc_smoke_trail.inl)",
-        "VFX_ComposeSmokeColumn (vc_smoke_column.inl)"
+        "VFX_VolumeTrail_Spawn and legacy adapters (vc_volume_trail.inl)"
       ],
       "assets": {
         "body": {
@@ -970,8 +969,7 @@
       "seam": "tileable_both_axes",
       "provenance": "packed 4-channel STRAND material sheet, fire profile. Built by scripts/gen_volume_surface.py. The 'ORPHANED since 2026-08-03' note this carried was stale: the consumer it was generated ahead of arrived, and the empty consumers list then printed it as orphaned at every configure while three live effects read it. R9 says an orphan is deleted, so a stale empty list is an instruction to delete a sheet that is in use. Corrected 25/08/2026 against a grep of the enum id.",
       "consumers": [
-        "VFX_ComposeSmokeTrail (vc_smoke_trail.inl)",
-        "VFX_ComposeSmokeColumn (vc_smoke_column.inl)"
+        "VFX_VolumeTrail_Spawn and legacy adapters (vc_volume_trail.inl)"
       ],
       "assets": {
         "body": {
@@ -1007,8 +1005,7 @@
       "seam": "tileable_both_axes",
       "provenance": "packed 4-channel STRAND material sheet, steam profile. Built by scripts/gen_volume_surface.py. The 'ORPHANED since 2026-08-03' note this carried was stale: the consumer it was generated ahead of arrived, and the empty consumers list then printed it as orphaned at every configure while three live effects read it. R9 says an orphan is deleted, so a stale empty list is an instruction to delete a sheet that is in use. Corrected 25/08/2026 against a grep of the enum id.",
       "consumers": [
-        "VFX_ComposeSmokeTrail (vc_smoke_trail.inl)",
-        "VFX_ComposeSmokeColumn (vc_smoke_column.inl)"
+        "VFX_VolumeTrail_Spawn and legacy adapters (vc_volume_trail.inl)"
       ],
       "assets": {
         "body": {

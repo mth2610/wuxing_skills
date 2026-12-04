@@ -150,7 +150,7 @@ static void Test_VertexStageDoesNotDoubleTransform(void) {
 static void Test_ViewVectorIsViewSpace(void) {
   printf("Test_ViewVectorIsViewSpace\n");
 
-  CHECK(FileHas(FS, "vec3 V = normalize(-fragPosition);"),
+  CHECK(FileHas(FS, "vec3 V = -fragPosition * inversesqrt(max(dot(fragPosition, fragPosition), 1e-12));"),
         "the view vector must be normalize(-fragPosition): in view space the "
         "camera is the origin, so no uniform is involved and none can fail to "
         "arrive");
@@ -181,7 +181,7 @@ static void Test_TheTwoStagesAgree(void) {
   // the attribute through unrotated — i.e. it is the same contract as test 1,
   // seen from the other end. Pinned together so a change to one shows up as a
   // failure naming the other.
-  CHECK(FileHas(FS, "vec3 Nattr = normalize(fragNormal);") &&
+  CHECK(FileHas(FS, "vec3 Nattr = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-12));") &&
             FileHas(FS, "float facing = dot(Nattr, V);"),
         "the cull still reads the attribute normal against V — if either side "
         "changes space, this is where the silhouette breaks");
