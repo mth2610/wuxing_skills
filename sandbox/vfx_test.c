@@ -2702,12 +2702,7 @@ static void VFXTest_UIDraw(void)
 bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Texture2D testAtlasTex,
                                   Texture2D globalParticleTex)
 {
-    if (UI_Wardrobe_IsOpen()) {
-        if (IsKeyPressed(KEY_B) || IsKeyPressed(KEY_ESCAPE)) {
-            UI_Wardrobe_Close();
-        }
-        return false;
-    }
+    if (UI_Wardrobe_IsOpen()) return false;
 
     VFXTest_UpdateGuidedFrames(TimeFX_RawDelta());
     // Reset cache count each frame

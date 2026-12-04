@@ -184,6 +184,7 @@
 ## 11. Tester UI
 
 - Use the same responsive rectangles for UI drawing and pointer capture. Hidden controls must not keep invisible click targets; capture wheel input before camera zoom and keep parameter selection separate from debug toggles.
+- Render 3D modal previews into a panel-sized target with its own viewport and depth buffer before compositing them into the 2D UI.
 - Format small float controls with enough precision to expose each edit; boundary tolerance must be smaller than the descriptor step.
 - Bounds-check indexed HUD positions against the actual array length; a fourth status label needs a fourth entry.
 

@@ -150,7 +150,9 @@ bool UI_Hub_IsModalOpen(void) { return s_modalOpen || UI_Wardrobe_IsOpen(); }
 
 void UI_Hub_UpdateDrawModal(void) {
     if (UI_Wardrobe_IsOpen()) {
-        UI_Wardrobe_UpdateDraw(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance(), GetFrameTime());
+        // Wardrobe is drawn once per frame as the topmost overlay by main.c
+        // (Sandbox_DrawWardrobeUI). Drawing it here too ran its input logic twice
+        // per frame (double click handling) and caused flicker.
         return;
     }
     if (!s_modalOpen) return;
@@ -539,7 +541,10 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
 
     if (UI_Hub_IsModalOpen()) {
         ClearBackground((Color){ 10, 12, 18, 255 });
-        UI_Hub_UpdateDrawModal();
+        if (UI_Wardrobe_IsOpen())   // main-menu path never reaches main.c's topmost overlay draw
+            UI_Wardrobe_UpdateDraw(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance(), GetFrameTime());
+        else
+            UI_Hub_UpdateDrawModal();
         return UI_HUB_ACT_NONE;
     }
 

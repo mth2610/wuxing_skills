@@ -1326,10 +1326,11 @@ int main(int argc, char **argv) {
     if (!renderVFXMode) {
         if (IsKeyPressed(KEY_V)) g_gamePaused = !g_gamePaused;
         if (g_gamePaused && (IsKeyPressed(KEY_PERIOD) || IsKeyPressed(KEY_N))) g_stepNextFrame = true;
-        if (IsKeyPressed(KEY_B) && currentScreen != SCREEN_MAIN_MENU && currentScreen != SCREEN_LOBBY) {
+        if (IsKeyPressed(KEY_B) && !UI_Wardrobe_IsOpen() &&
+            currentScreen != SCREEN_MAIN_MENU && currentScreen != SCREEN_LOBBY) {
             PlayerWardrobe *pw = Sandbox_GetPlayerWardrobe();
             ModularInstance *inst = Sandbox_GetPlayerModularInstance();
-            if (pw && inst) UI_Wardrobe_Toggle(pw, inst);
+            if (pw && inst) UI_Wardrobe_Open(pw, inst);
         }
         if (IsKeyPressed(KEY_M)) g_slowMotion = !g_slowMotion;
         if ((IsKeyPressed(KEY_K) || VFXTest_ConsumeMapCycleRequest()) && MapManager_GetCount() > 0) {
@@ -1556,7 +1557,7 @@ int main(int argc, char **argv) {
             }
             Entity_RestoreMana(player.agentId, 1000.0f);
         }
-        UpdateUIPanel(GetMousePosition(), &uiState);
+        if (!UI_Wardrobe_IsOpen()) UpdateUIPanel(GetMousePosition(), &uiState); // wardrobe modal must not leak clicks to panel below
         if (uiState.requestedBackToMenu) currentScreen = SCREEN_MAIN_MENU;
 
         UpdateSandbox(&player, &enemy, dt, &uiState, &mouseTarget3D);
@@ -1633,7 +1634,7 @@ int main(int argc, char **argv) {
 
         float inputX = 0.0f;
         float inputZ = 0.0f;
-        if (!renderVFXMode) {
+        if (!renderVFXMode && !UI_Wardrobe_IsOpen()) {
             UI_PollTouchCombat(vfxTouchSlots, &s_vfxTouchInput);
             inputX += s_vfxTouchInput.joyX;
             inputZ += s_vfxTouchInput.joyZ;
@@ -1834,7 +1835,7 @@ int main(int argc, char **argv) {
 
         CharacterModel_Update(&player.anim, dt, moved);
 
-        if (!renderVFXMode) {
+        if (!renderVFXMode && !UI_Wardrobe_IsOpen()) {
             if (IsKeyDown(KEY_Q)) vfxCameraAngle -= 2.5f * dt;
             if (IsKeyDown(KEY_E)) vfxCameraAngle += 2.5f * dt;
             if (!VFXTest_IsPointerOverUI())

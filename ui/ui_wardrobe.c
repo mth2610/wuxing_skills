@@ -18,8 +18,10 @@ static bool        s_isDragging = false;
 static Vector2     s_dragStartMouse = {0};
 static float       s_dragStartYaw = 0.0f;
 static Camera3D    s_previewCamera;
+static RenderTexture2D s_previewTarget;
 static bool        s_cameraInit = false;
 static bool        s_justOpened = false;
+static float       s_listScroll = 0.0f;
 
 static Color GetRarityColor(WardrobeRarity rarity) {
     switch (rarity) {
@@ -114,6 +116,7 @@ void UI_Wardrobe_Open(PlayerWardrobe *pw, ModularInstance *inst) {
     if (!s_cameraInit) UI_Wardrobe_Init();
     s_isOpen = true;
     s_justOpened = true;
+    s_listScroll = 0.0f;
     s_previewYaw = 0.0f;
     s_isDragging = false;
 
@@ -128,12 +131,60 @@ void UI_Wardrobe_Open(PlayerWardrobe *pw, ModularInstance *inst) {
 void UI_Wardrobe_Close(void) {
     s_isOpen = false;
     s_isDragging = false;
+    if (s_previewTarget.id != 0) {
+        UnloadRenderTexture(s_previewTarget);
+        s_previewTarget = (RenderTexture2D){0};
+    }
     Wardrobe_SaveGlobal();
     TraceLog(LOG_INFO, "UI_WARDROBE: Closed wardrobe panel and saved loadout.");
 }
 
 bool UI_Wardrobe_IsOpen(void) { return s_isOpen; }
 void UI_Wardrobe_SetPreviewYaw(float yaw) { s_previewYaw = yaw; }
+
+static void DrawPreview(ModularInstance *inst, Rectangle bounds, float dt) {
+    int width = (int)bounds.width;
+    int height = (int)bounds.height;
+    if (width <= 0 || height <= 0) return;
+
+    if (s_previewTarget.texture.width != width || s_previewTarget.texture.height != height) {
+        if (s_previewTarget.id != 0) UnloadRenderTexture(s_previewTarget);
+        s_previewTarget = LoadRenderTexture(width, height);
+    }
+    if (!IsRenderTextureValid(s_previewTarget)) return;
+
+    // Give the 3D preview its own viewport and depth buffer before compositing it into the UI.
+    BeginTextureMode(s_previewTarget);
+    ClearBackground(BLANK);
+    BeginMode3D(s_previewCamera);
+
+    ModularInstance_Update(inst, dt, false);
+
+    DrawCylinder((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 20, 22, 30, 255 });
+    DrawCylinderWires((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 90, 80, 55, 180 });
+    DrawCylinder((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, (Color){ 28, 32, 42, 255 });
+    DrawCylinderWires((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, WUXIA_GOLD);
+    DrawCylinder((Vector3){ 0.0f, 0.005f, 0.0f }, 0.74f, 0.74f, 0.01f, 36, (Color){ 36, 40, 52, 255 });
+
+    Vector3 position = inst->position;
+    float yaw = inst->yaw;
+    float scale = inst->scale;
+    Color tint = inst->tint;
+    inst->position = (Vector3){ 0.0f, 0.0f, 0.0f };
+    inst->yaw = s_previewYaw;
+    inst->scale = 1.0f;
+    inst->tint = WHITE;
+    ModularInstance_Draw(inst);
+    inst->position = position;
+    inst->yaw = yaw;
+    inst->scale = scale;
+    inst->tint = tint;
+
+    EndMode3D();
+    EndTextureMode();
+    DrawTexturePro(s_previewTarget.texture, (Rectangle){ 0.0f, 0.0f, (float)width, -(float)height },
+                   bounds, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+}
 
 void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt) {
     if (!s_isOpen || !pw || !inst) return;
@@ -237,6 +288,7 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
 
         if (clicked && isHover) {
             s_selectedSlot = sl;
+            s_listScroll = 0.0f;
             const char *eq = PlayerWardrobe_GetEquippedId(pw, sl);
             if (eq && eq[0]) strncpy(s_selectedItemId, eq, sizeof(s_selectedItemId) - 1);
             else s_selectedItemId[0] = '\0';
@@ -287,25 +339,8 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
         }
     }
 
-    BeginScissorMode((int)centerPanel.x + 2, (int)centerPanel.y + 2, (int)centerPanel.width - 4, (int)centerPanel.height - 4);
-    BeginMode3D(s_previewCamera);
-
-    ModularInstance_Update(inst, dt, false);
-
-    DrawCylinder((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 20, 22, 30, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 90, 80, 55, 180 });
-    DrawCylinder((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, (Color){ 28, 32, 42, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, WUXIA_GOLD);
-    DrawCylinder((Vector3){ 0.0f, 0.005f, 0.0f }, 0.74f, 0.74f, 0.01f, 36, (Color){ 36, 40, 52, 255 });
-
-    inst->position = (Vector3){ 0.0f, 0.0f, 0.0f };
-    inst->yaw = s_previewYaw;
-    inst->scale = 1.0f;
-    inst->tint = WHITE;
-    ModularInstance_Draw(inst);
-
-    EndMode3D();
-    EndScissorMode();
+    DrawPreview(inst, (Rectangle){ centerPanel.x + 2.0f, centerPanel.y + 2.0f,
+                                   centerPanel.width - 4.0f, centerPanel.height - 4.0f }, dt);
 
     Rectangle promptRec = { centerPanel.x + centerPanel.width * 0.5f - 145.0f,
                             centerPanel.y + centerPanel.height - 34.0f, 290.0f, 24.0f };
@@ -323,15 +358,27 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
     WuxiaUI_DrawSectionHeader(gridPanel.x + 14.0f, gridPanel.y + 12.0f, rightW - 28.0f,
                               TextFormat("KHO ĐỒ: %s", GetSlotName(s_selectedSlot)));
 
-    float cardY = gridPanel.y + 40.0f;
+    Rectangle listClip = { gridPanel.x + 2.0f, gridPanel.y + 38.0f, gridPanel.width - 4.0f, gridPanel.height - 44.0f };
+    bool listHover = CheckCollisionPointRec(mouse, listClip);
+    if (listHover) s_listScroll -= GetMouseWheelMove() * 48.0f;
+    if (s_listScroll < 0.0f) s_listScroll = 0.0f;
+    {
+        int n = 0, tc = Wardrobe_GetCatalogCount();
+        for (int i = 0; i < tc; i++) { const WardrobeCatalogItem *it = Wardrobe_GetCatalogItemByIndex(i); if (it && it->slot == s_selectedSlot) n++; }
+        if (s_selectedSlot != MODULAR_SLOT_BASE_BODY) n++;
+        float maxScroll = (float)n * 64.0f - listClip.height + 8.0f;
+        if (maxScroll < 0.0f) maxScroll = 0.0f;
+        if (s_listScroll > maxScroll) s_listScroll = maxScroll;
+    }
+    float cardY = gridPanel.y + 40.0f - s_listScroll;
     float cardH = 56.0f;
     float cardGap = 8.0f;
 
     bool canUnequipSlot = (s_selectedSlot != MODULAR_SLOT_BASE_BODY);
-    if (canUnequipSlot) {
+    if (canUnequipSlot && cardY >= listClip.y) {
         Rectangle emptyCard = { gridPanel.x + 12.0f, cardY, rightW - 24.0f, cardH };
         bool isEquippedEmpty = (PlayerWardrobe_GetEquippedId(pw, s_selectedSlot)[0] == '\0');
-        bool hoverEmpty = CheckCollisionPointRec(mouse, emptyCard);
+        bool hoverEmpty = listHover && CheckCollisionPointRec(mouse, emptyCard);
 
         if (clicked && hoverEmpty) {
             PlayerWardrobe_Unequip(pw, s_selectedSlot);
@@ -351,19 +398,21 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
         WuxiaUI_DrawText(emptyTitle, emptyCard.x + 14.0f, emptyCard.y + 19.0f, 14.0f,
                          isEquippedEmpty ? (Color){ 255, 130, 130, 255 } : WUXIA_TEXT_PRIMARY);
         cardY += cardH + cardGap;
+    } else if (canUnequipSlot) {
+        cardY += cardH + cardGap;
     }
 
     int totalCat = Wardrobe_GetCatalogCount();
     for (int i = 0; i < totalCat; i++) {
         const WardrobeCatalogItem *item = Wardrobe_GetCatalogItemByIndex(i);
         if (!item || item->slot != s_selectedSlot) continue;
-        if (cardY + cardH > gridPanel.y + gridPanel.height - 8.0f) break;
 
         Rectangle cardRec = { gridPanel.x + 12.0f, cardY, rightW - 24.0f, cardH };
+        if (cardY < listClip.y || cardY + cardH > listClip.y + listClip.height) { cardY += cardH + cardGap; continue; }
         bool isOwned = PlayerWardrobe_HasItem(pw, item->id);
         bool isEquipped = (strcmp(PlayerWardrobe_GetEquippedId(pw, s_selectedSlot), item->id) == 0);
         bool isCardSelected = (strcmp(s_selectedItemId, item->id) == 0);
-        bool cardHover = CheckCollisionPointRec(mouse, cardRec);
+        bool cardHover = listHover && CheckCollisionPointRec(mouse, cardRec);
 
         if (clicked && cardHover) {
             strncpy(s_selectedItemId, item->id, sizeof(s_selectedItemId) - 1);
