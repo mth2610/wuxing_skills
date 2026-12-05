@@ -13,7 +13,7 @@ Wuxia modesty underwear (silk bandeau chest wrap `yếm lụa` + matching silk s
     (-18%), cinched hourglass waist (-22%), sculpted anatomical teardrop bust, flared
     rounded hips (+13%) & lifted glutes, slender arms (-18%), petite hands (-16%) and
     dainty feet (-16%).
-  - Always installs the clothed-underwear version to assets/characters/bodies/female_body.glb.
+  - Always installs the clothed-underwear version to assets/characters/bodies/humanoid/female_body.glb.
 
 RUN:
     python3 tools/female_body/female_body_v1.py --install
@@ -539,7 +539,7 @@ def main():
     repo_root = root.parent.parent
     parser = argparse.ArgumentParser(description="Build game-ready 20-bone Mixamo T-Pose Female Body GLB (with underwear).")
     parser.add_argument("--out-dir", type=Path, default=root, help="Output directory for female_body.glb")
-    parser.add_argument("--install", action="store_true", help="Install clothed-underwear version to assets/characters/bodies/female_body.glb")
+    parser.add_argument("--install", action="store_true", help="Install clothed-underwear version to assets/characters/bodies/humanoid/female_body.glb")
     args = parser.parse_args()
 
     out_dir = args.out_dir.resolve()
@@ -553,7 +553,7 @@ def main():
         dst_clothed = out_dir / "female_body.glb"
         M.export_game_tpose_20(work / "female_body_v1_shorts.glb", dst_clothed, source)
         if args.install:
-            game_dst = repo_root / "assets/characters/bodies/female_body.glb"
+            game_dst = repo_root / "assets/characters/bodies/humanoid/female_body.glb"
             game_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dst_clothed, game_dst)
             print(f"Installed (with underwear) -> {game_dst}")

@@ -86,5 +86,5 @@ Run the automated pipeline to process raw assets from Blender/Mixamo:
 /Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/modular_asset_pipeline.py -- --extract-sockets raw_model.glb assets/characters/equipment/
 
 # 3. Standardize base body to 1-unit-1-meter scale
-/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/modular_asset_pipeline.py -- --standardize-body raw_body.glb assets/characters/bodies/human_base.glb 0.45
+/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/modular_asset_pipeline.py -- --standardize-body raw_body.glb assets/characters/bodies/humanoid/human_base.glb 0.45
 ```

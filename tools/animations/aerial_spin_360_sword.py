@@ -348,7 +348,7 @@ def main() -> int:
     print(f"Exported standalone GLB -> {args.out}")
 
     if args.preview is not None:
-        body_glb = _REPO_ROOT / "assets/characters/bodies/male_body.glb"
+        body_glb = _REPO_ROOT / "assets/characters/bodies/humanoid/male_body.glb"
         weapon_glb = _REPO_ROOT / "assets/characters/equipment/weapons/kiem_thuan_thien.glb"
         strip = render_clip_strip(clip, body_glb, weapon_glb, n_panels=10, panel_w=200, panel_h=240)
         write_png(args.preview, strip)

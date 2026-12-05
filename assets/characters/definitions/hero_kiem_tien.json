@@ -4,7 +4,7 @@
   "tier": "HERO",
   "scale": 1.0,
   "loadout": {
-    "base_body": "assets/characters/bodies/human_male_base.glb",
+    "base_body": "assets/characters/bodies/humanoid/human_male_base.glb",
     "torso": "assets/characters/equipment/torso/ao_giao_linh.glb",
     "legs": "assets/characters/equipment/legs/quan_wuxia.glb",
     "weapon_r": "assets/characters/equipment/weapons/kiem_thuan_thien.glb",

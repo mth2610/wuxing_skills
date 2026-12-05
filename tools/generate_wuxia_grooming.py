@@ -5,7 +5,7 @@ generate_wuxia_grooming.py — Standalone Engine-Ready Wuxia Hero Grooming Gener
 
 Pure Python + NumPy (NO Blender, NO Pillow, NO external dependencies).
 Conformally fits a heroic, handsome Wuxia swordsman grooming set onto
-assets/characters/bodies/human_body.glb:
+assets/characters/bodies/humanoid/human_body.glb:
   1. Hair (Tóc Kiếm Khách Cổ Trang): layered sculpted 3D hair clumps sweeping back
      from an off-center part (zero flat helmet/bowl-cut!), windswept asymmetric front
      bangs (Tóc Mái), temple framing locks, backward-tilted antique-gold & celadon-jade
@@ -1238,7 +1238,7 @@ def main():
     parser.add_argument(
         "--body",
         type=Path,
-        default=repo_root / "assets/characters/bodies/human_body.glb",
+        default=repo_root / "assets/characters/bodies/humanoid/human_body.glb",
         help="Reference head/body GLB for conformal face & skull snapping",
     )
     parser.add_argument(

@@ -412,7 +412,7 @@ def main() -> int:
             pack_path = cat_dir / f"{cat}_pack.glb"
             export_standalone_glb(cat_clips, pack_path)
             if args.preview:
-                body_glb = _REPO_ROOT / "assets/characters/bodies/male_body.glb"
+                body_glb = _REPO_ROOT / "assets/characters/bodies/humanoid/male_body.glb"
                 weapon_glb = _REPO_ROOT / "assets/characters/equipment/weapons/kiem_thuan_thien.glb"
                 rows = []
                 for c in cat_clips[:12]:

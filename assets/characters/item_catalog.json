@@ -13,7 +13,7 @@
       "element": "none",
       "rarity": "common",
       "is_skinned": true,
-      "model_path": "assets/characters/bodies/male_body.glb",
+      "model_path": "assets/characters/bodies/humanoid/male_body.glb",
       "ui_color": [
         235,
         196,
@@ -948,7 +948,7 @@
       "element": "none",
       "rarity": "common",
       "is_skinned": true,
-      "model_path": "assets/characters/bodies/female_body.glb",
+      "model_path": "assets/characters/bodies/humanoid/female_body.glb",
       "ui_color": [
         242,
         206,

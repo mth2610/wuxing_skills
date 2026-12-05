@@ -1440,7 +1440,7 @@ static AutoTestResult AutoTest_ClothSecondaryMotionStep(int frameInCase, char *o
 
     int bodyIdx = ModularSystem_RegisterItem("male_body", MODULAR_SLOT_BASE_BODY, true, NULL,
                                              (Vector3){ 0 }, (Vector3){ 0 },
-                                             "assets/characters/bodies/male_body.glb");
+                                             "assets/characters/bodies/humanoid/male_body.glb");
     int robeIdx = ModularSystem_RegisterItem("ao_giao_linh_2", MODULAR_SLOT_TORSO, true, NULL,
                                              (Vector3){ 0 }, (Vector3){ 0 },
                                              "assets/characters/equipment/torso/ao_giao_linh_2.glb");

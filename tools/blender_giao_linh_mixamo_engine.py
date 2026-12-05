@@ -45,7 +45,7 @@ import numpy as np
 # 1. EXACT GAME_MIXAMO_20 T-POSE SKELETON & TAILORED PROPORTIONS
 # ==============================================================================
 
-# Matches assets/characters/bodies/human_body.glb & humanoid_anims.glb exactly:
+# Matches assets/characters/bodies/humanoid/human_body.glb & humanoid_anims.glb exactly:
 # (name, parent_idx, local_translation_xyz, local_rotation_xyzw)
 GAME_MIXAMO_20 = [
     ("mixamorig:Hips",          -1, [0.0,   0.95, 0.0], [0.0,  0.0,  0.0,  1.0]),

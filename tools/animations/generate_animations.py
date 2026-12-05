@@ -129,7 +129,7 @@ def main() -> int:
         print(f"Installed into {bank_path}: replaced={rep}, added={add}, total_clips={total}")
 
     if args.preview is not None:
-        body_glb = _REPO_ROOT / "assets/characters/bodies/male_body.glb"
+        body_glb = _REPO_ROOT / "assets/characters/bodies/humanoid/male_body.glb"
         rows = []
         for clip in clips:
             rows.append(render_clip_strip(clip, body_glb, weapon_glb, n_panels=6, panel_w=180, panel_h=220))

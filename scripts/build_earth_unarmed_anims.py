@@ -28,7 +28,7 @@ from mathutils import Euler, Vector
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ANIM_BANK_GLB = REPO_ROOT / "assets/characters/animations/humanoid_anims.glb"
 CLIPS_DIR = REPO_ROOT / "assets/characters/animations/clips"
-REF_BODY_GLB = REPO_ROOT / "assets/characters/bodies/human_body.glb"
+REF_BODY_GLB = REPO_ROOT / "assets/characters/bodies/humanoid/human_body.glb"
 PREVIEW_DIR = Path(
     "/Users/mth2610/.gemini/antigravity-cli/brain/d53dbc6b-8a92-40ed-b8a4-852145fe0fe5/scratch"
 )

@@ -594,7 +594,7 @@ def main() -> int:
         print(f"Exported standalone GLB -> {args.out_dir / (clips[0].name + '.glb')}")
 
     if args.preview is not None:
-        body_glb = _REPO_ROOT / "assets/characters/bodies/male_body.glb"
+        body_glb = _REPO_ROOT / "assets/characters/bodies/humanoid/male_body.glb"
         weapon_glb = _REPO_ROOT / "assets/characters/equipment/weapons/kiem_thuan_thien.glb" if args.r_hand == "sword_grip" else None
         rows = [render_clip_strip(c, body_glb, weapon_glb, n_panels=8, panel_w=180, panel_h=220) for c in clips]
         sheet = np.concatenate(rows, axis=0)

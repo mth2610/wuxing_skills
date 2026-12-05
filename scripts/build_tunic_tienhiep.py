@@ -24,7 +24,7 @@ import bmesh
 from mathutils import Vector, Matrix, Euler
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REF_BODY_GLB = REPO_ROOT / "assets/characters/bodies/human_body.glb"
+REF_BODY_GLB = REPO_ROOT / "assets/characters/bodies/humanoid/human_body.glb"
 REF_TUNIC_GLB = REPO_ROOT / "assets/characters/equipment/torso/ao_giao_linh.glb"
 OUT_GLB = REPO_ROOT / "assets/characters/equipment/torso/ao_tien_hiep.glb"
 PREVIEW_DIR = Path(

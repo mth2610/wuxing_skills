@@ -1,5 +1,5 @@
 // boss/boss_moclinh_def.c — DATA half: Boss Mộc Linh Đại Tinh (Mộc Tinh Cổ Thụ).
-// Real 3D skeletal animated boss (assets/models/boss_moclinh.glb).
+// Real 3D skeletal animated boss (assets/characters/bodies/humanoid/boss_moclinh.glb).
 // 7 animation clips: Idle_Combat, Walk_Heavy, Action_Roar, Attack_Slam,
 // Attack_Sweep, React_Stagger, Bind_TPose.
 
@@ -17,9 +17,9 @@
 #define PI 3.14159265358979323846f
 #endif
 
-#define BOSS_MOCLINH_MODEL_PATH "assets/models/boss_moclinh_mesh.glb"
-#define BOSS_MOCLINH_ANIMS_PATH "assets/models/boss_moclinh_anims.glb"
-#define BOSS_MOCLINH_FALLBACK "assets/models/boss_moclinh.glb"
+#define BOSS_MOCLINH_MODEL_PATH "assets/characters/bodies/humanoid/boss_moclinh_mesh.glb"
+#define BOSS_MOCLINH_ANIMS_PATH "assets/characters/bodies/humanoid/boss_moclinh_anims.glb"
+#define BOSS_MOCLINH_FALLBACK "assets/characters/bodies/humanoid/boss_moclinh.glb"
 #define BOSS_MOCLINH_SCALE 0.52f // ~5.3m tall in meter-scale arena
 
 typedef enum

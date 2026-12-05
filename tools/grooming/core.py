@@ -152,7 +152,7 @@ class FaceProfile:
 
 
 FACE_PROFILES = {
-    # Calibrated directly against assets/characters/bodies/human_body.glb
+    # Calibrated directly against assets/characters/bodies/humanoid/human_body.glb
     # (chin_y=1.560, skull_top_y=1.792 -> skull_h=0.232, skull_half_w=0.075)
     "male": FaceProfile(
         name="male",

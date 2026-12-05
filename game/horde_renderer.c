@@ -832,14 +832,14 @@ void HordeRenderer_Init(void) {
 
     // 3. Load Rigged Skeletal Archetypes (humanoid_anims.glb shared across all humanoid monsters!)
     const char *kHumanoidAnims = "assets/characters/animations/humanoid_anims.glb";
-    if (FileExists("assets/models/monsters/nt_human_swarmer.glb")) {
-        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/models/monsters/nt_human_swarmer.glb", kHumanoidAnims);
+    if (FileExists("assets/characters/bodies/humanoid/nt_human_swarmer.glb")) {
+        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/humanoid/nt_human_swarmer.glb", kHumanoidAnims);
     } else {
-        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/models/monsters/nt_serpent_viper.glb", NULL);
+        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/serpent/nt_serpent_viper.glb", NULL);
     }
-    LoadSkinnedArchetype(&s_skinned[MONSTER_RANGED_CASTER], "assets/models/monsters/nt_human_caster.glb",  kHumanoidAnims);
-    LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER],        "assets/models/monsters/nt_human_leaper.glb",  kHumanoidAnims);
-    LoadSkinnedArchetype(&s_skinned[MONSTER_ELITE_GUARD],   "assets/models/monsters/nt_human_brute.glb",   kHumanoidAnims);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_RANGED_CASTER], "assets/characters/bodies/humanoid/nt_human_caster.glb",  kHumanoidAnims);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER],        "assets/characters/bodies/humanoid/nt_human_leaper.glb",  kHumanoidAnims);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_ELITE_GUARD],   "assets/characters/bodies/humanoid/nt_human_brute.glb",   kHumanoidAnims);
 
     // 4. Fallback / Non-skinned Archetypes
     static const Color kScarabZones[3] = { { 40, 34, 34, 0 }, { 168, 130, 74, 128 }, { 255, 148, 26, 255 } };
@@ -848,11 +848,11 @@ void HordeRenderer_Init(void) {
     static const Color kLeaperZones[4] = { { 44, 32, 30, 0 }, { 126, 98, 66, 128 }, { 255, 126, 22, 255 }, { 230, 216, 188, 64 } };
 
     if (!s_skinned[MONSTER_SWARM_MELEE].ready) {
-        s_meshKind[MONSTER_SWARM_MELEE] = LoadMergedMonsterMesh("assets/models/monsters/nt_swarm_scarab.glb", kScarabZones, 3, 0.28f, 0.55f, 0.34f, 0.16f, 6);
+        s_meshKind[MONSTER_SWARM_MELEE] = LoadMergedMonsterMesh("assets/characters/bodies/arthropod/nt_swarm_scarab.glb", kScarabZones, 3, 0.28f, 0.55f, 0.34f, 0.16f, 6);
     }
-    s_meshKind[MONSTER_RANGED_CASTER] = LoadMergedMonsterMesh("assets/models/monsters/nt_caster_idol.glb", kCasterZones, 4, 0.24f, 0.72f, 0.24f, 0.28f, 5);
-    s_meshKind[MONSTER_ELITE_GUARD]   = LoadMergedMonsterMesh("assets/models/monsters/nt_elite_golem.glb", kGolemZones, 3, 0.42f, 0.92f, 0.38f, 0.25f, 8);
-    s_meshKind[MONSTER_LEAPER]        = LoadMergedMonsterMesh("assets/models/monsters/nt_leaper_stalker.glb", kLeaperZones, 4, 0.24f, 0.44f, 0.48f, 0.14f, 6);
+    s_meshKind[MONSTER_RANGED_CASTER] = LoadMergedMonsterMesh("assets/characters/bodies/humanoid/nt_caster_idol.glb", kCasterZones, 4, 0.24f, 0.72f, 0.24f, 0.28f, 5);
+    s_meshKind[MONSTER_ELITE_GUARD]   = LoadMergedMonsterMesh("assets/characters/bodies/humanoid/nt_elite_golem.glb", kGolemZones, 3, 0.42f, 0.92f, 0.38f, 0.25f, 8);
+    s_meshKind[MONSTER_LEAPER]        = LoadMergedMonsterMesh("assets/characters/bodies/quadruped/nt_leaper_stalker.glb", kLeaperZones, 4, 0.24f, 0.44f, 0.48f, 0.14f, 6);
 
     s_meshShadow = BuildShadowDiscMesh(8);
     s_meshBolt   = BuildLowPolySilhouette(0.14f, 0.14f, 0.36f, 0.04f, 4);

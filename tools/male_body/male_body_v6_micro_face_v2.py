@@ -1778,7 +1778,7 @@ def main():
     parser = argparse.ArgumentParser(description='Build game-ready 20-bone Mixamo T-Pose Male Body V6 GLBs.')
     parser.add_argument('--out-dir', type=Path, default=root, help='Output directory for human_body.glb & human_body_shorts.glb')
     parser.add_argument('--game-out', type=Path, default=None, help='Optional extra copy destination for human_body.glb')
-    parser.add_argument('--install', action='store_true', help='Copy human_body.glb directly to assets/characters/bodies/human_body.glb')
+    parser.add_argument('--install', action='store_true', help='Copy human_body.glb directly to assets/characters/bodies/humanoid/human_body.glb')
     parser.add_argument('--keep-intermediates', action='store_true', help='Keep intermediate 40-joint A-pose GLBs and master_skeleton_40.json in out-dir')
     parser.add_argument('--version', choices=['anatomy', 'v4', 'v5', 'v6', 'all'], default='v6')
     parser.add_argument('--preview', action='store_true', help='Render 4-view PNGs (requires vtk, Pillow)')
@@ -1808,7 +1808,7 @@ def main():
             export_game_tpose_20(work_dir / 'male_body_refined_shorts.glb', out_dir / 'human_body_shorts.glb', source)
 
         if args.install and args.version in ('v5', 'v6', 'all'):
-            dst = repo_root / 'assets/characters/bodies/human_body.glb'
+            dst = repo_root / 'assets/characters/bodies/humanoid/human_body.glb'
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes((out_dir / 'human_body.glb').read_bytes())
             print('Installed game-ready GLB ->', dst)

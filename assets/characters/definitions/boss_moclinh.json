@@ -4,7 +4,7 @@
   "tier": "BOSS",
   "scale": 1.8,
   "loadout": {
-    "base_body": "assets/characters/bodies/boss_moclinh_base.glb",
+    "base_body": "assets/characters/bodies/humanoid/boss_moclinh_base.glb",
     "torso": "",
     "legs": "",
     "weapon_r": "assets/characters/equipment/weapons/kiem_thuan_thien.glb",
@@ -18,5 +18,5 @@
       "rot": [0.0, 0.0, 0.0]
     }
   },
-  "animations": "assets/models/boss_moclinh_anims.glb"
+  "animations": "assets/characters/bodies/humanoid/boss_moclinh_anims.glb"
 }
