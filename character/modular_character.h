@@ -25,6 +25,7 @@
 #define MODULAR_MAX_SOCKETS        8
 #define MODULAR_MAX_ITEMS        256
 #define MODULAR_MAX_MINION_BATCH  64
+#define MODULAR_MAX_BODY_COVERAGE  4
 
 // Equipment slots (15 granular slots supporting Modular & Full Outfits)
 typedef enum {
@@ -60,6 +61,12 @@ typedef enum {
     MODULAR_TIER_MINION    // Up to 50 swarm units: clustered pose sharing (single skinning pass)
 } ModularTier;
 
+// One authored coverage mask for a specific base body's mesh layout.
+typedef struct {
+    char     bodyId[48];
+    uint32_t hiddenMeshes;
+} ModularBodyCoverage;
+
 // Registered item in the asset library
 typedef struct {
     char        id[48];
@@ -70,6 +77,7 @@ typedef struct {
     Model       model;
     bool        loaded;
     bool        hasClothBones;  // Precomputed: true if model skeleton contains any `cloth*` bone
+    ModularBodyCoverage bodyCoverage[MODULAR_MAX_BODY_COVERAGE];
 } ModularItemDef;
 
 // Active loadout for an entity (what it wears and wields)
@@ -116,6 +124,7 @@ void ModularSystem_Shutdown(void);
 int  ModularSystem_RegisterItem(const char *id, ModularSlot slot, bool isSkinned,
                                 const char *boneSocket, Vector3 offsetPos, Vector3 offsetRotEuler,
                                 const char *modelGlbPath);
+void ModularSystem_SetBodyCoverage(int itemIndex, const ModularBodyCoverage coverage[MODULAR_MAX_BODY_COVERAGE]);
 
 // Lookup item by ID (O(1) hash lookup)
 int  ModularSystem_FindItem(const char *id);

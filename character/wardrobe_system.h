@@ -88,6 +88,7 @@ typedef struct {
     WardrobeItemType    itemType;
     uint32_t            occupiedSlots;  // Bitmask of slots occupied if FULL_OUTFIT
     bool                hideBaseBody;   // Suppress base naked body to eliminate clipping
+    ModularBodyCoverage bodyCoverage[MODULAR_MAX_BODY_COVERAGE];
     WardrobeElement     element;
     WardrobeRarity      rarity;
     WardrobeUnlockType  unlockType;     // Cách thức thu thập trong game online

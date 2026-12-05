@@ -8,6 +8,7 @@
 #include "ai/ai.h"
 #include "entities/entities.h"
 #include "environment/environment_system.h"
+#include "cgltf.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
@@ -26,7 +27,7 @@ static const char *HORDE_SKINNED_VS =
     "in vec3 vertexPosition;\n"
     "in vec2 vertexTexCoord;\n"
     "in vec3 vertexNormal;\n"
-    "in vec4 vertexBoneIds;\n"
+    "in vec4 vertexBoneIndices;\n"
     "in vec4 vertexBoneWeights;\n"
     "in mat4 instanceTransform;\n"
     "uniform mat4 mvp;\n"
@@ -68,7 +69,7 @@ static const char *HORDE_SKINNED_VS =
     "    for (int i = 0; i < 4; i++) {\n"
     "        float w = vertexBoneWeights[i];\n"
     "        if (w > 0.0001) {\n"
-    "            int b = int(vertexBoneIds[i] + 0.5);\n"
+    "            int b = int(vertexBoneIndices[i] + 0.5);\n"
     "            mat4 m0 = FetchBoneMat(b, r0);\n"
     "            mat4 m1 = FetchBoneMat(b, r1);\n"
     "            mat4 bm = m0 * (1.0 - frac) + m1 * frac;\n"
@@ -288,6 +289,7 @@ static const char *HORDE_FS =
 typedef enum {
     HORDE_CLIP_IDLE = 0,
     HORDE_CLIP_MOVE,
+    HORDE_CLIP_RUN,
     HORDE_CLIP_TELEGRAPH,
     HORDE_CLIP_STRIKE,
     HORDE_CLIP_DEATH,
@@ -295,16 +297,36 @@ typedef enum {
 } HordeClipSlot;
 
 typedef struct {
+    const char *strikeClip;
+    float walkCycleMeters;
+    float runCycleMeters;
+} HordeGait;
+
+typedef struct {
     bool      ready;
     Model     model;
-    Material  mat;
+    unsigned int boneIndicesVbo;
+    unsigned int boneWeightsVbo;
     Texture2D boneTex;       // RGBA32F: (boneCount*4) x totalFrames
-    Texture2D emissiveTex;
-    bool      hasEmissiveTex;
     int       boneCount;
     int       clipStartRow[HORDE_CLIP_COUNT];
     int       clipFrameCount[HORDE_CLIP_COUNT];
+    const HordeGait *gait;
 } HordeSkinnedArchetype;
+
+typedef struct {
+    Vector3 position;
+    double sampleTime;
+    unsigned int drawFrame;
+    MonsterKind kind;
+    HordeClipSlot clip;
+    float speed;
+    float gaitPhase;
+    float strikeSeconds;
+} HordeCreaturePlayback;
+
+static HordeCreaturePlayback s_creaturePlayback[MAX_AGENTS];
+static unsigned int s_drawFrame;
 
 static bool     s_ready = false;
 
@@ -315,7 +337,7 @@ static int      s_locSunToLight = -1, s_locSunColor = -1, s_locSkyColor = -1, s_
 static int      s_locViewPos = -1, s_locFogColor = -1, s_locFogStart = -1, s_locFogEnd = -1, s_locFogEnabled = -1;
 
 static Shader   s_skinnedShader = { 0 };
-static int      s_skLocBoneTex = -1, s_skLocBoneCount = -1, s_skLocEmissiveTex = -1, s_skLocHasEmissive = -1;
+static int      s_skLocBoneCount = -1, s_skLocHasEmissive = -1;
 static int      s_skLocSunToLight = -1, s_skLocSunColor = -1, s_skLocSkyColor = -1, s_skLocGroundColor = -1;
 static int      s_skLocViewPos = -1, s_skLocFogColor = -1, s_skLocFogStart = -1, s_skLocFogEnd = -1, s_skLocFogEnabled = -1;
 
@@ -334,25 +356,75 @@ static Matrix TransformToMatrix(Transform t) {
         MatrixTranslate(t.translation.x, t.translation.y, t.translation.z));
 }
 
-static int FindAnimBoneIndex(const ModelAnimation *anim, const char *boneName, int hint) {
-    (void)boneName;
-    return (hint >= 0 && hint < anim->boneCount) ? hint : -1;
-}
-
 static HordeClipSlot ClassifyClipName(const char *name) {
     if (!name) return HORDE_CLIP_MOVE;
     if (strcmp(name, "idle") == 0 || strstr(name, "Idle") || strstr(name, "idle")) return HORDE_CLIP_IDLE;
+    if (strcmp(name, "run") == 0) return HORDE_CLIP_RUN;
     if (strcmp(name, "running") == 0 || strcmp(name, "walk") == 0 || strstr(name, "Slither")) return HORDE_CLIP_MOVE;
-    if (strstr(name, "Telegraph") || strstr(name, "telegraph") || strcmp(name, "casting") == 0) return HORDE_CLIP_TELEGRAPH;
+    if (strstr(name, "Telegraph") || strstr(name, "telegraph") || strcmp(name, "casting") == 0 ||
+        strstr(name, "shell_guard")) return HORDE_CLIP_TELEGRAPH;
     if (strstr(name, "Strike") || strstr(name, "strike") || strstr(name, "Attack") ||
-        strstr(name, "punch") || strstr(name, "swiping") || strstr(name, "slammer")) return HORDE_CLIP_STRIKE;
+        strstr(name, "punch") || strstr(name, "swiping") || strstr(name, "slammer") ||
+        strstr(name, "ram") || strstr(name, "slam") || strstr(name, "whip") || strstr(name, "snap") ||
+        strstr(name, "sting") || strstr(name, "pounce")) return HORDE_CLIP_STRIKE;
     if (strstr(name, "Death") || strstr(name, "death") || strcmp(name, "jumping_down") == 0) return HORDE_CLIP_DEATH;
     return HORDE_CLIP_MOVE;
 }
 
-static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlbPath, const char *animGlbPath) {
+// Raylib samples clips in the order of the first skin's joints. A separate bank
+// may use a different order from the mesh, even when the rigs are identical.
+static bool MapHordeAnimationBones(const ModelSkeleton *skeleton, const char *animPath,
+                                   int animBoneCount, int *boneMap) {
+    int size = 0;
+    unsigned char *bytes = LoadFileData(animPath, &size);
+    if (!bytes) return false;
+    cgltf_options options = { 0 };
+    cgltf_data *data = NULL;
+    int matched = 0;
+    if (cgltf_parse(&options, bytes, size, &data) == cgltf_result_success &&
+        data->skins_count > 0 && data->skins[0].joints_count == (cgltf_size)animBoneCount) {
+        const cgltf_skin *skin = &data->skins[0];
+        for (int b = 0; b < skeleton->boneCount; b++) {
+            boneMap[b] = -1;
+            for (int a = 0; a < animBoneCount; a++) {
+                const char *name = skin->joints[a]->name;
+                if (name && strcmp(name, skeleton->bones[b].name) == 0) {
+                    boneMap[b] = a;
+                    matched++;
+                    break;
+                }
+            }
+        }
+    }
+    if (data) cgltf_free(data);
+    UnloadFileData(bytes);
+    return matched > 0;
+}
+
+static bool UploadHordeSkinAttributes(HordeSkinnedArchetype *arch, const Mesh *mesh) {
+    if (!mesh->boneIndices || !mesh->boneWeights || !rlEnableVertexArray(mesh->vaoId)) return false;
+
+    // Raylib keeps these arrays on the CPU in its default configuration. Upload
+    // just the horde attributes so the rest of the game retains CPU skinning.
+    arch->boneIndicesVbo = rlLoadVertexBuffer(mesh->boneIndices, mesh->vertexCount * 4, false);
+    if (arch->boneIndicesVbo) {
+        rlSetVertexAttribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_BONEINDICES, 4, RL_UNSIGNED_BYTE, false, 0, 0);
+        rlEnableVertexAttribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_BONEINDICES);
+    }
+    arch->boneWeightsVbo = rlLoadVertexBuffer(mesh->boneWeights, mesh->vertexCount * 4 * (int)sizeof(float), false);
+    if (arch->boneWeightsVbo) {
+        rlSetVertexAttribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_BONEWEIGHTS, 4, RL_FLOAT, false, 0, 0);
+        rlEnableVertexAttribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_BONEWEIGHTS);
+    }
+    rlDisableVertexArray();
+    rlDisableVertexBuffer();
+    return arch->boneIndicesVbo && arch->boneWeightsVbo;
+}
+
+static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlbPath,
+                                 const char *animGlbPath, const HordeGait *gait) {
     memset(out, 0, sizeof(*out));
-    if (!meshGlbPath || !FileExists(meshGlbPath)) return false;
+    if (s_skLocBoneCount < 0 || !meshGlbPath || !FileExists(meshGlbPath)) return false;
     const char *aPath = (animGlbPath && FileExists(animGlbPath)) ? animGlbPath : meshGlbPath;
 
     Model mdl = LoadModel(meshGlbPath);
@@ -364,6 +436,17 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     int animCount = 0;
     ModelAnimation *anims = LoadModelAnimations(aPath, &animCount);
     if (!anims || animCount <= 0) {
+        UnloadModelAnimations(anims, 0);
+        UnloadModel(mdl);
+        return false;
+    }
+
+    int boneCount = mdl.skeleton.boneCount;
+    int *boneMap = MemAlloc((size_t)boneCount * sizeof(*boneMap));
+    if (!boneMap || !MapHordeAnimationBones(&mdl.skeleton, aPath, anims[0].boneCount, boneMap)) {
+        TraceLog(LOG_WARNING, "HORDE_RENDERER: Cannot match the rig of '%s' to '%s'", meshGlbPath, aPath);
+        MemFree(boneMap);
+        UnloadModelAnimations(anims, animCount);
         UnloadModel(mdl);
         return false;
     }
@@ -374,6 +457,8 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     for (int a = 0; a < animCount; a++) {
         HordeClipSlot slot = ClassifyClipName(anims[a].name);
         if (slotAnimIdx[slot] < 0) slotAnimIdx[slot] = a;
+        if (gait && strcmp("walk", anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_MOVE] = a;
+        if (gait && strcmp(gait->strikeClip, anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_STRIKE] = a;
     }
     int fallbackAnim = (slotAnimIdx[HORDE_CLIP_MOVE] >= 0) ? slotAnimIdx[HORDE_CLIP_MOVE] : 0;
     for (int s = 0; s < HORDE_CLIP_COUNT; s++) {
@@ -384,6 +469,7 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     int totalRows = 0;
     for (int s = 0; s < HORDE_CLIP_COUNT; s++) {
         int aIdx = slotAnimIdx[s];
+        if (s == HORDE_CLIP_RUN && aIdx == slotAnimIdx[HORDE_CLIP_MOVE]) continue;
         int kc = anims[aIdx].keyframeCount;
         if (kc < 1) kc = 1;
         out->clipStartRow[s] = totalRows;
@@ -391,14 +477,15 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
         totalRows += kc + 1;
     }
 
-    int boneCount = mdl.skeleton.boneCount;
     int texW = boneCount * 4;
     int texH = totalRows;
 
     float *pixels = (float *)MemAlloc((size_t)texW * (size_t)texH * 4u * sizeof(float));
     Matrix *invBind = (Matrix *)MemAlloc((size_t)boneCount * sizeof(Matrix));
     if (!pixels || !invBind) {
-        MemFree(pixels); MemFree(invBind);
+        MemFree(pixels);
+        MemFree(invBind);
+        MemFree(boneMap);
         UnloadModelAnimations(anims, animCount);
         UnloadModel(mdl);
         return false;
@@ -412,14 +499,15 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     for (int s = 0; s < HORDE_CLIP_COUNT; s++) {
         const ModelAnimation *anim = &anims[slotAnimIdx[s]];
         int kc = out->clipFrameCount[s];
+        if (kc == 0) continue;
         int startRow = out->clipStartRow[s];
-
+        bool loop = s == HORDE_CLIP_IDLE || s == HORDE_CLIP_MOVE || s == HORDE_CLIP_RUN;
         for (int f = 0; f <= kc; f++) {
-            int srcFrame = (f < kc) ? f : ((s == HORDE_CLIP_IDLE || s == HORDE_CLIP_MOVE) ? 0 : (kc - 1));
+            int srcFrame = (f < kc) ? f : (loop ? 0 : kc - 1);
             int row = startRow + f;
             for (int b = 0; b < boneCount; b++) {
-                int ab = FindAnimBoneIndex(anim, mdl.skeleton.bones[b].name, b);
-                Matrix poseMat = (ab >= 0 && anim->keyframePoses)
+                int ab = boneMap[b];
+                Matrix poseMat = (ab >= 0 && ab < anim->boneCount && anim->keyframePoses)
                                      ? TransformToMatrix(anim->keyframePoses[srcFrame][ab])
                                      : TransformToMatrix(mdl.skeleton.bindPose[b]);
                 Matrix skin = MatrixMultiply(invBind[b], poseMat);
@@ -434,6 +522,7 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     }
 
     MemFree(invBind);
+    MemFree(boneMap);
     UnloadModelAnimations(anims, animCount);
 
     Image img = {
@@ -444,22 +533,24 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
         .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32
     };
     out->boneTex = LoadTextureFromImage(img);
+    MemFree(pixels);
+    if (!out->boneTex.id || !UploadHordeSkinAttributes(out, &mdl.meshes[0])) {
+        if (out->boneTex.id) UnloadTexture(out->boneTex);
+        rlUnloadVertexBuffer(out->boneIndicesVbo);
+        rlUnloadVertexBuffer(out->boneWeightsVbo);
+        UnloadModel(mdl);
+        return false;
+    }
     SetTextureFilter(out->boneTex, TEXTURE_FILTER_POINT);
     SetTextureWrap(out->boneTex, TEXTURE_WRAP_CLAMP);
-    MemFree(pixels);
 
     out->model = mdl;
     out->boneCount = boneCount;
-    out->mat = mdl.materials[0];
-    out->mat.shader = s_skinnedShader;
-    if (mdl.materials[0].maps[MATERIAL_MAP_EMISSION].texture.id > 0) {
-        out->emissiveTex = mdl.materials[0].maps[MATERIAL_MAP_EMISSION].texture;
-        out->hasEmissiveTex = true;
-    }
-    out->ready = (out->boneTex.id > 0);
+    out->gait = gait;
+    out->ready = true;
     TraceLog(LOG_INFO, "HORDE_RENDERER: Skinned archetype '%s' ready (bones=%d, clips=%d, boneTex=%dx%d)",
              meshGlbPath, boneCount, animCount, texW, texH);
-    return out->ready;
+    return true;
 }
 
 static bool ExtractGlbTexcoord1(const char *glbPath, const Model *mdl, float *outUv2, int totalVerts) {
@@ -745,23 +836,88 @@ static void DrawInstancedBatch(Mesh mesh, int kind, const Matrix *xf, int count,
 
 static void DrawSkinnedInstancedBatch(HordeSkinnedArchetype *arch, const Matrix *xf, int count) {
     if (!arch || !arch->ready || count <= 0 || arch->model.meshCount <= 0) return;
+    const Material *source = &arch->model.materials[arch->model.meshMaterial[0]];
+    // DrawMeshInstanced binds 12 Raylib material maps. Use its height slot for
+    // the animation atlas so albedo, emission, and bone matrices each get a unit.
+    MaterialMap maps[12] = { 0 };
+    maps[MATERIAL_MAP_ALBEDO] = source->maps[MATERIAL_MAP_ALBEDO];
+    maps[MATERIAL_MAP_EMISSION] = source->maps[MATERIAL_MAP_EMISSION];
+    maps[MATERIAL_MAP_HEIGHT].texture = arch->boneTex;
+    Material material = { .shader = s_skinnedShader, .maps = maps };
+    float hasEmission = maps[MATERIAL_MAP_EMISSION].texture.id != 0 ? 1.0f : 0.0f;
+
     BeginShaderMode(s_skinnedShader);
     SetShaderValue(s_skinnedShader, s_skLocBoneCount, &arch->boneCount, SHADER_UNIFORM_INT);
-    SetShaderValueTexture(s_skinnedShader, s_skLocBoneTex, arch->boneTex);
-    float hasEm = arch->hasEmissiveTex ? 1.0f : 0.0f;
-    SetShaderValue(s_skinnedShader, s_skLocHasEmissive, &hasEm, SHADER_UNIFORM_FLOAT);
-    if (arch->hasEmissiveTex) {
-        SetShaderValueTexture(s_skinnedShader, s_skLocEmissiveTex, arch->emissiveTex);
-    }
-    DrawMeshInstanced(arch->model.meshes[0], arch->mat, xf, count);
+    SetShaderValue(s_skinnedShader, s_skLocHasEmissive, &hasEmission, SHADER_UNIFORM_FLOAT);
+    DrawMeshInstanced(arch->model.meshes[0], material, xf, count);
     EndShaderMode();
 }
 
-static float ComputeSkinnedFrameRow(const HordeSkinnedArchetype *arch, const AIMonsterRenderInfo *m, float now) {
+static float ComputeCreatureFrameRow(const HordeSkinnedArchetype *arch, const AIMonsterRenderInfo *m,
+                                     double now, HordeCreaturePlayback *playback) {
+    const float strikeDuration = 0.38f;
+    float dt = (float)(now - playback->sampleTime);
+    float dx = m->pos.x - playback->position.x;
+    float dz = m->pos.z - playback->position.z;
+    float distanceSq = dx * dx + dz * dz;
+    bool continuous = playback->drawFrame != 0 && playback->drawFrame == s_drawFrame - 1 &&
+                      playback->kind == m->kind && dt > 0.0f && dt <= 0.25f && distanceSq < 4.0f;
+    if (!continuous) {
+        *playback = (HordeCreaturePlayback){ 0 };
+        dt = 0.0f;
+    }
+
+    float distance = continuous ? sqrtf(distanceSq) : 0.0f;
+    if (continuous) playback->speed = Lerp(playback->speed, distance / dt, dt / (dt + 0.05f));
+    playback->position = m->pos;
+    playback->sampleTime = now;
+    playback->drawFrame = s_drawFrame;
+    playback->kind = m->kind;
+
+    int runFrames = arch->clipFrameCount[HORDE_CLIP_RUN] - 1;
+    float scale = fmaxf(m->scale, 0.1f);
+    float runSpeed = runFrames > 0 ? arch->gait->runCycleMeters * scale * 60.0f / (float)runFrames : 0.0f;
+    bool finishStrike = m->state == MON_STATE_RECOVER && playback->clip == HORDE_CLIP_STRIKE &&
+                        playback->strikeSeconds < strikeDuration;
+    HordeClipSlot slot = HORDE_CLIP_IDLE;
+    if (m->state == MON_STATE_TELEGRAPH) slot = HORDE_CLIP_TELEGRAPH;
+    else if (m->state == MON_STATE_STRIKE || finishStrike) slot = HORDE_CLIP_STRIKE;
+    else if (playback->speed > 0.12f * scale) {
+        float runThreshold = runSpeed * (playback->clip == HORDE_CLIP_RUN ? 0.70f : 0.90f);
+        slot = runFrames > 0 && playback->speed >= runThreshold ? HORDE_CLIP_RUN : HORDE_CLIP_MOVE;
+    }
+
+    float span = (float)(arch->clipFrameCount[slot] - 1);
+    float phase = 0.0f;
+    if (slot == HORDE_CLIP_STRIKE) {
+        playback->strikeSeconds = playback->clip == slot ? playback->strikeSeconds + dt : 0.0f;
+        phase = fminf(1.0f, playback->strikeSeconds / strikeDuration);
+    } else if (slot == HORDE_CLIP_TELEGRAPH) {
+        phase = Clamp(m->telegraphFrac, 0.0f, 1.0f);
+    } else if (slot == HORDE_CLIP_MOVE || slot == HORDE_CLIP_RUN) {
+        // Both GLB banks contain in-place gait cycles. Advance the authored
+        // pose with planar travel and cap cadence when gameplay moves faster.
+        float stride = slot == HORDE_CLIP_RUN ? arch->gait->runCycleMeters : arch->gait->walkCycleMeters;
+        float cycles = fminf(distance / (stride * scale), 120.0f * dt / fmaxf(span, 1.0f));
+        playback->gaitPhase = fmodf(playback->gaitPhase + cycles, 1.0f);
+        phase = playback->gaitPhase;
+    } else if (span > 0.0f) {
+        phase = (float)fmod(now * 60.0 / span + (double)m->agentId * 0.137, 1.0);
+    }
+    playback->clip = slot;
+    return (float)arch->clipStartRow[slot] + phase * fmaxf(span, 0.0f);
+}
+
+static float ComputeSkinnedFrameRow(const HordeSkinnedArchetype *arch, const AIMonsterRenderInfo *m, double now) {
+    if (arch->gait && m->agentId >= 0 && m->agentId < MAX_AGENTS) {
+        return ComputeCreatureFrameRow(arch, m, now, &s_creaturePlayback[m->agentId]);
+    }
+
     HordeClipSlot slot = HORDE_CLIP_MOVE;
     if (m->state == MON_STATE_GRAZE) slot = HORDE_CLIP_IDLE;
     else if (m->state == MON_STATE_TELEGRAPH) slot = HORDE_CLIP_TELEGRAPH;
     else if (m->state == MON_STATE_STRIKE) slot = HORDE_CLIP_STRIKE;
+    else if (m->state == MON_STATE_CHASE && arch->clipFrameCount[HORDE_CLIP_RUN] > 0) slot = HORDE_CLIP_RUN;
 
     int start = arch->clipStartRow[slot];
     int count = arch->clipFrameCount[slot];
@@ -770,6 +926,8 @@ static float ComputeSkinnedFrameRow(const HordeSkinnedArchetype *arch, const AIM
     float localFrame = 0.0f;
     if (slot == HORDE_CLIP_TELEGRAPH || slot == HORDE_CLIP_STRIKE) {
         localFrame = Clamp(m->telegraphFrac, 0.0f, 1.0f) * (float)(count - 1);
+    } else if (slot == HORDE_CLIP_RUN) {
+        localFrame = fmodf(now * 60.0f + m->animPhase * 4.0f, (float)(count - 1));
     } else if (slot == HORDE_CLIP_IDLE) {
         float t = fmodf(now * 24.0f + m->animPhase * 4.0f, (float)(count - 1));
         if (t < 0.0f) t += (float)(count - 1);
@@ -791,7 +949,7 @@ void HordeRenderer_Init(void) {
 
     // 1. Non-skinned construct shader
     s_shader = LoadShaderFromMemory(HORDE_VS, HORDE_FS);
-    s_shader.locs[SHADER_LOC_MATRIX_MODEL]      = GetShaderLocationAttrib(s_shader, "instanceTransform");
+    s_shader.locs[SHADER_LOC_VERTEX_INSTANCETRANSFORM] = GetShaderLocationAttrib(s_shader, "instanceTransform");
     s_shader.locs[SHADER_LOC_VERTEX_COLOR]      = GetShaderLocationAttrib(s_shader, "vertexColor");
     s_shader.locs[SHADER_LOC_VERTEX_TEXCOORD02] = GetShaderLocationAttrib(s_shader, "vertexTexCoord2");
     s_locTint        = GetShaderLocation(s_shader, "u_tint");
@@ -812,13 +970,13 @@ void HordeRenderer_Init(void) {
 
     // 2. GPU-instanced skeletal shader
     s_skinnedShader = LoadShaderFromMemory(HORDE_SKINNED_VS, HORDE_SKINNED_FS);
-    s_skinnedShader.locs[SHADER_LOC_MATRIX_MODEL]      = GetShaderLocationAttrib(s_skinnedShader, "instanceTransform");
-    s_skinnedShader.locs[SHADER_LOC_VERTEX_BONEIDS]    = GetShaderLocationAttrib(s_skinnedShader, "vertexBoneIds");
+    s_skinnedShader.locs[SHADER_LOC_VERTEX_INSTANCETRANSFORM] = GetShaderLocationAttrib(s_skinnedShader, "instanceTransform");
+    s_skinnedShader.locs[SHADER_LOC_VERTEX_BONEIDS]    = GetShaderLocationAttrib(s_skinnedShader, "vertexBoneIndices");
     s_skinnedShader.locs[SHADER_LOC_VERTEX_BONEWEIGHTS]= GetShaderLocationAttrib(s_skinnedShader, "vertexBoneWeights");
     s_skinnedShader.locs[SHADER_LOC_MAP_ALBEDO]        = GetShaderLocation(s_skinnedShader, "texture0");
-    s_skLocBoneTex     = GetShaderLocation(s_skinnedShader, "u_boneTex");
+    s_skinnedShader.locs[SHADER_LOC_MAP_HEIGHT]         = GetShaderLocation(s_skinnedShader, "u_boneTex");
     s_skLocBoneCount   = GetShaderLocation(s_skinnedShader, "u_boneCount");
-    s_skLocEmissiveTex = GetShaderLocation(s_skinnedShader, "u_emissiveTex");
+    s_skinnedShader.locs[SHADER_LOC_MAP_EMISSION]       = GetShaderLocation(s_skinnedShader, "u_emissiveTex");
     s_skLocHasEmissive = GetShaderLocation(s_skinnedShader, "u_hasEmissiveTex");
     s_skLocSunToLight  = GetShaderLocation(s_skinnedShader, "u_sunToLight");
     s_skLocSunColor    = GetShaderLocation(s_skinnedShader, "u_sunColor");
@@ -832,14 +990,18 @@ void HordeRenderer_Init(void) {
 
     // 3. Load Rigged Skeletal Archetypes (humanoid_anims.glb shared across all humanoid monsters!)
     const char *kHumanoidAnims = "assets/characters/animations/humanoid_anims.glb";
-    if (FileExists("assets/characters/bodies/humanoid/nt_human_swarmer.glb")) {
-        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/humanoid/nt_human_swarmer.glb", kHumanoidAnims);
-    } else {
-        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/serpent/nt_serpent_viper.glb", NULL);
+    const char *kQuadrupedAnims = "assets/characters/animations/quadruped_anims.glb";
+    const char *kArthropodAnims = "assets/characters/animations/arthropod_anims.glb";
+    static const HordeGait scorpionGait = { "claw_snap", 0.42f, 0.78f };
+    static const HordeGait quadrupedGait = { "headbutt_ram", 0.60f, 1.20f };
+    if (!LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/arthropod/nt_swarm_scarab.glb", kArthropodAnims, &scorpionGait) &&
+        !LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/humanoid/nt_human_swarmer.glb", kHumanoidAnims, NULL)) {
+        LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/serpent/nt_serpent_viper.glb", NULL, NULL);
     }
-    LoadSkinnedArchetype(&s_skinned[MONSTER_RANGED_CASTER], "assets/characters/bodies/humanoid/nt_human_caster.glb",  kHumanoidAnims);
-    LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER],        "assets/characters/bodies/humanoid/nt_human_leaper.glb",  kHumanoidAnims);
-    LoadSkinnedArchetype(&s_skinned[MONSTER_ELITE_GUARD],   "assets/characters/bodies/humanoid/nt_human_brute.glb",   kHumanoidAnims);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_RANGED_CASTER], "assets/characters/bodies/humanoid/nt_human_caster.glb", kHumanoidAnims, NULL);
+    if (!LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER], "assets/characters/bodies/quadruped/nt_leaper_stalker.glb", kQuadrupedAnims, &quadrupedGait))
+        LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER], "assets/characters/bodies/humanoid/nt_human_leaper.glb", kHumanoidAnims, NULL);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_ELITE_GUARD], "assets/characters/bodies/humanoid/nt_human_brute.glb", kHumanoidAnims, NULL);
 
     // 4. Fallback / Non-skinned Archetypes
     static const Color kScarabZones[3] = { { 40, 34, 34, 0 }, { 168, 130, 74, 128 }, { 255, 148, 26, 255 } };
@@ -866,6 +1028,8 @@ void HordeRenderer_Unload(void) {
         if (s_skinned[k].ready) {
             UnloadTexture(s_skinned[k].boneTex);
             UnloadModel(s_skinned[k].model);
+            rlUnloadVertexBuffer(s_skinned[k].boneIndicesVbo);
+            rlUnloadVertexBuffer(s_skinned[k].boneWeightsVbo);
             s_skinned[k].ready = false;
         }
         if (s_meshKind[k].vaoId > 0) UnloadMesh(s_meshKind[k]);
@@ -874,6 +1038,7 @@ void HordeRenderer_Unload(void) {
     UnloadMesh(s_meshBolt);
     UnloadShader(s_shader);
     UnloadShader(s_skinnedShader);
+    memset(s_creaturePlayback, 0, sizeof(s_creaturePlayback));
     s_ready = false;
 }
 
@@ -944,7 +1109,9 @@ void HordeRenderer_Draw3D(Camera3D cam) {
     cntWarnDisc = 0;
     cntWarnBeam = 0;
 
-    float now = (float)GetTime();
+    double sampleTime = GetTime();
+    float now = (float)sampleTime;
+    s_drawFrame++;
     const float maxDrawDistSq = 72.0f * 72.0f;
 
     for (int pass = 0; pass < 2; pass++) {
@@ -967,7 +1134,7 @@ void HordeRenderer_Draw3D(Camera3D cam) {
             Matrix M = MatrixMultiply(MatrixMultiply(S, R), T);
 
             if (s_skinned[k].ready) {
-                M.m3  = ComputeSkinnedFrameRow(&s_skinned[k], m, now);
+                M.m3  = ComputeSkinnedFrameRow(&s_skinned[k], m, sampleTime);
                 M.m7  = m->telegraphFrac;
                 M.m11 = m->hitFlash;
                 M.m15 = (float)m->state;

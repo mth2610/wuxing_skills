@@ -194,3 +194,20 @@ typedef struct CharacterAnimState {
 6. **Memory Ownership**: Models and animation clips are managed by `core/resource_manager.h`. Never call `UnloadModel()` or `UnloadModelAnimations()` directly within character state machines.
 7. **Graceful Degradation**: Every function safely no-ops if `CharacterModel_IsLoaded()` is false or if an item file is missing. The engine will never crash due to a missing asset.
 8. **No Direct `entities.h` Inclusion**: `character/` never includes `entities/entities.h`. The gameplay/sandbox layer maps entity combat intents to character animation slots.
+
+### Equipment body coverage
+
+Compatible skinned shirts, pants, boots, bracers, and full outfits fit against the active body's bind mesh. `garment_fit.c` subdivides long edges on coarse indexed garments, moves close-fitting surfaces outward, and blends body skin weights into those contact areas. Cloth-weighted drape keeps its authored influences. The same fit works across body IDs when the garments share the humanoid T-pose, scale, and bone naming.
+
+`modular_character.c` reuses the fitted meshes between frames and invalidates them on equipment or body changes. The fitted pants supply an inner surface for visible tops, robes, and boots. Automatic body clearance moves skin inward only where nearby garment surfaces cover a set of probes. Openings retain skin geometry. Rigid hats and masks use head bounds for width, depth, and placement.
+
+The optional `body_coverage` field in `item_catalog.json` maps base body item IDs to zero-based mesh indices. For example, `{"male_body": [1]}` hides mesh 1 of `male_body` while the item is visible. `wardrobe_system.c` parses up to four bodies per item and accepts indices 0 through 31.
+
+`modular_character.c` combines authored coverage from visible equipment. A valid authored entry uses the garment's baked fit on that body. Mesh indices refer to the base body's loaded mesh order. Keep that order when re-exporting, or update the item entries. Use separate primitives for skin fully covered by the item and leave margins at necklines, cuffs, and hems. Other body IDs use the automatic fit.
+
+## Patch Log
+
+| Date | Editor | Section edited | Based on which source | Tier |
+|---|---|---|---|---|
+| 2026-12-05 | Codex | Equipment body coverage | `wardrobe_system.c`, `modular_character.c` | Ground-truth |
+| 2026-12-05 | Codex | Cross-body fitting and clothing layers | `garment_fit.c`, `modular_character.c` | Ground-truth |

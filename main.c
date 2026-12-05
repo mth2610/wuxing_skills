@@ -2891,6 +2891,7 @@ int main(int argc, char **argv) {
   EmitterSystem_Unload();
   Audio_StopAllAndUnloadAliases();
   VFXModel_Unload();
+  ModularSystem_Shutdown();
   ResourceManager_Unload();
   Net_Shutdown();
   Audio_Shutdown();

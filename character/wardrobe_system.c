@@ -1051,6 +1051,36 @@ static bool JsonColor(WardJson v, Color *out)
     return true;
 }
 
+static bool JsonBodyCoverage(WardJson object, ModularBodyCoverage coverage[MODULAR_MAX_BODY_COVERAGE])
+{
+    if (!object.begin || *object.begin != '{') return false;
+
+    const char *cursor = NULL;
+    char bodyId[sizeof(coverage[0].bodyId)];
+    WardJson meshes;
+    int count = 0;
+    while (JsonNextMember(object, &cursor, bodyId, sizeof(bodyId), &meshes))
+    {
+        if (count >= MODULAR_MAX_BODY_COVERAGE || !Wardrobe_ValidId(bodyId) || *meshes.begin != '[')
+            return false;
+
+        uint32_t mask = 0;
+        const char *meshCursor = NULL;
+        WardJson mesh;
+        while (JsonNext(meshes, &meshCursor, &mesh))
+        {
+            float index;
+            if (!JsonFloat(mesh, &index) || index < 0.0f || index >= 32.0f || index != (int)index)
+                return false;
+            mask |= UINT32_C(1) << (int)index;
+        }
+        if (!mask) return false;
+        CopyStrBounded(coverage[count].bodyId, sizeof(coverage[count].bodyId), bodyId);
+        coverage[count++].hiddenMeshes = mask;
+    }
+    return true;
+}
+
 static bool JsonBool(WardJson v, bool fallback)
 {
     if (!v.begin) return fallback;
@@ -1177,6 +1207,10 @@ static bool Wardrobe_LoadItemObject(WardJson obj)
         else if (strcmp(key, "hide_base_body") == 0)
         {
             item.hideBaseBody = JsonBool(val, item.hideBaseBody);
+        }
+        else if (strcmp(key, "body_coverage") == 0)
+        {
+            if (!JsonBodyCoverage(val, item.bodyCoverage)) return false;
         }
         else if (strcmp(key, "bone_socket") == 0)
         {
@@ -1503,11 +1537,11 @@ bool PlayerWardrobe_ApplyToInstance(const PlayerWardrobe *pw, ModularInstance *i
     uint32_t occupied = (full && Wardrobe_ItemSlot(full) == MODULAR_SLOT_FULL_OUTFIT) ? full->occupiedSlots : 0u;
     bool hide = (full && Wardrobe_ItemSlot(full) == MODULAR_SLOT_FULL_OUTFIT && full->hideBaseBody);
 
-    int indices[MODULAR_SLOT_COUNT];
+    ModularLoadout loadout;
     // Resolve all registry indices first; do not mutate instance state on registry failure.
     for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
     {
-        indices[s] = -1;
+        loadout.itemIndices[s] = -1;
         const char *id = pw->equippedIds[s];
         if (!*id) continue;
 
@@ -1529,14 +1563,11 @@ bool PlayerWardrobe_ApplyToInstance(const PlayerWardrobe *pw, ModularInstance *i
                                              cat->modelPath);
         }
         if (reg < 0) return false;
-        indices[s] = reg;
+        ModularSystem_SetBodyCoverage(reg, cat->bodyCoverage);
+        loadout.itemIndices[s] = reg;
     }
 
-    inst->occupiedSlotsMask = occupied;
-    inst->hideBaseBody = hide;
-    for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
-        ModularInstance_EquipIndex(inst, (ModularSlot)s, indices[s]);
-    return true;
+    return ModularInstance_ApplyLoadout(inst, &loadout, occupied, hide);
 }
 
 WardrobeItemStats PlayerWardrobe_GetTotalStats(const PlayerWardrobe *pw)

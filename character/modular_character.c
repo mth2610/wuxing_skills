@@ -1,5 +1,6 @@
 // character/modular_character.c
 #include "character/modular_character.h"
+#include "character/garment_fit.h"
 #include "core/resource_manager.h"
 #include "core/surface_material.h"
 #include "core/time_fx.h"
@@ -41,39 +42,41 @@ typedef struct {
     Model  baseBodyFallback;
 } ModularInstanceVboCache;
 
-// ============================================================================
-// Universal Runtime Body Auto-Fit (Grooming + Clothing + Rigid Sockets)
-// ============================================================================
-// Automatically adapts ALL modular slots (HAIR, EYEBROWS, BEARD, TORSO, LEGS,
-// BOOTS, BRACERS, FULL_OUTFIT, plus HEADGEAR/MASK/WAIST/BACK sockets) to ANY
-// supported humanoid GLB lazily on first draw after equip; caches bind bounds.
-
 typedef struct {
     bool    valid;
     Vector3 headBone;    // model-space bind position of mixamorig:Head
     Vector3 center;      // head-bone-LOCAL center of skull
     Vector3 halfExtents; // head-bone-LOCAL half extents (upper cranium X/Z, chin..top Y)
     float   chinY;       // head-bone-LOCAL chin Y
-    // Torso & lower-body girth bounds (for clothing & waist/back sockets)
+    // Torso center for waist/back sockets.
     bool    bodyValid;
-    float   torsoHalfX, torsoHalfZ, torsoCenterZ;
-    float   legHalfX, legHalfZ, legCenterZ;
+    float   torsoCenterZ;
 } HeadBoundsInfo;
 
 typedef struct {
     const ModularInstance *owner;
     int   bodyIdx;
     int   itemIdx[BODY_REFIT_SLOTS];
+    int   innerItemIdx[BODY_REFIT_SLOTS];
     Model fitted[BODY_REFIT_SLOTS];
-    bool  hasOwnedVerts[BODY_REFIT_SLOTS];
+    bool  ownsGeometry[BODY_REFIT_SLOTS];
     const Mesh *bodySource;
     const Mesh *itemSources[BODY_REFIT_SLOTS];
 } GroomRefitEntry;
+
+typedef struct {
+    Model model;
+    const Mesh *bodySource;
+    uint32_t fittedSlots;
+    uint32_t occupiedSlots;
+    uint32_t authoredSlots;
+} BodyClearanceCache;
 
 // Render-thread-only cache. Stable node addresses, O(1) hash lookup, no fixed instance limit.
 typedef struct InstanceCache {
     ModularInstanceVboCache vbo;
     GroomRefitEntry groom;
+    BodyClearanceCache clearance;
     uint64_t clothFrame, trailFrame;
     bool clothFrameValid, trailFrameValid;
     double trailTime;
@@ -232,29 +235,46 @@ static inline int GroomSlotToIdx(int slot)
     }
 }
 
+static bool IsFittedClothing(ModularSlot slot)
+{
+    return slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_LEGS || slot == MODULAR_SLOT_BOOTS ||
+           slot == MODULAR_SLOT_BRACERS || slot == MODULAR_SLOT_FULL_OUTFIT;
+}
+
+static void UnloadRefittedModel(Model *model)
+{
+    for (int m = 0; m < model->meshCount; ++m)
+    {
+        free(model->meshes[m].vertices);
+        model->meshes[m].vertices = NULL;
+    }
+    CharacterModel_UnloadSkinnedClone(model);
+}
+
+static void ClearBodyClearance(BodyClearanceCache *cache)
+{
+    UnloadRefittedModel(&cache->model);
+    *cache = (BodyClearanceCache){0};
+}
+
 static void GroomRefit_UnloadSlot(GroomRefitEntry *e, int gi)
 {
     if (!e || gi < 0 || gi >= BODY_REFIT_SLOTS)
         return;
     if (e->fitted[gi].meshCount > 0)
     {
-        if (e->hasOwnedVerts[gi] && e->fitted[gi].meshes)
-        {
-            for (int m = 0; m < e->fitted[gi].meshCount; m++)
-            {
-                free(e->fitted[gi].meshes[m].vertices);
-                e->fitted[gi].meshes[m].vertices = NULL;
-            }
-        }
-        CharacterModel_UnloadSkinnedClone(&e->fitted[gi]);
+        if (e->ownsGeometry[gi]) GarmentFit_Unload(&e->fitted[gi], e->itemSources[gi]);
+        else UnloadRefittedModel(&e->fitted[gi]);
     }
     e->itemIdx[gi] = -1;
+    e->innerItemIdx[gi] = -1;
     e->itemSources[gi] = NULL;
-    e->hasOwnedVerts[gi] = false;
+    e->ownsGeometry[gi] = false;
 }
 
 static void ClearInstanceNode(InstanceCache *c)
 {
+    ClearBodyClearance(&c->clearance);
     for (int g = 0; g < BODY_REFIT_SLOTS; ++g)
         GroomRefit_UnloadSlot(&c->groom, g);
     for (int i = 0; i < MODULAR_SLOT_COUNT; ++i)
@@ -331,8 +351,7 @@ static HeadBoundsInfo MeasureBodyHeadBounds(Model bodyModel)
     // Single main pass measures head AABB + torso/leg AABB simultaneously and collects
     // local head vertices into a compact buffer so chin/cranium passes never re-scan body verts.
     float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f, minZ = 1e9f, maxZ = -1e9f;
-    float tMinX = 1e9f, tMaxX = -1e9f, tMinZ = 1e9f, tMaxZ = -1e9f;
-    float lMinX = 1e9f, lMaxX = -1e9f, lMinZ = 1e9f, lMaxZ = -1e9f;
+    float tMinZ = 1e9f, tMaxZ = -1e9f;
     int headCount = 0, tCnt = 0, lCnt = 0;
 
     Vector3 headStack[1024];
@@ -397,18 +416,12 @@ static HeadBoundsInfo MeasureBodyHeadBounds(Model bodyModel)
             {
                 if (y >= 1.00f && y <= 1.32f)
                 {
-                    if (x < tMinX) tMinX = x;
-                    if (x > tMaxX) tMaxX = x;
                     if (z < tMinZ) tMinZ = z;
                     if (z > tMaxZ) tMaxZ = z;
                     ++tCnt;
                 }
                 else if (y >= 0.15f && y <= 0.96f)
                 {
-                    if (x < lMinX) lMinX = x;
-                    if (x > lMaxX) lMaxX = x;
-                    if (z < lMinZ) lMinZ = z;
-                    if (z > lMaxZ) lMaxZ = z;
                     ++lCnt;
                 }
             }
@@ -461,12 +474,7 @@ static HeadBoundsInfo MeasureBodyHeadBounds(Model bodyModel)
 
     if (tCnt >= 16 && lCnt >= 16)
     {
-        hb.torsoHalfX = fmaxf(0.08f, 0.5f * (tMaxX - tMinX));
-        hb.torsoHalfZ = fmaxf(0.06f, 0.5f * (tMaxZ - tMinZ));
         hb.torsoCenterZ = 0.5f * (tMinZ + tMaxZ);
-        hb.legHalfX = fmaxf(0.08f, 0.5f * (lMaxX - lMinX));
-        hb.legHalfZ = fmaxf(0.06f, 0.5f * (lMaxZ - lMinZ));
-        hb.legCenterZ = 0.5f * (lMinZ + lMaxZ);
         hb.bodyValid = true;
     }
     return hb;
@@ -525,6 +533,18 @@ fail:
         clone->meshes[m].vertices = src.meshes[m].vertices;
     }
     return false;
+}
+
+static void UploadRefitVertices(Model model)
+{
+    for (int m = 0; m < model.meshCount; ++m)
+    {
+        Mesh *mesh = &model.meshes[m];
+        if (!mesh->vertices || mesh->vertexCount <= 0) continue;
+        int bytes = mesh->vertexCount * 3 * (int)sizeof(float);
+        if (mesh->animVertices) memcpy(mesh->animVertices, mesh->vertices, (size_t)bytes);
+        if (mesh->vboId) UpdateMeshBuffer(*mesh, SHADER_LOC_VERTEX_POSITION, mesh->vertices, bytes, 0);
+    }
 }
 
 typedef struct {
@@ -638,7 +658,8 @@ static const RefitPoint *RefitGrid_Nearest(const RefitGrid *grid, Vector3 p, flo
 static Model ModularVboCache_GetSlotModel(const ModularInstance *inst, int slot, int itemIdx, Model srcModel);
 
 static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int itemIdx,
-                                 Model srcModel, int bodyIdx, Model bodyModel)
+                                 Model srcModel, int bodyIdx, Model bodyModel,
+                                 int innerItemIdx, Model innerLayer)
 {
     int gi = GroomSlotToIdx(slot);
     if (gi < 0 || !inst || srcModel.meshCount <= 0 || bodyModel.meshCount <= 0)
@@ -648,29 +669,15 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
     const Vector3 refCenter = { 0.0000f,  0.0107f, 0.0244f };
     const Vector3 refHalf   = { 0.0800f,  0.1210f, 0.1036f };
     const float   refChinY  = -0.1104f;
-    const float   refTorsoHalfX = 0.2225f, refTorsoHalfZ = 0.1353f, refTorsoCZ =  0.0170f;
-    const float   refLegHalfX   = 0.1940f, refLegHalfZ   = 0.1180f, refLegCZ   = -0.0102f;
-
-    const bool isHeadSlot = (slot == MODULAR_SLOT_HAIR || slot == MODULAR_SLOT_EYEBROWS || slot == MODULAR_SLOT_BEARD);
-
-    HeadBoundsInfo tgt = GetBodyBounds(bodyIdx, bodyModel);
-    if (isHeadSlot ? !tgt.valid : !tgt.bodyValid)
-        return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
-
-    // Fast path: target body already matches canonical male_body.glb within tolerance -> untouched!
+    const bool isHeadSlot = !IsFittedClothing((ModularSlot)slot);
+    HeadBoundsInfo tgt = {0};
     if (isHeadSlot)
     {
+        tgt = GetBodyBounds(bodyIdx, bodyModel);
+        if (!tgt.valid) return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
         float dCenter = fabsf(tgt.center.x - refCenter.x) + fabsf(tgt.center.y - refCenter.y) + fabsf(tgt.center.z - refCenter.z);
-        float dHalf   = fabsf(tgt.halfExtents.x - refHalf.x) + fabsf(tgt.halfExtents.y - refHalf.y) + fabsf(tgt.halfExtents.z - refHalf.z);
+        float dHalf = fabsf(tgt.halfExtents.x - refHalf.x) + fabsf(tgt.halfExtents.y - refHalf.y) + fabsf(tgt.halfExtents.z - refHalf.z);
         if (dCenter < 0.005f && dHalf < 0.005f)
-            return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
-    }
-    else
-    {
-        float dBody = fabsf(tgt.torsoHalfX - refTorsoHalfX) + fabsf(tgt.torsoHalfZ - refTorsoHalfZ)
-                    + fabsf(tgt.torsoCenterZ - refTorsoCZ)  + fabsf(tgt.legHalfX - refLegHalfX)
-                    + fabsf(tgt.legHalfZ - refLegHalfZ)     + fabsf(tgt.legCenterZ - refLegCZ);
-        if (dBody < 0.008f)
             return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
     }
 
@@ -683,156 +690,32 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
         e->bodyIdx = bodyIdx;
         e->bodySource = bodyModel.meshes;
     }
-    if (e->itemIdx[gi] == itemIdx && e->itemSources[gi] == srcModel.meshes && ValidModel(e->fitted[gi]))
+    if (e->itemIdx[gi] == itemIdx && e->innerItemIdx[gi] == innerItemIdx &&
+        e->itemSources[gi] == srcModel.meshes && ValidModel(e->fitted[gi]))
         return e->fitted[gi];
 
     GroomRefit_UnloadSlot(e, gi);
+    if (!isHeadSlot)
+    {
+        int pushed = 0;
+        Model fitted = GarmentFit_Create(bodyModel, srcModel, innerLayer, (ModularSlot)slot, &pushed);
+        if (!ValidModel(fitted)) return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
+        e->fitted[gi] = fitted;
+        e->itemIdx[gi] = itemIdx;
+        e->innerItemIdx[gi] = innerItemIdx;
+        e->itemSources[gi] = srcModel.meshes;
+        e->ownsGeometry[gi] = true;
+        TraceLog(LOG_INFO, "MODULAR: Auto-fitted clothing slot %d (item %d) to body %d (%d adjusted vertices)",
+                 slot, itemIdx, bodyIdx, pushed);
+        return fitted;
+    }
+
     Model clone = CharacterModel_CloneSkinnedModel(srcModel);
     if (!ValidModel(clone)) return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
     if (!AllocateRefitVertices(&clone, srcModel))
     {
         CharacterModel_UnloadSkinnedClone(&clone);
         return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
-    }
-
-    // Body-clothing refit path (TORSO, LEGS, BOOTS, BRACERS, FULL_OUTFIT)
-    if (!isHeadSlot)
-    {
-        float tsx = Clamp(tgt.torsoHalfX / refTorsoHalfX, 0.80f, 1.24f);
-        float tsz = Clamp(tgt.torsoHalfZ / refTorsoHalfZ, 0.84f, 1.24f);
-        float tdz = Clamp((tgt.torsoCenterZ - refTorsoCZ) * 0.5f, -0.020f, 0.020f);
-        float lsx = Clamp(tgt.legHalfX / refLegHalfX, 0.84f, 1.22f);
-        float lsz = Clamp(tgt.legHalfZ / refLegHalfZ, 0.84f, 1.22f);
-        float ldz = Clamp((tgt.legCenterZ - refLegCZ) * 0.5f, -0.020f, 0.020f);
-
-        float bandYMin = (slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_BRACERS) ? 0.85f : 0.02f;
-        float bandYMax = (slot == MODULAR_SLOT_LEGS || slot == MODULAR_SLOT_BOOTS) ? 1.05f : 1.56f;
-        int bodySurfCnt = 0;
-        RefitPoint *bodyPoints = NULL;
-
-        // Collect target body surface points across all body meshes in the vertical band.
-        int totalBodyVerts = 0;
-        for (int mi = 0; mi < bodyModel.meshCount; ++mi)
-        {
-            if (bodyModel.meshes[mi].vertices && bodyModel.meshes[mi].normals && bodyModel.meshes[mi].vertexCount > 0)
-                totalBodyVerts += bodyModel.meshes[mi].vertexCount;
-        }
-        int step = (totalBodyVerts > 6000) ? (totalBodyVerts / 4000) : 1;
-        if (step < 1) step = 1;
-        int cap = totalBodyVerts / step + bodyModel.meshCount;
-        if (totalBodyVerts > 0 && (size_t)cap <= SIZE_MAX / sizeof(RefitPoint))
-            bodyPoints = (RefitPoint *)malloc((size_t)cap * sizeof(RefitPoint));
-
-        if (bodyPoints)
-        {
-            int orderCounter = 0;
-            for (int mi = 0; mi < bodyModel.meshCount; ++mi)
-            {
-                const Mesh *bm = &bodyModel.meshes[mi];
-                if (!bm->vertices || !bm->normals || bm->vertexCount <= 0) continue;
-                for (int i = 0; i < bm->vertexCount; i += step)
-                {
-                    float by = bm->vertices[i * 3 + 1];
-                    if (by < bandYMin || by > bandYMax) continue;
-                    Vector3 p = { bm->vertices[i * 3 + 0], by, bm->vertices[i * 3 + 2] };
-                    Vector3 n = { bm->normals[i * 3 + 0], bm->normals[i * 3 + 1], bm->normals[i * 3 + 2] };
-                    if (!FiniteVec(p) || !FiniteVec(n)) continue;
-                    float nLenSq = n.x * n.x + n.y * n.y + n.z * n.z;
-                    if (!isfinite(nLenSq) || nLenSq < 1e-10f) continue;
-                    float invN = 1.0f / sqrtf(nLenSq);
-                    if (bodySurfCnt < cap)
-                    {
-                        bodyPoints[bodySurfCnt++] = (RefitPoint){
-                            p, (Vector3){n.x * invN, n.y * invN, n.z * invN}, orderCounter++
-                        };
-                    }
-                }
-            }
-        }
-
-        const float minClr = (slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_FULL_OUTFIT) ? 0.012f : 0.008f;
-        const float maxSearchRadius = 0.04f; // 4.0 cm
-        const float maxSearchD2 = maxSearchRadius * maxSearchRadius;
-
-        RefitGrid grid;
-        bool hasGrid = RefitGrid_Build(&grid, bodyPoints, bodySurfCnt, maxSearchRadius);
-
-        int pushedCount = 0;
-        for (int m = 0; m < clone.meshCount; m++)
-        {
-            Mesh *mesh = &clone.meshes[m];
-            int vc = mesh->vertexCount;
-            if (vc <= 0 || !srcModel.meshes[m].vertices)
-                continue;
-            float *newV = mesh->vertices;
-            const float *srcV = srcModel.meshes[m].vertices;
-            for (int i = 0; i < vc; i++)
-            {
-                float vx = srcV[i * 3 + 0];
-                float vy = srcV[i * 3 + 1];
-                float vz = srcV[i * 3 + 2];
-
-                if (slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_FULL_OUTFIT)
-                {
-                    float upW = Clamp((vy - 0.86f) / 0.14f, 0.0f, 1.0f);
-                    float trunkW = 1.0f - Clamp((fabsf(vx) - 0.22f) / 0.14f, 0.0f, 1.0f);
-                    float effSx = 1.0f + ((lsx * (1.0f - upW) + tsx * upW) - 1.0f) * trunkW;
-                    float effSz = lsz * (1.0f - upW) + tsz * upW;
-                    float refCz = refLegCZ * (1.0f - upW) + refTorsoCZ * upW;
-                    float effDz = ldz * (1.0f - upW) + tdz * upW;
-                    vx = vx * effSx;
-                    vz = refCz + (vz - refCz) * effSz + effDz;
-                }
-                else if (slot == MODULAR_SLOT_LEGS || slot == MODULAR_SLOT_BOOTS)
-                {
-                    vx = vx * lsx;
-                    vz = refLegCZ + (vz - refLegCZ) * lsz + ldz;
-                }
-                else if (slot == MODULAR_SLOT_BRACERS)
-                {
-                    vz = refTorsoCZ + (vz - refTorsoCZ) * tsz + tdz;
-                }
-
-                // One-way outward anti-penetration push-out against target body surface
-                if (hasGrid && vy >= bandYMin && vy <= bandYMax)
-                {
-                    const RefitPoint *best = RefitGrid_Nearest(&grid, (Vector3){vx, vy, vz}, maxSearchD2);
-                    if (best)
-                    {
-                        Vector3 pn = best->pos;
-                        Vector3 nn = best->normal;
-                        float signedD = (vx - pn.x) * nn.x + (vy - pn.y) * nn.y + (vz - pn.z) * nn.z;
-                        if (signedD < minClr)
-                        {
-                            float push = minClr - signedD;
-                            vx += nn.x * push;
-                            vy += nn.y * push;
-                            vz += nn.z * push;
-                            pushedCount++;
-                        }
-                    }
-                }
-
-                newV[i * 3 + 0] = vx;
-                newV[i * 3 + 1] = vy;
-                newV[i * 3 + 2] = vz;
-            }
-            if (mesh->animVertices)
-                memcpy(mesh->animVertices, newV, (size_t)vc * 3 * sizeof(float));
-            if (mesh->vboId != NULL)
-                UpdateMeshBuffer(*mesh, SHADER_LOC_VERTEX_POSITION, newV, vc * 3 * (int)sizeof(float), 0);
-        }
-
-        RefitGrid_Free(&grid);
-        free(bodyPoints);
-
-        e->fitted[gi] = clone;
-        e->itemIdx[gi] = itemIdx;
-        e->hasOwnedVerts[gi] = true;
-        e->itemSources[gi] = srcModel.meshes;
-        TraceLog(LOG_INFO, "MODULAR: Auto-fitted clothing slot %d (item %d) to body %d (pushed %d verts out, minClr=%.1fmm)",
-                 slot, itemIdx, bodyIdx, pushedCount, minClr * 1000.0f);
-        return e->fitted[gi];
     }
 
     // Grooming refit path (HAIR, EYEBROWS, BEARD)
@@ -958,7 +841,6 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
 
     e->fitted[gi] = clone;
     e->itemIdx[gi] = itemIdx;
-    e->hasOwnedVerts[gi] = true;
     e->itemSources[gi] = srcModel.meshes;
     TraceLog(LOG_INFO, "MODULAR: Auto-fitted slot %d (item %d) to body %d (scale %.2fx%.2fx%.2f, shift %+.3fY %+.3fZ)",
              slot, itemIdx, bodyIdx, sx, sy, sz, tgt.center.y - refCenter.y, tgt.center.z - refCenter.z);
@@ -1121,6 +1003,12 @@ const ModularItemDef *ModularSystem_GetItem(int index)
     if (index < 0 || index >= s_itemCount)
         return NULL;
     return &s_itemRegistry[index];
+}
+
+void ModularSystem_SetBodyCoverage(int itemIndex, const ModularBodyCoverage coverage[MODULAR_MAX_BODY_COVERAGE])
+{
+    if (itemIndex < 0 || itemIndex >= s_itemCount || !coverage) return;
+    memcpy(s_itemRegistry[itemIndex].bodyCoverage, coverage, sizeof(s_itemRegistry[itemIndex].bodyCoverage));
 }
 
 // -----------------------------------------------------------------------------
@@ -1286,6 +1174,8 @@ bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *l
         }
 
         if (!cache) continue;
+        if (s == MODULAR_SLOT_BASE_BODY || IsFittedClothing((ModularSlot)s))
+            ClearBodyClearance(&cache->clearance);
         CharacterModel_UnloadSkinnedClone(&cache->vbo.slotClones[s]);
         cache->vbo.slotSourceIdx[s] = -1;
         cache->vbo.slotSources[s] = NULL;
@@ -1566,19 +1456,10 @@ static inline void DrawBatchBody(Model model, const ModularMinionBatchItem *item
 typedef struct {
     int bodyIndex;
     Model body;
-    bool fullOutfit, torso, legs;
+    uint32_t hiddenBodyMeshes;
+    uint32_t coveredSlots;
+    bool fullOutfit, torso, deflateTorso, deflateLegs;
 } ModularRenderLoadout;
-
-static ModularRenderLoadout GetRenderLoadout(const ModularInstance *inst)
-{
-    int bodyIndex = VisibleItem(inst, MODULAR_SLOT_BASE_BODY)
-        ? inst->loadout.itemIndices[MODULAR_SLOT_BASE_BODY] : -1;
-    Model body = (bodyIndex >= 0) ? s_itemRegistry[bodyIndex].model : CharacterModel_GetModel();
-    bool fullOutfit = VisibleItem(inst, MODULAR_SLOT_FULL_OUTFIT);
-    bool torso = fullOutfit || VisibleItem(inst, MODULAR_SLOT_TORSO);
-    bool legs = torso || VisibleItem(inst, MODULAR_SLOT_LEGS);
-    return (ModularRenderLoadout){bodyIndex, body, fullOutfit, torso, legs};
-}
 
 static bool RenderShowItem(const ModularInstance *inst, ModularSlot slot, bool fullOutfit)
 {
@@ -1587,10 +1468,52 @@ static bool RenderShowItem(const ModularInstance *inst, ModularSlot slot, bool f
          !(inst->occupiedSlotsMask & (UINT32_C(1) << slot)));
 }
 
-static Model ResolveRenderableBody(const ModularInstance *inst, const ModularRenderLoadout *loadout)
+static void ApplyBodyCoverage(const ModularInstance *inst, ModularRenderLoadout *loadout,
+                              uint32_t coveredSlots)
 {
-    return ModularVboCache_GetSlotModel(inst, loadout->bodyIndex >= 0 ? MODULAR_SLOT_BASE_BODY : -1,
-                                        loadout->bodyIndex, loadout->body);
+    const ModularSlot outerTorso = loadout->fullOutfit ? MODULAR_SLOT_FULL_OUTFIT : MODULAR_SLOT_TORSO;
+    loadout->deflateTorso = loadout->torso && !(coveredSlots & (UINT32_C(1) << outerTorso));
+    loadout->deflateLegs = loadout->deflateTorso ||
+        (RenderShowItem(inst, MODULAR_SLOT_LEGS, loadout->fullOutfit) && !(coveredSlots & MODULAR_OCCUPIED_LEGS));
+}
+
+static ModularRenderLoadout GetRenderLoadout(const ModularInstance *inst)
+{
+    int bodyIndex = VisibleItem(inst, MODULAR_SLOT_BASE_BODY)
+        ? inst->loadout.itemIndices[MODULAR_SLOT_BASE_BODY] : -1;
+    Model body = (bodyIndex >= 0) ? s_itemRegistry[bodyIndex].model : CharacterModel_GetModel();
+    bool fullOutfit = VisibleItem(inst, MODULAR_SLOT_FULL_OUTFIT);
+    bool torso = fullOutfit || VisibleItem(inst, MODULAR_SLOT_TORSO);
+    bool legs = VisibleItem(inst, MODULAR_SLOT_LEGS);
+    ModularRenderLoadout result = {
+        .bodyIndex = bodyIndex, .body = body, .fullOutfit = fullOutfit, .torso = torso,
+        .deflateTorso = torso, .deflateLegs = torso || legs
+    };
+    if (bodyIndex < 0 || body.meshCount < 2 || body.meshCount > 32) return result;
+
+    const uint32_t allMeshes = UINT32_MAX >> (32 - body.meshCount);
+    const char *bodyId = s_itemRegistry[bodyIndex].id;
+    uint32_t coveredSlots = 0;
+    uint32_t hiddenMeshes = 0;
+    for (int s = MODULAR_SLOT_BASE_BODY + 1; s < MODULAR_SLOT_COUNT; ++s)
+    {
+        if (!RenderShowItem(inst, (ModularSlot)s, fullOutfit)) continue;
+        const ModularItemDef *item = &s_itemRegistry[inst->loadout.itemIndices[s]];
+        for (int i = 0; i < MODULAR_MAX_BODY_COVERAGE; ++i)
+        {
+            const ModularBodyCoverage *coverage = &item->bodyCoverage[i];
+            if (!coverage->hiddenMeshes || (coverage->hiddenMeshes & ~allMeshes) ||
+                strcmp(coverage->bodyId, bodyId) != 0) continue;
+            hiddenMeshes |= coverage->hiddenMeshes;
+            coveredSlots |= UINT32_C(1) << s;
+        }
+    }
+    if (hiddenMeshes == 0 || hiddenMeshes == allMeshes) return result;
+
+    result.hiddenBodyMeshes = hiddenMeshes;
+    result.coveredSlots = coveredSlots;
+    ApplyBodyCoverage(inst, &result, coveredSlots);
+    return result;
 }
 
 static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
@@ -1598,12 +1521,128 @@ static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
 {
     int itemIndex = inst->loadout.itemIndices[slot];
     Model model = s_itemRegistry[itemIndex].model;
-    return GroomSlotToIdx(slot) >= 0
-        ? GroomRefit_GetModel(inst, slot, itemIndex, model, loadout->bodyIndex, loadout->body)
-        : ModularVboCache_GetSlotModel(inst, slot, itemIndex, model);
+    if (GroomSlotToIdx(slot) < 0 || (loadout->coveredSlots & (UINT32_C(1) << slot)))
+        return ModularVboCache_GetSlotModel(inst, slot, itemIndex, model);
+
+    int innerIndex = -1;
+    Model innerLayer = {0};
+    if ((slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_FULL_OUTFIT || slot == MODULAR_SLOT_BOOTS) &&
+        RenderShowItem(inst, MODULAR_SLOT_LEGS, loadout->fullOutfit))
+    {
+        innerIndex = inst->loadout.itemIndices[MODULAR_SLOT_LEGS];
+        if (s_itemRegistry[innerIndex].isSkinned)
+            innerLayer = ResolveSkinnedItem(inst, MODULAR_SLOT_LEGS, loadout);
+    }
+    return GroomRefit_GetModel(inst, slot, itemIndex, model, loadout->bodyIndex, loadout->body, innerIndex, innerLayer);
 }
 
-static void VisitPreparedMeshes(Model model, bool socket, ModularPreparedMeshFn visit, void *userData)
+static void BuildBodyClearance(const ModularInstance *inst, const ModularRenderLoadout *loadout,
+                               BodyClearanceCache *cache)
+{
+    Model body = loadout->body;
+    uint32_t candidates = 0;
+    for (int s = MODULAR_SLOT_TORSO; s < MODULAR_SLOT_COUNT; ++s)
+    {
+        if (!IsFittedClothing((ModularSlot)s) || (loadout->coveredSlots & (UINT32_C(1) << s)) ||
+            !RenderShowItem(inst, (ModularSlot)s, loadout->fullOutfit)) continue;
+        const ModularItemDef *item = &s_itemRegistry[inst->loadout.itemIndices[s]];
+        if (item->isSkinned || s == MODULAR_SLOT_FULL_OUTFIT) candidates |= UINT32_C(1) << s;
+    }
+    if (!candidates || !ValidModel(body)) return;
+
+    float **clearance = calloc((size_t)body.meshCount, sizeof(*clearance));
+    if (!clearance) return;
+    uint32_t fittedSlots = 0;
+    for (int m = 0; m < body.meshCount; ++m)
+    {
+        const Mesh *mesh = &body.meshes[m];
+        if (!mesh->vertices || !mesh->normals || mesh->vertexCount <= 0 ||
+            (m < 32 && (loadout->hiddenBodyMeshes & (UINT32_C(1) << m)))) continue;
+        if (mesh->vertexCount > INT_MAX / (3 * (int)sizeof(float))) goto done;
+        clearance[m] = calloc((size_t)mesh->vertexCount, sizeof(*clearance[m]));
+        if (!clearance[m]) goto done;
+    }
+
+    for (int s = MODULAR_SLOT_TORSO; s < MODULAR_SLOT_COUNT; ++s)
+    {
+        if (!(candidates & (UINT32_C(1) << s))) continue;
+        Model garment = ResolveSkinnedItem(inst, (ModularSlot)s, loadout);
+        if (ValidModel(garment) && GarmentFit_AccumulateClearance(body, garment, clearance))
+            fittedSlots |= UINT32_C(1) << s;
+    }
+    if (!fittedSlots) goto done;
+
+    int adjusted = 0;
+    for (int m = 0; m < body.meshCount; ++m)
+    {
+        if (!clearance[m]) continue;
+        for (int i = 0; i < body.meshes[m].vertexCount; ++i)
+            adjusted += clearance[m][i] > 0.0f;
+    }
+    if (!adjusted) goto done;
+
+    Model fitted = CharacterModel_CloneSkinnedModel(body);
+    if (!ValidModel(fitted)) goto done;
+    if (!AllocateRefitVertices(&fitted, body))
+    {
+        CharacterModel_UnloadSkinnedClone(&fitted);
+        goto done;
+    }
+
+    for (int m = 0; m < fitted.meshCount; ++m)
+    {
+        Mesh *mesh = &fitted.meshes[m];
+        if (!mesh->vertices) continue;
+        const Mesh *source = &body.meshes[m];
+        size_t bytes = (size_t)mesh->vertexCount * 3 * sizeof(float);
+        memcpy(mesh->vertices, source->vertices, bytes);
+        if (!clearance[m]) continue;
+        for (int i = 0; i < mesh->vertexCount; ++i)
+        {
+            float distance = clearance[m][i];
+            if (distance <= 0.0f) continue;
+            for (int axis = 0; axis < 3; ++axis)
+                mesh->vertices[3*i + axis] -= source->normals[3*i + axis] * distance;
+        }
+    }
+    UploadRefitVertices(fitted);
+    cache->model = fitted;
+    cache->fittedSlots = fittedSlots;
+    TraceLog(LOG_INFO, "MODULAR: Auto-fitted body clearance for body %d (%d covered vertices)",
+             loadout->bodyIndex, adjusted);
+
+done:
+    for (int m = 0; m < body.meshCount; ++m) free(clearance[m]);
+    free(clearance);
+}
+
+static Model ResolveRenderableBody(const ModularInstance *inst, ModularRenderLoadout *loadout)
+{
+    InstanceCache *instanceCache = FindInstanceCache(inst, true);
+    if (instanceCache)
+    {
+        BodyClearanceCache *cache = &instanceCache->clearance;
+        if (cache->bodySource != loadout->body.meshes || cache->occupiedSlots != inst->occupiedSlotsMask ||
+            cache->authoredSlots != loadout->coveredSlots)
+        {
+            ClearBodyClearance(cache);
+            cache->bodySource = loadout->body.meshes;
+            cache->occupiedSlots = inst->occupiedSlotsMask;
+            cache->authoredSlots = loadout->coveredSlots;
+            BuildBodyClearance(inst, loadout, cache);
+        }
+        if (ValidModel(cache->model))
+        {
+            ApplyBodyCoverage(inst, loadout, loadout->coveredSlots | cache->fittedSlots);
+            return cache->model;
+        }
+    }
+    return ModularVboCache_GetSlotModel(inst, loadout->bodyIndex >= 0 ? MODULAR_SLOT_BASE_BODY : -1,
+                                        loadout->bodyIndex, loadout->body);
+}
+
+static void VisitPreparedMeshes(Model model, bool socket, uint32_t hiddenMeshes,
+                                ModularPreparedMeshFn visit, void *userData)
 {
     if (!visit || !ValidModel(model) || model.materialCount <= 0 || !model.materials) return;
     const bool useSkinnedShader = !socket &&
@@ -1613,6 +1652,7 @@ static void VisitPreparedMeshes(Model model, bool socket, ModularPreparedMeshFn 
     const Shader skinnedShader = useSkinnedShader ? SurfaceMaterial_GetSkinnedShader() : (Shader){0};
     for (int index = 0; index < model.meshCount; index++)
     {
+        if (index < 32 && (hiddenMeshes & (UINT32_C(1) << index))) continue;
         int material = model.meshMaterial ? model.meshMaterial[index] : 0;
         if (material < 0 || material >= model.materialCount) material = 0;
         Shader sh = useSkinnedShader ? skinnedShader : model.materials[material].shader;
@@ -1628,9 +1668,9 @@ void ModularInstance_Prewarm(const ModularInstance *inst, ModularPreparedMeshFn 
     if (!inst->hideBaseBody)
     {
         Model model = ResolveRenderableBody(inst, &loadout);
-        CharacterModel_PrewarmSkin(model, &inst->animState, loadout.torso, loadout.legs,
+        CharacterModel_PrewarmSkin(model, &inst->animState, loadout.deflateTorso, loadout.deflateLegs,
                                     inst->useUniqueGpuBuffers);
-        VisitPreparedMeshes(model, false, visit, userData);
+        VisitPreparedMeshes(model, false, loadout.hiddenBodyMeshes, visit, userData);
     }
 
     for (int slot = 0; slot < MODULAR_SLOT_COUNT; slot++)
@@ -1642,17 +1682,17 @@ void ModularInstance_Prewarm(const ModularInstance *inst, ModularPreparedMeshFn 
         if (item->isSkinned || slot == MODULAR_SLOT_FULL_OUTFIT)
         {
             Model model = ResolveSkinnedItem(inst, (ModularSlot)slot, &loadout);
-            CharacterModel_PrewarmSkin(model, &inst->animState, false,
-                                        (slot == MODULAR_SLOT_LEGS) && loadout.torso,
-                                        inst->useUniqueGpuBuffers);
-            VisitPreparedMeshes(model, false, visit, userData);
+            bool deflateUnderRobe = (slot == MODULAR_SLOT_LEGS) && loadout.torso &&
+                                    (loadout.coveredSlots & MODULAR_OCCUPIED_LEGS);
+            CharacterModel_PrewarmSkin(model, &inst->animState, false, deflateUnderRobe, inst->useUniqueGpuBuffers);
+            VisitPreparedMeshes(model, false, 0, visit, userData);
         }
         else
         {
             if (slot == MODULAR_SLOT_HEADGEAR || slot == MODULAR_SLOT_MASK ||
                 slot == MODULAR_SLOT_WAIST || slot == MODULAR_SLOT_BACK)
                 (void)GetBodyBounds(loadout.bodyIndex, loadout.body);
-            VisitPreparedMeshes(item->model, true, visit, userData);
+            VisitPreparedMeshes(item->model, true, 0, visit, userData);
         }
     }
 }
@@ -1675,7 +1715,7 @@ void ModularInstance_Draw(ModularInstance *inst)
         ? &inst->springBones
         : NULL;
 
-    const ModularRenderLoadout loadout = GetRenderLoadout(inst);
+    ModularRenderLoadout loadout = GetRenderLoadout(inst);
     const bool hasFullOutfit = loadout.fullOutfit;
 
     // 1. Draw base body with CPU skinning (only when body is visible)
@@ -1685,9 +1725,10 @@ void ModularInstance_Draw(ModularInstance *inst)
 
         if (ValidModel(masterModel))
         {
-            CharacterModel_DrawModularPart(masterModel, &inst->animState,
+            CharacterModel_DrawModularBody(masterModel, &inst->animState,
                                            inst->position, inst->yaw, inst->scale, inst->tint,
-                                           loadout.torso, loadout.legs, NULL, inst->useUniqueGpuBuffers);
+                                           loadout.deflateTorso, loadout.deflateLegs,
+                                           loadout.hiddenBodyMeshes, inst->useUniqueGpuBuffers);
         }
     }
 
@@ -1760,7 +1801,8 @@ void ModularInstance_Draw(ModularInstance *inst)
 
         if (item->isSkinned)
         {
-            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso;
+            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso &&
+                                    (loadout.coveredSlots & MODULAR_OCCUPIED_LEGS);
             Model drawModel = ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
             // Only pass cloth solver for garments with `cloth*` bones (saves full skinning + VBO upload on hair/pants/boots/bracers).
             const SpringBoneSystem *itemCloth = item->hasClothBones ? cloth : NULL;
@@ -1788,12 +1830,13 @@ void ModularInstance_Draw(ModularInstance *inst)
                 }
                 if ((s == MODULAR_SLOT_HEADGEAR || s == MODULAR_SLOT_MASK) && cachedBounds.valid)
                 {
-                    float sh = Clamp(cachedBounds.halfExtents.x / 0.0800f, 0.78f, 1.28f);
+                    float sx = Clamp(cachedBounds.halfExtents.x / 0.0800f, 0.78f, 1.28f);
+                    float sz = Clamp(cachedBounds.halfExtents.z / 0.1036f, 0.78f, 1.28f);
                     Vector3 dh = { cachedBounds.center.x, cachedBounds.center.y - 0.0107f, cachedBounds.center.z - 0.0244f };
-                    if (fabsf(sh - 1.0f) > 0.02f || fabsf(dh.y) > 0.005f || fabsf(dh.z) > 0.005f)
+                    if (fabsf(sx - 1.0f) > 0.02f || fabsf(sz - 1.0f) > 0.02f || Vector3LengthSqr(dh) > 0.005f*0.005f)
                     {
                         Matrix adj = MatrixIdentity();
-                        adj.m0 = sh; adj.m5 = sh; adj.m10 = sh;
+                        adj.m0 = sx; adj.m5 = sx; adj.m10 = sz;
                         adj.m12 = dh.x; adj.m13 = dh.y; adj.m14 = dh.z;
                         fitLocalOffset = AffineMultiply(fitLocalOffset, adj);
                     }

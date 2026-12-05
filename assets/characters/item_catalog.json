@@ -31,9 +31,9 @@
       }
     },
     {
-      "id": "ao_giao_linh",
-      "name": "Áo Giao Lĩnh Lam Y",
-      "description": "Trang phục truyền thống giao lĩnh thêu viền mây vàng, chất lụa xanh thẫm thoát tục như mây khói non xa.",
+      "id": "ao_so_nhap_nam",
+      "name": "Áo Sơ Nhập",
+      "description": "Trang Phục Sơ Nhập",
       "source": "Túi đồ sơ nhập giang hồ",
       "unlock_type": "default",
       "unlock_hint": "Mặc định có sẵn",
@@ -42,7 +42,8 @@
       "element": "water",
       "rarity": "uncommon",
       "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/ao_giao_linh.glb",
+      "model_path": "assets/characters/equipment/torso/ao_so_nhap_nam.glb",
+      "body_coverage": { "male_body": [1] },
       "ui_color": [
         45,
         90,
@@ -60,9 +61,9 @@
       }
     },
     {
-      "id": "ao_tien_hiep",
-      "name": "Áo Tiên Hiệp Bạch Vân",
-      "description": "Áo giao lĩnh hai lớp màu bạch vân phối lam xám, thêu họa tiết mây nước thanh thoát, đai lưng ngọc bích.",
+      "id": "dpbb",
+      "name": "Áo Đông Phương Bất Bại",
+      "description": "Áo Đông Phương Bất Bại",
       "source": "Túi đồ sơ nhập giang hồ",
       "unlock_type": "default",
       "unlock_hint": "Mặc định có sẵn",
@@ -71,7 +72,7 @@
       "element": "water",
       "rarity": "rare",
       "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/ao_tien_hiep.glb",
+      "model_path": "assets/characters/equipment/torso/dpbb.glb",
       "ui_color": [
         232,
         230,
@@ -89,122 +90,6 @@
       }
     },
     {
-      "id": "ao_giao_linh_2",
-      "name": "Áo Giao Lĩnh Thanh Vân Điệp",
-      "description": "Áo giao lĩnh lụa lam ngọc thêu vân mây, viền lụa ngà chạy dọc cổ áo và tay thụng, điểm kim tuyến vàng ở đai lưng. Tà áo hai lớp mềm rủ, tay áo thụng buông dài, dải lụa thắt lưng bay theo gió.",
-      "source": "Di vật tại Tiên Vân Đỉnh",
-      "unlock_type": "exploration",
-      "unlock_hint": "Khám phá thạch thất trên Tiên Vân Đỉnh",
-      "slot": "torso",
-      "item_type": "modular",
-      "element": "water",
-      "rarity": "epic",
-      "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/ao_giao_linh_2.glb",
-      "ui_color": [
-        58,
-        132,
-        148,
-        255
-      ],
-      "stats": {
-        "bonus_health": 70.0,
-        "bonus_mana": 60.0,
-        "speed_multiplier": 1.04,
-        "elemental_bonus": 0.12,
-        "elemental_resist": 0.1,
-        "mana_regen_bonus": 0.16,
-        "special_perk": "Thanh Vân Điệp Vũ: Tăng 16% tốc độ hồi phục chân khí, tà áo điểm một tầng linh khí hộ thân"
-      }
-    },
-    {
-      "id": "ao_giao_linh_3",
-      "name": "Áo Giao Lĩnh Thanh Vân Điệp 3",
-      "description": "Áo giao lĩnh lụa lam ngọc thêu vân mây, viền lụa ngà chạy dọc cổ áo và tay thụng, điểm kim tuyến vàng ở đai lưng. Tà áo hai lớp mềm rủ, tay áo thụng buông dài, dải lụa thắt lưng bay theo gió.",
-      "source": "Di vật tại Tiên Vân Đỉnh",
-      "unlock_type": "exploration",
-      "unlock_hint": "Khám phá thạch thất trên Tiên Vân Đỉnh",
-      "slot": "torso",
-      "item_type": "modular",
-      "element": "water",
-      "rarity": "epic",
-      "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/shaolin_male_robe.glb",
-      "ui_color": [
-        58,
-        132,
-        148,
-        255
-      ],
-      "stats": {
-        "bonus_health": 70.0,
-        "bonus_mana": 60.0,
-        "speed_multiplier": 1.04,
-        "elemental_bonus": 0.12,
-        "elemental_resist": 0.1,
-        "mana_regen_bonus": 0.16,
-        "special_perk": "Thanh Vân Điệp Vũ: Tăng 16% tốc độ hồi phục chân khí, tà áo điểm một tầng linh khí hộ thân"
-      }
-    },
-    {
-      "id": "ao_giao_linh_jade_v2",
-      "name": "Áo Giao Lĩnh Jade V2",
-      "description": "Áo giao lĩnh lụa lam ngọc thêu vân mây, viền lụa ngà chạy dọc cổ áo và tay thụng, điểm kim tuyến vàng ở đai lưng. Tà áo hai lớp mềm rủ, tay áo thụng buông dài, dải lụa thắt lưng bay theo gió.",
-      "source": "Di vật tại Tiên Vân Đỉnh",
-      "unlock_type": "exploration",
-      "unlock_hint": "Khám phá thạch thất trên Tiên Vân Đỉnh",
-      "slot": "torso",
-      "item_type": "modular",
-      "element": "water",
-      "rarity": "epic",
-      "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/ao_giao_linh_jade_v2.glb",
-      "ui_color": [
-        58,
-        132,
-        148,
-        255
-      ],
-      "stats": {
-        "bonus_health": 70.0,
-        "bonus_mana": 60.0,
-        "speed_multiplier": 1.04,
-        "elemental_bonus": 0.12,
-        "elemental_resist": 0.1,
-        "mana_regen_bonus": 0.16,
-        "special_perk": "Thanh Vân Điệp Vũ: Tăng 16% tốc độ hồi phục chân khí, tà áo điểm một tầng linh khí hộ thân"
-      }
-    },
-    {
-      "id": "ao_nhat_binh",
-      "name": "Áo Nhật Bình",
-      "description": "Áo nhật bình lụa lam ngọc thêu vân mây, viền lụa ngà chạy dọc cổ áo và tay thụng, điểm kim tuyến vàng ở đai lưng. Tà áo hai lớp mềm rủ, tay áo thụng buông dài, dải lụa thắt lưng bay theo gió.",
-      "source": "Di vật tại Tiên Vân Đỉnh",
-      "unlock_type": "exploration",
-      "unlock_hint": "Khám phá thạch thất trên Tiên Vân Đỉnh",
-      "slot": "torso",
-      "item_type": "modular",
-      "element": "water",
-      "rarity": "epic",
-      "is_skinned": true,
-      "model_path": "assets/characters/equipment/torso/ao_giao_linh_5.glb",
-      "ui_color": [
-        58,
-        132,
-        148,
-        255
-      ],
-      "stats": {
-        "bonus_health": 70.0,
-        "bonus_mana": 60.0,
-        "speed_multiplier": 1.04,
-        "elemental_bonus": 0.12,
-        "elemental_resist": 0.1,
-        "mana_regen_bonus": 0.16,
-        "special_perk": "Thanh Vân Điệp Vũ: Tăng 16% tốc độ hồi phục chân khí, tà áo điểm một tầng linh khí hộ thân"
-      }
-    },
-    {
       "id": "quan_wuxia",
       "name": "Quần Võ Hiệp Huyền Sắc",
       "description": "Quần thụng xà cạp đen bó gọn ống chân, co giãn nhẹ nhàng, thuận tiện cho khinh công và cước pháp.",
@@ -217,6 +102,35 @@
       "rarity": "common",
       "is_skinned": true,
       "model_path": "assets/characters/equipment/legs/quan_wuxia.glb",
+      "ui_color": [
+        30,
+        32,
+        40,
+        255
+      ],
+      "stats": {
+        "bonus_health": 25.0,
+        "bonus_mana": 10.0,
+        "speed_multiplier": 1.03,
+        "elemental_bonus": 0.0,
+        "elemental_resist": 0.03,
+        "mana_regen_bonus": 0.0,
+        "special_perk": "Khinh Thân Cước: Tăng 3% tốc độ di chuyển chạy nhảy"
+      }
+    },
+    {
+      "id": "quan_so_nhap_1",
+      "name": "Quần Sơ Nhập 1",
+      "description": "Quần thụng xà cạp đen bó gọn ống chân, co giãn nhẹ nhàng, thuận tiện cho khinh công và cước pháp.",
+      "source": "Túi đồ sơ nhập giang hồ",
+      "unlock_type": "default",
+      "unlock_hint": "Mặc định có sẵn",
+      "slot": "legs",
+      "item_type": "modular",
+      "element": "none",
+      "rarity": "common",
+      "is_skinned": true,
+      "model_path": "assets/characters/equipment/legs/quan_so_nhap_1_200kb.glb",
       "ui_color": [
         30,
         32,

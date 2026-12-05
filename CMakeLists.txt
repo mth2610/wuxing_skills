@@ -58,6 +58,8 @@ FetchContent_Declare(
   GIT_TAG        6.0
 )
 FetchContent_MakeAvailable(raylib)
+# Raylib 6.0 disables JPEG by default, including image/jpeg in GLB materials.
+target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
 
 if(WUXING_USE_VULKAN)
     # Tự động vá raylib source tree để sử dụng rlvk thay vì rlgl
@@ -294,6 +296,7 @@ add_executable(wuxing
     # pure gameplay logic) ---
     character/character_model.c
     character/modular_character.c
+    character/garment_fit.c
     character/wardrobe_system.c
     character/player_profile.c
     character/spring_bone.c
@@ -336,6 +339,7 @@ add_executable(wuxing
 
 # Thêm root path để resolve includes có tiền tố core/ và skills/
 target_include_directories(wuxing PRIVATE . post_process core/geometry core/material core/composition core/presets)
+target_include_directories(wuxing SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src/external)
 
 if(WUXING_USE_VULKAN)
     target_include_directories(wuxing PRIVATE ${Vulkan_INCLUDE_DIRS})

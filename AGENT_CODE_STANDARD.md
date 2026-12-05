@@ -32,6 +32,7 @@
   transparent border; additive-only dark RGB fringes become visible halos.
 
 ## 4. Resource Manager
+- Resolve glTF draw materials through `model.meshMaterial[meshIndex]`. Raylib reserves `model.materials[0]` for the white fallback.
 - Use `ResourceManager_LoadTextureVariant` for different mipmap/sampler options; do not mutate a borrowed shared texture ID or its copied mipmap metadata.
 - Load via `ResourceManager_LoadTexture/LoadShader` only, never raw raylib load calls.
 - `Unload[Name]Skill` must NOT call `UnloadTexture`/`UnloadShader` — leave empty.
@@ -48,8 +49,11 @@
 - Non-persistent trails/fields (`life==0`) must `KillTrail` when done — no leaked slots.
 
 ## 6. Mesh / Geometry
+- Advance in-place creature gaits from planar travel. An AI grazing state can still move the actor.
 - Projected rock normal maps use the same world axes as their UVs. Preserve the geometric normal when sampled detail is neutral.
 - Index packing must preserve every authored attribute seam and triangle order; retain the original mesh when index limits or allocation fail.
+- Keep body coverage primitives in catalog order across GLB re-exports and preserve a skin margin at garment openings.
+- Fit equipment against the active humanoid bind mesh and cache garment geometry and skin clearance by body and loadout.
 - Never `DrawCylinder/DrawCone/DrawCube/DrawSphere`(+wireframe) for real meshes — use `procedural_mesh_utils.h`, `DrawRibbonStrip`, `ProceduralMesh_DrawTube`.
 - Never hand-roll Bezier/Frenet/path-sampling in effects — use `path_spline.h` + `procedural_mesh_utils.h`; prescribed Motion routes use `motion_path_transport.h` and its shared GPU sampler.
 - `DrawRibbonStrip`/`ProceduralMesh_DrawTube` are low-level geometry-only APIs for manager batching. Standalone VFX must use `VFXRender_BeginAppearance`/`VFXRender_BeginDraw`; standalone ribbons should use `DrawRibbonStripAppearanceEx`.
@@ -192,6 +196,8 @@
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-05 | Codex | §6 In-place creature gait playback | `game/horde_renderer.c`, Vulkan locomotion validation | Ground-truth |
+| 2026-12-05 | Codex | §4 glTF mesh materials | Raylib 6.0 `rmodels.c`, `game/horde_renderer.c` | Ground-truth |
 | 2026-12-02 | Codex | §10.1 Vegetation atlas precision and indirect output reuse | `maps/toolkit/map_props_meadow_atlas.inl`, `third_party/vulkan/rlvk/rlvk_compute.inl`, matched runtime checks | Ground-truth |
 | 2026-12-02 | Gemini | §10.1 Map-wide heat-wave ban | post_process/post_fx.c, post_process/shaders/post_process.fs, maps/worlds/*, open_world/ow_weather.c | Ground-truth |
 | 2026-11-26 | Codex | §7 Temporal AA and regional depth | post_process/taa.c, post_process/scene_targets.c | Ground-truth |

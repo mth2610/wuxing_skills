@@ -18,6 +18,7 @@
 
 #include "raylib.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 #define CHAR_ANIM_MAX_VARIANTS 64
 
@@ -176,6 +177,9 @@ bool CharacterModel_EvalSkinnedVertex(Model model, int meshIndex, int vertIndex,
 void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
                                      float yawRadians, float scale, Color tint, bool deflateTorso,
                                      bool deflateLegs, const struct SpringBoneSystem *spring, bool privateBuffers);
+void CharacterModel_DrawModularBody(Model model, const CharacterAnimState *state, Vector3 position,
+                                     float yawRadians, float scale, Color tint, bool deflateTorso,
+                                     bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers);
 
 // Clones a skinned Model's GPU VBOs and CPU anim buffers (sharing materials/skeleton/textures)
 // so each remote hero has independent GPU vertex buffers on Vulkan (no pose overwrite).

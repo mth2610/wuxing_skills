@@ -3161,10 +3161,35 @@ static bool CharacterClipMatrix(Model model, Vector3 position, float yawDegrees,
 #endif
 }
 
+static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegrees, float scale,
+                                   Color tint, uint32_t hiddenMeshes)
+{
+    const Vector3 axis = {0.0f, 1.0f, 0.0f};
+    const Vector3 size = {scale, scale, scale};
+    if (!hiddenMeshes)
+    {
+        DrawModelEx(model, position, axis, yawDegrees, size, tint);
+        return;
+    }
+
+    // Draw one mesh at a time after skinning, keeping stable source mesh addresses in the skin cache.
+    Model part = model;
+    part.meshCount = 1;
+    int defaultMaterial = 0;
+    for (int m = 0; m < model.meshCount; ++m)
+    {
+        if (m < 32 && (hiddenMeshes & (UINT32_C(1) << m))) continue;
+        part.meshes = &model.meshes[m];
+        part.meshMaterial = model.meshMaterial ? &model.meshMaterial[m] : &defaultMaterial;
+        DrawModelEx(part, position, axis, yawDegrees, size, tint);
+    }
+}
+
 static void CharacterModel_DrawCustomInternal(Model customModel, const CharacterAnimState *state, Vector3 position,
                                               float yawRadians, float scale, Color tint,
                                               bool deflateTorso, bool deflateLegs,
-                                              const SpringBoneSystem *spring, bool privateBuffers)
+                                              const SpringBoneSystem *spring, bool privateBuffers,
+                                              uint32_t hiddenMeshes)
 {
     if (!state || !s_loaded || customModel.meshCount <= 0 || !customModel.meshes)
         return;
@@ -3282,6 +3307,7 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
 
         for (int m = 0; m < customModel.meshCount; ++m)
         {
+            if (m < 32 && (hiddenMeshes & (UINT32_C(1) << m))) continue;
             const Mesh *srcMesh = &customModel.meshes[m];
             if (pruneSmallShadowSubmeshes && srcMesh->vertexCount < 5000)
                 continue;
@@ -3337,23 +3363,21 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
             savedShaders[i] = customModel.materials[i].shader;
             customModel.materials[i].shader = depthShader;
         }
-        DrawModelEx(customModel, position, (Vector3){0.0f, 1.0f, 0.0f}, yawDegrees,
-                    (Vector3){scale, scale, scale}, tint);
+        DrawVisibleModelMeshes(customModel, position, yawDegrees, scale, tint, hiddenMeshes);
         for (int i = 0; i < matCount; i++)
             customModel.materials[i].shader = savedShaders[i];
         if (savedShaders != savedStack) free(savedShaders);
     }
     else
     {
-        DrawModelEx(customModel, position, (Vector3){0.0f, 1.0f, 0.0f}, yawDegrees,
-                    (Vector3){scale, scale, scale}, tint);
+        DrawVisibleModelMeshes(customModel, position, yawDegrees, scale, tint, hiddenMeshes);
     }
 }
 
 void CharacterModel_DrawCustomEx(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint, bool deflateTorso, bool deflateLegs)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, NULL, false);
+                                      deflateTorso, deflateLegs, NULL, false, 0);
 }
 
 void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -3361,7 +3385,7 @@ void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState 
                                     const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      false, false, spring, false);
+                                      false, false, spring, false, 0);
 }
 
 void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -3370,7 +3394,7 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
                                       const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, spring, false);
+                                      deflateTorso, deflateLegs, spring, false, 0);
 }
 
 void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
@@ -3378,7 +3402,15 @@ void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state
                                      bool deflateLegs, const SpringBoneSystem *spring, bool privateBuffers)
 {
     CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, spring, privateBuffers);
+                                      deflateTorso, deflateLegs, spring, privateBuffers, 0);
+}
+
+void CharacterModel_DrawModularBody(Model model, const CharacterAnimState *state, Vector3 position,
+                                    float yawRadians, float scale, Color tint, bool deflateTorso,
+                                    bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers)
+{
+    CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
+                                      deflateTorso, deflateLegs, NULL, privateBuffers, hiddenMeshes);
 }
 
 void CharacterModel_DrawCustom(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint)
