@@ -54,6 +54,7 @@
 - Index packing must preserve every authored attribute seam and triangle order; retain the original mesh when index limits or allocation fail.
 - Keep body coverage primitives in catalog order across GLB re-exports and preserve a skin margin at garment openings.
 - Fit equipment against the active humanoid bind mesh and cache garment geometry and skin clearance by body and loadout.
+- Tuck covered trousers with skin clearance and fit skirt colliders to the trouser envelope during animation.
 - Never `DrawCylinder/DrawCone/DrawCube/DrawSphere`(+wireframe) for real meshes — use `procedural_mesh_utils.h`, `DrawRibbonStrip`, `ProceduralMesh_DrawTube`.
 - Never hand-roll Bezier/Frenet/path-sampling in effects — use `path_spline.h` + `procedural_mesh_utils.h`; prescribed Motion routes use `motion_path_transport.h` and its shared GPU sampler.
 - `DrawRibbonStrip`/`ProceduralMesh_DrawTube` are low-level geometry-only APIs for manager batching. Standalone VFX must use `VFXRender_BeginAppearance`/`VFXRender_BeginDraw`; standalone ribbons should use `DrawRibbonStripAppearanceEx`.

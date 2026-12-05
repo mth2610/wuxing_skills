@@ -82,6 +82,7 @@ static void FreeSurface(FitSurface *surface)
 
 static bool BuildSurface(Model model, FitSurface *surface)
 {
+    if (!model.meshes || model.meshCount <= 0) return false;
     int capacity = 0;
     for (int m = 0; m < model.meshCount; ++m)
     {
@@ -577,6 +578,7 @@ static int Conform(Model body, Model source, Model innerLayer, ModularSlot slot,
         BonePosition(body, "LeftUpLeg", (Vector3){0.10f, 0.90f, 0})
     };
     bool lower = slot == MODULAR_SLOT_LEGS || slot == MODULAR_SLOT_BOOTS;
+    bool layeredSkirt = fitShoulders && hasInnerLayer && garmentSurface.nodes[0].bounds.min.y < hips.y - 0.30f;
     float clearance = lower || slot == MODULAR_SLOT_BRACERS ? 0.012f : 0.022f;
     int boneMap[FIT_MAX_BONES];
     bool clothBones[FIT_MAX_BONES] = {0};
@@ -626,6 +628,17 @@ static int Conform(Model body, Model source, Model innerLayer, ModularSlot slot,
                     Vector3 trunkPush = OutwardCorrection(&surface, &innerSurface, p, trunk, limit, clearance, &central);
                     Vector3 armPush = OutwardCorrection(&surface, &innerSurface, p, axis, 0.145f, clearance, &adjacent);
                     offset = Vector3Lerp(trunkPush, armPush, armWeight);
+
+                    if (layeredSkirt && p.y < hips.y - 0.10f && localX < 0.42f)
+                    {
+                        Vector3 radial = Vector3Subtract(p, trunk);
+                        float radius = Vector3Length(radial);
+                        float hem = 1.0f - SmoothRamp(hips.y - 0.43f, hips.y - 0.10f, p.y);
+                        float panel = SmoothRamp(0.065f, 0.13f, radius) *
+                            (1.0f - SmoothRamp(0.32f, 0.42f, localX));
+                        // Leave room at the hem for the trousers to bend between skirt chains.
+                        offset = Vector3Add(offset, Vector3Scale(Vector3Normalize(radial), 0.044f * hem * panel));
+                    }
 
                     // The shoulder cap has an upward-facing surface even where adjacent rings
                     // transition from the trunk axis to the arm axis.
@@ -706,13 +719,54 @@ Model GarmentFit_Create(Model body, Model source, Model innerLayer, ModularSlot 
     return result;
 }
 
-bool GarmentFit_AccumulateClearance(Model body, Model garment, float *const clearance[])
+static bool CoveredByLayer(const FitSurface *surface, Vector3 origin, Vector3 normal, float reach, float spacing)
+{
+    Vector3 tangent = Vector3Normalize(Vector3Perpendicular(normal));
+    Vector3 bitangent = Vector3CrossProduct(normal, tangent);
+    const Vector3 probes[] = {tangent, Vector3Negate(tangent), bitangent, Vector3Negate(bitangent)};
+    for (int j = 0; j < 4; ++j)
+    {
+        Vector3 start = Vector3Add(origin, Vector3Scale(probes[j], spacing));
+        if (Trace(surface, start, normal, reach, NULL) >= reach) return false;
+    }
+    return true;
+}
+
+static float CoveredSkinInset(const FitSurface *surface, Vector3 p, Vector3 normal, float layerRoom)
+{
+    const FitBounds bounds = surface->nodes[0].bounds;
+    const float margin = 0.010f;
+    const float reach = 0.120f;
+    if (p.x < bounds.min.x + margin || p.x > bounds.max.x - margin ||
+        p.y < bounds.min.y + margin || p.y > bounds.max.y - margin ||
+        p.z < bounds.min.z + margin || p.z > bounds.max.z - margin) return 0.0f;
+
+    float inset = fabsf(p.x) < 0.45f ? 0.052f : 0.038f;
+    Vector3 origin = Vector3Subtract(p, Vector3Scale(normal, inset));
+    float hit = Trace(surface, origin, normal, reach + inset, NULL);
+    if (hit < 0.002f || hit >= reach + inset || !CoveredByLayer(surface, origin, normal, reach + inset, 0.016f))
+        return 0.0f;
+
+    float gap = hit - inset;
+    float extra = Clamp(-gap, 0.0f, 0.019f);
+    if (layerRoom > 0.0f && CoveredByLayer(surface, origin, normal, reach + inset, 0.026f))
+        extra += layerRoom;
+    return (0.033f + extra) * (1.0f - SmoothRamp(0.035f, reach, gap));
+}
+
+static float TrouserRoom(const FitSurface *surface, Vector3 p, float hipHeight)
+{
+    float bottom = surface->nodes[0].bounds.min.y;
+    if (bottom >= hipHeight - 0.30f) return 0.0f;
+    return 0.045f * SmoothRamp(bottom + 0.018f, bottom + 0.08f, p.y) *
+        (1.0f - SmoothRamp(hipHeight - 0.13f, hipHeight - 0.07f, p.y));
+}
+
+static bool AccumulateClearance(Model body, Model garment, float *const clearance[], bool layers)
 {
     FitSurface surface = {0};
     if (!BuildSurface(garment, &surface)) return false;
-    const FitBounds bounds = surface.nodes[0].bounds;
-    const float margin = 0.010f;
-    const float reach = 0.120f;
+    float hipHeight = layers ? BonePosition(body, "Hips", (Vector3){0, 0.95f, 0}).y : 0.0f;
     for (int m = 0; m < body.meshCount; ++m)
     {
         const Mesh *mesh = &body.meshes[m];
@@ -720,41 +774,193 @@ bool GarmentFit_AccumulateClearance(Model body, Model garment, float *const clea
         for (int i = 0; i < mesh->vertexCount; ++i)
         {
             Vector3 p = MeshVector(mesh->vertices, i);
-            if (p.x < bounds.min.x + margin || p.x > bounds.max.x - margin ||
-                p.y < bounds.min.y + margin || p.y > bounds.max.y - margin ||
-                p.z < bounds.min.z + margin || p.z > bounds.max.z - margin) continue;
             Vector3 n = MeshVector(mesh->normals, i);
             if (!FinitePoint(p) || !FinitePoint(n) || Vector3LengthSqr(n) < 0.5f) continue;
-            n = Vector3Normalize(n);
-
-            float inset = fabsf(p.x) < 0.45f ? 0.052f : 0.038f;
-            Vector3 origin = Vector3Subtract(p, Vector3Scale(n, inset));
-            float front = Trace(&surface, origin, n, reach + inset, NULL);
-            if (front < 0.002f || front >= reach + inset) continue;
-
-            // Parallel probes also have to hit outward. This preserves margins at openings.
-            Vector3 tangent = Vector3Normalize(Vector3Perpendicular(n));
-            Vector3 bitangent = Vector3CrossProduct(n, tangent);
-            const Vector3 probes[] = {tangent, Vector3Negate(tangent), bitangent, Vector3Negate(bitangent)};
-            bool covered = true;
-            for (int j = 0; j < 4; ++j)
-            {
-                Vector3 start = Vector3Add(origin, Vector3Scale(probes[j], 0.016f));
-                if (Trace(&surface, start, n, reach + inset, NULL) >= reach + inset)
-                {
-                    covered = false;
-                    break;
-                }
-            }
-            if (covered)
-            {
-                float gap = front - inset;
-                float extra = Clamp(-gap, 0.0f, 0.019f);
-                float amount = (0.033f + extra) * (1.0f - SmoothRamp(0.035f, reach, gap));
-                clearance[m][i] = fmaxf(clearance[m][i], amount);
-            }
+            float room = layers ? TrouserRoom(&surface, p, hipHeight) : 0.0f;
+            clearance[m][i] = fmaxf(clearance[m][i], CoveredSkinInset(&surface, p, Vector3Normalize(n), room));
         }
     }
     FreeSurface(&surface);
     return true;
+}
+
+bool GarmentFit_AccumulateClearance(Model body, Model garment, float *const clearance[])
+{
+    return AccumulateClearance(body, garment, clearance, false);
+}
+
+bool GarmentFit_AccumulateRobeClearance(Model body, Model garment, float *const clearance[])
+{
+    return AccumulateClearance(body, garment, clearance, true);
+}
+
+static void BlendTrouserTuck(const Mesh *source, Mesh *mesh, float fadeStart)
+{
+    if (!mesh->indices || mesh->triangleCount <= 0 || mesh->triangleCount > INT_MAX/3) return;
+    size_t bytes = (size_t)mesh->vertexCount * 3 * sizeof(float);
+    float *previous = malloc(bytes);
+    if (!previous) return;
+    for (int pass = 0; pass < 5; ++pass)
+    {
+        memcpy(previous, mesh->vertices, bytes);
+        for (int t = 0; t < mesh->triangleCount; ++t)
+        {
+            const unsigned short *face = &mesh->indices[3*t];
+            for (int d = 0; d < 3; ++d)
+            {
+                int target = face[d];
+                if (target >= mesh->vertexCount) continue;
+                Vector3 p = MeshVector(source->vertices, target);
+                if (p.y <= fadeStart) continue;
+                float current = Vector3DistanceSqr(p, MeshVector(mesh->vertices, target));
+                for (int e = 1; e <= 2; ++e)
+                {
+                    int neighbour = face[(d + e)%3];
+                    if (neighbour >= mesh->vertexCount) continue;
+                    Vector3 q = MeshVector(source->vertices, neighbour);
+                    float distance = Vector3Distance(p, q);
+                    if (distance >= 0.078f) continue;
+                    Vector3 delta = Vector3Subtract(MeshVector(previous, neighbour), q);
+                    float weight = 0.93f * (1.0f - SmoothRamp(0.020f, 0.078f, distance));
+                    weight *= SmoothRamp(fadeStart, fadeStart + 0.09f, p.y);
+                    delta = Vector3Scale(delta, weight);
+                    float size = Vector3LengthSqr(delta);
+                    if (size <= current) continue;
+                    mesh->vertices[3*target] = p.x + delta.x;
+                    mesh->vertices[3*target + 1] = p.y;
+                    mesh->vertices[3*target + 2] = p.z + delta.z;
+                    current = size;
+                }
+            }
+        }
+    }
+    free(previous);
+}
+
+Model GarmentFit_CreateTuckedTrousers(Model body, Model trousers, Model robe, int *adjustedVertices)
+{
+    Model result = {0};
+    *adjustedVertices = 0;
+    if (!trousers.meshes || trousers.meshCount <= 0 || (size_t)trousers.meshCount > SIZE_MAX / sizeof(Mesh))
+        return result;
+    FitSurface skin = {0}, outer = {0};
+    if (!BuildSurface(body, &skin)) return result;
+    if (!BuildSurface(robe, &outer))
+    {
+        FreeSurface(&skin);
+        return result;
+    }
+
+    Model scratch = trousers;
+    scratch.meshes = calloc((size_t)trousers.meshCount, sizeof(*scratch.meshes));
+    if (!scratch.meshes) goto done;
+    const FitBounds bounds = outer.nodes[0].bounds;
+    const float reach = 0.20f;
+    Vector3 hips = BonePosition(body, "Hips", (Vector3){0, 0.95f, 0});
+    bool longHem = bounds.min.y < hips.y - 0.30f;
+    float fadeStart = bounds.min.y + (longHem ? -0.090f : 0.009f);
+    float fadeEnd = bounds.min.y + (longHem ? 0.040f : 0.060f);
+    Vector3 thigh[] = {
+        BonePosition(body, "RightUpLeg", (Vector3){-0.10f, 0.90f, 0}),
+        BonePosition(body, "LeftUpLeg", (Vector3){0.10f, 0.90f, 0})
+    };
+    Vector3 knee[] = {
+        BonePosition(body, "RightLeg", (Vector3){-0.10f, 0.48f, 0}),
+        BonePosition(body, "LeftLeg", (Vector3){0.10f, 0.48f, 0})
+    };
+    Vector3 foot[] = {
+        BonePosition(body, "RightFoot", (Vector3){-0.10f, 0.08f, 0}),
+        BonePosition(body, "LeftFoot", (Vector3){0.10f, 0.08f, 0})
+    };
+    int prepared = 0;
+    for (; prepared < trousers.meshCount; ++prepared)
+    {
+        const Mesh *source = &trousers.meshes[prepared];
+        Mesh *mesh = &scratch.meshes[prepared];
+        *mesh = *source;
+        if (mesh->vertexCount <= 0 || mesh->vertexCount > INT_MAX / (3 * (int)sizeof(float))) break;
+        size_t count = (size_t)mesh->vertexCount * 3;
+        mesh->vertices = CopyAttribute(source->vertices, count, count, sizeof(*mesh->vertices));
+        if (source->vertices && !mesh->vertices) break;
+        if (mesh->animVertices && mesh->vertices) mesh->animVertices = mesh->vertices;
+        if (!mesh->vertices) continue;
+
+        for (int i = 0; i < mesh->vertexCount; ++i)
+        {
+            Vector3 p = MeshVector(source->vertices, i);
+            if (!FinitePoint(p) || p.y <= fadeStart || p.y >= bounds.max.y) continue;
+            int side = p.x >= hips.x;
+            Vector3 proximal = p.y >= knee[side].y ? thigh[side] : knee[side];
+            Vector3 distal = p.y >= knee[side].y ? knee[side] : foot[side];
+            float along = Clamp((proximal.y - p.y) / fmaxf(proximal.y - distal.y, 0.01f), 0.0f, 1.0f);
+            Vector3 axis = Vector3Lerp(proximal, distal, along);
+            float waist = SmoothRamp(hips.y - 0.14f, hips.y - 0.04f, p.y);
+            axis = Vector3Lerp(axis, hips, waist);
+            axis.y = p.y;
+            Vector3 radial = Vector3Subtract(p, axis);
+            float radius = Vector3Length(radial);
+            if (radius < 0.02f) continue;
+            // The leg axis stays stable on folded trousers whose fabric normals point along the leg.
+            Vector3 normal = Vector3Scale(radial, 1.0f / radius);
+            float inset = fminf(radius - 0.008f, 0.085f);
+            Vector3 origin = Vector3Subtract(p, Vector3Scale(normal, inset));
+            // A bend can bring fabric just below the bind-pose hem up against the skirt.
+            // Test that band against the neighbouring covered section and fade toward the cuff.
+            float lift = longHem ? fmaxf(0.0f, bounds.min.y + 0.047f - p.y) : 0.0f;
+            origin.y += lift;
+            float robeHit = Trace(&outer, origin, normal, reach, NULL);
+            if (robeHit >= reach || !CoveredByLayer(&outer, origin, normal, reach, 0.012f)) continue;
+
+            Vector3 outside = Vector3Add(p, Vector3Scale(normal, 0.010f));
+            FitContact contact = {0};
+            float skinHit = Trace(&skin, outside, Vector3Negate(normal), 0.12f, &contact);
+            if (skinHit >= 0.12f) continue;
+
+            // Leave a small gap to the skin and smooth the tuck into the hem and slit edges.
+            bool insidePanel = CoveredByLayer(&outer, origin, normal, reach, 0.026f);
+            float skinInset = 0.0f;
+            Vector3 section = {p.x, p.y + lift, p.z};
+            float room = TrouserRoom(&outer, section, hips.y);
+            if (insidePanel && contact.triangle && contact.triangle->mesh->normals)
+            {
+                const FitTriangle *tri = contact.triangle;
+                const float *normals = tri->mesh->normals;
+                Vector3 n0 = Vector3Scale(MeshVector(normals, tri->vertices[0]), 1.0f - contact.u - contact.v);
+                Vector3 n1 = Vector3Scale(MeshVector(normals, tri->vertices[1]), contact.u);
+                Vector3 n2 = Vector3Scale(MeshVector(normals, tri->vertices[2]), contact.v);
+                Vector3 skinNormal = Vector3Normalize(Vector3Add(n0, Vector3Add(n1, n2)));
+                Vector3 skinPoint = Vector3Subtract(outside, Vector3Scale(normal, skinHit));
+                float alignment = fmaxf(0.0f, Vector3DotProduct(normal, skinNormal));
+                skinInset = CoveredSkinInset(&outer, skinPoint, skinNormal, room) * alignment;
+            }
+            // A wrap that also covers the far side of this leg can accept a deeper tuck.
+            // A slit or open hem only gets the skin-gap correction above.
+            axis.y += lift;
+            if (insidePanel && room > 0.0f && Trace(&outer, axis, Vector3Negate(normal), 0.25f, NULL) < 0.25f)
+                skinInset = fmaxf(skinInset, room + (lift > 0.0f ? 0.020f : 0.040f));
+            float available = Clamp(skinHit - 0.016f + skinInset, 0.0f, fminf(0.12f, radius - 0.015f));
+            float hem = SmoothRamp(fadeStart, fadeEnd, p.y);
+            float edge = insidePanel ? 1.0f : 0.60f;
+            float gap = 1.0f - SmoothRamp(0.08f, reach, robeHit);
+            float amount = available * hem * edge * gap;
+            if (amount <= 0.001f) continue;
+            p = Vector3Subtract(p, Vector3Scale(normal, amount));
+            mesh->vertices[3*i] = p.x;
+            mesh->vertices[3*i + 1] = p.y;
+            mesh->vertices[3*i + 2] = p.z;
+            ++*adjustedVertices;
+        }
+        if (longHem) BlendTrouserTuck(source, mesh, fadeStart);
+    }
+
+    if (prepared == trousers.meshCount && *adjustedVertices > 0)
+        result = CharacterModel_CloneSkinnedModel(scratch);
+    if (!result.meshes)
+        for (int m = 0; m < prepared; ++m) free(scratch.meshes[m].vertices);
+    free(scratch.meshes);
+
+done:
+    FreeSurface(&outer);
+    FreeSurface(&skin);
+    return result;
 }

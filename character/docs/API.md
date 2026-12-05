@@ -201,6 +201,8 @@ Compatible skinned shirts, pants, boots, bracers, and full outfits fit against t
 
 `modular_character.c` reuses the fitted meshes between frames and invalidates them on equipment or body changes. The fitted pants supply an inner surface for visible tops, robes, and boots. Automatic body clearance moves skin inward only where nearby garment surfaces cover a set of probes. Openings retain skin geometry. Rigid hats and masks use head bounds for width, depth, and placement.
 
+`garment_fit.c` tucks trousers toward the body where the outer garment covers them, with clearance above the skin and a fade near hems and openings. Long robes gain extra room at the hem when trousers are equipped. `spring_bone.c` measures leg colliders from the equipped trousers and uses capsules to keep skirt panels on the outside as the legs bend. The wardrobe caches the tucked geometry until the relevant equipment changes.
+
 The optional `body_coverage` field in `item_catalog.json` maps base body item IDs to zero-based mesh indices. For example, `{"male_body": [1]}` hides mesh 1 of `male_body` while the item is visible. `wardrobe_system.c` parses up to four bodies per item and accepts indices 0 through 31.
 
 `modular_character.c` combines authored coverage from visible equipment. A valid authored entry uses the garment's baked fit on that body. Mesh indices refer to the base body's loaded mesh order. Keep that order when re-exporting, or update the item entries. Use separate primitives for skin fully covered by the item and leave margins at necklines, cuffs, and hems. Other body IDs use the automatic fit.
@@ -211,3 +213,4 @@ The optional `body_coverage` field in `item_catalog.json` maps base body item ID
 |---|---|---|---|---|
 | 2026-12-05 | Codex | Equipment body coverage | `wardrobe_system.c`, `modular_character.c` | Ground-truth |
 | 2026-12-05 | Codex | Cross-body fitting and clothing layers | `garment_fit.c`, `modular_character.c` | Ground-truth |
+| 2026-12-05 | Codex | Trouser tucking and skirt collision | `garment_fit.c`, `modular_character.c`, `spring_bone.c` | Ground-truth |

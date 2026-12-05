@@ -10,5 +10,10 @@ void GarmentFit_Unload(Model *fitted, const Mesh *sourceMeshes);
 // Adds conservative offsets for skin fully behind the fitted garment in bind space.
 // Each entry of clearance is a zero-initialized array with one distance per body vertex.
 bool GarmentFit_AccumulateClearance(Model body, Model garment, float *const clearance[]);
+bool GarmentFit_AccumulateRobeClearance(Model body, Model garment, float *const clearance[]);
+
+// Creates a copy of the trousers with covered fabric tucked toward the body.
+// A zero model means the original trousers can be drawn as-is.
+Model GarmentFit_CreateTuckedTrousers(Model body, Model trousers, Model robe, int *adjustedVertices);
 
 #endif

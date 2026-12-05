@@ -72,11 +72,18 @@ typedef struct {
     uint32_t authoredSlots;
 } BodyClearanceCache;
 
+typedef struct {
+    Model model;
+    const Mesh *trousers;
+    const Mesh *robe;
+} TrouserLayerCache;
+
 // Render-thread-only cache. Stable node addresses, O(1) hash lookup, no fixed instance limit.
 typedef struct InstanceCache {
     ModularInstanceVboCache vbo;
     GroomRefitEntry groom;
     BodyClearanceCache clearance;
+    TrouserLayerCache trouserLayer;
     uint64_t clothFrame, trailFrame;
     bool clothFrameValid, trailFrameValid;
     double trailTime;
@@ -257,6 +264,12 @@ static void ClearBodyClearance(BodyClearanceCache *cache)
     *cache = (BodyClearanceCache){0};
 }
 
+static void ClearTrouserLayer(TrouserLayerCache *cache)
+{
+    UnloadRefittedModel(&cache->model);
+    *cache = (TrouserLayerCache){0};
+}
+
 static void GroomRefit_UnloadSlot(GroomRefitEntry *e, int gi)
 {
     if (!e || gi < 0 || gi >= BODY_REFIT_SLOTS)
@@ -274,6 +287,7 @@ static void GroomRefit_UnloadSlot(GroomRefitEntry *e, int gi)
 
 static void ClearInstanceNode(InstanceCache *c)
 {
+    ClearTrouserLayer(&c->trouserLayer);
     ClearBodyClearance(&c->clearance);
     for (int g = 0; g < BODY_REFIT_SLOTS; ++g)
         GroomRefit_UnloadSlot(&c->groom, g);
@@ -1131,6 +1145,12 @@ void ModularInstance_RebuildCloth(ModularInstance *inst)
     }
     else
     {
+        if (VisibleItem(inst, MODULAR_SLOT_LEGS) &&
+            !(hasFullOutfit && (inst->occupiedSlotsMask & MODULAR_OCCUPIED_LEGS)))
+        {
+            const ModularItemDef *trousers = &s_itemRegistry[inst->loadout.itemIndices[MODULAR_SLOT_LEGS]];
+            if (trousers->isSkinned) SpringBone_FitTrouserColliders(&inst->springBones, &trousers->model);
+        }
         TraceLog(LOG_INFO, "MODULAR: Cloth rig rebuilt with %d simulated segments from %d garment(s).",
                  registered, garments);
     }
@@ -1158,6 +1178,7 @@ bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *l
 
     bool clothChanged = (inst->occupiedSlotsMask != occupiedSlotsMask);
     InstanceCache *cache = FindInstanceCache(inst, false);
+    if (cache && clothChanged) ClearTrouserLayer(&cache->trouserLayer);
 
     for (int s = 0; s < MODULAR_SLOT_COUNT; ++s)
     {
@@ -1172,8 +1193,12 @@ bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *l
             if (oldCloth || newCloth)
                 clothChanged = true;
         }
+        if (s == MODULAR_SLOT_LEGS) clothChanged = true;
 
         if (!cache) continue;
+        if (s == MODULAR_SLOT_BASE_BODY || s == MODULAR_SLOT_TORSO ||
+            s == MODULAR_SLOT_FULL_OUTFIT || s == MODULAR_SLOT_LEGS)
+            ClearTrouserLayer(&cache->trouserLayer);
         if (s == MODULAR_SLOT_BASE_BODY || IsFittedClothing((ModularSlot)s))
             ClearBodyClearance(&cache->clearance);
         CharacterModel_UnloadSkinnedClone(&cache->vbo.slotClones[s]);
@@ -1536,6 +1561,35 @@ static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
     return GroomRefit_GetModel(inst, slot, itemIndex, model, loadout->bodyIndex, loadout->body, innerIndex, innerLayer);
 }
 
+static Model ResolveWornTrousers(const ModularInstance *inst, const ModularRenderLoadout *loadout, bool *tucked)
+{
+    Model trousers = ResolveSkinnedItem(inst, MODULAR_SLOT_LEGS, loadout);
+    ModularSlot outer = loadout->fullOutfit ? MODULAR_SLOT_FULL_OUTFIT : MODULAR_SLOT_TORSO;
+    if (!ValidModel(trousers) || !ValidModel(loadout->body) || !RenderShowItem(inst, outer, loadout->fullOutfit))
+        return trousers;
+    const ModularItemDef *item = &s_itemRegistry[inst->loadout.itemIndices[outer]];
+    if (!item->isSkinned && outer != MODULAR_SLOT_FULL_OUTFIT) return trousers;
+
+    Model robe = ResolveSkinnedItem(inst, outer, loadout);
+    if (!ValidModel(robe)) return trousers;
+    InstanceCache *instanceCache = FindInstanceCache(inst, true);
+    if (!instanceCache) return trousers;
+    TrouserLayerCache *cache = &instanceCache->trouserLayer;
+    if (cache->trousers != trousers.meshes || cache->robe != robe.meshes)
+    {
+        ClearTrouserLayer(cache);
+        cache->trousers = trousers.meshes;
+        cache->robe = robe.meshes;
+        int adjusted = 0;
+        cache->model = GarmentFit_CreateTuckedTrousers(loadout->body, trousers, robe, &adjusted);
+        if (ValidModel(cache->model))
+            TraceLog(LOG_INFO, "MODULAR: Tucked clothing layer under '%s' (%d adjusted vertices)", item->id, adjusted);
+    }
+    if (!ValidModel(cache->model)) return trousers;
+    if (tucked) *tucked = true;
+    return cache->model;
+}
+
 static void BuildBodyClearance(const ModularInstance *inst, const ModularRenderLoadout *loadout,
                                BodyClearanceCache *cache)
 {
@@ -1566,9 +1620,14 @@ static void BuildBodyClearance(const ModularInstance *inst, const ModularRenderL
     for (int s = MODULAR_SLOT_TORSO; s < MODULAR_SLOT_COUNT; ++s)
     {
         if (!(candidates & (UINT32_C(1) << s))) continue;
-        Model garment = ResolveSkinnedItem(inst, (ModularSlot)s, loadout);
-        if (ValidModel(garment) && GarmentFit_AccumulateClearance(body, garment, clearance))
-            fittedSlots |= UINT32_C(1) << s;
+        Model garment = s == MODULAR_SLOT_LEGS ? ResolveWornTrousers(inst, loadout, NULL) :
+            ResolveSkinnedItem(inst, (ModularSlot)s, loadout);
+        if (!ValidModel(garment)) continue;
+        bool layers = (s == MODULAR_SLOT_TORSO || s == MODULAR_SLOT_FULL_OUTFIT) &&
+            RenderShowItem(inst, MODULAR_SLOT_LEGS, loadout->fullOutfit);
+        bool measured = layers ? GarmentFit_AccumulateRobeClearance(body, garment, clearance) :
+            GarmentFit_AccumulateClearance(body, garment, clearance);
+        if (measured) fittedSlots |= UINT32_C(1) << s;
     }
     if (!fittedSlots) goto done;
 
@@ -1681,8 +1740,10 @@ void ModularInstance_Prewarm(const ModularInstance *inst, ModularPreparedMeshFn 
         if (!ValidModel(item->model)) continue;
         if (item->isSkinned || slot == MODULAR_SLOT_FULL_OUTFIT)
         {
-            Model model = ResolveSkinnedItem(inst, (ModularSlot)slot, &loadout);
-            bool deflateUnderRobe = (slot == MODULAR_SLOT_LEGS) && loadout.torso &&
+            bool tucked = false;
+            Model model = slot == MODULAR_SLOT_LEGS ? ResolveWornTrousers(inst, &loadout, &tucked) :
+                ResolveSkinnedItem(inst, (ModularSlot)slot, &loadout);
+            bool deflateUnderRobe = (slot == MODULAR_SLOT_LEGS) && loadout.torso && !tucked &&
                                     (loadout.coveredSlots & MODULAR_OCCUPIED_LEGS);
             CharacterModel_PrewarmSkin(model, &inst->animState, false, deflateUnderRobe, inst->useUniqueGpuBuffers);
             VisitPreparedMeshes(model, false, 0, visit, userData);
@@ -1801,9 +1862,11 @@ void ModularInstance_Draw(ModularInstance *inst)
 
         if (item->isSkinned)
         {
-            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso &&
+            bool tucked = false;
+            Model drawModel = s == MODULAR_SLOT_LEGS ? ResolveWornTrousers(inst, &loadout, &tucked) :
+                ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
+            bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso && !tucked &&
                                     (loadout.coveredSlots & MODULAR_OCCUPIED_LEGS);
-            Model drawModel = ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
             // Only pass cloth solver for garments with `cloth*` bones (saves full skinning + VBO upload on hair/pants/boots/bracers).
             const SpringBoneSystem *itemCloth = item->hasClothBones ? cloth : NULL;
             CharacterModel_DrawModularPart(drawModel, &inst->animState,

@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <limits.h>
 
 #define SPRING_MAX_SKELETON_BONES 128
 #define SPRING_MAX_CHAR_SPEED 22.0f
@@ -325,6 +326,11 @@ static inline void RefreshBoneLimitCache(SpringBone *b)
 
 static void SpringBone_TopologicalSort(SpringBoneSystem *sys);
 
+static bool IsSkirtPanel(const SpringBone *bone)
+{
+    return strstr(bone->name, "skirt") || strstr(bone->name, "hem") || strstr(bone->name, "robe");
+}
+
 static void TuneByName(SpringBone *b)
 {
     if (!b)
@@ -349,7 +355,7 @@ static void TuneByName(SpringBone *b)
         b->boneRadius = 0.014f;
         b->isSleeve = false;
     }
-    else if (strstr(b->name, "skirt") || strstr(b->name, "hem") || strstr(b->name, "robe"))
+    else if (IsSkirtPanel(b))
     {
         b->stiffness = 0.26f;
         b->damping = 0.88f;
@@ -424,6 +430,52 @@ void SpringBone_AddDefaultColliders(SpringBoneSystem *sys)
     // Ngực & Thân trên
     SpringBone_AddCollider(sys, "mixamorig:Spine1", (Vector3){0.0f, 0.04f, 0.00f}, 0.135f);
     SpringBone_AddCollider(sys, "mixamorig:Spine2", (Vector3){0.0f, 0.05f, 0.00f}, 0.145f);
+}
+
+void SpringBone_FitTrouserColliders(SpringBoneSystem *sys, const Model *trousers)
+{
+    if (!ValidSystem(sys) || !trousers || !trousers->skeleton.bones || !trousers->skeleton.bindPose) return;
+    bool hasSkirt = false;
+    for (int b = 0; b < sys->boneCount && !hasSkirt; ++b) hasSkirt = IsSkirtPanel(&sys->bones[b]);
+    if (!hasSkirt) return;
+
+    for (int c = 0; c < sys->colliderCount; ++c)
+    {
+        SpringCollider *collider = &sys->colliders[c];
+        const char *name = collider->boneName;
+        bool left = strstr(name, "Left") != NULL;
+        bool thigh = strstr(name, "UpLeg") != NULL;
+        if (!thigh && strcmp(name, "mixamorig:LeftLeg") != 0 && strcmp(name, "mixamorig:RightLeg") != 0)
+            continue;
+
+        int joint = 0;
+        while (joint < trousers->skeleton.boneCount && strcmp(trousers->skeleton.bones[joint].name, name) != 0)
+            ++joint;
+        if (joint == trousers->skeleton.boneCount) continue;
+
+        Matrix bind = BindWorldMatrix(trousers, joint);
+        Matrix toLocal = MatrixInvert(bind);
+        const float halfLength = 0.115f;
+        float radius = collider->radius;
+        for (int m = 0; m < trousers->meshCount; ++m)
+        {
+            const Mesh *mesh = &trousers->meshes[m];
+            if (!mesh->vertices || mesh->vertexCount > INT_MAX/3) continue;
+            for (int i = 0; i < mesh->vertexCount; ++i)
+            {
+                const float *v = &mesh->vertices[3*i];
+                if ((left && v[0] < 0.0f) || (!left && v[0] > 0.0f)) continue;
+                Vector3 local = Vector3Transform((Vector3){v[0], v[1], v[2]}, toLocal);
+                if (!FiniteVec(local) || fabsf(local.y - collider->localOffset.y) > halfLength) continue;
+                float x = local.x - collider->localOffset.x;
+                float z = local.z - collider->localOffset.z;
+                radius = fmaxf(radius, sqrtf(x*x + z*z) + 0.020f);
+            }
+        }
+        collider->radius = fminf(radius, 0.22f);
+        collider->halfLength = halfLength;
+        collider->type = SPRING_COLLIDER_CAPSULE;
+    }
 }
 
 void SpringBone_SetupWuxiaDefaults(SpringBoneSystem *sys)
@@ -1009,7 +1061,9 @@ static inline Vector3 Perpendicular(Vector3 v)
 typedef struct
 {
     Vector3 worldPos;
+    Vector3 axis;
     float radius;
+    float halfLength;
     bool isArm;
 } ActiveCollider;
 
@@ -1080,13 +1134,17 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
         AnchorMemo *a = GetAnchor(memo, &memoCount, col->boneName, col->boneNameHash, animState);
         col->worldPos = TransformPointFast(col->localOffset, &a->mat, charPos, cosY, sinY, charScale);
         col->worldRadius = col->radius * charScale;
-        if (a->valid && col->type == SPRING_COLLIDER_SPHERE &&
+        if (a->valid &&
             FiniteVec(col->worldPos) && isfinite(col->worldRadius) && col->worldRadius > 0.0f)
         {
-            activeCols[activeColCount].worldPos = col->worldPos;
-            activeCols[activeColCount].radius = col->worldRadius;
-            activeCols[activeColCount].isArm = col->isArmCollider;
-            ++activeColCount;
+            activeCols[activeColCount++] = (ActiveCollider){
+                .worldPos = col->worldPos,
+                .axis = col->type == SPRING_COLLIDER_CAPSULE ?
+                    TransformDirFast((Vector3){0, 1, 0}, &a->mat, cosY, sinY) : (Vector3){0},
+                .radius = col->worldRadius,
+                .halfLength = (col->type == SPRING_COLLIDER_CAPSULE) ? col->halfLength * charScale : 0.0f,
+                .isArm = col->isArmCollider
+            };
         }
     }
 
@@ -1094,6 +1152,7 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
     Vector3 heads[SPRING_BONE_MAX];
     Vector3 oldHeads[SPRING_BONE_MAX];
     Vector3 dirs[SPRING_BONE_MAX];
+    Vector3 panelNormals[SPRING_BONE_MAX] = {0};
     Vector3 windAccel[SPRING_BONE_MAX];
     float lengths[SPRING_BONE_MAX];
     float dampingStep[SPRING_BONE_MAX];
@@ -1111,6 +1170,19 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
 
         AnchorMemo *a = GetAnchor(memo, &memoCount, bone->parentBone, bone->parentBoneHash, animState);
         dirs[b] = TransformDirFast(bone->localRestDir, &a->mat, cosY, sinY);
+
+        if (IsSkirtPanel(bone))
+        {
+            int parent = bone->parentSpring;
+            if (parent >= 0 && parent < b)
+                panelNormals[b] = panelNormals[parent];
+            else
+            {
+                Vector3 radial = TransformDirFast(bone->localHeadOffset, &a->mat, cosY, sinY);
+                radial = Vector3Subtract(radial, Vector3Scale(dirs[b], Vector3DotProduct(radial, dirs[b])));
+                panelNormals[b] = Vector3Normalize(radial);
+            }
+        }
 
         if (bone->parentSpring < 0 || bone->parentSpring >= b)
         {
@@ -1243,30 +1315,49 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
                 {
                     if (skipArm && activeCols[c].isArm)
                         continue;
-                    const float rx = activeCols[c].worldPos.x - head.x;
-                    const float ry = activeCols[c].worldPos.y - head.y;
-                    const float rz = activeCols[c].worldPos.z - head.z;
+                    Vector3 relative = Vector3Subtract(activeCols[c].worldPos, head);
                     const float radius = activeCols[c].radius + bRad;
-                    const float reach = length + radius;
-                    if (rx * rx + ry * ry + rz * rz >= reach * reach)
+                    float halfLength = activeCols[c].halfLength;
+                    bool skirtCapsule = halfLength > 0.0f && Vector3LengthSqr(panelNormals[b]) > 0.5f;
+                    const float reach = length + radius + halfLength;
+                    if (Vector3LengthSqr(relative) >= reach * reach)
                         continue;
 
-                    float t = (rx * seg.x + ry * seg.y + rz * seg.z) * invLenSq;
-                    if (t < 0.25f) t = 0.25f;
-                    else if (t > 1.0f) t = 1.0f;
+                    float minT = skirtCapsule ? 0.15f : 0.25f;
+                    float t = Clamp(Vector3DotProduct(relative, seg) * invLenSq, minT, 1.0f);
+                    if (skirtCapsule)
+                    {
+                        // Find contact along both segments, including the gaps between the old thigh spheres.
+                        Vector3 axis = activeCols[c].axis;
+                        Vector3 fromCenter = Vector3Subtract(Vector3Scale(seg, t), relative);
+                        float along = Clamp(Vector3DotProduct(fromCenter, axis), -halfLength, halfLength);
+                        Vector3 closest = Vector3Add(relative, Vector3Scale(axis, along));
+                        t = Clamp(Vector3DotProduct(closest, seg) * invLenSq, minT, 1.0f);
+                        fromCenter = Vector3Subtract(Vector3Scale(seg, t), relative);
+                        along = Clamp(Vector3DotProduct(fromCenter, axis), -halfLength, halfLength);
+                        relative = Vector3Add(relative, Vector3Scale(axis, along));
+                    }
 
-                    const float fx = seg.x * t - rx;
-                    const float fy = seg.y * t - ry;
-                    const float fz = seg.z * t - rz;
-                    const float d2 = fx * fx + fy * fy + fz * fz;
-                    if (d2 < radius * radius)
+                    Vector3 delta = Vector3Subtract(Vector3Scale(seg, t), relative);
+                    float d2 = Vector3LengthSqr(delta);
+                    float side = Vector3DotProduct(delta, panelNormals[b]);
+                    float lateral2 = fmaxf(0.0f, d2 - side * side);
+                    bool crossedPanel = skirtCapsule && side < 0.0f && side > -0.11f * charScale &&
+                                        lateral2 < radius * radius;
+                    if (d2 < radius * radius || crossedPanel)
                     {
                         const float d = sqrtf(fmaxf(0.0f, d2));
                         Vector3 push;
-                        if (d > 1e-6f)
+                        float distance = radius - d;
+                        if (skirtCapsule && side < 0.0f)
                         {
-                            float invD = 1.0f / d;
-                            push = (Vector3){fx * invD, fy * invD, fz * invD};
+                            // A leg that crosses a panel must push it toward its authored outer side.
+                            push = panelNormals[b];
+                            distance = sqrtf(fmaxf(0.0f, radius * radius - lateral2)) - side;
+                        }
+                        else if (d > 1e-6f)
+                        {
+                            push = Vector3Scale(delta, 1.0f / d);
                         }
                         else
                         {
@@ -1279,7 +1370,7 @@ static void SpringBone_Simulate(SpringBoneSystem *sys, const struct CharacterAni
                             };
                             push = UnitOr(outBias, Perpendicular(dir));
                         }
-                        const float corr = (radius - d) / t;
+                        const float corr = skirtCapsule ? fminf(distance / t, length) : distance / t;
                         dir = UnitOr((Vector3){
                             seg.x + push.x * corr,
                             seg.y + push.y * corr,

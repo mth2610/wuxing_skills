@@ -35,7 +35,8 @@ typedef struct {
     char boneName[32];      // Anchor bone in skeleton (e.g. "mixamorig:Hips", "mixamorig:LeftUpLeg")
     uint32_t boneNameHash;  // Precomputed FNV-1a hash of boneName
     Vector3 localOffset;    // Center offset relative to anchor bone
-    float radius;           // Collision sphere radius in meters
+    float radius;           // Sphere or capsule radius in meters
+    float halfLength;       // Capsule half-length along the anchor's local Y axis
     float worldRadius;      // Scaled world-space collision radius (updated during Simulate)
     Vector3 worldPos;       // Computed world position
     bool isArmCollider;     // Precomputed flag: true if boneName contains "Arm"
@@ -130,6 +131,8 @@ int SpringBone_Add(SpringBoneSystem *sys, const char *name, const char *parentBo
 
 // Registers the default pelvis + thigh colliders once (no-op if any exist)
 void SpringBone_AddDefaultColliders(SpringBoneSystem *sys);
+// Fills the gaps between leg spheres and measures clearance for a worn pair of trousers.
+void SpringBone_FitTrouserColliders(SpringBoneSystem *sys, const Model *trousers);
 
 // Registers a bodily collision sphere
 int SpringBone_AddCollider(SpringBoneSystem *sys, const char *boneName, Vector3 offset, float radius);
