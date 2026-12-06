@@ -1,98 +1,95 @@
 #ifndef VC_MARTIAL_ENV_BURST_INL
 #define VC_MARTIAL_ENV_BURST_INL
 
-/* ============================================================================
- * MARTIAL ENV BURST — Primary Volumetric Fog & MotionField Environment VFX
- *
- * Pure volumetric fog + MotionRecipe_* primitives (ConeBlast, GroundWave,
- * BladeWake, ThermalPlume, ColdDowndraft, FormationRing):
- *   - Organic noise-warped volumetric fog carving (live MotionField carvers)
- *   - Advected / emissive volumetric fog volumes
- *   - Timed SCORCH / FROST / WET surface-state zones on grass
- *   - Zero secondary particles, ribbons, decals, or mesh bursts
- * ============================================================================ */
-
-#include "core/composition/visual_composer.h"
-#include "core/motion/motion_env_recipe.h"
-#include "environment/environment_system.h"
-#include "raymath.h"
-#include <math.h>
-#include <stdbool.h>
-#include <stdlib.h>
+#include <limits.h>
 #include <string.h>
+#include "core/motion/motion_env_recipe.h"
 
-#define VC_MARTIAL_ENV_BURST_CAPACITY 8
+#define VC_MARTIAL_BURST_CAPACITY 8
+#define VC_MARTIAL_BURST_SEGMENTS 40
+#define VC_MARTIAL_BURST_ROWS 5
 
 typedef struct {
-    bool active;
+    const char *name;
+    const char *selector;
+    Color tint;
+    float duration;
+    float speed;
+} VC_MartialBurstStyle;
+
+static const VC_MartialBurstStyle k_martialBurstStyles[VFX_MARTIAL_ENV_PRESET_COUNT] = {
+    [VFX_MARTIAL_ENV_GROUND_WAVE] = {
+        "Ground Wave", "ground-wave", {192, 150, 105, 255}, 0.88f, 5.9f
+    },
+    [VFX_MARTIAL_ENV_WIND_SWEEP] = {
+        "Wind Sweep", "wind-sweep", {142, 198, 216, 255}, 0.74f, 8.2f
+    },
+    [VFX_MARTIAL_ENV_RISING_BURST] = {
+        "Rising Burst", "rising-burst", {184, 222, 180, 255}, 0.94f, 3.2f
+    }
+};
+
+typedef struct {
+    int handle;
     bool loop;
+    bool livePreview;
     Vector3 origin;
-    Vector3 dir;
+    Vector3 direction;
+    Vector3 ground;
     VFX_MartialEnvBurstConfig cfg;
     float age;
     MotionRecipeInstance recipe;
-    int ambientMistId;
-} VC_MartialEnvBurstInst;
+    MotionFieldHandle field;
+    int mistId;
+} VC_MartialBurstInstance;
 
-static VC_MartialEnvBurstInst s_martialEnvBursts[VC_MARTIAL_ENV_BURST_CAPACITY];
+static VC_MartialBurstInstance s_martialBursts[VC_MARTIAL_BURST_CAPACITY];
 static VFX_MartialEnvBurstConfig s_liveMartialEnvCfg;
-static bool s_liveMartialEnvInit = false;
+static bool s_liveMartialEnvInit;
+static int s_martialBurstNextHandle;
+static Shader s_martialBurstShader;
+static bool s_martialBurstShaderAttempted;
+
+static VFX_MartialEnvPreset VC_MartialBurst_ValidPreset(VFX_MartialEnvPreset preset)
+{
+    return (unsigned int)preset < VFX_MARTIAL_ENV_PRESET_COUNT ? preset : VFX_MARTIAL_ENV_GROUND_WAVE;
+}
 
 const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset)
 {
-    switch (preset) {
-        case VFX_MARTIAL_ENV_CONE_BLAST:     return "CONE BLAST (GIANG LONG)";
-        case VFX_MARTIAL_ENV_GROUND_WAVE:    return "GROUND WAVE (DIA CHAN)";
-        case VFX_MARTIAL_ENV_BLADE_WAKE:     return "BLADE WAKE (KIEM KHI)";
-        case VFX_MARTIAL_ENV_THERMAL_PLUME:  return "THERMAL PLUME (HOA HE)";
-        case VFX_MARTIAL_ENV_COLD_DOWNDRAFT: return "COLD DOWNDRAFT (BANG HE)";
-        case VFX_MARTIAL_ENV_FORMATION_RING: return "FORMATION RING (PHAP TRAN)";
-        default:                             return "CONE BLAST (GIANG LONG)";
-    }
+    return k_martialBurstStyles[VC_MartialBurst_ValidPreset(preset)].name;
 }
 
 VFX_MartialEnvBurstConfig VFX_MartialEnvBurst_DefaultConfig(void)
 {
-    VFX_MartialEnvBurstConfig cfg = {
-        .preset = VFX_MARTIAL_ENV_CONE_BLAST,
+    return (VFX_MartialEnvBurstConfig){
+        .preset = VFX_MARTIAL_ENV_GROUND_WAVE,
         .scale = 1.0f,
         .forceGain = 1.0f,
-        .loopSeconds = 3.2f,
-        .carveMist = true,
-        .spawnAmbientMist = true,
-        .applySurfaceZone = true
+        .loopSeconds = 1.7f
     };
-    const char *envPreset = getenv("WUXING_MARTIAL_ENV_PRESET");
-    if (envPreset && envPreset[0] != '\0') {
-        int idx = atoi(envPreset);
-        if (idx >= 0 && idx < (int)VFX_MARTIAL_ENV_PRESET_COUNT) {
-            cfg.preset = (VFX_MartialEnvPreset)idx;
-        }
-    }
-    return cfg;
 }
 
 void VFX_MartialEnvBurst_ApplyPreset(VFX_MartialEnvBurstConfig *cfg, VFX_MartialEnvPreset preset)
 {
-    if (!cfg) return;
-    if ((int)preset < 0 || preset >= VFX_MARTIAL_ENV_PRESET_COUNT)
-        preset = VFX_MARTIAL_ENV_CONE_BLAST;
-    cfg->preset = preset;
-    cfg->carveMist = true;
-    cfg->applySurfaceZone = true;
-    cfg->spawnAmbientMist = (preset == VFX_MARTIAL_ENV_CONE_BLAST ||
-                             preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
-                             preset == VFX_MARTIAL_ENV_BLADE_WAKE);
-    cfg->loopSeconds = (preset == VFX_MARTIAL_ENV_FORMATION_RING ||
-                        preset == VFX_MARTIAL_ENV_THERMAL_PLUME ||
-                        preset == VFX_MARTIAL_ENV_COLD_DOWNDRAFT) ? 3.8f : 2.8f;
+    if (cfg) cfg->preset = VC_MartialBurst_ValidPreset(preset);
 }
 
 VFX_MartialEnvBurstConfig *VFX_MartialEnvBurst_GetLiveConfig(void)
 {
     if (!s_liveMartialEnvInit) {
         s_liveMartialEnvCfg = VFX_MartialEnvBurst_DefaultConfig();
-        VFX_MartialEnvBurst_ApplyPreset(&s_liveMartialEnvCfg, s_liveMartialEnvCfg.preset);
+        const char *selector = getenv("WUXING_MARTIAL_ENV_PRESET");
+        if (selector) {
+            for (int i = 0; i < VFX_MARTIAL_ENV_PRESET_COUNT; ++i) {
+                const char numeric[] = { (char)('0' + i), '\0' };
+                if (strcmp(selector, k_martialBurstStyles[i].selector) == 0 ||
+                    strcmp(selector, numeric) == 0) {
+                    VFX_MartialEnvBurst_ApplyPreset(&s_liveMartialEnvCfg, (VFX_MartialEnvPreset)i);
+                    break;
+                }
+            }
+        }
         s_liveMartialEnvInit = true;
     }
     return &s_liveMartialEnvCfg;
@@ -101,309 +98,308 @@ VFX_MartialEnvBurstConfig *VFX_MartialEnvBurst_GetLiveConfig(void)
 int VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurstConfig *cfg, VFX_ParamDef *outParams, int maxParams)
 {
     if (!cfg || !outParams || maxParams <= 0) return 0;
-    static const char *const kPresetNames[VFX_MARTIAL_ENV_PRESET_COUNT] = {
-        "Cone Blast (Giang Long)",
-        "Ground Wave (Dia Chan)",
-        "Blade Wake (Kiem Khi)",
-        "Thermal Plume (Hoa He)",
-        "Cold Downdraft (Bang He)",
-        "Formation Ring (Phap Tran)"
+    static const char *names[VFX_MARTIAL_ENV_PRESET_COUNT];
+    for (int i = 0; i < VFX_MARTIAL_ENV_PRESET_COUNT; ++i)
+        names[i] = k_martialBurstStyles[i].name;
+    const VFX_ParamDef params[] = {
+        { .name = "Preset", .group = "Burst", .type = VFX_PARAM_ENUM,
+          .valPtr = &cfg->preset, .minInt = 0, .maxInt = VFX_MARTIAL_ENV_PRESET_COUNT - 1,
+          .enumNames = names, .enumCount = VFX_MARTIAL_ENV_PRESET_COUNT },
+        { .name = "Scale", .group = "Burst", .type = VFX_PARAM_FLOAT,
+          .valPtr = &cfg->scale, .minFloat = 0.4f, .maxFloat = 2.5f, .stepFloat = 0.1f },
+        { .name = "Force Gain", .group = "Motion", .type = VFX_PARAM_FLOAT,
+          .valPtr = &cfg->forceGain, .minFloat = 0.0f, .maxFloat = 3.0f, .stepFloat = 0.1f },
+        { .name = "Repeat (s)", .group = "Timing", .type = VFX_PARAM_FLOAT,
+          .valPtr = &cfg->loopSeconds, .minFloat = 1.2f, .maxFloat = 6.0f, .stepFloat = 0.2f },
+        { .name = "Carve Mist", .group = "Environment", .type = VFX_PARAM_BOOL,
+          .valPtr = &cfg->carveMist },
+        { .name = "Ambient Mist", .group = "Environment", .type = VFX_PARAM_BOOL,
+          .valPtr = &cfg->spawnAmbientMist },
+        { .name = "Wet Zone (Ground Wave)", .group = "Environment", .type = VFX_PARAM_BOOL,
+          .valPtr = &cfg->applySurfaceZone }
     };
-    int n = 0;
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Preset", .group = "Recipe", .type = VFX_PARAM_ENUM,
-            .valPtr = &cfg->preset, .minInt = 0, .maxInt = (int)VFX_MARTIAL_ENV_PRESET_COUNT - 1,
-            .enumNames = kPresetNames, .enumCount = (int)VFX_MARTIAL_ENV_PRESET_COUNT
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Scale", .group = "Motion", .type = VFX_PARAM_FLOAT,
-            .valPtr = &cfg->scale, .minFloat = 0.5f, .maxFloat = 2.2f, .stepFloat = 0.1f
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Force Gain", .group = "Motion", .type = VFX_PARAM_FLOAT,
-            .valPtr = &cfg->forceGain, .minFloat = 0.4f, .maxFloat = 2.5f, .stepFloat = 0.1f
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Loop (s)", .group = "Timing", .type = VFX_PARAM_FLOAT,
-            .valPtr = &cfg->loopSeconds, .minFloat = 1.4f, .maxFloat = 6.0f, .stepFloat = 0.2f
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Carve Mist", .group = "Environment", .type = VFX_PARAM_BOOL,
-            .valPtr = &cfg->carveMist
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Ambient Mist", .group = "Environment", .type = VFX_PARAM_BOOL,
-            .valPtr = &cfg->spawnAmbientMist
-        };
-    }
-    if (n < maxParams) {
-        outParams[n++] = (VFX_ParamDef){
-            .name = "Surface Zone", .group = "Environment", .type = VFX_PARAM_BOOL,
-            .valPtr = &cfg->applySurfaceZone
-        };
-    }
-    return n;
+    const int count = (int)(sizeof(params) / sizeof(params[0]));
+    const int written = maxParams < count ? maxParams : count;
+    memcpy(outParams, params, (size_t)written * sizeof(params[0]));
+    return written;
 }
 
-static bool VC_MartialEnv_SampleGround(float x, float z, void *ud, float *outHeight)
+static Color VC_MartialBurst_Tint(const VC_MartialBurstInstance *burst)
 {
-    (void)ud;
-    if (!outHeight) return false;
-    *outHeight = VFX_GroundHeightFromMap(x, z, NULL);
-    return true;
+    return burst->cfg.tint.a ? burst->cfg.tint : k_martialBurstStyles[burst->cfg.preset].tint;
 }
 
-static void VC_MartialEnvBurst_Clear(VC_MartialEnvBurstInst *s)
+static void VC_MartialBurst_StopPulse(VC_MartialBurstInstance *burst)
 {
-    if (!s) return;
-    MotionRecipe_Stop(&s->recipe);
-    if (s->ambientMistId > 0) {
-        FogVolume_Destroy(s->ambientMistId);
-        s->ambientMistId = 0;
+    MotionRecipe_Stop(&burst->recipe);
+    if (burst->field != MOTION_FIELD_INVALID) MotionFields_Stop(burst->field);
+    if (burst->mistId > 0) FogVolume_Destroy(burst->mistId);
+    burst->field = MOTION_FIELD_INVALID;
+    burst->mistId = 0;
+}
+
+static bool VC_MartialBurst_SampleGround(float x, float z, void *data, float *height)
+{
+    (void)data;
+    *height = VFX_GroundHeightFromMap(x, z, NULL);
+    return isfinite(*height);
+}
+
+static void VC_MartialBurst_StartPulse(VC_MartialBurstInstance *burst)
+{
+    VFX_MartialEnvBurstConfig *cfg = &burst->cfg;
+    cfg->preset = VC_MartialBurst_ValidPreset(cfg->preset);
+    cfg->scale = isfinite(cfg->scale) && cfg->scale > 0.0f ? Clamp(cfg->scale, 0.4f, 2.5f) : 1.0f;
+    cfg->forceGain = isfinite(cfg->forceGain) ? Clamp(cfg->forceGain, 0.0f, 3.0f) : 1.0f;
+    cfg->loopSeconds = isfinite(cfg->loopSeconds) && cfg->loopSeconds > 0.0f
+        ? Clamp(cfg->loopSeconds, 1.2f, 6.0f) : 1.7f;
+    const VC_MartialBurstStyle *style = &k_martialBurstStyles[cfg->preset];
+    const float scale = cfg->scale;
+    const float speed = style->speed * scale;
+    const float force = cfg->forceGain;
+    const float duration = style->duration;
+    burst->age = 0.0f;
+
+    burst->ground = burst->origin;
+    if (cfg->preset == VFX_MARTIAL_ENV_GROUND_WAVE) {
+        VC_MartialBurst_SampleGround(burst->origin.x, burst->origin.z, NULL, &burst->ground.y);
+        if (!isfinite(burst->ground.y)) burst->ground.y = burst->origin.y;
+    }
+
+    if (cfg->preset == VFX_MARTIAL_ENV_GROUND_WAVE && (force > 0.0f || cfg->applySurfaceZone || cfg->carveMist)) {
+        MotionRecipeGroundWaveDesc wave = MotionRecipe_GroundWaveDefault();
+        wave.origin = burst->ground;
+        wave.speedMps = speed;
+        wave.halfWidthM = 0.7f * scale;
+        wave.heightBandM = 1.1f * scale;
+        wave.peakForceN = 28.0f * force;
+        wave.durationSec = duration;
+        wave.terrainFn = VC_MartialBurst_SampleGround;
+        wave.carveFog = cfg->carveMist;
+        wave.applySurfaceState = cfg->applySurfaceZone;
+        wave.surfaceKind = MOTION_SURFACE_WET;
+        wave.surfaceDurationSec = 2.0f;
+        burst->recipe = MotionRecipe_GroundWave(&wave);
+    } else if (cfg->preset == VFX_MARTIAL_ENV_WIND_SWEEP && (force > 0.0f || cfg->carveMist)) {
+        const MotionDirectionalWaveDesc wave = {
+            .origin = burst->origin, .axis = burst->direction, .speedMps = speed,
+            .halfWidthM = 0.65f * scale, .peakForceN = 24.0f * force,
+            .decayDistanceM = speed * duration, .startRadiusM = 2.0f * scale,
+            .endRadiusM = 2.3f * scale, .durationSec = duration,
+            .attackSec = 0.07f, .fadeSec = 0.28f, .receiverMask = MOTION_RECEIVER_ALL_ENV,
+            .suppressFogCarver = !cfg->carveMist
+        };
+        burst->field = MotionFields_SpawnDirectionalPressureWave(&wave);
+    } else if (cfg->preset == VFX_MARTIAL_ENV_RISING_BURST && force > 0.0f) {
+        const MotionThermalPlumeDesc plume = {
+            .origin = burst->origin, .axis = {0.0f, 1.0f, 0.0f},
+            .heightM = 3.4f * scale, .baseRadiusM = 0.65f * scale, .topRadiusM = 1.55f * scale,
+            .updraftMps = 4.9f * force, .entrainmentMps = 1.6f * force, .swirlMps = 2.0f,
+            .durationSec = duration, .attackSec = 0.08f, .fadeSec = 0.36f,
+            .priority = 8, .receiverMask = MOTION_RECEIVER_ALL_ENV
+        };
+        burst->field = MotionFields_SpawnThermalPlume(&plume);
+    }
+    if (cfg->spawnAmbientMist) {
+        Vector3 center = burst->ground;
+        center.y += 0.3f * scale;
+        if (cfg->preset == VFX_MARTIAL_ENV_WIND_SWEEP)
+            center = Vector3Add(center, Vector3Scale(burst->direction, 1.1f * scale));
+        const LocalFogVolume mist = {
+            .shape = FOG_SHAPE_CYLINDER, .position = center,
+            .extents = {1.7f * scale, 0.45f * scale, 1.7f * scale},
+            .color = VC_MartialBurst_Tint(burst), .density = 0.30f, .edgeSoftness = 0.65f,
+            .lifetime = duration, .maxLifetime = duration, .active = true
+        };
+        burst->mistId = FogVolume_Create(&mist);
+        if (burst->mistId > 0)
+            FogVolume_SetFlags(burst->mistId, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
     }
 }
 
-static void VC_MartialEnvBurst_StartPulse(VC_MartialEnvBurstInst *s)
+static int VC_MartialBurst_Spawn(Vector3 origin, Vector3 dir, const VFX_MartialEnvBurstConfig *cfg,
+                               bool loop, bool livePreview)
 {
-    VC_MartialEnvBurst_Clear(s);
-    s->age = 0.0f;
+    if (!isfinite(origin.x) || !isfinite(origin.y) || !isfinite(origin.z)) return -1;
+    for (int i = 0; i < VC_MARTIAL_BURST_CAPACITY; ++i) {
+        VC_MartialBurstInstance *burst = &s_martialBursts[i];
+        if (burst->handle) continue;
 
-    const float sc = Clamp(s->cfg.scale > 0.1f ? s->cfg.scale : 1.0f, 0.4f, 2.5f);
-    const float fg = Clamp(s->cfg.forceGain > 0.1f ? s->cfg.forceGain : 1.0f, 0.25f, 3.0f);
-    const float dur = Clamp(s->cfg.loopSeconds > 0.8f ? s->cfg.loopSeconds - 0.35f : 2.4f, 0.9f, 5.5f);
-    const Vector3 pos = s->origin;
-    const Vector3 dir = s->dir;
-    const Vector3 groundPos = { pos.x, VFX_GroundHeightFromMap(pos.x, pos.z, NULL), pos.z };
-    const Vector3 emitCenter = { pos.x, groundPos.y + 0.95f * sc, pos.z };
-
-    /* 1. Sculpted low battlefield mist blanket for carving presets (cylinder carpet, not a giant sphere) */
-    if (s->cfg.spawnAmbientMist &&
-        (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST ||
-         s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
-         s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE)) {
-        bool centered = (s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE ||
-                         s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE);
-        float mistRad = (s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE) ? (7.4f * sc) : (6.4f * sc);
-        float mistH   = (s->cfg.preset == VFX_MARTIAL_ENV_BLADE_WAKE) ? (0.85f * sc) : (1.20f * sc);
-        Vector3 mistPos = centered
-            ? groundPos
-            : Vector3Add(groundPos, Vector3Scale(dir, 1.35f * sc));
-        mistPos.y += mistH * 0.52f;
-
-        LocalFogVolume mistVol = {0};
-        mistVol.shape = FOG_SHAPE_CYLINDER;
-        mistVol.position = mistPos;
-        mistVol.extents = (Vector3){ mistRad, mistH, mistRad };
-        mistVol.color = (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST)
-            ? (Color){ 198, 204, 218, 255 }
-            : ((s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE)
-                ? (Color){ 182, 198, 214, 255 }
-                : (Color){ 170, 212, 238, 255 });
-        mistVol.density = 0.58f;
-        mistVol.edgeSoftness = 0.46f;
-        mistVol.lifetime = dur;
-        mistVol.maxLifetime = dur;
-        mistVol.active = true;
-
-        int mid = FogVolume_Create(&mistVol);
-        if (mid > 0) {
-            FogVolume_SetFlags(mid, FOG_VOL_FLAG_IGNORE_FOCUS_CLEARANCE);
-            FogVolumeAdvection adv = {
-                .mode = FOG_ADVECT_CURL, .speed = 1.6f, .noiseScale = 0.62f,
-                .strength = 0.88f, .axis = { 0.0f, 1.0f, 0.0f }
-            };
-            FogVolume_SetAdvection(mid, &adv);
-            Color rimTint = (s->cfg.preset == VFX_MARTIAL_ENV_CONE_BLAST)
-                ? (Color){ 255, 206, 130, 255 }
-                : ((s->cfg.preset == VFX_MARTIAL_ENV_GROUND_WAVE)
-                    ? (Color){ 210, 224, 240, 255 }
-                    : (Color){ 155, 230, 255, 255 });
-            FogVolumeOptics opt = {
-                .scatteringAlbedo = 0.88f,
-                .absorptionScale = 0.12f,
-                .emissionColor = { rimTint.r / 255.0f, rimTint.g / 255.0f, rimTint.b / 255.0f },
-                .emissionIntensity = 0.36f,
-                .phaseG = 0.48f,
-                .emissionProfile = FOG_EMIT_DENSITY,
-                .lifetimeFadeEmission = true
-            };
-            FogVolume_SetOptics(mid, &opt);
-            s->ambientMistId = mid;
-        }
+        const float len = hypotf(dir.x, dir.z);
+        const Vector3 fwd = isfinite(len) && len > 1e-4f
+            ? (Vector3){dir.x / len, 0.0f, dir.z / len} : (Vector3){0.0f, 0.0f, 1.0f};
+        if (s_martialBurstNextHandle == INT_MAX) s_martialBurstNextHandle = 0;
+        *burst = (VC_MartialBurstInstance){
+            .handle = ++s_martialBurstNextHandle, .loop = loop, .livePreview = livePreview,
+            .origin = origin, .direction = fwd, .cfg = *cfg, .field = MOTION_FIELD_INVALID
+        };
+        VC_MartialBurst_StartPulse(burst);
+        return burst->handle;
     }
-
-    /* 2. Spawn the volumetric fog + MotionField recipe (zero particles/ribbons) */
-    switch (s->cfg.preset) {
-        case VFX_MARTIAL_ENV_CONE_BLAST: {
-            MotionRecipeConeBlastDesc d = MotionRecipe_ConeBlastDefault();
-            d.origin = Vector3Subtract(emitCenter, Vector3Scale(dir, 2.2f * sc));
-            d.direction = dir;
-            d.speedMps = 6.2f * sc;
-            d.startRadiusM = 0.85f * sc;
-            d.endRadiusM = 3.2f * sc;
-            d.peakForceN = 32.0f * fg;
-            d.swirlMps = 10.5f * fg;
-            d.durationSec = fminf(dur, 1.85f);
-            d.carveFog = s->cfg.carveMist;
-            s->recipe = MotionRecipe_ConeBlast(&d);
-            break;
-        }
-        case VFX_MARTIAL_ENV_GROUND_WAVE: {
-            MotionRecipeGroundWaveDesc d = MotionRecipe_GroundWaveDefault();
-            d.origin = groundPos;
-            d.speedMps = 4.2f * sc;
-            d.halfWidthM = 1.15f * sc;
-            d.heightBandM = 2.4f * sc;
-            d.peakForceN = 36.0f * fg;
-            d.liftRatio = 0.55f;
-            d.durationSec = fminf(dur, 1.95f);
-            d.terrainFn = VC_MartialEnv_SampleGround;
-            d.carveFog = s->cfg.carveMist;
-            d.applySurfaceState = s->cfg.applySurfaceZone;
-            d.surfaceKind = MOTION_SURFACE_WET;
-            d.surfaceDurationSec = dur + 1.2f;
-            s->recipe = MotionRecipe_GroundWave(&d);
-            break;
-        }
-        case VFX_MARTIAL_ENV_BLADE_WAKE: {
-            Vector3 slashCenter = { pos.x, groundPos.y + 0.55f * sc, pos.z };
-            Vector3 pA = Vector3Add(slashCenter, Vector3Scale(dir, -4.4f * sc));
-            Vector3 pB = Vector3Add(slashCenter, Vector3Scale(dir, 4.6f * sc));
-            MotionRecipeBladeWakeDesc d = MotionRecipe_BladeWakeDefault();
-            d.startPos = pA;
-            d.endPos = pB;
-            d.bladeVelocityMps = Vector3Scale(dir, 22.0f * fg);
-            d.radiusM = 1.15f * sc;
-            d.tailLifetimeSec = fminf(dur * 0.85f, 2.0f);
-            d.emissionDurationSec = dur;
-            d.swirlMps = 8.5f * fg;
-            d.carveFog = s->cfg.carveMist;
-            s->recipe = MotionRecipe_BladeWake(&d);
-            break;
-        }
-        case VFX_MARTIAL_ENV_THERMAL_PLUME: {
-            MotionRecipeThermalPlumeDesc d = MotionRecipe_ThermalPlumeDefault();
-            d.origin = groundPos;
-            d.heightM = 5.6f * sc;
-            d.baseRadiusM = 1.55f * sc;
-            d.topRadiusM = 3.2f * sc;
-            d.updraftMps = 8.5f * fg;
-            d.entrainmentMps = 3.6f * fg;
-            d.swirlMps = 4.5f * fg;
-            d.durationSec = dur;
-            d.emissionStrength = 2.4f;
-            d.spawnFogVolume = true;
-            d.scorchGround = s->cfg.applySurfaceZone;
-            d.scorchDurationSec = dur + 1.5f;
-            s->recipe = MotionRecipe_ThermalPlume(&d);
-            break;
-        }
-        case VFX_MARTIAL_ENV_COLD_DOWNDRAFT: {
-            MotionRecipeColdDowndraftDesc d = MotionRecipe_ColdDowndraftDefault();
-            d.origin = groundPos;
-            d.radiusM = 4.6f * sc;
-            d.heightM = 1.9f * sc;
-            d.downdraftMps = 5.0f * fg;
-            d.outwardSpeedMps = 6.2f * fg;
-            d.durationSec = dur;
-            d.spawnFogVolume = true;
-            d.frostGround = s->cfg.applySurfaceZone;
-            d.frostDurationSec = dur + 1.5f;
-            s->recipe = MotionRecipe_ColdDowndraft(&d);
-            break;
-        }
-        case VFX_MARTIAL_ENV_FORMATION_RING:
-        default: {
-            MotionRecipeFormationRingDesc d = MotionRecipe_FormationRingDefault();
-            d.center = (Vector3){ pos.x, groundPos.y + 0.85f * sc, pos.z };
-            d.axis = (Vector3){ 0.0f, 1.0f, 0.0f };
-            d.majorRadiusM = 3.5f * sc;
-            d.tubeRadiusM = 0.95f * sc;
-            d.circulationMps = 4.5f * fg;
-            d.swirlMps = 10.5f * fg;
-            d.durationSec = dur;
-            d.emissionStrength = 2.1f;
-            d.spawnFogVolume = true;
-            d.carveCenterEye = s->cfg.carveMist;
-            s->recipe = MotionRecipe_FormationRing(&d);
-            break;
-        }
-    }
+    return -1;
 }
 
 int VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialEnvBurstConfig *cfg, bool loop)
 {
-    int slot = -1;
-    for (int i = 0; i < VC_MARTIAL_ENV_BURST_CAPACITY; i++) {
-        if (!s_martialEnvBursts[i].active) { slot = i; break; }
-    }
-    if (slot < 0) {
-        slot = 0;
-        VC_MartialEnvBurst_Clear(&s_martialEnvBursts[0]);
-    }
-    VC_MartialEnvBurstInst *s = &s_martialEnvBursts[slot];
-    memset(s, 0, sizeof(*s));
-
-    s->active = true;
-    s->loop = loop;
-    s->origin = origin;
-    Vector3 fwd = { dir.x, 0.0f, dir.z };
-    float fl = Vector3Length(fwd);
-    s->dir = (fl > 1e-4f) ? Vector3Scale(fwd, 1.0f / fl) : (Vector3){ 0.0f, 0.0f, 1.0f };
-    s->cfg = cfg ? *cfg : *VFX_MartialEnvBurst_GetLiveConfig();
-
-    VC_MartialEnvBurst_StartPulse(s);
-    return slot;
+    const VFX_MartialEnvBurstConfig defaults = VFX_MartialEnvBurst_DefaultConfig();
+    return VC_MartialBurst_Spawn(origin, dir, cfg ? cfg : &defaults, loop, false);
 }
 
 int VFX_ComposeMartialEnvBurst(Vector3 origin)
 {
-    return VFX_ComposeMartialEnvBurstEx(origin, (Vector3){ 0.97f, 0.0f, 0.24f },
-                                        VFX_MartialEnvBurst_GetLiveConfig(), true);
+    return VC_MartialBurst_Spawn(origin, (Vector3){0.97f, 0.0f, 0.24f},
+                                VFX_MartialEnvBurst_GetLiveConfig(), true, true);
 }
 
 void VFX_KillMartialEnvBurst(int handle)
 {
-    if (handle < 0 || handle >= VC_MARTIAL_ENV_BURST_CAPACITY || !s_martialEnvBursts[handle].active)
+    if (handle <= 0) return;
+    for (int i = 0; i < VC_MARTIAL_BURST_CAPACITY; ++i) {
+        VC_MartialBurstInstance *burst = &s_martialBursts[i];
+        if (burst->handle != handle) continue;
+        VC_MartialBurst_StopPulse(burst);
+        burst->handle = 0;
         return;
-    VC_MartialEnvBurst_Clear(&s_martialEnvBursts[handle]);
-    s_martialEnvBursts[handle].active = false;
+    }
 }
 
 static void VC_MartialEnvBurst_Update(float dt)
 {
     if (!(dt > 0.0f) || !isfinite(dt)) return;
-    for (int i = 0; i < VC_MARTIAL_ENV_BURST_CAPACITY; i++) {
-        VC_MartialEnvBurstInst *s = &s_martialEnvBursts[i];
-        if (!s->active) continue;
-        s->age += dt;
-        const float cycle = fmaxf(1.2f, s->cfg.loopSeconds);
-        if (s->age >= cycle) {
-            if (s->loop) {
-                s->cfg = *VFX_MartialEnvBurst_GetLiveConfig();
-                VC_MartialEnvBurst_StartPulse(s);
+    for (int i = 0; i < VC_MARTIAL_BURST_CAPACITY; ++i) {
+        VC_MartialBurstInstance *burst = &s_martialBursts[i];
+        if (!burst->handle) continue;
+        const float duration = k_martialBurstStyles[burst->cfg.preset].duration;
+        const float previousAge = burst->age;
+        burst->age += dt;
+        if (previousAge < duration && burst->age >= duration) {
+            VC_MartialBurst_StopPulse(burst);
+            if (!burst->loop) burst->handle = 0;
+        }
+        if (burst->loop && burst->age >= burst->cfg.loopSeconds) {
+            if (burst->livePreview) burst->cfg = *VFX_MartialEnvBurst_GetLiveConfig();
+            VC_MartialBurst_StartPulse(burst);
+        }
+    }
+}
+
+static void VC_MartialBurst_DrawShell(const VC_MartialBurstInstance *burst)
+{
+    static const float offsets[VC_MARTIAL_BURST_ROWS] = {-1.0f, -0.61f, -0.22f, 0.11f, 0.35f};
+    static const float heights[VC_MARTIAL_BURST_ROWS] = {0.01f, 0.18f, 0.84f, 1.0f, 0.04f};
+    static const float crossUV[VC_MARTIAL_BURST_ROWS] = {0.0f, 0.24f, 0.54f, 0.76f, 1.0f};
+    const VFX_MartialEnvPreset preset = burst->cfg.preset;
+    const VC_MartialBurstStyle *style = &k_martialBurstStyles[preset];
+    const float t = burst->age / style->duration;
+    const float fadeIn = Clamp(t / 0.115f, 0.0f, 1.0f);
+    const float fadeOut = 1.0f - Clamp((t - 0.36f) / 0.64f, 0.0f, 1.0f);
+    const float opacity = fadeIn * fadeOut * (0.4f + 0.6f * fadeOut);
+    if (opacity < 0.006f) return;
+
+    const float scale = burst->cfg.scale;
+    const float travel = burst->age * style->speed;
+    const bool wind = preset == VFX_MARTIAL_ENV_WIND_SWEEP;
+    const bool rising = preset == VFX_MARTIAL_ENV_RISING_BURST;
+    const float seed = (float)(burst->handle % 37) * 0.73f;
+    const Vector3 side = {-burst->direction.z, 0.0f, burst->direction.x};
+    const Color tint = VC_MartialBurst_Tint(burst);
+    Vector3 columns[2][VC_MARTIAL_BURST_ROWS];
+    unsigned char alpha[2];
+
+    rlBegin(RL_QUADS);
+    for (int i = 0; i <= VC_MARTIAL_BURST_SEGMENTS; ++i) {
+        const int current = i % 2;
+        const int previous = 1 - current;
+        const float u = (float)i / VC_MARTIAL_BURST_SEGMENTS;
+        const float angle = i == VC_MARTIAL_BURST_SEGMENTS ? 0.0f : u * 2.0f * PI;
+        const float lateral = 2.0f * u - 1.0f;
+        const float crest = sinf(3.0f * angle + seed) * 0.29f + sinf(7.0f * angle - seed) * 0.14f;
+        const float depth = 0.78f + 0.60f * t;
+        const float height = (0.82f + crest) * (0.54f + 1.35f * t * (1.0f - t));
+        const Vector3 radial = {cosf(angle), 0.0f, sinf(angle)};
+        const float radius = rising ? 0.50f + t * 1.08f : fmaxf(0.68f, travel);
+        float groundY = burst->ground.y;
+        if (!wind && !rising) {
+            const float x = burst->ground.x + radial.x * radius * scale;
+            const float z = burst->ground.z + radial.z * radius * scale;
+            VC_MartialBurst_SampleGround(x, z, NULL, &groundY);
+            if (!isfinite(groundY)) groundY = burst->ground.y;
+        }
+        const float tip = wind ? 1.0f - lateral * lateral : 1.0f;
+        alpha[current] = (unsigned char)(tint.a * opacity * tip);
+
+        for (int j = 0; j < VC_MARTIAL_BURST_ROWS; ++j) {
+            const float offset = offsets[j];
+            Vector3 p = burst->origin;
+            if (wind) {
+                const float across = lateral * (2.07f + 0.36f * t) * scale;
+                const float forward = travel - lateral * lateral * 1.68f + offset * depth + crest * 0.26f;
+                p = Vector3Add(p, Vector3Add(Vector3Scale(side, across),
+                                             Vector3Scale(burst->direction, forward * scale)));
+                p.y += (0.12f + height * heights[j] * (0.21f + 0.53f * tip)) * scale;
+            } else if (rising) {
+                const float lift = crossUV[j];
+                const float flare = radius * (0.40f + 0.62f * lift) + heights[j] * (0.29f + crest * 0.64f);
+                p = Vector3Add(p, Vector3Scale(radial, flare * scale));
+                p.y += (0.055f + travel * 0.2f + lift * (0.65f + travel * 0.82f + crest * 0.92f)) * scale;
             } else {
-                VC_MartialEnvBurst_Clear(s);
-                s->active = false;
+                const float reach = fmaxf(0.1f, radius + offset * depth + crest * 0.29f);
+                p = Vector3Add(burst->ground, Vector3Scale(radial, reach * scale));
+                p.y = groundY + (0.045f + heights[j] * height * 0.69f) * scale;
+            }
+            columns[current][j] = p;
+        }
+        if (i == 0) continue;
+        for (int j = 0; j < VC_MARTIAL_BURST_ROWS - 1; ++j) {
+            const Vector3 corners[4] = {
+                columns[previous][j], columns[current][j],
+                columns[current][j + 1], columns[previous][j + 1]
+            };
+            const float vs[4] = { crossUV[j], crossUV[j], crossUV[j + 1], crossUV[j + 1] };
+            for (int k = 0; k < 4; ++k) {
+                const int column = k == 0 || k == 3 ? previous : current;
+                rlColor4ub(tint.r, tint.g, tint.b, alpha[column]);
+                rlTexCoord2f(seed + t * 0.64f, vs[k]);
+                rlVertex3f(corners[k].x, corners[k].y, corners[k].z);
             }
         }
     }
+    rlEnd();
 }
 
 static void VC_MartialEnvBurst_Draw3D(Camera3D cam)
 {
     (void)cam;
+    bool visible = false;
+    for (int i = 0; i < VC_MARTIAL_BURST_CAPACITY; ++i) {
+        const VC_MartialBurstInstance *burst = &s_martialBursts[i];
+        if (burst->handle && burst->age < k_martialBurstStyles[burst->cfg.preset].duration) {
+            visible = true;
+            break;
+        }
+    }
+    if (!visible) return;
+
+    if (!s_martialBurstShaderAttempted) {
+        s_martialBurstShaderAttempted = true;
+        s_martialBurstShader = ResourceManager_LoadShader("core/shaders/martial_burst.vs",
+                                                         "core/shaders/martial_burst.fs");
+    }
+    if (!s_martialBurstShader.id || s_martialBurstShader.id == rlGetShaderIdDefault()) return;
+
+    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false);
+    if (!scope.active) return;
+    rlDisableBackfaceCulling();
+    BeginShaderMode(s_martialBurstShader);
+    for (int i = 0; i < VC_MARTIAL_BURST_CAPACITY; ++i) {
+        const VC_MartialBurstInstance *burst = &s_martialBursts[i];
+        if (burst->handle && burst->age < k_martialBurstStyles[burst->cfg.preset].duration)
+            VC_MartialBurst_DrawShell(burst);
+    }
+    rlDrawRenderBatchActive();
+    EndShaderMode();
+    rlEnableBackfaceCulling();
+    VFXRender_EndDraw(&scope);
 }
 
-#endif /* VC_MARTIAL_ENV_BURST_INL */
+#endif

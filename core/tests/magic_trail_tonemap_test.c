@@ -58,9 +58,9 @@ static float AcesInverse(float y)
 
 int main(void)
 {
-    static char trailBuf[150000];
-    static char shaderBuf[40000];
-    static char recipeBuf[120000];
+    static char trailBuf[262144];
+    static char shaderBuf[65536];
+    static char recipeBuf[262144];
     const char *trail = ReadFile("core/trails/trail_system.c",
                                  trailBuf, sizeof(trailBuf));
     const char *shader = ReadFile("core/trails/shaders/trail_deform.fs",

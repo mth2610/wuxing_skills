@@ -186,8 +186,16 @@ void UpdateGltbcMatVanBatVuSkill(float dt, Vector3 enemyPos, float enemyRadius)
                 VoHoc_ApplyDragonMark(inst->ownerAgentId, tid, 1);
             }
 
-            VFX_SpawnShockRing((Vector3){ inst->center.x, inst->center.y + 0.05f, inst->center.z },
-                               (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, rad * 0.85f, 0.45f);
+            VFX_InkSpreadConfig pulseWash = VFX_InkSpread_DefaultConfig();
+            pulseWash.variant  = VFX_INK_HOLY_BLOOM;
+            pulseWash.radius   = rad * 0.90f;
+            pulseWash.swirl    = 1.25f;
+            pulseWash.density  = 1.10f;
+            pulseWash.speed    = 0.95f;
+            pulseWash.emission = 1.00f;
+            pulseWash.qiSwirl  = 0.32f;
+            VFX_InkSpread_SpawnEx((Vector3){ inst->center.x, inst->center.y + 0.05f, inst->center.z },
+                                  &pulseWash, 0.48f);
         }
 
         if (inst->elapsed >= MVBV_DURATION) ReleaseMatVan(inst);

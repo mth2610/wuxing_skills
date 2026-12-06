@@ -455,7 +455,7 @@ void VFX_MetalBlades_ImpactBlade(int handle, int bladeIdx, Vector3 impactPos)
         b->trailHandle = -1;
     }
 
-    VFX_ComposeContactSparkMode(impactPos, VC_MAT_METAL, 0.85f * b->scale, 0.90f, CONTACT_SPARK_CENTRIFUGAL);
+    VFX_ComposeRibbonBurstVariant(impactPos, VC_MAT_METAL, 0.85f * b->scale, 0.90f, VFX_RIBBON_BURST_OUTWARD);
     Wind_SpawnRadialBlast(impactPos, 1.85f * b->scale, 9.5f, 0.30f);
 }
 

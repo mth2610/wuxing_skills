@@ -193,14 +193,13 @@ MotionRecipeInstance MotionRecipe_GroundWave(const MotionRecipeGroundWaveDesc *d
         .durationSec = desc->durationSec,
         .attackSec = fminf(0.06f, desc->durationSec * 0.15f),
         .fadeSec = fminf(0.28f, desc->durationSec * 0.35f),
-        .receiverMask = mask
+        .receiverMask = mask,
+        .suppressFogCarver = !desc->carveFog
     };
     MotionTerrainHeightFn fn = desc->terrainFn ? desc->terrainFn : Recipe_FlatGroundFallback;
     void *ud = desc->terrainFn ? desc->terrainUserData : &fallbackY;
     Recipe_AddField(&inst, MotionFields_SpawnTerrainPressureWave(&tw, fn, ud));
 
-    /* Terrain pressure wave emits its own live expanding carver via MotionFields_CollectFogCarvers. */
-    (void)desc->carveFog;
     if (desc->applySurfaceState && s_hooks.addSurfaceStateZone) {
         float surfR = fminf(fmaxf(halfW * 2.5f, speed * desc->durationSec * 0.4f), 10.0f);
         s_hooks.addSurfaceStateZone(desc->origin, surfR, (int)desc->surfaceKind, 0.90f,

@@ -1755,7 +1755,10 @@ int  VFX_ComposeTrailEx(const Matrix *followTransform, VC_MaterialId mat,
                         const VFX_TrailSurface *surface);
 /* Copies the same preset appearance used by swept trails into a physical chain.
  * Geometry, lifetime, body and Motion ownership remain with the caller. */
+const char *VFX_TrailPreset_Name(TrailPresetId preset);
 int  VFX_TrailPresetStrandCount(TrailPresetId preset);
+bool VFX_TrailConfigApplyStrandPreset(TrailConfig *cfg, TrailPresetId preset, int strand, VC_MaterialId mat);
+bool VFX_TrailConfigApplyPreset(TrailConfig *cfg, TrailPresetId preset, VC_MaterialId mat);
 bool VFX_TrailRibbonApplyStrandPreset(TrailRibbonConfig *config, TrailPresetId preset, int strand, VC_MaterialId mat);
 bool VFX_TrailRibbonApplyPreset(TrailRibbonConfig *config, TrailPresetId preset, VC_MaterialId mat);
 void VFX_TrailSetWidth(int handle, float width01); // ramped, for wind-down
@@ -1968,9 +1971,37 @@ void VFX_EndWaterStreams(void);
 void VFX_Trail_Stop(int trailId);
 
 typedef enum {
-    CONTACT_SPARK_STATIC = 0,
-    CONTACT_SPARK_CENTRIFUGAL
-} ContactSparkMode;
+    VFX_RIBBON_BURST_OUTWARD = 0,         // Radial outward burst from center
+    VFX_RIBBON_BURST_CONVERGE,            // Outer shell strands rushing inward into center
+    VFX_RIBBON_BURST_VORTEX_CONVERGE,     // Swirling spiral strands converging into center
+    VFX_RIBBON_BURST_VORTEX_OUTWARD,      // Swirling spiral strands erupting outward
+    VFX_RIBBON_BURST_FOUNTAIN,            // Upward cone eruption with gravity arc
+    VFX_RIBBON_BURST_STATIC,              // Stationary radial star strands at center
+    VFX_RIBBON_BURST_VARIANT_COUNT
+} VFX_RibbonBurstVariant;
+
+typedef struct {
+    VFX_RibbonBurstVariant variant;
+    TrailPresetId trailPreset;
+    int material;             // VC_MaterialId, or VC_MAT_COUNT for preset's authored palette
+    int count;                // Strand count (1..28)
+    float scale;              // Overall spatial/length scale
+    float speed;              // Launch/travel speed in m/s (<=0 uses variant default)
+    float swirlSpeed;         // Angular swirl speed in rad/s for vortex variants (<=0 uses default)
+    float gatherRadius;       // Outer shell radius in m for converge variants (<=0 uses default)
+    float lengthScale;        // Multiplier on strand length
+    float widthScale;         // Multiplier on strand width
+    float lifetimeScale;      // Multiplier on strand lifetime
+    float coneAngleDeg;       // 180 = full sphere; <180 = cone around axis
+    Vector3 axis;             // Axis/normal (zero defaults to {0, 1, 0})
+} VFX_RibbonBurstConfig;
+
+const char *VFX_RibbonBurstVariant_Name(VFX_RibbonBurstVariant variant);
+VFX_RibbonBurstConfig VFX_RibbonBurst_DefaultConfig(void);
+VFX_RibbonBurstConfig *VFX_RibbonBurst_GetLiveConfig(void);
+int VFX_RibbonBurst_GetParams(VFX_RibbonBurstConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeRibbonBurstEx(Vector3 pos, const VFX_RibbonBurstConfig *cfg);
+void VFX_ComposeRibbonBurstVariant(Vector3 pos, VC_MaterialId matId, float scale, float severity01, VFX_RibbonBurstVariant variant);
 
 typedef enum {
     VFX_DECAL_VARIANT_IMPACT = 0,
@@ -2654,14 +2685,11 @@ void VFX_MetalMagneticZone_Kill(int handle);
 void VC_MetalMagneticZone_Update(float dt);
 void VC_MetalMagneticZone_Draw3D(Camera3D cam);
 
-/* Reusable Martial-Arts Environment & Motion Field Burst (P4 showcase + skill primitive) */
+/* Local pressure front and matching motion field. */
 typedef enum {
-    VFX_MARTIAL_ENV_CONE_BLAST = 0,
-    VFX_MARTIAL_ENV_GROUND_WAVE = 1,
-    VFX_MARTIAL_ENV_BLADE_WAKE = 2,
-    VFX_MARTIAL_ENV_THERMAL_PLUME = 3,
-    VFX_MARTIAL_ENV_COLD_DOWNDRAFT = 4,
-    VFX_MARTIAL_ENV_FORMATION_RING = 5,
+    VFX_MARTIAL_ENV_GROUND_WAVE,
+    VFX_MARTIAL_ENV_WIND_SWEEP,
+    VFX_MARTIAL_ENV_RISING_BURST,
     VFX_MARTIAL_ENV_PRESET_COUNT
 } VFX_MartialEnvPreset;
 
@@ -2670,9 +2698,10 @@ typedef struct {
     float scale;
     float forceGain;
     float loopSeconds;
-    bool  carveMist;
+    bool  carveMist;          /* Ground Wave and Wind Sweep */
     bool  spawnAmbientMist;
-    bool  applySurfaceZone;
+    bool  applySurfaceZone;   /* Optional wet ground for Ground Wave */
+    Color tint;               /* Zero alpha selects the preset tint */
 } VFX_MartialEnvBurstConfig;
 
 const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset);
@@ -2680,14 +2709,14 @@ VFX_MartialEnvBurstConfig VFX_MartialEnvBurst_DefaultConfig(void);
 void VFX_MartialEnvBurst_ApplyPreset(VFX_MartialEnvBurstConfig *cfg, VFX_MartialEnvPreset preset);
 VFX_MartialEnvBurstConfig *VFX_MartialEnvBurst_GetLiveConfig(void);
 int  VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurstConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+/* Returns -1 at capacity. The extended entry point snapshots cfg, including for repeats. */
 int  VFX_ComposeMartialEnvBurstEx(Vector3 origin, Vector3 dir, const VFX_MartialEnvBurstConfig *cfg, bool loop);
 int  VFX_ComposeMartialEnvBurst(Vector3 origin);
 void VFX_KillMartialEnvBurst(int handle);
 
 // @gen:vc_declarations begin
 void VFX_ComposeBlackHole(VC_MaterialId matId, Vector3 pos, float radius, float time);
-void VFX_ComposeContactSpark(Vector3 pos, VC_MaterialId matId, float scale, float severity01);
-void VFX_ComposeContactSparkMode(Vector3 pos, VC_MaterialId matId, float scale, float severity01, ContactSparkMode mode);
+void VFX_ComposeRibbonBurst(Vector3 pos, VC_MaterialId matId, float scale, float severity01);
 void VFX_ComposeDecal(Vector3 pos, VC_MaterialId matId, float scale, float severity01, float lifetimeScale);
 void VFX_ComposeDecalVariant(Vector3 pos, VC_MaterialId matId, float scale, float severity01, float lifetimeScale, VFX_DecalVariant variant);
 void VFX_ComposeEmberBurst(Vector3 pos, Vector3 normal, VC_MaterialId matId, float scale, float severity01);
@@ -2906,6 +2935,7 @@ typedef enum {
     VFX_INK_GOLDEN_OBSIDIAN,
     VFX_INK_TAIJI_QI_SWIRL,
     VFX_INK_AZURE_VORTEX,
+    VFX_INK_HOLY_BLOOM,
     VFX_INK_VARIANT_COUNT
 } VFX_InkSpreadVariant;
 

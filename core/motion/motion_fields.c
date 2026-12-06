@@ -3278,6 +3278,7 @@ int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
       };
     } else if (t->extKind == MOTION_EXT_DIRECTIONAL) {
       const MotionDirectionalWaveDesc *w = &t->ext.directional;
+      if (w->suppressFogCarver) continue;
       float front = w->speedMps * lifeAge;
       float u = w->durationSec > 1e-4f ? Motion_Clamp(lifeAge / w->durationSec, 0.0f, 1.0f) : 0.0f;
       float coneR = w->startRadiusM + (w->endRadiusM - w->startRadiusM) * u;
@@ -3296,6 +3297,7 @@ int MotionFields_CollectFogCarvers(MotionFogCarverDesc *out, int maxCount)
       };
     } else if (t->extKind == MOTION_EXT_TERRAIN) {
       const MotionTerrainWaveDesc *w = &t->ext.terrain.desc;
+      if (w->suppressFogCarver) continue;
       float front = w->speedMps * lifeAge;
       if (front <= 0.05f) continue;
       out[count++] = (MotionFogCarverDesc){

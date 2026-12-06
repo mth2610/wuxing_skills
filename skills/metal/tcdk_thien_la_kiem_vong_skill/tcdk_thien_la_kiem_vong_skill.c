@@ -201,7 +201,7 @@ void UpdateTcdkThienLaKiemVongSkill(float dt, Vector3 enemyPos, float enemyRadiu
                 Entity_AddModifier(tid, 0.65f, 1.5f); /* Làm chậm 35% (1.5s) */
                 Entity_ApplyStatus(tid, STATUS_BLEED, 12.0f / 3.0f, 3.0f, inst->ownerAgentId);
                 VoHoc_ApplyMetalMark(inst->ownerAgentId, tid, 1);
-                VFX_ComposeContactSparkMode(tgt->position, VC_MAT_METAL, 0.60f * inst->sizeScale, 0.75f, CONTACT_SPARK_CENTRIFUGAL);
+                VFX_ComposeRibbonBurstVariant(tgt->position, VC_MAT_METAL, 0.60f * inst->sizeScale, 0.75f, VFX_RIBBON_BURST_OUTWARD);
                 PlayImpactSound(EFFECT_PRESET_METAL_SHARD);
             }
         }

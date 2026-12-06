@@ -182,7 +182,7 @@ void UpdateTcdkLuuTinhThuSkill(float dt, Vector3 enemyPos, float enemyRadius)
         for (int e = 0; e < eventCount; e++) {
             if (events[e].skillInstanceId != myId) continue;
             if (events[e].outcome == CLASH_B_WINS || events[e].outcome == CLASH_MUTUAL_DESTROY) {
-                VFX_ComposeContactSparkMode(events[e].clashPoint, VC_MAT_METAL, 0.70f * inst->sizeScale, 0.85f, CONTACT_SPARK_CENTRIFUGAL);
+                VFX_ComposeRibbonBurstVariant(events[e].clashPoint, VC_MAT_METAL, 0.70f * inst->sizeScale, 0.85f, VFX_RIBBON_BURST_OUTWARD);
                 clashedOut = true;
                 break;
             }
@@ -210,7 +210,7 @@ void UpdateTcdkLuuTinhThuSkill(float dt, Vector3 enemyPos, float enemyRadius)
             float mult = (inst->hitCount == 1) ? 1.0f : 0.78f;
             Entity_ApplyDamageFrom(tid, inst->ownerAgentId, inst->damage * mult, 0.0f, (Vector3){ 0.0f, 0.0f, 0.0f });
             VoHoc_ApplyMetalMark(inst->ownerAgentId, tid, 1);
-            VFX_ComposeContactSparkMode(inst->pos, VC_MAT_METAL, 0.65f * inst->sizeScale, 0.80f, CONTACT_SPARK_CENTRIFUGAL);
+            VFX_ComposeRibbonBurstVariant(inst->pos, VC_MAT_METAL, 0.65f * inst->sizeScale, 0.80f, VFX_RIBBON_BURST_OUTWARD);
             PlayImpactSound(EFFECT_PRESET_METAL_SHARD);
         }
 

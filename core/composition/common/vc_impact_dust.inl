@@ -216,7 +216,7 @@ void VFX_SurfaceImpact_Emit(const VFX_SurfaceImpactEvent *event)
         return;
 
     case VFX_IMPACT_SURFACE_METAL:
-        VFX_ComposeContactSpark(event->position, event->material, event->scale, severity);
+        VFX_ComposeRibbonBurst(event->position, event->material, event->scale, severity);
         VFX_ComposeDecalVariant(event->position, event->material, event->scale,
                                 severity, 0.65f, VFX_DECAL_VARIANT_IMPACT);
         return;

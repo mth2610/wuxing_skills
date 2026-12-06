@@ -239,6 +239,7 @@ typedef struct MotionDirectionalWaveDesc {
   float startRadiusM, endRadiusM; /* equal = disk, increasing = cone, decreasing = converging */
   float durationSec, attackSec, fadeSec;
   unsigned int receiverMask;
+  bool suppressFogCarver;
 } MotionDirectionalWaveDesc;
 /* Axial force front. dt>0 integrates the axial envelope over the substep using
  * constant receiver velocity; transverse/lifetime/decay use crossing midpoint.
@@ -257,6 +258,7 @@ typedef struct MotionTerrainWaveDesc {
     float heightBandM, liftRatio;
     float durationSec, attackSec, fadeSec;
     unsigned int receiverMask;
+    bool suppressFogCarver;
 } MotionTerrainWaveDesc;
 MotionFieldHandle MotionFields_SpawnTerrainPressureWave(const MotionTerrainWaveDesc *desc,
     MotionTerrainHeightFn sampleHeight,void *userData);

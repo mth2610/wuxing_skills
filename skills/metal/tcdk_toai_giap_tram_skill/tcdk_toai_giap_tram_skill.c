@@ -153,7 +153,7 @@ Wind_SpawnRadialBlast(hitCenter, r * 0.95f, 6.0f, 0.18f);
 
     if (hitAny) {
         TimeFX_Hitstop(0.045f, 0.08f);
-        VFX_ComposeContactSparkMode(hitCenter, VC_MAT_METAL, 0.85f * inst->sizeScale, 0.90f, CONTACT_SPARK_CENTRIFUGAL);
+        VFX_ComposeRibbonBurstVariant(hitCenter, VC_MAT_METAL, 0.85f * inst->sizeScale, 0.90f, VFX_RIBBON_BURST_OUTWARD);
         PlayImpactSound(EFFECT_PRESET_METAL_SHARD);
     }
 }

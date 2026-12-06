@@ -2204,10 +2204,110 @@ static const ColorGradient *SweptTrail_Gradient(VC_MaterialId mat)
     return VC_ElementRamp(mat);
 }
 
+static TrailLayer s_trailPresetLayers[TRAIL_PRESET_COUNT][3];
+static bool s_trailPresetLayersReady[TRAIL_PRESET_COUNT];
+
+const char *VFX_TrailPreset_Name(TrailPresetId preset)
+{
+    static const char *const names[TRAIL_PRESET_COUNT] = {
+        "Blade (Kiem Khi)", "Main Energy", "Wisp", "Backdrop",
+        "Energy Silk", "Smoke (Yen Vu)", "Magic Plume", "Water Stream",
+        "Sword Comet (Phi Kiem)", "Silk (Tien Doi)", "Wood Spiral (Linh Toan)",
+        "Lightning (Loi Dien)", "Fire Jet (Hoa Diem)", "Dragon (Long Khi)",
+        "Ink (Mac Tich)", "Talisman (Phu Van)", "Ice Shard (Han Bang)",
+        "Wind Blade (Phong Nhan)", "Cross Beam (Thap Tu)", "Demonic (Ma Khi)",
+        "Taiji (Thai Cuc)", "Galaxy (Tinh Ha)"
+    };
+    if (preset < 0 || preset >= TRAIL_PRESET_COUNT) return names[TRAIL_PRESET_BLADE];
+    return names[preset];
+}
+
 int VFX_TrailPresetStrandCount(TrailPresetId preset)
 {
     if (preset < 0 || preset >= TRAIL_PRESET_COUNT) return 1;
     return SweptTrail_StrandCount(preset, false);
+}
+
+bool VFX_TrailConfigApplyStrandPreset(TrailConfig *cfg, TrailPresetId preset, int strand, VC_MaterialId mat)
+{
+    if (!cfg) return false;
+    if (preset < 0 || preset >= TRAIL_PRESET_COUNT) preset = TRAIL_PRESET_WISP;
+    SweptTrail_InitShared();
+    TrailPresets_Build();
+    int count = SweptTrail_StrandCount(preset, false);
+    if (strand < 0) strand = 0;
+    if (strand >= count) strand = count - 1;
+
+    const TrailRecipe *r = &k_trailStrands[preset][strand];
+    int layerCount = r->layerCount;
+    if (layerCount < 1) layerCount = 1;
+    if (layerCount > 3) layerCount = 3;
+
+    if (!s_trailPresetLayersReady[preset]) {
+        for (int L = 0; L < layerCount; L++)
+            s_trailPresetLayers[preset][L] = k_sweptLayers[preset][L];
+        const Texture2D *body = NULL;
+        if (r->sheetOverride != NULL) {
+            body = r->sheetOverride;
+        } else {
+            const VFX_SurfaceProfile *prof = VFX_SurfaceRegistry_Get(r->surface);
+            if (prof != NULL && prof->body.id > 0) {
+                s_trailSheet[preset] = prof->body;
+                SetTextureFilter(s_trailSheet[preset], TEXTURE_FILTER_BILINEAR);
+                SetTextureWrap(s_trailSheet[preset], TEXTURE_WRAP_REPEAT);
+                body = &s_trailSheet[preset];
+            } else {
+                body = &s_sweptBladeTex;
+            }
+        }
+        s_trailPresetLayers[preset][layerCount > 1 ? 1 : 0].texture = body;
+        if (layerCount >= 2)
+            s_trailPresetLayers[preset][0].texture = (s_sweptHaloTex.id != 0) ? &s_sweptHaloTex : NULL;
+        if (layerCount == 3)
+            s_trailPresetLayers[preset][2].texture = s_trailPresetLayers[preset][0].texture;
+        s_trailPresetLayersReady[preset] = true;
+    }
+
+    bool hasExplicitMat = (mat >= 0 && mat < VC_MAT_COUNT);
+    VC_MaterialId effMat = hasExplicitMat ? mat : VC_MAT_FIRE;
+    const VFX_ElementMaterial *m = VFX_Material(effMat);
+    Color base = r->tintSource == TRAIL_TINT_NEUTRAL ? (Color){236, 236, 240, 255} :
+                 r->tintSource == TRAIL_TINT_BODY ? m->body : m->glow;
+
+    cfg->material.recipe = r;
+    cfg->material.contrastProfile = r->colour.contrast;
+    cfg->material.bodyOpacity = r->bodyOpacity;
+    TrailRecipe_ToLegacyMaterial(r, m, base, &cfg->material, &cfg->deform);
+    if (hasExplicitMat && r->style > 0.5f && preset != TRAIL_PRESET_SMOKE) {
+        cfg->material.colRamp[0] = VC_MixColor(m->soft, (Color){12, 14, 20, 255}, 0.55f);
+        cfg->material.colRamp[1] = m->body;
+        cfg->material.colRamp[2] = m->glow;
+        cfg->material.colRamp[3] = VC_Whiten(m->glow, 0.72f);
+    }
+
+    cfg->layers = s_trailPresetLayers[preset];
+    cfg->layerCount = layerCount;
+    const Texture2D *primaryTex = s_trailPresetLayers[preset][layerCount > 1 ? 1 : 0].texture;
+    cfg->tex = primaryTex ? *primaryTex : (Texture2D){0};
+
+    const TrailMotion *motion = TrailMotionOf(preset);
+    cfg->widthEnvelope = motion->widthEnvelope;
+    cfg->widthCurve = motion->curves ? &s_sweptWidthCurve[preset] : NULL;
+    cfg->alphaCurve = motion->curves ? &s_sweptAlphaCurve[preset] : NULL;
+    cfg->gradient = r->colour.useElementRamp ? SweptTrail_Gradient(effMat) : NULL;
+    cfg->tint = VC_WithAlpha(base, r->tintAlpha);
+    cfg->ribbonMode = (RibbonMode)r->ribbonMode;
+    cfg->fixedNormal = r->fixedNormal;
+    cfg->blendMode = r->additive ? BLEND_ALPHA_PREMULTIPLY : BLEND_ALPHA;
+    cfg->useCustomBlendMode = true;
+    cfg->disableInnerCore = true;
+    cfg->smoothSpline = true;
+    return true;
+}
+
+bool VFX_TrailConfigApplyPreset(TrailConfig *cfg, TrailPresetId preset, VC_MaterialId mat)
+{
+    return VFX_TrailConfigApplyStrandPreset(cfg, preset, 0, mat);
 }
 
 bool VFX_TrailRibbonApplyStrandPreset(TrailRibbonConfig *config, TrailPresetId preset, int strand, VC_MaterialId mat)

@@ -16,13 +16,13 @@
   "stone_4": 12,
   "pvpMatchesToday": 14,
   "pvpDayStamp": 0,
-  "slot_0": "LHPT_XICH_DIEM_TRAC_CUOC",
-  "slot_1": "LHPT_PHI_HOA_XUNG_CUOC",
-  "slot_2": "LHPT_VIEM_HO_BAN_NGUYET_CUOC",
-  "slot_3": "LHPT_PHAN_DIA_TRAM_CUOC",
-  "slot_4": "LHPT_PHAN_THIEN_TOAN_PHONG",
-  "slot_5": "LHPT_HOA_VU_HOI_PHONG_CUOC",
-  "slot_6": "LHPT_CHUOC_DIA_HOA_TRAN",
+  "slot_0": "GLTBC_TIEM_LONG_VAT_DUNG",
+  "slot_1": "GLTBC_KIEN_LONG_TAI_DIEN",
+  "slot_2": "GLTBC_LONG_CHIEN_VU_DA",
+  "slot_3": "GLTBC_PHI_LONG_TAI_THIEN",
+  "slot_4": "GLTBC_KHANG_LONG_HUU_HOI",
+  "slot_5": "GLTBC_THAN_LONG_BAI_VI",
+  "slot_6": "GLTBC_MAT_VAN_BAT_VU",
   "sk_unl_TIDAL_STREAM": 1,
   "sk_lvl_TIDAL_STREAM": 10,
   "sk_xp_TIDAL_STREAM": 0,
@@ -176,5 +176,5 @@
   "sk_unl_TTC_THU_MACH_HO_TAM": 1,
   "sk_lvl_TTC_THU_MACH_HO_TAM": 1,
   "sk_xp_TTC_THU_MACH_HO_TAM": 0,
-  "integrityHash": 3793656908
+  "integrityHash": 195792938
 }

@@ -218,22 +218,18 @@ Status legend: `TODO` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `BENCHMARKED`
 
 To make all P0–P4 MotionField, Volumetric Fog Carving/Advection/Emission, Timed Surface-State Zone (`SCORCH`/`FROST`/`WET`), and Environmental Coupling upgrades immediately visible in-game and reusable by future skills:
 
-- **New Reusable Composition:** `core/composition/common/vc_martial_env_burst.inl` (`VFX_ComposeMartialEnvBurst` / `VFX_ComposeMartialEnvBurstEx` / `VFX_KillMartialEnvBurst`), wired into `core/composition/visual_composer.h/.c` and registered as **`MARTIAL ENV BURST`** (index `54`) in `sandbox/vfx_test.c` (`<` / `>` cycles all 6 presets + full Inspector controls):
-  - `0: CONE BLAST (GIANG LONG)` — Directional wave + toroidal vortex + ambient mist carving + golden dragon ribbons & particles.
-  - `1: GROUND WAVE (DIA CHAN)` — Terrain-following pressure wave + shockwave mist carver + timed `WET` ground zone + debris/dust.
-  - `2: BLADE WAKE (KIEM KHI)` — High-speed blade wake corridor + mist tunnel carver + steel-cyan ribbons & sever line.
-  - `3: THERMAL PLUME (HOA HE)` — Buoyant thermal plume + glowing HDR emissive fire-smoke volume + timed `SCORCH` grass zone + embers.
-  - `4: COLD DOWNDRAFT (BANG HE)` — Swirling cold downdraft + dense icy mist volume + timed `FROST` rime grass zone + ice ribbons.
-  - `5: FORMATION RING (PHAP TRAN)` — Toroidal spirit-qi circulation + glowing jade-cyan vortex mist + calm carved center eye + orbiting ribbons.
+- **Reusable composition** in `core/composition/common/vc_martial_env_burst.inl`. Use `VFX_ComposeMartialEnvBurstEx` for a custom cast and `VFX_KillMartialEnvBurst` to stop it. The **`MARTIAL ENV BURST`** fixture cycles presets with `<` and `>`.
+  - **Ground Wave** follows terrain with an expanding pressure front. The optional Wet Zone belongs to this preset.
+  - **Wind Sweep** pushes a curved front along the supplied horizontal direction.
+  - **Rising Burst** lifts a flaring wake above the supplied origin.
+  - Set `WUXING_MARTIAL_ENV_PRESET` to `ground-wave`, `wind-sweep`, or `rising-burst` for captures. Numeric selectors follow the new order from 0 to 2. Scale, force, repeat interval, tint, and mist are configurable. Mist carving is available for Ground Wave and Wind Sweep.
 - **4 Flagship Gameplay Skills Wired to `MotionRecipe_*`:**
   - `skills/fire/gltbc_khang_long_huu_hoi_skill/gltbc_khang_long_huu_hoi_skill.c`: `MotionRecipe_ConeBlast` on launch + `MotionRecipe_ThermalPlume` (glowing smoke + `SCORCH`) on impact.
   - `skills/earth/btbc_dia_liet_chan_ba_skill/btbc_dia_liet_chan_ba_skill.c`: `MotionRecipe_GroundWave` (terrain-following wave + fog carver + `WET` zone).
   - `skills/metal/tcdk_nhat_kiem_doan_thien_skill/tcdk_nhat_kiem_doan_thien_skill.c`: `MotionRecipe_BladeWake` along dash path (wake + fog corridor).
   - `skills/water/ice_crystal_lance_skill/ice_crystal_lance_skill.c`: `MotionRecipe_ColdDowndraft` at target (cold mist + timed `FROST` grass zone).
-- **Verification:**
-  - `cmake --build build -j4`: PASS (0 errors); all 3 Python validators PASS; `frame_delta_determinism` (89 sources) PASS; `environment_martial_coupling` (32/32) PASS.
-  - **Bright-Background Matrix (`scripts/render_vfx_matrix.sh "MARTIAL ENV BURST" 25 55 90`):**
-    - Frame 55 (`white`): `cover% = 22.0%`, `darken% = 99.7%`, `structure = 0.080`, `absvar = 9.7`.
-    - Frame 90 (`white`): `cover% = 27.1%`, `darken% = 99.9%`, `structure = 0.097`, `absvar = 11.4`.
-    - Visually verified `dark_w55.png` and `white_w55.png`: clear volumetric mist carving with rim compression, swirling motion-coupled particles, and curved ribbons on both dark and pure white plates.
-  - **Real-Map Visual Captures (`/tmp/env_upgrade_martial_vfx/song_quao_preset_{0,3,4}.png`):** Verified mist carving + grass/river coupling (`preset 0`), HDR glowing orange thermal smoke plume + scorched grass (`preset 3`), and dense icy downdraft mist + frosted silver-blue rime grass (`preset 4`).
+- Run `scripts/render_vfx_matrix.sh "MARTIAL ENV BURST" 12 24 36` for the attack, release, and dissipation phases.
+
+## Patch Log
+
+- 2026-12-06 — Replaced the Martial Env Burst showcase presets with three reusable shapes and updated the capture controls.

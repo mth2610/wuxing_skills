@@ -166,7 +166,7 @@ def main():
         (r"VFX_ComposeEmberBurst\b",             "EmberBurst",              "SKILL_VFX_CAT_PARTICLE"),
         (r"VFX_ComposeImpactDust",               "ImpactDust",              "SKILL_VFX_CAT_PARTICLE"),
         (r"VFX_ComposeGroundDustRing\b",         "GroundDustRing",          "SKILL_VFX_CAT_PARTICLE"),
-        (r"VFX_ComposeContactSpark",             "ContactSpark",            "SKILL_VFX_CAT_PARTICLE"),
+        (r"VFX_ComposeRibbonBurst",              "RibbonBurst",             "SKILL_VFX_CAT_TRAIL"),
         (r"VFX_ComposeDebrisShards\b",           "DebrisShards",            "SKILL_VFX_CAT_PARTICLE"),
         (r"VFX_Foliage_SpawnFreeLeaves\b",       "FoliageLeaves",           "SKILL_VFX_CAT_PARTICLE"),
         (r"GpuParticleSystem_Spawn\b",           "GPU Particles",           "SKILL_VFX_CAT_PARTICLE"),

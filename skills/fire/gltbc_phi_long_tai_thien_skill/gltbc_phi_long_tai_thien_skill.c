@@ -173,11 +173,17 @@ void CastGltbcPhiLongTaiThienSkill(int agentId, Vector3 startPos, Vector3 target
     inst->ribbonXform  = MatrixTranslate(startHead.x, startHead.y, startHead.z);
     inst->ribbonHandle = VFX_ComposeTrail(&inst->ribbonXform, VC_MAT_HOLY, 0.12f * scale, 0.18f, TRAIL_PRESET_DRAGON);
 
-    /* Subtle Golden Qi takeoff pulse at caster's feet to link leap with dragon emergence */
-    VFX_ShockRingDesc takeoff = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
-    takeoff.intensity = 0.75f;
-    VFX_SpawnShockRingEx((Vector3){ anchor.x, MapManager_GetGroundHeightAt(anchor.x, anchor.z) + 0.05f, anchor.z },
-                         (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 1.15f * scale, 0.24f, &takeoff);
+    /* Subtle Holy Bloom Ink & Golden Qi takeoff pulse at caster's feet to link leap with dragon emergence */
+    VFX_InkSpreadConfig takeoff = VFX_InkSpread_DefaultConfig();
+    takeoff.variant  = VFX_INK_HOLY_BLOOM;
+    takeoff.radius   = 1.35f * scale;
+    takeoff.swirl    = 1.05f;
+    takeoff.density  = 1.00f;
+    takeoff.speed    = 1.30f;
+    takeoff.emission = 0.85f;
+    takeoff.qiSwirl  = 0.28f;
+    VFX_InkSpread_SpawnEx((Vector3){ anchor.x, MapManager_GetGroundHeightAt(anchor.x, anchor.z) + 0.05f, anchor.z },
+                          &takeoff, 0.28f);
 
     /* Converging Golden Qi landing seal at target */
     VFX_ComposePalmPrint((Vector3){ impactPt.x, impactPt.y + 0.05f, impactPt.z },

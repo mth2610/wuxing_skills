@@ -141,8 +141,9 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeGroundWave":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeImpactDust":         ("event",   "burst",      "oneshot"),
     "VFX_ComposeSurfaceParticleRing": ("event", "burst",      "oneshot"),
-    "VFX_ComposeContactSpark":       ("event",   "burst",      "oneshot"),
-    "VFX_ComposeContactSparkMode":   ("event",   "burst",      "oneshot"),
+    "VFX_ComposeRibbonBurst":        ("event",   "burst",      "oneshot"),
+    "VFX_ComposeRibbonBurstVariant": ("event",   "burst",      "oneshot"),
+    "VFX_ComposeRibbonBurstEx":      ("event",   "burst",      "oneshot"),
     "VFX_ComposeShieldShell":        ("emitter", "persistent", "persistent"),
     "VFX_ComposeDecal":              ("event",   "burst",      "oneshot"),
     "VFX_ComposeLightShaft":         ("draw",    "timed",      "continuous"),
@@ -239,8 +240,8 @@ FIXTURE_EVENT_OVERRIDES = {
         "VFX_ComposeEmberBurst($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_FIRE, 1.0f, 1.0f)",
     "VFX_ComposeSurfaceParticleRing":
         "VFX_ComposeSurfaceParticleRing($POS, s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ? VC_MAT_LIGHTNING : VC_MAT_EARTH, 1.5f, 1.0f, s_surfaceParticleRingFixtureVariant)",
-    "VFX_ComposeContactSparkMode":
-        "VFX_ComposeContactSparkMode($POS, VC_MAT_FIRE, 1.5f, $PROG, CONTACT_SPARK_CENTRIFUGAL)",
+    "VFX_ComposeRibbonBurst":
+        "VFX_ComposeRibbonBurstEx(Vector3Add($POS, (Vector3){0.0f, 1.05f, 0.0f}), VFX_RibbonBurst_GetLiveConfig())",
     # Long gameplay-scale run: character socket five metres behind the click
     # point, so the spline and the post-arrival radial burst have room to read.
     "VFX_ComposeGuidedMotion":
@@ -663,7 +664,7 @@ def infer_entry(fn_name, info, available_fns):
     elif return_type == 'int':
         # A returned handle without a matching public Kill API is conservatively
         # treated as one-shot. Calling it once is safe; calling it every frame
-        # would silently fill its pool (ContactSpark is the current example).
+        # would silently fill its pool (RibbonBurst is the current example).
         entry["fixture"] = 'burst'
         entry["type"] = "oneshot"
         entry["trigger_call"] = call
@@ -1362,6 +1363,7 @@ def gen_fire_function(entries):
             # first emission so UpdateAndHandleInput can receive > / , keys.
             keep_active = e["fn"] in ("VFX_ComposeDecal", "VFX_ComposeImpactDust",
                                        "VFX_ComposeGasShockwave",
+                                       "VFX_ComposeRibbonBurst",
                                        "VFX_ComposeSurfaceImpact",
                                        "VFX_ComposeSurfaceParticleRing")
             lines.append(f"    case {idx}: {rexpand(e['trigger_call'])}; return {'false' if keep_active else 'true'};")
@@ -2092,7 +2094,7 @@ def validate_lifecycle_catalog(entries):
             raise SystemExit(f"[sync_vfx_test] {fn}: persistent Emitter requires Kill")
 
     by_fn = {e["fn"]: e for e in entries}
-    for event_fn in ("VFX_ComposeContactSpark",):
+    for event_fn in ("VFX_ComposeRibbonBurst",):
         e = by_fn.get(event_fn)
         if not e or e.get("type") != "oneshot" or "draw_call" in e:
             raise SystemExit(f"[sync_vfx_test] {event_fn}: Event must never be emitted every frame")

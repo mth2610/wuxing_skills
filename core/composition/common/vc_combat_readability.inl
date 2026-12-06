@@ -21,7 +21,7 @@ void VFX_ComposeDeflectFlash(Vector3 pos, Vector3 normal, VC_MaterialId mat, flo
     const VFX_ElementMaterial *m = VFX_Material(mat);
     VFX_ShockRingDesc ring = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PARRY);
     VFX_SpawnShockRingEx(pos, n, mat, 1.05f * scale, 0.24f, &ring);
-    VFX_ComposeContactSparkMode(pos, mat, 0.80f * scale, 0.90f, CONTACT_SPARK_CENTRIFUGAL);
+    VFX_ComposeRibbonBurstVariant(pos, mat, 0.80f * scale, 0.90f, VFX_RIBBON_BURST_OUTWARD);
     ScreenDistort_Add(pos, 1.25f * scale, 0.032f, 0.16f, 1.4f);
     VFXLight_Spawn(pos, m ? m->glow : WHITE, 1.8f * scale, 0.14f, VFX_PRIORITY_LOW);
 }
@@ -36,7 +36,7 @@ void VFX_ComposeClashBurst(Vector3 pos, int elemA, int elemB, int outcome)
     VFX_ShockRingDesc ring = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_CONCUSSIVE);
     VFX_SpawnShockRingEx(pos, (Vector3){ 0.0f, 1.0f, 0.0f }, winMat, 1.45f * sc, 0.28f, &ring);
     VFX_SpawnShockRing(pos, (Vector3){ 1.0f, 0.0f, 0.0f }, matA, 1.10f * sc, 0.22f);
-    VFX_ComposeContactSparkMode(pos, winMat, 0.95f * sc, 0.95f, CONTACT_SPARK_CENTRIFUGAL);
+    VFX_ComposeRibbonBurstVariant(pos, winMat, 0.95f * sc, 0.95f, VFX_RIBBON_BURST_OUTWARD);
     ScreenDistort_Add(pos, 1.6f * sc, 0.038f, 0.20f, 1.3f);
     Wind_SpawnRadialBlast(pos, 3.8f, 4.5f, 0.30f);
 

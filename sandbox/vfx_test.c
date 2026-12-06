@@ -925,6 +925,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_TaijiMotes_GetParams(VFX_TaijiMotes_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("RIBBON BURST"))
+    {
+        s_inspectorParamCount = VFX_RibbonBurst_GetParams(VFX_RibbonBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1536,7 +1540,7 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
     // @gen:newfx_fire begin
     int posSeed = (int)(pos.x * 17.0f + pos.z * 31.0f) & 0xFFFF;
     switch (newfxIndex) {
-    case 0: VFX_ComposeContactSpark(pos, VC_MAT_FIRE, 1.5f, 0.0f); return true;
+    case 0: VFX_ComposeRibbonBurstEx(Vector3Add(pos, (Vector3){0.0f, 1.05f, 0.0f}), VFX_RibbonBurst_GetLiveConfig()); return false;
     case 1: VFX_ComposeDebrisShards(pos, (Vector3){1.4f, 2.2f, 0.5f}, VC_MAT_METAL, 1.5f, 5); return true;
     case 2: VFX_ComposeDecalVariant(pos, VC_MAT_FIRE, 1.5f, 0.65f, 1.5f, s_decalFixtureVariant); return false;
     case 4: VFX_ComposeEmberBurst(pos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_FIRE, 1.0f, 1.0f); return true;
@@ -1661,7 +1665,7 @@ static const char *s_meshNames[] = {
 // @gen:newfx_names begin
 // 59 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
-    "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
+    "RIBBON BURST", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
     "IMPACT DUST", "LIGHT SHAFT", "LIGHTNING ARC", "LIGHTNING IMPACT", "MESH PARTICLE EMITTER", "MESH SURFACE AURA",
     "MIST VEIL", "OPTICAL FLARE", "REF BANDS", "REF PARTICLES", "RUNE CIRCLE",
@@ -2157,6 +2161,8 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_SeismicWaveConfig *scfg = VFX_SeismicWave_GetLiveConfig();
             VFX_SeismicWave_ApplyPreset(scfg, scfg->preset);
             VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) {
+            s_meshTime = 0.0f;
         } else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) {
             VFX_MartialShockConeConfig *scfg = VFX_MartialShockCone_GetLiveConfig();
             VFX_MartialShockCone_ApplyPreset(scfg, scfg->preset);
@@ -2524,7 +2530,8 @@ void VFXTest_UpdateVolumeTrail(float dt)
 
 static bool VFXTest_UIVariantUsesShift(void)
 {
-    return VFXTest_IsNewFxNamed("GUIDED MOTION") ||
+    return VFXTest_IsNewFxNamed("RIBBON BURST") ||
+           VFXTest_IsNewFxNamed("GUIDED MOTION") ||
            VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
@@ -2572,6 +2579,10 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("STONE PILLAR")) return VFX_EarthSpikePreset_Name(VFX_EarthSpike_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("FISSURE STREAK")) return VFX_EarthCrackPreset_Name(VFX_EarthCrack_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SURFACE IMPACT")) return VFXTest_SurfaceImpactReceiverName(s_surfaceImpactFixtureSurface);
+    if (VFXTest_IsNewFxNamed("RIBBON BURST")) {
+        const VFX_RibbonBurstConfig *rb = VFX_RibbonBurst_GetLiveConfig();
+        return TextFormat("%s | %s", VFX_RibbonBurstVariant_Name(rb->variant), VFX_TrailPreset_Name(rb->trailPreset));
+    }
     return NULL;
 }
 
@@ -3415,6 +3426,7 @@ void VFXTest_Draw3D(void)
         {
             bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             bool presetKey = (shiftHeld && VFXTest_UIVariantUsesShift()) ||
+                             VFXTest_IsNewFxNamed("MARTIAL ENV BURST") ||
                              VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
             // CapsLock (or Tab) cycles through variables [c1 -> c2 -> ... -> a1 -> ... -> b1 ...]
             if (IsKeyPressed(KEY_CAPS_LOCK) || IsKeyPressed(KEY_TAB))
@@ -3571,6 +3583,29 @@ void VFXTest_Draw3D(void)
                     (s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ||
                      s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_PLASMA_VORTEX) ? VC_MAT_LIGHTNING : VC_MAT_EARTH,
                     1.5f, 1.0f, s_surfaceParticleRingFixtureVariant);
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("RIBBON BURST"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_RibbonBurstConfig *rb = VFX_RibbonBurst_GetLiveConfig();
+                if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+                {
+                    rb->trailPreset = (TrailPresetId)(((int)rb->trailPreset + direction + TRAIL_PRESET_COUNT) % TRAIL_PRESET_COUNT);
+                    TraceLog(LOG_INFO, "RIBBON BURST trail preset: %s (Shift+>, next; Shift+<, previous)",
+                             VFX_TrailPreset_Name(rb->trailPreset));
+                }
+                else
+                {
+                    rb->variant = (VFX_RibbonBurstVariant)(((int)rb->variant + direction + VFX_RIBBON_BURST_VARIANT_COUNT) %
+                                                           VFX_RIBBON_BURST_VARIANT_COUNT);
+                    TraceLog(LOG_INFO, "RIBBON BURST variant: %s (>, next; <, previous)",
+                             VFX_RibbonBurstVariant_Name(rb->variant));
+                }
+                VFXTest_RefreshInspectorParams(true);
+                VFX_ComposeRibbonBurstEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f}), rb);
             }
         }
         else if (VFXTest_IsNewFxNamed("IMPACT DUST"))
@@ -3777,7 +3812,7 @@ void VFXTest_Draw3D(void)
                     s_vfxFixtureHandle[51] = -1;
                 }
                 s_vfxFixtureHandle[51] = VFX_ComposeMartialEnvBurst(s_prefabStartPos);
-                TraceLog(LOG_INFO, "MARTIAL ENV BURST preset: %s (> next; , previous)", VFX_MartialEnvBurstPreset_Name(mcfg->preset));
+                TraceLog(LOG_INFO, "MARTIAL ENV BURST preset: %s (> next; < previous)", VFX_MartialEnvBurstPreset_Name(mcfg->preset));
             }
         }
         else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE"))
@@ -4588,6 +4623,16 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     if (envTmV && *envTmV) {
         int tv = (atoi(envTmV) % VFX_TAIJI_MOTES_VARIANT_COUNT + VFX_TAIJI_MOTES_VARIANT_COUNT) % VFX_TAIJI_MOTES_VARIANT_COUNT;
         VFX_TaijiMotes_GetLiveConfig()->variant = (VFX_TaijiMotesVariant)tv;
+    }
+    const char *envRbV = getenv("WUXING_RIBBON_BURST_VARIANT");
+    if (envRbV && *envRbV) {
+        int rv = (atoi(envRbV) % VFX_RIBBON_BURST_VARIANT_COUNT + VFX_RIBBON_BURST_VARIANT_COUNT) % VFX_RIBBON_BURST_VARIANT_COUNT;
+        VFX_RibbonBurst_GetLiveConfig()->variant = (VFX_RibbonBurstVariant)rv;
+    }
+    const char *envRbP = getenv("WUXING_RIBBON_BURST_PRESET");
+    if (envRbP && *envRbP) {
+        int rp = (atoi(envRbP) % TRAIL_PRESET_COUNT + TRAIL_PRESET_COUNT) % TRAIL_PRESET_COUNT;
+        VFX_RibbonBurst_GetLiveConfig()->trailPreset = (TrailPresetId)rp;
     }
 
     const char *envShieldP = getenv("WUXING_SHIELD_PRESET");

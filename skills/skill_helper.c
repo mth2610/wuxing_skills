@@ -1137,7 +1137,7 @@ void SkillHelper_SpawnMeleeImpact(int agentId, Vector3 hitPos)
         hitPos.z
     };
 
-    VFX_ComposeContactSpark(chestPos, mat, 1.15f, 0.85f);
+    VFX_ComposeRibbonBurst(chestPos, mat, 1.15f, 0.85f);
     VFX_ComposeImpactDust(groundPos, mat, 0.85f, 0.60f);
     Wind_SpawnRadialBlast(chestPos, 4.5f, 4.5f, 0.45f);
 }

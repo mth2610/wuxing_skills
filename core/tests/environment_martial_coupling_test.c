@@ -123,6 +123,15 @@ int main(void)
     CHECK(hDir != MOTION_FIELD_INVALID, "SpawnDirectionalPressureWave valid");
     MotionFields_Update(0.1f);
     CHECK(Wind_GetPublishedMotionAirflowCount() >= 1, "Directional wave publishes wind airflow");
+    MotionFogCarverDesc carvers[2];
+    CHECK(MotionFields_CollectFogCarvers(carvers, 2) == 1, "Directional wave carves fog by default");
+    MotionFields_Stop(hDir);
+    dirWave.suppressFogCarver = true;
+    hDir = MotionFields_SpawnDirectionalPressureWave(&dirWave);
+    MotionFields_Update(0.1f);
+    CHECK(hDir != MOTION_FIELD_INVALID && Wind_GetPublishedMotionAirflowCount() >= 1 &&
+          MotionFields_CollectFogCarvers(carvers, 2) == 0,
+          "Directional fog opt-out preserves airflow");
 
     MotionFields_Reset();
     CHECK(Wind_GetPublishedMotionAirflowCount() == 0, "MotionFields_Reset clears published airflow");
@@ -151,8 +160,17 @@ int main(void)
     MotionRecipeInstance inst2 = MotionRecipe_GroundWave(&gw);
     CHECK(inst2.valid && inst2.fieldCount == 1 && s_lastSurfaceKind == MOTION_SURFACE_WET,
           "GroundWave spawns terrain wave+surface zone (live carver via MotionFields)");
+    MotionFields_Update(0.1f);
+    CHECK(MotionFields_CollectFogCarvers(carvers, 2) == 1, "GroundWave carves fog by default");
     MotionRecipe_Stop(&inst2);
     CHECK(!inst2.valid, "GroundWave stops cleanly");
+    gw.applySurfaceState = false;
+    gw.carveFog = false;
+    inst2 = MotionRecipe_GroundWave(&gw);
+    MotionFields_Update(0.1f);
+    CHECK(inst2.valid && inst2.fieldCount == 1 && MotionFields_CollectFogCarvers(carvers, 2) == 0,
+          "GroundWave fog opt-out preserves the terrain pressure wave");
+    MotionRecipe_Stop(&inst2);
 
     /* 4c. BladeWake */
     MotionRecipeBladeWakeDesc bw = MotionRecipe_BladeWakeDefault();

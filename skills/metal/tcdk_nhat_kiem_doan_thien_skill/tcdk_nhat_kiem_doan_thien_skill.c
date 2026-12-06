@@ -205,7 +205,7 @@ void UpdateTcdkNhatKiemDoanThienSkill(float dt, Vector3 enemyPos, float enemyRad
                                        Vector3Scale(inst->dir, 3.0f));
                 Entity_ApplyStun(tid, 0.55f);
                 TimeFX_Hitstop(0.065f, 0.06f);
-                VFX_ComposeContactSparkMode(cur, VC_MAT_METAL, 1.0f * inst->sizeScale, 1.0f, CONTACT_SPARK_CENTRIFUGAL);
+                VFX_ComposeRibbonBurstVariant(cur, VC_MAT_METAL, 1.0f * inst->sizeScale, 1.0f, VFX_RIBBON_BURST_OUTWARD);
                 if (mult > 1.01f) {
                     VFX_SpawnShockRing((Vector3){ cur.x, cur.y + 0.95f, cur.z }, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_METAL, 2.4f * inst->sizeScale, 0.34f);
 }

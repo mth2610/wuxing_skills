@@ -1005,6 +1005,8 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
 
 static void UpdateWispPhysics(TrailEntity *t, float dt, float time)
 {
+    if (t->frozen)
+        return;
     const bool windActive = WindZone_IsActive();
     const bool motionActive = (MotionFields_GetGuideCount() > 0 || MotionFields_GetTargetCount() > 0);
     if ((!t->forceField && !windActive && !motionActive) || t->historyCount < 2 || t->nodeRestLen <= 0.0f)
@@ -1492,6 +1494,7 @@ int SpawnTrailEntity(TrailConfig config)
             float u = (maxNodes > 1) ? (float)h / (float)(maxNodes - 1) : 0.0f;
             t->history[h] = (Vector3){config.pos.x + strandDir.x * u * config.len, config.pos.y + strandDir.y * u * config.len, config.pos.z + strandDir.z * u * config.len};
             t->nodeVelocity[h] = config.vel;
+            t->nodeUV[h] = (1.0f - u) * config.len;
         }
     }
     else if (config.type == TRAIL_TYPE_FOLLOWER)
@@ -2579,29 +2582,44 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                     posNode.z += nZ * t->distortionStrength;
                 }
 
+                float cpuTaper = (t->material.style > 0.5f) ? 1.0f : taper;
                 scratchOuter[h].position = posNode;
-                scratchOuter[h].halfWidth = t->thickness * taper;
+                scratchOuter[h].halfWidth = t->thickness * cpuTaper;
                 scratchOuter[h].v = TrailUsesDeformShader(t)
                                         ? (float)h / (float)(drawCount - 1)
                                         : (segRatio * t->uvTiling - t->uvScrollOffset);
-                scratchOuter[h].tint = (Color){nodeColor.r, nodeColor.g, nodeColor.b, (unsigned char)((nodeColor.a / 255.0f) * 180.0f * lifeRatio * taper)};
+                float alphaScale = (t->material.mode > 0.5f || t->layerCount > 0)
+                                       ? ((float)nodeColor.a * lifeRatio * cpuTaper)
+                                       : ((nodeColor.a / 255.0f) * 180.0f * lifeRatio * taper);
+                scratchOuter[h].tint = (Color){nodeColor.r, nodeColor.g, nodeColor.b,
+                                               (unsigned char)Clamp(alphaScale, 0.0f, 255.0f)};
+                scratchTaper[h] = cpuTaper;
+                scratchSegRatio[h] = segRatio;
             }
-            DrawTrailRibbon(t, scratchOuter, drawCount, t->sprite.id > 0 ? t->sprite : s_globalTrailTex, camera);
-
-            if (!t->disableInnerCore)
+            Texture2D ribbonTex = t->sprite.id > 0 ? t->sprite : s_globalTrailTex;
+            if (t->layerCount > 0)
             {
-                for (int h = 0; h < drawCount; h++)
+                DrawLayeredRibbon(t, drawCount, ribbonTex, camera);
+            }
+            else
+            {
+                DrawTrailRibbon(t, scratchOuter, drawCount, ribbonTex, camera);
+
+                if (!t->disableInnerCore)
                 {
-                    float segRatio = 1.0f - (float)h / (float)(drawCount - 1);
-                    float taper = (t->widthEnvelope != TRAIL_WIDTH_ENVELOPE_UNIFORM || t->widthCurve)
-                                      ? ComputeWidthEnvelopeFast(t, segRatio, time)
-                                      : ComputeWispStyleTaper(segRatio);
-                    scratchInner[h].position = scratchOuter[h].position;
-                    scratchInner[h].halfWidth = t->thickness * 0.35f * taper;
-                    scratchInner[h].v = scratchOuter[h].v;
-                    scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)(180.0f * lifeRatio * taper)};
+                    for (int h = 0; h < drawCount; h++)
+                    {
+                        float segRatio = 1.0f - (float)h / (float)(drawCount - 1);
+                        float taper = (t->widthEnvelope != TRAIL_WIDTH_ENVELOPE_UNIFORM || t->widthCurve)
+                                          ? ComputeWidthEnvelopeFast(t, segRatio, time)
+                                          : ComputeWispStyleTaper(segRatio);
+                        scratchInner[h].position = scratchOuter[h].position;
+                        scratchInner[h].halfWidth = t->thickness * 0.35f * taper;
+                        scratchInner[h].v = scratchOuter[h].v;
+                        scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)(180.0f * lifeRatio * taper)};
+                    }
+                    DrawTrailRibbon(t, scratchInner, drawCount, ribbonTex, camera);
                 }
-                DrawTrailRibbon(t, scratchInner, drawCount, t->sprite.id > 0 ? t->sprite : s_globalTrailTex, camera);
             }
         }
     }

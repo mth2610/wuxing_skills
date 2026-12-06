@@ -217,8 +217,8 @@ void UpdateVineSnareSkill(float dt, Vector3 enemyPos, float enemyRadius) {
                 v->growth = 0.08f;
 
 VFX_ComposeImpactDust(v->targetPos, VC_MAT_WOOD, 1.05f * v->sizeScale, 0.60f);
-                VFX_ComposeContactSpark((Vector3){ v->targetPos.x, v->targetPos.y + 0.35f, v->targetPos.z },
-                                        VC_MAT_WOOD, 1.15f * v->sizeScale, 0.75f);
+                VFX_ComposeRibbonBurst((Vector3){ v->targetPos.x, v->targetPos.y + 0.35f, v->targetPos.z },
+                                       VC_MAT_WOOD, 1.15f * v->sizeScale, 0.75f);
                 PlayImpactSound(EFFECT_PRESET_WOOD_BLOOM);
             }
         } else if (v->state == VINE_ERUPT) {

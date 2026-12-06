@@ -138,10 +138,17 @@ void VFX_ComposeDragonSlam(Vector3 impactPos, float scale, bool withGroundCrack)
     float sc = (scale > 0.1f) ? scale : 1.0f;
     Vector3 gp = { impactPos.x, MapManager_GetGroundHeightAt(impactPos.x, impactPos.z) + 0.04f, impactPos.z };
 
-    /* 1. Ground-hugging Golden Qi shockwave + silky Golden Energy Wisp ring moving outward in lockstep */
-    VFX_ShockRingDesc outerRing = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_IMPACT);
-    outerRing.intensity = 1.10f;
-    VFX_SpawnShockRingEx(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 2.35f * sc, 0.36f, &outerRing);
+    /* 1. Ground-hugging Holy Bloom ink & Golden Qi wash + silky Golden Energy Wisp ring moving outward */
+    VFX_InkSpreadConfig slamWash = VFX_InkSpread_DefaultConfig();
+    slamWash.variant  = VFX_INK_HOLY_BLOOM;
+    slamWash.radius   = 2.65f * sc;
+    slamWash.swirl    = 1.15f;
+    slamWash.density  = 1.15f;
+    slamWash.speed    = 1.25f;
+    slamWash.emission = 1.15f;
+    slamWash.qiSwirl  = 0.38f;
+    slamWash.inward   = false;
+    VFX_InkSpread_SpawnEx(gp, &slamWash, 0.42f);
 
     VFX_ComposeSurfaceParticleRing(gp, VC_MAT_HOLY, 1.30f * sc, 0.85f,
                                    VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP);
@@ -163,12 +170,17 @@ void VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float durat
     float d = (duration > 0.05f) ? duration : 0.32f;
     Vector3 n = (Vector3Length(normal) > 1e-4f) ? Vector3Normalize(normal) : (Vector3){ 0.0f, 1.0f, 0.0f };
 
-    /* Single clean inward-converging Golden Qi ring drawing energy into the landing point */
-    VFX_ShockRingDesc gather = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
-    gather.inward    = true;
-    gather.intensity = 0.82f;
-    gather.thickness = 0.82f;
-    VFX_SpawnShockRingEx(pos, n, VC_MAT_HOLY, r, d, &gather);
+    /* Single clean inward-converging Holy Bloom ink & Golden Qi wash drawing energy into the landing point */
+    VFX_InkSpreadConfig gather = VFX_InkSpread_DefaultConfig();
+    gather.variant  = VFX_INK_HOLY_BLOOM;
+    gather.radius   = r;
+    gather.swirl    = 1.10f;
+    gather.density  = 1.05f;
+    gather.speed    = 1.00f;
+    gather.emission = 0.95f;
+    gather.qiSwirl  = 0.35f;
+    gather.inward   = true;
+    VFX_InkSpread_SpawnNormalEx(pos, n, &gather, d);
 
     VFXLight_Spawn(pos, (Color){ 255, 228, 134, 255 }, r * 1.15f, d, VFX_PRIORITY_HIGH_ULTIMATE);
 }

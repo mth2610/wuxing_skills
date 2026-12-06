@@ -29,15 +29,15 @@
   },
   "entries": [
     {
-      "source": "common/vc_contact_spark.inl",
-      "fn": "VFX_ComposeContactSpark",
-      "label": "CONTACT SPARK",
+      "source": "common/vc_ribbon_burst.inl",
+      "fn": "VFX_ComposeRibbonBurst",
+      "label": "RIBBON BURST",
       "category": "common",
       "fixture": "burst",
       "lifecycle": "event",
       "_auto": true,
       "type": "oneshot",
-      "trigger_call": "VFX_ComposeContactSpark($POS, VC_MAT_FIRE, 1.5f, $PROG)"
+      "trigger_call": "VFX_ComposeRibbonBurstEx(Vector3Add($POS, (Vector3){0.0f, 1.05f, 0.0f}), VFX_RibbonBurst_GetLiveConfig())"
     },
     {
       "source": "common/vc_debris_shards.inl",

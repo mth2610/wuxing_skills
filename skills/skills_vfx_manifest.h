@@ -45,7 +45,7 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "VineSeedSprout", SKILL_VFX_CAT_COMPOSITION },
         { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
-        { "ContactSpark", SKILL_VFX_CAT_PARTICLE },
+        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
         { "FoliageLeaves", SKILL_VFX_CAT_PARTICLE },
     }},
     { "ICE_CRYSTAL_LANCE", 4, {
@@ -109,7 +109,7 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "TCDK_THIEN_LA_KIEM_VONG", 3, {
         { "VFX_Slash (Steel Wave)", SKILL_VFX_CAT_COMPOSITION },
-        { "ContactSpark", SKILL_VFX_CAT_PARTICLE },
+        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
     { "METAL_BLADE_STORM", 1, {
@@ -125,7 +125,7 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
         { "ShockRing", SKILL_VFX_CAT_COMPOSITION },
         { "Afterimage", SKILL_VFX_CAT_COMPOSITION },
-        { "ContactSpark", SKILL_VFX_CAT_PARTICLE },
+        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
         { "Motion: BladeWake", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
@@ -141,13 +141,13 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     { "TCDK_LUU_TINH_THU", 4, {
         { "MetalLance", SKILL_VFX_CAT_COMPOSITION },
         { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "ContactSpark", SKILL_VFX_CAT_PARTICLE },
+        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
     { "TCDK_TOAI_GIAP_TRAM", 4, {
         { "VFX_Slash (Steel Razor)", SKILL_VFX_CAT_COMPOSITION },
         { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "ContactSpark", SKILL_VFX_CAT_PARTICLE },
+        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
     }},
     { "GALAXY_SPIRAL", 1, {
@@ -183,10 +183,9 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
         { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
     }},
-    { "GLTBC_MAT_VAN_BAT_VU", 3, {
+    { "GLTBC_MAT_VAN_BAT_VU", 2, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
         { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "ShockRing", SKILL_VFX_CAT_COMPOSITION },
     }},
     { "GLTBC_TIEM_LONG_VAT_DUNG", 4, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },

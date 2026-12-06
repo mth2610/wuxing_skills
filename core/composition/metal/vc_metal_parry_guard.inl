@@ -72,7 +72,7 @@ void VFX_MetalParryGuard_TriggerDeflect(int handle, Vector3 deflectPos)
     if (!inst) return;
     inst->deflectFlash = 1.0f;
     inst->deflectPos   = deflectPos;
-    VFX_ComposeContactSparkMode(deflectPos, VC_MAT_METAL, 0.90f, 0.95f, CONTACT_SPARK_CENTRIFUGAL);
+    VFX_ComposeRibbonBurstVariant(deflectPos, VC_MAT_METAL, 0.90f, 0.95f, VFX_RIBBON_BURST_OUTWARD);
     Wind_SpawnRadialBlast(deflectPos, 1.8f, 6.0f, 0.18f);
 }
 

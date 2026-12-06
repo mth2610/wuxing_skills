@@ -229,7 +229,7 @@ void VC_MetalResonanceArray_Update(float dt)
         inst->elapsed += dt;
         if (!inst->erupted && inst->elapsed >= inst->telegraphSecs) {
             inst->erupted = true;
-            VFX_ComposeContactSparkMode(inst->center, VC_MAT_METAL, 1.05f, 0.95f, CONTACT_SPARK_CENTRIFUGAL);
+            VFX_ComposeRibbonBurstVariant(inst->center, VC_MAT_METAL, 1.05f, 0.95f, VFX_RIBBON_BURST_OUTWARD);
             ScreenDistort_Add(inst->center, inst->radius * 1.25f, 0.042f, 0.28f, 1.6f);
             Wind_SpawnRadialBlast(inst->center, inst->radius * 1.25f, 8.5f, 0.28f);
         }

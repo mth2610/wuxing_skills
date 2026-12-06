@@ -116,6 +116,7 @@
 - In this engine `matModel * vertexPosition` is shader/view space, not world space; positional map effects must inverse-transform it before comparing against world-space centres.
 - Transform world light directions with rotation only and camera points with translation; ground-height AO must use recovered world Y.
 - Never reduce a position-dependent Vortex/Turbulence field to one shared direction; keep it spatial, and derive Radial Blast direction independently at each receiver.
+- When fog carving is optional, keep the pressure-wave field active and suppress only its fog carver.
 - A vegetation Radial Blast must read briefly as a moving pressure front before a stronger Turbulence wake takes over. Ramp impact Turbulence in with a short attack instead of applying full strength on the spawn frame; mirror the envelope and authored budgets across CPU/GPU and lock them with tests.
 - Vegetation mesh LOD uses full camera distance and FOV scaling; orbit-radius compensation belongs only to visibility range. Apply blade-normal rounding in one stage and filter unresolved highlights by projected width.
 - Keep canopy fade tied to the effective visibility range; a hardcoded distance can erase far grass even when CPU visibility retains it. Author species explicitly when tall grass must not trigger legacy height-based reed selection.
