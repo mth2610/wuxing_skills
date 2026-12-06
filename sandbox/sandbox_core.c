@@ -518,7 +518,20 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         }
     }
 
-    CharacterModel_Update(&player->anim, dt, inputX != 0.0f || inputZ != 0.0f);
+    {
+        bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+        bool isMoving = (inputX != 0.0f || inputZ != 0.0f);
+        const Agent *pa = Entity_GetAgent(player->agentId);
+        CharacterAnimSlot locoSlot = hasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
+        if (pa && (pa->vState == AGENT_JUMPING || pa->vState == AGENT_RING_OUT_FALLING)) {
+            locoSlot = (pa->velocity.y > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+        } else if (pa && pa->isMeditating) {
+            locoSlot = CHAR_ANIM_MEDITATE;
+        } else if (isMoving) {
+            locoSlot = hasSword ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_RUN;
+        }
+        CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
+    }
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, g_playerModelYaw);
 
     // Modular Wardrobe Customization Hotkeys

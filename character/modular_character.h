@@ -152,7 +152,11 @@ bool ModularInstance_EquipIndex(ModularInstance *inst, ModularSlot slot, int ite
 bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *loadout,
                                   uint32_t occupiedSlotsMask, bool hideBaseBody);
 
-// Advances animation playback for an instance
+// Returns true if the instance currently has an active weapon equipped in
+// MODULAR_SLOT_WEAPON_R (and not suppressed by occupiedSlotsMask).
+bool ModularInstance_HasWeapon(const ModularInstance *inst);
+
+// Advances animation playback for an instance (auto-detecting equipped weapon stance)
 void ModularInstance_Update(ModularInstance *inst, float dt, bool isMoving);
 
 // Advances ONLY the secondary-motion solver, against the animation pose the

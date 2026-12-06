@@ -11,10 +11,26 @@
       "inside_crescent_kick"
     ],
     "jump_down": [
-      "jumping_down"
+      "jumping_down",
+      "falling_to_landing"
+    ],
+    "fall": [
+      "falling_idle"
+    ],
+    "dodge": [
+      "backflip",
+      "front_flip",
+      "macaco_side",
+      "front_twist_flip"
     ],
     "jump": [
       "jump"
+    ],
+    "palm": [
+      "standing_1h_magic_attack_01",
+      "standing_1h_magic_attack_03",
+      "fireball",
+      "standing_2h_magic_attack_02"
     ],
     "punch": [
       "punch_combo",
@@ -40,15 +56,13 @@
       "standing_2h_cast_spell_01"
     ],
     "idle": [
-      "idle",
-      "falling_idle"
+      "idle"
     ],
     "death": [
       "standing_death_forward_01",
       "death"
     ],
     "run": [
-      "run_to_flip",
       "running"
     ],
     "walk": [
@@ -60,19 +74,19 @@
       "sword_thrust_stab"
     ],
     "sword_slash": [
-      "sword_slash_rising_diag",
-      "sword_whirlwind_360_high",
-      "sword_slash_backhand_spin",
+      "sword_slash_outward",
       "sword_slash_inward",
-      "sword_combo_double_slash",
-      "sword_spin_leap_combo",
-      "sword_slash_quick_cut",
+      "sword_slash_rising_diag",
       "sword_cleave_downward",
+      "sword_combo_double_slash",
+      "sword_slash_backhand_spin",
+      "sword_whirlwind_360_high",
+      "sword_lunge_dash_slash",
+      "sword_slash_quick_cut",
       "sword_slash_horizontal_wide",
       "sword_slash_down_diag",
       "sword_heavy_spin_sweep",
-      "sword_lunge_dash_slash",
-      "sword_slash_outward"
+      "sword_spin_leap_combo"
     ],
     "sword_cast": [
       "sword_battlecry_taunt"
@@ -82,7 +96,13 @@
       "sword_aerial_spin_360"
     ],
     "sword_idle": [
-      "sword_equip_over_shoulder"
+      "idle"
+    ],
+    "sword_walk": [
+      "walking"
+    ],
+    "sword_run": [
+      "running"
     ]
   },
   "clips": {

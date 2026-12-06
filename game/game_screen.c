@@ -311,20 +311,27 @@ static void SyncRemoteWardrobeAndCasts(int localAgentId)
             if (dx * dx + dz * dz > 0.001f)
                 s_remoteYaw[aid] = atan2f(dx, dz);
         }
+        bool hasSword = s_remoteModularInit[aid] && ModularInstance_HasWeapon(&s_remoteModular[aid]);
         if (casts[k].skillIndex >= 250 && casts[k].skillIndex <= 252)
         {
             int bType = casts[k].skillIndex - 250;
-            CharacterAnimSlot meleeSlot = (bType == 0) ? CHAR_ANIM_PUNCH
-                                        : (bType == 1) ? CHAR_ANIM_KICK
-                                                       : CHAR_ANIM_PALM;
+            CharacterAnimSlot meleeSlot;
+            if (hasSword)
+            {
+                meleeSlot = (bType == 2) ? CHAR_ANIM_SWORD_THRUST : CHAR_ANIM_SWORD_SLASH;
+            }
+            else
+            {
+                meleeSlot = (bType == 0) ? CHAR_ANIM_PUNCH
+                          : (bType == 1) ? CHAR_ANIM_KICK
+                                         : CHAR_ANIM_PALM;
+            }
             float swingSecs = Entity_GetBasicAttackSeconds((BasicAttackType)bType);
             CharacterModel_TriggerAttackTimed(&s_remoteAnim[aid], meleeSlot, swingSecs);
         }
         else
         {
-            bool hasSword = s_remoteModularInit[aid] &&
-                            (s_remoteModular[aid].loadout.itemIndices[MODULAR_SLOT_WEAPON_R] >= 0);
-            CharacterModel_Trigger(&s_remoteAnim[aid], hasSword ? CHAR_ANIM_SWORD_SLASH : CHAR_ANIM_CAST);
+            CharacterModel_Trigger(&s_remoteAnim[aid], hasSword ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST);
         }
     }
 }
@@ -2079,9 +2086,11 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
         else if (moved > 0.001f)
             s_remoteYaw[i] = atan2f(dx, dz);
 
+        EnsureRemoteModularInit(i);
+        bool remoteHasSword = ModularInstance_HasWeapon(&s_remoteModular[i]);
         float groundY = MapManager_GetGroundHeightAt(a->position.x, a->position.z);
         float speed = (frameDt > 0.0001f) ? (moved / frameDt) : 0.0f;
-        CharacterAnimSlot remoteSlot = CHAR_ANIM_IDLE;
+        CharacterAnimSlot remoteSlot = remoteHasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
         if (a->position.y > groundY + 0.25f)
         {
             remoteSlot = (dy >= -0.005f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
@@ -2092,11 +2101,10 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
         }
         else if (speed > 0.35f)
         {
-            remoteSlot = CHAR_ANIM_RUN;
+            remoteSlot = remoteHasSword ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_RUN;
         }
         CharacterModel_UpdateLocomotion(&s_remoteAnim[i], frameDt, remoteSlot);
         s_remotePrevPos[i] = a->position;
-        EnsureRemoteModularInit(i);
         if (wardrobeEpoch != 0 && s_remoteWardrobeWarmEpoch[i] != wardrobeEpoch) {
             ModularInstance_Prewarm(&s_remoteModular[i], visit, userData);
             s_remoteWardrobeWarmEpoch[i] = wardrobeEpoch;
@@ -2703,19 +2711,26 @@ void GameScreen_OnBotCast(int agentId, int skillIndex, Vector3 aim)
         if (dx * dx + dz * dz > 0.001f)
             s_remoteYaw[agentId] = atan2f(dx, dz);
     }
+    bool hasSword = s_remoteModularInit[agentId] && ModularInstance_HasWeapon(&s_remoteModular[agentId]);
     if (skillIndex >= 250 && skillIndex <= 252)
     {
         int bType = skillIndex - 250;
-        CharacterAnimSlot meleeSlot = (bType == 0) ? CHAR_ANIM_PUNCH
-                                    : (bType == 1) ? CHAR_ANIM_KICK
-                                                   : CHAR_ANIM_PALM;
+        CharacterAnimSlot meleeSlot;
+        if (hasSword)
+        {
+            meleeSlot = (bType == 2) ? CHAR_ANIM_SWORD_THRUST : CHAR_ANIM_SWORD_SLASH;
+        }
+        else
+        {
+            meleeSlot = (bType == 0) ? CHAR_ANIM_PUNCH
+                      : (bType == 1) ? CHAR_ANIM_KICK
+                                     : CHAR_ANIM_PALM;
+        }
         float swingSecs = Entity_GetBasicAttackSeconds((BasicAttackType)bType);
         CharacterModel_TriggerAttackTimed(&s_remoteAnim[agentId], meleeSlot, swingSecs);
     }
     else
     {
-        bool hasSword = s_remoteModularInit[agentId] &&
-                        (s_remoteModular[agentId].loadout.itemIndices[MODULAR_SLOT_WEAPON_R] >= 0);
-        CharacterModel_Trigger(&s_remoteAnim[agentId], hasSword ? CHAR_ANIM_SWORD_SLASH : CHAR_ANIM_CAST);
+        CharacterModel_Trigger(&s_remoteAnim[agentId], hasSword ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST);
     }
 }

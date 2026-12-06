@@ -1239,11 +1239,24 @@ bool ModularInstance_EquipIndex(ModularInstance *inst, ModularSlot slot, int ite
     return ModularInstance_ApplyLoadout(inst, &next, inst->occupiedSlotsMask, inst->hideBaseBody);
 }
 
+bool ModularInstance_HasWeapon(const ModularInstance *inst)
+{
+    if (!inst || !inst->active)
+        return false;
+    if (inst->occupiedSlotsMask & (UINT32_C(1) << MODULAR_SLOT_WEAPON_R))
+        return false;
+    return inst->loadout.itemIndices[MODULAR_SLOT_WEAPON_R] >= 0;
+}
+
 void ModularInstance_Update(ModularInstance *inst, float dt, bool isMoving)
 {
     if (!inst || !inst->active)
         return;
-    CharacterModel_Update(&inst->animState, dt, isMoving);
+    bool hasWeapon = ModularInstance_HasWeapon(inst);
+    CharacterAnimSlot baseSlot = hasWeapon
+        ? (isMoving ? CHAR_ANIM_SWORD_WALK : CHAR_ANIM_SWORD_IDLE)
+        : (isMoving ? CHAR_ANIM_WALK : CHAR_ANIM_IDLE);
+    CharacterModel_UpdateLocomotion(&inst->animState, dt, baseSlot);
     ModularInstance_UpdateCloth(inst, dt);
 }
 

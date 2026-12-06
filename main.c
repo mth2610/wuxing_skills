@@ -1625,7 +1625,7 @@ int main(int argc, char **argv) {
         if (!renderVFXMode && IsKeyPressed(KEY_SPACE) && !s_vfxPlayerJumping && player.position.y <= groundY + 0.05f) {
             s_vfxPlayerVelY = 5.8f;
             s_vfxPlayerJumping = true;
-            CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_KICK, 0.40f);
+            CharacterModel_Trigger(&player.anim, CHAR_ANIM_JUMP);
             if (inWater && player.position.y < waterSurfaceY + 0.15f) {
                 MapManager_AddWaterRipple(player.position, 3.2f, 0.85f);
             }
@@ -1648,15 +1648,23 @@ int main(int argc, char **argv) {
                 Vector3 fwd = { sinf(s_vfxPlayerYaw), 0.0f, cosf(s_vfxPlayerYaw) };
                 player.position.x += fwd.x * 0.85f;
                 player.position.z += fwd.z * 0.85f;
-                CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_KICK, 0.40f);
+                CharacterModel_Trigger(&player.anim, CHAR_ANIM_JUMP);
                 if (inWater && player.position.y < waterSurfaceY + 0.15f) {
                     MapManager_AddWaterRipple(player.position, 3.2f, 0.85f);
                 }
             }
             if (s_vfxTouchInput.attackPressed) {
-                int r = GetRandomValue(0, 2);
-                CharacterAnimSlot slot = (r == 0) ? CHAR_ANIM_PUNCH : (r == 1) ? CHAR_ANIM_KICK : CHAR_ANIM_PALM;
-                CharacterModel_TriggerAttackTimed(&player.anim, slot, 0.45f);
+                bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+                if (hasSword) {
+                    static int s_vfxTouchSwordBeat = 0;
+                    int b = (s_vfxTouchSwordBeat++) & 3;
+                    CharacterAnimSlot sSlot = (b == 2) ? CHAR_ANIM_SWORD_THRUST : CHAR_ANIM_SWORD_SLASH;
+                    CharacterModel_TriggerVariantTimed(&player.anim, sSlot, b, 0.45f);
+                } else {
+                    int r = GetRandomValue(0, 2);
+                    CharacterAnimSlot slot = (r == 0) ? CHAR_ANIM_PUNCH : (r == 1) ? CHAR_ANIM_KICK : CHAR_ANIM_PALM;
+                    CharacterModel_TriggerAttackTimed(&player.anim, slot, 0.45f);
+                }
                 Vector3 fwd = { sinf(s_vfxPlayerYaw), 0.0f, cosf(s_vfxPlayerYaw) };
                 Vector3 hitPos = Vector3Add(player.position, Vector3Scale(fwd, 0.8f));
                 hitPos.y += 0.85f;
@@ -1670,7 +1678,9 @@ int main(int argc, char **argv) {
                     aim.y = MapManager_GetGroundHeightAt(aim.x, aim.z);
                     SkillParams sp = { .level = 1, .quantity = 1, .sizeScale = 1.0f };
                     if (CastSkill(vfxTouchSlots[k].skillIndex, player.agentId, player.position, aim, sp)) {
-                        CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_CAST,
+                        bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+                        CharacterModel_TriggerAttackTimed(&player.anim,
+                                                          hasSword ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST,
                                                           Skill_GetCastAnimSeconds(vfxTouchSlots[k].skillIndex));
                     }
                 }
@@ -1790,7 +1800,8 @@ int main(int argc, char **argv) {
         MapManager_SetWaterInteractor(player.position, playerVel, 0.45f);
 
         if (!renderVFXMode && IsKeyPressed(KEY_Z)) {
-            CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_PUNCH, 0.45f);
+            bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+            CharacterModel_TriggerAttackTimed(&player.anim, hasSword ? CHAR_ANIM_SWORD_SLASH : CHAR_ANIM_PUNCH, 0.45f);
             Vector3 forward = { sinf(s_vfxPlayerYaw), 0.0f, cosf(s_vfxPlayerYaw) };
             Vector3 fistPos = Vector3Add(player.position, Vector3Scale(forward, 0.75f));
             fistPos.y += 0.9f;
@@ -1798,7 +1809,8 @@ int main(int argc, char **argv) {
             Wind_SpawnGust(fistPos, forward, 1.2f, 3.0f, 0.20f);
         }
         if (!renderVFXMode && IsKeyPressed(KEY_C)) {
-            CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_KICK, 0.50f);
+            bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+            CharacterModel_TriggerAttackTimed(&player.anim, hasSword ? CHAR_ANIM_SWORD_THRUST : CHAR_ANIM_KICK, 0.50f);
             Vector3 forward = { sinf(s_vfxPlayerYaw), 0.0f, cosf(s_vfxPlayerYaw) };
             Vector3 footPos = Vector3Add(player.position, Vector3Scale(forward, 0.9f));
             footPos.y += 0.35f;
@@ -1821,7 +1833,8 @@ int main(int argc, char **argv) {
             s_vfxAnimBannerTimer -= dt;
         }
         if (!renderVFXMode && (IsKeyPressed(KEY_FOUR) || IsKeyPressed(KEY_KP_4))) {
-            CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_PUNCH, 0.55f);
+            bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+            CharacterModel_TriggerAttackTimed(&player.anim, hasSword ? CHAR_ANIM_SWORD_SLASH : CHAR_ANIM_PUNCH, 0.55f);
         }
 
         if (!renderVFXMode && (IsKeyPressed(KEY_SEVEN) || IsKeyPressed(KEY_KP_7))) {
@@ -1836,7 +1849,16 @@ int main(int argc, char **argv) {
             }
         }
 
-        CharacterModel_Update(&player.anim, dt, moved);
+        {
+            bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+            CharacterAnimSlot locoSlot = hasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
+            if (s_vfxPlayerJumping) {
+                locoSlot = (s_vfxPlayerVelY > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+            } else if (moved) {
+                locoSlot = hasSword ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_RUN;
+            }
+            CharacterModel_UpdateLocomotion(&player.anim, dt, locoSlot);
+        }
 
         if (!renderVFXMode && !UI_Wardrobe_IsOpen()) {
             if (IsKeyDown(KEY_Q)) vfxCameraAngle -= 2.5f * dt;

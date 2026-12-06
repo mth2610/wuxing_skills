@@ -162,16 +162,16 @@ static const char *s_slotNames[CHAR_ANIM_COUNT] = {
 };
 
 static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
-    [CHAR_ANIM_IDLE] = {"idle", "stand", NULL},
+    [CHAR_ANIM_IDLE] = {"idle", NULL},
     [CHAR_ANIM_WALK] = {"walk", "jog", NULL},
-    [CHAR_ANIM_RUN] = {"run", "running", NULL},
+    [CHAR_ANIM_RUN] = {"running", "run", NULL},
     [CHAR_ANIM_JUMP] = {"jump", "leap", NULL},
-    [CHAR_ANIM_JUMP_DOWN] = {"jumping_down", "jump_down", "jumpdown", "landing", NULL},
-    [CHAR_ANIM_FALL] = {"fall_a_loop", "fall", "falling", NULL},
+    [CHAR_ANIM_JUMP_DOWN] = {"jumping_down", "jump_down", "jumpdown", "falling_to_landing", "landing", NULL},
+    [CHAR_ANIM_FALL] = {"falling_idle", "fall_a_loop", "falling", "fall", NULL},
     [CHAR_ANIM_DODGE] = {"dodge", "evade", "roll", "dash", NULL},
     [CHAR_ANIM_PUNCH] = {"punch", "jab", "cross", "hook", NULL},
     [CHAR_ANIM_KICK] = {"kick", NULL},
-    [CHAR_ANIM_PALM] = {"palm", "push", "slap", NULL},
+    [CHAR_ANIM_PALM] = {"palm", "push", "slap", "magic_attack", NULL},
     [CHAR_ANIM_BLOCK] = {"unarmed_block", "block", "guard", NULL},
     [CHAR_ANIM_PARRY] = {"unarmed_parry", "parry", "deflect", "taiji", NULL},
     [CHAR_ANIM_SWORD_IDLE] = {"wuxia_sword_idle", "loco_idle_sword", "sword_idle", "idle_sword", NULL},
@@ -684,8 +684,92 @@ static void ManifestAddClipFromToken(CharacterAnimSlot slot, bool *slotCleared,
     }
 }
 
+static const char *ParseManifestSlotMap(const char *p, const char *end)
+{
+    p = JsonSpace(p, end);
+    if (p >= end || *p++ != '{') return p;
+    p = JsonSpace(p, end);
+    while (p < end && *p != '}')
+    {
+        const char *keyStart = p;
+        const char *keyEnd = JsonStringEnd(p, end);
+        if (!keyEnd) break;
+        p = JsonSpace(keyEnd, end);
+        if (p >= end || *p++ != ':') break;
+        p = JsonSpace(p, end);
+        if (p >= end) break;
+
+        size_t keyLen = (size_t)(keyEnd - keyStart - 2);
+        if (EqualsIgnoreCaseN(keyStart + 1, keyLen, "slots") && *p == '{')
+        {
+            p = ParseManifestSlotMap(p, end);
+            if (!p) break;
+        }
+        else
+        {
+            int matchedSlot = -1;
+            for (int slot = 0; slot < CHAR_ANIM_COUNT; ++slot)
+            {
+                if (EqualsIgnoreCaseN(keyStart + 1, keyLen, s_slotNames[slot]))
+                {
+                    matchedSlot = slot;
+                    break;
+                }
+            }
+
+            if (matchedSlot >= 0 && *p == '[')
+            {
+                bool slotCleared = false;
+                p = JsonSpace(p + 1, end);
+                while (p < end && *p != ']')
+                {
+                    if (*p == '"')
+                    {
+                        const char *strEnd = JsonStringEnd(p, end);
+                        if (!strEnd) { p = end; break; }
+                        ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
+                        p = strEnd;
+                    }
+                    else
+                    {
+                        p = JsonSkip(p, end, 0);
+                        if (!p) { p = end; break; }
+                    }
+                    p = JsonSpace(p, end);
+                    if (p < end && *p == ',')
+                        p = JsonSpace(p + 1, end);
+                    else if (p < end && *p != ']')
+                        { p = end; break; }
+                }
+                if (p < end && *p == ']') ++p;
+            }
+            else if (matchedSlot >= 0 && *p == '"')
+            {
+                const char *strEnd = JsonStringEnd(p, end);
+                if (!strEnd) break;
+                bool slotCleared = false;
+                ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
+                p = strEnd;
+            }
+            else
+            {
+                p = JsonSkip(p, end, 0);
+                if (!p) break;
+            }
+        }
+
+        p = JsonSpace(p, end);
+        if (p < end && *p == ',')
+            p = JsonSpace(p + 1, end);
+        else
+            break;
+    }
+    if (p < end && *p == '}') ++p;
+    return p;
+}
+
 // Structured JSON manifest parser for assets/characters/player_anims.json.
-// Avoids substring false-matches, handles both arrays and single strings, and has no line length cap.
+// Supports both top-level slot keys and a nested "slots": { ... } object.
 static void LoadAnimManifest(const char *manifestPath)
 {
     if (!manifestPath || !manifestPath[0])
@@ -698,80 +782,10 @@ static void LoadAnimManifest(const char *manifestPath)
     const char *p = text;
     const char *end = text + textSize;
     p = JsonSpace(p, end);
-    if (p >= end || *p != '{')
+    if (p < end && *p == '{')
     {
-        UnloadFileText(text);
-        return;
-    }
-
-    TraceLog(LOG_INFO, "CHARACTER_MODEL: Loading animation manifest from %s", manifestPath);
-    p = JsonSpace(p + 1, end);
-    while (p < end && *p != '}')
-    {
-        const char *keyStart = p;
-        const char *keyEnd = JsonStringEnd(p, end);
-        if (!keyEnd) break;
-        p = JsonSpace(keyEnd, end);
-        if (p >= end || *p++ != ':') break;
-        p = JsonSpace(p, end);
-        if (p >= end) break;
-
-        int matchedSlot = -1;
-        size_t keyLen = (size_t)(keyEnd - keyStart - 2);
-        for (int slot = 0; slot < CHAR_ANIM_COUNT; ++slot)
-        {
-            if (EqualsIgnoreCaseN(keyStart + 1, keyLen, s_slotNames[slot]))
-            {
-                matchedSlot = slot;
-                break;
-            }
-        }
-
-        if (matchedSlot >= 0 && *p == '[')
-        {
-            bool slotCleared = false;
-            p = JsonSpace(p + 1, end);
-            while (p < end && *p != ']')
-            {
-                if (*p == '"')
-                {
-                    const char *strEnd = JsonStringEnd(p, end);
-                    if (!strEnd) { p = end; break; }
-                    ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
-                    p = strEnd;
-                }
-                else
-                {
-                    p = JsonSkip(p, end, 0);
-                    if (!p) { p = end; break; }
-                }
-                p = JsonSpace(p, end);
-                if (p < end && *p == ',')
-                    p = JsonSpace(p + 1, end);
-                else if (p < end && *p != ']')
-                    { p = end; break; }
-            }
-            if (p < end && *p == ']') ++p;
-        }
-        else if (matchedSlot >= 0 && *p == '"')
-        {
-            const char *strEnd = JsonStringEnd(p, end);
-            if (!strEnd) break;
-            bool slotCleared = false;
-            ManifestAddClipFromToken((CharacterAnimSlot)matchedSlot, &slotCleared, p, strEnd);
-            p = strEnd;
-        }
-        else
-        {
-            p = JsonSkip(p, end, 0);
-            if (!p) break;
-        }
-
-        p = JsonSpace(p, end);
-        if (p < end && *p == ',')
-            p = JsonSpace(p + 1, end);
-        else
-            break;
+        TraceLog(LOG_INFO, "CHARACTER_MODEL: Loading animation manifest from %s", manifestPath);
+        ParseManifestSlotMap(p, end);
     }
 
     UnloadFileText(text);
@@ -880,9 +894,13 @@ static bool IsUnarmedAutoMatchSlot(CharacterAnimSlot slot)
         case CHAR_ANIM_RUN:
         case CHAR_ANIM_JUMP:
         case CHAR_ANIM_DODGE:
+        case CHAR_ANIM_PUNCH:
+        case CHAR_ANIM_KICK:
+        case CHAR_ANIM_PALM:
         case CHAR_ANIM_BLOCK:
         case CHAR_ANIM_PARRY:
         case CHAR_ANIM_CAST:
+        case CHAR_ANIM_MEDITATE:
         case CHAR_ANIM_HIT:
             return true;
         default:
@@ -895,7 +913,25 @@ static bool ShouldExcludeClipForSlot(CharacterAnimSlot slot, const char *lowerNa
     if (IsUnarmedAutoMatchSlot(slot) && strstr(lowerName, "sword") != NULL)
         return true;
 
-    if (slot == CHAR_ANIM_JUMP)
+    if (slot == CHAR_ANIM_IDLE)
+    {
+        if (strstr(lowerName, "falling") != NULL)
+            return true;
+    }
+    else if (slot == CHAR_ANIM_RUN || slot == CHAR_ANIM_SWORD_RUN || slot == CHAR_ANIM_SWORD_WALK)
+    {
+        if (strstr(lowerName, "flip") != NULL ||
+            strstr(lowerName, "jump") != NULL ||
+            strstr(lowerName, "slam") != NULL ||
+            strstr(lowerName, "slash") != NULL)
+            return true;
+    }
+    else if (slot == CHAR_ANIM_FALL)
+    {
+        if (strstr(lowerName, "landing") != NULL)
+            return true;
+    }
+    else if (slot == CHAR_ANIM_JUMP)
     {
         if (strstr(lowerName, "jump_down") != NULL ||
             strstr(lowerName, "jumping_down") != NULL ||
@@ -905,9 +941,11 @@ static bool ShouldExcludeClipForSlot(CharacterAnimSlot slot, const char *lowerNa
     }
     else if (slot == CHAR_ANIM_KNOCKDOWN)
     {
-        if (strstr(lowerName, "jump_down") != NULL ||
+        if (strstr(lowerName, "sword") != NULL ||
+            strstr(lowerName, "jump_down") != NULL ||
             strstr(lowerName, "jumping_down") != NULL ||
             strstr(lowerName, "jumpdown") != NULL ||
+            strstr(lowerName, "falling_idle") != NULL ||
             strstr(lowerName, "fall_a_loop") != NULL)
             return true;
     }

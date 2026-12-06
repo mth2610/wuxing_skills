@@ -1021,6 +1021,26 @@ static AutoTestResult AutoTest_CharacterAnimSystemStep(int frameInCase, char *ou
   int jumpDownVariants = CharacterModel_GetVariantCount(CHAR_ANIM_JUMP_DOWN);
   ok &= AutoTest_ExpectTrue(jumpDownVariants >= 1, "JUMP_DOWN slot has matched clip", outReason, outReasonSize);
 
+  // Verify core locomotion slots map to true idle/run/sword_idle clips (never dance/flip/sheathe loops)
+  int idleIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_IDLE, 0);
+  int runIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_RUN, 0);
+  int swordIdleIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_SWORD_IDLE, 0);
+  int swordWalkIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_SWORD_WALK, 0);
+  int swordRunIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_SWORD_RUN, 0);
+  int fallIdx = CharacterModel_GetSlotAnimIndex(CHAR_ANIM_FALL, 0);
+  ok &= AutoTest_ExpectTrue(idleIdx >= 0 && strcmp(CharacterModel_GetAnimName(idleIdx), "idle") == 0,
+                            "CHAR_ANIM_IDLE variant 0 is 'idle'", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(runIdx >= 0 && strcmp(CharacterModel_GetAnimName(runIdx), "running") == 0,
+                            "CHAR_ANIM_RUN variant 0 is 'running'", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(swordIdleIdx >= 0 && strcmp(CharacterModel_GetAnimName(swordIdleIdx), "idle") == 0,
+                            "CHAR_ANIM_SWORD_IDLE variant 0 is 'idle'", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(swordWalkIdx >= 0 && strcmp(CharacterModel_GetAnimName(swordWalkIdx), "walking") == 0,
+                            "CHAR_ANIM_SWORD_WALK variant 0 is 'walking'", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(swordRunIdx >= 0 && strcmp(CharacterModel_GetAnimName(swordRunIdx), "running") == 0,
+                            "CHAR_ANIM_SWORD_RUN variant 0 is 'running'", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(fallIdx >= 0 && strcmp(CharacterModel_GetAnimName(fallIdx), "falling_idle") == 0,
+                            "CHAR_ANIM_FALL variant 0 is 'falling_idle'", outReason, outReasonSize);
+
   // Test state transitions & trigger by name
   CharacterAnimState testState;
   CharacterModel_ResetState(&testState);
@@ -1146,9 +1166,12 @@ static AutoTestResult AutoTest_ModularCharacterSystemStep(int frameInCase, char 
   ok &= AutoTest_ExpectTrue(equipped, "ModularInstance_Equip equips registered weapon", outReason, outReasonSize);
   ok &= AutoTest_ExpectTrue(heroInst.loadout.itemIndices[MODULAR_SLOT_WEAPON_R] == wepIdx, "Loadout holds equipped weapon index", outReason, outReasonSize);
 
-  // Test instance update
+  // Test instance update (unarmed -> IDLE, armed -> SWORD_IDLE)
   ModularInstance_Update(&heroInst, 0.016f, false);
-  ok &= AutoTest_ExpectTrue(heroInst.animState.currentSlot == CHAR_ANIM_IDLE, "ModularInstance_Update keeps valid slot", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(heroInst.animState.currentSlot == CHAR_ANIM_SWORD_IDLE, "ModularInstance_Update auto-detects sword stance", outReason, outReasonSize);
+  ModularInstance_EquipIndex(&heroInst, MODULAR_SLOT_WEAPON_R, -1);
+  ModularInstance_Update(&heroInst, 0.016f, false);
+  ok &= AutoTest_ExpectTrue(heroInst.animState.currentSlot == CHAR_ANIM_IDLE, "ModularInstance_Update reverts to IDLE when unarmed", outReason, outReasonSize);
 
   // Test socket matrix calculation
   Matrix socketMat;
