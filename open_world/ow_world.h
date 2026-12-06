@@ -31,5 +31,8 @@ int         OW_GetActiveNodeCount(void);
 void        OW_TriggerSandstormEvent(void);
 Vector3     OW_GetDaTauNpcPos(void);
 void        OW_SetBanner(const char *msg, float seconds);
+const char *OW_GetActiveBanner(float *outTimer);
+bool        OW_IsTelemetryVisible(void);
+void        OW_SetTelemetryVisible(bool visible);
 
 #endif // OW_WORLD_H

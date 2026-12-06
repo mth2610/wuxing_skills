@@ -458,7 +458,7 @@ void OWSandbox_Update(PlayerEntity *player, float dt) {
     s_clock += dt;
     if (!s_hasRealm || !player) return;
 
-    if (IsKeyPressed(KEY_B)) {
+    if (IsKeyPressed(KEY_O)) {
         s_panelOpen = !s_panelOpen;
     }
 
@@ -604,31 +604,38 @@ void OWSandbox_Draw3D(const PlayerEntity *player, Camera3D cam) {
 
 void OWSandbox_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     if (!s_hasRealm) return;
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    float s = ctx->scale;
     int sw = GetScreenWidth();
     const Agent *pa = player ? Entity_GetAgent(player->agentId) : NULL;
-    bool touch = UI_IsTouchControlsEnabled();
 
-    // 3D world labels for Altar & Duel Banner
+    // 3D world labels for Altar & Duel Banner (culled behind HUD zones)
     if (s_realm.altarPos.x != 0.0f) {
         Vector3 ap = { s_realm.altarPos.x, MapManager_GetGroundHeightAt(s_realm.altarPos.x, s_realm.altarPos.z) + 2.7f, s_realm.altarPos.z };
         Vector2 sp = GetWorldToScreen(ap, cam);
-        if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight()) {
-            const char *lbl = "Tế Đàn Vạn Yêu [B]";
-            float tw = WuxiaUI_MeasureText(lbl, 12.5f);
-            Rectangle r = { sp.x - tw * 0.5f - 8.0f, sp.y - 10.0f, tw + 16.0f, 20.0f };
-            DrawRectangleRec(r, (Color){ 20, 16, 12, 210 });
-            WuxiaUI_DrawTextCentered(lbl, r, 12.5f, ORANGE);
+        if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight() &&
+            !WuxiaUI_IsPointInHudExclusion(sp)) {
+            const char *lbl = "Tế Đàn Vạn Yêu [O]";
+            float fs = 12.0f * s;
+            float tw = WuxiaUI_MeasureText(lbl, fs);
+            Rectangle r = { sp.x - tw * 0.5f - 8.0f * s, sp.y - 9.5f * s, tw + 16.0f * s, 19.0f * s };
+            DrawRectangleRec(r, (Color){ 18, 15, 12, 188 });
+            DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.2f, ColorAlpha(ORANGE, 0.72f));
+            WuxiaUI_DrawTextCentered(lbl, r, fs, ORANGE);
         }
     }
     if (s_realm.duelBannerPos.x != 0.0f) {
         Vector3 dp = { s_realm.duelBannerPos.x, MapManager_GetGroundHeightAt(s_realm.duelBannerPos.x, s_realm.duelBannerPos.z) + 3.2f, s_realm.duelBannerPos.z };
         Vector2 sp = GetWorldToScreen(dp, cam);
-        if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight()) {
+        if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight() &&
+            !WuxiaUI_IsPointInHudExclusion(sp)) {
             const char *lbl = "Cờ Tỷ Thí [F]";
-            float tw = WuxiaUI_MeasureText(lbl, 12.5f);
-            Rectangle r = { sp.x - tw * 0.5f - 8.0f, sp.y - 10.0f, tw + 16.0f, 20.0f };
-            DrawRectangleRec(r, (Color){ 22, 14, 14, 210 });
-            WuxiaUI_DrawTextCentered(lbl, r, 12.5f, WUXIA_GOLD_BRIGHT);
+            float fs = 12.0f * s;
+            float tw = WuxiaUI_MeasureText(lbl, fs);
+            Rectangle r = { sp.x - tw * 0.5f - 8.0f * s, sp.y - 9.5f * s, tw + 16.0f * s, 19.0f * s };
+            DrawRectangleRec(r, (Color){ 20, 14, 14, 188 });
+            DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.2f, ColorAlpha(WUXIA_GOLD, 0.72f));
+            WuxiaUI_DrawTextCentered(lbl, r, fs, WUXIA_GOLD_BRIGHT);
         }
     }
 
@@ -654,11 +661,14 @@ void OWSandbox_DrawHUD(const PlayerEntity *player, Camera3D cam) {
             }
             if (tag) {
                 Vector2 sp = GetWorldToScreen((Vector3){ ha->position.x, ha->position.y + 2.38f, ha->position.z }, cam);
-                if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight()) {
-                    float tw = WuxiaUI_MeasureText(tag, 12.0f);
-                    Rectangle r = { sp.x - tw * 0.5f - 6.0f, sp.y - 9.0f, tw + 12.0f, 18.0f };
-                    DrawRectangleRec(r, (Color){ 16, 14, 14, 200 });
-                    WuxiaUI_DrawTextCentered(tag, r, 12.0f, tagCol);
+                if (sp.x > 0 && sp.x < sw && sp.y > 0 && sp.y < GetScreenHeight() &&
+                    !WuxiaUI_IsPointInHudExclusion(sp)) {
+                    float fs = 11.5f * s;
+                    float tw = WuxiaUI_MeasureText(tag, fs);
+                    Rectangle r = { sp.x - tw * 0.5f - 6.0f * s, sp.y - 9.0f * s, tw + 12.0f * s, 18.0f * s };
+                    DrawRectangleRec(r, (Color){ 14, 14, 18, 185 });
+                    DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.0f, ColorAlpha(tagCol, 0.70f));
+                    WuxiaUI_DrawTextCentered(tag, r, fs, tagCol);
                 }
             }
         }
@@ -722,9 +732,10 @@ void OWSandbox_DrawHUD(const PlayerEntity *player, Camera3D cam) {
 
     if (!s_panelOpen) return;
 
-    // --- Sandbox Quick Panel ([B]) ---
-    float pw = 510.0f, ph = 342.0f;
-    Rectangle pb = { (float)sw * 0.5f - pw * 0.5f, 114.0f, pw, ph };
+    // --- Sandbox Quick Panel ([O]) ---
+    float pw = fminf(510.0f * s, (float)sw - 28.0f);
+    float ph = 342.0f * s;
+    Rectangle pb = { (float)sw * 0.5f - pw * 0.5f, 96.0f * s, pw, ph };
     WuxiaUI_DrawPanel(pb, WUXIA_GOLD, true);
     WuxiaUI_DrawTextTitle("KỲ NGỘ GIANG HỒ — TỰ DO CHIẾN ĐẤU & THỜI TIẾT",
                           pb.x + 18.0f, pb.y + 11.0f, 16.0f, WUXIA_GOLD_BRIGHT);

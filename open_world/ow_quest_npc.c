@@ -373,6 +373,8 @@ void OWQuestNpc_Draw3D(void) {
 
 void OWQuestNpc_DrawHUD(const Agent *pa, Camera3D cam) {
     (void)pa;
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    float s = ctx->scale;
     int sw = GetScreenWidth();
     const DaTauQuest *q = DaTau_GetCurrent();
 
@@ -388,14 +390,19 @@ void OWQuestNpc_DrawHUD(const Agent *pa, Camera3D cam) {
         float alphaScale = (dist <= 45.0f) ? 1.0f : (1.0f - (dist - 45.0f) / 20.0f);
         if (alphaScale > 0.05f) {
             Vector2 sp = GetWorldToScreen(dpLabel, cam);
-            const char *tag = (q && q->phase == DATAU_PHASE_READY_RETURN) ? "[?] Dã Tẩu (Trả NV)" :
-                              (q && q->phase == DATAU_PHASE_WAIT_ACCEPT)  ? "[!] Dã Tẩu (Nhận NV)" : "Sứ Giả Dã Tẩu";
-            Color tc = (q && q->phase != DATAU_PHASE_IN_PROGRESS) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_PRIMARY;
-            tc.a = (unsigned char)(255.0f * alphaScale);
-            float tw = WuxiaUI_MeasureText(tag, 13.0f);
-            Rectangle tr = { sp.x - tw * 0.5f - 8.0f, sp.y - 11.0f, tw + 16.0f, 22.0f };
-            DrawRectangleRec(tr, (Color){ 14, 18, 26, (unsigned char)(210.0f * alphaScale) });
-            WuxiaUI_DrawTextCentered(tag, tr, 13.0f, tc);
+            if (!WuxiaUI_IsPointInHudExclusion(sp)) {
+                const char *tag = (q && q->phase == DATAU_PHASE_READY_RETURN) ? "[?] Dã Tẩu (Trả NV)" :
+                                  (q && q->phase == DATAU_PHASE_WAIT_ACCEPT)  ? "[!] Dã Tẩu (Nhận NV)" : "Sứ Giả Dã Tẩu";
+                Color tc = (q && q->phase != DATAU_PHASE_IN_PROGRESS) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_PRIMARY;
+                tc.a = (unsigned char)(255.0f * alphaScale);
+                float fs = 12.5f * s;
+                float tw = WuxiaUI_MeasureText(tag, fs);
+                Rectangle tr = { sp.x - tw * 0.5f - 8.0f * s, sp.y - 10.0f * s, tw + 16.0f * s, 20.0f * s };
+                DrawRectangleRec(tr, (Color){ 12, 16, 24, (unsigned char)(190.0f * alphaScale) });
+                DrawLineEx((Vector2){ tr.x, tr.y }, (Vector2){ tr.x + tr.width, tr.y }, 1.2f,
+                           ColorAlpha(WUXIA_GOLD, 0.72f * alphaScale));
+                WuxiaUI_DrawTextCentered(tag, tr, fs, tc);
+            }
         }
     }
 
@@ -408,37 +415,44 @@ void OWQuestNpc_DrawHUD(const Agent *pa, Camera3D cam) {
         float alphaScale = (dist <= 45.0f) ? 1.0f : (1.0f - (dist - 45.0f) / 20.0f);
         if (alphaScale > 0.05f) {
             Vector2 asp = GetWorldToScreen(ap, cam);
-            const char *atag = UI_IsTouchControlsEnabled() ? "Luyện Đan Sư" : "Luyện Đan Sư [F]";
-            float atw = WuxiaUI_MeasureText(atag, 12.5f);
-            Rectangle ar = { asp.x - atw * 0.5f - 8.0f, asp.y - 10.0f, atw + 16.0f, 20.0f };
-            DrawRectangleRec(ar, (Color){ 14, 24, 20, (unsigned char)(205.0f * alphaScale) });
-            WuxiaUI_DrawTextCentered(atag, ar, 12.5f, (Color){ 140, 240, 175, (unsigned char)(255.0f * alphaScale) });
+            if (!WuxiaUI_IsPointInHudExclusion(asp)) {
+                const char *atag = UI_IsTouchControlsEnabled() ? "Luyện Đan Sư" : "Luyện Đan Sư [F]";
+                float fs = 12.0f * s;
+                float atw = WuxiaUI_MeasureText(atag, fs);
+                Rectangle ar = { asp.x - atw * 0.5f - 8.0f * s, asp.y - 9.5f * s, atw + 16.0f * s, 19.0f * s };
+                DrawRectangleRec(ar, (Color){ 12, 20, 18, (unsigned char)(188.0f * alphaScale) });
+                DrawLineEx((Vector2){ ar.x, ar.y }, (Vector2){ ar.x + ar.width, ar.y }, 1.2f,
+                           ColorAlpha(WUXIA_JADE, 0.72f * alphaScale));
+                WuxiaUI_DrawTextCentered(atag, ar, fs, (Color){ 140, 240, 175, (unsigned char)(255.0f * alphaScale) });
+            }
         }
     }
 
     if (s_npcDialogOpen && q) {
-        Rectangle db = { (float)sw / 2 - 260.0f, 126.0f, 520.0f, 218.0f };
+        float dw = fminf(520.0f * s, (float)sw - 32.0f);
+        float dh = 218.0f * s;
+        Rectangle db = { (float)sw * 0.5f - dw * 0.5f, 118.0f * s, dw, dh };
         WuxiaUI_DrawPanel(db, WUXIA_GOLD, true);
-        WuxiaUI_DrawDiamond((Vector2){ db.x + 22.0f, db.y + 24.0f }, 6.0f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-        WuxiaUI_DrawTextTitle("SỨ GIẢ DÃ TẨU — GIANG HỒ KỲ NGỘ", db.x + 36.0f, db.y + 13.0f, 18.0f, WUXIA_GOLD_BRIGHT);
-        WuxiaUI_DrawSpecularRule(db.x + 18.0f, db.y + 44.0f, db.width - 36.0f, WUXIA_GOLD, true);
+        WuxiaUI_DrawDiamond((Vector2){ db.x + 22.0f * s, db.y + 24.0f * s }, 6.0f * s, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawTextTitle("SỨ GIẢ DÃ TẨU — GIANG HỒ KỲ NGỘ", db.x + 36.0f * s, db.y + 13.0f * s, 18.0f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawSpecularRule(db.x + 18.0f * s, db.y + 44.0f * s, db.width - 36.0f * s, WUXIA_GOLD, true);
 
-        Rectangle closeBtn = { db.x + db.width - 84.0f, db.y + 10.0f, 70.0f, 28.0f };
-        if (WuxiaUI_DrawButton(closeBtn, "ĐÓNG", WUXIA_CRIMSON, false, 13.0f)) {
+        Rectangle closeBtn = { db.x + db.width - 84.0f * s, db.y + 10.0f * s, 70.0f * s, 28.0f * s };
+        if (WuxiaUI_DrawButton(closeBtn, "ĐÓNG", WUXIA_CRIMSON, false, 13.0f * s)) {
             s_npcDialogOpen = false;
         }
 
-        WuxiaUI_DrawText(q->title, db.x + 20.0f, db.y + 56.0f, 18.0f, WUXIA_TEXT_PRIMARY);
-        WuxiaUI_DrawText(q->desc, db.x + 20.0f, db.y + 82.0f, 14.0f, WUXIA_TEXT_MUTED);
+        WuxiaUI_DrawText(q->title, db.x + 20.0f * s, db.y + 56.0f * s, 18.0f * s, WUXIA_TEXT_PRIMARY);
+        WuxiaUI_DrawText(q->desc, db.x + 20.0f * s, db.y + 82.0f * s, 14.0f * s, WUXIA_TEXT_MUTED);
         WuxiaUI_DrawText(TextFormat("Phần thưởng: +%d Vàng  ·  +%d Điểm  ·  +1 Khoáng  ·  +1 Thảo",
                                     q->rewardGold, q->rewardPoints),
-                         db.x + 20.0f, db.y + 112.0f, 13.5f, WUXIA_JADE);
+                         db.x + 20.0f * s, db.y + 112.0f * s, 13.5f * s, WUXIA_JADE);
 
         const char *btnTxt = (q->phase == DATAU_PHASE_WAIT_ACCEPT)  ? "NHẬN NHIỆM VỤ NÀY" :
                              (q->phase == DATAU_PHASE_READY_RETURN) ? "TRẢ NHIỆM VỤ & NHẬN THƯỞNG" :
                                                                       "ĐANG THỰC HIỆN (THEO GIÓ DẪN LỐI)";
-        Rectangle btn = { db.x + 20.0f, db.y + 148.0f, db.width - 40.0f, 48.0f };
-        if (WuxiaUI_DrawButton(btn, btnTxt, WUXIA_GOLD, q->phase != DATAU_PHASE_IN_PROGRESS, 15.5f) && pa) {
+        Rectangle btn = { db.x + 20.0f * s, db.y + 148.0f * s, db.width - 40.0f * s, 48.0f * s };
+        if (WuxiaUI_DrawButton(btn, btnTxt, WUXIA_GOLD, q->phase != DATAU_PHASE_IN_PROGRESS, 15.5f * s) && pa) {
             OWQuestNpc_TryInteract(pa->position);
         }
     }

@@ -64,6 +64,8 @@ typedef struct {
 
 void UI_SetTouchControlsEnabled(bool enabled);
 bool UI_IsTouchControlsEnabled(void);
+void UI_SetHudHidden(bool hidden);
+bool UI_IsHudHidden(void);
 void UI_FormatShortSkillName(const char *fullName, char *outBuf, int bufSize);
 void UI_PollTouchCombat(const UITouchSkillSlot slots[7], UITouchCombatInput *outInput);
 void UI_DrawTouchCombat(const UITouchSkillSlot slots[7], const UITouchCombatInput *input);

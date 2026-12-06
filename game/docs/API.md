@@ -30,6 +30,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt);
 void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
                               uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData);
 int GameScreen_GetTargetFPS(void);
+void GameScreen_CycleTargetFPS(void);
 void GameScreen_Draw3D(const PlayerEntity *player);
 void GameScreen_DrawHUD(const PlayerEntity *player); // HP/mana bars, boss bar, state overlays
 bool GameScreen_RequestedBackToMenu(void);
@@ -140,6 +141,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-06 | Antigravity | Exported `GameScreen_CycleTargetFPS` for Open World `Tiện Ích` drawer | `game/game_screen.h/.c` | Ground-truth |
 | 2026-12-01 | Codex | Target-dependent wardrobe preparation | `game_screen.c` | Ground-truth |
 | 2026-12-01 | Codex | Gameplay render preparation and frame cap | `game_screen.c`, `main.c` | Ground-truth |
 | 2026-11-30 | Codex | Offline Explore benchmark replay | `game_screen.c`, `main.c` | Ground-truth |

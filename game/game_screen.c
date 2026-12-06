@@ -2043,7 +2043,7 @@ static Color MinionElementColor(int elem)
 
 int GameScreen_GetTargetFPS(void) { return s_targetFpsCap; }
 
-static void GameScreen_CycleTargetFPS(void)
+void GameScreen_CycleTargetFPS(void)
 {
     switch (s_targetFpsCap) {
     case 60: s_targetFpsCap = 45; break;
@@ -2275,7 +2275,28 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     int sh = GetScreenHeight();
     PlayerProfile *prof = PlayerProfile_GetGlobal();
 
-    // --- 1. TOP-LEFT: Circular Compass Minimap + Borderless Quest Tracker ---
+    if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
+        if (WuxiaUI_DrawTagChip((Rectangle){ (float)sw - 116.0f * s, ctx->safeRect.y, 100.0f * s, 22.0f * s },
+                                "Hiện UI [F10]", WUXIA_GOLD, false)) {
+            UI_SetHudHidden(false);
+        }
+        EndMode2D();
+        EndBlendMode();
+        return;
+    }
+
+    // Register HUD corner exclusion zones so 3D projected NPC/Altar tags never collide with UI
+    {
+        Rectangle excl[4] = {
+            { ctx->safeRect.x - 8.0f, ctx->safeRect.y - 8.0f, 410.0f * s, 148.0f * s },
+            { (float)sw - 280.0f * s, ctx->safeRect.y - 8.0f, 280.0f * s, 96.0f * s },
+            { (float)sw * 0.5f - 210.0f * s, (float)sh - 90.0f * s, 420.0f * s, 90.0f * s },
+            { (float)sw - 380.0f * s, (float)sh - 390.0f * s, 380.0f * s, 390.0f * s }
+        };
+        WuxiaUI_SetHudExclusionRects(excl, 4);
+    }
+
+    // --- 1. TOP-LEFT: Circular Compass Minimap + Borderless WWM Region/Weather/Quest Stack ---
     {
         bool isExplore = (s_mode == GAME_MODE_EXPLORE);
         bool inSafe = isExplore && OW_IsInSafeZone(player->position);
@@ -2284,27 +2305,66 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
 
         if (isExplore) {
             const DaTauQuest *dq = DaTau_GetCurrent();
-            float qx = ctx->safeRect.x + 98.0f * s;
-            float qy = ctx->safeRect.y + 4.0f;
-            WuxiaUI_DrawText(ExploreRealmTitle(s_exploreRealm), qx, qy, 12.0f * s, WUXIA_GOLD_BRIGHT);
+            const Agent *pa = Entity_GetAgent(player->agentId);
+            int curZone = pa ? OW_GetZoneAt(pa->position) : 0;
+            const OWWeatherProfileDef *wp = OWWeather_GetCurrentProfile();
+            float qx = ctx->safeRect.x + 92.0f * s;
+            float qy = ctx->safeRect.y + 2.0f * s;
+
+            // Soft ink-wash gradient scrim behind borderless Top-Left stack
+            WuxiaUI_DrawGradientScrim((Rectangle){ qx - 8.0f * s, qy - 2.0f * s, 315.0f * s, 108.0f * s },
+                                      (Color){ 8, 11, 16, 145 }, true);
+
+            // Line 1: Realm + Zone + Clickable PK Mode Badge
+            const char *realmTxt = ExploreRealmTitle(s_exploreRealm);
+            WuxiaUI_DrawText(realmTxt, qx, qy, 12.0f * s, WUXIA_GOLD_BRIGHT);
+            float rw = WuxiaUI_MeasureText(realmTxt, 12.0f * s);
+            if (pa) {
+                Color pkCol = (pa->pkMode == PK_MODE_SLAUGHTER) ? WUXIA_CRIMSON
+                            : (pa->pkMode == PK_MODE_SPAR)      ? WUXIA_GOLD
+                                                                : WUXIA_JADE;
+                const char *pkLbl = touchHud
+                    ? OWSandbox_GetPkModeLabel(pa->pkMode)
+                    : TextFormat("%s [V]", OWSandbox_GetPkModeLabel(pa->pkMode));
+                float pkw = WuxiaUI_MeasureText(pkLbl, 10.5f * s) + 14.0f * s;
+                if (WuxiaUI_DrawTagChip((Rectangle){ qx + rw + 8.0f * s, qy - 1.0f * s, pkw, 17.0f * s },
+                                        pkLbl, pkCol, pa->pkMode != PK_MODE_PEACE)) {
+                    OWSandbox_CyclePkMode((PlayerEntity *)player);
+                }
+            }
+
+            // Line 2: Zone · Weather · Currencies
+            const char *wStr = wp ? TextFormat("%s (%.0fs)", wp->name, OWWeather_GetRemainingTime()) : "";
+            WuxiaUI_DrawText(TextFormat("%s  ·  %s", OW_GetZoneName(curZone), wStr),
+                             qx, qy + 16.0f * s, 10.8f * s,
+                             wp ? wp->accentColor : WUXIA_TEXT_MUTED);
             WuxiaUI_DrawText(TextFormat("Vàng: %d  ·  Điểm: %d  ·  Chuỗi: %d",
                                         prof->gold, prof->daTauPoints, prof->daTauStreak),
-                             qx, qy + 15.0f * s, 11.0f * s, WUXIA_TEXT_MUTED);
+                             qx, qy + 30.0f * s, 10.5f * s, WUXIA_TEXT_MUTED);
+
+            // Lines 3-4: Borderless Quest Tracker with Jade Accent Hairline
             if (dq) {
-                WuxiaUI_DrawDiamond((Vector2){ qx + 5.0f, qy + 37.0f * s }, 4.0f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-                WuxiaUI_DrawText(dq->title, qx + 14.0f, qy + 30.0f * s, 13.5f * s, WUXIA_TEXT_PRIMARY);
+                WuxiaUI_DrawDiamond((Vector2){ qx + 5.0f * s, qy + 52.0f * s }, 3.8f * s, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
+                WuxiaUI_DrawText(dq->title, qx + 14.0f * s, qy + 45.0f * s, 13.0f * s, WUXIA_TEXT_PRIMARY);
+                DrawRectangle((int)(qx + 4.0f * s), (int)(qy + 62.0f * s), 2, (int)(13.0f * s), ColorAlpha(WUXIA_JADE, 0.85f));
                 WuxiaUI_DrawText(TextFormat("%s (%d/%d)", dq->desc, dq->currentCount, dq->targetCount),
-                                 qx + 14.0f, qy + 47.0f * s, 12.0f * s, WUXIA_JADE);
+                                 qx + 14.0f * s, qy + 61.0f * s, 11.5f * s, WUXIA_JADE);
                 if (touchHud) {
-                    if (WuxiaUI_DrawIconPill((Rectangle){ qx + 14.0f, qy + 66.0f * s, 138.0f * s, 24.0f * s },
-                                             WUXIA_ICON_COMPASS, TextFormat("Đổi NV (%d)", prof->daTauTokens),
-                                             NULL, WUXIA_GOLD, false)) {
+                    if (WuxiaUI_DrawTagChip((Rectangle){ qx + 14.0f * s, qy + 79.0f * s, 112.0f * s, 20.0f * s },
+                                            TextFormat("Đổi NV (%d)", prof->daTauTokens), WUXIA_GOLD, false)) {
                         DaTau_SkipWithToken();
                     }
                 } else {
-                    WuxiaUI_DrawText(TextFormat("[N] Đổi NV (Lệnh bài: %d)  ·  [C] Gió", prof->daTauTokens),
-                                     qx + 14.0f, qy + 65.0f * s, 11.0f * s, WUXIA_TEXT_MUTED);
+                    WuxiaUI_DrawText(TextFormat("[N] Đổi NV (%d)  ·  [C] Gió Dẫn", prof->daTauTokens),
+                                     qx + 14.0f * s, qy + 78.0f * s, 10.5f * s, WUXIA_TEXT_MUTED);
                 }
+            }
+
+            // Line 5 (Conditional): Compact Horde Count Pill (replaces Top-Center box)
+            int liveSwarm = AI_GetActiveCampMonsterCount();
+            if (liveSwarm > 0) {
+                WuxiaUI_DrawTagChip((Rectangle){ qx + 14.0f * s, qy + 100.0f * s, 148.0f * s, 19.0f * s },
+                                    TextFormat("Bầy quái quanh đây: %d", liveSwarm), WUXIA_CRIMSON, true);
             }
         }
     }
@@ -2401,50 +2461,59 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
             WuxiaUI_DrawTextCentered(ob, (Rectangle){ 0, 76.0f, (float)sw, 28.0f }, 19.0f, WUXIA_GOLD_BRIGHT);
         }
     }
-    else if (s_mode == GAME_MODE_EXPLORE)
+    // Sleek Where Winds Meet Boss HP bar (top center — Boss mode OR active Explore Boss)
+    bool bossBarShown = false;
+    if ((s_mode == GAME_MODE_BOSS && Boss_IsAlive()) ||
+        (s_mode == GAME_MODE_EXPLORE && Boss_IsSlotAlive(0)))
     {
-        if (DaTau_GetCompleteBannerTimer() > 0.0f)
+        const Agent *boss = Entity_GetAgent(Boss_GetSlotAgentId(0));
+        if (boss && boss->maxHealth > 0.0f)
         {
-            const char *msg = DaTau_GetLastRewardText();
-            WuxiaUI_DrawRibbon((Rectangle){ sw * 0.5f - 280.0f, 118.0f, 560.0f, 34.0f }, WUXIA_GOLD);
-            WuxiaUI_DrawTextCentered(msg, (Rectangle){ sw * 0.5f - 280.0f, 118.0f, 560.0f, 34.0f }, 18.0f, WUXIA_GOLD_BRIGHT);
-        }
-        if (s_worldBossBanner > 0.0f)
-        {
-            const char *wb = s_worldBossActive ? "KỲ NGỘ GIANG HỒ: ĐẠI TINH LINH XUẤT THẾ!"
-                                               : "HẠ ĐẠI TINH LINH! +400 VÀNG +100 ĐIỂM +1 LỆNH BÀI!";
-            WuxiaUI_DrawTextCentered(wb, (Rectangle){ 0, 154.0f, (float)sw, 30.0f }, 20.0f, WUXIA_CRIMSON);
-        }
-        if (s_failoverBannerTimer > 0.0f)
-        {
-            WuxiaUI_DrawTextCentered("CHỦ PHÒNG RỜI ĐI — CHUYỂN VỀ CHẾ ĐỘ TỰ CHỦ!",
-                                     (Rectangle){ 0, 184.0f, (float)sw, 26.0f }, 18.0f, WUXIA_GOLD);
-        }
-        if (s_playerRespawnTimer > 0.0f)
-        {
-            WuxiaUI_DrawTextCentered(TextFormat("HỒI SINH SAU %.1fs...", 5.0f - s_playerRespawnTimer),
-                                     (Rectangle){ 0, sh * 0.5f - 24.0f, (float)sw, 36.0f }, 26.0f, WUXIA_GOLD_BRIGHT);
+            bossBarShown = true;
+            float bRatio = boss->health / boss->maxHealth;
+            if (bRatio < 0.0f) bRatio = 0.0f;
+            if (bRatio > 1.0f) bRatio = 1.0f;
+            float bw = fminf(460.0f * s, (float)sw - 440.0f * s);
+            if (bw < 240.0f * s) bw = 240.0f * s;
+            float bx = sw * 0.5f - bw * 0.5f;
+            float by = ctx->safeRect.y + 4.0f * s;
+            const char *bTitle = (s_mode == GAME_MODE_EXPLORE) ? "ĐẠI TINH LINH" : "HẮC DIỆN TÔN GIẢ";
+            WuxiaUI_DrawTextCentered(bTitle,
+                                     (Rectangle){ bx, by, bw, 20.0f * s }, 15.5f * s, WUXIA_TEXT_PRIMARY);
+            WuxiaUI_DrawSleekBar((Rectangle){ bx, by + 22.0f * s, bw, 10.0f * s }, bRatio, bRatio,
+                                 (Color){ 165, 48, 175, 255 }, (Color){ 220, 95, 210, 255 }, true);
+            WuxiaUI_DrawSpecularRule(bx + 12.0f * s, by + 36.0f * s, bw - 24.0f * s, WUXIA_GOLD, true);
         }
     }
 
-    // Sleek Where Winds Meet Boss HP bar (top center)
-    if (s_mode == GAME_MODE_BOSS && Boss_IsAlive())
+    // Single non-overlapping Top-Center transient ribbon slot in Explore mode
+    if (s_mode == GAME_MODE_EXPLORE)
     {
-        const Agent *boss = Entity_GetAgent(Boss_GetAgentId());
-        if (boss)
-        {
-            float bRatio = (boss->maxHealth > 0.0f) ? boss->health / boss->maxHealth : 0.0f;
-            if (bRatio < 0.0f) bRatio = 0.0f;
-            if (bRatio > 1.0f) bRatio = 1.0f;
-            float bw = fminf(460.0f, (float)sw - 420.0f);
-            if (bw < 240.0f) bw = 240.0f;
-            float bx = sw * 0.5f - bw * 0.5f;
-            float by = ctx->safeRect.y + 4.0f;
-            WuxiaUI_DrawTextCentered("HẮC DIỆN TÔN GIẢ",
-                                     (Rectangle){ bx, by, bw, 20.0f }, 16.0f, WUXIA_TEXT_PRIMARY);
-            WuxiaUI_DrawSleekBar((Rectangle){ bx, by + 23.0f, bw, 10.0f }, bRatio, bRatio,
-                                 (Color){ 165, 48, 175, 255 }, (Color){ 220, 95, 210, 255 }, false);
-            WuxiaUI_DrawSpecularRule(bx + 12.0f, by + 37.0f, bw - 24.0f, WUXIA_GOLD, true);
+        const char *ribMsg = NULL;
+        Color ribCol = WUXIA_GOLD;
+        if (s_failoverBannerTimer > 0.0f) {
+            ribMsg = "CHỦ PHÒNG RỜI ĐI — CHUYỂN VỀ CHẾ ĐỘ TỰ CHỦ!";
+        } else if (s_worldBossBanner > 0.0f) {
+            ribMsg = s_worldBossActive ? "KỲ NGỘ GIANG HỒ: ĐẠI TINH LINH XUẤT THẾ!"
+                                       : "HẠ ĐẠI TINH LINH! +400 VÀNG +100 ĐIỂM +1 LỆNH BÀI!";
+            ribCol = WUXIA_CRIMSON;
+        } else if (DaTau_GetCompleteBannerTimer() > 0.0f) {
+            ribMsg = DaTau_GetLastRewardText();
+        } else {
+            ribMsg = OW_GetActiveBanner(NULL);
+        }
+        if (ribMsg && ribMsg[0] != '\0') {
+            float fs = 15.5f * s;
+            float rw = fmaxf(340.0f * s, WuxiaUI_MeasureText(ribMsg, fs) + 72.0f * s);
+            if (rw > (float)sw - 360.0f * s) rw = (float)sw - 360.0f * s;
+            float ry = ctx->safeRect.y + (bossBarShown ? 50.0f : 8.0f) * s;
+            Rectangle rr = { (float)sw * 0.5f - rw * 0.5f, ry, rw, 30.0f * s };
+            WuxiaUI_DrawRibbon(rr, ribCol);
+            WuxiaUI_DrawTextCentered(ribMsg, rr, fs, (ribCol.r == WUXIA_CRIMSON.r) ? WUXIA_CRIMSON : WUXIA_GOLD_BRIGHT);
+        }
+        if (s_playerRespawnTimer > 0.0f) {
+            WuxiaUI_DrawTextCentered(TextFormat("HỒI SINH SAU %.1fs...", 5.0f - s_playerRespawnTimer),
+                                     (Rectangle){ 0, sh * 0.5f - 24.0f * s, (float)sw, 36.0f * s }, 26.0f * s, WUXIA_GOLD_BRIGHT);
         }
     }
 
@@ -2458,7 +2527,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                                  19.0f, WUXIA_TEXT_PRIMARY);
     }
 
-    if (Net_GetMode() == NET_MODE_HOST && !Net_IsPeerConnected() && s_onlineCode[0] != '\0')
+    if (s_mode != GAME_MODE_EXPLORE && Net_GetMode() == NET_MODE_HOST && !Net_IsPeerConnected() && s_onlineCode[0] != '\0')
     {
         const char *t = TextFormat("MÃ PHÒNG: %s", s_onlineCode);
         float bw = fmaxf(270.0f, WuxiaUI_MeasureText(t, 20.0f) + 48.0f);
@@ -2474,13 +2543,13 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                                  (Rectangle){ 0, 24.0f, (float)sw, 28.0f }, 18.0f, WUXIA_GOLD_BRIGHT);
     }
 
-    // --- 5. OPEN WORLD HUD (Zone Ribbon, Left 3x3 Toolbox, NPC Dialogs) ---
+    // --- 5. OPEN WORLD HUD (Left 3x3 Toolbox, Interact Prompt, NPC Dialogs) ---
     if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4 && s_state == GAME_FIGHTING)
     {
         OW_DrawHUD(player, s_hudCamera);
     }
 
-    // --- 6. TOP-RIGHT: Minimalist System Icon Strip + Compact Telemetry ---
+    // --- 6. TOP-RIGHT: Minimalist WWM Medallion Strip + Subtle Sub-line ---
     if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
     {
         static float s_hudFrameMsAvg = 16.6f;
@@ -2493,60 +2562,61 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
             GameScreen_CycleTargetFPS();
         }
 
-        float rx = sw - 16.0f * s;
-        float ry = ctx->safeRect.y;
-        float btnH = 32.0f * s;
+        float medR = 16.0f * s;
+        float stepX = 50.0f * s;
+        float cx = (float)sw - 18.0f * s - medR;
+        float cy = ctx->safeRect.y + medR + 2.0f * s;
 
         // Menu [ESC]
-        float menuW = 78.0f * s;
-        rx -= menuW;
-        if (WuxiaUI_DrawIconPill((Rectangle){ rx, ry, menuW, btnH }, WUXIA_ICON_CLOSE,
-                                 "Menu", touchHud ? NULL : "ESC", WUXIA_CRIMSON, false)) {
+        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_CLOSE,
+                                        "Menu", touchHud ? NULL : "ESC", WUXIA_CRIMSON, false)) {
             s_backToMenu = true;
             ResetMatch((PlayerEntity *)player);
         }
-        rx -= 8.0f * s;
+        cx -= stepX;
 
-        // Tủ Đồ [B]
+        // Kỳ Ngộ [O] (Explore)
         if (s_mode == GAME_MODE_EXPLORE) {
-            float tuDoW = 84.0f * s;
-            rx -= tuDoW;
-            if (WuxiaUI_DrawIconPill((Rectangle){ rx, ry, tuDoW, btnH }, WUXIA_ICON_BAG,
-                                     "Tủ Đồ", touchHud ? NULL : "B", WUXIA_AZURE, false)) {
+            if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_SPARK_EVENT,
+                                            "Kỳ Ngộ", touchHud ? NULL : "O", WUXIA_GOLD, OWSandbox_IsPanelOpen())) {
+                OWSandbox_TogglePanel();
+            }
+            cx -= stepX;
+
+            // Tủ Đồ [B]
+            if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_BAG,
+                                            "Tủ Đồ", touchHud ? NULL : "B", WUXIA_AZURE, false)) {
                 UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
             }
-            rx -= 8.0f * s;
+            cx -= stepX;
         }
 
         // Võ Học [TAB]
-        float voHocW = 88.0f * s;
-        rx -= voHocW;
-        if (WuxiaUI_DrawIconPill((Rectangle){ rx, ry, voHocW, btnH }, WUXIA_ICON_SCROLL,
-                                 "Võ Học", touchHud ? NULL : "TAB", WUXIA_GOLD, false)) {
+        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_SCROLL,
+                                        "Võ Học", touchHud ? NULL : "TAB", WUXIA_GOLD, false)) {
             if (s_mode == GAME_MODE_EXPLORE) UI_Hub_OpenModal(0);
             else UI_ToggleLoadout();
         }
 
-        // Compact single-line telemetry & quick toggles below Top-Right icons
-        int pingMs = Net_GetPingMs();
-        bool shdOn = EnvShadow_IsEnabled();
-        const char *teleTxt = (Net_GetMode() == NET_MODE_OFF)
-            ? TextFormat("%d FPS (%.1f ms)", GetFPS(), s_hudFrameMsAvg)
-            : TextFormat("%d FPS · %d ms", GetFPS(), pingMs);
-        WuxiaUI_DrawTextRight(teleTxt, sw - 16.0f * s, ry + btnH + 6.0f * s, 11.0f * s,
-                              (s_hudFrameMsAvg <= 18.0f) ? WUXIA_JADE : WUXIA_GOLD_BRIGHT);
-
-        float capW = (s_targetFpsCap ? 68.0f : 94.0f) * s;
-        if (WuxiaUI_DrawIconPill((Rectangle){ sw - 16.0f * s - capW, ry + btnH + 22.0f * s, capW, 22.0f * s },
-                                 WUXIA_ICON_GEAR, s_targetFpsCap ? TextFormat("%d", s_targetFpsCap) : "Uncapped",
-                                 touchHud ? NULL : "F4", WUXIA_TEXT_MUTED, s_targetFpsCap != 0)) {
-            GameScreen_CycleTargetFPS();
+        // Single clean sub-line below medallions: optional Room Code chip + subtle FPS/ping
+        float subY = ctx->safeRect.y + 50.0f * s;
+        float rightEdge = (float)sw - 18.0f * s;
+        if (OW_IsTelemetryVisible()) {
+            int pingMs = Net_GetPingMs();
+            const char *teleTxt = (Net_GetMode() == NET_MODE_OFF)
+                ? TextFormat("%d FPS · %.1f ms", GetFPS(), s_hudFrameMsAvg)
+                : TextFormat("%d FPS · %d ms", GetFPS(), pingMs);
+            float tw = WuxiaUI_MeasureText(teleTxt, 10.5f * s);
+            WuxiaUI_DrawTextRight(teleTxt, rightEdge, subY + 2.0f * s, 10.5f * s,
+                                  ColorAlpha((s_hudFrameMsAvg <= 18.0f) ? WUXIA_JADE : WUXIA_GOLD_BRIGHT, 0.85f));
+            rightEdge -= (tw + 10.0f * s);
         }
-        float shdW = 74.0f * s;
-        if (WuxiaUI_DrawIconPill((Rectangle){ sw - 16.0f * s - capW - shdW - 6.0f * s, ry + btnH + 22.0f * s, shdW, 22.0f * s },
-                                 WUXIA_ICON_SPARK_EVENT, shdOn ? "Bóng" : "Tắt", touchHud ? NULL : "J",
-                                 shdOn ? WUXIA_JADE : WUXIA_TEXT_MUTED, shdOn)) {
-            EnvShadow_SetEnabled(!shdOn);
+        if (s_mode == GAME_MODE_EXPLORE && Net_GetMode() == NET_MODE_HOST &&
+            !Net_IsPeerConnected() && s_onlineCode[0] != '\0') {
+            const char *rcTxt = TextFormat("Phòng: %s", s_onlineCode);
+            float rcW = WuxiaUI_MeasureText(rcTxt, 10.5f * s) + 14.0f * s;
+            WuxiaUI_DrawTagChip((Rectangle){ rightEdge - rcW, subY, rcW, 17.0f * s },
+                                rcTxt, WUXIA_GOLD_DIM, false);
         }
     }
 

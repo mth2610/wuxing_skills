@@ -32,6 +32,10 @@ static int  s_selSlot = 0;
 
 // Smooth damage trail for bottom-center HP bar
 static float s_hpTrailRatio = 1.0f;
+static bool  s_hudHidden    = false;
+
+void UI_SetHudHidden(bool hidden) { s_hudHidden = hidden; }
+bool UI_IsHudHidden(void) { return s_hudHidden; }
 
 void UI_Init(void) {
     WuxiaUI_Init();
@@ -248,19 +252,25 @@ void UI_DrawCompassMinimap(Vector3 playerPos, float camYaw,
                            Vector3 questTarget, bool hasQuestTarget, bool inSafeZone) {
     const WuxiaUIContext *ctx = WuxiaUI_GetContext();
     float s = ctx->scale;
-    float r = 42.0f * s;
+    float r = 40.0f * s;
     Vector2 c = { ctx->safeRect.x + r + 4.0f, ctx->safeRect.y + r + 2.0f };
 
     // Translucent circular ink-wash radar
-    DrawCircleV(c, r, (Color){ 14, 18, 26, 175 });
+    DrawCircleV(c, r, (Color){ 14, 18, 26, 178 });
     DrawRing(c, r - 1.5f, r, 0.0f, 360.0f, 36,
-             inSafeZone ? ColorAlpha(WUXIA_JADE, 0.72f) : ColorAlpha(WUXIA_GOLD, 0.65f));
+             inSafeZone ? ColorAlpha(WUXIA_JADE, 0.78f) : ColorAlpha(WUXIA_GOLD, 0.70f));
     DrawRing(c, r * 0.52f - 0.5f, r * 0.52f + 0.5f, 0.0f, 360.0f, 24, ColorAlpha(WHITE, 0.10f));
 
-    // North cardinal tick rotated by camera yaw
+    // North cardinal + E/S/W subtle tick marks rotated by camera yaw
     float nAng = -camYaw - PI * 0.5f;
+    for (int d = 1; d < 4; d++) {
+        float tAng = nAng + (float)d * (PI * 0.5f);
+        Vector2 p0 = { c.x + cosf(tAng) * (r - 5.0f * s), c.y + sinf(tAng) * (r - 5.0f * s) };
+        Vector2 p1 = { c.x + cosf(tAng) * (r - 1.5f * s), c.y + sinf(tAng) * (r - 1.5f * s) };
+        DrawLineEx(p0, p1, 1.0f, ColorAlpha(WUXIA_GOLD, 0.38f));
+    }
     Vector2 nPt = { c.x + cosf(nAng) * (r - 8.0f * s), c.y + sinf(nAng) * (r - 8.0f * s) };
-    WuxiaUI_DrawText("B", nPt.x - 4.0f, nPt.y - 6.0f, 10.0f, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.82f));
+    WuxiaUI_DrawText("B", nPt.x - 4.0f, nPt.y - 6.0f, 10.0f * s, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.88f));
 
     // Quest / Objective direction dot
     if (hasQuestTarget) {
@@ -273,8 +283,10 @@ void UI_DrawCompassMinimap(Vector3 playerPos, float camYaw,
         WuxiaUI_DrawDiamond(qPt, 4.5f * s, WUXIA_GOLD_BRIGHT, WUXIA_GOLD);
     }
 
-    // Center player chevron
+    // Center player chevron + bottom-right safe-zone rim pip
     WuxiaUI_DrawDiamond(c, 3.8f * s, inSafeZone ? WUXIA_JADE : WUXIA_TEXT_PRIMARY, WUXIA_GOLD_BRIGHT);
+    Vector2 rimPip = { c.x + cosf(PI * 0.25f) * (r - 1.0f), c.y + sinf(PI * 0.25f) * (r - 1.0f) };
+    WuxiaUI_DrawDiamond(rimPip, 4.0f * s, inSafeZone ? WUXIA_JADE : WUXIA_GOLD_DIM, WUXIA_BG_PANEL);
 }
 
 void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
@@ -303,12 +315,17 @@ void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
     float startX = sw * 0.5f - barW * 0.5f;
     float startY = sh - totalH - 16.0f * s;
 
-    // Element Crest on left of the bars
+    // Soft ink scrim behind vitals text & bars for crisp contrast over bright grass/snow
+    WuxiaUI_DrawGradientScrim((Rectangle){ startX - 18.0f * s, startY - 19.0f * s, barW + 46.0f * s, totalH + 24.0f * s },
+                              (Color){ 8, 11, 16, 125 }, true);
+
+    // Element Crest on left of the bars (layered double-diamond seal)
     Color elemCol = ElemColor(agent->currentElement);
-    Vector2 crestC = { startX - 22.0f * s, startY + 14.0f * s };
-    WuxiaUI_DrawDiamond(crestC, 12.0f * s, ColorAlpha(elemCol, 0.35f),
-                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : elemCol);
-    WuxiaUI_DrawDiamond(crestC, 6.0f * s, elemCol, WHITE);
+    Vector2 crestC = { startX - 22.0f * s, startY + 13.0f * s };
+    WuxiaUI_DrawDiamond(crestC, 13.5f * s, (Color){ 12, 16, 24, 210 },
+                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(elemCol, 0.85f));
+    WuxiaUI_DrawDiamond(crestC, 9.5f * s, ColorAlpha(elemCol, 0.35f), elemCol);
+    WuxiaUI_DrawDiamond(crestC, 5.2f * s, elemCol, WHITE);
 
     // Numeric HP & Level/Taiji tag above the bar
     WuxiaUI_DrawText(TextFormat("Sinh Lực %d/%d", (int)hp, (int)maxHp),
@@ -388,30 +405,30 @@ static TouchCombatLayout ComputeCombatClusterLayout(bool touchMode) {
     L.attackCenter = (Vector2){ sw - 96.0f * s, sh - 92.0f * s };
     L.attackR      = 42.0f * s;
 
-    L.khinhCenter  = (Vector2){ sw - 196.0f * s, sh - 44.0f * s };
-    L.khinhR       = 24.0f * s;
+    L.khinhCenter  = (Vector2){ sw - 204.0f * s, sh - 46.0f * s };
+    L.khinhR       = 25.0f * s;
 
-    L.dodgeCenter  = (Vector2){ sw - 266.0f * s, sh - 54.0f * s };
-    L.dodgeR       = 24.0f * s;
+    L.dodgeCenter  = (Vector2){ sw - 274.0f * s, sh - 56.0f * s };
+    L.dodgeR       = 25.0f * s;
 
     L.meditateCenter = touchMode
         ? (Vector2){ 62.0f * s, sh - 228.0f * s }
-        : (Vector2){ sw - 332.0f * s, sh - 62.0f * s };
-    L.meditateR      = 21.0f * s;
+        : (Vector2){ sw - 342.0f * s, sh - 64.0f * s };
+    L.meditateR      = 23.0f * s;
 
     // 5 Strike skills [0..4] on clean arc around Basic Attack
-    float arcR = 132.0f * s;
-    L.skillR   = 25.0f * s;
+    float arcR = 144.0f * s;
+    L.skillR   = 28.0f * s;
     for (int k = 0; k < 5; k++) {
-        float angleRad = (176.0f - (float)k * 25.0f) * (PI / 180.0f);
+        float angleRad = (175.0f - (float)k * 24.5f) * (PI / 180.0f);
         L.skillCenter[k].x = L.attackCenter.x + cosf(angleRad) * arcR;
         L.skillCenter[k].y = L.attackCenter.y - sinf(angleRad) * arcR;
     }
 
     // 2 Buff/Support slots [5..6] in dedicated upper-right vertical column
-    L.buffR = 23.0f * s;
-    L.skillCenter[5] = (Vector2){ sw - 46.0f * s, sh - 292.0f * s };
-    L.skillCenter[6] = (Vector2){ sw - 46.0f * s, sh - 354.0f * s };
+    L.buffR = 24.5f * s;
+    L.skillCenter[5] = (Vector2){ sw - 46.0f * s, sh - 306.0f * s };
+    L.skillCenter[6] = (Vector2){ sw - 46.0f * s, sh - 372.0f * s };
     return L;
 }
 

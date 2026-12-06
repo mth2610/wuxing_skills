@@ -39,7 +39,8 @@ void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
 ### 2b. Unified "Where Winds Meet" Theme & Widget Toolkit (`ui_theme.h`)
 - 3 pre-rasterized Vietnamese Unicode font atlases (`ui_font.ttf` at `20px`/`30px`, `wuxia_ui.ttf` at `44px`) loaded via `ResourceManager_LoadFont`.
 - `WuxiaUI_BeginFrame(isTouchMode)` / `WuxiaUI_GetContext()` manages responsive `scale`, `safeRect` (respecting Android Mali top-84px gesture zone), and `pointerConsumed`.
-- Reusable widgets: `WuxiaUI_DrawPanel`, `WuxiaUI_DrawButton`, `WuxiaUI_DrawFeatureTile`, `WuxiaUI_DrawIconPill`, `WuxiaUI_DrawSkillNode`, `WuxiaUI_DrawSleekBar`, `WuxiaUI_DrawSectionHeader`, `WuxiaUI_DrawSpecularRule`, `WuxiaUI_DrawKeycap`, `WuxiaUI_DrawIcon`.
+- Reusable widgets: `WuxiaUI_DrawPanel`, `WuxiaUI_DrawButton`, `WuxiaUI_DrawFeatureTile`, `WuxiaUI_DrawIconPill`, `WuxiaUI_DrawMedallionButton`, `WuxiaUI_DrawTagChip`, `WuxiaUI_DrawGradientScrim`, `WuxiaUI_DrawSkillNode`, `WuxiaUI_DrawSleekBar` (with chamfered `slanted` tips), `WuxiaUI_DrawSectionHeader`, `WuxiaUI_DrawSpecularRule`, `WuxiaUI_DrawKeycap`, `WuxiaUI_DrawIcon`.
+- HUD exclusion & immersive toggle: `WuxiaUI_SetHudExclusionRects` / `WuxiaUI_IsPointInHudExclusion` prevent 3D world tags from colliding with corner HUDs; `UI_SetHudHidden` / `UI_IsHudHidden` (`F10`) toggles immersive HUD-free mode.
 
 ### 2b. Lobby screen (`ui/ui_lobby.c` — Phase A2)
 
@@ -73,4 +74,5 @@ projectile beats boss when one is in flight; no target when neither exists.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-06 | Antigravity | Added WWM medallion, tag chip, gradient scrim, slanted bar, diamond wrap, HUD exclusion, and immersive toggle | `ui/ui_theme.h/.c`, `ui/ui.h/.c` | Ground-truth |
 | 2026-07-20 | Claude | Doc migration: moved from root `ui/docs/API.md` to `ui/docs/API.md` per `DOC_ARCHITECTURE.md` (no content changes needed — already pure interface) | root `ui/docs/API.md` (read directly) | Ground-truth |

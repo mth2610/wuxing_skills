@@ -72,6 +72,7 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
 
 // User-selected software frame cap, with zero indicating uncapped.
 int GameScreen_GetTargetFPS(void);
+void GameScreen_CycleTargetFPS(void);
 
 // Draws the player's own character mesh + fake shadow. Call inside the
 // existing MyBeginMode3D/MyEndMode3D block, alongside where

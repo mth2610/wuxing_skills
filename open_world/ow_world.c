@@ -10,7 +10,9 @@
 #include "combat/combat.h"
 #include "core/composition/visual_composer.h"
 #include "entities/entities.h"
+#include "environment/env_shadow.h"
 #include "environment/wind/wind_system.h"
+#include "game/game_screen.h"
 #include "game/quest_datau.h"
 #include "maps/map_manager.h"
 #include "net/net_transport.h"
@@ -58,6 +60,8 @@ static Vector3 s_lastPlayerPos = { 0 };
 
 static int   s_killStreak      = 0;
 static float s_killStreakTimer = 0.0f;
+static int   s_lastZoneIdx     = -1;
+static bool  s_showTelemetry   = true;
 
 static bool  s_touchInteractReq = false;
 static bool  s_touchWindReq     = false;
@@ -132,6 +136,15 @@ void OW_SetBanner(const char *msg, float seconds) {
     snprintf(s_bannerText, sizeof(s_bannerText), "%s", msg ? msg : "");
     s_bannerTimer = seconds;
 }
+
+const char *OW_GetActiveBanner(float *outTimer) {
+    if (outTimer) *outTimer = s_bannerTimer;
+    if (s_bannerTimer <= 0.0f || s_bannerText[0] == '\0') return NULL;
+    return s_bannerText;
+}
+
+bool OW_IsTelemetryVisible(void) { return s_showTelemetry; }
+void OW_SetTelemetryVisible(bool visible) { s_showTelemetry = visible; }
 
 int OW_GetZoneAt(Vector3 pos) {
     if (!s_hasRealm) return 0;
@@ -332,6 +345,7 @@ void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
     s_windAutoTimer = 1.5f;
     s_killStreak = 0;
     s_killStreakTimer = 0.0f;
+    s_lastZoneIdx = -1;
 
     DaTau_Init(s_realm.realmId);
     DaTau_SetNpcFlowEnabled(true);
@@ -573,6 +587,13 @@ void OW_Update(PlayerEntity *player, float dt) {
     if (!pa) return;
 
     s_lastPlayerPos = pa->position;
+    {
+        int curZone = OW_GetZoneAt(pa->position);
+        if (s_lastZoneIdx >= 0 && curZone != s_lastZoneIdx) {
+            OW_SetBanner(TextFormat("BƯỚC VÀO: %s", OW_GetZoneName(curZone)), 2.6f);
+        }
+        s_lastZoneIdx = curZone;
+    }
 
     bool inSafe = OW_IsInSafeZone(pa->position);
     for (int i = 0; i < MAX_AGENTS; i++) {
@@ -674,6 +695,7 @@ void OW_Update(PlayerEntity *player, float dt) {
         }
     }
     if (IsKeyPressed(KEY_H)) s_tradeMenuOpen = !s_tradeMenuOpen;
+    if (IsKeyPressed(KEY_F10)) UI_SetHudHidden(!UI_IsHudHidden());
 }
 
 static void DrawSafeZoneRingCached(void) {
@@ -747,71 +769,54 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     static bool s_toolboxOpen = false;
     bool touchMode = UI_IsTouchControlsEnabled();
     if (pa) {
-        int z = OW_GetZoneAt(pa->position);
-        float zw = touchMode ? 360.0f : 480.0f;
-        float zy = ctx->safeRect.y + 42.0f;
-        Rectangle zr = { (float)sw * 0.5f - zw * 0.5f, zy, zw, 28.0f };
-        Color pkRibCol = (pa->pkMode == PK_MODE_SLAUGHTER) ? WUXIA_CRIMSON
-                       : (pa->pkMode == PK_MODE_SPAR)      ? WUXIA_GOLD
-                                                           : WUXIA_JADE;
-        const char *pkStr = OWSandbox_GetPkModeLabel(pa->pkMode);
-        WuxiaUI_DrawRibbon(zr, pkRibCol);
-        const char *hudLine = touchMode
-            ? TextFormat("%s  ·  %s", OW_GetZoneName(z), pkStr)
-            : TextFormat("%s  ·  [B] Kỳ Ngộ  ·  [V] %s", OW_GetZoneName(z), pkStr);
-        WuxiaUI_DrawTextCentered(hudLine, zr, 13.0f,
-                                 (pa->pkMode == PK_MODE_SLAUGHTER) ? (Color){ 255, 145, 135, 255 } : WUXIA_GOLD_BRIGHT);
-
-        int liveSwarm = AI_GetActiveCampMonsterCount();
-        if (liveSwarm > 0 || s_killStreak >= 3) {
-            Rectangle hr = { (float)sw * 0.5f - 150.0f, zy + 32.0f, 300.0f, 22.0f };
-            WuxiaUI_DrawPanel(hr, (s_killStreak >= 40) ? WUXIA_CRIMSON : WUXIA_GOLD, true);
-            const char *hTxt = (s_killStreak >= 3)
-                ? TextFormat("BẦY QUÁI: %d YÊU  ·  LIÊN TRẢM x%d", liveSwarm, s_killStreak)
-                : TextFormat("BẦY QUÁI QUANH ĐÂY: %d YÊU", liveSwarm);
-            WuxiaUI_DrawTextCentered(hTxt, hr, 11.5f, (s_killStreak >= 40) ? (Color){ 255, 195, 110, 255 } : WUXIA_GOLD_BRIGHT);
-        }
-
         const char *prompt = OWSandbox_GetNearbyPrompt(pa->position);
         if (!prompt) prompt = OWQuestNpc_GetNearbyPrompt(pa->position);
         if (!prompt) prompt = OWLoot_GetNearbyPrompt(pa->position);
         if (prompt) {
             if (touchMode) {
                 const char *clean = (strncmp(prompt, "[F] ", 4) == 0) ? prompt + 4 : prompt;
-                float lw = WuxiaUI_MeasureText(clean, 15.0f);
-                float bw = fmaxf(250.0f, lw + 48.0f);
-                Rectangle ib = { (float)sw * 0.5f - bw * 0.5f, (float)sh - 118.0f * s, bw, 44.0f };
-                if (WuxiaUI_DrawButton(ib, clean, WUXIA_GOLD, true, 15.0f)) {
+                float lw = WuxiaUI_MeasureText(clean, 15.0f * s);
+                float bw = fmaxf(240.0f * s, lw + 48.0f * s);
+                Rectangle ib = { (float)sw * 0.5f - bw * 0.5f, (float)sh - 118.0f * s, bw, 42.0f * s };
+                if (WuxiaUI_DrawButton(ib, clean, WUXIA_GOLD, true, 15.0f * s)) {
                     s_touchInteractReq = true;
                 }
             } else {
-                float lw = WuxiaUI_MeasureText(prompt, 14.5f);
-                Rectangle ib = { (float)sw * 0.5f - lw * 0.5f - 18.0f, (float)sh - 134.0f * s, lw + 36.0f, 32.0f };
-                WuxiaUI_DrawPanel(ib, WUXIA_GOLD, true);
-                WuxiaUI_DrawTextCentered(prompt, ib, 14.5f, WUXIA_GOLD_BRIGHT);
+                const char *clean = (strncmp(prompt, "[F] ", 4) == 0) ? prompt + 4 : prompt;
+                float fs = 14.0f * s;
+                float lw = WuxiaUI_MeasureText(clean, fs);
+                float rw = fmaxf(240.0f * s, lw + 88.0f * s);
+                Rectangle ib = { (float)sw * 0.5f - rw * 0.5f, (float)sh - 122.0f * s, rw, 30.0f * s };
+                WuxiaUI_DrawRibbon(ib, WUXIA_GOLD);
+                WuxiaUI_DrawKeycap(ib.x + 28.0f * s, ib.y + 7.0f * s, "F", true);
+                WuxiaUI_DrawText(clean, ib.x + 54.0f * s, ib.y + 8.0f * s, fs, WUXIA_GOLD_BRIGHT);
             }
         }
     }
 
-    // --- Left Edge Collapsible 3x3 Quick Toolbox (Where Winds Meet Image 2 style) ---
+    // --- Left Edge Collapsible 3x3 Quick Toolbox (Where Winds Meet Style) ---
     {
+        int liveSwarm = AI_GetActiveCampMonsterCount();
         float toggleX = ctx->safeRect.x;
-        float toggleY = ctx->safeRect.y + 102.0f * s;
-        if (WuxiaUI_DrawIconPill((Rectangle){ toggleX, toggleY, 96.0f * s, 28.0f * s },
-                                 WUXIA_ICON_GEAR, s_toolboxOpen ? "Thu Gọn" : "Tiện Ích",
-                                 NULL, WUXIA_GOLD, s_toolboxOpen)) {
+        float toggleY = ctx->safeRect.y + (liveSwarm > 0 ? 136.0f : 114.0f) * s;
+        if (WuxiaUI_DrawTagChip((Rectangle){ toggleX, toggleY, 88.0f * s, 24.0f * s },
+                                s_toolboxOpen ? "Thu Gọn" : "Tiện Ích", WUXIA_GOLD, s_toolboxOpen)) {
             s_toolboxOpen = !s_toolboxOpen;
+        }
+        if (WuxiaUI_DrawTagChip((Rectangle){ toggleX + 94.0f * s, toggleY, 52.0f * s, 24.0f * s },
+                                "Ẩn UI", WUXIA_TEXT_MUTED, UI_IsHudHidden())) {
+            UI_SetHudHidden(!UI_IsHudHidden());
         }
 
         if (s_toolboxOpen && pa) {
             float cellW = 86.0f * s;
-            float cellH = 62.0f * s;
+            float cellH = 60.0f * s;
             float gap = 6.0f * s;
             float boxW = cellW * 3.0f + gap * 2.0f + 20.0f * s;
-            float boxH = cellH * 3.0f + gap * 2.0f + 46.0f * s;
-            Rectangle tb = { toggleX, toggleY + 34.0f * s, boxW, boxH };
+            float boxH = cellH * 3.0f + gap * 2.0f + 80.0f * s;
+            Rectangle tb = { toggleX, toggleY + 30.0f * s, boxW, boxH };
             WuxiaUI_DrawPanel(tb, WUXIA_GOLD, true);
-            WuxiaUI_DrawText("TIỆN ÍCH GIANG HỒ", tb.x + 12.0f, tb.y + 10.0f, 13.0f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawText("TIỆN ÍCH GIANG HỒ", tb.x + 12.0f * s, tb.y + 10.0f * s, 13.0f * s, WUXIA_GOLD_BRIGHT);
 
             bool voiceOk = Net_VoiceIsAvailable();
             bool micOn   = Net_VoiceIsMicEnabled();
@@ -820,7 +825,7 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
             struct { WuxiaIconId icon; const char *lbl; const char *hk; Color col; bool act; } items[9] = {
                 { WUXIA_ICON_COMPASS,     "Gió Dẫn",  "C",  WUXIA_JADE,    false },
                 { WUXIA_ICON_SHIELD_PK,   "Đổi PK",   "V",  (pa->pkMode == PK_MODE_SLAUGHTER) ? WUXIA_CRIMSON : WUXIA_GOLD, pa->pkMode != PK_MODE_PEACE },
-                { WUXIA_ICON_SPARK_EVENT, "Kỳ Ngộ",   "B",  WUXIA_GOLD,    kyNgoOn },
+                { WUXIA_ICON_SPARK_EVENT, "Kỳ Ngộ",   "O",  WUXIA_GOLD,    kyNgoOn },
                 { WUXIA_ICON_CHAT,        "Giao Lưu", "T",  WUXIA_AZURE,   s_emoteMenuOpen },
                 { WUXIA_ICON_MIC,         micOn ? "Mic: Bật" : "Mic: Tắt", "M", micOn ? WUXIA_JADE : WUXIA_AZURE, micOn },
                 { WUXIA_ICON_POTION,      TextFormat("Hộ Thể:%d", prof->potions[POTION_EARTH_MIGHT]), "F2", WUXIA_GOLD, s_mightTimer > 0.0f },
@@ -863,21 +868,48 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
                     }
                 }
             }
+
+            // Clean footer inside Tiện Ích for Graphics/Dev toggles (relocated from Top-Right)
+            float fy = tb.y + tb.height - 34.0f * s;
+            float fw = (tb.width - 20.0f * s - gap * 2.0f) / 3.0f;
+            bool shdOn = EnvShadow_IsEnabled();
+            int fpsCap = GameScreen_GetTargetFPS();
+            if (WuxiaUI_DrawTagChip((Rectangle){ tb.x + 10.0f * s, fy, fw, 24.0f * s },
+                                    shdOn ? "Bóng: Bật [J]" : "Bóng: Tắt [J]",
+                                    shdOn ? WUXIA_JADE : WUXIA_TEXT_MUTED, shdOn)) {
+                EnvShadow_SetEnabled(!shdOn);
+            }
+            if (WuxiaUI_DrawTagChip((Rectangle){ tb.x + 10.0f * s + fw + gap, fy, fw, 24.0f * s },
+                                    fpsCap ? TextFormat("FPS: %d [F4]", fpsCap) : "Uncapped [F4]",
+                                    WUXIA_AZURE, fpsCap != 0)) {
+                GameScreen_CycleTargetFPS();
+            }
+            if (WuxiaUI_DrawTagChip((Rectangle){ tb.x + 10.0f * s + (fw + gap) * 2.0f, fy, fw, 24.0f * s },
+                                    s_showTelemetry ? "Hiện FPS" : "Ẩn FPS",
+                                    WUXIA_GOLD, s_showTelemetry)) {
+                s_showTelemetry = !s_showTelemetry;
+            }
+        } else {
+            float buffY = toggleY + 30.0f * s;
+            if (s_mightTimer > 0.0f) {
+                WuxiaUI_DrawTagChip((Rectangle){ toggleX, buffY, 134.0f * s, 20.0f * s },
+                                    TextFormat("Hộ Thể: %.0fs", s_mightTimer), WUXIA_GOLD, true);
+                buffY += 24.0f * s;
+            }
+            if (s_xpBoostTimer > 0.0f) {
+                WuxiaUI_DrawTagChip((Rectangle){ toggleX, buffY, 134.0f * s, 20.0f * s },
+                                    TextFormat("x2 EXP: %.0fs", s_xpBoostTimer), WUXIA_JADE, true);
+            }
         }
     }
 
-    if (s_mightTimer > 0.0f)
-        WuxiaUI_DrawText(TextFormat("Hoàng Thổ Hộ Thể: %.0fs", s_mightTimer), ctx->safeRect.x, ctx->safeRect.y + 136.0f * s, 12.0f, WUXIA_GOLD);
-    if (s_xpBoostTimer > 0.0f)
-        WuxiaUI_DrawText(TextFormat("Ngộ Đạo x2 EXP: %.0fs", s_xpBoostTimer), ctx->safeRect.x, ctx->safeRect.y + 152.0f * s, 12.0f, WUXIA_JADE);
-    if (s_killStreak >= 2)
-        WuxiaUI_DrawTextRight(TextFormat("LIÊN TRẢM x%d (+25%% EXP)", s_killStreak), (float)sw - 16.0f, ctx->safeRect.y + 100.0f * s, 14.0f, WUXIA_GOLD_BRIGHT);
-
-    if (s_bannerTimer > 0.0f && s_bannerText[0] != '\0') {
-        float bw = fmaxf(320.0f, WuxiaUI_MeasureText(s_bannerText, 16.5f) + 56.0f);
-        Rectangle br = { (float)sw * 0.5f - bw * 0.5f, ctx->safeRect.y + 78.0f, bw, 32.0f };
-        WuxiaUI_DrawRibbon(br, WUXIA_GOLD);
-        WuxiaUI_DrawTextCentered(s_bannerText, br, 16.5f, WUXIA_GOLD_BRIGHT);
+    if (s_killStreak >= 2) {
+        float ky = ctx->safeRect.y + 74.0f * s;
+        float kw = 196.0f * s;
+        WuxiaUI_DrawGradientScrim((Rectangle){ (float)sw - 16.0f * s - kw, ky - 2.0f * s, kw, 22.0f * s },
+                                  (Color){ 28, 20, 8, 165 }, false);
+        WuxiaUI_DrawTextRight(TextFormat("LIÊN TRẢM x%d (+25%% EXP)", s_killStreak),
+                              (float)sw - 20.0f * s, ky + 2.0f * s, 12.5f * s, WUXIA_GOLD_BRIGHT);
     }
 
     static const char *kEmoteTexts[5] = {

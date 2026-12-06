@@ -55,7 +55,8 @@ typedef enum {
     WUXIA_ICON_MIC,            // Đàm Thoại
     WUXIA_ICON_GEAR,           // Cài Đặt / Đồ Họa
     WUXIA_ICON_CLOSE,          // Đóng
-    WUXIA_ICON_LOCK            // Khóa
+    WUXIA_ICON_LOCK,           // Khóa
+    WUXIA_ICON_EYE             // Ẩn/Hiện HUD (Immersive Mode)
 } WuxiaIconId;
 
 void WuxiaUI_Init(void);
@@ -89,6 +90,7 @@ void WuxiaUI_DrawDiamond(Vector2 center, float radius, Color fill, Color border)
 void WuxiaUI_DrawRibbon(Rectangle r, Color accent);
 
 // Reusable WWM Components (shared between PC & Mobile)
+void WuxiaUI_DrawGradientScrim(Rectangle r, Color color, bool fadeRight);
 bool WuxiaUI_DrawButton(Rectangle r, const char *label, Color accent, bool active, float fontSize);
 void WuxiaUI_DrawSectionHeader(float x, float y, float width, const char *title);
 bool WuxiaUI_DrawFeatureTile(Rectangle r, WuxiaIconId icon, const char *title,
@@ -96,10 +98,18 @@ bool WuxiaUI_DrawFeatureTile(Rectangle r, WuxiaIconId icon, const char *title,
                              Color accent, bool featured, bool locked);
 bool WuxiaUI_DrawIconPill(Rectangle r, WuxiaIconId icon, const char *label,
                           const char *hotkey, Color accent, bool active);
+bool WuxiaUI_DrawMedallionButton(Vector2 center, float radius, WuxiaIconId icon,
+                                 const char *label, const char *hotkey,
+                                 Color accent, bool active);
+bool WuxiaUI_DrawTagChip(Rectangle r, const char *text, Color accent, bool active);
 bool WuxiaUI_DrawSkillNode(Vector2 center, float radius, WuxiaIconId icon,
                            const char *shortLabel, const char *hotkey,
                            Color elemColor, bool ready, bool active,
                            float cooldownRemain, float cooldownTotal, bool isDiamond);
+
+// HUD exclusion rects so 3D projected world labels never collide with corner HUDs
+void WuxiaUI_SetHudExclusionRects(const Rectangle *rects, int count);
+bool WuxiaUI_IsPointInHudExclusion(Vector2 pt);
 
 // Crisp resource bars
 void WuxiaUI_DrawResourceBar(Rectangle r, float ratio, Color fillTop, Color fillBot, Color border,

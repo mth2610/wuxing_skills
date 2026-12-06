@@ -1324,7 +1324,8 @@ int main(int argc, char **argv) {
     // govern TimeFX_Elapsed(), g_totalElapsed, and all simulation phases consistently.
     // -------------------------------------------------------------------------
     if (!renderVFXMode) {
-        if (IsKeyPressed(KEY_V)) g_gamePaused = !g_gamePaused;
+        bool allowDevHotkeys = (currentScreen != SCREEN_GAME) || IsKeyDown(KEY_LEFT_CONTROL);
+        if (allowDevHotkeys && IsKeyPressed(KEY_V)) g_gamePaused = !g_gamePaused;
         if (g_gamePaused && (IsKeyPressed(KEY_PERIOD) || IsKeyPressed(KEY_N))) g_stepNextFrame = true;
         if (IsKeyPressed(KEY_B) && !UI_Wardrobe_IsOpen() &&
             currentScreen != SCREEN_MAIN_MENU && currentScreen != SCREEN_LOBBY) {
@@ -1332,21 +1333,23 @@ int main(int argc, char **argv) {
             ModularInstance *inst = Sandbox_GetPlayerModularInstance();
             if (pw && inst) UI_Wardrobe_Open(pw, inst);
         }
-        if (IsKeyPressed(KEY_M)) g_slowMotion = !g_slowMotion;
-        if ((IsKeyPressed(KEY_K) || VFXTest_ConsumeMapCycleRequest()) && MapManager_GetCount() > 0) {
-            int nextMap = (MapManager_GetActiveIndex() + 1) % MapManager_GetCount();
-            MapManager_SetActiveIndex(nextMap);
-            Vector3 center; float radius;
-            MapManager_GetActiveBounds(&center, &radius);
-            Entity_SetArenaBounds(center, radius);
+        if (allowDevHotkeys && IsKeyPressed(KEY_M)) g_slowMotion = !g_slowMotion;
+        if ((allowDevHotkeys && IsKeyPressed(KEY_K)) || (VFXTest_ConsumeMapCycleRequest() && MapManager_GetCount() > 0)) {
+            if (MapManager_GetCount() > 0) {
+                int nextMap = (MapManager_GetActiveIndex() + 1) % MapManager_GetCount();
+                MapManager_SetActiveIndex(nextMap);
+                Vector3 center; float radius;
+                MapManager_GetActiveBounds(&center, &radius);
+                Entity_SetArenaBounds(center, radius);
 
-            // Re-anchor the player to the active map's valid spawn / forest zone
-            if (currentScreen == SCREEN_VFX_TESTER) {
-                player.position = MapManager_GetActiveSpawnPoint();
-                Entity_SetPosition(player.agentId, player.position);
+                // Re-anchor the player to the active map's valid spawn / forest zone
+                if (currentScreen == SCREEN_VFX_TESTER) {
+                    player.position = MapManager_GetActiveSpawnPoint();
+                    Entity_SetPosition(player.agentId, player.position);
+                }
             }
         }
-        if (IsKeyPressed(KEY_L)) {
+        if (allowDevHotkeys && IsKeyPressed(KEY_L)) {
             CycleGraphicsQuality();
         }
         if (IsKeyPressed(KEY_J)) {
@@ -1365,7 +1368,7 @@ int main(int argc, char **argv) {
                 EnvShadow_SetEnabled(!EnvShadow_IsEnabled());
             }
         }
-        if (IsKeyPressed(KEY_H) && EnvShadow_IsEnabled()) {
+        if (allowDevHotkeys && IsKeyPressed(KEY_H) && EnvShadow_IsEnabled()) {
             EnvShadow_DebugDump(player.position); // P6 diag — numeric shadow-map readback (see notes)
         }
     }

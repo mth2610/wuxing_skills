@@ -316,16 +316,7 @@ void OWWeather_Draw3D(const PlayerEntity *player, Camera3D cam) {
 }
 
 void OWWeather_DrawHUD(void) {
-    const OWWeatherProfileDef *cur = OWWeather_GetCurrentProfile();
-    if (!cur) return;
-
-    int sw = GetScreenWidth();
-    bool touch = UI_IsTouchControlsEnabled();
-    float w = touch ? 236.0f : 262.0f;
-    float x = (float)sw * 0.5f - w * 0.5f;
-    float y = touch ? 108.0f : 76.0f;
-    Rectangle r = { x, y, w, 24.0f };
-    WuxiaUI_DrawPanel(r, cur->accentColor, false);
-    const char *txt = TextFormat("%s (%.0fs)", cur->name, s_weatherTimer);
-    WuxiaUI_DrawTextCentered(txt, r, 11.5f, cur->accentColor);
+    // Weather readout is integrated into the Top-Left Region cluster
+    // via OWWeather_GetCurrentProfile() / OWWeather_GetRemainingTime()
+    // to keep Top-Center clear like Where Winds Meet.
 }
