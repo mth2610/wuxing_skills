@@ -381,6 +381,7 @@ static float CampMonsterHP(MonsterKind kind) {
         case MONSTER_RANGED_CASTER: return 28.0f;
         case MONSTER_LEAPER:        return 38.0f;
         case MONSTER_ELITE_GUARD:   return 160.0f;
+        case MONSTER_AVIAN_CROW:    return 32.0f;
         default:                    return 30.0f;
     }
 }
@@ -390,6 +391,7 @@ static float CampMonsterScale(MonsterKind kind) {
         case MONSTER_ELITE_GUARD:   return 1.65f;
         case MONSTER_LEAPER:        return 1.05f;
         case MONSTER_RANGED_CASTER: return 0.95f;
+        case MONSTER_AVIAN_CROW:    return 1.00f;
         default:                    return 0.92f;
     }
 }
@@ -599,6 +601,7 @@ static MonsterKind PickHordeKind(const AIHordeZoneDef *def, int idx, bool allowE
     float r = (float)(rand() % 1000) * 0.001f;
     if (r < def->spitterRatio) return MONSTER_RANGED_CASTER;
     if (r < def->spitterRatio + def->leaperRatio) return MONSTER_LEAPER;
+    if ((idx % 4) == 3) return MONSTER_AVIAN_CROW;
     return MONSTER_SWARM_MELEE;
 }
 
@@ -967,6 +970,9 @@ static void UpdateCampMonsters(float dt) {
                 } else if (cm->kind == MONSTER_ELITE_GUARD) {
                     cm->stateTimer = 0.32f;
                     cm->attackCooldown = 1.7f;
+                } else if (cm->kind == MONSTER_AVIAN_CROW) {
+                    cm->stateTimer = 0.22f;
+                    cm->attackCooldown = 1.25f;
                 } else {
                     // Swarmer bite lunge along locked strikeDir
                     cm->stateTimer = 0.16f;
@@ -978,8 +984,9 @@ static void UpdateCampMonsters(float dt) {
 
         if (cm->aiState == MON_STATE_STRIKE) {
             cm->stateTimer -= dt;
-            if (cm->kind == MONSTER_SWARM_MELEE || cm->kind == MONSTER_ELITE_GUARD) {
-                float lungeSpd = (cm->kind == MONSTER_ELITE_GUARD) ? 6.8f : 7.2f;
+            if (cm->kind == MONSTER_SWARM_MELEE || cm->kind == MONSTER_ELITE_GUARD || cm->kind == MONSTER_AVIAN_CROW) {
+                float lungeSpd = (cm->kind == MONSTER_ELITE_GUARD) ? 6.8f
+                               : (cm->kind == MONSTER_AVIAN_CROW)  ? 8.4f : 7.2f;
                 Vector3 pos = me->position;
                 pos.x += cm->strikeDir.x * lungeSpd * dt;
                 pos.z += cm->strikeDir.z * lungeSpd * dt;
@@ -1042,6 +1049,13 @@ static void UpdateCampMonsters(float dt) {
             } else if (cm->kind == MONSTER_ELITE_GUARD && dist <= 4.8f) {
                 cm->aiState = MON_STATE_TELEGRAPH;
                 cm->telegraphMax = 0.58f;
+                cm->stateTimer = cm->telegraphMax;
+                cm->strikeDir = (Vector3){ dirX, 0.0f, dirZ };
+                cm->yaw = atan2f(dirX, dirZ);
+                continue;
+            } else if (cm->kind == MONSTER_AVIAN_CROW && dist <= 3.6f) {
+                cm->aiState = MON_STATE_TELEGRAPH;
+                cm->telegraphMax = 0.42f;
                 cm->stateTimer = cm->telegraphMax;
                 cm->strikeDir = (Vector3){ dirX, 0.0f, dirZ };
                 cm->yaw = atan2f(dirX, dirZ);
@@ -1115,6 +1129,7 @@ static void UpdateCampMonsters(float dt) {
 
         float baseSpd = 3.55f;
         if (cm->kind == MONSTER_LEAPER) baseSpd = 4.15f;
+        else if (cm->kind == MONSTER_AVIAN_CROW) baseSpd = 4.45f;
         else if (cm->kind == MONSTER_RANGED_CASTER) baseSpd = 2.85f;
         else if (cm->kind == MONSTER_ELITE_GUARD) baseSpd = 3.05f;
         if (cm->rallyTimer > 0.0f) baseSpd *= 1.15f;

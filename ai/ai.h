@@ -97,7 +97,9 @@ typedef enum {
     MONSTER_SWARM_MELEE = 0, // Tiểu Yêu Cắn/Cào (Fast swarmer, telegraphed bite lunge)
     MONSTER_RANGED_CASTER,   // Pháp Yêu Phun Tia Nhỏ (Spitter — trivial bolt, no heavy CastSkill)
     MONSTER_ELITE_GUARD,     // Thủ Lĩnh Bầy (Pack Alpha — rallies swarm, short charge/stomp)
-    MONSTER_LEAPER           // Yêu Thú Vồ (Flanking pouncer — predictive short leap-bite)
+    MONSTER_LEAPER,          // Yêu Thú Vồ (Flanking pouncer — predictive short leap-bite)
+    MONSTER_AVIAN_CROW,      // Quạ Yêu (Agile flying crow — swoop & peck strike)
+    MONSTER_KIND_COUNT
 } MonsterKind;
 
 typedef enum {

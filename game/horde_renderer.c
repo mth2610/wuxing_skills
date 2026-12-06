@@ -300,6 +300,7 @@ typedef struct {
     const char *strikeClip;
     float walkCycleMeters;
     float runCycleMeters;
+    const char *moveClip;
 } HordeGait;
 
 typedef struct {
@@ -341,8 +342,8 @@ static int      s_skLocBoneCount = -1, s_skLocHasEmissive = -1;
 static int      s_skLocSunToLight = -1, s_skLocSunColor = -1, s_skLocSkyColor = -1, s_skLocGroundColor = -1;
 static int      s_skLocViewPos = -1, s_skLocFogColor = -1, s_skLocFogStart = -1, s_skLocFogEnd = -1, s_skLocFogEnabled = -1;
 
-static HordeSkinnedArchetype s_skinned[4] = { 0 };
-static Mesh s_meshKind[4] = { 0 };
+static HordeSkinnedArchetype s_skinned[MONSTER_KIND_COUNT] = { 0 };
+static Mesh s_meshKind[MONSTER_KIND_COUNT] = { 0 };
 static Mesh s_meshShadow = { 0 };
 static Mesh s_meshBolt = { 0 };
 
@@ -359,14 +360,16 @@ static Matrix TransformToMatrix(Transform t) {
 static HordeClipSlot ClassifyClipName(const char *name) {
     if (!name) return HORDE_CLIP_MOVE;
     if (strcmp(name, "idle") == 0 || strstr(name, "Idle") || strstr(name, "idle")) return HORDE_CLIP_IDLE;
-    if (strcmp(name, "run") == 0) return HORDE_CLIP_RUN;
-    if (strcmp(name, "running") == 0 || strcmp(name, "walk") == 0 || strstr(name, "Slither")) return HORDE_CLIP_MOVE;
+    if (strcmp(name, "run") == 0 || strcmp(name, "dive_swoop") == 0) return HORDE_CLIP_RUN;
+    if (strcmp(name, "running") == 0 || strcmp(name, "walk") == 0 || strcmp(name, "fly") == 0 ||
+        strcmp(name, "glide") == 0 || strstr(name, "Slither")) return HORDE_CLIP_MOVE;
     if (strstr(name, "Telegraph") || strstr(name, "telegraph") || strcmp(name, "casting") == 0 ||
-        strstr(name, "shell_guard")) return HORDE_CLIP_TELEGRAPH;
+        strcmp(name, "caw_screech") == 0 || strstr(name, "shell_guard")) return HORDE_CLIP_TELEGRAPH;
     if (strstr(name, "Strike") || strstr(name, "strike") || strstr(name, "Attack") ||
-        strstr(name, "punch") || strstr(name, "swiping") || strstr(name, "slammer") ||
-        strstr(name, "ram") || strstr(name, "slam") || strstr(name, "whip") || strstr(name, "snap") ||
-        strstr(name, "sting") || strstr(name, "pounce")) return HORDE_CLIP_STRIKE;
+        strstr(name, "attack") || strstr(name, "punch") || strstr(name, "swiping") ||
+        strstr(name, "slammer") || strstr(name, "ram") || strstr(name, "slam") ||
+        strstr(name, "whip") || strstr(name, "snap") || strstr(name, "sting") ||
+        strstr(name, "pounce") || strcmp(name, "wing_gust") == 0) return HORDE_CLIP_STRIKE;
     if (strstr(name, "Death") || strstr(name, "death") || strcmp(name, "jumping_down") == 0) return HORDE_CLIP_DEATH;
     return HORDE_CLIP_MOVE;
 }
@@ -429,6 +432,8 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
 
     Model mdl = LoadModel(meshGlbPath);
     if (mdl.meshCount <= 0 || mdl.skeleton.boneCount <= 0 || !mdl.skeleton.bindPose) {
+        TraceLog(LOG_WARNING, "HORDE_RENDERER: '%s' missing mesh/skeleton (meshes=%d bones=%d)",
+                 meshGlbPath, mdl.meshCount, mdl.skeleton.boneCount);
         if (mdl.meshCount > 0) UnloadModel(mdl);
         return false;
     }
@@ -436,6 +441,7 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     int animCount = 0;
     ModelAnimation *anims = LoadModelAnimations(aPath, &animCount);
     if (!anims || animCount <= 0) {
+        TraceLog(LOG_WARNING, "HORDE_RENDERER: '%s' failed LoadModelAnimations (count=%d)", aPath, animCount);
         UnloadModelAnimations(anims, 0);
         UnloadModel(mdl);
         return false;
@@ -457,8 +463,9 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     for (int a = 0; a < animCount; a++) {
         HordeClipSlot slot = ClassifyClipName(anims[a].name);
         if (slotAnimIdx[slot] < 0) slotAnimIdx[slot] = a;
-        if (gait && strcmp("walk", anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_MOVE] = a;
-        if (gait && strcmp(gait->strikeClip, anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_STRIKE] = a;
+        if (gait && gait->moveClip && strcmp(gait->moveClip, anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_MOVE] = a;
+        else if (gait && !gait->moveClip && strcmp("walk", anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_MOVE] = a;
+        if (gait && gait->strikeClip && strcmp(gait->strikeClip, anims[a].name) == 0) slotAnimIdx[HORDE_CLIP_STRIKE] = a;
     }
     int fallbackAnim = (slotAnimIdx[HORDE_CLIP_MOVE] >= 0) ? slotAnimIdx[HORDE_CLIP_MOVE] : 0;
     for (int s = 0; s < HORDE_CLIP_COUNT; s++) {
@@ -535,6 +542,7 @@ static bool LoadSkinnedArchetype(HordeSkinnedArchetype *out, const char *meshGlb
     out->boneTex = LoadTextureFromImage(img);
     MemFree(pixels);
     if (!out->boneTex.id || !UploadHordeSkinAttributes(out, &mdl.meshes[0])) {
+        TraceLog(LOG_WARNING, "HORDE_RENDERER: '%s' failed boneTex/VAO upload (tex=%u)", meshGlbPath, out->boneTex.id);
         if (out->boneTex.id) UnloadTexture(out->boneTex);
         rlUnloadVertexBuffer(out->boneIndicesVbo);
         rlUnloadVertexBuffer(out->boneWeightsVbo);
@@ -992,8 +1000,10 @@ void HordeRenderer_Init(void) {
     const char *kHumanoidAnims = "assets/characters/animations/humanoid_anims.glb";
     const char *kQuadrupedAnims = "assets/characters/animations/quadruped_anims.glb";
     const char *kArthropodAnims = "assets/characters/animations/arthropod_anims.glb";
-    static const HordeGait scorpionGait = { "claw_snap", 0.42f, 0.78f };
-    static const HordeGait quadrupedGait = { "headbutt_ram", 0.60f, 1.20f };
+    const char *kAvianAnims     = "assets/characters/animations/avian_anims.glb";
+    static const HordeGait scorpionGait  = { "claw_snap", 0.42f, 0.78f, NULL };
+    static const HordeGait quadrupedGait = { "headbutt_ram", 0.60f, 1.20f, NULL };
+    static const HordeGait avianGait     = { "peck_attack", 1.20f, 2.20f, "fly" };
     if (!LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/arthropod/nt_swarm_scarab.glb", kArthropodAnims, &scorpionGait) &&
         !LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/humanoid/nt_human_swarmer.glb", kHumanoidAnims, NULL)) {
         LoadSkinnedArchetype(&s_skinned[MONSTER_SWARM_MELEE], "assets/characters/bodies/serpent/nt_serpent_viper.glb", NULL, NULL);
@@ -1002,6 +1012,7 @@ void HordeRenderer_Init(void) {
     if (!LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER], "assets/characters/bodies/quadruped/nt_leaper_stalker.glb", kQuadrupedAnims, &quadrupedGait))
         LoadSkinnedArchetype(&s_skinned[MONSTER_LEAPER], "assets/characters/bodies/humanoid/nt_human_leaper.glb", kHumanoidAnims, NULL);
     LoadSkinnedArchetype(&s_skinned[MONSTER_ELITE_GUARD], "assets/characters/bodies/humanoid/nt_human_brute.glb", kHumanoidAnims, NULL);
+    LoadSkinnedArchetype(&s_skinned[MONSTER_AVIAN_CROW], "assets/characters/bodies/avian/ow_crow.glb", kAvianAnims, &avianGait);
 
     // 4. Fallback / Non-skinned Archetypes
     static const Color kScarabZones[3] = { { 40, 34, 34, 0 }, { 168, 130, 74, 128 }, { 255, 148, 26, 255 } };
@@ -1096,15 +1107,15 @@ void HordeRenderer_Draw3D(Camera3D cam) {
         };
     }
 
-    static Matrix xfKind[4][HORDE_MAX_INSTANCES];
-    static int    cntKind[4];
+    static Matrix xfKind[MONSTER_KIND_COUNT][HORDE_MAX_INSTANCES];
+    static int    cntKind[MONSTER_KIND_COUNT];
     static Matrix xfShadow[HORDE_MAX_INSTANCES];
     static int    cntShadow = 0;
     static Matrix xfWarnDisc[HORDE_MAX_INSTANCES];
     static int    cntWarnDisc = 0;
     static Matrix xfWarnBeam[HORDE_MAX_INSTANCES];
     static int    cntWarnBeam = 0;
-    for (int k = 0; k < 4; k++) cntKind[k] = 0;
+    for (int k = 0; k < MONSTER_KIND_COUNT; k++) cntKind[k] = 0;
     cntShadow = 0;
     cntWarnDisc = 0;
     cntWarnBeam = 0;
@@ -1124,9 +1135,11 @@ void HordeRenderer_Draw3D(Camera3D cam) {
             if (dx * dx + dz * dz > maxDrawDistSq) continue;
 
             int k = (int)m->kind;
-            if (k < 0 || k > 3) k = 0;
+            if (k < 0 || k >= MONSTER_KIND_COUNT) k = 0;
 
-            float hop = (k == MONSTER_RANGED_CASTER) ? 0.14f : 0.0f;
+            float hop = (k == MONSTER_RANGED_CASTER) ? 0.14f
+                      : (k == MONSTER_AVIAN_CROW) ? (m->state == MON_STATE_STRIKE ? 0.20f : (0.55f + 0.14f * sinf(now * 4.5f + m->animPhase)))
+                      : 0.0f;
             float sc = m->scale;
             Matrix S = MatrixScale(sc, sc, sc);
             Matrix R = MatrixRotateY(m->yaw);
@@ -1238,10 +1251,10 @@ void HordeRenderer_Draw3D(Camera3D cam) {
                            (Vector4){ 1.25f, 0.28f, 0.08f, 0.0f });
     }
 
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < MONSTER_KIND_COUNT; k++) {
         if (s_skinned[k].ready) {
             DrawSkinnedInstancedBatch(&s_skinned[k], xfKind[k], cntKind[k]);
-        } else {
+        } else if (s_meshKind[k].vaoId > 0) {
             DrawInstancedBatch(s_meshKind[k], k, xfKind[k], cntKind[k],
                                (Vector4){ 1.0f, 1.0f, 1.0f, 1.0f },
                                (Vector4){ 0.0f, 0.0f, 0.0f, 0.0f });

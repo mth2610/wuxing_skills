@@ -53,13 +53,15 @@ static const OWRealmDef kDesertEarthRealm = {
         { 105.0f, 0.0f, 138.0f },
         { 80.0f,  0.0f, 128.0f }
     },
-    .campCount = 5,
+    .campCount = 7,
     .camps = {
         { { 136.0f, 0.0f, 196.0f }, 6, 3, MONSTER_SWARM_MELEE },
         { { 126.0f, 0.0f, 184.0f }, 5, 3, MONSTER_SWARM_MELEE },
         { { 96.0f,  0.0f, 152.0f }, 4, 3, MONSTER_RANGED_CASTER },
         { { 84.0f,  0.0f, 138.0f }, 5, 3, MONSTER_LEAPER },
-        { { 66.0f,  0.0f, 96.0f  }, 2, 3, MONSTER_ELITE_GUARD }
+        { { 66.0f,  0.0f, 96.0f  }, 2, 3, MONSTER_ELITE_GUARD },
+        { { 150.0f, 0.0f, 212.0f }, 5, 3, MONSTER_AVIAN_CROW },
+        { { 136.0f, 0.0f, 196.0f }, 5, 3, MONSTER_AVIAN_CROW }
     },
     .hordeZoneCount = 7,
     .hordeZones = {

@@ -43,12 +43,13 @@ static const OWRealmDef kMauSonWaterRealm = {
         { 156.0f, 0.0f, 96.0f  },
         { 170.0f, 0.0f, 78.0f  }
     },
-    .campCount = 4,
+    .campCount = 5,
     .camps = {
         { { 164.0f, 0.0f, 136.0f }, 5, 0, MONSTER_SWARM_MELEE },
         { { 105.0f, 0.0f, 148.0f }, 4, 0, MONSTER_RANGED_CASTER },
         { { 158.0f, 0.0f, 92.0f  }, 5, 0, MONSTER_LEAPER },
-        { { 172.0f, 0.0f, 76.0f  }, 2, 0, MONSTER_ELITE_GUARD }
+        { { 172.0f, 0.0f, 76.0f  }, 2, 0, MONSTER_ELITE_GUARD },
+        { { 146.0f, 0.0f, 122.0f }, 5, 0, MONSTER_AVIAN_CROW }
     },
     .hordeZoneCount = 6,
     .hordeZones = {
@@ -131,12 +132,13 @@ static const OWRealmDef kLySonFireRealm = {
         { 164.0f, 0.0f, 92.0f  },
         { 178.0f, 0.0f, 76.0f  }
     },
-    .campCount = 4,
+    .campCount = 5,
     .camps = {
         { { 172.0f, 0.0f, 128.0f }, 5, 2, MONSTER_SWARM_MELEE },
         { { 112.0f, 0.0f, 136.0f }, 4, 2, MONSTER_RANGED_CASTER },
         { { 164.0f, 0.0f, 88.0f  }, 5, 2, MONSTER_LEAPER },
-        { { 182.0f, 0.0f, 74.0f  }, 2, 2, MONSTER_ELITE_GUARD }
+        { { 182.0f, 0.0f, 74.0f  }, 2, 2, MONSTER_ELITE_GUARD },
+        { { 154.0f, 0.0f, 114.0f }, 5, 2, MONSTER_AVIAN_CROW }
     },
     .hordeZoneCount = 6,
     .hordeZones = {
@@ -219,12 +221,13 @@ static const OWRealmDef kPhuQuocMetalRealm = {
         { 118.0f, 0.0f, 114.0f },
         { 130.0f, 0.0f, 94.0f  }
     },
-    .campCount = 4,
+    .campCount = 5,
     .camps = {
         { { 126.0f, 0.0f, 170.0f }, 5, 4, MONSTER_SWARM_MELEE },
         { { 76.0f,  0.0f, 188.0f }, 4, 4, MONSTER_RANGED_CASTER },
         { { 118.0f, 0.0f, 108.0f }, 5, 4, MONSTER_LEAPER },
-        { { 132.0f, 0.0f, 92.0f  }, 2, 4, MONSTER_ELITE_GUARD }
+        { { 132.0f, 0.0f, 92.0f  }, 2, 4, MONSTER_ELITE_GUARD },
+        { { 108.0f, 0.0f, 152.0f }, 5, 4, MONSTER_AVIAN_CROW }
     },
     .hordeZoneCount = 6,
     .hordeZones = {

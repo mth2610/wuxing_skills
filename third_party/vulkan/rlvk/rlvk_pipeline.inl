@@ -355,17 +355,17 @@ static unsigned int rlvkLayoutCoverage(unsigned short vertexLayout, u32 *firstFr
     }
 
     u32 next = 4;
-    if (vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED)
-    {
-        covered |= (1u << RLVK_ATTRIB_INSTANCE_TX);
-        next = 5;
-    }
-    else if (vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY))
+    if (vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY))
     {
         covered |= (1u << RLVK_ATTRIB_BONEIDS) | (1u << RLVK_ATTRIB_BONEWEIGHTS);
         next = 6;
     }
-    else
+    if (vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED)
+    {
+        covered |= (1u << RLVK_ATTRIB_INSTANCE_TX);
+        next = (next > 4) ? 7 : 5;
+    }
+    if (!(vertexLayout & (RLVK_VLAYOUT_MESH_INSTANCED | RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)))
     {
         if (vertexLayout & RLVK_VLAYOUT_MESH_UV2)
         {
@@ -509,10 +509,11 @@ static void rlvkBuildVertexInput(const rlvkPipelineKey *key,
     }
     if (key->vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED)
     {
+        u32 instBind = (key->vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)) ? 6u : 4u;
         u32 base = (u32)shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX];
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = 4, .stride = 16 * sizeof(f32), .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
+        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = instBind, .stride = 16 * sizeof(f32), .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
         for (u32 c = 0; c < 4; c++)
-            attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = base + c, .binding = 4, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = c * 4 * sizeof(f32)};
+            attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = base + c, .binding = instBind, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = c * 4 * sizeof(f32)};
         (*bindCount)++;
     }
 

@@ -458,16 +458,19 @@ static unsigned short rlvkGetMeshVertexLayout(const rlvkVertexArray *vao, const 
         layout |= RLVK_VLAYOUT_MESH_COLOR;
 
     if (instances >= 1 && rlvkMeshBufferReady(vao->instSlot) && shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX] >= 0)
-        return layout | RLVK_VLAYOUT_MESH_INSTANCED;
+        layout |= RLVK_VLAYOUT_MESH_INSTANCED;
     if (shader->attribLocs[RLVK_ATTRIB_BONEIDS] >= 0 && shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS] >= 0)
     {
         const bool realBones = rlvkMeshBufferReady(vao->boneIdSlot) && rlvkMeshBufferReady(vao->boneWtSlot);
-        return layout | (realBones ? RLVK_VLAYOUT_MESH_BONES : RLVK_VLAYOUT_MESH_BONES_DUMMY);
+        layout |= (realBones ? RLVK_VLAYOUT_MESH_BONES : RLVK_VLAYOUT_MESH_BONES_DUMMY);
     }
-    if (rlvkMeshBufferReady(vao->uv2Slot) && shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0)
-        layout |= RLVK_VLAYOUT_MESH_UV2;
-    if (rlvkMeshBufferReady(vao->tangentSlot) && shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0)
-        layout |= RLVK_VLAYOUT_MESH_TANGENT;
+    if (!(layout & (RLVK_VLAYOUT_MESH_INSTANCED | RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)))
+    {
+        if (rlvkMeshBufferReady(vao->uv2Slot) && shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0)
+            layout |= RLVK_VLAYOUT_MESH_UV2;
+        if (rlvkMeshBufferReady(vao->tangentSlot) && shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0)
+            layout |= RLVK_VLAYOUT_MESH_TANGENT;
+    }
     return layout;
 }
 
@@ -632,7 +635,7 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
         vkCmdBindVertexBuffers(cmdBuffer, 4, extraCount, extraBufs, extraOffs);
     }
 
-    if (!sameBinding && !wantInst && wantBones)
+    if (!sameBinding && wantBones)
     {
         if (rlvkDebugFlag("RLVK_DEBUG_VAO", &s_dbgVao))
             TRACELOG(RL_LOG_WARNING, "VKDBG draw vao=%u realBones=%d idSlot=%u wtSlot=%u", RLVK.State.currentVAO, (int)realBones, a->boneIdSlot, a->boneWtSlot);
@@ -644,8 +647,11 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
     }
 
     if (wantInst && !sameBinding)
-        vkCmdBindVertexBuffers(cmdBuffer, 4, 1,
+    {
+        u32 instBind = wantBones ? 6u : 4u;
+        vkCmdBindVertexBuffers(cmdBuffer, instBind, 1,
                                (VkBuffer[]){RLVK.bufferSlots[a->instSlot].buffer}, (VkDeviceSize[]){a->instOffset});
+    }
 
     if (!sameBinding)
         rlvkBindDummyAttribBuffers(cmdBuffer, vertexLayout, shader);

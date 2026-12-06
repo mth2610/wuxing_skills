@@ -43,12 +43,13 @@ static const OWRealmDef kSongQuaoWaterRealm = {
         { 106.0f, 0.0f, 122.0f },
         { 118.0f, 0.0f, 78.0f  }
     },
-    .campCount = 4,
+    .campCount = 5,
     .camps = {
         { { 118.0f, 0.0f, 176.0f }, 5, 0, MONSTER_SWARM_MELEE },
         { { 148.0f, 0.0f, 212.0f }, 4, 0, MONSTER_RANGED_CASTER },
         { { 108.0f, 0.0f, 108.0f }, 5, 0, MONSTER_LEAPER },
-        { { 114.0f, 0.0f, 82.0f  }, 2, 0, MONSTER_ELITE_GUARD }
+        { { 114.0f, 0.0f, 82.0f  }, 2, 0, MONSTER_ELITE_GUARD },
+        { { 128.0f, 0.0f, 154.0f }, 5, 0, MONSTER_AVIAN_CROW }
     },
     .hordeZoneCount = 6,
     .hordeZones = {
