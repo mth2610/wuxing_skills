@@ -197,16 +197,6 @@ static VFX_ShockwaveDesc *VFXTest_GetShockwaveDesc(void)
     }
     return &s_shockwaveFixtureDesc;
 }
-static VFX_ShockwaveSphereDesc s_shockwaveSphereFixtureDesc;
-static bool s_shockwaveSphereFixtureDescInit = false;
-static VFX_ShockwaveSphereDesc *VFXTest_GetShockwaveSphereDesc(void)
-{
-    if (!s_shockwaveSphereFixtureDescInit) {
-        s_shockwaveSphereFixtureDesc = VFX_ShockwaveSphere_DefaultDesc(VFX_SHOCKWAVE_SWORD_QI);
-        s_shockwaveSphereFixtureDescInit = true;
-    }
-    return &s_shockwaveSphereFixtureDesc;
-}
 static VFX_ShieldDesc s_shieldFixtureDesc;
 static bool s_shieldFixtureDescInit = false;
 static VFX_ShieldDesc *VFXTest_GetShieldDesc(void)
@@ -851,11 +841,6 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_Shockwave_GetParams(VFXTest_GetShockwaveDesc(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
-    else if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE"))
-    {
-        s_inspectorParamCount = VFX_ShockwaveSphere_GetParams(VFXTest_GetShockwaveSphereDesc(),
-                                                            s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
-    }
     else if (VFXTest_IsNewFxNamed("RUNE CIRCLE"))
     {
         s_inspectorParamCount = VFX_RuneCircle_GetParams(VFX_RuneCircle_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -912,9 +897,33 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_MartialEnvBurst_GetParams(VFX_MartialEnvBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("OPTICAL FLARE"))
+    {
+        s_inspectorParamCount = VFX_OpticalFlare_GetParams(VFX_OpticalFlare_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE"))
     {
         s_inspectorParamCount = VFX_MartialShockCone_GetParams(VFX_MartialShockCone_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("INK SPREAD"))
+    {
+        s_inspectorParamCount = VFX_InkSpread_GetParams(VFX_InkSpread_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("QI STRAND VEIL"))
+    {
+        s_inspectorParamCount = VFX_QiStrands_GetParams(VFX_QiStrands_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("STRIKE BEAM"))
+    {
+        s_inspectorParamCount = VFX_StrikeBeam_GetParams(VFX_StrikeBeam_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("NEEDLE BURST"))
+    {
+        s_inspectorParamCount = VFX_NeedleBurst_GetParams(VFX_NeedleBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("TAIJI MOTES"))
+    {
+        s_inspectorParamCount = VFX_TaijiMotes_GetParams(VFX_TaijiMotes_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
 }
 
@@ -1492,10 +1501,14 @@ static void VFXTest_StopFixtures(void)
         VFX_KillMartialEnvBurst(s_vfxFixtureHandle[51]);
     s_vfxFixtureHandle[51] = -1;
     s_vfxFixtureLastTime[51] = -1.0f;
-    if (s_vfxFixtureHandle[54] >= 0)
-        VFX_KillPalmQiImpact(s_vfxFixtureHandle[54]);
-    s_vfxFixtureHandle[54] = -1;
-    s_vfxFixtureLastTime[54] = -1.0f;
+    if (s_vfxFixtureHandle[53] >= 0)
+        VFX_KillPalmQiImpact(s_vfxFixtureHandle[53]);
+    s_vfxFixtureHandle[53] = -1;
+    s_vfxFixtureLastTime[53] = -1.0f;
+    if (s_vfxFixtureHandle[58] >= 0)
+        VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
+    s_vfxFixtureHandle[58] = -1;
+    s_vfxFixtureLastTime[58] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1623,10 +1636,14 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_ComposeGranularSandEx(pos, target, VFX_GranularSand_GetLiveConfig());
         return false;
     }
-    case 54:
-        if (s_vfxFixtureHandle[54] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[54]);
-        s_vfxFixtureHandle[54] = VFXTest_FirePalmQiImpact(pos);
+    case 53:
+        if (s_vfxFixtureHandle[53] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[53]);
+        s_vfxFixtureHandle[53] = VFXTest_FirePalmQiImpact(pos);
         return true;
+    case 58:
+        if (s_vfxFixtureHandle[58] >= 0) VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
+        s_vfxFixtureHandle[58] = VFX_TaijiMotes_SpawnEx(pos, VFX_TaijiMotes_GetLiveConfig(), 1.85f);
+        return false;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1642,7 +1659,7 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 55 entries — auto-managed by sync_vfx_test.py
+// 59 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "CONTACT SPARK", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
@@ -1653,7 +1670,8 @@ static const char* s_newFxNames[] = {
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
     "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
-    "MARTIAL SHOCK CONE", "SHOCKWAVE SPHERE", "PALM QI IMPACT",
+    "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
+    "TAIJI MOTES",
 };
 // @gen:newfx_names end
 
@@ -1714,7 +1732,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 4, 4, 0, 0, 5, 1, 1, 2, 2,
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
-    6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2139,6 +2157,11 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_SeismicWaveConfig *scfg = VFX_SeismicWave_GetLiveConfig();
             VFX_SeismicWave_ApplyPreset(scfg, scfg->preset);
             VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) {
+            VFX_MartialShockConeConfig *scfg = VFX_MartialShockCone_GetLiveConfig();
+            VFX_MartialShockCone_ApplyPreset(scfg, scfg->preset);
+            VFXTest_RefreshInspectorParams(true);
+            s_meshTime = 0.0f;
         } else if (VFXTest_IsNewFxNamed("GUIDED EARTH")) {
             VFX_GuidedEarthConfig *ecfg = VFX_GuidedEarth_GetLiveConfig();
             VFX_GuidedEarth_ApplyPreset(ecfg, ecfg->preset);
@@ -2507,7 +2530,8 @@ static bool VFXTest_UIVariantUsesShift(void)
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
            VFXTest_IsNewFxNamed("SEISMIC WAVE") ||
            VFXTest_IsNewFxNamed("GUIDED LIQUID") ||
-           VFXTest_IsNewFxNamed("GAS SHOCKWAVE");
+           VFXTest_IsNewFxNamed("GAS SHOCKWAVE") ||
+           VFXTest_IsNewFxNamed("SHOCKWAVE");
 }
 
 static const char *VFXTest_UIActiveVariant(void)
@@ -2526,8 +2550,16 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("IMPACT DUST")) return VFX_ImpactDustVariant_Name(s_impactDustFixtureVariant);
     if (VFXTest_IsNewFxNamed("GUIDED FIRE")) return VFX_FirePreset_Name(VFX_Fire_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GAS SHOCKWAVE")) return VFX_GasShockwavePreset_Name(VFX_GasShockwave_GetLiveConfig()->preset);
-    if (VFXTest_IsNewFxNamed("SHOCKWAVE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveDesc()->variant);
-    if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveSphereDesc()->variant);
+    if (VFXTest_IsNewFxNamed("SHOCKWAVE")) {
+        const VFX_ShockwaveDesc *sd = VFXTest_GetShockwaveDesc();
+        return TextFormat("%s | %s", VFX_ShockwaveShape_Name(sd->shape), VFX_ShockwaveVariant_Name(sd->variant));
+    }
+    if (VFXTest_IsNewFxNamed("OPTICAL FLARE")) return VFX_OpticalFlareVariant_Name(VFX_OpticalFlare_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("STRIKE BEAM")) return VFX_StrikeBeamVariant_Name(VFX_StrikeBeam_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("NEEDLE BURST")) return VFX_NeedleBurstVariant_Name(VFX_NeedleBurst_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("TAIJI MOTES")) return VFX_TaijiMotesVariant_Name(VFX_TaijiMotes_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("RUNE CIRCLE")) return VFX_RuneCircleVariant_Name(VFX_RuneCircle_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("SHIELD SHELL")) return VFX_ShieldPreset_Name(VFXTest_GetShieldDesc()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED EARTH")) return VFX_GuidedEarthPreset_Name(VFX_GuidedEarth_GetLiveConfig()->preset);
@@ -3382,7 +3414,8 @@ void VFXTest_Draw3D(void)
         if (s_inspectorParamCount > 0)
         {
             bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-            bool presetKey = shiftHeld && VFXTest_UIVariantUsesShift();
+            bool presetKey = (shiftHeld && VFXTest_UIVariantUsesShift()) ||
+                             VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
             // CapsLock (or Tab) cycles through variables [c1 -> c2 -> ... -> a1 -> ... -> b1 ...]
             if (IsKeyPressed(KEY_CAPS_LOCK) || IsKeyPressed(KEY_TAB))
             {
@@ -3603,19 +3636,28 @@ void VFXTest_Draw3D(void)
                 VFX_Shield_TriggerImpact(s_vfxFixtureHandle[23], hitPt);
             }
         }
-        else if (VFXTest_IsNewFxNamed("SHOCKWAVE") || VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE"))
+        else if (VFXTest_IsNewFxNamed("SHOCKWAVE"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
             if (direction != 0)
             {
-                bool sphere = VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE");
-                VFX_ShockwaveVariant *variant = sphere ? &VFXTest_GetShockwaveSphereDesc()->variant
-                                                     : &VFXTest_GetShockwaveDesc()->variant;
-                *variant = (VFX_ShockwaveVariant)(((int)*variant + direction + VFX_SHOCKWAVE_VARIANT_COUNT) %
-                                                 VFX_SHOCKWAVE_VARIANT_COUNT);
-                VFXTest_RefreshInspectorParams(true);
-                TraceLog(LOG_INFO, "%s preset: %s (>, next; <, previous)",
-                         sphere ? "SHOCKWAVE SPHERE" : "SHOCKWAVE", VFX_ShockwaveVariant_Name(*variant));
+                VFX_ShockwaveDesc *sd = VFXTest_GetShockwaveDesc();
+                if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+                {
+                    sd->shape = (VFX_ShockwaveShape)(((int)sd->shape + direction + VFX_SHOCKWAVE_SHAPE_COUNT) %
+                                                    VFX_SHOCKWAVE_SHAPE_COUNT);
+                    VFXTest_RefreshInspectorParams(true);
+                    TraceLog(LOG_INFO, "SHOCKWAVE shape: %s (Shift+>, next; Shift+<, previous)",
+                             VFX_ShockwaveShape_Name(sd->shape));
+                }
+                else
+                {
+                    sd->variant = (VFX_ShockwaveVariant)(((int)sd->variant + direction + VFX_SHOCKWAVE_VARIANT_COUNT) %
+                                                        VFX_SHOCKWAVE_VARIANT_COUNT);
+                    VFXTest_RefreshInspectorParams(true);
+                    TraceLog(LOG_INFO, "SHOCKWAVE preset: %s (>, next; <, previous)",
+                             VFX_ShockwaveVariant_Name(sd->variant));
+                }
             }
         }
         else if (VFXTest_IsNewFxNamed("RUNE CIRCLE"))
@@ -3747,7 +3789,76 @@ void VFXTest_Draw3D(void)
                 VFX_MartialShockConePreset nextPreset = (VFX_MartialShockConePreset)(((int)scfg->preset + direction + VFX_SHOCKCONE_PRESET_COUNT) % VFX_SHOCKCONE_PRESET_COUNT);
                 VFX_MartialShockCone_ApplyPreset(scfg, nextPreset);
                 VFXTest_RefreshInspectorParams(true);
+                s_meshTime = 0.0f;
                 TraceLog(LOG_INFO, "MARTIAL SHOCK CONE preset: %s (> next; < previous)", VFX_MartialShockConePreset_Name(scfg->preset));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("OPTICAL FLARE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_OpticalFlareConfig *ocfg = VFX_OpticalFlare_GetLiveConfig();
+                ocfg->variant = (VFX_OpticalFlareVariant)(((int)ocfg->variant + direction + VFX_OPTICAL_FLARE_VARIANT_COUNT) % VFX_OPTICAL_FLARE_VARIANT_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "OPTICAL FLARE variant: %s (> next; < previous)", VFX_OpticalFlareVariant_Name(ocfg->variant));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("INK SPREAD"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_InkSpreadConfig *icfg = VFX_InkSpread_GetLiveConfig();
+                icfg->variant = (VFX_InkSpreadVariant)(((int)icfg->variant + direction + VFX_INK_VARIANT_COUNT) % VFX_INK_VARIANT_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "INK SPREAD variant: %s (> next; < previous)", VFX_InkSpreadVariant_Name(icfg->variant));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("QI STRAND VEIL"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_QiStrandsConfig *qcfg = VFX_QiStrands_GetLiveConfig();
+                qcfg->variant = (VFX_QiStrandsVariant)(((int)qcfg->variant + direction + VFX_QI_STRANDS_VARIANT_COUNT) % VFX_QI_STRANDS_VARIANT_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "QI STRAND VEIL variant: %s (> next; < previous)", VFX_QiStrandsVariant_Name(qcfg->variant));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("STRIKE BEAM"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_StrikeBeamConfig *bcfg = VFX_StrikeBeam_GetLiveConfig();
+                bcfg->variant = (VFX_StrikeBeamVariant)(((int)bcfg->variant + direction + VFX_STRIKE_BEAM_VARIANT_COUNT) % VFX_STRIKE_BEAM_VARIANT_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "STRIKE BEAM variant: %s (> next; < previous)", VFX_StrikeBeamVariant_Name(bcfg->variant));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("NEEDLE BURST"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_NeedleBurstConfig *ncfg = VFX_NeedleBurst_GetLiveConfig();
+                ncfg->variant = (VFX_NeedleBurstVariant)(((int)ncfg->variant + direction + VFX_NEEDLE_VARIANT_COUNT) % VFX_NEEDLE_VARIANT_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "NEEDLE BURST variant: %s (> next; < previous)", VFX_NeedleBurstVariant_Name(ncfg->variant));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("TAIJI MOTES"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_TaijiMotesConfig *tcfg = VFX_TaijiMotes_GetLiveConfig();
+                tcfg->variant = (VFX_TaijiMotesVariant)(((int)tcfg->variant + direction + VFX_TAIJI_MOTES_VARIANT_COUNT) % VFX_TAIJI_MOTES_VARIANT_COUNT);
+                if (s_vfxFixtureHandle[58] >= 0) VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
+                s_vfxFixtureHandle[58] = VFX_TaijiMotes_SpawnEx(s_prefabStartPos, tcfg, 1.85f);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "TAIJI MOTES variant: %s (> next; < previous)", VFX_TaijiMotesVariant_Name(tcfg->variant));
             }
         }
         else if (VFXTest_IsNewFxNamed("GUIDED LIQUID"))
@@ -3949,7 +4060,16 @@ void VFXTest_Draw3D(void)
               case 11: VFX_ComposeGuidingWind(s_currentPlayerPos, Vector3Add(s_currentPlayerPos, Vector3Scale((Vector3){sinf(s_currentPlayerYaw), 0.0f, cosf(s_currentPlayerYaw)}, 24.0f)), progress, s_lastCam); break;
               case 13: VFX_ComposeLightShaft(Vector3Add(s_prefabStartPos, (Vector3){-2.0f, 1.2f, 0.0f}), Vector3Add(s_prefabStartPos, (Vector3){2.5f, 1.8f, 0.8f}), VC_MAT_FIRE, 0.8f, 1.35f); break;
               case 17: VFX_DrawModelSurfaceAura(s_meshParticleFixtureModel, MatrixMultiply(MatrixRotateY(s_currentPlayerYaw), MatrixTranslate(s_currentPlayerPos.x, s_currentPlayerPos.y, s_currentPlayerPos.z)), &(VFX_MeshSurfaceAuraParams){.materialColor=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).materialColor, .rimWidth=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimWidth, .rimIntensity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimIntensity, .opacity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).opacity}); break;
-              case 19: VFX_ComposeOpticalFlare(Vector3Add(s_currentPlayerPos, (Vector3){0.0f, 1.05f, 0.0f}), 0.55f, 2.4f, 1.0f, s_lastCam); break;
+              case 19: {
+                  VFX_OpticalFlareConfig *ocfg = VFX_OpticalFlare_GetLiveConfig();
+                  Vector3 flarePos = (ocfg->variant == VFX_OPTICAL_FLARE_CINE_STREAK)
+                      ? Vector3Add(s_currentPlayerPos, (Vector3){0.0f, 1.05f, 0.0f})
+                      : (ocfg->variant == VFX_OPTICAL_FLARE_TAIJI_FLASH)
+                          ? Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.52f, 0.0f})
+                          : Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f});
+                  VFX_ComposeOpticalFlareEx(flarePos, ocfg, s_lastCam);
+                  break;
+              }
               case 20:
               {
                   if (s_meshTime < s_vfxFixtureLastTime[20] && s_vfxFixtureHandle[20] >= 0)
@@ -3978,7 +4098,14 @@ void VFXTest_Draw3D(void)
                   VFX_ComposeRuneCircleVariant(pos, nrm, rc->variant, rc->radius, progress, 4);
                   break;
               }
-              case 24: VFX_ComposeShockwaveEx(s_prefabStartPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveDesc()); break;
+              case 24: {
+                  const VFX_ShockwaveDesc *sd = VFXTest_GetShockwaveDesc();
+                  Vector3 swPos = (sd->shape == VFX_SHOCKWAVE_SHAPE_SPHERE)
+                      ? Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f})
+                      : s_prefabStartPos;
+                  VFX_ComposeShockwaveEx(swPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, progress, sd);
+                  break;
+              }
               case 25: VFX_ComposeSmokeVolume(s_prefabStartPos, 1.5f, 1.0f, s_smokeVolumeFixtureStyle); break;
               case 27:
               {
@@ -4160,12 +4287,26 @@ void VFXTest_Draw3D(void)
                   break;
               }
               case 52: {
-                  Vector3 coneOrigin = { s_prefabStartPos.x - 1.1f, s_prefabStartPos.y + 0.95f, s_prefabStartPos.z - 0.35f };
+                  const VFX_MartialShockConeConfig *cfg = VFX_MartialShockCone_GetLiveConfig();
+                  float height = cfg->preset == VFX_SHOCKCONE_GROUND_BREAKER ? 0.13f : 0.95f;
+                  Vector3 coneOrigin = { s_prefabStartPos.x - 1.1f, s_prefabStartPos.y + height, s_prefabStartPos.z - 0.35f };
                   Vector3 coneDir = Vector3Normalize((Vector3){ 1.0f, 0.0f, 0.32f });
-                  VFX_ComposeMartialShockConeEx(coneOrigin, coneDir, progress, VFX_MartialShockCone_GetLiveConfig(), 0x53484F43u);
+                  VFX_ComposeMartialShockConeEx(coneOrigin, coneDir, progress, cfg, 0x53484F43u);
                   break;
               }
-              case 53: VFX_ComposeShockwaveSphereEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, progress, VFXTest_GetShockwaveSphereDesc()); break;
+              case 54: VFX_ComposeInkSpreadEx(s_prefabStartPos, progress, VFX_InkSpread_GetLiveConfig()); break;
+              case 55: VFX_ComposeQiStrandsEx(s_prefabStartPos, progress, VFX_QiStrands_GetLiveConfig()); break;
+              case 56: VFX_ComposeStrikeBeamEx(s_prefabStartPos, progress, VFX_StrikeBeam_GetLiveConfig()); break;
+              case 57: VFX_ComposeNeedleBurstEx(s_prefabStartPos, (Vector3){0.0f, 1.0f, 0.0f}, progress, VFX_NeedleBurst_GetLiveConfig()); break;
+              case 58: {
+                  if (s_meshTime < s_vfxFixtureLastTime[58] && s_vfxFixtureHandle[58] >= 0)
+                      VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
+                  if (s_meshTime < s_vfxFixtureLastTime[58]) s_vfxFixtureHandle[58] = -1;
+                  s_vfxFixtureLastTime[58] = s_meshTime;
+                  if (s_vfxFixtureHandle[58] < 0)
+                      s_vfxFixtureHandle[58] = VFX_TaijiMotes_SpawnEx(s_prefabStartPos, VFX_TaijiMotes_GetLiveConfig(), 1.85f);
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -4255,15 +4396,13 @@ static int VFXTest_ShockwaveCapturePreset(const char *value, int count)
 
 static void VFXTest_ApplyShockwaveCaptureOptions(void)
 {
-    if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) {
-        int preset = VFXTest_ShockwaveCapturePreset(getenv("WUXING_SHOCKWAVE_SPHERE_PRESET"),
-                                                   VFX_SHOCKWAVE_VARIANT_COUNT);
-        if (preset >= 0) VFXTest_GetShockwaveSphereDesc()->variant = (VFX_ShockwaveVariant)preset;
-        return;
-    }
     if (!VFXTest_IsNewFxNamed("SHOCKWAVE")) return;
 
     VFX_ShockwaveDesc *desc = VFXTest_GetShockwaveDesc();
+    int shape = VFXTest_ShockwaveCapturePreset(getenv("WUXING_SHOCKWAVE_SHAPE"),
+                                               VFX_SHOCKWAVE_SHAPE_COUNT);
+    if (shape >= 0) desc->shape = (VFX_ShockwaveShape)shape;
+
     const char *value = getenv("WUXING_SHOCKWAVE_PRESET");
     if (value && *value) {
         int preset = VFXTest_ShockwaveCapturePreset(value, VFX_SHOCKWAVE_VARIANT_COUNT);
@@ -4303,6 +4442,21 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     s_prefabStartPos = spawnPos;
     s_isPlayingMesh = true;
     s_meshTime = 0.0f;
+
+    if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) {
+        VFX_MartialShockConePreset preset = VFX_SHOCKCONE_PRESSURE_FRONT;
+        const char *value = getenv("WUXING_MARTIAL_SHOCK_CONE_PRESET");
+        if (value && *value) {
+            for (int i = 0; i < VFX_SHOCKCONE_PRESET_COUNT; ++i) {
+                if (VFXTest_StrCaseEq(value, VFX_MartialShockConePreset_Name((VFX_MartialShockConePreset)i))) {
+                    preset = (VFX_MartialShockConePreset)i;
+                    break;
+                }
+            }
+        }
+        VFX_MartialShockCone_ApplyPreset(VFX_MartialShockCone_GetLiveConfig(), preset);
+        TraceLog(LOG_INFO, "MARTIAL SHOCK CONE capture: %s", VFX_MartialShockConePreset_Name(preset));
+    }
 
     if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
     {
@@ -4403,6 +4557,37 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         int rv = (atoi(envRuneV) % VFX_RUNE_VARIANT_COUNT + VFX_RUNE_VARIANT_COUNT) % VFX_RUNE_VARIANT_COUNT;
         s_runeCircleFixtureVariant = (VFX_RuneCircleVariant)rv;
         VFX_RuneCircle_GetLiveConfig()->variant = s_runeCircleFixtureVariant;
+    }
+
+    const char *envOptV = getenv("WUXING_OPTICAL_FLARE_VARIANT");
+    if (envOptV && *envOptV) {
+        int ov = (atoi(envOptV) % VFX_OPTICAL_FLARE_VARIANT_COUNT + VFX_OPTICAL_FLARE_VARIANT_COUNT) % VFX_OPTICAL_FLARE_VARIANT_COUNT;
+        VFX_OpticalFlare_GetLiveConfig()->variant = (VFX_OpticalFlareVariant)ov;
+    }
+    const char *envInkV = getenv("WUXING_INK_SPREAD_VARIANT");
+    if (envInkV && *envInkV) {
+        int iv = (atoi(envInkV) % VFX_INK_VARIANT_COUNT + VFX_INK_VARIANT_COUNT) % VFX_INK_VARIANT_COUNT;
+        VFX_InkSpread_GetLiveConfig()->variant = (VFX_InkSpreadVariant)iv;
+    }
+    const char *envQiV = getenv("WUXING_QI_STRANDS_VARIANT");
+    if (envQiV && *envQiV) {
+        int qv = (atoi(envQiV) % VFX_QI_STRANDS_VARIANT_COUNT + VFX_QI_STRANDS_VARIANT_COUNT) % VFX_QI_STRANDS_VARIANT_COUNT;
+        VFX_QiStrands_GetLiveConfig()->variant = (VFX_QiStrandsVariant)qv;
+    }
+    const char *envSbV = getenv("WUXING_STRIKE_BEAM_VARIANT");
+    if (envSbV && *envSbV) {
+        int bv = (atoi(envSbV) % VFX_STRIKE_BEAM_VARIANT_COUNT + VFX_STRIKE_BEAM_VARIANT_COUNT) % VFX_STRIKE_BEAM_VARIANT_COUNT;
+        VFX_StrikeBeam_GetLiveConfig()->variant = (VFX_StrikeBeamVariant)bv;
+    }
+    const char *envNbV = getenv("WUXING_NEEDLE_BURST_VARIANT");
+    if (envNbV && *envNbV) {
+        int nv = (atoi(envNbV) % VFX_NEEDLE_VARIANT_COUNT + VFX_NEEDLE_VARIANT_COUNT) % VFX_NEEDLE_VARIANT_COUNT;
+        VFX_NeedleBurst_GetLiveConfig()->variant = (VFX_NeedleBurstVariant)nv;
+    }
+    const char *envTmV = getenv("WUXING_TAIJI_MOTES_VARIANT");
+    if (envTmV && *envTmV) {
+        int tv = (atoi(envTmV) % VFX_TAIJI_MOTES_VARIANT_COUNT + VFX_TAIJI_MOTES_VARIANT_COUNT) % VFX_TAIJI_MOTES_VARIANT_COUNT;
+        VFX_TaijiMotes_GetLiveConfig()->variant = (VFX_TaijiMotesVariant)tv;
     }
 
     const char *envShieldP = getenv("WUXING_SHIELD_PRESET");

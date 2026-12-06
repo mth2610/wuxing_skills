@@ -8,6 +8,7 @@ uniform vec3 u_primary;
 uniform vec3 u_highlight;
 uniform vec3 u_shadow;
 uniform vec3 u_intensity; // effect strength, planar width, authored seconds
+uniform float u_bloomBoost;
 uniform int u_emissionPass;
 
 float Crest(float d, float w, float pixel)
@@ -19,7 +20,8 @@ float Crest(float d, float w, float pixel)
 vec4 DiscOutput(vec3 body, float coverage, vec3 energy, float life)
 {
     if (u_emissionPass != 0) {
-        vec3 glow = VFX_TonemapSafeEmission(energy, 2.65, life);
+        float gain = 2.65 * max(u_bloomBoost, 0.1);
+        vec3 glow = VFX_TonemapSafeEmission(energy, gain, life);
         return VFX_ResolvePremultiplied(vec3(0.0), 1.0, 0.0, glow, 1.0, 1.0);
     }
     return VFX_ResolveBody(body, 1.0, coverage * life);

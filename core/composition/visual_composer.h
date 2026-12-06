@@ -1443,23 +1443,32 @@ void VFX_ComposeRuneCircle(Vector3 center, Vector3 normal, VC_MaterialId mat, fl
 void VFX_ComposeCoreGlow(Vector3 center, VC_MaterialId mat, float radius, float intensity01);
 
 
-// ── PRIMARY. Shockwave disc and sphere ─────────────────────────────────────
+// ── PRIMARY. Unified Volumetric / Sphere / Disc Shockwave ──────────────────
 // Progress runs from 0 to 1. Radius is the target front radius in metres.
 // VC_MAT_COUNT selects the preset palette. A material ID supplies element colours.
 typedef enum {
-    VFX_SHOCKWAVE_SWORD_QI = 0,
-    VFX_SHOCKWAVE_GOLD,
-    VFX_SHOCKWAVE_BLOOD,
-    VFX_SHOCKWAVE_FROST,
-    VFX_SHOCKWAVE_THUNDER,
-    VFX_SHOCKWAVE_EIGHT_WINDS,
+    VFX_SHOCKWAVE_SHAPE_VOLUMETRIC = 0, // 3D terrain-conforming turbulent pressure dome (default)
+    VFX_SHOCKWAVE_SHAPE_SPHERE,         // 3D displaced spherical blast shell
+    VFX_SHOCKWAVE_SHAPE_DISC,           // Terrain-conforming flat pressure disc
+    VFX_SHOCKWAVE_SHAPE_COUNT
+} VFX_ShockwaveShape;
+
+typedef enum {
+    VFX_SHOCKWAVE_SWORD_QI = 0, // Cyan wind crescent ripples & razor gusts
+    VFX_SHOCKWAVE_GOLD,         // Imperial amber-gold surge
+    VFX_SHOCKWAVE_BLOOD,        // Swirling crimson carnage vortices
+    VFX_SHOCKWAVE_FROST,        // Pale azure ground freeze wave & ice needles
+    VFX_SHOCKWAVE_THUNDER,      // Electric violet-cyan plasma & forked arcs
+    VFX_SHOCKWAVE_EIGHT_WINDS,  // Emerald-teal petal pressure petals
     VFX_SHOCKWAVE_VARIANT_COUNT
 } VFX_ShockwaveVariant;
 
 typedef struct {
+    VFX_ShockwaveShape shape;
     VFX_ShockwaveVariant variant;
     float intensity;
     float thickness;
+    float bloomBoost;
     float arcSpan;       // total angle in radians
     Vector3 arcForward;  // projected into the disc plane
     bool inward;
@@ -1469,11 +1478,13 @@ typedef struct {
 typedef struct {
     VFX_ShockwaveVariant variant;
     float intensity;
+    float bloomBoost;
     unsigned int seed;
 } VFX_ShockwaveSphereDesc;
 
 VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant);
 const char *VFX_ShockwaveVariant_Name(VFX_ShockwaveVariant variant);
+const char *VFX_ShockwaveShape_Name(VFX_ShockwaveShape shape);
 int VFX_Shockwave_GetParams(VFX_ShockwaveDesc *cfg, VFX_ParamDef *outParams, int maxParams);
 void VFX_ComposeShockwave(Vector3 center, Vector3 normal, VC_MaterialId mat,
                           float radius, float t01);
@@ -1582,10 +1593,31 @@ void VFX_ComposeCentripetalSlashEx(Vector3 origin, float yaw, Color coreColor, C
 // Emits elemental aura particles flowing outward along surface normals.
 
 // ── E6.5d. Optical Starburst & Anamorphic Cine Streak (VFX 1) ────────────────
+typedef enum {
+    VFX_OPTICAL_FLARE_CINE_STREAK = 0, // Multi-ray starburst + anamorphic cine streak
+    VFX_OPTICAL_FLARE_IMPACT_CORE,     // Radiant dual-pass starburst impact flash (no cine bar)
+    VFX_OPTICAL_FLARE_TAIJI_FLASH,     // Compact 12-point Taiji core flash + soft halo (HTML 8C)
+    VFX_OPTICAL_FLARE_VARIANT_COUNT
+} VFX_OpticalFlareVariant;
+
+typedef struct {
+    VFX_OpticalFlareVariant variant;
+    VC_MaterialId material;
+    float starRadius;
+    float streakLength;
+    float streakThickness;
+    float intensity;
+} VFX_OpticalFlareConfig;
+
+VFX_OpticalFlareConfig  VFX_OpticalFlare_DefaultConfig(void);
+VFX_OpticalFlareConfig *VFX_OpticalFlare_GetLiveConfig(void);
+const char             *VFX_OpticalFlareVariant_Name(VFX_OpticalFlareVariant variant);
+int                     VFX_OpticalFlare_GetParams(VFX_OpticalFlareConfig *cfg, VFX_ParamDef *outParams, int maxParams);
 void VFX_DrawOpticalStarburstStreak(Vector3 pos, Color coreCol, Color streakCol,
                                     float starRadius, float streakLength,
                                     float streakThickness, float intensity, Camera3D camera);
 void VFX_ComposeOpticalFlare(Vector3 pos, float starRadius, float streakLength, float intensity, Camera3D camera);
+void VFX_ComposeOpticalFlareEx(Vector3 pos, const VFX_OpticalFlareConfig *cfg, Camera3D camera);
 
 // ── Generic mesh VFX: independent particle emitter and surface aura ─────────
 typedef enum {
@@ -2728,10 +2760,17 @@ void VFX_DrawAgentStatusVisual(const VFX_AgentStatusVisual *v, Camera3D cam);
 
 // ── Shared Martial Shock-Cone, Water Tether/Mirror, & Fire Martial Primitives ──
 typedef enum {
-    VFX_SHOCKCONE_MACH_PUNCH = 0,
-    VFX_SHOCKCONE_QI_VORTEX,
-    VFX_SHOCKCONE_CONCUSSIVE_BREAKER,
-    VFX_SHOCKCONE_PRESET_COUNT
+    VFX_SHOCKCONE_PRESSURE_FRONT = 0,
+    VFX_SHOCKCONE_HELICAL_WAKE,
+    VFX_SHOCKCONE_GROUND_BREAKER,
+    VFX_SHOCKCONE_TWIN_PULSE,
+    VFX_SHOCKCONE_NEEDLE_FRONT,
+    VFX_SHOCKCONE_PRESET_COUNT,
+
+    // Legacy selectors share the default pressure front.
+    VFX_SHOCKCONE_MACH_PUNCH = VFX_SHOCKCONE_PRESSURE_FRONT,
+    VFX_SHOCKCONE_QI_VORTEX = VFX_SHOCKCONE_PRESSURE_FRONT,
+    VFX_SHOCKCONE_CONCUSSIVE_BREAKER = VFX_SHOCKCONE_PRESSURE_FRONT
 } VFX_MartialShockConePreset;
 
 typedef struct {
@@ -2857,5 +2896,155 @@ void    VFX_KillDragonQi(int handle);
 Vector3 VFX_DragonCurve_Evaluate(float s, void *userData);
 void    VFX_ComposeDragonSlam(Vector3 impactPos, float scale, bool withGroundCrack);
 void    VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float duration);
+
+// ── Nong Mac Hoan The Decomposed Primaries ──────────────────────────────────
+// 1. INK SPREAD (Common): ground-hugging sumi-e ink wash + bloomable Qi swirl
+typedef enum {
+    VFX_INK_SUMI_E_THICK = 0,
+    VFX_INK_PALE_MIST,
+    VFX_INK_CRIMSON_BLOOD,
+    VFX_INK_GOLDEN_OBSIDIAN,
+    VFX_INK_TAIJI_QI_SWIRL,
+    VFX_INK_AZURE_VORTEX,
+    VFX_INK_VARIANT_COUNT
+} VFX_InkSpreadVariant;
+
+typedef struct {
+    VFX_InkSpreadVariant variant;
+    float radius;
+    float swirl;
+    float density;
+    float speed;
+    float emission;
+    float qiSwirl;
+    bool inward;
+    float seed;
+} VFX_InkSpreadConfig;
+
+const char          *VFX_InkSpreadVariant_Name(VFX_InkSpreadVariant v);
+VFX_InkSpreadConfig  VFX_InkSpread_DefaultConfig(void);
+VFX_InkSpreadConfig *VFX_InkSpread_GetLiveConfig(void);
+int                  VFX_InkSpread_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                 VFX_ComposeInkSpreadNormalEx(Vector3 center, Vector3 normal, float t01, const VFX_InkSpreadConfig *cfg);
+void                 VFX_ComposeInkSpreadEx(Vector3 center, float t01, const VFX_InkSpreadConfig *cfg);
+void                 VFX_ComposeInkSpread(Vector3 center, float radius, float t01, VFX_InkSpreadVariant variant);
+int                  VFX_InkSpread_SpawnNormalEx(Vector3 center, Vector3 normal, const VFX_InkSpreadConfig *cfg, float duration);
+int                  VFX_InkSpread_SpawnEx(Vector3 center, const VFX_InkSpreadConfig *cfg, float duration);
+int                  VFX_InkSpread_Spawn(Vector3 center, float radius, float duration, VFX_InkSpreadVariant variant);
+void                 VFX_InkSpread_Kill(int handle);
+
+// 2. QI STRAND VEIL (Common): tilted 3D meandering Qi vapor ribbons
+typedef enum {
+    VFX_QI_STRANDS_WHITE_SUMIE = 0,
+    VFX_QI_STRANDS_DARK_INK,
+    VFX_QI_STRANDS_AZURE_WIND,
+    VFX_QI_STRANDS_GOLD_DRAGON,
+    VFX_QI_STRANDS_VARIANT_COUNT
+} VFX_QiStrandsVariant;
+
+typedef struct {
+    VFX_QiStrandsVariant variant;
+    float radius;
+    float ribbonWidth;
+    int strandCount;
+    float swirlSpeed;
+    float intensity;
+    float seed;
+} VFX_QiStrandsConfig;
+
+const char          *VFX_QiStrandsVariant_Name(VFX_QiStrandsVariant v);
+VFX_QiStrandsConfig  VFX_QiStrands_DefaultConfig(void);
+VFX_QiStrandsConfig *VFX_QiStrands_GetLiveConfig(void);
+int                  VFX_QiStrands_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                 VFX_ComposeQiStrandsEx(Vector3 center, float t01, const VFX_QiStrandsConfig *cfg);
+void                 VFX_ComposeQiStrands(Vector3 center, float radius, int strandCount, float t01, VFX_QiStrandsVariant variant);
+int                  VFX_QiStrands_SpawnEx(Vector3 center, const VFX_QiStrandsConfig *cfg, float duration);
+int                  VFX_QiStrands_Spawn(Vector3 center, float radius, float duration, VFX_QiStrandsVariant variant);
+void                 VFX_QiStrands_Kill(int handle);
+
+// 3. STRIKE BEAM (Common): descending crossed-plane lightning pillar
+typedef enum {
+    VFX_STRIKE_BEAM_TAIJI_WHITE = 0,
+    VFX_STRIKE_BEAM_AZURE_THUNDER,
+    VFX_STRIKE_BEAM_SOLAR_GOLD,
+    VFX_STRIKE_BEAM_CRIMSON,
+    VFX_STRIKE_BEAM_VARIANT_COUNT
+} VFX_StrikeBeamVariant;
+
+typedef struct {
+    VFX_StrikeBeamVariant variant;
+    float height;
+    float width;
+    int planeCount;
+    float intensity;
+    float boltJitter;
+    float seed;
+} VFX_StrikeBeamConfig;
+
+const char           *VFX_StrikeBeamVariant_Name(VFX_StrikeBeamVariant v);
+VFX_StrikeBeamConfig  VFX_StrikeBeam_DefaultConfig(void);
+VFX_StrikeBeamConfig *VFX_StrikeBeam_GetLiveConfig(void);
+int                   VFX_StrikeBeam_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                  VFX_ComposeStrikeBeamEx(Vector3 groundPos, float t01, const VFX_StrikeBeamConfig *cfg);
+void                  VFX_ComposeStrikeBeam(Vector3 groundPos, float height, float width, float t01, VFX_StrikeBeamVariant variant);
+int                   VFX_StrikeBeam_SpawnEx(Vector3 groundPos, const VFX_StrikeBeamConfig *cfg, float duration);
+int                   VFX_StrikeBeam_Spawn(Vector3 groundPos, float height, float width, float duration, VFX_StrikeBeamVariant variant);
+void                  VFX_StrikeBeam_Kill(int handle);
+
+// 4. NEEDLE BURST (Common): 360-degree surface/ground crisp radial spikes
+typedef enum {
+    VFX_NEEDLE_TAIJI_MONO = 0,
+    VFX_NEEDLE_SWORD_QI,
+    VFX_NEEDLE_THUNDER,
+    VFX_NEEDLE_GOLD_FLARE,
+    VFX_NEEDLE_VARIANT_COUNT
+} VFX_NeedleBurstVariant;
+
+typedef struct {
+    VFX_NeedleBurstVariant variant;
+    float radius;
+    float rayDensity;
+    float intensity;
+    float coreGlow;
+    float seed;
+} VFX_NeedleBurstConfig;
+
+const char            *VFX_NeedleBurstVariant_Name(VFX_NeedleBurstVariant v);
+VFX_NeedleBurstConfig  VFX_NeedleBurst_DefaultConfig(void);
+VFX_NeedleBurstConfig *VFX_NeedleBurst_GetLiveConfig(void);
+int                    VFX_NeedleBurst_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                   VFX_ComposeNeedleBurstEx(Vector3 center, Vector3 normal, float t01, const VFX_NeedleBurstConfig *cfg);
+void                   VFX_ComposeNeedleBurst(Vector3 center, Vector3 normal, float radius, float t01, VFX_NeedleBurstVariant variant);
+int                    VFX_NeedleBurst_SpawnEx(Vector3 center, Vector3 normal, const VFX_NeedleBurstConfig *cfg, float duration);
+int                    VFX_NeedleBurst_Spawn(Vector3 center, Vector3 normal, float radius, float duration, VFX_NeedleBurstVariant variant);
+void                   VFX_NeedleBurst_Kill(int handle);
+
+// 5. TAIJI MOTES (Common): co-swirling luminous spirit orbs & sumi-e ink droplets
+typedef enum {
+    VFX_TAIJI_MOTES_DUAL_INK_QI = 0,
+    VFX_TAIJI_MOTES_INK_SPLASH,
+    VFX_TAIJI_MOTES_SPIRIT_SWIRL,
+    VFX_TAIJI_MOTES_GOLD_YIN_YANG,
+    VFX_TAIJI_MOTES_VARIANT_COUNT
+} VFX_TaijiMotesVariant;
+
+typedef struct {
+    VFX_TaijiMotesVariant variant;
+    float radius;
+    int count;
+    float swirlStrength;
+    float particleScale;
+} VFX_TaijiMotesConfig;
+
+const char           *VFX_TaijiMotesVariant_Name(VFX_TaijiMotesVariant v);
+VFX_TaijiMotesConfig  VFX_TaijiMotes_DefaultConfig(void);
+VFX_TaijiMotesConfig *VFX_TaijiMotes_GetLiveConfig(void);
+int                   VFX_TaijiMotes_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                  VFX_TaijiMotes_Trigger(Vector3 center, const VFX_TaijiMotesConfig *cfg);
+void                  VFX_ComposeTaijiMotesEx(Vector3 center, float t01, const VFX_TaijiMotesConfig *cfg);
+void                  VFX_ComposeTaijiMotes(Vector3 center, float radius, float t01, VFX_TaijiMotesVariant variant);
+int                   VFX_TaijiMotes_SpawnEx(Vector3 center, const VFX_TaijiMotesConfig *cfg, float duration);
+int                   VFX_TaijiMotes_Spawn(Vector3 center, float radius, float duration, VFX_TaijiMotesVariant variant);
+void                  VFX_TaijiMotes_Kill(int handle);
 
 #endif // VISUAL_COMPOSER_H

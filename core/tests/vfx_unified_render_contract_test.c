@@ -33,7 +33,6 @@ int main(void)
         "core/composition/common/vc_rune_circle.inl",
         "core/composition/common/vc_ground_wave.inl",
         "core/composition/common/vc_shockwave.inl",
-        "core/composition/common/vc_shockwave_sphere.inl",
         "core/composition/common/vc_portal_disc.inl",
         "core/composition/common/vc_sweep_slash.inl",
         "core/composition/common/vc_lightning_arc.inl",

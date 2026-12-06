@@ -12,7 +12,7 @@
 // than editing it here, or the next sync will overwrite the edit.
 
 // @gen:common_includes begin
-// 20 include(s) — auto-managed by sync_vfx_test.py
+// 19 include(s) — auto-managed by sync_vfx_test.py
 #include "vc_common.inl"
 #include "vc_smoke_volume.inl"
 #include "vc_rune_circle.inl"
@@ -22,7 +22,6 @@
 #include "vc_guided_motion.inl"
 #include "vc_particle_upgrades_test.inl"
 #include "vc_shockwave.inl"
-#include "vc_shockwave_sphere.inl"
 #include "vc_impact_dust.inl"
 #include "vc_contact_spark.inl"
 #include "vc_decal.inl"
@@ -42,3 +41,8 @@
 #include "vc_vacuum_ring.inl"
 #include "vc_guiding_wind.inl"
 #include "vc_crystal.inl"
+#include "vc_ink_spread.inl"
+#include "vc_qi_strands.inl"
+#include "vc_strike_beam.inl"
+#include "vc_needle_burst.inl"
+#include "vc_taiji_motes.inl"

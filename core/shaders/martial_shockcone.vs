@@ -4,14 +4,13 @@
 in vec4 vertexColor;
 
 out vec3 v_viewNormal;
-out float v_layerWeight;
+out float v_weight;
+flat out int v_surface;
 
 void main()
 {
-    vec3 worldN = vertexColor.rgb * 2.0 - 1.0;
-    float nLen = length(worldN);
-    vec3 safeN = (nLen > 0.05) ? (worldN / nLen) : vec3(0.0, 1.0, 0.0);
-    v_viewNormal = normalize(vec3(matModel * vec4(safeN, 0.0)));
-    v_layerWeight = vertexColor.a;
+    v_viewNormal = vec3(matModel * vec4(vertexColor.rgb * 2.0 - 1.0, 0.0));
+    v_weight = vertexColor.a;
+    v_surface = int(vertexTexCoord.x);
     VS_FinalOutput(vertexPosition);
 }

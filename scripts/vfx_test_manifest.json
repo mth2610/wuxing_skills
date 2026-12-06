@@ -588,17 +588,6 @@
       "draw_call": "do { VFX_WoodVineConfig _cfg = VFXTest_BuildWoodVineConfig($POS, s_currentPlayerPos, s_meshTime); VFX_ComposeWoodVine(&_cfg); } while(0)"
     },
     {
-      "source": "common/vc_shockwave_sphere.inl",
-      "fn": "VFX_ComposeShockwaveSphere",
-      "label": "SHOCKWAVE SPHERE",
-      "category": "common",
-      "fixture": "timed",
-      "lifecycle": "draw",
-      "_auto": true,
-      "type": "continuous",
-      "draw_call": "VFX_ComposeShockwaveSphereEx(Vector3Add($POS, (Vector3){0.0f, 1.5f, 0.0f}), VC_MAT_COUNT, 1.5f, $PROG, VFXTest_GetShockwaveSphereDesc())"
-    },
-    {
       "source": "common/vc_palm_qi_impact.inl",
       "fn": "VFX_ComposePalmQiImpact",
       "label": "PALM QI IMPACT",
@@ -612,6 +601,56 @@
       "modules": [
         "volumetric"
       ]
+    },
+    {
+      "source": "common/vc_ink_spread.inl",
+      "fn": "VFX_ComposeInkSpread",
+      "label": "INK SPREAD",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "common/vc_qi_strands.inl",
+      "fn": "VFX_ComposeQiStrands",
+      "label": "QI STRAND VEIL",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "common/vc_strike_beam.inl",
+      "fn": "VFX_ComposeStrikeBeam",
+      "label": "STRIKE BEAM",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "common/vc_needle_burst.inl",
+      "fn": "VFX_ComposeNeedleBurst",
+      "label": "NEEDLE BURST",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "common/vc_taiji_motes.inl",
+      "fn": "VFX_ComposeTaijiMotes",
+      "label": "TAIJI MOTES",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "oneshot"
     }
   ],
   "schema": 2

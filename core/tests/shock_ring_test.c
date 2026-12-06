@@ -87,8 +87,7 @@ static void TestMotion(void)
 
 static void TestRenderContract(void)
 {
-    const char *disc = "core/composition/common/vc_shockwave.inl";
-    const char *sphere = "core/composition/common/vc_shockwave_sphere.inl";
+    const char *shockwave = "core/composition/common/vc_shockwave.inl";
     const char *discFs = "core/shaders/shockwave_disc.fs";
     const char *sphereFs = "core/shaders/shockwave_sphere.fs";
     Check(Has(discFs, "ShockwaveFrontOffset(u, warp)") &&
@@ -102,32 +101,37 @@ static void TestRenderContract(void)
           "the disc has dispersion, a trailing echo and a raised lip");
     Check(Has(sphereFs, "normalize(fragSphereDir)") && Has(sphereFs, "fbm3(q * 3.8") &&
           Has("core/shaders/shockwave_sphere.vs", "normalize(vertexNormal)"),
-          "the sphere uses seamless object-space relief and surface detail");
-    Check(Has(sphere, "DrawCoreSphere(center, shellRadius") &&
+          "the sphere/dome uses seamless object-space relief and surface detail");
+    Check(Has(shockwave, "VFX_SHOCKWAVE_SHAPE_VOLUMETRIC") &&
+          Has(shockwave, "VFX_SHOCKWAVE_SHAPE_SPHERE") &&
+          Has(shockwave, "VFX_SHOCKWAVE_SHAPE_DISC"),
+          "shockwave unifies volumetric dome, sphere shell, and flat disc shapes");
+    Check(Has(shockwave, "DrawCoreSphere(center, curR") &&
           Has("core/composition/common/vc_shield_shell.inl", "DrawCoreSphere(center, radius") &&
-          Has(sphere, "t01 < 0.26f") && Has(sphere, "DrawCoreSphere(center, burstRadius"),
-          "the expanding shell reuses sphere geometry and gates its centre flash");
-    const char *implementations[] = {disc, sphere};
+          Has(shockwave, "t01 < 0.26f") && Has(shockwave, "DrawCoreSphere(corePos, burstRadius"),
+          "the volumetric/sphere shells reuse sphere geometry and gate their centre flash");
+    Check(Has(shockwave, "VFX_RENDER_PASS_BODY : VFX_RENDER_PASS_EMISSION") &&
+          Has(shockwave, "VFX_SURFACE_ALPHA : VFX_SURFACE_PREMULTIPLIED, false"),
+          "shockwave resolves coverage and light with matching blend modes");
+    Check(!Has(shockwave, "SpawnParticle") &&
+          !Has(shockwave, "ScreenDistort_AddSource"),
+          "shockwave uses geometry and procedural shading as its complete draw path");
     const char *shaders[] = {discFs, sphereFs};
     for (int i = 0; i < 2; ++i) {
-        Check(Has(implementations[i], "VFX_RENDER_PASS_BODY : VFX_RENDER_PASS_EMISSION") &&
-              Has(implementations[i], "VFX_SURFACE_ALPHA : VFX_SURFACE_PREMULTIPLIED, false") &&
-              Has(shaders[i], "VFX_ResolveBody") &&
+        Check(Has(shaders[i], "VFX_ResolveBody") &&
               Has(shaders[i], "VFX_ResolvePremultiplied"),
-              "each fixture resolves coverage and light with their matching blend modes");
-        Check(!Has(implementations[i], "SpawnParticle") &&
-              !Has(implementations[i], "ScreenDistort_AddSource") &&
-              !Has(shaders[i], "sampler"),
-              "each fixture uses geometry and procedural shading as its complete draw path");
+              "both shockwave shaders resolve coverage and premultiplied bloom");
+        Check(!Has(shaders[i], "sampler"),
+              "both shockwave shaders stay purely procedural");
     }
     Check(Has("core/composition/visual_composer.c", "Shockwave_FromLegacy") &&
           Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal"),
-          "legacy casts still route to the disc's one-shot pool");
+          "legacy casts still route to the unified shockwave pool");
     Check(Has("core/composition/common/common.inl", "\"vc_shockwave.inl\"") &&
-          Has("core/composition/common/common.inl", "\"vc_shockwave_sphere.inl\"") &&
+          !Has("core/composition/common/common.inl", "\"vc_shockwave_sphere.inl\"") &&
           Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\"") &&
-          Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE SPHERE\""),
-          "the disc and sphere have independent runtime fixtures");
+          !Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE SPHERE\""),
+          "shockwave is consolidated into one unified fixture");
 }
 
 int main(void)

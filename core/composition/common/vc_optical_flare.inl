@@ -250,3 +250,175 @@ void VFX_ComposeOpticalFlare(Vector3 pos, float starRadius, float streakLength, 
     Color streakCol = (Color){ 215, 240, 255, 255 };
     VFX_DrawOpticalStarburstStreak(pos, coreCol, streakCol, starRadius, streakLength, 0.042f, intensity, camera);
 }
+
+static Shader s_optCoreShader     = {0};
+static int    s_optCoreBodyLoc    = -1;
+static int    s_optCoreGlowLoc    = -1;
+static int    s_optCoreIntLoc     = -1;
+static int    s_optCoreTimeLoc    = -1;
+static int    s_optCorePassLoc    = -1;
+static int    s_optCoreProgLoc    = -1;
+static int    s_optCoreModeLoc    = -1;
+static bool   s_optCoreShaderInit = false;
+
+static VFX_OpticalFlareConfig s_liveOpticalFlareCfg;
+static bool s_liveOpticalFlareInit = false;
+
+static const char *const k_optFlareVariantNames[VFX_OPTICAL_FLARE_VARIANT_COUNT] = {
+    "CINE STREAK",
+    "IMPACT CORE",
+    "TAIJI FLASH"
+};
+
+static void OptFlare_EnsureCoreShader(void)
+{
+    if (s_optCoreShaderInit) return;
+    s_optCoreShaderInit = true;
+    s_optCoreShader = ResourceManager_LoadShader(NULL, "core/shaders/radiant_starburst.fs");
+    if (s_optCoreShader.id == 0) return;
+    s_optCoreBodyLoc = GetShaderLocation(s_optCoreShader, "u_bodyColor");
+    s_optCoreGlowLoc = GetShaderLocation(s_optCoreShader, "u_glowColor");
+    s_optCoreIntLoc  = GetShaderLocation(s_optCoreShader, "u_intensity");
+    s_optCoreTimeLoc = GetShaderLocation(s_optCoreShader, "u_starTime");
+    s_optCorePassLoc = GetShaderLocation(s_optCoreShader, "u_pass");
+    s_optCoreProgLoc = GetShaderLocation(s_optCoreShader, "u_progress");
+    s_optCoreModeLoc = GetShaderLocation(s_optCoreShader, "u_mode");
+}
+
+const char *VFX_OpticalFlareVariant_Name(VFX_OpticalFlareVariant variant)
+{
+    if ((int)variant < 0 || variant >= VFX_OPTICAL_FLARE_VARIANT_COUNT)
+        return k_optFlareVariantNames[0];
+    return k_optFlareVariantNames[variant];
+}
+
+VFX_OpticalFlareConfig VFX_OpticalFlare_DefaultConfig(void)
+{
+    return (VFX_OpticalFlareConfig){
+        .variant = VFX_OPTICAL_FLARE_CINE_STREAK,
+        .material = VC_MAT_QI,
+        .starRadius = 0.55f,
+        .streakLength = 2.4f,
+        .streakThickness = 0.042f,
+        .intensity = 1.0f
+    };
+}
+
+VFX_OpticalFlareConfig *VFX_OpticalFlare_GetLiveConfig(void)
+{
+    if (!s_liveOpticalFlareInit) {
+        s_liveOpticalFlareCfg = VFX_OpticalFlare_DefaultConfig();
+        s_liveOpticalFlareInit = true;
+    }
+    return &s_liveOpticalFlareCfg;
+}
+
+int VFX_OpticalFlare_GetParams(VFX_OpticalFlareConfig *cfg, VFX_ParamDef *outParams, int maxParams)
+{
+    if (!cfg || !outParams || maxParams <= 0) return 0;
+    int n = 0;
+    if (n < maxParams) {
+        outParams[n++] = (VFX_ParamDef){
+            .name = "Variant", .group = "Flare", .type = VFX_PARAM_ENUM,
+            .valPtr = &cfg->variant, .minInt = 0, .maxInt = VFX_OPTICAL_FLARE_VARIANT_COUNT - 1,
+            .enumNames = k_optFlareVariantNames, .enumCount = VFX_OPTICAL_FLARE_VARIANT_COUNT
+        };
+    }
+    if (n < maxParams) {
+        outParams[n++] = (VFX_ParamDef){
+            .name = "Star Radius", .group = "Shape", .type = VFX_PARAM_FLOAT,
+            .valPtr = &cfg->starRadius, .minFloat = 0.15f, .maxFloat = 2.5f, .stepFloat = 0.05f
+        };
+    }
+    if (n < maxParams) {
+        outParams[n++] = (VFX_ParamDef){
+            .name = "Streak Len", .group = "Shape", .type = VFX_PARAM_FLOAT,
+            .valPtr = &cfg->streakLength, .minFloat = 0.2f, .maxFloat = 5.0f, .stepFloat = 0.2f
+        };
+    }
+    if (n < maxParams) {
+        outParams[n++] = (VFX_ParamDef){
+            .name = "Intensity", .group = "Optics", .type = VFX_PARAM_FLOAT,
+            .valPtr = &cfg->intensity, .minFloat = 0.1f, .maxFloat = 2.5f, .stepFloat = 0.1f
+        };
+    }
+    return n;
+}
+
+void VFX_ComposeOpticalFlareEx(Vector3 pos, const VFX_OpticalFlareConfig *cfgIn, Camera3D camera)
+{
+    VFX_OpticalFlareConfig cfg = cfgIn ? *cfgIn : VFX_OpticalFlare_DefaultConfig();
+    if (cfg.intensity <= 0.001f) return;
+
+    if (cfg.variant == VFX_OPTICAL_FLARE_CINE_STREAK) {
+        const VFX_ElementMaterial *mat = VFX_Material(cfg.material);
+        Color coreCol = WHITE;
+        Color streakCol = (cfg.material == VC_MAT_QI || cfg.material == VC_MAT_TAIJI)
+            ? (Color){ 215, 240, 255, 255 }
+            : (mat ? VC_Whiten(mat->glow, 0.55f) : (Color){ 215, 240, 255, 255 });
+        VFX_DrawOpticalStarburstStreak(pos, coreCol, streakCol,
+                                       cfg.starRadius, cfg.streakLength,
+                                       cfg.streakThickness > 0.001f ? cfg.streakThickness : 0.042f,
+                                       cfg.intensity, camera);
+        return;
+    }
+
+    OptFlare_EnsureCoreShader();
+    if (s_optCoreShader.id == 0) {
+        VFX_ComposeOpticalFlare(pos, cfg.starRadius, cfg.streakLength, cfg.intensity, camera);
+        return;
+    }
+
+    Vector3 camFwd = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    Vector3 camRight = Vector3Normalize(Vector3CrossProduct(camFwd, camera.up));
+    Vector3 camUp = Vector3CrossProduct(camRight, camFwd);
+    bool isTaiji = (cfg.variant == VFX_OPTICAL_FLARE_TAIJI_FLASH);
+    float rad = fmaxf(cfg.starRadius * (isTaiji ? 3.80f : 1.45f), 0.25f);
+    Vector3 rVec = Vector3Scale(camRight, rad);
+    Vector3 uVec = Vector3Scale(camUp, rad);
+    const VFX_ElementMaterial *mat = VFX_Material(cfg.material);
+    Vector4 bodyCol = isTaiji
+        ? ColorNormalize((Color){ 16, 18, 22, 255 })
+        : (mat ? ColorNormalize(mat->body) : ColorNormalize((Color){ 32, 42, 64, 255 }));
+    Vector4 glowCol = isTaiji
+        ? ColorNormalize((Color){ 235, 242, 255, 255 })
+        : (mat ? ColorNormalize(mat->glow) : ColorNormalize(WHITE));
+
+    float t = TimeFX_Elapsed();
+    float prog = fmodf(t, 2.0f) * 0.5f;
+    int mode = isTaiji ? 2 : 1;
+
+    rlDrawRenderBatchActive();
+    rlDisableBackfaceCulling();
+    rlDisableDepthTest();
+    for (int pass = 0; pass < 2; ++pass) {
+        VFXRenderScope scope = VFXRender_BeginDraw(
+            pass == 0 ? VFX_RENDER_PASS_BODY : VFX_RENDER_PASS_EMISSION,
+            pass == 0 ? VFX_SURFACE_ALPHA : VFX_SURFACE_PREMULTIPLIED,
+            false);
+        BeginShaderMode(s_optCoreShader);
+        if (s_optCoreBodyLoc >= 0) SetShaderValue(s_optCoreShader, s_optCoreBodyLoc, &bodyCol, SHADER_UNIFORM_VEC4);
+        if (s_optCoreGlowLoc >= 0) SetShaderValue(s_optCoreShader, s_optCoreGlowLoc, &glowCol, SHADER_UNIFORM_VEC4);
+        if (s_optCoreIntLoc  >= 0) SetShaderValue(s_optCoreShader, s_optCoreIntLoc,  &cfg.intensity, SHADER_UNIFORM_FLOAT);
+        if (s_optCoreTimeLoc >= 0) SetShaderValue(s_optCoreShader, s_optCoreTimeLoc, &t, SHADER_UNIFORM_FLOAT);
+        if (s_optCorePassLoc >= 0) SetShaderValue(s_optCoreShader, s_optCorePassLoc, &pass, SHADER_UNIFORM_INT);
+        if (s_optCoreProgLoc >= 0) SetShaderValue(s_optCoreShader, s_optCoreProgLoc, &prog, SHADER_UNIFORM_FLOAT);
+        if (s_optCoreModeLoc >= 0) SetShaderValue(s_optCoreShader, s_optCoreModeLoc, &mode, SHADER_UNIFORM_INT);
+        rlSetTexture(0);
+        rlBegin(RL_QUADS);
+        rlColor4ub(255, 255, 255, 255);
+        rlTexCoord2f(0.0f, 0.0f); rlVertex3f(pos.x - rVec.x - uVec.x, pos.y - rVec.y - uVec.y, pos.z - rVec.z - uVec.z);
+        rlTexCoord2f(1.0f, 0.0f); rlVertex3f(pos.x + rVec.x - uVec.x, pos.y + rVec.y - uVec.y, pos.z + rVec.z - uVec.z);
+        rlTexCoord2f(1.0f, 1.0f); rlVertex3f(pos.x + rVec.x + uVec.x, pos.y + rVec.y + uVec.y, pos.z + rVec.z + uVec.z);
+        rlTexCoord2f(0.0f, 1.0f); rlVertex3f(pos.x - rVec.x + uVec.x, pos.y - rVec.y + uVec.y, pos.z - rVec.z + uVec.z);
+        rlEnd();
+        rlDrawRenderBatchActive();
+        EndShaderMode();
+        VFXRender_EndDraw(&scope);
+    }
+    rlEnableDepthTest();
+    rlEnableBackfaceCulling();
+
+    VFXLight_Spawn(pos, isTaiji ? (Color){ 235, 242, 255, 255 } : (mat ? mat->glow : WHITE),
+                   2.6f * cfg.intensity, 0.04f, VFX_PRIORITY_HIGH_ULTIMATE);
+}

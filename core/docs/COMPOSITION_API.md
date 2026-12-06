@@ -464,6 +464,26 @@ The sphere uses the same palettes with an expanding, procedurally deformed surfa
 
 The legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points forward to the disc. Impact maps to Gold, Parry to Sword Qi, Sonic to Frost, Pulse to Eight Winds and Concussive to Blood.
 
+## Martial Shock Cone
+
+`VFX_ComposeMartialShockCone` and `VFX_MartialShockCone_Spawn` use Pressure Front with the caller's material, length and radius. The three legacy preset constants select that same profile. For a different silhouette, apply a preset with `VFX_MartialShockCone_ApplyPreset`, then set any cast-specific fields and pass the config to `VFX_ComposeMartialShockConeEx` or `VFX_MartialShockCone_SpawnEx`.
+
+| Preset | Shape and motion |
+|---|---|
+| `VFX_SHOCKCONE_PRESSURE_FRONT` | Rounded compression crest that advances and sheds a torn vapour skirt |
+| `VFX_SHOCKCONE_HELICAL_WAKE` | Two open ribbons coiling around the direction of travel |
+| `VFX_SHOCKCONE_GROUND_BREAKER` | Low, broad dust front with a rolling head and trailing apron |
+| `VFX_SHOCKCONE_TWIN_PULSE` | Two flared collars that launch from the same origin at different times |
+| `VFX_SHOCKCONE_NEEDLE_FRONT` | Narrow leading cap that gives way to fast, diverging streaks |
+
+The axes and dimensions are relative to the supplied origin and direction. Place Ground Breaker just above the surface and aim it along that surface for a ground-skimming cast. Length and radius are in metres. `ComposeEx` uses normalized progress, and `SpawnEx` plays the effect once over the requested duration in seconds. The renderer batches coverage and small emissive crests into a single premultiplied draw.
+
+In the VFX Tester, open **MARTIAL SHOCK CONE** and use `>` and `<` or the Preset inspector row. The capture override takes the displayed preset name.
+
+```bash
+WUXING_MARTIAL_SHOCK_CONE_PRESET='TWIN PULSE' scripts/render_vfx_matrix.sh 'MARTIAL SHOCK CONE' 24 48 72
+```
+
 ## Volume Trail
 
 `VFX_VolumeTrail_Spawn` feeds a swept tube from a fixed source or a moving transform, according to the preset. Fourteen presets share one pool and material pipeline. Keep the returned handle and call `VFX_VolumeTrail_Stop` to detach the source immediately and fade the remaining material. Use `VFX_KillVolumeTrail` for immediate removal. The compatibility functions `VFX_ComposeSmokeColumn`, `VFX_ComposeSmokeTrail`, and `VFX_ComposeVolumeTrail` also use this pool.
@@ -513,3 +533,4 @@ WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLO
 | 2026-12-04 | Codex | Volume Trail presets and lifecycle | `core/composition/common/vc_volume_trail.inl` | Ground-truth |
 | 2026-12-04 | Codex | Live Volume Trail inspector and eight additional presets | `core/composition/visual_composer.h` | Ground-truth |
 | 2026-12-04 | Codex | Volume Trail timing, geometry and optics audit | `core/trails/trail_volume_wake.inl` | Ground-truth |
+| 2026-12-06 | Codex | Martial Shock Cone presets and rendering | `core/composition/common/vc_martial_shockcone.inl` | Ground-truth |

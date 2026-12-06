@@ -129,10 +129,13 @@ static VFX_ShockwaveDesc Shockwave_FromLegacy(const VFX_ShockRingDesc *desc)
     if (!desc) return VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_GOLD);
     unsigned int variant = (unsigned int)desc->variant;
     return (VFX_ShockwaveDesc){
+        .shape = (variant == VFX_SHOCK_RING_PARRY)
+            ? VFX_SHOCKWAVE_SHAPE_DISC : VFX_SHOCKWAVE_SHAPE_VOLUMETRIC,
         .variant = variant < VFX_SHOCK_RING_VARIANT_COUNT
             ? k_legacyShockwaveStyles[variant] : VFX_SHOCKWAVE_GOLD,
         .intensity = desc->intensity, .thickness = desc->thickness,
         .arcSpan = desc->arcSpan, .arcForward = desc->arcForward,
+        .bloomBoost = 1.0f,
         .inward = desc->inward, .seed = desc->seed,
     };
 }
@@ -278,6 +281,11 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_WaterMirror_Update(dt);
     VC_FireMartial_Update(dt);
     VC_Talisman_Update(dt);
+    VC_InkSpread_Update(dt);
+    VC_QiStrands_Update(dt);
+    VC_StrikeBeam_Update(dt);
+    VC_NeedleBurst_Update(dt);
+    VC_TaijiMotes_Update(dt);
     /* Five-body liquid stress lab (WUXING_LIQUID_BENCH=1). The heartbeat keeps
      * the fixture alive; simulation and surface submission stay in the engine's
      * normal update/composite phases. */
@@ -353,6 +361,11 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_WaterMirror_Draw3D(cam);
     VC_FireMartial_Draw3D(cam);
     VC_Talisman_Draw3D(cam);
+    VC_InkSpread_Draw3D(cam);
+    VC_QiStrands_Draw3D(cam);
+    VC_StrikeBeam_Draw3D(cam);
+    VC_NeedleBurst_Draw3D(cam);
+    VC_TaijiMotes_Draw3D(cam);
 }
 
 void VFX_Compose_DrawRefraction(Camera3D cam)

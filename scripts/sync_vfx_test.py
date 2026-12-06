@@ -186,6 +186,11 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeWoodLeaves":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeWoodFlower":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeWoodPetals":        ("draw",    "timed",      "continuous"),
+    "VFX_ComposeInkSpread":          ("draw",    "timed",      "continuous"),
+    "VFX_ComposeQiStrands":          ("draw",    "timed",      "continuous"),
+    "VFX_ComposeStrikeBeam":         ("draw",    "timed",      "continuous"),
+    "VFX_ComposeNeedleBurst":        ("draw",    "timed",      "continuous"),
+    "VFX_ComposeTaijiMotes":         ("draw",    "burst",      "oneshot"),
 }
 
 # Generated-call overrides keep fixtures readable without changing public
@@ -744,7 +749,6 @@ def source_fixture_entries(inl_fns, excluded):
     entries = []
     # Append newer fixtures in allocation order to keep existing capture indices stable.
     appended_sources = {
-        "common/vc_shockwave_sphere.inl": 1,
         "common/vc_palm_qi_impact.inl": 2,
     }
     for source in sorted(by_source, key=lambda path: (appended_sources.get(path, 0), path)):
