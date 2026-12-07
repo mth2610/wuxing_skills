@@ -24,6 +24,7 @@ static const char *const k_volumeTrailNames[VFX_VOLUME_TRAIL_PRESET_COUNT] = {
     [VFX_VOLUME_TRAIL_THUNDER_WAKE] = "Thunder Wake",
     [VFX_VOLUME_TRAIL_VENOM_WAKE] = "Venom Wake",
     [VFX_VOLUME_TRAIL_VENOM_COLUMN] = "Venom Column",
+    [VFX_VOLUME_TRAIL_SOLAR_METEOR] = "Solar Meteor Wake",
 };
 
 static const VFX_VolumeTrailConfig k_volumeTrailPresets[VFX_VOLUME_TRAIL_PRESET_COUNT] = {
@@ -147,6 +148,14 @@ static const VFX_VolumeTrailConfig k_volumeTrailPresets[VFX_VOLUME_TRAIL_PRESET_
         .noise = 0.34f, .scroll = 0.56f, .tile = 2.35f, .opacity = 1.48f,
         .churn = 2.75f, .offset = 0.36f, .rise = 2.45f, .sway = 0.82f, .fade = 0.68f,
         .puffs = 0.54f, .puffRate = 1.15f, .bend = 0.45f, .turns = 0.68f, .tailFade = 0.58f,
+    },
+    [VFX_VOLUME_TRAIL_SOLAR_METEOR] = {
+        .kind = VFX_VOLUME_FIRE, .material = VC_MAT_FIRE,
+        .tint = {236, 74, 24, 255},
+        .radius = 0.28f, .span = 0.72f, .narrowRadius = 0.14f, .taper = 0.85f,
+        .noise = 0.26f, .scroll = 1.95f, .tile = 1.45f, .opacity = 1.32f, .emission = 1.15f,
+        .churn = 2.45f, .offset = 0.22f, .rise = 0.00f, .sway = 0.28f, .helix = 0.22f, .fade = 0.28f,
+        .aspect = 0.90f, .puffs = 0.42f, .puffRate = 2.15f, .tailFade = 0.52f,
     },
 };
 

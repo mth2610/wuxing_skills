@@ -1824,6 +1824,14 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     const Agent *selfAgent = Entity_GetAgent(player->agentId);
     if (selfAgent)
         player->position = selfAgent->position;
+    {
+        SkillAgentPoseOverride pose = { 0 };
+        if (Skill_GetAgentPoseOverride(player->agentId, &pose) && pose.overridePos)
+        {
+            player->position = pose.position;
+            Entity_SetPosition(player->agentId, pose.position);
+        }
+    }
     s_animOwnerPlayer = player;
 
     {
@@ -2211,7 +2219,14 @@ void GameScreen_Draw3D(const PlayerEntity *player)
     }
     if (CharacterModel_IsLoaded())
     {
-        CharacterModel_Draw(&player->anim, player->position, Control_GetYaw(), 1.0f, WHITE);
+        SkillAgentPoseOverride drawPose = { 0 };
+        bool hasPose = Skill_GetAgentPoseOverride(player->agentId, &drawPose);
+        float drawYaw = hasPose ? drawPose.yawRadians : Control_GetYaw();
+        if (hasPose)
+            CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
+        CharacterModel_Draw(&player->anim, player->position, drawYaw, 1.0f, WHITE);
+        if (hasPose)
+            CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
     }
     else
     {

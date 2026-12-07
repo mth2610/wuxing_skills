@@ -93,6 +93,21 @@ bool VoHoc_ApplyDragonMark(int casterId, int targetId, int stacks);
 bool VoHoc_OnKhangLongConsume(int casterId, int targetId, int khangLongSkillIndex,
                               int tiemLongSkillIndex, float *outMult);
 
+/* Xích Dương Lưu Tinh Chưởng: adds `stacks` of Dương Chước Ấn (element 2, duration 4.5s).
+ * - Tương Sinh (Mộc -> Hỏa): shares Wood-to-Fire mark/Poison feed budget.
+ * - At 3 stacks (Nhật Viêm Bạo): triggers 6.0 HP Burn over 3.0s, clears stacks,
+ *   sets 3.0s immunity, and bursts solar embers + mini shockwave.
+ * - Tiểu Thành (>= 4 pieces) — Phản Lực Dư Nhiệt: refunds 8 Mana and grants +20% Haste
+ *   for 2.0s (6s ICD). */
+bool VoHoc_ApplySolarMark(int casterId, int targetId, int stacks);
+
+/* Lưu Tinh Giáng Thế Chưởng finisher hook: consumes Dương Chước Ấn on target.
+ * - Base: +10% slam multiplier per stack consumed (max +30%).
+ * - Đại Thành (7/7 pieces) — Lưu Tinh Liên Hoàn: if >= 3 stacks consumed, cuts
+ *   Lưu Tinh cooldown by 45% (10s ICD) and resets Xích Dương Điểm Chưởng cooldown. */
+bool VoHoc_OnLuuTinhConsume(int casterId, int targetId, int luuTinhSkillIndex,
+                            int diemChuongSkillIndex, float *outMult);
+
 #ifdef __cplusplus
 }
 #endif

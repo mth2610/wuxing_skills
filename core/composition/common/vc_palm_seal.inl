@@ -183,6 +183,14 @@ static void PalmSeal_ResolvePalette(VC_MaterialId matId, Vector3 *outShadow,
         *outGlow   = (Vector3){ 0.500f, 1.000f, 0.380f };
         return;
     }
+    if (matId == VC_MAT_FIRE) {
+        // Xích Dương Lưu Tinh palette: charred-obsidian soot carrier (bright-bg darken%),
+        // vermilion-crimson body, incandescent solar-gold Lao Gong core
+        *outShadow = (Vector3){ 0.055f, 0.016f, 0.014f };
+        *outBody   = (Vector3){ 0.880f, 0.240f, 0.080f };
+        *outGlow   = (Vector3){ 1.000f, 0.840f, 0.420f };
+        return;
+    }
     const VFX_ElementMaterial *m = VFX_Material(matId);
     Vector4 b = ColorNormalize(m->body);
     Vector4 g = ColorNormalize(m->glow);

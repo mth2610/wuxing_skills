@@ -3199,14 +3199,38 @@ static bool CharacterClipMatrix(Model model, Vector3 position, float yawDegrees,
 #endif
 }
 
+static float s_bodyPitchRad = 0.0f;
+static float s_bodyRollRad  = 0.0f;
+static float s_bodyPivotY   = 0.0f;
+
+void CharacterModel_SetBodyTilt(float pitchRadians, float rollRadians, float pivotY)
+{
+    s_bodyPitchRad = isfinite(pitchRadians) ? pitchRadians : 0.0f;
+    s_bodyRollRad  = isfinite(rollRadians)  ? rollRadians  : 0.0f;
+    s_bodyPivotY   = isfinite(pivotY)       ? pivotY       : 0.0f;
+}
+
 static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegrees, float scale,
                                    Color tint, uint32_t hiddenMeshes)
 {
     const Vector3 axis = {0.0f, 1.0f, 0.0f};
     const Vector3 size = {scale, scale, scale};
+    const bool hasTilt = (fabsf(s_bodyPitchRad) > 1e-4f || fabsf(s_bodyRollRad) > 1e-4f);
+    if (hasTilt)
+    {
+        rlPushMatrix();
+        rlTranslatef(position.x, position.y + s_bodyPivotY * scale, position.z);
+        rlRotatef(yawDegrees, 0.0f, 1.0f, 0.0f);
+        rlRotatef(s_bodyPitchRad * RAD2DEG, 1.0f, 0.0f, 0.0f);
+        rlRotatef(s_bodyRollRad * RAD2DEG, 0.0f, 0.0f, 1.0f);
+        rlTranslatef(0.0f, -s_bodyPivotY * scale, 0.0f);
+        position = (Vector3){0.0f, 0.0f, 0.0f};
+        yawDegrees = 0.0f;
+    }
     if (!hiddenMeshes)
     {
         DrawModelEx(model, position, axis, yawDegrees, size, tint);
+        if (hasTilt) rlPopMatrix();
         return;
     }
 
@@ -3221,6 +3245,7 @@ static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegre
         part.meshMaterial = model.meshMaterial ? &model.meshMaterial[m] : &defaultMaterial;
         DrawModelEx(part, position, axis, yawDegrees, size, tint);
     }
+    if (hasTilt) rlPopMatrix();
 }
 
 static void CharacterModel_DrawCustomInternal(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -3318,6 +3343,14 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
 
         Matrix matScale = MatrixScale(scale, scale, scale);
         Matrix matRotation = MatrixRotate((Vector3){0.0f, 1.0f, 0.0f}, yawRadians);
+        if (fabsf(s_bodyPitchRad) > 1e-4f || fabsf(s_bodyRollRad) > 1e-4f)
+        {
+            Matrix toPivot   = MatrixTranslate(0.0f, -s_bodyPivotY * scale, 0.0f);
+            Matrix rotLocal  = MatrixMultiply(MatrixRotateZ(s_bodyRollRad), MatrixRotateX(s_bodyPitchRad));
+            Matrix fromPivot = MatrixTranslate(0.0f,  s_bodyPivotY * scale, 0.0f);
+            Matrix matTilt   = MatrixMultiply(MatrixMultiply(toPivot, rotLocal), fromPivot);
+            matRotation = MatrixMultiply(matTilt, matRotation);
+        }
         Matrix matTranslation = MatrixTranslate(position.x, position.y, position.z);
         Matrix matTransform = MatrixMultiply(MatrixMultiply(matScale, matRotation), matTranslation);
         Matrix finalTransform = MatrixMultiply(customModel.transform, matTransform);

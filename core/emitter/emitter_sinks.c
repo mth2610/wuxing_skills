@@ -1,4 +1,11 @@
 #include "core/emitter/emitter_sinks.h"
+static float EmissionSink_NextRand01(uint32_t *rng) {
+    uint32_t s = (*rng == 0u) ? 0x9E3779B9u : *rng;
+    s = s * 1664525u + 1013904223u;
+    *rng = s;
+    return (float)((s >> 8) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
 bool EmissionSink_Particle(void *user,const EmissionSpawn *spawn) {
     EmissionParticleSink *sink=user;
     if(!sink||!spawn||!spawn->spawnTemplate||
@@ -6,6 +13,37 @@ bool EmissionSink_Particle(void *user,const EmissionSpawn *spawn) {
        ParticleManager_GetEmitterStatus(sink->emitter)!=PARTICLE_EMITTER_OK) return false;
     ParticleConfig particle=*(const ParticleConfig *)spawn->spawnTemplate;
     particle.position=particle.physics.position=spawn->sample.position;
+    if(sink->randomizePhase) {
+        float r0 = EmissionSink_NextRand01(&sink->rng);
+        float r1 = EmissionSink_NextRand01(&sink->rng);
+        float r2 = EmissionSink_NextRand01(&sink->rng);
+        float r3 = EmissionSink_NextRand01(&sink->rng);
+        if(particle.spriteAnim && particle.spriteAnim->frameCount > 0) {
+            float fps = particle.spriteAnim->fps > 0.01f ? particle.spriteAnim->fps : 24.0f;
+            float dur = (float)particle.spriteAnim->frameCount / fps;
+            particle.spriteAnimPhase = r0 * dur * 0.72f;
+            particle.spriteAnimRate = 0.84f + 0.30f * r1;
+            particle.spriteFlipX = (r2 < 0.5f);
+            particle.animation.spriteAnimRate = particle.spriteAnimRate;
+            particle.animation.spriteFlipX = particle.spriteFlipX;
+        }
+        if(particle.render.volumeSheet >= 5) {
+            unsigned char seedByte = (unsigned char)(r0 * 255.0f);
+            particle.colorStart.b = seedByte;
+            particle.colorEnd.b = seedByte;
+            particle.render.colorStart.b = seedByte;
+            particle.render.colorEnd.b = seedByte;
+        }
+        float radScale = 0.82f + 0.38f * r3;
+        if(particle.radius > 0.0f) particle.radius *= radScale;
+        if(particle.geometry.radius > 0.0f) particle.geometry.radius *= radScale;
+        float aspect = particle.render.facingAspect > 0.0f ? particle.render.facingAspect : particle.facingAspect;
+        float stretch = particle.render.stretchStrength > 0.0f ? particle.render.stretchStrength : particle.stretchStrength;
+        if(stretch <= 0.0f && aspect <= 1.05f) {
+            particle.rotation = r2 * 6.2831853f;
+            particle.angularVelocity = (r1 - 0.5f) * 1.4f;
+        }
+    }
     bool hasRad = fabsf(sink->initialSpeed) > 1e-4f;
     bool hasSwirl = fabsf(sink->swirlSpeed) > 1e-4f;
     if(hasRad || hasSwirl) {

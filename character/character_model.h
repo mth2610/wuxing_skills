@@ -144,6 +144,11 @@ void CharacterModel_PrintInfo(void);
 // scaled by `scale`. No-op if CharacterModel_IsLoaded() is false.
 void CharacterModel_Draw(const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint);
 
+// Optional draw-scoped body pitch/roll tilt pivoted around local (0, pivotY, 0).
+// +pitchRadians pitches the torso/head forward along facing direction (e.g. headfirst dive).
+// Callers must reset to (0, 0, 0) immediately after CharacterModel_Draw.
+void CharacterModel_SetBodyTilt(float pitchRadians, float rollRadians, float pivotY);
+
 // Draws an arbitrary humanoid Model (boss, minion, hero) posed per state using
 // the shared animation clips loaded by CharacterModel.
 void CharacterModel_DrawCustom(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint);

@@ -350,6 +350,20 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "NDTC_XA_ANH_DOC_CHUONG", 0, {
     }},
+    { "XDLC_DUONG_VIEM_TU_KHI", 0, {
+    }},
+    { "XDLC_HOA_VAN_PHAN_CHUONG", 0, {
+    }},
+    { "XDLC_LIET_HOA_XUNG_THIEN", 0, {
+    }},
+    { "XDLC_LUU_TINH_GIANG_THE", 0, {
+    }},
+    { "XDLC_PHAN_DIA_LIET_DIEM", 0, {
+    }},
+    { "XDLC_XICH_DUONG_DIEM_CHUONG", 0, {
+    }},
+    { "XDLC_XICH_VIEM_HO_TAM", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

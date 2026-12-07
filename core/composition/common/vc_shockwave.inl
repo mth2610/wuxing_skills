@@ -9,17 +9,19 @@ typedef struct {
 } ShockwaveStyle;
 
 static const ShockwaveStyle k_shockwaveStyles[VFX_SHOCKWAVE_VARIANT_COUNT] = {
-    [VFX_SHOCKWAVE_SWORD_QI]    = {{0.10f, 0.55f, 1.00f}, {0.90f, 0.98f, 1.00f}, {0.02f, 0.16f, 0.52f},  2.8f},
-    [VFX_SHOCKWAVE_GOLD]        = {{1.00f, 0.55f, 0.08f}, {1.00f, 0.94f, 0.66f}, {0.55f, 0.16f, 0.01f},  1.2f},
-    [VFX_SHOCKWAVE_BLOOD]       = {{0.90f, 0.03f, 0.10f}, {1.00f, 0.43f, 0.29f}, {0.36f, 0.00f, 0.03f}, -3.2f},
-    [VFX_SHOCKWAVE_FROST]       = {{0.22f, 0.66f, 1.00f}, {0.91f, 0.99f, 1.00f}, {0.03f, 0.22f, 0.54f},  0.35f},
-    [VFX_SHOCKWAVE_THUNDER]     = {{0.52f, 0.20f, 1.00f}, {0.95f, 0.90f, 1.00f}, {0.18f, 0.03f, 0.52f},  0.8f},
-    [VFX_SHOCKWAVE_EIGHT_WINDS] = {{0.04f, 0.85f, 0.64f}, {0.86f, 1.00f, 0.96f}, {0.01f, 0.28f, 0.24f},  1.0f},
+    [VFX_SHOCKWAVE_SWORD_QI]      = {{0.10f, 0.55f, 1.00f}, {0.90f, 0.98f, 1.00f}, {0.02f, 0.16f, 0.52f},  2.8f},
+    [VFX_SHOCKWAVE_GOLD]          = {{1.00f, 0.55f, 0.08f}, {1.00f, 0.94f, 0.66f}, {0.55f, 0.16f, 0.01f},  1.2f},
+    [VFX_SHOCKWAVE_BLOOD]         = {{0.90f, 0.03f, 0.10f}, {1.00f, 0.43f, 0.29f}, {0.36f, 0.00f, 0.03f}, -3.2f},
+    [VFX_SHOCKWAVE_FROST]         = {{0.22f, 0.66f, 1.00f}, {0.91f, 0.99f, 1.00f}, {0.03f, 0.22f, 0.54f},  0.35f},
+    [VFX_SHOCKWAVE_THUNDER]       = {{0.52f, 0.20f, 1.00f}, {0.95f, 0.90f, 1.00f}, {0.18f, 0.03f, 0.52f},  0.8f},
+    [VFX_SHOCKWAVE_EIGHT_WINDS]   = {{0.04f, 0.85f, 0.64f}, {0.86f, 1.00f, 0.96f}, {0.01f, 0.28f, 0.24f},  1.0f},
+    [VFX_SHOCKWAVE_SOLAR_INFERNO] = {{0.96f, 0.28f, 0.06f}, {1.00f, 0.86f, 0.46f}, {0.14f, 0.03f, 0.02f},  1.9f},
 };
 
 static const char *k_shockwaveNames[VFX_SHOCKWAVE_VARIANT_COUNT] = {
     "KIEM KHI TRAM", "KIM QUANG CHAN", "HUYET MA SAT",
-    "HAN BANG CHAN", "CUU THIEN LOI KIEP", "BAT PHUONG CHAN"
+    "HAN BANG CHAN", "CUU THIEN LOI KIEP", "BAT PHUONG CHAN",
+    "XICH DUONG LIET CHAN"
 };
 
 static const char *const k_shockwaveShapeNames[VFX_SHOCKWAVE_SHAPE_COUNT] = {

@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HEADER = (ROOT / 'core/composition/visual_composer.h').read_text()
-ENUMS = '\n'.join(re.search(r'typedef enum \{[^}]*\} '+name+r';', HEADER, re.S).group() for name in ('VFX_GuidedOutput','VFX_GuidedPattern','VFX_GuidedTrailStyle','VFX_GuidedTrailMotion','VFX_GuidedTrailAlign'))
+ENUMS = '\n'.join(re.search(r'typedef enum \{[^}]*\} '+name+r';', HEADER, re.S).group() for name in ('VFX_GuidedOutput','VFX_GuidedPattern','VFX_GuidedTrailStyle','VFX_GuidedTrailMotion','VFX_GuidedTrailAlign','VFX_GuidedParticleStyle','VFX_GuidedSourceShape'))
 CONFIG = ENUMS + re.search(r'typedef struct VFX_GuidedParticleConfig \{.*?\} VFX_GuidedParticleConfig;', HEADER, re.S).group() + '\ntypedef VFX_GuidedParticleConfig VFX_GuidedMotionConfig;\n'
 STUBS = r'''
 #include "raylib.h"
@@ -37,14 +37,25 @@ static ParticleEmitterDesc descriptors[128];
 static bool emitterActive[128], failEmitter, failField;
 static ParticleConfig particles[4096];
 static TrailRibbonConfig ribbons[4096];
-static int particleCount,ribbonCount,fieldCount,fieldStopped,styleCalls;
+static int particleCount,ribbonCount,fieldCount,fieldStopped,styleCalls,particleStyleCalls;
 static TrailPresetId lastStyle;
+static int lastParticleStyle;
 bool VFX_TrailRibbonApplyPreset(TrailRibbonConfig *r,TrailPresetId preset,VC_MaterialId mat){
  (void)mat;styleCalls++;lastStyle=preset;r->appearance.enabled=true;r->appearance.layerCount=3;return true;
 }
 int VFX_TrailPresetStrandCount(TrailPresetId preset){(void)preset;return 1;}
 bool VFX_TrailRibbonApplyStrandPreset(TrailRibbonConfig *r,TrailPresetId preset,int strand,VC_MaterialId mat){
  (void)strand;return VFX_TrailRibbonApplyPreset(r,preset,mat);
+}
+bool VFX_GuidedParticleApplyStyle(ParticleConfig *p,int style,VC_MaterialId mat){
+ (void)mat;if(!p||style<0||style>=10)return false;
+ particleStyleCalls++;lastParticleStyle=style;
+ if(style==1||style==2) p->render.volumeSheet=(style==1)?5:6;
+ else if(style>=3&&style<=5) p->render.volumeSheet=4;
+ else if(style==6) p->render.stretchStrength=0.26f;
+ else if(style==8) p->render.volumeSheet=3;
+ else if(style==9) p->render.volumeSheet=7;
+ return true;
 }
 static FieldDesc capturedField;
 static MotionFrameRegistry frames;
@@ -88,6 +99,9 @@ static Matrix MatrixMultiply(Matrix a,Matrix b){
  return (Matrix){.m0=x.x,.m1=x.y,.m2=x.z,.m4=y.x,.m5=y.y,.m6=y.z,.m8=z.x,.m9=z.y,.m10=z.z,.m12=p.x,.m13=p.y,.m14=p.z,.m15=1};
 }
 static Vector3 Vector3Transform(Vector3 p,Matrix m){return MotionFrame_TransformPoint(m,p);}
+static inline float Vector3LengthSqr(Vector3 v){return v.x*v.x+v.y*v.y+v.z*v.z;}
+#include "core/granular/granular_sim.h"
+int GranularSim_AppendCluster(const GranularGrainState *g,int n,Vector3 p,Vector3 nm){(void)g;(void)p;(void)nm;return n;}
 static Mesh GenMeshSphere(float r,int rings,int slices){(void)r;(void)rings;(void)slices;return (Mesh){0};}
 static void UnloadMesh(Mesh m){(void)m;}
 void MeshAdjacency_Build(MeshAdjacency *a,Mesh m){(void)m;*a=(MeshAdjacency){.count=2,.vertices={{1,0,0},{-1,0,0}},.neighborCount={1,1},.neighbors={{1},{0}}};}
@@ -107,12 +121,14 @@ OWNERSHIP = r'''
 static TrailAttachmentHandle s_ownedAttachments[TRAIL_ATTACHMENT_CAPACITY];
 #include "core/trails/trail_ribbon_gpu.h"
 static struct {bool active;int gpuSlot;} s_ribbons[TRAIL_RIBBON_GPU_CAPACITY];
+static int s_trailToRibbonSlot[TRAIL_RIBBON_GPU_CAPACITY];
+static void EnsureLookupInitialized(void){}
 void TrailRibbonGpu_Kill(int slot){(void)slot;assert(0);}
 ''' + ''.join(trail_function(name) for name in ('TrailAttachment_Create','TrailAttachment_Destroy','TrailRibbonSystem_Reset'))
 MAIN = r'''
 static int ActiveEmitters(void){int n=0;for(int i=0;i<128;i++)n+=emitterActive[i];return n;}
 static int ActiveCasts(void){int n=0;for(int i=0;i<VC_GUIDED_MAX_STREAMS;i++)n+=s_guidedStreams[i].active;return n;}
-static void Reset(void){assert(!ActiveCasts()&&!ActiveEmitters());EmissionSystem_Init();particleCount=ribbonCount=fieldCount=fieldStopped=0;failEmitter=failField=false;styleCalls=0;MotionFrame_Reset();boundFrame=0;frameBinds=0;}
+static void Reset(void){assert(!ActiveCasts()&&!ActiveEmitters());EmissionSystem_Init();particleCount=ribbonCount=fieldCount=fieldStopped=0;failEmitter=failField=false;styleCalls=0;particleStyleCalls=0;lastParticleStyle=0;MotionFrame_Reset();boundFrame=0;frameBinds=0;}
 static bool Ignore(void *u,const EmissionSpawn *s){(void)u;(void)s;return true;}
 int main(void) {
  Reset();
@@ -273,6 +289,28 @@ int main(void) {
  source=(ParticleEmissionSource){.type=PARTICLE_SOURCE_MESH_VERTEX,.mesh=&mesh};c.emissionSource=&source;
  c.frame=MotionFrame_Create(frameMatrix);assert(VFX_ComposeGuidedMotionEx(&c));
  Near(particles[0].position.x,3);Near(particles[0].position.y,1);Near(ribbons[0].headPosition.x,3);Near(ribbons[0].headPosition.y,1);
+ /* Particle styles, horizontal ring source, per-particle life cap & validation. */
+ for(int ps=1;ps<VFX_GUIDED_PARTICLE_STYLE_COUNT;ps++) {
+   Reset();c=VFX_GuidedMotion_DefaultConfig();c.output=VFX_GUIDED_PARTICLES;
+   c.count=8;c.emitDuration=0;c.particleStyle=ps;c.particleLifetime=0.75f;
+   c.emissionShape=VFX_GUIDED_SOURCE_RING;c.formationRadius=3.0f;c.source=(Vector3){1,0.4f,2};
+   assert(VFX_ComposeGuidedMotionEx(&c));
+   assert(particleStyleCalls==1 && lastParticleStyle==ps && particleCount==8);
+   for(int k=0;k<8;k++) {
+     Near(particles[k].position.y,0.4f);
+     float dx=particles[k].position.x-1.0f, dz=particles[k].position.z-2.0f;
+     assert(sqrtf(dx*dx+dz*dz)<=3.001f);
+     Near(particles[k].lifetime,0.75f);
+   }
+ }
+ Reset();c=VFX_GuidedMotion_DefaultConfig();c.output=VFX_GUIDED_PARTICLES;c.particleStyle=VFX_GUIDED_PARTICLE_STYLE_COUNT;
+ assert(!VFX_ComposeGuidedMotionEx(&c)&&fieldCount==0&&particleStyleCalls==0);
+ Reset();c=VFX_GuidedMotion_DefaultConfig();c.output=VFX_GUIDED_TRAILS;c.particleStyle=VFX_GUIDED_PARTICLE_STYLE_COUNT;
+ assert(VFX_ComposeGuidedMotionEx(&c)&&particleStyleCalls==0);
+ Reset();c=VFX_GuidedMotion_DefaultConfig();c.emissionShape=VFX_GUIDED_SOURCE_SHAPE_COUNT;
+ assert(!VFX_ComposeGuidedMotionEx(&c)&&fieldCount==0);
+ Reset();c=VFX_GuidedMotion_DefaultConfig();c.particleLifetime=-0.5f;
+ assert(!VFX_ComposeGuidedMotionEx(&c)&&fieldCount==0);
  puts("Guided Motion production composition: independent totals, copied ownership, shared sources, compatibility and rollback PASS");
 }
 '''

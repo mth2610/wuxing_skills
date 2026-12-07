@@ -320,4 +320,22 @@ typedef const struct CharacterAnimState* (*AgentAnimProviderFn)(int agentId);
 void SkillManager_SetAgentAnimProvider(AgentAnimProviderFn fn);
 const struct CharacterAnimState* SkillManager_GetAgentAnim(int agentId);
 
+// Optional skill-driven aerial / acrobatic body pose override (e.g. headfirst
+// sky-dive palm barrage). Consumed by game_screen / sandbox_core when syncing
+// caster position & calling CharacterModel_Draw; cleared automatically on abort
+// or skill completion.
+typedef struct {
+    bool    active;
+    bool    overridePos;
+    Vector3 position;
+    float   yawRadians;
+    float   pitchRadians; // +pitch leans torso/head forward along facing direction
+    float   rollRadians;
+    float   pivotY;       // local pivot height (e.g. 0.90m pelvis)
+} SkillAgentPoseOverride;
+
+void Skill_SetAgentPoseOverride(int agentId, const SkillAgentPoseOverride *pose);
+void Skill_ClearAgentPoseOverride(int agentId);
+bool Skill_GetAgentPoseOverride(int agentId, SkillAgentPoseOverride *outPose);
+
 #endif // SKILL_MANAGER_H

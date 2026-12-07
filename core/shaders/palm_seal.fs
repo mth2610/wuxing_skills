@@ -147,7 +147,8 @@ void main()
                        * totalMask * densityMul * impactFlash;
         if (glowMask < 0.004) discard;
         vec3 hotCol = mix(u_bodyColor, u_glowColor, clamp(veinLine * 0.85 + laoGong * 0.95 + palmEdgeGlow * 0.45, 0.0, 1.0));
-        hotCol = mix(hotCol, vec3(0.90, 1.00, 0.86), clamp(laoGong * 0.65 * (isStamp ? exp(-t * 10.0) : 0.35), 0.0, 1.0));
+        vec3 coreApex = mix(u_glowColor, vec3(1.0), 0.72);
+        hotCol = mix(hotCol, coreApex, clamp(laoGong * 0.65 * (isStamp ? exp(-t * 10.0) : 0.35), 0.0, 1.0));
         vec3 glow = VFX_TonemapSafeEmission(hotCol, emissionGain, glowMask);
         finalColor = VFX_ResolvePremultiplied(vec3(0.0), 1.0, 0.0, glow, 1.0, 1.0);
         return;

@@ -48,7 +48,7 @@ static float g_skillManagerTime = 0.0f;
 
 #define MAX_FLOATING_TEXTS 64
 #define MAX_TEMP_PROJECTILES 128
-#define MAX_SKILLS 64
+#define MAX_SKILLS 128
 
 typedef struct
 {
@@ -144,8 +144,9 @@ static float skillCooldownRemaining[MAX_SKILLS][SKILL_MANAGER_MAX_AGENTS];
 /* Sparse active agents: same per-tick float subtraction as the old array.
  * The mask is updated transactionally whenever a cooldown changes. */
 #define COOLDOWN_WORDS ((SKILL_MANAGER_MAX_AGENTS + 31) / 32)
+#define SKILL_BITSET_WORDS ((MAX_SKILLS + 63) / 64)
 static uint32_t s_cooldownMask[MAX_SKILLS][COOLDOWN_WORDS];
-static uint64_t s_activeCooldownSkills;
+static uint64_t s_activeCooldownSkills[SKILL_BITSET_WORDS];
 static unsigned LowBit32(uint32_t bits)
 {
 #if defined(__GNUC__) || defined(__clang__)
@@ -159,46 +160,50 @@ static void SetCooldownValue(int skill, int agent, float seconds)
   skillCooldownRemaining[skill][agent] = seconds;
   uint32_t *word = &s_cooldownMask[skill][agent/32];
   uint32_t bit = UINT32_C(1) << (agent%32);
-  uint64_t skillBit = UINT64_C(1) << skill;
-  if (seconds > 0.0f) { *word |= bit; s_activeCooldownSkills |= skillBit; }
+  int skillWord = skill / 64;
+  uint64_t skillBit = UINT64_C(1) << (skill % 64);
+  if (seconds > 0.0f) { *word |= bit; s_activeCooldownSkills[skillWord] |= skillBit; }
   else {
     *word &= ~bit;
     if (!*word) {
       for (int w=0; w<COOLDOWN_WORDS; ++w) if (s_cooldownMask[skill][w]) return;
-      s_activeCooldownSkills &= ~skillBit;
+      s_activeCooldownSkills[skillWord] &= ~skillBit;
     }
   }
 }
 static void TickCooldowns(float dt)
 {
-  uint64_t skills=s_activeCooldownSkills;
-  while (skills) {
-    uint32_t lo=(uint32_t)skills;
-    int s=(int)(lo ? LowBit32(lo) : 32u+LowBit32((uint32_t)(skills>>32)));
-    skills &= skills-1;
-    if (s >= registeredSkillCount) continue;
-    bool any=false;
-    for (int w=0; w<COOLDOWN_WORDS; ++w) {
-      uint32_t bits=s_cooldownMask[s][w], alive=bits;
-      if (bits == UINT32_MAX) {
-        // Dense fast path: no bit scan for a completely occupied word.
-        float *row=&skillCooldownRemaining[s][w*32];
-        for (unsigned b=0; b<32; ++b) {
-          float rem=row[b]-dt;
-          if (rem<=0.0f) { rem=0.0f; alive &= ~(UINT32_C(1)<<b); }
-          row[b]=rem;
+  for (int sw = 0; sw < SKILL_BITSET_WORDS; ++sw) {
+    uint64_t skills = s_activeCooldownSkills[sw];
+    while (skills) {
+      uint32_t lo = (uint32_t)skills;
+      int bitIdx = (int)(lo ? LowBit32(lo) : 32u + LowBit32((uint32_t)(skills >> 32)));
+      skills &= skills - 1;
+      int s = sw * 64 + bitIdx;
+      if (s >= registeredSkillCount) continue;
+      bool any = false;
+      for (int w = 0; w < COOLDOWN_WORDS; ++w) {
+        uint32_t bits = s_cooldownMask[s][w], alive = bits;
+        if (bits == UINT32_MAX) {
+          // Dense fast path: no bit scan for a completely occupied word.
+          float *row = &skillCooldownRemaining[s][w * 32];
+          for (unsigned b = 0; b < 32; ++b) {
+            float rem = row[b] - dt;
+            if (rem <= 0.0f) { rem = 0.0f; alive &= ~(UINT32_C(1) << b); }
+            row[b] = rem;
+          }
+        } else while (bits) {
+          unsigned b = LowBit32(bits); bits &= bits - 1;
+          int a = w * 32 + (int)b;
+          float rem = skillCooldownRemaining[s][a] - dt;
+          if (rem <= 0.0f) { rem = 0.0f; alive &= ~(UINT32_C(1) << b); }
+          skillCooldownRemaining[s][a] = rem;
         }
-      } else while (bits) {
-        unsigned b=LowBit32(bits); bits &= bits-1;
-        int a=w*32+(int)b;
-        float rem=skillCooldownRemaining[s][a]-dt;
-        if (rem <= 0.0f) { rem=0.0f; alive &= ~(UINT32_C(1)<<b); }
-        skillCooldownRemaining[s][a]=rem;
+        s_cooldownMask[s][w] = alive;
+        any |= alive != 0;
       }
-      s_cooldownMask[s][w]=alive;
-      any |= alive!=0;
+      if (!any) s_activeCooldownSkills[sw] &= ~(UINT64_C(1) << bitIdx);
     }
-    if (!any) s_activeCooldownSkills &= ~(UINT64_C(1)<<s);
   }
 }
 
@@ -455,7 +460,7 @@ void InitSkillManager(int screenWidth, int screenHeight)
   EnsureBuiltInRegistered();
   memset(skillCooldownRemaining,0,sizeof(skillCooldownRemaining));
   memset(s_cooldownMask,0,sizeof(s_cooldownMask));
-  s_activeCooldownSkills=0;
+  memset(s_activeCooldownSkills, 0, sizeof(s_activeCooldownSkills));
   SkillManager_InvalidateShaderCache();
   g_skillManagerTime=0.0f;
   for (int i = 0; i < registeredSkillCount; i++)
@@ -1818,4 +1823,37 @@ const struct CharacterAnimState* SkillManager_GetAgentAnim(int agentId)
   if (!s_agentAnimProvider)
     return NULL;
   return s_agentAnimProvider(agentId);
+}
+
+#define MAX_SKILL_POSE_OVERRIDES 256
+static SkillAgentPoseOverride s_agentPoseOverrides[MAX_SKILL_POSE_OVERRIDES];
+
+void Skill_SetAgentPoseOverride(int agentId, const SkillAgentPoseOverride *pose)
+{
+  if (agentId < 0 || agentId >= MAX_SKILL_POSE_OVERRIDES)
+    return;
+  if (!pose || !pose->active) {
+    s_agentPoseOverrides[agentId] = (SkillAgentPoseOverride){ 0 };
+    return;
+  }
+  s_agentPoseOverrides[agentId] = *pose;
+  s_agentPoseOverrides[agentId].active = true;
+}
+
+void Skill_ClearAgentPoseOverride(int agentId)
+{
+  if (agentId < 0 || agentId >= MAX_SKILL_POSE_OVERRIDES)
+    return;
+  s_agentPoseOverrides[agentId] = (SkillAgentPoseOverride){ 0 };
+}
+
+bool Skill_GetAgentPoseOverride(int agentId, SkillAgentPoseOverride *outPose)
+{
+  if (agentId < 0 || agentId >= MAX_SKILL_POSE_OVERRIDES)
+    return false;
+  if (!s_agentPoseOverrides[agentId].active)
+    return false;
+  if (outPose)
+    *outPose = s_agentPoseOverrides[agentId];
+  return true;
 }

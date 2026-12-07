@@ -56,6 +56,7 @@
 #include "common/vc_combat_readability.inl"
 #include "common/vc_martial_shockcone.inl"
 #include "fire/flame_volume.inl"   // F3 — owns its fallback smoke sprites
+#include "common/vc_guided_particle_presets.inl" // GuidedMotion particle styles (reuses FVol noise/LUT)
 #include "fire/vc_fireball_burst.inl" // one-shot primary; shares FVol's owned packed-sheet assets
 
 // ── Restored after F0 (owner, 28/07/2026) ───────────────────────────────────
@@ -72,6 +73,9 @@
 #include "water/vc_hydro_tether.inl"
 #include "water/vc_water_mirror.inl"
 #include "fire/vc_fire_martial.inl"
+#include "fire/vc_meteor_dive_cone.inl"
+#include "fire/vc_fire_ring_blade.inl"
+#include "fire/vc_solar_orbit_flares.inl"
 #include "wood/wood.inl"
 #include "taiji/vc_black_hole.inl"
 
@@ -280,6 +284,9 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_HydroTether_Update(dt);
     VC_WaterMirror_Update(dt);
     VC_FireMartial_Update(dt);
+    VC_MeteorDiveCone_Update(dt);
+    VC_FireRingBlade_Update(dt);
+    VC_SolarOrbitFlares_Update(dt);
     VC_Talisman_Update(dt);
     VC_InkSpread_Update(dt);
     VC_QiStrands_Update(dt);
@@ -366,6 +373,9 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_HydroTether_Draw3D(cam);
     VC_WaterMirror_Draw3D(cam);
     VC_FireMartial_Draw3D(cam);
+    VC_MeteorDiveCone_Draw3D(cam);
+    VC_FireRingBlade_Draw3D(cam);
+    VC_SolarOrbitFlares_Draw3D(cam);
     VC_Talisman_Draw3D(cam);
     VC_InkSpread_Draw3D(cam);
     VC_QiStrands_Draw3D(cam);

@@ -13,7 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define MAX_PROFILE_SKILLS 64
+#define MAX_PROFILE_SKILLS 128
 #define PROFILE_SKILL_SLOTS 7
 #define PROFILE_STRIKE_SLOTS 5
 #define PROFILE_BUFF_SLOTS   2

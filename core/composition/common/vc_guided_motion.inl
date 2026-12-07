@@ -30,6 +30,23 @@ typedef struct {
 static VC_GuidedStream s_guidedStreams[VC_GUIDED_MAX_STREAMS];
 static MeshAdjacency s_guidedSourceMesh;
 static bool s_guidedSourceReady;
+static MeshAdjacency s_guidedRingMesh;
+static bool s_guidedRingReady;
+
+static void VC_GuidedEnsureRingSource(void) {
+  if (s_guidedRingReady) return;
+  const int N = 32;
+  memset(&s_guidedRingMesh, 0, sizeof(s_guidedRingMesh));
+  s_guidedRingMesh.count = N;
+  for (int i = 0; i < N; i++) {
+    float ang = (float)i * (6.28318530718f / (float)N);
+    s_guidedRingMesh.vertices[i] = (Vector3){ cosf(ang), 0.0f, sinf(ang) };
+    s_guidedRingMesh.neighbors[i][0] = (unsigned short)((i + N - 1) % N);
+    s_guidedRingMesh.neighbors[i][1] = (unsigned short)((i + 1) % N);
+    s_guidedRingMesh.neighborCount[i] = 2;
+  }
+  s_guidedRingReady = true;
+}
 VFX_GuidedParticleConfig VFX_GuidedParticle_DefaultConfig(void) {
   VFX_GuidedParticleConfig c = {0};
   c.source = (Vector3){-2, 1, 0};
@@ -323,6 +340,19 @@ int VFX_GuidedMotion_GetParams(VFX_GuidedMotionConfig *c,VFX_ParamDef *out,int m
   static const char *const outputNames[]={"Particles","Trails","Particles + trails"};
   static const char *const patternNames[]={"Route","Orbit","Airflow","Converge","Blast"};
   static const char *const trailMotionNames[]={"Physical field","Smooth spline","Guided field"};
+  static const char *const particleStyleNames[]={
+      "Plain",
+      "Flame Tongue (Shader)",
+      "Flame Puff (Shader)",
+      "Fire Roil (8x8 Flipbook)",
+      "Fire Tongue (8x8 Flipbook)",
+      "Fireball (8x8 Flipbook)",
+      "Ember Sparks (Stretched)",
+      "Plasma Wisps (8x8 Flipbook)",
+      "Dense Smoke (8x8 Flipbook)",
+      "Dust Cloud (Shader)"
+  };
+  static const char *const sourceShapeNames[]={"Sphere","Ring"};
   bool splineOnly=c->output==VFX_GUIDED_TRAILS && c->motionPattern==VFX_GUIDED_ROUTE &&
     c->trailMotion==VFX_GUIDED_TRAIL_MOTION_SPLINE && !c->trailTemplate && !c->trailAttachment;
   static const char *const styleNames[] = {
@@ -384,6 +414,17 @@ int VFX_GuidedMotion_GetParams(VFX_GuidedMotionConfig *c,VFX_ParamDef *out,int m
   if(c->motionPattern==VFX_GUIDED_CONVERGE && n<max)
     out[n++]=(VFX_ParamDef){.name="Despawn at center",.group="Field",.type=VFX_PARAM_BOOL,
       .valPtr=&c->despawnAtCenter,.minInt=0,.maxInt=1};
+  if(!c->emissionSource && n<max)
+    out[n++]=(VFX_ParamDef){.name="Source shape",.group="Emission",.type=VFX_PARAM_ENUM,
+      .valPtr=&c->emissionShape,.minInt=VFX_GUIDED_SOURCE_SPHERE,.maxInt=VFX_GUIDED_SOURCE_SHAPE_COUNT-1,
+      .enumNames=sourceShapeNames,.enumCount=VFX_GUIDED_SOURCE_SHAPE_COUNT};
+  if(c->output!=VFX_GUIDED_TRAILS && !c->particleTemplate && n<max)
+    out[n++]=(VFX_ParamDef){.name="Particle style",.group="Particle",.type=VFX_PARAM_ENUM,
+      .valPtr=&c->particleStyle,.minInt=VFX_GUIDED_PARTICLE_PLAIN,.maxInt=VFX_GUIDED_PARTICLE_STYLE_COUNT-1,
+      .enumNames=particleStyleNames,.enumCount=VFX_GUIDED_PARTICLE_STYLE_COUNT};
+  if(n<max)
+    out[n++]=(VFX_ParamDef){.name="Particle life s",.group="Emission",.type=VFX_PARAM_FLOAT,
+      .valPtr=&c->particleLifetime,.minFloat=0.0f,.maxFloat=10.0f,.stepFloat=0.05f};
 #define GUIDED_TRAIL_PARAM(label,member,typeValue,lo,hi,step) \
   do {if(n<max) out[n++]=(VFX_ParamDef){.name=label,.group="Trail", \
     .type=typeValue,.valPtr=&c->member,.minFloat=lo,.maxFloat=hi,.stepFloat=step, \
@@ -414,7 +455,13 @@ int VFX_GuidedMotion_GetParams(VFX_GuidedMotionConfig *c,VFX_ParamDef *out,int m
 }
 static bool VC_GuidedMotion_Valid(const VFX_GuidedMotionConfig *c) {
   if(!c || c->output<VFX_GUIDED_PARTICLES || c->output>VFX_GUIDED_BOTH ||
-      c->motionPattern<VFX_GUIDED_ROUTE || c->motionPattern>VFX_GUIDED_BLAST) return false;
+      c->motionPattern<VFX_GUIDED_ROUTE || c->motionPattern>VFX_GUIDED_BLAST ||
+      !isfinite(c->particleLifetime) || c->particleLifetime<0) return false;
+  if(!c->emissionSource && (c->emissionShape<VFX_GUIDED_SOURCE_SPHERE ||
+      c->emissionShape>=VFX_GUIDED_SOURCE_SHAPE_COUNT)) return false;
+  if(c->output!=VFX_GUIDED_TRAILS && !c->particleTemplate &&
+      (c->particleStyle<VFX_GUIDED_PARTICLE_PLAIN ||
+       c->particleStyle>=VFX_GUIDED_PARTICLE_STYLE_COUNT)) return false;
   VFX_GuidedParticleConfig check=*c;
   if(c->output==VFX_GUIDED_TRAILS) {
     check.count=c->trailCount; check.particleRadius=1; check.renderMode=PARTICLE_RENDER_BILLBOARD;
@@ -448,17 +495,26 @@ MotionFieldHandle VFX_ComposeGuidedMotionEx(const VFX_GuidedMotionConfig *c) {
   }
   if(!s) return h;
   *s=(VC_GuidedStream){.active=true,.emitter=PARTICLE_EMITTER_INVALID};
-  if(!c->emissionSource && c->formationRadius>0 && !s_guidedSourceReady) {
-    Mesh mesh=GenMeshSphere(1,16,10);
-    MeshAdjacency_Build(&s_guidedSourceMesh,mesh); UnloadMesh(mesh);
-    s_guidedSourceReady=true;
+  if(!c->emissionSource && c->formationRadius>0) {
+    if (c->emissionShape == VFX_GUIDED_SOURCE_RING) {
+      VC_GuidedEnsureRingSource();
+    } else if (!s_guidedSourceReady) {
+      Mesh mesh=GenMeshSphere(1,16,10);
+      MeshAdjacency_Build(&s_guidedSourceMesh,mesh); UnloadMesh(mesh);
+      s_guidedSourceReady=true;
+    }
   }
   s->source.source=c->emissionSource?*c->emissionSource:c->formationRadius==0
     ?(ParticleEmissionSource){.type=PARTICLE_SOURCE_POINT,.point=c->source}
-    :(ParticleEmissionSource){
-    .type=PARTICLE_SOURCE_MESH_EDGE,.mesh=&s_guidedSourceMesh,
-    .transform=MatrixMultiply(MatrixScale(c->formationRadius,c->formationRadius,c->formationRadius),
-      MatrixTranslate(c->source.x,c->source.y,c->source.z))};
+    :(c->emissionShape == VFX_GUIDED_SOURCE_RING)
+      ?(ParticleEmissionSource){
+        .type=PARTICLE_SOURCE_MESH_EDGE,.mesh=&s_guidedRingMesh,
+        .transform=MatrixMultiply(MatrixScale(c->formationRadius,1.0f,c->formationRadius),
+          MatrixTranslate(c->source.x,c->source.y,c->source.z))}
+      :(ParticleEmissionSource){
+        .type=PARTICLE_SOURCE_MESH_EDGE,.mesh=&s_guidedSourceMesh,
+        .transform=MatrixMultiply(MatrixScale(c->formationRadius,c->formationRadius,c->formationRadius),
+          MatrixTranslate(c->source.x,c->source.y,c->source.z))};
   s->source.defaultPosition=c->particleTemplate?c->particleTemplate->position:c->source;
   s->body=c->particleTemplate
     ?(c->particleTemplate->physics.dynamics?*c->particleTemplate->physics.dynamics:(ParticleDynamicsProfile){0})
@@ -483,11 +539,17 @@ MotionFieldHandle VFX_ComposeGuidedMotionEx(const VFX_GuidedMotionConfig *c) {
       bodyLifetime = tArrival;
     }
   }
+  if(c->particleLifetime > 0.0f && c->particleLifetime < bodyLifetime) {
+    bodyLifetime = c->particleLifetime;
+  }
   s->particle=c->particleTemplate?*c->particleTemplate:(ParticleConfig){
     .position=c->source,.lifetime=bodyLifetime,.radius=c->particleRadius,
     .colorStart=VC_WithAlpha(material->body,220),.colorEnd=VC_WithAlpha(material->body,0),
     .render={.blendMode=VFX_BLEND_ALPHA,.unlit=1,.emissiveBoost=1.6f}};
   ParticleConfig *p=&s->particle;
+  if(particles && !c->particleTemplate && c->particleStyle!=VFX_GUIDED_PARTICLE_PLAIN) {
+    if(!VFX_GuidedParticleApplyStyle(p,(VFX_GuidedParticleStyle)c->particleStyle,c->material)) goto fail;
+  }
   ParticleConfig_Unify(p);
   if(c->particleTemplate) s->source.defaultPosition=p->position;
   p->physics.receiveMotionFields=true; p->physics.spatialMotionOnly=true;
@@ -565,12 +627,15 @@ MotionFieldHandle VFX_ComposeGuidedMotionEx(const VFX_GuidedMotionConfig *c) {
     if(c->motionPattern==VFX_GUIDED_CONVERGE) particleLaunchSpeed = -c->speed;
     else if(c->motionPattern==VFX_GUIDED_BLAST) particleLaunchSpeed = c->speed;
     float particleSwirl = (c->motionPattern==VFX_GUIDED_CONVERGE || c->motionPattern==VFX_GUIDED_BLAST) ? c->swirlSpeed : 0.0f;
+    bool styledParticles = !c->particleTemplate && c->particleStyle != VFX_GUIDED_PARTICLE_PLAIN;
     s->sink = (EmissionParticleSink){
       .emitter = s->emitter,
       .initialSpeed = particleLaunchSpeed,
       .center = c->source,
       .swirlAxis = field.flow.axis,
-      .swirlSpeed = particleSwirl
+      .swirlSpeed = particleSwirl,
+      .randomizePhase = styledParticles,
+      .rng = styledParticles ? (0x51A7F12Eu ^ (uint32_t)(c->particleStyle * 2654435761u)) : 0u
     };
   }
   EmissionConfig emission={.schedule=(VC_GuidedUsesTimedEmission(c) || (c->emitDuration>0 && trails>0))
@@ -586,6 +651,7 @@ MotionFieldHandle VFX_ComposeGuidedMotionEx(const VFX_GuidedMotionConfig *c) {
   if(trails) {
     float trailLaunchSpeed=c->speed;
     if(c->motionPattern==VFX_GUIDED_CONVERGE) trailLaunchSpeed=-c->speed;
+    else if(c->motionPattern==VFX_GUIDED_ORBIT) trailLaunchSpeed=0.0f;
     s->trailSink=(EmissionRibbonSink){
       .trailAlign=c->trailAlign,
       .trailAlignAngleDeg=c->trailAlignAngleDeg,

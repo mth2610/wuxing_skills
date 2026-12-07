@@ -239,9 +239,14 @@ static const char *s_guidedFixturePresetNames[] = {
     "Ice shard ribbon (Han Bang)", "Wind blade ribbon (Phong Nhan)",
     "Cross beam ribbon (Thap Tu)", "Demonic smoke ribbon (Ma Khi)",
     "Taiji ribbon (Thai Cuc)", "Galaxy nebula ribbon (Tinh Ha)",
-    "Wisp ribbon", "Backdrop ribbon", "Magic plume ribbon"
+    "Wisp ribbon", "Backdrop ribbon", "Magic plume ribbon",
+    "Fire Tongue (Shader) stream", "Fire Puff (Shader) orbit ring",
+    "Fire Roil (8x8 Flipbook) torrent", "Fire Tongue (8x8 Flipbook) converge",
+    "Fireball (8x8 Flipbook) blast", "Ember Sparks (Stretched) airflow",
+    "Plasma Wisps (8x8 Flipbook) vortex", "Dense Smoke (8x8 Flipbook) plume",
+    "Dust Cloud (Shader) swirl"
 };
-#define VFXTEST_GUIDED_PRESET_COUNT 41
+#define VFXTEST_GUIDED_PRESET_COUNT 50
 
 
 static void VFXTest_SetGuidedPreset(int preset)
@@ -486,6 +491,107 @@ static void VFXTest_SetGuidedPreset(int preset)
         s_liveGuidedMotionConfig.guideRadius = 4.0f;
         s_liveGuidedMotionConfig.gravityScale = 0.05f;
         s_liveGuidedMotionConfig.massKg = 0.004f;
+    }
+    if (preset >= 41 && preset <= 49) {
+        int styleIdx = preset - 40; /* VFX_GUIDED_PARTICLE_FLAME_TONGUE_SHADER .. DUST_CLOUD_SHADER */
+        s_liveGuidedMotionConfig.particleStyle = styleIdx;
+        s_liveGuidedMotionConfig.material = (styleIdx == VFX_GUIDED_PARTICLE_PLASMA_WISP) ? VC_MAT_LIGHTNING :
+                                            (styleIdx == VFX_GUIDED_PARTICLE_DUST_CLOUD_SHADER) ? VC_MAT_EARTH : VC_MAT_FIRE;
+        s_liveGuidedMotionConfig.gravityScale = 0.0f;
+        s_liveGuidedMotionConfig.emitDuration = 2.0f;
+        s_liveGuidedMotionConfig.duration = 3.0f;
+        s_liveGuidedMotionConfig.particleLifetime = 0.85f;
+        if (styleIdx == VFX_GUIDED_PARTICLE_FLAME_TONGUE_SHADER) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_BOTH;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_ROUTE;
+            s_liveGuidedMotionConfig.trailStyle = VFX_GUIDED_TRAIL_FIRE_JET;
+            s_liveGuidedMotionConfig.count = 120;
+            s_liveGuidedMotionConfig.trailCount = 8;
+            s_liveGuidedMotionConfig.particleRadius = 0.34f;
+            s_liveGuidedMotionConfig.speed = 9.0f;
+            s_liveGuidedMotionConfig.swirlSpeed = 6.5f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 3.5f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_FLAME_PUFF_SHADER) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_BOTH;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_ORBIT;
+            s_liveGuidedMotionConfig.emissionShape = VFX_GUIDED_SOURCE_RING;
+            s_liveGuidedMotionConfig.trailStyle = VFX_GUIDED_TRAIL_FIRE_JET;
+            s_liveGuidedMotionConfig.trailAlign = VFX_GUIDED_TRAIL_ALIGN_SURFACE;
+            s_liveGuidedMotionConfig.formationRadius = 2.6f;
+            s_liveGuidedMotionConfig.guideRadius = 3.0f;
+            s_liveGuidedMotionConfig.count = 110;
+            s_liveGuidedMotionConfig.trailCount = 10;
+            s_liveGuidedMotionConfig.particleRadius = 0.32f;
+            s_liveGuidedMotionConfig.speed = 0.0f;
+            s_liveGuidedMotionConfig.guidancePreset = GUIDE_TIGHT;
+            s_liveGuidedMotionConfig.swirlSpeed = 4.8f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 1.6f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_FIRE_ROIL_FLIPBOOK) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_PARTICLES;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_ROUTE;
+            s_liveGuidedMotionConfig.count = 64;
+            s_liveGuidedMotionConfig.particleRadius = 0.45f;
+            s_liveGuidedMotionConfig.speed = 7.5f;
+            s_liveGuidedMotionConfig.swirlSpeed = 4.8f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 2.8f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_FIRE_TONGUE_FLIPBOOK) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_BOTH;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_CONVERGE;
+            s_liveGuidedMotionConfig.emissionShape = VFX_GUIDED_SOURCE_RING;
+            s_liveGuidedMotionConfig.despawnAtCenter = true;
+            s_liveGuidedMotionConfig.trailStyle = VFX_GUIDED_TRAIL_DRAGON;
+            s_liveGuidedMotionConfig.trailAlign = VFX_GUIDED_TRAIL_ALIGN_RADIAL;
+            s_liveGuidedMotionConfig.formationRadius = 2.8f;
+            s_liveGuidedMotionConfig.guideRadius = 3.2f;
+            s_liveGuidedMotionConfig.count = 96;
+            s_liveGuidedMotionConfig.trailCount = 12;
+            s_liveGuidedMotionConfig.particleRadius = 0.30f;
+            s_liveGuidedMotionConfig.speed = 3.2f;
+            s_liveGuidedMotionConfig.swirlSpeed = 4.6f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 1.4f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_FIREBALL_FLIPBOOK) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_PARTICLES;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_BLAST;
+            s_liveGuidedMotionConfig.formationRadius = 0.25f;
+            s_liveGuidedMotionConfig.guideRadius = 3.2f;
+            s_liveGuidedMotionConfig.count = 48;
+            s_liveGuidedMotionConfig.emitDuration = 0.25f;
+            s_liveGuidedMotionConfig.particleRadius = 0.42f;
+            s_liveGuidedMotionConfig.speed = 6.0f;
+            s_liveGuidedMotionConfig.swirlSpeed = 2.0f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_EMBER_SPARK) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_PARTICLES;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_AIRFLOW;
+            s_liveGuidedMotionConfig.emissionShape = VFX_GUIDED_SOURCE_RING;
+            s_liveGuidedMotionConfig.formationRadius = 2.4f;
+            s_liveGuidedMotionConfig.guideRadius = 3.0f;
+            s_liveGuidedMotionConfig.count = 180;
+            s_liveGuidedMotionConfig.particleRadius = 0.06f;
+            s_liveGuidedMotionConfig.speed = 4.5f;
+            s_liveGuidedMotionConfig.swirlSpeed = 3.5f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 2.5f;
+        } else if (styleIdx == VFX_GUIDED_PARTICLE_PLASMA_WISP) {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_PARTICLES;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_ORBIT;
+            s_liveGuidedMotionConfig.emissionShape = VFX_GUIDED_SOURCE_RING;
+            s_liveGuidedMotionConfig.formationRadius = 2.0f;
+            s_liveGuidedMotionConfig.guideRadius = 2.5f;
+            s_liveGuidedMotionConfig.count = 96;
+            s_liveGuidedMotionConfig.particleRadius = 0.30f;
+            s_liveGuidedMotionConfig.speed = 0.0f;
+            s_liveGuidedMotionConfig.guidancePreset = GUIDE_TIGHT;
+            s_liveGuidedMotionConfig.swirlSpeed = 5.5f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 2.0f;
+        } else {
+            s_liveGuidedMotionConfig.output = VFX_GUIDED_PARTICLES;
+            s_liveGuidedMotionConfig.motionPattern = VFX_GUIDED_ROUTE;
+            s_liveGuidedMotionConfig.count = 64;
+            s_liveGuidedMotionConfig.particleRadius = 0.48f;
+            s_liveGuidedMotionConfig.speed = 5.5f;
+            s_liveGuidedMotionConfig.swirlSpeed = 3.0f;
+            s_liveGuidedMotionConfig.turbulenceSpeed = 2.2f;
+            s_liveGuidedMotionConfig.particleLifetime = 1.2f;
+        }
     }
     s_guidedRatioReferenceSpeed = s_liveGuidedMotionConfig.speed > 0.00001f
         ? s_liveGuidedMotionConfig.speed : 1.0f;
@@ -948,6 +1054,18 @@ static void VFXTest_RefreshInspectorParams(bool force)
     else if (VFXTest_IsNewFxNamed("POLLEN BURST"))
     {
         s_inspectorParamCount = VFX_PollenBurst_GetParams(VFX_PollenBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("METEOR DIVE CONE"))
+    {
+        s_inspectorParamCount = VFX_MeteorDiveCone_GetParams(VFX_MeteorDiveCone_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("FIRE RING BLADE"))
+    {
+        s_inspectorParamCount = VFX_FireRingBlade_GetParams(VFX_FireRingBlade_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("SOLAR ORBIT FLARES"))
+    {
+        s_inspectorParamCount = VFX_SolarOrbitFlares_GetParams(VFX_SolarOrbitFlares_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
     else if (VFXTest_IsNewFxNamed("RIBBON BURST"))
     {
@@ -1700,6 +1818,7 @@ static const char* s_newFxNames[] = {
     "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
+    "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES",
 };
 // @gen:newfx_names end
 
@@ -1760,7 +1879,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 4, 4, 0, 0, 5, 1, 1, 2, 2,
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 2, 2,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 2, 2, 0, 0, 0,
 };
 // @gen:newfx_categories end
 
@@ -4374,6 +4493,9 @@ void VFXTest_Draw3D(void)
               case 62: VFX_ComposeVenomSkullEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.90f, 0.0f}), (Vector3){0.62f, 0.0f, 0.78f}, progress, VFX_VenomSkull_GetLiveConfig()); break;
               case 63: VFX_ComposeVenomBubblesEx(s_prefabStartPos, (Vector3){0.0f, 0.0f, 1.0f}, progress, VFX_VenomBubbles_GetLiveConfig()); break;
               case 64: VFX_ComposePollenBurstEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.85f, 0.0f}), (Vector3){1.0f, 0.0f, 0.0f}, progress, VFX_PollenBurst_GetLiveConfig()); break;
+              case 65: VFX_ComposeMeteorDiveConeEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.45f, 0.0f}), (Vector3){0.22f, -0.95f, 0.22f}, progress, VFX_MeteorDiveCone_GetLiveConfig()); break;
+              case 66: VFX_ComposeFireRingBladeEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f}), (Vector3){0.0f, 0.0f, 1.0f}, progress, VFX_FireRingBlade_GetLiveConfig()); break;
+              case 67: VFX_ComposeSolarOrbitFlaresEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f}), progress, VFX_SolarOrbitFlares_GetLiveConfig()); break;
           }
 // @gen:newfx_draw end
         }

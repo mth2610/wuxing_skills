@@ -1097,6 +1097,32 @@ bool SkillHelper_GetBoneWorldPos(const struct CharacterAnimState *anim,
     return true;
 }
 
+bool SkillHelper_GetBoneWorldPosTilted(const struct CharacterAnimState *anim,
+                                       Vector3 charPos, float yaw,
+                                       float pitchRad, float rollRad, float pivotY,
+                                       const char *boneName, Vector3 localOffset,
+                                       Vector3 *outWorldPos)
+{
+    if (!outWorldPos || !CharacterModel_IsLoaded() || !boneName)
+        return false;
+    Matrix boneLocal = MatrixIdentity();
+    if (anim != NULL) {
+        CharacterModel_GetBoneTransform(boneName, anim, &boneLocal);
+    }
+    Matrix rot = MatrixRotateY(yaw);
+    if (fabsf(pitchRad) > 1e-4f || fabsf(rollRad) > 1e-4f) {
+        Matrix toPivot   = MatrixTranslate(0.0f, -pivotY, 0.0f);
+        Matrix rotLocal  = MatrixMultiply(MatrixRotateZ(rollRad), MatrixRotateX(pitchRad));
+        Matrix fromPivot = MatrixTranslate(0.0f,  pivotY, 0.0f);
+        Matrix matTilt   = MatrixMultiply(MatrixMultiply(toPivot, rotLocal), fromPivot);
+        rot = MatrixMultiply(matTilt, rot);
+    }
+    Matrix worldXf = MatrixMultiply(rot, MatrixTranslate(charPos.x, charPos.y, charPos.z));
+    Matrix m = MatrixMultiply(boneLocal, worldXf);
+    *outWorldPos = Vector3Transform(localOffset, m);
+    return true;
+}
+
 bool SkillHelper_SampleBoneSwingPlane(const struct CharacterAnimState *anim,
                                       Vector3 charPos, float yaw, const char *boneName,
                                       Vector3 localTipOffset, Vector3 *outPivot,

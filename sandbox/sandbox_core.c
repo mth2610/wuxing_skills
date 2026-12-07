@@ -868,6 +868,14 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
     // Push computed positions into the Entities agentPool (Entities owns no
     // horizontal movement system) and tick the module's own state (cooldowns,
     // modifiers, ring-out).
+    {
+        SkillAgentPoseOverride pose = { 0 };
+        if (Skill_GetAgentPoseOverride(player->agentId, &pose) && pose.overridePos) {
+            player->position = pose.position;
+            player->zVelocity = 0.0f;
+            g_playerModelYaw = pose.yawRadians;
+        }
+    }
     Entity_SetPosition(player->agentId, player->position);
     if (!enemyCrowdControlled) {
         Entity_SetPosition(enemy->agentId, enemy->position);
@@ -994,7 +1002,16 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
         // Facing = hướng di chuyển (g_playerModelYaw, cập nhật trong
         // UpdateSandbox), KHÔNG theo con trỏ chuột — model thật chạy hướng
         // nào phải quay mặt hướng đó, đứng yên giữ hướng cuối.
-        CharacterModel_Draw(&player->anim, player->position, g_playerModelYaw, 1.0f, WHITE);
+        SkillAgentPoseOverride drawPose = { 0 };
+        bool hasPose = Skill_GetAgentPoseOverride(player->agentId, &drawPose);
+        float drawYaw = hasPose ? drawPose.yawRadians : g_playerModelYaw;
+        if (hasPose) {
+            CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
+        }
+        CharacterModel_Draw(&player->anim, player->position, drawYaw, 1.0f, WHITE);
+        if (hasPose) {
+            CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
+        }
     } else {
         DrawCharacter3D(player->position, 0.25f, GetColor(0xFFD39BFF), GetColor(0x3B5998FF), player->isDashing ? GetRegisteredSkillColor(uiState->activeSkillIndex) : GetColor(0xCCCCCCFF), true, mouseTarget);
     }

@@ -1462,6 +1462,7 @@ typedef enum {
     VFX_SHOCKWAVE_FROST,        // Pale azure ground freeze wave & ice needles
     VFX_SHOCKWAVE_THUNDER,      // Electric violet-cyan plasma & forked arcs
     VFX_SHOCKWAVE_EIGHT_WINDS,  // Emerald-teal petal pressure petals
+    VFX_SHOCKWAVE_SOLAR_INFERNO,// Charred-obsidian + vermilion-gold solar thermal shockwave
     VFX_SHOCKWAVE_VARIANT_COUNT
 } VFX_ShockwaveVariant;
 
@@ -1797,6 +1798,7 @@ typedef enum {
     VFX_VOLUME_TRAIL_THUNDER_WAKE,
     VFX_VOLUME_TRAIL_VENOM_WAKE,
     VFX_VOLUME_TRAIL_VENOM_COLUMN,
+    VFX_VOLUME_TRAIL_SOLAR_METEOR,
     VFX_VOLUME_TRAIL_PRESET_COUNT,
 } VFX_VolumeTrailPreset;
 
@@ -2294,6 +2296,24 @@ typedef enum {
     VFX_GUIDED_TRAIL_ALIGN_SURFACE = 2,  /* Tangent to sphere surface (latitudinal / spherical crawl) */
     VFX_GUIDED_TRAIL_ALIGN_CUSTOM = 3    /* Custom pitch angle (0 deg = radial, 90 deg = surface tangent) */
 } VFX_GuidedTrailAlign;
+typedef enum {
+    VFX_GUIDED_PARTICLE_PLAIN = 0,               /* Legacy glowing orb (GPU/CPU default) */
+    VFX_GUIDED_PARTICLE_FLAME_TONGUE_SHADER = 1, /* Mode 5: procedural domain-warped fire tongue */
+    VFX_GUIDED_PARTICLE_FLAME_PUFF_SHADER = 2,   /* Mode 6: procedural rolling fire billow */
+    VFX_GUIDED_PARTICLE_FIRE_ROIL_FLIPBOOK = 3,  /* Mode 4: 8x8 FireRoil + normal-lit soot */
+    VFX_GUIDED_PARTICLE_FIRE_TONGUE_FLIPBOOK = 4,/* Mode 4: 8x8 Taichi fire tongue + normal */
+    VFX_GUIDED_PARTICLE_FIREBALL_FLIPBOOK = 5,   /* Mode 4: 8x8 volcanic fireball + normal */
+    VFX_GUIDED_PARTICLE_EMBER_SPARK = 6,         /* Velocity-stretched bright ember sparks */
+    VFX_GUIDED_PARTICLE_PLASMA_WISP = 7,         /* 8x8 vortex curl-noise elemental wisps */
+    VFX_GUIDED_PARTICLE_SMOKE_DENSE = 8,         /* Mode 3: 8x8 normal-lit dense smoke */
+    VFX_GUIDED_PARTICLE_DUST_CLOUD_SHADER = 9,   /* Mode 7: zero-texture feathered cloud */
+    VFX_GUIDED_PARTICLE_STYLE_COUNT = 10
+} VFX_GuidedParticleStyle;
+typedef enum {
+    VFX_GUIDED_SOURCE_SPHERE = 0, /* Default 3D unit sphere scaled by formationRadius */
+    VFX_GUIDED_SOURCE_RING = 1,   /* Horizontal XZ perimeter circle (zero underground spawns) */
+    VFX_GUIDED_SOURCE_SHAPE_COUNT = 2
+} VFX_GuidedSourceShape;
 /* Field-first composition. Zero emitDuration bursts `count` particles; positive
  * emitDuration spreads exactly `count` particles across that interval at the
  * derived average rate. Particle-only bursts use a sphere travelling source to
@@ -2367,8 +2387,12 @@ typedef struct VFX_GuidedParticleConfig {
     float trailAlignAngleDeg;    /* Angle between trail spine and normal (0 deg = radial, 90 deg = tangent). */
     float trailVelocityAngleDeg; /* Angle between initial velocity and normal (0 deg = radial, 90 deg = tangent). */
     bool despawnAtCenter;        /* For Converge: particle/trail life matches arrival time at center. */
+    int particleStyle;           /* VFX_GuidedParticleStyle; appearance only; ignored with particleTemplate. */
+    int emissionShape;           /* VFX_GuidedSourceShape; ignored with emissionSource. */
+    float particleLifetime;      /* Optional per-particle/trail life cap in seconds (0 = full field life). */
 } VFX_GuidedParticleConfig;
 typedef VFX_GuidedParticleConfig VFX_GuidedMotionConfig;
+bool VFX_GuidedParticleApplyStyle(ParticleConfig *particle, VFX_GuidedParticleStyle style, VC_MaterialId material);
 /* Shared field and source, independent particle/ribbon birth totals. AUTO uses
  * Vulkan resident simulation when supported. Default emits both families.
  * Schedulers copy source descriptors and templates at cast. Resource pointers
@@ -2941,6 +2965,7 @@ typedef enum {
     VFX_INK_AZURE_VORTEX,
     VFX_INK_HOLY_BLOOM,
     VFX_INK_VENOM_MIASMA,
+    VFX_INK_SOLAR_EMBER,
     VFX_INK_VARIANT_COUNT
 } VFX_InkSpreadVariant;
 
@@ -3245,5 +3270,72 @@ void              VFX_ComposePollenBurstEx(Vector3 origin, Vector3 dir, float t0
 void              VFX_ComposePollenBurst(Vector3 origin, Vector3 dir, VFX_PollenVariant variant, float radius, float t01);
 int               VFX_PollenBurst_SpawnEx(Vector3 origin, Vector3 dir, const VFX_PollenConfig *cfg, float duration);
 void              VFX_PollenBurst_Kill(int handle);
+
+// ── Xích Dương Lưu Tinh Chưởng Primaries (Fire) ─────────────────────────────
+// 1. METEOR DIVE CONE (Fire): 3D oriented bow-shock plunge shell wrapping an aerial dive
+typedef struct {
+    VC_MaterialId material;
+    float length;        // Axial cone length behind nose tip in meters (default 2.45)
+    float radius;        // Max skirt radius in meters (default 0.92)
+    float density;       // Dark soot BODY pass opacity gain (default 1.15)
+    float emissionGain;  // Leading bow-shock & streak EMISSION HDR gain (default 2.65)
+    float swirlSpeed;    // Helical vortex scroll speed (default 2.2)
+    float pulseBoost;    // Transient flare boost driven by rapid-palm beats (0..1)
+    float seed;
+} VFX_MeteorDiveConeConfig;
+
+VFX_MeteorDiveConeConfig  VFX_MeteorDiveCone_DefaultConfig(void);
+VFX_MeteorDiveConeConfig *VFX_MeteorDiveCone_GetLiveConfig(void);
+int                       VFX_MeteorDiveCone_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                      VFX_ComposeMeteorDiveConeEx(Vector3 tipPos, Vector3 diveDir, float t01, const VFX_MeteorDiveConeConfig *cfg);
+void                      VFX_ComposeMeteorDiveCone(Vector3 tipPos, Vector3 diveDir, float radius, float t01);
+int                       VFX_MeteorDiveCone_SpawnEx(Vector3 tipPos, Vector3 diveDir, const VFX_MeteorDiveConeConfig *cfg, float duration);
+void                      VFX_MeteorDiveCone_UpdateTransform(int handle, Vector3 tipPos, Vector3 diveDir);
+void                      VFX_MeteorDiveCone_Pulse(int handle, float boost01);
+void                      VFX_MeteorDiveCone_Stop(int handle);
+void                      VFX_MeteorDiveCone_Kill(int handle);
+
+// 2. FIRE RING BLADE (Fire): spinning dual-pass fiery chakram ring for curving twin-arc throws
+typedef struct {
+    float radius;        // Outer blade radius in meters (default 0.86)
+    float innerRatio;    // Inner hollow ratio 0.12..0.72 (default 0.34)
+    float tiltDeg;       // Banking tilt angle in degrees (default 16)
+    float spinSpeed;     // Angular spin velocity in rad/s (default 13.5)
+    float bladeTeeth;    // Scythe sawtooth lobes around edge (default 5)
+    float density;       // Obsidian blade body opacity gain (default 1.22)
+    float emissionGain;  // Cutting rim HDR emission gain (default 2.75)
+    float spinSign;      // +1 CCW or -1 CW for mirrored twin throws
+    float seed;
+} VFX_FireRingBladeConfig;
+
+VFX_FireRingBladeConfig  VFX_FireRingBlade_DefaultConfig(void);
+VFX_FireRingBladeConfig *VFX_FireRingBlade_GetLiveConfig(void);
+int                      VFX_FireRingBlade_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                     VFX_ComposeFireRingBladeEx(Vector3 pos, Vector3 forward, float t01, const VFX_FireRingBladeConfig *cfg);
+void                     VFX_ComposeFireRingBlade(Vector3 pos, Vector3 forward, float radius, float t01);
+int                      VFX_FireRingBlade_SpawnEx(Vector3 pos, Vector3 forward, const VFX_FireRingBladeConfig *cfg, float duration);
+void                     VFX_FireRingBlade_Kill(int handle);
+
+// 3. SOLAR ORBIT FLARES (Fire): 3 high-speed gyroscopic orbiting solar-flare comets (zero dome)
+typedef struct {
+    float radius;        // Orbit radius in meters (default 0.98)
+    float ribbonWidth;   // Comet ribbon width in meters (default 0.24)
+    float orbitSpeed;    // Angular orbit speed in rad/s (default 5.4)
+    float arcSpanDeg;    // Trailing ribbon arc span in degrees (default 115)
+    float density;       // Charred soot wake opacity gain (default 1.24)
+    float emissionGain;  // Comet nucleus & plasma core HDR gain (default 2.80)
+    float seed;
+} VFX_SolarOrbitFlaresConfig;
+
+VFX_SolarOrbitFlaresConfig  VFX_SolarOrbitFlares_DefaultConfig(void);
+VFX_SolarOrbitFlaresConfig *VFX_SolarOrbitFlares_GetLiveConfig(void);
+int                         VFX_SolarOrbitFlares_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                        VFX_ComposeSolarOrbitFlaresEx(Vector3 center, float t01, const VFX_SolarOrbitFlaresConfig *cfg);
+void                        VFX_ComposeSolarOrbitFlares(Vector3 center, float radius, float t01);
+int                         VFX_SolarOrbitFlares_SpawnEx(Vector3 center, const VFX_SolarOrbitFlaresConfig *cfg, float duration);
+void                        VFX_SolarOrbitFlares_SetCenter(int handle, Vector3 center);
+void                        VFX_SolarOrbitFlares_TriggerIntercept(int handle, Vector3 hitPos);
+void                        VFX_SolarOrbitFlares_Stop(int handle);
+void                        VFX_SolarOrbitFlares_Kill(int handle);
 
 #endif // VISUAL_COMPOSER_H

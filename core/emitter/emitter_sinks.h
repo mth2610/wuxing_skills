@@ -14,6 +14,8 @@ typedef struct {
     Vector3 center;              /* Emitter center for radial calculation */
     Vector3 swirlAxis;           /* Swirl axis for tangential flow */
     float swirlSpeed;            /* Tangential swirl velocity */
+    bool randomizePhase;         /* Break flipbook/shader lockstep across emitted particles */
+    uint32_t rng;                /* Deterministic LCG state when randomizePhase is true */
 } EmissionParticleSink;
 bool EmissionSink_Particle(void *user,const EmissionSpawn *spawn);
 /* spawnTemplate is TrailRibbonConfig. Free chains start at sampled position;

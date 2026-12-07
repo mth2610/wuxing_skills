@@ -711,6 +711,36 @@
       "lifecycle": "draw",
       "_auto": false,
       "type": "continuous"
+    },
+    {
+      "source": "fire/vc_meteor_dive_cone.inl",
+      "fn": "VFX_ComposeMeteorDiveCone",
+      "label": "METEOR DIVE CONE",
+      "category": "fire",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "fire/vc_fire_ring_blade.inl",
+      "fn": "VFX_ComposeFireRingBlade",
+      "label": "FIRE RING BLADE",
+      "category": "fire",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "fire/vc_solar_orbit_flares.inl",
+      "fn": "VFX_ComposeSolarOrbitFlares",
+      "label": "SOLAR ORBIT FLARES",
+      "category": "fire",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
     }
   ],
   "schema": 2

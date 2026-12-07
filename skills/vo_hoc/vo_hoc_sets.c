@@ -18,6 +18,9 @@ static double s_phanThienResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Giáng Long Tiểu Thành (6s) & Đại Thành (10s) */
 static double s_longUyLastTime[MAX_AGENTS];
 static double s_khangLongResetLastTime[MAX_AGENTS];
+/* Per-agent ICD for Xích Dương Lưu Tinh Tiểu Thành (6s) & Đại Thành (10s) */
+static double s_phanLucDuNhietLastTime[MAX_AGENTS];
+static double s_luuTinhResetLastTime[MAX_AGENTS];
 
 int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId) {
     const Agent *a = Entity_GetAgent(agentId);
@@ -350,6 +353,65 @@ bool VoHoc_OnKhangLongConsume(int casterId, int targetId, int khangLongSkillInde
                 SkillManager_TriggerCooldown(khangLongSkillIndex, casterId, baseCd * 0.50f);
                 if (tiemLongSkillIndex >= 0) {
                     SkillManager_TriggerCooldown(tiemLongSkillIndex, casterId, 0.0f);
+                }
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool VoHoc_ApplySolarMark(int casterId, int targetId, int stacks) {
+    if (stacks <= 0) return false;
+    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_XICH_DUONG_LUU_TINH_CHUONG);
+
+    int bonus = ConsumeWoodFeed(casterId, targetId);
+
+    int total = Entity_AddMark(targetId, 2, stacks + bonus, 3, 4.5f);
+    if (total >= 3) {
+        Entity_ConsumeMarks(targetId, 2);
+        Entity_ApplyStatus(targetId, STATUS_BURN, 6.0f / 3.0f, 3.0f, casterId);
+        Entity_SetMarkImmune(targetId, 2, 3.0f);
+
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            Vector3 burstPos = { tgt->position.x, tgt->position.y + 0.92f, tgt->position.z };
+            VFX_ComposeEmberBurst(burstPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_FIRE, 1.05f, 0.95f);
+            VFX_ShockwaveDesc sw = VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_SOLAR_INFERNO);
+            sw.intensity = 1.05f;
+            VFX_SpawnShockwaveEx((Vector3){ tgt->position.x, tgt->position.y + 0.08f, tgt->position.z },
+                                 (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_FIRE, 1.45f, 0.28f, &sw);
+        }
+
+        if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_phanLucDuNhietLastTime[casterId] <= 0.0 || (now - s_phanLucDuNhietLastTime[casterId]) >= 6.0) {
+                s_phanLucDuNhietLastTime[casterId] = now;
+                Entity_RestoreMana(casterId, 8.0f);
+                Entity_AddModifier(casterId, 1.20f, 2.0f);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool VoHoc_OnLuuTinhConsume(int casterId, int targetId, int luuTinhSkillIndex,
+                            int diemChuongSkillIndex, float *outMult) {
+    int consumed = Entity_ConsumeMarks(targetId, 2);
+    if (consumed > 3) consumed = 3;
+    if (outMult) {
+        *outMult = 1.0f + 0.10f * (float)consumed;
+    }
+    if (consumed >= 3 && VoHoc_GetAgentSetTier(casterId, VH_SET_XICH_DUONG_LUU_TINH_CHUONG) >= VO_HOC_TIER_MAJOR_COUNT) {
+        if (casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_luuTinhResetLastTime[casterId] <= 0.0 || (now - s_luuTinhResetLastTime[casterId]) >= 10.0) {
+                s_luuTinhResetLastTime[casterId] = now;
+                float baseCd = Skill_GetCooldown(luuTinhSkillIndex);
+                SkillManager_TriggerCooldown(luuTinhSkillIndex, casterId, baseCd * 0.55f);
+                if (diemChuongSkillIndex >= 0) {
+                    SkillManager_TriggerCooldown(diemChuongSkillIndex, casterId, 0.0f);
                 }
                 return true;
             }

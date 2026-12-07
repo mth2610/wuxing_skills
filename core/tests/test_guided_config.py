@@ -9,7 +9,7 @@ def function(name):
  while depth:
   depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
-enums='\n'.join(re.search(r'typedef enum \{[^}]*\} '+name+r';',h,re.S).group() for name in ('VFX_GuidedOutput','VFX_GuidedPattern','VFX_GuidedTrailStyle','VFX_GuidedTrailMotion','VFX_GuidedTrailAlign'))
+enums='\n'.join(re.search(r'typedef enum \{[^}]*\} '+name+r';',h,re.S).group() for name in ('VFX_GuidedOutput','VFX_GuidedPattern','VFX_GuidedTrailStyle','VFX_GuidedTrailMotion','VFX_GuidedTrailAlign','VFX_GuidedParticleStyle','VFX_GuidedSourceShape'))
 config=re.search(r'typedef struct VFX_GuidedParticleConfig \{.*?\} VFX_GuidedParticleConfig;',h,re.S).group()
 stubs=r'''
 #include "core/motion/motion_fields.h"
@@ -28,6 +28,7 @@ typedef struct {int meshCount;} Model;
 typedef struct {int placeholder;} Material;
 typedef int BlendMode;
 enum {BLEND_ALPHA,BLEND_ADDITIVE,BLEND_ALPHA_PREMULTIPLY};
+static inline Vector3 Vector3Scale(Vector3 v,float s){return (Vector3){v.x*s,v.y*s,v.z*s};}
 #include "core/trails/trail_ribbon.h"
 #include "core/motion/motion_recipe.h"
 #include "core/composition/common/vc_params.h"

@@ -343,6 +343,11 @@ void SkillHelper_SpawnMeleeImpact(int agentId, Vector3 hitPos);
 bool SkillHelper_GetBoneWorldPos(const struct CharacterAnimState *anim,
                                  Vector3 charPos, float yaw, const char *boneName,
                                  Vector3 localOffset, Vector3 *outWorldPos);
+bool SkillHelper_GetBoneWorldPosTilted(const struct CharacterAnimState *anim,
+                                       Vector3 charPos, float yaw,
+                                       float pitchRad, float rollRad, float pivotY,
+                                       const char *boneName, Vector3 localOffset,
+                                       Vector3 *outWorldPos);
 bool SkillHelper_SampleBoneSwingPlane(const struct CharacterAnimState *anim,
                                       Vector3 charPos, float yaw, const char *boneName,
                                       Vector3 localTipOffset, Vector3 *outPivot,
