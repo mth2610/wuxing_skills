@@ -53,6 +53,13 @@
 #include "skills/wood/hoanh_mach_chuong_skill/hoanh_mach_chuong_skill.h"
 #include "skills/wood/thon_mach_chuong_skill/thon_mach_chuong_skill.h"
 #include "skills/wood/thu_mach_ho_tam_skill/thu_mach_ho_tam_skill.h"
+#include "skills/wood/ndtc_bich_doc_ho_than_skill/ndtc_bich_doc_ho_than_skill.h"
+#include "skills/wood/ndtc_hat_vi_quet_doc_chuong_skill/ndtc_hat_vi_quet_doc_chuong_skill.h"
+#include "skills/wood/ndtc_ngo_cong_lien_chuong_skill/ndtc_ngo_cong_lien_chuong_skill.h"
+#include "skills/wood/ndtc_thanh_linh_tan_doc_skill/ndtc_thanh_linh_tan_doc_skill.h"
+#include "skills/wood/ndtc_thiem_thu_phe_tam_skill/ndtc_thiem_thu_phe_tam_skill.h"
+#include "skills/wood/ndtc_tri_chu_doc_chuong_skill/ndtc_tri_chu_doc_chuong_skill.h"
+#include "skills/wood/ndtc_xa_anh_doc_chuong_skill/ndtc_xa_anh_doc_chuong_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -104,6 +111,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("TTC_HOANH_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcHoanhMachChuongSkill, CastTtcHoanhMachChuongSkill, UpdateTtcHoanhMachChuongSkill, DrawTtcHoanhMachChuongSkill, UnloadTtcHoanhMachChuongSkill);
     RegisterSkill("TTC_THON_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcThonMachChuongSkill, CastTtcThonMachChuongSkill, UpdateTtcThonMachChuongSkill, DrawTtcThonMachChuongSkill, UnloadTtcThonMachChuongSkill);
     RegisterSkill("TTC_THU_MACH_HO_TAM", ELEMENT_COLOR_WOOD, InitTtcThuMachHoTamSkill, CastTtcThuMachHoTamSkill, UpdateTtcThuMachHoTamSkill, DrawTtcThuMachHoTamSkill, UnloadTtcThuMachHoTamSkill);
+    RegisterSkill("NDTC_BICH_DOC_HO_THAN", ELEMENT_COLOR_WOOD, InitNdtcBichDocHoThanSkill, CastNdtcBichDocHoThanSkill, UpdateNdtcBichDocHoThanSkill, DrawNdtcBichDocHoThanSkill, UnloadNdtcBichDocHoThanSkill);
+    RegisterSkill("NDTC_HAT_VI_QUET_DOC_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcHatViQuetDocChuongSkill, CastNdtcHatViQuetDocChuongSkill, UpdateNdtcHatViQuetDocChuongSkill, DrawNdtcHatViQuetDocChuongSkill, UnloadNdtcHatViQuetDocChuongSkill);
+    RegisterSkill("NDTC_NGO_CONG_LIEN_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcNgoCongLienChuongSkill, CastNdtcNgoCongLienChuongSkill, UpdateNdtcNgoCongLienChuongSkill, DrawNdtcNgoCongLienChuongSkill, UnloadNdtcNgoCongLienChuongSkill);
+    RegisterSkill("NDTC_THANH_LINH_TAN_DOC", ELEMENT_COLOR_WOOD, InitNdtcThanhLinhTanDocSkill, CastNdtcThanhLinhTanDocSkill, UpdateNdtcThanhLinhTanDocSkill, DrawNdtcThanhLinhTanDocSkill, UnloadNdtcThanhLinhTanDocSkill);
+    RegisterSkill("NDTC_THIEM_THU_PHE_TAM", ELEMENT_COLOR_WOOD, InitNdtcThiemThuPheTamSkill, CastNdtcThiemThuPheTamSkill, UpdateNdtcThiemThuPheTamSkill, DrawNdtcThiemThuPheTamSkill, UnloadNdtcThiemThuPheTamSkill);
+    RegisterSkill("NDTC_TRI_CHU_DOC_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcTriChuDocChuongSkill, CastNdtcTriChuDocChuongSkill, UpdateNdtcTriChuDocChuongSkill, DrawNdtcTriChuDocChuongSkill, UnloadNdtcTriChuDocChuongSkill);
+    RegisterSkill("NDTC_XA_ANH_DOC_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcXaAnhDocChuongSkill, CastNdtcXaAnhDocChuongSkill, UpdateNdtcXaAnhDocChuongSkill, DrawNdtcXaAnhDocChuongSkill, UnloadNdtcXaAnhDocChuongSkill);
 }
 
 #endif // SKILLS_GENERATED_H

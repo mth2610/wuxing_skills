@@ -651,6 +651,66 @@
       "lifecycle": "draw",
       "_auto": false,
       "type": "oneshot"
+    },
+    {
+      "source": "common/vc_palm_seal.inl",
+      "fn": "VFX_ComposePalmSeal",
+      "label": "PALM SEAL",
+      "category": "common",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "wood/vc_venom_miasma.inl",
+      "fn": "VFX_ComposeVenomMiasma",
+      "label": "VENOM MIASMA",
+      "category": "wood",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "wood/vc_venom_spore_cloud.inl",
+      "fn": "VFX_ComposeVenomSporeCloud",
+      "label": "VENOM SPORE CLOUD",
+      "category": "wood",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "wood/vc_venom_skull.inl",
+      "fn": "VFX_ComposeVenomSkull",
+      "label": "VENOM SKULL",
+      "category": "wood",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "wood/vc_venom_bubbles.inl",
+      "fn": "VFX_ComposeVenomBubbles",
+      "label": "VENOM BUBBLES",
+      "category": "wood",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
+    },
+    {
+      "source": "wood/vc_pollen_burst.inl",
+      "fn": "VFX_ComposePollenBurst",
+      "label": "POLLEN BURST",
+      "category": "wood",
+      "fixture": "timed",
+      "lifecycle": "draw",
+      "_auto": false,
+      "type": "continuous"
     }
   ],
   "schema": 2

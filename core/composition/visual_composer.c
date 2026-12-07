@@ -286,6 +286,12 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_StrikeBeam_Update(dt);
     VC_NeedleBurst_Update(dt);
     VC_TaijiMotes_Update(dt);
+    VC_PalmSeal_Update(dt);
+    VC_VenomMiasma_Update(dt);
+    VC_VenomSporeCloud_Update(dt);
+    VC_VenomSkull_Update(dt);
+    VC_VenomBubbles_Update(dt);
+    VC_PollenBurst_Update(dt);
     /* Five-body liquid stress lab (WUXING_LIQUID_BENCH=1). The heartbeat keeps
      * the fixture alive; simulation and surface submission stay in the engine's
      * normal update/composite phases. */
@@ -366,6 +372,12 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_StrikeBeam_Draw3D(cam);
     VC_NeedleBurst_Draw3D(cam);
     VC_TaijiMotes_Draw3D(cam);
+    VC_PalmSeal_Draw3D(cam);
+    VC_VenomMiasma_Draw3D(cam);
+    VC_VenomSporeCloud_Draw3D(cam);
+    VC_VenomSkull_Draw3D(cam);
+    VC_VenomBubbles_Draw3D(cam);
+    VC_PollenBurst_Draw3D(cam);
 }
 
 void VFX_Compose_DrawRefraction(Camera3D cam)

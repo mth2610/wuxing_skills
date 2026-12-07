@@ -29,7 +29,7 @@ The inspector scrolls long lists and sizes short lists to their row count. Wheel
 
 Fixtures opens the browser; Help exposes demo shortcuts and compact force-test buttons. The toolbar Fog button displays the current mode and cycles None → Height Map → Raymarch through the existing fog API; Height Map selects analytical height fog. `<`/`>` preserves authored fixture preset controls. `V` toggles the fixture animation clock; it does not pause particle, gas, or liquid simulation. `U` hides the tester controls.
 
-The `SHOCKWAVE` and `SHOCKWAVE SPHERE` fixtures cycle through six presets with comma and period. In `vfx_test.c`, `WUXING_SHOCKWAVE_PRESET` selects the disc preset, `WUXING_SHOCKWAVE_ARC` sets its total angle in radians, and `WUXING_SHOCKWAVE_INWARD=1` contracts the disc. `WUXING_SHOCKWAVE_SPHERE_PRESET` selects the sphere preset independently. Both preset controls use indices 0–5. The engine capture name `SHOCK RING` and the `WUXING_SHOCK_RING_*` variables remain aliases for the disc.
+In `vfx_test.c`, the `SHOCKWAVE` fixture cycles presets with comma and period, and shapes with Shift plus comma or period. The inspector exposes both selectors. For capture, `WUXING_SHOCKWAVE_SHAPE` selects dome (0), sphere (1) or disc (2), `WUXING_SHOCKWAVE_PRESET` selects one of the six presets (0–5), `WUXING_SHOCKWAVE_ARC` sets the total angle in radians, and `WUXING_SHOCKWAVE_INWARD=1` contracts the front. The capture name `SHOCK RING` and the `WUXING_SHOCK_RING_*` variables remain compatibility aliases.
 
 `SandboxCamera_OrbitPositionAtPitch(playerPosition, yaw, zoomDistance, pitchDegrees)` in [`../sandbox_core.h`](../sandbox_core.h) changes orbit elevation while preserving the legacy camera-to-target radius at each zoom setting. `SandboxCamera_OrbitPosition(...)` retains the default 18-degree pitch for existing callers. Camera tilt buttons participate in the same UI pointer capture as parameter controls.
 
@@ -41,6 +41,7 @@ In the VFX screen, `7` / keypad `7` casts a field-only forward guide from the ch
 
 | Date | Section | Source | Tier |
 |---|---|---|---|
+| 2026-12-06 | Unified Shockwave fixture and shape controls | vfx_test.c | Ground-truth |
 | 2026-12-03 | Shockwave fixture capture controls | vfx_test.c | Ground-truth |
 | 2026-10-08 | Toolbar fog mode control | scripts/templates/vfx_test_ui.c.in; core/volumetric/volumetric_fog.h | Ground-truth |
 | 2026-10-07 | Deterministic repeated Guided Particle captures | vfx_test.c; scripts/sync_vfx_test.py | Ground-truth |

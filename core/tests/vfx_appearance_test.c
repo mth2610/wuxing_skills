@@ -165,7 +165,9 @@ int main(void)
         CHECK(Near(0.0f * body * 0.0f + emission, emission));
     }
     CHECK(Has("core/shaders/shockwave_disc.fs",
-              "VFX_ResolveBody"));
+              "VFX_ResolvePremultiplied(body"));
+    CHECK(Has("core/composition/common/vc_shockwave.inl",
+              "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false"));
     CHECK(Has("core/trails/shaders/trail_deform.fs",
               "VFX_ResolveEmission"));
     CHECK(Has("core/shaders/smoke_column.fs", "VFX_ResolveBody"));

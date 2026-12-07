@@ -73,7 +73,7 @@ VFX_RibbonBurstConfig VFX_RibbonBurst_DefaultConfig(void)
     VFX_RibbonBurstConfig cfg = {
         .variant = VFX_RIBBON_BURST_OUTWARD,
         .trailPreset = TRAIL_PRESET_WISP,
-        .material = VC_MAT_FIRE,
+        .material = VC_MAT_COUNT,
         .count = 22,
         .scale = 1.5f,
         .speed = 6.5f,

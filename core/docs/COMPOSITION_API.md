@@ -445,11 +445,11 @@ Run `python3 scripts/sync_vfx_test.py` after every `VFX_Compose*` add/remove.
 
 ---
 
-## Shockwave Disc and Sphere
+## Shockwave
 
-Call `VFX_ComposeShockwaveEx` for the planar effect or `VFX_ComposeShockwaveSphereEx` for the expanding shell. Both draw from normalized progress `t01` and take a target radius in metres. Both use the preset colours when passed `VC_MAT_COUNT`, or an elemental palette when passed a material. Call `VFX_SpawnShockwaveEx` to play the disc once with a duration in seconds.
+Use `VFX_ComposeShockwaveEx` to draw the pressure dome, sphere shell or low disc at normalized progress `t01`. The dome is the default. Supply the front radius in metres, or call `VFX_SpawnShockwaveEx` to play a timed cast in seconds. `VC_MAT_COUNT` uses the preset palette and a valid material ID supplies element colours. These entry points are implemented in `core/composition/common/vc_shockwave.inl`.
 
-| Preset | Disc shape |
+| Preset | Front |
 |---|---|
 | `VFX_SHOCKWAVE_SWORD_QI` | Two blue sword-energy arcs |
 | `VFX_SHOCKWAVE_GOLD` | Gold front with a swirling corona |
@@ -458,11 +458,13 @@ Call `VFX_ComposeShockwaveEx` for the planar effect or `VFX_ComposeShockwaveSphe
 | `VFX_SHOCKWAVE_THUNDER` | Violet front with branching arcs |
 | `VFX_SHOCKWAVE_EIGHT_WINDS` | Eight teal pressure lobes |
 
-The disc combines a planar front and trailing echo with a curved aerodynamic lip. Its descriptor controls intensity, lip thickness, arc angle, arc direction, inward motion and seed. A zero seed is derived from the position, with a salt for pooled casts. The arc angle is measured in radians around the disc normal. Inward motion contracts the front and leaves the wake outside it.
+The outward front decelerates. An inward front accelerates towards the centre, with the echo following its earlier radius on the outside. The dome and disc use an asymmetric cross section with a short compression nose and a long skirt. `core/composition/common/shockwave_profile.h` defines the front, echo and cross-section math. In `vc_shockwave.inl`, both low shapes follow nearby terrain according to launch height and tilt, then release from it for elevated casts.
 
-The sphere uses the same palettes with an expanding, procedurally deformed surface and a brief inner flash. It uses the same geometry helper as Shield Shell and has its own descriptor, shader and fixture.
+In `VFX_ShockwaveDesc`, `arcSpan` is the total angle in radians around the supplied normal, and `arcForward` sets its centre after projection onto that plane. The sphere supports the same inward and arc controls through the unified descriptor. `VFX_ComposeShockwaveSphereEx` remains the convenience entry point for a full expanding sphere. A zero seed is derived from position, with a per-cast salt for pooled casts. `vc_shockwave.inl` binds these controls for both shader paths.
 
-The legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points forward to the disc. Impact maps to Gold, Parry to Sword Qi, Sonic to Frost, Pulse to Eight Winds and Concussive to Blood.
+The polar and sphere shaders combine local extinction and highlights in a premultiplied draw. The polar renderer shades from signed distance to the crest in `core/shaders/shockwave_disc.fs`. The sphere uses an angle-dependent optical path in `core/shaders/shockwave_sphere.fs`. Thickness controls the mesh profile and crest width for the polar shapes and optical depth for the sphere.
+
+Legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points go through `core/composition/visual_composer.c`. Parry maps to the Sword Qi disc. Impact, Sonic, Pulse and Concussive map to the Gold, Frost, Eight Winds and Blood domes.
 
 ## Martial Shock Cone
 
@@ -534,3 +536,4 @@ WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLO
 | 2026-12-04 | Codex | Live Volume Trail inspector and eight additional presets | `core/composition/visual_composer.h` | Ground-truth |
 | 2026-12-04 | Codex | Volume Trail timing, geometry and optics audit | `core/trails/trail_volume_wake.inl` | Ground-truth |
 | 2026-12-06 | Codex | Martial Shock Cone presets and rendering | `core/composition/common/vc_martial_shockcone.inl` | Ground-truth |
+| 2026-12-06 | Codex | Unified Shockwave geometry, motion and rendering | `core/composition/common/vc_shockwave.inl` | Ground-truth |

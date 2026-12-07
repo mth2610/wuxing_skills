@@ -1,6 +1,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/skill_manager.h"
 #include "skills/wood/toi_tam_chuong/toi_tam_chuong.h"
+#include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -67,6 +68,7 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     5.00f,  /* SPEED */
     3.00f,  /* CDR */
     8.0f * TTC_SAP_MARK_ROOT_SECS / TTC_SAP_MARK_STACKS,
+    9.0f * NDTC_VENOM_MARK_SILENCE_SECS / NDTC_VENOM_MARK_STACKS,
 };
 
 /* Radar axis: 0=Công, 1=Thủ, 2=Khống, 3=Trợ */
@@ -95,7 +97,8 @@ static const int kFxAxis[VH_FX_COUNT] = {
     3, /* MANA */
     3, /* SPEED */
     3, /* CDR */
-    2  /* SAP_MARK */
+    2, /* SAP_MARK */
+    2  /* VENOM_MARK */
 };
 
 static const VoHocSkillDef kVoHocSkills[] = {
@@ -739,6 +742,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
         .fxCount = 5
     },
 #include "skills/wood/toi_tam_chuong/toi_tam_chuong_codex.inl"
+#include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -766,6 +770,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Liệt Hỏa Phần Thiên Cước";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long Thập Bát Chưởng";
         case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm Chưởng";
+        case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc Thần Chưởng";
         default: return "Cơ Bản";
     }
 }
@@ -905,7 +910,7 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
     for (int setId = 1; setId < VH_SET_COUNT; setId++) {
         int strikes = 0, supports = 0, elem = -1;
         int visualTiers[4] = { 0 };
-        bool sapSchool = setId == VH_SET_TOI_TAM_CHUONG;
+        bool sapSchool = (setId == VH_SET_TOI_TAM_CHUONG || setId == VH_SET_NGU_DOC_THAN_CHUONG);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
         float burstExp = 0.0f;
@@ -932,7 +937,9 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
             /* C2: standalone V >= 0.95 * B */
             VoHocSkillDef standalone = *d;
             for (int f = 0; f < standalone.fxCount; f++) {
-                if (standalone.fx[f].fx == VH_FX_SAP_MARK) standalone.fx[f].amount = 0.0f;
+                if (standalone.fx[f].fx == VH_FX_SAP_MARK || standalone.fx[f].fx == VH_FX_VENOM_MARK) {
+                    standalone.fx[f].amount = 0.0f;
+                }
             }
             float standaloneValue = VoHoc_Evaluate(&standalone).value;
             if (standaloneValue < VH_STANDALONE_MIN * ev.budget) {

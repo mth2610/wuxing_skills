@@ -46,7 +46,8 @@ static const char *const k_needleBurstNames[VFX_NEEDLE_VARIANT_COUNT] = {
     "TAIJI MONO NEEDLES",
     "SWORD QI STAR",
     "THUNDER SPIKES",
-    "SOLAR GOLD RAY"
+    "SOLAR GOLD RAY",
+    "VENOM SPINES"
 };
 
 static const VC_NeedleBurstStyle k_needleBurstStyles[VFX_NEEDLE_VARIANT_COUNT] = {
@@ -58,6 +59,8 @@ static const VC_NeedleBurstStyle k_needleBurstStyles[VFX_NEEDLE_VARIANT_COUNT] =
     { { 0.12f, 0.06f, 0.24f }, { 0.42f, 0.54f, 0.96f }, { 0.86f, 0.92f, 1.00f }, 3.10f, 1.25f },
     // GOLD_FLARE: roasted umber sheath + solar imperial gold spikes
     { { 0.22f, 0.10f, 0.02f }, { 0.86f, 0.56f, 0.14f }, { 1.00f, 0.94f, 0.62f }, 2.90f, 0.90f },
+    // VENOM_SPINES: dark obsidian-jade sheath + toxic chartreuse fang needles
+    { { 0.03f, 0.10f, 0.06f }, { 0.14f, 0.56f, 0.22f }, { 0.58f, 1.00f, 0.42f }, 2.75f, 1.10f },
 };
 
 const char *VFX_NeedleBurstVariant_Name(VFX_NeedleBurstVariant v)

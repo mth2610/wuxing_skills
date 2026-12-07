@@ -1,6 +1,7 @@
-// Shockwave disc + sphere. Rendering checks also use the named Vulkan fixtures.
-#include <math.h>
-#include <stdbool.h>
+// Behavioral tests exercise the motion and geometry math used by the renderer.
+// Shader integration is checked by linking both stages and rendering SHOCKWAVE.
+#include "core/composition/common/shockwave_profile.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -32,111 +33,94 @@ static bool Has(const char *path, const char *needle)
     return found;
 }
 
-static float Front(float t, bool inward)
-{
-    return inward ? 1.0f - powf(t, 2.45f) : 1.0f - powf(1.0f - t, 3.5f);
-}
-
-static float RimRadius(float front, float height, bool inward)
-{
-    return front * (1.0f - (inward ? -1.0f : 1.0f) * 0.14f * height * height);
-}
-
-static float Crest(float d, float width, float pixel)
-{
-    float ratio = d / (width + pixel);
-    return powf(1.0f / (1.0f + ratio * ratio), 1.7f) *
-           (width / (width + pixel * 0.5f));
-}
-
 static void TestMotion(void)
 {
-    const char *disc = "core/composition/common/vc_shockwave.inl";
-    Check(Has(disc, "return inward ? 1.0f - powf(t, 2.45f) : 1.0f - powf(1.0f - t, 3.5f);"),
-          "the fixture model follows the live release and inward trajectories");
-    Check(Front(0.0f, false) == 0.0f && Front(1.0f, false) == 1.0f,
-          "the front expands from the origin to the target radius");
-    Check(Front(0.0f, true) == 1.0f && Front(1.0f, true) == 0.0f,
-          "the inward front starts at the target radius");
-    Check(Front(0.5f, false) > 0.90f && Front(0.5f, true) > 0.80f,
-          "the outward strike leads with fast travel, the inward strike gathers late");
+    Check(Shockwave_Front(0.0f, false) == 0.0f && Shockwave_Front(1.0f, false) == 1.0f,
+          "release starts at the origin and reaches the target");
+    Check(Shockwave_Front(0.0f, true) == 1.0f && Shockwave_Front(1.0f, true) == 0.0f,
+          "convergence starts at the target and reaches the origin");
 
-    bool monotonic = true;
-    bool echoesTrail = true;
-    for (int i = 1; i < 100; ++i) {
-        float t = (float)i / 100.0f;
-        float prevT = (float)(i - 1) / 100.0f;
-        float outward = Front(t, false), inward = Front(t, true);
-        monotonic &= outward > Front(prevT, false) && inward < Front(prevT, true);
-        echoesTrail &= outward * 0.66f < outward && inward + (1.0f - inward) * 0.47f > inward;
+    bool bounded = true, ordered = true, echoesFit = true, finiteLife = true;
+    for (int direction = 0; direction < 2; ++direction) {
+        bool inward = direction != 0;
+        for (int i = 1; i <= 1000; ++i) {
+            float t = (float)i / 1000.0f;
+            float previous = Shockwave_Front((float)(i - 1) / 1000.0f, inward);
+            float front = Shockwave_Front(t, inward);
+            float echo = Shockwave_EchoDistance(t, inward);
+            float life = Shockwave_Life(t, front, inward);
+            finiteLife &= isfinite(life) && life >= 0.0f && life <= 1.0f;
+            for (int j = -10; j <= 10; ++j) {
+                float lobe = (float)j / 10.0f;
+                float r0 = Shockwave_LobedFront(previous, lobe);
+                float r1 = Shockwave_LobedFront(front, lobe);
+                bounded &= r1 >= 0.0f && r1 <= 1.0f;
+                ordered &= inward ? r1 < r0 : r1 > r0;
+                float back, ahead;
+                float sign = inward ? -1.0f : 1.0f;
+                Shockwave_StripBounds(r1, sign, echo + 0.09f, 0.08f, &back, &ahead);
+                bounded &= r1 + sign * back >= 0.0f && r1 + sign * ahead >= 0.0f;
+                echoesFit &= back <= -fminf(echo, inward ? 2.0f : r1) && ahead >= 0.0f;
+            }
+        }
     }
-    Check(monotonic, "the normalized radius never reverses during a cast");
-    Check(echoesTrail && Has("core/shaders/shockwave_disc.fs", "mix(u_motion.y, 1.0, 0.47)"),
-          "the echo lies on the wake side for both directions");
-    Check(Has(disc, "0.14f * h0 * h0") &&
-          RimRadius(0.8f, 0.0f, false) == 0.8f &&
-          RimRadius(0.8f, 1.0f, false) < 0.8f &&
-          RimRadius(0.8f, -1.0f, false) == RimRadius(0.8f, 1.0f, false) &&
-          RimRadius(0.8f, 1.0f, true) > 0.8f,
-          "the symmetric lip meets the crest and curves toward the wake");
-    Check(Crest(0.0f, 0.025f, 0.0f) > Crest(0.0f, 0.025f, 0.08f) &&
-          Crest(0.038f, 0.025f, 0.0f) < Crest(0.038f, 0.025f, 0.08f) &&
-          Has("core/shaders/shockwave_disc.fs", "fwidth(d)"),
-          "sub-pixel lines widen and dim to preserve the crest");
+    Check(bounded, "all lobes and mesh radii stay in their valid domains");
+    Check(ordered, "stationary lobes cannot reverse along the pressure front");
+    Check(echoesFit, "the lagged crest lies inside the wake, or clips at the origin");
+    Check(Shockwave_SliceCount(nextafterf(1.0f, 2.0f), 96) == 96 &&
+          Shockwave_SliceCount(1.0f, 96) == 96 &&
+          Shockwave_SliceCount(0.001f, 96) == 5,
+          "arc tessellation stays inside the mesh buffers after rounding");
+    Check(finiteLife && Shockwave_Life(0, 0, false) == 0 && Shockwave_Life(1, 0, true) == 0,
+          "both timelines start and finish without a discontinuity in coverage");
+}
+
+static void TestArch(void)
+{
+    const float width = 0.19f;
+    const float step = 0.00003f;
+    bool finite = true, bounded = true, derivativeMatches = true;
+
+    for (int i = -550; i <= 250; ++i) {
+        float d = (float)i * 0.001f;
+        float slope, unused;
+        float h = Shockwave_Arch(d, width, &slope);
+        float lo = Shockwave_Arch(d - step, width, &unused);
+        float hi = Shockwave_Arch(d + step, width, &unused);
+        finite &= isfinite(h) && isfinite(slope);
+        bounded &= h >= 0.0f && h <= 1.0f;
+        derivativeMatches &= fabsf(slope - (hi - lo) / (2.0f * step)) < 0.008f;
+    }
+    Check(finite && bounded, "the complete arch, including both edges, has finite nonnegative height");
+    Check(derivativeMatches, "the normal follows the derivative of the drawn arch");
 }
 
 static void TestRenderContract(void)
 {
-    const char *shockwave = "core/composition/common/vc_shockwave.inl";
-    const char *discFs = "core/shaders/shockwave_disc.fs";
-    const char *sphereFs = "core/shaders/shockwave_sphere.fs";
-    Check(Has(discFs, "ShockwaveFrontOffset(u, warp)") &&
-          Has("core/shaders/shockwave_disc.vs", "ShockwaveFrontOffset(u, ShockwaveWarp(u))"),
-          "the planar crest and raised lip share their front displacement");
+    const char *wave = "core/composition/common/vc_shockwave.inl";
+    const char *polar = "core/shaders/shockwave_disc.fs";
+    const char *sphere = "core/shaders/shockwave_sphere.fs";
+
+    Check(Has(wave, "Shockwave_Arch(d, archWidth, &archSlope)") &&
+          Has(wave, "rlTexCoord2f(u, v->distance)") && Has(polar, "float d = fragTexCoord.y"),
+          "mesh and shader share signed distance through the crest");
     Check(Has("core/shaders/common/shockwave_disc.glsl", "mod(i.x + 1.0, cells)") &&
-          Has(discFs, "smoothstep(u_shape.w * 0.67, u_shape.w, arcDistance)"),
-          "polar detail wraps and partial arcs have soft ends");
-    Check(Has(discFs, "vec3 split = vec3") && Has(discFs, "float echoRadius") &&
-          Has(discFs, "vec4 AerodynamicRim"),
-          "the disc has dispersion, a trailing echo and a raised lip");
-    Check(Has(sphereFs, "normalize(fragSphereDir)") && Has(sphereFs, "fbm3(q * 3.8") &&
-          Has("core/shaders/shockwave_sphere.vs", "normalize(vertexNormal)"),
-          "the sphere/dome uses seamless object-space relief and surface detail");
-    Check(Has(shockwave, "VFX_SHOCKWAVE_SHAPE_VOLUMETRIC") &&
-          Has(shockwave, "VFX_SHOCKWAVE_SHAPE_SPHERE") &&
-          Has(shockwave, "VFX_SHOCKWAVE_SHAPE_DISC"),
-          "shockwave unifies volumetric dome, sphere shell, and flat disc shapes");
-    Check(Has(shockwave, "DrawCoreSphere(center, curR") &&
-          Has("core/composition/common/vc_shield_shell.inl", "DrawCoreSphere(center, radius") &&
-          Has(shockwave, "t01 < 0.26f") && Has(shockwave, "DrawCoreSphere(corePos, burstRadius"),
-          "the volumetric/sphere shells reuse sphere geometry and gate their centre flash");
-    Check(Has(shockwave, "VFX_RENDER_PASS_BODY : VFX_RENDER_PASS_EMISSION") &&
-          Has(shockwave, "VFX_SURFACE_ALPHA : VFX_SURFACE_PREMULTIPLIED, false"),
-          "shockwave resolves coverage and light with matching blend modes");
-    Check(!Has(shockwave, "SpawnParticle") &&
-          !Has(shockwave, "ScreenDistort_AddSource"),
-          "shockwave uses geometry and procedural shading as its complete draw path");
-    const char *shaders[] = {discFs, sphereFs};
-    for (int i = 0; i < 2; ++i) {
-        Check(Has(shaders[i], "VFX_ResolveBody") &&
-              Has(shaders[i], "VFX_ResolvePremultiplied"),
-              "both shockwave shaders resolve coverage and premultiplied bloom");
-        Check(!Has(shaders[i], "sampler"),
-              "both shockwave shaders stay purely procedural");
-    }
-    Check(Has("core/composition/visual_composer.c", "Shockwave_FromLegacy") &&
-          Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal"),
-          "legacy casts still route to the unified shockwave pool");
-    Check(Has("core/composition/common/common.inl", "\"vc_shockwave.inl\"") &&
-          !Has("core/composition/common/common.inl", "\"vc_shockwave_sphere.inl\"") &&
-          Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\"") &&
-          !Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE SPHERE\""),
-          "shockwave is consolidated into one unified fixture");
+          Has(polar, "fwidth(d)"), "polar fields wrap and subpixel crests are filtered");
+    Check(Has(wave, "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false") &&
+          Has(polar, "VFX_ResolvePremultiplied(body") && Has(sphere, "VFX_ResolvePremultiplied(body"),
+          "both geometry paths carry coverage and emission together with depth writes off");
+    Check(Has(sphere, "smoothstep(u_arcCos.x, u_arcCos.y, side)") &&
+          Has(wave, "Shockwave_EchoDistance(t01, d.inward)"),
+          "the sphere honors partial casts and the polar wake honors direction");
+    Check(Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal") &&
+          Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\""),
+          "legacy casts and the unified fixture still reach the renderer");
 }
 
 int main(void)
 {
     TestMotion();
+    TestArch();
     TestRenderContract();
     printf("Shockwave: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

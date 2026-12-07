@@ -53,7 +53,8 @@ static const char *const k_inkSpreadNames[VFX_INK_VARIANT_COUNT] = {
     "GOLD GILDED INK",
     "TAIJI QI SWIRL",
     "AZURE QI VORTEX",
-    "HOLY BLOOM"
+    "HOLY BLOOM",
+    "VENOM MIASMA"
 };
 
 static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
@@ -71,6 +72,8 @@ static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
     { { 0.015f, 0.035f, 0.065f }, { 0.060f, 0.150f, 0.260f }, { 0.240f, 0.720f, 0.940f }, { 0.68f, 0.96f, 1.00f }, 0.96f, 3.25f, 0.78f },
     // HOLY_BLOOM: burnished bronze-amber ink wash + Imperial Gold Qi bloom matching VC_MAT_HOLY (HDR bloom)
     { { 0.065f, 0.045f, 0.016f }, { 0.340f, 0.235f, 0.072f }, { 0.895f, 0.720f, 0.298f }, { 1.00f, 0.935f, 0.605f }, 1.08f, 2.95f, 0.28f },
+    // VENOM_MIASMA: abyssal obsidian-jade ink wash + bioluminescent chartreuse-venom Qi spirals (HDR bloom)
+    { { 0.014f, 0.042f, 0.026f }, { 0.055f, 0.195f, 0.088f }, { 0.260f, 0.780f, 0.310f }, { 0.56f, 1.000f, 0.420f }, 1.04f, 2.85f, 0.42f },
 };
 
 static float InkSpread_Smoothstep(float e0, float e1, float x)

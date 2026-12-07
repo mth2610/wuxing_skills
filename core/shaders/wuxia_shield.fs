@@ -669,7 +669,7 @@ void main()
         alpha = 0.055 + (1.0 - cosTheta) * 0.14 + schlick * 0.62 + rimGlass * 0.52 + spec1 * 0.55 + spec2 * 0.24 + seamHot * 0.88 + seamAura * 0.34 + clamp(imp.x * 0.38 + imp.y * 0.45, 0.0, 0.62);
         backTint = vec3(0.76, 0.90, 1.0);
         refrScale *= 1.85;
-    } else {
+    } else if (u_preset == 8) {
         // 9) THANH PHONG HỘ TRÁO
         float az = atan(unitPos.z, unitPos.x);
         float u = az / TAU;
@@ -749,6 +749,54 @@ void main()
         glowMask = clamp(windBlades * 0.85 + crownVortex * 0.7 + fresnel * 0.7 + seamHot * 1.25 + gustBurst * 0.8, 0.0, 1.0);
         alpha = 0.048 + (1.0 - ndotv) * 0.14 + (ribbonA * 0.30 + ribbonB * 0.28) * detailScale + windBlades * 0.56 + crownVortex * 0.38 + baseDraft * 0.34 + fresnel * 0.52 + airSpec * 0.22 + seamHot * 0.88 + seamAura * 0.42 + clamp(gustBurst * 0.42, 0.0, 0.64);
         backTint = vec3(0.44, 0.86, 0.78);
+    } else {
+        // 10) BÍCH ĐỘC HỘ TRÁO (Five-Venom Obsidian-Jade Mist Barrier + Venom Veins + Blisters)
+        float azV = atan(unitPos.z, unitPos.x);
+        float swirlA = azV * 2.0 + unitPos.y * 2.4 - t * 1.35;
+        vec3 pV = vec3(unitPos.x * 2.8, unitPos.y * 2.4 - t * 0.55, unitPos.z * 2.8);
+        vec3 warpV = vec3(
+            shFbm3(pV + vec3(0.0, -t * 0.35, 1.7)),
+            shFbm3(pV + vec3(3.4,  t * 0.28, -2.3)),
+            shFbm3(pV + vec3(-2.7, -t * 0.30, 4.1))
+        );
+        float mistBody = smoothstep(0.28, 0.82, shFbm3(pV * 1.35 + warpV * 1.35));
+        float spiralWisp = smoothstep(0.42, 0.90, 0.5 + 0.5 * sin(swirlA + warpV.x * 4.2)) * (1.0 - smoothstep(0.62, 0.96, abs(unitPos.y)));
+
+        // Crackling organic venom meridian veins + rising toxic micro-blisters
+        float veinRaw = shRidgedFbm3(unitPos * 4.2 + warpV * 0.95 - vec3(0.0, t * 0.45, 0.0));
+        float venomVeins = pow(smoothstep(0.72, 0.96, veinRaw), 2.5) * detailScale;
+        vec4 bCell = shVoronoi3(vec3(unitPos.x * 6.5, unitPos.y * 5.5 - t * 1.15, unitPos.z * 6.5));
+        float blisters = (1.0 - smoothstep(0.04, 0.19, bCell.y)) * smoothstep(0.42, 0.88, bCell.z)
+                       * (0.55 + 0.45 * sin(t * 5.5 + bCell.w * 18.0)) * detailScale;
+        float baseMiasma = (u_groundEnabled > 0.5) ? exp(-hGround * 2.65) * (0.48 + 0.52 * mistBody) : 0.18;
+
+        vec3 venomN = normalize(N + (warpV - 0.5) * 0.18);
+        vec3 R = reflect(-V, venomN);
+        float specV = pow(max(dot(R, normalize(vec3(0.35, 0.82, 0.45))), 0.0), 54.0);
+
+        vec3 obsidianJade = vec3(0.022, 0.088, 0.052);
+        vec3 malachite    = u_primaryColor;
+        vec3 chartreuse   = u_rimColor;
+        vec3 apexGlow     = mix(chartreuse, vec3(0.88, 1.0, 0.84), 0.45);
+
+        // Dark-jade mist carrier for strong bright-background visibility & Wuxia depth
+        col = mix(obsidianJade, malachite, mistBody * 0.68 + spiralWisp * 0.32) * (0.58 + (1.0 - ndotv) * 0.48);
+        col += malachite * baseMiasma * 0.72;
+        col += mix(malachite, chartreuse, 0.65) * fresnel * 0.96;
+        col += apexGlow * (venomVeins * 1.38 + blisters * 1.15);
+        col += vec3(0.78, 1.0, 0.82) * specV * 0.38;
+
+        float hitBoost = 1.0 + imp.x * 1.55 + imp.y * 1.45;
+        col += apexGlow * seamHot * 1.42 * hitBoost;
+        col += mix(obsidianJade, malachite, 0.62) * seamAura * (0.85 + mistBody * 0.55) * hitBoost;
+        col += apexGlow * (imp.x * 1.10 + imp.y * 1.55);
+
+        glowCol = mix(chartreuse, apexGlow, clamp(venomVeins + blisters * 0.65 + seamHot * 0.45, 0.0, 1.0));
+        glowMask = clamp(fresnel * 0.72 + venomVeins * 0.95 + blisters * 0.85 + seamHot * 1.20 + imp.x * 0.85 + imp.y, 0.0, 1.0);
+        alpha = 0.095 + (1.0 - ndotv) * 0.16 + mistBody * 0.24 * detailScale + spiralWisp * 0.14
+              + baseMiasma * 0.36 + venomVeins * 0.50 + blisters * 0.40 + fresnel * 0.60
+              + specV * 0.18 + seamHot * 0.86 + seamAura * 0.46 + clamp(imp.x * 0.42 + imp.y * 0.52, 0.0, 0.65);
+        backTint = vec3(0.14, 0.52, 0.28);
     }
 
     float backGain = clamp(u_backWall * 1.35, 0.42, 0.72);

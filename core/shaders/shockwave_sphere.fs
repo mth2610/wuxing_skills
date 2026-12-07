@@ -1,91 +1,102 @@
 #version 330
 #include "core/shaders/common/fs_header.glsl"
 #include "core/shaders/common/noise.glsl"
+#include "core/shaders/common/vfx_composite.glsl"
 
 #ifdef GL_ES
 precision highp int;
 #endif
-#include "core/shaders/common/vfx_composite.glsl"
 
 in vec3 fragSphereDir;
-uniform vec4 u_wave;    // age, seed, swirl, current radius
+uniform vec4 u_wave;   // age, seed, swirl, current radius
+uniform vec4 u_optics; // life and intensity, bloom boost, thickness, partial arc flag
 uniform int u_variant;
-uniform int u_layer;    // 0=BODY, 1=EMISSION shell, 2=EMISSION core flash
 uniform vec3 u_primary;
 uniform vec3 u_highlight;
 uniform vec3 u_shadow;
-uniform vec3 u_detail;  // intensity, authored seconds, bloomBoost
-
-vec4 SphereEmission(vec3 color, float life)
-{
-    float gain = 2.65 * max(u_detail.z, 0.05);
-    vec3 glow = VFX_TonemapSafeEmission(color, gain, life);
-    return VFX_ResolvePremultiplied(vec3(0.0), 1.0, 0.0, glow, 1.0, 1.0);
-}
+uniform vec3 u_arcAxis;
+uniform vec3 u_arcNormal;
+uniform vec2 u_arcCos;
 
 void main()
 {
+    vec3 n = normalize(fragSphereDir);
     float t = u_wave.x;
     float seed = u_wave.y;
-    float phase = t * u_detail.y;
-    float viewDot = clamp(abs(dot(normalize(fragNormal),
-                         normalize(-fragPosition + vec3(0.0, 0.0, 1e-5)))), 0.0, 1.0);
-    float grazing = 1.0 - viewDot;
-    float arrival = smoothstep(0.0, 0.042, t);
-    if (u_layer == 2) {
-        float flash = pow(1.0 - clamp(t / 0.26, 0.0, 1.0), 2.2) * arrival;
-        float core = pow(viewDot, 1.18) * 0.93 + pow(grazing, 2.0) * 0.61;
-        finalColor = SphereEmission(mix(u_primary, u_highlight, 0.78) * core * 1.25,
-                                    flash * u_detail.x);
-        return;
+    float arc = 1.0;
+    if (u_optics.w > 0.5) {
+        vec3 projected = n - u_arcNormal * dot(n, u_arcNormal);
+        float len = length(projected);
+        float side = dot(projected, u_arcAxis) / max(len, 0.0001);
+        arc = smoothstep(u_arcCos.x, u_arcCos.y, side) * smoothstep(0.0, 0.14, len);
     }
 
-    vec3 p = normalize(fragSphereDir);
-    float spin = u_wave.z * t * 0.40;
-    vec2 turn = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * p.xz;
-    vec3 q = vec3(turn.x, p.y, turn.y);
-    vec3 advect = vec3(seed + phase * 1.2, seed * 0.52 - phase * 2.3, phase * 0.90);
-    float warp = fbm3(q * 3.8 + advect);
-    float detail = fbm3(q * 7.5 + vec3(warp * 1.65, seed - phase * 3.0, warp));
-    float filtered = mix(detail, 0.5, smoothstep(0.14, 0.38, length(fwidth(q)) * 7.5));
-    float ripples = pow(0.5 + 0.5 * sin(p.y * 14.0 - phase * 11.0 + warp * 5.4), 3.0);
-    float film = smoothstep(0.22, 0.80, filtered * 0.82 + ripples * 0.18);
-    float extra = 0.0;
+    float spin = u_wave.z * t * 0.36 + seed;
+    vec2 turn = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * n.xz;
+    vec3 q = vec3(turn.x, n.y, turn.y);
+    vec3 drift = vec3(seed, -t * 1.6, seed * 0.32 + t);
+    float billow = vnoise3(q * 3.9 + drift);
+    float flow = vnoise3(q * 7.6 + drift + vec3(billow * 1.7));
+    float footprint = length(fwidth(q));
+    float fine = vnoise3(q * 19.0 + drift - vec3(t * 1.1, flow, 0.0));
+    fine = mix(fine, 0.5, smoothstep(0.2, 0.65, footprint * 19.0));
+    float film = smoothstep(0.23, 0.81, flow * 0.54 + billow * 0.26 + fine * 0.2);
+
+    float bands = 0.5 + 0.5 * cos(q.y * 18.0 + billow * 5.0 - t * 6.0);
+    float veins = 0.0;
+    float modulation = 1.0;
     if (u_variant == 0) {
-        extra = film * pow(0.5 + 0.5 * cos(p.x * 8.0 + phase * 3.4 - warp * 4.2), 4.0);
+        veins = pow(bands, 5.0) * (0.28 + 0.72 * abs(q.x));
+        modulation = 0.52 + 0.48 * veins;
     } else if (u_variant == 1) {
-        extra = pow(film, 1.7) * 0.76;
+        veins = pow(film, 2.2) * (0.65 + 0.35 * bands);
     } else if (u_variant == 2) {
-        extra = pow(clamp(1.0 - abs(warp * 2.0 - 1.0), 0.0, 1.0), 8.0) * film * 1.25;
+        veins = (1.0 - smoothstep(0.035, 0.18, abs(billow - 0.48))) * film;
+        modulation = 0.60 + 0.55 * billow;
     } else if (u_variant == 3) {
-        extra = pow(smoothstep(0.38, 0.80, filtered), 1.8) * 0.95;
+        veins = 2.1 * pow(fine, 4.5) * (0.54 + 0.46 * bands);
     } else if (u_variant == 4) {
-        float field = fbm3(q * 5.2 + advect * 2.55);
-        extra = pow(clamp(1.0 - abs(field * 2.0 - 1.0), 0.0, 1.0), 14.0) * 1.35;
+        vec3 warp = vec3(billow, flow, fine) * 1.65 + vec3(0.0, t * 1.45, seed);
+        float braid = vnoise3(q * 8.7 + warp);
+        veins = (1.0 - smoothstep(0.021, 0.105 + 0.6 * footprint, abs(braid - 0.5))) *
+                smoothstep(0.28, 0.68, flow);
+        modulation = 0.65 + 0.35 * flow;
     } else {
-        extra = pow(0.5 + 0.5 * sin(length(q.xz) * 16.0 - phase * 9.0), 3.5) * 0.72;
+        vec2 axis = q.xz;
+        float len = max(length(axis), 1e-4);
+        vec2 p = axis / len;
+        vec2 p2 = vec2(p.x * p.x - p.y * p.y, 2.0 * p.x * p.y);
+        vec2 p4 = vec2(p2.x * p2.x - p2.y * p2.y, 2.0 * p2.x * p2.y);
+        float lobes = (p4.x * p4.x - p4.y * p4.y) * smoothstep(0.0, 0.42, len);
+        modulation = 0.70 + 0.30 * lobes;
+        veins = pow(bands, 3.0) * modulation;
     }
 
-    // Softly feather bottom perimeter on volumetric dome (fragTexCoord.y in [0,1] when arch, constant on sphere)
-    float archMask = (fragTexCoord.y < 0.08) ? smoothstep(0.0, 0.08, fragTexCoord.y) : 1.0;
-
-    float rim = pow(grazing, 2.25);
-    float crestRim = pow(grazing, 3.65);
-    vec3 spectral = vec3(pow(grazing, 3.1), crestRim, pow(grazing, 4.1));
-    float life = arrival * pow(1.0 - t, 1.42) * u_detail.x * archMask;
-    float sheet = (film * 0.86 + ripples * 0.24) * (0.14 + rim * 0.86);
-    extra *= mix(0.36, 1.0, pow(grazing, 0.75));
-    if (u_layer == 1) {
-        // Focus additive HDR bloom on the sharp rim crest and shock veins so
-        // the wider volumetric BODY rim keeps dark ink/slate contrast on bright snow.
-        float crestExtra = pow(clamp(extra, 0.0, 1.5), 1.35);
-        float crestSheet = pow(clamp(sheet, 0.0, 1.2), 1.85) * 0.32;
-        vec3 glow = u_primary * (spectral * 0.92 + crestSheet + crestExtra * 0.42)
-                  + u_highlight * (spectral * (0.48 + film * 0.40) + crestExtra * 0.58);
-        finalColor = SphereEmission(glow, life);
-    } else {
-        float body = clamp(0.18 + rim * 0.74 + sheet * 0.54 + extra * 0.24, 0.0, 0.94);
-        vec3 color = mix(u_shadow * 0.34, u_primary * 0.52, clamp(film * 0.52 + rim * 0.28, 0.0, 1.0));
-        finalColor = VFX_ResolveBody(color, 1.0, body * life);
+    vec3 normal = normalize(fragNormal);
+    vec3 face = cross(dFdx(fragPosition), dFdy(fragPosition));
+    float faceLengthSq = dot(face, face);
+    if (faceLengthSq > 1e-18) {
+        vec3 displacedNormal = face * inversesqrt(faceLengthSq);
+        if (dot(displacedNormal, normal) < 0.0) displacedNormal = -displacedNormal;
+        normal = normalize(mix(normal, displacedNormal, 0.26));
     }
+    vec3 eye = normalize(-fragPosition + vec3(0.0, 0.0, 1e-6));
+    float ndv = clamp(abs(dot(normal, eye)), 0.0, 1.0);
+    float grazing = 1.0 - ndv;
+    // A translucent shell has a longer optical path at grazing angles.
+    float thickness = u_optics.z;
+    float opticalPath = inversesqrt(ndv * ndv + 0.075 * thickness);
+    float horizon = pow(grazing, 4.2 / sqrt(thickness));
+    float core = pow(grazing, 8.2 / sqrt(thickness)) * (0.26 + 0.74 * film);
+    float density = (0.055 + 0.30 * film + 0.12 * veins) * opticalPath * modulation
+                  + horizon * (0.19 + 0.39 * film);
+    float life = u_optics.x * arc;
+    float coverage = 1.0 - exp2(-1.9 * density * life * sqrt(thickness));
+
+    vec3 body = mix(u_shadow * 0.47, u_primary * 0.54,
+                    clamp(0.24 * film + 0.34 * horizon + 0.14 * veins, 0.0, 1.0));
+    vec3 light = u_primary * (0.40 * horizon * modulation + 0.16 * film * grazing + 0.32 * veins)
+               + u_highlight * (0.42 * core * modulation + 0.21 * veins * veins);
+    vec3 glow = VFX_TonemapSafeEmission(light, 1.0 + 1.45 * u_optics.y, life);
+    finalColor = VFX_ResolvePremultiplied(body, 1.0, coverage, glow, 1.0, 1.0);
 }

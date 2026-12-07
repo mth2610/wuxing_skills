@@ -28,7 +28,8 @@ static const char *const s_mistPresetNames[VFX_MIST_PRESET_COUNT] = {
     "Frost Breath",
     "Cryo Aura",
     "Blizzard Vortex",
-    "Phase Steam Burst"
+    "Phase Steam Burst",
+    "Venom Shroud"
 };
 
 const char *VFX_MistVeilPreset_Name(VFX_MistVeilPreset preset)
@@ -189,6 +190,17 @@ void VFX_MistVeil_ApplyPreset(VFX_MistVeilConfig *cfg, VFX_MistVeilPreset preset
         cfg->snowDensity = 0.45f;
         cfg->volumetricFog = true;
         break;
+    case VFX_MIST_PRESET_VENOM_SHROUD:
+        cfg->matId = VC_MAT_POISON;
+        cfg->radius = 3.8f;
+        cfg->duration = 1.55f;
+        cfg->density = 1.35f;
+        cfg->buoyancy = 0.10f;
+        cfg->swirlSpeed = 0.90f;
+        cfg->jetSpeed = 2.15f;
+        cfg->snowDensity = 0.35f;
+        cfg->volumetricFog = true;
+        break;
     case VFX_MIST_PRESET_RIVER_SHROUD:
     default:
         break;
@@ -249,8 +261,10 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
     bool isCryo = (cfg.preset == VFX_MIST_PRESET_FROST_BREATH ||
                    cfg.preset == VFX_MIST_PRESET_CRYO_AURA ||
                    cfg.preset == VFX_MIST_PRESET_BLIZZARD_VORTEX);
-    Color volCol = isCryo ? (Color){185, 228, 255, 255} : (Color){215, 238, 250, 255};
-    if (mat) {
+    bool isVenom = (cfg.preset == VFX_MIST_PRESET_VENOM_SHROUD);
+    Color volCol = isVenom ? (Color){22, 92, 42, 255}
+                 : (isCryo ? (Color){185, 228, 255, 255} : (Color){215, 238, 250, 255});
+    if (mat && !isVenom) {
         volCol = (Color){
             (unsigned char)((volCol.r * 2 + mat->soft.r) / 3),
             (unsigned char)((volCol.g * 2 + mat->soft.g) / 3),
@@ -259,10 +273,10 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
         };
     }
     if (cfg.volumetricFog) {
-        Vector3 fogCenter = (cfg.preset == VFX_MIST_PRESET_FROST_BREATH)
+        Vector3 fogCenter = (cfg.preset == VFX_MIST_PRESET_FROST_BREATH || isVenom)
                                 ? Vector3Lerp(source, target, 0.45f)
                                 : source;
-        FogVolume_SpawnTransient(fogCenter, radius * 1.25f, volCol, 0.22f * density, duration);
+        FogVolume_SpawnTransient(fogCenter, radius * 1.25f, volCol, (isVenom ? 0.28f : 0.22f) * density, duration);
     }
 
     /* 2. Layered Vapor / Steam / Cold Frost Billows */
@@ -270,11 +284,13 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
     if (billowCount < 12) billowCount = 12;
     if (billowCount > 28) billowCount = 28;
 
-    unsigned char baseAlpha = (unsigned char)Clamp(24.0f * density, 14.0f, 52.0f);
-    Color baseMist = isCryo
-                         ? (Color){192, 232, 255, baseAlpha}
-                         : (Color){222, 240, 250, baseAlpha};
-    if (mat && !isCryo) {
+    unsigned char baseAlpha = (unsigned char)Clamp((isVenom ? 54.0f : 24.0f) * density, 14.0f, isVenom ? 96.0f : 52.0f);
+    Color baseMist = isVenom
+                         ? (Color){12, 54, 28, baseAlpha}
+                         : (isCryo
+                                ? (Color){192, 232, 255, baseAlpha}
+                                : (Color){222, 240, 250, baseAlpha});
+    if (mat && !isCryo && !isVenom) {
         baseMist.r = (unsigned char)((baseMist.r * 3 + mat->body.r) / 4);
         baseMist.g = (unsigned char)((baseMist.g * 3 + mat->body.g) / 4);
         baseMist.b = (unsigned char)((baseMist.b * 3 + mat->body.b) / 4);
@@ -322,6 +338,17 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
             vel = Vector3Add((Vector3){cosf(ang) * 0.42f, -0.35f, sinf(ang) * 0.42f},
                              Vector3Scale(tang, cfg.swirlSpeed * 0.22f));
             pRadius = Math_Mix(0.38f, 0.68f, Random01());
+        } else if (cfg.preset == VFX_MIST_PRESET_VENOM_SHROUD) {
+            /* Low-altitude creeping toxic ground mist rolling forward into the sweep sector */
+            float spread = (Random01() - 0.5f) * 2.0f * 0.72f;
+            Vector3 driftDir = Vector3Normalize(Vector3Add(fwd, Vector3Scale(right, spread)));
+            float fwdDist = (0.18f + 0.78f * tFrac) * radius;
+            float sideOff = (Random01() - 0.5f) * radius * 0.70f;
+            p = Vector3Add(source, Vector3Add(Vector3Scale(fwd, fwdDist), Vector3Scale(right, sideOff)));
+            p.y = source.y + 0.08f + Random01() * 0.26f;
+            vel = Vector3Add(Vector3Scale(driftDir, cfg.jetSpeed * Math_Mix(0.35f, 0.85f, Random01())),
+                             (Vector3){0.0f, cfg.buoyancy * Math_Mix(0.5f, 1.4f, Random01()), 0.0f});
+            pRadius = Math_Mix(0.62f, 1.32f, Random01()) * Clamp(radius / 3.8f, 0.60f, 1.45f);
         } else {
             /* RIVER_SHROUD */
             p = (Vector3){source.x + cosf(ang) * rDist, source.y + 0.06f + Random01() * 0.28f, source.z + sinf(ang) * rDist};
@@ -332,13 +359,16 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
         }
 
         float pLife = duration * Math_Mix(0.75f, 1.0f, Random01());
+        Color billowCol = (isVenom && (i & 1))
+            ? (Color){32, 126, 54, (unsigned char)Clamp((float)baseMist.a * 0.78f, 18.0f, 84.0f)}
+            : baseMist;
         SpawnParticle((ParticleConfig){
             .position = p,
             .velocity = vel,
             .radius = pRadius,
             .lifetime = pLife,
-            .colorStart = baseMist,
-            .colorEnd = VC_WithAlpha(baseMist, 0),
+            .colorStart = billowCol,
+            .colorEnd = VC_WithAlpha(billowCol, 0),
             .radiusCurve = &s_mistGrow,
             .alphaCurve = &s_mistFade,
             .rotation = Random01() * 2.0f * PI,
@@ -354,8 +384,9 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
     int moteCount = (int)((24.0f + 36.0f * cfg.snowDensity) * (radius / 5.0f));
     if (moteCount > 64) moteCount = 64;
 
-    Color sparkCol = isCryo ? (Color){215, 245, 255, 165} : (Color){190, 240, 255, 130};
-    if (mat && !isCryo) {
+    Color sparkCol = isVenom ? (Color){132, 255, 98, 175}
+                   : (isCryo ? (Color){215, 245, 255, 165} : (Color){190, 240, 255, 130});
+    if (mat && !isCryo && !isVenom) {
         sparkCol.r = (unsigned char)((sparkCol.r + mat->glow.r) / 2);
         sparkCol.g = (unsigned char)((sparkCol.g + mat->glow.g) / 2);
         sparkCol.b = (unsigned char)((sparkCol.b + mat->glow.b) / 2);
@@ -366,7 +397,7 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
         float rDist = sqrtf(Random01()) * radius * 0.85f;
         Vector3 p = {
             source.x + cosf(ang) * rDist,
-            source.y + 0.12f + Random01() * (isCryo ? 2.4f : 1.3f),
+            source.y + 0.12f + Random01() * (isCryo ? 2.4f : (isVenom ? 0.72f : 1.3f)),
             source.z + sinf(ang) * rDist
         };
         Vector3 vel = {0};
@@ -376,6 +407,13 @@ void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVei
             p = Vector3Add(source, (Vector3){0.0f, 0.35f + Random01() * 0.5f, 0.0f});
             vel = Vector3Add(Vector3Scale(jetDir, cfg.jetSpeed * Math_Mix(0.8f, 1.35f, Random01())),
                              (Vector3){0.0f, (Random01() - 0.5f) * 0.4f, 0.0f});
+        } else if (cfg.preset == VFX_MIST_PRESET_VENOM_SHROUD) {
+            float fwdDist = (0.15f + 0.85f * Random01()) * radius;
+            float sideOff = (Random01() - 0.5f) * radius * 0.80f;
+            p = Vector3Add(source, Vector3Add(Vector3Scale(fwd, fwdDist), Vector3Scale(right, sideOff)));
+            p.y = source.y + 0.10f + Random01() * 0.65f;
+            vel = Vector3Add(Vector3Scale(fwd, cfg.jetSpeed * Math_Mix(0.25f, 0.65f, Random01())),
+                             (Vector3){(Random01() - 0.5f) * 0.25f, 0.28f + Random01() * 0.35f, (Random01() - 0.5f) * 0.25f});
         } else if (cfg.preset == VFX_MIST_PRESET_BLIZZARD_VORTEX) {
             Vector3 tang = {-sinf(ang), 0.0f, cosf(ang)};
             vel = Vector3Add(Vector3Scale(tang, cfg.swirlSpeed * 0.85f),

@@ -352,9 +352,9 @@ void VFX_Presets_Init(void) {
     ColorGradient_AddStop(&s_voidGrad, 1.0f, (Color){ 36, 4, 68, 0 });
 
     s_poisonGrad.count = 0;
-    ColorGradient_AddStop(&s_poisonGrad, 0.0f, (Color){ 185, 255, 145, 255 });
-    ColorGradient_AddStop(&s_poisonGrad, 0.4f, (Color){ 105, 212, 72, 255 });
-    ColorGradient_AddStop(&s_poisonGrad, 1.0f, (Color){ 32, 82, 24, 0 });
+    ColorGradient_AddStop(&s_poisonGrad, 0.0f, (Color){ 188, 255, 140, 255 });
+    ColorGradient_AddStop(&s_poisonGrad, 0.38f, (Color){ 42, 162, 66, 255 });
+    ColorGradient_AddStop(&s_poisonGrad, 1.0f, (Color){ 10, 34, 24, 0 });
 
     s_qiGradMat.count = 0;
     ColorGradient_AddStop(&s_qiGradMat, 0.0f, (Color){ 125, 215, 255, 255 });
@@ -442,8 +442,8 @@ void VFX_Presets_Init(void) {
         .decalMaterial = DECAL_MATERIAL_IMPACT
     };
     s_Materials[VC_MAT_POISON] = (VFX_ElementMaterial){
-        .body = (Color){ 92, 198, 62, 255 }, .glow = (Color){ 115, 220, 82, 255 },
-        .soft = (Color){ 165, 235, 135, 255 },
+        .body = (Color){ 28, 118, 48, 255 }, .glow = (Color){ 125, 255, 96, 255 },
+        .soft = (Color){ 152, 232, 132, 255 },
         .blendMode = BLEND_ALPHA_PREMULTIPLY, .grad = &s_poisonGrad, .hotGrad = &s_poisonGrad,
         .fld = &s_woodFld, .runeDecal = "assets/textures/decals/decal_root_mark.png",
         .decalMaterial = DECAL_MATERIAL_IMPACT

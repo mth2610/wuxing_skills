@@ -65,11 +65,13 @@ static const WuxiaShieldPresetDef k_shieldPresets[VFX_SHIELD_PRESET_COUNT] = {
     { "LUU LY",     { 0.784f, 0.925f, 1.000f }, { 1.000f, 1.000f, 1.000f }, 0.90f, 1.18f, 1.10f, 0.85f, 0.45f, 1.00f, 1.00f, 0.024f },
     // 8: Thanh Phong Hộ Tráo
     { "PHONG TRAO", { 0.341f, 0.890f, 0.761f }, { 0.918f, 1.000f, 0.980f }, 0.90f, 1.22f, 1.12f, 1.15f, 0.38f, 1.05f, 1.25f, 0.016f },
+    // 9: Bích Độc Hộ Tráo (Five-Venom Jade-Ink Protective Shroud)
+    { "BICH DOC",   { 0.110f, 0.465f, 0.190f }, { 0.490f, 1.000f, 0.376f }, 0.88f, 1.26f, 1.18f, 1.05f, 0.42f, 1.00f, 1.25f, 0.014f },
 };
 
 static const char *k_shieldPresetNames[VFX_SHIELD_PRESET_COUNT] = {
     "CHAN KHI", "BAGUA", "KIM CHUNG", "NGOC THANH", "LOI DINH",
-    "XICH VIEM", "HUYEN BANG", "LUU LY", "PHONG TRAO"
+    "XICH VIEM", "HUYEN BANG", "LUU LY", "PHONG TRAO", "BICH DOC"
 };
 
 static const char *k_shieldGroundModeNames[VFX_SHIELD_GROUND_COUNT] = {

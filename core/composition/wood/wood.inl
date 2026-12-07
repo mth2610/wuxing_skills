@@ -10,3 +10,9 @@
 #include "vc_wood_petals.inl"
 #include "vc_wood_vine.inl"
 // @gen:wood_includes end
+
+#include "vc_venom_miasma.inl"
+#include "vc_venom_spore_cloud.inl"
+#include "vc_venom_skull.inl"
+#include "vc_venom_bubbles.inl"
+#include "vc_pollen_burst.inl"

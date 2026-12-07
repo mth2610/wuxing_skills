@@ -4513,3 +4513,9 @@ a silhouette that has no thin edge.
 - **Rule.** Place each ring using its own scheduled timestamp. Cap catch-up
   work and discard the oldest overdue rings when needed.
   Source `core/composition/common/vc_gas_shockwave.inl`.
+
+## A fractional power can turn the edge of a mesh into NaN (06/12/2026)
+
+- **Symptom.** The last row of a curved pressure mesh disappears or produces a broken edge.
+- **Cause.** Single-precision `sinf(PI)` can round below zero. Raising that value to a fractional power yields NaN in the vertex position.
+- **Rule.** Use a bounded profile with explicit finite endpoints and take the normal from the same profile's slope. The shockwave uses `Shockwave_Arch` in `core/composition/common/shockwave_profile.h`. The numerical guard is in `core/tests/shock_ring_test.c`.

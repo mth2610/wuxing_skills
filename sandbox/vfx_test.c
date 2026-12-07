@@ -925,6 +925,30 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_TaijiMotes_GetParams(VFX_TaijiMotes_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("PALM SEAL"))
+    {
+        s_inspectorParamCount = VFX_PalmSeal_GetParams(VFX_PalmSeal_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VENOM MIASMA"))
+    {
+        s_inspectorParamCount = VFX_VenomMiasma_GetParams(VFX_VenomMiasma_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VENOM SPORE CLOUD"))
+    {
+        s_inspectorParamCount = VFX_VenomSpore_GetParams(VFX_VenomSpore_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VENOM SKULL"))
+    {
+        s_inspectorParamCount = VFX_VenomSkull_GetParams(VFX_VenomSkull_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VENOM BUBBLES"))
+    {
+        s_inspectorParamCount = VFX_VenomBubbles_GetParams(VFX_VenomBubbles_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("POLLEN BURST"))
+    {
+        s_inspectorParamCount = VFX_PollenBurst_GetParams(VFX_PollenBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("RIBBON BURST"))
     {
         s_inspectorParamCount = VFX_RibbonBurst_GetParams(VFX_RibbonBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -1675,7 +1699,7 @@ static const char* s_newFxNames[] = {
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
     "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
-    "TAIJI MOTES",
+    "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
 };
 // @gen:newfx_names end
 
@@ -1736,7 +1760,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 4, 4, 0, 0, 5, 1, 1, 2, 2,
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
-    6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 2, 2,
 };
 // @gen:newfx_categories end
 
@@ -2567,6 +2591,8 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("STRIKE BEAM")) return VFX_StrikeBeamVariant_Name(VFX_StrikeBeam_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("NEEDLE BURST")) return VFX_NeedleBurstVariant_Name(VFX_NeedleBurst_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("TAIJI MOTES")) return VFX_TaijiMotesVariant_Name(VFX_TaijiMotes_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("PALM SEAL")) return VFX_PalmSealMode_Name(VFX_PalmSeal_GetLiveConfig()->mode);
+    if (VFXTest_IsNewFxNamed("VENOM MIASMA")) return VFX_VenomMiasmaMode_Name(VFX_VenomMiasma_GetLiveConfig()->mode);
     if (VFXTest_IsNewFxNamed("RUNE CIRCLE")) return VFX_RuneCircleVariant_Name(VFX_RuneCircle_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("SHIELD SHELL")) return VFX_ShieldPreset_Name(VFXTest_GetShieldDesc()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED EARTH")) return VFX_GuidedEarthPreset_Name(VFX_GuidedEarth_GetLiveConfig()->preset);
@@ -4342,6 +4368,12 @@ void VFXTest_Draw3D(void)
                       s_vfxFixtureHandle[58] = VFX_TaijiMotes_SpawnEx(s_prefabStartPos, VFX_TaijiMotes_GetLiveConfig(), 1.85f);
                   break;
               }
+              case 59: VFX_ComposePalmSealEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.15f, 0.0f}), (Vector3){0.0f, 0.0f, 1.0f}, progress, VFX_PalmSeal_GetLiveConfig()); break;
+              case 60: VFX_ComposeVenomMiasmaEx(s_prefabStartPos, progress, VFX_VenomMiasma_GetLiveConfig()); break;
+              case 61: VFX_ComposeVenomSporeCloudEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.65f, 0.0f}), (Vector3){0.0f, 1.0f, 0.0f}, progress, VFX_VenomSpore_GetLiveConfig()); break;
+              case 62: VFX_ComposeVenomSkullEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.90f, 0.0f}), (Vector3){0.62f, 0.0f, 0.78f}, progress, VFX_VenomSkull_GetLiveConfig()); break;
+              case 63: VFX_ComposeVenomBubblesEx(s_prefabStartPos, (Vector3){0.0f, 0.0f, 1.0f}, progress, VFX_VenomBubbles_GetLiveConfig()); break;
+              case 64: VFX_ComposePollenBurstEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.85f, 0.0f}), (Vector3){1.0f, 0.0f, 0.0f}, progress, VFX_PollenBurst_GetLiveConfig()); break;
           }
 // @gen:newfx_draw end
         }

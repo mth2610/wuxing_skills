@@ -162,7 +162,7 @@ void main()
         causticRGB += vec3(0.85, 0.94, 1.0) * outerCaustic;
         ringCol = vec3(1.0, 0.99, 0.98);
         spillCol = u_primaryColor * 0.65;
-    } else {
+    } else if (u_preset == 8) {
         // 9) PHONG TRAO: differential tangential cyclone wind-shear tails (B & A channels)
         float logR = log(max(r, 0.18));
         float envFloor = texture(u_noiseTex, vec2(uFloor * 2.0 + logR * 0.35 - t * 0.22, r * 0.22 - t * 0.28)).r;
@@ -175,6 +175,17 @@ void main()
         spillCol = mix(u_primaryColor, u_rimColor, 0.25);
         extraEffect = windTails * outerSweep * 1.38;
         extraCol = mix(u_primaryColor, vec3(0.95, 1.0, 0.99), 0.58);
+    } else {
+        // 10) BICH DOC: creeping dark-jade poison mist corona + pulsing venom vein rim
+        float vMist = texture(u_noiseTex, vec2(uFloor * 3.0 - t * 0.18, r * 0.48 - t * 0.22)).r;
+        vec3 vCell = grVoronoi2(p * 2.2 + vec2(t * 0.12, -t * 0.10));
+        float veinRim = (1.0 - smoothstep(0.015, 0.12, vCell.x)) * exp(-absDist * 2.4);
+        float mistCreep = exp(-max(signedDist, 0.0) * 1.45) * smoothstep(-0.28, 0.05, signedDist)
+                        * smoothstep(0.28, 0.86, vMist);
+        ringCol = mix(u_rimColor, vec3(0.84, 1.0, 0.78), 0.35);
+        spillCol = vec3(0.035, 0.16, 0.085);
+        extraEffect = mistCreep * 0.92 + veinRim * 0.88;
+        extraCol = mix(u_primaryColor, u_rimColor, clamp(veinRim * 0.85, 0.0, 0.85));
     }
 
     float sInt = u_seamIntensity;

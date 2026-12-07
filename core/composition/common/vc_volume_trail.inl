@@ -22,6 +22,8 @@ static const char *const k_volumeTrailNames[VFX_VOLUME_TRAIL_PRESET_COUNT] = {
     [VFX_VOLUME_TRAIL_DUST_SKID] = "Dust Skid",
     [VFX_VOLUME_TRAIL_INK_WAKE] = "Ink Wake",
     [VFX_VOLUME_TRAIL_THUNDER_WAKE] = "Thunder Wake",
+    [VFX_VOLUME_TRAIL_VENOM_WAKE] = "Venom Wake",
+    [VFX_VOLUME_TRAIL_VENOM_COLUMN] = "Venom Column",
 };
 
 static const VFX_VolumeTrailConfig k_volumeTrailPresets[VFX_VOLUME_TRAIL_PRESET_COUNT] = {
@@ -129,6 +131,22 @@ static const VFX_VolumeTrailConfig k_volumeTrailPresets[VFX_VOLUME_TRAIL_PRESET_
         .noise = 0.17f, .scroll = 1.80f, .tile = 0.93f, .opacity = 1.3f, .emission = 1.23f,
         .churn = 1.4f, .offset = 0.21f, .rise = 0.22f, .sway = 0.38f, .helix = 0.33f, .fade = 0.18f,
         .aspect = 0.67f, .puffs = 0.65f, .puffRate = 2.1f, .tailFade = 0.49f,
+    },
+    [VFX_VOLUME_TRAIL_VENOM_WAKE] = {
+        .kind = VFX_VOLUME_SMOKE, .material = VC_MAT_POISON,
+        .tint = {28, 124, 52, 255},
+        .radius = 0.26f, .span = 0.68f, .narrowRadius = 0.14f, .taper = 0.92f,
+        .noise = 0.26f, .scroll = 0.72f, .tile = 2.20f, .opacity = 1.38f, .emission = 0.58f,
+        .churn = 2.1f, .offset = 0.22f, .rise = 0.12f, .sway = 0.48f, .helix = 0.18f, .fade = 0.38f,
+        .aspect = 0.85f, .puffs = 0.36f, .puffRate = 0.85f, .tailFade = 0.55f,
+    },
+    [VFX_VOLUME_TRAIL_VENOM_COLUMN] = {
+        .kind = VFX_VOLUME_SMOKE, .material = VC_MAT_POISON, .fixed = true,
+        .tint = {24, 108, 44, 255},
+        .radius = 0.72f, .span = 3.80f, .narrowRadius = 0.28f, .taper = 1.18f,
+        .noise = 0.34f, .scroll = 0.56f, .tile = 2.35f, .opacity = 1.48f,
+        .churn = 2.75f, .offset = 0.36f, .rise = 2.45f, .sway = 0.82f, .fade = 0.68f,
+        .puffs = 0.54f, .puffRate = 1.15f, .bend = 0.45f, .turns = 0.68f, .tailFade = 0.58f,
     },
 };
 

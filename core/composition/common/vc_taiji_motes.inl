@@ -42,7 +42,8 @@ static const char *const k_taijiMotesNames[VFX_TAIJI_MOTES_VARIANT_COUNT] = {
     "DUAL INK & QI",
     "INK CALLIGRAPHY SPLASH",
     "SPIRIT QI SWIRL",
-    "GOLD YIN YANG"
+    "GOLD YIN YANG",
+    "VENOM ICHOR"
 };
 
 static const VC_TaijiMotesStyle k_taijiMotesStyles[VFX_TAIJI_MOTES_VARIANT_COUNT] = {
@@ -54,6 +55,8 @@ static const VC_TaijiMotesStyle k_taijiMotesStyles[VFX_TAIJI_MOTES_VARIANT_COUNT
     { { 205, 245, 255, 255 }, { 80, 185, 240, 0 },  { 16, 24, 36, 235 }, { 28, 38, 54, 0 }, 0.76f, 2.5f },
     // GOLD_YIN_YANG: imperial gold sparks + obsidian sumi-e ink droplets
     { { 255, 236, 155, 255 }, { 220, 135, 45, 0 },  { 12, 11, 12, 240 }, { 38, 30, 22, 0 }, 0.50f, 2.4f },
+    // VENOM_ICHOR: bioluminescent chartreuse venom spores + dark abyssal-jade toxic ichor droplets
+    { { 165, 255, 118, 255 }, { 42, 178, 68, 0 },   { 10, 34, 22, 245 }, { 22, 58, 34, 0 }, 0.48f, 2.2f },
 };
 
 static float TM_Rand01(void)

@@ -1036,6 +1036,7 @@ typedef enum {
     VFX_MIST_PRESET_CRYO_AURA,         // Hàn Băng Hộ Thể: heavy katabatic ground-hugging cold mist
     VFX_MIST_PRESET_BLIZZARD_VORTEX,   // Tuyết Vũ Hàn Phong: swirling snow & freezing fog cyclone
     VFX_MIST_PRESET_PHASE_STEAM_BURST, // Thủy Hỏa Hóa Vụ: explosive flash-evaporation steam ring
+    VFX_MIST_PRESET_VENOM_SHROUD,      // Độc Vụ Trùng Trùng: low-altitude creeping dark-jade poison mist
     VFX_MIST_PRESET_COUNT
 } VFX_MistVeilPreset;
 
@@ -1322,6 +1323,7 @@ typedef enum {
     VFX_SHIELD_PRESET_HUYENBANG,    // Huyền Băng Kính — 3D Voronoi ice crystal facets
     VFX_SHIELD_PRESET_LUULY,        // Lưu Ly Bảo Châu — optical glass IOR 1.52 + dispersion
     VFX_SHIELD_PRESET_PHONGTRAO,    // Thanh Phong Hộ Tráo — jade-cyan cyclone + wind blades
+    VFX_SHIELD_PRESET_VENOM_AEGIS,  // Bích Độc Hộ Tráo — obsidian-jade venom mist + toxin veins + blisters
     VFX_SHIELD_PRESET_COUNT
 } VFX_ShieldPreset;
 
@@ -1793,6 +1795,8 @@ typedef enum {
     VFX_VOLUME_TRAIL_DUST_SKID,
     VFX_VOLUME_TRAIL_INK_WAKE,
     VFX_VOLUME_TRAIL_THUNDER_WAKE,
+    VFX_VOLUME_TRAIL_VENOM_WAKE,
+    VFX_VOLUME_TRAIL_VENOM_COLUMN,
     VFX_VOLUME_TRAIL_PRESET_COUNT,
 } VFX_VolumeTrailPreset;
 
@@ -2936,6 +2940,7 @@ typedef enum {
     VFX_INK_TAIJI_QI_SWIRL,
     VFX_INK_AZURE_VORTEX,
     VFX_INK_HOLY_BLOOM,
+    VFX_INK_VENOM_MIASMA,
     VFX_INK_VARIANT_COUNT
 } VFX_InkSpreadVariant;
 
@@ -2969,6 +2974,7 @@ typedef enum {
     VFX_QI_STRANDS_DARK_INK,
     VFX_QI_STRANDS_AZURE_WIND,
     VFX_QI_STRANDS_GOLD_DRAGON,
+    VFX_QI_STRANDS_VENOM_SILK,
     VFX_QI_STRANDS_VARIANT_COUNT
 } VFX_QiStrandsVariant;
 
@@ -3027,6 +3033,7 @@ typedef enum {
     VFX_NEEDLE_SWORD_QI,
     VFX_NEEDLE_THUNDER,
     VFX_NEEDLE_GOLD_FLARE,
+    VFX_NEEDLE_VENOM_SPINES,
     VFX_NEEDLE_VARIANT_COUNT
 } VFX_NeedleBurstVariant;
 
@@ -3055,6 +3062,7 @@ typedef enum {
     VFX_TAIJI_MOTES_INK_SPLASH,
     VFX_TAIJI_MOTES_SPIRIT_SWIRL,
     VFX_TAIJI_MOTES_GOLD_YIN_YANG,
+    VFX_TAIJI_MOTES_VENOM_ICHOR,
     VFX_TAIJI_MOTES_VARIANT_COUNT
 } VFX_TaijiMotesVariant;
 
@@ -3076,5 +3084,166 @@ void                  VFX_ComposeTaijiMotes(Vector3 center, float radius, float 
 int                   VFX_TaijiMotes_SpawnEx(Vector3 center, const VFX_TaijiMotesConfig *cfg, float duration);
 int                   VFX_TaijiMotes_Spawn(Vector3 center, float radius, float duration, VFX_TaijiMotesVariant variant);
 void                  VFX_TaijiMotes_Kill(int handle);
+
+// ── Ngũ Độc / Martial Palm Core Primaries ──────────────────────────────────
+// 1. PALM SEAL (Common): 3D cupped open martial palm SDF (projectile & stamp)
+typedef enum {
+    VFX_PALM_SEAL_PROJECTILE = 0,
+    VFX_PALM_SEAL_STAMP,
+    VFX_PALM_SEAL_MODE_COUNT
+} VFX_PalmSealMode;
+
+typedef struct {
+    VFX_PalmSealMode mode;
+    VC_MaterialId material;
+    float radius;
+    float cupDepth;
+    float density;
+    float emissionGain;
+    float spinSpeed;
+    float rimWeight;
+    float pitchTiltDeg;  // Backward tilt for upright isometric readability (default 30 deg)
+    Vector3 heading;     // Ground stamp forward direction (+fingertips); {0,0,0} falls back to +Z
+    bool mirrorX;
+    float seed;
+} VFX_PalmSealConfig;
+
+const char         *VFX_PalmSealMode_Name(VFX_PalmSealMode mode);
+VFX_PalmSealConfig  VFX_PalmSeal_DefaultConfig(void);
+VFX_PalmSealConfig *VFX_PalmSeal_GetLiveConfig(void);
+int                 VFX_PalmSeal_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                VFX_ComposePalmSealEx(Vector3 pos, Vector3 forwardOrNormal, float t01, const VFX_PalmSealConfig *cfg);
+void                VFX_ComposePalmSeal(Vector3 pos, Vector3 forwardOrNormal, VC_MaterialId mat, float radius, float t01);
+int                 VFX_PalmSeal_SpawnEx(Vector3 pos, Vector3 forwardOrNormal, const VFX_PalmSealConfig *cfg, float duration);
+void                VFX_PalmSeal_Kill(int handle);
+
+// 2. VENOM MIASMA (Wood): terrain-conforming C9 telegraph / C11 corrosive pool / sanctuary
+typedef enum {
+    VFX_VENOM_MIASMA_TELEGRAPH = 0,
+    VFX_VENOM_MIASMA_POOL,
+    VFX_VENOM_MIASMA_SANCTUARY,
+    VFX_VENOM_MIASMA_MODE_COUNT
+} VFX_VenomMiasmaMode;
+
+typedef struct {
+    VFX_VenomMiasmaMode mode;
+    float radius;
+    float density;
+    float emissionGain;
+    float boilRate;
+    float maxAlpha;
+    float seed;
+} VFX_VenomMiasmaConfig;
+
+const char            *VFX_VenomMiasmaMode_Name(VFX_VenomMiasmaMode mode);
+VFX_VenomMiasmaConfig  VFX_VenomMiasma_DefaultConfig(void);
+VFX_VenomMiasmaConfig *VFX_VenomMiasma_GetLiveConfig(void);
+int                    VFX_VenomMiasma_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                   VFX_ComposeVenomMiasmaEx(Vector3 center, float t01, const VFX_VenomMiasmaConfig *cfg);
+void                   VFX_ComposeVenomMiasma(Vector3 center, float radius, float t01, VFX_VenomMiasmaMode mode);
+int                    VFX_VenomMiasma_SpawnEx(Vector3 center, const VFX_VenomMiasmaConfig *cfg, float duration);
+void                   VFX_VenomMiasma_SetPulse(int handle, float pulse01);
+void                   VFX_VenomMiasma_Kill(int handle);
+
+// 3. VENOM SPORE CLOUD (Wood): pooled multi-instance toxic mist & bioluminescent spores
+typedef struct {
+    float radius;
+    int lobeCount;
+    int sporeCount;
+    float density;
+    float emissionGain;
+    float swirlSpeed;
+    float directionalBias;
+    float seed;
+} VFX_VenomSporeConfig;
+
+VFX_VenomSporeConfig  VFX_VenomSpore_DefaultConfig(void);
+VFX_VenomSporeConfig *VFX_VenomSpore_GetLiveConfig(void);
+int                   VFX_VenomSpore_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                  VFX_ComposeVenomSporeCloudEx(Vector3 origin, Vector3 dir, float t01, const VFX_VenomSporeConfig *cfg);
+void                  VFX_ComposeVenomSporeCloud(Vector3 origin, Vector3 dir, float radius, float t01);
+int                   VFX_VenomSporeCloud_SpawnEx(Vector3 origin, Vector3 dir, const VFX_VenomSporeConfig *cfg, float duration);
+void                  VFX_VenomSporeCloud_Kill(int handle);
+
+// 4. VENOM SKULL (Wood): dual-pass camera-biased cambered phantom toxic skull & smoke mantle
+typedef enum {
+    VFX_VENOM_SKULL_LUNGE  = 0, // Surges forward along dir from palm strike
+    VFX_VENOM_SKULL_RISING = 1  // Emerges upward out of a poison mist/smoke wave
+} VFX_VenomSkullMode;
+
+typedef struct {
+    VFX_VenomSkullMode mode;
+    float radius;        // Skull + smoke mantle radius in meters (default 0.92)
+    float travelDist;    // Forward lunge distance (LUNGE) or rise height (RISING) in meters
+    float domeDepth;     // 3D camber bulge toward viewer/forward as fraction of radius (default 0.30)
+    float density;       // Body ink opacity gain (default 1.15)
+    float emissionGain;  // Eye soul-flame & fissure HDR gain (default 2.45)
+    float smokeSpeed;    // Billowing smoke animation speed (default 1.15)
+    float seed;
+} VFX_VenomSkullConfig;
+
+VFX_VenomSkullConfig  VFX_VenomSkull_DefaultConfig(void);
+VFX_VenomSkullConfig *VFX_VenomSkull_GetLiveConfig(void);
+int                   VFX_VenomSkull_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                  VFX_ComposeVenomSkullEx(Vector3 origin, Vector3 dir, float t01, const VFX_VenomSkullConfig *cfg);
+void                  VFX_ComposeVenomSkull(Vector3 origin, Vector3 dir, float radius, float t01);
+int                   VFX_VenomSkull_SpawnEx(Vector3 origin, Vector3 dir, const VFX_VenomSkullConfig *cfg, float duration);
+void                  VFX_VenomSkull_Kill(int handle);
+
+// 5. VENOM BUBBLES (Wood): single-batch dual-pass rising & popping iridescent toxic bubble swarm
+typedef enum {
+    VFX_VENOM_BUBBLES_CONE  = 0, // Forward directional cone spray along dir
+    VFX_VENOM_BUBBLES_FIELD = 1  // Wide rising bubbling field over circular radius
+} VFX_VenomBubblesMode;
+
+typedef struct {
+    VFX_VenomBubblesMode mode;
+    float radius;        // Cone reach or field radius in meters (default 2.2)
+    int bubbleCount;     // 4..24 bubbles per swarm (default 18)
+    float minSize;       // Minimum bubble radius in meters (default 0.07)
+    float maxSize;       // Maximum bubble radius in meters (default 0.21)
+    float riseSpeed;     // Upward buoyancy in m/s (default 1.35)
+    float density;       // Meniscus body opacity gain (default 1.10)
+    float emissionGain;  // Iridescent rim + specular + pop flash gain (default 2.10)
+    float seed;
+} VFX_VenomBubblesConfig;
+
+VFX_VenomBubblesConfig  VFX_VenomBubbles_DefaultConfig(void);
+VFX_VenomBubblesConfig *VFX_VenomBubbles_GetLiveConfig(void);
+int                     VFX_VenomBubbles_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void                    VFX_ComposeVenomBubblesEx(Vector3 origin, Vector3 dir, float t01, const VFX_VenomBubblesConfig *cfg);
+void                    VFX_ComposeVenomBubbles(Vector3 origin, Vector3 dir, float radius, float t01);
+int                     VFX_VenomBubbles_SpawnEx(Vector3 origin, Vector3 dir, const VFX_VenomBubblesConfig *cfg, float duration);
+void                    VFX_VenomBubbles_Kill(int handle);
+
+// 6. POLLEN BURST (Wood): dual-pass single-batch flower pollen (Phấn Hoa) & toxic pollen (Phấn Độc)
+typedef enum {
+    VFX_POLLEN_FLOWER = 0, // Phấn Hoa: luminous golden-amber pollen dust & warm blossom haze
+    VFX_POLLEN_VENOM  = 1  // Phấn Độc: chartreuse-gold + toxic-violet grains & dark-jade powder veil
+} VFX_PollenVariant;
+
+typedef enum {
+    VFX_POLLEN_CONE  = 0,  // Directional palm-wind burst with aerodynamic drag hang-time
+    VFX_POLLEN_CLOUD = 1   // Ambient drifting pollen veil over circular area
+} VFX_PollenMode;
+
+typedef struct {
+    VFX_PollenVariant variant;
+    VFX_PollenMode mode;
+    float radius;        // Reach (CONE) or radius (CLOUD) in meters (default 2.0)
+    int clusterCount;    // 6..44 multi-grain quads (~4 grains each = up to 176 grains)
+    float veilDensity;   // Airy powdery haze & grain body opacity gain (default 0.95)
+    float emissionGain;  // Shimmering twinkle highlight gain (default 2.25)
+    float driftSpeed;    // Gentle Brownian & buoyant drift speed (default 0.72)
+    float seed;
+} VFX_PollenConfig;
+
+VFX_PollenConfig  VFX_PollenBurst_DefaultConfig(void);
+VFX_PollenConfig *VFX_PollenBurst_GetLiveConfig(void);
+int               VFX_PollenBurst_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+void              VFX_ComposePollenBurstEx(Vector3 origin, Vector3 dir, float t01, const VFX_PollenConfig *cfg);
+void              VFX_ComposePollenBurst(Vector3 origin, Vector3 dir, VFX_PollenVariant variant, float radius, float t01);
+int               VFX_PollenBurst_SpawnEx(Vector3 origin, Vector3 dir, const VFX_PollenConfig *cfg, float duration);
+void              VFX_PollenBurst_Kill(int handle);
 
 #endif // VISUAL_COMPOSER_H

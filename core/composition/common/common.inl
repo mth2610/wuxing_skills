@@ -46,3 +46,4 @@
 #include "vc_strike_beam.inl"
 #include "vc_needle_burst.inl"
 #include "vc_taiji_motes.inl"
+#include "vc_palm_seal.inl"
