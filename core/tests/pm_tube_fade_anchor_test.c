@@ -217,9 +217,9 @@ static void Test_MirrorMatchesSource(void) {
             FileHas(pm, "out->anchorAtTail = cfg->anchorAtTail;"),
         "the mesh carries the anchor, so the draw call cannot lose it");
 
-  // The shipped fade constants this file's arithmetic assumes.
-  CHECK(FileHas(ts, "PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, fadeOutStart, mpt);"),
-        "the call site's fade constants (0.10 / 0.72) are unchanged");
+  CHECK(FileHas(ts, "PMTube_DrawFadedColored(drawMesh, tiles, uvOff, base, tailCol,") &&
+            FileHas(ts, "float fadeInEnd = tubeCfg.fadeInEnd > 0.0f ? tubeCfg.fadeInEnd : 0.10f;"),
+        "the call site uses emitter-anchored PMTube_DrawFadedColored with 0.10 fallback");
 
   // The other three consumers of the same anchor must still be wired — if a
   // refactor drops one, this file's premise ("four consumers, one fact") is

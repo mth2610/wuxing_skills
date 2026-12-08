@@ -8,8 +8,11 @@
 #include "core/geometry/procedural_mesh_utils.h"
 #include "core/resource_manager.h"
 #include "core/vfx_render.h"
+#include "core/gfx_quality.h"
 #include "core/tuning.h"
 #include "core/uv/surface_flow.h"
+#include "environment/environment_system.h"
+#include "post_process/scene_targets.h"
 // core/deform/mesh_deform.h already arrives transitively via
 // core/geometry/procedural_mesh_utils.h (included above) — MeshDeformField/
 // MeshDeform_Apply/MeshDeformLocs are all in scope without a fresh include.
@@ -64,6 +67,8 @@ static bool s_volumeShaderTried = false;
 
 /* Cached uniform locations for s_volumeShader to eliminate per-group/per-frame
  * GetShaderLocation lookups. */
+#define VOL_SOFT_DEPTH_SLOT 3
+
 typedef struct
 {
     int mask;
@@ -77,34 +82,38 @@ typedef struct
     int bloom;
     int emission;
     int output;
+    int optics;
+    int envParams;
+    int sunDirView;
+    int worldUpView;
+    int sunColor;
+    int skyAmbient;
+    int groundAmbient;
 } VolumeShaderLocs;
 
-static VolumeShaderLocs s_volLocs = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static VolumeShaderLocs s_volLocs = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1
+};
 
-/* THE VOLUME TUBE'S TWO-SHEET PAN, GENERALISED 05/08/2026 — was a bespoke
- * u_volPan uniform + hand-rolled shader math, now core/uv's SurfaceFlow
- * (core/uv/surface_flow.h), the same "mesh + UVDeformField + SurfaceFlow =
- * effect" module core/composition/common/vc_shield_shell.inl already uses
- * for its own flow — see there for the reference pattern this copies
- * (SurfaceFlow_CacheLocations once, SurfaceFlow_Clear/AddLayer to build,
- * SurfaceFlow_Apply per draw). Built ONCE (the two layers are constants,
- * not per-frame data) rather than per group like the old pan[4] literal was
- * — nothing here varies frame to frame, so there is nothing to rebuild. */
 static SurfaceFlow s_volFlow;
 static SurfaceFlowLocs s_volFlowLocs;
 
-/* Debug view for the volume tube — see trail_volume.fs. Live in tuning.cfg so a
- * term can be inspected without a rebuild. */
+/* Debug view and global defaults for the volume tube — see trail_volume.fs.
+ * Shipping defaults match tuning.cfg so release/Android match desktop dev. */
 static float s_volDebug = 0.0f;
-static float s_volDensity = 1.75f;  /* u_volMask.w — xem chỗ đăng ký tunable */
-static float s_volDepthMode = 0.0f; /* u_volMask.x — hệ số số hạng THÂN */
-static float s_volRim = 1.0f;       /* u_volRim    — hệ số số hạng RÌA */
-static float s_volDepthPow = 2.0f;  /* u_volMask.y — số mũ chung của cả hai */
-static float s_volCull = 1.0f;      /* u_volCull   — 0 = vẽ cả hai mặt */
-static float s_volNormalSrc = 0.0f; /* u_volNormalSrc — 1 = dFdx thay attribute */
-static float s_volErode = 0.0f;     /* u_volErode    — noise erosion biên, 0 = tắt */
-static float s_volErodeBand = 0.2f; /* u_volErodeBand — bề rộng vùng tưa theo b/R */
-static float s_volBloom = 2.5f;     /* u_volBloom    — HDR bloom gain cho lõi thể tích năng lượng */
+static float s_volDensity = 1.45f;
+static float s_volDepthMode = 1.0f;
+static float s_volRim = 0.0f;
+static float s_volDepthPow = 2.2f;
+static float s_volCull = 1.0f;
+static float s_volNormalSrc = 0.0f;
+static float s_volErode = 0.85f;
+static float s_volErodeBand = 0.42f;
+static float s_volBloom = 2.5f;
+
+/* Set when DrawTrailEntitiesLayer already disabled backface culling for the group. */
+static bool s_volumeGroupCullDisabled = false;
 
 /* Set only while DrawTrailEntitiesLayer owns the draw; layered helpers use it
  * to keep alpha body to the one textured material layer. */
@@ -384,15 +393,17 @@ static void EnsureTrailVolumeShader(void)
     }
 
     Tuning_RegisterFloat("volume_debug", &s_volDebug, 0.0f);
-    Tuning_RegisterFloat("vol_density", &s_volDensity, 1.75f);
-    Tuning_RegisterFloat("vol_depth_mode", &s_volDepthMode, 0.0f);
-    Tuning_RegisterFloat("vol_rim", &s_volRim, 1.0f);
-    Tuning_RegisterFloat("vol_depth_pow", &s_volDepthPow, 2.0f);
+    Tuning_RegisterFloat("vol_density", &s_volDensity, 1.45f);
+    Tuning_RegisterFloat("vol_depth_mode", &s_volDepthMode, 1.0f);
+    Tuning_RegisterFloat("vol_rim", &s_volRim, 0.0f);
+    Tuning_RegisterFloat("vol_depth_pow", &s_volDepthPow, 2.2f);
     Tuning_RegisterFloat("vol_cull", &s_volCull, 1.0f);
     Tuning_RegisterFloat("vol_normal_src", &s_volNormalSrc, 0.0f);
-    Tuning_RegisterFloat("vol_erode", &s_volErode, 0.0f);
-    Tuning_RegisterFloat("vol_erode_band", &s_volErodeBand, 0.2f);
+    Tuning_RegisterFloat("vol_erode", &s_volErode, 0.85f);
+    Tuning_RegisterFloat("vol_erode_band", &s_volErodeBand, 0.42f);
     Tuning_RegisterFloat("vol_bloom", &s_volBloom, 2.5f);
+
+    VFXLight_RegisterShader(s_volumeShader);
 
     s_volFlowLocs = SurfaceFlow_CacheLocations(s_volumeShader);
     s_volLocs.mask = GetShaderLocation(s_volumeShader, "u_volMask");
@@ -406,6 +417,13 @@ static void EnsureTrailVolumeShader(void)
     s_volLocs.bloom = GetShaderLocation(s_volumeShader, "u_volBloom");
     s_volLocs.emission = GetShaderLocation(s_volumeShader, "u_volEmission");
     s_volLocs.output = GetShaderLocation(s_volumeShader, "u_volOutput");
+    s_volLocs.optics = GetShaderLocation(s_volumeShader, "u_volOptics");
+    s_volLocs.envParams = GetShaderLocation(s_volumeShader, "u_volEnvParams");
+    s_volLocs.sunDirView = GetShaderLocation(s_volumeShader, "u_volSunDirView");
+    s_volLocs.worldUpView = GetShaderLocation(s_volumeShader, "u_volWorldUpView");
+    s_volLocs.sunColor = GetShaderLocation(s_volumeShader, "u_volSunColor");
+    s_volLocs.skyAmbient = GetShaderLocation(s_volumeShader, "u_volSkyAmbient");
+    s_volLocs.groundAmbient = GetShaderLocation(s_volumeShader, "u_volGroundAmbient");
 
     SurfaceFlow_Clear(&s_volFlow);
     SurfaceFlow_AddLayer(&s_volFlow, (SurfaceFlowLayer){
@@ -1785,6 +1803,9 @@ void UpdateTrailSystem(float dt)
         }
         t->uvScrollOffset += t->uvScrollSpeed * dt;
 
+        if (t->volumeWake)
+            TrailVolume_UpdateWake(i, t, dt);
+
         if (t->tubeShapeConfig != NULL && t->tubeShapeConfig->noiseWavelength > 0.0f &&
             t->historyCount > 1)
         {
@@ -1808,9 +1829,7 @@ void UpdateTrailSystem(float dt)
             }
         }
 
-        if (t->volumeWake)
-            TrailVolume_UpdateWake(i, t, dt);
-        else if (t->type == TRAIL_TYPE_FOLLOWER && t->attachedTransform != NULL)
+        if (!t->volumeWake && t->type == TRAIL_TYPE_FOLLOWER && t->attachedTransform != NULL)
         {
             Vector3 localPos = t->attachLocalOffset;
             if (t->orbitRadius > 0.0f)
@@ -1983,6 +2002,24 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
         radial = TUBE_MESH_MAX_RADIAL;
     int segs = (t->tubeGeomSegs > 0) ? t->tubeGeomSegs
                                      : ((t->tubeMaxRings > 0) ? t->tubeMaxRings : TRAIL_TUBE_RINGS_DEFAULT);
+    if (TrailUsesVolumeShader(t))
+    {
+        GfxQuality q = GfxQuality_Get();
+        if (q <= GFX_LOW)
+        {
+            segs = (segs * 5) / 10;
+            radial = (radial * 10) / 16;
+            if (segs < 10) segs = 10;
+            if (radial < 8) radial = 8;
+        }
+        else if (q == GFX_MED)
+        {
+            segs = (segs * 3) / 4;
+            radial = (radial * 12) / 16;
+            if (segs < 14) segs = 14;
+            if (radial < 10) radial = 10;
+        }
+    }
     if (segs > TUBE_MESH_MAX_SEGMENTS)
         segs = TUBE_MESH_MAX_SEGMENTS;
     if (segs < 2)
@@ -2100,8 +2137,54 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
         if (shape == 2 && TrailUsesVolumeShader(t))
         {
             Color base = (Color){col.r, col.g, col.b, (unsigned char)a};
+            Color tailCol = (t->volumeOptics && t->volumeOptics->tailTint.a > 0)
+                                ? (Color){t->volumeOptics->tailTint.r, t->volumeOptics->tailTint.g,
+                                          t->volumeOptics->tailTint.b, (unsigned char)a}
+                                : base;
+            if (ly->whiten > 0.0f && TrailLayerWhitensThisPass(t))
+            {
+                float w = (ly->whiten > 1.0f) ? 1.0f : ly->whiten;
+                tailCol.r = (unsigned char)(tailCol.r + (255 - tailCol.r) * w);
+                tailCol.g = (unsigned char)(tailCol.g + (255 - tailCol.g) * w);
+                tailCol.b = (unsigned char)(tailCol.b + (255 - tailCol.b) * w);
+            }
+            float fadeInEnd = tubeCfg.fadeInEnd > 0.0f ? tubeCfg.fadeInEnd : 0.10f;
             float fadeOutStart = tubeCfg.fadeOutStart > 0.0f ? tubeCfg.fadeOutStart : 0.72f;
-            PMTube_DrawFaded(&tubeMesh, tiles, uvOff, base, 0.10f, fadeOutStart, mpt);
+            const PMTubeMesh *drawMesh = &tubeMesh;
+            static PMTubeMesh scaledMesh;
+            if (ly->widthMul > 0.01f && fabsf(ly->widthMul - 1.0f) > 0.01f)
+            {
+                scaledMesh = tubeMesh;
+                int segsOut = scaledMesh.segments;
+                int radOut = scaledMesh.radialSegs;
+                float invRad = 1.0f / (float)(radOut > 0 ? radOut : 1);
+                for (int ri = 0; ri <= segsOut; ri++)
+                {
+                    Vector3 center = {0};
+                    for (int rj = 0; rj < radOut; rj++)
+                    {
+                        center.x += scaledMesh.rings[ri][rj].x;
+                        center.y += scaledMesh.rings[ri][rj].y;
+                        center.z += scaledMesh.rings[ri][rj].z;
+                    }
+                    center.x *= invRad;
+                    center.y *= invRad;
+                    center.z *= invRad;
+                    for (int rj = 0; rj < radOut; rj++)
+                    {
+                        Vector3 p = scaledMesh.rings[ri][rj];
+                        scaledMesh.rings[ri][rj] = (Vector3){
+                            center.x + (p.x - center.x) * ly->widthMul,
+                            center.y + (p.y - center.y) * ly->widthMul,
+                            center.z + (p.z - center.z) * ly->widthMul,
+                        };
+                    }
+                    scaledMesh.ringRadius[ri] *= ly->widthMul;
+                }
+                drawMesh = &scaledMesh;
+            }
+            PMTube_DrawFadedColored(drawMesh, tiles, uvOff, base, tailCol,
+                                    fadeInEnd, fadeOutStart, mpt);
         }
         else
         {
@@ -2686,12 +2769,17 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
             Texture2D ribbonTex = t->sprite.id > 0 ? t->sprite : s_globalTrailTex;
             if (t->layerCount > 0 && t->shape == TRAIL_SHAPE_TUBE)
             {
-                rlDrawRenderBatchActive();
-                if (!t->tubeSingleSided)
-                    rlDisableBackfaceCulling();
+                if (!s_volumeGroupCullDisabled)
+                {
+                    rlDrawRenderBatchActive();
+                    if (!t->tubeSingleSided) rlDisableBackfaceCulling();
+                }
                 DrawLayeredTube(t, drawCount, ribbonTex);
-                rlDrawRenderBatchActive();
-                rlEnableBackfaceCulling();
+                if (!s_volumeGroupCullDisabled)
+                {
+                    rlDrawRenderBatchActive();
+                    if (!t->tubeSingleSided) rlEnableBackfaceCulling();
+                }
             }
             else if (t->layerCount > 0)
             {
@@ -2739,12 +2827,51 @@ typedef struct
     float maskTiling;
     VFXContrastProfileId contrastProfile;
     bool useFlowMap;
+    bool tubeSingleSided;
     TrailVolumeOptics volumeOptics;
 } RenderGroup;
 
 static TrailVolumeOptics TrailGetVolumeOptics(const TrailEntity *t)
 {
-    return t->volumeOptics ? *t->volumeOptics : (TrailVolumeOptics){1.0f, 1.0f};
+    if (t->volumeOptics)
+        return *t->volumeOptics;
+    return (TrailVolumeOptics){
+        .density = 1.0f,
+        .emission = 1.0f,
+        .blackbody = 0.0f,
+        .erodeStrength = -1.0f,
+        .erodeBand = 0.0f,
+        .depthPow = 0.0f,
+        .rimScatter = 0.45f,
+        .shimmerAmp = 0.0f,
+        .flowRatio2 = 1.63f,
+        .softFadeDist = 0.0f,
+        .litStrength = 0.40f,
+        .scrollSpeed = t->uvScrollSpeed,
+        .twistSpeed = 0.0f,
+        .fresnelSpec = 0.0f,
+        .rimHalo = 0.0f,
+        .tailTint = {0},
+    };
+}
+
+static bool TrailVolumeOpticsEqual(const TrailVolumeOptics *a, const TrailVolumeOptics *b)
+{
+    return a->density == b->density &&
+           a->emission == b->emission &&
+           a->blackbody == b->blackbody &&
+           a->erodeStrength == b->erodeStrength &&
+           a->erodeBand == b->erodeBand &&
+           a->depthPow == b->depthPow &&
+           a->rimScatter == b->rimScatter &&
+           a->shimmerAmp == b->shimmerAmp &&
+           a->flowRatio2 == b->flowRatio2 &&
+           a->softFadeDist == b->softFadeDist &&
+           a->litStrength == b->litStrength &&
+           a->scrollSpeed == b->scrollSpeed &&
+           a->twistSpeed == b->twistSpeed &&
+           a->fresnelSpec == b->fresnelSpec &&
+           a->rimHalo == b->rimHalo;
 }
 
 static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
@@ -2755,10 +2882,11 @@ static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
         g->noiseMask.id != t->noiseMask.id ||
         g->dissolve != t->dissolve || g->maskTiling != t->maskTiling)
         return false;
-    if (g->contrastProfile != t->material.contrastProfile)
+    if (g->contrastProfile != t->material.contrastProfile ||
+        g->tubeSingleSided != t->tubeSingleSided)
         return false;
     TrailVolumeOptics optics = TrailGetVolumeOptics(t);
-    if (g->volumeOptics.density != optics.density || g->volumeOptics.emission != optics.emission)
+    if (!TrailVolumeOpticsEqual(&g->volumeOptics, &optics))
         return false;
     if (!t->useFlowMap)
         return true;
@@ -2845,6 +2973,7 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             groups[groupCount].maskTiling = t->maskTiling;
             groups[groupCount].contrastProfile = t->material.contrastProfile;
             groups[groupCount].useFlowMap = t->useFlowMap;
+            groups[groupCount].tubeSingleSided = t->tubeSingleSided;
             groups[groupCount].volumeOptics = TrailGetVolumeOptics(t);
             groupCount++;
         }
@@ -2870,11 +2999,27 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
                            SHADER_UNIFORM_VEC4);
         }
 
+        bool volSoftBound = false;
+        s_volumeGroupCullDisabled = false;
         if (s_volumeShader.id != 0 && fullShader.id == s_volumeShader.id)
         {
-            SurfaceFlow_Apply(&s_volFlow, fullShader, &s_volFlowLocs, time);
-            float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f,
-                             s_volDensity * groups[g].volumeOptics.density};
+            const TrailVolumeOptics *vo = &groups[g].volumeOptics;
+            SurfaceFlow groupFlow = s_volFlow;
+            float ratio2 = (vo->flowRatio2 > 0.1f) ? vo->flowRatio2 : 1.63f;
+            float scrollRate = fabsf(vo->scrollSpeed);
+            float flowScale = (scrollRate > 1e-4f) ? Clamp(scrollRate / 0.65f, 0.25f, 3.0f) : 0.0f;
+            groupFlow.layers[0].pan.x = vo->twistSpeed * 0.25f;
+            groupFlow.layers[0].pan.y = 0.085f * flowScale;
+            groupFlow.layers[1].tiling.y = ratio2;
+            groupFlow.layers[1].pan.x = vo->twistSpeed * 0.16f;
+            groupFlow.layers[1].pan.y = -0.043f * flowScale;
+            SurfaceFlow_Apply(&groupFlow, fullShader, &s_volFlowLocs, time);
+
+            float effDepthPow = (vo->depthPow > 0.1f) ? vo->depthPow : s_volDepthPow;
+            float effErode = (vo->erodeStrength >= 0.0f) ? vo->erodeStrength : s_volErode;
+            float effErodeBand = (vo->erodeBand > 0.01f) ? vo->erodeBand : s_volErodeBand;
+            float mask[4] = {s_volDepthMode, effDepthPow, 0.34f,
+                             s_volDensity * vo->density};
             if (s_volLocs.mask >= 0)
                 SetShaderValue(fullShader, s_volLocs.mask, mask, SHADER_UNIFORM_VEC4);
             if (s_volLocs.viewPos >= 0)
@@ -2889,34 +3034,96 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             if (s_volLocs.rim >= 0)
                 SetShaderValue(fullShader, s_volLocs.rim, &s_volRim, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.erode >= 0)
-                SetShaderValue(fullShader, s_volLocs.erode, &s_volErode, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(fullShader, s_volLocs.erode, &effErode, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.erodeBand >= 0)
-                SetShaderValue(fullShader, s_volLocs.erodeBand, &s_volErodeBand, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(fullShader, s_volLocs.erodeBand, &effErodeBand, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.debug >= 0)
                 SetShaderValue(fullShader, s_volLocs.debug, &s_volDebug, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.bloom >= 0)
                 SetShaderValue(fullShader, s_volLocs.bloom, &s_volBloom, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.emission >= 0)
-                SetShaderValue(fullShader, s_volLocs.emission, &groups[g].volumeOptics.emission, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(fullShader, s_volLocs.emission, &vo->emission, SHADER_UNIFORM_FLOAT);
             if (s_volLocs.output >= 0)
             {
                 float output = groups[g].bm == BLEND_ADDITIVE ? 2.0f :
                                (groups[g].bm == BLEND_ALPHA_PREMULTIPLY ? 1.0f : 0.0f);
                 SetShaderValue(fullShader, s_volLocs.output, &output, SHADER_UNIFORM_FLOAT);
             }
+
+            float opticsVec[4] = {
+                vo->blackbody,
+                (GfxQuality_Get() == GFX_UNLIT) ? 0.0f : vo->litStrength,
+                vo->rimScatter,
+                vo->shimmerAmp
+            };
+            if (s_volLocs.optics >= 0)
+                SetShaderValue(fullShader, s_volLocs.optics, opticsVec, SHADER_UNIFORM_VEC4);
+
+            Texture2D depthTex = SceneTargets_GetDepthTexture();
+            float softFade = (depthTex.id != 0 && vo->softFadeDist > 0.001f) ? vo->softFadeDist : 0.0f;
+            if (softFade > 0.0f)
+            {
+                SceneTargets_BindDepthForSoftParticles(fullShader, VOL_SOFT_DEPTH_SLOT);
+                volSoftBound = true;
+            }
+            float erodePhase = fmodf(time * 0.12f * flowScale, 1.0f);
+            if (erodePhase < 0.0f) erodePhase += 1.0f;
+            float envParams[4] = {softFade, erodePhase, vo->fresnelSpec, vo->rimHalo};
+            if (s_volLocs.envParams >= 0)
+                SetShaderValue(fullShader, s_volLocs.envParams, envParams, SHADER_UNIFORM_VEC4);
+
+            EnvFrameLighting env = Environment_GetFrameLighting();
+            Vector3 sunW = Vector3Normalize(Vector3Negate(env.sunDirection));
+            Vector3 sunV = {
+                matView.m0 * sunW.x + matView.m4 * sunW.y + matView.m8  * sunW.z,
+                matView.m1 * sunW.x + matView.m5 * sunW.y + matView.m9  * sunW.z,
+                matView.m2 * sunW.x + matView.m6 * sunW.y + matView.m10 * sunW.z
+            };
+            Vector3 upV = {matView.m4, matView.m5, matView.m6};
+            float sunI = fmaxf(env.sunIntensity, 0.35f);
+            float sunCol[3] = {
+                (env.sunColor.r / 255.0f) * sunI * 1.15f,
+                (env.sunColor.g / 255.0f) * sunI * 1.15f,
+                (env.sunColor.b / 255.0f) * sunI * 1.15f
+            };
+            float skyCol[3] = {
+                (env.skyAmbient.r / 255.0f) * 1.05f,
+                (env.skyAmbient.g / 255.0f) * 1.05f,
+                (env.skyAmbient.b / 255.0f) * 1.05f
+            };
+            float grdCol[3] = {
+                (env.groundBounce.r / 255.0f) * 0.90f,
+                (env.groundBounce.g / 255.0f) * 0.90f,
+                (env.groundBounce.b / 255.0f) * 0.90f
+            };
+            if (s_volLocs.sunDirView >= 0)
+                SetShaderValue(fullShader, s_volLocs.sunDirView, &sunV, SHADER_UNIFORM_VEC3);
+            if (s_volLocs.worldUpView >= 0)
+                SetShaderValue(fullShader, s_volLocs.worldUpView, &upV, SHADER_UNIFORM_VEC3);
+            if (s_volLocs.sunColor >= 0)
+                SetShaderValue(fullShader, s_volLocs.sunColor, sunCol, SHADER_UNIFORM_VEC3);
+            if (s_volLocs.skyAmbient >= 0)
+                SetShaderValue(fullShader, s_volLocs.skyAmbient, skyCol, SHADER_UNIFORM_VEC3);
+            if (s_volLocs.groundAmbient >= 0)
+                SetShaderValue(fullShader, s_volLocs.groundAmbient, grdCol, SHADER_UNIFORM_VEC3);
+
+            // Disable backface culling once per double-sided volume group instead of flushing per trail.
+            if (!groups[g].tubeSingleSided)
+            {
+                rlDrawRenderBatchActive();
+                rlDisableBackfaceCulling();
+                s_volumeGroupCullDisabled = true;
+            }
+
             static bool announced = false;
             if (!announced)
             {
                 announced = true;
                 TraceLog(LOG_INFO,
                          "TRAIL: volume group DRAWING — shader %u, mask loc %d, "
-                         "viewPos loc %d, debug %.0f loc %d (-1 = KHONG TOI NOI), "
-                         "floor %.2f, density %.2f",
+                         "optics loc %d, softFade %.2f m, density %.2f",
                          (unsigned)fullShader.id, s_volLocs.mask,
-                         s_volLocs.viewPos,
-                         (double)s_volDebug,
-                         s_volLocs.debug,
-                         mask[2], mask[3]);
+                         s_volLocs.optics, softFade, mask[3]);
             }
         }
 
@@ -2992,6 +3199,14 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             }
         }
 
+        if (s_volumeGroupCullDisabled)
+        {
+            rlDrawRenderBatchActive();
+            rlEnableBackfaceCulling();
+            s_volumeGroupCullDisabled = false;
+        }
+        if (volSoftBound)
+            SceneTargets_UnbindSoftParticleDepth(VOL_SOFT_DEPTH_SLOT);
         EndShaderMode();
         EndBlendMode();
     }

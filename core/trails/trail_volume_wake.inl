@@ -1,5 +1,5 @@
 // Timed volume emission along the source path. Older nodes are evaluated from
-// their birth positions, so lift is independent of how often a frame is drawn.
+// their birth positions, so drift is independent of how often a frame is drawn.
 static void TrailVolume_UpdateWake(int id, TrailEntity *entity, float dt)
 {
     if (!isfinite(dt) || dt <= 0.0f) return;
@@ -10,15 +10,22 @@ static void TrailVolume_UpdateWake(int id, TrailEntity *entity, float dt)
     const Matrix *source = entity->attachedTransform;
     if (source)
     {
-        Vector3 tip = {source->m12, source->m13, source->m14};
+        Vector3 lo = entity->attachLocalOffset;
+        Vector3 tip = {
+            source->m0 * lo.x + source->m4 * lo.y + source->m8 * lo.z + source->m12 + entity->lateralOffset.x,
+            source->m1 * lo.x + source->m5 * lo.y + source->m9 * lo.z + source->m13 + entity->lateralOffset.y,
+            source->m2 * lo.x + source->m6 * lo.y + source->m10 * lo.z + source->m14 + entity->lateralOffset.z
+        };
         if (isfinite(tip.x) && isfinite(tip.y) && isfinite(tip.z))
         {
             float distance = Vector3Distance(entity->prevAttachPos, tip);
             float maxStep = entity->teleportSpeed * dt + entity->minVertexDistance;
-            double interval = 1.0 / (double)entity->sampleHz;
+            float hz = entity->sampleHz > 1.0f ? entity->sampleHz : 60.0f;
+            double interval = 1.0 / (double)hz;
             if (!entity->hasPrevAttach || (entity->teleportSpeed > 0.0f && distance > maxStep))
             {
                 FollowerCut(entity, tip);
+                entity->tubeNoiseSpanLen = 0.0f;
                 entity->hasPrevAttach = true;
                 wake->birth[0] = wake->time;
                 wake->nextSample = wake->time + interval;
@@ -55,14 +62,16 @@ static void TrailVolume_UpdateWake(int id, TrailEntity *entity, float dt)
         }
     }
 
+    Vector3 driftVel = wake->hasCustomDrift ? wake->drift : (Vector3){0.0f, wake->lift, 0.0f};
     for (int ageIndex = 0; ageIndex < entity->historyCount; ageIndex++)
     {
         int index = (entity->historyHead - ageIndex + TRAIL_HISTORY_COUNT) % TRAIL_HISTORY_COUNT;
         float age = (float)(wake->time - wake->birth[index]);
-        // Ease from zero lift velocity at birth towards the signed drift
-        // velocity. A released head drifts with the rest of its wake.
-        float rise = source && ageIndex == 0 ? 0.0f : wake->lift * age * (age / (age + 0.35f));
-        entity->history[index] = entity->nodeHome[index];
-        entity->history[index].y += rise;
+        // Ease from zero drift velocity at birth towards the 3D drift velocity.
+        // A released head drifts with the rest of its wake.
+        float travel = source && ageIndex == 0 ? 0.0f : age * (age / (age + 0.35f));
+        entity->history[index].x = entity->nodeHome[index].x + driftVel.x * travel;
+        entity->history[index].y = entity->nodeHome[index].y + driftVel.y * travel;
+        entity->history[index].z = entity->nodeHome[index].z + driftVel.z * travel;
     }
 }

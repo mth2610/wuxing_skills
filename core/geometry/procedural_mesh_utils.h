@@ -299,6 +299,14 @@ typedef struct
   float puffCycles;     // cycles per unit of noise coordinates
   float puffPhase;      // cycles, supplied by the emitter clock
   float fadeOutStart;   // 0 = renderer default, otherwise normalized from source
+  float fadeInEnd;      // 0 = renderer default (0.10), otherwise normalized from source
+  float radiusEndFrac;  // 0 = legacy flare (1.0 at far end); >0 = far-end radius fraction
+  float radiusPeakT;    // 0 = legacy monotonic (peak at tEnv=1); (0,1) = peak position along tEnv
+  bool  pinchEnd;       // true = smoothly collapse far-end tip to eliminate open hollow pipe
+  int   sectionFlutes;  // 0 = circular; 3..6 = fluted/braided ribs around cross-section
+  float fluteAmp;       // radial rib depth [0..0.45] (0 = off)
+  float fluteTwist;     // helical rib twist cycles along tube length (0 = straight)
+  float crescentArch;   // curved blade arch along twistedUp [0..0.6] for slash ribbons
 } PMTubeConfig;
 
 typedef struct
@@ -336,6 +344,9 @@ void PMTube_DrawEx(const PMTubeMesh *data, float uvLengthScale, float uvOffset);
 void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffset,
                       Color base, float fadeInEnd, float fadeOutStart,
                       float metresPerTile);
+void PMTube_DrawFadedColored(const PMTubeMesh *data, float uvLengthScale, float uvOffset,
+                             Color headColor, Color tailColor, float fadeInEnd,
+                             float fadeOutStart, float metresPerTile);
 
 /* GIỌT NƯỚC — mũi nhọn ở đuôi + chỏm cầu ở đầu, tự khép */
 typedef struct

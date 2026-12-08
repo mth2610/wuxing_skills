@@ -848,6 +848,7 @@ _Inline helpers / macros only — see header._
   void PMTube_Draw(const PMTubeMesh *data, float uvLengthScale);
   void PMTube_DrawEx(const PMTubeMesh *data, float uvLengthScale, float uvOffset);
   void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffset, Color base, float fadeInEnd, float fadeOutStart, float metresPerTile);
+  void PMTube_DrawFadedColored(const PMTubeMesh *data, float uvLengthScale, float uvOffset, Color headColor, Color tailColor, float fadeInEnd, float fadeOutStart, float metresPerTile);
   PMDropletConfig PMDroplet_DefaultConfig(void);
   void PMDroplet_BuildAlongPath(PMDropletMesh *out, const Vector3 *pathPoints, int pathCount, float baseRadius, float startT, float endT, float time, int segments, int radialSegs, const PMDropletConfig *cfg);
   void PMDroplet_Draw(const PMDropletMesh *data, float uvLengthScale);
@@ -1245,6 +1246,9 @@ _Inline helpers / macros only — see header._
   int VFX_VolumeTrail_GetParams(VFX_VolumeTrailConfig *cfg, VFX_ParamDef *out, int max);
   int VFX_VolumeTrail_SpawnEx(const VFX_VolumeTrailConfig *cfg, Vector3 origin, Vector3 axis, const Matrix *followTransform);
   bool VFX_VolumeTrail_UpdateConfig(int handle, const VFX_VolumeTrailConfig *cfg);
+  void VFX_VolumeTrail_SetOriginAxis(int handle, Vector3 origin, Vector3 axis);
+  void VFX_VolumeTrail_SetDrift(int handle, Vector3 drift);
+  void VFX_VolumeTrail_SetEmissionScale(int handle, float emissionScale);
   bool VFX_VolumeTrail_IsActive(int handle);
   const char *VFX_VolumeTrailPreset_Name(VFX_VolumeTrailPreset preset);
   int VFX_VolumeTrail_Spawn(VFX_VolumeTrailPreset preset, Vector3 origin, Vector3 axis, const Matrix *followTransform, float scale);

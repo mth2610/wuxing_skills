@@ -1085,6 +1085,78 @@
           "channels": "OPAQUE | R:color/TILE | G:color/TILE | B:color/TILE | A:opacity/TILE — thin swirling smoke filaments. RGB stays neutral so VFX_Material supplies element colour; A is the true density/coverage sampled by shock_ring.fs. Seamless in x so it wraps the ring, and zero at top and bottom so panning runs the smoke off the band."
         }
       }
+    },
+    {
+      "id": "VFX_SURFACE_VOLUME_ENERGY",
+      "name": "volume_surface_energy",
+      "primitive": "tube",
+      "role": "trail",
+      "wrap": "repeat",
+      "filter": "bilinear",
+      "blend": "consumer_defined",
+      "projection": "primitive_defined",
+      "approval": "preview_only",
+      "lifecycle": {
+        "seconds": 0.0,
+        "fade_in": 0.0,
+        "fade_out": 0.0
+      },
+      "budget": {
+        "max_draw_calls": 0,
+        "max_textures": 1
+      },
+      "flipbook": [
+        0,
+        0,
+        0
+      ],
+      "seam": "tileable_both_axes",
+      "provenance": "Curl-warped braided plasma/qi filament volume sheet built by scripts/gen_volume_surface.py. Replaces the blurry smoke fallback for VFX_VOLUME_ENERGY presets.",
+      "consumers": [
+        "VFX_VolumeTrail_Spawn (VFX_VOLUME_ENERGY presets)"
+      ],
+      "assets": {
+        "body": {
+          "path": "assets/textures/volume_surface_energy.png",
+          "channels": "OPAQUE | R:color/TILE | G:color/TILE | B:color/TILE | A:opacity/TILE — neutral luminance of braided plasma/qi filaments in RGB so element tint survives, real coverage with open voids in A. Seamless both axes by construction."
+        }
+      }
+    },
+    {
+      "id": "VFX_SURFACE_VOLUME_INK",
+      "name": "volume_surface_ink",
+      "primitive": "tube",
+      "role": "trail",
+      "wrap": "repeat",
+      "filter": "bilinear",
+      "blend": "consumer_defined",
+      "projection": "primitive_defined",
+      "approval": "preview_only",
+      "lifecycle": {
+        "seconds": 0.0,
+        "fade_in": 0.0,
+        "fade_out": 0.0
+      },
+      "budget": {
+        "max_draw_calls": 0,
+        "max_textures": 1
+      },
+      "flipbook": [
+        0,
+        0,
+        0
+      ],
+      "seam": "tileable_both_axes",
+      "provenance": "Curl-warped sumi-e ink wash and dry-brush bristle volume sheet built by scripts/gen_volume_surface.py for ink, Taiji, venom and miasma volume trails.",
+      "consumers": [
+        "VFX_VolumeTrail_Spawn (VFX_VOLUME_INK presets)"
+      ],
+      "assets": {
+        "body": {
+          "path": "assets/textures/volume_surface_ink.png",
+          "channels": "OPAQUE | R:color/TILE | G:color/TILE | B:color/TILE | A:opacity/TILE — neutral luminance of sumi-e ink strokes and dry-brush bristles in RGB so palette tint survives, organic feathered coverage in A. Seamless both axes by construction."
+        }
+      }
     }
   ]
 }

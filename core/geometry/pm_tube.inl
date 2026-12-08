@@ -134,6 +134,15 @@ static float PMTubeAxisScalar(const MeshDeformField *field, float uu, float t,
 // samples carry no direction, so they never enter the transport frame.
 #define PM_TUBE_PATH_POINTS 128
 
+static float PMTubeSmoothStep(float e0, float e1, float x) {
+    float span = e1 - e0;
+    if (fabsf(span) < 1e-6f) return (x < e0) ? 0.0f : 1.0f;
+    float k = (x - e0) / span;
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.0f) k = 1.0f;
+    return k * k * (3.0f - 2.0f * k);
+}
+
 static void PMTubeSamplePath(const Vector3 *points, const Vector3 *directions,
                              const float *distance, int count, float t,
                              Vector3 *position, Vector3 *tangent)
@@ -333,10 +342,33 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
          * vượt 1 để ép đầu đường đi hẹp lại, cách đó thổi phồng đầu kia vượt
          * xa headR mà người gọi xin. */
         float capsuleCurve = 1.0f;
-        if (cfg->radiusTailFrac > 0.0f && cfg->radiusTailFrac != 1.0f) {
+        if (cfg->radiusPeakT > 0.0f && cfg->radiusPeakT < 0.999f) {
+            float rStart = (cfg->radiusTailFrac > 0.0f) ? cfg->radiusTailFrac : 1.0f;
+            float rEnd = cfg->pinchEnd ? 0.0f
+                                       : ((cfg->radiusEndFrac > 0.0f) ? cfg->radiusEndFrac : 1.0f);
             float p = (cfg->radiusPow > 0.0f) ? cfg->radiusPow : 1.0f;
-            float grow = (p == 1.0f) ? tEnv : powf(tEnv, p);
-            capsuleCurve = cfg->radiusTailFrac + (1.0f - cfg->radiusTailFrac) * grow;
+            if (tEnv <= cfg->radiusPeakT) {
+                float u = tEnv / cfg->radiusPeakT;
+                float rise = PMTubeSmoothStep(0.0f, 1.0f, u);
+                capsuleCurve = rStart + (1.0f - rStart) * rise;
+            } else {
+                float u = (tEnv - cfg->radiusPeakT) / (1.0f - cfg->radiusPeakT);
+                float remain = Clamp(1.0f - u, 0.0f, 1.0f);
+                float decay = (p == 1.0f) ? remain : powf(remain, p);
+                capsuleCurve = rEnd + (1.0f - rEnd) * decay;
+            }
+            if (capsuleCurve < 0.015f) capsuleCurve = 0.015f;
+        } else {
+            if (cfg->radiusTailFrac > 0.0f && cfg->radiusTailFrac != 1.0f) {
+                float p = (cfg->radiusPow > 0.0f) ? cfg->radiusPow : 1.0f;
+                float grow = (p == 1.0f) ? tEnv : powf(tEnv, p);
+                capsuleCurve = cfg->radiusTailFrac + (1.0f - cfg->radiusTailFrac) * grow;
+            }
+            if (cfg->pinchEnd && tEnv > 0.88f) {
+                float pinch = PMTubeSmoothStep(0.88f, 1.0f, tEnv);
+                float endScale = (cfg->radiusEndFrac > 0.0f) ? cfg->radiusEndFrac : 0.14f;
+                capsuleCurve *= (1.0f - pinch) + endScale * pinch;
+            }
         }
         float headWeight = 1.0f;
 
@@ -382,7 +414,7 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
         float nominalRadius = baseRadius * capsuleCurve * headWeight;
         if (cfg->puffAmplitude > 0.0f) {
             float coord = cfg->anchorAtTail && cfg->noiseWavelength > 0.0f ?
-                -t * spanLen / cfg->noiseWavelength : t;
+                -t * noiseSpanLen / cfg->noiseWavelength : t;
             float wave = 0.5f + 0.5f * sinf(2.0f * PI * (coord * cfg->puffCycles - cfg->puffPhase));
             nominalRadius *= 1.0f + cfg->puffAmplitude * tEnv * wave * wave;
         }
@@ -417,6 +449,13 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
              * chuỗi hạt cườm. */
             if (deform < PM_TUBE_MIN_RADIUS_FRAC) deform = PM_TUBE_MIN_RADIUS_FRAC;
             float finalRadius = nominalRadius * deform;
+            if (cfg->sectionFlutes > 0 && cfg->fluteAmp > 0.001f) {
+                float fAngle = phi * (float)cfg->sectionFlutes +
+                               t * cfg->fluteTwist * 2.0f * PI - time * 3.2f;
+                float fluteMod = 1.0f + cfg->fluteAmp * twistEnvelope * sinf(fAngle);
+                if (fluteMod < 0.35f) fluteMod = 0.35f;
+                finalRadius *= fluteMod;
+            }
 
             /* TRẦN OFFSET — PMSweptSection_ClampOffset (procedural_mesh_utils.c),
              * DÙNG CHUNG với pm_droplet/pm_capsule khi cần, xem doc đầy đủ ở
@@ -436,6 +475,10 @@ void PMTube_BuildAlongPath(PMTubeMesh *out, const Vector3 *pathPoints,
             if (sectionAspect != 1.0f) {
                 float upOffset = Vector3DotProduct(Vector3Add(radialOffset, dOffset), twistedUp);
                 dOffset = Vector3Add(dOffset, Vector3Scale(twistedUp, upOffset * (sectionAspect - 1.0f)));
+            }
+            if (cfg->crescentArch != 0.0f) {
+                float arch = (cosPhi[j] * cosPhi[j] - 0.5f) * cfg->crescentArch * finalRadius;
+                dOffset = Vector3Add(dOffset, Vector3Scale(twistedUp, arch));
             }
             Vector3 vertex = Vector3Add(radialOffset, dOffset);
             float radiusSquared = Vector3LengthSqr(vertex);
@@ -486,39 +529,17 @@ void PMTube_Draw(const PMTubeMesh *data, float uvLengthScale) {
     PMTube_DrawEx(data, uvLengthScale, 0.0f);
 }
 
-static float PMTubeSmoothStep(float e0, float e1, float x) {
-    float span = e1 - e0;
-    if (fabsf(span) < 1e-6f) return (x < e0) ? 0.0f : 1.0f;
-    float k = (x - e0) / span;
-    if (k < 0.0f) k = 0.0f;
-    if (k > 1.0f) k = 1.0f;
-    return k * k * (3.0f - 2.0f * k);
-}
-
-/* Như DrawEx, nhưng alpha tắt dần ở hai đầu thân.
- *
- * TẠI SAO LÀ THUỘC TÍNH ĐỈNH CHỨ KHÔNG PHẢI UNIFORM. Mặt nạ này là hàm thuần
- * của chiều cao chuẩn hoá, mà chiều cao đó fragment shader KHÔNG đọc được:
- * fragTexCoord.y của ống là toạ độ đã lát theo mét và đang cuộn, không phải
- * 0..1. Đưa nó vào uniform thì phải nạp lại giữa từng lượt vẽ — đúng cái mẫu
- * làm rỗng UBO arena của rlvk (ENGINE_LANDMINES §8), và luật ở đó nói thẳng:
- * mang biến thiên theo instance bằng THUỘC TÍNH ĐỈNH. Vành nào cũng đã biết t
- * của nó rồi, nên tính trên CPU là xong.
- *
- * Công thức đúng như tài liệu tham chiếu: smoothstep(0, fadeIn, V) *
- * (1 - smoothstep(fadeOut, 1, V)). */
-void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffset,
-                      Color base, float fadeInEnd, float fadeOutStart,
-                      float metresPerTile) {
+void PMTube_DrawFadedColored(const PMTubeMesh *data, float uvLengthScale, float uvOffset,
+                             Color headColor, Color tailColor, float fadeInEnd,
+                             float fadeOutStart, float metresPerTile) {
     if (data == NULL) return;
 
     const int segments = data->segments;
     const int radialSegs = data->radialSegs;
 
-    /* Một vòng quanh thân — xem PM_TUBE_UV_AROUND_WRAPS ở đầu file. Số lưỡi
-     * khói nằm trong TẤM, và tấm phủ trọn chu vi. */
-    (void)metresPerTile; /* chỉ chi phối trục DỌC, do caller tính vào uvLengthScale */
+    (void)metresPerTile;
     const int aroundTiles = PM_TUBE_UV_AROUND_WRAPS;
+    Color endCol = (tailColor.a > 0) ? tailColor : headColor;
 
     rlPushMatrix();
     rlCheckRenderBatchLimit(segments * radialSegs * 4);
@@ -528,45 +549,37 @@ void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffse
         float t2 = (float)(i + 1) / (float)segments;
         float v1 = t1 * uvLengthScale + uvOffset;
         float v2 = t2 * uvLengthScale + uvOffset;
-        /* MẶT NẠ CŨNG NEO VÀO NGUỒN PHÁT — sửa 06/08/2026, cái neo THỨ TƯ
-         * của đúng một sự thật (ba cái kia: đường bao bán kính, envelope
-         * deform, uốn trục — xem doc `anchorAtTail`).
-         *
-         * LẬT TOẠ ĐỘ chứ không hoán vị hai tham số ở chỗ gọi, dù hai cách
-         * cho ra ĐÚNG CÙNG MỘT SỐ (bản nháp đầu của test khẳng định ngược
-         * lại và sai — smoothstep(0,a,1-t) == 1-smoothstep(1-a,1,t)). Lý do
-         * là NGỮ NGHĨA, không phải số học: fadeInEnd nghĩa là "chân dính vào
-         * nguồn phát, tắt gấp", fadeOutStart nghĩa là "đầu già tan chậm".
-         * Đẩy 1-x qua chúng ở chỗ gọi thì cả hai cái TÊN nói dối, trong một
-         * hàm mà cột khói cũng dùng chung và cột thì không lật. Toạ độ nằm
-         * trong hàm được gọi, đúng chỗ đã biết cái neo.
-         *
-         * Với trail neo đuôi, nguồn phát ở t=1: trước bản sửa, 28% chiều dài
-         * PHÍA NGUỒN (t=0.72..1) bị "ngọn tan" kéo alpha về 0, tức khói vừa
-         * phát ra thì trong suốt, còn đuôi già nhất lại đặc — ngược hẳn. Đo
-         * ở core/tests/pm_tube_fade_anchor_test.c. */
         float f1 = data->anchorAtTail ? (1.0f - t1) : t1;
         float f2 = data->anchorAtTail ? (1.0f - t2) : t2;
         float m1 = PMTubeSmoothStep(0.0f, fadeInEnd, f1) *
                    (1.0f - PMTubeSmoothStep(fadeOutStart, 1.0f, f1));
         float m2 = PMTubeSmoothStep(0.0f, fadeInEnd, f2) *
                    (1.0f - PMTubeSmoothStep(fadeOutStart, 1.0f, f2));
-        unsigned char a1 = (unsigned char)((float)base.a * m1);
-        unsigned char a2 = (unsigned char)((float)base.a * m2);
+        unsigned char a1 = (unsigned char)((float)headColor.a * m1);
+        unsigned char a2 = (unsigned char)((float)headColor.a * m2);
+
+        float cf1 = PMTubeSmoothStep(0.05f, 0.95f, f1);
+        float cf2 = PMTubeSmoothStep(0.05f, 0.95f, f2);
+        unsigned char r1 = (unsigned char)((float)headColor.r + ((float)endCol.r - (float)headColor.r) * cf1 + 0.5f);
+        unsigned char g1 = (unsigned char)((float)headColor.g + ((float)endCol.g - (float)headColor.g) * cf1 + 0.5f);
+        unsigned char b1 = (unsigned char)((float)headColor.b + ((float)endCol.b - (float)headColor.b) * cf1 + 0.5f);
+        unsigned char r2 = (unsigned char)((float)headColor.r + ((float)endCol.r - (float)headColor.r) * cf2 + 0.5f);
+        unsigned char g2 = (unsigned char)((float)headColor.g + ((float)endCol.g - (float)headColor.g) * cf2 + 0.5f);
+        unsigned char b2 = (unsigned char)((float)headColor.b + ((float)endCol.b - (float)headColor.b) * cf2 + 0.5f);
 
         for (int j = 0; j < radialSegs; j++) {
             int nextJ = (j + 1) % radialSegs;
             float u1 = (float)j * (float)aroundTiles / (float)radialSegs;
             float u2 = (float)(j + 1) * (float)aroundTiles / (float)radialSegs;
 
-            rlColor4ub(base.r, base.g, base.b, a1);
+            rlColor4ub(r1, g1, b1, a1);
             rlNormal3f(data->normals[i][j].x, data->normals[i][j].y, data->normals[i][j].z);
             rlTexCoord2f(u1, v1); rlVertex3f(data->rings[i][j].x, data->rings[i][j].y, data->rings[i][j].z);
 
             rlNormal3f(data->normals[i][nextJ].x, data->normals[i][nextJ].y, data->normals[i][nextJ].z);
             rlTexCoord2f(u2, v1); rlVertex3f(data->rings[i][nextJ].x, data->rings[i][nextJ].y, data->rings[i][nextJ].z);
 
-            rlColor4ub(base.r, base.g, base.b, a2);
+            rlColor4ub(r2, g2, b2, a2);
             rlNormal3f(data->normals[i + 1][nextJ].x, data->normals[i + 1][nextJ].y, data->normals[i + 1][nextJ].z);
             rlTexCoord2f(u2, v2); rlVertex3f(data->rings[i + 1][nextJ].x, data->rings[i + 1][nextJ].y, data->rings[i + 1][nextJ].z);
 
@@ -577,6 +590,13 @@ void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffse
     rlEnd();
 
     rlPopMatrix();
+}
+
+void PMTube_DrawFaded(const PMTubeMesh *data, float uvLengthScale, float uvOffset,
+                      Color base, float fadeInEnd, float fadeOutStart,
+                      float metresPerTile) {
+    PMTube_DrawFadedColored(data, uvLengthScale, uvOffset, base, base,
+                            fadeInEnd, fadeOutStart, metresPerTile);
 }
 
 void PMTube_DrawEx(const PMTubeMesh *data, float uvLengthScale,

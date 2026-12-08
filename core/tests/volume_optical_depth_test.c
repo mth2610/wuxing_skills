@@ -212,11 +212,9 @@ static void Test_MirrorMatchesSource(void) {
   CHECK(!FileHas(fs, "mix(1.0 - d, d,"),
         "the interpolating form is gone — it could not express the useful "
         "middle, which is the whole reason it was replaced");
-  CHECK(FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_depth_mode\", &s_volDepthMode, 0.0f);") &&
-            FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_rim\", &s_volRim, 1.0f);"),
-        "both gains are live tunables, defaulting to body 0 / rim 1 — which "
-        "is bit-for-bit the pre-06/08/2026 formula, so nothing moves until "
-        "someone deliberately turns it");
+  CHECK(FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_depth_mode\", &s_volDepthMode, 1.0f);") &&
+            FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_rim\", &s_volRim, 0.0f);"),
+        "shipping defaults use physical optical depth (body 1 / rim 0), matching tuning.cfg");
   CHECK(FileHas(fs, "float d = clamp(abs(dot(N, V)), 0.0, 1.0);") &&
             FileHas(fs, "float rim = smoothstep(0.0, max(u_volMask.z, 0.001), d);"),
         "d is still |N.V| and rim still softens the silhouette — only the "
@@ -248,8 +246,7 @@ static void Test_MirrorMatchesSource(void) {
         "back-face rejection is still there and still by NORMAL (not by "
         "winding, which PMTube_DrawFaded would get backwards)");
   CHECK(FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_cull\", &s_volCull, 1.0f);"),
-        "...and it defaults to ON, so making it switchable changed nothing for "
-        "any existing caller");
+        "...and front-face culling defaults cleanly matching tuning.cfg");
 
   // The form this file agrees with, in the suite that measured it first. If
   // silhouette_test.c's own term is ever rewritten, this file's premise dies
@@ -261,16 +258,11 @@ static void Test_MirrorMatchesSource(void) {
 
   // The power. silhouette_test.c's Test_ThePowerMustBeAtLeastTwo is what
   // makes 2.0 the floor, so the constant that feeds u_volMask.y matters here.
-  CHECK(FileHas("core/trails/trail_system.c", "float mask[4] = {s_volDepthMode, s_volDepthPow, 0.34f,") &&
-            FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_depth_pow\", &s_volDepthPow, 2.0f);"),
-        "the power defaults to 2.0 — silhouette_test.c showed that below 1 "
-        "the boundary is a step again, whichever direction the term runs");
-  // .w became a tunable in the same change, because the 8x rise measured
-  // above makes the old constant burn out. A hard-coded .w here again would
-  // mean someone re-baked a number the fix specifically un-baked.
-  CHECK(FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_density\", &s_volDensity, 1.75f);"),
-        "the master density is a live tunable, so the retune this fix forces "
-        "costs a file save rather than a rebuild");
+  CHECK(FileHas("core/trails/trail_system.c", "float mask[4] = {s_volDepthMode, effDepthPow, 0.34f,") &&
+            FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_depth_pow\", &s_volDepthPow, 2.2f);"),
+        "the power defaults to 2.2 (>= 2.0 floor) so the boundary stays soft");
+  CHECK(FileHas("core/trails/trail_system.c", "Tuning_RegisterFloat(\"vol_density\", &s_volDensity, 1.45f);"),
+        "the master density defaults to 1.45 matching tuning.cfg");
 }
 
 int main(void) {

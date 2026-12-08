@@ -561,8 +561,22 @@ static inline void TrailConfig_Unify(TrailConfig *cfg)
 
 // ── OPTIMIZED STRUCT PADDING (Đã sắp xếp theo kích thước dữ liệu giảm dần) ────
 typedef struct {
-    float density;
-    float emission;
+    float density;       // optical density multiplier
+    float emission;      // core & corona radiance multiplier (0 = absorbing body)
+    float blackbody;     // 0 = chromatic energy/plasma, 1 = Planck fire + cooling soot
+    float erodeStrength; // silhouette noise erosion [0..1] (negative = use global default)
+    float erodeBand;     // inward erosion band width in b/R (<=0 = use global default)
+    float depthPow;      // optical depth exponent |N.V|^p (<=0 = use global default)
+    float rimScatter;    // sunlit / silver-lining scattering strength [0..1.5]
+    float shimmerAmp;    // high-frequency plasma shimmer [0..0.3], 0 for fire/smoke
+    float flowRatio2;    // dual-layer tiling ratio (<=0 = default 1.63)
+    float softFadeDist;  // depth-buffer contact fade distance in metres (0 = off)
+    float litStrength;   // 0 = unlit, 1 = full 3D scene + VFXLight volume lighting
+    float scrollSpeed;   // per-group surface scroll speed for erosion/dual-layer flow
+    float twistSpeed;    // circumferential u-pan speed for vortices/tornadoes (0 = axial)
+    float fresnelSpec;   // grazing Fresnel highlight (water sheen / ice glint)
+    float rimHalo;       // luminous aura rim accent (Taiji ink / miasma)
+    Color tailTint;      // far-end RGB tint (a == 0 -> inherit head tint)
 } TrailVolumeOptics;
 
 typedef struct {
@@ -570,7 +584,9 @@ typedef struct {
     double nextSample;
     double birth[TRAIL_HISTORY_COUNT];
     float memory;
-    float lift;
+    float lift;          // vertical drift speed (m/s), kept synced with drift.y
+    Vector3 drift;       // 3D world drift velocity (m/s)
+    bool hasCustomDrift; // true if caller supplied explicit 3D drift
 } TrailVolumeWake;
 
 typedef struct TrailEntity

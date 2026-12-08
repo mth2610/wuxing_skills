@@ -74,7 +74,9 @@ int main(void)
           Has("core/composition/common/vc_trail.inl", "r->surface = VFX_SURFACE_ENERGY_RIBBON;") &&
           Has("core/composition/common/vc_trail.inl", "r->surface = VFX_SURFACE_SMOKE_STRAND;") &&
           !Has("core/composition/common/vc_trail.inl", "assets/textures/") &&
-          Has("core/composition/common/vc_volume_trail.inl", "VFX_SURFACE_ENERGY_TUBE"),
+          Has("core/composition/common/vc_volume_trail.inl", "VFX_SURFACE_VOLUME_ENERGY") &&
+          Has("core/composition/common/vc_volume_trail.inl", "VFX_SURFACE_VOLUME_INK") &&
+          !Has("core/composition/common/vc_volume_trail.inl", "assets/textures/"),
           "live compositions request semantic profiles instead of paths");
     CHECK(!Has("core/composition/common/vc_volume_trail.inl", "k_volSheetPath") &&
           !Has("core/composition/common/vc_trail.inl", "LoadImage(profile->bodyPath)"),

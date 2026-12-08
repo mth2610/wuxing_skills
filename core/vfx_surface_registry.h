@@ -101,6 +101,8 @@ typedef enum {
     // field, because an fbm is statistically homogeneous and a ring eroded from
     // one reads as a necklace of identical beads however it is tuned.
     VFX_SURFACE_SHOCK_RING_SMOKE,
+    VFX_SURFACE_VOLUME_ENERGY,
+    VFX_SURFACE_VOLUME_INK,
     VFX_SURFACE_COUNT
 } VFX_SurfaceId;
 

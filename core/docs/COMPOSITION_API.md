@@ -488,28 +488,37 @@ WUXING_MARTIAL_SHOCK_CONE_PRESET='TWIN PULSE' scripts/render_vfx_matrix.sh 'MART
 
 ## Volume Trail
 
-`VFX_VolumeTrail_Spawn` feeds a swept tube from a fixed source or a moving transform, according to the preset. Fourteen presets share one pool and material pipeline. Keep the returned handle and call `VFX_VolumeTrail_Stop` to detach the source immediately and fade the remaining material. Use `VFX_KillVolumeTrail` for immediate removal. The compatibility functions `VFX_ComposeSmokeColumn`, `VFX_ComposeSmokeTrail`, and `VFX_ComposeVolumeTrail` also use this pool.
+`VFX_VolumeTrail_Spawn` feeds a swept tube from a fixed source or a moving transform, according to the preset. Twenty-three presets share a 48-slot pool (`VFX_VOLUME_TRAIL_MAX = 48`) and multi-archetype material pipeline (soft billowing clouds, dual-shell jets/cores, spinning fluted vortices, specular liquid streams, razor crescent blades, and inverted sumi-e ink-qi halos). Keep the returned handle and call `VFX_VolumeTrail_Stop` to detach the source immediately and fade the remaining material. Use `VFX_KillVolumeTrail` for immediate removal. Runtime setters `VFX_VolumeTrail_SetOriginAxis`, `VFX_VolumeTrail_SetDrift`, and `VFX_VolumeTrail_SetEmissionScale` update aim, 3D drift velocity, and glow intensity without respawning. The compatibility functions `VFX_ComposeSmokeColumn`, `VFX_ComposeSmokeTrail`, and `VFX_ComposeVolumeTrail` also use this pool.
 
 | Preset | Motion and shape | Use |
 |---|---|---|
-| Smoke Plume | Thin source, swaying stalk and broad upper billows | Incense, braziers and lingering impact smoke |
+| Smoke Plume | Thin source, swaying stalk and broad silky upper billows | Incense, braziers and lingering impact smoke |
 | Steam Vent | Short, fast flow spreading into a broad fog plume | Hot terrain, vents and Fire–Water reactions |
-| Flame Jet | Directed, narrow stream with a luminous core | Sustained casts and elemental vents |
+| Flame Jet | Directed expanding stream with dual-shell hot inner core | Sustained casts and elemental vents |
 | Soot Wake | Broad wake whose older sections lift and churn | Cinders, rolling debris and heavy projectile exhaust |
-| Frost Wake | Short trail that sinks as it disperses | Ice projectiles and cold dashes |
-| Arcane Wake | Fine luminous core and helical contour | Qi projectiles and fast magical movement |
+| Frost Wake | Short trail with subtle icy glint that sinks as it disperses | Ice projectiles and cold dashes |
+| Arcane Wake | Fine dual-shell luminous core and helical contour | Qi projectiles and fast magical movement |
 | Incense Thread | Narrow smoke that bends as it rises | Incense burners and ritual props |
-| Cinder Column | Expanding pulses of ember-colored gas | Braziers, vents and sustained fire effects |
-| Jade Vortex | A rising helix around a fixed axis | Wood or qi channeling |
+| Cinder Column | Expanding pulses of ember-colored gas with glowing core | Braziers, vents and sustained fire effects |
+| Jade Vortex | Spinning 3-flute rising helix with closed crown & qi core | Wood or qi channeling |
 | Ground Fog | A low, flattened sweep that disperses near the surface | Ground mist and cold vents |
-| Ember Wake | Bulbous, luminous pockets that lift as they age | Moving flame and meteor trails |
-| Dust Skid | Broad, flat, settling ochre clouds | Ground dashes and sliding debris |
-| Ink Wake | Heavy violet curls that sink behind the source | Ink spells and void projectiles |
-| Thunder Wake | A short, bright, pulsing violet wake | Lightning dashes and quick projectiles |
+| Ember Wake | Bulbous, luminous pockets with hot core that lift as they age | Moving flame and meteor trails |
+| Dust Skid | Broad, flat, settling ochre clouds (ground-hugging) | Ground dashes and sliding debris |
+| Ink Wake | Heavy violet sumi-e curls that sink behind the source | Ink spells and void projectiles |
+| Thunder Wake | Short, bright, pulsing fluted violet wake with inner bolt | Lightning dashes and quick projectiles |
+| Venom Wake | Dark poison ink-wake with eerie luminous green rim halo | Toxic palm strikes and poison projectiles |
+| Venom Column | Rising billowing toxic smoke pillar | Poison ground eruptions and miasma zones |
+| Solar Meteor Wake | Fast fiery dual-shell comet wake | Flaming meteor strikes and solar projectiles |
+| Dragon Breath | Wide expanding dual-shell roaring cone (hot core + outer flame) | Boss breath attacks and flamethrower ults |
+| Fire Tornado | Upright spinning 4-flute conical fire funnel + inner flame eye | Fire cyclone pillars and area denial |
+| Water Torrent | Braided 3-flute specular liquid jet + outer foam/mist sheath | High-pressure water beams and surges |
+| Sand Devil | Upright spinning 3-flute desert cyclone + outer dust skirt | Earth whirlwinds and sandstorm columns |
+| Taiji Ink-Qi Wake | Inverted dark sumi-e ink core + pale-gold calligraphic qi halo | Taiji Yin-Yang martial sweeps and spirit forms |
+| Sword Qi Wake | Razor-thin curved crescent blade ribbon (`aspect 0.13`, arched) | Sword-qi slash arcs and metal blade trails |
 
-Fixed presets use a world-space origin and direction. A zero direction points upward. Moving presets use a caller-owned transform that must remain valid until Stop or Kill. The scale multiplies radius, deformation displacement and fixed plume reach. Wake memory is authored per preset in seconds.
+Fixed presets use a world-space origin and direction (updatable per frame via `VFX_VolumeTrail_SetOriginAxis`). A zero direction points upward. Moving presets use a caller-owned transform that must remain valid until Stop or Kill. The scale multiplies radius, deformation displacement and fixed plume reach. Wake memory is authored per preset in seconds (up to `3.0 s` via dynamic `sampleHz` scaling from `60 Hz` down to `20 Hz`).
 
-Moving wakes sample the transform on a 60 Hz clock. Lift and settling are evaluated from each sample’s birth time and position. Nodes expire by elapsed time, and teleports start a fresh path. Release detaches the transform and lets the existing wake drift and fade. Tube sections narrow through tight bends, and the shader converts optical depth to bounded opacity. The swept mesh shader estimates optical depth from the visible chord.
+Moving wakes sample the transform on an adaptive 20–60 Hz clock. Lift, settling, and custom 3D wind drift (`VFX_VolumeTrail_SetDrift`) are evaluated from each sample’s birth time and position. Nodes expire by elapsed time, and teleports start a fresh path (resetting smoothed span length). Release detaches the transform and lets the existing wake drift and fade. Tube sections narrow through tight bends, support optional concentric dual shells (`coreWidth`), circumferential vortex spin (`twistSpeed`), fluted ribs (`flutes`/`fluteAmp`/`fluteTwist`), crescent blade arching (`crescentArch`), soft depth contact fading (`softFade`), and dynamic `VFXLight` illumination.
 
 In the VFX Tester, select **[TRAIL/FLOW] VOLUME TRAIL** to open the parameter panel. Change **Preset** with its controls or **Shift+,** and **Shift+.**. Shape, motion, flow and optics edits update the active preview. Scroll the panel for the fade controls and use **Release** or **Restart** to audition the fade. Selecting a preset reloads its authored values.
 
@@ -537,3 +546,4 @@ WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLO
 | 2026-12-04 | Codex | Volume Trail timing, geometry and optics audit | `core/trails/trail_volume_wake.inl` | Ground-truth |
 | 2026-12-06 | Codex | Martial Shock Cone presets and rendering | `core/composition/common/vc_martial_shockcone.inl` | Ground-truth |
 | 2026-12-06 | Codex | Unified Shockwave geometry, motion and rendering | `core/composition/common/vc_shockwave.inl` | Ground-truth |
+| 2026-12-07 | Antigravity | Volume Trail 23-preset archetype system, dual shells, vortex spin, crescent/fluted sections, lighting & runtime setters | `core/composition/common/vc_volume_trail.inl`, `core/trails/trail_system.c`, `core/trails/shaders/trail_volume.fs` | Ground-truth |

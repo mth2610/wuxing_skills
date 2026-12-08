@@ -1799,6 +1799,12 @@ typedef enum {
     VFX_VOLUME_TRAIL_VENOM_WAKE,
     VFX_VOLUME_TRAIL_VENOM_COLUMN,
     VFX_VOLUME_TRAIL_SOLAR_METEOR,
+    VFX_VOLUME_TRAIL_DRAGON_BREATH,
+    VFX_VOLUME_TRAIL_FIRE_TORNADO,
+    VFX_VOLUME_TRAIL_WATER_TORRENT,
+    VFX_VOLUME_TRAIL_SAND_DEVIL,
+    VFX_VOLUME_TRAIL_TAIJI_YIN_YANG,
+    VFX_VOLUME_TRAIL_SWORD_QI_WAKE,
     VFX_VOLUME_TRAIL_PRESET_COUNT,
 } VFX_VolumeTrailPreset;
 
@@ -1806,7 +1812,8 @@ typedef enum {
     VFX_VOLUME_SMOKE  = 0, // absorbing gaseous volume wake (smoke, dark miasma, dust)
     VFX_VOLUME_FIRE   = 1, // blazing flame volume wake
     VFX_VOLUME_STEAM  = 2, // wispy water vapor / steam wake
-    VFX_VOLUME_ENERGY = 3, // glowing magical energy / plasma wake with white-hot core
+    VFX_VOLUME_ENERGY = 3, // glowing magical energy / plasma wake with filament core
+    VFX_VOLUME_INK    = 4, // sumi-e ink wash / calligraphic miasma volume
     VFX_VOLUME_KIND_COUNT,
     // Compatibility aliases
     VOL_ENERGY = VFX_VOLUME_ENERGY,
@@ -1814,24 +1821,32 @@ typedef enum {
     VOL_FIRE   = VFX_VOLUME_FIRE,
 } VFX_VolumeKind;
 
+typedef enum {
+    VFX_VOLUME_PROFILE_PLUME  = 0, // widens from source to tail (smoke, steam, dust)
+    VFX_VOLUME_PROFILE_COMET  = 1, // wide near head, tapers to wispy needle tail
+    VFX_VOLUME_PROFILE_JET    = 2, // narrow nozzle -> full body -> tapered flame/water tip
+    VFX_VOLUME_PROFILE_COLUMN = 3, // broad column/vortex with pinched crown
+    VFX_VOLUME_PROFILE_COUNT,
+} VFX_VolumeProfile;
+
 typedef struct {
     int preset;            // VFX_VolumeTrailPreset, stored as int for the inspector
     VFX_VolumeKind kind;
     int material;          // VC_MaterialId, or VC_MAT_COUNT for the authored tint
-    Color tint;            // default palette for this preset
+    Color tint;            // head / source palette for this preset
     bool fixed;
     float radius;
-    float span;            // plume reach in metres, or wake history in seconds
+    float span;            // plume reach in metres, or wake history in seconds (up to 3.0s)
     float narrowRadius;    // fraction of the radius at the source
     float taper;
     float noise;
     float scroll;
     float tile;
     float opacity;         // optical density multiplier
-    float emission;        // core and corona multiplier for light-emitting media
+    float emission;        // core and corona multiplier (>0 enables premultiplied glow)
     float churn;
     float offset;
-    float rise;            // m/s, signed for moving wakes
+    float rise;            // m/s, signed vertical drift (or flow speed for fixed plumes)
     float sway;
     float helix;
     float fade;            // seconds after Stop
@@ -1841,6 +1856,30 @@ typedef struct {
     float bend;            // plume tip deflection in radii
     float turns;           // number of centreline turns along the plume
     float tailFade;        // start of old-end fade along the sweep
+    // Append-only visual & lifecycle extensions (zero = safe default)
+    Color tailTint;        // far-end RGB tint (a == 0 -> inherit head tint)
+    int profileShape;      // VFX_VolumeProfile, stored as int for inspector
+    float headFade;        // source-end fade-in fraction (0 -> auto: 0.03 wake / 0.10 fixed)
+    float erode;           // silhouette noise erosion strength [0..1]
+    float litStrength;     // 3D scene lighting response [0..1]
+    float softFade;        // terrain/character depth contact fade distance in metres
+    float shimmer;         // high-frequency plasma shimmer [0..0.3]
+    float blackbody;       // fire blackbody radiance blend [0..1]
+    Vector3 drift;         // optional 3D world drift velocity (zero -> uses rise on +Y)
+    VFXPriority priority;  // eviction priority (default VFX_PRIORITY_LOW)
+    unsigned int seed;     // 0 = auto-seeded per spawn to prevent twin lockstep
+    // Structural archetype controls (zero = smooth single-shell round tube)
+    float twistSpeed;      // circumferential swirl speed around funnel (vortices/tornadoes)
+    int   flutes;          // cross-section rib count (3..4 for braided water/tornado/qi)
+    float fluteAmp;        // rib radial depth [0..0.4]
+    float fluteTwist;      // helical rib twist turns along the tube
+    float crescentArch;    // curved crescent arch for flat blade/slash ribbons
+    float fresnelSpec;     // grazing liquid/ice specular & foam rim highlight
+    float rimHalo;         // inverted dark-core / luminous calligraphic rim glow
+    float coreWidth;       // >0 activates concentric 2nd shell at coreWidth * radius
+    float coreWhiten;      // whiten factor [0..1] on 2nd shell
+    float coreAlpha;       // alpha multiplier on 2nd shell (0 -> 0.75)
+    float coreScroll;      // scroll multiplier on 2nd shell (0 -> 1.45)
 } VFX_VolumeTrailConfig;
 
 VFX_VolumeTrailConfig VFX_VolumeTrail_DefaultConfig(void);
@@ -1852,6 +1891,12 @@ int VFX_VolumeTrail_SpawnEx(const VFX_VolumeTrailConfig *cfg, Vector3 origin,
 // Source mode is fixed at spawn. A mode change requires a new instance.
 bool VFX_VolumeTrail_UpdateConfig(int handle, const VFX_VolumeTrailConfig *cfg);
 bool VFX_VolumeTrail_IsActive(int handle);
+// Live origin/axis aiming for fixed plumes, directional jets and conduits.
+void VFX_VolumeTrail_SetOriginAxis(int handle, Vector3 origin, Vector3 axis);
+// Live 3D wind/drift velocity for moving wakes.
+void VFX_VolumeTrail_SetDrift(int handle, Vector3 worldDrift);
+// Cheap per-frame emission intensity multiplier for channeling/charging skills.
+void VFX_VolumeTrail_SetEmissionScale(int handle, float scale);
 
 const char *VFX_VolumeTrailPreset_Name(VFX_VolumeTrailPreset preset);
 // Fixed presets use origin and axis (zero means up). Wake presets require a

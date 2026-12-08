@@ -2636,14 +2636,16 @@ static void VFXTest_UIDrawButton(Rectangle rect, const char *text, bool active)
 static int VFXTest_SpawnVolumeTrail(Vector3 origin, const Matrix *transform)
 {
     Vector3 axis = {0.0f, 1.0f, 0.0f};
-    if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_FLAME_JET)
+    if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_FLAME_JET ||
+        s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_DRAGON_BREATH ||
+        s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_WATER_TORRENT)
     {
-        origin.y += 0.9f;
-        axis = (Vector3){0.92f, 0.32f, 0.25f};
+        origin.y += 1.05f;
+        axis = (Vector3){0.92f, 0.24f, 0.28f};
     }
     else if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_GROUND_FOG)
     {
-        origin.y += 0.58f;
+        origin.y += 0.35f;
         axis = (Vector3){0.89f, 0.03f, 0.45f};
     }
     return VFX_VolumeTrail_SpawnEx(&s_liveVolumeTrailConfig, origin, axis, transform);
@@ -2661,11 +2663,28 @@ void VFXTest_UpdateVolumeTrail(float dt)
 
     // Update the source before TrailSystem samples it. Fixed presets only
     // read the origin and axis at spawn.
-    float angle = (float)remainder(s_volumeTrailPreviewTime * 1.9 - 2.6, 10.0 * PI);
-    float height = s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_DUST_SKID ?
-        0.54f : 1.20f + 0.28f * cosf(1.2f * angle);
-    Vector3 pos = Vector3Add(s_prefabStartPos,
-        (Vector3){2.35f * sinf(angle), height, 2.35f * cosf(angle)});
+    float speed = s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_SWORD_QI_WAKE ? 2.8f : 1.9f;
+    float angle = (float)remainder(s_volumeTrailPreviewTime * speed - 2.6, 10.0 * PI);
+    Vector3 pos;
+    if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_SWORD_QI_WAKE)
+    {
+        // Fast sweeping martial-arts slash arc
+        pos = Vector3Add(s_prefabStartPos,
+            (Vector3){2.60f * sinf(angle), 1.35f + 0.55f * sinf(angle * 0.8f), 2.10f * cosf(angle)});
+    }
+    else if (s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_TAIJI_YIN_YANG)
+    {
+        // Flowing figure-8 Taiji sweep
+        pos = Vector3Add(s_prefabStartPos,
+            (Vector3){2.45f * sinf(angle), 1.25f + 0.35f * sinf(2.0f * angle), 1.55f * sinf(2.0f * angle)});
+    }
+    else
+    {
+        float height = s_liveVolumeTrailConfig.preset == VFX_VOLUME_TRAIL_DUST_SKID ?
+            0.12f : 1.20f + 0.28f * cosf(1.2f * angle);
+        pos = Vector3Add(s_prefabStartPos,
+            (Vector3){2.35f * sinf(angle), height, 2.35f * cosf(angle)});
+    }
     s_vfxFixtureXf[index] = MatrixTranslate(pos.x, pos.y, pos.z);
     if (!VFX_VolumeTrail_IsActive(s_vfxFixtureHandle[index]))
         s_vfxFixtureHandle[index] = VFXTest_SpawnVolumeTrail(s_prefabStartPos, &s_vfxFixtureXf[index]);

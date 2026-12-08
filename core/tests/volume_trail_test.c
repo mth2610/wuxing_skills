@@ -40,8 +40,11 @@ static inline Vector3 Vector3Reject(Vector3 a, Vector3 axis)
 #include "core/vfx_surface_registry.h"
 #include <stdio.h>
 
-#define MOCK_TRAILS 16
+#define MOCK_TRAILS 64
 static TrailEntity s_mockTrails[MOCK_TRAILS];
+
+#define LOG_WARNING 4
+#define TraceLog(level, ...) ((void)(level))
 
 bool Tuning_RegisterFloat(const char *key, float *value, float defaultValue)
 {
@@ -317,9 +320,9 @@ int main(void)
 
     VFX_VolumeTrailConfig edit;
     VFX_VolumeTrail_ApplyPreset(&edit, VFX_VOLUME_TRAIL_SOOT_WAKE);
-    VFX_ParamDef params[32];
-    int count = VFX_VolumeTrail_GetParams(&edit, params, 32);
-    CHECK(count >= 18 && count < 32);
+    VFX_ParamDef params[48];
+    int count = VFX_VolumeTrail_GetParams(&edit, params, 48);
+    CHECK(count >= 24 && count < 48);
     CHECK(params[0].valPtr == &edit.preset && params[0].enumCount == VFX_VOLUME_TRAIL_PRESET_COUNT);
     VFX_ParamDef *radius = NULL;
     for (int i = 0; i < count; i++)
@@ -388,12 +391,66 @@ int main(void)
         VC_VolumeTrail *trail = VolumeTrail_Find(handle);
         TrailEntity *entity = VolumeTrail_GetEntity(trail);
         CHECK(entity && entity->thickness == 2.0f * k_volumeTrailPresets[preset].radius);
-        if (preset == VFX_VOLUME_TRAIL_ARCANE_WAKE) CHECK(s_mockLastMaterial == VC_MAT_LIGHTNING);
-        CHECK(entity->blendMode == (VolumeTrail_Emits(trail->profile.kind) ?
-                                     BLEND_ALPHA_PREMULTIPLY : BLEND_ALPHA));
+        bool emits = VolumeTrail_ProfileEmits(&trail->profile, trail->profile.kind);
+        CHECK(entity->blendMode == (emits ? BLEND_ALPHA_PREMULTIPLY : BLEND_ALPHA));
+        if (preset == VFX_VOLUME_TRAIL_VENOM_WAKE)
+            CHECK(emits && entity->volumeOptics->emission > 0.5f && entity->volumeOptics->rimHalo > 1.0f);
+        if (preset == VFX_VOLUME_TRAIL_DRAGON_BREATH || preset == VFX_VOLUME_TRAIL_FIRE_TORNADO ||
+            preset == VFX_VOLUME_TRAIL_WATER_TORRENT || preset == VFX_VOLUME_TRAIL_SWORD_QI_WAKE)
+            CHECK(entity->layerCount == 2);
+        if (preset == VFX_VOLUME_TRAIL_FIRE_TORNADO || preset == VFX_VOLUME_TRAIL_SAND_DEVIL)
+            CHECK(entity->volumeOptics->twistSpeed > 1.0f && entity->tubeShapeConfig->sectionFlutes >= 3);
+        if (preset == VFX_VOLUME_TRAIL_SWORD_QI_WAKE)
+            CHECK(entity->tubeShapeConfig->sectionAspect < 0.20f && entity->tubeShapeConfig->crescentArch > 0.2f);
         VFX_KillVolumeTrail(handle);
         CHECK(!entity->active);
     }
+    // Dynamic aiming for fixed plumes (Dragon Breath), 3D drift, long >1s wake, emission scale, and seed desync
+    int breath = VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_DRAGON_BREATH, origin, (Vector3){1, 0, 0}, NULL, 1);
+    int breath2 = VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_DRAGON_BREATH, origin, (Vector3){1, 0, 0}, NULL, 1);
+    CHECK(breath > 0 && breath2 > 0);
+    CHECK(VolumeTrail_Find(breath)->seedPhase != VolumeTrail_Find(breath2)->seedPhase);
+    VFX_VolumeTrail_SetOriginAxis(breath, (Vector3){4, 2, 1}, (Vector3){0, 0, 1});
+    CHECK(fabsf(VolumeTrail_Find(breath)->axis.z - 1.0f) < 1e-5f && VolumeTrail_Find(breath)->origin.x == 4.0f);
+    VFX_VolumeTrail_SetEmissionScale(breath, 0.5f);
+    CHECK(fabsf(VolumeTrail_GetEntity(VolumeTrail_Find(breath))->volumeOptics->emission -
+                0.5f * k_volumeTrailPresets[VFX_VOLUME_TRAIL_DRAGON_BREATH].emission) < 1e-4f);
+    VFX_KillVolumeTrail(breath);
+    VFX_KillVolumeTrail(breath2);
+
+    VFX_VolumeTrailConfig longWake;
+    VFX_VolumeTrail_ApplyPreset(&longWake, VFX_VOLUME_TRAIL_TAIJI_YIN_YANG);
+    longWake.span = 2.4f;
+    int lw = VFX_VolumeTrail_SpawnEx(&longWake, origin, axis, &transform);
+    CHECK(lw > 0);
+    TrailEntity *lwEnt = VolumeTrail_GetEntity(VolumeTrail_Find(lw));
+    CHECK(lwEnt->volumeWake->memory > 2.3f && lwEnt->sampleHz < 30.0f && lwEnt->sampleHz >= 20.0f);
+    VFX_VolumeTrail_SetDrift(lw, (Vector3){1.5f, -0.4f, -0.8f});
+    CHECK(lwEnt->volumeWake->hasCustomDrift && fabsf(lwEnt->volumeWake->drift.x - 1.5f) < 1e-5f);
+    VFX_KillVolumeTrail(lw);
+
+    // Comet profile tapers cleanly toward the tail
+    PMTubeMesh cometMesh;
+    PMTubeConfig cometCfg = PMTube_DefaultConfig();
+    cometCfg.anchorAtTail = true;
+    cometCfg.radiusTailFrac = 0.65f;
+    cometCfg.radiusPow = 1.5f;
+    cometCfg.radiusPeakT = 0.14f;
+    cometCfg.radiusEndFrac = 0.02f;
+    cometCfg.pinchEnd = true;
+    const Vector3 straightPath[] = {{0, 0, 0}, {0, 0, 2}, {0, 0, 4}};
+    PMTube_BuildAlongPath(&cometMesh, straightPath, 3, 1.0f, 0.0f, 1.0f, 0.0f, 20, 12, &cometCfg);
+    CHECK(cometMesh.segments == 20);
+    CHECK(cometMesh.ringRadius[0] < 0.10f && cometMesh.ringRadius[17] > 0.85f);
+
+    // Verify expanded 48-slot pool capacity (> 14)
+    int poolHandles[20];
+    for (int i = 0; i < 20; i++)
+    {
+        poolHandles[i] = VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_SMOKE_PLUME, origin, axis, NULL, 1);
+        CHECK(poolHandles[i] > 0);
+    }
+    for (int i = 0; i < 20; i++) VFX_KillVolumeTrail(poolHandles[i]);
     CHECK(VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_PRESET_COUNT, origin, axis, &transform, 1) == -1);
     CHECK(VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_FROST_WAKE, origin, axis, NULL, 1) == -1);
     CHECK(VFX_VolumeTrail_Spawn(VFX_VOLUME_TRAIL_SMOKE_PLUME, origin, axis, NULL, NAN) == -1);
