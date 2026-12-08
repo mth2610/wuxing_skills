@@ -88,7 +88,8 @@ static const char *s_vfxSlashPresetLabels[VFX_SLASH_PRESET_COUNT] = {
     "8. Blood Moon (Huyet Nguyet)",
     "9. Sacred Runes (Thanh An)",
     "10. Cracked Magma (Dia Liet)",
-    "11. Jade Wind (Phong Nhan)"
+    "11. Jade Wind (Phong Nhan)",
+    "12. Glacial Ink (Han Mac)"
 };
 
 static const char *s_vfxSlashFormLabels[5] = {
@@ -731,6 +732,24 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.duration    = 0.54f;
             break;
 
+        case VFX_SLASH_PRESET_GLACIAL_INK:
+            /* High-contrast Ink-Glacier calligraphy stroke: opaque midnight-indigo
+             * core (mode 5) edged in blazing diamond-cyan frost so every slash pops
+             * cleanly on BOTH dark arenas and bright daylight sand/snow. */
+            c.texId       = VFX_SLASH_TEX_SUMIE_BRUSH;
+            c.shaderMode  = 5;
+            c.coreColor   = (Color){   7,  22,  58, 255 };
+            c.midColor    = (Color){  92, 232, 255, 255 };
+            c.edgeColor   = (Color){  18,  84, 186, 255 };
+            c.texScale    = 1.22f;
+            c.texContrast = 1.42f;
+            c.glow        = 1.45f;
+            c.airEdge     = 0.14f;
+            c.distortion  = 0.00f;
+            c.chromatic   = 0.72f;
+            c.duration    = 0.62f;
+            break;
+
         default:
             break;
     }
@@ -785,7 +804,7 @@ static int VFXSlash_SpawnInternal(const VFX_SlashConfig *cfg, float startDelay)
     Vector3 d = (Vector3LengthSqr(cfg->dir) > 1e-5f)
                     ? Vector3Normalize(cfg->dir)
                     : (Vector3){ 0.0f, 0.0f, 1.0f };
-    if (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE) {
+    if (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE && fabsf(d.y) <= 0.05f) {
         d.y = 0.0f;
         d = (Vector3LengthSqr(d) > 1e-5f) ? Vector3Normalize(d) : (Vector3){ 0.0f, 0.0f, 1.0f };
     }
@@ -1230,7 +1249,12 @@ static void VC_Slash_DrawPass(Camera3D cam, bool refractionOnly)
 
             case VFX_SLASH_SHAPE_CRESCENT_WAVE: {
                 Vector3 advOrigin = Vector3Add(inst->cfg.origin, Vector3Scale(inst->dir, inst->dist));
-                advOrigin.y = VFX_GroundHeightFromMap(advOrigin.x, advOrigin.z, NULL) + 0.95f;
+                float gY = VFX_GroundHeightFromMap(advOrigin.x, advOrigin.z, NULL);
+                if (fabsf(inst->dir.y) > 0.05f) {
+                    if (advOrigin.y < gY + 0.30f) advOrigin.y = gY + 0.30f;
+                } else {
+                    advOrigin.y = gY + 0.95f;
+                }
                 VFXSlash_DrawCuppedGrid(&inst->cfg, advOrigin, inst->dir, inst->planeNormal,
                                         inst->arcRad, inst->cfg.radius * 0.88f * inst->cfg.scale,
                                         inst->cfg.width * inst->cfg.scale, t01, refractionOnly);

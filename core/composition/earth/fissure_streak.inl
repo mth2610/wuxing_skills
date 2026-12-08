@@ -1,85 +1,49 @@
 void VFX_ComposeFissureStreak(Vector3 start, Vector3 end, float width, float progress, float time)
 {
-    float totalDist = Vector3Distance(start, end);
-    if (totalDist < 0.05f)
-        return;
-    progress = Clamp(progress, 0.0f, 1.0f);
-    if (progress <= 0.0f)
-        return;
+    float distance = Vector3Distance(start, end);
+    if (distance < 0.05f || width <= 0.0f || progress <= 0.0f) return;
 
-    int seed = (int)(start.x * 131.0f) + (int)(start.z * 977.0f) +
-               (int)(end.x * 53.0f) + (int)(end.z * 197.0f);
-
-    Vector3 liftedStart = Vector3Add(start, (Vector3){0.0f, 0.02f, 0.0f});
-    Vector3 liftedEnd   = Vector3Add(end,   (Vector3){0.0f, 0.02f, 0.0f});
-    Vector3 path[2] = {liftedStart, liftedEnd};
+    int seed = (int)(start.x * 131.0f) + (int)(start.z * 977.0f)
+             + (int)(end.x * 53.0f) + (int)(end.z * 197.0f);
+    Vector3 path[] = {start, end};
     static FissureMeshData mesh;
     ProceduralMesh_BuildFissure(&mesh, path, 2, width, 0.12f, 0.75f, seed);
-    if (mesh.segments < 1)
-        return;
+    if (mesh.segments < 1) return;
 
-    int revealSeg = (int)(mesh.segments * progress + 0.999f);
-    if (revealSeg < 1)
-        revealSeg = 1;
-    if (revealSeg > mesh.segments)
-        revealSeg = mesh.segments;
-
-    rlDrawRenderBatchActive();
-    rlDisableBackfaceCulling();
-    rlDisableDepthTest();
-    Color crossColors[FISSURE_CROSS_VERTS] = {
-        (Color){95, 78, 58, 255},  
-        (Color){52, 42, 32, 255},  
-        (Color){14, 10, 8, 255},   
-        (Color){52, 42, 32, 255},  
-        (Color){95, 78, 58, 255},  
+    float reveal = Clamp(progress, 0.0f, 1.0f) * (float)mesh.segments;
+    int slices = (int)ceilf(reveal);
+    float pulse = 0.5f + 0.5f * sinf(time * 3.2f);
+    Color cross[] = {
+        {113, 94, 72, 0}, {109, 89, 67, 239},
+        ColorLerp((Color){12, 9, 7, 255}, (Color){48, 24, 12, 255}, pulse),
+        {69, 54, 43, 233}, {99, 83, 68, 0}
     };
-    ProceduralMesh_DrawFissureShaded(&mesh, crossColors, revealSeg);
-    rlDrawRenderBatchActive();
-    rlEnableDepthTest();
-    rlEnableBackfaceCulling();
-
-    float pulse = 0.55f + 0.45f * sinf(time * 3.2f);
-    unsigned char glowA = (unsigned char)(90.0f * pulse);
-    float glowHW = width * 0.55f;
-
-    VFXRenderScope renderScope = VFXRender_BeginDraw(
-        VFX_RENDER_PASS_EMISSION, VFX_SURFACE_ADDITIVE, false);
-    rlDisableBackfaceCulling();
-    rlBegin(RL_QUADS);
-    rlColor4ub(255, 140, 70, glowA);
-    for (int i = 0; i < revealSeg; i++)
-    {
-        Vector3 acrossA = Vector3Normalize(Vector3Subtract(mesh.verts[i][3], mesh.verts[i][1]));
-        Vector3 acrossB = Vector3Normalize(Vector3Subtract(mesh.verts[i + 1][3], mesh.verts[i + 1][1]));
-        Vector3 a0 = Vector3Add(mesh.verts[i][2], Vector3Scale(acrossA, -glowHW));
-        Vector3 a1 = Vector3Add(mesh.verts[i][2], Vector3Scale(acrossA, glowHW));
-        Vector3 b1 = Vector3Add(mesh.verts[i + 1][2], Vector3Scale(acrossB, glowHW));
-        Vector3 b0 = Vector3Add(mesh.verts[i + 1][2], Vector3Scale(acrossB, -glowHW));
-        a0.y += 0.008f;
-        a1.y += 0.008f;
-        b0.y += 0.008f;
-        b1.y += 0.008f;
-        rlVertex3f(a0.x, a0.y, a0.z);
-        rlVertex3f(a1.x, a1.y, a1.z);
-        rlVertex3f(b1.x, b1.y, b1.z);
-        rlVertex3f(b0.x, b0.y, b0.z);
+    Shader fracture = EarthFracture_Begin();
+    for (int i = 0; i < slices; i++) {
+        float t = fminf(1.0f, reveal - (float)i);
+        Vector3 slice[2][FISSURE_CROSS_VERTS];
+        for (int j = 0; j < FISSURE_CROSS_VERTS; j++) {
+            slice[0][j] = mesh.verts[i][j];
+            slice[1][j] = Vector3Lerp(mesh.verts[i][j], mesh.verts[i + 1][j], t);
+            for (int k = 0; k < 2; k++) {
+                Vector3 *p = &slice[k][j];
+                float lip = (j == 1 || j == 3) ? fminf(width * 0.18f, 0.035f) : 0.0f;
+                p->y = MapManager_GetGroundHeightAt(p->x, p->z) + 0.006f + lip;
+            }
+        }
+        float arcA = distance * (float)i / (float)mesh.segments;
+        float arcB = distance * ((float)i + t) / (float)mesh.segments;
+        rlCheckRenderBatchLimit((FISSURE_CROSS_VERTS - 1) * 4);
+        rlBegin(RL_QUADS);
+        for (int j = 0; j + 1 < FISSURE_CROSS_VERTS; j++) {
+            float a = (float)j * 0.5f - 1.0f;
+            float b = a + 0.5f;
+            EarthFracture_Vertex(slice[0][j], cross[j], a, arcA);
+            EarthFracture_Vertex(slice[0][j+1], cross[j+1], b, arcA);
+            EarthFracture_Vertex(slice[1][j+1], Fade(cross[j+1], t), b, arcB);
+            EarthFracture_Vertex(slice[1][j], Fade(cross[j], t), a, arcB);
+        }
+        rlEnd();
     }
-    rlEnd();
-    rlEnableBackfaceCulling();
-    VFXRender_EndDraw(&renderScope);
-
-    if (progress < 1.0f && GetRandomValue(0, 100) < 30)
-    {
-        EarthFx_InitShared();
-        Vector3 tipDir = Vector3Normalize(Vector3Subtract(end, start));
-        Vector3 tip = Vector3Add(start, Vector3Scale(tipDir, totalDist * progress));
-        SpawnParticle((ParticleConfig){
-            .position = (Vector3){tip.x, tip.y + 0.03f, tip.z},
-            .velocity = (Vector3){(Random01() - 0.5f) * 0.3f, 0.3f + Random01() * 0.3f, (Random01() - 0.5f) * 0.3f},
-            .radius = 0.03f + Random01() * 0.02f,
-            .lifetime = 0.4f + Random01() * 0.3f,
-            .gradient = &s_earthDustGrad,
-            .radiusCurve = &s_earthDustBillow});
-    }
+    EarthFracture_End(fracture);
 }

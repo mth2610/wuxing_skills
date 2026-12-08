@@ -1156,6 +1156,72 @@ void                  VC_IceCrystal_Update(float dt);
 void                  VC_IceCrystal_Draw3D(Camera3D cam);
 void                  VC_IceCrystal_DrawShadowPass(void);
 
+// ── Tuyết Vực Kiếm Pháp: Frozen Humanoid Ice-Statue Clone & 3D Ice Sword Array ─
+typedef struct VFX_FrostEchoConfig {
+    Model   model;          // Reference to humanoid Model to freeze (never unloaded)
+    Vector3 pos;
+    Vector3 forward;
+    float   yawRad;         // Facing yaw (radians around +Y); used if hasYaw is true
+    bool    hasYaw;         // False -> derive yaw from forward vector
+    float   scale;          // Uniform model scale (<= 0 defaults to 1.0f)
+    float   height;         // Reference statue height in meters (default 1.78m)
+    float   radius;         // Ground frost footprint radius (default 0.42m)
+    float   holdSecs;
+    int     shatterChips;
+    Color   bodyColor;
+    Color   rimColor;
+    bool    shatterOnEnd;
+} VFX_FrostEchoConfig;
+
+VFX_FrostEchoConfig  VFX_FrostEcho_DefaultConfig(void);
+VFX_FrostEchoConfig *VFX_FrostEcho_GetLiveConfig(void);
+int                  VFX_FrostEcho_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+int                  VFX_FrostEcho_Spawn(Vector3 pos, Vector3 forward, const VFX_FrostEchoConfig *cfg);
+void                 VFX_FrostEcho_Detonate(int handle);
+void                 VFX_FrostEcho_Kill(int handle);
+void                 VC_FrostEcho_Update(float dt);
+void                 VC_FrostEcho_Draw3D(Camera3D cam);
+void                 VC_FrostEcho_DrawRefraction(Camera3D cam);
+void                 VC_FrostEcho_DrawShadowPass(void);
+
+typedef enum {
+    VFX_ICE_SWORD_CANOPY_RAIN = 0,
+    VFX_ICE_SWORD_HALO_VOLLEY,
+    VFX_ICE_SWORD_LOTUS_WHEEL,   // Spinning horizontal guillotine wheel -> radial inward iris snap
+    VFX_ICE_SWORD_ORBIT_GUARD,   // Floating mirror-blades continuously orbiting a tracked anchor
+    VFX_ICE_SWORD_SOLO_PLANT     // Single majestic upright Sovereign Jian planted in the earth
+} VFX_IceSwordArrayMode;
+
+typedef struct VFX_IceSwordArrayConfig {
+    VFX_IceSwordArrayMode mode;
+    Vector3               origin;
+    Vector3               targetCenter;
+    int                   swordCount;
+    float                 swordScale;
+    float                 canopyRadius;
+    float                 canopyHeight;
+    float                 emergeDuration;
+    float                 plungeSpeed;
+    float                 holdEmbedSecs;
+    float                 autoPlungeDelay;
+    float                 autoDetonateDelay;
+    Color                 bladeColor;
+    Color                 rimColor;
+} VFX_IceSwordArrayConfig;
+
+VFX_IceSwordArrayConfig  VFX_IceSwordArray_DefaultConfig(void);
+VFX_IceSwordArrayConfig *VFX_IceSwordArray_GetLiveConfig(void);
+int                      VFX_IceSwordArray_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
+int                      VFX_IceSwordArray_Spawn(Vector3 origin, Vector3 targetCenter, const VFX_IceSwordArrayConfig *cfg);
+void                     VFX_IceSwordArray_SetAnchor(int handle, Vector3 anchorPos);
+void                     VFX_IceSwordArray_TriggerPlunge(int handle, Vector3 targetCenter);
+void                     VFX_IceSwordArray_DetonateAll(int handle);
+void                     VFX_IceSwordArray_Kill(int handle);
+void                     VC_IceSwordArray_Update(float dt);
+void                     VC_IceSwordArray_Draw3D(Camera3D cam);
+void                     VC_IceSwordArray_DrawRefraction(Camera3D cam);
+void                     VC_IceSwordArray_DrawShadowPass(void);
+
 // Unified / Generalized API
 void VFX_ComposeFlame(Vector3 pos, VC_MaterialId matId, float scale, float intensity);
 void VFX_ComposeAmbientFire(Vector3 pos, VC_MaterialId matId, float scale, float intensity);
@@ -2672,6 +2738,7 @@ typedef enum {
     VFX_SLASH_PRESET_SACRED_RUNES,      // 9. Thánh Ấn (Golden Mandala Runes)
     VFX_SLASH_PRESET_CRACKED_MAGMA,     // 10. Địa Liệt (Basalt Crust + Lava Veins)
     VFX_SLASH_PRESET_JADE_WIND,         // 11. Phong Nhẫn (Silky Emerald Wind)
+    VFX_SLASH_PRESET_GLACIAL_INK,       // 12. Hàn Mặc (Abyssal Ink-Indigo + Glacial Rim)
     VFX_SLASH_PRESET_COUNT
 } VFX_SlashPreset;
 
@@ -3011,6 +3078,7 @@ typedef enum {
     VFX_INK_HOLY_BLOOM,
     VFX_INK_VENOM_MIASMA,
     VFX_INK_SOLAR_EMBER,
+    VFX_INK_GLACIAL_FROST,
     VFX_INK_VARIANT_COUNT
 } VFX_InkSpreadVariant;
 
@@ -3045,6 +3113,7 @@ typedef enum {
     VFX_QI_STRANDS_AZURE_WIND,
     VFX_QI_STRANDS_GOLD_DRAGON,
     VFX_QI_STRANDS_VENOM_SILK,
+    VFX_QI_STRANDS_GLACIAL_WIND,
     VFX_QI_STRANDS_VARIANT_COUNT
 } VFX_QiStrandsVariant;
 
@@ -3104,6 +3173,7 @@ typedef enum {
     VFX_NEEDLE_THUNDER,
     VFX_NEEDLE_GOLD_FLARE,
     VFX_NEEDLE_VENOM_SPINES,
+    VFX_NEEDLE_FROST_CRYSTAL,
     VFX_NEEDLE_VARIANT_COUNT
 } VFX_NeedleBurstVariant;
 

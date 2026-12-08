@@ -67,6 +67,13 @@
 #include "skills/fire/xdlc_phan_dia_liet_diem_skill/xdlc_phan_dia_liet_diem_skill.h"
 #include "skills/fire/xdlc_xich_duong_diem_chuong_skill/xdlc_xich_duong_diem_chuong_skill.h"
 #include "skills/fire/xdlc_xich_viem_ho_tam_skill/xdlc_xich_viem_ho_tam_skill.h"
+#include "skills/water/tvkp_bang_luan_toa_dia_skill/tvkp_bang_luan_toa_dia_skill.h"
+#include "skills/water/tvkp_han_mang_tiet_anh_skill/tvkp_han_mang_tiet_anh_skill.h"
+#include "skills/water/tvkp_so_tuyet_diem_kiem_skill/tvkp_so_tuyet_diem_kiem_skill.h"
+#include "skills/water/tvkp_tap_tuyet_luoc_anh_skill/tvkp_tap_tuyet_luoc_anh_skill.h"
+#include "skills/water/tvkp_thien_suong_toai_vuc_skill/tvkp_thien_suong_toai_vuc_skill.h"
+#include "skills/water/tvkp_tuyet_kinh_hoan_kiem_skill/tvkp_tuyet_kinh_hoan_kiem_skill.h"
+#include "skills/water/tvkp_tuyet_vuc_tinh_tam_skill/tvkp_tuyet_vuc_tinh_tam_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -132,6 +139,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("XDLC_PHAN_DIA_LIET_DIEM", ELEMENT_COLOR_FIRE, InitXdlcPhanDiaLietDiemSkill, CastXdlcPhanDiaLietDiemSkill, UpdateXdlcPhanDiaLietDiemSkill, DrawXdlcPhanDiaLietDiemSkill, UnloadXdlcPhanDiaLietDiemSkill);
     RegisterSkill("XDLC_XICH_DUONG_DIEM_CHUONG", ELEMENT_COLOR_FIRE, InitXdlcXichDuongDiemChuongSkill, CastXdlcXichDuongDiemChuongSkill, UpdateXdlcXichDuongDiemChuongSkill, DrawXdlcXichDuongDiemChuongSkill, UnloadXdlcXichDuongDiemChuongSkill);
     RegisterSkill("XDLC_XICH_VIEM_HO_TAM", ELEMENT_COLOR_FIRE, InitXdlcXichViemHoTamSkill, CastXdlcXichViemHoTamSkill, UpdateXdlcXichViemHoTamSkill, DrawXdlcXichViemHoTamSkill, UnloadXdlcXichViemHoTamSkill);
+    RegisterSkill("TVKP_BANG_LUAN_TOA_DIA", ELEMENT_COLOR_WATER, InitTvkpBangLuanToaDiaSkill, CastTvkpBangLuanToaDiaSkill, UpdateTvkpBangLuanToaDiaSkill, DrawTvkpBangLuanToaDiaSkill, UnloadTvkpBangLuanToaDiaSkill);
+    RegisterSkill("TVKP_HAN_MANG_TIET_ANH", ELEMENT_COLOR_WATER, InitTvkpHanMangTietAnhSkill, CastTvkpHanMangTietAnhSkill, UpdateTvkpHanMangTietAnhSkill, DrawTvkpHanMangTietAnhSkill, UnloadTvkpHanMangTietAnhSkill);
+    RegisterSkill("TVKP_SO_TUYET_DIEM_KIEM", ELEMENT_COLOR_WATER, InitTvkpSoTuyetDiemKiemSkill, CastTvkpSoTuyetDiemKiemSkill, UpdateTvkpSoTuyetDiemKiemSkill, DrawTvkpSoTuyetDiemKiemSkill, UnloadTvkpSoTuyetDiemKiemSkill);
+    RegisterSkill("TVKP_TAP_TUYET_LUOC_ANH", ELEMENT_COLOR_WATER, InitTvkpTapTuyetLuocAnhSkill, CastTvkpTapTuyetLuocAnhSkill, UpdateTvkpTapTuyetLuocAnhSkill, DrawTvkpTapTuyetLuocAnhSkill, UnloadTvkpTapTuyetLuocAnhSkill);
+    RegisterSkill("TVKP_THIEN_SUONG_TOAI_VUC", ELEMENT_COLOR_WATER, InitTvkpThienSuongToaiVucSkill, CastTvkpThienSuongToaiVucSkill, UpdateTvkpThienSuongToaiVucSkill, DrawTvkpThienSuongToaiVucSkill, UnloadTvkpThienSuongToaiVucSkill);
+    RegisterSkill("TVKP_TUYET_KINH_HOAN_KIEM", ELEMENT_COLOR_WATER, InitTvkpTuyetKinhHoanKiemSkill, CastTvkpTuyetKinhHoanKiemSkill, UpdateTvkpTuyetKinhHoanKiemSkill, DrawTvkpTuyetKinhHoanKiemSkill, UnloadTvkpTuyetKinhHoanKiemSkill);
+    RegisterSkill("TVKP_TUYET_VUC_TINH_TAM", ELEMENT_COLOR_WATER, InitTvkpTuyetVucTinhTamSkill, CastTvkpTuyetVucTinhTamSkill, UpdateTvkpTuyetVucTinhTamSkill, DrawTvkpTuyetVucTinhTamSkill, UnloadTvkpTuyetVucTinhTamSkill);
 }
 
 #endif // SKILLS_GENERATED_H

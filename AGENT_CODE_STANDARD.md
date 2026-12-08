@@ -32,6 +32,7 @@
   transparent border; additive-only dark RGB fringes become visible halos.
 
 ## 4. Resource Manager
+- Check directory discovery, generated paths, fallback slots, and asset-tool inputs before deleting a resource.
 - Resolve glTF draw materials through `model.meshMaterial[meshIndex]`. Raylib reserves `model.materials[0]` for the white fallback.
 - Use `ResourceManager_LoadTextureVariant` for different mipmap/sampler options; do not mutate a borrowed shared texture ID or its copied mipmap metadata.
 - Load via `ResourceManager_LoadTexture/LoadShader` only, never raw raylib load calls.

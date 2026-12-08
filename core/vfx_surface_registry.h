@@ -43,21 +43,16 @@ typedef enum {
 } VFX_SurfaceRole;
 
 typedef enum {
-    VFX_SURFACE_SMOKE_RIBBON = 0,
-    VFX_SURFACE_ENERGY_RIBBON,
+    // Keep existing IDs stable when retiring a surface.
+    VFX_SURFACE_ENERGY_RIBBON = 1,
     // Same primitive and channel contract as ENERGY_RIBBON, different
     // authoring: many thin faint hairs instead of few strong ones. The two
     // strand-trail styles are not interchangeable on one sheet.
     VFX_SURFACE_SMOKE_STRAND,
     VFX_SURFACE_ENERGY_TUBE,
-    // Preview-only until P3 visual approval: kept here so VolumeTrail never
-    // owns a texture path even while those kinds stay blocked from shipping.
-    VFX_SURFACE_SMOKE_TUBE,
-    VFX_SURFACE_FIRE_TUBE,
-    VFX_SURFACE_SMOKE_PUFF,
     // Extracted Niagara whole-puff sheets. These are conventional RGBA
     // flipbooks, not LIGHT6 data, and therefore remain distinct profiles.
-    VFX_SURFACE_SMOKE_ROIL_NIAGARA,
+    VFX_SURFACE_SMOKE_ROIL_NIAGARA = 7,
     VFX_SURFACE_SMOKE_PUFF_DARK_NIAGARA,
     VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA,
     VFX_SURFACE_SMOKE_WISPY_NIAGARA,
@@ -94,14 +89,7 @@ typedef enum {
     VFX_SURFACE_VOLUME_FIRE,
     VFX_SURFACE_VOLUME_STEAM,
     VFX_SURFACE_VOLUME_NOISE,
-    // The shock ring's own strip. It TILES:
-    // it is periodic in x and its ends meet, so the ring wraps it without the
-    // consumer having to dodge blank margins. Simulated, not authored by hand —
-    // scripts/gen_shock_ring_smoke.py advects particles through a curl-noise
-    // field, because an fbm is statistically homogeneous and a ring eroded from
-    // one reads as a necklace of identical beads however it is tuned.
-    VFX_SURFACE_SHOCK_RING_SMOKE,
-    VFX_SURFACE_VOLUME_ENERGY,
+    VFX_SURFACE_VOLUME_ENERGY = 39,
     VFX_SURFACE_VOLUME_INK,
     VFX_SURFACE_COUNT
 } VFX_SurfaceId;
@@ -158,7 +146,7 @@ typedef struct {
 } VFX_SurfaceProfile;
 
 // Loads the profile's semantic assets through ResourceManager on first use and
-// returns a stable static profile. NULL is returned for an invalid id.
+// returns a stable static profile. IDs without a profile return NULL.
 const VFX_SurfaceProfile *VFX_SurfaceRegistry_Get(VFX_SurfaceId id);
 
 #endif // VFX_SURFACE_REGISTRY_H

@@ -32,11 +32,9 @@ and select a semantic surface profile; do not add new filename-based decal use.
 | `decal_root_mark.png` | `DECAL_PRESET_WOOD_ROOT` | Branching root/vine imprint |
 | `decal_slash_mark.png` | `DECAL_PRESET_METAL_SLASH` | Single diagonal blade cut with chip marks |
 | `decal_splash_ring.png` | `DECAL_PRESET_WATER_SPLASH` | Circular water splash/ripple burst |
-| `decal_stone_shatter.png` | `DECAL_PRESET_EARTH_SHATTER` | Fractured stone shatter radial pattern |
 | `decal_taiji_ring.png` | `DECAL_PRESET_TAIJI_RING` | Yin-yang ring with eight-trigram hints |
 | `decal_water_ripple.png` | `DECAL_PRESET_WATER_RIPPLE` | Concentric expanding water ripple |
 | `decal_wind_groove.png` | `DECAL_PRESET_TAIJI_WIND` | Parallel curved wind-groove streaks |
-| `test.png` | — | Development test; do not reference in shipping skills |
 
 ---
 
@@ -65,13 +63,8 @@ Used via `SpawnGroundDecal(DECAL_PRESET_GENERIC_*)`. White/tintable.
 | `noise.png` | Shader noise sampling (`core/shaders/common/noise.glsl`) | Tileable blue-noise / Perlin field | greyscale |
 | `energy_volume.png` | Shield tester flow-surface body; `VolumeTrail` energy body | Tileable white energy filaments; use as a display/body sheet, never decode as flow | white/tintable |
 | `energy_volume_flow.png` | Shield tester flow-surface map; `VolumeTrail` energy flow | Tileable RG direction field paired with `energy_volume.png`; repeat + bilinear | data, RG direction |
-| `energy_flow.png` | `VFX_SurfaceRegistry` EnergyRibbon profile | Legacy filament sheet; crop/rotate/crossfade preprocessing is recorded in the profile before repeat use | white/additive |
-| `smoke_ribbon.png` | `VFX_SurfaceRegistry` SmokeRibbon body | Lit smoke body with opacity; repeat only through the semantic profile | pre-lit RGBA |
-| `smoke_ribbon_flow.png` | `VFX_SurfaceRegistry` SmokeRibbon flow | RG signed UV direction field paired with smoke ribbon | data, RG direction |
-| `smoke_ribbon_mask.png` | `VFX_SurfaceRegistry` SmokeRibbon mask | R-only erosion field; never decode as a flow vector | data, R scalar |
 | `energy_wisp.png` | `VFX_SurfaceRegistry` EnergyRibbon body | **STRAND packed sheet** — R/G repeating filament patterns, B distortion, A dissolve; tiles by metres (MATERIAL). Built by `scripts/gen_energy_wisp_texture.py` | data, 4-channel packed |
 | `smoke_strand.png` | `VFX_SurfaceRegistry` SmokeStrand body | **STRAND packed sheet, the reference for `assets/TEXTURE_PACKING.md`** — R/G one complete wisp each with taper baked in (SHAPE, stretched once), B distortion + A dissolve seamless. Built by `scripts/gen_smoke_strand_texture.py` | data, 4-channel packed |
-| `shock_ring_smoke.png` | `VFX_SurfaceRegistry` ShockRingSmoke body | **TILING polar strip** — thin swirling smoke filaments wrapped around the shock ring; seamless in x, zero at top/bottom so the smoke can be panned off the band. RGB neutral, A is true density. Simulated by `scripts/gen_shock_ring_smoke.py` (curl-noise advection, deterministic from `--seed`). | neutral RGBA / alpha coverage |
 | `surfaces/frost_decal_v1.png` | `VFX_SurfaceRegistry` DecalFrost preview body | Neutral ice albedo with true alpha; bright crack lines feed generic emissive extraction; visual-review only | RGBA ice/crack/opacity |
 | `volume_surface_smoke.png` | `VFX_SurfaceRegistry` VolumeSmoke body | **OPAQUE MATERIAL** — curl-warped grey luminance in RGB (tint comes from VFX_Material), real coverage in A; tiles around and along a deformed volume. Built by `scripts/gen_volume_surface.py` | neutral RGBA / alpha coverage |
 | `volume_surface_fire.png` | `VFX_SurfaceRegistry` VolumeFire body | Curl-warped elongated flame tongues, higher contrast — neutral luminance + true alpha coverage | neutral RGBA / alpha coverage |
@@ -81,17 +74,10 @@ Used via `SpawnGroundDecal(DECAL_PRESET_GENERIC_*)`. White/tintable.
 | `volume_noise.png` | `core/deform/mesh_deform.h` displacement (via `TubeMeshConfig.noisePixels`) | **NOISE layout** — four decorrelated scalar fields, pure data, never drawn. Seamless both axes | data, greyscale fields |
 | `surfaces/scorch_material_v1.png` | `VFX_SurfaceRegistry` DecalScorch preview body | ImageGen-charcoal scorch material with chroma-key-derived organic alpha; visual-review only | RGBA charcoal/ember/opacity |
 | `surfaces/impact_material_v2.png` | `VFX_SurfaceRegistry` DecalImpact preview body | ImageGen element-neutral fracture mark with chroma-key-derived alpha; grayscale plates and near-white fissure cores accept independent runtime body/emissive tinting | RGBA grayscale/cracks/opacity |
-| `smoke_volume.png` | `VFX_SurfaceRegistry` SmokeTube preview profile | Seamless smoke tube body; preview-only until P3 approval | pre-lit RGBA |
-| `smoke_volume_flow.png` | `VFX_SurfaceRegistry` SmokeTube preview profile | Tileable RG direction field | data, RG direction |
-| `fire_volume.png` | `VFX_SurfaceRegistry` FireTube preview profile | Seamless fire tube body; preview-only until P3 approval | emissive RGBA |
-| `fire_volume_flow.png` | `VFX_SurfaceRegistry` FireTube preview profile | Tileable RG direction field | data, RG direction |
 | `fire_atlas_8x8_flame.png` | FireTongue fallback profile | Legacy 8×8 flame-only column fallback | white flame + alpha |
 | `fire_tongue_8x8_flame.png` | `VFX_SurfaceRegistry` FireTongue body | 8×8 directional +Z flame-column flipbook; white emission mask with a soft alpha rim | white flame + alpha |
 | `pure_flame_puff_8x8_volume.png` | `VFX_SurfaceRegistry` FireVolume body | 8×8 directionless VOLUME atlas: emission, density, self-shadow, opacity | data, 4-channel volume |
 | `pure_flame_puff_motion_8x8.png` | `VFX_SurfaceRegistry` FireVolume motion | 8×8 optical-flow atlas aligned with the volume cells: signed XY, speed, mask | data, 4-channel motion |
-| `smoke_puff_6way_a.png` | `VFX_SurfaceRegistry` SmokePuff body | 8×8 LIGHT6 Map A: +X/+Y/+Z transmission and opacity | data, directional lightmap |
-| `smoke_puff_6way_b.png` | `VFX_SurfaceRegistry` SmokePuff lightMapB | 8×8 LIGHT6 Map B: -X/-Y/-Z transmission and opacity | data, directional lightmap |
-| `smoke_puff_motion_8x8.png` | `VFX_SurfaceRegistry` SmokePuff motion | 8×8 optical flow generated from smoke opacity at 128px/cell | data, 4-channel motion |
 
 ## Textures — Extracted Niagara pack (`assets/textures/vfx/`)
 
@@ -130,10 +116,8 @@ semantic profile; the registry owns the runtime path and sampler contract.
 
 | Profile | Primitive | Current consumer | Migration state |
 |---|---|---|---|
-| SmokeRibbon | ribbon | *(none — consumer deleted 03/08/2026)* | orphaned |
-| EnergyRibbon | ribbon | `VFX_ComposeRibbonTrail` | migrated; retains one-time crop/rotate bake |
+| EnergyRibbon / SmokeStrand | ribbon | `VFX_ComposeStrandTrail` | packed STRAND sheets |
 | EnergyTube | tube | `VFX_ComposeVolumeTrail` | migrated, shipping |
-| SmokePuff | puff/card | `VFX_ComposeSmokePuff`, `SmokeEmitter` | migrated |
 | FireTongue | alpha tongue | `VFX_FlameEmitter` | migrated |
 | SmokeRoil/PuffDark/PuffLight/Wispy Niagara | puff/card | `VFX_ComposeSmokeVolume` | migrated; visual approval pending |
 | FireRoil/Fireball Niagara | puff/card | `VFX_FlameEmitter` | migrated; visual approval pending |
@@ -202,24 +186,13 @@ variants because one sprite repeated 28 times reads as stamps however much each
 is rotated. Replaces the stock radial gradient, which has no outline at all —
 see ELDEN_VFX_SPEC.md §0.1b cause 3.
 
-## fire_puff_8x8.png + fire_puff_8x8_flame.png / _smoke (Đợt E / E4 — flipbook) — IN USE
+## fire_puff_8x8_flame.png
 
-2048×2048 RGBA, 8×8 = 64 frames of one simulated FIRE puff. Produced by
-`scripts/flipbook/` (`ti_sim.py fire_puff --res 112 --frames 64` → `render.py
---density-scale 7 --zoom auto` → `pack.py --split --shape puff`).
-
-Channels in the packed sheet: R flame · G smoke · B self-shadow · A true
-opacity. The engine binds the SPLITS, not this file: `_flame` is white RGB +
-alpha (fire EMITS, so it is never shadowed and its colour comes from the
-black-body ramp at the call site).
-
-Audited: cell coverage 22.3%, lobes 1.14, 0/64 frames clipped, sim wall-shell
-mass 0.1%. Re-audit any time with
-`python3 scripts/flipbook/pack.py assets/textures/fire_puff_8x8.png --grid 8 --shape puff`.
-
-**Consumed by** `VFX_ComposeFlameVolume` (`core/composition/fire/flame_volume.inl`),
-body layer, via `ParticleConfig.spriteAnim`. `tuning.cfg → flame_atlas`:
-0 = the F2 static sprites, 1 = this puff (default), 2 = `fire_atlas_8x8` (column).
+The FirePuff profile binds this 8×8 flame-only flipbook in
+`core/composition/fire/flame_volume.inl`. Generate the master and flame split
+with `scripts/flipbook/ti_sim.py fire_puff`, `render.py`, and
+`pack.py --split --shape puff`. The flame split stores white RGB and opacity,
+and the composition colors it using the blackbody ramp.
 
 ## pure_flame_puff_8x8_volume.png (Đợt H — packed VOLUME sheet) — IN USE
 
@@ -306,25 +279,6 @@ transparent fill-rate without changing the directionless asset.
 normalised speed, and A masks valid moving content. It is sampled only for
 subframe advection and counts as the profile's second texture.
 
-## smoke_puff_8x8.png + _flame / _smoke (Đợt E / E4 — flipbook) — IN USE
-
-2048×2048 RGBA, 8×8 = 64 frames of one simulated SMOKE puff (`ti_sim.py
-smoke_puff`, `render.py --density-scale 3 --light 1.0 --zoom auto`).
-
-The `_smoke` split is what the engine binds, and it is **not** a flat mask: its
-RGB carries the volume's own self-shadow (B/G — the fraction of light that
-reached each pixel), alpha carries the density. Measured internal value spread
-p10..p90 = 0.69. An unshaded mask measures 0.00 and stacks into flat overlapping
-cards, which is what "những mảng màu riêng biệt" was — the lighting pass shades
-a BILLBOARD and cannot see inside the puff.
-
-Audited: coverage 22.5%, lobes 1.08, 0/64 clipped, wall-shell 0.0%.
-
-**Consumed by** `VFX_ComposeSmokePuff` (`core/composition/common/vc_smoke_puff.inl`).
-The call site LIFTS the vertex colour to ~160 so a pre-shaded sheet is only
-tinted; feeding a flat mask down that path (or this sheet down the near-black
-gradient path used for the static sprites) is a measured 33/255 black smudge.
-
 ## dust_puff_4x4.png + _smoke (Đợt E / E4 — flipbook)
 
 Rebuild through the same Taichi smoke/fire pipeline:
@@ -347,39 +301,14 @@ writing it. Audited: coverage 18.1%, lobes 1.02, 0/16 clipped, wall-shell 0.0%,
 value spread 0.73.
 
 **Consumed by** nothing yet — intended for footfalls, landings and Earth skills.
-Falls back to the static smoke sprites
-wherever a consumer follows the `vc_smoke_puff.inl` pattern.
 
 **Visual review pending (31/07/2026):** `ImpactDust` currently uses the
 occluding alpha contract and a lifted off-white tint. Owner may prefer an
 additive stylisation; keep this as an explicit A/B decision, not an accidental
 blend change while tuning the atlas.
 
-## smoke_atlas_8x8.png (Đợt E / E4 — flipbook) — SUPERSEDED, kept as fallback only
+## Patch Log
 
-2048×2048 RGBA, an 8×8 grid of 64 frames: one simulated smoke puff over its full
-life (birth → billow → dissipate). Generated by `scripts/gen_smoke_flipbook.py`
-(Blender, headless). Rejected by the owner 28/07/2026 and replaced by `smoke_puff_8x8_smoke.png`.
-Re-audited, the reasons are measurable: R and G identical at 21.0% (one
-greyscale channel tripled — it predates the R/G/B/A layout entirely, so it
-cannot express "thick but cool" apart from "hot"), silhouette shredded rather
-than billowed (lobes 2.31 against 1.08), framed 1.31x smaller than its cell, and
-internal value spread only 0.31. The generating script has been deleted.
-
-**Consumed by** `VFX_ComposeSmokePuff` (`core/composition/common/vc_smoke_puff.inl`)
-via `ParticleConfig.spriteAnim`. Falls back to the three static `smoke_puff_0*.png`
-silhouettes if the file is missing (and logs that it did). `tuning.cfg →
-smokepuff_flipbook = 0` forces the static path for an A/B.
-
-Notes for anyone regenerating it:
-- **Straight (non-premultiplied) alpha**, which is correct here — the engine
-  draws smoke with `BLEND_ALPHA`. The E4 spec's "premultiplied" line does not
-  match this pipeline; do not "fix" it without changing the blend too.
-- **Frame 0 is empty and frames 62-63 are empty.** That is harmless: the puff's
-  own alpha curve fades in from 0 and out to 0 over the same span, so the blank
-  head and tail coincide with fully-transparent particles. It does waste ~5% of
-  the sheet.
-- **RGB carries baked shading** (mean ~121/255 inside the puff), i.e. it is a
-  `*_lit` sheet. The consumer therefore lifts the vertex colour to a near-neutral
-  tint instead of the near-black gradient the flat sprites use — multiplying the
-  dark gradient by the shaded sheet lands at ~33/255 and reads as a black smudge.
+| Date | Editor | Section edited | Based on | Tier |
+|---|---|---|---|---|
+| 2026-12-08 | Codex | Decal and VFX inventory | `assets/vfx_surface_profiles.json`, `skills/skill_helper.c` | Ground-truth |

@@ -161,8 +161,7 @@ static int s_sweptNextSerial = 0;
 static bool s_sweptInit = false;
 static Texture2D s_sweptBladeTex = {0}; // procedural streak sheet — the fallback
 static Texture2D s_sweptHaloTex = {0};  // the SAME band with NO structure — glow pass
-// Whichever of the two the dial selects. The layer table holds its ADDRESS, so
-// swapping sheets is one assignment and takes effect on the next draw.
+// Shared procedural streak sheet for trails without a resolved body texture.
 static Texture2D s_sweptBodyTex = {0};
 // Registry-resolved sheet per preset, kept engine-owned (ResourceManager holds
 // the texture; this is only a handle so a trail never owns a filename).
@@ -212,10 +211,8 @@ static float s_sweptCoreHot = 1.0f; // x on the white-hot head
 // 0.55, 0.72 at 1.0 — against 0.61 over the night sky. Lower it per-effect for
 // something that really is mostly glow (a spark wants 0).
 static float s_sweptBodyOpacity = 1.0f;
-// The procedural finite-streak sheet is the neutral default. The old authored
-// `energy_flow.png` has a strong ornamental rhythm, so it is now opt-in only:
-// it must be chosen intentionally by a look-dev dial or supplied per-instance
-// through VFX_TrailSurface, never imposed on every element trail.
+// Tile the selected trail surface in metres. Presets use a generated sheet
+// or a registry profile, and VFX_TrailSurface can supply a per-instance sheet.
 static float s_sweptTile = SWEPT_FLOW_TILE;
 // Hold the shape still and let ONLY the flow move. The decisive instrument for
 // "is the energy actually flowing": a moving shape with a moving texture and a
@@ -592,9 +589,8 @@ static void SweptTrail_BuildBladeMask(void)
 // off. A branch nothing ships, measured against an asset it no longer loads, is
 // not a fallback — it is a trap for the next reader.
 //
-// If that sheet is wanted back, register it as its own surface profile in
-// `assets/vfx_surface_profiles.json` (channel grammar per assets/TEXTURE_PACKING.md)
-// and point a preset's `recipe.surface` at it. Composition never owns a path.
+// Composition resolves authored sheets through the registry. Presets can also
+// use the procedurally generated streak sheet.
 
 static void SweptTrail_InitShared(void)
 {

@@ -158,6 +158,9 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeFissureStreak":      ("draw",    "timed",      "continuous"),
     "VFX_ComposeGranularSand":       ("event",   "burst",      "oneshot"),
     "VFX_ComposeStonePillar":        ("draw",    "timed",      "continuous"),
+    "VFX_StoneArmor_Spawn":         ("emitter", "persistent", "persistent"),
+    "VFX_StoneFormationZone_Spawn": ("emitter", "persistent", "persistent"),
+    "VFX_ComposeSandFunnel":        ("emitter", "persistent", "persistent"),
     "VFX_ComposeFlameVolume":        ("emitter", "timed",      "continuous"),
     "VFX_ComposeBlackHole":          ("draw",    "timed",      "continuous"),
     "VFX_ComposeGuidedMotion":     ("event",   "burst",      "oneshot"),
@@ -218,6 +221,9 @@ FIXTURE_SPAWN_OVERRIDES = {
     "VFX_ComposeShieldShell":
         "VFX_Shield_SpawnEx($POS, VC_MAT_WATER, 1.5f, 1.0f, VFXTest_GetShieldDesc())",
     "VFX_ComposeVolumeTrail": "VFXTest_SpawnVolumeTrail($POS, $XFORM)",
+    "VFX_StoneArmor_Spawn": "VFXTest_FireStoneArmor($POS)",
+    "VFX_StoneFormationZone_Spawn": "VFX_StoneFormationZone_Spawn($POS, 3.6f, 3.0f)",
+    "VFX_ComposeSandFunnel": "VFXTest_FireSandFunnel($POS)",
 }
 
 # One-shot event fixtures sometimes need authored parameters too. Keep this
@@ -278,6 +284,8 @@ FIXTURE_EVENT_OVERRIDES = {
 # elemental visual. Inference remains useful for the broad registry, while
 # these authored names keep the tester panel describing the actual effect.
 FIXTURE_METADATA_OVERRIDES = {
+    "VFX_StoneArmor_Spawn": {"label": "STONE ARMOR"},
+    "VFX_StoneFormationZone_Spawn": {"label": "STONE FORMATION ZONE"},
     "VFX_ComposePalmQiImpact": {"category": "common", "modules": ["volumetric"]},
     "VFX_ComposeShockwave": {"category": "common"},
     "VFX_ComposeShockwaveSphere": {"category": "common"},
@@ -599,6 +607,10 @@ def infer_kill_fn(fn_name, available_fns):
         candidate = 'VFX_Kill' + fn_name[len('VFX_Compose'):]
         if candidate in available_fns:
             return candidate
+    if fn_name.endswith('_Spawn'):
+        candidate = fn_name[:-len('_Spawn')] + '_Kill'
+        if candidate in available_fns:
+            return candidate
     return None
 
 def infer_entry(fn_name, info, available_fns):
@@ -736,7 +748,8 @@ def is_fixture_candidate(fn_name):
         return False
     if fn_name in ('VFX_ComposeWaterRing', 'VFX_ComposeLiquidBench', 'VFX_ComposeLiquidImpact'):
         return False
-    return fn_name.startswith('VFX_Compose') or fn_name.startswith('VFX_Draw')
+    return (fn_name.startswith(('VFX_Compose', 'VFX_Draw')) or
+            (fn_name.endswith('_Spawn') and fn_name in FIXTURE_SPAWN_OVERRIDES))
 
 def source_fixture_entries(inl_fns, excluded):
     """Choose one primary API per source `.inl`, preferring the function whose
@@ -751,6 +764,9 @@ def source_fixture_entries(inl_fns, excluded):
     # Append newer fixtures in allocation order to keep existing capture indices stable.
     appended_sources = {
         "common/vc_palm_qi_impact.inl": 2,
+        "earth/vc_stone_armor.inl": 3,
+        "earth/vc_stone_formation_zone.inl": 4,
+        "earth/vc_sand_funnel.inl": 5,
     }
     for source in sorted(by_source, key=lambda path: (appended_sources.get(path, 0), path)):
         candidates = by_source[source]

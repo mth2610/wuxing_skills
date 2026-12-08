@@ -48,8 +48,7 @@
 
 typedef struct EarthSpikeMesh {
     Vector3 verts[VC_EARTH_SPIKE_MAX_VERTICES];
-    Vector3 normals[VC_EARTH_SPIKE_MAX_VERTICES];
-    Vector2 uvs[VC_EARTH_SPIKE_MAX_VERTICES];
+    Vector3 faceNormals[VC_EARTH_SPIKE_MAX_FACES];
     int faceVertIdx[VC_EARTH_SPIKE_MAX_FACES][3];
     int vertCount;
     int faceCount;
@@ -117,12 +116,19 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
     if (N < 4) N = 4;
     if (N > 10) N = 10;
 
-    int M = 4;
+    int maxBands = VC_EARTH_SPIKE_MAX_FACES / (2 * N) - 1;
+    int M = cfg->heightSegments > 0 ? cfg->heightSegments : 4;
+    if (M < 2) M = 2;
+    if (M > maxBands) M = maxBands;
 
     float cosA[12];
     float sinA[12];
+    unsigned int rng = (unsigned int)seed;
+    float yaw = EarthSpike_RandomFloat(&rng) * 2.0f * PI;
     for (int i = 0; i < N; i++) {
-        float angle = ((float)i / (float)N) * 2.0f * PI;
+        float jitter = (EarthSpike_RandomFloat(&rng) - 0.5f) * cfg->jaggedness * 0.38f;
+        float angle = ((float)i + jitter) * (2.0f * PI / (float)N);
+        if (cfg->shape != VFX_EARTH_SPIKE_SHAPE_SLAB) angle += yaw;
         cosA[i] = cosf(angle);
         sinA[i] = sinf(angle);
     }
@@ -131,7 +137,7 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
     bool isObelisk = (cfg->shape == VFX_EARTH_SPIKE_SHAPE_OBELISK);
     bool isSlab = (cfg->shape == VFX_EARTH_SPIKE_SHAPE_SLAB);
 
-    int ringVertStart[6];
+    int ringVertStart[VC_EARTH_SPIKE_MAX_VERTICES / 4];
     int vIdx = 0;
 
     // 1. Generate vertex rings from bottom (y=0) to top (y=height)
@@ -164,18 +170,16 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
                 pz *= 0.45f;
             }
 
-            // Geological fracture noise on middle rings
-            if (cfg->jaggedness > 0.001f && j > 0 && j < M) {
-                float wave1 = sinf(vRatio * 7.0f + (float)i * 1.57f + (float)(seed % 17));
-                float wave2 = cosf(vRatio * 15.0f - (float)i * 3.14f + (float)(seed % 31) * 0.5f);
-                float noise = 1.0f + cfg->jaggedness * (0.65f * wave1 + 0.35f * wave2);
-                px *= noise;
-                pz *= noise;
+            float wear = 1.0f + cfg->jaggedness * (EarthSpike_RandomFloat(&rng) - 0.5f) * 0.62f;
+            float ringY = y;
+            if (j > 0 && j < M) {
+                ringY += height * cfg->jaggedness * (EarthSpike_RandomFloat(&rng) - 0.5f) * 0.17f;
+            } else if (j == M) {
+                ringY -= fminf(height * 0.11f, baseRadius * 0.37f) *
+                         cfg->jaggedness * EarthSpike_RandomFloat(&rng);
             }
 
-            mesh->verts[vIdx] = (Vector3){px, y, pz};
-            mesh->normals[vIdx] = Vector3Normalize((Vector3){cosA[i], 0.05f, sinA[i]});
-            mesh->uvs[vIdx] = (Vector2){(float)i / (float)N, vRatio * 2.0f};
+            mesh->verts[vIdx] = (Vector3){px * wear, ringY, pz * wear};
             vIdx++;
         }
     }
@@ -186,14 +190,10 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
     if (isSpike && cfg->topRadiusRatio < 0.12f && vIdx < VC_EARTH_SPIKE_MAX_VERTICES) {
         apexIdx = vIdx;
         mesh->verts[vIdx] = (Vector3){0.0f, height + baseRadius * 0.35f, 0.0f};
-        mesh->normals[vIdx] = (Vector3){0.0f, 1.0f, 0.0f};
-        mesh->uvs[vIdx] = (Vector2){0.5f, 1.0f};
         vIdx++;
     } else if (vIdx < VC_EARTH_SPIKE_MAX_VERTICES) {
         topCenterIdx = vIdx;
         mesh->verts[vIdx] = (Vector3){0.0f, height, 0.0f};
-        mesh->normals[vIdx] = (Vector3){0.0f, 1.0f, 0.0f};
-        mesh->uvs[vIdx] = (Vector2){0.5f, 0.5f};
         vIdx++;
     }
 
@@ -202,8 +202,6 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
     if (vIdx < VC_EARTH_SPIKE_MAX_VERTICES) {
         bottomCenterIdx = vIdx;
         mesh->verts[vIdx] = (Vector3){0.0f, 0.0f, 0.0f};
-        mesh->normals[vIdx] = (Vector3){0.0f, -1.0f, 0.0f};
-        mesh->uvs[vIdx] = (Vector2){0.5f, 0.5f};
         vIdx++;
     }
 
@@ -216,7 +214,7 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
         int r1 = ringVertStart[j + 1];
 
         for (int i = 0; i < N; i++) {
-            if (fIdx + 2 >= VC_EARTH_SPIKE_MAX_FACES) break;
+            if (fIdx + 2 > VC_EARTH_SPIKE_MAX_FACES) break;
 
             int nextI = (i + 1) % N;
 
@@ -278,22 +276,31 @@ static void EarthSpike_BuildMesh(EarthSpikeMesh *mesh, const VFX_EarthSpikeConfi
     }
 
     mesh->faceCount = fIdx;
+    for (int f = 0; f < fIdx; f++) {
+        Vector3 a = mesh->verts[mesh->faceVertIdx[f][0]];
+        Vector3 b = mesh->verts[mesh->faceVertIdx[f][1]];
+        Vector3 c = mesh->verts[mesh->faceVertIdx[f][2]];
+        mesh->faceNormals[f] = Vector3Normalize(Vector3CrossProduct(
+            Vector3Subtract(b, a), Vector3Subtract(c, a)));
+    }
 }
 
-static void EarthSpike_DrawMesh(const EarthSpikeMesh *mesh)
+static void EarthSpike_DrawMesh(const EarthSubSpike *sub, bool shadow, float phase)
 {
+    const EarthSpikeMesh *mesh = &sub->mesh;
     rlColor4ub(255, 255, 255, 255);
     rlCheckRenderBatchLimit(mesh->faceCount * 3);
     rlBegin(RL_TRIANGLES);
     for (int f = 0; f < mesh->faceCount; f++) {
+        Vector3 n = mesh->faceNormals[f];
         for (int k = 0; k < 3; k++) {
-            int idx = mesh->faceVertIdx[f][k];
-            Vector3 v = mesh->verts[idx];
-            Vector3 n = mesh->normals[idx];
-            Vector2 uv = mesh->uvs[idx];
-            rlNormal3f(n.x, n.y, n.z);
-            rlTexCoord2f(uv.x, uv.y);
-            rlVertex3f(v.x, v.y, v.z);
+            Vector3 p = mesh->verts[mesh->faceVertIdx[f][k]];
+            if (shadow) {
+                rlVertex3f(p.x, p.y, p.z);
+            } else {
+                float value = Lerp(0.40f, 0.98f, Clamp(p.y / (sub->height * 0.82f), 0.0f, 1.0f));
+                EarthStone_Vertex(p, n, (Vector3){p.x + phase, p.y, p.z - phase}, value);
+            }
         }
     }
     rlEnd();
@@ -657,7 +664,6 @@ void VFX_EarthSpike_ApplyPreset(VFX_EarthSpikeConfig *cfg, VFX_EarthSpikePreset 
 int VFX_ComposeEarthSpikeEx(Vector3 source, Vector3 target, const VFX_EarthSpikeConfig *cfg)
 {
     if (!cfg) cfg = VFX_EarthSpike_GetLiveConfig();
-    EarthFx_InitShared();
 
     VC_EarthSpikeInstance *inst = NULL;
     for (int i = 0; i < VC_EARTH_SPIKE_MAX_INSTANCES; i++) {
@@ -772,6 +778,13 @@ void VC_EarthSpike_Update(float dt)
                     VFX_ComposeEarthCrack(&crackCfg);
                 }
 
+                if (cfg->groundWaveBurst && s == 0) {
+                    VFX_ShockRingDesc ring = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_CONCUSSIVE);
+                    ring.intensity = 0.46f;
+                    VFX_SpawnShockRingEx(sub->groundPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_EARTH,
+                                        sub->baseRadius * 3.2f, 0.29f, &ring);
+                }
+
                 // Expanding Dust Ring & Clouds
                 if (cfg->emitDust) {
                     VFX_ComposeGroundDustRing(sub->groundPos, VC_MAT_EARTH, sub->baseRadius * 1.8f * cfg->dustScale, 0.45f);
@@ -873,7 +886,7 @@ void VC_EarthSpike_DrawShadowPass(void)
                 Vector3 rotAxis = {-sub->tiltDir.z, 0.0f, sub->tiltDir.x};
                 rlRotatef(sub->tiltAngle * RAD2DEG, rotAxis.x, rotAxis.y, rotAxis.z);
             }
-            EarthSpike_DrawMesh(&sub->mesh);
+            EarthSpike_DrawMesh(sub, true, 0.0f);
             rlPopMatrix();
         }
     }
@@ -881,31 +894,14 @@ void VC_EarthSpike_DrawShadowPass(void)
 
 void VC_EarthSpike_Draw3D(Camera3D cam)
 {
-    (void)cam;
-    EffectMaterial mat;
-    Material_Get(&mat, MAT_ROCK);
-
     for (int instIdx = 0; instIdx < VC_EARTH_SPIKE_MAX_INSTANCES; instIdx++) {
         const VC_EarthSpikeInstance *inst = &s_earthSpikeInstances[instIdx];
         if (!inst->active) continue;
         const VFX_EarthSpikeConfig *cfg = &inst->config;
 
-        mat.params.baseColor = cfg->baseColor;
-        mat.params.rimStrength = cfg->specularGain;
-        mat.params.fresnelPower = (cfg->style == VFX_EARTH_SPIKE_STYLE_JADE) ? 4.5f : 2.5f;
-        mat.params.emissiveIntensity = cfg->emissionIntensity;
-        mat.params.translucency = (cfg->style == VFX_EARTH_SPIKE_STYLE_JADE) ? 0.35f : 0.0f;
-
-        if (cfg->emissionIntensity > 0.01f) {
-            mat.vfxOutputEnabled = 1;
-            mat.vfxOutput.emissionColor = cfg->accentColor;
-            mat.vfxOutput.emissionIntensity = cfg->emissionIntensity;
-            mat.vfxOutput.surface = VFX_SURFACE_ALPHA;
-        } else {
-            mat.vfxOutputEnabled = 0;
-        }
-
-        Material_Begin(mat);
+        EarthStone_Begin(cam, cfg->baseColor, cfg->accentColor, cfg->ambientGain,
+                         cfg->specularGain, cfg->emissionIntensity,
+                         cfg->style == VFX_EARTH_SPIKE_STYLE_JADE ? 0.34f : 0.88f);
 
         for (int s = 0; s < inst->subSpikeCount; s++) {
             const EarthSubSpike *sub = &inst->subSpikes[s];
@@ -918,11 +914,11 @@ void VC_EarthSpike_Draw3D(Camera3D cam)
                 Vector3 rotAxis = {-sub->tiltDir.z, 0.0f, sub->tiltDir.x};
                 rlRotatef(sub->tiltAngle * RAD2DEG, rotAxis.x, rotAxis.y, rotAxis.z);
             }
-            EarthSpike_DrawMesh(&sub->mesh);
+            EarthSpike_DrawMesh(sub, false, (float)s * 0.41f);
             rlPopMatrix();
         }
 
-        Material_End();
+        EarthStone_End();
     }
 }
 

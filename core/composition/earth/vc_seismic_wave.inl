@@ -10,7 +10,7 @@
 //      Rayleigh solitary ground wave.
 //    - Characters, enemies, dummies, and props standing along the path physically
 //      ride up and down on the undulating earth surface.
-//    - Zero overlay meshes, zero floating rock slabs.
+//    - Exposed soil on the crest follows the deformed terrain.
 //
 // 2. Particulates & Fluid Air Motion (Bụi và viên đất nhỏ văng ra):
 //    - Traveling dust billows (VFX_ComposeImpactDustVariant) kicked up along the crest.
@@ -51,6 +51,7 @@ typedef struct {
     Vector3 rightNorm;
     float frontDist;       // Current wavefront position (meters along path)
     float dustTimer;
+    unsigned int dustBeat;
     float debrisTimer;
     float windTimer;
     bool impactTriggered;
@@ -305,6 +306,11 @@ void VFX_SeismicWave_ApplyPreset(VFX_SeismicWaveConfig *cfg, VFX_SeismicWavePres
         cfg->rippleCount = 2;
         cfg->dustRate = 30.0f;
         cfg->impactRadius = 2.8f;
+        cfg->soilColor = (Color){103, 149, 122, 255};
+        cfg->rockColor = (Color){44, 78, 65, 255};
+        cfg->veinColor = (Color){114, 226, 164, 255};
+        cfg->veinGlow = 1.20f;
+        cfg->emitFissure = true;
         break;
 
     case VFX_SEISMIC_PRESET_MAGMA_FISSURE:
@@ -318,6 +324,11 @@ void VFX_SeismicWave_ApplyPreset(VFX_SeismicWaveConfig *cfg, VFX_SeismicWavePres
         cfg->rippleCount = 2;
         cfg->dustRate = 34.0f;
         cfg->impactRadius = 3.2f;
+        cfg->soilColor = (Color){125, 89, 71, 255};
+        cfg->rockColor = (Color){44, 36, 35, 255};
+        cfg->veinColor = (Color){242, 104, 40, 255};
+        cfg->veinGlow = 1.50f;
+        cfg->emitFissure = true;
         break;
 
     case VFX_SEISMIC_PRESET_CUSTOM:
@@ -326,21 +337,34 @@ void VFX_SeismicWave_ApplyPreset(VFX_SeismicWaveConfig *cfg, VFX_SeismicWavePres
     }
 }
 
+static const char *const s_seismicPresetNames[VFX_SEISMIC_PRESET_COUNT] = {
+    [VFX_SEISMIC_PRESET_CUSTOM] = "Custom",
+    [VFX_SEISMIC_PRESET_ROLLING_SWELL] = "Rolling Swell",
+    [VFX_SEISMIC_PRESET_JAGGED_FRACTURE] = "Jagged Fracture",
+    [VFX_SEISMIC_PRESET_TECTONIC_PULSE] = "Tectonic Pulse",
+    [VFX_SEISMIC_PRESET_RAPID_TREMOR] = "Rapid Tremor",
+    [VFX_SEISMIC_PRESET_JADE_CHASM] = "Jade Chasm",
+    [VFX_SEISMIC_PRESET_MAGMA_FISSURE] = "Magma Fissure",
+};
+
+static const char *const s_seismicStyleNames[VFX_SEISMIC_STYLE_COUNT] = {
+    [VFX_SEISMIC_STYLE_ROLLING_EARTH] = "Rolling Earth",
+    [VFX_SEISMIC_STYLE_FRACTURED_SLABS] = "Fractured Slabs",
+    [VFX_SEISMIC_STYLE_JAGGED_SPIKES] = "Jagged Spikes",
+    [VFX_SEISMIC_STYLE_JADE_CRYSTAL] = "Jade Crystal",
+    [VFX_SEISMIC_STYLE_MAGMA_BASALT] = "Magma Basalt",
+};
+
 const char *VFX_SeismicWavePreset_Name(VFX_SeismicWavePreset preset)
 {
-    static const char *const names[] = {
-        "Rolling Swell", "Jagged Fracture", "Tectonic Pulse",
-        "Rapid Tremor", "Jade Chasm", "Magma Fissure", "Custom"
-    };
-    return (preset >= 0 && preset < VFX_SEISMIC_PRESET_COUNT) ? names[preset] : "Unknown";
+    return (preset >= 0 && preset < VFX_SEISMIC_PRESET_COUNT)
+        ? s_seismicPresetNames[preset] : "Unknown";
 }
 
 const char *VFX_SeismicWaveStyle_Name(VFX_SeismicWaveStyle style)
 {
-    static const char *const names[] = {
-        "Rolling Earth", "Fractured Slabs", "Jade Crystal", "Magma Basalt"
-    };
-    return (style >= 0 && style < VFX_SEISMIC_STYLE_COUNT) ? names[style] : "Unknown";
+    return (style >= 0 && style < VFX_SEISMIC_STYLE_COUNT)
+        ? s_seismicStyleNames[style] : "Unknown";
 }
 
 // ── Sandbox Inspector Parameter Metadata ─────────────────────────────────────
@@ -349,14 +373,6 @@ int VFX_SeismicWave_GetParams(VFX_SeismicWaveConfig *cfg, VFX_ParamDef *out, int
 {
     if (!cfg || !out || max <= 0) return 0;
     int n = 0;
-
-    static const char *const presetNames[] = {
-        "Rolling Swell", "Jagged Fracture", "Tectonic Pulse",
-        "Rapid Tremor", "Jade Chasm", "Magma Fissure", "Custom"
-    };
-    static const char *const styleNames[] = {
-        "Rolling Earth", "Fractured Slabs", "Jade Crystal", "Magma Basalt"
-    };
 
 #define SEISMIC_PARAM_FLOAT(pname, pgroup, val, vmin, vmax, vstep) \
     do { if (n < max) out[n++] = (VFX_ParamDef){ \
@@ -386,8 +402,8 @@ int VFX_SeismicWave_GetParams(VFX_SeismicWaveConfig *cfg, VFX_ParamDef *out, int
         .stepFloat = 1.0f \
     }; } while(0)
 
-    SEISMIC_PARAM_ENUM("Preset", "Overview", cfg->preset, presetNames, VFX_SEISMIC_PRESET_COUNT);
-    SEISMIC_PARAM_ENUM("Style", "Overview", cfg->style, styleNames, VFX_SEISMIC_STYLE_COUNT);
+    SEISMIC_PARAM_ENUM("Preset", "Overview", cfg->preset, s_seismicPresetNames, VFX_SEISMIC_PRESET_COUNT);
+    SEISMIC_PARAM_ENUM("Style", "Overview", cfg->style, s_seismicStyleNames, VFX_SEISMIC_STYLE_COUNT);
 
     SEISMIC_PARAM_FLOAT("Travel Speed", "Dynamics", cfg->travelSpeed, 4.0f, 40.0f, 1.0f);
     SEISMIC_PARAM_FLOAT("Wave Width", "Dynamics", cfg->waveWidth, 1.0f, 7.0f, 0.2f);
@@ -403,6 +419,7 @@ int VFX_SeismicWave_GetParams(VFX_SeismicWaveConfig *cfg, VFX_ParamDef *out, int
     SEISMIC_PARAM_BOOL("Wind Impulse", "Particulates", cfg->windImpulse);
 
     SEISMIC_PARAM_BOOL("Impact Burst", "Terminal Impact", cfg->impactBurst);
+    SEISMIC_PARAM_BOOL("Impact Fissure", "Terminal Impact", cfg->emitFissure);
     SEISMIC_PARAM_FLOAT("Impact Radius", "Terminal Impact", cfg->impactRadius, 1.0f, 6.0f, 0.25f);
 
 #undef SEISMIC_PARAM_ENUM
@@ -418,7 +435,6 @@ int VFX_SeismicWave_GetParams(VFX_SeismicWaveConfig *cfg, VFX_ParamDef *out, int
 int VFX_ComposeSeismicWaveEx(Vector3 source, Vector3 target, const VFX_SeismicWaveConfig *cfg)
 {
     if (!cfg) cfg = VFX_SeismicWave_GetLiveConfig();
-    EarthFx_InitShared();
 
     // Register on displacement slot 0 (EarthCrack uses slot 1)
     MapManager_RegisterGroundDisplacementHook(0, VC_SeismicWave_GetGroundDisplacementAt);
@@ -495,13 +511,10 @@ void VC_SeismicWave_Update(float dt)
 {
     if (dt <= 0.0f || dt > 0.1f) dt = 0.016f;
 
-    bool anyActive = false;
-
     for (int instIdx = 0; instIdx < VC_SEISMIC_WAVE_MAX_INSTANCES; instIdx++) {
         VC_SeismicWaveInstance *inst = &s_seismicWaveInstances[instIdx];
         if (!inst->active) continue;
 
-        anyActive = true;
         inst->timer += dt;
         if (inst->timer >= inst->totalDuration) {
             inst->active = false;
@@ -533,7 +546,14 @@ void VC_SeismicWave_Update(float dt)
             float dustInterval = 1.0f / fmaxf(cfg->dustRate, 5.0f);
             if (inst->dustTimer >= dustInterval) {
                 inst->dustTimer = 0.0f;
-                VFX_ComposeImpactDustVariant(frontPos, VC_MAT_EARTH, cfg->waveWidth * 0.45f, 0.35f, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+                static const float lane[] = {-0.23f, 0.16f, -0.06f, 0.28f, -0.16f, 0.06f};
+                float side = lane[inst->dustBeat++ % (sizeof(lane) / sizeof(lane[0]))];
+                float crest = fmaxf(0.0f, inst->frontDist - cfg->wavelength * 0.30f);
+                Vector3 puff = Vector3Add(cfg->source, Vector3Scale(inst->fwdNorm, crest));
+                puff = Vector3Add(puff, Vector3Scale(inst->rightNorm, side * cfg->waveWidth));
+                puff.y = MapManager_GetGroundHeightAt(puff.x, puff.z);
+                VFX_ComposeImpactDustVariant(puff, cfg->matId, cfg->waveWidth * 0.28f,
+                                             0.24f, VFX_IMPACT_DUST_VARIANT_SHADER_DUST);
             }
         }
 
@@ -548,7 +568,9 @@ void VC_SeismicWave_Update(float dt)
                     2.2f,
                     inst->fwdNorm.z * 1.6f
                 };
-                VFX_ComposeDebrisShards(frontPos, clodVel, VC_MAT_EARTH, 0.045f, 4);
+                if (cfg->debrisChips > 0) {
+                    VFX_ComposeDebrisShards(frontPos, clodVel, cfg->matId, 0.045f, cfg->debrisChips);
+                }
             }
         }
 
@@ -560,9 +582,30 @@ void VC_SeismicWave_Update(float dt)
                 Vector3 tgt = cfg->target;
                 tgt.y = MapManager_GetGroundHeightAt(tgt.x, tgt.z);
 
-                // Expansive Ground Shockwave Ring
                 if (cfg->impactBurst) {
-}
+                    VFX_ShockRingDesc ring = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_CONCUSSIVE);
+                    ring.intensity = 0.68f;
+                    VFX_SpawnShockRingEx(tgt, (Vector3){0.0f, 1.0f, 0.0f}, cfg->matId,
+                                        cfg->impactRadius, 0.40f, &ring);
+                }
+                if (cfg->emitFissure) {
+                    VFX_EarthCrackConfig crack = VFX_EarthCrack_DefaultConfig();
+                    if (cfg->style == VFX_SEISMIC_STYLE_JADE_CRYSTAL) {
+                        VFX_EarthCrack_ApplyStyle(&crack, VFX_EARTH_CRACK_STYLE_JADE_QI);
+                    } else if (cfg->style == VFX_SEISMIC_STYLE_MAGMA_BASALT) {
+                        VFX_EarthCrack_ApplyStyle(&crack, VFX_EARTH_CRACK_STYLE_MOLTEN_BASALT);
+                    }
+                    crack.veinGlowIntensity *= 0.53f;
+                    crack.windShockwave = false;
+                    crack.radialBranchCount = 3;
+                    crack.subBranchDensity = 1;
+                    crack.mainWidth = 0.13f;
+                    crack.depth = 0.06f;
+                    crack.spreadDuration = 0.20f;
+                    crack.holdDuration = 0.55f;
+                    crack.fadeDuration = 0.44f;
+                    VFX_ComposeEarthCrackRadial(tgt, cfg->impactRadius, &crack);
+                }
 
                 // Small Soil Burst
                 if (cfg->emitDebris) {
@@ -572,7 +615,8 @@ void VC_SeismicWave_Update(float dt)
                 // Expanding Dust Ring & Clouds
                 if (cfg->emitDust) {
                     VFX_ComposeGroundDustRing(tgt, VC_MAT_EARTH, cfg->impactRadius * 1.1f, 0.55f);
-                    VFX_ComposeImpactDustVariant(tgt, VC_MAT_EARTH, cfg->impactRadius * 1.2f, 0.50f, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+                    VFX_ComposeImpactDustVariant(tgt, cfg->matId, cfg->impactRadius * 0.82f,
+                                                 0.48f, VFX_IMPACT_DUST_VARIANT_SHADER_DUST);
                 }
 
                 // Radial Wind Shockwave
@@ -587,21 +631,81 @@ void VC_SeismicWave_Update(float dt)
     MapManager_SetGroundWaveParamsHook(VC_SeismicWave_GetPrimaryWaveData);
 }
 
-// ── Rendering & Shadow Casting Pass ─────────────────────────────────────────
-//
-// The actual ground surface itself deforms physically in 3D through MapManager_GetGroundHeightAt.
-// Particulates (dust, soil chips, ground wave ring) are rendered into their respective particle
-// and VFX passes. No separate geometry is drawn over the terrain.
-
+// The terrain casts its own shadow. A thin band of exposed soil gives the
+// moving crest a readable edge while staying flush with the deformed receiver.
 void VC_SeismicWave_DrawShadowPass(void)
 {
-    // Zero separate meshes: terrain casts its own smart shadows
+}
+
+static void SeismicWave_DrawCrest(const VC_SeismicWaveInstance *inst)
+{
+    const VFX_SeismicWaveConfig *cfg = &inst->config;
+    float wavelength = fmaxf(cfg->wavelength, 0.60f);
+    float crest = inst->frontDist - wavelength * 0.38f;
+    float width = fmaxf(cfg->waveWidth, 0.4f);
+    float length = Clamp(wavelength * 0.23f, 0.14f, 0.66f);
+    float fade = Clamp(crest * 1.7f, 0.0f, 1.0f)
+               * Clamp(1.0f - inst->impactTimer / 0.24f, 0.0f, 1.0f);
+    if (fade < 0.01f) return;
+
+    enum { CREST_NODES = 9 };
+    Vector3 edge[CREST_NODES][3];
+    Color colors[CREST_NODES][3];
+    float side[CREST_NODES];
+    float broken = cfg->style == VFX_SEISMIC_STYLE_ROLLING_EARTH ? 0.35f : 1.0f;
+    Color rock = ColorLerp(cfg->rockColor, cfg->veinColor,
+                           fminf(fmaxf(cfg->veinGlow, 0.0f) * 0.17f, 0.40f));
+    Color soil = ColorLerp(cfg->soilColor, rock, 0.31f);
+    for (int i = 0; i < CREST_NODES; i++) {
+        float u = (float)i / (float)(CREST_NODES - 1);
+        side[i] = (u - 0.5f) * width;
+        unsigned int seed = ((unsigned int)i * 557u + (unsigned int)inst->id * 31u) * 13421u;
+        float jag = (float)(seed % 967u) / 966.0f - 0.5f;
+        float ridge = crest - width * 0.31f * fabsf(u - 0.5f)
+                    + broken * length * (0.3f + jag);
+        float opacity = sinf(PI * u) * fade;
+        colors[i][0] = Fade(cfg->rockColor, 0.0f);
+        colors[i][1] = Fade(soil, 0.74f * opacity);
+        colors[i][2] = Fade(rock, 0.0f);
+        for (int j = 0; j < 3; j++) {
+            float along = Clamp(ridge + ((float)j - 1.0f) * length, 0.0f, inst->distTotal);
+            Vector3 p = Vector3Add(cfg->source, Vector3Scale(inst->fwdNorm, along));
+            p = Vector3Add(p, Vector3Scale(inst->rightNorm, side[i]));
+            p.y = EarthFracture_ReceiverY(p.x, p.z) + ((j == 1) ? 0.027f : 0.011f);
+            edge[i][j] = p;
+        }
+    }
+
+    rlCheckRenderBatchLimit((CREST_NODES - 1) * 8);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i + 1 < CREST_NODES; i++) {
+        for (int j = 0; j < 2; j++) {
+            float left = (float)j - 1.0f;
+            float right = (float)j;
+            EarthFracture_Vertex(edge[i][j], colors[i][j], left, side[i] + crest);
+            EarthFracture_Vertex(edge[i][j+1], colors[i][j+1], right, side[i] + crest);
+            EarthFracture_Vertex(edge[i+1][j+1], colors[i+1][j+1], right, side[i+1] + crest);
+            EarthFracture_Vertex(edge[i+1][j], colors[i+1][j], left, side[i+1] + crest);
+        }
+    }
+    rlEnd();
 }
 
 void VC_SeismicWave_Draw3D(Camera3D cam)
 {
     (void)cam;
-    // Zero separate overlay meshes: terrain itself undulates
+    Shader shader = {0};
+    bool drawing = false;
+    for (int i = 0; i < VC_SEISMIC_WAVE_MAX_INSTANCES; i++) {
+        const VC_SeismicWaveInstance *inst = &s_seismicWaveInstances[i];
+        if (!inst->active || inst->impactTimer >= 0.24f) continue;
+        if (!drawing) {
+            shader = EarthFracture_Begin();
+            drawing = true;
+        }
+        SeismicWave_DrawCrest(inst);
+    }
+    if (drawing) EarthFracture_End(shader);
 }
 
 #endif // VC_SEISMIC_WAVE_INL

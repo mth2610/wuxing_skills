@@ -108,6 +108,23 @@ bool VoHoc_ApplySolarMark(int casterId, int targetId, int stacks);
 bool VoHoc_OnLuuTinhConsume(int casterId, int targetId, int luuTinhSkillIndex,
                             int diemChuongSkillIndex, float *outMult);
 
+/* Tuyết Vực Kiếm Pháp: adds `stacks` of Tuyết Ấn (element 0, duration 4.5s / 6.0s Tiểu Thành).
+ * - Tương Sinh (Kim -> Thủy): if target has Metal mark (4), consumes it for +1 Tuyết Ấn,
+ *   -0.8s cooldown reduction on caster, and +15% Haste (1.5s).
+ * - At 3 stacks (Sương Phong): triggers Freeze (0.40s, subject to DR), clears stacks,
+ *   sets 3.0s Kháng Tuyết Ấn, and spawns frost shatter feedback.
+ * - Tiểu Thành (>= 4 pieces) — Sương Hàn Dư Vận: on 3-stack trigger, restores 8 Mana
+ *   and grants +20% Haste for 2.0s (6s ICD). */
+bool VoHoc_ApplyFrostMark(int casterId, int targetId, int stacks);
+
+/* Thiên Sương Toái Vực finisher hook: consumes all Tuyết Ấn on target.
+ * - Base: +12% damage multiplier per stack consumed (max +36%).
+ * - Đại Thành (7/7 pieces) — Toái Tuyết Quy Tông: if >= 3 stacks consumed or target is Frozen,
+ *   deals +10 Toái Băng bonus damage, cuts Thiên Sương cooldown by 40% (10s ICD), and
+ *   resets Sơ Tuyết Điểm Kiếm cooldown. */
+float VoHoc_OnThienSuongConsume(int casterId, int targetId, int thienSuongSkillIndex,
+                                int soTuyetSkillIndex, float *outMult);
+
 #ifdef __cplusplus
 }
 #endif

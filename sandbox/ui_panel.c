@@ -110,15 +110,15 @@ static Rectangle sunTimeSlider;
 static bool isDraggingSunSlider = false;
 static float sunTimeNorm = 0.35f; // Initial default morning/day (~0.35)
 
-static int skillOrder[64];
-
 // =============================================================================
 // Hierarchical Vietnamese Skill Picker (Hệ -> Bộ Võ Học -> Chiêu Thức)
 // =============================================================================
 #define PICKER_ELEM_COUNT 6 // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim, 5=Thái Cực
 #define PICKER_TAB_COUNT  7 // 0=Tất cả, 1..6=elements 0..5
 #define PICKER_MAX_GROUPS 32
-#define PICKER_MAX_ITEMS  64
+#define PICKER_MAX_ITEMS  128
+
+static int skillOrder[PICKER_MAX_ITEMS];
 
 typedef struct {
   char displayName[96];
@@ -728,7 +728,7 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
 void InitUIPanel(void) {
   s_uiFont = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 32);
   s_uiFontSm = ResourceManager_LoadFont("assets/fonts/ui_font.ttf", 20);
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < PICKER_MAX_ITEMS; i++) {
     skillOrder[i] = i;
   }
   UIPanel_UpdateLayout();
@@ -918,9 +918,9 @@ void UpdateUIPanel(Vector2 mousePos, UIPanelState *state) {
     return;
   }
 
-  // Tự động sử dụng số lượng kỹ năng đã đăng ký thực tế (tối đa 64)
+  // Tự động sử dụng số lượng kỹ năng đã đăng ký thực tế (tối đa PICKER_MAX_ITEMS)
   int availableCount = GetRegisteredSkillCount();
-  if (availableCount > 64) availableCount = 64;
+  if (availableCount > PICKER_MAX_ITEMS) availableCount = PICKER_MAX_ITEMS;
 
   bool activeValid = false;
   for (int i = 0; i < availableCount; i++) {
@@ -1638,7 +1638,7 @@ void DrawUIPanel(const UIPanelState *state) {
 
 int GetSkillAtOrderIndex(int orderIndex) {
   int skillCount = GetRegisteredSkillCount();
-  if (orderIndex < 0 || orderIndex >= skillCount || orderIndex >= 64) {
+  if (orderIndex < 0 || orderIndex >= skillCount || orderIndex >= PICKER_MAX_ITEMS) {
     return -1;
   }
   return skillOrder[orderIndex];

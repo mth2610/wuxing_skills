@@ -9,7 +9,6 @@ Thư mục này chứa texture/flipbook trích xuất từ Unreal Engine 5 Niaga
 ```
 assets/textures/vfx/
 ├── flipbooks/       # Flipbooks/Atlas 64 frames (8x8) cuộn lửa, khói, nổ, plasma
-├── baked_atlases/   # Atlas nướng phân tách kênh độc lập (Alpha, Emissive, Normals, Occlusion)
 ├── weapons/         # Lửa đầu nòng trực giao 3D, khói nòng súng
 ├── decals/          # Vết đạn găm, vết cháy nổ xém mặt đất
 ├── flares/          # Tia sáng hào quang, lens flare sao và vòng tròn
@@ -42,26 +41,13 @@ Phần lớn file là $8 \times 8$ (64 frame), nhưng có ngoại lệ $8 \times
 
 ---
 
-## 2. `baked_atlases/` (Kênh Nướng Độc Lập Cho Shader)
-
-Các texture này được dùng khi shader cần xử lý riêng rẽ độ phát sáng, độ đổ bóng hoặc bề mặt pháp tuyến:
-
-- `explosion_roil_alpha_8x8.png`: Kênh Alpha tinh khiết, dùng làm mask mờ đục hoặc cắt viền.
-- `explosion_roil_emissive_8x8.png`: Chỉ lưu độ chói của ngọn lửa (đen = khói nguội, trắng = tim lửa cực nóng).
-- `explosion_roil_normals_8x8.png`: Bản đồ pháp tuyến cho ánh sáng directional light rọi lên khói.
-- `explosion_roil_occlusion_8x8.png`: Độ tự che khuất (Ambient Occlusion) giữa các cuộn khói.
-- `smoke_puff_light_albedo_8x8.png`: Màu khói trắng chuẩn không có ánh lửa.
-- `smoke_puff_light_emissive_8x8.png`, `smoke_puff_light_normals_8x8.png`, `smoke_puff_light_occlusion_8x8.png`.
-
----
-
-## 3. `weapons/` (Vũ Khí & Đầu Nòng)
+## 2. `weapons/` (Vũ Khí & Đầu Nòng)
 
 - `gun_smoke_thin.png`: Tia khói thuốc súng phụt theo viên đạn.
 
 ---
 
-## 4. `decals/` (Vết Va Chạm & Cháy Nổ)
+## 3. `decals/` (Vết Va Chạm & Cháy Nổ)
 
 - `bullet_hole_diffuse.png`: Texture lỗ đạn găm trên bê tông, kim loại hoặc gỗ.
 - `bullet_hole_normals.png`: Bản đồ pháp tuyến tạo độ lồi lõm 3D cho vết đạn găm.
@@ -69,10 +55,16 @@ Các texture này được dùng khi shader cần xử lý riêng rẽ độ ph�
 
 ---
 
-## 5. `flares/`, `environment/` & `utilities/`
+## 4. `flares/`, `environment/` & `utilities/`
 
 - `flares/lens_flare_star.png`: Star/corona tròn cho điểm lóe quang học.
 - `flares/lens_flare_ring.png`: Streak anamorphic ngang có lõi sao; tên `ring` là legacy, pixel không chứa vòng tròn.
 - `environment/fog_bank_dense.png` & `fog_bank_wisps.png`: Dải sương mù thể tích cuộn sát đất.
 - `utilities/cutout_mask_8x8.png`: Mask cắt khử viền đen cho atlas 8x8.
 - `utilities/number_grid_debug.png`: Lưới đánh số 0..63 dùng để debug chỉ số frame trong quá trình phát triển.
+
+## Patch Log
+
+| Date | Editor | Section edited | Based on | Tier |
+|---|---|---|---|---|
+| 2026-12-08 | Codex | Texture inventory | `assets/textures/vfx/catalog.json` | Ground-truth |

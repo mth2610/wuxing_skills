@@ -55,7 +55,8 @@ static const char *const k_inkSpreadNames[VFX_INK_VARIANT_COUNT] = {
     "AZURE QI VORTEX",
     "HOLY BLOOM",
     "VENOM MIASMA",
-    "SOLAR EMBER WASH"
+    "SOLAR EMBER WASH",
+    "GLACIAL FROST"
 };
 
 static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
@@ -77,6 +78,8 @@ static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
     { { 0.014f, 0.042f, 0.026f }, { 0.055f, 0.195f, 0.088f }, { 0.260f, 0.780f, 0.310f }, { 0.56f, 1.000f, 0.420f }, 1.04f, 2.85f, 0.42f },
     // SOLAR_EMBER: charred-ash ink carrier + vermilion-crimson & solar white-gold thermal veins (HDR bloom)
     { { 0.032f, 0.014f, 0.012f }, { 0.280f, 0.060f, 0.020f }, { 0.880f, 0.260f, 0.060f }, { 1.00f, 0.820f, 0.380f }, 1.06f, 2.90f, 0.36f },
+    // GLACIAL_FROST: deep glacier-navy carrier for bright-bg darken% + pale frost-silver rime swirl (C11 safe)
+    { { 0.025f, 0.060f, 0.115f }, { 0.120f, 0.280f, 0.440f }, { 0.480f, 0.840f, 0.980f }, { 0.86f, 0.970f, 1.000f }, 0.90f, 1.45f, 0.55f },
 };
 
 static float InkSpread_Smoothstep(float e0, float e1, float x)

@@ -130,6 +130,8 @@ def main():
         (r"VFX_ComposeIceCrystal",               "IceCrystal",              "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_DrawIceCrystalBurst\b",           "IceCrystalBurst",         "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_FreezePatch_Spawn\b",             "FreezePatch",             "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_FrostEcho_Spawn\b",               "FrostEcho",               "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_IceSwordArray_Spawn\b",           "IceSwordArray",           "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeMistVeil",                 "MistVeil",                "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeWaterRing\b",              "WaterRing",               "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_HydroTether_Spawn\b",             "HydroTether",             "SKILL_VFX_CAT_COMPOSITION"),

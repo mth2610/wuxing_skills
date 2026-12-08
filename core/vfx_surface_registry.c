@@ -33,6 +33,9 @@ const VFX_SurfaceProfile *VFX_SurfaceRegistry_Get(VFX_SurfaceId id)
         return NULL;
 
     VFX_SurfaceProfile *profile = &s_profiles[id];
+    if (profile->name == NULL)
+        return NULL;
+
     if (!s_loaded[id])
     {
         profile->body = VFX_SurfaceRegistry_LoadTexture(profile->bodyPath, profile->wrap,

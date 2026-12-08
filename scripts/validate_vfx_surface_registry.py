@@ -409,7 +409,13 @@ def main():
                 failures += fail(f"{name}: fallback candidate is missing or uncataloged")
             if candidate.get("status") not in {"must_replace", "rejected", "owner_review"} or not candidate.get("reason"):
                 failures += fail(f"{name}: fallback candidate lacks review decision/provenance")
-    expected = {"VFX_SURFACE_SMOKE_RIBBON", "VFX_SURFACE_ENERGY_RIBBON", "VFX_SURFACE_ENERGY_TUBE", "VFX_SURFACE_SMOKE_PUFF", "VFX_SURFACE_FIRE_TONGUE", "VFX_SURFACE_DECAL_RESIDUE", "VFX_SURFACE_DECAL_SCORCH", "VFX_SURFACE_DECAL_IMPACT", "VFX_SURFACE_DECAL_RUNE"}
+    expected = {
+        "VFX_SURFACE_ENERGY_RIBBON", "VFX_SURFACE_SMOKE_STRAND",
+        "VFX_SURFACE_ENERGY_TUBE", "VFX_SURFACE_SMOKE_PUFF_DARK_NIAGARA",
+        "VFX_SURFACE_FIRE_TONGUE", "VFX_SURFACE_DECAL_RESIDUE",
+        "VFX_SURFACE_DECAL_SCORCH", "VFX_SURFACE_DECAL_IMPACT",
+        "VFX_SURFACE_DECAL_RUNE",
+    }
     if not expected.issubset(ids):
         failures += fail("profile IDs do not cover every P1 required primary surface")
     if failures:

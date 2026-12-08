@@ -20,10 +20,8 @@ int main(void)
     const char *manifest = "assets/vfx_surface_profiles.json";
     const char *header = "core/vfx_surface_registry.h";
     const char *source = "core/vfx_surface_registry.c";
-    CHECK(Has(header, "VFX_SURFACE_SMOKE_RIBBON") &&
-          Has(header, "VFX_SURFACE_ENERGY_RIBBON") &&
+    CHECK(Has(header, "VFX_SURFACE_ENERGY_RIBBON") &&
           Has(header, "VFX_SURFACE_ENERGY_TUBE") &&
-          Has(header, "VFX_SURFACE_SMOKE_PUFF") &&
           Has(header, "VFX_SURFACE_SMOKE_ROIL_NIAGARA") &&
           Has(header, "VFX_SURFACE_SMOKE_PUFF_DARK_NIAGARA") &&
           Has(header, "VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA") &&
@@ -39,6 +37,9 @@ int main(void)
           "P1 exposes every required semantic primary surface");
     CHECK(Has(header, "VFX_SurfaceRegistry_Get") && Has(source, "ResourceManager_LoadTexture"),
           "registry is the only runtime loader for profile assets");
+    CHECK(Has(header, "Texture2D lightMapB;") &&
+          Has(source, "profile->lightMapB = VFX_SurfaceRegistry_LoadTexture(profile->lightMapBPath,"),
+          "registry loads the optional second directional light map");
     CHECK(Has(manifest, "\"primitive\"") && Has(manifest, "\"channels\"") &&
           Has(manifest, "\"seam\"") && Has(manifest, "\"provenance\"") &&
           Has(manifest, "\"role\"") && Has(manifest, "\"projection\"") &&
@@ -55,17 +56,13 @@ int main(void)
           !Has(manifest, "decal_impact_crater.png") &&
           Has(header, "VFX_SURFACE_PRIMITIVE_DECAL"),
           "P4 blocks missing roles with an explicit no-legacy-fallback policy");
-    CHECK(Has("core/composition/common/vc_smoke_puff.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_SMOKE_PUFF)") &&
-          Has("core/composition/fire/flame_volume.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_FIRE_TONGUE)") &&
+    CHECK(Has("core/composition/fire/flame_volume.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_FIRE_TONGUE)") &&
           Has("core/composition/fire/flame_volume.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_FIRE_PUFF)") &&
           Has("core/composition/fire/flame_volume.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_FIRE_ROIL_NIAGARA)") &&
           Has("core/composition/fire/flame_volume.inl", "VFX_SurfaceRegistry_Get(VFX_SURFACE_FIREBALL_NIAGARA)") &&
           Has("core/composition/common/vc_smoke_volume.inl", "VFX_SurfaceRegistry_Get(") &&
           !Has("core/composition/common/vc_smoke_volume.inl", "assets/textures/") &&
           Has("core/composition/common/vc_trail.inl", "VFX_SURFACE_ENERGY_RIBBON") &&
-          // VFX_SURFACE_SMOKE_RIBBON is deliberately absent: its only consumer,
-          // VFX_ComposeSmokeTrail, was deleted (see docs/PROGRESS.md). The
-          // profile is orphaned-but-kept, so it must NOT be asserted live.
           // The strand trail resolves its sheet through a per-STYLE surface id
           // (st->surface), so the literal never appears at the call site — the
           // contract to check is that it goes through the registry at all, and

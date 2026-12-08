@@ -4,23 +4,6 @@
   "residency_model": "width * height * 4 bytes (RGBA8, no mipmaps)",
   "assets": [
     {
-      "path": "baked_atlases/smoke_puff_light_normals_8x8.png",
-      "source": "NS_SmokePuffLight_BakedAtlas_Normals",
-      "dimensions": [
-        2048,
-        2048
-      ],
-      "grid": [
-        8,
-        8
-      ],
-      "frames": 64,
-      "channels": "RGB tangent normal, A extracted source alpha",
-      "role": "smoke",
-      "status": "support",
-      "rgba8_bytes": 16777216
-    },
-    {
       "path": "flares/lens_flare_ring.png",
       "source": "LensFlare_02",
       "dimensions": [

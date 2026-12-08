@@ -273,6 +273,8 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_FreezePatch_Update(dt);
     VC_Crystal_Update(dt);
     VC_IceCrystal_Update(dt);
+    VC_FrostEcho_Update(dt);
+    VC_IceSwordArray_Update(dt);
     VC_MetalBlades_Update(dt);
     VC_MetalSlash_Update(dt);
     VC_MetalResonanceArray_Update(dt);
@@ -362,6 +364,8 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_FreezePatch_Draw3D(cam);
     VC_Crystal_Draw3D(cam);
     VC_IceCrystal_Draw3D(cam);
+    VC_FrostEcho_Draw3D(cam);
+    VC_IceSwordArray_Draw3D(cam);
     VC_MetalBlades_Draw3D(cam);
     VC_MetalSlash_Draw3D(cam);
     VC_MetalResonanceArray_Draw3D(cam);
@@ -393,6 +397,8 @@ void VFX_Compose_Draw3D(Camera3D cam)
 void VFX_Compose_DrawRefraction(Camera3D cam)
 {
     VC_Crystal_DrawRefraction(cam);
+    VC_FrostEcho_DrawRefraction(cam);
+    VC_IceSwordArray_DrawRefraction(cam);
     VC_Slash_DrawRefraction(cam);
 }
 

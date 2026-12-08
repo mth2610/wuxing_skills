@@ -129,6 +129,8 @@ static void WaterFx_InitShared(void)
 
 #include "vc_freeze_patch.inl"
 #include "ice_crystal.inl"
+#include "vc_frost_echo.inl"
+#include "vc_ice_sword_array.inl"
 #include "vc_guided_liquid.inl"
 #include "vc_water_dragon.inl"
 #include "vc_tsunami_swe.inl"

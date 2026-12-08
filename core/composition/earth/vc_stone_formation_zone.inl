@@ -4,9 +4,8 @@
 // Strictly ground-hugging (y < 0.15m above terrain) for 35° camera readability:
 // - 8 sculpted multi-faceted basalt monolith rim stones with stepped outer
 //   buttresses, chamfered bevels, and carved central ridges (y <= 0.13m)
-// - Connected octagonal 3D ground fissure cracks + subtle earthy interior
-//   (alpha <= 0.28) with gentle pulse + grass-parting wind on ticks.
-// - Zero bright yellow ring, zero vertical smoke wall obscuring characters.
+// - Ground fissures and eight inlaid trigrams around an open combat area.
+// - Each pulse runs through the inlay and parts nearby grass.
 // ============================================================================
 
 #ifndef VC_STONE_FORMATION_ZONE_INL
@@ -39,23 +38,57 @@ typedef struct {
     float pulse01;
     bool stopping;
     float fadeTimer;
+    int fractureHandle[2];
 } VC_StoneZoneInstance;
 
 static VC_StoneZoneInstance s_stoneZones[VC_STONE_ZONE_MAX_INSTANCES];
 static int s_stoneZoneNextId = 1;
 
-static void StoneZone_EmitTri(Vector3 a, Vector3 b, Vector3 c) {
-    Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
-    float len = Vector3Length(n);
-    if (len > 1e-5f) n = Vector3Scale(n, 1.0f / len);
-    else n = (Vector3){ 0.0f, 1.0f, 0.0f };
-    rlNormal3f(n.x, n.y, n.z);
-    rlVertex3f(a.x, a.y, a.z);
-    rlVertex3f(b.x, b.y, b.z);
-    rlVertex3f(c.x, c.y, c.z);
+/* Sculpted multi-faceted basalt border monolith (stepped outer buttress + beveled ridge, y <= 0.13m) */
+static void StoneZone_ClearFractures(VC_StoneZoneInstance *inst)
+{
+    for (int i = 0; i < 2; i++) {
+        if (inst->fractureHandle[i] > 0) VFX_KillEarthCrack(inst->fractureHandle[i]);
+        inst->fractureHandle[i] = 0;
+    }
 }
 
-/* Sculpted multi-faceted basalt border monolith (stepped outer buttress + beveled ridge, y <= 0.13m) */
+static void StoneZone_DrawInlay(const VC_StoneZoneInstance *inst, float fade)
+{
+    static const unsigned int trigrams[8] = {7, 3, 5, 1, 0, 4, 2, 6};
+    float r = inst->radius;
+    Shader fracture = EarthFracture_Begin();
+    rlBegin(RL_QUADS);
+    for (int side = 0; side < 8; side++) {
+        float angle = ((float)side + 0.5f) * PI / 4.0f;
+        Vector2 outward = {sinf(angle), cosf(angle)};
+        Vector2 tangent = {outward.y, -outward.x};
+        float stagger = Clamp((inst->elapsed - (float)side * 0.028f) / 0.26f, 0.0f, 1.0f);
+        float shimmer = inst->pulse01 * (0.76f + 0.24f * cosf(angle + inst->elapsed * 5.0f));
+        Color bronze = Fade(ColorLerp((Color){126, 98, 65, 255},
+                                      (Color){219, 174, 109, 255}, shimmer),
+                            fade * stagger * (0.64f + 0.36f * shimmer));
+        for (int bar = 0; bar < 3; bar++) {
+            bool broken = (trigrams[side] & (1u << bar)) == 0;
+            float radial = r * (0.67f + (float)bar * 0.052f);
+            for (int segment = 0; segment < (broken ? 2 : 1); segment++) {
+                float start = broken && segment == 1 ? 0.030f : -0.100f;
+                float end = broken && segment == 0 ? -0.030f : 0.100f;
+                for (int corner = 0; corner < 4; corner++) {
+                    float u = r * ((corner == 0 || corner == 3) ? start : end);
+                    float v = radial + r * (corner < 2 ? -0.008f : 0.008f);
+                    Vector3 p = {inst->center.x + outward.x * v + tangent.x * u, 0.0f,
+                                 inst->center.z + outward.y * v + tangent.y * u};
+                    p.y = EarthFracture_ReceiverY(p.x, p.z) + 0.016f;
+                    EarthFracture_Vertex(p, bronze, corner < 2 ? -0.42f : 0.42f, u + v);
+                }
+            }
+        }
+    }
+    rlEnd();
+    EarthFracture_End(fracture);
+}
+
 static void StoneZone_DrawSculptedBorderSlab(float length, float width, float height, int seed) {
     float hl = length * 0.5f;
     float hw = width * 0.5f;
@@ -86,23 +119,25 @@ static void StoneZone_DrawSculptedBorderSlab(float length, float width, float he
     Vector3 ridgeC = {  0.0f,       th * 1.08f, -hw * 0.08f };
     Vector3 ridgeR = {  hl * 0.52f, th, 0.0f };
 
+    float variation = (float)(seed & 31) * 0.173f;
+    rlCheckRenderBatchLimit(63);
     rlBegin(RL_TRIANGLES);
     for (int i = 0; i < 6; i++) {
         int ni = (i + 1) % 6;
-        StoneZone_EmitTri(base[i], base[ni], mid[ni]);
-        StoneZone_EmitTri(base[i], mid[ni], mid[i]);
+        EarthStone_EmitFace(base[i], mid[ni], base[ni], variation);
+        EarthStone_EmitFace(base[i], mid[i], mid[ni], variation);
     }
     /* Top chiseled facets */
-    StoneZone_EmitTri(mid[0], mid[1], ridgeC);
-    StoneZone_EmitTri(mid[0], ridgeC, ridgeL);
-    StoneZone_EmitTri(mid[1], mid[2], ridgeR);
-    StoneZone_EmitTri(mid[1], ridgeR, ridgeC);
-    StoneZone_EmitTri(mid[2], mid[3], ridgeR);
-    StoneZone_EmitTri(mid[3], mid[4], ridgeC);
-    StoneZone_EmitTri(mid[3], ridgeC, ridgeR);
-    StoneZone_EmitTri(mid[4], mid[5], ridgeL);
-    StoneZone_EmitTri(mid[4], ridgeL, ridgeC);
-    StoneZone_EmitTri(mid[5], mid[0], ridgeL);
+    EarthStone_EmitFace(mid[0], ridgeC, mid[1], variation);
+    EarthStone_EmitFace(mid[0], ridgeL, ridgeC, variation);
+    EarthStone_EmitFace(mid[1], ridgeR, mid[2], variation);
+    EarthStone_EmitFace(mid[1], ridgeC, ridgeR, variation);
+    EarthStone_EmitFace(mid[2], ridgeR, mid[3], variation);
+    EarthStone_EmitFace(mid[3], ridgeC, mid[4], variation);
+    EarthStone_EmitFace(mid[3], ridgeR, ridgeC, variation);
+    EarthStone_EmitFace(mid[4], ridgeL, mid[5], variation);
+    EarthStone_EmitFace(mid[4], ridgeC, ridgeL, variation);
+    EarthStone_EmitFace(mid[5], ridgeL, mid[0], variation);
     rlEnd();
 }
 
@@ -114,6 +149,7 @@ int VFX_StoneFormationZone_Spawn(Vector3 center, float radius, float duration) {
     if (slot < 0) slot = 0;
 
     VC_StoneZoneInstance *inst = &s_stoneZones[slot];
+    StoneZone_ClearFractures(inst);
     memset(inst, 0, sizeof(*inst));
     inst->active = true;
     inst->id = s_stoneZoneNextId++;
@@ -125,20 +161,23 @@ int VFX_StoneFormationZone_Spawn(Vector3 center, float radius, float duration) {
     inst->stopping = false;
     inst->fadeTimer = 0.0f;
 
-    /* Spawn conformal octagonal perimeter crack segments */
-    VFX_EarthCrackConfig ccfg = VFX_EarthCrack_DefaultConfig();
-    ccfg.spreadDuration = 0.25f;
-    ccfg.holdDuration = inst->duration - 0.5f;
-    ccfg.fadeDuration = 0.45f;
-    ccfg.veinGlowIntensity = 0.22f;
-    ccfg.emitDust = false;
-    ccfg.emitDebris = false;
-    for (int s = 0; s < 8; s++) {
-        float a0 = (float)s * (2.0f * PI / 8.0f);
-        float a1 = (float)(s + 1) * (2.0f * PI / 8.0f);
-        Vector3 p0 = { center.x + sinf(a0) * inst->radius * 0.94f, center.y, center.z + cosf(a0) * inst->radius * 0.94f };
-        Vector3 p1 = { center.x + sinf(a1) * inst->radius * 0.94f, center.y, center.z + cosf(a1) * inst->radius * 0.94f };
-        VFX_ComposeEarthCrackAB(p0, p1, 0.22f, &ccfg);
+    VFX_EarthCrackConfig crack = VFX_EarthCrack_DefaultConfig();
+    crack.spreadDuration = 0.31f;
+    crack.holdDuration = fmaxf(0.10f, inst->duration - 0.48f);
+    crack.fadeDuration = 0.45f;
+    crack.depth = 0.033f;
+    crack.jaggedness = 0.14f;
+    crack.subBranchDensity = 0;
+    crack.windShockwave = false;
+    crack.veinGlowIntensity = 0.37f;
+    for (int side = 0; side < 2; side++) {
+        Vector3 path[5];
+        for (int point = 0; point < 5; point++) {
+            float angle = (float)point * (side == 0 ? PI / 4.0f : -PI / 4.0f);
+            float r = inst->radius * 0.94f;
+            path[point] = (Vector3){center.x + sinf(angle) * r, center.y, center.z + cosf(angle) * r};
+        }
+        inst->fractureHandle[side] = VFX_ComposeEarthCrackPath(path, 5, 0.17f, &crack);
     }
 
     Wind_SpawnRadialBlast(center, inst->radius * 1.15f, 4.5f, 0.25f);
@@ -177,7 +216,9 @@ void VFX_StoneFormationZone_Stop(int handle) {
 
 void VFX_StoneFormationZone_Kill(int handle) {
     VC_StoneZoneInstance *inst = StoneZone_Find(handle);
-    if (inst) inst->active = false;
+    if (!inst) return;
+    StoneZone_ClearFractures(inst);
+    inst->active = false;
 }
 
 void VC_StoneFormationZone_Update(float dt) {
@@ -188,7 +229,7 @@ void VC_StoneFormationZone_Update(float dt) {
         inst->pulse01 = fmaxf(0.0f, inst->pulse01 - dt * 1.8f);
         if (inst->stopping) {
             inst->fadeTimer -= dt;
-            if (inst->fadeTimer <= 0.0f) inst->active = false;
+            if (inst->fadeTimer <= 0.0f) VFX_StoneFormationZone_Kill(inst->id);
         } else if (inst->elapsed >= inst->duration) {
             inst->stopping = true;
             inst->fadeTimer = 0.35f;
@@ -197,16 +238,6 @@ void VC_StoneFormationZone_Update(float dt) {
 }
 
 void VC_StoneFormationZone_Draw3D(Camera3D cam) {
-    (void)cam;
-    EffectMaterial mat;
-    Material_Get(&mat, MAT_ROCK);
-    mat.params.baseColor = (Color){ 92, 82, 70, 255 };
-    mat.params.rimStrength = 0.70f;
-    mat.params.fresnelPower = 2.6f;
-    mat.params.emissiveIntensity = 0.0f;
-    mat.params.translucency = 0.0f;
-    mat.vfxOutputEnabled = 0;
-
     for (int i = 0; i < VC_STONE_ZONE_MAX_INSTANCES; i++) {
         const VC_StoneZoneInstance *inst = &s_stoneZones[i];
         if (!inst->active) continue;
@@ -218,7 +249,8 @@ void VC_StoneFormationZone_Draw3D(Camera3D cam) {
         float slabLen = 2.0f * r * tanf(PI / 8.0f) * 0.90f;
 
         /* 1. 8 sculpted low-profile octagonal monolith border slabs (staggered rise, y <= 0.13m) */
-        Material_Begin(mat);
+        EarthStone_Begin(cam, (Color){111, 102, 85, 255}, (Color){165, 141, 96, 255},
+                         0.48f, 0.20f, 0.20f + inst->pulse01 * 0.30f, 0.78f);
         for (int s = 0; s < 8; s++) {
             float localT = fmaxf(0.0f, inst->elapsed - (float)s * 0.025f);
             float rise01 = fminf(1.0f, localT / 0.20f);
@@ -230,26 +262,21 @@ void VC_StoneFormationZone_Draw3D(Camera3D cam) {
             float sx = inst->center.x + sinf(angle) * midDist;
             float sz = inst->center.z + cosf(angle) * midDist;
             float sy = MapManager_GetGroundHeightAt(sx, sz) - 0.01f;
-            float slabHeight = (0.095f + 0.025f * (float)(s & 1)) * vis;
+            float height = (0.090f + 0.030f * (float)(s & 1));
+            float slabHeight = height;
+            sy -= (1.0f - vis) * height;
 
             rlPushMatrix();
             rlTranslatef(sx, sy, sz);
             rlRotatef(angle * RAD2DEG, 0.0f, 1.0f, 0.0f);
-            StoneZone_DrawSculptedBorderSlab(slabLen, 0.44f, slabHeight, s + inst->id);
+            float length = slabLen * (0.91f + 0.08f * (float)((s * 5) % 4));
+            StoneZone_DrawSculptedBorderSlab(length, 0.40f + 0.06f * (float)(s & 1),
+                                            slabHeight, s + inst->id);
             rlPopMatrix();
         }
-        Material_End();
+        EarthStone_End();
 
-        /* 2. Terrain-draped SDF Bagua/Earth Rune Seal (C11 ground-layer, y <= 0.15m) */
-        float t01 = Clamp(inst->elapsed / inst->duration, 0.0f, 1.0f);
-        Vector3 gp = { inst->center.x, MapManager_GetGroundHeightAt(inst->center.x, inst->center.z), inst->center.z };
-        VFX_ComposeRuneCircle(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_EARTH, r * 0.92f, t01, 2);
-        if (inst->pulse01 > 0.15f) {
-            VC_DrawDualRingBand(gp, r * (0.25f + 0.65f * (1.0f - inst->pulse01)),
-                                r * (0.31f + 0.65f * (1.0f - inst->pulse01)), 0.05f, 16,
-                                (Color){ 68, 52, 32, (unsigned char)(85.0f * inst->pulse01 * fade01) },
-                                (Color){ 225, 178, 88, (unsigned char)(90.0f * inst->pulse01 * fade01) }, 0.0f);
-        }
+        StoneZone_DrawInlay(inst, fade01);
     }
 }
 

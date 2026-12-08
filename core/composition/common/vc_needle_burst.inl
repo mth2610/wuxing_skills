@@ -47,7 +47,8 @@ static const char *const k_needleBurstNames[VFX_NEEDLE_VARIANT_COUNT] = {
     "SWORD QI STAR",
     "THUNDER SPIKES",
     "SOLAR GOLD RAY",
-    "VENOM SPINES"
+    "VENOM SPINES",
+    "FROST CRYSTAL"
 };
 
 static const VC_NeedleBurstStyle k_needleBurstStyles[VFX_NEEDLE_VARIANT_COUNT] = {
@@ -61,6 +62,8 @@ static const VC_NeedleBurstStyle k_needleBurstStyles[VFX_NEEDLE_VARIANT_COUNT] =
     { { 0.22f, 0.10f, 0.02f }, { 0.86f, 0.56f, 0.14f }, { 1.00f, 0.94f, 0.62f }, 2.90f, 0.90f },
     // VENOM_SPINES: dark obsidian-jade sheath + toxic chartreuse fang needles
     { { 0.03f, 0.10f, 0.06f }, { 0.14f, 0.56f, 0.22f }, { 0.58f, 1.00f, 0.42f }, 2.75f, 1.10f },
+    // FROST_CRYSTAL: deep sapphire shadow carrier + glacier body + crisp frost-white crystal spikes
+    { { 0.04f, 0.10f, 0.22f }, { 0.34f, 0.74f, 0.96f }, { 0.94f, 0.99f, 1.00f }, 2.55f, 1.05f },
 };
 
 const char *VFX_NeedleBurstVariant_Name(VFX_NeedleBurstVariant v)

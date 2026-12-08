@@ -38,7 +38,8 @@ void main()
 
     // Ultra-soft inward & outward Gaussian radial fade (zero flat sticker ring!)
     float radFade = smoothstep(0.0, 0.24, v_radial) * pow(1.0 - smoothstep(0.14, 1.0, v_radial), 1.9);
-    float alpha = flow * radFade * (0.56 + 0.14 * clamp(u_implosion, 0.0, 1.0)) * clamp(u_power, 0.0, 1.18);
+    float density = flow * radFade * (0.68 + 0.18 * clamp(u_implosion, 0.0, 1.0)) * clamp(u_power, 0.0, 1.18);
+    float alpha = 1.0 - exp(-density * 1.65);
     if (alpha < 0.008) discard;
 
     // Macro directional sun shading across the domed dust bank
@@ -47,7 +48,7 @@ void main()
     vec3 col = mix(u_shadowColor, u_midColor, smoothstep(0.10, 0.60, ndotl));
     col = mix(col, u_litColor, smoothstep(0.48, 0.94, ndotl));
     // Darker heavy scoured soil right near vortex foot
-    col = mix(u_shadowColor * 0.80, col, smoothstep(0.0, 0.45, v_radial));
+    col = mix(u_shadowColor * 0.72, col, smoothstep(0.14, 0.72, v_radial) * (1.0 - 0.46 * flow));
 
     finalColor = VFX_ResolveBody(col, 1.0, clamp(alpha, 0.0, 0.72));
 }

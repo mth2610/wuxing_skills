@@ -741,6 +741,42 @@
       "lifecycle": "draw",
       "_auto": false,
       "type": "continuous"
+    },
+    {
+      "source": "earth/vc_stone_armor.inl",
+      "fn": "VFX_StoneArmor_Spawn",
+      "label": "STONE ARMOR",
+      "category": "earth",
+      "fixture": "persistent",
+      "lifecycle": "emitter",
+      "_auto": true,
+      "type": "persistent",
+      "spawn_call": "VFXTest_FireStoneArmor($POS)",
+      "kill_fn": "VFX_StoneArmor_Kill"
+    },
+    {
+      "source": "earth/vc_stone_formation_zone.inl",
+      "fn": "VFX_StoneFormationZone_Spawn",
+      "label": "STONE FORMATION ZONE",
+      "category": "earth",
+      "fixture": "persistent",
+      "lifecycle": "emitter",
+      "_auto": true,
+      "type": "persistent",
+      "spawn_call": "VFX_StoneFormationZone_Spawn($POS, 3.6f, 3.0f)",
+      "kill_fn": "VFX_StoneFormationZone_Kill"
+    },
+    {
+      "source": "earth/vc_sand_funnel.inl",
+      "fn": "VFX_ComposeSandFunnel",
+      "label": "SAND FUNNEL",
+      "category": "earth",
+      "fixture": "persistent",
+      "lifecycle": "emitter",
+      "_auto": true,
+      "type": "persistent",
+      "spawn_call": "VFXTest_FireSandFunnel($POS)",
+      "kill_fn": "VFX_KillSandFunnel"
     }
   ],
   "schema": 2

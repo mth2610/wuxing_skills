@@ -401,7 +401,6 @@ configure_file(core/particles/shaders/gpu/particle_gpu_ssbo.vs ${CMAKE_CURRENT_B
 configure_file(core/particles/shaders/gpu/liquid_surface_capture.vs ${CMAKE_CURRENT_BINARY_DIR}/core/particles/shaders/gpu/liquid_surface_capture.vs COPYONLY)
 configure_file(core/liquid/shaders/liquid_pbd_gpu.comp ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_pbd_gpu.comp COPYONLY)
 configure_file(core/liquid/shaders/liquid_pbd_surface.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_pbd_surface.vs COPYONLY)
-configure_file(core/particles/shaders/gpu/particle_gpu_vbo.vs  ${CMAKE_CURRENT_BINARY_DIR}/core/particles/shaders/gpu/particle_gpu_vbo.vs  COPYONLY)
 configure_file(core/particles/shaders/gpu/particle_gpu.fs      ${CMAKE_CURRENT_BINARY_DIR}/core/particles/shaders/gpu/particle_gpu.fs      COPYONLY)
 configure_file(core/shaders/taiji.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/taiji.fs COPYONLY)
 
@@ -467,7 +466,6 @@ configure_file(core/trails/shaders/trail_deform.fs ${CMAKE_CURRENT_BINARY_DIR}/c
 configure_file(core/trails/shaders/trail_volume.vs ${CMAKE_CURRENT_BINARY_DIR}/core/trails/shaders/trail_volume.vs COPYONLY)
 configure_file(core/trails/shaders/trail_volume.fs ${CMAKE_CURRENT_BINARY_DIR}/core/trails/shaders/trail_volume.fs COPYONLY)
 configure_file(core/shaders/water_splash.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/water_splash.fs COPYONLY)
-configure_file(core/shaders/water_splash.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/water_splash.vs COPYONLY)
 configure_file(core/shaders/tsunami_swe.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/tsunami_swe.fs COPYONLY)
 configure_file(core/shaders/tsunami_swe.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/tsunami_swe.vs COPYONLY)
 configure_file(core/shaders/freeze_patch.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/freeze_patch.fs COPYONLY)
@@ -493,7 +491,6 @@ configure_file(core/shaders/mesh_surface_aura.vs ${CMAKE_CURRENT_BINARY_DIR}/cor
 configure_file(core/shaders/wuxia_shield.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/wuxia_shield.fs COPYONLY)
 configure_file(core/shaders/wuxia_shield_ground.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/wuxia_shield_ground.vs COPYONLY)
 configure_file(core/shaders/wuxia_shield_ground.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/wuxia_shield_ground.fs COPYONLY)
-configure_file(core/liquid/shaders/liquid_depth_smooth.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_depth_smooth.fs COPYONLY)
 configure_file(core/liquid/shaders/liquid_occupancy.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_occupancy.fs COPYONLY)
 configure_file(core/liquid/shaders/liquid_capture_ellipsoid.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_capture_ellipsoid.vs COPYONLY)
 configure_file(core/liquid/shaders/liquid_capture_ellipsoid.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_capture_ellipsoid.fs COPYONLY)

@@ -843,7 +843,6 @@ int VFX_GuidedEarth_GetParams(VFX_GuidedEarthConfig *cfg, VFX_ParamDef *out, int
 
 int VFX_ComposeGuidedEarthEx(Vector3 source, Vector3 target, const VFX_GuidedEarthConfig *cfg)
 {
-    EarthFx_InitShared();
     if (!cfg) cfg = VFX_GuidedEarth_GetLiveConfig();
 
     VC_GuidedEarthInstance *inst = NULL;
@@ -1041,19 +1040,33 @@ static void GuidedEarth_TriggerImpact(VC_GuidedEarthInstance *inst, VC_GuidedRoc
         VFX_ComposeImpactDustVariant(impactPos, cfg->matId, dustRad, 0.70f, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
     }
 
-    // 4. Radial crater fissure streaks (first rock or finisher)
-    if (cfg->impactCraterCrack && (isFinisher || !inst->craterSpawned)) {
-        inst->craterSpawned = true;
-        for (int k = 0; k < 3; k++) {
-            float angle = ((float)k / 3.0f) * 2.0f * PI + ((float)rock->seed * 0.01f);
-            float dist = cfg->rockRadius * (2.2f + 0.8f * ((float)k / 3.0f));
-            Vector3 end = Vector3Add(impactPos, (Vector3){cosf(angle) * dist, 0.0f, sinf(angle) * dist});
-            end.y = VFX_GroundHeightFromMap(end.x, end.z, NULL);
-            VFX_ComposeFissureStreak(impactPos, end, cfg->rockRadius * 0.28f, 1.0f, inst->timer);
-        }
+    if (cfg->impactShockRing && (isFinisher || inst->rockCount == 1)) {
+        VFX_ShockRingDesc ring = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_CONCUSSIVE);
+        ring.intensity = 0.75f;
+        VFX_SpawnShockRingEx(impactPos, (Vector3){0.0f, 1.0f, 0.0f}, cfg->matId,
+                            blastRad * 0.75f, 0.37f, &ring);
     }
 
+    if (cfg->impactCraterCrack && (isFinisher || !inst->craterSpawned)) {
+        inst->craterSpawned = true;
+        VFX_EarthCrackConfig fracture = VFX_EarthCrack_DefaultConfig();
+        if (cfg->style == VFX_EARTH_STYLE_MAGMA_ROCK) {
+            VFX_EarthCrack_ApplyStyle(&fracture, VFX_EARTH_CRACK_STYLE_MOLTEN_BASALT);
+            fracture.veinGlowIntensity *= 0.42f;
+        }
+        fracture.seed = rock->seed;
+        fracture.windShockwave = false;
+        fracture.mainWidth = fmaxf(rock->radius * 0.25f, 0.05f);
+        fracture.depth = 0.045f;
+        fracture.radialBranchCount = 3;
+        fracture.subBranchDensity = 0;
+        fracture.spreadDuration = 0.18f;
+        fracture.holdDuration = 0.52f;
+        fracture.fadeDuration = 0.42f;
+        VFX_ComposeEarthCrackRadial(impactPos, rock->radius * 2.65f, &fracture);
+    }
 }
+
 
 void VC_GuidedEarth_Update(float dt)
 {
@@ -1084,17 +1097,20 @@ void VC_GuidedEarth_Update(float dt)
             Vector3 clodVel = Vector3Add((Vector3){0.0f, 3.6f, 0.0f}, Vector3Scale(fwdNorm, 1.2f));
             VFX_ComposeDebrisShards(cfg->source, clodVel, cfg->matId, cfg->rockRadius * 0.20f, 5);
             VFX_ComposeImpactDustVariant(cfg->source, cfg->matId, cfg->rockRadius * 1.5f, 0.60f, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
-        }
 
-        // Launch ground cracks during emergence
-        if (cfg->emergeCracks && inst->timer <= cfg->emergeDuration) {
-            float eProgress = Clamp(inst->timer / fmaxf(cfg->emergeDuration, 0.01f), 0.0f, 1.0f);
-            for (int k = 0; k < 2; k++) {
-                float angle = ((float)k / 2.0f) * PI + 0.45f;
-                float crackR = cfg->rockRadius * 1.8f * eProgress;
-                Vector3 endP = Vector3Add(cfg->source, (Vector3){cosf(angle) * crackR, 0.0f, sinf(angle) * crackR});
-                endP.y = VFX_GroundHeightFromMap(endP.x, endP.z, NULL);
-                VFX_ComposeFissureStreak(cfg->source, endP, cfg->rockRadius * 0.22f, eProgress, inst->timer);
+            if (cfg->emergeCracks) {
+                Vector3 foot = cfg->source;
+                foot.y = VFX_GroundHeightFromMap(foot.x, foot.z, NULL);
+                VFX_EarthCrackConfig fracture = VFX_EarthCrack_DefaultConfig();
+                fracture.windShockwave = false;
+                fracture.mainWidth = fmaxf(cfg->rockRadius * 0.15f, 0.035f);
+                fracture.depth = 0.025f;
+                fracture.radialBranchCount = 3;
+                fracture.subBranchDensity = 0;
+                fracture.spreadDuration = cfg->emergeDuration;
+                fracture.holdDuration = 0.12f;
+                fracture.fadeDuration = 0.30f;
+                VFX_ComposeEarthCrackRadial(foot, cfg->rockRadius * 1.65f, &fracture);
             }
         }
 
@@ -1139,15 +1155,7 @@ void VC_GuidedEarth_Update(float dt)
                     VFX_ComposeDebrisShards(groundPt, clodVel, cfg->matId, r->radius * 0.18f, 3);
                     VFX_ComposeImpactDustVariant(groundPt, cfg->matId, r->radius * 1.3f, 0.50f, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
 
-                    if (cfg->emergeCracks && cfg->spawnMode == VFX_EARTH_SPAWN_SURROUND_RING) {
-                        for (int k = 0; k < 2; k++) {
-                            float cAngle = ((float)k / 2.0f) * PI + ((float)r->seed * 0.01f);
-                            float cDist = r->radius * 1.5f;
-                            Vector3 cEnd = Vector3Add(groundPt, (Vector3){cosf(cAngle) * cDist, 0.0f, sinf(cAngle) * cDist});
-                            cEnd.y = VFX_GroundHeightFromMap(cEnd.x, cEnd.z, NULL);
-                            VFX_ComposeFissureStreak(groundPt, cEnd, r->radius * 0.20f, 1.0f, inst->timer);
-                        }
-                    }
+
                 }
 
                 if (prog >= 1.0f) {
@@ -1272,117 +1280,35 @@ void VC_GuidedEarth_Update(float dt)
 
 // ── Faceted Rock Rendering with Authored Lighting ────────────────────────────
 
-static void GuidedEarth_DrawRockFaceted(const VC_GuidedRock *rock, const VFX_GuidedEarthConfig *cfg)
+static void GuidedEarth_DrawRock(const VC_GuidedRock *rock, const VFX_GuidedEarthConfig *cfg)
 {
     if (!rock->meshBuilt || rock->mesh.faceCount <= 0) return;
+
+    bool smooth = cfg->style == VFX_EARTH_STYLE_BOULDER ||
+                  cfg->style == VFX_EARTH_STYLE_MUD_CHUNK ||
+                  cfg->style == VFX_EARTH_STYLE_GRAVEL_SWARM;
+    float squashY = fmaxf(cfg->rockSquashY, 0.01f);
+    float squashZ = fmaxf(cfg->rockSquashZ, 0.01f);
+    float phase = (float)(rock->seed & 63) * 0.137f;
 
     rlPushMatrix();
     rlTranslatef(rock->pos.x, rock->pos.y, rock->pos.z);
     rlRotatef(rock->spinAngle, rock->spinAxis.x, rock->spinAxis.y, rock->spinAxis.z);
-    rlScalef(1.0f, cfg->rockSquashY, cfg->rockSquashZ);
-
     rlCheckRenderBatchLimit(rock->mesh.faceCount * 3);
     rlBegin(RL_TRIANGLES);
-
-    Color base = cfg->rockBaseColor;
-    float amb = cfg->ambientGain;
-    float specGain = cfg->specularGain;
-    Vector3 light = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
-    Color vertexColors[ROCK_MESH_MAX_VERTS];
-    bool smoothRock = cfg->style == VFX_EARTH_STYLE_BOULDER ||
-                      cfg->style == VFX_EARTH_STYLE_MUD_CHUNK ||
-                      cfg->style == VFX_EARTH_STYLE_GRAVEL_SWARM;
-    if (smoothRock) {
-        for (int v = 0; v < rock->mesh.vertCount; v++) {
-            Vector3 n = rock->smoothNormals[v];
-            n.y /= fmaxf(cfg->rockSquashY, 0.01f);
-            n.z /= fmaxf(cfg->rockSquashZ, 0.01f);
-            n = Vector3RotateByAxisAngle(Vector3Normalize(n), rock->spinAxis,
-                                         rock->spinAngle * DEG2RAD);
-            float diffuse = fmaxf(Vector3DotProduct(n, light), 0.0f);
-            float intensity = (amb + (1.0f - amb) * diffuse) * rock->surfaceGrain[v];
-            vertexColors[v] = (Color){
-                (unsigned char)Clamp(base.r * intensity, 0.0f, 255.0f),
-                (unsigned char)Clamp(base.g * intensity, 0.0f, 255.0f),
-                (unsigned char)Clamp(base.b * intensity, 0.0f, 255.0f), 255};
-        }
-    }
-
     for (int f = 0; f < rock->mesh.faceCount; f++) {
-        if (!smoothRock) {
-            Vector3 norm = rock->mesh.faceNormals[f];
-            norm.y /= fmaxf(cfg->rockSquashY, 0.01f);
-            norm.z /= fmaxf(cfg->rockSquashZ, 0.01f);
-            norm = Vector3Normalize(norm);
-            Vector3 worldNorm = Vector3RotateByAxisAngle(norm, rock->spinAxis, rock->spinAngle * DEG2RAD);
-            float ndl = Vector3DotProduct(worldNorm, light);
-            if (ndl < 0.0f) ndl = 0.0f;
-
-            // Geological style-specific lighting nuances
-            float shade = amb + (1.0f - amb) * ndl;
-            float specExp = (cfg->style == VFX_EARTH_STYLE_JADE_CRYSTAL) ? 36.0f :
-                            (cfg->style == VFX_EARTH_STYLE_MUD_CHUNK) ? 14.0f : 24.0f;
-            float glint = powf(ndl, specExp) * specGain;
-
-            Color faceBase = base;
-            if (cfg->style == VFX_EARTH_STYLE_BOULDER) {
-                // Subtle granite strata tone modulation
-                Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
-                float strata = 0.90f + 0.18f * sinf((v0.x + v0.y * 1.5f) * 5.0f);
-                shade *= strata;
-            } else if (cfg->style == VFX_EARTH_STYLE_MAGMA_ROCK) {
-                // Inward depressed vesicular cavities have warm magma core glow
-                Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
-                float dist = Vector3Length(v0);
-                if (dist < rock->radius * 0.82f) {
-                    faceBase = (Color){185, 55, 20, 255};
-                    shade = fmaxf(shade, 0.65f);
-                }
-            }
-
-            float r = (float)faceBase.r * shade + 255.0f * glint;
-            float g = (float)faceBase.g * shade + 255.0f * glint;
-            float b = (float)faceBase.b * shade + 255.0f * glint;
-            Color faceCol = (Color){
-                (unsigned char)Clamp(r, 0.0f, 255.0f),
-                (unsigned char)Clamp(g, 0.0f, 255.0f),
-                (unsigned char)Clamp(b, 0.0f, 255.0f),
-                255
-            };
-            rlColor4ub(faceCol.r, faceCol.g, faceCol.b, 255);
-        }
-
         for (int k = 0; k < 3; k++) {
-            int index = rock->mesh.faceVertIdx[f][k];
-            Vector3 v = rock->mesh.verts[index];
-            if (smoothRock) {
-                Color c = vertexColors[index];
-                rlColor4ub(c.r, c.g, c.b, c.a);
-            }
-            rlVertex3f(v.x, v.y, v.z);
+            int i = rock->mesh.faceVertIdx[f][k];
+            Vector3 p = rock->mesh.verts[i];
+            Vector3 n = smooth ? rock->smoothNormals[i] : rock->mesh.faceNormals[f];
+            n.y /= squashY;
+            n.z /= squashZ;
+            float value = Clamp(0.79f * rock->surfaceGrain[i], 0.57f, 0.98f);
+            EarthStone_Vertex((Vector3){p.x, p.y * squashY, p.z * squashZ}, n,
+                              (Vector3){p.x + phase, p.y, p.z - phase}, value);
         }
     }
     rlEnd();
-
-    // Emissive vein / crystal ridge accents (magma, jade qi lines)
-    if (cfg->veinIntensity > 0.05f) {
-        VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION, VFX_SURFACE_ADDITIVE, false);
-        rlCheckRenderBatchLimit(rock->mesh.faceCount * 2);
-        rlBegin(RL_LINES);
-        Color vCol = cfg->veinColor;
-        unsigned char alpha = (unsigned char)Clamp(80.0f * cfg->veinIntensity, 0.0f, 255.0f);
-        rlColor4ub(vCol.r, vCol.g, vCol.b, alpha);
-        int step = (cfg->style == VFX_EARTH_STYLE_JADE_CRYSTAL) ? 2 : 4;
-        for (int f = 0; f < rock->mesh.faceCount; f += step) {
-            Vector3 v0 = rock->mesh.verts[rock->mesh.faceVertIdx[f][0]];
-            Vector3 v1 = rock->mesh.verts[rock->mesh.faceVertIdx[f][1]];
-            rlVertex3f(v0.x, v0.y, v0.z);
-            rlVertex3f(v1.x, v1.y, v1.z);
-        }
-        rlEnd();
-        VFXRender_EndDraw(&scope);
-    }
-
     rlPopMatrix();
 }
 
@@ -1428,8 +1354,6 @@ void VC_GuidedEarth_DrawShadowPass(void)
 
 void VC_GuidedEarth_Draw3D(Camera3D cam)
 {
-    (void)cam;
-
     // 1. Draw Smart Directional Contact Shadows projected on terrain
     Environment_BeginShadowBatch();
     for (int instIdx = 0; instIdx < VC_GUIDED_EARTH_MAX_INSTANCES; instIdx++) {
@@ -1458,11 +1382,15 @@ void VC_GuidedEarth_Draw3D(Camera3D cam)
         const VC_GuidedEarthInstance *inst = &s_guidedEarthInstances[instIdx];
         if (!inst->active) continue;
 
+        const VFX_GuidedEarthConfig *cfg = &inst->config;
+        float layering = cfg->style == VFX_EARTH_STYLE_JAGGED_SLATE ? 1.0f : 0.54f;
+        EarthStone_Begin(cam, cfg->rockBaseColor, cfg->veinColor, cfg->ambientGain,
+                         cfg->specularGain, cfg->veinIntensity, layering);
         for (int i = 0; i < inst->rockCount; i++) {
             const VC_GuidedRock *r = &inst->rocks[i];
-            if (r->state == ROCK_STATE_IMPACTED) continue;
-            GuidedEarth_DrawRockFaceted(r, &inst->config);
+            if (r->state != ROCK_STATE_IMPACTED) GuidedEarth_DrawRock(r, cfg);
         }
+        EarthStone_End();
     }
 
     rlDrawRenderBatchActive();

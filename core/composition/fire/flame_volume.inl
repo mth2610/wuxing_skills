@@ -353,7 +353,7 @@ static void FVol_InitShared(void)
                                           sizeof(s_fvolPureFlamePuffFrameMeta[0])));
     }
     else
-        TraceLog(LOG_WARNING, "FlameVolume: fire_puff_8x8_volume.png missing — "
+        TraceLog(LOG_WARNING, "FlameVolume: pure_flame_puff_8x8_volume.png missing — "
                               "volume path disabled, using the split sheets. Bake "
                               "it per assets/INDEX.md (pack.py WITHOUT --split)");
 

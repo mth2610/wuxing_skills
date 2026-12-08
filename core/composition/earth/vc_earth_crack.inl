@@ -30,7 +30,6 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include <time.h>
 #include "core/composition/visual_composer.h"
 #include "core/composition/common/vc_params.h"
 #include "core/vfx_render.h"
@@ -109,9 +108,9 @@ static inline unsigned int EarthCrack_Hash(unsigned int x)
 
 static inline float EarthCrack_Noise2(int ix, int iz, int seed)
 {
-    unsigned int h = EarthCrack_Hash((unsigned int)(ix * 73856093) ^
-                                     (unsigned int)(iz * 19349663) ^
-                                     (unsigned int)(seed * 83492791));
+    unsigned int h = EarthCrack_Hash((unsigned int)ix * 73856093u ^
+                                     (unsigned int)iz * 19349663u ^
+                                     (unsigned int)seed * 83492791u);
     return ((float)(h & 0xFFFFu) / 65535.0f) * 2.0f - 1.0f;
 }
 
@@ -219,7 +218,7 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
     cfg->emitDust          = false; // Pure terrain deformation: no particles
     cfg->emitDebris        = false; // Pure terrain deformation: no shards
     cfg->emitDecal         = false; // Pure terrain deformation: no decals
-    cfg->windShockwave     = false;
+    cfg->windShockwave     = true;
     cfg->cameraTrauma      = false; // Pure terrain deformation: no shake
     cfg->pathPointCount    = 0;
 
@@ -1000,15 +999,9 @@ int VFX_ComposeEarthCrack(const VFX_EarthCrackConfig *cfg)
     inst->id = s_earthCrackNextId++;
     inst->config = *cfg;
 
-    // Automatic seed diversification: If user passed 0 or default preset seed 1337,
-    // generate a unique non-repeating seed so repeated casts at the same spot produce unique fractures!
-    static unsigned int s_globalCrackSeedCounter = 0;
-    if (s_globalCrackSeedCounter == 0) {
-        s_globalCrackSeedCounter = ((unsigned int)time(NULL) ^ (unsigned int)clock() ^ 0x85ebca6bu);
-    }
-    s_globalCrackSeedCounter += 0x61c88647u; // Golden ratio Weyl sequence
+    // The handle varies repeated casts while keeping fixed-step fixtures reproducible.
     if (inst->config.seed <= 0 || inst->config.seed == 1337) {
-        inst->config.seed = (int)(s_globalCrackSeedCounter ^ ((unsigned int)inst->id * 2654435761u));
+        inst->config.seed = (int)(EarthCrack_Hash((unsigned int)inst->id ^ 0x85ebca6bu) & 0x3fffffffu) + 1;
     }
 
     inst->timer = 0.0f;
@@ -1116,7 +1109,7 @@ void VC_EarthCrack_Update(float dt)
         inst->activeFrontDist = inst->totalLength * inst->progress;
 
         // Vegetation parting & aerodynamic ground shock along active fissure:
-        if (inst->timer < spreadDur + holdDur) {
+        if (inst->config.windShockwave && inst->timer < spreadDur + holdDur) {
             inst->windTimer += dt;
             // 1. Advancing needle tips parting grass as rupture expands:
             if (rawP < 1.0f && inst->windTimer >= 0.04f) {
@@ -1186,13 +1179,10 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
         Color colAbyss = (Color){6, 5, 4, 255}; // Deep dark crevice abyss void
         Color colGlow  = cfg->glowColor;
 
-        // ── PASS 1: Physical Rock Crevice & Fractured Ground Ribbons ─────────
-        rlDrawRenderBatchActive();
-        rlSetTexture(0);
-        rlDisableBackfaceCulling();
-        rlEnableDepthTest();
-        rlDisableDepthMask();
-
+        Vector3 sun = Environment_GetSunDirection();
+        Color darkLip = ColorLerp(colRock, colSoil, 0.24f);
+        Color lightLip = ColorLerp(colSoil, (Color){185, 151, 115, 255}, 0.23f);
+        Shader fracture = EarthFracture_Begin();
         rlBegin(RL_QUADS);
         for (int i = 0; i < inst->segmentCount; i++) {
             const EarthCrackSegment *seg = &inst->segments[i];
@@ -1209,9 +1199,10 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
                 seg->a.y + (seg->b.y - seg->a.y) * segP
             };
 
-            float hwA = seg->halfWidthA;
-            float tipTaper = (segP < 1.0f) ? segP : 1.0f;
-            float hwB = (seg->halfWidthA + (seg->halfWidthB - seg->halfWidthA) * segP) * tipTaper;
+            float hwA = seg->halfWidthA * Clamp(reach / 0.13f, 0.0f, 1.0f);
+            float endReach = reach - seg->length * segP;
+            float hwB = Lerp(seg->halfWidthA, seg->halfWidthB, segP) *
+                        Clamp(endReach / 0.13f, 0.0f, 1.0f);
             Vector2 normA = seg->normalA;
             Vector2 normB = seg->normalB;
             if (segP < 1.0f) {
@@ -1225,119 +1216,52 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
 
             float tipAlphaA = (hwA < 0.024f) ? Clamp(hwA / 0.024f, 0.0f, 1.0f) : 1.0f;
             float tipAlphaB = (hwB < 0.024f) ? Clamp(hwB / 0.024f, 0.0f, 1.0f) : 1.0f;
-            if (segP < 1.0f) tipAlphaB *= segP;
 
             float depthA = seg->depthA * lifeAlpha * tipAlphaA;
             float depthB = (seg->depthA + (seg->depthB - seg->depthA) * segP) * lifeAlpha * tipAlphaB;
             float heaveA = depthA * 0.18f;
             float heaveB = depthB * 0.18f;
 
-            // Lateral cross-section coordinates for A:
-            float a0_x = pa.x - normA.x * (hwA * 1.35f);
-            float a0_z = pa.y - normA.y * (hwA * 1.35f);
-            float a1_x = pa.x - normA.x * (hwA * 0.70f);
-            float a1_z = pa.y - normA.y * (hwA * 0.70f);
-            float a2_x = pa.x - normA.x * (hwA * 0.25f);
-            float a2_z = pa.y - normA.y * (hwA * 0.25f);
-            float a3_x = pa.x + normA.x * (hwA * 0.25f);
-            float a3_z = pa.y + normA.y * (hwA * 0.25f);
-            float a4_x = pa.x + normA.x * (hwA * 0.70f);
-            float a4_z = pa.y + normA.y * (hwA * 0.70f);
-            float a5_x = pa.x + normA.x * (hwA * 1.35f);
-            float a5_z = pa.y + normA.y * (hwA * 1.35f);
+            // Keep the dark floor on the receiver. Raised outer shelves supply
+            // relief while allowing grass, character and terrain depth to occlude it.
+            static const float across[] = {-1.35f, -0.70f, -0.25f, 0.25f, 0.70f, 1.35f};
+            const float liftA[] = {0.006f, heaveA + 0.014f, 0.004f, 0.004f, heaveA + 0.014f, 0.006f};
+            const float liftB[] = {0.006f, heaveB + 0.014f, 0.004f, 0.004f, heaveB + 0.014f, 0.006f};
+            Vector3 a[6], b[6];
+            for (int j = 0; j < 6; j++) {
+                a[j] = (Vector3){pa.x + normA.x * hwA * across[j], 0.0f,
+                                 pa.y + normA.y * hwA * across[j]};
+                b[j] = (Vector3){pb.x + normB.x * hwB * across[j], 0.0f,
+                                 pb.y + normB.y * hwB * across[j]};
+                a[j].y = EarthFracture_ReceiverY(a[j].x, a[j].z) + liftA[j];
+                b[j].y = EarthFracture_ReceiverY(b[j].x, b[j].z) + liftB[j];
+            }
 
-            // Slope-conforming height sampling across local terrain:
-            float ya0 = MapManager_GetGroundHeightAt(a0_x, a0_z) - EarthCrack_CalcDisplacement(inst, a0_x, a0_z);
-            float ya1 = MapManager_GetGroundHeightAt(a1_x, a1_z) - EarthCrack_CalcDisplacement(inst, a1_x, a1_z);
-            float ya4 = MapManager_GetGroundHeightAt(a4_x, a4_z) - EarthCrack_CalcDisplacement(inst, a4_x, a4_z);
-            float ya5 = MapManager_GetGroundHeightAt(a5_x, a5_z) - EarthCrack_CalcDisplacement(inst, a5_x, a5_z);
-            float yaMid = (ya1 + ya4) * 0.5f;
-
-            // Lateral cross-section coordinates for B:
-            float b0_x = pb.x - normB.x * (hwB * 1.35f);
-            float b0_z = pb.y - normB.y * (hwB * 1.35f);
-            float b1_x = pb.x - normB.x * (hwB * 0.70f);
-            float b1_z = pb.y - normB.y * (hwB * 0.70f);
-            float b2_x = pb.x - normB.x * (hwB * 0.25f);
-            float b2_z = pb.y - normB.y * (hwB * 0.25f);
-            float b3_x = pb.x + normB.x * (hwB * 0.25f);
-            float b3_z = pb.y + normB.y * (hwB * 0.25f);
-            float b4_x = pb.x + normB.x * (hwB * 0.70f);
-            float b4_z = pb.y + normB.y * (hwB * 0.70f);
-            float b5_x = pb.x + normB.x * (hwB * 1.35f);
-            float b5_z = pb.y + normB.y * (hwB * 1.35f);
-
-            float yb0 = MapManager_GetGroundHeightAt(b0_x, b0_z) - EarthCrack_CalcDisplacement(inst, b0_x, b0_z);
-            float yb1 = MapManager_GetGroundHeightAt(b1_x, b1_z) - EarthCrack_CalcDisplacement(inst, b1_x, b1_z);
-            float yb4 = MapManager_GetGroundHeightAt(b4_x, b4_z) - EarthCrack_CalcDisplacement(inst, b4_x, b4_z);
-            float yb5 = MapManager_GetGroundHeightAt(b5_x, b5_z) - EarthCrack_CalcDisplacement(inst, b5_x, b5_z);
-            float ybMid = (yb1 + yb4) * 0.5f;
-
-            Vector3 a0 = { a0_x, ya0 + 0.0035f, a0_z };
-            Vector3 a1 = { a1_x, ya1 + heaveA + 0.0120f, a1_z };
-            Vector3 a2 = { a2_x, yaMid + 0.0020f, a2_z };
-            Vector3 a3 = { a3_x, yaMid + 0.0020f, a3_z };
-            Vector3 a4 = { a4_x, ya4 + heaveA + 0.0120f, a4_z };
-            Vector3 a5 = { a5_x, ya5 + 0.0035f, a5_z };
-
-            Vector3 b0 = { b0_x, yb0 + 0.0035f, b0_z };
-            Vector3 b1 = { b1_x, yb1 + heaveB + 0.0120f, b1_z };
-            Vector3 b2 = { b2_x, ybMid + 0.0020f, b2_z };
-            Vector3 b3 = { b3_x, ybMid + 0.0020f, b3_z };
-            Vector3 b4 = { b4_x, yb4 + heaveB + 0.0120f, b4_z };
-            Vector3 b5 = { b5_x, yb5 + 0.0035f, b5_z };
-
-            unsigned char alphaRockA  = (unsigned char)(240.0f * lifeAlpha * tipAlphaA);
-            unsigned char alphaRockB  = (unsigned char)(240.0f * lifeAlpha * tipAlphaB);
-            unsigned char alphaAbyssA = (unsigned char)(255.0f * lifeAlpha * tipAlphaA);
-            unsigned char alphaAbyssB = (unsigned char)(255.0f * lifeAlpha * tipAlphaB);
-
-            Color cOuter  = { colSoil.r, colSoil.g, colSoil.b, 0 };
-            Color cRockA  = { colRock.r, colRock.g, colRock.b, alphaRockA };
-            Color cRockB  = { colRock.r, colRock.g, colRock.b, alphaRockB };
-            Color cAbyssA = { colAbyss.r, colAbyss.g, colAbyss.b, alphaAbyssA };
-            Color cAbyssB = { colAbyss.r, colAbyss.g, colAbyss.b, alphaAbyssB };
-
-            // Quad 0: Left Outer Soil Lip (cOuter -> cRock)
-            rlColor4ub(cOuter.r, cOuter.g, cOuter.b, cOuter.a);   rlVertex3f(a0.x, a0.y, a0.z);
-            rlColor4ub(cRockA.r, cRockA.g, cRockA.b, cRockA.a);   rlVertex3f(a1.x, a1.y, a1.z);
-            rlColor4ub(cRockB.r, cRockB.g, cRockB.b, cRockB.a);   rlVertex3f(b1.x, b1.y, b1.z);
-            rlColor4ub(cOuter.r, cOuter.g, cOuter.b, cOuter.a);   rlVertex3f(b0.x, b0.y, b0.z);
-
-            // Quad 1: Left Torn Rock Wall (cRock at top lip -> cAbyss at sunken floor)
-            rlColor4ub(cRockA.r,  cRockA.g,  cRockA.b,  cRockA.a);  rlVertex3f(a1.x, a1.y, a1.z);
-            rlColor4ub(cAbyssA.r, cAbyssA.g, cAbyssA.b, cAbyssA.a); rlVertex3f(a2.x, a2.y, a2.z);
-            rlColor4ub(cAbyssB.r, cAbyssB.g, cAbyssB.b, cAbyssB.a); rlVertex3f(b2.x, b2.y, b2.z);
-            rlColor4ub(cRockB.r,  cRockB.g,  cRockB.b,  cRockB.a);  rlVertex3f(b1.x, b1.y, b1.z);
-
-            // Quad 2: Deep Sunken Chasm Floor (pure pitch-black abyss void)
-            rlColor4ub(cAbyssA.r, cAbyssA.g, cAbyssA.b, cAbyssA.a); rlVertex3f(a2.x, a2.y, a2.z);
-            rlColor4ub(cAbyssA.r, cAbyssA.g, cAbyssA.b, cAbyssA.a); rlVertex3f(a3.x, a3.y, a3.z);
-            rlColor4ub(cAbyssB.r, cAbyssB.g, cAbyssB.b, cAbyssB.a); rlVertex3f(b3.x, b3.y, b3.z);
-            rlColor4ub(cAbyssB.r, cAbyssB.g, cAbyssB.b, cAbyssB.a); rlVertex3f(b2.x, b2.y, b2.z);
-
-            // Quad 3: Right Torn Rock Wall (cAbyss at sunken floor -> cRock at top lip)
-            rlColor4ub(cAbyssA.r, cAbyssA.g, cAbyssA.b, cAbyssA.a); rlVertex3f(a3.x, a3.y, a3.z);
-            rlColor4ub(cRockA.r,  cRockA.g,  cRockA.b,  cRockA.a);  rlVertex3f(a4.x, a4.y, a4.z);
-            rlColor4ub(cRockB.r,  cRockB.g,  cRockB.b,  cRockB.a);  rlVertex3f(b4.x, b4.y, b4.z);
-            rlColor4ub(cAbyssB.r, cAbyssB.g, cAbyssB.b, cAbyssB.a); rlVertex3f(b3.x, b3.y, b3.z);
-
-            // Quad 4: Right Outer Soil Lip (cRock -> cOuter)
-            rlColor4ub(cRockA.r, cRockA.g, cRockA.b, cRockA.a);   rlVertex3f(a4.x, a4.y, a4.z);
-            rlColor4ub(cOuter.r, cOuter.g, cOuter.b, cOuter.a);   rlVertex3f(a5.x, a5.y, a5.z);
-            rlColor4ub(cOuter.r, cOuter.g, cOuter.b, cOuter.a);   rlVertex3f(b5.x, b5.y, b5.z);
-            rlColor4ub(cRockB.r, cRockB.g, cRockB.b, cRockB.a);   rlVertex3f(b4.x, b4.y, b4.z);
+            float towardLeft = Clamp(normA.x * sun.x + normA.y * sun.z, -1.0f, 1.0f);
+            Color left = ColorLerp(darkLip, lightLip, 0.5f + 0.46f * towardLeft);
+            Color right = ColorLerp(darkLip, lightLip, 0.5f - 0.46f * towardLeft);
+            Color cross[] = {colSoil, left, colAbyss, colAbyss, right, colSoil};
+            const float opacity[] = {0.0f, 0.94f, 1.0f, 1.0f, 0.94f, 0.0f};
+            float arcA = seg->startArcDist;
+            float arcB = arcA + seg->length * segP;
+            for (int j = 0; j < 5; j++) {
+                Color a0 = Fade(cross[j], lifeAlpha * tipAlphaA * opacity[j]);
+                Color a1 = Fade(cross[j+1], lifeAlpha * tipAlphaA * opacity[j+1]);
+                Color b0 = Fade(cross[j], lifeAlpha * tipAlphaB * opacity[j]);
+                Color b1 = Fade(cross[j+1], lifeAlpha * tipAlphaB * opacity[j+1]);
+                EarthFracture_Vertex(a[j], a0, across[j] / 1.35f, arcA);
+                EarthFracture_Vertex(a[j+1], a1, across[j+1] / 1.35f, arcA);
+                EarthFracture_Vertex(b[j+1], b1, across[j+1] / 1.35f, arcB);
+                EarthFracture_Vertex(b[j], b0, across[j] / 1.35f, arcB);
+            }
         }
         rlEnd();
-        rlDrawRenderBatchActive();
-        rlEnableDepthTest();
-        rlEnableDepthMask();
-        rlEnableBackfaceCulling();
+        EarthFracture_End(fracture);
 
         // ── PASS 2: Subterranean Vein Glow (Lõi Địa Khí - Additive Emission) ─
         if (cfg->veinGlowIntensity > 0.05f) {
-            float pulse = 0.80f + 0.20f * sinf(inst->timer * cfg->pulseSpeed);
-            float baseVeinAlpha = Clamp(cfg->veinGlowIntensity * 90.0f * pulse * lifeAlpha, 0.0f, 255.0f);
+            float pulse = 0.90f + 0.10f * sinf(inst->timer * cfg->pulseSpeed);
+            float baseVeinAlpha = Clamp(cfg->veinGlowIntensity * 61.0f * pulse * lifeAlpha, 0.0f, 255.0f);
 
             if (baseVeinAlpha > 2.0f) {
                 VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION, VFX_SURFACE_ADDITIVE, false);
@@ -1361,9 +1285,10 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
                         seg->a.y + (seg->b.y - seg->a.y) * segP
                     };
 
-                    float tipTaper = (segP < 1.0f) ? segP : 1.0f;
-                    float hwA = seg->halfWidthA;
-                    float hwB = (seg->halfWidthA + (seg->halfWidthB - seg->halfWidthA) * segP) * tipTaper;
+                    float hwA = seg->halfWidthA * Clamp(reach / 0.13f, 0.0f, 1.0f);
+                    float endReach = reach - seg->length * segP;
+                    float hwB = Lerp(seg->halfWidthA, seg->halfWidthB, segP) *
+                                Clamp(endReach / 0.13f, 0.0f, 1.0f);
                     Vector2 normA = seg->normalA;
                     Vector2 normB = seg->normalB;
                     if (segP < 1.0f) {
@@ -1377,7 +1302,6 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
 
                     float tipAlphaA = (hwA < 0.024f) ? Clamp(hwA / 0.024f, 0.0f, 1.0f) : 1.0f;
                     float tipAlphaB = (hwB < 0.024f) ? Clamp(hwB / 0.024f, 0.0f, 1.0f) : 1.0f;
-                    if (segP < 1.0f) tipAlphaB *= segP;
 
                     // Narrow luminous vein nestled deep inside the sunken chasm floor (25% of halfWidth)
                     float gWidthA = hwA * 0.25f;
@@ -1396,20 +1320,19 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
                         centerFadeB = 0.25f + 0.75f * (endDist / 0.40f);
                     }
 
-                    unsigned char vA_start = (unsigned char)Clamp(baseVeinAlpha * centerFadeA * tipAlphaA, 0.0f, 255.0f);
-                    unsigned char vA_end   = (unsigned char)Clamp(baseVeinAlpha * centerFadeB * tipAlphaB, 0.0f, 255.0f);
+                    float nearFront = expf(-2.2f * fabsf(currentFront - endDist));
+                    float mineral = 0.54f + 0.28f * EarthCrack_Noise2(i, 301, cfg->seed)
+                                    + 0.34f * nearFront;
+                    unsigned char vA_start = (unsigned char)Clamp(baseVeinAlpha * centerFadeA * tipAlphaA * mineral, 0.0f, 255.0f);
+                    unsigned char vA_end = (unsigned char)Clamp(baseVeinAlpha * centerFadeB * tipAlphaB * mineral, 0.0f, 255.0f);
                     if (vA_start <= 1 && vA_end <= 1) continue;
 
                     // 1. Ambient Lava/Qi Glow on the sunken floor
                     unsigned char glowAlphaA = (unsigned char)(vA_start * 0.70f);
                     unsigned char glowAlphaB = (unsigned char)(vA_end * 0.70f);
 
-                    float rawYa = MapManager_GetGroundHeightAt(pa.x, pa.y);
-                    float rawYb = MapManager_GetGroundHeightAt(pb.x, pb.y);
-                    float dispA = EarthCrack_CalcDisplacement(inst, pa.x, pa.y);
-                    float dispB = EarthCrack_CalcDisplacement(inst, pb.x, pb.y);
-                    float floorYa = (rawYa - dispA) + 0.0035f;
-                    float floorYb = (rawYb - dispB) + 0.0035f;
+                    float floorYa = EarthFracture_ReceiverY(pa.x, pa.y) + 0.0060f;
+                    float floorYb = EarthFracture_ReceiverY(pb.x, pb.y) + 0.0060f;
 
                     Vector3 ga0 = { pa.x - normA.x * gWidthA, floorYa, pa.y - normA.y * gWidthA };
                     Vector3 ga1 = { pa.x + normA.x * gWidthA, floorYa, pa.y + normA.y * gWidthA };

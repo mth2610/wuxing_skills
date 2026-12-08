@@ -64,7 +64,8 @@ static const char *const k_qiStrandsNames[VFX_QI_STRANDS_VARIANT_COUNT] = {
     "DARK INK VEIL",
     "AZURE WIND",
     "GOLD DRAGON",
-    "VENOM SILK"
+    "VENOM SILK",
+    "GLACIAL WIND"
 };
 
 static const VC_QiStrandsStyle k_qiStrandsStyles[VFX_QI_STRANDS_VARIANT_COUNT] = {
@@ -78,6 +79,8 @@ static const VC_QiStrandsStyle k_qiStrandsStyles[VFX_QI_STRANDS_VARIANT_COUNT] =
     { { 0.22f, 0.12f, 0.04f }, { 0.66f, 0.44f, 0.14f }, { 1.00f, 0.85f, 0.44f }, 2.55f, 0.95f },
     // VENOM_SILK: abyssal jade-plum backing + bioluminescent toxic chartreuse silk spine
     { { 0.03f, 0.09f, 0.06f }, { 0.11f, 0.44f, 0.18f }, { 0.52f, 1.00f, 0.38f }, 2.45f, 1.05f },
+    // GLACIAL_WIND: dark arctic-indigo backing + ice-slate body + crisp hoarfrost-white spine
+    { { 0.03f, 0.08f, 0.18f }, { 0.24f, 0.56f, 0.78f }, { 0.88f, 0.97f, 1.00f }, 2.15f, 0.95f },
 };
 
 const char *VFX_QiStrandsVariant_Name(VFX_QiStrandsVariant v)

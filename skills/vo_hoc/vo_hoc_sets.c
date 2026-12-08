@@ -21,6 +21,9 @@ static double s_khangLongResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Xích Dương Lưu Tinh Tiểu Thành (6s) & Đại Thành (10s) */
 static double s_phanLucDuNhietLastTime[MAX_AGENTS];
 static double s_luuTinhResetLastTime[MAX_AGENTS];
+/* Per-agent ICD for Tuyết Vực Kiếm Pháp Tiểu Thành (6s) & Đại Thành (10s) */
+static double s_suongHanLastTime[MAX_AGENTS];
+static double s_toaiTuyetResetLastTime[MAX_AGENTS];
 
 int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId) {
     const Agent *a = Entity_GetAgent(agentId);
@@ -418,4 +421,80 @@ bool VoHoc_OnLuuTinhConsume(int casterId, int targetId, int luuTinhSkillIndex,
         }
     }
     return false;
+}
+
+bool VoHoc_ApplyFrostMark(int casterId, int targetId, int stacks) {
+    if (stacks <= 0) return false;
+    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_TUYET_VUC_KIEM_PHAP);
+    float duration = (tier >= VO_HOC_TIER_MINOR_COUNT) ? 6.0f : 4.5f;
+
+    /* Tương Sinh: Kim (4) -> Thủy (0): consume Metal mark for +1 Tuyết Ấn, -0.8s CD, +15% Haste */
+    int bonus = 0;
+    if (Entity_GetMarkStacks(targetId, 4) > 0) {
+        Entity_ConsumeMarks(targetId, 4);
+        SkillManager_ReduceAgentCooldowns(casterId, 0.8f);
+        Entity_AddModifier(casterId, 1.15f, 1.5f);
+        bonus = 1;
+    }
+
+    int total = Entity_AddMark(targetId, 0, stacks + bonus, 3, duration);
+    if (total >= 3) {
+        Entity_ConsumeMarks(targetId, 0);
+        Entity_ApplyFreeze(targetId, 0.40f);
+        Entity_SetMarkImmune(targetId, 0, 3.0f);
+
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            Vector3 gp = { tgt->position.x, VFX_GroundHeightFromMap(tgt->position.x, tgt->position.z, NULL) + 0.04f, tgt->position.z };
+            VFX_FreezePatch_Spawn(gp, 1.45f, 0.14f, 0.65f, 0.35f,
+                                  (Color){ 40, 118, 196, 220 }, (Color){ 215, 246, 255, 235 });
+            VFX_CrystalShatter_Spawn((Vector3){ tgt->position.x, tgt->position.y + 0.95f, tgt->position.z },
+                                     (Vector3){ 0.0f, 1.0f, 0.0f }, 3.8f, 8, 0.13f, VFX_CRYSTAL_STYLE_ICE);
+            VFX_SpawnShockRing((Vector3){ tgt->position.x, tgt->position.y + 0.90f, tgt->position.z },
+                               (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_ICE, 1.35f, 0.28f);
+        }
+
+        if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_suongHanLastTime[casterId] <= 0.0 || (now - s_suongHanLastTime[casterId]) >= 6.0) {
+                s_suongHanLastTime[casterId] = now;
+                Entity_RestoreMana(casterId, 8.0f);
+                Entity_AddModifier(casterId, 1.20f, 2.0f);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+float VoHoc_OnThienSuongConsume(int casterId, int targetId, int thienSuongSkillIndex,
+                                int soTuyetSkillIndex, float *outMult) {
+    bool wasFrozen = Entity_IsFrozen(targetId);
+    int consumed = Entity_ConsumeMarks(targetId, 0);
+    if (consumed > 3) consumed = 3;
+    if (outMult) {
+        *outMult = 1.0f + 0.12f * (float)consumed;
+    }
+    float bonusDmg = 0.0f;
+    if ((consumed >= 3 || wasFrozen) &&
+        VoHoc_GetAgentSetTier(casterId, VH_SET_TUYET_VUC_KIEM_PHAP) >= VO_HOC_TIER_MAJOR_COUNT) {
+        bonusDmg = 10.0f; /* Toái Băng */
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            VFX_CrystalShatter_Spawn((Vector3){ tgt->position.x, tgt->position.y + 1.0f, tgt->position.z },
+                                     (Vector3){ 0.0f, 1.0f, 0.0f }, 5.0f, 12, 0.16f, VFX_CRYSTAL_STYLE_ICE);
+        }
+        if (casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_toaiTuyetResetLastTime[casterId] <= 0.0 || (now - s_toaiTuyetResetLastTime[casterId]) >= 10.0) {
+                s_toaiTuyetResetLastTime[casterId] = now;
+                float baseCd = Skill_GetCooldown(thienSuongSkillIndex);
+                SkillManager_TriggerCooldown(thienSuongSkillIndex, casterId, baseCd * 0.60f);
+                if (soTuyetSkillIndex >= 0) {
+                    SkillManager_TriggerCooldown(soTuyetSkillIndex, casterId, 0.0f);
+                }
+            }
+        }
+    }
+    return bonusDmg;
 }

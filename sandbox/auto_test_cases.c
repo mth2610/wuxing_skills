@@ -4,6 +4,7 @@
 #include "skills/skill_manager.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
+#include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include "core/liquid/liquid_swe.h"
 #include "core/material/material_system.h"
 #include "maps/map_manager.h"
@@ -2735,5 +2736,6 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("ow_story_act1_flow", AutoTest_OwStoryAct1FlowStep, 5);
   AutoTest_Register("ow_autonav_quest_flow", AutoTest_OwAutoNavQuestFlowStep, 5);
   AutoTest_Register("ow_autonav_lake_avoidance", AutoTest_OwAutoNavLakeAvoidanceStep, 5);
+  Tvkp_RegisterSelfTest();
 }
 

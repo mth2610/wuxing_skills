@@ -1067,6 +1067,14 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_SolarOrbitFlares_GetParams(VFX_SolarOrbitFlares_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("FROST ECHO"))
+    {
+        s_inspectorParamCount = VFX_FrostEcho_GetParams(VFX_FrostEcho_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("ICE SWORD ARRAY"))
+    {
+        s_inspectorParamCount = VFX_IceSwordArray_GetParams(VFX_IceSwordArray_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("RIBBON BURST"))
     {
         s_inspectorParamCount = VFX_RibbonBurst_GetParams(VFX_RibbonBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -1655,6 +1663,26 @@ static void VFXTest_StopFixtures(void)
         VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
     s_vfxFixtureHandle[58] = -1;
     s_vfxFixtureLastTime[58] = -1.0f;
+    if (s_vfxFixtureHandle[68] >= 0)
+        VFX_FrostEcho_Kill(s_vfxFixtureHandle[68]);
+    s_vfxFixtureHandle[68] = -1;
+    s_vfxFixtureLastTime[68] = -1.0f;
+    if (s_vfxFixtureHandle[69] >= 0)
+        VFX_IceSwordArray_Kill(s_vfxFixtureHandle[69]);
+    s_vfxFixtureHandle[69] = -1;
+    s_vfxFixtureLastTime[69] = -1.0f;
+    if (s_vfxFixtureHandle[70] >= 0)
+        VFX_StoneArmor_Kill(s_vfxFixtureHandle[70]);
+    s_vfxFixtureHandle[70] = -1;
+    s_vfxFixtureLastTime[70] = -1.0f;
+    if (s_vfxFixtureHandle[71] >= 0)
+        VFX_StoneFormationZone_Kill(s_vfxFixtureHandle[71]);
+    s_vfxFixtureHandle[71] = -1;
+    s_vfxFixtureLastTime[71] = -1.0f;
+    if (s_vfxFixtureHandle[72] >= 0)
+        VFX_KillSandFunnel(s_vfxFixtureHandle[72]);
+    s_vfxFixtureHandle[72] = -1;
+    s_vfxFixtureLastTime[72] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1672,6 +1700,23 @@ static int VFXTest_FirePalmQiImpact(Vector3 impact)
     impact.y = MapManager_GetGroundHeightAt(impact.x, impact.z);
     Vector3 direction = {1.50f, -1.50f, -0.20f};
     return VFX_ComposePalmQiImpact(impact, direction, VC_MAT_QI, GAS_PRIORITY_ULTIMATE);
+}
+
+static int VFXTest_FireStoneArmor(Vector3 pos)
+{
+    const char *mode = getenv("WUXING_STONE_ARMOR_MODE");
+    VFX_StoneArmorMode variant = mode && strcmp(mode, "shoulder") == 0
+        ? VFX_STONE_ARMOR_SHOULDER_RAM : VFX_STONE_ARMOR_FULL_BODY;
+    pos.y = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    return VFX_StoneArmor_Spawn(pos, (Vector3){0.0f, 0.0f, 1.0f}, variant, 1.3f, 3.0f);
+}
+
+static int VFXTest_FireSandFunnel(Vector3 pos)
+{
+    VFX_SandFunnelConfig config = VFX_SandFunnel_DefaultConfig();
+    config.durationSec = 2.4f;
+    pos.y = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    return VFX_ComposeSandFunnel(pos, VC_MAT_EARTH, &config);
 }
 
 // All burst fixtures live here. UI clicks and automated render warm-up both
@@ -1790,6 +1835,18 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         if (s_vfxFixtureHandle[58] >= 0) VFX_TaijiMotes_Kill(s_vfxFixtureHandle[58]);
         s_vfxFixtureHandle[58] = VFX_TaijiMotes_SpawnEx(pos, VFX_TaijiMotes_GetLiveConfig(), 1.85f);
         return false;
+    case 70:
+        if (s_vfxFixtureHandle[70] >= 0) VFX_StoneArmor_Kill(s_vfxFixtureHandle[70]);
+        s_vfxFixtureHandle[70] = VFXTest_FireStoneArmor(pos);
+        return true;
+    case 71:
+        if (s_vfxFixtureHandle[71] >= 0) VFX_StoneFormationZone_Kill(s_vfxFixtureHandle[71]);
+        s_vfxFixtureHandle[71] = VFX_StoneFormationZone_Spawn(pos, 3.6f, 3.0f);
+        return true;
+    case 72:
+        if (s_vfxFixtureHandle[72] >= 0) VFX_KillSandFunnel(s_vfxFixtureHandle[72]);
+        s_vfxFixtureHandle[72] = VFXTest_FireSandFunnel(pos);
+        return true;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1805,7 +1862,7 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 59 entries — auto-managed by sync_vfx_test.py
+// 73 entries — auto-managed by sync_vfx_test.py
 static const char* s_newFxNames[] = {
     "RIBBON BURST", "DEBRIS SHARDS", "DECAL", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
@@ -1818,7 +1875,8 @@ static const char* s_newFxNames[] = {
     "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
-    "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES",
+    "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL",
 };
 // @gen:newfx_names end
 
@@ -1879,7 +1937,9 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     6, 4, 4, 0, 0, 5, 1, 1, 2, 2,
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 2, 2, 0, 0, 0,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    2, 2, 2, 2, 2, 0, 0, 0, 1, 1,
+    4, 4, 4,
 };
 // @gen:newfx_categories end
 
@@ -4515,6 +4575,53 @@ void VFXTest_Draw3D(void)
               case 65: VFX_ComposeMeteorDiveConeEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.45f, 0.0f}), (Vector3){0.22f, -0.95f, 0.22f}, progress, VFX_MeteorDiveCone_GetLiveConfig()); break;
               case 66: VFX_ComposeFireRingBladeEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f}), (Vector3){0.0f, 0.0f, 1.0f}, progress, VFX_FireRingBlade_GetLiveConfig()); break;
               case 67: VFX_ComposeSolarOrbitFlaresEx(Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f}), progress, VFX_SolarOrbitFlares_GetLiveConfig()); break;
+              case 68: {
+                  if (s_meshTime < s_vfxFixtureLastTime[68] && s_vfxFixtureHandle[68] >= 0)
+                      VFX_FrostEcho_Kill(s_vfxFixtureHandle[68]);
+                  if (s_meshTime < s_vfxFixtureLastTime[68]) s_vfxFixtureHandle[68] = -1;
+                  s_vfxFixtureLastTime[68] = s_meshTime;
+                  if (s_vfxFixtureHandle[68] < 0) {
+                      VFX_FrostEchoConfig *fcfg = VFX_FrostEcho_GetLiveConfig();
+                      if (CharacterModel_IsLoaded()) {
+                          fcfg->model = CharacterModel_GetModel();
+                          if (CharacterModel_IsGpuSkinningEnabled()) {
+                              CharacterModel_EnsureGpuSkinAttribs(&fcfg->model);
+                          }
+                          /* Evaluate a dynamic sword-slash pose into s_model.boneMatrices so
+                           * isolated matrix fixtures never freeze in T-pose (sub-mm invisible draw). */
+                          CharacterAnimState poseState;
+                          CharacterModel_ResetState(&poseState);
+                          CharacterModel_Trigger(&poseState, CHAR_ANIM_SWORD_SLASH);
+                          if (poseState.activeAnimIndex < 0) {
+                              CharacterModel_Trigger(&poseState, CHAR_ANIM_SWORD_IDLE);
+                          }
+                          CharacterModel_Update(&poseState, 0.28f, false);
+                          CharacterModel_Draw(&poseState, s_prefabStartPos, 0.55f, 0.0001f, (Color){ 0, 0, 0, 0 });
+                          fcfg->model = CharacterModel_GetModel();
+                      } else {
+                          fcfg->model = s_meshParticleFixtureModel;
+                      }
+                      fcfg->hasYaw   = true;
+                      fcfg->yawRad   = 0.55f;
+                      fcfg->scale    = 1.0f;
+                      fcfg->holdSecs = 0.85f;
+                      s_vfxFixtureHandle[68] = VFX_FrostEcho_Spawn(s_prefabStartPos, (Vector3){ 0.52f, 0.0f, 0.85f }, fcfg);
+                  }
+                  break;
+              }
+              case 69: {
+                  if (s_meshTime < s_vfxFixtureLastTime[69] && s_vfxFixtureHandle[69] >= 0)
+                      VFX_IceSwordArray_Kill(s_vfxFixtureHandle[69]);
+                  if (s_meshTime < s_vfxFixtureLastTime[69]) s_vfxFixtureHandle[69] = -1;
+                  s_vfxFixtureLastTime[69] = s_meshTime;
+                  if (s_vfxFixtureHandle[69] < 0) {
+                      VFX_IceSwordArrayConfig *icfg = VFX_IceSwordArray_GetLiveConfig();
+                      icfg->autoPlungeDelay   = 0.30f;
+                      icfg->autoDetonateDelay = 1.35f;
+                      s_vfxFixtureHandle[69] = VFX_IceSwordArray_Spawn(s_prefabStartPos, s_prefabStartPos, icfg);
+                  }
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -4561,6 +4668,8 @@ void VFXTest_DrawShadowPass(void)
     VC_Tsunami_DrawShadowPass();
     VC_Crystal_DrawShadowPass();
     VC_IceCrystal_DrawShadowPass();
+    VC_FrostEcho_DrawShadowPass();
+    VC_IceSwordArray_DrawShadowPass();
     LiquidFlow_DrawShadowPass();
     VC_GuidedEarth_DrawShadowPass();
     VC_SeismicWave_DrawShadowPass();

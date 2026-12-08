@@ -221,7 +221,7 @@ void Material_LoadElement(EffectMaterial *outMat, EffectPresetType element);
 typedef enum {
     // Earth
     DECAL_PRESET_CRACK,            // crack.png
-    DECAL_PRESET_EARTH_SHATTER,    // decals/decal_stone_shatter.png
+    DECAL_PRESET_EARTH_SHATTER,    // tex_crack_mask.png
     DECAL_PRESET_EARTH_RUNE,       // decals/decal_earth_rune.png
 
     // Fire

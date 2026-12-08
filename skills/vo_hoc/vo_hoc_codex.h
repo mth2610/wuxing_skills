@@ -23,6 +23,7 @@ typedef enum {
     VH_SET_TOI_TAM_CHUONG = 6,
     VH_SET_NGU_DOC_THAN_CHUONG = 7,
     VH_SET_XICH_DUONG_LUU_TINH_CHUONG = 8,
+    VH_SET_TUYET_VUC_KIEM_PHAP = 9,
     VH_SET_COUNT
 } VoHocSetId;
 
@@ -86,6 +87,7 @@ typedef enum {
     VH_FX_SAP_MARK,
     VH_FX_VENOM_MARK,
     VH_FX_SOLAR_MARK,
+    VH_FX_FROST_MARK,
     VH_FX_COUNT
 } VoHocFx;
 

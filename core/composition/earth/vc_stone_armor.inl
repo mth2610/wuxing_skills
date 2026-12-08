@@ -51,17 +51,6 @@ typedef struct {
 static VC_StoneArmorInstance s_stoneArmor[VC_STONE_ARMOR_MAX_INSTANCES];
 static int s_stoneArmorNextId = 1;
 
-static void StoneArmor_EmitTri(Vector3 a, Vector3 b, Vector3 c) {
-    Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
-    float len = Vector3Length(n);
-    if (len > 1e-5f) n = Vector3Scale(n, 1.0f / len);
-    else n = (Vector3){ 0.0f, 1.0f, 0.0f };
-    rlNormal3f(n.x, n.y, n.z);
-    rlVertex3f(a.x, a.y, a.z);
-    rlVertex3f(b.x, b.y, b.z);
-    rlVertex3f(c.x, c.y, c.z);
-}
-
 /* Chiseled 2-tier faceted basalt armor plate (octagonal outer bevel + raised ridge spine) */
 static void StoneArmor_DrawSculptedPlate(float w, float h, float d, int seed) {
     float hw = w * 0.5f;
@@ -91,23 +80,25 @@ static void StoneArmor_DrawSculptedPlate(float w, float h, float d, int seed) {
     Vector3 spineBot = { 0.0f, -hh * 0.38f, hd * 1.15f };
     Vector3 backCenter = { 0.0f, 0.0f, -hd };
 
+    float variation = (float)(seed & 31) * 0.173f;
+    rlCheckRenderBatchLimit(78);
     rlBegin(RL_TRIANGLES);
     /* Outer beveled skirt */
     for (int i = 0; i < 6; i++) {
         int ni = (i + 1) % 6;
-        StoneArmor_EmitTri(back[i], back[ni], rim[ni]);
-        StoneArmor_EmitTri(back[i], rim[ni], rim[i]);
-        StoneArmor_EmitTri(backCenter, back[ni], back[i]);
+        EarthStone_EmitFace(back[i], rim[ni], back[ni], variation);
+        EarthStone_EmitFace(back[i], rim[i], rim[ni], variation);
+        EarthStone_EmitFace(backCenter, back[i], back[ni], variation);
     }
     /* Chiseled front ridge facets */
-    StoneArmor_EmitTri(rim[0], rim[1], spineTop);
-    StoneArmor_EmitTri(rim[5], rim[0], spineTop);
-    StoneArmor_EmitTri(rim[1], rim[2], spineBot);
-    StoneArmor_EmitTri(rim[1], spineBot, spineTop);
-    StoneArmor_EmitTri(rim[2], rim[3], spineBot);
-    StoneArmor_EmitTri(rim[3], rim[4], spineBot);
-    StoneArmor_EmitTri(rim[4], rim[5], spineTop);
-    StoneArmor_EmitTri(rim[4], spineTop, spineBot);
+    EarthStone_EmitFace(rim[0], spineTop, rim[1], variation);
+    EarthStone_EmitFace(rim[5], spineTop, rim[0], variation);
+    EarthStone_EmitFace(rim[1], spineBot, rim[2], variation);
+    EarthStone_EmitFace(rim[1], spineTop, spineBot, variation);
+    EarthStone_EmitFace(rim[2], spineBot, rim[3], variation);
+    EarthStone_EmitFace(rim[3], spineBot, rim[4], variation);
+    EarthStone_EmitFace(rim[4], spineTop, rim[5], variation);
+    EarthStone_EmitFace(rim[4], spineBot, spineTop, variation);
     rlEnd();
 }
 
@@ -254,15 +245,6 @@ void VC_StoneArmor_Update(float dt) {
 }
 
 void VC_StoneArmor_Draw3D(Camera3D cam) {
-    (void)cam;
-    EffectMaterial mat;
-    Material_Get(&mat, MAT_ROCK);
-    mat.params.rimStrength = 0.85f;
-    mat.params.fresnelPower = 2.8f;
-    mat.params.emissiveIntensity = 0.0f;
-    mat.params.translucency = 0.0f;
-    mat.vfxOutputEnabled = 0;
-
     for (int i = 0; i < VC_STONE_ARMOR_MAX_INSTANCES; i++) {
         const VC_StoneArmorInstance *inst = &s_stoneArmor[i];
         if (!inst->active || inst->activePlates <= 0) continue;
@@ -270,11 +252,10 @@ void VC_StoneArmor_Draw3D(Camera3D cam) {
         float fadeScale = inst->stopping ? fmaxf(0.0f, inst->fadeTimer / 0.22f) : 1.0f;
         if (fadeScale <= 0.02f) continue;
 
-        mat.params.baseColor = (inst->mode == VFX_STONE_ARMOR_SHOULDER_RAM)
-            ? (Color){ 88, 78, 68, 255 }
-            : (Color){ 102, 88, 74, 255 };
-
-        Material_Begin(mat);
+        bool shoulder = inst->mode == VFX_STONE_ARMOR_SHOULDER_RAM;
+        Color basalt = shoulder ? (Color){122, 101, 83, 255} : (Color){100, 107, 112, 255};
+        Color mineral = shoulder ? (Color){180, 147, 102, 255} : (Color){163, 154, 125, 255};
+        EarthStone_Begin(cam, basalt, mineral, 0.49f, 0.27f, 0.32f, 0.83f);
         for (int p = 0; p < inst->activePlates; p++) {
             float yaw = 0.0f, pitch = 0.0f;
             Vector3 pPos = StoneArmor_GetPlateWorldPos(inst, p, &yaw, &pitch);
@@ -297,7 +278,7 @@ void VC_StoneArmor_Draw3D(Camera3D cam) {
             StoneArmor_DrawSculptedPlate(pw, ph, pd, p + inst->id);
             rlPopMatrix();
         }
-        Material_End();
+        EarthStone_End();
     }
 }
 

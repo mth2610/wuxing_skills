@@ -2346,6 +2346,8 @@ int main(int argc, char **argv) {
             VC_Tsunami_DrawShadowPass();
             VC_Crystal_DrawShadowPass();
             VC_IceCrystal_DrawShadowPass();
+            VC_FrostEcho_DrawShadowPass();
+            VC_IceSwordArray_DrawShadowPass();
             GranularSim_DrawShadowPass();
             VC_Talisman_DrawShadowPass();
             EndShaderMode();

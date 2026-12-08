@@ -3,6 +3,7 @@
 #include "skills/wood/toi_tam_chuong/toi_tam_chuong.h"
 #include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong.h"
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong.h"
+#include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -71,6 +72,7 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     8.0f * TTC_SAP_MARK_ROOT_SECS / TTC_SAP_MARK_STACKS,
     9.0f * NDTC_VENOM_MARK_SILENCE_SECS / NDTC_VENOM_MARK_STACKS,
     0.85f * XDLC_SOLAR_MARK_BURN_HP / XDLC_SOLAR_MARK_STACKS,
+    14.0f * TVKP_FROST_MARK_FREEZE_SECS / TVKP_FROST_MARK_STACKS,
 };
 
 /* Radar axis: 0=Công, 1=Thủ, 2=Khống, 3=Trợ */
@@ -101,7 +103,8 @@ static const int kFxAxis[VH_FX_COUNT] = {
     3, /* CDR */
     2, /* SAP_MARK */
     2, /* VENOM_MARK */
-    0  /* SOLAR_MARK */
+    0, /* SOLAR_MARK */
+    2  /* FROST_MARK */
 };
 
 static const VoHocSkillDef kVoHocSkills[] = {
@@ -747,6 +750,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/wood/toi_tam_chuong/toi_tam_chuong_codex.inl"
 #include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong_codex.inl"
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong_codex.inl"
+#include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -776,6 +780,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm Chưởng";
         case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc Thần Chưởng";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return "Xích Dương Lưu Tinh Chưởng";
+        case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực Kiếm Pháp";
         default: return "Cơ Bản";
     }
 }
@@ -916,7 +921,8 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
         int strikes = 0, supports = 0, elem = -1;
         int visualTiers[4] = { 0 };
         bool sapSchool = (setId == VH_SET_TOI_TAM_CHUONG || setId == VH_SET_NGU_DOC_THAN_CHUONG ||
-                          setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG);
+                          setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG ||
+                          setId == VH_SET_TUYET_VUC_KIEM_PHAP);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
         float burstExp = 0.0f;
@@ -944,7 +950,7 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
             VoHocSkillDef standalone = *d;
             for (int f = 0; f < standalone.fxCount; f++) {
                 if (standalone.fx[f].fx == VH_FX_SAP_MARK || standalone.fx[f].fx == VH_FX_VENOM_MARK ||
-                    standalone.fx[f].fx == VH_FX_SOLAR_MARK) {
+                    standalone.fx[f].fx == VH_FX_SOLAR_MARK || standalone.fx[f].fx == VH_FX_FROST_MARK) {
                     standalone.fx[f].amount = 0.0f;
                 }
             }
@@ -1015,8 +1021,10 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
                      setId, burstExp, VH_BURST_CAP);
             return false;
         }
-        /* C4: total hard CC (direct + 0.75s mark freeze) <= 2.5s */
-        float hardCc = hardCcDirect + (sapSchool ? 0.0f : 0.75f);
+        /* C4: total hard CC (direct + mark freeze) <= 2.5s */
+        float markHardCc = (setId == VH_SET_TUYET_VUC_KIEM_PHAP) ? TVKP_FROST_MARK_FREEZE_SECS
+                                                                 : (sapSchool ? 0.0f : 0.75f);
+        float hardCc = hardCcDirect + markHardCc;
         if (hardCc > VH_HARD_CC_SET) {
             snprintf(errBuf, (size_t)errLen, "C4: set %d hardCC=%.2fs > 2.5s", setId, hardCc);
             return false;

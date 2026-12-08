@@ -235,3 +235,53 @@ Tài liệu này mô tả chi tiết các animation còn thiếu để thay th�
 | Active Parry Deflect | `sword_parry_deflect` | `0.00s–0.22s` | Frame `4–12` |
 | Thiết Sơn Kháo | `baji_shoulder_ram` | `0.15s` | Frame `9` |
 | Nhất Kiếm Đoạn Thiên | `iaido_draw_slash` | `0.08s` | Frame `5` |
+
+---
+
+## 7. Bộ Tuyết Vực Kiếm Pháp (`TVKP_*` — Hệ Thủy/Hàn Băng)
+
+Tất cả clip dùng chuẩn rig `mixamorig` 20 xương, **60 fps**, **In-Place** (khóa X/Z trên `Hips`), tay phải cầm kiếm (`RightHand`), tay trái kết **Kiếm Quyết**. Hiện tại 7 chiêu đã nối sẵn clip tạm từ `player_anims.json` để chơi ngay; bổ sung các clip dưới đây để đạt đúng thần thái Hàn Băng Kiếm Pháp:
+
+### 7.1. `tvkp_sword_ground_plunge` (*Băng Luân Tỏa Địa* — P0)
+- **Loại & Thời lượng:** `One-Shot` — **0.95s (57 frames @60fps)** | **Plunge Impact:** **0.27s (frame 16)** | **Seal Trigger:** **0.66s (frame 40)**
+- **Keyframes:**
+  - **0–16f:** Bật nhẹ lên, xoay kiếm chúc thẳng mũi xuống đất bằng hai tay rồi cắm thẳng lưỡi kiếm xuống mặt đất, hạ đầu gối phải quỳ trụ thấp (*trụ kiếm nhập địa*).
+  - **16–40f:** Giữ tư thế quỳ truyền hàn khí xuống đất qua chuôi kiếm trong pha telegraph `0.66s`.
+  - **40–48f:** Tay trái bật mở chưởng ngang ngực (*Chấn Hàn*) kích nổ vòng băng kiếm bao vây.
+  - **48–57f:** Rút kiếm thẳng lên nhẹ nhàng.
+
+### 7.2. `tvkp_domain_sword_salute` (*Thiên Sương Toái Vực* — Pha Khởi, P0)
+- **Loại & Thời lượng:** `One-Shot` — **0.65s (39 frames @60fps)** | **Canopy Peak:** **0.33s (frame 20)**
+- **Keyframes:**
+  - **0–12f:** Đứng thẳng uy nghiêm, dựng kiếm dọc trước sống mũi (*bái kiếm*), Kiếm Quyết tay trái đặt ngang sau thân kiếm.
+  - **12–24f:** Tay phải đưa kiếm vòng sang phải trên, tay trái vạch vòng cung chỉ Kiếm Quyết thẳng lên trời triệu ngưng 8 thanh băng kiếm trên không.
+  - **24–39f:** Thu kiếm ép sát bên tai phải vào thế chém chéo.
+
+### 7.3. `tvkp_heavenly_frost_cleave` (*Thiên Sương Toái Vực* — Pha Phát + Thu, P0)
+- **Loại & Thời lượng:** `One-Shot` — **0.85s (51 frames @60fps)** | **Sever Apex:** **0.30s (frame 18)** | **Chấn Kiếm Flick:** **0.70s (frame 42)**
+- **Keyframes:**
+  - **0–14f:** Lao bước dài về trước từ thế thủ cao bên phải.
+  - **14–22f (Apex @18f):** Chém vát đường chéo lớn từ **trên-phải xuống dưới-trái** (*Thiên Sương Nhất Trảm*).
+  - **22–38f:** Dừng bất động hoàn toàn trong tư thế thấp (`0.25s` stillness).
+  - **38–51f (Flick @42f):** Đứng thẳng lên và búng nhẹ cổ tay phải (*chấn kiếm*) làm vỡ tan toàn bộ băng kiếm đang cắm dưới đất.
+
+### 7.4. `tvkp_aerial_five_slash` (*Hàn Mang Tiệt Ảnh* — P1)
+- **Loại & Thời lượng:** `One-Shot` — **0.65s (39 frames @60fps)** | **5 Slash Apexes:** frames `5`, `12`, `19`, `26`, `33`
+- **Day-1 Fallback đang nối:** `backflip` (×2 lùi liên hoàn) → `jump` (bật cao lên không) → `sword_slash_outward` / `sword_slash_inward` / `sword_slash_rising_diag` / `sword_slash_down_diag` / `sword_slash_horizontal_wide` → `jumping_down` (tiếp đất).
+- **Keyframes (clip tối ưu lơ lửng không trung):** Giữ tư thế chân co nhẹ trên không (khinh công huyền không), cổ tay phải xoay liên hoàn chém 5 đường kiếm chéo cắt chữ X xuống mục tiêu (`-32° → +32° → -46° → +46° → chém ngang rộng kết liễu 0°`), tay trái kết Kiếm Quyết giữ thăng bằng trên không.
+
+### 7.5. `tvkp_ice_skate_glide` (*Tạp Tuyết Lược Ảnh* — Pha Lướt, P1)
+- **Loại & Thời lượng:** `Loop` — **0.40s (24 frames @60fps)**
+- **Tư thế:** Hạ thấp gối 35° kiểu trượt băng đen không ma sát, thân đổ trước 30°, kiếm giấu thẳng ra sau sát hông phải, tay trái kết Kiếm Quyết đưa nhẹ phía trước giữ thăng bằng.
+
+### 7.6. `tvkp_brake_pivot_sweep` (*Tạp Tuyết Lược Ảnh* — Pha Hãm & Quét, P1)
+- **Loại & Thời lượng:** `One-Shot` — **0.55s (33 frames @60fps)** | **Sweep Apex:** **0.18s (frame 11)**
+- **Keyframes:** `0–6f` gót chân trước ghì xuống hãm trượt → `6–16f` xoay hông 180° vung kiếm quét ngang 270° → `16–33f` hãm thế thấp và đứng dậy.
+
+### 7.7. `tvkp_sword_stillness_plant` (*Tuyết Vực Tĩnh Tâm* — P1)
+- **Loại & Thời lượng:** `One-Shot` — **0.70s (42 frames @60fps)** | **Ground Touch:** **0.30s (frame 18)**
+- **Keyframes:** `0–18f` đứng thẳng an tĩnh, nhẹ nhàng hạ mũi kiếm chạm xuống mặt đất phía trước; `18–32f` tay trái thu Kiếm Quyết về đan điền thở điều tức; `32–42f` nhấc kiếm về thế thủ.
+
+### 7.8. `tvkp_frost_three_stroke` (*Sơ Tuyết Điểm Kiếm* — P2 Polish)
+- **Loại & Thời lượng:** `One-Shot` — **0.72s (43 frames @60fps)** | **Hit Apexes:** frames `8`, `18`, `28`
+- **Keyframes:** Chém hất chéo lên 35° (`8f`) → chém ngược xuống 40° (`18f`) → đâm thẳng mũi kiếm một đường mảnh giữ nhẹ 0.10s (`28–34f`) → thu kiếm (`34–43f`).

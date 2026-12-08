@@ -383,16 +383,8 @@ static void VC_SandFunnel_Draw3D(Camera3D cam)
     SandFunnel_InitGpu();
     if (!s_sandFunnelGpuReady) return;
 
-    Matrix view = MatrixLookAt(cam.position, cam.target, cam.up);
-    float aspect = (float)GetScreenWidth() / (float)fmaxf((float)GetScreenHeight(), 1.0f);
-    Matrix projection;
-    if (cam.projection == CAMERA_ORTHOGRAPHIC) {
-        double top = cam.fovy * 0.5;
-        projection = MatrixOrtho(-top * aspect, top * aspect, -top, top, 0.0001, 150.0);
-    } else {
-        double top = tan(cam.fovy * 0.5 * DEG2RAD);
-        projection = MatrixFrustum(-top * aspect, top * aspect, -top, top, 1.0, 1000.0);
-    }
+    Matrix view = GetCameraMatrix(cam);
+    Matrix projection = rlGetMatrixProjection();
 
     Vector3 sunDir = Environment_GetSunDirection();
     if (Vector3LengthSqr(sunDir) < 1e-4f) sunDir = (Vector3){0.62f, 0.48f, -0.62f};
@@ -443,7 +435,7 @@ static void VC_SandFunnel_Draw3D(Camera3D cam)
             float scrollU  = (layer == 0) ? 0.82f : 1.18f;
             float scrollV  = (layer == 0) ? 0.52f : 0.72f;
             float shearSl  = (layer == 0) ? 3.40f : 4.20f;
-            float opacity  = f->cfg.opacity * ((layer == 0) ? 1.0f : 0.68f);
+            float opacity  = f->cfg.opacity * ((layer == 0) ? 1.10f : 0.56f);
             float eroMin   = (layer == 0) ? 0.18f : 0.30f;
             float eroMax   = (layer == 0) ? 0.74f : 0.80f;
             float fresPow  = (layer == 0) ? 1.30f : 1.65f;
