@@ -19,10 +19,15 @@
 #include "game/quest_datau.h"
 #include "game/horde_renderer.h"
 #include "open_world/ow_world.h"
+#include "open_world/ow_autonav.h"
+#include "open_world/ow_cultivation.h"
 #include "open_world/ow_loot.h"
+#include "open_world/ow_npc.h"
 #include "open_world/ow_quest_npc.h"
 #include "open_world/ow_sandbox_modes.h"
+#include "open_world/ow_story.h"
 #include "open_world/ow_weather.h"
+#include "skills/vo_hoc/vo_hoc_codex.h"
 #include "open_world/realms/ow_desert_earth.h"
 #include "open_world/realms/ow_song_quao.h"
 #include "open_world/realms/ow_wuxing_realms.h"
@@ -349,7 +354,9 @@ static const float INTRO_SECONDS = 2.0f;
 
 static int GameSkillElementByName(const char *name)
 {
-    if (!name) return 0;
+    if (!name || name[0] == '\0') return 0;
+    const VoHocSkillDef *vd = VoHoc_FindByName(name);
+    if (vd) return vd->element;
     if (strcmp(name, "INFERNO_SURGE") == 0 || strcmp(name, "FIRE") == 0) return 2;
     if (strcmp(name, "ICE_CRYSTAL_LANCE") == 0 || strcmp(name, "TIDAL_STREAM") == 0 ||
         strcmp(name, "WATER_STREAM") == 0) return 0;
@@ -413,10 +420,16 @@ static void ApplyModeBalanceToPlayer(int agentId)
         .damageTakenMult = dmgTaken,
         .manaRegenMult   = 1.0f + fmaxf(0.0f, ws.manaRegenBonus),
     };
+    if (s_mode == GAME_MODE_EXPLORE) {
+        OWCultivation_AccumulatePvEBonuses(&b);
+    }
     Entity_SetPvEBonuses(agentId, &b);
 }
 
-// Default loadout (keys 1-5) from PlayerProfile, falling back to 5 starter skills.
+// Default loadout (keys 1-7) from PlayerProfile.
+// In Open World Explore (story progression), a nameless character starts with empty
+// skill slots until Võ Học skills are organically learned; PvP/Boss/Sandbox always
+// retain full Lv.1 fair-play fallback loadouts.
 static void EquipDefaultLoadout(int agentId)
 {
     static const struct
@@ -433,8 +446,24 @@ static void EquipDefaultLoadout(int agentId)
         {"TTQP_TRIEU_TICH_LINH_TUYEN", 0}, // Thủy (Trợ 2)
     };
     const PlayerProfile *prof = PlayerProfile_GetGlobal();
+    bool strictExplore = (s_mode == GAME_MODE_EXPLORE) && !PlayerProfile_IsDevUnlockAll();
     for (int slot = 0; slot < AGENT_SKILL_SLOTS; slot++)
     {
+        if (strictExplore) {
+            if (!PlayerProfile_IsSlotUnlocked(slot, false)) {
+                Entity_SetEquippedSkill(agentId, slot, -1, 0);
+                continue;
+            }
+            const char *skName = (prof && prof->equippedSkillNames[slot][0] != '\0')
+                ? prof->equippedSkillNames[slot] : NULL;
+            int idx = skName ? Skill_GetIndexByName(skName) : -1;
+            if (idx >= 0 && PlayerProfile_IsSkillUnlocked(idx)) {
+                Entity_SetEquippedSkill(agentId, slot, idx, GameSkillElementByName(skName));
+            } else {
+                Entity_SetEquippedSkill(agentId, slot, -1, 0);
+            }
+            continue;
+        }
         const char *skName = (prof && prof->equippedSkillNames[slot][0] != '\0')
             ? prof->equippedSkillNames[slot] : kLoadout[slot].name;
         int idx = Skill_GetIndexByName(skName);
@@ -582,6 +611,7 @@ static void ResetMatch(PlayerEntity *player)
     ApplyModeBalanceToPlayer(player->agentId);
 
     Boss_ClearAll();
+    OWAutoNav_Cancel(NULL);
     PlayerProfile_FlushIfDirty(0.0f, true);
 }
 
@@ -1089,16 +1119,28 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             DaTau_Update(dt);
             if (s_exploreRealm >= 0 && s_exploreRealm <= 4) {
                 OW_Update(player, dt);
-                if (Entity_GetAgent(player->agentId))
+                int nextRealm = -1;
+                if (OW_ConsumeTravelRequest(&nextRealm) && nextRealm >= 0 && nextRealm <= 4) {
+                    s_exploreRealm = nextRealm;
+                    ResetMatch(player);
+                    return;
+                }
+                if (Entity_GetAgent(player->agentId)) {
+                    EquipDefaultLoadout(player->agentId);
                     ApplyModeBalanceToPlayer(player->agentId);
+                }
             }
             if (s_worldBossBanner > 0.0f) s_worldBossBanner -= dt;
-            if (IsKeyPressed(KEY_N)) {
+            if (IsKeyPressed(KEY_N) && !OW_IsBlockingGameplayInput()) {
                 DaTau_SkipWithToken();
             }
 
-            // World Boss Kỳ Ngộ Giang Hồ every 75s
-            if (!s_worldBossActive)
+            // World Boss Kỳ Ngộ Giang Hồ (only after Prologue & when no story boss/trial is active)
+            bool allowRandomWorldBoss = (PlayerProfile_HasStoryFlag(SFLAG_ACT1_COMPLETED) ||
+                                         PlayerProfile_IsDevUnlockAll()) &&
+                                        !OWCultivation_IsTrialActive() &&
+                                        !Boss_IsSlotAlive(0);
+            if (!s_worldBossActive && allowRandomWorldBoss)
             {
                 s_worldBossTimer -= dt;
                 if (s_worldBossTimer <= 0.0f)
@@ -1115,7 +1157,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     s_worldBossTimer = 75.0f;
                 }
             }
-            else if (!Boss_IsSlotAlive(0))
+            else if (s_worldBossActive && !Boss_IsSlotAlive(0))
             {
                 s_worldBossActive = false;
                 PlayerProfile *prof = PlayerProfile_GetGlobal();
@@ -1126,6 +1168,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 const Agent *pa0 = Entity_GetAgent(player->agentId);
                 if (pa0 && pa0->equippedSkills[0] >= 0)
                     PlayerProfile_AddSkillXp(pa0->equippedSkills[0], 250u);
+                if (pa0) OWCultivation_OnEnemyKilled(player->agentId, pa0->position, true, true);
+                OWStory_OnBossDefeated(-1);
                 DaTau_OnMonsterKilled(MONSTER_ELITE_GUARD, s_exploreRealm, true);
                 Net_HostNotifyKillReward(MONSTER_ELITE_GUARD, s_exploreRealm, true, 400, 250);
                 PlayerProfile_SaveGlobal();
@@ -1188,6 +1232,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                         }
                         if (kills[k].kind == MONSTER_ELITE_GUARD)
                             prof->elementalStones[s_exploreRealm % 5] += 1;
+                        OWCultivation_OnEnemyKilled(player->agentId, kills[k].pos,
+                                                    false, kills[k].kind == MONSTER_ELITE_GUARD);
                         DaTau_OnMonsterKilled((int)kills[k].kind, kills[k].element, false);
                         netGoldTotal += goldGain;
                         netXpTotal += (int)xpGain;
@@ -1551,7 +1597,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     UITouchSkillSlot touchSlots[7];
     BuildGameTouchSlots(player, touchSlots);
     int touchExtraSkillIdx = -1;
-    if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    bool owModalBlocked = (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         UI_PollTouchCombat(touchSlots, &s_gameTouchInput);
         if (s_gameTouchInput.joyActive)
@@ -1567,6 +1614,10 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         {
             intent.jump = true;
             intent.dash = true;
+        }
+        if (s_mode == GAME_MODE_EXPLORE) {
+            bool manualCam = IsKeyDown(KEY_Q) || IsKeyDown(KEY_E);
+            OWAutoNav_DriveIntent(player, &intent, &s_camAngle, manualCam, dt);
         }
         if (s_gameTouchInput.dodgePressed)
             intent.dash = true;
@@ -1588,7 +1639,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 
     // Module 9 auto-targeting: an incoming enemy projectile (đối-đòn) or
     // the boss overrides the raw mouse aim — mobile-first UX (thiết kế §XI).
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         static Vector2 s_worldTapDownPos = {0};
         static bool s_worldTapTracking = false;
@@ -1603,11 +1654,14 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             Vector2 up = GetMousePosition();
             float tdx = up.x - s_worldTapDownPos.x;
             float tdy = up.y - s_worldTapDownPos.y;
-            if (!s_gameTouchInput.pointerOverUI && (tdx * tdx + tdy * tdy) <= 18.0f * 18.0f)
+            if (!s_gameTouchInput.pointerOverUI && !WuxiaUI_IsPointInHudExclusion(up) &&
+                (tdx * tdx + tdy * tdy) <= 18.0f * 18.0f)
             {
                 bool handledTap = false;
                 if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4) {
-                    handledTap = OWQuestNpc_HandleTap(player->position, up, *camera);
+                    handledTap = OWNpc_HandleTap(player, up, *camera);
+                    if (!handledTap)
+                        handledTap = OWQuestNpc_HandleTap(player->position, up, *camera);
                     if (!handledTap)
                         handledTap = OWSandbox_HandleTap(player, up, *camera);
                 }
@@ -1932,6 +1986,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 
     // 4-Beat Martial Arts Combo (Stance-aware Sword vs Unarmed + Hit-Apex Sync)
     bool basicAttackPressed = (s_state == GAME_FIGHTING) && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
+                              !(s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput()) &&
                               intent.basicAttack > 0;
 
     if (basicAttackPressed)
@@ -2118,6 +2173,9 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
             s_remoteWardrobeWarmEpoch[i] = wardrobeEpoch;
         }
     }
+    if (s_mode == GAME_MODE_EXPLORE) {
+        OW_PrepareRender(frameDt, visit, userData);
+    }
 }
 
 void GameScreen_Draw3D(const PlayerEntity *player)
@@ -2297,6 +2355,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
     PlayerProfile *prof = PlayerProfile_GetGlobal();
+    bool owModalBlocked = (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
 
     if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
         if (WuxiaUI_DrawTagChip((Rectangle){ (float)sw - 116.0f * s, ctx->safeRect.y, 100.0f * s, 22.0f * s },
@@ -2311,7 +2370,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     // Register HUD corner exclusion zones so 3D projected NPC/Altar tags never collide with UI
     {
         Rectangle excl[4] = {
-            { ctx->safeRect.x - 8.0f, ctx->safeRect.y - 8.0f, 410.0f * s, 148.0f * s },
+            { ctx->safeRect.x - 8.0f, ctx->safeRect.y - 8.0f, 410.0f * s, 268.0f * s },
             { (float)sw - 280.0f * s, ctx->safeRect.y - 8.0f, 280.0f * s, 96.0f * s },
             { (float)sw * 0.5f - 210.0f * s, (float)sh - 90.0f * s, 420.0f * s, 90.0f * s },
             { (float)sw - 380.0f * s, (float)sh - 390.0f * s, 380.0f * s, 390.0f * s }
@@ -2365,13 +2424,27 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                                         prof->gold, prof->daTauPoints, prof->daTauStreak),
                              qx, qy + 30.0f * s, 10.5f * s, WUXIA_TEXT_MUTED);
 
-            // Lines 3-4: Borderless Quest Tracker with Jade Accent Hairline
+            // Lines 3-4: Clickable Borderless Dã Tẩu Quest Tracker with Jade Accent Hairline
             if (dq) {
+                bool dtNavActive = OWAutoNav_IsActive() && (OWAutoNav_GetSource() == AUTONAV_SOURCE_DATAU);
+                Rectangle dqRect = { qx - 4.0f * s, qy + 43.0f * s, 306.0f * s, 34.0f * s };
+                bool dqHov = CheckCollisionPointRec(ctx->pointerPos, dqRect);
+                if (dqHov || dtNavActive) {
+                    DrawRectangleRec(dqRect, dtNavActive ? (Color){ 18, 42, 34, 175 } : (Color){ 24, 32, 38, 160 });
+                    DrawRectangleLinesEx(dqRect, 1.1f, dtNavActive ? WUXIA_JADE : ColorAlpha(WUXIA_JADE, 0.7f));
+                }
                 WuxiaUI_DrawDiamond((Vector2){ qx + 5.0f * s, qy + 52.0f * s }, 3.8f * s, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
                 WuxiaUI_DrawText(dq->title, qx + 14.0f * s, qy + 45.0f * s, 13.0f * s, WUXIA_TEXT_PRIMARY);
+                WuxiaUI_DrawTextRight(dtNavActive ? "Đang Đi..." : "Tự Đi >",
+                                      dqRect.x + dqRect.width - 6.0f * s, qy + 46.0f * s, 10.2f * s,
+                                      dtNavActive ? WUXIA_GOLD_BRIGHT : WUXIA_JADE);
                 DrawRectangle((int)(qx + 4.0f * s), (int)(qy + 62.0f * s), 2, (int)(13.0f * s), ColorAlpha(WUXIA_JADE, 0.85f));
                 WuxiaUI_DrawText(TextFormat("%s (%d/%d)", dq->desc, dq->currentCount, dq->targetCount),
                                  qx + 14.0f * s, qy + 61.0f * s, 11.5f * s, WUXIA_JADE);
+                if (dqHov && ctx->pointerReleased && pa) {
+                    if (dtNavActive) OWAutoNav_Cancel("Đã dừng Tự Động Tìm Đường.");
+                    else OWAutoNav_Start(AUTONAV_SOURCE_DATAU, pa->position);
+                }
                 if (touchHud) {
                     if (WuxiaUI_DrawTagChip((Rectangle){ qx + 14.0f * s, qy + 79.0f * s, 112.0f * s, 20.0f * s },
                                             TextFormat("Đổi NV (%d)", prof->daTauTokens), WUXIA_GOLD, false)) {
@@ -2393,7 +2466,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 2. BOTTOM-CENTER: Minimalist Player Vitals (Sinh Lực, Chân Khí, Thể Lực, Potions) ---
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked) {
         bool useHeal = false, useMana = false;
         int healCnt = (s_mode == GAME_MODE_EXPLORE) ? prof->potions[POTION_HEAL_HP] : -1;
         int manaCnt = (s_mode == GAME_MODE_EXPLORE) ? prof->potions[POTION_RESTORE_MANA] : -1;
@@ -2573,7 +2646,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 6. TOP-RIGHT: Minimalist WWM Medallion Strip + Subtle Sub-line ---
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         static float s_hudFrameMsAvg = 16.6f;
         float curMs = GetFrameTime() * 1000.0f;
@@ -2674,7 +2747,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     EndMode2D();
     EndBlendMode();
 
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         UITouchSkillSlot touchSlots[7];
         BuildGameTouchSlots(player, touchSlots);

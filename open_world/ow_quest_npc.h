@@ -16,5 +16,6 @@ bool OWQuestNpc_HandleTap(Vector3 playerPos, Vector2 tapScreenPos, Camera3D cam)
 bool OWQuestNpc_GetEncounterGuideTarget(Vector3 playerPos, Vector3 *outPos);
 const char *OWQuestNpc_GetNearbyPrompt(Vector3 playerPos);
 int  OWQuestNpc_GetSteleAgentId(void);
+Vector3 OWQuestNpc_GetStelePos(void);
 
 #endif // OW_QUEST_NPC_H

@@ -309,10 +309,17 @@ add_executable(wuxing
     game/quest_datau.c
     game/horde_renderer.c
     open_world/ow_world.c
+    open_world/ow_autonav.c
+    open_world/ow_cultivation.c
     open_world/ow_loot.c
+    open_world/ow_npc.c
     open_world/ow_quest_npc.c
     open_world/ow_weather.c
     open_world/ow_sandbox_modes.c
+    open_world/ow_settlement.c
+    open_world/ow_story.c
+    open_world/ow_story_data.c
+    open_world/ow_story_ui.c
     open_world/realms/ow_desert_earth.c
     open_world/realms/ow_song_quao.c
     open_world/realms/ow_wuxing_realms.c

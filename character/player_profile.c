@@ -1,6 +1,7 @@
 // character/player_profile.c
 #include "character/player_profile.h"
 #include "skills/skill_manager.h"
+#include "skills/vo_hoc/vo_hoc_codex.h"
 #include "raylib.h"
 #include <ctype.h>
 #include <errno.h>
@@ -24,25 +25,16 @@ __attribute__((dllimport)) int __stdcall MoveFileExA(const char *, const char *,
 #include <sys/types.h>
 #endif
 
-/* Testing mode: unlock all registered martial arts skills even on existing saves. */
-#define PROFILE_TEST_UNLOCK_ALL_SKILLS 1
+/* Default to authentic Nameless Story progression; pass --unlock-all for dev testing. */
+#define PROFILE_TEST_UNLOCK_ALL_SKILLS 0
 
 static PlayerProfile s_profile = {0};
 static char s_savePath[256] = PLAYER_PROFILE_DEFAULT_SAVE_PATH;
 static bool s_initialized = false;
 static bool s_globalPersistenceEnabled = true;
+static bool s_devUnlockAll = (PROFILE_TEST_UNLOCK_ALL_SKILLS != 0);
 static bool s_dirty = false;
 static float s_dirtyFlushTimer = 0.0f;
-
-static const char *const kDefaultStarterSkills[PROFILE_SKILL_SLOTS] = {
-    "TTQP_PHA_LANG_QUYEN",
-    "TTQP_NGHICH_LUU_CAM_NA",
-    "TTQP_BANG_TRIEU_DAO_HAI",
-    "TTQP_HAN_UYEN_QUYEN_TOAN",
-    "TTQP_NO_HAI_LONG_QUYEN",
-    "TTQP_THUY_KINH_QUYEN_THUAN",
-    "TTQP_TRIEU_TICH_LINH_TUYEN"
-};
 
 static inline void CopyStrBounded(char *dst, size_t dstCap, const char *src) {
     if (!dst || dstCap == 0) return;
@@ -66,29 +58,40 @@ static uint32_t ComputeProfileHash(const PlayerProfile *p) {
 
 static void InitDefaultProfile(PlayerProfile *p) {
     memset(p, 0, sizeof(*p));
-    p->gold = 500;
+    p->profileVersion = PLAYER_PROFILE_VERSION;
+    p->storyModeActive = true;
+    p->gold = 30;
     p->daTauPoints = 0;
-    p->daTauTokens = 2;
+    p->daTauTokens = 0;
     p->herbs = 0;
-    p->potions[POTION_HEAL_HP] = 2;
-    p->potions[POTION_RESTORE_MANA] = 1;
+    p->potions[POTION_HEAL_HP] = 1;
+    p->potions[POTION_RESTORE_MANA] = 0;
     p->potions[POTION_EARTH_MIGHT] = 0;
     p->potions[POTION_SKILL_XP_BOOST] = 0;
+    p->potions[POTION_QI_ELIXIR] = 0;
     p->daTauStreak = 0;
     p->daTauTotalCompleted = 0;
+
+    p->cultivationRealm = (uint8_t)CULT_PHAM_NHAN;
+    p->cultivationQi = 0u;
+    p->activeTamPhapMain = -1;
+    p->activeTamPhapSub = -1;
+    p->unlockedTamPhapMask = 0u;
+    p->currentStoryQuestId = 0;
+    p->storyObjectiveProgress = 0;
+    p->unlockedLoreMask = 0u;
+    p->lastRealmId = 1; // Thanh Mộc Cốc (Sông Quao — Bạch Khê Thôn)
+    p->lastPosX = 0.0f;
+    p->lastPosZ = 0.0f;
 
     for (int i = 0; i < MAX_PROFILE_SKILLS; i++) {
         p->skillLevel[i] = 1;
         p->skillXp[i] = 0;
-        p->skillUnlocked[i] = true;
+        p->skillUnlocked[i] = s_devUnlockAll;
     }
 
     for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
-        CopyStrBounded(p->equippedSkillNames[s], PROFILE_SKILL_NAME_LEN, kDefaultStarterSkills[s]);
-        int idx = Skill_GetIndexByName(kDefaultStarterSkills[s]);
-        if (idx >= 0 && idx < MAX_PROFILE_SKILLS) {
-            p->skillUnlocked[idx] = true;
-        }
+        p->equippedSkillNames[s][0] = '\0';
     }
     p->integrityHash = ComputeProfileHash(p);
 }
@@ -266,6 +269,34 @@ static bool ParseUint32Token(const char *begin, const char *end, uint32_t *outVa
     return true;
 }
 
+static bool ParseSignedIntToken(const char *begin, const char *end, int *outVal) {
+    if (!begin || begin >= end) return false;
+    if (*begin != '-' && (*begin < '0' || *begin > '9')) return false;
+    errno = 0;
+    char *pEnd = NULL;
+    long long v = strtoll(begin, &pEnd, 10);
+    if (pEnd != end || errno == ERANGE) return false;
+    if (v < INT_MIN) v = INT_MIN;
+    if (v > INT_MAX) v = INT_MAX;
+    *outVal = (int)v;
+    return true;
+}
+
+static bool ParseFloatToken(const char *begin, const char *end, float *outVal) {
+    if (!begin || begin >= end) return false;
+    char buf[48];
+    size_t len = (size_t)(end - begin);
+    if (len == 0 || len >= sizeof(buf)) return false;
+    memcpy(buf, begin, len);
+    buf[len] = '\0';
+    errno = 0;
+    char *pEnd = NULL;
+    float v = strtof(buf, &pEnd);
+    if (pEnd != buf + len || errno == ERANGE || !isfinite(v)) return false;
+    *outVal = v;
+    return true;
+}
+
 static bool ParseSuffixIndex(const char *s, int maxCount, int *outIdx) {
     if (!s || *s < '0' || *s > '9') return false;
     int val = 0;
@@ -317,7 +348,11 @@ bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
             uint32_t uv = 0;
             int idx = 0;
 
-            if (strcmp(key, "gold") == 0) {
+            if (strcmp(key, "profileVersion") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.profileVersion = iv;
+            } else if (strcmp(key, "storyModeActive") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.storyModeActive = (iv != 0);
+            } else if (strcmp(key, "gold") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.gold = iv;
             } else if (strcmp(key, "daTauPoints") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauPoints = iv;
@@ -329,6 +364,49 @@ bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauStreak = iv;
             } else if (strcmp(key, "daTauTotalCompleted") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.daTauTotalCompleted = iv;
+            } else if (strcmp(key, "cultivationRealm") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    if (iv >= CULT_REALM_COUNT) iv = CULT_REALM_COUNT - 1;
+                    parsed.cultivationRealm = (uint8_t)iv;
+                }
+            } else if (strcmp(key, "cultivationQi") == 0) {
+                if (ParseUint32Token(valBegin, valEnd, &uv)) parsed.cultivationQi = uv;
+            } else if (strcmp(key, "activeTamPhapMain") == 0) {
+                if (ParseSignedIntToken(valBegin, valEnd, &iv)) {
+                    if (iv < -1 || iv >= PROFILE_MAX_TAM_PHAP) iv = -1;
+                    parsed.activeTamPhapMain = (int8_t)iv;
+                }
+            } else if (strcmp(key, "activeTamPhapSub") == 0) {
+                if (ParseSignedIntToken(valBegin, valEnd, &iv)) {
+                    if (iv < -1 || iv >= PROFILE_MAX_TAM_PHAP) iv = -1;
+                    parsed.activeTamPhapSub = (int8_t)iv;
+                }
+            } else if (strcmp(key, "unlockedTamPhapMask") == 0) {
+                if (ParseUint32Token(valBegin, valEnd, &uv)) parsed.unlockedTamPhapMask = uv;
+            } else if (strcmp(key, "currentStoryQuestId") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.currentStoryQuestId = iv;
+            } else if (strcmp(key, "storyObjectiveProgress") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.storyObjectiveProgress = iv;
+            } else if (strcmp(key, "unlockedLoreMask") == 0) {
+                if (ParseUint32Token(valBegin, valEnd, &uv)) parsed.unlockedLoreMask = uv;
+            } else if (strcmp(key, "lastRealmId") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.lastRealmId = (iv >= 0 && iv < 5) ? iv : 1;
+            } else if (strcmp(key, "lastPosX") == 0) {
+                float fv = 0.0f;
+                if (ParseFloatToken(valBegin, valEnd, &fv)) parsed.lastPosX = fv;
+            } else if (strcmp(key, "lastPosZ") == 0) {
+                float fv = 0.0f;
+                if (ParseFloatToken(valBegin, valEnd, &fv)) parsed.lastPosZ = fv;
+            } else if (strncmp(key, "storyFlag_", 10) == 0) {
+                if (ParseSuffixIndex(key + 10, PROFILE_STORY_FLAG_WORDS, &idx) &&
+                    ParseUint32Token(valBegin, valEnd, &uv)) {
+                    parsed.storyFlags[idx] = uv;
+                }
+            } else if (strncmp(key, "poiFlag_", 8) == 0) {
+                if (ParseSuffixIndex(key + 8, PROFILE_POI_FLAG_WORDS, &idx) &&
+                    ParseUint32Token(valBegin, valEnd, &uv)) {
+                    parsed.discoveredPois[idx] = uv;
+                }
             } else if (strcmp(key, "pvpMatchesToday") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.pvpMatchesToday = iv;
             } else if (strcmp(key, "pvpDayStamp") == 0) {
@@ -401,13 +479,19 @@ bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
         return false;
     }
 
-#if PROFILE_TEST_UNLOCK_ALL_SKILLS
-    int count = GetRegisteredSkillCount();
-    if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
-    for (int i = 0; i < count; i++) {
-        parsed.skillUnlocked[i] = true;
+    if (s_devUnlockAll) {
+        int count = GetRegisteredSkillCount();
+        if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
+        for (int i = 0; i < count; i++) {
+            parsed.skillUnlocked[i] = true;
+        }
     }
-#endif
+
+    if (parsed.profileVersion < PLAYER_PROFILE_VERSION) {
+        parsed.profileVersion = PLAYER_PROFILE_VERSION;
+        parsed.storyModeActive = true;
+        if (parsed.lastRealmId < 0 || parsed.lastRealmId >= 5) parsed.lastRealmId = 1;
+    }
 
     parsed.integrityHash = ComputeProfileHash(&parsed);
     *out = parsed;
@@ -486,12 +570,35 @@ bool PlayerProfile_SaveToFile(const PlayerProfile *p, const char *filePath) {
 
     uint32_t hash = ComputeProfileHash(p);
     fprintf(f, "{\n");
+    fprintf(f, "  \"profileVersion\": %d,\n", p->profileVersion > 0 ? p->profileVersion : PLAYER_PROFILE_VERSION);
+    fprintf(f, "  \"storyModeActive\": %d,\n", p->storyModeActive ? 1 : 0);
     fprintf(f, "  \"gold\": %d,\n", p->gold);
     fprintf(f, "  \"daTauPoints\": %d,\n", p->daTauPoints);
     fprintf(f, "  \"daTauTokens\": %d,\n", p->daTauTokens);
     fprintf(f, "  \"herbs\": %d,\n", p->herbs);
     fprintf(f, "  \"daTauStreak\": %d,\n", p->daTauStreak);
     fprintf(f, "  \"daTauTotalCompleted\": %d,\n", p->daTauTotalCompleted);
+    fprintf(f, "  \"cultivationRealm\": %u,\n", (unsigned int)p->cultivationRealm);
+    fprintf(f, "  \"cultivationQi\": %u,\n", (unsigned int)p->cultivationQi);
+    fprintf(f, "  \"activeTamPhapMain\": %d,\n", (int)p->activeTamPhapMain);
+    fprintf(f, "  \"activeTamPhapSub\": %d,\n", (int)p->activeTamPhapSub);
+    fprintf(f, "  \"unlockedTamPhapMask\": %u,\n", (unsigned int)p->unlockedTamPhapMask);
+    fprintf(f, "  \"currentStoryQuestId\": %d,\n", p->currentStoryQuestId);
+    fprintf(f, "  \"storyObjectiveProgress\": %d,\n", p->storyObjectiveProgress);
+    fprintf(f, "  \"unlockedLoreMask\": %u,\n", (unsigned int)p->unlockedLoreMask);
+    fprintf(f, "  \"lastRealmId\": %d,\n", p->lastRealmId);
+    fprintf(f, "  \"lastPosX\": %.2f,\n", p->lastPosX);
+    fprintf(f, "  \"lastPosZ\": %.2f,\n", p->lastPosZ);
+    for (int w = 0; w < PROFILE_STORY_FLAG_WORDS; w++) {
+        if (p->storyFlags[w] != 0u) {
+            fprintf(f, "  \"storyFlag_%d\": %u,\n", w, (unsigned int)p->storyFlags[w]);
+        }
+    }
+    for (int w = 0; w < PROFILE_POI_FLAG_WORDS; w++) {
+        if (p->discoveredPois[w] != 0u) {
+            fprintf(f, "  \"poiFlag_%d\": %u,\n", w, (unsigned int)p->discoveredPois[w]);
+        }
+    }
     for (int pt = 0; pt < POTION_TYPE_COUNT; pt++) {
         fprintf(f, "  \"potion_%d\": %d,\n", pt, p->potions[pt]);
     }
@@ -584,6 +691,28 @@ void PlayerProfile_SetGlobalPersistenceEnabled(bool enabled) {
     }
 }
 
+void PlayerProfile_SetDevUnlockAll(bool enabled) {
+    s_devUnlockAll = enabled;
+    if (enabled && s_initialized) {
+        int count = GetRegisteredSkillCount();
+        if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
+        for (int i = 0; i < count; i++) {
+            s_profile.skillUnlocked[i] = true;
+        }
+        s_profile.integrityHash = ComputeProfileHash(&s_profile);
+    }
+}
+
+bool PlayerProfile_IsDevUnlockAll(void) {
+    return s_devUnlockAll;
+}
+
+void PlayerProfile_ResetNewJourney(void) {
+    InitDefaultProfile(&s_profile);
+    s_initialized = true;
+    PlayerProfile_SaveGlobal();
+}
+
 bool PlayerProfile_SaveGlobal(void) {
     if (!s_initialized) return false;
     s_profile.integrityHash = ComputeProfileHash(&s_profile);
@@ -625,10 +754,138 @@ bool PlayerProfile_UnlockSkill(int skillIndex) {
     return true;
 }
 
+bool PlayerProfile_UnlockSkillByName(const char *skillName, bool autoEquip) {
+    if (!skillName || skillName[0] == '\0') return false;
+    int idx = Skill_GetIndexByName(skillName);
+    if (idx < 0 || idx >= MAX_PROFILE_SKILLS) return false;
+    bool newlyUnlocked = PlayerProfile_UnlockSkill(idx);
+    if (autoEquip) {
+        PlayerProfile *p = PlayerProfile_GetGlobal();
+        bool alreadyEquipped = false;
+        for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
+            if (strcmp(p->equippedSkillNames[s], skillName) == 0) {
+                alreadyEquipped = true;
+                break;
+            }
+        }
+        if (!alreadyEquipped) {
+            VoHocRole role = VoHoc_GetSkillRoleByName(skillName);
+            int startSlot = (role == VH_ROLE_SUPPORT) ? PROFILE_STRIKE_SLOTS : 0;
+            int endSlot   = (role == VH_ROLE_SUPPORT) ? PROFILE_SKILL_SLOTS : PROFILE_STRIKE_SLOTS;
+            for (int s = startSlot; s < endSlot; s++) {
+                if (PlayerProfile_IsSlotUnlocked(s, false) && p->equippedSkillNames[s][0] == '\0') {
+                    PlayerProfile_EquipSkillSlot(s, idx);
+                    break;
+                }
+            }
+        }
+    }
+    return newlyUnlocked;
+}
+
 bool PlayerProfile_IsSkillUnlocked(int skillIndex) {
+    if (s_devUnlockAll) return true;
     const PlayerProfile *p = PlayerProfile_GetGlobal();
     if (skillIndex < 0 || skillIndex >= MAX_PROFILE_SKILLS) return false;
     return p->skillUnlocked[skillIndex];
+}
+
+int PlayerProfile_CountUnlockedSkills(void) {
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    int total = GetRegisteredSkillCount();
+    if (total > MAX_PROFILE_SKILLS) total = MAX_PROFILE_SKILLS;
+    int cnt = 0;
+    for (int i = 0; i < total; i++) {
+        if (s_devUnlockAll || p->skillUnlocked[i]) cnt++;
+    }
+    return cnt;
+}
+
+int PlayerProfile_GetUnlockedSkillSlotCount(bool isPvP) {
+    if (isPvP || s_devUnlockAll) return PROFILE_SKILL_SLOTS;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    switch ((CultivationRealm)p->cultivationRealm) {
+        case CULT_PHAM_NHAN:  return 2; // 2 Strike slots (basic opening moves)
+        case CULT_LUYEN_KHI:  return 4; // 3 Strike + 1 Support (slot 5)
+        case CULT_HAU_THIEN:  return 6; // 4 Strike + 2 Support
+        default:              return PROFILE_SKILL_SLOTS; // Full 5 Strike + 2 Support
+    }
+}
+
+bool PlayerProfile_IsSlotUnlocked(int slot, bool isPvP) {
+    if (slot < 0 || slot >= PROFILE_SKILL_SLOTS) return false;
+    if (isPvP || s_devUnlockAll) return true;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    switch ((CultivationRealm)p->cultivationRealm) {
+        case CULT_PHAM_NHAN:
+            return (slot == 0 || slot == 1);
+        case CULT_LUYEN_KHI:
+            return (slot == 0 || slot == 1 || slot == 2 || slot == 5);
+        case CULT_HAU_THIEN:
+            return (slot <= 3 || slot == 5 || slot == 6);
+        default:
+            return true;
+    }
+}
+
+bool PlayerProfile_HasStoryFlag(int bit) {
+    if (bit < 0 || bit >= PROFILE_STORY_FLAG_WORDS * 32) return false;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return (p->storyFlags[bit / 32] & (UINT32_C(1) << (bit % 32))) != 0u;
+}
+
+void PlayerProfile_SetStoryFlag(int bit) {
+    if (bit < 0 || bit >= PROFILE_STORY_FLAG_WORDS * 32) return;
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    p->storyFlags[bit / 32] |= (UINT32_C(1) << (bit % 32));
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+}
+
+bool PlayerProfile_HasDiscoveredPoi(int bit) {
+    if (bit < 0 || bit >= PROFILE_POI_FLAG_WORDS * 32) return false;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return (p->discoveredPois[bit / 32] & (UINT32_C(1) << (bit % 32))) != 0u;
+}
+
+void PlayerProfile_MarkDiscoveredPoi(int bit) {
+    if (bit < 0 || bit >= PROFILE_POI_FLAG_WORDS * 32) return;
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    p->discoveredPois[bit / 32] |= (UINT32_C(1) << (bit % 32));
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+}
+
+bool PlayerProfile_HasLore(int bit) {
+    if (bit < 0 || bit >= 32) return false;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return (p->unlockedLoreMask & (UINT32_C(1) << bit)) != 0u;
+}
+
+void PlayerProfile_UnlockLore(int bit) {
+    if (bit < 0 || bit >= 32) return;
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    p->unlockedLoreMask |= (UINT32_C(1) << bit);
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+}
+
+bool PlayerProfile_HasTamPhap(int tamPhapId) {
+    if (tamPhapId < 0 || tamPhapId >= PROFILE_MAX_TAM_PHAP) return false;
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return (p->unlockedTamPhapMask & (UINT32_C(1) << tamPhapId)) != 0u;
+}
+
+bool PlayerProfile_UnlockTamPhap(int tamPhapId) {
+    if (tamPhapId < 0 || tamPhapId >= PROFILE_MAX_TAM_PHAP) return false;
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    uint32_t mask = UINT32_C(1) << tamPhapId;
+    if (p->unlockedTamPhapMask & mask) return false;
+    p->unlockedTamPhapMask |= mask;
+    if (p->activeTamPhapMain < 0) p->activeTamPhapMain = (int8_t)tamPhapId;
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+    return true;
 }
 
 uint32_t PlayerProfile_XpForNextLevel(int currentLevel) {

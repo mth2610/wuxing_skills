@@ -2,9 +2,18 @@
 // Data-driven configuration for Realm 3: Hoàng Thổ Đại Mạc (NINH_THUAN — Earth Element).
 // Zero engine logic here: tune weather, spawner presets, zones, and PvP rules purely via data.
 #include "open_world/realms/ow_desert_earth.h"
+#include "open_world/ow_cultivation.h"
+#include "open_world/ow_story.h"
+#include "skills/vo_hoc/vo_hoc_codex.h"
 
 static const OWRealmDef kDesertEarthRealm = {
     .realmId         = 3,
+    .realmNameVN     = "Hoàng Thổ Đại Mạc — Ninh Thuận",
+    .hubNameVN       = "Ốc Đảo Hoàng Sa [An Toàn]",
+    .recommendedRealm = CULT_HAU_THIEN,
+    .monsterHpScale  = 1.25f,
+    .monsterDmgScale = 1.15f,
+    .settlementKind  = OW_SETTLEMENT_OASIS_CARAVAN,
     .scaleWithMap    = true,
     .safeCenter      = { 170.68f, 0.0f, 230.41f },
     .safeRadius      = 22.0f,
@@ -13,6 +22,7 @@ static const OWRealmDef kDesertEarthRealm = {
     .stelePos        = { 157.5f,  0.0f, 219.0f  },
     .altarPos        = { 132.0f,  0.0f, 192.0f  }, // Tế Đàn Vạn Yêu tại Đồi Cát Phong Sa
     .duelBannerPos   = { 147.0f,  0.0f, 212.0f  }, // Cờ Tỉ Thí ngay rìa Ốc Đảo An Toàn
+    .waystonePos     = { 161.0f,  0.0f, 234.0f  },
     .defaultStartPos = { 160.0f,  0.0f, 222.0f  },
     .dunesCenter     = { 135.0f,  0.0f, 195.0f  },
     .canyonCenter    = { 94.10f,  0.0f, 150.0f  },
@@ -75,6 +85,61 @@ static const OWRealmDef kDesertEarthRealm = {
         { { 65.0f,  0.0f, 95.0f  }, 24.0f, 3, 36, 75, 3.3f, 16, 0.28f, 0.18f, 2 },
         { { 112.0f, 0.0f, 118.0f }, 22.0f, 3, 28, 60, 4.0f, 12, 0.22f, 0.15f, 1 },
         { { 142.0f, 0.0f, 148.0f }, 20.0f, 3, 24, 52, 4.4f, 10, 0.18f, 0.12f, 1 }
+    },
+    .linhMachCount = 2,
+    .linhMachs = {
+        { { 176.0f, 0.0f, 236.0f }, 4.6f, 3, 20, "Ốc Đảo Hoàng Thổ Linh Mạch" },
+        { { 98.0f,  0.0f, 146.0f }, 4.8f, 3, 21, "Thạch Lâm Địa Mạch" }
+    },
+    .steleCount = 2,
+    .martialSteles = {
+        {
+            .pos = { 92.0f, 0.0f, 148.0f }, .element = 3, .poiBit = 22,
+            .titleVN = "Cổ Bi Thạch Lâm — Bàn Thạch Bát Cực",
+            .inscriptionVN = "Khắc sâu vào đá đỏ: 'Thiết Sơn Khảo mượn thân làm núi, Thạch Trụ Xung Thiên dẫn địa chấn hất tung địch thủ'.",
+            .unlockSkillName = "BTBC_THIET_SON_KHAO",
+            .unlockSkillName2 = "BTBC_THACH_TRU_XUNG_THIEN",
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_BAN_THACH_BAT_CUC_QUYEN, .unlockLoreId = 6, .grantQi = 80u
+        },
+        {
+            .pos = { 68.0f, 0.0f, 100.0f }, .element = 3, .poiBit = 23,
+            .titleVN = "Bia Cổ Huyết Đạo — Băng Sơn Toái Chưởng",
+            .inscriptionVN = "Tuyệt kỹ tối thượng của Bát Cực Quyền: dồn ba tầng Chấn Ấn phá tan hộ giáp, dựng Hậu Thổ Trấn Nhạc Trận.",
+            .unlockSkillName = "BTBC_BANG_SON_TOAI_CHUONG",
+            .unlockSkillName2 = "BTBC_HAU_THO_TRAN_NHAC_TRAN",
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_BAN_THACH_BAT_CUC_QUYEN, .unlockLoreId = 7, .grantQi = 95u
+        }
+    },
+    .npcCount = 4,
+    .npcs = {
+        {
+            .npcId = NPC_THACH_LAO_HAN, .nameVN = "Thạch Lão Hán", .titleVN = "Bàn Thạch Thủ Vệ",
+            .role = OW_NPC_ROLE_STORY_MENTOR, .look = OW_NPC_LOOK_EARTH_MASTER,
+            .pos = { 166.5f, 0.0f, 229.0f }, .yawDeg = -135.0f, .requireStoryFlag = -1,
+            .ambientLineVN = "Bão cát Ninh Thuận khắc nghiệt lắm — giữ vững tấn pháp Bàn Thạch rồi hẵng tiến sâu vào Thạch Lâm!",
+            .teachSkillName = "BTBC_KHAI_SON_THACH_DAN", .teachMinRealm = CULT_LUYEN_KHI
+        },
+        {
+            .npcId = NPC_DATAU, .nameVN = "Sứ Giả Dã Tẩu", .titleVN = "Giang Hồ Bách Hiểu Sinh",
+            .role = OW_NPC_ROLE_DATAU, .look = OW_NPC_LOOK_DATAU_SAGE,
+            .pos = { 163.5f, 0.0f, 224.0f }, .yawDeg = 35.0f, .requireStoryFlag = -1,
+            .ambientLineVN = "Sa mạc Hoàng Thổ lắm kho báu bị cát vùi — nhận ủy thác Dã Tẩu để truy tìm đi!",
+            .teachSkillName = NULL, .teachMinRealm = 0
+        },
+        {
+            .npcId = NPC_ALCHEMIST, .nameVN = "Luyện Đan Sư", .titleVN = "Ốc Đảo Dược Phòng",
+            .role = OW_NPC_ROLE_ALCHEMIST, .look = OW_NPC_LOOK_ALCHEMIST,
+            .pos = { 168.0f, 0.0f, 226.5f }, .yawDeg = -45.0f, .requireStoryFlag = -1,
+            .ambientLineVN = "Hoàng Thổ Khoáng ở đây luyện được Hoàng Thổ Hộ Thể Đan rất lợi hại!",
+            .teachSkillName = NULL, .teachMinRealm = 0
+        },
+        {
+            .npcId = NPC_WAYSTONE, .nameVN = "Dịch Trạm Sứ", .titleVN = "Ngũ Hành Dịch Trạm",
+            .role = OW_NPC_ROLE_WAYSTONE, .look = OW_NPC_LOOK_WAYSTONE_COURIER,
+            .pos = { 161.5f, 0.0f, 233.0f }, .yawDeg = 140.0f, .requireStoryFlag = -1,
+            .ambientLineVN = "Lạc đà dịch trạm sẵn sàng đưa ngươi tới Mẫu Sơn, Lý Sơn hay về lại Sông Quao!",
+            .teachSkillName = NULL, .teachMinRealm = 0
+        }
     },
     .weatherProfileCount = 4,
     .weatherProfiles = {

@@ -1,6 +1,7 @@
 // open_world/ow_quest_npc.c
 #include "open_world/ow_quest_npc.h"
 #include "open_world/ow_loot.h"
+#include "open_world/ow_story.h"
 #include "ui/ui.h"
 #include "ui/ui_theme.h"
 #include "entities/entities.h"
@@ -41,6 +42,7 @@ static int   s_steleAgentId   = -1;
 static float s_steleHealDelay = 0.0f;
 static float s_stelePrevHp    = 10000.0f;
 static bool  s_npcDialogOpen  = false;
+static bool  s_useModularNpcs = false;
 
 static float DistXZ(Vector3 a, Vector3 b) {
     float dx = a.x - b.x, dz = a.z - b.z;
@@ -91,6 +93,7 @@ void OWQuestNpc_Init(const OWRealmDef *realm, bool spawnStele) {
     s_stelePos     = realm->stelePos;
     s_canyonCenter = realm->canyonCenter;
     s_dunesCenter  = realm->dunesCenter;
+    s_useModularNpcs = (realm->npcCount > 0);
 
     if (spawnStele) {
         Vector3 spStele = { s_stelePos.x, MapManager_GetGroundHeightAt(s_stelePos.x, s_stelePos.z), s_stelePos.z };
@@ -170,7 +173,7 @@ bool OWQuestNpc_TryInteract(Vector3 playerPos) {
     }
 
     if (DistXZ(playerPos, s_alchemistPos) <= 3.2f) {
-        UI_Hub_OpenModal(1);
+        UI_Hub_OpenModal(3);
         return true;
     }
 
@@ -263,6 +266,11 @@ const char *OWQuestNpc_GetNearbyPrompt(Vector3 playerPos) {
 }
 
 int OWQuestNpc_GetSteleAgentId(void) { return s_steleAgentId; }
+Vector3 OWQuestNpc_GetStelePos(void) {
+    Vector3 p = s_stelePos;
+    p.y = MapManager_GetGroundHeightAt(p.x, p.z);
+    return p;
+}
 
 void OWQuestNpc_Update(const Agent *pa, float dt) {
     if (s_steleAgentId >= 0) {
@@ -270,7 +278,8 @@ void OWQuestNpc_Update(const Agent *pa, float dt) {
         if (st) {
             if (st->health < s_stelePrevHp - 0.5f) {
                 float hit = s_stelePrevHp - st->health;
-                AddFloatingText(st->position, TextFormat("Bia Da: -%.0f DMG", hit), ORANGE, 15.0f, 1.0f);
+                AddFloatingText(st->position, TextFormat("Bia Luyện Công: -%.0f DMG", hit), ORANGE, 15.0f, 1.0f);
+                OWStory_OnDummyHit();
                 s_stelePrevHp = st->health;
                 s_steleHealDelay = 3.0f;
             }
@@ -336,8 +345,10 @@ void OWQuestNpc_Update(const Agent *pa, float dt) {
 }
 
 void OWQuestNpc_Draw3D(void) {
-    DrawNpcFigure(s_daTauPos, (Color){ 55, 110, 145, 255 }, (Color){ 210, 185, 120, 255 }, GOLD);
-    DrawNpcFigure(s_alchemistPos, (Color){ 55, 135, 85, 255 }, (Color){ 185, 225, 185, 255 }, GREEN);
+    if (!s_useModularNpcs) {
+        DrawNpcFigure(s_daTauPos, (Color){ 55, 110, 145, 255 }, (Color){ 210, 185, 120, 255 }, GOLD);
+        DrawNpcFigure(s_alchemistPos, (Color){ 55, 135, 85, 255 }, (Color){ 185, 225, 185, 255 }, GREEN);
+    }
 
     if (s_steleAgentId >= 0) {
         Vector3 sp = { s_stelePos.x, MapManager_GetGroundHeightAt(s_stelePos.x, s_stelePos.z), s_stelePos.z };
@@ -381,6 +392,7 @@ void OWQuestNpc_DrawHUD(const Agent *pa, Camera3D cam) {
     Vector3 camFwd = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     const float maxTagDistSq = 65.0f * 65.0f;
 
+    if (!s_useModularNpcs) {
     Vector3 dp = OW_GetDaTauNpcPos();
     Vector3 dpLabel = { dp.x, dp.y + 2.3f, dp.z };
     Vector3 toDp = Vector3Subtract(dpLabel, cam.position);
@@ -426,6 +438,7 @@ void OWQuestNpc_DrawHUD(const Agent *pa, Camera3D cam) {
                 WuxiaUI_DrawTextCentered(atag, ar, fs, (Color){ 140, 240, 175, (unsigned char)(255.0f * alphaScale) });
             }
         }
+    }
     }
 
     if (s_npcDialogOpen && q) {

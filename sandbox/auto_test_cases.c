@@ -16,9 +16,14 @@
 #include "game/match_layout.h"
 #include "game/quest_datau.h"
 #include "open_world/ow_world.h"
+#include "open_world/ow_autonav.h"
+#include "open_world/ow_cultivation.h"
+#include "open_world/ow_npc.h"
+#include "open_world/ow_story.h"
 #include "open_world/ow_weather.h"
 #include "open_world/ow_sandbox_modes.h"
 #include "open_world/realms/ow_desert_earth.h"
+#include "open_world/realms/ow_song_quao.h"
 #include "net/net_prediction.h"
 #include "ai/ai.h"
 #include "formations/formation_system.h"
@@ -2394,6 +2399,294 @@ static AutoTestResult AutoTest_MatchLayoutAndLaneAIStep(int frameInCase, char *o
   return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
 }
 
+static AutoTestResult AutoTest_OwProfileNamelessStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  bool prevDev = PlayerProfile_IsDevUnlockAll();
+  PlayerProfile_SetGlobalPersistenceEnabled(false);
+  PlayerProfile_SetDevUnlockAll(false);
+  PlayerProfile_ResetNewJourney();
+
+  PlayerProfile *p = PlayerProfile_GetGlobal();
+  ok &= AutoTest_ExpectTrue(p->cultivationRealm == CULT_PHAM_NHAN, "Nameless save starts at Phàm Nhân", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(p->cultivationQi == 0u, "Nameless save starts with 0 Qi", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(p->lastRealmId == 1, "Nameless save starts in Sông Quao (realmId=1)", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_CountUnlockedSkills() == 0, "Nameless save starts with 0 unlocked skills", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(p->equippedSkillNames[0][0] == '\0', "Nameless save starts with empty skill slot 0", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_GetUnlockedSkillSlotCount(false) == 2, "Phàm Nhân unlocks 2 slots in PvE", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_GetUnlockedSkillSlotCount(true) == PROFILE_SKILL_SLOTS, "PvP always has all 7 slots", outReason, outReasonSize);
+
+  // Verify JSON v2 roundtrip persistence to scratch temp file
+  p->cultivationRealm = CULT_HAU_THIEN;
+  p->cultivationQi = 315u;
+  PlayerProfile_UnlockTamPhap(TP_THANH_TAM_DAN_KHI);
+  PlayerProfile_SetStoryFlag(SFLAG_FAST_TRAVEL_OPEN);
+  PlayerProfile_MarkDiscoveredPoi(10);
+  PlayerProfile_UnlockLore(3);
+  PlayerProfile_UnlockSkillByName("TTC_BE_CAN_CHUONG", true);
+
+  const char *tmpPath = "autotest_output/test_profile_v2.json";
+  ok &= AutoTest_ExpectTrue(PlayerProfile_SaveToFile(p, tmpPath), "Save v2 profile JSON succeeds", outReason, outReasonSize);
+  PlayerProfile loaded = { 0 };
+  ok &= AutoTest_ExpectTrue(PlayerProfile_LoadFromFile(&loaded, tmpPath), "Load v2 profile JSON succeeds", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(loaded.cultivationRealm == CULT_HAU_THIEN, "Loaded realm matches Hậu Thiên", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(loaded.cultivationQi == 315u, "Loaded Qi matches 315", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(loaded.activeTamPhapMain == TP_THANH_TAM_DAN_KHI, "Loaded Main Tâm Pháp matches", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue((loaded.unlockedLoreMask & (1u << 3)) != 0u, "Loaded Lore bit preserved", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(strcmp(loaded.equippedSkillNames[0], "TTC_BE_CAN_CHUONG") == 0, "Auto-equipped learned skill preserved", outReason, outReasonSize);
+  remove(tmpPath);
+
+  Entity_ClearPlayableRect();
+  PlayerProfile_SetDevUnlockAll(prevDev);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
+static AutoTestResult AutoTest_OwCultivationPvpIsolationStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  bool prevDev = PlayerProfile_IsDevUnlockAll();
+  PlayerProfile_SetGlobalPersistenceEnabled(false);
+  PlayerProfile_SetDevUnlockAll(false);
+  PlayerProfile_ResetNewJourney();
+
+  PlayerProfile *p = PlayerProfile_GetGlobal();
+  p->cultivationRealm = CULT_TIEN_THIEN;
+  PlayerProfile_UnlockTamPhap(TP_HAU_THO_BAT_DONG);
+  PlayerProfile_UnlockTamPhap(TP_LIET_DUONG_PHAN_HUYET);
+  OWCultivation_EquipTamPhap(TP_HAU_THO_BAT_DONG, false);
+  OWCultivation_EquipTamPhap(TP_LIET_DUONG_PHAN_HUYET, true);
+
+  AgentPvEBonuses b = { .moveSpeedMult = 1.0f, .damageOutMult = 1.0f, .damageTakenMult = 1.0f, .manaRegenMult = 1.0f };
+  OWCultivation_AccumulatePvEBonuses(&b);
+  ok &= AutoTest_ExpectTrue(b.bonusMaxHealth > 120.0f, "Tiên Thiên + Main/Sub Tâm Pháp adds >120 PvE HP", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(b.damageOutMult > 1.40f, "Tiên Thiên + Tâm Pháp boosts PvE damageOutMult", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(b.damageTakenMult < 0.80f, "Tiên Thiên + Hậu Thổ reduces PvE damageTakenMult", outReason, outReasonSize);
+
+  // Verify PvP normalization clears bonuses cleanly
+  int aid = Entity_SpawnAgent((Vector3){ 0, 0, 0 }, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
+  Entity_SetPvEBonuses(aid, &b);
+  ok &= AutoTest_ExpectTrue(Entity_GetAgent(aid)->maxHealth > 200.0f, "PvE bonuses increase agent maxHealth", outReason, outReasonSize);
+  Entity_SetPvEBonuses(aid, NULL);
+  ok &= AutoTest_ExpectTrue(fabsf(Entity_GetAgent(aid)->maxHealth - 100.0f) < 0.1f, "PvP clears cultivation bonuses back to 100 HP", outReason, outReasonSize);
+  Entity_ApplyDamage(aid, 1e9f, (Vector3){ 0 });
+
+  Entity_ClearPlayableRect();
+  PlayerProfile_SetDevUnlockAll(prevDev);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
+static AutoTestResult AutoTest_OwStoryAct1FlowStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  bool prevDev = PlayerProfile_IsDevUnlockAll();
+  PlayerProfile_SetGlobalPersistenceEnabled(false);
+  PlayerProfile_SetDevUnlockAll(false);
+  PlayerProfile_ResetNewJourney();
+
+  OW_Init(OWRealm_GetSongQuao(1), false);
+  const StoryQuestDef *q0 = OWStory_GetActiveQuest();
+  ok &= AutoTest_ExpectTrue(q0 != NULL && q0->questId == 0, "Act I starts at Q00 Sương Sớm Bạch Khê", outReason, outReasonSize);
+
+  // Step through Q00 dialogue with Trần Mộc Bá
+  OWStory_TryInteractNpc(NPC_TRAN_MOC_BA, NULL, s_player);
+  ok &= AutoTest_ExpectTrue(OWStory_IsDialogueOpen(), "Interacting with Trần Mộc Bá opens dialogue", outReason, outReasonSize);
+  for (int i = 0; i < 12 && OWStory_IsDialogueOpen(); i++) OWStory_AdvanceDialogue(0);
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 1, "Q00 advances to Q01 Quyền Cước Nhập Môn", outReason, outReasonSize);
+
+  // Hit training dummy 3 times -> Q02
+  OWStory_OnDummyHit();
+  OWStory_OnDummyHit();
+  OWStory_OnDummyHit();
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 2, "3 dummy hits advance Q01 -> Q02", outReason, outReasonSize);
+
+  // Talk to A Thanh -> Q03
+  OWStory_TryInteractNpc(NPC_A_THANH, NULL, s_player);
+  for (int i = 0; i < 8 && OWStory_IsDialogueOpen(); i++) OWStory_AdvanceDialogue(0);
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 3, "A Thanh dialogue advances Q02 -> Q03", outReason, outReasonSize);
+
+  // Harvest 2 herbs -> unlocks Thanh Tâm Dẫn Khí Quyết & advances to Q04
+  OWStory_OnNodeHarvested(2);
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 4, "Harvesting 2 nodes advances Q03 -> Q04", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_HasTamPhap(TP_THANH_TAM_DAN_KHI), "Q03 grants starter Tâm Pháp", outReason, outReasonSize);
+
+  // Breakthrough to Luyện Khí -> advances to Q05
+  PlayerProfile_GetGlobal()->cultivationRealm = CULT_LUYEN_KHI;
+  OWStory_OnBreakthrough(CULT_LUYEN_KHI);
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 5, "Breakthrough advances Q04 -> Q05", outReason, outReasonSize);
+
+  // Verify Q06 awards first Võ Học skill & opens Fast Travel + Dã Tẩu
+  PlayerProfile_GetGlobal()->currentStoryQuestId = 6;
+  OWStory_TryInteractNpc(NPC_TRAN_MOC_BA, NULL, s_player);
+  for (int i = 0; i < 12 && OWStory_IsDialogueOpen(); i++) OWStory_AdvanceDialogue(0);
+  ok &= AutoTest_ExpectTrue(OWStory_GetActiveQuest()->questId == 7, "Q06 dialogue advances to Q07", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_HasStoryFlag(SFLAG_FAST_TRAVEL_OPEN), "Q06 opens Dịch Trạm fast travel", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_HasStoryFlag(SFLAG_DATAU_UNLOCKED), "Q06 unlocks Dã Tẩu commissions", outReason, outReasonSize);
+  int firstSkill = Skill_GetIndexByName("TTC_BE_CAN_CHUONG");
+  ok &= AutoTest_ExpectTrue(firstSkill >= 0 && PlayerProfile_IsSkillUnlocked(firstSkill), "Q06 unlocks first Võ Học skill TTC_BE_CAN_CHUONG", outReason, outReasonSize);
+
+  Entity_ClearPlayableRect();
+  PlayerProfile_SetDevUnlockAll(prevDev);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
+static AutoTestResult AutoTest_OwAutoNavQuestFlowStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  bool prevDev = PlayerProfile_IsDevUnlockAll();
+  PlayerProfile_SetGlobalPersistenceEnabled(false);
+  PlayerProfile_SetDevUnlockAll(false);
+  PlayerProfile_ResetNewJourney();
+
+  OW_Init(OWRealm_GetSongQuao(1), false);
+  Vector3 npcPos = { 0 };
+  ok &= AutoTest_ExpectTrue(OWNpc_GetNpcPosition(NPC_TRAN_MOC_BA, &npcPos), "Trần Mộc Bá NPC position found", outReason, outReasonSize);
+
+  // Isolate from any earlier failing test (e.g. leftover wardrobe modal or stale agent state)
+  UI_Wardrobe_Close();
+  Control_SetMoveSpeedMult(1.0f);
+  Entity_SetPlayableRect(-1000.0f, 1000.0f, -1000.0f, 1000.0f);
+  Vector3 startPos = { npcPos.x + 12.0f, MapManager_GetGroundHeightAt(npcPos.x + 12.0f, npcPos.z), npcPos.z };
+  int savedAgentId = s_player->agentId;
+  int testAgentId = Entity_SpawnAgent(startPos, 100.0f, 1, TEAM_ALLY, ARCH_HERO);
+  ok &= AutoTest_ExpectTrue(testAgentId >= 0, "Spawned fresh hero agent for AutoNav test", outReason, outReasonSize);
+  s_player->agentId = testAgentId;
+  s_player->position = startPos;
+  Control_Init(testAgentId);
+
+  ok &= AutoTest_ExpectTrue(OWAutoNav_Start(AUTONAV_SOURCE_STORY, startPos), "AutoNav starts for Q00 Story quest", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(OWAutoNav_IsActive(), "AutoNav is active after start", outReason, outReasonSize);
+
+  // Step auto-navigation up to 240 frames (4s simulated @ 60Hz)
+  float camAngle = 0.0f;
+  const float dt = 1.0f / 60.0f;
+  for (int f = 0; f < 240 && OWAutoNav_IsActive(); f++) {
+    PlayerIntent intent = { .castSkillSlot = -1 };
+    OWAutoNav_DriveIntent(s_player, &intent, &camAngle, false, dt);
+    Control_Apply(&intent, dt);
+    Entity_Update(dt);
+    const Agent *pa = Entity_GetAgent(testAgentId);
+    if (pa) s_player->position = pa->position;
+  }
+
+  ok &= AutoTest_ExpectTrue(!OWAutoNav_IsActive(), "AutoNav stops cleanly upon arriving at Trần Mộc Bá", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(OWStory_IsDialogueOpen(), "Arriving at Story NPC auto-opens dialogue", outReason, outReasonSize);
+  OWStory_CloseDialogue();
+
+  // Verify instant manual WASD override cancels AutoNav on first frame
+  Entity_SetPosition(testAgentId, startPos);
+  s_player->position = startPos;
+  ok &= AutoTest_ExpectTrue(OWAutoNav_Start(AUTONAV_SOURCE_STORY, startPos), "AutoNav restarts for override test", outReason, outReasonSize);
+  PlayerIntent manualIntent = { .moveDir = { 1.0f, 0.0f }, .castSkillSlot = -1 };
+  OWAutoNav_DriveIntent(s_player, &manualIntent, &camAngle, false, dt);
+  ok &= AutoTest_ExpectTrue(!OWAutoNav_IsActive(), "Manual WASD input cancels AutoNav immediately", outReason, outReasonSize);
+
+  Entity_ApplyDamage(testAgentId, 1e9f, (Vector3){ 0 });
+  s_player->agentId = savedAgentId;
+  Entity_ClearPlayableRect();
+  PlayerProfile_SetDevUnlockAll(prevDev);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
+static AutoTestResult AutoTest_OwAutoNavLakeAvoidanceStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  int prevMap = MapManager_GetActiveIndex();
+  MapScaleMode prevScale = MapManager_GetScaleMode();
+
+  // Load real SONG_QUAO DEM map at Open-World 4x scale
+  MapManager_SetScaleMode(MAP_SCALE_OPEN_WORLD);
+  int sqIdx = -1;
+  for (int i = 0; i < MapManager_GetCount(); i++) {
+    if (strcmp(MapManager_GetName(i), "SONG_QUAO") == 0) { sqIdx = i; break; }
+  }
+  ok &= AutoTest_ExpectTrue(sqIdx >= 0, "SONG_QUAO map registered", outReason, outReasonSize);
+  if (sqIdx < 0) return AUTOTEST_FAIL;
+  MapManager_SetActiveIndex(sqIdx);
+
+  float minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+  if (MapManager_GetActivePlayableRect(&minX, &maxX, &minZ, &maxZ)) {
+    Entity_SetPlayableRect(minX, maxX, minZ, maxZ);
+  } else {
+    Entity_SetPlayableRect(-2000.0f, 2000.0f, -2000.0f, 2000.0f);
+  }
+
+  UI_Wardrobe_Close();
+  Control_SetMoveSpeedMult(1.0f);
+  OWAutoNav_Init();
+  OWAutoNav_RebuildNavGrid();
+
+  // Two dry banks across Hồ Sông Quao (straight chord passes straight through deep lake water!)
+  float s = MapManager_GetWorldScaleXZ();
+  Vector3 startPos = { 150.0f * s, 0.0f, 246.0f * s };
+  startPos.y = MapManager_GetGroundHeightAt(startPos.x, startPos.z);
+  Vector3 goalPos  = { 172.0f * s, 0.0f, 208.0f * s };
+  goalPos.y = MapManager_GetGroundHeightAt(goalPos.x, goalPos.z);
+
+  int savedAgentId = s_player->agentId;
+  int testAgentId = Entity_SpawnAgent(startPos, 100.0f, 1, TEAM_ALLY, ARCH_HERO);
+  ok &= AutoTest_ExpectTrue(testAgentId >= 0, "Spawned hero on SW bank of Song Quao Lake", outReason, outReasonSize);
+  s_player->agentId = testAgentId;
+  s_player->position = startPos;
+  Control_Init(testAgentId);
+
+  ok &= AutoTest_ExpectTrue(OWAutoNav_StartToPoint(goalPos, "Bờ Bắc Hồ Sông Quao", 3.2f, startPos),
+                            "A* AutoNav starts across Song Quao Lake", outReason, outReasonSize);
+  int wpCount = OWAutoNav_GetWaypointCount();
+  ok &= AutoTest_ExpectTrue(wpCount >= 2, "A* generated multi-waypoint shoreline detour around lake", outReason, outReasonSize);
+
+  float camAngle = 0.0f;
+  const float dt = 1.0f / 60.0f;
+  float maxDepthSeen = 0.0f;
+  int reversals = 0;
+  Vector2 prevDir = { 0.0f, 0.0f };
+  bool hasPrevDir = false;
+
+  for (int f = 0; f < 3000 && OWAutoNav_IsActive(); f++) {
+    PlayerIntent intent = { .castSkillSlot = -1 };
+    OWAutoNav_DriveIntent(s_player, &intent, &camAngle, false, dt);
+    float dlen = hypotf(intent.moveDir.x, intent.moveDir.y);
+    if (dlen > 0.1f) {
+      Vector2 nd = { intent.moveDir.x / dlen, intent.moveDir.y / dlen };
+      if (hasPrevDir) {
+        float dot = prevDir.x * nd.x + prevDir.y * nd.y;
+        if (dot < -0.5f) reversals++; // >120 deg whip reversal
+      }
+      prevDir = nd;
+      hasPrevDir = true;
+    }
+    Control_Apply(&intent, dt);
+    Entity_Update(dt);
+    const Agent *pa = Entity_GetAgent(testAgentId);
+    if (pa) {
+      s_player->position = pa->position;
+      float sy = 0.0f, wd = 0.0f;
+      if (MapManager_GetWaterInfoAt(pa->position.x, pa->position.z, &sy, &wd) && wd > maxDepthSeen) {
+        maxDepthSeen = wd;
+      }
+    }
+  }
+
+  float finalDist = hypotf(s_player->position.x - goalPos.x, s_player->position.z - goalPos.z);
+  ok &= AutoTest_ExpectTrue(!OWAutoNav_IsActive() && finalDist <= 4.5f,
+                            "Hero reached opposite shore cleanly via A* detour", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(maxDepthSeen <= 0.65f,
+                            "Hero avoided deep lake water (depth <= 0.65m)", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(reversals == 0,
+                            "Zero >120-deg spinning/whip reversals along route", outReason, outReasonSize);
+
+  Entity_ApplyDamage(testAgentId, 1e9f, (Vector3){ 0 });
+  s_player->agentId = savedAgentId;
+  Entity_ClearPlayableRect();
+  MapManager_SetScaleMode(prevScale);
+  MapManager_SetActiveIndex(prevMap);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
 void AutoTestCases_Register(PlayerEntity *player)
 {
   s_player = player;
@@ -2437,5 +2730,10 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("liquid_swe_wiring", AutoTest_LiquidSweWiringStep, 5);
   AutoTest_Register("bot_utility_ai", AutoTest_BotUtilityAIStep, 5);
   AutoTest_Register("match_layout_and_lane_ai", AutoTest_MatchLayoutAndLaneAIStep, 5);
+  AutoTest_Register("ow_profile_nameless", AutoTest_OwProfileNamelessStep, 5);
+  AutoTest_Register("ow_cultivation_pvp_isolation", AutoTest_OwCultivationPvpIsolationStep, 5);
+  AutoTest_Register("ow_story_act1_flow", AutoTest_OwStoryAct1FlowStep, 5);
+  AutoTest_Register("ow_autonav_quest_flow", AutoTest_OwAutoNavQuestFlowStep, 5);
+  AutoTest_Register("ow_autonav_lake_avoidance", AutoTest_OwAutoNavLakeAvoidanceStep, 5);
 }
 

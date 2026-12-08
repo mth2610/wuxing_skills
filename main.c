@@ -599,6 +599,8 @@ int main(int argc, char **argv) {
           exploreRealmArg = atoi(argv[++i]);
       else if (strcmp(argv[i], "--explore-frames") == 0 && i + 1 < argc)
           exploreMaxFrames = atoi(argv[++i]);
+      else if (strcmp(argv[i], "--unlock-all") == 0)
+          PlayerProfile_SetDevUnlockAll(true);
       else if (strcmp(argv[i], "--render-vfx") == 0 && i + 1 < argc) {
           const char *arg = argv[++i];
           char *end = NULL;

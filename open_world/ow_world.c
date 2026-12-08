@@ -1,8 +1,14 @@
 // open_world/ow_world.c
 #include "open_world/ow_world.h"
+#include "open_world/ow_autonav.h"
+#include "open_world/ow_cultivation.h"
 #include "open_world/ow_loot.h"
+#include "open_world/ow_npc.h"
 #include "open_world/ow_quest_npc.h"
 #include "open_world/ow_sandbox_modes.h"
+#include "open_world/ow_settlement.h"
+#include "open_world/ow_story.h"
+#include "open_world/ow_story_ui.h"
 #include "open_world/ow_weather.h"
 #include "ai/ai.h"
 #include "boss/boss_system.h"
@@ -192,7 +198,21 @@ void OW_TriggerSandstormEvent(void) {
 void OW_SyncQuestEncounter(void) { OWQuestNpc_SyncEncounter(); }
 
 Vector3 OW_GetGuideTarget(Vector3 playerPos) {
+    if (OWAutoNav_IsActive()) {
+        Vector3 navWp = { 0 };
+        if (OWAutoNav_GetCurrentWaypoint(&navWp)) return navWp;
+    }
+
     const DaTauQuest *q = DaTau_GetCurrent();
+    bool daTauBusy = (q && (q->phase == DATAU_PHASE_IN_PROGRESS || q->phase == DATAU_PHASE_READY_RETURN));
+    if (!daTauBusy) {
+        const StoryQuestDef *sq = OWStory_GetActiveQuest();
+        if (sq && sq->realmId == s_realm.realmId) {
+            Vector3 storyPos = { 0 };
+            if (OWStory_GetGuideTarget(playerPos, &storyPos)) return storyPos;
+        }
+    }
+
     if (!q || q->phase == DATAU_PHASE_WAIT_ACCEPT || q->phase == DATAU_PHASE_READY_RETURN) {
         return OW_GetDaTauNpcPos();
     }
@@ -287,6 +307,9 @@ static void UsePotionKey(PlayerEntity *player, PotionType type) {
     } else if (type == POTION_SKILL_XP_BOOST) {
         s_xpBoostTimer = 90.0f;
         AddFloatingText(pa->position, "NGO DAO LINH TRA (x2 XP SKILL, 90s)", (Color){ 140, 255, 220, 255 }, 16.0f, 1.8f);
+    } else if (type == POTION_QI_ELIXIR) {
+        OWCultivation_AddQi(65u, pa->position, true);
+        AddFloatingText(pa->position, "+65 CHAN KHI (TU KHI DAN)", (Color){ 110, 245, 200, 255 }, 16.0f, 1.8f);
     }
     PlayerProfile_SaveGlobal();
 }
@@ -300,6 +323,7 @@ static void ScaleRealmXZ(OWRealmDef *r, float s) {
     r->stelePos.x *= s; r->stelePos.z *= s;
     r->altarPos.x *= s; r->altarPos.z *= s;
     r->duelBannerPos.x *= s; r->duelBannerPos.z *= s;
+    r->waystonePos.x *= s; r->waystonePos.z *= s;
     r->defaultStartPos.x *= s; r->defaultStartPos.z *= s;
     r->dunesCenter.x *= s; r->dunesCenter.z *= s;
     r->canyonCenter.x *= s; r->canyonCenter.z *= s;
@@ -320,6 +344,15 @@ static void ScaleRealmXZ(OWRealmDef *r, float s) {
     for (int i = 0; i < r->hordeZoneCount && i < OW_MAX_CAMPS; i++) {
         r->hordeZones[i].center.x *= s; r->hordeZones[i].center.z *= s;
         r->hordeZones[i].radius   *= s;
+    }
+    for (int i = 0; i < r->linhMachCount && i < OW_MAX_LINH_MACHS; i++) {
+        r->linhMachs[i].pos.x *= s; r->linhMachs[i].pos.z *= s;
+    }
+    for (int i = 0; i < r->steleCount && i < OW_MAX_STELES; i++) {
+        r->martialSteles[i].pos.x *= s; r->martialSteles[i].pos.z *= s;
+    }
+    for (int i = 0; i < r->npcCount && i < OW_MAX_NPCS; i++) {
+        r->npcs[i].pos.x *= s; r->npcs[i].pos.z *= s;
     }
 }
 
@@ -354,6 +387,12 @@ void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
     OWQuestNpc_Init(&s_realm, spawnCamps);
     OWWeather_Init(&s_realm);
     OWSandbox_Init(&s_realm);
+    OWCultivation_Init(&s_realm);
+    OWSettlement_Init(&s_realm);
+    OWNpc_Init(&s_realm);
+    OWStory_Init(&s_realm, spawnCamps);
+    OWAutoNav_Init();
+    OWAutoNav_RebuildNavGrid();
 
     s_windSurgeCount = s_realm.windSurgeCount;
     if (s_windSurgeCount > OW_MAX_WIND_SURGES) s_windSurgeCount = OW_MAX_WIND_SURGES;
@@ -383,7 +422,19 @@ void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
         }
     }
 
-    OW_SetBanner("THEO LUONG GIO DAN LOI DEN GAP DA TAU [!] NHAN NHIEM VU!", 4.5f);
+    const PlayerProfile *prof = PlayerProfile_GetGlobal();
+    if (s_realm.recommendedRealm > (int)prof->cultivationRealm) {
+        OW_SetBanner(TextFormat("CẢNH BÁO UY ÁP: %s (Khuyến nghị: %s) — Hành sự cẩn trọng!",
+                                s_realm.realmNameVN ? s_realm.realmNameVN : "Vùng Hung Hiểm",
+                                OWCultivation_GetRealmName(s_realm.recommendedRealm)), 5.0f);
+    } else {
+        const StoryQuestDef *sq = OWStory_GetActiveQuest();
+        if (sq && sq->objectiveTextVN) {
+            OW_SetBanner(sq->objectiveTextVN, 4.5f);
+        } else {
+            OW_SetBanner("THEO LUỒNG GIÓ DẪN LỐI [C] KHÁM PHÁ NGŨ HÀNH GIANG HỒ!", 4.5f);
+        }
+    }
 }
 
 void OW_Update(PlayerEntity *player, float dt) {
@@ -584,6 +635,9 @@ void OW_Update(PlayerEntity *player, float dt) {
     const Agent *pa = player ? Entity_GetAgent(player->agentId) : NULL;
     OWLoot_Update(pa, dt);
     OWQuestNpc_Update(pa, dt);
+    OWNpc_Update(pa, dt);
+    OWCultivation_Update(player, dt);
+    OWStory_Update(player, dt);
     if (!pa) return;
 
     s_lastPlayerPos = pa->position;
@@ -642,6 +696,7 @@ void OW_Update(PlayerEntity *player, float dt) {
             } else if (!vic && evs[i].otherAgentId != steleId) {
                 s_killStreak++;
                 s_killStreakTimer = 6.0f;
+                OWCultivation_OnEnemyKilled(player->agentId, evs[i].clashPoint, false, false);
                 if (s_killStreak >= 3) {
                     AddFloatingText(evs[i].clashPoint, TextFormat("LIEN TRAM x%d!", s_killStreak),
                                     GOLD, 18.0f, 1.4f);
@@ -649,12 +704,28 @@ void OW_Update(PlayerEntity *player, float dt) {
             }
         } else if (evs[i].outcome == CLASH_A_WINS && pa->lastCastSkillIndex >= 0) {
             GrantSkillXpWithFeedback(pa->lastCastSkillIndex, 12u, evs[i].clashPoint);
+            OWCultivation_AddQi(10u, evs[i].clashPoint, false);
+        }
+    }
+
+    if (OWStoryUI_IsBlockingInput()) return;
+
+    OWAutoNav_ConsumePendingRequest(pa->position);
+
+    if (IsKeyPressed(KEY_X)) {
+        if (OWAutoNav_IsActive()) {
+            OWAutoNav_Cancel("Đã dừng Tự Động Tìm Đường.");
+        } else {
+            OWAutoNav_StartAutoPriority(pa->position);
         }
     }
 
     if (IsKeyPressed(KEY_F) || s_touchInteractReq) {
         s_touchInteractReq = false;
-        if (!OWSandbox_TryInteract(player)) {
+        if (!OWNpc_TryInteract(player) &&
+            !OWCultivation_TryInteract(player) &&
+            !OWStory_TryInteractStele(player) &&
+            !OWSandbox_TryInteract(player)) {
             OW_TryInteractNearest(pa->position);
         }
     }
@@ -722,12 +793,30 @@ static void DrawSafeZoneRingCached(void) {
     }
 }
 
+void OW_PrepareRender(float dt, ModularPreparedMeshFn visit, void *userData) {
+    if (!s_hasRealm) return;
+    OWNpc_PrepareRender(dt, visit, userData);
+}
+
+bool OW_IsBlockingGameplayInput(void) {
+    return OWStoryUI_IsBlockingInput();
+}
+
+bool OW_ConsumeTravelRequest(int *outRealmId) {
+    return OWStory_ConsumeTravelRequest(outRealmId);
+}
+
 void OW_Draw3D(const PlayerEntity *player, Camera3D cam) {
     if (!s_hasRealm) return;
 
     DrawSafeZoneRingCached();
 
+    OWSettlement_Draw3D(cam);
+    OWNpc_Draw3D(cam);
     OWQuestNpc_Draw3D();
+    OWCultivation_Draw3D(player, cam);
+    OWStory_Draw3D(player, cam);
+    OWAutoNav_Draw3D(player, cam);
 
     for (int i = 0; i < s_windSurgeCount; i++) {
         Vector3 wp = s_windSurges[i].pos;
@@ -763,13 +852,75 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     PlayerProfile *prof = PlayerProfile_GetGlobal();
 
     OWQuestNpc_DrawHUD(pa, cam);
+    OWNpc_DrawHUD(pa, cam);
+    OWCultivation_DrawHUD(player, cam);
+    OWStory_DrawHUD(player, cam);
     OWWeather_DrawHUD();
     OWSandbox_DrawHUD(player, cam);
 
+    // --- Compact Story Objective & Cảnh Giới HUD Card (Top-Left below main bars) ---
+    if (!UI_IsHudHidden() && !OWStoryUI_IsBlockingInput()) {
+        const StoryQuestDef *sq = OWStory_GetActiveQuest();
+        uint32_t reqQi = OWCultivation_GetQiRequiredNext((int)prof->cultivationRealm);
+        float tx = ctx->safeRect.x;
+        float ty = ctx->safeRect.y + 140.0f * s;
+        float tw = 290.0f * s;
+        float th = (sq ? 84.0f : 44.0f) * s;
+        Rectangle card = { tx, ty, tw, th };
+        DrawRectangleRec(card, (Color){ 10, 14, 20, 178 });
+        DrawLineEx((Vector2){ card.x, card.y }, (Vector2){ card.x + card.width, card.y }, 1.5f, WUXIA_GOLD);
+
+        // Cultivation Realm + Qi bar
+        const char *rName = OWCultivation_GetRealmName((int)prof->cultivationRealm);
+        bool canBreak = OWCultivation_CanBreakthrough();
+        WuxiaUI_DrawText(canBreak
+                             ? TextFormat("Cảnh Giới: %s [ĐỘT PHÁ!]", rName)
+                             : TextFormat("Cảnh Giới: %s · %u/%u Khí", rName, prof->cultivationQi, reqQi),
+                         card.x + 10.0f * s, card.y + 7.0f * s, 11.5f * s,
+                         canBreak ? WUXIA_GOLD_BRIGHT : WUXIA_JADE);
+        float qFrac = (reqQi > 0u) ? fminf(1.0f, (float)prof->cultivationQi / (float)reqQi) : 1.0f;
+        Rectangle qBar = { card.x + 10.0f * s, card.y + 24.0f * s, card.width - 20.0f * s, 5.0f * s };
+        DrawRectangleRec(qBar, (Color){ 18, 28, 30, 220 });
+        DrawRectangleRec((Rectangle){ qBar.x, qBar.y, qBar.width * qFrac, qBar.height },
+                         canBreak ? WUXIA_GOLD_BRIGHT : (Color){ 90, 230, 185, 255 });
+
+        if (sq) {
+            bool storyNavActive = OWAutoNav_IsActive() && (OWAutoNav_GetSource() == AUTONAV_SOURCE_STORY);
+            Rectangle storyClickRect = { card.x, card.y + 32.0f * s, card.width, card.height - 32.0f * s };
+            bool storyHov = CheckCollisionPointRec(ctx->pointerPos, storyClickRect);
+            if (storyHov || storyNavActive) {
+                DrawRectangleRec(storyClickRect, storyNavActive ? (Color){ 42, 36, 18, 175 } : (Color){ 28, 32, 42, 165 });
+                DrawRectangleLinesEx(storyClickRect, 1.2f, storyNavActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD, 0.8f));
+            }
+            WuxiaUI_DrawText(TextFormat("Chính Truyện: %s", sq->titleVN),
+                             card.x + 10.0f * s, card.y + 36.0f * s, 12.0f * s, WUXIA_GOLD_BRIGHT);
+            const char *navTag = storyNavActive ? "Đang Đi..." : "Tự Đi [X] >";
+            WuxiaUI_DrawTextRight(navTag, card.x + card.width - 8.0f * s, card.y + 37.0f * s,
+                                  10.2f * s, storyNavActive ? WUXIA_JADE : WUXIA_GOLD);
+            const char *objTxt = sq->objectiveTextVN;
+            if (sq->objType == STORY_OBJ_HIT_DUMMY || sq->objType == STORY_OBJ_COLLECT_NODE ||
+                sq->objType == STORY_OBJ_DEFEAT_ENCOUNTER) {
+                objTxt = TextFormat("%s (%d/%d)", sq->objectiveTextVN,
+                                    prof->storyObjectiveProgress, sq->targetCount);
+            }
+            WuxiaUI_DrawText(objTxt, card.x + 10.0f * s, card.y + 54.0f * s, 10.8f * s, WUXIA_TEXT_PRIMARY);
+
+            if (storyHov && ctx->pointerReleased && pa) {
+                if (storyNavActive) OWAutoNav_Cancel("Đã dừng Tự Động Tìm Đường.");
+                else OWAutoNav_Start(AUTONAV_SOURCE_STORY, pa->position);
+            }
+        }
+    }
+
+    OWAutoNav_DrawHUD(player);
+
     static bool s_toolboxOpen = false;
     bool touchMode = UI_IsTouchControlsEnabled();
-    if (pa) {
-        const char *prompt = OWSandbox_GetNearbyPrompt(pa->position);
+    if (pa && !OWStoryUI_IsBlockingInput()) {
+        const char *prompt = OWNpc_GetNearbyPrompt(pa->position);
+        if (!prompt) prompt = OWCultivation_GetNearbyPrompt(pa->position);
+        if (!prompt) prompt = OWStory_GetNearbyStelePrompt(pa->position);
+        if (!prompt) prompt = OWSandbox_GetNearbyPrompt(pa->position);
         if (!prompt) prompt = OWQuestNpc_GetNearbyPrompt(pa->position);
         if (!prompt) prompt = OWLoot_GetNearbyPrompt(pa->position);
         if (prompt) {
@@ -796,9 +947,8 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
 
     // --- Left Edge Collapsible 3x3 Quick Toolbox (Where Winds Meet Style) ---
     {
-        int liveSwarm = AI_GetActiveCampMonsterCount();
         float toggleX = ctx->safeRect.x;
-        float toggleY = ctx->safeRect.y + (liveSwarm > 0 ? 136.0f : 114.0f) * s;
+        float toggleY = ctx->safeRect.y + 232.0f * s;
         if (WuxiaUI_DrawTagChip((Rectangle){ toggleX, toggleY, 88.0f * s, 24.0f * s },
                                 s_toolboxOpen ? "Thu Gọn" : "Tiện Ích", WUXIA_GOLD, s_toolboxOpen)) {
             s_toolboxOpen = !s_toolboxOpen;
@@ -1029,4 +1179,6 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
             }
         }
     }
+
+    OWStoryUI_DrawOverlay();
 }

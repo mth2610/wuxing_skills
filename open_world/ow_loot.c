@@ -1,5 +1,7 @@
 // open_world/ow_loot.c
 #include "open_world/ow_loot.h"
+#include "open_world/ow_cultivation.h"
+#include "open_world/ow_story.h"
 #include "character/player_profile.h"
 #include "game/quest_datau.h"
 #include "maps/map_manager.h"
@@ -105,6 +107,8 @@ static void CompleteNodeHarvest(OWNode *n) {
         OWLoot_SpawnOrb(n->pos, OW_LOOT_POTION_HEAL, 1);
     }
     DaTau_OnForageCollected(1);
+    OWStory_OnNodeHarvested(1);
+    OWCultivation_AddQi(6u, n->pos, false);
     PlayerProfile_MarkDirty();
 }
 
