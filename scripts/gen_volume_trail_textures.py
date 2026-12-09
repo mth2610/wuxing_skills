@@ -26,10 +26,10 @@ What each texture is FOR, because they are not interchangeable:
                   because the swirl is the whole character.
   gradient_alpha  the third of the guide's three essentials — a 1D fade ramp,
                   stored as a column so it can be sampled with one coordinate.
-  volume_noise    RGB, three independent octaved fields = a 3D offset per texel,
-                  for VERTEX displacement. Not a mask: it is read as a vector,
-                  so its channels must be uncorrelated or the mesh ripples along
-                  one diagonal instead of billowing.
+  volume_noise    RGBA, four independent octaved fields = a 4-channel vector per
+                  texel, for VERTEX displacement (core/deform/mesh_deform.h).
+                  Not a mask: channels must be uncorrelated or the mesh ripples
+                  along one diagonal instead of billowing.
 
 Usage:
     python3 scripts/gen_volume_trail_textures.py [--out assets/textures] [--size 256]
@@ -184,7 +184,11 @@ def gen_fire(size, seed):
 
 
 def gen_energy(size, seed):
-    """Thin, high-contrast, mostly parallel filaments."""
+    """Thin, high-contrast, mostly parallel filaments — OPAQUE RGBA8 layout.
+
+    Follows TEXTURE_PACKING.md R6 & scripts/gen_volume_surface.py's recipe:
+      RGB = neutral filament luminance (floor + gamma so caller tint survives)
+      A   = filament coverage with genuine zero-alpha pockets between strands"""
     rnd = random.Random(seed)
     # Filaments are explicit rather than thresholded noise: thresholding gives
     # blobs with ragged edges, and what every reference sheet shows is STRANDS.
@@ -203,7 +207,7 @@ def gen_energy(size, seed):
     rows = []
     for y in range(size):
         v = (y + 0.5) / size
-        row = bytearray(size)
+        row = bytearray(size * 4)
         for x in range(size):
             u = (x + 0.5) / size
             a = 0.10 * value_noise(u, v, 8, haze_lat)
@@ -214,15 +218,27 @@ def gen_energy(size, seed):
                 d = abs(u - c)
                 d = min(d, 1.0 - d)
                 a += f["amp"] * math.exp(-(d / f["tight"]) ** 2)
-            row[x] = max(0, min(255, int(a * 255)))
+            raw = max(0.0, min(1.0, a))
+            # Neutral white-grey luminance with non-zero floor (keeps straight-alpha
+            # filament borders free of dark fringes) + distinct smoothstep coverage.
+            lum = 0.28 + 0.72 * (raw ** 0.72)
+            cov_t = max(0.0, min(1.0, (raw - 0.10) / 0.58))
+            cov = cov_t * cov_t * (3.0 - 2.0 * cov_t)
+            lum_u8 = max(0, min(255, int(lum * 255.0)))
+            cov_u8 = max(0, min(255, int(cov * 255.0)))
+            base = x * 4
+            row[base + 0] = lum_u8
+            row[base + 1] = lum_u8
+            row[base + 2] = lum_u8
+            row[base + 3] = cov_u8
         rows.append(bytes(row))
     return rows
 
 
-def gen_noise_rgb(size, seed):
-    """Three UNCORRELATED octaved fields — a 3D offset per texel."""
+def gen_noise_rgba(size, seed):
+    """Four UNCORRELATED octaved fields (RGBA8) — R/G/B seeds match legacy gen_noise_rgb."""
     chans = []
-    for c in range(3):
+    for c in range(4):
         cache = [(_lattice(p, seed + c * 104729 + i * 7919), p)
                  for i, p in enumerate((8, 16, 32))]
         field = []
@@ -242,10 +258,10 @@ def gen_noise_rgb(size, seed):
         chans.append(field)
     rows = []
     for y in range(size):
-        row = bytearray(size * 3)
+        row = bytearray(size * 4)
         for x in range(size):
-            for c in range(3):
-                row[x * 3 + c] = max(0, min(255, int(chans[c][y][x] * 255)))
+            for c in range(4):
+                row[x * 4 + c] = max(0, min(255, int(chans[c][y][x] * 255)))
         rows.append(bytes(row))
     return rows
 
@@ -322,27 +338,34 @@ def main():
     ap.add_argument("--out", default="assets/textures")
     ap.add_argument("--size", type=int, default=256)
     ap.add_argument("--seed", type=int, default=20260730)
+    ap.add_argument("--only", nargs="*", default=None,
+                    help="Regenerate only the named output filenames")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    only = set(args.only) if args.only else None
 
     jobs = [
         ("smoke_volume.png", gen_smoke, 0),
         ("fire_volume.png", gen_fire, 0),
-        ("energy_volume.png", gen_energy, 0),
-        ("volume_noise.png", gen_noise_rgb, 2),  # colour type 2 = RGB
+        ("energy_volume.png", gen_energy, 6),        # colour type 6 = RGBA
+        ("volume_noise.png", gen_noise_rgba, 6),     # colour type 6 = RGBA
         ("flow_trail_calm.png", lambda s_, sd: gen_flow(s_, sd, 0.15), 2),
         ("flow_trail.png", lambda s_, sd: gen_flow(s_, sd, 0.40), 2),
         ("flow_trail_wild.png", lambda s_, sd: gen_flow(s_, sd, 0.95), 2),
     ]
     # The gradient is 1-D, so it is written directly rather than going through
     # the square-texture loop.
-    grad = gen_gradient(8, args.size)
-    write_png(os.path.join(args.out, "gradient_alpha.png"), 8, args.size, grad, 0)
-    print(f"{'gradient_alpha.png':22s} 8x{args.size}  (1-D fade ramp)")
+    if only is None or "gradient_alpha.png" in only:
+        grad = gen_gradient(8, args.size)
+        write_png(os.path.join(args.out, "gradient_alpha.png"), 8, args.size, grad, 0)
+        print(f"{'gradient_alpha.png':22s} 8x{args.size}  (1-D fade ramp)")
 
+    ch_map = {0: 1, 2: 3, 4: 2, 6: 4}
     for name, fn, ctype in jobs:
+        if only is not None and name not in only:
+            continue
         rows = fn(args.size, args.seed)
-        ch = 3 if ctype == 2 else 1
+        ch = ch_map[ctype]
         path = os.path.join(args.out, name)
         write_png(path, args.size, args.size, rows, ctype)
         du, dv = seam_error(rows, ch)

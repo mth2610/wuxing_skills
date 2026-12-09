@@ -61,20 +61,75 @@ def strip_comments(src):
     return re.sub(r"//[^\n]*", "", src)
 
 
-def file_shader_vars(src):
-    """`Shader` variables -> the .fs they were loaded from.
+def _is_static_var(name):
+    root = name.split(".", 1)[0]
+    return root.startswith(("s_", "g_"))
 
-    Two reasons this cannot be scoped to one file. The common pattern is a static loaded
+
+def _add_var(out, key, shader_name):
+    out.setdefault(key, set()).add(shader_name)
+
+
+def file_shader_vars(src, static_only=False):
+    """`Shader` variables (incl. `s_foo.shader` and `*_LoadShader(&s_foo, ...)`) -> set of .fs basenames.
+
+    Two reasons statics cannot be scoped to one file. The common pattern is a static loaded
     once at init and bound later by name, so the draw scope never mentions the path; and
     the .inl files are textually included into ONE translation unit, so a static declared
-    in `water.inl` is bound from `water_stream.inl`. Scanning per-file missed exactly that
-    case and reported the draw as unresolvable."""
+    in `water.inl` is bound from `water_stream.inl`.
+
+    Local variables (`Shader shader = ...`, `Shader sh = ...`) MUST stay file-scoped:
+    hoisting them into the global dict lets a local `Shader shader = ... earth_fracture.fs`
+    in one .inl file overwrite an unrelated `SkillManager_BeginShader(shader)` in another."""
     out = {}
-    for m in re.finditer(r"(\w+)\s*=\s*ResourceManager_LoadShader\s*\([^;]*?\"([\w/]+\.fs)\"", src, re.S):
-        out[m.group(1)] = os.path.basename(m.group(2))
-    for m in re.finditer(r"Material_LoadCustomShader\s*\(\s*&?(\w+)[^;]*?\"([\w/]+\.fs)\"", src, re.S):
-        out[m.group(1)] = os.path.basename(m.group(2))
+    for m in re.finditer(r"((?:\w+\.)?\w+)\s*=\s*ResourceManager_LoadShader\s*\([^;]*?\"([\w/]+\.fs)\"", src, re.S):
+        var, fs = m.group(1), os.path.basename(m.group(2))
+        if not static_only or _is_static_var(var):
+            _add_var(out, var, fs)
+    for m in re.finditer(r"Material_LoadCustomShader\s*\(\s*&?((?:\w+\.)?\w+)[^;]*?\"([\w/]+\.fs)\"", src, re.S):
+        var, fs = m.group(1), os.path.basename(m.group(2))
+        if not static_only or _is_static_var(var):
+            _add_var(out, var, fs)
+    # Helper loaders like `Shockwave_LoadShader(&s_shockwaveDisc, "vs", "shockwave_disc.fs")`
+    for m in re.finditer(r"\w+_LoadShader\s*\(\s*&?((?:\w+\.)?\w+)[^;]*?\"([\w/]+\.fs)\"", src, re.S):
+        var, fs = m.group(1), os.path.basename(m.group(2))
+        if not static_only or _is_static_var(var):
+            _add_var(out, var, fs)
+            if "." not in var:
+                _add_var(out, var + ".shader", fs)
+    # Compound-literal struct init from a local shader var:
+    # `s_shockConeShader = (VC_ShockConeShader){ .shader = shader, ... };`
+    for m in re.finditer(r"(\w+)\s*=\s*\([^)]+\)\s*\{[^}]*\.shader\s*=\s*(\w+)", src, re.S):
+        struct_var, local_var = m.group(1), m.group(2)
+        if local_var in out and (not static_only or _is_static_var(struct_var)):
+            for fs in out[local_var]:
+                _add_var(out, struct_var, fs)
+                _add_var(out, struct_var + ".shader", fs)
     return out
+
+
+def resolve_bound_shaders(expr, localvars, context):
+    """Resolve `expr` passed to SkillManager_BeginShader/BeginShaderMode to .fs basenames."""
+    if expr in localvars:
+        return set(localvars[expr])
+    found = set()
+    # Local alias in the enclosing function: `Shader shader = s->shader;` or `Shader gsh = s_foo.shader;`
+    if "." not in expr and "->" not in expr:
+        assigns = re.findall(rf"\b{re.escape(expr)}\s*=\s*([^;]+);", context)
+        if assigns:
+            rhs = assigns[-1]
+            for ref in re.findall(r"(?:\w+\.)?\w+", rhs):
+                if ref in localvars:
+                    found.update(localvars[ref])
+            for ptr, field in re.findall(r"(\w+)->(\w+)", rhs):
+                ptr_assigns = re.findall(rf"\b{re.escape(ptr)}\s*=\s*([^;]+);", context)
+                if ptr_assigns:
+                    for target in re.findall(r"&?(\w+)", ptr_assigns[-1]):
+                        if f"{target}.{field}" in localvars:
+                            found.update(localvars[f"{target}.{field}"])
+                        elif target in localvars:
+                            found.update(localvars[target])
+    return found
 
 
 def material_shaders():
@@ -99,17 +154,24 @@ def main():
         print("FAIL: found no shaders or no materials — wrong working directory?")
         return 1
 
-    # One TU: gather every shader variable across all composition sources at once.
-    allsrc = ""
+    # One TU: gather static/global shader variables across composition sources without
+    # letting file-local `Shader shader`/`Shader sh` variables leak across files.
+    globalvars = {}
     for f in (glob.glob("core/composition/**/*.inl", recursive=True)
               + glob.glob("core/composition/**/*.c", recursive=True)):
-        allsrc += strip_comments(open(f, encoding="utf-8").read()) + "\n"
-    globalvars = file_shader_vars(allsrc)
+        fsrc = strip_comments(open(f, encoding="utf-8").read())
+        fvars = file_shader_vars(fsrc, static_only=False)
+        for k, v in fvars.items():
+            if _is_static_var(k):
+                globalvars.setdefault(k, set()).update(v)
 
     failures, unchecked, blind, checked, sites = [], [], [], 0, 0
     for f in sorted(glob.glob("core/composition/**/*.inl", recursive=True)):
         raw = strip_comments(open(f, encoding="utf-8").read())
-        localvars = dict(globalvars); localvars.update(file_shader_vars(raw))
+        filevars = file_shader_vars(raw, static_only=False)
+        localvars = {k: set(v) for k, v in globalvars.items()}
+        for k, v in filevars.items():
+            localvars[k] = set(v)
         lines = raw.split("\n")
         for i, line in enumerate(lines):
             if "VFXRender_BeginDraw" not in line:
@@ -123,18 +185,18 @@ def main():
             sites += 1
             # the scope: until EndDraw, or 60 lines, whichever comes first
             scope = "\n".join(lines[i:i + 60]).split("VFXRender_EndDraw")[0]
+            context = "\n".join(lines[max(0, i - 45):i + 1]) + "\n" + scope
             shaders = set()
             for name in re.findall(r"(\w+Material)_Begin", scope):
                 if name in mats:
                     shaders.add(mats[name])
             for path in re.findall(r'"([\w/]+\.fs)"', scope):
                 shaders.add(os.path.basename(path))
-            # a shader bound by variable name, loaded elsewhere in the same file
-            for var in re.findall(r"(?:SkillManager_BeginShader|BeginShaderMode)\s*\(\s*&?(\w+)", scope):
-                if var in localvars:
-                    shaders.add(localvars[var])
+            # a shader bound by variable or struct-member name
+            for expr in re.findall(r"(?:SkillManager_BeginShader|BeginShaderMode)\s*\(\s*&?((?:\w+(?:\.|->))?\w+)", scope):
+                shaders.update(resolve_bound_shaders(expr, localvars, context))
             # the base EffectMaterial, unless this file overrode its shader
-            if re.search(r"\bMaterial_Begin\s*\(", scope) and not file_shader_vars(raw):
+            if re.search(r"\bMaterial_Begin\s*\(", scope) and not filevars:
                 shaders.add("effect_material.fs")
             known = [sh for sh in sorted(shaders) if sh in res]
             if not known:

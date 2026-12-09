@@ -320,6 +320,8 @@ add_executable(wuxing
     open_world/ow_story.c
     open_world/ow_story_data.c
     open_world/ow_story_ui.c
+    # --- Serialized Novel / Story Module ("Sơn Hà Dị Truyện") ---
+    story/story_novel.c
     open_world/realms/ow_desert_earth.c
     open_world/realms/ow_song_quao.c
     open_world/realms/ow_wuxing_realms.c
