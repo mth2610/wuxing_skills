@@ -1,6 +1,6 @@
 // ui/ui_hub.h
 // Global Game Hub & Preparation UI:
-//   - Main Screen: Mode 1 (5 Explore Realms) + Mode 2 (1v1 & 2v2 Dual-Boss PvP)
+//   - Main Screen: Bãi Dâu story, 5 Explore Realms, and Dual-Boss PvP
 //   - Global Modal (3 Tabs):
 //       1. Tàng Kinh Các (Select 5 Combat Skills + View Lv.1..10)
 //       2. Tiệm Đổi Thưởng Dã Tẩu (Buy Skills & Gear with Gold / Points)
@@ -19,7 +19,8 @@ typedef enum {
     UI_HUB_ACT_JOIN_ONLINE,
     UI_HUB_ACT_SANDBOX,
     UI_HUB_ACT_VFX_TESTER,
-    UI_HUB_ACT_EXIT
+    UI_HUB_ACT_EXIT,
+    UI_HUB_ACT_BAI_DAU_STORY
 } UIHubAction;
 
 void UI_Hub_Init(void);

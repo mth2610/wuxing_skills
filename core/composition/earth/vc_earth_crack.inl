@@ -114,6 +114,20 @@ static inline float EarthCrack_Noise2(int ix, int iz, int seed)
     return ((float)(h & 0xFFFFu) / 65535.0f) * 2.0f - 1.0f;
 }
 
+// Continuous 1D value noise over arc length, keyed on (arc, endpoint XZ) so
+// consecutive segments sharing an endpoint get the SAME width/depth modulation
+// at the joint — bulges and necks along the fissure with no joint steps.
+// Baked into segments at spawn: zero per-frame cost.
+static inline float EarthCrack_ValueNoise1D(float x, int seed)
+{
+    int i = (int)floorf(x);
+    float f = x - (float)i;
+    float u = f * f * (3.0f - 2.0f * f);
+    float h0 = EarthCrack_Noise2(i, 777, seed) * 0.5f + 0.5f;
+    float h1 = EarthCrack_Noise2(i + 1, 777, seed) * 0.5f + 0.5f;
+    return h0 + (h1 - h0) * u;
+}
+
 // Distance from point P to line segment A->B
 static inline float EarthCrack_DistToSegment(Vector2 p, Vector2 a, Vector2 b, float *outT)
 {
@@ -226,8 +240,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_RADIAL_BURST:
             cfg->mode              = VFX_EARTH_CRACK_MODE_RADIAL_POINT;
             cfg->length            = 4.2f;
-            cfg->mainWidth         = 0.16f;
-            cfg->depth             = 0.10f;
+            cfg->mainWidth         = 0.34f;
+            cfg->depth             = 0.15f;
             cfg->radialBranchCount = 5;
             cfg->subBranchDensity  = 3;
             cfg->spreadDuration    = 0.35f;
@@ -239,8 +253,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_FISSURE_PATH:
             cfg->mode              = VFX_EARTH_CRACK_MODE_PATH_AB;
             cfg->length            = 7.5f;
-            cfg->mainWidth         = 0.15f;
-            cfg->depth             = 0.10f;
+            cfg->mainWidth         = 0.28f;
+            cfg->depth             = 0.14f;
             cfg->radialBranchCount = 0;
             cfg->subBranchDensity  = 4;
             cfg->spreadDuration    = 0.45f;
@@ -252,8 +266,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_SEISMIC_CHASM:
             cfg->mode              = VFX_EARTH_CRACK_MODE_PATH_AB;
             cfg->length            = 9.5f;
-            cfg->mainWidth         = 0.22f;
-            cfg->depth             = 0.14f;
+            cfg->mainWidth         = 0.42f;
+            cfg->depth             = 0.20f;
             cfg->radialBranchCount = 0;
             cfg->subBranchDensity  = 4;
             cfg->spreadDuration    = 0.60f;
@@ -265,8 +279,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_MOLTEN_VEINS:
             cfg->mode              = VFX_EARTH_CRACK_MODE_PATH_AB;
             cfg->length            = 7.0f;
-            cfg->mainWidth         = 0.18f;
-            cfg->depth             = 0.12f;
+            cfg->mainWidth         = 0.30f;
+            cfg->depth             = 0.16f;
             cfg->radialBranchCount = 0;
             cfg->subBranchDensity  = 3;
             cfg->spreadDuration    = 0.45f;
@@ -278,8 +292,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_DARK_FISSURE:
             cfg->mode              = VFX_EARTH_CRACK_MODE_RADIAL_POINT;
             cfg->length            = 4.5f;
-            cfg->mainWidth         = 0.20f;
-            cfg->depth             = 0.14f;
+            cfg->mainWidth         = 0.36f;
+            cfg->depth             = 0.19f;
             cfg->radialBranchCount = 5;
             cfg->subBranchDensity  = 3;
             cfg->spreadDuration    = 0.35f;
@@ -291,8 +305,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_JADE_FRACTURE:
             cfg->mode              = VFX_EARTH_CRACK_MODE_RADIAL_POINT;
             cfg->length            = 3.8f;
-            cfg->mainWidth         = 0.14f;
-            cfg->depth             = 0.08f;
+            cfg->mainWidth         = 0.24f;
+            cfg->depth             = 0.12f;
             cfg->radialBranchCount = 5;
             cfg->subBranchDensity  = 2;
             cfg->spreadDuration    = 0.30f;
@@ -304,8 +318,8 @@ void VFX_EarthCrack_ApplyPreset(VFX_EarthCrackConfig *cfg, VFX_EarthCrackPreset 
         case VFX_EARTH_CRACK_PRESET_CELESTIAL_GOLD:
             cfg->mode              = VFX_EARTH_CRACK_MODE_PATH_AB;
             cfg->length            = 7.5f;
-            cfg->mainWidth         = 0.16f;
-            cfg->depth             = 0.10f;
+            cfg->mainWidth         = 0.30f;
+            cfg->depth             = 0.15f;
             cfg->radialBranchCount = 0;
             cfg->subBranchDensity  = 3;
             cfg->spreadDuration    = 0.45f;
@@ -460,13 +474,21 @@ static inline void EarthCrack_PushSegment(VC_EarthCrackInstance *inst,
     seg->normalA = seg->normal;
     seg->normalB = seg->normal;
     seg->startArcDist = accumDist;
-    seg->halfWidthA = cfg->mainWidth * 0.5f * widthTaperA;
+    // Width/depth bulge-and-neck modulation along the fissure (continuous in
+    // arc+position, so joints stay seamless). Depth channel decorrelated.
+    float keyA = accumDist * 1.35f + a.x * 0.53f + a.y * 0.71f;
+    float keyB = (accumDist + seg->length) * 1.35f + b.x * 0.53f + b.y * 0.71f;
+    float widthModA = 0.72f + 0.55f * EarthCrack_ValueNoise1D(keyA, cfg->seed + 9182);
+    float widthModB = 0.72f + 0.55f * EarthCrack_ValueNoise1D(keyB, cfg->seed + 9182);
+    float depthModA = 0.78f + 0.44f * EarthCrack_ValueNoise1D(keyA + 37.0f, cfg->seed + 9182);
+    float depthModB = 0.78f + 0.44f * EarthCrack_ValueNoise1D(keyB + 37.0f, cfg->seed + 9182);
+    seg->halfWidthA = cfg->mainWidth * 0.5f * widthTaperA * widthModA;
     if (seg->halfWidthA < 0.002f) seg->halfWidthA = 0.002f;
-    seg->halfWidthB = cfg->mainWidth * 0.5f * widthTaperB;
+    seg->halfWidthB = cfg->mainWidth * 0.5f * widthTaperB * widthModB;
     if (seg->halfWidthB < 0.002f) seg->halfWidthB = 0.002f;
-    seg->depthA = cfg->depth * depthTaperA;
+    seg->depthA = cfg->depth * depthTaperA * depthModA;
     if (seg->depthA < 0.004f) seg->depthA = 0.004f;
-    seg->depthB = cfg->depth * depthTaperB;
+    seg->depthB = cfg->depth * depthTaperB * depthModB;
     if (seg->depthB < 0.004f) seg->depthB = 0.004f;
     seg->maxRadius = fmaxf(seg->halfWidthA, seg->halfWidthB) * 1.35f;
 
@@ -526,20 +548,52 @@ static void EarthCrack_BakeSegments(VC_EarthCrackInstance *inst)
 
         float angleStep = (2.0f * PI) / (float)numFaults;
 
+        // ── Epicenter crater ring ───────────────────────────────────────────
+        // Irregular heptagonal fracture ring at ~15% of fault length. Hides
+        // the artificial "star centre" where fault roots converge, reads as
+        // the polygonal plate boundary of the impact crater, and depresses
+        // an annular trough via the same displacement field (baked once).
+        {
+            enum { CRATER_PTS = 7 };
+            Vector2 ringPts[CRATER_PTS];
+            float ringR = cfg->length * 0.11f;
+            for (int k = 0; k < CRATER_PTS; k++) {
+                float ka = (float)k * (2.0f * PI) / (float)CRATER_PTS
+                         + EarthCrack_Noise2(k * 29, 201, seed) * 0.28f;
+                float kr = ringR * (0.75f + 0.50f * (EarthCrack_Noise2(k * 31, 202, seed) * 0.5f + 0.5f));
+                ringPts[k] = (Vector2){center.x + cosf(ka) * kr, center.y + sinf(ka) * kr};
+            }
+            for (int k = 0; k < CRATER_PTS; k++) {
+                Vector2 ra = ringPts[k];
+                Vector2 rb = ringPts[(k + 1) % CRATER_PTS];
+                // Jittered midpoint per edge: subdivides the polygon so the
+                // ring reads as a fractured plate boundary, not a drawn heptagon.
+                Vector2 mid = (Vector2){(ra.x + rb.x) * 0.5f, (ra.y + rb.y) * 0.5f};
+                Vector2 edir = (Vector2){rb.x - ra.x, rb.y - ra.y};
+                float elen = sqrtf(edir.x * edir.x + edir.y * edir.y) + 0.0001f;
+                float moff = EarthCrack_Noise2(k * 37, 203, seed) * 0.22f * elen;
+                mid.x += (-edir.y / elen) * moff;
+                mid.y += (edir.x / elen) * moff;
+                float arc0 = (float)k * 0.07f;
+                EarthCrack_PushSegment(inst, ra, mid, arc0, 0.40f, 0.40f, 0.70f, 0.70f, cfg);
+                EarthCrack_PushSegment(inst, mid, rb, arc0 + 0.035f, 0.40f, 0.40f, 0.70f, 0.70f, cfg);
+            }
+        }
+
         for (int i = 0; i < numFaults && inst->segmentCount < VC_EARTH_CRACK_MAX_SEGMENTS - 8; i++) {
             // Base radial heading with organic angular jitter
             float baseHeading = (float)i * angleStep +
-                                EarthCrack_Noise2(i * 13, 101, seed) * (0.32f * angleStep) * cfg->jaggedness;
+                                EarthCrack_Noise2(i * 13, 101, seed) * (0.55f * angleStep) * cfg->jaggedness;
 
             // Highly varied fault lengths (geological asymmetry)
-            float lenVar = 0.70f + 0.40f * (EarthCrack_Noise2(i * 17, 102, seed) * 0.5f + 0.5f);
+            float lenVar = 0.55f + 0.80f * (EarthCrack_Noise2(i * 17, 102, seed) * 0.5f + 0.5f);
             float totalLen = cfg->length * lenVar;
 
-            int segs = 13 + (i % 4);
+            int segs = 9 + (i % 3);
             float segLen = totalLen / (float)segs;
 
             // Start near center with small random offset (avoids overlapping crossbar square at origin)
-            float rStart = 0.03f + 0.03f * (EarthCrack_Noise2(i, 103, seed) * 0.5f + 0.5f);
+            float rStart = cfg->length * (0.02f + 0.15f * (EarthCrack_Noise2(i, 103, seed) * 0.5f + 0.5f));
             Vector2 p0 = (Vector2){
                 center.x + cosf(baseHeading) * rStart,
                 center.y + sinf(baseHeading) * rStart
@@ -555,12 +609,12 @@ static void EarthCrack_BakeSegments(VC_EarthCrackInstance *inst)
             Vector2 branchPoint2 = p0;
             float branchArcDist2 = accumDist;
             float branchHeading2 = currHeading;
-            int branchSegIdx2 = 7 + ((i * 2 + seed) % 3);
+            int branchSegIdx2 = 5 + ((i * 2 + seed) % 3);
 
             int branchStartIdx = inst->segmentCount;
             for (int s = 0; s < segs && inst->segmentCount < VC_EARTH_CRACK_MAX_SEGMENTS; s++) {
                 // Natural Brownian fracture drift: organic shear deflection across rock facets
-                float noiseTurn = EarthCrack_Noise2(i * 47 + s, 104, seed) * 0.32f * cfg->jaggedness;
+                float noiseTurn = EarthCrack_Noise2(i * 47 + s, 104, seed) * 0.52f * cfg->jaggedness;
                 currHeading += noiseTurn;
 
                 // Gentle outward restoring pull to maintain overall radial propagation momentum
@@ -571,7 +625,7 @@ static void EarthCrack_BakeSegments(VC_EarthCrackInstance *inst)
                     float dHead = radHeading - currHeading;
                     while (dHead > PI) dHead -= 2.0f * PI;
                     while (dHead < -PI) dHead += 2.0f * PI;
-                    currHeading += dHead * 0.12f;
+                    currHeading += dHead * 0.05f;
                 }
 
                 // Slight segment length variation
@@ -616,7 +670,7 @@ static void EarthCrack_BakeSegments(VC_EarthCrackInstance *inst)
                 // First sub-branch
                 float side1 = ((i + (seed >> 2)) % 2 == 0) ? 1.0f : -1.0f;
                 float bHeading1 = branchHeading1 + side1 * (0.55f + 0.15f * EarthCrack_Noise2(i, 105, seed));
-                int bSegs = 4;
+                int bSegs = 3;
                 float bLen = (totalLen * 0.35f) / (float)bSegs;
                 Vector2 bp0 = branchPoint1;
                 float bAccum = branchArcDist1;
@@ -683,6 +737,39 @@ static void EarthCrack_BakeSegments(VC_EarthCrackInstance *inst)
                         bAccum2 += bdLen2;
                     }
                     EarthCrack_SmoothNormals(inst, subStartIdx2, inst->segmentCount - subStartIdx2);
+                }
+
+                // Third micro-branch (density >= 3): short hairline off the
+                // first split, same side as branch 1 but tighter angle.
+                if (cfg->subBranchDensity >= 3 && inst->segmentCount < VC_EARTH_CRACK_MAX_SEGMENTS - 3) {
+                    float bHeading3 = branchHeading1 + side1 * (0.82f + 0.14f * EarthCrack_Noise2(i + 13, 109, seed));
+                    int bSegs3 = 2;
+                    float bLen3 = (totalLen * 0.16f) / (float)bSegs3;
+                    Vector2 bp3 = branchPoint1;
+                    float bAccum3 = branchArcDist1;
+                    float currBHeading3 = bHeading3;
+
+                    int subStartIdx3 = inst->segmentCount;
+                    for (int bs = 0; bs < bSegs3 && inst->segmentCount < VC_EARTH_CRACK_MAX_SEGMENTS; bs++) {
+                        float bTurn = EarthCrack_Noise2(i * 64 + bs + 48, 110, seed) * 0.20f * cfg->jaggedness;
+                        currBHeading3 += bTurn;
+                        Vector2 bp4 = (Vector2){
+                            bp3.x + cosf(currBHeading3) * bLen3,
+                            bp3.y + sinf(currBHeading3) * bLen3
+                        };
+                        float bu0 = (float)bs / (float)bSegs3;
+                        float bu1 = (float)(bs + 1) / (float)bSegs3;
+                        float bWidthTaperA = powf(1.0f - bu0, 1.4f) * 0.28f;
+                        float bWidthTaperB = powf(1.0f - bu1, 1.4f) * 0.28f;
+                        float bDepthTaperA = powf(1.0f - bu0, 1.4f) * 0.28f;
+                        float bDepthTaperB = powf(1.0f - bu1, 1.4f) * 0.28f;
+
+                        EarthCrack_PushSegment(inst, bp3, bp4, bAccum3,
+                                               bWidthTaperA, bWidthTaperB, bDepthTaperA, bDepthTaperB, cfg);
+                        bp3 = bp4;
+                        bAccum3 += bLen3;
+                    }
+                    EarthCrack_SmoothNormals(inst, subStartIdx3, inst->segmentCount - subStartIdx3);
                 }
             }
         }
@@ -1105,7 +1192,7 @@ void VC_EarthCrack_Update(float dt)
 
         activeCount++;
         float rawP = Clamp(inst->timer / spreadDur, 0.0f, 1.0f);
-        inst->progress = EarthCrack_EaseOutCubic(rawP);
+        inst->progress = inst->config.linearSpread ? rawP : EarthCrack_EaseOutCubic(rawP);
         inst->activeFrontDist = inst->totalLength * inst->progress;
 
         // Vegetation parting & aerodynamic ground shock along active fissure:
@@ -1180,8 +1267,11 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
         Color colGlow  = cfg->glowColor;
 
         Vector3 sun = Environment_GetSunDirection();
-        Color darkLip = ColorLerp(colRock, colSoil, 0.24f);
-        Color lightLip = ColorLerp(colSoil, (Color){185, 151, 115, 255}, 0.23f);
+        // Sun-side lip is pale broken rock, shade-side lip is dark rock —
+        // strong cross-slope contrast is what sells the chasm depth.
+        Color darkLip = ColorLerp(colRock, colSoil, 0.32f);
+        Color lightLip = ColorLerp(colSoil, (Color){205, 172, 132, 255}, 0.30f);
+        Color stainCol = ColorLerp(colSoil, colAbyss, 0.48f); // AO/soil stain skirt
         Shader fracture = EarthFracture_Begin();
         rlBegin(RL_QUADS);
         for (int i = 0; i < inst->segmentCount; i++) {
@@ -1219,32 +1309,42 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
 
             float depthA = seg->depthA * lifeAlpha * tipAlphaA;
             float depthB = (seg->depthA + (seg->depthB - seg->depthA) * segP) * lifeAlpha * tipAlphaB;
-            float heaveA = depthA * 0.18f;
-            float heaveB = depthB * 0.18f;
+            float heaveA = depthA * 0.30f;
+            float heaveB = depthB * 0.30f;
+            // Per-segment plate tilt: left/right lips heave independently so
+            // the shoulders read as tilted rock plates, not a uniform ridge.
+            float plateL = 0.70f + 0.60f * (EarthCrack_Noise2(i, 401, cfg->seed) * 0.5f + 0.5f);
+            float plateR = 0.70f + 0.60f * (EarthCrack_Noise2(i, 402, cfg->seed) * 0.5f + 0.5f);
 
             // Keep the dark floor on the receiver. Raised outer shelves supply
             // relief while allowing grass, character and terrain depth to occlude it.
-            static const float across[] = {-1.35f, -0.70f, -0.25f, 0.25f, 0.70f, 1.35f};
-            const float liftA[] = {0.006f, heaveA + 0.014f, 0.004f, 0.004f, heaveA + 0.014f, 0.006f};
-            const float liftB[] = {0.006f, heaveB + 0.014f, 0.004f, 0.004f, heaveB + 0.014f, 0.006f};
-            Vector3 a[6], b[6];
-            for (int j = 0; j < 6; j++) {
+            // Outer skirt verts (index 0/7) carry the AO soil stain and REUSE
+            // the Y of their inner neighbour — no extra height samples.
+            static const float across[] = {-2.35f, -1.35f, -0.78f, -0.38f, 0.38f, 0.78f, 1.35f, 2.35f};
+            const float liftA[] = {0.0f, 0.006f, heaveA * plateL + 0.014f, 0.004f, 0.004f, heaveA * plateR + 0.014f, 0.006f, 0.0f};
+            const float liftB[] = {0.0f, 0.006f, heaveB * plateL + 0.014f, 0.004f, 0.004f, heaveB * plateR + 0.014f, 0.006f, 0.0f};
+            Vector3 a[8], b[8];
+            for (int j = 0; j < 8; j++) {
                 a[j] = (Vector3){pa.x + normA.x * hwA * across[j], 0.0f,
                                  pa.y + normA.y * hwA * across[j]};
                 b[j] = (Vector3){pb.x + normB.x * hwB * across[j], 0.0f,
                                  pb.y + normB.y * hwB * across[j]};
-                a[j].y = EarthFracture_ReceiverY(a[j].x, a[j].z) + liftA[j];
-                b[j].y = EarthFracture_ReceiverY(b[j].x, b[j].z) + liftB[j];
+                if (j >= 1 && j <= 6) {
+                    a[j].y = EarthFracture_ReceiverY(a[j].x, a[j].z) + liftA[j];
+                    b[j].y = EarthFracture_ReceiverY(b[j].x, b[j].z) + liftB[j];
+                }
             }
+            a[0].y = a[1].y - 0.0015f; a[7].y = a[6].y - 0.0015f;
+            b[0].y = b[1].y - 0.0015f; b[7].y = b[6].y - 0.0015f;
 
             float towardLeft = Clamp(normA.x * sun.x + normA.y * sun.z, -1.0f, 1.0f);
             Color left = ColorLerp(darkLip, lightLip, 0.5f + 0.46f * towardLeft);
             Color right = ColorLerp(darkLip, lightLip, 0.5f - 0.46f * towardLeft);
-            Color cross[] = {colSoil, left, colAbyss, colAbyss, right, colSoil};
-            const float opacity[] = {0.0f, 0.94f, 1.0f, 1.0f, 0.94f, 0.0f};
+            Color cross[] = {stainCol, stainCol, left, colAbyss, colAbyss, right, stainCol, stainCol};
+            const float opacity[] = {0.0f, 0.42f, 0.94f, 1.0f, 1.0f, 0.94f, 0.42f, 0.0f};
             float arcA = seg->startArcDist;
             float arcB = arcA + seg->length * segP;
-            for (int j = 0; j < 5; j++) {
+            for (int j = 0; j < 7; j++) {
                 Color a0 = Fade(cross[j], lifeAlpha * tipAlphaA * opacity[j]);
                 Color a1 = Fade(cross[j+1], lifeAlpha * tipAlphaA * opacity[j+1]);
                 Color b0 = Fade(cross[j], lifeAlpha * tipAlphaB * opacity[j]);

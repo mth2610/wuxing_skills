@@ -267,12 +267,15 @@ static void FrostEcho_DoDetonate(VC_FrostEchoInst *inst)
         inst->cfg.radius * 3.6f, 0.26f, VFX_NEEDLE_FROST_CRYSTAL);
     VFX_SpawnShockRing(pChest, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_ICE, inst->cfg.radius * 3.2f, 0.26f);
 
-    /* Authentic snow & frost-shard blizzard burst (explicit preset) */
+    /* Authentic snow & frost-shard burst — FREE AIRBORNE (no DEM bed): the
+     * frozen clone shatters into airborne snow/shards, not a grain carpet
+     * that settles on the ground under the statue. */
     VFX_GranularSandConfig gcfg = VFX_GranularSand_DefaultConfig();
-    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SHARD_BLIZZARD);
-    gcfg.grainCount     = 850;
+    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
+    gcfg.grainCount     = 460;
     gcfg.spreadRadius   = inst->cfg.radius * 1.65f;
-    gcfg.chargeDuration = 0.06f;
+    gcfg.bedRadius      = 0.0f;
+    gcfg.chargeDuration = 0.0f;
     gcfg.launchSpeed    = 6.8f;
     gcfg.swirlSpeed     = 5.5f;
     gcfg.lifetime       = 1.35f;

@@ -41,6 +41,9 @@ typedef struct {
     Vector3       tipPos;       /* World position of the blade's needle tip (local y = 0) */
     Vector3       startTipPos;
     Vector3       targetTipPos;
+    Vector3       ringTipPos;   /* LOTUS_WHEEL: slot on the target ring after the summon flight */
+    Vector3       launchUpAxis; /* LOTUS_WHEEL flight: tip->pommel while flying in from the caster */
+    Vector3       ringUpAxis;   /* LOTUS_WHEEL flight: tip->pommel once docked on the wheel */
     Vector3       upAxis;       /* Direction from tip -> pommel (+Y in local mesh space) */
     float         emerge01;
     float         plungeDelay;
@@ -350,7 +353,7 @@ int VFX_IceSwordArray_Spawn(Vector3 origin, Vector3 targetCenter, const VFX_IceS
     arr->cfg.origin       = origin;
     arr->cfg.targetCenter = (cfg.mode == VFX_ICE_SWORD_ORBIT_GUARD) ? targetCenter : groundCenter;
 
-    if (cfg.mode == VFX_ICE_SWORD_CANOPY_RAIN || cfg.mode == VFX_ICE_SWORD_HALO_VOLLEY) {
+    if (!cfg.noGroundInk && (cfg.mode == VFX_ICE_SWORD_CANOPY_RAIN || cfg.mode == VFX_ICE_SWORD_HALO_VOLLEY)) {
         /* ONE cohesive glacial domain floor for canopy ult */
         VFX_InkSpreadConfig ic = VFX_InkSpread_DefaultConfig();
         ic.variant  = VFX_INK_GLACIAL_FROST;
@@ -361,26 +364,58 @@ int VFX_IceSwordArray_Spawn(Vector3 origin, Vector3 targetCenter, const VFX_IceS
     }
 
     if (cfg.mode == VFX_ICE_SWORD_LOTUS_WHEEL) {
-        /* Horizontal 6-sword spinning guillotine wheel hovering around target */
+        /* Horizontal 6-sword spinning guillotine wheel hovering around target.
+         * wheelFlightSecs > 0 summons the blades around `origin` (the caster),
+         * then flies them tip-first to the wheel ring before the spin engages. */
+        float flightSecs = Clamp(cfg.wheelFlightSecs, 0.0f, 1.5f);
+        /* Summon formation frame: a fan of blades hovering just behind the caster,
+         * tips already aimed down-range, so nothing clips through the body. */
+        Vector3 toTarget = { groundCenter.x - origin.x, 0.0f, groundCenter.z - origin.z };
+        float   toTargetLen = Vector3Length(toTarget);
+        Vector3 fwd  = (toTargetLen > 0.05f) ? Vector3Scale(toTarget, 1.0f / toTargetLen)
+                                             : (Vector3){ 0.0f, 0.0f, 1.0f };
+        Vector3 side = { -fwd.z, 0.0f, fwd.x };
         for (int i = 0; i < cfg.swordCount; i++) {
             VC_IceSwordNode *sw = &arr->swords[i];
             float ang = ((float)i / (float)cfg.swordCount) * 2.0f * PI;
             Vector3 radial = { cosf(ang), 0.0f, sinf(ang) };
+            Vector3 tang   = { -radial.z, 0.0f, radial.x };
             sw->active      = true;
             sw->phase       = ICE_SWORD_PHASE_EMERGE;
             sw->phaseOffset = ang;
             sw->trailHandle = -1;
             sw->scale       = cfg.swordScale;
-            sw->tipPos      = (Vector3){
+            sw->ringTipPos  = (Vector3){
                 groundCenter.x + radial.x * (cfg.canopyRadius * 0.72f),
                 groundCenter.y + 0.72f,
                 groundCenter.z + radial.z * (cfg.canopyRadius * 0.72f)
             };
-            sw->startTipPos  = sw->tipPos;
-            sw->targetTipPos = (Vector3){ groundCenter.x, groundCenter.y + 0.72f, groundCenter.z };
             /* Tip points inward toward center (upAxis = tip->pommel points radially outward + slight tangent sweep) */
-            Vector3 tang = { -radial.z, 0.0f, radial.x };
-            sw->upAxis   = Vector3Normalize(Vector3Add(Vector3Scale(radial, 0.92f), Vector3Scale(tang, 0.36f)));
+            sw->ringUpAxis = Vector3Normalize(Vector3Add(Vector3Scale(radial, 0.92f), Vector3Scale(tang, 0.36f)));
+            if (flightSecs > 0.0f) {
+                /* 3-wide x 2-high fan, 0.55 m behind the caster */
+                float lateral = ((float)(i % 3) - 1.0f) * 0.72f;
+                float height  = 0.95f + (float)(i / 3) * 0.60f;
+                Vector3 launchTip = {
+                    origin.x - fwd.x * 0.55f + side.x * lateral,
+                    origin.y + height,
+                    origin.z - fwd.z * 0.55f + side.z * lateral
+                };
+                sw->tipPos       = launchTip;
+                sw->startTipPos  = launchTip;
+                /* Pommel trails behind the flight path, so the blade flies tip-first */
+                sw->launchUpAxis = Vector3Normalize(Vector3Subtract(launchTip, sw->ringTipPos));
+                sw->trailXf      = IceSword_BuildMatrix(sw->tipPos, sw->launchUpAxis, 0.0f, 1.0f);
+                sw->trailHandle  = VFX_ComposeTrailEx(&sw->trailXf, VC_MAT_ICE,
+                                                      0.16f * sw->scale, 0.18f,
+                                                      TRAIL_PRESET_ICE_SHARD, NULL);
+            } else {
+                sw->tipPos       = sw->ringTipPos;
+                sw->startTipPos  = sw->ringTipPos;
+                sw->launchUpAxis = sw->ringUpAxis;
+            }
+            sw->targetTipPos = (Vector3){ groundCenter.x, groundCenter.y + 0.72f, groundCenter.z };
+            sw->upAxis   = sw->launchUpAxis;
             sw->rollDeg  = 0.0f;
             sw->plungeDelay = 0.0f;
         }
@@ -539,12 +574,16 @@ void VFX_IceSwordArray_DetonateAll(int handle)
     VFX_SpawnShockRing(arr->cfg.targetCenter, (Vector3){ 0.0f, 1.0f, 0.0f },
                        VC_MAT_ICE, arr->cfg.canopyRadius * 1.20f, 0.34f);
 
-    /* Genuine snow & ice shard blizzard (explicit preset — ZERO autumn leaves!) */
+    /* Genuine snow & ice shard blizzard — FREE AIRBORNE (no DEM bed): the
+     * detonation must read as a burst of airborne snow, never a ring of
+     * grains left resting on the ground (the DEM blizzard preset laid a
+     * 3 m bed under every sword cage). */
     VFX_GranularSandConfig gcfg = VFX_GranularSand_DefaultConfig();
-    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SHARD_BLIZZARD);
-    gcfg.grainCount     = 960;
+    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
+    gcfg.grainCount     = 480;
     gcfg.spreadRadius   = arr->cfg.canopyRadius * 0.90f;
-    gcfg.chargeDuration = 0.06f;
+    gcfg.bedRadius      = 0.0f;
+    gcfg.chargeDuration = 0.0f;
     gcfg.launchSpeed    = 7.8f;
     gcfg.swirlSpeed     = 7.2f;
     gcfg.lifetime       = 1.60f;
@@ -582,9 +621,15 @@ void VC_IceSwordArray_Update(float dt)
 
         arr->age += dt;
         if (arr->cfg.mode == VFX_ICE_SWORD_LOTUS_WHEEL) {
-            /* Accelerate wheel spin during telegraph, then snap radially inward on TriggerPlunge */
-            float spinRate = arr->plungeTriggered ? 1.4f : (2.4f + Clamp(arr->age / 0.65f, 0.0f, 1.0f) * 5.2f);
-            arr->orbitAngle += spinRate * dt;
+            /* Summon flight first, THEN accelerate the wheel spin during the
+             * telegraph; snap radially inward on TriggerPlunge. */
+            float flightSecs = Clamp(arr->cfg.wheelFlightSecs, 0.0f, 1.5f);
+            if (arr->age > flightSecs) {
+                float wheelAge = arr->age - flightSecs;
+                float spinRate = arr->plungeTriggered ? 1.4f : (2.4f + Clamp(wheelAge / 0.65f, 0.0f, 1.0f) * 5.2f);
+                spinRate *= Clamp(wheelAge / 0.18f, 0.0f, 1.0f); /* soft spin-up, no snap from a dead stop */
+                arr->orbitAngle += spinRate * dt;
+            }
         } else if (arr->cfg.mode == VFX_ICE_SWORD_ORBIT_GUARD) {
             arr->orbitAngle += 3.1f * dt;
             if (arr->cfg.holdEmbedSecs > 0.0f && arr->age >= arr->cfg.holdEmbedSecs) {
@@ -616,10 +661,28 @@ void VC_IceSwordArray_Update(float dt)
             sw->emerge01 = Clamp((arr->age - (float)i * 0.015f) / emT, 0.0f, 1.0f);
 
             if (arr->cfg.mode == VFX_ICE_SWORD_LOTUS_WHEEL) {
+                float flightSecs = Clamp(arr->cfg.wheelFlightSecs, 0.0f, 1.5f);
+                if (flightSecs > 0.0f && arr->age < flightSecs &&
+                    sw->phase == ICE_SWORD_PHASE_EMERGE && !arr->plungeTriggered) {
+                    /* Summoned at the caster: tip-first arc to the wheel slot */
+                    float t = Clamp(arr->age / flightSecs, 0.0f, 1.0f);
+                    float e = t * t * (3.0f - 2.0f * t);
+                    sw->tipPos = Vector3Lerp(sw->startTipPos, sw->ringTipPos, e);
+                    sw->tipPos.y += sinf(t * PI) * 0.85f;
+                    sw->upAxis = Vector3Normalize(Vector3Lerp(sw->launchUpAxis, sw->ringUpAxis, e));
+                    sw->trailXf = IceSword_BuildMatrix(sw->tipPos, sw->upAxis, sw->rollDeg, 1.0f);
+                    continue;
+                }
                 float ang = sw->phaseOffset + arr->orbitAngle;
                 Vector3 radial = { cosf(ang), 0.0f, sinf(ang) };
                 Vector3 tang   = { -radial.z, 0.0f, radial.x };
                 if (sw->phase == ICE_SWORD_PHASE_EMERGE) {
+                    if (sw->trailHandle >= 0) {
+                        /* Flight done: retire the summon trail; the plunge re-arms its own */
+                        VFX_TrailSetWidth(sw->trailHandle, 0.0f);
+                        VFX_KillTrail(sw->trailHandle);
+                        sw->trailHandle = -1;
+                    }
                     float r = arr->cfg.canopyRadius * 0.72f;
                     sw->tipPos = (Vector3){
                         arr->cfg.targetCenter.x + radial.x * r,

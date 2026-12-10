@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "source": {
+    "dataset": "Copernicus DEM GLO-30 digital surface model",
+    "tile": "Copernicus_DSM_COG_10_N19_00_E105_00_DEM",
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N19_00_E105_00_DEM/Copernicus_DSM_COG_10_N19_00_E105_00_DEM.tif",
+    "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
+    "sha256": "e4b881c49cdbaa7fca19a78c8439ea61eadec0b4e6d68657d696b9bcf4e3beb7",
+    "horizontal_crs": "EPSG:4326",
+    "vertical_crs": "EPSG:3855 (EGM2008 height)",
+    "pixel_registration": "point",
+    "spacing_degrees_lon_lat": [
+      0.0002777777777777778,
+      0.0002777777777777778
+    ]
+  },
+  "bake": {
+    "asset": "elevation.bin",
+    "sha256": "d03f91aeb0f5b07f6c9be5bda47c06719e0887c144f105ea3040d1c5d97fa78e",
+    "horizontal_crs": "EPSG:32648",
+    "sampling": "bilinear from the full-resolution source COG",
+    "axes": "+X east, +Y up, +Z south. All values in metres.",
+    "width": 501,
+    "height": 401,
+    "spacing_xz_m": [
+      30,
+      30
+    ],
+    "local_bounds_xz_m": [
+      -7500,
+      -6000,
+      7500,
+      6000
+    ],
+    "utm_bounds_e_n_m": [
+      532093.2622767193,
+      2197810.436352325,
+      547093.2622767193,
+      2209810.436352325
+    ],
+    "wgs84_bounds_lon_lat": [
+      105.30656352392958,
+      19.875891735776637,
+      105.45015179041509,
+      19.984635491516663
+    ],
+    "local_height_range_m": [
+      -12.704538345336914,
+      680.6480712890625
+    ]
+  },
+  "placement": {
+    "bai_dau": {
+      "status": "fictional village placed on a DEM-derived terrace",
+      "lat_lon": [
+        19.93027777777778,
+        105.37833333333333
+      ],
+      "utm_e_n_m": [
+        539593.2622767193,
+        2203810.436352325
+      ],
+      "local_xyz_m": [
+        0,
+        0,
+        0
+      ],
+      "vertical_origin_egm2008_m": 18.204538345315086
+    },
+    "lam_kinh": {
+      "status": "approximate site reference used for world layout",
+      "lat_lon": [
+        19.928,
+        105.407
+      ],
+      "local_xyz_m": [
+        3000.6660591192776,
+        12.960816955562866,
+        245.05315457005054
+      ]
+    }
+  }
+}

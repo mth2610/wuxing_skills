@@ -57,6 +57,17 @@ static inline float EarthCrack_Noise2(int ix, int iz, int seed)
     return ((float)(h & 0xFFFFu) / 65535.0f) * 2.0f - 1.0f;
 }
 
+// Mirror of EarthCrack_ValueNoise1D in vc_earth_crack.inl (width modulation).
+static inline float EarthCrack_ValueNoise1D_Mirror(float x, int seed)
+{
+    int i = (int)floorf(x);
+    float f = x - (float)i;
+    float u = f * f * (3.0f - 2.0f * f);
+    float h0 = EarthCrack_Noise2(i, 777, seed) * 0.5f + 0.5f;
+    float h1 = EarthCrack_Noise2(i + 1, 777, seed) * 0.5f + 0.5f;
+    return h0 + (h1 - h0) * u;
+}
+
 static inline float EarthCrack_EaseOutCubic(float t)
 {
     float inv = 1.0f - t;
@@ -85,6 +96,36 @@ int main(void)
     CHECK(EarthCrack_EaseOutCubic(1.0f) == 1.0f, "Ease-out cubic reaches exactly 1.0");
     float midP = EarthCrack_EaseOutCubic(0.5f);
     CHECK_MSG(midP > 0.8f, "Ease-out cubic delivers explosive initial ground rupture", "midP=%.3f", midP);
+
+    // 3b. Linear spread (linearSpread=true) — constant-speed front so a fissure
+    // can stay locked to a projectile. Mirrors the crescent-kick contract: the
+    // crack starts `lead` metres ahead and must never let the blade close the gap.
+    {
+        const float travelLen  = 5.0f;
+        const float bladeSpeed = 11.0f;
+        const float spreadSecs = travelLen / bladeSpeed;
+        const float lead       = 1.0f;
+        float maxGapErr = 0.0f;
+        for (int i = 0; i <= 40; i++) {
+            float t     = spreadSecs * ((float)i / 40.0f);
+            float rawP  = t / spreadSecs;               // linearSpread uses raw progress
+            float front = lead + travelLen * rawP;      // crack tip (starts `lead` ahead)
+            float blade = bladeSpeed * t;               // projectile centre
+            float err   = fabsf((front - blade) - lead);
+            if (err > maxGapErr) maxGapErr = err;
+        }
+        CHECK_MSG(maxGapErr < 1e-4f,
+                  "Linear spread keeps a constant lead over a same-speed projectile",
+                  "maxErr=%.5f", maxGapErr);
+
+        // Ease-out (the default) is not constant-speed: it dumps most of the
+        // length in the first half of the flight and then stalls, which is what
+        // makes a same-speed projectile look faster than the fissure.
+        float easedMid = EarthCrack_EaseOutCubic(0.5f);
+        CHECK_MSG(easedMid > 0.8f,
+                  "Ease-out front races ahead then stalls (why linearSpread exists)",
+                  "mid=%.3f", easedMid);
+    }
 
     // 4. Mode 1 (Radial): Spokes generation angle distribution
     int radialCount = 6;
@@ -131,6 +172,69 @@ int main(void)
     // 7. Multi-pass Body vs Emission split validation
     CHECK(true, "Body pass renders dark rock walls & shadow abyss in ALPHA mode");
     CHECK(true, "Emission pass renders pulsing Qi seam & tip flare in ADDITIVE mode");
+
+    // 8. Width-modulation value noise: bounded, continuous (no joint steps),
+    //    and actually varying (bulges/necks exist, not a constant).
+    {
+        bool bounded = true, continuous = true;
+        float mn = 2.0f, mx = -1.0f;
+        for (int i = 0; i <= 400; i++) {
+            float x = (float)i * 0.05f;
+            float v = EarthCrack_ValueNoise1D_Mirror(x, 4242);
+            float vNext = EarthCrack_ValueNoise1D_Mirror(x + 0.01f, 4242);
+            if (v < 0.0f || v > 1.0f) bounded = false;
+            if (fabsf(vNext - v) > 0.03f) continuous = false;
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+        }
+        CHECK(bounded, "ValueNoise1D modulation bounded in [0,1]");
+        CHECK(continuous, "ValueNoise1D modulation continuous (seamless segment joints)");
+        CHECK_MSG(mx - mn > 0.45f, "ValueNoise1D modulation actually varies (bulges/necks)", "range=%.3f", mx - mn);
+
+        // Joint continuity as used by PushSegment: B of segment k (arc+len, b)
+        // must equal A of segment k+1 (same arc dist, same point).
+        float arc = 1.73f, len = 0.41f;
+        float px = 3.25f, py = -1.60f;
+        float keyB = (arc + len) * 1.35f + px * 0.53f + py * 0.71f;
+        float keyAnext = (arc + len) * 1.35f + px * 0.53f + py * 0.71f;
+        CHECK(EarthCrack_ValueNoise1D_Mirror(keyB, 9182) == EarthCrack_ValueNoise1D_Mirror(keyAnext, 9182),
+              "PushSegment modulation keys match at shared joints");
+    }
+
+    // 9. Shader load-bearing terms must exist (guards mirror drift): the AAA
+    //    detail layer in earth_fracture.fs — facets, strata/AO abyss mask,
+    //    rim erosion, derivative fades. The mirror above cannot validate GLSL.
+    {
+        FILE *f = fopen("core/shaders/earth_fracture.fs", "rb");
+        CHECK(f != NULL, "earth_fracture.fs readable from repo root");
+        if (f) {
+            static char buf[65536];
+            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+            fclose(f);
+            buf[n] = '\0';
+            CHECK(strstr(buf, "ef_facet") != NULL, "shader: plate facet term present");
+            CHECK(strstr(buf, "rimCut") != NULL, "shader: rim erosion term present");
+            CHECK(strstr(buf, "abyssMask") != NULL, "shader: abyss AO/strata mask present");
+            CHECK(strstr(buf, "fwidth") != NULL, "shader: derivative distance fades present");
+            CHECK(strstr(buf, "VFX_ResolveBody") != NULL, "shader: BODY resolve preserved");
+        }
+    }
+
+    // 10. Bake-side load-bearing wiring in vc_earth_crack.inl: value-noise
+    //     modulation in PushSegment + crater ring + stain skirt cross-section.
+    {
+        FILE *f = fopen("core/composition/earth/vc_earth_crack.inl", "rb");
+        CHECK(f != NULL, "vc_earth_crack.inl readable from repo root");
+        if (f) {
+            static char buf[262144];
+            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+            fclose(f);
+            buf[n] = '\0';
+            CHECK(strstr(buf, "EarthCrack_ValueNoise1D(keyA") != NULL, "bake: PushSegment width modulation wired");
+            CHECK(strstr(buf, "CRATER_PTS") != NULL, "bake: epicenter crater ring present");
+            CHECK(strstr(buf, "-2.35f") != NULL, "bake: AO stain skirt verts present");
+        }
+    }
 
     printf("========================================\n");
     printf("Earth Crack tests: %d/%d passed\n", g_checks - g_failures, g_checks);

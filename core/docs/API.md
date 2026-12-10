@@ -1023,6 +1023,18 @@ _Inline helpers / macros only — see header._
   const char *VFX_GranularSandPreset_Name(VFX_GranularPreset preset);
   int VFX_ComposeGranularSand(Vector3 pos, VFX_GranularPreset preset);
   int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_GranularSandConfig *cfg);
+  // Granular free-airborne mode (append-only fields on VFX_GranularSandConfig):
+  //   bool airborneFree (default false = legacy DEM bed/waves); when true, grains are free
+  //   CPU tracers — no bed, no contact solver, no ClearWaves side-effect. Launch velocity is
+  //   along source->target (launchSpeed/swirlSpeed/spreadRadius/lifetime as in DEM mode;
+  //   grainCount clamped to 512), then drag + freeWindInfluence couple each grain to the Wind
+  //   system field (macro wind + Wind_Spawn* vorticles the caller spawns for sword motion).
+  //   ringDistribution=true spawns a curtain on the source->target axis at spreadRadius.
+  //   Colour/drag/flutter derive from the material profile (baseColor/shadowColor/airDrag).
+  //   Preset: VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT (snow powder + ice shards).
+  //   Use for airborne matter (snow, petals, ash, spray); keep DEM presets for ground matter.
+  //   VFX_IceSwordArrayConfig.noGroundInk (append-only bool, default false): suppresses the
+  //   automatic ground InkSpread disc spawned by canopy/halo-volley modes.
   VFX_SandFunnelConfig VFX_SandFunnel_DefaultConfig(void);
   void VFX_SandFunnel_Warmup(void);
   int VFX_ComposeSandFunnel(Vector3 basePos, VC_MaterialId matId, const VFX_SandFunnelConfig *cfg);

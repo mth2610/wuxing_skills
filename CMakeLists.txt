@@ -304,6 +304,8 @@ add_executable(wuxing
 
     # --- Game Screen & Open World (production-bound; sandbox/ stays the dev harness) ---
     game/game_screen.c
+    game/bai_dau_episode.c
+    game/tests/bai_dau_walkthrough.c
     game/match_layout.c
     game/game_rules.c
     game/quest_datau.c

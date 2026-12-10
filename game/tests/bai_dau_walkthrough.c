@@ -1,0 +1,237 @@
+#include "game/tests/bai_dau_walkthrough.h"
+
+#include "game/bai_dau_episode.h"
+#include "maps/map_manager.h"
+#include "maps/worlds/bai_dau/bai_dau.h"
+#include "story/story_novel.h"
+
+#include <math.h>
+
+enum { MIN_X = -81, MIN_Z = -98, COLS = 328, ROWS = 322, CELL_COUNT = COLS * ROWS };
+static const float kStep = 0.5f;
+static const float kTick = 1.0f / 60.0f;
+static int s_parent[CELL_COUNT];
+static int s_queue[CELL_COUNT];
+static int s_path[CELL_COUNT];
+static int s_pathLeft;
+static int s_lastObjective = -1;
+static Vector3 s_lastGoal;
+static float s_sceneElapsed;
+static bool s_sceneActive;
+static int s_reloadedAt;
+static unsigned s_captured;
+static const char *s_capture;
+static int s_ticks;
+
+static float Distance(Vector3 a, Vector3 b)
+{
+    return hypotf(a.x - b.x, a.z - b.z);
+}
+
+static Vector3 GroundPoint(float x, float z)
+{
+    return (Vector3){x, MapManager_GetGroundHeightAt(x, z), z};
+}
+
+static Vector3 CellPoint(int cell)
+{
+    return GroundPoint(MIN_X + (cell % COLS) * kStep, MIN_Z + (cell / COLS) * kStep);
+}
+
+static int PointCell(Vector3 point)
+{
+    int x = (int)lroundf((point.x - MIN_X) / kStep);
+    int z = (int)lroundf((point.z - MIN_Z) / kStep);
+    if (x < 0 || x >= COLS || z < 0 || z >= ROWS) return -1;
+    return z * COLS + x;
+}
+
+static bool Walkable(Vector3 p)
+{
+    Vector3 resolved = p;
+    float ground = p.y;
+    BaiDau_ClampPlayer(&resolved);
+    MapManager_ResolveCollision(&resolved, 0.28f, 0.18f, &ground);
+    return Distance(p, resolved) < 0.035f;
+}
+
+static bool FindRoute(Vector3 player, Vector3 goal)
+{
+    s_pathLeft = 0;
+    int start = PointCell(player);
+    if (start < 0) return false;
+    for (int i = 0; i < CELL_COUNT; ++i) s_parent[i] = -1;
+    s_parent[start] = start;
+    int read = 0, write = 1;
+    s_queue[0] = start;
+    while (read < write) {
+        int here = s_queue[read++];
+        Vector3 p = CellPoint(here);
+        if (Distance(p, goal) < 1.70f) {
+            for (int at = here; at != start; at = s_parent[at])
+                s_path[s_pathLeft++] = at;
+            return true;
+        }
+        int x = here % COLS;
+        int z = here / COLS;
+        const int offsets[][2] = {{1,0}, {-1,0}, {0,1}, {0,-1}};
+        for (int i = 0; i < 4; ++i) {
+            int nx = x + offsets[i][0], nz = z + offsets[i][1];
+            if (nx < 0 || nx >= COLS || nz < 0 || nz >= ROWS) continue;
+            int next = nz * COLS + nx;
+            if (s_parent[next] >= 0) continue;
+            Vector3 destination = CellPoint(next);
+            Vector3 middle = GroundPoint((p.x + destination.x) * 0.5f, (p.z + destination.z) * 0.5f);
+            if (!Walkable(destination) || !Walkable(middle)) continue;
+            s_parent[next] = here;
+            s_queue[write++] = next;
+        }
+    }
+    return false;
+}
+
+static bool Capture(unsigned bit, const char *file)
+{
+    if (s_captured & (1u << bit)) return false;
+    s_captured |= 1u << bit;
+    s_capture = file;
+    return true;
+}
+
+static bool SceneCapture(BaiDauEpisodeView view)
+{
+    if (view.beatNumber == 6 && view.step == 1 && s_sceneElapsed >= 5.1f)
+        return Capture(1, "02-guava.png");
+    if (view.beatNumber == 8 && s_sceneElapsed >= 4.0f)
+        return Capture(2, "03-sprout.png");
+    if (view.beatNumber == 9 && view.step == 1 && s_sceneElapsed >= 8.2f)
+        return Capture(3, "04-river-memory.png");
+    if (view.beatNumber == 10 && view.step == 2 && s_sceneElapsed >= 7.4f)
+        return Capture(4, "05-sixth-mask.png");
+    if (view.beatNumber == 11 && view.step == 1) {
+        if (s_sceneElapsed >= 21.0f) return Capture(7, "08-incense.png");
+        if (s_sceneElapsed >= 12.8f) return Capture(6, "07-river-procession.png");
+        if (s_sceneElapsed >= 3.9f) return Capture(5, "06-window.png");
+    }
+    return false;
+}
+
+static BaiDauVerifyResult Fail(BaiDauEpisodeView view, const char *reason)
+{
+    TraceLog(LOG_ERROR, "BAI_DAU_VERIFY: %s at Q%02d step %d (%.2f, %.2f) -> (%.2f, %.2f)",
+             reason, view.beatNumber, view.step, view.player.x, view.player.z, view.goal.x, view.goal.z);
+    return BAI_DAU_VERIFY_FAILED;
+}
+
+BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
+{
+    for (int i = 0; i < 32; ++i) {
+        BaiDauEpisodeView view = BaiDauEpisode_GetView();
+        if (++s_ticks > 60 * 510) return Fail(view, "walkthrough timed out");
+        if (!(s_captured & (1u << 8))) {
+            Vector3 approach = BaiDau_GetLamKinhEntrance();
+            float ridge = MapManager_GetGroundHeightAt(-1800.0f, -690.0f);
+            if (!LamKinh_HasElevation() || approach.x < 2500.0f || approach.x > 3500.0f ||
+                fabsf(ridge - 205.2f) > 1.0f) {
+                return Fail(view, "regional Lam Kinh terrain or approach missing");
+            }
+            *camera = (Camera3D){
+                .position = {3500, 3650, 3900},
+                .target = {100, 60, -250},
+                .up = {0, 1, 0},
+                .fovy = 56.0f,
+                .projection = CAMERA_PERSPECTIVE
+            };
+            Capture(8, "00-lam-kinh-overview.png");
+            return BAI_DAU_VERIFY_RUNNING;
+        }
+        if (view.complete) {
+            BaiDauEpisode_Unload();
+            if (!BaiDauEpisode_Init(savePath)) return Fail(view, "final checkpoint could not reload");
+            view = BaiDauEpisode_GetView();
+            if (!view.complete || !view.hasTechnique || !view.hasCompanion || view.pay != 20 ||
+                StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_ERASED ||
+                StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_FADING ||
+                s_captured != 511u) {
+                return Fail(view, "wrong final checkpoint, memory or capture state");
+            }
+            BaiDauEpisode_Advance(camera, kTick, (BaiDauEpisodeInput){.move = {1, 0}});
+            if (Distance(view.player, BaiDauEpisode_GetView().player) < 0.02f)
+                return Fail(view, "free exploration unavailable after finale");
+            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 11 beats, four reloads, 20 dong, free exploration and 9 captures passed");
+            return BAI_DAU_VERIFY_PASSED;
+        }
+        if (view.beatNumber == 1 && !(s_captured & 1u)) {
+            BaiDauEpisode_Advance(camera, kTick, (BaiDauEpisodeInput){0});
+            Capture(0, "01-cake-yard.png");
+            return BAI_DAU_VERIFY_RUNNING;
+        }
+        if (view.step == 0 && view.beatNumber > s_reloadedAt &&
+            (view.beatNumber == 5 || view.beatNumber == 8 || view.beatNumber == 11)) {
+            s_reloadedAt = view.beatNumber;
+            BaiDauEpisode_Unload();
+            if (!BaiDauEpisode_Init(savePath)) return Fail(view, "checkpoint could not reload");
+            BaiDauEpisodeView resumed = BaiDauEpisode_GetView();
+            if (resumed.beatNumber != view.beatNumber || !resumed.hasTechnique ||
+                resumed.hasCompanion != (resumed.beatNumber >= 8) ||
+                resumed.pay != (resumed.beatNumber >= 11 ? 20 : 0)) {
+                return Fail(resumed, "wrong resumed beat or rewards");
+            }
+            s_lastObjective = -1;
+            continue;
+        }
+
+        BaiDauEpisodeInput input = {0};
+        const bool fighting = view.beatNumber == 8 && view.step == 2;
+        if (view.inScene) {
+            if (!s_sceneActive) s_sceneElapsed = 0.0f;
+            s_sceneActive = true;
+            s_sceneElapsed += kTick;
+            if (SceneCapture(view)) return BAI_DAU_VERIFY_RUNNING;
+            bool watch = (view.beatNumber == 6 && view.step == 1) || view.beatNumber == 8 ||
+                         (view.beatNumber == 9 && view.step == 1) ||
+                         (view.beatNumber == 10 && view.step == 2) ||
+                         (view.beatNumber == 11 && view.step == 1);
+            input.skip = !watch;
+        } else if (fighting) {
+            s_sceneActive = false;
+            input.guard = view.rootPhase == BAI_DAU_ROOT_WINDUP;
+            input.palm = view.rootPhase == BAI_DAU_ROOT_OPEN;
+        } else if (Distance(view.player, view.goal) > 1.84f) {
+            s_sceneActive = false;
+            int objective = 10 * view.beatNumber + view.step;
+            if (s_lastObjective != objective || s_pathLeft == 0 || Distance(s_lastGoal, view.goal) > 0.1f) {
+                if (!FindRoute(view.player, view.goal)) return Fail(view, "no traversable route to objective");
+                s_lastObjective = objective;
+                s_lastGoal = view.goal;
+            }
+            while (s_pathLeft > 0 && Distance(view.player, CellPoint(s_path[s_pathLeft - 1])) < 0.17f)
+                --s_pathLeft;
+            Vector3 next = s_pathLeft ? CellPoint(s_path[s_pathLeft - 1]) : view.goal;
+            float distance = Distance(view.player, next);
+            if (distance > 0.02f)
+                input.move = (Vector2){(next.x - view.player.x) / distance, (next.z - view.player.z) / distance};
+        } else {
+            s_sceneActive = false;
+            if (view.beatNumber == 4) {
+                input.guard = view.step == 0 || (view.step == 1 && view.stepClock >= 0.68f);
+                input.palm = view.step == 2;
+                input.kick = view.step == 2;
+            } else if ((view.beatNumber == 3 && view.step == 1) ||
+                       (view.beatNumber == 11 && view.step == 0)) {
+                input.punch = true;
+            } else {
+                input.interact = true;
+            }
+        }
+        BaiDauEpisode_Advance(camera, kTick, input);
+    }
+    return BAI_DAU_VERIFY_RUNNING;
+}
+
+const char *BaiDauVerify_TakeCapture(void)
+{
+    const char *capture = s_capture;
+    s_capture = NULL;
+    return capture;
+}

@@ -657,6 +657,10 @@ typedef struct VFX_EarthCrackConfig {
     float    spreadDuration;         // Time to propagate fully (e.g. 0.3s - 1.5s)
     float    holdDuration;           // Time crack stays fully open (e.g. 1.0s - 5.0s)
     float    fadeDuration;           // Fade out time (e.g. 0.5s - 2.0s)
+    bool     linearSpread;           // false (default): eased front, fast then slow —
+                                     // reads as "the crack has already finished".
+                                     // true: constant-speed front, so a fissure can be
+                                     // locked to a projectile's speed (gap stays put).
 
     // Shading & Optics
     Color    soilColor;              // Outer rim soil/rock color
@@ -707,6 +711,7 @@ typedef enum {
     VFX_GRANULAR_PRESET_DESERT_SAND_TEMPEST,   // Cuồng Sa Bão Táp: sand + soil clods + gravel + dry twigs/leaves funnel
     VFX_GRANULAR_PRESET_AUTUMN_GALE_WHIRLWIND, // Thu Phong Lạc Diệp: dry/fresh leaves + twigs + soil whirlwind
     VFX_GRANULAR_PRESET_CRYSTAL_METAL_STORM,   // Kim Tinh Cuồng Phong: metal shards + crystal shards + gold-iron sand cyclone
+    VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT, // Tuyết Tự Do: airborne snow/ice tracers advected by the Wind force field (no DEM bed)
     VFX_GRANULAR_PRESET_COUNT
 } VFX_GranularPreset;
 
@@ -730,6 +735,20 @@ typedef struct VFX_GranularSandConfig {
     float   waveSpeed;           // Phase 2 travelling wavefront speed (m/s)
     int     tertiaryMaterialId;  // Optional 3rd debris material (e.g. gravel/leaves/crystal)
     float   tertiaryRatio;       // [0..0.35] fraction of grains using tertiaryMaterialId
+    // ── Free airborne mode (append-only) ─────────────────────────────────────
+    // airborneFree=false (legacy default): DEM grains — ground bed, contact
+    //   collisions, charge/jet waves; grains settle and pile.
+    // airborneFree=true: free tracers — CPU particles with NO bed, NO contact
+    //   solver and NO ground-wave choreography. Each grain keeps only its
+    //   authored launch velocity (along source->target), then moves freely:
+    //   material airDrag decays it while windInfluence couples velocity to the
+    //   Wind system field (macro wind + Wind_SpawnGust/Vortex/RadialBlast
+    //   vorticles). Use for airborne matter (snow, petals, ash, spray) whose
+    //   motion must read as carried by wind / sword displacement, not ballistics.
+    //   grainCount is clamped to 512 in this mode (shared CPU particle pool).
+    bool    airborneFree;
+    bool    ringDistribution;    // Free mode: spawn on a ring/curtain around the source->target axis at spreadRadius; false = disc cluster biased toward source along the segment
+    float   freeWindInfluence;   // Free mode: Wind coupling [0..1]; <=0 means 1.0 (full advection)
 } VFX_GranularSandConfig;
 
 VFX_GranularSandConfig  VFX_GranularSand_DefaultConfig(void);
@@ -1207,6 +1226,10 @@ typedef struct VFX_IceSwordArrayConfig {
     float                 autoDetonateDelay;
     Color                 bladeColor;
     Color                 rimColor;
+    bool                  noGroundInk;   /* Append-only: true suppresses the automatic ground InkSpread disc (canopy modes) */
+    float                 wheelFlightSecs; /* Append-only (LOTUS_WHEEL): >0 = blades are summoned around
+                                            * `origin` and fly tip-first to the target ring over this many
+                                            * seconds, THEN the wheel starts spinning. 0 = manifest in place. */
 } VFX_IceSwordArrayConfig;
 
 VFX_IceSwordArrayConfig  VFX_IceSwordArray_DefaultConfig(void);

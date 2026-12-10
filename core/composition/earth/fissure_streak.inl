@@ -7,7 +7,20 @@ void VFX_ComposeFissureStreak(Vector3 start, Vector3 end, float width, float pro
              + (int)(end.x * 53.0f) + (int)(end.z * 197.0f);
     Vector3 path[] = {start, end};
     static FissureMeshData mesh;
-    ProceduralMesh_BuildFissure(&mesh, path, 2, width, 0.12f, 0.75f, seed);
+    // BuildFissure is deterministic in (path, width, depth, jaggedness, seed):
+    // cache it and reuse across frames instead of rebuilding per frame.
+    // Depth scales with width so wide streaks read deeper.
+    static Vector3 s_cacheStart, s_cacheEnd;
+    static float s_cacheWidth = -1.0f;
+    static int s_cacheSeed = 0;
+    float depth = Clamp(width * 0.30f, 0.08f, 0.30f);
+    if (s_cacheWidth != width || s_cacheSeed != seed ||
+        s_cacheStart.x != start.x || s_cacheStart.z != start.z ||
+        s_cacheEnd.x != end.x || s_cacheEnd.z != end.z) {
+        ProceduralMesh_BuildFissure(&mesh, path, 2, width, depth, 0.75f, seed);
+        s_cacheStart = start; s_cacheEnd = end;
+        s_cacheWidth = width; s_cacheSeed = seed;
+    }
     if (mesh.segments < 1) return;
 
     float reveal = Clamp(progress, 0.0f, 1.0f) * (float)mesh.segments;

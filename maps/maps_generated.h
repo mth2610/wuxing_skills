@@ -9,6 +9,7 @@
 #include "maps/worlds/phu_quoc/phu_quoc.h"
 #include "maps/worlds/ly_son/ly_son.h"
 #include "maps/worlds/song_quao/song_quao.h"
+#include "maps/worlds/bai_dau/bai_dau.h"
 #include "maps/worlds/default_arena/default_arena.h"
 
 static inline void RegisterGeneratedMaps(void) {
@@ -22,6 +23,8 @@ static inline void RegisterGeneratedMaps(void) {
     MapManager_RegisterWaterHooks("LY_SON", GetWaterInfoLySonMap, SetWaterInteractorLySonMap, AddWaterRippleLySonMap);
     MapManager_RegisterEx("SONG_QUAO", InitSongQuaoMap, UpdateSongQuaoMap, DrawSongQuaoMap, UnloadSongQuaoMap, GetGroundHeightSongQuaoMap, SampleGroundSurfaceSongQuaoMap, DrawTransparentSongQuaoMap);
     MapManager_RegisterWaterHooks("SONG_QUAO", GetWaterInfoSongQuaoMap, SetWaterInteractorSongQuaoMap, AddWaterRippleSongQuaoMap);
+    MapManager_RegisterEx("LAM_KINH", InitLamKinhMap, UpdateLamKinhMap, DrawLamKinhMap, UnloadLamKinhMap, GetGroundHeightLamKinhMap, SampleGroundSurfaceLamKinhMap, DrawTransparentLamKinhMap);
+    MapManager_RegisterWaterHooks("LAM_KINH", GetWaterInfoLamKinhMap, NULL, NULL);
     MapManager_RegisterEx("DEFAULT_ARENA", InitDefaultArenaMap, NULL, DrawDefaultArenaMap, NULL, NULL, NULL, NULL);
 }
 

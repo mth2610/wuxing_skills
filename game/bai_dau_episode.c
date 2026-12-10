@@ -1,0 +1,1524 @@
+#include "game/bai_dau_episode.h"
+
+#include "core/resource_manager.h"
+#include "maps/map_manager.h"
+#include "maps/worlds/bai_dau/bai_dau.h"
+#include "story/story_novel.h"
+#include "ui/ui_theme.h"
+
+#include "raymath.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#define BAI_DAU_PROCESS_ID _getpid
+#else
+#include <unistd.h>
+#define BAI_DAU_PROCESS_ID getpid
+#endif
+
+typedef enum {
+    BEAT_CAKE, BEAT_MESSAGE, BEAT_MEET, BEAT_LESSON, BEAT_CARVER,
+    BEAT_GUAVA, BEAT_NAME, BEAT_ROOT, BEAT_RIVER, BEAT_MASK, BEAT_NIGHT,
+    BEAT_COUNT
+} EpisodeBeat;
+
+typedef enum {
+    SCENE_NONE, SCENE_CAKE, SCENE_MESSAGE, SCENE_SPAR, SCENE_CARVER, SCENE_TI,
+    SCENE_GUAVA, SCENE_NAME, SCENE_SPROUT, SCENE_OINTMENT, SCENE_RIVER, SCENE_PAY,
+    SCENE_DINNER, SCENE_MIRROR, SCENE_MASK, SCENE_YARD, SCENE_NIGHT
+} EpisodeScene;
+
+typedef struct {
+    float start;
+    const char *speaker;
+    const char *line;
+} Caption;
+
+typedef struct {
+    EpisodeScene kind;
+    BaiDauAnchor anchor;
+    float duration;
+    Caption captions[6];
+} SceneDef;
+
+static const SceneDef s_scenes[] = {
+    { SCENE_CAKE, BAI_DAU_CAKE, 9.0f, {
+        {0.2f, "Bà Chín", "Bà còn thiếu một chiếc."},
+        {2.7f, "Bà Lựu", "Thiếu cho ai?"},
+        {5.4f, "Bà Chín", "Bà cứ cầm lấy. Biết đâu lát nữa lại nhớ ra."},
+    } },
+    { SCENE_MESSAGE, BAI_DAU_CAKE, 8.0f, {
+        {0.2f, "Bà Chín", "Đi hái giúp bà một giỏ lá gai cho hội làng. Xong việc bà trả hai chục đồng."},
+        {4.8f, "Đực", "Ông Từ muốn hỏi mày có muốn học võ không đấy."},
+    } },
+    { SCENE_SPAR, BAI_DAU_TRAINING, 8.0f, {
+        {0.1f, "Ông Từ", "Đấm ta một quyền."},
+        {2.5f, "A Bá", "Cháu vừa đánh hụt…"},
+        {4.5f, "Ông Từ", "Võ học bắt đầu từ cách đứng. Sáng mai ra sân đình."},
+    } },
+    { SCENE_CARVER, BAI_DAU_WORKSHOP_PORCH, 9.5f, {
+        {0.2f, "A Bá", "Ông đang đẽo mặt ai vậy?"},
+        {2.8f, "Ông Phác", "Chưa biết. Có khi gỗ nó biết trước cả người đẽo nó."},
+        {6.2f, "Ông Phác", "Thứ biết nói chưa chắc đã có miệng. Thứ biết nhìn chưa chắc đã có mắt."},
+    } },
+    { SCENE_TI, BAI_DAU_STREAM, 7.0f, {
+        {0.2f, "Tí", "Anh Bá! Em đánh rơi sáo trúc ở đồi đá."},
+        {3.8f, "Tí", "Cây ổi trên ấy biết cười. Để em chỉ anh."},
+    } },
+    { SCENE_GUAVA, BAI_DAU_GUAVA, 7.0f, {
+        {0.8f, "Tí", "Anh thử gãi gốc cây xem."},
+        {3.3f, "Tí", "Ma gì mà bé thế?"},
+        {5.2f, "???", "Ai bảo ta bé?"},
+    } },
+    { SCENE_NAME, BAI_DAU_GUAVA, 11.0f, {
+        {0.2f, "???", "Ta từng nghe rất nhiều tiếng người. Rồi tất cả đều im lặng."},
+        {4.4f, "A Bá", "Tạm gọi ngươi là Tiểu Linh đi."},
+        {7.9f, "Tiểu Linh", "Đến khi nào ta nhớ lại tên mình nhé."},
+    } },
+    { SCENE_SPROUT, BAI_DAU_ENCOUNTER, 8.0f, {
+        {0.35f, "Tiểu Linh", "Nó vẫn còn sống."},
+        {3.0f, "Tí", "Thế nó đâu rồi?"},
+        {5.3f, "Tiểu Linh", "Nó đang ngủ."},
+    } },
+    { SCENE_OINTMENT, BAI_DAU_DINH, 7.5f, {
+        {0.2f, "Ông Từ", "Đấm vào rễ cây rồi đấy à? Cầm lọ thuốc mỡ mà xoa tay."},
+        {4.6f, "Ông Từ", "Trên đồi còn gặp gì khác không?"},
+    } },
+    { SCENE_RIVER, BAI_DAU_RIVER, 19.5f, {
+        {0.2f, "Bà Lựu", "Con cò lặn lội bờ sông…"},
+        {3.0f, "Tiểu Linh", "Nàng về nuôi cái cùng con…"},
+        {6.0f, "Người lái đò", "Bà cứ để phần tôi. Chuyến này xuôi bến về, tôi ăn liền hai chiếc."},
+        {11.2f, "Bà Lựu", "Bà còn nhớ cả vết mẻ ở răng ông ấy. Sao bà lại quên mất tên ông ấy rồi?"},
+        {16.4f, "Bà Lựu", "Để phần ông thêm lần nữa vậy."},
+    } },
+    { SCENE_PAY, BAI_DAU_CAKE, 6.0f, {
+        {0.15f, "Bà Chín", "Giỏ lá đẹp lắm. Đây, hai chục đồng như đã hẹn."},
+    } },
+    { SCENE_DINNER, BAI_DAU_HOME_DOOR, 11.0f, {
+        {0.2f, "A Bá", "Mấy đứa có ai nhớ tên thật của ông lái đò nhà bà Lựu không?"},
+        {4.5f, "Còi", "Ngoài chợ người ta toàn gọi là ông Ba lái đò thôi."},
+        {7.8f, "Hạnh", "A Bá, Đực! Sang với cha tôi. Ông cứ bảo có người lạ trong gương."},
+    } },
+    { SCENE_MIRROR, BAI_DAU_WORKSHOP_MIRROR, 8.0f, {
+        {0.2f, "Ông Phác", "Ghé mắt xem hộ ta thằng cha nào đang ngồi trong gương."},
+        {3.4f, "Đực", "Trong gương là mặt ông mà."},
+        {5.6f, "Ông Phác", "Không phải ta."},
+    } },
+    { SCENE_MASK, BAI_DAU_WORKSHOP_MASK, 12.0f, {
+        {1.0f, NULL, "Cộc. Cộc. Cộc."},
+        {4.0f, "Tiểu Linh", "A Bá… đừng chạm vào nó."},
+        {6.1f, "Giọng ông Phác", "Hạnh ơi… cha ở đây mà…"},
+        {9.2f, NULL, "Ông Phác vẫn ngồi im bên kia gian nhà. Chị Hạnh không hề ngoảnh lại."},
+    } },
+    { SCENE_YARD, BAI_DAU_HOME_YARD, 9.5f, {
+        {0.3f, "Tiểu Linh", "Có thứ võ công nào làm cho người ta hết đau không?"},
+        {4.0f, "A Bá", "Nếu gặp người chịu dạy, ta sẽ học."},
+        {7.1f, NULL, "Tiếng trống vọng từ phía đình."},
+    } },
+    { SCENE_NIGHT, BAI_DAU_HOME_WINDOW, 30.0f, {
+        {0.3f, NULL, "Tùng."},
+        {5.4f, "Tiểu Linh", "Còn một người nữa."},
+        {14.9f, "Tiểu Linh", "Lần trước ta nghe tiếng trống thế này, sau mỗi tiếng lại có một người biến mất."},
+        {20.2f, "Ông Từ", "Người về đất, bóng về cây. Ai còn nợ một lời thì đừng vội đi xa."},
+        {24.1f, "Ông Từ", "Ngủ đi, A Bá. Mai còn phải học võ."},
+        {27.2f, "A Bá", "Tiểu Linh."},
+    } },
+};
+
+static const char *const s_beatIds[BEAT_COUNT] = {
+    "b1c1e1_q01_banh_gai", "b1c1e1_q02_loi_nhan_cua_duc",
+    "b1c1e1_q03_ong_lao_trong_dinh", "b1c1e1_q04_tho_thien_cong_phu",
+    "b1c1e1_q05_nguoi_deo_mat_na", "b1c1e1_q06_cay_oi_biet_cuoi",
+    "b1c1e1_q07_dat_ten_tieu_linh", "b1c1e1_q08_sinh_vat_re_cay",
+    "b1c1e1_q09_ben_song_chu", "b1c1e1_q10_chiec_mat_na_thu_sau",
+    "b1c1e1_q11_dem_khong_trang",
+};
+
+static const BaiDauAnchor s_restartAnchor[BEAT_COUNT] = {
+    BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_TRAINING,
+    BAI_DAU_DINH, BAI_DAU_CAKE, BAI_DAU_GUAVA, BAI_DAU_GUAVA,
+    BAI_DAU_ENCOUNTER, BAI_DAU_CAKE, BAI_DAU_HOME_YARD,
+};
+
+typedef enum {
+    ASSET_CAKE, ASSET_CAKE_OPEN, ASSET_MASK_1, ASSET_MASK_2, ASSET_MASK_3,
+    ASSET_MASK_4, ASSET_MASK_5, ASSET_MASK_HEWN, ASSET_MASK_SIXTH, ASSET_SPIRIT,
+    ASSET_ROOT, ASSET_SPROUT, ASSET_FLUTE, ASSET_BASKET, ASSET_GAI, ASSET_BOAT,
+    ASSET_ROBE, ASSET_COUNT
+} AssetId;
+
+static const char *const s_modelPaths[ASSET_COUNT] = {
+    "banh_gai_wrapped", "banh_gai_open", "mask_joy", "mask_anger",
+    "mask_sorrow", "mask_fear", "mask_surprise", "mask_sixth_noon",
+    "mask_sixth_night", "tieu_linh", "root_creature", "root_sprout",
+    "ti_bamboo_flute", "gai_basket", "gai_cluster", "song_chu_boat",
+    "procession_robe",
+};
+
+typedef enum {
+    CUE_DRUM, CUE_KNOCK, CUE_STEP, CUE_LAUGH, CUE_RIVER, CUE_COUNT
+} Cue;
+
+typedef struct {
+    bool active;
+    bool saveFailed;
+    char savePath[768];
+    int beat;
+    int step;
+    int health;
+    int trainingFinishes;
+    int rootHits;
+    unsigned harvestMask;
+    const StoryBeat *beats[BEAT_COUNT];
+    const SceneDef *scene;
+    BaiDauRootPhase rootPhase;
+    Vector3 rootPosition;
+    float phaseClock;
+    float stepClock;
+    float sceneClock;
+    float attackPose;
+    bool kicking;
+    bool walking;
+    float stride;
+    float footDistance;
+    float guideDistance;
+    float lifeClock;
+    bool heldGuard;
+    bool glancingPunch;
+    Vector2 facing;
+    Vector3 player;
+    Vector3 companion;
+    Model models[ASSET_COUNT];
+    Sound cue[CUE_COUNT];
+    bool audioReady;
+} EpisodeState;
+
+static EpisodeState s;
+
+static const Color s_earth = { 75, 49, 37, 255 };
+static const Color s_cloth = { 97, 86, 65, 255 };
+static const Color s_skin = { 182, 140, 108, 255 };
+static const Color s_bamboo = { 159, 146, 91, 255 };
+static const Color s_leaf = { 87, 132, 76, 255 };
+static const Color s_mint = { 150, 222, 173, 255 };
+static const Color s_maskWood = { 155, 107, 69, 255 };
+
+static Vector3 Away(BaiDauAnchor anchor, float x, float y, float z)
+{
+    return Vector3Add(BaiDau_GetAnchor(anchor), (Vector3){ x, y, z });
+}
+
+static float PlanarDistance(Vector3 a, Vector3 b)
+{
+    return Vector2Distance((Vector2){ a.x, a.z }, (Vector2){ b.x, b.z });
+}
+
+static Vector3 Grounded(Vector3 p)
+{
+    BaiDau_ClampPlayer(&p);
+    float ground = MapManager_GetGroundHeightAt(p.x, p.z);
+    MapManager_ResolveCollision(&p, 0.22f, 0.18f, &ground);
+    p.y = ground;
+    return p;
+}
+
+static bool Finished(EpisodeBeat beat)
+{
+    return s.beats[beat] && StoryNovel_IsBeatCompleted(s.beats[beat]->index);
+}
+
+static bool HasTechnique(void)
+{
+    return Finished(BEAT_LESSON) && strcmp(s.beats[BEAT_LESSON]->grantSkill, "THO_THIEN_CONG_PHU") == 0;
+}
+
+static bool HasCompanion(void)
+{
+    return (Finished(BEAT_NAME) || (s.beat == BEAT_NAME && s.step == 1)) &&
+           strcmp(s.beats[BEAT_NAME]->companionId, "tieu_linh") == 0;
+}
+
+static void ApplyLighting(void)
+{
+    StoryTimeOfDay time = s.beat < BEAT_COUNT ? s.beats[s.beat]->timeOfDay : STORY_TIME_MIDNIGHT;
+    BaiDau_SetStoryLighting(time == STORY_TIME_ANY ? 1 : (int)time - (int)STORY_TIME_DAWN);
+}
+
+static void SaveCheckpoint(void)
+{
+    if (!s.savePath[0]) return;
+    char temp[sizeof(s.savePath) + 32];
+    snprintf(temp, sizeof(temp), "%s.%ld.tmp", s.savePath, (long)BAI_DAU_PROCESS_ID());
+    s.saveFailed = !StoryNovel_SaveProgress(temp) || rename(temp, s.savePath) != 0;
+    if (s.saveFailed) {
+        remove(temp);
+        TraceLog(LOG_WARNING, "BAI_DAU: couldn't save chapter checkpoint to %s", s.savePath);
+    }
+}
+
+static void CompleteBeat(void)
+{
+    if (s.beat >= BEAT_COUNT) return;
+    if (!StoryNovel_CompleteBeat(s.beats[s.beat]->index)) {
+        TraceLog(LOG_ERROR, "BAI_DAU: missing prerequisite for %s", s.beats[s.beat]->id);
+        return;
+    }
+    s.beat++;
+    s.step = 0;
+    s.stepClock = 0;
+    s.guideDistance = 0;
+    SaveCheckpoint();
+    ApplyLighting();
+}
+
+static void SetStep(int step)
+{
+    s.step = step;
+    s.stepClock = 0;
+    s.guideDistance = 0;
+}
+
+static void StartScene(EpisodeScene scene)
+{
+    s.scene = &s_scenes[scene - 1];
+    s.sceneClock = 0;
+}
+
+static void FinishScene(void)
+{
+    EpisodeScene kind = s.scene->kind;
+    s.scene = NULL;
+    switch (kind) {
+        case SCENE_CARVER:
+        case SCENE_TI:
+        case SCENE_NAME:
+        case SCENE_OINTMENT:
+        case SCENE_DINNER:
+        case SCENE_YARD:
+            SetStep(1);
+            break;
+        case SCENE_RIVER:
+        case SCENE_MIRROR:
+            SetStep(2);
+            break;
+        default:
+            CompleteBeat();
+            break;
+    }
+}
+
+static void LoadAudio(void)
+{
+    if (!IsAudioDeviceReady()) return;
+    enum { SAMPLE_RATE = 22050, MAX_SAMPLES = SAMPLE_RATE * 2 };
+    static short samples[MAX_SAMPLES];
+    static const float duration[CUE_COUNT] = { 1.30f, 0.17f, 0.14f, 0.65f, 2.00f };
+    for (int cue = 0; cue < CUE_COUNT; ++cue) {
+        unsigned frames = (unsigned)(SAMPLE_RATE * duration[cue]);
+        unsigned noiseState = (unsigned)(cue + 1) * 8317u;
+        float smoothedNoise = 0;
+        for (unsigned frame = 0; frame < frames; ++frame) {
+            float t = (float)frame / SAMPLE_RATE;
+            noiseState = noiseState * 1664525u + 1013904223u;
+            float noise = (float)(noiseState >> 16) / 32768.0f - 1.0f;
+            smoothedNoise = Lerp(smoothedNoise, noise, 0.23f);
+            float sample;
+            switch (cue) {
+                case CUE_DRUM:
+                    sample = (sinf(6.283185f * 49.0f * t) + 0.25f * sinf(6.283185f * 91.0f * t)) *
+                             expf(-5.0f * t) * 0.46f + noise * expf(-54.0f * t) * 0.13f;
+                    break;
+                case CUE_KNOCK:
+                    sample = (sinf(6.283185f * 260.0f * t) + 0.40f * noise) * expf(-57.0f * t) * 0.27f;
+                    break;
+                case CUE_STEP:
+                    sample = (0.5f * sinf(6.283185f * 83.0f * t) + smoothedNoise) * expf(-34.0f * t) * 0.18f;
+                    break;
+                case CUE_LAUGH: {
+                    float syllable = fmodf(t, 0.16f) / 0.16f;
+                    float pitch = 550.0f + 70.0f * sinf(t * 13.0f);
+                    sample = sinf(6.283185f * t * pitch) * sinf(3.14159f * syllable) *
+                             (1.0f - t / duration[cue]) * 0.11f;
+                    break;
+                }
+                default: {
+                    float tide = 0.56f + 0.22f * sinf(t * 6.283185f);
+                    float seam = Clamp(fminf(t, duration[cue] - t) * 7.0f, 0.0f, 1.0f);
+                    sample = smoothedNoise * tide * seam * 0.43f;
+                    break;
+                }
+            }
+            samples[frame] = (short)(Clamp(sample, -1.0f, 1.0f) * 32000.0f);
+        }
+        Wave wave = {
+            .frameCount = frames, .sampleRate = SAMPLE_RATE,
+            .sampleSize = 16, .channels = 1, .data = samples,
+        };
+        s.cue[cue] = LoadSoundFromWave(wave);
+    }
+    s.audioReady = true;
+}
+
+static void PlayCue(Cue cue)
+{
+    if (s.audioReady && s.cue[cue].frameCount > 0) PlaySound(s.cue[cue]);
+}
+
+static size_t CountSceneCues(EpisodeScene scene, Cue *cue, const float **schedule)
+{
+    static const float drum[] = { 0.20f, 1.30f, 2.40f, 3.50f };
+    static const float knock[] = { 1.00f, 1.38f, 1.76f };
+    static const float laugh[] = { 2.5f };
+    static const float yardDrum[] = { 7.12f };
+    switch (scene) {
+        case SCENE_NIGHT:
+            *cue = CUE_DRUM;
+            *schedule = drum;
+            return sizeof(drum) / sizeof(drum[0]);
+        case SCENE_MASK:
+            *cue = CUE_KNOCK;
+            *schedule = knock;
+            return sizeof(knock) / sizeof(knock[0]);
+        case SCENE_GUAVA:
+            *cue = CUE_LAUGH;
+            *schedule = laugh;
+            return sizeof(laugh) / sizeof(laugh[0]);
+        case SCENE_YARD:
+            *cue = CUE_DRUM;
+            *schedule = yardDrum;
+            return sizeof(yardDrum) / sizeof(yardDrum[0]);
+        default:
+            return 0;
+    }
+}
+
+static void UpdateScene(float dt, bool skip)
+{
+    if (skip) {
+        FinishScene();
+        return;
+    }
+    float previous = s.sceneClock;
+    s.sceneClock += dt;
+    Cue cue;
+    const float *schedule;
+    size_t count = CountSceneCues(s.scene->kind, &cue, &schedule);
+    for (size_t i = 0; i < count; ++i) {
+        if (previous < schedule[i] && s.sceneClock >= schedule[i]) PlayCue(cue);
+    }
+    if (s.scene->kind == SCENE_NIGHT && previous < 18.5f && s.sceneClock >= 18.5f) {
+        PlayCue(CUE_LAUGH);
+    }
+    if (s.sceneClock >= s.scene->duration) FinishScene();
+}
+
+static Vector3 CurrentGoal(void)
+{
+    switch (s.beat) {
+        case BEAT_CAKE:
+        case BEAT_MESSAGE: return BaiDau_GetAnchor(BAI_DAU_CAKE);
+        case BEAT_MEET: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_DINH : BAI_DAU_TRAINING);
+        case BEAT_LESSON: return BaiDau_GetAnchor(BAI_DAU_TRAINING);
+        case BEAT_CARVER: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_WORKSHOP_PORCH : BAI_DAU_CAKE);
+        case BEAT_GUAVA: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_STREAM : BAI_DAU_GUAVA);
+        case BEAT_NAME: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_GUAVA : BAI_DAU_FLUTE);
+        case BEAT_ROOT:
+            if (s.step == 2) return s.rootPosition;
+            if (s.step == 0) {
+                Vector3 best = s.player;
+                float distance = INFINITY;
+                for (int i = 0; i < 3; ++i) {
+                    if (s.harvestMask & (1u << i)) continue;
+                    Vector3 patch = BaiDau_GetAnchor((BaiDauAnchor)(BAI_DAU_GAI_1 + i));
+                    float candidate = PlanarDistance(s.player, patch);
+                    if (candidate < distance) {
+                        best = patch;
+                        distance = candidate;
+                    }
+                }
+                return best;
+            }
+            return BaiDau_GetAnchor(BAI_DAU_ENCOUNTER);
+        case BEAT_RIVER:
+            return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_DINH :
+                                    s.step == 1 ? BAI_DAU_RIVER : BAI_DAU_CAKE);
+        case BEAT_MASK:
+            return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_HOME_DOOR :
+                                    s.step == 1 ? BAI_DAU_WORKSHOP_MIRROR : BAI_DAU_WORKSHOP_MASK);
+        case BEAT_NIGHT: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_HOME_YARD : BAI_DAU_HOME_WINDOW);
+        default: return s.player;
+    }
+}
+
+static const char *CurrentPrompt(void)
+{
+    switch (s.beat) {
+        case BEAT_CAKE: return "E  Buộc củi ở lò bánh Bà Chín";
+        case BEAT_MESSAGE: return "E  Nhận việc hái lá và nghe Đực nhắn";
+        case BEAT_MEET: return s.step == 0 ? "E  Chào ông Từ" : "Z  Tung một quyền ở sân đình";
+        case BEAT_LESSON:
+            if (s.step == 0) return "Giữ Space  Tập đứng tấn";
+            if (s.step == 1) return s.stepClock < 0.68f ?
+                                    "Đợi nhịp cành tre" : "Space  Gạt cành tre ngay";
+            return "X  Xung chưởng   C  Đạp thấp vào bó rơm";
+        case BEAT_CARVER: return s.step == 0 ? "E  Nói chuyện với ông Phác" : "E  Lấy giỏ hái lá ở lò bánh";
+        case BEAT_GUAVA: return s.step == 0 ? "E  Hỏi chuyện Tí bên suối cạn" : "E  Gãi nhẹ vào gốc cây ổi";
+        case BEAT_NAME: return s.step == 0 ? "E  Đặt tên Tiểu Linh" : "E  Nhặt chiếc sáo của Tí";
+        case BEAT_ROOT:
+            if (s.step == 0) return "E  Hái lá gai";
+            if (s.step == 1) return "E  Xuống lối mòn";
+            if (!s.health) return "E  Nghỉ và thử lại";
+            if (s.rootPhase == BAI_DAU_ROOT_WINDUP) return "Space  Gạt cú quét";
+            if (s.rootPhase == BAI_DAU_ROOT_OPEN) return "X  Xung chưởng   C  Đạp thấp";
+            if (s.glancingPunch) return "Lớp rễ quá cứng. Chờ nó ra đòn rồi gạt.";
+            return "Giữ khoảng cách và quan sát sinh vật";
+        case BEAT_RIVER:
+            return s.step == 0 ? "E  Báo ông Từ về sinh vật rễ cây" :
+                   s.step == 1 ? "E  Lắng nghe bên bến sông" : "E  Giao lá gai cho Bà Chín";
+        case BEAT_MASK:
+            return s.step == 0 ? "E  Về nhà và nghe Hạnh báo tin" :
+                   s.step == 1 ? "E  Nhìn vào gương đồng" : "E  Soi đèn vào chiếc mặt nạ thứ sáu";
+        case BEAT_NIGHT: return s.step == 0 ? "Z  Luyện quyền ngoài sân" : "E  Nhìn qua khe liếp";
+        default: return NULL;
+    }
+}
+
+static void MovePlayer(Vector2 input, bool sprint, bool guard, float dt)
+{
+    if (Vector2LengthSqr(input) <= 0.0001f) return;
+    if (Vector2LengthSqr(input) > 1.0f) input = Vector2Normalize(input);
+    s.facing = Vector2Normalize(input);
+    float speed = sprint ? 7.0f : 4.6f;
+    if (s.beat == BEAT_ROOT && s.step == 2) speed = sprint ? 5.0f : 3.8f;
+    if (guard) speed *= 0.55f;
+    Vector3 next = s.player;
+    next.x += input.x * speed * dt;
+    next.z += input.y * speed * dt;
+    next = Grounded(next);
+    float travel = PlanarDistance(s.player, next);
+    s.walking = travel > 0.001f;
+    s.stride += travel * 8.0f;
+    s.footDistance += travel;
+    if (s.footDistance >= 1.35f) {
+        PlayCue(CUE_STEP);
+        s.footDistance = 0;
+    }
+    s.player = next;
+}
+
+static void ResetEncounter(void)
+{
+    s.rootPosition = BaiDau_GetAnchor(BAI_DAU_ENCOUNTER);
+    s.health = 3;
+    s.rootHits = 0;
+    s.rootPhase = BAI_DAU_ROOT_APPROACH;
+    s.phaseClock = 0;
+    s.glancingPunch = false;
+}
+
+static void UpdateFight(BaiDauEpisodeInput input, float dt)
+{
+    if (!s.health) {
+        if (input.interact) {
+            s.player = Grounded(Away(BAI_DAU_ENCOUNTER, 2.0f, 0, 2.0f));
+            ResetEncounter();
+            SetStep(1);
+        }
+        return;
+    }
+    if (PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_ENCOUNTER)) > 11.0f) {
+        ResetEncounter();
+        SetStep(1);
+        return;
+    }
+    float distance = PlanarDistance(s.player, s.rootPosition);
+    s.phaseClock += dt;
+    if (s.rootPhase == BAI_DAU_ROOT_APPROACH) {
+        if (distance > 1.45f) {
+            Vector3 step = Vector3Scale(Vector3Subtract(s.player, s.rootPosition),
+                                        fminf(dt * 2.55f, distance - 1.45f) / distance);
+            s.rootPosition = Grounded(Vector3Add(s.rootPosition, step));
+        } else {
+            s.rootPhase = BAI_DAU_ROOT_WINDUP;
+            s.phaseClock = 0;
+        }
+        if (input.punch && distance <= 2.2f) {
+            s.glancingPunch = true;
+            PlayCue(CUE_KNOCK);
+        }
+    } else if (s.rootPhase == BAI_DAU_ROOT_WINDUP) {
+        if (s.phaseClock >= 0.84f) {
+            if (distance <= 1.98f && !input.guard) s.health--;
+            PlayCue(CUE_KNOCK);
+            s.rootPhase = BAI_DAU_ROOT_OPEN;
+            s.phaseClock = 0;
+        }
+    } else if (s.phaseClock >= 1.13f || ((input.palm || input.kick) && distance <= 2.1f)) {
+        if (s.phaseClock < 1.13f) {
+            s.rootHits++;
+            PlayCue(CUE_KNOCK);
+            if (s.rootHits == 3) {
+                SetStep(3);
+                StartScene(SCENE_SPROUT);
+                return;
+            }
+        }
+        s.rootPhase = BAI_DAU_ROOT_APPROACH;
+        s.phaseClock = 0;
+    }
+}
+
+static void UpdateObjective(BaiDauEpisodeInput input, float dt)
+{
+    float distance = PlanarDistance(s.player, CurrentGoal());
+    bool interact = input.interact && distance <= 2.30f;
+    bool close = distance <= 2.8f;
+    switch (s.beat) {
+        case BEAT_CAKE:
+            if (interact) StartScene(SCENE_CAKE);
+            break;
+        case BEAT_MESSAGE:
+            if (interact) StartScene(SCENE_MESSAGE);
+            break;
+        case BEAT_MEET:
+            if (s.step == 0 && interact) SetStep(1);
+            else if (s.step == 1 && close && input.punch) StartScene(SCENE_SPAR);
+            break;
+        case BEAT_LESSON:
+            if (!close) { s.stepClock = 0; break; }
+            if (s.step == 0) {
+                s.stepClock = input.guard ? s.stepClock + dt : 0;
+                if (s.stepClock >= 1.15f) SetStep(1);
+            } else if (s.step == 1) {
+                s.stepClock += dt;
+                if (s.stepClock > 1.38f) s.stepClock = 0;
+                if (s.stepClock >= 0.68f && input.guard && !s.heldGuard) {
+                    PlayCue(CUE_KNOCK);
+                    SetStep(2);
+                }
+            } else {
+                if (input.palm) s.trainingFinishes |= 1;
+                if (input.kick) s.trainingFinishes |= 2;
+                if (input.palm || input.kick) PlayCue(CUE_KNOCK);
+                if (s.trainingFinishes == 3) CompleteBeat();
+            }
+            break;
+        case BEAT_CARVER:
+            if (s.step == 0 && interact) StartScene(SCENE_CARVER);
+            else if (s.step == 1 && interact) CompleteBeat();
+            break;
+        case BEAT_GUAVA:
+            if (interact) StartScene(s.step == 0 ? SCENE_TI : SCENE_GUAVA);
+            break;
+        case BEAT_NAME:
+            if (s.step == 0 && interact) StartScene(SCENE_NAME);
+            else if (s.step == 1 && interact) CompleteBeat();
+            break;
+        case BEAT_ROOT:
+            if (s.step == 0 && interact) {
+                Vector3 goal = CurrentGoal();
+                for (int i = 0; i < 3; ++i) {
+                    Vector3 patch = BaiDau_GetAnchor((BaiDauAnchor)(BAI_DAU_GAI_1 + i));
+                    if (!(s.harvestMask & (1u << i)) && PlanarDistance(goal, patch) < 0.05f) {
+                        s.harvestMask |= 1u << i;
+                        break;
+                    }
+                }
+                if (s.harvestMask == 7u) SetStep(1);
+            } else if (s.step == 1 && interact) {
+                ResetEncounter();
+                SetStep(2);
+            } else if (s.step == 2) {
+                UpdateFight(input, dt);
+            }
+            break;
+        case BEAT_RIVER:
+            if (interact) StartScene(s.step == 0 ? SCENE_OINTMENT : s.step == 1 ? SCENE_RIVER : SCENE_PAY);
+            break;
+        case BEAT_MASK:
+            if (interact) StartScene(s.step == 0 ? SCENE_DINNER : s.step == 1 ? SCENE_MIRROR : SCENE_MASK);
+            break;
+        case BEAT_NIGHT:
+            if (s.step == 0 && close && input.punch) StartScene(SCENE_YARD);
+            else if (s.step == 1 && interact) StartScene(SCENE_NIGHT);
+            break;
+        default:
+            break;
+    }
+}
+
+static void LoadWorld(void)
+{
+    for (int i = 0; i < ASSET_COUNT; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "assets/models/bai_dau/%s.glb", s_modelPaths[i]);
+        if (FileExists(path)) s.models[i] = ResourceManager_LoadModel(path);
+    }
+}
+
+bool BaiDauEpisode_Init(const char *savePath)
+{
+    if (s.active || !StoryNovel_Init(NULL)) return false;
+    memset(&s, 0, sizeof(s));
+    if (savePath) {
+        if (strlen(savePath) >= sizeof(s.savePath)) { StoryNovel_Shutdown(); return false; }
+        snprintf(s.savePath, sizeof(s.savePath), "%s", savePath);
+        if (FileExists(s.savePath) && !StoryNovel_LoadProgress(s.savePath)) {
+            StoryNovel_Shutdown();
+            return false;
+        }
+    }
+    for (int i = 0; i < BEAT_COUNT; ++i) {
+        const StoryBeat *beat = StoryNovel_FindBeatById(s_beatIds[i]);
+        if (!beat || beat->bookNum != 1 || beat->chapterNum != 1 || beat->episodeNum != 1 ||
+            strcmp(beat->mapId, "bai_dau") != 0) {
+            TraceLog(LOG_ERROR, "BAI_DAU: missing or invalid quest binding %s", s_beatIds[i]);
+            StoryNovel_Shutdown();
+            return false;
+        }
+        s.beats[i] = beat;
+    }
+    while (s.beat < BEAT_COUNT && Finished((EpisodeBeat)s.beat)) s.beat++;
+    s.player = BaiDau_GetAnchor(s.beat < BEAT_COUNT ? s_restartAnchor[s.beat] : BAI_DAU_HOME_YARD);
+    s.player.z += 1.5f;
+    s.player = Grounded(s.player);
+    s.companion = s.player;
+    s.facing = (Vector2){ 0, -1 };
+    s.health = 3;
+    s.active = true;
+    ApplyLighting();
+    if (IsWindowReady()) {
+        LoadWorld();
+        LoadAudio();
+    }
+    return true;
+}
+
+void BaiDauEpisode_Unload(void)
+{
+    if (!s.active) return;
+    if (s.saveFailed) SaveCheckpoint();
+    if (s.audioReady) {
+        for (int i = 0; i < CUE_COUNT; ++i) {
+            if (s.cue[i].frameCount > 0) UnloadSound(s.cue[i]);
+        }
+    }
+    StoryNovel_Shutdown();
+    memset(&s, 0, sizeof(s));
+}
+
+BaiDauEpisodeView BaiDauEpisode_GetView(void)
+{
+    return (BaiDauEpisodeView){
+        .player = s.player,
+        .goal = s.active ? CurrentGoal() : s.player,
+        .beatNumber = s.active ? s.beat + 1 : 0,
+        .step = s.step,
+        .health = s.health,
+        .pay = Finished(BEAT_RIVER) ? 20 : 0,
+        .rootHits = s.rootHits,
+        .harvestMask = s.harvestMask,
+        .rootPhase = s.rootPhase,
+        .stepClock = s.stepClock,
+        .hasTechnique = HasTechnique(),
+        .hasCompanion = HasCompanion(),
+        .inScene = s.scene != NULL,
+        .complete = s.active && s.beat == BEAT_COUNT,
+    };
+}
+
+static bool IsGuideActive(void)
+{
+    return s.step == 1 && (s.beat == BEAT_GUAVA || s.beat == BEAT_MASK);
+}
+
+static Vector3 GuidePosition(float distance, Vector3 *next)
+{
+    Vector3 route[7];
+    int count;
+    if (s.beat == BEAT_GUAVA) {
+        route[0] = BaiDau_GetAnchor(BAI_DAU_STREAM);
+        route[1] = BaiDau_GetAnchor(BAI_DAU_ENCOUNTER);
+        route[2] = Away(BAI_DAU_GUAVA, 1.15f, 0, 1.45f);
+        count = 3;
+    } else {
+        route[0] = BaiDau_GetAnchor(BAI_DAU_HOME_DOOR);
+        route[1] = BaiDau_GetAnchor(BAI_DAU_HOME_YARD);
+        route[2] = Away(BAI_DAU_HOME_YARD, -8.0f, 0, 2.20f);
+        route[3] = Away(BAI_DAU_DINH, -8.0f, 0, 36.0f);
+        route[4] = Away(BAI_DAU_DINH, -5.0f, 0, 5.0f);
+        route[5] = Away(BAI_DAU_WORKSHOP_PORCH, 2.0f, 0, 7.0f);
+        route[6] = Away(BAI_DAU_WORKSHOP_PORCH, 0, 0, 1.03f);
+        count = 7;
+    }
+    for (int i = 1; i < count; ++i) {
+        float segment = PlanarDistance(route[i - 1], route[i]);
+        if (segment <= 0.001f) continue;
+        if (distance <= segment) {
+            if (next) *next = route[i];
+            Vector3 position = Vector3Lerp(route[i - 1], route[i], distance / segment);
+            position.y = MapManager_GetGroundHeightAt(position.x, position.z);
+            return position;
+        }
+        distance -= segment;
+    }
+    if (next) *next = s.player;
+    Vector3 position = route[count - 1];
+    position.y = MapManager_GetGroundHeightAt(position.x, position.z);
+    return position;
+}
+
+static float SmoothBetween(float from, float to, float value)
+{
+    float t = Clamp((value - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static Vector3 ProcessionPosition(int member, float time)
+{
+    Vector3 row = Away(BAI_DAU_PROCESSION, (float)(member - 2) * 0.99f, 0.0f,
+                       member == 5 ? -1.25f : 0.0f);
+    float delay = member == 5 ? 0.0f : 0.84f + (float)member * 0.34f;
+    Vector3 stop = Away(BAI_DAU_OFFERING_STONE, 0.52f, 0.0f, 0.23f);
+    float walk = Clamp((time - 5.2f - delay) / 6.6f, 0.0f, 1.0f);
+    if (time >= 13.15f + delay) {
+        Vector3 river = Away(BAI_DAU_OFFERING_STONE, -14.0f, 0.0f, -2.0f);
+        float exit = Clamp((time - 13.15f - delay) / 4.2f, 0.0f, 1.0f);
+        Vector3 position = Vector3Lerp(stop, river, exit);
+        float surface;
+        position.y = MapManager_GetWaterInfoAt(position.x, position.z, &surface, NULL) ?
+                     Lerp(stop.y, surface - 0.8f, exit) : MapManager_GetGroundHeightAt(position.x, position.z);
+        return position;
+    }
+    Vector3 position = Vector3Lerp(row, stop, walk);
+    position.y = MapManager_GetGroundHeightAt(position.x, position.z);
+    return position;
+}
+
+static Vector3 BoatPosition(float time)
+{
+    float travel = Clamp((time - 5.8f) / 5.4f, 0.0f, 1.0f);
+    Vector3 at = Away(BAI_DAU_RIVER, -9.0f - 1.85f * travel, -0.32f, 1.10f - 4.60f * travel);
+    for (int i = 0; i < 9; ++i) {
+        float surface;
+        if (MapManager_GetWaterInfoAt(at.x, at.z, &surface, NULL)) {
+            at.y = surface + 0.13f;
+            break;
+        }
+        if (i < 8) at.x -= 1.25f;
+    }
+    return at;
+}
+
+static void SetNightCamera(Camera3D *camera)
+{
+    float t = s.sceneClock;
+    Vector3 eye = Away(BAI_DAU_HOME_WINDOW, 0.0f, 1.48f, 0.32f);
+    Vector3 row = Away(BAI_DAU_PROCESSION, 0.0f, 1.05f, 0.0f);
+    if (t < 5.65f) {
+        float focus = SmoothBetween(1.45f, 3.38f, t);
+        camera->position = Vector3Lerp(eye, Away(BAI_DAU_PROCESSION, 1.70f, 1.73f, 8.28f), focus);
+        camera->target = row;
+        camera->fovy = Lerp(49.0f, 37.0f, focus);
+    } else if (t < 10.7f) {
+        Vector3 sixth = ProcessionPosition(5, t);
+        camera->position = Vector3Add(sixth, (Vector3){ -3.25f, 2.4f, 6.1f });
+        camera->target = Vector3Add(sixth, (Vector3){ 2.0f, 1.0f, -0.80f });
+        camera->fovy = 47.0f;
+    } else if (t < 14.15f) {
+        camera->position = Away(BAI_DAU_OFFERING_STONE, -2.85f, 1.90f, 2.70f);
+        camera->target = Away(BAI_DAU_OFFERING_STONE, 0.24f, 0.81f, 0.08f);
+        camera->fovy = 35.0f;
+    } else if (t < 18.2f) {
+        camera->position = Away(BAI_DAU_OFFERING_STONE, 2.90f, 2.2f, 4.8f);
+        camera->target = Away(BAI_DAU_OFFERING_STONE, -6.80f, 0.9f, -0.25f);
+        camera->fovy = 47.0f;
+    } else if (t < 26.3f) {
+        camera->position = eye;
+        camera->target = Away(BAI_DAU_INCENSE, -0.30f, 0.86f, -0.40f);
+        camera->fovy = 47.0f;
+    } else {
+        camera->position = Away(BAI_DAU_HOME_WINDOW, 1.93f, 1.65f, 2.65f);
+        camera->target = Away(BAI_DAU_HOME_WINDOW, 0.23f, 1.27f, -0.25f);
+        camera->fovy = 40.0f;
+    }
+}
+
+static void UpdateEpisodeCamera(Camera3D *camera)
+{
+    if (!camera) return;
+    camera->up = (Vector3){ 0, 1, 0 };
+    camera->projection = CAMERA_PERSPECTIVE;
+    camera->fovy = 42.0f;
+    camera->target = Vector3Add(s.player, (Vector3){ 0, 0.92f, 0 });
+    camera->position = Vector3Add(s.player, (Vector3){ 7, 7.8f, 9.5f });
+    if (!s.scene) {
+        if (PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_WORKSHOP_MASK)) <= 5.0f ||
+            PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_WORKSHOP_MIRROR)) <= 4.0f ||
+            PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW)) <= 4.0f) {
+            camera->position = Vector3Add(s.player, (Vector3){ 1.9f, 4.8f, 2.9f });
+        }
+        return;
+    }
+
+    BaiDauAnchor anchor = s.scene->anchor;
+    camera->target = Away(anchor, 0, 1.1f, 0);
+    camera->position = Away(anchor, 3.9f, 2.9f, 5.3f);
+    switch (s.scene->kind) {
+        case SCENE_RIVER:
+            camera->position = Away(BAI_DAU_RIVER, 5.3f, 2.8f, 3.5f);
+            camera->target = Away(BAI_DAU_RIVER, -2.4f, 0.9f, -0.4f);
+            if (s.sceneClock >= 5.8f && s.sceneClock < 11.2f) {
+                Vector3 boat = BoatPosition(s.sceneClock);
+                boat.y += 0.94f;
+                camera->target = boat;
+            }
+            break;
+        case SCENE_MIRROR:
+            camera->position = Away(anchor, 1.5f, 1.66f, 1.73f);
+            camera->target = Away(anchor, 0, 0.90f, 0);
+            break;
+        case SCENE_MASK:
+            camera->position = Away(anchor, -0.70f, 1.5f, 1.68f);
+            camera->target = Away(anchor, 0, 0.85f, 0);
+            if (s.sceneClock >= 9.0f) camera->target = Away(BAI_DAU_WORKSHOP_MIRROR, 0, 1.25f, 0);
+            break;
+        case SCENE_NIGHT:
+            SetNightCamera(camera);
+            break;
+        default:
+            break;
+    }
+}
+
+void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
+{
+    if (!s.active) return;
+    dt = Clamp(dt, 0.0f, 0.12f);
+    s.lifeClock += dt;
+    s.attackPose = fmaxf(0.0f, s.attackPose - dt);
+    s.walking = false;
+    if (s.scene) {
+        UpdateScene(dt, input.skip);
+    } else {
+        if (s.health > 0) MovePlayer(input.move, input.sprint, input.guard, dt);
+        if (s.beat < BEAT_COUNT) {
+            if (input.punch || input.palm || input.kick) {
+                s.attackPose = 0.27f;
+                s.kicking = input.kick;
+            }
+            UpdateObjective(input, dt);
+            if (IsGuideActive() && PlanarDistance(s.player, GuidePosition(s.guideDistance, NULL)) < 15.5f) {
+                s.guideDistance += dt * 4.4f;
+            }
+            s.heldGuard = input.guard;
+        }
+    }
+    if (HasCompanion()) {
+        Vector3 shoulder = Vector3Add(s.player, (Vector3){ -0.44f, 1.25f, 0.35f });
+        s.companion = Vector3Lerp(s.companion, shoulder, Clamp(dt * 6.0f, 0.0f, 1.0f));
+    }
+    if (s.audioReady && s.cue[CUE_RIVER].frameCount > 0) {
+        float distance = PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_RIVER));
+        float volume = s.beat < BEAT_NIGHT ? Clamp(1.0f - distance / 24.0f, 0, 1) : 0;
+        Sound river = s.cue[CUE_RIVER];
+        if (volume > 0) {
+            SetSoundVolume(river, volume * 0.36f);
+            if (!IsSoundPlaying(river)) PlaySound(river);
+        } else if (IsSoundPlaying(river)) {
+            StopSound(river);
+        }
+    }
+    Vector3 focus = s.scene && s.scene->kind == SCENE_NIGHT ?
+                    BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW) : s.player;
+    BaiDau_SetInteriorFocus(focus);
+    UpdateEpisodeCamera(camera);
+}
+
+void BaiDauEpisode_Update(Camera3D *camera, float dt)
+{
+    BaiDauEpisodeInput input = {
+        .move = {
+            (float)(IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) -
+                (float)(IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)),
+            (float)(IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) -
+                (float)(IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)),
+        },
+        .sprint = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),
+        .interact = IsKeyPressed(KEY_E),
+        .skip = IsKeyPressed(KEY_TAB),
+        .guard = IsKeyDown(KEY_SPACE),
+        .punch = IsKeyPressed(KEY_Z),
+        .palm = IsKeyPressed(KEY_X),
+        .kick = IsKeyPressed(KEY_C),
+    };
+    BaiDauEpisode_Advance(camera, dt, input);
+}
+
+static bool DrawAsset(AssetId asset, Vector3 at, float heading, Color tint)
+{
+    if (s.models[asset].meshCount == 0) return false;
+    DrawModelEx(s.models[asset], at, (Vector3){ 0, 1, 0 }, heading,
+                (Vector3){ 1, 1, 1 }, tint);
+    return true;
+}
+
+static Vector3 Raise(Vector3 at, float y)
+{
+    at.y += y;
+    return at;
+}
+
+static Color SceneTint(Color original)
+{
+    if (s.beat >= BEAT_NIGHT) return ColorLerp(original, (Color){ 39, 50, 74, 255 }, 0.34f);
+    if (s.beat == BEAT_MASK) return ColorLerp(original, (Color){ 108, 74, 51, 255 }, 0.25f);
+    return original;
+}
+
+static void Peg(Vector3 from, Vector3 to, float topRadius, float bottomRadius, Color tint)
+{
+    DrawCylinderEx(from, to, bottomRadius, topRadius, 6, tint);
+}
+
+static void DrawPerson(Vector3 at, Vector2 facing, float height, Color fabric,
+                       float gait, float attack, bool covered)
+{
+    Vector3 f = { facing.x, 0, facing.y };
+    Vector3 r = { facing.y, 0, -facing.x };
+    float width = height * 0.151f;
+    Color body = SceneTint(fabric);
+    Color skin = SceneTint(s_skin);
+    skin.a = fabric.a;
+    Color pants = SceneTint(ColorBrightness(fabric, -0.27f));
+    Vector3 shoulder = Raise(at, height * 0.79f);
+    Vector3 waist = Raise(at, height * 0.52f);
+    DrawCylinder(waist, width * 1.20f, width * 0.88f, height * 0.30f, 10, body);
+    DrawSphereEx(Raise(at, height * 0.918f), height * 0.089f, 6, 9, skin);
+    if (!covered) {
+        DrawSphereEx(Vector3Subtract(Raise(at, height * 0.946f), Vector3Scale(f, height * 0.024f)),
+                     height * 0.081f, 5, 8, s_earth);
+    }
+    for (int i = -1; i <= 1; i += 2) {
+        Vector3 hip = Vector3Add(waist, Vector3Scale(r, width * 0.47f * i));
+        Vector3 heel = Vector3Add(Raise(at, height * 0.050f), Vector3Scale(r, width * 0.56f * i));
+        heel = Vector3Add(heel, Vector3Scale(f, gait * i));
+        if (i == 1 && attack < 0.0f) {
+            heel = Vector3Add(heel, Vector3Scale(f, -0.68f * attack));
+            heel.y -= 0.24f * attack;
+        }
+        Peg(hip, heel, width * 0.37f, width * 0.43f, pants);
+        Vector3 sleeve = Vector3Add(shoulder, Vector3Scale(r, width * 0.95f * i));
+        Vector3 hand = Vector3Add(Raise(at, height * 0.53f), Vector3Scale(r, width * 1.09f * i));
+        float armStrike = i == 1 ? fmaxf(0.0f, attack) : 0.0f;
+        hand = Vector3Add(hand, Vector3Scale(f, -gait * i + 0.70f * armStrike));
+        hand.y += 0.35f * armStrike;
+        Peg(sleeve, hand, width * (covered ? 0.65f : 0.25f), width * 0.40f, body);
+        if (!covered) DrawSphereEx(hand, width * 0.24f, 4, 6, skin);
+    }
+}
+
+static float Heading(Vector2 face)
+{
+    return atan2f(face.x, face.y) * RAD2DEG;
+}
+
+static Vector2 FacingToward(Vector3 at, Vector3 target)
+{
+    Vector2 delta = { target.x - at.x, target.z - at.z };
+    return Vector2LengthSqr(delta) > 0.0001f ? Vector2Normalize(delta) : (Vector2){ 0, 1 };
+}
+
+static void NPC(BaiDauAnchor anchor, float x, float z, float height, Color fabric)
+{
+    Vector3 at = Away(anchor, x, 0, z);
+    at.y = MapManager_GetGroundHeightAt(at.x, at.z);
+    DrawPerson(at, FacingToward(at, s.player), height, fabric, 0, 0, false);
+}
+
+static void DrawCake(Vector3 at, bool open)
+{
+    if (DrawAsset(open ? ASSET_CAKE_OPEN : ASSET_CAKE, at, 0, SceneTint(WHITE))) return;
+    DrawCube(Raise(at, 0.023f), 0.096f, 0.046f, 0.073f,
+             SceneTint(open ? (Color){ 48, 37, 32, 255 } : (Color){ 121, 133, 77, 255 }));
+    if (!open) DrawCube(Raise(at, 0.048f), 0.104f, 0.005f, 0.014f, SceneTint(s_bamboo));
+}
+
+static void DrawSpirit(Vector3 at, Color core)
+{
+    at.y += 0.075f * sinf(s.lifeClock * 3.8f);
+    if (DrawAsset(ASSET_SPIRIT, at, 0, ColorLerp(WHITE, core, 0.34f))) return;
+    DrawSphereEx(at, 0.14f, 7, 11, ColorAlpha(core, 0.64f));
+    DrawSphereEx(Raise(at, 0.012f), 0.078f, 6, 9, ColorAlpha(ColorLerp(core, WHITE, 0.5f), 0.62f));
+    DrawSphereEx(Vector3Add(at, (Vector3){ -0.045f, 0.035f, 0.119f }), 0.020f, 4, 7, s_earth);
+    DrawSphereEx(Vector3Add(at, (Vector3){ 0.045f, 0.035f, 0.119f }), 0.020f, 4, 7, s_earth);
+    Vector3 tip = Vector3Add(at, (Vector3){ 0.10f, 0.28f, 0 });
+    Peg(Raise(at, 0.09f), tip, 0.014f, 0.019f, s_leaf);
+    DrawSphereEx(tip, 0.037f, 4, 7, s_mint);
+}
+
+static void DrawSprout(void)
+{
+    Vector3 at = BaiDau_GetAnchor(BAI_DAU_ENCOUNTER);
+    DrawSphereEx(Vector3Add(at, (Vector3){ 0.13f, 0.043f, 0.064f }), 0.046f, 5, 7, LIGHTGRAY);
+    if (DrawAsset(ASSET_SPROUT, at, 0, WHITE)) return;
+    Vector3 tip = Raise(at, 0.19f);
+    Peg(at, tip, 0.008f, 0.015f, s_leaf);
+    Peg(tip, Vector3Add(tip, (Vector3){ -0.11f, 0.045f, 0 }), 0.018f, 0.012f, GREEN);
+    Peg(tip, Vector3Add(tip, (Vector3){ 0.09f, 0.068f, 0.025f }), 0.020f, 0.010f, s_mint);
+}
+
+static void DrawRoot(void)
+{
+    Vector3 at = s.rootPosition;
+    Vector2 facing = FacingToward(at, s.player);
+    if (s.rootPhase == BAI_DAU_ROOT_WINDUP) {
+        DrawCylinder(Raise(at, 0.02f), 0.81f, 0.81f, 0.012f, 24, ColorAlpha(ORANGE, 0.58f));
+    }
+    if (DrawAsset(ASSET_ROOT, at, Heading(facing), WHITE)) return;
+    Color bark = s.rootPhase == BAI_DAU_ROOT_OPEN ? (Color){ 119, 87, 59, 255 } : s_earth;
+    Vector3 trunk = Raise(at, 0.47f);
+    DrawSphereEx(trunk, 0.31f, 6, 9, bark);
+    Vector3 head = Raise(at, 0.79f);
+    DrawSphereEx(head, 0.20f, 6, 9, bark);
+    Vector3 forward = { facing.x * 0.177f, 0, facing.y * 0.177f };
+    Vector3 side = { facing.y, 0, -facing.x };
+    for (int i = -1; i <= 1; i += 2) {
+        Peg(trunk, Vector3Add(Raise(at, 0.09f), Vector3Scale(side, i * 0.17f)),
+            0.085f, 0.11f, bark);
+        Vector3 tip = Vector3Add(Raise(at, s.rootPhase == BAI_DAU_ROOT_WINDUP ? 0.89f : 0.28f),
+                                 Vector3Scale(side, i * 0.48f));
+        Peg(trunk, tip, 0.078f, 0.13f, bark);
+        Vector3 eye = Vector3Add(Vector3Add(Raise(head, 0.045f), forward), Vector3Scale(side, i * 0.071f));
+        DrawSphereEx(eye, 0.030f, 4, 6, s_mint);
+    }
+}
+
+static void DrawMask(AssetId asset, Vector3 at, Vector2 face)
+{
+    if (DrawAsset(asset, at, Heading(face), SceneTint(WHITE))) return;
+    const Color expressionColors[] = {
+        { 180, 102, 72, 255 }, { 143, 60, 51, 255 }, { 174, 150, 127, 255 },
+        { 97, 112, 116, 255 }, { 178, 128, 77, 255 },
+    };
+    Color wood = asset < ASSET_MASK_HEWN ? expressionColors[asset - ASSET_MASK_1] : s_maskWood;
+    Vector3 side = { face.y, 0, -face.x };
+    Vector3 forward = { face.x, 0, face.y };
+    DrawSphereEx(at, 0.148f, 6, 10, SceneTint(wood));
+    Vector3 front = Vector3Add(at, Vector3Scale(forward, 0.128f));
+    if (asset != ASSET_MASK_HEWN) {
+        for (int i = -1; i <= 1; i += 2) {
+            float eyeHeight = asset == ASSET_MASK_2 ? 0.025f + 0.02f * i : 0.050f;
+            Vector3 eye = Vector3Add(Raise(front, eyeHeight), Vector3Scale(side, 0.061f * i));
+            DrawSphereEx(eye, 0.033f, 5, 8, (Color){ 28, 24, 29, 255 });
+        }
+    }
+    if (asset >= ASSET_MASK_HEWN) return;
+    Color carved = (Color){ 33, 24, 25, 255 };
+    if (asset == ASSET_MASK_4 || asset == ASSET_MASK_5) {
+        float opening = asset == ASSET_MASK_5 ? 0.037f : 0.025f;
+        DrawSphereEx(Raise(front, -0.052f), opening, 5, 8, carved);
+    } else {
+        float centerDepth = asset == ASSET_MASK_1 ? -0.082f :
+                            asset == ASSET_MASK_3 ? -0.046f : -0.065f;
+        float cornerDepth = asset == ASSET_MASK_1 ? -0.048f :
+                            asset == ASSET_MASK_3 ? -0.075f : -0.067f;
+        Vector3 middle = Raise(front, centerDepth);
+        for (int i = -1; i <= 1; i += 2) {
+            Vector3 corner = Vector3Add(Raise(front, cornerDepth), Vector3Scale(side, i * 0.061f));
+            Peg(corner, middle, 0.012f, 0.009f, carved);
+        }
+    }
+    for (int i = -1; i <= 1; i += 2) {
+        float inward = asset == ASSET_MASK_2 ? 0.067f : 0.092f;
+        float outward = asset == ASSET_MASK_2 ? 0.095f : 0.082f;
+        Vector3 innerBrow = Vector3Add(Raise(front, inward), Vector3Scale(side, i * 0.034f));
+        Vector3 outerBrow = Vector3Add(Raise(front, outward), Vector3Scale(side, i * 0.099f));
+        Peg(outerBrow, innerBrow, 0.010f, 0.008f, SceneTint(ColorBrightness(wood, -0.25f)));
+    }
+}
+
+static Vector3 LeveledBetween(Vector3 a, Vector3 b, float k)
+{
+    Vector3 at = Vector3Lerp(a, b, Clamp(k, 0.0f, 1.0f));
+    at.y = MapManager_GetGroundHeightAt(at.x, at.z);
+    return at;
+}
+
+static void DrawProcession(void)
+{
+    float t = s.sceneClock;
+    Vector3 window = BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW);
+    Vector3 river = Away(BAI_DAU_OFFERING_STONE, -14.0f, 0.0f, -2.0f);
+    for (int i = 0; i <= 5; ++i) {
+        bool sixth = i == 5;
+        if (sixth && t < 5.02f) continue;
+        float delay = sixth ? 0.0f : 0.84f + (float)i * 0.34f;
+        if (t >= 17.35f + delay) continue;
+        Vector3 actor = ProcessionPosition(i, t);
+        bool inMotion = (t > 5.2f + delay && t < 11.8f + delay) || t > 13.15f + delay;
+        Vector2 posture = inMotion || sixth ? FacingToward(actor, river) : (Vector2){ 0.0f, -1.0f };
+        Vector2 maskFacing = !sixth && t > 3.46f && t < 5.2f + delay ? FacingToward(actor, window) : posture;
+        float gait = inMotion ? 0.13f * sinf(t * 11.3f - (float)i * 0.43f) : 0.0f;
+        float bend = 0.0f;
+        if (sixth && t >= 11.8f && t <= 13.15f) {
+            bend = sinf(3.14159f * (t - 11.8f) / (13.15f - 11.8f));
+        }
+        actor.y -= 0.35f * bend;
+        if (!DrawAsset(ASSET_ROBE, actor, Heading(posture), SceneTint((Color){ 100, 104, 119, 255 }))) {
+            DrawPerson(actor, posture, 1.66f, (Color){ 63, 63, 76, 255 }, gait, bend * 0.38f, true);
+        }
+        Vector3 mask = Vector3Add(Raise(actor, 1.54f),
+                                  (Vector3){ maskFacing.x * 0.15f, -0.10f * bend, maskFacing.y * 0.15f });
+        DrawMask(sixth ? ASSET_MASK_SIXTH : (AssetId)(ASSET_MASK_1 + i), mask, maskFacing);
+        if (sixth && t >= 12.35f) {
+            Vector3 hand = Vector3Add(Raise(actor, 0.96f), (Vector3){
+                posture.x * 0.34f + posture.y * 0.26f, 0.0f,
+                posture.y * 0.34f - posture.x * 0.26f,
+            });
+            Vector3 parcel = Vector3Lerp(Away(BAI_DAU_OFFERING_STONE, 0.0f, 0.62f, 0.0f),
+                                      hand, SmoothBetween(12.35f, 13.0f, t));
+            DrawCake(parcel, false);
+        }
+    }
+}
+
+static void DrawBoatMemory(void)
+{
+    if (!s.scene || s.scene->kind != SCENE_RIVER || s.sceneClock < 5.8f || s.sceneClock >= 11.2f) return;
+    float t = (s.sceneClock - 5.8f) / 5.4f;
+    Vector3 at = BoatPosition(s.sceneClock);
+    float alpha = 0.48f * Clamp(fminf(t, 1 - t) * 12.0f, 0, 1);
+    Color mist = ColorAlpha((Color){ 218, 212, 186, 255 }, alpha);
+    if (!DrawAsset(ASSET_BOAT, at, -23, mist)) {
+        const Vector2 outline[] = {
+            { 0.0f, -2.20f }, { 0.63f, -1.24f }, { 0.68f, 1.20f },
+            { 0.0f, 2.18f }, { -0.68f, 1.20f }, { -0.63f, -1.24f },
+        };
+        Color planks = ColorAlpha((Color){ 180, 162, 136, 255 }, alpha);
+        for (int i = 0; i < 6; ++i) {
+            Vector2 a = outline[i];
+            Vector2 b = outline[(i + 1) % 6];
+            Vector3 edgeA = Vector3Add(at, (Vector3){ a.x, 0.35f, a.y });
+            Vector3 edgeB = Vector3Add(at, (Vector3){ b.x, 0.35f, b.y });
+            Vector3 baseA = Vector3Add(at, (Vector3){ a.x * 0.67f, 0.05f, a.y * 0.84f });
+            Vector3 baseB = Vector3Add(at, (Vector3){ b.x * 0.67f, 0.05f, b.y * 0.84f });
+            DrawTriangle3D(baseA, edgeA, edgeB, planks);
+            DrawTriangle3D(baseA, edgeB, baseB, planks);
+            DrawTriangle3D(Raise(at, 0.22f), edgeB, edgeA, mist);
+        }
+    }
+    DrawPerson(Raise(at, 0.22f), (Vector2){ 0.8f, 0.6f }, 1.68f,
+               ColorAlpha((Color){ 142, 117, 94, 255 }, alpha), 0, 0, true);
+    DrawCylinder(Raise(at, 1.96f), 0.03f, 0.25f, 0.12f, 12, mist);
+    Peg(Vector3Add(at, (Vector3){ 0.58f, 1.65f, 0.20f }),
+        Vector3Add(at, (Vector3){ 1.25f, -0.36f, 0.40f }), 0.019f, 0.028f, mist);
+}
+
+static void DrawVillagers(void)
+{
+    NPC(BAI_DAU_CAKE, -1.3f, 0.75f, 1.56f, (Color){ 98, 95, 66, 255 });
+    NPC(BAI_DAU_DINH, -0.85f, 1.05f, 1.65f, (Color){ 107, 77, 53, 255 });
+    if (s.beat <= BEAT_MESSAGE) {
+        NPC(BAI_DAU_CAKE, 0.95f, 0.18f, 1.47f, (Color){ 105, 70, 76, 255 });
+        if (s.beat == BEAT_MESSAGE) NPC(BAI_DAU_CAKE, 1.95f, 1.35f, 1.79f, s_cloth);
+    }
+    if (s.beat == BEAT_LESSON || (s.scene && s.scene->kind == SCENE_SPAR)) {
+        NPC(BAI_DAU_TRAINING, -1.35f, -0.35f, 1.65f, (Color){ 107, 77, 53, 255 });
+    }
+    if (s.beat <= BEAT_CARVER) {
+        NPC(BAI_DAU_WORKSHOP_PORCH, -0.9f, -0.26f, 1.62f, (Color){ 107, 86, 73, 255 });
+    }
+    if (s.beat == BEAT_GUAVA && s.step == 0) {
+        NPC(BAI_DAU_STREAM, 0.85f, 0.45f, 1.18f, (Color){ 146, 103, 65, 255 });
+    }
+    if (IsGuideActive() && !s.scene) {
+        Vector3 toward;
+        Vector3 at = GuidePosition(s.guideDistance, &toward);
+        Vector2 facing = FacingToward(at, toward);
+        float stride = PlanarDistance(s.player, at) < 15.5f ? 0.15f * sinf(s.guideDistance * 7.0f) : 0;
+        if (s.beat == BEAT_GUAVA) {
+            DrawPerson(at, facing, 1.18f, (Color){ 146, 103, 65, 255 }, stride, 0, false);
+        } else {
+            DrawPerson(at, facing, 1.62f, (Color){ 100, 79, 90, 255 }, stride, 0, false);
+            Vector3 ahead;
+            Vector3 duc = GuidePosition(fmaxf(0.0f, s.guideDistance - 1.3f), &ahead);
+            DrawPerson(duc, FacingToward(duc, ahead), 1.75f, s_cloth, -stride, 0, false);
+        }
+    }
+    if ((s.scene && s.scene->kind == SCENE_GUAVA) || s.beat == BEAT_NAME || s.beat == BEAT_ROOT) {
+        if (s.beat == BEAT_ROOT && s.step >= 1) {
+            NPC(BAI_DAU_ENCOUNTER, 3.3f, -1.55f, 1.18f, (Color){ 146, 103, 65, 255 });
+        } else {
+            NPC(BAI_DAU_GUAVA, 0.57f, 1.25f, 1.18f, (Color){ 146, 103, 65, 255 });
+        }
+    }
+    if (s.beat == BEAT_RIVER) {
+        NPC(BAI_DAU_OFFERING_STONE, 1.20f, 0.1f, 1.47f, (Color){ 105, 70, 76, 255 });
+    }
+    if (s.beat == BEAT_MASK && s.step == 0) {
+        NPC(BAI_DAU_HOME_DOOR, -1.0f, 0.72f, 1.75f, s_cloth);
+        NPC(BAI_DAU_HOME_DOOR, 1.1f, 0.90f, 1.62f, (Color){ 100, 79, 90, 255 });
+        NPC(BAI_DAU_HOME_DOOR, -0.4f, -1.5f, 1.61f, (Color){ 95, 103, 81, 255 });
+        NPC(BAI_DAU_HOME_DOOR, 1.7f, -1.25f, 1.64f, (Color){ 126, 104, 72, 255 });
+    }
+    if (s.beat == BEAT_MASK && s.step >= 1) {
+        NPC(BAI_DAU_WORKSHOP_MIRROR, -0.80f, -0.45f, 1.62f, (Color){ 107, 86, 73, 255 });
+        if (s.step == 2 || s.scene) {
+            NPC(BAI_DAU_WORKSHOP_MIRROR, -1.72f, 0.85f, 1.62f, (Color){ 100, 79, 90, 255 });
+            NPC(BAI_DAU_WORKSHOP_MIRROR, -1.12f, 1.60f, 1.75f, s_cloth);
+        }
+    }
+}
+
+static void DrawStoryProps(void)
+{
+    if (s.beat <= BEAT_MESSAGE) {
+        DrawCake(Away(BAI_DAU_CAKE, -1.1f, 0.68f, 0.55f), false);
+        DrawCake(Away(BAI_DAU_CAKE, -0.74f, 0.68f, 0.59f), false);
+    }
+    if (s.beat == BEAT_CARVER && s.step == 0) {
+        DrawMask(ASSET_MASK_HEWN, Away(BAI_DAU_WORKSHOP_PORCH, -0.45f, 0.76f, 0),
+                 (Vector2){ 0, 1 });
+    } else if (s.beat == BEAT_MASK && s.step >= 1) {
+        Vector3 mirror = Away(BAI_DAU_WORKSHOP_MIRROR, 0, 0.97f, 0);
+        Peg(mirror, Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.039f }), 0.219f, 0.206f,
+            (Color){ 118, 104, 71, 255 });
+        Peg(Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.043f }),
+            Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.048f }), 0.178f, 0.178f,
+            (Color){ 148, 147, 129, 255 });
+        if (s.scene && s.scene->kind == SCENE_MIRROR) {
+            Vector3 face = Vector3Add(mirror, (Vector3){ 0.015f, 0.022f, 0.052f });
+            DrawSphereEx(face, 0.094f, 6, 8, ColorAlpha(s_skin, 0.86f));
+            DrawSphereEx(Raise(face, 0.045f), 0.087f, 6, 8, ColorAlpha(GRAY, 0.83f));
+            DrawSphereEx(Vector3Add(face, (Vector3){ -0.040f, 0.023f, 0.083f }), 0.012f, 4, 6, s_earth);
+            DrawSphereEx(Vector3Add(face, (Vector3){  0.040f, 0.023f, 0.083f }), 0.012f, 4, 6, s_earth);
+        }
+        for (int i = 0; i < 5; ++i) {
+            DrawMask((AssetId)(ASSET_MASK_1 + i),
+                     Away(BAI_DAU_WORKSHOP_MASK, (i - 2) * 0.30f, 0.78f, -0.31f),
+                     (Vector2){ 0, 1 });
+        }
+        DrawMask(ASSET_MASK_SIXTH, Away(BAI_DAU_WORKSHOP_MASK, -0.02f, 0.79f, 0.26f),
+                 (Vector2){ 0, 1 });
+        if (s.scene && s.scene->kind == SCENE_MASK) {
+            Vector3 lantern = Away(BAI_DAU_WORKSHOP_MASK, 0.62f, 0.92f, 0.29f);
+            DrawCube(lantern, 0.15f, 0.22f, 0.15f, (Color){ 191, 132, 57, 255 });
+            DrawSphereEx(Raise(lantern, 0.06f), 0.086f, 6, 9, GOLD);
+            if (s.sceneClock >= 7.25f && s.sceneClock <= 9.2f) {
+                Vector3 tear = Away(BAI_DAU_WORKSHOP_MASK, 0.036f,
+                                       0.83f - (s.sceneClock - 7.25f) * 0.037f, 0.408f);
+                DrawSphereEx(tear, 0.014f, 5, 7, (Color){ 197, 217, 222, 255 });
+            }
+        }
+    }
+
+    if (s.beat == BEAT_RIVER || s.beat == BEAT_MASK || s.beat == BEAT_NIGHT) {
+        Vector3 parcel = Away(BAI_DAU_OFFERING_STONE, 0.0f, 0.62f, 0.0f);
+        bool pickedUp = s.scene && s.scene->kind == SCENE_NIGHT && s.sceneClock >= 12.35f;
+        if (s.scene && s.scene->kind == SCENE_RIVER) {
+            float time = s.sceneClock;
+            Vector3 grass = Away(BAI_DAU_OFFERING_STONE, 0.66f, 0.03f, 0.14f);
+            Vector3 held = Away(BAI_DAU_OFFERING_STONE, 1.0f, 0.96f, 0.46f);
+            if (time < 13.2f) parcel = Vector3Lerp(parcel, grass, SmoothBetween(10.5f, 11.6f, time));
+            else if (time < 16.3f) parcel = Vector3Lerp(grass, held, SmoothBetween(13.2f, 13.85f, time));
+            else parcel = Vector3Lerp(held, parcel, SmoothBetween(16.3f, 17.1f, time));
+        }
+        if (!pickedUp) DrawCake(parcel, false);
+        if (s.beat == BEAT_RIVER && s.step < 2) {
+            DrawCake(Away(BAI_DAU_OFFERING_STONE, 0.13f, 0.62f, 0.16f), true);
+        }
+    }
+    if (s.beat == BEAT_NAME && s.step == 1) {
+        Vector3 flute = Away(BAI_DAU_FLUTE, 0, 0.035f, 0);
+        if (!DrawAsset(ASSET_FLUTE, flute, 0, WHITE)) {
+            Peg(flute, Vector3Add(flute, (Vector3){ 0.28f, 0, 0.12f }), 0.018f, 0.018f, s_bamboo);
+        }
+    }
+    if (s.beat == BEAT_ROOT && s.step == 0 && s.models[ASSET_GAI].meshCount > 0) {
+        for (int i = 0; i < 3; ++i) {
+            if (!(s.harvestMask & (1u << i))) {
+                DrawAsset(ASSET_GAI, BaiDau_GetAnchor((BaiDauAnchor)(BAI_DAU_GAI_1 + i)),
+                          i * 29.0f, WHITE);
+            }
+        }
+    }
+    if (Finished(BEAT_CARVER) && !Finished(BEAT_RIVER)) {
+        Vector3 basket = Vector3Add(s.player, (Vector3){ 0.31f, 0.66f, -0.07f });
+        if (!DrawAsset(ASSET_BASKET, basket, 0, WHITE)) {
+            DrawCylinder(basket, 0.176f, 0.13f, 0.2f, 12, s_bamboo);
+            if (s.harvestMask || Finished(BEAT_ROOT)) {
+                DrawSphereEx(Raise(basket, 0.205f), 0.13f, 5, 8, s_leaf);
+            }
+        }
+    }
+}
+
+static void DrawNightIncense(void)
+{
+    bool ritual = s.scene && s.scene->kind == SCENE_NIGHT && s.sceneClock >= 18.2f;
+    if (!ritual && !Finished(BEAT_NIGHT)) return;
+    Vector3 incense = BaiDau_GetAnchor(BAI_DAU_INCENSE);
+    if (ritual && s.sceneClock < 25.9f) {
+        float time = s.sceneClock;
+        float approach = SmoothBetween(18.2f, 20.01f, time);
+        Vector3 stand = Away(BAI_DAU_INCENSE, -0.48f, 0, -0.42f);
+        Vector3 monk = LeveledBetween(Away(BAI_DAU_INCENSE, 2.25f, 0, -2.4f), stand, approach);
+        float bow = SmoothBetween(19.6f, 20.2f, time) * (1.0f - SmoothBetween(20.75f, 21.42f, time));
+        monk.y -= 0.32f * bow;
+        Vector3 look = time > 23.2f ? BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW) : incense;
+        DrawPerson(monk, FacingToward(monk, look), 1.66f, (Color){ 106, 80, 60, 255 },
+                   (1.0f - approach) * sinf(time * 12.0f) * 0.18f, 0.30f * bow, false);
+        if (time < 20.2f) {
+            Vector3 stick = Vector3Lerp(Vector3Add(monk, (Vector3){ 0.29f, 0.91f, 0.11f }),
+                                       incense, bow);
+            Peg(stick, Raise(stick, 0.31f), 0.012f, 0.018f, s_earth);
+            DrawSphereEx(Raise(stick, 0.32f), 0.027f, 5, 7, (Color){ 236, 118, 59, 255 });
+        }
+    }
+    if (!ritual || s.sceneClock >= 20.2f) {
+        Peg(incense, Raise(incense, 0.31f), 0.012f, 0.018f, s_earth);
+        DrawSphereEx(Raise(incense, 0.32f), 0.027f, 5, 7, (Color){ 236, 118, 59, 255 });
+    }
+}
+
+void BaiDauEpisode_Draw3D(void)
+{
+    if (!s.active) return;
+    bool windowScene = s.scene && s.scene->kind == SCENE_NIGHT;
+    if (!windowScene) {
+        float attack = (s.kicking ? -1.0f : 1.0f) * s.attackPose / 0.27f;
+        float gait = s.walking ? sinf(s.stride) * 0.16f : 0.0f;
+        DrawPerson(s.player, s.facing, 1.75f, (Color){ 143, 112, 75, 255 }, gait, attack, false);
+    }
+    if (s.beat < BEAT_NIGHT) DrawVillagers();
+    DrawStoryProps();
+    if (s.beat == BEAT_ROOT && s.step == 2) DrawRoot();
+    if (Finished(BEAT_ROOT) || (s.scene && s.scene->kind == SCENE_SPROUT)) DrawSprout();
+
+    bool firstAppearance = s.scene && s.scene->kind == SCENE_GUAVA && s.sceneClock >= 2.5f;
+    if (firstAppearance || (s.beat == BEAT_NAME && s.step == 0)) {
+        Vector3 at = Away(BAI_DAU_GUAVA, -0.24f, 1.44f, 0.69f);
+        Color tint = s.scene && s.scene->kind == SCENE_NAME && s.sceneClock > 4.4f ?
+            (Color){ 235, 210, 122, 255 } : s_mint;
+        DrawSpirit(at, tint);
+    } else if (windowScene) {
+        Vector3 at = s.sceneClock < 26.3f ?
+            Away(BAI_DAU_HOME_WINDOW, 0.40f, 1.24f, -0.60f) :
+            Away(BAI_DAU_HOME_WINDOW, 0.32f, 1.08f, 1.15f);
+        DrawSpirit(at, (Color){ 134, 192, 209, 255 });
+    } else if (HasCompanion()) {
+        Vector3 at = s.companion;
+        if (s.scene && s.scene->kind == SCENE_SPROUT) at = Away(BAI_DAU_ENCOUNTER, -0.25f, 0.58f, 0);
+        Color tint = s.beat >= BEAT_MASK ? (Color){ 134, 192, 209, 255 } : s_mint;
+        if (s.scene && s.scene->kind == SCENE_MASK && s.sceneClock >= 4.0f) {
+            tint = (Color){ 111, 142, 153, 255 };
+        }
+        DrawSpirit(at, tint);
+    }
+
+    DrawBoatMemory();
+    if (windowScene) DrawProcession();
+    DrawNightIncense();
+    if (!s.scene && s.beat < BEAT_COUNT && !(s.beat == BEAT_ROOT && s.step == 2)) {
+        Vector3 goal = CurrentGoal();
+        DrawCylinder(Raise(goal, 0.035f), 0.34f, 0.34f, 0.035f, 16, ColorAlpha(WUXIA_GOLD, 0.65f));
+        DrawSphereEx(Raise(goal, 0.30f + 0.08f * sinf(s.lifeClock * 3.0f)),
+                     0.068f, 4, 7, WUXIA_GOLD_BRIGHT);
+    }
+}
+
+static const Caption *ActiveCaption(void)
+{
+    if (!s.scene) return NULL;
+    const Caption *caption = NULL;
+    for (size_t i = 0; i < sizeof(s.scene->captions) / sizeof(s.scene->captions[0]); ++i) {
+        const Caption *line = &s.scene->captions[i];
+        if (line->line && s.sceneClock >= line->start) caption = line;
+    }
+    return caption;
+}
+
+void BaiDauEpisode_DrawHUD(void)
+{
+    if (!s.active) return;
+    float width = (float)GetScreenWidth();
+    float height = (float)GetScreenHeight();
+    float scale = Clamp(height / 720.0f, 0.72f, 1.32f);
+    const Caption *caption = ActiveCaption();
+    if (s.scene) {
+        float bar = 102.0f * scale;
+        DrawRectangleRec((Rectangle){ 0, height - bar, width, bar }, (Color){ 12, 15, 20, 233 });
+        if (caption) {
+            if (caption->speaker) {
+                WuxiaUI_DrawTextCentered(caption->speaker,
+                    (Rectangle){ 0, height - bar + 5 * scale, width, 22 * scale },
+                    16 * scale, WUXIA_GOLD);
+            }
+            Rectangle subtitle = { width * 0.12f, height - bar + 31 * scale, width * 0.76f, 52 * scale };
+            WuxiaUI_DrawTextWrapped(caption->line, subtitle, 19 * scale, WUXIA_TEXT_PRIMARY, 1.3f);
+        }
+        WuxiaUI_DrawTextRight("Tab  Bỏ qua cảnh", width - 20 * scale, height - 22 * scale,
+                              13 * scale, WUXIA_TEXT_MUTED);
+        return;
+    }
+
+    const char *title = s.beat < BEAT_COUNT ? s.beats[s.beat]->title : "Hết hồi một";
+    float panelWidth = fminf(width - 28 * scale, 415 * scale);
+    Rectangle objective = { 14 * scale, 14 * scale, panelWidth, 91 * scale };
+    WuxiaUI_DrawPanel(objective, WUXIA_BORDER_SUBTLE, false);
+    WuxiaUI_DrawTextTitle(title, objective.x + 12 * scale, objective.y + 8 * scale, 23 * scale, WUXIA_GOLD);
+    const char *prompt = CurrentPrompt();
+    if (prompt) {
+        WuxiaUI_DrawTextWrapped(prompt,
+            (Rectangle){ objective.x + 12 * scale, objective.y + 39 * scale,
+                         panelWidth - 24 * scale, 41 * scale },
+            17 * scale, WUXIA_TEXT_PRIMARY, 1.2f);
+    } else {
+        WuxiaUI_DrawText("Có thể tiếp tục khám phá đường đi Lam Kinh.",
+                         objective.x + 12 * scale, objective.y + 47 * scale,
+                         16 * scale, WUXIA_TEXT_PRIMARY);
+    }
+
+    if (!(s.beat == BEAT_ROOT && s.step == 2)) {
+        bool exploring = s.beat == BEAT_COUNT;
+        Vector3 target = exploring ? BaiDau_GetLamKinhEntrance() : CurrentGoal();
+        float dist = PlanarDistance(s.player, target);
+        const char *eastWest = target.x > s.player.x + 1.7f ? "Đông" :
+                               target.x < s.player.x - 1.7f ? "Tây" : "";
+        const char *northSouth = target.z > s.player.z + 1.7f ? "Nam" :
+                                 target.z < s.player.z - 1.7f ? "Bắc" : "";
+        char direction[80];
+        if (dist < 2.3f) {
+            snprintf(direction, sizeof(direction), "%s", exploring ? "Lối vào Lam Kinh" : "Đã tới điểm nhiệm vụ");
+        } else {
+            snprintf(direction, sizeof(direction), "%s%s%s%s  ·  %.0f m", exploring ? "Lam Kinh  ·  " : "",
+                     eastWest, *eastWest && *northSouth ? " " : "", northSouth, dist);
+        }
+        WuxiaUI_DrawTextRight(direction, width - 16 * scale, 22 * scale,
+                             18 * scale, WUXIA_GOLD_BRIGHT);
+    }
+
+    char status[120];
+    if (s.beat == BEAT_ROOT && s.step == 2) {
+        snprintf(status, sizeof(status), "A Bá %d/3  ·  Đòn phản công %d/3", s.health, s.rootHits);
+    } else if (s.beat == BEAT_ROOT && s.step == 0) {
+        unsigned count = (s.harvestMask & 1u) + ((s.harvestMask >> 1) & 1u) + ((s.harvestMask >> 2) & 1u);
+        snprintf(status, sizeof(status), "Lá gai %u/3", count);
+    } else if (Finished(BEAT_RIVER)) {
+        snprintf(status, sizeof(status), "20 đồng  ·  Thô Thiển Công Phu");
+    } else if (HasTechnique()) {
+        snprintf(status, sizeof(status), "Đã học Thô Thiển Công Phu");
+    } else {
+        status[0] = '\0';
+    }
+    if (status[0]) WuxiaUI_DrawText(status, 16 * scale, height - 51 * scale, 17 * scale, WUXIA_GOLD);
+    WuxiaUI_DrawText("WASD  Di chuyển    Shift  Chạy    Esc  Về menu", 16 * scale,
+                    height - 25 * scale, 15 * scale, WUXIA_TEXT_PRIMARY);
+    if (s.saveFailed) {
+        WuxiaUI_DrawTextRight("Chưa lưu được điểm dừng", width - 16 * scale, height - 25 * scale,
+                              15 * scale, WUXIA_CRIMSON);
+    }
+}

@@ -35,6 +35,10 @@ static const char *kRealmNames[5] = {
     "Kim Tuyệt Cốc — Phú Quốc (Kim · Tông Sư)"
 };
 
+static const char *kRealmShortNames[5] = {
+    "Mẫu Sơn", "Sông Quao", "Lý Sơn", "Ninh Thuận", "Phú Quốc"
+};
+
 static const char *kRealmSubtitles[5] = {
     "Chương III · Tuyết sơn hàn đàm & Thủy Triều Quyền Pháp",
     "Chương I · Thôn nhỏ vô danh, Linh Mạch gốc đào & Mộc Linh",
@@ -814,7 +818,20 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
                      leftX + 32.0f, 52.0f, 13.5f, WUXIA_TEXT_MUTED);
     WuxiaUI_DrawSpecularRule(leftX, 76.0f, leftW, WUXIA_GOLD, true);
 
-    WuxiaUI_DrawSectionHeader(leftX, 92.0f, leftW, "CHẾ ĐỘ 1 · NHẬP GIANG HỒ (THẾ GIỚI MỞ CỐT TRUYỆN)");
+    const bool compact = leftW < 410.0f || sh < 610.0f;
+    Rectangle storyBtn = { leftX, fmaxf(92.0f, ctx->safeRect.y), leftW, compact ? 42.0f : 64.0f };
+    bool playStory = compact
+        ? WuxiaUI_DrawButton(storyBtn, ctx->isTouchMode ? "Bãi Dâu" : "Bãi Dâu [F7]", WUXIA_JADE, true, 15.0f)
+        : WuxiaUI_DrawFeatureTile(storyBtn, WUXIA_ICON_SCROLL, "Bãi Dâu · Người không có tên",
+                                  "Sơn Hà Dị Truyện · Hồi 1", "F7", WUXIA_JADE, true, false);
+    if (playStory || (!ctx->isTouchMode && !s_joinBoxOpen && IsKeyPressed(KEY_F7))) {
+        s_confirmNewJourney = false;
+        s_joinBoxOpen = false;
+        return UI_HUB_ACT_BAI_DAU_STORY;
+    }
+
+    const float journeyHeaderY = storyBtn.y + storyBtn.height + 14.0f;
+    WuxiaUI_DrawSectionHeader(leftX, journeyHeaderY, leftW, "NHẬP GIANG HỒ");
     const StoryQuestDef *activeQ = OWStory_GetActiveQuest();
     bool isFresh = (prof->currentStoryQuestId == 0 && prof->cultivationRealm == CULT_PHAM_NHAN &&
                     prof->cultivationQi == 0u);
@@ -828,17 +845,22 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
                      PlayerProfile_CountUnlockedSkills(),
                      activeQ ? activeQ->objectiveTextVN : "Đã hoàn thành chính truyện");
 
-    Rectangle journeyBtn = { leftX, 118.0f, leftW - 146.0f, 76.0f };
-    if (WuxiaUI_DrawFeatureTile(journeyBtn, WUXIA_ICON_COMPASS, heroTitle, heroSub,
-                                "ENTER", WUXIA_GOLD_BRIGHT, true, false)) {
+    const float resetW = fminf(138.0f, leftW * 0.40f);
+    Rectangle journeyBtn = { leftX, journeyHeaderY + 26.0f, leftW - resetW - 8.0f, compact ? 46.0f : 76.0f };
+    bool playJourney = compact
+        ? WuxiaUI_DrawButton(journeyBtn, isFresh ? "Khởi đầu" : "Tiếp tục", WUXIA_GOLD_BRIGHT, true, 12.0f)
+        : WuxiaUI_DrawFeatureTile(journeyBtn, WUXIA_ICON_COMPASS, heroTitle, heroSub,
+                                  "ENTER", WUXIA_GOLD_BRIGHT, true, false);
+    if (playJourney) {
         int startRealm = (prof->lastRealmId >= 0 && prof->lastRealmId < 5) ? prof->lastRealmId : 1;
         if (isFresh) startRealm = 1; // Bạch Khê Thôn (Sông Quao)
         if (outParam) *outParam = startRealm;
         return UI_HUB_ACT_EXPLORE_REALM;
     }
 
-    Rectangle resetBtn = { leftX + leftW - 138.0f, 118.0f, 138.0f, 76.0f };
-    if (WuxiaUI_DrawButton(resetBtn, s_confirmNewJourney ? "XÁC NHẬN\nTẠO MỚI?" : "Hành Trình\nMới (Vô Danh)",
+    Rectangle resetBtn = { leftX + leftW - resetW, journeyBtn.y, resetW, journeyBtn.height };
+    const char *resetLabel = s_confirmNewJourney ? "Xác nhận?" : (compact ? "Tạo mới" : "Hành Trình\nMới (Vô Danh)");
+    if (WuxiaUI_DrawButton(resetBtn, resetLabel,
                            s_confirmNewJourney ? WUXIA_CRIMSON : WUXIA_TEXT_MUTED,
                            s_confirmNewJourney, 12.0f)) {
         if (s_confirmNewJourney) {
@@ -851,16 +873,21 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
         }
     }
 
-    WuxiaUI_DrawSectionHeader(leftX, 208.0f, leftW, "DU NGOẠN TỰ DO · 5 VÙNG NGŨ HÀNH (CHỌN TRỰC TIẾP)");
+    const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
+    WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, compact ? "DU NGOẠN TỰ DO" : "DU NGOẠN TỰ DO · 5 VÙNG NGŨ HÀNH");
     const int realmOrder[5] = { 1, 3, 0, 2, 4 };
-    float realmY = 234.0f;
-    float realmAvailH = sh - realmY - 72.0f;
-    float realmH = fminf(68.0f, (realmAvailH - 4.0f * 10.0f) / 5.0f);
+    const float realmY = realmHeaderY + 26.0f;
+    const float realmGap = compact ? 5.0f : 8.0f;
+    const float realmH = fminf(68.0f, (sh - realmY - 64.0f - 4.0f * realmGap) / 5.0f);
     for (int idx = 0; idx < 5; idx++) {
+        if (realmH < 18.0f) break;
         int r = realmOrder[idx];
-        Rectangle btn = { leftX, realmY + idx * (realmH + 10.0f), leftW, realmH };
-        if (WuxiaUI_DrawFeatureTile(btn, WUXIA_ICON_COMPASS, kRealmNames[r], kRealmSubtitles[r],
-                                    NULL, kRealmColors[r], r == prof->lastRealmId, false)) {
+        Rectangle btn = { leftX, realmY + idx * (realmH + realmGap), leftW, realmH };
+        bool playRealm = compact || realmH < 44.0f
+            ? WuxiaUI_DrawButton(btn, kRealmShortNames[r], kRealmColors[r], r == prof->lastRealmId, 13.0f)
+            : WuxiaUI_DrawFeatureTile(btn, WUXIA_ICON_COMPASS, kRealmNames[r], kRealmSubtitles[r],
+                                      NULL, kRealmColors[r], r == prof->lastRealmId, false);
+        if (playRealm) {
             s_confirmNewJourney = false;
             if (outParam) *outParam = r;
             return UI_HUB_ACT_EXPLORE_REALM;
