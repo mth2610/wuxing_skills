@@ -156,6 +156,7 @@ static const Color kLeaf = {73, 105, 56, 255};
 static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
+static Texture2D s_terrainGrain;
 static RegionTerrain s_region;
 static MapTreeSystem s_forest;
 static bool s_ready;
@@ -413,8 +414,8 @@ static float PathCoverage(const Path *paths, size_t count, float x, float z)
 
 static Color LandColor(float x, float y, float z)
 {
-    const float grain = 0.5f + 0.22f * sinf(x * 0.71f + z * 0.44f) + 0.20f * cosf(z * 0.77f - x * 0.16f);
-    Color color = ColorLerp((Color){104, 119, 76, 255}, (Color){142, 149, 95, 255}, grain);
+    const float grain = 0.5f + 0.21f * sinf(x * 0.29f + z * 0.21f) + 0.17f * cosf(z * 0.47f - x * 0.16f);
+    Color color = ColorLerp((Color){95, 114, 70, 255}, (Color){136, 148, 94, 255}, grain);
     color = ColorLerp(color, (Color){131, 130, 104, 255}, Smooth(4.0f, 14.0f, y) * 0.69f);
     const float stream = (1.0f - Smooth(0.6f, 3.1f, fabsf(z - StreamZ(x)))) *
                          Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
@@ -454,16 +455,17 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     mesh.triangleCount = 2 * (rows - 1) * (cols - 1);
     mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
     mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    if (!region) mesh.normals = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
     mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
     mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+    if (!mesh.vertices || !mesh.texcoords || (!region && !mesh.normals) || !mesh.colors || !mesh.indices) {
         MemFree(mesh.vertices);
         MemFree(mesh.texcoords);
+        MemFree(mesh.normals);
         MemFree(mesh.colors);
         MemFree(mesh.indices);
         return (Model){0};
     }
-    memset(mesh.texcoords, 0, (size_t)mesh.vertexCount * 2u * sizeof(float));
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col) {
             const int i = row * cols + col;
@@ -471,10 +473,22 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
             const float z = zs[row];
             const float y = BlendedHeight(x, z);
             const float blend = DemWeight(x, z);
-            const Color color = blend < 1.0f ? ColorLerp(LandColor(x, y, z), RegionColor(x, y, z), blend) : RegionColor(x, y, z);
+            Color color = blend < 1.0f ? ColorLerp(LandColor(x, y, z), RegionColor(x, y, z), blend) : RegionColor(x, y, z);
             mesh.vertices[i * 3] = x;
             mesh.vertices[i * 3 + 1] = y;
             mesh.vertices[i * 3 + 2] = z;
+            mesh.texcoords[i * 2] = x / 5.4f;
+            mesh.texcoords[i * 2 + 1] = z / 5.4f;
+            if (mesh.normals) {
+                const float right = BlendedHeight(x + 0.75f, z) - BlendedHeight(x - 0.75f, z);
+                const float down = BlendedHeight(x, z + 0.75f) - BlendedHeight(x, z - 0.75f);
+                const Vector3 normal = Vector3Normalize((Vector3){-right, 1.5f, -down});
+                mesh.normals[i * 3] = normal.x;
+                mesh.normals[i * 3 + 1] = normal.y;
+                mesh.normals[i * 3 + 2] = normal.z;
+                const float shaded = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
+                color = ColorLerp(ColorTint(color, (Color){199, 211, 216, 255}), color, shaded);
+            }
             mesh.colors[i * 4] = color.r;
             mesh.colors[i * 4 + 1] = color.g;
             mesh.colors[i * 4 + 2] = color.b;
@@ -496,6 +510,36 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     mesh.triangleCount = (int)(index - mesh.indices) / 3;
     UploadMesh(&mesh, false);
     return LoadModelFromMesh(mesh);
+}
+
+static Texture2D CreateTerrainGrain(void)
+{
+    Image source = LoadImage("assets/textures/grass_ground_diffuse.png");
+    if (!source.data) return (Texture2D){0};
+    Color *texels = LoadImageColors(source);
+    Texture2D texture = {0};
+    if (texels) {
+        const int count = source.width * source.height;
+        float mean = 0.0f;
+        for (int i = 0; i < count; ++i)
+            mean += 0.23f * texels[i].r + 0.63f * texels[i].g + 0.14f * texels[i].b;
+        mean /= count;
+        for (int i = 0; i < count; ++i) {
+            const float luma = 0.23f * texels[i].r + 0.63f * texels[i].g + 0.14f * texels[i].b;
+            const unsigned char grain = (unsigned char)Clamp(239.0f + 0.65f * (luma - mean), 181.0f, 255.0f);
+            texels[i] = (Color){grain, grain, grain, 255};
+        }
+        Image detail = {texels, source.width, source.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        texture = LoadTextureFromImage(detail);
+        UnloadImageColors(texels);
+        if (texture.id) {
+            GenTextureMipmaps(&texture);
+            SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+            SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);
+        }
+    }
+    UnloadImage(source);
+    return texture;
 }
 
 static Model CreateTerrain(void)
@@ -572,6 +616,8 @@ static float UnitHash(uint32_t value)
     return (float)(value & 0xffffu) / 65535.0f;
 }
 
+#include "maps/worlds/bai_dau/bai_dau_flora.inl"
+
 static bool OnApproach(float x, float z, float clearance)
 {
     const Vector2 point = {x, z};
@@ -610,6 +656,24 @@ static void CreateForest(void)
     int count = 0;
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i)
         AddForestTree(trees, &count, kBroadleafPosition[i].x, kBroadleafPosition[i].y, (uint32_t)i + 77u, true);
+    for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
+        for (int stem = 0; stem < 3; ++stem) {
+            const uint32_t seed = (uint32_t)(i * 113u + stem * 19u + 5053u);
+            const float x = kBambooGroves[i].x + 1.8f * (UnitHash(seed + 73u) - 0.5f);
+            const float z = kBambooGroves[i].y + 1.8f * (UnitHash(seed + 26u) - 0.5f);
+            Vector3 ground;
+            if (!SampleFertileGround(x, z, &ground)) continue;
+            trees[count++] = (MapTreePlacement){
+                .position = ground,
+                .scaleXZ = 0.70f + 0.23f * UnitHash(seed + 87u),
+                .scaleY = 0.84f + 0.36f * UnitHash(seed + 139u),
+                .rotationDeg = 360.0f * UnitHash(seed),
+                .phase = UnitHash(seed + 805u),
+                .canopyTint = {191, 222, 157, 255},
+                .archetype = MAP_TREE_BAMBOO,
+            };
+        }
+    }
 
     if (s_region.heights) {
         // Denser forest near the valley and approach, with wider spacing across the regional ridges.
@@ -667,6 +731,18 @@ static void Wall(float x, float z, float w, float d, float h, bool build)
     else {
         Box(x, YARD_Y, z, w, h, d, kWattle);
         Box(x, YARD_Y, z, w + 0.035f, 0.11f, d + 0.035f, kWood);
+        if (h > 0.35f)
+            Box(x, YARD_Y + h - 0.11f, z, w + 0.044f, 0.11f, d + 0.044f, kWoodCut);
+        if (w > 1.10f && d < 0.24f) {
+            const int bays = (int)ceilf(w / 1.15f);
+            for (int i = 0; i <= bays; ++i)
+                Box(x - w * 0.5f + w * i / bays, YARD_Y, z, 0.085f, h, d + 0.045f, kWoodCut);
+        }
+        if (d > 1.10f && w < 0.24f) {
+            const int bays = (int)ceilf(d / 1.15f);
+            for (int i = 0; i <= bays; ++i)
+                Box(x, YARD_Y, z - d * 0.5f + d * i / bays, w + 0.045f, h, 0.085f, kWoodCut);
+        }
     }
 }
 
@@ -686,6 +762,22 @@ static void Roof(float x, float y, float z, float w, float d, float rise, Color 
     DrawTriangle3D(northLeft, ridgeLeft, ridgeRight, shaded);
     DrawTriangle3D(northLeft, southLeft, ridgeLeft, shaded);
     DrawTriangle3D(southRight, northRight, ridgeRight, shaded);
+    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    if (Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 92.0f * 92.0f) {
+        const int rows = (int)Clamp(d * 0.86f, 3.0f, 11.0f);
+        const Color lap = ColorTint(color, (Color){176, 174, 157, 255});
+        for (int i = 1; i < rows; ++i) {
+            const float t = (float)i / rows;
+            Vector3 sl = Vector3Lerp(southLeft, ridgeLeft, t);
+            Vector3 sr = Vector3Lerp(southRight, ridgeRight, t);
+            Vector3 nl = Vector3Lerp(northLeft, ridgeLeft, t);
+            Vector3 nr = Vector3Lerp(northRight, ridgeRight, t);
+            sl.y += 0.018f; sr.y += 0.018f;
+            nl.y += 0.018f; nr.y += 0.018f;
+            Post(sl, sr, 0.034f, 0.034f, lap);
+            Post(nl, nr, 0.034f, 0.034f, lap);
+        }
+    }
     Post(ridgeLeft, ridgeRight, 0.10f, 0.10f, color);
     Post(southLeft, southRight, 0.08f, 0.08f, kWood);
     Post(northLeft, northRight, 0.08f, 0.08f, kWood);
@@ -776,6 +868,16 @@ static void DrawWorkshop(void)
 static void DrawCakeYard(void)
 {
     Box(52.0f, YARD_Y - 0.015f, 20.0f, 13.0f, 0.09f, 10.8f, (Color){143, 94, 75, 255});
+    const Color mortar = PhaseColor((Color){99, 79, 65, 255});
+    const float brickY = YARD_Y + 0.080f;
+    for (int i = 0; i <= 19; ++i) {
+        const float z = 14.9f + i * 0.53f;
+        DrawLine3D((Vector3){45.6f, brickY, z}, (Vector3){58.3f, brickY, z}, mortar);
+        for (int j = 0; j < 16; ++j) {
+            const float x = 45.8f + j * 0.77f + (i % 2) * 0.385f;
+            DrawLine3D((Vector3){x, brickY, z}, (Vector3){x, brickY, z + 0.53f}, mortar);
+        }
+    }
     Box(57.0f, YARD_Y, 17.8f, 2.5f, 2.17f, 6.6f, kWattle);
     Roof(56.5f, YARD_Y + 2.17f, 17.8f, 6.9f, 8.1f, 1.15f, kThatch);
     for (int i = 0; i < 4; ++i) {
@@ -869,47 +971,6 @@ static void DrawGuava(void)
                      PhaseColor(ColorLerp(kLeaf, (Color){114, 142, 77, 255}, 0.26f * (float)(i % 3))));
         DrawSphereEx(Vector3Add(tip, (Vector3){0.18f, -0.12f, 0.18f}), 0.095f, 4, 6, PhaseColor((Color){171, 172, 81, 255}));
     }
-}
-
-static void DrawBamboo(float x, float z, float height)
-{
-    for (int i = 0; i < 4; ++i) {
-        const float angle = i * 1.570796f + x * 0.28f;
-        const Vector3 root = Grounded(x + 0.30f * cosf(angle), z + 0.30f * sinf(angle));
-        const Vector3 tip = Vector3Add(root, (Vector3){0.86f * cosf(angle), height - 0.24f * i, 0.86f * sinf(angle)});
-        Post(root, tip, 0.055f, 0.024f, kBamboo);
-        const Vector3 leaves = Vector3Add(tip, (Vector3){0.0f, -0.38f, 0.0f});
-        DrawCylinder(leaves, 0.16f, 0.86f, 0.68f, 5, PhaseColor((Color){71, 104, 55, 255}));
-    }
-}
-
-static void DrawGatheringLandmarks(void)
-{
-    static const Vector2 groves[] = {
-        {-13, -44}, {-13, -52}, {-15, -56}, {-18, -60}, {-22, -63}, {-25, -66},
-        {-31, -62}, {-36, -64}, {-32, -71}, {-34, -76}, {-39, -84}, {-48, -88},
-        {-48, -57}, {-49, -61}, {-53, -67}, {-57, -66}, {-59, -71}, {-62, -76}, {-56, -86},
-        {-50, -45}, {-44, -48}, {-42, -43}, {-39, -41}, {-37, -47}, {-31, -40},
-        {6, 39}, {6, 49}, {9, 52}, {14, 50}, {16, 49}, {17, 54}, {20, 50}, {25, 52}, {30, 49},
-        {-55, 49}, {-58, 57}, {-61, 64}, {-49, 63}, {-51, 69}, {-45, 55},
-    };
-    for (size_t i = 0; i < sizeof(groves) / sizeof(groves[0]); ++i)
-        DrawBamboo(groves[i].x, groves[i].y, 4.1f + 0.55f * (float)(i % 5));
-
-    static const Vector3 rocks[] = {
-        {-57.3f, 1.85f, -76.0f}, {-55.2f, 1.20f, -77.9f}, {-50.1f, 1.5f, -86.2f},
-        {-47.4f, 1.65f, -66.8f}, {-53.5f, 1.45f, -67.1f}, {-44.4f, 1.10f, -86.0f},
-        {-22.0f, 0.77f, -48.0f}, {-32.1f, 0.71f, -44.6f}, {-40.5f, 0.70f, -48.7f},
-        {-63.8f, 0.68f, -27.9f}, {-65.5f, 0.78f, -31.0f}, {-63.4f, 0.54f, -19.5f},
-    };
-    for (size_t i = 0; i < sizeof(rocks) / sizeof(rocks[0]); ++i)
-        Boulder(Grounded(rocks[i].x, rocks[i].z), rocks[i].y, kStone);
-    for (int i = 0; i < 33; ++i) {
-        const float x = -19.0f - i * 1.05f;
-        const float z = StreamZ(x) + 1.25f * sinf(i * 2.36f);
-        Boulder(Grounded(x, z), 0.074f + 0.038f * (float)(i % 4), (Color){181, 173, 151, 255});
-    }
-    DrawGuava();
 }
 
 static void DrawRiver(void)
@@ -1008,15 +1069,12 @@ static void DrawApproach(void)
 
 static void DrawRiceFields(void)
 {
-    const Color ridge = {154, 131, 80, 255};
-    const Color rice = {121, 146, 70, 255};
+    const Color ridge = {128, 110, 74, 255};
     for (int i = 0; i < 6; ++i) {
         const float z = -54.0f + 22.2f * (float)i;
-        const Vector3 p = Grounded(96.0f, z);
-        Box(p.x, p.y + 0.03f, p.z, 48.0f, 0.21f, 0.63f, ridge);
-        for (int j = 0; j < 4; ++j) {
-            const Vector3 tuft = Grounded(78.0f + 9.7f * j, z + 6.8f);
-            Box(tuft.x, tuft.y - 0.03f, tuft.z, 0.22f, 0.39f, 11.2f, rice);
+        for (int j = 0; j < 8; ++j) {
+            const Vector3 dike = Grounded(76.0f + 5.7f * j, z);
+            Box(dike.x, dike.y - 0.03f, dike.z, 5.75f, 0.16f, 0.66f, ridge);
         }
     }
 }
@@ -1152,6 +1210,9 @@ void InitLamKinhMap(void)
     s_cameraValid = false;
     s_focus = BaiDau_GetAnchor(BAI_DAU_CAKE);
     if (s_ready) {
+        s_terrainGrain = CreateTerrainGrain();
+        if (s_terrainGrain.id && s_terrain.materialCount > 0)
+            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
         Image image = GenImageGradientRadial(64, 64, 0.04f, WHITE, (Color){255, 255, 255, 0});
         if (image.data) {
             s_hazePuff = LoadTextureFromImage(image);
@@ -1159,6 +1220,10 @@ void InitLamKinhMap(void)
             if (s_hazePuff.id != 0) SetTextureFilter(s_hazePuff, TEXTURE_FILTER_BILINEAR);
         }
         CreateForest();
+        CreateVillageFlora();
+        CreateRice();
+        CreateVillageStone();
+        CreateVillageDebris();
     }
     HallShell(&kHome, true);
     HallShell(&kWorkshop, true);
@@ -1198,7 +1263,12 @@ void InitLamKinhMap(void)
 
 void UpdateLamKinhMap(float dt)
 {
-    if (dt > 0.0f) s_time += dt;
+    if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
+    s_time += dt;
+    MapProp_ResetNatureRenderStats();
+    if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
+    MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
+    if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
 }
 
 void DrawLamKinhMap(void)
@@ -1226,7 +1296,13 @@ void DrawLamKinhMap(void)
         DrawCakeYard();
         DrawHouse();
         DrawWorkshop();
-        DrawGatheringLandmarks();
+        DrawGuava();
+    }
+    if (fabsf(eye.x) <= 280.0f && fabsf(eye.z) <= 260.0f) {
+        MapProp_DrawRockSystem(&s_villageRocks, false);
+        MapProp_DrawDebrisSystem(&s_groundDebris, eye);
+        MapProp_DrawFloraSystem(&s_flora);
+        if (s_rice.ready) MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, 0.078f);
     }
     if (s_forest.ready) MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
@@ -1255,6 +1331,12 @@ void DrawTransparentLamKinhMap(void)
 void UnloadLamKinhMap(void)
 {
     if (s_ready) UnloadModel(s_terrain);
+    if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);
+    s_terrainGrain = (Texture2D){0};
+    MapProp_UnloadFloraSystem(&s_flora);
+    MapProp_UnloadMeadow(&s_rice);
+    MapProp_UnloadRockSystem(&s_villageRocks);
+    MapProp_UnloadDebrisSystem(&s_groundDebris);
     MapProp_UnloadTreeSystem(&s_forest);
     s_forest = (MapTreeSystem){0};
     UnloadRegion();

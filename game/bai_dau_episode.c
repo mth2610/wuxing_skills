@@ -1,5 +1,6 @@
 #include "game/bai_dau_episode.h"
 
+#include "character/modular_character.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
@@ -158,6 +159,51 @@ static const char *const s_modelPaths[ASSET_COUNT] = {
 };
 
 typedef enum {
+    CAST_A_BA, CAST_ONG_TU, CAST_BA_CHIN, CAST_BA_LUU, CAST_ONG_PHAC,
+    CAST_HANH, CAST_DUC, CAST_COI, CAST_TU, CAST_TI, CAST_COUNT
+} CastId;
+
+typedef struct {
+    const char *body;
+    const char *shirt;
+    const char *pants;
+    const char *hair;
+    const char *beard;
+    const char *hat;
+    float height;
+    Color tint;
+    Color fallbackFabric;
+} CastDef;
+
+static const CastDef s_castDefs[CAST_COUNT] = {
+    [CAST_A_BA] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
+                    NULL, NULL, 1.75f, {240, 224, 195, 255}, {143, 112, 75, 255}},
+    [CAST_ONG_TU] = {"male_body", "dpbb", "quan_wuxia", "toc_co_trang_kiem_hiep",
+                      "rau_tien_ong", NULL, 1.65f, {163, 157, 130, 255}, {107, 77, 53, 255}},
+    [CAST_BA_CHIN] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
+                      NULL, NULL, 1.56f, {229, 208, 157, 255}, {98, 95, 66, 255}},
+    [CAST_BA_LUU] = {"female_body", "dpbb", "quan_wuxia", "toc_nu_hiep_truong_phat",
+                     NULL, "non_la_hiep_khach", 1.47f, {169, 139, 144, 255}, {105, 70, 76, 255}},
+    [CAST_ONG_PHAC] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
+                       "rau_son_duong", NULL, 1.62f, {172, 156, 143, 255}, {107, 86, 73, 255}},
+    [CAST_HANH] = {"female_body", "dpbb", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
+                   NULL, NULL, 1.62f, {233, 203, 180, 255}, {100, 79, 90, 255}},
+    [CAST_DUC] = {"male_body", "ao_so_nhap_nam", "quan_wuxia", "toc_co_trang_kiem_hiep",
+                  "rau_tam_chom", NULL, 1.79f, {189, 195, 175, 255}, {97, 86, 65, 255}},
+    [CAST_COI] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
+                  NULL, NULL, 1.61f, {197, 219, 181, 255}, {95, 103, 81, 255}},
+    [CAST_TU] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
+                 "rau_kiem_khach", NULL, 1.64f, {228, 179, 139, 255}, {126, 104, 72, 255}},
+    [CAST_TI] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
+                 NULL, NULL, 1.18f, {233, 203, 147, 255}, {146, 103, 65, 255}},
+};
+
+typedef struct {
+    ModularInstance figure;
+    bool ready;
+} CastMember;
+
+typedef enum {
     CUE_DRUM, CUE_KNOCK, CUE_STEP, CUE_LAUGH, CUE_RIVER, CUE_COUNT
 } Cue;
 
@@ -190,6 +236,10 @@ typedef struct {
     Vector2 facing;
     Vector3 player;
     Vector3 companion;
+    Vector3 cameraPosition;
+    float characterFrameDt;
+    bool hasCamera;
+    CastMember cast[CAST_COUNT];
     Model models[ASSET_COUNT];
     Sound cue[CUE_COUNT];
     bool audioReady;
@@ -198,7 +248,6 @@ typedef struct {
 static EpisodeState s;
 
 static const Color s_earth = { 75, 49, 37, 255 };
-static const Color s_cloth = { 97, 86, 65, 255 };
 static const Color s_skin = { 182, 140, 108, 255 };
 static const Color s_bamboo = { 159, 146, 91, 255 };
 static const Color s_leaf = { 87, 132, 76, 255 };
@@ -649,6 +698,49 @@ static void UpdateObjective(BaiDauEpisodeInput input, float dt)
     }
 }
 
+static int LoadedPart(const char *itemId, ModularSlot slot)
+{
+    if (!itemId) return -1;
+    int index = ModularSystem_FindItem(itemId);
+    if (index < 0) return -1;
+    const ModularItemDef *part = ModularSystem_GetItem(index);
+    return part && part->slot == slot && part->loaded && part->model.meshCount > 0 ? index : -1;
+}
+
+static void LoadCast(void)
+{
+    if (!CharacterModel_IsLoaded()) return;
+
+    bool privateBuffers = !CharacterModel_IsGpuSkinningEnabled();
+    int readyCount = 0;
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        const CastDef *def = &s_castDefs[i];
+        ModularLoadout loadout;
+        for (int slot = 0; slot < MODULAR_SLOT_COUNT; ++slot) loadout.itemIndices[slot] = -1;
+        loadout.itemIndices[MODULAR_SLOT_BASE_BODY] = LoadedPart(def->body, MODULAR_SLOT_BASE_BODY);
+        loadout.itemIndices[MODULAR_SLOT_TORSO] = LoadedPart(def->shirt, MODULAR_SLOT_TORSO);
+        loadout.itemIndices[MODULAR_SLOT_LEGS] = LoadedPart(def->pants, MODULAR_SLOT_LEGS);
+        if (loadout.itemIndices[MODULAR_SLOT_BASE_BODY] < 0 ||
+            loadout.itemIndices[MODULAR_SLOT_TORSO] < 0 ||
+            loadout.itemIndices[MODULAR_SLOT_LEGS] < 0) {
+            continue;
+        }
+        loadout.itemIndices[MODULAR_SLOT_HAIR] = LoadedPart(def->hair, MODULAR_SLOT_HAIR);
+        loadout.itemIndices[MODULAR_SLOT_BEARD] = LoadedPart(def->beard, MODULAR_SLOT_BEARD);
+        loadout.itemIndices[MODULAR_SLOT_HEADGEAR] = LoadedPart(def->hat, MODULAR_SLOT_HEADGEAR);
+
+        ModularInstance *figure = &s.cast[i].figure;
+        ModularInstance_Init(figure, MODULAR_TIER_HERO);
+        figure->useUniqueGpuBuffers = privateBuffers;
+        ModularInstance_ApplyLoadout(figure, &loadout, 0, false);
+        CharacterModel_ResetState(&figure->animState);
+        CharacterModel_UpdateLocomotion(&figure->animState, (float)i * 0.075f, CHAR_ANIM_IDLE);
+        s.cast[i].ready = true;
+        readyCount++;
+    }
+    TraceLog(LOG_INFO, "BAI_DAU: %d/%d chapter characters use the shared humanoid rig", readyCount, CAST_COUNT);
+}
+
 static void LoadWorld(void)
 {
     for (int i = 0; i < ASSET_COUNT; ++i) {
@@ -691,6 +783,7 @@ bool BaiDauEpisode_Init(const char *savePath)
     ApplyLighting();
     if (IsWindowReady()) {
         LoadWorld();
+        LoadCast();
         LoadAudio();
     }
     return true;
@@ -700,6 +793,9 @@ void BaiDauEpisode_Unload(void)
 {
     if (!s.active) return;
     if (s.saveFailed) SaveCheckpoint();
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        if (s.cast[i].ready) ModularInstance_ReleaseRenderCache(&s.cast[i].figure);
+    }
     if (s.audioReady) {
         for (int i = 0; i < CUE_COUNT; ++i) {
             if (s.cue[i].frameCount > 0) UnloadSound(s.cue[i]);
@@ -893,6 +989,35 @@ static void UpdateEpisodeCamera(Camera3D *camera)
     }
 }
 
+static void UpdateCastAnimation(BaiDauEpisodeInput input, float dt, bool guideMoved,
+                                bool acting, bool guardRising, bool deflecting)
+{
+    ModularInstance *player = &s.cast[CAST_A_BA].figure;
+    if (acting && s.cast[CAST_A_BA].ready) {
+        if (input.kick) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_KICK, 0.52f);
+        else if (input.palm) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_PALM, 0.46f);
+        else if (input.punch) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_PUNCH, 0.43f);
+        else if (guardRising) {
+            CharacterModel_TriggerTimed(&player->animState,
+                                        deflecting ? CHAR_ANIM_PARRY : CHAR_ANIM_BLOCK, 0.43f);
+        }
+    }
+
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        if (!s.cast[i].ready) continue;
+        CharacterAnimSlot slot = CHAR_ANIM_IDLE;
+        if (i == CAST_A_BA && s.walking) {
+            slot = input.sprint && !input.guard ? CHAR_ANIM_RUN : CHAR_ANIM_WALK;
+        } else if (guideMoved && (i == CAST_TI || i == CAST_HANH || i == CAST_DUC)) {
+            slot = CHAR_ANIM_WALK;
+        } else if (i == CAST_ONG_TU && s.scene && s.scene->kind == SCENE_NIGHT &&
+                   s.sceneClock >= 18.2f && s.sceneClock < 20.01f) {
+            slot = CHAR_ANIM_WALK;
+        }
+        CharacterModel_UpdateLocomotion(&s.cast[i].figure.animState, dt, slot);
+    }
+}
+
 void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
 {
     if (!s.active) return;
@@ -900,6 +1025,11 @@ void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
     s.lifeClock += dt;
     s.attackPose = fmaxf(0.0f, s.attackPose - dt);
     s.walking = false;
+    const float previousGuideDistance = s.guideDistance;
+    const bool acting = !s.scene && s.beat < BEAT_COUNT;
+    const bool guardRising = input.guard && !s.heldGuard;
+    const bool deflecting = (s.beat == BEAT_LESSON && s.step == 1) ||
+                            (s.beat == BEAT_ROOT && s.step == 2);
     if (s.scene) {
         UpdateScene(dt, input.skip);
     } else {
@@ -935,6 +1065,11 @@ void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
                     BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW) : s.player;
     BaiDau_SetInteriorFocus(focus);
     UpdateEpisodeCamera(camera);
+    s.hasCamera = camera != NULL;
+    if (camera) s.cameraPosition = camera->position;
+    s.characterFrameDt = dt;
+    UpdateCastAnimation(input, dt, s.guideDistance > previousGuideDistance,
+                        acting, guardRising, deflecting);
 }
 
 void BaiDauEpisode_Update(Camera3D *camera, float dt)
@@ -1031,11 +1166,34 @@ static Vector2 FacingToward(Vector3 at, Vector3 target)
     return Vector2LengthSqr(delta) > 0.0001f ? Vector2Normalize(delta) : (Vector2){ 0, 1 };
 }
 
-static void NPC(BaiDauAnchor anchor, float x, float z, float height, Color fabric)
+static void DrawCast(CastId id, Vector3 at, Vector2 facing, float gait, float attack, float tilt)
+{
+    if (s.hasCamera && PlanarDistance(at, s.cameraPosition) > 48.0f) return;
+
+    const CastDef *def = &s_castDefs[id];
+    CastMember *member = &s.cast[id];
+    if (!member->ready) {
+        DrawPerson(at, facing, def->height, def->fallbackFabric, gait, attack, false);
+        return;
+    }
+
+    ModularInstance *figure = &member->figure;
+    float yaw = atan2f(facing.x, facing.y);
+    float scale = def->height / 1.78f;
+    figure->position = at;
+    figure->yaw = yaw;
+    figure->scale = scale;
+    ModularInstance_UpdateCloth(figure, s.characterFrameDt);
+    if (tilt != 0.0f) CharacterModel_SetBodyTilt(tilt, 0.0f, 0.85f);
+    ModularInstance_DrawWithState(figure, &figure->animState, at, yaw, scale, SceneTint(def->tint));
+    if (tilt != 0.0f) CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
+}
+
+static void NPC(CastId id, BaiDauAnchor anchor, float x, float z)
 {
     Vector3 at = Away(anchor, x, 0, z);
     at.y = MapManager_GetGroundHeightAt(at.x, at.z);
-    DrawPerson(at, FacingToward(at, s.player), height, fabric, 0, 0, false);
+    DrawCast(id, at, FacingToward(at, s.player), 0, 0, 0);
 }
 
 static void DrawCake(Vector3 at, bool open)
@@ -1219,20 +1377,21 @@ static void DrawBoatMemory(void)
 
 static void DrawVillagers(void)
 {
-    NPC(BAI_DAU_CAKE, -1.3f, 0.75f, 1.56f, (Color){ 98, 95, 66, 255 });
-    NPC(BAI_DAU_DINH, -0.85f, 1.05f, 1.65f, (Color){ 107, 77, 53, 255 });
-    if (s.beat <= BEAT_MESSAGE) {
-        NPC(BAI_DAU_CAKE, 0.95f, 0.18f, 1.47f, (Color){ 105, 70, 76, 255 });
-        if (s.beat == BEAT_MESSAGE) NPC(BAI_DAU_CAKE, 1.95f, 1.35f, 1.79f, s_cloth);
-    }
+    NPC(CAST_BA_CHIN, BAI_DAU_CAKE, -1.3f, 0.75f);
     if (s.beat == BEAT_LESSON || (s.scene && s.scene->kind == SCENE_SPAR)) {
-        NPC(BAI_DAU_TRAINING, -1.35f, -0.35f, 1.65f, (Color){ 107, 77, 53, 255 });
+        NPC(CAST_ONG_TU, BAI_DAU_TRAINING, -1.35f, -0.35f);
+    } else {
+        NPC(CAST_ONG_TU, BAI_DAU_DINH, -0.85f, 1.05f);
+    }
+    if (s.beat <= BEAT_MESSAGE) {
+        NPC(CAST_BA_LUU, BAI_DAU_CAKE, 0.95f, 0.18f);
+        if (s.beat == BEAT_MESSAGE) NPC(CAST_DUC, BAI_DAU_CAKE, 1.95f, 1.35f);
     }
     if (s.beat <= BEAT_CARVER) {
-        NPC(BAI_DAU_WORKSHOP_PORCH, -0.9f, -0.26f, 1.62f, (Color){ 107, 86, 73, 255 });
+        NPC(CAST_ONG_PHAC, BAI_DAU_WORKSHOP_PORCH, -0.9f, -0.26f);
     }
     if (s.beat == BEAT_GUAVA && s.step == 0) {
-        NPC(BAI_DAU_STREAM, 0.85f, 0.45f, 1.18f, (Color){ 146, 103, 65, 255 });
+        NPC(CAST_TI, BAI_DAU_STREAM, 0.85f, 0.45f);
     }
     if (IsGuideActive() && !s.scene) {
         Vector3 toward;
@@ -1240,35 +1399,35 @@ static void DrawVillagers(void)
         Vector2 facing = FacingToward(at, toward);
         float stride = PlanarDistance(s.player, at) < 15.5f ? 0.15f * sinf(s.guideDistance * 7.0f) : 0;
         if (s.beat == BEAT_GUAVA) {
-            DrawPerson(at, facing, 1.18f, (Color){ 146, 103, 65, 255 }, stride, 0, false);
+            DrawCast(CAST_TI, at, facing, stride, 0, 0);
         } else {
-            DrawPerson(at, facing, 1.62f, (Color){ 100, 79, 90, 255 }, stride, 0, false);
+            DrawCast(CAST_HANH, at, facing, stride, 0, 0);
             Vector3 ahead;
             Vector3 duc = GuidePosition(fmaxf(0.0f, s.guideDistance - 1.3f), &ahead);
-            DrawPerson(duc, FacingToward(duc, ahead), 1.75f, s_cloth, -stride, 0, false);
+            DrawCast(CAST_DUC, duc, FacingToward(duc, ahead), -stride, 0, 0);
         }
     }
     if ((s.scene && s.scene->kind == SCENE_GUAVA) || s.beat == BEAT_NAME || s.beat == BEAT_ROOT) {
         if (s.beat == BEAT_ROOT && s.step >= 1) {
-            NPC(BAI_DAU_ENCOUNTER, 3.3f, -1.55f, 1.18f, (Color){ 146, 103, 65, 255 });
+            NPC(CAST_TI, BAI_DAU_ENCOUNTER, 3.3f, -1.55f);
         } else {
-            NPC(BAI_DAU_GUAVA, 0.57f, 1.25f, 1.18f, (Color){ 146, 103, 65, 255 });
+            NPC(CAST_TI, BAI_DAU_GUAVA, 0.57f, 1.25f);
         }
     }
     if (s.beat == BEAT_RIVER) {
-        NPC(BAI_DAU_OFFERING_STONE, 1.20f, 0.1f, 1.47f, (Color){ 105, 70, 76, 255 });
+        NPC(CAST_BA_LUU, BAI_DAU_OFFERING_STONE, 1.20f, 0.1f);
     }
     if (s.beat == BEAT_MASK && s.step == 0) {
-        NPC(BAI_DAU_HOME_DOOR, -1.0f, 0.72f, 1.75f, s_cloth);
-        NPC(BAI_DAU_HOME_DOOR, 1.1f, 0.90f, 1.62f, (Color){ 100, 79, 90, 255 });
-        NPC(BAI_DAU_HOME_DOOR, -0.4f, -1.5f, 1.61f, (Color){ 95, 103, 81, 255 });
-        NPC(BAI_DAU_HOME_DOOR, 1.7f, -1.25f, 1.64f, (Color){ 126, 104, 72, 255 });
+        NPC(CAST_DUC, BAI_DAU_HOME_DOOR, -1.0f, 0.72f);
+        NPC(CAST_HANH, BAI_DAU_HOME_DOOR, 1.1f, 0.90f);
+        NPC(CAST_COI, BAI_DAU_HOME_DOOR, -0.4f, -1.5f);
+        NPC(CAST_TU, BAI_DAU_HOME_DOOR, 1.7f, -1.25f);
     }
     if (s.beat == BEAT_MASK && s.step >= 1) {
-        NPC(BAI_DAU_WORKSHOP_MIRROR, -0.80f, -0.45f, 1.62f, (Color){ 107, 86, 73, 255 });
+        NPC(CAST_ONG_PHAC, BAI_DAU_WORKSHOP_MIRROR, -0.80f, -0.45f);
         if (s.step == 2 || s.scene) {
-            NPC(BAI_DAU_WORKSHOP_MIRROR, -1.72f, 0.85f, 1.62f, (Color){ 100, 79, 90, 255 });
-            NPC(BAI_DAU_WORKSHOP_MIRROR, -1.12f, 1.60f, 1.75f, s_cloth);
+            NPC(CAST_HANH, BAI_DAU_WORKSHOP_MIRROR, -1.72f, 0.85f);
+            NPC(CAST_DUC, BAI_DAU_WORKSHOP_MIRROR, -1.12f, 1.60f);
         }
     }
 }
@@ -1369,8 +1528,8 @@ static void DrawNightIncense(void)
         float bow = SmoothBetween(19.6f, 20.2f, time) * (1.0f - SmoothBetween(20.75f, 21.42f, time));
         monk.y -= 0.32f * bow;
         Vector3 look = time > 23.2f ? BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW) : incense;
-        DrawPerson(monk, FacingToward(monk, look), 1.66f, (Color){ 106, 80, 60, 255 },
-                   (1.0f - approach) * sinf(time * 12.0f) * 0.18f, 0.30f * bow, false);
+        DrawCast(CAST_ONG_TU, monk, FacingToward(monk, look),
+                 (1.0f - approach) * sinf(time * 12.0f) * 0.18f, 0.30f * bow, 0.55f * bow);
         if (time < 20.2f) {
             Vector3 stick = Vector3Lerp(Vector3Add(monk, (Vector3){ 0.29f, 0.91f, 0.11f }),
                                        incense, bow);
@@ -1391,7 +1550,7 @@ void BaiDauEpisode_Draw3D(void)
     if (!windowScene) {
         float attack = (s.kicking ? -1.0f : 1.0f) * s.attackPose / 0.27f;
         float gait = s.walking ? sinf(s.stride) * 0.16f : 0.0f;
-        DrawPerson(s.player, s.facing, 1.75f, (Color){ 143, 112, 75, 255 }, gait, attack, false);
+        DrawCast(CAST_A_BA, s.player, s.facing, gait, attack, 0.0f);
     }
     if (s.beat < BEAT_NIGHT) DrawVillagers();
     DrawStoryProps();

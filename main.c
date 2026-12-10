@@ -1325,6 +1325,8 @@ int main(int argc, char **argv) {
             BaiDauEpisode_Update(&baiDauCamera, storyDt);
         }
         Vector3 storyPlayer = BaiDauEpisode_GetView().player;
+        camera = baiDauCamera;
+        ModularSystem_BeginFrame(++renderFrameSerial, storyDt);
         Audio_SetListener(storyPlayer);
         Audio_Update(storyDt);
         Environment_Update(storyDt);
