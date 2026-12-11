@@ -1,6 +1,9 @@
 #include "maps/worlds/bai_dau/bai_dau.h"
 
 #include "environment/environment_system.h"
+#include "environment/env_shadow.h"
+#include "environment/volumetric/volumetric_fog.h"
+#include "maps/toolkit/map_shadow.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
@@ -41,6 +44,8 @@ typedef struct {
     float direct;
     float fogNear;
     float fogFar;
+    float fogDensity;
+    float fogCoverage;
 } BaiDauLighting;
 
 typedef struct {
@@ -137,13 +142,13 @@ static const Vector2 kBroadleafPosition[] = {
 };
 
 static const BaiDauLighting kLighting[] = {
-    {{155, 178, 181, 255}, {208, 214, 208, 255}, {136, 151, 159, 255}, {255, 217, 168, 255}, {0.80f, -0.31f, -0.52f}, 0.85f, 31.0f, 125.0f},
-    {{170, 195, 205, 255}, {250, 244, 218, 255}, {163, 176, 182, 255}, {255, 238, 200, 255}, {0.60f, -0.65f, -0.37f}, 1.0f, 49.0f, 160.0f},
-    {{173, 204, 219, 255}, {255, 255, 245, 255}, {180, 196, 194, 255}, {255, 251, 229, 255}, {0.17f, -0.98f, -0.10f}, 1.1f, 66.0f, 193.0f},
-    {{159, 189, 198, 255}, {252, 238, 207, 255}, {155, 172, 178, 255}, {255, 225, 175, 255}, {-0.52f, -0.70f, 0.30f}, 1.0f, 48.0f, 180.0f},
-    {{154, 123, 118, 255}, {238, 185, 149, 255}, {127, 121, 132, 255}, {255, 170, 109, 255}, {-0.80f, -0.27f, 0.49f}, 0.80f, 27.0f, 137.0f},
-    {{44, 56, 72, 255}, {117, 139, 164, 255}, {74, 90, 116, 255}, {133, 163, 205, 255}, {-0.32f, -0.61f, 0.70f}, 0.37f, 23.0f, 110.0f},
-    {{34, 45, 54, 255}, {102, 122, 141, 255}, {62, 76, 91, 255}, {115, 133, 150, 255}, {-0.32f, -0.61f, 0.70f}, 0.24f, 17.0f, 86.0f},
+    {{155, 178, 181, 255}, {208, 214, 208, 255}, {185, 191, 199, 255}, {255, 217, 168, 255}, {0.80f, -0.31f, -0.52f}, 0.85f, 55.0f, 185.0f, 0.010f, 0.30f},
+    {{170, 195, 205, 255}, {250, 244, 218, 255}, {190, 197, 202, 255}, {255, 238, 200, 255}, {0.60f, -0.65f, -0.37f}, 1.0f, 75.0f, 215.0f, 0.008f, 0.25f},
+    {{173, 204, 219, 255}, {255, 255, 245, 255}, {180, 196, 194, 255}, {255, 251, 229, 255}, {0.17f, -0.98f, -0.10f}, 1.1f, 90.0f, 250.0f, 0.006f, 0.22f},
+    {{159, 189, 198, 255}, {252, 238, 207, 255}, {155, 172, 178, 255}, {255, 225, 175, 255}, {-0.52f, -0.70f, 0.30f}, 1.0f, 75.0f, 220.0f, 0.008f, 0.25f},
+    {{154, 123, 118, 255}, {238, 185, 149, 255}, {161, 155, 166, 255}, {255, 170, 109, 255}, {-0.80f, -0.27f, 0.49f}, 0.80f, 55.0f, 190.0f, 0.014f, 0.34f},
+    {{44, 56, 72, 255}, {117, 139, 164, 255}, {109, 122, 146, 255}, {133, 163, 205, 255}, {-0.32f, -0.61f, 0.70f}, 0.37f, 46.0f, 170.0f, 0.020f, 0.40f},
+    {{34, 45, 54, 255}, {102, 122, 141, 255}, {96, 110, 131, 255}, {115, 133, 150, 255}, {-0.32f, -0.61f, 0.70f}, 0.24f, 38.0f, 145.0f, 0.035f, 0.49f},
 };
 
 static const Color kWood = {93, 65, 49, 255};
@@ -151,13 +156,12 @@ static const Color kWoodCut = {141, 106, 72, 255};
 static const Color kWattle = {153, 126, 86, 255};
 static const Color kTile = {125, 65, 46, 255};
 static const Color kThatch = {118, 115, 71, 255};
-static const Color kBark = {101, 91, 66, 255};
 static const Color kStone = {107, 111, 97, 255};
 static const Color kBamboo = {108, 128, 63, 255};
-static const Color kLeaf = {73, 105, 56, 255};
 static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
+static Model s_villageRiver;
 static Texture2D s_terrainGrain;
 static RegionTerrain s_region;
 static MapTreeSystem s_forest;
@@ -402,47 +406,59 @@ static Color PhaseColor(Color color)
     return ColorTint(color, kLighting[s_phase].propTint);
 }
 
-static float PathCoverage(const Path *paths, size_t count, float x, float z)
-{
-    const Vector2 p = {x, z};
-    float coverage = 0.0f;
-    for (size_t i = 0; i < count; ++i) {
-        const Path *path = &paths[i];
-        const float distance = PointSegmentDistance(p, path->a, path->b);
-        coverage = fmaxf(coverage, 1.0f - Smooth(path->halfWidth - 0.7f, path->halfWidth + 1.2f, distance));
-    }
-    return coverage;
-}
+typedef struct {
+    float road, stream, bank, track;
+} VillageSoil;
 
-static Color LandColor(float x, float y, float z)
+static VillageSoil SampleVillageSoil(float x, float z)
 {
-    const float grain = 0.5f + 0.21f * sinf(x * 0.29f + z * 0.21f) + 0.17f * cosf(z * 0.47f - x * 0.16f);
-    Color color = ColorLerp((Color){95, 114, 70, 255}, (Color){136, 148, 94, 255}, grain);
-    color = ColorLerp(color, (Color){131, 130, 104, 255}, Smooth(4.0f, 14.0f, y) * 0.69f);
-    const float stream = (1.0f - Smooth(0.6f, 3.1f, fabsf(z - StreamZ(x)))) *
-                         Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
-    color = ColorLerp(color, (Color){165, 154, 125, 255}, stream);
+    const Vector2 point = {x, z};
+    VillageSoil soil = {0};
+    for (size_t i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); ++i) {
+        const Path *path = &kPaths[i];
+        const float distance = PointSegmentDistance(point, path->a, path->b);
+        soil.road = fmaxf(soil.road, 1.0f - Smooth(path->halfWidth - 0.7f, path->halfWidth + 1.2f, distance));
+        const float rut = fabsf(distance - 0.30f * path->halfWidth);
+        soil.track = fmaxf(soil.track, 1.0f - Smooth(0.20f, 0.70f, rut));
+    }
     const float yard = (1.0f - Smooth(8.0f, 15.0f, fabsf(x - 15.0f))) *
                        (1.0f - Smooth(5.0f, 15.0f, fabsf(z + 11.0f)));
-    float road = fmaxf(PathCoverage(kPaths, sizeof(kPaths) / sizeof(kPaths[0]), x, z), yard * 0.76f);
-    const float southRoad = Smooth(34.0f, 88.0f, z);
-    color = ColorLerp(color, ColorLerp((Color){167, 143, 103, 255}, (Color){153, 96, 72, 255}, southRoad), road);
-    const float rice = Smooth(64.0f, 79.0f, x) * (1.0f - Smooth(80.0f, 106.0f, fabsf(z)));
-    const float rows = Smooth(0.05f, 0.93f, 0.5f + 0.5f * sinf((z + 0.037f * x) * 0.51f));
-    color = ColorLerp(color, ColorLerp((Color){110, 119, 66, 255}, (Color){141, 152, 66, 255}, rows), rice);
-    const float beach = 1.0f - Smooth(0.2f, 9.2f, x - RiverBank(z));
-    return ColorLerp(color, (Color){166, 146, 112, 255}, beach * 0.91f);
+    soil.road = fmaxf(soil.road, yard * 0.76f);
+    soil.track *= 1.0f - yard * 0.9f;
+    soil.stream = (1.0f - Smooth(0.6f, 3.1f, fabsf(z - StreamZ(x)))) *
+                   Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
+    soil.bank = 1.0f - Smooth(0.2f, 9.2f, x - RiverBank(z));
+    return soil;
 }
 
-static Color RegionColor(float x, float y, float z)
+static Color LandColor(float x, float y, float z, VillageSoil soil)
 {
-    const float grain = 0.50f + 0.19f * sinf(x * 0.083f + z * 0.024f) + 0.21f * cosf(z * 0.046f - x * 0.033f);
-    const float upland = Smooth(40.0f, 135.0f, y);
-    const float stone = Smooth(170.0f, 390.0f, y);
-    Color color = ColorLerp((Color){96, 111, 72, 255}, (Color){124, 140, 83, 255}, grain);
-    color = ColorLerp(color, (Color){67, 103, 66, 255}, upland * 0.69f);
-    color = ColorLerp(color, (Color){102, 111, 94, 255}, stone * 0.68f);
-    return ColorLerp(color, (Color){138, 127, 98, 255}, 0.46f * (1.0f - Smooth(-21.0f, -1.0f, y)));
+    const float grain = 0.5f + 0.15f * sinf(x * 0.29f + z * 0.21f) + 0.13f * cosf(z * 0.47f - x * 0.16f);
+    Color color = ColorLerp((Color){83, 103, 64, 255}, (Color){131, 141, 88, 255}, grain);
+    color = ColorLerp(color, (Color){125, 125, 97, 255}, Smooth(4.0f, 14.0f, y) * 0.58f);
+    color = ColorLerp(color, (Color){141, 130, 103, 255}, soil.stream);
+    const float southRoad = Smooth(34.0f, 88.0f, z);
+    const Color earth = ColorLerp((Color){159, 131, 99, 255}, (Color){150, 102, 76, 255}, southRoad);
+    color = ColorLerp(color, ColorBrightness(earth, -soil.track * 0.08f), soil.road);
+    const float rice = Smooth(64.0f, 79.0f, x) * (1.0f - Smooth(80.0f, 106.0f, fabsf(z)));
+    const float rows = Smooth(0.05f, 0.93f, 0.5f + 0.5f * sinf((z + 0.037f * x) * 0.51f));
+    color = ColorLerp(color, ColorLerp((Color){95, 109, 65, 255}, (Color){134, 145, 74, 255}, rows), rice);
+    return ColorLerp(color, (Color){139, 124, 100, 255}, soil.bank * 0.91f);
+}
+
+static Color RegionColor(float x, float y, float z, Vector3 normal)
+{
+    const float grain = Clamp(0.50f + 0.17f * sinf(x * 0.044f + z * 0.023f)
+                           + 0.16f * cosf(z * 0.046f - x * 0.033f)
+                           + 0.12f * sinf(x * 0.014f + z * 0.012f), 0.0f, 1.0f);
+    const float upland = Smooth(34.0f, 125.0f, y);
+    const float scree = fmaxf(Smooth(170.0f, 390.0f, y), (1.0f - Smooth(0.63f, 0.81f, normal.y)) * 0.72f);
+    Color color = ColorLerp((Color){78, 100, 69, 255}, (Color){116, 129, 81, 255}, grain);
+    color = ColorLerp(color, ColorLerp((Color){47, 82, 62, 255}, (Color){76, 102, 73, 255}, grain), upland * 0.78f);
+    color = ColorLerp(color, ColorLerp((Color){99, 101, 91, 255}, (Color){142, 132, 106, 255}, grain), scree * 0.68f);
+    color = ColorLerp(color, (Color){138, 127, 98, 255}, 0.46f * (1.0f - Smooth(-21.0f, -1.0f, y)));
+    const float sun = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
+    return ColorLerp(ColorTint(color, (Color){171, 192, 205, 255}), color, sun);
 }
 
 static bool InsideVillageTerrain(float x, float z)
@@ -475,12 +491,24 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
             const float z = zs[row];
             const float y = BlendedHeight(x, z);
             const float blend = DemWeight(x, z);
-            Color color = blend < 1.0f ? ColorLerp(LandColor(x, y, z), RegionColor(x, y, z), blend) : RegionColor(x, y, z);
+            const VillageSoil soil = blend < 1.0f ? SampleVillageSoil(x, z) : (VillageSoil){0};
+            Vector3 distantNormal = {0, 1, 0};
+            if (blend > 0.0f) {
+                // A wider gradient keeps regional slope tones stable along shared tile edges.
+                const float dx = BlendedHeight(x + 12.0f, z) - BlendedHeight(x - 12.0f, z);
+                const float dz = BlendedHeight(x, z + 12.0f) - BlendedHeight(x, z - 12.0f);
+                distantNormal = Vector3Normalize((Vector3){-dx, 24.0f, -dz});
+            }
+            const Color regionalColor = RegionColor(x, y, z, distantNormal);
+            Color color = blend < 1.0f ? ColorLerp(LandColor(x, y, z, soil), regionalColor, blend)
+                                       : regionalColor;
             mesh.vertices[i * 3] = x;
             mesh.vertices[i * 3 + 1] = y;
             mesh.vertices[i * 3 + 2] = z;
-            mesh.texcoords[i * 2] = x / 5.4f;
-            mesh.texcoords[i * 2 + 1] = z / 5.4f;
+            // Village terrain uses these two channels as surface weights.
+            mesh.texcoords[i * 2] = region ? x / 5.4f : fmaxf(soil.road, fmaxf(soil.stream, soil.bank));
+            mesh.texcoords[i * 2 + 1] = region ? z / 5.4f
+                : fmaxf(soil.stream * 0.8f, soil.bank * (1.0f - Smooth(WATER_Y, WATER_Y + 0.45f, y)));
             if (mesh.normals) {
                 const float right = BlendedHeight(x + 0.75f, z) - BlendedHeight(x - 0.75f, z);
                 const float down = BlendedHeight(x, z + 0.75f) - BlendedHeight(x, z - 0.75f);
@@ -489,7 +517,7 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
                 mesh.normals[i * 3 + 1] = normal.y;
                 mesh.normals[i * 3 + 2] = normal.z;
                 const float shaded = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
-                color = ColorLerp(ColorTint(color, (Color){199, 211, 216, 255}), color, shaded);
+                color = ColorLerp(ColorTint(color, (Color){199, 211, 216, 255}), color, Lerp(shaded, 1.0f, blend));
             }
             mesh.colors[i * 4] = color.r;
             mesh.colors[i * 4 + 1] = color.g;
@@ -528,7 +556,7 @@ static Texture2D CreateTerrainGrain(void)
         mean /= count;
         for (int i = 0; i < count; ++i) {
             const float luma = 0.23f * texels[i].r + 0.63f * texels[i].g + 0.14f * texels[i].b;
-            const unsigned char grain = (unsigned char)Clamp(239.0f + 0.65f * (luma - mean), 181.0f, 255.0f);
+            const unsigned char grain = (unsigned char)Clamp(228.0f + 0.91f * (luma - mean), 164.0f, 255.0f);
             texels[i] = (Color){grain, grain, grain, 255};
         }
         Image detail = {texels, source.width, source.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -704,14 +732,79 @@ static void CreateForest(void)
     MemFree(trees);
 }
 
+typedef struct {
+    Shader shader;
+    int lightDir, strength, shadowMap, staticMap;
+} VillageShader;
+
+// DrawMesh iterates Raylib's twelve material slots.
+enum { VILLAGE_MATERIAL_SLOTS = 12 };
+static VillageShader s_villageMesh;
+static VillageShader s_villageTerrain;
+static VillageShader s_villageWater;
+static int s_waterEye, s_waterSky, s_waterSun, s_waterToSun, s_waterTime;
+static VillageShader s_villageBatch;
+static Shader s_villageCaster;
+static bool s_villageReceivesShadow;
+
+static VillageShader LoadVillageShader(const char *defines, bool batch)
+{
+    const Shader shader = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/bai_dau_village.vs",
+        "maps/toolkit/shaders/bai_dau_village.fs", defines);
+    const int lightDir = GetShaderLocation(shader, "u_villageLightDir");
+    if (lightDir < 0) return (VillageShader){0};
+    if (!batch) MapShadow_ConfigureShader(shader);
+    return (VillageShader){shader, lightDir, GetShaderLocation(shader, "u_villageShadowStrength"),
+        GetShaderLocation(shader, "shadowMap"), GetShaderLocation(shader, "staticShadowMap")};
+}
+
+static void BeginVillageReceiver(VillageShader receiver, bool batch)
+{
+    if (receiver.shader.id == 0) return;
+    BeginShaderMode(receiver.shader);
+    MapShadow_UpdateShader(receiver.shader);
+    Matrix transform = rlGetMatrixTransform();
+    transform.m12 = transform.m13 = transform.m14 = 0.0f;
+    const Vector3 light = Vector3Transform(Vector3Negate(kLighting[s_phase].sunDirection), transform);
+    const float strength = 0.33f + 0.19f * Clamp(kLighting[s_phase].direct, 0.0f, 1.0f);
+    SetShaderValue(receiver.shader, receiver.lightDir, &light, SHADER_UNIFORM_VEC3);
+    SetShaderValue(receiver.shader, receiver.strength, &strength, SHADER_UNIFORM_FLOAT);
+    if (batch) {
+        const Texture2D dynamic = EnvShadow_GetShadowMap(), fixed = EnvShadow_GetStaticShadowMap();
+        const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        SetShaderValueTexture(receiver.shader, receiver.shadowMap, dynamic.id ? dynamic : fallback);
+        SetShaderValueTexture(receiver.shader, receiver.staticMap, fixed.id ? fixed : fallback);
+    }
+}
+
+static void DrawVillageMesh(Model model, Color tint, Shader shader)
+{
+    if (!shader.id) {
+        DrawModel(model, (Vector3){0}, 1.0f, tint);
+        return;
+    }
+    for (int i = 0; i < model.meshCount; ++i) {
+        Material material = model.materials[model.meshMaterial[i]];
+        MaterialMap maps[VILLAGE_MATERIAL_SLOTS];
+        memcpy(maps, material.maps, sizeof(maps));
+        material.maps = maps;
+        material.shader = shader;
+        maps[MATERIAL_MAP_DIFFUSE].color = tint;
+        MapShadow_AttachMaterial(&material);
+        DrawMesh(model.meshes[i], material, model.transform);
+    }
+}
+
 // Optional GLB kit pieces under assets/models/architecture/. A missing file
 // keeps the procedural geometry. Models are owned by ResourceManager (never unloaded here).
 typedef enum {
-    ARCH_DOOR_LEAF, ARCH_SHUTTER_BAMBOO, ARCH_DINH, ARCH_DINH_ALTAR, ARCH_COUNT
+    ARCH_DOOR_LEAF, ARCH_SHUTTER_BAMBOO, ARCH_DINH, ARCH_DINH_ALTAR,
+    ARCH_DINH_BRACKET, ARCH_WATER_JAR, ARCH_CAKE_HEARTH, ARCH_COUNT
 } ArchAsset;
 
 static const char *const kArchNames[ARCH_COUNT] = {
     "door_leaf", "shutter_bamboo_closed", "dinh", "dinh_altar_table",
+    "dinh_knee_bracket", "veranda_water_jar", "cake_hearth",
 };
 static Model s_arch[ARCH_COUNT];
 
@@ -727,24 +820,48 @@ static void LoadArchModels(void)
 static bool DrawArch(ArchAsset id, Vector3 at, float heading, Vector3 scale)
 {
     if (s_arch[id].meshCount == 0) return false;
-    DrawModelEx(s_arch[id], at, (Vector3){0, 1, 0}, heading, scale, PhaseColor(WHITE));
+    const Model model = s_arch[id];
+    if (s_villageCaster.id || (s_villageReceivesShadow && s_villageMesh.shader.id)) {
+        const Matrix local = MatrixMultiply(MatrixMultiply(MatrixScale(scale.x, scale.y, scale.z),
+                             MatrixRotateY(heading * DEG2RAD)), MatrixTranslate(at.x, at.y, at.z));
+        const Matrix transform = MatrixMultiply(model.transform, local);
+        if (!s_villageCaster.id) BeginVillageReceiver(s_villageMesh, false);
+        for (int i = 0; i < model.meshCount; ++i) {
+            Material material = model.materials[model.meshMaterial[i]];
+            MaterialMap maps[VILLAGE_MATERIAL_SLOTS];
+            memcpy(maps, material.maps, sizeof(maps));
+            material.maps = maps;
+            material.shader = s_villageCaster.id ? s_villageCaster : s_villageMesh.shader;
+            if (!s_villageCaster.id) {
+                maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, PhaseColor(WHITE));
+                MapShadow_AttachMaterial(&material);
+            }
+            DrawMesh(model.meshes[i], material, transform);
+        }
+        if (!s_villageCaster.id) BeginVillageReceiver(s_villageBatch, true);
+    } else {
+        DrawModelEx(model, at, (Vector3){0, 1, 0}, heading, scale, PhaseColor(WHITE));
+    }
     return true;
 }
 
 // Seamless village textures (assets/textures/village/). UVs are in world meters so the
 // pattern keeps its scale on every piece. A missing file keeps the flat colour.
-typedef enum { TEX_WALL, TEX_THATCH, TEX_TILE, TEX_PLANK, TEX_MAT, TEX_COUNT } VillageTex;
-static const char *const kTexNames[TEX_COUNT] = {"wall_wattle", "roof_thatch", "roof_tile", "wood_plank", "woven_mat"};
-static const float kTexMeters[TEX_COUNT] = {1.6f, 1.4f, 1.2f, 1.3f, 1.0f};
+typedef enum { TEX_WALL, TEX_THATCH, TEX_TILE, TEX_PLANK, TEX_MAT, TEX_EARTH, TEX_STONE, TEX_BAMBOO, TEX_COUNT } VillageTex;
+static const char *const kTexPaths[TEX_COUNT] = {
+    "assets/textures/village/wall_wattle.png", "assets/textures/village/roof_thatch.png",
+    "assets/textures/village/roof_tile.png", "assets/textures/village/wood_plank.png",
+    "assets/textures/village/woven_mat.png", "assets/textures/village/yard_earth.png",
+    "assets/textures/village/foundation_stone.png", "assets/textures/village/split_bamboo.png",
+};
+static const float kTexMeters[TEX_COUNT] = {2.15f, 1.55f, 1.45f, 1.7f, 0.95f, 2.4f, 1.25f, 0.75f};
 static Texture2D s_tex[TEX_COUNT];
 
 static void LoadVillageTextures(void)
 {
     for (int i = 0; i < TEX_COUNT; ++i) {
-        char path[128];
-        snprintf(path, sizeof(path), "assets/textures/village/%s.png", kTexNames[i]);
-        s_tex[i] = FileExists(path)
-            ? ResourceManager_LoadTextureVariant(path, true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT)
+        s_tex[i] = FileExists(kTexPaths[i])
+            ? ResourceManager_LoadTextureVariant(kTexPaths[i], true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT)
             : (Texture2D){0};
     }
 }
@@ -765,14 +882,20 @@ static void TexVert(Vector3 p, int axis, float inv)
     rlVertex3f(p.x, p.y, p.z);
 }
 
+static Color VillageFaceTint(Color tint, Vector3 normal)
+{
+    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, kLighting[s_phase].sunDirection));
+    const float weight = fminf(1.0f, 0.30f + kLighting[s_phase].direct * 0.63f);
+    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse));
+}
+
 static void TexBox(int tex, float x, float y, float z, float w, float h, float d, Color tint)
 {
     const float x0 = x - w * 0.5f, x1 = x + w * 0.5f, y0 = y, y1 = y + h, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
     const float inv = 1.0f / kTexMeters[tex];
     rlSetTexture(s_tex[tex].id);
     rlBegin(RL_QUADS);
-    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
-    const Vector3 f[6][4] = {
+    const Vector3 f[5][4] = {
         {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}},
         {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}},
         {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}},
@@ -780,21 +903,15 @@ static void TexBox(int tex, float x, float y, float z, float w, float h, float d
         {{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}},
     };
     static const int axes[5] = {0, 0, 1, 1, 2};
-    for (int i = 0; i < 5; ++i)
-        for (int k = 0; k < 4; ++k) TexVert(f[i][k], axes[i], inv);
-    rlEnd();
-    rlSetTexture(0);
-}
-
-static void TexTri(int tex, int axis, Vector3 a, Vector3 b, Vector3 c, Color tint)
-{
-    const float inv = 1.0f / kTexMeters[tex];
-    rlSetTexture(s_tex[tex].id);
-    rlBegin(RL_TRIANGLES);
-    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
-    TexVert(a, axis, inv);
-    TexVert(b, axis, inv);
-    TexVert(c, axis, inv);
+    static const Vector3 normals[5] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}};
+    for (int i = 0; i < 5; ++i) {
+        const Color face = VillageFaceTint(tint, normals[i]);
+        for (int k = 0; k < 4; ++k) {
+            const Color tone = tex == TEX_WALL && k < 2 && i != 4 ? ColorBrightness(face, -0.09f) : face;
+            rlColor4ub(tone.r, tone.g, tone.b, tone.a);
+            TexVert(f[i][k], axes[i], inv);
+        }
+    }
     rlEnd();
     rlSetTexture(0);
 }
@@ -803,8 +920,9 @@ static void Box(float x, float y, float z, float w, float h, float d, Color colo
 {
     const int tex = TexForColor(color);
     if (tex >= 0 && s_tex[tex].id != 0) {
-        // The scanned wall texture is very saturated; pull it toward earth before lighting.
-        const Color base = tex == TEX_WALL ? (Color){206, 190, 164, 255} : (Color){222, 210, 198, 255};
+        const Color base = tex == TEX_WALL ? (Color){235, 226, 211, 255}
+                         : ColorIsEqual(color, kWoodCut) ? (Color){206, 181, 149, 255}
+                         : (Color){153, 124, 100, 255};
         TexBox(tex, x, y, z, w, h, d, PhaseColor(base));
         return;
     }
@@ -816,10 +934,52 @@ static void Post(Vector3 a, Vector3 b, float bottom, float top, Color color)
     DrawCylinderEx(a, b, bottom, top, 7, PhaseColor(color));
 }
 
-static void Boulder(Vector3 ground, float size, Color color)
+static void DrawOfferingStone(void)
 {
-    Vector3 peak = Vector3Add(ground, (Vector3){-0.17f * size, size * 0.69f, 0.1f * size});
-    DrawCylinderEx(ground, peak, size, size * 0.56f, 7, PhaseColor(color));
+    const Vector3 ground = BaiDau_GetAnchor(BAI_DAU_OFFERING_STONE);
+    enum { SIDES = 10 };
+    static const float radii[] = {0.76f, 0.88f, 0.67f, 0.48f};
+    static const float heights[] = {-0.06f, 0.18f, 0.48f, 0.58f};
+    Vector3 ring[4][SIDES];
+    const bool textured = s_tex[TEX_STONE].id != 0;
+    const Color base = textured ? (Color){147, 145, 128, 255} : kStone;
+    for (int level = 0; level < 4; ++level) {
+        for (int side = 0; side < SIDES; ++side) {
+            const float angle = 2.0f * PI * side / SIDES;
+            const float chipped = 0.91f + 0.15f * UnitHash((uint32_t)side + 451u);
+            const float r = radii[level] * chipped;
+            ring[level][side] = (Vector3){
+                ground.x + r * cosf(angle) - 0.025f * level,
+                ground.y + heights[level] + 0.065f * (UnitHash((uint32_t)(side * 7 + level * 41)) - 0.5f),
+                ground.z + r * sinf(angle) * 0.83f + 0.031f * level,
+            };
+        }
+    }
+
+    rlCheckRenderBatchLimit(21 * SIDES);
+    rlSetTexture(s_tex[TEX_STONE].id);
+    rlBegin(RL_TRIANGLES);
+    for (int side = 0; side < SIDES; ++side) {
+        const int next = (side + 1) % SIDES;
+        const float angle = 2.0f * PI * (side + 0.5f) / SIDES;
+        const Vector3 normal = {cosf(angle), 0, sinf(angle)};
+        const Color face = VillageFaceTint(PhaseColor(base), normal);
+        const int axis = fabsf(normal.x) > fabsf(normal.z) ? 1 : 0;
+        rlColor4ub(face.r, face.g, face.b, face.a);
+        for (int level = 0; level < 3; ++level) {
+            const Vector3 a = ring[level][side], b = ring[level + 1][side];
+            const Vector3 c = ring[level + 1][next], d = ring[level][next];
+            TexVert(a, axis, 1.75f); TexVert(b, axis, 1.75f); TexVert(c, axis, 1.75f);
+            TexVert(a, axis, 1.75f); TexVert(c, axis, 1.75f); TexVert(d, axis, 1.75f);
+        }
+        const Color top = PhaseColor(ColorBrightness(base, 0.065f));
+        rlColor4ub(top.r, top.g, top.b, top.a);
+        TexVert((Vector3){ground.x - 0.075f, ground.y + 0.59f, ground.z + 0.093f}, 2, 1.75f);
+        TexVert(ring[3][next], 2, 1.75f);
+        TexVert(ring[3][side], 2, 1.75f);
+    }
+    rlEnd();
+    rlSetTexture(0);
 }
 
 static void AddSolid(float x, float z, float rx, float rz, float top, bool round)
@@ -836,7 +996,7 @@ static void StoneRun(float x0, float z0, float x1, float z1)
     const int n = (int)ceilf(len / 0.55f);
     for (int i = 0; i < n; ++i) {
         const float t = (i + 0.5f) / n;
-        const unsigned h = (unsigned)(i * 2654435761u + (unsigned)(x0 * 31.0f) * 97u + (unsigned)(z0 * 17.0f) * 193u);
+        const unsigned h = (unsigned)(i * 2654435761u + (uint32_t)(int32_t)(x0 * 31.0f) * 97u + (uint32_t)(int32_t)(z0 * 17.0f) * 193u);
         const float jit = (float)(h % 100u) / 100.0f;
         const float height = 0.22f + 0.12f * jit;
         const float cell = len / n;
@@ -871,90 +1031,251 @@ static void CornerPosts(float x, float z, float w, float d, float h)
         }
 }
 
+static void FinishBox(VillageTex tex, float x, float y, float z, float w, float h, float d,
+                      Color tint, Color fallback)
+{
+    if (s_tex[tex].id) TexBox(tex, x, y, z, w, h, d, PhaseColor(tint));
+    else Box(x, y, z, w, h, d, fallback);
+}
+
+// Split a facade span at its openings first, then fit whole timber bays
+// into each remaining span. The framing follows the infill dimensions.
 static void Wall(float x, float z, float w, float d, float h, bool build)
 {
     if (w <= 0.0f || d <= 0.0f) return;
-    if (build) AddSolid(x, z, w * 0.5f, d * 0.5f, YARD_Y + h, false);
-    else {
-        Box(x, YARD_Y, z, w, h, d, kWattle);
-        Box(x, YARD_Y, z, w + 0.035f, 0.11f, d + 0.035f, kWood);
-        if (h > 0.35f)
-            Box(x, YARD_Y + h - 0.11f, z, w + 0.044f, 0.11f, d + 0.044f, kWoodCut);
-        if (w > 1.10f && d < 0.24f) {
-            const int bays = (int)ceilf(w / 1.15f);
-            for (int i = 0; i <= bays; ++i)
-                Box(x - w * 0.5f + w * i / bays, YARD_Y, z, 0.085f, h, d + 0.045f, kWoodCut);
-        }
-        if (d > 1.10f && w < 0.24f) {
-            const int bays = (int)ceilf(d / 1.15f);
-            for (int i = 0; i <= bays; ++i)
-                Box(x, YARD_Y, z - d * 0.5f + d * i / bays, w + 0.045f, h, 0.085f, kWoodCut);
-        }
+    if (build) {
+        AddSolid(x, z, w * 0.5f, d * 0.5f, YARD_Y + h, false);
+        return;
+    }
+
+    const bool alongX = w >= d;
+    const float span = alongX ? w : d;
+    const float thickness = alongX ? d : w;
+    const int bays = (int)ceilf(span / 2.65f);
+    const float bay = span / bays;
+    const float base = fminf(h * 0.25f, 0.27f);
+    const float head = fminf(h * 0.18f, 0.18f);
+    for (int i = 0; i < bays; ++i) {
+        const float offset = (i + 0.5f) * bay - span * 0.5f;
+        const float px = x + (alongX ? offset : 0.0f);
+        const float pz = z + (alongX ? 0.0f : offset);
+        const float variation = UnitHash((uint32_t)(int32_t)(x * 17.0f + z * 29.0f) + 31u * (uint32_t)i);
+        const Color clay = ColorLerp((Color){202, 198, 184, 255}, (Color){234, 231, 217, 255}, variation);
+        const float pw = alongX ? bay : thickness;
+        const float pd = alongX ? thickness : bay;
+        FinishBox(TEX_WALL, px, YARD_Y + base, pz, pw, h - base - head, pd, clay, kWattle);
+    }
+    const float lower = thickness + 0.055f;
+    Box(x, YARD_Y, z, alongX ? w : lower, base, alongX ? lower : d, kWood);
+    Box(x, YARD_Y + h - head, z, alongX ? w : lower, head, alongX ? lower : d, kWoodCut);
+    for (int i = 0; i <= bays; ++i) {
+        const float t = bay * i - span * 0.5f;
+        const float post = (i == 0 || i == bays) ? 0.12f : 0.16f;
+        Box(x + (alongX ? t : 0.0f), YARD_Y + base, z + (alongX ? 0.0f : t),
+            alongX ? post : lower + 0.018f, h - base, alongX ? lower + 0.018f : post, kWood);
     }
 }
 
-static void Roof(float x, float y, float z, float w, float d, float rise, Color color)
+static void UtilityWalls(float x, float z, float w, float d, float h)
 {
-    const Vector3 southLeft = {x - w * 0.5f, y, z + d * 0.5f};
-    const Vector3 southRight = {x + w * 0.5f, y, z + d * 0.5f};
-    const Vector3 northLeft = {x - w * 0.5f, y, z - d * 0.5f};
-    const Vector3 northRight = {x + w * 0.5f, y, z - d * 0.5f};
-    const Vector3 ridgeLeft = {x - w * 0.44f, y + rise, z};
-    const Vector3 ridgeRight = {x + w * 0.44f, y + rise, z};
-    const Color shaded = PhaseColor(ColorTint(color, (Color){213, 215, 222, 255}));
-    const Color facing = PhaseColor(color);
-    const int tex = ColorIsEqual(color, kTile) ? TEX_TILE : TEX_THATCH;
-    const bool textured = s_tex[tex].id != 0;
-    if (textured) {
-        const Color lit = PhaseColor(WHITE);
-        const Color dark = PhaseColor((Color){213, 215, 222, 255});
-        TexTri(tex, 2, southLeft, southRight, ridgeLeft, lit);
-        TexTri(tex, 2, southRight, ridgeRight, ridgeLeft, lit);
-        TexTri(tex, 2, northRight, northLeft, ridgeRight, dark);
-        TexTri(tex, 2, northLeft, ridgeLeft, ridgeRight, dark);
-        TexTri(tex, 1, northLeft, southLeft, ridgeLeft, dark);
-        TexTri(tex, 1, southRight, northRight, ridgeRight, dark);
-    } else {
-        DrawTriangle3D(southLeft, southRight, ridgeLeft, facing);
-        DrawTriangle3D(southRight, ridgeRight, ridgeLeft, facing);
-        DrawTriangle3D(northRight, northLeft, ridgeRight, shaded);
-        DrawTriangle3D(northLeft, ridgeLeft, ridgeRight, shaded);
-        DrawTriangle3D(northLeft, southLeft, ridgeLeft, shaded);
-        DrawTriangle3D(southRight, northRight, ridgeRight, shaded);
+    Wall(x, z - d * 0.5f, w, 0.18f, h, false);
+    Wall(x, z + d * 0.5f, w, 0.18f, h, false);
+    Wall(x - w * 0.5f, z, 0.18f, d, h, false);
+    Wall(x + w * 0.5f, z, 0.18f, d, h, false);
+    PlinthRing(x, z, w, d, 0.0f, 0.0f);
+    CornerPosts(x, z, w, d, h);
+}
+
+static void TimberColumn(float x, float base, float z, float top, float radius)
+{
+    const float pad = radius * 2.6f;
+    FinishBox(TEX_STONE, x, base, z, pad, 0.13f, pad, (Color){159, 157, 144, 255}, kStone);
+
+    const int sides = 12;
+    const float low = base + 0.12f, high = top - 0.10f;
+    const float circumference = 2.0f * PI * radius;
+    const Color timber = PhaseColor(s_tex[TEX_PLANK].id ? (Color){168, 138, 111, 255} : kWood);
+    rlCheckRenderBatchLimit(4 * sides);
+    rlSetTexture(s_tex[TEX_PLANK].id);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < sides; ++i) {
+        const float u0 = (float)i / sides, u1 = (float)(i + 1) / sides;
+        const Vector2 a = {cosf(2.0f * PI * u0), sinf(2.0f * PI * u0)};
+        const Vector2 b = {cosf(2.0f * PI * u1), sinf(2.0f * PI * u1)};
+        const Vector3 normal = Vector3Normalize((Vector3){a.x + b.x, 0, a.y + b.y});
+        const Color face = VillageFaceTint(timber, normal);
+        const float scale = 1.0f / kTexMeters[TEX_PLANK];
+        const float start = u0 * circumference * scale, end = u1 * circumference * scale;
+        const float lower = (high - low) * scale;
+        const Color foot = ColorBrightness(face, -0.08f);
+        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
+        rlTexCoord2f(start, lower);
+        rlVertex3f(x + radius * a.x, low, z + radius * a.y);
+        rlColor4ub(face.r, face.g, face.b, face.a);
+        rlTexCoord2f(start, 0.0f);
+        rlVertex3f(x + radius * 0.81f * a.x, high, z + radius * 0.81f * a.y);
+        rlTexCoord2f(end, 0.0f);
+        rlVertex3f(x + radius * 0.81f * b.x, high, z + radius * 0.81f * b.y);
+        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
+        rlTexCoord2f(end, lower);
+        rlVertex3f(x + radius * b.x, low, z + radius * b.y);
     }
-    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
-    if (!textured && Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 92.0f * 92.0f) {
-        const int rows = (int)Clamp(d * 0.86f, 3.0f, 11.0f);
-        const Color lap = ColorTint(color, (Color){176, 174, 157, 255});
-        for (int i = 1; i < rows; ++i) {
-            const float t = (float)i / rows;
-            Vector3 sl = Vector3Lerp(southLeft, ridgeLeft, t);
-            Vector3 sr = Vector3Lerp(southRight, ridgeRight, t);
-            Vector3 nl = Vector3Lerp(northLeft, ridgeLeft, t);
-            Vector3 nr = Vector3Lerp(northRight, ridgeRight, t);
-            sl.y += 0.018f; sr.y += 0.018f;
-            nl.y += 0.018f; nr.y += 0.018f;
-            Post(sl, sr, 0.034f, 0.034f, lap);
-            Post(nl, nr, 0.034f, 0.034f, lap);
+    rlEnd();
+    rlSetTexture(0);
+    Box(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kWoodCut);
+}
+
+typedef enum { ROOF_THATCH, ROOF_CLAY, ROOF_DINH } RoofStyle;
+
+typedef struct {
+    Vector3 a, b, topA, topB;
+    float rise, cornerLift, pitchCurve, courseDepth;
+    int rows;
+} RoofPatch;
+
+static Vector3 RoofPoint(RoofPatch patch, float u, float t, float lap)
+{
+    const Vector3 eave = Vector3Lerp(patch.a, patch.b, u);
+    const Vector3 ridge = Vector3Lerp(patch.topA, patch.topB, u);
+    Vector3 point = Vector3Lerp(eave, ridge, t);
+    const float end = 1.0f - 4.0f * u * (1.0f - u);
+    point.y += patch.pitchCurve * patch.rise * (t * t - t);
+    point.y += patch.cornerLift * end * end * (1.0f - t) * (1.0f - t);
+    // Hipped ends share exactly the same elevation along each adjoining hip.
+    point.y += lap * patch.courseDepth * (0.35f + 0.65f * 4.0f * u * (1.0f - u));
+    return point;
+}
+
+static void RoofVertex(Vector3 p, float u, float v)
+{
+    rlTexCoord2f(u, v);
+    rlVertex3f(p.x, p.y, p.z);
+}
+
+static void RoofFace(RoofPatch patch, VillageTex tex, Color tint, bool near, float underside)
+{
+    const float inv = 1.0f / kTexMeters[tex];
+    const float width = Vector3Distance(patch.a, patch.b);
+    const Vector3 axis = Vector3Scale(Vector3Subtract(patch.b, patch.a), 1.0f / width);
+    const float slope = Vector3Distance(Vector3Lerp(patch.a, patch.b, 0.5f),
+                                        Vector3Lerp(patch.topA, patch.topB, 0.5f));
+    const int cols = near ? (int)Clamp(ceilf(width / 0.78f), 4.0f, 24.0f) : 4;
+    const int rows = patch.rows;
+
+    rlCheckRenderBatchLimit(4 * cols * rows);
+    rlSetTexture(s_tex[tex].id);
+    rlBegin(RL_QUADS);
+    for (int row = 0; row < rows; ++row) {
+        const float t0 = (float)row / rows, t1 = (float)(row + 1) / rows;
+        const float lap0 = row == 0 ? 0.0f : (row % 2 == 0 ? 0.35f : 1.0f);
+        const float lap1 = row + 1 == rows ? 0.0f : ((row + 1) % 2 == 0 ? 0.35f : 1.0f);
+        const Color tone = ColorBrightness(tint, (UnitHash((uint32_t)row + 431u) - 0.5f) * (near ? 0.08f : 0.025f));
+        rlColor4ub(tone.r, tone.g, tone.b, tone.a);
+        for (int col = 0; col < cols; ++col) {
+            const float u0 = (float)col / cols, u1 = (float)(col + 1) / cols;
+            // Keep the same hip profile on adjacent faces regardless of their bay counts.
+            const float verticesU[] = {u0, u1, u1, u0};
+            const float verticesT[] = {t0, t0, t1, t1};
+            const float verticesLap[] = {lap0, lap0, lap1, lap1};
+            for (int i = 0; i < 4; ++i) {
+                const int vertex = underside > 0.0f ? 3 - i : i;
+                const float u = verticesU[vertex], t = verticesT[vertex];
+                Vector3 point = RoofPoint(patch, u, t, verticesLap[vertex] * 4.0f * u * (1.0f - u));
+                point.y -= underside;
+                RoofVertex(point, Vector3DotProduct(Vector3Subtract(point, patch.a), axis) * inv,
+                           slope * (1.0f - t) * inv);
+            }
         }
     }
-    Post(ridgeLeft, ridgeRight, 0.10f, 0.10f, color);
-    Post(southLeft, southRight, 0.08f, 0.08f, kWood);
-    Post(northLeft, northRight, 0.08f, 0.08f, kWood);
-    {
-        // Fascia boards and exposed rafter tails give the eave a visible thickness.
-        const Vector3 eye2 = s_cameraValid ? s_camera.position : s_focus;
-        if (Vector3DistanceSqr(eye2, (Vector3){x, y, z}) < 110.0f * 110.0f && w > 2.0f) {
-            Box(x, y - 0.16f, z + d * 0.5f, w, 0.15f, 0.07f, kWood);
-            Box(x, y - 0.16f, z - d * 0.5f, w, 0.15f, 0.07f, kWood);
-            const int tails = (int)(w / 0.6f);
-            for (int i = 0; i <= tails; ++i) {
-                const float tx = x - w * 0.5f + w * i / (float)tails;
-                Box(tx, y - 0.20f, z + d * 0.5f - 0.12f, 0.08f, 0.09f, 0.34f, kWoodCut);
-                Box(tx, y - 0.20f, z - d * 0.5f + 0.12f, 0.08f, 0.09f, 0.34f, kWoodCut);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void RoofEave(RoofPatch patch, VillageTex tex, float thickness, Color tint, bool near)
+{
+    const float width = Vector3Distance(patch.a, patch.b);
+    const int count = near ? (int)Clamp(ceilf(width / 0.78f), 4.0f, 24.0f) : 4;
+    const float scale = 1.0f / kTexMeters[tex];
+    rlCheckRenderBatchLimit(4 * count);
+    rlSetTexture(s_tex[tex].id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    for (int i = 0; i < count; ++i) {
+        const float u = (float)i / count, next = (float)(i + 1) / count;
+        Vector3 a = RoofPoint(patch, u, 0.0f, 0.0f);
+        Vector3 b = RoofPoint(patch, next, 0.0f, 0.0f);
+        RoofVertex(b, next * width * scale, 0.0f);
+        RoofVertex(a, u * width * scale, 0.0f);
+        a.y -= thickness;
+        b.y -= thickness;
+        RoofVertex(a, u * width * scale, thickness * scale);
+        RoofVertex(b, next * width * scale, thickness * scale);
+
+    }
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void Roof(float x, float y, float z, float w, float d, float rise, RoofStyle style)
+{
+    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    const bool near = Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 95.0f * 95.0f;
+    const bool thatch = style == ROOF_THATCH;
+    const VillageTex tex = thatch ? TEX_THATCH : TEX_TILE;
+    const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
+    const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
+    const float hip = w * (style == ROOF_DINH ? 0.36f : 0.39f);
+    const float lift = style == ROOF_DINH ? 0.46f : thatch ? 0.035f : 0.10f;
+    const float curve = style == ROOF_DINH ? 0.50f : thatch ? -0.28f : 0.24f;
+    const float thickness = thatch ? 0.23f : 0.13f;
+    const Vector3 ridgeL = {x - hip, y + rise, z}, ridgeR = {x + hip, y + rise, z};
+    const Vector3 corners[] = {
+        {x - w * 0.5f, y, z + d * 0.5f}, {x + w * 0.5f, y, z + d * 0.5f},
+        {x + w * 0.5f, y, z - d * 0.5f}, {x - w * 0.5f, y, z - d * 0.5f},
+    };
+    const Vector3 ridges[] = {ridgeL, ridgeR, ridgeR, ridgeL};
+    for (int side = 0; side < 4; ++side) {
+        const int next = (side + 1) % 4;
+        const RoofPatch patch = {corners[side], corners[next], ridges[side], ridges[next],
+                                 rise, lift, curve, near ? (thatch ? 0.065f : 0.028f) : 0.0f, near ? 12 : 5};
+        const Color surface = s_tex[tex].id ? base : thatch ? kThatch : ridgeColor;
+        const float shade = side == 0 ? 0.0f : side == 2 ? -0.19f : -0.10f;
+        RoofFace(patch, tex, PhaseColor(ColorBrightness(surface, shade)), near, 0.0f);
+        if (!s_villageCaster.id && eye.y <= y + rise && near)
+            RoofFace(patch, TEX_PLANK, PhaseColor((Color){118, 97, 78, 255}), near, thickness);
+        // Segment the eave using the same vertices as the roof to avoid gaps.
+        RoofEave(patch, tex, thickness, PhaseColor(ColorBrightness(surface, shade - 0.21f)), near);
+        if (style == ROOF_DINH) {
+            Vector3 a = RoofPoint(patch, 0.0f, 0.0f, 0.0f);
+            for (int i = 1; i <= patch.rows; ++i) {
+                const Vector3 b = RoofPoint(patch, 0.0f, (float)i / patch.rows, 0.0f);
+                Post(a, b, 0.080f, 0.075f, ridgeColor);
+                a = b;
             }
-            Box(x - w * 0.5f, y - 0.16f, z, 0.07f, 0.15f, d, kWood);
-            Box(x + w * 0.5f, y - 0.16f, z, 0.07f, 0.15f, d, kWood);
+        }
+        if (near && (side == 0 || side == 2)) {
+            const int rafters = (int)ceilf(w / 0.76f);
+            for (int i = 1; i < rafters; ++i) {
+                Vector3 tail = RoofPoint(patch, (float)i / rafters, 0.035f, 0.0f);
+                Box(tail.x, tail.y - thickness - 0.13f, tail.z, 0.10f, 0.14f, 0.44f, kWoodCut);
+            }
+        }
+    }
+    const int caps = !thatch && near ? (int)ceilf(2.0f * hip / 0.62f) : 1;
+    for (int i = 0; i < caps; ++i) {
+        Vector3 a = Vector3Lerp(ridgeL, ridgeR, (float)i / caps);
+        Vector3 b = Vector3Lerp(ridgeL, ridgeR, (float)(i + 1) / caps);
+        b.x += i + 1 < caps ? 0.018f : 0.0f;
+        Post(a, b, thatch ? 0.12f : 0.13f, thatch ? 0.12f : 0.11f, ridgeColor);
+    }
+    if (style == ROOF_DINH) {
+        for (int side = -1; side <= 1; side += 2) {
+            const float end = x + side * hip;
+            const Vector3 a = {end, y + rise, z};
+            const Vector3 b = {end + side * 0.28f, y + rise + 0.04f, z};
+            const Vector3 c = {end + side * 0.48f, y + rise + 0.19f, z};
+            Post(a, b, 0.15f, 0.11f, ridgeColor);
+            Post(b, c, 0.11f, 0.055f, ridgeColor);
         }
     }
 }
@@ -970,7 +1291,8 @@ static void HallShell(const Hall *hall, bool build)
     const bool open = !build && s_openHall == hall;
     const float lowWall = open ? 0.74f : hall->wallHeight;
 
-    if (!build) Box(hall->x, YARD_Y - 0.04f, hall->z, hall->width, 0.08f, hall->depth, kWoodCut);
+    if (!build) FinishBox(TEX_PLANK, hall->x, YARD_Y - 0.04f, hall->z, hall->width, 0.08f, hall->depth,
+                          (Color){161, 137, 114, 255}, kWoodCut);
     Wall(xm, hall->z, 0.18f, hall->depth, hall->wallHeight, build);
     Wall(xp, hall->z, 0.18f, hall->depth, lowWall, build);
     Wall((xm + doorLeft) * 0.5f, zp, doorLeft - xm, 0.18f, lowWall, build);
@@ -985,9 +1307,24 @@ static void HallShell(const Hall *hall, bool build)
         Box(hall->windowX, YARD_Y + 1.97f, zm, hall->windowWidth + 0.24f, hall->wallHeight - 1.97f, 0.18f, kWattle);
         Box(hall->windowX, YARD_Y + 0.94f, zm, hall->windowWidth + 0.23f, 0.10f, 0.42f, kWood);
         Box(left - 0.13f, YARD_Y + 1.04f, zm - 0.08f, 0.20f, 0.91f, 0.22f, kWoodCut);
-        if (!open)
-            DrawArch(ARCH_SHUTTER_BAMBOO, (Vector3){hall->windowX, YARD_Y + 0.94f, zm - 0.04f}, 180.0f,
-                     (Vector3){hall->windowWidth / 2.7f, 1.0f, 1.0f});
+        Box(right + 0.08f, YARD_Y + 0.94f, zm, 0.14f, 1.12f, 0.27f, kWood);
+        Box(hall->windowX, YARD_Y + 1.97f, zm, hall->windowWidth + 0.36f, 0.13f, 0.28f, kWoodCut);
+        if (!open && !DrawArch(ARCH_SHUTTER_BAMBOO,
+                (Vector3){hall->windowX, YARD_Y + 0.94f, zm - 0.04f}, 180.0f,
+                (Vector3){hall->windowWidth / 2.7f, 1.0f, 1.0f})) {
+            // Top-hinged leaf, held open by a short bamboo prop.
+            const float hinge = YARD_Y + 1.98f;
+            rlPushMatrix();
+            rlTranslatef(hall->windowX, hinge, zm - 0.15f);
+            rlRotatef(59.0f, 1, 0, 0);
+            FinishBox(TEX_BAMBOO, 0, -1.0f, 0, hall->windowWidth, 1.0f, 0.055f,
+                      (Color){215, 197, 150, 255}, kBamboo);
+            Box(0, -1.0f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
+            Box(0, -0.075f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
+            rlPopMatrix();
+            Post((Vector3){right - 0.16f, YARD_Y + 1.04f, zm - 0.17f},
+                 (Vector3){right - 0.16f, hinge - 0.51f, zm - 0.98f}, 0.027f, 0.027f, kBamboo);
+        }
     } else {
         Wall(hall->x, zm, hall->width, 0.18f, hall->wallHeight, build);
     }
@@ -1001,12 +1338,19 @@ static void HallShell(const Hall *hall, bool build)
     Box(hall->doorX, YARD_Y + 2.12f, zp, hall->doorWidth + 0.34f, 0.15f, 0.26f, kWoodCut);
     Box(hall->doorX, YARD_Y - 0.03f, zp + 0.06f, hall->doorWidth + 0.2f, 0.10f, 0.50f, ColorBrightness(kStone, 0.1f));
     if (!open) {
-        DrawArch(ARCH_DOOR_LEAF,
+        if (!DrawArch(ARCH_DOOR_LEAF,
                  (Vector3){doorLeft + 0.05f, YARD_Y, zp - 0.12f - hall->doorWidth * 0.5f}, 90.0f,
-                 (Vector3){hall->doorWidth / 1.65f, 1.0f, 1.0f});
+                 (Vector3){hall->doorWidth / 1.65f, 1.0f, 1.0f})) {
+            const float edge = doorLeft + 0.095f;
+            const float center = zp - hall->doorWidth * 0.46f;
+            Box(edge, YARD_Y + 0.05f, center, 0.095f, 2.02f, hall->doorWidth * 0.86f, kWoodCut);
+            for (int i = 0; i < 2; ++i)
+                Box(edge + 0.06f, YARD_Y + 0.43f + i * 1.13f, center,
+                    0.075f, 0.11f, hall->doorWidth * 0.80f, kWood);
+        }
         Box(hall->doorX, YARD_Y + 2.15f, zp, hall->doorWidth + 0.23f, hall->wallHeight - 2.15f, 0.18f, kWood);
-        Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, 1.55f,
-             hall->tiled ? kTile : kThatch);
+        Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, hall->tiled ? 1.84f : 1.92f,
+             hall->tiled ? ROOF_CLAY : ROOF_THATCH);
     }
 }
 
@@ -1023,32 +1367,71 @@ static void DrawHouse(void)
     for (int i = 0; i < 3; ++i) {
         const float x = 19.0f + i * 1.65f;
         Box(x, YARD_Y + 0.17f, 31.0f, 0.90f, 0.20f, 2.1f, kWoodCut);
-        Box(x, YARD_Y + 0.37f, 30.3f, 0.78f, 0.12f, 0.37f, kThatch);
+        FinishBox(TEX_MAT, x, YARD_Y + 0.37f, 31.0f, 0.85f, 0.032f, 2.02f,
+                  (Color){232, 215, 170, 255}, kThatch);
+        Box(x, YARD_Y + 0.402f, 30.3f, 0.68f, 0.10f, 0.32f, kThatch);
     }
     Box(17.2f, YARD_Y + 0.34f, 34.9f, 1.7f, 0.15f, 1.32f, kWood);
     DrawLamp(16.7f, YARD_Y + 0.49f, 34.6f);
-    Box(14.6f, YARD_Y, 40.2f, 3.1f, 0.055f, 4.3f, kWoodCut);
-    Box(27.8f, YARD_Y, 34.0f, 3.7f, 2.12f, 4.7f, kWattle);
-    PlinthRing(27.8f, 34.0f, 3.7f, 4.7f, 0.0f, 0.0f);
-    CornerPosts(27.8f, 34.0f, 3.7f, 4.7f, 2.12f);
-    Roof(27.8f, YARD_Y + 2.12f, 34.0f, 4.1f, 5.2f, 0.8f, kThatch);
+    FinishBox(TEX_MAT, 14.6f, YARD_Y, 40.2f, 3.1f, 0.055f, 4.3f,
+              (Color){206, 182, 134, 255}, kWoodCut);
+    UtilityWalls(27.8f, 34.0f, 3.7f, 4.7f, 2.12f);
+    Roof(27.8f, YARD_Y + 2.12f, 34.0f, 4.1f, 5.2f, 0.96f, ROOF_THATCH);
     DrawCylinder((Vector3){25.5f, YARD_Y, 41.5f}, 0.94f, 1.03f, 0.83f, 12, PhaseColor(kStone));
     DrawCylinder((Vector3){25.5f, YARD_Y + 0.83f, 41.5f}, 0.67f, 0.67f, 0.01f, 12, PhaseColor((Color){52, 60, 50, 255}));
+}
+
+static void DrawVerandaJar(Vector3 at)
+{
+    if (DrawArch(ARCH_WATER_JAR, at, 0.0f, (Vector3){1, 1, 1})) return;
+    const Color clay = {116, 88, 64, 255};
+    static const float height[] = {0.0f, 0.12f, 0.37f, 0.56f, 0.65f, 0.69f};
+    static const float radii[] = {0.18f, 0.25f, 0.31f, 0.26f, 0.18f, 0.20f};
+    const int sides = 16;
+    rlCheckRenderBatchLimit(4 * sides * 7);
+    rlSetTexture(0);
+    rlBegin(RL_QUADS);
+    for (int band = 0; band < 6; ++band) {
+        const bool lip = band == 5;
+        const float lower = lip ? height[5] : height[band];
+        const float upper = lip ? height[5] : height[band + 1];
+        const float radiusA = radii[band];
+        const float radiusB = lip ? 0.155f : radii[band + 1];
+        for (int i = 0; i < sides; ++i) {
+            const float a = 2.0f * PI * i / sides, b = 2.0f * PI * (i + 1) / sides;
+            const Vector3 normal = {cosf((a + b) * 0.5f), lip ? 0.75f : 0.0f, sinf((a + b) * 0.5f)};
+            const Color tint = VillageFaceTint(PhaseColor(lip ? kWoodCut : clay), normal);
+            rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+            rlVertex3f(at.x + radiusA * cosf(a), at.y + lower, at.z + radiusA * sinf(a));
+            rlVertex3f(at.x + radiusB * cosf(a), at.y + upper, at.z + radiusB * sinf(a));
+            rlVertex3f(at.x + radiusB * cosf(b), at.y + upper, at.z + radiusB * sinf(b));
+            rlVertex3f(at.x + radiusA * cosf(b), at.y + lower, at.z + radiusA * sinf(b));
+        }
+    }
+    rlEnd();
+    DrawCylinder((Vector3){at.x, at.y + 0.61f, at.z}, 0.162f, 0.16f, 0.02f, sides,
+                 PhaseColor((Color){52, 52, 42, 255}));
 }
 
 static void DrawWorkshop(void)
 {
     HallShell(&kWorkshop, false);
-    if (s_openHall != &kWorkshop) Roof(-7.0f, YARD_Y + 2.35f, -33.8f, 12.5f, 3.7f, 0.42f, kTile);
+    if (s_openHall != &kWorkshop) Roof(-7.0f, YARD_Y + 2.35f, -33.8f, 12.5f, 3.7f, 0.49f, ROOF_CLAY);
     for (int i = 0; i < 4; ++i) {
         const float x = -12.4f + 3.6f * i;
-        Post((Vector3){x, YARD_Y, -32.4f}, (Vector3){x, YARD_Y + 2.42f, -32.4f}, 0.10f, 0.10f, kWood);
+        TimberColumn(x, YARD_Y, -32.4f, YARD_Y + 2.34f, 0.135f);
+        if (s_openHall != &kWorkshop)
+            Post((Vector3){x, YARD_Y + 1.85f, -32.4f},
+                 (Vector3){x, YARD_Y + 2.27f, -33.05f}, 0.065f, 0.065f, kWoodCut);
     }
+    if (s_openHall != &kWorkshop)
+        Box(-7.0f, YARD_Y + 2.17f, -32.4f, 11.4f, 0.16f, 0.24f, kWood);
     Box(-4.0f, YARD_Y, -39.0f, 2.47f, 0.64f, 1.25f, kWood);
     Box(-4.0f, YARD_Y + 0.64f, -39.0f, 2.72f, 0.13f, 1.40f, kWoodCut);
     Box(-10.0f, YARD_Y, -39.0f, 2.15f, 0.69f, 1.12f, kWood);
     Box(-10.0f, YARD_Y + 0.69f, -39.0f, 2.37f, 0.12f, 1.27f, kWoodCut);
     DrawLamp(-9.17f, YARD_Y + 0.81f, -39.42f);
+    DrawVerandaJar((Vector3){-2.25f, YARD_Y, -33.3f});
     Box(-9.65f, YARD_Y + 0.22f, -42.2f, 2.7f, 0.38f, 1.11f, kWood);
     Box(-9.65f, YARD_Y + 0.60f, -42.2f, 2.66f, 0.081f, 1.05f, kWattle);
     for (int i = 0; i < 6; ++i)
@@ -1056,27 +1439,92 @@ static void DrawWorkshop(void)
              (Vector3){-10.4f, YARD_Y + 0.13f * (i % 3), -33.0f + 0.23f * i}, 0.10f, 0.10f, kWoodCut);
 }
 
-static void DrawCakeYard(void)
+static Vector3 CakeYardPoint(float x, float z)
 {
-    Box(52.0f, YARD_Y - 0.015f, 20.0f, 13.0f, 0.09f, 10.8f, (Color){143, 94, 75, 255});
-    const Color mortar = PhaseColor((Color){99, 79, 65, 255});
-    const float brickY = YARD_Y + 0.080f;
-    for (int i = 0; i <= 19; ++i) {
-        const float z = 14.9f + i * 0.53f;
-        DrawLine3D((Vector3){45.6f, brickY, z}, (Vector3){58.3f, brickY, z}, mortar);
-        for (int j = 0; j < 16; ++j) {
-            const float x = 45.8f + j * 0.77f + (i % 2) * 0.385f;
-            DrawLine3D((Vector3){x, brickY, z}, (Vector3){x, brickY, z + 0.53f}, mortar);
+    Vector3 p = Grounded(x, z);
+    p.y += 0.024f;
+    return p;
+}
+
+static void DrawCakeYardGround(void)
+{
+    const int segments = 28;
+    const float inv = 1.0f / kTexMeters[TEX_EARTH];
+    const Vector3 center = CakeYardPoint(52.0f, 20.0f);
+    Vector3 core[29], edge[29];
+    const Color earth = PhaseColor(s_tex[TEX_EARTH].id ? (Color){201, 208, 207, 194}
+                                                        : (Color){151, 116, 82, 194});
+    for (int i = 0; i < segments; ++i) {
+        const float angle = 2.0f * PI * i / segments;
+        const float c = cosf(angle), sine = sinf(angle);
+        const float x = copysignf(sqrtf(fabsf(c)), c);
+        const float z = copysignf(sqrtf(fabsf(sine)), sine);
+        const float wear = (UnitHash((uint32_t)i + 613u) - 0.5f) * 0.65f;
+        core[i] = CakeYardPoint(52.0f + (5.33f + wear) * x, 20.0f + (4.38f + wear) * z);
+        edge[i] = CakeYardPoint(52.0f + (7.02f + wear) * x, 20.0f + (5.98f + wear) * z);
+    }
+    core[segments] = core[0];
+    edge[segments] = edge[0];
+
+    rlCheckRenderBatchLimit(9 * segments);
+    rlSetTexture(s_tex[TEX_EARTH].id);
+    rlBegin(RL_TRIANGLES);
+    for (int i = 0; i < segments; ++i) {
+        const Vector3 vertices[] = {center, core[i + 1], core[i],
+            core[i], edge[i + 1], edge[i], core[i], core[i + 1], edge[i + 1]};
+        for (int k = 0; k < 9; ++k) {
+            const unsigned char alpha = (k == 4 || k == 5 || k == 8) ? 0 : earth.a;
+            rlColor4ub(earth.r, earth.g, earth.b, alpha);
+            TexVert(vertices[k], 2, inv);
         }
     }
-    Box(57.0f, YARD_Y, 17.8f, 2.5f, 2.17f, 6.6f, kWattle);
-    Roof(56.5f, YARD_Y + 2.17f, 17.8f, 6.9f, 8.1f, 1.15f, kThatch);
-    for (int i = 0; i < 4; ++i) {
-        const float x = 46.0f + 2.1f * i;
-        Post((Vector3){x, YARD_Y, 23.6f}, (Vector3){x, YARD_Y + 2.25f, 23.6f}, 0.07f, 0.055f, kBamboo);
-        Post((Vector3){x, YARD_Y, 16.3f}, (Vector3){x, YARD_Y + 2.25f, 16.3f}, 0.07f, 0.055f, kBamboo);
-        Post((Vector3){x, YARD_Y + 2.25f, 23.6f}, (Vector3){x, YARD_Y + 2.25f, 16.3f}, 0.055f, 0.055f, kBamboo);
-        DrawCylinder((Vector3){x - 0.4f, YARD_Y + 2.05f, 19.85f + 0.5f * (i % 2)}, 0.61f, 0.78f, 0.24f, 7, PhaseColor(kLeaf));
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void DrawCakeHearth(Vector3 at)
+{
+    if (DrawArch(ARCH_CAKE_HEARTH, at, 0.0f, (Vector3){1, 1, 1})) return;
+    const Color fireClay = {112, 75, 57, 255};
+    const Color charcoal = {58, 47, 40, 255};
+    FinishBox(TEX_STONE, at.x, at.y, at.z, 1.04f, 0.10f, 0.72f,
+              (Color){146, 136, 117, 255}, kStone);
+    Box(at.x, at.y + 0.10f, at.z - 0.27f, 0.86f, 0.42f, 0.16f, fireClay);
+    for (int side = -1; side <= 1; side += 2)
+        Box(at.x + side * 0.345f, at.y + 0.10f, at.z, 0.17f, 0.42f, 0.63f, fireClay);
+    Box(at.x, at.y + 0.103f, at.z, 0.52f, 0.025f, 0.60f, charcoal);
+    Post((Vector3){at.x, at.y + 0.56f, at.z}, (Vector3){at.x, at.y + 0.92f, at.z},
+         0.27f, 0.34f, charcoal);
+    DrawCylinder((Vector3){at.x, at.y + 0.91f, at.z}, 0.35f, 0.34f, 0.035f, 16, PhaseColor(kWoodCut));
+}
+
+static void DrawCakeYard(void)
+{
+    if (!s_villageCaster.id) DrawCakeYardGround();
+    UtilityWalls(57.0f, 17.8f, 2.5f, 6.6f, 2.17f);
+    Roof(56.5f, YARD_Y + 2.17f, 17.8f, 6.9f, 8.1f, 1.32f, ROOF_THATCH);
+    for (int i = 0; i < 3; ++i) TimberColumn(53.75f, YARD_Y, 14.9f + 2.9f * i, YARD_Y + 2.19f, 0.105f);
+    Box(53.75f, YARD_Y + 2.01f, 17.8f, 0.17f, 0.15f, 6.15f, kWood);
+    DrawCakeHearth((Vector3){54.65f, YARD_Y, 15.04f});
+    const Color cane = {120, 112, 70, 255};
+    const Color lash = {137, 108, 73, 255};
+    const float beam = YARD_Y + 2.25f;
+    for (int side = 0; side < 2; ++side) {
+        const float z = side == 0 ? 16.3f : 23.6f;
+        Post((Vector3){45.7f, beam - 0.06f, z}, (Vector3){52.6f, beam - 0.06f, z}, 0.055f, 0.049f, cane);
+        for (int i = 0; i < 4; ++i) {
+            const float x = 46.0f + 2.1f * i;
+            Post((Vector3){x, YARD_Y, z}, (Vector3){x, beam + 0.11f, z}, 0.073f, 0.053f, cane);
+            Post((Vector3){x, beam - 0.13f, z}, (Vector3){x, beam - 0.035f, z}, 0.082f, 0.079f, lash);
+        }
+    }
+    for (int i = 0; i < 9; ++i) {
+        const float x = 46.0f + 0.79f * i;
+        Post((Vector3){x, beam, 16.12f}, (Vector3){x, beam, 23.78f}, 0.037f, 0.034f, cane);
+    }
+    for (int i = 1; i < 5; ++i) {
+        const float z = 16.3f + 1.46f * i;
+        Post((Vector3){45.85f, beam + 0.05f, z}, (Vector3){52.47f, beam + 0.05f, z}, 0.028f, 0.024f, cane);
     }
     Box(53.0f, YARD_Y + 0.45f, 17.1f, 3.8f, 0.17f, 1.25f, kWoodCut);
     Post((Vector3){51.55f, YARD_Y, 17.1f}, (Vector3){51.55f, YARD_Y + 0.46f, 17.1f}, 0.12f, 0.12f, kWood);
@@ -1088,25 +1536,152 @@ static void DrawCakeYard(void)
              (Vector3){57.1f, YARD_Y + 0.12f * (i % 3), 22.2f + 0.24f * i}, 0.11f, 0.12f, kWoodCut);
 }
 
+static void DrawTrainingYardProps(void)
+{
+    const float x = 22.6f, y = YARD_Y, z = -8.0f;
+    const int sides = 16;
+    const Color straw = PhaseColor(s_tex[TEX_THATCH].id ? (Color){239, 225, 193, 255}
+                                                        : (Color){167, 133, 75, 255});
+    rlCheckRenderBatchLimit(4 * sides);
+    rlSetTexture(s_tex[TEX_THATCH].id);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < sides; ++i) {
+        const float u = (float)i / sides, v = (float)(i + 1) / sides;
+        const float a = u * 2.0f * PI, b = v * 2.0f * PI;
+        const Vector3 n = {cosf(a), 0, sinf(a)};
+        const Vector3 m = {cosf(b), 0, sinf(b)};
+        const Color face = VillageFaceTint(straw, Vector3Normalize(Vector3Add(n, m)));
+        rlColor4ub(face.r, face.g, face.b, face.a);
+        RoofVertex((Vector3){x + 0.44f*n.x, y, z + 0.44f*n.z}, u*2.0f, 1.0f);
+        RoofVertex((Vector3){x + 0.36f*n.x, y + 1.45f, z + 0.36f*n.z}, u*2.0f, 0.0f);
+        RoofVertex((Vector3){x + 0.36f*m.x, y + 1.45f, z + 0.36f*m.z}, v*2.0f, 0.0f);
+        RoofVertex((Vector3){x + 0.44f*m.x, y, z + 0.44f*m.z}, v*2.0f, 1.0f);
+    }
+    rlEnd();
+    rlSetTexture(0);
+    DrawCylinder((Vector3){x, y + 1.43f, z}, 0.361f, 0.364f, 0.025f, sides,
+                 PhaseColor((Color){186, 154, 90, 255}));
+    const Color twine = {110, 86, 54, 255};
+    for (int i = 0; i < 3; ++i) {
+        const float offset = 0.27f + i * 0.47f;
+        const float radius = Lerp(0.44f, 0.36f, offset / 1.45f);
+        DrawCylinder((Vector3){x, y + offset, z}, radius + 0.010f, radius + 0.011f, 0.035f,
+                     sides, PhaseColor(twine));
+    }
+    for (int i = 0; i < 19; ++i) {
+        const float angle = i * 2.399963f;
+        const float radius = 0.33f * sqrtf(UnitHash((uint32_t)i + 173u));
+        const Vector3 stem = {x + radius*cosf(angle), y + 1.452f, z + radius*sinf(angle)};
+        Post(stem, Vector3Add(stem, (Vector3){0.018f, 0.025f + 0.082f*UnitHash((uint32_t)i + 411u), 0}),
+             0.015f, 0.009f, (Color){191, 161, 101, 255});
+    }
+
+    const Vector3 drum = {24.2f, y + 0.94f, -12.3f};
+    for (int i = -1; i <= 1; i += 2) {
+        const float dz = drum.z + i * 0.40f;
+        Box(drum.x, y, dz, 1.11f, 0.16f, 0.17f, kWood);
+        Box(drum.x - 0.34f, y + 0.12f, dz, 0.18f, 0.38f, 0.18f, kWoodCut);
+        Box(drum.x + 0.34f, y + 0.12f, dz, 0.18f, 0.38f, 0.18f, kWoodCut);
+    }
+    const Color shell = {117, 62, 41, 255};
+    const Color hide = {179, 146, 106, 255};
+    for (int i = -1; i <= 1; i += 2) {
+        Vector3 outer = Vector3Add(drum, (Vector3){i*0.36f, 0, 0});
+        Post(drum, outer, 0.60f, 0.515f, shell);
+        Post(outer, Vector3Add(outer, (Vector3){i*0.052f, 0, 0}), 0.525f, 0.531f, kWood);
+        outer.x += i*0.054f;
+        DrawCylinderEx(Vector3Add(outer, (Vector3){-i*0.016f, 0, 0}), outer, 0.49f, 0.49f, 24,
+                       PhaseColor(hide));
+    }
+}
+
+static void DrawDinhForecourt(void)
+{
+    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    if (s_villageCaster.id || Vector3DistanceSqr(eye, (Vector3){17.0f, YARD_Y, -18.0f}) > 70.0f * 70.0f)
+        return;
+
+    // A small staggered apron fans out from the bottom stair. The outer
+    // stones taper into the dirt instead of ending in a raised rectangle.
+    const Color low = {144, 135, 111, 255}, high = {176, 165, 137, 255};
+    for (int row = 0; row < 5; ++row) {
+        const float z = -19.00f + row * 0.49f;
+        const float span = 6.55f - row * 0.46f;
+        const int stones = row < 2 ? 8 : 7;
+        const float width = span / stones;
+        for (int col = 0; col < stones; ++col) {
+            const uint32_t seed = 7301u + (uint32_t)(row * 43 + col * 17);
+            if ((col == 0 || col == stones - 1) && row > 1 && UnitHash(seed) < 0.50f)
+                continue;
+            const float shift = (row % 2 == 0 ? -0.15f : 0.15f) * width;
+            const float x = 17.0f - span * 0.5f + (col + 0.5f) * width + shift;
+            const float stoneZ = z + (UnitHash(seed + 13u) - 0.5f) * 0.095f;
+            const float h = 0.045f + 0.025f * UnitHash(seed + 17u);
+            const float ground = GetGroundHeightLamKinhMap(x, stoneZ);
+            const Color tint = ColorLerp(low, high, UnitHash(seed + 37u));
+            FinishBox(TEX_STONE, x, ground - 0.031f, stoneZ, width * 0.957f, h,
+                      0.41f + 0.05f * UnitHash(seed + 43u), tint, kStone);
+        }
+    }
+}
+
 static void DrawDinh(void)
 {
-    if (DrawArch(ARCH_DINH, (Vector3){17.0f, YARD_Y, -25.0f}, 0.0f, (Vector3){1, 1, 1})) {
-        DrawArch(ARCH_DINH_ALTAR, (Vector3){17.0f, YARD_Y + 0.45f, -27.6f}, 0.0f, (Vector3){1, 1, 1});
-    } else {
-    Box(17.0f, YARD_Y, -25.0f, 13.7f, 0.45f, 9.5f, kStone);
-    Box(17.0f, YARD_Y, -19.9f, 7.0f, 0.23f, 1.3f, kStone);
-    Box(17.0f, YARD_Y + 0.45f, -29.2f, 11.8f, 2.9f, 0.22f, kWattle);
-    for (int i = 0; i < 5; ++i) {
-        const float x = 11.5f + 2.75f * i;
-        Post((Vector3){x, YARD_Y + 0.45f, -21.0f}, (Vector3){x, YARD_Y + 3.6f, -21.0f}, 0.19f, 0.165f, kWood);
-        Post((Vector3){x, YARD_Y + 0.45f, -28.8f}, (Vector3){x, YARD_Y + 3.6f, -28.8f}, 0.19f, 0.165f, kWood);
+    DrawDinhForecourt();
+    const bool model = DrawArch(ARCH_DINH, (Vector3){17.0f, YARD_Y, -25.0f}, 0.0f, (Vector3){1, 1, 1});
+    if (!model) {
+        const float floor = YARD_Y + 0.45f;
+        const float beam = YARD_Y + 3.40f;
+        const Color foundation = {147, 145, 129, 255};
+        FinishBox(TEX_STONE, 17.0f, YARD_Y - 0.03f, -25.0f, 13.7f, 0.38f, 9.5f, foundation, kStone);
+        FinishBox(TEX_STONE, 17.0f, YARD_Y + 0.35f, -25.0f, 13.78f, 0.10f, 9.56f,
+                  (Color){184, 177, 157, 255}, kStone);
+        FinishBox(TEX_STONE, 17.0f, YARD_Y, -19.90f, 7.0f, 0.16f, 1.3f, foundation, kStone);
+        FinishBox(TEX_STONE, 17.0f, YARD_Y + 0.16f, -20.15f, 6.82f, 0.15f, 0.8f, foundation, kStone);
+        FinishBox(TEX_PLANK, 17.0f, floor, -25.0f, 12.08f, 0.042f, 7.65f,
+                  (Color){154, 120, 92, 255}, kWood);
+        FinishBox(TEX_WALL, 17.0f, floor, -29.2f, 11.8f, 2.9f, 0.22f,
+                  (Color){191, 173, 147, 255}, kWattle);
+        // Wider middle bay gives the altar and processional axis a clear opening.
+        static const float columnX[] = {11.2f, 14.2f, 19.8f, 22.8f};
+        for (int i = 0; i < 4; ++i) {
+            const float px = columnX[i];
+            TimberColumn(px, floor, -21.0f, beam + 0.10f, 0.22f);
+            TimberColumn(px, floor, -28.8f, beam + 0.10f, 0.20f);
+            Box(px, beam - 0.12f, -24.9f, 0.25f, 0.27f, 8.12f, kWood);
+            Box(px, floor + 0.13f, -29.04f, 0.20f, 2.78f, 0.35f, kWood);
+            if (i < 3) {
+                const float next = columnX[i + 1];
+                const float inset = i == 1 ? 0.95f : 0.62f;
+                const Vector3 leftBrace = {px, beam - 0.65f, -21.0f};
+                const Vector3 rightBrace = {next, beam - 0.65f, -21.0f};
+                const Vector3 scale = {1.0f, 1.0f, inset / 0.95f};
+                if (!DrawArch(ARCH_DINH_BRACKET, leftBrace, 90.0f, scale))
+                    Post(leftBrace, (Vector3){px + inset, beam - 0.05f, -21.0f}, 0.087f, 0.10f, kWoodCut);
+                if (!DrawArch(ARCH_DINH_BRACKET, rightBrace, -90.0f, scale))
+                    Post(rightBrace, (Vector3){next - inset, beam - 0.05f, -21.0f}, 0.087f, 0.10f, kWoodCut);
+            }
+        }
+        Box(17.0f, beam - 0.08f, -21.0f, 12.1f, 0.28f, 0.30f, kWood);
+        Box(17.0f, beam - 0.08f, -28.8f, 12.1f, 0.28f, 0.30f, kWood);
+        Box(17.0f, floor + 0.08f, -29.03f, 11.8f, 0.20f, 0.35f, kWood);
+        Roof(17.0f, YARD_Y + 3.6f, -25.0f, 15.4f, 12.0f, 2.05f, ROOF_DINH);
     }
-    Roof(17.0f, YARD_Y + 3.6f, -25.0f, 15.4f, 12.0f, 2.05f, kTile);
+    if (!DrawArch(ARCH_DINH_ALTAR, (Vector3){17.0f, YARD_Y + 0.45f, -27.6f}, 0.0f, (Vector3){1, 1, 1})) {
+        const float floor = YARD_Y + 0.49f;
+        for (int ix = -1; ix <= 1; ix += 2)
+            for (int iz = -1; iz <= 1; iz += 2)
+                Box(17.0f + ix * 0.92f, floor, -27.6f + iz * 0.36f, 0.16f, 0.79f, 0.16f, kWood);
+        Box(17.0f, floor + 0.61f, -27.6f, 2.04f, 0.19f, 0.87f, kWood);
+        Box(17.0f, floor + 0.79f, -27.6f, 2.20f, 0.12f, 1.04f, kWoodCut);
+        DrawCylinder((Vector3){17.0f, floor + 0.91f, -27.48f}, 0.19f, 0.13f, 0.16f, 12, PhaseColor(kTile));
+        FinishBox(TEX_MAT, 17.0f, floor + 0.012f, -25.7f, 2.12f, 0.027f, 1.8f,
+                  (Color){215, 192, 144, 255}, kThatch);
     }
     DrawLamp(11.7f, YARD_Y + 0.46f, -20.8f);
     DrawLamp(22.2f, YARD_Y + 0.46f, -20.8f);
-    Box(28.0f, YARD_Y, -24.6f, 4.4f, 1.95f, 5.2f, kWattle);
-    Roof(28.0f, YARD_Y + 1.95f, -24.6f, 5.2f, 6.0f, 0.86f, kThatch);
+    UtilityWalls(28.0f, -24.6f, 4.4f, 5.2f, 1.95f);
+    Roof(28.0f, YARD_Y + 1.95f, -24.6f, 5.2f, 6.0f, 1.02f, ROOF_THATCH);
 
     // Leave the approach from the window to the banyan clear for the procession.
     for (int i = 0; i < 2; ++i) {
@@ -1119,93 +1694,96 @@ static void DrawDinh(void)
         const float z = -4.4f + 4.2f * (float)(i / 2);
         Post((Vector3){x, YARD_Y, z}, (Vector3){x, YARD_Y + 2.8f, z}, 0.095f, 0.07f, kBamboo);
     }
-    Roof(31.4f, YARD_Y + 2.8f, -2.3f, 5.6f, 5.0f, 0.58f, kWattle);
-    Box(24.2f, YARD_Y, -12.3f, 1.7f, 0.38f, 1.12f, kWood);
-    DrawCylinderEx((Vector3){23.9f, YARD_Y + 0.89f, -12.3f}, (Vector3){24.54f, YARD_Y + 0.89f, -12.3f},
-                   0.59f, 0.58f, 14, PhaseColor(kTile));
-    DrawCylinder((Vector3){22.6f, YARD_Y, -8.0f}, 0.36f, 0.45f, 1.48f, 10, PhaseColor(kThatch));
-    DrawCylinder((Vector3){22.6f, YARD_Y + 0.86f, -8.0f}, 0.409f, 0.412f, 0.10f, 10, PhaseColor(kWood));
+    Roof(31.4f, YARD_Y + 2.8f, -2.3f, 5.6f, 5.0f, 0.72f, ROOF_THATCH);
+    DrawTrainingYardProps();
 }
 
-static void DrawBanyan(float x, float z, float scale)
-{
-    const Vector3 ground = Grounded(x, z);
-    const Vector3 upper = Vector3Add(ground, (Vector3){0.26f, 6.8f * scale, 0.28f});
-    Post(ground, upper, 1.02f * scale, 0.43f * scale, kBark);
-    for (int i = 0; i < 8; ++i) {
-        const float angle = 0.785398f * i + 0.14f;
-        const float radius = (3.4f + 1.28f * (float)(i % 3)) * scale;
-        const float branchX = x + radius * cosf(angle);
-        const float branchZ = z + radius * sinf(angle);
-        const Vector3 branchGround = Grounded(branchX, branchZ);
-        const Vector3 tip = {branchX, ground.y + (5.9f + 0.53f * (float)(i % 3)) * scale, branchZ};
-        const Vector3 branchStart = Vector3Add(ground, (Vector3){0.0f, 3.7f * scale, 0.0f});
-        Post(branchStart, tip, 0.33f * scale, 0.12f * scale, kBark);
-        const float foot = (i % 3 == 0) ? 0.27f : 0.0f;
-        const float hangingY = (i % 3 == 0) ? branchGround.y : tip.y - 2.3f * scale;
-        Post((Vector3){branchX + 0.22f * scale, hangingY, branchZ}, tip, foot * scale, 0.076f * scale, kBark);
-        const Color foliage = ColorLerp((Color){48, 80, 50, 255}, (Color){85, 119, 63, 255}, 0.22f * (float)(i % 4));
-        DrawSphereEx(Vector3Add(tip, (Vector3){0.0f, 0.62f * scale, 0.0f}), 2.03f * scale, 6, 8, PhaseColor(foliage));
-    }
-    DrawSphereEx(Vector3Add(upper, (Vector3){0.0f, 0.67f * scale, 0.0f}), 3.74f * scale, 6, 9, PhaseColor(kLeaf));
-}
+#include "maps/worlds/bai_dau/bai_dau_landmarks.inl"
 
-static void DrawGuava(void)
+static void DrawLandmarkTree(Model model)
 {
-    Vector3 ground = BaiDau_GetAnchor(BAI_DAU_GUAVA);
-    ground.x -= 1.14f;
-    ground.y = GetGroundHeightLamKinhMap(ground.x, ground.z);
-    const Color bark = {154, 145, 118, 255};
-    const Vector3 fork = Vector3Add(ground, (Vector3){0.04f, 2.45f, -0.26f});
-    Post(ground, fork, 0.51f, 0.32f, bark);
-    for (int i = 0; i < 6; ++i) {
-        const float angle = i * 1.047198f;
-        const Vector3 tip = Vector3Add(fork, (Vector3){3.12f * cosf(angle), 0.65f + 0.55f * (float)(i % 2), 2.87f * sinf(angle)});
-        Post(fork, tip, 0.24f, 0.055f, bark);
-        DrawSphereEx(Vector3Add(tip, (Vector3){0.0f, 0.62f, 0.0f}), 1.57f, 5, 8,
-                     PhaseColor(ColorLerp(kLeaf, (Color){114, 142, 77, 255}, 0.26f * (float)(i % 3))));
-        DrawSphereEx(Vector3Add(tip, (Vector3){0.18f, -0.12f, 0.18f}), 0.095f, 4, 6, PhaseColor((Color){171, 172, 81, 255}));
+    if (model.meshCount == 0) return;
+    if (s_villageCaster.id) {
+        Material depth = model.materials[0];
+        depth.shader = s_villageCaster;
+        DrawMesh(model.meshes[0], depth, model.transform);
+    } else {
+        DrawVillageMesh(model, PhaseColor(WHITE), s_villageMesh.shader);
     }
 }
 
-static void DrawRiver(void)
+static Model CreateVillageRiver(void)
 {
-    // Keep the surface opaque in the map pass and let the terrain establish the bank.
-    const float zMin = GRID_MIN_Z;
-    const float zMax = GRID_MIN_Z + (GRID_ROWS - 1) * GRID_STEP;
-    for (float z = zMin; z < zMax; z += GRID_STEP) {
-        const float next = z + GRID_STEP;
-        const float bank0 = RiverBank(z) + 2.0f;
-        const float bank1 = RiverBank(next) + 2.0f;
-        for (int i = 0; i < 6; ++i) {
-            const float a = (float)i / 6.0f;
-            const float b = (float)(i + 1) / 6.0f;
-            const Vector3 al = {Lerp(GRID_MIN_X, bank0, a), WATER_Y, z};
-            const Vector3 ar = {Lerp(GRID_MIN_X, bank0, b), WATER_Y, z};
-            const Vector3 bl = {Lerp(GRID_MIN_X, bank1, a), WATER_Y, next};
-            const Vector3 br = {Lerp(GRID_MIN_X, bank1, b), WATER_Y, next};
-            const float flow = 0.18f + 0.12f * cosf(z * 0.22f + i * 1.88f - s_time * 0.59f);
-            const Color deep = (s_phase >= 5) ? (Color){48, 77, 87, 255} : (Color){69, 111, 121, 255};
-            const Color lit = (s_phase >= 5) ? (Color){70, 99, 109, 255} : (Color){126, 164, 171, 255};
-            Color water = ColorLerp(deep, lit, flow + 0.42f * (1.0f - a));
-            water = ColorLerp(water, kLighting[s_phase].sky, s_phase == 4 ? 0.24f : 0.13f);
-            DrawTriangle3D(al, bl, ar, water);
-            DrawTriangle3D(ar, bl, br, water);
+    enum { STRIPS = 24, ROWS = 1 + (GRID_ROWS - 1) * 2 };
+    Mesh mesh = {0};
+    mesh.vertexCount = ROWS * (STRIPS + 1);
+    mesh.triangleCount = (ROWS - 1) * STRIPS * 2;
+    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+    const Color deep = {53, 93, 96, 255}, shallow = {122, 140, 111, 255};
+    for (int row = 0; row < ROWS; ++row) {
+        const float z = GRID_MIN_Z + row * (GRID_STEP * 0.5f);
+        const float bank = RiverBank(z) + GRID_STEP;
+        for (int column = 0; column <= STRIPS; ++column) {
+            const int i = row * (STRIPS + 1) + column;
+            const float remaining = 1.0f - (float)column / STRIPS;
+            const float x = Lerp(GRID_MIN_X, bank, 1.0f - remaining * remaining);
+            const float depth = fmaxf(0.0f, WATER_Y - GetGroundHeightLamKinhMap(x, z));
+            const Color base = ColorLerp(shallow, deep, Smooth(0.02f, 1.9f, depth));
+            mesh.vertices[i * 3] = x;
+            mesh.vertices[i * 3 + 1] = WATER_Y;
+            mesh.vertices[i * 3 + 2] = z;
+            mesh.texcoords[i * 2] = depth;
+            mesh.texcoords[i * 2 + 1] = 0.0f;
+            mesh.colors[i * 4] = base.r;
+            mesh.colors[i * 4 + 1] = base.g;
+            mesh.colors[i * 4 + 2] = base.b;
+            mesh.colors[i * 4 + 3] = 255;
         }
     }
-    const Color current = s_phase >= 5 ? (Color){80, 104, 106, 255} : (Color){136, 166, 164, 255};
-    for (int i = 0; i < 54; ++i) {
-        const float z = zMin + fmodf((float)i * 18.3f + s_time * (0.47f + 0.06f * (float)(i % 4)), zMax - zMin - 6.0f);
-        const float x = RiverBank(z) - 2.7f - 4.4f * (float)(i % 11);
-        const float length = 1.1f + 0.57f * (float)(i % 7);
-        const Vector3 a = {x, WATER_Y + 0.013f, z};
-        const Vector3 b = {x - 0.46f, WATER_Y + 0.013f, z + length};
-        const Vector3 c = {x + 0.20f, WATER_Y + 0.013f, z + 0.67f * length};
-        DrawTriangle3D(a, b, c, current);
+    unsigned short *index = mesh.indices;
+    for (int row = 0; row < ROWS - 1; ++row) {
+        for (int col = 0; col < STRIPS; ++col) {
+            const unsigned short a = (unsigned short)(row * (STRIPS + 1) + col);
+            const unsigned short c = (unsigned short)(a + STRIPS + 1);
+            *index++ = a; *index++ = c; *index++ = (unsigned short)(a + 1);
+            *index++ = (unsigned short)(a + 1); *index++ = c; *index++ = (unsigned short)(c + 1);
+        }
     }
-    const Vector3 stone = BaiDau_GetAnchor(BAI_DAU_OFFERING_STONE);
-    Boulder(stone, 0.89f, kStone);
-    DrawBanyan(-60.6f, -35.3f, 0.72f);
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
+static void DrawRiver(Vector3 eye)
+{
+    if (s_villageRiver.meshCount > 0 && eye.x < 155.0f) {
+        BeginVillageReceiver(s_villageWater, false);
+        if (s_villageWater.shader.id) {
+            const BaiDauLighting light = kLighting[s_phase];
+            const Vector3 sky = {light.sky.r / 255.0f, light.sky.g / 255.0f, light.sky.b / 255.0f};
+            const Vector3 sun = Vector3Scale((Vector3){light.sun.r / 255.0f, light.sun.g / 255.0f,
+                                                      light.sun.b / 255.0f}, light.direct);
+            const Vector3 toSun = Vector3Normalize(Vector3Negate(light.sunDirection));
+            const Shader shader = s_villageWater.shader;
+            SetShaderValue(shader, s_waterEye, &eye, SHADER_UNIFORM_VEC3);
+            SetShaderValue(shader, s_waterSky, &sky, SHADER_UNIFORM_VEC3);
+            SetShaderValue(shader, s_waterSun, &sun, SHADER_UNIFORM_VEC3);
+            SetShaderValue(shader, s_waterToSun, &toSun, SHADER_UNIFORM_VEC3);
+            SetShaderValue(shader, s_waterTime, &s_time, SHADER_UNIFORM_FLOAT);
+        }
+        DrawVillageMesh(s_villageRiver, PhaseColor(WHITE), s_villageWater.shader);
+        if (s_villageWater.shader.id) EndShaderMode();
+    }
+
 }
 
 static void DrawRegionalWater(void)
@@ -1350,6 +1928,9 @@ void BaiDau_SetStoryLighting(int phase)
     s_phase = phase;
     const BaiDauLighting *lighting = &kLighting[phase];
     Environment_SetAmbientColor(lighting->ambient);
+    // Pale packed earth reflects enough skylight to keep shaded cloth readable.
+    Environment_SetGroundBounceTint((Vector3){0.93f, 0.88f, 0.79f});
+    VolumetricFog_SetDistantCoverage(lighting->fogCoverage);
     Environment_SetSunColor(lighting->sun);
     Environment_SetSunDirection(lighting->sunDirection);
     Environment_SetSunIntensity(lighting->direct);
@@ -1358,7 +1939,7 @@ void BaiDau_SetStoryLighting(int phase)
         .color = lighting->sky,
         .start = lighting->fogNear,
         .end = lighting->fogFar,
-        .density = (phase == 6) ? 0.64f : 0.36f,
+        .density = lighting->fogDensity,
         .enabled = true,
     });
 }
@@ -1382,10 +1963,49 @@ void BaiDau_SetInteriorFocus(Vector3 playerPosition)
     else if (InsideHall(&kWorkshop, playerPosition)) s_openHall = &kWorkshop;
 }
 
+static bool VillageInCapture(Vector3 focus, float extent, float x, float z, float radius)
+{
+    // Include a margin for the light-space projection of tall roof edges.
+    const float limit = extent * 1.42f + radius + 12.0f;
+    return fabsf(focus.x - x) <= limit && fabsf(focus.z - z) <= limit;
+}
+
+static void DrawVillageShadowCasters(Shader depth, void *user)
+{
+    (void)user;
+    if (!s_ready || depth.id == 0) return;
+
+    Vector3 focus;
+    float extent;
+    EnvShadow_GetActiveCaptureBounds(&focus, &extent);
+    s_villageCaster = depth;
+    BeginShaderMode(depth);
+    if (VillageInCapture(focus, extent, 22.0f, -18.0f, 23.0f)) DrawDinh();
+    if (VillageInCapture(focus, extent, 2.0f, -18.8f, 8.0f)) DrawLandmarkTree(s_dinhBanyan);
+    if (VillageInCapture(focus, extent, -60.6f, -35.3f, 7.0f)) DrawLandmarkTree(s_riverBanyan);
+    if (VillageInCapture(focus, extent, -60.0f, -28.0f, 1.2f)) DrawOfferingStone();
+    if (VillageInCapture(focus, extent, 52.0f, 20.0f, 10.0f)) DrawCakeYard();
+    if (VillageInCapture(focus, extent, 23.0f, 34.0f, 11.0f)) DrawHouse();
+    if (VillageInCapture(focus, extent, -7.0f, -36.0f, 10.0f)) DrawWorkshop();
+    if (VillageInCapture(focus, extent, -51.0f, -75.0f, 8.0f)) DrawLandmarkTree(s_guavaTree);
+    EndShaderMode();
+    s_villageCaster = (Shader){0};
+
+    if (VillageInCapture(focus, extent, 0.0f, 0.0f, 120.0f)) {
+        MapProp_DrawRockSystemShadowCasters(&s_villageRocks, depth);
+        MapProp_DrawFloraShadowCasters(&s_flora);
+        if (s_rice.ready) MapProp_DrawMeadowShadowCasters(&s_rice, (Vector3){0},
+                                                          s_time, s_flora.windDirection, 0.35f);
+    }
+    if (s_forest.ready)
+        MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
+}
+
 void LamKinh_PrepareFrame(Camera3D camera)
 {
     s_camera = camera;
     s_cameraValid = true;
+    EnvShadow_SetFocus(camera.target, 38.0f);
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
 }
 
@@ -1399,6 +2019,20 @@ void InitLamKinhMap(void)
     }
     LoadArchModels();
     LoadVillageTextures();
+    s_villageMesh = LoadVillageShader(NULL, false);
+    s_villageTerrain = LoadVillageShader("#define BAI_DAU_TERRAIN 1\n", false);
+    s_villageBatch = LoadVillageShader("#define BAI_DAU_BATCH 1\n", true);
+    s_villageWater = LoadVillageShader("#define BAI_DAU_WATER 1\n", false);
+    if (s_villageTerrain.shader.id)
+        s_villageTerrain.shader.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(s_villageTerrain.shader, "terrainSoil");
+    if (s_villageWater.shader.id) {
+        const Shader water = s_villageWater.shader;
+        s_waterEye = GetShaderLocation(water, "u_waterEye");
+        s_waterSky = GetShaderLocation(water, "u_waterSky");
+        s_waterSun = GetShaderLocation(water, "u_waterSun");
+        s_waterToSun = GetShaderLocation(water, "u_waterToSun");
+        s_waterTime = GetShaderLocation(water, "u_waterTime");
+    }
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;
     s_time = 0.0f;
@@ -1408,8 +2042,14 @@ void InitLamKinhMap(void)
     s_focus = BaiDau_GetAnchor(BAI_DAU_CAKE);
     if (s_ready) {
         s_terrainGrain = CreateTerrainGrain();
+        s_villageRiver = CreateVillageRiver();
         if (s_terrainGrain.id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
+        if (s_terrain.materialCount > 0) {
+            Texture2D soil = s_tex[TEX_EARTH];
+            if (!soil.id) soil = s_terrain.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture;
+            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_ROUGHNESS, soil);
+        }
         Image image = GenImageGradientRadial(64, 64, 0.04f, WHITE, (Color){255, 255, 255, 0});
         if (image.data) {
             s_hazePuff = LoadTextureFromImage(image);
@@ -1417,6 +2057,10 @@ void InitLamKinhMap(void)
             if (s_hazePuff.id != 0) SetTextureFilter(s_hazePuff, TEXTURE_FILTER_BILINEAR);
         }
         CreateForest();
+        s_dinhBanyan = BakeLandmarkTree(Grounded(2.0f, -18.8f), 1.0f, false, 831u);
+        s_riverBanyan = BakeLandmarkTree(Grounded(-60.6f, -35.3f), 0.74f, false, 7251u);
+        const Vector3 guava = BaiDau_GetAnchor(BAI_DAU_GUAVA);
+        s_guavaTree = BakeLandmarkTree(Grounded(guava.x - 1.14f, guava.z), 1.0f, true, 2119u);
         CreateVillageFlora();
         CreateRice();
         CreateVillageStone();
@@ -1456,6 +2100,9 @@ void InitLamKinhMap(void)
     MapManager_RegisterCollisionHooks("LAM_KINH", BaiDau_ResolveCollision);
     Environment_SetTimeOfDaySpeed(0.0f);
     BaiDau_SetStoryLighting(1);
+    EnvShadow_SetFocus(s_focus, 38.0f);
+    EnvShadow_InvalidateStaticCache();
+    if (s_ready) EnvShadow_SetMapCasterCallback(DrawVillageShadowCasters, NULL);
 }
 
 void UpdateLamKinhMap(float dt)
@@ -1480,20 +2127,42 @@ void DrawLamKinhMap(void)
         const float dz = eye.z - Clamp(eye.z, tile->minZ, tile->maxZ);
         if (dx * dx + dz * dz < 7800.0f * 7800.0f) DrawModel(tile->model, origin, 1.0f, tint);
     }
-    DrawModel(s_terrain, origin, 1.0f, tint);
+    BeginVillageReceiver(s_villageTerrain, false);
+    DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
+    if (s_villageTerrain.shader.id) EndShaderMode();
+    BeginVillageReceiver(s_villageMesh, false);
+    if (Vector3DistanceSqr(eye, (Vector3){2.0f, 4.0f, -18.8f}) < 210.0f * 210.0f)
+        DrawLandmarkTree(s_dinhBanyan);
+    if (Vector3DistanceSqr(eye, (Vector3){-60.6f, 4.0f, -35.3f}) < 210.0f * 210.0f)
+        DrawLandmarkTree(s_riverBanyan);
+    if (Vector3DistanceSqr(eye, (Vector3){-52.14f, 4.0f, -75.0f}) < 160.0f * 160.0f)
+        DrawLandmarkTree(s_guavaTree);
+    if (s_villageMesh.shader.id) EndShaderMode();
     if (s_region.heights) {
         DrawRegionalWater();
         DrawApproach();
     } else DrawMountainSilhouette();
     if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
-        DrawRiver();
+        DrawRiver(eye);
         DrawRiceFields();
+        s_villageReceivesShadow = true;
+        BeginVillageReceiver(s_villageBatch, true);
+        if (Vector3DistanceSqr(eye, (Vector3){-60.0f, 1.0f, -28.0f}) < 120.0f * 120.0f)
+            DrawOfferingStone();
         DrawDinh();
-        DrawBanyan(2.0f, -18.8f, 1.0f);
+        rlDrawRenderBatchActive();
+        BeginVillageReceiver(s_villageBatch, true);
+
         DrawCakeYard();
+        rlDrawRenderBatchActive();
+        BeginVillageReceiver(s_villageBatch, true);
         DrawHouse();
+        rlDrawRenderBatchActive();
+        BeginVillageReceiver(s_villageBatch, true);
         DrawWorkshop();
-        DrawGuava();
+
+        if (s_villageBatch.shader.id) EndShaderMode();
+        s_villageReceivesShadow = false;
     }
     if (fabsf(eye.x) <= 280.0f && fabsf(eye.z) <= 260.0f) {
         MapProp_DrawRockSystem(&s_villageRocks, false);
@@ -1527,7 +2196,18 @@ void DrawTransparentLamKinhMap(void)
 
 void UnloadLamKinhMap(void)
 {
+    if (s_ready) {
+        EnvShadow_SetMapCasterCallback(NULL, NULL);
+        Environment_ResetGroundBounceTint();
+        VolumetricFog_SetDistantCoverage(1.0f);
+    }
     if (s_ready) UnloadModel(s_terrain);
+    if (s_villageRiver.meshCount > 0) UnloadModel(s_villageRiver);
+    s_villageRiver = (Model){0};
+    if (s_dinhBanyan.meshCount) UnloadModel(s_dinhBanyan);
+    if (s_riverBanyan.meshCount) UnloadModel(s_riverBanyan);
+    if (s_guavaTree.meshCount) UnloadModel(s_guavaTree);
+    s_dinhBanyan = s_riverBanyan = s_guavaTree = (Model){0};
     if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);
     s_terrainGrain = (Texture2D){0};
     MapProp_UnloadFloraSystem(&s_flora);

@@ -3399,17 +3399,20 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
 
             Material drawMat = customModel.materials[matIdx];
             drawMat.shader = skinSh;
-            if (!shadow)
+            if (shadow)
             {
-                Color orig = drawMat.maps[MATERIAL_MAP_DIFFUSE].color;
-                drawMat.maps[MATERIAL_MAP_DIFFUSE].color = (Color){
-                    (unsigned char)(((int)orig.r * (int)tint.r) / 255),
-                    (unsigned char)(((int)orig.g * (int)tint.g) / 255),
-                    (unsigned char)(((int)orig.b * (int)tint.b) / 255),
-                    (unsigned char)(((int)orig.a * (int)tint.a) / 255),
-                };
+                DrawMesh(drawMesh, drawMat, finalTransform);
             }
-            DrawMesh(drawMesh, drawMat, finalTransform);
+            else
+            {
+                // Material is a shallow copy. The shared maps belong to the
+                // original model and may be reused by other tinted characters.
+                MaterialMap maps[12];
+                memcpy(maps, drawMat.maps, sizeof(maps));
+                drawMat.maps = maps;
+                maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, tint);
+                DrawMesh(drawMesh, drawMat, finalTransform);
+            }
         }
 
         if (shadow)

@@ -1,6 +1,7 @@
 #include "game/bai_dau_episode.h"
 
 #include "character/modular_character.h"
+#include "character/wardrobe_system.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
@@ -176,17 +177,17 @@ typedef struct {
 } CastDef;
 
 static const CastDef s_castDefs[CAST_COUNT] = {
-    [CAST_ONG_TU] = {"male_body", "dpbb", "quan_wuxia", "toc_co_trang_kiem_hiep",
+    [CAST_ONG_TU] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
                       "rau_tien_ong", NULL, 1.65f, {163, 157, 130, 255}, {107, 77, 53, 255}},
     [CAST_BA_CHIN] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
                       NULL, NULL, 1.56f, {229, 208, 157, 255}, {98, 95, 66, 255}},
-    [CAST_BA_LUU] = {"female_body", "dpbb", "quan_wuxia", "toc_nu_hiep_truong_phat",
+    [CAST_BA_LUU] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
                      NULL, "non_la_hiep_khach", 1.47f, {169, 139, 144, 255}, {105, 70, 76, 255}},
     [CAST_ONG_PHAC] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
                        "rau_son_duong", NULL, 1.62f, {172, 156, 143, 255}, {107, 86, 73, 255}},
-    [CAST_HANH] = {"female_body", "dpbb", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
+    [CAST_HANH] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
                    NULL, NULL, 1.62f, {233, 203, 180, 255}, {100, 79, 90, 255}},
-    [CAST_DUC] = {"male_body", "ao_so_nhap_nam", "quan_wuxia", "toc_co_trang_kiem_hiep",
+    [CAST_DUC] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
                   "rau_tam_chom", NULL, 1.79f, {189, 195, 175, 255}, {97, 86, 65, 255}},
     [CAST_COI] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
                   NULL, NULL, 1.61f, {197, 219, 181, 255}, {95, 103, 81, 255}},
@@ -697,7 +698,15 @@ static int LoadedPart(const char *itemId, ModularSlot slot)
 {
     if (!itemId) return -1;
     int index = ModularSystem_FindItem(itemId);
-    if (index < 0) return -1;
+    if (index < 0) {
+        const WardrobeCatalogItem *item = Wardrobe_GetCatalogItem(itemId);
+        if (!item || item->slot != slot || !FileExists(item->modelPath)) return -1;
+        index = ModularSystem_RegisterItem(item->id, item->slot, item->isSkinned,
+            item->boneSocket[0] ? item->boneSocket : NULL, item->socketOffsetPos,
+            item->socketOffsetRot, item->modelPath);
+        if (index < 0) return -1;
+        ModularSystem_SetBodyCoverage(index, item->bodyCoverage);
+    }
     const ModularItemDef *part = ModularSystem_GetItem(index);
     return part && part->slot == slot && part->loaded && part->model.meshCount > 0 ? index : -1;
 }
@@ -715,6 +724,12 @@ static void LoadCast(void)
         loadout.itemIndices[MODULAR_SLOT_BASE_BODY] = LoadedPart(def->body, MODULAR_SLOT_BASE_BODY);
         loadout.itemIndices[MODULAR_SLOT_TORSO] = LoadedPart(def->shirt, MODULAR_SLOT_TORSO);
         loadout.itemIndices[MODULAR_SLOT_LEGS] = LoadedPart(def->pants, MODULAR_SLOT_LEGS);
+        // The chapter should remain readable if optional wardrobe outfits
+        // are missing or installed under the full-outfit slot.
+        if (loadout.itemIndices[MODULAR_SLOT_TORSO] < 0)
+            loadout.itemIndices[MODULAR_SLOT_TORSO] = LoadedPart("ao_so_nhap_nam", MODULAR_SLOT_TORSO);
+        if (loadout.itemIndices[MODULAR_SLOT_LEGS] < 0)
+            loadout.itemIndices[MODULAR_SLOT_LEGS] = LoadedPart("quan_so_nhap_1", MODULAR_SLOT_LEGS);
         if (loadout.itemIndices[MODULAR_SLOT_BASE_BODY] < 0 ||
             loadout.itemIndices[MODULAR_SLOT_TORSO] < 0 ||
             loadout.itemIndices[MODULAR_SLOT_LEGS] < 0) {
@@ -727,7 +742,7 @@ static void LoadCast(void)
         ModularInstance *figure = &s.cast[i].figure;
         ModularInstance_Init(figure, MODULAR_TIER_HERO);
         figure->useUniqueGpuBuffers = privateBuffers;
-        ModularInstance_ApplyLoadout(figure, &loadout, 0, false);
+        if (!ModularInstance_ApplyLoadout(figure, &loadout, 0, false)) continue;
         CharacterModel_ResetState(&figure->animState);
         CharacterModel_UpdateLocomotion(&figure->animState, (float)i * 0.075f, CHAR_ANIM_IDLE);
         s.cast[i].ready = true;

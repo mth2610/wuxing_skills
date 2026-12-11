@@ -79,9 +79,10 @@ static void CreateVillageFlora(void)
                 if (UnitHash(seed + 987u) > patina) continue;
                 Vector3 ground;
                 if (!SampleFertileGround(x, z, &ground)) continue;
-                const float stem = 0.18f + 0.25f * UnitHash(seed + 632u);
+                const float lush = 0.5f + 0.5f * sinf(x * 0.19f + z * 0.14f) * cosf(z * 0.12f);
+                const float stem = 0.25f + 0.08f * lush + 0.20f * UnitHash(seed + 632u);
                 const float patchHeight = NearBankEvent(x, z) ? 0.78f : 1.0f;
-                grass[grassCount++] = VillageTuft(ground, stem * patchHeight, 0.14f + 0.20f * UnitHash(seed + 573u), seed);
+                grass[grassCount++] = VillageTuft(ground, stem * patchHeight, 0.12f + 0.15f * UnitHash(seed + 573u), seed);
             }
         }
     }
@@ -132,15 +133,16 @@ static void CreateVillageFlora(void)
     }
 
     s_flora = MapProp_CreateFloraSystem(grass, grassCount, reeds, reedCount, NULL, NULL, 0, (MapFloraStyle){
-        .grassRootColor = {37, 56, 27, 255},
-        .grassTipColor = {111, 142, 70, 255},
-        .bladesPerClump = 5,
-        .bladeSegments = 3,
-        .bladeWidthScale = 0.142f,
+        .grassRootColor = {44, 63, 32, 255},
+        .grassTipColor = {105, 129, 69, 255},
+        .bladesPerClump = 8,
+        .bladeSegments = 4,
+        .bladeWidthScale = 0.088f,
+        .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
         .lodDistance = 30.0f,
         .midLodDistance = 16.0f,
         .drawDistance = 108.0f,
-        .shadowDistance = -1.0f,
+        .shadowDistance = 19.0f,
         .reedRootColor = {37, 54, 24, 255},
         .reedTipColor = {133, 154, 78, 255},
         .botanicalVariation = 1.0f,

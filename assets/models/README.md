@@ -17,7 +17,8 @@ meal_tray, mortar_pestle, firewood_bundle, clog_ong_tu, river_pole, river_paddle
 
 ## architecture/ (village building kit; Bãi Dâu uses it via maps/worlds/bai_dau/bai_dau.c)
 door_leaf, shutter_bamboo_closed, shutter_bamboo_open, shutter_workshop_closed,
-shutter_workshop_open, roof_end_ornament, roof_ridge_cap, dinh, dinh_altar_table
+shutter_workshop_open, roof_end_ornament, roof_ridge_cap, dinh, dinh_altar_table,
+dinh_knee_bracket, veranda_water_jar, cake_hearth
 
 ## ../textures/village/ (PNG, seamless; not under models/)
-wall_wattle, roof_thatch, roof_tile, wood_plank, yard_earth, woven_mat
+wall_wattle, roof_thatch, roof_tile, wood_plank, yard_earth, woven_mat, foundation_stone, split_bamboo

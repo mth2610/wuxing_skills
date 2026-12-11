@@ -204,7 +204,7 @@ Every prompt below is **complete and independent**. Copy one block into an image
 
 ## 10 · Village architecture (modular kit)
 
-Walls, posts, beams, floors, steps, fences, gates, trellises, wells, canopies, roof panels, bed, platform, workbench, chest, boulders, banyan, guava, bamboo and reeds are built procedurally by the engine. Do not generate them. Each architecture prompt below states its own size, and the origin must sit at the bottom center, with Y up and the front facing +Z.
+Walls, posts, beams, floors, steps, fences, gates, trellises, wells, canopies, roof panels, bed, platform, workbench, chest, boulders, banyan, guava, bamboo and reeds are built procedurally by the engine. Do not generate them. Each architecture prompt specifies its own size. Use Y up, front facing +Z and a bottom-center origin unless an attachment point is stated.
 
 `assets/models/architecture/door_leaf.glb`
 
@@ -243,6 +243,20 @@ Walls, posts, beams, floors, steps, fences, gates, trellises, wells, canopies, r
 > A low dark wooden offering table with turned legs and a small incense-bowl recess, with a plain woven mat laid in front of it, about 1.4 m wide. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
 
+### Small architectural details
+
+`assets/models/architecture/dinh_knee_bracket.glb`
+
+> One carved wooden knee brace for a modest Vietnamese village đình near Lam Kinh. An aged, thick timber member with a restrained shallow cloud-scroll carved into both visible sides and flat, square joinery faces. Show the single brace upright and exposed so both attachment faces read clearly. Real-world dimensions about 0.20 m wide, 0.65 m tall and 0.95 m deep. Put the origin at the lower column attachment, Y up, with the brace rising and projecting toward +Z to meet a horizontal beam. Keep the uncarved attachment ends easy to seat against existing geometry. Under 1,800 triangles. Neutral grey seamless studio background, soft diffuse light, single three-quarter view, no column, beam, text or extra objects.
+
+`assets/models/architecture/veranda_water_jar.glb`
+
+> One utilitarian Vietnamese earthenware water jar for a shaded village veranda near Lam Kinh. Rounded wheel-thrown shoulder, narrow foot, slightly irregular thick rolled rim and hollow open mouth deep enough to read from above. Ash-brown fired clay with restrained dark olive glaze around its neck, subtle throwing lines and a few worn marks. No lid, water surface, modern tap or printed decoration. About 0.62 m diameter and 0.69 m tall, origin centered at the bottom, Y up, under 2,000 triangles. Neutral grey seamless studio background, soft diffuse light, one slightly elevated three-quarter view, whole silhouette visible, no other objects.
+
+`assets/models/architecture/cake_hearth.glb`
+
+> One compact rural Vietnamese wood-fired hearth for steaming bánh gai beneath a village kitchen awning near Lam Kinh. Low rough clay body with a rectangular open firemouth facing +Z, a shallow dressed limestone footing, and a squat dark earthenware steamer with its lid sitting on the hearth. Expose the depth of the firemouth and the chipped clay edges. Use old soot only around the mouth, with no active flame, smoke, embers or glow. Built as one prop about 1.04 m wide, 0.72 m deep and 0.95 m tall. Origin at bottom center, Y up, under 3,500 triangles. Neutral grey seamless studio background, soft diffuse light, one slightly elevated front three-quarter view, entire silhouette sharp, no room or other objects.
+
 ## Tileable textures (flat images, not models)
 
 Each is a flat, seamless 1:1 tile, evenly lit, with no perspective, shadows or objects.
@@ -270,6 +284,15 @@ Each is a flat, seamless 1:1 tile, evenly lit, with no perspective, shadows or o
 `assets/textures/village/woven_mat.png`
 
 > A woven reed sleeping mat in a simple herringbone weave, pale straw color with mild wear. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+
+`assets/textures/village/foundation_stone.png`
+
+> Fine-grained weathered warm grey limestone used for a hand-dressed stone plinth in a rural Vietnamese communal house. Faint short chisel marks and fine mineral variation, subtle dirt traces, no blocks or mortar lines. Flat on, uniformly lit, square, seamless, no perspective or cast shadows.
+
+`assets/textures/village/split_bamboo.png`
+
+> Weathered split bamboo in a tight diagonal Vietnamese lattice weave for a rural shutter, with subdued wheat and warm grey tones and narrow alternating over-under strips. Fine fibers and moderate wear, no open gaps. Flat on, uniformly lit, square, seamless, no perspective or cast shadows.
 
 
 ## 11 · Regional reference
@@ -352,3 +375,4 @@ Reference images only, no model file yet.
 |---|---|---|---|---|
 | 2026-12-10 | AI | All prompts | Hồi 1 manuscript and Book I manifest | Proposed image briefs |
 | 2026-12-11 | AI | All | Rewritten as independent single-view prompts with target file names; procedural items removed | Proposed image briefs |
+| 2026-12-11 | AI | §10 and tileable textures | Bãi Dâu modular village detail pass | Proposed model briefs and texture art briefs |
