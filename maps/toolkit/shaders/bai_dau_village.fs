@@ -1,6 +1,6 @@
 #version 330
 
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_WATER)
+#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_WATER) || defined(BAI_DAU_APPROACH) || defined(BAI_DAU_REGION)
 // Terrain is a receiver only. Keep the sample close to the roots of short blades.
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.18
 #define MAP_DYNAMIC_SHADOW_RADIUS 0.66
@@ -84,6 +84,17 @@ void main()
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * material * (1.0 - wet * 0.28), 1.0);
 #elif defined(BAI_DAU_WATER)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
+#elif defined(BAI_DAU_REGION)
+    vec2 grainUV = fragUV * 1.08;
+    vec2 grainWidth = fwidth(grainUV);
+    float detail = (1.0 - smoothstep(0.30, 1.40, max(grainWidth.x, grainWidth.y))) * 0.80;
+    float grain = texture(texture0, grainUV).r;
+    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * (1.0 + (grain - 0.90) * detail), 1.0);
+#elif defined(BAI_DAU_APPROACH)
+    vec3 soil = texture(texture0, fragUV).rgb;
+    float grain = dot(soil, vec3(0.2126, 0.7152, 0.0722));
+    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * (0.80 + 0.46 * grain),
+                      fragColor.a * colDiffuse.a);
 #else
     vec4 color = texture(texture0, fragUV) * fragColor * colDiffuse;
 #endif

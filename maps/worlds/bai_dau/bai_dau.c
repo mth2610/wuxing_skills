@@ -142,10 +142,10 @@ static const Vector2 kBroadleafPosition[] = {
 };
 
 static const BaiDauLighting kLighting[] = {
-    {{155, 178, 181, 255}, {208, 214, 208, 255}, {185, 191, 199, 255}, {255, 217, 168, 255}, {0.80f, -0.31f, -0.52f}, 0.85f, 55.0f, 185.0f, 0.010f, 0.30f},
-    {{170, 195, 205, 255}, {250, 244, 218, 255}, {190, 197, 202, 255}, {255, 238, 200, 255}, {0.60f, -0.65f, -0.37f}, 1.0f, 75.0f, 215.0f, 0.008f, 0.25f},
-    {{173, 204, 219, 255}, {255, 255, 245, 255}, {180, 196, 194, 255}, {255, 251, 229, 255}, {0.17f, -0.98f, -0.10f}, 1.1f, 90.0f, 250.0f, 0.006f, 0.22f},
-    {{159, 189, 198, 255}, {252, 238, 207, 255}, {155, 172, 178, 255}, {255, 225, 175, 255}, {-0.52f, -0.70f, 0.30f}, 1.0f, 75.0f, 220.0f, 0.008f, 0.25f},
+    {{155, 178, 181, 255}, {208, 214, 208, 255}, {185, 191, 199, 255}, {255, 217, 168, 255}, {0.80f, -0.31f, -0.52f}, 0.85f, 55.0f, 185.0f, 0.008f, 0.30f},
+    {{170, 195, 205, 255}, {250, 244, 218, 255}, {190, 197, 202, 255}, {255, 238, 200, 255}, {0.60f, -0.65f, -0.37f}, 1.0f, 75.0f, 215.0f, 0.0048f, 0.25f},
+    {{173, 204, 219, 255}, {255, 255, 245, 255}, {180, 196, 194, 255}, {255, 251, 229, 255}, {0.17f, -0.98f, -0.10f}, 1.1f, 90.0f, 250.0f, 0.0042f, 0.22f},
+    {{159, 189, 198, 255}, {252, 238, 207, 255}, {155, 172, 178, 255}, {255, 225, 175, 255}, {-0.52f, -0.70f, 0.30f}, 1.0f, 75.0f, 220.0f, 0.0055f, 0.25f},
     {{154, 123, 118, 255}, {238, 185, 149, 255}, {161, 155, 166, 255}, {255, 170, 109, 255}, {-0.80f, -0.27f, 0.49f}, 0.80f, 55.0f, 190.0f, 0.014f, 0.34f},
     {{44, 56, 72, 255}, {117, 139, 164, 255}, {109, 122, 146, 255}, {133, 163, 205, 255}, {-0.32f, -0.61f, 0.70f}, 0.37f, 46.0f, 170.0f, 0.020f, 0.40f},
     {{34, 45, 54, 255}, {102, 122, 141, 255}, {96, 110, 131, 255}, {115, 133, 150, 255}, {-0.32f, -0.61f, 0.70f}, 0.24f, 38.0f, 145.0f, 0.035f, 0.49f},
@@ -162,6 +162,8 @@ static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
 static Model s_villageRiver;
+static Model s_approachModel;
+static MapMeadowSurface s_approachGrass;
 static Texture2D s_terrainGrain;
 static RegionTerrain s_region;
 static MapTreeSystem s_forest;
@@ -446,6 +448,41 @@ static Color LandColor(float x, float y, float z, VillageSoil soil)
     return ColorLerp(color, (Color){139, 124, 100, 255}, soil.bank * 0.91f);
 }
 
+// Authored woodland envelopes on the DEM slopes. These are landscape
+// art masks, not surveyed land cover. A shared weight ties tree placement
+// to the distant ground color underneath the canopy.
+typedef struct {
+    float x, z, rx, rz, density;
+} WoodlandPatch;
+
+static const WoodlandPatch kValleyWoodland[] = {
+    {-192.0f, -110.0f, 65.0f, 85.0f, 0.82f},
+    {-247.0f,  -35.0f, 76.0f, 82.0f, 0.88f},
+    {-299.0f, -154.0f, 90.0f, 96.0f, 0.78f},
+    {-137.0f, -229.0f, 98.0f, 62.0f, 0.83f},
+    {  29.0f, -198.0f, 98.0f, 72.0f, 0.84f},
+    { 169.0f, -158.0f, 78.0f, 94.0f, 0.75f},
+    { 236.0f,   14.0f, 81.0f, 70.0f, 0.68f},
+};
+
+static float ValleyWoodland(float x, float z)
+{
+    if (x < -395.0f || x > 325.0f || z < -310.0f || z > 100.0f) return 0.0f;
+
+    const float warpX = 9.3f * sinf(z * 0.053f) + 4.1f * cosf((x + z) * 0.11f);
+    const float warpZ = 8.1f * sinf(x * 0.047f) - 4.3f * cosf((x - z) * 0.091f);
+    float cover = 0.0f;
+    for (size_t i = 0; i < sizeof(kValleyWoodland) / sizeof(kValleyWoodland[0]); ++i) {
+        const WoodlandPatch patch = kValleyWoodland[i];
+        const float dx = (x + warpX - patch.x) / patch.rx;
+        const float dz = (z + warpZ - patch.z) / patch.rz;
+        cover = fmaxf(cover, patch.density * (1.0f - Smooth(0.38f, 1.10f, dx*dx + dz*dz)));
+    }
+    const float glade = Smooth(0.16f, 0.77f, 0.5f + 0.27f * sinf(x * 0.078f + z * 0.041f)
+                                                        + 0.20f * cosf(x * 0.11f - z * 0.065f));
+    return cover * (0.45f + 0.55f * glade);
+}
+
 static Color RegionColor(float x, float y, float z, Vector3 normal)
 {
     const float grain = Clamp(0.50f + 0.17f * sinf(x * 0.044f + z * 0.023f)
@@ -456,6 +493,9 @@ static Color RegionColor(float x, float y, float z, Vector3 normal)
     Color color = ColorLerp((Color){78, 100, 69, 255}, (Color){116, 129, 81, 255}, grain);
     color = ColorLerp(color, ColorLerp((Color){47, 82, 62, 255}, (Color){76, 102, 73, 255}, grain), upland * 0.78f);
     color = ColorLerp(color, ColorLerp((Color){99, 101, 91, 255}, (Color){142, 132, 106, 255}, grain), scree * 0.68f);
+    const float canopy = ValleyWoodland(x, z) * Smooth(-0.9f, 2.4f, y) * Smooth(0.65f, 0.88f, normal.y);
+    const Color forestFloor = ColorLerp((Color){49, 74, 49, 255}, (Color){79, 98, 61, 255}, grain);
+    color = ColorLerp(color, forestFloor, canopy * 0.74f);
     color = ColorLerp(color, (Color){138, 127, 98, 255}, 0.46f * (1.0f - Smooth(-21.0f, -1.0f, y)));
     const float sun = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
     return ColorLerp(ColorTint(color, (Color){171, 192, 205, 255}), color, sun);
@@ -656,27 +696,61 @@ static bool OnApproach(float x, float z, float clearance)
     return false;
 }
 
-static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z, uint32_t seed, bool authored)
+static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
+                          uint32_t seed, bool authored, float woodland)
 {
     if (*count >= REGION_TREE_LIMIT) return;
     Vector3 ground, normal;
     SampleGroundSurfaceLamKinhMap(x, z, &ground, &normal);
-    if (ground.y < -6.5f || (authored && ground.y < WATER_Y) || normal.y < 0.70f || OnApproach(x, z, 9.0f)) return;
+    if (ground.y < -6.5f || (authored && ground.y < WATER_Y) || normal.y < 0.70f ||
+        OnApproach(x, z, 9.0f) || GetWaterInfoLamKinhMap(x, z, NULL, NULL)) return;
+
     const float variant = UnitHash(seed);
-    const float scale = 0.67f + 0.48f * UnitHash(seed + 183u);
-    const float heightScale = 0.89f + 0.38f * UnitHash(seed + 61u);
-    MapTreeArchetype type = MAP_TREE_MEADOW_OAK;
+    const float layered = Clamp(woodland, 0.0f, 1.0f);
+    const float scale = (0.67f + 0.48f * UnitHash(seed + 183u)) * (1.0f + 0.31f * layered);
+    const float heightScale = 0.85f + 0.48f * UnitHash(seed + 61u);
+    MapTreeArchetype type = (authored || woodland > 0.13f || (fabsf(x) < 235.0f && fabsf(z) < 180.0f))
+        ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_MEADOW_OAK;
     if (ground.y > 55.0f && variant > 0.63f) type = MAP_TREE_ANCIENT_PINE;
-    else if (!authored && variant < 0.25f) type = MAP_TREE_BAMBOO;
+    else if (!authored && variant < 0.18f) type = MAP_TREE_BAMBOO;
+    else if (!authored && variant < 0.29f && ground.y < 7.0f && woodland > 0.15f)
+        type = MAP_TREE_WEEPING_WILLOW;
+    const Color sunlit = ColorLerp((Color){175, 198, 145, 255}, (Color){227, 241, 179, 255}, variant);
+    const Color sheltered = ColorLerp((Color){145, 171, 121, 255}, (Color){203, 216, 154, 255}, variant);
     trees[(*count)++] = (MapTreePlacement){
         .position = ground,
         .scaleXZ = scale,
         .scaleY = scale * heightScale,
         .rotationDeg = variant * 360.0f,
         .phase = UnitHash(seed + 1723u),
-        .canopyTint = ColorLerp((Color){175, 198, 145, 255}, (Color){227, 241, 179, 255}, variant),
+        .canopyTint = ColorLerp(sunlit, sheltered, layered),
         .archetype = type,
     };
+}
+
+static bool InValleyWoodlandGrid(float x, float z)
+{
+    return x >= -395.0f && x < 325.0f && z >= -310.0f && z < 100.0f;
+}
+
+static void AddValleyWoodland(MapTreePlacement *trees, int *count)
+{
+    // One jittered candidate per cell avoids regular rows and overlapping
+    // trunks. The woodland mask creates clearings within the same budget.
+    const int begin = *count;
+    const float spacing = 8.5f;
+    for (int row = 0; row < 48; ++row) {
+        for (int col = 0; col < 84; ++col) {
+            const uint32_t seed = (uint32_t)(row * 487 + col * 13 + 32171);
+            const float x = -395.0f + spacing * (col + 0.14f + 0.72f * UnitHash(seed + 11u));
+            const float z = -310.0f + spacing * (row + 0.14f + 0.72f * UnitHash(seed + 147u));
+            if (InsideVillageTerrain(x, z)) continue;
+            const float woodland = ValleyWoodland(x, z);
+            if (woodland < 0.13f || UnitHash(seed + 347u) > woodland * 0.91f) continue;
+            AddForestTree(trees, count, x, z, seed, false, woodland);
+        }
+    }
+    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: valley=%d", *count - begin);
 }
 
 static void CreateForest(void)
@@ -685,7 +759,7 @@ static void CreateForest(void)
     if (!trees) return;
     int count = 0;
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i)
-        AddForestTree(trees, &count, kBroadleafPosition[i].x, kBroadleafPosition[i].y, (uint32_t)i + 77u, true);
+        AddForestTree(trees, &count, kBroadleafPosition[i].x, kBroadleafPosition[i].y, (uint32_t)i + 77u, true, 0.0f);
     for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
         for (int stem = 0; stem < 3; ++stem) {
             const uint32_t seed = (uint32_t)(i * 113u + stem * 19u + 5053u);
@@ -706,15 +780,16 @@ static void CreateForest(void)
     }
 
     if (s_region.heights) {
-        // Denser forest near the valley and approach, with wider spacing across the regional ridges.
+        AddValleyWoodland(trees, &count);
+        // Wider spacing beyond the glades and the village-facing slopes.
         for (int row = 0; row <= 74; ++row) {
             for (int col = 0; col <= 173; ++col) {
                 const uint32_t seed = (uint32_t)(row * 191 + col + 3401);
                 if (UnitHash(seed) < 0.29f) continue;
                 const float x = -675.0f + 24.0f * col + 22.0f * (UnitHash(seed + 771u) - 0.5f);
                 const float z = -1110.0f + 24.0f * row + 22.0f * (UnitHash(seed + 419u) - 0.5f);
-                if (InsideVillageTerrain(x, z) || (x > 2825.0f && x < 3100.0f && z > 130.0f && z < 400.0f)) continue;
-                AddForestTree(trees, &count, x, z, seed, false);
+                if (InsideVillageTerrain(x, z) || (InValleyWoodlandGrid(x, z) && ValleyWoodland(x, z) >= 0.13f) || (x > 2825.0f && x < 3100.0f && z > 130.0f && z < 400.0f)) continue;
+                AddForestTree(trees, &count, x, z, seed, false, 0.0f);
             }
         }
         for (int r = 1; r < s_region.rows; r += 5) {
@@ -724,11 +799,12 @@ static void CreateForest(void)
                 const float x = s_region.minX + s_region.stepX * c + 77.0f * (UnitHash(seed + 112u) - 0.5f);
                 const float z = s_region.minZ + s_region.stepZ * r + 77.0f * (UnitHash(seed + 592u) - 0.5f);
                 if (x >= -750.0f && x <= 3500.0f && z >= -1160.0f && z <= 710.0f) continue;
-                AddForestTree(trees, &count, x, z, seed, false);
+                AddForestTree(trees, &count, x, z, seed, false, 0.0f);
             }
         }
     }
     s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 370.0f);
+    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d", count);
     MemFree(trees);
 }
 
@@ -742,6 +818,8 @@ enum { VILLAGE_MATERIAL_SLOTS = 12 };
 static VillageShader s_villageMesh;
 static VillageShader s_villageTerrain;
 static VillageShader s_villageWater;
+static VillageShader s_villageApproach;
+static VillageShader s_villageRegion;
 static int s_waterEye, s_waterSky, s_waterSun, s_waterToSun, s_waterTime;
 static VillageShader s_villageBatch;
 static Shader s_villageCaster;
@@ -790,6 +868,8 @@ static void DrawVillageMesh(Model model, Color tint, Shader shader)
         material.maps = maps;
         material.shader = shader;
         maps[MATERIAL_MAP_DIFFUSE].color = tint;
+        if (s_villageRegion.shader.id && shader.id == s_villageRegion.shader.id && s_terrainGrain.id)
+            maps[MATERIAL_MAP_DIFFUSE].texture = s_terrainGrain;
         MapShadow_AttachMaterial(&material);
         DrawMesh(model.meshes[i], material, model.transform);
     }
@@ -1125,7 +1205,7 @@ static void TimberColumn(float x, float base, float z, float top, float radius)
     Box(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kWoodCut);
 }
 
-typedef enum { ROOF_THATCH, ROOF_CLAY, ROOF_DINH } RoofStyle;
+typedef enum { ROOF_THATCH, ROOF_HOME, ROOF_CLAY, ROOF_DINH } RoofStyle;
 
 typedef struct {
     Vector3 a, b, topA, topB;
@@ -1220,14 +1300,15 @@ static void Roof(float x, float y, float z, float w, float d, float rise, RoofSt
 {
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
     const bool near = Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 95.0f * 95.0f;
-    const bool thatch = style == ROOF_THATCH;
+    const bool home = style == ROOF_HOME;
+    const bool thatch = style == ROOF_THATCH || home;
     const VillageTex tex = thatch ? TEX_THATCH : TEX_TILE;
     const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
     const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
-    const float hip = w * (style == ROOF_DINH ? 0.36f : 0.39f);
+    const float hip = w * (style == ROOF_DINH ? 0.36f : home ? 0.45f : 0.39f);
     const float lift = style == ROOF_DINH ? 0.46f : thatch ? 0.035f : 0.10f;
-    const float curve = style == ROOF_DINH ? 0.50f : thatch ? -0.28f : 0.24f;
-    const float thickness = thatch ? 0.23f : 0.13f;
+    const float curve = style == ROOF_DINH ? 0.50f : home ? -0.46f : thatch ? -0.22f : 0.24f;
+    const float thickness = home ? 0.29f : thatch ? 0.23f : 0.13f;
     const Vector3 ridgeL = {x - hip, y + rise, z}, ridgeR = {x + hip, y + rise, z};
     const Vector3 corners[] = {
         {x - w * 0.5f, y, z + d * 0.5f}, {x + w * 0.5f, y, z + d * 0.5f},
@@ -1349,8 +1430,8 @@ static void HallShell(const Hall *hall, bool build)
                     0.075f, 0.11f, hall->doorWidth * 0.80f, kWood);
         }
         Box(hall->doorX, YARD_Y + 2.15f, zp, hall->doorWidth + 0.23f, hall->wallHeight - 2.15f, 0.18f, kWood);
-        Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, hall->tiled ? 1.84f : 1.92f,
-             hall->tiled ? ROOF_CLAY : ROOF_THATCH);
+        Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, hall->tiled ? 1.84f : 2.13f,
+             hall->tiled ? ROOF_CLAY : ROOF_HOME);
     }
 }
 
@@ -1413,10 +1494,38 @@ static void DrawVerandaJar(Vector3 at)
                  PhaseColor((Color){52, 52, 42, 255}));
 }
 
+static void DrawWorkshopAwning(void)
+{
+    const float x = -7.0f, width = 12.80f;
+    const float outer = -31.62f, inner = -35.18f;
+    const float y = YARD_Y + 2.34f, high = YARD_Y + 2.90f;
+    const Vector3 left = {x - width * 0.5f, y, outer}, right = {x + width * 0.5f, y, outer};
+    const RoofPatch patch = {left, right, {left.x, high, inner}, {right.x, high, inner},
+                             high - y, 0.013f, 0.22f, 0.022f, 7};
+    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    const bool near = Vector3DistanceSqr(eye, (Vector3){x, y, outer}) < 95.0f * 95.0f;
+    const Color surface = s_tex[TEX_TILE].id ? (Color){220, 214, 204, 255} : kTile;
+    RoofFace(patch, TEX_TILE, PhaseColor(surface), near, 0.0f);
+    RoofEave(patch, TEX_TILE, 0.14f, PhaseColor(ColorBrightness(surface, -0.20f)), near);
+    if (!s_villageCaster.id && eye.y < y + 0.43f)
+        RoofFace(patch, TEX_PLANK, PhaseColor((Color){108, 91, 73, 255}), near, 0.14f);
+    for (int edge = -1; edge <= 1; edge += 2) {
+        const float side = x + edge * width * 0.5f;
+        Post((Vector3){side, y - 0.065f, outer}, (Vector3){side, high - 0.065f, inner},
+             0.068f, 0.065f, kWood);
+    }
+    if (near) {
+        for (int i = 1; i < 17; ++i) {
+            const float side = left.x + width * i / 17.0f;
+            Box(side, y - 0.19f, outer + 0.18f, 0.10f, 0.10f, 0.48f, kWoodCut);
+        }
+    }
+}
+
 static void DrawWorkshop(void)
 {
     HallShell(&kWorkshop, false);
-    if (s_openHall != &kWorkshop) Roof(-7.0f, YARD_Y + 2.35f, -33.8f, 12.5f, 3.7f, 0.49f, ROOF_CLAY);
+    if (s_openHall != &kWorkshop) DrawWorkshopAwning();
     for (int i = 0; i < 4; ++i) {
         const float x = -12.4f + 3.6f * i;
         TimberColumn(x, YARD_Y, -32.4f, YARD_Y + 2.34f, 0.135f);
@@ -1665,6 +1774,15 @@ static void DrawDinh(void)
         Box(17.0f, beam - 0.08f, -21.0f, 12.1f, 0.28f, 0.30f, kWood);
         Box(17.0f, beam - 0.08f, -28.8f, 12.1f, 0.28f, 0.30f, kWood);
         Box(17.0f, floor + 0.08f, -29.03f, 11.8f, 0.20f, 0.35f, kWood);
+        const Color seasonedWood = {134, 108, 85, 255};
+        for (int bay = -1; bay <= 1; ++bay) {
+            const float cx = 17.0f + bay * 3.75f;
+            const float panelWidth = bay == 0 ? 3.58f : 3.02f;
+            FinishBox(TEX_PLANK, cx, floor + 0.32f, -29.01f, panelWidth, 1.09f, 0.115f, seasonedWood, kWood);
+            Box(cx, floor + 1.42f, -28.94f, panelWidth + 0.11f, 0.10f, 0.18f, kWoodCut);
+            for (int slat = -4; slat <= 4; ++slat)
+                Box(cx + slat * panelWidth / 10.0f, floor + 1.55f, -28.94f, 0.060f, 0.92f, 0.11f, kWood);
+        }
         Roof(17.0f, YARD_Y + 3.6f, -25.0f, 15.4f, 12.0f, 2.05f, ROOF_DINH);
     }
     if (!DrawArch(ARCH_DINH_ALTAR, (Vector3){17.0f, YARD_Y + 0.45f, -27.6f}, 0.0f, (Vector3){1, 1, 1})) {
@@ -1803,31 +1921,159 @@ static void DrawRegionalWater(void)
     }
 }
 
-static void DrawApproach(void)
+static Vector2 ApproachNormal(const Path *path)
 {
-    const Color road = PhaseColor((Color){156, 120, 86, 255});
-    const Vector2 focus = {s_focus.x, s_focus.z};
+    const Vector2 d = Vector2Subtract(path->b, path->a);
+    return Vector2Normalize((Vector2){d.y, -d.x});
+}
+
+static Vector2 ApproachJoin(int left, int right)
+{
+    const Vector2 a = ApproachNormal(&kApproach[left]), b = ApproachNormal(&kApproach[right]);
+    const Vector2 join = Vector2Normalize(Vector2Add(a, b));
+    const float width = (kApproach[left].halfWidth + kApproach[right].halfWidth) * 0.5f;
+    return Vector2Scale(join, width / fmaxf(0.76f, Vector2DotProduct(join, b)));
+}
+
+static Model CreateApproachModel(void)
+{
+    enum { BANDS = 7, LEGS = sizeof(kApproach) / sizeof(kApproach[0]) };
+    static const float offsets[BANDS] = {-1.14f, -0.86f, -0.32f, 0.0f, 0.32f, 0.86f, 1.14f};
+    static const unsigned char opacity[BANDS] = {0, 224, 251, 237, 251, 224, 0};
+    int steps[LEGS];
+    int rows = 1;
+    for (int i = 0; i < LEGS; ++i) {
+        steps[i] = (int)ceilf(Vector2Distance(kApproach[i].a, kApproach[i].b) / 2.45f);
+        rows += steps[i];
+    }
+
+    Mesh mesh = {0};
+    mesh.vertexCount = rows * BANDS;
+    mesh.triangleCount = (rows - 1) * (BANDS - 1) * 2;
+    if (mesh.vertexCount > UINT16_MAX) return (Model){0};
+    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+
+    int row = 0;
+    float distance = 0.0f;
+    for (int leg = 0; leg < LEGS; ++leg) {
+        const Path *path = &kApproach[leg];
+        const float length = Vector2Distance(path->a, path->b);
+        const Vector2 mid = Vector2Scale(ApproachNormal(path), path->halfWidth);
+        const Vector2 from = leg > 0 ? ApproachJoin(leg - 1, leg) : mid;
+        const Vector2 to = leg + 1 < LEGS ? ApproachJoin(leg, leg + 1) : mid;
+        for (int j = leg == 0 ? 0 : 1; j <= steps[leg]; ++j, ++row) {
+            const float t = (float)j / steps[leg];
+            const Vector2 at = Vector2Lerp(path->a, path->b, t);
+            const Vector2 lateral = t < 0.5f ? Vector2Lerp(from, mid, Smooth(0.0f, 0.20f, t))
+                                            : Vector2Lerp(mid, to, Smooth(0.80f, 1.0f, t));
+            const float along = distance + length * t;
+            const float edgeWander = 0.043f * sinf(along * 0.46f) + 0.028f * sinf(along * 1.18f);
+            for (int band = 0; band < BANDS; ++band) {
+                const float u = offsets[band];
+                const Vector2 q = Vector2Add(at, Vector2Scale(lateral, u * (1.0f + edgeWander)));
+                const Vector3 ground = Grounded(q.x, q.y);
+                const int i = row * BANDS + band;
+                mesh.vertices[i * 3] = ground.x;
+                mesh.vertices[i * 3 + 1] = ground.y + 0.075f;
+                mesh.vertices[i * 3 + 2] = ground.z;
+                mesh.texcoords[i * 2] = u * 1.62f;
+                mesh.texcoords[i * 2 + 1] = along / 3.8f;
+                const bool wheelTrack = band == 2 || band == 4;
+                const float lighter = 0.5f + 0.5f * sinf(along * 0.16f + u);
+                const Color clay = ColorLerp((Color){134, 94, 71, 255}, (Color){175, 132, 93, 255}, lighter);
+                const Color stain = ColorBrightness(clay, wheelTrack ? -0.12f : 0.0f);
+                mesh.colors[i * 4] = stain.r;
+                mesh.colors[i * 4 + 1] = stain.g;
+                mesh.colors[i * 4 + 2] = stain.b;
+                const float fade = Smooth(0.0f, 8.0f, along);
+                mesh.colors[i * 4 + 3] = (unsigned char)(opacity[band] * fade);
+            }
+        }
+        distance += length;
+    }
+
+    unsigned short *index = mesh.indices;
+    for (int i = 0; i < rows - 1; ++i) {
+        for (int col = 0; col < BANDS - 1; ++col) {
+            const unsigned short a = (unsigned short)(i * BANDS + col);
+            const unsigned short b = (unsigned short)(a + 1);
+            const unsigned short c = (unsigned short)(a + BANDS);
+            const unsigned short d = (unsigned short)(c + 1);
+            *index++ = a; *index++ = c; *index++ = b;
+            *index++ = b; *index++ = c; *index++ = d;
+        }
+    }
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
+static void CreateApproachGrass(void)
+{
+    enum { GRASS_CAPACITY = 8000 };
+    MapMeadowPlacement *tufts = MemAlloc(GRASS_CAPACITY * sizeof(*tufts));
+    if (!tufts) return;
+
+    int count = 0;
     for (size_t i = 0; i < sizeof(kApproach) / sizeof(kApproach[0]); ++i) {
         const Path *path = &kApproach[i];
-        if (PointSegmentDistance(focus, path->a, path->b) > 590.0f) continue;
-        const Vector2 forward = Vector2Subtract(path->b, path->a);
-        const int count = (int)ceilf(Vector2Length(forward) / 3.5f);
-        const Vector2 side = Vector2Scale(Vector2Normalize((Vector2){forward.y, -forward.x}), path->halfWidth);
-        for (int j = 0; j < count; ++j) {
-            const Vector2 a = Vector2Add(path->a, Vector2Scale(forward, (float)j / count));
-            const Vector2 b = Vector2Add(path->a, Vector2Scale(forward, (float)(j + 1) / count));
-            if (Vector2DistanceSqr(a, focus) > 610.0f * 610.0f) continue;
-            Vector3 al = Grounded(a.x + side.x, a.y + side.y);
-            Vector3 ar = Grounded(a.x - side.x, a.y - side.y);
-            Vector3 bl = Grounded(b.x + side.x, b.y + side.y);
-            Vector3 br = Grounded(b.x - side.x, b.y - side.y);
-            al.y += 0.061f;
-            ar.y += 0.061f;
-            bl.y += 0.061f;
-            br.y += 0.061f;
-            DrawTriangle3D(al, ar, bl, road);
-            DrawTriangle3D(ar, br, bl, road);
+        const Vector2 normal = ApproachNormal(path);
+        const int steps = (int)ceilf(Vector2Distance(path->a, path->b) / 2.6f);
+        for (int j = 0; j < steps && count < GRASS_CAPACITY; ++j) {
+            for (int lane = 0; lane < 8 && count < GRASS_CAPACITY; ++lane) {
+                const uint32_t seed = 5701u + (uint32_t)i * 25411u + (uint32_t)j * 101u + (uint32_t)lane * 13u;
+                const float t = (j + UnitHash(seed + 501u)) / steps;
+                const Vector2 center = Vector2Lerp(path->a, path->b, t);
+                const float stride = path->halfWidth + 0.92f + 3.3f * (float)(lane / 2)
+                                   + 2.4f * UnitHash(seed + 88u);
+                const Vector2 at = Vector2Add(center, Vector2Scale(normal, ((lane & 1) ? -1.0f : 1.0f) * stride));
+                if (InsideVillageTerrain(at.x, at.y) || OnApproach(at.x, at.y, path->halfWidth + 0.7f)) continue;
+
+                const float patch = 0.57f + 0.25f * sinf(at.x * 0.15f + at.y * 0.26f)
+                                             * cosf(at.x * 0.21f - at.y * 0.06f);
+                if (UnitHash(seed) > patch) continue;
+                Vector3 ground, slope;
+                SampleGroundSurfaceLamKinhMap(at.x, at.y, &ground, &slope);
+                if (slope.y < 0.72f || GetWaterInfoLamKinhMap(at.x, at.y, NULL, NULL)) continue;
+                const float height = 0.23f + 0.24f * UnitHash(seed + 97u);
+                const float radius = 0.13f + 0.16f * UnitHash(seed + 311u);
+                tufts[count++] = VillageTuft(ground, height, radius, seed);
+            }
         }
+    }
+    s_approachGrass = MapProp_CreateMeadow(tufts, count, (MapMeadowStyle){
+        .rootColor = {44, 63, 32, 255},
+        .tipColor = {109, 131, 69, 255},
+        .bladesPerClump = 7,
+        .bladeSegments = 3,
+        .bladeWidthScale = 0.088f,
+        .chunkSize = 12.0f,
+        .lodDistance = 28.0f,
+        .midLodDistance = 14.0f,
+        .drawDistance = 95.0f,
+        .shadowDistance = 12.0f,
+        .growthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
+        .botanicalVariation = 0.72f,
+    });
+    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: approachGrass=%d", s_approachGrass.ready ? count : 0);
+    MemFree(tufts);
+}
+
+static void DrawApproach(void)
+{
+    if (s_approachModel.meshCount > 0) {
+        BeginVillageReceiver(s_villageApproach, false);
+        DrawVillageMesh(s_approachModel, PhaseColor(WHITE), s_villageApproach.shader);
+        if (s_villageApproach.shader.id) EndShaderMode();
     }
     const Vector3 entrance = BaiDau_GetLamKinhEntrance();
     if (Vector3DistanceSqr(entrance, s_focus) < 580.0f * 580.0f) {
@@ -1997,6 +2243,8 @@ static void DrawVillageShadowCasters(Shader depth, void *user)
         if (s_rice.ready) MapProp_DrawMeadowShadowCasters(&s_rice, (Vector3){0},
                                                           s_time, s_flora.windDirection, 0.35f);
     }
+    if (s_approachGrass.ready)
+        MapProp_DrawMeadowShadowCasters(&s_approachGrass, (Vector3){0}, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
     if (s_forest.ready)
         MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
@@ -2023,6 +2271,8 @@ void InitLamKinhMap(void)
     s_villageTerrain = LoadVillageShader("#define BAI_DAU_TERRAIN 1\n", false);
     s_villageBatch = LoadVillageShader("#define BAI_DAU_BATCH 1\n", true);
     s_villageWater = LoadVillageShader("#define BAI_DAU_WATER 1\n", false);
+    s_villageApproach = LoadVillageShader("#define BAI_DAU_APPROACH 1\n", false);
+    s_villageRegion = LoadVillageShader("#define BAI_DAU_REGION 1\n", false);
     if (s_villageTerrain.shader.id)
         s_villageTerrain.shader.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(s_villageTerrain.shader, "terrainSoil");
     if (s_villageWater.shader.id) {
@@ -2043,6 +2293,12 @@ void InitLamKinhMap(void)
     if (s_ready) {
         s_terrainGrain = CreateTerrainGrain();
         s_villageRiver = CreateVillageRiver();
+        if (s_region.heights) {
+            s_approachModel = CreateApproachModel();
+            CreateApproachGrass();
+            if (s_approachModel.materialCount > 0 && s_tex[TEX_EARTH].id)
+                SetMaterialTexture(&s_approachModel.materials[0], MATERIAL_MAP_DIFFUSE, s_tex[TEX_EARTH]);
+        }
         if (s_terrainGrain.id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
         if (s_terrain.materialCount > 0) {
@@ -2110,6 +2366,7 @@ void UpdateLamKinhMap(float dt)
     if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
     s_time += dt;
     MapProp_ResetNatureRenderStats();
+    if (s_approachGrass.ready) MapProp_PrepareMeadow(&s_approachGrass, (Vector3){0});
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
@@ -2125,7 +2382,13 @@ void DrawLamKinhMap(void)
         const RegionTile *tile = &s_region.tiles[i];
         const float dx = eye.x - Clamp(eye.x, tile->minX, tile->maxX);
         const float dz = eye.z - Clamp(eye.z, tile->minZ, tile->maxZ);
-        if (dx * dx + dz * dz < 7800.0f * 7800.0f) DrawModel(tile->model, origin, 1.0f, tint);
+        const float distanceSq = dx*dx + dz*dz;
+        if (distanceSq >= 7800.0f * 7800.0f) continue;
+        if (distanceSq < 700.0f * 700.0f && s_villageRegion.shader.id) {
+            BeginVillageReceiver(s_villageRegion, false);
+            DrawVillageMesh(tile->model, tint, s_villageRegion.shader);
+            EndShaderMode();
+        } else DrawModel(tile->model, origin, 1.0f, tint);
     }
     BeginVillageReceiver(s_villageTerrain, false);
     DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
@@ -2170,6 +2433,8 @@ void DrawLamKinhMap(void)
         MapProp_DrawFloraSystem(&s_flora);
         if (s_rice.ready) MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, 0.078f);
     }
+    if (s_approachGrass.ready)
+        MapProp_DrawMeadow(&s_approachGrass, origin, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
     if (s_forest.ready) MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
 
@@ -2204,6 +2469,9 @@ void UnloadLamKinhMap(void)
     if (s_ready) UnloadModel(s_terrain);
     if (s_villageRiver.meshCount > 0) UnloadModel(s_villageRiver);
     s_villageRiver = (Model){0};
+    if (s_approachModel.meshCount > 0) UnloadModel(s_approachModel);
+    s_approachModel = (Model){0};
+    MapProp_UnloadMeadow(&s_approachGrass);
     if (s_dinhBanyan.meshCount) UnloadModel(s_dinhBanyan);
     if (s_riverBanyan.meshCount) UnloadModel(s_riverBanyan);
     if (s_guavaTree.meshCount) UnloadModel(s_guavaTree);

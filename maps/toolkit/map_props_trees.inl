@@ -1947,10 +1947,51 @@ static void Tree_BuildWeepingWillow(TreeMeshBuilder *b, TreeSkeleton *sk, int lo
     Tree_EmitTwigFan(b, leaderTip, 1.75f, 1.32f, &sk->lobes[capLobeIdx], 0.35f, 0.80f, lod, *rng);
 }
 
+// Fill the interior of each crown lobe with the same individual leaf
+// silhouettes used on the branch tips. Every LOD selects a subset of the
+// same leaf positions; no whole-crown cards or solid shells are needed.
+static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
+                                 int lod, unsigned int seed)
+{
+    const int leafCount = 150;
+    const int stride = lod == 0 ? 1 : lod == 1 ? 2 : 3;
+    const float lengthGain = lod == 0 ? 1.0f : lod == 1 ? 1.09f : 1.16f;
+    for (int i = 0; i < leafCount; i += stride)
+    {
+        unsigned int h = Nature_HashU32(seed + (unsigned int)i * 0x9e3779b9u);
+        const float vertical = Tree_NextRand(&h) * 2.0f - 1.0f;
+        const float azimuth = 2.0f * PI * Tree_NextRand(&h);
+        const float radius = 0.50f + 0.50f * cbrtf(Tree_NextRand(&h));
+        const float planar = radius * sqrtf(fmaxf(0.0f, 1.0f - vertical * vertical));
+        float sine, cosine;
+        Nature_FastSinCos(azimuth, &sine, &cosine);
+        const Vector3 origin = {
+            lobe->center.x + lobe->rx * planar * cosine,
+            lobe->center.y + lobe->ry * vertical * radius,
+            lobe->center.z + lobe->rz * planar * sine
+        };
+        const float heading = azimuth + (Tree_NextRand(&h) - 0.5f) * 2.83f;
+        Nature_FastSinCos(heading, &sine, &cosine);
+        const Vector3 forward = Vector3Normalize((Vector3){cosine, 1.10f * (Tree_NextRand(&h) - 0.52f), sine});
+        const float roll = (Tree_NextRand(&h) - 0.5f) * 1.45f;
+        const Vector3 up = Vector3Normalize((Vector3){-sine * roll, 1.0f, cosine * roll});
+        const float length = (0.37f + 0.24f * Tree_NextRand(&h)) * lengthGain;
+        const float shade = 0.23f + 0.45f * (vertical * 0.5f + 0.5f) + 0.19f * Tree_NextRand(&h);
+        Color base = Tree_LerpColor(lobe->colCore, lobe->colTip, shade);
+        Color tip = Tree_LerpColor(lobe->colCore, lobe->colTip, shade + 0.13f);
+        base.a = (unsigned char)(144.0f + 45.0f * radius);
+        tip.a = (unsigned char)(base.a + 18u);
+        Tree_EmitLeafBlade(b, origin, forward, up, length, length * 0.64f,
+                           TREE_CELL_OAK_BROADLEAF, 0.36f + 0.36f * Tree_NextRand(&h),
+                           radius, base, tip, false);
+    }
+}
+
 // Unified Sympodial Deciduous & Deadwood Builder:
 // Covers MEADOW_OAK, MEADOW_BIRCH, FROSTED_BIRCH, ARID_ACACIA, FROZEN_DEADWOOD
 static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeArchetype archetype, int lod, unsigned int *rng)
 {
+    const bool isValley = (archetype == MAP_TREE_VALLEY_BROADLEAF);
     const bool isPeach = (archetype == MAP_TREE_PEACH_BLOSSOM);
     const bool isBirch = (archetype == MAP_TREE_MEADOW_BIRCH || archetype == MAP_TREE_FROSTED_BIRCH);
     const bool isFrosted = (archetype == MAP_TREE_FROSTED_BIRCH);
@@ -1973,18 +2014,18 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
                                  : (isBirch ? TREE_CELL_BIRCH_SPRIG
                                             : (isAcacia ? TREE_CELL_ACACIA_LEAFLET : TREE_CELL_OAK_BROADLEAF));
 
-    const Color colCore = isPeach ? (Color){176, 82, 118, 255}
+    const Color colCore = isValley ? (Color){43, 67, 41, 255} : isPeach ? (Color){176, 82, 118, 255}
                                   : (isFrosted ? (Color){168, 108, 42, 255}
                                                : (isAcacia ? (Color){84, 96, 46, 255}
                                                            : (isBirch ? (Color){66, 114, 48, 255}
                                                                       : (Color){44, 88, 42, 255})));
-    const Color colTip = isPeach ? (Color){255, 206, 224, 255}
+    const Color colTip = isValley ? (Color){102, 130, 73, 255} : isPeach ? (Color){255, 206, 224, 255}
                                  : (isFrosted ? (Color){248, 194, 96, 255}
                                               : (isAcacia ? (Color){174, 182, 92, 255}
                                                           : (isBirch ? (Color){164, 218, 104, 255}
                                                                      : (Color){126, 188, 82, 255})));
 
-    const float trunkH = isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
+    const float trunkH = isValley ? 4.1f : isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
     const float baseR = isBirch ? 0.22f : (isAcacia ? 0.28f : (isPeach ? 0.34f : (isDead ? 0.38f : 0.42f)));
     const int rings = isDead ? ((lod == 0) ? 9 : 6) : 7;
     Vector3 spine[10];
@@ -2053,8 +2094,8 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
         const float r1Base = fmaxf(0.055f, rParent * 0.64f);
         const float r1Tip = fmaxf(0.024f, r1Base * 0.36f);
 
-        const float lobeRX = isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.52f));
-        const float lobeRY = isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.12f));
+        const float lobeRX = isValley ? 1.72f : isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.52f));
+        const float lobeRY = isValley ? 1.54f : isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.12f));
         const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){(mid.x + tip.x) * 0.5f, tip.y + lobeRY * 0.22f, (mid.z + tip.z) * 0.5f},
                                                  lobeRX, lobeRY, lobeRX, 0.76f, leafCell, colCore, colTip);
 
@@ -2131,7 +2172,14 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     if (isDead)
         return;
 
-    for (int ai = 0; ai < sk->anchorCount; ai++)
+    if (isValley)
+    {
+        for (int i = 0; i < sk->lobeCount; ++i)
+            Tree_EmitValleyCrown(b, &sk->lobes[i], lod, 11699u + (unsigned int)i * 5179u);
+    }
+
+    const int anchorStride = isValley && lod > 0 ? 2 : 1;
+    for (int ai = 0; ai < sk->anchorCount; ai += anchorStride)
     {
         const TreeTwigAnchor *a = &sk->anchors[ai];
         const TreeCanopyLobe *lobe = &sk->lobes[a->lobeGroup];
@@ -2340,7 +2388,7 @@ static bool Tree_HasGeometricFoliage(int archetype)
     return archetype == MAP_TREE_BAMBOO || archetype == MAP_TREE_PEACH_BLOSSOM ||
            archetype == MAP_TREE_WEEPING_WILLOW || archetype == MAP_TREE_MEADOW_OAK ||
            archetype == MAP_TREE_MEADOW_BIRCH || archetype == MAP_TREE_FROSTED_BIRCH ||
-           archetype == MAP_TREE_ARID_ACACIA;
+           archetype == MAP_TREE_ARID_ACACIA || archetype == MAP_TREE_VALLEY_BROADLEAF;
 }
 
 typedef struct

@@ -1460,6 +1460,7 @@ typedef enum
     MAP_TREE_FROZEN_DEADWOOD,       // Cổ mộc băng giá (Ancient leafless frost-rimmed alpine deadwood)
     MAP_TREE_ARID_ACACIA,           // Keo gai sa mạc (Wind-sculpted flat-topped desert acacia / tamarisk)
     MAP_TREE_COASTAL_PINE,          // Thông biển nghiêng gió (Wind-sheared coastal island pine)
+    MAP_TREE_VALLEY_BROADLEAF,      // Full rounded canopy for humid valley woodland.
     MAP_TREE_ARCHETYPE_COUNT
 } MapTreeArchetype;
 
