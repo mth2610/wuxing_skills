@@ -57,9 +57,85 @@ static MapMeadowPlacement VillageTuft(Vector3 position, float height, float radi
     return (MapMeadowPlacement){position, radius, height, 360.0f * UnitHash(seed), UnitHash(seed + 137u)};
 }
 
+static float VillageRectDistance(float x, float z, float cx, float cz, float width, float depth)
+{
+    const float dx = fmaxf(fabsf(x - cx) - width * 0.5f, 0.0f);
+    const float dz = fmaxf(fabsf(z - cz) - depth * 0.5f, 0.0f);
+    return hypotf(dx, dz);
+}
+
+// Rain drip line just outside a hall wall stays lush even inside the swept
+// yard rect; the yard exclusion would otherwise leave a bare ring.
+static bool VillageInDripRing(float x, float z)
+{
+    static const float halls[][4] = {
+        {20.0f, 33.0f, 11.0f, 9.0f}, {-7.0f, -39.0f, 12.0f, 9.0f},
+        {57.0f, 17.8f, 2.5f, 6.6f}, {28.0f, -24.6f, 4.4f, 5.2f},
+        {27.8f, 34.0f, 3.7f, 4.7f}, {17.0f, -25.0f, 13.7f, 9.5f},
+    };
+    for (size_t i = 0; i < sizeof(halls) / sizeof(halls[0]); ++i) {
+        const float d = VillageRectDistance(x, z, halls[i][0], halls[i][1], halls[i][2], halls[i][3]);
+        if (d > 0.2f && d < 2.6f) return true;
+    }
+    return false;
+}
+
+// Soil moisture proxy: base swale field + wet bands landward of the river
+// waterline and along the stream corridor.
+static float VillageMoisture(float x, float z)
+{
+    float moisture = 0.22f + 0.20f * (0.5f + 0.5f * sinf(x * 0.19f + z * 0.14f) * cosf(z * 0.12f));
+    const float bankDist = x - RiverBank(z);
+    moisture += 0.55f * (1.0f - Smooth(0.0f, 13.0f, bankDist)) * Smooth(-16.0f, -2.0f, bankDist);
+    moisture += 0.38f * (1.0f - Smooth(1.0f, 6.0f, fabsf(z - StreamZ(x)))) *
+                Smooth(-68.0f, -58.0f, x) * (1.0f - Smooth(-19.0f, -12.0f, x));
+    return Clamp(moisture, 0.0f, 1.0f);
+}
+
+// Acceptance probability for one grass candidate. Dry open ground stays
+// sparse; canopy drip zones, house drip lines and path verges go thick.
+static float VillageGrassDensity(float x, float z, float moisture)
+{
+    float density = 0.14f + 0.58f * moisture;
+    for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i) {
+        const float d = Vector2Distance((Vector2){x, z}, kBroadleafPosition[i]);
+        density += 0.34f * (1.0f - Smooth(0.55f, 1.12f, d / 5.0f));
+    }
+    for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
+        const float d = Vector2Distance((Vector2){x, z}, kBambooGroves[i]);
+        density += 0.26f * (1.0f - Smooth(0.55f, 1.12f, d / 2.6f));
+    }
+    static const float landmarks[][3] = {{2.0f, -18.8f, 6.0f}, {-60.6f, -35.3f, 5.0f}, {-52.1f, -75.0f, 3.5f}};
+    for (size_t i = 0; i < sizeof(landmarks) / sizeof(landmarks[0]); ++i) {
+        const float d = hypotf(x - landmarks[i][0], z - landmarks[i][1]);
+        density += 0.34f * (1.0f - Smooth(0.55f, 1.12f, d / landmarks[i][2]));
+    }
+    if (VillageInDripRing(x, z)) density += 0.38f;
+    float verge = 1.0e9f;
+    const Vector2 p = {x, z};
+    for (size_t i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); ++i)
+        verge = fminf(verge, PointSegmentDistance(p, kPaths[i].a, kPaths[i].b) - kPaths[i].halfWidth);
+    density += 0.16f * (1.0f - Smooth(0.3f, 1.6f, verge)) * Smooth(0.05f, 0.3f, verge);
+    const float hx = (x + 51.0f) / 35.0f;
+    const float hz = (z + 77.0f) / 34.0f;
+    density *= 0.55f + 0.45f * Smooth(0.25f, 1.0f, sqrtf(hx * hx + hz * hz));
+    return Clamp(density, 0.0f, 1.0f);
+}
+
+// Coherent multi-metre patch field: acceptance follows patches, so tufts
+// gather into natural colonies with bare ground between them instead of a
+// per-cell salt-and-pepper sprinkle at the same average density.
+static float VillagePatchNoise(float x, float z)
+{
+    const float a = sinf(x * 0.83f + 1.7f * sinf(z * 0.61f + x * 0.21f));
+    const float b = cosf(z * 0.97f + 1.5f * cosf(x * 0.53f - z * 0.18f));
+    const float c = sinf((x + z) * 0.37f + 1.3f * sinf(x * 0.29f));
+    return Clamp(0.5f + 0.34f * a + 0.30f * b * c + 0.12f * a * b, 0.0f, 1.0f);
+}
+
 static void CreateVillageFlora(void)
 {
-    enum { GRASS_LIMIT = 22000, REED_LIMIT = 740, SHRUB_LIMIT = 128 };
+    enum { GRASS_LIMIT = 32000, REED_LIMIT = 740, SHRUB_LIMIT = 128 };
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
@@ -68,21 +144,37 @@ static void CreateVillageFlora(void)
     int shrubCount = 0;
 
     if (grass) {
-        const float spacing = 0.84f;
-        for (int row = 0; row < 219 && grassCount < GRASS_LIMIT; ++row) {
-            for (int col = 0; col < 171 && grassCount < GRASS_LIMIT; ++col) {
+        // Ecological density field, not a uniform sprinkle: thick only where
+        // the village is wet or sheltered (river bank, stream corridor, tree
+        // drip zones, house drip lines, path verges), sparse on dry open
+        // ground and the guava hill, absent from trampled yards/paths.
+        const float spacing = 0.72f;
+        for (int row = 0; row < 255 && grassCount < GRASS_LIMIT; ++row) {
+            for (int col = 0; col < 200 && grassCount < GRASS_LIMIT; ++col) {
                 const uint32_t seed = (uint32_t)(row * 373 + col + 953);
                 const float x = -66.0f + spacing * (col + UnitHash(seed));
                 const float z = -93.0f + spacing * (row + UnitHash(seed + 413u));
-                if (!VillageFoliageClear(x, z, -0.17f) || InYard(x, z, 73.5f, 16.0f, 7.5f, 153.0f)) continue;
-                const float patina = 0.61f + 0.24f * sinf(x * 0.47f - z * 0.17f) * cosf(z * 0.24f);
-                if (UnitHash(seed + 987u) > patina) continue;
+                if (InYard(x, z, 73.5f, 16.0f, 7.5f, 153.0f)) continue;
+                const bool drip = VillageInDripRing(x, z);
+                if (!VillageFoliageClear(x, z, 0.30f)) {
+                    if (!drip) continue;
+                    // Drip-line override still respects the worn path shoulder.
+                    bool onPath = false;
+                    const Vector2 p = {x, z};
+                    for (size_t i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); ++i)
+                        if (PointSegmentDistance(p, kPaths[i].a, kPaths[i].b) < kPaths[i].halfWidth + 0.15f) onPath = true;
+                    if (onPath) continue;
+                }
+                const float moisture = VillageMoisture(x, z);
+                const float patch = VillagePatchNoise(x, z);
+                const float density = VillageGrassDensity(x, z, moisture);
+                if (UnitHash(seed + 987u) > density * (0.35f + 0.85f * patch)) continue;
                 Vector3 ground;
                 if (!SampleFertileGround(x, z, &ground)) continue;
-                const float lush = 0.5f + 0.5f * sinf(x * 0.19f + z * 0.14f) * cosf(z * 0.12f);
-                const float stem = 0.25f + 0.08f * lush + 0.20f * UnitHash(seed + 632u);
+                const float stem = Lerp(0.17f, 0.52f, moisture) + 0.14f * UnitHash(seed + 632u);
                 const float patchHeight = NearBankEvent(x, z) ? 0.78f : 1.0f;
-                grass[grassCount++] = VillageTuft(ground, stem * patchHeight, 0.12f + 0.15f * UnitHash(seed + 573u), seed);
+                const float radius = 0.17f + 0.17f * moisture + 0.12f * UnitHash(seed + 573u);
+                grass[grassCount++] = VillageTuft(ground, stem * patchHeight, radius, seed);
             }
         }
     }
@@ -133,19 +225,19 @@ static void CreateVillageFlora(void)
     }
 
     s_flora = MapProp_CreateFloraSystem(grass, grassCount, reeds, reedCount, NULL, NULL, 0, (MapFloraStyle){
-        .grassRootColor = {44, 63, 32, 255},
-        .grassTipColor = {105, 129, 69, 255},
-        .bladesPerClump = 8,
+        .grassRootColor = {31, 47, 24, 255},
+        .grassTipColor = {74, 94, 52, 255},
+        .bladesPerClump = 7,
         .bladeSegments = 4,
-        .bladeWidthScale = 0.088f,
-        .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
-        .lodDistance = 30.0f,
-        .midLodDistance = 16.0f,
-        .drawDistance = 108.0f,
-        .shadowDistance = 19.0f,
-        .reedRootColor = {37, 54, 24, 255},
-        .reedTipColor = {133, 154, 78, 255},
-        .botanicalVariation = 1.0f,
+        .bladeWidthScale = 0.12f,
+        .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
+        .lodDistance = 38.0f,
+        .midLodDistance = 26.0f,
+        .drawDistance = 118.0f,
+        .shadowDistance = 22.0f,
+        .reedRootColor = {31, 45, 21, 255},
+        .reedTipColor = {92, 110, 58, 255},
+        .botanicalVariation = 0.75f,
         .enableCoLauPlumes = true,
         .coLauOnReeds = true,
         .coLauPlumeDensity = 0.68f,
@@ -180,8 +272,8 @@ static void CreateRice(void)
         }
     }
     s_rice = MapProp_CreateMeadow(rice, count, (MapMeadowStyle){
-        .rootColor = {60, 72, 30, 255},
-        .tipColor = {163, 178, 82, 255},
+        .rootColor = {50, 62, 27, 255},
+        .tipColor = {126, 140, 68, 255},
         .bladesPerClump = 4,
         .bladeSegments = 3,
         .bladeWidthScale = 0.11f,

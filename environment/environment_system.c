@@ -673,6 +673,22 @@ void Environment_SetFogConfig(EnvFogConfig config)
     EnvCommitProfile(s_ambientColor,s_sunColor,s_shadowColor,s_sunDirection,p);
 }
 
+AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct)
+{
+    AtmosphereProfile p = EnvWithFog(s_atmosphereProfile, fog);
+    const float density = isfinite(fog.density) && fog.density > 0.0f ? fog.density : 0.0f;
+    const float scale = isfinite(direct) ? EnvCloudClamp(direct, 0.0f, 4.0f, 1.0f) : 1.0f;
+    p.optics.mieScattering = EnvCloudClamp(density * 0.45f * (0.8f + 0.2f * scale), 0.0015f, 0.008f, 0.002f);
+    p.optics.mieAnisotropy = 0.80f;
+    p.density.heightFalloff = 0.24f;
+    p.density.baseAltitude = -1.5f;
+    p.density.enableSigmoidLayer = p.enabled;
+    p.density.layerAltitude = 2.4f;
+    p.density.layerThickness = 3.4f;
+    p.density.layerDensity = density * 0.5f;
+    return EnvSanitizeAtmosphere(p);
+}
+
 AtmosphereProfile Environment_GetAtmosphereProfile(void) { return s_atmosphereProfile; }
 void Environment_SetAtmosphereProfile(const AtmosphereProfile *profile)
 {

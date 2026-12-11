@@ -34,6 +34,11 @@ uniform sampler2D texture0;
 uniform vec4 colDiffuse;
 uniform vec3 u_villageLightDir;
 uniform float u_villageShadowStrength;
+uniform vec3 u_villageSunColor;
+uniform vec3 u_villageSkyAmbient;
+uniform vec3 u_villageGroundAmbient;
+uniform vec3 u_villageUpView;
+
 
 out vec4 finalColor;
 
@@ -71,15 +76,17 @@ void main()
 #ifdef BAI_DAU_TERRAIN
     vec2 p = fragUV;
     float cover = fbm2(p * 0.105);
-    float speckles = vnoise(p * 1.25);
-    float breakup = (cover - 0.5) * 0.32 + (speckles - 0.5) * 0.16;
+    vec2 speckleWidth = fwidth(p * 1.25);
+    float grainFade = 1.0 - smoothstep(0.35, 1.40, max(speckleWidth.x, speckleWidth.y));
+    float speckles = mix(0.5, vnoise(p * 1.25), grainFade);
+    float breakup = (cover - 0.5) * 0.40 + (speckles - 0.5) * 0.20;
     float soil = smoothstep(0.23, 0.73, fragSurfaceData.x + breakup);
     float wet = clamp(fragSurfaceData.y + breakup * 0.45, 0.0, 1.0);
     vec3 turf = texture(texture0, p / 3.8).rgb;
     vec3 earthSample = texture(terrainSoil, p / 3.1).rgb;
     float earthGrain = dot(earthSample, vec3(0.2126, 0.7152, 0.0722));
     vec3 dryEarth = vec3(0.79 + earthGrain * 0.43) + vec3(0.034, 0.002, -0.041);
-    vec3 material = mix(turf * mix(vec3(0.80, 0.84, 0.73), vec3(1.09, 1.04, 0.97), cover),
+    vec3 material = mix(turf * mix(vec3(0.68, 0.74, 0.62), vec3(1.00, 0.97, 0.90), cover),
                         dryEarth, soil);
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * material * (1.0 - wet * 0.28), 1.0);
 #elif defined(BAI_DAU_WATER)
@@ -114,9 +121,38 @@ void main()
     float dynamicCoverage;
     float shadow = MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, normal,
                                           u_villageLightDir, dynamicCoverage);
+    // Story-phase diffuse + hemispheric sky/ground ambient. The CPU bake now
+    // carries only residual grounding; direction follows the live phase sun
+    // (u_villageLightDir is view-space, and the derivative normal is oriented
+    // toward the camera). Shadows attenuate direct light only, preserving
+    // sky ambient. No cloud-shadow sampler here by design: adding a fifth
+    // sampler to this shader broke the shadowMap binding under rlvk
+    // (measured: shadows vanished map-wide, returned when removed). Toolkit
+    // receivers (trees, flora, rocks) still sample the shared cloud field.
+    vec3 litNormal = normal;
+    vec3 toCam = normalize(-fragPosition);
+    if (dot(litNormal, toCam) < 0.0) litNormal = -litNormal;
+    float ndl = max(dot(litNormal, u_villageLightDir), 0.0);
+    float upFacing = clamp(dot(litNormal, u_villageUpView) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 hemi = mix(u_villageGroundAmbient, u_villageSkyAmbient, upFacing);
+    vec3 lightMul = hemi * 0.50
+                  + u_villageSunColor * (ndl * shadow * u_villageShadowStrength * 2.3)
+                  + vec3(0.10);
+#ifdef BAI_DAU_TERRAIN
+    vec3 halfVec = normalize(u_villageLightDir + toCam);
+    float wetSpec = pow(max(dot(litNormal, halfVec), 0.0), 24.0) * wet * 0.20;
+    lightMul += u_villageSunColor * wetSpec * shadow;
+    float steep = smoothstep(0.78, 0.42, dot(litNormal, u_villageUpView));
+    color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);
+#endif
+#ifdef BAI_DAU_REGION
+    // Regional vertex colors keep a reduced baked slope term for the distant
+    // unlit tiles, so the shader diffuse contributes at half strength here.
+    lightMul = mix(vec3(1.0), lightMul, 0.5);
+#endif
 #ifdef BAI_DAU_WATER
     finalColor = vec4(RiverSurface(color.rgb, shadow) * mix(0.71, 1.0, shadow), 1.0);
 #else
-    finalColor = vec4(color.rgb * mix(1.0 - u_villageShadowStrength, 1.0, shadow), color.a);
+    finalColor = vec4(color.rgb * lightMul, color.a);
 #endif
 }

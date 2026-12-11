@@ -7,6 +7,7 @@
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "post_process/post_fx.h"
 #include "raymath.h"
 #include "rlgl.h"
 
@@ -151,6 +152,22 @@ static const BaiDauLighting kLighting[] = {
     {{34, 45, 54, 255}, {102, 122, 141, 255}, {96, 110, 131, 255}, {115, 133, 150, 255}, {-0.32f, -0.61f, 0.70f}, 0.24f, 38.0f, 145.0f, 0.035f, 0.49f},
 };
 
+// Phase order matches kLighting/story time: dawn, morning, noon, afternoon,
+// dusk, night, midnight. Night phases lower the bloom threshold so water and
+// sky-disc glints glow; daytime thresholds stay above diffuse surfaces.
+static const PostFXMapProfile kPostProfiles[7] = {
+    {.enabled = true, .exposure = 1.06f, .contrast = 1.05f, .saturation = 1.02f, .bloomIntensity = 0.30f, .bloomThreshold = 1.05f, .bloomKnee = 0.45f, .bloomScatter = 0.70f, .hueRestore = 0.35f, .gtaoStrength = 0.50f, .shadowTint = {0.94f, 0.97f, 1.06f}, .highlightTint = {1.07f, 1.00f, 0.88f}, .gtaoTint = {0.74f, 0.74f, 0.62f}},
+    {.enabled = true, .exposure = 1.03f, .contrast = 1.06f, .saturation = 1.03f, .bloomIntensity = 0.22f, .bloomThreshold = 1.18f, .bloomKnee = 0.38f, .bloomScatter = 0.60f, .hueRestore = 0.30f, .gtaoStrength = 0.50f, .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.72f, 0.75f, 0.62f}},
+    {.enabled = true, .exposure = 1.00f, .contrast = 1.07f, .saturation = 1.04f, .bloomIntensity = 0.16f, .bloomThreshold = 1.30f, .bloomKnee = 0.35f, .bloomScatter = 0.50f, .hueRestore = 0.25f, .gtaoStrength = 0.46f, .shadowTint = {0.94f, 0.99f, 1.04f}, .highlightTint = {1.03f, 1.01f, 0.95f}, .gtaoTint = {0.74f, 0.76f, 0.66f}},
+    {.enabled = true, .exposure = 1.04f, .contrast = 1.06f, .saturation = 1.03f, .bloomIntensity = 0.24f, .bloomThreshold = 1.15f, .bloomKnee = 0.40f, .bloomScatter = 0.62f, .hueRestore = 0.32f, .gtaoStrength = 0.50f, .shadowTint = {0.92f, 0.97f, 1.06f}, .highlightTint = {1.06f, 1.01f, 0.90f}, .gtaoTint = {0.73f, 0.74f, 0.61f}},
+    {.enabled = true, .exposure = 1.10f, .contrast = 1.04f, .saturation = 0.99f, .bloomIntensity = 0.34f, .bloomThreshold = 0.98f, .bloomKnee = 0.50f, .bloomScatter = 0.72f, .hueRestore = 0.40f, .gtaoStrength = 0.48f, .shadowTint = {0.88f, 0.94f, 1.08f}, .highlightTint = {1.09f, 0.99f, 0.84f}, .gtaoTint = {0.68f, 0.66f, 0.58f}},
+    {.enabled = true, .exposure = 1.18f, .contrast = 1.02f, .saturation = 0.94f, .bloomIntensity = 0.50f, .bloomThreshold = 0.82f, .bloomKnee = 0.55f, .bloomScatter = 0.78f, .hueRestore = 0.45f, .gtaoStrength = 0.44f, .shadowTint = {0.84f, 0.92f, 1.12f}, .highlightTint = {1.08f, 0.99f, 0.85f}, .gtaoTint = {0.58f, 0.66f, 0.84f}},
+    {.enabled = true, .exposure = 1.22f, .contrast = 1.03f, .saturation = 0.90f, .bloomIntensity = 0.55f, .bloomThreshold = 0.78f, .bloomKnee = 0.58f, .bloomScatter = 0.80f, .hueRestore = 0.50f, .gtaoStrength = 0.44f, .shadowTint = {0.82f, 0.90f, 1.14f}, .highlightTint = {1.07f, 0.98f, 0.86f}, .gtaoTint = {0.55f, 0.63f, 0.85f}},
+};
+static const float kGodRayByPhase[7] = {0.90f, 0.60f, 0.35f, 0.55f, 0.95f, 0.25f, 0.15f};
+static const float kCloudStrengthByPhase[7] = {0.34f, 0.38f, 0.42f, 0.38f, 0.30f, 0.18f, 0.0f};
+static const float kMistDensityByPhase[7] = {1.30f, 0.80f, 0.45f, 0.70f, 1.15f, 1.50f, 1.80f};
+
 static const Color kWood = {93, 65, 49, 255};
 static const Color kWoodCut = {141, 106, 72, 255};
 static const Color kWattle = {153, 126, 86, 255};
@@ -167,6 +184,11 @@ static MapMeadowSurface s_approachGrass;
 static Texture2D s_terrainGrain;
 static RegionTerrain s_region;
 static MapTreeSystem s_forest;
+static MapSkyDome s_sky;
+static Model s_regionalRiver;
+static LocalFogVolume s_mistBase[8];
+static int s_mistIds[8];
+static int s_mistCount;
 static bool s_ready;
 static int s_phase = 1;
 static float s_time;
@@ -436,7 +458,7 @@ static VillageSoil SampleVillageSoil(float x, float z)
 static Color LandColor(float x, float y, float z, VillageSoil soil)
 {
     const float grain = 0.5f + 0.15f * sinf(x * 0.29f + z * 0.21f) + 0.13f * cosf(z * 0.47f - x * 0.16f);
-    Color color = ColorLerp((Color){83, 103, 64, 255}, (Color){131, 141, 88, 255}, grain);
+    Color color = ColorLerp((Color){64, 82, 50, 255}, (Color){102, 113, 68, 255}, grain);
     color = ColorLerp(color, (Color){125, 125, 97, 255}, Smooth(4.0f, 14.0f, y) * 0.58f);
     color = ColorLerp(color, (Color){141, 130, 103, 255}, soil.stream);
     const float southRoad = Smooth(34.0f, 88.0f, z);
@@ -444,7 +466,7 @@ static Color LandColor(float x, float y, float z, VillageSoil soil)
     color = ColorLerp(color, ColorBrightness(earth, -soil.track * 0.08f), soil.road);
     const float rice = Smooth(64.0f, 79.0f, x) * (1.0f - Smooth(80.0f, 106.0f, fabsf(z)));
     const float rows = Smooth(0.05f, 0.93f, 0.5f + 0.5f * sinf((z + 0.037f * x) * 0.51f));
-    color = ColorLerp(color, ColorLerp((Color){95, 109, 65, 255}, (Color){134, 145, 74, 255}, rows), rice);
+    color = ColorLerp(color, ColorLerp((Color){80, 94, 56, 255}, (Color){110, 120, 62, 255}, rows), rice);
     return ColorLerp(color, (Color){139, 124, 100, 255}, soil.bank * 0.91f);
 }
 
@@ -498,7 +520,9 @@ static Color RegionColor(float x, float y, float z, Vector3 normal)
     color = ColorLerp(color, forestFloor, canopy * 0.74f);
     color = ColorLerp(color, (Color){138, 127, 98, 255}, 0.46f * (1.0f - Smooth(-21.0f, -1.0f, y)));
     const float sun = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
-    return ColorLerp(ColorTint(color, (Color){171, 192, 205, 255}), color, sun);
+    // Reduced baked slope term: near tiles get shader diffuse on top, distant
+    // unlit tiles (default shader) still keep some form from this bake.
+    return ColorLerp(ColorTint(color, (Color){171, 192, 205, 255}), color, 0.45f + 0.55f * sun);
 }
 
 static bool InsideVillageTerrain(float x, float z)
@@ -556,7 +580,7 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
                 mesh.normals[i * 3] = normal.x;
                 mesh.normals[i * 3 + 1] = normal.y;
                 mesh.normals[i * 3 + 2] = normal.z;
-                const float shaded = Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
+                const float shaded = 0.70f + 0.30f * Clamp(Vector3DotProduct(normal, (Vector3){0.49f, 0.70f, -0.51f}), 0.0f, 1.0f);
                 color = ColorLerp(ColorTint(color, (Color){199, 211, 216, 255}), color, Lerp(shaded, 1.0f, blend));
             }
             mesh.colors[i * 4] = color.r;
@@ -596,7 +620,7 @@ static Texture2D CreateTerrainGrain(void)
         mean /= count;
         for (int i = 0; i < count; ++i) {
             const float luma = 0.23f * texels[i].r + 0.63f * texels[i].g + 0.14f * texels[i].b;
-            const unsigned char grain = (unsigned char)Clamp(228.0f + 0.91f * (luma - mean), 164.0f, 255.0f);
+            const unsigned char grain = (unsigned char)Clamp(205.0f + 1.45f * (luma - mean), 120.0f, 255.0f);
             texels[i] = (Color){grain, grain, grain, 255};
         }
         Image detail = {texels, source.width, source.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -811,6 +835,7 @@ static void CreateForest(void)
 typedef struct {
     Shader shader;
     int lightDir, strength, shadowMap, staticMap;
+    int sunColor, skyAmbient, groundAmbient, upView;
 } VillageShader;
 
 // DrawMesh iterates Raylib's twelve material slots.
@@ -832,8 +857,12 @@ static VillageShader LoadVillageShader(const char *defines, bool batch)
     const int lightDir = GetShaderLocation(shader, "u_villageLightDir");
     if (lightDir < 0) return (VillageShader){0};
     if (!batch) MapShadow_ConfigureShader(shader);
+    // No cloud-shadow sampler on the village shader: a fifth sampler broke
+    // the shadowMap binding under rlvk in captures (see bai_dau_village.fs).
     return (VillageShader){shader, lightDir, GetShaderLocation(shader, "u_villageShadowStrength"),
-        GetShaderLocation(shader, "shadowMap"), GetShaderLocation(shader, "staticShadowMap")};
+        GetShaderLocation(shader, "shadowMap"), GetShaderLocation(shader, "staticShadowMap"),
+        GetShaderLocation(shader, "u_villageSunColor"), GetShaderLocation(shader, "u_villageSkyAmbient"),
+        GetShaderLocation(shader, "u_villageGroundAmbient"), GetShaderLocation(shader, "u_villageUpView")};
 }
 
 static void BeginVillageReceiver(VillageShader receiver, bool batch)
@@ -847,6 +876,21 @@ static void BeginVillageReceiver(VillageShader receiver, bool batch)
     const float strength = 0.33f + 0.19f * Clamp(kLighting[s_phase].direct, 0.0f, 1.0f);
     SetShaderValue(receiver.shader, receiver.lightDir, &light, SHADER_UNIFORM_VEC3);
     SetShaderValue(receiver.shader, receiver.strength, &strength, SHADER_UNIFORM_FLOAT);
+    // Phase lighting for the shader diffuse/hemisphere term. Sun color carries
+    // no direct scale here: `strength` already folds phase direct intensity.
+    const Color sun = kLighting[s_phase].sun;
+    const Vector3 sunColor = {sun.r / 255.0f, sun.g / 255.0f, sun.b / 255.0f};
+    const Color skyAmbient = Environment_GetSkyAmbient();
+    const Color groundAmbient = Environment_GetGroundAmbient();
+    const Vector3 skyColor = {skyAmbient.r / 255.0f, skyAmbient.g / 255.0f, skyAmbient.b / 255.0f};
+    const Vector3 groundColor = {groundAmbient.r / 255.0f, groundAmbient.g / 255.0f, groundAmbient.b / 255.0f};
+    Vector3 upView = Vector3Transform((Vector3){0.0f, 1.0f, 0.0f}, transform);
+    const float upLength = Vector3Length(upView);
+    if (upLength > 0.0001f) upView = Vector3Scale(upView, 1.0f / upLength);
+    if (receiver.sunColor >= 0) SetShaderValue(receiver.shader, receiver.sunColor, &sunColor, SHADER_UNIFORM_VEC3);
+    if (receiver.skyAmbient >= 0) SetShaderValue(receiver.shader, receiver.skyAmbient, &skyColor, SHADER_UNIFORM_VEC3);
+    if (receiver.groundAmbient >= 0) SetShaderValue(receiver.shader, receiver.groundAmbient, &groundColor, SHADER_UNIFORM_VEC3);
+    if (receiver.upView >= 0) SetShaderValue(receiver.shader, receiver.upView, &upView, SHADER_UNIFORM_VEC3);
     if (batch) {
         const Texture2D dynamic = EnvShadow_GetShadowMap(), fixed = EnvShadow_GetStaticShadowMap();
         const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -966,7 +1010,10 @@ static Color VillageFaceTint(Color tint, Vector3 normal)
 {
     const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, kLighting[s_phase].sunDirection));
     const float weight = fminf(1.0f, 0.30f + kLighting[s_phase].direct * 0.63f);
-    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse));
+    // Residual grounding only: bai_dau_village.fs computes phase diffuse and
+    // hemispheric ambient itself, so the bake keeps a faint contact term
+    // instead of full directional shading (which would double-shade).
+    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse) * 0.35f);
 }
 
 static void TexBox(int tex, float x, float y, float z, float w, float h, float d, Color tint)
@@ -1881,31 +1928,119 @@ static Model CreateVillageRiver(void)
     return LoadModelFromMesh(mesh);
 }
 
+static void UploadWaterUniforms(Vector3 eye)
+{
+    if (!s_villageWater.shader.id) return;
+    const BaiDauLighting light = kLighting[s_phase];
+    const Vector3 sky = {light.sky.r / 255.0f, light.sky.g / 255.0f, light.sky.b / 255.0f};
+    const Vector3 sun = Vector3Scale((Vector3){light.sun.r / 255.0f, light.sun.g / 255.0f,
+                                              light.sun.b / 255.0f}, light.direct);
+    const Vector3 toSun = Vector3Normalize(Vector3Negate(light.sunDirection));
+    const Shader shader = s_villageWater.shader;
+    SetShaderValue(shader, s_waterEye, &eye, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, s_waterSky, &sky, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, s_waterSun, &sun, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, s_waterToSun, &toSun, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, s_waterTime, &s_time, SHADER_UNIFORM_FLOAT);
+}
+
 static void DrawRiver(Vector3 eye)
 {
     if (s_villageRiver.meshCount > 0 && eye.x < 155.0f) {
         BeginVillageReceiver(s_villageWater, false);
-        if (s_villageWater.shader.id) {
-            const BaiDauLighting light = kLighting[s_phase];
-            const Vector3 sky = {light.sky.r / 255.0f, light.sky.g / 255.0f, light.sky.b / 255.0f};
-            const Vector3 sun = Vector3Scale((Vector3){light.sun.r / 255.0f, light.sun.g / 255.0f,
-                                                      light.sun.b / 255.0f}, light.direct);
-            const Vector3 toSun = Vector3Normalize(Vector3Negate(light.sunDirection));
-            const Shader shader = s_villageWater.shader;
-            SetShaderValue(shader, s_waterEye, &eye, SHADER_UNIFORM_VEC3);
-            SetShaderValue(shader, s_waterSky, &sky, SHADER_UNIFORM_VEC3);
-            SetShaderValue(shader, s_waterSun, &sun, SHADER_UNIFORM_VEC3);
-            SetShaderValue(shader, s_waterToSun, &toSun, SHADER_UNIFORM_VEC3);
-            SetShaderValue(shader, s_waterTime, &s_time, SHADER_UNIFORM_FLOAT);
-        }
+        UploadWaterUniforms(eye);
         DrawVillageMesh(s_villageRiver, PhaseColor(WHITE), s_villageWater.shader);
         if (s_villageWater.shader.id) EndShaderMode();
     }
 
 }
 
-static void DrawRegionalWater(void)
+static Vector2 RegionalSegmentNormal(int segment)
 {
+    const Vector2 delta = Vector2Subtract(kRegionalRiver[segment + 1], kRegionalRiver[segment]);
+    const Vector2 dir = Vector2Normalize(delta);
+    return (Vector2){-dir.y, dir.x};
+}
+
+// Miter-joined ribbon under the village water shader (fresnel, sun glint,
+// depth shoaling). Texcoord.x carries the same depth proxy as the village
+// river mesh so RiverSurface shoal fading matches both surfaces.
+static Model CreateRegionalRiver(void)
+{
+    enum { COLS = 9 };
+    const int pointCount = (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0]));
+    const float halfWidth = 114.0f;
+    Mesh mesh = {0};
+    mesh.vertexCount = pointCount * COLS;
+    mesh.triangleCount = (pointCount - 1) * (COLS - 1) * 2;
+    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+    const Color shallow = {96, 128, 122, 255};
+    const Color deep = {52, 92, 104, 255};
+    for (int i = 0; i < pointCount; ++i) {
+        Vector2 miter;
+        float scale = 1.0f;
+        if (i == 0) miter = RegionalSegmentNormal(0);
+        else if (i == pointCount - 1) miter = RegionalSegmentNormal(pointCount - 2);
+        else {
+            const Vector2 before = RegionalSegmentNormal(i - 1);
+            const Vector2 after = RegionalSegmentNormal(i);
+            const Vector2 join = Vector2Add(before, after);
+            const float len = Vector2Length(join);
+            miter = len > 0.0001f ? Vector2Scale(join, 1.0f / len) : after;
+            const float denom = Vector2DotProduct(miter, after);
+            scale = Clamp(1.0f / fmaxf(denom, 0.55f), 1.0f, 1.8f);
+        }
+        const Vector2 offset = Vector2Scale(miter, halfWidth * scale);
+        for (int j = 0; j < COLS; ++j) {
+            const float u = -1.0f + 2.0f * (float)j / (COLS - 1);
+            const float center = 1.0f - fabsf(u);
+            const int idx = i * COLS + j;
+            mesh.vertices[idx * 3] = kRegionalRiver[i].x + offset.x * u;
+            mesh.vertices[idx * 3 + 1] = REGIONAL_WATER_Y;
+            mesh.vertices[idx * 3 + 2] = kRegionalRiver[i].y + offset.y * u;
+            mesh.texcoords[idx * 2] = center * 2.2f;
+            mesh.texcoords[idx * 2 + 1] = 0.0f;
+            const Color base = ColorLerp(shallow, deep, center);
+            mesh.colors[idx * 4] = base.r;
+            mesh.colors[idx * 4 + 1] = base.g;
+            mesh.colors[idx * 4 + 2] = base.b;
+            mesh.colors[idx * 4 + 3] = 255;
+        }
+    }
+    unsigned short *index = mesh.indices;
+    for (int i = 0; i < pointCount - 1; ++i) {
+        for (int j = 0; j < COLS - 1; ++j) {
+            const unsigned short a = (unsigned short)(i * COLS + j);
+            const unsigned short b = (unsigned short)(a + 1);
+            const unsigned short c = (unsigned short)(a + COLS);
+            const unsigned short d = (unsigned short)(c + 1);
+            *index++ = a; *index++ = c; *index++ = b;
+            *index++ = b; *index++ = c; *index++ = d;
+        }
+    }
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
+static void DrawRegionalWater(Vector3 eye)
+{
+    if (s_regionalRiver.meshCount > 0) {
+        BeginVillageReceiver(s_villageWater, false);
+        UploadWaterUniforms(eye);
+        DrawVillageMesh(s_regionalRiver, kLighting[s_phase].propTint, s_villageWater.shader);
+        if (s_villageWater.shader.id) EndShaderMode();
+        return;
+    }
     const Color color = (s_phase >= 5) ? (Color){49, 80, 92, 255} : (Color){87, 133, 145, 255};
     for (size_t i = 0; i + 1 < sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0]); ++i) {
         const Vector2 p = kRegionalRiver[i];
@@ -2044,25 +2179,25 @@ static void CreateApproachGrass(void)
                 Vector3 ground, slope;
                 SampleGroundSurfaceLamKinhMap(at.x, at.y, &ground, &slope);
                 if (slope.y < 0.72f || GetWaterInfoLamKinhMap(at.x, at.y, NULL, NULL)) continue;
-                const float height = 0.23f + 0.24f * UnitHash(seed + 97u);
-                const float radius = 0.13f + 0.16f * UnitHash(seed + 311u);
+                const float height = 0.27f + 0.26f * UnitHash(seed + 97u);
+                const float radius = 0.20f + 0.16f * UnitHash(seed + 311u);
                 tufts[count++] = VillageTuft(ground, height, radius, seed);
             }
         }
     }
     s_approachGrass = MapProp_CreateMeadow(tufts, count, (MapMeadowStyle){
-        .rootColor = {44, 63, 32, 255},
-        .tipColor = {109, 131, 69, 255},
+        .rootColor = {31, 47, 24, 255},
+        .tipColor = {76, 96, 54, 255},
         .bladesPerClump = 7,
         .bladeSegments = 3,
-        .bladeWidthScale = 0.088f,
+        .bladeWidthScale = 0.12f,
         .chunkSize = 12.0f,
-        .lodDistance = 28.0f,
-        .midLodDistance = 14.0f,
-        .drawDistance = 95.0f,
-        .shadowDistance = 12.0f,
-        .growthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
-        .botanicalVariation = 0.72f,
+        .lodDistance = 36.0f,
+        .midLodDistance = 24.0f,
+        .drawDistance = 110.0f,
+        .shadowDistance = 14.0f,
+        .growthForm = MAP_MEADOW_GROWTH_GRASS,
+        .botanicalVariation = 0.60f,
     });
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: approachGrass=%d", s_approachGrass.ready ? count : 0);
     MemFree(tufts);
@@ -2181,13 +2316,34 @@ void BaiDau_SetStoryLighting(int phase)
     Environment_SetSunDirection(lighting->sunDirection);
     Environment_SetSunIntensity(lighting->direct);
     Environment_SetShadowColor((Color){21, 27, 33, 122});
-    Environment_SetFogConfig((EnvFogConfig){
+    const EnvFogConfig fog = {
         .color = lighting->sky,
         .start = lighting->fogNear,
         .end = lighting->fogFar,
         .density = lighting->fogDensity,
         .enabled = true,
-    });
+    };
+    Environment_SetFogConfig(fog);
+    const AtmosphereProfile atmosphere = Environment_DeriveAtmosphere(fog, lighting->direct);
+    Environment_SetAtmosphereProfile(&atmosphere);
+    VolumetricFog_SetGodRayIntensity(kGodRayByPhase[phase]);
+    const EnvCloudShadowConfig cloud = {
+        .enabled = phase != 6,
+        .strength = kCloudStrengthByPhase[phase],
+        .worldSize = 150.0f,
+        .planeHeight = 90.0f,
+        .coverage = 0.42f,
+        .softness = 0.30f,
+        .windSpeedScale = 0.70f,
+    };
+    Environment_SetCloudShadowConfig(&cloud);
+    PostFX_SetMapProfile(kPostProfiles[phase]);
+    for (int i = 0; i < s_mistCount; ++i) {
+        LocalFogVolume volume = s_mistBase[i];
+        volume.color = ColorLerp((Color){232, 236, 233, 255}, lighting->sky, 0.45f);
+        volume.density = s_mistBase[i].density * kMistDensityByPhase[phase];
+        FogVolume_Update(s_mistIds[i], &volume);
+    }
 }
 
 Color BaiDau_GetSkyColor(void)
@@ -2254,7 +2410,60 @@ void LamKinh_PrepareFrame(Camera3D camera)
     s_camera = camera;
     s_cameraValid = true;
     EnvShadow_SetFocus(camera.target, 38.0f);
+    // World-fixed static layer for the village core: without it, building
+    // shadows only exist inside the 38 m dynamic box around the camera
+    // target and wash out at its edge fade in wide views.
+    if (s_ready && EnvShadow_NeedsStaticCapture()) {
+        EnvShadow_BeginStaticCapture((Vector3){5.0f, 0.0f, -15.0f}, 105.0f);
+        if (EnvShadow_IsCapturing()) {
+            DrawVillageShadowCasters(EnvShadow_GetDepthShader(), NULL);
+            EnvShadow_EndStaticCapture();
+        }
+    }
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
+}
+
+// Persistent river/stream mist. Phase color/density are refreshed from
+// BaiDau_SetStoryLighting; base structs keep the authored density.
+static void CreateRiverMist(void)
+{
+    s_mistCount = 0;
+    static const float bankZ[] = {-68.0f, -44.0f, -20.0f, 4.0f, 28.0f, 52.0f};
+    for (size_t i = 0; i < sizeof(bankZ) / sizeof(bankZ[0]) && s_mistCount < 8; ++i) {
+        const float x = RiverBank(bankZ[i]) + 3.0f;
+        const float y = fmaxf(Grounded(x, bankZ[i]).y, WATER_Y) + 0.70f;
+        LocalFogVolume volume = {
+            .shape = FOG_SHAPE_CYLINDER,
+            .position = {x, y, bankZ[i]},
+            .extents = {9.0f, 0.55f, 13.0f},
+            .color = {232, 236, 233, 255},
+            .density = 0.050f,
+            .edgeSoftness = 0.92f,
+            .driftVelocity = {0.020f, 0.0f, 0.012f},
+            .active = true,
+        };
+        s_mistBase[s_mistCount] = volume;
+        s_mistIds[s_mistCount] = FogVolume_Create(&volume);
+        if (s_mistIds[s_mistCount] > 0) ++s_mistCount;
+    }
+    static const float streamX[] = {-38.0f, -52.0f};
+    for (size_t i = 0; i < sizeof(streamX) / sizeof(streamX[0]) && s_mistCount < 8; ++i) {
+        const float z = StreamZ(streamX[i]);
+        LocalFogVolume volume = {
+            .shape = FOG_SHAPE_CYLINDER,
+            .position = {streamX[i], Grounded(streamX[i], z).y + 0.55f, z},
+            .extents = {7.0f, 0.45f, 10.0f},
+            .color = {232, 236, 233, 255},
+            .density = 0.042f,
+            .edgeSoftness = 0.92f,
+            .driftVelocity = {0.015f, 0.0f, 0.018f},
+            .active = true,
+        };
+        s_mistBase[s_mistCount] = volume;
+        s_mistIds[s_mistCount] = FogVolume_Create(&volume);
+        if (s_mistIds[s_mistCount] > 0) ++s_mistCount;
+    }
+    TraceLog(LOG_INFO, "LAM_KINH_MIST: volumes=%d", s_mistCount);
 }
 
 void InitLamKinhMap(void)
@@ -2294,6 +2503,7 @@ void InitLamKinhMap(void)
         s_terrainGrain = CreateTerrainGrain();
         s_villageRiver = CreateVillageRiver();
         if (s_region.heights) {
+            s_regionalRiver = CreateRegionalRiver();
             s_approachModel = CreateApproachModel();
             CreateApproachGrass();
             if (s_approachModel.materialCount > 0 && s_tex[TEX_EARTH].id)
@@ -2321,6 +2531,8 @@ void InitLamKinhMap(void)
         CreateRice();
         CreateVillageStone();
         CreateVillageDebris();
+        s_sky = MapProp_CreateSkyDome();
+        CreateRiverMist();
     }
     HallShell(&kHome, true);
     HallShell(&kWorkshop, true);
@@ -2378,6 +2590,7 @@ void DrawLamKinhMap(void)
     const Vector3 origin = {0};
     const Color tint = kLighting[s_phase].propTint;
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    MapProp_DrawSkyDome(&s_sky);
     for (int i = 0; i < s_region.tileCount; ++i) {
         const RegionTile *tile = &s_region.tiles[i];
         const float dx = eye.x - Clamp(eye.x, tile->minX, tile->maxX);
@@ -2402,7 +2615,7 @@ void DrawLamKinhMap(void)
         DrawLandmarkTree(s_guavaTree);
     if (s_villageMesh.shader.id) EndShaderMode();
     if (s_region.heights) {
-        DrawRegionalWater();
+        DrawRegionalWater(eye);
         DrawApproach();
     } else DrawMountainSilhouette();
     if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
@@ -2465,8 +2678,21 @@ void UnloadLamKinhMap(void)
         EnvShadow_SetMapCasterCallback(NULL, NULL);
         Environment_ResetGroundBounceTint();
         VolumetricFog_SetDistantCoverage(1.0f);
+        PostFX_ClearMapProfile();
+        Environment_SetSunIntensity(1.0f);
+        Environment_SetCloudShadowConfig(NULL);
+        VolumetricFog_SetGodRayIntensity(1.0f);
+        const AtmosphereProfile restored = Environment_DeriveAtmosphere((EnvFogConfig){
+            .color = {30, 30, 40, 255}, .start = 200.0f, .end = 1200.0f,
+            .density = 0.001f, .enabled = false}, 1.0f);
+        Environment_SetAtmosphereProfile(&restored);
+        for (int i = 0; i < s_mistCount; ++i) FogVolume_Destroy(s_mistIds[i]);
+        s_mistCount = 0;
     }
     if (s_ready) UnloadModel(s_terrain);
+    MapProp_UnloadSkyDome(&s_sky);
+    if (s_regionalRiver.meshCount > 0) UnloadModel(s_regionalRiver);
+    s_regionalRiver = (Model){0};
     if (s_villageRiver.meshCount > 0) UnloadModel(s_villageRiver);
     s_villageRiver = (Model){0};
     if (s_approachModel.meshCount > 0) UnloadModel(s_approachModel);

@@ -116,6 +116,15 @@ typedef struct
 AtmosphereProfile Environment_GetAtmosphereProfile(void);
 void Environment_SetAtmosphereProfile(const AtmosphereProfile *profile);
 
+// Builds a tuned AtmosphereProfile from a legacy EnvFogConfig: color/start/end/
+// enabled/baseDensity come from the fog (same merge SetFogConfig performs), and
+// the density/optics side receives the tuned low-mist defaults the silent
+// engine profile lacks (sigmoid layer at 2.4 m, heightFalloff 0.24, Mie from
+// fog density). `direct` is the map's sun-intensity scale, folded into forward
+// scattering. A map that only calls SetFogConfig gets the merged fields but
+// keeps the untuned density profile; callers wanting the tuned stack set this.
+AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct);
+
 // Local Fog Volumes (props, map points, skill VFX). Main/render thread only.
 // Create/Spawn return 0 on invalid input or full pool. Transient duration must be > 0.
 // Persistent volumes require maxLifetime <= 0 and explicit Destroy/ClearAll.

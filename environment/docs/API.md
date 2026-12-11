@@ -178,6 +178,15 @@ void Environment_SetFogConfig(EnvFogConfig config);
 AtmosphereProfile Environment_GetAtmosphereProfile(void);
 void              Environment_SetAtmosphereProfile(const AtmosphereProfile *profile);
 
+// Tuned profile derived from a legacy EnvFogConfig (fog-authoritative fields
+// merged exactly like SetFogConfig, plus the low-mist density defaults the
+// silent engine profile lacks: sigmoid layer 2.4 m / 3.4 m, heightFalloff
+// 0.24, layerDensity = fog.density * 0.5, Mie scattering from fog density
+// scaled by the map's direct sun intensity). Maps that only call
+// SetFogConfig keep the untuned density side; set the derived profile when
+// the volumetric stack should match the authored fog.
+AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct);
+
 // --- Local Fog Volumes (Props, Map features, and Skill VFX) ---
 int                     FogVolume_Create(const LocalFogVolume *volume);
 void                    FogVolume_Update(int id, const LocalFogVolume *volume);
@@ -340,6 +349,7 @@ field using the Python standard library. It performs no runtime generation.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-11 | Muse | §4 `Environment_DeriveAtmosphere` tuned fog→atmosphere derivation | `environment/environment_system.c` (`EnvWithFog`/`EnvSanitizeAtmosphere`), `maps/worlds/bai_dau/bai_dau.c` consumer | Ground-truth |
 | 2026-10-09 | Codex | §2 real shadows on every tier and atomic target replacement | `environment/env_shadow.h`, `environment/env_shadow.c` | Ground-truth |
 | 2026-10-09 | Codex | §4 opt-in direct sun radiance scale | `environment/environment_system.h`, `environment/environment_system.c` | Ground-truth |
 | 2026-10-09 | Codex | §6 hemispheric irradiance helper | `environment/shaders/hemisphere_lighting.glsl` | Ground-truth |

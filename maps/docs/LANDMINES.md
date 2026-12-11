@@ -433,7 +433,26 @@
 - **Cause:** The lit tree and shrub lists use camera visibility and tree lists repeat trees across LOD boundaries. A sun-offset sphere tested against the camera also misses field casters whose actual light projection enters view.
 - **Rule:** Test vegetation against the uploaded light VP with bounds covering the caster mesh, decoded blade geometry and deformation. Keep one caster LOD per tree. See `map_props_trees.inl` and `map_props_meadow.inl`.
 
+### A map without a sky dome renders under a fixed clear color
+
+- **Symptom:** Bãi Dâu's dawn/noon/night story phases all sat under the same flat dark background while the fog color changed per phase — a visible seam where terrain fogged out to one color under a different sky.
+- **Cause:** `main.c` clears the scene target to a fixed color and the map never drew a sky. Fog only blends geometry toward the fog color; it never paints the sky above the horizon.
+- **Rule:** Every map draws `MapProp_CreateSkyDome()` first in its Draw (it reads the Environment frame lighting, so story-phase sun/ambient changes follow automatically), and sets a matching atmosphere color — `Environment_DeriveAtmosphere(fog, direct)` derives the tuned profile from the same `EnvFogConfig` the map already authors. Measured on the lake Kinh camera: sky mean luma 94.7 (flat clear) → 154.1 (dome) at matched framing.
+
+### Do not bake directional shading under a shader that computes diffuse
+
+- **Symptom:** Once `bai_dau_village.fs` gained phase diffuse + hemispheric ambient, faces away from the sun went doubly dark and terrain kept a fixed-direction shade even when the story sun moved to the opposite side.
+- **Cause:** The CPU bake (`VillageFaceTint`, terrain vertex-color shade with a hardcoded sun direction) already encoded N·L; adding shader diffuse on top multiplies the term twice.
+- **Rule:** When the fragment shader owns directional lighting, reduce the CPU bake to residual grounding (Bãi Dâu keeps ~35% of the face tint, ~30% slope modulation on terrain, half-strength region slope tint for the distant unlit tiles) and let the shader term follow the live sun uniform. Shadows then attenuate direct light only, which also keeps shadowed areas sky-lit instead of black.
+
+### A fifth sampler in a bespoke map shader can silently kill its shadow map (rlvk)
+
+- **Symptom:** Bãi Dâu lost every cast shadow map-wide (buildings, roofs, trees) while the dynamic shadow target verified populated (59,811 occupied texels) and the same scene rendered hard shadows with the previous shader file. Removing the cloud term from the fragment shader brought the shadows straight back in the same binary.
+- **Cause:** Declaring `uniform sampler2D u_cloudNoise` as an additional sampler in `bai_dau_village.fs` (already carrying texture0, terrainSoil, shadowMap, staticShadowMap) disturbed the shadowMap binding under rlvk's sampler rebasing; the receiver sampled a lit fallback and visibility stayed 1.0 everywhere. Toolkit receivers (`prop_lit`, ground splat, nature) carry the cloud sampler from the start and are unaffected — the trap is adding one to a shader whose bindings were established without it.
+- **Rule:** Do not add samplers to a shipping bespoke map shader without a same-camera shadow A/B capture. Bãi Dâu therefore does not sample cloud cover in the village shader; the shared cloud field still modulates toolkit receivers (trees, flora, rocks), and the large soft patches make the missing ground/building modulation hard to read. If village cloud cover is ever wanted, it needs its own backend-verified binding path, not a declaration added to this shader.
+
 ## Patch Log
 
+- 11/12/2026: Bãi Dâu visual AAA pass — sky dome/atmosphere derivation, shader-owned diffuse under reduced CPU bake, cloud-shadow coherence rule. Ground-truth from `maps/worlds/bai_dau/bai_dau.c`, `maps/toolkit/shaders/bai_dau_village.fs`, matched-camera captures.
 - 02/12/2026: Documented camera-list hazards in vegetation depth passes. Ground-truth from `map_props_trees.inl` and `map_props_shrubs.inl`.
 - 02/12/2026: Extended camera-visibility lesson to batched field casters. Ground-truth from `map_props_meadow.inl` and `map_props_flowers.inl`.
