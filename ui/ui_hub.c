@@ -27,32 +27,36 @@ static int   s_loreScrollIdx = 0;
 static bool  s_confirmNewJourney = false;
 static bool  s_joinBoxOpen = false;
 
-static const char *kRealmNames[5] = {
+static const char *kRealmNames[] = {
     "Hàn Đàm Mẫu Sơn (Thủy · Tiên Thiên)",
     "Thanh Mộc Cốc — Bạch Khê Thôn (Mộc · Khởi Đầu)",
     "Xích Hỏa Sơn — Lý Sơn (Hỏa · Tiên Thiên)",
     "Hoàng Thổ Đại Mạc — Ninh Thuận (Thổ · Hậu Thiên)",
-    "Kim Tuyệt Cốc — Phú Quốc (Kim · Tông Sư)"
+    "Kim Tuyệt Cốc — Phú Quốc (Kim · Tông Sư)",
+    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh — Làng Bãi Dâu"
 };
 
-static const char *kRealmShortNames[5] = {
-    "Mẫu Sơn", "Sông Quao", "Lý Sơn", "Ninh Thuận", "Phú Quốc"
+static const char *kRealmShortNames[] = {
+    "Mẫu Sơn", "Sông Quao", "Lý Sơn", "Ninh Thuận", "Phú Quốc",
+    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh · Bãi Dâu"
 };
 
-static const char *kRealmSubtitles[5] = {
+static const char *kRealmSubtitles[] = {
     "Chương III · Tuyết sơn hàn đàm & Thủy Triều Quyền Pháp",
     "Chương I · Thôn nhỏ vô danh, Linh Mạch gốc đào & Mộc Linh",
     "Chương IV · Miệng núi lửa, Cổng Tò Vò & Hỏa Cước / Giáng Long",
     "Chương II · Ốc đảo Hoàng Sa, Thạch Lâm & Bàn Thạch Bát Cực",
-    "Chương V · Kiếm Đình cổ phế, Thiên Cang Kiếm & Hắc Diện Tôn Giả"
+    "Chương V · Kiếm Đình cổ phế, Thiên Cang Kiếm & Hắc Diện Tôn Giả",
+    [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên"
 };
 
-static const Color kRealmColors[5] = {
+static const Color kRealmColors[] = {
     { 74, 168, 232, 255 },
     { 82, 204, 132, 255 },
     { 226, 92, 72, 255 },
     { 226, 178, 92, 255 },
-    { 195, 210, 228, 255 }
+    { 195, 210, 228, 255 },
+    [UI_HUB_LOCATION_LAM_KINH] = { 117, 180, 150, 255 }
 };
 
 static bool IsSkillSelectable(int skillIdx) {
@@ -807,7 +811,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     // Subtle atmospheric ink-wash backdrop gradient
     DrawRectangleGradientV(0, 0, (int)sw, (int)sh, (Color){ 16, 20, 30, 255 }, (Color){ 8, 10, 15, 255 });
 
-    // --- LEFT STAGE: Title & 5 Ngũ Hành Realms (Wandering Paths) ---
+    // --- LEFT STAGE: Journey & Open World destinations ---
     float drawerW = fminf(470.0f, sw * 0.44f);
     float leftW   = sw - drawerW - 56.0f;
     float leftX   = 28.0f;
@@ -819,18 +823,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     WuxiaUI_DrawSpecularRule(leftX, 76.0f, leftW, WUXIA_GOLD, true);
 
     const bool compact = leftW < 410.0f || sh < 610.0f;
-    Rectangle storyBtn = { leftX, fmaxf(92.0f, ctx->safeRect.y), leftW, compact ? 42.0f : 64.0f };
-    bool playStory = compact
-        ? WuxiaUI_DrawButton(storyBtn, ctx->isTouchMode ? "Bãi Dâu" : "Bãi Dâu [F7]", WUXIA_JADE, true, 15.0f)
-        : WuxiaUI_DrawFeatureTile(storyBtn, WUXIA_ICON_SCROLL, "Bãi Dâu · Người không có tên",
-                                  "Sơn Hà Dị Truyện · Hồi 1", "F7", WUXIA_JADE, true, false);
-    if (playStory || (!ctx->isTouchMode && !s_joinBoxOpen && IsKeyPressed(KEY_F7))) {
-        s_confirmNewJourney = false;
-        s_joinBoxOpen = false;
-        return UI_HUB_ACT_BAI_DAU_STORY;
-    }
-
-    const float journeyHeaderY = storyBtn.y + storyBtn.height + 14.0f;
+    const float journeyHeaderY = fmaxf(92.0f, ctx->safeRect.y);
     WuxiaUI_DrawSectionHeader(leftX, journeyHeaderY, leftW, "NHẬP GIANG HỒ");
     const StoryQuestDef *activeQ = OWStory_GetActiveQuest();
     bool isFresh = (prof->currentStoryQuestId == 0 && prof->cultivationRealm == CULT_PHAM_NHAN &&
@@ -874,16 +867,22 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     }
 
     const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
-    WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, compact ? "DU NGOẠN TỰ DO" : "DU NGOẠN TỰ DO · 5 VÙNG NGŨ HÀNH");
-    const int realmOrder[5] = { 1, 3, 0, 2, 4 };
+    WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
+    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, 1, 3, 0, 2, 4 };
+    const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
     const float realmY = realmHeaderY + 26.0f;
     const float realmGap = compact ? 5.0f : 8.0f;
-    const float realmH = fminf(68.0f, (sh - realmY - 64.0f - 4.0f * realmGap) / 5.0f);
-    for (int idx = 0; idx < 5; idx++) {
+    const float realmAvailableH = sh - realmY - 64.0f;
+    const int realmColumns = leftW >= 225.0f && realmAvailableH < realmCount * 27.0f ? 2 : 1;
+    const int realmRows = (realmCount + realmColumns - 1) / realmColumns;
+    const float realmH = fminf(68.0f, (realmAvailableH - (realmRows - 1) * realmGap) / realmRows);
+    const float realmW = (leftW - (realmColumns - 1) * realmGap) / realmColumns;
+    for (int idx = 0; idx < realmCount; idx++) {
         if (realmH < 18.0f) break;
         int r = realmOrder[idx];
-        Rectangle btn = { leftX, realmY + idx * (realmH + realmGap), leftW, realmH };
-        bool playRealm = compact || realmH < 44.0f
+        Rectangle btn = { leftX + (idx % realmColumns) * (realmW + realmGap),
+                          realmY + (idx / realmColumns) * (realmH + realmGap), realmW, realmH };
+        bool playRealm = compact || realmColumns > 1 || realmH < 44.0f
             ? WuxiaUI_DrawButton(btn, kRealmShortNames[r], kRealmColors[r], r == prof->lastRealmId, 13.0f)
             : WuxiaUI_DrawFeatureTile(btn, WUXIA_ICON_COMPASS, kRealmNames[r], kRealmSubtitles[r],
                                       NULL, kRealmColors[r], r == prof->lastRealmId, false);

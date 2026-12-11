@@ -57,7 +57,6 @@
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
 #include "game/bai_dau_episode.h"
-#include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
 #include "sandbox/auto_test_cases.h"
 #include "sandbox/visual_verify.h"
@@ -237,26 +236,6 @@ static void Main_OnBeforeMapSwitch(void) {
     GranularSim_Reset();
     SceneTargets_InvalidateViewHistory();
     TAA_InvalidateHistory();
-}
-
-static bool Main_EnterBaiDau(const char *savePath, int *returnMap) {
-    for (int i = 0; i < MapManager_GetCount(); i++) {
-        if (strcmp(MapManager_GetName(i), "LAM_KINH") != 0) continue;
-        int previousMap = MapManager_GetActiveIndex();
-        MapManager_SetActiveIndex(i);
-        if (!BaiDauEpisode_Init(savePath)) {
-            MapManager_SetActiveIndex(previousMap);
-            return false;
-        }
-        *returnMap = previousMap;
-        SetExitKey(KEY_NULL);
-        rlSetClipPlanes(1.0f, 20000.0f);
-        Audio_StopMusic();
-        TAA_ReleaseTargets();
-        return true;
-    }
-    TraceLog(LOG_ERROR, "BAI_DAU: LAM_KINH map registration missing");
-    return false;
 }
 
 static int Main_RecipeSpawnFogVolume(Vector3 pos, float radius, float height, Color color,
@@ -607,8 +586,6 @@ int main(int argc, char **argv) {
   const char *netJoinCode     = NULL;   // --join-online <code>
   bool        baiDauRequested = false;
   const char *baiDauSavePath = "assets/saves/bai_dau_episode_1.sav";
-  const char *baiDauVerifyOut = NULL;
-  char        baiDauVerifySave[768];
   int         exploreRealmArg = -1;     // --explore-realm <0..4>
   int         exploreMaxFrames= 0;      // --explore-frames <N> (0 = interactive)
   for (int i = 1; i < argc; i++) {
@@ -624,14 +601,6 @@ int main(int argc, char **argv) {
           netJoinCode = argv[++i];
       else if (strcmp(argv[i], "--bai-dau") == 0)
           baiDauRequested = true;
-      else if (strcmp(argv[i], "--verify-bai-dau") == 0) {
-          if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
-              fprintf(stderr, "--verify-bai-dau requires a fresh output directory.\n");
-              return 2;
-          }
-          baiDauRequested = true;
-          baiDauVerifyOut = argv[++i];
-      }
       else if (strcmp(argv[i], "--bai-dau-save") == 0) {
           if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
               fprintf(stderr, "--bai-dau-save requires a file path.\n");
@@ -785,17 +754,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Gameplay benchmarks require the normal game loop.\n");
       return 2;
   }
-  if (baiDauVerifyOut) {
-      int count = snprintf(baiDauVerifySave, sizeof(baiDauVerifySave),
-                           "%s/walkthrough.sav", baiDauVerifyOut);
-      if (count < 0 || count >= (int)sizeof(baiDauVerifySave) ||
-          !DirectoryExists(baiDauVerifyOut) || FileExists(baiDauVerifySave)) {
-          fprintf(stderr, "--verify-bai-dau needs an existing directory without a walkthrough save.\n");
-          return 2;
-      }
-      baiDauSavePath = baiDauVerifySave;
-  }
-  bool headlessMode     = autoTestMode || visualVerifyMode || renderVFXMode || baiDauVerifyOut != NULL;
+  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode;
 
   unsigned int configFlags = 0;
   if (headlessMode && !benchmarkVisible) {
@@ -921,7 +880,7 @@ int main(int argc, char **argv) {
 #endif
   Wind_Init();            // Ghost of Tsushima: Global Macro Wind + Vorticles System
   MetaballFX_Init(screenWidth, screenHeight);
-  if (renderVFXMode || benchmarkGameplay || baiDauVerifyOut) {
+  if (renderVFXMode || benchmarkGameplay) {
       PlayerProfile_SetGlobalPersistenceEnabled(false);
       Wardrobe_SetGlobalPersistenceEnabled(false);
   }
@@ -1176,14 +1135,9 @@ int main(int argc, char **argv) {
       SCREEN_SKILL_SANDBOX,
       SCREEN_VFX_TESTER,
       SCREEN_GAME,
-      SCREEN_BAI_DAU,
       SCREEN_LOBBY   // net room (Đợt A2) — waits for the host's BAT DAU
   } GameScreen;
   GameScreen currentScreen = SCREEN_MAIN_MENU;
-  int baiDauReturnMap = -1;
-  bool baiDauStartupFailed = false;
-  bool baiDauVerifyPassed = false;
-  Camera3D baiDauCamera = {0};
   if (netRequested) currentScreen = SCREEN_LOBBY; // PvP run: gather in the room
   if (exploreRealmArg >= 0 && exploreRealmArg < 5) {
       if (!benchmarkGameplay && Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
@@ -1228,10 +1182,10 @@ int main(int argc, char **argv) {
     }
   }
   if (baiDauRequested) {
-      if (Main_EnterBaiDau(baiDauSavePath, &baiDauReturnMap))
-          currentScreen = SCREEN_BAI_DAU;
-      else
-          baiDauStartupFailed = true;
+      GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+      GameScreen_SetMode(GAME_MODE_EXPLORE);
+      GameScreen_Init(&player);
+      currentScreen = SCREEN_GAME;
   }
   int renderVFXFrame = 0;
   int exploreFrame = 0;
@@ -1280,11 +1234,10 @@ int main(int argc, char **argv) {
   uint32_t previousWarmOccupancy = 0;
   bool previousWarmHideBody = false;
   uint64_t localWarmEpoch = 0;
-  while (!baiDauStartupFailed &&
-        (autoTestMode     ? !AutoTest_IsFinished()      :
+  while (autoTestMode     ? !AutoTest_IsFinished()      :
          visualVerifyMode ? !VisualVerify_IsFinished()  :
          renderVFXMode    ? (benchmarkSeconds > 0.0 || renderVFXFrame <= renderVFXWarmup + recordVFXFrames) :
-         !WindowShouldClose())) {
+         !WindowShouldClose()) {
 #if !defined(PERFORMANCE_CAPTURE)
     if (!headlessMode) {
       int targetFPS = 0;
@@ -1294,8 +1247,6 @@ int main(int argc, char **argv) {
       }
       else if (currentScreen == SCREEN_GAME && !benchmarkGameplay)
           targetFPS = GameScreen_GetTargetFPS();
-      else if (currentScreen == SCREEN_BAI_DAU)
-          targetFPS = GameScreen_GetTargetFPS();
       static int previousTargetFPS = -1;
       if (targetFPS != previousTargetFPS) {
         SetTargetFPS(targetFPS);
@@ -1304,62 +1255,6 @@ int main(int argc, char **argv) {
       }
     }
 #endif
-    if (currentScreen == SCREEN_BAI_DAU) {
-        if (!baiDauVerifyOut && IsKeyPressed(KEY_ESCAPE)) {
-            BaiDauEpisode_Unload();
-            MapManager_SetActiveIndex(baiDauReturnMap);
-            SetExitKey(KEY_ESCAPE);
-            rlSetClipPlanes(1.0f, 1000.0f);
-            currentScreen = SCREEN_MAIN_MENU;
-            continue;
-        }
-
-        const float storyDt = baiDauVerifyOut ? 1.0f / 60.0f : fminf(GetFrameTime(), 0.05f);
-        if (baiDauVerifyOut) {
-            BaiDauVerifyResult result = BaiDauVerify_Advance(&baiDauCamera, baiDauSavePath);
-            if (result != BAI_DAU_VERIFY_RUNNING) {
-                baiDauVerifyPassed = result == BAI_DAU_VERIFY_PASSED;
-                break;
-            }
-        } else {
-            BaiDauEpisode_Update(&baiDauCamera, storyDt);
-        }
-        Vector3 storyPlayer = BaiDauEpisode_GetView().player;
-        camera = baiDauCamera;
-        ModularSystem_BeginFrame(++renderFrameSerial, storyDt);
-        Audio_SetListener(storyPlayer);
-        Audio_Update(storyDt);
-        Environment_Update(storyDt);
-        MapManager_Update(storyDt);
-        LamKinh_PrepareFrame(baiDauCamera);
-
-        BeginDrawing();
-        ClearBackground(BaiDau_GetSkyColor());
-        BeginMode3D(baiDauCamera);
-        SurfaceMaterial_UpdateFrame(baiDauCamera);
-        MapManager_DrawActive();
-        BaiDauEpisode_Draw3D();
-        MapManager_DrawTransparent();
-        EndMode3D();
-        BaiDauEpisode_DrawHUD();
-        EndDrawing();
-        if (baiDauVerifyOut) {
-            const char *capture = BaiDauVerify_TakeCapture();
-            if (capture) {
-                char file[820];
-                snprintf(file, sizeof(file), "%s/%s", baiDauVerifyOut, capture);
-                Image frame = LoadImageFromScreen();
-                bool saved = frame.data && ExportImage(frame, file);
-                UnloadImage(frame);
-                if (!saved) {
-                    baiDauStartupFailed = true;
-                    break;
-                }
-            }
-        }
-        continue;
-    }
-
     if ((!headlessMode || benchmarkVisible) && !combatAssetsReady &&
         (currentScreen == SCREEN_GAME || currentScreen == SCREEN_SKILL_SANDBOX ||
          currentScreen == SCREEN_VFX_TESTER)) {
@@ -1571,20 +1466,16 @@ int main(int argc, char **argv) {
         }
         EndDrawing();
 
-        if (hubAct == UI_HUB_ACT_BAI_DAU_STORY) {
-            if (Main_EnterBaiDau(baiDauSavePath, &baiDauReturnMap)) {
-                menuOnlineMsg[0] = '\0';
-                currentScreen = SCREEN_BAI_DAU;
+        if (hubAct == UI_HUB_ACT_EXPLORE_REALM) {
+            if (hubParam == UI_HUB_LOCATION_LAM_KINH) {
+                GameScreen_SetExploreLamKinh(true, baiDauSavePath);
             } else {
-                snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "Không mở được Bãi Dâu");
-            }
-        } else if (hubAct == UI_HUB_ACT_EXPLORE_REALM) {
-            if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
-                if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode))) {
-                    GameScreen_SetOnlineCode(roomCode);
+                if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
+                    if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))
+                        GameScreen_SetOnlineCode(roomCode);
                 }
+                GameScreen_SetExploreRealm(hubParam);
             }
-            GameScreen_SetExploreRealm(hubParam);
             GameScreen_SetMode(GAME_MODE_EXPLORE);
             GameScreen_Init(&player);
             currentScreen = SCREEN_GAME;
@@ -3022,8 +2913,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  int exitCode = (captureExportFailed || baiDauStartupFailed ||
-                  (baiDauVerifyOut && !baiDauVerifyPassed)) ? 1 : 0;
+  int exitCode = captureExportFailed ? 1 : 0;
   if (autoTestMode) {
       AutoTest_PrintSummary();
       exitCode = AutoTest_GetExitCode();
@@ -3037,7 +2927,7 @@ int main(int argc, char **argv) {
   }
   Wardrobe_SaveGlobal();
 
-  if (currentScreen == SCREEN_BAI_DAU) BaiDauEpisode_Unload();
+  GameScreen_Shutdown();
   // Maps release owned meshes and restore environment hooks while their dependencies live.
   MapManager_Unload();
   UnloadTexture(globalParticleTex);

@@ -18,6 +18,7 @@
 #include "entities/entities.h"
 #include "environment/env_shadow.h"
 #include "environment/wind/wind_system.h"
+#include "game/bai_dau_episode.h"
 #include "game/game_screen.h"
 #include "game/quest_datau.h"
 #include "maps/map_manager.h"
@@ -45,6 +46,7 @@ typedef struct {
 
 static OWRealmDef   s_realm = { 0 };
 static bool         s_hasRealm = false;
+static bool         s_lamKinh = false;
 static OWWindSurge  s_windSurges[OW_MAX_WIND_SURGES];
 static int          s_windSurgeCount = 0;
 static EmoteBubble  s_emotes[MAX_EMOTE_BUBBLES];
@@ -203,6 +205,11 @@ Vector3 OW_GetGuideTarget(Vector3 playerPos) {
         if (OWAutoNav_GetCurrentWaypoint(&navWp)) return navWp;
     }
 
+    if (s_lamKinh) {
+        Vector3 storyPos;
+        return OWStory_GetGuideTarget(playerPos, &storyPos) ? storyPos : playerPos;
+    }
+
     const DaTauQuest *q = DaTau_GetCurrent();
     bool daTauBusy = (q && (q->phase == DATAU_PHASE_IN_PROGRESS || q->phase == DATAU_PHASE_READY_RETURN));
     if (!daTauBusy) {
@@ -356,14 +363,7 @@ static void ScaleRealmXZ(OWRealmDef *r, float s) {
     }
 }
 
-void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
-    if (!realm) return;
-    s_realm = *realm;
-    if (s_realm.scaleWithMap) {
-        ScaleRealmXZ(&s_realm, MapManager_GetWorldScaleXZ());
-    }
-    s_hasRealm = true;
-
+static void ResetRealmTransientState(void) {
     memset(s_emotes, 0, sizeof(s_emotes));
     memset(s_windSurges, 0, sizeof(s_windSurges));
     s_mightTimer = 0.0f;
@@ -379,6 +379,23 @@ void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
     s_killStreak = 0;
     s_killStreakTimer = 0.0f;
     s_lastZoneIdx = -1;
+    s_touchInteractReq = false;
+    s_touchWindReq = false;
+    s_touchHealReq = false;
+    s_touchManaReq = false;
+    s_touchDuelReq = false;
+}
+
+void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
+    if (!realm) return;
+    s_lamKinh = false;
+    s_realm = *realm;
+    if (s_realm.scaleWithMap) {
+        ScaleRealmXZ(&s_realm, MapManager_GetWorldScaleXZ());
+    }
+    s_hasRealm = true;
+
+    ResetRealmTransientState();
 
     DaTau_Init(s_realm.realmId);
     DaTau_SetNpcFlowEnabled(true);
@@ -437,6 +454,35 @@ void OW_Init(const OWRealmDef *realm, bool spawnCamps) {
     }
 }
 
+void OW_InitLamKinh(Vector3 spawn) {
+    s_lamKinh = true;
+    s_hasRealm = true;
+    s_realm = (OWRealmDef){
+        .realmId = -1,
+        .realmNameVN = "Lam Kinh",
+        .hubNameVN = "Bãi Dâu",
+        .safeCenter = spawn,
+        .safeRadius = 0.0f,
+        .defaultStartPos = spawn,
+        .zones = { { .label = "Bãi Dâu" } },
+        .zoneCount = 1,
+    };
+    ResetRealmTransientState();
+    s_windSurgeCount = 0;
+    s_owBotsEnabled = false;
+    for (int i = 0; i < OW_MAX_LIVING_BOTS; ++i) {
+        s_owBotIds[i] = -1;
+        s_owBotRespawn[i] = 0.0f;
+    }
+    AI_ClearHordeZones();
+    AI_SetSafeZone(s_realm.safeCenter, s_realm.safeRadius);
+
+    OWNpc_Shutdown();
+    OWStory_Init(&s_realm, false);
+    OWAutoNav_Init();
+    OWAutoNav_RebuildNavGrid();
+}
+
 void OW_Update(PlayerEntity *player, float dt) {
     if (!s_hasRealm) return;
     s_clock += dt;
@@ -453,6 +499,20 @@ void OW_Update(PlayerEntity *player, float dt) {
     } else {
         s_windAutoTimer -= dt;
         if (s_windAutoTimer <= 0.0f) OW_TriggerGuidingWind();
+    }
+
+    if (s_lamKinh) {
+        const Agent *pa = player ? Entity_GetAgent(player->agentId) : NULL;
+        if (pa) {
+            s_lastPlayerPos = pa->position;
+            if (!OWStoryUI_IsBlockingInput()) OWAutoNav_ConsumePendingRequest(pa->position);
+        }
+        if (s_touchWindReq) {
+            s_touchWindReq = false;
+            OW_TriggerGuidingWind();
+        }
+        OWStory_Update(player, dt);
+        return;
     }
 
     if (s_killStreakTimer > 0.0f) {
@@ -720,8 +780,8 @@ void OW_Update(PlayerEntity *player, float dt) {
         }
     }
 
-    if (IsKeyPressed(KEY_F) || s_touchInteractReq) {
-        s_touchInteractReq = false;
+    bool touchInteract = OW_ConsumeTouchInteractRequest();
+    if (IsKeyPressed(KEY_F) || touchInteract) {
         if (!OWNpc_TryInteract(player) &&
             !OWCultivation_TryInteract(player) &&
             !OWStory_TryInteractStele(player) &&
@@ -794,7 +854,7 @@ static void DrawSafeZoneRingCached(void) {
 }
 
 void OW_PrepareRender(float dt, ModularPreparedMeshFn visit, void *userData) {
-    if (!s_hasRealm) return;
+    if (!s_hasRealm || s_lamKinh) return;
     OWNpc_PrepareRender(dt, visit, userData);
 }
 
@@ -803,11 +863,31 @@ bool OW_IsBlockingGameplayInput(void) {
 }
 
 bool OW_ConsumeTravelRequest(int *outRealmId) {
-    return OWStory_ConsumeTravelRequest(outRealmId);
+    return !s_lamKinh && OWStory_ConsumeTravelRequest(outRealmId);
+}
+
+bool OW_ConsumeTouchInteractRequest(void) {
+    bool pending = s_touchInteractReq;
+    s_touchInteractReq = false;
+    return pending;
+}
+
+static void DrawGuidingWind(Camera3D cam) {
+    if (!s_windActive) return;
+    float progress = s_windElapsed / GUIDING_WIND_DURATION;
+    if (progress > 0.0f && progress < 1.0f) {
+        VFX_ComposeGuidingWind(s_windStartPos, s_windEndPos, progress, cam);
+    }
 }
 
 void OW_Draw3D(const PlayerEntity *player, Camera3D cam) {
     if (!s_hasRealm) return;
+    if (s_lamKinh) {
+        OWStory_Draw3D(player, cam);
+        OWAutoNav_Draw3D(player, cam);
+        DrawGuidingWind(cam);
+        return;
+    }
 
     DrawSafeZoneRingCached();
 
@@ -834,12 +914,7 @@ void OW_Draw3D(const PlayerEntity *player, Camera3D cam) {
     OWWeather_Draw3D(player, cam);
     OWSandbox_Draw3D(player, cam);
 
-    if (s_windActive) {
-        float progress = s_windElapsed / GUIDING_WIND_DURATION;
-        if (progress > 0.0f && progress < 1.0f) {
-            VFX_ComposeGuidingWind(s_windStartPos, s_windEndPos, progress, cam);
-        }
-    }
+    DrawGuidingWind(cam);
 }
 
 void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
@@ -851,12 +926,14 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     const Agent *pa = player ? Entity_GetAgent(player->agentId) : NULL;
     PlayerProfile *prof = PlayerProfile_GetGlobal();
 
-    OWQuestNpc_DrawHUD(pa, cam);
-    OWNpc_DrawHUD(pa, cam);
-    OWCultivation_DrawHUD(player, cam);
-    OWStory_DrawHUD(player, cam);
-    OWWeather_DrawHUD();
-    OWSandbox_DrawHUD(player, cam);
+    if (!s_lamKinh) {
+        OWQuestNpc_DrawHUD(pa, cam);
+        OWNpc_DrawHUD(pa, cam);
+        OWCultivation_DrawHUD(player, cam);
+        OWStory_DrawHUD(player, cam);
+        OWWeather_DrawHUD();
+        OWSandbox_DrawHUD(player, cam);
+    }
 
     // --- Compact Story Objective & Cảnh Giới HUD Card (Top-Left below main bars) ---
     if (!UI_IsHudHidden() && !OWStoryUI_IsBlockingInput()) {
@@ -917,12 +994,17 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     static bool s_toolboxOpen = false;
     bool touchMode = UI_IsTouchControlsEnabled();
     if (pa && !OWStoryUI_IsBlockingInput()) {
-        const char *prompt = OWNpc_GetNearbyPrompt(pa->position);
-        if (!prompt) prompt = OWCultivation_GetNearbyPrompt(pa->position);
-        if (!prompt) prompt = OWStory_GetNearbyStelePrompt(pa->position);
-        if (!prompt) prompt = OWSandbox_GetNearbyPrompt(pa->position);
-        if (!prompt) prompt = OWQuestNpc_GetNearbyPrompt(pa->position);
-        if (!prompt) prompt = OWLoot_GetNearbyPrompt(pa->position);
+        const char *prompt = NULL;
+        if (s_lamKinh) {
+            prompt = OWStory_GetNearbyStelePrompt(pa->position);
+        } else {
+            prompt = OWNpc_GetNearbyPrompt(pa->position);
+            if (!prompt) prompt = OWCultivation_GetNearbyPrompt(pa->position);
+            if (!prompt) prompt = OWStory_GetNearbyStelePrompt(pa->position);
+            if (!prompt) prompt = OWSandbox_GetNearbyPrompt(pa->position);
+            if (!prompt) prompt = OWQuestNpc_GetNearbyPrompt(pa->position);
+            if (!prompt) prompt = OWLoot_GetNearbyPrompt(pa->position);
+        }
         if (prompt) {
             if (touchMode) {
                 const char *clean = (strncmp(prompt, "[F] ", 4) == 0) ? prompt + 4 : prompt;

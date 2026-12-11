@@ -161,7 +161,7 @@ static void DrawDialogueOverlay(void) {
     }
 
     Rectangle closeBtn = { box.x + box.width - 78.0f * s, box.y + 10.0f * s, 64.0f * s, 26.0f * s };
-    if (WuxiaUI_DrawButton(closeBtn, "ĐÓNG", WUXIA_CRIMSON, false, 12.0f * s)) {
+    if (!v.timedScene && WuxiaUI_DrawButton(closeBtn, "ĐÓNG", WUXIA_CRIMSON, false, 12.0f * s)) {
         OWStory_CloseDialogue();
         return;
     }
@@ -194,8 +194,10 @@ static void DrawDialogueOverlay(void) {
         }
     } else {
         Rectangle contBtn = { box.x + box.width - 196.0f * s, box.y + box.height - 44.0f * s, 174.0f * s, 32.0f * s };
-        bool advanceKey = IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_F);
-        if (WuxiaUI_DrawButton(contBtn, "TIẾP TỤC [SPACE / F]", accent, true, 12.5f * s) || advanceKey) {
+        const char *label = v.timedScene ? "BỎ QUA [TAB]" : "TIẾP TỤC [SPACE / F]";
+        bool advanceKey = v.timedScene ? IsKeyPressed(KEY_TAB) :
+                          IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_F);
+        if (WuxiaUI_DrawButton(contBtn, label, accent, true, 12.5f * s) || advanceKey) {
             OWStory_AdvanceDialogue(0);
             return;
         }

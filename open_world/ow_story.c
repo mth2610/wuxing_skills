@@ -8,6 +8,7 @@
 #include "boss/boss_system.h"
 #include "character/player_profile.h"
 #include "entities/entities.h"
+#include "game/bai_dau_episode.h"
 #include "maps/map_manager.h"
 #include "net/net_transport.h"
 #include "skills/skill_manager.h"
@@ -103,9 +104,20 @@ bool OWStory_GetTitleCard(const char **outAct, const char **outTitle, float *out
     return true;
 }
 
-const StoryQuestDef *OWStory_GetActiveQuest(void) {
+static const StoryQuestDef *GetCampaignQuest(void) {
+    if (BaiDauEpisode_IsActive()) return NULL;
     const PlayerProfile *p = PlayerProfile_GetGlobal();
     return OWStoryData_GetQuest(p->currentStoryQuestId);
+}
+
+const StoryQuestDef *OWStory_GetActiveQuest(void) {
+    if (BaiDauEpisode_IsActive()) {
+        static StoryQuestDef quest;
+        if (!BaiDauEpisode_GetOpenWorldQuest(&quest)) return NULL;
+        quest.realmId = s_realmId;
+        return &quest;
+    }
+    return GetCampaignQuest();
 }
 
 static void CompleteQuest(const StoryQuestDef *q, Vector3 feedbackPos) {
@@ -190,7 +202,7 @@ static void OpenDialogueSequence(const StoryDialogueLine *lines, int count,
 
 static void SyncQuestEncounter(Vector3 playerPos) {
     if (Net_ClientDrivesWorld()) return;
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId) {
         if (s_encActive) ClearStoryEncounter();
         return;
@@ -245,6 +257,10 @@ void OWStory_Init(const OWRealmDef *realm, bool spawnEncounters) {
     if (!realm) return;
     s_realmId = realm->realmId;
     s_worldScaleXZ = realm->scaleWithMap ? MapManager_GetWorldScaleXZ() : 1.0f;
+    if (BaiDauEpisode_IsActive()) {
+        OWStory_ShowTitleCard("LAM KINH · BÃI DÂU", "Hồi thứ nhất · Người không có tên", 3.5f);
+        return;
+    }
 
     int sc = realm->steleCount;
     if (sc > OW_MAX_STELES) sc = OW_MAX_STELES;
@@ -264,7 +280,7 @@ void OWStory_Init(const OWRealmDef *realm, bool spawnEncounters) {
     p->lastRealmId = s_realmId;
     PlayerProfile_MarkDirty();
 
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (q && q->questId == 0 && s_realmId == 1) {
         OWStory_ShowTitleCard("CHƯƠNG MỞ ĐẦU · BẠCH KHÊ THÔN", "KẺ VÔ DANH GIỮA CƠN PHONG BA", 4.6f);
     } else if (realm->realmNameVN) {
@@ -278,6 +294,7 @@ void OWStory_Init(const OWRealmDef *realm, bool spawnEncounters) {
 void OWStory_Update(PlayerEntity *player, float dt) {
     s_clock += dt;
     if (s_cardTimer > 0.0f) s_cardTimer = fmaxf(0.0f, s_cardTimer - dt);
+    if (BaiDauEpisode_IsActive()) return;
 
     if (s_dlgOpen && s_dlgLines && s_dlgIndex < s_dlgLineCount) {
         const char *txt = s_dlgLines[s_dlgIndex].text;
@@ -291,7 +308,7 @@ void OWStory_Update(PlayerEntity *player, float dt) {
 
     SyncQuestEncounter(pa->position);
 
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId) return;
 
     if (q->objType == STORY_OBJ_DEFEAT_ENCOUNTER && s_encActive && s_encQuestId == q->questId) {
@@ -317,6 +334,14 @@ void OWStory_Update(PlayerEntity *player, float dt) {
 
 void OWStory_Draw3D(const PlayerEntity *player, Camera3D cam) {
     (void)player;
+    if (BaiDauEpisode_IsActive()) {
+        Vector3 goal;
+        if (BaiDauEpisode_GetOpenWorldGuide(&goal) && DistXZ(goal, cam.position) < 40.0f) {
+            DrawCircle3D((Vector3){ goal.x, goal.y + 0.14f, goal.z }, 0.66f,
+                         (Vector3){ 1, 0, 0 }, 90.0f, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.73f));
+        }
+        return;
+    }
     // Draw subtle elemental aura rings around undiscovered Martial Steles & Dịch Trạm
     for (int i = 0; i < s_steleCount; i++) {
         Vector3 sp = s_steles[i].pos;
@@ -378,9 +403,13 @@ void OWStory_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     }
 }
 
-bool OWStory_IsDialogueOpen(void) { return s_dlgOpen; }
-bool OWStory_IsTravelMenuOpen(void) { return s_travelMenuOpen; }
-void OWStory_OpenTravelMenu(void) { s_travelMenuOpen = true; }
+bool OWStory_IsDialogueOpen(void) {
+    return BaiDauEpisode_IsActive() ? BaiDauEpisode_IsSceneActive() : s_dlgOpen;
+}
+bool OWStory_IsTravelMenuOpen(void) { return !BaiDauEpisode_IsActive() && s_travelMenuOpen; }
+void OWStory_OpenTravelMenu(void) {
+    if (!BaiDauEpisode_IsActive()) s_travelMenuOpen = true;
+}
 void OWStory_CloseTravelMenu(void) { s_travelMenuOpen = false; }
 
 bool OWStory_GetWaystonePos(Vector3 *outPos) {
@@ -402,7 +431,8 @@ bool OWStory_GetStelePosByPoi(int poiBit, Vector3 *outPos) {
 int OWStory_GetCurrentRealmId(void) { return s_realmId; }
 
 bool OWStory_GetGuideTarget(Vector3 playerPos, Vector3 *outPos) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    if (BaiDauEpisode_IsActive()) return BaiDauEpisode_GetOpenWorldGuide(outPos);
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q) return false;
 
     // If active story quest is in a different realm, guide to Dịch Trạm!
@@ -443,6 +473,7 @@ bool OWStory_GetGuideTarget(Vector3 playerPos, Vector3 *outPos) {
 }
 
 const char *OWStory_GetNearbyStelePrompt(Vector3 playerPos) {
+    if (BaiDauEpisode_IsActive()) return BaiDauEpisode_GetOpenWorldPrompt(playerPos);
     if (s_hasWaystone && DistXZ(playerPos, s_waystonePos) <= 3.6f) {
         if (PlayerProfile_HasStoryFlag(SFLAG_FAST_TRAVEL_OPEN) || PlayerProfile_IsDevUnlockAll()) {
             return "[F] MỞ BẢN ĐỒ DỊCH TRẠM NGŨ HÀNH";
@@ -461,7 +492,7 @@ const char *OWStory_GetNearbyStelePrompt(Vector3 playerPos) {
 }
 
 bool OWStory_HasNpcStoryMarker(int npcId, bool *outIsTurnIn) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId) return false;
     if (q->objType == STORY_OBJ_TALK_NPC && q->targetNpcId == npcId) {
         if (outIsTurnIn) *outIsTurnIn = true;
@@ -471,8 +502,8 @@ bool OWStory_HasNpcStoryMarker(int npcId, bool *outIsTurnIn) {
 }
 
 bool OWStory_TryInteractNpc(int npcId, const OWNpcSpawnDef *npcDef, PlayerEntity *player) {
-    if (!player) return false;
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    if (!player || BaiDauEpisode_IsActive()) return false;
+    const StoryQuestDef *q = GetCampaignQuest();
     if (q && q->realmId == s_realmId && q->objType == STORY_OBJ_TALK_NPC && q->targetNpcId == npcId) {
         if (q->dialogueCount > 0) {
             char rew[160] = { 0 };
@@ -539,6 +570,7 @@ bool OWStory_TryInteractStele(PlayerEntity *player) {
     if (!player) return false;
     const Agent *pa = Entity_GetAgent(player->agentId);
     if (!pa) return false;
+    if (BaiDauEpisode_IsActive()) return BaiDauEpisode_RequestOpenWorldInteract(pa->position);
 
     if (s_hasWaystone && DistXZ(pa->position, s_waystonePos) <= 3.6f) {
         if (PlayerProfile_HasStoryFlag(SFLAG_FAST_TRAVEL_OPEN) || PlayerProfile_IsDevUnlockAll()) {
@@ -579,7 +611,7 @@ bool OWStory_TryInteractStele(PlayerEntity *player) {
             if (st->unlockLoreId >= 0) PlayerProfile_UnlockLore(st->unlockLoreId);
             PlayerProfile_SaveGlobal();
 
-            const StoryQuestDef *q = OWStory_GetActiveQuest();
+            const StoryQuestDef *q = GetCampaignQuest();
             if (q && q->objType == STORY_OBJ_INSPECT_STELE && q->targetPoiBit == st->poiBit) {
                 CompleteQuest(q, st->pos);
             }
@@ -599,7 +631,7 @@ bool OWStory_TryInteractStele(PlayerEntity *player) {
 }
 
 void OWStory_OnDummyHit(void) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId || q->objType != STORY_OBJ_HIT_DUMMY) return;
     PlayerProfile *p = PlayerProfile_GetGlobal();
     p->storyObjectiveProgress++;
@@ -609,7 +641,7 @@ void OWStory_OnDummyHit(void) {
 }
 
 void OWStory_OnNodeHarvested(int count) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId || q->objType != STORY_OBJ_COLLECT_NODE) return;
     PlayerProfile *p = PlayerProfile_GetGlobal();
     p->storyObjectiveProgress += count;
@@ -620,7 +652,7 @@ void OWStory_OnNodeHarvested(int count) {
 
 void OWStory_OnMeditateQi(uint32_t currentQi, bool atLinhMach) {
     (void)atLinhMach;
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->objType != STORY_OBJ_MEDITATE_QI) return;
     PlayerProfile *p = PlayerProfile_GetGlobal();
     p->storyObjectiveProgress = (int)currentQi;
@@ -630,7 +662,7 @@ void OWStory_OnMeditateQi(uint32_t currentQi, bool atLinhMach) {
 }
 
 void OWStory_OnBreakthrough(int newRealm) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->objType != STORY_OBJ_BREAKTHROUGH) return;
     if (newRealm >= q->targetCount) {
         CompleteQuest(q, (Vector3){ 0 });
@@ -638,7 +670,7 @@ void OWStory_OnBreakthrough(int newRealm) {
 }
 
 void OWStory_OnBossDefeated(int bossVariant) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->realmId != s_realmId || q->objType != STORY_OBJ_DEFEAT_BOSS) return;
     if (q->bossVariant == bossVariant || bossVariant < 0) {
         s_bossSpawnedForQuest = false;
@@ -647,7 +679,7 @@ void OWStory_OnBossDefeated(int bossVariant) {
 }
 
 void OWStory_OnEnteredRealm(int realmId) {
-    const StoryQuestDef *q = OWStory_GetActiveQuest();
+    const StoryQuestDef *q = GetCampaignQuest();
     if (!q || q->objType != STORY_OBJ_TRAVEL_REALM) return;
     if (q->realmId == realmId) {
         CompleteQuest(q, (Vector3){ 0 });
@@ -657,6 +689,10 @@ void OWStory_OnEnteredRealm(int realmId) {
 void OWStory_GetDialogueView(StoryDialogueView *outView) {
     if (!outView) return;
     memset(outView, 0, sizeof(*outView));
+    if (BaiDauEpisode_IsActive()) {
+        BaiDauEpisode_GetOpenWorldDialogue(outView);
+        return;
+    }
     if (!s_dlgOpen || !s_dlgLines || s_dlgIndex < 0 || s_dlgIndex >= s_dlgLineCount) return;
     const StoryDialogueLine *ln = &s_dlgLines[s_dlgIndex];
     outView->open = true;
@@ -673,6 +709,10 @@ void OWStory_GetDialogueView(StoryDialogueView *outView) {
 }
 
 void OWStory_AdvanceDialogue(int choiceIndex) {
+    if (BaiDauEpisode_IsActive()) {
+        BaiDauEpisode_SkipScene();
+        return;
+    }
     if (!s_dlgOpen || !s_dlgLines || s_dlgIndex >= s_dlgLineCount) return;
     const StoryDialogueLine *ln = &s_dlgLines[s_dlgIndex];
     int fullLen = ln->text ? (int)strlen(ln->text) : 0;
@@ -709,6 +749,10 @@ void OWStory_AdvanceDialogue(int choiceIndex) {
 }
 
 void OWStory_CloseDialogue(void) {
+    if (BaiDauEpisode_IsActive()) {
+        BaiDauEpisode_SkipScene();
+        return;
+    }
     s_dlgOpen = false;
     s_dlgLines = NULL;
     s_dlgLineCount = 0;

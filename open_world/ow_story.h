@@ -151,6 +151,7 @@ typedef struct {
     const char        *choiceLabels[STORY_MAX_CHOICES];
     bool               isSteleInscription;
     const char        *rewardPreview;
+    bool               timedScene;
 } StoryDialogueView;
 
 void OWStory_GetDialogueView(StoryDialogueView *outView);

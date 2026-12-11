@@ -53,6 +53,10 @@ GameMode GameScreen_GetMode(void);
 // Explore realm selector (0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim)
 void GameScreen_SetExploreRealm(int realmId);
 int  GameScreen_GetExploreRealm(void);
+// Select the offline Lam Kinh story area without changing the five realm IDs.
+// Set this before GameScreen_Init. A null path starts an unsaved chapter.
+void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath);
+bool GameScreen_IsExploreLamKinh(void);
 
 // Drive the normal input path with a repeatable route during offline Explore.
 void GameScreen_SetBenchmarkReplay(bool enabled);
@@ -61,6 +65,7 @@ void GameScreen_SetBenchmarkReplay(bool enabled);
 // screen-switch, matching how InitSandbox itself is only called once.
 // Resets the match (state → GAME_ARENA_INTRO, player at the arena spawn).
 void GameScreen_Init(PlayerEntity *player);
+void GameScreen_Shutdown(void);
 
 // Match state machine tick + control intents + camera (wheel/Q/E orbit).
 // Call only while this screen is active.

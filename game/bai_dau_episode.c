@@ -151,15 +151,15 @@ typedef enum {
 } AssetId;
 
 static const char *const s_modelPaths[ASSET_COUNT] = {
-    "banh_gai_wrapped", "banh_gai_open", "mask_joy", "mask_anger",
-    "mask_sorrow", "mask_fear", "mask_surprise", "mask_sixth_noon",
-    "mask_sixth_night", "tieu_linh", "root_creature", "root_sprout",
-    "ti_bamboo_flute", "gai_basket", "gai_cluster", "song_chu_boat",
-    "procession_robe",
+    "story/book01/banh_gai_wrapped", "story/book01/banh_gai_open", "story/book01/mask_joy", "story/book01/mask_anger",
+    "story/book01/mask_sorrow", "story/book01/mask_fear", "story/book01/mask_surprise", "story/book01/mask_sixth_noon",
+    "story/book01/mask_sixth_night", "story/book01/tieu_linh", "story/book01/root_creature", "story/book01/root_sprout",
+    "story/book01/ti_bamboo_flute", "story/book01/gai_basket", "story/book01/gai_cluster", "story/book01/song_chu_boat",
+    "story/book01/procession_robe",
 };
 
 typedef enum {
-    CAST_A_BA, CAST_ONG_TU, CAST_BA_CHIN, CAST_BA_LUU, CAST_ONG_PHAC,
+    CAST_ONG_TU, CAST_BA_CHIN, CAST_BA_LUU, CAST_ONG_PHAC,
     CAST_HANH, CAST_DUC, CAST_COI, CAST_TU, CAST_TI, CAST_COUNT
 } CastId;
 
@@ -176,8 +176,6 @@ typedef struct {
 } CastDef;
 
 static const CastDef s_castDefs[CAST_COUNT] = {
-    [CAST_A_BA] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                    NULL, NULL, 1.75f, {240, 224, 195, 255}, {143, 112, 75, 255}},
     [CAST_ONG_TU] = {"male_body", "dpbb", "quan_wuxia", "toc_co_trang_kiem_hiep",
                       "rau_tien_ong", NULL, 1.65f, {163, 157, 130, 255}, {107, 77, 53, 255}},
     [CAST_BA_CHIN] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
@@ -210,7 +208,10 @@ typedef enum {
 typedef struct {
     bool active;
     bool saveFailed;
+    bool interactRequested;
+    bool sceneSkipRequested;
     char savePath[768];
+    char objectiveText[128];
     int beat;
     int step;
     int health;
@@ -224,19 +225,16 @@ typedef struct {
     float phaseClock;
     float stepClock;
     float sceneClock;
-    float attackPose;
-    bool kicking;
-    bool walking;
-    float stride;
     float footDistance;
     float guideDistance;
     float lifeClock;
     bool heldGuard;
     bool glancingPunch;
-    Vector2 facing;
     Vector3 player;
     Vector3 companion;
     Vector3 cameraPosition;
+    Camera3D openWorldCamera;
+    bool hasOpenWorldCamera;
     float characterFrameDt;
     bool hasCamera;
     CastMember cast[CAST_COUNT];
@@ -504,32 +502,32 @@ static Vector3 CurrentGoal(void)
 static const char *CurrentPrompt(void)
 {
     switch (s.beat) {
-        case BEAT_CAKE: return "E  Buộc củi ở lò bánh Bà Chín";
-        case BEAT_MESSAGE: return "E  Nhận việc hái lá và nghe Đực nhắn";
-        case BEAT_MEET: return s.step == 0 ? "E  Chào ông Từ" : "Z  Tung một quyền ở sân đình";
+        case BEAT_CAKE: return "[F] Buộc củi ở lò bánh Bà Chín";
+        case BEAT_MESSAGE: return "[F] Nhận việc hái lá và nghe Đực nhắn";
+        case BEAT_MEET: return s.step == 0 ? "[F] Chào ông Từ" : "Z  Tung một quyền ở sân đình";
         case BEAT_LESSON:
-            if (s.step == 0) return "Giữ Space  Tập đứng tấn";
+            if (s.step == 0) return "Giữ F · Tập đứng tấn";
             if (s.step == 1) return s.stepClock < 0.68f ?
-                                    "Đợi nhịp cành tre" : "Space  Gạt cành tre ngay";
+                                    "Đợi nhịp cành tre" : "F · Gạt cành tre ngay";
             return "X  Xung chưởng   C  Đạp thấp vào bó rơm";
-        case BEAT_CARVER: return s.step == 0 ? "E  Nói chuyện với ông Phác" : "E  Lấy giỏ hái lá ở lò bánh";
-        case BEAT_GUAVA: return s.step == 0 ? "E  Hỏi chuyện Tí bên suối cạn" : "E  Gãi nhẹ vào gốc cây ổi";
-        case BEAT_NAME: return s.step == 0 ? "E  Đặt tên Tiểu Linh" : "E  Nhặt chiếc sáo của Tí";
+        case BEAT_CARVER: return s.step == 0 ? "[F] Nói chuyện với ông Phác" : "[F] Lấy giỏ hái lá ở lò bánh";
+        case BEAT_GUAVA: return s.step == 0 ? "[F] Hỏi chuyện Tí bên suối cạn" : "[F] Gãi nhẹ vào gốc cây ổi";
+        case BEAT_NAME: return s.step == 0 ? "[F] Đặt tên Tiểu Linh" : "[F] Nhặt chiếc sáo của Tí";
         case BEAT_ROOT:
-            if (s.step == 0) return "E  Hái lá gai";
-            if (s.step == 1) return "E  Xuống lối mòn";
-            if (!s.health) return "E  Nghỉ và thử lại";
-            if (s.rootPhase == BAI_DAU_ROOT_WINDUP) return "Space  Gạt cú quét";
+            if (s.step == 0) return "[F] Hái lá gai";
+            if (s.step == 1) return "[F] Xuống lối mòn";
+            if (!s.health) return "[F] Nghỉ và thử lại";
+            if (s.rootPhase == BAI_DAU_ROOT_WINDUP) return "F · Gạt cú quét";
             if (s.rootPhase == BAI_DAU_ROOT_OPEN) return "X  Xung chưởng   C  Đạp thấp";
             if (s.glancingPunch) return "Lớp rễ quá cứng. Chờ nó ra đòn rồi gạt.";
             return "Giữ khoảng cách và quan sát sinh vật";
         case BEAT_RIVER:
-            return s.step == 0 ? "E  Báo ông Từ về sinh vật rễ cây" :
-                   s.step == 1 ? "E  Lắng nghe bên bến sông" : "E  Giao lá gai cho Bà Chín";
+            return s.step == 0 ? "[F] Báo ông Từ về sinh vật rễ cây" :
+                   s.step == 1 ? "[F] Lắng nghe bên bến sông" : "[F] Giao lá gai cho Bà Chín";
         case BEAT_MASK:
-            return s.step == 0 ? "E  Về nhà và nghe Hạnh báo tin" :
-                   s.step == 1 ? "E  Nhìn vào gương đồng" : "E  Soi đèn vào chiếc mặt nạ thứ sáu";
-        case BEAT_NIGHT: return s.step == 0 ? "Z  Luyện quyền ngoài sân" : "E  Nhìn qua khe liếp";
+            return s.step == 0 ? "[F] Về nhà và nghe Hạnh báo tin" :
+                   s.step == 1 ? "[F] Nhìn vào gương đồng" : "[F] Soi đèn vào chiếc mặt nạ thứ sáu";
+        case BEAT_NIGHT: return s.step == 0 ? "Z  Luyện quyền ngoài sân" : "[F] Nhìn qua khe liếp";
         default: return NULL;
     }
 }
@@ -538,7 +536,6 @@ static void MovePlayer(Vector2 input, bool sprint, bool guard, float dt)
 {
     if (Vector2LengthSqr(input) <= 0.0001f) return;
     if (Vector2LengthSqr(input) > 1.0f) input = Vector2Normalize(input);
-    s.facing = Vector2Normalize(input);
     float speed = sprint ? 7.0f : 4.6f;
     if (s.beat == BEAT_ROOT && s.step == 2) speed = sprint ? 5.0f : 3.8f;
     if (guard) speed *= 0.55f;
@@ -547,8 +544,6 @@ static void MovePlayer(Vector2 input, bool sprint, bool guard, float dt)
     next.z += input.y * speed * dt;
     next = Grounded(next);
     float travel = PlanarDistance(s.player, next);
-    s.walking = travel > 0.001f;
-    s.stride += travel * 8.0f;
     s.footDistance += travel;
     if (s.footDistance >= 1.35f) {
         PlayCue(CUE_STEP);
@@ -745,7 +740,7 @@ static void LoadWorld(void)
 {
     for (int i = 0; i < ASSET_COUNT; ++i) {
         char path[128];
-        snprintf(path, sizeof(path), "assets/models/bai_dau/%s.glb", s_modelPaths[i]);
+        snprintf(path, sizeof(path), "assets/models/%s.glb", s_modelPaths[i]);
         if (FileExists(path)) s.models[i] = ResourceManager_LoadModel(path);
     }
 }
@@ -777,7 +772,6 @@ bool BaiDauEpisode_Init(const char *savePath)
     s.player.z += 1.5f;
     s.player = Grounded(s.player);
     s.companion = s.player;
-    s.facing = (Vector2){ 0, -1 };
     s.health = 3;
     s.active = true;
     ApplyLighting();
@@ -989,26 +983,12 @@ static void UpdateEpisodeCamera(Camera3D *camera)
     }
 }
 
-static void UpdateCastAnimation(BaiDauEpisodeInput input, float dt, bool guideMoved,
-                                bool acting, bool guardRising, bool deflecting)
+static void UpdateCastAnimation(float dt, bool guideMoved)
 {
-    ModularInstance *player = &s.cast[CAST_A_BA].figure;
-    if (acting && s.cast[CAST_A_BA].ready) {
-        if (input.kick) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_KICK, 0.52f);
-        else if (input.palm) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_PALM, 0.46f);
-        else if (input.punch) CharacterModel_TriggerTimed(&player->animState, CHAR_ANIM_PUNCH, 0.43f);
-        else if (guardRising) {
-            CharacterModel_TriggerTimed(&player->animState,
-                                        deflecting ? CHAR_ANIM_PARRY : CHAR_ANIM_BLOCK, 0.43f);
-        }
-    }
-
     for (int i = 0; i < CAST_COUNT; ++i) {
         if (!s.cast[i].ready) continue;
         CharacterAnimSlot slot = CHAR_ANIM_IDLE;
-        if (i == CAST_A_BA && s.walking) {
-            slot = input.sprint && !input.guard ? CHAR_ANIM_RUN : CHAR_ANIM_WALK;
-        } else if (guideMoved && (i == CAST_TI || i == CAST_HANH || i == CAST_DUC)) {
+        if (guideMoved && (i == CAST_TI || i == CAST_HANH || i == CAST_DUC)) {
             slot = CHAR_ANIM_WALK;
         } else if (i == CAST_ONG_TU && s.scene && s.scene->kind == SCENE_NIGHT &&
                    s.sceneClock >= 18.2f && s.sceneClock < 20.01f) {
@@ -1018,27 +998,27 @@ static void UpdateCastAnimation(BaiDauEpisodeInput input, float dt, bool guideMo
     }
 }
 
-void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
+static void AdvanceEpisode(Camera3D *camera, Vector3 *openWorldPlayer, float dt, BaiDauEpisodeInput input)
 {
     if (!s.active) return;
+    bool wasInScene = s.scene != NULL;
+    if (openWorldPlayer && camera && !wasInScene) {
+        s.openWorldCamera = *camera;
+        s.hasOpenWorldCamera = true;
+    }
+    if (openWorldPlayer) s.player = *openWorldPlayer;
+    input.interact = input.interact || s.interactRequested;
+    input.skip = input.skip || s.sceneSkipRequested;
+    s.interactRequested = false;
+    s.sceneSkipRequested = false;
     dt = Clamp(dt, 0.0f, 0.12f);
     s.lifeClock += dt;
-    s.attackPose = fmaxf(0.0f, s.attackPose - dt);
-    s.walking = false;
     const float previousGuideDistance = s.guideDistance;
-    const bool acting = !s.scene && s.beat < BEAT_COUNT;
-    const bool guardRising = input.guard && !s.heldGuard;
-    const bool deflecting = (s.beat == BEAT_LESSON && s.step == 1) ||
-                            (s.beat == BEAT_ROOT && s.step == 2);
     if (s.scene) {
         UpdateScene(dt, input.skip);
     } else {
-        if (s.health > 0) MovePlayer(input.move, input.sprint, input.guard, dt);
+        if (!openWorldPlayer && s.health > 0) MovePlayer(input.move, input.sprint, input.guard, dt);
         if (s.beat < BEAT_COUNT) {
-            if (input.punch || input.palm || input.kick) {
-                s.attackPose = 0.27f;
-                s.kicking = input.kick;
-            }
             UpdateObjective(input, dt);
             if (IsGuideActive() && PlanarDistance(s.player, GuidePosition(s.guideDistance, NULL)) < 15.5f) {
                 s.guideDistance += dt * 4.4f;
@@ -1064,32 +1044,28 @@ void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
     Vector3 focus = s.scene && s.scene->kind == SCENE_NIGHT ?
                     BaiDau_GetAnchor(BAI_DAU_HOME_WINDOW) : s.player;
     BaiDau_SetInteriorFocus(focus);
-    UpdateEpisodeCamera(camera);
+    if (openWorldPlayer) {
+        *openWorldPlayer = s.player;
+        if (s.scene) UpdateEpisodeCamera(camera);
+        else if (wasInScene && camera && s.hasOpenWorldCamera) *camera = s.openWorldCamera;
+    } else {
+        UpdateEpisodeCamera(camera);
+    }
     s.hasCamera = camera != NULL;
     if (camera) s.cameraPosition = camera->position;
     s.characterFrameDt = dt;
-    UpdateCastAnimation(input, dt, s.guideDistance > previousGuideDistance,
-                        acting, guardRising, deflecting);
+    UpdateCastAnimation(dt, s.guideDistance > previousGuideDistance);
 }
 
-void BaiDauEpisode_Update(Camera3D *camera, float dt)
+void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input)
 {
-    BaiDauEpisodeInput input = {
-        .move = {
-            (float)(IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) -
-                (float)(IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)),
-            (float)(IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) -
-                (float)(IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)),
-        },
-        .sprint = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),
-        .interact = IsKeyPressed(KEY_E),
-        .skip = IsKeyPressed(KEY_TAB),
-        .guard = IsKeyDown(KEY_SPACE),
-        .punch = IsKeyPressed(KEY_Z),
-        .palm = IsKeyPressed(KEY_X),
-        .kick = IsKeyPressed(KEY_C),
-    };
-    BaiDauEpisode_Advance(camera, dt, input);
+    AdvanceEpisode(camera, NULL, dt, input);
+}
+
+void BaiDauEpisode_AdvanceOpenWorld(Camera3D *camera, Vector3 *playerPosition,
+                                    BaiDauEpisodeInput actions, float dt)
+{
+    if (playerPosition) AdvanceEpisode(camera, playerPosition, dt, actions);
 }
 
 static bool DrawAsset(AssetId asset, Vector3 at, float heading, Color tint)
@@ -1543,15 +1519,10 @@ static void DrawNightIncense(void)
     }
 }
 
-void BaiDauEpisode_Draw3D(void)
+void BaiDauEpisode_DrawOpenWorld3D(void)
 {
     if (!s.active) return;
     bool windowScene = s.scene && s.scene->kind == SCENE_NIGHT;
-    if (!windowScene) {
-        float attack = (s.kicking ? -1.0f : 1.0f) * s.attackPose / 0.27f;
-        float gait = s.walking ? sinf(s.stride) * 0.16f : 0.0f;
-        DrawCast(CAST_A_BA, s.player, s.facing, gait, attack, 0.0f);
-    }
     if (s.beat < BEAT_NIGHT) DrawVillagers();
     DrawStoryProps();
     if (s.beat == BEAT_ROOT && s.step == 2) DrawRoot();
@@ -1581,12 +1552,6 @@ void BaiDauEpisode_Draw3D(void)
     DrawBoatMemory();
     if (windowScene) DrawProcession();
     DrawNightIncense();
-    if (!s.scene && s.beat < BEAT_COUNT && !(s.beat == BEAT_ROOT && s.step == 2)) {
-        Vector3 goal = CurrentGoal();
-        DrawCylinder(Raise(goal, 0.035f), 0.34f, 0.34f, 0.035f, 16, ColorAlpha(WUXIA_GOLD, 0.65f));
-        DrawSphereEx(Raise(goal, 0.30f + 0.08f * sinf(s.lifeClock * 3.0f)),
-                     0.068f, 4, 7, WUXIA_GOLD_BRIGHT);
-    }
 }
 
 static const Caption *ActiveCaption(void)
@@ -1600,84 +1565,89 @@ static const Caption *ActiveCaption(void)
     return caption;
 }
 
-void BaiDauEpisode_DrawHUD(void)
+bool BaiDauEpisode_IsActive(void)
 {
-    if (!s.active) return;
-    float width = (float)GetScreenWidth();
-    float height = (float)GetScreenHeight();
-    float scale = Clamp(height / 720.0f, 0.72f, 1.32f);
-    const Caption *caption = ActiveCaption();
-    if (s.scene) {
-        float bar = 102.0f * scale;
-        DrawRectangleRec((Rectangle){ 0, height - bar, width, bar }, (Color){ 12, 15, 20, 233 });
-        if (caption) {
-            if (caption->speaker) {
-                WuxiaUI_DrawTextCentered(caption->speaker,
-                    (Rectangle){ 0, height - bar + 5 * scale, width, 22 * scale },
-                    16 * scale, WUXIA_GOLD);
-            }
-            Rectangle subtitle = { width * 0.12f, height - bar + 31 * scale, width * 0.76f, 52 * scale };
-            WuxiaUI_DrawTextWrapped(caption->line, subtitle, 19 * scale, WUXIA_TEXT_PRIMARY, 1.3f);
-        }
-        WuxiaUI_DrawTextRight("Tab  Bỏ qua cảnh", width - 20 * scale, height - 22 * scale,
-                              13 * scale, WUXIA_TEXT_MUTED);
-        return;
-    }
+    return s.active;
+}
 
-    const char *title = s.beat < BEAT_COUNT ? s.beats[s.beat]->title : "Hết hồi một";
-    float panelWidth = fminf(width - 28 * scale, 415 * scale);
-    Rectangle objective = { 14 * scale, 14 * scale, panelWidth, 91 * scale };
-    WuxiaUI_DrawPanel(objective, WUXIA_BORDER_SUBTLE, false);
-    WuxiaUI_DrawTextTitle(title, objective.x + 12 * scale, objective.y + 8 * scale, 23 * scale, WUXIA_GOLD);
+bool BaiDauEpisode_IsSceneActive(void)
+{
+    return s.active && s.scene != NULL;
+}
+
+bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out)
+{
+    if (!out || !s.active || s.beat >= BEAT_COUNT) return false;
+
+    const StoryBeat *beat = s.beats[s.beat];
     const char *prompt = CurrentPrompt();
-    if (prompt) {
-        WuxiaUI_DrawTextWrapped(prompt,
-            (Rectangle){ objective.x + 12 * scale, objective.y + 39 * scale,
-                         panelWidth - 24 * scale, 41 * scale },
-            17 * scale, WUXIA_TEXT_PRIMARY, 1.2f);
-    } else {
-        WuxiaUI_DrawText("Có thể tiếp tục khám phá đường đi Lam Kinh.",
-                         objective.x + 12 * scale, objective.y + 47 * scale,
-                         16 * scale, WUXIA_TEXT_PRIMARY);
+    if (prompt && strncmp(prompt, "[F] ", 4) == 0) prompt += 4;
+    if (s.beat == BEAT_ROOT && s.step == 0) {
+        unsigned n = (s.harvestMask & 1u) + ((s.harvestMask >> 1) & 1u) + ((s.harvestMask >> 2) & 1u);
+        snprintf(s.objectiveText, sizeof(s.objectiveText), "Hái lá gai %u/3", n);
+        prompt = s.objectiveText;
+    } else if (s.beat == BEAT_ROOT && s.step == 2 && s.health > 0) {
+        snprintf(s.objectiveText, sizeof(s.objectiveText), "%s · %d/3",
+                 s.rootPhase == BAI_DAU_ROOT_WINDUP ? "F · Gạt cú quét" :
+                 s.rootPhase == BAI_DAU_ROOT_OPEN ? "X/C · Phản công" : "Quan sát sinh vật",
+                 s.rootHits);
+        prompt = s.objectiveText;
     }
 
-    if (!(s.beat == BEAT_ROOT && s.step == 2)) {
-        bool exploring = s.beat == BEAT_COUNT;
-        Vector3 target = exploring ? BaiDau_GetLamKinhEntrance() : CurrentGoal();
-        float dist = PlanarDistance(s.player, target);
-        const char *eastWest = target.x > s.player.x + 1.7f ? "Đông" :
-                               target.x < s.player.x - 1.7f ? "Tây" : "";
-        const char *northSouth = target.z > s.player.z + 1.7f ? "Nam" :
-                                 target.z < s.player.z - 1.7f ? "Bắc" : "";
-        char direction[80];
-        if (dist < 2.3f) {
-            snprintf(direction, sizeof(direction), "%s", exploring ? "Lối vào Lam Kinh" : "Đã tới điểm nhiệm vụ");
-        } else {
-            snprintf(direction, sizeof(direction), "%s%s%s%s  ·  %.0f m", exploring ? "Lam Kinh  ·  " : "",
-                     eastWest, *eastWest && *northSouth ? " " : "", northSouth, dist);
-        }
-        WuxiaUI_DrawTextRight(direction, width - 16 * scale, 22 * scale,
-                             18 * scale, WUXIA_GOLD_BRIGHT);
-    }
+    *out = (StoryQuestDef){
+        .questId = -1,
+        .actNumber = 1,
+        .actTitleVN = "Người không có tên",
+        .titleVN = beat->title,
+        .objectiveTextVN = prompt ? prompt : beat->objective,
+        .summaryVN = beat->objective,
+        .objType = STORY_OBJ_TALK_NPC,
+    };
+    return true;
+}
 
-    char status[120];
-    if (s.beat == BEAT_ROOT && s.step == 2) {
-        snprintf(status, sizeof(status), "A Bá %d/3  ·  Đòn phản công %d/3", s.health, s.rootHits);
-    } else if (s.beat == BEAT_ROOT && s.step == 0) {
-        unsigned count = (s.harvestMask & 1u) + ((s.harvestMask >> 1) & 1u) + ((s.harvestMask >> 2) & 1u);
-        snprintf(status, sizeof(status), "Lá gai %u/3", count);
-    } else if (Finished(BEAT_RIVER)) {
-        snprintf(status, sizeof(status), "20 đồng  ·  Thô Thiển Công Phu");
-    } else if (HasTechnique()) {
-        snprintf(status, sizeof(status), "Đã học Thô Thiển Công Phu");
-    } else {
-        status[0] = '\0';
+bool BaiDauEpisode_GetOpenWorldDialogue(StoryDialogueView *out)
+{
+    if (!out || !BaiDauEpisode_IsSceneActive()) return false;
+    const Caption *caption = ActiveCaption();
+    const char *line = caption ? caption->line : "";
+    *out = (StoryDialogueView){
+        .open = true,
+        .speakerName = caption && caption->speaker ? caption->speaker : "Bãi Dâu",
+        .fullText = line,
+        .revealChars = (float)strlen(line),
+        .timedScene = true,
+    };
+    return true;
+}
+
+bool BaiDauEpisode_GetOpenWorldGuide(Vector3 *out)
+{
+    if (!s.active || s.scene || (s.beat == BEAT_ROOT && s.step == 2)) return false;
+    if (out) *out = s.beat < BEAT_COUNT ? CurrentGoal() : BaiDau_GetLamKinhEntrance();
+    return true;
+}
+
+const char *BaiDauEpisode_GetOpenWorldPrompt(Vector3 playerPosition)
+{
+    if (!s.active || s.scene || s.beat >= BEAT_COUNT) return NULL;
+    if (s.beat == BEAT_ROOT && s.step == 2 && s.health == 0) return "[F] Nghỉ và thử lại";
+    const char *prompt = CurrentPrompt();
+    if (PlanarDistance(playerPosition, CurrentGoal()) <= 2.30f &&
+        prompt && strncmp(prompt, "[F] ", 4) == 0) {
+        return prompt;
     }
-    if (status[0]) WuxiaUI_DrawText(status, 16 * scale, height - 51 * scale, 17 * scale, WUXIA_GOLD);
-    WuxiaUI_DrawText("WASD  Di chuyển    Shift  Chạy    Esc  Về menu", 16 * scale,
-                    height - 25 * scale, 15 * scale, WUXIA_TEXT_PRIMARY);
-    if (s.saveFailed) {
-        WuxiaUI_DrawTextRight("Chưa lưu được điểm dừng", width - 16 * scale, height - 25 * scale,
-                              15 * scale, WUXIA_CRIMSON);
-    }
+    return NULL;
+}
+
+bool BaiDauEpisode_RequestOpenWorldInteract(Vector3 playerPosition)
+{
+    if (!BaiDauEpisode_GetOpenWorldPrompt(playerPosition)) return false;
+    s.interactRequested = true;
+    return true;
+}
+
+void BaiDauEpisode_SkipScene(void)
+{
+    if (BaiDauEpisode_IsSceneActive()) s.sceneSkipRequested = true;
 }

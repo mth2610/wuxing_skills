@@ -15,6 +15,7 @@
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
 #include "game/game_rules.h"
+#include "game/bai_dau_episode.h"
 #include "game/match_layout.h"
 #include "game/quest_datau.h"
 #include "game/horde_renderer.h"
@@ -63,6 +64,9 @@ static bool s_backToMenu = false;
 static GameState s_state = GAME_ARENA_INTRO;
 static GameMode s_mode = GAME_MODE_BOSS; // Đợt A3 — main.c sets per entry
 static int s_exploreRealm = 0;           // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim
+static bool s_exploreLamKinh;
+static bool s_chapterActive;
+static char s_chapterSavePath[1024];
 static bool s_benchmarkReplay;
 static int s_benchmarkReplayFrame;
 static char s_onlineCode[16] = {0};      // EOS room code shown while hosting
@@ -108,6 +112,20 @@ static void BuildGameTouchSlots(const PlayerEntity *player, UITouchSkillSlot out
         outSlots[k].ready = false;
         outSlots[k].cooldownRemain = 0.0f;
         outSlots[k].cooldownTotal = 0.0f;
+    }
+    if (s_chapterActive) {
+        BaiDauEpisodeView chapter = BaiDauEpisode_GetView();
+        if (chapter.beatNumber >= 4) {
+            outSlots[0] = (UITouchSkillSlot){
+                .skillIndex = BASIC_ATTACK_PALM, .shortLabel = "Chưởng",
+                .color = WUXIA_JADE, .ready = true,
+            };
+            outSlots[1] = (UITouchSkillSlot){
+                .skillIndex = BASIC_ATTACK_KICK, .shortLabel = "Đạp",
+                .color = WUXIA_GOLD, .ready = true,
+            };
+        }
+        return;
     }
     if (!a) return;
 
@@ -403,7 +421,7 @@ static void ApplyModeBalanceToPlayer(int agentId)
     float dmgOut = 1.0f + fmaxf(0.0f, ws.elementalBonus);
     float dmgTaken = fmaxf(0.25f, 1.0f - fmaxf(0.0f, ws.elementalResist));
     float moveSpd = (ws.speedMultiplier > 0.0f) ? ws.speedMultiplier : 1.0f;
-    if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4) {
+    if (s_mode == GAME_MODE_EXPLORE && !GameScreen_IsExploreLamKinh()) {
         if (OW_GetMightTimer() > 0.0f) {
             dmgOut += 0.35f;
             dmgTaken = fmaxf(0.25f, dmgTaken - 0.30f);
@@ -420,7 +438,7 @@ static void ApplyModeBalanceToPlayer(int agentId)
         .damageTakenMult = dmgTaken,
         .manaRegenMult   = 1.0f + fmaxf(0.0f, ws.manaRegenBonus),
     };
-    if (s_mode == GAME_MODE_EXPLORE) {
+    if (s_mode == GAME_MODE_EXPLORE && !GameScreen_IsExploreLamKinh()) {
         OWCultivation_AccumulatePvEBonuses(&b);
     }
     Entity_SetPvEBonuses(agentId, &b);
@@ -449,6 +467,10 @@ static void EquipDefaultLoadout(int agentId)
     bool strictExplore = (s_mode == GAME_MODE_EXPLORE) && !PlayerProfile_IsDevUnlockAll();
     for (int slot = 0; slot < AGENT_SKILL_SLOTS; slot++)
     {
+        if (GameScreen_IsExploreLamKinh()) {
+            Entity_SetEquippedSkill(agentId, slot, -1, 0);
+            continue;
+        }
         if (strictExplore) {
             if (!PlayerProfile_IsSlotUnlocked(slot, false)) {
                 Entity_SetEquippedSkill(agentId, slot, -1, 0);
@@ -536,6 +558,7 @@ static const char *ExploreMapNameForRealm(int realm)
 
 static const char *ExploreRealmTitle(int realm)
 {
+    if (GameScreen_IsExploreLamKinh()) return "LAM KINH · BÃI DÂU";
     static const char *kTitles[5] = {
         "HÀN THỦY ĐẦM (THỦY)",
         "THANH MỘC LÂM (MỘC)",
@@ -548,6 +571,7 @@ static const char *ExploreRealmTitle(int realm)
 
 static void ResetMatch(PlayerEntity *player)
 {
+    GameScreen_Shutdown();
     s_state = GAME_ARENA_INTRO;
     s_benchmarkReplayFrame = 0;
     s_introTimer = INTRO_SECONDS;
@@ -569,7 +593,7 @@ static void ResetMatch(PlayerEntity *player)
     s_tuongSinhTimer = 0.0f;
     s_wasExploreClient = false;
     s_failoverBannerTimer = 0.0f;
-    Net_SetExploreMode(s_mode == GAME_MODE_EXPLORE);
+    Net_SetExploreMode(s_mode == GAME_MODE_EXPLORE && !GameScreen_IsExploreLamKinh());
     if (UI_IsLoadoutOpen())
         UI_ToggleLoadout();
     if (UI_Hub_IsModalOpen())
@@ -622,8 +646,30 @@ GameState GameScreen_GetState(void)
 
 void GameScreen_SetMode(GameMode mode) { s_mode = mode; }
 GameMode GameScreen_GetMode(void) { return s_mode; }
-void GameScreen_SetExploreRealm(int realmId) { s_exploreRealm = (realmId >= 0 && realmId < 5) ? realmId : 0; }
+void GameScreen_SetExploreRealm(int realmId)
+{
+    s_exploreRealm = (realmId >= 0 && realmId < 5) ? realmId : 0;
+    GameScreen_SetExploreLamKinh(false, NULL);
+}
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
+
+void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
+{
+    s_exploreLamKinh = enabled;
+    snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
+}
+
+bool GameScreen_IsExploreLamKinh(void)
+{
+    return s_mode == GAME_MODE_EXPLORE && s_exploreLamKinh;
+}
+
+void GameScreen_Shutdown(void)
+{
+    if (!s_chapterActive) return;
+    BaiDauEpisode_Unload();
+    s_chapterActive = false;
+}
 void GameScreen_SetBenchmarkReplay(bool enabled) { s_benchmarkReplay = enabled; }
 
 static PlayerIntent BenchmarkReplay_ReadIntent(Vector3 playerPosition)
@@ -694,6 +740,7 @@ void GameScreen_Init(PlayerEntity *player)
 
 void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 {
+    const bool lamKinh = GameScreen_IsExploreLamKinh();
     if (IsKeyPressed(KEY_ESCAPE))
     {
         if (UI_Hub_IsModalOpen())
@@ -720,7 +767,9 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     {
         if (s_mode == GAME_MODE_EXPLORE)
         {
-            if (UI_Hub_IsModalOpen()) {
+            if (lamKinh && BaiDauEpisode_GetView().inScene) {
+                BaiDauEpisode_SkipScene();
+            } else if (UI_Hub_IsModalOpen()) {
                 UI_Hub_CloseModal();
                 EquipDefaultLoadout(player->agentId);
                 ApplyModeBalanceToPlayer(player->agentId);
@@ -742,8 +791,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ? MAP_SCALE_OPEN_WORLD : MAP_SCALE_MOBA;
         MapManager_SetScaleMode(wantScale);
 
-        const char *targetMap = (s_mode == GAME_MODE_EXPLORE)
-            ? ExploreMapNameForRealm(s_exploreRealm) : MATCH_MAP_NAME;
+        const char *targetMap = lamKinh ? "LAM_KINH" :
+            s_mode == GAME_MODE_EXPLORE ? ExploreMapNameForRealm(s_exploreRealm) : MATCH_MAP_NAME;
         if (strcmp(MapManager_GetName(MapManager_GetActiveIndex()), targetMap) != 0 ||
             s_lastAppliedScale != wantScale)
         {
@@ -757,16 +806,11 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 }
             }
         }
-        if (s_mode == GAME_MODE_EXPLORE ||
-            s_mode == GAME_MODE_PVP_ESCORT_1V1 ||
-            s_mode == GAME_MODE_PVP_ESCORT_2V2 ||
-            s_mode == GAME_MODE_TEAM_BATTLE)
-        {
-            Environment_ApplyMoonlightNight();
-        }
-        else
-        {
-            Environment_SetNightMode(false);
+        if (!lamKinh) {
+            if (s_mode == GAME_MODE_EXPLORE || IsModePvP(s_mode))
+                Environment_ApplyMoonlightNight();
+            else
+                Environment_SetNightMode(false);
         }
         if (s_mode == GAME_MODE_EXPLORE)
         {
@@ -872,6 +916,21 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 Vector3 bossSpawn = BOSS_SPAWN;
                 bossSpawn.y = MapManager_GetGroundHeightAt(bossSpawn.x, bossSpawn.z);
                 Boss_Spawn(&BOSS_MOC_LINH, bossSpawn, TEAM_ENEMY);
+            }
+            else if (lamKinh)
+            {
+                const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
+                const char *savePath = s_chapterSavePath[0] ? s_chapterSavePath : NULL;
+                if (!mapName || strcmp(mapName, "LAM_KINH") != 0 || !BaiDauEpisode_Init(savePath)) {
+                    TraceLog(LOG_ERROR, "GAME: Could not start the Lam Kinh story area");
+                    s_backToMenu = true;
+                    return;
+                }
+                s_chapterActive = true;
+                Vector3 spawn = BaiDauEpisode_GetView().player;
+                player->position = spawn;
+                Entity_SetPosition(player->agentId, spawn);
+                OW_InitLamKinh(spawn);
             }
             else if (s_mode == GAME_MODE_EXPLORE)
             {
@@ -1112,6 +1171,23 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             {
                 int aliveTeam = (ally > 0) ? 0 : 1;
                 s_state = (aliveTeam == s_hostSide) ? GAME_VICTORY : GAME_DEFEAT;
+            }
+        }
+        else if (lamKinh)
+        {
+            OW_Update(player, dt);
+            if (IsKeyPressed(KEY_F10)) UI_SetHudHidden(!UI_IsHudHidden());
+            if (!Entity_GetAgent(player->agentId)) {
+                Vector3 spawn = MapManager_GetActiveSpawnPoint();
+                player->agentId = Entity_SpawnAgent(spawn, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
+                if (player->agentId < 0) {
+                    s_backToMenu = true;
+                    return;
+                }
+                player->position = spawn;
+                Control_Init(player->agentId);
+                EquipDefaultLoadout(player->agentId);
+                ApplyModeBalanceToPlayer(player->agentId);
             }
         }
         else if (s_mode == GAME_MODE_EXPLORE)
@@ -1562,7 +1638,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
     }
 
-    const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE &&
+    const bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
+    const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE && !lamKinh &&
                         Net_GetMode() == NET_MODE_OFF;
     PlayerIntent intent = {.castSkillSlot = -1};
     if (replay)
@@ -1570,7 +1647,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         if (s_state == GAME_FIGHTING)
             intent = BenchmarkReplay_ReadIntent(player->position);
     }
-    else
+    else if (!chapterScene)
     {
         if (IsKeyDown(KEY_Q))
             s_camAngle -= 1.6f * dt;
@@ -1597,7 +1674,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     UITouchSkillSlot touchSlots[7];
     BuildGameTouchSlots(player, touchSlots);
     int touchExtraSkillIdx = -1;
-    bool owModalBlocked = (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    bool owModalBlocked = chapterScene || (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
     if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         UI_PollTouchCombat(touchSlots, &s_gameTouchInput);
@@ -1619,11 +1696,13 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             bool manualCam = IsKeyDown(KEY_Q) || IsKeyDown(KEY_E);
             OWAutoNav_DriveIntent(player, &intent, &s_camAngle, manualCam, dt);
         }
-        if (s_gameTouchInput.dodgePressed)
-            intent.dash = true;
+        if (s_gameTouchInput.dodgePressed) {
+            if (lamKinh) intent.parry = true;
+            else intent.dash = true;
+        }
         if (s_gameTouchInput.meditateHeld)
             intent.meditate = true;
-        for (int k = 0; k < 7; k++)
+        for (int k = 0; !lamKinh && k < 7; k++)
         {
             if (s_gameTouchInput.skillPressed[k] && intent.castSkillSlot < 0)
             {
@@ -1660,10 +1739,21 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 bool handledTap = false;
                 if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4) {
                     handledTap = OWNpc_HandleTap(player, up, *camera);
-                    if (!handledTap)
-                        handledTap = OWQuestNpc_HandleTap(player->position, up, *camera);
-                    if (!handledTap)
-                        handledTap = OWSandbox_HandleTap(player, up, *camera);
+                    if (lamKinh && !handledTap) {
+                        Vector3 target;
+                        if (BaiDauEpisode_GetOpenWorldGuide(&target)) {
+                            target.y += 0.85f;
+                            Vector2 marker = GetWorldToScreen(target, *camera);
+                            float dx = marker.x - up.x, dy = marker.y - up.y;
+                            if (dx * dx + dy * dy <= 54.0f * 54.0f)
+                                handledTap = OWStory_TryInteractStele(player);
+                        }
+                    } else if (!lamKinh) {
+                        if (!handledTap)
+                            handledTap = OWQuestNpc_HandleTap(player->position, up, *camera);
+                        if (!handledTap)
+                            handledTap = OWSandbox_HandleTap(player, up, *camera);
+                    }
                 }
 
                 if (!handledTap)
@@ -1985,7 +2075,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, Control_GetYaw());
 
     // 4-Beat Martial Arts Combo (Stance-aware Sword vs Unarmed + Hit-Apex Sync)
-    bool basicAttackPressed = (s_state == GAME_FIGHTING) && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
+    bool basicAttackPressed = !lamKinh && (s_state == GAME_FIGHTING) && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
                               !(s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput()) &&
                               intent.basicAttack > 0;
 
@@ -2089,6 +2179,46 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     camera->target = (Vector3){
         player->position.x, player->position.y + SANDBOX_CAMERA_TARGET_HEIGHT, player->position.z};
     camera->position = SandboxCamera_OrbitPositionAtPitch(player->position, s_camAngle, s_camDist, s_camPitch);
+    if (s_chapterActive) {
+        BaiDauEpisodeView previousChapter = BaiDauEpisode_GetView();
+        BaiDauEpisodeInput actions = {0};
+        if (s_state == GAME_FIGHTING && !owModalBlocked && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
+            bool touchInteract = OW_ConsumeTouchInteractRequest();
+            if ((IsKeyPressed(KEY_F) || touchInteract) && !OWNpc_TryInteract(player))
+                OWStory_TryInteractStele(player);
+            actions.move = intent.moveDir;
+            actions.guard = intent.parry || IsKeyDown(KEY_F) || s_gameTouchInput.dodgeHeld;
+            actions.punch = intent.basicAttack == BASIC_ATTACK_PUNCH + 1 || IsKeyPressed(KEY_Z);
+            actions.palm = intent.basicAttack == BASIC_ATTACK_PALM + 1 || IsKeyPressed(KEY_X) || s_gameTouchInput.skillPressed[0];
+            actions.kick = intent.basicAttack == BASIC_ATTACK_KICK + 1 || IsKeyPressed(KEY_C) || s_gameTouchInput.skillPressed[1];
+            if (actions.punch || actions.palm || actions.kick) {
+                CharacterAnimSlot attack = actions.kick ? CHAR_ANIM_KICK : actions.palm ? CHAR_ANIM_PALM : CHAR_ANIM_PUNCH;
+                if (!player->anim.oneShotActive) {
+                    CharacterModel_TriggerVariantTimed(&player->anim, attack, 0, 0.37f);
+                    s_swingSlowTimer = 0.24f;
+                    Audio_PlaySFXAt(SFX_MARTIAL_SWING, player->position);
+                }
+            }
+        }
+        Vector3 before = player->position;
+        BaiDauEpisode_AdvanceOpenWorld(camera, &player->position, actions, dt);
+        BaiDauEpisodeView chapter = BaiDauEpisode_GetView();
+        Vector3 correction = Vector3Subtract(player->position, before);
+        if (Vector3LengthSqr(correction) > 1e-6f) {
+            Entity_SetPosition(player->agentId, player->position);
+            if (!chapter.inScene) {
+                camera->target = Vector3Add(camera->target, correction);
+                camera->position = Vector3Add(camera->position, correction);
+            }
+        }
+        const Agent *hero = Entity_GetAgent(player->agentId);
+        if (hero && chapter.health < previousChapter.health) {
+            float loss = fminf(hero->maxHealth * 0.33f, fmaxf(hero->health - 1.0f, 0.0f));
+            if (loss > 0.0f) Entity_ApplyDamage(player->agentId, loss, (Vector3){0});
+        } else if (hero && chapter.health > previousChapter.health) {
+            Entity_Heal(player->agentId, hero->maxHealth);
+        }
+    }
     s_hudCamera = *camera;
 }
 
@@ -2239,6 +2369,7 @@ void GameScreen_Draw3D(const PlayerEntity *player)
         s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4 && s_state == GAME_FIGHTING)
     {
         OW_Draw3D(player, s_hudCamera);
+        if (s_chapterActive) BaiDauEpisode_DrawOpenWorld3D();
     }
     int lockedTarget = UI_GetManualTarget();
     if (!EnvShadow_IsCapturing() && lockedTarget >= 0)
@@ -2355,9 +2486,13 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
     PlayerProfile *prof = PlayerProfile_GetGlobal();
-    bool owModalBlocked = (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    bool lamKinh = GameScreen_IsExploreLamKinh();
+    bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
+    bool owModalBlocked = chapterScene || (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
 
     if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
+        if (chapterScene)
+            OW_DrawHUD(player, s_hudCamera);
         if (WuxiaUI_DrawTagChip((Rectangle){ (float)sw - 116.0f * s, ctx->safeRect.y, 100.0f * s, 22.0f * s },
                                 "Hiện UI [F10]", WUXIA_GOLD, false)) {
             UI_SetHudHidden(false);
@@ -2385,7 +2520,10 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         Vector3 guideTarget = isExplore ? OW_GetGuideTarget(player->position) : (Vector3){ 0 };
         UI_DrawCompassMinimap(player->position, s_camAngle, guideTarget, isExplore, inSafe);
 
-        if (isExplore) {
+        if (lamKinh) {
+            WuxiaUI_DrawText(ExploreRealmTitle(s_exploreRealm), ctx->safeRect.x + 92.0f * s,
+                             ctx->safeRect.y + 2.0f * s, 12.0f * s, WUXIA_GOLD_BRIGHT);
+        } else if (isExplore) {
             const DaTauQuest *dq = DaTau_GetCurrent();
             const Agent *pa = Entity_GetAgent(player->agentId);
             int curZone = pa ? OW_GetZoneAt(pa->position) : 0;
@@ -2468,8 +2606,8 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     // --- 2. BOTTOM-CENTER: Minimalist Player Vitals (Sinh Lực, Chân Khí, Thể Lực, Potions) ---
     if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked) {
         bool useHeal = false, useMana = false;
-        int healCnt = (s_mode == GAME_MODE_EXPLORE) ? prof->potions[POTION_HEAL_HP] : -1;
-        int manaCnt = (s_mode == GAME_MODE_EXPLORE) ? prof->potions[POTION_RESTORE_MANA] : -1;
+        int healCnt = (s_mode == GAME_MODE_EXPLORE && !lamKinh) ? prof->potions[POTION_HEAL_HP] : -1;
+        int manaCnt = (s_mode == GAME_MODE_EXPLORE && !lamKinh) ? prof->potions[POTION_RESTORE_MANA] : -1;
         UI_DrawPlayerVitals(player->agentId, healCnt, manaCnt, &useHeal, &useMana);
         if (useHeal && PlayerProfile_ConsumePotion(POTION_HEAL_HP)) {
             Entity_ApplyDamage(player->agentId, -45.0f, (Vector3){ 0 });
@@ -2583,7 +2721,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // Single non-overlapping Top-Center transient ribbon slot in Explore mode
-    if (s_mode == GAME_MODE_EXPLORE)
+    if (s_mode == GAME_MODE_EXPLORE && !lamKinh)
     {
         const char *ribMsg = NULL;
         Color ribCol = WUXIA_GOLD;

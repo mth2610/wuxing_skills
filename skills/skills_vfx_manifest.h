@@ -234,12 +234,11 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "Motion: ThermalPlume", SKILL_VFX_CAT_MOTION },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
-    { "LHPT_VIEM_HO_BAN_NGUYET_CUOC", 5, {
-        { "GuidedFire (Ground Trail)", SKILL_VFX_CAT_COMPOSITION },
+    { "LHPT_VIEM_HO_BAN_NGUYET_CUOC", 6, {
+        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
+        { "VFX_Slash (Unified)", SKILL_VFX_CAT_COMPOSITION },
         { "VFX_Slash (Fire Kick)", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Flame Crescent Wave)", SKILL_VFX_CAT_COMPOSITION },
-        { "EarthCrack (Molten Path)", SKILL_VFX_CAT_COMPOSITION },
-        { "GranularSand (Rock Debris)", SKILL_VFX_CAT_PARTICLE },
+        { "EarthCrackAB", SKILL_VFX_CAT_COMPOSITION },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},

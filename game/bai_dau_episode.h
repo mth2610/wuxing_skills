@@ -1,6 +1,7 @@
 #ifndef BAI_DAU_EPISODE_H
 #define BAI_DAU_EPISODE_H
 
+#include "open_world/ow_story.h"
 #include "raylib.h"
 
 typedef struct {
@@ -37,11 +38,21 @@ typedef struct {
 
 // Requires the Lam Kinh map with Bãi Dâu active. A null save path starts an unsaved playthrough.
 bool BaiDauEpisode_Init(const char *savePath);
-void BaiDauEpisode_Update(Camera3D *camera, float dt);
 void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input);
 BaiDauEpisodeView BaiDauEpisode_GetView(void);
-void BaiDauEpisode_Draw3D(void);
-void BaiDauEpisode_DrawHUD(void);
+void BaiDauEpisode_DrawOpenWorld3D(void);
+// Uses the Open World player's controller position and camera. Only a scene
+// or a retry can override these inputs.
+void BaiDauEpisode_AdvanceOpenWorld(Camera3D *camera, Vector3 *playerPosition,
+                                    BaiDauEpisodeInput actions, float dt);
+bool BaiDauEpisode_IsActive(void);
+bool BaiDauEpisode_IsSceneActive(void);
+bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out);
+bool BaiDauEpisode_GetOpenWorldDialogue(StoryDialogueView *out);
+bool BaiDauEpisode_GetOpenWorldGuide(Vector3 *out);
+const char *BaiDauEpisode_GetOpenWorldPrompt(Vector3 playerPosition);
+bool BaiDauEpisode_RequestOpenWorldInteract(Vector3 playerPosition);
+void BaiDauEpisode_SkipScene(void);
 void BaiDauEpisode_Unload(void);
 
 #endif

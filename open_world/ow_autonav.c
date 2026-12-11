@@ -10,6 +10,7 @@
 #include "open_world/ow_world.h"
 #include "boss/boss_system.h"
 #include "entities/entities.h"
+#include "game/bai_dau_episode.h"
 #include "game/quest_datau.h"
 #include "maps/map_manager.h"
 #include "ui/ui.h"
@@ -560,6 +561,14 @@ static AutoNavTarget ResolveTarget(OWAutoNavSource source, Vector3 playerPos) {
 
     if (source == AUTONAV_SOURCE_STORY) {
         const StoryQuestDef *q = OWStory_GetActiveQuest();
+        if (BaiDauEpisode_IsActive()) {
+            t.valid = OWStory_GetGuideTarget(playerPos, &t.pos);
+            t.arriveRadius = 2.0f;
+            t.action = t.valid && BaiDauEpisode_GetOpenWorldPrompt(t.pos) ?
+                       AUTONAV_ARRIVE_INTERACT_STELE : AUTONAV_ARRIVE_STOP_ONLY;
+            snprintf(t.label, sizeof(t.label), "%s", q ? q->titleVN : "Lối vào Lam Kinh");
+            return t;
+        }
         if (!q) return t;
         int curRealm = OWStory_GetCurrentRealmId();
 
@@ -814,6 +823,7 @@ bool OWAutoNav_StartToPoint(Vector3 targetPos, const char *label, float arriveRa
 }
 
 bool OWAutoNav_StartAutoPriority(Vector3 playerPos) {
+    if (BaiDauEpisode_IsActive()) return OWAutoNav_Start(AUTONAV_SOURCE_STORY, playerPos);
     const DaTauQuest *dq = DaTau_GetCurrent();
     bool daTauBusy = (dq && dq->active &&
                       (dq->phase == DATAU_PHASE_IN_PROGRESS || dq->phase == DATAU_PHASE_READY_RETURN));

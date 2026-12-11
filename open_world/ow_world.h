@@ -13,12 +13,14 @@
 #include <stdbool.h>
 
 void OW_Init(const OWRealmDef *realm, bool spawnCamps);
+void OW_InitLamKinh(Vector3 spawn);
 void OW_Update(PlayerEntity *player, float dt);
 void OW_PrepareRender(float dt, ModularPreparedMeshFn visit, void *userData);
 void OW_Draw3D(const PlayerEntity *player, Camera3D cam);
 void OW_DrawHUD(const PlayerEntity *player, Camera3D cam);
 bool OW_IsBlockingGameplayInput(void);
 bool OW_ConsumeTravelRequest(int *outRealmId);
+bool OW_ConsumeTouchInteractRequest(void);
 
 int         OW_GetZoneAt(Vector3 pos);
 const char *OW_GetZoneName(int zoneIndex);

@@ -1,180 +1,354 @@
 # Bãi Dâu reference image prompts
 
-These prompts generate **reference images** to feed into a separate image-to-3D tool. Generate one image per subject and angle. Start with a neutral three-quarter view, then use that image as the reference when generating front, side and rear views of the same subject. For props with two states, retain the same dimensions, lighting and framing. The place and characters come from [Người không có tên](ch01_ep01_nguoi_khong_co_ten.txt).
+Every prompt below is **complete and independent**. Copy one block into an image generator or into an image-to-3D tool without adding anything else, and do not use one result as a reference for another. Each prompt produces one image from one view. Save the finished `.glb` (or `.png` for textures) at the file path shown above it, relative to the repository root. The full inventory is in `assets/models/README.md`.
 
-## Prefix for isolated reference images
 
-> One complete subject, centered with generous blank margin, photographed like a museum object or realistic game asset reference. Neutral light-gray seamless background, broad diffuse studio lighting, soft contact shadow and natural color with no dramatic rim light. Keep the whole silhouette visible and sharply focused. Straight geometry, convincing materials, clean edges and limited perspective distortion. No scenery, hands, captions, text, frame, grid, watermark or decorative objects. Use the look of modest handcraft from a rural Vietnamese settlement near Lam Kinh. Render one view only.
+## 01 · Bánh gai
 
-For a second angle, append one line to the same prompt and attach the first image as an identity reference.
+`assets/models/story/book01/banh_gai_wrapped.glb`
 
-- **Front** — Orthographic front view at the subject's center height, accurate bilateral proportions.
-- **Side** — Orthographic right profile with the same proportions, materials and silhouette details.
-- **Back** — Orthographic rear view displaying the actual rear materials and construction.
-- **Top** — Orthographic overhead view showing the top surface. Use for props and buildings where useful.
+> A single compact Vietnamese bánh gai parcel about the width of a palm, a slightly flattened rectangular pillow folded in naturally wrinkled dark olive banana leaf. Thin pale split-bamboo lạt crosses the package and ties in a small practical knot on top. Overlapping leaf corners, fine parallel veins and warm brown drying along the creases. View high enough to see the knot. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-## Story props and creatures
+`assets/models/story/book01/banh_gai_open.glb`
 
-### 01 · Bánh gai
+> A single compact Vietnamese bánh gai parcel about the width of a palm, wrapped in dark olive banana leaf with fine parallel veins and warm brown creases, tied with a thin pale split-bamboo lạt. One leaf flap is folded back to reveal part of a dense near-black glutinous bánh gai and a narrow edge of its pale mung-bean filling. Wrapper and cake form a single subject. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-**Wrapped**
 
-> A single compact Vietnamese bánh gai parcel about the width of a palm, a slightly flattened rectangular pillow folded in naturally wrinkled dark olive banana leaf. Thin pale split-bamboo lạt crosses the package and ties in a small practical knot on top. Show overlapping leaf corners, fine parallel veins and warm brown drying along the creases. Three-quarter view high enough to see the knot.
+## 02 · Five ngũ tình masks
 
-**Partly opened**
+`assets/models/story/book01/mask_joy.glb`
 
-> The exact same parcel as the reference, same width, leaf color and wrapper creases. One leaf flap is folded back to reveal part of a dense near-black glutinous bánh gai and a narrow edge of its pale mung-bean filling. Keep wrapper and cake together as a single subject and match the reference angle.
+> One Vietnamese folk-performance mask carved by hand from jackfruit wood, roughly face-sized, front-facing at eye height, with believable planes cut by modest hand tools, warm close-grained wood, subtle worn oil pigment, small strap holes near the edges, a plain wood rear and a thin strap. The upper cheeks and brows cast clear soft shadows. Expression: High rounded cheeks, upward crescents under the eyes and a broad oval carved laugh. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-### 02 · Five ngũ tình masks
+`assets/models/story/book01/mask_anger.glb`
 
-Generate five separate images. Use the first as a visual reference for the other four so the wood, scale and carving tradition stay consistent.
+> One Vietnamese folk-performance mask carved by hand from jackfruit wood, roughly face-sized, front-facing at eye height, with believable planes cut by modest hand tools, warm close-grained wood, subtle worn oil pigment, small strap holes near the edges, a plain wood rear and a thin strap. The upper cheeks and brows cast clear soft shadows. Expression: Brows squeezed inward, narrow eyes, tense lips and a square heavy lower face. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> One Vietnamese folk-performance mask carved by hand from jackfruit wood for the fictional Bãi Dâu festival, roughly face-sized, front-facing at eye height. Include believable planes cut with modest hand tools, warm close-grained wood, subtle worn oil pigment and small strap holes near the edges. The upper cheeks and brows must cast clear soft shadows. Plain wood rear and thin strap. Use the assigned expression below as the dominant shape.
+`assets/models/story/book01/mask_sorrow.glb`
 
-| Image | Expression line to append |
-|---|---|
-| Joy | High rounded cheeks, upward crescents under the eyes and a broad oval carved laugh. |
-| Anger | Brows squeezed inward, narrow eyes, tense lips and a square heavy lower face. |
-| Sorrow | Inner brows lifted, slouched upper eyelids, lowered cheeks and deep downturned mouth corners. |
-| Fear | Wide strained eyes, uneven raised brows and a mouth pulled tight into a narrow open shape. |
-| Surprise | High arched brows, rounded eyes and a small circular mouth. Keep the sides of the face relaxed. |
+> One Vietnamese folk-performance mask carved by hand from jackfruit wood, roughly face-sized, front-facing at eye height, with believable planes cut by modest hand tools, warm close-grained wood, subtle worn oil pigment, small strap holes near the edges, a plain wood rear and a thin strap. The upper cheeks and brows cast clear soft shadows. Expression: Inner brows lifted, slouched upper eyelids, lowered cheeks and deep downturned mouth corners. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-### 03 · The sixth mask
+`assets/models/story/book01/mask_fear.glb`
 
-**Noon**
+> One Vietnamese folk-performance mask carved by hand from jackfruit wood, roughly face-sized, front-facing at eye height, with believable planes cut by modest hand tools, warm close-grained wood, subtle worn oil pigment, small strap holes near the edges, a plain wood rear and a thin strap. The upper cheeks and brows cast clear soft shadows. Expression: Wide strained eyes, uneven raised brows and a mouth pulled tight into a narrow open shape. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> One unfinished face blank carved from golden jackfruit wood, face-sized, with a defined cheek and chin silhouette. The front is a continuous shallow plane with no carved eyes, nose or mouth. Show fresh gouge marks around the perimeter, soft grain across the center and irregular tool facets. Front view at eye height on a neutral background.
+`assets/models/story/book01/mask_surprise.glb`
 
-**Night version**
+> One Vietnamese folk-performance mask carved by hand from jackfruit wood, roughly face-sized, front-facing at eye height, with believable planes cut by modest hand tools, warm close-grained wood, subtle worn oil pigment, small strap holes near the edges, a plain wood rear and a thin strap. The upper cheeks and brows cast clear soft shadows. Expression: High arched brows, rounded eyes and a small circular mouth, with the sides of the face relaxed. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> Use the same face blank and exact outer contour as the attached image. Carve two deep matte eye sockets with rough gouge facets and exposed wood fibers. Keep the nose and mouth area perfectly smooth and uncarved. Warm neutral studio light so the wood and depth are clearly visible. For a second image only, add one clear tear tracing a narrow path below an eye socket.
 
-**Workshop discard**
+## 03 · The sixth mask
 
-> One discarded half of an eyeless unfinished jackfruit-wood mask, with an irregular fresh grain split along one side and the original cheek and chin curved on the other. Show the split edge in three-quarter view.
+`assets/models/story/book01/mask_sixth_noon.glb`
 
-### 04 · Tiểu Linh
+> One unfinished face blank carved from golden jackfruit wood, face-sized, front-facing at eye height, with a defined cheek and chin silhouette. The front is a continuous shallow plane with no carved eyes, nose or mouth. Fresh gouge marks around the perimeter, soft grain across the center and irregular tool facets. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> A tiny floating spirit from a Vietnamese guava tree, about the size of a grapefruit. Its pale jade body resembles a cohesive dewdrop with a soft solid outline, two clearly defined round black eyes and one fresh green leaf at its crown. Several very small firefly-like points are visible inside. Shape it as a compact rounded volume with soft translucency and restrained green, no limbs and no wings. Three-quarter view against light gray. For a clean input image, keep the exterior contour fully visible and omit aura, floating particles and bloom outside the body. For a color variant, preserve the silhouette and shift only the interior lights to warm amber.
+`assets/models/story/book01/mask_sixth_night.glb`
 
-### 05 · Root creature and sprout
+> One face blank carved from golden jackfruit wood, face-sized, front-facing at eye height, with a defined cheek and chin silhouette. Two deep matte eye sockets are carved with rough gouge facets and exposed wood fibers. The nose and mouth area is perfectly smooth and uncarved. Fresh gouge marks around the perimeter. Warm neutral studio light so the depth of the sockets is clearly visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-**Root creature**
+`assets/models/story/book01/mask_sixth_discard.glb`
 
-> One small, waist-high forest creature standing on two short strong legs in a relaxed symmetric A-pose, arms clearly separated from the body. Its body consists of thick, interwoven wet tree roots, in gray-brown earth colors. Use elongated forearms, flat planted feet, a slightly hunched compact upper body, two small muted-green lights recessed in dark eye cavities, and a tuft of dry leaves at the top. Every limb and root must remain readable against the gray background. Show the entire body from crown to feet. Generate the front angle first, then side and back using it as the identity reference.
+> One discarded half of an eyeless unfinished jackfruit-wood mask, face-sized, with an irregular fresh grain split along one side and the original cheek and chin curve on the other. The split edge is clearly visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-**Sprout**
 
-> One fresh seedling, only a couple of centimeters tall, with two light-green leaves, a slender curved stem and a small irregular base of moist soil. Natural macro photography with clear edges and neutral lighting. One clean crop with the full stem, leaves and base visible.
+## 04 · Tiểu Linh
 
-## Village objects
+`assets/models/story/book01/tieu_linh.glb`
 
-### 06 · Quest items
+> A tiny floating spirit from a Vietnamese guava tree, about the size of a grapefruit. Its pale jade body resembles a cohesive dewdrop with a soft solid outline, two clearly defined round black eyes and one fresh green leaf at its crown. Several very small firefly-like points are visible inside. A compact rounded volume with soft translucency and restrained green, no limbs and no wings. Keep the exterior contour fully visible and omit aura, floating particles and bloom outside the body. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-Use the shared image prefix and generate each row as its own image.
 
-| Subject | Image prompt |
-|---|---|
-| **Tí's bamboo flute** | A plain short barn-yellow bamboo flute with gently browned nodes, six small finger holes, a blow hole and a simple faded cloth tie. Photograph diagonally in three-quarter view so both ends and the holes are visible. |
-| **Basket for lá gai** | One low oval Vietnamese hand-woven bamboo basket with a tightly braided rim and a plain carrying loop. First image empty. Second image with an identical basket filled above the rim with dark green freshly cut lá gai. Show the weave and base. |
-| **Leaf knife** | A small village working knife with a short weathered blade, a dark bamboo handle worn smooth and a practical narrow sheath. Display the knife alone first, then create a separate image of the sheath. |
-| **Lá gai plant** | One compact Bãi Dâu lá gai clump, several broad strongly serrated leaves, dark emerald above and pale silvery green below, with a short stem and minimal soil at the base. Three-quarter view with separated leaves and clear edges. |
-| **Guava fruit** | A single green-yellow ripe guava with mottled matte skin and a small dry blossom scar, shown as a whole fruit. Create an unripe green variant with the same scale and framing. |
-| **White trail pebble** | One thumb-sized rounded pale gray-white river pebble, matte with subtle fine mineral mottling and a flattened resting side. Three-quarter macro photo. |
+## 05 · Root creature and sprout
 
-### 07 · Workshop
+`assets/models/story/book01/root_creature.glb`
 
-Use one isolated image per subject.
+> One small, waist-high forest creature standing on two short strong legs in a relaxed symmetric A-pose, arms clearly separated from the body. Its body consists of thick, interwoven wet tree roots in gray-brown earth colors. Elongated forearms, flat planted feet, a slightly hunched compact upper body, two small muted-green lights recessed in dark eye cavities, and a tuft of dry leaves at the top. Every limb and root remains readable against the background. Show the entire body from crown to feet. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-| Subject | Image prompt |
-|---|---|
-| **Bronze mirror** | A round handheld Vietnamese bronze mirror with a dark, slightly reflective front, greener oxidation at the rim and a worn, shallow relief on its back. Show the full front or back in separate images under diffuse light. Keep all reflected content abstract and neutral. |
-| **Carpenter's furniture** | A low, broad wooden working platform with a dark patina, battered corners and plain sturdy legs. Use the same treatment for a separate waist-high workbench with scuffs and pale wood shavings caught along the back rim. |
-| **Tool chest** | A shallow rectangular worn wood chest with one hinged lid, simple joinery and a darkened grain where hands lift it. Use separate images for the closed and open empty states. |
-| **Carving tools** | One village woodworking chisel with a short dark hand-polished handle and worked metal. Generate a flat chisel, curved gouge and narrow point in separate images. |
-| **Bed and lamp** | A plain low plank bed with a rolled woven sleeping mat and a small headrest. In a separate image, show a squat clay oil lamp with a pinched wick lip and faint soot marks. |
+`assets/models/story/book01/root_sprout.glb`
 
-### 08 · Training, household and ritual
+> One fresh seedling, only a couple of centimeters tall, with two light-green leaves, a slender curved stem and a small irregular base of moist soil. Clear edges, with the full stem, leaves and base visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-Use one isolated image per subject.
 
-| Subject | Image prompt |
-|---|---|
-| **Straw training bundle** | A vertical thick bundle of dry golden straw lashed around a roughly hewn wooden post, with fraying straw and three visible turns of weathered hemp rope. Show the whole stand. |
-| **Training branch** | One freshly cut straight but flexible green bamboo branch about as long as an adult's torso, natural nodes, a clean cut end and a few leaf scars. |
-| **Gourd flask** | A dried double-lobed gourd darkened by handling, with a small stopper and one simple carrying cord. Follow the natural asymmetric silhouette. |
-| **Bà Lựu's cane** | A straight dark slender bamboo cane with worn nodes and a softly rounded grip polished by years of use. |
-| **Ointment jar** | A palm-sized matte brown earthen jar with a shallow removable lid and a little dark herbal salve visible in the open version. Generate closed and open versions separately. |
-| **Incense bowl and stick** | A low sành earthen incense bowl with a dark rim and fine pale ash inside. In a separate image, one thin incense stick with a tiny dim ember and no smoke obscuring its silhouette. |
-| **Lantern** | A compact Vietnamese village hand lantern with a dull gray frame, lightly sooted glaze and small arched carrying handle. Use a near-clear glazing treatment to preserve the geometric edges. |
-| **Festival drum** | A deep, warm reddish-brown village drum with pale tightly stretched skin and clean dark tack heads around its rim. It rests on a plain sturdy wood trestle. Show both drum depth and stand feet. |
-| **Cooking and household items** | Generate separate images of a chipped-lip dark clay rice pot with matching lid, a simple rice bowl, a round bamboo meal tray, a stone mortar with its pestle, and a tied bundle of split firewood. Show handmade wear and restrained surface detail. |
-| **Ông Từ's clogs** | A single plain wood clog with a worn curved rectangular sole and a dark simple strap. Side angle. Use a separate matching mirrored shoe image if needed. |
+## 06 · Quest items
 
-### 09 · River memory and procession
+`assets/models/story/book01/ti_bamboo_flute.glb`
 
-**Boat**
+> A plain short barn-yellow bamboo flute with gently browned nodes, six small finger holes, a blow hole and a simple faded cloth tie. Laid diagonally so both ends and the holes are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> A humble, empty five-meter Vietnamese wooden river boat for a Sông Chu ferryman, low shallow hull, weathered unpainted plank seams, narrow upward sweep at the bow, and three simple cross seats. A three-quarter overhead view shows the complete hull and interior. In separate images, show a plain propulsion pole and a wood paddle laid flat.
+`assets/models/story/book01/gai_basket.glb`
 
-**Masked robe**
+> One low oval Vietnamese hand-woven bamboo basket, empty, with a tightly braided rim and a plain carrying loop. The weave and base are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-> One full-length Vietnamese folk-performance robe, broad loose sleeves and dropped shoulders, woven faded earth-brown fabric, closed front with modest cloth ties, no ornament. Show a neutral mannequin in a mild A-pose, arms clear of its sides, full robe and hem visible. Use a separate image with the same material and lighting for the back. Pair the mask references with the robe only for a later composition check.
+`assets/models/story/book01/gai_basket_filled.glb`
 
-## Environment and people
+> One low oval Vietnamese hand-woven bamboo basket with a tightly braided rim and a plain carrying loop, filled above the rim with dark green freshly cut lá gai leaves. The weave and base are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-### 10 · Village architecture
+`assets/models/story/book01/gai_cluster.glb`
 
-Use the shared prefix and generate one whole building per image. Take a front elevation and back view separately when the first three-quarter reference is approved.
+> A loose bundle of freshly cut lá gai leaves, broad strongly serrated leaves, dark emerald above and pale silvery green below, with short cut stems. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-| Subject | Image prompt |
-|---|---|
-| **Đình** | A modest rural Vietnamese communal house on low stone steps, wide timber column bays, weathered dark clay tile roof with shallow lifted ends, pale threshold and an open porch. Restrained architectural details. Show the full roof and base from an elevated three-quarter angle. |
-| **Shared house** | A modest single-room Vietnamese thatched house with a reed-and-bamboo wall kit, lower thatched lean-to at one side, simple doorway and a distinct woven-bamboo shutter large enough to read at gameplay distance. Leave the shutter visible from an outside angle. |
-| **Bà Chín's cake house** | A family-scale rural bakery with a low weathered roof, brick courtyard, simple wrapping counter under the eaves and a rough gourd trellis shading the entrance. In a separate isolated prop image, show the trellis on its own. |
-| **Ông Phác's workshop** | A one-story timber workshop with wooden shutters, a generous door opening, old plank walls and a covered working porch. The porch has enough space for a low platform. Use a separate cutaway reference for the one-room interior, with the workbench and bed on opposite sides. |
-| **Side structures** | Create separate small images of a palm-leaf keeper's hut, low stone well, bamboo gate, bamboo fence segment and open festival canopy. Give each a complete readable silhouette and simple joints. |
+`assets/models/props/leaf_knife.glb`
 
-### 11 · Lam Kinh and Bãi Dâu natural landmarks
+> A small village working knife with a short weathered blade and a dark bamboo handle worn smooth, shown without its sheath. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-| Subject | Image prompt |
-|---|---|
-| **Đình banyan** | One mature Vietnamese banyan with a wide low canopy, an old central trunk, long pendant aerial roots and several thick secondary trunks rooted to the soil. Keep the silhouette clear, with an open walking gap between root supports. Entire tree, roots and crown in frame on an evenly lit neutral backdrop. |
-| **Riverside banyan** | The same species in a smaller riverbank form, gently inclined trunk, several aerial roots that reach the ground and an asymmetrical broad canopy. Entire tree with closed silhouette around its branches. |
-| **Ancient guava** | A low-spreading old guava tree with broad umbrella canopy, pale mottled peeling bark, an obvious branch fork and sparse round green fruit. Show the full tree and base in neutral daylight with no surrounding rocks. |
-| **Offering stone** | One wide low river-polished gray slab with a gently irregular flat top broad enough for a small parcel. Muted moisture stain near the bottom edge and a small patch of lichen along one side. Show the top plane from an elevated three-quarter view. |
-| **Wild surroundings** | Generate isolated images of a mossy rounded boulder, a clump of tall green bamboo, a wild pandan clump and a small group of thin leafy river reeds. Show natural variation and keep foliage separated against gray. |
-| **Regional concept reference** | A wide original environment concept of Bãi Dâu as a small thatched hamlet beside a bend in the Sông Chu near Lam Kinh. Readable alluvial terrace, rice fields on the open side, layered bamboo and broadleaf forest toward rugged wooded hills, a faint red-earth route to the southeast, and a distant northern rocky ridge with two water hollows. Grounded Vietnamese countryside, soft morning haze, no modern construction, no photo collage, no text. Use this image for scene composition. |
+`assets/models/props/leaf_knife_sheath.glb`
 
-### 12 · Human character references
+> A practical narrow village knife sheath of dark worn leather and bamboo, empty, with a simple tie cord. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-**Shared character prefix**
+`assets/models/props/la_gai_plant.glb`
 
-> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Preserve the same face, body and clothes when generating side and back angles.
+> One compact Bãi Dâu lá gai clump, several broad strongly serrated leaves, dark emerald above and pale silvery green below, with a short stem and minimal soil at the base. Leaves separated with clear edges. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-| Character | Subject line to append |
-|---|---|
-| **A Bá** | Wiry barefoot 20-year-old farm laborer with strong forearms, worn sleeves loose at the shoulders, a zip-free wrapped brown work tunic and simple trousers. Keep the silhouette youthful and practical. |
-| **Ông Từ** | Narrow elderly đình keeper with white hair and beard, gently sloped shoulders, plain faded brown clothes and wood clogs. Make the gourd as a separate prop image. |
-| **Bà Lựu** | Elderly widow with a slight stoop, weathered face, gray hair tied back and quiet dark indigo work clothes. Generate the cane separately. |
-| **Bà Chín** | Middle-aged cake maker with working forearms, sleeves rolled away from the hands, tied-back hair and a practical woven apron over simple village clothing. |
-| **Ông Phác** | Elderly carpenter with an angular face, deep expression lines, closely tied hair and worn short-sleeved woodworker's clothing. Fine pale wood dust follows the front folds. |
-| **Hạnh** | Young adult woman with a direct expressive face, simply tied hair and practical everyday natural-fiber clothing worn at the cuffs. |
-| **Đực** | Broad young adult farm worker with solid shoulders, a quiet square face and hand-mended dark work clothes. |
-| **Còi** | Very lean young adult with a long silhouette, lively eyes and loose rustic clothes. |
-| **Tư** | Young adult with a relaxed medium build, open friendly face and rolled sleeves for household work. |
-| **Ông Ba lái đò** | Weathered adult ferryman in faded brown clothing and a plain nón lá. Use a clean neutral face for the asset image. The memory scene will obscure it separately. |
+`assets/models/props/guava_ripe.glb`
 
-### 13 · Tí and animals
+> A single green-yellow ripe guava with mottled matte skin and a small dry blossom scar, a whole fruit. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
 
-| Subject | Image prompt |
-|---|---|
-| **Tí** | Nine-year-old Vietnamese village boy with age-appropriate proportions, alert eyes, loose dusty work shirt, mud-stained ankle-length trousers rolled up, barefoot. Neutral relaxed A-pose on gray, full body. Generate the flute separately. |
-| **Old yellow dog** | Elderly medium small Vietnamese village dog with golden rough fur, pale muzzle and slightly folded ears. First image standing evenly on four paws with full silhouette. Secondary image resting curled on a stone step for pose reference. |
-| **Hen and chick** | One rustic brown hen with small comb and natural feather coloration, standing sideways with visible feet. In a separate image, one young pale buff chick with a compact fluffy body. |
+`assets/models/props/guava_unripe.glb`
+
+> A single unripe deep green guava with matte skin and a small dry blossom scar, a whole fruit. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+
+## 07 · Workshop
+
+`assets/models/props/bronze_mirror.glb`
+
+> A round handheld Vietnamese bronze mirror with a dark, slightly reflective front, greener oxidation at the rim and a worn shallow relief on its back. Show the front face at a slight angle. The reflection is abstract and neutral. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/chisel_flat.glb`
+
+> One village woodworking flat chisel with a short dark hand-polished handle and worked metal blade. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/chisel_gouge.glb`
+
+> One village woodworking curved gouge with a short dark hand-polished handle and worked metal blade. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/chisel_point.glb`
+
+> One village woodworking narrow pointed carving chisel with a short dark hand-polished handle and worked metal blade. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+
+## 08 · Household and ritual
+
+`assets/models/props/gourd_flask.glb`
+
+> A dried double-lobed gourd darkened by handling, with a small stopper and one simple carrying cord. Natural asymmetric silhouette. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/ointment_jar_closed.glb`
+
+> A palm-sized matte brown earthen jar with a shallow lid in place. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/ointment_jar_open.glb`
+
+> A palm-sized matte brown earthen jar with its shallow lid resting beside it and a little dark herbal salve visible inside. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/incense_bowl.glb`
+
+> A low sành earthen incense bowl with a dark rim and fine pale ash inside. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/incense_stick.glb`
+
+> One thin incense stick with a tiny dim ember and no smoke obscuring its silhouette. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/lantern.glb`
+
+> A compact Vietnamese village hand lantern with a dull gray frame, lightly sooted glass and a small arched carrying handle. Near-clear glazing to keep the geometric edges. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/festival_drum.glb`
+
+> A deep, warm reddish-brown village drum with pale tightly stretched skin and clean dark tack heads around its rim, resting on a plain sturdy wood trestle. Both the drum depth and the stand feet are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/rice_pot.glb`
+
+> A chipped-lip dark clay rice pot with a matching lid, handmade wear and restrained surface detail. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/rice_bowl.glb`
+
+> A simple handmade rice bowl in plain glazed clay with slight wear. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/meal_tray.glb`
+
+> A round bamboo meal tray with a woven base and a low rim, with handmade wear. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/mortar_pestle.glb`
+
+> A stone mortar with its pestle resting in it, hand-worn and restrained. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/firewood_bundle.glb`
+
+> A tied bundle of split firewood, bound with a twisted rope. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/props/clog_ong_tu.glb`
+
+> A single plain wood clog with a worn curved rectangular sole and a dark simple strap. The sole curve and strap are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+
+## 09 · River memory and procession
+
+`assets/models/story/book01/song_chu_boat.glb`
+
+> A humble, empty five-meter Vietnamese wooden river boat for a Sông Chu ferryman, with a low shallow hull, weathered unpainted plank seams, a narrow upward sweep at the bow and three simple cross seats. Seen from overhead three-quarter so the complete hull and interior are visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/story/book01/song_chu_pole.glb`
+
+> A plain long wooden propulsion pole for a river boat, laid flat, weathered and slightly bowed. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/story/book01/song_chu_paddle.glb`
+
+> A simple wood paddle for a river boat, laid flat, with a worn blade and a smooth grip. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/story/book01/procession_robe.glb`
+
+> One full-length Vietnamese folk-performance robe, broad loose sleeves and dropped shoulders, woven faded earth-brown fabric, closed front with modest cloth ties, no ornament. Worn by a neutral mannequin in a mild A-pose with arms clear of the sides, full robe and hem visible. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+
+## 10 · Village architecture (modular kit)
+
+Walls, posts, beams, floors, steps, fences, gates, trellises, wells, canopies, roof panels, bed, platform, workbench, chest, boulders, banyan, guava, bamboo and reeds are built procedurally by the engine. Do not generate them. Each architecture prompt below states its own size, and the origin must sit at the bottom center, with Y up and the front facing +Z.
+
+`assets/models/architecture/door_leaf.glb`
+
+> A single plain hinged door leaf made of vertical weathered planks held by two horizontal battens and a simple wooden latch bar, 1.65 m wide by 2.1 m tall. Shown flat on its own, with no frame and no wall. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/shutter_bamboo_closed.glb`
+
+> A rectangular shutter 2.7 m wide by 1 m tall made of split bamboo woven in a clear diagonal pattern, edged by a thick bamboo frame, with two rope hinges at the top and a propping stick, closed. The weave must read clearly at gameplay distance. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/shutter_bamboo_open.glb`
+
+> A rectangular shutter 2.7 m wide by 1 m tall made of split bamboo woven in a clear diagonal pattern, edged by a thick bamboo frame, with two rope hinges at the top, propped open at about 60 degrees by a wooden stick. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/shutter_workshop_closed.glb`
+
+> A heavy timber shutter made of three horizontal planks with wooden battens and a drop-bar, about 1.2 m wide and 1.1 m tall, closed. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/shutter_workshop_open.glb`
+
+> A heavy timber shutter made of three horizontal planks with wooden battens and a drop-bar, about 1.2 m wide and 1.1 m tall, swung open at about 90 degrees. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/roof_end_ornament.glb`
+
+> One gently lifted clay-tile roof eave end cap, a curved ridge-end piece with a simple rolled scroll, in grey-black fired clay, about 0.5 m tall. For the roof corners of a Vietnamese communal house. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/roof_ridge_cap.glb`
+
+> A 1.15 m long ridge-tile segment of dark half-round clay tile with overlapping edges, plain at both ends so that it can repeat. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/dinh.glb`
+
+> A modest rural Vietnamese communal house on low stone steps, wide timber column bays, weathered dark clay tile roof with shallow lifted ends, pale threshold and an open porch with restrained architectural details. Footprint about 13.7 m by 9.5 m, roof ridge about 5.6 m above the ground, the front open so that the altar area is visible. Elevated three-quarter view showing the full roof and base. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+`assets/models/architecture/dinh_altar_table.glb`
+
+> A low dark wooden offering table with turned legs and a small incense-bowl recess, with a plain woven mat laid in front of it, about 1.4 m wide. Real-world scale in meters, origin at bottom center, under 6k triangles. Render a single isolated object, centered with generous blank margin, in one neutral three-quarter view slightly from above, with the whole silhouette visible and sharply focused. Neutral light-gray seamless background, broad diffuse studio light, soft contact shadow, natural color, convincing materials, clean edges, straight geometry. No scenery, hands, text, frame, grid, watermark or extra objects. Modest handcraft of a rural Vietnamese settlement near Lam Kinh.
+
+
+## Tileable textures (flat images, not models)
+
+Each is a flat, seamless 1:1 tile, evenly lit, with no perspective, shadows or objects.
+
+`assets/textures/village/wall_wattle.png`
+
+> A rural Vietnamese wall, woven bamboo lattice coated with sandy ochre mud plaster, exposed lattice where the plaster has flaked. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+`assets/textures/village/roof_thatch.png`
+
+> Dry golden-grey straw thatch laid in overlapping courses with fine vertical straw lines and some darker weathered patches. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+`assets/textures/village/roof_tile.png`
+
+> Dark grey fired-clay half-round roof tiles in overlapping rows, moss in a few joints and slightly uneven edges. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+`assets/textures/village/wood_plank.png`
+
+> Old weathered timber planks with visible grain, small knots and thin gaps between boards. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+`assets/textures/village/yard_earth.png`
+
+> Trodden red-brown earth with fine gravel, a few small pebbles and faint dried footprints. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+`assets/textures/village/woven_mat.png`
+
+> A woven reed sleeping mat in a simple herringbone weave, pale straw color with mild wear. Flat on, evenly lit, seamless tileable 1:1 image, no perspective, no shadows, no objects.
+
+
+## 11 · Regional reference
+
+Reference image only, no model file.
+
+**(no file)**
+
+> A wide original environment concept of Bãi Dâu as a small thatched hamlet beside a bend in the Sông Chu near Lam Kinh. Readable alluvial terrace, rice fields on the open side, layered bamboo and broadleaf forest toward rugged wooded hills, a faint red-earth route to the southeast, and a distant northern rocky ridge with two water hollows. Grounded Vietnamese countryside, soft morning haze, no modern construction, no photo collage, no text. Use this image for scene composition.
+
+
+## 12 · Human character references
+
+Reference images only, no model file yet.
+
+**A Bá**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Wiry barefoot 20-year-old farm laborer with strong forearms, worn sleeves loose at the shoulders, a zip-free wrapped brown work tunic and simple trousers. Keep the silhouette youthful and practical.
+
+**Ông Từ**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Narrow elderly đình keeper with white hair and beard, gently sloped shoulders, plain faded brown clothes and wood clogs.
+
+**Bà Lựu**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Elderly widow with a slight stoop, weathered face, gray hair tied back and quiet dark indigo work clothes.
+
+**Bà Chín**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Middle-aged cake maker with working forearms, sleeves rolled away from the hands, tied-back hair and a practical woven apron over simple village clothing.
+
+**Ông Phác**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Elderly carpenter with an angular face, deep expression lines, closely tied hair and worn short-sleeved woodworker's clothing. Fine pale wood dust follows the front folds.
+
+**Hạnh**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Young adult woman with a direct expressive face, simply tied hair and practical everyday natural-fiber clothing worn at the cuffs.
+
+**Đực**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Broad young adult farm worker with solid shoulders, a quiet square face and hand-mended dark work clothes.
+
+**Còi**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Very lean young adult with a long silhouette, lively eyes and loose rustic clothes.
+
+**Tư**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Young adult with a relaxed medium build, open friendly face and rolled sleeves for household work.
+
+**Ông Ba lái đò**
+
+> One full-body adult Vietnamese village resident, facing the camera, relaxed A-pose, hands open and clearly visible, feet planted apart, natural proportions, neutral light-gray background, diffuse light, full body from head to toes in frame. Simple historical rural clothes with natural-fiber texture and small repairs. Generate a single front view only. Weathered adult ferryman in faded brown clothing and a plain nón lá. Use a clean neutral face.
+
+
+## 13 · Tí and animals
+
+Reference images only, no model file yet.
+
+**Tí**
+
+> Nine-year-old Vietnamese village boy with age-appropriate proportions, alert eyes, loose dusty work shirt, mud-stained ankle-length trousers rolled up, barefoot. Neutral relaxed A-pose on gray, full body.
+
+**Old yellow dog**
+
+> Elderly medium small Vietnamese village dog with golden rough fur, pale muzzle and slightly folded ears. Standing evenly on four paws with the full silhouette visible.
+
+**Hen**
+
+> One rustic brown hen with small comb and natural feather coloration, standing sideways with visible feet.
+
+**Chick**
+
+> One young pale buff chick with a compact fluffy body, standing, with visible feet.
 
 ## Patch log
 
 | Date | Editor | Section | Basis | Tier |
 |---|---|---|---|---|
 | 2026-12-10 | AI | All prompts | Hồi 1 manuscript and Book I manifest | Proposed image briefs |
+| 2026-12-11 | AI | All | Rewritten as independent single-view prompts with target file names; procedural items removed | Proposed image briefs |

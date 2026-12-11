@@ -1,6 +1,7 @@
 #include "maps/worlds/bai_dau/bai_dau.h"
 
 #include "environment/environment_system.h"
+#include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
 #include "raymath.h"
@@ -9,6 +10,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define GRID_STEP 2.5f
@@ -702,8 +704,110 @@ static void CreateForest(void)
     MemFree(trees);
 }
 
+// Optional GLB kit pieces under assets/models/architecture/. A missing file
+// keeps the procedural geometry. Models are owned by ResourceManager (never unloaded here).
+typedef enum {
+    ARCH_DOOR_LEAF, ARCH_SHUTTER_BAMBOO, ARCH_DINH, ARCH_DINH_ALTAR, ARCH_COUNT
+} ArchAsset;
+
+static const char *const kArchNames[ARCH_COUNT] = {
+    "door_leaf", "shutter_bamboo_closed", "dinh", "dinh_altar_table",
+};
+static Model s_arch[ARCH_COUNT];
+
+static void LoadArchModels(void)
+{
+    for (int i = 0; i < ARCH_COUNT; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "assets/models/architecture/%s.glb", kArchNames[i]);
+        s_arch[i] = FileExists(path) ? ResourceManager_LoadModel(path) : (Model){0};
+    }
+}
+
+static bool DrawArch(ArchAsset id, Vector3 at, float heading, Vector3 scale)
+{
+    if (s_arch[id].meshCount == 0) return false;
+    DrawModelEx(s_arch[id], at, (Vector3){0, 1, 0}, heading, scale, PhaseColor(WHITE));
+    return true;
+}
+
+// Seamless village textures (assets/textures/village/). UVs are in world meters so the
+// pattern keeps its scale on every piece. A missing file keeps the flat colour.
+typedef enum { TEX_WALL, TEX_THATCH, TEX_TILE, TEX_PLANK, TEX_MAT, TEX_COUNT } VillageTex;
+static const char *const kTexNames[TEX_COUNT] = {"wall_wattle", "roof_thatch", "roof_tile", "wood_plank", "woven_mat"};
+static const float kTexMeters[TEX_COUNT] = {1.6f, 1.4f, 1.2f, 1.3f, 1.0f};
+static Texture2D s_tex[TEX_COUNT];
+
+static void LoadVillageTextures(void)
+{
+    for (int i = 0; i < TEX_COUNT; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "assets/textures/village/%s.png", kTexNames[i]);
+        s_tex[i] = FileExists(path)
+            ? ResourceManager_LoadTextureVariant(path, true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT)
+            : (Texture2D){0};
+    }
+}
+
+static int TexForColor(Color c)
+{
+    if (ColorIsEqual(c, kWattle)) return TEX_WALL;
+    if (ColorIsEqual(c, kWood) || ColorIsEqual(c, kWoodCut)) return TEX_PLANK;
+    return -1;
+}
+
+static void TexVert(Vector3 p, int axis, float inv)
+{
+    // axis 0: front/back (x,y), 1: sides (z,y), 2: top (x,z)
+    const float u = (axis == 1 ? p.z : p.x) * inv;
+    const float v = (axis == 2 ? p.z : p.y) * inv;
+    rlTexCoord2f(u, v);
+    rlVertex3f(p.x, p.y, p.z);
+}
+
+static void TexBox(int tex, float x, float y, float z, float w, float h, float d, Color tint)
+{
+    const float x0 = x - w * 0.5f, x1 = x + w * 0.5f, y0 = y, y1 = y + h, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    const float inv = 1.0f / kTexMeters[tex];
+    rlSetTexture(s_tex[tex].id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    const Vector3 f[6][4] = {
+        {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}},
+        {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}},
+        {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}},
+        {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}},
+        {{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}},
+    };
+    static const int axes[5] = {0, 0, 1, 1, 2};
+    for (int i = 0; i < 5; ++i)
+        for (int k = 0; k < 4; ++k) TexVert(f[i][k], axes[i], inv);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+static void TexTri(int tex, int axis, Vector3 a, Vector3 b, Vector3 c, Color tint)
+{
+    const float inv = 1.0f / kTexMeters[tex];
+    rlSetTexture(s_tex[tex].id);
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    TexVert(a, axis, inv);
+    TexVert(b, axis, inv);
+    TexVert(c, axis, inv);
+    rlEnd();
+    rlSetTexture(0);
+}
+
 static void Box(float x, float y, float z, float w, float h, float d, Color color)
 {
+    const int tex = TexForColor(color);
+    if (tex >= 0 && s_tex[tex].id != 0) {
+        // The scanned wall texture is very saturated; pull it toward earth before lighting.
+        const Color base = tex == TEX_WALL ? (Color){206, 190, 164, 255} : (Color){222, 210, 198, 255};
+        TexBox(tex, x, y, z, w, h, d, PhaseColor(base));
+        return;
+    }
     DrawCube((Vector3){x, y + h * 0.5f, z}, w, h, d, PhaseColor(color));
 }
 
@@ -722,6 +826,49 @@ static void AddSolid(float x, float z, float rx, float rz, float top, bool round
 {
     if (rx > 0.0f && rz > 0.0f && s_solidCount < MAX_SOLIDS)
         s_solids[s_solidCount++] = (Solid){x, z, rx, rz, top, round};
+}
+
+// Hand-laid river-stone footing: a run of uneven cobbles instead of one smooth slab.
+static void StoneRun(float x0, float z0, float x1, float z1)
+{
+    const float len = hypotf(x1 - x0, z1 - z0);
+    if (len < 0.2f) return;
+    const int n = (int)ceilf(len / 0.55f);
+    for (int i = 0; i < n; ++i) {
+        const float t = (i + 0.5f) / n;
+        const unsigned h = (unsigned)(i * 2654435761u + (unsigned)(x0 * 31.0f) * 97u + (unsigned)(z0 * 17.0f) * 193u);
+        const float jit = (float)(h % 100u) / 100.0f;
+        const float height = 0.22f + 0.12f * jit;
+        const float cell = len / n;
+        const bool alongX = fabsf(x1 - x0) > fabsf(z1 - z0);
+        const float cx = x0 + (x1 - x0) * t, cz = z0 + (z1 - z0) * t;
+        const float tone = -0.18f + 0.30f * (float)((h >> 8) % 100u) / 100.0f;
+        Box(cx, YARD_Y - 0.04f, cz, alongX ? cell * 0.96f : 0.30f + 0.04f * jit, height + 0.04f,
+            alongX ? 0.30f + 0.04f * jit : cell * 0.96f, ColorBrightness(kStone, tone));
+    }
+}
+
+static void PlinthRing(float x, float z, float w, float d, float doorLeft, float doorRight)
+{
+    const float xm = x - w * 0.5f - 0.04f, xp = x + w * 0.5f + 0.04f;
+    const float zm = z - d * 0.5f - 0.04f, zp = z + d * 0.5f + 0.04f;
+    StoneRun(xm, zm, xp, zm);
+    StoneRun(xm, zm, xm, zp);
+    StoneRun(xp, zm, xp, zp);
+    if (doorRight > doorLeft) {
+        StoneRun(xm, zp, doorLeft, zp);
+        StoneRun(doorRight, zp, xp, zp);
+    } else StoneRun(xm, zp, xp, zp);
+}
+
+static void CornerPosts(float x, float z, float w, float d, float h)
+{
+    const float xs[2] = {x - w * 0.5f, x + w * 0.5f}, zs[2] = {z - d * 0.5f, z + d * 0.5f};
+    for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j) {
+            Box(xs[i], YARD_Y, zs[j], 0.24f, h + 0.14f, 0.24f, kWood);
+            Box(xs[i], YARD_Y + h + 0.14f, zs[j], 0.30f, 0.07f, 0.30f, kWoodCut);
+        }
 }
 
 static void Wall(float x, float z, float w, float d, float h, bool build)
@@ -756,14 +903,27 @@ static void Roof(float x, float y, float z, float w, float d, float rise, Color 
     const Vector3 ridgeRight = {x + w * 0.44f, y + rise, z};
     const Color shaded = PhaseColor(ColorTint(color, (Color){213, 215, 222, 255}));
     const Color facing = PhaseColor(color);
-    DrawTriangle3D(southLeft, southRight, ridgeLeft, facing);
-    DrawTriangle3D(southRight, ridgeRight, ridgeLeft, facing);
-    DrawTriangle3D(northRight, northLeft, ridgeRight, shaded);
-    DrawTriangle3D(northLeft, ridgeLeft, ridgeRight, shaded);
-    DrawTriangle3D(northLeft, southLeft, ridgeLeft, shaded);
-    DrawTriangle3D(southRight, northRight, ridgeRight, shaded);
+    const int tex = ColorIsEqual(color, kTile) ? TEX_TILE : TEX_THATCH;
+    const bool textured = s_tex[tex].id != 0;
+    if (textured) {
+        const Color lit = PhaseColor(WHITE);
+        const Color dark = PhaseColor((Color){213, 215, 222, 255});
+        TexTri(tex, 2, southLeft, southRight, ridgeLeft, lit);
+        TexTri(tex, 2, southRight, ridgeRight, ridgeLeft, lit);
+        TexTri(tex, 2, northRight, northLeft, ridgeRight, dark);
+        TexTri(tex, 2, northLeft, ridgeLeft, ridgeRight, dark);
+        TexTri(tex, 1, northLeft, southLeft, ridgeLeft, dark);
+        TexTri(tex, 1, southRight, northRight, ridgeRight, dark);
+    } else {
+        DrawTriangle3D(southLeft, southRight, ridgeLeft, facing);
+        DrawTriangle3D(southRight, ridgeRight, ridgeLeft, facing);
+        DrawTriangle3D(northRight, northLeft, ridgeRight, shaded);
+        DrawTriangle3D(northLeft, ridgeLeft, ridgeRight, shaded);
+        DrawTriangle3D(northLeft, southLeft, ridgeLeft, shaded);
+        DrawTriangle3D(southRight, northRight, ridgeRight, shaded);
+    }
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
-    if (Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 92.0f * 92.0f) {
+    if (!textured && Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 92.0f * 92.0f) {
         const int rows = (int)Clamp(d * 0.86f, 3.0f, 11.0f);
         const Color lap = ColorTint(color, (Color){176, 174, 157, 255});
         for (int i = 1; i < rows; ++i) {
@@ -781,6 +941,22 @@ static void Roof(float x, float y, float z, float w, float d, float rise, Color 
     Post(ridgeLeft, ridgeRight, 0.10f, 0.10f, color);
     Post(southLeft, southRight, 0.08f, 0.08f, kWood);
     Post(northLeft, northRight, 0.08f, 0.08f, kWood);
+    {
+        // Fascia boards and exposed rafter tails give the eave a visible thickness.
+        const Vector3 eye2 = s_cameraValid ? s_camera.position : s_focus;
+        if (Vector3DistanceSqr(eye2, (Vector3){x, y, z}) < 110.0f * 110.0f && w > 2.0f) {
+            Box(x, y - 0.16f, z + d * 0.5f, w, 0.15f, 0.07f, kWood);
+            Box(x, y - 0.16f, z - d * 0.5f, w, 0.15f, 0.07f, kWood);
+            const int tails = (int)(w / 0.6f);
+            for (int i = 0; i <= tails; ++i) {
+                const float tx = x - w * 0.5f + w * i / (float)tails;
+                Box(tx, y - 0.20f, z + d * 0.5f - 0.12f, 0.08f, 0.09f, 0.34f, kWoodCut);
+                Box(tx, y - 0.20f, z - d * 0.5f + 0.12f, 0.08f, 0.09f, 0.34f, kWoodCut);
+            }
+            Box(x - w * 0.5f, y - 0.16f, z, 0.07f, 0.15f, d, kWood);
+            Box(x + w * 0.5f, y - 0.16f, z, 0.07f, 0.15f, d, kWood);
+        }
+    }
 }
 
 static void HallShell(const Hall *hall, bool build)
@@ -809,12 +985,25 @@ static void HallShell(const Hall *hall, bool build)
         Box(hall->windowX, YARD_Y + 1.97f, zm, hall->windowWidth + 0.24f, hall->wallHeight - 1.97f, 0.18f, kWattle);
         Box(hall->windowX, YARD_Y + 0.94f, zm, hall->windowWidth + 0.23f, 0.10f, 0.42f, kWood);
         Box(left - 0.13f, YARD_Y + 1.04f, zm - 0.08f, 0.20f, 0.91f, 0.22f, kWoodCut);
+        if (!open)
+            DrawArch(ARCH_SHUTTER_BAMBOO, (Vector3){hall->windowX, YARD_Y + 0.94f, zm - 0.04f}, 180.0f,
+                     (Vector3){hall->windowWidth / 2.7f, 1.0f, 1.0f});
     } else {
         Wall(hall->x, zm, hall->width, 0.18f, hall->wallHeight, build);
     }
 
     if (build) return;
+    PlinthRing(hall->x, hall->z, hall->width, hall->depth, doorLeft, doorRight);
+    CornerPosts(hall->x, hall->z, hall->width, hall->depth, hall->wallHeight);
+    // Door frame: two jambs, a heavy lintel and a worn stone threshold.
+    Box(doorLeft - 0.07f, YARD_Y, zp, 0.16f, 2.15f, 0.24f, kWood);
+    Box(doorRight + 0.07f, YARD_Y, zp, 0.16f, 2.15f, 0.24f, kWood);
+    Box(hall->doorX, YARD_Y + 2.12f, zp, hall->doorWidth + 0.34f, 0.15f, 0.26f, kWoodCut);
+    Box(hall->doorX, YARD_Y - 0.03f, zp + 0.06f, hall->doorWidth + 0.2f, 0.10f, 0.50f, ColorBrightness(kStone, 0.1f));
     if (!open) {
+        DrawArch(ARCH_DOOR_LEAF,
+                 (Vector3){doorLeft + 0.05f, YARD_Y, zp - 0.12f - hall->doorWidth * 0.5f}, 90.0f,
+                 (Vector3){hall->doorWidth / 1.65f, 1.0f, 1.0f});
         Box(hall->doorX, YARD_Y + 2.15f, zp, hall->doorWidth + 0.23f, hall->wallHeight - 2.15f, 0.18f, kWood);
         Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, 1.55f,
              hall->tiled ? kTile : kThatch);
@@ -840,6 +1029,8 @@ static void DrawHouse(void)
     DrawLamp(16.7f, YARD_Y + 0.49f, 34.6f);
     Box(14.6f, YARD_Y, 40.2f, 3.1f, 0.055f, 4.3f, kWoodCut);
     Box(27.8f, YARD_Y, 34.0f, 3.7f, 2.12f, 4.7f, kWattle);
+    PlinthRing(27.8f, 34.0f, 3.7f, 4.7f, 0.0f, 0.0f);
+    CornerPosts(27.8f, 34.0f, 3.7f, 4.7f, 2.12f);
     Roof(27.8f, YARD_Y + 2.12f, 34.0f, 4.1f, 5.2f, 0.8f, kThatch);
     DrawCylinder((Vector3){25.5f, YARD_Y, 41.5f}, 0.94f, 1.03f, 0.83f, 12, PhaseColor(kStone));
     DrawCylinder((Vector3){25.5f, YARD_Y + 0.83f, 41.5f}, 0.67f, 0.67f, 0.01f, 12, PhaseColor((Color){52, 60, 50, 255}));
@@ -899,6 +1090,9 @@ static void DrawCakeYard(void)
 
 static void DrawDinh(void)
 {
+    if (DrawArch(ARCH_DINH, (Vector3){17.0f, YARD_Y, -25.0f}, 0.0f, (Vector3){1, 1, 1})) {
+        DrawArch(ARCH_DINH_ALTAR, (Vector3){17.0f, YARD_Y + 0.45f, -27.6f}, 0.0f, (Vector3){1, 1, 1});
+    } else {
     Box(17.0f, YARD_Y, -25.0f, 13.7f, 0.45f, 9.5f, kStone);
     Box(17.0f, YARD_Y, -19.9f, 7.0f, 0.23f, 1.3f, kStone);
     Box(17.0f, YARD_Y + 0.45f, -29.2f, 11.8f, 2.9f, 0.22f, kWattle);
@@ -908,6 +1102,7 @@ static void DrawDinh(void)
         Post((Vector3){x, YARD_Y + 0.45f, -28.8f}, (Vector3){x, YARD_Y + 3.6f, -28.8f}, 0.19f, 0.165f, kWood);
     }
     Roof(17.0f, YARD_Y + 3.6f, -25.0f, 15.4f, 12.0f, 2.05f, kTile);
+    }
     DrawLamp(11.7f, YARD_Y + 0.46f, -20.8f);
     DrawLamp(22.2f, YARD_Y + 0.46f, -20.8f);
     Box(28.0f, YARD_Y, -24.6f, 4.4f, 1.95f, 5.2f, kWattle);
@@ -1202,6 +1397,8 @@ void InitLamKinhMap(void)
         UnloadRegion();
         TraceLog(LOG_WARNING, "LAM_KINH: regional elevation unavailable; using Bãi Dâu terrain only");
     }
+    LoadArchModels();
+    LoadVillageTextures();
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;
     s_time = 0.0f;
