@@ -11,7 +11,6 @@
 
 #define GS_DISTANT_CANOPY_GAIN 1.02
 #define GS_GRASS_CHROMA 0.96
-#define GS_FAR_CANOPY_SHADE 0.16
 
 uniform sampler2D u_cloudNoise;
 
@@ -112,6 +111,7 @@ void main()
     float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
 
     // ---- 2. Path & Shoreline Distance ----
+    float meadowRoots = 0.0;
     vec4 ecology = vec4(1.0, 0.6, 0.0, 0.5);
     float distToPath = 1000.0;
     float shoreFactor = 0.0;
@@ -120,7 +120,8 @@ void main()
     if (u_ecologyEnabled != 0) {
         vec2 ecoUV = clamp((fragWorldPos.xz - u_ecologyRect.xy) / max(u_ecologyRect.zw, vec2(0.0001)), vec2(0.0), vec2(1.0));
         ecology = textureLod(u_ecology, ecoUV, 0.0);
-        vec2 decodedDist = textureLod(u_ecologyDistance, ecoUV, 0.0).rg;
+        vec3 decodedDist = textureLod(u_ecologyDistance, ecoUV, 0.0).rgb;
+        if (u_ecologyEnabled == 2) meadowRoots = decodedDist.b;
         distToPath = decodedDist.r * 5.1 - 0.5;
         smoothSignedShore = decodedDist.g * 5.5 - 3.1;
         if (smoothSignedShore < 0.0) {
@@ -257,10 +258,7 @@ void main()
         vec3 grassAlbedo = turfBase * mix(vec3(1.0), litterChroma, 0.45 * (1.0 - u_alpineBiomeFactor * 0.7))
                          * (1.0 + detailContrast * (1.0 - u_alpineBiomeFactor * 0.55));
 
-        float habW1 = sin(fragWorldPos.x * 0.085 + fragWorldPos.z * 0.055) * 0.5 + 0.5;
-        float habW2 = sin(fragWorldPos.x * -0.065 + fragWorldPos.z * 0.12 + 1.8) * 0.5 + 0.5;
-        float analyticHabitat = habW1 * 0.60 + habW2 * 0.40;
-        float habitatVal = (u_ecologyEnabled != 0) ? mix(analyticHabitat, ecology.a, 0.25) : analyticHabitat;
+        float habitatVal = MeadowHabitat(fragWorldPos.xz);
         vec3 targetCanopyColor = MeadowCanopyColor(habitatVal);
         if (hasAlpine) {
             targetCanopyColor = mix(targetCanopyColor, u_alpineSnowColor * mix(0.95, 1.02, habitatVal), u_alpineBiomeFactor);
@@ -275,6 +273,11 @@ void main()
             float camDist = camDistSqXZ * inversesqrt(camDistSqXZ);
             float distantBlend = smoothstep(12.0, 36.0, camDist) * wGrass * (1.0 - wCliff);
             grassAlbedo = mix(grassAlbedo, targetCanopyColor * GS_DISTANT_CANOPY_GAIN, distantBlend * 0.90);
+        }
+        if (u_ecologyEnabled == 2) {
+            float eligible = 1.0 - max(nonLushBiome, u_alpineBiomeFactor);
+            grassAlbedo = MeadowGround(grassAlbedo, targetCanopyColor, meadowRoots,
+                                       ecology.r * meadowRoots, eligible, length(viewVec));
         }
         float gluma = dot(grassAlbedo, vec3(0.2126, 0.7152, 0.0722));
         grassAlbedo = mix(vec3(gluma), grassAlbedo, GS_GRASS_CHROMA);
@@ -345,6 +348,8 @@ void main()
         blendedAlbedo += loamColor * wDrySoil + sandColor * wWetSoil + pathColor * wPath;
     }
 
+    float rootedSoil = meadowRoots * (1.0 - wPath) * (1.0 - smoothstep(0.30, 0.85, wCliff));
+
     // ---- 7. Lighting, Analytic-AA Arid Ripples & 1-Tap Shadow ----
     vec3 surfNormal = geomNormal;
     if (hasArid && camDistSqXZ < 484.0) {
@@ -370,16 +375,10 @@ void main()
 
     float dynShadowCov;
     float rawShadow = MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, surfNormal, light, dynShadowCov);
-    if (wGrass > LAYER_EPS) {
-        float canopyFarField = wGrass * (1.0 - dynShadowCov)
-                             * (1.0 - smoothstep(900.0, 2025.0, camDistSqXZ))
-                             * smoothstep(0.08, 0.60, ecology.r);
-        rawShadow *= 1.0 - GS_FAR_CANOPY_SHADE * canopyFarField;
-    }
 
     // Soften aliased thin-grass shadows on wet creek sand
     float wetSandMask = clamp(max(lakeDepthFactor * 4.0, isRiparian * 0.90), 0.0, 1.0);
-    float softShadow = mix(rawShadow, mix(sqrt(max(rawShadow, 0.0)), 1.0, 0.55), wetSandMask);
+    float softShadow = mix(rawShadow, mix(sqrt(max(rawShadow, 0.0)), 1.0, 0.55), max(wetSandMask, rootedSoil));
     float shadow = mix(mix(0.24, 0.44, max(wGrass * 0.4, wetSandMask)), 1.0, softShadow);
     float sunVisibility = (shadow > 0.001) ? shadow * Environment_CloudVisibility(u_cloudNoise, fragWorldPos) : 0.0;
 

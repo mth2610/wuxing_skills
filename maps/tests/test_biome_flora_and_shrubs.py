@@ -90,7 +90,9 @@ def main():
         "ownsInstanceTexture",
     ], errors)
 
-    check_file_contains("maps/toolkit/shaders/flower_parametric.vs", [
+    for shader in ("flower_parametric.vs", "flower_parametric_shadow.vs"):
+        check_file_contains(f"maps/toolkit/shaders/{shader}", ["flower_geometry.glsl"], errors)
+    check_file_contains("maps/toolkit/shaders/flower_geometry.glsl", [
         "u_instanceBaseOffset",
         "sp == 9",
         "sp == 10",
@@ -107,40 +109,26 @@ def main():
         "fwidth(veinPhase)",
     ], errors)
 
-    check_file_contains("maps/worlds/ninh_thuan/ninh_thuan.c", [
-        "MAP_MEADOW_GROWTH_XERIC_TUSSOCK",
-        "MAP_FLOWER_SPECIES_SA_LIEN",
-        "MAP_FLOWER_SPECIES_HOANG_THU",
-        "MapFlora_GenerateShrubPlacements",
-        "MapFlora_EvaluateShrubUnderstorey",
-        "s_rocks.items",
-        "MapFlora_GenerateOpenWorldFlowerClusters",
-        "focalPoints",
+    check_file_contains("maps/toolkit/map_props_island_flora.inl", [
+        "MapFlora_GenerateShrubPlacements", "MapFlora_EvaluateShrubUnderstorey",
+        "MapFlora_GenerateMeadowPlacements", "MapFlora_GenerateReedPlacements",
+        "MapProp_CreateFloraSystem", "focalPoints",
     ], errors)
-
-    check_file_contains("maps/worlds/ly_son/ly_son.c", [
-        "MAP_MEADOW_GROWTH_XERIC_TUSSOCK",
-        "MAP_FLOWER_SPECIES_HOA_LIEN",
-        "MapFlora_GenerateShrubPlacements",
-        "s_rocks.items",
-        "MapFlora_GenerateOpenWorldFlowerClusters",
-    ], errors)
-
-    check_file_contains("maps/worlds/mau_son/mau_son.c", [
-        "MAP_MEADOW_GROWTH_ALPINE_MAT",
-        "MAP_FLOWER_SPECIES_KIM_NGAN",
-        "MapFlora_GenerateShrubPlacements",
-        "s_rocks.items",
-        "MapFlora_GenerateOpenWorldFlowerClusters",
-    ], errors)
-
-    check_file_contains("maps/worlds/phu_quoc/phu_quoc.c", [
-        "MAP_MEADOW_GROWTH_METALLIC_SEDGE",
-        "MAP_FLOWER_SPECIES_KIM_NGAN",
-        "MapFlora_GenerateShrubPlacements",
-        "s_rocks.items",
-        "MapFlora_GenerateOpenWorldFlowerClusters",
-    ], errors)
+    for world, growth, species in (
+        ("ninh_thuan", "XERIC_TUSSOCK", ["SA_LIEN", "HOANG_THU"]),
+        ("ly_son", "XERIC_TUSSOCK", ["HOA_LIEN"]),
+        ("mau_son", "ALPINE_MAT", ["KIM_NGAN"]),
+        ("phu_quoc", "METALLIC_SEDGE", ["KIM_NGAN"]),
+    ):
+        path = f"maps/worlds/{world}/{world}.c"
+        check_file_contains(path, [
+            "MapFlora_CreateIsland", ".wildflowers", "s_rocks.items",
+            "MAP_MEADOW_GROWTH_" + growth, *("MAP_FLOWER_SPECIES_" + sp for sp in species),
+        ], errors)
+        if "MapFlora_GenerateMeadowPlacements(" in (ROOT / path).read_text():
+            errors.append(f"{path}: duplicate island generator")
+    for path in ("maps/worlds/bai_dau/bai_dau_flora.inl", "maps/worlds/song_quao/song_quao.c"):
+        check_file_contains(path, ["MapFlora_GenerateMeadowPlacements", ".wildflowers"], errors)
 
     check_file_contains("maps/worlds/song_quao/song_quao.c", [
         "MapFlora_GenerateShrubPlacements",
@@ -150,6 +138,7 @@ def main():
 
     # Ensure no map passes unscaled *_ROCK_ITEMS or scales shrub minSpacing by s_scaleXZ
     for map_rel in (
+        "maps/toolkit/map_props_island_flora.inl",
         "maps/worlds/ninh_thuan/ninh_thuan.c",
         "maps/worlds/ly_son/ly_son.c",
         "maps/worlds/mau_son/mau_son.c",

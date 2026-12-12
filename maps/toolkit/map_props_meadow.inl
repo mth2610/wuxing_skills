@@ -144,6 +144,40 @@ static Model Nature_BuildMeadowShadowChunk(const MapMeadowPlacement *placements,
 
 #include "maps/toolkit/meadow_palette.h"
 
+void MapProp_BakeMeadowCoverage(Color *pixels, int width, int height, Vector4 bounds,
+                                const MapMeadowPlacement *grass, int count)
+{
+    if (!pixels || !grass || width <= 0 || height <= 0 || count <= 0 ||
+        !(bounds.z > 0.0f) || !(bounds.w > 0.0f))
+        return;
+
+    const float dx = bounds.z / width, dz = bounds.w / height;
+    for (int i = 0; i < count; ++i)
+    {
+        const float u = (grass[i].position.x - bounds.x) / dx - 0.5f;
+        const float v = (grass[i].position.z - bounds.y) / dz - 0.5f;
+        // Keep sub-texel tufts represented even on large, low-resolution islands.
+        const float reach = fmaxf(1.45f * grass[i].radius, 0.95f * fmaxf(dx, dz));
+        const float rx = reach / dx, rz = reach / dz;
+        if (!(grass[i].radius > 0.0f) || !isfinite(u) || !isfinite(v) || !isfinite(reach) ||
+            u + rx < 0 || v + rz < 0 || u - rx >= width || v - rz >= height)
+            continue;
+        const int x0 = (int)fmaxf(0, ceilf(u - rx)), x1 = (int)fminf(width - 1, floorf(u + rx));
+        const int z0 = (int)fmaxf(0, ceilf(v - rz)), z1 = (int)fminf(height - 1, floorf(v + rz));
+        const float invR2 = 1.0f / (reach * reach);
+        for (int r = z0; r <= z1; ++r)
+        {
+            for (int c = x0; c <= x1; ++c)
+            {
+                const float x = (c - u) * dx, z = (r - v) * dz;
+                const float falloff = fmaxf(0.0f, 1.0f - (x * x + z * z) * invR2);
+                Color *pixel = &pixels[(size_t)r * width + c];
+                pixel->b += (unsigned char)((255 - pixel->b) * falloff * falloff * 0.76f);
+            }
+        }
+    }
+}
+
 int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxCount,
                                      const MapGroundSurface *ground, Vector3 groundCenter,
                                      MapMeadowDistribution distribution,
@@ -271,14 +305,21 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
             else if (density >= 1.0f)
                 (void)Nature_NextRandom(&rng);
 
-            // Reservoir selection depends on XZ and RNG only. Sample terrain once
-            // for the final survivors, not for discarded/replaced candidates.
+            // Custom surfaces may reject water or steep slopes. Do this before
+            // selection so invalid roots cannot evict valid ones from the reservoir.
             MapMeadowPlacement candidate;
             candidate.position = (Vector3){x, 0.0f, z};
             candidate.radius = distribution.minRadius + radiusSpan * Nature_Random01(&rng);
             candidate.height = distribution.minHeight + heightSpan * Nature_Random01(&rng);
             candidate.rotationDeg = Nature_Random01(&rng) * 360.0f;
             candidate.phase = Nature_Random01(&rng);
+            if (distribution.sampleGround)
+            {
+                Vector3 point;
+                if (!distribution.sampleGround(x, z, &point) || !isfinite(point.y))
+                    continue;
+                candidate.position.y = point.y;
+            }
             accepted++;
             if (count < maxCount)
             {
@@ -301,9 +342,10 @@ int MapProp_GenerateMeadowPlacements(MapMeadowPlacement *outPlacements, int maxC
         if (!isfinite(p.position.x) || !isfinite(p.position.z) ||
             !isfinite(p.radius) || !isfinite(p.height))
             continue;
-        const float y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter,
-                                                                 p.position.x, p.position.z) : groundCenter.y;
-        p.position.y = y + distribution.yOffset;
+        if (!distribution.sampleGround)
+            p.position.y = sampleGround ? MapProp_SampleGroundHeight(ground, groundCenter,
+                                                                      p.position.x, p.position.z) : groundCenter.y;
+        p.position.y += distribution.yOffset;
         if (!isfinite(p.position.y))
             continue;
         outPlacements[write++] = p;
@@ -425,7 +467,7 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
     ctx->baseTipG = (int)(style.tipColor.g * baseTone * 0.98f);
     ctx->baseTipB = (int)(style.tipColor.b * baseTone * 0.95f);
 
-    if (!ctx->isReed && !ctx->isPampas && ctx->botanical > 0.0f)
+    if (!ctx->isReed && !ctx->isPampas && !ctx->biomeForm && ctx->botanical > 0.0f)
         ctx->canopy = MeadowCanopyColor(MeadowHabitat(clump->position.x, clump->position.z));
     else
         ctx->canopy = (Vector3){0.0f, 0.0f, 0.0f};
@@ -649,61 +691,37 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         if (computeAtan2)
             bladeLeanAngle = atan2f(dirZ, dirX);
 
-        float lengthScale, widthScaleVal, leanFactor, droopFactor;
-        if (bladeId < 2)
-        {
-            lengthScale = 1.04f + 0.10f * bHash2;
-            widthScaleVal = 0.98f + 0.08f * bHash3;
-            leanFactor = 0.46f + 0.12f * bHash;
-            droopFactor = 0.26f + 0.08f * bHash3;
-        }
-        else if (bladeId < 4)
-        {
-            lengthScale = 0.96f + 0.10f * bHash2;
-            widthScaleVal = 1.04f + 0.08f * bHash3;
-            leanFactor = 0.84f + 0.16f * bHash;
-            droopFactor = 0.52f + 0.12f * bHash3;
-        }
-        else
-        {
-            lengthScale = 0.86f + 0.08f * bHash2;
-            widthScaleVal = 1.10f + 0.10f * bHash3;
-            leanFactor = 1.16f + 0.22f * bHash;
-            droopFactor = 0.70f + 0.14f * bHash3;
-        }
-
+        // All grass grows from the same upright crown. Climate changes leaf
+        // proportions and stance, without restoring the old folded tips.
+        float lengthScale = (bladeId < 2 ? 1.04f : (bladeId < 4 ? 0.96f : 0.86f))
+                          + (bladeId < 4 ? 0.10f : 0.08f) * bHash2;
+        float widthScaleVal = (bladeId < 2 ? 0.98f : (bladeId < 4 ? 1.04f : 1.10f))
+                            + (bladeId < 4 ? 0.08f : 0.10f) * bHash3;
+        float leanFactor = 0.15f + 0.35f * diskFrac + 0.19f * bHash;
+        float droopFactor = 0.045f + 0.21f * diskFrac + 0.085f * bHash3;
+        lengthScale *= 0.82f + 0.30f * bHash3;
         if (archetype == 0)
         {
             lengthScale *= 0.58f;
             widthScaleVal *= 1.35f;
-            leanFactor *= 1.30f;
-            droopFactor *= 0.85f;
         }
         else if (archetype == 2)
         {
             lengthScale *= 1.35f;
             widthScaleVal *= 0.94f;
-            leanFactor *= 0.88f;
-            droopFactor *= 1.15f;
         }
         else if (archetype == 3)
-        {
             lengthScale *= 1.22f;
-            leanFactor *= 0.60f;
-            droopFactor *= 0.30f;
-        }
 
         if (ctx->biomeForm == 1)
         {
-            lengthScale *= 0.94f;
             widthScaleVal *= 0.84f;
-            leanFactor *= 0.76f;
-            droopFactor *= 0.30f;
+            leanFactor *= 0.86f;
+            droopFactor *= 0.56f;
         }
         else if (ctx->biomeForm == 2)
         {
-            lengthScale *= 0.72f;
-            widthScaleVal *= 1.16f;
+            lengthScale *= 0.82f;
             leanFactor *= 1.15f;
             droopFactor *= 0.85f;
         }
@@ -714,17 +732,11 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             leanFactor *= 0.78f;
             droopFactor *= 0.45f;
         }
-        else if (style.growthForm == MAP_MEADOW_GROWTH_FINE_GRASS)
-        {
-            // Keep the crown upright. The dry outer blades bow further
-            // than new shoots, without folding back down to the root.
-            leanFactor = 0.19f + 0.40f * diskFrac + 0.21f * bHash;
-            droopFactor = 0.055f + 0.18f * diskFrac + 0.08f * bHash3;
-            lengthScale *= 0.82f + 0.30f * bHash3;
-        }
 
         height = clump->height * lengthScale * 1.05f;
         float baseWidth = fmaxf(0.014f, clump->radius * style.bladeWidthScale * widthScaleVal);
+        // Short turf needs finer leaves than a mature meadow at the same root spacing.
+        baseWidth = fminf(baseWidth, (0.008f + 0.023f * height) * widthScaleVal);
         width = baseWidth * widthMultiplier;
         lean = height * leanFactor;
         droopY = height * droopFactor;
@@ -759,7 +771,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             bz + dirZ * (lean * 0.65f) + latZ * (lean * 0.14f * curlAmt)};
         pP3 = (Vector3){
             bx + dirX * (lean * 1.10f) + latX * (lean * 0.22f * curlAmt),
-            pBase.y + fmaxf(height * 0.12f, height * 0.82f - droopY),
+            pBase.y + fmaxf(height * 0.12f, height * 1.01f - droopY),
             bz + dirZ * (lean * 1.10f) + latZ * (lean * 0.22f * curlAmt)};
 
         isSeedhead = (archetype == 3 && bladeId < 3);
@@ -771,55 +783,67 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         int tG = ctx->baseTipG + (int)(style.tipColor.g * bladeJitter);
         int tB = ctx->baseTipB + (int)(style.tipColor.b * bladeJitter);
 
-        if (archetype == 0)
+        if (ctx->biomeForm == 2)
         {
-            tR = (int)(tR * 0.88f);
-            tG = (int)(tG * 0.95f);
-            tB = (int)(tB * 1.10f);
+            // Vary the value of frost-coated leaves without yellow seed tips.
+            const float value = 0.92f + 0.12f * bHash2;
+            bladeRoot = Nature_ScaleColor(style.rootColor, value);
+            bladeTip = Nature_ScaleColor(style.tipColor, value);
         }
-        else if (archetype == 2)
+        else
         {
-            tR = (int)(tR * 1.12f + 4.0f);
-            tG = (int)(tG * 1.04f);
-            tB = (int)(tB * 0.86f);
-        }
-        else if (archetype == 3)
-        {
-            tR = (int)(tR * 1.40f + 20.0f);
-            tG = (int)(tG * 1.25f + 14.0f);
-            tB = (int)(tB * 0.70f);
-        }
+            if (archetype == 0)
+            {
+                tR = (int)(tR * 0.88f);
+                tG = (int)(tG * 0.95f);
+                tB = (int)(tB * 1.10f);
+            }
+            else if (archetype == 2)
+            {
+                tR = (int)(tR * 1.12f + 4.0f);
+                tG = (int)(tG * 1.04f);
+                tB = (int)(tB * 0.86f);
+            }
+            else if (archetype == 3)
+            {
+                tR = (int)(tR * 1.40f + 20.0f);
+                tG = (int)(tG * 1.25f + 14.0f);
+                tB = (int)(tB * 0.70f);
+            }
 
-        if (bHash2 < 0.12f && bladeId < 2)
-        {
-            tR = (int)(tR * 1.06f);
-            tG = (int)(tG * 1.05f);
-            tB = (int)(tB * 0.94f);
-        }
+            if (bHash2 < 0.12f && bladeId < 2)
+            {
+                tR = (int)(tR * 1.06f);
+                tG = (int)(tG * 1.05f);
+                tB = (int)(tB * 0.94f);
+            }
 
-        if (bHash2 < 0.14f && bladeId >= 3)
-        {
-            rR = (int)(rR * 1.35f + 16.0f);
-            rG = (int)(rG * 1.20f + 12.0f);
-            rB = (int)(rB * 0.85f);
-            tR = (int)(tR * 1.48f + 24.0f);
-            tG = (int)(tG * 1.28f + 18.0f);
-            tB = (int)(tB * 0.78f);
+            if (bHash2 < 0.14f && bladeId >= 3)
+            {
+                rR = (int)(rR * 1.35f + 16.0f);
+                rG = (int)(rG * 1.20f + 12.0f);
+                rB = (int)(rB * 0.85f);
+                tR = (int)(tR * 1.48f + 24.0f);
+                tG = (int)(tG * 1.28f + 18.0f);
+                tB = (int)(tB * 0.78f);
+            }
+            else if (bladeId >= 4)
+            {
+                rR = (int)(rR * 0.95f);
+                rG = (int)(rG * 0.96f);
+                rB = (int)(rB * 0.95f);
+                tR = (int)(tR * 0.92f);
+                tG = (int)(tG * 0.95f);
+                tB = (int)(tB * 0.92f);
+            }
+            bladeRoot = (Color){Nature_ClampByte(rR), Nature_ClampByte(rG), Nature_ClampByte(rB), 255};
+            bladeTip = (Color){Nature_ClampByte(tR), Nature_ClampByte(tG), Nature_ClampByte(tB), 255};
         }
-        else if (bladeId >= 4)
-        {
-            rR = (int)(rR * 0.95f);
-            rG = (int)(rG * 0.96f);
-            rB = (int)(rB * 0.95f);
-            tR = (int)(tR * 0.92f);
-            tG = (int)(tG * 0.95f);
-            tB = (int)(tB * 0.92f);
-        }
-        bladeRoot = (Color){Nature_ClampByte(rR), Nature_ClampByte(rG), Nature_ClampByte(rB), 255};
-        bladeTip = (Color){Nature_ClampByte(tR), Nature_ClampByte(tG), Nature_ClampByte(tB), 255};
     }
 
-    if (!isReed && !isPampas && ctx->botanical > 0.0f)
+    // The shared green canopy is specific to live turf. Alpine, xeric and
+    // mineral foliage already carries the substrate palette in its style.
+    if (!isReed && !isPampas && !ctx->biomeForm && ctx->botanical > 0.0f)
     {
         const float variation = 0.94f + 0.12f * bHash2;
         const Color canopyTip = {

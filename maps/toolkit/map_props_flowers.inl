@@ -82,8 +82,10 @@ static inline Color Nature_ResolveFlowerPetalColor(const MapFlowerPlacement *flo
 // GPU-INSTANCED PARAMETRIC FLOWER PIPELINE ("Bách Hoa Cốc" 3-LOD Architecture)
 // ============================================================================
 #define FLOWER_PARAMETRIC_LODS 3
-#define FLOWER_TEMPLATE_MAX_VERTS 64
-#define FLOWER_TEMPLATE_MAX_INDICES 96
+// Stem, two leaves and two rings of six petals. Each petal has a base,
+// two rows of three vertices, and a tip. Eight triangles per petal.
+#define FLOWER_TEMPLATE_MAX_VERTS (5 + 2 * 4 + 12 * 8)
+#define FLOWER_TEMPLATE_MAX_INDICES (9 + 2 * 6 + 12 * 24)
 
 typedef struct
 {
@@ -206,48 +208,38 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
         }
     }
 
-    // 2. Outer Cupped Petals (part = 2): 6 diamond petals on LOD0, 6 tris on LOD1, 4 tris on LOD2
-    const int outerCount = (lod == 2) ? 4 : 6;
-    for (int p = 0; p < outerCount; p++)
+    // Part 4 is the distant four-petal ring. All lower-detail rings
+    // cover a full turn even when the template omits alternating petals.
+    for (int ring = 0; ring < 2; ++ring)
     {
-        const float tagPetal = (float)(2 * 16 + p);
-        const unsigned short b = (unsigned short)vCount;
-        if (lod == 0)
+        const int petals = ring == 0 ? (lod == 2 ? 4 : 6) : (lod == 0 ? 6 : (lod == 1 ? 3 : 0));
+        for (int p = 0; p < petals; ++p)
         {
-            verts[vCount++] = (Vector3){tagPetal, 0.5f, 0.0f};
-            verts[vCount++] = (Vector3){tagPetal, 1.0f, 0.45f};
-            verts[vCount++] = (Vector3){tagPetal, 0.5f, 1.0f};
-            verts[vCount++] = (Vector3){tagPetal, 0.0f, 0.45f};
-            indices[iCount++] = (unsigned short)(b + 0);
-            indices[iCount++] = (unsigned short)(b + 1);
-            indices[iCount++] = (unsigned short)(b + 2);
-            indices[iCount++] = (unsigned short)(b + 0);
-            indices[iCount++] = (unsigned short)(b + 2);
-            indices[iCount++] = (unsigned short)(b + 3);
+            const int part = lod == 2 ? 4 : (2 + ring);
+            const float tag = (float)(part * 16 + (petals == 3 ? p * 2 : p));
+            const unsigned short b = (unsigned short)vCount;
+            verts[vCount++] = (Vector3){tag, 0.5f, 0.0f};
+            if (lod == 0)
+            {
+                for (int r = 0; r < 2; ++r)
+                    for (int col = 0; col < 3; ++col)
+                        verts[vCount++] = (Vector3){tag, col * 0.5f, r == 0 ? 0.32f : 0.72f};
+                verts[vCount++] = (Vector3){tag, 0.5f, 1.0f};
+                static const unsigned char triangles[] = {
+                    0,1,2, 0,2,3, 1,4,2, 2,4,5, 2,5,3, 3,5,6, 4,7,5, 5,7,6
+                };
+                for (size_t j = 0; j < sizeof(triangles); ++j)
+                    indices[iCount++] = (unsigned short)(b + triangles[j]);
+            }
+            else
+            {
+                verts[vCount++] = (Vector3){tag, 1.0f, 0.68f};
+                verts[vCount++] = (Vector3){tag, 0.0f, 0.68f};
+                indices[iCount++] = b;
+                indices[iCount++] = b + 1;
+                indices[iCount++] = b + 2;
+            }
         }
-        else
-        {
-            verts[vCount++] = (Vector3){tagPetal, 0.5f, 0.0f};
-            verts[vCount++] = (Vector3){tagPetal, 1.0f, 0.88f};
-            verts[vCount++] = (Vector3){tagPetal, 0.0f, 0.88f};
-            indices[iCount++] = (unsigned short)(b + 0);
-            indices[iCount++] = (unsigned short)(b + 1);
-            indices[iCount++] = (unsigned short)(b + 2);
-        }
-    }
-
-    // 3. Inner Petals / Stamens (part = 3): 6 on LOD0, 3 on LOD1, 0 on LOD2
-    const int innerCount = (lod == 0) ? 6 : ((lod == 1) ? 3 : 0);
-    for (int p = 0; p < innerCount; p++)
-    {
-        const float tagInner = (float)(3 * 16 + p);
-        const unsigned short b = (unsigned short)vCount;
-        verts[vCount++] = (Vector3){tagInner, 0.5f, 0.0f};
-        verts[vCount++] = (Vector3){tagInner, 1.0f, 0.78f};
-        verts[vCount++] = (Vector3){tagInner, 0.0f, 0.78f};
-        indices[iCount++] = (unsigned short)(b + 0);
-        indices[iCount++] = (unsigned short)(b + 1);
-        indices[iCount++] = (unsigned short)(b + 2);
     }
 
     if (vCount > FLOWER_TEMPLATE_MAX_VERTS || iCount > FLOWER_TEMPLATE_MAX_INDICES)
@@ -1887,8 +1879,8 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
     {
         bool paramBound = false;
         Shader paramShd = {0};
-        const int shadowLod = (quality >= GFX_HIGH) ? 1 : 2;
-        int shadowStride = (quality >= GFX_HIGH) ? 2 : 3;
+        const int shadowLod = (quality >= GFX_HIGH) ? 0 : 2;
+        int shadowStride = (quality >= GFX_HIGH) ? 1 : 3;
         unsigned int activeTexId = 0;
 
         for (int i = 0; i < fieldCount; i++)

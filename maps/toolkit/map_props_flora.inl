@@ -118,6 +118,21 @@ int MapFlora_ExcludeFlowerPlacements(MapFlowerPlacement *placements, MapFloraFlo
     return write;
 }
 
+static void Flora_ShapeFlower(MapFlowerPlacement *flower, int variant, float coreLift, unsigned int *rng)
+{
+    bool tallAccent = (variant == 2 || variant == 4 || variant == 6 || variant == 8 || variant == 11);
+    // Wildflower stalks emerge proudly above the waving meadow blades (0.62m..1.05m; Cỏ Lau 2.2m..2.9m; Sa Liên 0.28m)
+    float driftHeightBase = (variant == 8) ? 2.20f : ((variant == 9) ? 0.30f : (tallAccent ? 0.68f : 0.54f));
+    flower->height = (driftHeightBase + (Nature_Random01(rng) * 0.16f - 0.05f)) * coreLift;
+
+    float baseBloomRadius = (variant == 8) ? 0.220f : ((variant == 9) ? 0.096f : (tallAccent ? 0.092f : 0.078f));
+    flower->bloomRadius = baseBloomRadius * (0.86f + Nature_Random01(rng) * 0.36f) * (0.92f + 0.12f * coreLift);
+    flower->petalColor = MapProp_GetFlowerSpeciesColor(variant, Nature_Random01(rng) > 0.74f);
+    flower->petalCount = (unsigned char)(5 + (variant % 3));
+    flower->bloomVariant = (unsigned char)variant;
+    flower->petalLengthScale = 0.96f + Nature_Random01(rng) * 0.22f;
+}
+
 void MapFlora_GenerateFlowerPlacements(
     MapFlowerPlacement *outPlacements,
     int totalFlowerCount,
@@ -263,18 +278,8 @@ void MapFlora_GenerateFlowerPlacements(
             if (speciesOverride >= 0)
                 variant = (speciesOverride <= 12) ? speciesOverride : (speciesOverride & 7);
 
-            bool tallAccent = (variant == 2 || variant == 4 || variant == 6 || variant == 8 || variant == 11);
             float coreLift = isColony ? (1.0f - 0.14f * radialNorm) : 0.86f;
-            // Wildflower stalks emerge proudly above the waving meadow blades (0.62m..1.05m; Cỏ Lau 2.2m..2.9m; Sa Liên 0.28m)
-            float driftHeightBase = (variant == 8) ? 2.20f : ((variant == 9) ? 0.30f : (tallAccent ? 0.68f : 0.54f));
-            outPlacements[outIdx].height = (driftHeightBase + (Nature_Random01(&rng) * 0.16f - 0.05f)) * coreLift;
-
-            float baseBloomRadius = (variant == 8) ? 0.220f : ((variant == 9) ? 0.096f : (tallAccent ? 0.092f : 0.078f));
-            outPlacements[outIdx].bloomRadius = baseBloomRadius * (0.86f + Nature_Random01(&rng) * 0.36f) * (0.92f + 0.12f * coreLift);
-            outPlacements[outIdx].petalColor = MapProp_GetFlowerSpeciesColor(variant, Nature_Random01(&rng) > 0.74f);
-            outPlacements[outIdx].petalCount = (unsigned char)(5 + (variant % 3));
-            outPlacements[outIdx].bloomVariant = (unsigned char)variant;
-            outPlacements[outIdx].petalLengthScale = 0.96f + Nature_Random01(&rng) * 0.22f;
+            Flora_ShapeFlower(&outPlacements[outIdx], variant, coreLift, &rng);
         }
     }
 }
@@ -548,6 +553,22 @@ static inline const FloraVoronoiCell *Flora_GetVoronoiCell(FloraVoronoiCell *cac
     return cell;
 }
 
+// Coherent multi-metre patch field: acceptance follows patches, so tufts
+// gather into natural colonies with bare ground between them instead of a
+// per-cell salt-and-pepper sprinkle at the same average density.
+float MapFlora_MeadowPatch(float x, float z)
+{
+    const float a = sinf(x * 0.83f + 1.7f * sinf(z * 0.61f + x * 0.21f));
+    const float b = cosf(z * 0.97f + 1.5f * cosf(x * 0.53f - z * 0.18f));
+    const float c = sinf((x + z) * 0.37f + 1.3f * sinf(x * 0.29f));
+    return fminf(1.0f, fmaxf(0.5f + 0.34f * a + 0.30f * b * c + 0.12f * a * b, 0.0f));
+}
+
+float MapFlora_MeadowCover(float x, float z, float fertility)
+{
+    return (0.13f + 1.25f * fertility) * (0.20f + 1.28f * MapFlora_MeadowPatch(x, z));
+}
+
 int MapFlora_GenerateMeadowPlacements(
     MapMeadowPlacement *outPlacements,
     int maxCount,
@@ -555,10 +576,10 @@ int MapFlora_GenerateMeadowPlacements(
     Vector3 groundCenter,
     MapFloraMeadowConfig config)
 {
-    if (!outPlacements || maxCount <= 0 || !ground)
+    if (!outPlacements || maxCount <= 0 || (!ground && !config.sampleGround))
         return 0;
 
-    float spacing = (config.spacing > 0.0f) ? config.spacing : 0.26f;
+    float spacing = (config.spacing > 0.0f) ? config.spacing : 0.247f;
     unsigned int seed = config.seed ? config.seed : 0x51a7c3u;
 
     MapMeadowDistribution dist = {
@@ -570,7 +591,8 @@ int MapFlora_GenerateMeadowPlacements(
         .maxRadius = 0.36f,
         .minHeight = 0.35f,
         .maxHeight = 0.56f,
-        .yOffset = 0.016f,
+        .yOffset = 0.0f, // Blade roots start 14 mm below the surface.
+        .sampleGround = config.sampleGround,
         .seed = seed,
         .focalCount = config.focalCount,
         .focalCoreRadius = config.focalCoreRadius,
@@ -690,15 +712,49 @@ int MapFlora_GenerateMeadowPlacements(
             clump->height *= taper;
             clump->radius *= (0.72f + 0.28f * taper);
         }
+        if (config.moistureFn)
+        {
+            float moisture = config.moistureFn(cx, cz, config.densityUserData);
+            float growth = 0.45f * fminf(1.0f, fmaxf(0.0f, moisture)) + 0.55f * MapFlora_MeadowPatch(cx, cz);
+            clump->height *= 0.14f + 0.42f * growth;
+        }
         if (config.heightScaleFn)
         {
             float scale = config.heightScaleFn(cx, cz, config.heightScaleUserData);
             if (isfinite(scale) && scale > 0.0f) clump->height *= scale;
         }
+        // Probe the same habitat used for placement. Vary the reach per tuft
+        // so hard exclusions have a broken fringe even along straight paths.
+        if (config.densityFn)
+        {
+            const float reach = 0.24f + 0.92f * clump->phase;
+            const Vector2 offsets[] = {{reach, 0}, {-reach, 0}, {0, reach}, {0, -reach}};
+            for (int j = 0; j < 4; ++j)
+            {
+                const float x = cx + offsets[j].x, z = cz + offsets[j].y;
+                if (x < config.minBounds.x || x > config.maxBounds.x ||
+                    z < config.minBounds.y || z > config.maxBounds.y ||
+                    !(config.densityFn(x, z, config.densityUserData) > 0.0f))
+                {
+                    clump->height *= 0.32f + 0.44f * clump->phase + 0.16f * hash;
+                    clump->radius *= 0.74f + 0.20f * clump->phase;
+                    break;
+                }
+            }
+        }
         outPlacements[writeCount++] = *clump;
     }
 
     return writeCount;
+}
+
+static bool Flora_WaterNearby(const MapDemIsland *dem, const MapGroundSurface *ground,
+                              float x, float z, float reach)
+{
+    return MapDem_GetWaterInfo(dem, ground, x + reach, z, NULL, NULL) ||
+           MapDem_GetWaterInfo(dem, ground, x - reach, z, NULL, NULL) ||
+           MapDem_GetWaterInfo(dem, ground, x, z + reach, NULL, NULL) ||
+           MapDem_GetWaterInfo(dem, ground, x, z - reach, NULL, NULL);
 }
 
 int MapFlora_GenerateReedPlacements(
@@ -723,6 +779,9 @@ int MapFlora_GenerateReedPlacements(
     float minH = config.minHeight > 0.0f ? config.minHeight : 0.46f;
     float maxH = config.maxHeight > 0.0f ? config.maxHeight : 0.64f;
 
+    const bool bank = config.dem && config.bankProbe > 0.0f;
+    const float centerX = bank ? config.bankCenter.x : groundCenter.x;
+    const float centerZ = bank ? config.bankCenter.y : groundCenter.z;
     float effSpanX = spanX * 0.92f;
     float effSpanZ = spanZ * 0.92f;
     float invEffSpanX = 1.0f / fmaxf(effSpanX, 0.001f);
@@ -735,10 +794,10 @@ int MapFlora_GenerateReedPlacements(
 
     for (uint64_t attempts = 0; attempts < maxAttempts && count < maxCount; attempts++)
     {
-        float rx = groundCenter.x + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanX;
-        float rz = groundCenter.z + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanZ;
-        float rnx = (rx - groundCenter.x) * invEffSpanX;
-        float rnz = (rz - groundCenter.z) * invEffSpanZ;
+        float rx = centerX + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanX;
+        float rz = centerZ + (Nature_Random01(&rng) * 2.0f - 1.0f) * effSpanZ;
+        float rnx = (rx - centerX) * invEffSpanX;
+        float rnz = (rz - centerZ) * invEffSpanZ;
         if (rnx * rnx + rnz * rnz > 1.0f)
             continue;
 
@@ -764,6 +823,11 @@ int MapFlora_GenerateReedPlacements(
         bool nearShore = (waterY > cliffFloor) && (clearance >= minClearance && clearance <= maxClearance);
         bool wetMargin = (splat.a > minWetAlpha) && (clearance >= 0.02f && clearance <= maxWetClearance);
 
+        if (bank)
+        {
+            nearShore = clearance >= 0.0f && Flora_WaterNearby(config.dem, ground, rx, rz, config.bankProbe);
+            wetMargin = false;
+        }
         if (nearShore || wetMargin)
         {
             float reedCluster = sinf(rx * 0.35f + rz * 0.28f) * cosf(rz * 0.42f - rx * 0.19f);
@@ -882,6 +946,8 @@ int MapFlora_GeneratePampasPlacements(
     return count;
 }
 
+#include "maps/toolkit/map_props_wildflowers.inl"
+
 MapFloraSystem MapProp_CreateFloraSystem(
     const MapMeadowPlacement *grassPlacements, int grassCount,
     const MapMeadowPlacement *reedPlacements, int reedCount,
@@ -895,16 +961,16 @@ MapFloraSystem MapProp_CreateFloraSystem(
     // 1. Valley / Meadow Grass (8.5m fine chunks cull off-screen margins without starving batching)
     if (grassPlacements && grassCount > 0)
     {
-        float lodDist = (style.lodDistance > 0.0f) ? style.lodDistance : 20.0f;
-        float midDist = (style.midLodDistance > 0.0f) ? style.midLodDistance : (lodDist * 0.52f);
+        float lodDist = (style.lodDistance > 0.0f) ? style.lodDistance : 38.0f;
+        float midDist = (style.midLodDistance > 0.0f) ? style.midLodDistance : (lodDist * 0.68f);
         float owWidthScale = (MapManager_GetWorldScaleXZ() > 1.5f) ? 1.18f : 1.0f;
         flora.valleyMeadow = MapProp_CreateMeadow(grassPlacements, grassCount,
                                                   (MapMeadowStyle){
                                                       .rootColor = (style.grassRootColor.a > 0) ? style.grassRootColor : (Color){28, 48, 20, 255},
                                                       .tipColor = (style.grassTipColor.a > 0) ? style.grassTipColor : (Color){126, 178, 66, 255},
-                                                      .bladesPerClump = (style.bladesPerClump > 0) ? style.bladesPerClump : 5,
-                                                      .bladeSegments = (style.bladeSegments > 0) ? style.bladeSegments : 3,
-                                                      .bladeWidthScale = ((style.bladeWidthScale > 0.0f) ? style.bladeWidthScale : 0.136f) * owWidthScale,
+                                                      .bladesPerClump = (style.bladesPerClump > 0) ? style.bladesPerClump : 7,
+                                                      .bladeSegments = (style.bladeSegments > 0) ? style.bladeSegments : 4,
+                                                      .bladeWidthScale = ((style.bladeWidthScale > 0.0f) ? style.bladeWidthScale : 0.12f) * owWidthScale,
                                                       .chunkSize = 8.5f,
                                                       .lodDistance = lodDist,
                                                       .midLodDistance = midDist,
@@ -921,6 +987,21 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .placementSeeds = style.grassPlacementSeeds,
                                                   });
         flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
+    }
+
+    MapEcology *eco = style.groundEcology;
+    if (eco && eco->pendingDistance.data)
+    {
+        if (eco->ready && flora.valleyGrassCount > 0)
+        {
+            MapProp_BakeMeadowCoverage(eco->pendingDistance.data, eco->pendingDistance.width,
+                                       eco->pendingDistance.height, eco->rect,
+                                       grassPlacements, flora.valleyGrassCount);
+            UpdateTexture(eco->distanceTexture, eco->pendingDistance.data);
+            eco->hasMeadowCoverage = true;
+        }
+        UnloadImage(eco->pendingDistance);
+        eco->pendingDistance = (Image){0};
     }
 
     // 2. Shoreline & River Reeds
@@ -941,6 +1022,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                     .texturePath = NULL,
                                                     .hasPlumes = false,
                                                     .growthForm = MAP_MEADOW_GROWTH_REED,
+                                                    .useReedPalette = style.reedRootColor.a && style.reedTipColor.a,
                                                     .grassState = style.grassState,
                                                     .dryness = style.dryness,
                                                     .scorch = style.scorch,
@@ -1035,6 +1117,23 @@ MapFloraSystem MapProp_CreateFloraSystem(
             if (n > 0) totalFlowers += n;
         }
     }
+    MapFlowerPlacement *combined = NULL;
+    MapFloraFlowerCluster *fields = NULL;
+    const int authored = totalFlowers;
+    if (validFlowerCounts || clusterCount == 0)
+    {
+        const int added = Flora_AppendWildflowers(grassPlacements, flora.valleyGrassCount, style.wildflowers,
+                                                   authored, clusterCount, flowerPlacements, clusters,
+                                                   &combined, &fields);
+        if (added > 0)
+        {
+            for (int i = 0; i < added; ++i) totalFlowers += fields[clusterCount + i].flowerCount;
+            flowerPlacements = combined;
+            clusters = fields;
+            clusterCount += added;
+            validFlowerCounts = true;
+        }
+    }
     if (flowerPlacements && validFlowerCounts && totalFlowers > 0 &&
         (size_t)clusterCount <= SIZE_MAX / sizeof(MapFlowerField))
     {
@@ -1116,6 +1215,11 @@ MapFloraSystem MapProp_CreateFloraSystem(
             }
         }
     }
+
+    RL_FREE(combined);
+    RL_FREE(fields);
+    TraceLog(LOG_INFO, "MAP_FLORA: grass=%d reeds=%d authored=%d wild=%d fields=%d",
+             flora.valleyGrassCount, flora.reedCount, authored, totalFlowers - authored, flora.flowerClusterCount);
 
     // 5. Biome Small Shrubs & Xerophytic Scrub
     if (style.shrubPlacements && style.shrubCount > 0)

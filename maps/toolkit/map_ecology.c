@@ -181,38 +181,9 @@ bool MapEcology_Bake(MapEcology *m, const MapEcologyConfig *c,
     roadMaxZ += maxRoadReach;
     float maxRoadReachSq = maxRoadReach * maxRoadReach;
 
-    // 2. Precompute 1D separable trigonometric tables for MeadowHabitat(wx, wz)
-    // Eliminates 2,097,152 sinf() calls across the 1024x1024 grid
-    float wxTable[MAP_ECOLOGY_RES];
-    float wzTable[MAP_ECOLOGY_RES];
-    float sinX0[MAP_ECOLOGY_RES], cosX0[MAP_ECOLOGY_RES];
-    float sinZ0[MAP_ECOLOGY_RES], cosZ0[MAP_ECOLOGY_RES];
-    float sinX1[MAP_ECOLOGY_RES], cosX1[MAP_ECOLOGY_RES];
-    float sinZ1[MAP_ECOLOGY_RES], cosZ1[MAP_ECOLOGY_RES];
-
-    const float stepX = c->rect.z * (1.0f / (float)MAP_ECOLOGY_RES);
-    const float stepZ = c->rect.w * (1.0f / (float)MAP_ECOLOGY_RES);
-    for (int i = 0; i < MAP_ECOLOGY_RES; i++)
-    {
-        float wx = c->rect.x + ((float)i + 0.5f) * stepX;
-        float wz = c->rect.y + ((float)i + 0.5f) * stepZ;
-        wxTable[i] = wx;
-        wzTable[i] = wz;
-
-        float ax0 = wx * 0.15f;
-        float az0 = wz * 0.10f;
-        sinX0[i] = sinf(ax0);
-        cosX0[i] = cosf(ax0);
-        sinZ0[i] = sinf(az0);
-        cosZ0[i] = cosf(az0);
-
-        float ax1 = wx * -0.11f;
-        float az1 = wz * 0.20f + 1.8f;
-        sinX1[i] = sinf(ax1);
-        cosX1[i] = cosf(ax1);
-        sinZ1[i] = sinf(az1);
-        cosZ1[i] = cosf(az1);
-    }
+    // Pixel centers match the texture sampler and the root coverage bake.
+    const float stepX = c->rect.z / MAP_ECOLOGY_RES;
+    const float stepZ = c->rect.w / MAP_ECOLOGY_RES;
 
     bool hasLake = (c->lake.z > 0.0f && c->lake.w > 0.0f);
     float lakeMaxR = fmaxf(c->lake.z, c->lake.w) + MAP_ECOLOGY_DISTANCE_RANGE;
@@ -220,9 +191,7 @@ bool MapEcology_Bake(MapEcology *m, const MapEcologyConfig *c,
 
     for (int y = 0; y < MAP_ECOLOGY_RES; y++)
     {
-        float wz = wzTable[y];
-        float sz0 = sinZ0[y], cz0 = cosZ0[y];
-        float sz1 = sinZ1[y], cz1 = cosZ1[y];
+        const float wz = c->rect.y + ((float)y + 0.5f) * stepZ;
         bool zInRoadBox = (pathCount > 0 && wz >= roadMinZ && wz <= roadMaxZ);
         float dzLake = wz - c->lake.y;
         float dzLakeSq = dzLake * dzLake;
@@ -230,7 +199,7 @@ bool MapEcology_Bake(MapEcology *m, const MapEcologyConfig *c,
 
         for (int x = 0; x < MAP_ECOLOGY_RES; x++)
         {
-            float wx = wxTable[x];
+            const float wx = c->rect.x + ((float)x + 0.5f) * stepX;
             int k = rowBase + x * 4;
 
             float road = MAP_ECOLOGY_DISTANCE_RANGE;
@@ -265,11 +234,7 @@ bool MapEcology_Bake(MapEcology *m, const MapEcologyConfig *c,
             if (eligible && !eligible(wx, wz, user))
                 cover = 0.0f;
 
-            // Exact identity: sin(ax + az) = sin(ax)*cos(az) + cos(ax)*sin(az)
-            float s0 = sinX0[x] * cz0 + cosX0[x] * sz0;
-            float s1 = sinX1[x] * cz1 + cosX1[x] * sz1;
-            float habitat = (s0 * 0.5f + 0.5f) * 0.6f + (s1 * 0.5f + 0.5f) * 0.4f;
-
+            const float habitat = MeadowHabitat(wx, wz);
             float moisture = (shore <= 0.0f) ? 1.0f : ((shore >= 3.0f) ? 0.0f : (1.0f - EcoSmooth(0.0f, 3.0f, shore)));
             float canopy = habitat > 0.60f   ? 0.36f + (habitat - 0.60f) * (0.06f / 0.40f)
                            : habitat < 0.35f ? 0.30f + habitat * (0.04f / 0.35f)
@@ -350,7 +315,9 @@ void MapEcology_Unload(MapEcology *m)
 {
     if (!m)
         return;
-    if (m->habitatTexture.id)
+    if (m->pendingDistance.data)
+        UnloadImage(m->pendingDistance);
+    if (m->habitatTexture.id && !m->borrowedHabitat)
         UnloadTexture(m->habitatTexture);
     if (m->distanceTexture.id)
         UnloadTexture(m->distanceTexture);
@@ -365,6 +332,9 @@ bool MapEcology_LoadBakedAssets(MapEcology *m, const char *habitatPath, const ch
 {
     if (!m)
         return false;
+    m->pendingDistance = (Image){0};
+    m->hasMeadowCoverage = false;
+    m->borrowedHabitat = true;
     m->habitatTexture = (habitatPath && habitatPath[0])
                             ? ResourceManager_LoadTextureVariant(habitatPath, true,
                                                                  TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_CLAMP)
@@ -379,6 +349,12 @@ bool MapEcology_LoadBakedAssets(MapEcology *m, const char *habitatPath, const ch
         if (distImg.data != NULL)
         {
             ImageFormat(&distImg, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            if (!distImg.data || distImg.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+            {
+                if (distImg.data) UnloadImage(distImg);
+                MapEcology_Unload(m);
+                return false;
+            }
             unsigned char *bytes = (unsigned char *)distImg.data;
             int totalPx = distImg.width * distImg.height;
             bool cacheShore = (outShoreField != NULL && totalPx > 0 && totalPx <= maxShorePixels);
@@ -413,12 +389,14 @@ bool MapEcology_LoadBakedAssets(MapEcology *m, const char *habitatPath, const ch
                     outShoreField[i] = p[1];
             }
             m->distanceTexture = LoadTextureFromImage(distImg);
-            UnloadImage(distImg);
             if (m->distanceTexture.id > 0)
             {
+                m->pendingDistance = distImg;
                 SetTextureFilter(m->distanceTexture, TEXTURE_FILTER_BILINEAR);
                 SetTextureWrap(m->distanceTexture, TEXTURE_WRAP_CLAMP);
             }
+            else
+                UnloadImage(distImg);
         }
     }
     m->rect = rect;

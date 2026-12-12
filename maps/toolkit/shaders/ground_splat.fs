@@ -17,7 +17,6 @@
 #define GS_CREST_WARM vec3(1.04, 1.03, 0.95)
 #define GS_GRASS_CHROMA 0.96
 #define GS_NEAR_DETAIL_BOOST 0.22
-#define GS_FAR_CANOPY_SHADE 0.16
 
 uniform sampler2D u_cloudNoise;
 uniform sampler2D u_groundRelief;
@@ -159,6 +158,7 @@ void main()
     float dualScaleFade = 1.0 - smoothstep(81.0, 144.0, camDistSqXZ);
 
     // ---- 3. Distance to Path & Continuous 16-bit Shoreline ----
+    float meadowRoots = 0.0;
     vec4 ecology = vec4(1.0, 0.6, 0.0, 0.5);
     float distToPath = 1000.0;
     float shoreFactor = 0.0;
@@ -169,7 +169,8 @@ void main()
         vec2 ecoUV = clamp((fragWorldPos.xz - u_ecologyRect.xy) / max(u_ecologyRect.zw, vec2(0.0001)), vec2(0.0), vec2(1.0));
         ecology = textureLod(u_ecology, ecoUV, 0.0);
 
-        vec2 decodedDist = textureLod(u_ecologyDistance, ecoUV, 0.0).rg;
+        vec3 decodedDist = textureLod(u_ecologyDistance, ecoUV, 0.0).rgb;
+        if (u_ecologyEnabled == 2) meadowRoots = decodedDist.b;
         distToPath = decodedDist.r * 5.1 - 0.5;
         float signedShore = decodedDist.g * 5.5 - 3.1;
 
@@ -445,12 +446,7 @@ void main()
             grassAlbedo *= mix(vec3(1.0), litterTint, detailResolve * 0.32 * (1.0 - u_alpineBiomeFactor));
         }
 
-        float habW1 = sin(fragWorldPos.x * 0.085 + fragWorldPos.z * 0.055) * 0.5 + 0.5;
-        float habW2 = sin(fragWorldPos.x * -0.065 + fragWorldPos.z * 0.12 + 1.8) * 0.5 + 0.5;
-        float habW3 = sin(fragWorldPos.x * 0.18 - fragWorldPos.z * 0.14 + 0.6) * 0.5 + 0.5;
-        float analyticHabitat = habW1 * 0.50 + habW2 * 0.35 + habW3 * 0.15;
-        float habitatVal = (u_ecologyEnabled != 0) ? mix(analyticHabitat, ecology.a, 0.25) : analyticHabitat;
-
+        float habitatVal = MeadowHabitat(fragWorldPos.xz);
         vec3 targetCanopyColor = MeadowCanopyColor(habitatVal);
         if (hasArid) {
             vec3 aridCanopy = mix(u_aridHardpanColor * 1.12, u_aridGrusColor * 1.06, habitatVal);
@@ -518,6 +514,11 @@ void main()
             }
         }
 
+        if (u_ecologyEnabled == 2) {
+            float eligible = 1.0 - max(nonLushBiome, u_alpineBiomeFactor);
+            grassAlbedo = MeadowGround(grassAlbedo, targetCanopyColor, meadowRoots,
+                                       ecology.r * meadowRoots, eligible, length(viewVec));
+        }
         float grassAlbedoLuma = dot(grassAlbedo, vec3(0.2126, 0.7152, 0.0722));
         grassAlbedo = mix(vec3(grassAlbedoLuma), grassAlbedo, GS_GRASS_CHROMA);
     }
@@ -803,6 +804,8 @@ void main()
                        + pathMarginColor * wPath;
     }
 
+    float rootedSoil = meadowRoots * (1.0 - wPath) * (1.0 - smoothstep(0.30, 0.85, wCliff));
+
     // Physically based capillary darkening on narrow contact band
     float wetCapillaryDarken = (1.0 - smoothstep(0.00, 0.06, abs(variableShore))) * 0.08 * (1.0 - wGrass * 0.85);
     blendedAlbedo *= (1.0 - wetCapillaryDarken);
@@ -1031,11 +1034,9 @@ void main()
     float specAAVar = clamp(pixelMetersSq * 1.15, 0.0, 0.16) * (1.0 - wetMeniscus * 0.85);
     roughness = clamp(sqrt(roughness * roughness + specAAVar), 0.16, 0.98);
 
-    float nearCanopyMask = 1.0 - smoothstep(324.0, 1800.0, camDistSqXZ);
-    float canopyContactAO = mix(1.0, 0.78 + 0.18 * fineGrassLuma, wGrass * nearCanopyMask);
     float cliffCreviceAO = mix(1.0, cliffOcclusion, smoothstep(0.04, 0.35, wCliff));
     float cavityAO = mix(0.86 + 0.14 * fineGrassLuma + distantTuftRelief * 0.35,
-                         0.74 + 0.26 * pebbleRelief, soilWeight) * reliefShadow * cliffCreviceAO * canopyContactAO;
+                         0.74 + 0.26 * pebbleRelief, soilWeight) * reliefShadow * cliffCreviceAO;
     cavityAO = clamp(cavityAO * rockContactAO, 0.45, 1.08);
 
     // ---- 11. Physically Based Lighting & Soft Grass/Soil Shadows ----
@@ -1047,14 +1048,10 @@ void main()
 
     float dynShadowCoverage;
     float rawShadow = MapShadowVisibilityCovLSDist(v_lightSpace, v_staticLightSpace, normal, light, camDistSqXZ, dynShadowCoverage);
-    float canopyFarField = wGrass * (1.0 - dynShadowCoverage)
-                         * (1.0 - smoothstep(900.0, 2025.0, camDistSqXZ))
-                         * smoothstep(0.08, 0.60, ecology.r);
-    rawShadow *= 1.0 - GS_FAR_CANOPY_SHADE * canopyFarField;
 
     float wetSandMask = clamp(max(lakeDepthFactor * 4.0, isRiparian * 0.92), 0.0, 1.0);
     float softShadowVis = mix(sqrt(max(rawShadow, 0.0)), 1.0, mix(0.16, 0.62, wetSandMask));
-    float softBlend = max(wGrass * (1.0 - u_aridBiomeFactor), wetSandMask);
+    float softBlend = max(max(wGrass * (1.0 - u_aridBiomeFactor), wetSandMask), rootedSoil);
     float resolvedShadow = mix(rawShadow, softShadowVis, softBlend);
     float shadow = mix(mix(0.24, 0.48, softBlend), 1.0, resolvedShadow);
     float sunVisibility = (shadow > 0.001) ? shadow * Environment_CloudVisibility(u_cloudNoise, fragWorldPos) : 0.0;

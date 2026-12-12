@@ -314,9 +314,13 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    // Diagonal-safe >= ~1.6px screen-space width floor prevents 1x rasterization
-    // from dropping pixels along slender grass tips into broken dotted lines.
+    // Preserve thin, tapered grass silhouettes. A constant pixel floor alone
+    // turns the shortest distant shoots into broad, square fans.
     float minHalfWidth = distToCam * 0.00095;
+    if (!isReed && !isSeedhead) {
+        float support = min(distToCam * 0.00068, p1.w * 1.45);
+        minHalfWidth = support * (1.0 - 0.48 * smoothstep(0.55, 1.0, t));
+    }
     halfWidth = max(halfWidth, minHalfWidth);
 
     // Apply perimeter fade consistently to spine and halfWidth BEFORE assembling position
@@ -333,8 +337,8 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Shadow pass: keep blades >= 1 shadow texel wide so sparse grass casts crisp shadows
-    halfWidth = max(halfWidth * 1.40, 0.020);
+    // Thin shoots should not cast a full-width reed silhouette.
+    halfWidth = max(halfWidth * 1.12, min(0.020, p1.w * 0.72) * profile);
 #endif
 
     s_cachedTangent = tangent;
@@ -370,8 +374,10 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
     vec3 hueVar = mix(vec3(0.95, 1.02, 0.96), vec3(1.06, 1.02, 0.86), bladeHash);
-    tipNorm *= hueVar;
-    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54) * vec3(0.96, 1.06, 0.92);
+    bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
+    if (green) tipNorm *= hueVar;
+    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
+    if (green) viridianMid *= vec3(0.96, 1.06, 0.92);
 
     float lowerMix = smoothstep(0.0, 0.38, t);
     float upperMix = smoothstep(0.28, 0.86, t);
@@ -386,7 +392,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float minT = smoothstep(0.65, 0.96, t);
         smoothCol = mix(smoothCol, tipNorm * vec3(1.12, 1.08, 0.92), minT * 0.32);
     }
-    if (isSeedhead && t > 0.70) {
+    if (isSeedhead && biomeForm != 2 && t > 0.70) {
         float plumeT = smoothstep(0.70, 0.88, t);
         vec3 plumeSilk = mix(tipNorm, vec3(0.84, 0.82, 0.65), 0.58);
         smoothCol = mix(smoothCol, plumeSilk * bladeTone, plumeT * 0.68);

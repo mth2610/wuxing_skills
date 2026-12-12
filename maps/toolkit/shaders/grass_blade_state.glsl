@@ -142,7 +142,9 @@ void GrassApplyVertexMorphology(inout vec3 localPos, vec3 rootPos, float h,
 
     // 1. Withered / Dry droop & inward margin curl:
     float h2 = h * h;
-    float wiltDroop = dryness * (1.0 - 0.35 * dryness) * 0.14 * h2;
+    // Bound wilting by the available stem length, especially at short fringes.
+    float available = max(localPos.y - rootPos.y, 0.0);
+    float wiltDroop = dryness * (1.0 - 0.35 * dryness) * min(0.14 * h2, available * 0.24 * h);
     localPos.y = max(localPos.y - wiltDroop, rootPos.y + 0.005 * h);
 
     if (dryness > 0.001) {

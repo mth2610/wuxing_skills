@@ -2,6 +2,7 @@
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
 #include "maps/toolkit/shaders/seismic_displacement.glsl"
+#include "maps/toolkit/shaders/grass_blade_state.glsl"
 
 in vec3 vertexPosition;
 
@@ -19,6 +20,7 @@ out vec2 fragTexCoord;
 
 #define NATURE_BLADE_POSITION_ONLY
 #include "maps/toolkit/shaders/nature_parametric.glsl"
+#include "maps/toolkit/shaders/meadow_bend.glsl"
 
 void main()
 {
@@ -34,39 +36,11 @@ void main()
 
     // Skip wind & interaction lookups for stationary root vertices (h == 0)
     if (h > 0.0001) {
-        float rootMask = h * (0.42 + 0.58 * h);
-        float maxAllowedBend = max(u_interactionMaxBend * u_natureWindResponse.w, 0.001);
-
-        vec2 windBend = NatureVegetationWindBend(
-            rootWorld, bladeWindUV, u_time, u_windStrength, maxAllowedBend);
-        windBend += NatureDominantWindImpact(rootWorld) * u_natureWindResponse.w;
-
-        if (u_interactionEnabled != 0 && u_interactionWorldSize > 0.0001) {
-            vec2 uvOffset = (rootWorld.xz - u_interactionCenter) / u_interactionWorldSize;
-            float maxAxis = max(abs(uvOffset.x), abs(uvOffset.y));
-            if (maxAxis < 0.5) {
-                vec2 interactionUV = uvOffset + 0.5;
-                vec3 sampleValue = textureLod(u_interactionMap, interactionUV, 0.0).rgb;
-                vec2 pushDirection = sampleValue.rg * 2.0 - 1.0;
-                float edgeFeather = clamp((0.50 - maxAxis) * 12.5, 0.0, 1.0);
-                edgeFeather *= edgeFeather * (3.0 - 2.0 * edgeFeather);
-                windBend += pushDirection * (sampleValue.b * edgeFeather * maxAllowedBend);
-            }
-        }
-
-        float rawBendSq = dot(windBend, windBend);
-        float rawBendLen = 0.0;
-        if (rawBendSq > maxAllowedBend * maxAllowedBend) {
-            // Clamp using squared length; no sqrt + separate division.
-            windBend *= maxAllowedBend * inversesqrt(rawBendSq);
-            rawBendLen = maxAllowedBend;
-        } else if (rawBendSq > 1e-10) {
-            rawBendLen = sqrt(rawBendSq);
-        }
-
-        float dispLen = rawBendLen * rootMask;
-        local.xz += windBend * rootMask;
-        local.y  -= dispLen * 0.18 * h;
+        vec3 spineCenter = local - s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
+        vec2 windBend;
+        float dispLen, maxAllowedBend;
+        MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend);
+        local = spineCenter + s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
     }
 
     // Keep shadow casters synchronized with seismic ground displacement

@@ -142,24 +142,6 @@ static void SpawnPhuQuocMineralMist(void)
     }
 }
 
-static float PhuQuocMineralGrassDensity(float x, float z, void *user)
-{
-    (void)user;
-    Vector3 groundPos, groundNormal;
-    if (!MapProp_SampleGroundSurface(&s_ground, kMapCenter, x, z, &groundPos, &groundNormal))
-        return 0.0f;
-    if (groundNormal.y < 0.72f || groundPos.y < 0.15f)
-        return 0.0f;
-
-    float waterY = 0.0f, waterDepth = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &waterY, &waterDepth))
-        return 0.0f;
-
-    float patch = sinf(x * 0.15f + z * 0.11f) * cosf(z * 0.18f - x * 0.13f);
-    float pocket = (patch > 0.30f) ? ((patch - 0.30f) * 0.90f) : 0.0f;
-    return fminf(0.72f, pocket);
-}
-
 static void BuildPhuQuocRocksAndOres(void)
 {
     s_rocks = MapProp_CreateRockSystem(
@@ -202,28 +184,7 @@ static void BuildPhuQuocRocksAndOres(void)
     s_ores = MapProp_CreateOreSystem(s_scaledOres, PHU_QUOC_ORE_COUNT, &s_ground, kMapCenter);
 }
 
-#define PHU_QUOC_MAX_GRASS 36000
-#define PHU_QUOC_MAX_REEDS 320
-#define PHU_QUOC_MAX_FLOWERS 800
-#define PHU_QUOC_MAX_SHRUBS 390
-static MapMeadowPlacement s_grassPlacements[PHU_QUOC_MAX_GRASS];
-static MapMeadowPlacement s_reedPlacements[PHU_QUOC_MAX_REEDS];
-static int s_grassCount = 0;
-static int s_reedCount = 0;
-static MapFlowerPlacement s_flowerPlacements[PHU_QUOC_MAX_FLOWERS];
-static int s_flowerCount = 0;
-static MapShrubPlacement s_shrubPlacements[PHU_QUOC_MAX_SHRUBS];
-static int s_shrubCount = 0;
 static MapDebrisPlacement s_scaledDebris[PHU_QUOC_DEBRIS_COUNT > 0 ? PHU_QUOC_DEBRIS_COUNT : 1];
-
-static float PhuQuocShrubWaterClearance(float x, float z, void *ctx)
-{
-    (void)ctx;
-    float wY = 0.0f, wD = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wY, &wD))
-        return 0.0f;
-    return 1.0f;
-}
 
 static void BuildPhuQuocDebris(void)
 {
@@ -245,192 +206,47 @@ static void BuildPhuQuocDebris(void)
     s_debris = MapProp_CreateDebrisSystem(s_scaledDebris, count, &s_ground, kMapCenter, fminf(38.0f * s_scaleXZ, 75.0f));
 }
 
-static float PhuQuocFlowerHeight(float x, float z, void *ctx)
-{
-    (void)ctx;
-    return MapDem_GetGroundHeight(&s_dem, &s_ground, x, z);
-}
-
-static bool PhuQuocFlowerExcluded(float x, float z, void *ctx)
-{
-    (void)ctx;
-    Vector3 gp = {0}, gn = {0};
-    float wy = 0.0f, wd = 0.0f;
-    if (!MapDem_SampleGroundSurface(&s_dem, &s_ground, x, z, &gp, &gn))
-        return true;
-    if (gn.y < 0.78f || gp.y < 0.20f)
-        return true;
-    return MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wy, &wd);
-}
-
 static void BuildPhuQuocFlora(void)
 {
-    Vector2 minB = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ};
-    Vector2 maxB = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ};
-#ifdef __ANDROID__
-    const float grassSpacing = 1.35f;
-    const int maxGrass = 2400;
-#else
-    float grassSpacing = (s_scaleXZ > 1.5f) ? 0.62f : 0.72f;
-    const int maxGrass = PHU_QUOC_MAX_GRASS;
-#endif
-    float lakeCx = PHU_QUOC_LAKE_X * s_scaleXZ;
-    float lakeCz = PHU_QUOC_LAKE_Z * s_scaleXZ;
-    const float arenaCx = PHU_QUOC_ARENA_X * s_scaleXZ;
-    const float arenaCz = PHU_QUOC_ARENA_Z * s_scaleXZ;
-
-    MapMeadowDistribution dist = {
-        .minBounds = minB,
-        .maxBounds = maxB,
-        .spacing = grassSpacing,
-        .jitter = 0.28f,
-        .minRadius = 0.16f,
-        .maxRadius = 0.26f,
-        .minHeight = 0.20f,
-        .maxHeight = 0.38f,
-        .yOffset = 0.0f,
-        .seed = 0x7A4B91u,
-        .focalPoints = {{arenaCx, arenaCz}, {lakeCx, lakeCz}},
-        .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-        .focalCoreRadius = 68.0f,
-        .focalOuterRadius = 210.0f,
-        .focalOuterFloor = 0.14f,
-    };
-    s_grassCount = MapProp_GenerateMeadowPlacements(
-        s_grassPlacements, maxGrass,
-        &s_ground, kMapCenter,
-        dist, PhuQuocMineralGrassDensity, NULL);
-
-    // Shoreline reeds + silver-white Cỏ Lau plumes around Kim Tinh Đàm placer lagoon
-    s_reedCount = 0;
-    float scanR = 24.0f * s_scaleXZ;
-    unsigned int rRng = 0x628194u;
-    for (int a = 0; a < 440 && s_reedCount < PHU_QUOC_MAX_REEDS; a++)
-    {
-        rRng = rRng * 1664525u + 1013904223u;
-        float u0 = (float)((rRng >> 16) & 0xFFFFu) / 65535.0f;
-        rRng = rRng * 1664525u + 1013904223u;
-        float u1 = (float)((rRng >> 16) & 0xFFFFu) / 65535.0f;
-        float ang = u0 * (2.0f * PI);
-        float rad = (5.5f + u1 * scanR);
-        float rx = lakeCx + cosf(ang) * rad;
-        float rz = lakeCz + sinf(ang) * rad;
-        float wY = 0.0f, wD = 0.0f;
-        if (MapDem_GetWaterInfo(&s_dem, &s_ground, rx, rz, &wY, &wD))
-            continue;
-        bool nearWater = false;
-        for (int k = 0; k < 4 && !nearWater; k++)
-        {
-            float ka = (float)k * (PI * 0.5f);
-            if (MapDem_GetWaterInfo(&s_dem, &s_ground, rx + cosf(ka) * 1.6f, rz + sinf(ka) * 1.6f, &wY, &wD))
-                nearWater = true;
-        }
-        if (!nearWater)
-            continue;
-        Vector3 gp, gn;
-        if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, rx, rz, &gp, &gn) && gn.y > 0.72f)
-        {
-            s_reedPlacements[s_reedCount++] = (MapMeadowPlacement){
-                .position = gp,
-                .radius = 0.24f + 0.06f * u0,
-                .height = 0.88f + 0.34f * u1,
-                .rotationDeg = u0 * 360.0f,
-                .phase = u1,
-            };
-        }
-    }
-
-    s_shrubCount = MapFlora_GenerateShrubPlacements(
-        s_shrubPlacements, &s_ground, kMapCenter,
-        (MapShrubDistributionConfig){
-            .minBounds = minB,
-            .maxBounds = maxB,
-            .maxCount = (s_scaleXZ > 1.5f) ? PHU_QUOC_MAX_SHRUBS : 105,
-            .minSpacing = 2.80f,
-            .seed = 0x7A4C01u,
-            .metallicWeight = 1.0f,
-            .rocks = s_rocks.items,
-            .rockCount = s_rocks.count,
-            .sampleWaterClearance = PhuQuocShrubWaterClearance,
-            .useStratifiedGrid = (s_scaleXZ > 1.5f),
-            .focalPoints = {{arenaCx, arenaCz}, {lakeCx, lakeCz}},
-            .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-            .focalCoreRadius = 65.0f,
-        });
-
-    // Colonies of Kim Cúc, Kim Ngân Linh Thảo & Hoàng Thứ Hoa
-    static MapFloraFlowerCluster s_flowerClusters[15];
-    const int clusterCount = (s_scaleXZ > 1.5f) ? 15 : 7;
-    const int flowersPerCluster = 52;
-    if (s_scaleXZ > 1.5f)
-    {
-        static const int kMetallicSpecies[3] = {MAP_FLOWER_SPECIES_KIM_CUC, MAP_FLOWER_SPECIES_KIM_NGAN, MAP_FLOWER_SPECIES_HOANG_THU};
-        MapFlora_GenerateOpenWorldFlowerClusters(
-            s_flowerClusters, clusterCount, flowersPerCluster,
-            (Vector2){arenaCx, arenaCz}, (Vector2){lakeCx, lakeCz},
-            7.5f, 24.0f, 165.0f,
-            kMetallicSpecies, 3, (Color){245, 190, 62, 255},
-            PhuQuocFlowerHeight, PhuQuocFlowerExcluded, NULL, 0xC49F12u);
-    }
-    else
-    {
-        for (int i = 0; i < clusterCount; i++)
-        {
-            float ang = (float)i * (6.2831853f / (float)clusterCount) + 0.25f;
-            float distR = 17.5f + (float)(i % 2) * 3.6f;
-            float fx = arenaCx + cosf(ang) * distR;
-            float fz = arenaCz + sinf(ang) * distR;
-            float fy = MapDem_GetGroundHeight(&s_dem, &s_ground, fx, fz);
-            int sp = (i % 3 == 1) ? MAP_FLOWER_SPECIES_KIM_NGAN : ((i % 3 == 2) ? MAP_FLOWER_SPECIES_HOANG_THU : MAP_FLOWER_SPECIES_KIM_CUC);
-            s_flowerClusters[i] = (MapFloraFlowerCluster){
-                .center = {fx, fy, fz},
-                .radius = {3.2f, 2.8f},
-                .flowerCount = flowersPerCluster,
-                .primarySpecies = sp,
-                .species = {(unsigned char)sp, (unsigned char)sp, MAP_FLOWER_SPECIES_KIM_NGAN, MAP_FLOWER_SPECIES_KIM_CUC},
-                .primaryColor = MapProp_GetFlowerSpeciesColor(sp, false),
-                .accentColor = MapProp_GetFlowerSpeciesColor(sp, true),
-                .discalCenterColor = {245, 190, 62, 255},
-            };
-        }
-    }
-    s_flowerCount = clusterCount * flowersPerCluster;
-    MapFlora_GenerateFlowerPlacements(s_flowerPlacements, s_flowerCount, s_flowerClusters, clusterCount,
-                                      PhuQuocFlowerHeight, PhuQuocFlowerExcluded, NULL, 0xC49F12u);
-    // A colony with no valid samples can fall back to positions around its center.
-    s_flowerCount = MapFlora_ExcludeFlowerPlacements(s_flowerPlacements, s_flowerClusters,
-                                                    clusterCount, PhuQuocFlowerExcluded, NULL);
-
-    s_flora = MapProp_CreateFloraSystem(
-        s_grassPlacements, s_grassCount,
-        s_reedPlacements, s_reedCount,
-        s_flowerPlacements, s_flowerClusters, clusterCount,
-        (MapFloraStyle){
+    s_flora = MapFlora_CreateIsland((MapIslandFloraConfig){
+        .dem = &s_dem, .ground = &s_ground, .scaleXZ = s_scaleXZ,
+        .focus = {PHU_QUOC_ARENA_X * s_scaleXZ, PHU_QUOC_ARENA_Z * s_scaleXZ},
+        .waterCenter = {PHU_QUOC_LAKE_X * s_scaleXZ, PHU_QUOC_LAKE_Z * s_scaleXZ},
+        .margin = 14.0f, .seed = 0x7A4B91u, .fertility = 0.27f,
+        .minGroundY = 0.15f, .minNormalY = 0.72f,
+        .flowerMinY = 0.20f, .flowerMinNormalY = 0.78f,
+        .shrubs = {
+            .maxCount = (s_scaleXZ > 1.5f) ? 390 : 105,
+            .minSpacing = 2.80f, .seed = 0x7A4C01u,
+            .metallicWeight = 1.0f, .rocks = s_rocks.items, .rockCount = s_rocks.count,
+        },
+        .reeds = {
+            .span = {30.0f * s_scaleXZ, 30.0f * s_scaleXZ},
+            .bankProbe = 1.6f, .minHeight = 0.88f, .seed = 0x628194u,
+        },
+        .style = {
+            .groundEcology = &s_habitat,
             .grassRootColor = {72, 66, 46, 255},
             .grassTipColor = {216, 194, 128, 255},
-            .bladesPerClump = 5,
-            .bladeSegments = 3,
-            .bladeWidthScale = 0.125f,
-            .lodDistance = 36.0f,
-            .midLodDistance = 24.0f,
-            .drawDistance = 120.0f,
             .shadowDistance = (s_scaleXZ > 1.5f) ? 18.0f : 22.0f,
             .grassState = MAP_GRASS_STATE_DRY,
             .dryness = 0.72f,
-            .scorch = 0.0f,
             .reedRootColor = {68, 78, 56, 255},
             .reedTipColor = {218, 224, 214, 255},
-            .hasReedPlumes = false,
             .botanicalVariation = 0.85f,
             .enableCoLauPlumes = true,
             .coLauOnReeds = true,
             .coLauPlumeDensity = 0.85f,
             .coLauPlumeTint = {244, 238, 220, 255},
             .grassGrowthForm = MAP_MEADOW_GROWTH_METALLIC_SEDGE,
-            .shrubPlacements = s_shrubPlacements,
-            .shrubCount = s_shrubCount,
             .shrubDrawDistance = 95.0f,
-        });
+            .wildflowers = {
+                .seed = 0xC49F12u,
+                .species = {MAP_FLOWER_SPECIES_KIM_CUC, MAP_FLOWER_SPECIES_KIM_NGAN,
+                            MAP_FLOWER_SPECIES_HOANG_THU, MAP_FLOWER_SPECIES_KIM_CUC},
+            },
+        },
+    });
 }
 
 void InitPhuQuocMap(void)
@@ -966,9 +782,7 @@ void UnloadPhuQuocMap(void)
     MapProp_UnloadGround(&s_ground);
 
     MapDem_UnloadIsland(&s_dem);
-    if (s_habitat.distanceTexture.id > 0)
-        UnloadTexture(s_habitat.distanceTexture);
-    s_habitat = (MapEcology){0};
+    MapEcology_Unload(&s_habitat);
 
 #if !defined(__ANDROID__)
     EnvShadow_SetEnabled(s_shadowWasEnabled);

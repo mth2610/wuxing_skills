@@ -98,25 +98,6 @@ static void CaptureLySonStaticShadows(void)
     MapDem_CaptureStaticShadows(&s_rocks, center, radius, s_skipMask);
 }
 
-static float LySonScorchedGrassDensity(float x, float z, void *user)
-{
-    (void)user;
-    Vector3 groundPos, groundNormal;
-    if (!MapProp_SampleGroundSurface(&s_ground, kMapCenter, x, z, &groundPos, &groundNormal))
-        return 0.0f;
-    if (groundNormal.y < 0.72f || groundPos.y < 0.15f)
-        return 0.0f;
-
-    float waterY = 0.0f, waterDepth = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &waterY, &waterDepth))
-        return 0.0f;
-
-    // Sparse scorched grass tufts surviving in sheltered ash pockets away from active magma
-    float patch = sinf(x * 0.16f + z * 0.12f) * cosf(z * 0.19f - x * 0.14f);
-    float pocket = (patch > 0.36f) ? ((patch - 0.36f) * 0.90f) : 0.0f;
-    return fminf(0.68f, pocket);
-}
-
 static void BuildLySonRocks(void)
 {
     s_rocks = MapProp_CreateRockSystem(
@@ -149,25 +130,7 @@ static void BuildLySonRocks(void)
     }
 }
 
-#define LY_SON_MAX_GRASS 36000
-#define LY_SON_MAX_FLOWERS 760
-#define LY_SON_MAX_SHRUBS 380
-static MapMeadowPlacement s_grassPlacements[LY_SON_MAX_GRASS];
-static int s_grassCount = 0;
-static MapFlowerPlacement s_flowerPlacements[LY_SON_MAX_FLOWERS];
-static int s_flowerCount = 0;
-static MapShrubPlacement s_shrubPlacements[LY_SON_MAX_SHRUBS];
-static int s_shrubCount = 0;
 static MapDebrisPlacement s_scaledDebris[LY_SON_DEBRIS_COUNT > 0 ? LY_SON_DEBRIS_COUNT : 1];
-
-static float LySonShrubWaterClearance(float x, float z, void *ctx)
-{
-    (void)ctx;
-    float wY = 0.0f, wD = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wY, &wD))
-        return 0.0f;
-    return 1.0f;
-}
 
 static void BuildLySonDebris(void)
 {
@@ -189,143 +152,37 @@ static void BuildLySonDebris(void)
     s_debris = MapProp_CreateDebrisSystem(s_scaledDebris, count, &s_ground, kMapCenter, fminf(36.0f * s_scaleXZ, 75.0f));
 }
 
-static float LySonFlowerHeight(float x, float z, void *ctx)
-{
-    (void)ctx;
-    return MapDem_GetGroundHeight(&s_dem, &s_ground, x, z);
-}
-
-static bool LySonFlowerExcluded(float x, float z, void *ctx)
-{
-    (void)ctx;
-    Vector3 gp = {0}, gn = {0};
-    float wy = 0.0f, wd = 0.0f;
-    if (!MapProp_SampleGroundSurface(&s_ground, kMapCenter, x, z, &gp, &gn))
-        return true;
-    if (gn.y < 0.78f || gp.y < 0.25f)
-        return true;
-    return MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wy, &wd);
-}
-
 static void BuildLySonFlora(void)
 {
-    Vector2 minB = {14.0f * s_scaleXZ, 14.0f * s_scaleXZ};
-    Vector2 maxB = {MAP_WIDTH - 14.0f * s_scaleXZ, MAP_DEPTH - 14.0f * s_scaleXZ};
-#ifdef __ANDROID__
-    const float grassSpacing = 1.35f;
-    const int maxGrass = 2400;
-#else
-    float grassSpacing = (s_scaleXZ > 1.5f) ? 0.62f : 0.72f;
-    const int maxGrass = LY_SON_MAX_GRASS;
-#endif
-    const float arenaCx = LY_SON_ARENA_X * s_scaleXZ;
-    const float arenaCz = LY_SON_ARENA_Z * s_scaleXZ;
-    const float calderaCx = LY_SON_CALDERA_X * s_scaleXZ;
-    const float calderaCz = LY_SON_CALDERA_Z * s_scaleXZ;
-
-    MapMeadowDistribution dist = {
-        .minBounds = minB,
-        .maxBounds = maxB,
-        .spacing = grassSpacing,
-        .jitter = 0.28f,
-        .minRadius = 0.16f,
-        .maxRadius = 0.26f,
-        .minHeight = 0.20f,
-        .maxHeight = 0.38f,
-        .yOffset = 0.0f,
-        .seed = 0x71F0E3u,
-        .focalPoints = {{arenaCx, arenaCz}, {calderaCx, calderaCz}},
-        .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-        .focalCoreRadius = 68.0f,
-        .focalOuterRadius = 210.0f,
-        .focalOuterFloor = 0.14f,
-    };
-    s_grassCount = MapProp_GenerateMeadowPlacements(
-        s_grassPlacements, maxGrass,
-        &s_ground, kMapCenter,
-        dist, LySonScorchedGrassDensity, NULL);
-
-    s_shrubCount = MapFlora_GenerateShrubPlacements(
-        s_shrubPlacements, &s_ground, kMapCenter,
-        (MapShrubDistributionConfig){
-            .minBounds = minB,
-            .maxBounds = maxB,
-            .maxCount = (s_scaleXZ > 1.5f) ? LY_SON_MAX_SHRUBS : 95,
-            .minSpacing = 3.10f,
-            .seed = 0x71F0A2u,
-            .volcanicWeight = 1.0f,
-            .rocks = s_rocks.items,
-            .rockCount = s_rocks.count,
-            .sampleWaterClearance = LySonShrubWaterClearance,
-            .useStratifiedGrid = (s_scaleXZ > 1.5f),
-            .focalPoints = {{arenaCx, arenaCz}, {calderaCx, calderaCz}},
-            .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-            .focalCoreRadius = 65.0f,
-        });
-
-    // Sparse crimson Bỉ Ngạn Hoa & Hỏa Liên Thảo colonies around sheltered obsidian arena margins
-    static MapFloraFlowerCluster s_flowerClusters[16];
-    const int clusterCount = (s_scaleXZ > 1.5f) ? 16 : 6;
-    const int flowersPerCluster = 45;
-    if (s_scaleXZ > 1.5f)
-    {
-        static const int kVolcanicSpecies[2] = {MAP_FLOWER_SPECIES_BI_NGAN, MAP_FLOWER_SPECIES_HOA_LIEN};
-        MapFlora_GenerateOpenWorldFlowerClusters(
-            s_flowerClusters, clusterCount, flowersPerCluster,
-            (Vector2){arenaCx, arenaCz}, (Vector2){calderaCx, calderaCz},
-            7.5f, 24.0f, 165.0f,
-            kVolcanicSpecies, 2, (Color){255, 190, 68, 255},
-            LySonFlowerHeight, LySonFlowerExcluded, NULL, 0xB146A4u);
-    }
-    else
-    {
-        for (int i = 0; i < clusterCount; i++)
-        {
-            float ang = (float)i * (6.2831853f / (float)clusterCount) + 0.35f;
-            float distR = 17.5f + (float)(i % 2) * 3.5f;
-            float fx = arenaCx + cosf(ang) * distR;
-            float fz = arenaCz + sinf(ang) * distR;
-            float fy = MapDem_GetGroundHeight(&s_dem, &s_ground, fx, fz);
-            int sp = (i % 2 == 0) ? MAP_FLOWER_SPECIES_BI_NGAN : MAP_FLOWER_SPECIES_HOA_LIEN;
-            s_flowerClusters[i] = (MapFloraFlowerCluster){
-                .center = {fx, fy, fz},
-                .radius = {3.2f, 2.8f},
-                .flowerCount = flowersPerCluster,
-                .primarySpecies = sp,
-                .species = {(unsigned char)sp, (unsigned char)sp, MAP_FLOWER_SPECIES_HOA_LIEN, MAP_FLOWER_SPECIES_BI_NGAN},
-                .primaryColor = MapProp_GetFlowerSpeciesColor(sp, false),
-                .accentColor = MapProp_GetFlowerSpeciesColor(sp, true),
-                .discalCenterColor = {255, 190, 68, 255},
-            };
-        }
-    }
-    s_flowerCount = clusterCount * flowersPerCluster;
-    MapFlora_GenerateFlowerPlacements(s_flowerPlacements, s_flowerCount, s_flowerClusters, clusterCount,
-                                      LySonFlowerHeight, LySonFlowerExcluded, NULL, 0xB146A4u);
-
-    s_flora = MapProp_CreateFloraSystem(
-        s_grassPlacements, s_grassCount,
-        NULL, 0,
-        s_flowerPlacements, s_flowerClusters, clusterCount,
-        (MapFloraStyle){
+    s_flora = MapFlora_CreateIsland((MapIslandFloraConfig){
+        .dem = &s_dem, .ground = &s_ground, .scaleXZ = s_scaleXZ,
+        .focus = {LY_SON_ARENA_X * s_scaleXZ, LY_SON_ARENA_Z * s_scaleXZ},
+        .waterCenter = {LY_SON_CALDERA_X * s_scaleXZ, LY_SON_CALDERA_Z * s_scaleXZ},
+        .margin = 14.0f, .seed = 0x71F0E3u, .fertility = 0.21f,
+        .minGroundY = 0.15f, .minNormalY = 0.72f,
+        .flowerMinY = 0.25f, .flowerMinNormalY = 0.78f,
+        .shrubs = {
+            .maxCount = (s_scaleXZ > 1.5f) ? 380 : 95,
+            .minSpacing = 3.10f, .seed = 0x71F0A2u,
+            .volcanicWeight = 1.0f, .rocks = s_rocks.items, .rockCount = s_rocks.count,
+        },
+        .style = {
+            .groundEcology = &s_habitat,
             .grassRootColor = {42, 34, 24, 255},
             .grassTipColor = {168, 134, 74, 255},
-            .bladesPerClump = 5,
-            .bladeSegments = 3,
-            .bladeWidthScale = 0.125f,
-            .lodDistance = 36.0f,
-            .midLodDistance = 24.0f,
-            .drawDistance = 120.0f,
             .shadowDistance = (s_scaleXZ > 1.5f) ? 18.0f : 22.0f,
             .grassState = MAP_GRASS_STATE_DRY,
             .dryness = 0.94f,
-            .scorch = 0.0f,
             .botanicalVariation = 0.85f,
             .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
-            .shrubPlacements = s_shrubPlacements,
-            .shrubCount = s_shrubCount,
             .shrubDrawDistance = 95.0f,
-        });
+            .wildflowers = {
+                .seed = 0xB146A4u,
+                .species = {MAP_FLOWER_SPECIES_BI_NGAN, MAP_FLOWER_SPECIES_HOA_LIEN,
+                            MAP_FLOWER_SPECIES_BI_NGAN, MAP_FLOWER_SPECIES_HOA_LIEN},
+            },
+        },
+    });
 }
 
 void InitLySonMap(void)
@@ -833,9 +690,7 @@ void UnloadLySonMap(void)
     MapProp_UnloadGround(&s_ground);
 
     MapDem_UnloadIsland(&s_dem);
-    if (s_habitat.distanceTexture.id > 0)
-        UnloadTexture(s_habitat.distanceTexture);
-    s_habitat = (MapEcology){0};
+    MapEcology_Unload(&s_habitat);
 
 #if !defined(__ANDROID__)
     EnvShadow_SetEnabled(s_shadowWasEnabled);

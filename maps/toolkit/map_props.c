@@ -190,6 +190,7 @@ int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys,Vector3 center,f
 #include "maps/toolkit/map_props_snow.inl"
 #include "maps/toolkit/map_props_nature.inl"
 #include "maps/toolkit/map_props_flora.inl"
+#include "maps/toolkit/map_props_island_flora.inl"
 #include "maps/toolkit/map_props_debris.inl"
 #include "maps/toolkit/map_props_fluff.inl"
 #include "maps/toolkit/map_props_dem.inl"

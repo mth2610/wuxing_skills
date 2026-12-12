@@ -132,56 +132,35 @@ static float VillageGrassDensity(float x, float z, float moisture)
     return Clamp(density, 0.0f, 1.0f);
 }
 
-// Coherent multi-metre patch field: acceptance follows patches, so tufts
-// gather into natural colonies with bare ground between them instead of a
-// per-cell salt-and-pepper sprinkle at the same average density.
-static float VillagePatchNoise(float x, float z)
+// Local land use only. The toolkit samples, budgets and shapes the meadow.
+static float VillageGrassCover(float x, float z, void *userData)
 {
-    const float a = sinf(x * 0.83f + 1.7f * sinf(z * 0.61f + x * 0.21f));
-    const float b = cosf(z * 0.97f + 1.5f * cosf(x * 0.53f - z * 0.18f));
-    const float c = sinf((x + z) * 0.37f + 1.3f * sinf(x * 0.29f));
-    return Clamp(0.5f + 0.34f * a + 0.30f * b * c + 0.12f * a * b, 0.0f, 1.0f);
+    (void)userData;
+    if (x < RiverBank(z) || InYard(x, z, 73.5f, 16.0f, 7.5f, 153.0f)) return 0.0f;
+    if (!VillageFoliageClear(x, z, 0.30f) &&
+        (!VillageInDripRing(x, z) || VillageRoadClearance(x, z) < 0.30f)) return 0.0f;
+    const float density = VillageGrassDensity(x, z, VillageMoisture(x, z));
+    return MapFlora_MeadowCover(x, z, density)
+         * (1.0f - 0.97f * VillageStreamMask(x, z));
 }
 
-// The full grid covers the bend of the river and the village up to the
-// paddies. Visit all rows even if a future habitat change fills the atlas.
-static int PlaceVillageGrass(MapMeadowPlacement *grass, int capacity)
+static float VillageGrassMoisture(float x, float z, void *userData)
 {
-    if (!grass || capacity <= 0) return 0;
-    enum { COLS = 720, ROWS = 840 };
-    const float spacing = 0.23f;
-    int accepted = 0;
-    for (int row = 0; row < ROWS; ++row) {
-        for (int col = 0; col < COLS; ++col) {
-            const uint32_t seed = (uint32_t)(row * COLS + col) * 2654435761u;
-            const float x = -94.0f + spacing * (col + UnitHash(seed));
-            const float z = -93.0f + spacing * (row + UnitHash(seed + 413u));
-            if (x < RiverBank(z) || InYard(x, z, 73.5f, 16.0f, 7.5f, 153.0f)) continue;
-            if (!VillageFoliageClear(x, z, 0.30f) &&
-                (!VillageInDripRing(x, z) || VillageRoadClearance(x, z) < 0.30f)) continue;
-            const float moisture = VillageMoisture(x, z);
-            const float patch = VillagePatchNoise(x, z);
-            const float density = VillageGrassDensity(x, z, moisture);
-            const float bed = VillageStreamMask(x, z);
-            const float chance = (0.13f + 1.25f * density) * (0.20f + 1.28f * patch)
-                               * (1.0f - 0.97f * bed);
-            if (UnitHash(seed + 987u) >= chance) continue;
-            Vector3 ground;
-            if (!SampleFertileGround(x, z, &ground)) continue;
+    (void)userData;
+    return VillageMoisture(x, z);
+}
 
-            const float growth = 0.45f * moisture + 0.55f * patch;
-            float stem = (0.095f + 0.32f * growth) * (0.68f + 0.61f * UnitHash(seed + 632u));
-            if (NearBankEvent(x, z)) stem *= 0.72f;
-            const float radius = 0.13f + 0.064f * growth + 0.065f * UnitHash(seed + 573u);
-            MapMeadowPlacement tuft = VillageTuft(ground, stem, radius, seed);
-            tuft.rotationDeg = 42.0f + 105.0f * sinf(0.34f * x + 0.19f * z)
-                             + 80.0f * patch + (tuft.rotationDeg - 180.0f) * 0.43f;
-            int slot = accepted++;
-            if (slot >= capacity) slot = (int)(UnitHash(seed + 1371u) * accepted);
-            if (slot < capacity) grass[slot] = tuft;
-        }
-    }
-    return accepted < capacity ? accepted : capacity;
+static float VillageGrassHeightScale(float x, float z, void *userData)
+{
+    (void)userData;
+    return NearBankEvent(x, z) ? 0.72f : 1.0f;
+}
+
+static bool VillageFlowerExcluded(float x, float z, void *ctx)
+{
+    (void)ctx;
+    return InYard(x, z, -60.0f, -26.0f, 5.0f, 4.0f) || VillageStreamMask(x, z) > 0.18f ||
+           !VillageFoliageClear(x, z, 0.42f);
 }
 
 static void CreateVillageFlora(void)
@@ -191,7 +170,15 @@ static void CreateVillageFlora(void)
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
-    const int grassCount = PlaceVillageGrass(grass, GRASS_LIMIT);
+    const int grassCount = MapFlora_GenerateMeadowPlacements(
+        grass, GRASS_LIMIT, NULL, (Vector3){0}, (MapFloraMeadowConfig){
+            .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
+            .spacing = 0.247f,
+            .densityFn = VillageGrassCover,
+            .moistureFn = VillageGrassMoisture,
+            .heightScaleFn = VillageGrassHeightScale,
+            .sampleGround = SampleFertileGround,
+        });
     int reedCount = 0;
     int shrubCount = 0;
 
@@ -242,19 +229,25 @@ static void CreateVillageFlora(void)
     }
 
     s_flora = MapProp_CreateFloraSystem(grass, grassCount, reeds, reedCount, NULL, NULL, 0, (MapFloraStyle){
-        .grassRootColor = {37, 49, 25, 255},
-        .grassTipColor = {83, 105, 42, 255},
+        .wildflowers = {
+            .seed = 0x7541u,
+            .species = {MAP_FLOWER_SPECIES_TUYET_LIEN, MAP_FLOWER_SPECIES_KIM_CUC,
+                        MAP_FLOWER_SPECIES_U_LAN, MAP_FLOWER_SPECIES_HUAN_Y},
+            .exclude = VillageFlowerExcluded,
+        },
+        .grassRootColor = {34, 42, 28, 255},
+        .grassTipColor = {80, 91, 57, 255},
         .bladesPerClump = 7,
         .bladeSegments = 4,
-        .bladeWidthScale = 0.071f,
-        .grassGrowthForm = MAP_MEADOW_GROWTH_FINE_GRASS,
+        .bladeWidthScale = 0.12f,
+        .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
         .lodDistance = 38.0f,
         .midLodDistance = 26.0f,
         .drawDistance = 118.0f,
         .shadowDistance = 22.0f,
         .reedRootColor = {31, 45, 21, 255},
         .reedTipColor = {92, 110, 58, 255},
-        .botanicalVariation = 0.78f,
+        .botanicalVariation = 0.48f,
         .enableCoLauPlumes = true,
         .coLauOnReeds = true,
         .coLauPlumeDensity = 0.68f,

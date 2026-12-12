@@ -421,8 +421,7 @@ typedef enum
     MAP_MEADOW_GROWTH_PAMPAS,
     MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
     MAP_MEADOW_GROWTH_ALPINE_MAT,
-    MAP_MEADOW_GROWTH_METALLIC_SEDGE,
-    MAP_MEADOW_GROWTH_FINE_GRASS   // Narrow upright blades for continuous ground cover.
+    MAP_MEADOW_GROWTH_METALLIC_SEDGE
 } MapMeadowGrowthForm;
 
 typedef enum
@@ -516,7 +515,14 @@ typedef struct
     float focalCoreRadius;
     float focalOuterRadius;
     float focalOuterFloor;
+    // Optional terrain query. False rejects the candidate before budget selection.
+    bool (*sampleGround)(float x, float z, Vector3 *point);
 } MapMeadowDistribution;
+
+// Accumulate accepted root coverage in blue of a packed, initially B=0 field.
+// bounds = world minimum XZ and extent XZ in metres. Other channels are preserved.
+void MapProp_BakeMeadowCoverage(Color *pixels, int width, int height, Vector4 bounds,
+                                const MapMeadowPlacement *grass, int count);
 
 typedef float (*MapFoliageDensityFn)(float x, float z, void *userData);
 
@@ -809,6 +815,15 @@ typedef struct
     Color discalCenterColor;
 } MapFloraFlowerCluster;
 
+// Four weighted species slots. Repeated entries favour a local dominant.
+typedef struct
+{
+    unsigned int seed; // Zero disables spontaneous flowers, leaving authored beds intact.
+    unsigned char species[4];
+    bool (*exclude)(float x, float z, void *ctx);
+    void *ctx;
+} MapWildflowerMix;
+
 typedef struct
 {
     Color grassRootColor;
@@ -843,6 +858,8 @@ typedef struct
     int shrubCount;
     float shrubDrawDistance;
     const unsigned int *grassPlacementSeeds; // Optional stable IDs, borrowed during creation.
+    MapEcology *groundEcology; // Optional baked terrain to receive the final root mask at creation.
+    MapWildflowerMix wildflowers;
 } MapFloraStyle;
 
 typedef struct
@@ -891,7 +908,12 @@ typedef struct
     float focalOuterFloor;
     MapFoliageDensityFn heightScaleFn;  // Optional after authored flower and terrain taper
     void *heightScaleUserData;
+    bool (*sampleGround)(float x, float z, Vector3 *point); // Alternative to a heightfield
+    MapFoliageDensityFn moistureFn; // Optional short turf, uses densityUserData
 } MapFloraMeadowConfig;
+
+float MapFlora_MeadowPatch(float x, float z);
+float MapFlora_MeadowCover(float x, float z, float fertility);
 
 int MapFlora_GenerateMeadowPlacements(
     MapMeadowPlacement *outPlacements,
@@ -968,6 +990,8 @@ typedef struct
     float (*sampleWaterHeight)(float x, float z, void *ctx);
     Color (*sampleSplat)(float x, float z, void *ctx);
     void *ctx;
+    float bankProbe; // Positive selects dry ground within this distance of water.
+    Vector2 bankCenter;
 } MapFloraReedConfig;
 
 int MapFlora_GenerateReedPlacements(
@@ -1000,6 +1024,26 @@ int MapFlora_GeneratePampasPlacements(
     MapMeadowPlacement *outPlacements, int maxCount,
     const MapGroundSurface *ground, Vector3 groundCenter,
     MapFloraPampasConfig config);
+
+// Terrain-specific constraints and species for an elevation-map landscape.
+// Placement buffers live only through initialization.
+typedef struct
+{
+    const struct MapDemIsland *dem;
+    const MapGroundSurface *ground;
+    Vector2 focus, waterCenter;
+    float scaleXZ, margin;
+    unsigned int seed;
+    float minGroundY, minNormalY, flowerMinY, flowerMinNormalY;
+    float shoreHabitatRadius; // Restrict grass to rocky slopes and stream banks.
+    float fertility;
+    MapFoliageDensityFn shelterFn; // Negative values exclude a site.
+    MapShrubDistributionConfig shrubs;
+    MapFloraReedConfig reeds;
+    MapFloraStyle style;
+} MapIslandFloraConfig;
+
+MapFloraSystem MapFlora_CreateIsland(MapIslandFloraConfig config);
 
 MapFloraSystem MapProp_CreateFloraSystem(
     const MapMeadowPlacement *grassPlacements, int grassCount,

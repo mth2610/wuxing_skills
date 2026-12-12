@@ -286,9 +286,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float warmShift = clamp(macroPatch * 0.5 + 0.5, 0.0, 1.0);
     float tipHeightMask = FastRamp(0.24, 0.88, h);
     // Preserve cold desaturated frost-sedge / silver-reed tones (where blue >= green) across all distances
-    float frostNeutral = smoothstep(0.0, 0.06, baseColor.b - baseColor.g);
+    float frostNeutral = smoothstep(0.0, 0.035, baseColor.b - baseColor.g);
     vec3 macroTone = mix(vec3(0.92, 0.94, 0.82),
-                         mix(vec3(0.80, 0.90, 0.74), vec3(1.12, 0.98, 0.64), warmShift),
+                         mix(vec3(0.90, 0.94, 0.97), vec3(1.09, 0.98, 0.88), warmShift),
                          tipHeightMask);
     baseColor *= mix(vec3(1.0), macroTone, FastRamp(0.12, 0.85, h) * (1.0 - frostNeutral));
 
@@ -300,7 +300,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float specScale = 1.0;
     float sssScale  = 1.0;
     vec3 emberGlow  = vec3(0.0);
-    vec3 rootSubstrateTone = mix(vec3(0.138, 0.212, 0.078), vec3(0.20, 0.24, 0.30), frostNeutral);
+    // Keep the authored root colour. Snow reflects diffuse sky into the
+    // lower leaf while dry stems retain their warm straw gradient.
+    vec3 rootSubstrateTone = mix(baseColor, vec3(0.53, 0.62, 0.73), frostNeutral);
 
     if (distSq < 81.0 && antiShimmer < 1.0) {
         float closeDetail = (1.0 - distSq * (1.0 / 81.0)) * (1.0 - antiShimmer);
@@ -314,7 +316,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
         float senescenceMask = clamp(wiltWeight * (0.58 + 0.52 * h + 0.22 * absU), 0.0, 1.0);
         vec3 witheredCol = mix(vec3(0.22, 0.24, 0.09), vec3(0.72, 0.56, 0.17), smoothstep(0.08, 0.82, h));
         baseColor = mix(baseColor, witheredCol, senescenceMask);
-        rootSubstrateTone = mix(rootSubstrateTone, vec3(0.18, 0.19, 0.08), wiltWeight);
+        rootSubstrateTone = mix(rootSubstrateTone, vec3(0.26, 0.25, 0.12), wiltWeight);
 
         float dryWeight = clamp((dryness - 0.45) * 1.818, 0.0, 1.0);
         if (dryWeight > 0.001) {
@@ -322,7 +324,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 ? mix(vec3(0.28, 0.22, 0.13), vec3(0.66, 0.55, 0.33), h * 2.0)
                 : mix(vec3(0.66, 0.55, 0.33), vec3(0.78, 0.68, 0.44), (h - 0.5) * 2.0);
             baseColor = mix(baseColor, strawCol, dryWeight);
-            rootSubstrateTone = mix(rootSubstrateTone, vec3(0.22, 0.17, 0.10), dryWeight);
+            rootSubstrateTone = mix(rootSubstrateTone, vec3(0.38, 0.30, 0.18), dryWeight);
         }
 
         specScale = mix(1.0, 0.42, dryness);
@@ -368,23 +370,26 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     // Lift root darkness smoothly starting at 18.0m while preserving frost-sedge silver-blue palette
     float distRootLift = FastRamp(18.0, 40.0, distToCam);
-    float rootBlend = (1.0 - FastRamp(0.0, 0.20, h)) * mix(0.12, 0.02, distRootLift);
+    float rootBlend = (1.0 - FastRamp(0.0, 0.34, h)) * mix(0.42, 0.14, distRootLift);
     baseColor = mix(baseColor, rootSubstrateTone, rootBlend);
-    vec3 lushDistantTone = mix(vec3(0.22, 0.38, 0.14), vec3(0.36, 0.46, 0.18), warmShift * 0.70);
-    vec3 dryDistantTone  = mix(vec3(0.36, 0.30, 0.18), vec3(0.50, 0.42, 0.25), warmShift * 0.70);
-    vec3 distantCanopyTone = mix(mix(lushDistantTone, dryDistantTone, dryness),
-                                 vec3(0.56, 0.62, 0.70), frostNeutral);
-    baseColor = mix(baseColor, distantCanopyTone, distRootLift * (1.0 - h) * 0.35);
+    // Keep each biome's authored colour and surface state at distance.
+    // Compress the extreme green/yellow highlights of unresolved blades.
+    float bladeLuma = dot(baseColor, vec3(0.2126, 0.7152, 0.0722));
+    float lush = (1.0 - frostNeutral) * (1.0 - max(dryness, scorch));
+    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.10 + 0.14 * distRootLift));
 
     vec3 skyAmbient = clamp(u_ambientColor * vec3(1.20, 1.24, 1.38), 0.0, 1.0);
     vec3 groundBounce = clamp(u_ambientColor * mix(u_groundBounceTint, vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
     vec3 bounceOffset = mix(mix(vec3(0.042, 0.068, 0.032), vec3(0.052, 0.042, 0.026), dryness),
                             vec3(0.042, 0.048, 0.058), frostNeutral);
     vec3 greenBounce = baseColor * (u_ambientColor * 1.35 + bounceOffset);
-    vec3 ambientGround = mix(groundBounce, greenBounce, 0.62);
+    float reflected = max(frostNeutral, dryness) * (1.0 - scorch);
+    vec3 ambientGround = mix(groundBounce, greenBounce, mix(0.62, 0.24, reflected));
     vec3 ambient = mix(ambientGround, skyAmbient, n.y * 0.5 + 0.5);
 
-    float rootAO = mix(mix(0.68, 0.90, distRootLift), 1.0, smoothstep(0.0, 0.40, h));
+    float rootAO = mix(mix(mix(0.74, 0.91, reflected), 0.92, distRootLift), 1.0, smoothstep(0.0, 0.40, h));
+    // Limit sky exposure within the crown, retaining sun on the tips.
+    ambient *= 1.0 - lush * (0.13 + 0.14 * (1.0 - h));
     vec3 lit = baseColor * ambient * rootAO;
 
     if (archWindow > 0.005 && specScale > 0.01) {

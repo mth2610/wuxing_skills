@@ -1515,7 +1515,8 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
     rlActiveTextureSlot(GROUND_DEBRIS_TEXTURE_SLOT);
     rlEnableTexture(ground->debrisTexture.id ? ground->debrisTexture.id : defaultTexId);
 
-    const int ecologyEnabled = (ground->ecology && ground->ecology->ready) ? 1 : 0;
+    const int ecologyEnabled = (ground->ecology && ground->ecology->ready)
+                                   ? (ground->ecology->hasMeadowCoverage ? 2 : 1) : 0;
     rlActiveTextureSlot(GROUND_ECOLOGY_TEXTURE_SLOT);
     rlEnableTexture((ecologyEnabled && ground->ecology->habitatTexture.id)
                         ? ground->ecology->habitatTexture.id

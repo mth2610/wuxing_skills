@@ -1196,6 +1196,13 @@ void InitSongQuaoMap(void)
         s_reedPlacements, s_reedCount,
         s_flowerPlacements, s_scaledFlowerClusters, SONG_QUAO_FLOWER_CLUSTER_COUNT,
         (MapFloraStyle){
+            .groundEcology = &s_habitat,
+            .wildflowers = {
+                .seed = 0x9371a5u,
+                .species = {MAP_FLOWER_SPECIES_TUYET_LIEN, MAP_FLOWER_SPECIES_DAO_THAO,
+                            MAP_FLOWER_SPECIES_LINH_DANG, MAP_FLOWER_SPECIES_KIM_CUC},
+                .exclude = SongQuaoIsFlowerExcluded,
+            },
             .grassRootColor = {35, 54, 20, 255}, // Deep velvety moss-jade root matching ground_splat.fs
             .grassTipColor = {98, 132, 62, 255}, // Muted olive tips let reed plumes read against the meadow.
             .bladesPerClump = 6,
@@ -1365,9 +1372,7 @@ void UnloadSongQuaoMap(void)
     MapProp_UnloadGround(&s_ground);
 
     MapDem_UnloadIsland(&s_dem);
-    if (s_habitat.distanceTexture.id > 0)
-        UnloadTexture(s_habitat.distanceTexture);
-    s_habitat = (MapEcology){0};
+    MapEcology_Unload(&s_habitat);
 
     s_grassCount = 0;
     s_reedCount = 0;

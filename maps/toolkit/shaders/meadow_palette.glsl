@@ -37,3 +37,26 @@ vec3 MeadowCanopyColor(float habitat)
     return mix(c1, MEADOW_PALETTE_DRY_CREST,
                smoothstep(MEADOW_PALETTE_CREST_EDGE0, MEADOW_PALETTE_CREST_EDGE1, habitat));
 }
+
+// Same world-space habitat as MeadowHabitat in meadow_palette.h.
+float MeadowHabitat(vec2 p)
+{
+    float w1 = sin(dot(p, vec2(0.085, 0.055))) * 0.5 + 0.5;
+    float w2 = sin(dot(p, vec2(-0.065, 0.12)) + 1.8) * 0.5 + 0.5;
+    float w3 = sin(dot(p, vec2(0.18, -0.14)) + 0.6) * 0.5 + 0.5;
+    return w1 * 0.50 + w2 * 0.35 + w3 * 0.15;
+}
+
+// Transfer only the hue of live turf. Preserve the material's luminance
+// and grain at every coverage and distance. Cast shadows supply contact.
+// Snow, straw, ash and exposed mineral soil retain their own reflectance.
+vec3 MeadowGround(vec3 soil, vec3 canopy, float roots, float colony,
+                  float liveTurf, float distanceToEye)
+{
+    float farMix = smoothstep(12.0, 46.0, distanceToEye);
+    float cover = mix(roots, colony, farMix);
+    float weight = clamp(cover * liveTurf, 0.0, 1.0) * mix(0.34, 0.56, farMix);
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    vec3 matched = canopy * (dot(soil, luma) / max(dot(canopy, luma), 0.001));
+    return mix(soil, matched, weight);
+}

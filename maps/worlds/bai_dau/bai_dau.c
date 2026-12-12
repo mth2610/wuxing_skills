@@ -643,36 +643,7 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     return LoadModelFromMesh(mesh);
 }
 
-// One continuous 14–15 cm/texel field. RGB stores road wear, wheel ruts
-// and dry stream. Alpha holds repeatable grass detail, sampled independently.
-// Rasterize only the influence rectangle of each path at initialization.
-// Stamp the actual accepted roots into terrain blue. The terrain shader
-// samples this field in world coordinates, independently of blade LOD.
-static void StampVillageGrass(Color *pixels, int width, int height,
-                              const MapMeadowPlacement *grass, int count)
-{
-    const float dx = (GRID_MAX_X - GRID_MIN_X) / width;
-    const float dz = (GRID_MAX_Z - GRID_MIN_Z) / height;
-    for (int i = 0; i < count; ++i) {
-        const float u = (grass[i].position.x - GRID_MIN_X) / dx - 0.5f;
-        const float v = (grass[i].position.z - GRID_MIN_Z) / dz - 0.5f;
-        const float reach = 1.72f * grass[i].radius;
-        const float invR2 = 1.0f / (reach * reach);
-        const int x0 = (int)fmaxf(0.0f, ceilf(u - reach / dx));
-        const int z0 = (int)fmaxf(0.0f, ceilf(v - reach / dz));
-        const int x1 = (int)fminf(width - 1, floorf(u + reach / dx));
-        const int z1 = (int)fminf(height - 1, floorf(v + reach / dz));
-        for (int r = z0; r <= z1; ++r) {
-            for (int c = x0; c <= x1; ++c) {
-                const float x = (c - u) * dx, z = (r - v) * dz;
-                const float falloff = fmaxf(0.0f, 1.0f - (x*x + z*z) * invR2);
-                Color *pixel = &pixels[r * width + c];
-                pixel->b += (unsigned char)((255 - pixel->b) * falloff * falloff * 0.76f);
-            }
-        }
-    }
-}
-
+// Terrain RGBA stores road wear, wheel ruts, meadow roots and tiled grain.
 static Texture2D CreateTerrainGrain(const MapMeadowPlacement *grass, int count)
 {
     enum { W = 2048, H = 1536 };
@@ -729,7 +700,9 @@ static Texture2D CreateTerrainGrain(const MapMeadowPlacement *grass, int count)
             }
         }
     }
-    StampVillageGrass(pixels, W, H, grass, count);
+    MapProp_BakeMeadowCoverage(pixels, W, H,
+        (Vector4){GRID_MIN_X, GRID_MIN_Z, GRID_MAX_X - GRID_MIN_X, GRID_MAX_Z - GRID_MIN_Z},
+        grass, count);
     Texture2D texture = LoadTextureFromImage(field);
     UnloadImage(field);
     if (texture.id) {
@@ -2403,7 +2376,7 @@ static Model CreateRiceDikes(void)
                 mesh.texcoords[2*i] = x / kTexMeters[TEX_EARTH];
                 mesh.texcoords[2*i + 1] = bz / kTexMeters[TEX_EARTH];
                 const Color tint = ColorLerp((Color){122, 149, 104, 255}, (Color){208, 210, 169, 255},
-                                             (b == 2 ? 0.65f : 0.08f) + 0.33f * VillagePatchNoise(x, bz));
+                                             (b == 2 ? 0.65f : 0.08f) + 0.33f * MapFlora_MeadowPatch(x, bz));
                 memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
                 if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
                 const unsigned short a = (unsigned short)(i - BANDS - 1);

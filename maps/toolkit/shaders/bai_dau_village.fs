@@ -231,17 +231,11 @@ void main()
     soil = mix(soil, gravel * (1.03 + 0.42 * grain + 0.22 * speckle * fine), stream);
     soil *= 1.0 + chips * rock.x - wet * 0.21;
     // The same habitat drives the CPU blade palette and the turf below it.
-    // Integrate the fine root contact into a broader canopy as blades recede.
+    // Filter the live turf hue over the colony as blades recede.
     float colony = textureLod(texture0, uv, 2.0).b;
-    float distanceFade = smoothstep(12.0, 46.0, length(fragPosition));
-    float turf = clamp(rooted * 0.66 + colony * 0.94, 0.0, 1.0)
-               * (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
-    vec3 canopy = MeadowCanopyColor(fragColor.a);
-    vec3 litter = mix(vec3(0.19, 0.235, 0.105), canopy, 0.52);
-    vec3 undergrowth = mix(litter, canopy, distanceFade * 0.72);
-    undergrowth *= 1.0 + grain * 0.90 + speckle * fine * 0.24 + cover * 0.19;
-    soil = mix(soil, undergrowth, turf);
-    soil *= 1.0 - 0.20 * rooted * (1.0 - distanceFade);
+    float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
+    soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
+                        eligible, length(fragPosition));
     float hillsideHeight;
     vec3 hillside = VillageHillside(p, hillsideHeight);
     float regional = fragSurfaceData.y;
@@ -362,7 +356,7 @@ void main()
         if (u_villageDebug == 7) finalColor.rgb = vec3(cloud);
 #ifdef BAI_DAU_TERRAIN
         if (u_villageDebug == 8) finalColor.rgb = masks;
-        if (u_villageDebug == 10) finalColor.rgb = vec3(rooted, colony, turf);
+        if (u_villageDebug == 10) finalColor.rgb = vec3(rooted, colony, eligible);
 #endif
         if (u_villageDebug == 9) finalColor.rgb = vec3(visibility);
     }

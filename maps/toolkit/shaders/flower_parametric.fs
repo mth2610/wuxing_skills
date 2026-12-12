@@ -202,13 +202,8 @@ void main()
 
     float shadowVis = FoliageShadowVisibility(
         v_lightSpace, v_staticLightSpace, N, L, fragPosition, distToCam);
-    float cloudVis = 0.92;
-    if (shadowVis > 0.001 && distSq < 900.0) {
-        float cloudDistFade = FastRamp(576.0, 900.0, distSq);
-        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, cloudDistFade);
-    }
-    shadowVis *= cloudVis;
-    float petalShadow = mix(0.62, 1.0, shadowVis);
+    if (shadowVis > 0.001)
+        shadowVis *= Environment_CloudVisibility(u_cloudNoise, fragPosition);
 
     float rawNdotL = dot(N, L);
     float wrapDiffuse = max(0.0, (rawNdotL + 0.38) * 0.7246377);
@@ -235,10 +230,10 @@ void main()
     vec3 groundBounce = vec3(0.14, 0.24, 0.09) * u_ambientColor * (1.0 - v_ao);
 
     float rimStrength = (u_sssParams.z > 0.01) ? u_sssParams.z : 0.78;
-    vec3 directLight = albedo * u_lightColor * (wrapDiffuse * petalShadow);
-    vec3 sssLight = sssTint * u_lightColor * (sssFactor * mix(0.45, 1.0, shadowVis));
-    vec3 rimLight = mix(albedo, vec3(1.0, 0.97, 0.90), 0.5) * u_lightColor * (fresnel * 0.32 * rimStrength * petalShadow);
-    vec3 specLight = u_lightColor * (spec * petalShadow);
+    vec3 directLight = albedo * u_lightColor * (wrapDiffuse * shadowVis);
+    vec3 sssLight = sssTint * u_lightColor * (sssFactor * shadowVis);
+    vec3 rimLight = mix(albedo, vec3(1.0, 0.97, 0.90), 0.5) * u_lightColor * (fresnel * 0.32 * rimStrength * shadowVis);
+    vec3 specLight = u_lightColor * (spec * shadowVis);
     float baseContactAO = (part >= 2) ? mix(0.30, 1.0, smoothstep(0.0, 0.56, t)) : mix(0.52, 1.0, smoothstep(0.0, 0.45, t));
     vec3 ambientLight = (albedo * skyTint + groundBounce) * (v_ao * baseContactAO) * mix(0.68, 1.0, shadowVis);
     directLight *= mix(0.50, 1.0, smoothstep(0.0, 0.46, t));

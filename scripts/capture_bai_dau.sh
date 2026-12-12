@@ -103,3 +103,37 @@ LY_SON 144,3,105 162,13,124
 NINH_THUAN 94.1,1,150 104,9.5,162
 VIEWS
 fi
+
+# Compare playable ground at blade height. The landscape panoramas above
+# include a cliff void and a frozen lake where vegetation cannot grow.
+for mode in meadows meadows_world; do
+    if [[ " $filter " != *" $mode "* ]]; then continue; fi
+    while read -r map target eye; do
+        scale=moba
+        name="near_$map"
+        if [[ "$mode" == meadows_world ]]; then
+            scale=open_world
+            name="world_$map"
+            # Scale the terrain anchor and retain the camera offset in metres.
+            read -r target eye < <(awk -v t="$target" -v e="$eye" 'BEGIN {
+                split(t, a, ","); split(e, b, ",");
+                printf "%g,%g,%g %g,%g,%g\n", 4*a[1], 2.2*a[2], 4*a[3],
+                       b[1]+3*a[1], b[2]+1.2*a[2], b[3]+3*a[3]
+            }')
+        fi
+        printf 'Meadow %s\n' "$map"
+        WUXING_MAP_SCALE="$scale" ./build/wuxing --map "$map" --render-vfx 999 \
+          --warmup 40 --size 1280,720 --origin "$target" --eye "$eye" --target "$target" \
+          --out "$out/$name.png" >"$out/$name.log" 2>&1
+        grep -q "CAPTURE: map=$map " "$out/$name.log"
+        grep -q "CAPTURE: visible=0 render=1280x720 quality=$WUXING_GFX_QUALITY" "$out/$name.log"
+        grep -q 'simulation_frame=40' "$out/$name.log"
+        if grep -E '^ERROR:|^WARNING: SHADER:' "$out/$name.log"; then exit 1; fi
+    done <<'VIEWS'
+PHU_QUOC 115,2.6,125 120,5.5,131
+MAU_SON 169,14.2,76 174,17.5,82
+LY_SON 144,5.9,69 149,9.6,75
+NINH_THUAN 151,1,221 156,4.2,227
+SONG_QUAO 94,5.6,150 99,9.1,156
+VIEWS
+done

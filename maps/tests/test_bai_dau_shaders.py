@@ -45,7 +45,13 @@ def test_landscape_links():
                              ("tree_instanced", "tree_foliage"),
                              ("shrub_instanced", "shrub_foliage"),
                              ("nature_lit", "nature_lit"),
-                             ("nature_lit", "nature_opaque")):
+                             ("nature_lit", "nature_opaque"),
+                             ("nature_lit_parametric_gl", "nature_opaque"),
+                             ("nature_shadow_parametric", "nature_shadow"),
+                             ("flower_parametric", "flower_parametric"),
+                             ("flower_parametric_shadow", "nature_shadow"),
+                             ("ground_splat", "ground_splat"),
+                             ("ground_splat", "ground_splat_mobile")):
         link_pair(vertex, fragment)
 
 

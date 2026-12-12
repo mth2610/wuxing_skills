@@ -16,6 +16,11 @@ typedef struct {void *data;int width,height,mipmaps,format;} Image;
 #define TEXTURE_FILTER_BILINEAR 1
 #define TEXTURE_WRAP_CLAMP 1
 #define LOG_INFO 1
+#define TEXTURE_FILTER_TRILINEAR 2
+typedef int Shader,Sound,Font,Model,ModelAnimation;
+Image LoadImage(const char *);
+void ImageFormat(Image *,int);
+void UnloadImage(Image);
 Texture2D LoadTextureFromImage(Image);
 void SetTextureFilter(Texture2D,int);
 void SetTextureWrap(Texture2D,int);
@@ -30,7 +35,15 @@ TEST = r'''
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-static int uploads,unloads,calls;
+static int uploads,unloads,calls,imagesFreed;
+static unsigned char field[]={128,0,150,0};
+Image LoadImage(const char *path) {(void)path;return (Image){field,1,1,1,7};}
+void ImageFormat(Image *i,int f) {assert(i->format==f);}
+void UnloadImage(Image i) {assert(i.data==field);imagesFreed++;}
+Texture2D ResourceManager_LoadTextureVariant(const char *p,bool mip,int f,int w) {
+ (void)p;(void)mip;(void)f;(void)w;
+ return (Texture2D){999,1,1,1,7};
+}
 Texture2D LoadTextureFromImage(Image i) { return (Texture2D){++uploads,i.width,i.height,1,i.format}; }
 void SetTextureFilter(Texture2D t,int f) {(void)t;(void)f;}
 void SetTextureWrap(Texture2D t,int f) {(void)t;(void)f;}
@@ -85,6 +98,11 @@ int main(void) {
     MapEcology_Unload(&m);assert(!m.ready && unloads==2);
     assert(MapEcology_Sample(&m,40,20).coverage==0);
     assert(MapEcology_Bake(&other,&c,Density,Eligible,NULL));MapEcology_Unload(&other);
+    // Unloading before a flora pass frees the staging image, never the shared habitat.
+    assert(MapEcology_LoadBakedAssets(&m,"habitat","distance",c.rect,NULL,0,NULL,NULL));
+    assert(m.pendingDistance.data==field && field[2]==0 && field[3]==255 && !m.hasMeadowCoverage);
+    MapEcology_Unload(&m);
+    assert(imagesFreed==1 && unloads==5 && !m.pendingDistance.data && !m.ready);
     puts("ecology: signed road/ellipse, anisotropic meters, quantization, eligibility, cache and lifecycle passed");
 }
 '''

@@ -138,19 +138,6 @@ static void SpawnNinhThuanDustHaze(void)
     }
 }
 
-#define NINH_THUAN_MAX_GRASS 42000
-#define NINH_THUAN_MAX_REEDS 320
-#define NINH_THUAN_MAX_SHRUBS 520
-#define NINH_THUAN_MAX_FLOWERS 760
-static MapMeadowPlacement s_grassPlacements[NINH_THUAN_MAX_GRASS];
-static MapMeadowPlacement s_reedPlacements[NINH_THUAN_MAX_REEDS];
-static MapShrubPlacement s_shrubPlacements[NINH_THUAN_MAX_SHRUBS];
-static MapFlowerPlacement s_flowerPlacements[NINH_THUAN_MAX_FLOWERS];
-static int s_grassCount = 0;
-static int s_reedCount = 0;
-static int s_shrubCount = 0;
-static int s_flowerCount = 0;
-
 /* Static 32x32 broadphase for the original grass shelter calculation. The
  * generated map is immutable after BuildNinhThuanRocks. Candidate bitsets
  * retain ascending placement order; the original narrowphase is unchanged. */
@@ -231,30 +218,14 @@ static bool NinhThuanRockShelter(float x,float z,float *shelter) {
     return true;
 }
 
-static float NinhThuanDryGrassDensity(float x, float z, void *user)
+static float OasisShelter(float x, float z, void *ctx)
 {
-    (void)user;
-    Vector3 groundPos, groundNormal;
-    if (!MapProp_SampleGroundSurface(&s_ground, kMapCenter, x, z, &groundPos, &groundNormal))
-        return 0.0f;
-    if (groundNormal.y < 0.72f || groundPos.y < 0.15f)
-        return 0.0f;
-
-    float waterY = 0.0f, waterDepth = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &waterY, &waterDepth))
-        return 0.0f;
-
-    // Sparse xerophytic grass tufts: clustered in sheltered rock-lee pockets & oasis fringe, leaving open dunes bare
-    float oasisDist = hypotf(x - NINH_THUAN_LAKE_CENTER_X * s_scaleXZ, z - NINH_THUAN_LAKE_CENTER_Z * s_scaleXZ);
-    float oasisFringe = (oasisDist < 24.0f * s_scaleXZ) ? (1.0f - fmaxf(0.0f, (oasisDist - 12.0f * s_scaleXZ) / (12.0f * s_scaleXZ))) * 0.65f : 0.0f;
-
-    float rockShelter;
-    if (!NinhThuanRockShelter(x,z,&rockShelter)) return 0.0f;
-
-    float patch = sinf(x * 0.14f + z * 0.10f) * cosf(z * 0.17f - x * 0.12f);
-    float pocket = (patch > 0.48f) ? ((patch - 0.48f) * 0.85f) : 0.0f;
-    float shrubNurse = MapFlora_EvaluateShrubUnderstorey(x, z, s_shrubPlacements, s_shrubCount);
-    return fminf(0.85f, rockShelter * 0.65f + oasisFringe + pocket + shrubNurse * 0.55f);
+    (void)ctx;
+    float shelter;
+    if (!NinhThuanRockShelter(x, z, &shelter)) return -1.0f;
+    const float distance = hypotf(x - NINH_THUAN_LAKE_CENTER_X * s_scaleXZ,
+                                  z - NINH_THUAN_LAKE_CENTER_Z * s_scaleXZ);
+    return 0.65f * (shelter + 1.0f - MapMath_SmoothStep01(12.0f * s_scaleXZ, 24.0f * s_scaleXZ, distance));
 }
 
 /* Register on both fresh load and cached map activation. Query uses the
@@ -302,204 +273,48 @@ static void BuildNinhThuanRocks(void)
     }
 }
 
-static float NinhThuanShrubWaterClearance(float x, float z, void *ctx)
-{
-    (void)ctx;
-    float wY = 0.0f, wD = 0.0f;
-    if (MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wY, &wD))
-        return 0.0f;
-    return 1.0f;
-}
-
-static float NinhThuanFlowerHeight(float x, float z, void *ctx)
-{
-    (void)ctx;
-    return MapDem_GetGroundHeight(&s_dem, &s_ground, x, z);
-}
-
-static bool NinhThuanFlowerExcluded(float x, float z, void *ctx)
-{
-    (void)ctx;
-    Vector3 gp = {0}, gn = {0};
-    float wy = 0.0f, wd = 0.0f;
-    if (!MapDem_SampleGroundSurface(&s_dem, &s_ground, x, z, &gp, &gn))
-        return true;
-    if (gn.y < 0.74f || gp.y < 0.15f)
-        return true;
-    return MapDem_GetWaterInfo(&s_dem, &s_ground, x, z, &wy, &wd);
-}
-
 static void BuildNinhThuanFlora(void)
 {
-    Vector2 minB = {12.0f * s_scaleXZ, 12.0f * s_scaleXZ};
-    Vector2 maxB = {MAP_WIDTH - 12.0f * s_scaleXZ, MAP_DEPTH - 12.0f * s_scaleXZ};
-#ifdef __ANDROID__
-    const float grassSpacing = 1.25f;
-    const int   maxGrass     = 3200;
-#else
-    float grassSpacing = (s_scaleXZ > 1.5f) ? 0.58f : 0.62f;
-    const int maxGrass = NINH_THUAN_MAX_GRASS;
-#endif
-
-    float oasisCx = NINH_THUAN_LAKE_CENTER_X * s_scaleXZ;
-    float oasisCz = NINH_THUAN_LAKE_CENTER_Z * s_scaleXZ;
-    int shrubBudget = (s_scaleXZ > 1.5f) ? NINH_THUAN_MAX_SHRUBS : 180;
-
-    // 1. Xerophytic desert shrubs (Xeric Thorn, Desert Sage, Agave, Gnarled Deadwood)
-    s_shrubCount = MapFlora_GenerateShrubPlacements(
-        s_shrubPlacements, &s_ground, kMapCenter,
-        (MapShrubDistributionConfig){
-            .minBounds = minB,
-            .maxBounds = maxB,
-            .maxCount = shrubBudget,
-            .minSpacing = 2.60f,
-            .seed = 0xD35E27u,
-            .aridWeight = 1.0f,
-            .rocks = s_rocks.items,
-            .rockCount = s_rocks.count,
-            .sampleWaterClearance = NinhThuanShrubWaterClearance,
-            .useStratifiedGrid = (s_scaleXZ > 1.5f),
-            .focalPoints = {{s_floraWindowCenter.x, s_floraWindowCenter.z}, {oasisCx, oasisCz}},
-            .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-            .focalCoreRadius = 65.0f,
-        });
-
-    MapMeadowDistribution dist = {
-        .minBounds = minB,
-        .maxBounds = maxB,
-        .spacing = grassSpacing,
-        .jitter = 0.28f,
-        .minRadius = 0.17f,
-        .maxRadius = 0.28f,
-        .minHeight = 0.24f,
-        .maxHeight = 0.44f,
-        .yOffset = 0.0f,
-        .seed = 90421u,
-        .focalPoints = {{s_floraWindowCenter.x, s_floraWindowCenter.z}, {oasisCx, oasisCz}},
-        .focalCount = (s_scaleXZ > 1.5f) ? 2 : 0,
-        .focalCoreRadius = 68.0f,
-        .focalOuterRadius = 210.0f,
-        .focalOuterFloor = 0.14f,
-    };
-    MapFlora_BeginShrubInfluenceIndex(s_shrubPlacements, s_shrubCount);
-    s_grassCount = MapProp_GenerateMeadowPlacements(
-        s_grassPlacements, maxGrass,
-        &s_ground, kMapCenter,
-        dist, NinhThuanDryGrassDensity, NULL);
-    MapFlora_EndShrubInfluenceIndex();
-
-    // Organic oasis shoreline reeds + 3D Cỏ Lau plumes hugging the true oasis water margin
-    s_reedCount = 0;
-    float scanR = 24.0f * s_scaleXZ;
-    unsigned int rRng = 0x541923u;
-    for (int a = 0; a < 420 && s_reedCount < NINH_THUAN_MAX_REEDS; a++)
-    {
-        rRng = rRng * 1664525u + 1013904223u;
-        float u0 = (float)((rRng >> 16) & 0xFFFFu) / 65535.0f;
-        rRng = rRng * 1664525u + 1013904223u;
-        float u1 = (float)((rRng >> 16) & 0xFFFFu) / 65535.0f;
-        float ang = u0 * (2.0f * PI);
-        float rad = (6.0f + u1 * scanR);
-        float rx = oasisCx + cosf(ang) * rad;
-        float rz = oasisCz + sinf(ang) * rad;
-        float wY = 0.0f, wD = 0.0f;
-        if (MapDem_GetWaterInfo(&s_dem, &s_ground, rx, rz, &wY, &wD))
-            continue;
-        // Check if within ~1.6m of oasis water edge
-        bool nearWater = false;
-        for (int k = 0; k < 4 && !nearWater; k++)
-        {
-            float ka = (float)k * (PI * 0.5f);
-            if (MapDem_GetWaterInfo(&s_dem, &s_ground, rx + cosf(ka) * 1.5f, rz + sinf(ka) * 1.5f, &wY, &wD))
-                nearWater = true;
-        }
-        if (!nearWater)
-            continue;
-        Vector3 gp, gn;
-        if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, rx, rz, &gp, &gn) && gn.y > 0.72f)
-        {
-            s_reedPlacements[s_reedCount++] = (MapMeadowPlacement){
-                .position = gp,
-                .radius = 0.24f + 0.06f * u0,
-                .height = 0.92f + 0.34f * u1,
-                .rotationDeg = u0 * 360.0f,
-                .phase = u1,
-            };
-        }
-    }
-
-    // 3. Desert Wildflower Colonies (Kim Sa Liên & Hoàng Thứ Hoa) around oasis & rock-lee pockets
-    static MapFloraFlowerCluster s_flowerClusters[20];
-    const int clusterCount = (s_scaleXZ > 1.5f) ? 20 : 10;
-    const int flowersPerCluster = 38;
-    if (s_scaleXZ > 1.5f)
-    {
-        static const int kDesertSpecies[2] = {MAP_FLOWER_SPECIES_SA_LIEN, MAP_FLOWER_SPECIES_HOANG_THU};
-        MapFlora_GenerateOpenWorldFlowerClusters(
-            s_flowerClusters, clusterCount, flowersPerCluster,
-            (Vector2){s_floraWindowCenter.x, s_floraWindowCenter.z},
-            (Vector2){oasisCx, oasisCz},
-            7.5f, 24.0f, 170.0f,
-            kDesertSpecies, 2, (Color){248, 194, 38, 255},
-            NinhThuanFlowerHeight, NinhThuanFlowerExcluded, NULL, 0xD35F10u);
-    }
-    else
-    {
-        for (int i = 0; i < clusterCount; i++)
-        {
-            float ang = (float)i * (6.2831853f / (float)clusterCount) + 0.42f;
-            float distR = 14.5f + (float)(i % 3) * 4.5f;
-            float fx = oasisCx + cosf(ang) * distR;
-            float fz = oasisCz + sinf(ang) * distR;
-            float fy = MapDem_GetGroundHeight(&s_dem, &s_ground, fx, fz);
-            int sp = (i % 2 == 0) ? MAP_FLOWER_SPECIES_SA_LIEN : MAP_FLOWER_SPECIES_HOANG_THU;
-            s_flowerClusters[i] = (MapFloraFlowerCluster){
-                .center = {fx, fy, fz},
-                .radius = {3.6f, 3.2f},
-                .flowerCount = flowersPerCluster,
-                .primarySpecies = sp,
-                .species = {(unsigned char)sp, (unsigned char)sp, MAP_FLOWER_SPECIES_HOANG_THU, MAP_FLOWER_SPECIES_SA_LIEN},
-                .primaryColor = MapProp_GetFlowerSpeciesColor(sp, false),
-                .accentColor = MapProp_GetFlowerSpeciesColor(sp, true),
-                .discalCenterColor = {248, 194, 38, 255},
-            };
-        }
-    }
-    s_flowerCount = clusterCount * flowersPerCluster;
-    MapFlora_GenerateFlowerPlacements(s_flowerPlacements, s_flowerCount, s_flowerClusters, clusterCount,
-                                      NinhThuanFlowerHeight, NinhThuanFlowerExcluded, NULL, 0xD35F10u);
-    s_flowerCount = MapFlora_ExcludeFlowerPlacements(s_flowerPlacements, s_flowerClusters,
-                                                    clusterCount, NinhThuanFlowerExcluded, NULL);
-
-    s_flora = MapProp_CreateFloraSystem(
-        s_grassPlacements, s_grassCount,
-        s_reedPlacements, s_reedCount,
-        s_flowerPlacements, s_flowerClusters, clusterCount,
-        (MapFloraStyle){
+    s_flora = MapFlora_CreateIsland((MapIslandFloraConfig){
+        .dem = &s_dem, .ground = &s_ground, .scaleXZ = s_scaleXZ,
+        .focus = {s_floraWindowCenter.x, s_floraWindowCenter.z},
+        .waterCenter = {NINH_THUAN_LAKE_CENTER_X * s_scaleXZ, NINH_THUAN_LAKE_CENTER_Z * s_scaleXZ},
+        .margin = 12.0f, .seed = 90421u, .fertility = 0.14f,
+        .minGroundY = 0.15f, .minNormalY = 0.72f,
+        .flowerMinY = 0.15f, .flowerMinNormalY = 0.74f,
+        .shelterFn = OasisShelter,
+        .shrubs = {
+            .maxCount = (s_scaleXZ > 1.5f) ? 520 : 180,
+            .minSpacing = 2.60f, .seed = 0xD35E27u,
+            .aridWeight = 1.0f, .rocks = s_rocks.items, .rockCount = s_rocks.count,
+        },
+        .reeds = {
+            .span = {30.0f * s_scaleXZ, 30.0f * s_scaleXZ},
+            .bankProbe = 1.5f, .minHeight = 0.92f, .seed = 0x541923u,
+        },
+        .style = {
+            .groundEcology = &s_habitat,
             .grassRootColor = {112, 82, 48, 255},
             .grassTipColor = {224, 192, 122, 255},
-            .bladesPerClump = 6,
-            .bladeSegments = 3,
-            .bladeWidthScale = 0.132f,
-            .lodDistance = 36.0f,
-            .midLodDistance = 24.0f,
-            .drawDistance = 120.0f,
             .shadowDistance = (s_scaleXZ > 1.5f) ? 20.0f : 24.0f,
             .grassState = MAP_GRASS_STATE_DRY,
             .dryness = 0.84f,
             .reedRootColor = {38, 62, 26, 255},
             .reedTipColor = {138, 156, 74, 255},
-            .hasReedPlumes = false,
             .botanicalVariation = 1.0f,
             .enableCoLauPlumes = true,
             .coLauOnReeds = true,
             .coLauPlumeDensity = 0.88f,
             .coLauPlumeTint = {240, 224, 186, 255},
             .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
-            .shrubPlacements = s_shrubPlacements,
-            .shrubCount = s_shrubCount,
             .shrubDrawDistance = 105.0f,
-        });
+            .wildflowers = {
+                .seed = 0xD35F10u,
+                .species = {MAP_FLOWER_SPECIES_SA_LIEN, MAP_FLOWER_SPECIES_HOANG_THU,
+                            MAP_FLOWER_SPECIES_SA_LIEN, MAP_FLOWER_SPECIES_HOANG_THU},
+            },
+        },
+    });
 }
 
 void InitNinhThuanMap(void)
@@ -1048,9 +863,7 @@ void UnloadNinhThuanMap(void)
     MapProp_UnloadGround(&s_ground);
 
     MapDem_UnloadIsland(&s_dem);
-    if (s_habitat.distanceTexture.id > 0)
-        UnloadTexture(s_habitat.distanceTexture);
-    s_habitat = (MapEcology){0};
+    MapEcology_Unload(&s_habitat);
 
 #if !defined(__ANDROID__)
     EnvShadow_SetEnabled(s_shadowWasEnabled);

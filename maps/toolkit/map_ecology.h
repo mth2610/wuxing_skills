@@ -12,6 +12,11 @@ typedef struct MapEcology
     Texture2D habitatTexture, distanceTexture;
     Vector4 rect;
     bool ready;
+    // Asset loader repacks road/shore to RG. The flora pass fills B once
+    // with accepted roots, then releases the temporary CPU image.
+    Image pendingDistance;
+    bool hasMeadowCoverage;
+    bool borrowedHabitat; // ResourceManager owns asset-backed habitat textures.
 } MapEcology;
 typedef struct
 {
