@@ -1,4 +1,5 @@
-vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, float nightOverride)
+vec3 MapSkyRadianceLunar(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct,
+                        float nightOverride, float moonVisibility)
 {
     float rayLenSq = max(dot(ray, ray), 1e-8);
     ray *= inversesqrt(rayLenSq);
@@ -12,7 +13,7 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
     float zenithFactor = smoothstep(0.0, 0.65, mu);
     // Analytical Rayleigh + Ozone twilight atmospheric scattering blended with map palette
     float airmass = clamp(1.0 / (mu + 0.085), 1.0, 12.0);
-    float twilight = smoothstep(0.32, -0.04, sun.y);
+    float twilight = 1.0 - smoothstep(-0.04, 0.32, sun.y);
     vec3 rayleighScatter = vec3(0.24, 0.52, 1.0) * (1.0 - exp(-0.16 * airmass));
     vec3 ozoneTwilight = exp(-vec3(0.18, 0.35, 0.04) * (airmass * twilight * 0.45));
     vec3 horizonColor = (haze * 0.78 + direct * 0.045) * mix(vec3(1.0), ozoneTwilight, 0.55);
@@ -62,7 +63,7 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
             ? vec3(sun.x, max(sun.y, 0.30), sun.z)
             : vec3(-sun.x, max(-sun.y, 0.35), -sun.z);
         float rawMoonDot = dot(ray, moonRaw);
-        if (rawMoonDot > 0.0) {
+        if (moonVisibility > 0.0 && rawMoonDot > 0.0) {
             float moonLenInv = inversesqrt(max(dot(moonRaw, moonRaw), 1e-8));
             vec3 moonDir = moonRaw * moonLenInv;
             float moonCos = rawMoonDot * moonLenInv;
@@ -82,9 +83,9 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
                     float maria = sin(mUV.x * 1.7 + 0.6) * cos(mUV.y * 1.4 - 0.3) * 0.5 + 0.5;
                     float craters = sin(mUV.x * 4.2 - mUV.y * 3.1) * 0.5 + 0.5;
                     float lunarAlbedo = mix(0.76, 1.06, maria * 0.7 + craters * 0.3);
-                    nightAdditions += vec3(0.88, 0.94, 1.0) * (moonDisc * 4.2 * lunarAlbedo);
+                    nightAdditions += vec3(0.88, 0.94, 1.0) * (moonDisc * 4.2 * lunarAlbedo * moonVisibility);
                 }
-                nightAdditions += moonHalo;
+                nightAdditions += moonHalo * moonVisibility;
             }
         }
 
@@ -141,6 +142,11 @@ vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, 
     }
 
     return mix(nightSky + nightAdditions, daySky + sunRadiance, daylight);
+}
+
+vec3 MapSkyRadianceEx(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct, float nightOverride)
+{
+    return MapSkyRadianceLunar(ray, sun, ambient, haze, direct, nightOverride, 1.0);
 }
 
 vec3 MapSkyRadiance(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct)

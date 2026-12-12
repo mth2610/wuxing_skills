@@ -3,6 +3,12 @@
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
+#if defined(BAI_DAU_REGION) || defined(BAI_DAU_TERRAIN)
+in vec3 vertexNormal;
+out vec3 terrainNormal;
+#endif
+uniform mat4 u_worldFromView;
+out vec3 villageWorld;
 
 uniform mat4 mvp;
 #ifndef BAI_DAU_BATCH
@@ -37,6 +43,10 @@ void main()
 #else
     fragUV = vertexTexCoord;
 #endif
+#if defined(BAI_DAU_REGION) || defined(BAI_DAU_TERRAIN)
+    terrainNormal = mat3(matModel) * vertexNormal;
+#endif
+    villageWorld = (u_worldFromView * shaderPosition).xyz;
     fragColor = vertexColor;
     fragPosition = shaderPosition.xyz;
     fragLightSpace = u_lightVP * shaderPosition;

@@ -170,6 +170,29 @@ int main(void) {
     Environment_SetCloudShadowConfig(NULL);
     assert(Environment_GetCloudShadowFrame().uvTransform.w == 0);
     assert(Environment_GetCloudShadowFrame().uvTransform.y == 0);
+    // Adjacent bank volumes share one noise field. Wind changes move its
+    // details continuously while both banks remain anchored.
+    LocalFogVolume bank = {.shape = FOG_SHAPE_SPHERE, .position = {-65, 1, -20},
+        .extents = {13, 1, 20}, .density = .026f, .edgeSoftness = .68f};
+    int first = FogVolume_Create(&bank);
+    bank.position.z += 24;
+    int second = FogVolume_Create(&bank);
+    const FogVolumeAdvection transport = {.mode = FOG_ADVECT_WIND, .speed = .14f};
+    assert(FogVolume_SetAdvection(first, &transport));
+    assert(FogVolume_SetAdvection(second, &transport));
+    Environment_Update(.5f);
+    assert(near(FogVolume_GetWindTravel().x, 1));
+    assert(near(FogVolume_GetWindTravel().y, -.5f));
+    testWind.baseDirection = (Vector3){-1, 0, 0};
+    Environment_Update(.25f);
+    assert(near(FogVolume_GetWindTravel().x, .75f));
+    assert(near(FogVolume_GetById(first)->position.x, -65));
+    assert(near(FogVolume_GetById(second)->position.z, 4));
+    FogVolume_Destroy(first);
+    FogVolume_Destroy(second);
+    Environment_Update(.25f);
+    assert(near(FogVolume_GetWindTravel().x, 0));
+    assert(near(FogVolume_GetWindTravel().y, 0));
     Environment_Init();
     failTexture = true;
     config.enabled = true;

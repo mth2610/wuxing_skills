@@ -44,6 +44,8 @@ float FogPhiTau(float tau) {
     return (t < 0.001) ? (1.0 - 0.5 * t + (t * t) * (1.0 / 6.0)) : ((1.0 - exp(-t)) / t);
 }
 
+uniform vec2 u_fogWindTravel;
+
 // P2.2 Dual-Phase Inverse Domain Warping — coherent temporal evolution without stretching or flicker.
 float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 advParams, float volTime, float distToCam) {
     int mode = int(advParams.x + 0.5);
@@ -53,6 +55,15 @@ float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 a
     float scale = max(advParams.z, 0.05);
     float strength = clamp(advParams.w, 0.0, 1.0);
     float lod = 1.0 - smoothstep(18.0, 55.0, distToCam);
+    if (mode == 6) {
+        // One world-space field shared by the entire bank, regardless of
+        // which overlapping ellipsoid is currently being integrated.
+        vec3 p = worldPos;
+        p.xz -= u_fogWindTravel * speed;
+        p.y *= 2.5;
+        float wisps = smoothstep(0.25, 0.75, FogFbm3D(p * scale, lod));
+        return mix(1.0, 0.35 + 1.30 * wisps, strength);
+    }
 
     vec3 rel = worldPos - volCenter;
     vec3 flowVel = vec3(0.0);

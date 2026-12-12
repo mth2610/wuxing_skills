@@ -8,6 +8,7 @@ uniform sampler2D u_exposureTex;
 uniform float u_threshold;
 uniform float u_exposure;
 uniform float u_autoExposure;
+uniform float u_highlightProtection;
 uniform vec2 u_sourceTexelSize;
 uniform float u_maxEnergy;
 uniform float u_knee;
@@ -69,6 +70,8 @@ void main() {
         float diffuseGate = 1.0 - smoothstep(1.35, 2.15, raw * baseExp);
         float achromatic = (1.0 - smoothstep(0.10, 0.32, sat)) * diffuseGate;
         float lift = (1.0 - smoothstep(0.08, 0.28, sat)) * diffuseGate * 0.28;
+        // Extra diffuse rejection fades out for colored emitters and HDR cores.
+        lift *= 1.0 + u_highlightProtection * 0.65;
         float b = max(0.0, raw * mix(baseExp, expAchromatic, achromatic) - lift);
         bestBrightness = max(bestBrightness, b);
         float soft = clamp(b - threshold + knee, 0.0, 2.0 * knee);

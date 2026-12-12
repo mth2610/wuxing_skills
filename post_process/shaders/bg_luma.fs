@@ -5,6 +5,7 @@ in vec2 fragTexCoord;
 uniform sampler2D texture0;
 uniform vec2 u_srcTexel;
 uniform vec2 u_dstTexel; // actual destination footprint in source UV
+uniform float u_hdrMetering;
 out vec4 finalColor;
 
 float SafeCompressedLuma(vec3 rgb) {
@@ -35,5 +36,10 @@ void main() {
     }
     float avgCompressed = sum * invN.x * invN.y;
     float luma = avgCompressed / max(1.0 - avgCompressed * 0.25, 0.2);
-    finalColor = vec4(vec3(clamp(luma, 0.0, 1.0)), 1.0);
+    // Keep RGB byte-compatible for effects. The optional alpha meter spans
+    // -8 to +3 EV relative to white, bounding both dark holes and sun glints.
+    float logMeter = 1.0;
+    if (u_hdrMetering > 0.5)
+        logMeter = (log2(clamp(luma, 1.0 / 256.0, 8.0)) + 8.0) / 11.0;
+    finalColor = vec4(vec3(clamp(luma, 0.0, 1.0)), logMeter);
 }

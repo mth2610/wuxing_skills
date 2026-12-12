@@ -106,8 +106,11 @@ typedef struct {
   float   gtaoStrength;   // >0 overrides default 0.42; <0 disables GTAO
   Vector3 gtaoTint;       // Multi-bounce colored AO tint (0 = legacy neutral black)
   float   bloomScatter;   // >0 overrides default 0.65 bloom pyramid spread
+  float   highlightProtection; // (0,1] enables cut-aware HDR metering and neutral highlight rolloff
 } PostFXMapProfile;
 ```
+
+Set the profile before the scene pass. A positive `highlightProtection` enables the bounded log meter in `scene_targets.c`. Mode switches and explicit `SceneTargets_InvalidateViewHistory()` cuts prime exposure from the next valid background. The VFX background retains its linear RGB channels. Alpha is reserved for metering. Zero retains the legacy meter and tone curve.
 
 ---
 
@@ -168,4 +171,5 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | Optional highlight protection | post_fx.h, scene_targets.c | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA quick reference | taa.h, taa.c, post_fx.c | Ground-truth |

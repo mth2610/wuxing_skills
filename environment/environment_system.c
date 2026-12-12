@@ -51,6 +51,7 @@ static int s_activeFogCount = 0;
 static int s_nextFogVolumeId = 1;
 static unsigned int s_fogFlags[MAX_LOCAL_FOG_VOLUMES] = {0};
 static FogVolumeAdvection s_fogAdvect[MAX_LOCAL_FOG_VOLUMES] = {0};
+static double s_fogWindX, s_fogWindZ;
 static FogVolumeOptics s_fogOptics[MAX_LOCAL_FOG_VOLUMES] = {0};
 static bool s_fogOpticsSet[MAX_LOCAL_FOG_VOLUMES] = {0};
 
@@ -294,6 +295,7 @@ void Environment_Init(void)
     EnvRefreshHemisphericAmbient();
     EnvBumpVersion(&s_lightingVersion);
     s_cloudShadow.enabled = false;
+    s_fogWindX = s_fogWindZ = 0.0;
     EnvResetCloudDrift();
     EnvCloudDirty();
     // ResourceManager owns the texture. Do not unload a shared handle here.
@@ -534,6 +536,11 @@ static void EnvDebugTick(float dt)
     lastVersion = s_lightingVersion;
 }
 
+Vector2 FogVolume_GetWindTravel(void)
+{
+    return (Vector2){(float)s_fogWindX, (float)s_fogWindZ};
+}
+
 void Environment_Update(float dt)
 {
     if (!isfinite(dt) || dt <= 0.0f) return;
@@ -543,6 +550,7 @@ void Environment_Update(float dt)
 
     // Compact the sorted active list only when volumes expire; no pool rescan.
     int write = 0;
+    bool windMist = false;
     for (int i = 0; i < s_activeFogCount; ++i)
     {
         int slot = s_activeFogIndices[i];
@@ -570,11 +578,23 @@ void Environment_Update(float dt)
             if (fabs(x)<=FLT_MAX && fabs(y)<=FLT_MAX && fabs(z)<=FLT_MAX)
                 v->position = (Vector3){(float)x,(float)y,(float)z};
         }
+        if (s_fogAdvect[slot].mode == FOG_ADVECT_WIND) windMist = true;
         if (write != i) s_activeFogIndices[write] = slot;
         ++write;
     }
     if (write != s_activeFogCount) s_fogPoolWarned = false;
     s_activeFogCount = write;
+    // Integrate velocity once per simulation step. Multiplying the current
+    // wind by elapsed time would jump the whole field on a direction change.
+    if (windMist) {
+        const Vector3 wind = Wind_GetMacro().baseDirection;
+        const double x = s_fogWindX + (double)wind.x * dt;
+        const double z = s_fogWindZ + (double)wind.z * dt;
+        if (fabs(x) < FLT_MAX && fabs(z) < FLT_MAX) {
+            s_fogWindX = x;
+            s_fogWindZ = z;
+        }
+    } else s_fogWindX = s_fogWindZ = 0.0;
 
     /* Tick transient fog carvers. */
     if (s_activeCarverCount > 0) {
@@ -789,12 +809,14 @@ void FogVolume_Destroy(int id)
     s_fogOptics[slot] = (FogVolumeOptics){0};
     s_fogOpticsSet[slot] = false;
     --s_activeFogCount;
+    if (!s_activeFogCount) s_fogWindX = s_fogWindZ = 0.0;
     for (;i<s_activeFogCount;++i) s_activeFogIndices[i] = s_activeFogIndices[i+1];
     s_fogPoolWarned = false;
 }
 
 void FogVolume_ClearAll(void)
 {
+    s_fogWindX = s_fogWindZ = 0.0;
     memset(s_fogVolumes,0,sizeof(s_fogVolumes));
     memset(s_fogMotion,0,sizeof(s_fogMotion));
     memset(s_fogFlags,0,sizeof(s_fogFlags));

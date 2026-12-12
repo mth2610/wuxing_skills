@@ -145,7 +145,7 @@ void SceneTargets_RequestSoftDepthRegion(Rectangle screenRegion);
 void SceneTargets_RequestDepth(void);
 /* Call before rendering after a camera cut/teleport; camera metadata also rejects major projection/pose changes. */
 void SceneTargets_InvalidateDepthHistory(void);
-// Map/screen discontinuity: drop depth and cached background luminance, keep exposure adaptation.
+// Map/screen discontinuity: drop depth and cached luminance. HDR metering also resets adaptation.
 void SceneTargets_InvalidateViewHistory(void);
 
 /* GetWorldToScreen rectangle (window px) -> scene-target px. Identity at scale 1.0. */
@@ -214,7 +214,8 @@ Texture2D SceneTargets_GetRawDepthTexture(void);
  * every VFX draw after it (landmine #15). The auxiliary pass restores both
  * camera matrices. Do not call inside a custom shader/blend/scissor scope.
  *
- * The texture is 1/16 on each axis and carries luma in all three channels.
+ * The texture is 1/16 on each axis and carries luma in all three RGB channels.
+ * Alpha is reserved for the optional log HDR meter.
  * Sample it with the fragment's screen UV. id 0 until the first capture. */
 void SceneTargets_CaptureBackgroundLuma(void);
 // Checks this frame's capture schedule before switching out of 3D mode.
@@ -236,6 +237,8 @@ Texture2D SceneTargets_GetBackgroundLuma(void);
  *
  * Call once per frame at 2D time: after SceneTargets_End, before PostFX_Draw.
  * Sample the 1x1 texture's red channel; id 0 until the first update. */
+// Set by PostFX_SetMapProfile before drawing. Switching modes primes the next valid meter.
+void SceneTargets_SetHDRMetering(bool enabled);
 void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
                                  float speedDown, float speedUp);
 Texture2D SceneTargets_GetExposureTexture(void);

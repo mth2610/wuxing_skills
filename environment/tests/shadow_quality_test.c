@@ -63,6 +63,9 @@ static void TestDestroy(unsigned int id) {
 #define SetTextureWrap(...) ((void)0)
 #define BeginShaderMode(...) ((void)0)
 #define EndShaderMode(...) ((void)0)
+#define GetShaderLocation(...) 1
+#define SetShaderValueV(...) ((void)0)
+#define GetTime() 1.0
 #define TraceLog(...) ((void)0)
 #define MemFree(...) ((void)0)
 #define MatrixLookAt(...) ((Matrix){0})
@@ -82,13 +85,14 @@ int main(void) {
     assert(EnvShadow_SetQuality(0));
     EnvShadow_Init();
     assert(EnvShadow_IsEnabled());
-    assert(EnvShadow_GetShadowMap().width == 1024);
+    assert(EnvShadow_GetShadowMap().width == 512);
     assert(EnvShadow_GetStaticShadowMap().width == 512);
     assert(liveCount == 6);
     for (int tier = 0; tier < 4; tier++) {
         assert(EnvShadow_SetQuality(tier));
         assert(EnvShadow_GetQuality() == tier && EnvShadow_IsEnabled());
-        assert(EnvShadow_GetShadowMap().width == (tier < 2 ? 1024 : 2048));
+        const int dynamic[] = {512, 512, 1024, 2048};
+        assert(EnvShadow_GetShadowMap().width == dynamic[tier]);
         assert(EnvShadow_GetStaticShadowMap().width == (tier < 2 ? 512 : 1024));
         assert(liveCount == 6);
     }

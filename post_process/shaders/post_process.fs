@@ -32,6 +32,7 @@ uniform float u_exposure;
 
 uniform sampler2D u_exposureTex;
 uniform float u_autoExposure;
+uniform float u_highlightProtection;
 
 // ── Colour-grade LUT (Đợt G5) ────────────────────────────────────────────────
 uniform sampler2D u_lutTex;
@@ -109,6 +110,15 @@ float acesFilmicScalar(float x) {
 
 vec3 toneMapScene(vec3 x) {
     x = max(x, vec3(0.0));
+    // A common scale rolls off bright clouds and water before ACES. Anchor
+    // the shoulder above diffuse white and leave saturated spell energy alone.
+    if (u_highlightProtection > 0.0) {
+        float p = Peak(x);
+        float neutral = smoothstep(0.55, 0.88, min(x.r, min(x.g, x.b)) / max(p, 1e-5));
+        float excess = max(p - 1.0, 0.0);
+        float rolled = 1.0 + excess / (1.0 + 0.45 * u_highlightProtection * neutral * excess);
+        x *= rolled / max(p, 1.0);
+    }
     vec3 perChannel = acesFilmic(x);
     if (u_hueRestore <= 0.0) return perChannel;
 

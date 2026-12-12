@@ -393,6 +393,10 @@ typedef struct
     Shader shader;
     int sunLoc, skyLoc, hazeLoc, colorLoc;
     bool ready;
+    int nightLoc, moonLoc;
+    // Map-local overrides for story skies with an elevated nighttime key.
+    // Both default to zero, preserving the environment's day/night cycle.
+    float nightFloor, moonOcclusion;
 } MapSkyDome;
 MapSkyDome MapProp_CreateSkyDome(void);
 void MapProp_DrawSkyDome(const MapSkyDome *sky);
@@ -457,6 +461,7 @@ typedef struct
     float dryness;
     float scorch;
     const unsigned int *placementSeeds; // Optional stable IDs indexed by the input array, borrowed during creation.
+    bool useReedPalette; // Blend authored rootColor/tipColor into reed blades. Zero keeps the wild reed palette.
 } MapMeadowStyle;
 
 typedef struct
@@ -569,6 +574,9 @@ typedef struct
     int flowerShadowDistanceCulled;
 } MapNatureRenderStats;
 
+// Test world-space bounds during a camera draw. Invalid frusta fail open.
+bool MapProp_IsBoxVisible(BoundingBox bounds);
+bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP);
 void MapProp_ResetNatureRenderStats(void);
 MapNatureRenderStats MapProp_GetNatureRenderStats(void);
 void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset);

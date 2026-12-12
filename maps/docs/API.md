@@ -36,6 +36,14 @@ The toolkit consists of several files, all **owned by the Map Agent** (not the C
 
 ### `maps/toolkit/map_props.h` — the main function set, use this first
 
+`bool MapProp_IsBoxVisible(BoundingBox bounds)` tests a world-space AABB during the active camera pass and returns true if the frustum is unavailable. For shadow casters use `bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP)` with the active light projection. See `map_props_cull.inl`.
+
+A zero-initialized `MapSkyDome` follows the environment. Set `nightFloor` to raise its minimum nighttime blend or `moonOcclusion` to fade its lunar disc and halo (0 to 1). A `MapMeadowStyle` with `useReedPalette` enabled mixes authored root and tip colors into reed blades. The default retains wild reed colors.
+
+Run `bash scripts/capture_bai_dau.sh /tmp/bai-dau-run` for fixed views and a visible replay without a player save. Append shot names to select a subset. The `benchmark` filter times three visible one-minute courtyard runs. The optional `walkthrough` filter runs `--bai-dau-verify` with a fresh episode directory, and `controls` captures the five other landscapes. The `fallback` shot sets `WUXING_BAI_DAU_NO_DEM=1` to simulate missing regional elevation. For the workshop cutaway set `WUXING_BAI_DAU_INTERIOR=1`.
+
+For fixed LAM_KINH captures, `WUXING_BAI_DAU_PHASE=0..6` selects dawn through midnight before simulation in `main.c`. The optional `WUXING_BAI_DAU_DEBUG` village receiver views are 1 albedo, 2 view normal, 3 diffuse, 4 hemisphere, 5 dynamic visibility, 6 static visibility, 7 cloud visibility, 8 terrain weights and 9 combined visibility in `bai_dau_village.fs`.
+
 ```c
 // --- Ground plane ---
 typedef struct {
@@ -170,7 +178,7 @@ bool MapProp_SetCloudSeaGroundBoundary(MapCloudSea *cloud,
 void MapProp_UnloadCloudSea(MapCloudSea *cloud);
 
 // Opt-in far-depth sky
-typedef struct { Model model; Shader shader; int sunLoc, skyLoc, hazeLoc, colorLoc; bool ready; } MapSkyDome;
+typedef struct { Model model; Shader shader; int sunLoc, skyLoc, hazeLoc, colorLoc; bool ready; int nightLoc, moonLoc; float nightFloor, moonOcclusion; } MapSkyDome;
 MapSkyDome MapProp_CreateSkyDome(void);
 void MapProp_DrawSkyDome(const MapSkyDome *sky);
 void MapProp_UnloadSkyDome(MapSkyDome *sky);
@@ -1187,6 +1195,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | Bounds, sky, reeds and village captures | `map_props.h`, `bai_dau_village.fs`, `scripts/capture_bai_dau.sh` | Ground-truth |
 | 2026-12-08 | Codex | Built-in flower field texture selection | `map_props_flora.inl` | Ground-truth |
 | 2026-12-04 | Codex | Broadleaf shoot geometry, atlas, LOD, and leaf lighting | `map_props_trees.inl`, `tree_foliage.fs`, `tree_shadow_instanced.vs` | Ground-truth |
 | 2026-12-02 | Codex | Ecology influence scopes, meadow atlas and petal filtering | `map_props_influence.inl`, `map_props_meadow_parametric.inl`, `flower_parametric.fs` | Ground-truth |

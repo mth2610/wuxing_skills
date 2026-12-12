@@ -1,0 +1,95 @@
+"""Run the production placement loops without allocating any GPU resources."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+world = ROOT / "maps/worlds/bai_dau"
+village = (world / "bai_dau.c").read_text()
+flora = (world / "bai_dau_flora.inl").read_text()
+
+
+def function(source, signature):
+    start = source.index(signature)
+    return source[start:source.index("\n}", start) + 2] + "\n"
+
+
+header = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { float x,y; } Vector2;
+typedef struct { float x,y,z; } Vector3;
+typedef struct { Vector2 a,b; float halfWidth; } Path;
+typedef struct {
+    float x,z,width,depth,wallHeight,doorX,doorWidth,windowX,windowWidth;
+    bool tiled;
+} Hall;
+typedef struct { Vector3 position; float radius,height,rotationDeg,phase; } MapMeadowPlacement;
+static float Lerp(float a,float b,float t) { return a + (b-a)*t; }
+static float Clamp(float a,float lo,float hi) { return fmaxf(lo,fminf(a,hi)); }
+static Vector2 Vector2Subtract(Vector2 a,Vector2 b) { return (Vector2){a.x-b.x,a.y-b.y}; }
+static Vector2 Vector2Add(Vector2 a,Vector2 b) { return (Vector2){a.x+b.x,a.y+b.y}; }
+static Vector2 Vector2Scale(Vector2 v,float t) { return (Vector2){v.x*t,v.y*t}; }
+static float Vector2DotProduct(Vector2 a,Vector2 b) { return a.x*b.x+a.y*b.y; }
+static float Vector2LengthSqr(Vector2 v) { return Vector2DotProduct(v,v); }
+static float Vector2Distance(Vector2 a,Vector2 b) { return hypotf(a.x-b.x,a.y-b.y); }
+static Vector3 Grounded(float x,float z) { return (Vector3){x,x-z,z}; }
+"""
+production = village[village.index("static const Hall kHome"):village.index("static const Path kApproach")]
+production += function(village, "static float PointSegmentDistance(")
+production += function(village, "static float UnitHash(")
+for signature in ("static bool InYard(", "static float VillageRoadClearance(",
+                  "static MapMeadowPlacement VillageTuft(", "static float VillageRectDistance(",
+                  "static bool VillageInDripRing("):
+    production += function(flora, signature)
+production += flora[flora.index("enum { RICE_ROWS"):flora.index("static void CreateRice(")]
+checks = r"""
+int main(void) {
+    static MapMeadowPlacement a[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
+    static MapMeadowPlacement b[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
+    const int n = PlaceRice(a);
+    assert(n == 3897 && PlaceRice(b) == n);
+    assert(memcmp(a, b, sizeof(a)) == 0);
+    int i = 0;
+    float minMargin = 100.0f;
+    for (int f = 0; f < RICE_FIELDS; ++f) {
+        float previous[RICE_COLUMNS] = {0};
+        for (int r = 0; r < RICE_ROWS; ++r) {
+            for (int c = 0; c < RICE_COLUMNS; ++c) {
+                if (UnitHash(f*769 + r*RICE_COLUMNS + c + 85104) < 0.08f) continue;
+                assert(i < n);
+                const Vector3 p = a[i++].position;
+                assert(p.x > 76 && p.x < 116.5f);
+                assert(p.z > RiceFieldStart(f) && p.z < RiceFieldStart(f+1));
+                assert(p.y == p.x - p.z);
+                minMargin = fminf(minMargin, VillageRoadClearance(p.x,p.z));
+                if (previous[c] != 0) assert(p.z - previous[c] > 0.45f);
+                previous[c] = p.z;
+            }
+        }
+    }
+    assert(i == n && minMargin >= 0.45f);
+    const Hall halls[] = {kHome,kWorkshop};
+    for (int h = 0; h < 2; ++h) {
+        const Hall hall = halls[h];
+        for (float x = -hall.width/2; x <= hall.width/2; x += 0.125f)
+            for (float z = -hall.depth/2; z <= hall.depth/2; z += 0.125f)
+                assert(!VillageInDripRing(hall.x+x,hall.z+z));
+        assert(!VillageInDripRing(hall.doorX,hall.z + hall.depth/2 + 0.8f));
+        assert(VillageInDripRing(hall.x,hall.z - hall.depth/2 - 1.0f));
+    }
+    assert(!VillageInDripRing(14.6f,39.0f));
+    assert(!VillageInDripRing(17.0f,-19.5f));
+    printf("Bai Dau: %d rice roots, %.3f m road clearance, clear floors and doors\n",n,minMargin);
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp)
+    (path / "test.c").write_text(header + production + checks)
+    subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(path / "test.c"),
+                    "-lm", "-o", str(path / "test")], check=True)
+    subprocess.run([str(path / "test")], check=True)

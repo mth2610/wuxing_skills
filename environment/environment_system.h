@@ -162,7 +162,8 @@ typedef enum {
     FOG_ADVECT_VORTEX = 2,
     FOG_ADVECT_TOROIDAL = 3,
     FOG_ADVECT_THERMAL_PLUME = 4,
-    FOG_ADVECT_SHEAR_WAKE = 5
+    FOG_ADVECT_SHEAR_WAKE = 5,
+    FOG_ADVECT_WIND = 6 // Anchored mist, speed is a fraction of macro wind.
 } FogAdvectionMode;
 
 typedef struct FogVolumeAdvection {
@@ -175,6 +176,8 @@ typedef struct FogVolumeAdvection {
 
 bool FogVolume_SetAdvection(int id, const FogVolumeAdvection *adv);
 bool FogVolume_GetAdvection(int id, FogVolumeAdvection *out);
+// Integrated XZ travel in metres for wind-driven fog. Shared by overlapping volumes.
+Vector2 FogVolume_GetWindTravel(void);
 
 typedef enum {
     FOG_EMIT_UNIFORM = 0,

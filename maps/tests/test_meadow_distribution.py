@@ -3,14 +3,24 @@ from pathlib import Path
 import subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 props=(ROOT/'maps/toolkit/map_props.c').read_text()
-a=props.index('static unsigned int Nature_NextRandom');b=props.index('#include "maps/toolkit/map_props_texture.inl"',a)
+header=(ROOT/'maps/toolkit/map_props.h').read_text()
+a=props.index('static inline unsigned int Nature_NextRandom')
+b=props.index('\n}',props.index('static inline float Nature_Random01',a))+2
 rng=props[a:b]
+a=props.index('static inline void Nature_FastSinCos')
+rng+='\n'+props[a:props.index('\n}',a)+2]
+a=header.index('static inline float MapMath_SmoothStep01')
+smooth=header[a:header.index('\n}',a)+2]
+b=header.index('} MapMeadowDistribution;')+len('} MapMeadowDistribution;')
+distribution=header[header.rindex('typedef struct',0,b):b]
 meadow_path = ROOT/'maps/toolkit/map_props_meadow.inl' if (ROOT/'maps/toolkit/map_props_meadow.inl').exists() else ROOT/'maps/toolkit/map_props_nature.inl'
 s=meadow_path.read_text()
 a=s.index('int MapProp_GenerateMeadowPlacements');b=s.index('static inline Vector3 Nature_EvalCubicBezier',a)
 production=s[a:b]
 stub=r'''
 #include <assert.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include <math.h>
 #include <stdio.h>
@@ -18,7 +28,6 @@ stub=r'''
 typedef struct {float x,y;} Vector2;
 typedef struct {float x,y,z;} Vector3;
 typedef struct {bool ready;} MapGroundSurface;
-typedef struct {Vector2 minBounds,maxBounds;float spacing,jitter,minRadius,maxRadius,minHeight,maxHeight,yOffset;unsigned int seed;} MapMeadowDistribution;
 typedef struct {Vector3 position;float radius,height,rotationDeg,phase;} MapMeadowPlacement;
 typedef float (*MapFoliageDensityFn)(float,float,void *);
 static float MapProp_SampleGroundHeight(const MapGroundSurface *g,Vector3 c,float x,float z) {(void)g;(void)c;return x+z;}
@@ -41,6 +50,6 @@ int main(void) {
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=Path(d);(p/'test.c').write_text(stub+rng+production+main)
+ p=Path(d);(p/'test.c').write_text('\n'.join((stub,distribution,smooth,rng,production,main)))
  subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror',str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

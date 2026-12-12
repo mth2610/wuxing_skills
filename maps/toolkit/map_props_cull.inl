@@ -513,3 +513,18 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
     *outCenter = (Vector3){cx, cy, cz};
     *outRadius = sqrtf(rSq);
 }
+
+bool MapProp_IsBoxVisible(BoundingBox bounds)
+{
+    MapPropViewFrustum frustum;
+    if (!MapProp_BuildViewFrustum(&frustum)) return true;
+    Vector3 center = Vector3Scale(Vector3Add(bounds.min, bounds.max), 0.5f);
+    Vector3 extent = Vector3Scale(Vector3Subtract(bounds.max, bounds.min), 0.5f);
+    return !MapProp_FrustumCullsAABB(&frustum, center, extent);
+}
+
+bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP)
+{
+    const MapPropViewFrustum frustum = Nature_CasterFrustum(lightVP);
+    return !Nature_CasterCullsBox(&frustum, bounds, (Vector3){0}, 0.0f, 0.0f, 0.0f);
+}

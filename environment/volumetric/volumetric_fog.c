@@ -72,6 +72,7 @@ static int s_locHfVolPosShape;
 static int s_locHfVolExtentsDense;
 static int s_locHfVolColorSoft;
 static int s_locHfVolAdvect;
+static int s_locHfWindTravel;
 static int s_locHfVolEmit;
 static int s_locHfVolOptics;
 static int s_locHfVolYBounds;
@@ -115,6 +116,7 @@ static int s_locVolPosShape;
 static int s_locVolExtentsDense;
 static int s_locVolColorSoft;
 static int s_locVolAdvect;
+static int s_locWindTravel;
 static int s_locVolEmit;
 static int s_locVolOptics;
 static int s_locVolYBounds;
@@ -285,6 +287,7 @@ void VolumetricFog_Init(int width, int height) {
     if (s_locVolExtentsDense < 0) s_locVolExtentsDense = FogShaderLocation(s_raymarchShader, "u_volExtentsDense[0]");
     s_locVolColorSoft      = FogShaderArrayLoc(s_raymarchShader, "u_volColorSoft");
     s_locVolAdvect         = FogShaderArrayLoc(s_raymarchShader, "u_volAdvect");
+    s_locWindTravel        = FogShaderLocation(s_raymarchShader, "u_fogWindTravel");
     s_locVolEmit           = FogShaderArrayLoc(s_raymarchShader, "u_volEmit");
     s_locVolOptics         = FogShaderArrayLoc(s_raymarchShader, "u_volOptics");
     s_locVolYBounds        = FogShaderLocation(s_raymarchShader, "u_volYBounds");
@@ -349,6 +352,7 @@ void VolumetricFog_Init(int width, int height) {
     if (s_locHfVolExtentsDense < 0) s_locHfVolExtentsDense = FogShaderLocation(s_heightFogShader, "u_volExtentsDense[0]");
     s_locHfVolColorSoft       = FogShaderArrayLoc(s_heightFogShader, "u_volColorSoft");
     s_locHfVolAdvect          = FogShaderArrayLoc(s_heightFogShader, "u_volAdvect");
+    s_locHfWindTravel         = FogShaderLocation(s_heightFogShader, "u_fogWindTravel");
     s_locHfVolEmit            = FogShaderArrayLoc(s_heightFogShader, "u_volEmit");
     s_locHfVolOptics          = FogShaderArrayLoc(s_heightFogShader, "u_volOptics");
     s_locHfVolYBounds         = FogShaderLocation(s_heightFogShader, "u_volYBounds");
@@ -591,6 +595,8 @@ void VolumetricFog_Render(Camera3D camera) {
     Vector4 volExtentsDense[8] = {0};
     Vector4 volColorSoft[8] = {0};
     Vector4 volAdvect[8] = {0};
+    bool windMist = false;
+    const Vector2 windTravel = FogVolume_GetWindTravel();
     Vector4 volEmit[8] = {0};
     Vector4 volOptics[8] = {0};
     int volCount = 0;
@@ -636,6 +642,7 @@ void VolumetricFog_Render(Camera3D camera) {
 
         FogVolumeAdvection adv = {0};
         if (FogVolume_GetAdvection(v->id, &adv) && adv.mode != FOG_ADVECT_NONE) {
+            if (adv.mode == FOG_ADVECT_WIND) windMist = true;
             volAdvect[volCount] = (Vector4){ (float)adv.mode, adv.speed, adv.noiseScale, adv.strength };
         }
         if (hasOpt) {
@@ -727,6 +734,7 @@ void VolumetricFog_Render(Camera3D camera) {
         if (volCount > 0 && s_locHfVolExtentsDense >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, 8);
         if (volCount > 0 && s_locHfVolColorSoft >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, 8);
         if (volCount > 0 && s_locHfVolAdvect >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolAdvect, volAdvect, SHADER_UNIFORM_VEC4, 8);
+        if (windMist && s_locHfWindTravel >= 0) SetShaderValue(s_heightFogShader, s_locHfWindTravel, &windTravel, SHADER_UNIFORM_VEC2);
         if (volCount > 0 && s_locHfVolEmit >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolEmit, volEmit, SHADER_UNIFORM_VEC4, 8);
         if (volCount > 0 && s_locHfVolOptics >= 0) SetShaderValueV(s_heightFogShader, s_locHfVolOptics, volOptics, SHADER_UNIFORM_VEC4, 8);
         if (s_locHfVolYBounds >= 0) SetShaderValue(s_heightFogShader, s_locHfVolYBounds, &volYBounds, SHADER_UNIFORM_VEC2);
@@ -819,6 +827,7 @@ void VolumetricFog_Render(Camera3D camera) {
     if (volCount > 0 && s_locVolExtentsDense >= 0) SetShaderValueV(s_raymarchShader, s_locVolExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, 8);
     if (volCount > 0 && s_locVolColorSoft >= 0) SetShaderValueV(s_raymarchShader, s_locVolColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, 8);
     if (volCount > 0 && s_locVolAdvect >= 0) SetShaderValueV(s_raymarchShader, s_locVolAdvect, volAdvect, SHADER_UNIFORM_VEC4, 8);
+    if (windMist && s_locWindTravel >= 0) SetShaderValue(s_raymarchShader, s_locWindTravel, &windTravel, SHADER_UNIFORM_VEC2);
     if (volCount > 0 && s_locVolEmit >= 0) SetShaderValueV(s_raymarchShader, s_locVolEmit, volEmit, SHADER_UNIFORM_VEC4, 8);
     if (volCount > 0 && s_locVolOptics >= 0) SetShaderValueV(s_raymarchShader, s_locVolOptics, volOptics, SHADER_UNIFORM_VEC4, 8);
     if (s_locVolYBounds >= 0) SetShaderValue(s_raymarchShader, s_locVolYBounds, &volYBounds, SHADER_UNIFORM_VEC2);

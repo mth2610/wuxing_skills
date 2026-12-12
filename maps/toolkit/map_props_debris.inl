@@ -381,8 +381,9 @@ static Shader Debris_GetInstancedShader(void)
         s_debrisInstancedShader = ResourceManager_LoadShader(
             "maps/toolkit/shaders/debris_instanced.vs",
             "maps/toolkit/shaders/nature_opaque.fs");
-        if (s_debrisInstancedShader.id != 0 && s_debrisInstancedShader.id != rlGetShaderIdDefault())
+        if (s_debrisInstancedShader.id != 0 && s_debrisInstancedShader.id != rlGetShaderIdDefault() && s_debrisInstancedShader.locs)
         {
+            s_debrisInstancedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_debrisInstancedShader, "colDiffuse");
             s_debrisInstTexLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisInstanceTex");
             s_debrisDrawDistSqLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisDrawDistSq");
             VFXLight_RegisterShader(s_debrisInstancedShader);
@@ -404,6 +405,11 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         s_debrisInstTexLoc >= 0 && s_debrisDrawDistSqLoc >= 0)
     {
         Nature_BeginWindReceiverShader(instShader);
+        // Direct instanced draws bypass DrawMesh's material upload. Instance
+        // and vertex colors already contain the full debris tint.
+        const Vector4 white = {1.0f, 1.0f, 1.0f, 1.0f};
+        if (instShader.locs[SHADER_LOC_COLOR_DIFFUSE] >= 0)
+            SetShaderValue(instShader, instShader.locs[SHADER_LOC_COLOR_DIFFUSE], &white, SHADER_UNIFORM_VEC4);
         Nature_UpdateShader(instShader, (float)fmod(MapProp_GetRenderTime(), 3600.0), (Vector2){1.0f, 0.0f}, 0.0f,
                             false, 0.0f, NATURE_WIND_RESPONSE_STATIC);
         const NatureShaderLocs *locs = Nature_GetCachedLocs(instShader);

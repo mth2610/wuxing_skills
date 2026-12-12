@@ -523,6 +523,14 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             bladeRoot = (Color){36, 58, 25, 255};
             bladeTip = (Color){128, 178, 70, 255};
         }
+        // Cultivated reeds retain the two blade tones. Vary the strength
+        // over the same low-frequency habitat field in every LOD.
+        if (style.useReedPalette)
+        {
+            const float weight = 0.80f + 0.14f * ctx->colorField;
+            bladeRoot = Nature_LerpColor(bladeRoot, style.rootColor, weight);
+            bladeTip = Nature_LerpColor(bladeTip, style.tipColor, weight);
+        }
     }
     else if (isPampas)
     {

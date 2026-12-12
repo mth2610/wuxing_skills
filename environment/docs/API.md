@@ -74,7 +74,7 @@ Texture2D EnvShadow_GetStaticShadowMap(void);
 `environment/env_shadow.c` enables real directional shadows after successful
 initialization. Graphics owners resolve Auto before calling
 `EnvShadow_SetQuality`: `0=Low`, `1=Medium`, `2=High`, `3=Ultra`.
-Dynamic targets are `1024/1024/2048/2048`; static targets are
+Dynamic targets are `512/512/1024/2048` and static targets are
 `512/512/1024/1024`. The desktop default is High and Android default is Medium.
 All tiers retain real depth shadows. Before initialization the setter records
 the requested tier; afterward it allocates both replacements before swapping.
@@ -196,7 +196,15 @@ int                     FogVolume_SpawnTransient(Vector3 pos, float radius, Colo
 int                     FogVolume_GetActiveCount(void);
 const LocalFogVolume*   FogVolume_GetByIndex(int index);
 const LocalFogVolume*   FogVolume_GetById(int id);
+bool                    FogVolume_SetAdvection(int id, const FogVolumeAdvection *adv);
+Vector2                 FogVolume_GetWindTravel(void);
 ```
+
+`environment/environment_system.c` integrates horizontal macro wind once per
+simulation step while a volume uses `FOG_ADVECT_WIND`. In this mode `speed`
+is a fraction of wind travel. Matching speeds and noise scales keep the
+density field continuous across adjacent volumes while their bounds stay
+fixed. `FogVolume_GetWindTravel()` returns XZ displacement in metres.
 
 `environment/environment_system.c` keeps sunlight tint and direct radiance
 separate: normalize `Environment_GetSunColor().rgb` to `[0,1]` and multiply by
@@ -349,6 +357,8 @@ field using the Python standard library. It performs no runtime generation.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | §2 dynamic target sizes | `environment/env_shadow.c` | Ground-truth |
+| 2026-12-12 | Codex | §4 wind-driven mist | `environment/environment_system.c` | Ground-truth |
 | 2026-12-11 | Muse | §4 `Environment_DeriveAtmosphere` tuned fog→atmosphere derivation | `environment/environment_system.c` (`EnvWithFog`/`EnvSanitizeAtmosphere`), `maps/worlds/bai_dau/bai_dau.c` consumer | Ground-truth |
 | 2026-10-09 | Codex | §2 real shadows on every tier and atomic target replacement | `environment/env_shadow.h`, `environment/env_shadow.c` | Ground-truth |
 | 2026-10-09 | Codex | §4 opt-in direct sun radiance scale | `environment/environment_system.h`, `environment/environment_system.c` | Ground-truth |

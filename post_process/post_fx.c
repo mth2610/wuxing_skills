@@ -132,6 +132,7 @@ static int tonemapEnabledLoc;
 static int exposureLoc;
 static int exposureTexLoc;
 static int autoExposureLoc;
+static int highlightProtectionLoc;
 static float s_autoExposure = 0.60f;
 static int hueRestoreLoc;
 static int shoulderViewLoc;
@@ -145,9 +146,13 @@ static float s_contrastOverride = 0.0f;
 static float s_saturationOverride = 0.0f;
 static PostFXMapProfile s_mapProfile = {0};
 
-void PostFX_SetMapProfile(PostFXMapProfile profile) { s_mapProfile = profile; }
+void PostFX_SetMapProfile(PostFXMapProfile profile) {
+  profile.highlightProtection = profile.enabled ? PostFX_Clamp(profile.highlightProtection, 0.0f, 1.0f) : 0.0f;
+  s_mapProfile = profile;
+  SceneTargets_SetHDRMetering(profile.highlightProtection > 0.0f);
+}
 void PostFX_ClearMapProfile(void) {
-  s_mapProfile = (PostFXMapProfile){0};
+  PostFX_SetMapProfile((PostFXMapProfile){0});
   if (s_initialized) TAA_InvalidateHistory();
 }
 
@@ -175,6 +180,7 @@ static int brightThresholdLoc;
 static int brightExposureLoc;
 static int brightExposureTexLoc;
 static int brightAutoExposureLoc;
+static int brightHighlightProtectionLoc;
 static int brightMaxEnergyLoc;
 static int brightKneeLoc;
 static int brightSourceTexelSizeLoc;
@@ -369,6 +375,7 @@ void PostFX_Init(int width, int height)
   brightExposureLoc = PostFX_UniformLocation(brightShader, "u_exposure");
   brightExposureTexLoc = PostFX_UniformLocation(brightShader, "u_exposureTex");
   brightAutoExposureLoc = PostFX_UniformLocation(brightShader, "u_autoExposure");
+  brightHighlightProtectionLoc = PostFX_UniformLocation(brightShader, "u_highlightProtection");
   brightMaxEnergyLoc = PostFX_UniformLocation(brightShader, "u_maxEnergy");
   brightKneeLoc = PostFX_UniformLocation(brightShader, "u_knee");
   brightSourceTexelSizeLoc = PostFX_UniformLocation(brightShader, "u_sourceTexelSize");
@@ -397,6 +404,7 @@ void PostFX_Init(int width, int height)
   exposureLoc = PostFX_UniformLocation(compositeShader, "u_exposure");
   exposureTexLoc = PostFX_UniformLocation(compositeShader, "u_exposureTex");
   autoExposureLoc = PostFX_UniformLocation(compositeShader, "u_autoExposure");
+  highlightProtectionLoc = PostFX_UniformLocation(compositeShader, "u_highlightProtection");
   hueRestoreLoc = PostFX_UniformLocation(compositeShader, "u_hueRestore");
   shoulderViewLoc = PostFX_UniformLocation(compositeShader, "u_shoulderView");
   lutTexLoc = PostFX_UniformLocation(compositeShader, "u_lutTex");
@@ -453,7 +461,7 @@ void PostFX_Unload(void)
   s_taaCamera = (Camera3D){0};
   s_burstDuration = s_burstElapsed = s_burstCurrent = s_burstStrength = 0.0f;
   s_monochrome = 0.0f;
-  s_mapProfile = (PostFXMapProfile){0};
+  PostFX_ClearMapProfile();
 }
 
 void PostFX_Begin(void)
@@ -951,6 +959,7 @@ void PostFX_Draw(const PostFXConfig *config)
                    SHADER_UNIFORM_FLOAT);
     float brightAuto = brightAutoExposureLoc >= 0 && brightExposureTexLoc >= 0 && exposureTex.id != bloomTex.texture.id ? effectiveAuto : 0.0f;
     PostFX_SetUniform(brightShader, brightAutoExposureLoc, &brightAuto, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(brightShader, brightHighlightProtectionLoc, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
     PostFX_BindSampler(brightShader, brightExposureTexLoc, brightAuto > 0.0f ? exposureTex : srcTex);
     float maxEnergy = fmaxf(0.0f, PostFX_Finite(s_bloomMaxEnergy, 0.0f));
     PostFX_SetUniform(brightShader, brightMaxEnergyLoc, &maxEnergy, SHADER_UNIFORM_FLOAT);
@@ -1087,6 +1096,7 @@ void PostFX_Draw(const PostFXConfig *config)
   PostFX_SetUniform(compositeShader, exposureLoc, &exposureVal, SHADER_UNIFORM_FLOAT);
   float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useFxaa || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
   PostFX_SetUniform(compositeShader, autoExposureLoc, &compositeAuto, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(compositeShader, highlightProtectionLoc, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
   PostFX_BindSampler(compositeShader, exposureTexLoc, compositeAuto > 0.0f ? exposureTex : srcTex);
 
   float effectiveHueRestore = (s_hueRestore >= 0.0f && isfinite(s_hueRestore)) ? s_hueRestore :

@@ -352,7 +352,15 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
     if (dynamicShadow <= 0.001)
         return 0.0;
 
+#ifdef MAP_SHADOW_NEAR_PRIORITY
+    // Only valid when the dynamic pass includes all nearby static casters.
+    // The dynamic visibility has already been faded to one at its edge.
+    if (dynamicCoverage >= 1.0) return dynamicShadow;
+    float farVisibility = MapStaticShadowVisibilityLS(statLS, slope);
+    return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
+#else
     return min(dynamicShadow, MapStaticShadowVisibilityLS(statLS, slope));
+#endif
 }
 
 float MapShadowVisibilityCovLSDist(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, float camDistSqXZ, out float dynamicCoverage)

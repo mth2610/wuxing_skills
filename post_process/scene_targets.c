@@ -207,6 +207,7 @@ static int DivUp(int n, int d) { return n / d + (n % d != 0); }
 static RenderTexture2D s_bgLuma;
 static Shader s_bgLumaShader;
 static int s_bgLumaTexelLoc = -1, s_bgLumaDstTexelLoc = -1;
+static int s_bgLumaHDRLoc = -1;
 static bool s_bgLumaValid = false;
 static int s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
 static bool s_bgLumaThrottled;
@@ -220,6 +221,8 @@ static int s_expLocLuma = -1, s_expLocSize = -1, s_expLocDt = -1;
 static int s_expLocGrey = -1, s_expLocMin = -1, s_expLocDown = -1, s_expLocUp = -1;
 static bool s_exposureReady = false;
 static bool s_exposureUpdated = false;
+static int s_expMeterLoc = -1;
+static bool s_hdrMetering, s_primeExposure;
 static uint64_t s_exposureSerial;
 static int s_probeFrame = 0;
 
@@ -365,7 +368,7 @@ static bool SceneTargets_CreateSizedTargets(int width, int height)
     int lw = DivUp(width, BG_LUMA_DOWNSCALE), lh = DivUp(height, BG_LUMA_DOWNSCALE);
     if (lw < 4) lw = 4;
     if (lh < 4) lh = 4;
-    /* Preserve established luma encoding until bg_luma.fs/exposure.fs are reviewed. */
+    /* RGB remains the VFX background. Alpha can carry log luminance for the 1x1 meter. */
     s_bgLuma = LoadColorOnlyTarget(lw, lh, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     ConfigureTarget(s_bgLuma, TEXTURE_FILTER_BILINEAR);
   }
@@ -410,6 +413,7 @@ void SceneTargets_Init(int width, int height)
   if (ShaderValid(s_bgLumaShader)) {
     s_bgLumaTexelLoc = GetShaderLocation(s_bgLumaShader, "u_srcTexel");
     s_bgLumaDstTexelLoc = GetShaderLocation(s_bgLumaShader, "u_dstTexel");
+    s_bgLumaHDRLoc = GetShaderLocation(s_bgLumaShader, "u_hdrMetering");
   }
   if (ShaderValid(s_exposureShader)) {
     s_expLocLuma = GetShaderLocation(s_exposureShader, "u_lumaTex");
@@ -419,6 +423,7 @@ void SceneTargets_Init(int width, int height)
     s_expLocMin = GetShaderLocation(s_exposureShader, "u_minExposure");
     s_expLocDown = GetShaderLocation(s_exposureShader, "u_speedDown");
     s_expLocUp = GetShaderLocation(s_exposureShader, "u_speedUp");
+    s_expMeterLoc = GetShaderLocation(s_exposureShader, "u_meter");
     if (s_expLocLuma < 0 || s_expLocSize < 0) {
       UnloadShader(s_exposureShader);
       s_exposureShader = (Shader){0};
@@ -467,6 +472,7 @@ void SceneTargets_Unload(void)
   s_cameraDepthShaderTried = false;
   s_bgLumaShader = s_exposureShader = depthCopyShader = (Shader){0};
   s_exposureReady = s_exposureUpdated = false;
+  s_primeExposure = s_hdrMetering;
   s_exposureCur = 0;
   s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
   s_sceneSnapshotRequested = s_depthRequested = false;
@@ -736,6 +742,10 @@ void SceneTargets_CaptureBackgroundLuma(void)
 
   SceneTargets_BeginAuxTarget(s_bgLuma);
   BeginShaderMode(s_bgLumaShader);
+  if (s_bgLumaHDRLoc >= 0) {
+    const float hdr = s_hdrMetering && s_expMeterLoc >= 0 ? 1.0f : 0.0f;
+    SetShaderValue(s_bgLumaShader, s_bgLumaHDRLoc, &hdr, SHADER_UNIFORM_FLOAT);
+  }
   if (s_bgLumaTexelLoc >= 0)
   {
     float texel[2] = {1.0f / (float)sw, 1.0f / (float)sh};
@@ -766,6 +776,22 @@ Texture2D SceneTargets_GetBackgroundLuma(void)
   return s_bgLumaValid && s_frameSerial - s_lumaSerial <= 1u ? s_bgLuma.texture : (Texture2D){0};
 }
 
+static void SceneTargets_PrimeExposure(void)
+{
+  s_primeExposure = true;
+  s_exposureUpdated = false;
+  s_exposureAccumDt = 0.0f;
+  s_bgLumaValid = s_bgLumaThrottled = false;
+  s_forceLuma = true;
+}
+
+void SceneTargets_SetHDRMetering(bool enabled)
+{
+  if (s_hdrMetering == enabled) return;
+  s_hdrMetering = enabled;
+  SceneTargets_PrimeExposure();
+}
+
 void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
                                  float speedDown, float speedUp)
 {
@@ -773,7 +799,8 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
       !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
   if (s_exposureUpdated && s_exposureSerial == s_frameSerial) return;
   if (s_frameSerial - s_lumaSerial > 1u) return;
-  if (!isfinite(dt) || dt <= 0.0f || !isfinite(targetGrey) || targetGrey <= 0.0f ||
+  if (!isfinite(dt) || dt < 0.0f || (dt == 0.0f && !s_primeExposure) ||
+      !isfinite(targetGrey) || targetGrey <= 0.0f ||
       !isfinite(minExposure) || !isfinite(speedDown) || !isfinite(speedUp)) return;
   minExposure = fmaxf(0.0f, fminf(1.0f, minExposure));
   speedDown = fmaxf(0.0f, speedDown);
@@ -792,6 +819,11 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
 
   SceneTargets_BeginAuxTarget(s_exposure[dst]);
   BeginShaderMode(s_exposureShader);
+  if (s_expMeterLoc >= 0) {
+    const float meter[2] = {s_hdrMetering && s_bgLumaHDRLoc >= 0 ? 1.0f : 0.0f,
+                            s_primeExposure ? 1.0f : 0.0f};
+    SetShaderValue(s_exposureShader, s_expMeterLoc, meter, SHADER_UNIFORM_VEC2);
+  }
   float sz[2] = {(float)s_bgLuma.texture.width, (float)s_bgLuma.texture.height};
   if (s_expLocLuma >= 0)
     SetShaderValueTexture(s_exposureShader, s_expLocLuma, s_bgLuma.texture);
@@ -817,6 +849,7 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
   SceneTargets_EndAuxTarget();
 
   s_exposureCur = dst;
+  s_primeExposure = false;
   s_exposureUpdated = true;
   s_exposureSerial = s_frameSerial;
 }
@@ -969,6 +1002,10 @@ bool SceneTargets_SetDepthCamera(const SceneDepthCamera *value)
   if (!isfinite(c->position.x)||!isfinite(c->position.y)||!isfinite(c->position.z)||
       !isfinite(c->target.x)||!isfinite(c->target.y)||!isfinite(c->target.z)||
       !isfinite(c->up.x)||!isfinite(c->up.y)||!isfinite(c->up.z)||!isfinite(c->fovy)||c->fovy<=0) return false;
+  // Use consecutive scene cameras even when no depth consumer requested a snapshot.
+  if (s_hdrMetering && s_sceneCamera.camera.fovy > 0.0f &&
+      SceneTargets_CameraCut(value, &s_sceneCamera))
+    SceneTargets_PrimeExposure();
   s_sceneCamera=*value; s_sceneCameraValid=true;
   s_softReprojectionMode=0;
   if (s_depthValid && s_frameSerial - s_depthSerial == 1u) {
@@ -1022,6 +1059,10 @@ void SceneTargets_InvalidateDepthHistory(void)
 void SceneTargets_InvalidateViewHistory(void)
 {
   SceneTargets_InvalidateDepthHistory();
+  if (s_hdrMetering) {
+    SceneTargets_PrimeExposure();
+    return;
+  }
   // Do not expose another map's background contrast to new effects. Keep the
   // exposure adaptation value itself, but require fresh metering.
   s_bgLumaValid = false;

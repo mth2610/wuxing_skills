@@ -6,6 +6,7 @@
 #include "story/story_novel.h"
 
 #include <math.h>
+#include "raymath.h"
 
 enum { MIN_X = -81, MIN_Z = -98, COLS = 328, ROWS = 322, CELL_COUNT = COLS * ROWS };
 static const float kStep = 0.5f;
@@ -22,6 +23,8 @@ static int s_reloadedAt;
 static unsigned s_captured;
 static const char *s_capture;
 static int s_ticks;
+static Camera3D s_gameCamera;
+static unsigned s_beats;
 
 static float Distance(Vector3 a, Vector3 b)
 {
@@ -123,12 +126,57 @@ static BaiDauVerifyResult Fail(BaiDauEpisodeView view, const char *reason)
     return BAI_DAU_VERIFY_FAILED;
 }
 
-BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
+// Match the episode's fixed movement step while keeping simulation outside
+// the chapter. Normal controller input is exercised by the separate replay.
+static bool AdvanceTick(Camera3D *camera, Vector3 *player, BaiDauEpisodeInput input)
+{
+    if (!player) {
+        BaiDauEpisode_Advance(camera, kTick, input);
+        return true;
+    }
+    BaiDauEpisodeView before = BaiDauEpisode_GetView();
+    *player = before.player;
+    if (!before.inScene) {
+        player->x += input.move.x * 4.6f * kTick;
+        player->z += input.move.y * 4.6f * kTick;
+        BaiDau_ClampPlayer(player);
+        float ground = MapManager_GetGroundHeightAt(player->x, player->z);
+        MapManager_ResolveCollision(player, 0.22f, 0.18f, &ground);
+        player->y = ground;
+        Vector3 offset = Vector3Subtract(*player, before.player);
+        s_gameCamera.position = Vector3Add(s_gameCamera.position, offset);
+        s_gameCamera.target = Vector3Add(s_gameCamera.target, offset);
+        *camera = s_gameCamera;
+    }
+    if (input.interact) {
+        if (!BaiDauEpisode_RequestOpenWorldInteract(*player)) return false;
+        input.interact = false;
+    }
+    if (input.skip) {
+        BaiDauEpisode_SkipScene();
+        input.skip = false;
+    }
+    BaiDauEpisode_AdvanceOpenWorld(camera, player, input, kTick);
+    if (BaiDauEpisode_IsSceneActive()) {
+        float distance = Vector3Distance(camera->target, camera->position);
+        return isfinite(distance) && distance > 0.1f && camera->fovy > 0.0f && camera->fovy < 180.0f;
+    }
+    return Vector3Distance(camera->position, s_gameCamera.position) < 0.001f &&
+           Vector3Distance(camera->target, s_gameCamera.target) < 0.001f &&
+           camera->fovy == s_gameCamera.fovy && camera->projection == s_gameCamera.projection;
+}
+
+static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, const char *savePath)
 {
     for (int i = 0; i < 32; ++i) {
         BaiDauEpisodeView view = BaiDauEpisode_GetView();
+        if (view.beatNumber >= 1 && view.beatNumber <= 11)
+            s_beats |= 1u << (view.beatNumber - 1);
         if (++s_ticks > 60 * 510) return Fail(view, "walkthrough timed out");
         if (!(s_captured & (1u << 8))) {
+            if (!savePath || !savePath[0] || view.beatNumber != 1)
+                return Fail(view, "walkthrough requires a fresh scratch save");
+            s_gameCamera = *camera;
             Vector3 approach = BaiDau_GetLamKinhEntrance();
             float ridge = MapManager_GetGroundHeightAt(-1800.0f, -690.0f);
             if (!LamKinh_HasElevation() || approach.x < 2500.0f || approach.x > 3500.0f ||
@@ -152,17 +200,19 @@ BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
             if (!view.complete || !view.hasTechnique || !view.hasCompanion || view.pay != 20 ||
                 StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_ERASED ||
                 StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_FADING ||
-                s_captured != 511u) {
+                s_captured != 511u || s_beats != 0x7ffu) {
                 return Fail(view, "wrong final checkpoint, memory or capture state");
             }
-            BaiDauEpisode_Advance(camera, kTick, (BaiDauEpisodeInput){.move = {1, 0}});
+            if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){.move = {1, 0}}))
+                return Fail(view, "invalid final exploration camera");
             if (Distance(view.player, BaiDauEpisode_GetView().player) < 0.02f)
                 return Fail(view, "free exploration unavailable after finale");
             TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 11 beats, four reloads, 20 dong, free exploration and 9 captures passed");
             return BAI_DAU_VERIFY_PASSED;
         }
         if (view.beatNumber == 1 && !(s_captured & 1u)) {
-            BaiDauEpisode_Advance(camera, kTick, (BaiDauEpisodeInput){0});
+            if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){0}))
+                return Fail(view, "initial camera changed");
             Capture(0, "01-cake-yard.png");
             return BAI_DAU_VERIFY_RUNNING;
         }
@@ -176,6 +226,12 @@ BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
                 resumed.hasCompanion != (resumed.beatNumber >= 8) ||
                 resumed.pay != (resumed.beatNumber >= 11 ? 20 : 0)) {
                 return Fail(resumed, "wrong resumed beat or rewards");
+            }
+            if (player) {
+                Vector3 offset = Vector3Subtract(resumed.player, *player);
+                s_gameCamera.position = Vector3Add(s_gameCamera.position, offset);
+                s_gameCamera.target = Vector3Add(s_gameCamera.target, offset);
+                *player = resumed.player;
             }
             s_lastObjective = -1;
             continue;
@@ -224,9 +280,21 @@ BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
                 input.interact = true;
             }
         }
-        BaiDauEpisode_Advance(camera, kTick, input);
+        if (!AdvanceTick(camera, player, input))
+            return Fail(view, "open-world prompt or camera handoff failed");
     }
     return BAI_DAU_VERIFY_RUNNING;
+}
+
+BaiDauVerifyResult BaiDauVerify_Advance(Camera3D *camera, const char *savePath)
+{
+    return AdvanceWalkthrough(camera, NULL, savePath);
+}
+
+BaiDauVerifyResult BaiDauVerify_AdvanceOpenWorld(Camera3D *camera, Vector3 *player, const char *savePath)
+{
+    if (!camera || !player) return BAI_DAU_VERIFY_FAILED;
+    return AdvanceWalkthrough(camera, player, savePath);
 }
 
 const char *BaiDauVerify_TakeCapture(void)

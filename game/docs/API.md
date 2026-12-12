@@ -45,7 +45,17 @@ void GameScreen_SetBenchmarkReplay(bool enabled);
 Set the replay option before `GameScreen_Init`. In `game_screen.c`, offline
 Explore uses scripted idle, traversal, camera orbit and combat inputs after the
 intro. The benchmark loop in `main.c` supplies a fixed raw delta and records
-wall-clock frame times.
+wall-clock frame times. In Lam Kinh the replay walks west from the bakery
+and back, then cycles punch, palm and kick without advancing story prompts.
+
+For `--bai-dau-verify <new-directory>`, call
+`BaiDauVerify_AdvanceOpenWorld(camera, &player.position, savePath)` from
+`game/tests/bai_dau_walkthrough.h` after the chapter enters `GAME_FIGHTING`.
+Use the same fresh save path for the chapter and verifier. Each call advances
+up to 32 fixed ticks using simulated movement, map collisions and the episode
+interaction API. After drawing, `BaiDauVerify_TakeCapture()` consumes the
+pending PNG filename or returns NULL. Stop when the result leaves
+`BAI_DAU_VERIFY_RUNNING`.
 
 ### 2b. GAME_MODE_TEAM_BATTLE (Phase A3 — PvP 1v1 → 4v4)
 
@@ -141,6 +151,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | Lam Kinh replay and Open World walkthrough | `game_screen.c`, `tests/bai_dau_walkthrough.h/.c`, `main.c` | Ground-truth |
 | 2026-12-06 | Antigravity | Exported `GameScreen_CycleTargetFPS` for Open World `Tiện Ích` drawer | `game/game_screen.h/.c` | Ground-truth |
 | 2026-12-01 | Codex | Target-dependent wardrobe preparation | `game_screen.c` | Ground-truth |
 | 2026-12-01 | Codex | Gameplay render preparation and frame cap | `game_screen.c`, `main.c` | Ground-truth |

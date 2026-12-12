@@ -51,6 +51,8 @@ MapSkyDome MapProp_CreateSkyDome(void)
     sky.skyLoc = GetShaderLocation(sky.shader, "u_skyAmbient");
     sky.hazeLoc = GetShaderLocation(sky.shader, "u_hazeColor");
     sky.colorLoc = GetShaderLocation(sky.shader, "u_sunColor");
+    sky.nightLoc = GetShaderLocation(sky.shader, "u_nightFactor");
+    sky.moonLoc = GetShaderLocation(sky.shader, "u_moonVisibility");
     sky.ready = (sky.shader.id != 0 && sky.sunLoc >= 0 && sky.skyLoc >= 0 &&
                  sky.hazeLoc >= 0 && sky.colorLoc >= 0);
     if (sky.model.materialCount > 0)
@@ -83,20 +85,12 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
     SetShaderValue(sky->shader, sky->skyLoc, skyRGB, SHADER_UNIFORM_VEC3);
     SetShaderValue(sky->shader, sky->hazeLoc, hazeRGB, SHADER_UNIFORM_VEC3);
     SetShaderValue(sky->shader, sky->colorLoc, sunRGB, SHADER_UNIFORM_VEC3);
-    {
-        static unsigned int s_nightShaderId = 0;
-        static int s_nightLoc = -1;
-        if (s_nightShaderId != sky->shader.id)
-        {
-            s_nightLoc = GetShaderLocation(sky->shader, "u_nightFactor");
-            s_nightShaderId = sky->shader.id;
-        }
-        if (s_nightLoc >= 0)
-        {
-            float nf = Environment_GetNightFactor();
-            SetShaderValue(sky->shader, s_nightLoc, &nf, SHADER_UNIFORM_FLOAT);
-        }
-    }
+    const float night = fmaxf(Environment_GetNightFactor(), sky->nightFloor);
+    const float moon = 1.0f - Clamp(sky->moonOcclusion, 0.0f, 1.0f);
+    if (sky->nightLoc >= 0)
+        SetShaderValue(sky->shader, sky->nightLoc, &night, SHADER_UNIFORM_FLOAT);
+    if (sky->moonLoc >= 0)
+        SetShaderValue(sky->shader, sky->moonLoc, &moon, SHADER_UNIFORM_FLOAT);
     DrawModel(sky->model, camera.position, 50.0f, WHITE);
     rlDrawRenderBatchActive();
     EndShaderMode();

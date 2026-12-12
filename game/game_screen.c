@@ -687,7 +687,9 @@ static PlayerIntent BenchmarkReplay_ReadIntent(Vector3 playerPosition)
     if (frame >= 60 && frame < 180)
     {
         // Out-and-back along one axis, with a continuous render-camera orbit.
-        intent.moveDir.x = frame < 120 ? 1.0f : -1.0f;
+        // Leave the bakery along the yard, away from the wall to the east.
+        const float direction = GameScreen_IsExploreLamKinh() ? -1.0f : 1.0f;
+        intent.moveDir.x = frame < 120 ? direction : -direction;
         s_camAngle = sinf((float)(frame - 60) * (PI / 120.0f)) * 0.8f;
     }
     else
@@ -696,7 +698,12 @@ static PlayerIntent BenchmarkReplay_ReadIntent(Vector3 playerPosition)
         if (frame >= 180)
         {
             const int attackFrame = frame - 180;
-            if (attackFrame % 90 == 0)
+            if (GameScreen_IsExploreLamKinh()) {
+                // The opening chapter uses unarmed actions without equipped spells.
+                static const int actions[] = { BASIC_ATTACK_PUNCH, BASIC_ATTACK_PALM, BASIC_ATTACK_KICK };
+                if (attackFrame % 45 == 0)
+                    intent.basicAttack = actions[(attackFrame / 45) % 3] + 1;
+            } else if (attackFrame % 90 == 0)
                 intent.castSkillSlot = (attackFrame / 90) % 3;
             else if (attackFrame % 45 == 0)
                 intent.basicAttack = BASIC_ATTACK_PUNCH + 1;
@@ -919,6 +926,10 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             }
             else if (lamKinh)
             {
+                if (s_benchmarkReplay) {
+                    SetRandomSeed(20260814u);
+                    srand(20260814u);
+                }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
                 const char *savePath = s_chapterSavePath[0] ? s_chapterSavePath : NULL;
                 if (!mapName || strcmp(mapName, "LAM_KINH") != 0 || !BaiDauEpisode_Init(savePath)) {
@@ -1639,12 +1650,12 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     }
 
     const bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
-    const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE && !lamKinh &&
+    const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE &&
                         Net_GetMode() == NET_MODE_OFF;
     PlayerIntent intent = {.castSkillSlot = -1};
     if (replay)
     {
-        if (s_state == GAME_FIGHTING)
+        if (s_state == GAME_FIGHTING && !chapterScene)
             intent = BenchmarkReplay_ReadIntent(player->position);
     }
     else if (!chapterScene)
@@ -2183,14 +2194,14 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         BaiDauEpisodeView previousChapter = BaiDauEpisode_GetView();
         BaiDauEpisodeInput actions = {0};
         if (s_state == GAME_FIGHTING && !owModalBlocked && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
-            bool touchInteract = OW_ConsumeTouchInteractRequest();
-            if ((IsKeyPressed(KEY_F) || touchInteract) && !OWNpc_TryInteract(player))
+            bool touchInteract = !replay && OW_ConsumeTouchInteractRequest();
+            if (!replay && (IsKeyPressed(KEY_F) || touchInteract) && !OWNpc_TryInteract(player))
                 OWStory_TryInteractStele(player);
             actions.move = intent.moveDir;
-            actions.guard = intent.parry || IsKeyDown(KEY_F) || s_gameTouchInput.dodgeHeld;
-            actions.punch = intent.basicAttack == BASIC_ATTACK_PUNCH + 1 || IsKeyPressed(KEY_Z);
-            actions.palm = intent.basicAttack == BASIC_ATTACK_PALM + 1 || IsKeyPressed(KEY_X) || s_gameTouchInput.skillPressed[0];
-            actions.kick = intent.basicAttack == BASIC_ATTACK_KICK + 1 || IsKeyPressed(KEY_C) || s_gameTouchInput.skillPressed[1];
+            actions.guard = intent.parry || (!replay && (IsKeyDown(KEY_F) || s_gameTouchInput.dodgeHeld));
+            actions.punch = intent.basicAttack == BASIC_ATTACK_PUNCH + 1 || (!replay && IsKeyPressed(KEY_Z));
+            actions.palm = intent.basicAttack == BASIC_ATTACK_PALM + 1 || (!replay && (IsKeyPressed(KEY_X) || s_gameTouchInput.skillPressed[0]));
+            actions.kick = intent.basicAttack == BASIC_ATTACK_KICK + 1 || (!replay && (IsKeyPressed(KEY_C) || s_gameTouchInput.skillPressed[1]));
             if (actions.punch || actions.palm || actions.kick) {
                 CharacterAnimSlot attack = actions.kick ? CHAR_ANIM_KICK : actions.palm ? CHAR_ANIM_PALM : CHAR_ANIM_PUNCH;
                 if (!player->anim.oneShotActive) {

@@ -57,6 +57,7 @@
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
 #include "game/bai_dau_episode.h"
+#include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
 #include "sandbox/auto_test_cases.h"
 #include "sandbox/visual_verify.h"
@@ -585,6 +586,9 @@ int main(int argc, char **argv) {
   bool        netHostOnline   = false;  // --host-online (EOS, prints join code)
   const char *netJoinCode     = NULL;   // --join-online <code>
   bool        baiDauRequested = false;
+  const char *verifyDir = NULL;
+  char verifySave[1024];
+  BaiDauVerifyResult storyResult = BAI_DAU_VERIFY_RUNNING;
   const char *baiDauSavePath = "assets/saves/bai_dau_episode_1.sav";
   int         exploreRealmArg = -1;     // --explore-realm <0..4>
   int         exploreMaxFrames= 0;      // --explore-frames <N> (0 = interactive)
@@ -601,6 +605,14 @@ int main(int argc, char **argv) {
           netJoinCode = argv[++i];
       else if (strcmp(argv[i], "--bai-dau") == 0)
           baiDauRequested = true;
+      else if (strcmp(argv[i], "--bai-dau-verify") == 0) {
+          if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
+              fprintf(stderr, "--bai-dau-verify requires a new output directory.\n");
+              return 2;
+          }
+          verifyDir = argv[++i];
+          baiDauRequested = true;
+      }
       else if (strcmp(argv[i], "--bai-dau-save") == 0) {
           if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
               fprintf(stderr, "--bai-dau-save requires a file path.\n");
@@ -693,7 +705,7 @@ int main(int argc, char **argv) {
   }
 
   const bool benchmarkGameplay = benchmarkVisible && !renderVFXMode &&
-      exploreRealmArg >= 0 && exploreRealmArg < 5 &&
+      (baiDauRequested || (exploreRealmArg >= 0 && exploreRealmArg < 5)) &&
       (exploreMaxFrames > 0 || benchmarkSeconds > 0.0);
   if (benchmarkSeconds > 0.0 && !benchmarkVisible) {
       fprintf(stderr, "--benchmark-seconds requires --benchmark-visible.\n");
@@ -705,7 +717,7 @@ int main(int argc, char **argv) {
       return 2;
   }
   if (benchmarkVisible && !renderVFXMode && !benchmarkGameplay) {
-      fprintf(stderr, "--benchmark-visible requires a fixture or --explore-realm <0..4> with --explore-frames or --benchmark-seconds.\n");
+      fprintf(stderr, "--benchmark-visible requires a fixture, --bai-dau or --explore-realm <0..4> with --explore-frames or --benchmark-seconds.\n");
       return 2;
   }
   if (benchmarkReplay && !benchmarkGameplay) {
@@ -754,7 +766,17 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Gameplay benchmarks require the normal game loop.\n");
       return 2;
   }
-  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode;
+  if (verifyDir) {
+      if (benchmarkVisible || exploreMaxFrames || customMapName ||
+          strlen(verifyDir) > sizeof(verifySave) - 64 || DirectoryExists(verifyDir) ||
+          FileExists(verifyDir) || MakeDirectory(verifyDir) != 0) {
+          fprintf(stderr, "Story verification requires a fresh directory and an exclusive run.\n");
+          return 2;
+      }
+      snprintf(verifySave, sizeof(verifySave), "%s/episode.sav", verifyDir);
+      baiDauSavePath = verifySave;
+  }
+  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL;
 
   unsigned int configFlags = 0;
   if (headlessMode && !benchmarkVisible) {
@@ -1182,7 +1204,9 @@ int main(int argc, char **argv) {
     }
   }
   if (baiDauRequested) {
-      GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+      // Offline benchmarks must never read or advance the player’s chapter.
+      GameScreen_SetExploreLamKinh(true, benchmarkGameplay ? NULL : baiDauSavePath);
+      GameScreen_SetBenchmarkReplay(benchmarkReplay);
       GameScreen_SetMode(GAME_MODE_EXPLORE);
       GameScreen_Init(&player);
       currentScreen = SCREEN_GAME;
@@ -1206,6 +1230,20 @@ int main(int argc, char **argv) {
       }
       player.position  = captureOrigin;
       player.position.y = MapManager_GetGroundHeightAt(player.position.x, player.position.z);
+      const char *phase = getenv("WUXING_BAI_DAU_PHASE");
+      const char *active = MapManager_GetName(MapManager_GetActiveIndex());
+      if (active && strcmp(active, "LAM_KINH") == 0) {
+          if (phase && (phase[0] < '0' || phase[0] > '6' || phase[1])) {
+              fprintf(stderr, "WUXING_BAI_DAU_PHASE requires 0..6.\n");
+              CloseWindow();
+              return 2;
+          }
+          if (phase) BaiDau_SetStoryLighting(phase[0] - '0');
+          // An exterior camera often aims through the doorway. Treat its
+          // target as a cutaway only for explicit interior captures.
+          if (getenv("WUXING_BAI_DAU_INTERIOR")) BaiDau_SetInteriorFocus(player.position);
+          TraceLog(LOG_INFO, "LAM_KINH_CAPTURE: phase=%d", phase ? phase[0] - '0' : 1);
+      }
       if (captureGuide) {
           VFXTest_SetRenderTarget(999, player.position); // rendered background plate + character
           CastEnvironmentGuide(player.position, s_vfxPlayerYaw);
@@ -1314,7 +1352,7 @@ int main(int argc, char **argv) {
     // so every capture landed on a different animation phase. Publishing the raw
     // delta through TimeFX is what makes the pin actually reach them; see
     // TimeFX_RawDelta in core/time_fx.h.
-    const bool headlessFixedStep = (autoTestMode || visualVerifyMode || renderVFXMode);
+    const bool headlessFixedStep = headlessMode;
     float rawDt = (headlessFixedStep || benchmarkReplay) ? (1.0f / 60.0f) : GetFrameTime();
     if (!headlessFixedStep) GfxQuality_UpdateAuto(GetFrameTime());
     GfxQuality resolvedQuality = GfxQuality_Get();
@@ -1988,7 +2026,10 @@ int main(int argc, char **argv) {
                          GameScreen_GetState() == GAME_FIGHTING)
                             ? MUS_COMBAT_INTENSE
                             : MUS_ARENA_NIGHT);
-        GameScreen_Update(&player, &camera, dt);
+        if (verifyDir && GameScreen_GetState() == GAME_FIGHTING && BaiDauEpisode_IsActive()) {
+            storyResult = BaiDauVerify_AdvanceOpenWorld(&camera, &player.position, baiDauSavePath);
+            Entity_SetPosition(player.agentId, player.position);
+        } else GameScreen_Update(&player, &camera, dt);
         if (benchmarkGameplay && exploreFrame == 0) {
             TraceLog(LOG_INFO, "GAMEPLAY_BENCHMARK: realm=%d map=%s scale=%d size=%dx%d quality=%d msaa=%d replay=%d start=%d frames=%d fps_cap=%d seconds=%.3f",
                      exploreRealmArg, MapManager_GetName(MapManager_GetActiveIndex()), MapManager_GetScaleMode(),
@@ -2342,6 +2383,11 @@ int main(int argc, char **argv) {
     //      every other frame misses the deadline — judder at a 16 ms average.
     // Both are temporal artifacts, and the ms it saved is available from resolution instead, which
     // is a purely spatial trade. Do not re-introduce it without solving the update rate.
+    // Establish this frame's caster focus and finish the static pass before
+    // dynamic shadows. Neither pass may interrupt the HDR scene target.
+    const char *activeMapName = MapManager_GetName(MapManager_GetActiveIndex());
+    if (activeMapName && strcmp(activeMapName, "LAM_KINH") == 0)
+        LamKinh_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");
@@ -2460,9 +2506,6 @@ int main(int argc, char **argv) {
         // paints over ClearBackground, so clearing alone leaves the same dark
         // sky and the test silently measures nothing.
         if (benchmarkVisible) profileMapDrawSeconds = GetTime();
-        const char *activeMapName = MapManager_GetName(MapManager_GetActiveIndex());
-        if (activeMapName && strcmp(activeMapName, "LAM_KINH") == 0)
-            LamKinh_PrepareFrame(camera);
         MapManager_DrawActive();
         if (benchmarkVisible) profileMapDrawSeconds = GetTime() - profileMapDrawSeconds;
         Net_PumpSubFrame();
@@ -2793,6 +2836,21 @@ int main(int argc, char **argv) {
     const float submitMs = (float)((GetTime() - frameClockStart) * 1000.0);
     PASS_MARK("frame_end");
     EndDrawing();
+    if (verifyDir) {
+        const char *shot = BaiDauVerify_TakeCapture();
+        if (shot) {
+            char path[1024];
+            snprintf(path, sizeof(path), "%s/%s", verifyDir, shot);
+            Image image = LoadImageFromScreen();
+            captureExportFailed = !ExportImage(image, path);
+            UnloadImage(image);
+        }
+        if (captureExportFailed || storyResult != BAI_DAU_VERIFY_RUNNING) break;
+        if (++exploreFrame >= 2400) {
+            TraceLog(LOG_ERROR, "BAI_DAU_VERIFY timed out at beat %d", BaiDauEpisode_GetView().beatNumber);
+            break;
+        }
+    }
     if (renderVFXMode && recordVFXFrames > 0 && renderVFXFrame == renderVFXWarmup && !VFXRecorder_IsRecording()) {
         if (!VFXRecorder_Start(renderVFXOut, recordVFXFps)) {
             captureExportFailed = true;
@@ -2913,7 +2971,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  int exitCode = captureExportFailed ? 1 : 0;
+  int exitCode = (captureExportFailed || (verifyDir && storyResult != BAI_DAU_VERIFY_PASSED)) ? 1 : 0;
   if (autoTestMode) {
       AutoTest_PrintSummary();
       exitCode = AutoTest_GetExitCode();
