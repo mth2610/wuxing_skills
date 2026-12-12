@@ -286,10 +286,10 @@ void main() {
             float heightCoeff = exp(-u_heightFalloff*max(samplePos.y-u_baseAltitude,0.0));
             float layer = 0.0;
             if (u_sigmoidEnabled > 0.5) {
-                float diff = (samplePos.y-u_sigmoidParams.x)/max(u_sigmoidParams.y,0.001);
-                layer = u_sigmoidParams.z/(1.0+diff*diff);
+                layer = FogMeanLayerDensity(rayOrigin.y + rayDir.y * t0,
+                                            rayOrigin.y + rayDir.y * t1, u_sigmoidParams);
             }
-            float rawGlobalDen = globalDensity*(heightCoeff+layer)*fade;
+            float rawGlobalDen = (globalDensity * heightCoeff + frameFade * layer) * fade;
             float carvedGlobalDen = u_carverCount > 0 ? FogApplyCarvers(samplePos, rawGlobalDen) : rawGlobalDen;
             globalTau = carvedGlobalDen * stepSize;
         }

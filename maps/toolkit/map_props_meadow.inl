@@ -714,6 +714,14 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             leanFactor *= 0.78f;
             droopFactor *= 0.45f;
         }
+        else if (style.growthForm == MAP_MEADOW_GROWTH_FINE_GRASS)
+        {
+            // Keep the crown upright. The dry outer blades bow further
+            // than new shoots, without folding back down to the root.
+            leanFactor = 0.19f + 0.40f * diskFrac + 0.21f * bHash;
+            droopFactor = 0.055f + 0.18f * diskFrac + 0.08f * bHash3;
+            lengthScale *= 0.82f + 0.30f * bHash3;
+        }
 
         height = clump->height * lengthScale * 1.05f;
         float baseWidth = fmaxf(0.014f, clump->radius * style.bladeWidthScale * widthScaleVal);

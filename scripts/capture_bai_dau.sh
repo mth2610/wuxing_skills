@@ -4,7 +4,13 @@ set -euo pipefail
 out=${1:-/tmp/bai_dau}
 mkdir -p "$out"
 shift || true
-export WUXING_TUNING=none WUXING_MAP_SCALE=open_world WUXING_GFX_QUALITY=3
+export WUXING_TUNING=none WUXING_MAP_SCALE=open_world
+export WUXING_GFX_QUALITY=${WUXING_BAI_DAU_QUALITY:-3}
+case "$WUXING_GFX_QUALITY" in
+    3) static_size=2048 ;;
+    4) static_size=4096 ;;
+    *) echo "WUXING_BAI_DAU_QUALITY must be 3 (High) or 4 (Ultra)" >&2; exit 2 ;;
+esac
 capture() {
     local name=$1 phase=$2 eye=$3 target=$4 size=${5:-1280,720} debug=${6:-0}
     if [[ -n "$filter" && " $filter " != *" $name "* ]]; then return; fi
@@ -15,8 +21,17 @@ capture() {
        --map LAM_KINH --render-vfx 999 --warmup 40 --size "$size" --origin "$target" \
        --eye "$eye" --target "$target" --out "$out/$name.png" >"$log" 2>&1
     grep -q "LAM_KINH_CAPTURE: phase=$phase" "$log"
-    grep -q "CAPTURE: visible=0 render=${size/,/x} quality=3" "$log"
+    grep -q "CAPTURE: visible=0 render=${size/,/x} quality=$WUXING_GFX_QUALITY" "$log"
     grep -q 'shadow=1 output=' "$log"
+    if [[ -z "${WUXING_SHADOW_RES:-}" ]]; then
+        grep -q 'ENV_SHADOW: ready, 2048x2048 capture target' "$log"
+    fi
+    if [[ -z "${WUXING_SHADOW_STATIC_RES:-}" ]]; then
+        grep -q "ENV_SHADOW: static cache captured .* (${static_size}x${static_size})" "$log"
+    fi
+    if [[ "${WUXING_GTAO:-1}" != 0 ]]; then
+        grep -Eq 'GTAO: [0-9]+x[0-9]+ linear depth grid' "$log"
+    fi
     grep -q 'simulation_frame=40' "$log"
     if [[ "$name" == fallback ]]; then
         grep -q 'regional elevation unavailable' "$log"
@@ -61,7 +76,7 @@ if [[ " $filter " == *" benchmark "* ]]; then
           --benchmark-seconds 60 --profile-start-frame 90 --size 1280,720 \
           --origin 17,2,-18 --eye 31,7,-5 --target 17,2,-18 \
           --out "$out/courtyard$i.png" >"$out/courtyard$i.log" 2>&1
-        grep -q "CAPTURE: visible=1 render=1280x720 quality=3" "$out/courtyard$i.log"
+        grep -q "CAPTURE: visible=1 render=1280x720 quality=$WUXING_GFX_QUALITY" "$out/courtyard$i.log"
     done
     python3 scripts/summarize_frame_profile.py --metric delivered "$out"/courtyard[123].log
 fi
@@ -71,12 +86,20 @@ if [[ " $filter " == *" walkthrough "* ]]; then
     WUXING_BAI_DAU_PHASE=1 ./build/wuxing --bai-dau-verify "$out/episode" --size 1280,720 >"$out/episode.log" 2>&1
 fi
 if [[ " $filter " == *" controls "* ]]; then
-    for map in PHU_QUOC SONG_QUAO MAU_SON LY_SON NINH_THUAN; do
+    # Each DEM has its own playable centre. The small arena's default
+    # camera sees only sky or the cloud deck on these landscapes.
+    while read -r map target eye; do
         printf 'Control %s\n' "$map"
         WUXING_MAP_SCALE=moba ./build/wuxing --map "$map" --render-vfx 999 \
-          --warmup 40 --size 640,360 --origin 6,0,4.4 --eye 11,3,10 --target 6,1,4.4 \
+          --warmup 40 --size 640,360 --origin "$target" --eye "$eye" --target "$target" \
           --out "$out/$map.png" >"$out/$map.log" 2>&1
         grep -q "CAPTURE: map=$map " "$out/$map.log"
         if grep -E '^ERROR:|^WARNING: SHADER:' "$out/$map.log"; then exit 1; fi
-    done
+    done <<'VIEWS'
+PHU_QUOC 97.22,1,144 118,15,162
+SONG_QUAO 94,5.35,150 104,12,162
+MAU_SON 135,3.5,112.5 152,14,132
+LY_SON 144,3,105 162,13,124
+NINH_THUAN 94.1,1,150 104,9.5,162
+VIEWS
 fi

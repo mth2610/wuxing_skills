@@ -6,6 +6,7 @@ uniform sampler2D u_cloudNoise;
 uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
+uniform vec3 u_groundBounceTint;
 uniform vec3 u_viewPos;
 uniform vec4 u_sssParams;
 uniform vec4 colDiffuse;
@@ -181,17 +182,14 @@ vec3 NatureShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     vec3 subsurfaceColor = mix(foliageSSS, petalSSS, bloomMask);
 
     float shadow = FoliageShadowVisibility(lightSpace, staticLightSpace, n, lightDir, worldPosition, distToCam);
-    float cloudVis = 0.92;
-    if (shadow > 0.001 && distSq < 900.0) {
-        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, worldPosition), 0.92, FastRamp(576.0, 900.0, distSq));
-    }
+    float cloudVis = Environment_CloudVisibility(u_cloudNoise, worldPosition);
 
     float invH = 1.0 - hNorm;
     float canopyExtinction = clamp(1.0 / (1.0 + 0.95 * invH + 0.50 * invH * invH), 0.62, 1.0);
 
     float skyWeight = n.y * 0.5 + 0.5;
     vec3 skyAmbient = clamp(u_ambientColor * vec3(1.25, 1.25, 1.35), 0.0, 1.0);
-    vec3 groundBounce = clamp(u_ambientColor * vec3(0.55, 0.45, 0.40), 0.0, 1.0);
+    vec3 groundBounce = clamp(u_ambientColor * u_groundBounceTint, 0.0, 1.0);
 
     float cupCavity = mix(0.54, 1.0, FastRamp(0.58, 0.94, hNorm)) * (1.0 - centerRib * 0.18 * bloomMask);
     vec3 ambientFloor = mix(groundBounce, skyAmbient, skyWeight) * mix(1.0, cupCavity, bloomMask);
@@ -379,7 +377,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     baseColor = mix(baseColor, distantCanopyTone, distRootLift * (1.0 - h) * 0.35);
 
     vec3 skyAmbient = clamp(u_ambientColor * vec3(1.20, 1.24, 1.38), 0.0, 1.0);
-    vec3 groundBounce = clamp(u_ambientColor * mix(vec3(0.58, 0.50, 0.42), vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
+    vec3 groundBounce = clamp(u_ambientColor * mix(u_groundBounceTint, vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
     vec3 bounceOffset = mix(mix(vec3(0.042, 0.068, 0.032), vec3(0.052, 0.042, 0.026), dryness),
                             vec3(0.042, 0.048, 0.058), frostNeutral);
     vec3 greenBounce = baseColor * (u_ambientColor * 1.35 + bounceOffset);
@@ -397,10 +395,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     float shadow = FoliageShadowVisibility(lightSpace, staticLightSpace, n, lightDir, worldPosition, distToCam);
     if (shadow > 0.001) {
-        float cloudVis = 0.92;
-        if (distSq < 324.0) {
-            cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, worldPosition), 0.92, FastRamp(196.0, 324.0, distSq));
-        }
+        float cloudVis = Environment_CloudVisibility(u_cloudNoise, worldPosition);
         float sunVis = shadow * cloudVis;
         if (sunVis > 0.001) {
             float lightSunY = max(lightDir.y, 0.0);

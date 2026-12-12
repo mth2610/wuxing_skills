@@ -1953,15 +1953,17 @@ static void Tree_BuildWeepingWillow(TreeMeshBuilder *b, TreeSkeleton *sk, int lo
 static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
                                  int lod, unsigned int seed)
 {
-    const int leafCount = 150;
-    const int stride = lod == 0 ? 1 : lod == 1 ? 2 : 3;
-    const float lengthGain = lod == 0 ? 1.0f : lod == 1 ? 1.09f : 1.16f;
+    // A low camera sees mostly blade edges. Keep a nested set of tilted
+    // leaves in the crown even after the fine terminal twigs disappear.
+    const int leafCount = 480;
+    const int stride = 1 << lod;
+    const float lengthGain = lod == 0 ? 1.0f : lod == 1 ? 1.15f : 1.36f;
     for (int i = 0; i < leafCount; i += stride)
     {
         unsigned int h = Nature_HashU32(seed + (unsigned int)i * 0x9e3779b9u);
         const float vertical = Tree_NextRand(&h) * 2.0f - 1.0f;
         const float azimuth = 2.0f * PI * Tree_NextRand(&h);
-        const float radius = 0.50f + 0.50f * cbrtf(Tree_NextRand(&h));
+        const float radius = cbrtf(Tree_NextRand(&h));
         const float planar = radius * sqrtf(fmaxf(0.0f, 1.0f - vertical * vertical));
         float sine, cosine;
         Nature_FastSinCos(azimuth, &sine, &cosine);
@@ -1972,8 +1974,9 @@ static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
         };
         const float heading = azimuth + (Tree_NextRand(&h) - 0.5f) * 2.83f;
         Nature_FastSinCos(heading, &sine, &cosine);
-        const Vector3 forward = Vector3Normalize((Vector3){cosine, 1.10f * (Tree_NextRand(&h) - 0.52f), sine});
-        const float roll = (Tree_NextRand(&h) - 0.5f) * 1.45f;
+        const float pitch = 1.65f * (Tree_NextRand(&h) - 0.52f) + 0.55f * vertical;
+        const Vector3 forward = Vector3Normalize((Vector3){cosine, pitch, sine});
+        const float roll = (Tree_NextRand(&h) - 0.5f) * 2.10f;
         const Vector3 up = Vector3Normalize((Vector3){-sine * roll, 1.0f, cosine * roll});
         const float length = (0.37f + 0.24f * Tree_NextRand(&h)) * lengthGain;
         const float shade = 0.23f + 0.45f * (vertical * 0.5f + 0.5f) + 0.19f * Tree_NextRand(&h);
@@ -1983,7 +1986,7 @@ static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
         tip.a = (unsigned char)(base.a + 18u);
         Tree_EmitLeafBlade(b, origin, forward, up, length, length * 0.64f,
                            TREE_CELL_OAK_BROADLEAF, 0.36f + 0.36f * Tree_NextRand(&h),
-                           radius, base, tip, false);
+                           radius, base, tip, lod == 0 && radius > 0.80f);
     }
 }
 

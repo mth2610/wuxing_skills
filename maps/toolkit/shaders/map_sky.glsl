@@ -1,3 +1,5 @@
+#include "core/shaders/common/noise.glsl"
+
 vec3 MapSkyRadianceLunar(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direct,
                         float nightOverride, float moonVisibility)
 {
@@ -125,19 +127,21 @@ vec3 MapSkyRadianceLunar(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direc
             sunRadiance = direct * (horizonGlow + c16 * 0.18 + mieGlow + disc * 4.0) + direct * haloTint * warmHalo;
         }
 
-        // 2-layer procedural sunset cirrus/cumulus clouds above horizon
-        if (ray.y > 0.012) {
-            float invY = 1.0 / max(ray.y, 0.055);
-            vec2 cUV = ray.xz * invY * 0.42;
-            float w1 = sin(cUV.x * 2.1 + cos(cUV.y * 1.7)) * cos(cUV.y * 1.9 - sin(cUV.x * 1.4));
-            float w2 = sin(cUV.x * 4.7 - cUV.y * 3.8 + 1.2) * 0.5 + 0.5;
-            float cloudShape = smoothstep(0.16, 0.72, (w1 * 0.5 + 0.5) * 0.65 + w2 * 0.35);
-            float cloudHorizonFade = smoothstep(0.012, 0.14, ray.y) * (1.0 - smoothstep(0.45, 0.92, ray.y));
-            float sunEdge = smoothstep(-0.3, 0.95, dot(ray, sun));
-            vec3 cloudDark = mix(ambient * 0.75 + vec3(0.16, 0.14, 0.22), haze * 0.85, 0.45);
-            vec3 cloudLit = direct * vec3(1.15, 0.88, 0.62);
-            vec3 cloudCol = mix(cloudDark, cloudLit, 0.25 + 0.75 * sunEdge);
-            daySky = mix(daySky, cloudCol, cloudShape * cloudHorizonFade * 0.42);
+        // Project onto a curved cloud deck. A finite horizon distance keeps
+        // the noise footprint bounded, including in grazing water reflections.
+        if (mu > 0.012) {
+            vec2 p = ray.xz * (1.85 / (mu + sqrt(mu * mu + 0.045)));
+            vec2 warp = vec2(fbm2(p * 0.73), fbm2(p * 0.73 + 17.2)) - 0.4375;
+            vec2 q = p + 0.58 * warp;
+            float mass = fbm2N(q, 5);
+            float litSide = fbm2(q + sun.xz * 0.14);
+            float cloud = smoothstep(0.40, 0.64, mass) * smoothstep(0.012, 0.14, mu);
+            float rim = smoothstep(0.015, 0.20, mass - litSide);
+            float forward = pow(max(dot(ray, sun), 0.0), 8.0);
+            vec3 shade = mix(haze, ambient, 0.48) * (0.88 - 0.29 * mass);
+            vec3 scatter = direct * (0.17 + 0.42 * rim + 0.35 * forward);
+            daySky = mix(daySky, shade + scatter, cloud * 0.78);
+            sunRadiance *= 1.0 - cloud * 0.73;
         }
     }
 

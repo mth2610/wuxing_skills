@@ -44,6 +44,10 @@ Run `bash scripts/capture_bai_dau.sh /tmp/bai-dau-run` for fixed views and a vis
 
 For fixed LAM_KINH captures, `WUXING_BAI_DAU_PHASE=0..6` selects dawn through midnight before simulation in `main.c`. The optional `WUXING_BAI_DAU_DEBUG` village receiver views are 1 albedo, 2 view normal, 3 diffuse, 4 hemisphere, 5 dynamic visibility, 6 static visibility, 7 cloud visibility, 8 terrain weights and 9 combined visibility in `bai_dau_village.fs`.
 
+`scripts/capture_bai_dau.sh` defaults to High. Set `WUXING_BAI_DAU_QUALITY=4` for Ultra. The fixed views check the shadow target sizes and GTAO depth grid unless overridden. The `controls` filter uses a separate camera for each landscape.
+
+In `bai_dau_village.fs`, view 2 includes the filtered surface relief. Terrain reads road, rut and dry streambed coverage from the RGB channels of `texture0` and uses alpha for tiling grain. Water reads depth in metres and the bank tangent parameter from the mesh UVs. Its sky reflection uses the same radiance function as the dome and approximates the far bank.
+
 ```c
 // --- Ground plane ---
 typedef struct {
@@ -274,6 +278,8 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
    - Thresholded scree coverage (`smoothstep(0.72, 0.95, rockScree)`): Preserves continuous green grass turf and moss substrate underneath 3D clumps on rolling hills, eliminating brown barren patches on gentle slopes.
 
 ### Reusable meadow, flower, and water surfaces
+
+`Nature_UpdateShader` in `map_props_nature.inl` uploads the current environment ground bounce tint to receivers declaring `u_groundBounceTint`. The valley broadleaf in `map_props_trees.inl` retains 480, 240 and 120 interior leaves per crown lobe at successive LODs, in addition to the terminal shoots.
 
 Broadleaf detail cross-fades into the mid mesh at the equivalent of 26 m at
 45° vertical FOV on High and Ultra, and 18 m at lower tiers. Lower LODs retain
@@ -1195,6 +1201,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | Village materials, canopy and quality checks | `bai_dau_village.fs`, `map_props_nature.inl`, `map_props_trees.inl`, `scripts/capture_bai_dau.sh` | Ground-truth |
 | 2026-12-12 | Codex | Bounds, sky, reeds and village captures | `map_props.h`, `bai_dau_village.fs`, `scripts/capture_bai_dau.sh` | Ground-truth |
 | 2026-12-08 | Codex | Built-in flower field texture selection | `map_props_flora.inl` | Ground-truth |
 | 2026-12-04 | Codex | Broadleaf shoot geometry, atlas, LOD, and leaf lighting | `map_props_trees.inl`, `tree_foliage.fs`, `tree_shadow_instanced.vs` | Ground-truth |

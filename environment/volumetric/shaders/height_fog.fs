@@ -191,12 +191,7 @@ void main() {
 
     float opticalDepth = max(u_fogDensity,0.0)*PositiveHeightIntegral(yStart,yEnd,L,max(u_heightFalloff,0.0));
     if (u_sigmoidEnabled > 0.5 && u_fogDensity > 0.0) {
-        float thickness=max(u_sigmoidParams.y,0.001);
-        float a=(startPos.y-u_sigmoidParams.x)/thickness;
-        float b=(endPos.y-u_sigmoidParams.x)/thickness;
-        float delta=b-a;
-        float average=abs(delta)<0.001 ? 1.0/(1.0+a*a) : (atan(b)-atan(a))/delta;
-        opticalDepth += u_fogDensity*max(u_sigmoidParams.z,0.0)*L*max(average,0.0);
+        opticalDepth += L * FogMeanLayerDensity(startPos.y, endPos.y, u_sigmoidParams);
     }
     vec3 localFogAccum=vec3(0.0);
     vec3 localEmitAccum=vec3(0.0);

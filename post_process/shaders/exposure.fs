@@ -31,18 +31,20 @@ void main() {
     float up = max(SafeFloat(u_speedUp, 0.0), 0.0);
     float e = clamp(prev, minExp, 1.0);
     if (prime || (dt > 0.0 && (down > 0.0 || up > 0.0))) {
-        // No redundant oversampling of very small luma targets after resize (8x8 grid).
-        ivec2 n = ivec2(clamp(vec2(SafeFloat(u_lumaSize.x, 1.0),
-                                    SafeFloat(u_lumaSize.y, 1.0)), vec2(1.0), vec2(8.0)));
+        // Each bilinear log-meter tap integrates a 2x2 block on even grids.
+        // A sparse 8x8 grid can miss whole roofs and jump as the camera pans.
+        // Keep the legacy grid unchanged and bound work at large resolutions.
+        vec2 grid = vec2(SafeFloat(u_lumaSize.x, 1.0), SafeFloat(u_lumaSize.y, 1.0));
+        if (useLog) grid = min(ceil(grid * 0.5), vec2(64.0));
+        else grid = min(grid, vec2(8.0));
+        ivec2 n = ivec2(max(grid, vec2(1.0)));
         vec2 invN = 1.0 / vec2(n);
         float log2Sum = 0.0;
         float wSum = 0.0;
-        for (int y = 0; y < 8; ++y) {
-            if (y >= n.y) break;
+        for (int y = 0; y < n.y; ++y) {
             float vy = (float(y) + 0.5) * invN.y;
             float dy = abs(vy - 0.5) * 2.0;
-            for (int x = 0; x < 8; ++x) {
-                if (x >= n.x) break;
+            for (int x = 0; x < n.x; ++x) {
                 float vx = (float(x) + 0.5) * invN.x;
                 float dx = abs(vx - 0.5) * 2.0;
                 float w = (1.0 - smoothstep(0.55, 1.0, max(dx, dy))) * 0.9 + 0.1;

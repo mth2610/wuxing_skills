@@ -564,7 +564,6 @@ void VolumetricFog_Render(Camera3D camera) {
         };
     }
 
-    int stepCount = (tier >= GFX_ULTRA) ? 18 : ((tier >= GFX_HIGH) ? 8 : 6);
     float maxDist = (isfinite(atmos.end) && atmos.end > 0.0f) ? atmos.end : 120.0f;
     float fogStart = VolumetricFog_EffectiveStart(
         atmos.start, Vector3Distance(camera.position, camera.target));
@@ -777,9 +776,10 @@ void VolumetricFog_Render(Camera3D camera) {
     }
     int writeSlot = (s_temporalEnabled && s_volumetricTarget[1].id) ? (1 - s_volCur) : 0;
     int readSlot = s_volCur;
-    if (useTemporal) {
-        stepCount = (tier >= GFX_ULTRA) ? 10 : 6;
-    }
+    // Sample enough light-space positions to resolve tree shafts across a
+    // wide valley, even on the first frame after history invalidation.
+    int stepCount = tier >= GFX_ULTRA ? (useTemporal ? 20 : 32)
+                  : tier >= GFX_HIGH  ? (useTemporal ? 12 : 18) : 6;
 
     BeginTextureMode(s_volumetricTarget[writeSlot]);
     // Color-only target, full-screen overwrite. No clear, no blending, no

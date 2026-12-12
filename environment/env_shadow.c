@@ -151,14 +151,11 @@ static void DestroyShadowTarget(unsigned int fbo, unsigned int depth, unsigned i
 static void ShadowQualitySizes(int quality, int *dynamicSize, int *staticSize)
 {
     EnsureShadowEnv();
-    /* 22/10/2026: HIGH used to capture the dynamic map at 2048². The capture's
-       R32F clear plus its caster fill cost 2.88 ms/frame at 2048 vs 1024 on the
-       song_quao frame (measured, paired runs), and 1024 texels over the arena box
-       still resolve finer than the 1280x720 screen does. WUXING_SHADOW_RES still
-       overrides for A/B. See environment/docs/LANDMINES.md ("the depth
-       attachment was never the cost"). */
-    *dynamicSize = (quality >= 3) ? 2048 : ((quality >= 2) ? 1024 : 512);
-    *staticSize = quality < 2 ? 512 : 1024;
+    // Large maps cover a much wider span than the arena. At 76 m dynamic
+    // and 210 m static, High resolves 3.7 cm and 10.3 cm per texel. Ultra
+    // spends its extra samples on the world-fixed layer (5.1 cm per texel).
+    *dynamicSize = quality < 2 ? 512 : 2048;
+    *staticSize = quality < 2 ? 512 : (quality == 2 ? 2048 : 4096);
     if (s_env.dynamicRes > 0)
         *dynamicSize = s_env.dynamicRes;
     if (s_env.staticRes > 0)

@@ -51,7 +51,7 @@ uniform float u_hueRestore;    // shipping default 0.6 (§12.1); 0 = the old per
 uniform float u_shoulderView;  // diagnostic, 0 = off
 uniform vec2  u_sceneTexel;    // 1 / scene resolution
 uniform float u_rcasSharpness; // 0 = off, >0 = 5-tap RCAS sharpening in composite pass
-uniform sampler2D u_gtaoTex;   // Half-res denoised Ground-Truth AO
+uniform sampler2D u_gtaoTex;   // Depth-sized denoised Ground-Truth AO
 uniform float u_gtaoEnabled;
 uniform float u_gtaoStrength;
 uniform vec3  u_gtaoTint;      // Multi-bounce occlusion tint (0 = legacy neutral black)
@@ -118,6 +118,12 @@ vec3 toneMapScene(vec3 x) {
         float excess = max(p - 1.0, 0.0);
         float rolled = 1.0 + excess / (1.0 + 0.45 * u_highlightProtection * neutral * excess);
         x *= rolled / max(p, 1.0);
+        // Open the filmic toe for shaded surfaces while preserving black,
+        // RGB ratios and authored midtones. Fade the gain out before white.
+        float toeInput = p / 0.14;
+        float toe = 0.45 * u_highlightProtection * (1.0 - smoothstep(0.16, 0.48, p))
+                  / (1.0 + toeInput * toeInput);
+        x *= 1.0 + toe;
     }
     vec3 perChannel = acesFilmic(x);
     if (u_hueRestore <= 0.0) return perChannel;

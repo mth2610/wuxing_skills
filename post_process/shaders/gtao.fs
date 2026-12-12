@@ -3,7 +3,7 @@
 in vec2 fragTexCoord;
 out vec4 finalColor;
 
-uniform sampler2D texture0; // Positive linear view-Z, half-resolution, NOT raw NDC depth
+uniform sampler2D texture0; // Positive linear view-Z, matching the AO grid
 uniform vec2 u_texelSize;
 uniform vec2 u_projScale;   // tan(fovY/2) * scene aspect, tan(fovY/2)
 uniform float u_radius;
@@ -93,14 +93,19 @@ void main()
         finalColor = vec4(1.0); return;
     }
     float distFade = 1.0-smoothstep(28.0,70.0,z);
-    // Radius in HALF-RES pixels. 0.5 converts NDC to UV. Equal pixel
+    // Radius in depth pixels. 0.5 converts NDC to UV. Equal pixel
     // offsets in x/y correspond to equal angular offsets, even on ultrawide.
     float radiusPx = min(0.5*u_radius/max(z*u_projScale.y,0.0001)/u_texelSize.y,
                          0.065/u_texelSize.y);
     float pixelFade = smoothstep(0.75,2.0,radiusPx);
     if (radiusPx <= 0.75) { finalColor = vec4(1.0); return; }
     int maxSteps = (u_maxSteps > 0.5) ? int(u_maxSteps + 0.5) : 3;
-    int steps = min(maxSteps, radiusPx < 2.5 ? 1 : (radiusPx < 5.0 ? 2 : 3));
+    int steps = min(maxSteps, radiusPx < 2.5 ? 1 : (radiusPx < 5.0 ? 2 : int(ceil(radiusPx * 0.5))));
+    // Search unoriented axes over half a turn. Extra directions reduce the
+    // noise near fine contact lines without changing the world-space radius.
+    int slices = maxSteps >= 6 ? 4 : (maxSteps >= 4 ? 3 : 2);
+    float angle = PI / float(slices);
+    vec2 rotation = vec2(cos(angle), sin(angle));
     vec3 p = ReconstructViewPos(uv,z);
     vec3 v = normalize(-p);
     vec3 normal = ReconstructViewNormal(uv,p,z,v);
@@ -113,7 +118,8 @@ void main()
     float a = ign*PI;
     vec2 direction = vec2(cos(a),sin(a));
     float visible = 0.0, unoccluded = 0.0;
-    for (int slice = 0; slice < 2; ++slice) {
+    for (int slice = 0; slice < 4; ++slice) {
+        if (slice >= slices) break;
         // Slice plane contains the view ray and the screen-space search axis.
         // Include exact full-scene aspect correction for odd target sizes.
         vec3 axis = vec3(direction*u_texelSize*u_projScale,0.0);
@@ -127,7 +133,7 @@ void main()
             // Unoccluded tangent limits of the projected normal hemisphere.
             float basePos = -sinN, baseNeg = sinN;
             float hp = basePos, hn = baseNeg;
-            for (int st = 0; st < 3; ++st) {
+            for (int st = 0; st < 6; ++st) {
                 if (st >= steps) break;
                 float f = (float(st)+0.65+0.35*jitter)/float(steps);
                 // More coverage near contact points for large radii.
@@ -141,11 +147,11 @@ void main()
             float baseline = cosN+n*sinN;
             float integral = ArcIntegral(hPos,n,cosN,sinN)+ArcIntegral(hNeg,n,cosN,sinN);
             // Normalize by the unoccluded slice integral. In particular a
-            // tilted, unobstructed plane remains white with only two slices.
+            // tilted, unobstructed plane remains white at every tier.
             visible += projectedLength*clamp(integral,0.0,baseline);
             unoccluded += projectedLength*baseline;
         }
-        direction = vec2(-direction.y,direction.x);
+        direction = direction * rotation.x + vec2(-direction.y,direction.x) * rotation.y;
     }
     float ao = unoccluded > 1e-5 ? visible/unoccluded : 1.0;
     ao = mix(1.0,clamp(ao,0.25,1.0),distFade*pixelFade);

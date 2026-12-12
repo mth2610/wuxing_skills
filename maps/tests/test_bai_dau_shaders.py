@@ -1,11 +1,11 @@
-"""Link each village receiver as desktop GLSL and GLSL ES, including its real includes."""
+"""Link the village, sky and vegetation with their production includes."""
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VILLAGE = ROOT / "maps/toolkit/shaders/bai_dau_village"
+SHADERS = ROOT / "maps/toolkit/shaders"
 VARIANTS = ("", "BATCH", "TERRAIN", "REGION", "APPROACH", "WATER")
 
 
@@ -14,19 +14,19 @@ def expand(path):
                   path.read_text(), flags=re.MULTILINE)
 
 
-def test_village_links():
-    sources = {stage: expand(VILLAGE.with_suffix(ext))
-               for stage, ext in (("vert", ".vs"), ("frag", ".fs"))}
+def link_pair(vertex, fragment, variants=("",)):
+    sources = {"vert": expand(SHADERS / (vertex + ".vs")),
+               "frag": expand(SHADERS / (fragment + ".fs"))}
     with tempfile.TemporaryDirectory(prefix="bai-dau-link-") as scratch:
         for es in (False, True):
-            for variant in VARIANTS:
+            for variant in variants:
                 header = ("#version 300 es\nprecision highp float;\nprecision highp int;\n"
                           "precision highp sampler2D;\n" if es else "#version 330\n")
                 if variant:
                     header += f"#define BAI_DAU_{variant} 1\n"
                 pair = []
                 for stage, source in sources.items():
-                    path = Path(scratch) / f"{variant or 'mesh'}.{stage}"
+                    path = Path(scratch) / f"{variant or fragment}.{stage}"
                     assert source.startswith("#version 330\n")
                     path.write_text(header + source.split("\n", 1)[1])
                     pair.append(str(path))
@@ -35,6 +35,21 @@ def test_village_links():
                 assert link.returncode == 0, header + link.stdout + link.stderr
 
 
+def test_village_links():
+    link_pair("bai_dau_village", "bai_dau_village", VARIANTS)
+
+
+def test_landscape_links():
+    for vertex, fragment in (("sky_dome", "sky_dome"),
+                             ("cloud_sea", "cloud_sea"),
+                             ("tree_instanced", "tree_foliage"),
+                             ("shrub_instanced", "shrub_foliage"),
+                             ("nature_lit", "nature_lit"),
+                             ("nature_lit", "nature_opaque")):
+        link_pair(vertex, fragment)
+
+
 if __name__ == "__main__":
     test_village_links()
-    print("Bãi Dâu village shaders passed all 12 links")
+    test_landscape_links()
+    print("Bãi Dâu village and landscape shaders passed desktop and GLES links")

@@ -19,11 +19,14 @@ void main()
 
     // Reuse the center depth. Compact bilateral kernel: zero influence across
     // large depth discontinuities, no exp(), and no AO read for rejected taps.
-    float sum = SafeAO(texture(texture0,uv).r)*0.36;
-    float total = 0.36;
+    // Separable 1-2-1 spatial weights evaluated together so diagonal taps
+    // also reject unrelated surfaces before any AO filtering.
+    float sum = SafeAO(texture(texture0,uv).r)*4.0;
+    float total = 4.0;
     float invTolerance = 1.0/max(0.10,z*0.025);
-    const vec2 offsets[4] = vec2[4](vec2(-1,0),vec2(1,0),vec2(0,-1),vec2(0,1));
-    for (int i=0;i<4;++i) {
+    const vec2 offsets[8] = vec2[8](vec2(-1,0),vec2(1,0),vec2(0,-1),vec2(0,1),
+                                     vec2(-1,-1),vec2(-1,1),vec2(1,-1),vec2(1,1));
+    for (int i=0;i<8;++i) {
         vec2 q = uv+offsets[i]*u_texelSize;
         if (any(lessThan(q,lo-0.1*u_texelSize)) || any(greaterThan(q,hi+0.1*u_texelSize))) continue;
         q = clamp(q,lo,hi);
@@ -32,7 +35,7 @@ void main()
         float x = abs(d-z)*invTolerance;
         if (x >= 1.0) continue;
         float w = 1.0-x*x;
-        w = 0.16*w*w;
+        w = (i < 4 ? 2.0 : 1.0)*w*w;
         sum += SafeAO(texture(texture0,q).r)*w;
         total += w;
     }

@@ -19,6 +19,7 @@ uniform sampler2D u_cloudNoise;
 uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
+uniform vec3 u_groundBounceTint;
 uniform vec3 u_viewPos;
 uniform float u_treeSnowAmount;
 
@@ -230,11 +231,7 @@ void main()
     float shadow = (v_lightSpace.w > 0.0)
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
-    float cloudVis = 0.92;
-    if (shadow > 0.0 && distSq < 1600.0) {
-        cloudVis = mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 900.0) * (1.0 / 700.0), 0.0, 1.0));
-    }
-    float directVis = shadow * cloudVis;
+    float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
 
     float ndlRaw = dot(N, L);
     float ndl = isFoliage ? clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0) : max(ndlRaw, 0.0);
@@ -298,8 +295,8 @@ void main()
     }
 
     vec3 treeBounce = (u_treeSnowAmount > 0.25)
-        ? mix(vec3(0.55, 0.45, 0.40), vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
-        : vec3(0.55, 0.45, 0.40);
+        ? mix(u_groundBounceTint, vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
+        : u_groundBounceTint;
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, treeBounce);
     vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + leafSpec + sparkle + emberGlow;
 

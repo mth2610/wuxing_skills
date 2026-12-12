@@ -421,7 +421,8 @@ typedef enum
     MAP_MEADOW_GROWTH_PAMPAS,
     MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
     MAP_MEADOW_GROWTH_ALPINE_MAT,
-    MAP_MEADOW_GROWTH_METALLIC_SEDGE
+    MAP_MEADOW_GROWTH_METALLIC_SEDGE,
+    MAP_MEADOW_GROWTH_FINE_GRASS   // Narrow upright blades for continuous ground cover.
 } MapMeadowGrowthForm;
 
 typedef enum

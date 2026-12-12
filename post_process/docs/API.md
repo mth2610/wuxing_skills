@@ -103,14 +103,18 @@ typedef struct {
   float   bloomThreshold; // >0 overrides config bloomThreshold
   float   bloomKnee;      // >0 overrides default knee
   float   hueRestore;     // 0..1 filmic hue restore on ACES
-  float   gtaoStrength;   // >0 overrides default 0.42; <0 disables GTAO
+  float   gtaoStrength;   // >0 enables on High and overrides Ultra's 0.42. <0 disables.
   Vector3 gtaoTint;       // Multi-bounce colored AO tint (0 = legacy neutral black)
   float   bloomScatter;   // >0 overrides default 0.65 bloom pyramid spread
-  float   highlightProtection; // (0,1] enables cut-aware HDR metering and neutral highlight rolloff
+  float   highlightProtection; // (0,1] enables HDR metering, shadow recovery and neutral highlight rolloff
 } PostFXMapProfile;
 ```
 
 Set the profile before the scene pass. A positive `highlightProtection` enables the bounded log meter in `scene_targets.c`. Mode switches and explicit `SceneTargets_InvalidateViewHistory()` cuts prime exposure from the next valid background. The VFX background retains its linear RGB channels. Alpha is reserved for metering. Zero retains the legacy meter and tone curve.
+
+`exposure.fs` meters that alpha channel on a grid up to 64 × 64. Before ACES, `post_process.fs` lifts shaded surfaces with a shared RGB multiplier. The lift preserves black and fades to zero when the brightest exposed channel reaches 0.48.
+
+With perspective depth available, `post_fx.c` enables GTAO on Ultra and on High for profiles with positive `gtaoStrength`. A negative profile strength or `WUXING_GTAO=0` disables it. `GTAO_Render` in `gtao.c` returns visibility at the current linear depth resolution, either full scene size or half size rounded up.
 
 ---
 
@@ -171,5 +175,6 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | Profile occlusion, depth resolution and HDR response | post_fx.c, gtao.c, gtao.h, exposure.fs, post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Optional highlight protection | post_fx.h, scene_targets.c | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA quick reference | taa.h, taa.c, post_fx.c | Ground-truth |

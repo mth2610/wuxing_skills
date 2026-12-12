@@ -15,6 +15,7 @@ uniform sampler2D u_cloudNoise;
 uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
+uniform vec3 u_groundBounceTint;
 uniform vec3 u_viewPos;
 
 out vec4 finalColor;
@@ -60,13 +61,7 @@ void main()
     float shadow = (v_lightSpace.w > 0.0)
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
-    float directVis = 0.0;
-    if (shadow > 0.005) {
-        float cloudVis = (distSq < 900.0)
-            ? mix(Environment_CloudVisibility(u_cloudNoise, fragPosition), 0.92, clamp((distSq - 400.0) * 0.002, 0.0, 1.0))
-            : 0.92;
-        directVis = shadow * cloudVis;
-    }
+    float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
 
     // Wrap diffuse for foliage volume; crisp Lambert for woody stems/thorns
     float ndlRaw = dot(N, L);
@@ -97,8 +92,8 @@ void main()
     float leafTipBoost = mix(1.0, mix(0.90, 1.14, smoothstep(0.35, 0.95, rootHeight)), foliageMask);
 
     vec3 bounceTint = (frost > 0.01)
-        ? mix(vec3(0.55, 0.45, 0.40), vec3(0.82, 0.89, 1.00), frost * 0.75)
-        : vec3(0.55, 0.45, 0.40);
+        ? mix(u_groundBounceTint, vec3(0.82, 0.89, 1.00), frost * 0.75)
+        : u_groundBounceTint;
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, bounceTint);
     vec3 lit = albedo * leafTipBoost * (hemi + u_lightColor * (ndl * directVis)) * (rootAO * coreAO)
              + foliageAcc + emberGlow;

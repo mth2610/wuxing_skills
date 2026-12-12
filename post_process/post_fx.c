@@ -6,7 +6,7 @@
 #include "core/gfx_quality.h"             // E8 — the tier budget for the two new passes
 #include "post_process/color_grade_lut.h" // G5 — display-referred grading strip
 #include "post_process/taa.h"             // P1 — HDR Temporal Anti-Aliasing
-#include "post_process/gtao.h"            // P3 — Half-Res Ground-Truth Ambient Occlusion
+#include "post_process/gtao.h"
 #include "post_process/post_fx_debug_internal.inl"
 #include "rlgl.h"
 #include "post_process/render_scale.h"
@@ -766,16 +766,18 @@ static void PostFX_BeginOrSwitchTarget(RenderTexture2D target, bool *inTextureMo
   }
 }
 
-static bool PostFX_UsesGTAO(void)
+static bool PostFX_UsesGTAO(Camera3D view)
 {
+  const int tier = GfxQuality_Get();
+  const bool authoredAO = s_mapProfile.enabled && s_mapProfile.gtaoStrength > 0.0f;
   return s_initialized && PostFX_ValidShader(compositeShader) &&
-         (GfxQuality_Get() >= GFX_ULTRA || GTAO_IsExplicitlyEnabled()) &&
+         (tier >= GFX_ULTRA || (tier >= GFX_HIGH && authoredAO) || GTAO_IsExplicitlyEnabled()) &&
          gtaoEnabledLoc >= 0 && gtaoTexLoc >= 0 &&
          !(s_mapProfile.enabled && s_mapProfile.gtaoStrength < 0.0f) &&
-         s_taaCamera.projection == CAMERA_PERSPECTIVE &&
-         s_taaCamera.fovy > 0.1f && s_taaCamera.fovy < 179.0f &&
-         PostFX_Finite3(s_taaCamera.position) && PostFX_Finite3(s_taaCamera.target) &&
-         PostFX_Finite3(s_taaCamera.up) && GTAO_IsEnabled();
+         view.projection == CAMERA_PERSPECTIVE &&
+         view.fovy > 0.1f && view.fovy < 179.0f &&
+         PostFX_Finite3(view.position) && PostFX_Finite3(view.target) &&
+         PostFX_Finite3(view.up) && GTAO_IsEnabled();
 }
 
 void PostFX_Draw(const PostFXConfig *config)
@@ -903,14 +905,17 @@ void PostFX_Draw(const PostFXConfig *config)
   bool taaSettled = taaActive && TAA_HasValidHistory();
 
   Texture2D gtaoTex = {0};
-  if (PostFX_UsesGTAO()) {
+  // Use the projection that wrote this snapshot when the scene published one.
+  SceneDepthCamera snapshot;
+  Camera3D aoCamera = SceneTargets_GetCurrentDepthCamera(&snapshot) ? snapshot.camera : s_taaCamera;
+  if (PostFX_UsesGTAO(aoCamera)) {
     Texture2D depth = SceneTargets_GetCurrentDepthTexture();
     /* SceneTargets stores linear view-Z at ceil(scene resolution / 2) or full-res. */
     bool validDepthSize = PostFX_ValidTexture(depth) &&
                           ((depth.width == width / 2 + width % 2 && depth.height == height / 2 + height % 2) ||
                            (depth.width == width && depth.height == height));
     if (validDepthSize)
-      gtaoTex = GTAO_Render(depth, s_taaCamera);
+      gtaoTex = GTAO_Render(depth, aoCamera);
   }
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
@@ -1234,7 +1239,7 @@ void PostFX_UseDirectSource(Texture2D sceneTex)
 void PostFX_SetCamera(Camera3D camera)
 {
   s_taaCamera = camera;
-  if (PostFX_UsesGTAO()) SceneTargets_RequestDepth();
+  if (PostFX_UsesGTAO(camera)) SceneTargets_RequestDepth();
 }
 
 void PostFX_SetMonochrome(float intensity01)

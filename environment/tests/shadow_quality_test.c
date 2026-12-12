@@ -91,9 +91,10 @@ int main(void) {
     for (int tier = 0; tier < 4; tier++) {
         assert(EnvShadow_SetQuality(tier));
         assert(EnvShadow_GetQuality() == tier && EnvShadow_IsEnabled());
-        const int dynamic[] = {512, 512, 1024, 2048};
+        const int dynamic[] = {512, 512, 2048, 2048};
+        const int fixed[] = {512, 512, 2048, 4096};
         assert(EnvShadow_GetShadowMap().width == dynamic[tier]);
-        assert(EnvShadow_GetStaticShadowMap().width == (tier < 2 ? 512 : 1024));
+        assert(EnvShadow_GetStaticShadowMap().width == fixed[tier]);
         assert(liveCount == 6);
     }
     unsigned int oldDynamic = EnvShadow_GetShadowMap().id;

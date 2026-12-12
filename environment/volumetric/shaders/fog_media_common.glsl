@@ -4,6 +4,20 @@
 //   - P2.2 Dual-Phase Inverse Domain Warping (curl, vortex, toroidal, thermal plume, shear wake)
 //   - P2.3 Exact Beer-Lambert transfer factor Phi(tau) & emission profile ramps
 
+// Mean extinction (m^-1) of the low mist over a ray segment. Integrating
+// the full vertical interval keeps a narrow bank visible even when a long
+// raymarch step crosses it between two lighting samples.
+float FogMeanLayerDensity(float startY, float endY, vec3 layer) {
+    float thickness = max(layer.y, 0.001);
+    float a = (startY - layer.x) / thickness;
+    float b = (endY - layer.x) / thickness;
+    float mid = 0.5 * (a + b);
+    float mean = abs(b - a) < 0.001
+        ? 1.0 / (1.0 + mid * mid)
+        : (atan(b) - atan(a)) / (b - a);
+    return max(layer.z, 0.0) * clamp(mean, 0.0, 1.0);
+}
+
 float FogHash31(vec3 p) {
     vec3 p3 = fract(p * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);

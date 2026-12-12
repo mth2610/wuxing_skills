@@ -17,8 +17,8 @@ bool GTAO_IsEnabled(void);
 bool GTAO_IsExplicitlyEnabled(void);
 
 // At 2D time after SceneTargets_SnapshotDepth(): input is CURRENT positive
-// linear view-Z at ceil(sceneWidth/2) x ceil(sceneHeight/2), not raw depth.
-// Use the same perspective camera as the scene. Returns borrowed texture
+// linear view-Z at full scene size or half size rounded up.
+// Use the scene's perspective camera. Returns a depth-sized borrowed texture
 // (RGB visibility 0.25..1, alpha 1), raw AO if denoise unavailable, or {0}
 // if disabled/unavailable. Valid until the next render/resize/shutdown.
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera);

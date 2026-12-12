@@ -37,10 +37,10 @@ PostFX_Draw(&postFXConfig);
 Quality tier scaling:
 - **`GFX_LOW` / `GFX_UNLIT`**: A volumetric fog request resolves to the analytical height-fog pass through `volumetric_fog_quality.h`.
 - **`GFX_MED` / `GFX_HIGH` / `GFX_ULTRA`**: `volumetric_fog.c` uses
-  6 / 8 / 18 steps without temporal history and 6 / 6 / 10 with history.
+  6 / 18 / 32 steps without temporal history and 6 / 12 / 20 with history.
 
 The raymarched tiers use depth-aware reconstruction in
-`shaders/volumetric_composite.fs`. The kernel filters premultiplied radiance and
+`shaders/volumetric_composite.fs`. The 3×3 quadratic B-spline filters premultiplied radiance and
 opacity together and rejects samples whose view-depth difference reaches the
 configured threshold (2 m in `volumetric_fog.c`).
 
@@ -66,5 +66,7 @@ their existing composition entry points in `core/composition/visual_composer.h`.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | §2 Bilateral reconstruction | `shaders/volumetric_composite.fs` | Ground-truth |
+| 2026-12-12 | Codex | §2 High and Ultra shaft sample counts | `volumetric_fog.c` | Ground-truth |
 | 2026-10-03 | Codex | Reconstruction and quality tiers | core/volumetric/volumetric_fog.c; core/volumetric/shaders/volumetric_composite.fs | Ground-truth |
 | 2026-12-03 | Codex | Volumetric lifecycle and simulated gas API | `volumetric.h`, `volumetric_gas.h`, `volumetric_gas.c`, `main.c` | Ground-truth |

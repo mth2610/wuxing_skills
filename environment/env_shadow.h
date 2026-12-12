@@ -28,8 +28,8 @@ void       EnvShadow_SetEnabled(bool enabled);
 bool       EnvShadow_IsEnabled(void);   // false also when Init failed (e.g. FBO incomplete)
 
 // Resolved graphics tier: 0=Low, 1=Medium, 2=High, 3=Ultra. Auto resolves in
-// the graphics owner before calling. Dynamic sizes: 512/512/1024/2048;
-// static sizes: 512/512/1024/1024. Before Init, records requested tier.
+// the graphics owner before calling. Dynamic sizes: 512/512/2048/2048;
+// static sizes: 512/512/2048/4096. Before Init, records requested tier.
 // Runtime replacement is atomic: allocation failure retains old targets.
 // Returns false during capture or allocation failure; old quality stays active.
 // WUXING_SHADOW_RES / WUXING_SHADOW_STATIC_RES retain diagnostic precedence.

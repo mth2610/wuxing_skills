@@ -100,7 +100,7 @@ typedef struct
     bool enableSigmoidLayer;
     float layerAltitude;
     float layerThickness;
-    float layerDensity;
+    float layerDensity; // Peak extinction in m^-1, added to the height profile.
 } AtmosphericDensityProfile;
 
 typedef struct

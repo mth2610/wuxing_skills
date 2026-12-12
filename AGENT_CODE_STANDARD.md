@@ -63,6 +63,7 @@
 
 ## 7. Shaders
 
+- Atmospheric layer density and base density are both in inverse metres. Add their contributions once in both analytical and raymarched fog.
 - When capping fog opacity, bound interval extinction before accumulating in-scattering so premultiplied radiance and opacity remain consistent.
 - Opaque cloud seas write native surface depth to hide submerged cliffs consistently with fog; transparent rim mist preserves depth. Draw sky before clouds and flush both sides of depth-mask changes.
 - Linear scene depth is view-axis Z: convert it to ray distance before reconstructing volumetric samples.
@@ -199,6 +200,7 @@
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-12 | Codex | §7 Atmospheric extinction | `environment/volumetric/shaders/fog_media_common.glsl` | Ground-truth |
 | 2026-12-05 | Codex | §6 In-place creature gait playback | `game/horde_renderer.c`, Vulkan locomotion validation | Ground-truth |
 | 2026-12-05 | Codex | §4 glTF mesh materials | Raylib 6.0 `rmodels.c`, `game/horde_renderer.c` | Ground-truth |
 | 2026-12-02 | Codex | §10.1 Vegetation atlas precision and indirect output reuse | `maps/toolkit/map_props_meadow_atlas.inl`, `third_party/vulkan/rlvk/rlvk_compute.inl`, matched runtime checks | Ground-truth |

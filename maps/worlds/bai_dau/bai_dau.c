@@ -7,6 +7,7 @@
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/meadow_palette.h"
 #include "post_process/post_fx.h"
 #include "post_process/scene_targets.h"
 #include "raymath.h"
@@ -468,6 +469,12 @@ typedef struct {
     float road, stream, bank, track;
 } VillageSoil;
 
+static float VillageStreamMask(float x, float z)
+{
+    return (1.0f - Smooth(0.6f, 3.1f, fabsf(z - StreamZ(x)))) *
+                   Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
+}
+
 static VillageSoil SampleVillageSoil(float x, float z)
 {
     const Vector2 point = {x, z};
@@ -483,8 +490,7 @@ static VillageSoil SampleVillageSoil(float x, float z)
                        (1.0f - Smooth(5.0f, 15.0f, fabsf(z + 11.0f)));
     soil.road = fmaxf(soil.road, yard * 0.76f);
     soil.track *= 1.0f - yard * 0.9f;
-    soil.stream = (1.0f - Smooth(0.6f, 3.1f, fabsf(z - StreamZ(x)))) *
-                   Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
+    soil.stream = VillageStreamMask(x, z);
     soil.bank = 1.0f - Smooth(0.2f, 9.2f, x - RiverBank(z));
     return soil;
 }
@@ -617,7 +623,7 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
             mesh.colors[i * 4] = color.r;
             mesh.colors[i * 4 + 1] = color.g;
             mesh.colors[i * 4 + 2] = color.b;
-            mesh.colors[i * 4 + 3] = 255;
+            mesh.colors[i * 4 + 3] = region ? 255 : (unsigned char)(255.0f * MeadowHabitat(x, z));
         }
     }
     unsigned short *index = mesh.indices;
@@ -640,7 +646,34 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
 // One continuous 14–15 cm/texel field. RGB stores road wear, wheel ruts
 // and dry stream. Alpha holds repeatable grass detail, sampled independently.
 // Rasterize only the influence rectangle of each path at initialization.
-static Texture2D CreateTerrainGrain(void)
+// Stamp the actual accepted roots into terrain blue. The terrain shader
+// samples this field in world coordinates, independently of blade LOD.
+static void StampVillageGrass(Color *pixels, int width, int height,
+                              const MapMeadowPlacement *grass, int count)
+{
+    const float dx = (GRID_MAX_X - GRID_MIN_X) / width;
+    const float dz = (GRID_MAX_Z - GRID_MIN_Z) / height;
+    for (int i = 0; i < count; ++i) {
+        const float u = (grass[i].position.x - GRID_MIN_X) / dx - 0.5f;
+        const float v = (grass[i].position.z - GRID_MIN_Z) / dz - 0.5f;
+        const float reach = 1.72f * grass[i].radius;
+        const float invR2 = 1.0f / (reach * reach);
+        const int x0 = (int)fmaxf(0.0f, ceilf(u - reach / dx));
+        const int z0 = (int)fmaxf(0.0f, ceilf(v - reach / dz));
+        const int x1 = (int)fminf(width - 1, floorf(u + reach / dx));
+        const int z1 = (int)fminf(height - 1, floorf(v + reach / dz));
+        for (int r = z0; r <= z1; ++r) {
+            for (int c = x0; c <= x1; ++c) {
+                const float x = (c - u) * dx, z = (r - v) * dz;
+                const float falloff = fmaxf(0.0f, 1.0f - (x*x + z*z) * invR2);
+                Color *pixel = &pixels[r * width + c];
+                pixel->b += (unsigned char)((255 - pixel->b) * falloff * falloff * 0.76f);
+            }
+        }
+    }
+}
+
+static Texture2D CreateTerrainGrain(const MapMeadowPlacement *grass, int count)
 {
     enum { W = 2048, H = 1536 };
     const float dx = (GRID_MAX_X - GRID_MIN_X) / W;
@@ -661,11 +694,9 @@ static Texture2D CreateTerrainGrain(void)
     double sum = 0.0;
     for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
     const float mean = (float)(sum / (W * H));
-    float stream[W], bed[W], yardX[W];
+    float yardX[W];
     for (int c = 0; c < W; ++c) {
         const float x = GRID_MIN_X + (c + 0.5f) * dx;
-        stream[c] = StreamZ(x);
-        bed[c] = Smooth(-71.0f, -58.0f, x) * (1.0f - Smooth(-17.0f, -12.0f, x));
         yardX[c] = 1.0f - Smooth(8.0f, 15.0f, fabsf(x - 15.0f));
     }
     for (int r = 0; r < H; ++r) {
@@ -673,10 +704,9 @@ static Texture2D CreateTerrainGrain(void)
         const float yardZ = 1.0f - Smooth(5.0f, 15.0f, fabsf(z + 11.0f));
         for (int c = 0; c < W; ++c) {
             const int i = r * W + c;
-            const float gravel = bed[c] * (1.0f - Smooth(0.6f, 3.1f, fabsf(z - stream[c])));
             const float grain = Clamp(195.0f + 1.75f * (pixels[i].g - mean), 98.0f, 255.0f);
             pixels[i] = (Color){(unsigned char)(194 * yardX[c] * yardZ), 0,
-                                (unsigned char)(255 * gravel), (unsigned char)grain};
+                                0, (unsigned char)grain};
         }
     }
     for (size_t k = 0; k < sizeof(kPaths) / sizeof(kPaths[0]); ++k) {
@@ -699,6 +729,7 @@ static Texture2D CreateTerrainGrain(void)
             }
         }
     }
+    StampVillageGrass(pixels, W, H, grass, count);
     Texture2D texture = LoadTextureFromImage(field);
     UnloadImage(field);
     if (texture.id) {
@@ -2776,7 +2807,7 @@ void InitLamKinhMap(void)
     s_lastFocus = s_focus;
     s_wake = (Vector4){0};
     if (s_ready) {
-        s_terrainGrain = CreateTerrainGrain();
+        CreateVillageFlora();
         s_villageRiver = CreateVillageRiver();
         if (s_region.heights) {
             s_regionalRiver = CreateRegionalRiver();
@@ -2798,7 +2829,6 @@ void InitLamKinhMap(void)
         s_riverBanyan = BakeLandmarkTree(Grounded(-60.6f, -35.3f), 0.74f, false, 7251u);
         const Vector3 guava = BaiDau_GetAnchor(BAI_DAU_GUAVA);
         s_guavaTree = BakeLandmarkTree(Grounded(guava.x - 1.14f, guava.z), 1.0f, true, 2119u);
-        CreateVillageFlora();
         CreateRice();
         s_riceDikes = CreateRiceDikes();
         CreateVillageStone();

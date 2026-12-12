@@ -278,6 +278,7 @@ typedef struct
     int lightDir;
     int lightColor;
     int ambientColor;
+    int groundBounceTint;
     int viewPos;
     int sssParams;
     int useTexture;
@@ -372,6 +373,7 @@ static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
     locs->lightDir = GetShaderLocation(shader, "u_lightDir");
     locs->lightColor = GetShaderLocation(shader, "u_lightColor");
     locs->ambientColor = GetShaderLocation(shader, "u_ambientColor");
+    locs->groundBounceTint = GetShaderLocation(shader, "u_groundBounceTint");
     locs->viewPos = GetShaderLocation(shader, "u_viewPos");
     locs->sssParams = GetShaderLocation(shader, "u_sssParams");
     locs->useTexture = GetShaderLocation(shader, "u_useTexture");
@@ -2689,6 +2691,11 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
             SetShaderValue(shader, locs->lightColor, &sunRgb, SHADER_UNIFORM_VEC3);
         if (locs->ambientColor >= 0)
             SetShaderValue(shader, locs->ambientColor, &ambientRgb, SHADER_UNIFORM_VEC3);
+        if (locs->groundBounceTint >= 0)
+        {
+            const Vector3 tint = Environment_GetGroundBounceTint();
+            SetShaderValue(shader, locs->groundBounceTint, &tint, SHADER_UNIFORM_VEC3);
+        }
         if (locs->viewPos >= 0)
             SetShaderValue(shader, locs->viewPos, &camera.position, SHADER_UNIFORM_VEC3);
 
