@@ -461,12 +461,13 @@ Use `VFX_ComposeShockwaveEx` to draw the pressure dome, sphere shell or low disc
 
 | Preset | Front |
 |---|---|
-| `VFX_SHOCKWAVE_SWORD_QI` | Two blue sword-energy arcs |
+| `VFX_SHOCKWAVE_SWORD_QI` | Two tapered blue cuts with a broken wake |
 | `VFX_SHOCKWAVE_GOLD` | Gold front with a swirling corona |
 | `VFX_SHOCKWAVE_BLOOD` | Three red lobes with torn filaments |
 | `VFX_SHOCKWAVE_FROST` | Pale blue front with sharp ice-like ridges |
 | `VFX_SHOCKWAVE_THUNDER` | Violet front with branching arcs |
 | `VFX_SHOCKWAVE_EIGHT_WINDS` | Eight teal pressure lobes |
+| `VFX_SHOCKWAVE_SOLAR_INFERNO` | Vermilion corona on the dome and disc, glowing fissures on the sphere |
 
 The outward front decelerates. An inward front accelerates towards the centre, with the echo following its earlier radius on the outside. The dome and disc use an asymmetric cross section with a short compression nose and a long skirt. `core/composition/common/shockwave_profile.h` defines the front, echo and cross-section math. In `vc_shockwave.inl`, both low shapes follow nearby terrain according to launch height and tilt, then release from it for elevated casts.
 
@@ -475,6 +476,18 @@ In `VFX_ShockwaveDesc`, `arcSpan` is the total angle in radians around the suppl
 The polar and sphere shaders combine local extinction and highlights in a premultiplied draw. The polar renderer shades from signed distance to the crest in `core/shaders/shockwave_disc.fs`. The sphere uses an angle-dependent optical path in `core/shaders/shockwave_sphere.fs`. Thickness controls the mesh profile and crest width for the polar shapes and optical depth for the sphere.
 
 Legacy `VFX_ComposeShockRing*` and `VFX_SpawnShockRing*` entry points go through `core/composition/visual_composer.c`. Parry maps to the Sword Qi disc. Impact, Sonic, Pulse and Concussive map to the Gold, Frost, Eight Winds and Blood domes.
+
+## Martial Env Burst
+
+Call `VFX_ComposeMartialEnvBurstEx(origin, dir, &cfg, loop)` for a cast with a fixed configuration. Start from `VFX_MartialEnvBurst_DefaultConfig()` and select a preset with `VFX_MartialEnvBurst_ApplyPreset`. The returned handle can be passed to `VFX_KillMartialEnvBurst`. The pool holds eight casts and returns -1 when full. The one-argument `VFX_ComposeMartialEnvBurst(origin)` loops and reads the live preview configuration at the start of each pulse.
+
+| Preset | Motion | Duration |
+|---|---|---|
+| Ground Wave | Expanding dust follows the ground at the crest and inside the wake | 0.88 s |
+| Wind Sweep | A low crescent travels along the horizontal component of `dir` | 0.74 s |
+| Rising Burst | A twisting skirt opens around the vertical updraft | 0.94 s |
+
+The shell, lifted strands and airborne flecks share a premultiplied draw in `core/composition/common/vc_martial_env_burst.inl` and `core/shaders/martial_burst.fs`. Set `tint.a` to zero for the preset colour. Set `forceGain` to zero for a visual cast without applied force. Mist and wet ground have separate switches.
 
 ## Martial Shock Cone
 
@@ -559,3 +572,4 @@ WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLO
 | 2026-12-07 | Antigravity | Volume Trail 23-preset archetype system, dual shells, vortex spin, crescent/fluted sections, lighting & runtime setters | `core/composition/common/vc_volume_trail.inl`, `core/trails/trail_system.c`, `core/trails/shaders/trail_volume.fs` | Ground-truth |
 | 2026-12-08 | Codex | Earth stone, fracture and dust composition contracts | `core/composition/earth/`, `sandbox/vfx_test.c` | Ground-truth |
 | 2026-12-08 | Codex | Mark energy smoke and magic filaments as retired prototypes | `core/composition/visual_composer.h` | Ground-truth |
+| 2026-12-13 | Codex | Shockwave profiles and Martial Env Burst motion and rendering | `core/composition/common/vc_shockwave.inl`, `core/composition/common/vc_martial_env_burst.inl`, `core/shaders/shockwave_disc.fs`, `core/shaders/shockwave_sphere.fs`, `core/shaders/martial_burst.fs` | Ground-truth |

@@ -50,11 +50,16 @@ static bool VillageFoliageClear(float x, float z, float clearance)
         InYard(x, z, -40.0f, -60.0f, 5.5f + clearance, 6.0f + clearance) ||
         InYard(x, z, -32.0f, -11.5f, 11.2f + clearance, 10.6f + clearance) ||
         InYard(x, z, 40.5f, -8.5f, 11.8f + clearance, 11.2f + clearance) ||
-        InYard(x, z, 41.5f, 1.6f, 10.6f + clearance, 4.4f + clearance) ||
+        InYard(x, z, 43.0f, 1.7f, 14.6f + clearance, 4.6f + clearance) ||
         InYard(x, z, 56.5f, -21.5f, 14.5f + clearance, 11.5f + clearance) ||
+        InYard(x, z, 44.5f, -33.0f, 13.0f + clearance, 11.0f + clearance) ||
         InYard(x, z, 51.8f, 37.5f, 13.5f + clearance, 10.5f + clearance) ||
-        InYard(x, z, -14.0f, 15.6f, 11.4f + clearance, 10.2f + clearance) ||
-        InYard(x, z, -30.0f, 24.4f, 12.0f + clearance, 10.6f + clearance)) return false;
+        InYard(x, z, 63.0f, 33.5f, 12.0f + clearance, 11.5f + clearance) ||
+        InYard(x, z, -14.5f, 15.6f, 11.4f + clearance, 10.2f + clearance) ||
+        InYard(x, z, -30.0f, 24.4f, 12.6f + clearance, 10.8f + clearance) ||
+        InYard(x, z, -34.5f, 9.5f, 10.8f + clearance, 10.2f + clearance) ||
+        InYard(x, z, -4.5f, 3.0f, 13.4f + clearance, 10.4f + clearance) ||
+        InYard(x, z, -11.4f, -1.6f, 6.4f + clearance, 6.4f + clearance)) return false;
     return VillageRoadClearance(x, z) >= clearance;
 }
 
@@ -85,9 +90,11 @@ static bool VillageInDripRing(float x, float z)
         {20.0f, 33.0f, 11.0f, 9.0f}, {-7.0f, -39.0f, 12.0f, 9.0f},
         {57.0f, 17.8f, 2.5f, 6.6f}, {28.0f, -24.6f, 4.4f, 5.2f},
         {27.8f, 34.0f, 3.7f, 4.7f}, {17.0f, -25.0f, 13.7f, 9.5f},
-        {-32.0f, -10.0f, 7.0f, 5.2f}, {40.5f, -10.5f, 7.6f, 5.0f},
-        {56.0f, -24.0f, 8.0f, 5.4f}, {50.0f, 38.0f, 7.4f, 5.2f},
-        {-14.0f, 14.0f, 7.2f, 5.0f}, {-30.0f, 26.0f, 7.8f, 5.4f},
+        {-32.0f, -10.0f, 7.2f, 5.2f}, {40.5f, -10.5f, 8.4f, 5.2f},
+        {56.0f, -24.0f, 8.6f, 5.6f}, {44.5f, -34.5f, 8.0f, 5.2f},
+        {50.0f, 38.0f, 7.4f, 5.2f}, {63.0f, 34.5f, 7.8f, 5.0f},
+        {-14.5f, 14.2f, 7.4f, 5.0f}, {-30.0f, 26.0f, 8.2f, 5.4f},
+        {-34.5f, 9.5f, 7.0f, 4.9f},
     };
     // The annex drip line overlaps the home. Check every footprint before
     // allowing the yard override, including the step and threshold clearances.
@@ -180,7 +187,7 @@ static void CreateVillageFlora(void)
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
-    const int grassCount = MapFlora_GenerateMeadowPlacements(
+    int grassCount = MapFlora_GenerateMeadowPlacements(
         grass, GRASS_LIMIT, NULL, (Vector3){0}, (MapFloraMeadowConfig){
             .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
             .spacing = 0.247f,
@@ -189,6 +196,40 @@ static void CreateVillageFlora(void)
             .heightScaleFn = VillageGrassHeightScale,
             .sampleGround = SampleFertileGround,
         });
+    // Fringing grass along all 7 E-W and 3 N-S rice paddy earthen dikes (bờ ruộng)
+    if (grass) {
+        const float dikeTopY = YARD_Y + 0.08f;
+        for (int field = 0; field <= 6 && grassCount < GRASS_LIMIT; ++field) {
+            const float zBase = -54.0f + 22.2f * field;
+            for (int s = 0; s < 120 && grassCount < GRASS_LIMIT; ++s) {
+                const uint32_t seed = 91003u + (uint32_t)(field * 997 + s * 31);
+                const float x = 76.0f + 40.5f * ((float)s / 119.0f) + 0.18f * (UnitHash(seed) - 0.5f);
+                const float zCenter = zBase + 0.10f * sinf(x * 0.42f + field);
+                if (VillageRoadClearance(x, zCenter) < 1.65f) continue;
+                for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
+                    const float z = zCenter + (float)side * (0.28f + 0.20f * UnitHash(seed + (uint32_t)(side + 3) * 19u));
+                    const float h = 0.16f + 0.26f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
+                    const float r = 0.16f + 0.12f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
+                    grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
+                }
+            }
+        }
+        static const float nsX[3] = {76.2f, 96.2f, 116.2f};
+        for (int col = 0; col < 3 && grassCount < GRASS_LIMIT; ++col) {
+            for (int s = 0; s < 180 && grassCount < GRASS_LIMIT; ++s) {
+                const uint32_t seed = 98017u + (uint32_t)(col * 1511 + s * 37);
+                const float z = -54.0f + 133.2f * ((float)s / 179.0f) + 0.22f * (UnitHash(seed) - 0.5f);
+                const float xCenter = nsX[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
+                if (VillageRoadClearance(xCenter, z) < 1.75f) continue;
+                for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
+                    const float x = xCenter + (float)side * (0.28f + 0.20f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
+                    const float h = 0.16f + 0.26f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
+                    const float r = 0.16f + 0.12f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
+                    grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
+                }
+            }
+        }
+    }
     int reedCount = 0;
     int shrubCount = 0;
 
@@ -278,7 +319,7 @@ static void CreateVillageFlora(void)
     TraceLog(LOG_INFO, "LAM_KINH_FLORA: grass=%d reeds=%d shrubs=%d", s_flora.valleyGrassCount, s_flora.reedCount, s_flora.shrubCount);
 }
 
-enum { RICE_ROWS = 16, RICE_COLUMNS = 44, RICE_FIELDS = 6 };
+enum { RICE_ROWS = 28, RICE_COLUMNS = 68, RICE_FIELDS = 6 };
 
 static float RiceFieldStart(int field)
 {
@@ -310,19 +351,21 @@ static int PlaceRice(MapMeadowPlacement *rice)
         const float maturity = UnitHash(7201u + (uint32_t)field);
         float first[RICE_COLUMNS], last[RICE_COLUMNS];
         for (int c = 0; c < RICE_COLUMNS; ++c) {
-            const float x = 76.5f + 0.91f * c + 0.095f;
-            first[c] = RiceRowBoundary(x, RiceFieldStart(field) + 2.6f, 8.0f);
-            last[c] = RiceRowBoundary(x, RiceFieldStart(field) + 20.05f, -8.0f) - 0.45f;
+            const float x = 77.1f + 0.575f * c;
+            first[c] = RiceRowBoundary(x, RiceFieldStart(field) + 1.25f, 8.0f);
+            last[c] = RiceRowBoundary(x, RiceFieldStart(field) + 20.95f, -8.0f) - 0.30f;
         }
         for (int r = 0; r < RICE_ROWS; ++r) {
             for (int c = 0; c < RICE_COLUMNS; ++c) {
                 const uint32_t seed = (uint32_t)(field * 769 + r * RICE_COLUMNS + c + 85104);
-                if (UnitHash(seed) < 0.08f) continue;
-                const float x = 76.5f + 0.91f * c + 0.19f * UnitHash(seed + 315u);
+                if (UnitHash(seed) < 0.04f) continue;
+                const float x = 77.1f + 0.575f * c + 0.12f * UnitHash(seed + 315u);
+                // Keep clean margins around the central N-S cross dike (x = 96.2) and perimeter dikes
+                if (fabsf(x - 96.2f) < 1.05f || x < 77.0f || x > 115.3f) continue;
                 const float row = Lerp(first[c], last[c], (float)r / (RICE_ROWS - 1));
-                const float z = row + 0.21f * UnitHash(seed + 189u) + 0.12f * (1.0f + sinf(0.34f * x + field));
+                const float z = row + 0.12f * UnitHash(seed + 189u) + 0.06f * (1.0f + sinf(0.34f * x + field));
                 const float growth = 0.40f * maturity + 0.60f * UnitHash(seed + 175u);
-                rice[count++] = VillageTuft(Grounded(x, z), 0.43f + 0.12f * growth, 0.19f, seed);
+                rice[count++] = VillageTuft(Grounded(x, z), 0.80f + 0.24f * growth, 0.28f, seed);
             }
         }
     }
@@ -335,24 +378,24 @@ static void CreateRice(void)
     if (!rice) return;
     const int count = PlaceRice(rice);
     s_rice = MapProp_CreateMeadow(rice, count, (MapMeadowStyle){
-        .rootColor = {44, 52, 28, 255},
-        .tipColor = {111, 124, 62, 255},
+        .rootColor = {28, 72, 22, 255},
+        .tipColor = {124, 188, 54, 255},
         .useReedPalette = true,
-        .bladesPerClump = 4,
-        .bladeSegments = 3,
-        .bladeWidthScale = 0.11f,
+        .bladesPerClump = 7,
+        .bladeSegments = 4,
+        .bladeWidthScale = 0.17f,
         .chunkSize = 12.0f,
-        .lodDistance = 29.0f,
-        .midLodDistance = 17.0f,
-        .drawDistance = 118.0f,
+        .lodDistance = 46.0f,
+        .midLodDistance = 26.0f,
+        .drawDistance = 130.0f,
         .shadowDistance = 28.0f,
         .growthForm = MAP_MEADOW_GROWTH_REED,
-        .botanicalVariation = 0.40f,
-        .minBladeHeight = 0.34f,
-        .maxBladeHeight = 0.64f,
-        .minBladeWidth = 0.010f,
-        .maxBladeWidth = 0.018f,
-        .clumpHeightVariation = 0.55f,
+        .botanicalVariation = 0.28f,
+        .minBladeHeight = 0.68f,
+        .maxBladeHeight = 1.08f,
+        .minBladeWidth = 0.013f,
+        .maxBladeWidth = 0.024f,
+        .clumpHeightVariation = 0.36f,
     });
     TraceLog(LOG_INFO, "LAM_KINH_RICE: roots=%d", count);
     MemFree(rice);

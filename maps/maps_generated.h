@@ -24,7 +24,7 @@ static inline void RegisterGeneratedMaps(void) {
     MapManager_RegisterEx("SONG_QUAO", InitSongQuaoMap, UpdateSongQuaoMap, DrawSongQuaoMap, UnloadSongQuaoMap, GetGroundHeightSongQuaoMap, SampleGroundSurfaceSongQuaoMap, DrawTransparentSongQuaoMap);
     MapManager_RegisterWaterHooks("SONG_QUAO", GetWaterInfoSongQuaoMap, SetWaterInteractorSongQuaoMap, AddWaterRippleSongQuaoMap);
     MapManager_RegisterEx("LAM_KINH", InitLamKinhMap, UpdateLamKinhMap, DrawLamKinhMap, UnloadLamKinhMap, GetGroundHeightLamKinhMap, SampleGroundSurfaceLamKinhMap, DrawTransparentLamKinhMap);
-    MapManager_RegisterWaterHooks("LAM_KINH", GetWaterInfoLamKinhMap, NULL, NULL);
+    MapManager_RegisterWaterHooks("LAM_KINH", GetWaterInfoLamKinhMap, SetWaterInteractorLamKinhMap, AddWaterRippleLamKinhMap);
     MapManager_RegisterEx("DEFAULT_ARENA", InitDefaultArenaMap, NULL, DrawDefaultArenaMap, NULL, NULL, NULL, NULL);
 }
 

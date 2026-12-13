@@ -112,6 +112,9 @@ static void TestRenderContract(void)
     Check(Has(sphere, "smoothstep(u_arcCos.x, u_arcCos.y, side)") &&
           Has(wave, "Shockwave_EchoDistance(t01, d.inward)"),
           "the sphere honors partial casts and the polar wake honors direction");
+    Check(Has(wave, "case VFX_SHOCKWAVE_SOLAR_INFERNO:") &&
+          Has(polar, "else if (u_variant == 5)") && Has(sphere, "else if (u_variant == 5)"),
+          "Eight Winds is a separate branch so Solar Inferno cannot inherit its eight lobes");
     Check(Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal") &&
           Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\""),
           "legacy casts and the unified fixture still reach the renderer");

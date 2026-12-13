@@ -38,6 +38,8 @@ Vector3 BaiDau_GetLamKinhEntrance(void);
 float GetGroundHeightLamKinhMap(float x, float z);
 bool SampleGroundSurfaceLamKinhMap(float x, float z, Vector3 *outPosition, Vector3 *outNormal);
 bool GetWaterInfoLamKinhMap(float x, float z, float *outSurfaceY, float *outWaterDepth);
+void SetWaterInteractorLamKinhMap(Vector3 position, Vector3 velocity, float radius);
+void AddWaterRippleLamKinhMap(Vector3 position, float radius, float intensity);
 
 Vector3 BaiDau_GetAnchor(BaiDauAnchor anchor);
 void BaiDau_SetStoryLighting(int phase);

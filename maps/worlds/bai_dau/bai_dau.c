@@ -7,6 +7,7 @@
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_village_kit.h"
 #include "maps/toolkit/meadow_palette.h"
 #include "post_process/post_fx.h"
 #include "post_process/scene_targets.h"
@@ -35,7 +36,7 @@
 #define WATER_Y (-0.26f)
 #define REGIONAL_WATER_Y (-8.70f)
 #define YARD_Y 0.42f
-#define MAX_SOLIDS 96
+#define MAX_SOLIDS 144
 #define REGION_TILE_CELLS 40
 #define REGION_TREE_LIMIT 18000
 
@@ -217,6 +218,8 @@ static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
 static Model s_villageRiver;
+static MapWaterSurface s_riceWaterSurf[6];
+static MapWaterSurface s_pondWaterSurf;
 static Model s_approachModel;
 static MapMeadowSurface s_approachGrass;
 static Texture2D s_terrainGrain;
@@ -274,23 +277,36 @@ static float RegionalRiverDistance(float x, float z)
     return distance;
 }
 
+static float RicePaddyBasinMask(float x, float z)
+{
+    const float rect = Smooth(73.2f, 76.2f, x) * (1.0f - Smooth(116.4f, 119.8f, x)) *
+                       Smooth(-56.2f, -53.6f, z) * (1.0f - Smooth(79.0f, 82.0f, z));
+    // Keep the Lam Kinh approach road (z ≈ 60) raised and dry across the eastern edge.
+    const float roadDry = 1.0f - Smooth(2.2f, 4.4f, fabsf(z - 60.0f));
+    return rect * (1.0f - roadDry);
+}
+
 static float TerrainHeight(float x, float z)
 {
     const float bank = Smooth(-3.0f, 4.5f, x - RiverBank(z));
     const float hillX = (x + 51.0f) / 35.0f;
     const float hillZ = (z + 77.0f) / 34.0f;
     const float hill = 12.5f * (1.0f - Smooth(0.12f, 1.0f, sqrtf(hillX * hillX + hillZ * hillZ)));
+    const float paddy = RicePaddyBasinMask(x, z);
     const float edge = fmaxf(Smooth(48.0f, 88.0f, fabsf(x)), Smooth(47.0f, 91.0f, fabsf(z)));
-    const float relief = edge * (0.26f * sinf(x * 0.17f + z * 0.05f) + 0.22f * cosf(z * 0.18f));
+    const float relief = edge * (1.0f - paddy) *
+                         (0.26f * sinf(x * 0.17f + z * 0.05f) + 0.22f * cosf(z * 0.18f));
     const float streamWidth = 2.5f + 0.7f * sinf(x * 0.19f);
     const float stream = 0.42f * (1.0f - Smooth(0.0f, streamWidth, fabsf(z - StreamZ(x)))) *
                          Smooth(-73.0f, -59.0f, x) * (1.0f - Smooth(-19.0f, -13.0f, x));
-    return Lerp(-2.2f, YARD_Y + hill + relief - stream, bank);
+    return Lerp(-2.2f, YARD_Y + hill + relief - stream - 0.30f * paddy, bank);
 }
 
 static float DemWeight(float x, float z)
 {
-    return s_region.heights ? fmaxf(Smooth(96.0f, 226.0f, fabsf(x)), Smooth(90.0f, 221.0f, fabsf(z))) : 0.0f;
+    if (!s_region.heights) return 0.0f;
+    const float paddy = RicePaddyBasinMask(x, z);
+    return fmaxf(Smooth(96.0f, 226.0f, fabsf(x)), Smooth(90.0f, 221.0f, fabsf(z))) * (1.0f - paddy);
 }
 
 static float BlendedHeight(float x, float z)
@@ -323,6 +339,34 @@ float GetGroundHeightLamKinhMap(float x, float z)
 
 bool GetWaterInfoLamKinhMap(float x, float z, float *outSurfaceY, float *outWaterDepth)
 {
+    // 1. Ao Làng (village lotus pond)
+    if (s_pondWaterSurf.ready) {
+        const float dx = (x - s_pondWaterSurf.config.center.x) / fmaxf(s_pondWaterSurf.config.radiusX, 0.1f);
+        const float dz = (z - s_pondWaterSurf.config.center.z) / fmaxf(s_pondWaterSurf.config.radiusZ, 0.1f);
+        if (dx * dx + dz * dz <= 1.0f) {
+            const float surface = s_pondWaterSurf.config.center.y;
+            const float depth = fmaxf(0.18f, s_pondWaterSurf.config.maxDepth * (1.0f - 0.65f * (dx * dx + dz * dz)));
+            if (outSurfaceY) *outSurfaceY = surface;
+            if (outWaterDepth) *outWaterDepth = depth;
+            return true;
+        }
+    }
+    // 2. Flooded rice paddies (6 parcels)
+    for (int f = 0; f < 6; ++f) {
+        if (!s_riceWaterSurf[f].ready) continue;
+        const Vector3 c = s_riceWaterSurf[f].config.center;
+        if (fabsf(x - c.x) <= s_riceWaterSurf[f].config.radiusX &&
+            fabsf(z - c.z) <= s_riceWaterSurf[f].config.radiusZ) {
+            const float surface = c.y;
+            const float depth = surface - GetGroundHeightLamKinhMap(x, z);
+            if (depth > 0.02f) {
+                if (outSurfaceY) *outSurfaceY = surface;
+                if (outWaterDepth) *outWaterDepth = depth;
+                return true;
+            }
+        }
+    }
+    // 3. Sông Chu river
     const bool villageRiver = x >= GRID_MIN_X && x <= RiverBank(z) + GRID_STEP && z >= GRID_MIN_Z && z <= GRID_MAX_Z;
     if (!villageRiver && (!s_region.heights || RegionalRiverDistance(x, z) > 114.0f)) return false;
     const float surface = villageRiver ? WATER_Y : REGIONAL_WATER_Y;
@@ -331,6 +375,45 @@ bool GetWaterInfoLamKinhMap(float x, float z, float *outSurfaceY, float *outWate
     if (outSurfaceY) *outSurfaceY = surface;
     if (outWaterDepth) *outWaterDepth = depth;
     return true;
+}
+
+void SetWaterInteractorLamKinhMap(Vector3 position, Vector3 velocity, float radius)
+{
+    if (!s_ready) return;
+    if (s_pondWaterSurf.ready) {
+        const float dx = (position.x - s_pondWaterSurf.config.center.x) / fmaxf(s_pondWaterSurf.config.radiusX, 0.1f);
+        const float dz = (position.z - s_pondWaterSurf.config.center.z) / fmaxf(s_pondWaterSurf.config.radiusZ, 0.1f);
+        const float sub = (dx * dx + dz * dz <= 1.15f)
+            ? Clamp((s_pondWaterSurf.config.center.y + 0.18f - position.y) / 0.45f, 0.0f, 1.0f)
+            : 0.0f;
+        MapProp_SetWaterInteractor(&s_pondWaterSurf, position, velocity, radius, sub);
+    }
+    for (int f = 0; f < 6; ++f) {
+        if (!s_riceWaterSurf[f].ready) continue;
+        const Vector3 c = s_riceWaterSurf[f].config.center;
+        const bool inside = fabsf(position.x - c.x) <= s_riceWaterSurf[f].config.radiusX + 0.5f &&
+                            fabsf(position.z - c.z) <= s_riceWaterSurf[f].config.radiusZ + 0.5f;
+        const float sub = inside
+            ? Clamp((c.y + 0.16f - position.y) / 0.32f, 0.0f, 1.0f)
+            : 0.0f;
+        MapProp_SetWaterInteractor(&s_riceWaterSurf[f], position, velocity, radius, sub);
+    }
+}
+
+void AddWaterRippleLamKinhMap(Vector3 position, float radius, float intensity)
+{
+    if (!s_ready) return;
+    if (s_pondWaterSurf.ready) {
+        MapProp_AddWaterRipple(&s_pondWaterSurf, position, radius, intensity);
+    }
+    for (int f = 0; f < 6; ++f) {
+        if (!s_riceWaterSurf[f].ready) continue;
+        const Vector3 c = s_riceWaterSurf[f].config.center;
+        if (fabsf(position.x - c.x) <= s_riceWaterSurf[f].config.radiusX + radius &&
+            fabsf(position.z - c.z) <= s_riceWaterSurf[f].config.radiusZ + radius) {
+            MapProp_AddWaterRipple(&s_riceWaterSurf[f], position, radius, intensity);
+        }
+    }
 }
 
 static Vector3 Grounded(float x, float z)
@@ -724,6 +807,16 @@ static int s_villageDebug;
 static Vector4 s_wake;
 static Vector3 s_lastFocus;
 static bool s_villageReceivesShadow;
+
+static void SyncVillageKitContext(bool shadowPass)
+{
+    VillageKit_SetContext(&(VillageKitContext){
+        .propTint = s_lighting.current.propTint,
+        .nightFactor = s_lighting.current.night,
+        .timeSec = s_time,
+        .shadowPass = shadowPass,
+    });
+}
 
 static void BeginVillageReceiver(MapSurfaceShader receiver, bool batch)
 {
@@ -1329,6 +1422,8 @@ static void DrawHouse(void)
     Roof(27.8f, YARD_Y + 2.12f, 34.0f, 4.1f, 5.2f, 0.96f, ROOF_THATCH);
     DrawCylinder((Vector3){25.5f, YARD_Y, 41.5f}, 0.94f, 1.03f, 0.83f, 12, PhaseColor(kStone));
     DrawCylinder((Vector3){25.5f, YARD_Y + 0.83f, 41.5f}, 0.67f, 0.67f, 0.01f, 12, PhaseColor((Color){52, 60, 50, 255}));
+    VillageKit_DrawAncientPaving((Vector3){19.8f, YARD_Y, 39.2f}, 0.0f, 7.2f, 3.2f, VK_PAVING_COURTYARD_BRICK, 117u);
+    VillageKit_DrawSteppingStones((Vector3){19.6f, YARD_Y, 41.0f}, (Vector3){11.8f, YARD_Y, 42.6f}, 8, 119u);
 }
 
 static void DrawVerandaJar(Vector3 at)
@@ -1415,6 +1510,7 @@ static void DrawWorkshop(void)
     for (int i = 0; i < 6; ++i)
         Post((Vector3){-12.4f, YARD_Y + 0.13f * (i % 3), -33.0f + 0.23f * i},
              (Vector3){-10.4f, YARD_Y + 0.13f * (i % 3), -33.0f + 0.23f * i}, 0.10f, 0.10f, kWoodCut);
+    VillageKit_DrawAncientPaving((Vector3){-7.0f, YARD_Y, -31.2f}, 0.0f, 10.6f, 4.0f, VK_PAVING_COURTYARD_BRICK, 211u);
 }
 
 static Vector3 CakeYardPoint(float x, float z)
@@ -1478,40 +1574,26 @@ static void DrawCakeHearth(Vector3 at)
 
 static void DrawCakeYard(void)
 {
-    if (!s_villageCaster.id) DrawCakeYardGround();
+    if (!s_villageCaster.id) {
+        DrawCakeYardGround();
+        VillageKit_DrawAncientPaving((Vector3){50.8f, YARD_Y, 19.6f}, 0.0f, 9.6f, 8.2f, VK_PAVING_COURTYARD_BRICK, 151u);
+    }
     UtilityWalls(57.0f, 17.8f, 2.5f, 6.6f, 2.17f);
     Roof(56.5f, YARD_Y + 2.17f, 17.8f, 6.9f, 8.1f, 1.32f, ROOF_THATCH);
     for (int i = 0; i < 3; ++i) TimberColumn(53.75f, YARD_Y, 14.9f + 2.9f * i, YARD_Y + 2.19f, 0.105f);
     Box(53.75f, YARD_Y + 2.01f, 17.8f, 0.17f, 0.15f, 6.15f, kWood);
     DrawCakeHearth((Vector3){54.65f, YARD_Y, 15.04f});
-    const Color cane = {120, 112, 70, 255};
-    const Color lash = {137, 108, 73, 255};
-    const float beam = YARD_Y + 2.25f;
-    for (int side = 0; side < 2; ++side) {
-        const float z = side == 0 ? 16.3f : 23.6f;
-        Post((Vector3){45.7f, beam - 0.06f, z}, (Vector3){52.6f, beam - 0.06f, z}, 0.055f, 0.049f, cane);
-        for (int i = 0; i < 4; ++i) {
-            const float x = 46.0f + 2.1f * i;
-            Post((Vector3){x, YARD_Y, z}, (Vector3){x, beam + 0.11f, z}, 0.073f, 0.053f, cane);
-            Post((Vector3){x, beam - 0.13f, z}, (Vector3){x, beam - 0.035f, z}, 0.082f, 0.079f, lash);
-        }
-    }
-    for (int i = 0; i < 9; ++i) {
-        const float x = 46.0f + 0.79f * i;
-        Post((Vector3){x, beam, 16.12f}, (Vector3){x, beam, 23.78f}, 0.037f, 0.034f, cane);
-    }
-    for (int i = 1; i < 5; ++i) {
-        const float z = 16.3f + 1.46f * i;
-        Post((Vector3){45.85f, beam + 0.05f, z}, (Vector3){52.47f, beam + 0.05f, z}, 0.028f, 0.024f, cane);
-    }
+    // Lush gourd trellis (giàn bầu) with leafy vines and hanging bottle gourds
+    VillageKit_DrawGourdTrellis((Vector3){49.2f, YARD_Y, 19.95f}, 0.0f, 6.8f, 7.4f, 2.28f, 101u);
     Box(53.0f, YARD_Y + 0.45f, 17.1f, 3.8f, 0.17f, 1.25f, kWoodCut);
     Post((Vector3){51.55f, YARD_Y, 17.1f}, (Vector3){51.55f, YARD_Y + 0.46f, 17.1f}, 0.12f, 0.12f, kWood);
     Post((Vector3){54.45f, YARD_Y, 17.1f}, (Vector3){54.45f, YARD_Y + 0.46f, 17.1f}, 0.12f, 0.12f, kWood);
     DrawCylinder((Vector3){51.5f, YARD_Y, 21.6f}, 0.42f, 0.53f, 0.46f, 10, PhaseColor(kStone));
     Post((Vector3){51.5f, YARD_Y + 0.28f, 21.6f}, (Vector3){51.76f, YARD_Y + 0.96f, 21.6f}, 0.095f, 0.058f, kWoodCut);
-    for (int i = 0; i < 5; ++i)
-        Post((Vector3){55.9f, YARD_Y + 0.12f * (i % 3), 22.2f + 0.24f * i},
-             (Vector3){57.1f, YARD_Y + 0.12f * (i % 3), 22.2f + 0.24f * i}, 0.11f, 0.12f, kWoodCut);
+    VillageKit_DrawFirewoodStack((Vector3){56.5f, YARD_Y, 22.8f}, 90.0f);
+    VillageKit_DrawBasketsCluster((Vector3){53.8f, YARD_Y, 22.4f}, 207u);
+    VillageKit_DrawDryingRack((Vector3){47.6f, YARD_Y, 25.0f}, 12.0f);
+    VillageKit_DrawOxCart((Vector3){44.6f, YARD_Y, 13.6f}, 22.0f, true);
 }
 
 static void DrawTrainingYardProps(void)
@@ -1606,6 +1688,8 @@ static void DrawDinhForecourt(void)
 static void DrawDinh(void)
 {
     DrawDinhForecourt();
+    VillageKit_DrawAncientPaving((Vector3){17.0f, YARD_Y, -11.4f}, 0.0f, 15.2f, 10.6f, VK_PAVING_DINH_FLAGSTONE, 307u);
+    VillageKit_DrawSteppingStones((Vector3){17.2f, YARD_Y, 1.2f}, (Vector3){17.0f, YARD_Y, -5.8f}, 8, 313u);
     const bool model = DrawArch(ARCH_DINH, (Vector3){17.0f, YARD_Y, -25.0f}, 0.0f, (Vector3){1, 1, 1});
     if (!model) {
         const float floor = YARD_Y + 0.45f;
@@ -1682,6 +1766,14 @@ static void DrawDinh(void)
         Post((Vector3){x, YARD_Y, z}, (Vector3){x, YARD_Y + 2.8f, z}, 0.095f, 0.07f, kBamboo);
     }
     Roof(31.4f, YARD_Y + 2.8f, -2.3f, 5.6f, 5.0f, 0.72f, ROOF_THATCH);
+    // Festival silk flags (cờ hội ngũ sắc) preparing for hội làng 3 days away + communal stone well
+    VillageKit_DrawFestivalFlag((Vector3){12.6f, YARD_Y, 1.4f}, 4.8f, (Color){188, 44, 34, 255}, 0.0f);
+    VillageKit_DrawFestivalFlag((Vector3){21.8f, YARD_Y, 1.4f}, 4.8f, (Color){214, 158, 40, 255}, 1.4f);
+    VillageKit_DrawFestivalFlag((Vector3){7.2f, YARD_Y, -18.0f}, 5.2f, (Color){188, 44, 34, 255}, 2.7f);
+    VillageKit_DrawFestivalFlag((Vector3){26.6f, YARD_Y, -18.0f}, 5.2f, (Color){52, 128, 72, 255}, 3.9f);
+    VillageKit_DrawStoneWell((Vector3){27.5f, YARD_Y, -13.8f}, 18.0f);
+    VillageKit_DrawStoneLantern((Vector3){11.4f, YARD_Y, -13.2f});
+    VillageKit_DrawStoneLantern((Vector3){23.2f, YARD_Y, -13.2f});
     DrawTrainingYardProps();
 }
 
@@ -1754,7 +1846,7 @@ static Model CreateVillageRiver(void)
     return LoadModelFromMesh(mesh);
 }
 
-static void UploadWaterUniforms(Vector3 eye)
+static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye)
 {
     const MapSurfaceWaterParams params = {
         .eye = eye,
@@ -1768,7 +1860,12 @@ static void UploadWaterUniforms(Vector3 eye)
         .windTravel = FogVolume_GetWindTravel(),
         .reachSplitY = -4.0f,
     };
-    MapSurface_SetWaterParams(s_villageWater, &params);
+    MapSurface_SetWaterParams(target, &params);
+}
+
+static void UploadWaterUniforms(Vector3 eye)
+{
+    UploadWaterUniformsTo(s_villageWater, eye);
 }
 
 static void DrawRiver(Vector3 eye)
@@ -1903,18 +2000,24 @@ static void DrawApproach(void)
     }
 }
 
-// Bake all earthen paddy banks into one receiver. The shoulders tuck below
-// the terrain and the crown tapers into the ground before reaching a road.
+// Bake all earthen paddy banks (7 E-W main bunds + 3 N-S cross bunds framing 12 paddy plots)
+// into one receiver. Wider flat-topped earthen footpath crowns with grassy green shoulders,
+// cleanly tapering into the ground where the Lam Kinh road crosses.
 static Model CreateRiceDikes(void)
 {
-    enum { SLICES = 82, BANDS = 5, RIDGES = RICE_FIELDS + 1 };
-    static const float lift[BANDS] = {-0.045f, 0.065f, 0.108f, 0.070f, -0.045f};
+    enum { EW_SLICES = 82, NS_SLICES = 136, BANDS = 5, EW_RIDGES = RICE_FIELDS + 1, NS_RIDGES = 3 };
+    static const float lift[BANDS] = {-0.06f, 0.34f, 0.42f, 0.34f, -0.06f};
+    static const float nsX[NS_RIDGES] = {76.2f, 96.2f, 116.2f};
+    const int ewVerts = EW_RIDGES * EW_SLICES * BANDS;
+    const int nsVerts = NS_RIDGES * NS_SLICES * BANDS;
+    const int ewMaxIdx = EW_RIDGES * (EW_SLICES - 1) * (BANDS - 1) * 6;
+    const int nsMaxIdx = NS_RIDGES * (NS_SLICES - 1) * (BANDS - 1) * 6;
     Mesh mesh = {0};
-    mesh.vertexCount = RIDGES * SLICES * BANDS;
-    mesh.vertices = MemAlloc(mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = MemAlloc(mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = MemAlloc(mesh.vertexCount * 4u);
-    mesh.indices = MemAlloc(RIDGES * (SLICES - 1) * (BANDS - 1) * 6u * sizeof(unsigned short));
+    mesh.vertexCount = ewVerts + nsVerts;
+    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = MemAlloc((unsigned int)(ewMaxIdx + nsMaxIdx) * sizeof(unsigned short));
     if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
         MemFree(mesh.vertices);
         MemFree(mesh.texcoords);
@@ -1923,29 +2026,65 @@ static Model CreateRiceDikes(void)
         return (Model){0};
     }
     unsigned short *index = mesh.indices;
-    for (int field = 0; field < RIDGES; ++field) {
+    // 1. E-W main bunds
+    for (int field = 0; field < EW_RIDGES; ++field) {
         float previous = 0.0f;
-        for (int j = 0; j < SLICES; ++j) {
+        for (int j = 0; j < EW_SLICES; ++j) {
             const float x = 76.0f + 0.5f * j;
-            const float z = RiceFieldStart(field) + 0.13f * sinf(x * 0.53f + field);
-            const float width = 0.21f + 0.03f * sinf(x * 0.76f + field);
-            const float taper = Smooth(1.1f, 1.9f, VillageRoadClearance(x, z))
-                              * Smooth(0.0f, 1.0f, fminf(x - 76.0f, 116.5f - x));
+            const float z = RiceFieldStart(field) + 0.10f * sinf(x * 0.42f + field);
+            const float width = 0.28f + 0.03f * sinf(x * 0.65f + field);
+            const float taper = Smooth(1.1f, 2.0f, VillageRoadClearance(x, z));
             for (int b = 0; b < BANDS; ++b) {
-                const int i = (field * SLICES + j) * BANDS + b;
+                const int i = (field * EW_SLICES + j) * BANDS + b;
                 const float bz = z + width * (b - 2);
+                const float baseY = GetGroundHeightLamKinhMap(x, bz);
+                const float targetY = fmaxf(baseY, YARD_Y - 0.30f) + Lerp(-0.045f, lift[b], taper);
                 mesh.vertices[3*i] = x;
-                mesh.vertices[3*i + 1] = GetGroundHeightLamKinhMap(x, bz) + Lerp(-0.045f, lift[b], taper);
+                mesh.vertices[3*i + 1] = targetY;
                 mesh.vertices[3*i + 2] = bz;
                 mesh.texcoords[2*i] = x / kTexMeters[TEX_EARTH];
                 mesh.texcoords[2*i + 1] = bz / kTexMeters[TEX_EARTH];
-                const Color tint = ColorLerp((Color){72, 70, 43, 255}, (Color){137, 122, 78, 255},
-                                             (b == 2 ? 0.65f : 0.08f) + 0.33f * MapFlora_MeadowPatch(x, bz));
+                // Lush mossy-green dike shoulders transitioning to warm packed-earth footpath crown
+                const float patch = MapFlora_MeadowPatch(x, bz);
+                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
+                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
                 memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
                 if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
                 const unsigned short a = (unsigned short)(i - BANDS - 1);
                 *index++ = a; *index++ = a + 1; *index++ = i - 1;
                 *index++ = i - 1; *index++ = a + 1; *index++ = i;
+            }
+            previous = taper;
+        }
+    }
+    // 2. N-S perimeter & central cross bunds (dividing into 12 framed paddy plots)
+    for (int col = 0; col < NS_RIDGES; ++col) {
+        float previous = 0.0f;
+        for (int j = 0; j < NS_SLICES; ++j) {
+            const float z = -54.2f + 0.99f * j;
+            const float x = nsX[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
+            const float width = (col == 1 ? 0.28f : 0.30f) + 0.025f * sinf(z * 0.58f + col);
+            const float taper = Smooth(1.2f, 2.2f, VillageRoadClearance(x, z));
+            for (int b = 0; b < BANDS; ++b) {
+                const int i = ewVerts + (col * NS_SLICES + j) * BANDS + b;
+                const float bx = x + width * (b - 2);
+                const float baseY = GetGroundHeightLamKinhMap(bx, z);
+                const float targetY = fmaxf(baseY, YARD_Y - 0.30f) + Lerp(-0.045f, lift[b], taper);
+                mesh.vertices[3*i] = bx;
+                mesh.vertices[3*i + 1] = targetY;
+                mesh.vertices[3*i + 2] = z;
+                mesh.texcoords[2*i] = bx / kTexMeters[TEX_EARTH];
+                mesh.texcoords[2*i + 1] = z / kTexMeters[TEX_EARTH];
+                const float patch = MapFlora_MeadowPatch(bx, z);
+                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
+                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
+                memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
+                if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
+                const unsigned short a = (unsigned short)(i - BANDS - 1);
+                *index++ = a; *index++ = i - 1; *index++ = a + 1;
+                *index++ = i - 1; *index++ = i; *index++ = a + 1;
             }
             previous = taper;
         }
@@ -1965,6 +2104,85 @@ static void DrawRiceFields(void)
     BeginVillageReceiver(s_villageApproach, false);
     DrawVillageMesh(s_riceDikes, PhaseColor(WHITE), s_villageApproach.shader);
     if (s_villageApproach.shader.id) EndShaderMode();
+}
+
+// Build crystal-clear flooded rice paddies (Ruộng Lúa Nước) and Ao Làng using the
+// engine's physically-based MapWaterSurface foundation (caustics, refraction, Fresnel,
+// dynamic wake ripples, and natural feathered pond bed).
+static void CreateVillageWaterSurfaces(void)
+{
+    // Match song_quao's WATER_ECO_CUSTOM crystal-clear translucent water optics
+    // (crucially shallowColor.a = 76..96 so the water is glassy-clear, never opaque milky paint).
+    // 1. Ao Làng: crystal-clear radial lotus pond at (-4.5, 3.0)
+    MapWaterConfig pondCfg = {0};
+    pondCfg.shape = WATER_SHAPE_RADIAL;
+    pondCfg.ecosystem = WATER_ECO_CUSTOM;
+    pondCfg.center = (Vector3){-4.5f, YARD_Y + 0.04f, 3.0f};
+    pondCfg.radiusX = 5.65f;
+    pondCfg.radiusZ = 4.35f;
+    pondCfg.bankWidth = 1.05f;
+    pondCfg.bankGroundY = YARD_Y;
+    pondCfg.maxDepth = 1.15f;
+    pondCfg.waveHeight = 0.010f;
+    pondCfg.waveScale = 1.15f;
+    pondCfg.waveSpeed = 0.48f;
+    pondCfg.detailScale = 0.18f;
+    pondCfg.detailStrength = 0.12f;
+    pondCfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
+    pondCfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
+    pondCfg.scatterCoeff = 0.26f;
+    pondCfg.causticsStrength = 0.42f;
+    pondCfg.causticsScale = 2.10f;
+    pondCfg.foamThreshold = 0.075f;
+    pondCfg.refractionStrength = 0.04f;
+    pondCfg.deepColor = (Color){8, 30, 44, 228};
+    pondCfg.shallowColor = (Color){34, 88, 92, 92};
+    pondCfg.foamColor = (Color){245, 250, 255, 210};
+    pondCfg.bankInnerColor = (Color){68, 76, 56, 255};
+    pondCfg.bankOuterColor = (Color){78, 94, 58, 255};
+    pondCfg.segments = 48;
+    pondCfg.rings = 16;
+    pondCfg.seed = 4129u;
+    s_pondWaterSurf = MapProp_CreateWaterSurface(pondCfg);
+
+    // 2. Flooded rice paddies (6 parcels using song_quao's crystal-clear WATER_ECO_CUSTOM optics)
+    for (int f = 0; f < RICE_FIELDS; ++f) {
+        const float x0 = 76.45f, x1 = 116.05f;
+        float z0 = RiceFieldStart(f) + 0.42f;
+        float z1 = RiceFieldStart(f + 1) - 0.42f;
+        // Keep parcel 5 cleanly south of the Lam Kinh approach road (z ≈ 60)
+        if (f == 5) z0 = 64.2f;
+        const float cx = 0.5f * (x0 + x1);
+        const float cz = 0.5f * (z0 + z1);
+        const float w = x1 - x0;
+        const float d = z1 - z0;
+        if (d < 2.0f) continue;
+
+        MapWaterConfig paddyCfg = {0};
+        paddyCfg.ecosystem = WATER_ECO_CUSTOM;
+        paddyCfg.maxDepth = 0.38f;
+        paddyCfg.waveHeight = 0.008f;
+        paddyCfg.waveScale = 1.20f;
+        paddyCfg.waveSpeed = 0.42f;
+        paddyCfg.flowVelocity = (Vector2){0.08f, 0.05f};
+        paddyCfg.detailScale = 0.18f;
+        paddyCfg.detailStrength = 0.11f;
+        paddyCfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
+        paddyCfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
+        paddyCfg.scatterCoeff = 0.22f;
+        paddyCfg.causticsStrength = 0.42f;
+        paddyCfg.causticsScale = 2.10f;
+        paddyCfg.foamThreshold = 0.045f;
+        paddyCfg.refractionStrength = 0.036f;
+        paddyCfg.deepColor = (Color){12, 46, 58, 185};
+        paddyCfg.shallowColor = (Color){34, 88, 92, 78};
+        paddyCfg.foamColor = (Color){245, 250, 255, 195};
+        paddyCfg.segments = 24;
+        paddyCfg.rings = 12;
+        paddyCfg.seed = 5201u + (unsigned int)f * 97u;
+        const float waterY = YARD_Y - 0.04f;
+        s_riceWaterSurf[f] = MapProp_CreateWaterPatch((Vector3){cx, waterY, cz}, w, d, paddyCfg);
+    }
 }
 
 static void DrawMountainSilhouette(void)
@@ -2074,195 +2292,202 @@ typedef struct {
     Vector4 lamp; // xyz center, w is the second wick X (same X for a single lamp).
 } VillageGroup;
 
-static void DrawBambooFence(float x0, float z0, float x1, float z1, float height)
-{
-    const float dx = x1 - x0, dz = z1 - z0;
-    const float len = hypotf(dx, dz);
-    if (len < 0.4f) return;
-    const int posts = (int)Clamp(ceilf(len / 1.35f), 2.0f, 16.0f);
-    const Color cane = {118, 114, 68, 255};
-    for (int i = 0; i <= posts; ++i) {
-        const float t = (float)i / posts;
-        const float px = x0 + dx * t, pz = z0 + dz * t;
-        Post((Vector3){px, YARD_Y, pz}, (Vector3){px, YARD_Y + height, pz}, 0.048f, 0.040f, cane);
-    }
-    Post((Vector3){x0, YARD_Y + height * 0.36f, z0}, (Vector3){x1, YARD_Y + height * 0.36f, z1},
-         0.032f, 0.032f, cane);
-    Post((Vector3){x0, YARD_Y + height * 0.78f, z0}, (Vector3){x1, YARD_Y + height * 0.78f, z1},
-         0.034f, 0.034f, cane);
-}
+// Data-driven rural house specs shared between rendering and solid collider registration
+// via the reusable map_village_kit toolkit.
+enum {
+    VH_BA_LUU = 0,
+    VH_WINE_SHOP,
+    VH_GRANARY,
+    VH_NE_FARMER,
+    VH_VINH,
+    VH_SE_FARMER,
+    VH_WEST_1,
+    VH_WEST_2,
+    VH_WEST_3,
+    VH_COUNT
+};
 
-static void DrawCottageHouse(float x, float z, float w, float d, float h, RoofStyle roofStyle, bool southFront)
-{
-    const float dir = southFront ? 1.0f : -1.0f;
-    // Swept earth yard apron in front of the cottage
-    if (!s_villageCaster.id) {
-        FinishBox(TEX_EARTH, x, YARD_Y - 0.03f, z + dir * (d * 0.5f + 2.0f),
-                  w + 3.2f, 0.04f, 4.4f, (Color){186, 152, 108, 255}, kWoodCut);
-    }
-    UtilityWalls(x, z, w, d, h);
-    Roof(x, YARD_Y + h, z, w + 1.35f, d + 1.45f, roofStyle == ROOF_CLAY ? 1.45f : 1.72f, roofStyle);
-    // Front wooden doorway + warm window shutters
-    const float frontZ = z + dir * (d * 0.5f + 0.07f);
-    Box(x, YARD_Y + 0.14f, frontZ, 1.15f, 1.82f, 0.12f, kWood);
-    const Color winCol = s_lighting.currentPhase > 3 ? (Color){245, 198, 112, 255} : (Color){92, 68, 46, 255};
-    Box(x - w * 0.28f, YARD_Y + 1.12f, frontZ, 0.78f, 0.64f, 0.08f, winCol);
-    Box(x + w * 0.28f, YARD_Y + 1.12f, frontZ, 0.78f, 0.64f, 0.08f, winCol);
-    // Veranda timber eaves posts + clay water jar
-    const float porchZ = z + dir * (d * 0.5f + 0.62f);
-    TimberColumn(x - w * 0.44f, YARD_Y, porchZ, YARD_Y + h, 0.085f);
-    TimberColumn(x + w * 0.44f, YARD_Y, porchZ, YARD_Y + h, 0.085f);
-    DrawVerandaJar((Vector3){x + w * 0.34f, YARD_Y, porchZ - dir * 0.12f});
-}
+static const VillageHouseSpec kVillageHouses[VH_COUNT] = {
+    [VH_BA_LUU] = {
+        .origin = {-32.0f, YARD_Y, -10.0f}, .yawDeg = 180.0f,
+        .width = 7.2f, .depth = 5.2f, .wallHeight = 2.24f,
+        .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasStonePaving = true, .hasWaterJar = true,
+        .hasLamp = true, .hasBackFence = true, .bays = 1,
+    },
+    [VH_WINE_SHOP] = {
+        .origin = {40.5f, YARD_Y, -10.5f}, .yawDeg = 0.0f,
+        .width = 8.4f, .depth = 5.2f, .wallHeight = 2.34f,
+        .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasStonePaving = true, .hasWaterJar = true,
+        .hasLamp = true, .hasBackFence = true, .bays = 3,
+    },
+    [VH_GRANARY] = {
+        .origin = {56.0f, YARD_Y, -24.0f}, .yawDeg = 0.0f,
+        .width = 8.6f, .depth = 5.6f, .wallHeight = 2.62f,
+        .roofStyle = VK_ROOF_CLAY_TILE, .wallStyle = VK_WALL_TIMBER,
+        .hasVeranda = true, .hasYardApron = true, .hasWaterJar = false,
+        .hasLamp = false, .hasBackFence = false, .bays = 3,
+    },
+    [VH_NE_FARMER] = {
+        .origin = {44.5f, YARD_Y, -34.5f}, .yawDeg = 14.0f,
+        .width = 8.0f, .depth = 5.2f, .wallHeight = 2.35f,
+        .roofStyle = VK_ROOF_CLAY_TILE, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasKitchenAnnex = true, .hasStonePaving = true,
+        .hasWaterJar = true, .hasLamp = true, .hasBackFence = true, .bays = 3,
+    },
+    [VH_VINH] = {
+        .origin = {50.0f, YARD_Y, 38.0f}, .yawDeg = 180.0f,
+        .width = 7.4f, .depth = 5.2f, .wallHeight = 2.26f,
+        .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasKitchenAnnex = true, .hasYardApron = true,
+        .hasWaterJar = true, .hasLamp = true, .hasBackFence = true, .bays = 1,
+    },
+    [VH_SE_FARMER] = {
+        .origin = {63.0f, YARD_Y, 34.5f}, .yawDeg = -148.0f,
+        .width = 7.8f, .depth = 5.0f, .wallHeight = 2.30f,
+        .roofStyle = VK_ROOF_CLAY_TILE, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasStonePaving = true, .hasWaterJar = true,
+        .hasLamp = true, .hasBackFence = true, .bays = 3,
+    },
+    [VH_WEST_1] = {
+        .origin = {-14.5f, YARD_Y, 14.2f}, .yawDeg = -10.0f,
+        .width = 7.4f, .depth = 5.0f, .wallHeight = 2.22f,
+        .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasYardApron = true, .hasWaterJar = true,
+        .hasLamp = true, .hasBackFence = true, .bays = 1,
+    },
+    [VH_WEST_2] = {
+        .origin = {-30.0f, YARD_Y, 26.0f}, .yawDeg = 166.0f,
+        .width = 8.2f, .depth = 5.4f, .wallHeight = 2.36f,
+        .roofStyle = VK_ROOF_CLAY_TILE, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasKitchenAnnex = true, .hasStonePaving = true,
+        .hasWaterJar = true, .hasLamp = true, .hasBackFence = true, .bays = 3,
+    },
+    [VH_WEST_3] = {
+        .origin = {-34.5f, YARD_Y, 9.5f}, .yawDeg = 82.0f,
+        .width = 7.0f, .depth = 4.9f, .wallHeight = 2.18f,
+        .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
+        .hasVeranda = true, .hasYardApron = true, .hasWaterJar = true,
+        .hasLamp = true, .hasBackFence = true, .bays = 1,
+    },
+};
 
 static void DrawBaLuuHouse(void)
 {
-    DrawCottageHouse(-32.0f, -10.0f, 7.0f, 5.2f, 2.22f, ROOF_HOME, false);
-    DrawLamp(-34.6f, YARD_Y + 0.42f, -13.1f);
-    Box(-34.6f, YARD_Y, -13.1f, 0.45f, 0.42f, 0.45f, kWood);
-    DrawBambooFence(-37.2f, -14.8f, -37.2f, -6.8f, 1.08f);
-    DrawBambooFence(-37.2f, -6.8f, -26.8f, -6.8f, 1.08f);
-    // Drying rail with woven mat
-    FinishBox(TEX_MAT, -28.6f, YARD_Y + 0.01f, -14.4f, 2.2f, 0.035f, 1.5f,
-              (Color){220, 198, 152, 255}, kThatch);
-}
-
-static void DrawMarketStall(float x, float z)
-{
-    const Color cane = {122, 114, 70, 255};
-    for (int ix = -1; ix <= 1; ix += 2) {
-        for (int iz = -1; iz <= 1; iz += 2) {
-            const float h = iz < 0 ? 2.35f : 1.98f;
-            Post((Vector3){x + ix * 1.65f, YARD_Y, z + iz * 1.15f},
-                 (Vector3){x + ix * 1.65f, YARD_Y + h, z + iz * 1.15f}, 0.068f, 0.056f, cane);
-        }
-    }
-    Roof(x, YARD_Y + 2.02f, z, 3.85f, 2.85f, 0.56f, ROOF_THATCH);
-    // Display counter & woven mat
-    Box(x, YARD_Y + 0.62f, z + 0.35f, 3.1f, 0.10f, 0.95f, kWoodCut);
-    Post((Vector3){x - 1.25f, YARD_Y, z + 0.35f}, (Vector3){x - 1.25f, YARD_Y + 0.62f, z + 0.35f}, 0.08f, 0.08f, kWood);
-    Post((Vector3){x + 1.25f, YARD_Y, z + 0.35f}, (Vector3){x + 1.25f, YARD_Y + 0.62f, z + 0.35f}, 0.08f, 0.08f, kWood);
-    FinishBox(TEX_MAT, x, YARD_Y + 0.72f, z + 0.35f, 2.75f, 0.028f, 0.80f,
-              (Color){226, 206, 158, 255}, kThatch);
-    DrawCylinder((Vector3){x - 0.85f, YARD_Y + 0.75f, z + 0.35f}, 0.24f, 0.19f, 0.18f, 10, PhaseColor(kThatch));
-    DrawCylinder((Vector3){x + 0.75f, YARD_Y + 0.75f, z + 0.35f}, 0.22f, 0.18f, 0.16f, 10, PhaseColor(kBamboo));
+    VillageKit_DrawHouse(&kVillageHouses[VH_BA_LUU]);
+    VillageKit_DrawDryingRack((Vector3){-27.8f, YARD_Y, -13.6f}, -18.0f);
+    VillageKit_DrawBasketsCluster((Vector3){-35.2f, YARD_Y, -13.8f}, 311u);
+    VillageKit_DrawFirewoodStack((Vector3){-36.4f, YARD_Y, -9.2f}, 90.0f);
 }
 
 static void DrawWineShopAndMarket(void)
 {
-    // Quán Rượu Cha Thằng Tí (open-front village wine shop)
-    DrawCottageHouse(40.5f, -10.5f, 7.6f, 5.0f, 2.28f, ROOF_THATCH, true);
-    // Extra wine jars lined under the eaves
+    VillageKit_DrawHouse(&kVillageHouses[VH_WINE_SHOP]);
+    // Extra clay wine jars lined under the eaves of Quán Rượu Cha Thằng Tí
     for (int i = 0; i < 4; ++i) {
-        DrawVerandaJar((Vector3){37.4f + 0.88f * i, YARD_Y, -7.35f});
+        VillageKit_DrawWaterJar((Vector3){37.0f + 0.85f * i, YARD_Y, -7.25f}, 0.92f);
     }
-    // Outdoor drinking table + two wooden benches
+    // Outdoor drinking table + two wooden benches + oil lamp
     Box(41.5f, YARD_Y + 0.56f, -5.6f, 1.85f, 0.10f, 0.92f, kWood);
     Box(41.5f, YARD_Y + 0.32f, -4.75f, 1.75f, 0.08f, 0.32f, kWoodCut);
     Box(41.5f, YARD_Y + 0.32f, -6.45f, 1.75f, 0.08f, 0.32f, kWoodCut);
-    DrawLamp(41.5f, YARD_Y + 0.66f, -5.6f);
-    // Two Chợ Phiên market stalls along the village lane
-    DrawMarketStall(38.5f, 1.6f);
-    DrawMarketStall(44.6f, 1.6f);
-    DrawBambooFence(35.2f, -14.2f, 46.2f, -14.2f, 1.12f);
+    VillageKit_DrawOilLamp((Vector3){41.5f, YARD_Y + 0.66f, -5.6f});
+    // Three varied Chợ Phiên market stalls along the village lane
+    VillageKit_DrawMarketStall((Vector3){37.8f, YARD_Y, 1.6f}, 0.0f, 0);
+    VillageKit_DrawMarketStall((Vector3){43.0f, YARD_Y, 1.6f}, 4.0f, 1);
+    VillageKit_DrawMarketStall((Vector3){48.2f, YARD_Y, 1.8f}, -6.0f, 2);
+    VillageKit_DrawStoneLantern((Vector3){34.6f, YARD_Y, 1.2f});
+    VillageKit_DrawBasketsCluster((Vector3){36.4f, YARD_Y, -4.8f}, 419u);
 }
 
 static void DrawGranary(void)
 {
-    // Kho Thóc & Sân Phơi (village grain storehouse + rice haystack)
-    if (!s_villageCaster.id) {
-        FinishBox(TEX_EARTH, 56.0f, YARD_Y - 0.03f, -19.2f, 11.2f, 0.04f, 6.2f,
-                  (Color){194, 162, 116, 255}, kWoodCut);
-    }
-    FinishBox(TEX_STONE, 56.0f, YARD_Y, -24.0f, 8.6f, 0.38f, 6.0f,
-              (Color){154, 148, 134, 255}, kStone);
-    UtilityWalls(56.0f, -24.0f, 8.0f, 5.4f, 2.55f);
-    Roof(56.0f, YARD_Y + 2.55f, -24.0f, 9.4f, 6.8f, 1.62f, ROOF_CLAY);
-    Box(56.0f, YARD_Y + 0.38f, -21.22f, 1.55f, 1.95f, 0.14f, kWood);
+    VillageKit_DrawHouse(&kVillageHouses[VH_GRANARY]);
+    VillageKit_DrawHouse(&kVillageHouses[VH_NE_FARMER]);
     // Golden woven rice-drying mats on the threshing yard
     FinishBox(TEX_MAT, 53.5f, YARD_Y + 0.01f, -18.8f, 3.6f, 0.03f, 2.8f,
               (Color){236, 206, 128, 255}, kThatch);
     FinishBox(TEX_MAT, 58.2f, YARD_Y + 0.01f, -18.8f, 3.2f, 0.03f, 2.8f,
               (Color){228, 198, 120, 255}, kThatch);
-    // Cây rơm (iconic Vietnamese conical rice-straw haystack)
-    Post((Vector3){62.4f, YARD_Y, -22.2f}, (Vector3){62.4f, YARD_Y + 3.45f, -22.2f}, 0.06f, 0.045f, kWood);
-    DrawCylinder((Vector3){62.4f, YARD_Y, -22.2f}, 1.38f, 1.56f, 1.25f, 14, PhaseColor((Color){198, 174, 108, 255}));
-    DrawCylinder((Vector3){62.4f, YARD_Y + 1.25f, -22.2f}, 0.18f, 1.62f, 1.85f, 14, PhaseColor((Color){212, 188, 118, 255}));
+    // Two iconic conical Vietnamese haystacks (cây rơm) + loaded rice oxcart
+    VillageKit_DrawHaystack((Vector3){62.4f, YARD_Y, -22.2f}, 1.56f, 3.15f);
+    VillageKit_DrawHaystack((Vector3){63.6f, YARD_Y, -26.2f}, 1.32f, 2.68f);
+    VillageKit_DrawOxCart((Vector3){51.2f, YARD_Y, -29.8f}, -28.0f, true);
+    VillageKit_DrawFirewoodStack((Vector3){50.8f, YARD_Y, -23.8f}, 0.0f);
+    VillageKit_DrawBasketsCluster((Vector3){52.4f, YARD_Y, -20.8f}, 523u);
 }
 
 static void DrawVinhHouse(void)
 {
-    // Nhà Thằng Vinh (newlywed farmer cottage + kitchen annex + fishing pole)
-    DrawCottageHouse(50.0f, 38.0f, 7.4f, 5.2f, 2.24f, ROOF_THATCH, false);
-    UtilityWalls(55.4f, 38.4f, 3.2f, 3.8f, 1.92f);
-    Roof(55.4f, YARD_Y + 1.92f, 38.4f, 3.8f, 4.4f, 0.88f, ROOF_THATCH);
-    DrawLamp(47.2f, YARD_Y + 0.42f, 34.8f);
-    Box(47.2f, YARD_Y, 34.8f, 0.42f, 0.42f, 0.42f, kWood);
-    // Bamboo fishing rod leaning on the porch
+    VillageKit_DrawHouse(&kVillageHouses[VH_VINH]);
+    VillageKit_DrawHouse(&kVillageHouses[VH_SE_FARMER]);
+    // Bamboo fishing rod leaning on Vinh's porch
     Post((Vector3){52.6f, YARD_Y, 34.9f}, (Vector3){53.4f, YARD_Y + 2.75f, 35.4f}, 0.024f, 0.014f, kBamboo);
-    DrawBambooFence(44.6f, 41.8f, 58.2f, 41.8f, 1.05f);
-    DrawBambooFence(58.2f, 41.8f, 58.2f, 34.0f, 1.05f);
+    VillageKit_DrawFirewoodStack((Vector3){45.2f, YARD_Y, 37.8f}, 90.0f);
+    VillageKit_DrawGourdTrellis((Vector3){61.2f, YARD_Y, 27.6f}, -18.0f, 4.6f, 3.4f, 2.15f, 617u);
+    VillageKit_DrawDryingRack((Vector3){57.5f, YARD_Y, 31.2f}, 15.0f);
 }
 
 static void DrawRiversideHamlet(void)
 {
-    // Two western hamlet cottages filling out the village skyline between Nhà A Bá and Sông Chu
-    DrawCottageHouse(-14.0f, 14.0f, 7.2f, 5.0f, 2.20f, ROOF_THATCH, true);
-    DrawLamp(-11.2f, YARD_Y + 0.42f, 17.1f);
-    Box(-11.2f, YARD_Y, 17.1f, 0.42f, 0.42f, 0.42f, kWood);
-    DrawBambooFence(-19.2f, 10.6f, -9.0f, 10.6f, 1.06f);
-    DrawBambooFence(-19.2f, 10.6f, -19.2f, 18.6f, 1.06f);
+    VillageKit_DrawHouse(&kVillageHouses[VH_WEST_1]);
+    VillageKit_DrawHouse(&kVillageHouses[VH_WEST_2]);
+    VillageKit_DrawHouse(&kVillageHouses[VH_WEST_3]);
+    // Shared hamlet stone well, drying rack, haystack, and rustic props
+    VillageKit_DrawStoneWell((Vector3){-22.4f, YARD_Y, 17.6f}, -24.0f);
+    VillageKit_DrawDryingRack((Vector3){-20.5f, YARD_Y, 13.8f}, 12.0f);
+    VillageKit_DrawFirewoodStack((Vector3){-24.2f, YARD_Y, 24.4f}, 45.0f);
+    VillageKit_DrawHaystack((Vector3){-35.8f, YARD_Y, 23.4f}, 1.38f, 2.75f);
+    VillageKit_DrawBasketsCluster((Vector3){-17.8f, YARD_Y, 18.8f}, 733u);
+    VillageKit_DrawStoneLantern((Vector3){-21.0f, YARD_Y, 19.6f});
+}
 
-    DrawCottageHouse(-30.0f, 26.0f, 7.8f, 5.4f, 2.32f, ROOF_CLAY, false);
-    DrawLamp(-26.8f, YARD_Y + 0.42f, 22.6f);
-    Box(-26.8f, YARD_Y, 22.6f, 0.42f, 0.42f, 0.42f, kWood);
-    DrawBambooFence(-35.4f, 29.8f, -24.6f, 29.8f, 1.08f);
-    FinishBox(TEX_MAT, -32.2f, YARD_Y + 0.01f, 21.8f, 2.6f, 0.03f, 1.8f,
-              (Color){222, 198, 148, 255}, kThatch);
+static void DrawVillagePond(void)
+{
+    // Ao Làng: natural MapWaterSurface lotus pond at (-4.5, 3.0) with wooden footbridge,
+    // resting pavilion (chòi nghỉ), stone lantern, and ancient stepping stones
+    const float cx = -4.5f, cz = 3.0f;
+    VillageKit_DrawLotusCluster((Vector3){cx, YARD_Y + 0.04f, cz}, 3.4f, 20, 829u);
+    VillageKit_DrawFootbridge((Vector3){-8.4f, YARD_Y, 5.4f}, (Vector3){-0.6f, YARD_Y, 5.4f}, 1.45f, 0.58f);
+    VillageKit_DrawPavilion((Vector3){-11.4f, YARD_Y, -1.6f}, 24.0f, 2.35f, 2.55f, true);
+    VillageKit_DrawAncientPaving((Vector3){-11.4f, YARD_Y, -1.6f}, 24.0f, 4.6f, 4.6f, VK_PAVING_DINH_FLAGSTONE, 839u);
+    VillageKit_DrawSteppingStones((Vector3){-10.2f, YARD_Y, 0.8f}, (Vector3){-8.4f, YARD_Y, 5.0f}, 6, 853u);
+    VillageKit_DrawStoneLantern((Vector3){-8.8f, YARD_Y, 0.4f});
 }
 
 static void DrawVillageGate(void)
 {
-    // Cổng Làng Bãi Dâu straddling the southern Lam Kinh road (5.6m clear span)
-    const float gx = 32.8f, gz = 44.5f;
-    for (int side = -1; side <= 1; side += 2) {
-        const float px = gx + side * 3.1f;
-        FinishBox(TEX_STONE, px, YARD_Y, gz, 1.10f, 0.95f, 1.10f,
-                  (Color){146, 142, 130, 255}, kStone);
-        TimberColumn(px, YARD_Y + 0.92f, gz, YARD_Y + 4.45f, 0.20f);
-    }
-    Box(gx, YARD_Y + 3.65f, gz, 7.2f, 0.28f, 0.34f, kWood);
-    Box(gx, YARD_Y + 4.28f, gz, 6.8f, 0.26f, 0.30f, kWood);
-    // Inscribed wooden village name plaque
-    Box(gx, YARD_Y + 3.96f, gz + 0.16f, 2.45f, 0.56f, 0.10f, (Color){44, 30, 22, 255});
-    Roof(gx, YARD_Y + 4.42f, gz, 8.2f, 2.4f, 1.15f, ROOF_CLAY);
-    // Roadside stone pedestal + hanging lantern
-    FinishBox(TEX_STONE, gx + 4.3f, YARD_Y, gz + 0.8f, 0.65f, 0.95f, 0.65f,
-              (Color){142, 138, 128, 255}, kStone);
-    DrawLamp(gx + 4.3f, YARD_Y + 0.95f, gz + 0.8f);
-    DrawBambooFence(gx - 8.6f, gz, gx - 3.7f, gz, 1.25f);
-    DrawBambooFence(gx + 3.7f, gz, gx + 9.2f, gz, 1.25f);
+    VillageKit_DrawAncientPaving((Vector3){32.8f, YARD_Y, 44.5f}, 0.0f, 7.6f, 4.4f, VK_PAVING_DINH_FLAGSTONE, 881u);
+    VillageKit_DrawVillageGate((Vector3){32.8f, YARD_Y, 44.5f}, 0.0f, 5.6f, true);
+    VillageKit_DrawFestivalFlag((Vector3){27.6f, YARD_Y, 45.8f}, 5.0f, (Color){188, 44, 34, 255}, 0.5f);
+    VillageKit_DrawFestivalFlag((Vector3){38.0f, YARD_Y, 45.8f}, 5.0f, (Color){214, 158, 40, 255}, 2.1f);
+    VillageKit_DrawStoneLantern((Vector3){37.1f, YARD_Y, 45.3f});
 }
 
 static void DrawRiverPier(void)
 {
-    // Bến Đò Sông Chu: weathered wooden jetty extending into the river + moored skiff
-    const float pz = -13.0f;
-    const float deckY = WATER_Y + 0.52f;
-    for (int i = 0; i < 4; ++i) {
-        const float px = -59.2f - 2.35f * i;
-        Post((Vector3){px, WATER_Y - 1.2f, pz - 1.05f}, (Vector3){px, deckY + 0.55f, pz - 1.05f}, 0.10f, 0.088f, kWood);
-        Post((Vector3){px, WATER_Y - 1.2f, pz + 1.05f}, (Vector3){px, deckY + 0.55f, pz + 1.05f}, 0.10f, 0.088f, kWood);
-    }
-    FinishBox(TEX_PLANK, -62.7f, deckY - 0.10f, pz, 8.0f, 0.12f, 2.35f,
-              (Color){158, 132, 102, 255}, kWood);
-    // Moored wooden skiff bobbing gently beside the pier
-    const float bob = 0.035f * sinf(s_time * 1.9f);
-    const Vector3 b = {-65.4f, WATER_Y + 0.06f + bob, pz + 2.35f};
-    Box(b.x, b.y, b.z, 3.6f, 0.28f, 1.12f, (Color){118, 86, 58, 255});
-    Box(b.x, b.y + 0.24f, b.z, 3.0f, 0.10f, 0.82f, (Color){88, 64, 44, 255});
-    Post((Vector3){b.x - 1.3f, b.y + 0.22f, b.z + 0.25f},
-         (Vector3){b.x + 1.5f, b.y + 0.42f, b.z - 0.15f}, 0.028f, 0.024f, kBamboo);
+    VillageKit_DrawRiverPier((Vector3){-59.2f, YARD_Y, -13.0f}, 180.0f, 8.2f, WATER_Y, true);
+    VillageKit_DrawBasketsCluster((Vector3){-58.0f, YARD_Y, -11.4f}, 911u);
+    VillageKit_DrawStoneLantern((Vector3){-58.2f, YARD_Y, -14.8f});
+}
+
+static void DrawRiceWatchHut(void)
+{
+    // Chòi Canh Lúa (rustic thatched watch pavilion at the central paddy dike junction)
+    VillageKit_DrawPavilion((Vector3){96.2f, YARD_Y + 0.12f, 12.6f}, 12.0f, 2.05f, 2.45f, false);
+    VillageKit_DrawOilLamp((Vector3){96.2f, YARD_Y + 0.85f, 12.6f});
+    VillageKit_DrawBasketsCluster((Vector3){94.8f, YARD_Y + 0.10f, 12.8f}, 977u);
+    // Bù nhìn rơm (Vietnamese straw scarecrow with nón lá conical hat in the flooded paddy)
+    const Vector3 sc = {86.5f, YARD_Y - 0.30f, 3.2f};
+    Post(sc, (Vector3){sc.x, sc.y + 1.88f, sc.z}, 0.042f, 0.036f, kBamboo);
+    Post((Vector3){sc.x - 0.65f, sc.y + 1.42f, sc.z}, (Vector3){sc.x + 0.65f, sc.y + 1.42f, sc.z}, 0.032f, 0.032f, kBamboo);
+    Box(sc.x, sc.y + 0.92f, sc.z, 0.44f, 0.62f, 0.24f, (Color){126, 94, 62, 255});
+    DrawSphereEx((Vector3){sc.x, sc.y + 1.66f, sc.z}, 0.13f, 7, 9, PhaseColor((Color){210, 188, 128, 255}));
+    DrawCylinder((Vector3){sc.x, sc.y + 1.72f, sc.z}, 0.02f, 0.36f, 0.22f, 14, PhaseColor((Color){218, 198, 138, 255}));
+    // Haystack & bamboo water-channel bridge on the western paddy edge
+    VillageKit_DrawHaystack((Vector3){74.0f, YARD_Y, -9.8f}, 1.42f, 2.85f);
+    VillageKit_DrawFootbridge((Vector3){74.8f, YARD_Y, 12.6f}, (Vector3){77.6f, YARD_Y + 0.12f, 12.6f}, 1.15f, 0.20f);
 }
 
 static const VillageGroup kGroups[] = {
@@ -2272,12 +2497,14 @@ static const VillageGroup kGroups[] = {
     {{{-21,-2,-49},{5,10,-26}}, DrawWorkshop, {-9.17f,1.45f,-39.42f,-9.17f}},
     {{{-62,-2,-30},{-58,4,-26}}, DrawOfferingStone, {0,0,0,0}},
     {{{-39,-2,-17},{-25,9,-5}}, DrawBaLuuHouse, {-34.6f,0.95f,-13.1f,-34.6f}},
-    {{{34,-2,-16},{50,9,5}}, DrawWineShopAndMarket, {41.5f,1.15f,-5.6f,41.5f}},
-    {{{50,-2,-30},{66,10,-15}}, DrawGranary, {0,0,0,0}},
-    {{{43,-2,32},{60,9,44}}, DrawVinhHouse, {47.2f,0.95f,34.8f,47.2f}},
-    {{{-37,-2,9},{-8,9,32}}, DrawRiversideHamlet, {-11.2f,0.95f,17.1f,-26.8f}},
-    {{{23,-2,42},{43,10,48}}, DrawVillageGate, {37.1f,1.50f,45.3f,37.1f}},
-    {{{-69,-2,-17},{-57,4,-9}}, DrawRiverPier, {0,0,0,0}},
+    {{{33,-2,-16},{52,9,5}}, DrawWineShopAndMarket, {41.5f,1.15f,-5.6f,41.5f}},
+    {{{38,-2,-40},{67,10,-15}}, DrawGranary, {44.5f,1.10f,-31.5f,44.5f}},
+    {{{43,-2,24},{70,9,44}}, DrawVinhHouse, {47.2f,0.95f,34.8f,61.0f}},
+    {{{-40,-2,4},{-8,9,32}}, DrawRiversideHamlet, {-11.2f,0.95f,17.1f,-26.8f}},
+    {{{-15,-2,-5},{3,9,9}}, DrawVillagePond, {-8.8f,1.35f,0.4f,-8.8f}},
+    {{{22,-2,42},{44,10,49}}, DrawVillageGate, {37.1f,1.50f,45.3f,37.1f}},
+    {{{-70,-2,-17},{-56,4,-9}}, DrawRiverPier, {-58.2f,1.35f,-14.8f,-58.2f}},
+    {{{72,-2,-13},{102,8,18}}, DrawRiceWatchHut, {96.2f,1.25f,12.6f,96.2f}},
 };
 
 static void DrawVillageCasters(Shader depth, bool staticPass)
@@ -2288,6 +2515,7 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     float extent;
     EnvShadow_GetActiveCaptureBounds(&focus, &extent);
     s_villageCaster = depth;
+    SyncVillageKitContext(true);
     BeginShaderMode(depth);
     const Matrix lightVP = EnvShadow_GetActiveLightVP();
     for (size_t i = 0; i < sizeof(kGroups) / sizeof(kGroups[0]); ++i)
@@ -2396,6 +2624,7 @@ void InitLamKinhMap(void)
     }
     LoadArchModels();
     LoadVillageTextures();
+    VillageKit_Init();
     s_villageMesh = MapSurface_LoadShader(NULL, false);
     s_villageTerrain = MapSurface_LoadShader(s_tex[TEX_EARTH].id
         ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
@@ -2451,6 +2680,7 @@ void InitLamKinhMap(void)
         });
         CreateRice();
         s_riceDikes = CreateRiceDikes();
+        CreateVillageWaterSurfaces();
         CreateVillageStone();
         CreateVillageDebris();
         s_sky = MapProp_CreateSkyDome();
@@ -2472,17 +2702,20 @@ void InitLamKinhMap(void)
     AddSolid(guava.x - 1.14f, guava.z, 0.51f, 0.51f, guava.y + 4.0f, true);
     const Vector3 stone = BaiDau_GetAnchor(BAI_DAU_OFFERING_STONE);
     AddSolid(stone.x, stone.z, 0.89f, 0.89f, stone.y + 0.62f, true);
-    // Solid colliders for the expanded village buildings & gate pillars
-    AddSolid(-32.0f, -10.0f, 3.6f, 2.7f, YARD_Y + 2.22f, false);  // Nhà Bà Lựu
-    AddSolid(40.5f, -10.5f, 3.9f, 2.6f, YARD_Y + 2.28f, false);   // Quán Rượu
-    AddSolid(38.5f, 1.6f, 1.65f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 1
-    AddSolid(44.6f, 1.6f, 1.65f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 2
-    AddSolid(56.0f, -24.0f, 4.3f, 3.0f, YARD_Y + 2.95f, false);   // Kho Thóc
-    AddSolid(62.4f, -22.2f, 1.56f, 1.56f, YARD_Y + 3.1f, true);   // Cây rơm
-    AddSolid(50.0f, 38.0f, 3.8f, 2.7f, YARD_Y + 2.24f, false);    // Nhà Thằng Vinh
-    AddSolid(55.4f, 38.4f, 1.7f, 2.0f, YARD_Y + 1.92f, false);    // Bếp Nhà Vinh
-    AddSolid(-14.0f, 14.0f, 3.7f, 2.6f, YARD_Y + 2.20f, false);   // Xóm Ven Sông 1
-    AddSolid(-30.0f, 26.0f, 4.0f, 2.8f, YARD_Y + 2.32f, false);   // Xóm Ven Sông 2
+    // Solid colliders for all toolkit-generated village houses & props
+    for (int i = 0; i < VH_COUNT; ++i) {
+        VillageKit_AddHouseSolids(&s_solids, &kVillageHouses[i]);
+    }
+    AddSolid(37.8f, 1.6f, 1.70f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 1
+    AddSolid(43.0f, 1.6f, 1.70f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 2
+    AddSolid(48.2f, 1.8f, 1.70f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 3
+    AddSolid(62.4f, -22.2f, 1.56f, 1.56f, YARD_Y + 3.1f, true);   // Cây rơm 1
+    AddSolid(63.6f, -26.2f, 1.32f, 1.32f, YARD_Y + 2.7f, true);   // Cây rơm 2
+    AddSolid(-35.8f, 23.4f, 1.38f, 1.38f, YARD_Y + 2.7f, true);   // Cây rơm 3
+    AddSolid(27.5f, -13.8f, 1.05f, 1.05f, YARD_Y + 1.2f, true);   // Giếng Đình
+    AddSolid(-22.4f, 17.6f, 1.05f, 1.05f, YARD_Y + 1.2f, true);   // Giếng Xóm Tây
+    AddSolid(44.6f, 13.6f, 1.35f, 0.95f, YARD_Y + 1.1f, false);   // Xe bò Lò Bánh
+    AddSolid(51.2f, -29.8f, 1.35f, 0.95f, YARD_Y + 1.1f, false);  // Xe bò Kho Thóc
     AddSolid(29.7f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng left pillar
     AddSolid(35.9f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng right pillar
 
@@ -2531,6 +2764,15 @@ void UpdateLamKinhMap(float dt)
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
+    if (s_pondWaterSurf.ready) {
+        MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
+        MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+    }
+    for (int f = 0; f < RICE_FIELDS; ++f) {
+        if (!s_riceWaterSurf[f].ready) continue;
+        MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
+        MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+    }
 }
 
 void DrawLamKinhMap(void)
@@ -2564,6 +2806,8 @@ void DrawLamKinhMap(void)
     if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
         DrawRiver(eye);
         DrawRiceFields();
+        if (s_pondWaterSurf.ready) MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);
+        SyncVillageKitContext(false);
         s_villageReceivesShadow = true;
         for (size_t i = 0; i < sizeof(kGroups) / sizeof(kGroups[0]); ++i) {
             const VillageGroup *group = &kGroups[i];
@@ -2588,6 +2832,15 @@ void DrawLamKinhMap(void)
 
 void DrawTransparentLamKinhMap(void)
 {
+    if (s_ready) {
+        const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+        if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
+            if (s_pondWaterSurf.ready) MapProp_DrawWaterOverlay(&s_pondWaterSurf, s_time);
+            for (int f = 0; f < RICE_FIELDS; ++f) {
+                if (s_riceWaterSurf[f].ready) MapProp_DrawWaterOverlay(&s_riceWaterSurf[f], s_time);
+            }
+        }
+    }
     if (s_mistCount == 8 && VolumetricFog_IsEnabled() && Fog_GetRenderMode() != FOG_MODE_OFF) return;
     if (s_lighting.current.moonOcclusion <= 0.0f || !s_cameraValid || s_hazePuff.id == 0 || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
@@ -2636,6 +2889,8 @@ void UnloadLamKinhMap(void)
     MapProp_UnloadMeadow(&s_rice);
     if (s_riceDikes.meshCount) UnloadModel(s_riceDikes);
     s_riceDikes = (Model){0};
+    MapProp_UnloadWaterSurface(&s_pondWaterSurf);
+    for (int f = 0; f < RICE_FIELDS; ++f) MapProp_UnloadWaterSurface(&s_riceWaterSurf[f]);
     MapProp_UnloadRockSystem(&s_villageRocks);
     MapProp_UnloadDebrisSystem(&s_groundDebris);
     MapProp_UnloadTreeSystem(&s_forest);

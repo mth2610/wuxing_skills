@@ -250,7 +250,7 @@ void main()
                 + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
 #elif defined(MAP_SURFACE_WATER)
-    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
+    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, fragColor.a * colDiffuse.a);
 #elif defined(MAP_SURFACE_REGION)
     vec2 grainUV = fragUV * 1.08;
     vec2 grainWidth = fwidth(grainUV);

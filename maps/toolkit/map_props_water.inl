@@ -979,6 +979,13 @@ MapWaterSurface MapProp_CreateWaterPatch(Vector3 center, float width, float dept
         SetTextureFilter(water.causticTex, TEXTURE_FILTER_BILINEAR);
     }
 
+    if (config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
+    {
+        water.waveGridCenter = config.center;
+        water.waveGridRadius = fmaxf(config.radiusX, config.radiusZ);
+        Water_InitializeWaveField(&water);
+    }
+
     water.ready = true;
     return water;
 }
@@ -1155,6 +1162,13 @@ MapWaterSurface MapProp_CreateWaterStrip(Vector3 start, Vector3 end, float width
     {
         SetTextureWrap(water.causticTex, TEXTURE_WRAP_REPEAT);
         SetTextureFilter(water.causticTex, TEXTURE_FILTER_BILINEAR);
+    }
+
+    if (config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
+    {
+        water.waveGridCenter = config.center;
+        water.waveGridRadius = fmaxf(config.radiusX, config.radiusZ);
+        Water_InitializeWaveField(&water);
     }
 
     water.ready = true;
@@ -1336,6 +1350,13 @@ MapWaterSurface MapProp_CreateWaterSpline(const Vector3 *points, const float *wi
     {
         SetTextureWrap(water.causticTex, TEXTURE_WRAP_REPEAT);
         SetTextureFilter(water.causticTex, TEXTURE_FILTER_BILINEAR);
+    }
+
+    if (config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
+    {
+        water.waveGridCenter = config.center;
+        water.waveGridRadius = fmaxf(config.radiusX, config.radiusZ);
+        Water_InitializeWaveField(&water);
     }
 
     water.ready = true;
@@ -2108,7 +2129,7 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     const bool hasStreamFlow = ((flowU * flowU + flowV * flowV) > 0.0001f);
     const bool interactorActive = (water->interactorSubmerged > 0.01f);
 
-    if (interactorActive)
+    if (interactorActive && water->waterDepth && water->fluxL && water->fluxR && water->fluxT && water->fluxB)
     {
         const Vector3 prevPos = water->hasInteractorPrev ? water->interactorPrevPos : water->interactorPos;
         const float moveDx = water->hasInteractorPrev ? (water->interactorPos.x - prevPos.x) : (water->interactorVel.x * dt);

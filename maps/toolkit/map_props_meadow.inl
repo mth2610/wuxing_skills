@@ -611,11 +611,12 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
     if (isReed)
     {
         const float baseAngle = (float)blade * (2.0f * PI / (float)bladesPerClump);
-        const float bladeAzimuth = baseAngle + (bHash - 0.5f) * 0.95f;
+        const float bladeAzimuth = (style.useReedPalette ? clumpAngle : 0.0f) + baseAngle + (bHash - 0.5f) * 0.95f;
         float radX, radZ;
         Nature_FastSinCos(bladeAzimuth, &radZ, &radX);
 
-        const float windWeight = 0.65f;
+        // Cultivated rice (useReedPalette) fans radially in 360° instead of combing 65% in one direction.
+        const float windWeight = style.useReedPalette ? 0.14f : 0.65f;
         const float radWeight = 1.0f - windWeight;
         const float combX = radX * radWeight + flowX * windWeight;
         const float combZ = radZ * radWeight + flowZ * windWeight;

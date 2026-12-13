@@ -43,13 +43,23 @@ void main()
     float film = smoothstep(0.23, 0.81, flow * 0.54 + billow * 0.26 + fine * 0.2);
 
     float bands = 0.5 + 0.5 * cos(q.y * 18.0 + billow * 5.0 - t * 6.0);
+    // A tilted brush stroke curls across the shell without a longitude seam.
+    float spine = q.y + 0.42 * q.x * q.z + 0.22 * q.x
+                + 0.065 * (flow - 0.5) + 0.16 * sin(t * 4.0);
+    float brush = abs(spine) - 0.26 - 0.14 * q.z;
+    float aa = min(0.11, fwidth(brush) * 0.55);
+    float width = (0.016 + 0.049 * abs(q.x)) * sqrt(u_optics.z);
+    float edge = (1.0 - smoothstep(0.0, width + aa, abs(brush))) * width / (width + aa);
     float veins = 0.0;
     float modulation = 1.0;
     if (u_variant == 0) {
-        veins = pow(bands, 5.0) * (0.28 + 0.72 * abs(q.x));
-        modulation = 0.52 + 0.48 * veins;
+        float taper = 0.25 + 0.75 * smoothstep(-0.55, 0.9, q.x * smoothstep(-0.15, 0.15, spine) * 2.0 - q.x);
+        float tail = 1.0 - smoothstep(0.0, 0.022 + aa, abs(brush + 0.10 + 0.05 * billow));
+        veins = (1.5 * edge + 0.62 * tail * film) * taper;
+        modulation = 0.61 + 0.39 * taper;
+        film *= 1.0 - 0.76 * smoothstep(0.04, 0.36, abs(brush));
     } else if (u_variant == 1) {
-        veins = pow(film, 2.2) * (0.65 + 0.35 * bands);
+        veins = pow(film, 2.2) * (0.65 + 0.35 * bands) + edge * (0.28 + 0.65 * film);
     } else if (u_variant == 2) {
         veins = (1.0 - smoothstep(0.035, 0.18, abs(billow - 0.48))) * film;
         modulation = 0.60 + 0.55 * billow;
@@ -61,7 +71,7 @@ void main()
         veins = (1.0 - smoothstep(0.021, 0.105 + 0.6 * footprint, abs(braid - 0.5))) *
                 smoothstep(0.28, 0.68, flow);
         modulation = 0.65 + 0.35 * flow;
-    } else {
+    } else if (u_variant == 5) {
         vec2 axis = q.xz;
         float len = max(length(axis), 1e-4);
         vec2 p = axis / len;
@@ -70,6 +80,13 @@ void main()
         float lobes = (p4.x * p4.x - p4.y * p4.y) * smoothstep(0.0, 0.42, len);
         modulation = 0.70 + 0.30 * lobes;
         veins = pow(bands, 3.0) * modulation;
+    } else {
+        // Fractured solar crust with a narrow, luminous boundary.
+        float crust = 0.64 * flow + 0.36 * fine - 0.49;
+        float seam = 1.0 - smoothstep(0.0, 0.038 + 0.38 * footprint, abs(crust));
+        veins = (seam + 0.45 * smoothstep(0.0, 0.22, crust)) * (0.32 + billow);
+        modulation = 0.84 + 0.24 * billow;
+        film = smoothstep(-0.16, 0.09, -crust);
     }
 
     vec3 normal = normalize(fragNormal);
@@ -88,15 +105,15 @@ void main()
     float opticalPath = inversesqrt(ndv * ndv + 0.075 * thickness);
     float horizon = pow(grazing, 4.2 / sqrt(thickness));
     float core = pow(grazing, 8.2 / sqrt(thickness)) * (0.26 + 0.74 * film);
-    float density = (0.055 + 0.30 * film + 0.12 * veins) * opticalPath * modulation
-                  + horizon * (0.19 + 0.39 * film);
+    float density = (0.038 + 0.37 * film + 0.34 * veins) * opticalPath * modulation
+                  + horizon * (0.32 + 0.53 * film);
     float life = u_optics.x * arc;
     float coverage = 1.0 - exp2(-1.9 * density * life * sqrt(thickness));
 
     vec3 body = mix(u_shadow * 0.47, u_primary * 0.54,
                     clamp(0.24 * film + 0.34 * horizon + 0.14 * veins, 0.0, 1.0));
     vec3 light = u_primary * (0.40 * horizon * modulation + 0.16 * film * grazing + 0.32 * veins)
-               + u_highlight * (0.42 * core * modulation + 0.21 * veins * veins);
+               + u_highlight * (0.68 * core * modulation + 0.21 * veins * veins);
     vec3 glow = VFX_TonemapSafeEmission(light, 1.0 + 1.45 * u_optics.y, life);
     finalColor = VFX_ResolvePremultiplied(body, 1.0, coverage, glow, 1.0, 1.0);
 }

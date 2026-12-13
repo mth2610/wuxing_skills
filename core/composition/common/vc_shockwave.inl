@@ -213,7 +213,7 @@ static float Shockwave_Lobe(float angle, float seed, VFX_ShockwaveVariant varian
     float a = angle + seed;
     switch (variant) {
         case VFX_SHOCKWAVE_SWORD_QI:
-            return cosf(2.0f * a);
+            return 0.80f * cosf(2.0f * a) - 0.20f * sinf(4.0f * a);
         case VFX_SHOCKWAVE_BLOOD:
             return 0.64f * cosf(3.0f * a) + 0.36f * sinf(7.0f * a);
         case VFX_SHOCKWAVE_FROST:
@@ -222,6 +222,8 @@ static float Shockwave_Lobe(float angle, float seed, VFX_ShockwaveVariant varian
             return 0.58f * sinf(7.0f * a) + 0.27f * cosf(13.0f * a) + 0.15f * sinf(19.0f * a);
         case VFX_SHOCKWAVE_EIGHT_WINDS:
             return 0.78f * cosf(8.0f * a) - 0.22f * cosf(16.0f * a);
+        case VFX_SHOCKWAVE_SOLAR_INFERNO:
+            return 0.55f * sinf(5.0f * a) + 0.30f * cosf(11.0f * a) + 0.15f * sinf(17.0f * a);
         default:
             return 0.46f * sinf(5.0f * a) + 0.32f * cosf(9.0f * a) + 0.22f * cosf(2.0f * a);
     }
@@ -287,7 +289,10 @@ static void Shockwave_DrawPolar(Vector3 center, const ShockwaveFrame *f, float r
         r->ray = Vector3Add(Vector3Scale(f->a, cosf(angle)), Vector3Scale(f->b, sinf(angle)));
         float lobe = Shockwave_Lobe(angle, phase, variant);
         r->front = Shockwave_LobedFront(front, lobe);
-        r->height = height * (0.84f + 0.16f * lobe + 0.11f * sinf(angle * 5.0f - phase));
+        // Let the ends of a cut skim the floor. Lift the centre of each
+        // stroke above the next one while keeping collision radius unchanged.
+        float relief = variant == VFX_SHOCKWAVE_SWORD_QI ? 0.43f : 0.29f;
+        r->height = height * (0.73f + relief * lobe + 0.10f * sinf(angle * 5.0f - phase));
         Shockwave_StripBounds(r->front, direction, wake, lead, &r->back, &r->ahead);
         if (weight > 0.0f) {
             r->groundBack = Shockwave_TerrainDelta(center, r->ray,
@@ -375,7 +380,8 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
     float lead = fmaxf(width * 2.8f, 0.069f);
     float curR = radius * front;
     bool partial = frame.halfArc < PI;
-    float turn = style.swirl * front * (d.inward ? -0.14f : 0.14f);
+    float turn = style.swirl * front * (d.variant == VFX_SHOCKWAVE_SWORD_QI ? 0.34f : 0.14f);
+    if (d.inward) turn = -turn;
     Vector4 wave = {t01, seed, sphere ? style.swirl : turn, sphere ? curR : frame.halfArc / PI};
     Vector4 profile = {width, echo, wake, lead};
     Vector4 optics = {life, bloom, Clamp(thickness, 0.25f, 3.0f), partial ? 1.0f : 0.0f};

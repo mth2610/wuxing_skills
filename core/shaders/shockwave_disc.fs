@@ -42,16 +42,27 @@ void main()
     float detail = 0.0;
     float flash = 0.0;
     float wakeWeight = 1.0;
+    float cut = d;
+    float taper = 1.0;
+    float stroke = 1.0;
+    float sweep = angle * 3.0;
+    float trailing = max(-d, 0.0);
     if (u_variant == 0) {
         // Two blades, with a tapered cut running along their trailing edges.
-        float blade = pow(0.5 + 0.5 * cos(angle * 2.0), 2.5);
-        amplitude = mix(0.12, 1.23, blade);
-        detail = blade * pow(flow, 1.8);
-        flash = blade * grain * 0.34;
-        wakeWeight = 0.55;
+        sweep = angle * 2.0;
+        float blade = smoothstep(-0.64, 0.94, cos(sweep - 5.0 * trailing));
+        taper = mix(0.18, 1.0, blade);
+        cut += w * (1.0 - blade) * (1.15 + sin(sweep));
+        amplitude = 0.035 + 1.25 * blade;
+        stroke = 0.07 + 0.93 * smoothstep(-0.87, -0.05, cos(sweep + 0.26 - trailing * 4.0));
+        detail = blade * flow;
+        flash = blade * grain * 0.30;
+        wakeWeight = 0.22 + 0.58 * blade;
     } else if (u_variant == 1) {
         // Dense amber compression and broad rolled vortices.
-        amplitude = mix(0.73, 1.07, eddy);
+        sweep = angle * 5.0 + rolls;
+        amplitude = mix(0.65, 1.12, eddy);
+        cut += w * 0.34 * sin(sweep);
         detail = rolls * (0.44 + grain * 0.56);
         flash = smoothstep(0.57, 0.9, eddy * 0.65 + grain * 0.35) * 0.7;
     } else if (u_variant == 2) {
@@ -59,12 +70,17 @@ void main()
         float lobe = 0.5 + 0.5 * cos(angle * 3.0);
         amplitude = mix(0.35, 1.15, lobe * (0.65 + 0.35 * eddy));
         detail = (1.0 - smoothstep(0.04, 0.21, abs(eddy - 0.47))) * lobe;
+        cut += w * (1.0 - lobe) * (eddy * 2.4 - 0.5);
+        taper = 0.3 + 0.7 * lobe;
         flash = detail * detail * 0.4;
         wakeWeight = 1.4;
     } else if (u_variant == 3) {
         // Fine frost splinters keep their energy when projected below a pixel.
         float facet = ShockwavePolar(vec2(u * 92.0 + d * 2.0, d * 5.5 + seed), 92.0);
         facet = mix(facet, 0.5, smoothstep(0.2, 0.65, du * 92.0));
+        sweep = 12.0 * angle;
+        cut -= w * 1.5 * facet * facet;
+        taper = 0.45 + 0.42 * facet;
         detail = pow(facet, 4.5) * 2.0;
         amplitude = 0.67 + detail * 0.56;
         flash = grain * 0.38 + detail * 0.85;
@@ -73,38 +89,71 @@ void main()
         float field = ShockwavePolar(vec2(u * 20.0 + phase * 0.9, d * 15.0 + seed), 20.0);
         float branch = ShockwavePolar(vec2(u * 40.0 - phase, d * 22.0 + seed * 0.7), 40.0);
         detail = 1.0 - smoothstep(0.025, 0.17 + 0.45 * du * 20.0, abs(field - 0.50));
+        sweep = angle * 7.0;
+        cut += w * 1.8 * (field - 0.5);
+        taper = 0.46;
         flash = detail * (0.35 + 0.8 * branch);
         amplitude = 0.34 + 0.65 * eddy;
         wakeWeight = 0.7;
-    } else {
+    } else if (u_variant == 5) {
         // Eight raised pressure lobes separated by soft gaps.
         float petal = pow(0.5 + 0.5 * cos(angle * 8.0), 2.1);
-        amplitude = 0.28 + petal;
+        sweep = angle * 8.0;
+        cut += w * (1.0 - petal);
+        taper = 0.32 + 0.68 * petal;
+        amplitude = 0.19 + petal;
         detail = petal * (0.42 + rolls * 0.58);
         flash = petal * grain * 0.4;
+    } else {
+        // Solar Inferno: dark gaps under a wind-sheared corona.
+        sweep = angle * 5.0 - t * 2.0;
+        float plume = smoothstep(0.38, 0.82, rolls * 0.7 + grain * 0.3);
+        cut -= w * (1.18 * plume - 0.38 * eddy);
+        amplitude = 0.55 + 0.74 * plume;
+        detail = smoothstep(0.38, 0.72, eddy + trailing * 0.6) * plume;
+        flash = detail * 1.35;
+        wakeWeight = 1.45;
     }
 
     vec3 normal = normalize(fragNormal);
     vec3 eye = normalize(-fragPosition + vec3(0.0, 0.0, 1e-6));
     float rim = pow(1.0 - clamp(abs(dot(normal, eye)), 0.0, 1.0), 1.7);
-    float crest = ShockwaveBand(d, w * 0.82, pixel) * amplitude;
-    float fold = ShockwaveBand(d + w * (1.72 + 1.28 * eddy), w * 0.72, pixel) *
-                 mix(0.18, 1.0, flow);
-    float echo = ShockwaveBand(d + u_profile.y, w * 0.68, pixel) *
-                 smoothstep(0.13, 0.25, t) * mix(0.28, 1.0, flow) * amplitude;
-    float sheet = behind * (0.12 + 0.88 * flow * flow) * wakeWeight;
-    float filigree = 1.0 - smoothstep(0.08, 0.25, abs(rolls - grain));
-    float wisps = behind * detail * (0.28 + 0.72 * rim) * (0.44 + 0.56 * filigree);
-    float compression = ShockwaveBand(d - w * (0.20 + 0.27 * grain), w * 0.34, pixel);
-    float density = crest + (0.37 + 0.66 * rim) * sheet + 0.65 * fold + 0.45 * echo + 0.67 * wisps;
-    float life = u_optics.x * arc * limits;
-    float coverage = 1.0 - exp2(-2.2 * density * life);
-
-    vec3 body = mix(u_shadow * 0.50, u_primary * 0.50,
-                    clamp(0.17 * flow + 0.37 * crest + 0.26 * rim + 0.16 * detail, 0.0, 1.0));
-    vec3 light = u_primary * (crest * 0.33 + fold * 0.20 + echo * 0.30 + wisps * 0.44)
-               + u_highlight * (compression * amplitude * (0.25 + 0.39 * grain)
-                              + flash * (0.28 * crest + 0.23 * behind));
+    // Sweep narrow, interrupted brush marks back from the lip. The phase
+    // closes on integer turns. The signed distance also works for implosions.
+    float curl = sin(sweep - 0.7 + 1.7 * t);
+    float pressure = 0.5 + 0.5 * cos(sweep + 0.9);
+    float pen = d + w * (2.2 + 1.6 * curl + 0.45 * (eddy - 0.5));
+    float bristle = ShockwaveBand(pen, w * (0.12 + 0.34 * pressure), pixel)
+                  + 0.62 * ShockwaveBand(pen + w * (0.82 + 0.52 * rolls), w * 0.16, pixel);
+    float ink = bristle * (0.18 + 0.82 * pressure) * (0.36 + 0.64 * flow);
+    float crest = ShockwaveBand(cut, w * 0.68 * taper, pixel) * amplitude;
+    float fold = ShockwaveBand(d + w * (1.8 + eddy), w * 0.67, pixel) * flow;
+    float echo = ShockwaveBand(d + u_profile.y * (0.88 + 0.11 * curl), w * 0.35, pixel)
+               * smoothstep(0.13, 0.25, t) * smoothstep(0.21, 0.76, rolls) * amplitude;
+    float wash = behind * wakeWeight * (0.08 + 0.92 * flow * flow);
+    float fibers = 1.0 - smoothstep(0.08, 0.32, abs(rolls - grain));
+    float wisps = behind * detail * (0.4 + 0.6 * rim) * (0.24 + 0.76 * fibers);
+    float compression = ShockwaveBand(cut - w * 0.27 * taper, w * 0.21 * taper, pixel);
+    // Follow the front with short, slanted fragments of the cut. Each
+    // angular cell has a different release time. Its tips vanish before
+    // crossing either boundary, including the wrap at the back of the ring.
+    float cell = 48.0 * u + seed + phase * 1.32;
+    float salt = hash2(vec2(mod(floor(cell), 48.0), seed));
+    float local = fract(cell) - 0.5;
+    float age = clamp((t - salt * 0.52) * 2.55, 0.0, 1.0);
+    float shard = ShockwaveBand(d + w * (1.15 + 4.9 * age + local * 1.8), w * 0.21, pixel);
+    shard *= (1.0 - smoothstep(0.03, 0.38, abs(local))) * (4.0 * age * (1.0 - age))
+           * (1.0 - smoothstep(0.32, 0.83, du * 48.0));
+    float release = smoothstep(0.33, 0.96, t);
+    float life = u_optics.x * arc * limits * stroke * (1.0 - release * (1.0 - flow) * 0.83);
+    float density = 1.25 * crest + (0.73 + 0.66 * rim) * wash + 0.78 * fold
+                  + 0.94 * echo + wisps + 1.38 * ink + 1.23 * shard;
+    float coverage = 1.0 - exp2(-2.55 * density * life);
+    vec3 body = mix(u_shadow * 0.31, u_primary * 0.48,
+                    clamp(0.15 * flow + 0.34 * crest + 0.18 * rim + 0.12 * detail, 0.0, 1.0));
+    vec3 light = u_primary * (crest * 0.27 + ink * 0.52 + echo * 0.47 + wisps * 0.46)
+               + u_highlight * (compression * amplitude * (0.53 + 0.55 * grain)
+                              + 0.52 * ink + 1.17 * shard + flash * (0.32 * crest + 0.38 * behind));
     vec3 glow = VFX_TonemapSafeEmission(light, 1.0 + 1.45 * u_optics.y, life);
     finalColor = VFX_ResolvePremultiplied(body, 1.0, coverage, glow, 1.0, 1.0);
 }
