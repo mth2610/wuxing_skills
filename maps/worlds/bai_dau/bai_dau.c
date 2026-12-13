@@ -230,6 +230,8 @@ static Model s_regionalRiver;
 static Model s_dinhBanyan;
 static Model s_riverBanyan;
 static Model s_guavaTree;
+static BoundingBox s_dinhBounds, s_riverTreeBounds, s_guavaBounds;
+static BoundingBox s_approachBounds, s_regionalRiverBounds, s_riceDikeBounds;
 static LocalFogVolume s_mistBase[8];
 static int s_mistIds[8];
 static int s_mistCount;
@@ -1891,6 +1893,7 @@ static Model CreateRegionalRiver(void)
 static void DrawRegionalWater(Vector3 eye)
 {
     if (s_regionalRiver.meshCount > 0) {
+        if (!MapProp_IsBoxVisible(s_regionalRiverBounds)) return;
         BeginVillageReceiver(s_villageWater, false);
         UploadWaterUniforms(eye);
         DrawVillageMesh(s_regionalRiver, s_lighting.current.propTint, s_villageWater.shader);
@@ -1984,7 +1987,7 @@ static void CreateApproachGrass(void)
 
 static void DrawApproach(void)
 {
-    if (s_approachModel.meshCount > 0) {
+    if (s_approachModel.meshCount > 0 && MapProp_IsBoxVisible(s_approachBounds)) {
         BeginVillageReceiver(s_villageApproach, false);
         DrawVillageMesh(s_approachModel, PhaseColor(WHITE), s_villageApproach.shader);
         if (s_villageApproach.shader.id) EndShaderMode();
@@ -2099,7 +2102,7 @@ static Model CreateRiceDikes(void)
 
 static void DrawRiceFields(void)
 {
-    if (!s_riceDikes.meshCount) return;
+    if (!s_riceDikes.meshCount || !MapProp_IsBoxVisible(s_riceDikeBounds)) return;
     // The raised banks use the same packed-earth treatment as the approach.
     BeginVillageReceiver(s_villageApproach, false);
     DrawVillageMesh(s_riceDikes, PhaseColor(WHITE), s_villageApproach.shader);
@@ -2652,6 +2655,8 @@ void InitLamKinhMap(void)
         if (s_region.heights) {
             s_regionalRiver = CreateRegionalRiver();
             s_approachModel = CreateApproachModel();
+            if (s_approachModel.meshCount) s_approachBounds = GetModelBoundingBox(s_approachModel);
+            if (s_regionalRiver.meshCount) s_regionalRiverBounds = GetModelBoundingBox(s_regionalRiver);
             CreateApproachGrass();
         }
         if (s_tex[TEX_EARTH].id && s_terrain.materialCount > 0)
@@ -2680,6 +2685,10 @@ void InitLamKinhMap(void)
         });
         CreateRice();
         s_riceDikes = CreateRiceDikes();
+        if (s_riceDikes.meshCount) s_riceDikeBounds = GetModelBoundingBox(s_riceDikes);
+        if (s_dinhBanyan.meshCount) s_dinhBounds = GetModelBoundingBox(s_dinhBanyan);
+        if (s_riverBanyan.meshCount) s_riverTreeBounds = GetModelBoundingBox(s_riverBanyan);
+        if (s_guavaTree.meshCount) s_guavaBounds = GetModelBoundingBox(s_guavaTree);
         CreateVillageWaterSurfaces();
         CreateVillageStone();
         CreateVillageDebris();
@@ -2792,11 +2801,14 @@ void DrawLamKinhMap(void)
     }
     MapProp_DrawSkyDome(&s_sky);
     BeginVillageReceiver(s_villageMesh, false);
-    if (Vector3DistanceSqr(eye, (Vector3){2.0f, 4.0f, -18.8f}) < 210.0f * 210.0f)
+    if (Vector3DistanceSqr(eye, (Vector3){2.0f, 4.0f, -18.8f}) < 210.0f * 210.0f &&
+        MapProp_IsBoxVisible(s_dinhBounds))
         DrawLandmarkTree(s_dinhBanyan);
-    if (Vector3DistanceSqr(eye, (Vector3){-60.6f, 4.0f, -35.3f}) < 210.0f * 210.0f)
+    if (Vector3DistanceSqr(eye, (Vector3){-60.6f, 4.0f, -35.3f}) < 210.0f * 210.0f &&
+        MapProp_IsBoxVisible(s_riverTreeBounds))
         DrawLandmarkTree(s_riverBanyan);
-    if (Vector3DistanceSqr(eye, (Vector3){-52.14f, 4.0f, -75.0f}) < 160.0f * 160.0f)
+    if (Vector3DistanceSqr(eye, (Vector3){-52.14f, 4.0f, -75.0f}) < 160.0f * 160.0f &&
+        MapProp_IsBoxVisible(s_guavaBounds))
         DrawLandmarkTree(s_guavaTree);
     if (s_villageMesh.shader.id) EndShaderMode();
     if (s_region.heights) {

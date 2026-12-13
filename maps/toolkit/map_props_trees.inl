@@ -2416,9 +2416,37 @@ static NatureCasterMeshBounds Nature_GetCasterMeshBounds(const Mesh *mesh)
     return bounds;
 }
 
+#define TREE_SHADOW_BLOCK_SIZE 32
+
+// Contiguous records keep the atlas offsets and draw order unchanged. Enclose
+// both caster LODs, including the maximum seismic tilt, once at bake time.
+static BoundingBox Tree_CasterBlockBounds(const float *src, int count, const NatureCasterMeshBounds bounds[2])
+{
+    const float radius = fmaxf(bounds[0].radiusXZ, bounds[1].radiusXZ);
+    const float low = fminf(bounds[0].minY, bounds[1].minY);
+    const float high = fmaxf(bounds[0].maxY, bounds[1].maxY);
+    const float tilt = 0.45f * 0.65f * fmaxf(fabsf(low), fabsf(high));
+    BoundingBox box = {{FLT_MAX, FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX, -FLT_MAX}};
+    for (int i = 0; i < count; ++i, src += 8)
+    {
+        const float r = radius * src[4] + tilt * src[5];
+        box.min = Vector3Min(box.min, (Vector3){src[0] - r, src[1] + (low - 0.14f) * src[5], src[2] - r});
+        box.max = Vector3Max(box.max, (Vector3){src[0] + r, src[1] + high * src[5], src[2] + r});
+    }
+    return box;
+}
+
+static bool Tree_CasterBlockCulled(const MapPropViewFrustum *frustum, BoundingBox box,
+                                   float bend, float seismic, float flutter)
+{
+    return Nature_CasterCullsBox(frustum, box, (Vector3){0}, 0.4f * bend + flutter,
+                                 0.06f * bend * bend + 0.12f * seismic, 1.92f * seismic);
+}
+
 typedef struct
 {
     Texture2D textures[MAP_TREE_ARCHETYPE_COUNT];
+    BoundingBox *blocks[MAP_TREE_ARCHETYPE_COUNT];
     NatureCasterMeshBounds meshBounds[MAP_TREE_ARCHETYPE_COUNT][2];
 } TreeShadowState;
 
@@ -2600,6 +2628,18 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
                 {
                     shadow->meshBounds[a][lod - 1] =
                         Nature_GetCasterMeshBounds(sys.models[a][lod].meshes);
+                }
+                if (shadow->textures[a].id && typeCount >= TREE_SHADOW_BLOCK_SIZE)
+                {
+                    const int blocks = 1 + (typeCount - 1) / TREE_SHADOW_BLOCK_SIZE;
+                    shadow->blocks[a] = MemAlloc((unsigned int)blocks * sizeof(BoundingBox));
+                    for (int b = 0; shadow->blocks[a] && b < blocks; ++b)
+                    {
+                        const int start = b * TREE_SHADOW_BLOCK_SIZE;
+                        const int left = typeCount - start;
+                        shadow->blocks[a][b] = Tree_CasterBlockBounds(allPx + (size_t)start * 8u,
+                            left < TREE_SHADOW_BLOCK_SIZE ? left : TREE_SHADOW_BLOCK_SIZE, shadow->meshBounds[a]);
+                    }
                 }
             }
         }
@@ -3037,6 +3077,7 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
     const float lodDistance = sys->preparedThisFrame ? sys->effectiveLod1Dist : sys->lod1Distance;
     const float lodDistanceSq = lodDistance * lodDistance;
     NatureCasterCounters counters = {0};
+    unsigned int candidates = 0, blockRejected = 0;
 
     for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
     {
@@ -3048,13 +3089,20 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
             rlEnableTexture(shadow->textures[a].id);
             const float flutterPad = Tree_HasGeometricFoliage(a) ? bladeFlutterPad : 0.0f;
             const int count = sys->instanceCounts[a];
+            candidates += (unsigned int)count;
             int first = 0;
             int runLod = 0;
-            for (int i = 0; i <= count; i++)
+            int step;
+            for (int i = 0; i <= count; i += step)
             {
-                // Flush the final run with a sentinel. Each source record is
-                // classified once, so the visible LOD fade cannot duplicate it.
-                const int lod = i < count ? Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
+                // A rejected block acts like a run of zeroes. Flush the preceding
+                // run at its first index, even for a short final block.
+                const bool skip = i < count && shadow->blocks[a] && i % TREE_SHADOW_BLOCK_SIZE == 0 &&
+                    Tree_CasterBlockCulled(&frustum, shadow->blocks[a][i / TREE_SHADOW_BLOCK_SIZE],
+                                           maxBend, seismicAmplitude, flutterPad);
+                step = skip ? TREE_SHADOW_BLOCK_SIZE : 1;
+                if (skip) blockRejected += (unsigned int)(count - i < step ? count - i : step);
+                const int lod = i < count && !skip ? Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
                     shadow->meshBounds[a], &frustum, camera.position, lodDistanceSq,
                     maxBend, seismicAmplitude, flutterPad) : 0;
                 if (lod == runLod)
@@ -3100,7 +3148,11 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         }
     }
     if (Nature_ShouldTraceCasters())
+    {
         Nature_TraceCasters("tree", counters);
+        TraceLog(LOG_INFO, "TREE_SHADOW: candidates=%u block_rejected=%u individual_tests=%u",
+                 candidates, blockRejected, candidates - blockRejected);
+    }
 
     if (atlasBound)
     {
@@ -3237,6 +3289,8 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
     {
         if (shadow && shadow->textures[a].id != 0)
             UnloadTexture(shadow->textures[a]);
+        if (shadow && shadow->blocks[a])
+            MemFree(shadow->blocks[a]);
         if (sys->modelLoaded[a])
         {
             for (int lod = 0; lod < 3; lod++)

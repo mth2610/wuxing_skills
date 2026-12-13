@@ -199,6 +199,31 @@ static void CheckTree(void)
         }
     }
     assert(inside > 100);
+
+    // A broad rejection must agree with every individual caster, including a
+    // partial block, different LOD envelopes and the outermost moving leaf.
+    const NatureCasterMeshBounds lods[2] = {{1.3f, -0.8f, 2.4f}, {0.8f, -1.3f, 5.5f}};
+    float records[32 * 8] = {0};
+    int rejected = 0;
+    for (int x = -120; x <= 120; ++x) {
+        const int count = 1 + abs(x) % 32;
+        for (int i = 0; i < count; ++i) {
+            float *p = records + 8*i;
+            p[0] = x + 0.25f*i;
+            p[1] = (float)(x % 11 - i % 7);
+            p[2] = i - 12.0f;
+            p[4] = 0.25f + i % 4;
+            p[5] = 0.75f + i % 3;
+        }
+        const BoundingBox box = Tree_CasterBlockBounds(records, count, lods);
+        if (!Tree_CasterBlockCulled(&rotated, box, 1.3f, 1.0f, 0.17f)) continue;
+        ++rejected;
+        for (int i = 0; i < count; ++i)
+            for (int lod = 0; lod < 2; ++lod)
+                assert(Tree_ClassifyCaster(records + 8*i, lods, &rotated, (Vector3){0},
+                    lod ? 0 : 1e6f, 1.3f, 1.0f, 0.17f) == 0);
+    }
+    assert(rejected > 50 && rejected < 220);
 }
 
 static void CheckShrubs(void)
@@ -429,6 +454,8 @@ def main():
         function(parametric, "NatureParametric_GrowBladeCasterBounds"),
         function(flowers, "FlowerParametric_BuildCasterBounds"),
         function(trees, "Tree_ClassifyCaster"),
+        function(trees, "Tree_CasterBlockBounds"),
+        function(trees, "Tree_CasterBlockCulled"),
         shrubs[shrubs.index("#define SHRUB_SHADOW_BLOCK_SIZE"):shrubs.index("static void Shrub_PackInstance")],
         function(shrubs, "ShrubShadow_BlockCulled"),
         function(dem, "MapDem_DefaultShadowCasterCallback"),

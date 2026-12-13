@@ -52,27 +52,33 @@ int main(void) {
     static MapMeadowPlacement a[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     static MapMeadowPlacement b[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     const int n = PlaceRice(a);
-    assert(n == 3897 && PlaceRice(b) == n);
+    assert(n == 10279 && PlaceRice(b) == n);
     assert(memcmp(a, b, sizeof(a)) == 0);
     int i = 0;
-    float minMargin = 100.0f;
+    float minMargin = 100.0f, minSpacing = 100.0f;
     for (int f = 0; f < RICE_FIELDS; ++f) {
         float previous[RICE_COLUMNS] = {0};
         for (int r = 0; r < RICE_ROWS; ++r) {
             for (int c = 0; c < RICE_COLUMNS; ++c) {
-                if (UnitHash(f*769 + r*RICE_COLUMNS + c + 85104) < 0.08f) continue;
+                const uint32_t seed = f*769 + r*RICE_COLUMNS + c + 85104;
+                if (UnitHash(seed) < 0.04f) continue;
+                const float x = 77.1f + 0.575f*c + 0.12f*UnitHash(seed + 315u);
+                if (fabsf(x - 96.2f) < 1.05f || x < 77.0f || x > 115.3f) continue;
                 assert(i < n);
                 const Vector3 p = a[i++].position;
-                assert(p.x > 76 && p.x < 116.5f);
+                assert(p.x == x && fabsf(p.x - 96.2f) >= 1.05f);
                 assert(p.z > RiceFieldStart(f) && p.z < RiceFieldStart(f+1));
                 assert(p.y == p.x - p.z);
                 minMargin = fminf(minMargin, VillageRoadClearance(p.x,p.z));
-                if (previous[c] != 0) assert(p.z - previous[c] > 0.45f);
+                if (previous[c] != 0) minSpacing = fminf(minSpacing, p.z - previous[c]);
                 previous[c] = p.z;
             }
         }
     }
-    assert(i == n && minMargin >= 0.45f);
+    // The 28-row parcels compress beside the road. Pin both measured
+    // minima for this layout to within a millimetre.
+    assert(i == n && fabsf(minMargin - 0.561f) < 0.001f);
+    assert(fabsf(minSpacing - 0.401f) < 0.001f);
     const Hall halls[] = {kHome,kWorkshop};
     for (int h = 0; h < 2; ++h) {
         const Hall hall = halls[h];

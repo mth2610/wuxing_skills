@@ -315,7 +315,12 @@ individual foliage (`tree_shadow_instanced.vs`).
 On High and Ultra, `MapProp_DrawTreeSystemShadowCasters` selects from an
 immutable tree atlas using the active directional light volume. Each tree
 submits at one caster LOD. The existing camera distance cutoff selects the
-caster mesh. See `maps/toolkit/map_props_trees.inl`.
+caster mesh. For large archetypes, the renderer first tests groups of 32
+consecutive atlas entries against the light volume. Each group covers both
+caster meshes, wind, flutter and seismic motion. Missing group storage
+falls back to individual tests. Set `WUXING_VEGETATION_SHADOW_TRACE=1`
+to log the number of individual tests skipped in `TREE_SHADOW`.
+See `maps/toolkit/map_props_trees.inl`.
 
 `MapDem_DefaultShadowCasterCallback` uses the map's `MapFloraSystem` time,
 wind direction and strength for tree casters when its context supplies
@@ -1225,6 +1230,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-13 | Codex | Tree shadow group bounds and diagnostics | `maps/toolkit/map_props_trees.inl` | Ground-truth |
 | 2026-12-13 | Antigravity | Shadow sharpness, speckle removal & performance: 4-tap early-out 3×3 C1 B-spline PCF, world-meter bias + sin(theta) normal offset, `EnvShadow_GetActiveLightVP()`, sun-broadside texel-stable grass shadow casters + grass-on-grass self-speckle rejection, batched/textureless village shadow pass | `env_shadow.h`, `env_shadow.c`, `map_shadow.c`, `shaders/map_shadow.glsl`, `shaders/nature_parametric.glsl`, `shaders/nature_surface.glsl`, `shaders/map_surface.fs`, `shaders/ground_splat.fs`, `core/shaders/surface_lit.fs`, `map_props_nature.inl`, `map_props_trees.inl`, `map_props_meadow.inl`, `map_props_rocks.inl`, `map_props_surface.inl`, `bai_dau.c` | Ground-truth |
 | 2026-12-13 | Antigravity | Unified `MapWorld` landscape foundation, generalized surface/region/lighting/landmark/collider/shelter/rim/ore-shadow toolkit modules, and grass blade min/max height & width guardrails with stratified per-clump height variation | `map_world.h`, `map_world.inl`, `map_props.h`, `map_props_meadow.inl`, `map_props_flora.inl`, `map_props_surface.inl`, `map_props_region.inl`, `map_props_lighting.inl`, `map_props_trees.inl`, `map_props_rocks.inl`, `map_props_ground.inl`, `map_props_dem.inl`, `map_props_debris.inl`, `map_props_cull.inl`, `shaders/map_surface.vs/.fs`, `shaders/nature_parametric.glsl`, all 6 worlds under `maps/worlds/` | Ground-truth |
 | 2026-12-13 | Codex | Ground masks and shared debris | `map_props_debris.inl`, `debris_instanced.vs`, `debris.fs`, `ground_splat.fs`, `map_props_ground.inl` | Ground-truth |

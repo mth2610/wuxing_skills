@@ -23,13 +23,19 @@ float TerrainGrain(sampler2D material, vec2 p, vec2 dx, vec2 dy, float patchMix)
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
     const mat2 turn = mat2(0.60, 0.80, -0.80, 0.60);
     vec2 q = turn * p * 1.69 + vec2(0.31, 0.79);
-    vec2 qx = turn * dx * 1.69, qy = turn * dy * 1.69;
-    float a = dot(TerrainGrainSample(material, p, dx, dy), luma);
-    float b = dot(TerrainGrainSample(material, q, qx, qy), luma);
     vec2 radius = vec2(0.0625, 0.0);
-    float baseA = dot(textureGrad(material, p, radius, radius.yx).rgb, luma);
-    float baseB = dot(textureGrad(material, q, radius, radius.yx).rgb, luma);
-    vec2 contrast = vec2(a, b) / max(vec2(baseA, baseB), vec2(0.09)) - 1.0;
+    vec2 contrast = vec2(0.0);
+    if (patchMix != 1.0) {
+        float a = dot(TerrainGrainSample(material, p, dx, dy), luma);
+        float baseA = dot(textureGrad(material, p, radius, radius.yx).rgb, luma);
+        contrast.x = a / max(baseA, 0.09) - 1.0;
+    }
+    if (patchMix != 0.0) {
+        vec2 qx = turn * dx * 1.69, qy = turn * dy * 1.69;
+        float b = dot(TerrainGrainSample(material, q, qx, qy), luma);
+        float baseB = dot(textureGrad(material, q, radius, radius.yx).rgb, luma);
+        contrast.y = b / max(baseB, 0.09) - 1.0;
+    }
     return clamp(mix(contrast.x, contrast.y, patchMix), -0.52, 0.58);
 }
 
@@ -55,11 +61,16 @@ vec2 TerrainGravel(vec2 p)
         vec2 id = floor(q) + vec2(float(x), float(y));
         vec2 center = id + vec2(hash2(id + 73.1), hash2(id - 19.7));
         float size = hash2(id);
+        // Rotation preserves radius and the minor axis only contracts.
+        // Reject outside the enclosing circle before computing the ellipse.
+        float radius = 0.10 + 0.55 * size * size;
+        vec2 delta = q - center;
+        if (dot(delta, delta) > radius * radius + 0.00001) continue;
         float angle = 6.2831853 * hash2(id + 28.3);
         vec2 axis = vec2(cos(angle), sin(angle));
-        vec2 local = (q - center) * mat2(axis, vec2(-axis.y, axis.x));
+        vec2 local = delta * mat2(axis, vec2(-axis.y, axis.x));
         local.y *= 1.0 + 0.85 * hash2(id - 31.0);
-        local /= 0.10 + 0.55 * size * size;
+        local /= radius;
         float r2 = dot(local, local);
         float dome = max(0.0, 1.0 - r2) * (0.005 + 0.018 * size);
         float mineral = mix(-0.34, 0.56, hash2(id + 8.6));

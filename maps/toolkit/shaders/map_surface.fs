@@ -182,8 +182,10 @@ void main()
     float dirt = 0.0;
 #ifdef TERRAIN_EARTH_TEXTURE
     vec2 earthUV = p / 2.4;
-    dirt = TerrainGrain(u_earthGrain, earthUV, dFdx(earthUV), dFdy(earthUV),
-                        smoothstep(0.23, 0.77, bed.x)) * grains;
+    vec2 earthDx = dFdx(earthUV), earthDy = dFdy(earthUV);
+    if (grains > 0.0)
+        dirt = TerrainGrain(u_earthGrain, earthUV, earthDx, earthDy,
+                            smoothstep(0.23, 0.77, bed.x)) * grains;
 #endif
     float breakup = 0.33 * cover + 0.20 * speckle * fine + 0.15 * grain
                   + 0.25 * (bed.y - 0.5) * fine + 0.28 * dirt;
@@ -237,11 +239,17 @@ void main()
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
     soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
                         eligible, length(fragPosition));
-    float hillsideHeight;
-    vec3 hillside = MapSurfaceHillside(p, hillsideHeight);
     float regional = fragSurfaceData.y;
-    vec3 farSoil = fragColor.rgb * hillside * (1.0 + (texture(texture0, p * 0.2).a - 0.765) * 0.80);
-    soil = mix(soil, farSoil, regional);
+    // Form gradients before branching. Only the blend zone uses hillside noise.
+    vec2 hillUV = p * 0.2;
+    vec2 hillDx = dFdx(hillUV), hillDy = dFdy(hillUV);
+    float hillsideHeight = 0.0;
+    if (regional > 0.0) {
+        vec3 hillside = MapSurfaceHillside(p, hillsideHeight);
+        float hillGrain = textureGrad(texture0, hillUV, hillDx, hillDy).a;
+        vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80);
+        soil = mix(soil, farSoil, regional);
+    }
     float tracks = -0.032 * rut - 0.009 * road + 0.014 * shoulder
                  + (bed.x - 0.5) * 0.024 * loose;
     float furrows = 0.023 * furrow * field * (1.0 - masks.r);

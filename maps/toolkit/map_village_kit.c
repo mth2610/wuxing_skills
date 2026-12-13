@@ -126,19 +126,17 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
         { 1,  0,  0}, {-1,  0,  0},
         { 0,  1,  0}, { 0, -1,  0}
     };
-    const Vector3 v[6][4] = {
-        // +Z
-        {{lx - hx, y0, lz + hz}, {lx + hx, y0, lz + hz}, {lx + hx, y1, lz + hz}, {lx - hx, y1, lz + hz}},
-        // -Z
-        {{lx + hx, y0, lz - hz}, {lx - hx, y0, lz - hz}, {lx - hx, y1, lz - hz}, {lx + hx, y1, lz - hz}},
-        // +X
-        {{lx + hx, y0, lz + hz}, {lx + hx, y0, lz - hz}, {lx + hx, y1, lz - hz}, {lx + hx, y1, lz + hz}},
-        // -X
-        {{lx - hx, y0, lz - hz}, {lx - hx, y0, lz + hz}, {lx - hx, y1, lz + hz}, {lx - hx, y1, lz - hz}},
-        // +Y
-        {{lx - hx, y1, lz + hz}, {lx + hx, y1, lz + hz}, {lx + hx, y1, lz - hz}, {lx - hx, y1, lz - hz}},
-        // -Y
-        {{lx - hx, y0, lz - hz}, {lx + hx, y0, lz - hz}, {lx + hx, y0, lz + hz}, {lx - hx, y0, lz + hz}},
+    // Transform eight shared corners once. Keep the original face winding,
+    // UV seams and flat shading when emitting the 24 immediate vertices.
+    Vector3 corners[8];
+    for (int i = 0; i < 8; ++i) {
+        corners[i] = VkLocalToWorld(origin, cosY, sinY, (Vector3){
+            (i & 1) ? lx + hx : lx - hx, (i & 2) ? y1 : y0, (i & 4) ? lz + hz : lz - hz
+        });
+    }
+    static const unsigned char faces[6][4] = {
+        {4, 5, 7, 6}, {1, 0, 2, 3}, {5, 1, 3, 7},
+        {0, 4, 6, 2}, {6, 7, 3, 2}, {0, 1, 5, 4},
     };
     const float uvW[6] = { w, w, d, d, w, w };
     const float uvH[6] = { h, h, h, h, d, d };
@@ -146,9 +144,17 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
     rlCheckRenderBatchLimit(24);
     rlSetTexture(tid);
     rlBegin(RL_QUADS);
+    if (s_ctx.shadowPass) rlColor4ub(255, 255, 255, 255);
     for (int f = 0; f < 6; ++f) {
+        if (s_ctx.shadowPass) {
+            for (int k = 0; k < 4; ++k) {
+                const Vector3 wp = corners[faces[f][k]];
+                rlVertex3f(wp.x, wp.y, wp.z);
+            }
+            continue;
+        }
         Vector3 wn = VkRotateNormal(cosY, sinY, (Vector3){faceN[f][0], faceN[f][1], faceN[f][2]});
-        Color col = s_ctx.shadowPass ? WHITE : VkShadeFace(base, wn);
+        Color col = VkShadeFace(base, wn);
         rlColor4ub(col.r, col.g, col.b, col.a);
         rlNormal3f(wn.x, wn.y, wn.z);
         float u = uvW[f] * invScale;
@@ -156,7 +162,7 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
         const float uCoords[4] = { 0.0f, u, u, 0.0f };
         const float vCoords[4] = { vv, vv, 0.0f, 0.0f };
         for (int k = 0; k < 4; ++k) {
-            Vector3 wp = VkLocalToWorld(origin, cosY, sinY, v[f][k]);
+            const Vector3 wp = corners[faces[f][k]];
             rlTexCoord2f(uCoords[k], vCoords[k]);
             rlVertex3f(wp.x, wp.y, wp.z);
         }
@@ -224,12 +230,24 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
         Vector3 wt0 = VkLocalToWorld(origin, cosY, sinY, t0);
         Vector3 wt1 = VkLocalToWorld(origin, cosY, sinY, t1);
 
+        if (s_ctx.shadowPass) {
+            rlColor4ub(255, 255, 255, 255);
+            rlVertex3f(wa.x, wa.y, wa.z);
+            rlVertex3f(wb.x, wb.y, wb.z);
+            rlVertex3f(wt1.x, wt1.y, wt1.z);
+            rlVertex3f(wt0.x, wt0.y, wt0.z);
+            rlVertex3f(wb.x, wb.y, wb.z);
+            rlVertex3f(wa.x, wa.y, wa.z);
+            rlVertex3f(wa.x, wa.y - eaveDrop, wa.z);
+            rlVertex3f(wb.x, wb.y - eaveDrop, wb.z);
+            continue;
+        }
         Vector3 e1 = Vector3Subtract(wb, wa);
         Vector3 e2 = Vector3Subtract(wt0, wa);
         Vector3 wn = Vector3Normalize(Vector3CrossProduct(e1, e2));
         if (wn.y < 0.0f) wn = Vector3Negate(wn);
 
-        Color col = s_ctx.shadowPass ? WHITE : VkShadeFace(VkTint(surface), wn);
+        Color col = VkShadeFace(VkTint(surface), wn);
         float spanU = Vector3Distance(a, b) * invScale;
         float spanV = Vector3Distance(a, t0) * invScale;
 
@@ -241,7 +259,7 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
         rlTexCoord2f(0.0f, 0.0f);   rlVertex3f(wt0.x, wt0.y, wt0.z);
 
         // Thick fascia eave band so the roof has real architectural thickness
-        Color eaveCol = s_ctx.shadowPass ? WHITE : ColorBrightness(col, -0.22f);
+        Color eaveCol = ColorBrightness(col, -0.22f);
         rlColor4ub(eaveCol.r, eaveCol.g, eaveCol.b, eaveCol.a);
         rlTexCoord2f(spanU, 0.0f);       rlVertex3f(wb.x, wb.y, wb.z);
         rlTexCoord2f(0.0f, 0.0f);        rlVertex3f(wa.x, wa.y, wa.z);
