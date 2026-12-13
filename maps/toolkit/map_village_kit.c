@@ -3,6 +3,7 @@
 // Strict C99, backend-agnostic raylib/rlgl, ResourceManager-backed textures.
 #include "maps/toolkit/map_village_kit.h"
 
+#include "core/gfx_quality.h"
 #include "core/resource_manager.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -283,10 +284,21 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
 void VillageKit_Init(void)
 {
     if (s_ready) return;
+    const GfxQuality q = GfxQuality_Get();
+    const int filter = (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_8X
+                     : (q == GFX_MED)  ? TEXTURE_FILTER_ANISOTROPIC_4X
+                                       : TEXTURE_FILTER_TRILINEAR;
     for (int i = 0; i < VK_TEX_COUNT; ++i) {
         if (FileExists(kVkTexPaths[i])) {
-            s_tex[i] = ResourceManager_LoadTexture(kVkTexPaths[i]);
-            if (s_tex[i].id != 0) SetTextureWrap(s_tex[i], TEXTURE_WRAP_REPEAT);
+            s_tex[i] = ResourceManager_LoadTextureVariant(
+                kVkTexPaths[i], true, filter, TEXTURE_WRAP_REPEAT);
+            if (s_tex[i].id == 0) {
+                s_tex[i] = ResourceManager_LoadTexture(kVkTexPaths[i]);
+                if (s_tex[i].id != 0) {
+                    SetTextureFilter(s_tex[i], TEXTURE_FILTER_BILINEAR);
+                    SetTextureWrap(s_tex[i], TEXTURE_WRAP_REPEAT);
+                }
+            }
         }
     }
     s_ready = true;

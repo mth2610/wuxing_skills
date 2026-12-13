@@ -13,7 +13,7 @@ static RenderTexture2D s_history[2];
 static Shader s_taaShader;
 static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locFirstFrame = -1;
 static int s_locHistorySamples = -1;
-static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1, s_locFastTaps = -1;
+static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1, s_locDepthTexelSize = -1, s_locFastTaps = -1;
 static int s_width, s_height, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
 static bool s_enabled = true, s_initialized, s_frameActive, s_historyValid;
@@ -173,6 +173,7 @@ void TAA_Init(int width, int height)
         s_locCurrDepthTex = GetShaderLocation(s_taaShader, "u_currDepthTex");
         s_locPrevDepthTex = GetShaderLocation(s_taaShader, "u_prevDepthTex");
         s_locDepthValid = GetShaderLocation(s_taaShader, "u_depthValid");
+        s_locDepthTexelSize = GetShaderLocation(s_taaShader, "u_depthTexelSize");
         s_locFastTaps = GetShaderLocation(s_taaShader, "u_fastTaps");
     }
     if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
@@ -201,7 +202,7 @@ void TAA_Shutdown(void)
     if (s_taaShader.id) UnloadShader(s_taaShader);
     s_taaShader = (Shader){0};
     s_locHistoryTex = s_locTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
-    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = -1;
+    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = s_locDepthTexelSize = s_locFastTaps = -1;
     s_width = s_height = s_format = 0;
     s_initialized = s_allocationFailed = false;
     s_idleFrames = 0;
@@ -318,6 +319,13 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     if (s_locCurrDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locCurrDepthTex, hasDepthPair ? currDepth : currHdr);
     if (s_locPrevDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locPrevDepthTex, hasDepthPair ? prevDepth : currHdr);
     if (s_locDepthValid >= 0) SetShaderValue(s_taaShader, s_locDepthValid, &depthValid, SHADER_UNIFORM_FLOAT);
+    if (s_locDepthTexelSize >= 0) {
+        float depthTexel[2] = {
+            (hasDepthPair && currDepth.width > 0) ? (1.0f / (float)currDepth.width) : texel[0],
+            (hasDepthPair && currDepth.height > 0) ? (1.0f / (float)currDepth.height) : texel[1]
+        };
+        SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
+    }
     if (s_locFastTaps >= 0) {
         /* Full 3x3 rounded neighborhood on HIGH/ULTRA preserves diagonal
            clothing & foliage silhouettes without false subpixel clipping. */

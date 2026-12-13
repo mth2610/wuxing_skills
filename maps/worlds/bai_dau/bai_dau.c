@@ -4,6 +4,7 @@
 #include "environment/env_shadow.h"
 #include "environment/volumetric/volumetric_fog.h"
 #include "maps/toolkit/map_shadow.h"
+#include "core/gfx_quality.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
@@ -885,9 +886,13 @@ static Texture2D s_tex[TEX_COUNT];
 
 static void LoadVillageTextures(void)
 {
+    const GfxQuality q = GfxQuality_Get();
+    const int filter = (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_8X
+                     : (q == GFX_MED)  ? TEXTURE_FILTER_ANISOTROPIC_4X
+                                       : TEXTURE_FILTER_TRILINEAR;
     for (int i = 0; i < TEX_COUNT; ++i) {
         s_tex[i] = FileExists(kTexPaths[i])
-            ? ResourceManager_LoadTextureVariant(kTexPaths[i], true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT)
+            ? ResourceManager_LoadTextureVariant(kTexPaths[i], true, filter, TEXTURE_WRAP_REPEAT)
             : (Texture2D){0};
     }
 }
