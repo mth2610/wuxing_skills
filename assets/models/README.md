@@ -9,7 +9,7 @@ mask_sixth_noon, mask_sixth_night, tieu_linh, root_creature, root_sprout, ti_bam
 gai_basket, gai_basket_filled, gai_cluster, song_chu_boat, song_chu_pole, song_chu_paddle,
 mask_sixth_discard, procession_robe
 
-## props/ (generic props, not yet wired)
+## props/ (generic props; bronze_mirror, lantern, incense_stick, ointment_jar_closed wired in game/bai_dau_episode.c)
 leaf_knife, leaf_knife_sheath, la_gai_plant, guava_ripe, guava_unripe, bronze_mirror,
 chisel_flat, chisel_gouge, chisel_point, oil_lamp, gourd_flask, ointment_jar_closed,
 ointment_jar_open, incense_bowl, incense_stick, lantern, festival_drum, rice_pot, rice_bowl,

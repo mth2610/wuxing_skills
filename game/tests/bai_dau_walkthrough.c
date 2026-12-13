@@ -170,7 +170,7 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
 {
     for (int i = 0; i < 32; ++i) {
         BaiDauEpisodeView view = BaiDauEpisode_GetView();
-        if (view.beatNumber >= 1 && view.beatNumber <= 11)
+        if (view.beatNumber >= 1 && view.beatNumber <= 12)
             s_beats |= 1u << (view.beatNumber - 1);
         if (++s_ticks > 60 * 510) return Fail(view, "walkthrough timed out");
         if (!(s_captured & (1u << 8))) {
@@ -199,15 +199,15 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
             view = BaiDauEpisode_GetView();
             if (!view.complete || !view.hasTechnique || !view.hasCompanion || view.pay != 20 ||
                 StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_ERASED ||
-                StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_FADING ||
-                s_captured != 511u || s_beats != 0x7ffu) {
+                StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_ERASED ||
+                s_captured != 511u || s_beats != 0xfffu) {
                 return Fail(view, "wrong final checkpoint, memory or capture state");
             }
             if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){.move = {1, 0}}))
                 return Fail(view, "invalid final exploration camera");
             if (Distance(view.player, BaiDauEpisode_GetView().player) < 0.02f)
                 return Fail(view, "free exploration unavailable after finale");
-            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 11 beats, four reloads, 20 dong, free exploration and 9 captures passed");
+            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 12 beats (Hoi 1 + Hoi 2 dawn), four reloads, 20 dong, mem_ong_phac ERASED, free exploration and 9 captures passed");
             return BAI_DAU_VERIFY_PASSED;
         }
         if (view.beatNumber == 1 && !(s_captured & 1u)) {

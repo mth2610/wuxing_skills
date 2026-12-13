@@ -47,7 +47,14 @@ static bool VillageFoliageClear(float x, float z, float clearance)
         InYard(x, z, -7.0f, -39.0f, 15.0f + clearance, 13.2f + clearance) ||
         InYard(x, z, 21.8f, 34.5f, 20.0f + clearance, 14.7f + clearance) ||
         InYard(x, z, 18.0f, 42.5f, 15.0f + clearance, 6.5f + clearance) ||
-        InYard(x, z, -40.0f, -60.0f, 5.5f + clearance, 6.0f + clearance)) return false;
+        InYard(x, z, -40.0f, -60.0f, 5.5f + clearance, 6.0f + clearance) ||
+        InYard(x, z, -32.0f, -11.5f, 11.2f + clearance, 10.6f + clearance) ||
+        InYard(x, z, 40.5f, -8.5f, 11.8f + clearance, 11.2f + clearance) ||
+        InYard(x, z, 41.5f, 1.6f, 10.6f + clearance, 4.4f + clearance) ||
+        InYard(x, z, 56.5f, -21.5f, 14.5f + clearance, 11.5f + clearance) ||
+        InYard(x, z, 51.8f, 37.5f, 13.5f + clearance, 10.5f + clearance) ||
+        InYard(x, z, -14.0f, 15.6f, 11.4f + clearance, 10.2f + clearance) ||
+        InYard(x, z, -30.0f, 24.4f, 12.0f + clearance, 10.6f + clearance)) return false;
     return VillageRoadClearance(x, z) >= clearance;
 }
 
@@ -78,6 +85,9 @@ static bool VillageInDripRing(float x, float z)
         {20.0f, 33.0f, 11.0f, 9.0f}, {-7.0f, -39.0f, 12.0f, 9.0f},
         {57.0f, 17.8f, 2.5f, 6.6f}, {28.0f, -24.6f, 4.4f, 5.2f},
         {27.8f, 34.0f, 3.7f, 4.7f}, {17.0f, -25.0f, 13.7f, 9.5f},
+        {-32.0f, -10.0f, 7.0f, 5.2f}, {40.5f, -10.5f, 7.6f, 5.0f},
+        {56.0f, -24.0f, 8.0f, 5.4f}, {50.0f, 38.0f, 7.4f, 5.2f},
+        {-14.0f, 14.0f, 7.2f, 5.0f}, {-30.0f, 26.0f, 7.8f, 5.4f},
     };
     // The annex drip line overlaps the home. Check every footprint before
     // allowing the yard override, including the step and threshold clearances.

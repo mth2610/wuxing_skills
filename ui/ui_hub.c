@@ -5,12 +5,14 @@
 #include "ui/ui_wardrobe.h"
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
+#include "game/bai_dau_episode.h"
 #include "game/quest_datau.h"
 #include "open_world/ow_autonav.h"
 #include "open_world/ow_cultivation.h"
 #include "open_world/ow_story.h"
 #include "skills/skill_manager.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
+#include "story/story_novel.h"
 #include "net/net_transport.h"
 #include "raylib.h"
 #include <math.h>
@@ -24,6 +26,15 @@ static int   s_setFilter = -1;    // -1 = Tất cả, 0 = Cơ Bản, 1..VH_SET_C
 static float s_skillScrollY = 0.0f;
 static int   s_shopSkillPage = 0;
 static int   s_loreScrollIdx = 0;
+static int   s_novelSubTab = 0;       // 0=Tiểu Thuyết, 1=Nhân Vật, 2=Địa Danh, 3=Bí Ẩn & Ký Ức
+static int   s_novelEpIdx = 0;
+static int   s_novelSecNum = 0;
+static int   s_novelSecScroll = 0;
+static int   s_novelPageIdx = 0;
+static int   s_novelCodexPage = 0;
+static char  s_novelProseBuf[16384];
+static int   s_novelLoadedEp = -1;
+static int   s_novelLoadedSec = -1;
 static bool  s_confirmNewJourney = false;
 static bool  s_joinBoxOpen = false;
 
@@ -171,6 +182,377 @@ void UI_Hub_OpenModal(int initialTab) {
 
 void UI_Hub_CloseModal(void) { s_modalOpen = false; }
 bool UI_Hub_IsModalOpen(void) { return s_modalOpen || UI_Wardrobe_IsOpen(); }
+
+static const char *NovelMemoryLabelVN(StoryMemoryState st) {
+    switch (st) {
+        case STORY_MEM_FADING: return "PHAI NHẠT";
+        case STORY_MEM_ERASED: return "ĐÃ BỊ XÓA";
+        default:               return "NGUYÊN VẸN";
+    }
+}
+
+static Color NovelMemoryColor(StoryMemoryState st) {
+    switch (st) {
+        case STORY_MEM_FADING: return WUXIA_GOLD;
+        case STORY_MEM_ERASED: return WUXIA_CRIMSON;
+        default:               return WUXIA_JADE;
+    }
+}
+
+static void EnsureNovelSectionLoaded(int epIdx, int secNum) {
+    if (s_novelLoadedEp == epIdx && s_novelLoadedSec == secNum) return;
+    s_novelProseBuf[0] = '\0';
+    s_novelLoadedEp = epIdx;
+    s_novelLoadedSec = secNum;
+    s_novelPageIdx = 0;
+    if (StoryNovel_LoadEpisodeText(epIdx)) {
+        StoryNovel_CopySectionText(secNum, s_novelProseBuf, sizeof(s_novelProseBuf));
+        StoryNovel_MarkEpisodeRead(epIdx);
+    }
+}
+
+// Compute UTF-8 safe page slice [start, end) of s_novelProseBuf (~760 bytes per page, breaking on newline/space).
+static int ComputeNovelPageBounds(const char *text, int pageIdx, int *outStart, int *outEnd) {
+    const int kTargetBytes = 760;
+    int len = text ? (int)strlen(text) : 0;
+    if (len <= 0) {
+        if (outStart) *outStart = 0;
+        if (outEnd) *outEnd = 0;
+        return 1;
+    }
+    int page = 0;
+    int pos = 0;
+    int foundStart = 0, foundEnd = len;
+    while (pos < len) {
+        int end = pos + kTargetBytes;
+        if (end >= len) {
+            end = len;
+        } else {
+            while (end > pos && ((unsigned char)text[end] & 0xC0u) == 0x80u) end--;
+            int back = end;
+            while (back > pos + kTargetBytes / 2 && text[back] != '\n' && text[back] != ' ') back--;
+            if (text[back] == '\n' || text[back] == ' ') end = back;
+        }
+        if (page == pageIdx) {
+            foundStart = pos;
+            foundEnd = end;
+        }
+        pos = end;
+        while (pos < len && (text[pos] == ' ' || text[pos] == '\n' || text[pos] == '\r')) pos++;
+        page++;
+    }
+    if (pageIdx >= page) {
+        foundStart = 0;
+        foundEnd = (len < kTargetBytes) ? len : kTargetBytes;
+    }
+    if (outStart) *outStart = foundStart;
+    if (outEnd) *outEnd = foundEnd;
+    return (page > 0) ? page : 1;
+}
+
+static bool DrawStoryNovelTab(Rectangle p) {
+    const StoryNovelMeta *meta = StoryNovel_GetMeta();
+    const bool devAll = PlayerProfile_IsDevUnlockAll();
+    const float x0 = p.x + 20.0f;
+    const float fullW = p.width - 40.0f;
+    const float subY = p.y + 98.0f;
+    const char *subLabels[4] = {
+        "Tiểu Thuyết", "Nhân Vật", "Địa Danh", "Bí Ẩn & Ký Ức"
+    };
+    float subW = (fullW - 24.0f) * 0.25f;
+    for (int i = 0; i < 4; ++i) {
+        Rectangle sb = { x0 + (float)i * (subW + 8.0f), subY, subW, 28.0f };
+        if (WuxiaUI_DrawButton(sb, subLabels[i], WUXIA_GOLD, s_novelSubTab == i, 12.0f)) {
+            s_novelSubTab = i;
+            s_novelCodexPage = 0;
+        }
+    }
+
+    float bodyY = subY + 36.0f;
+    float bodyH = (p.y + p.height - 16.0f) - bodyY;
+
+    if (s_novelSubTab == 0) {
+        // Sub-tab 0: Novel Reader + Active Beat + Episode/Section Navigator
+        float leftW = 315.0f;
+        float rightX = x0 + leftW + 16.0f;
+        float rightW = fullW - leftW - 16.0f;
+
+        // Active beat box (top-left)
+        const StoryBeat *ab = StoryNovel_GetActiveBeat();
+        Rectangle qBox = { x0, bodyY, leftW, 118.0f };
+        DrawRectangleRec(qBox, (Color){ 16, 20, 28, 232 });
+        DrawRectangleLinesEx(qBox, 1.2f, WUXIA_GOLD);
+        WuxiaUI_DrawText(meta && meta->title[0] ? meta->title : "SƠN HÀ DỊ TRUYỆN",
+                         qBox.x + 10.0f, qBox.y + 8.0f, 11.0f, WUXIA_GOLD);
+        if (ab) {
+            WuxiaUI_DrawTextTitle(ab->title, qBox.x + 10.0f, qBox.y + 23.0f, 15.0f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawTextWrapped(ab->objective,
+                                    (Rectangle){ qBox.x + 10.0f, qBox.y + 46.0f, qBox.width - 20.0f, 44.0f },
+                                    11.0f, WUXIA_TEXT_PRIMARY, 2.0f);
+            if (WuxiaUI_DrawButton((Rectangle){ qBox.x + qBox.width - 114.0f, qBox.y + qBox.height - 30.0f, 104.0f, 24.0f },
+                                   "Tự Đi Tới >", WUXIA_GOLD, true, 11.0f)) {
+                OWAutoNav_RequestStart(AUTONAV_SOURCE_STORY);
+                s_modalOpen = false;
+                return true;
+            }
+        } else {
+            WuxiaUI_DrawTextTitle("Hết Hồi 1 · Chờ Hồi 2", qBox.x + 10.0f, qBox.y + 24.0f, 15.5f, WUXIA_JADE);
+            WuxiaUI_DrawTextWrapped("Ngươi đã đi qua Đêm Không Trăng tại Làng Bãi Dâu. Tự do khám phá và đọc lại toàn bộ Hồi 1.",
+                                    (Rectangle){ qBox.x + 10.0f, qBox.y + 48.0f, qBox.width - 20.0f, 56.0f },
+                                    11.0f, WUXIA_TEXT_MUTED, 2.0f);
+        }
+
+        // Episode selector
+        int epCount = StoryNovel_GetEpisodeCount();
+        if (s_novelEpIdx >= epCount) s_novelEpIdx = 0;
+        float epY = bodyY + 126.0f;
+        WuxiaUI_DrawSectionHeader(x0, epY, leftW, "MỤC LỤC HỒI & TIẾT");
+        float curY = epY + 26.0f;
+        for (int e = 0; e < epCount && e < 3; ++e) {
+            const StoryEpisode *ep = StoryNovel_GetEpisode(e);
+            if (!ep) continue;
+            bool unlocked = devAll || StoryNovel_IsEpisodeUnlocked(e) || (e == 0);
+            Rectangle eb = { x0, curY, leftW, 28.0f };
+            const char *lbl = unlocked ? ep->title : TextFormat("Hồi %d: ??? (Chưa Mở)", ep->episodeNum);
+            if (WuxiaUI_DrawButton(eb, lbl, unlocked ? WUXIA_AZURE : WUXIA_TEXT_MUTED,
+                                   s_novelEpIdx == e, 11.5f) && unlocked) {
+                s_novelEpIdx = e;
+                s_novelSecNum = 0;
+                s_novelSecScroll = 0;
+                s_novelLoadedEp = -1;
+            }
+            curY += 32.0f;
+        }
+
+        // Section list for selected episode
+        EnsureNovelSectionLoaded(s_novelEpIdx, s_novelSecNum);
+        const StoryEpisodeText *epTxt = StoryNovel_GetLoadedEpisodeText();
+        int secCount = epTxt ? epTxt->sectionCount : 0;
+        const StoryProgressState *prog = StoryNovel_GetProgressConst();
+        const StoryEpisode *curEp = StoryNovel_GetEpisode(s_novelEpIdx);
+        int maxSecVisible = 6;
+        int maxSecStart = (secCount > maxSecVisible) ? (secCount - maxSecVisible) : 0;
+        if (s_novelSecScroll > maxSecStart) s_novelSecScroll = maxSecStart;
+
+        if (maxSecStart > 0) {
+            if (s_novelSecScroll > 0 &&
+                WuxiaUI_DrawButton((Rectangle){ x0 + leftW - 64.0f, curY - 2.0f, 28.0f, 20.0f }, "<", WUXIA_GOLD, false, 11.0f))
+                s_novelSecScroll--;
+            if (s_novelSecScroll < maxSecStart &&
+                WuxiaUI_DrawButton((Rectangle){ x0 + leftW - 32.0f, curY - 2.0f, 28.0f, 20.0f }, ">", WUXIA_GOLD, false, 11.0f))
+                s_novelSecScroll++;
+            curY += 22.0f;
+        }
+
+        for (int k = 0; k < maxSecVisible && s_novelSecScroll + k < secCount; ++k) {
+            const StorySectionSlice *sl = &epTxt->sections[s_novelSecScroll + k];
+            bool secUnlocked = devAll || !curEp || !prog ||
+                               (curEp->episodeNum < prog->currentEpisode) ||
+                               (curEp->episodeNum == prog->currentEpisode && sl->sectionNum <= prog->currentSection + 1) ||
+                               StoryNovel_IsEpisodeRead(s_novelEpIdx);
+            Rectangle sb = { x0, curY, leftW, 26.0f };
+            const char *sLbl = secUnlocked ? sl->title : TextFormat("Tiết %d: ???", sl->sectionNum);
+            if (WuxiaUI_DrawButton(sb, sLbl, secUnlocked ? WUXIA_GOLD : WUXIA_TEXT_MUTED,
+                                   s_novelSecNum == sl->sectionNum, 10.8f) && secUnlocked) {
+                s_novelSecNum = sl->sectionNum;
+                EnsureNovelSectionLoaded(s_novelEpIdx, s_novelSecNum);
+            }
+            curY += 29.0f;
+        }
+
+        // Right column: Prose Reader Box
+        Rectangle rBox = { rightX, bodyY, rightW, bodyH };
+        DrawRectangleRec(rBox, (Color){ 14, 17, 24, 238 });
+        DrawRectangleLinesEx(rBox, 1.2f, ColorAlpha(WUXIA_GOLD, 0.70f));
+
+        const StorySectionSlice *activeSec = StoryNovel_FindSection(s_novelSecNum);
+        const char *secTitle = activeSec ? activeSec->title : (curEp ? curEp->title : "Sơn Hà Dị Truyện");
+        WuxiaUI_DrawTextTitle(secTitle, rBox.x + 14.0f, rBox.y + 10.0f, 16.5f, WUXIA_GOLD_BRIGHT);
+        if (activeSec && activeSec->locationId[0]) {
+            const StoryLocation *loc = StoryNovel_FindLocation(activeSec->locationId);
+            WuxiaUI_DrawText(TextFormat("Địa điểm: %s  ·  Thời điểm: %s",
+                                        loc ? loc->name : activeSec->locationId,
+                                        StoryNovel_TimeOfDayName(activeSec->timeOfDay)),
+                             rBox.x + 14.0f, rBox.y + 32.0f, 11.0f, WUXIA_JADE);
+        }
+        WuxiaUI_DrawSpecularRule(rBox.x + 12.0f, rBox.y + 50.0f, rBox.width - 24.0f, WUXIA_GOLD, true);
+
+        int pStart = 0, pEnd = 0;
+        int totalPages = ComputeNovelPageBounds(s_novelProseBuf, s_novelPageIdx, &pStart, &pEnd);
+        if (s_novelPageIdx >= totalPages) s_novelPageIdx = totalPages - 1;
+        if (s_novelPageIdx < 0) s_novelPageIdx = 0;
+        ComputeNovelPageBounds(s_novelProseBuf, s_novelPageIdx, &pStart, &pEnd);
+
+        char pageSlice[1200];
+        int sliceLen = pEnd - pStart;
+        if (sliceLen < 0) sliceLen = 0;
+        if (sliceLen >= (int)sizeof(pageSlice)) sliceLen = (int)sizeof(pageSlice) - 1;
+        memcpy(pageSlice, s_novelProseBuf + pStart, (size_t)sliceLen);
+        pageSlice[sliceLen] = '\0';
+
+        WuxiaUI_DrawTextWrapped(pageSlice,
+                                (Rectangle){ rBox.x + 14.0f, rBox.y + 58.0f, rBox.width - 28.0f, rBox.height - 102.0f },
+                                12.2f, WUXIA_TEXT_PRIMARY, 4.0f);
+
+        float navY = rBox.y + rBox.height - 34.0f;
+        WuxiaUI_DrawText(TextFormat("Trang %d / %d", s_novelPageIdx + 1, totalPages),
+                         rBox.x + 14.0f, navY + 6.0f, 11.5f, WUXIA_TEXT_MUTED);
+        if (s_novelPageIdx > 0 &&
+            WuxiaUI_DrawButton((Rectangle){ rBox.x + rBox.width - 210.0f, navY, 96.0f, 26.0f },
+                               "< Trang Trước", WUXIA_GOLD, false, 11.0f)) {
+            s_novelPageIdx--;
+        }
+        if (s_novelPageIdx + 1 < totalPages &&
+            WuxiaUI_DrawButton((Rectangle){ rBox.x + rBox.width - 106.0f, navY, 94.0f, 26.0f },
+                               "Trang Sau >", WUXIA_GOLD, true, 11.0f)) {
+            s_novelPageIdx++;
+        }
+    } else if (s_novelSubTab == 1) {
+        // Sub-tab 1: Characters Codex (with Memory-Anomaly redaction!)
+        int total = StoryNovel_GetCharacterCount();
+        int perPage = 6;
+        int totalPages = (total + perPage - 1) / perPage;
+        if (totalPages < 1) totalPages = 1;
+        if (s_novelCodexPage >= totalPages) s_novelCodexPage = totalPages - 1;
+
+        WuxiaUI_DrawSectionHeader(x0, bodyY, fullW,
+                                  TextFormat("NHÂN VẬT CHÍ · LÀNG BÃI DÂU (%d)  —  Trang %d/%d",
+                                             total, s_novelCodexPage + 1, totalPages));
+        if (s_novelCodexPage > 0 &&
+            WuxiaUI_DrawButton((Rectangle){ x0 + fullW - 76.0f, bodyY - 4.0f, 34.0f, 22.0f }, "<", WUXIA_GOLD, false, 12.0f))
+            s_novelCodexPage--;
+        if (s_novelCodexPage + 1 < totalPages &&
+            WuxiaUI_DrawButton((Rectangle){ x0 + fullW - 38.0f, bodyY - 4.0f, 34.0f, 22.0f }, ">", WUXIA_GOLD, false, 12.0f))
+            s_novelCodexPage++;
+
+        float colW = (fullW - 14.0f) * 0.5f;
+        float cardH = 122.0f;
+        int start = s_novelCodexPage * perPage;
+        for (int k = 0; k < perPage && start + k < total; ++k) {
+            const StoryCharacter *c = StoryNovel_GetCharacter(start + k);
+            if (!c) continue;
+            int col = k % 2, row = k / 2;
+            Rectangle cr = { x0 + (float)col * (colW + 14.0f), bodyY + 30.0f + (float)row * (cardH + 10.0f), colW, cardH };
+            StoryMemoryState mst = c->memoryId[0] ? StoryNovel_GetMemoryState(c->memoryId) : STORY_MEM_INTACT;
+            bool erased = (mst == STORY_MEM_ERASED);
+
+            DrawRectangleRec(cr, erased ? (Color){ 24, 14, 18, 228 } : (Color){ 16, 20, 28, 228 });
+            DrawRectangleLinesEx(cr, 1.1f, erased ? ColorAlpha(WUXIA_CRIMSON, 0.7f) : ColorAlpha(WUXIA_GOLD, 0.50f));
+
+            Color nameCol = erased ? WUXIA_TEXT_MUTED : WUXIA_GOLD_BRIGHT;
+            WuxiaUI_DrawTextTitle(c->name, cr.x + 12.0f, cr.y + 8.0f, 15.0f, nameCol);
+            if (erased) {
+                float nw = WuxiaUI_MeasureText(c->name, 15.0f);
+                DrawLineEx((Vector2){ cr.x + 12.0f, cr.y + 18.0f },
+                           (Vector2){ cr.x + 12.0f + nw, cr.y + 18.0f }, 1.6f, WUXIA_CRIMSON);
+            }
+            if (c->memoryId[0]) {
+                const char *badge = TextFormat("[%s]", NovelMemoryLabelVN(mst));
+                float bw = WuxiaUI_MeasureText(badge, 10.5f);
+                WuxiaUI_DrawText(badge, cr.x + cr.width - bw - 10.0f, cr.y + 11.0f, 10.5f, NovelMemoryColor(mst));
+            }
+            WuxiaUI_DrawText(TextFormat("%s  ·  %s", c->role, c->faction),
+                             cr.x + 12.0f, cr.y + 30.0f, 11.0f, WUXIA_JADE);
+            WuxiaUI_DrawTextWrapped(c->summary,
+                                    (Rectangle){ cr.x + 12.0f, cr.y + 48.0f, cr.width - 24.0f, 66.0f },
+                                    11.0f, WUXIA_TEXT_PRIMARY, 2.0f);
+        }
+    } else if (s_novelSubTab == 2) {
+        // Sub-tab 2: Locations Codex
+        int total = StoryNovel_GetLocationCount();
+        int perPage = 6;
+        int totalPages = (total + perPage - 1) / perPage;
+        if (totalPages < 1) totalPages = 1;
+        if (s_novelCodexPage >= totalPages) s_novelCodexPage = totalPages - 1;
+
+        WuxiaUI_DrawSectionHeader(x0, bodyY, fullW,
+                                  TextFormat("ĐỊA CHÍ · SÔNG CHU & LÀNG BÃI DÂU (%d)  —  Trang %d/%d",
+                                             total, s_novelCodexPage + 1, totalPages));
+        if (s_novelCodexPage > 0 &&
+            WuxiaUI_DrawButton((Rectangle){ x0 + fullW - 76.0f, bodyY - 4.0f, 34.0f, 22.0f }, "<", WUXIA_GOLD, false, 12.0f))
+            s_novelCodexPage--;
+        if (s_novelCodexPage + 1 < totalPages &&
+            WuxiaUI_DrawButton((Rectangle){ x0 + fullW - 38.0f, bodyY - 4.0f, 34.0f, 22.0f }, ">", WUXIA_GOLD, false, 12.0f))
+            s_novelCodexPage++;
+
+        float colW = (fullW - 14.0f) * 0.5f;
+        float cardH = 122.0f;
+        int start = s_novelCodexPage * perPage;
+        for (int k = 0; k < perPage && start + k < total; ++k) {
+            const StoryLocation *loc = StoryNovel_GetLocation(start + k);
+            if (!loc) continue;
+            int col = k % 2, row = k / 2;
+            Rectangle lr = { x0 + (float)col * (colW + 14.0f), bodyY + 30.0f + (float)row * (cardH + 10.0f), colW, cardH };
+            DrawRectangleRec(lr, (Color){ 15, 21, 26, 228 });
+            DrawRectangleLinesEx(lr, 1.1f, ColorAlpha(WUXIA_JADE, 0.50f));
+            WuxiaUI_DrawTextTitle(loc->name, lr.x + 12.0f, lr.y + 8.0f, 15.0f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawText(TextFormat("%s  ·  %s", loc->region, loc->compassHint),
+                             lr.x + 12.0f, lr.y + 30.0f, 11.0f, WUXIA_AZURE);
+            WuxiaUI_DrawTextWrapped(loc->summary,
+                                    (Rectangle){ lr.x + 12.0f, lr.y + 48.0f, lr.width - 24.0f, 66.0f },
+                                    11.0f, WUXIA_TEXT_PRIMARY, 2.0f);
+        }
+    } else {
+        // Sub-tab 3: Memory Anomalies (left) + Mysteries Codex (right)
+        float leftW = 360.0f;
+        float rightX = x0 + leftW + 16.0f;
+        float rightW = fullW - leftW - 16.0f;
+
+        int memCount = StoryNovel_GetMemoryCount();
+        WuxiaUI_DrawSectionHeader(x0, bodyY, leftW, TextFormat("DỊ THƯỜNG KÝ ỨC (%d)", memCount));
+        for (int i = 0; i < memCount && i < 4; ++i) {
+            const StoryMemoryEntry *m = StoryNovel_GetMemory(i);
+            if (!m) continue;
+            StoryMemoryState st = StoryNovel_GetMemoryState(m->id);
+            Color sc = NovelMemoryColor(st);
+            Rectangle mr = { x0, bodyY + 28.0f + (float)i * 102.0f, leftW, 94.0f };
+            DrawRectangleRec(mr, (Color){ 18, 17, 24, 232 });
+            DrawRectangleLinesEx(mr, 1.2f, ColorAlpha(sc, 0.72f));
+            WuxiaUI_DrawText(m->subject, mr.x + 10.0f, mr.y + 8.0f, 12.5f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawText(TextFormat("Trạng thái: %s%s",
+                                        NovelMemoryLabelVN(st),
+                                        m->protagonistRetains ? "  (A Bá còn nhớ)" : ""),
+                             mr.x + 10.0f, mr.y + 26.0f, 11.0f, sc);
+            WuxiaUI_DrawTextWrapped(m->note,
+                                    (Rectangle){ mr.x + 10.0f, mr.y + 44.0f, mr.width - 20.0f, 44.0f },
+                                    10.8f, WUXIA_TEXT_PRIMARY, 2.0f);
+        }
+
+        int mysCount = StoryNovel_GetMysteryCount();
+        int unlockedMys = 0;
+        for (int i = 0; i < mysCount; ++i) {
+            if (devAll || StoryNovel_IsMysteryUnlocked(i)) unlockedMys++;
+        }
+        WuxiaUI_DrawSectionHeader(rightX, bodyY, rightW,
+                                  TextFormat("BÍ ẨN & KÝ SỰ BÃI DÂU (%d/%d)", unlockedMys, mysCount));
+        int perPage = 4;
+        int maxStart = (mysCount > perPage) ? (mysCount - perPage) : 0;
+        if (s_novelCodexPage > maxStart) s_novelCodexPage = maxStart;
+        if (maxStart > 0) {
+            if (s_novelCodexPage > 0 &&
+                WuxiaUI_DrawButton((Rectangle){ rightX + rightW - 72.0f, bodyY - 4.0f, 32.0f, 22.0f }, "<", WUXIA_GOLD, false, 11.5f))
+                s_novelCodexPage--;
+            if (s_novelCodexPage < maxStart &&
+                WuxiaUI_DrawButton((Rectangle){ rightX + rightW - 36.0f, bodyY - 4.0f, 32.0f, 22.0f }, ">", WUXIA_GOLD, false, 11.5f))
+                s_novelCodexPage++;
+        }
+        for (int k = 0; k < perPage && s_novelCodexPage + k < mysCount; ++k) {
+            const StoryMystery *my = StoryNovel_GetMystery(s_novelCodexPage + k);
+            if (!my) continue;
+            bool known = devAll || StoryNovel_IsMysteryUnlocked(my->index);
+            Rectangle mr = { rightX, bodyY + 28.0f + (float)k * 96.0f, rightW, 88.0f };
+            DrawRectangleRec(mr, known ? (Color){ 18, 22, 30, 228 } : (Color){ 12, 14, 20, 180 });
+            DrawRectangleLinesEx(mr, 1.0f, known ? ColorAlpha(WUXIA_GOLD, 0.55f) : WUXIA_BORDER_SUBTLE);
+            WuxiaUI_DrawText(known ? TextFormat("[%s] %s", my->tag, my->title)
+                                   : TextFormat("[%s] ??? (Chưa Khám Phá)", my->tag),
+                             mr.x + 10.0f, mr.y + 7.0f, 12.2f, known ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
+            WuxiaUI_DrawTextWrapped(known ? my->body : "Tiếp tục hành trình tại Làng Bãi Dâu để mở khóa ký sự này.",
+                                    (Rectangle){ mr.x + 10.0f, mr.y + 27.0f, mr.width - 20.0f, 54.0f },
+                                    11.0f, known ? WUXIA_TEXT_PRIMARY : WUXIA_TEXT_MUTED, 2.0f);
+        }
+    }
+    return false;
+}
 
 void UI_Hub_UpdateDrawModal(void) {
     if (UI_Wardrobe_IsOpen()) {
@@ -536,6 +918,9 @@ void UI_Hub_UpdateDrawModal(void) {
             }
         }
     } else if (s_modalTab == 2) {
+        if (BaiDauEpisode_IsActive() || StoryNovel_IsLoaded()) {
+            if (DrawStoryNovelTab(p)) return;
+        } else {
         // Tab 3: Giang Hồ Ký Sự (Story Journal, Lore Codex & 5-Realm Fast Travel)
         float leftX = p.x + 20.0f;
         float leftW = 415.0f;
@@ -643,6 +1028,7 @@ void UI_Hub_UpdateDrawModal(void) {
             WuxiaUI_DrawTextWrapped(known ? le->bodyVN : "Tiếp tục hành trình và đọc Cổ Bi để giải mã mật thư này.",
                                     (Rectangle){ lr.x + 10.0f, lr.y + 27.0f, lr.width - 20.0f, 44.0f },
                                     11.0f, known ? WUXIA_TEXT_PRIMARY : WUXIA_TEXT_MUTED, 2.0f);
+        }
         }
     } else {
         // Tab 4: Dã Tẩu Shop, Tàn Quyển & Alchemy

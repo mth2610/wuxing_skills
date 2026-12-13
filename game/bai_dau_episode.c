@@ -1,6 +1,7 @@
 #include "game/bai_dau_episode.h"
 
 #include "character/modular_character.h"
+#include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
@@ -23,13 +24,14 @@
 typedef enum {
     BEAT_CAKE, BEAT_MESSAGE, BEAT_MEET, BEAT_LESSON, BEAT_CARVER,
     BEAT_GUAVA, BEAT_NAME, BEAT_ROOT, BEAT_RIVER, BEAT_MASK, BEAT_NIGHT,
+    BEAT_H2_DAWN,
     BEAT_COUNT
 } EpisodeBeat;
 
 typedef enum {
     SCENE_NONE, SCENE_CAKE, SCENE_MESSAGE, SCENE_SPAR, SCENE_CARVER, SCENE_TI,
     SCENE_GUAVA, SCENE_NAME, SCENE_SPROUT, SCENE_OINTMENT, SCENE_RIVER, SCENE_PAY,
-    SCENE_DINNER, SCENE_MIRROR, SCENE_MASK, SCENE_YARD, SCENE_NIGHT
+    SCENE_DINNER, SCENE_MIRROR, SCENE_MASK, SCENE_YARD, SCENE_NIGHT, SCENE_H2_DAWN
 } EpisodeScene;
 
 typedef struct {
@@ -127,6 +129,13 @@ static const SceneDef s_scenes[] = {
         {24.1f, "Ông Từ", "Ngủ đi, A Bá. Mai còn phải học võ."},
         {27.2f, "A Bá", "Tiểu Linh."},
     } },
+    { SCENE_H2_DAWN, BAI_DAU_WORKSHOP_PORCH, 17.0f, {
+        {0.2f, NULL, "Sáng hôm sau, sương trên sông Chu chưa tan. Cả sáu chiếc mặt nạ vẫn nằm nguyên trên bàn thợ mộc."},
+        {3.8f, "A Bá", "Chị Hạnh, ông Phác đâu rồi?"},
+        {6.4f, "Chị Hạnh", "Ông Phác nào? Ngôi nhà này từ trước tới nay làm gì có người cha nào làm thợ mộc?"},
+        {10.2f, "Đực", "Mày nói lạ thế Bá. Tao ở làng này mấy năm chưa từng nghe tên ai là ông Phác."},
+        {13.6f, "Tiểu Linh", "A Bá… chỉ còn chúng ta nhớ ông ấy thôi."},
+    } },
 };
 
 static const char *const s_beatIds[BEAT_COUNT] = {
@@ -135,28 +144,31 @@ static const char *const s_beatIds[BEAT_COUNT] = {
     "b1c1e1_q05_nguoi_deo_mat_na", "b1c1e1_q06_cay_oi_biet_cuoi",
     "b1c1e1_q07_dat_ten_tieu_linh", "b1c1e1_q08_sinh_vat_re_cay",
     "b1c1e1_q09_ben_song_chu", "b1c1e1_q10_chiec_mat_na_thu_sau",
-    "b1c1e1_q11_dem_khong_trang",
+    "b1c1e1_q11_dem_khong_trang", "b1c1e2_q01_nguoi_tho_moc_bi_quen",
 };
 
 static const BaiDauAnchor s_restartAnchor[BEAT_COUNT] = {
     BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_TRAINING,
     BAI_DAU_DINH, BAI_DAU_CAKE, BAI_DAU_GUAVA, BAI_DAU_GUAVA,
-    BAI_DAU_ENCOUNTER, BAI_DAU_CAKE, BAI_DAU_HOME_YARD,
+    BAI_DAU_ENCOUNTER, BAI_DAU_CAKE, BAI_DAU_HOME_YARD, BAI_DAU_HOME_YARD,
 };
 
 typedef enum {
     ASSET_CAKE, ASSET_CAKE_OPEN, ASSET_MASK_1, ASSET_MASK_2, ASSET_MASK_3,
     ASSET_MASK_4, ASSET_MASK_5, ASSET_MASK_HEWN, ASSET_MASK_SIXTH, ASSET_SPIRIT,
-    ASSET_ROOT, ASSET_SPROUT, ASSET_FLUTE, ASSET_BASKET, ASSET_GAI, ASSET_BOAT,
-    ASSET_ROBE, ASSET_COUNT
+    ASSET_ROOT, ASSET_SPROUT, ASSET_FLUTE, ASSET_BASKET, ASSET_BASKET_FILLED,
+    ASSET_GAI, ASSET_BOAT, ASSET_ROBE,
+    ASSET_PROP_MIRROR, ASSET_PROP_LANTERN, ASSET_PROP_INCENSE_STICK, ASSET_PROP_OINTMENT,
+    ASSET_COUNT
 } AssetId;
 
 static const char *const s_modelPaths[ASSET_COUNT] = {
     "story/book01/banh_gai_wrapped", "story/book01/banh_gai_open", "story/book01/mask_joy", "story/book01/mask_anger",
     "story/book01/mask_sorrow", "story/book01/mask_fear", "story/book01/mask_surprise", "story/book01/mask_sixth_noon",
     "story/book01/mask_sixth_night", "story/book01/tieu_linh", "story/book01/root_creature", "story/book01/root_sprout",
-    "story/book01/ti_bamboo_flute", "story/book01/gai_basket", "story/book01/gai_cluster", "story/book01/song_chu_boat",
-    "story/book01/procession_robe",
+    "story/book01/ti_bamboo_flute", "story/book01/gai_basket", "story/book01/gai_basket_filled",
+    "story/book01/gai_cluster", "story/book01/song_chu_boat", "story/book01/procession_robe",
+    "props/bronze_mirror", "props/lantern", "props/incense_stick", "props/ointment_jar_closed",
 };
 
 typedef enum {
@@ -290,7 +302,7 @@ static bool HasCompanion(void)
 
 static void ApplyLighting(void)
 {
-    StoryTimeOfDay time = s.beat < BEAT_COUNT ? s.beats[s.beat]->timeOfDay : STORY_TIME_MIDNIGHT;
+    StoryTimeOfDay time = s.beat < BEAT_COUNT ? s.beats[s.beat]->timeOfDay : STORY_TIME_DAWN;
     BaiDau_SetStoryLighting(time == STORY_TIME_ANY ? 1 : (int)time - (int)STORY_TIME_DAWN);
 }
 
@@ -309,9 +321,20 @@ static void SaveCheckpoint(void)
 static void CompleteBeat(void)
 {
     if (s.beat >= BEAT_COUNT) return;
+    int completedBeat = s.beat;
     if (!StoryNovel_CompleteBeat(s.beats[s.beat]->index)) {
         TraceLog(LOG_ERROR, "BAI_DAU: missing prerequisite for %s", s.beats[s.beat]->id);
         return;
+    }
+    // Sync earned Bãi Dâu rewards into PlayerProfile (idempotent via story flags 32/33)
+    if (completedBeat == BEAT_LESSON && !PlayerProfile_HasStoryFlag(32)) {
+        PlayerProfile_SetStoryFlag(32); // THO_THIEN_CONG_PHU mastered
+        PlayerProfile_MarkDirty();
+    } else if (completedBeat == BEAT_RIVER && !PlayerProfile_HasStoryFlag(33)) {
+        PlayerProfile_SetStoryFlag(33); // Bà Chín's 20 đồng lá gai wage paid
+        PlayerProfile *prof = PlayerProfile_GetGlobal();
+        if (prof) prof->gold += 20;
+        PlayerProfile_MarkDirty();
     }
     s.beat++;
     s.step = 0;
@@ -496,6 +519,7 @@ static Vector3 CurrentGoal(void)
             return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_HOME_DOOR :
                                     s.step == 1 ? BAI_DAU_WORKSHOP_MIRROR : BAI_DAU_WORKSHOP_MASK);
         case BEAT_NIGHT: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_HOME_YARD : BAI_DAU_HOME_WINDOW);
+        case BEAT_H2_DAWN: return BaiDau_GetAnchor(BAI_DAU_WORKSHOP_PORCH);
         default: return s.player;
     }
 }
@@ -529,6 +553,7 @@ static const char *CurrentPrompt(void)
             return s.step == 0 ? "[F] Về nhà và nghe Hạnh báo tin" :
                    s.step == 1 ? "[F] Nhìn vào gương đồng" : "[F] Soi đèn vào chiếc mặt nạ thứ sáu";
         case BEAT_NIGHT: return s.step == 0 ? "Z  Luyện quyền ngoài sân" : "[F] Nhìn qua khe liếp";
+        case BEAT_H2_DAWN: return "[F] Kiểm tra xưởng mộc sáng hôm sau";
         default: return NULL;
     }
 }
@@ -689,6 +714,9 @@ static void UpdateObjective(BaiDauEpisodeInput input, float dt)
             if (s.step == 0 && close && input.punch) StartScene(SCENE_YARD);
             else if (s.step == 1 && interact) StartScene(SCENE_NIGHT);
             break;
+        case BEAT_H2_DAWN:
+            if (interact) StartScene(SCENE_H2_DAWN);
+            break;
         default:
             break;
     }
@@ -774,7 +802,8 @@ bool BaiDauEpisode_Init(const char *savePath)
     }
     for (int i = 0; i < BEAT_COUNT; ++i) {
         const StoryBeat *beat = StoryNovel_FindBeatById(s_beatIds[i]);
-        if (!beat || beat->bookNum != 1 || beat->chapterNum != 1 || beat->episodeNum != 1 ||
+        if (!beat || beat->bookNum != 1 || beat->chapterNum != 1 ||
+            (beat->episodeNum != 1 && beat->episodeNum != 2) ||
             strcmp(beat->mapId, "bai_dau") != 0) {
             TraceLog(LOG_ERROR, "BAI_DAU: missing or invalid quest binding %s", s_beatIds[i]);
             StoryNovel_Shutdown();
@@ -1199,11 +1228,27 @@ static void DrawSpirit(Vector3 at, Color core)
 {
     at.y += 0.075f * sinf(s.lifeClock * 3.8f);
     if (DrawAsset(ASSET_SPIRIT, at, 0, ColorLerp(WHITE, core, 0.34f))) return;
-    DrawSphereEx(at, 0.14f, 7, 11, ColorAlpha(core, 0.64f));
-    DrawSphereEx(Raise(at, 0.012f), 0.078f, 6, 9, ColorAlpha(ColorLerp(core, WHITE, 0.5f), 0.62f));
+    // Subtle dark-jade silhouette rim so Tiểu Linh stays readable against bright sky/foliage
+    Color rim = { (unsigned char)(core.r / 4), (unsigned char)(core.g / 3), (unsigned char)(core.b / 3), 86 };
+    DrawSphereEx(at, 0.152f, 8, 12, rim);
+    DrawSphereEx(at, 0.14f, 8, 12, ColorAlpha(core, 0.72f));
+    DrawSphereEx(Raise(at, 0.012f), 0.078f, 6, 9, ColorAlpha(ColorLerp(core, WHITE, 0.52f), 0.68f));
+    // Internal drifting firefly motes
+    Color moteCol = ColorAlpha(ColorLerp(core, (Color){ 255, 240, 175, 255 }, 0.65f), 0.90f);
+    for (int m = 0; m < 5; ++m) {
+        float ang = s.lifeClock * (1.3f + 0.25f * (float)m) + (float)m * 1.256f;
+        float rad = 0.048f + 0.022f * sinf(s.lifeClock * 2.1f + (float)m);
+        Vector3 mp = {
+            at.x + cosf(ang) * rad,
+            at.y + 0.036f * sinf(ang * 1.3f + (float)m),
+            at.z + sinf(ang) * rad
+        };
+        DrawSphereEx(mp, 0.011f, 4, 6, moteCol);
+    }
     DrawSphereEx(Vector3Add(at, (Vector3){ -0.045f, 0.035f, 0.119f }), 0.020f, 4, 7, s_earth);
     DrawSphereEx(Vector3Add(at, (Vector3){ 0.045f, 0.035f, 0.119f }), 0.020f, 4, 7, s_earth);
-    Vector3 tip = Vector3Add(at, (Vector3){ 0.10f, 0.28f, 0 });
+    float sway = 0.028f * sinf(s.lifeClock * 3.1f);
+    Vector3 tip = Vector3Add(at, (Vector3){ 0.10f + sway, 0.28f, sway * 0.5f });
     Peg(Raise(at, 0.09f), tip, 0.014f, 0.019f, s_leaf);
     DrawSphereEx(tip, 0.037f, 4, 7, s_mint);
 }
@@ -1364,6 +1409,18 @@ static void DrawBoatMemory(void)
     DrawCylinder(Raise(at, 1.96f), 0.03f, 0.25f, 0.12f, 12, mist);
     Peg(Vector3Add(at, (Vector3){ 0.58f, 1.65f, 0.20f }),
         Vector3Add(at, (Vector3){ 1.25f, -0.36f, 0.40f }), 0.019f, 0.028f, mist);
+    // Warm golden memory motes drifting upward & dispersing as the vision fades
+    Color goldMote = ColorAlpha((Color){ 246, 212, 128, 255 }, alpha * 1.45f);
+    for (int i = 0; i < 8; ++i) {
+        float ph = (float)i * 0.785f + s.sceneClock * 1.1f;
+        float spread = 0.65f + t * 0.85f;
+        Vector3 mp = {
+            at.x + cosf(ph) * spread,
+            at.y + 0.35f + fmodf(s.sceneClock * 0.42f + (float)i * 0.31f, 2.1f),
+            at.z + sinf(ph) * (spread * 1.35f)
+        };
+        DrawSphereEx(mp, 0.028f * (1.1f - 0.5f * t), 4, 6, goldMote);
+    }
 }
 
 static void DrawVillagers(void)
@@ -1421,6 +1478,12 @@ static void DrawVillagers(void)
             NPC(CAST_DUC, BAI_DAU_WORKSHOP_MIRROR, -1.12f, 1.60f);
         }
     }
+    if (s.beat >= BEAT_H2_DAWN) {
+        // Hồi 2 Dawn: Ông Phác has vanished completely; Chị Hạnh, Đực & Còi stand outside the workshop
+        NPC(CAST_HANH, BAI_DAU_WORKSHOP_PORCH, -0.85f, 0.65f);
+        NPC(CAST_DUC, BAI_DAU_WORKSHOP_PORCH, 1.15f, 0.95f);
+        NPC(CAST_COI, BAI_DAU_WORKSHOP_PORCH, 1.75f, 0.25f);
+    }
 }
 
 static void DrawStoryProps(void)
@@ -1432,13 +1495,15 @@ static void DrawStoryProps(void)
     if (s.beat == BEAT_CARVER && s.step == 0) {
         DrawMask(ASSET_MASK_HEWN, Away(BAI_DAU_WORKSHOP_PORCH, -0.45f, 0.76f, 0),
                  (Vector2){ 0, 1 });
-    } else if (s.beat == BEAT_MASK && s.step >= 1) {
+    } else if ((s.beat == BEAT_MASK && s.step >= 1) || s.beat >= BEAT_H2_DAWN) {
         Vector3 mirror = Away(BAI_DAU_WORKSHOP_MIRROR, 0, 0.97f, 0);
-        Peg(mirror, Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.039f }), 0.219f, 0.206f,
-            (Color){ 118, 104, 71, 255 });
-        Peg(Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.043f }),
-            Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.048f }), 0.178f, 0.178f,
-            (Color){ 148, 147, 129, 255 });
+        if (!DrawAsset(ASSET_PROP_MIRROR, mirror, 0, SceneTint(WHITE))) {
+            Peg(mirror, Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.039f }), 0.219f, 0.206f,
+                (Color){ 118, 104, 71, 255 });
+            Peg(Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.043f }),
+                Vector3Add(mirror, (Vector3){ 0, 0.0f, 0.048f }), 0.178f, 0.178f,
+                (Color){ 148, 147, 129, 255 });
+        }
         if (s.scene && s.scene->kind == SCENE_MIRROR) {
             Vector3 face = Vector3Add(mirror, (Vector3){ 0.015f, 0.022f, 0.052f });
             DrawSphereEx(face, 0.094f, 6, 8, ColorAlpha(s_skin, 0.86f));
@@ -1455,13 +1520,21 @@ static void DrawStoryProps(void)
                  (Vector2){ 0, 1 });
         if (s.scene && s.scene->kind == SCENE_MASK) {
             Vector3 lantern = Away(BAI_DAU_WORKSHOP_MASK, 0.62f, 0.92f, 0.29f);
-            DrawCube(lantern, 0.15f, 0.22f, 0.15f, (Color){ 191, 132, 57, 255 });
-            DrawSphereEx(Raise(lantern, 0.06f), 0.086f, 6, 9, GOLD);
+            if (!DrawAsset(ASSET_PROP_LANTERN, lantern, 0, WHITE)) {
+                DrawCube(lantern, 0.15f, 0.22f, 0.15f, (Color){ 191, 132, 57, 255 });
+                DrawSphereEx(Raise(lantern, 0.06f), 0.086f, 6, 9, GOLD);
+            }
             if (s.sceneClock >= 7.25f && s.sceneClock <= 9.2f) {
                 Vector3 tear = Away(BAI_DAU_WORKSHOP_MASK, 0.036f,
                                        0.83f - (s.sceneClock - 7.25f) * 0.037f, 0.408f);
                 DrawSphereEx(tear, 0.014f, 5, 7, (Color){ 197, 217, 222, 255 });
             }
+        }
+    }
+    if (s.scene && s.scene->kind == SCENE_OINTMENT) {
+        Vector3 jar = Away(BAI_DAU_DINH, -0.45f, 0.52f, 0.85f);
+        if (!DrawAsset(ASSET_PROP_OINTMENT, jar, 0, WHITE)) {
+            DrawCylinder(jar, 0.045f, 0.052f, 0.095f, 10, (Color){ 58, 44, 34, 255 });
         }
     }
 
@@ -1497,9 +1570,12 @@ static void DrawStoryProps(void)
     }
     if (Finished(BEAT_CARVER) && !Finished(BEAT_RIVER)) {
         Vector3 basket = Vector3Add(s.player, (Vector3){ 0.31f, 0.66f, -0.07f });
-        if (!DrawAsset(ASSET_BASKET, basket, 0, WHITE)) {
+        bool filled = (s.harvestMask != 0u) || Finished(BEAT_ROOT);
+        AssetId bAsset = (filled && s.models[ASSET_BASKET_FILLED].meshCount > 0)
+                             ? ASSET_BASKET_FILLED : ASSET_BASKET;
+        if (!DrawAsset(bAsset, basket, 0, WHITE)) {
             DrawCylinder(basket, 0.176f, 0.13f, 0.2f, 12, s_bamboo);
-            if (s.harvestMask || Finished(BEAT_ROOT)) {
+            if (filled) {
                 DrawSphereEx(Raise(basket, 0.205f), 0.13f, 5, 8, s_leaf);
             }
         }
@@ -1529,8 +1605,23 @@ static void DrawNightIncense(void)
         }
     }
     if (!ritual || s.sceneClock >= 20.2f) {
-        Peg(incense, Raise(incense, 0.31f), 0.012f, 0.018f, s_earth);
+        if (!DrawAsset(ASSET_PROP_INCENSE_STICK, incense, 0, WHITE)) {
+            Peg(incense, Raise(incense, 0.31f), 0.012f, 0.018f, s_earth);
+        }
         DrawSphereEx(Raise(incense, 0.32f), 0.027f, 5, 7, (Color){ 236, 118, 59, 255 });
+        DrawSphereEx(Raise(incense, 0.32f), 0.058f, 5, 7, ColorAlpha((Color){ 245, 108, 48, 255 }, 0.28f));
+        // Rising incense smoke curl
+        for (int w = 0; w < 4; ++w) {
+            float cyc = fmodf(s.lifeClock * 0.38f + (float)w * 0.25f, 1.0f);
+            Vector3 sp = {
+                incense.x + 0.055f * sinf(cyc * 5.2f + (float)w),
+                incense.y + 0.36f + cyc * 0.68f,
+                incense.z + 0.042f * cosf(cyc * 4.4f + (float)w)
+            };
+            float rad = 0.022f + cyc * 0.052f;
+            float a = (1.0f - cyc) * 0.30f;
+            DrawSphereEx(sp, rad, 5, 7, ColorAlpha((Color){ 208, 214, 220, 255 }, a));
+        }
     }
 }
 
@@ -1538,7 +1629,7 @@ void BaiDauEpisode_DrawOpenWorld3D(void)
 {
     if (!s.active) return;
     bool windowScene = s.scene && s.scene->kind == SCENE_NIGHT;
-    if (s.beat < BEAT_NIGHT) DrawVillagers();
+    if (s.beat < BEAT_NIGHT || s.beat >= BEAT_H2_DAWN) DrawVillagers();
     DrawStoryProps();
     if (s.beat == BEAT_ROOT && s.step == 2) DrawRoot();
     if (Finished(BEAT_ROOT) || (s.scene && s.scene->kind == SCENE_SPROUT)) DrawSprout();
@@ -1611,8 +1702,8 @@ bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out)
 
     *out = (StoryQuestDef){
         .questId = -1,
-        .actNumber = 1,
-        .actTitleVN = "Người không có tên",
+        .actNumber = beat->episodeNum,
+        .actTitleVN = (beat->episodeNum >= 2) ? "Hồi 2 · Chiếc mặt nạ thứ sáu" : "Hồi 1 · Người không có tên",
         .titleVN = beat->title,
         .objectiveTextVN = prompt ? prompt : beat->objective,
         .summaryVN = beat->objective,

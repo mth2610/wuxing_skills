@@ -35,7 +35,7 @@
 #define WATER_Y (-0.26f)
 #define REGIONAL_WATER_Y (-8.70f)
 #define YARD_Y 0.42f
-#define MAX_SOLIDS 48
+#define MAX_SOLIDS 96
 #define REGION_TILE_CELLS 40
 #define REGION_TREE_LIMIT 18000
 
@@ -84,6 +84,11 @@ static const Path kPaths[] = {
     {{11, 43}, {9, 17}, 2.0f}, {{9, 17}, {17, -18}, 2.05f},
     {{30, 16}, {33, 42}, 2.55f}, {{33, 42}, {60, 54}, 2.7f},
     {{60, 54}, {90, 60}, 3.0f}, {{90, 60}, {145, 60}, 3.25f},
+    // Connecting hamlet lanes to Nhà Bà Lựu, Quán Rượu, Kho Thóc, Nhà Vinh & Xóm Ven Sông
+    {{-17, -25}, {-32, -14}, 1.45f}, {{30, 16}, {40, -5}, 1.65f},
+    {{40, -5}, {54, -18}, 1.55f}, {{33, 42}, {48, 34}, 1.55f},
+    {{9, 17}, {-14, 18}, 1.55f}, {{-14, 18}, {-28, 22}, 1.45f},
+    {{-42, -25}, {-58, -13}, 1.45f},
 };
 
 static const Path kApproach[] = {
@@ -2069,12 +2074,210 @@ typedef struct {
     Vector4 lamp; // xyz center, w is the second wick X (same X for a single lamp).
 } VillageGroup;
 
+static void DrawBambooFence(float x0, float z0, float x1, float z1, float height)
+{
+    const float dx = x1 - x0, dz = z1 - z0;
+    const float len = hypotf(dx, dz);
+    if (len < 0.4f) return;
+    const int posts = (int)Clamp(ceilf(len / 1.35f), 2.0f, 16.0f);
+    const Color cane = {118, 114, 68, 255};
+    for (int i = 0; i <= posts; ++i) {
+        const float t = (float)i / posts;
+        const float px = x0 + dx * t, pz = z0 + dz * t;
+        Post((Vector3){px, YARD_Y, pz}, (Vector3){px, YARD_Y + height, pz}, 0.048f, 0.040f, cane);
+    }
+    Post((Vector3){x0, YARD_Y + height * 0.36f, z0}, (Vector3){x1, YARD_Y + height * 0.36f, z1},
+         0.032f, 0.032f, cane);
+    Post((Vector3){x0, YARD_Y + height * 0.78f, z0}, (Vector3){x1, YARD_Y + height * 0.78f, z1},
+         0.034f, 0.034f, cane);
+}
+
+static void DrawCottageHouse(float x, float z, float w, float d, float h, RoofStyle roofStyle, bool southFront)
+{
+    const float dir = southFront ? 1.0f : -1.0f;
+    // Swept earth yard apron in front of the cottage
+    if (!s_villageCaster.id) {
+        FinishBox(TEX_EARTH, x, YARD_Y - 0.03f, z + dir * (d * 0.5f + 2.0f),
+                  w + 3.2f, 0.04f, 4.4f, (Color){186, 152, 108, 255}, kWoodCut);
+    }
+    UtilityWalls(x, z, w, d, h);
+    Roof(x, YARD_Y + h, z, w + 1.35f, d + 1.45f, roofStyle == ROOF_CLAY ? 1.45f : 1.72f, roofStyle);
+    // Front wooden doorway + warm window shutters
+    const float frontZ = z + dir * (d * 0.5f + 0.07f);
+    Box(x, YARD_Y + 0.14f, frontZ, 1.15f, 1.82f, 0.12f, kWood);
+    const Color winCol = s_lighting.currentPhase > 3 ? (Color){245, 198, 112, 255} : (Color){92, 68, 46, 255};
+    Box(x - w * 0.28f, YARD_Y + 1.12f, frontZ, 0.78f, 0.64f, 0.08f, winCol);
+    Box(x + w * 0.28f, YARD_Y + 1.12f, frontZ, 0.78f, 0.64f, 0.08f, winCol);
+    // Veranda timber eaves posts + clay water jar
+    const float porchZ = z + dir * (d * 0.5f + 0.62f);
+    TimberColumn(x - w * 0.44f, YARD_Y, porchZ, YARD_Y + h, 0.085f);
+    TimberColumn(x + w * 0.44f, YARD_Y, porchZ, YARD_Y + h, 0.085f);
+    DrawVerandaJar((Vector3){x + w * 0.34f, YARD_Y, porchZ - dir * 0.12f});
+}
+
+static void DrawBaLuuHouse(void)
+{
+    DrawCottageHouse(-32.0f, -10.0f, 7.0f, 5.2f, 2.22f, ROOF_HOME, false);
+    DrawLamp(-34.6f, YARD_Y + 0.42f, -13.1f);
+    Box(-34.6f, YARD_Y, -13.1f, 0.45f, 0.42f, 0.45f, kWood);
+    DrawBambooFence(-37.2f, -14.8f, -37.2f, -6.8f, 1.08f);
+    DrawBambooFence(-37.2f, -6.8f, -26.8f, -6.8f, 1.08f);
+    // Drying rail with woven mat
+    FinishBox(TEX_MAT, -28.6f, YARD_Y + 0.01f, -14.4f, 2.2f, 0.035f, 1.5f,
+              (Color){220, 198, 152, 255}, kThatch);
+}
+
+static void DrawMarketStall(float x, float z)
+{
+    const Color cane = {122, 114, 70, 255};
+    for (int ix = -1; ix <= 1; ix += 2) {
+        for (int iz = -1; iz <= 1; iz += 2) {
+            const float h = iz < 0 ? 2.35f : 1.98f;
+            Post((Vector3){x + ix * 1.65f, YARD_Y, z + iz * 1.15f},
+                 (Vector3){x + ix * 1.65f, YARD_Y + h, z + iz * 1.15f}, 0.068f, 0.056f, cane);
+        }
+    }
+    Roof(x, YARD_Y + 2.02f, z, 3.85f, 2.85f, 0.56f, ROOF_THATCH);
+    // Display counter & woven mat
+    Box(x, YARD_Y + 0.62f, z + 0.35f, 3.1f, 0.10f, 0.95f, kWoodCut);
+    Post((Vector3){x - 1.25f, YARD_Y, z + 0.35f}, (Vector3){x - 1.25f, YARD_Y + 0.62f, z + 0.35f}, 0.08f, 0.08f, kWood);
+    Post((Vector3){x + 1.25f, YARD_Y, z + 0.35f}, (Vector3){x + 1.25f, YARD_Y + 0.62f, z + 0.35f}, 0.08f, 0.08f, kWood);
+    FinishBox(TEX_MAT, x, YARD_Y + 0.72f, z + 0.35f, 2.75f, 0.028f, 0.80f,
+              (Color){226, 206, 158, 255}, kThatch);
+    DrawCylinder((Vector3){x - 0.85f, YARD_Y + 0.75f, z + 0.35f}, 0.24f, 0.19f, 0.18f, 10, PhaseColor(kThatch));
+    DrawCylinder((Vector3){x + 0.75f, YARD_Y + 0.75f, z + 0.35f}, 0.22f, 0.18f, 0.16f, 10, PhaseColor(kBamboo));
+}
+
+static void DrawWineShopAndMarket(void)
+{
+    // Quán Rượu Cha Thằng Tí (open-front village wine shop)
+    DrawCottageHouse(40.5f, -10.5f, 7.6f, 5.0f, 2.28f, ROOF_THATCH, true);
+    // Extra wine jars lined under the eaves
+    for (int i = 0; i < 4; ++i) {
+        DrawVerandaJar((Vector3){37.4f + 0.88f * i, YARD_Y, -7.35f});
+    }
+    // Outdoor drinking table + two wooden benches
+    Box(41.5f, YARD_Y + 0.56f, -5.6f, 1.85f, 0.10f, 0.92f, kWood);
+    Box(41.5f, YARD_Y + 0.32f, -4.75f, 1.75f, 0.08f, 0.32f, kWoodCut);
+    Box(41.5f, YARD_Y + 0.32f, -6.45f, 1.75f, 0.08f, 0.32f, kWoodCut);
+    DrawLamp(41.5f, YARD_Y + 0.66f, -5.6f);
+    // Two Chợ Phiên market stalls along the village lane
+    DrawMarketStall(38.5f, 1.6f);
+    DrawMarketStall(44.6f, 1.6f);
+    DrawBambooFence(35.2f, -14.2f, 46.2f, -14.2f, 1.12f);
+}
+
+static void DrawGranary(void)
+{
+    // Kho Thóc & Sân Phơi (village grain storehouse + rice haystack)
+    if (!s_villageCaster.id) {
+        FinishBox(TEX_EARTH, 56.0f, YARD_Y - 0.03f, -19.2f, 11.2f, 0.04f, 6.2f,
+                  (Color){194, 162, 116, 255}, kWoodCut);
+    }
+    FinishBox(TEX_STONE, 56.0f, YARD_Y, -24.0f, 8.6f, 0.38f, 6.0f,
+              (Color){154, 148, 134, 255}, kStone);
+    UtilityWalls(56.0f, -24.0f, 8.0f, 5.4f, 2.55f);
+    Roof(56.0f, YARD_Y + 2.55f, -24.0f, 9.4f, 6.8f, 1.62f, ROOF_CLAY);
+    Box(56.0f, YARD_Y + 0.38f, -21.22f, 1.55f, 1.95f, 0.14f, kWood);
+    // Golden woven rice-drying mats on the threshing yard
+    FinishBox(TEX_MAT, 53.5f, YARD_Y + 0.01f, -18.8f, 3.6f, 0.03f, 2.8f,
+              (Color){236, 206, 128, 255}, kThatch);
+    FinishBox(TEX_MAT, 58.2f, YARD_Y + 0.01f, -18.8f, 3.2f, 0.03f, 2.8f,
+              (Color){228, 198, 120, 255}, kThatch);
+    // Cây rơm (iconic Vietnamese conical rice-straw haystack)
+    Post((Vector3){62.4f, YARD_Y, -22.2f}, (Vector3){62.4f, YARD_Y + 3.45f, -22.2f}, 0.06f, 0.045f, kWood);
+    DrawCylinder((Vector3){62.4f, YARD_Y, -22.2f}, 1.38f, 1.56f, 1.25f, 14, PhaseColor((Color){198, 174, 108, 255}));
+    DrawCylinder((Vector3){62.4f, YARD_Y + 1.25f, -22.2f}, 0.18f, 1.62f, 1.85f, 14, PhaseColor((Color){212, 188, 118, 255}));
+}
+
+static void DrawVinhHouse(void)
+{
+    // Nhà Thằng Vinh (newlywed farmer cottage + kitchen annex + fishing pole)
+    DrawCottageHouse(50.0f, 38.0f, 7.4f, 5.2f, 2.24f, ROOF_THATCH, false);
+    UtilityWalls(55.4f, 38.4f, 3.2f, 3.8f, 1.92f);
+    Roof(55.4f, YARD_Y + 1.92f, 38.4f, 3.8f, 4.4f, 0.88f, ROOF_THATCH);
+    DrawLamp(47.2f, YARD_Y + 0.42f, 34.8f);
+    Box(47.2f, YARD_Y, 34.8f, 0.42f, 0.42f, 0.42f, kWood);
+    // Bamboo fishing rod leaning on the porch
+    Post((Vector3){52.6f, YARD_Y, 34.9f}, (Vector3){53.4f, YARD_Y + 2.75f, 35.4f}, 0.024f, 0.014f, kBamboo);
+    DrawBambooFence(44.6f, 41.8f, 58.2f, 41.8f, 1.05f);
+    DrawBambooFence(58.2f, 41.8f, 58.2f, 34.0f, 1.05f);
+}
+
+static void DrawRiversideHamlet(void)
+{
+    // Two western hamlet cottages filling out the village skyline between Nhà A Bá and Sông Chu
+    DrawCottageHouse(-14.0f, 14.0f, 7.2f, 5.0f, 2.20f, ROOF_THATCH, true);
+    DrawLamp(-11.2f, YARD_Y + 0.42f, 17.1f);
+    Box(-11.2f, YARD_Y, 17.1f, 0.42f, 0.42f, 0.42f, kWood);
+    DrawBambooFence(-19.2f, 10.6f, -9.0f, 10.6f, 1.06f);
+    DrawBambooFence(-19.2f, 10.6f, -19.2f, 18.6f, 1.06f);
+
+    DrawCottageHouse(-30.0f, 26.0f, 7.8f, 5.4f, 2.32f, ROOF_CLAY, false);
+    DrawLamp(-26.8f, YARD_Y + 0.42f, 22.6f);
+    Box(-26.8f, YARD_Y, 22.6f, 0.42f, 0.42f, 0.42f, kWood);
+    DrawBambooFence(-35.4f, 29.8f, -24.6f, 29.8f, 1.08f);
+    FinishBox(TEX_MAT, -32.2f, YARD_Y + 0.01f, 21.8f, 2.6f, 0.03f, 1.8f,
+              (Color){222, 198, 148, 255}, kThatch);
+}
+
+static void DrawVillageGate(void)
+{
+    // Cổng Làng Bãi Dâu straddling the southern Lam Kinh road (5.6m clear span)
+    const float gx = 32.8f, gz = 44.5f;
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = gx + side * 3.1f;
+        FinishBox(TEX_STONE, px, YARD_Y, gz, 1.10f, 0.95f, 1.10f,
+                  (Color){146, 142, 130, 255}, kStone);
+        TimberColumn(px, YARD_Y + 0.92f, gz, YARD_Y + 4.45f, 0.20f);
+    }
+    Box(gx, YARD_Y + 3.65f, gz, 7.2f, 0.28f, 0.34f, kWood);
+    Box(gx, YARD_Y + 4.28f, gz, 6.8f, 0.26f, 0.30f, kWood);
+    // Inscribed wooden village name plaque
+    Box(gx, YARD_Y + 3.96f, gz + 0.16f, 2.45f, 0.56f, 0.10f, (Color){44, 30, 22, 255});
+    Roof(gx, YARD_Y + 4.42f, gz, 8.2f, 2.4f, 1.15f, ROOF_CLAY);
+    // Roadside stone pedestal + hanging lantern
+    FinishBox(TEX_STONE, gx + 4.3f, YARD_Y, gz + 0.8f, 0.65f, 0.95f, 0.65f,
+              (Color){142, 138, 128, 255}, kStone);
+    DrawLamp(gx + 4.3f, YARD_Y + 0.95f, gz + 0.8f);
+    DrawBambooFence(gx - 8.6f, gz, gx - 3.7f, gz, 1.25f);
+    DrawBambooFence(gx + 3.7f, gz, gx + 9.2f, gz, 1.25f);
+}
+
+static void DrawRiverPier(void)
+{
+    // Bến Đò Sông Chu: weathered wooden jetty extending into the river + moored skiff
+    const float pz = -13.0f;
+    const float deckY = WATER_Y + 0.52f;
+    for (int i = 0; i < 4; ++i) {
+        const float px = -59.2f - 2.35f * i;
+        Post((Vector3){px, WATER_Y - 1.2f, pz - 1.05f}, (Vector3){px, deckY + 0.55f, pz - 1.05f}, 0.10f, 0.088f, kWood);
+        Post((Vector3){px, WATER_Y - 1.2f, pz + 1.05f}, (Vector3){px, deckY + 0.55f, pz + 1.05f}, 0.10f, 0.088f, kWood);
+    }
+    FinishBox(TEX_PLANK, -62.7f, deckY - 0.10f, pz, 8.0f, 0.12f, 2.35f,
+              (Color){158, 132, 102, 255}, kWood);
+    // Moored wooden skiff bobbing gently beside the pier
+    const float bob = 0.035f * sinf(s_time * 1.9f);
+    const Vector3 b = {-65.4f, WATER_Y + 0.06f + bob, pz + 2.35f};
+    Box(b.x, b.y, b.z, 3.6f, 0.28f, 1.12f, (Color){118, 86, 58, 255});
+    Box(b.x, b.y + 0.24f, b.z, 3.0f, 0.10f, 0.82f, (Color){88, 64, 44, 255});
+    Post((Vector3){b.x - 1.3f, b.y + 0.22f, b.z + 0.25f},
+         (Vector3){b.x + 1.5f, b.y + 0.42f, b.z - 0.15f}, 0.028f, 0.024f, kBamboo);
+}
+
 static const VillageGroup kGroups[] = {
     {{{-7,-2,-41},{42,15,6}}, DrawDinh, {11.7f,1.10f,-20.8f,22.2f}},
     {{{40,-2,10},{65,10,30}}, DrawCakeYard, {54.65f,0.70f,15.04f,54.65f}},
     {{{9,-2,24},{34,10,47}}, DrawHouse, {16.7f,1.13f,34.6f,16.7f}},
     {{{-21,-2,-49},{5,10,-26}}, DrawWorkshop, {-9.17f,1.45f,-39.42f,-9.17f}},
     {{{-62,-2,-30},{-58,4,-26}}, DrawOfferingStone, {0,0,0,0}},
+    {{{-39,-2,-17},{-25,9,-5}}, DrawBaLuuHouse, {-34.6f,0.95f,-13.1f,-34.6f}},
+    {{{34,-2,-16},{50,9,5}}, DrawWineShopAndMarket, {41.5f,1.15f,-5.6f,41.5f}},
+    {{{50,-2,-30},{66,10,-15}}, DrawGranary, {0,0,0,0}},
+    {{{43,-2,32},{60,9,44}}, DrawVinhHouse, {47.2f,0.95f,34.8f,47.2f}},
+    {{{-37,-2,9},{-8,9,32}}, DrawRiversideHamlet, {-11.2f,0.95f,17.1f,-26.8f}},
+    {{{23,-2,42},{43,10,48}}, DrawVillageGate, {37.1f,1.50f,45.3f,37.1f}},
+    {{{-69,-2,-17},{-57,4,-9}}, DrawRiverPier, {0,0,0,0}},
 };
 
 static void DrawVillageCasters(Shader depth, bool staticPass)
@@ -2269,6 +2472,19 @@ void InitLamKinhMap(void)
     AddSolid(guava.x - 1.14f, guava.z, 0.51f, 0.51f, guava.y + 4.0f, true);
     const Vector3 stone = BaiDau_GetAnchor(BAI_DAU_OFFERING_STONE);
     AddSolid(stone.x, stone.z, 0.89f, 0.89f, stone.y + 0.62f, true);
+    // Solid colliders for the expanded village buildings & gate pillars
+    AddSolid(-32.0f, -10.0f, 3.6f, 2.7f, YARD_Y + 2.22f, false);  // Nhà Bà Lựu
+    AddSolid(40.5f, -10.5f, 3.9f, 2.6f, YARD_Y + 2.28f, false);   // Quán Rượu
+    AddSolid(38.5f, 1.6f, 1.65f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 1
+    AddSolid(44.6f, 1.6f, 1.65f, 1.15f, YARD_Y + 1.2f, false);    // Chợ Phiên stall 2
+    AddSolid(56.0f, -24.0f, 4.3f, 3.0f, YARD_Y + 2.95f, false);   // Kho Thóc
+    AddSolid(62.4f, -22.2f, 1.56f, 1.56f, YARD_Y + 3.1f, true);   // Cây rơm
+    AddSolid(50.0f, 38.0f, 3.8f, 2.7f, YARD_Y + 2.24f, false);    // Nhà Thằng Vinh
+    AddSolid(55.4f, 38.4f, 1.7f, 2.0f, YARD_Y + 1.92f, false);    // Bếp Nhà Vinh
+    AddSolid(-14.0f, 14.0f, 3.7f, 2.6f, YARD_Y + 2.20f, false);   // Xóm Ven Sông 1
+    AddSolid(-30.0f, 26.0f, 4.0f, 2.8f, YARD_Y + 2.32f, false);   // Xóm Ven Sông 2
+    AddSolid(29.7f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng left pillar
+    AddSolid(35.9f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng right pillar
 
     const float minX = s_region.heights ? s_region.minX : PLAY_MIN_X;
     const float minZ = s_region.heights ? s_region.minZ : PLAY_MIN_Z;
