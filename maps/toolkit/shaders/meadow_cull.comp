@@ -23,9 +23,10 @@ uniform float u_drawDistSq;
 uniform float u_fadeStartSq;
 uniform vec4  u_frustumPlanes[6];
 uniform int   u_useBlockCulling;
+uniform float u_fullCurveDistance;
 
-shared uint s_lodCounts[3];
-shared uint s_lodBase[3];
+shared uint s_lodCounts[4];
+shared uint s_lodBase[4];
 shared int s_blockLod;
 
 const int BLOCK_REJECT = -3;
@@ -166,7 +167,7 @@ void main()
     if (u_tuftCount <= 0 || first >= uint(u_tuftCount)) return;
     uint lid = gl_LocalInvocationID.x;
     if (lid == 0u) s_blockLod = u_useBlockCulling != 0 ? ClassifyBlock() : BLOCK_PARTIAL;
-    if (lid < 3u) {
+    if (lid < 4u) {
         s_lodCounts[lid] = 0u;
         s_lodBase[lid] = 0u;
     }
@@ -177,7 +178,8 @@ void main()
 
     uint liveCount = min(gl_WorkGroupSize.x, uint(u_tuftCount) - first);
     uint id = first + lid;
-    if (blockLod >= 0) {
+    bool splitNear = u_fullCurveDistance > 0.0;
+    if (blockLod >= 0 && !(blockLod == 0 && splitNear)) {
         // A fully visible single-LOD block needs just one global reservation.
         if (lid == 0u) s_lodBase[0] = atomicAdd(b_cmds[uint(blockLod) * 5u + 1u], liveCount);
         barrier();
@@ -189,14 +191,22 @@ void main()
     int lod = -1;
     uint localSlot = 0u;
     if (lid < liveCount) {
-        lod = ClassifyTuft(b_tufts[id], blockLod == BLOCK_PARTIAL);
+        vec4 tuft = b_tufts[id];
+        lod = blockLod == 0 ? 0 : ClassifyTuft(tuft, blockLod == BLOCK_PARTIAL);
+        // Only subdivide the existing near set. A stable threshold per root
+        // spreads the change in curvature without thinning or blending blades.
+        if (lod == 0 && splitNear) {
+            vec3 delta = tuft.xyz - u_lodCam;
+            float limit = u_fullCurveDistance * (1.0 + 0.40 * TuftRank(tuft.xz));
+            if (dot(delta, delta) > limit * limit) lod = 3;
+        }
         if (lod >= 0) localSlot = atomicAdd(s_lodCounts[lod], 1u);
     }
 
-    // Preserve the existing workgroup aggregation: at most three global
+    // Preserve the existing workgroup aggregation: at most four global
     // atomics per 64 tufts. No lane may skip either barrier.
     barrier();
-    if (lid < 3u && s_lodCounts[lid] > 0u) {
+    if (lid < 4u && s_lodCounts[lid] > 0u) {
         s_lodBase[lid] = atomicAdd(b_cmds[lid * 5u + 1u], s_lodCounts[lid]);
     }
     barrier();

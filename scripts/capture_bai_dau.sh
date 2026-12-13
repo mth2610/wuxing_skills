@@ -54,6 +54,7 @@ capture road 1 78,6,61 94,1,60
 capture river 1 -52,4,-17 -69,1,-29
 capture hill 1 -43,17,-74 7,2,-16
 capture stream 1 -19,5,-41 -29,0.6,-47
+capture field 1 -4,2.3,48 -14,0.45,49
 capture workshop 1 0,3,-27 -7,1.7,-37
 capture rice 1 68,3,16 93,1,5
 capture cake 1 45,3,26 54,1.8,19
@@ -86,6 +87,27 @@ if [[ " $filter " == *" benchmark "* ]]; then
         grep -q "CAPTURE: visible=1 render=1280x720 quality=$WUXING_GFX_QUALITY" "$out/courtyard$i.log"
     done
     python3 scripts/summarize_frame_profile.py --metric delivered "$out"/courtyard[123].log
+fi
+if [[ " $filter " == *" field_benchmark "* ]]; then
+    # Alternate the order to expose clock drift. Keep the window visible.
+    logs=()
+    for mode in baseline dense full full dense baseline; do
+        name="field_${mode}_${#logs[@]}"
+        log="$out/$name.log"
+        WUXING_BAI_DAU_MEADOW="$mode" WUXING_BAI_DAU_PHASE=1 ./build/wuxing \
+            --map LAM_KINH --render-vfx 999 --benchmark-visible \
+            --benchmark-seconds "${WUXING_FIELD_SECONDS:-20}" --profile-start-frame 90 --size 1280,720 \
+            --origin -14,0.45,49 --eye -4,2.3,48 --target -14,0.45,49 \
+            --out "$out/$name.png" >"$log" 2>&1
+        grep -q "CAPTURE: visible=1 render=1280x720 quality=$WUXING_GFX_QUALITY" "$log"
+        grep -q 'LAM_KINH_CAPTURE: phase=1' "$log"
+        grep -q 'CAPTURE: eye=-4.000,2.300,48.000 target=-14.000,0.450,49.000 shadow=1' "$log"
+        grep -E 'NATURE_STATS: visible=[1-9]|LAM_KINH_FLORA:|MEADOW_CURVES:' "$log"
+        grep -Eq 'NATURE_STATS: visible=[1-9]' "$log"
+        if [[ "$mode" == dense ]]; then grep -q 'MEADOW_CURVES:' "$log"; fi
+        logs+=("$log")
+    done
+    python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
 fi
 if [[ " $filter " == *" walkthrough "* ]]; then
     # The verifier simulates multiple story ticks per rendered frame. Apply

@@ -167,6 +167,15 @@ static float VillageGrassMoisture(float x, float z, void *userData)
     return VillageMoisture(x, z);
 }
 
+// Give open patches a lower layer. Keep the same exclusion mask and leave
+// saturated clumps alone. Taper at the stream instead of filling the ford.
+static float VillageUnderstoreyCover(float x, float z, void *userData)
+{
+    const float cover = VillageGrassCover(x, z, userData);
+    if (cover <= 0.0f || VillageStreamMask(x, z) >= 0.95f) return 0.0f;
+    return Smooth(0.04f, 0.15f, cover) * Clamp(0.90f - cover, 0.0f, 0.62f);
+}
+
 static float VillageGrassHeightScale(float x, float z, void *userData)
 {
     (void)userData;
@@ -187,15 +196,15 @@ static void CreateVillageFlora(void)
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
-    int grassCount = MapFlora_GenerateMeadowPlacements(
-        grass, GRASS_LIMIT, NULL, (Vector3){0}, (MapFloraMeadowConfig){
-            .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
-            .spacing = 0.247f,
-            .densityFn = VillageGrassCover,
-            .moistureFn = VillageGrassMoisture,
-            .heightScaleFn = VillageGrassHeightScale,
-            .sampleGround = SampleFertileGround,
-        });
+    MapFloraMeadowConfig meadow = {
+        .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
+        .spacing = 0.247f,
+        .densityFn = VillageGrassCover,
+        .moistureFn = VillageGrassMoisture,
+        .heightScaleFn = VillageGrassHeightScale,
+        .sampleGround = SampleFertileGround,
+    };
+    int grassCount = MapFlora_GenerateMeadowPlacements(grass, GRASS_LIMIT, NULL, (Vector3){0}, meadow);
     // Fringing grass along all 7 E-W and 3 N-S rice paddy earthen dikes (bờ ruộng)
     if (grass) {
         const float dikeTopY = YARD_Y + 0.08f;
@@ -229,6 +238,18 @@ static void CreateVillageFlora(void)
                 }
             }
         }
+    }
+    // Append after the dikes so neither their budget nor existing root IDs
+    // change. The sampler distributes any oversubscription across the valley.
+    const char *mode = getenv("WUXING_BAI_DAU_MEADOW");
+    const bool baseline = mode && strcmp(mode, "baseline") == 0;
+    const bool fullCurves = mode && strcmp(mode, "full") == 0;
+    if (grass && !baseline && grassCount < GRASS_LIMIT) {
+        meadow.seed = 0xbad517u;
+        meadow.spacing = 0.398f;
+        meadow.densityFn = VillageUnderstoreyCover;
+        grassCount += MapFlora_GenerateMeadowPlacements(grass + grassCount, GRASS_LIMIT - grassCount,
+                                                        NULL, (Vector3){0}, meadow);
     }
     int reedCount = 0;
     int shrubCount = 0;
@@ -292,6 +313,7 @@ static void CreateVillageFlora(void)
         .bladeSegments = 4,
         .bladeWidthScale = 0.12f,
         .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
+        .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 9.0f,
         .lodDistance = 38.0f,
         .midLodDistance = 26.0f,
         .drawDistance = 118.0f,

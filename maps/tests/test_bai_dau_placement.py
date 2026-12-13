@@ -42,13 +42,40 @@ static Vector3 Grounded(float x,float z) { return (Vector3){x,x-z,z}; }
 production = village[village.index("static const Hall kHome"):village.index("static const Path kApproach")]
 production += function(village, "static float PointSegmentDistance(")
 production += function(village, "static float UnitHash(")
+production += function(village, "static const Vector2 kBroadleafPosition").rstrip() + ";\n"
+production += flora[:flora.index("static const Vector3 kVillageRocks")]
+for signature in ("static float Smooth(", "static float RiverBank(", "static float StreamZ(",
+                  "static float VillageStreamMask("):
+    production += function(village, signature)
+toolkit = (ROOT / "maps/toolkit/map_props_flora.inl").read_text()
+for signature in ("float MapFlora_MeadowPatch(", "float MapFlora_MeadowCover("):
+    production += function(toolkit, signature)
 for signature in ("static bool InYard(", "static float VillageRoadClearance(",
                   "static MapMeadowPlacement VillageTuft(", "static float VillageRectDistance(",
-                  "static bool VillageInDripRing("):
+                  "static bool VillageInDripRing(", "static bool VillageFoliageClear(",
+                  "static float VillageMoisture(", "static float VillageGrassDensity(",
+                  "static float VillageGrassCover(", "static float VillageUnderstoreyCover("):
     production += function(flora, signature)
 production += flora[flora.index("enum { RICE_ROWS"):flora.index("static void CreateRice(")]
 checks = r"""
 int main(void) {
+    int infill = 0;
+    for (int ix = -188; ix <= 143; ix++) {
+        for (int iz = -186; iz <= 200; iz++) {
+            const float x = ix * 0.5f, z = iz * 0.5f;
+            const float cover = VillageGrassCover(x,z,NULL);
+            const float extra = VillageUnderstoreyCover(x,z,NULL);
+            assert(extra >= 0.0f && extra <= 1.0f);
+            if (cover <= 0.0f || cover >= 1.0f) assert(extra == 0.0f);
+            if (extra > 0.0f) {
+                assert(x >= RiverBank(z) && VillageRoadClearance(x,z) >= 0.30f);
+                assert(!InYard(x,z,73.5f,16.0f,7.5f,153.0f));
+                assert(VillageStreamMask(x,z) < 0.95f);
+                infill++;
+            }
+        }
+    }
+    assert(infill > 0);
     static MapMeadowPlacement a[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     static MapMeadowPlacement b[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     const int n = PlaceRice(a);

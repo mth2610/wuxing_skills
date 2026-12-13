@@ -63,7 +63,7 @@ static void SetUniform(Culling cull, const char *name, const void *values, int t
 }
 
 static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vector3 offset,
-                     Vector4 bands, float drawDistance, float margin, float yaw,
+                     Vector4 bands, float drawDistance, float margin, float yaw, float fullCurveDistance,
                      unsigned char *result)
 {
     const unsigned int stride = MAX_TUFTS;
@@ -78,15 +78,16 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
         {-sn, 0.0f, cs, margin - shiftZ}, {sn, 0.0f, -cs, margin + shiftZ},
         {0.0f, 1.0f, 0.0f, margin - camera.y}, {0.0f, -1.0f, 0.0f, margin + camera.y},
     };
-    const unsigned int initial[15] = {42, 0, 0, 0, 0, 24, 0, 0, 0, 0, 9, 0, 0, 0, 0};
-    unsigned int commands[15];
-    static unsigned int ids[MAX_TUFTS * 3 + 1];
+    const unsigned int initial[20] = {42, 0, 0, 0, 0, 24, 0, 0, 0, 0, 9, 0, 0, 0, 0, 63, 0, 0, 0, 0};
+    unsigned int commands[20];
+    static unsigned int ids[MAX_TUFTS * 4 + 1];
     memset(ids, 0xff, sizeof(ids));
     rlUpdateShaderBuffer(cull.ids, ids, sizeof(ids), 0);
     rlUpdateShaderBuffer(cull.commands, initial, sizeof(initial), 0);
     rlEnableShader(cull.program);
     SetUniform(cull, "u_tuftCount", &count, RL_SHADER_UNIFORM_INT, 1);
     SetUniform(cull, "u_useBlockCulling", &useBlocks, RL_SHADER_UNIFORM_INT, 1);
+    SetUniform(cull, "u_fullCurveDistance", &fullCurveDistance, RL_SHADER_UNIFORM_FLOAT, 1);
     SetUniform(cull, "u_bandStride", &stride, RL_SHADER_UNIFORM_UINT, 1);
     SetUniform(cull, "u_lodCam", &camera, RL_SHADER_UNIFORM_VEC3, 1);
     SetUniform(cull, "u_worldOffset", &offset, RL_SHADER_UNIFORM_VEC3, 1);
@@ -104,7 +105,7 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
     rlReadShaderBuffer(cull.ids, ids, sizeof(ids), 0);
 
     memset(result, 0xff, MAX_TUFTS);
-    for (int lod = 0; lod < 3; lod++)
+    for (int lod = 0; lod < 4; lod++)
     {
         const unsigned int bandCount = commands[lod * 5 + 1];
         assert(bandCount <= (unsigned int)count);
@@ -119,7 +120,7 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
         for (unsigned int i = bandCount; i < stride; i++)
             assert(band[i] == UINT32_MAX);
     }
-    assert(ids[MAX_TUFTS * 3] == UINT32_MAX);
+    assert(ids[MAX_TUFTS * 4] == UINT32_MAX);
     assert(memcmp(commands, initial, sizeof(initial)) == 0);
 }
 
@@ -145,15 +146,15 @@ int main(int argc, char **argv)
     static Vector4 bounds[MAX_TUFTS + 2 * GROUPS];
     static MapMeadowPlacement placements[MAX_TUFTS];
     static int order[MAX_TUFTS];
-    static unsigned char flat[MAX_TUFTS], hierarchical[MAX_TUFTS];
+    static unsigned char flat[MAX_TUFTS], hierarchical[MAX_TUFTS], split[MAX_TUFTS], splitFlat[MAX_TUFTS];
     cull.bounds = rlLoadShaderBuffer(sizeof(bounds), NULL, RL_DYNAMIC_COPY);
-    cull.ids = rlLoadShaderBuffer((MAX_TUFTS * 3 + 1) * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
-    cull.commands = rlLoadShaderBuffer(15 * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+    cull.ids = rlLoadShaderBuffer((MAX_TUFTS * 4 + 1) * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+    cull.commands = rlLoadShaderBuffer(20 * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
     assert(cull.bounds && cull.ids && cull.commands);
 
     const int counts[] = {0, 1, GROUP - 1, GROUP, GROUP + 1, MAX_TUFTS - 17, MAX_TUFTS};
     unsigned int classifications[4] = {0};
-    int cases = 0;
+    int cases = 0, reduced = 0;
     for (unsigned int dataset = 0; dataset < sizeof(counts) / sizeof(*counts); dataset++)
     {
         const int count = counts[dataset];
@@ -186,8 +187,10 @@ int main(int argc, char **argv)
             const float range = fixture % 3 ? 52.0f : 0.0f;
             const float margin = 22.0f + (float)(fixture % 3) * 15.0f;
             const float yaw = (float)fixture * 0.31f;
-            Dispatch(cull, count, 0, eye, offset, bands, range, margin, yaw, flat);
-            Dispatch(cull, count, 1, eye, offset, bands, range, margin, yaw, hierarchical);
+            Dispatch(cull, count, 0, eye, offset, bands, range, margin, yaw, 0.0f, flat);
+            Dispatch(cull, count, 1, eye, offset, bands, range, margin, yaw, 0.0f, hierarchical);
+            Dispatch(cull, count, 0, eye, offset, bands, range, margin, yaw, 9.0f, splitFlat);
+            Dispatch(cull, count, 1, eye, offset, bands, range, margin, yaw, 9.0f, split);
             for (int i = 0; i < count; i++)
             {
                 if (flat[i] != hierarchical[i])
@@ -195,6 +198,16 @@ int main(int argc, char **argv)
                     fprintf(stderr, "count=%d fixture=%d tuft=%d flat=%u block=%u\n",
                             count, fixture, i, (unsigned int)flat[i], (unsigned int)hierarchical[i]);
                     return 1;
+                }
+                assert(flat[i] != 3 && split[i] == splitFlat[i]);
+                assert(flat[i] == (split[i] == 3 ? 0 : split[i]));
+                if (flat[i] == 0) {
+                    const Vector4 root = bounds[i];
+                    const float dx = root.x-eye.x, dy = root.y-eye.y, dz = root.z-eye.z;
+                    const float d = sqrtf(dx*dx + dy*dy + dz*dz);
+                    if (d < 9.0f) assert(split[i] == 0);
+                    if (d > 12.601f) assert(split[i] == 3);
+                    reduced += split[i] == 3;
                 }
                 classifications[flat[i] == 255 ? 3 : flat[i]]++;
             }
@@ -210,13 +223,15 @@ int main(int argc, char **argv)
     rlUpdateShaderBuffer(cull.bounds, bounds, sizeof(bounds), 0);
     const Vector3 origin = {0};
     const Vector4 noLod = {0};
-    Dispatch(cull, MAX_TUFTS, 0, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, flat);
-    Dispatch(cull, MAX_TUFTS, 1, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, hierarchical);
+    Dispatch(cull, MAX_TUFTS, 0, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, 0.0f, flat);
+    Dispatch(cull, MAX_TUFTS, 1, origin, origin, noLod, 0.0f, 1000.0f, 0.0f, 0.0f, hierarchical);
     for (int i = 0; i < MAX_TUFTS; i++)
     {
         assert(flat[i] == 0);
         assert(hierarchical[i] == (i < GROUP ? 255 : 0));
     }
+    assert(reduced > 0);
+    printf("PASS: %d near roots moved to the reduced curve mesh without changing visibility\n", reduced);
     printf("PASS: %d Vulkan flat/block pairs, selector verified, exact tuft sets [LOD0=%u LOD1=%u LOD2=%u culled=%u]\n",
            cases, classifications[0], classifications[1], classifications[2], classifications[3]);
     rlUnloadShaderBuffer(cull.bounds);

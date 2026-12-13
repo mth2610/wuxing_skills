@@ -108,6 +108,7 @@
 - Meadow habitat and canopy colors must agree between the CPU blade bake, ecology texture and distant ground. Keep `meadow_palette.h` and its GLSL counterpart synchronized; contour mist thresholds must remain below interior relief. Canonical GPU LOD reconstruction must retain the CPU authoring tip floor, bend and droop; compare all visible and shadow descriptors.
 - A compressed vegetation atlas keeps integer color and metadata exact and bounds control-point error in metres. Verify the actual active layout in the renderer log before comparing captures or timings.
 - Reused Vulkan indirect and visible-ID buffers need a dependency before the next reset or compute write. Prepare those buffers from the update path using `rlvkShaderBuffersPrepareWrite`.
+- Meadow curve tessellation may split the near draw only. Keep its root IDs, blade count, material and wind settings identical and reserve the shadow template for casters.
 - Typed fields keep Newton force, acceleration and medium velocity separate. Direct Motion receivers sample ordinary Wind excluding Motion publication; authored drag/buoyancy replace automatic material approximations. Legacy packed force IDs and units never change.
 - Rooted objects consume Motion Newton forces through their own mass/spring/damping; stateless queries must not capture free-particle lanes or fire arrival callbacks.
 - Anchored vegetation samples airflow near terrain/canopy height, not at the airborne source height; a horizontal-axis swirl has different bending directions at those heights.

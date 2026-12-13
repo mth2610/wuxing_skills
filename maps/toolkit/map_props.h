@@ -492,6 +492,7 @@ typedef struct
     float minBladeWidth;  // Minimum physical blade base width in metres (0 = growthForm default)
     float maxBladeWidth;  // Maximum physical blade base width in metres (0 = growthForm default)
     float clumpHeightVariation; // Per-clump tall-vs-short height variation strength (0 = default 1.0)
+    float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
 } MapMeadowStyle;
 
 typedef struct
@@ -895,6 +896,7 @@ typedef struct
     float minBladeWidth;        // Minimum physical grass blade base width in metres (0 = default)
     float maxBladeWidth;        // Maximum physical grass blade base width in metres (0 = default)
     float clumpHeightVariation; // Per-clump tall-vs-short variation strength (0 = default 1.0)
+    float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
 } MapFloraStyle;
 
 typedef struct

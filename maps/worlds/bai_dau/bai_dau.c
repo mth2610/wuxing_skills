@@ -2836,15 +2836,19 @@ void DrawLamKinhMap(void)
         }
         s_villageReceivesShadow = false;
     }
+    // Subtractive benchmarks keep preparation and shadow casters identical.
+    const unsigned int skip = MapProp_GetSkipMask();
     if (fabsf(eye.x) <= 280.0f && fabsf(eye.z) <= 260.0f) {
         MapProp_DrawRockSystem(&s_villageRocks, false);
         MapProp_DrawDebrisSystem(&s_groundDebris, eye);
-        MapProp_DrawFloraSystem(&s_flora);
-        if (s_rice.ready) MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, kRiceWind);
+        if (!(skip & MAP_SKIP_FLORA)) MapProp_DrawFloraSystemWithSkipMask(&s_flora, skip);
+        if (s_rice.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
+            MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, kRiceWind);
     }
-    if (s_approachGrass.ready)
+    if (s_approachGrass.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
         MapProp_DrawMeadow(&s_approachGrass, origin, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
-    if (s_forest.ready) MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
+    if (s_forest.ready && !(skip & MAP_SKIP_TREES))
+        MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
 
 void DrawTransparentLamKinhMap(void)

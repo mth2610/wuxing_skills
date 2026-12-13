@@ -2287,6 +2287,11 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
             if (ordered->bandCount[lod] <= 0)
                 continue;
             NatureParametric_DrawBand(meadow, lod, shader, worldOffset);
+            if (lod == 0 && ordered->fullCurveDistance > 0.0f)
+            {
+                NatureParametric_DrawBand(meadow, NATURE_CURVE_BAND, shader, worldOffset);
+                s_natureRenderStats.meadowNearDraws++;
+            }
             if (lod == 2)
                 s_natureRenderStats.meadowFarDraws++;
             else if (lod == 1)

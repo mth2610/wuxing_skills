@@ -2524,7 +2524,12 @@ static Model Nature_ModelFromMesh(Mesh mesh, Shader shader)
     if (model.materialCount > 0 && model.materials)
     {
         model.materials[0].shader = shader;
-        MapShadow_AttachMaterial(&model.materials[0]);
+        // Only attach shadow maps to shaders configured with MapShadow_ConfigureShader;
+        // otherwise MATERIAL_MAP_OCCLUSION (slot 4) clobbers custom samplers like u_flowFieldTex.
+        if (shader.locs != NULL &&
+            (shader.locs[SHADER_LOC_MAP_OCCLUSION] >= 0 ||
+             shader.locs[SHADER_LOC_MAP_HEIGHT] >= 0))
+            MapShadow_AttachMaterial(&model.materials[0]);
     }
     return model;
 }

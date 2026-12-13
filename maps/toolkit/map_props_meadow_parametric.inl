@@ -4,6 +4,9 @@
 #include "maps/toolkit/map_props_meadow_atlas.inl"
 
 #define NATURE_PARAMETRIC_LODS 4
+// Band 3 is a second near mesh in the indirect list. Template 3 stays shadow-only.
+#define NATURE_CURVE_BAND 3
+#define NATURE_CURVE_TEMPLATE 4
 #define NATURE_PARAMETER_COLUMNS 5
 #define NATURE_PARAMETER_ROW_BLADES 256
 #define NATURE_PARAMETER_MAX_ROWS 8192
@@ -38,7 +41,7 @@ typedef struct
     Texture2D parameters;
     int parameterColumns;
     Texture2D visibleIds;
-    NatureTuftTemplate templates[NATURE_PARAMETRIC_LODS];
+    NatureTuftTemplate templates[NATURE_PARAMETRIC_LODS + 1];
     NatureTuftRange *ranges;
     int rangeCapacity;
     bool shadow;
@@ -50,7 +53,8 @@ typedef struct
     float *chunkDistCache;
     int drawCount;
     // Compact submissions pack ids lod-major in front-to-back chunk drawOrder
-    int bandBase[3], bandCount[3];
+    int bandBase[4], bandCount[4];
+    float fullCurveDistance;
     int canonicalBlades, tuftCount, idPixelCount;
     Vector3 *roots;
     float *ranks, *idFloats, *idPixels;
@@ -221,6 +225,7 @@ static int s_cullDrawDistSqLoc = -1;
 static int s_cullFadeStartSqLoc = -1;
 static int s_cullFrustumLoc = -1;
 static int s_cullBlockCullingLoc = -1;
+static int s_cullCurveRangeLoc = -1;
 static bool s_meadowCullTried = false;
 static int s_natureWorldOffsetLoc[2] = {-1, -1};
 static int s_natureWindFieldDetailLoc[2] = {-1, -1};
@@ -471,7 +476,7 @@ static void NatureParametric_Destroy(MapMeadowSurface *meadow)
         rlUnloadShaderBuffer(data->visibleIdsSsbo);
     if (data->indirectSsbo)
         rlUnloadShaderBuffer(data->indirectSsbo);
-    for (int lod = 0; lod < NATURE_PARAMETRIC_LODS; lod++)
+    for (int lod = 0; lod < NATURE_PARAMETRIC_LODS + 1; lod++)
     {
         if (data->templates[lod].vao)
             rlUnloadVertexArray(data->templates[lod].vao);
@@ -941,6 +946,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         if (!NatureParametric_BuildTemplate(&data->templates[lod], blades[lod], segments[lod]))
             goto failed;
 
+    bool splitCurves = false;
     if (data->canonical && data->compact && s_natureGpuIndirectLoc >= 0 &&
         rlvkDrawVertexArrayElementsIndirect != NULL && rlvkShaderBuffersPrepareWrite != NULL)
     {
@@ -970,6 +976,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                         s_cullFadeStartSqLoc = rlGetLocationUniform(s_meadowCullProg, "u_fadeStartSq");
                         s_cullFrustumLoc = rlGetLocationUniform(s_meadowCullProg, "u_frustumPlanes");
                         s_cullBlockCullingLoc = rlGetLocationUniform(s_meadowCullProg, "u_useBlockCulling");
+                        s_cullCurveRangeLoc = rlGetLocationUniform(s_meadowCullProg, "u_fullCurveDistance");
                     }
                 }
             }
@@ -985,8 +992,12 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                     NatureParametric_BuildGpuBounds(bounds, placements, sortedIndices, count);
                     data->tuftBoundsSsbo = rlLoadShaderBuffer(boundsBytes, bounds, RL_STATIC_DRAW);
                     MemFree(bounds);
-                    data->visibleIdsSsbo = rlLoadShaderBuffer((unsigned int)((size_t)count * 3u * sizeof(unsigned int)), NULL, RL_DYNAMIC_COPY);
-                    data->indirectSsbo = rlLoadShaderBuffer(15u * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+                    splitCurves = s_cullCurveRangeLoc >= 0 && segments[0] > 3 &&
+                        style.growthForm == MAP_MEADOW_GROWTH_GRASS && style.fullCurveDistance > 0.0f &&
+                        isfinite(style.fullCurveDistance);
+                    const unsigned int bands = splitCurves ? 4u : 3u;
+                    data->visibleIdsSsbo = rlLoadShaderBuffer((unsigned int)((size_t)count * bands * sizeof(unsigned int)), NULL, RL_DYNAMIC_COPY);
+                    data->indirectSsbo = rlLoadShaderBuffer(5u * bands * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
                     data->gpuCullReady = (data->tuftBoundsSsbo != 0 && data->visibleIdsSsbo != 0 && data->indirectSsbo != 0);
                 }
             }
@@ -996,6 +1007,13 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     // GPU indirect reads IDs from its SSBO; legacy submission needs no ID list.
     // Allocate CPU compaction storage only after the GPU capability check.
     if (data->gpuCullReady) {
+        if (splitCurves && NatureParametric_BuildTemplate(&data->templates[NATURE_CURVE_TEMPLATE], blades[0], 3))
+        {
+            data->fullCurveDistance = style.fullCurveDistance;
+            TraceLog(LOG_INFO, "MEADOW_CURVES: tufts=%d vertices=%d/%d blades=%d range=%.2f",
+                     count, data->templates[0].vertexCount, data->templates[NATURE_CURVE_TEMPLATE].vertexCount,
+                     blades[0], data->fullCurveDistance);
+        }
         // Valid RGBA32F sampler descriptor for the inactive CPU ID-fetch branch.
         float dummyIds[4] = {0};
         Image dummy = {.data = dummyIds, .width = 1, .height = 1, .mipmaps = 1,
@@ -1061,7 +1079,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     TraceLog(LOG_INFO, "MEADOW_PARAMETRIC: chunks=%d tufts=%d parameter_bytes=%lld atlas_columns=%d shared_atlas=1 canonical=%d compact=%d gpu_cull=%d gpu_blocks=%d immutable_templates=%d",
              meadow->chunkCount, count, parameterBytes, data->parameterColumns,
              data->canonical ? 1 : 0, data->compact ? 1 : 0, data->gpuCullReady ? 1 : 0,
-             data->gpuCullReady ? data->gpuBlockCulling : 0, geometryLods);
+             data->gpuCullReady ? data->gpuBlockCulling : 0, geometryLods + (data->fullCurveDistance > 0.0f));
     return true;
 
 failed:
@@ -1258,26 +1276,18 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
 
     if (data->gpuCullReady)
     {
-        unsigned int initCmds[15] = {
-            (unsigned int)data->templates[0].indexCount,
-            0u,
-            0u,
-            0u,
-            0u,
-            (unsigned int)data->templates[1].indexCount,
-            0u,
-            0u,
-            0u,
-            0u,
-            (unsigned int)data->templates[2].indexCount,
-            0u,
-            0u,
-            0u,
-            0u,
-        };
+        const int bandCount = data->fullCurveDistance > 0.0f ? 4 : 3;
+        unsigned int initCmds[4 * 5] = {0};
+        for (int band = 0; band < bandCount; band++)
+        {
+            const int mesh = band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band;
+            initCmds[band * 5] = (unsigned int)data->templates[mesh].indexCount;
+            data->bandBase[band] = band * data->tuftCount;
+            data->bandCount[band] = 1; // Actual instance counts are GPU-owned.
+        }
         const unsigned int outputs[] = {data->indirectSsbo, data->visibleIdsSsbo};
         rlvkShaderBuffersPrepareWrite(outputs, sizeof(outputs) / sizeof(outputs[0]));
-        rlUpdateShaderBuffer(data->indirectSsbo, initCmds, sizeof(initCmds), 0);
+        rlUpdateShaderBuffer(data->indirectSsbo, initCmds, (unsigned int)bandCount * 5u * sizeof(unsigned int), 0);
 
         const float aspect = (GetScreenHeight() > 0) ? ((float)GetScreenWidth() / (float)GetScreenHeight()) : 1.0f;
         const Matrix matView = MatrixLookAt(Vector3Subtract(camera.position, worldOffset),
@@ -1342,6 +1352,18 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         if (s_cullFrustumLoc >= 0)
             rlSetUniform(s_cullFrustumLoc, planes, RL_SHADER_UNIFORM_VEC4, 6);
         rlSetUniform(s_cullBlockCullingLoc, &data->gpuBlockCulling, RL_SHADER_UNIFORM_INT, 1);
+        if (s_cullCurveRangeLoc >= 0)
+        {
+            // Hold projected curvature constant through zoom and resolution changes.
+            // Orthographic views have no distance-dependent change of scale.
+            float distance = 0.0f;
+            if (data->fullCurveDistance > 0.0f && camera.projection == CAMERA_PERSPECTIVE)
+            {
+                const float zoom = tanf(22.5f * DEG2RAD) / tanf(fmaxf(camera.fovy, 1.0f) * 0.5f * DEG2RAD);
+                distance = data->fullCurveDistance * zoom * (float)GetScreenHeight() / 720.0f;
+            }
+            rlSetUniform(s_cullCurveRangeLoc, &distance, RL_SHADER_UNIFORM_FLOAT, 1);
+        }
         rlBindShaderBuffer(data->tuftBoundsSsbo, 0);
         rlBindShaderBuffer(data->visibleIdsSsbo, 1);
         rlBindShaderBuffer(data->indirectSsbo, 2);
@@ -1349,12 +1371,6 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         rlComputeShaderDispatch((unsigned int)groupCount, 1u, 1u);
         rlDisableShader();
 
-        data->bandBase[0] = 0;
-        data->bandBase[1] = data->tuftCount;
-        data->bandBase[2] = data->tuftCount * 2;
-        data->bandCount[0] = 1;
-        data->bandCount[1] = 1;
-        data->bandCount[2] = 1;
         return;
     }
 
@@ -1692,15 +1708,17 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
     rlDrawVertexArrayElementsInstanced(0, mesh->indexCount, NULL, instanceCount);
 }
 
-static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader shader,
+static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int band, Shader shader,
                                       Vector3 worldOffset)
 {
     NatureParametricMeadow *data = meadow->parametric;
-    const int instanceCount = data->bandCount[lod];
+    // Both near meshes use identical blade selection, wind, shading and width.
+    const int lod = band == NATURE_CURVE_BAND ? 0 : band;
+    const int instanceCount = data->bandCount[band];
     if (instanceCount <= 0)
         return;
 
-    const NatureTuftTemplate *mesh = &data->templates[lod];
+    const NatureTuftTemplate *mesh = &data->templates[band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band];
     const bool sameMeadowPass = (s_activeParametricMeadow == data &&
                                  s_activeParametricPass == 0 &&
                                  s_activeParametricOffset.x == worldOffset.x &&
@@ -1773,7 +1791,7 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader 
         s_activeParametricCompact = 1;
     }
 
-    int bandBase = data->bandBase[lod];
+    int bandBase = data->bandBase[band];
     SetShaderValue(shader, s_natureVisibleOffsetLoc, &bandBase, SHADER_UNIFORM_INT);
 
     if (s_activeParametricVao != mesh->vao)
@@ -1782,7 +1800,7 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int lod, Shader 
         s_activeParametricVao = mesh->vao;
     }
     if (data->gpuCullReady)
-        rlvkDrawVertexArrayElementsIndirect(data->indirectSsbo, (unsigned int)(lod * 20));
+        rlvkDrawVertexArrayElementsIndirect(data->indirectSsbo, (unsigned int)(band * 20));
     else
         rlDrawVertexArrayElementsInstanced(0, mesh->indexCount, NULL, instanceCount);
 }
