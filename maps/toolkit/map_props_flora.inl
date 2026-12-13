@@ -1490,3 +1490,69 @@ void MapFlora_ApplyTreeCanopyDensity(MapMeadowPlacement *placements, int *ioCoun
         MemFree(seeds);
     }
 }
+
+static float MapFlora_RoadsideUnitHash(uint32_t value)
+{
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    value ^= value >> 16;
+    return (float)(value & 0xffffffu) / 16777216.0f;
+}
+
+int MapProp_GenerateRoadsideGrass(const MapRoadsideGrassConfig *cfg,
+                                  MapMeadowPlacement *outPlacements, int capacity)
+{
+    if (!cfg || !cfg->paths || cfg->pathCount <= 0 || !cfg->sampleSurface || !outPlacements || capacity <= 0)
+        return 0;
+    const float stepMeters = cfg->stepMeters > 0.1f ? cfg->stepMeters : 2.6f;
+    const int lanes = cfg->lanes > 0 ? cfg->lanes : 8;
+    const float edgeOffset = cfg->edgeOffset > 0.0f ? cfg->edgeOffset : 0.92f;
+    const float laneStride = cfg->laneStride > 0.0f ? cfg->laneStride : 3.3f;
+    const float laneJitter = cfg->laneJitter >= 0.0f ? cfg->laneJitter : 2.4f;
+    const float minH = cfg->minHeight > 0.0f ? cfg->minHeight : 0.27f;
+    const float maxH = cfg->maxHeight > minH ? cfg->maxHeight : minH + 0.26f;
+    const float minR = cfg->minRadius > 0.0f ? cfg->minRadius : 0.20f;
+    const float maxR = cfg->maxRadius > minR ? cfg->maxRadius : minR + 0.16f;
+    const float minSlopeY = cfg->minSlopeY > 0.0f ? cfg->minSlopeY : 0.72f;
+    const uint32_t baseSeed = cfg->seed ? cfg->seed : 5701u;
+
+    int count = 0;
+    for (int i = 0; i < cfg->pathCount; ++i) {
+        const MapSurfacePathSegment *path = &cfg->paths[i];
+        const Vector2 d = Vector2Subtract(path->b, path->a);
+        const Vector2 normal = Vector2Normalize((Vector2){d.y, -d.x});
+        const int steps = (int)ceilf(Vector2Distance(path->a, path->b) / stepMeters);
+        for (int j = 0; j < steps && count < capacity; ++j) {
+            for (int lane = 0; lane < lanes && count < capacity; ++lane) {
+                const uint32_t seed = baseSeed + (uint32_t)i * 25411u + (uint32_t)j * 101u + (uint32_t)lane * 13u;
+                const float t = ((float)j + MapFlora_RoadsideUnitHash(seed + 501u)) / (float)steps;
+                const Vector2 center = Vector2Lerp(path->a, path->b, t);
+                const float stride = path->halfWidth + edgeOffset + laneStride * (float)(lane / 2)
+                                   + laneJitter * MapFlora_RoadsideUnitHash(seed + 88u);
+                const Vector2 at = Vector2Add(center, Vector2Scale(normal, ((lane & 1) ? -1.0f : 1.0f) * stride));
+                if (cfg->isExcluded && cfg->isExcluded(at.x, at.y, path->halfWidth + 0.7f, cfg->ctx)) continue;
+
+                const float patch = 0.57f + 0.25f * sinf(at.x * 0.15f + at.y * 0.26f)
+                                             * cosf(at.x * 0.21f - at.y * 0.06f);
+                if (MapFlora_RoadsideUnitHash(seed) > patch) continue;
+                Vector3 ground = {0}, slope = {0, 1, 0};
+                if (!cfg->sampleSurface(at.x, at.y, &ground, &slope, cfg->ctx)) continue;
+                if (slope.y < minSlopeY) continue;
+                if (cfg->isWater && cfg->isWater(at.x, at.y, cfg->ctx)) continue;
+
+                const float height = Lerp(minH, maxH, MapFlora_RoadsideUnitHash(seed + 97u));
+                const float radius = Lerp(minR, maxR, MapFlora_RoadsideUnitHash(seed + 311u));
+                outPlacements[count++] = (MapMeadowPlacement){
+                    ground,
+                    radius,
+                    height,
+                    360.0f * MapFlora_RoadsideUnitHash(seed),
+                    MapFlora_RoadsideUnitHash(seed + 137u),
+                };
+            }
+        }
+    }
+    return count;
+}

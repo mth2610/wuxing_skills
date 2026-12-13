@@ -498,3 +498,165 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
     UploadMesh(&mesh, false);
     return LoadModelFromMesh(mesh);
 }
+
+Model MapProp_CreateBankRiver(const MapBankRiverConfig *cfg)
+{
+    if (!cfg || !cfg->bankX || !cfg->groundHeight || cfg->strips < 1 || cfg->rows < 2)
+        return (Model){0};
+    Mesh mesh = {0};
+    mesh.vertexCount = cfg->rows * (cfg->strips + 1);
+    mesh.triangleCount = (cfg->rows - 1) * cfg->strips * 2;
+    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+    const float zStep = (cfg->maxZ - cfg->minZ) / (float)(cfg->rows - 1);
+    const float depthSpan = cfg->depthSpan > 0.05f ? cfg->depthSpan : 1.9f;
+    for (int row = 0; row < cfg->rows; ++row) {
+        const float z = cfg->minZ + (float)row * zStep;
+        const float bank = cfg->bankX(z, cfg->ctx) + cfg->bankOvershoot;
+        const float tangent = cfg->bankTangent
+            ? cfg->bankTangent(z, cfg->ctx)
+            : (cfg->bankX(z + 0.5f, cfg->ctx) - cfg->bankX(z - 0.5f, cfg->ctx));
+        for (int column = 0; column <= cfg->strips; ++column) {
+            const int i = row * (cfg->strips + 1) + column;
+            const float remaining = 1.0f - (float)column / (float)cfg->strips;
+            const float x = Lerp(cfg->minX, bank, 1.0f - remaining * remaining);
+            const float depth = fmaxf(0.0f, cfg->surfaceY - cfg->groundHeight(x, z, cfg->ctx));
+            const Color base = ColorLerp(cfg->shallowColor, cfg->deepColor, MapSurface_Smooth(0.02f, depthSpan, depth));
+            mesh.vertices[i * 3 + 0] = x;
+            mesh.vertices[i * 3 + 1] = cfg->surfaceY;
+            mesh.vertices[i * 3 + 2] = z;
+            mesh.texcoords[i * 2 + 0] = depth;
+            mesh.texcoords[i * 2 + 1] = tangent;
+            mesh.colors[i * 4 + 0] = base.r;
+            mesh.colors[i * 4 + 1] = base.g;
+            mesh.colors[i * 4 + 2] = base.b;
+            mesh.colors[i * 4 + 3] = 255;
+        }
+    }
+    unsigned short *index = mesh.indices;
+    for (int row = 0; row < cfg->rows - 1; ++row) {
+        for (int col = 0; col < cfg->strips; ++col) {
+            const unsigned short a = (unsigned short)(row * (cfg->strips + 1) + col);
+            const unsigned short c = (unsigned short)(a + cfg->strips + 1);
+            *index++ = a; *index++ = c; *index++ = (unsigned short)(a + 1);
+            *index++ = (unsigned short)(a + 1); *index++ = c; *index++ = (unsigned short)(c + 1);
+        }
+    }
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
+Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
+{
+    if (!cfg || !cfg->groundHeight) return (Model){0};
+    enum { BANDS = 5 };
+    static const float lift[BANDS] = {-0.06f, 0.34f, 0.42f, 0.34f, -0.06f};
+    const int ewCount = (cfg->ewRidgeZ && cfg->ewRidgeCount > 0 && cfg->ewSlices >= 2) ? cfg->ewRidgeCount : 0;
+    const int nsCount = (cfg->nsRidgeX && cfg->nsRidgeCount > 0 && cfg->nsSlices >= 2) ? cfg->nsRidgeCount : 0;
+    if (ewCount == 0 && nsCount == 0) return (Model){0};
+
+    const int ewVerts = ewCount * cfg->ewSlices * BANDS;
+    const int nsVerts = nsCount * cfg->nsSlices * BANDS;
+    const int ewMaxIdx = ewCount * (cfg->ewSlices - 1) * (BANDS - 1) * 6;
+    const int nsMaxIdx = nsCount * (cfg->nsSlices - 1) * (BANDS - 1) * 6;
+    Mesh mesh = {0};
+    mesh.vertexCount = ewVerts + nsVerts;
+    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = (unsigned short *)MemAlloc((unsigned int)(ewMaxIdx + nsMaxIdx) * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+
+    const float invTex = 1.0f / (cfg->texMeters > 0.05f ? cfg->texMeters : 2.4f);
+    unsigned short *index = mesh.indices;
+
+    // 1. E-W main bunds
+    for (int field = 0; field < ewCount; ++field) {
+        float previous = 0.0f;
+        for (int j = 0; j < cfg->ewSlices; ++j) {
+            const float x = cfg->ewMinX + cfg->ewStepX * (float)j;
+            const float z = cfg->ewRidgeZ[field] + 0.10f * sinf(x * 0.42f + (float)field);
+            const float width = 0.28f + 0.03f * sinf(x * 0.65f + (float)field);
+            const float taper = cfg->roadClearance
+                ? MapSurface_Smooth(1.1f, 2.0f, cfg->roadClearance(x, z, cfg->ctx))
+                : 1.0f;
+            for (int b = 0; b < BANDS; ++b) {
+                const int i = (field * cfg->ewSlices + j) * BANDS + b;
+                const float bz = z + width * (float)(b - 2);
+                const float baseY = cfg->groundHeight(x, bz, cfg->ctx);
+                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b], taper);
+                mesh.vertices[3 * i + 0] = x;
+                mesh.vertices[3 * i + 1] = targetY;
+                mesh.vertices[3 * i + 2] = bz;
+                mesh.texcoords[2 * i + 0] = x * invTex;
+                mesh.texcoords[2 * i + 1] = bz * invTex;
+                const float patch = MapFlora_MeadowPatch(x, bz);
+                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
+                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
+                memcpy(&mesh.colors[4 * i], &tint, sizeof(tint));
+                if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
+                const unsigned short a = (unsigned short)(i - BANDS - 1);
+                *index++ = a; *index++ = (unsigned short)(a + 1); *index++ = (unsigned short)(i - 1);
+                *index++ = (unsigned short)(i - 1); *index++ = (unsigned short)(a + 1); *index++ = (unsigned short)i;
+            }
+            previous = taper;
+        }
+    }
+
+    // 2. N-S perimeter & cross bunds
+    for (int col = 0; col < nsCount; ++col) {
+        float previous = 0.0f;
+        for (int j = 0; j < cfg->nsSlices; ++j) {
+            const float z = cfg->nsMinZ + cfg->nsStepZ * (float)j;
+            const float x = cfg->nsRidgeX[col] + 0.09f * sinf(z * 0.36f + (float)col * 2.1f);
+            const float width = (col == 1 ? 0.28f : 0.30f) + 0.025f * sinf(z * 0.58f + (float)col);
+            const float taper = cfg->roadClearance
+                ? MapSurface_Smooth(1.2f, 2.2f, cfg->roadClearance(x, z, cfg->ctx))
+                : 1.0f;
+            for (int b = 0; b < BANDS; ++b) {
+                const int i = ewVerts + (col * cfg->nsSlices + j) * BANDS + b;
+                const float bx = x + width * (float)(b - 2);
+                const float baseY = cfg->groundHeight(bx, z, cfg->ctx);
+                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b], taper);
+                mesh.vertices[3 * i + 0] = bx;
+                mesh.vertices[3 * i + 1] = targetY;
+                mesh.vertices[3 * i + 2] = z;
+                mesh.texcoords[2 * i + 0] = bx * invTex;
+                mesh.texcoords[2 * i + 1] = z * invTex;
+                const float patch = MapFlora_MeadowPatch(bx, z);
+                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
+                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
+                memcpy(&mesh.colors[4 * i], &tint, sizeof(tint));
+                if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
+                const unsigned short a = (unsigned short)(i - BANDS - 1);
+                *index++ = a; *index++ = (unsigned short)(i - 1); *index++ = (unsigned short)(a + 1);
+                *index++ = (unsigned short)(i - 1); *index++ = (unsigned short)i; *index++ = (unsigned short)(a + 1);
+            }
+            previous = taper;
+        }
+    }
+
+    mesh.triangleCount = (int)(index - mesh.indices) / 3;
+    UploadMesh(&mesh, false);
+    Model model = LoadModelFromMesh(mesh);
+    if (model.materialCount > 0 && cfg->diffuseTex.id)
+        SetMaterialTexture(&model.materials[0], MATERIAL_MAP_DIFFUSE, cfg->diffuseTex);
+    return model;
+}

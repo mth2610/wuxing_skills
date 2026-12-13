@@ -2,6 +2,8 @@
 // Reusable, Map-Agnostic Vietnamese / Wuxia Rural Village Architecture & Prop Toolkit.
 // Strict C99, backend-agnostic raylib/rlgl, ResourceManager-backed textures.
 #include "maps/toolkit/map_village_kit.h"
+#include "maps/toolkit/map_shadow.h"
+#include "environment/environment_system.h"
 
 #include "core/gfx_quality.h"
 #include "core/resource_manager.h"
@@ -10,18 +12,10 @@
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
+#include <limits.h>
+#include <stdlib.h>
 
-typedef enum {
-    VK_TEX_WALL = 0,
-    VK_TEX_THATCH,
-    VK_TEX_TILE,
-    VK_TEX_PLANK,
-    VK_TEX_MAT,
-    VK_TEX_EARTH,
-    VK_TEX_STONE,
-    VK_TEX_BAMBOO,
-    VK_TEX_COUNT
-} VkTexId;
+typedef VillageKitTexId VkTexId;
 
 static const char *const kVkTexPaths[VK_TEX_COUNT] = {
     "assets/textures/village/wall_wattle.png",
@@ -38,6 +32,10 @@ static const float kVkTexScale[VK_TEX_COUNT] = {
     1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 1.6f, 1.4f
 };
 
+static const float kVkArchTexMeters[VK_TEX_COUNT] = {
+    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 1.25f, 0.75f
+};
+
 static Texture2D         s_tex[VK_TEX_COUNT];
 static bool              s_ready = false;
 static VillageKitContext s_ctx = {
@@ -45,6 +43,8 @@ static VillageKitContext s_ctx = {
     .nightFactor = 0.0f,
     .timeSec = 0.0f,
     .shadowPass = false,
+    .sunDirection = {0.4f, -0.8f, 0.4f},
+    .directLight = 0.85f,
 };
 
 // -----------------------------------------------------------------------------
@@ -64,6 +64,8 @@ typedef struct {
 typedef struct {
     bool             active;
     bool             shadowOnly;
+    bool             failed;
+    bool             previousShadowPass;
     bool             hasTransform;
     Matrix           transform;
     VkBakeBucketBuf *buckets;
@@ -88,6 +90,7 @@ static void VkBakeFreeBuffers(void)
 
 static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
 {
+    if (s_bake.failed) return NULL;
     if (s_bake.shadowOnly) {
         tex = (Texture2D){0};
         alphaBlended = false;
@@ -102,7 +105,7 @@ static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
         int newCap = s_bake.bucketCapacity ? s_bake.bucketCapacity * 2 : 12;
         VkBakeBucketBuf *grown = (VkBakeBucketBuf *)MemRealloc(
             s_bake.buckets, (unsigned int)newCap * sizeof(VkBakeBucketBuf));
-        if (!grown) return NULL;
+        if (!grown) { s_bake.failed = true; return NULL; }
         s_bake.buckets = grown;
         s_bake.bucketCapacity = newCap;
     }
@@ -115,22 +118,28 @@ static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
 
 static bool VkBakeReserve(VkBakeBucketBuf *b, int addVerts)
 {
-    if (!b) return false;
+    // MemRealloc may move each allocation independently. Commit each pointer
+    // immediately; a failed bake is discarded transactionally at End().
+    const int limit = (int)(INT_MAX / (3 * sizeof(float)));
+    if (!b || addVerts < 0 || addVerts > limit - b->vertexCount) {
+        s_bake.failed = true; return false;
+    }
     int needed = b->vertexCount + addVerts;
     if (needed <= b->vertexCapacity) return true;
-    int newCap = b->vertexCapacity ? b->vertexCapacity * 2 : 384;
-    while (newCap < needed) newCap *= 2;
-    float *v = (float *)MemRealloc(b->vertices, (unsigned int)newCap * 3u * sizeof(float));
-    if (!v) return false;
+    int cap = b->vertexCapacity ? b->vertexCapacity : 384;
+    while (cap < needed) cap = cap > limit / 2 ? needed : cap * 2;
+    float *v = MemRealloc(b->vertices, (unsigned int)cap * 3u * sizeof(float));
+    if (!v) { s_bake.failed = true; return false; }
     b->vertices = v;
     if (!s_bake.shadowOnly) {
-        float *uv = (float *)MemRealloc(b->texcoords, (unsigned int)newCap * 2u * sizeof(float));
-        unsigned char *c = (unsigned char *)MemRealloc(b->colors, (unsigned int)newCap * 4u * sizeof(unsigned char));
-        if (!uv || !c) return false;
+        float *uv = MemRealloc(b->texcoords, (unsigned int)cap * 2u * sizeof(float));
+        if (!uv) { s_bake.failed = true; return false; }
         b->texcoords = uv;
+        unsigned char *c = MemRealloc(b->colors, (unsigned int)cap * 4u);
+        if (!c) { s_bake.failed = true; return false; }
         b->colors = c;
     }
-    b->vertexCapacity = newCap;
+    b->vertexCapacity = cap;
     return true;
 }
 
@@ -154,82 +163,69 @@ static inline void VkBakePushVert(VkBakeBucketBuf *b, Vector3 p, Vector2 uv, Col
 
 void VillageBake_Begin(bool shadowOnly)
 {
+    if (s_bake.active) { s_ctx.shadowPass = s_bake.previousShadowPass; }
     VkBakeFreeBuffers();
+    s_bake.failed = false;
+    s_bake.previousShadowPass = s_ctx.shadowPass;
+    s_ctx.shadowPass = shadowOnly;
     s_bake.active = true;
     s_bake.shadowOnly = shadowOnly;
     s_bake.hasTransform = false;
     s_bake.transform = MatrixIdentity();
 }
 
-void VillageBake_End(VillageBakedGroup *outGroup)
+// Keep existing public void API; scene manager uses the checked result.
+static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
 {
+    if (!s_bake.active) return false;
     const bool shadowOnly = s_bake.shadowOnly;
     s_bake.active = false;
     s_bake.hasTransform = false;
-    if (!outGroup) {
-        VkBakeFreeBuffers();
-        return;
-    }
+    s_ctx.shadowPass = s_bake.previousShadowPass;
+    if (!outGroup || s_bake.failed) { VkBakeFreeBuffers(); return false; }
     if (shadowOnly) {
-        if (outGroup->shadowReady) {
-            if (outGroup->shadowMesh.vaoId != 0 || outGroup->shadowMesh.vertices != NULL)
-                UnloadMesh(outGroup->shadowMesh);
-            outGroup->shadowMesh = (Mesh){0};
-            outGroup->shadowReady = false;
-        }
+        Mesh m = {0};
         if (s_bake.bucketCount > 0 && s_bake.buckets[0].vertexCount >= 3) {
             VkBakeBucketBuf *b = &s_bake.buckets[0];
-            Mesh m = {0};
             m.vertexCount = b->vertexCount;
             m.triangleCount = b->vertexCount / 3;
-            m.vertices = b->vertices;
-            b->vertices = NULL; // ownership transferred to Mesh
+            m.vertices = b->vertices; b->vertices = NULL;
             UploadMesh(&m, false);
-            outGroup->shadowMesh = m;
         }
+        if (outGroup->shadowReady && outGroup->shadowMesh.vertexCount > 0)
+            UnloadMesh(outGroup->shadowMesh);
+        outGroup->shadowMesh = m;
         outGroup->shadowReady = true;
     } else {
+        int count = 0;
+        for (int i = 0; i < s_bake.bucketCount; ++i)
+            if (s_bake.buckets[i].vertexCount >= 3) ++count;
+        VillageBakedBucket *next = count ? MemAlloc((unsigned int)count * sizeof(*next)) : NULL;
+        if (count && !next) { VkBakeFreeBuffers(); return false; }
+        int out = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < s_bake.bucketCount; ++i) {
+                VkBakeBucketBuf *b = &s_bake.buckets[i];
+                if (b->vertexCount < 3 || b->alphaBlended != (pass == 0)) continue;
+                Mesh m = {0};
+                m.vertexCount = b->vertexCount; m.triangleCount = b->vertexCount / 3;
+                m.vertices = b->vertices; m.texcoords = b->texcoords; m.colors = b->colors;
+                b->vertices = NULL; b->texcoords = NULL; b->colors = NULL;
+                UploadMesh(&m, false);
+                next[out++] = (VillageBakedBucket){.mesh = m, .texture = b->texture, .alphaBlended = b->alphaBlended};
+            }
+        }
         if (outGroup->buckets) {
             for (int i = 0; i < outGroup->bucketCount; ++i) UnloadMesh(outGroup->buckets[i].mesh);
             MemFree(outGroup->buckets);
-            outGroup->buckets = NULL;
-            outGroup->bucketCount = 0;
         }
-        int nonEmpty = 0;
-        for (int i = 0; i < s_bake.bucketCount; ++i)
-            if (s_bake.buckets[i].vertexCount >= 3) nonEmpty++;
-        if (nonEmpty > 0) {
-            outGroup->buckets = (VillageBakedBucket *)MemAlloc((unsigned int)nonEmpty * sizeof(VillageBakedBucket));
-            int out = 0;
-            // Alpha-blended ground aprons first, opaque architecture second.
-            for (int pass = 0; pass < 2; ++pass) {
-                const bool wantAlpha = (pass == 0);
-                for (int i = 0; i < s_bake.bucketCount; ++i) {
-                    VkBakeBucketBuf *b = &s_bake.buckets[i];
-                    if (b->vertexCount < 3 || b->alphaBlended != wantAlpha) continue;
-                    Mesh m = {0};
-                    m.vertexCount = b->vertexCount;
-                    m.triangleCount = b->vertexCount / 3;
-                    m.vertices = b->vertices;
-                    m.texcoords = b->texcoords;
-                    m.colors = b->colors;
-                    b->vertices = NULL;
-                    b->texcoords = NULL;
-                    b->colors = NULL;
-                    UploadMesh(&m, false);
-                    outGroup->buckets[out++] = (VillageBakedBucket){
-                        .mesh = m,
-                        .texture = b->texture,
-                        .alphaBlended = b->alphaBlended,
-                    };
-                }
-            }
-            outGroup->bucketCount = out;
-        }
-        outGroup->opaqueReady = true;
+        outGroup->buckets = next; outGroup->bucketCount = out; outGroup->opaqueReady = true;
     }
     VkBakeFreeBuffers();
+    return true;
 }
+
+void VillageBake_End(VillageBakedGroup *outGroup) { (void)VkBakeEndChecked(outGroup); }
 
 void VillageBake_Unload(VillageBakedGroup *group)
 {
@@ -312,6 +308,7 @@ void VillageBake_EmitQuad(Texture2D tex, bool alphaBlended,
 
 void VillageBake_EmitCube(Vector3 center, float w, float h, float d, Color color)
 {
+    if (!(w > 0 && h > 0 && d > 0)) return;
     if (!s_bake.active) {
         DrawCube(center, w, h, d, color);
         return;
@@ -341,11 +338,13 @@ void VillageBake_EmitCube(Vector3 center, float w, float h, float d, Color color
 
 void VillageBake_EmitCylinder(Vector3 pos, float rTop, float rBot, float height, int slices, Color color)
 {
+    if (!(height > 0) || !(rTop >= 0 && rBot >= 0) || fmaxf(rTop, rBot) <= 1e-5f) return;
     if (!s_bake.active) {
         DrawCylinder(pos, rTop, rBot, height, slices, color);
         return;
     }
     if (slices < 3) slices = 3;
+    if (slices > 128) slices = 128;
     const bool hasTop = (rTop > 1e-5f);
     const bool hasBot = (rBot > 1e-5f);
     const int trisPerSlice = 2 + (hasTop ? 1 : 0) + (hasBot ? 1 : 0);
@@ -384,6 +383,7 @@ void VillageBake_EmitCylinder(Vector3 pos, float rTop, float rBot, float height,
 
 void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float endR, int sides, Color color)
 {
+    if (!(startR >= 0 && endR >= 0) || fmaxf(startR, endR) <= 1e-5f || Vector3DistanceSqr(start, end) < 1e-12f) return;
     if (!s_bake.active) {
         DrawCylinderEx(start, end, startR, endR, sides, color);
         return;
@@ -392,6 +392,7 @@ void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float 
     float len = Vector3Length(axis);
     if (len < 1e-6f) return;
     if (sides < 3) sides = 3;
+    if (sides > 128) sides = 128;
     Vector3 dir = Vector3Scale(axis, 1.0f / len);
     Vector3 ref = (fabsf(dir.y) < 0.99f) ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
     Vector3 right = Vector3Normalize(Vector3CrossProduct(dir, ref));
@@ -435,12 +436,15 @@ void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float 
 
 void VillageBake_EmitSphereEx(Vector3 center, float radius, int rings, int slices, Color color)
 {
+    if (!(radius > 0)) return;
     if (!s_bake.active) {
         DrawSphereEx(center, radius, rings, slices, color);
         return;
     }
     if (rings < 2) rings = 2;
+    if (rings > 64) rings = 64;
     if (slices < 3) slices = 3;
+    if (slices > 128) slices = 128;
     VkBakeBucketBuf *bk = VkBakeGetBucket((Texture2D){0}, color.a < 255);
     if (!VkBakeReserve(bk, rings * slices * 6)) return;
     const Vector2 z = {0.0f, 0.0f};
@@ -540,10 +544,11 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
                      float w, float h, float d,
                      VkTexId texId, Color tint)
 {
+    if (!(w > 0 && h > 0 && d > 0)) return;
     const float hx = w * 0.5f, hz = d * 0.5f;
     const float y0 = yBase, y1 = yBase + h;
-    const unsigned int tid = (!s_ctx.shadowPass && texId < VK_TEX_COUNT) ? s_tex[texId].id : 0u;
-    const float invScale = (texId < VK_TEX_COUNT && kVkTexScale[texId] > 0.01f) ? (1.0f / kVkTexScale[texId]) : 1.0f;
+    const unsigned int tid = (!s_ctx.shadowPass && (unsigned int)texId < VK_TEX_COUNT) ? s_tex[texId].id : 0u;
+    const float invScale = ((unsigned int)texId < VK_TEX_COUNT && kVkTexScale[texId] > 0.01f) ? (1.0f / kVkTexScale[texId]) : 1.0f;
     const Color base = VkTint(tint);
 
     static const float faceN[6][3] = {
@@ -564,10 +569,11 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
         {0, 4, 6, 2}, {6, 7, 3, 2}, {0, 1, 5, 4},
     };
     const float uvW[6] = { w, w, d, d, w, w };
+    const float uvOffset = (texId == VK_TEX_WALL || texId == VK_TEX_STONE || texId == VK_TEX_PLANK) ? 0.45f*sinf(origin.x*1.37f+origin.z*2.19f+lx*0.81f+lz*0.63f) : 0.0f;
     const float uvH[6] = { h, h, h, h, d, d };
 
     if (s_bake.active) {
-        const Texture2D texObj = (!s_ctx.shadowPass && texId < VK_TEX_COUNT) ? s_tex[texId] : (Texture2D){0};
+        const Texture2D texObj = (!s_ctx.shadowPass && (unsigned int)texId < VK_TEX_COUNT) ? s_tex[texId] : (Texture2D){0};
         for (int f = 0; f < 6; ++f) {
             Color col = WHITE;
             if (!s_ctx.shadowPass) {
@@ -576,12 +582,12 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
             }
             float u = uvW[f] * invScale;
             float vv = uvH[f] * invScale;
-            VillageBake_EmitQuad(
-                texObj, col.a < 255,
-                corners[faces[f][0]], (Vector2){0.0f, vv}, col,
-                corners[faces[f][1]], (Vector2){u, vv}, col,
-                corners[faces[f][2]], (Vector2){u, 0.0f}, col,
-                corners[faces[f][3]], (Vector2){0.0f, 0.0f}, col);
+            Color foot = texId == VK_TEX_WALL && f < 4 && !s_ctx.shadowPass ? ColorBrightness(col,-0.11f) : col;
+            VillageBake_EmitQuad(texObj,col.a<255,
+                corners[faces[f][0]],(Vector2){uvOffset,vv},foot,
+                corners[faces[f][1]],(Vector2){u+uvOffset,vv},foot,
+                corners[faces[f][2]],(Vector2){u+uvOffset,0},col,
+                corners[faces[f][3]],(Vector2){uvOffset,0},col);
         }
         return;
     }
@@ -608,7 +614,9 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
         const float vCoords[4] = { vv, vv, 0.0f, 0.0f };
         for (int k = 0; k < 4; ++k) {
             const Vector3 wp = corners[faces[f][k]];
-            rlTexCoord2f(uCoords[k], vCoords[k]);
+            Color tone = texId == VK_TEX_WALL && f < 4 && k < 2 ? ColorBrightness(col,-0.11f) : col;
+            rlColor4ub(tone.r,tone.g,tone.b,tone.a);
+            rlTexCoord2f(uCoords[k]+uvOffset, vCoords[k]);
             rlVertex3f(wp.x, wp.y, wp.z);
         }
     }
@@ -625,7 +633,8 @@ static void VkBoxColor(Vector3 origin, float cosY, float sinY,
 
 static void VkPost(Vector3 a, Vector3 b, float r0, float r1, Color col)
 {
-    VillageBake_EmitCylinderEx(a, b, r0, r1, 8, VkTint(col));
+    const float r = fmaxf(r0,r1);
+    VillageBake_EmitCylinderEx(a, b, r0, r1, r < 0.04f ? 5 : r < 0.075f ? 6 : 8, VkTint(col));
 }
 
 static void VkPostLocal(Vector3 origin, float cosY, float sinY,
@@ -635,135 +644,48 @@ static void VkPostLocal(Vector3 origin, float cosY, float sinY,
            VkLocalToWorld(origin, cosY, sinY, lb), r0, r1, col);
 }
 
-// Draws a 4-sided pitched / curved-eave hip roof centered at (lx, yBase, lz).
+typedef struct {
+    Vector3 a, b, topA, topB;
+    float   rise, cornerLift, pitchCurve, courseDepth;
+    int     rows;
+} VkRoofPatch;
+
+static Vector3 VkRoofPoint(VkRoofPatch patch, float u, float t, float lap);
+static void VkRoofFace(VkRoofPatch patch, VillageKitTexId tex, Color tint, bool near, float underside);
+static void VkRoofEave(VkRoofPatch patch, VillageKitTexId tex, float thickness, Color tint, bool near);
+
+// A shared curved roof profile for rotated cottages, communal gates and pavilions.
 static void VkRoof(Vector3 origin, float cosY, float sinY,
                    float lx, float yBase, float lz,
                    float w, float d, float rise, VillageKitRoofStyle style)
 {
-    const bool thatch = (style == VK_ROOF_THATCH);
+    if (!(w > 0 && d > 0 && rise > 0)) return;
+    const bool thatch = style == VK_ROOF_THATCH;
+    const bool dinh = style == VK_ROOF_DINH_CURVED;
     const VkTexId tex = thatch ? VK_TEX_THATCH : VK_TEX_TILE;
-    const unsigned int tid = (!s_ctx.shadowPass) ? s_tex[tex].id : 0u;
-    const float invScale = 1.0f / kVkTexScale[tex];
-    const Color surface = tid ? (thatch ? (Color){226, 218, 196, 255} : (Color){228, 222, 214, 255})
-                              : (thatch ? kVkThatch : kVkClayTile);
-    const Color ridgeCol = thatch ? (Color){138, 114, 72, 255} : (Color){82, 72, 64, 255};
-    const float ridgeHalf = w * (style == VK_ROOF_DINH_CURVED ? 0.34f : 0.38f);
-    const float hx = w * 0.5f, hz = d * 0.5f;
-    const float eaveDrop = (style == VK_ROOF_DINH_CURVED) ? 0.24f : (thatch ? 0.16f : 0.12f);
-
-    const Vector3 corners[4] = {
-        {lx - hx, yBase, lz + hz},
-        {lx + hx, yBase, lz + hz},
-        {lx + hx, yBase, lz - hz},
-        {lx - hx, yBase, lz - hz},
-    };
-    const Vector3 ridgeL = {lx - ridgeHalf, yBase + rise, lz};
-    const Vector3 ridgeR = {lx + ridgeHalf, yBase + rise, lz};
-    const Vector3 ridges[4] = {ridgeL, ridgeR, ridgeR, ridgeL};
-
-    if (s_bake.active) {
-        const Texture2D texObj = (!s_ctx.shadowPass) ? s_tex[tex] : (Texture2D){0};
-        for (int side = 0; side < 4; ++side) {
-            const int next = (side + 1) % 4;
-            Vector3 a = corners[side];
-            Vector3 b = corners[next];
-            Vector3 t0 = ridges[side];
-            Vector3 t1 = ridges[next];
-            Vector3 wa = VkLocalToWorld(origin, cosY, sinY, a);
-            Vector3 wb = VkLocalToWorld(origin, cosY, sinY, b);
-            Vector3 wt0 = VkLocalToWorld(origin, cosY, sinY, t0);
-            Vector3 wt1 = VkLocalToWorld(origin, cosY, sinY, t1);
-            Color col = WHITE;
-            Color eaveCol = WHITE;
-            float spanU = 0.0f, spanV = 0.0f;
-            if (!s_ctx.shadowPass) {
-                Vector3 e1 = Vector3Subtract(wb, wa);
-                Vector3 e2 = Vector3Subtract(wt0, wa);
-                Vector3 wn = Vector3Normalize(Vector3CrossProduct(e1, e2));
-                if (wn.y < 0.0f) wn = Vector3Negate(wn);
-                col = VkShadeFace(VkTint(surface), wn);
-                eaveCol = ColorBrightness(col, -0.22f);
-                spanU = Vector3Distance(a, b) * invScale;
-                spanV = Vector3Distance(a, t0) * invScale;
-            }
-            VillageBake_EmitQuad(
-                texObj, false,
-                wa, (Vector2){0.0f, spanV}, col,
-                wb, (Vector2){spanU, spanV}, col,
-                wt1, (Vector2){spanU, 0.0f}, col,
-                wt0, (Vector2){0.0f, 0.0f}, col);
-            VillageBake_EmitQuad(
-                texObj, false,
-                wb, (Vector2){spanU, 0.0f}, eaveCol,
-                wa, (Vector2){0.0f, 0.0f}, eaveCol,
-                (Vector3){wa.x, wa.y - eaveDrop, wa.z}, (Vector2){0.0f, eaveDrop}, eaveCol,
-                (Vector3){wb.x, wb.y - eaveDrop, wb.z}, (Vector2){spanU, eaveDrop}, eaveCol);
-        }
-        VkPostLocal(origin, cosY, sinY,
-                    (Vector3){lx - ridgeHalf - 0.14f, yBase + rise + 0.04f, lz},
-                    (Vector3){lx + ridgeHalf + 0.14f, yBase + rise + 0.04f, lz},
-                    0.085f, 0.085f, ridgeCol);
-        return;
+    const Color surface = s_tex[tex].id ? (thatch ? (Color){226,218,196,255} : (Color){228,222,214,255}) : (thatch ? kVkThatch : kVkClayTile);
+    const Color ridgeCol = thatch ? (Color){138,114,72,255} : (Color){82,72,64,255};
+    const float hip = w * (dinh ? 0.34f : 0.38f), hx = w * 0.5f, hz = d * 0.5f;
+    const float thickness = dinh ? 0.18f : thatch ? 0.22f : 0.12f;
+    const float lift = dinh ? fminf(0.45f, rise * 0.35f) : thatch ? 0.025f : 0.075f;
+    const float curve = dinh ? 0.42f : thatch ? -0.24f : 0.15f;
+    const int rows = dinh ? 5 : 3;
+    const Vector3 local[4] = {{lx-hx,yBase,lz+hz},{lx+hx,yBase,lz+hz},{lx+hx,yBase,lz-hz},{lx-hx,yBase,lz-hz}};
+    const Vector3 l = VkLocalToWorld(origin,cosY,sinY,(Vector3){lx-hip,yBase+rise,lz});
+    const Vector3 r = VkLocalToWorld(origin,cosY,sinY,(Vector3){lx+hip,yBase+rise,lz});
+    const Vector3 ridges[4] = {l,r,r,l};
+    for (int side=0; side<4; ++side) {
+        int next = (side+1)%4;
+        VkRoofPatch patch = {VkLocalToWorld(origin,cosY,sinY,local[side]), VkLocalToWorld(origin,cosY,sinY,local[next]), ridges[side], ridges[next], rise, lift, curve, 0.0f, rows};
+        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(patch.b,patch.a),Vector3Subtract(patch.topA,patch.a)));
+        const Color face = VkShadeFace(VkTint(surface),n);
+        VkRoofFace(patch,tex,face,true,0.0f);
+        VkRoofEave(patch,tex,thickness,ColorBrightness(face,-0.20f),true);
+        if (!s_ctx.shadowPass) VkRoofFace(patch,VK_TEX_PLANK,VkTint((Color){110,88,65,255}),true,thickness);
     }
-
-    rlCheckRenderBatchLimit(32);
-    rlSetTexture(tid);
-    rlBegin(RL_QUADS);
-    for (int side = 0; side < 4; ++side) {
-        const int next = (side + 1) % 4;
-        Vector3 a = corners[side];
-        Vector3 b = corners[next];
-        Vector3 t0 = ridges[side];
-        Vector3 t1 = ridges[next];
-        Vector3 wa = VkLocalToWorld(origin, cosY, sinY, a);
-        Vector3 wb = VkLocalToWorld(origin, cosY, sinY, b);
-        Vector3 wt0 = VkLocalToWorld(origin, cosY, sinY, t0);
-        Vector3 wt1 = VkLocalToWorld(origin, cosY, sinY, t1);
-
-        if (s_ctx.shadowPass) {
-            rlColor4ub(255, 255, 255, 255);
-            rlVertex3f(wa.x, wa.y, wa.z);
-            rlVertex3f(wb.x, wb.y, wb.z);
-            rlVertex3f(wt1.x, wt1.y, wt1.z);
-            rlVertex3f(wt0.x, wt0.y, wt0.z);
-            rlVertex3f(wb.x, wb.y, wb.z);
-            rlVertex3f(wa.x, wa.y, wa.z);
-            rlVertex3f(wa.x, wa.y - eaveDrop, wa.z);
-            rlVertex3f(wb.x, wb.y - eaveDrop, wb.z);
-            continue;
-        }
-        Vector3 e1 = Vector3Subtract(wb, wa);
-        Vector3 e2 = Vector3Subtract(wt0, wa);
-        Vector3 wn = Vector3Normalize(Vector3CrossProduct(e1, e2));
-        if (wn.y < 0.0f) wn = Vector3Negate(wn);
-
-        Color col = VkShadeFace(VkTint(surface), wn);
-        float spanU = Vector3Distance(a, b) * invScale;
-        float spanV = Vector3Distance(a, t0) * invScale;
-
-        rlColor4ub(col.r, col.g, col.b, col.a);
-        rlNormal3f(wn.x, wn.y, wn.z);
-        rlTexCoord2f(0.0f, spanV);  rlVertex3f(wa.x, wa.y, wa.z);
-        rlTexCoord2f(spanU, spanV); rlVertex3f(wb.x, wb.y, wb.z);
-        rlTexCoord2f(spanU, 0.0f);  rlVertex3f(wt1.x, wt1.y, wt1.z);
-        rlTexCoord2f(0.0f, 0.0f);   rlVertex3f(wt0.x, wt0.y, wt0.z);
-
-        // Thick fascia eave band so the roof has real architectural thickness
-        Color eaveCol = ColorBrightness(col, -0.22f);
-        rlColor4ub(eaveCol.r, eaveCol.g, eaveCol.b, eaveCol.a);
-        rlTexCoord2f(spanU, 0.0f);       rlVertex3f(wb.x, wb.y, wb.z);
-        rlTexCoord2f(0.0f, 0.0f);        rlVertex3f(wa.x, wa.y, wa.z);
-        rlTexCoord2f(0.0f, eaveDrop);    rlVertex3f(wa.x, wa.y - eaveDrop, wa.z);
-        rlTexCoord2f(spanU, eaveDrop);   rlVertex3f(wb.x, wb.y - eaveDrop, wb.z);
-    }
-    rlEnd();
-    rlSetTexture(0);
-
-    // Ridge beam cap
-    VkPostLocal(origin, cosY, sinY,
-                (Vector3){lx - ridgeHalf - 0.14f, yBase + rise + 0.04f, lz},
-                (Vector3){lx + ridgeHalf + 0.14f, yBase + rise + 0.04f, lz},
-                0.085f, 0.085f, ridgeCol);
+    VkPostLocal(origin,cosY,sinY,(Vector3){lx-hip-0.10f,yBase+rise+0.025f,lz},(Vector3){lx+hip+0.10f,yBase+rise+0.025f,lz},thatch?0.10f:0.085f,thatch?0.10f:0.085f,ridgeCol);
+    if (dinh) for (int side=-1; side<=1; side+=2)
+        VkPostLocal(origin,cosY,sinY,(Vector3){lx+side*hip,yBase+rise,lz},(Vector3){lx+side*(hip+0.30f),yBase+rise+0.16f,lz},0.085f,0.035f,ridgeCol);
 }
 
 // -----------------------------------------------------------------------------
@@ -852,9 +774,16 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
     VkBoxTex(spec->origin, cosY, sinY, 0.0f, 0.24f, fz, 1.30f, 1.88f, 0.12f, VK_TEX_PLANK, (Color){126, 88, 56, 255});
     VkBoxColor(spec->origin, cosY, sinY, 0.0f, 0.24f + 1.88f, fz + 0.02f, 1.56f, 0.14f, 0.16f, kVkWoodDark);
     const Color winCol = ColorLerp((Color){78, 58, 40, 255}, kVkLantern, Clamp(s_ctx.nightFactor * 1.15f, 0.0f, 1.0f));
+    // Door jambs and meeting stile give the flat facade a readable timber frame.
+    for(int side=-1;side<=1;side+=2)
+        VkBoxColor(spec->origin,cosY,sinY,side*0.68f,0.24f,fz+0.04f,0.11f,1.88f,0.16f,kVkWoodDark);
+    VkBoxColor(spec->origin,cosY,sinY,0,0.27f,fz+0.07f,0.055f,1.78f,0.04f,kVkWoodDark);
     const float winOff = w * 0.30f;
     for (int side = -1; side <= 1; side += 2) {
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.18f, fz, 0.92f, 0.72f, 0.08f, winCol);
+        for(int j=-1;j<=1;j+=2)
+            VkBoxColor(spec->origin,cosY,sinY,side*winOff+j*0.48f,1.18f,fz+0.04f,0.075f,0.72f,0.12f,kVkWoodDark);
+        VkBoxColor(spec->origin,cosY,sinY,side*winOff,1.18f,fz+0.06f,0.045f,0.72f,0.045f,kVkWoodDark);
         // Wooden window sill & lintel
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.12f, fz + 0.03f, 1.04f, 0.07f, 0.12f, kVkWoodDark);
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.90f, fz + 0.03f, 1.04f, 0.07f, 0.12f, kVkWoodDark);
@@ -921,14 +850,17 @@ void VillageKit_AddHouseSolids(MapSolidColliderSet *solids, const VillageHouseSp
     if (!solids || !spec) return;
     const float rad = spec->yawDeg * DEG2RAD;
     const float c = fabsf(cosf(rad)), s = fabsf(sinf(rad));
-    const float rx = (spec->width * 0.5f + 0.15f) * c + (spec->depth * 0.5f + 0.15f) * s;
-    const float rz = (spec->width * 0.5f + 0.15f) * s + (spec->depth * 0.5f + 0.15f) * c;
+    const float w = spec->width > 1.0f ? spec->width : 7.2f;
+    const float d = spec->depth > 1.0f ? spec->depth : 5.0f;
+    const float h = spec->wallHeight > 1.0f ? spec->wallHeight : 2.25f;
+    const float rx = (w * 0.5f + 0.15f) * c + (d * 0.5f + 0.15f) * s;
+    const float rz = (w * 0.5f + 0.15f) * s + (d * 0.5f + 0.15f) * c;
     MapProp_AddSolidCollider(solids, spec->origin.x, spec->origin.z, rx, rz,
-                             spec->origin.y + spec->wallHeight + 0.25f, false);
+                             spec->origin.y + h + 0.25f, false);
     if (spec->hasKitchenAnnex) {
-        Vector3 kc = VkLocalToWorld(spec->origin, cosf(rad), sinf(rad), (Vector3){spec->width * 0.5f + 1.75f, 0.0f, -0.15f});
-        MapProp_AddSolidCollider(solids, kc.x, kc.z, 1.75f, spec->depth * 0.42f,
-                                 spec->origin.y + spec->wallHeight * 0.85f, false);
+        Vector3 kc = VkLocalToWorld(spec->origin, cosf(rad), sinf(rad), (Vector3){w * 0.5f + 1.75f, 0.0f, -0.15f});
+        MapProp_AddSolidCollider(solids, kc.x, kc.z, 1.75f*c + d*0.42f*s, 1.75f*s + d*0.42f*c,
+                                 spec->origin.y + h * 0.85f, false);
     }
 }
 
@@ -1046,7 +978,7 @@ void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float ar
     const float segLen = len / (float)segs;
     for (int i = 0; i < segs; ++i) {
         float t = ((float)i + 0.5f) / (float)segs;
-        float arch = sinf(PI * t) * archHeight;
+        float arch = sinf(PI * t) * archHeight + (t - 0.5f) * diff.y;
         float lz = (t - 0.5f) * len;
         VkBoxTex(mid, cosY, sinY, 0.0f, arch, lz, width, 0.12f, segLen * 0.96f, VK_TEX_PLANK, kVkWoodLight);
     }
@@ -1056,7 +988,7 @@ void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float ar
         Vector3 prevTop = {0};
         for (int i = 0; i <= 4; ++i) {
             float t = (float)i / 4.0f;
-            float arch = sinf(PI * t) * archHeight;
+            float arch = sinf(PI * t) * archHeight + (t - 0.5f) * diff.y;
             float lz = (t - 0.5f) * len;
             Vector3 pBot = VkLocalToWorld(mid, cosY, sinY, (Vector3){rx, arch - 0.45f, lz});
             Vector3 pTop = VkLocalToWorld(mid, cosY, sinY, (Vector3){rx, arch + 0.88f, lz});
@@ -1198,7 +1130,21 @@ void VillageKit_DrawGourdTrellis(Vector3 center, float yawDeg, float width, floa
             Vector3 sp = VkLocalToWorld(center, cosY, sinY, (Vector3){
                 lx + cosf(ang) * dist, height + yOff + 0.014f * (float)sub, lz + sinf(ang) * dist
             });
-            VillageBake_EmitCylinder(sp, lr * 0.94f, lr, 0.014f, 8, VkTint(leafCol));
+            // Folded leaf blade, two-sided; 8 triangles vs 32 for a cylinder.
+            Vector3 f = {cosf(ang),0,sinf(ang)}, right = {-f.z,0,f.x};
+            Vector3 a=Vector3Add(sp,Vector3Scale(f,-lr));
+            Vector3 b=Vector3Add(sp,Vector3Scale(right,-lr*0.70f));
+            Vector3 c=Vector3Add(sp,Vector3Scale(f,lr));
+            Vector3 d=Vector3Add(sp,Vector3Scale(right,lr*0.70f));
+            Vector3 m={sp.x,sp.y+lr*0.22f,sp.z};
+            Vector3 points[4]={a,b,c,d};
+            Color leaf=VkTint(leafCol), mid=ColorBrightness(leaf,0.12f);
+            const Vector2 zero={0,0};
+            for(int j=0;j<4;++j){
+                Vector3 x=points[j],y=points[(j+1)%4];
+                VillageBake_EmitTri((Texture2D){0},false,x,zero,leaf,y,zero,leaf,m,zero,mid);
+                VillageBake_EmitTri((Texture2D){0},false,y,zero,leaf,x,zero,leaf,m,zero,mid);
+            }
         }
         if (k < 6 && !s_bake.active) {
             // Hanging bottle gourd (quả bầu) with slender neck and plump lower belly
@@ -1289,6 +1235,50 @@ void VillageKit_DrawOxCart(Vector3 origin, float yawDeg, bool loadedSacks)
     }
 }
 
+// Lathed vessel/well profile. A continuous strip avoids hidden internal caps,
+// supports a real recessed mouth and reuses the kit's existing material buckets.
+static void VkLathe(Vector3 origin, const Vector2 *profile, int count, int sides,
+                    VillageKitTexId texId, Color tint, float rotation)
+{
+    if (count<2 || sides<3 || sides>32) return;
+    const bool shadow=s_ctx.shadowPass;
+    const Texture2D tex=(!shadow && (unsigned)texId<VK_TEX_COUNT)?s_tex[texId]:(Texture2D){0};
+    const float inv=(unsigned)texId<VK_TEX_COUNT?1.0f/kVkArchTexMeters[texId]:1.0f;
+    Vector2 circle[33];
+    for(int j=0;j<=sides;++j){float ang=rotation+2.0f*PI*j/sides;circle[j]=(Vector2){cosf(ang),sinf(ang)};}
+    float v=0;
+    for(int i=0;i<count-1;++i){
+        const Vector2 a=profile[i], b=profile[i+1];
+        const float dr=b.x-a.x, dy=b.y-a.y, length=hypotf(dr,dy);
+        if(length<1e-5f) continue;
+        const float uScale=2.0f*PI*fmaxf(a.x,b.x)*inv/sides, vNext=v+length*inv;
+        if(!s_bake.active){rlCheckRenderBatchLimit(sides*6);rlSetTexture(tex.id);rlBegin(RL_TRIANGLES);}
+        for(int j=0;j<sides;++j){
+            Vector2 c0=circle[j],c1=circle[j+1];
+            Vector3 p0={origin.x+a.x*c0.x,origin.y+a.y,origin.z+a.x*c0.y};
+            Vector3 p1={origin.x+b.x*c0.x,origin.y+b.y,origin.z+b.x*c0.y};
+            Vector3 p2={origin.x+b.x*c1.x,origin.y+b.y,origin.z+b.x*c1.y};
+            Vector3 p3={origin.x+a.x*c1.x,origin.y+a.y,origin.z+a.x*c1.y};
+            Vector3 n=Vector3Normalize((Vector3){dy*(c0.x+c1.x)*0.5f,-dr,dy*(c0.y+c1.y)*0.5f});
+            Color col=shadow?WHITE:VkShadeFace(VkTint(tint),n);
+            if(!shadow && dy<0) col=ColorBrightness(col,-0.23f);
+            const Vector2 t0={j*uScale,v},t1={j*uScale,vNext},t2={(j+1)*uScale,vNext},t3={(j+1)*uScale,v};
+            const bool hasA=a.x>1e-5f, hasB=b.x>1e-5f;
+            if(s_bake.active){
+                if(hasA&&hasB) VillageBake_EmitQuad(tex,false,p0,t0,col,p1,t1,col,p2,t2,col,p3,t3,col);
+                else if(hasB) VillageBake_EmitTri(tex,false,p0,t0,col,p1,t1,col,p2,t2,col);
+                else if(hasA) VillageBake_EmitTri(tex,false,p0,t0,col,p2,t2,col,p3,t3,col);
+            } else {
+                const Vector3 pp[6]={p0,p1,p2,p0,p2,p3};const Vector2 tt[6]={t0,t1,t2,t0,t2,t3};
+                rlColor4ub(col.r,col.g,col.b,col.a);rlNormal3f(n.x,n.y,n.z);
+                for(int k=0;k<6;++k){if((k<3&&!hasB)||(k>=3&&!hasA))continue;rlTexCoord2f(tt[k].x,tt[k].y);rlVertex3f(pp[k].x,pp[k].y,pp[k].z);}
+            }
+        }
+        if(!s_bake.active){rlEnd();rlSetTexture(0);}
+        v=vNext;
+    }
+}
+
 void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg)
 {
     if (!s_ready) VillageKit_Init();
@@ -1298,10 +1288,9 @@ void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg)
     if (!s_ctx.shadowPass) {
         VillageBake_EmitCylinder(origin, 1.38f, 1.44f, 0.06f, 16, VkTint((Color){128, 130, 114, 255}));
     }
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.05f, origin.z}, 0.94f, 1.04f, 0.66f, 16, VkTint((Color){132, 134, 120, 255}));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.70f, origin.z}, 1.02f, 0.98f, 0.14f, 16, VkTint((Color){152, 150, 136, 255}));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.82f, origin.z}, 0.72f, 0.72f, 0.025f, 16,
-                             VkTint((Color){38, 52, 48, 255}));
+    const Vector2 well[]={{1.04f,0.05f},{0.94f,0.70f},{1.02f,0.70f},{1.02f,0.82f},{0.73f,0.82f},{0.73f,0.35f}};
+    VkLathe(origin,well,6,16,VK_TEX_STONE,(Color){169,167,150,255},rad);
+    if(!s_ctx.shadowPass) VillageBake_EmitCylinder((Vector3){origin.x,origin.y+0.34f,origin.z},0.735f,0.735f,0.015f,16,VkTint((Color){38,52,48,255}));
     // Timber posts + small clay-tiled shelter roof + wooden windlass roller & bucket
     VkPostLocal(origin, cosY, sinY, (Vector3){-0.96f, 0.06f, 0.0f}, (Vector3){-0.92f, 2.30f, 0.0f}, 0.072f, 0.062f, kVkWoodDark);
     VkPostLocal(origin, cosY, sinY, (Vector3){ 0.96f, 0.06f, 0.0f}, (Vector3){ 0.92f, 2.30f, 0.0f}, 0.072f, 0.062f, kVkWoodDark);
@@ -1315,16 +1304,11 @@ void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg)
 
 void VillageKit_DrawWaterJar(Vector3 origin, float scale)
 {
-    float s = scale > 0.1f ? scale : 1.0f;
-    VillageBake_EmitCylinder(origin, 0.24f * s, 0.18f * s, 0.26f * s, 14, VkTint(kVkClayPot));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.26f * s, origin.z},
-                             0.29f * s, 0.24f * s, 0.22f * s, 14, VkTint(kVkClayPot));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.48f * s, origin.z},
-                             0.20f * s, 0.29f * s, 0.18f * s, 14, VkTint(kVkClayPot));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.64f * s, origin.z},
-                             0.22f * s, 0.19f * s, 0.06f * s, 14, VkTint(kVkWoodLight));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.62f * s, origin.z},
-                             0.16f * s, 0.16f * s, 0.02f * s, 14, VkTint((Color){46, 56, 52, 255}));
+    float size=scale>0.1f?scale:1.0f;
+    Vector2 jar[]={{0.18f,0},{0.24f,0.09f},{0.29f,0.28f},{0.29f,0.42f},{0.21f,0.59f},{0.19f,0.64f},{0.22f,0.65f},{0.22f,0.70f},{0.165f,0.70f},{0.165f,0.57f}};
+    for(int i=0;i<10;++i){jar[i].x*=size;jar[i].y*=size;}
+    VkLathe(origin,jar,10,12,VK_TEX_COUNT,(Color){143,96,65,255},0);
+    if(!s_ctx.shadowPass){ const Vector2 water[]={{0.168f*size,0.573f*size},{0,0.573f*size}}; VkLathe(origin,water,2,12,VK_TEX_COUNT,(Color){47,59,53,255},0); }
 }
 
 void VillageKit_DrawFestivalFlag(Vector3 origin, float height, Color bannerColor, float phase)
@@ -1577,5 +1561,872 @@ void VillageKit_DrawSteppingStones(Vector3 start, Vector3 end, int count, unsign
         float sd = 0.42f + 0.18f * VkHash01(seed + (unsigned int)i * 97u);
         Color col = (i % 3 == 0) ? (Color){126, 130, 114, 255} : (Color){148, 144, 132, 255};
         VkBoxTex(p, cosY, sinY, 0.0f, -0.005f, 0.0f, sw, 0.048f, sd, VK_TEX_STONE, col);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Shared Texture Accessors & Low-Level Architectural Primitives
+// -----------------------------------------------------------------------------
+
+Texture2D VillageKit_GetTexture(VillageKitTexId id)
+{
+    if (!s_ready) VillageKit_Init();
+    if (id < 0 || id >= VK_TEX_COUNT) return (Texture2D){0};
+    return s_tex[id];
+}
+
+float VillageKit_GetArchTexMeters(VillageKitTexId id)
+{
+    if (id < 0 || id >= VK_TEX_COUNT) return 1.0f;
+    return kVkArchTexMeters[id];
+}
+
+static const Color kVkArchWood    = { 93,  65,  49, 255 };
+static const Color kVkArchWoodCut = {141, 106,  72, 255 };
+static const Color kVkArchWattle  = {153, 126,  86, 255 };
+static const Color kVkArchThatch  = {118, 115,  71, 255 };
+static const Color kVkArchStone   = {107, 111,  97, 255 };
+static const Color kVkArchBamboo  = {108, 128,  63, 255 };
+
+static float VkArchUnitHash(uint32_t value)
+{
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    value ^= value >> 16;
+    return (float)(value & 0xffffffu) / 16777216.0f;
+}
+
+static Color VkArchFaceTint(Color tint, Vector3 normal)
+{
+    Vector3 sunDir = s_ctx.sunDirection;
+    if (Vector3LengthSqr(sunDir) < 1e-6f) sunDir = (Vector3){0.4f, -0.8f, 0.4f};
+    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, sunDir));
+    const float weight = fminf(1.0f, 0.30f + s_ctx.directLight * 0.63f);
+    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse) * 0.35f);
+}
+
+Color VillageKit_FaceTint(Color tint, Vector3 normal)
+{
+    return VkArchFaceTint(tint, normal);
+}
+
+static void VkArchTexVert(Vector3 p, int axis, float inv, float offset)
+{
+    const float u = (axis == 1 ? p.z : p.x) * inv;
+    const float v = (axis == 2 ? p.z : p.y) * inv;
+    rlTexCoord2f(u + offset, v);
+    rlVertex3f(p.x, p.y, p.z);
+}
+
+void VillageKit_DrawTexBox(VillageKitTexId tex, float x, float y, float z, float w, float h, float d, Color tint)
+{
+    if (!s_ready) VillageKit_Init();
+    if (tex < 0 || tex >= VK_TEX_COUNT || !(w > 0 && h > 0 && d > 0)) return;
+    const float x0 = x - w * 0.5f, x1 = x + w * 0.5f, y0 = y, y1 = y + h, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    const float inv = 1.0f / kVkArchTexMeters[tex];
+    const float offset = (tex == VK_TEX_WALL) ? 0.71f * sinf(x * 2.14f + z * 3.29f) : 0.0f;
+    const Vector3 f[5][4] = {
+        {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}},
+        {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}},
+        {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}},
+        {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}},
+        {{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}},
+    };
+    static const int axes[5] = {0, 0, 1, 1, 2};
+    static const Vector3 normals[5] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}};
+    if (VillageBake_IsActive()) {
+        const Texture2D texObj = s_ctx.shadowPass ? (Texture2D){0} : s_tex[tex];
+        for (int i = 0; i < 5; ++i) {
+            Color c0 = WHITE, c1 = WHITE;
+            if (!s_ctx.shadowPass) {
+                const Color face = VkArchFaceTint(tint, normals[i]);
+                c1 = face;
+                c0 = (tex == VK_TEX_WALL && i != 4) ? ColorBrightness(face, -0.09f) : face;
+            }
+            const int axis = axes[i];
+            Vector2 uv[4];
+            for (int k = 0; k < 4; ++k) {
+                uv[k] = (Vector2){
+                    (axis == 1 ? f[i][k].z : f[i][k].x) * inv + offset,
+                    (axis == 2 ? f[i][k].z : f[i][k].y) * inv,
+                };
+            }
+            VillageBake_EmitQuad(texObj, c1.a < 255,
+                                 f[i][0], uv[0], c0, f[i][1], uv[1], c0,
+                                 f[i][2], uv[2], c1, f[i][3], uv[3], c1);
+        }
+        return;
+    }
+    rlCheckRenderBatchLimit(20);
+    rlSetTexture(s_ctx.shadowPass ? 0u : s_tex[tex].id);
+    rlBegin(RL_QUADS);
+    if (s_ctx.shadowPass) {
+        rlColor4ub(255,255,255,255);
+        for (int i = 0; i < 5; ++i)
+            for (int k = 0; k < 4; ++k)
+                rlVertex3f(f[i][k].x, f[i][k].y, f[i][k].z);
+    } else {
+        for (int i = 0; i < 5; ++i) {
+            const Color face = VkArchFaceTint(tint, normals[i]);
+            for (int k = 0; k < 4; ++k) {
+                const Color tone = (tex == VK_TEX_WALL && k < 2 && i != 4) ? ColorBrightness(face, -0.09f) : face;
+                rlColor4ub(tone.r, tone.g, tone.b, tone.a);
+                VkArchTexVert(f[i][k], axes[i], inv, offset);
+            }
+        }
+    }
+    rlEnd();
+    if (!s_ctx.shadowPass) rlSetTexture(0);
+}
+
+static void VkArchBox(float x, float y, float z, float w, float h, float d, Color color)
+{
+    int tex = -1;
+    if (ColorIsEqual(color, kVkArchWattle)) tex = VK_TEX_WALL;
+    else if (ColorIsEqual(color, kVkArchWood) || ColorIsEqual(color, kVkArchWoodCut)) tex = VK_TEX_PLANK;
+    if (tex >= 0 && s_tex[tex].id != 0) {
+        const Color base = (tex == VK_TEX_WALL) ? (Color){235, 226, 211, 255}
+                         : ColorIsEqual(color, kVkArchWoodCut) ? (Color){206, 181, 149, 255}
+                         : (Color){153, 124, 100, 255};
+        VillageKit_DrawTexBox((VillageKitTexId)tex, x, y, z, w, h, d, VkTint(base));
+        return;
+    }
+    VillageBake_EmitCube((Vector3){x, y + h * 0.5f, z}, w, h, d, VkTint(color));
+}
+
+static void VkArchPost(Vector3 a, Vector3 b, float bottom, float top, Color color)
+{
+    VillageBake_EmitCylinderEx(a, b, bottom, top, 7, VkTint(color));
+}
+
+void VillageKit_DrawFinishBox(VillageKitTexId tex, float x, float y, float z, float w, float h, float d,
+                              Color tint, Color fallback)
+{
+    if (!s_ready) VillageKit_Init();
+    if (tex >= 0 && tex < VK_TEX_COUNT && s_tex[tex].id)
+        VillageKit_DrawTexBox(tex, x, y, z, w, h, d, VkTint(tint));
+    else
+        VkArchBox(x, y, z, w, h, d, fallback);
+}
+
+void VillageKit_DrawStoneRun(float x0, float z0, float x1, float z1, float groundY)
+{
+    if (!s_ready) VillageKit_Init();
+    const float len = hypotf(x1 - x0, z1 - z0);
+    if (len < 0.2f) return;
+    const int n = (int)ceilf(len / 0.55f);
+    for (int i = 0; i < n; ++i) {
+        const float t = (i + 0.5f) / n;
+        const unsigned h = (unsigned)(i * 2654435761u + (uint32_t)(int32_t)(x0 * 31.0f) * 97u + (uint32_t)(int32_t)(z0 * 17.0f) * 193u);
+        const float jit = (float)(h % 100u) / 100.0f;
+        const float height = 0.22f + 0.12f * jit;
+        const float cell = len / n;
+        const bool alongX = fabsf(x1 - x0) > fabsf(z1 - z0);
+        const float cx = x0 + (x1 - x0) * t, cz = z0 + (z1 - z0) * t;
+        const float tone = -0.18f + 0.30f * (float)((h >> 8) % 100u) / 100.0f;
+        VkArchBox(cx, groundY - 0.04f, cz, alongX ? cell * 0.96f : 0.30f + 0.04f * jit, height + 0.04f,
+                  alongX ? 0.30f + 0.04f * jit : cell * 0.96f, ColorBrightness(kVkArchStone, tone));
+    }
+}
+
+void VillageKit_DrawPlinthRing(float x, float z, float w, float d, float groundY, float doorLeft, float doorRight)
+{
+    const float xm = x - w * 0.5f - 0.04f, xp = x + w * 0.5f + 0.04f;
+    const float zm = z - d * 0.5f - 0.04f, zp = z + d * 0.5f + 0.04f;
+    VillageKit_DrawStoneRun(xm, zm, xp, zm, groundY);
+    VillageKit_DrawStoneRun(xm, zm, xm, zp, groundY);
+    VillageKit_DrawStoneRun(xp, zm, xp, zp, groundY);
+    if (doorRight > doorLeft) {
+        VillageKit_DrawStoneRun(xm, zp, doorLeft, zp, groundY);
+        VillageKit_DrawStoneRun(doorRight, zp, xp, zp, groundY);
+    } else {
+        VillageKit_DrawStoneRun(xm, zp, xp, zp, groundY);
+    }
+}
+
+void VillageKit_DrawCornerPosts(float x, float z, float w, float d, float h, float groundY)
+{
+    if (!s_ready) VillageKit_Init();
+    const float xs[2] = {x - w * 0.5f, x + w * 0.5f}, zs[2] = {z - d * 0.5f, z + d * 0.5f};
+    for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 2; ++j) {
+            VkArchBox(xs[i], groundY, zs[j], 0.24f, h + 0.14f, 0.24f, kVkArchWood);
+            VkArchBox(xs[i], groundY + h + 0.14f, zs[j], 0.30f, 0.07f, 0.30f, kVkArchWoodCut);
+        }
+    }
+}
+
+void VillageKit_DrawWattleWall(float x, float z, float w, float d, float h, float groundY, MapSolidColliderSet *solids)
+{
+    if (!(w > 0 && d > 0 && h > 0)) return;
+    if (solids) {
+        MapProp_AddSolidCollider(solids, x, z, w * 0.5f, d * 0.5f, groundY + h, false);
+        return;
+    }
+    if (!s_ready) VillageKit_Init();
+
+    const bool alongX = w >= d;
+    const float span = alongX ? w : d;
+    const float thickness = alongX ? d : w;
+    const int bays = (int)ceilf(span / 2.65f);
+    const float bay = span / bays;
+    const float base = fminf(h * 0.25f, 0.27f);
+    const float head = fminf(h * 0.18f, 0.18f);
+    for (int i = 0; i < bays; ++i) {
+        const float offset = (i + 0.5f) * bay - span * 0.5f;
+        const float px = x + (alongX ? offset : 0.0f);
+        const float pz = z + (alongX ? 0.0f : offset);
+        const float variation = VkArchUnitHash((uint32_t)(int32_t)(x * 17.0f + z * 29.0f) + 31u * (uint32_t)i);
+        const Color clay = ColorLerp((Color){202, 198, 184, 255}, (Color){234, 231, 217, 255}, variation);
+        const float pw = alongX ? bay : thickness;
+        const float pd = alongX ? thickness : bay;
+        VillageKit_DrawFinishBox(VK_TEX_WALL, px, groundY + base, pz, pw, h - base - head, pd, clay, kVkArchWattle);
+    }
+    const float lower = thickness + 0.055f;
+    VkArchBox(x, groundY, z, alongX ? w : lower, base, alongX ? lower : d, kVkArchWood);
+    VkArchBox(x, groundY + h - head, z, alongX ? w : lower, head, alongX ? lower : d, kVkArchWoodCut);
+    for (int i = 0; i <= bays; ++i) {
+        const float t = bay * i - span * 0.5f;
+        const float post = (i == 0 || i == bays) ? 0.12f : 0.16f;
+        VkArchBox(x + (alongX ? t : 0.0f), groundY + base, z + (alongX ? 0.0f : t),
+                  alongX ? post : lower + 0.018f, h - base, alongX ? lower + 0.018f : post, kVkArchWood);
+    }
+}
+
+void VillageKit_DrawUtilityWalls(float x, float z, float w, float d, float h, float groundY)
+{
+    VillageKit_DrawWattleWall(x, z - d * 0.5f, w, 0.18f, h, groundY, NULL);
+    VillageKit_DrawWattleWall(x, z + d * 0.5f, w, 0.18f, h, groundY, NULL);
+    VillageKit_DrawWattleWall(x - w * 0.5f, z, 0.18f, d, h, groundY, NULL);
+    VillageKit_DrawWattleWall(x + w * 0.5f, z, 0.18f, d, h, groundY, NULL);
+    VillageKit_DrawPlinthRing(x, z, w, d, groundY, 0.0f, 0.0f);
+    VillageKit_DrawCornerPosts(x, z, w, d, h, groundY);
+}
+
+void VillageKit_DrawTimberColumn(float x, float base, float z, float top, float radius)
+{
+    if (!s_ready) VillageKit_Init();
+    const float pad = radius * 2.6f;
+    VillageKit_DrawFinishBox(VK_TEX_STONE, x, base, z, pad, 0.13f, pad, (Color){159, 157, 144, 255}, kVkArchStone);
+
+    const int sides = 12;
+    const float low = base + 0.12f, high = top - 0.10f;
+    const float circumference = 2.0f * PI * radius;
+    const Color timber = VkTint(s_tex[VK_TEX_PLANK].id ? (Color){168, 138, 111, 255} : kVkArchWood);
+    const float scale = 1.0f / kVkArchTexMeters[VK_TEX_PLANK];
+    const float lower = (high - low) * scale;
+    if (VillageBake_IsActive()) {
+        const Texture2D texObj = s_ctx.shadowPass ? (Texture2D){0} : s_tex[VK_TEX_PLANK];
+        for (int i = 0; i < sides; ++i) {
+            const float u0 = (float)i / sides, u1 = (float)(i + 1) / sides;
+            const Vector2 a = {cosf(2.0f * PI * u0), sinf(2.0f * PI * u0)};
+            const Vector2 b = {cosf(2.0f * PI * u1), sinf(2.0f * PI * u1)};
+            const Vector3 normal = Vector3Normalize((Vector3){a.x + b.x, 0, a.y + b.y});
+            const Color face = VkArchFaceTint(timber, normal);
+            const Color foot = ColorBrightness(face, -0.08f);
+            const float start = u0 * circumference * scale, end = u1 * circumference * scale;
+            VillageBake_EmitQuad(
+                texObj, false,
+                (Vector3){x + radius * a.x, low, z + radius * a.y}, (Vector2){start, lower}, foot,
+                (Vector3){x + radius * 0.81f * a.x, high, z + radius * 0.81f * a.y}, (Vector2){start, 0.0f}, face,
+                (Vector3){x + radius * 0.81f * b.x, high, z + radius * 0.81f * b.y}, (Vector2){end, 0.0f}, face,
+                (Vector3){x + radius * b.x, low, z + radius * b.y}, (Vector2){end, lower}, foot);
+        }
+        VkArchBox(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kVkArchWoodCut);
+        return;
+    }
+    rlCheckRenderBatchLimit(4 * sides);
+    if (!s_ctx.shadowPass) rlSetTexture(s_tex[VK_TEX_PLANK].id);
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < sides; ++i) {
+        const float u0 = (float)i / sides, u1 = (float)(i + 1) / sides;
+        const Vector2 a = {cosf(2.0f * PI * u0), sinf(2.0f * PI * u0)};
+        const Vector2 b = {cosf(2.0f * PI * u1), sinf(2.0f * PI * u1)};
+        const Vector3 normal = Vector3Normalize((Vector3){a.x + b.x, 0, a.y + b.y});
+        const Color face = VkArchFaceTint(timber, normal);
+        const float start = u0 * circumference * scale, end = u1 * circumference * scale;
+        const Color foot = ColorBrightness(face, -0.08f);
+        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
+        rlTexCoord2f(start, lower);
+        rlVertex3f(x + radius * a.x, low, z + radius * a.y);
+        rlColor4ub(face.r, face.g, face.b, face.a);
+        rlTexCoord2f(start, 0.0f);
+        rlVertex3f(x + radius * 0.81f * a.x, high, z + radius * 0.81f * a.y);
+        rlTexCoord2f(end, 0.0f);
+        rlVertex3f(x + radius * 0.81f * b.x, high, z + radius * 0.81f * b.y);
+        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
+        rlTexCoord2f(end, lower);
+        rlVertex3f(x + radius * b.x, low, z + radius * b.y);
+    }
+    rlEnd();
+    if (!s_ctx.shadowPass) rlSetTexture(0);
+    VkArchBox(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kVkArchWoodCut);
+}
+
+static Vector3 VkRoofPoint(VkRoofPatch patch, float u, float t, float lap)
+{
+    const Vector3 eave = Vector3Lerp(patch.a, patch.b, u);
+    const Vector3 ridge = Vector3Lerp(patch.topA, patch.topB, u);
+    Vector3 point = Vector3Lerp(eave, ridge, t);
+    const float end = 1.0f - 4.0f * u * (1.0f - u);
+    point.y += patch.pitchCurve * patch.rise * (t * t - t);
+    point.y += patch.cornerLift * end * end * (1.0f - t) * (1.0f - t);
+    point.y += lap * patch.courseDepth * (0.35f + 0.65f * 4.0f * u * (1.0f - u));
+    return point;
+}
+
+static int VkRoofCols(VkRoofPatch patch, bool near)
+{
+    // The surface is curved across U only at the lifted corners. Texture supplies
+    // the fine courses; geometry samples the actual silhouette instead.
+    if (!near) return patch.cornerLift > 0.12f ? 4 : 2;
+    return patch.cornerLift > 0.12f ? 6 : (patch.courseDepth == 0.0f ? 2 : 4);
+}
+
+static void VkRoofFace(VkRoofPatch patch, VillageKitTexId tex, Color tint, bool near, float underside)
+{
+    const float width = Vector3Distance(patch.a, patch.b);
+    if (!(width > 1e-5f)) return;
+    const float inv = 1.0f / kVkArchTexMeters[tex];
+    const Vector3 axis=Vector3Scale(Vector3Subtract(patch.b,patch.a),1.0f/width);
+    const float slope = Vector3Distance(Vector3Lerp(patch.a,patch.b,0.5f),Vector3Lerp(patch.topA,patch.topB,0.5f));
+    const int cols = VkRoofCols(patch,near);
+    const int rows = (int)Clamp((float)patch.rows,1.0f,24.0f);
+    const bool shadow = s_ctx.shadowPass;
+    const Texture2D texture = shadow ? (Texture2D){0} : s_tex[tex];
+    Vector3 grid[2][7]; Vector2 uv[2][7];
+    for (int row=0; row<=rows; ++row) {
+        int cur=row&1, prev=cur^1;
+        float t=(float)row/rows;
+        float lap=(row==0 || row==rows) ? 0.0f : (row%2==0?0.35f:1.0f);
+        for (int col=0; col<=cols; ++col) {
+            float u=(float)col/cols;
+            grid[cur][col]=VkRoofPoint(patch,u,t,lap*4.0f*u*(1.0f-u));
+            grid[cur][col].y-=underside;
+            // Project the roof width onto the eave axis to avoid a stretched hip apex.
+            uv[cur][col]=(Vector2){Vector3DotProduct(Vector3Subtract(grid[cur][col],patch.a),axis)*inv,(1.0f-t)*slope*inv};
+        }
+        if (!row) continue;
+        Color tone=shadow?WHITE:ColorBrightness(tint,(VkArchUnitHash((uint32_t)row+430u)-0.5f)*(near?0.055f:0.025f));
+        if (!s_bake.active) { rlCheckRenderBatchLimit(cols*6); rlSetTexture(texture.id); rlBegin(RL_TRIANGLES); rlColor4ub(tone.r,tone.g,tone.b,tone.a); }
+        for (int col=0;col<cols;++col) {
+            Vector3 a=grid[prev][col], b=grid[prev][col+1], c=grid[cur][col+1], d=grid[cur][col];
+            Vector2 ta=uv[prev][col], tb=uv[prev][col+1], tc=uv[cur][col+1], td=uv[cur][col];
+            if (underside>0) { Vector3 tmp=a;a=d;d=tmp;tmp=b;b=c;c=tmp; Vector2 v=ta;ta=td;td=v;v=tb;tb=tc;tc=v; }
+            const bool first=Vector3DistanceSqr(a,b)>=1e-10f, second=Vector3DistanceSqr(c,d)>=1e-10f;
+            if (s_bake.active) {
+                if(first && second) VillageBake_EmitQuad(texture,false,a,ta,tone,b,tb,tone,c,tc,tone,d,td,tone);
+                else if(first) VillageBake_EmitTri(texture,false,a,ta,tone,b,tb,tone,c,tc,tone);
+                else if(second) VillageBake_EmitTri(texture,false,a,ta,tone,c,tc,tone,d,td,tone);
+            } else {
+                const Vector3 pts[6]={a,b,c,a,c,d}; const Vector2 uvv[6]={ta,tb,tc,ta,tc,td};
+                Vector3 normal=Vector3Normalize(Vector3CrossProduct(Vector3Subtract(first?b:c,a),Vector3Subtract(first?c:d,a)));
+                rlNormal3f(normal.x,normal.y,normal.z);
+                for(int k=0;k<6;++k){ if((k<3&&!first)||(k>=3&&!second)) continue; rlTexCoord2f(uvv[k].x,uvv[k].y); rlVertex3f(pts[k].x,pts[k].y,pts[k].z); }
+            }
+        }
+        if(!s_bake.active){rlEnd();rlSetTexture(0);}
+    }
+}
+
+static void VkRoofEave(VkRoofPatch patch, VillageKitTexId tex, float thickness, Color tint, bool near)
+{
+    const float width = Vector3Distance(patch.a, patch.b);
+    if (!(width > 1e-5f) || !(thickness > 0)) return;
+    const int count = VkRoofCols(patch, near);
+    const float scale = 1.0f / kVkArchTexMeters[tex];
+    if (VillageBake_IsActive()) {
+        const Texture2D texObj = s_ctx.shadowPass ? (Texture2D){0} : s_tex[tex];
+        for (int i = 0; i < count; ++i) {
+            const float u = (float)i / count, next = (float)(i + 1) / count;
+            Vector3 a = VkRoofPoint(patch, u, 0.0f, 0.0f);
+            Vector3 b = VkRoofPoint(patch, next, 0.0f, 0.0f);
+            Vector3 aLow = {a.x, a.y - thickness, a.z};
+            Vector3 bLow = {b.x, b.y - thickness, b.z};
+            VillageBake_EmitQuad(
+                texObj, false,
+                b, (Vector2){next * width * scale, 0.0f}, tint,
+                a, (Vector2){u * width * scale, 0.0f}, tint,
+                aLow, (Vector2){u * width * scale, thickness * scale}, tint,
+                bLow, (Vector2){next * width * scale, thickness * scale}, tint);
+        }
+        return;
+    }
+    rlCheckRenderBatchLimit(4 * count);
+    if (!s_ctx.shadowPass) rlSetTexture(s_tex[tex].id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    for (int i = 0; i < count; ++i) {
+        const float u = (float)i / count, next = (float)(i + 1) / count;
+        Vector3 a = VkRoofPoint(patch, u, 0.0f, 0.0f);
+        Vector3 b = VkRoofPoint(patch, next, 0.0f, 0.0f);
+        rlTexCoord2f(next * width * scale, 0.0f); rlVertex3f(b.x, b.y, b.z);
+        rlTexCoord2f(u * width * scale, 0.0f);    rlVertex3f(a.x, a.y, a.z);
+        a.y -= thickness;
+        b.y -= thickness;
+        rlTexCoord2f(u * width * scale, thickness * scale);    rlVertex3f(a.x, a.y, a.z);
+        rlTexCoord2f(next * width * scale, thickness * scale); rlVertex3f(b.x, b.y, b.z);
+    }
+    rlEnd();
+    if (!s_ctx.shadowPass) rlSetTexture(0);
+}
+
+void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, float rise,
+                               VillageHipRoofStyle style, Vector3 eye)
+{
+    if (!s_ready) VillageKit_Init();
+    if (!(w > 0 && d > 0 && rise > 0)) return;
+    const bool near = VillageBake_IsActive() ? true
+                    : (Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 95.0f * 95.0f);
+    const bool home = (style == VK_HIP_ROOF_HOME);
+    const bool thatch = (style == VK_HIP_ROOF_THATCH || home);
+    const VillageKitTexId tex = thatch ? VK_TEX_THATCH : VK_TEX_TILE;
+    const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
+    const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
+    const float hip = w * (style == VK_HIP_ROOF_DINH ? 0.36f : home ? 0.45f : 0.39f);
+    const float lift = style == VK_HIP_ROOF_DINH ? 0.46f : thatch ? 0.035f : 0.10f;
+    const float curve = style == VK_HIP_ROOF_DINH ? 0.50f : home ? -0.46f : thatch ? -0.22f : 0.24f;
+    const float thickness = home ? 0.29f : thatch ? 0.23f : 0.13f;
+    const Vector3 ridgeL = {x - hip, y + rise, z}, ridgeR = {x + hip, y + rise, z};
+    const Vector3 corners[] = {
+        {x - w * 0.5f, y, z + d * 0.5f}, {x + w * 0.5f, y, z + d * 0.5f},
+        {x + w * 0.5f, y, z - d * 0.5f}, {x - w * 0.5f, y, z - d * 0.5f},
+    };
+    const Vector3 ridges[] = {ridgeL, ridgeR, ridgeR, ridgeL};
+    for (int side = 0; side < 4; ++side) {
+        const int next = (side + 1) % 4;
+        const VkRoofPatch patch = {corners[side], corners[next], ridges[side], ridges[next],
+                                   rise, lift, curve, near ? (thatch ? 0.065f : 0.028f) : 0.0f, near ? 12 : 5};
+        const Color surface = s_tex[tex].id ? base : thatch ? kVkArchThatch : ridgeColor;
+        const float shade = side == 0 ? 0.0f : side == 2 ? -0.19f : -0.10f;
+        VkRoofFace(patch, tex, VkTint(ColorBrightness(surface, shade)), near, 0.0f);
+        if (!s_ctx.shadowPass && (VillageBake_IsActive() || eye.y <= y + rise) && near)
+            VkRoofFace(patch, VK_TEX_PLANK, VkTint((Color){118, 97, 78, 255}), near, thickness);
+        VkRoofEave(patch, tex, thickness, VkTint(ColorBrightness(surface, shade - 0.21f)), near);
+        if (style == VK_HIP_ROOF_DINH) {
+            Vector3 a = VkRoofPoint(patch, 0.0f, 0.0f, 0.0f);
+            for (int i = 1; i <= patch.rows; ++i) {
+                const Vector3 b = VkRoofPoint(patch, 0.0f, (float)i / patch.rows, 0.0f);
+                VkArchPost(a, b, 0.080f, 0.075f, ridgeColor);
+                a = b;
+            }
+        }
+        if (near && (side == 0 || side == 2)) {
+            const int rafters = (int)Clamp(ceilf(w / 0.76f),1.0f,48.0f);
+            for (int i = 1; i < rafters; ++i) {
+                Vector3 tail = VkRoofPoint(patch, (float)i / rafters, 0.035f, 0.0f);
+                VkArchBox(tail.x, tail.y - thickness - 0.13f, tail.z, 0.10f, 0.14f, 0.44f, kVkArchWoodCut);
+            }
+        }
+    }
+    const int caps = !thatch && near ? (int)Clamp(ceilf(2.0f * hip / 1.25f),1.0f,24.0f) : 1;
+    for (int i = 0; i < caps; ++i) {
+        Vector3 a = Vector3Lerp(ridgeL, ridgeR, (float)i / caps);
+        Vector3 b = Vector3Lerp(ridgeL, ridgeR, (float)(i + 1) / caps);
+        b.x += i + 1 < caps ? 0.018f : 0.0f;
+        VkArchPost(a, b, thatch ? 0.12f : 0.13f, thatch ? 0.12f : 0.11f, ridgeColor);
+    }
+    if (style == VK_HIP_ROOF_DINH) {
+        for (int side = -1; side <= 1; side += 2) {
+            const float end = x + side * hip;
+            const Vector3 a = {end, y + rise, z};
+            const Vector3 b = {end + side * 0.28f, y + rise + 0.04f, z};
+            const Vector3 c = {end + side * 0.48f, y + rise + 0.19f, z};
+            VkArchPost(a, b, 0.15f, 0.11f, ridgeColor);
+            VkArchPost(b, c, 0.11f, 0.055f, ridgeColor);
+        }
+    }
+}
+
+void VillageKit_DrawRoofAwning(Vector3 eaveLeft, Vector3 eaveRight, Vector3 ridgeLeft, Vector3 ridgeRight,
+                               float cornerLift, float pitchCurve, float courseDepth, int rows,
+                               VillageKitTexId tex, float thickness, Color surfaceTint, Color fallbackColor,
+                               Vector3 eye)
+{
+    if (!s_ready) VillageKit_Init();
+    if (tex < 0 || tex >= VK_TEX_COUNT) tex = VK_TEX_TILE;
+    const Vector3 mid = Vector3Lerp(eaveLeft, eaveRight, 0.5f);
+    const float rise = ridgeLeft.y - eaveLeft.y;
+    const VkRoofPatch patch = {eaveLeft, eaveRight, ridgeLeft, ridgeRight,
+                               rise, cornerLift, pitchCurve, courseDepth, rows > 0 ? rows : 7};
+    const bool near = VillageBake_IsActive() ? true : (Vector3DistanceSqr(eye, mid) < 95.0f * 95.0f);
+    const Color surface = s_tex[tex].id ? surfaceTint : fallbackColor;
+    VkRoofFace(patch, tex, VkTint(surface), near, 0.0f);
+    VkRoofEave(patch, tex, thickness, VkTint(ColorBrightness(surface, -0.20f)), near);
+    if (!s_ctx.shadowPass && (VillageBake_IsActive() || eye.y < eaveLeft.y + 0.43f))
+        VkRoofFace(patch, VK_TEX_PLANK, VkTint((Color){108, 91, 73, 255}), near, thickness);
+}
+
+bool VillageKit_PointInsideHall(const VillageHallSpec *hall, Vector3 pos)
+{
+    if (!hall) return false;
+    return fabsf(pos.x - hall->x) < hall->width * 0.5f + 0.9f &&
+           fabsf(pos.z - hall->z) < hall->depth * 0.5f + 1.0f;
+}
+
+void VillageKit_AddWalkableHallSolids(MapSolidColliderSet *solids, const VillageHallSpec *hall)
+{
+    if (!solids || !hall) return;
+    const float xm = hall->x - hall->width * 0.5f;
+    const float xp = hall->x + hall->width * 0.5f;
+    const float zm = hall->z - hall->depth * 0.5f;
+    const float zp = hall->z + hall->depth * 0.5f;
+    const float doorLeft = hall->doorX - hall->doorWidth * 0.5f;
+    const float doorRight = hall->doorX + hall->doorWidth * 0.5f;
+    VillageKit_DrawWattleWall(xm, hall->z, 0.18f, hall->depth, hall->wallHeight, hall->groundY, solids);
+    VillageKit_DrawWattleWall(xp, hall->z, 0.18f, hall->depth, hall->wallHeight, hall->groundY, solids);
+    VillageKit_DrawWattleWall((xm + doorLeft) * 0.5f, zp, doorLeft - xm, 0.18f, hall->wallHeight, hall->groundY, solids);
+    VillageKit_DrawWattleWall((xp + doorRight) * 0.5f, zp, xp - doorRight, 0.18f, hall->wallHeight, hall->groundY, solids);
+    VillageKit_DrawWattleWall(hall->x, zm, hall->width, 0.18f, hall->wallHeight, hall->groundY, solids);
+}
+
+void VillageKit_DrawWalkableHall(const VillageHallSpec *hall, bool cutaway, Vector3 eye,
+                                 VillageHallOpeningFn openingOverride, void *openingCtx)
+{
+    if (!hall) return;
+    if (!s_ready) VillageKit_Init();
+    const float gy = hall->groundY;
+    const float xm = hall->x - hall->width * 0.5f;
+    const float xp = hall->x + hall->width * 0.5f;
+    const float zm = hall->z - hall->depth * 0.5f;
+    const float zp = hall->z + hall->depth * 0.5f;
+    const float doorLeft = hall->doorX - hall->doorWidth * 0.5f;
+    const float doorRight = hall->doorX + hall->doorWidth * 0.5f;
+    const bool open = !s_ctx.shadowPass && cutaway;
+    const float lowWall = open ? 0.74f : hall->wallHeight;
+
+    VillageKit_DrawFinishBox(VK_TEX_PLANK, hall->x, gy - 0.04f, hall->z, hall->width, 0.08f, hall->depth,
+                             (Color){161, 137, 114, 255}, kVkArchWoodCut);
+    VillageKit_DrawWattleWall(xm, hall->z, 0.18f, hall->depth, hall->wallHeight, gy, NULL);
+    VillageKit_DrawWattleWall(xp, hall->z, 0.18f, hall->depth, lowWall, gy, NULL);
+    VillageKit_DrawWattleWall((xm + doorLeft) * 0.5f, zp, doorLeft - xm, 0.18f, lowWall, gy, NULL);
+    VillageKit_DrawWattleWall((xp + doorRight) * 0.5f, zp, xp - doorRight, 0.18f, lowWall, gy, NULL);
+
+    if (hall->windowWidth > 0.0f) {
+        const float left = hall->windowX - hall->windowWidth * 0.5f;
+        const float right = hall->windowX + hall->windowWidth * 0.5f;
+        VillageKit_DrawWattleWall((xm + left) * 0.5f, zm, left - xm, 0.18f, hall->wallHeight, gy, NULL);
+        VillageKit_DrawWattleWall((xp + right) * 0.5f, zm, xp - right, 0.18f, hall->wallHeight, gy, NULL);
+        VillageKit_DrawWattleWall(hall->windowX, zm, hall->windowWidth, 0.18f, 0.94f, gy, NULL);
+        VkArchBox(hall->windowX, gy + 1.97f, zm, hall->windowWidth + 0.24f, hall->wallHeight - 1.97f, 0.18f, kVkArchWattle);
+        VkArchBox(hall->windowX, gy + 0.94f, zm, hall->windowWidth + 0.23f, 0.10f, 0.42f, kVkArchWood);
+        VkArchBox(left - 0.13f, gy + 1.04f, zm - 0.08f, 0.20f, 0.91f, 0.22f, kVkArchWoodCut);
+        VkArchBox(right + 0.08f, gy + 0.94f, zm, 0.14f, 1.12f, 0.27f, kVkArchWood);
+        VkArchBox(hall->windowX, gy + 1.97f, zm, hall->windowWidth + 0.36f, 0.13f, 0.28f, kVkArchWoodCut);
+        const bool drewShutter = !open && openingOverride &&
+            openingOverride(true, (Vector3){hall->windowX, gy + 0.94f, zm - 0.04f}, 180.0f,
+                            (Vector3){hall->windowWidth / 2.7f, 1.0f, 1.0f}, openingCtx);
+        if (!open && !drewShutter) {
+            const float hinge = gy + 1.98f;
+            if (VillageBake_IsActive()) {
+                const Matrix m = MatrixMultiply(MatrixRotateX(59.0f * DEG2RAD),
+                                                MatrixTranslate(hall->windowX, hinge, zm - 0.15f));
+                VillageBake_SetTransform(m);
+                VillageKit_DrawFinishBox(VK_TEX_BAMBOO, 0, -1.0f, 0, hall->windowWidth, 1.0f, 0.055f,
+                                         (Color){215, 197, 150, 255}, kVkArchBamboo);
+                VkArchBox(0, -1.0f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kVkArchWoodCut);
+                VkArchBox(0, -0.075f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kVkArchWoodCut);
+                VillageBake_ClearTransform();
+            } else {
+                rlPushMatrix();
+                rlTranslatef(hall->windowX, hinge, zm - 0.15f);
+                rlRotatef(59.0f, 1, 0, 0);
+                VillageKit_DrawFinishBox(VK_TEX_BAMBOO, 0, -1.0f, 0, hall->windowWidth, 1.0f, 0.055f,
+                                         (Color){215, 197, 150, 255}, kVkArchBamboo);
+                VkArchBox(0, -1.0f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kVkArchWoodCut);
+                VkArchBox(0, -0.075f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kVkArchWoodCut);
+                rlPopMatrix();
+            }
+            VkArchPost((Vector3){right - 0.16f, gy + 1.04f, zm - 0.17f},
+                       (Vector3){right - 0.16f, hinge - 0.51f, zm - 0.98f}, 0.027f, 0.027f, kVkArchBamboo);
+        }
+    } else {
+        VillageKit_DrawWattleWall(hall->x, zm, hall->width, 0.18f, hall->wallHeight, gy, NULL);
+    }
+
+    VillageKit_DrawPlinthRing(hall->x, hall->z, hall->width, hall->depth, gy, doorLeft, doorRight);
+    VillageKit_DrawCornerPosts(hall->x, hall->z, hall->width, hall->depth, hall->wallHeight, gy);
+    VkArchBox(doorLeft - 0.07f, gy, zp, 0.16f, 2.15f, 0.24f, kVkArchWood);
+    VkArchBox(doorRight + 0.07f, gy, zp, 0.16f, 2.15f, 0.24f, kVkArchWood);
+    VkArchBox(hall->doorX, gy + 2.12f, zp, hall->doorWidth + 0.34f, 0.15f, 0.26f, kVkArchWoodCut);
+    VkArchBox(hall->doorX, gy - 0.03f, zp + 0.06f, hall->doorWidth + 0.2f, 0.10f, 0.50f, ColorBrightness(kVkArchStone, 0.1f));
+    if (!open) {
+        const bool drewDoor = openingOverride &&
+            openingOverride(false, (Vector3){doorLeft + 0.05f, gy, zp - 0.12f - hall->doorWidth * 0.5f}, 90.0f,
+                            (Vector3){hall->doorWidth / 1.65f, 1.0f, 1.0f}, openingCtx);
+        if (!drewDoor) {
+            const float edge = doorLeft + 0.095f;
+            const float center = zp - hall->doorWidth * 0.46f;
+            VkArchBox(edge, gy + 0.05f, center, 0.095f, 2.02f, hall->doorWidth * 0.86f, kVkArchWoodCut);
+            for (int i = 0; i < 2; ++i)
+                VkArchBox(edge + 0.06f, gy + 0.43f + i * 1.13f, center,
+                          0.075f, 0.11f, hall->doorWidth * 0.80f, kVkArchWood);
+        }
+        VkArchBox(hall->doorX, gy + 2.15f, zp, hall->doorWidth + 0.23f, hall->wallHeight - 2.15f, 0.18f, kVkArchWood);
+        VillageKit_DrawHippedRoof(hall->x, gy + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f,
+                                  hall->tiled ? 1.84f : 2.13f, hall->tiled ? VK_HIP_ROOF_CLAY : VK_HIP_ROOF_HOME, eye);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Baked Village Scene Manager
+// -----------------------------------------------------------------------------
+
+static bool VkSceneKeyEquals(const VillageSceneBakeKey *a, const VillageSceneBakeKey *b)
+{
+    return a->phase == b->phase &&
+           a->propTint.r == b->propTint.r &&
+           a->propTint.g == b->propTint.g &&
+           a->propTint.b == b->propTint.b &&
+           a->propTint.a == b->propTint.a &&
+           a->sunX == b->sunX &&
+           a->sunY == b->sunY &&
+           a->sunZ == b->sunZ &&
+           a->directQ == b->directQ &&
+           a->nightQ == b->nightQ &&
+           a->variantTag == b->variantTag;
+}
+
+bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int groupCount)
+{
+    if (!scene || !groups || groupCount <= 0 || (unsigned int)groupCount > UINT_MAX / sizeof(VillageBakedGroup)) return false;
+    VillageScene_Unload(scene);
+    scene->groups = groups;
+    scene->groupCount = groupCount;
+    scene->baked = (VillageBakedGroup *)MemAlloc((unsigned int)groupCount * sizeof(VillageBakedGroup));
+    if (scene->baked) memset(scene->baked,0,(size_t)groupCount*sizeof(*scene->baked));
+    scene->keys = (VillageSceneBakeKey *)MemAlloc((unsigned int)groupCount * sizeof(VillageSceneBakeKey));
+    scene->visOrder = (int *)MemAlloc((unsigned int)groupCount * sizeof(int));
+    scene->visDist = (float *)MemAlloc((unsigned int)groupCount * sizeof(float));
+    if (!scene->baked || !scene->keys || !scene->visOrder || !scene->visDist) {
+        VillageScene_Unload(scene);
+        return false;
+    }
+    memset(scene->keys,0,(size_t)groupCount*sizeof(*scene->keys));
+    scene->lightingRebakeBudget = 2;
+    return true;
+}
+
+void VillageScene_Unload(VillageScene *scene)
+{
+    if (!scene) return;
+    if (scene->baked) {
+        for (int i = 0; i < scene->groupCount; ++i)
+            VillageBake_Unload(&scene->baked[i]);
+        MemFree(scene->baked);
+    }
+    if (scene->keys) MemFree(scene->keys);
+    if (scene->visOrder) MemFree(scene->visOrder);
+    if (scene->visDist) MemFree(scene->visDist);
+    memset(scene, 0, sizeof(*scene));
+}
+
+void VillageScene_Sync(VillageScene *scene, const MapLightingController *lighting,
+                       uint64_t (*variantFn)(int groupIndex, void *ctx), void *variantCtx,
+                       void (*beforeGroupBake)(bool shadowPass, void *ctx), void *bakeCtx)
+{
+    if (!scene || !scene->groups || !scene->baked || !scene->keys || !lighting || scene->groupCount<=0) return;
+    const Color tint=lighting->current.propTint;
+    const VillageSceneBakeKey baseKey = {
+        .phase = lighting->currentPhase,
+        .propTint = {tint.r/8,tint.g/8,tint.b/8,tint.a/8},
+        .sunX = (int)roundf(Clamp(lighting->current.sunDirection.x,-1,1)*16),
+        .sunY = (int)roundf(Clamp(lighting->current.sunDirection.y,-1,1)*16),
+        .sunZ = (int)roundf(Clamp(lighting->current.sunDirection.z,-1,1)*16),
+        .directQ = (int)roundf(Clamp(lighting->current.direct,0,1)*12),
+        // Separate the original lantern switch at night > 0.35.
+        .nightQ = (int)roundf(Clamp(lighting->current.night,0,1)*16)*2 + (lighting->current.night>0.35f),
+        .variantTag = 0,
+    };
+    const int count=scene->groupCount;
+    int budget=scene->lightingRebakeBudget;
+    const bool unlimited=budget<=0;
+    const int start=scene->rebakeCursor>=0 && scene->rebakeCursor<count ? scene->rebakeCursor : 0;
+    int next=(start+1)%count;
+    bool touched=false;
+    for(int n=0;n<count;++n){
+        const int i=(int)(((unsigned int)start+(unsigned int)n)%(unsigned int)count);
+        VillageBakedGroup *bg=&scene->baked[i];
+        VillageSceneBakeKey want=baseKey;
+        if(variantFn) want.variantTag=variantFn(i,variantCtx);
+        if(!bg->shadowReady || bg->shadowVariantTag!=want.variantTag){
+            if(beforeGroupBake) beforeGroupBake(true,bakeCtx);
+            VillageBake_Begin(true);
+            if(scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+            if(VkBakeEndChecked(bg)) bg->shadowVariantTag=want.variantTag;
+        }
+        const bool urgent=!bg->opaqueReady || scene->keys[i].variantTag!=want.variantTag;
+        if(!urgent && VkSceneKeyEquals(&want,&scene->keys[i])) continue;
+        if(!urgent && !unlimited && budget<=0) continue;
+        if(beforeGroupBake) beforeGroupBake(false,bakeCtx);
+        VillageBake_Begin(false);
+        if(scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+        if(VkBakeEndChecked(bg)) scene->keys[i]=want;
+        if(!urgent && !unlimited) { --budget; next=(i+1)%count; touched=true; }
+    }
+    scene->rebakeCursor=touched?next:(start+1)%count;
+}
+
+void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
+                             const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked)
+{
+    if (!scene || !scene->groups || !surfaceState) return;
+    scene->visCount = 0;
+    scene->anyAlphaApron = false;
+    scene->anyDynamic = false;
+    if (!useBaked || staticShader.shader.id == 0) return;
+
+    for (int i = 0; i < scene->groupCount; ++i) {
+        if (!MapProp_IsBoxVisible(scene->groups[i].bounds)) continue;
+        const Vector3 c = Vector3Scale(Vector3Add(scene->groups[i].bounds.min, scene->groups[i].bounds.max), 0.5f);
+        const float d2 = Vector3DistanceSqr(eye, c);
+        int pos = scene->visCount++;
+        while (pos > 0 && scene->visDist[pos - 1] > d2) {
+            scene->visDist[pos] = scene->visDist[pos - 1];
+            scene->visOrder[pos] = scene->visOrder[pos - 1];
+            pos--;
+        }
+        scene->visDist[pos] = d2;
+        scene->visOrder[pos] = i;
+        if (scene->groups[i].drawDynamic) scene->anyDynamic = true;
+        if (scene->baked[i].opaqueReady) {
+            for (int b = 0; b < scene->baked[i].bucketCount; ++b) {
+                if (scene->baked[i].buckets[b].alphaBlended) scene->anyAlphaApron = true;
+            }
+        }
+    }
+
+    if (scene->visCount <= 0) return;
+    const bool useLamp = (surfaceState->night > 0.0f);
+    MapSurface_Begin(staticShader, surfaceState, debugView, false);
+    if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
+    MaterialMap maps[12] = {0};
+    Material mat = {.shader = staticShader.shader, .maps = maps};
+    maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+    MapShadow_AttachMaterial(&mat);
+    const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
+    maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
+    for (int v = 0; v < scene->visCount; ++v) {
+        const int i = scene->visOrder[v];
+        if (!scene->baked[i].opaqueReady) continue;
+        if (useLamp) {
+            rlEnableShader(staticShader.shader.id);
+            MapSurface_SetLamp(staticShader, scene->groups[i].lamp);
+        }
+        const VillageBakedGroup *bg = &scene->baked[i];
+        for (int b = 0; b < bg->bucketCount; ++b) {
+            if (bg->buckets[b].alphaBlended) continue;
+            maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
+            DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
+        }
+    }
+    EndShaderMode();
+}
+
+void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader staticShader,
+                                        MapSurfaceShader batchShader,
+                                        const MapSurfaceLightingState *surfaceState,
+                                        int debugView, bool useBaked)
+{
+    if (!scene || !scene->groups || !surfaceState) return;
+    if (useBaked && staticShader.shader.id != 0) {
+        const bool useLamp = (surfaceState->night > 0.0f);
+        if (scene->anyAlphaApron) {
+            MapSurface_Begin(staticShader, surfaceState, debugView, false);
+            if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
+            MaterialMap maps[12] = {0};
+            Material mat = {.shader = staticShader.shader, .maps = maps};
+            maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+            MapShadow_AttachMaterial(&mat);
+            const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
+            maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
+            for (int v = scene->visCount-1; v >= 0; --v) {
+                const int i = scene->visOrder[v];
+                if (!scene->baked[i].opaqueReady) continue;
+                const VillageBakedGroup *bg = &scene->baked[i];
+                bool lampSet=false;
+                for (int b = 0; b < bg->bucketCount; ++b) {
+                    if (!bg->buckets[b].alphaBlended) continue;
+                    if (useLamp && !lampSet) {
+                        lampSet=true;
+                        rlEnableShader(staticShader.shader.id);
+                        MapSurface_SetLamp(staticShader, scene->groups[i].lamp);
+                    }
+                    maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
+                    DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
+                }
+            }
+            EndShaderMode();
+        }
+        if (scene->anyDynamic) {
+            MapSurface_Begin(batchShader, surfaceState, debugView, true);
+            if (!useLamp) MapSurface_SetLamp(batchShader, (Vector4){0, 0, 0, 0});
+            for (int v = 0; v < scene->visCount; ++v) {
+                const int i = scene->visOrder[v];
+                if (!scene->baked[i].opaqueReady || !scene->groups[i].drawDynamic) continue;
+                if (useLamp) { rlDrawRenderBatchActive(); MapSurface_SetLamp(batchShader, scene->groups[i].lamp); }
+                scene->groups[i].drawDynamic(scene->groups[i].user);
+            }
+            if (batchShader.shader.id) EndShaderMode();
+        }
+        // Allocation failure on the initial bake must not make a village disappear.
+        for(int v=0;v<scene->visCount;++v){
+            int i=scene->visOrder[v];
+            if(scene->baked[i].opaqueReady || !scene->groups[i].drawStatic) continue;
+            MapSurface_Begin(batchShader,surfaceState,debugView,true);
+            MapSurface_SetLamp(batchShader,scene->groups[i].lamp);
+            scene->groups[i].drawStatic(scene->groups[i].user);
+            if(batchShader.shader.id) EndShaderMode();
+        }
+        return;
+    }
+
+    for (int i = 0; i < scene->groupCount; ++i) {
+        if (!MapProp_IsBoxVisible(scene->groups[i].bounds)) continue;
+        MapSurface_Begin(batchShader, surfaceState, debugView, true);
+        MapSurface_SetLamp(batchShader, scene->groups[i].lamp);
+        if (scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+        if (batchShader.shader.id) EndShaderMode();
+    }
+}
+
+void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
+                                    bool staticPass, Matrix lightVP, bool useBaked)
+{
+    if (!scene || !scene->groups || depthShader.id == 0) return;
+    if (useBaked && scene->baked) {
+        MaterialMap depthMaps[12] = {0};
+        Material depthMat = {.shader = depthShader, .maps = depthMaps};
+        bool anyDyn = false;
+        for (int i = 0; i < scene->groupCount; ++i) {
+            const bool inLight = staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds, lightVP);
+            if (!inLight) continue;
+            if (scene->baked[i].shadowReady && scene->baked[i].shadowMesh.vertexCount > 0)
+                DrawMesh(scene->baked[i].shadowMesh, depthMat, MatrixIdentity());
+            if (scene->groups[i].drawDynamic) anyDyn = true;
+        }
+        bool missing=false;
+        for(int i=0;i<scene->groupCount;++i) if(!scene->baked[i].shadowReady && scene->groups[i].drawStatic && (staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds,lightVP))) { missing=true; break; }
+        if (anyDyn || missing) {
+            BeginShaderMode(depthShader);
+            for (int i = 0; i < scene->groupCount; ++i) {
+                if (!(staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds, lightVP))) continue;
+                if(!scene->baked[i].shadowReady && scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+                else if(scene->groups[i].drawDynamic) scene->groups[i].drawDynamic(scene->groups[i].user);
+            }
+            EndShaderMode();
+        }
+    } else {
+        BeginShaderMode(depthShader);
+        for (int i = 0; i < scene->groupCount; ++i) {
+            if (staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds, lightVP)) {
+                if (scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+            }
+        }
+        EndShaderMode();
     }
 }

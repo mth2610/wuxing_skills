@@ -13,6 +13,19 @@
 #include "maps/toolkit/map_props.h"
 #include "raylib.h"
 #include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    VK_TEX_WALL = 0,
+    VK_TEX_THATCH,
+    VK_TEX_TILE,
+    VK_TEX_PLANK,
+    VK_TEX_MAT,
+    VK_TEX_EARTH,
+    VK_TEX_STONE,
+    VK_TEX_BAMBOO,
+    VK_TEX_COUNT
+} VillageKitTexId;
 
 typedef enum {
     VK_ROOF_THATCH = 0,     // Layered rural palm/straw thatch
@@ -31,10 +44,12 @@ typedef enum {
 } VillagePavingStyle;
 
 typedef struct {
-    Color propTint;         // Current lighting phase tint (e.g. s_lighting.current.propTint)
-    float nightFactor;      // 0.0 (day) .. 1.0 (night) — drives warm window & lamp glow
-    float timeSec;          // Elapsed map time — drives banner sway, skiff bobbing, lotus drift
-    bool  shadowPass;       // True during depth-only shadow caster pass (skips flat ground decals)
+    Color   propTint;       // Current lighting phase tint (e.g. s_lighting.current.propTint)
+    float   nightFactor;    // 0.0 (day) .. 1.0 (night) — drives warm window & lamp glow
+    float   timeSec;        // Elapsed map time — drives banner sway, skiff bobbing, lotus drift
+    bool    shadowPass;     // True during depth-only shadow caster pass (skips flat ground decals)
+    Vector3 sunDirection;   // Normalized sun direction for residual face grounding tint
+    float   directLight;    // Direct light strength (0..1) for residual face grounding tint
 } VillageKitContext;
 
 typedef struct {
@@ -57,8 +72,50 @@ typedef struct {
 
 // --- Lifecycle & Frame State ---
 // Safe to call repeatedly; loads shared textures via ResourceManager_LoadTexture once.
-void VillageKit_Init(void);
-void VillageKit_SetContext(const VillageKitContext *ctx);
+void      VillageKit_Init(void);
+void      VillageKit_SetContext(const VillageKitContext *ctx);
+Texture2D VillageKit_GetTexture(VillageKitTexId id);
+float     VillageKit_GetArchTexMeters(VillageKitTexId id);
+Color     VillageKit_FaceTint(Color tint, Vector3 normal);
+
+// --- Reusable Low-Level Architectural Primitives & Walkable Cutaway Halls ---
+typedef enum {
+    VK_HIP_ROOF_THATCH = 0,
+    VK_HIP_ROOF_HOME,
+    VK_HIP_ROOF_CLAY,
+    VK_HIP_ROOF_DINH
+} VillageHipRoofStyle;
+
+typedef struct {
+    float x, z;
+    float width, depth, wallHeight;
+    float doorX, doorWidth;
+    float windowX, windowWidth;
+    float groundY;
+    bool  tiled;
+} VillageHallSpec;
+
+typedef bool (*VillageHallOpeningFn)(bool isShutter, Vector3 pos, float heading, Vector3 scale, void *ctx);
+
+void VillageKit_DrawTexBox(VillageKitTexId tex, float x, float y, float z, float w, float h, float d, Color tint);
+void VillageKit_DrawFinishBox(VillageKitTexId tex, float x, float y, float z, float w, float h, float d,
+                              Color tint, Color fallback);
+void VillageKit_DrawStoneRun(float x0, float z0, float x1, float z1, float groundY);
+void VillageKit_DrawPlinthRing(float x, float z, float w, float d, float groundY, float doorLeft, float doorRight);
+void VillageKit_DrawCornerPosts(float x, float z, float w, float d, float h, float groundY);
+void VillageKit_DrawWattleWall(float x, float z, float w, float d, float h, float groundY, MapSolidColliderSet *solids);
+void VillageKit_DrawUtilityWalls(float x, float z, float w, float d, float h, float groundY);
+void VillageKit_DrawTimberColumn(float x, float base, float z, float top, float radius);
+void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, float rise,
+                               VillageHipRoofStyle style, Vector3 eye);
+void VillageKit_DrawRoofAwning(Vector3 eaveLeft, Vector3 eaveRight, Vector3 ridgeLeft, Vector3 ridgeRight,
+                               float cornerLift, float pitchCurve, float courseDepth, int rows,
+                               VillageKitTexId tex, float thickness, Color surfaceTint, Color fallbackColor,
+                               Vector3 eye);
+bool VillageKit_PointInsideHall(const VillageHallSpec *hall, Vector3 pos);
+void VillageKit_AddWalkableHallSolids(MapSolidColliderSet *solids, const VillageHallSpec *hall);
+void VillageKit_DrawWalkableHall(const VillageHallSpec *hall, bool cutaway, Vector3 eye,
+                                 VillageHallOpeningFn openingOverride, void *openingCtx);
 
 // --- Reusable Architecture ---
 void VillageKit_DrawHouse(const VillageHouseSpec *spec);
@@ -103,6 +160,7 @@ typedef struct {
     Mesh                shadowMesh;
     bool                opaqueReady;
     bool                shadowReady;
+    uint64_t            shadowVariantTag; // geometry variant of cached caster
 } VillageBakedGroup;
 
 void VillageBake_Begin(bool shadowOnly);
@@ -127,5 +185,52 @@ void VillageBake_EmitCube(Vector3 center, float w, float h, float d, Color color
 void VillageBake_EmitCylinder(Vector3 pos, float rTop, float rBot, float height, int slices, Color color);
 void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float endR, int sides, Color color);
 void VillageBake_EmitSphereEx(Vector3 center, float radius, int rings, int slices, Color color);
+
+// --- Baked Village Scene Manager (budgeted lighting rebake, front-to-back opaque, split alpha/dynamic + shadows) ---
+typedef struct {
+    BoundingBox bounds;
+    void      (*drawStatic)(void *user);
+    void      (*drawDynamic)(void *user);
+    void       *user;
+    Vector4     lamp; // (x, y, z, x2) night lantern hint for map_surface.fs
+} VillageSceneGroup;
+
+typedef struct {
+    int      phase;
+    Color    propTint;
+    int      sunX, sunY, sunZ;
+    int      directQ;
+    int      nightQ;
+    uint64_t variantTag;
+} VillageSceneBakeKey;
+
+typedef struct {
+    const VillageSceneGroup *groups;
+    int                      groupCount;
+    VillageBakedGroup       *baked;
+    VillageSceneBakeKey     *keys;
+    int                     *visOrder;
+    float                   *visDist;
+    int                      visCount;
+    bool                     anyAlphaApron;
+    bool                     anyDynamic;
+    int                      rebakeCursor;
+    int                      lightingRebakeBudget; // default 2 per Sync; <=0 unlimited
+} VillageScene;
+
+// scene must be zero-initialized before first Init; callbacks run on render thread.
+bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int groupCount);
+void VillageScene_Unload(VillageScene *scene);
+void VillageScene_Sync(VillageScene *scene, const MapLightingController *lighting,
+                       uint64_t (*variantFn)(int groupIndex, void *ctx), void *variantCtx,
+                       void (*beforeGroupBake)(bool shadowPass, void *ctx), void *bakeCtx);
+void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
+                             const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked);
+void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader staticShader,
+                                        MapSurfaceShader batchShader,
+                                        const MapSurfaceLightingState *surfaceState,
+                                        int debugView, bool useBaked);
+void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
+                                    bool staticPass, Matrix lightVP, bool useBaked);
 
 #endif // MAP_VILLAGE_KIT_H

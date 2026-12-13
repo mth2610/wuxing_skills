@@ -3061,3 +3061,65 @@ void MapProp_BuildOceanShoreField(MapWaterSurface *water, const MapGroundSurface
     free(distGrid);
     free(rgba);
 }
+
+MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, float radiusZ,
+                                              float bankGroundY, unsigned int seed)
+{
+    MapWaterConfig cfg = {0};
+    cfg.shape = WATER_SHAPE_RADIAL;
+    cfg.ecosystem = WATER_ECO_CUSTOM;
+    cfg.center = center;
+    cfg.radiusX = radiusX;
+    cfg.radiusZ = radiusZ;
+    cfg.bankWidth = 1.05f;
+    cfg.bankGroundY = bankGroundY;
+    cfg.maxDepth = 1.15f;
+    cfg.waveHeight = 0.010f;
+    cfg.waveScale = 1.15f;
+    cfg.waveSpeed = 0.48f;
+    cfg.detailScale = 0.18f;
+    cfg.detailStrength = 0.12f;
+    cfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
+    cfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
+    cfg.scatterCoeff = 0.26f;
+    cfg.causticsStrength = 0.42f;
+    cfg.causticsScale = 2.10f;
+    cfg.foamThreshold = 0.075f;
+    cfg.refractionStrength = 0.04f;
+    cfg.deepColor = (Color){8, 30, 44, 228};
+    cfg.shallowColor = (Color){34, 88, 92, 92};
+    cfg.foamColor = (Color){245, 250, 255, 210};
+    cfg.bankInnerColor = (Color){68, 76, 56, 255};
+    cfg.bankOuterColor = (Color){78, 94, 58, 255};
+    cfg.segments = 48;
+    cfg.rings = 16;
+    cfg.seed = seed;
+    return cfg;
+}
+
+MapWaterConfig MapProp_DefaultPaddyWaterConfig(unsigned int seed)
+{
+    MapWaterConfig cfg = {0};
+    cfg.ecosystem = WATER_ECO_CUSTOM;
+    cfg.maxDepth = 0.38f;
+    cfg.waveHeight = 0.008f;
+    cfg.waveScale = 1.20f;
+    cfg.waveSpeed = 0.42f;
+    cfg.flowVelocity = (Vector2){0.08f, 0.05f};
+    cfg.detailScale = 0.18f;
+    cfg.detailStrength = 0.11f;
+    cfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
+    cfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
+    cfg.scatterCoeff = 0.22f;
+    cfg.causticsStrength = 0.42f;
+    cfg.causticsScale = 2.10f;
+    cfg.foamThreshold = 0.045f;
+    cfg.refractionStrength = 0.036f;
+    cfg.deepColor = (Color){12, 46, 58, 185};
+    cfg.shallowColor = (Color){34, 88, 92, 78};
+    cfg.foamColor = (Color){245, 250, 255, 195};
+    cfg.segments = 24;
+    cfg.rings = 12;
+    cfg.seed = seed;
+    return cfg;
+}

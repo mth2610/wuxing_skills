@@ -161,3 +161,96 @@ void MapLighting_RestoreDefaults(void)
         .density = 0.001f, .enabled = false}, 1.0f);
     Environment_SetAtmosphereProfile(&restored);
 }
+
+// --- Phase-Responsive Local Mist System ---
+
+void MapMist_Init(MapMistSystem *sys)
+{
+    if (!sys) return;
+    memset(sys, 0, sizeof(*sys));
+}
+
+bool MapMist_AddVolume(MapMistSystem *sys, MapMistVolumeDesc desc)
+{
+    if (!sys || sys->count >= MAP_MIST_MAX_VOLUMES) return false;
+    LocalFogVolume volume = {
+        .shape = FOG_SHAPE_SPHERE,
+        .position = desc.position,
+        .extents = desc.extents,
+        .color = desc.color,
+        .density = desc.density,
+        .edgeSoftness = desc.edgeSoftness > 0.0f ? desc.edgeSoftness : 0.68f,
+        .active = true,
+    };
+    const int id = FogVolume_Create(&volume);
+    if (!id) return false;
+    sys->base[sys->count] = desc;
+    sys->ids[sys->count++] = id;
+    if (desc.advectSpeed > 0.0f || desc.advectStrength > 0.0f) {
+        FogVolume_SetAdvection(id, &(FogVolumeAdvection){
+            .mode = FOG_ADVECT_WIND,
+            .speed = desc.advectSpeed > 0.0f ? desc.advectSpeed : 0.14f,
+            .noiseScale = desc.advectNoiseScale > 0.0f ? desc.advectNoiseScale : 0.23f,
+            .strength = desc.advectStrength > 0.0f ? desc.advectStrength : 0.52f,
+        });
+    }
+    return true;
+}
+
+void MapMist_ApplyLightingPhase(const MapLightingPhase *phase, void *mistSysCtx)
+{
+    MapMistSystem *sys = (MapMistSystem *)mistSysCtx;
+    if (!phase || !sys) return;
+    const Color tint = ColorLerp(phase->sky, ColorLerp(phase->sun, WHITE, 0.35f),
+                                 0.42f * (1.0f - phase->night));
+    const float densityScale = fmaxf(0.0f, phase->mist);
+    for (int i = 0; i < sys->count; ++i) {
+        LocalFogVolume volume = {
+            .shape = FOG_SHAPE_SPHERE,
+            .position = sys->base[i].position,
+            .extents = sys->base[i].extents,
+            .color = tint,
+            .density = sys->base[i].density * densityScale,
+            .edgeSoftness = sys->base[i].edgeSoftness > 0.0f ? sys->base[i].edgeSoftness : 0.68f,
+            .active = densityScale > 0.001f,
+        };
+        FogVolume_Update(sys->ids[i], &volume);
+    }
+}
+
+void MapMist_DrawBillboardFallback(const MapMistSystem *sys, int expectedFullCount,
+                                   Camera3D camera, Texture2D hazePuff,
+                                   const Vector2 *locations, int locationCount,
+                                   float minSurfaceY, float time, float moonOcclusion,
+                                   float (*sampleGroundY)(float x, float z, void *ctx), void *ctx)
+{
+    if (sys && expectedFullCount > 0 && sys->count >= expectedFullCount &&
+        VolumetricFog_IsEnabled() && Fog_GetRenderMode() != FOG_MODE_OFF)
+        return;
+    if (moonOcclusion <= 0.0f || hazePuff.id == 0 || !locations || locationCount <= 0) return;
+
+    const Rectangle source = {0, 0, (float)hazePuff.width, (float)hazePuff.height};
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    for (int i = 0; i < locationCount; ++i) {
+        const float drift = sinf(time * 0.15f + (float)i * 1.16f);
+        const float wx = locations[i].x + 2.2f * drift;
+        const float wz = locations[i].y;
+        const float gy = sampleGroundY ? sampleGroundY(wx, wz, ctx) : minSurfaceY;
+        const Vector3 p = {wx, fmaxf(gy, minSurfaceY) + 0.56f + 0.26f * drift, wz};
+        const int alpha = (int)((38 - 2 * i) * moonOcclusion);
+        if (alpha <= 0) continue;
+        DrawBillboardRec(camera, hazePuff, source, p, (Vector2){26.0f + 4.0f * drift, 2.5f},
+                         (Color){178, 190, 193, (unsigned char)alpha});
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+void MapMist_Unload(MapMistSystem *sys)
+{
+    if (!sys) return;
+    for (int i = 0; i < sys->count; ++i)
+        FogVolume_Destroy(sys->ids[i]);
+    memset(sys, 0, sizeof(*sys));
+}

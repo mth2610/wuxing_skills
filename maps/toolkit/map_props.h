@@ -1912,6 +1912,42 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
                                 int crossCols, Color shallowColor, Color deepColor, float maxDepth,
                                 float (*sampleHeight)(float x, float z, void *ctx), void *ctx);
 
+typedef struct
+{
+    float minX, minZ, maxZ;
+    int strips, rows;
+    float surfaceY;
+    float bankOvershoot;
+    Color shallowColor, deepColor;
+    float depthSpan;
+    float (*bankX)(float z, void *ctx);
+    float (*bankTangent)(float z, void *ctx); // Optional; finite-difference of bankX if NULL
+    float (*groundHeight)(float x, float z, void *ctx);
+    void *ctx;
+} MapBankRiverConfig;
+
+Model MapProp_CreateBankRiver(const MapBankRiverConfig *cfg);
+
+typedef struct
+{
+    const float *ewRidgeZ;
+    int ewRidgeCount;
+    float ewMinX, ewStepX;
+    int ewSlices;
+    const float *nsRidgeX;
+    int nsRidgeCount;
+    float nsMinZ, nsStepZ;
+    int nsSlices;
+    float minFloorY;
+    float texMeters;
+    Texture2D diffuseTex;
+    float (*groundHeight)(float x, float z, void *ctx);
+    float (*roadClearance)(float x, float z, void *ctx); // Optional road taper distance callback
+    void *ctx;
+} MapPaddyDikeConfig;
+
+Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg);
+
 // Regional DEM terrain tiles (map_props_region.inl)
 typedef struct
 {
@@ -1997,5 +2033,65 @@ void MapLighting_Update(MapLightingController *ctrl, float dt, MapSkyDome *sky);
 void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky);
 MapSurfaceLightingState MapLighting_GetSurfaceState(const MapLightingController *ctrl);
 void MapLighting_RestoreDefaults(void);
+
+// Reusable crystal-clear rural water presets (map_props_water.inl)
+MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, float radiusZ,
+                                              float bankGroundY, unsigned int seed);
+MapWaterConfig MapProp_DefaultPaddyWaterConfig(unsigned int seed);
+
+// Roadside / path-corridor grass scatterer (map_props_flora.inl)
+typedef struct
+{
+    const MapSurfacePathSegment *paths;
+    int pathCount;
+    float stepMeters;
+    int lanes;
+    float edgeOffset;
+    float laneStride;
+    float laneJitter;
+    float minHeight, maxHeight;
+    float minRadius, maxRadius;
+    float minSlopeY;
+    unsigned int seed;
+    bool (*isExcluded)(float x, float z, float clearance, void *ctx);
+    bool (*sampleSurface)(float x, float z, Vector3 *outPos, Vector3 *outNormal, void *ctx);
+    bool (*isWater)(float x, float z, void *ctx);
+    void *ctx;
+} MapRoadsideGrassConfig;
+
+int MapProp_GenerateRoadsideGrass(const MapRoadsideGrassConfig *cfg,
+                                  MapMeadowPlacement *outPlacements, int capacity);
+
+// Phase-responsive local river/valley mist system (map_props_lighting.inl)
+enum { MAP_MIST_MAX_VOLUMES = 16 };
+
+typedef struct
+{
+    Vector3 position;
+    Vector3 extents;
+    Color color;
+    float density;
+    float edgeSoftness;
+    float advectSpeed;
+    float advectNoiseScale;
+    float advectStrength;
+} MapMistVolumeDesc;
+
+typedef struct
+{
+    MapMistVolumeDesc base[MAP_MIST_MAX_VOLUMES];
+    int ids[MAP_MIST_MAX_VOLUMES];
+    int count;
+} MapMistSystem;
+
+void MapMist_Init(MapMistSystem *sys);
+bool MapMist_AddVolume(MapMistSystem *sys, MapMistVolumeDesc desc);
+void MapMist_ApplyLightingPhase(const MapLightingPhase *phase, void *mistSysCtx);
+void MapMist_DrawBillboardFallback(const MapMistSystem *sys, int expectedFullCount,
+                                   Camera3D camera, Texture2D hazePuff,
+                                   const Vector2 *locations, int locationCount,
+                                   float minSurfaceY, float time, float moonOcclusion,
+                                   float (*sampleGroundY)(float x, float z, void *ctx), void *ctx);
+void MapMist_Unload(MapMistSystem *sys);
 
 #endif // MAP_PROPS_H

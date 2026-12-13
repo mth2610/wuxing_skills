@@ -41,13 +41,7 @@
 #define REGION_TILE_CELLS 40
 #define REGION_TREE_LIMIT 18000
 
-typedef struct {
-    float x, z;
-    float width, depth, wallHeight;
-    float doorX, doorWidth;
-    float windowX, windowWidth;
-    bool tiled;
-} Hall;
+typedef VillageHallSpec Hall;
 
 typedef MapSurfacePathSegment Path;
 
@@ -74,8 +68,8 @@ static const Vector2 kAnchors[BAI_DAU_ANCHOR_COUNT] = {
     [BAI_DAU_INCENSE] = {16.0f, 25.0f},
 };
 
-static const Hall kHome = {20.0f, 33.0f, 11.0f, 9.0f, 2.45f, 20.0f, 1.65f, 17.8f, 2.7f, false};
-static const Hall kWorkshop = {-7.0f, -39.0f, 12.0f, 9.0f, 2.85f, -7.0f, 2.3f, 0.0f, 0.0f, true};
+static const Hall kHome = {20.0f, 33.0f, 11.0f, 9.0f, 2.45f, 20.0f, 1.65f, 17.8f, 2.7f, YARD_Y, false};
+static const Hall kWorkshop = {-7.0f, -39.0f, 12.0f, 9.0f, 2.85f, -7.0f, 2.3f, 0.0f, 0.0f, YARD_Y, true};
 
 static const Path kPaths[] = {
     {{53, 20}, {30, 16}, 2.1f}, {{30, 16}, {17, -18}, 2.35f},
@@ -233,9 +227,7 @@ static Model s_riverBanyan;
 static Model s_guavaTree;
 static BoundingBox s_dinhBounds, s_riverTreeBounds, s_guavaBounds;
 static BoundingBox s_approachBounds, s_regionalRiverBounds, s_riceDikeBounds;
-static LocalFogVolume s_mistBase[8];
-static int s_mistIds[8];
-static int s_mistCount;
+static MapMistSystem s_mist;
 static bool s_ready;
 static MapLightingController s_lighting;
 static float s_time;
@@ -820,6 +812,8 @@ static void SyncVillageKitContext(bool shadowPass)
         .nightFactor = s_lighting.current.night,
         .timeSec = s_time,
         .shadowPass = shadowPass,
+        .sunDirection = s_lighting.current.sunDirection,
+        .directLight = s_lighting.current.direct,
     });
 }
 
@@ -877,28 +871,21 @@ static bool DrawArch(ArchAsset id, Vector3 at, float heading, Vector3 scale)
 }
 
 // Seamless village textures (assets/textures/village/). UVs are in world meters so the
-// pattern keeps its scale on every piece. A missing file keeps the flat colour.
-typedef enum { TEX_WALL, TEX_THATCH, TEX_TILE, TEX_PLANK, TEX_MAT, TEX_EARTH, TEX_STONE, TEX_BAMBOO, TEX_COUNT } VillageTex;
-static const char *const kTexPaths[TEX_COUNT] = {
-    "assets/textures/village/wall_wattle.png", "assets/textures/village/roof_thatch.png",
-    "assets/textures/village/roof_tile.png", "assets/textures/village/wood_plank.png",
-    "assets/textures/village/woven_mat.png", "assets/textures/village/yard_earth.png",
-    "assets/textures/village/foundation_stone.png", "assets/textures/village/split_bamboo.png",
-};
-static const float kTexMeters[TEX_COUNT] = {2.15f, 1.55f, 1.45f, 1.7f, 0.95f, 2.4f, 1.25f, 0.75f};
-static Texture2D s_tex[TEX_COUNT];
+// Shared village textures & architectural primitives live in maps/toolkit/map_village_kit.h.
+typedef VillageKitTexId VillageTex;
+#define TEX_WALL   VK_TEX_WALL
+#define TEX_THATCH VK_TEX_THATCH
+#define TEX_TILE   VK_TEX_TILE
+#define TEX_PLANK  VK_TEX_PLANK
+#define TEX_MAT    VK_TEX_MAT
+#define TEX_EARTH  VK_TEX_EARTH
+#define TEX_STONE  VK_TEX_STONE
+#define TEX_BAMBOO VK_TEX_BAMBOO
+#define TEX_COUNT  VK_TEX_COUNT
 
-static void LoadVillageTextures(void)
+static inline Texture2D VillageTexObj(VillageTex id)
 {
-    const GfxQuality q = GfxQuality_Get();
-    const int filter = (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_8X
-                     : (q == GFX_MED)  ? TEXTURE_FILTER_ANISOTROPIC_4X
-                                       : TEXTURE_FILTER_TRILINEAR;
-    for (int i = 0; i < TEX_COUNT; ++i) {
-        s_tex[i] = FileExists(kTexPaths[i])
-            ? ResourceManager_LoadTextureVariant(kTexPaths[i], true, filter, TEXTURE_WRAP_REPEAT)
-            : (Texture2D){0};
-    }
+    return VillageKit_GetTexture(id);
 }
 
 static int TexForColor(Color c)
@@ -908,98 +895,38 @@ static int TexForColor(Color c)
     return -1;
 }
 
-static void TexVert(Vector3 p, int axis, float inv, float offset)
+static inline void VillageSetTexture(unsigned int id)
 {
-    // axis 0: front/back (x,y), 1: sides (z,y), 2: top (x,z)
+    if (!s_villageCaster.id) rlSetTexture(id);
+}
+
+static inline Color VillageFaceTint(Color tint, Vector3 normal)
+{
+    return VillageKit_FaceTint(tint, normal);
+}
+
+static inline void TexVert(Vector3 p, int axis, float inv, float offset)
+{
     const float u = (axis == 1 ? p.z : p.x) * inv;
     const float v = (axis == 2 ? p.z : p.y) * inv;
     rlTexCoord2f(u + offset, v);
     rlVertex3f(p.x, p.y, p.z);
 }
 
-static Color VillageFaceTint(Color tint, Vector3 normal)
+static inline void RoofVertex(Vector3 p, float u, float v)
 {
-    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, s_lighting.current.sunDirection));
-    const float weight = fminf(1.0f, 0.30f + s_lighting.current.direct * 0.63f);
-    // Residual grounding only: map_surface.fs computes phase diffuse and
-    // hemispheric ambient itself, so the bake keeps a faint contact term
-    // instead of full directional shading (which would double-shade).
-    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse) * 0.35f);
-}
-
-static inline void VillageSetTexture(unsigned int id)
-{
-    // Skip per-piece texture binds during the depth-only shadow pass so all immediate-mode
-    // village architecture coalesces into minimal render batches instead of hundreds of flushes.
-    if (!s_villageCaster.id) rlSetTexture(id);
-}
-
-static void TexBox(int tex, float x, float y, float z, float w, float h, float d, Color tint)
-{
-    const float x0 = x - w * 0.5f, x1 = x + w * 0.5f, y0 = y, y1 = y + h, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
-    const float inv = 1.0f / kTexMeters[tex];
-    // Stable phase per panel, leaving the horizontal thatch/tile courses aligned.
-    const float offset = tex == TEX_WALL ? 0.71f * sinf(x * 2.14f + z * 3.29f) : 0.0f;
-    const Vector3 f[5][4] = {
-        {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}},
-        {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}},
-        {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}},
-        {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}},
-        {{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}},
-    };
-    static const int axes[5] = {0, 0, 1, 1, 2};
-    static const Vector3 normals[5] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}};
-    if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[tex];
-        for (int i = 0; i < 5; ++i) {
-            Color c0 = WHITE, c1 = WHITE;
-            if (!s_villageCaster.id) {
-                const Color face = VillageFaceTint(tint, normals[i]);
-                c1 = face;
-                c0 = (tex == TEX_WALL && i != 4) ? ColorBrightness(face, -0.09f) : face;
-            }
-            const int axis = axes[i];
-            Vector2 uv[4];
-            for (int k = 0; k < 4; ++k) {
-                uv[k] = (Vector2){
-                    (axis == 1 ? f[i][k].z : f[i][k].x) * inv + offset,
-                    (axis == 2 ? f[i][k].z : f[i][k].y) * inv,
-                };
-            }
-            VillageBake_EmitQuad(texObj, c1.a < 255,
-                                 f[i][0], uv[0], c0, f[i][1], uv[1], c0,
-                                 f[i][2], uv[2], c1, f[i][3], uv[3], c1);
-        }
-        return;
-    }
-    VillageSetTexture(s_tex[tex].id);
-    rlBegin(RL_QUADS);
-    if (s_villageCaster.id) {
-        for (int i = 0; i < 5; ++i)
-            for (int k = 0; k < 4; ++k)
-                rlVertex3f(f[i][k].x, f[i][k].y, f[i][k].z);
-    } else {
-        for (int i = 0; i < 5; ++i) {
-            const Color face = VillageFaceTint(tint, normals[i]);
-            for (int k = 0; k < 4; ++k) {
-                const Color tone = tex == TEX_WALL && k < 2 && i != 4 ? ColorBrightness(face, -0.09f) : face;
-                rlColor4ub(tone.r, tone.g, tone.b, tone.a);
-                TexVert(f[i][k], axes[i], inv, offset);
-            }
-        }
-    }
-    rlEnd();
-    VillageSetTexture(0);
+    rlTexCoord2f(u, v);
+    rlVertex3f(p.x, p.y, p.z);
 }
 
 static void Box(float x, float y, float z, float w, float h, float d, Color color)
 {
     const int tex = TexForColor(color);
-    if (tex >= 0 && s_tex[tex].id != 0) {
+    if (tex >= 0 && VillageTexObj((VillageTex)tex).id != 0) {
         const Color base = tex == TEX_WALL ? (Color){235, 226, 211, 255}
                          : ColorIsEqual(color, kWoodCut) ? (Color){206, 181, 149, 255}
                          : (Color){153, 124, 100, 255};
-        TexBox(tex, x, y, z, w, h, d, PhaseColor(base));
+        VillageKit_DrawTexBox((VillageTex)tex, x, y, z, w, h, d, PhaseColor(base));
         return;
     }
     VillageBake_EmitCube((Vector3){x, y + h * 0.5f, z}, w, h, d, PhaseColor(color));
@@ -1017,7 +944,7 @@ static void DrawOfferingStone(void)
     static const float radii[] = {0.76f, 0.88f, 0.67f, 0.48f};
     static const float heights[] = {-0.06f, 0.18f, 0.48f, 0.58f};
     Vector3 ring[4][SIDES];
-    const bool textured = s_tex[TEX_STONE].id != 0;
+    const bool textured = VillageTexObj(TEX_STONE).id != 0;
     const Color base = textured ? (Color){147, 145, 128, 255} : kStone;
     for (int level = 0; level < 4; ++level) {
         for (int side = 0; side < SIDES; ++side) {
@@ -1033,7 +960,7 @@ static void DrawOfferingStone(void)
     }
 
     if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[TEX_STONE];
+        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : VillageTexObj(TEX_STONE);
         for (int side = 0; side < SIDES; ++side) {
             const int next = (side + 1) % SIDES;
             const float angle = 2.0f * PI * (side + 0.5f) / SIDES;
@@ -1062,7 +989,7 @@ static void DrawOfferingStone(void)
     }
 
     rlCheckRenderBatchLimit(21 * SIDES);
-    VillageSetTexture(s_tex[TEX_STONE].id);
+    VillageSetTexture(VillageTexObj(TEX_STONE).id);
     rlBegin(RL_TRIANGLES);
     for (int side = 0; side < SIDES; ++side) {
         const int next = (side + 1) % SIDES;
@@ -1092,456 +1019,48 @@ static void AddSolid(float x, float z, float rx, float rz, float top, bool round
     MapProp_AddSolidCollider(&s_solids, x, z, rx, rz, top, round);
 }
 
-// Hand-laid river-stone footing: a run of uneven cobbles instead of one smooth slab.
-static void StoneRun(float x0, float z0, float x1, float z1)
-{
-    const float len = hypotf(x1 - x0, z1 - z0);
-    if (len < 0.2f) return;
-    const int n = (int)ceilf(len / 0.55f);
-    for (int i = 0; i < n; ++i) {
-        const float t = (i + 0.5f) / n;
-        const unsigned h = (unsigned)(i * 2654435761u + (uint32_t)(int32_t)(x0 * 31.0f) * 97u + (uint32_t)(int32_t)(z0 * 17.0f) * 193u);
-        const float jit = (float)(h % 100u) / 100.0f;
-        const float height = 0.22f + 0.12f * jit;
-        const float cell = len / n;
-        const bool alongX = fabsf(x1 - x0) > fabsf(z1 - z0);
-        const float cx = x0 + (x1 - x0) * t, cz = z0 + (z1 - z0) * t;
-        const float tone = -0.18f + 0.30f * (float)((h >> 8) % 100u) / 100.0f;
-        Box(cx, YARD_Y - 0.04f, cz, alongX ? cell * 0.96f : 0.30f + 0.04f * jit, height + 0.04f,
-            alongX ? 0.30f + 0.04f * jit : cell * 0.96f, ColorBrightness(kStone, tone));
-    }
-}
-
-static void PlinthRing(float x, float z, float w, float d, float doorLeft, float doorRight)
-{
-    const float xm = x - w * 0.5f - 0.04f, xp = x + w * 0.5f + 0.04f;
-    const float zm = z - d * 0.5f - 0.04f, zp = z + d * 0.5f + 0.04f;
-    StoneRun(xm, zm, xp, zm);
-    StoneRun(xm, zm, xm, zp);
-    StoneRun(xp, zm, xp, zp);
-    if (doorRight > doorLeft) {
-        StoneRun(xm, zp, doorLeft, zp);
-        StoneRun(doorRight, zp, xp, zp);
-    } else StoneRun(xm, zp, xp, zp);
-}
-
-static void CornerPosts(float x, float z, float w, float d, float h)
-{
-    const float xs[2] = {x - w * 0.5f, x + w * 0.5f}, zs[2] = {z - d * 0.5f, z + d * 0.5f};
-    for (int i = 0; i < 2; ++i)
-        for (int j = 0; j < 2; ++j) {
-            Box(xs[i], YARD_Y, zs[j], 0.24f, h + 0.14f, 0.24f, kWood);
-            Box(xs[i], YARD_Y + h + 0.14f, zs[j], 0.30f, 0.07f, 0.30f, kWoodCut);
-        }
-}
-
 static void FinishBox(VillageTex tex, float x, float y, float z, float w, float h, float d,
                       Color tint, Color fallback)
 {
-    if (s_tex[tex].id) TexBox(tex, x, y, z, w, h, d, PhaseColor(tint));
-    else Box(x, y, z, w, h, d, fallback);
-}
-
-// Split a facade span at its openings first, then fit whole timber bays
-// into each remaining span. The framing follows the infill dimensions.
-static void Wall(float x, float z, float w, float d, float h, bool build)
-{
-    if (w <= 0.0f || d <= 0.0f) return;
-    if (build) {
-        AddSolid(x, z, w * 0.5f, d * 0.5f, YARD_Y + h, false);
-        return;
-    }
-
-    const bool alongX = w >= d;
-    const float span = alongX ? w : d;
-    const float thickness = alongX ? d : w;
-    const int bays = (int)ceilf(span / 2.65f);
-    const float bay = span / bays;
-    const float base = fminf(h * 0.25f, 0.27f);
-    const float head = fminf(h * 0.18f, 0.18f);
-    for (int i = 0; i < bays; ++i) {
-        const float offset = (i + 0.5f) * bay - span * 0.5f;
-        const float px = x + (alongX ? offset : 0.0f);
-        const float pz = z + (alongX ? 0.0f : offset);
-        const float variation = UnitHash((uint32_t)(int32_t)(x * 17.0f + z * 29.0f) + 31u * (uint32_t)i);
-        const Color clay = ColorLerp((Color){202, 198, 184, 255}, (Color){234, 231, 217, 255}, variation);
-        const float pw = alongX ? bay : thickness;
-        const float pd = alongX ? thickness : bay;
-        FinishBox(TEX_WALL, px, YARD_Y + base, pz, pw, h - base - head, pd, clay, kWattle);
-    }
-    const float lower = thickness + 0.055f;
-    Box(x, YARD_Y, z, alongX ? w : lower, base, alongX ? lower : d, kWood);
-    Box(x, YARD_Y + h - head, z, alongX ? w : lower, head, alongX ? lower : d, kWoodCut);
-    for (int i = 0; i <= bays; ++i) {
-        const float t = bay * i - span * 0.5f;
-        const float post = (i == 0 || i == bays) ? 0.12f : 0.16f;
-        Box(x + (alongX ? t : 0.0f), YARD_Y + base, z + (alongX ? 0.0f : t),
-            alongX ? post : lower + 0.018f, h - base, alongX ? lower + 0.018f : post, kWood);
-    }
+    VillageKit_DrawFinishBox(tex, x, y, z, w, h, d, tint, fallback);
 }
 
 static void UtilityWalls(float x, float z, float w, float d, float h)
 {
-    Wall(x, z - d * 0.5f, w, 0.18f, h, false);
-    Wall(x, z + d * 0.5f, w, 0.18f, h, false);
-    Wall(x - w * 0.5f, z, 0.18f, d, h, false);
-    Wall(x + w * 0.5f, z, 0.18f, d, h, false);
-    PlinthRing(x, z, w, d, 0.0f, 0.0f);
-    CornerPosts(x, z, w, d, h);
+    VillageKit_DrawUtilityWalls(x, z, w, d, h, YARD_Y);
 }
 
 static void TimberColumn(float x, float base, float z, float top, float radius)
 {
-    const float pad = radius * 2.6f;
-    FinishBox(TEX_STONE, x, base, z, pad, 0.13f, pad, (Color){159, 157, 144, 255}, kStone);
-
-    const int sides = 12;
-    const float low = base + 0.12f, high = top - 0.10f;
-    const float circumference = 2.0f * PI * radius;
-    const Color timber = PhaseColor(s_tex[TEX_PLANK].id ? (Color){168, 138, 111, 255} : kWood);
-    if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[TEX_PLANK];
-        const float scale = 1.0f / kTexMeters[TEX_PLANK];
-        const float lower = (high - low) * scale;
-        for (int i = 0; i < sides; ++i) {
-            const float u0 = (float)i / sides, u1 = (float)(i + 1) / sides;
-            const Vector2 a = {cosf(2.0f * PI * u0), sinf(2.0f * PI * u0)};
-            const Vector2 b = {cosf(2.0f * PI * u1), sinf(2.0f * PI * u1)};
-            const Vector3 normal = Vector3Normalize((Vector3){a.x + b.x, 0, a.y + b.y});
-            const Color face = VillageFaceTint(timber, normal);
-            const Color foot = ColorBrightness(face, -0.08f);
-            const float start = u0 * circumference * scale, end = u1 * circumference * scale;
-            VillageBake_EmitQuad(
-                texObj, false,
-                (Vector3){x + radius * a.x, low, z + radius * a.y}, (Vector2){start, lower}, foot,
-                (Vector3){x + radius * 0.81f * a.x, high, z + radius * 0.81f * a.y}, (Vector2){start, 0.0f}, face,
-                (Vector3){x + radius * 0.81f * b.x, high, z + radius * 0.81f * b.y}, (Vector2){end, 0.0f}, face,
-                (Vector3){x + radius * b.x, low, z + radius * b.y}, (Vector2){end, lower}, foot);
-        }
-        Box(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kWoodCut);
-        return;
-    }
-    rlCheckRenderBatchLimit(4 * sides);
-    VillageSetTexture(s_tex[TEX_PLANK].id);
-    rlBegin(RL_QUADS);
-    for (int i = 0; i < sides; ++i) {
-        const float u0 = (float)i / sides, u1 = (float)(i + 1) / sides;
-        const Vector2 a = {cosf(2.0f * PI * u0), sinf(2.0f * PI * u0)};
-        const Vector2 b = {cosf(2.0f * PI * u1), sinf(2.0f * PI * u1)};
-        const Vector3 normal = Vector3Normalize((Vector3){a.x + b.x, 0, a.y + b.y});
-        const Color face = VillageFaceTint(timber, normal);
-        const float scale = 1.0f / kTexMeters[TEX_PLANK];
-        const float start = u0 * circumference * scale, end = u1 * circumference * scale;
-        const float lower = (high - low) * scale;
-        const Color foot = ColorBrightness(face, -0.08f);
-        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
-        rlTexCoord2f(start, lower);
-        rlVertex3f(x + radius * a.x, low, z + radius * a.y);
-        rlColor4ub(face.r, face.g, face.b, face.a);
-        rlTexCoord2f(start, 0.0f);
-        rlVertex3f(x + radius * 0.81f * a.x, high, z + radius * 0.81f * a.y);
-        rlTexCoord2f(end, 0.0f);
-        rlVertex3f(x + radius * 0.81f * b.x, high, z + radius * 0.81f * b.y);
-        rlColor4ub(foot.r, foot.g, foot.b, foot.a);
-        rlTexCoord2f(end, lower);
-        rlVertex3f(x + radius * b.x, low, z + radius * b.y);
-    }
-    rlEnd();
-    VillageSetTexture(0);
-    Box(x, top - 0.20f, z, pad * 0.92f, 0.16f, pad * 0.85f, kWoodCut);
+    VillageKit_DrawTimberColumn(x, base, z, top, radius);
 }
 
-typedef enum { ROOF_THATCH, ROOF_HOME, ROOF_CLAY, ROOF_DINH } RoofStyle;
-
-typedef struct {
-    Vector3 a, b, topA, topB;
-    float rise, cornerLift, pitchCurve, courseDepth;
-    int rows;
-} RoofPatch;
-
-static Vector3 RoofPoint(RoofPatch patch, float u, float t, float lap)
-{
-    const Vector3 eave = Vector3Lerp(patch.a, patch.b, u);
-    const Vector3 ridge = Vector3Lerp(patch.topA, patch.topB, u);
-    Vector3 point = Vector3Lerp(eave, ridge, t);
-    const float end = 1.0f - 4.0f * u * (1.0f - u);
-    point.y += patch.pitchCurve * patch.rise * (t * t - t);
-    point.y += patch.cornerLift * end * end * (1.0f - t) * (1.0f - t);
-    // Hipped ends share exactly the same elevation along each adjoining hip.
-    point.y += lap * patch.courseDepth * (0.35f + 0.65f * 4.0f * u * (1.0f - u));
-    return point;
-}
-
-static void RoofVertex(Vector3 p, float u, float v)
-{
-    rlTexCoord2f(u, v);
-    rlVertex3f(p.x, p.y, p.z);
-}
-
-static void RoofFace(RoofPatch patch, VillageTex tex, Color tint, bool near, float underside)
-{
-    const float inv = 1.0f / kTexMeters[tex];
-    const float width = Vector3Distance(patch.a, patch.b);
-    const Vector3 axis = Vector3Scale(Vector3Subtract(patch.b, patch.a), 1.0f / width);
-    const float slope = Vector3Distance(Vector3Lerp(patch.a, patch.b, 0.5f),
-                                        Vector3Lerp(patch.topA, patch.topB, 0.5f));
-    const int cols = near ? (int)Clamp(ceilf(width / 0.78f), 4.0f, 24.0f) : 4;
-    const int rows = patch.rows;
-
-    if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[tex];
-        for (int row = 0; row < rows; ++row) {
-            const float t0 = (float)row / rows, t1 = (float)(row + 1) / rows;
-            const float lap0 = row == 0 ? 0.0f : (row % 2 == 0 ? 0.35f : 1.0f);
-            const float lap1 = row + 1 == rows ? 0.0f : ((row + 1) % 2 == 0 ? 0.35f : 1.0f);
-            const Color tone = ColorBrightness(tint, (UnitHash((uint32_t)row + 431u) - 0.5f) * (near ? 0.08f : 0.025f));
-            for (int col = 0; col < cols; ++col) {
-                const float u0 = (float)col / cols, u1 = (float)(col + 1) / cols;
-                const float verticesU[] = {u0, u1, u1, u0};
-                const float verticesT[] = {t0, t0, t1, t1};
-                const float verticesLap[] = {lap0, lap0, lap1, lap1};
-                Vector3 qp[4];
-                Vector2 quv[4];
-                for (int i = 0; i < 4; ++i) {
-                    const int vertex = underside > 0.0f ? 3 - i : i;
-                    const float u = verticesU[vertex], t = verticesT[vertex];
-                    Vector3 point = RoofPoint(patch, u, t, verticesLap[vertex] * 4.0f * u * (1.0f - u));
-                    point.y -= underside;
-                    qp[i] = point;
-                    quv[i] = (Vector2){
-                        Vector3DotProduct(Vector3Subtract(point, patch.a), axis) * inv,
-                        slope * (1.0f - t) * inv,
-                    };
-                }
-                VillageBake_EmitQuad(texObj, false,
-                                     qp[0], quv[0], tone, qp[1], quv[1], tone,
-                                     qp[2], quv[2], tone, qp[3], quv[3], tone);
-            }
-        }
-        return;
-    }
-
-    rlCheckRenderBatchLimit(4 * cols * rows);
-    VillageSetTexture(s_tex[tex].id);
-    rlBegin(RL_QUADS);
-    for (int row = 0; row < rows; ++row) {
-        const float t0 = (float)row / rows, t1 = (float)(row + 1) / rows;
-        const float lap0 = row == 0 ? 0.0f : (row % 2 == 0 ? 0.35f : 1.0f);
-        const float lap1 = row + 1 == rows ? 0.0f : ((row + 1) % 2 == 0 ? 0.35f : 1.0f);
-        const Color tone = ColorBrightness(tint, (UnitHash((uint32_t)row + 431u) - 0.5f) * (near ? 0.08f : 0.025f));
-        rlColor4ub(tone.r, tone.g, tone.b, tone.a);
-        for (int col = 0; col < cols; ++col) {
-            const float u0 = (float)col / cols, u1 = (float)(col + 1) / cols;
-            // Keep the same hip profile on adjacent faces regardless of their bay counts.
-            const float verticesU[] = {u0, u1, u1, u0};
-            const float verticesT[] = {t0, t0, t1, t1};
-            const float verticesLap[] = {lap0, lap0, lap1, lap1};
-            for (int i = 0; i < 4; ++i) {
-                const int vertex = underside > 0.0f ? 3 - i : i;
-                const float u = verticesU[vertex], t = verticesT[vertex];
-                Vector3 point = RoofPoint(patch, u, t, verticesLap[vertex] * 4.0f * u * (1.0f - u));
-                point.y -= underside;
-                RoofVertex(point, Vector3DotProduct(Vector3Subtract(point, patch.a), axis) * inv,
-                           slope * (1.0f - t) * inv);
-            }
-        }
-    }
-    rlEnd();
-    VillageSetTexture(0);
-}
-
-static void RoofEave(RoofPatch patch, VillageTex tex, float thickness, Color tint, bool near)
-{
-    const float width = Vector3Distance(patch.a, patch.b);
-    const int count = near ? (int)Clamp(ceilf(width / 0.78f), 4.0f, 24.0f) : 4;
-    const float scale = 1.0f / kTexMeters[tex];
-    if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[tex];
-        for (int i = 0; i < count; ++i) {
-            const float u = (float)i / count, next = (float)(i + 1) / count;
-            Vector3 a = RoofPoint(patch, u, 0.0f, 0.0f);
-            Vector3 b = RoofPoint(patch, next, 0.0f, 0.0f);
-            Vector3 aLow = {a.x, a.y - thickness, a.z};
-            Vector3 bLow = {b.x, b.y - thickness, b.z};
-            VillageBake_EmitQuad(
-                texObj, false,
-                b, (Vector2){next * width * scale, 0.0f}, tint,
-                a, (Vector2){u * width * scale, 0.0f}, tint,
-                aLow, (Vector2){u * width * scale, thickness * scale}, tint,
-                bLow, (Vector2){next * width * scale, thickness * scale}, tint);
-        }
-        return;
-    }
-    rlCheckRenderBatchLimit(4 * count);
-    VillageSetTexture(s_tex[tex].id);
-    rlBegin(RL_QUADS);
-    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
-    for (int i = 0; i < count; ++i) {
-        const float u = (float)i / count, next = (float)(i + 1) / count;
-        Vector3 a = RoofPoint(patch, u, 0.0f, 0.0f);
-        Vector3 b = RoofPoint(patch, next, 0.0f, 0.0f);
-        RoofVertex(b, next * width * scale, 0.0f);
-        RoofVertex(a, u * width * scale, 0.0f);
-        a.y -= thickness;
-        b.y -= thickness;
-        RoofVertex(a, u * width * scale, thickness * scale);
-        RoofVertex(b, next * width * scale, thickness * scale);
-
-    }
-    rlEnd();
-    VillageSetTexture(0);
-}
+typedef VillageHipRoofStyle RoofStyle;
+#define ROOF_THATCH VK_HIP_ROOF_THATCH
+#define ROOF_HOME   VK_HIP_ROOF_HOME
+#define ROOF_CLAY   VK_HIP_ROOF_CLAY
+#define ROOF_DINH   VK_HIP_ROOF_DINH
 
 static void Roof(float x, float y, float z, float w, float d, float rise, RoofStyle style)
 {
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
-    const bool near = VillageBake_IsActive() ? true
-                    : (Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 95.0f * 95.0f);
-    const bool home = style == ROOF_HOME;
-    const bool thatch = style == ROOF_THATCH || home;
-    const VillageTex tex = thatch ? TEX_THATCH : TEX_TILE;
-    const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
-    const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
-    const float hip = w * (style == ROOF_DINH ? 0.36f : home ? 0.45f : 0.39f);
-    const float lift = style == ROOF_DINH ? 0.46f : thatch ? 0.035f : 0.10f;
-    const float curve = style == ROOF_DINH ? 0.50f : home ? -0.46f : thatch ? -0.22f : 0.24f;
-    const float thickness = home ? 0.29f : thatch ? 0.23f : 0.13f;
-    const Vector3 ridgeL = {x - hip, y + rise, z}, ridgeR = {x + hip, y + rise, z};
-    const Vector3 corners[] = {
-        {x - w * 0.5f, y, z + d * 0.5f}, {x + w * 0.5f, y, z + d * 0.5f},
-        {x + w * 0.5f, y, z - d * 0.5f}, {x - w * 0.5f, y, z - d * 0.5f},
-    };
-    const Vector3 ridges[] = {ridgeL, ridgeR, ridgeR, ridgeL};
-    for (int side = 0; side < 4; ++side) {
-        const int next = (side + 1) % 4;
-        const RoofPatch patch = {corners[side], corners[next], ridges[side], ridges[next],
-                                 rise, lift, curve, near ? (thatch ? 0.065f : 0.028f) : 0.0f, near ? 12 : 5};
-        const Color surface = s_tex[tex].id ? base : thatch ? kThatch : ridgeColor;
-        const float shade = side == 0 ? 0.0f : side == 2 ? -0.19f : -0.10f;
-        RoofFace(patch, tex, PhaseColor(ColorBrightness(surface, shade)), near, 0.0f);
-        if (!s_villageCaster.id && (VillageBake_IsActive() || eye.y <= y + rise) && near)
-            RoofFace(patch, TEX_PLANK, PhaseColor((Color){118, 97, 78, 255}), near, thickness);
-        // Segment the eave using the same vertices as the roof to avoid gaps.
-        RoofEave(patch, tex, thickness, PhaseColor(ColorBrightness(surface, shade - 0.21f)), near);
-        if (style == ROOF_DINH) {
-            Vector3 a = RoofPoint(patch, 0.0f, 0.0f, 0.0f);
-            for (int i = 1; i <= patch.rows; ++i) {
-                const Vector3 b = RoofPoint(patch, 0.0f, (float)i / patch.rows, 0.0f);
-                Post(a, b, 0.080f, 0.075f, ridgeColor);
-                a = b;
-            }
-        }
-        if (near && (side == 0 || side == 2)) {
-            const int rafters = (int)ceilf(w / 0.76f);
-            for (int i = 1; i < rafters; ++i) {
-                Vector3 tail = RoofPoint(patch, (float)i / rafters, 0.035f, 0.0f);
-                Box(tail.x, tail.y - thickness - 0.13f, tail.z, 0.10f, 0.14f, 0.44f, kWoodCut);
-            }
-        }
-    }
-    const int caps = !thatch && near ? (int)ceilf(2.0f * hip / 0.62f) : 1;
-    for (int i = 0; i < caps; ++i) {
-        Vector3 a = Vector3Lerp(ridgeL, ridgeR, (float)i / caps);
-        Vector3 b = Vector3Lerp(ridgeL, ridgeR, (float)(i + 1) / caps);
-        b.x += i + 1 < caps ? 0.018f : 0.0f;
-        Post(a, b, thatch ? 0.12f : 0.13f, thatch ? 0.12f : 0.11f, ridgeColor);
-    }
-    if (style == ROOF_DINH) {
-        for (int side = -1; side <= 1; side += 2) {
-            const float end = x + side * hip;
-            const Vector3 a = {end, y + rise, z};
-            const Vector3 b = {end + side * 0.28f, y + rise + 0.04f, z};
-            const Vector3 c = {end + side * 0.48f, y + rise + 0.19f, z};
-            Post(a, b, 0.15f, 0.11f, ridgeColor);
-            Post(b, c, 0.11f, 0.055f, ridgeColor);
-        }
-    }
+    VillageKit_DrawHippedRoof(x, y, z, w, d, rise, style, eye);
+}
+
+static bool BaiDauHallOpeningCb(bool isShutter, Vector3 pos, float heading, Vector3 scale, void *ctx)
+{
+    (void)ctx;
+    return DrawArch(isShutter ? ARCH_SHUTTER_BAMBOO : ARCH_DOOR_LEAF, pos, heading, scale);
 }
 
 static void HallShell(const Hall *hall, bool build)
 {
-    const float xm = hall->x - hall->width * 0.5f;
-    const float xp = hall->x + hall->width * 0.5f;
-    const float zm = hall->z - hall->depth * 0.5f;
-    const float zp = hall->z + hall->depth * 0.5f;
-    const float doorLeft = hall->doorX - hall->doorWidth * 0.5f;
-    const float doorRight = hall->doorX + hall->doorWidth * 0.5f;
-    // A camera cutaway does not remove the physical roof from either light pass.
-    const bool open = !build && !s_villageCaster.id && s_openHall == hall;
-    const float lowWall = open ? 0.74f : hall->wallHeight;
-
-    if (!build) FinishBox(TEX_PLANK, hall->x, YARD_Y - 0.04f, hall->z, hall->width, 0.08f, hall->depth,
-                          (Color){161, 137, 114, 255}, kWoodCut);
-    Wall(xm, hall->z, 0.18f, hall->depth, hall->wallHeight, build);
-    Wall(xp, hall->z, 0.18f, hall->depth, lowWall, build);
-    Wall((xm + doorLeft) * 0.5f, zp, doorLeft - xm, 0.18f, lowWall, build);
-    Wall((xp + doorRight) * 0.5f, zp, xp - doorRight, 0.18f, lowWall, build);
-
-    if (hall->windowWidth > 0.0f && !build) {
-        const float left = hall->windowX - hall->windowWidth * 0.5f;
-        const float right = hall->windowX + hall->windowWidth * 0.5f;
-        Wall((xm + left) * 0.5f, zm, left - xm, 0.18f, hall->wallHeight, false);
-        Wall((xp + right) * 0.5f, zm, xp - right, 0.18f, hall->wallHeight, false);
-        Wall(hall->windowX, zm, hall->windowWidth, 0.18f, 0.94f, false);
-        Box(hall->windowX, YARD_Y + 1.97f, zm, hall->windowWidth + 0.24f, hall->wallHeight - 1.97f, 0.18f, kWattle);
-        Box(hall->windowX, YARD_Y + 0.94f, zm, hall->windowWidth + 0.23f, 0.10f, 0.42f, kWood);
-        Box(left - 0.13f, YARD_Y + 1.04f, zm - 0.08f, 0.20f, 0.91f, 0.22f, kWoodCut);
-        Box(right + 0.08f, YARD_Y + 0.94f, zm, 0.14f, 1.12f, 0.27f, kWood);
-        Box(hall->windowX, YARD_Y + 1.97f, zm, hall->windowWidth + 0.36f, 0.13f, 0.28f, kWoodCut);
-        if (!open && !DrawArch(ARCH_SHUTTER_BAMBOO,
-                (Vector3){hall->windowX, YARD_Y + 0.94f, zm - 0.04f}, 180.0f,
-                (Vector3){hall->windowWidth / 2.7f, 1.0f, 1.0f})) {
-            // Top-hinged leaf, held open by a short bamboo prop.
-            const float hinge = YARD_Y + 1.98f;
-            if (VillageBake_IsActive()) {
-                const Matrix m = MatrixMultiply(MatrixRotateX(59.0f * DEG2RAD),
-                                                MatrixTranslate(hall->windowX, hinge, zm - 0.15f));
-                VillageBake_SetTransform(m);
-                FinishBox(TEX_BAMBOO, 0, -1.0f, 0, hall->windowWidth, 1.0f, 0.055f,
-                          (Color){215, 197, 150, 255}, kBamboo);
-                Box(0, -1.0f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
-                Box(0, -0.075f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
-                VillageBake_ClearTransform();
-            } else {
-                rlPushMatrix();
-                rlTranslatef(hall->windowX, hinge, zm - 0.15f);
-                rlRotatef(59.0f, 1, 0, 0);
-                FinishBox(TEX_BAMBOO, 0, -1.0f, 0, hall->windowWidth, 1.0f, 0.055f,
-                          (Color){215, 197, 150, 255}, kBamboo);
-                Box(0, -1.0f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
-                Box(0, -0.075f, 0, hall->windowWidth + 0.08f, 0.075f, 0.11f, kWoodCut);
-                rlPopMatrix();
-            }
-            Post((Vector3){right - 0.16f, YARD_Y + 1.04f, zm - 0.17f},
-                 (Vector3){right - 0.16f, hinge - 0.51f, zm - 0.98f}, 0.027f, 0.027f, kBamboo);
-        }
-    } else {
-        Wall(hall->x, zm, hall->width, 0.18f, hall->wallHeight, build);
+    if (build) {
+        VillageKit_AddWalkableHallSolids(&s_solids, hall);
+        return;
     }
-
-    if (build) return;
-    PlinthRing(hall->x, hall->z, hall->width, hall->depth, doorLeft, doorRight);
-    CornerPosts(hall->x, hall->z, hall->width, hall->depth, hall->wallHeight);
-    // Door frame: two jambs, a heavy lintel and a worn stone threshold.
-    Box(doorLeft - 0.07f, YARD_Y, zp, 0.16f, 2.15f, 0.24f, kWood);
-    Box(doorRight + 0.07f, YARD_Y, zp, 0.16f, 2.15f, 0.24f, kWood);
-    Box(hall->doorX, YARD_Y + 2.12f, zp, hall->doorWidth + 0.34f, 0.15f, 0.26f, kWoodCut);
-    Box(hall->doorX, YARD_Y - 0.03f, zp + 0.06f, hall->doorWidth + 0.2f, 0.10f, 0.50f, ColorBrightness(kStone, 0.1f));
-    if (!open) {
-        if (!DrawArch(ARCH_DOOR_LEAF,
-                 (Vector3){doorLeft + 0.05f, YARD_Y, zp - 0.12f - hall->doorWidth * 0.5f}, 90.0f,
-                 (Vector3){hall->doorWidth / 1.65f, 1.0f, 1.0f})) {
-            const float edge = doorLeft + 0.095f;
-            const float center = zp - hall->doorWidth * 0.46f;
-            Box(edge, YARD_Y + 0.05f, center, 0.095f, 2.02f, hall->doorWidth * 0.86f, kWoodCut);
-            for (int i = 0; i < 2; ++i)
-                Box(edge + 0.06f, YARD_Y + 0.43f + i * 1.13f, center,
-                    0.075f, 0.11f, hall->doorWidth * 0.80f, kWood);
-        }
-        Box(hall->doorX, YARD_Y + 2.15f, zp, hall->doorWidth + 0.23f, hall->wallHeight - 2.15f, 0.18f, kWood);
-        Roof(hall->x, YARD_Y + hall->wallHeight, hall->z, hall->width + 1.4f, hall->depth + 1.6f, hall->tiled ? 1.84f : 2.13f,
-             hall->tiled ? ROOF_CLAY : ROOF_HOME);
-    }
+    const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+    VillageKit_DrawWalkableHall(hall, s_openHall == hall, eye, BaiDauHallOpeningCb, NULL);
 }
 
 static void DrawLamp(float x, float y, float z)
@@ -1635,16 +1154,12 @@ static void DrawWorkshopAwning(void)
     const float outer = -31.62f, inner = -35.18f;
     const float y = YARD_Y + 2.34f, high = YARD_Y + 2.90f;
     const Vector3 left = {x - width * 0.5f, y, outer}, right = {x + width * 0.5f, y, outer};
-    const RoofPatch patch = {left, right, {left.x, high, inner}, {right.x, high, inner},
-                             high - y, 0.013f, 0.22f, 0.022f, 7};
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
     const bool near = VillageBake_IsActive() ? true
                     : (Vector3DistanceSqr(eye, (Vector3){x, y, outer}) < 95.0f * 95.0f);
-    const Color surface = s_tex[TEX_TILE].id ? (Color){220, 214, 204, 255} : kTile;
-    RoofFace(patch, TEX_TILE, PhaseColor(surface), near, 0.0f);
-    RoofEave(patch, TEX_TILE, 0.14f, PhaseColor(ColorBrightness(surface, -0.20f)), near);
-    if (!s_villageCaster.id && (VillageBake_IsActive() || eye.y < y + 0.43f))
-        RoofFace(patch, TEX_PLANK, PhaseColor((Color){108, 91, 73, 255}), near, 0.14f);
+    VillageKit_DrawRoofAwning(left, right, (Vector3){left.x, high, inner}, (Vector3){right.x, high, inner},
+                              0.013f, 0.22f, 0.022f, 7, TEX_TILE, 0.14f,
+                              (Color){220, 214, 204, 255}, kTile, eye);
     for (int edge = -1; edge <= 1; edge += 2) {
         const float side = x + edge * width * 0.5f;
         Post((Vector3){side, y - 0.065f, outer}, (Vector3){side, high - 0.065f, inner},
@@ -1695,10 +1210,10 @@ static Vector3 CakeYardPoint(float x, float z)
 static void DrawCakeYardGround(void)
 {
     const int segments = 28;
-    const float inv = 1.0f / kTexMeters[TEX_EARTH];
+    const float inv = 1.0f / VillageKit_GetArchTexMeters(TEX_EARTH);
     const Vector3 center = CakeYardPoint(52.0f, 20.0f);
     Vector3 core[29], edge[29];
-    const Color earth = PhaseColor(s_tex[TEX_EARTH].id ? (Color){201, 208, 207, 194}
+    const Color earth = PhaseColor(VillageTexObj(TEX_EARTH).id ? (Color){201, 208, 207, 194}
                                                         : (Color){151, 116, 82, 194});
     for (int i = 0; i < segments; ++i) {
         const float angle = 2.0f * PI * i / segments;
@@ -1713,7 +1228,7 @@ static void DrawCakeYardGround(void)
     edge[segments] = edge[0];
 
     if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[TEX_EARTH];
+        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : VillageTexObj(TEX_EARTH);
         const Color edgeCol = {earth.r, earth.g, earth.b, 0};
         for (int i = 0; i < segments; ++i) {
             const Vector3 v0 = center, v1 = core[i + 1], v2 = core[i];
@@ -1731,7 +1246,7 @@ static void DrawCakeYardGround(void)
     }
 
     rlCheckRenderBatchLimit(9 * segments);
-    VillageSetTexture(s_tex[TEX_EARTH].id);
+    VillageSetTexture(VillageTexObj(TEX_EARTH).id);
     rlBegin(RL_TRIANGLES);
     for (int i = 0; i < segments; ++i) {
         const Vector3 vertices[] = {center, core[i + 1], core[i],
@@ -1790,10 +1305,10 @@ static void DrawTrainingYardProps(void)
 {
     const float x = 22.6f, y = YARD_Y, z = -8.0f;
     const int sides = 16;
-    const Color straw = PhaseColor(s_tex[TEX_THATCH].id ? (Color){239, 225, 193, 255}
+    const Color straw = PhaseColor(VillageTexObj(TEX_THATCH).id ? (Color){239, 225, 193, 255}
                                                         : (Color){167, 133, 75, 255});
     if (VillageBake_IsActive()) {
-        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : s_tex[TEX_THATCH];
+        const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : VillageTexObj(TEX_THATCH);
         for (int i = 0; i < sides; ++i) {
             const float u = (float)i / sides, v = (float)(i + 1) / sides;
             const float a = u * 2.0f * PI, b = v * 2.0f * PI;
@@ -1809,7 +1324,7 @@ static void DrawTrainingYardProps(void)
         }
     } else {
         rlCheckRenderBatchLimit(4 * sides);
-        VillageSetTexture(s_tex[TEX_THATCH].id);
+        VillageSetTexture(VillageTexObj(TEX_THATCH).id);
         rlBegin(RL_QUADS);
         for (int i = 0; i < sides; ++i) {
             const float u = (float)i / sides, v = (float)(i + 1) / sides;
@@ -2002,55 +1517,30 @@ static void DrawLandmarkTree(Model model)
     }
 }
 
+static float VillageRiverBankCb(float z, void *ctx)
+{
+    (void)ctx;
+    return RiverBank(z);
+}
+
+static float VillageRiverTangentCb(float z, void *ctx)
+{
+    (void)ctx;
+    return -0.416f * sinf((z + 29.0f) * 0.032f);
+}
+
 static Model CreateVillageRiver(void)
 {
-    enum { STRIPS = 24, ROWS = 1 + (GRID_ROWS - 1) * 2 };
-    Mesh mesh = {0};
-    mesh.vertexCount = ROWS * (STRIPS + 1);
-    mesh.triangleCount = (ROWS - 1) * STRIPS * 2;
-    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
-    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
-        MemFree(mesh.vertices);
-        MemFree(mesh.texcoords);
-        MemFree(mesh.colors);
-        MemFree(mesh.indices);
-        return (Model){0};
-    }
-    const Color deep = {53, 93, 96, 255}, shallow = {122, 140, 111, 255};
-    for (int row = 0; row < ROWS; ++row) {
-        const float z = GRID_MIN_Z + row * (GRID_STEP * 0.5f);
-        const float bank = RiverBank(z) + GRID_STEP;
-        for (int column = 0; column <= STRIPS; ++column) {
-            const int i = row * (STRIPS + 1) + column;
-            const float remaining = 1.0f - (float)column / STRIPS;
-            const float x = Lerp(GRID_MIN_X, bank, 1.0f - remaining * remaining);
-            const float depth = fmaxf(0.0f, WATER_Y - GetGroundHeightLamKinhMap(x, z));
-            const Color base = ColorLerp(shallow, deep, Smooth(0.02f, 1.9f, depth));
-            mesh.vertices[i * 3] = x;
-            mesh.vertices[i * 3 + 1] = WATER_Y;
-            mesh.vertices[i * 3 + 2] = z;
-            mesh.texcoords[i * 2] = depth;
-            mesh.texcoords[i * 2 + 1] = -0.416f * sinf((z + 29.0f) * 0.032f);
-            mesh.colors[i * 4] = base.r;
-            mesh.colors[i * 4 + 1] = base.g;
-            mesh.colors[i * 4 + 2] = base.b;
-            mesh.colors[i * 4 + 3] = 255;
-        }
-    }
-    unsigned short *index = mesh.indices;
-    for (int row = 0; row < ROWS - 1; ++row) {
-        for (int col = 0; col < STRIPS; ++col) {
-            const unsigned short a = (unsigned short)(row * (STRIPS + 1) + col);
-            const unsigned short c = (unsigned short)(a + STRIPS + 1);
-            *index++ = a; *index++ = c; *index++ = (unsigned short)(a + 1);
-            *index++ = (unsigned short)(a + 1); *index++ = c; *index++ = (unsigned short)(c + 1);
-        }
-    }
-    UploadMesh(&mesh, false);
-    return LoadModelFromMesh(mesh);
+    return MapProp_CreateBankRiver(&(MapBankRiverConfig){
+        .minX = GRID_MIN_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
+        .strips = 24, .rows = 1 + (GRID_ROWS - 1) * 2,
+        .surfaceY = WATER_Y, .bankOvershoot = GRID_STEP,
+        .shallowColor = {122, 140, 111, 255}, .deepColor = {53, 93, 96, 255},
+        .depthSpan = 1.9f,
+        .bankX = VillageRiverBankCb,
+        .bankTangent = VillageRiverTangentCb,
+        .groundHeight = LamKinhGroundHeightCb,
+    });
 }
 
 static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye)
@@ -2120,18 +1610,30 @@ static void DrawRegionalWater(Vector3 eye)
     }
 }
 
-static Vector2 ApproachNormal(const Path *path)
-{
-    const Vector2 d = Vector2Subtract(path->b, path->a);
-    return Vector2Normalize((Vector2){d.y, -d.x});
-}
-
 static Model CreateApproachModel(void)
 {
     return MapProp_CreateRoadRibbon(kApproach, (int)(sizeof(kApproach) / sizeof(kApproach[0])),
                                     LamKinhGroundHeightCb, NULL, 2.45f, 0.075f,
                                     (Color){134, 94, 71, 255}, (Color){175, 132, 93, 255},
-                                    8.0f, s_tex[TEX_EARTH]);
+                                    8.0f, VillageTexObj(TEX_EARTH));
+}
+
+static bool ApproachGrassExcludedCb(float x, float z, float clearance, void *ctx)
+{
+    (void)ctx;
+    return InsideVillageTerrain(x, z) || OnApproach(x, z, clearance);
+}
+
+static bool ApproachGrassSurfaceCb(float x, float z, Vector3 *outPos, Vector3 *outNormal, void *ctx)
+{
+    (void)ctx;
+    return SampleGroundSurfaceLamKinhMap(x, z, outPos, outNormal);
+}
+
+static bool ApproachGrassWaterCb(float x, float z, void *ctx)
+{
+    (void)ctx;
+    return GetWaterInfoLamKinhMap(x, z, NULL, NULL);
 }
 
 static void CreateApproachGrass(void)
@@ -2140,33 +1642,18 @@ static void CreateApproachGrass(void)
     MapMeadowPlacement *tufts = MemAlloc(GRASS_CAPACITY * sizeof(*tufts));
     if (!tufts) return;
 
-    int count = 0;
-    for (size_t i = 0; i < sizeof(kApproach) / sizeof(kApproach[0]); ++i) {
-        const Path *path = &kApproach[i];
-        const Vector2 normal = ApproachNormal(path);
-        const int steps = (int)ceilf(Vector2Distance(path->a, path->b) / 2.6f);
-        for (int j = 0; j < steps && count < GRASS_CAPACITY; ++j) {
-            for (int lane = 0; lane < 8 && count < GRASS_CAPACITY; ++lane) {
-                const uint32_t seed = 5701u + (uint32_t)i * 25411u + (uint32_t)j * 101u + (uint32_t)lane * 13u;
-                const float t = (j + UnitHash(seed + 501u)) / steps;
-                const Vector2 center = Vector2Lerp(path->a, path->b, t);
-                const float stride = path->halfWidth + 0.92f + 3.3f * (float)(lane / 2)
-                                   + 2.4f * UnitHash(seed + 88u);
-                const Vector2 at = Vector2Add(center, Vector2Scale(normal, ((lane & 1) ? -1.0f : 1.0f) * stride));
-                if (InsideVillageTerrain(at.x, at.y) || OnApproach(at.x, at.y, path->halfWidth + 0.7f)) continue;
-
-                const float patch = 0.57f + 0.25f * sinf(at.x * 0.15f + at.y * 0.26f)
-                                             * cosf(at.x * 0.21f - at.y * 0.06f);
-                if (UnitHash(seed) > patch) continue;
-                Vector3 ground, slope;
-                SampleGroundSurfaceLamKinhMap(at.x, at.y, &ground, &slope);
-                if (slope.y < 0.72f || GetWaterInfoLamKinhMap(at.x, at.y, NULL, NULL)) continue;
-                const float height = 0.27f + 0.26f * UnitHash(seed + 97u);
-                const float radius = 0.20f + 0.16f * UnitHash(seed + 311u);
-                tufts[count++] = VillageTuft(ground, height, radius, seed);
-            }
-        }
-    }
+    const int count = MapProp_GenerateRoadsideGrass(&(MapRoadsideGrassConfig){
+        .paths = kApproach,
+        .pathCount = (int)(sizeof(kApproach) / sizeof(kApproach[0])),
+        .stepMeters = 2.6f, .lanes = 8,
+        .edgeOffset = 0.92f, .laneStride = 3.3f, .laneJitter = 2.4f,
+        .minHeight = 0.27f, .maxHeight = 0.53f,
+        .minRadius = 0.20f, .maxRadius = 0.36f,
+        .minSlopeY = 0.72f, .seed = 5701u,
+        .isExcluded = ApproachGrassExcludedCb,
+        .sampleSurface = ApproachGrassSurfaceCb,
+        .isWater = ApproachGrassWaterCb,
+    }, tufts, GRASS_CAPACITY);
     s_approachGrass = MapProp_CreateMeadow(tufts, count, (MapMeadowStyle){
         .rootColor = {31, 47, 24, 255},
         .tipColor = {76, 96, 54, 255},
@@ -2208,101 +1695,28 @@ static void DrawApproach(void)
     }
 }
 
-// Bake all earthen paddy banks (7 E-W main bunds + 3 N-S cross bunds framing 12 paddy plots)
-// into one receiver. Wider flat-topped earthen footpath crowns with grassy green shoulders,
-// cleanly tapering into the ground where the Lam Kinh road crosses.
+static float VillageRoadClearanceCb(float x, float z, void *ctx)
+{
+    (void)ctx;
+    return VillageRoadClearance(x, z);
+}
+
 static Model CreateRiceDikes(void)
 {
-    enum { EW_SLICES = 82, NS_SLICES = 136, BANDS = 5, EW_RIDGES = RICE_FIELDS + 1, NS_RIDGES = 3 };
-    static const float lift[BANDS] = {-0.06f, 0.34f, 0.42f, 0.34f, -0.06f};
-    static const float nsX[NS_RIDGES] = {76.2f, 96.2f, 116.2f};
-    const int ewVerts = EW_RIDGES * EW_SLICES * BANDS;
-    const int nsVerts = NS_RIDGES * NS_SLICES * BANDS;
-    const int ewMaxIdx = EW_RIDGES * (EW_SLICES - 1) * (BANDS - 1) * 6;
-    const int nsMaxIdx = NS_RIDGES * (NS_SLICES - 1) * (BANDS - 1) * 6;
-    Mesh mesh = {0};
-    mesh.vertexCount = ewVerts + nsVerts;
-    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
-    mesh.indices = MemAlloc((unsigned int)(ewMaxIdx + nsMaxIdx) * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
-        MemFree(mesh.vertices);
-        MemFree(mesh.texcoords);
-        MemFree(mesh.colors);
-        MemFree(mesh.indices);
-        return (Model){0};
-    }
-    unsigned short *index = mesh.indices;
-    // 1. E-W main bunds
-    for (int field = 0; field < EW_RIDGES; ++field) {
-        float previous = 0.0f;
-        for (int j = 0; j < EW_SLICES; ++j) {
-            const float x = 76.0f + 0.5f * j;
-            const float z = RiceFieldStart(field) + 0.10f * sinf(x * 0.42f + field);
-            const float width = 0.28f + 0.03f * sinf(x * 0.65f + field);
-            const float taper = Smooth(1.1f, 2.0f, VillageRoadClearance(x, z));
-            for (int b = 0; b < BANDS; ++b) {
-                const int i = (field * EW_SLICES + j) * BANDS + b;
-                const float bz = z + width * (b - 2);
-                const float baseY = GetGroundHeightLamKinhMap(x, bz);
-                const float targetY = fmaxf(baseY, YARD_Y - 0.30f) + Lerp(-0.045f, lift[b], taper);
-                mesh.vertices[3*i] = x;
-                mesh.vertices[3*i + 1] = targetY;
-                mesh.vertices[3*i + 2] = bz;
-                mesh.texcoords[2*i] = x / kTexMeters[TEX_EARTH];
-                mesh.texcoords[2*i + 1] = bz / kTexMeters[TEX_EARTH];
-                // Lush mossy-green dike shoulders transitioning to warm packed-earth footpath crown
-                const float patch = MapFlora_MeadowPatch(x, bz);
-                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
-                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
-                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
-                memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
-                if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
-                const unsigned short a = (unsigned short)(i - BANDS - 1);
-                *index++ = a; *index++ = a + 1; *index++ = i - 1;
-                *index++ = i - 1; *index++ = a + 1; *index++ = i;
-            }
-            previous = taper;
-        }
-    }
-    // 2. N-S perimeter & central cross bunds (dividing into 12 framed paddy plots)
-    for (int col = 0; col < NS_RIDGES; ++col) {
-        float previous = 0.0f;
-        for (int j = 0; j < NS_SLICES; ++j) {
-            const float z = -54.2f + 0.99f * j;
-            const float x = nsX[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
-            const float width = (col == 1 ? 0.28f : 0.30f) + 0.025f * sinf(z * 0.58f + col);
-            const float taper = Smooth(1.2f, 2.2f, VillageRoadClearance(x, z));
-            for (int b = 0; b < BANDS; ++b) {
-                const int i = ewVerts + (col * NS_SLICES + j) * BANDS + b;
-                const float bx = x + width * (b - 2);
-                const float baseY = GetGroundHeightLamKinhMap(bx, z);
-                const float targetY = fmaxf(baseY, YARD_Y - 0.30f) + Lerp(-0.045f, lift[b], taper);
-                mesh.vertices[3*i] = bx;
-                mesh.vertices[3*i + 1] = targetY;
-                mesh.vertices[3*i + 2] = z;
-                mesh.texcoords[2*i] = bx / kTexMeters[TEX_EARTH];
-                mesh.texcoords[2*i + 1] = z / kTexMeters[TEX_EARTH];
-                const float patch = MapFlora_MeadowPatch(bx, z);
-                const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
-                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
-                const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
-                memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
-                if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
-                const unsigned short a = (unsigned short)(i - BANDS - 1);
-                *index++ = a; *index++ = i - 1; *index++ = a + 1;
-                *index++ = i - 1; *index++ = i; *index++ = a + 1;
-            }
-            previous = taper;
-        }
-    }
-    mesh.triangleCount = (int)(index - mesh.indices) / 3;
-    UploadMesh(&mesh, false);
-    Model model = LoadModelFromMesh(mesh);
-    if (model.materialCount > 0 && s_tex[TEX_EARTH].id)
-        SetMaterialTexture(&model.materials[0], MATERIAL_MAP_DIFFUSE, s_tex[TEX_EARTH]);
-    return model;
+    float ewZ[RICE_FIELDS + 1];
+    for (int f = 0; f <= RICE_FIELDS; ++f) ewZ[f] = RiceFieldStart(f);
+    static const float nsX[3] = {76.2f, 96.2f, 116.2f};
+    return MapProp_CreatePaddyDikes(&(MapPaddyDikeConfig){
+        .ewRidgeZ = ewZ, .ewRidgeCount = RICE_FIELDS + 1,
+        .ewMinX = 76.0f, .ewStepX = 0.5f, .ewSlices = 82,
+        .nsRidgeX = nsX, .nsRidgeCount = 3,
+        .nsMinZ = -54.2f, .nsStepZ = 0.99f, .nsSlices = 136,
+        .minFloorY = YARD_Y - 0.30f,
+        .texMeters = VillageKit_GetArchTexMeters(TEX_EARTH),
+        .diffuseTex = VillageTexObj(TEX_EARTH),
+        .groundHeight = LamKinhGroundHeightCb,
+        .roadClearance = VillageRoadClearanceCb,
+    });
 }
 
 static void DrawRiceFields(void)
@@ -2315,50 +1729,16 @@ static void DrawRiceFields(void)
 }
 
 // Build crystal-clear flooded rice paddies (Ruộng Lúa Nước) and Ao Làng using the
-// engine's physically-based MapWaterSurface foundation (caustics, refraction, Fresnel,
-// dynamic wake ripples, and natural feathered pond bed).
+// toolkit's MapWaterSurface presets.
 static void CreateVillageWaterSurfaces(void)
 {
-    // Match song_quao's WATER_ECO_CUSTOM crystal-clear translucent water optics
-    // (crucially shallowColor.a = 76..96 so the water is glassy-clear, never opaque milky paint).
-    // 1. Ao Làng: crystal-clear radial lotus pond at (-4.5, 3.0)
-    MapWaterConfig pondCfg = {0};
-    pondCfg.shape = WATER_SHAPE_RADIAL;
-    pondCfg.ecosystem = WATER_ECO_CUSTOM;
-    pondCfg.center = (Vector3){-4.5f, YARD_Y + 0.04f, 3.0f};
-    pondCfg.radiusX = 5.65f;
-    pondCfg.radiusZ = 4.35f;
-    pondCfg.bankWidth = 1.05f;
-    pondCfg.bankGroundY = YARD_Y;
-    pondCfg.maxDepth = 1.15f;
-    pondCfg.waveHeight = 0.010f;
-    pondCfg.waveScale = 1.15f;
-    pondCfg.waveSpeed = 0.48f;
-    pondCfg.detailScale = 0.18f;
-    pondCfg.detailStrength = 0.12f;
-    pondCfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
-    pondCfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
-    pondCfg.scatterCoeff = 0.26f;
-    pondCfg.causticsStrength = 0.42f;
-    pondCfg.causticsScale = 2.10f;
-    pondCfg.foamThreshold = 0.075f;
-    pondCfg.refractionStrength = 0.04f;
-    pondCfg.deepColor = (Color){8, 30, 44, 228};
-    pondCfg.shallowColor = (Color){34, 88, 92, 92};
-    pondCfg.foamColor = (Color){245, 250, 255, 210};
-    pondCfg.bankInnerColor = (Color){68, 76, 56, 255};
-    pondCfg.bankOuterColor = (Color){78, 94, 58, 255};
-    pondCfg.segments = 48;
-    pondCfg.rings = 16;
-    pondCfg.seed = 4129u;
-    s_pondWaterSurf = MapProp_CreateWaterSurface(pondCfg);
+    s_pondWaterSurf = MapProp_CreateWaterSurface(
+        MapProp_DefaultPondWaterConfig((Vector3){-4.5f, YARD_Y + 0.04f, 3.0f}, 5.65f, 4.35f, YARD_Y, 4129u));
 
-    // 2. Flooded rice paddies (6 parcels using song_quao's crystal-clear WATER_ECO_CUSTOM optics)
     for (int f = 0; f < RICE_FIELDS; ++f) {
         const float x0 = 76.45f, x1 = 116.05f;
         float z0 = RiceFieldStart(f) + 0.42f;
         float z1 = RiceFieldStart(f + 1) - 0.42f;
-        // Keep parcel 5 cleanly south of the Lam Kinh approach road (z ≈ 60)
         if (f == 5) z0 = 64.2f;
         const float cx = 0.5f * (x0 + x1);
         const float cz = 0.5f * (z0 + z1);
@@ -2366,30 +1746,8 @@ static void CreateVillageWaterSurfaces(void)
         const float d = z1 - z0;
         if (d < 2.0f) continue;
 
-        MapWaterConfig paddyCfg = {0};
-        paddyCfg.ecosystem = WATER_ECO_CUSTOM;
-        paddyCfg.maxDepth = 0.38f;
-        paddyCfg.waveHeight = 0.008f;
-        paddyCfg.waveScale = 1.20f;
-        paddyCfg.waveSpeed = 0.42f;
-        paddyCfg.flowVelocity = (Vector2){0.08f, 0.05f};
-        paddyCfg.detailScale = 0.18f;
-        paddyCfg.detailStrength = 0.11f;
-        paddyCfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
-        paddyCfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
-        paddyCfg.scatterCoeff = 0.22f;
-        paddyCfg.causticsStrength = 0.42f;
-        paddyCfg.causticsScale = 2.10f;
-        paddyCfg.foamThreshold = 0.045f;
-        paddyCfg.refractionStrength = 0.036f;
-        paddyCfg.deepColor = (Color){12, 46, 58, 185};
-        paddyCfg.shallowColor = (Color){34, 88, 92, 78};
-        paddyCfg.foamColor = (Color){245, 250, 255, 195};
-        paddyCfg.segments = 24;
-        paddyCfg.rings = 12;
-        paddyCfg.seed = 5201u + (unsigned int)f * 97u;
-        const float waterY = YARD_Y - 0.04f;
-        s_riceWaterSurf[f] = MapProp_CreateWaterPatch((Vector3){cx, waterY, cz}, w, d, paddyCfg);
+        const MapWaterConfig paddyCfg = MapProp_DefaultPaddyWaterConfig(5201u + (unsigned int)f * 97u);
+        s_riceWaterSurf[f] = MapProp_CreateWaterPatch((Vector3){cx, YARD_Y - 0.04f, cz}, w, d, paddyCfg);
     }
 }
 
@@ -2440,8 +1798,16 @@ void BaiDau_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, 
 static void ApplyVillageMistPhase(const MapLightingPhase *phase, void *ctx)
 {
     (void)ctx;
-    for (int i = 0; i < s_mistCount; ++i) {
-        LocalFogVolume volume = s_mistBase[i];
+    for (int i = 0; i < s_mist.count; ++i) {
+        LocalFogVolume volume = {
+            .shape = FOG_SHAPE_SPHERE,
+            .position = s_mist.base[i].position,
+            .extents = s_mist.base[i].extents,
+            .color = s_mist.base[i].color,
+            .density = s_mist.base[i].density,
+            .edgeSoftness = s_mist.base[i].edgeSoftness,
+            .active = true,
+        };
         if (phase->moonOcclusion > 0.0f && i >= 6) {
             const float x = i == 6 ? -41.0f : -15.0f;
             const float z = i == 6 ? -25.0f : -19.0f;
@@ -2456,7 +1822,7 @@ static void ApplyVillageMistPhase(const MapLightingPhase *phase, void *ctx)
         }
         volume.color = ColorLerp((Color){232, 236, 233, 255}, phase->sky, 0.45f);
         volume.density *= phase->mist;
-        FogVolume_Update(s_mistIds[i], &volume);
+        FogVolume_Update(s_mist.ids[i], &volume);
     }
 }
 
@@ -2471,18 +1837,12 @@ Color BaiDau_GetSkyColor(void)
     return s_lighting.current.sky;
 }
 
-static bool InsideHall(const Hall *hall, Vector3 pos)
-{
-    return fabsf(pos.x - hall->x) < hall->width * 0.5f &&
-           fabsf(pos.z - hall->z) < hall->depth * 0.5f;
-}
-
 void BaiDau_SetInteriorFocus(Vector3 playerPosition)
 {
     s_focus = playerPosition;
     s_openHall = NULL;
-    if (InsideHall(&kHome, playerPosition)) s_openHall = &kHome;
-    else if (InsideHall(&kWorkshop, playerPosition)) s_openHall = &kWorkshop;
+    if (VillageKit_PointInsideHall(&kHome, playerPosition)) s_openHall = &kHome;
+    else if (VillageKit_PointInsideHall(&kWorkshop, playerPosition)) s_openHall = &kWorkshop;
 }
 
 static bool VillageInCapture(Vector3 focus, float extent, float x, float z, float radius)
@@ -2491,16 +1851,6 @@ static bool VillageInCapture(Vector3 focus, float extent, float x, float z, floa
     const float limit = extent * 1.42f + radius + 12.0f;
     return fabsf(focus.x - x) <= limit && fabsf(focus.z - z) <= limit;
 }
-
-// Keep camera and shadow lists separate. These bounds include the training
-// yard, awnings, secondary structures and the trellis beyond the bakery.
-typedef struct {
-    BoundingBox  bounds;
-    void       (*draw)(void);
-    void       (*drawDynamic)(void);
-    const Hall  *hallRef;
-    Vector4      lamp; // xyz center, w is the second wick X (same X for a single lamp).
-} VillageGroup;
 
 // Data-driven rural house specs shared between rendering and solid collider registration
 // via the reusable map_village_kit toolkit.
@@ -2734,94 +2084,72 @@ static void DrawRiverPierDynamic(void)
     VillageKit_DrawRiverPierSkiff((Vector3){-59.2f, YARD_Y, -13.0f}, 180.0f, 8.2f, WATER_Y);
 }
 
-static const VillageGroup kGroups[] = {
-    {{{-7,-2,-41},{42,15,6}}, DrawDinh, DrawDinhDynamic, NULL, {11.7f,1.10f,-20.8f,22.2f}},
-    {{{40,-2,10},{65,10,30}}, DrawCakeYard, DrawCakeYardDynamic, NULL, {54.65f,0.70f,15.04f,54.65f}},
-    {{{9,-2,24},{34,10,47}}, DrawHouse, NULL, &kHome, {16.7f,1.13f,34.6f,16.7f}},
-    {{{-21,-2,-49},{5,10,-26}}, DrawWorkshop, NULL, &kWorkshop, {-9.17f,1.45f,-39.42f,-9.17f}},
-    {{{-62,-2,-30},{-58,4,-26}}, DrawOfferingStone, NULL, NULL, {0,0,0,0}},
-    {{{-39,-2,-17},{-25,9,-5}}, DrawBaLuuHouse, NULL, NULL, {-34.6f,0.95f,-13.1f,-34.6f}},
-    {{{33,-2,-16},{52,9,5}}, DrawWineShopAndMarket, NULL, NULL, {41.5f,1.15f,-5.6f,41.5f}},
-    {{{38,-2,-40},{67,10,-15}}, DrawGranary, NULL, NULL, {44.5f,1.10f,-31.5f,44.5f}},
-    {{{43,-2,24},{70,9,44}}, DrawVinhHouse, DrawVinhDynamic, NULL, {47.2f,0.95f,34.8f,61.0f}},
-    {{{-40,-2,4},{-8,9,32}}, DrawRiversideHamlet, NULL, NULL, {-11.2f,0.95f,17.1f,-26.8f}},
-    {{{-15,-2,-5},{3,9,9}}, DrawVillagePond, DrawVillagePondDynamic, NULL, {-8.8f,1.35f,0.4f,-8.8f}},
-    {{{22,-2,42},{44,10,49}}, DrawVillageGate, DrawVillageGateDynamic, NULL, {37.1f,1.50f,45.3f,37.1f}},
-    {{{-70,-2,-17},{-56,4,-9}}, DrawRiverPier, DrawRiverPierDynamic, NULL, {-58.2f,1.35f,-14.8f,-58.2f}},
-    {{{72,-2,-13},{102,8,18}}, DrawRiceWatchHut, NULL, NULL, {96.2f,1.25f,12.6f,96.2f}},
+static void DrawGroupStaticCb(void *idxPtr);
+static void DrawGroupDynamicCb(void *idxPtr);
+
+static const VillageSceneGroup kGroups[] = {
+    {{{-7,-2,-41},{42,15,6}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)0, {11.7f,1.10f,-20.8f,22.2f}},
+    {{{40,-2,10},{65,10,30}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)1, {54.65f,0.70f,15.04f,54.65f}},
+    {{{9,-2,24},{34,10,47}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)2, {16.7f,1.13f,34.6f,16.7f}},
+    {{{-21,-2,-49},{5,10,-26}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)3, {-9.17f,1.45f,-39.42f,-9.17f}},
+    {{{-62,-2,-30},{-58,4,-26}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)4, {0,0,0,0}},
+    {{{-39,-2,-17},{-25,9,-5}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)5, {-34.6f,0.95f,-13.1f,-34.6f}},
+    {{{33,-2,-16},{52,9,5}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)6, {41.5f,1.15f,-5.6f,41.5f}},
+    {{{38,-2,-40},{67,10,-15}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)7, {44.5f,1.10f,-31.5f,44.5f}},
+    {{{43,-2,24},{70,9,44}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)8, {47.2f,0.95f,34.8f,61.0f}},
+    {{{-40,-2,4},{-8,9,32}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)9, {-11.2f,0.95f,17.1f,-26.8f}},
+    {{{-15,-2,-5},{3,9,9}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)10, {-8.8f,1.35f,0.4f,-8.8f}},
+    {{{22,-2,42},{44,10,49}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)11, {37.1f,1.50f,45.3f,37.1f}},
+    {{{-70,-2,-17},{-56,4,-9}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)12, {-58.2f,1.35f,-14.8f,-58.2f}},
+    {{{72,-2,-13},{102,8,18}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)13, {96.2f,1.25f,12.6f,96.2f}},
 };
 
 enum { VILLAGE_GROUP_COUNT = (int)(sizeof(kGroups) / sizeof(kGroups[0])) };
 
-typedef struct {
-    int         phase;
-    Color       propTint;
-    int         sunX, sunY, sunZ;
-    int         directQ;
-    int         nightQ;
-    const Hall *openHall;
-} VillageBakeKey;
-
-static VillageBakedGroup s_groupBake[VILLAGE_GROUP_COUNT];
-static VillageBakeKey    s_groupKey[VILLAGE_GROUP_COUNT];
-
-static void UnloadVillageBake(void)
+static void DrawGroupStaticCb(void *idxPtr)
 {
-    for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i)
-        VillageBake_Unload(&s_groupBake[i]);
-    memset(s_groupKey, 0, sizeof(s_groupKey));
+    static void (*const kStaticFns[VILLAGE_GROUP_COUNT])(void) = {
+        DrawDinh, DrawCakeYard, DrawHouse, DrawWorkshop, DrawOfferingStone,
+        DrawBaLuuHouse, DrawWineShopAndMarket, DrawGranary, DrawVinhHouse,
+        DrawRiversideHamlet, DrawVillagePond, DrawVillageGate, DrawRiverPier, DrawRiceWatchHut,
+    };
+    const int idx = (int)(intptr_t)idxPtr;
+    if (idx >= 0 && idx < VILLAGE_GROUP_COUNT && kStaticFns[idx]) kStaticFns[idx]();
 }
 
-static bool VillageBakeKeyEquals(const VillageBakeKey *a, const VillageBakeKey *b)
+static void DrawGroupDynamicCb(void *idxPtr)
 {
-    return a->phase == b->phase &&
-           a->propTint.r == b->propTint.r &&
-           a->propTint.g == b->propTint.g &&
-           a->propTint.b == b->propTint.b &&
-           a->propTint.a == b->propTint.a &&
-           a->sunX == b->sunX &&
-           a->sunY == b->sunY &&
-           a->sunZ == b->sunZ &&
-           a->directQ == b->directQ &&
-           a->nightQ == b->nightQ &&
-           a->openHall == b->openHall;
+    static void (*const kDynFns[VILLAGE_GROUP_COUNT])(void) = {
+        DrawDinhDynamic, DrawCakeYardDynamic, NULL, NULL, NULL,
+        NULL, NULL, NULL, DrawVinhDynamic,
+        NULL, DrawVillagePondDynamic, DrawVillageGateDynamic, DrawRiverPierDynamic, NULL,
+    };
+    const int idx = (int)(intptr_t)idxPtr;
+    if (idx >= 0 && idx < VILLAGE_GROUP_COUNT && kDynFns[idx]) kDynFns[idx]();
+}
+
+static VillageScene s_villageScene;
+
+static uint64_t BaiDauGroupVariantCb(int groupIndex, void *ctx)
+{
+    (void)ctx;
+    if (groupIndex == 2 && s_openHall == &kHome) return 1u;
+    if (groupIndex == 3 && s_openHall == &kWorkshop) return 2u;
+    return 0u;
+}
+
+static void BaiDauBeforeBakeCb(bool shadowPass, void *ctx)
+{
+    (void)ctx;
+    s_villageCaster = shadowPass ? (Shader){.id = 1u} : (Shader){0};
+    SyncVillageKitContext(shadowPass);
 }
 
 static void EnsureVillageBaked(void)
 {
     if (!s_ready || s_anyArchLoaded || s_villageStatic.shader.id == 0) return;
-
-    const VillageBakeKey baseKey = {
-        .phase = s_lighting.currentPhase,
-        .propTint = s_lighting.current.propTint,
-        .sunX = (int)roundf(s_lighting.current.sunDirection.x * 1000.0f),
-        .sunY = (int)roundf(s_lighting.current.sunDirection.y * 1000.0f),
-        .sunZ = (int)roundf(s_lighting.current.sunDirection.z * 1000.0f),
-        .directQ = (int)roundf(s_lighting.current.direct * 64.0f),
-        .nightQ = (int)roundf(s_lighting.current.night * 64.0f),
-        .openHall = NULL,
-    };
-
-    for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i) {
-        if (!s_groupBake[i].shadowReady) {
-            s_villageCaster = (Shader){.id = 1u};
-            SyncVillageKitContext(true);
-            VillageBake_Begin(true);
-            kGroups[i].draw();
-            VillageBake_End(&s_groupBake[i]);
-            s_villageCaster = (Shader){0};
-        }
-        VillageBakeKey want = baseKey;
-        want.openHall = (kGroups[i].hallRef && kGroups[i].hallRef == s_openHall) ? s_openHall : NULL;
-        if (!s_groupBake[i].opaqueReady || !VillageBakeKeyEquals(&want, &s_groupKey[i])) {
-            s_villageCaster = (Shader){0};
-            SyncVillageKitContext(false);
-            VillageBake_Begin(false);
-            kGroups[i].draw();
-            VillageBake_End(&s_groupBake[i]);
-            s_groupKey[i] = want;
-        }
-    }
+    VillageScene_Sync(&s_villageScene, &s_lighting, BaiDauGroupVariantCb, NULL, BaiDauBeforeBakeCb, NULL);
+    s_villageCaster = (Shader){0};
 }
 
 static void DrawVillageCasters(Shader depth, bool staticPass)
@@ -2835,30 +2163,7 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     SyncVillageKitContext(true);
     const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    if (useBaked) {
-        MaterialMap depthMaps[12] = {0};
-        Material depthMat = {.shader = depth, .maps = depthMaps};
-        bool anyDyn = false;
-        bool inLight[VILLAGE_GROUP_COUNT] = {0};
-        for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i) {
-            inLight[i] = staticPass || MapProp_IsBoxInLight(kGroups[i].bounds, lightVP);
-            if (!inLight[i]) continue;
-            if (s_groupBake[i].shadowReady && s_groupBake[i].shadowMesh.vertexCount > 0)
-                DrawMesh(s_groupBake[i].shadowMesh, depthMat, MatrixIdentity());
-            if (kGroups[i].drawDynamic) anyDyn = true;
-        }
-        if (anyDyn) {
-            BeginShaderMode(depth);
-            for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i)
-                if (inLight[i] && kGroups[i].drawDynamic) kGroups[i].drawDynamic();
-            EndShaderMode();
-        }
-    } else {
-        BeginShaderMode(depth);
-        for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i)
-            if (staticPass || MapProp_IsBoxInLight(kGroups[i].bounds, lightVP)) kGroups[i].draw();
-        EndShaderMode();
-    }
+    VillageScene_DrawShadowCasters(&s_villageScene, depth, staticPass, lightVP, useBaked);
     if (VillageInCapture(focus, extent, 2.0f, -18.8f, 8.0f)) DrawLandmarkTree(s_dinhBanyan);
     if (VillageInCapture(focus, extent, -60.6f, -35.3f, 7.0f)) DrawLandmarkTree(s_riverBanyan);
     if (VillageInCapture(focus, extent, -51.0f, -75.0f, 8.0f)) DrawLandmarkTree(s_guavaTree);
@@ -2905,52 +2210,35 @@ void LamKinh_PrepareFrame(Camera3D camera)
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
 }
 
-// Persistent river/stream mist. Phase color/density are refreshed from
-// BaiDau_SetStoryLighting; base structs keep the authored density.
-static void AddVillageMist(LocalFogVolume volume)
-{
-    if (s_mistCount >= (int)(sizeof(s_mistIds) / sizeof(s_mistIds[0]))) return;
-    const int id = FogVolume_Create(&volume);
-    if (!id) return;
-    s_mistBase[s_mistCount] = volume;
-    s_mistIds[s_mistCount++] = id;
-    FogVolume_SetAdvection(id, &(FogVolumeAdvection){
-        .mode = FOG_ADVECT_WIND, .speed = 0.14f, .noiseScale = 0.23f, .strength = 0.52f,
-    });
-}
-
+// Persistent river/stream mist managed via toolkit MapMistSystem.
 static void CreateRiverMist(void)
 {
-    s_mistCount = 0;
+    MapMist_Init(&s_mist);
     static const float bankZ[] = {-68.0f, -44.0f, -20.0f, 4.0f, 28.0f, 52.0f};
-    for (size_t i = 0; i < sizeof(bankZ) / sizeof(bankZ[0]) && s_mistCount < 8; ++i) {
+    for (size_t i = 0; i < sizeof(bankZ) / sizeof(bankZ[0]) && s_mist.count < 8; ++i) {
         const float x = RiverBank(bankZ[i]) + 2.0f;
-        // Cylinders discard the Z radius. Ellipsoids overlap at half
-        // weight on the bank even where the path curves between centres.
-        AddVillageMist((LocalFogVolume){
-            .shape = FOG_SHAPE_SPHERE,
+        MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){
             .position = {x, WATER_Y + 0.90f, bankZ[i]},
             .extents = {13.0f, 1.08f, 20.0f},
             .color = {232, 236, 233, 255},
             .density = 0.026f,
             .edgeSoftness = 0.68f,
-            .active = true,
+            .advectSpeed = 0.14f, .advectNoiseScale = 0.23f, .advectStrength = 0.52f,
         });
     }
     static const float streamX[] = {-38.0f, -52.0f};
-    for (size_t i = 0; i < sizeof(streamX) / sizeof(streamX[0]) && s_mistCount < 8; ++i) {
+    for (size_t i = 0; i < sizeof(streamX) / sizeof(streamX[0]) && s_mist.count < 8; ++i) {
         const float z = StreamZ(streamX[i]);
-        AddVillageMist((LocalFogVolume){
-            .shape = FOG_SHAPE_SPHERE,
+        MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){
             .position = {streamX[i], Grounded(streamX[i], z).y + 0.55f, z},
             .extents = {11.0f, 0.68f, 6.0f},
             .color = {232, 236, 233, 255},
             .density = 0.018f,
             .edgeSoftness = 0.68f,
-            .active = true,
+            .advectSpeed = 0.14f, .advectNoiseScale = 0.23f, .advectStrength = 0.52f,
         });
     }
-    TraceLog(LOG_INFO, "LAM_KINH_MIST: volumes=%d", s_mistCount);
+    TraceLog(LOG_INFO, "LAM_KINH_MIST: volumes=%d", s_mist.count);
 }
 
 void InitLamKinhMap(void)
@@ -2962,10 +2250,10 @@ void InitLamKinhMap(void)
         TraceLog(LOG_WARNING, "LAM_KINH: regional elevation unavailable; using Bãi Dâu terrain only");
     }
     LoadArchModels();
-    LoadVillageTextures();
     VillageKit_Init();
+    VillageScene_Init(&s_villageScene, kGroups, VILLAGE_GROUP_COUNT);
     s_villageMesh = MapSurface_LoadShader(NULL, false);
-    s_villageTerrain = MapSurface_LoadShader(s_tex[TEX_EARTH].id
+    s_villageTerrain = MapSurface_LoadShader(VillageTexObj(TEX_EARTH).id
         ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
         : "#define MAP_SURFACE_TERRAIN 1\n", false);
     s_villageBatch = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
@@ -2996,8 +2284,8 @@ void InitLamKinhMap(void)
             if (s_regionalRiver.meshCount) s_regionalRiverBounds = GetModelBoundingBox(s_regionalRiver);
             CreateApproachGrass();
         }
-        if (s_tex[TEX_EARTH].id && s_terrain.materialCount > 0)
-            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, s_tex[TEX_EARTH]);
+        if (VillageTexObj(TEX_EARTH).id && s_terrain.materialCount > 0)
+            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, VillageTexObj(TEX_EARTH));
         if (s_terrainGrain.id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
         Image image = GenImageGradientRadial(64, 64, 0.04f, WHITE, (Color){255, 255, 255, 0});
@@ -3134,59 +2422,12 @@ void DrawLamKinhMap(void)
     const bool inFloraRange = (fabsf(eye.x) <= 280.0f && fabsf(eye.z) <= 260.0f);
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
 
+    const MapSurfaceLightingState surfaceState = MapLighting_GetSurfaceState(&s_lighting);
+
     // Front-to-back opaque ordering for hardware Early-Z / Hi-Z occlusion:
     // 1. Solid foreground village architecture, landmark trees, and rocks.
-    int visGroupOrder[VILLAGE_GROUP_COUNT];
-    float visGroupDist[VILLAGE_GROUP_COUNT];
-    int visGroupCount = 0;
-    bool anyAlphaApron = false;
-    bool anyDyn = false;
-    if (inVillageRange && useBaked) {
-        for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i) {
-            if (!MapProp_IsBoxVisible(kGroups[i].bounds)) continue;
-            const Vector3 c = Vector3Scale(Vector3Add(kGroups[i].bounds.min, kGroups[i].bounds.max), 0.5f);
-            const float d2 = Vector3DistanceSqr(eye, c);
-            int pos = visGroupCount++;
-            while (pos > 0 && visGroupDist[pos - 1] > d2) {
-                visGroupDist[pos] = visGroupDist[pos - 1];
-                visGroupOrder[pos] = visGroupOrder[pos - 1];
-                pos--;
-            }
-            visGroupDist[pos] = d2;
-            visGroupOrder[pos] = i;
-            if (kGroups[i].drawDynamic) anyDyn = true;
-            if (s_groupBake[i].opaqueReady) {
-                for (int b = 0; b < s_groupBake[i].bucketCount; ++b)
-                    if (s_groupBake[i].buckets[b].alphaBlended) anyAlphaApron = true;
-            }
-        }
-        if (visGroupCount > 0) {
-            const bool useLamp = (s_lighting.current.night > 0.0f);
-            BeginVillageReceiver(s_villageStatic, false);
-            if (!useLamp) MapSurface_SetLamp(s_villageStatic, (Vector4){0, 0, 0, 0});
-            MaterialMap maps[12] = {0};
-            Material mat = {.shader = s_villageStatic.shader, .maps = maps};
-            maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
-            MapShadow_AttachMaterial(&mat);
-            const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-            const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
-            maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
-            for (int v = 0; v < visGroupCount; ++v) {
-                const int i = visGroupOrder[v];
-                if (!s_groupBake[i].opaqueReady) continue;
-                if (useLamp) {
-                    rlEnableShader(s_villageStatic.shader.id);
-                    MapSurface_SetLamp(s_villageStatic, kGroups[i].lamp);
-                }
-                const VillageBakedGroup *bg = &s_groupBake[i];
-                for (int b = 0; b < bg->bucketCount; ++b) {
-                    if (bg->buckets[b].alphaBlended) continue;
-                    maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
-                    DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
-                }
-            }
-            EndShaderMode();
-        }
+    if (inVillageRange) {
+        VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
     }
 
     BeginVillageReceiver(s_villageMesh, false);
@@ -3228,55 +2469,8 @@ void DrawLamKinhMap(void)
     if (inVillageRange) {
         SyncVillageKitContext(false);
         s_villageReceivesShadow = true;
-        if (useBaked) {
-            const bool useLamp = (s_lighting.current.night > 0.0f);
-            if (anyAlphaApron) {
-                BeginVillageReceiver(s_villageStatic, false);
-                if (!useLamp) MapSurface_SetLamp(s_villageStatic, (Vector4){0, 0, 0, 0});
-                MaterialMap maps[12] = {0};
-                Material mat = {.shader = s_villageStatic.shader, .maps = maps};
-                maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
-                MapShadow_AttachMaterial(&mat);
-                const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-                const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
-                maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
-                for (int v = 0; v < visGroupCount; ++v) {
-                    const int i = visGroupOrder[v];
-                    if (!s_groupBake[i].opaqueReady) continue;
-                    const VillageBakedGroup *bg = &s_groupBake[i];
-                    for (int b = 0; b < bg->bucketCount; ++b) {
-                        if (!bg->buckets[b].alphaBlended) continue;
-                        if (useLamp) {
-                            rlEnableShader(s_villageStatic.shader.id);
-                            MapSurface_SetLamp(s_villageStatic, kGroups[i].lamp);
-                        }
-                        maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
-                        DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
-                    }
-                }
-                EndShaderMode();
-            }
-            if (anyDyn) {
-                BeginVillageReceiver(s_villageBatch, true);
-                if (!useLamp) MapSurface_SetLamp(s_villageBatch, (Vector4){0, 0, 0, 0});
-                for (int v = 0; v < visGroupCount; ++v) {
-                    const int i = visGroupOrder[v];
-                    if (!kGroups[i].drawDynamic) continue;
-                    if (useLamp) MapSurface_SetLamp(s_villageBatch, kGroups[i].lamp);
-                    kGroups[i].drawDynamic();
-                }
-                if (s_villageBatch.shader.id) EndShaderMode();
-            }
-        } else {
-            for (int i = 0; i < VILLAGE_GROUP_COUNT; ++i) {
-                const VillageGroup *group = &kGroups[i];
-                if (!MapProp_IsBoxVisible(group->bounds)) continue;
-                BeginVillageReceiver(s_villageBatch, true);
-                MapSurface_SetLamp(s_villageBatch, group->lamp);
-                group->draw();
-                if (s_villageBatch.shader.id) EndShaderMode();
-            }
-        }
+        VillageScene_DrawOverlayAndDynamic(&s_villageScene, s_villageStatic, s_villageBatch,
+                                           &surfaceState, s_villageDebug, useBaked);
         s_villageReceivesShadow = false;
     }
     if (inFloraRange) MapProp_DrawDebrisSystem(&s_groundDebris, eye);
@@ -3313,24 +2507,15 @@ void DrawTransparentLamKinhMap(void)
             }
         }
     }
-    if (s_mistCount == 8 && VolumetricFog_IsEnabled() && Fog_GetRenderMode() != FOG_MODE_OFF) return;
-    if (s_lighting.current.moonOcclusion <= 0.0f || !s_cameraValid || s_hazePuff.id == 0 || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
+    if (!s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
         {-65.0f, -42.0f}, {-59.0f, -26.0f}, {-53.0f, -15.0f}, {-66.0f, 5.0f},
         {-43.0f, -32.0f}, {-39.0f, -22.0f}, {-27.0f, -26.0f}, {-13.0f, -17.0f},
     };
-    const Rectangle source = {0, 0, (float)s_hazePuff.width, (float)s_hazePuff.height};
-    rlDrawRenderBatchActive();
-    rlDisableDepthMask();
-    for (size_t i = 0; i < sizeof(locations) / sizeof(locations[0]); ++i) {
-        const float drift = sinf(s_time * 0.15f + (float)i * 1.16f);
-        Vector3 p = Grounded(locations[i].x + 2.2f * drift, locations[i].y);
-        p.y = fmaxf(p.y, WATER_Y) + 0.56f + 0.26f * drift;
-        DrawBillboardRec(s_camera, s_hazePuff, source, p, (Vector2){26.0f + 4.0f * drift, 2.5f},
-                         (Color){178, 190, 193, (unsigned char)((38 - 2 * i) * s_lighting.current.moonOcclusion)});
-    }
-    rlDrawRenderBatchActive();
-    rlEnableDepthMask();
+    MapMist_DrawBillboardFallback(&s_mist, 8, s_camera, s_hazePuff,
+                                  locations, (int)(sizeof(locations) / sizeof(locations[0])),
+                                  WATER_Y, s_time, s_lighting.current.moonOcclusion,
+                                  LamKinhGroundHeightCb, NULL);
 }
 
 void UnloadLamKinhMap(void)
@@ -3339,10 +2524,9 @@ void UnloadLamKinhMap(void)
         EnvShadow_SetMapCasterCallback(NULL, NULL);
         MapLighting_RestoreDefaults();
         MapProp_ClearNatureInteraction();
-        for (int i = 0; i < s_mistCount; ++i) FogVolume_Destroy(s_mistIds[i]);
-        s_mistCount = 0;
+        MapMist_Unload(&s_mist);
     }
-    UnloadVillageBake();
+    VillageScene_Unload(&s_villageScene);
     if (s_ready) UnloadModel(s_terrain);
     MapProp_UnloadSkyDome(&s_sky);
     if (s_regionalRiver.meshCount > 0) UnloadModel(s_regionalRiver);
