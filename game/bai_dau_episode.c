@@ -788,6 +788,26 @@ static void LoadWorld(void)
     }
 }
 
+void BaiDauEpisode_PrewarmAssets(void)
+{
+    if (!IsWindowReady()) return;
+    for (int i = 0; i < ASSET_COUNT; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "assets/models/%s.glb", s_modelPaths[i]);
+        if (FileExists(path)) (void)ResourceManager_LoadModel(path);
+    }
+    if (!CharacterModel_IsLoaded()) return;
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        const CastDef *def = &s_castDefs[i];
+        (void)LoadedPart(def->body, MODULAR_SLOT_BASE_BODY);
+        (void)LoadedPart(def->shirt, MODULAR_SLOT_TORSO);
+        (void)LoadedPart(def->pants, MODULAR_SLOT_LEGS);
+        (void)LoadedPart(def->hair, MODULAR_SLOT_HAIR);
+        (void)LoadedPart(def->beard, MODULAR_SLOT_BEARD);
+        (void)LoadedPart(def->hat, MODULAR_SLOT_HEADGEAR);
+    }
+}
+
 bool BaiDauEpisode_Init(const char *savePath)
 {
     if (s.active || !StoryNovel_Init(NULL)) return false;

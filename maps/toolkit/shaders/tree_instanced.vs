@@ -178,21 +178,23 @@ void main()
         float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
         float stiffScale = 1.0 - 0.50 * dryness;
         vec2 macroBend = NatureVegetationWindBend(instPos, vec2(phase, hNorm), u_time, u_windStrength, 0.90);
-        vec2 impactBend = NatureDominantWindImpact(world);
+        vec2 impactBend = (distSq < 12100.0) ? NatureDominantWindImpact(world) : vec2(0.0);
         vec2 totalBend = (macroBend + impactBend) * stiffScale;
         float bendSq = dot(totalBend, totalBend);
         if (bendSq > 1e-8) {
-            float bendSpeed = sqrt(bendSq);
             float trunkSway = hNorm * hNorm * 0.40;
-            float branchPhase = u_time * 2.1 + phase * 6.283 + lp.x * 0.85 + lp.z * 0.92;
-            float gustMag = min(bendSpeed * 0.35, 0.24);
-            vec2 swayXZ = totalBend * trunkSway
-                        + vec2(sin(branchPhase), cos(branchPhase * 0.87)) * (gustMag * 0.32 * compliance);
+            vec2 swayXZ = totalBend * trunkSway;
+            if (distSq < 12100.0) {
+                float bendSpeed = sqrt(bendSq);
+                float branchPhase = u_time * 2.1 + phase * 6.283 + lp.x * 0.85 + lp.z * 0.92;
+                float gustMag = min(bendSpeed * 0.35, 0.24);
+                swayXZ += vec2(sin(branchPhase), cos(branchPhase * 0.87)) * (gustMag * 0.32 * compliance);
 
-            if (isFoliage && compliance > 0.38) {
-                float tipFlutterMask = clamp((compliance - 0.38) * 1.62, 0.0, 1.0);
-                float frondPhase = u_time * 4.6 + phase * 12.566 + lp.x * 2.4 + lp.z * 2.7;
-                swayXZ += vec2(sin(frondPhase), cos(frondPhase * 1.13)) * (gustMag * 0.20 * tipFlutterMask);
+                if (isFoliage && compliance > 0.38 && distSq < 3600.0) {
+                    float tipFlutterMask = clamp((compliance - 0.38) * 1.62, 0.0, 1.0);
+                    float frondPhase = u_time * 4.6 + phase * 12.566 + lp.x * 2.4 + lp.z * 2.7;
+                    swayXZ += vec2(sin(frondPhase), cos(frondPhase * 1.13)) * (gustMag * 0.20 * tipFlutterMask);
+                }
             }
             world.xz += swayXZ;
             world.y -= bendSq * 0.06 * hNorm;

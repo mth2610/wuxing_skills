@@ -206,13 +206,55 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
 {
     if (!region || region->tileCount <= 0 || !region->tiles) return;
     const float maxDistSq = maxDrawDistance * maxDrawDistance;
+    int stackOrder[256];
+    float stackDist[256];
+    int *order = (region->tileCount <= 256) ? stackOrder : (int *)MemAlloc((unsigned int)region->tileCount * sizeof(int));
+    float *dists = (region->tileCount <= 256) ? stackDist : (float *)MemAlloc((unsigned int)region->tileCount * sizeof(float));
+    int visCount = 0;
     for (int i = 0; i < region->tileCount; ++i) {
         const MapRegionTile *tile = &region->tiles[i];
         const float dx = eye.x - Clamp(eye.x, tile->minX, tile->maxX);
         const float dz = eye.z - Clamp(eye.z, tile->minZ, tile->maxZ);
-        if (dx * dx + dz * dz >= maxDistSq || !MapProp_IsBoxVisible(tile->bounds)) continue;
-        MapSurface_DrawModel(tile->model, tint, shader, diffuseOverride);
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= maxDistSq || !MapProp_IsBoxVisible(tile->bounds)) continue;
+        // Insertion sort front-to-back so closer hills Early-Z occlude distant mountains.
+        int pos = visCount++;
+        while (pos > 0 && dists[pos - 1] > d2) {
+            dists[pos] = dists[pos - 1];
+            order[pos] = order[pos - 1];
+            pos--;
+        }
+        dists[pos] = d2;
+        order[pos] = i;
     }
+    if (visCount > 0) {
+        if (!shader.id) {
+            for (int v = 0; v < visCount; ++v)
+                DrawModel(region->tiles[order[v]].model, (Vector3){0}, 1.0f, tint);
+        } else {
+            MaterialMap maps[12] = {0};
+            Material mat = {.shader = shader, .maps = maps};
+            maps[MATERIAL_MAP_DIFFUSE].color = tint;
+            if (diffuseOverride.id)
+                maps[MATERIAL_MAP_DIFFUSE].texture = diffuseOverride;
+            MapShadow_AttachMaterial(&mat);
+            const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
+            if (cloudNoise.id)
+                maps[MATERIAL_MAP_METALNESS].texture = cloudNoise;
+            for (int v = 0; v < visCount; ++v) {
+                const Model model = region->tiles[order[v]].model;
+                for (int m = 0; m < model.meshCount; ++m) {
+                    if (!diffuseOverride.id) {
+                        const Material src = model.materials[model.meshMaterial[m]];
+                        maps[MATERIAL_MAP_DIFFUSE].texture = src.maps[MATERIAL_MAP_DIFFUSE].texture;
+                    }
+                    DrawMesh(model.meshes[m], mat, model.transform);
+                }
+            }
+        }
+    }
+    if (order != stackOrder) MemFree(order);
+    if (dists != stackDist) MemFree(dists);
 }
 
 void MapProp_UnloadRegionTerrain(MapRegionTerrain *region)

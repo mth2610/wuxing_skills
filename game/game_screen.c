@@ -636,6 +636,8 @@ static void ResetMatch(PlayerEntity *player)
 
     Boss_ClearAll();
     OWAutoNav_Cancel(NULL);
+    if (GameScreen_IsExploreLamKinh())
+        BaiDauEpisode_PrewarmAssets();
     PlayerProfile_FlushIfDirty(0.0f, true);
 }
 

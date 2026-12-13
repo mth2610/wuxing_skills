@@ -13,7 +13,7 @@
 #define MAX_CACHED_SHADERS 64
 #define MAX_CACHED_SOUNDS 32
 #define MAX_CACHED_FONTS 8
-#define MAX_CACHED_MODELS 8
+#define MAX_CACHED_MODELS 64
 
 typedef struct {
   char path[128];

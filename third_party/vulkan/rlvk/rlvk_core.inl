@@ -669,6 +669,10 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
 
             // Same per-draw structure as the GL backend: LINES/TRIANGLES non-indexed, QUADS indexed.
             // The draw's texture is pushed at unit 0 (rlgl texture-unit semantics).
+            // Within one batch flush, UBOs, extra samplers, and SSBOs are invariant: skip redundant
+            // set-0 pushes when consecutive draws share the same textureId (e.g. QUADS -> TRIANGLES).
+            bool set0Pushed = false;
+            u32 lastTexId = 0;
             for (int i = 0, vertexOffset = 0; i < batch->drawCounter; i++)
             {
                 rlDrawCall *drawCall = &batch->draws[i];
@@ -678,21 +682,27 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                              i, batch->drawCounter, drawCall->mode, drawCall->vertexCount, drawCall->textureId,
                              RLVK.State.currentShaderSlot, RLVK.scope.fbSlot, (int)RLVK.State.depthTest, RLVK.State.vertexCounter);
 
-                if (shader->usesUbo && drawCall->vertexCount > 0 && expPushBeforePipe)
+                const bool needPush = !set0Pushed || (drawCall->textureId != lastTexId);
+                if (shader->usesUbo && drawCall->vertexCount > 0 && expPushBeforePipe && needPush)
                     rlvkPushSet0Batch(cmdBuffer, shader, drawCall->textureId);
 
                 if ((drawCall->vertexCount > 0) &&
                     rlvkBindPipeline(cmdBuffer, (drawCall->mode == RL_LINES) ? 0 : 1,
                                      RLVK_VLAYOUT_BATCH, RLVK.State.currentShaderSlot))
                 {
-                    if (shader->usesUbo)
+                    if (needPush)
                     {
-                        if (!expPushBeforePipe)
-                            rlvkPushSet0Batch(cmdBuffer, shader, drawCall->textureId);
+                        if (shader->usesUbo)
+                        {
+                            if (!expPushBeforePipe)
+                                rlvkPushSet0Batch(cmdBuffer, shader, drawCall->textureId);
+                        }
+                        else
+                            rlvkPushTexture(cmdBuffer, 0, drawCall->textureId);
+                        rlvkFlushSet0(cmdBuffer);
+                        set0Pushed = true;
+                        lastTexId = drawCall->textureId;
                     }
-                    else
-                        rlvkPushTexture(cmdBuffer, 0, drawCall->textureId);
-                    rlvkFlushSet0(cmdBuffer);
                     if (!batchBuffersBound)
                     {
                         vkCmdBindVertexBuffers(cmdBuffer, 0, 4,

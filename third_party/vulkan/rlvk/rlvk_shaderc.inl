@@ -1442,12 +1442,10 @@ static void rlvkBindShaderSamplers(VkCommandBuffer cmdBuffer, rlvkShaderSlot *sh
     if (!shader->usesUbo)
         return;
     bool dbgSamplers = rlvkDebugFlag("RLVK_DEBUG_SAMPLERS", &s_dbgSamplers) != 0;
-    for (int i = 0; i < shader->uniformCount; i++)
+    for (int sIdx = 0; sIdx < shader->samplerCount; sIdx++)
     {
-        int b = shader->uniforms[i].samplerBinding;
-        if (b < 0 || b >= RLVK_MAX_TEXTURE_UNITS)
-            continue;
-        bool isTexture0 = (shader->uniforms[i].name[0] == 't') && (strcmp(shader->uniforms[i].name, "texture0") == 0);
+        int b = shader->samplerBindings[sIdx];
+        bool isTexture0 = (b == shader->texture0Binding);
         if (isTexture0 && !includeBinding0)
             continue;
         u32 tex = shader->bindingTexture[b];
@@ -1462,9 +1460,12 @@ static void rlvkBindShaderSamplers(VkCommandBuffer cmdBuffer, rlvkShaderSlot *sh
         if (tex == 0 || tex >= RLVK_MAX_TEXTURE_SLOTS || !RLVK.textureSlots[tex].view)
             tex = RLVK.defaultTextureSlot;
         if (dbgSamplers)
+        {
+            int u = shader->samplerUniformIdx[sIdx];
             TRACELOG(RL_LOG_WARNING, "VKDBG sampler %s b=%d bindTex=%u unit=%d unitTex=%u -> %u",
-                     shader->uniforms[i].name, b, shader->bindingTexture[b], shader->bindingUnit[b],
+                     shader->uniforms[u].name, b, shader->bindingTexture[b], shader->bindingUnit[b],
                      (shader->bindingUnit[b] >= 0 && shader->bindingUnit[b] < RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS) ? RLVK.State.activeTextureSlots[shader->bindingUnit[b]] : 9999, tex);
+        }
         rlvkPushTexture(cmdBuffer, (u32)b, tex);
     }
 }

@@ -919,33 +919,10 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     u32 img = 0;
 
     // shaderc auto-binding is allowed to move texture0 when a shader declares
-    // another sampler. Raylib's draw-call texture still belongs to the sampler
-    // named texture0, not necessarily descriptor binding 0 (soft particles are
-    // the important two-sampler case).
-    int texture0Binding = 0;
-    int mapDiffuseLoc = shader->locs[SHADER_LOC_MAP_DIFFUSE];
-    if (mapDiffuseLoc >= 0 && mapDiffuseLoc < shader->uniformCount &&
-        shader->uniforms[mapDiffuseLoc].samplerBinding >= 0 &&
-        shader->uniforms[mapDiffuseLoc].name[0] == 't' &&
-        strcmp(shader->uniforms[mapDiffuseLoc].name, "texture0") == 0)
-    {
-        texture0Binding = shader->uniforms[mapDiffuseLoc].samplerBinding;
-    }
-    else
-    {
-        for (int i = 0; i < shader->uniformCount; i++)
-        {
-            if (shader->uniforms[i].samplerBinding >= 0 &&
-                shader->uniforms[i].name[0] == 't' &&
-                strcmp(shader->uniforms[i].name, "texture0") == 0)
-            {
-                texture0Binding = shader->uniforms[i].samplerBinding;
-                break;
-            }
-        }
-    }
-    if (texture0Binding < 0 || texture0Binding >= RLVK_MAX_TEXTURE_UNITS)
-        texture0Binding = 0;
+    // another sampler. Cached at reflection time to avoid per-draw strcmp scans.
+    int texture0Binding = (shader->texture0Binding >= 0 && shader->texture0Binding < RLVK_MAX_TEXTURE_UNITS)
+                              ? shader->texture0Binding
+                              : 0;
 
     // The reflected texture0 binding = this draw's texture0 (rlSetTexture /
     // drawCall texture), always (re)written so it never rides on a prior push
@@ -967,10 +944,10 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     }
 
     // Other samplers (resolve exactly like rlvkBindShaderSamplers).
-    for (int i = 0; i < shader->uniformCount; i++)
+    for (int sIdx = 0; sIdx < shader->samplerCount; sIdx++)
     {
-        int b = shader->uniforms[i].samplerBinding;
-        if (b < 0 || b >= RLVK_MAX_TEXTURE_UNITS || b == texture0Binding)
+        int b = shader->samplerBindings[sIdx];
+        if (b == texture0Binding)
             continue;
         u32 tex = shader->bindingTexture[b];
         if (tex == 0)

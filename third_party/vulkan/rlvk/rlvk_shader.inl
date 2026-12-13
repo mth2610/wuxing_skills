@@ -213,6 +213,25 @@ unsigned int rlLoadShaderProgram(const char *vsCode, const char *fsCode)
                 shader->uniforms[found].samplerBinding = ref->samplers[sm].binding;
         }
     }
+    // Cache reflected sampler bindings once at compile time so per-draw binds
+    // never scan uniformCount or strcmp("texture0") on the hot path.
+    shader->texture0Binding = -1;
+    shader->samplerCount = 0;
+    for (int u = 0; u < shader->uniformCount; u++)
+    {
+        int b = shader->uniforms[u].samplerBinding;
+        if (b < 0 || b >= RLVK_MAX_TEXTURE_UNITS)
+            continue;
+        if (shader->uniforms[u].name[0] == 't' && strcmp(shader->uniforms[u].name, "texture0") == 0)
+            shader->texture0Binding = b;
+        if (shader->samplerCount < RLVK_MAX_TEXTURE_UNITS)
+        {
+            shader->samplerBindings[shader->samplerCount] = b;
+            shader->samplerUniformIdx[shader->samplerCount] = u;
+            shader->samplerCount++;
+        }
+    }
+
     // Vertex attribute locations by canonical raylib name
     for (int a = 0; a < vsRef.inputCount; a++)
     {

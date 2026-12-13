@@ -353,6 +353,15 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
     if (u_shadowEnabled < 0.5 && u_staticShadowEnabled < 0.5)
         return 1.0;
 
+    bool inDyn = (u_shadowEnabled >= 0.5 && lightSpace.w > 0.0001 &&
+                  abs(lightSpace.x) <= lightSpace.w && abs(lightSpace.y) <= lightSpace.w &&
+                  abs(lightSpace.z) <= lightSpace.w);
+    bool inStat = (u_staticShadowEnabled >= 0.5 && staticLightSpace.w > 0.0001 &&
+                   abs(staticLightSpace.x) <= staticLightSpace.w && abs(staticLightSpace.y) <= staticLightSpace.w &&
+                   abs(staticLightSpace.z) <= staticLightSpace.w);
+    if (!inDyn && !inStat)
+        return 1.0;
+
     float nLenSq = max(dot(normal, normal), 1e-12);
     float lLenSq = max(dot(lightDir, lightDir), 1e-12);
     float cosTheta = clamp(dot(normal, lightDir) * inversesqrt(nLenSq * lLenSq), 0.0, 1.0);
@@ -365,29 +374,90 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
     if (sinTheta > 0.001) {
         vec3 nUnit = normal * inversesqrt(nLenSq);
         vec3 pushOffset = nUnit * (float(MAP_SHADOW_NORMAL_OFFSET_TEXELS) * sinTheta);
-        if (u_shadowEnabled > 0.5 && u_shadowTexel > 0.0) {
+        if (inDyn && u_shadowTexel > 0.0) {
             float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
             dynLS.xyz += (u_lightVP * vec4(pushOffset * dynTexel, 0.0)).xyz;
         }
-        if (u_staticShadowEnabled > 0.5 && u_staticShadowTexel > 0.0) {
+        if (inStat && u_staticShadowTexel > 0.0) {
             float statTexel = MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
             statLS.xyz += (u_staticLightVP * vec4(pushOffset * statTexel, 0.0)).xyz;
         }
     }
 #endif
 
-    float dynamicShadow = MapDynamicShadowVisibilityCovLS(dynLS, slope, dynamicCoverage);
+    float dynamicShadow = inDyn ? MapDynamicShadowVisibilityCovLS(dynLS, slope, dynamicCoverage) : 1.0;
     if (dynamicShadow <= 0.001)
         return 0.0;
 
 #ifdef MAP_SHADOW_NEAR_PRIORITY
     // Only valid when the dynamic pass includes all nearby static casters.
     // The dynamic visibility has already been faded to one at its edge.
-    if (dynamicCoverage >= 1.0) return dynamicShadow;
+    if (dynamicCoverage >= 1.0 || !inStat) return dynamicShadow;
     float farVisibility = MapStaticShadowVisibilityLS(statLS, slope);
     return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
 #else
+    if (!inStat) return dynamicShadow;
     return min(dynamicShadow, MapStaticShadowVisibilityLS(statLS, slope));
+#endif
+}
+
+// Distance-tiered fast shadow receiver for high-overdraw foliage and rippling water:
+// 2x2 bilinear dynamic shadow inside 24m, 1-tap dynamic beyond 24m, and 1-tap static shadow.
+float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, float distSq)
+{
+    if (u_shadowEnabled < 0.5 && u_staticShadowEnabled < 0.5)
+        return 1.0;
+
+    bool inDyn = (u_shadowEnabled >= 0.5 && lightSpace.w > 0.0001 &&
+                  abs(lightSpace.x) <= lightSpace.w && abs(lightSpace.y) <= lightSpace.w &&
+                  abs(lightSpace.z) <= lightSpace.w);
+    bool inStat = (u_staticShadowEnabled >= 0.5 && staticLightSpace.w > 0.0001 &&
+                   abs(staticLightSpace.x) <= staticLightSpace.w && abs(staticLightSpace.y) <= staticLightSpace.w &&
+                   abs(staticLightSpace.z) <= staticLightSpace.w);
+    if (!inDyn && !inStat)
+        return 1.0;
+
+    float nLenSq = max(dot(normal, normal), 1e-12);
+    float lLenSq = max(dot(lightDir, lightDir), 1e-12);
+    float cosTheta = clamp(dot(normal, lightDir) * inversesqrt(nLenSq * lLenSq), 0.0, 1.0);
+    float slope = 1.0 - cosTheta;
+
+    float dynShadow = 1.0;
+    float dynCov = 0.0;
+    if (inDyn) {
+        vec3 proj = lightSpace.xyz * (0.5 / lightSpace.w) + 0.5;
+        float edgeFade = MapShadowCoverageFadeWidth(proj.xy, 0.18);
+        if (edgeFade > 0.0) {
+            dynCov = edgeFade;
+            float bias = MapShadowComputeBiasNDC(u_lightVP, u_shadowTexel, slope,
+                                                 0.42, 1.18, 0.00009, 0.0020);
+            float vis = (MAP_SHADOW_QUALITY >= 0.5 && distSq < 576.0)
+                ? MapShadowCompareBilinear(shadowMap, proj.xy, proj.z - bias, u_shadowTexel)
+                : MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
+            dynShadow = MapShadowContrast(mix(1.0, vis, edgeFade));
+        }
+    }
+    if (dynShadow <= 0.001)
+        return 0.0;
+#ifdef MAP_SHADOW_NEAR_PRIORITY
+    if (dynCov >= 1.0 || !inStat)
+        return dynShadow;
+#else
+    if (!inStat)
+        return dynShadow;
+#endif
+    float statVis = 1.0;
+    vec3 sProj = staticLightSpace.xyz * (0.5 / staticLightSpace.w) + 0.5;
+    float sFade = MapShadowCoverageFade(sProj.xy);
+    if (sFade > 0.0) {
+        float sBias = MapShadowComputeBiasNDC(u_staticLightVP, u_staticShadowTexel, slope,
+                                              0.55, 1.45, 0.00022, 0.0028);
+        statVis = mix(1.0, MapShadowCompare(staticShadowMap, sProj.xy, sProj.z - sBias), sFade);
+    }
+#ifdef MAP_SHADOW_NEAR_PRIORITY
+    return clamp(dynShadow + (statVis - 1.0) * (1.0 - dynCov), 0.0, 1.0);
+#else
+    return min(dynShadow, statVis);
 #endif
 }
 

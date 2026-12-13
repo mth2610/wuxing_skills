@@ -153,7 +153,9 @@ void main()
             float basalCollar = 1.0 - smoothstep(0.05, 0.95, v_localY);
             albedo = mix(albedo, vec3(0.18, 0.16, 0.15), basalCollar * 0.68);
         } else {
-            float warp = Tree_Noise3D(vec3(fragPosition.x * 3.8, fragPosition.y * 1.2, fragPosition.z * 3.8));
+            float warp = (distSq < 2025.0)
+                ? Tree_Noise3D(vec3(fragPosition.x * 3.8, fragPosition.y * 1.2, fragPosition.z * 3.8))
+                : 0.5;
             float vertFurrow = sin((fragPosition.x * 16.0 - fragPosition.z * 14.0) + warp * 5.2) * 0.5 + 0.5;
             float fineGrain = (distSq < 1225.0)
                 ? Tree_Noise3D(vec3(fragPosition.x * 11.0, fragPosition.y * 3.2, fragPosition.z * 11.0))
@@ -227,9 +229,8 @@ void main()
         }
     }
 
-    float dynCov = 0.0;
     float shadow = (v_lightSpace.w > 0.0)
-        ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
+        ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, N, L, distSq)
         : 1.0;
     float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
 

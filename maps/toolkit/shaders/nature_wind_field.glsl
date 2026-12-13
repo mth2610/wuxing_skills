@@ -42,6 +42,25 @@ float NatureWindNoiseScalar3D(vec3 p)
     return mix(nxy.x, nxy.y, u.z);
 }
 
+// SIMD 4-corner 2D smooth value noise in [-1, 1] for distant vegetation & tree fallback
+// (1 vec4 hash instead of 16 scalar 3D gradient hashes per vertex).
+float NatureWindNoise2D(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec4 c = vec4(i.x, i.y, i.x + 1.0, i.y + 1.0);
+    vec4 hx = fract(c.xzxz * 0.1031);
+    vec4 hy = fract(c.yyww * 0.1031);
+    vec4 hz = hx;
+    vec4 d = hx * (hy + 33.33) + hy * (hz + 33.33) + hz * (hx + 33.33);
+    hx += d;
+    hy += d;
+    hz += d;
+    vec4 h = fract((hx + hy) * hz);
+    return (mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y) * 2.0 - 1.0) * 0.72;
+}
+
 vec2 NatureGlobalWindXZ(vec3 worldPosition, float time)
 {
     vec3 baseVelocity = u_windBaseVelocity;
@@ -72,12 +91,10 @@ vec2 NatureGlobalWindXZ(vec3 worldPosition, float time)
     float speed = u_windNoiseSpeed;
     // Giữ ts trong miền float32 chính xác cao khi game chạy nhiều giờ liên tục
     float ts = mod(time * speed, 16384.0);
-    vec3 scaledPos = worldPosition * s;
+    vec2 scaledXZ = worldPosition.xz * s;
+    float yOff = worldPosition.y * s * 0.35;
 
-    float nx = NatureWindNoiseScalar3D(vec3(
-        scaledPos.x - ts,
-        scaledPos.y + 17.3,
-        scaledPos.z - ts * 0.7));
+    float nx = NatureWindNoise2D(vec2(scaledXZ.x - ts + yOff, scaledXZ.y - ts * 0.7 + 17.3));
 
     float halfGust = u_windGustAmplitude * 0.5;
     float halfAmp  = halfGust * max(baseSpeed, 2.0);
@@ -89,10 +106,7 @@ vec2 NatureGlobalWindXZ(vec3 worldPosition, float time)
         return baseXZ * (1.0 + halfGust * nx) + direction * (nx * halfAmp);
     }
 
-    float nz = NatureWindNoiseScalar3D(vec3(
-        scaledPos.x - ts * 0.6,
-        scaledPos.y + 53.9,
-        scaledPos.z + ts * 0.5));
+    float nz = NatureWindNoise2D(vec2(scaledXZ.x - ts * 0.6 + 53.9, scaledXZ.y + ts * 0.5 - yOff));
 
     return vec2(
         baseVelocity.x * (1.0 + halfGust * nx) + nx * halfAmp,

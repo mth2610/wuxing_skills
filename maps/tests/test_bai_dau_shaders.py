@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "maps/toolkit/shaders"
-VARIANTS = ("", "BATCH", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "WATER")
+VARIANTS = ("", "BATCH", "VILLAGE", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "WATER")
 
 
 def expand(path):

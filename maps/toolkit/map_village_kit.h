@@ -69,10 +69,12 @@ void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, 
 void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant);
 void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float archHeight);
 void VillageKit_DrawRiverPier(Vector3 bankOrigin, float yawDeg, float length, float waterY, bool drawMooredSkiff);
+void VillageKit_DrawRiverPierSkiff(Vector3 bankOrigin, float yawDeg, float length, float waterY);
 
 // --- Reusable Code-Generated Village Props & Items ---
 void VillageKit_DrawBambooFence(Vector3 a, Vector3 b, float height);
 void VillageKit_DrawGourdTrellis(Vector3 center, float yawDeg, float width, float depth, float height, unsigned int seed);
+void VillageKit_DrawGourdTrellisDynamic(Vector3 center, float yawDeg, float width, float depth, float height, unsigned int seed);
 void VillageKit_DrawHaystack(Vector3 origin, float radius, float height);
 void VillageKit_DrawOxCart(Vector3 origin, float yawDeg, bool loadedSacks);
 void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg);
@@ -87,5 +89,43 @@ void VillageKit_DrawLotusCluster(Vector3 waterCenter, float radius, int count, u
 void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, float depth,
                                   VillagePavingStyle style, unsigned int seed);
 void VillageKit_DrawSteppingStones(Vector3 start, Vector3 end, int count, unsigned int seed);
+
+// --- Static Architecture Mesh Baker (backend-agnostic GPU VBO cache) ---
+typedef struct {
+    Mesh      mesh;
+    Texture2D texture;      // id == 0 uses default white texture
+    bool      alphaBlended; // true for soft-edge ground aprons (sorted first)
+} VillageBakedBucket;
+
+typedef struct {
+    VillageBakedBucket *buckets;
+    int                 bucketCount;
+    Mesh                shadowMesh;
+    bool                opaqueReady;
+    bool                shadowReady;
+} VillageBakedGroup;
+
+void VillageBake_Begin(bool shadowOnly);
+void VillageBake_End(VillageBakedGroup *outGroup);
+void VillageBake_Unload(VillageBakedGroup *group);
+bool VillageBake_IsActive(void);
+bool VillageBake_IsShadow(void);
+void VillageBake_SetTransform(Matrix m);
+void VillageBake_ClearTransform(void);
+
+// Geometry emitters: capture into active bake buffer when baking, or fall back to immediate mode.
+void VillageBake_EmitTri(Texture2D tex, bool alphaBlended,
+                         Vector3 a, Vector2 uva, Color ca,
+                         Vector3 b, Vector2 uvb, Color cb,
+                         Vector3 c, Vector2 uvc, Color cc);
+void VillageBake_EmitQuad(Texture2D tex, bool alphaBlended,
+                          Vector3 a, Vector2 uva, Color ca,
+                          Vector3 b, Vector2 uvb, Color cb,
+                          Vector3 c, Vector2 uvc, Color cc,
+                          Vector3 d, Vector2 uvd, Color cd);
+void VillageBake_EmitCube(Vector3 center, float w, float h, float d, Color color);
+void VillageBake_EmitCylinder(Vector3 pos, float rTop, float rBot, float height, int slices, Color color);
+void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float endR, int sides, Color color);
+void VillageBake_EmitSphereEx(Vector3 center, float radius, int rings, int slices, Color color);
 
 #endif // MAP_VILLAGE_KIT_H

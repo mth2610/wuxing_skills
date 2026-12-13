@@ -2128,16 +2128,20 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     const float flowV = water->config.flowVelocity.y;
     const bool hasStreamFlow = ((flowU * flowU + flowV * flowV) > 0.0001f);
     const bool interactorActive = (water->interactorSubmerged > 0.01f);
+    bool interactorDisturbing = false;
 
     if (interactorActive && water->waterDepth && water->fluxL && water->fluxR && water->fluxT && water->fluxB)
     {
-        const Vector3 prevPos = water->hasInteractorPrev ? water->interactorPrevPos : water->interactorPos;
-        const float moveDx = water->hasInteractorPrev ? (water->interactorPos.x - prevPos.x) : (water->interactorVel.x * dt);
-        const float moveDz = water->hasInteractorPrev ? (water->interactorPos.z - prevPos.z) : (water->interactorVel.z * dt);
+        const bool hadPrev = water->hasInteractorPrev;
+        const Vector3 prevPos = hadPrev ? water->interactorPrevPos : water->interactorPos;
+        const float moveDx = hadPrev ? (water->interactorPos.x - prevPos.x) : (water->interactorVel.x * dt);
+        const float moveDz = hadPrev ? (water->interactorPos.z - prevPos.z) : (water->interactorVel.z * dt);
         water->interactorPrevPos = water->interactorPos;
         water->hasInteractorPrev = true;
 
         const float dragLenSq = moveDx * moveDx + moveDz * moveDz;
+        if (!hadPrev || (dragLenSq > 0.000025f && isfinite(dragLenSq)))
+            interactorDisturbing = true;
         if (dragLenSq > 0.000025f && isfinite(dragLenSq))
         {
             const float dragLen = sqrtf(dragLenSq);
@@ -2214,6 +2218,7 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
                                 water->interactorVel.z * water->interactorVel.z;
     if (interactorActive && motionSpeedSq > 0.0484f)
     {
+        interactorDisturbing = true;
         water->waveFootstepTimer += dt;
         if (water->waveFootstepTimer >= 0.20f)
         {
@@ -2354,7 +2359,7 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
         return;
     }
 
-    if (interactorActive || hydroActive || motionWaterActive)
+    if (interactorDisturbing || hydroActive || motionWaterActive)
     {
         if (water->waveStepRemainder < 0.0f)
             water->waveStepRemainder = 0.0f;
@@ -2736,7 +2741,7 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
                 water->flowDirty = true;
         }
 
-        if (!interactorActive && !hydroActive && maxEnergy < 1e-5f)
+        if (!interactorDisturbing && !hydroActive && !motionWaterActive && maxEnergy < 1e-5f)
         {
             Water_FillNeutralWavePixels(water->wavePixels, cellCount);
             water->waveUploadedTextureId = 0;

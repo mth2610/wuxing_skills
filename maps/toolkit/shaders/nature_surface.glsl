@@ -70,8 +70,8 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
                 float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
                 float dynBiasM = max(0.38, dynTexel * mix(2.5, 4.0, slope));
                 float bias = clamp(dynBiasM * MapShadowDepthPerMeter(u_lightVP), 0.0018, 0.0140);
-                // Smooth 2x2 bilinear on foreground blades (< 16m); fast 1-tap beyond 16m.
-                float sampleDyn = (u_shadowFilterQuality >= 0.5 && distToCam < 16.0)
+                // Smooth 2x2 bilinear on close foreground blades (< 10m); fast 1-tap beyond 10m.
+                float sampleDyn = (u_shadowFilterQuality >= 0.5 && distToCam < 10.0)
                     ? MapShadowCompareBilinear(shadowMap, projected.xy, projected.z - bias, u_shadowTexel)
                     : MapShadowCompare(shadowMap, projected.xy, projected.z - bias);
                 rawDyn = mix(1.0, sampleDyn, edgeFade);

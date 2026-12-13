@@ -6,13 +6,14 @@ vec3 TerrainGrainSample(sampler2D tex, vec2 uv, vec2 dx, vec2 dy)
     bool alongX = dot(dx, dx) > dot(dy, dy);
     vec2 major = alongX ? dx : dy;
     vec2 minor = alongX ? dy : dx;
-    if (dot(major, major) < 4.0 * dot(minor, minor))
+    // Hardware 4x/8x anisotropy handles typical grazing angles in 1 textureGrad fetch;
+    // keep a 2-tap integration only for extreme >4:1 footprints or trilinear-only devices.
+    if (dot(major, major) < 16.0 * dot(minor, minor))
         return textureGrad(tex, uv, dx, dy).rgb;
-    vec2 stepUV = major * 0.25;
-    vec3 sum = vec3(0.0);
-    for (int i = 0; i < 4; ++i)
-        sum += textureGrad(tex, uv + (float(i) - 1.5) * stepUV, stepUV, minor).rgb;
-    return sum * 0.25;
+    vec2 stepUV = major * 0.5;
+    vec3 s0 = textureGrad(tex, uv - 0.25 * major, stepUV, minor).rgb;
+    vec3 s1 = textureGrad(tex, uv + 0.25 * major, stepUV, minor).rgb;
+    return (s0 + s1) * 0.5;
 }
 
 // A metre-scale soil bed shared by custom terrain and DEMs. Use the local
@@ -41,13 +42,18 @@ float TerrainGrain(sampler2D material, vec2 p, vec2 dx, vec2 dy, float patchMix)
 
 // Sediment sizes are independent of the map extent and camera. The coarser
 // field also controls which side of a material boundary collects grit.
-vec2 TerrainSediment(vec2 p)
+vec2 TerrainSedimentLod(vec2 p, bool needClods)
 {
     vec2 q = mat2(0.80, 0.60, -0.60, 0.80) * p;
     float broad = vnoise(q * 0.48);
     float bed = vnoise(q * 1.52 + vec2(broad, -broad) * 1.65);
-    float clods = vnoise(p * 6.4 + bed * 1.29);
+    float clods = needClods ? vnoise(p * 6.4 + bed * 1.29) : 0.5;
     return vec2(mix(broad, bed, 0.48), clods);
+}
+
+vec2 TerrainSediment(vec2 p)
+{
+    return TerrainSedimentLod(p, true);
 }
 
 // An irregular deposit of rounded stones. Return both albedo contrast

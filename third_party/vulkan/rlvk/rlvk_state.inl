@@ -118,6 +118,10 @@ typedef struct rlvkShaderSlot
         u32 generation;
     } uboSnapshot[2];                           // Immutable VS and FS slices within one recording epoch
     int uniformCount;                           // Entries in the reflected uniform table
+    int texture0Binding;                        // Reflected set-0 binding for "texture0" (-1 if absent)
+    int samplerBindings[RLVK_MAX_TEXTURE_UNITS]; // Cached reflected sampler set-0 bindings
+    int samplerUniformIdx[RLVK_MAX_TEXTURE_UNITS]; // Matching index into uniforms[] (for debug logging)
+    int samplerCount;                           // Number of reflected samplers
     u32 ssboMask;                               // bit i: shader reads graphics SSBO index i (set0 binding RLVK_SSBO_BINDING_BASE+i)
     bool usesUbo;                               // runtime-compiled (reflected uniforms); false = embedded push-constant shader
     bool inUse;                                 // Slot occupied

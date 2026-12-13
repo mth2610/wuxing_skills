@@ -18,7 +18,7 @@ uniform sampler2D u_cloudNoise;
 uniform int u_surfaceDebug;
 uniform float u_surfaceNight;
 uniform vec3 u_surfaceHaze;
-#ifdef MAP_SURFACE_BATCH
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 uniform vec4 u_lamp;
 #endif
 in vec3 surfaceWorld;
@@ -62,6 +62,8 @@ out vec4 finalColor;
 vec3 MapSurfaceRiver(vec3 base, float shadow)
 {
     vec2 p = fragUV;
+    vec2 pDx = dFdx(p), pDy = dFdy(p);
+    float pxW = max(length(pDx), length(pDy));
     vec3 view = normalize(u_waterEye - fragLocalPosition);
     float depth = max(0.0, fragSurfaceData.x);
     float shoal = 1.0 - smoothstep(0.025, 0.95, depth);
@@ -77,8 +79,8 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
     vec2 flow = p - vec2(0.0, 0.72 * t);
     float broad = vnoise(flow * vec2(0.52, 0.32));
     vec2 chop = (p - u_waterWind * 0.12 - vec2(0.16, 0.43) * t) * vec2(1.4, 2.9);
-    float shortWave = vnoise(turn * chop);
-    float breakup = fbm2(turn * flow * 0.78 + vec2(13.8, 7.6));
+    float shortWave = (pxW < 0.45) ? vnoise(turn * chop) : 0.5;
+    float breakup = (pxW < 0.85) ? fbm2(turn * flow * 0.78 + vec2(13.8, 7.6)) : 0.4375;
     float a = flow.y * 3.35 + broad * 6.4 + breakup * 6.0;
     float b = dot(flow, vec2(-4.6, 1.8)) + breakup * 6.3 + shortWave * 2.5;
     float c = dot(chop, vec2(5.4, 5.7)) + shortWave * 5.5;
@@ -97,19 +99,27 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
     float grazing = 1.0 - clamp(dot(n, view), 0.0, 1.0);
     float fresnel = 0.022 + 0.978 * pow(grazing, 5.0);
     // Project distant tree line onto the reflected horizon, independent of small ripples.
-    vec2 horizon = p * 0.025 + reflectedRay.xz * 4.5;
-    float canopy = fbm2(horizon * 3.0);
-    float bank = 1.0 - smoothstep(-0.10, 0.22, reflectedRay.y - 0.14 * canopy);
+    // Exact early-out: canopy <= 0.875 so 0.14*canopy <= 0.1225; when reflectedRay.y >= 0.35, bank == 0.
+    float canopy = 0.0;
+    float bank = 0.0;
+    if (reflectedRay.y < 0.35) {
+        vec2 horizon = p * 0.025 + reflectedRay.xz * 4.5;
+        canopy = fbm2(horizon * 3.0);
+        bank = 1.0 - smoothstep(-0.10, 0.22, reflectedRay.y - 0.14 * canopy);
+    }
     vec3 sky = MapSkyRadianceLunar(reflectedRay, u_waterToSun, u_surfaceSkyAmbient,
                                   u_waterSky, u_waterSun, u_surfaceNight, 0.0);
     vec3 reflected = mix(sky, base * vec3(0.39, 0.57, 0.42) * (0.72 + canopy), bank);
 
     vec3 ray = refract(-view, n, 0.75);
     float travel = depth / max(-ray.y, 0.45);
-    vec2 bedXZ = p + ray.xz * travel;
-    float sand = fbm2(bedXZ * 2.6) - 0.4375;
-    vec3 bed = base * vec3(1.20, 1.02, 0.78) * (1.0 + sand * 0.46 * resolved.y);
     vec3 transmission = exp(-vec3(1.58, 0.90, 0.76) * travel);
+    float sand = 0.0;
+    if (resolved.y > 0.005 && (transmission.r + transmission.g + transmission.b) > 0.02) {
+        vec2 bedXZ = p + ray.xz * travel;
+        sand = fbm2(bedXZ * 2.6) - 0.4375;
+    }
+    vec3 bed = base * vec3(1.20, 1.02, 0.78) * (1.0 + sand * 0.46 * resolved.y);
     vec3 body = mix(base * vec3(0.52, 0.78, 0.85), bed, transmission);
     body *= mix(0.50, 1.0, shadow) * (0.94 + 0.12 * broad);
     float glint = pow(clamp(dot(reflectedRay, u_waterToSun), 0.0, 1.0), 84.0);
@@ -117,21 +127,41 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
 }
 #endif
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+float MapSurfaceFbm2Oct(vec2 p)
+{
+    float v = 0.500 * vnoise(p);
+    p = WUXING_FBM_ROT * p * 2.0;
+    v += 0.250 * vnoise(p);
+    return v + 0.0625;
+}
+
 // Shared hillside relief keeps near grid and regional tiles seamless at their border.
-vec3 MapSurfaceHillside(vec2 p, out float relief)
+// Fades subpixel brush/fine octaves to their exact analytical mean as world footprint grows.
+vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
-    float stand = fbm2(q * 0.053);
-    float brush = fbm2(q * 0.38 + stand * 2.0);
+    float stand = (pxSize < 4.5) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053);
+    float brushVis = 1.0 - smoothstep(0.9, 2.2, pxSize);
+    float brush = 0.4375;
+    if (brushVis > 0.001) {
+        vec2 bp = q * 0.38 + stand * 2.0;
+        float bRaw = (pxSize < 0.45) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
+        brush = mix(0.4375, bRaw, brushVis);
+    }
     float clump = smoothstep(0.30, 0.64, stand * 0.68 + brush * 0.32);
     relief = stand * 1.20 + brush * 0.30;
     return mix(vec3(1.11, 1.06, 0.97), vec3(0.65, 0.81, 0.76), clump)
          * (0.86 + 0.38 * brush);
+}
+
+vec3 MapSurfaceHillside(vec2 p, out float relief)
+{
+    return MapSurfaceHillsideLod(p, 0.0, relief);
 }
 #endif
 
@@ -176,8 +206,8 @@ void main()
     float footprint = max(axes.x, axes.y);
     float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
     float cover = fbm2(p * 0.13) - 0.5;
-    float speckle = vnoise(p * 3.4) - 0.5;
-    vec2 bed = TerrainSediment(p);
+    float speckle = (fine > 0.001) ? (vnoise(p * 3.4) - 0.5) : 0.0;
+    vec2 bed = TerrainSedimentLod(p, fine > 0.001 || masks.b > 0.001);
     float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
     float dirt = 0.0;
 #ifdef TERRAIN_EARTH_TEXTURE
@@ -261,11 +291,13 @@ void main()
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, fragColor.a * colDiffuse.a);
 #elif defined(MAP_SURFACE_REGION)
     vec2 grainUV = fragUV * 1.08;
-    vec2 grainWidth = fwidth(grainUV);
+    vec2 grainDx = dFdx(grainUV), grainDy = dFdy(grainUV);
+    vec2 grainWidth = abs(grainDx) + abs(grainDy);
     float detail = (1.0 - smoothstep(0.30, 1.40, max(grainWidth.x, grainWidth.y))) * 0.80;
-    float grain = texture(texture0, grainUV).a;
+    float grain = (detail > 0.001) ? textureGrad(texture0, grainUV, grainDx, grainDy).a : 0.765;
+    float pxSize = max(length(dFdx(surfaceWorld.xz)), length(dFdy(surfaceWorld.xz)));
     float relief;
-    vec3 hillside = MapSurfaceHillside(surfaceWorld.xz, relief);
+    vec3 hillside = MapSurfaceHillsideLod(surfaceWorld.xz, pxSize, relief);
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside * (1.0 + (grain - 0.765) * detail), 1.0);
 #elif defined(MAP_SURFACE_APPROACH)
     vec3 soil = texture(texture0, fragUV).rgb;
@@ -289,7 +321,7 @@ void main()
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.42);
-#elif defined(MAP_SURFACE_BATCH)
+#elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);
 #endif
@@ -309,6 +341,11 @@ void main()
     float visibility = (geomSunDot > -0.15)
         ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
                                    u_surfaceLightDir, coverage)
+        : 0.0;
+#elif defined(MAP_SURFACE_WATER)
+    float visibility = (geomSunDot > 0.005)
+        ? MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, shadowNormal,
+                                       u_surfaceLightDir, dot(fragPosition, fragPosition)) * smoothstep(0.005, 0.075, geomSunDot)
         : 0.0;
 #else
     float visibility = (geomSunDot > 0.005)
@@ -332,7 +369,7 @@ void main()
     vec3 reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
     float steep = 1.0 - smoothstep(0.42, 0.78, up);
     color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);
-#elif defined(MAP_SURFACE_BATCH)
+#elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float vertical = 1.0 - smoothstep(0.1, 0.65, abs(up));
     float damp = vertical * (1.0 - smoothstep(0.45, 1.25, surfaceWorld.y));
     color.rgb *= mix(vec3(1.0), vec3(0.70, 0.76, 0.77), damp);
@@ -348,7 +385,7 @@ void main()
     finalColor.rgb = mix(finalColor.rgb, reflectedSky, sheen);
 #endif
 #endif
-#ifdef MAP_SURFACE_BATCH
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     if (u_lamp.y > 0.0 && u_surfaceNight > 0.0) {
         vec3 delta = surfaceWorld - u_lamp.xyz;
         delta.x = min(abs(delta.x), abs(surfaceWorld.x - u_lamp.w));
