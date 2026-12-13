@@ -2391,18 +2391,23 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     if (legacy)
         Nature_RefreshFrustumCache();
     const MapPropViewFrustum lightFrustum = legacy ? (MapPropViewFrustum){0}
-        : Nature_CasterFrustum(EnvShadow_GetLightVP());
+        : Nature_CasterFrustum(EnvShadow_GetActiveLightVP());
     const float bend = kNatureInteractionMaxBend * Nature_GetWindResponse(NATURE_WIND_RESPONSE_GRASS).w;
     const float seismic = legacy ? 0.0f : Nature_CasterSeismicAmplitude();
     // Expanded vertices use a compression denominator bounded by 0.15 * 3.6.
     const float drop = meadow->parametric ? 0.18f * bend : bend * bend / (0.15f * 3.6f);
 
-    const Vector3 shadowFocus = EnvShadow_GetFocus();
-    const float halfExtent = EnvShadow_GetHalfExtent();
+    Vector3 shadowFocus = {0};
+    float halfExtent = 0.0f;
+    EnvShadow_GetActiveCaptureBounds(&shadowFocus, &halfExtent);
     const float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
     const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.62f;
     const float sweepPad = (quality >= GFX_HIGH) ? 3.2f : 2.2f;
-    const float maxDist = fminf(meadow->shadowDistance * qualityDistScale + 4.0f, halfExtent + 4.0f);
+    // Cap meadow blade shadow reach to the readable foreground/midground zone (20m HIGH / 26m ULTRA):
+    // beyond this distance individual blade shadows are sub-pixel and terrain root AO owns grounding.
+    const float meadowShadowCap = (quality >= GFX_ULTRA) ? 26.0f : 20.0f;
+    const float maxDist = fminf(fminf(meadow->shadowDistance * qualityDistScale + 3.0f, meadowShadowCap),
+                                halfExtent + 3.0f);
     const bool filterActive = Nature_ShadowCasterFilterActive();
     const Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
 

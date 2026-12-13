@@ -61,6 +61,7 @@ bool       EnvShadow_HasSkinnedDepthShader(void);
 void       EnvShadow_SetSkinnedBoneRows(const Vector4 *rows, int boneCount);
 unsigned int EnvShadow_GetFramebufferId(void); // dynamic capture target or zero
 Matrix     EnvShadow_GetLightVP(void);     // combined light view*projection, for the main pass
+Matrix     EnvShadow_GetActiveLightVP(void); // active capture VP (static during static pass, else dynamic)
 Texture2D  EnvShadow_GetShadowMap(void);   // sampleable depth texture, for the main pass
 
 // Optional map-owned caster hook. Called inside the dynamic light-space pass

@@ -483,7 +483,7 @@ static Matrix ComputeLightVP(void)
     s_lastShadowFocus = s_shadowFocus;
     s_lastShadowHalfExtent = s_shadowHalfExtent;
 
-    s_captureDistance = fmaxf(s_shadowHalfExtent * 1.65f, 24.0f);
+    s_captureDistance = fmaxf(s_shadowHalfExtent * 1.45f, 24.0f);
     Vector3 lightPos = Vector3Subtract(s_shadowFocus, Vector3Scale(basis->dir, s_captureDistance));
 
     s_lightView = MatrixLookAt(lightPos, s_shadowFocus, basis->up);
@@ -513,7 +513,7 @@ static Matrix ComputeStaticLightVP(Vector3 center, float halfExtent)
     float texelWorld = halfExtent * 2.0f / (float)s_staticResolution;
     center = SnapToLightTexels(center, &basis, texelWorld);
 
-    s_staticCaptureDistance = fmaxf(halfExtent * 1.65f, 24.0f);
+    s_staticCaptureDistance = fmaxf(halfExtent * 1.45f, 24.0f);
     Vector3 lightPos = Vector3Subtract(
         center, Vector3Scale(basis.dir, s_staticCaptureDistance));
     s_staticLightView = MatrixLookAt(lightPos, center, basis.up);
@@ -717,6 +717,7 @@ void EnvShadow_SetSkinnedBoneRows(const Vector4 *rows, int boneCount)
 }
 unsigned int EnvShadow_GetFramebufferId(void) { return s_ready && s_enabled ? s_fboId : 0; }
 Matrix EnvShadow_GetLightVP(void) { return s_lightVP; }
+Matrix EnvShadow_GetActiveLightVP(void) { return s_staticCaptureOpen ? s_staticLightVP : s_lightVP; }
 // The R32F color attachment the depth shader wrote gl_FragCoord.z into (depth-as-color).
 Texture2D EnvShadow_GetShadowMap(void) { return s_shadowMapTex; }
 

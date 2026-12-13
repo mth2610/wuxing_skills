@@ -51,17 +51,27 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
     if (shadowFade <= 0.0)
         return 1.0;
 
-    float slope = 1.0 - max(dot(normal, lightDir), 0.0);
+    // Stabilize receiver normal toward canopy up so per-blade twist never causes salt-and-pepper bias flicker.
+    vec3 canopyN = normalize(mix(normal, vec3(0.0, 1.0, 0.0), 0.78));
+    float slope = 1.0 - clamp(dot(canopyN, lightDir), 0.0, 1.0);
 
     float rawDyn = 1.0;
     if (u_shadowEnabled > 0.5 && lightSpace.w > 0.001) {
         float invW = 1.0 / lightSpace.w;
         vec3 projected = (lightSpace.xyz * invW) * 0.5 + 0.5;
         if (all(greaterThan(projected, vec3(0.0))) && all(lessThan(projected, vec3(1.0)))) {
-            float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.22);
+            float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.20);
             if (edgeFade > 0.0) {
-                float bias = 0.0024 + slope * 0.0032; // Analytically bounded in [0.0024, 0.0056]
-                float sampleDyn = (u_shadowFilterQuality >= 1.5 && distToCam < 28.0)
+                // World-meter bias scaled to actual dynamic shadow texel & depth range (eliminates
+                // both near-field acne speckles and wide-frustum peter-panning across all maps).
+                // Reject grass-on-grass self-speckling (~0.38 m along light ray) while preserving
+                // full crisp shadows cast onto grass by trees, buildings, rocks, shrubs & characters.
+                // Ground shaders keep tight 1-3 cm bias so grass casts crisp shadows onto soil.
+                float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+                float dynBiasM = max(0.38, dynTexel * mix(2.5, 4.0, slope));
+                float bias = clamp(dynBiasM * MapShadowDepthPerMeter(u_lightVP), 0.0018, 0.0140);
+                // Smooth 2x2 bilinear on foreground blades (< 16m); fast 1-tap beyond 16m.
+                float sampleDyn = (u_shadowFilterQuality >= 0.5 && distToCam < 16.0)
                     ? MapShadowCompareBilinear(shadowMap, projected.xy, projected.z - bias, u_shadowTexel)
                     : MapShadowCompare(shadowMap, projected.xy, projected.z - bias);
                 rawDyn = mix(1.0, sampleDyn, edgeFade);
@@ -74,19 +84,21 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
         float invW = 1.0 / staticLightSpace.w;
         vec3 projected = (staticLightSpace.xyz * invW) * 0.5 + 0.5;
         if (all(greaterThan(projected, vec3(0.0))) && all(lessThan(projected, vec3(1.0)))) {
-            float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.12);
+            float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.10);
             if (edgeFade > 0.0) {
-                float bias = 0.0022 + slope * 0.0028; // Analytically bounded in [0.0022, 0.0050]
-                float sampleStatic = (u_shadowFilterQuality >= 1.5 && distToCam < 20.0)
-                    ? MapShadowCompareBilinear(staticShadowMap, projected.xy, projected.z - bias, u_staticShadowTexel)
-                    : MapShadowCompare(staticShadowMap, projected.xy, projected.z - bias);
+                float statTexel = MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
+                float statBiasM = max(0.14, statTexel * mix(1.5, 2.6, slope));
+                float bias = clamp(statBiasM * MapShadowDepthPerMeter(u_staticLightVP), 0.00050, 0.0045);
+                // Static shadow texels are 10-15 cm wide; 1-tap compare on slender 1.5 cm blades
+                // is visually indistinguishable and saves 3 texture fetches per sunlit grass fragment.
+                float sampleStatic = MapShadowCompare(staticShadowMap, projected.xy, projected.z - bias);
                 rawCombined = min(rawDyn, mix(1.0, sampleStatic, edgeFade));
             }
         }
     }
 
     // Physical botanical shadow floor: crisp sunlit-vs-shaded contrast without black crush
-    float translucentVis = mix(0.42, 1.0, rawCombined);
+    float translucentVis = mix(0.38, 1.0, rawCombined);
     return mix(1.0, translucentVis, shadowFade);
 }
 

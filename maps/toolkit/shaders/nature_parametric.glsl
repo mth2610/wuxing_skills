@@ -275,6 +275,18 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
             side = mixedSide * inversesqrt(max(dot(mixedSide, mixedSide), 1e-8));
         }
     }
+#elif defined(NATURE_BLADE_POSITION_ONLY)
+    // Orient shadow-caster blades broadside to the sun (mvp row 2 is the ortho light axis)
+    // so slender shoots never turn edge-on and break into dotted Nyquist speckles.
+    vec3 lightRay = vec3(mvp[0][2], mvp[1][2], mvp[2][2]);
+    vec3 sunSide = cross(tangent, lightRay);
+    float ssLenSq = dot(sunSide, sunSide);
+    if (ssLenSq > 1e-8) {
+        sunSide *= inversesqrt(ssLenSq);
+        if (dot(side, sunSide) < 0.0) sunSide = -sunSide;
+        vec3 alignedSide = mix(side, sunSide, 0.88);
+        side = alignedSide * inversesqrt(max(dot(alignedSide, alignedSide), 1e-8));
+    }
 #endif
 
     vec3 geometricNormal = cross(side, tangent);
@@ -337,8 +349,10 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Thin shoots should not cast a full-width reed silhouette.
-    halfWidth = max(halfWidth * 1.12, min(0.016, p1.w * 0.68) * profile);
+    // Cohesive, texel-stable shadow blade width (~1.1x shadow texel at base, tapering cleanly
+    // to a fine tip) so every clump casts a continuous, crisp shadow instead of dotted noise.
+    float shadowHalfFloor = 0.0135 * (1.0 - 0.52 * smoothstep(0.35, 1.0, t));
+    halfWidth = max(halfWidth * 1.28, shadowHalfFloor * profile);
 #endif
 
     s_cachedTangent = tangent;

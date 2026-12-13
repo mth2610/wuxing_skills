@@ -195,16 +195,23 @@ void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diff
 void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster)
 {
     const Matrix transform = MatrixMultiply(model.transform, worldTransform);
+    if (depthCaster.id) {
+        // Depth-only shadow pass: reuse one textureless material so Vulkan skips per-submesh
+        // diffuse/normal/shadow/cloud descriptor binds on multi-mesh architectural models.
+        MaterialMap depthMaps[MAP_SURFACE_MATERIAL_SLOTS] = {0};
+        Material depthMat = {.shader = depthCaster, .maps = depthMaps};
+        for (int i = 0; i < model.meshCount; ++i)
+            DrawMesh(model.meshes[i], depthMat, transform);
+        return;
+    }
     for (int i = 0; i < model.meshCount; ++i) {
         Material material = model.materials[model.meshMaterial[i]];
         MaterialMap maps[MAP_SURFACE_MATERIAL_SLOTS];
         memcpy(maps, material.maps, sizeof(maps));
         material.maps = maps;
-        material.shader = depthCaster.id ? depthCaster : shader;
-        if (!depthCaster.id) {
-            maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, tint);
-            MapSurface_BindMaterialMaps(&material);
-        }
+        material.shader = shader;
+        maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, tint);
+        MapSurface_BindMaterialMaps(&material);
         DrawMesh(model.meshes[i], material, transform);
     }
 }

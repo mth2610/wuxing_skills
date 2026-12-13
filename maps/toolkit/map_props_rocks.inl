@@ -1450,7 +1450,9 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
     for (int i = 0; i < totalItems; i++)
     {
         const MapRockItem *p = &items[i];
-        if (useFarShadowLod && p->archetype == MAP_ROCK_SCREE && p->radiusScale < 0.25f)
+        // Tiny scree pebbles embedded in soil/stream beds are sub-texel and cast no readable
+        // directional shadow; skipping them eliminates hundreds of per-pebble DrawModelEx calls.
+        if (p->archetype == MAP_ROCK_SCREE && p->radiusScale < 0.35f)
             continue;
         const float dx = p->position.x - focus.x;
         const float dz = p->position.z - focus.z;

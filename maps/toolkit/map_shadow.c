@@ -139,14 +139,15 @@ void MapShadow_UpdateShader(Shader shader)
     const bool unlit = (quality <= (int)GFX_UNLIT);
     const bool dynamicEnabled = !unlit && EnvShadow_IsEnabled() && shadowMap.id != 0;
     const bool staticEnabled = !unlit && EnvShadow_HasStaticCache() && staticMap.id != 0;
-    const bool ultra = quality >= (int)GFX_ULTRA;
     const bool high = quality >= (int)GFX_HIGH;
     const bool med = quality >= (int)GFX_MED;
 
     MapShadowSetFloatLoc(shader, cache->locShadowEnabled, dynamicEnabled ? 1.0f : 0.0f);
-    MapShadowSetFloatLoc(shader, cache->locShadowFilterQuality, ultra ? 2.0f : med ? 1.0f
+    // HIGH and ULTRA both use the adaptive 3x3 C1 B-spline PCF (quality=2.0);
+    // MED uses smooth bilinear (1.0); LOW uses fast bilinear (0.0).
+    MapShadowSetFloatLoc(shader, cache->locShadowFilterQuality, high ? 2.0f : med ? 1.0f
                                                                                    : 0.0f);
-    MapShadowSetFloatLoc(shader, cache->locShadowThinFeatureBoost, high ? 0.18f : med ? 0.10f
+    MapShadowSetFloatLoc(shader, cache->locShadowThinFeatureBoost, high ? 0.10f : med ? 0.05f
                                                                                       : 0.0f);
     MapShadowSetFloatLoc(shader, cache->locStaticShadowEnabled, staticEnabled ? 1.0f : 0.0f);
 

@@ -3026,7 +3026,7 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         rlActiveTextureSlot(0);
     }
 
-    const Matrix mvp = EnvShadow_GetLightVP();
+    const Matrix mvp = EnvShadow_GetActiveLightVP();
     SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
     const TreeShadowState *shadow = sys->shadowState;
     const MapPropViewFrustum frustum = Nature_CasterFrustum(mvp);

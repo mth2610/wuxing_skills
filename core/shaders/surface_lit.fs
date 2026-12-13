@@ -98,53 +98,73 @@ float ShadowFactor(vec3 worldPos, float ndl) {
     proj = proj * 0.5 + 0.5;
     if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) return 1.0;
 
-    float bias = max(0.0025 * (1.0 - ndl), 0.0006);
+    vec3 row0 = vec3(u_lightVP[0][0], u_lightVP[1][0], u_lightVP[2][0]);
+    vec3 row2 = vec3(u_lightVP[0][2], u_lightVP[1][2], u_lightVP[2][2]);
+    float worldTexel = u_shadowTexel * 2.0 * inversesqrt(max(dot(row0, row0), 1e-12));
+    float depthPerM = 0.5 * sqrt(max(dot(row2, row2), 1e-12));
+    float slope = 1.0 - clamp(ndl, 0.0, 1.0);
+    float bias = clamp(worldTexel * mix(0.55, 1.55, slope) * depthPerM, 0.00018, 0.0028);
     float z = proj.z - bias;
-    // Bilinear-weighted PCF (same fix as maps/toolkit/shaders/ground_shadow.fs, 2026-07-22): the
-    // shadow map is sampled POINT — R32F linear filtering is an optional format feature and is not
-    // assumable on Vulkan/Mali — so a plain 3x3 of raw taps quantises every sample onto a texel
-    // centre and the shadow edge reads as SQUARE BLOCKS on a low-resolution map. Comparing per
-    // texel and blending the RESULTS with the sub-texel fraction removes the grid without needing
-    // any format feature. 4 bilinear taps = 16 fetches (was 9), on the tier that already opted
-    // into real shading.
-    float res = 1.0 / u_shadowTexel;
-    float shadow = 0.0;
-    int shadowGroups = u_qualityTier >= 3 ? 2 : 1;
-    for (int x = 0; x < 2; x++) {
-        if (x >= shadowGroups) break;
-        for (int y = 0; y < 2; y++) {
-            if (y >= shadowGroups) break;
-            vec2 o = shadowGroups > 1
-                ? (vec2(float(x), float(y)) * 3.0 - 1.5) * u_shadowTexel
-                : vec2(0.0);
-            vec2 t = (proj.xy + o) * res - 0.5;
-            vec2 f = fract(t);
-            vec2 base = (floor(t) + 0.5) * u_shadowTexel;
-            float s00 = step(z, texture(shadowMap, base).r);
-            float s10 = step(z, texture(shadowMap, base + vec2(u_shadowTexel, 0.0)).r);
-            float s01 = step(z, texture(shadowMap, base + vec2(0.0, u_shadowTexel)).r);
-            float s11 = step(z, texture(shadowMap, base + vec2(u_shadowTexel, u_shadowTexel)).r);
-            shadow += mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+
+    // Fast 5-tap early-out before multi-group bilinear PCF: skips 11/16 fetches on ~90%
+    // interior sunlit/shadowed character & prop pixels, and tightens offset for crisp edges.
+    float dynamicShadow;
+    float p00 = step(z, texture(shadowMap, proj.xy).r);
+    float pMM = step(z, texture(shadowMap, proj.xy + vec2(-u_shadowTexel, -u_shadowTexel)).r);
+    float pPM = step(z, texture(shadowMap, proj.xy + vec2( u_shadowTexel, -u_shadowTexel)).r);
+    float pMP = step(z, texture(shadowMap, proj.xy + vec2(-u_shadowTexel,  u_shadowTexel)).r);
+    float pPP = step(z, texture(shadowMap, proj.xy + vec2( u_shadowTexel,  u_shadowTexel)).r);
+    float probe = p00 + pMM + pPM + pMP + pPP;
+    if (probe <= 0.001) {
+        dynamicShadow = 0.0;
+    } else if (probe >= 4.999) {
+        dynamicShadow = 1.0;
+    } else {
+        float res = 1.0 / u_shadowTexel;
+        float shadow = 0.0;
+        int shadowGroups = u_qualityTier >= 3 ? 2 : 1;
+        for (int x = 0; x < 2; x++) {
+            if (x >= shadowGroups) break;
+            for (int y = 0; y < 2; y++) {
+                if (y >= shadowGroups) break;
+                vec2 o = shadowGroups > 1
+                    ? (vec2(float(x), float(y)) * 1.1 - 0.55) * u_shadowTexel
+                    : vec2(0.0);
+                vec2 t = (proj.xy + o) * res - 0.5;
+                vec2 f = fract(t);
+                vec2 base = (floor(t) + 0.5) * u_shadowTexel;
+                float s00 = step(z, texture(shadowMap, base).r);
+                float s10 = step(z, texture(shadowMap, base + vec2(u_shadowTexel, 0.0)).r);
+                float s01 = step(z, texture(shadowMap, base + vec2(0.0, u_shadowTexel)).r);
+                float s11 = step(z, texture(shadowMap, base + vec2(u_shadowTexel, u_shadowTexel)).r);
+                shadow += mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+            }
         }
+        dynamicShadow = shadow / float(shadowGroups * shadowGroups);
     }
-    float dynamicShadow = shadow / float(shadowGroups * shadowGroups);
     float staticShadow = 1.0;
-    if (u_staticShadowEnabled > 0.5) {
+    if (u_staticShadowEnabled > 0.5 && dynamicShadow > 0.001) {
         vec4 staticPosLS = u_staticLightVP * vec4(worldPos, 1.0);
         vec3 staticProj = staticPosLS.xyz / max(staticPosLS.w, 0.00001);
         staticProj = staticProj * 0.5 + 0.5;
         if (staticProj.z > 0.0 && staticProj.z < 1.0 &&
             staticProj.x > 0.0 && staticProj.x < 1.0 &&
             staticProj.y > 0.0 && staticProj.y < 1.0) {
-            float staticBias = max(0.0042 * (1.0 - ndl), 0.0012);
+            vec3 sRow0 = vec3(u_staticLightVP[0][0], u_staticLightVP[1][0], u_staticLightVP[2][0]);
+            vec3 sRow2 = vec3(u_staticLightVP[0][2], u_staticLightVP[1][2], u_staticLightVP[2][2]);
+            float sWorldTexel = u_staticShadowTexel * 2.0 * inversesqrt(max(dot(sRow0, sRow0), 1e-12));
+            float sDepthPerM = 0.5 * sqrt(max(dot(sRow2, sRow2), 1e-12));
+            float staticBias = clamp(sWorldTexel * mix(0.60, 1.50, slope) * sDepthPerM, 0.00025, 0.0032);
             float staticZ = staticProj.z - staticBias;
-            vec2 tap = vec2(u_staticShadowTexel * 1.25);
-            staticShadow = 0.0;
-            staticShadow += step(staticZ, texture(staticShadowMap, staticProj.xy + vec2(-tap.x, -tap.y)).r);
-            staticShadow += step(staticZ, texture(staticShadowMap, staticProj.xy + vec2( tap.x, -tap.y)).r);
-            staticShadow += step(staticZ, texture(staticShadowMap, staticProj.xy + vec2(-tap.x,  tap.y)).r);
-            staticShadow += step(staticZ, texture(staticShadowMap, staticProj.xy + vec2( tap.x,  tap.y)).r);
-            staticShadow *= 0.25;
+            float sRes = 1.0 / u_staticShadowTexel;
+            vec2 st = staticProj.xy * sRes - 0.5;
+            vec2 sf = fract(st);
+            vec2 sBase = (floor(st) + 0.5) * u_staticShadowTexel;
+            float ss00 = step(staticZ, texture(staticShadowMap, sBase).r);
+            float ss10 = step(staticZ, texture(staticShadowMap, sBase + vec2(u_staticShadowTexel, 0.0)).r);
+            float ss01 = step(staticZ, texture(staticShadowMap, sBase + vec2(0.0, u_staticShadowTexel)).r);
+            float ss11 = step(staticZ, texture(staticShadowMap, sBase + vec2(u_staticShadowTexel, u_staticShadowTexel)).r);
+            staticShadow = mix(mix(ss00, ss10, sf.x), mix(ss01, ss11, sf.x), sf.y);
         }
     }
     return min(dynamicShadow, staticShadow);

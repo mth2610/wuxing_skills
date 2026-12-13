@@ -1,14 +1,14 @@
 #version 330
 
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_REGION)
-// Terrain is a receiver only. Keep the sample close to the roots of short blades.
-#define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.18
-#define MAP_DYNAMIC_SHADOW_RADIUS 0.66
-#define MAP_SURFACE_LIGHT_BIAS_TEXELS 0.12
+// Terrain is a receiver only. Keep the sample tight to contact edges with true sin(theta) offset.
+#define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.35
+#define MAP_DYNAMIC_SHADOW_RADIUS 1.0
 #else
+// Architectural roofs/walls use sin(theta) normal offset: 0 on flat sun-facing floors,
+// full 1.85-texel offset only on grazing curved tiled eaves to eliminate zebra acne.
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 1.85
-#define MAP_DYNAMIC_SHADOW_RADIUS 0.85
-#define MAP_SURFACE_LIGHT_BIAS_TEXELS 0.85
+#define MAP_DYNAMIC_SHADOW_RADIUS 1.0
 #endif
 #define MAP_SHADOW_NEAR_PRIORITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
@@ -285,15 +285,29 @@ void main()
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);
 #endif
-    if (dot(normal, u_surfaceLightDir) < 0.0) normal = -normal;
+    // Keep geometric receiver normal consistently outward-facing (toward camera / terrain up).
+    // Never flip a back-facing roof facet toward the sun (that pushes normal offset INWARD
+    // and causes grazing curved-roof zebra acne). Back-facing facets have ndl == 0 and skip
+    // shadow sampling altogether.
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+    vec3 shadowNormal = normalize(terrainNormal);
+#else
+    vec3 shadowNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
+#endif
+    float geomSunDot = dot(shadowNormal, u_surfaceLightDir);
     vec4 lightSpace = fragLightSpace;
-    if (u_shadowEnabled > 0.5) {
-        float bias = MAP_SURFACE_LIGHT_BIAS_TEXELS * MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
-        lightSpace.xyz += (u_lightVP * vec4(u_surfaceLightDir * bias, 0.0)).xyz;
-    }
-    float coverage;
-    float visibility = MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, normal,
-                                                u_surfaceLightDir, coverage);
+    float coverage = 0.0;
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+    float visibility = (geomSunDot > -0.15)
+        ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
+                                   u_surfaceLightDir, coverage)
+        : 0.0;
+#else
+    float visibility = (geomSunDot > 0.005)
+        ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
+                                   u_surfaceLightDir, coverage) * smoothstep(0.005, 0.075, geomSunDot)
+        : 0.0;
+#endif
     float cloud = Environment_CloudVisibility(u_cloudNoise, surfaceWorld);
     float shadow = visibility * cloud;
     float ndl = max(dot(litNormal, u_surfaceLightDir), 0.0);
@@ -343,7 +357,7 @@ void main()
     finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);
 #endif
     if (u_surfaceDebug != 0) {
-        float slope = 1.0 - clamp(dot(normal, u_surfaceLightDir), 0.0, 1.0);
+        float slope = 1.0 - clamp(geomSunDot, 0.0, 1.0);
         if (u_surfaceDebug == 1) finalColor.rgb = color.rgb;
         if (u_surfaceDebug == 2) finalColor.rgb = litNormal * 0.5 + 0.5;
         if (u_surfaceDebug == 3) finalColor.rgb = vec3(ndl);

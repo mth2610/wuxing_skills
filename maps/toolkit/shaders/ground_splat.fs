@@ -2,9 +2,9 @@
 
 // Đợt E / E2 — VFX point lights.
 #include "core/shaders/common/vfx_lights.glsl"
-// Dynamic PCF penumbra radius & normal offset eliminate riverbed shadow acne stripes and texel dots.
-#define MAP_DYNAMIC_SHADOW_RADIUS 1.85
-#define MAP_SHADOW_NORMAL_OFFSET_TEXELS 2.0
+// Sharp C1 B-spline PCF & sin(theta) normal offset eliminate acne and blocky edges on terrain.
+#define MAP_DYNAMIC_SHADOW_RADIUS 1.0
+#define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.85
 
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
@@ -1112,10 +1112,10 @@ void main()
     float rawShadow = MapShadowVisibilityCovLSDist(v_lightSpace, v_staticLightSpace, normal, light, camDistSqXZ, dynShadowCoverage);
 
     float wetSandMask = clamp(max(lakeDepthFactor * 4.0, isRiparian * 0.92), 0.0, 1.0);
-    float softShadowVis = mix(sqrt(max(rawShadow, 0.0)), 1.0, mix(0.16, 0.62, wetSandMask));
     float softBlend = max(max(wGrass * (1.0 - u_aridBiomeFactor), wetSandMask), rootedSoil);
-    float resolvedShadow = mix(rawShadow, softShadowVis, softBlend);
-    float shadow = mix(mix(0.24, 0.48, softBlend), 1.0, resolvedShadow);
+    // Keep shadows crisp on both dirt and meadow turf; soften only over wet riparian sand.
+    float resolvedShadow = mix(rawShadow, mix(rawShadow, 1.0, 0.32), wetSandMask);
+    float shadow = mix(mix(0.24, 0.34, softBlend), 1.0, resolvedShadow);
     float sunVisibility = (shadow > 0.001) ? shadow * Environment_CloudVisibility(u_cloudNoise, fragWorldPos) : 0.0;
 
     float ambientShadowMod = mix(mix(0.90, 0.95, wGrass), 1.0, resolvedShadow);
