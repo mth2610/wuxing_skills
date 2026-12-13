@@ -57,6 +57,7 @@ static MapMeadowPlacement *s_grassPlacements = canopyTestPlacements;
 static unsigned int *s_grassPlacementSeeds;
 static int s_grassCount;
 #define MemAlloc testMalloc
+#define MemFree free
 """
 
 MAIN = r"""
@@ -87,12 +88,14 @@ static void CheckCanopyThinning(void) {
     s_grassCount = count;
     memcpy(s_grassPlacements, authored, sizeof authored);
     failAllocation = 2;
-    SongQuaoApplyCanopyDensity();
+    MapFlora_ApplyTreeCanopyDensity(s_grassPlacements, &s_grassCount, &s_grassPlacementSeeds,
+                                    s_scaledTrees, SONG_QUAO_TREE_COUNT, 0x51a7c3u);
     assert(!s_grassPlacementSeeds && s_grassCount == count);
     assert(memcmp(s_grassPlacements, authored, sizeof authored) == 0);
 
     failAllocation = 0;
-    SongQuaoApplyCanopyDensity();
+    MapFlora_ApplyTreeCanopyDensity(s_grassPlacements, &s_grassCount, &s_grassPlacementSeeds,
+                                    s_scaledTrees, SONG_QUAO_TREE_COUNT, 0x51a7c3u);
     assert(s_grassPlacementSeeds && s_grassCount > 150 && s_grassCount < count);
     bool retained[200] = {0};
     for (int i = 0; i < s_grassCount; ++i) {
@@ -173,8 +176,8 @@ source = "".join((
             "void MapProp_UnloadTreeSystem"),
     excerpt("map_props_shrubs.inl", "static InfluenceIndex s_shrubInfluence;",
             "MapShrubSystem MapProp_CreateShrubSystem"),
-    excerpt("../worlds/song_quao/song_quao.c", "static void SongQuaoApplyCanopyDensity",
-            "static void BuildFlowerPlacements"),
+    (TOOLKIT / "map_props_flora.inl").read_text()[
+        (TOOLKIT / "map_props_flora.inl").read_text().index("void MapFlora_ApplyTreeCanopyDensity"):],
     MAIN,
 ))
 

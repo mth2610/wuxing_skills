@@ -1,0 +1,493 @@
+// Generalized World Surface Receiver, Mask Baker, and Mitered Road/River Ribbon Builders
+// Included into map_props.c — not a standalone compilation unit.
+
+#include <stdint.h>
+
+enum { MAP_SURFACE_MATERIAL_SLOTS = 12 };
+
+static float MapSurface_Smooth(float edge0, float edge1, float value)
+{
+    const float span = edge1 - edge0;
+    if (!(span > 1e-6f)) return (value >= edge0) ? 1.0f : 0.0f;
+    const float t = Clamp((value - edge0) / span, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static float MapSurface_PointSegmentDist(Vector2 p, Vector2 a, Vector2 b)
+{
+    const Vector2 seg = Vector2Subtract(b, a);
+    const float lenSq = Vector2LengthSqr(seg);
+    const float t = (lenSq > 1e-8f) ? Clamp(Vector2DotProduct(Vector2Subtract(p, a), seg) / lenSq, 0.0f, 1.0f) : 0.0f;
+    return Vector2Distance(p, Vector2Add(a, Vector2Scale(seg, t)));
+}
+
+MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
+{
+    const Shader shader = ResourceManager_LoadShaderVariant(
+        "maps/toolkit/shaders/map_surface.vs",
+        "maps/toolkit/shaders/map_surface.fs", defines);
+    const int lightDir = GetShaderLocation(shader, "u_surfaceLightDir");
+    if (lightDir < 0) return (MapSurfaceShader){0};
+    const int cloud = GetShaderLocation(shader, "u_cloudNoise");
+    if (!batch) {
+        MapShadow_ConfigureShader(shader);
+        shader.locs[SHADER_LOC_MAP_METALNESS] = cloud;
+        const int soil = GetShaderLocation(shader, "u_earthGrain");
+        if (soil >= 0) shader.locs[SHADER_LOC_MAP_NORMAL] = soil;
+    }
+    return (MapSurfaceShader){
+        .shader = shader,
+        .lightDir = lightDir,
+        .strength = GetShaderLocation(shader, "u_surfaceShadowStrength"),
+        .shadowMap = GetShaderLocation(shader, "shadowMap"),
+        .staticMap = GetShaderLocation(shader, "staticShadowMap"),
+        .sunColor = GetShaderLocation(shader, "u_surfaceSunColor"),
+        .skyAmbient = GetShaderLocation(shader, "u_surfaceSkyAmbient"),
+        .groundAmbient = GetShaderLocation(shader, "u_surfaceGroundAmbient"),
+        .upView = GetShaderLocation(shader, "u_surfaceUpView"),
+        .cloud = cloud,
+        .worldFromView = GetShaderLocation(shader, "u_worldFromView"),
+        .debug = GetShaderLocation(shader, "u_surfaceDebug"),
+        .night = GetShaderLocation(shader, "u_surfaceNight"),
+        .haze = GetShaderLocation(shader, "u_surfaceHaze"),
+        .lamp = GetShaderLocation(shader, "u_lamp"),
+        .surfaceBounds = GetShaderLocation(shader, "u_surfaceBounds"),
+        .streamWave = GetShaderLocation(shader, "u_streamWave"),
+        .streamRange = GetShaderLocation(shader, "u_streamRange"),
+        .paddyRect = GetShaderLocation(shader, "u_paddyRect"),
+        .paddyGrid = GetShaderLocation(shader, "u_paddyGrid"),
+        .clayGradient = GetShaderLocation(shader, "u_clayGradient"),
+        .clayColorA = GetShaderLocation(shader, "u_clayColorA"),
+        .clayColorB = GetShaderLocation(shader, "u_clayColorB"),
+        .waterEye = GetShaderLocation(shader, "u_waterEye"),
+        .waterSky = GetShaderLocation(shader, "u_waterSky"),
+        .waterSun = GetShaderLocation(shader, "u_waterSun"),
+        .waterToSun = GetShaderLocation(shader, "u_waterToSun"),
+        .waterTime = GetShaderLocation(shader, "u_waterTime"),
+        .waterWake = GetShaderLocation(shader, "u_waterWake"),
+        .waterWind = GetShaderLocation(shader, "u_waterWind"),
+        .waterReachSplitY = GetShaderLocation(shader, "u_waterReachSplitY"),
+    };
+}
+
+void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *lighting,
+                      int debugView, bool batch)
+{
+    if (receiver.shader.id == 0 || !lighting) return;
+    BeginShaderMode(receiver.shader);
+    MapShadow_UpdateShader(receiver.shader);
+    Matrix transform = rlGetMatrixTransform();
+    if (receiver.worldFromView >= 0)
+        SetShaderValueMatrix(receiver.shader, receiver.worldFromView, MatrixInvert(transform));
+    if (receiver.debug >= 0)
+        SetShaderValue(receiver.shader, receiver.debug, &debugView, SHADER_UNIFORM_INT);
+    if (receiver.night >= 0)
+        SetShaderValue(receiver.shader, receiver.night, &lighting->night, SHADER_UNIFORM_FLOAT);
+    if (receiver.haze >= 0) {
+        const Vector3 haze = {lighting->sky.r / 255.0f, lighting->sky.g / 255.0f, lighting->sky.b / 255.0f};
+        SetShaderValue(receiver.shader, receiver.haze, &haze, SHADER_UNIFORM_VEC3);
+    }
+    Environment_BindCloudShadowShader(receiver.shader);
+    transform.m12 = transform.m13 = transform.m14 = 0.0f;
+    const Vector3 light = Vector3Normalize(Vector3Transform(Vector3Negate(lighting->sunDirection), transform));
+    const float strength = lighting->direct;
+    SetShaderValue(receiver.shader, receiver.lightDir, &light, SHADER_UNIFORM_VEC3);
+    SetShaderValue(receiver.shader, receiver.strength, &strength, SHADER_UNIFORM_FLOAT);
+    const Vector3 sunColor = {lighting->sun.r / 255.0f, lighting->sun.g / 255.0f, lighting->sun.b / 255.0f};
+    const Color skyAmbient = Environment_GetSkyAmbient();
+    const Color groundAmbient = Environment_GetGroundAmbient();
+    const Vector3 skyColor = {skyAmbient.r / 255.0f, skyAmbient.g / 255.0f, skyAmbient.b / 255.0f};
+    const Vector3 groundColor = {groundAmbient.r / 255.0f, groundAmbient.g / 255.0f, groundAmbient.b / 255.0f};
+    Vector3 upView = Vector3Transform((Vector3){0.0f, 1.0f, 0.0f}, transform);
+    const float upLength = Vector3Length(upView);
+    if (upLength > 0.0001f) upView = Vector3Scale(upView, 1.0f / upLength);
+    if (receiver.sunColor >= 0) SetShaderValue(receiver.shader, receiver.sunColor, &sunColor, SHADER_UNIFORM_VEC3);
+    if (receiver.skyAmbient >= 0) SetShaderValue(receiver.shader, receiver.skyAmbient, &skyColor, SHADER_UNIFORM_VEC3);
+    if (receiver.groundAmbient >= 0) SetShaderValue(receiver.shader, receiver.groundAmbient, &groundColor, SHADER_UNIFORM_VEC3);
+    if (receiver.upView >= 0) SetShaderValue(receiver.shader, receiver.upView, &upView, SHADER_UNIFORM_VEC3);
+    if (batch) {
+        const Texture2D dynamic = EnvShadow_GetShadowMap(), fixed = EnvShadow_GetStaticShadowMap();
+        const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        SetShaderValueTexture(receiver.shader, receiver.shadowMap, dynamic.id ? dynamic : fallback);
+        SetShaderValueTexture(receiver.shader, receiver.staticMap, fixed.id ? fixed : fallback);
+        const Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
+        if (receiver.cloud >= 0) SetShaderValueTexture(receiver.shader, receiver.cloud, noise.id ? noise : fallback);
+    }
+}
+
+void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerrainParams *params)
+{
+    if (!receiver.shader.id || !params) return;
+    const float spanX = fmaxf(params->maxX - params->minX, 1e-4f);
+    const float spanZ = fmaxf(params->maxZ - params->minZ, 1e-4f);
+    const Vector4 bounds = {params->minX, params->minZ, 1.0f / spanX, 1.0f / spanZ};
+    if (receiver.surfaceBounds >= 0)
+        SetShaderValue(receiver.shader, receiver.surfaceBounds, &bounds, SHADER_UNIFORM_VEC4);
+    if (receiver.streamWave >= 0)
+        SetShaderValue(receiver.shader, receiver.streamWave, &params->streamWave, SHADER_UNIFORM_VEC4);
+    if (receiver.streamRange >= 0)
+        SetShaderValue(receiver.shader, receiver.streamRange, &params->streamRange, SHADER_UNIFORM_VEC4);
+    if (receiver.paddyRect >= 0)
+        SetShaderValue(receiver.shader, receiver.paddyRect, &params->paddyRect, SHADER_UNIFORM_VEC4);
+    if (receiver.paddyGrid >= 0)
+        SetShaderValue(receiver.shader, receiver.paddyGrid, &params->paddyGrid, SHADER_UNIFORM_VEC4);
+    if (receiver.clayGradient >= 0)
+        SetShaderValue(receiver.shader, receiver.clayGradient, &params->clayGradient, SHADER_UNIFORM_VEC4);
+    if (receiver.clayColorA >= 0)
+        SetShaderValue(receiver.shader, receiver.clayColorA, &params->clayColorA, SHADER_UNIFORM_VEC3);
+    if (receiver.clayColorB >= 0)
+        SetShaderValue(receiver.shader, receiver.clayColorB, &params->clayColorB, SHADER_UNIFORM_VEC3);
+}
+
+void MapSurface_SetWaterParams(MapSurfaceShader receiver, const MapSurfaceWaterParams *params)
+{
+    if (!receiver.shader.id || !params) return;
+    const Shader s = receiver.shader;
+    const Vector3 sky = {params->sky.r / 255.0f, params->sky.g / 255.0f, params->sky.b / 255.0f};
+    const Vector3 sun = Vector3Scale((Vector3){params->sun.r / 255.0f, params->sun.g / 255.0f,
+                                               params->sun.b / 255.0f},
+                                     params->direct * (1.0f - params->moonOcclusion));
+    const Vector3 toSun = Vector3Normalize(Vector3Negate(params->sunDirection));
+    if (receiver.waterEye >= 0) SetShaderValue(s, receiver.waterEye, &params->eye, SHADER_UNIFORM_VEC3);
+    if (receiver.waterSky >= 0) SetShaderValue(s, receiver.waterSky, &sky, SHADER_UNIFORM_VEC3);
+    if (receiver.waterSun >= 0) SetShaderValue(s, receiver.waterSun, &sun, SHADER_UNIFORM_VEC3);
+    if (receiver.waterToSun >= 0) SetShaderValue(s, receiver.waterToSun, &toSun, SHADER_UNIFORM_VEC3);
+    if (receiver.waterTime >= 0) SetShaderValue(s, receiver.waterTime, &params->time, SHADER_UNIFORM_FLOAT);
+    if (receiver.waterWake >= 0) SetShaderValue(s, receiver.waterWake, &params->wake, SHADER_UNIFORM_VEC4);
+    if (receiver.waterWind >= 0) SetShaderValue(s, receiver.waterWind, &params->windTravel, SHADER_UNIFORM_VEC2);
+    if (receiver.waterReachSplitY >= 0)
+        SetShaderValue(s, receiver.waterReachSplitY, &params->reachSplitY, SHADER_UNIFORM_FLOAT);
+}
+
+void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp)
+{
+    if (receiver.shader.id && receiver.lamp >= 0)
+        SetShaderValue(receiver.shader, receiver.lamp, &lamp, SHADER_UNIFORM_VEC4);
+}
+
+static void MapSurface_BindMaterialMaps(Material *material)
+{
+    MapShadow_AttachMaterial(material);
+    const Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
+    if (noise.id) material->maps[MATERIAL_MAP_METALNESS].texture = noise;
+}
+
+void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride)
+{
+    if (!shader.id) {
+        DrawModel(model, (Vector3){0}, 1.0f, tint);
+        return;
+    }
+    for (int i = 0; i < model.meshCount; ++i) {
+        Material material = model.materials[model.meshMaterial[i]];
+        MaterialMap maps[MAP_SURFACE_MATERIAL_SLOTS];
+        memcpy(maps, material.maps, sizeof(maps));
+        material.maps = maps;
+        material.shader = shader;
+        maps[MATERIAL_MAP_DIFFUSE].color = tint;
+        if (diffuseOverride.id)
+            maps[MATERIAL_MAP_DIFFUSE].texture = diffuseOverride;
+        MapSurface_BindMaterialMaps(&material);
+        DrawMesh(model.meshes[i], material, model.transform);
+    }
+}
+
+void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster)
+{
+    const Matrix transform = MatrixMultiply(model.transform, worldTransform);
+    for (int i = 0; i < model.meshCount; ++i) {
+        Material material = model.materials[model.meshMaterial[i]];
+        MaterialMap maps[MAP_SURFACE_MATERIAL_SLOTS];
+        memcpy(maps, material.maps, sizeof(maps));
+        material.maps = maps;
+        material.shader = depthCaster.id ? depthCaster : shader;
+        if (!depthCaster.id) {
+            maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, tint);
+            MapSurface_BindMaterialMaps(&material);
+        }
+        DrawMesh(model.meshes[i], material, transform);
+    }
+}
+
+Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
+{
+    if (!cfg || cfg->width < 16 || cfg->height < 16 ||
+        cfg->maxX <= cfg->minX || cfg->maxZ <= cfg->minZ)
+        return (Texture2D){0};
+
+    const int W = cfg->width;
+    const int H = cfg->height;
+    const float dx = (cfg->maxX - cfg->minX) / (float)W;
+    const float dz = (cfg->maxZ - cfg->minZ) / (float)H;
+
+    Image field = {0};
+    if (cfg->grainImagePath && cfg->grainImagePath[0]) {
+        field = LoadImage(cfg->grainImagePath);
+        if (field.data) {
+            ImageResize(&field, W, H);
+            ImageFormat(&field, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        }
+    }
+    if (!field.data || field.width != W || field.height != H ||
+        field.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
+        if (field.data) UnloadImage(field);
+        field = GenImageColor(W, H, BLACK);
+    }
+    Color *pixels = (Color *)field.data;
+    if (!pixels) return (Texture2D){0};
+
+    double sum = 0.0;
+    for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
+    const float mean = (float)(sum / (double)(W * H));
+
+    float *yardX = (float *)MemAlloc((unsigned int)W * sizeof(float));
+    if (yardX && cfg->yardIntensity > 0.0f) {
+        for (int c = 0; c < W; ++c) {
+            const float x = cfg->minX + ((float)c + 0.5f) * dx;
+            yardX[c] = 1.0f - MapSurface_Smooth(cfg->yardInnerRx, cfg->yardOuterRx, fabsf(x - cfg->yardCenter.x));
+        }
+    }
+    for (int r = 0; r < H; ++r) {
+        const float z = cfg->minZ + ((float)r + 0.5f) * dz;
+        const float yardZ = (yardX && cfg->yardIntensity > 0.0f)
+            ? (1.0f - MapSurface_Smooth(cfg->yardInnerRz, cfg->yardOuterRz, fabsf(z - cfg->yardCenter.y)))
+            : 0.0f;
+        for (int c = 0; c < W; ++c) {
+            const int i = r * W + c;
+            const float grain = Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
+            const unsigned char yardR = (yardX && cfg->yardIntensity > 0.0f)
+                ? (unsigned char)(cfg->yardIntensity * yardX[c] * yardZ) : 0;
+            pixels[i] = (Color){yardR, 0, 0, (unsigned char)grain};
+        }
+    }
+    MemFree(yardX);
+
+    for (int k = 0; k < cfg->pathCount; ++k) {
+        const MapSurfacePathSegment path = cfg->paths[k];
+        const float margin = path.halfWidth + 1.3f;
+        const int x0 = (int)fmaxf(0.0f, (fminf(path.a.x, path.b.x) - margin - cfg->minX) / dx);
+        const int x1 = (int)fminf((float)W, (fmaxf(path.a.x, path.b.x) + margin - cfg->minX) / dx + 1.0f);
+        const int z0 = (int)fmaxf(0.0f, (fminf(path.a.y, path.b.y) - margin - cfg->minZ) / dz);
+        const int z1 = (int)fminf((float)H, (fmaxf(path.a.y, path.b.y) + margin - cfg->minZ) / dz + 1.0f);
+        for (int r = z0; r < z1; ++r) {
+            for (int c = x0; c < x1; ++c) {
+                const Vector2 at = {cfg->minX + ((float)c + 0.5f) * dx, cfg->minZ + ((float)r + 0.5f) * dz};
+                const float d = MapSurface_PointSegmentDist(at, path.a, path.b);
+                const float road = 1.0f - MapSurface_Smooth(path.halfWidth - 0.7f, path.halfWidth + 1.2f, d);
+                const float rut = 1.0f - MapSurface_Smooth(0.13f, 0.55f, fabsf(d - 0.30f * path.halfWidth));
+                Color *pixel = &pixels[r * W + c];
+                pixel->r = (unsigned char)fmaxf((float)pixel->r, 255.0f * road);
+                if (path.halfWidth >= 2.1f)
+                    pixel->g = (unsigned char)fmaxf((float)pixel->g, 255.0f * rut);
+            }
+        }
+    }
+
+    if (cfg->meadowPlacements && cfg->meadowCount > 0) {
+        MapProp_BakeMeadowCoverage(pixels, W, H,
+            (Vector4){cfg->minX, cfg->minZ, cfg->maxX - cfg->minX, cfg->maxZ - cfg->minZ},
+            cfg->meadowPlacements, cfg->meadowCount);
+    }
+
+    Texture2D texture = LoadTextureFromImage(field);
+    UnloadImage(field);
+    if (texture.id) {
+        GenTextureMipmaps(&texture);
+        SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);
+    }
+    return texture;
+}
+
+static Vector2 MapSurface_PathNormal(const MapSurfacePathSegment *path)
+{
+    const Vector2 d = Vector2Subtract(path->b, path->a);
+    return Vector2Normalize((Vector2){d.y, -d.x});
+}
+
+static Vector2 MapSurface_PathJoin(const MapSurfacePathSegment *paths, int left, int right)
+{
+    const Vector2 a = MapSurface_PathNormal(&paths[left]);
+    const Vector2 b = MapSurface_PathNormal(&paths[right]);
+    const Vector2 join = Vector2Normalize(Vector2Add(a, b));
+    const float width = (paths[left].halfWidth + paths[right].halfWidth) * 0.5f;
+    return Vector2Scale(join, width / fmaxf(0.76f, Vector2DotProduct(join, b)));
+}
+
+Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount,
+                               float (*sampleHeight)(float x, float z, void *ctx), void *ctx,
+                               float stepMeters, float liftY, Color colorA, Color colorB,
+                               float edgeFadeMeters, Texture2D diffuseTex)
+{
+    if (!paths || pathCount <= 0 || !sampleHeight) return (Model){0};
+    enum { BANDS = 7 };
+    static const float offsets[BANDS] = {-1.14f, -0.86f, -0.32f, 0.0f, 0.32f, 0.86f, 1.14f};
+    static const unsigned char opacity[BANDS] = {0, 224, 251, 237, 251, 224, 0};
+    const float step = (stepMeters > 0.25f) ? stepMeters : 2.45f;
+
+    int *steps = (int *)MemAlloc((unsigned int)pathCount * sizeof(int));
+    if (!steps) return (Model){0};
+    int rows = 1;
+    for (int i = 0; i < pathCount; ++i) {
+        steps[i] = (int)fmaxf(1.0f, ceilf(Vector2Distance(paths[i].a, paths[i].b) / step));
+        rows += steps[i];
+    }
+
+    Mesh mesh = {0};
+    mesh.vertexCount = rows * BANDS;
+    mesh.triangleCount = (rows - 1) * (BANDS - 1) * 2;
+    if (mesh.vertexCount > UINT16_MAX) {
+        MemFree(steps);
+        return (Model){0};
+    }
+    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(steps);
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+
+    int row = 0;
+    float distance = 0.0f;
+    for (int leg = 0; leg < pathCount; ++leg) {
+        const MapSurfacePathSegment *path = &paths[leg];
+        const float length = Vector2Distance(path->a, path->b);
+        const Vector2 mid = Vector2Scale(MapSurface_PathNormal(path), path->halfWidth);
+        const Vector2 from = leg > 0 ? MapSurface_PathJoin(paths, leg - 1, leg) : mid;
+        const Vector2 to = leg + 1 < pathCount ? MapSurface_PathJoin(paths, leg, leg + 1) : mid;
+        for (int j = (leg == 0 ? 0 : 1); j <= steps[leg]; ++j, ++row) {
+            const float t = (float)j / (float)steps[leg];
+            const Vector2 at = Vector2Lerp(path->a, path->b, t);
+            const Vector2 lateral = t < 0.5f ? Vector2Lerp(from, mid, MapSurface_Smooth(0.0f, 0.20f, t))
+                                             : Vector2Lerp(mid, to, MapSurface_Smooth(0.80f, 1.0f, t));
+            const float along = distance + length * t;
+            const float edgeWander = 0.043f * sinf(along * 0.46f) + 0.028f * sinf(along * 1.18f);
+            for (int band = 0; band < BANDS; ++band) {
+                const float u = offsets[band];
+                const Vector2 q = Vector2Add(at, Vector2Scale(lateral, u * (1.0f + edgeWander)));
+                const float gy = sampleHeight(q.x, q.y, ctx);
+                const int i = row * BANDS + band;
+                mesh.vertices[i * 3 + 0] = q.x;
+                mesh.vertices[i * 3 + 1] = gy + liftY;
+                mesh.vertices[i * 3 + 2] = q.y;
+                mesh.texcoords[i * 2 + 0] = u * 1.62f;
+                mesh.texcoords[i * 2 + 1] = along / 3.8f;
+                const bool wheelTrack = (band == 2 || band == 4);
+                const float lighter = 0.5f + 0.5f * sinf(along * 0.16f + u);
+                const Color clay = ColorLerp(colorA, colorB, lighter);
+                const Color stain = ColorBrightness(clay, wheelTrack ? -0.12f : 0.0f);
+                mesh.colors[i * 4 + 0] = stain.r;
+                mesh.colors[i * 4 + 1] = stain.g;
+                mesh.colors[i * 4 + 2] = stain.b;
+                const float fade = (edgeFadeMeters > 0.0f) ? MapSurface_Smooth(0.0f, edgeFadeMeters, along) : 1.0f;
+                mesh.colors[i * 4 + 3] = (unsigned char)((float)opacity[band] * fade);
+            }
+        }
+        distance += length;
+    }
+    MemFree(steps);
+
+    unsigned short *index = mesh.indices;
+    for (int i = 0; i < rows - 1; ++i) {
+        for (int col = 0; col < BANDS - 1; ++col) {
+            const unsigned short a = (unsigned short)(i * BANDS + col);
+            const unsigned short b = (unsigned short)(a + 1);
+            const unsigned short c = (unsigned short)(a + BANDS);
+            const unsigned short d = (unsigned short)(c + 1);
+            *index++ = a; *index++ = c; *index++ = b;
+            *index++ = b; *index++ = c; *index++ = d;
+        }
+    }
+    UploadMesh(&mesh, false);
+    Model model = LoadModelFromMesh(mesh);
+    if (model.materialCount > 0 && diffuseTex.id)
+        SetMaterialTexture(&model.materials[0], MATERIAL_MAP_DIFFUSE, diffuseTex);
+    return model;
+}
+
+static Vector2 MapSurface_SplineNormal(const Vector2 *pts, int segment)
+{
+    const Vector2 delta = Vector2Subtract(pts[segment + 1], pts[segment]);
+    const Vector2 dir = Vector2Normalize(delta);
+    return (Vector2){-dir.y, dir.x};
+}
+
+Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float halfWidth, float surfaceY,
+                                int crossCols, Color shallowColor, Color deepColor, float maxDepth,
+                                float (*sampleHeight)(float x, float z, void *ctx), void *ctx)
+{
+    if (!points || pointCount < 2 || halfWidth <= 0.0f || !sampleHeight) return (Model){0};
+    const int cols = (crossCols >= 2 && crossCols <= 32) ? crossCols : 9;
+    const float depthSpan = fmaxf(maxDepth, 0.25f);
+
+    Mesh mesh = {0};
+    mesh.vertexCount = pointCount * cols;
+    mesh.triangleCount = (pointCount - 1) * (cols - 1) * 2;
+    if (mesh.vertexCount > UINT16_MAX) return (Model){0};
+    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        return (Model){0};
+    }
+
+    for (int i = 0; i < pointCount; ++i) {
+        Vector2 miter;
+        float scale = 1.0f;
+        if (i == 0) miter = MapSurface_SplineNormal(points, 0);
+        else if (i == pointCount - 1) miter = MapSurface_SplineNormal(points, pointCount - 2);
+        else {
+            const Vector2 before = MapSurface_SplineNormal(points, i - 1);
+            const Vector2 after = MapSurface_SplineNormal(points, i);
+            const Vector2 join = Vector2Add(before, after);
+            const float len = Vector2Length(join);
+            miter = len > 0.0001f ? Vector2Scale(join, 1.0f / len) : after;
+            const float denom = Vector2DotProduct(miter, after);
+            scale = Clamp(1.0f / fmaxf(denom, 0.55f), 1.0f, 1.8f);
+        }
+        const Vector2 offset = Vector2Scale(miter, halfWidth * scale);
+        for (int j = 0; j < cols; ++j) {
+            const float u = -1.0f + 2.0f * (float)j / (float)(cols - 1);
+            const int idx = i * cols + j;
+            const float wx = points[i].x + offset.x * u;
+            const float wz = points[i].y + offset.y * u;
+            mesh.vertices[idx * 3 + 0] = wx;
+            mesh.vertices[idx * 3 + 1] = surfaceY;
+            mesh.vertices[idx * 3 + 2] = wz;
+            const float bed = sampleHeight(wx, wz, ctx);
+            const float depth = fmaxf(0.0f, surfaceY - bed);
+            mesh.texcoords[idx * 2 + 0] = depth;
+            mesh.texcoords[idx * 2 + 1] = atan2f(-miter.x, miter.y);
+            const Color base = ColorLerp(shallowColor, deepColor, MapSurface_Smooth(0.02f, depthSpan, depth));
+            mesh.colors[idx * 4 + 0] = base.r;
+            mesh.colors[idx * 4 + 1] = base.g;
+            mesh.colors[idx * 4 + 2] = base.b;
+            mesh.colors[idx * 4 + 3] = 255;
+        }
+    }
+
+    unsigned short *index = mesh.indices;
+    for (int i = 0; i < pointCount - 1; ++i) {
+        for (int j = 0; j < cols - 1; ++j) {
+            const unsigned short a = (unsigned short)(i * cols + j);
+            const unsigned short b = (unsigned short)(a + 1);
+            const unsigned short c = (unsigned short)(a + cols);
+            const unsigned short d = (unsigned short)(c + 1);
+            *index++ = a; *index++ = c; *index++ = b;
+            *index++ = b; *index++ = c; *index++ = d;
+        }
+    }
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}

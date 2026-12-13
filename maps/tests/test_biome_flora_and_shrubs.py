@@ -114,6 +114,12 @@ def main():
         "MapFlora_GenerateMeadowPlacements", "MapFlora_GenerateReedPlacements",
         "MapProp_CreateFloraSystem", "focalPoints",
     ], errors)
+    check_file_contains("maps/toolkit/map_world.inl", [
+        "MapFlora_CreateIsland",
+        "MapFlora_GenerateMeadowPlacements",
+        "MapFlora_GenerateShrubPlacements",
+        "focalPoints",
+    ], errors)
     for world, growth, species in (
         ("ninh_thuan", "XERIC_TUSSOCK", ["SA_LIEN", "HOANG_THU"]),
         ("ly_son", "XERIC_TUSSOCK", ["HOA_LIEN"]),
@@ -122,19 +128,13 @@ def main():
     ):
         path = f"maps/worlds/{world}/{world}.c"
         check_file_contains(path, [
-            "MapFlora_CreateIsland", ".wildflowers", "s_rocks.items",
+            "MAP_WORLD_FLORA_ISLAND", ".wildflowers",
             "MAP_MEADOW_GROWTH_" + growth, *("MAP_FLOWER_SPECIES_" + sp for sp in species),
         ], errors)
         if "MapFlora_GenerateMeadowPlacements(" in (ROOT / path).read_text():
             errors.append(f"{path}: duplicate island generator")
-    for path in ("maps/worlds/bai_dau/bai_dau_flora.inl", "maps/worlds/song_quao/song_quao.c"):
-        check_file_contains(path, ["MapFlora_GenerateMeadowPlacements", ".wildflowers"], errors)
-
-    check_file_contains("maps/worlds/song_quao/song_quao.c", [
-        "MapFlora_GenerateShrubPlacements",
-        "s_songQuaoShrubs",
-        "focalPoints",
-    ], errors)
+    check_file_contains("maps/worlds/bai_dau/bai_dau_flora.inl", ["MapFlora_GenerateMeadowPlacements", ".wildflowers"], errors)
+    check_file_contains("maps/worlds/song_quao/song_quao.c", ["MAP_WORLD_FLORA_VALLEY", ".wildflowers"], errors)
 
     # Ensure no map passes unscaled *_ROCK_ITEMS or scales shrub minSpacing by s_scaleXZ
     for map_rel in (

@@ -4,7 +4,9 @@
 #include "raylib.h"
 #include "map_ecology.h"
 #include "core/motion/motion_obstacles.h"
+#include "post_process/post_fx.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <math.h>
 
 // Returns capture time for deterministic fixtures and wall time during play.
@@ -440,6 +442,29 @@ typedef struct
     float patchVariation;
 } MapGrassCondition;
 
+// Canonical grass blade dimension guardrails (1 unit = 1 metre).
+// Enforced inside MapProp_CreateMeadow so blades are never microscopic or oversized
+// and always preserve a slender, graceful silhouette with rich per-clump height variation.
+#define MAP_GRASS_BLADE_MIN_HEIGHT_DEFAULT  0.14f
+#define MAP_GRASS_BLADE_MAX_HEIGHT_DEFAULT  0.76f
+#define MAP_GRASS_BLADE_MIN_WIDTH_DEFAULT   0.009f
+#define MAP_GRASS_BLADE_MAX_WIDTH_DEFAULT   0.019f
+
+#define MAP_GRASS_BLADE_HEIGHT_HARD_MIN     0.10f
+#define MAP_GRASS_BLADE_HEIGHT_HARD_MAX     0.95f
+#define MAP_GRASS_BLADE_WIDTH_HARD_MIN      0.007f
+#define MAP_GRASS_BLADE_WIDTH_HARD_MAX      0.024f
+
+#define MAP_REED_BLADE_MIN_HEIGHT_DEFAULT   0.38f
+#define MAP_REED_BLADE_MAX_HEIGHT_DEFAULT   1.42f
+#define MAP_REED_BLADE_MIN_WIDTH_DEFAULT    0.011f
+#define MAP_REED_BLADE_MAX_WIDTH_DEFAULT    0.024f
+
+#define MAP_PAMPAS_BLADE_MIN_HEIGHT_DEFAULT 0.42f
+#define MAP_PAMPAS_BLADE_MAX_HEIGHT_DEFAULT 1.38f
+#define MAP_PAMPAS_BLADE_MIN_WIDTH_DEFAULT  0.010f
+#define MAP_PAMPAS_BLADE_MAX_WIDTH_DEFAULT  0.022f
+
 typedef struct
 {
     Color rootColor;
@@ -462,6 +487,11 @@ typedef struct
     float scorch;
     const unsigned int *placementSeeds; // Optional stable IDs indexed by the input array, borrowed during creation.
     bool useReedPalette; // Blend authored rootColor/tipColor into reed blades. Zero keeps the wild reed palette.
+    float minBladeHeight; // Minimum physical blade height in metres (0 = growthForm default)
+    float maxBladeHeight; // Maximum physical blade height in metres (0 = growthForm default)
+    float minBladeWidth;  // Minimum physical blade base width in metres (0 = growthForm default)
+    float maxBladeWidth;  // Maximum physical blade base width in metres (0 = growthForm default)
+    float clumpHeightVariation; // Per-clump tall-vs-short height variation strength (0 = default 1.0)
 } MapMeadowStyle;
 
 typedef struct
@@ -860,6 +890,11 @@ typedef struct
     const unsigned int *grassPlacementSeeds; // Optional stable IDs, borrowed during creation.
     MapEcology *groundEcology; // Optional baked terrain to receive the final root mask at creation.
     MapWildflowerMix wildflowers;
+    float minBladeHeight;       // Minimum physical grass blade height in metres (0 = default)
+    float maxBladeHeight;       // Maximum physical grass blade height in metres (0 = default)
+    float minBladeWidth;        // Minimum physical grass blade base width in metres (0 = default)
+    float maxBladeWidth;        // Maximum physical grass blade base width in metres (0 = default)
+    float clumpHeightVariation; // Per-clump tall-vs-short variation strength (0 = default 1.0)
 } MapFloraStyle;
 
 typedef struct
@@ -1038,6 +1073,7 @@ typedef struct
     float shoreHabitatRadius; // Restrict grass to rocky slopes and stream banks.
     float fertility;
     MapFoliageDensityFn shelterFn; // Negative values exclude a site.
+    void *shelterCtx;
     MapShrubDistributionConfig shrubs;
     MapFloraReedConfig reeds;
     MapFloraStyle style;
@@ -1476,10 +1512,16 @@ typedef struct
 
 void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData);
 void MapDem_CaptureStaticShadows(MapRockSystem *rocks, Vector3 center, float radius, unsigned int skipMask);
+void MapDem_CaptureStaticShadowsEx(MapRockSystem *rocks, struct MapOreSystem *ores,
+                                   Vector3 center, float radius, unsigned int skipMask);
 void MapDem_UpdateShadowFocusAndStaticCache(Vector3 cameraTarget, Vector3 *ioLastFocus, Vector3 *ioStaticCenter,
                                             float focusRadius, float snapStep, float hystXZ, float hystY,
                                             float scaleXZ, Vector3 mapCenter, float staticRadius,
                                             MapRockSystem *rocks, unsigned int skipMask);
+void MapDem_UpdateShadowFocusAndStaticCacheEx(Vector3 cameraTarget, Vector3 *ioLastFocus, Vector3 *ioStaticCenter,
+                                              float focusRadius, float snapStep, float hystXZ, float hystY,
+                                              float scaleXZ, Vector3 mapCenter, float staticRadius,
+                                              MapRockSystem *rocks, struct MapOreSystem *ores, unsigned int skipMask);
 
 // --- 3D Mineral Ore & Crystal Cluster System (map_props_ore.inl) --------
 typedef enum
@@ -1615,5 +1657,343 @@ void MapFlora_EvaluateTreeUnderstorey(float x, float z,
                                       const MapTreePlacement *trees, int treeCount,
                                       float *outGrassDensityScale, float *outGrassHeightScale,
                                       float *outShrubBoost);
+
+// --- Unified Toolkit Extensions (Rim Cache, Rock Shelter/Scaling, Canopy, Debris Scatter, Trees, Surface, Region, Lighting, Solids) ---
+
+// Solid box / cylinder obstacle pool with step-up support (map_props_cull.inl)
+typedef struct
+{
+    float x, z, rx, rz, top;
+    bool round;
+} MapSolidCollider;
+
+typedef struct
+{
+    MapSolidCollider *items;
+    int count;
+    int capacity;
+} MapSolidColliderSet;
+
+void MapProp_AddSolidCollider(MapSolidColliderSet *set, float x, float z,
+                              float rx, float rz, float top, bool round);
+void MapProp_ResolveSolidCollisions(const MapSolidColliderSet *set,
+                                    Vector3 *pos, float agentRadius, float stepHeight,
+                                    float *inOutGroundY,
+                                    float (*sampleGroundY)(float x, float z, void *ctx), void *ctx);
+
+// Plateau cliff-drop rim safety cache (map_props_ground.inl)
+#define MAP_GROUND_RIM_GRID 32
+typedef struct
+{
+    unsigned char safe[MAP_GROUND_RIM_GRID * MAP_GROUND_RIM_GRID];
+    float mapWidth;
+    float mapDepth;
+    float cliffMinY;
+    bool ready;
+} MapGroundRimCache;
+
+void MapProp_BuildGroundRimCache(MapGroundRimCache *cache, const MapGroundSurface *ground,
+                                 Vector3 groundCenter, float mapWidth, float mapDepth, float cliffMinY);
+bool MapProp_IsGroundRimSafe(const MapGroundRimCache *cache, float x, float z);
+float MapProp_EvaluateGroundRimTaper(const MapGroundRimCache *cache, const MapGroundSurface *ground,
+                                     Vector3 groundCenter, float cx, float cz,
+                                     float cliffMinY, float minNormalY);
+
+// Rock shelter broadphase index + scaled rock seating modes (map_props_rocks.inl)
+typedef enum
+{
+    MAP_ROCK_SEATING_STANDARD = 0,
+    MAP_ROCK_SEATING_ARCH_LINTELS,
+    MAP_ROCK_SEATING_STACKED_TORS,
+    MAP_ROCK_SEATING_SLOPE_AWARE,
+} MapRockSeatingMode;
+
+typedef struct
+{
+    float scaleXZ;
+    float scaleY;
+    float radiusScaleFactor;
+    float heightScaleFactor;
+    MapRockSeatingMode seatingMode;
+    int archStartIndex;
+    int archEndIndex;
+} MapRockScaleConfig;
+
+bool MapProp_BeginRockShelterIndex(const MapRockItem *items, int count,
+                                   float shelterRadius, Vector4 domain);
+void MapProp_EndRockShelterIndex(void);
+bool MapProp_EvaluateRockShelter(float x, float z, const MapRockItem *items, int count,
+                                 float shelterRadius, float clearPadding, float *outShelter);
+void MapProp_PopulateScaledRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
+                                     Vector3 groundCenter, const MapRockItem *sourceItems, int count,
+                                     MapRockScaleConfig cfg);
+
+// Signed shore sampler (unsigned char buffer from MapEcology_LoadBakedAssets), organic bank fade, and tree canopy density thinning (map_props_flora.inl)
+float MapFlora_EvaluateSignedShore(const unsigned char *shoreField, int w, int h,
+                                   float mapWidth, float mapDepth, float x, float z);
+float MapFlora_EvaluateBankFade(float x, float z, float signedShoreMeters);
+void MapFlora_ApplyTreeCanopyDensity(MapMeadowPlacement *placements, int *ioCount,
+                                     unsigned int **outSeeds,
+                                     const MapTreePlacement *trees, int treeCount,
+                                     unsigned int seedOffset);
+
+// Procedural debris scatter (map_props_debris.inl)
+typedef struct
+{
+    unsigned char type;
+    int targetCount;
+    int maxAttempts;
+    float margin;
+    float minGroundY;
+    float minNormalY;
+    float scaleMin;
+    float scaleMax;
+    Color colorA;
+    Color colorB;
+    bool useShoreBand;
+    float minShoreMeters;
+    float maxShoreMeters;
+    unsigned int seed;
+    bool (*excludeFn)(float x, float z, void *ctx);
+    void *excludeCtx;
+} MapDebrisScatterConfig;
+
+int MapProp_AppendScatteredDebris(MapDebrisPlacement *outItems, int currentCount, int capacity,
+                                  const MapGroundSurface *ground, Vector3 groundCenter,
+                                  const MapDemIsland *dem,
+                                  const unsigned char *shoreField, int shoreW, int shoreH,
+                                  float mapWidth, float mapDepth,
+                                  MapDebrisScatterConfig cfg);
+
+// Hero landmark tree baker & procedural tree scatter (map_props_trees.inl)
+typedef enum
+{
+    MAP_LANDMARK_TREE_BANYAN = 0,
+    MAP_LANDMARK_TREE_FRUIT,
+} MapLandmarkTreeStyle;
+
+typedef struct
+{
+    MapLandmarkTreeStyle style;
+    float scale;
+    uint32_t seed;
+    Color barkColor;
+    Color leafDarkColor;
+    Color leafLightColor;
+    Color fruitColorA;
+    Color fruitColorB;
+    float (*sampleGroundY)(float x, float z, void *ctx);
+    void *sampleCtx;
+} MapLandmarkTreeConfig;
+
+Model MapProp_BakeLandmarkTree(Vector3 ground, MapLandmarkTreeConfig cfg);
+
+typedef struct
+{
+    float scaleXZ;
+    float margin;
+    Vector2 arenaCenter;
+    float arenaClearRadius;
+    float minGroundY;
+    float minNormalY;
+    float dryShoreBuffer;
+    float minTreeSpacing;
+    float rockClearPadding;
+    const MapRockItem *rocks;
+    int rockCount;
+    const Vector2 *clusterCenters;
+    int clusterCount;
+    int clusterAttempts;
+    float clusterMinRadius;
+    float clusterMaxRadius;
+    int maxAttempts;
+    unsigned int seed;
+    MapTreeArchetype species[8];
+    int speciesCount;
+    float scaleXZMin;
+    float scaleXZRange;
+    float scaleYMin;
+    float scaleYRange;
+    Color defaultTint;
+    bool (*customizeFn)(MapTreePlacement *item, Vector3 groundPos, float u0, float u1, float u2, void *ctx);
+    void *customizeCtx;
+} MapTreeScatterConfig;
+
+int MapFlora_GenerateTreePlacements(MapTreePlacement *outTrees, int maxCount,
+                                    const MapGroundSurface *ground, Vector3 groundCenter,
+                                    const MapDemIsland *dem, MapTreeScatterConfig cfg);
+
+// Generalized multi-mode world surface receiver & ribbon/mask builders (map_props_surface.inl)
+typedef struct
+{
+    Shader shader;
+    int lightDir, strength, shadowMap, staticMap;
+    int sunColor, skyAmbient, groundAmbient, upView;
+    int cloud, worldFromView, debug, night, haze, lamp;
+    int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid;
+    int clayGradient, clayColorA, clayColorB;
+    int waterEye, waterSky, waterSun, waterToSun, waterTime, waterWake, waterWind, waterReachSplitY;
+} MapSurfaceShader;
+
+typedef struct
+{
+    Color sky;
+    Color propTint;
+    Color sun;
+    Vector3 sunDirection;
+    float direct;
+    float night;
+    float moonOcclusion;
+} MapSurfaceLightingState;
+
+typedef struct
+{
+    float minX, maxX, minZ, maxZ;
+    Vector4 streamWave;   // (centerZ, ampZ, phaseX, freqX)
+    Vector4 streamRange;  // (xIn0, xIn1, xOut0, xOut1); xOut1 <= xIn0 disables stream
+    Vector4 paddyRect;    // (minX, maxX, minZ, maxZ); maxX <= minX disables field
+    Vector4 paddyGrid;    // (furrowOriginX, furrowFreq, dikeOriginZ, dikePitch)
+    Vector4 clayGradient; // (zStart, zEnd, 0, 0)
+    Vector3 clayColorA;
+    Vector3 clayColorB;
+} MapSurfaceTerrainParams;
+
+typedef struct
+{
+    Vector3 eye;
+    Color sky;
+    Color sun;
+    Vector3 sunDirection;
+    float direct;
+    float moonOcclusion;
+    float time;
+    Vector4 wake;
+    Vector2 windTravel;
+    float reachSplitY;
+} MapSurfaceWaterParams;
+
+typedef struct
+{
+    Vector2 a, b;
+    float halfWidth;
+} MapSurfacePathSegment;
+
+typedef struct
+{
+    int width, height;
+    float minX, maxX, minZ, maxZ;
+    const char *grainImagePath;
+    Vector2 yardCenter;
+    float yardInnerRx, yardOuterRx;
+    float yardInnerRz, yardOuterRz;
+    float yardIntensity;
+    const MapSurfacePathSegment *paths;
+    int pathCount;
+    const MapMeadowPlacement *meadowPlacements;
+    int meadowCount;
+} MapTerrainMaskBakeConfig;
+
+MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch);
+void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *lighting,
+                      int debugView, bool batch);
+void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerrainParams *params);
+void MapSurface_SetWaterParams(MapSurfaceShader receiver, const MapSurfaceWaterParams *params);
+void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp);
+void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride);
+void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster);
+Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg);
+Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount,
+                               float (*sampleHeight)(float x, float z, void *ctx), void *ctx,
+                               float stepMeters, float liftY, Color colorA, Color colorB,
+                               float edgeFadeMeters, Texture2D diffuseTex);
+Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float halfWidth, float surfaceY,
+                                int crossCols, Color shallowColor, Color deepColor, float maxDepth,
+                                float (*sampleHeight)(float x, float z, void *ctx), void *ctx);
+
+// Regional DEM terrain tiles (map_props_region.inl)
+typedef struct
+{
+    Model model;
+    float minX, minZ, maxX, maxZ;
+    BoundingBox bounds;
+} MapRegionTile;
+
+typedef struct
+{
+    float *heights;
+    int cols, rows;
+    float minX, minZ, stepX, stepZ;
+    float *meshX, *meshZ;
+    int meshCols, meshRows;
+    MapRegionTile *tiles;
+    int tileCount;
+} MapRegionTerrain;
+
+bool MapProp_LoadRegionElevation(MapRegionTerrain *region, const char *path,
+                                 float minStep, float localMinX, float localMinZ,
+                                 float localMaxX, float localMaxZ);
+float MapProp_SampleRegionHeight(const MapRegionTerrain *region, float x, float z);
+bool MapProp_SampleRegionSurface(const MapRegionTerrain *region,
+                                 float localMinX, float localMinZ, float localStep,
+                                 int localCols, int localRows,
+                                 float (*heightFn)(float x, float z, void *ctx), void *ctx,
+                                 float x, float z, Vector3 *outPosition, Vector3 *outNormal);
+bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
+                              float localMinX, float localMinZ, float localStep,
+                              int localCols, int localRows, int tileCells,
+                              Model (*buildMeshFn)(const float *xs, int cols, const float *zs, int rows, void *ctx),
+                              void *ctx);
+void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float maxDrawDistance,
+                             Color tint, Shader shader, Texture2D diffuseOverride);
+void MapProp_UnloadRegionTerrain(MapRegionTerrain *region);
+
+// Multi-phase lighting, atmosphere & PostFX controller (map_props_lighting.inl)
+typedef struct
+{
+    Color sky;
+    Color propTint;
+    Color ambient;
+    Color sun;
+    Vector3 sunDirection;
+    float direct;
+    float fogNear;
+    float fogFar;
+    float fogDensity;
+    float fogCoverage;
+    PostFXMapProfile post;
+    float night;
+    float moonOcclusion;
+    float godRay;
+    float cloud;
+    float mist;
+} MapLightingPhase;
+
+typedef struct
+{
+    const MapLightingPhase *phases;
+    int phaseCount;
+    int currentPhase;
+    MapLightingPhase current;
+    MapLightingPhase from;
+    float progress;
+    float transitionSeconds;
+    bool initialized;
+    Vector3 groundBounceTint;
+    Color shadowColor;
+    float cloudWorldSize;
+    float cloudPlaneHeight;
+    float cloudCoverage;
+    float cloudSoftness;
+    float cloudWindSpeedScale;
+    void (*applyMistCallback)(const MapLightingPhase *phase, void *ctx);
+    void *applyMistCtx;
+} MapLightingController;
+
+void MapLighting_Init(MapLightingController *ctrl, const MapLightingPhase *phases, int phaseCount);
+void MapLighting_SetPhase(MapLightingController *ctrl, int phase, bool allowBlend, MapSkyDome *sky);
+void MapLighting_Update(MapLightingController *ctrl, float dt, MapSkyDome *sky);
+void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky);
+MapSurfaceLightingState MapLighting_GetSurfaceState(const MapLightingController *ctrl);
+void MapLighting_RestoreDefaults(void);
 
 #endif // MAP_PROPS_H

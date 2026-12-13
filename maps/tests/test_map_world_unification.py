@@ -1,0 +1,88 @@
+"""Verify unified toolkit foundation: zero map-exclusive shaders or duplicated engine pipelines."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    errors = []
+
+    # 1. No map-named shaders inside maps/toolkit/shaders/
+    shader_dir = ROOT / "maps/toolkit/shaders"
+    forbidden_prefixes = ("bai_dau", "song_quao", "ly_son", "mau_son", "ninh_thuan", "phu_quoc")
+    for p in sorted(shader_dir.iterdir()):
+        if any(p.name.startswith(pref) for pref in forbidden_prefixes):
+            errors.append(f"Map-exclusive shader forbidden in toolkit: {p.relative_to(ROOT)}")
+
+    # 2. Generalized map_surface.fs has parameterized uniforms and zero hardcoded Bãi Dâu world coords
+    surface_fs = (shader_dir / "map_surface.fs").read_text(encoding="utf-8")
+    for required in (
+        "u_surfaceBounds", "u_streamWave", "u_streamRange",
+        "u_paddyRect", "u_paddyGrid", "u_clayGradient", "u_waterReachSplitY",
+    ):
+        if required not in surface_fs:
+            errors.append(f"map_surface.fs missing parameterized uniform: {required}")
+    for hardcoded in ("vec2(290.0, 235.0)", "-47.0 + 2.0", "75.0, 76.7", "22.2", "fragLocalPosition.y < -4.0"):
+        if hardcoded in surface_fs:
+            errors.append(f"map_surface.fs still contains hardcoded map coordinate: {hardcoded}")
+
+    # 3. Bãi Dâu uses toolkit systems (no private landmark baker, shader loader, region loader, or lighting blender)
+    if (ROOT / "maps/worlds/bai_dau/bai_dau_landmarks.inl").exists():
+        errors.append("maps/worlds/bai_dau/bai_dau_landmarks.inl must be removed (moved to toolkit)")
+    bai_dau = (ROOT / "maps/worlds/bai_dau/bai_dau.c").read_text(encoding="utf-8")
+    for required in (
+        "MapSurface_LoadShader",
+        "MapSurface_Begin",
+        "MapSurface_SetTerrainParams",
+        "MapSurface_SetWaterParams",
+        "MapProp_LoadRegionElevation",
+        "MapProp_BuildRegionTiles",
+        "MapProp_DrawRegionTiles",
+        "MapLighting_Init",
+        "MapLighting_SetPhase",
+        "MapLighting_Update",
+        "MapProp_BakeLandmarkTree",
+        "MapProp_CreateRoadRibbon",
+        "MapProp_CreateRiverRibbon",
+        "MapProp_BakeTerrainMaskTexture",
+        "MapProp_ResolveSolidCollisions",
+        "MapProp_BeginNatureInteraction",
+    ):
+        if required not in bai_dau:
+            errors.append(f"bai_dau.c missing toolkit call: {required}")
+    for forbidden in ("bai_dau_village", "bai_dau_landmarks.inl", "LoadRegionHeights", "BlendStoryLook"):
+        if forbidden in bai_dau:
+            errors.append(f"bai_dau.c still references removed map-private code: {forbidden}")
+
+    # 4. All 5 DEM worlds are pure MapWorldConfig descriptors delegating to MapWorld_*
+    forbidden_boilerplate = (
+        "MapProp_CreateGroundHeightfield16",
+        "MapProp_CreateWaterPatch",
+        "MapProp_CreateRockSystem",
+        "MapProp_CreateTreeSystem",
+        "MapProp_CreateSkyDome",
+        "MapProp_CreateCliffSkirt",
+        "MapDem_CaptureStaticShadows",
+    )
+    for world in ("ly_son", "mau_son", "ninh_thuan", "phu_quoc", "song_quao"):
+        rel = f"maps/worlds/{world}/{world}.c"
+        txt = (ROOT / rel).read_text(encoding="utf-8")
+        for req in ("MapWorld_Init", "MapWorld_Update", "MapWorld_Draw",
+                    "MapWorld_DrawTransparent", "MapWorld_Unload", "MapWorld_ResolveCollision"):
+            if req not in txt:
+                errors.append(f"{rel} missing {req}")
+        for bad in forbidden_boilerplate:
+            if bad in txt:
+                errors.append(f"{rel} duplicates toolkit pipeline call: {bad}")
+
+    if errors:
+        for e in errors:
+            print(f"FAIL: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print("MapWorld unification & zero map-exclusive technique check: PASSED")
+
+
+if __name__ == "__main__":
+    main()

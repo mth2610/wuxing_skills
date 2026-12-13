@@ -293,33 +293,33 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float tasselTaper = (t > 0.75) ? max(0.24, 1.0 - (t - 0.75) * 3.0) : 1.0;
         profile = stalk * tasselTaper;
     } else if (biomeForm == 1) {
-        float sheath = 0.86 + 0.16 * (1.0 - smoothstep(0.0, 0.22, t));
-        float taper = max(0.18, 1.0 - 0.60 * t - 0.22 * t2);
+        float sheath = 0.88 + 0.10 * (1.0 - smoothstep(0.0, 0.20, t));
+        float taper = max(0.09, 1.0 - 0.48 * t - 0.43 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 2) {
-        float sheath = 1.08 + 0.14 * (1.0 - smoothstep(0.0, 0.20, t));
-        float taper = max(0.20, 1.0 - 0.48 * t - 0.32 * t2);
+        float sheath = 0.98 + 0.08 * (1.0 - smoothstep(0.0, 0.20, t));
+        float taper = max(0.11, 1.0 - 0.40 * t - 0.49 * t2);
         profile = sheath * taper;
     } else if (biomeForm == 3) {
-        float lancet = 0.94 + 0.24 * sinPiT;
-        float taper = max(0.18, 1.0 - 0.54 * t - 0.28 * t2);
+        float lancet = 0.90 + 0.18 * sinPiT;
+        float taper = max(0.09, 1.0 - 0.44 * t - 0.47 * t2);
         profile = lancet * taper;
     } else {
-        float sheath = 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.18, t));
-        float taper = max(0.26, 1.0 - 0.48 * t - 0.26 * t2);
+        float sheath = 0.96 + 0.08 * (1.0 - smoothstep(0.0, 0.20, t));
+        float taper = max(0.10, 1.0 - 0.36 * t - 0.54 * t2);
         profile = sheath * taper;
     }
-    float halfWidth = p1.w * 0.54 * profile;
+    float halfWidth = p1.w * 0.50 * profile;
     float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.105) * sinPiT;
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
     // Preserve thin, tapered grass silhouettes. A constant pixel floor alone
     // turns the shortest distant shoots into broad, square fans.
-    float minHalfWidth = distToCam * 0.00095;
+    float minHalfWidth = distToCam * 0.00080;
     if (!isReed && !isSeedhead) {
-        float support = min(distToCam * 0.00068, p1.w * 1.45);
-        minHalfWidth = support * (1.0 - 0.48 * smoothstep(0.55, 1.0, t));
+        float support = min(distToCam * 0.00056, p1.w * 1.25);
+        minHalfWidth = support * (1.0 - 0.58 * smoothstep(0.45, 1.0, t));
     }
     halfWidth = max(halfWidth, minHalfWidth);
 
@@ -329,7 +329,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float perimeterFade = clamp((u_tuftFadeRange.y - distToCam) /
                                     max(u_tuftFadeRange.y - u_tuftFadeRange.x, 0.001), 0.0, 1.0);
         float scaleFade = smoothstep(0.0, 1.0, perimeterFade);
-        float widthBoost = mix(1.20, 1.0, perimeterFade);
+        float widthBoost = mix(1.18, 1.0, perimeterFade);
         center = p0.xyz + (center - p0.xyz) * scaleFade;
         spineArch *= scaleFade;
         halfWidth = max(halfWidth * scaleFade * widthBoost,
@@ -338,7 +338,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
     // Thin shoots should not cast a full-width reed silhouette.
-    halfWidth = max(halfWidth * 1.12, min(0.020, p1.w * 0.72) * profile);
+    halfWidth = max(halfWidth * 1.12, min(0.016, p1.w * 0.68) * profile);
 #endif
 
     s_cachedTangent = tangent;

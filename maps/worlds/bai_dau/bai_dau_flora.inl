@@ -255,6 +255,11 @@ static void CreateVillageFlora(void)
         .shrubPlacements = shrubs,
         .shrubCount = shrubCount,
         .shrubDrawDistance = 89.0f,
+        .minBladeHeight = 0.13f,
+        .maxBladeHeight = 0.60f,
+        .minBladeWidth = 0.0085f,
+        .maxBladeWidth = 0.017f,
+        .clumpHeightVariation = 1.05f,
     });
     s_terrainGrain = CreateTerrainGrain(grass, s_flora.valleyGrassCount);
     MemFree(grass);
@@ -333,6 +338,11 @@ static void CreateRice(void)
         .shadowDistance = 28.0f,
         .growthForm = MAP_MEADOW_GROWTH_REED,
         .botanicalVariation = 0.40f,
+        .minBladeHeight = 0.34f,
+        .maxBladeHeight = 0.64f,
+        .minBladeWidth = 0.010f,
+        .maxBladeWidth = 0.018f,
+        .clumpHeightVariation = 0.55f,
     });
     TraceLog(LOG_INFO, "LAM_KINH_RICE: roots=%d", count);
     MemFree(rice);

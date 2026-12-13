@@ -1,45 +1,46 @@
 #version 330
 
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_WATER) || defined(BAI_DAU_APPROACH) || defined(BAI_DAU_REGION)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_REGION)
 // Terrain is a receiver only. Keep the sample close to the roots of short blades.
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.18
 #define MAP_DYNAMIC_SHADOW_RADIUS 0.66
-#define VILLAGE_LIGHT_BIAS_TEXELS 0.12
+#define MAP_SURFACE_LIGHT_BIAS_TEXELS 0.12
 #else
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 1.85
 #define MAP_DYNAMIC_SHADOW_RADIUS 0.85
-#define VILLAGE_LIGHT_BIAS_TEXELS 0.85
+#define MAP_SURFACE_LIGHT_BIAS_TEXELS 0.85
 #endif
 #define MAP_SHADOW_NEAR_PRIORITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
 
 #include "environment/shaders/cloud_shadow.glsl"
 uniform sampler2D u_cloudNoise;
-uniform int u_villageDebug;
-uniform float u_villageNight;
-uniform vec3 u_villageHaze;
-#ifdef BAI_DAU_BATCH
+uniform int u_surfaceDebug;
+uniform float u_surfaceNight;
+uniform vec3 u_surfaceHaze;
+#ifdef MAP_SURFACE_BATCH
 uniform vec4 u_lamp;
 #endif
-in vec3 villageWorld;
+in vec3 surfaceWorld;
 in vec2 fragUV;
-#ifdef BAI_DAU_WATER
+#ifdef MAP_SURFACE_WATER
 #include "maps/toolkit/shaders/map_sky.glsl"
-#elif defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION)
+#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
 #include "core/shaders/common/noise.glsl"
 #endif
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_WATER)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER)
 in vec2 fragSurfaceData;
 in vec3 fragLocalPosition;
 #endif
-#if defined(BAI_DAU_REGION) || defined(BAI_DAU_TERRAIN)
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN)
 in vec3 terrainNormal;
 #endif
-#ifdef BAI_DAU_WATER
+#ifdef MAP_SURFACE_WATER
 uniform vec3 u_waterEye, u_waterSky, u_waterSun, u_waterToSun;
 uniform float u_waterTime;
 uniform vec4 u_waterWake;
 uniform vec2 u_waterWind;
+uniform float u_waterReachSplitY;
 #endif
 in vec4 fragColor;
 in vec3 fragPosition;
@@ -48,31 +49,30 @@ in vec4 fragStaticLightSpace;
 
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
-uniform vec3 u_villageLightDir;
-uniform float u_villageShadowStrength;
-uniform vec3 u_villageSunColor;
-uniform vec3 u_villageSkyAmbient;
-uniform vec3 u_villageGroundAmbient;
-uniform vec3 u_villageUpView;
-
+uniform vec3 u_surfaceLightDir;
+uniform float u_surfaceShadowStrength;
+uniform vec3 u_surfaceSunColor;
+uniform vec3 u_surfaceSkyAmbient;
+uniform vec3 u_surfaceGroundAmbient;
+uniform vec3 u_surfaceUpView;
 
 out vec4 finalColor;
 
-#ifdef BAI_DAU_WATER
-vec3 RiverSurface(vec3 base, float shadow)
+#ifdef MAP_SURFACE_WATER
+vec3 MapSurfaceRiver(vec3 base, float shadow)
 {
     vec2 p = fragUV;
     vec3 view = normalize(u_waterEye - fragLocalPosition);
     float depth = max(0.0, fragSurfaceData.x);
     float shoal = 1.0 - smoothstep(0.025, 0.95, depth);
-    // The two reaches have independent elevations and bank tangents.
+    // Support both bank-slope tangents and angular tangents across elevation reaches.
     vec2 tangent = vec2(fragSurfaceData.y, 1.0);
-    if (fragLocalPosition.y < -4.0) tangent = vec2(cos(fragSurfaceData.y), sin(fragSurfaceData.y));
+    if (fragLocalPosition.y < u_waterReachSplitY)
+        tangent = vec2(cos(fragSurfaceData.y), sin(fragSurfaceData.y));
     tangent = normalize(tangent);
     vec2 across = vec2(tangent.y, -tangent.x);
     float t = u_waterTime;
-    // Advect in a fixed frame. Rotating absolute positions by the bank
-    // tangent stretches the wavelength at bends and on the regional river.
+    // Advect in a fixed frame so bends and long reaches keep uniform wave scale.
     mat2 turn = mat2(0.80, -0.60, 0.60, 0.80);
     vec2 flow = p - vec2(0.0, 0.72 * t);
     float broad = vnoise(flow * vec2(0.52, 0.32));
@@ -96,17 +96,14 @@ vec3 RiverSurface(vec3 base, float shadow)
     vec3 reflectedRay = reflect(-view, n);
     float grazing = 1.0 - clamp(dot(n, view), 0.0, 1.0);
     float fresnel = 0.022 + 0.978 * pow(grazing, 5.0);
-    // Project the far tree line onto the reflected horizon, independent
-    // of the small ripples. The dome supplies the same phase and sun azimuth.
+    // Project distant tree line onto the reflected horizon, independent of small ripples.
     vec2 horizon = p * 0.025 + reflectedRay.xz * 4.5;
     float canopy = fbm2(horizon * 3.0);
     float bank = 1.0 - smoothstep(-0.10, 0.22, reflectedRay.y - 0.14 * canopy);
-    vec3 sky = MapSkyRadianceLunar(reflectedRay, u_waterToSun, u_villageSkyAmbient,
-                                  u_waterSky, u_waterSun, u_villageNight, 0.0);
+    vec3 sky = MapSkyRadianceLunar(reflectedRay, u_waterToSun, u_surfaceSkyAmbient,
+                                  u_waterSky, u_waterSun, u_surfaceNight, 0.0);
     vec3 reflected = mix(sky, base * vec3(0.39, 0.57, 0.42) * (0.72 + canopy), bank);
 
-    // The bed stays still under the passing waves. Use refracted path
-    // length for attenuation, including when looking along the bank.
     vec3 ray = refract(-view, n, 0.75);
     float travel = depth / max(-ray.y, 0.45);
     vec2 bedXZ = p + ray.xz * travel;
@@ -120,13 +117,13 @@ vec3 RiverSurface(vec3 base, float shadow)
 }
 #endif
 
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION) || defined(BAI_DAU_BATCH)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION)
-// Keep the near grid and the first regional tile continuous at their seam.
-vec3 VillageHillside(vec2 p, out float relief)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+// Shared hillside relief keeps near grid and regional tiles seamless at their border.
+vec3 MapSurfaceHillside(vec2 p, out float relief)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
     float stand = fbm2(q * 0.053);
@@ -138,15 +135,26 @@ vec3 VillageHillside(vec2 p, out float relief)
 }
 #endif
 
-#ifdef BAI_DAU_TERRAIN
+#ifdef MAP_SURFACE_TERRAIN
 #include "maps/toolkit/shaders/meadow_palette.glsl"
 
-// Match VillageStreamMask in bai_dau.c and keep the blue channel for live cover.
-float VillageStreamMask(vec2 p)
+// Parameterized terrain mask uniforms (configured per-world in C; zero-span disables optional features).
+uniform vec4 u_surfaceBounds;   // (minX, minZ, invSpanX, invSpanZ)
+uniform vec4 u_streamWave;      // (centerZ, ampZ, phaseX, freqX)
+uniform vec4 u_streamRange;     // (xIn0, xIn1, xOut0, xOut1); xOut1 <= xIn0 disables stream
+uniform vec4 u_paddyRect;       // (minX, maxX, minZ, maxZ); maxX <= minX disables field
+uniform vec4 u_paddyGrid;       // (furrowOriginX, furrowFreq, dikeOriginZ, dikePitch)
+uniform vec4 u_clayGradient;    // (zStart, zEnd, 0, 0)
+uniform vec3 u_clayColorA;
+uniform vec3 u_clayColorB;
+
+float MapSurfaceStreamMask(vec2 p)
 {
-    float center = -47.0 + 2.0 * sin((p.x + 27.0) * 0.13);
+    if (u_streamRange.w <= u_streamRange.x) return 0.0;
+    float center = u_streamWave.x + u_streamWave.y * sin((p.x + u_streamWave.z) * u_streamWave.w);
     return (1.0 - smoothstep(0.6, 3.1, abs(p.y - center)))
-         * smoothstep(-71.0, -58.0, p.x) * (1.0 - smoothstep(-17.0, -12.0, p.x));
+         * smoothstep(u_streamRange.x, u_streamRange.y, p.x)
+         * (1.0 - smoothstep(u_streamRange.z, u_streamRange.w, p.x));
 }
 
 #include "maps/toolkit/shaders/terrain_surface.glsl"
@@ -157,12 +165,12 @@ uniform sampler2D u_earthGrain;
 
 void main()
 {
-#ifdef BAI_DAU_TERRAIN
+#ifdef MAP_SURFACE_TERRAIN
     vec2 p = fragUV;
-    vec2 uv = clamp(p / vec2(290.0, 235.0) + 0.5, vec2(0.002), vec2(0.998));
+    vec2 uv = clamp((p - u_surfaceBounds.xy) * u_surfaceBounds.zw, vec2(0.002), vec2(0.998));
     vec3 masks = texture(texture0, uv).rgb;
     float rooted = masks.b;
-    masks.b = VillageStreamMask(p);
+    masks.b = MapSurfaceStreamMask(p);
     float grain = texture(texture0, p / vec2(4.8, 3.6)).a - 0.765;
     vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
     float footprint = max(axes.x, axes.y);
@@ -183,26 +191,35 @@ void main()
     float road = smoothstep(0.10, 0.86, masks.r + breakup);
     float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
     float bank = fragSurfaceData.x;
-    float wet = max(bank * (1.0 - smoothstep(-0.25, 0.28, villageWorld.y + breakup)),
+    float wet = max(bank * (1.0 - smoothstep(-0.25, 0.28, surfaceWorld.y + breakup)),
                     stream * smoothstep(0.12, 0.33, -cover) * 0.48);
-    float field = smoothstep(75.0, 76.7, p.x) * (1.0 - smoothstep(116.2, 117.4, p.x))
-                 * smoothstep(-55.0, -53.8, p.y) * (1.0 - smoothstep(78.0, 80.0, p.y));
+    float field = 0.0;
+    if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
+        field = smoothstep(u_paddyRect.x, u_paddyRect.x + 1.7, p.x)
+              * (1.0 - smoothstep(u_paddyRect.y - 1.2, u_paddyRect.y, p.x))
+              * smoothstep(u_paddyRect.z, u_paddyRect.z + 1.2, p.y)
+              * (1.0 - smoothstep(u_paddyRect.w - 2.0, u_paddyRect.w, p.y));
+    }
     float parcel = field * (1.0 - road);
-    // Seedlings sit on the crowns at 0.91 m spacing. Vary saturation along
-    // the troughs and leave a dry shoulder beside each raised dike.
-    float furrow = 0.5 + 0.5 * cos((p.x - 76.595) * 6.9046 + cover * 1.08 + speckle * 0.36);
-    float row = mix(0.5, furrow, fine);
-    float ridge = floor((p.y + 54.0 + 11.1) / 22.2);
-    float dike = abs(p.y + 54.0 - ridge * 22.2 - 0.13 * sin(p.x * 0.53 + ridge));
-    float flooded = parcel * smoothstep(0.28, 0.86, dike)
-                  * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
+    float furrow = 0.5;
+    float flooded = 0.0;
+    if (field > 0.0001 && u_paddyGrid.w > 0.01) {
+        furrow = 0.5 + 0.5 * cos((p.x - u_paddyGrid.x) * u_paddyGrid.y + cover * 1.08 + speckle * 0.36);
+        float row = mix(0.5, furrow, fine);
+        float pitch = u_paddyGrid.w;
+        float ridge = floor((p.y - u_paddyGrid.z + pitch * 0.5) / pitch);
+        float dike = abs(p.y - u_paddyGrid.z - ridge * pitch - 0.13 * sin(p.x * 0.53 + ridge));
+        flooded = parcel * smoothstep(0.28, 0.86, dike)
+                * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
+    }
     wet = max(wet, parcel * 0.32 + flooded * 0.65);
     vec3 soil = fragColor.rgb * (1.0 + grain * 0.68 + cover * 0.31);
-    vec3 clay = mix(vec3(0.63, 0.52, 0.385), vec3(0.59, 0.40, 0.30), smoothstep(34.0, 88.0, p.y));
+    float clayBlend = (u_clayGradient.y > u_clayGradient.x)
+        ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
+    vec3 clay = mix(u_clayColorA, u_clayColorB, clayBlend);
     clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
     soil = mix(soil, clay, road * (1.0 - fragSurfaceData.y));
     float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
-    // Compacted tracks are smoother. Gravel accumulates on their shoulders.
     float shoulder = 4.0 * road * (1.0 - road);
     float deposit = smoothstep(0.24, 0.79, bed.x + 0.26 * (bed.y - 0.5) + cover * 0.52);
     float exposure = max(stream, max(road * 0.52, shoulder)) * (1.0 - 0.68 * rut);
@@ -216,18 +233,15 @@ void main()
     soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
     soil = mix(soil, soil * vec3(0.91, 0.84, 0.78), rut * wet);
     soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
-    // The same habitat drives the CPU blade palette and the turf below it.
-    // Filter the live turf hue over the colony as blades recede.
     float colony = textureLod(texture0, uv, 2.0).b;
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
     soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
                         eligible, length(fragPosition));
     float hillsideHeight;
-    vec3 hillside = VillageHillside(p, hillsideHeight);
+    vec3 hillside = MapSurfaceHillside(p, hillsideHeight);
     float regional = fragSurfaceData.y;
     vec3 farSoil = fragColor.rgb * hillside * (1.0 + (texture(texture0, p * 0.2).a - 0.765) * 0.80);
     soil = mix(soil, farSoil, regional);
-    // Differentiate each scale before applying its screen-space filter.
     float tracks = -0.032 * rut - 0.009 * road + 0.014 * shoulder
                  + (bed.x - 0.5) * 0.024 * loose;
     float furrows = 0.023 * furrow * field * (1.0 - masks.r);
@@ -235,17 +249,17 @@ void main()
     float micro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded)
                 + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
-#elif defined(BAI_DAU_WATER)
+#elif defined(MAP_SURFACE_WATER)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
-#elif defined(BAI_DAU_REGION)
+#elif defined(MAP_SURFACE_REGION)
     vec2 grainUV = fragUV * 1.08;
     vec2 grainWidth = fwidth(grainUV);
     float detail = (1.0 - smoothstep(0.30, 1.40, max(grainWidth.x, grainWidth.y))) * 0.80;
     float grain = texture(texture0, grainUV).a;
     float relief;
-    vec3 hillside = VillageHillside(villageWorld.xz, relief);
+    vec3 hillside = MapSurfaceHillside(surfaceWorld.xz, relief);
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside * (1.0 + (grain - 0.765) * detail), 1.0);
-#elif defined(BAI_DAU_APPROACH)
+#elif defined(MAP_SURFACE_APPROACH)
     vec3 soil = texture(texture0, fragUV).rgb;
     float grain = dot(soil, vec3(0.2126, 0.7152, 0.0722));
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * (0.80 + 0.46 * grain),
@@ -254,98 +268,93 @@ void main()
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;
 #endif
-    // Normalize before lighting. Derivative area changes quadratically with
-    // resolution and must never scale irradiance or the wet highlight.
     vec3 face = cross(dFdx(fragPosition), dFdy(fragPosition));
     float area2 = dot(face, face);
-    vec3 normal = area2 > 1e-24 ? face * inversesqrt(area2) : u_villageUpView;
+    vec3 normal = area2 > 1e-24 ? face * inversesqrt(area2) : u_surfaceUpView;
     vec3 toCam = normalize(-fragPosition);
-#if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
     vec3 litNormal = normalize(terrainNormal);
 #else
     vec3 litNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
 #endif
-#if defined(BAI_DAU_TERRAIN)
+#if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
-#elif defined(BAI_DAU_REGION)
+#elif defined(MAP_SURFACE_REGION)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.42);
-#elif defined(BAI_DAU_BATCH)
+#elif defined(MAP_SURFACE_BATCH)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);
 #endif
-    if (dot(normal, u_villageLightDir) < 0.0) normal = -normal;
+    if (dot(normal, u_surfaceLightDir) < 0.0) normal = -normal;
     vec4 lightSpace = fragLightSpace;
     if (u_shadowEnabled > 0.5) {
-        float bias = VILLAGE_LIGHT_BIAS_TEXELS * MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
-        lightSpace.xyz += (u_lightVP * vec4(u_villageLightDir * bias, 0.0)).xyz;
+        float bias = MAP_SURFACE_LIGHT_BIAS_TEXELS * MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+        lightSpace.xyz += (u_lightVP * vec4(u_surfaceLightDir * bias, 0.0)).xyz;
     }
     float coverage;
     float visibility = MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, normal,
-                                                u_villageLightDir, coverage);
-    float cloud = Environment_CloudVisibility(u_cloudNoise, villageWorld);
+                                                u_surfaceLightDir, coverage);
+    float cloud = Environment_CloudVisibility(u_cloudNoise, surfaceWorld);
     float shadow = visibility * cloud;
-    float ndl = max(dot(litNormal, u_villageLightDir), 0.0);
-    float up = clamp(dot(litNormal, u_villageUpView), -1.0, 1.0);
-    vec3 hemi = mix(u_villageGroundAmbient, u_villageSkyAmbient, up * 0.5 + 0.5);
-    vec3 direct = u_villageSunColor * u_villageShadowStrength;
-    vec3 lightMul = hemi * (0.48 + u_villageNight * 0.28) + direct * (ndl * shadow * 1.04);
-#ifdef BAI_DAU_TERRAIN
-    vec3 halfVec = normalize(u_villageLightDir + toCam);
+    float ndl = max(dot(litNormal, u_surfaceLightDir), 0.0);
+    float up = clamp(dot(litNormal, u_surfaceUpView), -1.0, 1.0);
+    vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
+    vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
+    vec3 lightMul = hemi * (0.48 + u_surfaceNight * 0.28) + direct * (ndl * shadow * 1.04);
+#ifdef MAP_SURFACE_TERRAIN
+    vec3 halfVec = normalize(u_surfaceLightDir + toCam);
     float wetSpec = pow(clamp(dot(litNormal, halfVec), 0.0, 1.0), 38.0) * wet * 0.20;
     lightMul += direct * wetSpec * shadow;
-    // A thin film catches skylight at grazing angles, including in shade.
     float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);
     float sheen = flooded * (0.09 + 0.61 * pow(grazing, 4.0));
-    vec3 reflectedSky = u_villageHaze * mix(0.77, 0.26, u_villageNight);
+    vec3 reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
     float steep = 1.0 - smoothstep(0.42, 0.78, up);
     color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);
-#elif defined(BAI_DAU_BATCH)
-    // Weathering on upright surfaces, coolest at the damp base of a wall.
+#elif defined(MAP_SURFACE_BATCH)
     float vertical = 1.0 - smoothstep(0.1, 0.65, abs(up));
-    float damp = vertical * (1.0 - smoothstep(0.45, 1.25, villageWorld.y));
+    float damp = vertical * (1.0 - smoothstep(0.45, 1.25, surfaceWorld.y));
     color.rgb *= mix(vec3(1.0), vec3(0.70, 0.76, 0.77), damp);
-    float spec = clamp(dot(litNormal, normalize(u_villageLightDir + toCam)), 0.0, 1.0);
-    float roof = smoothstep(2.6, 3.2, villageWorld.y) * max(up, 0.0);
+    float spec = clamp(dot(litNormal, normalize(u_surfaceLightDir + toCam)), 0.0, 1.0);
+    float roof = smoothstep(2.6, 3.2, surfaceWorld.y) * max(up, 0.0);
     lightMul += direct * shadow * mix(0.035 * pow(spec, 9.0), 0.18 * pow(spec, 34.0), roof);
 #endif
-#ifdef BAI_DAU_WATER
-    finalColor = vec4(RiverSurface(color.rgb, shadow), 1.0);
+#ifdef MAP_SURFACE_WATER
+    finalColor = vec4(MapSurfaceRiver(color.rgb, shadow), 1.0);
 #else
     finalColor = vec4(color.rgb * lightMul, color.a);
-#ifdef BAI_DAU_TERRAIN
+#ifdef MAP_SURFACE_TERRAIN
     finalColor.rgb = mix(finalColor.rgb, reflectedSky, sheen);
 #endif
 #endif
-#ifdef BAI_DAU_BATCH
-    if (u_lamp.y > 0.0 && u_villageNight > 0.0) {
-        vec3 delta = villageWorld - u_lamp.xyz;
-        delta.x = min(abs(delta.x), abs(villageWorld.x - u_lamp.w));
+#ifdef MAP_SURFACE_BATCH
+    if (u_lamp.y > 0.0 && u_surfaceNight > 0.0) {
+        vec3 delta = surfaceWorld - u_lamp.xyz;
+        delta.x = min(abs(delta.x), abs(surfaceWorld.x - u_lamp.w));
         float d2 = dot(delta, delta);
         float pool = (1.0 - smoothstep(1.0, 10.5, d2)) / (0.38 + d2);
         float wick = 1.0 - smoothstep(0.017, 0.031, d2);
-        finalColor.rgb += vec3(1.0, 0.49, 0.16) * u_villageNight *
+        finalColor.rgb += vec3(1.0, 0.49, 0.16) * u_surfaceNight *
                           (color.rgb * pool * 1.7 + wick * 1.9);
     }
 #endif
-#if defined(BAI_DAU_REGION) || defined(BAI_DAU_APPROACH) || defined(BAI_DAU_WATER) || defined(BAI_DAU_TERRAIN)
-    // Extinction above the ground fog separates successive ridge lines.
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_WATER) || defined(MAP_SURFACE_TERRAIN)
     float range = length(fragPosition);
     float air = 1.0 - exp(-max(range - 65.0, 0.0) * 0.00155);
-    finalColor.rgb = mix(finalColor.rgb, u_villageHaze * 0.70, air * 0.83);
+    finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);
 #endif
-    if (u_villageDebug != 0) {
-        float slope = 1.0 - clamp(dot(normal, u_villageLightDir), 0.0, 1.0);
-        if (u_villageDebug == 1) finalColor.rgb = color.rgb;
-        if (u_villageDebug == 2) finalColor.rgb = litNormal * 0.5 + 0.5;
-        if (u_villageDebug == 3) finalColor.rgb = vec3(ndl);
-        if (u_villageDebug == 4) finalColor.rgb = hemi;
-        if (u_villageDebug == 5) finalColor.rgb = vec3(MapDynamicShadowVisibilityCovLS(lightSpace, slope, coverage));
-        if (u_villageDebug == 6) finalColor.rgb = vec3(MapStaticShadowVisibilityLS(fragStaticLightSpace, slope));
-        if (u_villageDebug == 7) finalColor.rgb = vec3(cloud);
-#ifdef BAI_DAU_TERRAIN
-        if (u_villageDebug == 8) finalColor.rgb = masks;
-        if (u_villageDebug == 10) finalColor.rgb = vec3(rooted, colony, eligible);
+    if (u_surfaceDebug != 0) {
+        float slope = 1.0 - clamp(dot(normal, u_surfaceLightDir), 0.0, 1.0);
+        if (u_surfaceDebug == 1) finalColor.rgb = color.rgb;
+        if (u_surfaceDebug == 2) finalColor.rgb = litNormal * 0.5 + 0.5;
+        if (u_surfaceDebug == 3) finalColor.rgb = vec3(ndl);
+        if (u_surfaceDebug == 4) finalColor.rgb = hemi;
+        if (u_surfaceDebug == 5) finalColor.rgb = vec3(MapDynamicShadowVisibilityCovLS(lightSpace, slope, coverage));
+        if (u_surfaceDebug == 6) finalColor.rgb = vec3(MapStaticShadowVisibilityLS(fragStaticLightSpace, slope));
+        if (u_surfaceDebug == 7) finalColor.rgb = vec3(cloud);
+#ifdef MAP_SURFACE_TERRAIN
+        if (u_surfaceDebug == 8) finalColor.rgb = masks;
+        if (u_surfaceDebug == 10) finalColor.rgb = vec3(rooted, colony, eligible);
 #endif
-        if (u_villageDebug == 9) finalColor.rgb = vec3(visibility);
+        if (u_surfaceDebug == 9) finalColor.rgb = vec3(visibility);
     }
 }

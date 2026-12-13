@@ -1995,3 +1995,132 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
     if (inOutGroundY)
         *inOutGroundY = supportY;
 }
+
+// Generalized rock-shelter spatial index (replaces per-map private grids).
+static InfluenceIndex s_rockShelterIndex;
+static float s_rockShelterRadius = 3.4f;
+
+static bool RockShelter_Bounds(const void *source, int id, InfluenceBounds *bounds)
+{
+    const MapRockItem *rk = (const MapRockItem *)source + id;
+    if (rk->archetype == MAP_ROCK_SCREE || !RockSupp_Valid(rk)) return false;
+    const double r = (double)(rk->radiusScale + s_rockShelterRadius) +
+                     0.0001 * (1.0 + fabs((double)rk->position.x) + fabs((double)rk->position.z) + (double)rk->radiusScale);
+    *bounds = (InfluenceBounds){
+        rk->position.x - r, rk->position.z - r,
+        rk->position.x + r, rk->position.z + r
+    };
+    return true;
+}
+
+bool MapProp_BeginRockShelterIndex(const MapRockItem *items, int count,
+                                   float shelterRadius, Vector4 domain)
+{
+    s_rockShelterRadius = (shelterRadius > 0.1f) ? shelterRadius : 3.4f;
+    if (!items || count <= 0) {
+        Influence_Clear(&s_rockShelterIndex);
+        return false;
+    }
+    int side = 16;
+    while (side < 128 && side * side < count) side *= 2;
+    const InfluenceBounds *boundsPtr = NULL;
+    InfluenceBounds dom = {0};
+    if (domain.z > 0.0f && domain.w > 0.0f) {
+        dom = (InfluenceBounds){domain.x, domain.y, (double)domain.x + domain.z, (double)domain.y + domain.w};
+        boundsPtr = &dom;
+    }
+    return Influence_Build(&s_rockShelterIndex, items, count, side, boundsPtr,
+                           RockShelter_Bounds, 4u * 1024u * 1024u);
+}
+
+void MapProp_EndRockShelterIndex(void)
+{
+    Influence_Clear(&s_rockShelterIndex);
+}
+
+bool MapProp_EvaluateRockShelter(float x, float z, const MapRockItem *items, int count,
+                                 float shelterRadius, float clearPadding, float *outShelter)
+{
+    float shelter = 0.0f;
+    if (outShelter) *outShelter = 0.0f;
+    if (!items || count <= 0 || !isfinite(x) || !isfinite(z)) return true;
+
+    const float sRad = (shelterRadius > 0.1f) ? shelterRadius : 3.4f;
+    const float falloff = fmaxf(sRad - 0.6f, 0.5f);
+    const float pad = (clearPadding >= 0.0f) ? clearPadding : 0.05f;
+    int candidateCount = 0;
+    const int *ids = Influence_Query(&s_rockShelterIndex, items, count, x, z, true, &candidateCount);
+    for (int ci = 0; ci < candidateCount; ++ci) {
+        const MapRockItem *rk = &items[ids ? ids[ci] : ci];
+        if (rk->archetype == MAP_ROCK_SCREE || !RockSupp_Valid(rk)) continue;
+        const float dx = x - rk->position.x;
+        const float dz = z - rk->position.z;
+        const float maxR = rk->radiusScale + sRad;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < maxR * maxR) {
+            const float dist = sqrtf(d2) - rk->radiusScale * 0.90f;
+            if (dist < pad) return false;
+            const float w = fmaxf(0.0f, 1.0f - dist / falloff);
+            if (w > shelter) shelter = w;
+        }
+    }
+    if (outShelter) *outShelter = shelter;
+    return true;
+}
+
+void MapProp_PopulateScaledRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
+                                     Vector3 groundCenter, const MapRockItem *sourceItems, int count,
+                                     MapRockScaleConfig cfg)
+{
+    if (!sys || !sourceItems || count <= 0) return;
+    RockSupp_Reset();
+    const float scaleXZ = (cfg.scaleXZ > 0.0f) ? cfg.scaleXZ : 1.0f;
+    const float scaleY = (cfg.scaleY > 0.0f) ? cfg.scaleY : 1.0f;
+    const float rFactor = (cfg.radiusScaleFactor > 0.0f) ? cfg.radiusScaleFactor : 0.35f;
+    const float hFactor = (cfg.heightScaleFactor > 0.0f) ? cfg.heightScaleFactor : 0.25f;
+
+    if (cfg.seatingMode == MAP_ROCK_SEATING_SLOPE_AWARE) {
+        MapRockItem *tmp = (MapRockItem *)MemAlloc((unsigned int)count * sizeof(*tmp));
+        if (tmp) {
+            for (int i = 0; i < count; ++i) {
+                tmp[i] = sourceItems[i];
+                tmp[i].position.x *= scaleXZ;
+                tmp[i].position.z *= scaleXZ;
+                tmp[i].radiusScale *= (1.0f + rFactor * (scaleXZ - 1.0f));
+                tmp[i].heightScale *= (1.0f + hFactor * (scaleY - 1.0f));
+            }
+            MapProp_PopulateRockItems(sys, ground, groundCenter, tmp, count);
+            MemFree(tmp);
+            return;
+        }
+    }
+
+    float lastAnchorBaseY = 0.0f;
+    float lastAnchorHScale = 1.0f;
+    for (int i = 0; i < count; ++i) {
+        const MapRockItem *item = &sourceItems[i];
+        Vector3 pos = {item->position.x * scaleXZ, item->position.y * scaleY, item->position.z * scaleXZ};
+        const float rScale = item->radiusScale * (1.0f + rFactor * (scaleXZ - 1.0f));
+        const float hScale = item->heightScale * (1.0f + hFactor * (scaleY - 1.0f));
+        Vector3 gPos = pos, gNorm = {0.0f, 1.0f, 0.0f};
+        if (ground && ground->ready &&
+            MapProp_SampleGroundSurface(ground, groundCenter, pos.x, pos.z, &gPos, &gNorm)) {
+            if (cfg.seatingMode == MAP_ROCK_SEATING_STACKED_TORS && i > 0 &&
+                item->position.y > sourceItems[i - 1].position.y + 0.25f &&
+                hypotf(item->position.x - sourceItems[i - 1].position.x,
+                       item->position.z - sourceItems[i - 1].position.z) < 4.5f) {
+                pos.y = lastAnchorBaseY + lastAnchorHScale * 0.42f - hScale * 0.14f;
+            } else if (cfg.seatingMode == MAP_ROCK_SEATING_ARCH_LINTELS &&
+                       i >= cfg.archStartIndex && i <= cfg.archEndIndex &&
+                       item->position.y > gPos.y + 1.5f) {
+                pos.y = gPos.y + (item->position.y - gPos.y) * scaleY;
+            } else {
+                const float sink = (item->archetype == MAP_ROCK_SCREE) ? hScale * 0.18f : hScale * 0.22f;
+                pos.y = gPos.y - sink;
+                lastAnchorBaseY = pos.y;
+                lastAnchorHScale = hScale;
+            }
+        }
+        MapProp_AddRockItem(sys, pos, rScale, hScale, item->rotationDeg, item->archetype);
+    }
+}

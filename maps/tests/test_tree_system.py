@@ -128,7 +128,14 @@ def main():
         if abs(ufr - fr) > 0.07:
             errors.append(f"frost round-trip error: {fr} -> {ufr}")
 
-    # 6. Biome worlds integrate MapTreeSystem cleanly
+    # 6. Unified MapWorld toolkit integrates MapTreeSystem cleanly, and all 5 biome worlds configure trees
+    check_file_contains("maps/toolkit/map_world.inl", [
+        "MapProp_CreateTreeSystem",
+        "MapProp_PrepareTreeSystem",
+        "MapProp_DrawTreeSystem",
+        "MapProp_UnloadTreeSystem",
+        "MapProp_ResolveTreeSystemCollision",
+    ], errors)
     for world_rel in (
         "maps/worlds/song_quao/song_quao.c",
         "maps/worlds/mau_son/mau_son.c",
@@ -136,12 +143,7 @@ def main():
         "maps/worlds/ly_son/ly_son.c",
         "maps/worlds/phu_quoc/phu_quoc.c",
     ):
-        check_file_contains(world_rel, [
-            "MapProp_CreateTreeSystem",
-            "MapProp_PrepareTreeSystem",
-            "MapProp_DrawTreeSystem",
-            "MapProp_UnloadTreeSystem",
-        ], errors)
+        check_file_contains(world_rel, ["MapWorld_Init", "MapWorld_Draw"], errors)
 
     if errors:
         for e in errors:

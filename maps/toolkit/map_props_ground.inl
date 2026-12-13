@@ -1991,3 +1991,121 @@ void MapProp_SetGroundBiomeProfile(const MapGroundBiomeProfile *profile)
     }
     s_groundBiomeDirty = true;
 }
+
+void MapProp_BuildGroundRimCache(MapGroundRimCache *cache, const MapGroundSurface *ground,
+                                 Vector3 groundCenter, float mapWidth, float mapDepth, float cliffMinY)
+{
+    if (!cache) return;
+    memset(cache, 0, sizeof(*cache));
+    cache->mapWidth = mapWidth;
+    cache->mapDepth = mapDepth;
+    cache->cliffMinY = cliffMinY;
+    if (!ground || !ground->ready || !ground->lookup.built || !ground->lookup.hfHeights)
+        return;
+    const MapGroundLookup *g = &ground->lookup;
+    if (g->hfW < 2 || g->hfH < 2 ||
+        !isfinite(g->hfWidth) || !isfinite(g->hfDepth) || !isfinite(g->hfTotalHeight) ||
+        g->hfWidth <= 1e-6f || g->hfDepth <= 1e-6f || g->hfTotalHeight < 0.0f ||
+        !isfinite(mapWidth) || !isfinite(mapDepth) || mapWidth <= 0.0f || mapDepth <= 0.0f)
+        return;
+
+    const float ox = groundCenter.x + ground->drawOffset.x;
+    const float oy = groundCenter.y + ground->drawOffset.y;
+    const float oz = groundCenter.z + ground->drawOffset.z;
+    if (!isfinite(ox) || !isfinite(oy) || !isfinite(oz) ||
+        fabsf(ox) + fabsf(oz) + fabsf(oy) + g->hfWidth + g->hfDepth + g->hfTotalHeight > 100000.0f ||
+        g->hfW > 16384 || g->hfH > 16384)
+        return;
+
+    const double ixScale = (double)(g->hfW - 1) / (double)g->hfWidth;
+    const double izScale = (double)(g->hfH - 1) / (double)g->hfDepth;
+    const double heightScale = (double)g->hfTotalHeight / 65535.0;
+    const double pad = 0.82;
+    const int G = MAP_GROUND_RIM_GRID;
+    for (int cz = 0; cz < G; ++cz) {
+        for (int cx = 0; cx < G; ++cx) {
+            const double lx = (double)mapWidth * cx / G - ox - pad;
+            const double hx = (double)mapWidth * (cx + 1) / G - ox + pad;
+            const double lz = (double)mapDepth * cz / G - oz - pad;
+            const double hz = (double)mapDepth * (cz + 1) / G - oz + pad;
+            if (lx < 0.0 || lz < 0.0 || hx > g->hfWidth || hz > g->hfDepth) continue;
+            int x0 = (int)floor(lx * ixScale) - 1, x1 = (int)ceil(hx * ixScale) + 1;
+            int z0 = (int)floor(lz * izScale) - 1, z1 = (int)ceil(hz * izScale) + 1;
+            if (x0 < 0) x0 = 0;
+            if (z0 < 0) z0 = 0;
+            if (x1 >= g->hfW) x1 = g->hfW - 1;
+            if (z1 >= g->hfH) z1 = g->hfH - 1;
+            unsigned int lo = 65535u, hi = 0u, dx = 0u, dz = 0u;
+            for (int z = z0; z <= z1; ++z) {
+                const unsigned short *row = g->hfHeights + (size_t)z * (size_t)g->hfW;
+                for (int x = x0; x <= x1; ++x) {
+                    const unsigned int h = row[x];
+                    if (h < lo) lo = h;
+                    if (h > hi) hi = h;
+                    if (x < x1) {
+                        const unsigned int d = (unsigned int)abs((int)row[x + 1] - (int)h);
+                        if (d > dx) dx = d;
+                    }
+                    if (z < z1) {
+                        const unsigned int d = (unsigned int)abs((int)row[x + g->hfW] - (int)h);
+                        if (d > dz) dz = d;
+                    }
+                }
+            }
+            const double eps = fmax(0.02, 16.0 * (double)FLT_EPSILON * ((double)g->hfTotalHeight + fabs((double)oy) + 1.0));
+            const double minY = (double)lo * heightScale + oy;
+            const double spanY = (double)(hi - lo) * heightScale;
+            const double deltaError = 4.0 * (double)FLT_EPSILON * (double)g->hfTotalHeight;
+            const double sx = ((double)dx * heightScale + deltaError) * ixScale;
+            const double sz = ((double)dz * heightScale + deltaError) * izScale;
+            const bool smallDrop = spanY < 0.40 - eps;
+            const bool gentle = minY > -0.30 + eps && sx * sx + sz * sz < (1.0 / (0.63 * 0.63) - 1.0);
+            if (minY > (double)cliffMinY + eps && (smallDrop || gentle))
+                cache->safe[cz * G + cx] = 1;
+        }
+    }
+    cache->ready = true;
+}
+
+bool MapProp_IsGroundRimSafe(const MapGroundRimCache *cache, float x, float z)
+{
+    if (!cache || !cache->ready ||
+        !(x >= 0.0f && z >= 0.0f && x < cache->mapWidth && z < cache->mapDepth))
+        return false;
+    const int G = MAP_GROUND_RIM_GRID;
+    const int cx = (int)((double)x * G / (double)cache->mapWidth);
+    const int cz = (int)((double)z * G / (double)cache->mapDepth);
+    return cx >= 0 && cx < G && cz >= 0 && cz < G && cache->safe[cz * G + cx] != 0;
+}
+
+float MapProp_EvaluateGroundRimTaper(const MapGroundRimCache *cache, const MapGroundSurface *ground,
+                                     Vector3 groundCenter, float cx, float cz,
+                                     float cliffMinY, float minNormalY)
+{
+    Vector3 pos, normal;
+    if (!ground || !MapProp_SampleGroundSurface(ground, groundCenter, cx, cz, &pos, &normal))
+        return 0.0f;
+    if (pos.y <= cliffMinY || normal.y <= minNormalY)
+        return 0.0f;
+
+    static const float kDirX[4] = {1.0f, -1.0f, 0.0f, 0.0f};
+    static const float kDirZ[4] = {0.0f, 0.0f, 1.0f, -1.0f};
+    float rimTaper = 1.0f;
+    const int rimDirs = MapProp_IsGroundRimSafe(cache, cx, cz) ? 0 : 4;
+    for (int d = 0; d < rimDirs; ++d) {
+        Vector3 pNear, nNear;
+        const bool okNear = MapProp_SampleGroundSurface(ground, groundCenter,
+            cx + kDirX[d] * 0.42f, cz + kDirZ[d] * 0.42f, &pNear, &nNear);
+        if (!okNear || pNear.y <= cliffMinY ||
+            (pos.y - pNear.y > 0.40f && (pNear.y < -0.30f || nNear.y < 0.60f)))
+            return 0.0f;
+
+        Vector3 pFar, nFar;
+        const bool okFar = MapProp_SampleGroundSurface(ground, groundCenter,
+            cx + kDirX[d] * 0.78f, cz + kDirZ[d] * 0.78f, &pFar, &nFar);
+        if (!okFar || pFar.y <= cliffMinY ||
+            (pos.y - pFar.y > 0.55f && (pFar.y < -0.35f || nFar.y < 0.62f)))
+            rimTaper = 0.48f;
+    }
+    return rimTaper;
+}

@@ -36,22 +36,8 @@
 #define REGIONAL_WATER_Y (-8.70f)
 #define YARD_Y 0.42f
 #define MAX_SOLIDS 48
-#define DEM_EDGE_LIMIT 1025
 #define REGION_TILE_CELLS 40
 #define REGION_TREE_LIMIT 18000
-
-typedef struct {
-    Color sky;
-    Color propTint;
-    Color ambient;
-    Color sun;
-    Vector3 sunDirection;
-    float direct;
-    float fogNear;
-    float fogFar;
-    float fogDensity;
-    float fogCoverage;
-} BaiDauLighting;
 
 typedef struct {
     float x, z;
@@ -61,31 +47,7 @@ typedef struct {
     bool tiled;
 } Hall;
 
-typedef struct {
-    float x, z, rx, rz, top;
-    bool round;
-} Solid;
-
-typedef struct {
-    Vector2 a, b;
-    float halfWidth;
-} Path;
-
-typedef struct {
-    Model model;
-    float minX, minZ, maxX, maxZ;
-    BoundingBox bounds;
-} RegionTile;
-
-typedef struct {
-    float *heights;
-    int cols, rows;
-    float minX, minZ, stepX, stepZ;
-    float *meshX, *meshZ;
-    int meshCols, meshRows;
-    RegionTile *tiles;
-    int tileCount;
-} RegionTerrain;
+typedef MapSurfacePathSegment Path;
 
 static const Vector2 kAnchors[BAI_DAU_ANCHOR_COUNT] = {
     [BAI_DAU_CAKE] = {53.0f, 20.0f},
@@ -147,52 +109,97 @@ static const Vector2 kBroadleafPosition[] = {
     {-37, 73}, {-52, 82}, {-15, 66}, {-2, 59}, {13, 71}, {-76, 74},
 };
 
-static const BaiDauLighting kLighting[] = {
-    {{155, 178, 181, 255}, {208, 214, 208, 255}, {154, 169, 188, 255}, {255, 217, 168, 255}, {0.80f, -0.31f, -0.52f}, 0.85f, 55.0f, 185.0f, 0.008f, 0.48f},
-    {{170, 195, 205, 255}, {250, 244, 218, 255}, {169, 181, 191, 255}, {255, 238, 200, 255}, {0.60f, -0.65f, -0.37f}, 1.0f, 75.0f, 215.0f, 0.0052f, 0.39f},
-    {{173, 204, 219, 255}, {255, 255, 245, 255}, {166, 183, 190, 255}, {255, 251, 229, 255}, {0.17f, -0.98f, -0.10f}, 1.1f, 90.0f, 250.0f, 0.0042f, 0.33f},
-    {{159, 189, 198, 255}, {252, 238, 207, 255}, {155, 172, 178, 255}, {255, 225, 175, 255}, {-0.52f, -0.70f, 0.30f}, 1.0f, 75.0f, 220.0f, 0.0055f, 0.42f},
-    {{154, 123, 118, 255}, {238, 185, 149, 255}, {161, 155, 166, 255}, {255, 170, 109, 255}, {-0.80f, -0.27f, 0.49f}, 0.80f, 55.0f, 190.0f, 0.013f, 0.51f},
-    {{44, 56, 72, 255}, {117, 139, 164, 255}, {109, 122, 146, 255}, {133, 163, 205, 255}, {-0.32f, -0.61f, 0.70f}, 0.37f, 46.0f, 170.0f, 0.018f, 0.50f},
-    {{34, 45, 54, 255}, {102, 122, 141, 255}, {96, 110, 131, 255}, {115, 133, 150, 255}, {-0.32f, -0.61f, 0.70f}, 0.24f, 38.0f, 145.0f, 0.026f, 0.58f},
+// Phase order matches story time: dawn, morning, noon, afternoon, dusk, night, midnight.
+static const MapLightingPhase kLightingPhases[7] = {
+    {
+        .sky = {155, 178, 181, 255}, .propTint = {208, 214, 208, 255},
+        .ambient = {154, 169, 188, 255}, .sun = {255, 217, 168, 255},
+        .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 0.85f,
+        .fogNear = 55.0f, .fogFar = 185.0f, .fogDensity = 0.008f, .fogCoverage = 0.48f,
+        .post = {.enabled = true, .exposure = 1.04f, .contrast = 1.04f, .saturation = 0.98f,
+                 .bloomIntensity = 0.22f, .bloomThreshold = 1.13f, .bloomKnee = 0.38f, .bloomScatter = 0.60f,
+                 .hueRestore = 0.20f, .highlightProtection = 0.45f, .gtaoStrength = 0.50f,
+                 .shadowTint = {0.94f, 0.97f, 1.06f}, .highlightTint = {1.07f, 1.00f, 0.88f}, .gtaoTint = {0.74f, 0.74f, 0.62f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.90f, .cloud = 0.34f, .mist = 1.30f,
+    },
+    {
+        .sky = {170, 195, 205, 255}, .propTint = {250, 244, 218, 255},
+        .ambient = {169, 181, 191, 255}, .sun = {255, 238, 200, 255},
+        .sunDirection = {0.60f, -0.65f, -0.37f}, .direct = 1.0f,
+        .fogNear = 75.0f, .fogFar = 215.0f, .fogDensity = 0.0052f, .fogCoverage = 0.39f,
+        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.04f, .saturation = 0.99f,
+                 .bloomIntensity = 0.16f, .bloomThreshold = 1.25f, .bloomKnee = 0.34f, .bloomScatter = 0.56f,
+                 .hueRestore = 0.17f, .highlightProtection = 0.55f, .gtaoStrength = 0.50f,
+                 .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.72f, 0.75f, 0.62f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.60f, .cloud = 0.38f, .mist = 0.80f,
+    },
+    {
+        .sky = {173, 204, 219, 255}, .propTint = {255, 255, 245, 255},
+        .ambient = {166, 183, 190, 255}, .sun = {255, 251, 229, 255},
+        .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.1f,
+        .fogNear = 90.0f, .fogFar = 250.0f, .fogDensity = 0.0042f, .fogCoverage = 0.33f,
+        .post = {.enabled = true, .exposure = 0.98f, .contrast = 1.04f, .saturation = 0.98f,
+                 .bloomIntensity = 0.13f, .bloomThreshold = 1.35f, .bloomKnee = 0.32f, .bloomScatter = 0.48f,
+                 .hueRestore = 0.15f, .highlightProtection = 0.63f, .gtaoStrength = 0.46f,
+                 .shadowTint = {0.94f, 0.99f, 1.04f}, .highlightTint = {1.03f, 1.01f, 0.95f}, .gtaoTint = {0.74f, 0.76f, 0.66f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.35f, .cloud = 0.42f, .mist = 0.45f,
+    },
+    {
+        .sky = {159, 189, 198, 255}, .propTint = {252, 238, 207, 255},
+        .ambient = {155, 172, 178, 255}, .sun = {255, 225, 175, 255},
+        .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.0f,
+        .fogNear = 75.0f, .fogFar = 220.0f, .fogDensity = 0.0055f, .fogCoverage = 0.42f,
+        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.05f, .saturation = 0.99f,
+                 .bloomIntensity = 0.19f, .bloomThreshold = 1.23f, .bloomKnee = 0.36f, .bloomScatter = 0.57f,
+                 .hueRestore = 0.19f, .highlightProtection = 0.53f, .gtaoStrength = 0.50f,
+                 .shadowTint = {0.92f, 0.97f, 1.06f}, .highlightTint = {1.06f, 1.01f, 0.90f}, .gtaoTint = {0.73f, 0.74f, 0.61f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.55f, .cloud = 0.38f, .mist = 0.70f,
+    },
+    {
+        .sky = {154, 123, 118, 255}, .propTint = {238, 185, 149, 255},
+        .ambient = {161, 155, 166, 255}, .sun = {255, 170, 109, 255},
+        .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 0.80f,
+        .fogNear = 55.0f, .fogFar = 190.0f, .fogDensity = 0.013f, .fogCoverage = 0.51f,
+        .post = {.enabled = true, .exposure = 1.07f, .contrast = 1.03f, .saturation = 0.97f,
+                 .bloomIntensity = 0.26f, .bloomThreshold = 1.05f, .bloomKnee = 0.41f, .bloomScatter = 0.63f,
+                 .hueRestore = 0.25f, .highlightProtection = 0.46f, .gtaoStrength = 0.48f,
+                 .shadowTint = {0.88f, 0.94f, 1.08f}, .highlightTint = {1.09f, 0.99f, 0.84f}, .gtaoTint = {0.68f, 0.66f, 0.58f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.95f, .cloud = 0.30f, .mist = 1.15f,
+    },
+    {
+        .sky = {44, 56, 72, 255}, .propTint = {117, 139, 164, 255},
+        .ambient = {109, 122, 146, 255}, .sun = {133, 163, 205, 255},
+        .sunDirection = {-0.32f, -0.61f, 0.70f}, .direct = 0.37f,
+        .fogNear = 46.0f, .fogFar = 170.0f, .fogDensity = 0.018f, .fogCoverage = 0.50f,
+        .post = {.enabled = true, .exposure = 1.15f, .contrast = 1.02f, .saturation = 0.94f,
+                 .bloomIntensity = 0.32f, .bloomThreshold = 0.90f, .bloomKnee = 0.46f, .bloomScatter = 0.65f,
+                 .hueRestore = 0.30f, .highlightProtection = 0.27f, .gtaoStrength = 0.44f,
+                 .shadowTint = {0.84f, 0.92f, 1.12f}, .highlightTint = {1.08f, 0.99f, 0.85f}, .gtaoTint = {0.58f, 0.66f, 0.84f}},
+        .night = 1.0f, .moonOcclusion = 0.0f, .godRay = 0.16f, .cloud = 0.0f, .mist = 1.50f,
+    },
+    {
+        .sky = {34, 45, 54, 255}, .propTint = {102, 122, 141, 255},
+        .ambient = {96, 110, 131, 255}, .sun = {115, 133, 150, 255},
+        .sunDirection = {-0.32f, -0.61f, 0.70f}, .direct = 0.24f,
+        .fogNear = 38.0f, .fogFar = 145.0f, .fogDensity = 0.026f, .fogCoverage = 0.58f,
+        .post = {.enabled = true, .exposure = 1.18f, .contrast = 1.01f, .saturation = 0.89f,
+                 .bloomIntensity = 0.21f, .bloomThreshold = 0.87f, .bloomKnee = 0.43f, .bloomScatter = 0.60f,
+                 .hueRestore = 0.22f, .highlightProtection = 0.22f, .gtaoStrength = 0.44f,
+                 .shadowTint = {0.82f, 0.90f, 1.14f}, .highlightTint = {1.07f, 0.98f, 0.86f}, .gtaoTint = {0.55f, 0.63f, 0.85f}},
+        .night = 1.0f, .moonOcclusion = 1.0f, .godRay = 0.0f, .cloud = 0.0f, .mist = 1.80f,
+    },
 };
 
-// Phase order matches kLighting/story time: dawn, morning, noon, afternoon,
-// dusk, night, midnight. Bloom follows the key, with a quieter
-// midnight profile so pale mist does not overwhelm the distant silhouettes.
-static const PostFXMapProfile kPostProfiles[7] = {
-    {.enabled = true, .exposure = 1.04f, .contrast = 1.04f, .saturation = 0.98f,
-     .bloomIntensity = 0.22f, .bloomThreshold = 1.13f, .bloomKnee = 0.38f, .bloomScatter = 0.60f,
-     .hueRestore = 0.20f, .highlightProtection = 0.45f, .gtaoStrength = 0.50f,
-     .shadowTint = {0.94f, 0.97f, 1.06f}, .highlightTint = {1.07f, 1.00f, 0.88f}, .gtaoTint = {0.74f, 0.74f, 0.62f}},
-    {.enabled = true, .exposure = 1.00f, .contrast = 1.04f, .saturation = 0.99f,
-     .bloomIntensity = 0.16f, .bloomThreshold = 1.25f, .bloomKnee = 0.34f, .bloomScatter = 0.56f,
-     .hueRestore = 0.17f, .highlightProtection = 0.55f, .gtaoStrength = 0.50f,
-     .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.72f, 0.75f, 0.62f}},
-    {.enabled = true, .exposure = 0.98f, .contrast = 1.04f, .saturation = 0.98f,
-     .bloomIntensity = 0.13f, .bloomThreshold = 1.35f, .bloomKnee = 0.32f, .bloomScatter = 0.48f,
-     .hueRestore = 0.15f, .highlightProtection = 0.63f, .gtaoStrength = 0.46f,
-     .shadowTint = {0.94f, 0.99f, 1.04f}, .highlightTint = {1.03f, 1.01f, 0.95f}, .gtaoTint = {0.74f, 0.76f, 0.66f}},
-    {.enabled = true, .exposure = 1.02f, .contrast = 1.05f, .saturation = 0.99f,
-     .bloomIntensity = 0.19f, .bloomThreshold = 1.23f, .bloomKnee = 0.36f, .bloomScatter = 0.57f,
-     .hueRestore = 0.19f, .highlightProtection = 0.53f, .gtaoStrength = 0.50f,
-     .shadowTint = {0.92f, 0.97f, 1.06f}, .highlightTint = {1.06f, 1.01f, 0.90f}, .gtaoTint = {0.73f, 0.74f, 0.61f}},
-    {.enabled = true, .exposure = 1.07f, .contrast = 1.03f, .saturation = 0.97f,
-     .bloomIntensity = 0.26f, .bloomThreshold = 1.05f, .bloomKnee = 0.41f, .bloomScatter = 0.63f,
-     .hueRestore = 0.25f, .highlightProtection = 0.46f, .gtaoStrength = 0.48f,
-     .shadowTint = {0.88f, 0.94f, 1.08f}, .highlightTint = {1.09f, 0.99f, 0.84f}, .gtaoTint = {0.68f, 0.66f, 0.58f}},
-    {.enabled = true, .exposure = 1.15f, .contrast = 1.02f, .saturation = 0.94f,
-     .bloomIntensity = 0.32f, .bloomThreshold = 0.90f, .bloomKnee = 0.46f, .bloomScatter = 0.65f,
-     .hueRestore = 0.30f, .highlightProtection = 0.27f, .gtaoStrength = 0.44f,
-     .shadowTint = {0.84f, 0.92f, 1.12f}, .highlightTint = {1.08f, 0.99f, 0.85f}, .gtaoTint = {0.58f, 0.66f, 0.84f}},
-    {.enabled = true, .exposure = 1.18f, .contrast = 1.01f, .saturation = 0.89f,
-     .bloomIntensity = 0.21f, .bloomThreshold = 0.87f, .bloomKnee = 0.43f, .bloomScatter = 0.60f,
-     .hueRestore = 0.22f, .highlightProtection = 0.22f, .gtaoStrength = 0.44f,
-     .shadowTint = {0.82f, 0.90f, 1.14f}, .highlightTint = {1.07f, 0.98f, 0.86f}, .gtaoTint = {0.55f, 0.63f, 0.85f}},
+static const MapSurfaceTerrainParams kBaiDauTerrainParams = {
+    .minX = GRID_MIN_X, .maxX = GRID_MAX_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
+    .streamWave = {-47.0f, 2.0f, 27.0f, 0.13f},
+    .streamRange = {-71.0f, -58.0f, -17.0f, -12.0f},
+    .paddyRect = {75.0f, 117.4f, -55.0f, 80.0f},
+    .paddyGrid = {76.595f, 6.9046f, -54.0f, 22.2f},
+    .clayGradient = {34.0f, 88.0f, 0.0f, 0.0f},
+    .clayColorA = {0.63f, 0.52f, 0.385f},
+    .clayColorB = {0.59f, 0.40f, 0.30f},
 };
-static const float kGodRayByPhase[7] = {0.90f, 0.60f, 0.35f, 0.55f, 0.95f, 0.16f, 0.0f};
-static const float kCloudStrengthByPhase[7] = {0.34f, 0.38f, 0.42f, 0.38f, 0.30f, 0.0f, 0.0f};
-static const float kMistDensityByPhase[7] = {1.30f, 0.80f, 0.45f, 0.70f, 1.15f, 1.50f, 1.80f};
 
 static const Color kWood = {93, 65, 49, 255};
 static const Color kWoodCut = {141, 106, 72, 255};
@@ -208,32 +215,26 @@ static Model s_villageRiver;
 static Model s_approachModel;
 static MapMeadowSurface s_approachGrass;
 static Texture2D s_terrainGrain;
-static RegionTerrain s_region;
+static MapRegionTerrain s_region;
 static MapTreeSystem s_forest;
 static MapSkyDome s_sky;
 static Model s_regionalRiver;
+static Model s_dinhBanyan;
+static Model s_riverBanyan;
+static Model s_guavaTree;
 static LocalFogVolume s_mistBase[8];
 static int s_mistIds[8];
 static int s_mistCount;
 static bool s_ready;
-static int s_phase = 1;
-typedef struct {
-    BaiDauLighting light;
-    PostFXMapProfile post;
-    float night, moonOcclusion, godRay, cloud, mist;
-} VillageLook;
-
-static VillageLook s_look, s_lookFrom;
-static float s_lookProgress;
-static bool s_storyLightingSet;
+static MapLightingController s_lighting;
 static float s_time;
 static const Hall *s_openHall;
 static Vector3 s_focus;
 static Camera3D s_camera;
 static bool s_cameraValid;
 static Texture2D s_hazePuff;
-static Solid s_solids[MAX_SOLIDS];
-static int s_solidCount;
+static MapSolidCollider s_solidItems[MAX_SOLIDS];
+static MapSolidColliderSet s_solids = {s_solidItems, 0, MAX_SOLIDS};
 
 static float Smooth(float edge0, float edge1, float value)
 {
@@ -282,79 +283,6 @@ static float TerrainHeight(float x, float z)
     return Lerp(-2.2f, YARD_Y + hill + relief - stream, bank);
 }
 
-static uint32_t ReadU32(const unsigned char *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static float ReadF32(const unsigned char *p)
-{
-    const uint32_t bits = ReadU32(p);
-    float value;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-static bool LoadRegionHeights(void)
-{
-    static const char path[] = "assets/maps/lam_kinh/elevation.bin";
-    int size = 0;
-    unsigned char *data = LoadFileData(path, &size);
-    if (!data) return false;
-    if (size < 32 || memcmp(data, "LKDEM1\0\0", 8) != 0) {
-        UnloadFileData(data);
-        return false;
-    }
-    const uint32_t cols = ReadU32(data + 8);
-    const uint32_t rows = ReadU32(data + 12);
-    const float minX = ReadF32(data + 16);
-    const float minZ = ReadF32(data + 20);
-    const float stepX = ReadF32(data + 24);
-    const float stepZ = ReadF32(data + 28);
-    if (cols < 2 || cols > DEM_EDGE_LIMIT || rows < 2 || rows > DEM_EDGE_LIMIT ||
-        (size_t)size != 32u + 4u * (size_t)cols * (size_t)rows ||
-        !isfinite(minX) || !isfinite(minZ) || !isfinite(stepX) || !isfinite(stepZ) ||
-        stepX < GRID_STEP || stepZ < GRID_STEP || minX > GRID_MIN_X || minZ > GRID_MIN_Z ||
-        minX + (cols - 1) * stepX < GRID_MAX_X || minZ + (rows - 1) * stepZ < GRID_MAX_Z) {
-        UnloadFileData(data);
-        return false;
-    }
-    float *heights = MemAlloc(cols * rows * sizeof(float));
-    if (!heights) {
-        UnloadFileData(data);
-        return false;
-    }
-    for (uint32_t i = 0; i < cols * rows; ++i) {
-        heights[i] = ReadF32(data + 32u + 4u * i);
-        if (!isfinite(heights[i])) {
-            MemFree(heights);
-            UnloadFileData(data);
-            return false;
-        }
-    }
-    UnloadFileData(data);
-    s_region.heights = heights;
-    s_region.cols = (int)cols;
-    s_region.rows = (int)rows;
-    s_region.minX = minX;
-    s_region.minZ = minZ;
-    s_region.stepX = stepX;
-    s_region.stepZ = stepZ;
-    return true;
-}
-
-static float DemHeight(float x, float z)
-{
-    const float u = Clamp((x - s_region.minX) / s_region.stepX, 0.0f, s_region.cols - 1);
-    const float v = Clamp((z - s_region.minZ) / s_region.stepZ, 0.0f, s_region.rows - 1);
-    const int c = (int)fminf(floorf(u), s_region.cols - 2);
-    const int r = (int)fminf(floorf(v), s_region.rows - 2);
-    const float *h = s_region.heights + r * s_region.cols + c;
-    const float north = Lerp(h[0], h[1], u - c);
-    const float south = Lerp(h[s_region.cols], h[s_region.cols + 1], u - c);
-    return Lerp(north, south, v - r);
-}
-
 static float DemWeight(float x, float z)
 {
     return s_region.heights ? fmaxf(Smooth(96.0f, 226.0f, fabsf(x)), Smooth(90.0f, 221.0f, fabsf(z))) : 0.0f;
@@ -363,59 +291,22 @@ static float DemWeight(float x, float z)
 static float BlendedHeight(float x, float z)
 {
     const float regional = DemWeight(x, z);
-    if (regional >= 1.0f) return DemHeight(x, z);
+    if (regional >= 1.0f) return MapProp_SampleRegionHeight(&s_region, x, z);
     const float village = TerrainHeight(x, z);
-    return regional > 0.0f ? Lerp(village, DemHeight(x, z), regional) : village;
+    return regional > 0.0f ? Lerp(village, MapProp_SampleRegionHeight(&s_region, x, z), regional) : village;
 }
 
-static int AxisInterval(const float *points, int count, float value)
+static float BlendedHeightCb(float x, float z, void *ctx)
 {
-    int first = 0;
-    int last = count - 1;
-    while (last - first > 1) {
-        const int center = (first + last) / 2;
-        if (value < points[center]) last = center;
-        else first = center;
-    }
-    return first;
+    (void)ctx;
+    return BlendedHeight(x, z);
 }
 
 bool SampleGroundSurfaceLamKinhMap(float x, float z, Vector3 *outPosition, Vector3 *outNormal)
 {
-    const float u = Clamp((x - GRID_MIN_X) / GRID_STEP, 0.0f, GRID_COLS - 1);
-    const float v = Clamp((z - GRID_MIN_Z) / GRID_STEP, 0.0f, GRID_ROWS - 1);
-    const int column = (int)fminf(floorf(u), GRID_COLS - 2);
-    const int row = (int)fminf(floorf(v), GRID_ROWS - 2);
-    float x0 = GRID_MIN_X + column * GRID_STEP;
-    float z0 = GRID_MIN_Z + row * GRID_STEP;
-    float stepX = GRID_STEP;
-    float stepZ = GRID_STEP;
-    if (s_region.meshX && (x < GRID_MIN_X || x > GRID_MAX_X || z < GRID_MIN_Z || z > GRID_MAX_Z)) {
-        const int col = AxisInterval(s_region.meshX, s_region.meshCols, x);
-        const int line = AxisInterval(s_region.meshZ, s_region.meshRows, z);
-        x0 = s_region.meshX[col];
-        z0 = s_region.meshZ[line];
-        stepX = s_region.meshX[col + 1] - x0;
-        stepZ = s_region.meshZ[line + 1] - z0;
-    }
-    const float fx = Clamp((x - x0) / stepX, 0.0f, 1.0f);
-    const float fz = Clamp((z - z0) / stepZ, 0.0f, 1.0f);
-    float y, dx, dz;
-    // Match the diagonal and winding of the terrain mesh.
-    if (fx + fz <= 1.0f) {
-        const float origin = BlendedHeight(x0, z0);
-        dx = BlendedHeight(x0 + stepX, z0) - origin;
-        dz = BlendedHeight(x0, z0 + stepZ) - origin;
-        y = origin + fx * dx + fz * dz;
-    } else {
-        const float corner = BlendedHeight(x0 + stepX, z0 + stepZ);
-        dx = corner - BlendedHeight(x0, z0 + stepZ);
-        dz = corner - BlendedHeight(x0 + stepX, z0);
-        y = corner + (fx - 1.0f) * dx + (fz - 1.0f) * dz;
-    }
-    if (outPosition) *outPosition = (Vector3){x, y, z};
-    if (outNormal) *outNormal = Vector3Normalize((Vector3){-dx / stepX, 1.0f, -dz / stepZ});
-    return true;
+    return MapProp_SampleRegionSurface(&s_region, GRID_MIN_X, GRID_MIN_Z, GRID_STEP,
+                                       GRID_COLS, GRID_ROWS, BlendedHeightCb, NULL,
+                                       x, z, outPosition, outNormal);
 }
 
 float GetGroundHeightLamKinhMap(float x, float z)
@@ -462,7 +353,7 @@ Vector3 BaiDau_GetLamKinhEntrance(void)
 
 static Color PhaseColor(Color color)
 {
-    return ColorTint(color, s_look.light.propTint);
+    return ColorTint(color, s_lighting.current.propTint);
 }
 
 typedef struct {
@@ -643,74 +534,19 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     return LoadModelFromMesh(mesh);
 }
 
-// Terrain RGBA stores road wear, wheel ruts, meadow roots and tiled grain.
 static Texture2D CreateTerrainGrain(const MapMeadowPlacement *grass, int count)
 {
-    enum { W = 2048, H = 1536 };
-    const float dx = (GRID_MAX_X - GRID_MIN_X) / W;
-    const float dz = (GRID_MAX_Z - GRID_MIN_Z) / H;
-    // Reuse the RGBA image in place. Only the green channel supplies detail.
-    Image field = LoadImage("assets/textures/grass_ground_diffuse.png");
-    if (field.data) {
-        ImageResize(&field, W, H);
-        ImageFormat(&field, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    }
-    if (!field.data || field.width != W || field.height != H ||
-        field.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
-        if (field.data) UnloadImage(field);
-        field = GenImageColor(W, H, BLACK);
-    }
-    Color *pixels = field.data;
-    if (!pixels) return (Texture2D){0};
-    double sum = 0.0;
-    for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
-    const float mean = (float)(sum / (W * H));
-    float yardX[W];
-    for (int c = 0; c < W; ++c) {
-        const float x = GRID_MIN_X + (c + 0.5f) * dx;
-        yardX[c] = 1.0f - Smooth(8.0f, 15.0f, fabsf(x - 15.0f));
-    }
-    for (int r = 0; r < H; ++r) {
-        const float z = GRID_MIN_Z + (r + 0.5f) * dz;
-        const float yardZ = 1.0f - Smooth(5.0f, 15.0f, fabsf(z + 11.0f));
-        for (int c = 0; c < W; ++c) {
-            const int i = r * W + c;
-            const float grain = Clamp(195.0f + 1.75f * (pixels[i].g - mean), 98.0f, 255.0f);
-            pixels[i] = (Color){(unsigned char)(194 * yardX[c] * yardZ), 0,
-                                0, (unsigned char)grain};
-        }
-    }
-    for (size_t k = 0; k < sizeof(kPaths) / sizeof(kPaths[0]); ++k) {
-        const Path path = kPaths[k];
-        const float margin = path.halfWidth + 1.3f;
-        const int x0 = (int)fmaxf(0, (fminf(path.a.x, path.b.x) - margin - GRID_MIN_X) / dx);
-        const int x1 = (int)fminf(W, (fmaxf(path.a.x, path.b.x) + margin - GRID_MIN_X) / dx + 1);
-        const int z0 = (int)fmaxf(0, (fminf(path.a.y, path.b.y) - margin - GRID_MIN_Z) / dz);
-        const int z1 = (int)fminf(H, (fmaxf(path.a.y, path.b.y) + margin - GRID_MIN_Z) / dz + 1);
-        for (int r = z0; r < z1; ++r) {
-            for (int c = x0; c < x1; ++c) {
-                const Vector2 at = {GRID_MIN_X + (c + 0.5f) * dx, GRID_MIN_Z + (r + 0.5f) * dz};
-                const float d = PointSegmentDistance(at, path.a, path.b);
-                const float road = 1.0f - Smooth(path.halfWidth - 0.7f, path.halfWidth + 1.2f, d);
-                const float rut = 1.0f - Smooth(0.13f, 0.55f, fabsf(d - 0.30f * path.halfWidth));
-                Color *pixel = &pixels[r * W + c];
-                pixel->r = (unsigned char)fmaxf(pixel->r, 255 * road);
-                if (path.halfWidth >= 2.1f)
-                    pixel->g = (unsigned char)fmaxf(pixel->g, 255 * rut);
-            }
-        }
-    }
-    MapProp_BakeMeadowCoverage(pixels, W, H,
-        (Vector4){GRID_MIN_X, GRID_MIN_Z, GRID_MAX_X - GRID_MIN_X, GRID_MAX_Z - GRID_MIN_Z},
-        grass, count);
-    Texture2D texture = LoadTextureFromImage(field);
-    UnloadImage(field);
-    if (texture.id) {
-        GenTextureMipmaps(&texture);
-        SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
-        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);
-    }
-    return texture;
+    return MapProp_BakeTerrainMaskTexture(&(MapTerrainMaskBakeConfig){
+        .width = 2048, .height = 1536,
+        .minX = GRID_MIN_X, .maxX = GRID_MAX_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
+        .grainImagePath = "assets/textures/grass_ground_diffuse.png",
+        .yardCenter = {15.0f, -11.0f},
+        .yardInnerRx = 8.0f, .yardOuterRx = 15.0f,
+        .yardInnerRz = 5.0f, .yardOuterRz = 15.0f,
+        .yardIntensity = 194.0f,
+        .paths = kPaths, .pathCount = (int)(sizeof(kPaths) / sizeof(kPaths[0])),
+        .meadowPlacements = grass, .meadowCount = count,
+    });
 }
 
 static Model CreateTerrain(void)
@@ -722,61 +558,22 @@ static Model CreateTerrain(void)
     return CreateGroundMesh(xs, GRID_COLS, zs, GRID_ROWS, false);
 }
 
-static float *CreateRegionAxis(float min, float step, int count, float localMin, int localCount, int *outCount)
+static Model CreateRegionTileMeshCb(const float *xs, int cols, const float *zs, int rows, void *ctx)
 {
-    float *axis = MemAlloc((unsigned int)(count + localCount) * sizeof(float));
-    if (!axis) return NULL;
-    const float localMax = localMin + (localCount - 1) * GRID_STEP;
-    int cursor = 0;
-    for (int i = 0; i < count && min + i * step < localMin; ++i) axis[cursor++] = min + i * step;
-    for (int i = 0; i < localCount; ++i) axis[cursor++] = localMin + i * GRID_STEP;
-    for (int i = 0; i < count; ++i) {
-        const float coordinate = min + i * step;
-        if (coordinate > localMax) axis[cursor++] = coordinate;
-    }
-    *outCount = cursor;
-    return axis;
-}
-
-static void UnloadRegion(void)
-{
-    for (int i = 0; i < s_region.tileCount; ++i) UnloadModel(s_region.tiles[i].model);
-    MemFree(s_region.tiles);
-    MemFree(s_region.meshX);
-    MemFree(s_region.meshZ);
-    MemFree(s_region.heights);
-    s_region = (RegionTerrain){0};
+    (void)ctx;
+    return CreateGroundMesh(xs, cols, zs, rows, true);
 }
 
 static bool CreateRegion(void)
 {
     const char *noDEM = getenv("WUXING_BAI_DAU_NO_DEM");
-    if ((noDEM && strcmp(noDEM, "1") == 0) || !LoadRegionHeights()) return false;
-    s_region.meshX = CreateRegionAxis(s_region.minX, s_region.stepX, s_region.cols, GRID_MIN_X, GRID_COLS, &s_region.meshCols);
-    s_region.meshZ = CreateRegionAxis(s_region.minZ, s_region.stepZ, s_region.rows, GRID_MIN_Z, GRID_ROWS, &s_region.meshRows);
-    if (!s_region.meshX || !s_region.meshZ) return false;
-    const int colTiles = (s_region.meshCols - 2) / REGION_TILE_CELLS + 1;
-    const int rowTiles = (s_region.meshRows - 2) / REGION_TILE_CELLS + 1;
-    s_region.tiles = MemAlloc((unsigned int)(colTiles * rowTiles) * sizeof(RegionTile));
-    if (!s_region.tiles) return false;
-    for (int r = 0; r < s_region.meshRows - 1; r += REGION_TILE_CELLS) {
-        for (int c = 0; c < s_region.meshCols - 1; c += REGION_TILE_CELLS) {
-            const int width = (int)fminf(REGION_TILE_CELLS + 1, s_region.meshCols - c);
-            const int height = (int)fminf(REGION_TILE_CELLS + 1, s_region.meshRows - r);
-            const float *xs = s_region.meshX + c;
-            const float *zs = s_region.meshZ + r;
-            if (InsideVillageTerrain(xs[0], zs[0]) && InsideVillageTerrain(xs[width - 1], zs[height - 1])) continue;
-            Model model = CreateGroundMesh(xs, width, zs, height, true);
-            if (model.meshCount == 0) return false;
-            s_region.tiles[s_region.tileCount++] = (RegionTile){
-                .model = model,
-                .bounds = GetMeshBoundingBox(model.meshes[0]),
-                .minX = xs[0], .maxX = xs[width - 1],
-                .minZ = zs[0], .maxZ = zs[height - 1],
-            };
-        }
-    }
-    return true;
+    if ((noDEM && strcmp(noDEM, "1") == 0) ||
+        !MapProp_LoadRegionElevation(&s_region, "assets/maps/lam_kinh/elevation.bin",
+                                     GRID_STEP, GRID_MIN_X, GRID_MIN_Z, GRID_MAX_X, GRID_MAX_Z))
+        return false;
+    return MapProp_BuildRegionTiles(&s_region, GRID_MIN_X, GRID_MIN_Z, GRID_STEP,
+                                    GRID_COLS, GRID_ROWS, REGION_TILE_CELLS,
+                                    CreateRegionTileMeshCb, NULL);
 }
 
 static float UnitHash(uint32_t value)
@@ -911,122 +708,29 @@ static void CreateForest(void)
     MemFree(trees);
 }
 
-typedef struct {
-    Shader shader;
-    int lightDir, strength, shadowMap, staticMap;
-    int sunColor, skyAmbient, groundAmbient, upView;
-    int cloud, worldFromView, debug, night, haze, lamp;
-} VillageShader;
-
-// DrawMesh iterates Raylib's twelve material slots.
-enum { VILLAGE_MATERIAL_SLOTS = 12 };
-static VillageShader s_villageMesh;
-static VillageShader s_villageTerrain;
-static VillageShader s_villageWater;
-static VillageShader s_villageApproach;
-static VillageShader s_villageRegion;
-static int s_waterEye, s_waterSky, s_waterSun, s_waterToSun, s_waterTime;
-static VillageShader s_villageBatch;
+static MapSurfaceShader s_villageMesh;
+static MapSurfaceShader s_villageTerrain;
+static MapSurfaceShader s_villageWater;
+static MapSurfaceShader s_villageApproach;
+static MapSurfaceShader s_villageRegion;
+static MapSurfaceShader s_villageBatch;
 static Shader s_villageCaster;
 static int s_villageDebug;
-static int s_waterWake, s_waterWind;
 static Vector4 s_wake;
 static Vector3 s_lastFocus;
 static bool s_villageReceivesShadow;
 
-static VillageShader LoadVillageShader(const char *defines, bool batch)
+static void BeginVillageReceiver(MapSurfaceShader receiver, bool batch)
 {
-    const Shader shader = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/bai_dau_village.vs",
-        "maps/toolkit/shaders/bai_dau_village.fs", defines);
-    const int lightDir = GetShaderLocation(shader, "u_villageLightDir");
-    if (lightDir < 0) return (VillageShader){0};
-    const int cloud = GetShaderLocation(shader, "u_cloudNoise");
-    if (!batch) {
-        MapShadow_ConfigureShader(shader);
-        shader.locs[SHADER_LOC_MAP_METALNESS] = cloud;
-        int soil = GetShaderLocation(shader, "u_earthGrain");
-        if (soil >= 0) shader.locs[SHADER_LOC_MAP_NORMAL] = soil;
-    }
-    return (VillageShader){shader, lightDir, GetShaderLocation(shader, "u_villageShadowStrength"),
-        GetShaderLocation(shader, "shadowMap"), GetShaderLocation(shader, "staticShadowMap"),
-        GetShaderLocation(shader, "u_villageSunColor"), GetShaderLocation(shader, "u_villageSkyAmbient"),
-        GetShaderLocation(shader, "u_villageGroundAmbient"), GetShaderLocation(shader, "u_villageUpView"), cloud,
-        GetShaderLocation(shader, "u_worldFromView"), GetShaderLocation(shader, "u_villageDebug"),
-        GetShaderLocation(shader, "u_villageNight"), GetShaderLocation(shader, "u_villageHaze"),
-        GetShaderLocation(shader, "u_lamp")};
-}
-
-static void BeginVillageReceiver(VillageShader receiver, bool batch)
-{
-    if (receiver.shader.id == 0) return;
-    BeginShaderMode(receiver.shader);
-    MapShadow_UpdateShader(receiver.shader);
-    Matrix transform = rlGetMatrixTransform();
-    if (receiver.worldFromView >= 0)
-        SetShaderValueMatrix(receiver.shader, receiver.worldFromView, MatrixInvert(transform));
-    if (receiver.debug >= 0)
-        SetShaderValue(receiver.shader, receiver.debug, &s_villageDebug, SHADER_UNIFORM_INT);
-    if (receiver.night >= 0)
-        SetShaderValue(receiver.shader, receiver.night, &s_look.night, SHADER_UNIFORM_FLOAT);
-    if (receiver.haze >= 0) {
-        const Color sky = s_look.light.sky;
-        const Vector3 haze = {sky.r / 255.0f, sky.g / 255.0f, sky.b / 255.0f};
-        SetShaderValue(receiver.shader, receiver.haze, &haze, SHADER_UNIFORM_VEC3);
-    }
-    Environment_BindCloudShadowShader(receiver.shader);
-    transform.m12 = transform.m13 = transform.m14 = 0.0f;
-    const Vector3 light = Vector3Normalize(Vector3Transform(Vector3Negate(s_look.light.sunDirection), transform));
-    const float strength = s_look.light.direct;
-    SetShaderValue(receiver.shader, receiver.lightDir, &light, SHADER_UNIFORM_VEC3);
-    SetShaderValue(receiver.shader, receiver.strength, &strength, SHADER_UNIFORM_FLOAT);
-    const Color sun = s_look.light.sun;
-    const Vector3 sunColor = {sun.r / 255.0f, sun.g / 255.0f, sun.b / 255.0f};
-    const Color skyAmbient = Environment_GetSkyAmbient();
-    const Color groundAmbient = Environment_GetGroundAmbient();
-    const Vector3 skyColor = {skyAmbient.r / 255.0f, skyAmbient.g / 255.0f, skyAmbient.b / 255.0f};
-    const Vector3 groundColor = {groundAmbient.r / 255.0f, groundAmbient.g / 255.0f, groundAmbient.b / 255.0f};
-    Vector3 upView = Vector3Transform((Vector3){0.0f, 1.0f, 0.0f}, transform);
-    const float upLength = Vector3Length(upView);
-    if (upLength > 0.0001f) upView = Vector3Scale(upView, 1.0f / upLength);
-    if (receiver.sunColor >= 0) SetShaderValue(receiver.shader, receiver.sunColor, &sunColor, SHADER_UNIFORM_VEC3);
-    if (receiver.skyAmbient >= 0) SetShaderValue(receiver.shader, receiver.skyAmbient, &skyColor, SHADER_UNIFORM_VEC3);
-    if (receiver.groundAmbient >= 0) SetShaderValue(receiver.shader, receiver.groundAmbient, &groundColor, SHADER_UNIFORM_VEC3);
-    if (receiver.upView >= 0) SetShaderValue(receiver.shader, receiver.upView, &upView, SHADER_UNIFORM_VEC3);
-    if (batch) {
-        const Texture2D dynamic = EnvShadow_GetShadowMap(), fixed = EnvShadow_GetStaticShadowMap();
-        const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-        SetShaderValueTexture(receiver.shader, receiver.shadowMap, dynamic.id ? dynamic : fallback);
-        SetShaderValueTexture(receiver.shader, receiver.staticMap, fixed.id ? fixed : fallback);
-        const Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
-        if (receiver.cloud >= 0) SetShaderValueTexture(receiver.shader, receiver.cloud, noise.id ? noise : fallback);
-    }
-}
-
-static void BindVillageMaps(Material *material)
-{
-    MapShadow_AttachMaterial(material);
-    Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
-    if (noise.id) material->maps[MATERIAL_MAP_METALNESS].texture = noise;
+    const MapSurfaceLightingState state = MapLighting_GetSurfaceState(&s_lighting);
+    MapSurface_Begin(receiver, &state, s_villageDebug, batch);
 }
 
 static void DrawVillageMesh(Model model, Color tint, Shader shader)
 {
-    if (!shader.id) {
-        DrawModel(model, (Vector3){0}, 1.0f, tint);
-        return;
-    }
-    for (int i = 0; i < model.meshCount; ++i) {
-        Material material = model.materials[model.meshMaterial[i]];
-        MaterialMap maps[VILLAGE_MATERIAL_SLOTS];
-        memcpy(maps, material.maps, sizeof(maps));
-        material.maps = maps;
-        material.shader = shader;
-        maps[MATERIAL_MAP_DIFFUSE].color = tint;
-        if (s_villageRegion.shader.id && shader.id == s_villageRegion.shader.id && s_terrainGrain.id)
-            maps[MATERIAL_MAP_DIFFUSE].texture = s_terrainGrain;
-        BindVillageMaps(&material);
-        DrawMesh(model.meshes[i], material, model.transform);
-    }
+    const Texture2D overrideTex = (s_villageRegion.shader.id && shader.id == s_villageRegion.shader.id && s_terrainGrain.id)
+        ? s_terrainGrain : (Texture2D){0};
+    MapSurface_DrawModel(model, tint, shader, overrideTex);
 }
 
 // Optional GLB kit pieces under assets/models/architecture/. A missing file
@@ -1058,20 +762,8 @@ static bool DrawArch(ArchAsset id, Vector3 at, float heading, Vector3 scale)
     if (s_villageCaster.id || (s_villageReceivesShadow && s_villageMesh.shader.id)) {
         const Matrix local = MatrixMultiply(MatrixMultiply(MatrixScale(scale.x, scale.y, scale.z),
                              MatrixRotateY(heading * DEG2RAD)), MatrixTranslate(at.x, at.y, at.z));
-        const Matrix transform = MatrixMultiply(model.transform, local);
         if (!s_villageCaster.id) BeginVillageReceiver(s_villageMesh, false);
-        for (int i = 0; i < model.meshCount; ++i) {
-            Material material = model.materials[model.meshMaterial[i]];
-            MaterialMap maps[VILLAGE_MATERIAL_SLOTS];
-            memcpy(maps, material.maps, sizeof(maps));
-            material.maps = maps;
-            material.shader = s_villageCaster.id ? s_villageCaster : s_villageMesh.shader;
-            if (!s_villageCaster.id) {
-                maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, PhaseColor(WHITE));
-                BindVillageMaps(&material);
-            }
-            DrawMesh(model.meshes[i], material, transform);
-        }
+        MapSurface_DrawModelEx(model, local, PhaseColor(WHITE), s_villageMesh.shader, s_villageCaster);
         if (!s_villageCaster.id) BeginVillageReceiver(s_villageBatch, true);
     } else {
         DrawModelEx(model, at, (Vector3){0, 1, 0}, heading, scale, PhaseColor(WHITE));
@@ -1118,9 +810,9 @@ static void TexVert(Vector3 p, int axis, float inv, float offset)
 
 static Color VillageFaceTint(Color tint, Vector3 normal)
 {
-    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, s_look.light.sunDirection));
-    const float weight = fminf(1.0f, 0.30f + s_look.light.direct * 0.63f);
-    // Residual grounding only: bai_dau_village.fs computes phase diffuse and
+    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, s_lighting.current.sunDirection));
+    const float weight = fminf(1.0f, 0.30f + s_lighting.current.direct * 0.63f);
+    // Residual grounding only: map_surface.fs computes phase diffuse and
     // hemispheric ambient itself, so the bake keeps a faint contact term
     // instead of full directional shading (which would double-shade).
     return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse) * 0.35f);
@@ -1223,8 +915,7 @@ static void DrawOfferingStone(void)
 
 static void AddSolid(float x, float z, float rx, float rz, float top, bool round)
 {
-    if (rx > 0.0f && rz > 0.0f && s_solidCount < MAX_SOLIDS)
-        s_solids[s_solidCount++] = (Solid){x, z, rx, rz, top, round};
+    MapProp_AddSolidCollider(&s_solids, x, z, rx, rz, top, round);
 }
 
 // Hand-laid river-stone footing: a run of uneven cobbles instead of one smooth slab.
@@ -1598,7 +1289,7 @@ static void HallShell(const Hall *hall, bool build)
 static void DrawLamp(float x, float y, float z)
 {
     Box(x, y, z, 0.23f, 0.08f, 0.23f, kWood);
-    DrawCube((Vector3){x, y + 0.22f, z}, 0.15f, 0.27f, 0.15f, s_phase > 3 ? kLantern : PhaseColor(kLantern));
+    DrawCube((Vector3){x, y + 0.22f, z}, 0.15f, 0.27f, 0.15f, s_lighting.currentPhase > 3 ? kLantern : PhaseColor(kLantern));
     Box(x, y + 0.35f, z, 0.23f, 0.08f, 0.23f, kWood);
 }
 
@@ -1976,7 +1667,11 @@ static void DrawDinh(void)
     DrawTrainingYardProps();
 }
 
-#include "maps/worlds/bai_dau/bai_dau_landmarks.inl"
+static float LamKinhGroundHeightCb(float x, float z, void *ctx)
+{
+    (void)ctx;
+    return GetGroundHeightLamKinhMap(x, z);
+}
 
 static void DrawLandmarkTree(Model model)
 {
@@ -2043,21 +1738,19 @@ static Model CreateVillageRiver(void)
 
 static void UploadWaterUniforms(Vector3 eye)
 {
-    if (!s_villageWater.shader.id) return;
-    const BaiDauLighting light = s_look.light;
-    const Vector3 sky = {light.sky.r / 255.0f, light.sky.g / 255.0f, light.sky.b / 255.0f};
-    const Vector3 sun = Vector3Scale((Vector3){light.sun.r / 255.0f, light.sun.g / 255.0f,
-                                              light.sun.b / 255.0f}, light.direct * (1.0f - s_look.moonOcclusion));
-    const Vector3 toSun = Vector3Normalize(Vector3Negate(light.sunDirection));
-    const Shader shader = s_villageWater.shader;
-    SetShaderValue(shader, s_waterEye, &eye, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s_waterSky, &sky, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s_waterSun, &sun, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s_waterToSun, &toSun, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s_waterTime, &s_time, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(shader, s_waterWake, &s_wake, SHADER_UNIFORM_VEC4);
-    Vector2 travel = FogVolume_GetWindTravel();
-    SetShaderValue(shader, s_waterWind, &travel, SHADER_UNIFORM_VEC2);
+    const MapSurfaceWaterParams params = {
+        .eye = eye,
+        .sky = s_lighting.current.sky,
+        .sun = s_lighting.current.sun,
+        .sunDirection = s_lighting.current.sunDirection,
+        .direct = s_lighting.current.direct,
+        .moonOcclusion = s_lighting.current.moonOcclusion,
+        .time = s_time,
+        .wake = s_wake,
+        .windTravel = FogVolume_GetWindTravel(),
+        .reachSplitY = -4.0f,
+    };
+    MapSurface_SetWaterParams(s_villageWater, &params);
 }
 
 static void DrawRiver(Vector3 eye)
@@ -2070,86 +1763,14 @@ static void DrawRiver(Vector3 eye)
         DrawVillageMesh(s_villageRiver, PhaseColor(WHITE), s_villageWater.shader);
         if (s_villageWater.shader.id) EndShaderMode();
     }
-
 }
 
-static Vector2 RegionalSegmentNormal(int segment)
-{
-    const Vector2 delta = Vector2Subtract(kRegionalRiver[segment + 1], kRegionalRiver[segment]);
-    const Vector2 dir = Vector2Normalize(delta);
-    return (Vector2){-dir.y, dir.x};
-}
-
-// Miter-joined ribbon under the village water shader (fresnel, sun glint,
-// depth shoaling). Texcoord.x carries the same depth proxy as the village
-// river mesh so RiverSurface shoal fading matches both surfaces.
 static Model CreateRegionalRiver(void)
 {
-    enum { COLS = 9 };
-    const int pointCount = (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0]));
-    const float halfWidth = 114.0f;
-    Mesh mesh = {0};
-    mesh.vertexCount = pointCount * COLS;
-    mesh.triangleCount = (pointCount - 1) * (COLS - 1) * 2;
-    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
-    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
-        MemFree(mesh.vertices);
-        MemFree(mesh.texcoords);
-        MemFree(mesh.colors);
-        MemFree(mesh.indices);
-        return (Model){0};
-    }
-    const Color shallow = {96, 128, 122, 255};
-    const Color deep = {52, 92, 104, 255};
-    for (int i = 0; i < pointCount; ++i) {
-        Vector2 miter;
-        float scale = 1.0f;
-        if (i == 0) miter = RegionalSegmentNormal(0);
-        else if (i == pointCount - 1) miter = RegionalSegmentNormal(pointCount - 2);
-        else {
-            const Vector2 before = RegionalSegmentNormal(i - 1);
-            const Vector2 after = RegionalSegmentNormal(i);
-            const Vector2 join = Vector2Add(before, after);
-            const float len = Vector2Length(join);
-            miter = len > 0.0001f ? Vector2Scale(join, 1.0f / len) : after;
-            const float denom = Vector2DotProduct(miter, after);
-            scale = Clamp(1.0f / fmaxf(denom, 0.55f), 1.0f, 1.8f);
-        }
-        const Vector2 offset = Vector2Scale(miter, halfWidth * scale);
-        for (int j = 0; j < COLS; ++j) {
-            const float u = -1.0f + 2.0f * (float)j / (COLS - 1);
-
-            const int idx = i * COLS + j;
-            mesh.vertices[idx * 3] = kRegionalRiver[i].x + offset.x * u;
-            mesh.vertices[idx * 3 + 1] = REGIONAL_WATER_Y;
-            mesh.vertices[idx * 3 + 2] = kRegionalRiver[i].y + offset.y * u;
-            const float bed = GetGroundHeightLamKinhMap(mesh.vertices[idx * 3], mesh.vertices[idx * 3 + 2]);
-            const float depth = fmaxf(0.0f, REGIONAL_WATER_Y - bed);
-            mesh.texcoords[idx * 2] = depth;
-            mesh.texcoords[idx * 2 + 1] = atan2f(-miter.x, miter.y);
-            const Color base = ColorLerp(shallow, deep, Smooth(0.02f, 2.2f, depth));
-            mesh.colors[idx * 4] = base.r;
-            mesh.colors[idx * 4 + 1] = base.g;
-            mesh.colors[idx * 4 + 2] = base.b;
-            mesh.colors[idx * 4 + 3] = 255;
-        }
-    }
-    unsigned short *index = mesh.indices;
-    for (int i = 0; i < pointCount - 1; ++i) {
-        for (int j = 0; j < COLS - 1; ++j) {
-            const unsigned short a = (unsigned short)(i * COLS + j);
-            const unsigned short b = (unsigned short)(a + 1);
-            const unsigned short c = (unsigned short)(a + COLS);
-            const unsigned short d = (unsigned short)(c + 1);
-            *index++ = a; *index++ = c; *index++ = b;
-            *index++ = b; *index++ = c; *index++ = d;
-        }
-    }
-    UploadMesh(&mesh, false);
-    return LoadModelFromMesh(mesh);
+    return MapProp_CreateRiverRibbon(kRegionalRiver, (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0])),
+                                     114.0f, REGIONAL_WATER_Y, 9,
+                                     (Color){96, 128, 122, 255}, (Color){52, 92, 104, 255}, 2.2f,
+                                     LamKinhGroundHeightCb, NULL);
 }
 
 static void DrawRegionalWater(Vector3 eye)
@@ -2157,11 +1778,11 @@ static void DrawRegionalWater(Vector3 eye)
     if (s_regionalRiver.meshCount > 0) {
         BeginVillageReceiver(s_villageWater, false);
         UploadWaterUniforms(eye);
-        DrawVillageMesh(s_regionalRiver, s_look.light.propTint, s_villageWater.shader);
+        DrawVillageMesh(s_regionalRiver, s_lighting.current.propTint, s_villageWater.shader);
         if (s_villageWater.shader.id) EndShaderMode();
         return;
     }
-    const Color color = (s_phase >= 5) ? (Color){49, 80, 92, 255} : (Color){87, 133, 145, 255};
+    const Color color = (s_lighting.currentPhase >= 5) ? (Color){49, 80, 92, 255} : (Color){87, 133, 145, 255};
     for (size_t i = 0; i + 1 < sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0]); ++i) {
         const Vector2 p = kRegionalRiver[i];
         const Vector2 q = kRegionalRiver[i + 1];
@@ -2182,94 +1803,12 @@ static Vector2 ApproachNormal(const Path *path)
     return Vector2Normalize((Vector2){d.y, -d.x});
 }
 
-static Vector2 ApproachJoin(int left, int right)
-{
-    const Vector2 a = ApproachNormal(&kApproach[left]), b = ApproachNormal(&kApproach[right]);
-    const Vector2 join = Vector2Normalize(Vector2Add(a, b));
-    const float width = (kApproach[left].halfWidth + kApproach[right].halfWidth) * 0.5f;
-    return Vector2Scale(join, width / fmaxf(0.76f, Vector2DotProduct(join, b)));
-}
-
 static Model CreateApproachModel(void)
 {
-    enum { BANDS = 7, LEGS = sizeof(kApproach) / sizeof(kApproach[0]) };
-    static const float offsets[BANDS] = {-1.14f, -0.86f, -0.32f, 0.0f, 0.32f, 0.86f, 1.14f};
-    static const unsigned char opacity[BANDS] = {0, 224, 251, 237, 251, 224, 0};
-    int steps[LEGS];
-    int rows = 1;
-    for (int i = 0; i < LEGS; ++i) {
-        steps[i] = (int)ceilf(Vector2Distance(kApproach[i].a, kApproach[i].b) / 2.45f);
-        rows += steps[i];
-    }
-
-    Mesh mesh = {0};
-    mesh.vertexCount = rows * BANDS;
-    mesh.triangleCount = (rows - 1) * (BANDS - 1) * 2;
-    if (mesh.vertexCount > UINT16_MAX) return (Model){0};
-    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
-    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
-        MemFree(mesh.vertices);
-        MemFree(mesh.texcoords);
-        MemFree(mesh.colors);
-        MemFree(mesh.indices);
-        return (Model){0};
-    }
-
-    int row = 0;
-    float distance = 0.0f;
-    for (int leg = 0; leg < LEGS; ++leg) {
-        const Path *path = &kApproach[leg];
-        const float length = Vector2Distance(path->a, path->b);
-        const Vector2 mid = Vector2Scale(ApproachNormal(path), path->halfWidth);
-        const Vector2 from = leg > 0 ? ApproachJoin(leg - 1, leg) : mid;
-        const Vector2 to = leg + 1 < LEGS ? ApproachJoin(leg, leg + 1) : mid;
-        for (int j = leg == 0 ? 0 : 1; j <= steps[leg]; ++j, ++row) {
-            const float t = (float)j / steps[leg];
-            const Vector2 at = Vector2Lerp(path->a, path->b, t);
-            const Vector2 lateral = t < 0.5f ? Vector2Lerp(from, mid, Smooth(0.0f, 0.20f, t))
-                                            : Vector2Lerp(mid, to, Smooth(0.80f, 1.0f, t));
-            const float along = distance + length * t;
-            const float edgeWander = 0.043f * sinf(along * 0.46f) + 0.028f * sinf(along * 1.18f);
-            for (int band = 0; band < BANDS; ++band) {
-                const float u = offsets[band];
-                const Vector2 q = Vector2Add(at, Vector2Scale(lateral, u * (1.0f + edgeWander)));
-                const Vector3 ground = Grounded(q.x, q.y);
-                const int i = row * BANDS + band;
-                mesh.vertices[i * 3] = ground.x;
-                mesh.vertices[i * 3 + 1] = ground.y + 0.075f;
-                mesh.vertices[i * 3 + 2] = ground.z;
-                mesh.texcoords[i * 2] = u * 1.62f;
-                mesh.texcoords[i * 2 + 1] = along / 3.8f;
-                const bool wheelTrack = band == 2 || band == 4;
-                const float lighter = 0.5f + 0.5f * sinf(along * 0.16f + u);
-                const Color clay = ColorLerp((Color){134, 94, 71, 255}, (Color){175, 132, 93, 255}, lighter);
-                const Color stain = ColorBrightness(clay, wheelTrack ? -0.12f : 0.0f);
-                mesh.colors[i * 4] = stain.r;
-                mesh.colors[i * 4 + 1] = stain.g;
-                mesh.colors[i * 4 + 2] = stain.b;
-                const float fade = Smooth(0.0f, 8.0f, along);
-                mesh.colors[i * 4 + 3] = (unsigned char)(opacity[band] * fade);
-            }
-        }
-        distance += length;
-    }
-
-    unsigned short *index = mesh.indices;
-    for (int i = 0; i < rows - 1; ++i) {
-        for (int col = 0; col < BANDS - 1; ++col) {
-            const unsigned short a = (unsigned short)(i * BANDS + col);
-            const unsigned short b = (unsigned short)(a + 1);
-            const unsigned short c = (unsigned short)(a + BANDS);
-            const unsigned short d = (unsigned short)(c + 1);
-            *index++ = a; *index++ = c; *index++ = b;
-            *index++ = b; *index++ = c; *index++ = d;
-        }
-    }
-    UploadMesh(&mesh, false);
-    return LoadModelFromMesh(mesh);
+    return MapProp_CreateRoadRibbon(kApproach, (int)(sizeof(kApproach) / sizeof(kApproach[0])),
+                                    LamKinhGroundHeightCb, NULL, 2.45f, 0.075f,
+                                    (Color){134, 94, 71, 255}, (Color){175, 132, 93, 255},
+                                    8.0f, s_tex[TEX_EARTH]);
 }
 
 static void CreateApproachGrass(void)
@@ -2318,6 +1857,11 @@ static void CreateApproachGrass(void)
         .shadowDistance = 14.0f,
         .growthForm = MAP_MEADOW_GROWTH_GRASS,
         .botanicalVariation = 0.60f,
+        .minBladeHeight = 0.14f,
+        .maxBladeHeight = 0.62f,
+        .minBladeWidth = 0.009f,
+        .maxBladeWidth = 0.017f,
+        .clumpHeightVariation = 1.05f,
     });
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: approachGrass=%d", s_approachGrass.ready ? count : 0);
     MemFree(tufts);
@@ -2408,7 +1952,7 @@ static void DrawRiceFields(void)
 static void DrawMountainSilhouette(void)
 {
     static const float profile[] = {14, 25, 33, 49, 47, 64, 63, 69, 57, 40, 46, 29, 22, 17};
-    const Color base = ColorLerp(s_look.light.sky, (Color){63, 87, 90, 255}, 0.71f);
+    const Color base = ColorLerp(s_lighting.current.sky, (Color){63, 87, 90, 255}, 0.71f);
     const float depth = -132.0f;
     for (size_t i = 0; i + 1 < sizeof(profile) / sizeof(profile[0]); ++i) {
         const float x0 = -182.0f + 28.0f * (float)i;
@@ -2420,7 +1964,7 @@ static void DrawMountainSilhouette(void)
         DrawTriangle3D(bottom0, bottom1, top0, base);
         DrawTriangle3D(bottom1, top1, top0, base);
     }
-    const Color eye = ColorLerp(base, s_look.light.sky, s_phase == 6 ? 0.18f : 0.38f);
+    const Color eye = ColorLerp(base, s_lighting.current.sky, s_lighting.currentPhase == 6 ? 0.18f : 0.38f);
     DrawSphereEx((Vector3){-25.5f, 52.8f, depth + 0.22f}, 3.26f, 5, 8, eye);
     DrawSphereEx((Vector3){7.0f, 55.6f, depth + 0.22f}, 2.9f, 5, 8, eye);
 }
@@ -2443,127 +1987,21 @@ void BaiDau_ClampPlayer(Vector3 *position)
 void BaiDau_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY)
 {
     if (!pos) return;
-    const float radius = fmaxf(0.0f, agentRadius);
-    const float step = fmaxf(0.0f, stepHeight);
     BaiDau_ClampPlayer(pos);
-    for (int i = 0; i < s_solidCount; ++i) {
-        const Solid *solid = &s_solids[i];
-        if (pos->y >= solid->top - 0.025f) continue;
-        const float dx = pos->x - solid->x;
-        const float dz = pos->z - solid->z;
-        if (solid->round) {
-            const float limit = solid->rx + radius;
-            const float distance = sqrtf(dx * dx + dz * dz);
-            if (distance >= limit) continue;
-            if (distance > 0.0001f) {
-                pos->x = solid->x + limit * dx / distance;
-                pos->z = solid->z + limit * dz / distance;
-            } else pos->x = solid->x + limit;
-        } else {
-            const float overlapX = solid->rx + radius - fabsf(dx);
-            const float overlapZ = solid->rz + radius - fabsf(dz);
-            if (overlapX <= 0.0f || overlapZ <= 0.0f) continue;
-            if (inOutGroundY && solid->top - GetGroundHeightLamKinhMap(pos->x, pos->z) <= step) {
-                *inOutGroundY = fmaxf(*inOutGroundY, solid->top);
-                continue;
-            }
-            if (overlapX < overlapZ) pos->x += (dx >= 0.0f) ? overlapX : -overlapX;
-            else pos->z += (dz >= 0.0f) ? overlapZ : -overlapZ;
-        }
-    }
+    MapProp_ResolveSolidCollisions(&s_solids, pos, agentRadius, stepHeight, inOutGroundY,
+                                   LamKinhGroundHeightCb, NULL);
     if (inOutGroundY) *inOutGroundY = fmaxf(*inOutGroundY, GetGroundHeightLamKinhMap(pos->x, pos->z));
 }
 
-static VillageLook StoryLook(int phase)
+static void ApplyVillageMistPhase(const MapLightingPhase *phase, void *ctx)
 {
-    return (VillageLook){
-        .light = kLighting[phase], .post = kPostProfiles[phase],
-        .night = phase >= 5 ? 1.0f : 0.0f, .moonOcclusion = phase == 6 ? 1.0f : 0.0f,
-        .godRay = kGodRayByPhase[phase], .cloud = kCloudStrengthByPhase[phase],
-        .mist = kMistDensityByPhase[phase],
-    };
-}
-
-static VillageLook BlendStoryLook(VillageLook a, VillageLook b, float t)
-{
-    VillageLook out = b;
-    out.light.sky = ColorLerp(a.light.sky, b.light.sky, t);
-    out.light.propTint = ColorLerp(a.light.propTint, b.light.propTint, t);
-    out.light.ambient = ColorLerp(a.light.ambient, b.light.ambient, t);
-    out.light.sun = ColorLerp(a.light.sun, b.light.sun, t);
-    out.light.direct = Lerp(a.light.direct, b.light.direct, t);
-    out.light.fogNear = Lerp(a.light.fogNear, b.light.fogNear, t);
-    out.light.fogFar = Lerp(a.light.fogFar, b.light.fogFar, t);
-    out.light.fogDensity = Lerp(a.light.fogDensity, b.light.fogDensity, t);
-    out.light.fogCoverage = Lerp(a.light.fogCoverage, b.light.fogCoverage, t);
-    out.post.exposure = Lerp(a.post.exposure, b.post.exposure, t);
-    out.post.contrast = Lerp(a.post.contrast, b.post.contrast, t);
-    out.post.saturation = Lerp(a.post.saturation, b.post.saturation, t);
-    out.post.bloomIntensity = Lerp(a.post.bloomIntensity, b.post.bloomIntensity, t);
-    out.post.bloomThreshold = Lerp(a.post.bloomThreshold, b.post.bloomThreshold, t);
-    out.post.bloomKnee = Lerp(a.post.bloomKnee, b.post.bloomKnee, t);
-    out.post.bloomScatter = Lerp(a.post.bloomScatter, b.post.bloomScatter, t);
-    out.post.hueRestore = Lerp(a.post.hueRestore, b.post.hueRestore, t);
-    out.post.highlightProtection = Lerp(a.post.highlightProtection, b.post.highlightProtection, t);
-    out.post.gtaoStrength = Lerp(a.post.gtaoStrength, b.post.gtaoStrength, t);
-    out.post.shadowTint = Vector3Lerp(a.post.shadowTint, b.post.shadowTint, t);
-    out.post.highlightTint = Vector3Lerp(a.post.highlightTint, b.post.highlightTint, t);
-    out.post.gtaoTint = Vector3Lerp(a.post.gtaoTint, b.post.gtaoTint, t);
-    out.night = Lerp(a.night, b.night, t);
-    out.moonOcclusion = Lerp(a.moonOcclusion, b.moonOcclusion, t);
-    out.godRay = Lerp(a.godRay, b.godRay, t);
-    out.cloud = Lerp(a.cloud, b.cloud, t);
-    out.mist = Lerp(a.mist, b.mist, t);
-    out.light.sunDirection = Vector3Normalize(Vector3Lerp(a.light.sunDirection, b.light.sunDirection, t));
-    return out;
-}
-
-static void ApplyStoryLook(void)
-{
-    const BaiDauLighting *lighting = &s_look.light;
-    // The nocturnal key remains above the horizon to light actors. Prevent
-    // that key from drawing a daytime sun or forcing global night grading.
-    s_sky.nightFloor = s_look.night;
-    s_sky.moonOcclusion = s_look.moonOcclusion;
-    Environment_SetAmbientColor(lighting->ambient);
-    // Pale packed earth reflects enough skylight to keep shaded cloth readable.
-    Environment_SetGroundBounceTint((Vector3){0.93f, 0.88f, 0.79f});
-    VolumetricFog_SetDistantCoverage(lighting->fogCoverage);
-    Environment_SetSunColor(lighting->sun);
-    Environment_SetSunDirection(lighting->sunDirection);
-    Environment_SetSunIntensity(lighting->direct);
-    Environment_SetShadowColor((Color){21, 27, 33, 122});
-    const EnvFogConfig fog = {
-        .color = lighting->sky,
-        .start = lighting->fogNear,
-        .end = lighting->fogFar,
-        .density = lighting->fogDensity,
-        .enabled = true,
-    };
-    const AtmosphereProfile atmosphere = Environment_DeriveAtmosphere(fog, lighting->direct);
-    Environment_SetAtmosphereProfile(&atmosphere);
-    VolumetricFog_SetGodRayIntensity(s_look.godRay);
-    const EnvCloudShadowConfig cloud = {
-        .enabled = s_look.cloud > 0.0f,
-        .strength = s_look.cloud,
-        .worldSize = 150.0f,
-        .planeHeight = 90.0f,
-        .coverage = 0.42f,
-        .softness = 0.30f,
-        .windSpeedScale = 0.70f,
-    };
-    Environment_SetCloudShadowConfig(&cloud);
-    PostFX_SetMapProfile(s_look.post);
+    (void)ctx;
     for (int i = 0; i < s_mistCount; ++i) {
         LocalFogVolume volume = s_mistBase[i];
-        if (s_look.moonOcclusion > 0.0f && i >= 6) {
-            // Repurpose the two dry-bed wisps for the procession. The bank
-            // feeds an unbroken low layer along the route to the banyan.
+        if (phase->moonOcclusion > 0.0f && i >= 6) {
             const float x = i == 6 ? -41.0f : -15.0f;
             const float z = i == 6 ? -25.0f : -19.0f;
-            // Fade out at the dry bed and in at the procession, avoiding
-            // a visible sideways sweep of the entire volume through homes.
-            const float t = s_look.moonOcclusion;
+            const float t = phase->moonOcclusion;
             if (t > 0.5f) {
                 volume.position = Grounded(x, z);
                 volume.position.y += 0.60f;
@@ -2572,38 +2010,21 @@ static void ApplyStoryLook(void)
             }
             volume.density *= fabsf(2.0f * t - 1.0f);
         }
-        volume.color = ColorLerp((Color){232, 236, 233, 255}, lighting->sky, 0.45f);
-        volume.density *= s_look.mist;
+        volume.color = ColorLerp((Color){232, 236, 233, 255}, phase->sky, 0.45f);
+        volume.density *= phase->mist;
         FogVolume_Update(s_mistIds[i], &volume);
     }
 }
 
 void BaiDau_SetStoryLighting(int phase)
 {
-    if (phase < 0 || phase >= (int)(sizeof(kLighting) / sizeof(kLighting[0]))) return;
-    if (s_storyLightingSet && phase == s_phase) return;
-    // Story time advances one phase at a time. Loads, backwards time skips
-    // and deterministic fixtures need an immediate reset instead.
-    const bool blend = s_storyLightingSet && s_time > 0.0f && phase == s_phase + 1 &&
-                       !getenv("WUXING_BAI_DAU_PHASE");
-    s_storyLightingSet = true;
-    s_phase = phase;
-    if (blend) {
-        s_lookFrom = s_look;
-        s_lookProgress = 0.0f;
-        return;
-    }
-    s_lookProgress = 1.0f;
-    s_look = StoryLook(phase);
-    ApplyStoryLook();
-    EnvShadow_InvalidateStaticCache();
-    VolumetricFog_InvalidateTemporal();
-    SceneTargets_InvalidateViewHistory();
+    const bool allowBlend = (s_time > 0.0f && !getenv("WUXING_BAI_DAU_PHASE"));
+    MapLighting_SetPhase(&s_lighting, phase, allowBlend, &s_sky);
 }
 
 Color BaiDau_GetSkyColor(void)
 {
-    return s_look.light.sky;
+    return s_lighting.current.sky;
 }
 
 static bool InsideHall(const Hall *hall, Vector3 pos)
@@ -2750,35 +2171,27 @@ void InitLamKinhMap(void)
     // Same-scale map activation can call Init again with the old resources still live.
     UnloadLamKinhMap();
     if (!CreateRegion()) {
-        UnloadRegion();
+        MapProp_UnloadRegionTerrain(&s_region);
         TraceLog(LOG_WARNING, "LAM_KINH: regional elevation unavailable; using Bãi Dâu terrain only");
     }
     LoadArchModels();
     LoadVillageTextures();
-    s_villageMesh = LoadVillageShader(NULL, false);
-    s_villageTerrain = LoadVillageShader(s_tex[TEX_EARTH].id
-        ? "#define BAI_DAU_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
-        : "#define BAI_DAU_TERRAIN 1\n", false);
-    s_villageBatch = LoadVillageShader("#define BAI_DAU_BATCH 1\n", true);
-    s_villageWater = LoadVillageShader("#define BAI_DAU_WATER 1\n", false);
-    s_villageApproach = LoadVillageShader("#define BAI_DAU_APPROACH 1\n", false);
-    s_villageRegion = LoadVillageShader("#define BAI_DAU_REGION 1\n", false);
+    s_villageMesh = MapSurface_LoadShader(NULL, false);
+    s_villageTerrain = MapSurface_LoadShader(s_tex[TEX_EARTH].id
+        ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+        : "#define MAP_SURFACE_TERRAIN 1\n", false);
+    s_villageBatch = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
+    s_villageWater = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
+    s_villageApproach = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n", false);
+    s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n", false);
     const char *debug = getenv("WUXING_BAI_DAU_DEBUG");
-    s_villageDebug = debug && debug[0] >= '1' && debug[0] <= '9' && !debug[1] ? debug[0] - '0' : 0;
-    if (s_villageWater.shader.id) {
-        const Shader water = s_villageWater.shader;
-        s_waterEye = GetShaderLocation(water, "u_waterEye");
-        s_waterSky = GetShaderLocation(water, "u_waterSky");
-        s_waterSun = GetShaderLocation(water, "u_waterSun");
-        s_waterToSun = GetShaderLocation(water, "u_waterToSun");
-        s_waterTime = GetShaderLocation(water, "u_waterTime");
-        s_waterWake = GetShaderLocation(water, "u_waterWake");
-        s_waterWind = GetShaderLocation(water, "u_waterWind");
-    }
+    s_villageDebug = debug ? atoi(debug) : 0;
+    if (s_villageDebug < 0 || s_villageDebug > 10) s_villageDebug = 0;
+
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;
     s_time = 0.0f;
-    s_solidCount = 0;
+    s_solids.count = 0;
     s_openHall = NULL;
     s_cameraValid = false;
     s_focus = BaiDau_GetAnchor(BAI_DAU_CAKE);
@@ -2791,8 +2204,6 @@ void InitLamKinhMap(void)
             s_regionalRiver = CreateRegionalRiver();
             s_approachModel = CreateApproachModel();
             CreateApproachGrass();
-            if (s_approachModel.materialCount > 0 && s_tex[TEX_EARTH].id)
-                SetMaterialTexture(&s_approachModel.materials[0], MATERIAL_MAP_DIFFUSE, s_tex[TEX_EARTH]);
         }
         if (s_tex[TEX_EARTH].id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, s_tex[TEX_EARTH]);
@@ -2805,10 +2216,19 @@ void InitLamKinhMap(void)
             if (s_hazePuff.id != 0) SetTextureFilter(s_hazePuff, TEXTURE_FILTER_BILINEAR);
         }
         CreateForest();
-        s_dinhBanyan = BakeLandmarkTree(Grounded(2.0f, -18.8f), 1.0f, false, 831u);
-        s_riverBanyan = BakeLandmarkTree(Grounded(-60.6f, -35.3f), 0.74f, false, 7251u);
+        s_dinhBanyan = MapProp_BakeLandmarkTree(Grounded(2.0f, -18.8f), (MapLandmarkTreeConfig){
+            .style = MAP_LANDMARK_TREE_BANYAN, .scale = 1.0f, .seed = 831u,
+            .sampleGroundY = LamKinhGroundHeightCb,
+        });
+        s_riverBanyan = MapProp_BakeLandmarkTree(Grounded(-60.6f, -35.3f), (MapLandmarkTreeConfig){
+            .style = MAP_LANDMARK_TREE_BANYAN, .scale = 0.74f, .seed = 7251u,
+            .sampleGroundY = LamKinhGroundHeightCb,
+        });
         const Vector3 guava = BaiDau_GetAnchor(BAI_DAU_GUAVA);
-        s_guavaTree = BakeLandmarkTree(Grounded(guava.x - 1.14f, guava.z), 1.0f, true, 2119u);
+        s_guavaTree = MapProp_BakeLandmarkTree(Grounded(guava.x - 1.14f, guava.z), (MapLandmarkTreeConfig){
+            .style = MAP_LANDMARK_TREE_FRUIT, .scale = 1.0f, .seed = 2119u,
+            .sampleGroundY = LamKinhGroundHeightCb,
+        });
         CreateRice();
         s_riceDikes = CreateRiceDikes();
         CreateVillageStone();
@@ -2849,7 +2269,8 @@ void InitLamKinhMap(void)
     });
     MapManager_RegisterCollisionHooks("LAM_KINH", BaiDau_ResolveCollision);
     Environment_SetTimeOfDaySpeed(0.0f);
-    s_storyLightingSet = false;
+    MapLighting_Init(&s_lighting, kLightingPhases, (int)(sizeof(kLightingPhases) / sizeof(kLightingPhases[0])));
+    s_lighting.applyMistCallback = ApplyVillageMistPhase;
     BaiDau_SetStoryLighting(1);
     EnvShadow_SetFocus(s_focus, 38.0f);
     if (s_ready) EnvShadow_SetMapCasterCallback(DrawVillageShadowCasters, NULL);
@@ -2867,16 +2288,12 @@ void UpdateLamKinhMap(float dt)
         GetWaterInfoLamKinhMap(s_focus.x, s_focus.z, &surface, NULL) && s_focus.y < surface + 0.12f)
         s_wake = (Vector4){s_focus.x, s_focus.z, 0.0f, Clamp(travel / (dt * 3.0f), 0.15f, 1.0f)};
     s_lastFocus = s_focus;
-    if (s_lookProgress < 1.0f && dt > 0.0f) {
-        s_lookProgress = fminf(1.0f, s_lookProgress + dt / 2.5f);
-        s_look = StoryLook(s_phase);
-        if (s_lookProgress < 1.0f)
-            s_look = BlendStoryLook(s_lookFrom, s_look, Smooth(0.0f, 1.0f, s_lookProgress));
-        else
-            EnvShadow_InvalidateStaticCache();
-        ApplyStoryLook();
-    }
+    MapLighting_Update(&s_lighting, dt, &s_sky);
     MapProp_ResetNatureRenderStats();
+    MapProp_BeginNatureInteraction(s_focus, dt);
+    MapProp_AddNatureWindVorticles(s_flora.time);
+    MapProp_AddNatureInteractor(s_focus, 0.80f, 1.0f);
+    MapProp_EndNatureInteraction();
     if (s_approachGrass.ready) MapProp_PrepareMeadow(&s_approachGrass, (Vector3){0});
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
@@ -2887,23 +2304,17 @@ void DrawLamKinhMap(void)
 {
     if (!s_ready) return;
     const Vector3 origin = {0};
-    const Color tint = s_look.light.propTint;
+    const Color tint = s_lighting.current.propTint;
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
-    // Submit opaque ground front to back. Sky depth is pinned to the far
-    // plane, so covered pixels can skip the atmospheric shader.
     BeginVillageReceiver(s_villageTerrain, false);
+    MapSurface_SetTerrainParams(s_villageTerrain, &kBaiDauTerrainParams);
     DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
     if (s_villageTerrain.shader.id) EndShaderMode();
-    if (s_region.tileCount) BeginVillageReceiver(s_villageRegion, false);
-    for (int i = 0; i < s_region.tileCount; ++i) {
-        const RegionTile *tile = &s_region.tiles[i];
-        const float dx = eye.x - Clamp(eye.x, tile->minX, tile->maxX);
-        const float dz = eye.z - Clamp(eye.z, tile->minZ, tile->maxZ);
-        const float distanceSq = dx*dx + dz*dz;
-        if (distanceSq >= 7800.0f * 7800.0f || !MapProp_IsBoxVisible(tile->bounds)) continue;
-        DrawVillageMesh(tile->model, tint, s_villageRegion.shader);
+    if (s_region.tileCount) {
+        BeginVillageReceiver(s_villageRegion, false);
+        MapProp_DrawRegionTiles(&s_region, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
+        if (s_villageRegion.shader.id) EndShaderMode();
     }
-    if (s_region.tileCount && s_villageRegion.shader.id) EndShaderMode();
     MapProp_DrawSkyDome(&s_sky);
     BeginVillageReceiver(s_villageMesh, false);
     if (Vector3DistanceSqr(eye, (Vector3){2.0f, 4.0f, -18.8f}) < 210.0f * 210.0f)
@@ -2925,9 +2336,7 @@ void DrawLamKinhMap(void)
             const VillageGroup *group = &kGroups[i];
             if (!MapProp_IsBoxVisible(group->bounds)) continue;
             BeginVillageReceiver(s_villageBatch, true);
-            if (s_villageBatch.shader.id && s_villageBatch.lamp >= 0) {
-                SetShaderValue(s_villageBatch.shader, s_villageBatch.lamp, &group->lamp, SHADER_UNIFORM_VEC4);
-            }
+            MapSurface_SetLamp(s_villageBatch, group->lamp);
             group->draw();
             if (s_villageBatch.shader.id) EndShaderMode();
         }
@@ -2946,10 +2355,8 @@ void DrawLamKinhMap(void)
 
 void DrawTransparentLamKinhMap(void)
 {
-    // The ellipsoid field is also rendered in analytical height-fog mode.
-    // Keep the legacy puffs only if the medium is unavailable.
     if (s_mistCount == 8 && VolumetricFog_IsEnabled() && Fog_GetRenderMode() != FOG_MODE_OFF) return;
-    if (s_look.moonOcclusion <= 0.0f || !s_cameraValid || s_hazePuff.id == 0 || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
+    if (s_lighting.current.moonOcclusion <= 0.0f || !s_cameraValid || s_hazePuff.id == 0 || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
         {-65.0f, -42.0f}, {-59.0f, -26.0f}, {-53.0f, -15.0f}, {-66.0f, 5.0f},
         {-43.0f, -32.0f}, {-39.0f, -22.0f}, {-27.0f, -26.0f}, {-13.0f, -17.0f},
@@ -2962,7 +2369,7 @@ void DrawTransparentLamKinhMap(void)
         Vector3 p = Grounded(locations[i].x + 2.2f * drift, locations[i].y);
         p.y = fmaxf(p.y, WATER_Y) + 0.56f + 0.26f * drift;
         DrawBillboardRec(s_camera, s_hazePuff, source, p, (Vector2){26.0f + 4.0f * drift, 2.5f},
-                         (Color){178, 190, 193, (unsigned char)((38 - 2 * i) * s_look.moonOcclusion)});
+                         (Color){178, 190, 193, (unsigned char)((38 - 2 * i) * s_lighting.current.moonOcclusion)});
     }
     rlDrawRenderBatchActive();
     rlEnableDepthMask();
@@ -2972,16 +2379,8 @@ void UnloadLamKinhMap(void)
 {
     if (s_ready) {
         EnvShadow_SetMapCasterCallback(NULL, NULL);
-        Environment_ResetGroundBounceTint();
-        VolumetricFog_SetDistantCoverage(1.0f);
-        PostFX_ClearMapProfile();
-        Environment_SetSunIntensity(1.0f);
-        Environment_SetCloudShadowConfig(NULL);
-        VolumetricFog_SetGodRayIntensity(1.0f);
-        const AtmosphereProfile restored = Environment_DeriveAtmosphere((EnvFogConfig){
-            .color = {30, 30, 40, 255}, .start = 200.0f, .end = 1200.0f,
-            .density = 0.001f, .enabled = false}, 1.0f);
-        Environment_SetAtmosphereProfile(&restored);
+        MapLighting_RestoreDefaults();
+        MapProp_ClearNatureInteraction();
         for (int i = 0; i < s_mistCount; ++i) FogVolume_Destroy(s_mistIds[i]);
         s_mistCount = 0;
     }
@@ -3008,12 +2407,12 @@ void UnloadLamKinhMap(void)
     MapProp_UnloadDebrisSystem(&s_groundDebris);
     MapProp_UnloadTreeSystem(&s_forest);
     s_forest = (MapTreeSystem){0};
-    UnloadRegion();
+    MapProp_UnloadRegionTerrain(&s_region);
     if (s_hazePuff.id != 0) UnloadTexture(s_hazePuff);
     s_hazePuff = (Texture2D){0};
     s_terrain = (Model){0};
     s_ready = false;
-    s_solidCount = 0;
+    s_solids.count = 0;
     s_openHall = NULL;
     s_cameraValid = false;
 }

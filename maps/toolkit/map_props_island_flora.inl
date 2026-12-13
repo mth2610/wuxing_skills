@@ -8,7 +8,7 @@ static float Flora_IslandClearance(float x, float z, void *ctx)
 static float Flora_IslandMoisture(float x, float z, void *ctx)
 {
     const MapIslandFloraConfig *c = ctx;
-    const float shelter = c->shelterFn ? c->shelterFn(x, z, NULL) : 0.0f;
+    const float shelter = c->shelterFn ? c->shelterFn(x, z, c->shelterCtx) : 0.0f;
     const float nurse = MapFlora_EvaluateShrubUnderstorey(x, z, c->style.shrubPlacements, c->style.shrubCount);
     return fminf(1.0f, c->fertility + shelter + 0.46f * nurse);
 }
@@ -19,7 +19,7 @@ static float Flora_IslandDensity(float x, float z, void *ctx)
     // Sheltered pockets share the same metre-scale patch field as lowland turf.
     // Leave open sand and ash between colonies.
     const float patch = MapFlora_MeadowPatch(x, z);
-    float shelter = c->shelterFn ? c->shelterFn(x, z, NULL) : 0.0f;
+    float shelter = c->shelterFn ? c->shelterFn(x, z, c->shelterCtx) : 0.0f;
     if (shelter < 0.0f) return 0.0f;
     if (patch < 0.25f && !c->shelterFn) return 0.0f;
     Vector3 pos, normal;

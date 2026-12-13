@@ -391,24 +391,37 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
     rlDrawRenderBatchActive();
 }
 
-void MapDem_CaptureStaticShadows(MapRockSystem *rocks, Vector3 center, float radius, unsigned int skipMask)
+void MapDem_CaptureStaticShadowsEx(MapRockSystem *rocks, MapOreSystem *ores,
+                                   Vector3 center, float radius, unsigned int skipMask)
 {
     if (!EnvShadow_NeedsStaticCapture())
         return;
-    if ((skipMask & MAP_SKIP_SHADOWCASTERS) || (skipMask & MAP_SKIP_ROCKS))
+    if (skipMask & MAP_SKIP_SHADOWCASTERS)
+        return;
+    const bool drawRocks = !(skipMask & MAP_SKIP_ROCKS) && rocks && rocks->ready;
+    const bool drawOres = ores && ores->ready;
+    if (!drawRocks && !drawOres)
         return;
     EnvShadow_BeginStaticCapture(center, radius);
     if (!EnvShadow_IsCapturing())
         return;
     Shader depthShader = EnvShadow_GetDepthShader();
-    MapProp_DrawRockSystemShadowCasters(rocks, depthShader);
+    if (drawRocks)
+        MapProp_DrawRockSystemShadowCasters(rocks, depthShader);
+    if (drawOres)
+        MapProp_DrawOreShadowCasters(ores, depthShader);
     EnvShadow_EndStaticCapture();
 }
 
-void MapDem_UpdateShadowFocusAndStaticCache(Vector3 cameraTarget, Vector3 *ioLastFocus, Vector3 *ioStaticCenter,
-                                            float focusRadius, float snapStep, float hystXZ, float hystY,
-                                            float scaleXZ, Vector3 mapCenter, float staticRadius,
-                                            MapRockSystem *rocks, unsigned int skipMask)
+void MapDem_CaptureStaticShadows(MapRockSystem *rocks, Vector3 center, float radius, unsigned int skipMask)
+{
+    MapDem_CaptureStaticShadowsEx(rocks, NULL, center, radius, skipMask);
+}
+
+void MapDem_UpdateShadowFocusAndStaticCacheEx(Vector3 cameraTarget, Vector3 *ioLastFocus, Vector3 *ioStaticCenter,
+                                              float focusRadius, float snapStep, float hystXZ, float hystY,
+                                              float scaleXZ, Vector3 mapCenter, float staticRadius,
+                                              MapRockSystem *rocks, MapOreSystem *ores, unsigned int skipMask)
 {
     if (ioLastFocus)
     {
@@ -438,7 +451,18 @@ void MapDem_UpdateShadowFocusAndStaticCache(Vector3 cameraTarget, Vector3 *ioLas
         }
     }
     Vector3 center = (scaleXZ > 1.5f && ioStaticCenter) ? *ioStaticCenter : mapCenter;
-    MapDem_CaptureStaticShadows(rocks, center, staticRadius, skipMask);
+    MapDem_CaptureStaticShadowsEx(rocks, ores, center, staticRadius, skipMask);
+}
+
+void MapDem_UpdateShadowFocusAndStaticCache(Vector3 cameraTarget, Vector3 *ioLastFocus, Vector3 *ioStaticCenter,
+                                            float focusRadius, float snapStep, float hystXZ, float hystY,
+                                            float scaleXZ, Vector3 mapCenter, float staticRadius,
+                                            MapRockSystem *rocks, unsigned int skipMask)
+{
+    MapDem_UpdateShadowFocusAndStaticCacheEx(cameraTarget, ioLastFocus, ioStaticCenter,
+                                             focusRadius, snapStep, hystXZ, hystY,
+                                             scaleXZ, mapCenter, staticRadius,
+                                             rocks, NULL, skipMask);
 }
 
 #endif // MAP_PROPS_DEM_INL

@@ -528,3 +528,49 @@ bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP)
     const MapPropViewFrustum frustum = Nature_CasterFrustum(lightVP);
     return !Nature_CasterCullsBox(&frustum, bounds, (Vector3){0}, 0.0f, 0.0f, 0.0f);
 }
+
+void MapProp_AddSolidCollider(MapSolidColliderSet *set, float x, float z,
+                              float rx, float rz, float top, bool round)
+{
+    if (!set || !set->items || rx <= 0.0f || rz <= 0.0f || set->count >= set->capacity)
+        return;
+    set->items[set->count++] = (MapSolidCollider){x, z, rx, rz, top, round};
+}
+
+void MapProp_ResolveSolidCollisions(const MapSolidColliderSet *set,
+                                    Vector3 *pos, float agentRadius, float stepHeight,
+                                    float *inOutGroundY,
+                                    float (*sampleGroundY)(float x, float z, void *ctx), void *ctx)
+{
+    if (!set || !set->items || set->count <= 0 || !pos) return;
+    const float radius = fmaxf(0.0f, agentRadius);
+    const float step = fmaxf(0.0f, stepHeight);
+    for (int i = 0; i < set->count; ++i) {
+        const MapSolidCollider *solid = &set->items[i];
+        if (pos->y >= solid->top - 0.025f) continue;
+        const float dx = pos->x - solid->x;
+        const float dz = pos->z - solid->z;
+        if (solid->round) {
+            const float limit = solid->rx + radius;
+            const float distance = sqrtf(dx * dx + dz * dz);
+            if (distance >= limit) continue;
+            if (distance > 0.0001f) {
+                pos->x = solid->x + limit * dx / distance;
+                pos->z = solid->z + limit * dz / distance;
+            } else {
+                pos->x = solid->x + limit;
+            }
+        } else {
+            const float overlapX = solid->rx + radius - fabsf(dx);
+            const float overlapZ = solid->rz + radius - fabsf(dz);
+            if (overlapX <= 0.0f || overlapZ <= 0.0f) continue;
+            if (inOutGroundY && sampleGroundY &&
+                solid->top - sampleGroundY(pos->x, pos->z, ctx) <= step) {
+                *inOutGroundY = fmaxf(*inOutGroundY, solid->top);
+                continue;
+            }
+            if (overlapX < overlapZ) pos->x += (dx >= 0.0f) ? overlapX : -overlapX;
+            else pos->z += (dz >= 0.0f) ? overlapZ : -overlapZ;
+        }
+    }
+}

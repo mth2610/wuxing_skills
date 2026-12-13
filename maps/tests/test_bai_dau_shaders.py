@@ -23,9 +23,9 @@ def link_pair(vertex, fragment, variants=("",)):
                 header = ("#version 300 es\nprecision highp float;\nprecision highp int;\n"
                           "precision highp sampler2D;\n" if es else "#version 330\n")
                 if variant == "TERRAIN_EARTH":
-                    header += "#define BAI_DAU_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+                    header += "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
                 elif variant:
-                    header += f"#define BAI_DAU_{variant} 1\n"
+                    header += f"#define MAP_SURFACE_{variant} 1\n"
                 pair = []
                 for stage, source in sources.items():
                     path = Path(scratch) / f"{variant or fragment}.{stage}"
@@ -37,8 +37,8 @@ def link_pair(vertex, fragment, variants=("",)):
                 assert link.returncode == 0, header + link.stdout + link.stderr
 
 
-def test_village_links():
-    link_pair("bai_dau_village", "bai_dau_village", VARIANTS)
+def test_surface_links():
+    link_pair("map_surface", "map_surface", VARIANTS)
 
 
 def test_landscape_links():
@@ -59,6 +59,6 @@ def test_landscape_links():
 
 
 if __name__ == "__main__":
-    test_village_links()
+    test_surface_links()
     test_landscape_links()
-    print("Bãi Dâu village and landscape shaders passed desktop and GLES links")
+    print("Unified map_surface and landscape shaders passed desktop and GLES links")

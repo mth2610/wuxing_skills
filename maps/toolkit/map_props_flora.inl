@@ -689,12 +689,13 @@ int MapFlora_GenerateMeadowPlacements(
         float highTypePatch = (patchHash2 > 0.58f) ? (0.12f * clumpCore) : (-0.05f * clumpCore);
         float heightNorm = (localHeight - 0.35f) * (1.0f / 0.21f);
 
-        // 3-stratum height hierarchy (0.42m mid turf -> 0.72m lush meadow -> 1.25m tall plumes)
+        // 3-stratum clump stature hierarchy (0.34m mid turf -> 0.56m lush meadow -> 0.78m tall stands)
+        // Individual blade height variation inside each clump spans [minBladeHeight, maxBladeHeight].
         float effGrowth = fmaxf(growth, 0.28f);
         float effCoverage = fmaxf(coverage, 0.32f);
         float stratum = 0.50f * effGrowth + 0.50f * effCoverage;
-        clump->height = (tieredBase + heightNorm * 0.18f + highTypePatch) * (0.85f + 0.45f * stratum);
-        clump->height = fmaxf(0.38f, fminf(clump->height, 1.28f));
+        clump->height = (tieredBase + heightNorm * 0.16f + highTypePatch) * (0.68f + 0.34f * stratum);
+        clump->height = fmaxf(0.28f, fminf(clump->height, 0.80f));
 
         if (config.flowerClusters && config.flowerClusterCount > 0)
         {
@@ -716,7 +717,7 @@ int MapFlora_GenerateMeadowPlacements(
         {
             float moisture = config.moistureFn(cx, cz, config.densityUserData);
             float growth = 0.45f * fminf(1.0f, fmaxf(0.0f, moisture)) + 0.55f * MapFlora_MeadowPatch(cx, cz);
-            clump->height *= 0.14f + 0.42f * growth;
+            clump->height *= 0.38f + 0.48f * growth;
         }
         if (config.heightScaleFn)
         {
@@ -736,12 +737,13 @@ int MapFlora_GenerateMeadowPlacements(
                     z < config.minBounds.y || z > config.maxBounds.y ||
                     !(config.densityFn(x, z, config.densityUserData) > 0.0f))
                 {
-                    clump->height *= 0.32f + 0.44f * clump->phase + 0.16f * hash;
-                    clump->radius *= 0.74f + 0.20f * clump->phase;
+                    clump->height *= 0.58f + 0.30f * clump->phase + 0.12f * hash;
+                    clump->radius *= 0.78f + 0.18f * clump->phase;
                     break;
                 }
             }
         }
+        clump->height = fmaxf(0.20f, fminf(clump->height, 0.85f));
         outPlacements[writeCount++] = *clump;
     }
 
@@ -963,7 +965,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
     {
         float lodDist = (style.lodDistance > 0.0f) ? style.lodDistance : 38.0f;
         float midDist = (style.midLodDistance > 0.0f) ? style.midLodDistance : (lodDist * 0.68f);
-        float owWidthScale = (MapManager_GetWorldScaleXZ() > 1.5f) ? 1.18f : 1.0f;
+        float owWidthScale = (MapManager_GetWorldScaleXZ() > 1.5f) ? 1.08f : 1.0f;
         flora.valleyMeadow = MapProp_CreateMeadow(grassPlacements, grassCount,
                                                   (MapMeadowStyle){
                                                       .rootColor = (style.grassRootColor.a > 0) ? style.grassRootColor : (Color){28, 48, 20, 255},
@@ -985,6 +987,11 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .dryness = style.dryness,
                                                       .scorch = style.scorch,
                                                       .placementSeeds = style.grassPlacementSeeds,
+                                                      .minBladeHeight = style.minBladeHeight,
+                                                      .maxBladeHeight = style.maxBladeHeight,
+                                                      .minBladeWidth = style.minBladeWidth,
+                                                      .maxBladeWidth = style.maxBladeWidth,
+                                                      .clumpHeightVariation = style.clumpHeightVariation,
                                                   });
         flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
     }
@@ -1405,4 +1412,80 @@ void MapProp_UnloadFloraSystem(MapFloraSystem *flora)
         flora->valleyGrassCount = 0;
     }
     memset(flora, 0, sizeof(*flora));
+}
+
+float MapFlora_EvaluateSignedShore(const unsigned char *shoreField, int w, int h,
+                                   float mapWidth, float mapDepth, float x, float z)
+{
+    if (!shoreField || w <= 1 || h <= 1 || mapWidth <= 0.0f || mapDepth <= 0.0f ||
+        !isfinite(x) || !isfinite(z))
+        return 2.4f;
+    float u = x * (1.0f / mapWidth);
+    float v = z * (1.0f / mapDepth);
+    u = (u > 0.0f) ? ((u < 1.0f) ? u : 1.0f) : 0.0f;
+    v = (v > 0.0f) ? ((v < 1.0f) ? v : 1.0f) : 0.0f;
+    const float fx = u * (float)(w - 1);
+    const float fy = v * (float)(h - 1);
+    const int x0 = (int)fx;
+    const int y0 = (int)fy;
+    const int x1 = (x0 + 1 < w) ? (x0 + 1) : x0;
+    const int y1 = (y0 + 1 < h) ? (y0 + 1) : y0;
+    const float tx = fx - (float)x0;
+    const float ty = fy - (float)y0;
+    const float s00 = (float)shoreField[(size_t)y0 * (size_t)w + (size_t)x0];
+    const float s10 = (float)shoreField[(size_t)y0 * (size_t)w + (size_t)x1];
+    const float s01 = (float)shoreField[(size_t)y1 * (size_t)w + (size_t)x0];
+    const float s11 = (float)shoreField[(size_t)y1 * (size_t)w + (size_t)x1];
+    const float s0 = s00 + (s10 - s00) * tx;
+    const float s1 = s01 + (s11 - s01) * tx;
+    const float encShore = (s0 + (s1 - s0) * ty) * (1.0f / 255.0f);
+    return encShore * 5.5f - 3.1f;
+}
+
+float MapFlora_EvaluateBankFade(float x, float z, float signedShore)
+{
+    if (signedShore >= 1.02f) return 1.0f;
+    if (signedShore <= -0.82f) return 0.0f;
+    const float bankNoiseMacro = sinf(x * 0.28f + z * 0.22f) * 0.28f + cosf(z * 0.48f - x * 0.36f) * 0.18f;
+    const float bankNoiseMed = sinf(x * 1.15f - z * 0.88f) * 0.12f + cosf(z * 1.55f + x * 1.25f) * 0.08f;
+    const float bankNoiseMicro = sinf(x * 3.40f + z * 2.80f) * 0.05f + cosf(z * 4.60f - x * 3.80f) * 0.03f;
+    const float rosetteGrain = sinf(x * 9.2f + z * 6.8f) * cosf(z * 8.4f - x * 10.1f);
+    const float rosetteJut = sinf(x * 1.85f + 1.2f) * cosf(z * 1.75f - 0.8f);
+    const float bankThreshold = -0.02f - rosetteJut * 0.03f + rosetteGrain * 0.015f;
+    const float varShore = signedShore + bankNoiseMacro + bankNoiseMed + bankNoiseMicro;
+    if (varShore < bankThreshold) return 0.0f;
+    return MapMath_SmoothStep01(bankThreshold, bankThreshold + 0.24f, varShore);
+}
+
+void MapFlora_ApplyTreeCanopyDensity(MapMeadowPlacement *placements, int *ioCount,
+                                     unsigned int **outSeeds,
+                                     const MapTreePlacement *trees, int treeCount,
+                                     unsigned int seedOffset)
+{
+    if (!placements || !ioCount || *ioCount <= 0 || !trees || treeCount <= 0)
+        return;
+    const int count = *ioCount;
+    unsigned int *seeds = (unsigned int *)MemAlloc((unsigned int)count * sizeof(*seeds));
+    if (!seeds) return;
+
+    int retained = 0;
+    for (int i = 0; i < count; ++i) {
+        const MapMeadowPlacement p = placements[i];
+        float cover = 1.0f;
+        MapFlora_EvaluateTreeUnderstorey(p.position.x, p.position.z, trees, treeCount, &cover, NULL, NULL);
+        unsigned int bits = (unsigned int)i + seedOffset;
+        bits = (bits ^ (bits >> 16)) * 0x7feb352du;
+        bits = (bits ^ (bits >> 15)) * 0x846ca68bu;
+        bits ^= bits >> 16;
+        const float rank = (float)(bits & 0x00ffffffu) * (1.0f / 16777216.0f);
+        if (rank >= cover) continue;
+        placements[retained] = p;
+        seeds[retained++] = (unsigned int)i;
+    }
+    *ioCount = retained;
+    if (outSeeds) {
+        *outSeeds = seeds;
+    } else {
+        MemFree(seeds);
+    }
 }

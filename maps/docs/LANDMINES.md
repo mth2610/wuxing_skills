@@ -441,14 +441,14 @@
 
 ### Do not bake directional shading under a shader that computes diffuse
 
-- **Symptom:** Once `bai_dau_village.fs` gained phase diffuse + hemispheric ambient, faces away from the sun went doubly dark and terrain kept a fixed-direction shade even when the story sun moved to the opposite side.
+- **Symptom:** Once `map_surface.fs` (originally `bai_dau_village.fs`) gained phase diffuse + hemispheric ambient, faces away from the sun went doubly dark and terrain kept a fixed-direction shade even when the story sun moved to the opposite side.
 - **Cause:** The CPU bake (`VillageFaceTint`, terrain vertex-color shade with a hardcoded sun direction) already encoded N·L; adding shader diffuse on top multiplies the term twice.
 - **Rule:** When the fragment shader owns directional lighting, reduce the CPU bake to residual grounding (Bãi Dâu keeps ~35% of the face tint, ~30% slope modulation on terrain, half-strength region slope tint for the distant unlit tiles) and let the shader term follow the live sun uniform. Shadows then attenuate direct light only, which also keeps shadowed areas sky-lit instead of black.
 
 ### A fifth sampler in a bespoke map shader can silently kill its shadow map (rlvk)
 
 - **Symptom:** Bãi Dâu lost every cast shadow map-wide (buildings, roofs, trees) while the dynamic shadow target verified populated (59,811 occupied texels) and the same scene rendered hard shadows with the previous shader file. Removing the cloud term from the fragment shader brought the shadows straight back in the same binary.
-- **Cause:** Declaring `uniform sampler2D u_cloudNoise` as an additional sampler in `bai_dau_village.fs` (already carrying texture0, terrainSoil, shadowMap, staticShadowMap) disturbed the shadowMap binding under rlvk's sampler rebasing; the receiver sampled a lit fallback and visibility stayed 1.0 everywhere. Toolkit receivers (`prop_lit`, ground splat, nature) carry the cloud sampler from the start and are unaffected — the trap is adding one to a shader whose bindings were established without it.
+- **Cause:** Declaring `uniform sampler2D u_cloudNoise` as an additional sampler in `map_surface.fs` (originally `bai_dau_village.fs`, already carrying texture0, terrainSoil, shadowMap, staticShadowMap) disturbed the shadowMap binding under rlvk's sampler rebasing; the receiver sampled a lit fallback and visibility stayed 1.0 everywhere. Toolkit receivers (`prop_lit`, ground splat, nature) carry the cloud sampler from the start and are unaffected — the trap is adding one to a shader whose bindings were established without it.
 - **Rule:** Do not add samplers to a shipping bespoke map shader without a same-camera shadow A/B capture. Bãi Dâu therefore does not sample cloud cover in the village shader; the shared cloud field still modulates toolkit receivers (trees, flora, rocks), and the large soft patches make the missing ground/building modulation hard to read. If village cloud cover is ever wanted, it needs its own backend-verified binding path, not a declaration added to this shader.
 
 ## Patch Log

@@ -5,8 +5,12 @@
 #include "maps/toolkit/map_shadow.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h"
+#include "environment/atmosphere.h"
+#include "environment/volumetric/volumetric_fog.h"
 #include "core/vfx_light.h"             // Đợt E / E2 — VFXLight_BindToShader on the ground
 #include "post_process/scene_targets.h" // Depth buffer for soft particles & shallow water
+#include "post_process/post_fx.h"
+#include "post_process/color_grade_lut.h"
 #include "core/gfx_quality.h"
 #include "post_process/camera_context.h"
 #include "environment/wind/wind_system.h"
@@ -200,3 +204,7 @@ int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys,Vector3 center,f
 #include "maps/toolkit/map_props_ore.inl"
 #include "maps/toolkit/map_props_trees.inl"
 #include "maps/toolkit/map_props_shrubs.inl"
+#include "maps/toolkit/map_props_surface.inl"
+#include "maps/toolkit/map_props_region.inl"
+#include "maps/toolkit/map_props_lighting.inl"
+#include "maps/toolkit/map_world.inl"

@@ -496,3 +496,57 @@ void MapProp_UnloadDebrisSystem(MapDebrisSystem *debris)
     debris->placementCount = 0;
     debris->ready = false;
 }
+
+int MapProp_AppendScatteredDebris(MapDebrisPlacement *outItems, int currentCount, int capacity,
+                                  const MapGroundSurface *ground, Vector3 groundCenter,
+                                  const MapDemIsland *dem,
+                                  const unsigned char *shoreField, int shoreW, int shoreH,
+                                  float mapWidth, float mapDepth,
+                                  MapDebrisScatterConfig cfg)
+{
+    if (!outItems || currentCount < 0 || capacity <= currentCount || !ground || !ground->ready)
+        return currentCount;
+    const int target = (cfg.targetCount > 0) ? cfg.targetCount : (capacity - currentCount);
+    const int maxOut = (currentCount + target < capacity) ? (currentCount + target) : capacity;
+    const int maxAttempts = (cfg.maxAttempts > 0) ? cfg.maxAttempts : (target * 4);
+    const float margin = (cfg.margin > 0.0f) ? cfg.margin : 12.0f;
+    const float minNormalY = (cfg.minNormalY > 0.0f) ? cfg.minNormalY : 0.72f;
+    const float scaleMin = (cfg.scaleMin > 0.0f) ? cfg.scaleMin : 0.55f;
+    const float scaleMax = (cfg.scaleMax >= scaleMin) ? cfg.scaleMax : (scaleMin + 0.85f);
+    const unsigned int seed = cfg.seed ? cfg.seed : 0x51A7D3B1u;
+    const float spanX = fmaxf(mapWidth - margin * 2.0f, 1.0f);
+    const float spanZ = fmaxf(mapDepth - margin * 2.0f, 1.0f);
+
+    int count = currentCount;
+    for (int i = 0; i < maxAttempts && count < maxOut; ++i) {
+        const unsigned int h = (unsigned int)i * 747796405u + seed;
+        const float u = (float)((h ^ (h >> 15)) & 0xFFFFu) / 65536.0f;
+        const float v = (float)(((h * 1664525u + 1013904223u) >> 16) & 0xFFFFu) / 65536.0f;
+        const float grain = (float)(((h * 22695477u + 1u) >> 16) & 0xFFFFu) / 65536.0f;
+        const float x = margin + u * spanX;
+        const float z = margin + v * spanZ;
+
+        if (cfg.useShoreBand && shoreField && shoreW >= 2 && shoreH >= 2) {
+            const float shore = MapFlora_EvaluateSignedShore(shoreField, shoreW, shoreH,
+                                                             mapWidth, mapDepth, x, z);
+            if (shore < cfg.minShoreMeters || shore > cfg.maxShoreMeters) continue;
+        }
+        Vector3 p, n;
+        if (!MapProp_SampleGroundSurface(ground, groundCenter, x, z, &p, &n)) continue;
+        if (n.y < minNormalY || p.y < cfg.minGroundY) continue;
+        if (dem && MapDem_GetWaterInfo(dem, ground, x, z, NULL, NULL)) continue;
+        if (cfg.excludeFn && cfg.excludeFn(x, z, cfg.excludeCtx)) continue;
+
+        Color c = (cfg.colorA.a > 0 && cfg.colorB.a > 0)
+            ? ColorLerp(cfg.colorA, cfg.colorB, grain)
+            : (Color){0};
+        outItems[count++] = (MapDebrisPlacement){
+            .position = p,
+            .rotationDeg = 360.0f * u,
+            .scale = scaleMin + grain * (scaleMax - scaleMin),
+            .color = c,
+            .type = cfg.type,
+        };
+    }
+    return count;
+}
