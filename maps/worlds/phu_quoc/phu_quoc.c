@@ -184,28 +184,6 @@ static void BuildPhuQuocRocksAndOres(void)
     s_ores = MapProp_CreateOreSystem(s_scaledOres, PHU_QUOC_ORE_COUNT, &s_ground, kMapCenter);
 }
 
-static MapDebrisPlacement s_scaledDebris[PHU_QUOC_DEBRIS_COUNT > 0 ? PHU_QUOC_DEBRIS_COUNT : 1];
-
-static void BuildPhuQuocDebris(void)
-{
-    int count = PHU_QUOC_DEBRIS_COUNT;
-    if (count <= 0)
-        return;
-    for (int i = 0; i < count; i++)
-    {
-        s_scaledDebris[i] = PHU_QUOC_DEBRIS_ITEMS[i];
-        s_scaledDebris[i].position.x *= s_scaleXZ;
-        s_scaledDebris[i].position.z *= s_scaleXZ;
-        Vector3 gp = {0}, gn = {0};
-        if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, s_scaledDebris[i].position.x, s_scaledDebris[i].position.z, &gp, &gn))
-            s_scaledDebris[i].position.y = gp.y;
-        else
-            s_scaledDebris[i].position.y *= s_scaleY;
-        s_scaledDebris[i].scale *= (1.0f + 0.18f * (s_scaleXZ - 1.0f));
-    }
-    s_debris = MapProp_CreateDebrisSystem(s_scaledDebris, count, &s_ground, kMapCenter, fminf(38.0f * s_scaleXZ, 75.0f));
-}
-
 static void BuildPhuQuocFlora(void)
 {
     s_flora = MapFlora_CreateIsland((MapIslandFloraConfig){
@@ -563,7 +541,9 @@ void InitPhuQuocMap(void)
     MapProp_SetWaterTerrainSource(&s_mineralWater, PhuQuocMineralBed, PhuQuocMineralSurface, NULL);
 
     BuildPhuQuocRocksAndOres();
-    BuildPhuQuocDebris();
+    s_debris = MapProp_CreateDebrisSystemEx(PHU_QUOC_DEBRIS_ITEMS, PHU_QUOC_DEBRIS_COUNT, (MapDebrisConfig){
+        .ground = &s_ground, .worldCenter = kMapCenter, .dem = &s_dem, .scaleXZ = s_scaleXZ,
+        .style = MAP_DEBRIS_MINERAL, .scatterChips = true, .drawDistance = fminf(38.0f*s_scaleXZ, 75.0f)});
     BuildPhuQuocFlora();
 
     // Wind-sheared coastal pines, golden autumn ridge birches, and weathered mineral-ridge snags
@@ -686,10 +666,7 @@ void DrawPhuQuocMap(void)
     MapProp_ResetNatureRenderStats();
 
     if (!(s_skipMask & MAP_SKIP_ROCKS))
-    {
         MapProp_DrawRockSystem(&s_rocks, false);
-        MapProp_DrawDebrisSystem(&s_debris, camera.position);
-    }
     if (s_ores.ready)
     {
         float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
@@ -697,6 +674,7 @@ void DrawPhuQuocMap(void)
     }
     if (!(s_skipMask & MAP_SKIP_GROUND))
         MapProp_DrawGround(&s_ground, kMapCenter);
+    MapProp_DrawDebrisSystem(&s_debris, camera.position);
     if (!(s_skipMask & MAP_SKIP_CLIFF))
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_FLORA))

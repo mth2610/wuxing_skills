@@ -8,99 +8,71 @@ in vec3 vertexNormal;
 in vec4 vertexColor;
 
 uniform mat4 mvp;
-uniform mat4 u_lightVP;
-uniform mat4 u_staticLightVP;
 uniform vec3 u_viewPos;
 uniform sampler2D u_debrisInstanceTex;
 uniform float u_debrisDrawDistSq;
+uniform int u_contactType;
+uniform vec3 u_lightDir;
 
 out vec3 fragPosition;
 out vec3 fragNormal;
-out vec4 fragColor;
-out float fragHeight;
-out vec2 fragTexCoord;
-out vec4 v_lightSpace;
-out vec4 v_staticLightSpace;
-out float v_macroPatch;
-
-vec4 FetchDebrisTexel(int texelIdx)
-{
-    int tx = texelIdx & 511;
-    int ty = texelIdx >> 9;
-    return texelFetch(u_debrisInstanceTex, ivec2(tx, ty), 0);
-}
+out vec3 fragColor;
+out vec2 fragUV;
+out float fragSeat;
+flat out int material;
 
 void main()
 {
-    int base = gl_InstanceID * 2;
-    vec4 t0 = FetchDebrisTexel(base);
-    vec4 t1 = FetchDebrisTexel(base + 1);
-
-    vec3 instPos = t0.xyz;
-    float rotRad = t0.w;
-    float scale = t1.x;
-    int packedRGB = int(t1.y + 0.5);
-
-    vec3 toCam = instPos - u_viewPos;
-    if (dot(toCam, toCam) > u_debrisDrawDistSq) {
-        fragPosition = vec3(0.0);
-        fragNormal = vec3(0.0, 1.0, 0.0);
-        fragColor = vec4(0.0);
-        fragHeight = 0.0;
-        fragTexCoord = vec2(0.0);
-        v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_macroPatch = 0.0;
+    ivec2 address = ivec2((gl_InstanceID & 255)*2, gl_InstanceID >> 8);
+    vec4 pose = texelFetch(u_debrisInstanceTex, address, 0);
+    vec4 data = texelFetch(u_debrisInstanceTex, address + ivec2(1,0), 0);
+    vec3 toCam = pose.xyz - u_viewPos;
+    float d2 = dot(toCam,toCam);
+    if (data.x <= 0.0 || d2 > u_debrisDrawDistSq) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
 
-    float c = cos(rotRad);
-    float s = sin(rotRad);
-    vec3 lp = vertexPosition * scale;
-    vec3 world = vec3(
-        instPos.x + lp.x * c + lp.z * s,
-        instPos.y + lp.y,
-        instPos.z - lp.x * s + lp.z * c
-    );
-    vec3 wn = vec3(
-        vertexNormal.x * c + vertexNormal.z * s,
-        vertexNormal.y,
-        -vertexNormal.x * s + vertexNormal.z * c
-    );
+    // Shortest rotation from +Y to the measured contact plane, then
+    // local yaw about its normal. The CPU rejects overturned surfaces.
+    vec2 slope = data.zw;
+    float ny = sqrt(max(0.0,1.0-dot(slope,slope)));
+    vec2 k = slope / (1.0+ny);
+    vec3 tx = vec3(1.0-k.x*slope.x,-slope.x,-k.x*slope.y);
+    vec3 tz = vec3(-k.y*slope.x,-slope.y,1.0-k.y*slope.y);
+    float c = cos(pose.w), s = sin(pose.w);
+    mat3 frame = mat3(tx*c-tz*s,vec3(slope.x,ny,slope.y),tx*s+tz*c);
 
+    vec3 variant = fract(vec3(pose.xz,pose.w)*vec3(0.1031,0.1030,0.0973));
+    variant += dot(variant,variant.yzx+33.33);
+    variant = fract((variant.xxy+variant.yzz)*variant.zyx);
+    vec3 stretch = vec3(0.83,0.68,0.71) + vec3(0.34,0.50,0.46)*variant;
+    float fade = 1.0-smoothstep(0.76,1.0,d2/u_debrisDrawDistSq);
+    vec3 local = vertexPosition;
+    bool contact = vertexTexCoord.x < -0.5;
+    if (contact) {
+        vec2 halfSize = u_contactType == 1 ? vec2(0.082,0.062) :
+                        u_contactType == 0 ? vec2(0.046,0.084) :
+                        u_contactType == 2 ? vec2(0.125,0.028) : vec2(0.10,0.085);
+        local.xz *= halfSize;
+        vec2 sun = vec2(dot(frame[0],u_lightDir),dot(frame[2],u_lightDir));
+        local.xz -= sun*(u_contactType == 1 ? 0.018 : 0.004);
+    }
+    vec3 world = pose.xyz + frame*(local*stretch)*(data.x*fade);
+    if (contact) world.y += 0.0012;
+    vec3 n = normalize(frame*(vertexNormal/stretch));
     vec2 seismicSlope = vec2(0.0);
-    float seismicDY = EvaluateSeismicDisplacement(world.xz, seismicSlope);
-    if (abs(seismicDY) > 1e-5 || dot(seismicSlope, seismicSlope) > 1e-8) {
-        world.y += seismicDY;
-        wn = PerturbNormalWithSeismicWave(wn, seismicSlope);
-    }
+    world.y += EvaluateSeismicDisplacement(world.xz,seismicSlope);
+    if (dot(seismicSlope,seismicSlope) > 1e-8) n = PerturbNormalWithSeismicWave(n,seismicSlope);
 
-    int r = (packedRGB >> 16) & 255;
-    int g = (packedRGB >> 8) & 255;
-    int b = packedRGB & 255;
-    vec3 tint = vec3(float(r), float(g), float(b)) * (1.0 / 255.0);
-
+    // All RGB24 integers are exact in float32. Adding 0.5 can round up a channel.
+    int rgb = int(data.y);
+    vec3 tint = vec3((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)/255.0;
+    fragColor = vertexColor.rgb*tint*(0.89+0.19*variant.y);
+    fragUV = contact ? vertexPosition.xz : vertexTexCoord2;
+    fragSeat = contact ? (1.0-smoothstep(100.0,484.0,d2)) : vertexPosition.y;
+    material = contact ? -1-u_contactType : int(vertexTexCoord.x);
     fragPosition = world;
-    fragNormal = wn * inversesqrt(max(dot(wn, wn), 1e-8));
-    fragColor = vec4(vertexColor.rgb * tint, 0.0);
-    fragHeight = 0.0;
-    fragTexCoord = vertexTexCoord2;
-
-    if (dot(toCam, toCam) <= 36.5 * 36.5) {
-        vec4 world4 = vec4(world, 1.0);
-        v_lightSpace = u_lightVP * world4;
-        v_staticLightSpace = u_staticLightVP * world4;
-    } else {
-        v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-        v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
-    }
-
-    float warpX = instPos.x + sin(instPos.z * 0.08) * 3.5;
-    float warpZ = instPos.z + cos(instPos.x * 0.07) * 3.2;
-    v_macroPatch = sin(warpX * 0.055 + warpZ * 0.038) * 0.55 +
-                   sin(warpZ * 0.11 - warpX * 0.045 + 1.2) * 0.30 +
-                   sin(warpX * 0.19 + warpZ * 0.15) * 0.15;
-
-    gl_Position = mvp * vec4(world, 1.0);
+    fragNormal = n;
+    gl_Position = mvp * vec4(world,1.0);
 }

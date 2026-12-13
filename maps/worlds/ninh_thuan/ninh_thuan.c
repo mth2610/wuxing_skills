@@ -2,7 +2,6 @@
 #include "assets/maps/ninh_thuan/ninh_thuan_generated_meta.h"
 #include "maps/worlds/ninh_thuan/ninh_thuan_rocks_generated.h"
 #include "core/gfx_quality.h"
-#include "core/granular/granular_sim.h"
 #include "core/resource_manager.h"
 #include "environment/atmosphere.h"
 #include "environment/env_shadow.h"
@@ -49,6 +48,7 @@ static MapSkyDome s_sky = {0};
 static MapWaterSurface s_coastalSea = {0};
 static MapCliffSkirt s_cliff = {0};
 static MapWaterSurface s_oasis = {0};
+static MapDebrisSystem s_debris;
 static MapRockSystem s_rocks = {0};
 static MapFloraSystem s_flora = {0};
 static MapTreeSystem s_trees = {0};
@@ -703,50 +703,32 @@ void InitNinhThuanMap(void)
         s_trees = MapProp_CreateTreeSystem(s_ntTrees, treeCount, &s_ground, kMapCenter, fminf(150.0f * s_scaleXZ, 210.0f));
     }
 
-    // Seed interactive arid granular debris bed (warm loess & gravel only, no black twig specks)
-#ifndef __ANDROID__
-    {
-        enum { NINH_THUAN_BED_CAP = 1200 };
-        GranularGrainState *bedGrains = (GranularGrainState *)MemAlloc((size_t)NINH_THUAN_BED_CAP * sizeof(GranularGrainState));
-        if (bedGrains)
-        {
-            static const uint32_t kAridMats[2] = {
-                GRANULAR_MAT_LOESS_SOIL,
-                GRANULAR_MAT_COARSE_GRAVEL
-            };
-            float bedMinX = (s_scaleXZ > 1.5f) ? fmaxf(22.0f, s_floraWindowCenter.x - 110.0f) : 22.0f;
-            float bedMaxX = (s_scaleXZ > 1.5f) ? fminf(MAP_WIDTH - 22.0f, s_floraWindowCenter.x + 110.0f) : (MAP_WIDTH - 22.0f);
-            float bedMinZ = (s_scaleXZ > 1.5f) ? fmaxf(22.0f, s_floraWindowCenter.z - 110.0f) : 22.0f;
-            float bedMaxZ = (s_scaleXZ > 1.5f) ? fminf(MAP_DEPTH - 22.0f, s_floraWindowCenter.z + 110.0f) : (MAP_DEPTH - 22.0f);
-            int count = 0;
-            for (int i = 0; i < NINH_THUAN_BED_CAP * 2 && count < NINH_THUAN_BED_CAP; i++)
-            {
-                unsigned int h = (unsigned int)i * 747796405u + 2891336453u;
-                float u0 = (float)((h ^ (h >> 15)) & 0xFFFFu) / 65536.0f;
-                float u1 = (float)(((h * 1664525u + 1013904223u) >> 16) & 0xFFFFu) / 65536.0f;
-                float u2 = (float)(((h * 22695477u + 1u) >> 16) & 0xFFFFu) / 65536.0f;
-                float wx = bedMinX + u0 * (bedMaxX - bedMinX);
-                float wz = bedMinZ + u1 * (bedMaxZ - bedMinZ);
-                Vector3 gPos = {0}, gNorm = {0};
-                if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, wx, wz, &gPos, &gNorm) &&
-                    gNorm.y >= 0.72f && gPos.y > seaY + 0.25f)
-                {
-                    gPos.y += 0.012f;
-                    bedGrains[count++] = (GranularGrainState){
-                        .position = gPos,
-                        .velocity = {0.0f, 0.0f, 0.0f},
-                        .radius = 0.018f + 0.010f * u2,
-                        .lifetime = 999.0f,
-                        .seed = u2,
-                        .materialId = kAridMats[(int)(u2 * 2.0f) & 1]
-                    };
-                }
-            }
-            GranularSim_SeedMapBedFromGrains(bedGrains, count);
-            MemFree(bedGrains);
+    // Warm loess and gravel only. Scatter over the island, including areas
+    // reached after leaving the initial Open World vegetation window.
+    const int capacity = s_scaleXZ > 1.5f ? 3800 : 1500;
+    MapDebrisPlacement *items = MemAlloc(capacity*sizeof(*items));
+    if (items) {
+        int count = 0;
+        for (int i = 0; i < capacity*2 && count < capacity; ++i) {
+            unsigned int h = (unsigned int)i * 747796405u + 2891336453u;
+            float u = ((h ^ (h >> 15)) & 0xFFFFu) / 65536.0f;
+            float v = ((h * 1664525u + 1013904223u) >> 16) / 65536.0f;
+            float grain = ((h * 22695477u + 1u) >> 16) / 65536.0f;
+            float x = 22 + u*(MAP_WIDTH-44), z = 22 + v*(MAP_DEPTH-44);
+            Vector3 p, n;
+            if (!MapProp_SampleGroundSurface(&s_ground,kMapCenter,x,z,&p,&n) ||
+                n.y < 0.72f || p.y < seaY + 0.25f) continue;
+            items[count++] = (MapDebrisPlacement){
+                .position = p, .rotationDeg = 360*u, .type = MAP_DEBRIS_PEBBLE,
+                .scale = 0.57f + grain*1.10f,
+                .color = ColorLerp((Color){186,139,90,255},(Color){125,88,61,255},grain)};
         }
+        s_debris = MapProp_CreateDebrisSystemEx(items,count,(MapDebrisConfig){
+            .ground = &s_ground, .worldCenter = kMapCenter, .dem = &s_dem,
+            .style = MAP_DEBRIS_ARID, .scatterChips = true, .drawDistance = 75});
+        MapProp_EnableDebrisInteraction(&s_debris);
+        MemFree(items);
     }
-#endif
 
     s_ready = true;
     MapManager_SetMotionObstacleQuery(NinhThuanMotionObstacles);
@@ -772,6 +754,7 @@ void DrawNinhThuanMap(void)
         MapProp_DrawRockSystem(&s_rocks, false);
     if (!(s_skipMask & MAP_SKIP_GROUND))
         MapProp_DrawGround(&s_ground, kMapCenter);
+    MapProp_DrawDebrisSystem(&s_debris, camera.position);
     if (!(s_skipMask & MAP_SKIP_CLIFF))
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_FLORA))
@@ -854,7 +837,7 @@ void UnloadNinhThuanMap(void)
     MapProp_UnloadWaterSurface(&s_coastalSea);
     MapProp_UnloadFloraSystem(&s_flora);
     MapProp_UnloadTreeSystem(&s_trees);
-    GranularSim_ClearMapBed();
+    MapProp_UnloadDebrisSystem(&s_debris);
     s_shelterCount=-1;s_shelterItems=NULL;
     MapProp_UnloadRockSystem(&s_rocks);
     if (s_cliff.ready)

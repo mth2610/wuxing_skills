@@ -231,17 +231,11 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
     - **Open World Focal-Graded Distribution (`MapMeadowDistribution`, `MapFloraMeadowConfig`, `MapFlora_GenerateOpenWorldFlowerClusters`)**: Supports `focalPoints[4]`, `focalCount`, `focalCoreRadius`, `focalOuterRadius`, and `focalOuterFloor` to smoothly grade meadow/shrub density around gameplay hubs without reservoir eviction thinning (`LANDMINES.md` §135), and optional `MapFlora_GenerateOpenWorldFlowerClusters` supports explicit rings for authored beds. The standard islands derive their flowers from accepted grass roots.
    - **Biome Grass Growth Forms (`MapMeadowGrowthForm`) & Desert/Volcanic/Metallic Wildflowers (`MapFlowerSpeciesVariant` 9–12)**: `MAP_MEADOW_GROWTH_XERIC_TUSSOCK` (spiny desert bunchgrass), `MAP_MEADOW_GROWTH_ALPINE_MAT` (prostrate frost-rimmed sedge), `MAP_MEADOW_GROWTH_METALLIC_SEDGE` (mineral lancet blades), plus `MAP_FLOWER_SPECIES_SA_LIEN` (9), `MAP_FLOWER_SPECIES_HOANG_THU` (10), `MAP_FLOWER_SPECIES_HOA_LIEN` (11), and `MAP_FLOWER_SPECIES_KIM_NGAN` (12) using a unified shared flower instance atlas (`u_instanceBaseOffset`).
 
-2. **MapDebrisSystem** (3D Physical Debris + Macro Ground Debris Albedo Modulation):
-   - Macro Albedo Debris Modulation (`u_groundDebris`, slot 9 in `ground_splat.fs`):
-     - R: Russet/amber fallen leaf litter
-     - G: Stony scree gravel grit
-     - B: Weathered fallen twigs
-     - A: Velvety jade green moss
-     - Bound via `MapProp_SetGroundDebrisMap(&ground, "path/to/debris_map.png")`.
-   - 3D Physical Debris Instances (`MapProp_CreateDebrisSystem`):
-     - Procedural meshes for curved fallen autumn leaves (`MAP_DEBRIS_LEAF`), rounded/faceted pebbles (`MAP_DEBRIS_PEBBLE`), and branching twigs (`MAP_DEBRIS_TWIG`).
-     - Rendered with `prop_lit` PBR shading and distance-culling.
-     - `MapProp_DrawDebrisSystem(&s_debris, camera.position)`, `MapProp_UnloadDebrisSystem(&s_debris)`.
+2. **MapDebrisSystem** (ground masks and physical debris)
+   - `MapProp_SetGroundDebrisMap` binds the macro mask on slot 9 (`map_props_ground.inl`). In `ground_splat.fs`, G is scree and B is rock contact. R/A hold litter/moss, laterite/hardpan, volcanic heat/crust, frost/ice or gold/silver according to biome.
+   - `MapProp_CreateDebrisSystemEx(items, count, config)` accepts a DEM ground and centre or a `sampleSurface` callback. Set `scaleXZ` for unscaled baked coordinates. The toolkit keeps sizes in metres, seats each optional chip separately, skips misses and steep slopes, and rejects submerged points when `dem` is provided. White and unset colours select the seeded palette. The original `MapProp_CreateDebrisSystem` remains available (`map_props_debris.inl`).
+   - `debris_instanced.vs` reads two RGBA32F texels per item carrying XYZ/yaw and scale/RGB24/normal XZ. `debris.fs` shades leaf, stone, wood and moss independently of grass.
+   - For a desktop interactive bed, call `MapProp_EnableDebrisInteraction(&system)` after storing the system at its final address. Keep it there until `MapProp_UnloadDebrisSystem`. Waking grains leave the resting draw. Android keeps static geometry. Draw with `MapProp_DrawDebrisSystem(&system, camera.position)`. Use `WUXING_MAP_SKIP=debris` at creation to isolate the 3D layer (`map_props_debris.inl`).
 
 3. **Ground Material Distribution Pipeline (`maps/pipeline/dem_pipeline.py`)**:
    - Automated workflow transforming raw DEM geotiffs into:
@@ -1209,6 +1203,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-13 | Codex | Ground masks and shared debris | `map_props_debris.inl`, `debris_instanced.vs`, `debris.fs`, `ground_splat.fs`, `map_props_ground.inl` | Ground-truth |
 | 2026-12-13 | Codex | Shared terrain sampling, material coverage, relief and fixed views | `terrain_layers.glsl`, `terrain_surface.glsl`, `terrain_relief.glsl`, `map_props_ground.inl`, `bai_dau_village.fs`, `scripts/capture_bai_dau.sh` | Ground-truth |
 | 2026-12-12 | Codex | Shared island flora, rooted wildflowers, biome colours and shadow geometry | `map_props_island_flora.inl`, `map_props_wildflowers.inl`, `meadow_palette.glsl`, `meadow_bend.glsl`, `flower_geometry.glsl` | Ground-truth |
 | 2026-12-12 | Codex | Shared grass placement, root coverage and habitat | `map_props_flora.inl`, `map_props_meadow.inl`, `map_ecology.c`, `meadow_palette.glsl` | Ground-truth |

@@ -178,6 +178,15 @@ GranularSimStats GranularSim_GetStats(void);
 // nearby items wake and promote into the live DEM pool when MotionFields/skills pass over.
 void GranularSim_ClearMapBed(void);
 int  GranularSim_SeedMapBedFromGrains(const GranularGrainState *grains, int count);
+// With onWake set, the map draws sleepers and their shadows. The callback runs
+// synchronously after promotion, with borrowed indices into the original input
+// array. Only the first returned-count entries participate, capped at
+// GRANULAR_MAP_BED_MAX. Clear the bed before freeing ctx. Clear, shutdown and
+// successful reseeding detach the previous callback. Reset keeps it attached.
+// Passing NULL for onWake restores the default core-rendered bed.
+typedef void (*GranularBedWakeFn)(void *ctx, const int *indices, int count);
+int  GranularSim_SeedExternalMapBed(const GranularGrainState *grains, int count,
+                                    GranularBedWakeFn onWake, void *ctx);
 int  GranularSim_SeedMapBed(Vector3 center, float radius, int count,
                             const GranularMaterialId *mats, int matCount,
                             unsigned int seed);

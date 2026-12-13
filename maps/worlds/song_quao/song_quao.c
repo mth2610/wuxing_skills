@@ -9,7 +9,6 @@
 #include "post_process/color_grade_lut.h"
 #include "post_process/post_fx.h"
 #include "maps/map_manager.h"
-#include "core/granular/granular_sim.h"
 #include "core/resource_manager.h"
 #include "environment/volumetric/volumetric_fog.h"
 #include "environment/wind/wind_system.h"
@@ -70,6 +69,7 @@ static Vector3 s_staticShadowCenter = {-9999.0f, 0.0f, -9999.0f};
 // --- Map Scenery & Scaffolding ---
 static MapDemIsland s_dem;
 static MapGroundSurface s_ground;
+static MapDebrisSystem s_debris;
 static MapRockSystem s_rocks;
 static MapFloraSystem s_flora;
 static MapSkyDome s_sky;
@@ -1073,90 +1073,38 @@ void InitSongQuaoMap(void)
     BuildRocks();
     UpdateSongQuaoWaterObstacles(kMapCenter);
 
-    // Draw small 3D pebbles/twigs around camera focus (< 28m)
-    // Supplement static debris with dynamic riverbank pebbles and river chips along the stream banks
-    int totalDebrisCapacity = SONG_QUAO_DEBRIS_ITEM_COUNT + 1600;
-    MapDebrisPlacement *allDebris = (MapDebrisPlacement *)MemAlloc((size_t)totalDebrisCapacity * sizeof(MapDebrisPlacement));
-    if (allDebris)
-    {
-        memcpy(allDebris, SONG_QUAO_DEBRIS_ITEMS, SONG_QUAO_DEBRIS_ITEM_COUNT * sizeof(MapDebrisPlacement));
-        int debrisCount = SONG_QUAO_DEBRIS_ITEM_COUNT;
-
-        for (float rz = 20.0f; rz < 270.0f; rz += 0.82f)
-        {
-            for (float rx = 30.0f; rx < 170.0f; rx += 0.82f)
-            {
-                if (debrisCount >= totalDebrisCapacity)
-                    break;
-                float jx = rx + sinf(rz * 3.7f + rx * 1.9f) * 0.38f;
-                float jz = rz + cosf(rx * 2.3f - rz * 2.1f) * 0.38f;
-                float signedShore = SongQuaoSampleSignedShore(jx, jz);
-                if (signedShore >= -0.12f && signedShore <= 0.55f)
-                {
-                    Vector3 gPos, gNorm;
-                    if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, jx, jz, &gPos, &gNorm))
-                    {
-                        if (gNorm.y >= 0.62f && gPos.y >= -0.85f)
-                        {
-                            float pScale = 0.65f + 0.60f * (0.5f + 0.5f * sinf(jx * 7.1f + jz * 5.3f));
-                            float pRot = (float)fmodf((jx * 137.0f + jz * 83.0f), 360.0f);
-                            allDebris[debrisCount++] = (MapDebrisPlacement){
-                                .position = gPos,
-                                .rotationDeg = pRot,
-                                .scale = pScale,
-                                .color = (Color){255, 255, 255, 255},
-                                .type = MAP_DEBRIS_PEBBLE};
-                        }
-                    }
-                }
+    // Both the placement bake and the shore distances use source-map metres.
+    // Scale the lookup coordinates here and the accepted anchors once in the toolkit.
+    const int capacity = SONG_QUAO_DEBRIS_ITEM_COUNT + 1600;
+    MapDebrisPlacement *items = MemAlloc(capacity*sizeof(*items));
+    if (items) {
+        int count = SONG_QUAO_DEBRIS_ITEM_COUNT;
+        memcpy(items, SONG_QUAO_DEBRIS_ITEMS, count*sizeof(*items));
+        // Keep the original fresh-leaf fraction when a resting leaf wakes.
+        for (int i = 0; i < count; i += 3)
+            if (items[i].type == MAP_DEBRIS_LEAF)
+                items[i].color = (Color){118,142,66,255};
+        for (float z = 20; z < SONG_QUAO_MAP_DEPTH-30 && count < capacity; z += 0.82f) {
+            for (float x = 30; x < SONG_QUAO_MAP_WIDTH-18 && count < capacity; x += 0.82f) {
+                float px = x + sinf(z*3.7f+x*1.9f)*0.38f;
+                float pz = z + cosf(x*2.3f-z*2.1f)*0.38f;
+                float shore = SongQuaoSampleSignedShore(px*s_scaleXZ,pz*s_scaleXZ);
+                if (shore < -0.12f || shore > 0.55f) continue;
+                Vector3 pos;
+                if (!MapProp_SampleGroundSurface(&s_ground,kMapCenter,px*s_scaleXZ,pz*s_scaleXZ,&pos,NULL) ||
+                    pos.y < -0.85f*s_scaleY) continue;
+                items[count++] = (MapDebrisPlacement){
+                    .position = {px,0,pz}, .rotationDeg = fmodf(px*137+pz*83,360),
+                    .scale = 1.05f + 0.54f*sinf(px*7.1f+pz*5.3f), .type = MAP_DEBRIS_PEBBLE};
             }
         }
         TraceLog(LOG_INFO, "SONG_QUAO_RIVER_PEBBLES: added=%d total=%d capacity=%d",
-                 debrisCount - SONG_QUAO_DEBRIS_ITEM_COUNT, debrisCount, totalDebrisCapacity);
-
-        int grainCap = debrisCount < GRANULAR_MAP_BED_MAX ? debrisCount : GRANULAR_MAP_BED_MAX;
-        GranularGrainState *bedGrains = (GranularGrainState *)MemAlloc((size_t)grainCap * sizeof(GranularGrainState));
-        if (bedGrains)
-        {
-            for (int i = 0; i < grainCap; i++)
-            {
-                const MapDebrisPlacement *d = &allDebris[i];
-                Vector3 pos = d->position;
-                Vector3 norm = {0.0f, 1.0f, 0.0f};
-                if (MapProp_SampleGroundSurface(&s_ground, kMapCenter, pos.x, pos.z, &pos, &norm))
-                {
-                    pos.y += 0.014f;
-                }
-                uint32_t mId = GRANULAR_MAT_COARSE_GRAVEL;
-                if (d->type == MAP_DEBRIS_LEAF)
-                {
-                    mId = ((i % 3) == 0) ? GRANULAR_MAT_FRESH_LEAF : GRANULAR_MAT_DRY_LEAF;
-                }
-                else if (d->type == MAP_DEBRIS_TWIG)
-                {
-                    mId = GRANULAR_MAT_DRY_TWIG;
-                }
-                float seed = fmodf(fabsf(d->rotationDeg) / 360.0f + (float)(i % 97) * 0.0103f, 1.0f);
-                bedGrains[i] = (GranularGrainState){
-                    .position = pos,
-                    .velocity = {0.0f, 0.0f, 0.0f},
-                    .radius = fmaxf(0.018f, 0.024f * d->scale),
-                    .lifetime = 999.0f,
-                    .seed = seed,
-                    .materialId = mId};
-            }
-#ifndef __ANDROID__
-            GranularSim_SeedMapBedFromGrains(bedGrains, grainCap);
-#endif
-            MemFree(bedGrains);
-        }
-        MemFree(allDebris);
-    }
-    else
-    {
-#ifndef __ANDROID__
-        GranularSim_SeedMapBed(kMapCenter, 32.0f, 1500, NULL, 0, 101u);
-#endif
+                 count - SONG_QUAO_DEBRIS_ITEM_COUNT, count, capacity);
+        s_debris = MapProp_CreateDebrisSystemEx(items,count,(MapDebrisConfig){
+            .ground = &s_ground, .worldCenter = kMapCenter, .dem = &s_dem, .scaleXZ = s_scaleXZ,
+            .style = MAP_DEBRIS_RIVER, .scatterChips = true, .drawDistance = 75});
+        MapProp_EnableDebrisInteraction(&s_debris);
+        MemFree(items);
     }
 
     const char *ecologyMode = getenv("WUXING_SONGQUAO_ECOLOGY");
@@ -1313,6 +1261,7 @@ void DrawSongQuaoMap(void)
         MapProp_DrawRockSystem(&s_rocks, false);
     if (!(s_skipMask & MAP_SKIP_GROUND))
         MapProp_DrawGround(&s_ground, kMapCenter);
+    MapProp_DrawDebrisSystem(&s_debris, camera.position);
     if (!(s_skipMask & MAP_SKIP_CLIFF))
         MapProp_DrawCliffSkirt(&s_cliff, camera);
     if (!(s_skipMask & MAP_SKIP_FLORA))
@@ -1363,7 +1312,7 @@ void UnloadSongQuaoMap(void)
 
     MapProp_UnloadWaterSurface(&s_river);
     MapProp_UnloadFloraSystem(&s_flora);
-    GranularSim_ClearMapBed();
+    MapProp_UnloadDebrisSystem(&s_debris);
     MapProp_UnloadRockSystem(&s_rocks);
     if (s_cliff.ready)
         MapProp_UnloadCliffSkirt(&s_cliff);

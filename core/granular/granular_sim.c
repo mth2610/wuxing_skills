@@ -53,6 +53,8 @@ static unsigned char s_bedAwake[GRANULAR_MAP_BED_MAX];
 static int s_bedNext[GRANULAR_MAP_BED_MAX];
 static int s_bedCellHead[GRANULAR_BED_GRID_DIM * GRANULAR_BED_GRID_DIM];
 static int s_mapBedCount = 0;
+static GranularBedWakeFn s_bedWake = NULL;
+static void *s_bedWakeCtx = NULL;
 static float s_bedMinX = -20.0f, s_bedMinZ = -20.0f, s_bedCellSpan = 1.25f;
 
 static float GranularSim_Hash01(unsigned int x)
@@ -780,7 +782,7 @@ static void GranularSim_DrawCpuFallback(Camera3D camera, const GranularMaterialP
 void GranularSim_DrawBody(Camera3D camera)
 {
     int active = GranularSim_GetActiveCount();
-    if (active <= 0 && s_mapBedCount <= 0) return;
+    if (active <= 0 && (s_mapBedCount <= 0 || s_bedWake)) return;
 
     const GranularMaterialProfile *mat = GranularSim_GetMaterialProfile(s_activeMatId);
     VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, true);
@@ -805,6 +807,8 @@ void GranularSim_DrawShadowPass(void)
 void GranularSim_ClearMapBed(void)
 {
     s_mapBedCount = 0;
+    s_bedWake = NULL;
+    s_bedWakeCtx = NULL;
     for (int i = 0; i < GRANULAR_BED_GRID_DIM * GRANULAR_BED_GRID_DIM; i++) {
         s_bedCellHead[i] = -1;
     }
@@ -819,6 +823,12 @@ int GranularSim_GetMapBedCount(void)
 }
 
 int GranularSim_SeedMapBedFromGrains(const GranularGrainState *grains, int count)
+{
+    return GranularSim_SeedExternalMapBed(grains, count, NULL, NULL);
+}
+
+int GranularSim_SeedExternalMapBed(const GranularGrainState *grains, int count,
+                                   GranularBedWakeFn onWake, void *ctx)
 {
     if (!s_granularInit) GranularSim_Init();
     if (!grains || count <= 0) {
@@ -869,8 +879,12 @@ int GranularSim_SeedMapBedFromGrains(const GranularGrainState *grains, int count
     }
 
     s_mapBedCount = count;
+    s_bedWake = onWake;
+    s_bedWakeCtx = onWake ? ctx : NULL;
     if (s_usingGpu && GranularGpu_IsAvailable()) {
-        GranularGpu_UploadBed(s_mapBed, s_mapBedCount);
+        // The bed SSBO drives both the visible pass and the shadow pass.
+        if (onWake) GranularGpu_ClearBed();
+        else GranularGpu_UploadBed(s_mapBed, s_mapBedCount);
     }
     return count;
 }
@@ -982,7 +996,10 @@ int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
     if(accepted<0) accepted=0;
     if(accepted>wokenCount) accepted=wokenCount;
     for(int i=0;i<accepted;i++) s_bedAwake[wokenIdx[i]]=1;
-    if(accepted>0 && s_usingGpu && GranularGpu_IsAvailable()) GranularGpu_HideBedIndices(wokenIdx,accepted);
+    if (accepted > 0) {
+        if (s_bedWake) s_bedWake(s_bedWakeCtx, wokenIdx, accepted);
+        else if (s_usingGpu && GranularGpu_IsAvailable()) GranularGpu_HideBedIndices(wokenIdx, accepted);
+    }
     return accepted;
 }
 

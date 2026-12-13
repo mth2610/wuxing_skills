@@ -48,6 +48,7 @@ def test_landscape_links():
                              ("shrub_instanced", "shrub_foliage"),
                              ("nature_lit", "nature_lit"),
                              ("nature_lit", "nature_opaque"),
+                             ("debris_instanced", "debris"),
                              ("nature_lit_parametric_gl", "nature_opaque"),
                              ("nature_shadow_parametric", "nature_shadow"),
                              ("flower_parametric", "flower_parametric"),

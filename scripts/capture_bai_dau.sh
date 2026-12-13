@@ -47,6 +47,8 @@ if [[ " $filter " == *" terrain "* ]]; then
 fi
 capture trail 1 84,2.6,60 89,0.55,60
 capture ford 1 -24,2.6,-44 -28,0.45,-47
+capture gravel 1 -25,1.24,-45 -26.4,0.12,-46.5
+capture litter 1 -22.8,1.55,-41 -24.6,0.42,-42.5
 capture dinh 1 31,7,-5 17,2,-18
 capture road 1 78,6,61 94,1,60
 capture river 1 -52,4,-17 -69,1,-29
@@ -142,3 +144,30 @@ NINH_THUAN 151,1,221 156,4.2,227
 SONG_QUAO 94,5.6,150 99,9.1,156
 VIEWS
 done
+
+# Inspect deposits close to the ground. Use WUXING_MAP_SKIP=debris with
+# the same filter for a terrain-only control, leaving the vegetation intact.
+while read -r map target eye; do
+    name="detail_$map"
+    if [[ " $filter " != *" debris "* && " $filter " != *" $name "* ]]; then continue; fi
+    printf 'Debris %s\n' "$map"
+    WUXING_MAP_SCALE=moba ./build/wuxing --map "$map" --render-vfx 999 \
+      --warmup 40 --size 1280,720 --origin "$target" --eye "$eye" --target "$target" \
+      --out "$out/$name.png" >"$out/$name.log" 2>&1
+    grep -q "CAPTURE: map=$map " "$out/$name.log"
+    grep -q "CAPTURE: visible=0 render=1280x720 quality=$WUXING_GFX_QUALITY" "$out/$name.log"
+    grep -q 'simulation_frame=40' "$out/$name.log"
+    if [[ "${WUXING_MAP_SKIP:-}" == *debris* ]]; then
+        if grep -q 'MAP_DEBRIS:' "$out/$name.log"; then exit 1; fi
+    else
+        grep -Eq 'MAP_DEBRIS: .*stones=[1-9]' "$out/$name.log"
+        grep -q 'maps/toolkit/shaders/debris.fs' "$out/$name.log"
+    fi
+    if grep -E '^ERROR:|^WARNING: SHADER:' "$out/$name.log"; then exit 1; fi
+done <<'VIEWS'
+MAU_SON 79.63,15.89,56.47 80.25,17.54,58.16
+LY_SON 126.66,4.94,95.19 128.21,6.59,94.28
+PHU_QUOC 161.3,4.57,154.7 162.8,6.95,156.3
+NINH_THUAN 138.64,0.45,215.04 139.4,1.62,216.8
+SONG_QUAO 108.68,2.99,147.68 109.5,4.35,148.7
+VIEWS

@@ -11,285 +11,123 @@
 #define PI 3.14159265358979323846f
 #endif
 
-// Helper: build a procedural 3D leaf blade mesh (single-sided 6 triangles; rendered with backface culling off)
-static Mesh Debris_BuildLeafMesh(void)
-{
-    Mesh mesh = Nature_AllocMesh(18); // 6 triangles * 3 vertices (no duplicate coplanar Z-fighting tris)
-    if (!mesh.vertices)
-        return mesh;
+#include "maps/toolkit/map_debris_mesh.inl"
+#ifndef __ANDROID__
+#include "core/granular/granular_sim.h"
+#endif
 
-    Vector3 pts[7] = {
-        {0.0f, 0.002f, -0.06f},     // 0: base stem
-        {-0.038f, 0.008f, -0.015f}, // 1: left margin
-        {0.038f, 0.008f, -0.015f},  // 2: right margin
-        {0.0f, 0.014f, 0.005f},     // 3: raised center spine
-        {-0.032f, 0.009f, 0.035f},  // 4: left upper
-        {0.032f, 0.009f, 0.035f},   // 5: right upper
-        {0.0f, 0.003f, 0.075f},     // 6: leaf apex tip
+static float Debris_Random(uint32_t key)
+{
+    key ^= key >> 16;
+    key *= 0x7feb352du;
+    key ^= key >> 15;
+    key *= 0x846ca68bu;
+    return (float)((key ^ (key >> 16)) >> 8) * (1.0f / 16777216.0f);
+}
+
+static uint32_t Debris_Key(MapDebrisPlacement p)
+{
+    uint32_t x, z;
+    memcpy(&x, &p.position.x, sizeof(x));
+    memcpy(&z, &p.position.z, sizeof(z));
+    return x * 0x9e3779b9u ^ z * 0x85ebca6bu ^ p.type;
+}
+
+static Color Debris_Palette(int type, float variation)
+{
+    static const Color palette[][2] = {
+        {{119,73,39,255}, {212,166,78,255}},
+        {{94,91,85,255}, {178,166,143,255}},
+        {{81,55,39,255}, {143,106,69,255}},
+        {{63,80,43,255}, {124,140,70,255}},
     };
-
-    static const int triIndices[6][3] = {
-        {0, 1, 3}, {0, 3, 2}, {1, 4, 3}, {2, 3, 5}, {4, 6, 3}, {3, 6, 5}};
-
-    int cursor = 0;
-    for (int t = 0; t < 6; t++)
-    {
-        int i0 = triIndices[t][0];
-        int i1 = triIndices[t][1];
-        int i2 = triIndices[t][2];
-        Vector3 v0 = pts[i0], v1 = pts[i1], v2 = pts[i2];
-        Vector3 fn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(v1, v0), Vector3Subtract(v2, v0)));
-        if (fn.y < 0.0f)
-            fn = Vector3Negate(fn);
-
-        Vector3 tri[3] = {v0, v1, v2};
-        for (int k = 0; k < 3; k++)
-        {
-            // heightMask = 0.0f so nature_lit.vs skips per-vertex wind/interaction bending on grounded debris
-            Nature_SetVertex(&mesh, cursor, tri[k], fn, 0.0f, 0.0f, WHITE);
-            Nature_SetUv2(&mesh, cursor, tri[k].x * (1.0f / 0.04f), 0.5f);
-            cursor++;
-        }
-    }
-    return mesh;
+    return ColorLerp(palette[type][0], palette[type][1], variation);
 }
 
-// Helper: build a procedural 3D pebble stone mesh (closed 12-triangle convex hull)
-static Mesh Debris_BuildPebbleMesh(void)
+static bool Debris_Seat(MapDebrisPlacement *p, Vector2 *normalXZ, MapDebrisConfig cfg)
 {
-    Mesh mesh = Nature_AllocMesh(36); // 12 triangles * 3 vertices
-    if (!mesh.vertices)
-        return mesh;
-
-    Vector3 apex = {0.0f, 0.024f, 0.0f};
-    Vector3 base = {0.0f, 0.002f, 0.0f};
-    Vector3 rim[6];
-    for (int i = 0; i < 6; i++)
-    {
-        float a = (float)i * 1.04719755f;
-        float r = 0.045f * (0.85f + 0.15f * sinf(a * 2.0f + 0.5f));
-        float sinA, cosA;
-        Nature_FastSinCos(a, &sinA, &cosA);
-        rim[i] = (Vector3){cosA * r, 0.010f, sinA * r * 0.75f};
+    Vector3 point = p->position, n = {0,1,0};
+    if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z) ||
+        !isfinite(p->rotationDeg) || !isfinite(p->scale) || p->scale <= 0) return false;
+    if (cfg.sampleSurface) {
+        if (!cfg.sampleSurface(point.x,point.z,&point,&n)) return false;
+    } else if (cfg.ground) {
+        if (!MapProp_SampleGroundSurface(cfg.ground,cfg.worldCenter,point.x,point.z,&point,&n)) return false;
+        // The habitat query returns a smooth normal. Fit the support plane
+        // over the actual footprint, including either side of a mesh diagonal.
+        float r = 0.036f * p->scale;
+        Vector3 a,b,c,d;
+        if (!MapProp_SampleGroundSurface(cfg.ground,cfg.worldCenter,point.x-r,point.z,&a,NULL) ||
+            !MapProp_SampleGroundSurface(cfg.ground,cfg.worldCenter,point.x+r,point.z,&b,NULL) ||
+            !MapProp_SampleGroundSurface(cfg.ground,cfg.worldCenter,point.x,point.z-r,&c,NULL) ||
+            !MapProp_SampleGroundSurface(cfg.ground,cfg.worldCenter,point.x,point.z+r,&d,NULL)) return false;
+        n = (Vector3){a.y-b.y, 2*r, c.y-d.y};
     }
-
-    int cursor = 0;
-    // Top dome (6 CCW triangles viewed from above)
-    for (int i = 0; i < 6; i++)
-    {
-        int next = (i + 1) % 6;
-        Vector3 fn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(rim[next], apex), Vector3Subtract(rim[i], apex)));
-        if (fn.y < 0.0f)
-            fn = Vector3Negate(fn);
-        Vector3 tri[3] = {apex, rim[next], rim[i]};
-        for (int k = 0; k < 3; k++)
-        {
-            Nature_SetVertex(&mesh, cursor, tri[k], fn, 0.0f, 0.0f, WHITE);
-            Nature_SetUv2(&mesh, cursor, tri[k].x * 20.0f, 0.5f);
-            cursor++;
-        }
-    }
-    // Bottom skirt (6 triangles)
-    for (int i = 0; i < 6; i++)
-    {
-        int next = (i + 1) % 6;
-        Vector3 fn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(rim[i], base), Vector3Subtract(rim[next], base)));
-        if (fn.y > 0.0f)
-            fn = Vector3Negate(fn);
-        Vector3 tri[3] = {base, rim[i], rim[next]};
-        for (int k = 0; k < 3; k++)
-        {
-            Nature_SetVertex(&mesh, cursor, tri[k], fn, 0.0f, 0.0f, WHITE);
-            Nature_SetUv2(&mesh, cursor, tri[k].x * 20.0f, 0.5f);
-            cursor++;
-        }
-    }
-    return mesh;
+    n = Vector3Normalize(n);
+    if (!isfinite(point.y) || !(n.y >= (p->type == MAP_DEBRIS_PEBBLE ? 0.62f : 0.76f))) return false;
+    if (cfg.dem && MapDem_GetWaterInfo(cfg.dem,cfg.ground,point.x,point.z,NULL,NULL)) return false;
+    p->position = point;
+    *normalXZ = (Vector2){n.x,n.z};
+    return true;
 }
 
-// Helper: build a procedural 3D twig / branch mesh (5 triangles; rendered with backface culling off)
-static Mesh Debris_BuildTwigMesh(void)
-{
-    Mesh mesh = Nature_AllocMesh(15); // 5 triangles * 3 vertices (no duplicate coplanar underside tris)
-    if (!mesh.vertices)
-        return mesh;
-
-    Vector3 p0 = {-0.09f, 0.003f, -0.015f};
-    Vector3 p1 = {0.00f, 0.008f, 0.010f};
-    Vector3 p2 = {0.08f, 0.004f, -0.010f};
-    Vector3 pF = {0.04f, 0.009f, 0.045f};
-
-    float w = 0.006f;
-    Vector3 n01 = Vector3Normalize((Vector3){-(p1.z - p0.z), 0.0f, p1.x - p0.x});
-    Vector3 n12 = Vector3Normalize((Vector3){-(p2.z - p1.z), 0.0f, p2.x - p1.x});
-
-    Vector3 v0L = Vector3Add(p0, Vector3Scale(n01, w));
-    Vector3 v0R = Vector3Subtract(p0, Vector3Scale(n01, w));
-    Vector3 v1L = Vector3Add(p1, Vector3Scale(n01, w * 0.85f));
-    Vector3 v1R = Vector3Subtract(p1, Vector3Scale(n01, w * 0.85f));
-    Vector3 v2L = Vector3Add(p2, Vector3Scale(n12, w * 0.6f));
-    Vector3 v2R = Vector3Subtract(p2, Vector3Scale(n12, w * 0.6f));
-    Vector3 vFTip = pF;
-
-    int cursor = 0;
-    const Vector3 tris[5][3] = {
-        {v0L, v1L, v1R},
-        {v0L, v1R, v0R},
-        {v1L, v2L, v2R},
-        {v1L, v2R, v1R},
-        {v1L, vFTip, v2L}};
-
-    for (int t = 0; t < 5; t++)
-    {
-        Vector3 a = tris[t][0], b = tris[t][1], c = tris[t][2];
-        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(b,a), Vector3Subtract(c,a)));
-        bool flip = n.y < 0.0f;
-        if (flip) n = Vector3Negate(n);
-        for (int k = 0; k < 3; k++)
-        {
-            Vector3 v = tris[t][flip && k != 0 ? 3-k : k];
-            Nature_SetVertex(&mesh, cursor, v, n, 0.0f, 0.0f, WHITE);
-            Nature_SetUv2(&mesh, cursor, v.x * 10.0f, 0.5f);
-            cursor++;
-        }
-    }
-    return mesh;
-}
-
-// Helper: build a low-profile organic moss cushion mesh (6 triangles)
-static Mesh Debris_BuildMossMesh(void)
-{
-    Mesh mesh = Nature_AllocMesh(18);
-    if (!mesh.vertices)
-        return mesh;
-
-    Vector3 apex = {0.0f, 0.012f, 0.0f};
-    Vector3 rim[6];
-    for (int i = 0; i < 6; i++)
-    {
-        float a = (float)i * 1.04719755f;
-        float r = 0.065f * (0.82f + 0.18f * cosf(a * 3.0f));
-        float sinA, cosA;
-        Nature_FastSinCos(a, &sinA, &cosA);
-        rim[i] = (Vector3){cosA * r, 0.002f, sinA * r};
-    }
-
-    int cursor = 0;
-    for (int i = 0; i < 6; i++)
-    {
-        int next = (i + 1) % 6;
-        Vector3 fn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(rim[next], apex), Vector3Subtract(rim[i], apex)));
-        if (fn.y < 0.0f)
-            fn = Vector3Negate(fn);
-        Vector3 tri[3] = {apex, rim[next], rim[i]};
-        for (int k = 0; k < 3; k++)
-        {
-            Nature_SetVertex(&mesh, cursor, tri[k], fn, 0.0f, 0.0f, WHITE);
-            Nature_SetUv2(&mesh, cursor, tri[k].x * 14.0f, 0.35f);
-            cursor++;
-        }
-    }
-    return mesh;
-}
-
-MapDebrisSystem MapProp_CreateDebrisSystem(
-    const MapDebrisPlacement *placements, int count,
+MapDebrisSystem MapProp_CreateDebrisSystem(const MapDebrisPlacement *placements, int count,
     const MapGroundSurface *ground, Vector3 worldCenter, float drawDistance)
 {
+    return MapProp_CreateDebrisSystemEx(placements,count,(MapDebrisConfig){
+        .ground = ground, .worldCenter = worldCenter, .drawDistance = drawDistance});
+}
+
+MapDebrisSystem MapProp_CreateDebrisSystemEx(const MapDebrisPlacement *placements, int count,
+                                           MapDebrisConfig cfg)
+{
     MapDebrisSystem debris = {0};
-    if (!placements || count <= 0 || (size_t)count > UINT_MAX / sizeof(MapDebrisPlacement))
-        return debris;
+    const unsigned int copies = cfg.scatterChips ? 4u : 1u;
+    if (!placements || count <= 0 || (size_t)count > UINT_MAX / sizeof(*placements) / copies ||
+        (MapProp_GetSkipMask() & MAP_SKIP_DEBRIS)) return debris;
 
-    debris.drawDistance = (isfinite(drawDistance) && drawDistance > 5.0f) ? drawDistance : 35.0f;
-    debris.placements = (MapDebrisPlacement *)MemAlloc((size_t)count * sizeof(MapDebrisPlacement));
-    if (!debris.placements)
-        return debris;
-
-    // Group placements by debris type during copy so drawing iterates contiguously per model
+    const unsigned int capacity = count * copies;
+    debris.style = cfg.style;
+    debris.drawDistance = isfinite(cfg.drawDistance) && cfg.drawDistance > 5 ? cfg.drawDistance : 35;
+    debris.placements = MemAlloc(capacity * sizeof(*placements));
+    debris.normalXZ = MemAlloc(capacity * sizeof(Vector2));
+    const float scaleXZ = cfg.scaleXZ > 0 ? cfg.scaleXZ : 1;
     int writeCursor = 0;
-    for (int typePass = 0; typePass < MAP_DEBRIS_TYPE_COUNT; typePass++)
-    {
-        for (int i = 0; i < count; i++)
-        {
-            int itemType = (placements[i].type >= 0 && placements[i].type < MAP_DEBRIS_TYPE_COUNT)
-                               ? (int)placements[i].type
-                               : 0;
-            if (itemType != typePass)
-                continue;
-
-            MapDebrisPlacement p = placements[i];
-            p.type = (MapDebrisType)itemType;
-            if (!isfinite(p.position.x) || !isfinite(p.position.y) ||
-                !isfinite(p.position.z) || !isfinite(p.scale) || p.scale <= 0.0f ||
-                !isfinite(p.rotationDeg)) continue;
-            if (ground && ground->ready)
-            {
-                Vector3 pos, normal;
-                if (MapProp_SampleGroundSurface(ground, worldCenter, p.position.x, p.position.z, &pos, &normal))
-                {
-                    p.position = pos;
-                    p.position.y += 0.012f; // prevent z-fighting with terrain surface
+    if (debris.placements && debris.normalXZ) {
+        for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; t++) {
+            for (int i = 0; i < count; ++i) {
+                MapDebrisPlacement p = placements[i];
+                if (p.type != t) continue;
+                const uint32_t key = Debris_Key(p);
+                p.position.x *= scaleXZ;
+                p.position.z *= scaleXZ;
+                if (!Debris_Seat(&p,&debris.normalXZ[writeCursor],cfg)) continue;
+                if (!p.color.a || (p.color.r == 255 && p.color.g == 255 && p.color.b == 255))
+                    p.color = Debris_Palette(t,Debris_Random(key));
+                debris.placements[writeCursor++] = p;
+                if (!cfg.scatterChips || t != MAP_DEBRIS_PEBBLE) continue;
+                // Loose chips trail an eroding parent. Sample each separately,
+                // so deposits do not bridge a ridge or spill into water.
+                int chips = (int)(4 * Debris_Random(key+1));
+                for (int j = 0; j < chips; ++j) {
+                    MapDebrisPlacement chip = p;
+                    uint32_t h = key + 7*j;
+                    float angle = p.rotationDeg*DEG2RAD + 2.4f*j + Debris_Random(h+2);
+                    float radius = (0.079f + 0.10f*Debris_Random(h+3))*p.scale;
+                    chip.position.x += radius*cosf(angle);
+                    chip.position.z += radius*sinf(angle);
+                    chip.rotationDeg = 360*Debris_Random(h+4);
+                    chip.scale *= 0.21f + 0.32f*Debris_Random(h+5);
+                    if (Debris_Seat(&chip,&debris.normalXZ[writeCursor],cfg))
+                        debris.placements[writeCursor++] = chip;
                 }
             }
-
-            if (!isfinite(p.position.x) || !isfinite(p.position.y) || !isfinite(p.position.z)) continue;
-            switch (p.type)
-            {
-            case MAP_DEBRIS_LEAF:
-            {
-                float hueVar = (float)(((i % 10) * 37) % 10) * 0.1f;
-                p.color = (Color){
-                    (unsigned char)(190.0f + 35.0f * hueVar),
-                    (unsigned char)(95.0f + 35.0f * hueVar),
-                    (unsigned char)(30.0f + 15.0f * hueVar),
-                    255};
-                break;
-            }
-            case MAP_DEBRIS_PEBBLE:
-            {
-                int variant = ((i % 3) * 29) % 3;
-                float shade = (float)(((i % 10) * 31) % 10) * 0.1f;
-                unsigned char val = (unsigned char)(135.0f + 25.0f * shade);
-                if (variant == 0)
-                {
-                    // Warm river silt & sandstone pebble
-                    p.color = (Color){(unsigned char)(val + 14), (unsigned char)(val + 8), (unsigned char)(val - 6), 255};
-                }
-                else if (variant == 1)
-                {
-                    // Dark basalt / shale river chip
-                    p.color = (Color){(unsigned char)(val - 22), (unsigned char)(val - 20), (unsigned char)(val - 18), 255};
-                }
-                else
-                {
-                    // Quartzite & granite river pebble
-                    p.color = (Color){val, val, (unsigned char)(val - 4), 255};
-                }
-                break;
-            }
-            case MAP_DEBRIS_TWIG:
-            {
-                float shade = (float)(((i % 10) * 41) % 10) * 0.1f;
-                p.color = (Color){
-                    (unsigned char)(85.0f + 20.0f * shade),
-                    (unsigned char)(54.0f + 15.0f * shade),
-                    (unsigned char)(36.0f + 10.0f * shade),
-                    255};
-                break;
-            }
-            case MAP_DEBRIS_MOSS:
-            default:
-                p.color = (Color){68, 120, 46, 255};
-                break;
-            }
-
-            debris.placements[writeCursor++] = p;
         }
     }
     debris.placementCount = writeCursor;
-
-    if (writeCursor == 0) {
+    if (!writeCursor) {
         MemFree(debris.placements);
+        MemFree(debris.normalXZ);
         return (MapDebrisSystem){0};
     }
     Shader shader = Nature_GetShader(false);
@@ -300,9 +138,9 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
         Mesh mesh = {0};
         switch (t) {
             case MAP_DEBRIS_LEAF: mesh = Debris_BuildLeafMesh(); break;
-            case MAP_DEBRIS_PEBBLE: mesh = Debris_BuildPebbleMesh(); break;
+            case MAP_DEBRIS_PEBBLE: mesh = Debris_BuildDomeMesh(t); break;
             case MAP_DEBRIS_TWIG: mesh = Debris_BuildTwigMesh(); break;
-            case MAP_DEBRIS_MOSS: mesh = Debris_BuildMossMesh(); break;
+            case MAP_DEBRIS_MOSS: mesh = Debris_BuildDomeMesh(t); break;
         }
         if (!mesh.vertices || mesh.vertexCount <= 0) continue;
         Model model = Nature_ModelFromMesh(mesh, shader);
@@ -334,7 +172,7 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
                 for (int k = 0; k < typeCount; k++)
                 {
                     const MapDebrisPlacement *p = &debris.placements[cursor + k];
-                    float s = p->scale * ((p->type == MAP_DEBRIS_LEAF) ? 1.15f : 1.55f);
+                    float s = p->scale;
                     int packedRGB = ((int)p->color.r << 16) | ((int)p->color.g << 8) | (int)p->color.b;
                     size_t b = (size_t)k * 8u;
                     pixels[b + 0] = p->position.x;
@@ -343,7 +181,8 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
                     pixels[b + 3] = p->rotationDeg * DEG2RAD;
                     pixels[b + 4] = s;
                     pixels[b + 5] = (float)packedRGB;
-                    pixels[b + 6] = pixels[b + 7] = 0.0f;
+                    pixels[b + 6] = debris.normalXZ[cursor + k].x;
+                    pixels[b + 7] = debris.normalXZ[cursor + k].y;
                 }
                 Image instImg = {
                     .data = pixels,
@@ -353,7 +192,7 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
                     .format = PIXELFORMAT_UNCOMPRESSED_R32G32B32A32,
                 };
                 debris.instanceTextures[t] = LoadTextureFromImage(instImg);
-                MemFree(pixels);
+                debris.instanceData[t] = pixels;
                 if (debris.instanceTextures[t].id != 0)
                 {
                     SetTextureFilter(debris.instanceTextures[t], TEXTURE_FILTER_POINT);
@@ -364,10 +203,71 @@ MapDebrisSystem MapProp_CreateDebrisSystem(
         cursor += typeCount;
     }
 
+    debris.contactQuad = Nature_AllocMesh(6);
+    if (debris.contactQuad.vertices) {
+        static const Vector2 corners[] = {{-1,-1},{-1,1},{1,1},{1,1},{1,-1},{-1,-1}};
+        for (int i = 0; i < 6; ++i)
+            Nature_SetVertex(&debris.contactQuad,i,(Vector3){corners[i].x,0,corners[i].y},
+                             (Vector3){0,1,0},-1,0,WHITE);
+        UploadMesh(&debris.contactQuad,false);
+    }
+    TraceLog(LOG_INFO, "MAP_DEBRIS: leaves=%d stones=%d twigs=%d moss=%d style=%d",
+             debris.instanceCounts[0], debris.instanceCounts[1], debris.instanceCounts[2],
+             debris.instanceCounts[3], cfg.style);
     debris.ready = true;
     return debris;
 }
 
+#ifndef __ANDROID__
+// Indices refer to the compact, type-sorted placements. Scale zero removes
+// exactly the grains accepted by the simulation, including in the CPU fallback.
+static void Debris_Wake(void *ctx, const int *indices, int count)
+{
+    MapDebrisSystem *debris = ctx;
+    bool dirty[MAP_DEBRIS_TYPE_COUNT] = {0};
+    for (int i = 0; i < count; ++i) {
+        int k = indices[i];
+        if (k < 0 || k >= debris->placementCount) continue;
+        MapDebrisPlacement *p = &debris->placements[k];
+        p->scale = 0;
+        for (int t = 0; t < p->type; ++t) k -= debris->instanceCounts[t];
+        if (debris->instanceTextures[p->type].id) {
+            debris->instanceData[p->type][8*k+4] = 0;
+            dirty[p->type] = true;
+        }
+    }
+    for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; ++t)
+        if (dirty[t]) UpdateTexture(debris->instanceTextures[t],debris->instanceData[t]);
+}
+#endif
+
+void MapProp_EnableDebrisInteraction(MapDebrisSystem *debris)
+{
+#ifndef __ANDROID__
+    if (!debris || !debris->ready || debris->interactive ||
+        debris->placementCount > GRANULAR_MAP_BED_MAX) return;
+    GranularGrainState *grains = MemAlloc(debris->placementCount * sizeof(*grains));
+    if (!grains) return;
+    for (int i = 0; i < debris->placementCount; ++i) {
+        const MapDebrisPlacement p = debris->placements[i];
+        uint32_t id = GRANULAR_MAT_COARSE_GRAVEL;
+        if (p.type == MAP_DEBRIS_LEAF) id = p.color.g > p.color.r ? GRANULAR_MAT_FRESH_LEAF : GRANULAR_MAT_DRY_LEAF;
+        else if (p.type == MAP_DEBRIS_TWIG) id = GRANULAR_MAT_DRY_TWIG;
+        else if (debris->style == MAP_DEBRIS_ARID && p.scale < 0.88f) id = GRANULAR_MAT_LOESS_SOIL;
+        grains[i] = (GranularGrainState){
+            .position = p.position, .seed = Debris_Random(Debris_Key(p)),
+            .radius = Clamp(0.024f*p.scale,0.009f,0.08f), .lifetime = 999, .materialId = id};
+        grains[i].position.y += grains[i].radius;
+    }
+    debris->interactive = GranularSim_SeedExternalMapBed(grains,debris->placementCount,Debris_Wake,debris) > 0;
+    MemFree(grains);
+#else
+    (void)debris;
+#endif
+}
+
+static int s_debrisContactLoc = -1;
+static int s_debrisStyleLoc = -1;
 static Shader s_debrisInstancedShader = {0};
 static int s_debrisInstTexLoc = -1;
 static int s_debrisDrawDistSqLoc = -1;
@@ -380,10 +280,12 @@ static Shader Debris_GetInstancedShader(void)
         s_debrisInstShaderLoaded = true;
         s_debrisInstancedShader = ResourceManager_LoadShader(
             "maps/toolkit/shaders/debris_instanced.vs",
-            "maps/toolkit/shaders/nature_opaque.fs");
+            "maps/toolkit/shaders/debris.fs");
         if (s_debrisInstancedShader.id != 0 && s_debrisInstancedShader.id != rlGetShaderIdDefault() && s_debrisInstancedShader.locs)
         {
             s_debrisInstancedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_debrisInstancedShader, "colDiffuse");
+            s_debrisContactLoc = GetShaderLocation(s_debrisInstancedShader, "u_contactType");
+            s_debrisStyleLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisStyle");
             s_debrisInstTexLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisInstanceTex");
             s_debrisDrawDistSqLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisDrawDistSq");
             VFXLight_RegisterShader(s_debrisInstancedShader);
@@ -424,6 +326,18 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
             SetShaderValue(instShader, s_debrisInstTexLoc, &unit0, SHADER_UNIFORM_INT);
         }
 
+        const int style = debris->style;
+        SetShaderValue(instShader,s_debrisStyleLoc,&style,SHADER_UNIFORM_INT);
+        // Direct VAO draws also bypass DrawMesh's shadow texture attachments.
+        const int shadowLocs[] = {instShader.locs[SHADER_LOC_MAP_OCCLUSION],instShader.locs[SHADER_LOC_MAP_HEIGHT]};
+        const unsigned int shadowIds[] = {EnvShadow_GetShadowMap().id,EnvShadow_GetStaticShadowMap().id};
+        for (int i = 0; i < 2; ++i) {
+            const int unit = 4+i;
+            rlActiveTextureSlot(unit);
+            rlEnableTexture(shadowIds[i] ? shadowIds[i] : rlGetTextureIdDefault());
+            SetShaderValue(instShader,shadowLocs[i],&unit,SHADER_UNIFORM_INT);
+        }
+        rlActiveTextureSlot(0);
         Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
         SetShaderValueMatrix(instShader, instShader.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
@@ -444,7 +358,30 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
             rlDisableVertexArray();
             drawn[t] = true;
         }
+        // Sub-texel pieces need local contact even outside the sun cascade.
+        // Draw after opaque surfaces, retaining the terrain depth for GTAO.
+        if (debris->contactQuad.vaoId && s_debrisContactLoc >= 0) {
+            rlDisableBackfaceCulling();
+            rlDisableDepthMask();
+            BeginBlendMode(BLEND_MULTIPLIED);
+            for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; ++t) {
+                if (!drawn[t]) continue;
+                SetShaderValue(instShader,s_debrisContactLoc,&t,SHADER_UNIFORM_INT);
+                rlActiveTextureSlot(0);
+                rlEnableTexture(debris->instanceTextures[t].id);
+                if (!rlEnableVertexArray(debris->contactQuad.vaoId)) continue;
+                rlDrawVertexArrayInstanced(0,6,debris->instanceCounts[t]);
+                rlDisableVertexArray();
+            }
+            EndBlendMode();
+            rlEnableDepthMask();
+        }
         rlDisableTexture();
+        for (int i = 4; i <= 5; ++i) {
+            rlActiveTextureSlot(i);
+            rlDisableTexture();
+        }
+        rlActiveTextureSlot(0);
         rlEnableBackfaceCulling();
         Nature_EndWindReceiverShader();
     }
@@ -469,13 +406,12 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
 
     float maxDist = debris->drawDistance;
     float maxDistSq = maxDist * maxDist;
-    Vector3 rotAxis = {0.0f, 1.0f, 0.0f};
     bool cullingDisabled = false;
 
     for (int i = 0; i < debris->placementCount; i++)
     {
         const MapDebrisPlacement *p = &debris->placements[i];
-        if (p->type >= MAP_DEBRIS_TYPE_COUNT || drawn[p->type] || !debris->modelLoaded[p->type])
+        if (p->scale <= 0 || p->type >= MAP_DEBRIS_TYPE_COUNT || drawn[p->type] || !debris->modelLoaded[p->type])
             continue;
 
         float dx = p->position.x - cameraPosition.x;
@@ -501,9 +437,14 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         }
 
         Model model = debris->models[p->type];
-        float s = p->scale * ((p->type == MAP_DEBRIS_LEAF) ? 1.15f : 1.55f);
+        float s = p->scale;
         Vector3 scale = {s, s, s};
-        DrawModelEx(model, p->position, rotAxis, p->rotationDeg, scale, p->color);
+        const Vector2 xz = debris->normalXZ[i];
+        const Vector3 axis = {xz.y,0,-xz.x};
+        model.transform = MatrixRotateY(p->rotationDeg*DEG2RAD);
+        const float tilt = asinf(Clamp(Vector2Length(xz),0,1));
+        DrawModelEx(model, p->position, tilt > 0 ? Vector3Normalize(axis) : (Vector3){0,1,0},
+                    tilt*RAD2DEG, scale, p->color);
     }
 
     if (cullingDisabled) {
@@ -523,6 +464,12 @@ void MapProp_UnloadDebrisSystem(MapDebrisSystem *debris)
 {
     if (!debris || !debris->ready)
         return;
+#ifndef __ANDROID__
+    if (debris->interactive) GranularSim_ClearMapBed();
+#endif
+    debris->interactive = false;
+    if (debris->contactQuad.vertices) UnloadMesh(debris->contactQuad);
+    debris->contactQuad = (Mesh){0};
     for (int i = 0; i < MAP_DEBRIS_TYPE_COUNT; i++)
     {
         if (debris->modelLoaded[i])
@@ -535,8 +482,12 @@ void MapProp_UnloadDebrisSystem(MapDebrisSystem *debris)
             UnloadTexture(debris->instanceTextures[i]);
             debris->instanceTextures[i] = (Texture2D){0};
         }
+        MemFree(debris->instanceData[i]);
+        debris->instanceData[i] = NULL;
         debris->instanceCounts[i] = 0;
     }
+    MemFree(debris->normalXZ);
+    debris->normalXZ = NULL;
     if (debris->placements)
     {
         MemFree(debris->placements);

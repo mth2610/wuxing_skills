@@ -1079,6 +1079,22 @@ typedef struct
     unsigned char type;
 } MapDebrisPlacement;
 
+typedef enum {
+    MAP_DEBRIS_WOODLAND, MAP_DEBRIS_RIVER, MAP_DEBRIS_ARID,
+    MAP_DEBRIS_VOLCANIC, MAP_DEBRIS_ALPINE, MAP_DEBRIS_MINERAL
+} MapDebrisStyle;
+
+typedef struct {
+    const MapGroundSurface *ground;
+    Vector3 worldCenter;
+    const struct MapDemIsland *dem;
+    bool (*sampleSurface)(float x, float z, Vector3 *position, Vector3 *normal);
+    float scaleXZ;  // Baked anchor coordinates only. Piece dimensions stay in metres.
+    float drawDistance;
+    MapDebrisStyle style;
+    bool scatterChips;
+} MapDebrisConfig;
+
 typedef struct
 {
     Model models[MAP_DEBRIS_TYPE_COUNT];
@@ -1089,8 +1105,17 @@ typedef struct
     int placementCount;
     float drawDistance;
     bool ready;
+    MapDebrisStyle style;
+    Vector2 *normalXZ;
+    float *instanceData[MAP_DEBRIS_TYPE_COUNT];
+    bool interactive;
+    Mesh contactQuad;
 } MapDebrisSystem;
 
+MapDebrisSystem MapProp_CreateDebrisSystemEx(const MapDebrisPlacement *placements, int count,
+                                           MapDebrisConfig config);
+// Call after assigning the system to its final address. One interactive bed per map.
+void MapProp_EnableDebrisInteraction(MapDebrisSystem *debris);
 MapDebrisSystem MapProp_CreateDebrisSystem(
     const MapDebrisPlacement *placements, int count,
     const MapGroundSurface *ground, Vector3 worldCenter, float drawDistance);

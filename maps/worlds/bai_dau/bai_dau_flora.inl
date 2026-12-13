@@ -340,10 +340,10 @@ static void CreateRice(void)
 
 static void CreateVillageStone(void)
 {
+    const int count = (int)(sizeof(kVillageRocks) / sizeof(kVillageRocks[0]));
     s_villageRocks = MapProp_CreateRockSystem("assets/textures/rocks/limestone_diffuse.png",
                                             "assets/textures/rocks/limestone_normal.png",
-                                            "assets/textures/rocks/limestone_roughness.png", 108);
-    const int count = (int)(sizeof(kVillageRocks) / sizeof(kVillageRocks[0]));
+                                            "assets/textures/rocks/limestone_roughness.png", count);
     for (int i = 0; i < count; ++i) {
         const Vector3 marker = kVillageRocks[i];
         const float size = marker.y;
@@ -352,37 +352,59 @@ static void CreateVillageStone(void)
         position.y -= 0.12f * size;
         MapProp_AddRockItem(&s_villageRocks, position, size, size * 0.63f, 83.0f * i, type);
     }
-    for (int i = 0; i < 92; ++i) {
-        const uint32_t seed = (uint32_t)(92645 + i * 19);
-        const float x = -62.0f + 42.0f * UnitHash(seed);
-        const float z = i < 51 ? StreamZ(x) + (UnitHash(seed + 189u) - 0.5f) * 3.7f : -79.0f + 15.0f * UnitHash(seed + 189u);
-        const float radius = 0.07f + 0.26f * UnitHash(seed + 1786u);
-        MapProp_AddRockItem(&s_villageRocks, Grounded(x, z), radius, radius * 0.45f, 51.0f * i, MAP_ROCK_RIVER_STONE);
-    }
+}
+
+// The village supplies its own grid sampler and depositional zones. The
+// toolkit fits and shades each piece exactly as it does on DEM landscapes.
+static bool VillageDebrisSurface(float x, float z, Vector3 *point, Vector3 *normal)
+{
+    return SampleGroundSurfaceLamKinhMap(x,z,point,normal) && point->y > WATER_Y + 0.04f;
 }
 
 static void CreateVillageDebris(void)
 {
-    enum { DEBRIS_SAMPLES = 760 };
-    MapDebrisPlacement *debris = MemAlloc(DEBRIS_SAMPLES * sizeof(*debris));
-    if (!debris) return;
+    enum { BED = 420, BANK = 480, LITTER = 1400 };
+    MapDebrisPlacement *items = MemAlloc((BED + BANK + LITTER)*sizeof(*items));
+    if (!items) return;
     int count = 0;
-    for (int i = 0; i < DEBRIS_SAMPLES; ++i) {
-        const uint32_t seed = (uint32_t)(5407 + i * 37);
-        const bool bank = (i % 2 == 0);
-        const float z = bank ? -81.0f + 167.0f * UnitHash(seed) : -88.0f + 151.0f * UnitHash(seed);
-        const float x = bank ? RiverBank(z) + 2.9f + 5.9f * UnitHash(seed + 67u) : -55.0f + 120.0f * UnitHash(seed + 67u);
-        Vector3 ground;
-        if (!SampleFertileGround(x, z, &ground)) continue;
-        ground.y += 0.025f;
-        debris[count++] = (MapDebrisPlacement){
-            .position = ground,
-            .rotationDeg = UnitHash(seed + 178u) * 360.0f,
-            .scale = 0.64f + 0.63f * UnitHash(seed + 924u),
-            .color = bank ? (Color){161, 159, 128, 255} : (Color){154, 136, 82, 255},
-            .type = bank ? MAP_DEBRIS_PEBBLE : (i % 3 == 0 ? MAP_DEBRIS_TWIG : MAP_DEBRIS_LEAF),
-        };
+    for (int i = 0; i < BED + BANK + LITTER; ++i) {
+        const uint32_t seed = (uint32_t)(5407 + i*37);
+        const float u = UnitHash(seed), v = UnitHash(seed+67);
+        float x, z;
+        MapDebrisPlacement p = {.rotationDeg = 360*UnitHash(seed+178),
+                                .scale = 0.62f + 0.69f*UnitHash(seed+924)};
+        if (i < BED) {
+            x = -62 + 44*u;
+            z = StreamZ(x) + (v-0.5f)*3.9f;
+            p.type = MAP_DEBRIS_PEBBLE;
+            // A few water-worn cobbles among lighter gravel and chips.
+            if (UnitHash(seed+237) < 0.21f) p.scale *= 2.7f;
+        } else if (i < BED + BANK) {
+            z = -81 + 167*u;
+            x = RiverBank(z) + 2.4f + 5.9f*v;
+            p.type = v > 0.72f && i%3 == 0 ? MAP_DEBRIS_MOSS : MAP_DEBRIS_PEBBLE;
+        } else {
+            if (i%2) {
+                // Leaf litter accumulates on the shoulders of the bamboo paths.
+                const Path path = kPaths[4 + (i/2)%3];
+                float dx = path.b.x-path.a.x, dz = path.b.y-path.a.y;
+                float offset = (i%4 == 1 ? 1 : -1)*(path.halfWidth + 1.07f*v - 0.68f)/hypotf(dx,dz);
+                x = path.a.x + dx*u - dz*offset;
+                z = path.a.y + dz*u + dx*offset;
+            } else {
+                x = -55 + 120*u;
+                z = -88 + 151*v;
+            }
+            if (!VillageFoliageClear(x,z,-0.69f) || NearBankEvent(x,z)) continue;
+            p.type = UnitHash(seed+357) < 0.17f ? MAP_DEBRIS_TWIG : MAP_DEBRIS_LEAF;
+            if (p.type == MAP_DEBRIS_LEAF && UnitHash(seed+710) < 0.27f)
+                p.color = (Color){137,142,70,255};
+        }
+        p.position = (Vector3){x,0,z};
+        items[count++] = p;
     }
-    s_groundDebris = MapProp_CreateDebrisSystem(debris, count, NULL, (Vector3){0}, 58.0f);
-    MemFree(debris);
+    s_groundDebris = MapProp_CreateDebrisSystemEx(items,count,(MapDebrisConfig){
+        .sampleSurface = VillageDebrisSurface, .style = MAP_DEBRIS_RIVER,
+        .scatterChips = true, .drawDistance = 58});
+    MemFree(items);
 }

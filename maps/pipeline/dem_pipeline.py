@@ -665,7 +665,6 @@ def process_dem(dem_path, max_dim=300.0, height_range=16.0, cliff_depth=8.0,
     scree_gravel2 = np.clip((slope2 - 10.0) / 12.0, 0.0, 1.0) * np.clip((28.0 - slope2) / 12.0, 0.0, 1.0) * (0.35 + 0.65 * rock2)
     scree_gravel2 = np.maximum(scree_gravel2, np.clip(rock2 * (1.0 - wet_smooth2), 0.0, 1.0) * 0.70)
     scree_gravel2 = np.maximum(scree_gravel2, np.clip(shore2 * (1.0 - wet_smooth2) * 0.85, 0.0, 1.0))
-    twigs2 = np.clip(growth2 * 0.55 * (1.0 - slope2 / 20.0), 0.0, 1.0) * (1.0 - wet_smooth2)
     moss2 = np.clip(moisture2 * 0.90 * (0.45 + 0.55 * rock2), 0.0, 1.0) * (1.0 - wet_smooth2)
     flowers2 = np.clip(coverage2 * (1.0 - moisture2 * 0.6) * (1.0 - slope2 / 18.0) * np.clip((tpi2 + 5.0) / 10.0, 0.0, 1.0), 0.0, 1.0)
 
@@ -673,7 +672,9 @@ def process_dem(dem_path, max_dim=300.0, height_range=16.0, cliff_depth=8.0,
     splat2[~valid2] = (0, 1, 0, 0)
     habitat2 = np.stack((coverage2, growth2, moisture2, habitat_val2), axis=-1)
     habitat2[~valid2] = 0.0
-    debris_map2 = np.stack((leaf_litter2, scree_gravel2, twigs2, moss2), axis=-1)
+    # B belongs to the rock contact pass in rocks/gravel_fields.py. The
+    # standalone bake must not darken untouched ground based on twig density.
+    debris_map2 = np.stack((leaf_litter2, scree_gravel2, np.zeros_like(moss2), moss2), axis=-1)
     debris_map2[~valid2] = 0
     ground_material2 = np.stack((coverage2, soil2, wet_mud2, rock2), axis=-1)
     ground_material2[~valid2] = (0, 0, 0, 1)
