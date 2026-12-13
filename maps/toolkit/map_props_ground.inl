@@ -19,6 +19,7 @@ static int locPathSegCount = -1;
 static int locLakeParams = -1;
 static int locGroundOffset = -1;
 static int locGroundTiling = -1, locGroundCloudNoise = -1;
+static int locGroundDetail = -1;
 static int locGroundReliefSampler = -1, locGroundReliefEnabled = -1;
 static int locGroundDebrisSampler = -1, locGroundDebrisEnabled = -1;
 static int locGroundRockSampler = -1, locGroundRockNormalSampler = -1, locGroundRockEnabled = -1;
@@ -86,7 +87,6 @@ static int s_groundCachedReliefEnabled = -1;
 static int s_groundCachedDebrisEnabled = -1;
 static int s_groundCachedRockEnabled = -1;
 static int s_groundCachedEcologyEnabled = -1;
-static float s_groundCachedThinBoost = -1.0f;
 static float s_groundCachedWetness = -1.0f;
 static Vector3 s_groundCachedOffset = {0};
 static Vector3 s_groundCachedLightDir = {0};
@@ -668,6 +668,7 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
         locGroundOffset = GetShaderLocation(groundShader, "u_groundOffset");
         locGroundTiling = GetShaderLocation(groundShader, "tiling");
         locGroundCloudNoise = GetShaderLocation(groundShader, "u_cloudNoise");
+        locGroundDetail = GetShaderLocation(groundShader, "u_groundDetail");
         locGroundReliefSampler = GetShaderLocation(groundShader, "u_groundRelief");
         locGroundReliefEnabled = GetShaderLocation(groundShader, "u_groundReliefEnabled");
         locGroundDebrisSampler = GetShaderLocation(groundShader, "u_groundDebris");
@@ -1486,7 +1487,6 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         s_groundCachedDebrisEnabled = -1;
         s_groundCachedRockEnabled = -1;
         s_groundCachedEcologyEnabled = -1;
-        s_groundCachedThinBoost = -1.0f;
         s_groundCachedWetness = -1.0f;
         s_groundHabitatDirty = true;
         s_groundBiomeDirty = true;
@@ -1706,15 +1706,18 @@ void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter)
         s_groundCachedSeismicProfile = seismicProfile;
     }
 
+    const GfxQuality q = GfxQuality_Get();
+    // Surface detail is independent of shadow filtering and shadow availability.
+    if (locGroundDetail >= 0)
+    {
+        const int detail = q >= GFX_HIGH;
+        SetShaderValue(groundShader, locGroundDetail, &detail, SHADER_UNIFORM_INT);
+    }
     if (locThinShadowBoost >= 0)
     {
-        const GfxQuality q = GfxQuality_Get();
         const float thinShadowBoost = (q >= GFX_HIGH) ? 0.04f : ((q >= GFX_MED) ? 0.02f : 0.0f);
-        if (thinShadowBoost != s_groundCachedThinBoost)
-        {
-            SetShaderValue(groundShader, locThinShadowBoost, &thinShadowBoost, SHADER_UNIFORM_FLOAT);
-            s_groundCachedThinBoost = thinShadowBoost;
-        }
+        // MapShadow_UpdateShader resets this shared uniform every draw.
+        SetShaderValue(groundShader, locThinShadowBoost, &thinShadowBoost, SHADER_UNIFORM_FLOAT);
     }
     if (locGroundWetness >= 0)
     {

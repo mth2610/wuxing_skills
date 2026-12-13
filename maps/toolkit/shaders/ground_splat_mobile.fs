@@ -8,6 +8,9 @@
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
 #include "maps/toolkit/shaders/meadow_palette.glsl"
+#include "core/shaders/common/noise.glsl"
+#include "maps/toolkit/shaders/terrain_surface.glsl"
+#include "maps/toolkit/shaders/terrain_layers.glsl"
 
 #define GS_DISTANT_CANOPY_GAIN 1.02
 #define GS_GRASS_CHROMA 0.96
@@ -83,6 +86,17 @@ void main()
     bool hasAlpine = (u_alpineBiomeFactor > 0.005);
     bool hasMetallic = (u_metallicBiomeFactor > 0.005);
     float nonLushBiome = max(max(u_aridBiomeFactor, u_volcanicBiomeFactor), u_metallicBiomeFactor);
+
+    float mineralGround = max(nonLushBiome, u_alpineBiomeFactor);
+    vec2 macroUV = tiledUV;
+    vec2 macroDx = uvDx, macroDy = uvDy;
+    tiledUV = TerrainDetailUV(macroUV, fragWorldPos.xz, mineralGround);
+    uvDx = dFdx(tiledUV);
+    uvDy = dFdy(tiledUV);
+    TerrainTiles tiles = TerrainProject(fragWorldPos.xz);
+    vec2 bed = TerrainSediment(fragWorldPos.xz);
+    float footprint = max(length(wpDx), length(wpDy));
+    float grainFade = 1.0 - smoothstep(0.020, 0.095, footprint);
 
     float lightLenSq = dot(lightDir, lightDir);
     vec3 light = (lightLenSq > 0.01) ? (-lightDir * inversesqrt(lightLenSq)) : vec3(0.0, 1.0, 0.0);
@@ -172,18 +186,19 @@ void main()
 
     float streamWet = 0.0;
     float rockScree = 0.0;
-    if (u_ecologyEnabled == 0 || slope > 0.12 || outerCliffElev > 0.05) {
+    if (u_ecologyEnabled == 0 || hasAlpine || slope > 0.12 || outerCliffElev > 0.05) {
         vec4 splatSample = textureLod(texture0, fragTexCoord, 0.0);
         streamWet = (u_ecologyEnabled != 0) ? 0.0 : splatSample.a;
         rockScree = splatSample.g;
     }
 
     // ---- 4. Four-Layer Weights ----
+    float frostScree = TerrainFrostScree(rockScree, slope, bed.x) * u_alpineBiomeFactor;
     bool soilPossible = distToPath < PATH_INFLUENCE
                      || shoreFactor > 0.015
                      || (smoothSignedShore < 1.45 && fragWorldPos.y >= -0.45)
                      || streamWet > 0.80
-                     || slope > 0.35
+                     || slope > 0.35 || frostScree > 0.0
                      || rockScree > 0.48
                      || outerCliffElev > 0.05
                      || fragWorldPos.y < -0.15
@@ -197,7 +212,12 @@ void main()
     vec3 dirtDetail = vec3(0.5);
 
     if (soilPossible) {
-        dirtDetail = textureGrad(texPath, tiledUV * 0.85, uvDx * 0.85, uvDy * 0.85).rgb;
+        dirtDetail = TerrainSample(texPath, tiles, tiledUV * 0.85, uvDx * 0.85, uvDy * 0.85).rgb;
+        if (mineralGround > 0.001) {
+            vec3 broad = textureGrad(texPath, macroUV * 0.85, macroDx * 0.85, macroDy * 0.85).rgb;
+            // Reject isolated bright seams in the broad mineral albedo.
+            dirtDetail = mix(dirtDetail, min(broad, dirtDetail + 0.08), 0.18 * mineralGround);
+        }
         wPath = 1.0 - smoothstep(1.10, 1.95, distToPath);
         float wPathMargin = smoothstep(0.95, 1.65, distToPath) * (1.0 - smoothstep(1.65, 3.1, distToPath));
         float streamShoreMask = (u_ecologyEnabled != 0) ? 0.0 : smoothstep(0.74, 0.96, streamWet);
@@ -208,7 +228,8 @@ void main()
         float rimMask = outerCliffElev * (1.0 - smoothstep(0.0, 0.45, shoreFactor));
         float wSlope = max(smoothstep(0.42, 0.66, slope) * nonShoreCliff, rimMask * smoothstep(0.18, 0.38, slope));
         float outerAbyssMask = outerCliffElev * smoothstep(0.12, 0.30, slope);
-        float rockCliff = max(smoothstep(0.48, 0.82, rockScree), outerAbyssMask);
+        float rockCliff = max(smoothstep(0.48, 0.82, rockScree) * (1.0 - u_alpineBiomeFactor)
+                            + frostScree, outerAbyssMask);
         if (hasArid) {
             rockCliff = mix(rockCliff, max(smoothstep(0.65, 0.92, rockScree) * smoothstep(0.18, 0.40, slope), outerAbyssMask), u_aridBiomeFactor);
         }
@@ -219,32 +240,21 @@ void main()
             wWetSoil = max(wWetSoil, (1.0 - smoothstep(-0.05, 0.36, smoothSignedShore)) * 0.92);
         }
 
-        float cliffDom = smoothstep(0.08, 0.60, wCliff);
-        wGrass *= (1.0 - cliffDom);
-        wWetSoil *= (1.0 - cliffDom);
-
-        wDrySoil = clamp(max(wPathMargin * 0.78, wCliff), 0.0, 1.0)
-                 * (1.0 - wWetSoil * 0.85) * (1.0 - wPath * 0.85);
-        if (nonLushBiome > 0.05) {
-            float aridCover = (u_ecologyEnabled != 0) ? smoothstep(0.32, 0.78, ecology.r) : 0.12;
-            float desertDry = mix(0.95, 0.42, aridCover) * nonLushBiome;
-            wDrySoil = max(wDrySoil, desertDry * (1.0 - wWetSoil * 0.90) * (1.0 - wPath * 0.90));
-        }
-        wDrySoil = max(wDrySoil, wCliff);
-        wGrass = clamp(wGrass - wPath - wDrySoil, 0.0, 1.0) * (1.0 - step(0.5, nonLushBiome));
-        wWetSoil = clamp(1.0 - wGrass - wPath - wDrySoil, 0.0, 1.0);
-
-        vec4 wNorm = vec4(wGrass, wDrySoil, wWetSoil, wPath);
-        wNorm /= max(dot(wNorm, vec4(1.0)), 0.0001);
-        wGrass = wNorm.x; wDrySoil = wNorm.y; wWetSoil = wNorm.z; wPath = wNorm.w;
+        // Break up path shoulders without shifting the centre of the trail.
+        float edge = wPath * (1.0 - wPath);
+        wPath = clamp(wPath + edge * (bed.y - 0.5) * 1.45 * grainFade, 0.0, 1.0);
+        vec4 layers = TerrainLayerWeights(wGrass, wWetSoil, wPath, wPathMargin * 0.78,
+                                          wCliff, nonLushBiome);
+        wGrass = layers.x; wDrySoil = layers.y; wWetSoil = layers.z; wPath = layers.w;
     }
 
     // ---- 5. Grass / Alpine Snowpack Layer ----
     vec3 blendedAlbedo = vec3(0.0);
     if (wGrass > LAYER_EPS) {
-        vec3 colorGrass = textureGrad(texGrass, tiledUV, uvDx, uvDy).rgb;
+        vec3 colorGrass = TerrainSample(texGrass, tiles, tiledUV, uvDx, uvDy).rgb;
         float turfDetail = dot(colorGrass, vec3(0.2126, 0.7152, 0.0722));
         float detailContrast = clamp((turfDetail - 0.22) * 1.65, -0.26, 0.30);
+        detailContrast = mix(detailContrast, clamp((turfDetail - 0.86) * 0.54, -0.09, 0.07), u_alpineBiomeFactor);
 
         vec3 turfBase = vec3(0.155, 0.228, 0.086);
         if (hasArid)   turfBase = mix(turfBase, u_aridGrusColor, u_aridBiomeFactor);
@@ -310,6 +320,11 @@ void main()
             vec3 quartzBench = mix(vec3(0.46, 0.44, 0.40), vec3(0.62, 0.59, 0.53), pebbleRelief) * (0.82 + 0.36 * dirtDetail);
             loamColor = mix(loamColor, mix(quartzBench, u_ironSlateColor * (0.85 + 0.65 * dirtDetail), slateSlope * 0.72), u_metallicBiomeFactor * 0.92);
         }
+        float exposure = max(u_volcanicBiomeFactor, u_metallicBiomeFactor) * wDrySoil
+                       * (1.0 - wCliff) * smoothstep(0.32, 0.80, bed.x);
+        if (exposure > 0.001)
+            loamColor = TerrainCrust(loamColor, TerrainSample(texGrass, tiles, tiledUV, uvDx, uvDy).rgb, exposure * 0.68);
+        loamColor *= 1.0 + (bed.y - 0.5) * 0.22 * grainFade;
         if (wCliff > 0.02) {
             vec3 rockCol = loamColor * 1.1;
             if (u_groundRockEnabled != 0) {

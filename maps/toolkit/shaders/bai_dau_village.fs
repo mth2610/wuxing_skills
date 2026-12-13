@@ -121,20 +121,7 @@ vec3 RiverSurface(vec3 base, float shadow)
 #endif
 
 #if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION) || defined(BAI_DAU_BATCH)
-// Solve for the surface gradient in view space. Keep the geometric normal
-// for shadow bias, and limit the slope near silhouettes and degenerate UVs.
-vec3 VillageRelief(vec3 n, vec2 heights, float microWeight, float slopeLimit)
-{
-    vec3 dx = dFdx(fragPosition);
-    vec3 dy = dFdy(fragPosition);
-    vec3 r1 = cross(dy, n);
-    vec3 r2 = cross(n, dx);
-    float det = dot(dx, r1);
-    vec2 weights = vec2(1.0, microWeight);
-    vec3 gradient = (dot(dFdx(heights), weights) * r1 + dot(dFdy(heights), weights) * r2) * sign(det);
-    float scale = max(abs(det), 1e-10);
-    return normalize(n - gradient / max(scale, length(gradient) / slopeLimit));
-}
+#include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 
 #if defined(BAI_DAU_TERRAIN) || defined(BAI_DAU_REGION)
@@ -154,7 +141,7 @@ vec3 VillageHillside(vec2 p, out float relief)
 #ifdef BAI_DAU_TERRAIN
 #include "maps/toolkit/shaders/meadow_palette.glsl"
 
-// Match VillageStreamMask in bai_dau.c without spending a fifth sampler.
+// Match VillageStreamMask in bai_dau.c and keep the blue channel for live cover.
 float VillageStreamMask(vec2 p)
 {
     float center = -47.0 + 2.0 * sin((p.x + 27.0) * 0.13);
@@ -162,30 +149,10 @@ float VillageStreamMask(vec2 p)
          * smoothstep(-71.0, -58.0, p.x) * (1.0 - smoothstep(-17.0, -12.0, p.x));
 }
 
-// An irregular deposit of rounded stones. Return both albedo contrast
-// and a dome height in metres, so every chip faces the current sun.
-vec2 VillageGravel(vec2 p)
-{
-    vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p * 7.8;
-    q += vec2(vnoise(p * 2.0), vnoise(p * 2.0 + 28.0)) * 0.56;
-    vec2 rock = vec2(0.0);
-    for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) {
-        vec2 id = floor(q) + vec2(float(x), float(y));
-        vec2 center = id + vec2(hash2(id + 73.1), hash2(id - 19.7));
-        float size = hash2(id);
-        float angle = 6.2831853 * hash2(id + 28.3);
-        vec2 axis = vec2(cos(angle), sin(angle));
-        vec2 local = (q - center) * mat2(axis, vec2(-axis.y, axis.x));
-        local.y *= 1.0 + 0.85 * hash2(id - 31.0);
-        local /= 0.10 + 0.55 * size * size;
-        float r2 = dot(local, local);
-        float dome = max(0.0, 1.0 - r2) * (0.005 + 0.018 * size);
-        float mineral = mix(-0.34, 0.56, hash2(id + 8.6));
-        if (dome > rock.y)
-            rock = vec2(mineral * (1.0 - smoothstep(0.52, 1.0, r2)), dome);
-    }
-    return rock;
-}
+#include "maps/toolkit/shaders/terrain_surface.glsl"
+#ifdef TERRAIN_EARTH_TEXTURE
+uniform sampler2D u_earthGrain;
+#endif
 #endif
 
 void main()
@@ -197,14 +164,24 @@ void main()
     float rooted = masks.b;
     masks.b = VillageStreamMask(p);
     float grain = texture(texture0, p / vec2(4.8, 3.6)).a - 0.765;
-    float footprint = max(fwidth(p.x), fwidth(p.y));
+    vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
+    float footprint = max(axes.x, axes.y);
     float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
     float cover = fbm2(p * 0.13) - 0.5;
     float speckle = vnoise(p * 3.4) - 0.5;
-    float breakup = 0.33 * cover + 0.20 * speckle * fine + 0.15 * grain;
+    vec2 bed = TerrainSediment(p);
+    float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
+    float dirt = 0.0;
+#ifdef TERRAIN_EARTH_TEXTURE
+    vec2 earthUV = p / 2.4;
+    dirt = TerrainGrain(u_earthGrain, earthUV, dFdx(earthUV), dFdy(earthUV),
+                        smoothstep(0.23, 0.77, bed.x)) * grains;
+#endif
+    float breakup = 0.33 * cover + 0.20 * speckle * fine + 0.15 * grain
+                  + 0.25 * (bed.y - 0.5) * fine + 0.28 * dirt;
     float stream = smoothstep(0.09, 0.84, masks.b + breakup);
     float road = smoothstep(0.10, 0.86, masks.r + breakup);
-    float rut = masks.g * smoothstep(0.18, 0.77, cover + 0.5) * (1.0 - stream);
+    float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
     float bank = fragSurfaceData.x;
     float wet = max(bank * (1.0 - smoothstep(-0.25, 0.28, villageWorld.y + breakup)),
                     stream * smoothstep(0.12, 0.33, -cover) * 0.48);
@@ -215,21 +192,30 @@ void main()
     // the troughs and leave a dry shoulder beside each raised dike.
     float furrow = 0.5 + 0.5 * cos((p.x - 76.595) * 6.9046 + cover * 1.08 + speckle * 0.36);
     float row = mix(0.5, furrow, fine);
-    float dike = abs(mod(p.y + 54.0 + 11.1, 22.2) - 11.1);
-    float flooded = parcel * smoothstep(0.40, 1.35, dike)
-                  * smoothstep(0.24, 0.70, 0.74 - 0.58 * row - cover + 0.21 * speckle * fine);
+    float ridge = floor((p.y + 54.0 + 11.1) / 22.2);
+    float dike = abs(p.y + 54.0 - ridge * 22.2 - 0.13 * sin(p.x * 0.53 + ridge));
+    float flooded = parcel * smoothstep(0.28, 0.86, dike)
+                  * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
     wet = max(wet, parcel * 0.32 + flooded * 0.65);
     vec3 soil = fragColor.rgb * (1.0 + grain * 0.68 + cover * 0.31);
     vec3 clay = mix(vec3(0.63, 0.52, 0.385), vec3(0.59, 0.40, 0.30), smoothstep(34.0, 88.0, p.y));
     clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
     soil = mix(soil, clay, road * (1.0 - fragSurfaceData.y));
     float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
-    float deposit = smoothstep(0.12, 0.76, cover + 0.52 + 0.38 * speckle);
-    float chips = max(stream, road * 0.32) * deposit * chipDetail;
-    vec2 rock = max(masks.b, masks.r) > 0.001 ? VillageGravel(p) : vec2(0.0);
+    // Compacted tracks are smoother. Gravel accumulates on their shoulders.
+    float shoulder = 4.0 * road * (1.0 - road);
+    float deposit = smoothstep(0.24, 0.79, bed.x + 0.26 * (bed.y - 0.5) + cover * 0.52);
+    float exposure = max(stream, max(road * 0.52, shoulder)) * (1.0 - 0.68 * rut);
+    float chips = exposure * (0.18 + 0.82 * deposit);
+    vec2 rock = chips * chipDetail > 0.001 ? TerrainGravel(p) : vec2(0.0);
     vec3 gravel = mix(vec3(0.43, 0.37, 0.31), vec3(0.69, 0.61, 0.50), deposit);
     soil = mix(soil, gravel * (1.03 + 0.42 * grain + 0.22 * speckle * fine), stream);
-    soil *= 1.0 + chips * rock.x - wet * 0.21;
+    float earth = max(max(road, stream), max(parcel, (1.0 - rooted) * 0.48));
+    float loose = earth * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
+    soil *= 1.0 + chips * chipDetail * rock.x - wet * 0.21;
+    soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
+    soil = mix(soil, soil * vec3(0.91, 0.84, 0.78), rut * wet);
+    soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
     // The same habitat drives the CPU blade palette and the turf below it.
     // Filter the live turf hue over the colony as blades recede.
     float colony = textureLod(texture0, uv, 2.0).b;
@@ -242,10 +228,12 @@ void main()
     vec3 farSoil = fragColor.rgb * hillside * (1.0 + (texture(texture0, p * 0.2).a - 0.765) * 0.80);
     soil = mix(soil, farSoil, regional);
     // Differentiate each scale before applying its screen-space filter.
-    float tracks = -0.037 * masks.g * (1.0 - masks.b);
+    float tracks = -0.032 * rut - 0.009 * road + 0.014 * shoulder
+                 + (bed.x - 0.5) * 0.024 * loose;
     float furrows = 0.023 * furrow * field * (1.0 - masks.r);
     float relief = mix(tracks + furrows, hillsideHeight, regional);
-    float micro = 0.009 * grain + 0.014 * speckle + max(masks.b, masks.r * 0.32) * deposit * rock.y;
+    float micro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded)
+                + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
 #elif defined(BAI_DAU_WATER)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
@@ -278,12 +266,12 @@ void main()
     vec3 litNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
 #endif
 #if defined(BAI_DAU_TERRAIN)
-    litNormal = VillageRelief(litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(BAI_DAU_REGION)
-    litNormal = VillageRelief(litNormal, vec2(relief, 0.0), 0.0, 0.42);
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.42);
 #elif defined(BAI_DAU_BATCH)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
-    litNormal = VillageRelief(litNormal, vec2(relief, 0.0), 0.0, 0.32);
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);
 #endif
     if (dot(normal, u_villageLightDir) < 0.0) normal = -normal;
     vec4 lightSpace = fragLightSpace;
@@ -307,7 +295,7 @@ void main()
     lightMul += direct * wetSpec * shadow;
     // A thin film catches skylight at grazing angles, including in shade.
     float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);
-    float sheen = flooded * (0.022 + 0.46 * pow(grazing, 5.0));
+    float sheen = flooded * (0.09 + 0.61 * pow(grazing, 4.0));
     vec3 reflectedSky = u_villageHaze * mix(0.77, 0.26, u_villageNight);
     float steep = 1.0 - smoothstep(0.42, 0.78, up);
     color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);

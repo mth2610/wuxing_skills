@@ -10,6 +10,9 @@ from test_meadow_world_space import Matrix, Vector, mat3, normalize, close
 root = Path(__file__).resolve().parents[2]
 shader = (root/'maps/toolkit/shaders/ground_splat.vs').read_text()
 expression = re.search(r'fragNormal\s*=\s*([^;]+);', shader).group(1)
+# With no ground wave the displacement stage forwards the authored world normal.
+assert re.search(r'vec3\s+displacedNormal\s*=\s*vertexNormal;', shader)
+assert re.search(r'fragWorldNormal\s*=\s*displacedNormal;', shader)
 sun = normalize(Vector((.20, .24, -.95)))
 for pitch in (0, 18, 35, 60):
     for yaw in (0, 75, 180):
@@ -21,7 +24,8 @@ for pitch in (0, 18, 35, 60):
         for authored in ((0,1,0), (.1,.98,.15), (-.2,.97,-.08)):
             normal = normalize(Vector(authored))
             output = eval(expression, {'__builtins__': {}},
-                          dict(normalize=normalize, mat3=mat3, matModel=view, vertexNormal=normal))
+                          dict(normalize=normalize, mat3=mat3, matModel=view, vertexNormal=normal,
+                               displacedNormal=normal))
             close(output, normal)
             expected = max(sum(a*b for a,b in zip(normal,sun)),0)
             observed = max(sum(a*b for a,b in zip(output,sun)),0)

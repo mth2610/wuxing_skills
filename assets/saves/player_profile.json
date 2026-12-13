@@ -1,21 +1,21 @@
 {
   "profileVersion": 2,
   "storyModeActive": 1,
-  "gold": 10442,
+  "gold": 10814,
   "daTauPoints": 2020,
   "daTauTokens": 8,
   "herbs": 48,
   "daTauStreak": 23,
   "daTauTotalCompleted": 23,
   "cultivationRealm": 0,
-  "cultivationQi": 5263,
+  "cultivationQi": 7303,
   "activeTamPhapMain": 0,
   "activeTamPhapSub": -1,
   "unlockedTamPhapMask": 1,
   "currentStoryQuestId": 4,
   "storyObjectiveProgress": 0,
   "unlockedLoreMask": 3,
-  "lastRealmId": 3,
+  "lastRealmId": 2,
   "lastPosX": 0.00,
   "lastPosZ": 0.00,
   "storyFlag_0": 1,
@@ -42,5 +42,5 @@
   "sk_unl_TIDAL_STREAM": 1,
   "sk_lvl_TIDAL_STREAM": 1,
   "sk_xp_TIDAL_STREAM": 0,
-  "integrityHash": 1152399180
+  "integrityHash": 3521333959
 }

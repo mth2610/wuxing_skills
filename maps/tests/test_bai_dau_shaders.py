@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "maps/toolkit/shaders"
-VARIANTS = ("", "BATCH", "TERRAIN", "REGION", "APPROACH", "WATER")
+VARIANTS = ("", "BATCH", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "WATER")
 
 
 def expand(path):
@@ -22,7 +22,9 @@ def link_pair(vertex, fragment, variants=("",)):
             for variant in variants:
                 header = ("#version 300 es\nprecision highp float;\nprecision highp int;\n"
                           "precision highp sampler2D;\n" if es else "#version 330\n")
-                if variant:
+                if variant == "TERRAIN_EARTH":
+                    header += "#define BAI_DAU_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+                elif variant:
                     header += f"#define BAI_DAU_{variant} 1\n"
                 pair = []
                 for stage, source in sources.items():

@@ -944,6 +944,8 @@ static VillageShader LoadVillageShader(const char *defines, bool batch)
     if (!batch) {
         MapShadow_ConfigureShader(shader);
         shader.locs[SHADER_LOC_MAP_METALNESS] = cloud;
+        int soil = GetShaderLocation(shader, "u_earthGrain");
+        if (soil >= 0) shader.locs[SHADER_LOC_MAP_NORMAL] = soil;
     }
     return (VillageShader){shader, lightDir, GetShaderLocation(shader, "u_villageShadowStrength"),
         GetShaderLocation(shader, "shadowMap"), GetShaderLocation(shader, "staticShadowMap"),
@@ -2375,7 +2377,7 @@ static Model CreateRiceDikes(void)
                 mesh.vertices[3*i + 2] = bz;
                 mesh.texcoords[2*i] = x / kTexMeters[TEX_EARTH];
                 mesh.texcoords[2*i + 1] = bz / kTexMeters[TEX_EARTH];
-                const Color tint = ColorLerp((Color){122, 149, 104, 255}, (Color){208, 210, 169, 255},
+                const Color tint = ColorLerp((Color){72, 70, 43, 255}, (Color){137, 122, 78, 255},
                                              (b == 2 ? 0.65f : 0.08f) + 0.33f * MapFlora_MeadowPatch(x, bz));
                 memcpy(&mesh.colors[4*i], &tint, sizeof(tint));
                 if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
@@ -2397,9 +2399,10 @@ static Model CreateRiceDikes(void)
 static void DrawRiceFields(void)
 {
     if (!s_riceDikes.meshCount) return;
-    BeginVillageReceiver(s_villageMesh, false);
-    DrawVillageMesh(s_riceDikes, PhaseColor(WHITE), s_villageMesh.shader);
-    if (s_villageMesh.shader.id) EndShaderMode();
+    // The raised banks use the same packed-earth treatment as the approach.
+    BeginVillageReceiver(s_villageApproach, false);
+    DrawVillageMesh(s_riceDikes, PhaseColor(WHITE), s_villageApproach.shader);
+    if (s_villageApproach.shader.id) EndShaderMode();
 }
 
 static void DrawMountainSilhouette(void)
@@ -2753,7 +2756,9 @@ void InitLamKinhMap(void)
     LoadArchModels();
     LoadVillageTextures();
     s_villageMesh = LoadVillageShader(NULL, false);
-    s_villageTerrain = LoadVillageShader("#define BAI_DAU_TERRAIN 1\n", false);
+    s_villageTerrain = LoadVillageShader(s_tex[TEX_EARTH].id
+        ? "#define BAI_DAU_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+        : "#define BAI_DAU_TERRAIN 1\n", false);
     s_villageBatch = LoadVillageShader("#define BAI_DAU_BATCH 1\n", true);
     s_villageWater = LoadVillageShader("#define BAI_DAU_WATER 1\n", false);
     s_villageApproach = LoadVillageShader("#define BAI_DAU_APPROACH 1\n", false);
@@ -2789,6 +2794,8 @@ void InitLamKinhMap(void)
             if (s_approachModel.materialCount > 0 && s_tex[TEX_EARTH].id)
                 SetMaterialTexture(&s_approachModel.materials[0], MATERIAL_MAP_DIFFUSE, s_tex[TEX_EARTH]);
         }
+        if (s_tex[TEX_EARTH].id && s_terrain.materialCount > 0)
+            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, s_tex[TEX_EARTH]);
         if (s_terrainGrain.id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
         Image image = GenImageGradientRadial(64, 64, 0.04f, WHITE, (Color){255, 255, 255, 0});

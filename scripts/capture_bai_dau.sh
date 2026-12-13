@@ -42,6 +42,11 @@ capture() {
     if grep -E '^ERROR:|^WARNING: SHADER:' "$log"; then return 1; fi
 }
 filter="$*"
+if [[ " $filter " == *" terrain "* ]]; then
+    filter="$filter trail ford rice road river stream workshop hill dusk meadows"
+fi
+capture trail 1 84,2.6,60 89,0.55,60
+capture ford 1 -24,2.6,-44 -28,0.45,-47
 capture dinh 1 31,7,-5 17,2,-18
 capture road 1 78,6,61 94,1,60
 capture river 1 -52,4,-17 -69,1,-29
@@ -107,13 +112,13 @@ fi
 # Compare playable ground at blade height. The landscape panoramas above
 # include a cliff void and a frozen lake where vegetation cannot grow.
 for mode in meadows meadows_world; do
-    if [[ " $filter " != *" $mode "* ]]; then continue; fi
     while read -r map target eye; do
         scale=moba
         name="near_$map"
+        if [[ "$mode" == meadows_world ]]; then name="world_$map"; fi
+        if [[ " $filter " != *" $mode "* && " $filter " != *" $name "* ]]; then continue; fi
         if [[ "$mode" == meadows_world ]]; then
             scale=open_world
-            name="world_$map"
             # Scale the terrain anchor and retain the camera offset in metres.
             read -r target eye < <(awk -v t="$target" -v e="$eye" 'BEGIN {
                 split(t, a, ","); split(e, b, ",");
