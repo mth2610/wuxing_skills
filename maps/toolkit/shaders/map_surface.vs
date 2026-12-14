@@ -3,7 +3,7 @@
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
-#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN)
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
 in vec3 vertexNormal;
 out vec3 terrainNormal;
 #endif
@@ -43,7 +43,7 @@ void main()
 #else
     fragUV = vertexTexCoord;
 #endif
-#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN)
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
     terrainNormal = mat3(matModel) * vertexNormal;
 #endif
     surfaceWorld = (u_worldFromView * shaderPosition).xyz;

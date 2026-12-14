@@ -31,7 +31,8 @@ typedef struct {float x, y, z;} Vector3;
 typedef struct {float x, y, z, w;} Vector4;
 typedef struct {Vector3 center; Vector2 radius;} MapFloraFlowerCluster;
 typedef struct {Vector3 position; float radiusScale;} MapRockItem;
-typedef struct {Vector3 position; float scaleXZ, dryness;} MapTreePlacement;
+enum { MAP_TREE_BANYAN = 1 };
+typedef struct {Vector3 position; float scaleXZ, dryness; int archetype;} MapTreePlacement;
 typedef struct {Vector3 position; float scaleXZ;} MapShrubPlacement;
 typedef struct {Vector3 position; float height, radius, rotationDeg, phase;} MapMeadowPlacement;
 static int failAllocation;
@@ -51,7 +52,7 @@ static float MapMath_SmoothStep01(float lo, float hi, float x) {
 }
 
 #define SONG_QUAO_TREE_COUNT 1
-static MapTreePlacement s_scaledTrees[SONG_QUAO_TREE_COUNT] = {{{0,0,0},1,0}};
+static MapTreePlacement s_scaledTrees[SONG_QUAO_TREE_COUNT] = {{{0,0,0},1,0,0}};
 static MapMeadowPlacement canopyTestPlacements[200];
 static MapMeadowPlacement *s_grassPlacements = canopyTestPlacements;
 static unsigned int *s_grassPlacementSeeds;
@@ -118,7 +119,7 @@ int main(void) {
         const float z = (i * 37 % 117) - 56.65f;
         flowers[i] = (MapFloraFlowerCluster){{x,0,z}, {4 + i % 21, 15 - i % 16}};
         rocks[i] = (MapRockItem){{x,0,z}, 0.5f + (i % 23)};
-        trees[i] = (MapTreePlacement){{x,0,z}, 0.3f + 0.2f * (i % 13), 0.15f * (i % 7)};
+        trees[i] = (MapTreePlacement){{x,0,z}, 0.3f + 0.2f * (i % 13), 0.15f * (i % 7), i % 2};
         shrubs[i] = (MapShrubPlacement){{x,0,z}, 0.3f + 0.25f * (i % 11)};
     }
     const Vector4 domain = {-65,-42,130,84};
@@ -176,8 +177,8 @@ source = "".join((
             "void MapProp_UnloadTreeSystem"),
     excerpt("map_props_shrubs.inl", "static InfluenceIndex s_shrubInfluence;",
             "MapShrubSystem MapProp_CreateShrubSystem"),
-    (TOOLKIT / "map_props_flora.inl").read_text()[
-        (TOOLKIT / "map_props_flora.inl").read_text().index("void MapFlora_ApplyTreeCanopyDensity"):],
+    excerpt("map_props_flora.inl", "void MapFlora_ApplyTreeCanopyDensity",
+            "static float MapFlora_RoadsideUnitHash"),
     MAIN,
 ))
 

@@ -37,7 +37,7 @@
 #define WATER_Y (-0.26f)
 #define REGIONAL_WATER_Y (-8.70f)
 #define YARD_Y 0.42f
-#define MAX_SOLIDS 144
+#define MAX_SOLIDS 384
 #define REGION_TILE_CELLS 40
 #define REGION_TREE_LIMIT 18000
 
@@ -66,6 +66,22 @@ static const Vector2 kAnchors[BAI_DAU_ANCHOR_COUNT] = {
     [BAI_DAU_HOME_WINDOW] = {17.8f, 28.95f},
     [BAI_DAU_PROCESSION] = {0.0f, -11.0f},
     [BAI_DAU_INCENSE] = {16.0f, 25.0f},
+    [BAI_DAU_OLD_FERRY] = {-71.0f, -60.0f},
+    [BAI_DAU_FESTIVAL_STAGE] = {24.5f, 4.5f},
+    [BAI_DAU_DRAGON_EYE_STREAM] = {-48.0f, -92.0f},
+    [BAI_DAU_DRAGON_EYE_HOLLOWS] = {-20.0f, -195.0f},
+    [BAI_DAU_DRAGON_EYE_SHRINE] = {-20.0f, -222.0f},
+    [BAI_DAU_DRAGON_EYE_CAVERN] = {-20.0f, -184.0f},
+    [LAM_KINH_WOOD_BRIDGE] = {2835.0f, 245.0f},
+    [LAM_KINH_OUTER_MARKET] = {2905.0f, 268.0f},
+    [LAM_KINH_WHITE_BRIDGE] = {2970.0f, 232.0f},
+    [LAM_KINH_ANCIENT_WELL] = {2996.0f, 208.0f},
+    [LAM_KINH_NGO_MON] = {2970.0f, 194.0f},
+    [LAM_KINH_PALACE] = {2970.0f, 118.0f},
+    [LAM_KINH_OLD_GARDEN] = {2944.0f, 182.0f},
+    [LAM_KINH_TIMBER_YARD] = {3042.0f, 255.0f},
+    [LAM_KINH_THAI_MIEU] = {2970.0f, 64.0f},
+    [LAM_KINH_VINH_LANG] = {2862.0f, 165.0f},
 };
 
 static const Hall kHome = {20.0f, 33.0f, 11.0f, 9.0f, 2.45f, 20.0f, 1.65f, 17.8f, 2.7f, YARD_Y, false};
@@ -85,6 +101,12 @@ static const Path kPaths[] = {
     {{40, -5}, {54, -18}, 1.55f}, {{33, 42}, {48, 34}, 1.55f},
     {{9, 17}, {-14, 18}, 1.55f}, {{-14, 18}, {-28, 22}, 1.45f},
     {{-42, -25}, {-58, -13}, 1.45f},
+    {{-56, -25}, {-64, -42}, 1.35f},
+    {{-64, -42}, {-70, -60}, 1.30f},
+    {{-51, -75}, {-48, -92}, 1.20f},
+    {{-48, -92}, {-40, -145}, 1.25f},
+    {{-40, -145}, {-20, -180}, 1.25f},
+    {{-20, -180}, {-20, -222}, 1.15f},
 };
 
 static const Path kApproach[] = {
@@ -93,8 +115,9 @@ static const Path kApproach[] = {
     {{1020, 120}, {1500, 120}, 3.6f}, {{1500, 120}, {1530, 90}, 3.6f},
     {{1530, 90}, {2220, 90}, 3.6f}, {{2220, 90}, {2250, 120}, 3.6f},
     {{2250, 120}, {2400, 120}, 3.6f}, {{2400, 120}, {2460, 180}, 3.6f},
-    {{2460, 180}, {2790, 180}, 3.6f}, {{2790, 180}, {2850, 240}, 3.6f},
-    {{2850, 240}, {3000.666f, 245.053f}, 3.6f},
+    {{2460, 180}, {2790, 180}, 3.6f}, {{2790, 180}, {2835, 245}, 3.6f},
+    {{2835, 245}, {2905, 268}, 3.6f}, {{2905, 268}, {2970, 268}, 3.6f},
+    {{2970, 268}, {2970, 246}, 3.6f}, {{2970, 218}, {2970, 194}, 3.6f},
 };
 
 static const Vector2 kRegionalRiver[] = {
@@ -222,10 +245,8 @@ static MapRegionTerrain s_region;
 static MapTreeSystem s_forest;
 static MapSkyDome s_sky;
 static Model s_regionalRiver;
-static Model s_dinhBanyan;
-static Model s_riverBanyan;
-static Model s_guavaTree;
-static BoundingBox s_dinhBounds, s_riverTreeBounds, s_guavaBounds;
+enum { DINH_BANYAN, RIVER_BANYAN, GUAVA_TREE, OLD_FERRY_BANYAN, LAM_KINH_GARDEN_BANYAN, LANDMARK_COUNT };
+static MapLandmarkTree s_landmarks[LANDMARK_COUNT];
 static BoundingBox s_approachBounds, s_regionalRiverBounds, s_riceDikeBounds;
 static MapMistSystem s_mist;
 static bool s_ready;
@@ -238,6 +259,12 @@ static bool s_cameraValid;
 static Texture2D s_hazePuff;
 static MapSolidCollider s_solidItems[MAX_SOLIDS];
 static MapSolidColliderSet s_solids = {s_solidItems, 0, MAX_SOLIDS};
+
+static float Smooth(float edge0, float edge1, float value);
+static float MatRong_ShapeHeight(float x, float z, float demY);
+static bool MatRong_GetWaterInfo(float x, float z, float *outSurfaceY, float *outWaterDepth);
+static float LamKinh_ShapeHeight(float x, float z, float demY);
+static bool LamKinhCitadel_GetWaterInfo(float x, float z, float *outSurfaceY, float *outWaterDepth);
 
 static float Smooth(float edge0, float edge1, float value)
 {
@@ -307,9 +334,22 @@ static float DemWeight(float x, float z)
 static float BlendedHeight(float x, float z)
 {
     const float regional = DemWeight(x, z);
-    if (regional >= 1.0f) return MapProp_SampleRegionHeight(&s_region, x, z);
+    if (regional >= 1.0f) {
+        const float demY = MapProp_SampleRegionHeight(&s_region, x, z);
+        if (x >= -120.0f && x <= 80.0f && z <= -95.0f && z >= -280.0f)
+            return MatRong_ShapeHeight(x, z, demY);
+        if (x >= 2750.0f && x <= 3160.0f && z >= 10.0f && z <= 340.0f)
+            return LamKinh_ShapeHeight(x, z, demY);
+        return demY;
+    }
     const float village = TerrainHeight(x, z);
-    return regional > 0.0f ? Lerp(village, MapProp_SampleRegionHeight(&s_region, x, z), regional) : village;
+    if (regional > 0.0f) {
+        float demY = MapProp_SampleRegionHeight(&s_region, x, z);
+        if (x >= -120.0f && x <= 80.0f && z <= -95.0f && z >= -280.0f)
+            demY = MatRong_ShapeHeight(x, z, demY);
+        return Lerp(village, demY, regional);
+    }
+    return village;
 }
 
 static float BlendedHeightCb(float x, float z, void *ctx)
@@ -334,6 +374,14 @@ float GetGroundHeightLamKinhMap(float x, float z)
 
 bool GetWaterInfoLamKinhMap(float x, float z, float *outSurfaceY, float *outWaterDepth)
 {
+    if (x >= -20.0f && x <= 10.0f && z <= -180.0f && z >= -210.0f &&
+        MatRong_GetWaterInfo(x, z, outSurfaceY, outWaterDepth)) {
+        return true;
+    }
+    if (x >= 2750.0f && x <= 3160.0f && z >= 10.0f && z <= 340.0f &&
+        LamKinhCitadel_GetWaterInfo(x, z, outSurfaceY, outWaterDepth)) {
+        return true;
+    }
     // 1. Ao Làng (village lotus pond)
     if (s_pondWaterSurf.ready) {
         const float dx = (x - s_pondWaterSurf.config.center.x) / fmaxf(s_pondWaterSurf.config.radiusX, 0.1f);
@@ -744,22 +792,8 @@ static void CreateForest(void)
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i)
         AddForestTree(trees, &count, kBroadleafPosition[i].x, kBroadleafPosition[i].y, (uint32_t)i + 77u, true, 0.0f);
     for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
-        for (int stem = 0; stem < 3; ++stem) {
-            const uint32_t seed = (uint32_t)(i * 113u + stem * 19u + 5053u);
-            const float x = kBambooGroves[i].x + 1.8f * (UnitHash(seed + 73u) - 0.5f);
-            const float z = kBambooGroves[i].y + 1.8f * (UnitHash(seed + 26u) - 0.5f);
-            Vector3 ground;
-            if (!SampleFertileGround(x, z, &ground)) continue;
-            trees[count++] = (MapTreePlacement){
-                .position = ground,
-                .scaleXZ = 0.70f + 0.23f * UnitHash(seed + 87u),
-                .scaleY = 0.84f + 0.36f * UnitHash(seed + 139u),
-                .rotationDeg = 360.0f * UnitHash(seed),
-                .phase = UnitHash(seed + 805u),
-                .canopyTint = {191, 222, 157, 255},
-                .archetype = MAP_TREE_BAMBOO,
-            };
-        }
+        count += MapFlora_AppendBambooGrove(trees + count, REGION_TREE_LIMIT - count,
+                                           kBambooGroves[i], (uint32_t)i * 113u + 5053u, SampleFertileGround);
     }
 
     if (s_region.heights) {
@@ -792,6 +826,7 @@ static void CreateForest(void)
 }
 
 static MapSurfaceShader s_villageMesh;
+static MapSurfaceShader s_landmarkSurface;
 static MapSurfaceShader s_villageTerrain;
 static MapSurfaceShader s_villageWater;
 static MapSurfaceShader s_villageApproach;
@@ -1496,6 +1531,17 @@ static void DrawDinh(void)
     VillageKit_DrawStoneWell((Vector3){27.5f, YARD_Y, -13.8f}, 18.0f);
     VillageKit_DrawStoneLantern((Vector3){11.4f, YARD_Y, -13.2f});
     VillageKit_DrawStoneLantern((Vector3){23.2f, YARD_Y, -13.2f});
+    // Rạp Hội Xuân Phả & Trống Chầu on the festival square (Ep 2-4)
+    for (int i = 0; i < 4; ++i) {
+        const float px = 22.0f + 5.0f * (float)(i % 2);
+        const float pz = 2.6f + 3.8f * (float)(i / 2);
+        Post((Vector3){px, YARD_Y, pz}, (Vector3){px, YARD_Y + 2.65f, pz}, 0.085f, 0.07f, kBamboo);
+    }
+    Roof(24.5f, YARD_Y + 2.65f, 4.5f, 5.8f, 4.6f, 0.85f, ROOF_THATCH);
+    FinishBox(TEX_PLANK, 24.5f, YARD_Y, 4.5f, 4.2f, 0.22f, 2.8f, (Color){142, 108, 76, 255}, kWood);
+    // Trống chầu (festival drum) on wooden stand beside the stage
+    Box(20.8f, YARD_Y, 4.2f, 0.56f, 0.62f, 0.52f, kWood);
+    VillageBake_EmitCylinder((Vector3){20.8f, YARD_Y + 0.68f, 4.2f}, 0.36f, 0.36f, 0.54f, 14, PhaseColor((Color){158, 56, 38, 255}));
     DrawTrainingYardProps();
 }
 
@@ -1503,18 +1549,6 @@ static float LamKinhGroundHeightCb(float x, float z, void *ctx)
 {
     (void)ctx;
     return GetGroundHeightLamKinhMap(x, z);
-}
-
-static void DrawLandmarkTree(Model model)
-{
-    if (model.meshCount == 0) return;
-    if (s_villageCaster.id) {
-        Material depth = model.materials[0];
-        depth.shader = s_villageCaster;
-        DrawMesh(model.meshes[0], depth, model.transform);
-    } else {
-        DrawVillageMesh(model, PhaseColor(WHITE), s_villageMesh.shader);
-    }
 }
 
 static float VillageRiverBankCb(float z, void *ctx)
@@ -2050,6 +2084,57 @@ static void DrawRiceWatchHut(void)
     VillageKit_DrawFootbridge((Vector3){74.8f, YARD_Y, 12.6f}, (Vector3){77.6f, YARD_Y + 0.12f, 12.6f}, 1.15f, 0.20f);
 }
 
+static void DrawOldFerryLanding(void)
+{
+    // Bến Đò Cũ (Ep 2-4): 6 dark stone steps descending to Sông Chu, Cây đa ôm cây thị,
+    // Miếu đá nhỏ không tên, and Lão Sầm's gear hut.
+    const float bx = -72.2f, bz = -60.0f;
+    const Color darkStone = {82, 86, 80, 255};
+    for (int step = 0; step < 6; ++step) {
+        const float sx = bx - (float)step * 0.52f;
+        const float sy = YARD_Y - 0.18f - (float)step * 0.11f;
+        FinishBox(TEX_STONE, sx, sy, bz, 0.64f, 0.18f, 2.4f, darkStone, kStone);
+    }
+    // Miếu đá nhỏ không tên (small unlabelled stone shrine) on the high bank
+    const Vector3 shrine = Grounded(-67.7f, -55.8f);
+    FinishBox(TEX_STONE, shrine.x, shrine.y - 0.10f, shrine.z, 1.50f, 0.28f, 1.50f, darkStone, kStone);
+    FinishBox(TEX_STONE, shrine.x, shrine.y + 0.18f, shrine.z, 1.12f, 0.92f, 1.12f, (Color){116, 114, 102, 255}, kStone);
+    Roof(shrine.x, shrine.y + 1.10f, shrine.z, 1.56f, 1.56f, 0.52f, ROOF_DINH);
+    // Cold incense bowl & clear water bowl
+    VillageBake_EmitCylinder((Vector3){shrine.x - 0.25f, shrine.y + 0.20f, shrine.z + 0.66f}, 0.11f, 0.08f, 0.10f, 10, PhaseColor(kStone));
+    // Persimmon trunk intertwined with OLD_FERRY_BANYAN ("cây đa ôm cây thị")
+    const Vector3 treeBase = Grounded(-70.2f, -57.2f);
+    Post((Vector3){treeBase.x + 0.36f, treeBase.y - 0.1f, treeBase.z + 0.24f},
+         (Vector3){treeBase.x + 0.08f, treeBase.y + 3.4f, treeBase.z + 0.05f}, 0.24f, 0.16f, (Color){78, 56, 42, 255});
+    // Lão Sầm's thatched gear hut & resting oar
+    const Vector3 hut = Grounded(-65.5f, -63.0f);
+    UtilityWalls(hut.x, hut.z, 2.8f, 2.6f, 1.65f);
+    Roof(hut.x, hut.y + 1.65f, hut.z, 3.4f, 3.2f, 0.78f, ROOF_THATCH);
+    VillageKit_DrawBasketsCluster((Vector3){hut.x - 1.6f, hut.y, hut.z + 0.8f}, 941u);
+    Post((Vector3){hut.x - 1.45f, hut.y, hut.z - 0.6f}, (Vector3){hut.x - 1.15f, hut.y + 1.85f, hut.z - 0.6f}, 0.045f, 0.035f, kWoodCut);
+}
+
+static void DrawDragonEyeTrough(void)
+{
+    // Khe Nước Mắt Rồng (Ep 5): split-bamboo water trough (máng nước) + tảng đá đầu trâu
+    static const Vector2 pts[] = {
+        {-48.0f, -92.0f}, {-45.0f, -86.5f}, {-41.5f, -81.0f}, {-38.0f, -75.0f}, {-34.5f, -69.5f}
+    };
+    for (size_t i = 0; i + 1 < sizeof(pts) / sizeof(pts[0]); ++i) {
+        const Vector3 a = Grounded(pts[i].x, pts[i].y);
+        const Vector3 b = Grounded(pts[i + 1].x, pts[i + 1].y);
+        const Vector3 ta = {a.x, a.y + 0.78f, a.z};
+        const Vector3 tb = {b.x, b.y + 0.72f, b.z};
+        Post((Vector3){a.x - 0.28f, a.y - 0.1f, a.z}, ta, 0.045f, 0.04f, kBamboo);
+        Post((Vector3){a.x + 0.28f, a.y - 0.1f, a.z}, ta, 0.045f, 0.04f, kBamboo);
+        Post(ta, tb, 0.11f, 0.11f, kBamboo);
+    }
+    // Tảng đá đầu trâu (buffalo-head boulder) landmark
+    const Vector3 rock = Grounded(-50.2f, -90.6f);
+    VillageBake_EmitSphereEx((Vector3){rock.x, rock.y + 0.75f, rock.z}, 1.25f, 7, 8, PhaseColor(kStone));
+    VillageBake_EmitSphereEx((Vector3){rock.x + 0.85f, rock.y + 0.55f, rock.z + 0.35f}, 0.68f, 6, 7, PhaseColor((Color){96, 100, 88, 255}));
+}
+
 static void DrawDinhDynamic(void)
 {
     VillageKit_DrawFestivalFlag((Vector3){12.6f, YARD_Y, 1.4f}, 4.8f, (Color){188, 44, 34, 255}, 0.0f);
@@ -2102,6 +2187,8 @@ static const VillageSceneGroup kGroups[] = {
     {{{22,-2,42},{44,10,49}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)11, {37.1f,1.50f,45.3f,37.1f}},
     {{{-70,-2,-17},{-56,4,-9}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)12, {-58.2f,1.35f,-14.8f,-58.2f}},
     {{{72,-2,-13},{102,8,18}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)13, {96.2f,1.25f,12.6f,96.2f}},
+    {{{-78,-2,-68},{-64,8,-52}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)14, {0,0,0,0}},
+    {{{-54,-1,-96},{-32,16,-67}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)15, {0,0,0,0}},
 };
 
 enum { VILLAGE_GROUP_COUNT = (int)(sizeof(kGroups) / sizeof(kGroups[0])) };
@@ -2112,6 +2199,7 @@ static void DrawGroupStaticCb(void *idxPtr)
         DrawDinh, DrawCakeYard, DrawHouse, DrawWorkshop, DrawOfferingStone,
         DrawBaLuuHouse, DrawWineShopAndMarket, DrawGranary, DrawVinhHouse,
         DrawRiversideHamlet, DrawVillagePond, DrawVillageGate, DrawRiverPier, DrawRiceWatchHut,
+        DrawOldFerryLanding, DrawDragonEyeTrough,
     };
     const int idx = (int)(intptr_t)idxPtr;
     if (idx >= 0 && idx < VILLAGE_GROUP_COUNT && kStaticFns[idx]) kStaticFns[idx]();
@@ -2123,6 +2211,7 @@ static void DrawGroupDynamicCb(void *idxPtr)
         DrawDinhDynamic, DrawCakeYardDynamic, NULL, NULL, NULL,
         NULL, NULL, NULL, DrawVinhDynamic,
         NULL, DrawVillagePondDynamic, DrawVillageGateDynamic, DrawRiverPierDynamic, NULL,
+        NULL, NULL,
     };
     const int idx = (int)(intptr_t)idxPtr;
     if (idx >= 0 && idx < VILLAGE_GROUP_COUNT && kDynFns[idx]) kDynFns[idx]();
@@ -2145,6 +2234,9 @@ static void BaiDauBeforeBakeCb(bool shadowPass, void *ctx)
     SyncVillageKitContext(shadowPass);
 }
 
+#include "maps/worlds/bai_dau/nui_mat_rong.inl"
+#include "maps/worlds/bai_dau/lam_kinh_citadel.inl"
+
 static void EnsureVillageBaked(void)
 {
     if (!s_ready || s_anyArchLoaded || s_villageStatic.shader.id == 0) return;
@@ -2164,9 +2256,13 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
     VillageScene_DrawShadowCasters(&s_villageScene, depth, staticPass, lightVP, useBaked);
-    if (VillageInCapture(focus, extent, 2.0f, -18.8f, 8.0f)) DrawLandmarkTree(s_dinhBanyan);
-    if (VillageInCapture(focus, extent, -60.6f, -35.3f, 7.0f)) DrawLandmarkTree(s_riverBanyan);
-    if (VillageInCapture(focus, extent, -51.0f, -75.0f, 8.0f)) DrawLandmarkTree(s_guavaTree);
+    MatRong_DrawCasters(depth, staticPass, lightVP, useBaked);
+    LamKinhCitadel_DrawCasters(depth, staticPass, lightVP, useBaked);
+    for (int i = 0; i < LANDMARK_COUNT; ++i) {
+        const MapLandmarkTree *tree = &s_landmarks[i];
+        if (MapProp_IsBoxInLight(tree->bounds, lightVP))
+            MapProp_DrawLandmarkTree(tree, WHITE, (Shader){0}, depth, staticPass);
+    }
     s_villageCaster = (Shader){0};
 
     if (VillageInCapture(focus, extent, 0.0f, 0.0f, 120.0f)) {
@@ -2193,10 +2289,14 @@ void LamKinh_PrepareFrame(Camera3D camera)
 {
     s_camera = camera;
     s_cameraValid = true;
+    for (int i = 0; i < LANDMARK_COUNT; ++i)
+        MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
     // Tighter 26 m dynamic cascade gives 2.54 cm/texel (2.14x higher texel density per m^2)
     // while the 105 m static shadow cache seamlessly covers the wider village via NEAR_PRIORITY.
     EnvShadow_SetFocus(camera.target, 26.0f);
     EnsureVillageBaked();
+    MatRong_SyncAndPrepare(&s_lighting, camera.position);
+    LamKinhCitadel_SyncAndPrepare(&s_lighting, camera.position);
     // World-fixed static layer for the village core: without it, building
     // shadows only exist inside the 38 m dynamic box around the camera
     // target and wash out at its edge fade in wide views.
@@ -2253,6 +2353,7 @@ void InitLamKinhMap(void)
     VillageKit_Init();
     VillageScene_Init(&s_villageScene, kGroups, VILLAGE_GROUP_COUNT);
     s_villageMesh = MapSurface_LoadShader(NULL, false);
+    s_landmarkSurface = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
     s_villageTerrain = MapSurface_LoadShader(VillageTexObj(TEX_EARTH).id
         ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
         : "#define MAP_SURFACE_TERRAIN 1\n", false);
@@ -2263,7 +2364,7 @@ void InitLamKinhMap(void)
     s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n", false);
     const char *debug = getenv("WUXING_BAI_DAU_DEBUG");
     s_villageDebug = debug ? atoi(debug) : 0;
-    if (s_villageDebug < 0 || s_villageDebug > 10) s_villageDebug = 0;
+    if (s_villageDebug < 0 || s_villageDebug > 11) s_villageDebug = 0;
 
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;
@@ -2295,25 +2396,34 @@ void InitLamKinhMap(void)
             if (s_hazePuff.id != 0) SetTextureFilter(s_hazePuff, TEXTURE_FILTER_BILINEAR);
         }
         CreateForest();
-        s_dinhBanyan = MapProp_BakeLandmarkTree(Grounded(2.0f, -18.8f), (MapLandmarkTreeConfig){
+        // Capture the same tree under every bark material without changing its seed.
+        MapTreeBarkStyle courtyardBark = MAP_BARK_FURROWED;
+        const char *preview = getenv("WUXING_BAI_DAU_BARK");
+        if (preview && preview[0] >= '1' && preview[0] < '0' + MAP_BARK_COUNT && !preview[1])
+            courtyardBark = (MapTreeBarkStyle)(preview[0] - '0');
+        s_landmarks[DINH_BANYAN] = MapProp_BakeLandmarkTreeLods(Grounded(2.0f, -18.8f), (MapLandmarkTreeConfig){
             .style = MAP_LANDMARK_TREE_BANYAN, .scale = 1.0f, .seed = 831u,
+            .barkStyle = courtyardBark,
             .sampleGroundY = LamKinhGroundHeightCb,
         });
-        s_riverBanyan = MapProp_BakeLandmarkTree(Grounded(-60.6f, -35.3f), (MapLandmarkTreeConfig){
+        s_landmarks[RIVER_BANYAN] = MapProp_BakeLandmarkTreeLods(Grounded(-60.6f, -35.3f), (MapLandmarkTreeConfig){
             .style = MAP_LANDMARK_TREE_BANYAN, .scale = 0.74f, .seed = 7251u,
+            .barkStyle = MAP_BARK_MOSSY,
             .sampleGroundY = LamKinhGroundHeightCb,
         });
         const Vector3 guava = BaiDau_GetAnchor(BAI_DAU_GUAVA);
-        s_guavaTree = MapProp_BakeLandmarkTree(Grounded(guava.x - 1.14f, guava.z), (MapLandmarkTreeConfig){
-            .style = MAP_LANDMARK_TREE_FRUIT, .scale = 1.0f, .seed = 2119u,
+        s_landmarks[GUAVA_TREE] = MapProp_BakeLandmarkTreeLods(Grounded(guava.x - 1.14f, guava.z), (MapLandmarkTreeConfig){
+            .style = MAP_LANDMARK_TREE_GUAVA, .scale = 1.0f, .seed = 2119u,
+            .sampleGroundY = LamKinhGroundHeightCb,
+        });
+        s_landmarks[OLD_FERRY_BANYAN] = MapProp_BakeLandmarkTreeLods(Grounded(-70.2f, -57.2f), (MapLandmarkTreeConfig){
+            .style = MAP_LANDMARK_TREE_BANYAN, .scale = 0.82f, .seed = 4409u,
+            .barkStyle = MAP_BARK_MOSSY,
             .sampleGroundY = LamKinhGroundHeightCb,
         });
         CreateRice();
         s_riceDikes = CreateRiceDikes();
         if (s_riceDikes.meshCount) s_riceDikeBounds = GetModelBoundingBox(s_riceDikes);
-        if (s_dinhBanyan.meshCount) s_dinhBounds = GetModelBoundingBox(s_dinhBanyan);
-        if (s_riverBanyan.meshCount) s_riverTreeBounds = GetModelBoundingBox(s_riverBanyan);
-        if (s_guavaTree.meshCount) s_guavaBounds = GetModelBoundingBox(s_guavaTree);
         CreateVillageWaterSurfaces();
         CreateVillageStone();
         CreateVillageDebris();
@@ -2352,6 +2462,14 @@ void InitLamKinhMap(void)
     AddSolid(51.2f, -29.8f, 1.35f, 0.95f, YARD_Y + 1.1f, false);  // Xe bò Kho Thóc
     AddSolid(29.7f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng left pillar
     AddSolid(35.9f, 44.5f, 0.62f, 0.62f, YARD_Y + 4.45f, false);  // Cổng Làng right pillar
+    AddSolid(-69.2f, -55.8f, 0.85f, 0.85f, YARD_Y + 1.6f, false); // Miếu Bến Đò Cũ
+    AddSolid(-70.2f, -57.2f, 0.80f, 0.80f, YARD_Y + 5.2f, true);  // Cây đa ôm cây thị (Bến Cũ)
+    AddSolid(-67.2f, -64.4f, 1.55f, 1.45f, YARD_Y + 2.2f, false); // Túp lều Lão Sầm
+    AddSolid(24.5f, 4.5f, 2.3f, 1.6f, YARD_Y + 2.8f, false);      // Rạp Hội Xuân Phả
+    AddSolid(20.8f, 4.2f, 0.45f, 0.45f, YARD_Y + 1.1f, true);     // Trống chầu
+    AddSolid(-50.2f, -90.6f, 1.35f, 1.35f, GetGroundHeightLamKinhMap(-50.2f, -90.6f) + 1.8f, true); // Tảng đá đầu trâu
+    MatRong_Init(s_region.heights != NULL);
+    LamKinhCitadel_Init(s_region.heights != NULL);
 
     const float minX = s_region.heights ? s_region.minX : PLAY_MIN_X;
     const float minZ = s_region.heights ? s_region.minZ : PLAY_MIN_Z;
@@ -2373,6 +2491,8 @@ void InitLamKinhMap(void)
     s_lighting.applyMistCallback = ApplyVillageMistPhase;
     BaiDau_SetStoryLighting(1);
     EnsureVillageBaked();
+    MatRong_SyncAndPrepare(&s_lighting, camera.position);
+    LamKinhCitadel_SyncAndPrepare(&s_lighting, camera.position);
     EnvShadow_SetFocus(s_focus, 26.0f);
     if (s_ready) EnvShadow_SetMapCasterCallback(DrawVillageShadowCasters, NULL);
 }
@@ -2398,6 +2518,8 @@ void UpdateLamKinhMap(float dt)
         MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     MapProp_EndNatureInteraction();
     if (s_approachGrass.ready) MapProp_PrepareMeadow(&s_approachGrass, (Vector3){0});
+    MatRong_Update(dt);
+    LamKinhCitadel_Update(dt);
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
     if (s_pondWaterSurf.ready) {
@@ -2429,18 +2551,18 @@ void DrawLamKinhMap(void)
     if (inVillageRange) {
         VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
     }
+    MatRong_Draw(eye, s_villageStatic, s_villageBatch, &surfaceState, s_villageDebug, useBaked);
+    LamKinhCitadel_Draw(eye, s_villageStatic, s_villageBatch, &surfaceState, s_villageDebug, useBaked);
 
-    BeginVillageReceiver(s_villageMesh, false);
-    if (Vector3DistanceSqr(eye, (Vector3){2.0f, 4.0f, -18.8f}) < 210.0f * 210.0f &&
-        MapProp_IsBoxVisible(s_dinhBounds))
-        DrawLandmarkTree(s_dinhBanyan);
-    if (Vector3DistanceSqr(eye, (Vector3){-60.6f, 4.0f, -35.3f}) < 210.0f * 210.0f &&
-        MapProp_IsBoxVisible(s_riverTreeBounds))
-        DrawLandmarkTree(s_riverBanyan);
-    if (Vector3DistanceSqr(eye, (Vector3){-52.14f, 4.0f, -75.0f}) < 160.0f * 160.0f &&
-        MapProp_IsBoxVisible(s_guavaBounds))
-        DrawLandmarkTree(s_guavaTree);
-    if (s_villageMesh.shader.id) EndShaderMode();
+    BeginVillageReceiver(s_landmarkSurface, false);
+    for (int i = 0; i < LANDMARK_COUNT; ++i) {
+        const MapLandmarkTree *tree = &s_landmarks[i];
+        const float range = i == GUAVA_TREE ? 160.0f : 210.0f;
+        const Vector3 center = Vector3Lerp(tree->bounds.min, tree->bounds.max, 0.5f);
+        if (Vector3DistanceSqr(eye, center) < range * range && MapProp_IsBoxVisible(tree->bounds))
+            MapProp_DrawLandmarkTree(tree, PhaseColor(WHITE), s_landmarkSurface.shader, (Shader){0}, false);
+    }
+    if (s_landmarkSurface.shader.id) EndShaderMode();
 
     if (inFloraRange) MapProp_DrawRockSystem(&s_villageRocks, false);
 
@@ -2506,6 +2628,8 @@ void DrawTransparentLamKinhMap(void)
                 if (s_riceWaterSurf[f].ready) MapProp_DrawWaterOverlay(&s_riceWaterSurf[f], s_time);
             }
         }
+        MatRong_DrawTransparent(eye);
+        LamKinhCitadel_DrawTransparent(eye);
     }
     if (!s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
@@ -2527,6 +2651,8 @@ void UnloadLamKinhMap(void)
         MapMist_Unload(&s_mist);
     }
     VillageScene_Unload(&s_villageScene);
+    MatRong_Unload();
+    LamKinhCitadel_Unload();
     if (s_ready) UnloadModel(s_terrain);
     MapProp_UnloadSkyDome(&s_sky);
     if (s_regionalRiver.meshCount > 0) UnloadModel(s_regionalRiver);
@@ -2536,10 +2662,8 @@ void UnloadLamKinhMap(void)
     if (s_approachModel.meshCount > 0) UnloadModel(s_approachModel);
     s_approachModel = (Model){0};
     MapProp_UnloadMeadow(&s_approachGrass);
-    if (s_dinhBanyan.meshCount) UnloadModel(s_dinhBanyan);
-    if (s_riverBanyan.meshCount) UnloadModel(s_riverBanyan);
-    if (s_guavaTree.meshCount) UnloadModel(s_guavaTree);
-    s_dinhBanyan = s_riverBanyan = s_guavaTree = (Model){0};
+    for (int i = 0; i < LANDMARK_COUNT; ++i)
+        MapProp_UnloadLandmarkTree(&s_landmarks[i]);
     if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);
     s_terrainGrain = (Texture2D){0};
     MapProp_UnloadFloraSystem(&s_flora);

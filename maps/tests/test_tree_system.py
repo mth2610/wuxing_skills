@@ -46,6 +46,10 @@ def main():
 
     # 1. Public API symbols in map_props.h
     check_file_contains("maps/toolkit/map_props.h", [
+        "MAP_TREE_BAMBOO",
+        "MAP_TREE_BANYAN",
+        "MAP_TREE_GUAVA",
+        "MapFlora_AppendBambooGrove",
         "MAP_TREE_STATE_LUSH",
         "MAP_TREE_STATE_AUTUMN",
         "MAP_TREE_STATE_WITHERED",
@@ -82,6 +86,7 @@ def main():
     shader_files = (
         "maps/toolkit/shaders/tree_instanced.vs",
         "maps/toolkit/shaders/tree_foliage.fs",
+        "maps/toolkit/shaders/tree_bark.glsl",
         "maps/toolkit/shaders/tree_shadow_instanced.vs",
         "maps/toolkit/shaders/tree_shadow.fs",
     )
@@ -99,6 +104,14 @@ def main():
                 errors.append(f"{rel}:{lineno}: float literal with 'f' suffix forbidden in GLSL")
             if "#include" in comment:
                 errors.append(f"{rel}:{lineno}: '#include' inside comment forbidden (ENGINE_LANDMINES #20)")
+
+    # One linear RGBA8 atlas with six 256px tiles feeds both receivers.
+    atlas = ROOT / "assets/textures/tree_bark_material.png"
+    if not atlas.is_file() or atlas.read_bytes()[16:26] != bytes.fromhex("00000300 00000200 08 06"):
+        errors.append("Expected a 768x512 RGBA8 tree bark atlas")
+    for receiver in ("tree_foliage.fs", "map_surface.fs"):
+        check_file_contains("maps/toolkit/shaders/" + receiver,
+                            ["TreeBarkSurface(", "TreeBarkSpecular("], errors)
 
     # 4. Matching defoliation logic across visible and shadow vertex shaders
     for vs in ("maps/toolkit/shaders/tree_instanced.vs", "maps/toolkit/shaders/tree_shadow_instanced.vs"):

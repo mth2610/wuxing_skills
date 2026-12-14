@@ -20,6 +20,9 @@ typedef struct
     unsigned char *col;
     int count;
     int cap;
+    bool distant; // Simplified landmark silhouettes.
+    int instanceLod; // Landmark geometry in the forest pipeline: 1..3, zero for a standalone tree.
+    MapTreeBarkStyle barkStyle;
 } TreeMeshBuilder;
 
 static void TreeBuilder_Free(TreeMeshBuilder *b)
@@ -631,11 +634,15 @@ static void TreeAtlas_BakeLeafBlade(unsigned char *px, TreeAtlasCell cell)
                 continue;
 
             const float rib = 1.0f - MapMath_SmoothStep01(0.007f, 0.026f - 0.013f * t, side);
-            const float veinCoord = bamboo ? s * 8.0f : (t - side * 0.24f - side * side * 0.053f) * 8.0f;
+            // Stagger lateral veins across the midrib and taper their spacing toward the tip.
+            const float veinCoord = bamboo ? s * 8.0f
+                : (t - side * (0.16f + side * 0.092f)) * (7.0f + t) + 0.24f * s;
             const float vein = (1.0f - MapMath_SmoothStep01(0.027f, 0.105f, fabsf(veinCoord - roundf(veinCoord))))
                                * (1.0f - MapMath_SmoothStep01(0.27f, 0.88f, side)) * bend;
             const float grain = 0.018f * sinf(91.0f * t + 38.0f * s) * sinf(47.0f * t - 61.0f * s);
-            const float albedo = 0.76f + 0.17f * t + 0.10f * rib + 0.11f * vein + grain;
+            const float margin = side / fmaxf(envelope, 0.001f);
+            const float albedo = 0.79f + 0.17f * t - 0.10f * margin * margin
+                               + 0.16f * rib + 0.13f * vein + grain;
             TreeAtlas_BlendPixel(px, TREE_ATLAS_W, TREE_ATLAS_H, (int)rect.x + x, (int)rect.y + y,
                                  (unsigned char)(255.0f * Clamp(albedo * 0.98f, 0.0f, 1.0f)),
                                  (unsigned char)(255.0f * Clamp(albedo, 0.0f, 1.0f)),
@@ -981,24 +988,34 @@ static void Tree_TransportFrame(Vector3 oldT, Vector3 newT, Vector3 *ioRight, Ve
 }
 
 // Continuous parallel-transport swept bark tube along pts[0..ptCount-1].
-// uv.x = -1.0 - 0.25 * branchOrder (bark sentinel + order); uv.y = continuous vStart..vEnd.
+// Each negative U band stores a style and one to six turns. Valley wood
+// reserves the last band for per-instance selection.
+// Duplicate only the seam UV, keeping positions and normals identical across it.
 static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const float *rads, int ptCount,
                                    int sides, Color colRoot, Color colTip,
                                    float compRoot, float compTip,
                                    float vStart, float vEnd, int branchOrder,
                                    float rootFlare, float flareLobes, bool capTip)
 {
-    if (ptCount < 2 || sides < 3 || ptCount > 24 || sides > 12)
+    if (ptCount < 2 || sides < 3 || ptCount > 24 || sides > 24)
         return;
 
-    Vector3 ringP[24][13];
-    Vector3 ringN[24][13];
-    Vector2 ringUV[24];
+    Vector3 ringP[24][25];
+    Vector3 ringN[24][25];
+    Vector2 ringUV[24][25];
     Color ringC[24];
 
     // Precompute azimuthal trig tables once for all rings along this branch
-    float cosTab[13], sinTab[13], angTab[13], flareTab[13];
+    float cosTab[25], sinTab[25], angTab[25], flareTab[25];
     const bool hasFlare = (rootFlare > 0.01f);
+    // All orders share one material. Only the distant standalone mesh welds
+    // its UV seam, after the projected-detail fade has finished.
+    const bool detailedWood = !b->distant || b->instanceLod;
+    const int band = b->barkStyle == MAP_BARK_AUTO ? MAP_BARK_COUNT : b->barkStyle;
+    // Reserve eight units per style. Integer turns close the longitudinal
+    // seam and keep grain size comparable on trunks, limbs and aerial roots.
+    const float barkOrigin = -8.0f * (float)(band + 1);
+    const float turns = Clamp(floorf(rads[0] * 5.0f + 0.5f), 1.0f, 6.0f);
     for (int j = 0; j <= sides; j++)
     {
         const float ang = ((float)(j % sides) / (float)sides) * (2.0f * PI);
@@ -1025,6 +1042,7 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
     const float barkSentinelX = -1.0f - 0.25f * (float)branchOrder;
     const float invSegs = 1.0f / (float)(ptCount - 1);
     const bool gnarlBark = (branchOrder <= 1 && flareLobes >= 4.5f);
+    float arc = 0.0f;
 
     for (int i = 0; i < ptCount; i++)
     {
@@ -1032,17 +1050,21 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
             Tree_TransportFrame(tangents[i - 1], tangents[i], &right, &fwd);
 
         const float t = (float)i * invSegs;
-        const float vCoord = vStart + (vEnd - vStart) * t;
+        if (detailedWood && i > 0)
+            arc += Vector3Distance(pts[i], pts[i - 1]);
+        const float vCoord = detailedWood ? arc * 0.625f : vStart + (vEnd - vStart) * t;
         const float comp = compRoot + (compTip - compRoot) * t;
         Color c = Tree_LerpColor(colRoot, colTip, t);
         c.a = (unsigned char)fminf(255.0f, fmaxf(0.0f, comp * 255.0f));
+        if (b->instanceLod)
+            c.a = (unsigned char)(255.0f * Clamp((pts[i].y - 0.35f) * 0.12f, 0, 0.88f));
         ringC[i] = c;
-        ringUV[i] = (Vector2){barkSentinelX, vCoord};
 
         const float flareScale = hasFlare ? (rootFlare * expf(-t * 4.6f)) : 0.0f;
         const float gnarlAmp = gnarlBark ? (0.085f * (1.0f - t * 0.45f)) : 0.0f;
         for (int j = 0; j <= sides; j++)
         {
+            ringUV[i][j] = (Vector2){detailedWood ? barkOrigin + turns * (float)j / (float)sides : barkSentinelX, vCoord};
             const float ca = cosTab[j], sa = sinTab[j];
             const Vector3 radial = Vector3Add(Vector3Scale(right, ca), Vector3Scale(fwd, sa));
             const Vector3 tangentTheta = Vector3Add(Vector3Scale(right, -sa), Vector3Scale(fwd, ca));
@@ -1064,18 +1086,33 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
         }
     }
 
+    // Tangents of the displaced rings include taper, fluting and the changing axis.
+    if (detailedWood && sides >= 5) {
+        for (int i = 0; i < ptCount; ++i) {
+            for (int j = 0; j < sides; ++j) {
+                Vector3 around = Vector3Subtract(ringP[i][j + 1], ringP[i][j ? j - 1 : sides - 1]);
+                Vector3 along = Vector3Subtract(ringP[i + 1 < ptCount ? i + 1 : i][j],
+                                                ringP[i ? i - 1 : i][j]);
+                Vector3 n = Vector3CrossProduct(around, along);
+                if (Vector3DotProduct(n, ringN[i][j]) > 1e-8f)
+                    ringN[i][j] = Vector3Normalize(n);
+            }
+            ringN[i][sides] = ringN[i][0];
+        }
+    }
+
     for (int i = 0; i < ptCount - 1; i++)
     {
         for (int j = 0; j < sides; j++)
         {
             TreeBuilder_PushTri(b,
-                                ringP[i][j], ringN[i][j], ringUV[i], ringC[i],
-                                ringP[i + 1][j], ringN[i + 1][j], ringUV[i + 1], ringC[i + 1],
-                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1], ringC[i + 1]);
+                                ringP[i][j], ringN[i][j], ringUV[i][j], ringC[i],
+                                ringP[i + 1][j], ringN[i + 1][j], ringUV[i + 1][j], ringC[i + 1],
+                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1][j + 1], ringC[i + 1]);
             TreeBuilder_PushTri(b,
-                                ringP[i][j], ringN[i][j], ringUV[i], ringC[i],
-                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1], ringC[i + 1],
-                                ringP[i][j + 1], ringN[i][j + 1], ringUV[i], ringC[i]);
+                                ringP[i][j], ringN[i][j], ringUV[i][j], ringC[i],
+                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1][j + 1], ringC[i + 1],
+                                ringP[i][j + 1], ringN[i][j + 1], ringUV[i][j + 1], ringC[i]);
         }
     }
 
@@ -1086,9 +1123,9 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
         for (int j = 0; j < sides; j++)
         {
             TreeBuilder_PushTri(b,
-                                ringP[last][j], ringN[last][j], ringUV[last], ringC[last],
-                                apex, tangents[last], ringUV[last], ringC[last],
-                                ringP[last][j + 1], ringN[last][j + 1], ringUV[last], ringC[last]);
+                                ringP[last][j], ringN[last][j], ringUV[last][j], ringC[last],
+                                apex, tangents[last], ringUV[last][j], ringC[last],
+                                ringP[last][j + 1], ringN[last][j + 1], ringUV[last][j + 1], ringC[last]);
         }
     }
 }
@@ -1785,9 +1822,10 @@ static void Tree_BuildBonsaiPine(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeAr
 static void Tree_BuildBambooGrove(TreeMeshBuilder *b, TreeSkeleton *sk, int lod, unsigned int *rng)
 {
     const int culmSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
-    const Color culmBase = {44, 78, 36, 255};
-    const Color culmUpper = {86, 134, 58, 255};
-    const Color nodeRing = {34, 58, 26, 255};
+    const Color culmBase = {66, 85, 44, 255};
+    const Color culmUpper = {110, 137, 72, 255};
+    const Color nodeRing = {59, 73, 37, 255};
+    const Color nodeLip = {147, 157, 92, 255};
     const Color leafCore = {36, 74, 38, 255};
     const Color leafTip = {108, 158, 72, 255};
 
@@ -1822,10 +1860,11 @@ static void Tree_BuildBambooGrove(TreeMeshBuilder *b, TreeSkeleton *sk, int lod,
         {
             for (int s = 1; s < segs; s++)
             {
-                const Vector3 nPts[2] = {Vector3Lerp(pts[s - 1], pts[s], 0.94f), pts[s]};
-                const float nRad[2] = {rads[s] * 1.22f, rads[s] * 1.15f};
+                const Vector3 nPts[] = {Vector3Lerp(pts[s - 1], pts[s], 0.955f),
+                                        Vector3Lerp(pts[s - 1], pts[s], 0.989f), pts[s]};
+                const float nRad[] = {rads[s] * 1.08f, rads[s] * 1.16f, rads[s] * 1.02f};
                 const float t = (float)s * invSegs;
-                Tree_SweepBranchSpline(b, nPts, nRad, 2, culmSides, nodeRing, nodeRing,
+                Tree_SweepBranchSpline(b, nPts, nRad, 3, culmSides, nodeRing, nodeLip,
                                        t * 0.80f, t * 0.82f, t, t + 0.02f, 1, 0.0f, 0.0f, false);
             }
         }
@@ -2200,12 +2239,40 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     }
 }
 
+static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod);
+
+static MapTreeBarkStyle Tree_SpeciesBark(MapTreeArchetype type)
+{
+    switch (type) {
+        case MAP_TREE_BAMBOO: return MAP_BARK_BAMBOO;
+        case MAP_TREE_VALLEY_BROADLEAF: return MAP_BARK_AUTO;
+        case MAP_TREE_MEADOW_BIRCH:
+        case MAP_TREE_FROSTED_BIRCH: return MAP_BARK_BANDED;
+        case MAP_TREE_PEACH_BLOSSOM:
+        case MAP_TREE_GUAVA: return MAP_BARK_PEELING;
+        case MAP_TREE_WEEPING_WILLOW: return MAP_BARK_MOSSY;
+        case MAP_TREE_BANYAN:
+        case MAP_TREE_ARID_ACACIA:
+        case MAP_TREE_FROZEN_DEADWOOD: return MAP_BARK_FURROWED;
+        default: return MAP_BARK_PLATED;
+    }
+}
+
 static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
 {
+    if (archetype == MAP_TREE_BANYAN || archetype == MAP_TREE_GUAVA) {
+        const bool guava = archetype == MAP_TREE_GUAVA;
+        return Landmark_BakeMesh((Vector3){0}, (MapLandmarkTreeConfig){
+            .style = guava ? MAP_LANDMARK_TREE_GUAVA : MAP_LANDMARK_TREE_BANYAN,
+            .barkStyle = Tree_SpeciesBark(archetype),
+            .seed = guava ? 2119u : 831u,
+        }, lod > 0, lod + 1);
+    }
     TreeMeshBuilder b = {0};
     if (!TreeBuilder_Init(&b, lod == 0 ? 12288 : (lod == 1 ? 4096 : 1536)))
         return (Mesh){0};
 
+    b.barkStyle = Tree_SpeciesBark(archetype);
     TreeSkeleton *sk = (TreeSkeleton *)MemAlloc((unsigned int)sizeof(TreeSkeleton));
     if (!sk)
     {
@@ -2251,12 +2318,19 @@ static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
     return mesh;
 }
 
+static Texture2D Tree_BarkMaterial(void)
+{
+    return ResourceManager_LoadTextureVariant("assets/textures/tree_bark_material.png", true,
+                                              TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_CLAMP);
+}
+
 static Shader s_treeShader = {0};
 static Shader s_treeShadowShader = {0};
 static unsigned int s_treeShaderId = 0;
 static unsigned int s_treeShadowShaderId = 0;
 static int s_treeLocInstTex = -1;
 static int s_treeLocAtlasTex = -1;
+static int s_treeLocBarkTex = -1;
 static int s_treeLocDrawDistSq = -1;
 static int s_treeLocBaseOffset = -1;
 static int s_treeLocSnowAmount = -1;
@@ -2277,6 +2351,7 @@ static Shader Tree_GetShader(void)
     if (s_treeShader.id != 0 && s_treeShaderId != s_treeShader.id)
     {
         s_treeLocInstTex = GetShaderLocation(s_treeShader, "u_treeInstanceTex");
+        s_treeLocBarkTex = GetShaderLocation(s_treeShader, "u_treeBarkMaterial");
         s_treeLocAtlasTex = GetShaderLocation(s_treeShader, "u_treeFoliageAtlas");
         s_treeLocDrawDistSq = GetShaderLocation(s_treeShader, "u_treeDrawDistSq");
         s_treeLocBaseOffset = GetShaderLocation(s_treeShader, "u_instanceBaseOffset");
@@ -2391,7 +2466,8 @@ static bool Tree_HasGeometricFoliage(int archetype)
     return archetype == MAP_TREE_BAMBOO || archetype == MAP_TREE_PEACH_BLOSSOM ||
            archetype == MAP_TREE_WEEPING_WILLOW || archetype == MAP_TREE_MEADOW_OAK ||
            archetype == MAP_TREE_MEADOW_BIRCH || archetype == MAP_TREE_FROSTED_BIRCH ||
-           archetype == MAP_TREE_ARID_ACACIA || archetype == MAP_TREE_VALLEY_BROADLEAF;
+           archetype == MAP_TREE_ARID_ACACIA || archetype == MAP_TREE_VALLEY_BROADLEAF ||
+           archetype == MAP_TREE_BANYAN || archetype == MAP_TREE_GUAVA;
 }
 
 typedef struct
@@ -2486,6 +2562,7 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
     if (!placements || count <= 0 || (size_t)count > UINT_MAX / sizeof(MapTreePlacement))
         return sys;
 
+    sys.barkMaterial = Tree_BarkMaterial();
     Shader sh = Tree_GetShader();
     if (sh.id == 0)
         return sys;
@@ -2539,6 +2616,15 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
                 allLodsOk = false;
                 break;
             }
+            // Cover the actual crown of every LOD about the shared culling
+            // centre. The old fixed 5.2m sphere clips wide banyan branches.
+            float radiusSq = 0.0f;
+            for (int v = 0; v < m.vertexCount; ++v) {
+                const float *pos = m.vertices + 3 * v;
+                const float y = pos[1] - 3.5f;
+                radiusSq = fmaxf(radiusSq, pos[0]*pos[0] + y*y + pos[2]*pos[2]);
+            }
+            sys.viewRadius[a] = fmaxf(sys.viewRadius[a], fmaxf(5.2f, sqrtf(radiusSq) + 0.5f));
             sys.models[a][lod] = LoadModelFromMesh(m);
             loadedLods = lod + 1;
             if (sys.models[a][lod].materialCount > 0)
@@ -2791,7 +2877,7 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
 
             const float sxz = src[4];
             const float sy = src[5];
-            const float boundR = ((sxz > sy) ? sxz : sy) * 5.2f;
+            const float boundR = ((sxz > sy) ? sxz : sy) * sys->viewRadius[a];
             const Vector3 center = {px, py + sy * 3.5f, pz};
             if (!Tree_SphereInCameraView(&camBasis, center, boundR))
                 continue;
@@ -2935,6 +3021,13 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
         SetShaderValue(sh, s_treeLocInstTex, &unit0, SHADER_UNIFORM_INT);
     }
 
+    if (s_treeLocBarkTex >= 0) {
+        int unit7 = 7;
+        rlActiveTextureSlot(7);
+        rlEnableTexture(sys->barkMaterial.id ? sys->barkMaterial.id : rlGetTextureIdDefault());
+        SetShaderValue(sh, s_treeLocBarkTex, &unit7, SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(0);
+    }
     const Texture2D atlas = Tree_GetFoliageAtlas();
     const bool atlasBound = (s_treeLocAtlasTex >= 0 && atlas.id != 0);
     if (atlasBound)
@@ -2992,6 +3085,10 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
         }
     }
 
+    if (s_treeLocBarkTex >= 0) {
+        rlActiveTextureSlot(7);
+        rlDisableTexture();
+    }
     if (atlasBound)
     {
         rlActiveTextureSlot(6);
@@ -3175,9 +3272,10 @@ Vector3 MapProp_ResolveTreeSystemCollision(const MapTreeSystem *sys, Vector3 pos
     {
         const MapTreePlacement *p = &items[i];
         const float sxz = (p->scaleXZ > 0.1f) ? p->scaleXZ : 1.0f;
-        const float trunkR = (p->archetype == MAP_TREE_BAMBOO)                                                   ? (0.45f * sxz)
-                             : (p->archetype == MAP_TREE_MEADOW_BIRCH || p->archetype == MAP_TREE_FROSTED_BIRCH) ? (0.30f * sxz)
-                                                                                                                 : (0.48f * sxz);
+        float trunkR = 0.48f * sxz;
+        if (p->archetype == MAP_TREE_BANYAN) trunkR = 1.12f * sxz;
+        if (p->archetype == MAP_TREE_GUAVA || p->archetype == MAP_TREE_BAMBOO) trunkR = 0.45f * sxz;
+        if (p->archetype == MAP_TREE_MEADOW_BIRCH || p->archetype == MAP_TREE_FROSTED_BIRCH) trunkR = 0.30f * sxz;
         const float minDist = trunkR + radius;
         const float dx = pos.x - p->position.x;
         const float dz = pos.z - p->position.z;
@@ -3206,7 +3304,8 @@ static InfluenceIndex s_treeInfluence;
 
 static float Tree_CanopyRadius(const MapTreePlacement *tree)
 {
-    return 3.2f * ((tree->scaleXZ > 0.1f) ? tree->scaleXZ : 1.0f);
+    const float radius = tree->archetype == MAP_TREE_BANYAN ? 5.8f : 3.2f;
+    return radius * ((tree->scaleXZ > 0.1f) ? tree->scaleXZ : 1.0f);
 }
 
 static bool Tree_InfluenceBounds(const void *source, int id, InfluenceBounds *bounds)
@@ -3334,130 +3433,277 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
 }
 
 // =========================================================================
-// HERO LANDMARK TREE MESH BAKER (Banyan / Fruit Tree with Individual Leaves)
+// SHARED SPECIES (Bamboo groves, banyan and guava trees)
 // =========================================================================
-enum { MAP_LANDMARK_VERTEX_LIMIT = 52000 };
-
-typedef struct {
-    Mesh mesh;
-    int vertices;
-} MapLandmarkTreeBake;
-
-static float Landmark_UnitHash(uint32_t value)
+static float Tree_UnitHash(uint32_t value)
 {
-    value ^= value >> 16;
-    value *= 0x7feb352du;
-    value ^= value >> 15;
-    value *= 0x846ca68bu;
-    value ^= value >> 16;
-    return (float)(value & 0xffffu) / 65535.0f;
+    return (float)(Nature_HashU32(value) & 0xffffu) / 65535.0f;
 }
 
-static void Landmark_Vertex(MapLandmarkTreeBake *bake, Vector3 p, Color color)
+int MapFlora_AppendBambooGrove(MapTreePlacement *out, int capacity, Vector2 center, uint32_t groveSeed,
+                               bool (*sampleGround)(float x, float z, Vector3 *ground))
 {
-    const int i = bake->vertices++;
-    bake->mesh.vertices[i * 3 + 0] = p.x;
-    bake->mesh.vertices[i * 3 + 1] = p.y;
-    bake->mesh.vertices[i * 3 + 2] = p.z;
-    bake->mesh.colors[i * 4 + 0] = color.r;
-    bake->mesh.colors[i * 4 + 1] = color.g;
-    bake->mesh.colors[i * 4 + 2] = color.b;
-    bake->mesh.colors[i * 4 + 3] = 255;
+    if (!out || !sampleGround) return 0;
+    int count = 0;
+    for (int stem = 0; stem < 3 && count < capacity; ++stem) {
+        const uint32_t seed = groveSeed + (uint32_t)stem * 19u;
+        const float x = center.x + 1.8f * (Tree_UnitHash(seed + 73u) - 0.5f);
+        const float z = center.y + 1.8f * (Tree_UnitHash(seed + 26u) - 0.5f);
+        Vector3 ground;
+        if (!sampleGround(x, z, &ground)) continue;
+        out[count++] = (MapTreePlacement){
+            .position = ground,
+            .scaleXZ = 0.70f + 0.23f * Tree_UnitHash(seed + 87u),
+            .scaleY = 0.84f + 0.36f * Tree_UnitHash(seed + 139u),
+            .rotationDeg = 360.0f * Tree_UnitHash(seed),
+            .phase = Tree_UnitHash(seed + 805u),
+            .canopyTint = {191, 222, 157, 255},
+            .archetype = MAP_TREE_BAMBOO,
+        };
+    }
+    return count;
 }
 
-static void Landmark_Triangle(MapLandmarkTreeBake *bake, Vector3 a, Vector3 b, Vector3 c, Color color)
+// Insert arc samples at the woody joints. The smoothed sweep passes through
+// the original endpoints, so planted roots keep their terrain contacts.
+static void Landmark_Wood(TreeMeshBuilder *tree, const Vector3 *path, const float *radii,
+                          int count, int sides, Color base, Color end, int order, float flare)
 {
-    if (bake->vertices + 3 > MAP_LANDMARK_VERTEX_LIMIT) return;
-    Landmark_Vertex(bake, a, color);
-    Landmark_Vertex(bake, b, color);
-    Landmark_Vertex(bake, c, color);
+    if (count < 3 || count > 13) return;
+    if (tree->distant) {
+        Tree_SweepBranchSpline(tree, path, radii, count, sides / 2, base, end, 1, 1, 0, 1,
+                               order, flare, order ? 5 : 7, true);
+        return;
+    }
+    Vector3 pts[24];
+    float widths[24];
+    int n = 0;
+    pts[n] = path[0];
+    widths[n++] = radii[0];
+    for (int i = 1; i + 1 < count; ++i) {
+        const Vector3 a = Vector3Lerp(path[i], path[i - 1], 0.39f);
+        const Vector3 b = Vector3Lerp(path[i], path[i + 1], 0.39f);
+        pts[n] = a;
+        widths[n++] = radii[i] * 0.61f + radii[i - 1] * 0.39f;
+        pts[n] = Tree_EvalQuadBezier(a, path[i], b, 0.5f);
+        widths[n++] = radii[i];
+    }
+    pts[n] = path[count - 1];
+    widths[n++] = radii[count - 1];
+    Tree_SweepBranchSpline(tree, pts, widths, n, sides, base, end, 1, 1, 0, 1,
+                           order, flare, order ? 5 : 7, true);
 }
 
-static void Landmark_Limb(MapLandmarkTreeBake *bake, Vector3 a, Vector3 b,
-                          float ra, float rb, Color bark, uint32_t seed)
+// Blades share the midrib. The exposed tips get another pair of vertices
+// to round their shoulders while the inner leaves retain the same profile.
+static void Landmark_Leaf(TreeMeshBuilder *tree, Vector3 base, Vector3 dir, Vector3 up,
+                          float length, float width, Color root, Color tip, bool exposed)
 {
-    const Vector3 axis = Vector3Normalize(Vector3Subtract(b, a));
-    const Vector3 reference = fabsf(axis.y) > 0.9f ? (Vector3){1.0f, 0.0f, 0.0f} : (Vector3){0.0f, 1.0f, 0.0f};
-    const Vector3 u = Vector3Normalize(Vector3CrossProduct(axis, reference));
-    const Vector3 v = Vector3CrossProduct(axis, u);
-    const int sides = ra > 0.23f ? 12 : 7;
-    for (int i = 0; i < sides; ++i) {
-        const float t0 = 2.0f * PI * (float)i / (float)sides;
-        const float t1 = 2.0f * PI * (float)(i + 1) / (float)sides;
-        const Vector3 d0 = Vector3Add(Vector3Scale(u, cosf(t0)), Vector3Scale(v, sinf(t0)));
-        const Vector3 d1 = Vector3Add(Vector3Scale(u, cosf(t1)), Vector3Scale(v, sinf(t1)));
-        const float k0 = 0.87f + 0.22f * Landmark_UnitHash(seed + (uint32_t)i);
-        const float k1 = 0.87f + 0.22f * Landmark_UnitHash(seed + (uint32_t)((i + 1) % sides));
-        const Vector3 p = Vector3Add(a, Vector3Scale(d0, ra * k0));
-        const Vector3 q = Vector3Add(a, Vector3Scale(d1, ra * k1));
-        const Vector3 r = Vector3Add(b, Vector3Scale(d1, rb * k1));
-        const Vector3 s = Vector3Add(b, Vector3Scale(d0, rb * k0));
-        const Color tint = ColorBrightness(bark, 0.10f * d0.x + 0.16f * (k0 - 1.0f) - 0.045f);
-        Landmark_Triangle(bake, p, q, r, tint);
-        Landmark_Triangle(bake, p, r, s, tint);
+    const Vector3 across = Vector3Normalize(Vector3CrossProduct(up, dir));
+    const Vector3 n = Vector3CrossProduct(dir, across);
+    const Vector3 axis = Vector3Scale(dir, length);
+    const Vector3 end = Vector3Add(base, Vector3Subtract(axis, Vector3Scale(n, length * 0.19f)));
+    const Vector3 tipN = Vector3Normalize(Vector3Add(n, Vector3Scale(dir, 0.43f)));
+    const Vector2 uv0 = {0.5f, 0.0f}, uv1 = {0.5f, 1.0f};
+    for (int i = -1; i <= 1; i += 2) {
+        const Vector3 side = Vector3Scale(across, (float)i);
+        const Vector3 edge = Vector3Add(Vector3Scale(side, width), Vector3Scale(n, -width * 0.30f));
+        if (tree->distant) {
+            // Keep every leaf, matching the projected area of the two shoulders.
+            const Vector3 p = Vector3Add(base, Vector3Add(Vector3Scale(axis, 0.43f), Vector3Scale(edge, 0.57f)));
+            const Vector2 uv = {0.50f + 0.49f * i, 0.43f};
+            const Color middle = Tree_LerpColor(root, tip, 0.43f);
+            if (i > 0)
+                TreeBuilder_PushTri(tree, base,n,uv0,root, end,tipN,uv1,tip, p,n,uv,middle);
+            else
+                TreeBuilder_PushTri(tree, base,n,uv0,root, p,n,uv,middle, end,tipN,uv1,tip);
+            continue;
+        }
+        Vector3 prev = end, prevN = tipN;
+        Vector2 prevUV = uv1;
+        Color prevColor = tip;
+        for (int j = exposed ? 2 : 1; j >= 0; --j) {
+            const float t = exposed ? 0.22f + 0.25f * j : 0.28f + 0.36f * j;
+            const float span = exposed ? (j == 1 ? 0.50f : (j == 2 ? 0.33f : 0.39f)) : 0.43f;
+            const Vector3 center = Vector3Add(base, Vector3Scale(axis, t));
+            const Vector3 p = Vector3Add(center, Vector3Subtract(Vector3Scale(edge, span),
+                                                                 Vector3Scale(n, length * 0.19f * t * t)));
+            const Vector3 normal = Vector3Normalize(Vector3Add(Vector3Add(n, Vector3Scale(side, 0.54f)),
+                                                                Vector3Scale(dir, 0.42f * t)));
+            const Vector2 uv = {0.50f + span * i, t};
+            const Color color = Tree_LerpColor(root, tip, t);
+            if (i > 0)
+                TreeBuilder_PushTri(tree, base,n,uv0,root, prev,prevN,prevUV,prevColor, p,normal,uv,color);
+            else
+                TreeBuilder_PushTri(tree, base,n,uv0,root, p,normal,uv,color, prev,prevN,prevUV,prevColor);
+            prev = p;
+            prevN = normal;
+            prevUV = uv;
+            prevColor = color;
+        }
     }
 }
 
-static void Landmark_LeafCluster(MapLandmarkTreeBake *bake, Vector3 center, float radius,
-                                 int leaves, float leafLength, Color dark, Color light, uint32_t seed)
+static void Landmark_Crown(TreeMeshBuilder *tree, Vector3 center, float radius, int shoots,
+                           float length, Color dark, Color light, uint32_t seed)
 {
-    for (int i = 0; i < leaves; ++i) {
-        const uint32_t h = seed + 37u * (uint32_t)i;
-        const float azimuth = 2.0f * PI * Landmark_UnitHash(h);
-        const float y = 2.0f * Landmark_UnitHash(h + 1u) - 1.0f;
-        const float shell = radius * cbrtf(Landmark_UnitHash(h + 2u));
-        const float horizontal = shell * sqrtf(fmaxf(0.0f, 1.0f - y * y));
-        const Vector3 at = Vector3Add(center, (Vector3){horizontal * cosf(azimuth), y * shell * 0.48f, horizontal * sinf(azimuth)});
-        const float heading = 2.0f * PI * Landmark_UnitHash(h + 3u);
-        const float length = leafLength * (0.64f + 0.69f * Landmark_UnitHash(h + 4u));
-        const Vector3 axis = {cosf(heading), 0.65f * (Landmark_UnitHash(h + 5u) - 0.56f), sinf(heading)};
-        const Vector3 cross = {-axis.z, 0.42f * (Landmark_UnitHash(h + 6u) - 0.5f), axis.x};
-        const Vector3 base = Vector3Subtract(at, Vector3Scale(axis, length * 0.50f));
-        const Vector3 tip = Vector3Add(at, Vector3Scale(axis, length * 0.50f));
-        const Vector3 left = Vector3Add(at, Vector3Scale(cross, length * 0.32f));
-        const Vector3 right = Vector3Subtract(at, Vector3Scale(cross, length * 0.32f));
-        const float variation = Clamp(0.32f + 0.34f * y + 0.47f * Landmark_UnitHash(h + 7u), 0.0f, 1.0f);
-        const Color top = ColorLerp(dark, light, variation);
-        const Color back = ColorBrightness(top, -0.12f);
-        Landmark_Triangle(bake, base, left, tip, top);
-        Landmark_Triangle(bake, base, tip, right, ColorBrightness(top, -0.07f));
-        Landmark_Triangle(bake, tip, left, base, back);
-        Landmark_Triangle(bake, right, tip, base, back);
+    const Color twig = Tree_LerpColor((Color){102, 73, 44, 255}, dark, 0.38f);
+    const float phase = 2 * PI * Tree_UnitHash(seed);
+    for (int i = 0; i < shoots; ++i) {
+        const uint32_t h = seed + 197u * (uint32_t)i;
+        const float angle = 2.3999632f * i + phase + 0.46f * Tree_UnitHash(h);
+        const Vector3 out = {cosf(angle), 0, sinf(angle)};
+        const Vector3 across = {-out.z, 0, out.x};
+        const float level = 2.0f * ((float)i + Tree_UnitHash(h + 1u)) / shoots - 1.0f;
+        const float span = radius * (0.74f + 0.31f * Tree_UnitHash(h + 2u)) * sqrtf(1.0f - level * level);
+        Vector3 axis = Vector3Scale(out, span);
+        axis.y = radius * (0.25f + level * 0.64f);
+        Vector3 bow = Vector3Scale(across, radius * (Tree_UnitHash(h + 3u) - 0.5f) * 0.42f);
+        bow.y = -radius * (0.16f + 0.26f * Tree_UnitHash(h + 4u));
+        const Vector3 points[] = {center, Tree_SprigPoint(center, axis, bow, 0.5f),
+                                  Tree_SprigPoint(center, axis, bow, 1.0f)};
+        const float radii[] = {length * 0.047f, length * 0.026f, length * 0.009f};
+        if (!tree->distant)
+            Tree_SweepBranchSpline(tree, points, radii, 3, 3, twig, twig, 1, 1, 0, radius, 3, 0, 0, false);
+        for (int k = 0; k < 10; ++k) {
+            // Nested subsets keep the surviving leaf anchors fixed at LOD changes.
+            if (tree->instanceLod >= 2 && k % 3 == 1) continue;
+            if (tree->instanceLod == 3 && k % 3 == 2) continue;
+            const uint32_t f = h + 11u + 13u * (uint32_t)k;
+            const float t = 0.15f + 0.09f * k + 0.04f * Tree_UnitHash(f);
+            const Vector3 base = t < 0.5f ? Vector3Lerp(points[0], points[1], t * 2)
+                                         : Vector3Lerp(points[1], points[2], t * 2 - 1);
+            Vector3 d = Vector3Add(out, Vector3Scale(across, (k & 1 ? 1 : -1) *
+                (0.53f + 1.12f * Tree_UnitHash(f + 1u))));
+            d.y = level * 0.63f + 1.34f * (Tree_UnitHash(f + 2u) - 0.51f) - t * t * 0.32f;
+            const Vector3 up = Vector3Add((Vector3){0, 1, 0},
+                                          Vector3Scale(across, 2.0f * Tree_UnitHash(f + 3u) - 1.0f));
+            const float size = length * (0.72f + 0.50f * Tree_UnitHash(f + 4u));
+            const float shade = 0.12f + 0.32f * t + 0.30f * level + 0.34f * Tree_UnitHash(f + 5u);
+            const float width = size * (0.50f + 0.15f * Tree_UnitHash(f + 6u));
+            Color root = Tree_LerpColor(dark, light, shade - 0.08f);
+            Color tip = Tree_LerpColor(dark, light, shade + 0.26f);
+            if (tree->instanceLod) {
+                const float cover = tree->instanceLod == 3 ? 1.50f : (tree->instanceLod == 2 ? 1.17f : 1.0f);
+                root.a = (unsigned char)(255.0f * Clamp((base.y - 0.35f) * 0.12f, 0, 0.88f));
+                tip.a = 242;
+                Tree_EmitLeafBlade(tree, base, Vector3Normalize(d), up, size * cover, width * cover,
+                                   TREE_CELL_ACACIA_LEAFLET, Tree_UnitHash(f + 7u), t, root, tip,
+                                   tree->instanceLod == 1 && k >= 6);
+            } else {
+                Landmark_Leaf(tree, base, Vector3Normalize(d), up, size, width, root, tip, k >= 6);
+            }
+        }
     }
 }
 
-static void Landmark_Fruit(MapLandmarkTreeBake *bake, Vector3 center, float size,
-                           Color colorA, Color colorB, uint32_t seed)
+static void Landmark_Fruit(TreeMeshBuilder *tree, Vector3 center, float size, Color color)
 {
-    const Vector3 top = Vector3Add(center, (Vector3){0.0f, size * 0.93f, 0.0f});
-    const Vector3 bottom = Vector3Add(center, (Vector3){0.0f, -size * 1.12f, 0.0f});
-    const Color base = ColorLerp(colorA, colorB, Landmark_UnitHash(seed));
+    const Vector3 up = {0, 1, 0}, down = {0, -1, 0};
+    const Vector3 top = Vector3Add(center, Vector3Scale(up, size * 0.93f));
+    const Vector3 bottom = Vector3Add(center, Vector3Scale(down, size * 1.12f));
+    const Vector2 uv = {-1, 0};
+    if (tree->instanceLod)
+        color.a = (unsigned char)(255.0f * Clamp((center.y - 0.35f) * 0.12f, 0, 0.88f));
     for (int i = 0; i < 7; ++i) {
-        const float a = 2.0f * PI * (float)i / 7.0f;
-        const float b = 2.0f * PI * (float)(i + 1) / 7.0f;
-        const Vector3 p = Vector3Add(center, (Vector3){size * cosf(a), 0.0f, size * sinf(a)});
-        const Vector3 q = Vector3Add(center, (Vector3){size * cosf(b), 0.0f, size * sinf(b)});
-        Landmark_Triangle(bake, top, q, p, ColorBrightness(base, 0.06f * cosf(a)));
-        Landmark_Triangle(bake, bottom, p, q, ColorBrightness(base, -0.13f));
+        const float a = 2 * PI * i / 7, b = 2 * PI * ((i + 1) % 7) / 7;
+        const Vector3 n = {cosf(a), 0, sinf(a)}, m = {cosf(b), 0, sinf(b)};
+        const Vector3 p = Vector3Add(center, Vector3Scale(n, size));
+        const Vector3 q = Vector3Add(center, Vector3Scale(m, size));
+        TreeBuilder_PushTri(tree, top,up,uv,color, q,m,uv,color, p,n,uv,color);
+        TreeBuilder_PushTri(tree, bottom,down,uv,color, p,n,uv,color, q,m,uv,color);
     }
 }
 
-Model MapProp_BakeLandmarkTree(Vector3 ground, MapLandmarkTreeConfig cfg)
+static void Landmark_Roots(TreeMeshBuilder *tree, const MapLandmarkTreeConfig *cfg, Vector3 ground,
+                           Vector3 bend, Vector3 out, Vector3 elbow, Vector3 tip, Color bark,
+                           float size, bool pillar, uint32_t h)
 {
-    MapLandmarkTreeBake tree = {0};
-    tree.mesh.vertices = (float *)MemAlloc(MAP_LANDMARK_VERTEX_LIMIT * 3u * sizeof(float));
-    tree.mesh.colors = (unsigned char *)MemAlloc(MAP_LANDMARK_VERTEX_LIMIT * 4u);
-    if (!tree.mesh.vertices || !tree.mesh.colors) {
-        MemFree(tree.mesh.vertices);
-        MemFree(tree.mesh.colors);
-        return (Model){0};
+    const Vector3 side = {-out.z, 0, out.x};
+    const float reach = size * (1.55f + 0.64f * Tree_UnitHash(h));
+    Vector3 root[6];
+    for (int k = 0; k < 6; ++k) {
+        const float t = (float)k / 5;
+        root[k] = Vector3Add(Vector3Lerp(bend, ground, t), Vector3Scale(out, reach * (0.07f + 0.93f * t)));
+        root[k] = Vector3Add(root[k], Vector3Scale(side, size * 0.14f * sinf(5 * t + h % 13)));
+        const float y = cfg->sampleGroundY ? cfg->sampleGroundY(root[k].x, root[k].z, cfg->sampleCtx) : ground.y;
+        root[k].y = y + (bend.y - ground.y) * (1 - t) * (1 - t) - size * 0.085f;
     }
+    const float rr[] = {0.19f*size, 0.31f*size, 0.28f*size, 0.21f*size, 0.13f*size, 0.045f*size};
+    Landmark_Wood(tree, root, rr, 6, 10, bark, ColorBrightness(bark, -0.24f), 1, 0);
 
-    const bool fruitTree = (cfg.style == MAP_LANDMARK_TREE_FRUIT);
+    const int count = 2 + (int)(Tree_UnitHash(h + 1u) * 3.0f);
+    for (int j = 0; j < count; ++j) {
+        const uint32_t f = h + (uint32_t)j * 17u;
+        const bool planted = pillar && j == 0;
+        const float t = 0.10f + 0.76f * Tree_UnitHash(f + 2u);
+        const Vector3 top = Vector3Lerp(elbow, tip, t);
+        Vector3 bottom = Vector3Add(top, Vector3Scale(side, size * (Tree_UnitHash(f + 3u) - 0.5f) * 0.45f));
+        bottom.y -= size * (0.60f + 2.24f * Tree_UnitHash(f + 4u));
+        if (planted) {
+            bottom.y = cfg->sampleGroundY ? cfg->sampleGroundY(bottom.x, bottom.z, cfg->sampleCtx) : ground.y;
+            bottom.y -= 0.09f * size;
+        }
+        const float r = size * (planted ? 0.083f : 0.019f + 0.026f * Tree_UnitHash(f + 5u));
+        Vector3 hanging[6];
+        float radii[6];
+        for (int k = 0; k < 6; ++k) {
+            const float u = (float)k / 5;
+            hanging[k] = Vector3Lerp(top, bottom, u);
+            hanging[k] = Vector3Add(hanging[k], Vector3Scale(out, size * (planted ? 0.13f : 0.045f) * sinf(u * 6.0f + j + h % 9)));
+            radii[k] = r * (planted ? 0.69f + 2.0f * (u - 0.5f) * (u - 0.5f) : 1.0f - 0.91f * u);
+        }
+        Tree_SweepBranchSpline(tree, hanging, radii, 6, planted ? 8 : 4, bark, ColorBrightness(bark, -0.15f),
+                               1, 1, 0, top.y - bottom.y, 2, 0, 0, !planted);
+        if (planted && !tree->distant) {
+            // Younger aerial strands wind into the established support.
+            for (int strand = -1; strand <= 1; strand += 2) {
+                Vector3 vine[6];
+                float thin[6];
+                for (int k = 0; k < 6; ++k) {
+                    const float a = 1.07f * k + h % 17;
+                    const Vector3 radial = Vector3Add(Vector3Scale(side, sinf(a)), Vector3Scale(out, cosf(a)));
+                    vine[k] = Vector3Add(hanging[k], Vector3Scale(radial, strand * radii[k]));
+                    thin[k] = r * (0.21f + 0.05f * k);
+                }
+                Tree_SweepBranchSpline(tree, vine, thin, 6, 5, bark, bark, 1, 1, 0, top.y - bottom.y,
+                                       2, 0, 0, false);
+            }
+        }
+    }
+}
+
+static MapTreeBarkStyle Landmark_BarkStyle(MapLandmarkTreeConfig cfg, uint32_t seed)
+{
+    if (cfg.barkStyle > MAP_BARK_AUTO && cfg.barkStyle < MAP_BARK_COUNT)
+        return cfg.barkStyle;
+    if (cfg.style == MAP_LANDMARK_TREE_GUAVA) return MAP_BARK_PEELING;
+    const float pick = Tree_UnitHash(seed ^ 0x915b83eu);
+    return pick < 0.50f ? MAP_BARK_FURROWED : (pick < 0.75f ? MAP_BARK_PLATED : MAP_BARK_MOSSY);
+}
+
+static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod)
+{
+    TreeMeshBuilder tree = {0};
+    const bool fruitTree = (cfg.style == MAP_LANDMARK_TREE_GUAVA);
+    const int capacity = distant ? (fruitTree ? 21000 : 42000) : (fruitTree ? 54000 : 111000);
+    if (!TreeBuilder_Init(&tree, capacity)) return (Mesh){0};
+    tree.distant = distant;
+    tree.instanceLod = instanceLod;
     const float size = (cfg.scale > 0.05f) ? cfg.scale : 1.0f;
     const uint32_t seed = cfg.seed ? cfg.seed : 831u;
-    const Color bark = (cfg.barkColor.a > 0) ? cfg.barkColor
-        : (fruitTree ? (Color){132, 121, 94, 255} : (Color){104, 92, 72, 255});
+    // Bake the same base color into both LODs and all fine branches.
+    static const Color barkPalette[MAP_BARK_COUNT] = {
+        [MAP_BARK_FURROWED] = {104, 92, 72, 255},
+        [MAP_BARK_PLATED]   = {120, 81, 58, 255},
+        [MAP_BARK_PEELING]  = {159, 132, 94, 255},
+        [MAP_BARK_BANDED]   = {179, 169, 146, 255},
+        [MAP_BARK_MOSSY]    = {88, 87, 63, 255},
+        [MAP_BARK_BAMBOO]   = {107, 132, 64, 255},
+    };
+    const MapTreeBarkStyle style = Landmark_BarkStyle(cfg, seed);
+    tree.barkStyle = style;
+    const Color bark = cfg.barkColor.a ? cfg.barkColor : barkPalette[style];
     const Color leafDark = (cfg.leafDarkColor.a > 0) ? cfg.leafDarkColor
         : (fruitTree ? (Color){70, 98, 42, 255} : (Color){43, 73, 38, 255});
     const Color leafLight = (cfg.leafLightColor.a > 0) ? cfg.leafLightColor
@@ -3467,74 +3713,143 @@ Model MapProp_BakeLandmarkTree(Vector3 ground, MapLandmarkTreeConfig cfg)
 
     const float forkY = (fruitTree ? 1.85f : 3.35f) * size;
     const float trunk = (fruitTree ? 0.40f : 0.90f) * size;
-    const Vector3 foot = {ground.x, ground.y - 0.12f, ground.z};
+    const Vector3 foot = {ground.x, ground.y - 0.18f * size, ground.z};
     const Vector3 bend = Vector3Add(foot, (Vector3){-0.22f * size, forkY * 0.53f, 0.18f * size});
     const Vector3 fork = Vector3Add(foot, (Vector3){0.12f * size, forkY, -0.17f * size});
-    Landmark_Limb(&tree, foot, bend, trunk, trunk * 0.71f, bark, seed);
-    Landmark_Limb(&tree, bend, fork, trunk * 0.72f, trunk * 0.48f, bark, seed + 12u);
-
+    const Vector3 peak = Vector3Add(fork, (Vector3){-0.24f * size, (fruitTree ? 2.13f : 3.24f) * size, 0.48f * size});
+    const Vector3 spine[] = {
+        foot, Vector3Lerp(foot, bend, 0.26f), Vector3Lerp(foot, bend, 0.62f), bend,
+        Vector3Lerp(bend, fork, 0.46f), Vector3Lerp(bend, fork, 0.83f), fork,
+        Vector3Add(Vector3Lerp(fork, peak, 0.32f), Vector3Scale((Vector3){0.27f,0,0.17f}, size)),
+        Vector3Lerp(fork, peak, 0.63f), peak
+    };
+    const float radii[] = {trunk, trunk*0.90f, trunk*0.82f, trunk*0.74f, trunk*0.68f,
+                           trunk*0.73f, trunk*0.68f, trunk*0.42f, trunk*0.23f, trunk*0.045f};
+    Landmark_Wood(&tree, spine, radii, 10, 24, ColorBrightness(bark, -0.11f), bark, 0, 0.45f);
     const int branches = fruitTree ? 6 : 8;
+    const float blade = size * (fruitTree ? 0.25f : 0.365f);
     for (int i = 0; i < branches; ++i) {
         const uint32_t h = seed + 8017u * (uint32_t)(i + 1);
-        const float angle = 2.0f * PI * ((float)i + 0.32f * Landmark_UnitHash(h)) / (float)branches;
-        const Vector3 direction = {cosf(angle), 0.0f, sinf(angle)};
-        const float reach = (fruitTree ? 2.35f : 4.25f) * size * (0.78f + 0.40f * Landmark_UnitHash(h + 1u));
-        const Vector3 elbow = Vector3Add(Vector3Add(fork, Vector3Scale(direction, reach * 0.53f)),
-                                         (Vector3){0.0f, size * (fruitTree ? 0.78f : 1.22f), 0.0f});
-        const Vector3 tip = Vector3Add(Vector3Add(fork, Vector3Scale(direction, reach)),
-                                       (Vector3){0.0f, size * (1.55f + 1.30f * Landmark_UnitHash(h + 2u)), 0.0f});
-        Landmark_Limb(&tree, fork, elbow, trunk * 0.45f, trunk * 0.26f, bark, h + 3u);
-        Landmark_Limb(&tree, elbow, tip, trunk * 0.27f, trunk * 0.06f, bark, h + 4u);
+        const float angle = 2 * PI * (i + 0.51f * Tree_UnitHash(h)) / branches;
+        const Vector3 out = {cosf(angle), 0, sinf(angle)};
+        const Vector3 side = {-out.z, 0, out.x};
+        const float reach = (fruitTree ? 2.35f : 4.25f) * size * (0.78f + 0.40f * Tree_UnitHash(h + 1u));
+        const Vector3 start = Vector3Lerp(spine[4], spine[7], 0.12f + 0.58f * Tree_UnitHash(h + 3u));
+        Vector3 elbow = Vector3Add(fork, Vector3Scale(out, reach * 0.51f));
+        elbow = Vector3Add(elbow, Vector3Scale(side, size * (Tree_UnitHash(h + 4u) - 0.5f)));
+        elbow.y += size * (0.55f + 0.95f * Tree_UnitHash(h + 5u));
+        Vector3 tip = Vector3Add(fork, Vector3Scale(out, reach));
+        tip.y += size * (1.32f + 1.15f * Tree_UnitHash(h + 2u));
+        Vector3 shoulder = Vector3Lerp(start, elbow, 0.52f);
+        shoulder.y += size * 0.26f;
+        const Vector3 limb[] = {start, shoulder, elbow, Vector3Lerp(elbow, tip, 0.25f), tip};
+        const float widths[] = {trunk*0.46f, trunk*0.39f, trunk*0.24f, trunk*0.19f, trunk*0.048f};
+        Landmark_Wood(&tree, limb, widths, 5, 11, bark, ColorBrightness(bark, -0.07f), 1, 0.09f);
         for (int sub = -1; sub <= 1; ++sub) {
-            const Vector3 lateral = {-direction.z * (float)sub, 0.42f + 0.11f * (float)sub, direction.x * (float)sub};
-            const Vector3 crown = Vector3Add(Vector3Lerp(elbow, tip, sub ? 0.64f : 1.0f),
-                                             Vector3Scale(lateral, size * (fruitTree ? 0.75f : 1.34f)));
-            Landmark_Limb(&tree, elbow, crown, trunk * 0.13f, trunk * 0.026f, bark, h + (uint32_t)(sub + 9));
-            Landmark_LeafCluster(&tree, crown, size * (fruitTree ? 0.92f : 1.50f),
-                                 fruitTree ? 91 : 145, size * (fruitTree ? 0.28f : 0.40f),
-                                 leafDark, leafLight, h + 1879u * (uint32_t)(sub + 2));
+            const uint32_t lobe = h + 1879u * (uint32_t)(sub + 2);
+            const float spread = size * (fruitTree ? 0.75f : 1.34f);
+            Vector3 crown = Vector3Add(Vector3Lerp(elbow, tip, sub ? 0.53f : 1.0f),
+                                       Vector3Scale(side, spread * sub));
+            crown.y += spread * (0.12f + 0.57f * Tree_UnitHash(lobe));
+            const Vector3 joint = Vector3Lerp(elbow, tip, sub ? 0.18f : 0.85f);
+            Vector3 control = Vector3Lerp(joint, crown, 0.56f);
+            control.y += 0.24f * size;
+            Tree_BuildCurvedLimb(&tree, NULL, joint, control, crown, trunk * 0.12f, trunk * 0.027f,
+                                 3, 6, bark, bark, 1, 1, 0, spread, 2, -1, 1);
+            Landmark_Crown(&tree, crown, size * (fruitTree ? 0.91f : 1.53f), fruitTree ? 11 : 18,
+                           blade, leafDark, leafLight, lobe);
         }
         if (fruitTree) {
             for (int fruit = 0; fruit < 3; ++fruit) {
                 const uint32_t shade = h + 1217u * (uint32_t)(fruit + 1);
-                const Vector3 at = Vector3Add(Vector3Lerp(elbow, tip, 0.69f + 0.12f * (float)fruit),
-                    (Vector3){size * (Landmark_UnitHash(shade) - 0.5f), -0.20f * size,
-                              size * (Landmark_UnitHash(shade + 1u) - 0.5f)});
-                Landmark_Fruit(&tree, at, size * (0.058f + 0.024f * Landmark_UnitHash(shade + 2u)),
-                               fruitA, fruitB, shade);
+                Vector3 at = Vector3Lerp(elbow, tip, 0.58f + 0.16f * fruit);
+                const float r = size * (0.058f + 0.024f * Tree_UnitHash(shade + 2u));
+                at.y -= r + trunk * (0.12f - 0.03f * fruit);
+                Landmark_Fruit(&tree, at, r, Tree_LerpColor(fruitA, fruitB, Tree_UnitHash(shade)));
             }
         } else {
-            const Vector3 root = Vector3Add(ground, Vector3Scale(direction, trunk * 2.05f));
-            const float rootY = cfg.sampleGroundY ? cfg.sampleGroundY(root.x, root.z, cfg.sampleCtx) : ground.y;
-            const Vector3 rootGround = {root.x, rootY - 0.045f, root.z};
-            Landmark_Limb(&tree, bend, rootGround, trunk * 0.33f, trunk * 0.08f, bark, h + 7u);
-            for (int j = 0; j < 3; ++j) {
-                const float u = 0.31f + 0.18f * (float)j;
-                const Vector3 top = Vector3Lerp(elbow, tip, u);
-                Vector3 bottom = Vector3Add(top, (Vector3){size * (0.16f + 0.18f * (float)j),
-                                                           -size * (1.75f + 0.38f * (float)j),
-                                                           -size * 0.16f});
-                if (i % 3 == 0 && j == 1) {
-                    const float by = cfg.sampleGroundY ? cfg.sampleGroundY(bottom.x, bottom.z, cfg.sampleCtx) : ground.y;
-                    bottom.y = by;
-                }
-                const Vector3 joint = Vector3Add(Vector3Lerp(top, bottom, 0.48f),
-                                                 (Vector3){-0.13f * size, 0.0f, 0.10f * size});
-                Landmark_Limb(&tree, top, joint, size * 0.059f, size * 0.041f, bark, h + 88u + (uint32_t)j);
-                Landmark_Limb(&tree, joint, bottom, size * 0.043f, size * 0.021f, bark, h + 96u + (uint32_t)j);
-            }
+            Landmark_Roots(&tree, &cfg, ground, bend, out, elbow, tip, bark, size, i % 3 == 0, h + 71u);
         }
     }
-    const Vector3 tip = Vector3Add(fork, (Vector3){-0.24f * size, (fruitTree ? 2.45f : 4.05f) * size, 0.48f * size});
-    Landmark_Limb(&tree, fork, tip, trunk * 0.47f, trunk * 0.07f, bark, seed + 60u);
-    Landmark_LeafCluster(&tree, tip, size * (fruitTree ? 1.45f : 2.02f),
-                         fruitTree ? 380 : 520, size * (fruitTree ? 0.28f : 0.40f),
-                         leafDark, leafLight, seed + 79u);
+    for (int i = 0; i < 3; ++i) {
+        const float a = i * (2 * PI / 3) + 0.63f;
+        const float spread = size * (fruitTree ? 0.60f : 1.15f);
+        const Vector3 crown = Vector3Add(peak, Vector3Scale((Vector3){cosf(a), 0.16f - 0.13f*i, sinf(a)}, spread));
+        Tree_BuildCurvedLimb(&tree, NULL, spine[8], peak, crown, trunk * 0.15f, trunk * 0.027f,
+                             4, 6, bark, bark, 1, 1, 0, spread, 2, -1, 1);
+        Landmark_Crown(&tree, crown, spread * 1.48f, fruitTree ? 12 : 18,
+                       blade, leafDark, leafLight, seed + 79u * (i + 1));
+    }
+    Mesh mesh = TreeBuilder_ToMesh(&tree);
+    TreeBuilder_Free(&tree);
+    if (!mesh.vertexCount || instanceLod) return mesh;
+    TraceLog(LOG_INFO, "LANDMARK_TREE: seed=%u lod=%d vertices=%d triangles=%d indexed=%d bark=%d",
+             seed, distant, mesh.vertexCount, mesh.triangleCount, mesh.indices != NULL, (int)style);
+    return mesh;
+}
 
-    tree.mesh.vertexCount = tree.vertices;
-    tree.mesh.triangleCount = tree.vertices / 3;
-    UploadMesh(&tree.mesh, false);
-    return LoadModelFromMesh(tree.mesh);
+static Model Landmark_Bake(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant)
+{
+    Mesh mesh = Landmark_BakeMesh(ground, cfg, distant, 0);
+    return mesh.vertexCount ? LoadModelFromMesh(mesh) : (Model){0};
+}
+
+Model MapProp_BakeLandmarkTree(Vector3 ground, MapLandmarkTreeConfig cfg)
+{
+    return Landmark_Bake(ground, cfg, false);
+}
+
+MapLandmarkTree MapProp_BakeLandmarkTreeLods(Vector3 ground, MapLandmarkTreeConfig cfg)
+{
+    MapLandmarkTree tree = {0};
+    tree.detail = MapProp_BakeLandmarkTree(ground, cfg);
+    if (!tree.detail.meshCount) return tree;
+    tree.barkMaterial = Tree_BarkMaterial();
+    tree.bounds = GetModelBoundingBox(tree.detail);
+    tree.distant = Landmark_Bake(ground, cfg, true);
+    if (tree.distant.meshCount) {
+        const BoundingBox farBox = GetModelBoundingBox(tree.distant);
+        tree.bounds.min = Vector3Min(tree.bounds.min, farBox.min);
+        tree.bounds.max = Vector3Max(tree.bounds.max, farBox.max);
+    }
+    tree.leafLength = (cfg.style == MAP_LANDMARK_TREE_GUAVA ? 0.25f : 0.365f)
+                    * (cfg.scale > 0.05f ? cfg.scale : 1.0f);
+    return tree;
+}
+
+void MapProp_PrepareLandmarkTree(MapLandmarkTree *tree, Camera3D camera)
+{
+    if (!tree || !tree->distant.meshCount) return;
+    // Switch once a typical blade projects to about 6 px at 720p. Hysteresis
+    // prevents alternating geometry when the camera rests on the boundary.
+    const Vector3 center = Vector3Lerp(tree->bounds.min, tree->bounds.max, 0.5f);
+    const float span = camera.projection == CAMERA_ORTHOGRAPHIC ? camera.fovy :
+        2.0f * Vector3Distance(center, camera.position) * tanf(Clamp(camera.fovy, 1, 175) * DEG2RAD * 0.5f);
+    tree->useDistant = span > tree->leafLength * (tree->useDistant ? 115.0f : 130.0f);
+}
+
+void MapProp_UnloadLandmarkTree(MapLandmarkTree *tree)
+{
+    if (!tree) return;
+    if (tree->detail.meshCount) UnloadModel(tree->detail);
+    if (tree->distant.meshCount) UnloadModel(tree->distant);
+    *tree = (MapLandmarkTree){0};
+}
+
+void MapProp_DrawLandmarkTree(const MapLandmarkTree *tree, Color tint, Shader receiver, Shader depth, bool staticPass)
+{
+    if (!tree || !tree->detail.meshCount) return;
+    // The cached shadow layer must be independent of the camera at capture time.
+    const Model model = tree->useDistant && !staticPass ? tree->distant : tree->detail;
+    rlDisableBackfaceCulling();
+    if (depth.id) {
+        Material material = model.materials[0];
+        material.shader = depth;
+        DrawMesh(model.meshes[0], material, model.transform);
+    } else {
+        MapSurface_DrawModel(model, tint, receiver, tree->barkMaterial);
+    }
+    rlEnableBackfaceCulling();
 }
 
 // =========================================================================

@@ -25,14 +25,17 @@ in vec3 surfaceWorld;
 in vec2 fragUV;
 #ifdef MAP_SURFACE_WATER
 #include "maps/toolkit/shaders/map_sky.glsl"
-#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE)
 #include "core/shaders/common/noise.glsl"
+#endif
+#ifdef MAP_SURFACE_TREE
+#include "maps/toolkit/shaders/tree_bark.glsl"
 #endif
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER)
 in vec2 fragSurfaceData;
 in vec3 fragLocalPosition;
 #endif
-#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN)
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
 in vec3 terrainNormal;
 #endif
 #ifdef MAP_SURFACE_WATER
@@ -127,7 +130,7 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
 }
 #endif
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 
@@ -299,6 +302,27 @@ void main()
     float relief;
     vec3 hillside = MapSurfaceHillsideLod(surfaceWorld.xz, pxSize, relief);
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside * (1.0 + (grain - 0.765) * detail), 1.0);
+#elif defined(MAP_SURFACE_TREE)
+    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
+    vec2 barkDx = dFdx(fragUV), barkDy = dFdy(fragUV);
+    vec2 footprint = abs(barkDx) + abs(barkDy);
+    bool blade = fragUV.x >= 0.0;
+    float height = 0.0;
+    if (blade) {
+        float side = abs(fragUV.x - 0.5);
+        color.rgb *= 1.08 - side * 0.29;
+        float nearLeaf = 1.0 - smoothstep(0.025, 0.13, max(footprint.x, footprint.y));
+        if (nearLeaf > 0.0) {
+            float t = fragUV.y;
+            float rib = 1.0 - smoothstep(0.005, 0.025, side);
+            float v = (t - side * (0.34 + 0.39 * side)) * 8.0;
+            float vein = (1.0 - smoothstep(0.012, 0.105, abs(fract(v + 0.5) - 0.5)))
+                       * (1.0 - smoothstep(0.12, 0.43, side));
+            float ribs = (rib * 0.36 + vein * 0.19) * nearLeaf;
+            color.rgb += fragColor.rgb * colDiffuse.rgb * ribs * vec3(1.13, 1.0, 0.53);
+            height = ribs * 0.004;
+        }
+    }
 #elif defined(MAP_SURFACE_APPROACH)
     vec3 soil = texture(texture0, fragUV).rgb;
     float grain = dot(soil, vec3(0.2126, 0.7152, 0.0722));
@@ -308,12 +332,21 @@ void main()
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;
 #endif
-    vec3 face = cross(dFdx(fragPosition), dFdy(fragPosition));
+    vec3 px = dFdx(fragPosition), py = dFdy(fragPosition);
+    vec3 face = cross(px, py);
     float area2 = dot(face, face);
     vec3 normal = area2 > 1e-24 ? face * inversesqrt(area2) : u_surfaceUpView;
     vec3 toCam = normalize(-fragPosition);
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
     vec3 litNormal = normalize(terrainNormal);
+#elif defined(MAP_SURFACE_TREE)
+    vec3 litNormal = normalize(terrainNormal);
+    if (dot(litNormal, toCam) < 0.0) litNormal = -litNormal;
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(height, 0.0), 0.0, 0.52);
+    float barkRoughness = 1.0;
+    if (fragUV.x < -2.5)
+        litNormal = TreeBarkSurface(texture0, color.rgb, fragUV, barkDx, barkDy,
+                                    px, py, litNormal, barkRoughness);
 #else
     vec3 litNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
 #endif
@@ -342,6 +375,13 @@ void main()
         ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
                                    u_surfaceLightDir, coverage)
         : 0.0;
+#elif defined(MAP_SURFACE_TREE)
+    vec3 biasNormal = blade && geomSunDot < 0.0 ? -shadowNormal : shadowNormal;
+    // Only blades transmit light. Unlit wood has no direct term to shadow.
+    float visibility = 0.0;
+    if (blade || dot(litNormal, u_surfaceLightDir) > 0.0 || u_surfaceDebug != 0)
+        visibility = MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, biasNormal,
+                                                  u_surfaceLightDir, dot(fragPosition, fragPosition));
 #elif defined(MAP_SURFACE_WATER)
     float visibility = (geomSunDot > 0.005)
         ? MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, shadowNormal,
@@ -360,7 +400,23 @@ void main()
     vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
     vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
     vec3 lightMul = hemi * (0.48 + u_surfaceNight * 0.28) + direct * (ndl * shadow * 1.04);
-#ifdef MAP_SURFACE_TERRAIN
+#ifdef MAP_SURFACE_TREE
+    if (blade) {
+        float cosine = dot(litNormal, u_surfaceLightDir);
+        float wrap = max(0.0, (cosine + 0.23) * 0.813);
+        float transmission = max(0.0, -cosine) * 0.54;
+        float glint = 0.0;
+        if (shadow > 0.0 && footprint.x < 0.32) {
+            float spec = max(0.0, dot(litNormal, normalize(toCam + u_surfaceLightDir)));
+            float s2 = spec * spec, s4 = s2 * s2, s8 = s4 * s4;
+            glint = s8 * s8 * s4 * s2 * (1.0 - smoothstep(0.08, 0.32, footprint.x));
+        }
+        lightMul = mix(hemi, u_surfaceSkyAmbient, 0.43) * (0.70 + u_surfaceNight * 0.17)
+                 + direct * shadow * (wrap + vec3(1.15, 1.0, 0.57) * transmission + 0.23 * glint);
+    } else {
+        lightMul += hemi * 0.14;
+    }
+#elif defined(MAP_SURFACE_TERRAIN)
     vec3 halfVec = normalize(u_surfaceLightDir + toCam);
     float wetSpec = pow(clamp(dot(litNormal, halfVec), 0.0, 1.0), 38.0) * wet * 0.20;
     lightMul += direct * wetSpec * shadow;
@@ -381,6 +437,10 @@ void main()
     finalColor = vec4(MapSurfaceRiver(color.rgb, shadow), 1.0);
 #else
     finalColor = vec4(color.rgb * lightMul, color.a);
+#ifdef MAP_SURFACE_TREE
+    if (barkRoughness < 1.0 && shadow > 0.0)
+        finalColor.rgb += direct * shadow * TreeBarkSpecular(litNormal, toCam, u_surfaceLightDir, barkRoughness);
+#endif
 #ifdef MAP_SURFACE_TERRAIN
     finalColor.rgb = mix(finalColor.rgb, reflectedSky, sheen);
 #endif
@@ -405,6 +465,9 @@ void main()
         float slope = 1.0 - clamp(geomSunDot, 0.0, 1.0);
         if (u_surfaceDebug == 1) finalColor.rgb = color.rgb;
         if (u_surfaceDebug == 2) finalColor.rgb = litNormal * 0.5 + 0.5;
+#ifdef MAP_SURFACE_TREE
+        if (u_surfaceDebug == 11) finalColor.rgb = vec3(barkRoughness);
+#endif
         if (u_surfaceDebug == 3) finalColor.rgb = vec3(ndl);
         if (u_surfaceDebug == 4) finalColor.rgb = hemi;
         if (u_surfaceDebug == 5) finalColor.rgb = vec3(MapDynamicShadowVisibilityCovLS(lightSpace, slope, coverage));

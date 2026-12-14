@@ -1,5 +1,7 @@
 #version 330
 #include "core/shaders/common/vfx_lights.glsl"
+#include "core/shaders/common/noise.glsl"
+#include "maps/toolkit/shaders/tree_bark.glsl"
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
@@ -15,6 +17,7 @@ in vec4 v_lightSpace;
 in vec4 v_staticLightSpace;
 
 uniform sampler2D u_treeFoliageAtlas;
+uniform sampler2D u_treeBarkMaterial;
 uniform sampler2D u_cloudNoise;
 uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
@@ -117,6 +120,17 @@ void main()
     vec3 toCam = u_viewPos - fragPosition;
     float distSq = max(dot(toCam, toCam), 1e-6);
 
+    vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
+    if (!gl_FrontFacing) {
+        N = -N;
+        if (isFoliage && !individualBlade) {
+            vec3 liftN = mix(N, vec3(0.0, 0.34, 0.0), 0.34);
+            N = liftN * inversesqrt(max(dot(liftN, liftN), 1e-8));
+        }
+    }
+
+    vec3 shadowNormal = N;
+    float barkRoughness = 1.0;
     vec3 emberGlow = vec3(0.0);
 
     if (isFoliage) {
@@ -139,28 +153,16 @@ void main()
             albedo = mix(albedo, dryCol, smoothstep(0.04, 0.72, tipSen) * 0.84);
         }
     } else {
-        // Continuous procedural bark (zero per-segment UV banding!)
-        float barkT = clamp(fragTexCoord.y, 0.0, 1.0);
-        bool isPaleBirch = (albedo.r > 0.58 && albedo.b > 0.52);
-        if (isPaleBirch) {
-            float ringWave = sin(fragPosition.y * 26.0 + sin(fragPosition.x * 11.0 + fragPosition.z * 11.0) * 1.6);
-            float lenticel = smoothstep(0.74, 0.95, ringWave);
-            if (lenticel > 0.01) {
-                lenticel *= smoothstep(0.15, 0.85, Tree_Noise3D(fragPosition * 6.5));
+        float barkT = clamp(v_localY * 0.18, 0.0, 1.0);
+        if (fragTexCoord.x < -2.5) {
+            if (dot(N, toCam) < 0.0) N = -N;
+            shadowNormal = N;
+            N = TreeBarkSurface(u_treeBarkMaterial, albedo, fragTexCoord, uvDx, uvDy,
+                                dPdx, dPdy, N, barkRoughness);
+            if (fragTexCoord.x >= -40.0 && fragTexCoord.x <= -34.0) {
+                float collar = 1.0 - smoothstep(0.05, 0.95, v_localY);
+                albedo = mix(albedo, vec3(0.18, 0.16, 0.15), collar * 0.68);
             }
-            float paperGrain = sin(fragPosition.y * 9.0 + fragPosition.x * 4.0) * 0.5 + 0.5;
-            albedo = mix(albedo * mix(0.92, 1.06, paperGrain), vec3(0.20, 0.19, 0.21), lenticel * 0.72);
-            float basalCollar = 1.0 - smoothstep(0.05, 0.95, v_localY);
-            albedo = mix(albedo, vec3(0.18, 0.16, 0.15), basalCollar * 0.68);
-        } else {
-            float warp = (distSq < 2025.0)
-                ? Tree_Noise3D(vec3(fragPosition.x * 3.8, fragPosition.y * 1.2, fragPosition.z * 3.8))
-                : 0.5;
-            float vertFurrow = sin((fragPosition.x * 16.0 - fragPosition.z * 14.0) + warp * 5.2) * 0.5 + 0.5;
-            float fineGrain = (distSq < 1225.0)
-                ? Tree_Noise3D(vec3(fragPosition.x * 11.0, fragPosition.y * 3.2, fragPosition.z * 11.0))
-                : 0.5;
-            albedo *= mix(0.76, 1.14, vertFurrow * 0.62 + fineGrain * 0.38);
         }
 
         if (dryness > 0.05) {
@@ -184,15 +186,6 @@ void main()
             ao = mix(0.84, 1.0, smoothstep(0.0, 0.65, v_localY)) * mix(0.82, 1.0, barkT);
         } else {
             ao = mix(0.62, 1.0, smoothstep(0.0, 0.72, v_localY)) * mix(0.84, 1.0, barkT);
-        }
-    }
-
-    vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
-    if (!gl_FrontFacing) {
-        N = -N;
-        if (isFoliage && !individualBlade) {
-            vec3 liftN = mix(N, vec3(0.0, 0.34, 0.0), 0.34);
-            N = liftN * inversesqrt(max(dot(liftN, liftN), 1e-8));
         }
     }
 
@@ -230,7 +223,7 @@ void main()
     }
 
     float shadow = (v_lightSpace.w > 0.0)
-        ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, N, L, distSq)
+        ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
         : 1.0;
     float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
 
@@ -240,7 +233,7 @@ void main()
         ndl = clamp((ndlRaw + 0.24) * (1.0 / 1.24), 0.0, 1.0);
 
     vec3 sss = vec3(0.0);
-    vec3 leafSpec = vec3(0.0);
+    vec3 surfaceSpec = vec3(0.0);
     vec3 sparkle = vec3(0.0);
 
     if (directVis > 0.005) {
@@ -283,7 +276,12 @@ void main()
                 float strength = fragTexCoord.y < 0.5 ? 0.05 : 0.16;
                 spec = h8 * h4 * strength * distanceFade;
             }
-            leafSpec = u_lightColor * (spec * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
+            surfaceSpec = u_lightColor * (spec * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
+        }
+
+        if (barkRoughness < 1.0) {
+            float spec = TreeBarkSpecular(N, V, L, barkRoughness);
+            surfaceSpec = u_lightColor * (spec * directVis * (1.0 - snowMask) * (1.0 - scorch));
         }
 
         // Sunlit snow micro-crystal sparkle glints
@@ -299,7 +297,7 @@ void main()
         ? mix(u_groundBounceTint, vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
         : u_groundBounceTint;
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, treeBounce);
-    vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + leafSpec + sparkle + emberGlow;
+    vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + surfaceSpec + sparkle + emberGlow;
 
     if (distSq < 1600.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);

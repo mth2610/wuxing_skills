@@ -32,13 +32,61 @@ synopsis = A Bá — chàng trai làm thuê 20 tuổi — theo học Thô Thiể
 book = 1
 chapter = 1
 episode = 2
-status = teaser
+status = published
 id = b1_c01_e02_chiec_mat_na_thu_sau
 title = Hồi thứ hai: Chiếc mặt nạ thứ sáu
 map = bai_dau
 file = book01/ch01_ep02_chiec_mat_na_thu_sau.txt
-sections = 1
-synopsis = Sáng hôm sau, năm chiếc mặt nạ ngũ tình và khúc gỗ chưa đẽo xong vẫn nằm nguyên trên bàn thợ mộc, nhưng ông Phác biến mất không dấu vết — và cả làng lẫn chị Hạnh đều quên mất sự tồn tại của ông.
+sections = 13
+synopsis = Sáng hôm sau, năm chiếc mặt nạ ngũ tình và khúc gỗ chưa đẽo xong vẫn nằm nguyên trên bàn thợ mộc, nhưng ông Phác biến mất không dấu vết — và cả làng lẫn chị Hạnh đều quên mất sự tồn tại của ông. A Bá gặp A Mây, tìm thấy thẻ gỗ sáu lỗ cùng lão Sầm ở bến đò cũ bên cây đa ôm cây thị.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 3
+status = published
+id = b1_c01_e03_dem_hoi_ben_kia_song
+title = Hồi thứ ba: Đêm hội bên kia sông
+map = bai_dau
+file = book01/ch01_ep03_dem_hoi_ben_kia_song.txt
+sections = 15
+synopsis = Đêm hội thứ hai, A Bá, A Mây và Tiểu Linh theo chuyến đò không lấy tiền sang bờ bên kia sông — nơi một Bãi Dâu ký ức lặp đi lặp lại đang giam giữ ông Phác thật sau ngõ mộc. Khi trở về, chiếc mặt nạ thứ sáu bắt đầu mang khuôn mặt và giọng nói của chính A Bá.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 4
+status = published
+id = b1_c01_e04_dieu_mua_cua_nguoi_vo_dien
+title = Hồi thứ tư: Điệu múa của người vô diện
+map = bai_dau
+file = book01/ch01_ep04_dieu_mua_cua_nguoi_vo_dien.txt
+sections = 16
+synopsis = Kẻ vô diện mang mặt A Bá lừa thằng Tí xuống bến cũ; cụ Lễ dẫn đoàn Xuân Phả giữ nhịp phách gỗ, bà Lựu nhớ ra tên chồng là ông Độ. A Bá cùng A Mây, Tiểu Linh và ông Phác phá vòng lặp ở bờ bên kia, đưa ông Độ đi chuyến đò cuối và thu được mũi tên đồng ba cạnh khắc dấu lông chim.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 5
+status = published
+id = b1_c01_e05_duong_qua_nui_mat_rong
+title = Hồi thứ năm: Đường qua núi Mắt Rồng
+map = bai_dau
+file = book01/ch01_ep05_duong_qua_nui_mat_rong.txt
+sections = 17
+synopsis = Máng nước trên núi tắc nghẽn; A Bá theo ông Từ lên núi Mắt Rồng, phát hiện hốc mắt phía tây có cây mọc ngược và am đá cũ của bác Lê Mộc. Họ gặp Người chép chuyện đi guốc sứt gót, hợp sức phá mộc yêu dưới hang thông dòng nước và nhận thư giới thiệu đến Lam Kinh.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 6
+status = published
+id = b1_c01_e06_duoi_mai_dien_lam_kinh
+title = Hồi thứ sáu: Dưới mái điện Lam Kinh
+map = bai_dau
+file = book01/ch01_ep06_duoi_mai_dien_lam_kinh.txt
+sections = 13
+synopsis = Qua Lam Sơn lộ và cầu gỗ ngoài thành, A Bá và A Mây gặp bác Ninh ở tiệm đồ cổ, bà Đoan ở nhà trọ bên giếng, chị Liên ở công trường Chính Điện và bà Sương dạy Dưỡng Tức. Họ truy vết Mộc Âm thoát ra từ chiếc mõ nứt của bác Thuyên tới giếng cổ Lam Kinh, nơi vang lên lời vọng về thanh kiếm thiếu chuôi.
 
 # =============================================================================
 # LOCATIONS — Làng Bãi Dâu (map: bai_dau)
@@ -58,24 +106,24 @@ summary = Ngôi làng yên bình bên khúc quanh sông Chu; đông là ruộng 
 [LOCATION]
 id = lo_banh_ba_chin
 name = Lò Bánh Gai Bà Chín
-region = Đầu xóm Bãi Dâu
+region = Cuối làng Bãi Dâu, gần rặng trúc
 map = bai_dau
-compass = Đông Nam sân đình
+compass = Đông Nam sân đình, sát rặng trúc cuối làng
 first_book = 1
 first_chapter = 1
 first_episode = 1
-summary = Sân gạch cũ dưới giàn bầu, cối đá giã lá gai, thơm mùi đậu xanh và lá chuối khô — nơi A Bá thường sang vác củi và giã lá thuê.
+summary = Sân gạch cũ dưới giàn bầu, cối đá giã lá gai, thơm mùi đậu xanh và lá chuối khô — chung khuôn viên với gian nhà riêng bà Chín cho A Bá, Đực, Còi và Tư ở.
 
 [LOCATION]
 id = nha_tranh_cuoi_xom
-name = Gian Nhà Tranh Cuối Xóm
-region = Sát rặng trúc cuối làng
+name = Gian Nhà Tranh Cuối Làng
+region = Trong khuôn viên lò bánh bà Chín
 map = bai_dau
-compass = Tây Nam làng, sát rặng trúc
+compass = Sát rặng trúc cuối làng
 first_book = 1
 first_chapter = 1
 first_episode = 1
-summary = Gian nhà tranh dựng tạm cùng giếng đá và chái tre khô nơi A Bá, Đực, Còi và Tư nương tựa nhau sinh sống; nhìn thẳng lên hai hốc nước trên núi Mắt Rồng.
+summary = Gian nhà tranh dựng tạm cùng giếng đá và chái tre khô trong khuôn viên nhà bà Chín, nơi A Bá, Đực, Còi và Tư nương tựa nhau sinh sống; nhìn thẳng lên hai hốc nước trên núi Mắt Rồng.
 
 [LOCATION]
 id = dinh_lang_goc_da
@@ -141,7 +189,84 @@ compass = Viễn cảnh phía Bắc
 first_book = 1
 first_chapter = 1
 first_episode = 1
-summary = Ngọn núi phía bắc làng có hai hốc đá lớn không bao giờ cạn nước; đêm trăng tròn phản chiếu sáng lạnh như đôi mắt rồng nhìn xuống bãi phù sa.
+summary = Ngọn núi phía bắc làng có hai hốc đá lớn không bao giờ cạn nước, khe suối dẫn máng tre xuống làng, am đá cũ của Lê Mộc và hang ngầm nối thông dòng nước.
+
+[LOCATION]
+id = san_hoi_lang_bai_dau
+name = Sân Hội Làng Bãi Dâu
+region = Trước sân đình Bãi Dâu
+map = bai_dau
+compass = Trung tâm làng
+first_book = 1
+first_chapter = 1
+first_episode = 2
+summary = Bãi cỏ trước đình dựng rạp tre treo vải màu, bàn ghế gỗ và sạp hàng cho đoàn trò Xuân Phả biểu diễn.
+
+[LOCATION]
+id = ben_do_cu_bai_dau
+name = Bến Đò Cũ Bãi Dâu
+region = Thượng lưu bờ Sông Chu
+map = bai_dau
+compass = Tây Bắc làng, qua bãi lau ven sông
+first_book = 1
+first_chapter = 1
+first_episode = 2
+summary = Sáu bậc đá sẫm màu dưới gốc cây đa ôm cây thị và ngôi miếu đá nhỏ không tên; nơi thẻ gỗ sáu lỗ neo giữ chuyến đò sang bờ ký ức.
+
+[LOCATION]
+id = cau_go_ngoai_lam_kinh
+name = Cầu Gỗ & Lam Sơn Lộ
+region = Cửa ngõ Lam Kinh
+map = bai_dau
+compass = Đông Nam Bãi Dâu, trên đường vào Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+summary = Cây cầu ván gỗ bên tấm biển Lam Sơn lộ rộng đủ hai xe bò tránh nhau, dẫn vào chợ ngoài và khu thành điện Lam Kinh.
+
+[LOCATION]
+id = cho_ngoai_lam_kinh
+name = Chợ Ngoài & Ngõ Tiệm Đồ Cổ Lam Kinh
+region = Ngoại vi Lam Kinh
+map = bai_dau
+compass = Chân đồi ngoài thành Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+summary = Khu chợ uốn theo chân đồi dưới tán xoan, nối vào con ngõ nhỏ có tiệm đồ cổ bác Ninh (biển hình cân và chum), xưởng nhạc cụ bác Thuyên và nhà trọ bên giếng của bà Đoan.
+
+[LOCATION]
+id = cau_bach_lam_kinh
+name = Cầu Bạch (Tiên Loan Kiều) & Sông Ngọc
+region = Nội khu Lam Kinh
+map = bai_dau
+compass = Trước cổng Ngọ Môn Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+summary = Cây cầu có mái che bắc qua dòng Sông Ngọc uốn lượn, dẫn sang bãi cỏ có Giếng Cổ Lam Kinh và đường vào cổng Ngọ Môn.
+
+[LOCATION]
+id = gieng_co_lam_kinh
+name = Giếng Cổ Lam Kinh
+region = Nội khu Lam Kinh
+map = bai_dau
+compass = Qua Cầu Bạch, trước cổng Ngọ Môn
+first_book = 1
+first_chapter = 1
+first_episode = 6
+summary = Chiếc giếng miệng đá rộng có bậc bước xuống mặt nước xanh thẫm; nơi Mộc Âm hoàn thành nhịp gõ thứ năm và vọng lên lời nhắc về lưỡi kiếm thiếu chuôi.
+
+[LOCATION]
+id = chinh_dien_lam_kinh
+name = Chính Điện Lam Kinh & Khu Phường Thợ
+region = Trung tâm Lam Kinh
+map = bai_dau
+compass = Sau cổng Ngọ Môn
+first_book = 1
+first_chapter = 1
+first_episode = 6
+summary = Điện lớn mái ngói cong sâu thẫm, bậc thềm đá có hai thân rồng đá uốn dọc dốc và hàng cột gỗ lim đồ sộ; kề bên là vườn cổ thụ (cây đa ôm cây thị), sân tập phường thợ của bà Sương và bãi gỗ.
 
 # =============================================================================
 # CHARACTERS — Tập 1 / Chương I / Hồi 1
@@ -194,15 +319,15 @@ summary = Suốt mười mấy năm mỗi phiên chợ đều mua hai chiếc b�
 
 [CHARACTER]
 id = chong_ba_luu
-name = Ông Ba Lái Đò (Chồng Bà Lựu)
+name = Ông Độ (Chồng Bà Lựu)
 role = Người chèo đò mất tích trên sông Chu
 faction = Dân làng Bãi Dâu
 first_book = 1
 first_chapter = 1
 first_episode = 1
-status = forgotten
+status = deceased
 memory_id = mem_chong_ba_luu
-summary = Người đàn ông mặc áo nâu đội nón lá, mẻ răng cửa bên trái, mất tích lâu năm trong một chuyến đò; tên thật đã biến mất khỏi ký ức cả bà Lựu lẫn dân làng.
+summary = Người đàn ông thuận tay trái mặc áo nâu, mẻ răng cửa bên trái, mất tích nhiều năm trong mùa lũ; sau khi bà Lựu và lão Sầm nhớ ra tên ông là Độ, ông hoàn tất chuyến đò cuối rồi xuôi dòng ra đi.
 
 [CHARACTER]
 id = ba_chin
@@ -270,6 +395,127 @@ first_chapter = 1
 first_episode = 1
 status = alive
 summary = Tính tình xởi lởi, nấu cơm niêu đất sứt vòi dẻo thơm, luôn chăm lo bữa ăn cho cả nhóm.
+
+[CHARACTER]
+id = a_may
+name = A Mây
+role = Thành viên đoàn trò Xuân Phả
+faction = Đoàn trò Xuân Phả
+first_book = 1
+first_chapter = 1
+first_episode = 2
+status = alive
+summary = Cô gái biết chữ luôn mang sổ ghi chép, kim chỉ và sáo trúc; đồng hành cùng A Bá phá giải bí ẩn bến đò cũ và cùng lên Lam Kinh.
+
+[CHARACTER]
+id = lao_sam
+name = Lão Sầm
+role = Ông lão đánh cá từng chèo đò ở Bến Cũ
+faction = Dân làng Bãi Dâu
+first_book = 1
+first_chapter = 1
+first_episode = 2
+status = alive
+summary = Ông lão sống gần bến cũ, giữ mái chèo cũ của ông Độ và giúp A Bá nhận diện dấu vết gỗ mít trôi ở Bãi Cồn Mía.
+
+[CHARACTER]
+id = cu_le
+name = Cụ Lễ
+role = Trưởng đoàn trò Xuân Phả
+faction = Đoàn trò Xuân Phả
+first_book = 1
+first_chapter = 1
+first_episode = 4
+status = alive
+summary = Nghệ nhân cao tuổi dẫn dắt đoàn Xuân Phả, phân biệt mặt nạ gỗ mít với ngũ trò truyền thống và dạy A Mây dùng hai thanh phách gỗ giữ nhịp.
+
+[CHARACTER]
+id = nguoi_chep_chuyen
+name = Người Chép Chuyện
+role = Khách lữ hành đi guốc gỗ sứt gót
+faction = Bí ẩn
+first_book = 1
+first_chapter = 1
+first_episode = 5
+status = alive
+summary = Người đàn ông áo vải nâu xám mang túi mảnh gỗ khắc dấu lông chim, từng đưa khúc gỗ mít cho ông Phác và cây mọc ngược lên núi Mắt Rồng để thử nghiệm tinh linh.
+
+[CHARACTER]
+id = bac_ninh
+name = Bác Ninh
+role = Chủ tiệm đồ cổ ở Lam Kinh
+faction = Người quen ông Từ
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Người thẩm định cổ vật thấp đậm ở chợ ngoài Lam Kinh, nhận thư giới thiệu của ông Từ và giúp A Bá lần theo dấu vết mảnh gỗ có chữ Mộc.
+
+[CHARACTER]
+id = ba_doan
+name = Bà Đoan
+role = Chủ nhà trọ bên giếng
+faction = Dân cư Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Bà chủ nhà trọ đầu ngõ chợ ngoài Lam Kinh, cho A Bá, A Mây và Tiểu Linh ở trọ giá rẻ.
+
+[CHARACTER]
+id = lien
+name = Liên
+role = Người trông coi vật liệu sửa mái Chính Điện
+faction = Phường thợ Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Cô gái trẻ điều phối thợ vác gỗ sửa mái hiên Chính Điện Lam Kinh, thuê A Bá làm việc.
+
+[CHARACTER]
+id = bac_thuyen
+name = Bác Thuyên
+role = Thợ làm nhạc cụ ở Lam Kinh
+faction = Dân cư Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Ông thợ nhạc cụ đối diện tiệm bác Ninh, giữ chiếc mõ gỗ cũ bị nứt nơi Mộc Âm thoát ra.
+
+[CHARACTER]
+id = duy
+name = Duy
+role = Học việc xưởng nhạc cụ bác Thuyên
+faction = Dân cư Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Cậu thiếu niên 16–17 tuổi vô tình gõ chiếc mõ nứt khiến Mộc Âm thức tỉnh và ăn cắp âm thanh khắp khu phố.
+
+[CHARACTER]
+id = ba_suong
+name = Bà Sương
+role = Võ sư dạy Dưỡng Tức ở sân tập phường thợ
+faction = Phường thợ Lam Kinh
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = alive
+summary = Bà lão tóc bạc mặc áo vải sẫm tại sân tập phường thợ, chỉ ra thói quen nín thở khi ra đòn của A Bá và bắt đầu truyền thụ Dưỡng Tức.
+
+[CHARACTER]
+id = moc_am
+name = Mộc Âm
+role = Tinh linh ăn âm thanh thoát ra từ chiếc mõ nứt
+faction = Tinh linh dị biến
+first_book = 1
+first_chapter = 1
+first_episode = 6
+status = spirit
+summary = Khối bóng sẫm hai tai dài mang lõi gỗ cong phát sáng màu hổ phách; nuốt và dời chỗ âm thanh theo nhịp năm tiếng gõ trước khi chìm xuống Giếng Cổ Lam Kinh.
 
 [CHARACTER]
 id = thang_ti

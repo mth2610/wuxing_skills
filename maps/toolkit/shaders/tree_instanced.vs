@@ -4,7 +4,7 @@
 #include "maps/toolkit/shaders/seismic_displacement.glsl"
 
 in vec3 vertexPosition;
-in vec2 vertexTexCoord; // .x < 0.0 => bark (x = -1 - 0.25*order, y = root-to-tip t); .x >= 0.0 => packed (rankBucket + u, shellBucket + v)
+in vec2 vertexTexCoord; // .x < 0.0 => bark (negative style band, scaled arc length); .x >= 0.0 => packed (rankBucket + u, shellBucket + v)
 in vec3 vertexNormal;
 in vec4 vertexColor;    // rgb = vertex botanical albedo, a = wind compliance (0=root, 1=outer tip)
 
@@ -24,7 +24,7 @@ uniform vec4 u_treeLodFade; // x = lod0Dist, y = lod1Dist, z = fadeHalfWidth, w 
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;    // rgb = vertex color * instance tint, a = canopy mask (0=bark, 1=foliage)
-out vec2 fragTexCoord; // Clean atlas UV for foliage, bark sentinel and height for bark
+out vec2 fragTexCoord; // Clean atlas UV for foliage, style band and scaled arc length for bark
 out float v_localY;
 out float v_lodVis;    // [0..1] for even LODs (0, 2); negative [-1..0) for odd LOD1 (complementary Bayer)
 out vec4 v_treeState;  // x = dryness, y = scorch, z = canopyShell [0..1], w = leafRank [0..1]
@@ -211,6 +211,15 @@ void main()
             float(packedRGB & 255)
         ) * (1.0 / 255.0);
         colRGB *= tint;
+    } else if (cleanUV.x < -57.0) {
+        // Valley wood occupies [-64,-58]. The phase byte is stable across
+        // LODs and visibility compaction. Keep the tint after relief fades.
+        int style = 1 + (packedState & 255) % 5;
+        cleanUV.x += float(56 - 8 * style);
+        if (style == 2) colRGB *= vec3(1.16, 0.94, 0.86);
+        if (style == 3) colRGB *= vec3(1.38, 1.32, 1.13);
+        if (style == 4) colRGB *= vec3(1.44, 1.58, 1.61);
+        if (style == 5) colRGB *= vec3(0.91, 1.07, 0.88);
     }
 
     fragPosition = world;

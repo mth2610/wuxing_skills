@@ -1507,6 +1507,8 @@ int main(int argc, char **argv) {
         if (hubAct == UI_HUB_ACT_EXPLORE_REALM) {
             if (hubParam == UI_HUB_LOCATION_LAM_KINH) {
                 GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+            } else if (hubParam == UI_HUB_LOCATION_LAM_KINH_CITADEL) {
+                GameScreen_SetExploreLamKinhCitadel(true);
             } else {
                 if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
                     if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))

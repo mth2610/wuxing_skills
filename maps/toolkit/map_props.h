@@ -1583,6 +1583,8 @@ typedef enum
     MAP_TREE_ARID_ACACIA,           // Keo gai sa mạc (Wind-sculpted flat-topped desert acacia / tamarisk)
     MAP_TREE_COASTAL_PINE,          // Thông biển nghiêng gió (Wind-sheared coastal island pine)
     MAP_TREE_VALLEY_BROADLEAF,      // Full rounded canopy for humid valley woodland.
+    MAP_TREE_BANYAN,                // Spreading crown with buttresses and aerial roots.
+    MAP_TREE_GUAVA,                // Small peeling-bark tree with hanging fruit.
     MAP_TREE_ARCHETYPE_COUNT
 } MapTreeArchetype;
 
@@ -1608,12 +1610,18 @@ typedef struct
     float scorch;  // 0.0 = unburned, 1.0 = charred volcanic/fire-scorched bark & tip embers
 } MapTreePlacement;
 
+// Returns the number written (0..3). The sampler can reject unsuitable ground.
+int MapFlora_AppendBambooGrove(MapTreePlacement *out, int capacity, Vector2 center, uint32_t seed,
+                               bool (*sampleGround)(float x, float z, Vector3 *ground));
+
 typedef struct MapTreeSystem
 {
     Model models[MAP_TREE_ARCHETYPE_COUNT][3]; // 0 = Hero LOD0, 1 = Mid LOD1, 2 = Far LOD2
     bool modelLoaded[MAP_TREE_ARCHETYPE_COUNT];
     Texture2D instanceTextures[MAP_TREE_ARCHETYPE_COUNT];
+    Texture2D barkMaterial; // Borrowed from ResourceManager.
     int instanceCounts[MAP_TREE_ARCHETYPE_COUNT];
+    float viewRadius[MAP_TREE_ARCHETYPE_COUNT]; // Union of all visible LODs, including sway.
     float *allTexels[MAP_TREE_ARCHETYPE_COUNT];     // Immutable source texels (8 floats/instance)
     float *visibleTexels[MAP_TREE_ARCHETYPE_COUNT]; // CPU-compacted visible texels [LOD0 | LOD1 | LOD2]
     int texWidth[MAP_TREE_ARCHETYPE_COUNT];
@@ -1771,8 +1779,22 @@ int MapProp_AppendScatteredDebris(MapDebrisPlacement *outItems, int currentCount
 typedef enum
 {
     MAP_LANDMARK_TREE_BANYAN = 0,
-    MAP_LANDMARK_TREE_FRUIT,
+    MAP_LANDMARK_TREE_GUAVA,
+    MAP_LANDMARK_TREE_FRUIT = MAP_LANDMARK_TREE_GUAVA, // Legacy name.
 } MapLandmarkTreeStyle;
+
+// Each explicit style occupies a separate cylindrical UV band (tree_bark.glsl).
+typedef enum
+{
+    MAP_BARK_AUTO = 0,
+    MAP_BARK_FURROWED,
+    MAP_BARK_PLATED,
+    MAP_BARK_PEELING,
+    MAP_BARK_BANDED,
+    MAP_BARK_MOSSY,
+    MAP_BARK_BAMBOO,
+    MAP_BARK_COUNT
+} MapTreeBarkStyle;
 
 typedef struct
 {
@@ -1786,9 +1808,24 @@ typedef struct
     Color fruitColorB;
     float (*sampleGroundY)(float x, float z, void *ctx);
     void *sampleCtx;
+    MapTreeBarkStyle barkStyle; // AUTO uses the species and seed. barkColor overrides the base tint.
 } MapLandmarkTreeConfig;
 
 Model MapProp_BakeLandmarkTree(Vector3 ground, MapLandmarkTreeConfig cfg);
+
+typedef struct {
+    Model detail, distant;
+    Texture2D barkMaterial; // Borrowed from ResourceManager.
+    BoundingBox bounds;
+    float leafLength;
+    bool useDistant;
+} MapLandmarkTree;
+
+MapLandmarkTree MapProp_BakeLandmarkTreeLods(Vector3 ground, MapLandmarkTreeConfig cfg);
+void MapProp_PrepareLandmarkTree(MapLandmarkTree *tree, Camera3D camera);
+// Begin the MAP_SURFACE_TREE receiver first. Supply the active depth shader for casters.
+void MapProp_DrawLandmarkTree(const MapLandmarkTree *tree, Color tint, Shader receiver, Shader depth, bool staticPass);
+void MapProp_UnloadLandmarkTree(MapLandmarkTree *tree);
 
 typedef struct
 {

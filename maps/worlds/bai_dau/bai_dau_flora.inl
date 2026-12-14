@@ -59,7 +59,9 @@ static bool VillageFoliageClear(float x, float z, float clearance)
         InYard(x, z, -30.0f, 24.4f, 12.6f + clearance, 10.8f + clearance) ||
         InYard(x, z, -34.5f, 9.5f, 10.8f + clearance, 10.2f + clearance) ||
         InYard(x, z, -4.5f, 3.0f, 13.4f + clearance, 10.4f + clearance) ||
-        InYard(x, z, -11.4f, -1.6f, 6.4f + clearance, 6.4f + clearance)) return false;
+        InYard(x, z, -11.4f, -1.6f, 6.4f + clearance, 6.4f + clearance) ||
+        InYard(x, z, 24.5f, 4.5f, 6.2f + clearance, 5.2f + clearance) ||
+        InYard(x, z, -69.5f, -59.5f, 9.5f + clearance, 13.0f + clearance)) return false;
     return VillageRoadClearance(x, z) >= clearance;
 }
 

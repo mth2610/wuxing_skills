@@ -23,7 +23,10 @@ typedef enum {
 } UIHubAction;
 
 // IDs 0 through 4 remain the elemental realms.
-enum { UI_HUB_LOCATION_LAM_KINH = 5 };
+enum {
+    UI_HUB_LOCATION_LAM_KINH = 5,
+    UI_HUB_LOCATION_LAM_KINH_CITADEL = 6
+};
 
 void UI_Hub_Init(void);
 void UI_Hub_OpenModal(int initialTab); // 0=Vo Hoc 5 O, 1=Tiem Da Tau

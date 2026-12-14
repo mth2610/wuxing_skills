@@ -56,6 +56,7 @@ int  GameScreen_GetExploreRealm(void);
 // Select the offline Lam Kinh story area without changing the five realm IDs.
 // Set this before GameScreen_Init. A null path starts an unsaved chapter.
 void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath);
+void GameScreen_SetExploreLamKinhCitadel(bool enabled);
 bool GameScreen_IsExploreLamKinh(void);
 
 // Drive the normal input path with a repeatable route during offline Explore.

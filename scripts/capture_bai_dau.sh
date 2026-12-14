@@ -33,6 +33,10 @@ capture() {
         grep -Eq 'GTAO: [0-9]+x[0-9]+ linear depth grid' "$log"
     fi
     grep -q 'simulation_frame=40' "$log"
+    case "$name" in
+        banyan*|bark*|branch*|bamboo|forest|leaves|river_banyan|guava)
+            grep -Fq '[assets/textures/tree_bark_material.png] File loaded successfully' "$log" ;;
+    esac
     if [[ "$name" == fallback ]]; then
         grep -q 'regional elevation unavailable' "$log"
     elif grep -q 'regional elevation unavailable' "$log"; then
@@ -50,6 +54,35 @@ capture ford 1 -24,2.6,-44 -28,0.45,-47
 capture gravel 1 -25,1.24,-45 -26.4,0.12,-46.5
 capture litter 1 -22.8,1.55,-41 -24.6,0.42,-42.5
 capture dinh 1 31,7,-5 17,2,-18
+if [[ " $filter " == *" trees "* ]]; then
+    filter="$filter banyan bark branches bamboo forest leaves banyan_far banyan_lod river_banyan guava"
+fi
+if [[ " $filter " == *" tree_materials "* ]]; then
+    filter="$filter branches branch_normals branch_roughness bamboo forest"
+fi
+if [[ " $filter " == *" bark_styles "* ]]; then
+    bark_id=0
+    for style in furrowed plated peeling banded mossy; do
+        bark_id=$((bark_id + 1))
+        filter="$filter bark_$style"
+        WUXING_BAI_DAU_BARK=$bark_id capture "bark_$style" 1 4,1.65,-15.8 2,1.8,-18.8
+        grep -q "LANDMARK_TREE: seed=831 lod=0 .* indexed=1 bark=$bark_id$" "$out/bark_$style.log"
+    done
+fi
+if [[ -n "$filter" ]]; then
+    capture banyan 1 9,4,-6 2,4,-18.8
+    capture bark 1 4,1.65,-15.8 2,1.8,-18.8
+    capture branches 1 4.5,3.8,-15.5 2,3.7,-18.8
+    capture branch_normals 1 4.5,3.8,-15.5 2,3.7,-18.8 1280,720 2
+    capture branch_roughness 1 4.5,3.8,-15.5 2,3.7,-18.8 1280,720 11
+    capture bamboo 1 8,2.2,42 6,2.8,39
+    capture forest 1 1,3,62 -2,3,59
+    capture leaves 1 7,6,-13.7 5,5.9,-16
+    capture banyan_far 1 12,11,12 2,4,-18.8
+    capture banyan_lod 1 22,19,38 2,4,-18.8
+    capture river_banyan 3 -53,3,-29 -60.6,3,-35.3
+    capture guava 1 -45,15.3,-71 -52.14,15.1,-75
+fi
 capture road 1 78,6,61 94,1,60
 capture river 1 -52,4,-17 -69,1,-29
 capture hill 1 -43,17,-74 7,2,-16
@@ -77,6 +110,20 @@ if [[ -z "$filter" || " $filter " == *" replay "* ]]; then
     grep 'GAMEPLAY_BENCHMARK: .*map=LAM_KINH' "$out/replay.log"
     grep -F '[DBG frame]' "$out/replay.log"
     python3 scripts/summarize_frame_profile.py --metric delivered "$out/replay.log"
+fi
+if [[ " $filter " == *" tree_benchmark "* ]]; then
+    for i in 1 2 3; do
+        log="$out/banyan$i.log"
+        WUXING_BAI_DAU_PHASE=1 ./build/wuxing --map LAM_KINH --render-vfx 999 --benchmark-visible \
+          --benchmark-seconds "${WUXING_TREE_SECONDS:-25}" --profile-start-frame 90 --size 1280,720 \
+          --origin 2,4,-18.8 --eye 9,4,-6 --target 2,4,-18.8 \
+          --out "$out/banyan$i.png" >"$log" 2>&1
+        grep -q "CAPTURE: visible=1 render=1280x720 quality=$WUXING_GFX_QUALITY" "$log"
+        grep -q 'LAM_KINH_CAPTURE: phase=1' "$log"
+        grep -q 'CAPTURE: eye=9.000,4.000,-6.000 target=2.000,4.000,-18.800 shadow=1' "$log"
+        grep -m1 'NATURE_STATS: visible=[1-9]' "$log"
+    done
+    python3 scripts/summarize_frame_profile.py --metric delivered "$out"/banyan[123].log
 fi
 if [[ " $filter " == *" benchmark "* ]]; then
     for i in 1 2 3; do

@@ -14,6 +14,7 @@
 #include "boss/boss_system.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/worlds/bai_dau/bai_dau.h"
 #include "game/game_rules.h"
 #include "game/bai_dau_episode.h"
 #include "game/match_layout.h"
@@ -65,6 +66,7 @@ static GameState s_state = GAME_ARENA_INTRO;
 static GameMode s_mode = GAME_MODE_BOSS; // Đợt A3 — main.c sets per entry
 static int s_exploreRealm = 0;           // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim
 static bool s_exploreLamKinh;
+static bool s_exploreLamKinhCitadel;
 static bool s_chapterActive;
 static char s_chapterSavePath[1024];
 static bool s_benchmarkReplay;
@@ -652,18 +654,29 @@ void GameScreen_SetExploreRealm(int realmId)
 {
     s_exploreRealm = (realmId >= 0 && realmId < 5) ? realmId : 0;
     GameScreen_SetExploreLamKinh(false, NULL);
+    s_exploreLamKinhCitadel = false;
 }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
 
 void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
 {
     s_exploreLamKinh = enabled;
+    if (enabled) s_exploreLamKinhCitadel = false;
     snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
+}
+
+void GameScreen_SetExploreLamKinhCitadel(bool enabled)
+{
+    s_exploreLamKinhCitadel = enabled;
+    if (enabled) {
+        s_exploreLamKinh = false;
+        s_chapterSavePath[0] = '\0';
+    }
 }
 
 bool GameScreen_IsExploreLamKinh(void)
 {
-    return s_mode == GAME_MODE_EXPLORE && s_exploreLamKinh;
+    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel);
 }
 
 void GameScreen_Shutdown(void)
@@ -933,17 +946,33 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     srand(20260814u);
                 }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
-                const char *savePath = s_chapterSavePath[0] ? s_chapterSavePath : NULL;
-                if (!mapName || strcmp(mapName, "LAM_KINH") != 0 || !BaiDauEpisode_Init(savePath)) {
-                    TraceLog(LOG_ERROR, "GAME: Could not start the Lam Kinh story area");
-                    s_backToMenu = true;
-                    return;
+                if (s_exploreLamKinhCitadel) {
+                    if (!mapName || strcmp(mapName, "LAM_KINH") != 0) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start Thành Lam Kinh");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = false;
+                    BaiDau_SetStoryLighting(1);
+                    Vector3 spawn = BaiDau_GetAnchor(LAM_KINH_WHITE_BRIDGE);
+                    spawn.z += 22.0f; // South approach before Cầu Bạch facing Ngọ Môn & Chính Điện
+                    spawn.y = MapManager_GetGroundHeightAt(spawn.x, spawn.z);
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitLamKinh(spawn);
+                } else {
+                    const char *savePath = s_chapterSavePath[0] ? s_chapterSavePath : NULL;
+                    if (!mapName || strcmp(mapName, "LAM_KINH") != 0 || !BaiDauEpisode_Init(savePath)) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start the Lam Kinh story area");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = true;
+                    Vector3 spawn = BaiDauEpisode_GetView().player;
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitLamKinh(spawn);
                 }
-                s_chapterActive = true;
-                Vector3 spawn = BaiDauEpisode_GetView().player;
-                player->position = spawn;
-                Entity_SetPosition(player->agentId, spawn);
-                OW_InitLamKinh(spawn);
             }
             else if (s_mode == GAME_MODE_EXPLORE)
             {

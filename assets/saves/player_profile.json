@@ -15,7 +15,7 @@
   "currentStoryQuestId": 4,
   "storyObjectiveProgress": 0,
   "unlockedLoreMask": 3,
-  "lastRealmId": 3,
+  "lastRealmId": 1,
   "lastPosX": 0.00,
   "lastPosZ": 0.00,
   "storyFlag_0": 1,
@@ -42,5 +42,5 @@
   "sk_unl_TIDAL_STREAM": 1,
   "sk_lvl_TIDAL_STREAM": 1,
   "sk_xp_TIDAL_STREAM": 0,
-  "integrityHash": 1579919506
+  "integrityHash": 3435600304
 }

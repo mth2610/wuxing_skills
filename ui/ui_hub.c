@@ -44,12 +44,14 @@ static const char *kRealmNames[] = {
     "Xích Hỏa Sơn — Lý Sơn (Hỏa · Tiên Thiên)",
     "Hoàng Thổ Đại Mạc — Ninh Thuận (Thổ · Hậu Thiên)",
     "Kim Tuyệt Cốc — Phú Quốc (Kim · Tông Sư)",
-    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh — Làng Bãi Dâu"
+    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh — Làng Bãi Dâu",
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh — Chính Điện & Lăng Tẩm"
 };
 
 static const char *kRealmShortNames[] = {
     "Mẫu Sơn", "Sông Quao", "Lý Sơn", "Ninh Thuận", "Phú Quốc",
-    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh · Bãi Dâu"
+    [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh · Bãi Dâu",
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh"
 };
 
 static const char *kRealmSubtitles[] = {
@@ -58,7 +60,8 @@ static const char *kRealmSubtitles[] = {
     "Chương IV · Miệng núi lửa, Cổng Tò Vò & Hỏa Cước / Giáng Long",
     "Chương II · Ốc đảo Hoàng Sa, Thạch Lâm & Bàn Thạch Bát Cực",
     "Chương V · Kiếm Đình cổ phế, Thiên Cang Kiếm & Hắc Diện Tôn Giả",
-    [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên"
+    [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên",
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Chính Điện chữ Công, Cầu Bạch, Thái Miếu & Vĩnh Lăng"
 };
 
 static const Color kRealmColors[] = {
@@ -67,7 +70,8 @@ static const Color kRealmColors[] = {
     { 226, 92, 72, 255 },
     { 226, 178, 92, 255 },
     { 195, 210, 228, 255 },
-    [UI_HUB_LOCATION_LAM_KINH] = { 117, 180, 150, 255 }
+    [UI_HUB_LOCATION_LAM_KINH] = { 117, 180, 150, 255 },
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = { 214, 174, 88, 255 }
 };
 
 static bool IsSkillSelectable(int skillIdx) {
@@ -1254,7 +1258,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
 
     const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
     WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
-    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, 1, 3, 0, 2, 4 };
+    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, 1, 3, 0, 2, 4 };
     const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
     const float realmY = realmHeaderY + 26.0f;
     const float realmGap = compact ? 5.0f : 8.0f;

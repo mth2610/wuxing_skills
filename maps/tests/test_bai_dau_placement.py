@@ -11,6 +11,8 @@ flora = (world / "bai_dau_flora.inl").read_text()
 
 def function(source, signature):
     start = source.index(signature)
+    if source.find(";", start) < source.find("{", start):
+        start = source.index(signature, source.index(";", start) + 1)
     return source[start:source.index("\n}", start) + 2] + "\n"
 
 
@@ -25,7 +27,7 @@ typedef struct { float x,y; } Vector2;
 typedef struct { float x,y,z; } Vector3;
 typedef struct { Vector2 a,b; float halfWidth; } Path;
 typedef struct {
-    float x,z,width,depth,wallHeight,doorX,doorWidth,windowX,windowWidth;
+    float x,z,width,depth,wallHeight,doorX,doorWidth,windowX,windowWidth,groundY;
     bool tiled;
 } Hall;
 typedef struct { Vector3 position; float radius,height,rotationDeg,phase; } MapMeadowPlacement;
@@ -39,7 +41,8 @@ static float Vector2LengthSqr(Vector2 v) { return Vector2DotProduct(v,v); }
 static float Vector2Distance(Vector2 a,Vector2 b) { return hypotf(a.x-b.x,a.y-b.y); }
 static Vector3 Grounded(float x,float z) { return (Vector3){x,x-z,z}; }
 """
-production = village[village.index("static const Hall kHome"):village.index("static const Path kApproach")]
+production = next(line for line in village.splitlines() if line.startswith("#define YARD_Y ")) + "\n"
+production += village[village.index("static const Hall kHome"):village.index("static const Path kApproach")]
 production += function(village, "static float PointSegmentDistance(")
 production += function(village, "static float UnitHash(")
 production += function(village, "static const Vector2 kBroadleafPosition").rstrip() + ";\n"
