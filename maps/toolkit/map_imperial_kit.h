@@ -1,0 +1,44 @@
+// maps/toolkit/map_imperial_kit.h
+// Reusable, Map-Agnostic Vietnamese Imperial Architecture Toolkit (Hậu Lê / Lam Kinh style).
+// Built on top of VillageKit / VillageBake so every structure supports static GPU baking,
+// directional face shading, lighting phases, night lantern accents, and shadow casters.
+#ifndef MAP_IMPERIAL_KIT_H
+#define MAP_IMPERIAL_KIT_H
+
+#include "maps/toolkit/map_village_kit.h"
+#include "raylib.h"
+#include <stdbool.h>
+
+typedef enum {
+    IMP_STATUE_NGHE = 0,     // Seated mythical guardian lion (Nghê đá)
+    IMP_STATUE_MANDARIN,     // Standing court mandarin (Quan hầu đá)
+    IMP_STATUE_HORSE,        // Saddled imperial horse (Ngựa đá)
+    IMP_STATUE_ELEPHANT,     // Imperial elephant (Voi đá)
+    IMP_STATUE_TIGER         // Guardian tiger/rhino (Hổ đá)
+} ImperialStatueKind;
+
+// Sync lighting/shadow context (call alongside VillageKit_SetContext).
+void ImperialKit_SetContext(const VillageKitContext *ctx);
+
+// --- Low-Level Imperial Architectural Elements ---
+void ImperialKit_DrawLotusColumn(Vector3 basePos, float height, float radius, bool vermilion);
+void ImperialKit_DrawLatticeDoorBay(Vector3 center, float yawDeg, float width, float height, bool openLeaves);
+void ImperialKit_DrawImperialRoof(Vector3 center, float yawDeg, float width, float depth,
+                                  float rise, bool doubleTier, bool goldRidge);
+void ImperialKit_DrawDragonStairs(Vector3 bottomCenter, float yawDeg, float width,
+                                  float rise, float run, int steps);
+void ImperialKit_DrawStoneGuardian(Vector3 origin, float yawDeg, ImperialStatueKind kind);
+void ImperialKit_DrawStoneEmbankment(Vector3 a, Vector3 b, float topY, float bottomY);
+
+// --- Complete Historical / Archaeological Lam Kinh Structures ---
+void ImperialKit_DrawCitadelWall(Vector3 a, Vector3 b, float baseY, float height, bool withBastions);
+void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, float width,
+                                  float archHeight, float waterY);
+void ImperialKit_DrawNgoMonGate(Vector3 origin, float yawDeg);
+void ImperialKit_DrawCorridorHall(Vector3 origin, float yawDeg, float length, float depth);
+void ImperialKit_DrawChinhDienLamKinh(Vector3 origin, float yawDeg, bool withRepairScaffolding);
+void ImperialKit_DrawThaiMieuHall(Vector3 origin, float yawDeg);
+void ImperialKit_DrawVinhLang(Vector3 origin, float yawDeg);
+void ImperialKit_DrawAncientWell(Vector3 origin, float yawDeg);
+
+#endif // MAP_IMPERIAL_KIT_H

@@ -9,6 +9,7 @@
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
 #include "maps/toolkit/map_village_kit.h"
+#include "maps/toolkit/map_imperial_kit.h"
 #include "maps/toolkit/meadow_palette.h"
 #include "post_process/post_fx.h"
 #include "post_process/scene_targets.h"
@@ -72,16 +73,16 @@ static const Vector2 kAnchors[BAI_DAU_ANCHOR_COUNT] = {
     [BAI_DAU_DRAGON_EYE_HOLLOWS] = {-20.0f, -195.0f},
     [BAI_DAU_DRAGON_EYE_SHRINE] = {-20.0f, -222.0f},
     [BAI_DAU_DRAGON_EYE_CAVERN] = {-20.0f, -184.0f},
-    [LAM_KINH_WOOD_BRIDGE] = {2835.0f, 245.0f},
-    [LAM_KINH_OUTER_MARKET] = {2905.0f, 268.0f},
-    [LAM_KINH_WHITE_BRIDGE] = {2970.0f, 232.0f},
-    [LAM_KINH_ANCIENT_WELL] = {2996.0f, 208.0f},
-    [LAM_KINH_NGO_MON] = {2970.0f, 194.0f},
-    [LAM_KINH_PALACE] = {2970.0f, 118.0f},
-    [LAM_KINH_OLD_GARDEN] = {2944.0f, 182.0f},
-    [LAM_KINH_TIMBER_YARD] = {3042.0f, 255.0f},
-    [LAM_KINH_THAI_MIEU] = {2970.0f, 64.0f},
-    [LAM_KINH_VINH_LANG] = {2862.0f, 165.0f},
+    [LAM_KINH_WOOD_BRIDGE] = {2835.0f, 250.0f},
+    [LAM_KINH_OUTER_MARKET] = {2905.0f, 276.0f},
+    [LAM_KINH_WHITE_BRIDGE] = {2970.0f, 225.0f},
+    [LAM_KINH_ANCIENT_WELL] = {2998.0f, 200.0f},
+    [LAM_KINH_NGO_MON] = {2970.0f, 186.0f},
+    [LAM_KINH_PALACE] = {2970.0f, 112.0f},
+    [LAM_KINH_OLD_GARDEN] = {2944.0f, 174.0f},
+    [LAM_KINH_TIMBER_YARD] = {3042.0f, 264.0f},
+    [LAM_KINH_THAI_MIEU] = {2970.0f, 56.0f},
+    [LAM_KINH_VINH_LANG] = {2862.0f, 158.0f},
 };
 
 static const Hall kHome = {20.0f, 33.0f, 11.0f, 9.0f, 2.45f, 20.0f, 1.65f, 17.8f, 2.7f, YARD_Y, false};
@@ -115,9 +116,9 @@ static const Path kApproach[] = {
     {{1020, 120}, {1500, 120}, 3.6f}, {{1500, 120}, {1530, 90}, 3.6f},
     {{1530, 90}, {2220, 90}, 3.6f}, {{2220, 90}, {2250, 120}, 3.6f},
     {{2250, 120}, {2400, 120}, 3.6f}, {{2400, 120}, {2460, 180}, 3.6f},
-    {{2460, 180}, {2790, 180}, 3.6f}, {{2790, 180}, {2835, 245}, 3.6f},
-    {{2835, 245}, {2905, 268}, 3.6f}, {{2905, 268}, {2970, 268}, 3.6f},
-    {{2970, 268}, {2970, 246}, 3.6f}, {{2970, 218}, {2970, 194}, 3.6f},
+    {{2460, 180}, {2790, 180}, 3.6f}, {{2790, 180}, {2835, 250}, 3.6f},
+    {{2835, 250}, {2905, 276}, 3.6f}, {{2905, 276}, {2970, 276}, 3.6f},
+    {{2970, 276}, {2970, 241}, 3.6f}, {{2970, 209}, {2970, 186}, 3.6f},
 };
 
 static const Vector2 kRegionalRiver[] = {
@@ -842,14 +843,16 @@ static bool s_anyArchLoaded;
 
 static void SyncVillageKitContext(bool shadowPass)
 {
-    VillageKit_SetContext(&(VillageKitContext){
+    const VillageKitContext ctx = {
         .propTint = s_lighting.current.propTint,
         .nightFactor = s_lighting.current.night,
         .timeSec = s_time,
         .shadowPass = shadowPass,
         .sunDirection = s_lighting.current.sunDirection,
         .directLight = s_lighting.current.direct,
-    });
+    };
+    VillageKit_SetContext(&ctx);
+    ImperialKit_SetContext(&ctx);
 }
 
 static void BeginVillageReceiver(MapSurfaceShader receiver, bool batch)
