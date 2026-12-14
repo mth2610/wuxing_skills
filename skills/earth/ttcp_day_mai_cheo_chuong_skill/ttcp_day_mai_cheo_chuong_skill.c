@@ -1,0 +1,3 @@
+#include "skills/earth/ttcp_day_mai_cheo_chuong_skill/ttcp_day_mai_cheo_chuong_skill.h"
+
+TTCP_SKILL_CALLBACKS(TtcpDayMaiCheoChuong, TTCP_DAY_MAI_CHEO)

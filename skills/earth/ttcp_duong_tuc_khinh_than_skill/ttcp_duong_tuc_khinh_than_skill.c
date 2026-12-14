@@ -1,0 +1,3 @@
+#include "skills/earth/ttcp_duong_tuc_khinh_than_skill/ttcp_duong_tuc_khinh_than_skill.h"
+
+TTCP_SKILL_CALLBACKS(TtcpDuongTucKhinhThan, TTCP_DUONG_TUC)

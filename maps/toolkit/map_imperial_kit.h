@@ -17,6 +17,8 @@ typedef enum {
     IMP_STATUE_TIGER         // Guardian tiger/rhino (Hổ đá)
 } ImperialStatueKind;
 
+typedef float (*ImperialGroundHeightFn)(float x, float z, void *ctx);
+
 // Sync lighting/shadow context (call alongside VillageKit_SetContext).
 void ImperialKit_SetContext(const VillageKitContext *ctx);
 
@@ -29,9 +31,14 @@ void ImperialKit_DrawDragonStairs(Vector3 bottomCenter, float yawDeg, float widt
                                   float rise, float run, int steps);
 void ImperialKit_DrawStoneGuardian(Vector3 origin, float yawDeg, ImperialStatueKind kind);
 void ImperialKit_DrawStoneEmbankment(Vector3 a, Vector3 b, float topY, float bottomY);
+void ImperialKit_DrawBronzeTripod(Vector3 origin);
+void ImperialKit_DrawSpiritPillar(Vector3 origin, float height);
+void ImperialKit_DrawSacredTree(Vector3 origin, float scale, unsigned int seed);
 
 // --- Complete Historical / Archaeological Lam Kinh Structures ---
 void ImperialKit_DrawCitadelWall(Vector3 a, Vector3 b, float baseY, float height, bool withBastions);
+void ImperialKit_DrawCitadelWallGrounded(Vector3 a, Vector3 b, float height, bool withBastions,
+                                         ImperialGroundHeightFn groundFn, void *groundCtx);
 void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, float width,
                                   float archHeight, float waterY);
 void ImperialKit_DrawNgoMonGate(Vector3 origin, float yawDeg);

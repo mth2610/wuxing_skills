@@ -59,6 +59,7 @@
 static float s_camAngle = 0.0f;
 static float s_camDist = SANDBOX_CAMERA_DEFAULT_DISTANCE / GAME_DEFAULT_ZOOM_RATIO; // Zoom 1.8x default (10.0f)
 static float s_camPitch = GAME_DEFAULT_TILT_DEGREES; // Tilt 35.264 deg default
+static bool  s_camMouseLook = false;                 // PC Action Mouse-Look (toggle with ~ or MMB tap)
 static bool s_backToMenu = false;
 
 // --- Module 7 match state ---
@@ -67,6 +68,7 @@ static GameMode s_mode = GAME_MODE_BOSS; // Đợt A3 — main.c sets per entry
 static int s_exploreRealm = 0;           // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ, 4=Kim
 static bool s_exploreLamKinh;
 static bool s_exploreLamKinhCitadel;
+static bool s_exploreNuiMatRong;
 static bool s_chapterActive;
 static char s_chapterSavePath[1024];
 static bool s_benchmarkReplay;
@@ -655,13 +657,17 @@ void GameScreen_SetExploreRealm(int realmId)
     s_exploreRealm = (realmId >= 0 && realmId < 5) ? realmId : 0;
     GameScreen_SetExploreLamKinh(false, NULL);
     s_exploreLamKinhCitadel = false;
+    s_exploreNuiMatRong = false;
 }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
 
 void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
 {
     s_exploreLamKinh = enabled;
-    if (enabled) s_exploreLamKinhCitadel = false;
+    if (enabled) {
+        s_exploreLamKinhCitadel = false;
+        s_exploreNuiMatRong = false;
+    }
     snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
 }
 
@@ -670,13 +676,24 @@ void GameScreen_SetExploreLamKinhCitadel(bool enabled)
     s_exploreLamKinhCitadel = enabled;
     if (enabled) {
         s_exploreLamKinh = false;
+        s_exploreNuiMatRong = false;
+        s_chapterSavePath[0] = '\0';
+    }
+}
+
+void GameScreen_SetExploreNuiMatRong(bool enabled)
+{
+    s_exploreNuiMatRong = enabled;
+    if (enabled) {
+        s_exploreLamKinh = false;
+        s_exploreLamKinhCitadel = false;
         s_chapterSavePath[0] = '\0';
     }
 }
 
 bool GameScreen_IsExploreLamKinh(void)
 {
-    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel);
+    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong);
 }
 
 void GameScreen_Shutdown(void)
@@ -813,7 +830,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ? MAP_SCALE_OPEN_WORLD : MAP_SCALE_MOBA;
         MapManager_SetScaleMode(wantScale);
 
-        const char *targetMap = lamKinh ? "LAM_KINH" :
+        const char *targetMap = s_exploreNuiMatRong ? "NUI_MAT_RONG" :
+            lamKinh ? "LAM_KINH" :
             s_mode == GAME_MODE_EXPLORE ? ExploreMapNameForRealm(s_exploreRealm) : MATCH_MAP_NAME;
         if (strcmp(MapManager_GetName(MapManager_GetActiveIndex()), targetMap) != 0 ||
             s_lastAppliedScale != wantScale)
@@ -946,7 +964,19 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     srand(20260814u);
                 }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
-                if (s_exploreLamKinhCitadel) {
+                if (s_exploreNuiMatRong) {
+                    if (!mapName || strcmp(mapName, "NUI_MAT_RONG") != 0) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start Núi Mắt Rồng");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = false;
+                    Vector3 spawn = MapManager_GetActiveSpawnPoint();
+                    spawn.y = MapManager_GetGroundHeightAt(spawn.x, spawn.z);
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitLamKinh(spawn);
+                } else if (s_exploreLamKinhCitadel) {
                     if (!mapName || strcmp(mapName, "LAM_KINH") != 0) {
                         TraceLog(LOG_ERROR, "GAME: Could not start Thành Lam Kinh");
                         s_backToMenu = true;
@@ -968,6 +998,31 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                         return;
                     }
                     s_chapterActive = true;
+                    // Auto-equip Bộ Thô Thiển Công Phu onto hotbar keys 1..7 (slots 0..6)
+                    {
+                        static const char *const kTtcpLoadout[AGENT_SKILL_SLOTS] = {
+                            "TTCP_DON_CUI_QUYEN",
+                            "TTCP_DAY_MAI_CHEO_CHUONG",
+                            "TTCP_DA_GOC_DAU_CUOC",
+                            "TTCP_PHONG_TRAN_BO",
+                            "TTCP_LIEN_HOAN_THO_QUYEN",
+                            "TTCP_THU_TAN_BAI_DAU",
+                            "TTCP_DUONG_TUC_KHINH_THAN"
+                        };
+                        for (int sl = 0; sl < AGENT_SKILL_SLOTS; ++sl) {
+                            int skIdx = Skill_GetIndexByName(kTtcpLoadout[sl]);
+                            if (skIdx >= 0) {
+                                Entity_SetEquippedSkill(player->agentId, sl, skIdx, 3);
+                            }
+                        }
+                    }
+                    const char *qBeatEnv = getenv("WUXING_QUEST_BEAT");
+                    const char *qEpEnv   = getenv("WUXING_QUEST_EP");
+                    if (qBeatEnv && qBeatEnv[0]) {
+                        BaiDauEpisode_DevJumpToBeat(atoi(qBeatEnv));
+                    } else if (qEpEnv && qEpEnv[0]) {
+                        BaiDauEpisode_DevJumpToEpisode(atoi(qEpEnv));
+                    }
                     Vector3 spawn = BaiDauEpisode_GetView().player;
                     player->position = spawn;
                     Entity_SetPosition(player->agentId, spawn);
@@ -1684,18 +1739,105 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     const bool replay = s_benchmarkReplay && s_mode == GAME_MODE_EXPLORE &&
                         Net_GetMode() == NET_MODE_OFF;
     PlayerIntent intent = {.castSkillSlot = -1};
+    // Release cursor lock automatically if entering a modal, cutscene, or leaving Open World
+    if (s_camMouseLook && (chapterScene || UI_IsLoadoutOpen() || UI_Hub_IsModalOpen() ||
+                           s_mode != GAME_MODE_EXPLORE || IsKeyPressed(KEY_ESCAPE) ||
+                           IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT))) {
+        s_camMouseLook = false;
+        EnableCursor();
+    }
+
     if (replay)
     {
         if (s_state == GAME_FIGHTING && !chapterScene)
             intent = BenchmarkReplay_ReadIntent(player->position);
     }
-    else if (!chapterScene)
+    else if (!chapterScene && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
     {
-        if (IsKeyDown(KEY_Q))
-            s_camAngle -= 1.6f * dt;
-        if (IsKeyDown(KEY_E))
-            s_camAngle += 1.6f * dt;
-        s_camDist = Clamp(s_camDist - GetMouseWheelMove() * 0.4f, 3.0f, 22.0f);
+        if (IsKeyDown(KEY_Q) || IsKeyDown(KEY_LEFT))
+            s_camAngle -= 1.8f * dt;
+        if (IsKeyDown(KEY_E) || IsKeyDown(KEY_RIGHT))
+            s_camAngle += 1.8f * dt;
+
+        if (s_mode == GAME_MODE_EXPLORE) {
+            // PC + Mobile standard Open World free camera (defaults to Isometric 35.264°):
+            // - PC Left-Drag on viewport (after 4px drag threshold), Right-Drag, or Middle-Drag:
+            //   free 360° yaw + pitch (6°..78°) — works cleanly on both Mouse and MacBook Trackpad!
+            // - PC Action Mouse-Look: press `~` (Grave) to lock/unlock cursor
+            // - Keyboard: Q/E or Left/Right (yaw), Up/Down (pitch), Home/Backspace (reset Isometric)
+            // - Scroll wheel / Trackpad 2-finger scroll: zoom 2.4m..36.0m
+            static bool    s_dragArmed = false;
+            static bool    s_dragActive = false;
+            static Vector2 s_dragStart = { 0 };
+            static Vector2 s_dragPrev  = { 0 };
+
+            if (IsKeyPressed(KEY_GRAVE)) {
+                s_camMouseLook = !s_camMouseLook;
+                if (s_camMouseLook) DisableCursor();
+                else EnableCursor();
+            }
+            if (IsKeyDown(KEY_UP))
+                s_camPitch = Clamp(s_camPitch + 48.0f * dt, 6.0f, 78.0f);
+            if (IsKeyDown(KEY_DOWN))
+                s_camPitch = Clamp(s_camPitch - 48.0f * dt, 6.0f, 78.0f);
+
+            const bool anyDragBtn = IsMouseButtonDown(MOUSE_BUTTON_LEFT) ||
+                                    IsMouseButtonDown(MOUSE_BUTTON_RIGHT) ||
+                                    IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
+            const Vector2 curMouse = GetMousePosition();
+            if (s_camMouseLook) {
+                Vector2 md = GetMouseDelta();
+                if (fabsf(md.x) > 0.01f || fabsf(md.y) > 0.01f) {
+                    s_camAngle -= md.x * 0.0065f;
+                    s_camPitch = Clamp(s_camPitch + md.y * 0.24f, 6.0f, 78.0f);
+                }
+                s_dragArmed = false;
+                s_dragActive = false;
+            } else if (anyDragBtn) {
+                if (!s_dragArmed) {
+                    // Don't start left-drag on top/bottom HUD strips (Right/Middle always allowed)
+                    const bool isLeftOnly = IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
+                                            !IsMouseButtonDown(MOUSE_BUTTON_RIGHT) &&
+                                            !IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
+                    const float sh = (float)GetScreenHeight();
+                    const bool inViewport = !isLeftOnly || (curMouse.y > 72.0f && curMouse.y < sh - 72.0f);
+                    if (inViewport) {
+                        s_dragArmed = true;
+                        s_dragActive = !isLeftOnly;
+                        s_dragStart = curMouse;
+                        s_dragPrev  = curMouse;
+                    }
+                } else {
+                    if (!s_dragActive) {
+                        float moved = fabsf(curMouse.x - s_dragStart.x) + fabsf(curMouse.y - s_dragStart.y);
+                        if (moved >= 4.0f) {
+                            s_dragActive = true;
+                            s_dragPrev = curMouse;
+                        }
+                    }
+                    if (s_dragActive) {
+                        Vector2 md = { curMouse.x - s_dragPrev.x, curMouse.y - s_dragPrev.y };
+                        if (fabsf(md.x) > 0.01f || fabsf(md.y) > 0.01f) {
+                            s_camAngle -= md.x * 0.0075f;
+                            s_camPitch = Clamp(s_camPitch + md.y * 0.28f, 6.0f, 78.0f);
+                        }
+                        s_dragPrev = curMouse;
+                    }
+                }
+            } else {
+                s_dragArmed = false;
+                s_dragActive = false;
+            }
+
+            if (IsKeyPressed(KEY_HOME) || IsKeyPressed(KEY_BACKSPACE)) {
+                s_camAngle = 0.0f;
+                s_camPitch = GAME_DEFAULT_TILT_DEGREES;
+                s_camDist  = SANDBOX_CAMERA_DEFAULT_DISTANCE / GAME_DEFAULT_ZOOM_RATIO;
+            }
+            s_camDist = Clamp(s_camDist - GetMouseWheelMove() * 0.65f, 2.4f, 36.0f);
+        } else {
+            s_camDist = Clamp(s_camDist - GetMouseWheelMove() * 0.4f, 3.0f, 22.0f);
+        }
     }
 
     // Module 4: movement/jump/dash/meditate/skill-cast all live in control/
@@ -1735,7 +1877,18 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             intent.dash = true;
         }
         if (s_mode == GAME_MODE_EXPLORE) {
-            bool manualCam = IsKeyDown(KEY_Q) || IsKeyDown(KEY_E);
+            // Apply Mobile / Touch camera gestures (1-finger drag orbit + 2-finger pinch zoom)
+            if (fabsf(s_gameTouchInput.camDragDelta.x) > 0.01f || fabsf(s_gameTouchInput.camDragDelta.y) > 0.01f) {
+                s_camAngle -= s_gameTouchInput.camDragDelta.x * 0.0075f;
+                s_camPitch  = Clamp(s_camPitch + s_gameTouchInput.camDragDelta.y * 0.22f, 6.0f, 78.0f);
+            }
+            if (fabsf(s_gameTouchInput.camPinchDelta) > 0.01f) {
+                s_camDist = Clamp(s_camDist - s_gameTouchInput.camPinchDelta * 0.035f, 2.4f, 36.0f);
+            }
+            bool manualCam = s_camMouseLook || IsKeyDown(KEY_Q) || IsKeyDown(KEY_E) ||
+                             IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_RIGHT) ||
+                             IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) ||
+                             fabsf(s_gameTouchInput.camDragDelta.x) > 0.01f;
             OWAutoNav_DriveIntent(player, &intent, &s_camAngle, manualCam, dt);
         }
         if (s_gameTouchInput.dodgePressed) {
@@ -1941,6 +2094,40 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
         else
         {
+            // Cancel Window + 0.28s Skill Input Buffer:
+            // Avoid cutting off active strikes mid-swing; buffer new skill keys until
+            // the current one-shot reaches its recovery cancel window (>= 48%).
+            static int   s_bufferedSkillSlot = -1;
+            static float s_bufferedSkillTimer = 0.0f;
+            if (s_bufferedSkillTimer > 0.0f) {
+                s_bufferedSkillTimer -= dt;
+                if (s_bufferedSkillTimer <= 0.0f) {
+                    s_bufferedSkillSlot = -1;
+                    s_bufferedSkillTimer = 0.0f;
+                }
+            }
+            if (intent.jump || intent.dash) {
+                s_bufferedSkillSlot = -1;
+                s_bufferedSkillTimer = 0.0f;
+            } else {
+                const float animProg = CharacterModel_GetOneShotProgress(&player->anim);
+                const bool inActiveStrike = player->anim.oneShotActive && (animProg < 0.48f);
+                if (intent.castSkillSlot >= 0) {
+                    if (inActiveStrike) {
+                        s_bufferedSkillSlot = intent.castSkillSlot;
+                        s_bufferedSkillTimer = 0.28f;
+                        intent.castSkillSlot = -1;
+                    } else {
+                        s_bufferedSkillSlot = -1;
+                        s_bufferedSkillTimer = 0.0f;
+                    }
+                } else if (!inActiveStrike && s_bufferedSkillSlot >= 0) {
+                    intent.castSkillSlot = s_bufferedSkillSlot;
+                    s_bufferedSkillSlot = -1;
+                    s_bufferedSkillTimer = 0.0f;
+                }
+            }
+
             Control_Apply(&intent, dt);
 
             // Cast flourish: control casts silently (pure logic) — it
@@ -1978,13 +2165,19 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 Net_HostNotifyCast(player->agentId, castIdx, intent.aimPoint);
                 const Agent *pc = Entity_GetAgent(player->agentId);
                 // Ngũ Hành Tương Sinh 3-step combo -> Ngộ Đạo Thái Cực!
-                int castElem = GameSkillElementByName(GetRegisteredSkillName(castIdx));
+                const char *castName = GetRegisteredSkillName(castIdx);
+                const bool isThoThien = (castName && strncmp(castName, "TTCP_", 5) == 0);
+                int castElem = GameSkillElementByName(castName);
                 ModularInstance_SetWeaponTrailElement(Wardrobe_GetGlobalModularInstance(), castElem);
                 if (pc != NULL) {
-                    int sfxElem = (castElem >= 0) ? castElem : pc->currentElement;
-                    Audio_PlaySFXAt(pc->taijiActive ? SFX_CAST_TAIJI
-                                                    : Audio_CastSfxForElement(sfxElem),
-                                    player->position);
+                    if (isThoThien) {
+                        Audio_PlaySFXAt(SFX_MARTIAL_SWING, player->position);
+                    } else {
+                        int sfxElem = (castElem >= 0) ? castElem : pc->currentElement;
+                        Audio_PlaySFXAt(pc->taijiActive ? SFX_CAST_TAIJI
+                                                        : Audio_CastSfxForElement(sfxElem),
+                                        player->position);
+                    }
                 }
                 if (s_tuongSinhTimer > 0.0f && s_tuongSinhLastElem >= 0 &&
                     castElem == (s_tuongSinhLastElem + 1) % 5)
@@ -2037,6 +2230,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     {
         CombatStance curStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
         if (selfAgent->dashTimer > 0.12f &&
+            !player->anim.oneShotActive &&
             player->anim.currentSlot != CHAR_ANIM_DODGE &&
             player->anim.currentSlot != CHAR_ANIM_SWORD_DODGE)
         {
@@ -2084,15 +2278,25 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     }
 
     int jumpFired = Net_ClientDrivesWorld() ? NetPred_ConsumeLocalJumpFired() : Control_ConsumeJumpFired();
-    if (jumpFired == 1)
+    if (jumpFired == 1) {
         CharacterModel_TriggerVariant(&player->anim, CHAR_ANIM_JUMP, 0);
-    else if (jumpFired >= 2)
-        CharacterModel_TriggerVariant(&player->anim, CHAR_ANIM_JUMP, 1);
+    } else if (jumpFired >= 2) {
+        // Smooth mid-air Khinh Công double-jump: crossfade 0.18s directly into the airborne
+        // somersault frames of front_flip (skipping ground-crouch windup frames 0..17).
+        CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_DODGE, 1, 1.05f);
+        player->anim.frame = 18;
+        player->anim.blendDuration = 0.18f;
+        player->anim.blendTimer = 0.0f;
+    }
 
     CombatStance localStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
     float moveLen = sqrtf(intent.moveDir.x * intent.moveDir.x + intent.moveDir.y * intent.moveDir.y);
     CharacterAnimSlot locoSlot = (localStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
     float predVelY = 0.0f;
+    float waterSurfaceY = 0.0f, waterDepth = 0.0f;
+    bool inDeepWater = MapManager_GetWaterInfoAt(player->position.x, player->position.z,
+                                                 &waterSurfaceY, &waterDepth) &&
+                       waterDepth >= 1.10f;
     if (Net_ClientDrivesWorld() && NetPred_IsLocalAirborne(&predVelY))
     {
         locoSlot = (predVelY > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
@@ -2100,6 +2304,16 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     else if (selfAgent && (selfAgent->vState == AGENT_JUMPING || selfAgent->vState == AGENT_RING_OUT_FALLING))
     {
         locoSlot = (selfAgent->velocity.y > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+    }
+    else if (inDeepWater)
+    {
+        // Keep character buoyant at chest/neck level so head stays above water surface
+        float swimY = waterSurfaceY - 1.25f;
+        if (player->position.y < swimY) {
+            player->position.y = swimY;
+            Entity_SetPosition(player->agentId, player->position);
+        }
+        locoSlot = (moveLen > 0.0001f) ? CHAR_ANIM_SWIM : CHAR_ANIM_TREAD_WATER;
     }
     else if (selfAgent && selfAgent->isMeditating)
     {
@@ -2221,25 +2435,111 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     camera->target = (Vector3){
         player->position.x, player->position.y + SANDBOX_CAMERA_TARGET_HEIGHT, player->position.z};
     camera->position = SandboxCamera_OrbitPositionAtPitch(player->position, s_camAngle, s_camDist, s_camPitch);
+    if (s_mode == GAME_MODE_EXPLORE) {
+        // Keep low-pitch free camera above terrain surface
+        float camGroundY = MapManager_GetGroundHeightAt(camera->position.x, camera->position.z) + 0.45f;
+        if (camera->position.y < camGroundY) camera->position.y = camGroundY;
+    }
     if (s_chapterActive) {
         BaiDauEpisodeView previousChapter = BaiDauEpisode_GetView();
         BaiDauEpisodeInput actions = {0};
         if (s_state == GAME_FIGHTING && !owModalBlocked && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
+            // Fast quest-testing dev hotkeys: F5=teleport goal, F6=skip/complete beat, F7/F8=next/prev episode
+            if (!replay) {
+                if (IsKeyPressed(KEY_F5)) {
+                    BaiDauEpisode_DevTeleportToGoal();
+                    BaiDauEpisodeView v = BaiDauEpisode_GetView();
+                    player->position = v.player;
+                    Entity_SetPosition(player->agentId, player->position);
+                    AddFloatingText(player->position, "Dịch Chuyển Mục Tiêu (F5)", SKYBLUE, 15.0f, 1.0f);
+                } else if (IsKeyPressed(KEY_F6)) {
+                    BaiDauEpisode_DevSkipCurrentBeat();
+                    BaiDauEpisodeView v = BaiDauEpisode_GetView();
+                    player->position = v.player;
+                    Entity_SetPosition(player->agentId, player->position);
+                    AddFloatingText(player->position, TextFormat("Qua Nhiệm Vụ -> Beat %d/%d (F6)",
+                                    v.beatNumber, BaiDauEpisode_GetTotalBeats()), GOLD, 16.0f, 1.2f);
+                } else if (IsKeyPressed(KEY_F7)) {
+                    int nextEp = BaiDauEpisode_GetCurrentEpisode() + 1;
+                    if (nextEp > 6) nextEp = 1;
+                    BaiDauEpisode_DevJumpToEpisode(nextEp);
+                    BaiDauEpisodeView v = BaiDauEpisode_GetView();
+                    player->position = v.player;
+                    Entity_SetPosition(player->agentId, player->position);
+                    AddFloatingText(player->position, TextFormat("Nhảy tới Hồi %d (F7)", nextEp), GOLD, 17.0f, 1.4f);
+                } else if (IsKeyPressed(KEY_F8)) {
+                    int prevEp = BaiDauEpisode_GetCurrentEpisode() - 1;
+                    if (prevEp < 1) prevEp = 6;
+                    BaiDauEpisode_DevJumpToEpisode(prevEp);
+                    BaiDauEpisodeView v = BaiDauEpisode_GetView();
+                    player->position = v.player;
+                    Entity_SetPosition(player->agentId, player->position);
+                    AddFloatingText(player->position, TextFormat("Lùi về Hồi %d (F8)", prevEp), GOLD, 17.0f, 1.4f);
+                }
+            }
             bool touchInteract = !replay && OW_ConsumeTouchInteractRequest();
             if (!replay && (IsKeyPressed(KEY_F) || touchInteract) && !OWNpc_TryInteract(player))
                 OWStory_TryInteractStele(player);
+            const Agent *heroState = Entity_GetAgent(player->agentId);
+            const bool k1 = !replay && (intent.castSkillSlot == 0 || IsKeyPressed(KEY_ONE));
+            const bool k2 = !replay && (intent.castSkillSlot == 1 || IsKeyPressed(KEY_TWO));
+            const bool k3 = !replay && (intent.castSkillSlot == 2 || IsKeyPressed(KEY_THREE));
+            const bool k4 = !replay && (intent.castSkillSlot == 3 || IsKeyPressed(KEY_FOUR));
+            const bool k5 = !replay && (intent.castSkillSlot == 4 || IsKeyPressed(KEY_FIVE));
+            const bool k6 = !replay && (intent.castSkillSlot == 5 || IsKeyDown(KEY_SIX));
+            const bool k7 = !replay && (intent.castSkillSlot == 6 || IsKeyDown(KEY_SEVEN));
             actions.move = intent.moveDir;
-            actions.guard = intent.parry || (!replay && (IsKeyDown(KEY_F) || s_gameTouchInput.dodgeHeld));
-            actions.punch = intent.basicAttack == BASIC_ATTACK_PUNCH + 1 || (!replay && IsKeyPressed(KEY_Z));
-            actions.palm = intent.basicAttack == BASIC_ATTACK_PALM + 1 || (!replay && (IsKeyPressed(KEY_X) || s_gameTouchInput.skillPressed[0]));
-            actions.kick = intent.basicAttack == BASIC_ATTACK_KICK + 1 || (!replay && (IsKeyPressed(KEY_C) || s_gameTouchInput.skillPressed[1]));
-            if (actions.punch || actions.palm || actions.kick) {
-                CharacterAnimSlot attack = actions.kick ? CHAR_ANIM_KICK : actions.palm ? CHAR_ANIM_PALM : CHAR_ANIM_PUNCH;
+            actions.guard = intent.parry || k6 || k7 || (!replay && (IsKeyDown(KEY_F) || s_gameTouchInput.dodgeHeld));
+            actions.punch = k1 || intent.basicAttack == BASIC_ATTACK_PUNCH + 1 || (!replay && IsKeyPressed(KEY_Z));
+            actions.palm = k2 || intent.basicAttack == BASIC_ATTACK_PALM + 1 || (!replay && (IsKeyPressed(KEY_X) || s_gameTouchInput.skillPressed[0]));
+            actions.kick = k3 || k4 || intent.basicAttack == BASIC_ATTACK_KICK + 1 || (!replay && (IsKeyPressed(KEY_C) || s_gameTouchInput.skillPressed[1]));
+            actions.finisher = k5 || (!replay && IsKeyPressed(KEY_V));
+            actions.jump = intent.jump;
+            actions.airJump = intent.jump && heroState && heroState->vState == AGENT_JUMPING && heroState->airJumpsUsed >= 2;
+            actions.dash = intent.dash || k4;
+            actions.glide = heroState && Entity_IsGliding(player->agentId);
+
+            // Thô Thiển Công Phu — fallback Z/X/C/V animation if not already cast via hotbar 1..5
+            const bool fromHotbar = (k1 || k2 || k3 || k4 || k5);
+            static int s_punchVar = 0, s_palmVar = 0, s_kickVar = 0;
+            if (!fromHotbar && actions.finisher) {
                 if (!player->anim.oneShotActive) {
-                    CharacterModel_TriggerVariantTimed(&player->anim, attack, 0, 0.37f);
+                    CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_PUNCH, 5, 0.0f); // natural speed
+                    s_swingSlowTimer = 0.30f;
+                    Audio_PlaySFXAt(SFX_MARTIAL_SWING, player->position);
+                    AddFloatingText(player->position, "Liên Hoàn Thô Quyền!", GOLD, 16.0f, 0.85f);
+                }
+            } else if (!fromHotbar && (actions.punch || actions.palm || actions.kick)) {
+                CharacterAnimSlot attack = actions.kick ? CHAR_ANIM_KICK : actions.palm ? CHAR_ANIM_PALM : CHAR_ANIM_PUNCH;
+                static const int kPunchVariants[3] = { 7, 2, 0 }; // punching, cross_punch, punch_combo
+                static const int kKickVariants[3]  = { 1, 4, 3 }; // mma_kick, roundhouse_kick, flying_kick
+                int variant = 0;
+                const char *moveLabel = "Đốn Củi Quyền!";
+                if (actions.punch) {
+                    variant = kPunchVariants[s_punchVar++ % 3];
+                    moveLabel = "Đốn Củi Quyền!";
+                } else if (actions.palm) {
+                    variant = (s_palmVar++ % 2);
+                    moveLabel = "Đẩy Mái Chèo Chưởng!";
+                } else {
+                    variant = kKickVariants[s_kickVar++ % 3];
+                    moveLabel = "Đá Gốc Dâu Cước!";
+                }
+                if (!player->anim.oneShotActive) {
+                    CharacterModel_TriggerVariantTimed(&player->anim, attack, variant, 0.0f); // natural speed
                     s_swingSlowTimer = 0.24f;
                     Audio_PlaySFXAt(SFX_MARTIAL_SWING, player->position);
+                    AddFloatingText(player->position, moveLabel, (Color){ 245, 224, 170, 255 }, 14.0f, 0.70f);
                 }
+            }
+            if (actions.airJump) {
+                AddFloatingText(player->position, "Khinh Công · Nhị Đoạn!", (Color){ 150, 235, 255, 255 }, 14.0f, 0.75f);
+            } else if (actions.dash && !k4 && heroState && heroState->vState == AGENT_JUMPING) {
+                CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_DODGE, 3, 1.10f);
+                player->anim.frame = 16;
+                player->anim.blendDuration = 0.16f;
+                player->anim.blendTimer = 0.0f;
+                AddFloatingText(player->position, "Khinh Công · Lướt Không!", (Color){ 150, 235, 255, 255 }, 14.0f, 0.75f);
             }
         }
         Vector3 before = player->position;
@@ -2542,6 +2842,20 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         EndMode2D();
         EndBlendMode();
         return;
+    }
+
+    if (s_chapterActive && !chapterScene) {
+        const BaiDauEpisodeView cv = BaiDauEpisode_GetView();
+        const int ep = BaiDauEpisode_GetCurrentEpisode();
+        const int totalBeats = BaiDauEpisode_GetTotalBeats();
+        const char *bar = TextFormat(
+            "Hồi %d · Bước %d/%d  |  Thô Thiển [1-5 Đả · 6-7 Trợ]  |  Khinh Công [Space×2/Giữ · Shift]  |  Test [F5 Tới mục tiêu · F6 Qua bước · F7/F8 Đổi hồi]",
+            ep, cv.beatNumber, totalBeats);
+        float bw = (float)sw - 32.0f * s;
+        Rectangle r = { 16.0f * s, (float)sh - 28.0f * s, bw, 22.0f * s };
+        DrawRectangleRec(r, (Color){ 10, 14, 20, 185 });
+        DrawRectangleLinesEx(r, 1.0f, ColorAlpha(WUXIA_GOLD, 0.45f));
+        WuxiaUI_DrawText(bar, r.x + 8.0f * s, r.y + 4.0f * s, 10.5f * s, (Color){ 235, 226, 200, 240 });
     }
 
     // Register HUD corner exclusion zones so 3D projected NPC/Altar tags never collide with UI

@@ -349,7 +349,16 @@ void Entity_Update(float dt) {
                 s_gridDirty = true;
             }
         } else if (a->vState == AGENT_JUMPING) {
-            a->velocity.y -= GRAVITY * dt;
+            if (a->dashTimer > 0.0f) {
+                // Khinh Công Air-Dash: hold altitude during horizontal air burst
+                if (a->velocity.y < 0.0f) a->velocity.y = 0.0f;
+            } else if (a->isGliding && a->velocity.y < 0.0f) {
+                // Khinh Công Lướt Gió: gentle descent + wind glide
+                a->velocity.y -= (GRAVITY * 0.22f) * dt;
+                if (a->velocity.y < -2.2f) a->velocity.y = -2.2f;
+            } else {
+                a->velocity.y -= GRAVITY * dt;
+            }
             a->position.x += a->velocity.x * dt;
             a->position.y += a->velocity.y * dt;
             a->position.z += a->velocity.z * dt;
@@ -358,11 +367,18 @@ void Entity_Update(float dt) {
             if (a->archetype != ARCH_MINION) {
                 MapManager_ResolveCollision(&a->position, 0.35f, 0.45f, &groundY);
             }
+            float waterY = 0.0f, waterDepth = 0.0f;
+            if (MapManager_GetWaterInfoAt(a->position.x, a->position.z, &waterY, &waterDepth) &&
+                waterDepth >= 1.15f) {
+                float swimY = waterY - 1.25f;
+                if (swimY > groundY) groundY = swimY;
+            }
             if (a->position.y <= groundY) {
                 a->position.y = groundY;
                 a->velocity = (Vector3){ 0 };
                 a->vState = AGENT_GROUNDED;
                 a->airJumpsUsed = 0;
+                a->isGliding = false;
             }
         }
     }
@@ -649,6 +665,31 @@ bool Entity_PerformJump(int agentId, float verticalForce, Vector3 horizontalVelo
     a->vState = AGENT_JUMPING;
     if (a->dodgeGraceTimer < 0.45f) a->dodgeGraceTimer = 0.45f;
     return true;
+}
+
+void Entity_SetGliding(int agentId, bool gliding, Vector3 steerDir) {
+    if (agentId < 0 || agentId >= MAX_AGENTS) return;
+    Agent *a = &agentPool[agentId];
+    if (!a->active || a->vState != AGENT_JUMPING) {
+        a->isGliding = false;
+        return;
+    }
+    bool active = gliding && a->velocity.y < 0.25f && a->stunTimer <= 0.0f;
+    a->isGliding = active;
+    if (active) {
+        float len = sqrtf(steerDir.x * steerDir.x + steerDir.z * steerDir.z);
+        if (len > 0.0001f) {
+            float targetVx = (steerDir.x / len) * 5.6f;
+            float targetVz = (steerDir.z / len) * 5.6f;
+            a->velocity.x += (targetVx - a->velocity.x) * 0.12f;
+            a->velocity.z += (targetVz - a->velocity.z) * 0.12f;
+        }
+    }
+}
+
+bool Entity_IsGliding(int agentId) {
+    const Agent *a = Entity_GetAgent(agentId);
+    return a ? (a->isGliding && a->vState == AGENT_JUMPING) : false;
 }
 
 void Entity_SetRunning(int agentId, bool running) {

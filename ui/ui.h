@@ -57,9 +57,11 @@ typedef struct {
     bool  dodgeHeld;
     bool  dodgePressed;
     bool  meditateHeld;
-    bool  skillHeld[7];
-    bool  skillPressed[7];
-    bool  pointerOverUI;
+    bool    skillHeld[7];
+    bool    skillPressed[7];
+    bool    pointerOverUI;
+    Vector2 camDragDelta;     // 1-finger free-area drag (mobile/touch camera orbit)
+    float   camPinchDelta;    // 2-finger pinch delta in px (>0 = zoom in, <0 = zoom out)
 } UITouchCombatInput;
 
 void UI_SetTouchControlsEnabled(bool enabled);

@@ -1,0 +1,102 @@
+# Book 01 Chapter 1 — Vietnamese Dialogue Table (UTF-8 TSV: key<TAB>speaker<TAB>text)
+# Post-release hot-patches can override any key in assets/story/patches/vi/hotfix.tsv
+scene_cake_0	Bà Chín	Bà còn thiếu một chiếc.
+scene_cake_1	Bà Lựu	Thiếu cho ai?
+scene_cake_2	Bà Chín	Bà cứ cầm lấy. Biết đâu lát nữa lại nhớ ra.
+scene_message_0	Bà Chín	Đi hái giúp bà một giỏ lá gai cho hội làng. Xong việc bà trả hai chục đồng.
+scene_message_1	Đực	Ông Từ muốn hỏi mày có muốn học võ không đấy.
+scene_spar_0	Ông Từ	Đấm ta một quyền.
+scene_spar_1	A Bá	Cháu vừa đánh hụt…
+scene_spar_2	Ông Từ	Võ học bắt đầu từ cách đứng. Sáng mai ra sân đình.
+scene_carver_0	A Bá	Ông đang đẽo mặt ai vậy?
+scene_carver_1	Ông Phác	Chưa biết. Có khi gỗ nó biết trước cả người đẽo nó.
+scene_carver_2	Ông Phác	Thứ biết nói chưa chắc đã có miệng. Thứ biết nhìn chưa chắc đã có mắt.
+scene_ti_0	Tí	Anh Bá! Em đánh rơi sáo trúc ở đồi đá.
+scene_ti_1	Tí	Cây ổi trên ấy biết cười. Để em chỉ anh.
+scene_guava_0	Tí	Anh thử gãi gốc cây xem.
+scene_guava_1	Tí	Ma gì mà bé thế?
+scene_guava_2	???	Ai bảo ta bé?
+scene_name_0	???	Ta từng nghe rất nhiều tiếng người. Rồi tất cả đều im lặng.
+scene_name_1	A Bá	Tạm gọi ngươi là Tiểu Linh đi.
+scene_name_2	Tiểu Linh	Đến khi nào ta nhớ lại tên mình nhé.
+scene_sprout_0	Tiểu Linh	Nó vẫn còn sống.
+scene_sprout_1	Tí	Thế nó đâu rồi?
+scene_sprout_2	Tiểu Linh	Nó đang ngủ.
+scene_ointment_0	Ông Từ	Đấm vào rễ cây rồi đấy à? Cầm lọ thuốc mỡ mà xoa tay.
+scene_ointment_1	Ông Từ	Trên đồi còn gặp gì khác không?
+scene_river_0	Bà Lựu	Con cò lặn lội bờ sông…
+scene_river_1	Tiểu Linh	Nàng về nuôi cái cùng con…
+scene_river_2	Người lái đò	Bà cứ để phần tôi. Chuyến này xuôi bến về, tôi ăn liền hai chiếc.
+scene_river_3	Bà Lựu	Bà còn nhớ cả vết mẻ ở răng ông ấy. Sao bà lại quên mất tên ông ấy rồi?
+scene_river_4	Bà Lựu	Để phần ông thêm lần nữa vậy.
+scene_pay_0	Bà Chín	Giỏ lá đẹp lắm. Đây, hai chục đồng như đã hẹn.
+scene_dinner_0	A Bá	Mấy đứa có ai nhớ tên thật của ông lái đò nhà bà Lựu không?
+scene_dinner_1	Còi	Ngoài chợ người ta toàn gọi là ông Ba lái đò thôi.
+scene_dinner_2	Hạnh	A Bá, Đực! Sang với cha tôi. Ông cứ bảo có người lạ trong gương.
+scene_mirror_0	Ông Phác	Ghé mắt xem hộ ta thằng cha nào đang ngồi trong gương.
+scene_mirror_1	Đực	Trong gương là mặt ông mà.
+scene_mirror_2	Ông Phác	Không phải ta.
+scene_mask_0		Cộc. Cộc. Cộc.
+scene_mask_1	Tiểu Linh	A Bá… đừng chạm vào nó.
+scene_mask_2	Giọng ông Phác	Hạnh ơi… cha ở đây mà…
+scene_mask_3		Ông Phác vẫn ngồi im bên kia gian nhà. Chị Hạnh không hề ngoảnh lại.
+scene_yard_0	Tiểu Linh	Có thứ võ công nào làm cho người ta hết đau không?
+scene_yard_1	A Bá	Nếu gặp người chịu dạy, ta sẽ học.
+scene_yard_2		Tiếng trống vọng từ phía đình.
+scene_night_0		Tùng.
+scene_night_1	Tiểu Linh	Còn một người nữa.
+scene_night_2	Tiểu Linh	Lần trước ta nghe tiếng trống thế này, sau mỗi tiếng lại có một người biến mất.
+scene_night_3	Ông Từ	Người về đất, bóng về cây. Ai còn nợ một lời thì đừng vội đi xa.
+scene_night_4	Ông Từ	Ngủ đi, A Bá. Mai còn phải học võ.
+scene_night_5	A Bá	Tiểu Linh.
+scene_h2_dawn_0		Sáng hôm sau, sương trên sông Chu chưa tan. Cả sáu chiếc mặt nạ vẫn nằm nguyên trên bàn thợ mộc.
+scene_h2_dawn_1	A Bá	Chị Hạnh, ông Phác đâu rồi?
+scene_h2_dawn_2	Chị Hạnh	Ông Phác nào? Ngôi nhà này từ trước tới nay làm gì có người cha nào làm thợ mộc?
+scene_h2_dawn_3	Đực	Mày nói lạ thế Bá. Tao ở làng này mấy năm chưa từng nghe tên ai là ông Phác.
+scene_h2_dawn_4	Tiểu Linh	A Bá… chỉ còn chúng ta nhớ ông ấy thôi.
+scene_h2_festival_0	A Mây	Trên tấm ván than ghi: Bến cũ dưới cây đa ôm cây thị. Năm mặt đã thành, mặt thứ sáu không khai nhãn.
+scene_h2_festival_1	A Mây	Chớ gọi người qua sông bằng tên người sống. Tôi ghi tên ông Phác vào sổ rồi — để không ai quên được nữa.
+scene_h2_festival_2	Tiểu Linh	Đi bến cũ thôi A Bá!
+scene_h2_old_ferry_0	Lão Sầm	Khúc gỗ mít rỗng ruột dạt ở Bãi Cồn Mía. Dưới bậc đá thứ sáu vẫn còn thứ người xưa đánh rơi.
+scene_h2_old_ferry_1	A Bá	Một chiếc thẻ gỗ sáu lỗ… một mặt khắc bông hoa năm cánh giống dấu đo trên cột nhà chị Hạnh!
+scene_h2_old_ferry_2	Tiểu Linh	Trong thẻ gỗ có tiếng người khóc. Ông Phác vẫn còn ở đâu đó gần đây!
+scene_h2_night_ferry_0		Sợi chỉ đỏ từ lỗ thứ sáu căng thẳng về phía bến cũ. Bên kia sông hiện ra một Bãi Dâu rực sáng ánh đèn.
+scene_h2_night_ferry_1	A Mây	Đừng bước lên đò! Trên thẻ gỗ vừa hiện thêm chữ: Con… chớ đến bến cũ.
+scene_h2_night_ferry_2	Giọng ông Phác	Chạy đi, cháu… đừng gọi tên ta trên bến này!
+scene_h3_oar_prep_0	Lão Sầm	Cầm lấy mái chèo nứt này. Trước kia chồng bà Lựu thuận tay trái, chỉ dùng đúng chiếc chèo này.
+scene_h3_oar_prep_1	Chị Hạnh	Cầm theo con dao mũi cong của cha tôi… nếu gặp ông ấy, bảo tôi vẫn giữ chiếc áo nâu.
+scene_h3_oar_prep_2	Ông Từ	Buộc dây gai vào cổ tay. Sang bên kia, chỉ hỏi việc đã cùng làm — tuyệt đối đừng gọi tên nhau.
+scene_h3_crossing_0		Đêm hội thứ hai, chuyến đò lướt qua sương trắng sang Bãi Dâu ký ức. Sau ngõ mộc, ông Phác thật đang khắc từng tấm ván để khỏi quên con gái.
+scene_h3_crossing_1	Ông Phác	Một khách lạ mang túi mảnh gỗ đặt đẽo bộ mặt nạ. Đêm trước hội, tiếng trống xóa bóng ta trong gương rồi nhốt ta ở đây.
+scene_h3_crossing_2	Ông Phác	Chiếc mặt nạ thứ sáu không phải ta! Mang con dao về cho Hạnh, ngày mai ta sẽ thử lại.
+scene_h3_dawn_mask_0	Ông Từ	Nhìn kỹ chiếc mặt nạ thứ sáu đi… thớ gỗ đang hiện ra khuôn mặt của chính mày đấy, A Bá.
+scene_h3_dawn_mask_1	Bà Chín	Ủa A Bá? Mày vừa ăn sáng dưới bếp nhà bà xong, sao giờ đã đứng ở sân đình?
+scene_h3_dawn_mask_2	Ông Từ	Hôm nay cấm tuyệt đối không được nổi trống chầu!
+scene_h4_ong_do_0	Bà Lựu	Dấu khắc dưới lớp vải cũ trên mái chèo… hồi mới cưới bà nhờ ông Phác khắc hộ để khỏi lẫn với lão Sầm.
+scene_h4_ong_do_1	Lão Sầm	Độ! Hắn tên là Độ!
+scene_h4_ong_do_2	Bà Lựu	Ông Độ… Gửi ông chiếc bánh gai này. Bảo ông ấy bà biết đường về nhà rồi, đừng lo cho bà nữa.
+scene_h4_rescue_0		Ông Độ chèo chuyến đò cuối. Theo nhịp phách gỗ của A Mây, năm chiếc mặt nạ trở về vị trí; kẻ vô diện vẽ chiếc ghế thấp rồi tan thành ánh sáng gỗ.
+scene_h4_rescue_1	Ông Phác	Trong nút chỉ đỏ có một mũi tên đồng ba cạnh khắc dấu lông chim… không phải đồ của làng mình.
+scene_h4_rescue_2	Ông Từ	Nhựa đen cũng xuất hiện trên đồi đá rồi. Trước khi đi Lam Kinh, theo ta lên núi Mắt Rồng một chuyến.
+scene_h5_trough_0	Ông Từ	Máng nước tre tắc hết rồi. Nhìn dấu guốc sứt gót trên bùn kia — có người vừa đi ngược khe lên núi.
+scene_h5_trough_1	A Bá	Lại là nhựa đen bám quanh rễ cây! Chúng ta lên hai hốc đá xem sao.
+scene_h5_trough_2	Tiểu Linh	Nước trên đỉnh đang bị thứ gì đó chặn lại!
+scene_h5_hollows_0	Người Chép Chuyện	Ta là người chép chuyện. Chính ta đưa khúc gỗ mít cho ông Phác và đặt cây mọc ngược vào hốc tây để thử xem tinh linh có tách khỏi nhựa đen được không.
+scene_h5_hollows_1	Ông Từ	Đây là am đá cũ nơi bác Lê Mộc từng dạy ta võ. Dấu lông chim trên mảnh gỗ hình thoi giống hệt mũi tên đồng!
+scene_h5_hollows_2	A Bá	Dòng nước thông rồi — cả hai hốc mắt rồng đều sáng ngang nhau!
+scene_h5_farewell_0	Ông Từ	Khá lắm. Công phu tầm thường ấy đủ để mày bước ra khỏi bãi bồi rồi.
+scene_h5_farewell_1	Ông Từ	Cầm lấy bức thư này đến chợ ngoài Lam Kinh tìm bác Ninh ở tiệm đồ cổ.
+scene_h5_farewell_2	A Mây	Sáng mai chúng ta qua Lam Sơn lộ. Đi thôi A Bá, Tiểu Linh!
+scene_h6_arrival_0	Bác Ninh	Thư của ông Từ à? Mảnh gỗ khắc dấu lông chim này giống hệt bọc hàng gửi tới mùa mưa năm ngoái — bác Thuyên đối diện có lấy một chiếc mõ gỗ bị nứt.
+scene_h6_arrival_1		Từ xưởng nhạc cụ đối diện vang lên tiếng chiêng không người đánh, rồi tiếng cười rỗng như vọng từ đáy bình.
+scene_h6_arrival_2	Bà Đoan	Trời tối rồi, hai cháu sang nhà trọ bên giếng nghỉ tạm đi.
+scene_h6_palace_0	Liên	Cẩn thận! Cây búa vừa tự gõ bật chốt xà mái hiên Chính Điện! Cảm ơn cậu giữ kịp thanh gỗ lim.
+scene_h6_palace_1	Duy	Cháu lỡ gõ chiếc mõ nứt của bác Thuyên sáu hôm trước để trêu bọn trẻ… từ đó âm thanh trong ngõ cứ bị nuốt mất rồi thả chỗ khác!
+scene_h6_palace_2	A Mây	Nó đang chạy về phía vườn cổ thụ và bãi gỗ phường thợ!
+scene_h6_duong_tuc_0	Bà Sương	Cậu ra đòn toàn nín thở. Học Dưỡng Tức trước đã — giữ hơi thở đều thì thế đứng mới không gãy.
+scene_h6_duong_tuc_1	Bác Ninh	Con tinh linh hai tai dài mang lõi gỗ hổ phách kia là Mộc Âm! Nó ăn và dời âm thanh theo nhịp năm tiếng gõ.
+scene_h6_duong_tuc_2	Tiểu Linh	Nó trượt vào xe chum hướng về Cầu Bạch và Giếng Cổ rồi!
+scene_h6_ancient_well_0	Tiểu Linh	Mộc Âm! Hoàn thành nốt hai nhịp cuối đi!
+scene_h6_ancient_well_1		Mộc Âm gõ nốt hai nhịp rồi chìm xuống đáy giếng. Mũi tên đồng rung lên; dưới làn nước xanh thẫm hiện bóng một lưỡi kiếm không chuôi.
+scene_h6_ancient_well_2	Tiếng vọng đáy giếng	Mới tìm được lưỡi. Còn thiếu chuôi.
+scene_h6_ancient_well_3		Sau rặng cây, Người Chép Chuyện đi ngang, để lại bọc vải dài buộc mảnh gỗ dấu lông chim — Hết Chương I.

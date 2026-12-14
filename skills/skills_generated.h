@@ -74,6 +74,13 @@
 #include "skills/water/tvkp_thien_suong_toai_vuc_skill/tvkp_thien_suong_toai_vuc_skill.h"
 #include "skills/water/tvkp_tuyet_kinh_hoan_kiem_skill/tvkp_tuyet_kinh_hoan_kiem_skill.h"
 #include "skills/water/tvkp_tuyet_vuc_tinh_tam_skill/tvkp_tuyet_vuc_tinh_tam_skill.h"
+#include "skills/earth/ttcp_day_mai_cheo_chuong_skill/ttcp_day_mai_cheo_chuong_skill.h"
+#include "skills/earth/ttcp_da_goc_dau_cuoc_skill/ttcp_da_goc_dau_cuoc_skill.h"
+#include "skills/earth/ttcp_don_cui_quyen_skill/ttcp_don_cui_quyen_skill.h"
+#include "skills/earth/ttcp_duong_tuc_khinh_than_skill/ttcp_duong_tuc_khinh_than_skill.h"
+#include "skills/earth/ttcp_lien_hoan_tho_quyen_skill/ttcp_lien_hoan_tho_quyen_skill.h"
+#include "skills/earth/ttcp_phong_tran_bo_skill/ttcp_phong_tran_bo_skill.h"
+#include "skills/earth/ttcp_thu_tan_bai_dau_skill/ttcp_thu_tan_bai_dau_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -146,6 +153,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("TVKP_THIEN_SUONG_TOAI_VUC", ELEMENT_COLOR_WATER, InitTvkpThienSuongToaiVucSkill, CastTvkpThienSuongToaiVucSkill, UpdateTvkpThienSuongToaiVucSkill, DrawTvkpThienSuongToaiVucSkill, UnloadTvkpThienSuongToaiVucSkill);
     RegisterSkill("TVKP_TUYET_KINH_HOAN_KIEM", ELEMENT_COLOR_WATER, InitTvkpTuyetKinhHoanKiemSkill, CastTvkpTuyetKinhHoanKiemSkill, UpdateTvkpTuyetKinhHoanKiemSkill, DrawTvkpTuyetKinhHoanKiemSkill, UnloadTvkpTuyetKinhHoanKiemSkill);
     RegisterSkill("TVKP_TUYET_VUC_TINH_TAM", ELEMENT_COLOR_WATER, InitTvkpTuyetVucTinhTamSkill, CastTvkpTuyetVucTinhTamSkill, UpdateTvkpTuyetVucTinhTamSkill, DrawTvkpTuyetVucTinhTamSkill, UnloadTvkpTuyetVucTinhTamSkill);
+    RegisterSkill("TTCP_DAY_MAI_CHEO_CHUONG", ELEMENT_COLOR_EARTH, InitTtcpDayMaiCheoChuongSkill, CastTtcpDayMaiCheoChuongSkill, UpdateTtcpDayMaiCheoChuongSkill, DrawTtcpDayMaiCheoChuongSkill, UnloadTtcpDayMaiCheoChuongSkill);
+    RegisterSkill("TTCP_DA_GOC_DAU_CUOC", ELEMENT_COLOR_EARTH, InitTtcpDaGocDauCuocSkill, CastTtcpDaGocDauCuocSkill, UpdateTtcpDaGocDauCuocSkill, DrawTtcpDaGocDauCuocSkill, UnloadTtcpDaGocDauCuocSkill);
+    RegisterSkill("TTCP_DON_CUI_QUYEN", ELEMENT_COLOR_EARTH, InitTtcpDonCuiQuyenSkill, CastTtcpDonCuiQuyenSkill, UpdateTtcpDonCuiQuyenSkill, DrawTtcpDonCuiQuyenSkill, UnloadTtcpDonCuiQuyenSkill);
+    RegisterSkill("TTCP_DUONG_TUC_KHINH_THAN", ELEMENT_COLOR_EARTH, InitTtcpDuongTucKhinhThanSkill, CastTtcpDuongTucKhinhThanSkill, UpdateTtcpDuongTucKhinhThanSkill, DrawTtcpDuongTucKhinhThanSkill, UnloadTtcpDuongTucKhinhThanSkill);
+    RegisterSkill("TTCP_LIEN_HOAN_THO_QUYEN", ELEMENT_COLOR_EARTH, InitTtcpLienHoanThoQuyenSkill, CastTtcpLienHoanThoQuyenSkill, UpdateTtcpLienHoanThoQuyenSkill, DrawTtcpLienHoanThoQuyenSkill, UnloadTtcpLienHoanThoQuyenSkill);
+    RegisterSkill("TTCP_PHONG_TRAN_BO", ELEMENT_COLOR_EARTH, InitTtcpPhongTranBoSkill, CastTtcpPhongTranBoSkill, UpdateTtcpPhongTranBoSkill, DrawTtcpPhongTranBoSkill, UnloadTtcpPhongTranBoSkill);
+    RegisterSkill("TTCP_THU_TAN_BAI_DAU", ELEMENT_COLOR_EARTH, InitTtcpThuTanBaiDauSkill, CastTtcpThuTanBaiDauSkill, UpdateTtcpThuTanBaiDauSkill, DrawTtcpThuTanBaiDauSkill, UnloadTtcpThuTanBaiDauSkill);
 }
 
 #endif // SKILLS_GENERATED_H

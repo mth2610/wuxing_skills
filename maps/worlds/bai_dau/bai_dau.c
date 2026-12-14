@@ -820,6 +820,21 @@ static void CreateForest(void)
                 AddForestTree(trees, &count, x, z, seed, false, 0.0f);
             }
         }
+        // Curated ancient sacred grove (Rừng cổ thụ Lam Kinh) around Thành Lam Kinh, Vĩnh Lăng & Núi Dầu
+        static const float kLamKinhGrove[][2] = {
+            {2914.0f, 168.0f}, {2918.0f, 146.0f}, {2914.0f, 122.0f}, {2922.0f, 102.0f},
+            {3026.0f, 168.0f}, {3022.0f, 144.0f}, {3026.0f, 118.0f}, {3018.0f,  98.0f},
+            {2912.0f,  24.0f}, {2934.0f,  18.0f}, {2956.0f,  22.0f}, {2978.0f,  16.0f},
+            {3002.0f,  20.0f}, {3028.0f,  24.0f}, {2944.0f,   4.0f}, {2990.0f,   2.0f},
+            {2842.0f, 150.0f}, {2846.0f, 134.0f}, {2862.0f, 132.0f}, {2880.0f, 136.0f},
+            {2844.0f, 174.0f}, {2888.0f, 158.0f},
+            {2920.0f, 202.0f}, {2942.0f, 202.0f}, {3018.0f, 202.0f}, {3036.0f, 200.0f},
+            {2932.0f, 246.0f}, {3004.0f, 246.0f}, {3022.0f, 248.0f},
+        };
+        for (size_t i = 0; i < sizeof(kLamKinhGrove) / sizeof(kLamKinhGrove[0]); ++i) {
+            AddForestTree(trees, &count, kLamKinhGrove[i][0], kLamKinhGrove[i][1],
+                          99301u + (uint32_t)i * 73u, false, 0.0f);
+        }
     }
     s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 370.0f);
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d", count);

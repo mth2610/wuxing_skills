@@ -1,11 +1,13 @@
 #include "game/bai_dau_episode.h"
 
+#include "audio/voice_system.h"
 #include "character/modular_character.h"
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
+#include "story/story_loc.h"
 #include "story/story_novel.h"
 #include "ui/ui_theme.h"
 
@@ -24,15 +26,43 @@
 typedef enum {
     BEAT_CAKE, BEAT_MESSAGE, BEAT_MEET, BEAT_LESSON, BEAT_CARVER,
     BEAT_GUAVA, BEAT_NAME, BEAT_ROOT, BEAT_RIVER, BEAT_MASK, BEAT_NIGHT,
-    BEAT_H2_DAWN,
+    BEAT_H2_DAWN, BEAT_H2_FESTIVAL, BEAT_H2_OLD_FERRY, BEAT_H2_NIGHT_FERRY,
+    BEAT_H3_OAR_PREP, BEAT_H3_CROSSING, BEAT_H3_DAWN_MASK,
+    BEAT_H4_ONG_DO, BEAT_H4_RESCUE,
+    BEAT_H5_TROUGH, BEAT_H5_HOLLOWS, BEAT_H5_FAREWELL,
+    BEAT_H6_ARRIVAL, BEAT_H6_PALACE, BEAT_H6_DUONG_TUC, BEAT_H6_ANCIENT_WELL,
     BEAT_COUNT
 } EpisodeBeat;
 
 typedef enum {
     SCENE_NONE, SCENE_CAKE, SCENE_MESSAGE, SCENE_SPAR, SCENE_CARVER, SCENE_TI,
     SCENE_GUAVA, SCENE_NAME, SCENE_SPROUT, SCENE_OINTMENT, SCENE_RIVER, SCENE_PAY,
-    SCENE_DINNER, SCENE_MIRROR, SCENE_MASK, SCENE_YARD, SCENE_NIGHT, SCENE_H2_DAWN
+    SCENE_DINNER, SCENE_MIRROR, SCENE_MASK, SCENE_YARD, SCENE_NIGHT, SCENE_H2_DAWN,
+    SCENE_H2_FESTIVAL, SCENE_H2_OLD_FERRY, SCENE_H2_NIGHT_FERRY,
+    SCENE_H3_OAR_PREP, SCENE_H3_CROSSING, SCENE_H3_DAWN_MASK,
+    SCENE_H4_ONG_DO, SCENE_H4_RESCUE,
+    SCENE_H5_TROUGH, SCENE_H5_HOLLOWS, SCENE_H5_FAREWELL,
+    SCENE_H6_ARRIVAL, SCENE_H6_PALACE, SCENE_H6_DUONG_TUC, SCENE_H6_ANCIENT_WELL
 } EpisodeScene;
+
+static const char *const s_sceneIds[] = {
+    [SCENE_NONE] = "",
+    [SCENE_CAKE] = "scene_cake", [SCENE_MESSAGE] = "scene_message", [SCENE_SPAR] = "scene_spar",
+    [SCENE_CARVER] = "scene_carver", [SCENE_TI] = "scene_ti", [SCENE_GUAVA] = "scene_guava",
+    [SCENE_NAME] = "scene_name", [SCENE_SPROUT] = "scene_sprout", [SCENE_OINTMENT] = "scene_ointment",
+    [SCENE_RIVER] = "scene_river", [SCENE_PAY] = "scene_pay", [SCENE_DINNER] = "scene_dinner",
+    [SCENE_MIRROR] = "scene_mirror", [SCENE_MASK] = "scene_mask", [SCENE_YARD] = "scene_yard",
+    [SCENE_NIGHT] = "scene_night", [SCENE_H2_DAWN] = "scene_h2_dawn",
+    [SCENE_H2_FESTIVAL] = "scene_h2_festival", [SCENE_H2_OLD_FERRY] = "scene_h2_old_ferry",
+    [SCENE_H2_NIGHT_FERRY] = "scene_h2_night_ferry",
+    [SCENE_H3_OAR_PREP] = "scene_h3_oar_prep", [SCENE_H3_CROSSING] = "scene_h3_crossing",
+    [SCENE_H3_DAWN_MASK] = "scene_h3_dawn_mask",
+    [SCENE_H4_ONG_DO] = "scene_h4_ong_do", [SCENE_H4_RESCUE] = "scene_h4_rescue",
+    [SCENE_H5_TROUGH] = "scene_h5_trough", [SCENE_H5_HOLLOWS] = "scene_h5_hollows",
+    [SCENE_H5_FAREWELL] = "scene_h5_farewell",
+    [SCENE_H6_ARRIVAL] = "scene_h6_arrival", [SCENE_H6_PALACE] = "scene_h6_palace",
+    [SCENE_H6_DUONG_TUC] = "scene_h6_duong_tuc", [SCENE_H6_ANCIENT_WELL] = "scene_h6_ancient_well",
+};
 
 typedef struct {
     float start;
@@ -136,6 +166,82 @@ static const SceneDef s_scenes[] = {
         {10.2f, "Đực", "Mày nói lạ thế Bá. Tao ở làng này mấy năm chưa từng nghe tên ai là ông Phác."},
         {13.6f, "Tiểu Linh", "A Bá… chỉ còn chúng ta nhớ ông ấy thôi."},
     } },
+    { SCENE_H2_FESTIVAL, BAI_DAU_FESTIVAL_STAGE, 13.5f, {
+        {0.2f, "A Mây", "Trên tấm ván than ghi: Bến cũ dưới cây đa ôm cây thị. Năm mặt đã thành, mặt thứ sáu không khai nhãn."},
+        {5.2f, "A Mây", "Chớ gọi người qua sông bằng tên người sống. Tôi ghi tên ông Phác vào sổ rồi — để không ai quên được nữa."},
+        {9.6f, "Tiểu Linh", "Đi bến cũ thôi A Bá!"},
+    } },
+    { SCENE_H2_OLD_FERRY, BAI_DAU_OLD_FERRY, 14.5f, {
+        {0.2f, "Lão Sầm", "Khúc gỗ mít rỗng ruột dạt ở Bãi Cồn Mía. Dưới bậc đá thứ sáu vẫn còn thứ người xưa đánh rơi."},
+        {5.0f, "A Bá", "Một chiếc thẻ gỗ sáu lỗ… một mặt khắc bông hoa năm cánh giống dấu đo trên cột nhà chị Hạnh!"},
+        {9.8f, "Tiểu Linh", "Trong thẻ gỗ có tiếng người khóc. Ông Phác vẫn còn ở đâu đó gần đây!"},
+    } },
+    { SCENE_H2_NIGHT_FERRY, BAI_DAU_OLD_FERRY, 15.0f, {
+        {0.2f, NULL, "Sợi chỉ đỏ từ lỗ thứ sáu căng thẳng về phía bến cũ. Bên kia sông hiện ra một Bãi Dâu rực sáng ánh đèn."},
+        {5.4f, "A Mây", "Đừng bước lên đò! Trên thẻ gỗ vừa hiện thêm chữ: Con… chớ đến bến cũ."},
+        {10.4f, "Giọng ông Phác", "Chạy đi, cháu… đừng gọi tên ta trên bến này!"},
+    } },
+    { SCENE_H3_OAR_PREP, BAI_DAU_OLD_FERRY, 13.0f, {
+        {0.2f, "Lão Sầm", "Cầm lấy mái chèo nứt này. Trước kia chồng bà Lựu thuận tay trái, chỉ dùng đúng chiếc chèo này."},
+        {5.0f, "Chị Hạnh", "Cầm theo con dao mũi cong của cha tôi… nếu gặp ông ấy, bảo tôi vẫn giữ chiếc áo nâu."},
+        {9.2f, "Ông Từ", "Buộc dây gai vào cổ tay. Sang bên kia, chỉ hỏi việc đã cùng làm — tuyệt đối đừng gọi tên nhau."},
+    } },
+    { SCENE_H3_CROSSING, BAI_DAU_OLD_FERRY, 16.5f, {
+        {0.2f, NULL, "Đêm hội thứ hai, chuyến đò lướt qua sương trắng sang Bãi Dâu ký ức. Sau ngõ mộc, ông Phác thật đang khắc từng tấm ván để khỏi quên con gái."},
+        {6.2f, "Ông Phác", "Một khách lạ mang túi mảnh gỗ đặt đẽo bộ mặt nạ. Đêm trước hội, tiếng trống xóa bóng ta trong gương rồi nhốt ta ở đây."},
+        {11.6f, "Ông Phác", "Chiếc mặt nạ thứ sáu không phải ta! Mang con dao về cho Hạnh, ngày mai ta sẽ thử lại."},
+    } },
+    { SCENE_H3_DAWN_MASK, BAI_DAU_WORKSHOP_PORCH, 14.0f, {
+        {0.2f, "Ông Từ", "Nhìn kỹ chiếc mặt nạ thứ sáu đi… thớ gỗ đang hiện ra khuôn mặt của chính mày đấy, A Bá."},
+        {5.2f, "Bà Chín", "Ủa A Bá? Mày vừa ăn sáng dưới bếp nhà bà xong, sao giờ đã đứng ở sân đình?"},
+        {9.8f, "Ông Từ", "Hôm nay cấm tuyệt đối không được nổi trống chầu!"},
+    } },
+    { SCENE_H4_ONG_DO, BAI_DAU_RIVER, 14.5f, {
+        {0.2f, "Bà Lựu", "Dấu khắc dưới lớp vải cũ trên mái chèo… hồi mới cưới bà nhờ ông Phác khắc hộ để khỏi lẫn với lão Sầm."},
+        {5.2f, "Lão Sầm", "Độ! Hắn tên là Độ!"},
+        {8.6f, "Bà Lựu", "Ông Độ… Gửi ông chiếc bánh gai này. Bảo ông ấy bà biết đường về nhà rồi, đừng lo cho bà nữa."},
+    } },
+    { SCENE_H4_RESCUE, BAI_DAU_OLD_FERRY, 17.5f, {
+        {0.2f, NULL, "Ông Độ chèo chuyến đò cuối. Theo nhịp phách gỗ của A Mây, năm chiếc mặt nạ trở về vị trí; kẻ vô diện vẽ chiếc ghế thấp rồi tan thành ánh sáng gỗ."},
+        {6.8f, "Ông Phác", "Trong nút chỉ đỏ có một mũi tên đồng ba cạnh khắc dấu lông chim… không phải đồ của làng mình."},
+        {12.2f, "Ông Từ", "Nhựa đen cũng xuất hiện trên đồi đá rồi. Trước khi đi Lam Kinh, theo ta lên núi Mắt Rồng một chuyến."},
+    } },
+    { SCENE_H5_TROUGH, BAI_DAU_DRAGON_EYE_STREAM, 13.0f, {
+        {0.2f, "Ông Từ", "Máng nước tre tắc hết rồi. Nhìn dấu guốc sứt gót trên bùn kia — có người vừa đi ngược khe lên núi."},
+        {5.4f, "A Bá", "Lại là nhựa đen bám quanh rễ cây! Chúng ta lên hai hốc đá xem sao."},
+        {9.2f, "Tiểu Linh", "Nước trên đỉnh đang bị thứ gì đó chặn lại!"},
+    } },
+    { SCENE_H5_HOLLOWS, BAI_DAU_DRAGON_EYE_HOLLOWS, 16.5f, {
+        {0.2f, "Người Chép Chuyện", "Ta là người chép chuyện. Chính ta đưa khúc gỗ mít cho ông Phác và đặt cây mọc ngược vào hốc tây để thử xem tinh linh có tách khỏi nhựa đen được không."},
+        {6.8f, "Ông Từ", "Đây là am đá cũ nơi bác Lê Mộc từng dạy ta võ. Dấu lông chim trên mảnh gỗ hình thoi giống hệt mũi tên đồng!"},
+        {12.0f, "A Bá", "Dòng nước thông rồi — cả hai hốc mắt rồng đều sáng ngang nhau!"},
+    } },
+    { SCENE_H5_FAREWELL, BAI_DAU_DINH, 14.0f, {
+        {0.2f, "Ông Từ", "Khá lắm. Công phu tầm thường ấy đủ để mày bước ra khỏi bãi bồi rồi."},
+        {4.8f, "Ông Từ", "Cầm lấy bức thư này đến chợ ngoài Lam Kinh tìm bác Ninh ở tiệm đồ cổ."},
+        {9.4f, "A Mây", "Sáng mai chúng ta qua Lam Sơn lộ. Đi thôi A Bá, Tiểu Linh!"},
+    } },
+    { SCENE_H6_ARRIVAL, LAM_KINH_OUTER_MARKET, 15.0f, {
+        {0.2f, "Bác Ninh", "Thư của ông Từ à? Mảnh gỗ khắc dấu lông chim này giống hệt bọc hàng gửi tới mùa mưa năm ngoái — bác Thuyên đối diện có lấy một chiếc mõ gỗ bị nứt."},
+        {6.4f, NULL, "Từ xưởng nhạc cụ đối diện vang lên tiếng chiêng không người đánh, rồi tiếng cười rỗng như vọng từ đáy bình."},
+        {11.0f, "Bà Đoan", "Trời tối rồi, hai cháu sang nhà trọ bên giếng nghỉ tạm đi."},
+    } },
+    { SCENE_H6_PALACE, LAM_KINH_PALACE, 15.0f, {
+        {0.2f, "Liên", "Cẩn thận! Cây búa vừa tự gõ bật chốt xà mái hiên Chính Điện! Cảm ơn cậu giữ kịp thanh gỗ lim."},
+        {5.6f, "Duy", "Cháu lỡ gõ chiếc mõ nứt của bác Thuyên sáu hôm trước để trêu bọn trẻ… từ đó âm thanh trong ngõ cứ bị nuốt mất rồi thả chỗ khác!"},
+        {11.0f, "A Mây", "Nó đang chạy về phía vườn cổ thụ và bãi gỗ phường thợ!"},
+    } },
+    { SCENE_H6_DUONG_TUC, LAM_KINH_TIMBER_YARD, 15.0f, {
+        {0.2f, "Bà Sương", "Cậu ra đòn toàn nín thở. Học Dưỡng Tức trước đã — giữ hơi thở đều thì thế đứng mới không gãy."},
+        {5.6f, "Bác Ninh", "Con tinh linh hai tai dài mang lõi gỗ hổ phách kia là Mộc Âm! Nó ăn và dời âm thanh theo nhịp năm tiếng gõ."},
+        {11.0f, "Tiểu Linh", "Nó trượt vào xe chum hướng về Cầu Bạch và Giếng Cổ rồi!"},
+    } },
+    { SCENE_H6_ANCIENT_WELL, LAM_KINH_ANCIENT_WELL, 18.0f, {
+        {0.2f, "Tiểu Linh", "Mộc Âm! Hoàn thành nốt hai nhịp cuối đi!"},
+        {4.2f, NULL, "Mộc Âm gõ nốt hai nhịp rồi chìm xuống đáy giếng. Mũi tên đồng rung lên; dưới làn nước xanh thẫm hiện bóng một lưỡi kiếm không chuôi."},
+        {10.6f, "Tiếng vọng đáy giếng", "Mới tìm được lưỡi. Còn thiếu chuôi."},
+        {14.2f, NULL, "Sau rặng cây, Người Chép Chuyện đi ngang, để lại bọc vải dài buộc mảnh gỗ dấu lông chim — Hết Chương I."},
+    } },
 };
 
 static const char *const s_beatIds[BEAT_COUNT] = {
@@ -145,12 +251,22 @@ static const char *const s_beatIds[BEAT_COUNT] = {
     "b1c1e1_q07_dat_ten_tieu_linh", "b1c1e1_q08_sinh_vat_re_cay",
     "b1c1e1_q09_ben_song_chu", "b1c1e1_q10_chiec_mat_na_thu_sau",
     "b1c1e1_q11_dem_khong_trang", "b1c1e2_q01_nguoi_tho_moc_bi_quen",
+    "b1c1e2_q02_doan_tro_xuan_pha", "b1c1e2_q03_ben_do_cu", "b1c1e2_q04_dem_ben_do_cu",
+    "b1c1e3_q01_mai_cheo_cu", "b1c1e3_q02_qua_song_ky_uc", "b1c1e3_q03_khuon_mat_a_ba",
+    "b1c1e4_q01_ten_that_ong_do", "b1c1e4_q02_dieu_mua_vo_dien",
+    "b1c1e5_q01_khe_nuoc_mat_rong", "b1c1e5_q02_hai_ho_mat_rong", "b1c1e5_q03_thu_gioi_thieu_lam_kinh",
+    "b1c1e6_q01_lam_son_lo", "b1c1e6_q02_chinh_dien_lam_kinh", "b1c1e6_q03_duong_tuc_ba_suong", "b1c1e6_q04_gieng_co_lam_kinh",
 };
 
 static const BaiDauAnchor s_restartAnchor[BEAT_COUNT] = {
     BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_CAKE, BAI_DAU_TRAINING,
     BAI_DAU_DINH, BAI_DAU_CAKE, BAI_DAU_GUAVA, BAI_DAU_GUAVA,
     BAI_DAU_ENCOUNTER, BAI_DAU_CAKE, BAI_DAU_HOME_YARD, BAI_DAU_HOME_YARD,
+    BAI_DAU_FESTIVAL_STAGE, BAI_DAU_OLD_FERRY, BAI_DAU_OLD_FERRY,
+    BAI_DAU_OLD_FERRY, BAI_DAU_OLD_FERRY, BAI_DAU_WORKSHOP_PORCH,
+    BAI_DAU_RIVER, BAI_DAU_OLD_FERRY,
+    BAI_DAU_DRAGON_EYE_STREAM, BAI_DAU_DRAGON_EYE_HOLLOWS, BAI_DAU_DINH,
+    LAM_KINH_WOOD_BRIDGE, LAM_KINH_WHITE_BRIDGE, LAM_KINH_TIMBER_YARD, LAM_KINH_ANCIENT_WELL,
 };
 
 typedef enum {
@@ -351,16 +467,33 @@ static void SetStep(int step)
     s.guideDistance = 0;
 }
 
+static int s_lastSpokenCaption = -1;
+
+static int ActiveCaptionIndex(void)
+{
+    if (!s.scene) return -1;
+    int idx = -1;
+    for (int i = 0; i < (int)(sizeof(s.scene->captions) / sizeof(s.scene->captions[0])); ++i) {
+        const Caption *line = &s.scene->captions[i];
+        if (line->line && s.sceneClock >= line->start) idx = i;
+    }
+    return idx;
+}
+
 static void StartScene(EpisodeScene scene)
 {
     s.scene = &s_scenes[scene - 1];
     s.sceneClock = 0;
+    s_lastSpokenCaption = -1;
+    Voice_Stop();
 }
 
 static void FinishScene(void)
 {
     EpisodeScene kind = s.scene->kind;
     s.scene = NULL;
+    s_lastSpokenCaption = -1;
+    Voice_Stop();
     switch (kind) {
         case SCENE_CARVER:
         case SCENE_TI:
@@ -373,6 +506,12 @@ static void FinishScene(void)
         case SCENE_RIVER:
         case SCENE_MIRROR:
             SetStep(2);
+            break;
+        case SCENE_H5_FAREWELL:
+            CompleteBeat();
+            // Journey over Lam Sơn lộ: arrive at Cầu Gỗ outside Lam Kinh for Episode 6!
+            s.player = Grounded(BaiDau_GetAnchor(LAM_KINH_WOOD_BRIDGE));
+            s.companion = s.player;
             break;
         default:
             CompleteBeat();
@@ -482,6 +621,16 @@ static void UpdateScene(float dt, bool skip)
     if (s.scene->kind == SCENE_NIGHT && previous < 18.5f && s.sceneClock >= 18.5f) {
         PlayCue(CUE_LAUGH);
     }
+    const int capIdx = ActiveCaptionIndex();
+    if (capIdx >= 0 && capIdx != s_lastSpokenCaption && s.scene) {
+        s_lastSpokenCaption = capIdx;
+        const Caption *cap = &s.scene->captions[capIdx];
+        char lineKey[64];
+        snprintf(lineKey, sizeof(lineKey), "%s_%d", s_sceneIds[s.scene->kind], capIdx);
+        const char *speaker = cap->speaker;
+        const char *text = StoryLoc_GetLine(lineKey, &speaker, cap->speaker, cap->line);
+        Voice_Speak(lineKey, speaker, text, StoryLoc_GetLanguage());
+    }
     if (s.sceneClock >= s.scene->duration) FinishScene();
 }
 
@@ -520,6 +669,21 @@ static Vector3 CurrentGoal(void)
                                     s.step == 1 ? BAI_DAU_WORKSHOP_MIRROR : BAI_DAU_WORKSHOP_MASK);
         case BEAT_NIGHT: return BaiDau_GetAnchor(s.step == 0 ? BAI_DAU_HOME_YARD : BAI_DAU_HOME_WINDOW);
         case BEAT_H2_DAWN: return BaiDau_GetAnchor(BAI_DAU_WORKSHOP_PORCH);
+        case BEAT_H2_FESTIVAL: return BaiDau_GetAnchor(BAI_DAU_FESTIVAL_STAGE);
+        case BEAT_H2_OLD_FERRY: return BaiDau_GetAnchor(BAI_DAU_OLD_FERRY);
+        case BEAT_H2_NIGHT_FERRY: return BaiDau_GetAnchor(BAI_DAU_OLD_FERRY);
+        case BEAT_H3_OAR_PREP: return BaiDau_GetAnchor(BAI_DAU_OLD_FERRY);
+        case BEAT_H3_CROSSING: return BaiDau_GetAnchor(BAI_DAU_OLD_FERRY);
+        case BEAT_H3_DAWN_MASK: return BaiDau_GetAnchor(BAI_DAU_WORKSHOP_PORCH);
+        case BEAT_H4_ONG_DO: return BaiDau_GetAnchor(BAI_DAU_RIVER);
+        case BEAT_H4_RESCUE: return BaiDau_GetAnchor(BAI_DAU_OLD_FERRY);
+        case BEAT_H5_TROUGH: return BaiDau_GetAnchor(BAI_DAU_DRAGON_EYE_STREAM);
+        case BEAT_H5_HOLLOWS: return BaiDau_GetAnchor(BAI_DAU_DRAGON_EYE_HOLLOWS);
+        case BEAT_H5_FAREWELL: return BaiDau_GetAnchor(BAI_DAU_DINH);
+        case BEAT_H6_ARRIVAL: return BaiDau_GetAnchor(LAM_KINH_OUTER_MARKET);
+        case BEAT_H6_PALACE: return BaiDau_GetAnchor(LAM_KINH_PALACE);
+        case BEAT_H6_DUONG_TUC: return BaiDau_GetAnchor(LAM_KINH_TIMBER_YARD);
+        case BEAT_H6_ANCIENT_WELL: return BaiDau_GetAnchor(LAM_KINH_ANCIENT_WELL);
         default: return s.player;
     }
 }
@@ -529,12 +693,12 @@ static const char *CurrentPrompt(void)
     switch (s.beat) {
         case BEAT_CAKE: return "[F] Buộc củi ở lò bánh Bà Chín";
         case BEAT_MESSAGE: return "[F] Nhận việc hái lá và nghe Đực nhắn";
-        case BEAT_MEET: return s.step == 0 ? "[F] Chào ông Từ" : "Z  Tung một quyền ở sân đình";
+        case BEAT_MEET: return s.step == 0 ? "[F] Chào ông Từ" : "[1] Đốn Củi Quyền ở sân đình";
         case BEAT_LESSON:
-            if (s.step == 0) return "Giữ F · Tập đứng tấn";
+            if (s.step == 0) return "Giữ [6] hoặc [F] · Thủ Tấn Bãi Dâu";
             if (s.step == 1) return s.stepClock < 0.68f ?
-                                    "Đợi nhịp cành tre" : "F · Gạt cành tre ngay";
-            return "X  Xung chưởng   C  Đạp thấp vào bó rơm";
+                                    "Đợi nhịp cành tre" : "[6] hoặc [F] · Gạt cành tre (Thủ Tấn)";
+            return "[2] Đẩy Mái Chèo Chưởng · [3] Đá Gốc Dâu Cước · [5] Liên Hoàn";
         case BEAT_CARVER: return s.step == 0 ? "[F] Nói chuyện với ông Phác" : "[F] Lấy giỏ hái lá ở lò bánh";
         case BEAT_GUAVA: return s.step == 0 ? "[F] Hỏi chuyện Tí bên suối cạn" : "[F] Gãi nhẹ vào gốc cây ổi";
         case BEAT_NAME: return s.step == 0 ? "[F] Đặt tên Tiểu Linh" : "[F] Nhặt chiếc sáo của Tí";
@@ -554,6 +718,32 @@ static const char *CurrentPrompt(void)
                    s.step == 1 ? "[F] Nhìn vào gương đồng" : "[F] Soi đèn vào chiếc mặt nạ thứ sáu";
         case BEAT_NIGHT: return s.step == 0 ? "Z  Luyện quyền ngoài sân" : "[F] Nhìn qua khe liếp";
         case BEAT_H2_DAWN: return "[F] Kiểm tra xưởng mộc sáng hôm sau";
+        case BEAT_H2_FESTIVAL: return "[F] Gặp A Mây ở sân hội Xuân Phả";
+        case BEAT_H2_OLD_FERRY:
+            return s.step == 0 ? "Khinh Công qua bãi bùn: Space (Nhảy) + Shift (Lướt)"
+                               : "[F] Gặp lão Sầm & tìm thẻ gỗ ở Bến Đò Cũ";
+        case BEAT_H2_NIGHT_FERRY: return "[F] Lần theo sợi chỉ đỏ ra Bến Đò Cũ";
+        case BEAT_H3_OAR_PREP:
+            return s.step == 0 ? "Thô Thiển Công Phu: [2] Đẩy Mái Chèo Chưởng (x2) thử sức mái chèo"
+                               : "[F] Mượn mái chèo cũ của lão Sầm";
+        case BEAT_H3_CROSSING: return "[F] Lên chuyến đò sang bờ ký ức";
+        case BEAT_H3_DAWN_MASK: return "[F] Soi chiếc mặt nạ thứ sáu lúc rạng sáng";
+        case BEAT_H4_ONG_DO: return "[F] Đưa mái chèo cũ cho bà Lựu & lão Sầm";
+        case BEAT_H4_RESCUE:
+            return s.step == 0 ? "Phá Rễ Đen cứu ông Phác: [1/2/3/4/5] (3 đòn Thô Thiển Công Phu)"
+                               : "[F] Lên chuyến đò cuối của ông Độ cứu ông Phác";
+        case BEAT_H5_TROUGH:
+            return s.step == 0 ? "Khinh Công Núi Mắt Rồng: Space x2 (Nhảy Đôi) + Giữ Space (Lướt Gió) / [4] Phong Trần Bộ"
+                               : "[F] Kiểm tra máng nước tre trên khe núi";
+        case BEAT_H5_HOLLOWS: return "[F] Khám phá Hai Hốc Mắt Rồng & Am Đá";
+        case BEAT_H5_FAREWELL: return "[F] Nhận thư giới thiệu đến Lam Kinh từ ông Từ";
+        case BEAT_H6_ARRIVAL: return "[F] Trao thư cho bác Ninh ở Chợ Ngoài Lam Kinh";
+        case BEAT_H6_PALACE: return "[F] Gặp Liên tại Chính Điện Lam Kinh";
+        case BEAT_H6_DUONG_TUC:
+            if (s.step == 0) return "Luyện Liên Hoàn Thô Thiển: [1] + [2] + [3] hoặc [5] Liên Hoàn Thô Quyền";
+            if (s.step == 1) return "Giữ [7] hoặc [F] · Dưỡng Tức Khinh Thân (1.2s) lắng nghe Mộc Âm";
+            return "[F] Nghe bà Sương giảng giải Mộc Âm";
+        case BEAT_H6_ANCIENT_WELL: return "[F] Ra Giếng Cổ Lam Kinh nghe năm nhịp gõ";
         default: return NULL;
     }
 }
@@ -714,9 +904,80 @@ static void UpdateObjective(BaiDauEpisodeInput input, float dt)
             if (s.step == 0 && close && input.punch) StartScene(SCENE_YARD);
             else if (s.step == 1 && interact) StartScene(SCENE_NIGHT);
             break;
-        case BEAT_H2_DAWN:
-            if (interact) StartScene(SCENE_H2_DAWN);
+        case BEAT_H2_DAWN: if (interact) StartScene(SCENE_H2_DAWN); break;
+        case BEAT_H2_FESTIVAL: if (interact) StartScene(SCENE_H2_FESTIVAL); break;
+        case BEAT_H2_OLD_FERRY:
+            if (s.step == 0) {
+                if (input.jump || input.airJump) s.trainingFinishes |= 1;
+                if (input.dash || input.glide) s.trainingFinishes |= 2;
+                if (s.trainingFinishes == 3) {
+                    PlayCue(CUE_KNOCK);
+                    SetStep(1);
+                }
+            } else if (interact) {
+                StartScene(SCENE_H2_OLD_FERRY);
+            }
             break;
+        case BEAT_H2_NIGHT_FERRY: if (interact) StartScene(SCENE_H2_NIGHT_FERRY); break;
+        case BEAT_H3_OAR_PREP:
+            if (s.step == 0) {
+                if ((close || PlanarDistance(s.player, CurrentGoal()) <= 14.0f) && (input.palm || input.finisher)) {
+                    s.trainingFinishes++;
+                    PlayCue(CUE_KNOCK);
+                    if (s.trainingFinishes >= 2) SetStep(1);
+                }
+            } else if (interact) {
+                StartScene(SCENE_H3_OAR_PREP);
+            }
+            break;
+        case BEAT_H3_CROSSING: if (interact) StartScene(SCENE_H3_CROSSING); break;
+        case BEAT_H3_DAWN_MASK: if (interact) StartScene(SCENE_H3_DAWN_MASK); break;
+        case BEAT_H4_ONG_DO: if (interact) StartScene(SCENE_H4_ONG_DO); break;
+        case BEAT_H4_RESCUE:
+            if (s.step == 0) {
+                if (PlanarDistance(s.player, CurrentGoal()) <= 16.0f &&
+                    (input.punch || input.palm || input.kick || input.finisher)) {
+                    s.trainingFinishes += input.finisher ? 2 : 1;
+                    PlayCue(CUE_KNOCK);
+                    if (s.trainingFinishes >= 3) SetStep(1);
+                }
+            } else if (interact) {
+                StartScene(SCENE_H4_RESCUE);
+            }
+            break;
+        case BEAT_H5_TROUGH:
+            if (s.step == 0) {
+                if (input.airJump || input.glide || input.dash) {
+                    PlayCue(CUE_KNOCK);
+                    SetStep(1);
+                }
+            } else if (interact) {
+                StartScene(SCENE_H5_TROUGH);
+            }
+            break;
+        case BEAT_H5_HOLLOWS: if (interact) StartScene(SCENE_H5_HOLLOWS); break;
+        case BEAT_H5_FAREWELL: if (interact) StartScene(SCENE_H5_FAREWELL); break;
+        case BEAT_H6_ARRIVAL: if (interact) StartScene(SCENE_H6_ARRIVAL); break;
+        case BEAT_H6_PALACE: if (interact) StartScene(SCENE_H6_PALACE); break;
+        case BEAT_H6_DUONG_TUC:
+            if (s.step == 0) {
+                if (input.punch) s.trainingFinishes |= 1;
+                if (input.palm)  s.trainingFinishes |= 2;
+                if (input.kick)  s.trainingFinishes |= 4;
+                if (input.finisher) s.trainingFinishes = 7;
+                if (input.punch || input.palm || input.kick || input.finisher) PlayCue(CUE_KNOCK);
+                if (s.trainingFinishes == 7) SetStep(1);
+            } else if (s.step == 1) {
+                s.stepClock = input.guard ? s.stepClock + dt : 0.0f;
+                if (s.stepClock >= 1.2f) {
+                    PlayCue(CUE_DRUM);
+                    SetStep(2);
+                }
+            } else if (interact) {
+                StartScene(SCENE_H6_DUONG_TUC);
+            }
+            break;
+        case BEAT_H6_ANCIENT_WELL: if (interact) StartScene(SCENE_H6_ANCIENT_WELL); break;
         default:
             break;
     }
@@ -823,7 +1084,7 @@ bool BaiDauEpisode_Init(const char *savePath)
     for (int i = 0; i < BEAT_COUNT; ++i) {
         const StoryBeat *beat = StoryNovel_FindBeatById(s_beatIds[i]);
         if (!beat || beat->bookNum != 1 || beat->chapterNum != 1 ||
-            (beat->episodeNum != 1 && beat->episodeNum != 2) ||
+            beat->episodeNum < 1 || beat->episodeNum > 6 ||
             strcmp(beat->mapId, "bai_dau") != 0) {
             TraceLog(LOG_ERROR, "BAI_DAU: missing or invalid quest binding %s", s_beatIds[i]);
             StoryNovel_Shutdown();
@@ -838,6 +1099,8 @@ bool BaiDauEpisode_Init(const char *savePath)
     s.companion = s.player;
     s.health = 3;
     s.active = true;
+    StoryLoc_Init(NULL);
+    Voice_Init();
     ApplyLighting();
     if (IsWindowReady()) {
         LoadWorld();
@@ -849,6 +1112,7 @@ bool BaiDauEpisode_Init(const char *savePath)
 
 void BaiDauEpisode_Unload(void)
 {
+    Voice_Stop();
     if (!s.active) return;
     if (s.saveFailed) SaveCheckpoint();
     for (int i = 0; i < CAST_COUNT; ++i) {
@@ -1680,17 +1944,6 @@ void BaiDauEpisode_DrawOpenWorld3D(void)
     DrawNightIncense();
 }
 
-static const Caption *ActiveCaption(void)
-{
-    if (!s.scene) return NULL;
-    const Caption *caption = NULL;
-    for (size_t i = 0; i < sizeof(s.scene->captions) / sizeof(s.scene->captions[0]); ++i) {
-        const Caption *line = &s.scene->captions[i];
-        if (line->line && s.sceneClock >= line->start) caption = line;
-    }
-    return caption;
-}
-
 bool BaiDauEpisode_IsActive(void)
 {
     return s.active;
@@ -1720,10 +1973,22 @@ bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out)
         prompt = s.objectiveText;
     }
 
+    static const char *const kEpTitles[7] = {
+        "Chương I",
+        "Hồi 1 · Người không có tên",
+        "Hồi 2 · Chiếc mặt nạ thứ sáu",
+        "Hồi 3 · Đêm hội bên kia sông",
+        "Hồi 4 · Điệu múa của người vô diện",
+        "Hồi 5 · Đường qua núi Mắt Rồng",
+        "Hồi 6 · Dưới mái điện Lam Kinh",
+    };
+    const int epIdx = (beat->episodeNum >= 1 && beat->episodeNum <= 6) ? beat->episodeNum : 0;
+    char actKey[16];
+    snprintf(actKey, sizeof(actKey), "act_%d", epIdx);
     *out = (StoryQuestDef){
         .questId = -1,
         .actNumber = beat->episodeNum,
-        .actTitleVN = (beat->episodeNum >= 2) ? "Hồi 2 · Chiếc mặt nạ thứ sáu" : "Hồi 1 · Người không có tên",
+        .actTitleVN = StoryLoc_GetString(actKey, kEpTitles[epIdx]),
         .titleVN = beat->title,
         .objectiveTextVN = prompt ? prompt : beat->objective,
         .summaryVN = beat->objective,
@@ -1735,11 +2000,20 @@ bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out)
 bool BaiDauEpisode_GetOpenWorldDialogue(StoryDialogueView *out)
 {
     if (!out || !BaiDauEpisode_IsSceneActive()) return false;
-    const Caption *caption = ActiveCaption();
+    const int capIdx = ActiveCaptionIndex();
+    const Caption *caption = (capIdx >= 0 && s.scene) ? &s.scene->captions[capIdx] : NULL;
+    const char *speaker = caption && caption->speaker ? caption->speaker : "Bãi Dâu";
     const char *line = caption ? caption->line : "";
+    if (caption && s.scene) {
+        char lineKey[64];
+        snprintf(lineKey, sizeof(lineKey), "%s_%d", s_sceneIds[s.scene->kind], capIdx);
+        const char *locSpeaker = speaker;
+        line = StoryLoc_GetLine(lineKey, &locSpeaker, speaker, line);
+        speaker = locSpeaker && locSpeaker[0] ? locSpeaker : "Bãi Dâu";
+    }
     *out = (StoryDialogueView){
         .open = true,
-        .speakerName = caption && caption->speaker ? caption->speaker : "Bãi Dâu",
+        .speakerName = speaker,
         .fullText = line,
         .revealChars = (float)strlen(line),
         .timedScene = true,
@@ -1776,4 +2050,74 @@ bool BaiDauEpisode_RequestOpenWorldInteract(Vector3 playerPosition)
 void BaiDauEpisode_SkipScene(void)
 {
     if (BaiDauEpisode_IsSceneActive()) s.sceneSkipRequested = true;
+}
+
+int BaiDauEpisode_GetTotalBeats(void)
+{
+    return BEAT_COUNT;
+}
+
+int BaiDauEpisode_GetCurrentEpisode(void)
+{
+    if (s.beat < BEAT_H2_DAWN) return 1;
+    if (s.beat < BEAT_H3_OAR_PREP) return 2;
+    if (s.beat < BEAT_H4_ONG_DO) return 3;
+    if (s.beat < BEAT_H5_TROUGH) return 4;
+    if (s.beat < BEAT_H6_ARRIVAL) return 5;
+    return 6;
+}
+
+void BaiDauEpisode_DevTeleportToGoal(void)
+{
+    if (!s.active || s.beat >= BEAT_COUNT) return;
+    Vector3 g = CurrentGoal();
+    s.player = Grounded((Vector3){ g.x, g.y, g.z + 1.5f });
+    s.companion = s.player;
+}
+
+void BaiDauEpisode_DevJumpToBeat(int beat1Based)
+{
+    if (!s.active) return;
+    if (beat1Based < 1) beat1Based = 1;
+    if (beat1Based > BEAT_COUNT) beat1Based = BEAT_COUNT;
+    s.scene = NULL;
+    s_lastSpokenCaption = -1;
+    Voice_Stop();
+    s.beat = (EpisodeBeat)(beat1Based - 1);
+    s.step = 0;
+    s.stepClock = 0.0f;
+    s.trainingFinishes = 0;
+    s.harvestMask = 0;
+    s.health = 3;
+    BaiDauEpisode_DevTeleportToGoal();
+    SaveCheckpoint();
+}
+
+void BaiDauEpisode_DevJumpToEpisode(int ep1Based)
+{
+    static const EpisodeBeat kEpStart[6] = {
+        BEAT_CAKE,
+        BEAT_H2_DAWN,
+        BEAT_H3_OAR_PREP,
+        BEAT_H4_ONG_DO,
+        BEAT_H5_TROUGH,
+        BEAT_H6_ARRIVAL
+    };
+    if (ep1Based < 1) ep1Based = 1;
+    if (ep1Based > 6) ep1Based = 6;
+    BaiDauEpisode_DevJumpToBeat((int)kEpStart[ep1Based - 1] + 1);
+}
+
+void BaiDauEpisode_DevSkipCurrentBeat(void)
+{
+    if (!s.active) return;
+    if (s.scene) {
+        FinishScene();
+        return;
+    }
+    if (s.beat + 1 < BEAT_COUNT) {
+        BaiDauEpisode_DevJumpToBeat((int)s.beat + 2);
+    } else {
+        CompleteBeat();
+    }
 }

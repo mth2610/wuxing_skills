@@ -715,6 +715,14 @@ void UI_PollTouchCombat(const UITouchSkillSlot slots[7], UITouchCombatInput *out
     bool meditateNow = false;
     bool skillNow[7] = { false, false, false, false, false, false, false };
 
+    static int     s_touchCamPointerId = -1;
+    static Vector2 s_prevTouchCamPos   = { 0, 0 };
+    static float   s_prevPinchDist     = 0.0f;
+
+    Vector2 freePts[4];
+    int     freeIds[4];
+    int     freeCount = 0;
+
     for (int i = 0; i < count; i++) {
         if (i == joyIdx) continue;
         Vector2 pt = pts[i];
@@ -738,14 +746,45 @@ void UI_PollTouchCombat(const UITouchSkillSlot slots[7], UITouchCombatInput *out
             outInput->pointerOverUI = true;
             continue;
         }
+        bool hitSkill = false;
         for (int k = 0; k < 7; k++) {
             bool hasSkill = (slots == NULL) || (slots[k].skillIndex >= 0);
             float btnR = (k < 5) ? L.skillR : L.buffR;
             if (hasSkill && Dist2D(pt, L.skillCenter[k]) <= btnR * 1.35f) {
                 skillNow[k] = true;
                 outInput->pointerOverUI = true;
+                hitSkill = true;
                 break;
             }
+        }
+        if (!hitSkill && freeCount < 4) {
+            freePts[freeCount] = pt;
+            freeIds[freeCount] = ids[i];
+            freeCount++;
+        }
+    }
+
+    // Mobile/Touch camera gestures on free screen area:
+    // - 2 free fingers: pinch-to-zoom
+    // - 1 free finger: 360° orbit + pitch drag
+    if (freeCount >= 2) {
+        float dist = Dist2D(freePts[0], freePts[1]);
+        if (s_prevPinchDist > 1.0f) {
+            outInput->camPinchDelta = dist - s_prevPinchDist;
+        }
+        s_prevPinchDist = dist;
+        s_touchCamPointerId = -1;
+    } else {
+        s_prevPinchDist = 0.0f;
+        if (freeCount == 1) {
+            if (s_touchCamPointerId == freeIds[0]) {
+                outInput->camDragDelta.x = freePts[0].x - s_prevTouchCamPos.x;
+                outInput->camDragDelta.y = freePts[0].y - s_prevTouchCamPos.y;
+            }
+            s_touchCamPointerId = freeIds[0];
+            s_prevTouchCamPos = freePts[0];
+        } else {
+            s_touchCamPointerId = -1;
         }
     }
 

@@ -1,5 +1,7 @@
 #include "post_process/camera_fx.h"
 #include "audio/audio_system.h"
+#include "audio/voice_system.h"
+#include "story/story_loc.h"
 #include "core/decals/decal_system.h"
 #include "core/liquid/liquid_impact.h"
 #include "core/liquid/liquid_surface.h"
@@ -56,6 +58,7 @@
 #include "maps/toolkit/map_props.h"
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
+#include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
 #include "game/bai_dau_episode.h"
 #include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
@@ -619,6 +622,14 @@ int main(int argc, char **argv) {
               return 2;
           }
           baiDauSavePath = argv[++i];
+      }
+      else if (strcmp(argv[i], "--quest-ep") == 0 && i + 1 < argc) {
+          setenv("WUXING_QUEST_EP", argv[++i], 1);
+          baiDauRequested = true;
+      }
+      else if (strcmp(argv[i], "--quest-beat") == 0 && i + 1 < argc) {
+          setenv("WUXING_QUEST_BEAT", argv[++i], 1);
+          baiDauRequested = true;
       }
       else if (strcmp(argv[i], "--explore-realm") == 0 && i + 1 < argc)
           exploreRealmArg = atoi(argv[++i]);
@@ -1509,6 +1520,8 @@ int main(int argc, char **argv) {
                 GameScreen_SetExploreLamKinh(true, baiDauSavePath);
             } else if (hubParam == UI_HUB_LOCATION_LAM_KINH_CITADEL) {
                 GameScreen_SetExploreLamKinhCitadel(true);
+            } else if (hubParam == UI_HUB_LOCATION_NUI_MAT_RONG) {
+                GameScreen_SetExploreNuiMatRong(true);
             } else {
                 if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
                     if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))
@@ -2390,6 +2403,8 @@ int main(int argc, char **argv) {
     const char *activeMapName = MapManager_GetName(MapManager_GetActiveIndex());
     if (activeMapName && strcmp(activeMapName, "LAM_KINH") == 0)
         LamKinh_PrepareFrame(camera);
+    else if (activeMapName && strcmp(activeMapName, "NUI_MAT_RONG") == 0)
+        NuiMatRong_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");
@@ -3014,6 +3029,8 @@ int main(int argc, char **argv) {
   ModularSystem_Shutdown();
   ResourceManager_Unload();
   Net_Shutdown();
+  Voice_Shutdown();
+  StoryLoc_Shutdown();
   Audio_Shutdown();
   CloseWindow();
 

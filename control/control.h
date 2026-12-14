@@ -18,6 +18,7 @@
 typedef struct {
     Vector2 moveDir;       // camera-relative XZ move direction (unnormalized ok)
     bool    jump;
+    bool    glideHeld;     // Hold SPACE while descending -> Khinh Công Lướt Gió
     bool    dash;
     bool    meditate;
     bool    parry;         // F key / touch deflect-guard

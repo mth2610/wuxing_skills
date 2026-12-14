@@ -1,0 +1,102 @@
+# Book 01 Chapter 1 — English Dialogue Table (UTF-8 TSV: key<TAB>speaker<TAB>text)
+# Post-release hot-patches can override any key in assets/story/patches/en/hotfix.tsv
+scene_cake_0	Madam Chin	You are still missing one cake.
+scene_cake_1	Grandma Luu	Missing one for whom?
+scene_cake_2	Madam Chin	Just take it. Maybe you will remember in a moment.
+scene_message_0	Madam Chin	Go gather a basket of ramie leaves for the festival. Twenty coins when you finish.
+scene_message_1	Duc	Old Keeper Tu asked whether you want to learn martial arts.
+scene_spar_0	Old Keeper Tu	Throw a punch at me.
+scene_spar_1	A Ba	I missed completely...
+scene_spar_2	Old Keeper Tu	Martial arts begin with how you stand. Come to the courtyard at dawn.
+scene_carver_0	A Ba	Whose face are you carving, Uncle Phac?
+scene_carver_1	Master Phac	Hard to say. Sometimes the wood knows before the carver does.
+scene_carver_2	Master Phac	What speaks need not have a mouth. What sees need not have eyes.
+scene_ti_0	Ti	Brother Ba! I dropped my bamboo flute up on the rocky hill.
+scene_ti_1	Ti	The guava tree up there laughs. Let me show you!
+scene_guava_0	Ti	Try scratching its bark.
+scene_guava_1	Ti	Why is this ghost so tiny?
+scene_guava_2	???	Who are you calling tiny?
+scene_name_0	???	I once heard many human voices. Then everything went silent.
+scene_name_1	A Ba	Let us call you Tieu Linh for now.
+scene_name_2	Tieu Linh	Until I remember my real name.
+scene_sprout_0	Tieu Linh	It is still alive.
+scene_sprout_1	Ti	Where did it go?
+scene_sprout_2	Tieu Linh	It is sleeping.
+scene_ointment_0	Old Keeper Tu	Punched a tree root, did you? Take this ointment for your bruised hand.
+scene_ointment_1	Old Keeper Tu	Did you meet anything else up on that hill?
+scene_river_0	Grandma Luu	The little egret wades along the river bank...
+scene_river_1	Tieu Linh	Returning home to raise her young...
+scene_river_2	The Boatman	Save one for me. When I row back downriver, I will eat two at once.
+scene_river_3	Grandma Luu	I still remember the chip in his front tooth. Why have I forgotten his name?
+scene_river_4	Grandma Luu	I will leave one for him again tonight.
+scene_pay_0	Madam Chin	Fine basket of leaves. Here are the twenty coins as promised.
+scene_dinner_0	A Ba	Do any of you remember the real name of Grandma Luu's boatman husband?
+scene_dinner_1	Coi	At the market everyone just calls him Old Ba the Boatman.
+scene_dinner_2	Hanh	A Ba, Duc! Come help my father—he insists a stranger is sitting inside the mirror!
+scene_mirror_0	Master Phac	Look closely and tell me who that stranger is inside the bronze mirror.
+scene_mirror_1	Duc	That is your own face, Uncle.
+scene_mirror_2	Master Phac	That is not me.
+scene_mask_0		Knock. Knock. Knock.
+scene_mask_1	Tieu Linh	A Ba... do not touch it.
+scene_mask_2	Master Phac's Voice	Hanh... Father is right here...
+scene_mask_3		Master Phac sits motionless across the room. Hanh does not even turn her head.
+scene_yard_0	Tieu Linh	Is there a martial art that keeps people from hurting?
+scene_yard_1	A Ba	If I meet someone willing to teach it, I will learn.
+scene_yard_2		A dull drumbeat echoes from the communal hall.
+scene_night_0		Boom.
+scene_night_1	Tieu Linh	There is one more figure.
+scene_night_2	Tieu Linh	Last time I heard that drum, someone vanished after every beat.
+scene_night_3	Old Keeper Tu	Flesh returns to earth, shadow to the tree. Those who still owe a word, do not wander far.
+scene_night_4	Old Keeper Tu	Go to sleep, A Ba. Tomorrow we train again.
+scene_night_5	A Ba	Tieu Linh.
+scene_h2_dawn_0		The next morning, mist still clings to the Chu River. All six masks lie untouched on the workbench.
+scene_h2_dawn_1	A Ba	Sister Hanh, where is Master Phac?
+scene_h2_dawn_2	Hanh	Who is Master Phac? There has never been a carpenter father in this house.
+scene_h2_dawn_3	Duc	You are talking nonsense, Ba. I have lived here for years and never heard of any Phac.
+scene_h2_dawn_4	Tieu Linh	A Ba... we are the only ones who still remember him.
+scene_h2_festival_0	A May	The charcoal board reads: Old ferry under the banyan-embracing persimmon. Five faces complete; the sixth must not open its eyes.
+scene_h2_festival_1	A May	Never call the ferryman by a living name. I have written Master Phac's name in my notebook so it cannot be erased.
+scene_h2_festival_2	Tieu Linh	Let us head to the old ferry landing, A Ba!
+scene_h2_old_ferry_0	Old Sam	A hollow jackfruit log washed ashore at Sugarcane Sandbar. Something old still lies beneath the sixth stone step.
+scene_h2_old_ferry_1	A Ba	A wooden tally with six holes... and a five-petal flower carved just like the height marks on Hanh's pillar!
+scene_h2_old_ferry_2	Tieu Linh	Someone is crying inside the wood. Master Phac is still nearby!
+scene_h2_night_ferry_0		A red thread stretches taut from the sixth hole toward the old steps. Across the river, a bright lantern-lit Bai Dau appears.
+scene_h2_night_ferry_1	A May	Do not board the boat! New words just appeared on the tally: Daughter... stay away from the old ferry.
+scene_h2_night_ferry_2	Master Phac's Voice	Run, boy... never speak my name at this landing!
+scene_h3_oar_prep_0	Old Sam	Take this cracked oar. Grandma Luu's husband was left-handed and always rowed with it.
+scene_h3_oar_prep_1	Hanh	Take my father's curved carving knife... if you find him, tell him I kept his brown shirt.
+scene_h3_oar_prep_2	Old Keeper Tu	Tie hemp cords around your wrists. Across the river, test each other with shared deeds—never call out names.
+scene_h3_crossing_0		On Festival Night Two, the silent ferry glides through white mist into the memory village. Behind the carpenter's alley, the real Master Phac carves planks so he will not forget his daughter.
+scene_h3_crossing_1	Master Phac	A stranger with a bag of wood scraps commissioned these masks. Before the festival, a drumbeat erased my reflection and trapped me here.
+scene_h3_crossing_2	Master Phac	The sixth mask is not me! Bring this knife back to Hanh—tomorrow we try again.
+scene_h3_dawn_mask_0	Old Keeper Tu	Look closely at the sixth mask... the grain is shaping into your own face, A Ba.
+scene_h3_dawn_mask_1	Madam Chin	A Ba? You were just eating breakfast in my kitchen—how are you already at the courtyard?
+scene_h3_dawn_mask_2	Old Keeper Tu	The festival drum must not be struck today!
+scene_h4_ong_do_0	Grandma Luu	That faded carving under the cloth wrap... when we wed, I asked Master Phac to mark it so it would not mix with Old Sam's oar.
+scene_h4_ong_do_1	Old Sam	Do! His name is Do!
+scene_h4_ong_do_2	Grandma Luu	Mr. Do... send him this rice cake. Tell him I know the way home now—he need not worry for me.
+scene_h4_rescue_0		Mr. Do rows his final crossing. Guided by A May's wooden clappers, the five masks return to order; the faceless entity sketches a low stool and dissolves into warm light.
+scene_h4_rescue_1	Master Phac	Inside the red knot lies a three-edged bronze arrowhead marked with a feather... not made in this village.
+scene_h4_rescue_2	Old Keeper Tu	Black sap has surfaced on the rocky hill too. Before you leave for Lam Kinh, climb Dragon Eye Mountain with me.
+scene_h5_trough_0	Old Keeper Tu	The bamboo water trough is choked dry. Look at that chipped wooden-clog print in the mud—someone climbed upstream.
+scene_h5_trough_1	A Ba	More black sap clinging to the roots! Let us check the twin rock hollows above.
+scene_h5_trough_2	Tieu Linh	Something at the summit is blocking the water!
+scene_h5_hollows_0	The Chronicler	I am the Chronicler. I brought the jackfruit block to Master Phac and placed the inverted tree here to test whether a spirit can separate from the black sap.
+scene_h5_hollows_1	Old Keeper Tu	This stone shelter is where Master Le Moc once taught me martial arts. That feather mark on the diamond wood matches the bronze arrowhead!
+scene_h5_hollows_2	A Ba	The underground stream is flowing again—both Dragon Eye hollows shine evenly!
+scene_h5_farewell_0	Old Keeper Tu	Well done. That humble foundation is enough to carry you beyond the river plain.
+scene_h5_farewell_1	Old Keeper Tu	Take this letter to the outer market of Lam Kinh and seek out Uncle Ninh at the antique shop.
+scene_h5_farewell_2	A May	At dawn we take Lam Son Road. Let us go, A Ba, Tieu Linh!
+scene_h6_arrival_0	Uncle Ninh	A letter from Keeper Tu? This feather-marked wood matches an anonymous parcel from last rainy season—Master Thuyen across the alley took a cracked wooden fish from it.
+scene_h6_arrival_1		From the instrument shop opposite, an unmanned gong rings out, followed by a hollow laugh echoing behind them.
+scene_h6_arrival_2	Madam Doan	Night is falling. Rest at my inn beside the well.
+scene_h6_palace_0	Lien	Watch out! A hammer just struck by itself and loosened the palace roof beam! Thank you for catching it.
+scene_h6_palace_1	Duy	I struck Master Thuyen's cracked wooden fish six days ago to show off... ever since, sounds have been stolen and released elsewhere!
+scene_h6_palace_2	A May	It fled toward the old tree garden and the craftsmen's timber yard!
+scene_h6_duong_tuc_0	Master Suong	You hold your breath on every strike. Learn Breath Cultivation first—steady breath keeps your stance unbroken.
+scene_h6_duong_tuc_1	Uncle Ninh	That long-eared shadow with an amber wooden core is a Wood-Echo spirit! It consumes and shifts sound in a five-beat rhythm.
+scene_h6_duong_tuc_2	Tieu Linh	It slipped into a jar-cart heading for White Bridge and the Ancient Well!
+scene_h6_ancient_well_0	Tieu Linh	Moc Am! Finish the last two beats!
+scene_h6_ancient_well_1		The Wood-Echo taps its final two beats and sinks into the well. The bronze arrowhead trembles as a glowing hiltless sword blade appears in the dark water.
+scene_h6_ancient_well_2	Voice from the Well	Only the blade has been found. The hilt is still missing.
+scene_h6_ancient_well_3		Beyond the trees, the Chronicler passes by, leaving a long cloth-wrapped bundle tied with a feather-marked wood piece — End of Chapter I.

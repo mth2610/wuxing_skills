@@ -55,8 +55,9 @@ PlayerIntent Control_ReadIntent(void) {
     if (IsKeyDown(KEY_A)) { intent.moveDir.x -= c; intent.moveDir.y += s; }
     if (IsKeyDown(KEY_D)) { intent.moveDir.x += c; intent.moveDir.y -= s; }
 
-    intent.jump     = IsKeyPressed(KEY_SPACE);
-    intent.dash     = IsKeyPressed(KEY_LEFT_SHIFT);
+    intent.jump      = IsKeyPressed(KEY_SPACE);
+    intent.glideHeld = IsKeyDown(KEY_SPACE);
+    intent.dash      = IsKeyPressed(KEY_LEFT_SHIFT);
     intent.meditate = IsKeyPressed(KEY_G);
     intent.parry    = IsKeyPressed(KEY_F);
 
@@ -106,10 +107,18 @@ void Control_Apply(const PlayerIntent *in, float dt) {
     if (len > 0.0001f && a->vState == AGENT_GROUNDED &&
         !Entity_IsCrowdControlled(s_agentId) && !Entity_IsRooted(s_agentId) && a->dashTimer <= 0.0f) {
         float speed = baseMoveSpeed * Entity_GetSpeedMult(s_agentId) * s_moveMult;
+        float waterY = 0.0f, waterDepth = 0.0f;
+        bool inDeepWater = MapManager_GetWaterInfoAt(a->position.x, a->position.z, &waterY, &waterDepth) &&
+                           waterDepth >= 1.15f;
+        if (inDeepWater) speed *= 0.68f;
         Vector3 pos = a->position;
         pos.x += (in->moveDir.x / len) * speed * dt;
         pos.z += (in->moveDir.y / len) * speed * dt;
         pos.y = MapManager_GetGroundHeightAt(pos.x, pos.z);
+        if (MapManager_GetWaterInfoAt(pos.x, pos.z, &waterY, &waterDepth) && waterDepth >= 1.15f) {
+            float swimY = waterY - 1.25f;
+            if (pos.y < swimY) pos.y = swimY;
+        }
         Entity_SetPosition(s_agentId, pos);
         Entity_SetRunning(s_agentId, canRun);
         s_yaw = atan2f(in->moveDir.x, in->moveDir.y);
@@ -141,6 +150,17 @@ void Control_Apply(const PlayerIntent *in, float dt) {
             ? (Vector3){ in->moveDir.x, 0.0f, in->moveDir.y }
             : (Vector3){ sinf(s_yaw), 0.0f, cosf(s_yaw) };
         Entity_Dash(s_agentId, dir, DASH_SPEED_MPS); // cooldown-gated inside
+    }
+
+    // Khinh Công Lướt Gió (hold SPACE while descending)
+    {
+        Vector3 steer = (len > 0.0001f)
+            ? (Vector3){ in->moveDir.x, 0.0f, in->moveDir.y }
+            : (Vector3){ sinf(s_yaw), 0.0f, cosf(s_yaw) };
+        if (len > 0.0001f && a->vState == AGENT_JUMPING && in->glideHeld) {
+            s_yaw = atan2f(in->moveDir.x, in->moveDir.y);
+        }
+        Entity_SetGliding(s_agentId, in->glideHeld, steer);
     }
 
     if (in->meditate) Entity_StartMeditate(s_agentId);

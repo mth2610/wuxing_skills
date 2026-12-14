@@ -13,6 +13,11 @@ typedef struct {
     bool punch;
     bool palm;
     bool kick;
+    bool finisher;
+    bool jump;
+    bool airJump;
+    bool dash;
+    bool glide;
 } BaiDauEpisodeInput;
 
 typedef enum {
@@ -54,6 +59,13 @@ bool BaiDauEpisode_GetOpenWorldGuide(Vector3 *out);
 const char *BaiDauEpisode_GetOpenWorldPrompt(Vector3 playerPosition);
 bool BaiDauEpisode_RequestOpenWorldInteract(Vector3 playerPosition);
 void BaiDauEpisode_SkipScene(void);
+// Fast quest-testing & dev-jump helpers (teleport, skip beat, jump to episode 1..6)
+void BaiDauEpisode_DevJumpToBeat(int beat1Based);
+void BaiDauEpisode_DevJumpToEpisode(int ep1Based);
+void BaiDauEpisode_DevSkipCurrentBeat(void);
+void BaiDauEpisode_DevTeleportToGoal(void);
+int  BaiDauEpisode_GetCurrentEpisode(void);
+int  BaiDauEpisode_GetTotalBeats(void);
 void BaiDauEpisode_Unload(void);
 
 #endif

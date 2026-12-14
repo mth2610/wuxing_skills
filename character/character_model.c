@@ -159,6 +159,8 @@ static const char *s_slotNames[CHAR_ANIM_COUNT] = {
     [CHAR_ANIM_HIT] = "HIT",
     [CHAR_ANIM_KNOCKDOWN] = "KNOCKDOWN",
     [CHAR_ANIM_DEATH] = "DEATH",
+    [CHAR_ANIM_SWIM] = "SWIM",
+    [CHAR_ANIM_TREAD_WATER] = "TREAD_WATER",
 };
 
 static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
@@ -190,6 +192,8 @@ static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
     [CHAR_ANIM_HIT] = {"hit", "hurt", "damage", NULL},
     [CHAR_ANIM_KNOCKDOWN] = {"knockdown", "down", "fall", NULL},
     [CHAR_ANIM_DEATH] = {"death", "die", "defeat", NULL},
+    [CHAR_ANIM_SWIM] = {"swimming", "swim", NULL},
+    [CHAR_ANIM_TREAD_WATER] = {"treading_water", "tread_water", "floating", NULL},
 };
 
 // -----------------------------------------------------------------------------
@@ -1230,6 +1234,8 @@ void CharacterModel_ResetState(CharacterAnimState *state)
     state->oneShotSpeed = 1.0f;
     state->prevAnimIndex = -1;
     state->prevFrame = 0;
+    state->prevFrameTimer = 0.0f;
+    state->prevSpeed = 1.0f;
     state->blendTimer = 0.0f;
     state->blendDuration = 0.0f;
 }
@@ -1242,6 +1248,8 @@ static void CharacterModel_BeginBlend(CharacterAnimState *state, int oldAnimIdx,
         {
             state->prevAnimIndex = -1;
             state->prevFrame = 0;
+            state->prevFrameTimer = 0.0f;
+            state->prevSpeed = 1.0f;
             state->blendTimer = 0.0f;
             state->blendDuration = 0.0f;
         }
@@ -1252,8 +1260,23 @@ static void CharacterModel_BeginBlend(CharacterAnimState *state, int oldAnimIdx,
     if (oldFrame > maxFrame) oldFrame = maxFrame;
     state->prevAnimIndex = oldAnimIdx;
     state->prevFrame = oldFrame;
+    state->prevFrameTimer = 0.0f;
+    state->prevSpeed = (state->oneShotActive && isfinite(state->oneShotSpeed) && state->oneShotSpeed > 0.0f)
+                           ? state->oneShotSpeed
+                           : 1.0f;
     state->blendTimer = 0.0f;
     state->blendDuration = blendSecs;
+}
+
+float CharacterModel_GetOneShotProgress(const CharacterAnimState *state)
+{
+    if (!state || !s_loaded || !state->oneShotActive) return 1.0f;
+    int idx = state->activeAnimIndex;
+    if (idx < 0 || idx >= s_animCount) return 1.0f;
+    int count = s_animations[idx].keyframeCount;
+    if (count <= 1) return 1.0f;
+    float p = ((float)state->frame + state->frameTimer) / (float)(count - 1);
+    return Clamp(p, 0.0f, 1.0f);
 }
 
 static CharacterAnimSlot InferSlotForAnimIndex(int animIdx, CharacterAnimSlot fallback)
@@ -1309,7 +1332,29 @@ void CharacterModel_UpdateLocomotion(CharacterAnimState *state, float dt, Charac
     {
         state->blendTimer += dt;
         if (state->blendTimer >= state->blendDuration)
+        {
             CharacterModel_BeginBlend(state, -1, 0, 0.0f);
+        }
+        else if (state->prevAnimIndex < s_animCount)
+        {
+            // Keep outgoing clip advancing during cross-fade to preserve body momentum
+            int pCount = s_animations[state->prevAnimIndex].keyframeCount;
+            if (pCount > 1)
+            {
+                float pSpeed = (isfinite(state->prevSpeed) && state->prevSpeed > 0.0f) ? state->prevSpeed : 1.0f;
+                double pNext = (double)state->prevFrame + (double)state->prevFrameTimer + (double)dt * ANIM_FPS * (double)pSpeed;
+                if (pNext >= (double)(pCount - 1))
+                {
+                    state->prevFrame = pCount - 1;
+                    state->prevFrameTimer = 0.0f;
+                }
+                else
+                {
+                    state->prevFrame = (int)pNext;
+                    state->prevFrameTimer = (float)(pNext - (double)state->prevFrame);
+                }
+            }
+        }
     }
 
     int baseAnim = s_slots[baseSlot].count > 0 ? s_slots[baseSlot].indices[0] : -1;
@@ -1321,7 +1366,7 @@ void CharacterModel_UpdateLocomotion(CharacterAnimState *state, float dt, Charac
         int old = state->activeAnimIndex;
         if (old != baseAnim)
         {
-            CharacterModel_BeginBlend(state, old, state->frame, baseAnim >= 0 ? 0.10f : 0.0f);
+            CharacterModel_BeginBlend(state, old, state->frame, baseAnim >= 0 ? 0.16f : 0.0f);
             state->frame = 0;
             state->frameTimer = 0.0f;
         }
@@ -1358,7 +1403,7 @@ void CharacterModel_UpdateLocomotion(CharacterAnimState *state, float dt, Charac
     }
 
     double leftover = (double)dt - remaining;
-    CharacterModel_BeginBlend(state, idx, count - 1, baseAnim >= 0 && baseAnim != idx ? 0.11f : 0.0f);
+    CharacterModel_BeginBlend(state, idx, count - 1, baseAnim >= 0 && baseAnim != idx ? 0.18f : 0.0f);
     if (state->prevAnimIndex >= 0)
     {
         if (leftover >= state->blendDuration) CharacterModel_BeginBlend(state, -1, 0, 0.0f);
@@ -1419,15 +1464,15 @@ void CharacterModel_TriggerVariantTimed(CharacterAnimState *state, CharacterAnim
     {
         float naturalSeconds = (float)s_animations[animIdx].keyframeCount / ANIM_FPS;
         speed = naturalSeconds / seconds;
-        if (speed < 0.25f)
-            speed = 0.25f;
-        if (speed > 20.0f)
-            speed = 20.0f;
+        if (speed < 0.50f)
+            speed = 0.50f;
+        if (speed > 2.25f)
+            speed = 2.25f;
     }
 
     int oldAnim = state->activeAnimIndex;
     int oldFrame = state->frame;
-    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.07f : 0.0f);
+    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.16f : 0.12f);
 
     state->currentSlot = slot;
     state->activeVariant = vIdx;
@@ -1458,15 +1503,15 @@ bool CharacterModel_TriggerByIndex(CharacterAnimState *state, int animIdx, float
     {
         float naturalSeconds = (float)s_animations[animIdx].keyframeCount / ANIM_FPS;
         speed = naturalSeconds / seconds;
-        if (speed < 0.25f)
-            speed = 0.25f;
-        if (speed > 20.0f)
-            speed = 20.0f;
+        if (speed < 0.50f)
+            speed = 0.50f;
+        if (speed > 2.25f)
+            speed = 2.25f;
     }
 
     int oldAnim = state->activeAnimIndex;
     int oldFrame = state->frame;
-    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.07f : 0.0f);
+    CharacterModel_BeginBlend(state, oldAnim, oldFrame, (animIdx != oldAnim) ? 0.16f : 0.12f);
 
     state->currentSlot = InferSlotForAnimIndex(animIdx, CHAR_ANIM_CAST);
     state->activeVariant = 0;
@@ -3276,7 +3321,8 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
         bool isBlending = state->prevAnimIndex >= 0 && state->prevAnimIndex < s_animCount &&
                           state->blendDuration > 0.0f && state->blendTimer < state->blendDuration;
         const ModelAnimation *prevAnim = isBlending ? &s_animations[state->prevAnimIndex] : NULL;
-        float crossAlpha = isBlending ? Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f) : 1.0f;
+        float u = isBlending ? Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f) : 1.0f;
+        float crossAlpha = u * u * (3.0f - 2.0f * u); // cubic smoothstep cross-fade
         float fraction = isfinite(state->frameTimer) ? Clamp(state->frameTimer, 0.0f, 1.0f) : 0.0f;
         // Keep the existing integer-frame sampling for rigid meshes. Cloth uses subframes.
         float frameSample = (float)state->frame + (spring ? fraction : 0.0f);
@@ -3813,7 +3859,8 @@ static bool SampleBoneTransformFromState(const CharacterAnimState *state, int an
         int pf = (state->prevFrame >= 0 && state->prevFrame < pa->keyframeCount) ? state->prevFrame : 0;
         if (pBoneIdx >= 0 && pa->keyframeCount > 0 && pa->keyframePoses != NULL && pa->keyframePoses[pf])
         {
-            float crossAlpha = Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f);
+            float u = Clamp(state->blendTimer / state->blendDuration, 0.0f, 1.0f);
+            float crossAlpha = u * u * (3.0f - 2.0f * u); // cubic smoothstep cross-fade
             const Transform tp = pa->keyframePoses[pf][pBoneIdx];
             t.translation = Vector3Lerp(tp.translation, t.translation, crossAlpha);
             t.rotation = QuaternionSlerp(tp.rotation, t.rotation, crossAlpha);

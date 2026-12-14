@@ -103,6 +103,13 @@
     ],
     "sword_run": [
       "running"
+    ],
+    "swim": [
+      "swimming"
+    ],
+    "tread_water": [
+      "treading_water",
+      "floating"
     ]
   },
   "clips": {

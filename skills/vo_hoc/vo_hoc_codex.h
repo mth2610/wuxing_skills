@@ -24,6 +24,7 @@ typedef enum {
     VH_SET_NGU_DOC_THAN_CHUONG = 7,
     VH_SET_XICH_DUONG_LUU_TINH_CHUONG = 8,
     VH_SET_TUYET_VUC_KIEM_PHAP = 9,
+    VH_SET_THO_THIEN_CONG_PHU = 10, /* Bộ Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ) */
     VH_SET_COUNT
 } VoHocSetId;
 

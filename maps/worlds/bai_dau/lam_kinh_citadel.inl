@@ -119,11 +119,11 @@ static void DrawLamKinhWhiteBridge(void)
 {
     // Cầu Bạch (Tiên Loan Kiều) arched covered bridge + kè đá bờ Sông Ngọc
     ImperialKit_DrawArchedBridge((Vector3){2970.0f, 12.8f, 225.0f}, 0.0f, 26.0f, 4.6f, 1.85f, LAM_KINH_RIVER_Y);
-    // Stone embankments (kè đá xanh) lining both banks of Sông Ngọc near Cầu Bạch
-    ImperialKit_DrawStoneEmbankment((Vector3){2910.0f, 0.0f, 211.0f}, (Vector3){2966.5f, 0.0f, 211.0f}, 12.8f, 10.2f);
-    ImperialKit_DrawStoneEmbankment((Vector3){2973.5f, 0.0f, 211.0f}, (Vector3){3030.0f, 0.0f, 211.0f}, 12.8f, 10.2f);
-    ImperialKit_DrawStoneEmbankment((Vector3){2910.0f, 0.0f, 239.0f}, (Vector3){2966.5f, 0.0f, 239.0f}, 12.8f, 10.2f);
-    ImperialKit_DrawStoneEmbankment((Vector3){2973.5f, 0.0f, 239.0f}, (Vector3){3030.0f, 0.0f, 239.0f}, 12.8f, 10.2f);
+    // Stone embankments (kè đá xanh) lining both banks of Sông Ngọc deep into the riverbed
+    ImperialKit_DrawStoneEmbankment((Vector3){2906.0f, 0.0f, 212.5f}, (Vector3){2966.5f, 0.0f, 212.5f}, 12.85f, 9.0f);
+    ImperialKit_DrawStoneEmbankment((Vector3){2973.5f, 0.0f, 212.5f}, (Vector3){3034.0f, 0.0f, 212.5f}, 12.85f, 9.0f);
+    ImperialKit_DrawStoneEmbankment((Vector3){2906.0f, 0.0f, 237.5f}, (Vector3){2966.5f, 0.0f, 237.5f}, 12.85f, 9.0f);
+    ImperialKit_DrawStoneEmbankment((Vector3){2973.5f, 0.0f, 237.5f}, (Vector3){3034.0f, 0.0f, 237.5f}, 12.85f, 9.0f);
 }
 
 static void DrawLamKinhAncientWell(void)
@@ -138,9 +138,17 @@ static void DrawLamKinhNgoMon(void)
 
 static void DrawLamKinhSanRongAndTree(void)
 {
-    // Sân Rồng (ceremonial courtyard) + Tả Vu / Hữu Vu corridors + Cây Đa Ôm Cây Thị
+    // Sân Rồng (ceremonial courtyard) + Đường Thần Đạo + Đỉnh Đồng + Tả Vu / Hữu Vu + Cây Đa Ôm Cây Thị
     const float cx = 2970.0f, cy = 12.8f, cz = 160.0f;
-    VillageKit_DrawAncientPaving((Vector3){cx, cy, cz}, 0.0f, 36.0f, 36.0f, VK_PAVING_DINH_FLAGSTONE, 621u);
+    VillageKit_DrawAncientPaving((Vector3){cx, cy, cz}, 0.0f, 38.0f, 38.0f, VK_PAVING_DINH_FLAGSTONE, 621u);
+    // Raised royal axial causeway (Đường Thần Đạo) linking Ngọ Môn -> Chính Điện Dragon Stairs
+    FinishBox(TEX_STONE, cx, cy, cz + 1.0f, 6.2f, 0.14f, 34.0f, (Color){164, 166, 156, 255}, kStone);
+    // Ceremonial imperial bronze tripod (Đỉnh đồng) on the central axis before Chính Điện
+    ImperialKit_DrawBronzeTripod((Vector3){cx, cy + 0.14f, 148.5f});
+    // Flanking ceremonial spirit pillars (Trụ biểu)
+    ImperialKit_DrawSpiritPillar((Vector3){cx - 9.0f, cy, 174.0f}, 4.8f);
+    ImperialKit_DrawSpiritPillar((Vector3){cx + 9.0f, cy, 174.0f}, 4.8f);
+
     ImperialKit_DrawCorridorHall((Vector3){cx - 22.5f, cy, cz},  90.0f, 24.0f, 5.4f); // Hữu Vu (West, facing East)
     ImperialKit_DrawCorridorHall((Vector3){cx + 22.5f, cy, cz}, -90.0f, 24.0f, 5.4f); // Tả Vu (East, facing West)
     // Persimmon companion trunk beside LAM_KINH_GARDEN_BANYAN at (2944, 174)
@@ -149,6 +157,8 @@ static void DrawLamKinhSanRongAndTree(void)
          (Vector3){gx + 0.10f, cy + 4.0f, gz + 0.06f}, 0.28f, 0.18f, (Color){78, 56, 42, 255});
     VillageKit_DrawStoneLantern((Vector3){cx - 5.2f, cy, cz + 14.0f});
     VillageKit_DrawStoneLantern((Vector3){cx + 5.2f, cy, cz + 14.0f});
+    VillageKit_DrawStoneLantern((Vector3){cx - 5.2f, cy, cz - 11.0f});
+    VillageKit_DrawStoneLantern((Vector3){cx + 5.2f, cy, cz - 11.0f});
 }
 
 static void DrawLamKinhPalace(void)
@@ -158,28 +168,33 @@ static void DrawLamKinhPalace(void)
 
 static void DrawLamKinhThaiMieu(void)
 {
-    // Thái Miếu (Cửu Miếu): 9 imperial ancestral halls arranged in an arc behind Chính Điện
-    const float cx = 2970.0f, cy = 14.6f, cz = 84.0f;
+    // Thái Miếu (Cửu Miếu): 9 DEM-grounded imperial ancestral halls arranged in an arc behind Chính Điện
+    const float cx = 2970.0f, cz = 84.0f;
     for (int i = 0; i < 9; ++i) {
         const float angle = Lerp(PI * 0.10f, PI * 0.90f, (float)i / 8.0f);
         const float mx = cx - cosf(angle) * 48.0f;
         const float mz = cz - sinf(angle) * 34.0f;
         const float yawDeg = (angle - PI * 0.5f) * 180.0f / PI;
-        ImperialKit_DrawThaiMieuHall((Vector3){mx, cy, mz}, yawDeg);
+        const Vector3 pos = Grounded(mx, mz);
+        ImperialKit_DrawThaiMieuHall(pos, yawDeg);
     }
-    VillageKit_DrawStoneLantern((Vector3){cx - 12.0f, cy, cz - 26.0f});
-    VillageKit_DrawStoneLantern((Vector3){cx + 12.0f, cy, cz - 26.0f});
+    // Axial walkway & bronze tripod in front of central Thái Miếu
+    const Vector3 mid = Grounded(cx, cz - 24.0f);
+    VillageKit_DrawSteppingStones(Grounded(cx, cz - 2.0f), Grounded(cx, cz - 26.0f), 9, 691u);
+    ImperialKit_DrawBronzeTripod(mid);
+    VillageKit_DrawStoneLantern(Grounded(cx - 12.0f, cz - 26.0f));
+    VillageKit_DrawStoneLantern(Grounded(cx + 12.0f, cz - 26.0f));
 }
 
 static void DrawLamKinhInnerWall(void)
 {
-    // Vòng Thành Nội (brick-and-stone Hậu Lê inner citadel wall with buttresses, coping & corner bastions)
+    // Vòng Thành Nội — DEM-grounded brick-and-stone Hậu Lê inner citadel wall with deep bluestone foundations
     const float x0 = 2900.0f, x1 = 3040.0f, z0 = 34.0f, z1 = 186.0f;
-    ImperialKit_DrawCitadelWall((Vector3){x0, 0.0f, z0}, (Vector3){x1, 0.0f, z0}, 14.2f, 3.2f, true);
-    ImperialKit_DrawCitadelWall((Vector3){x0, 0.0f, z0}, (Vector3){x0, 0.0f, z1}, 13.2f, 3.0f, false);
-    ImperialKit_DrawCitadelWall((Vector3){x1, 0.0f, z0}, (Vector3){x1, 0.0f, z1}, 13.2f, 3.0f, false);
-    ImperialKit_DrawCitadelWall((Vector3){x0, 0.0f, z1}, (Vector3){2961.0f, 0.0f, z1}, 12.8f, 2.8f, true);
-    ImperialKit_DrawCitadelWall((Vector3){2979.0f, 0.0f, z1}, (Vector3){x1, 0.0f, z1}, 12.8f, 2.8f, true);
+    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z0}, (Vector3){x1, 0.0f, z0}, 3.2f, true, LamKinhGroundHeightCb, NULL);
+    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z0}, (Vector3){x0, 0.0f, z1}, 3.0f, false, LamKinhGroundHeightCb, NULL);
+    ImperialKit_DrawCitadelWallGrounded((Vector3){x1, 0.0f, z0}, (Vector3){x1, 0.0f, z1}, 3.0f, false, LamKinhGroundHeightCb, NULL);
+    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z1}, (Vector3){2961.0f, 0.0f, z1}, 2.8f, true, LamKinhGroundHeightCb, NULL);
+    ImperialKit_DrawCitadelWallGrounded((Vector3){2979.0f, 0.0f, z1}, (Vector3){x1, 0.0f, z1}, 2.8f, true, LamKinhGroundHeightCb, NULL);
 }
 
 static void DrawLamKinhVinhLang(void)
@@ -206,14 +221,14 @@ static void DrawLamKinhGroupCb(void *idxPtr);
 static const VillageSceneGroup kLamKinhGroups[] = {
     {{{2822, 6, 236}, {2848, 22, 264}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)0, {0,0,0,0}},
     {{{2880, 8, 256}, {2934, 24, 294}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)1, {2899.0f, 14.4f, 267.5f, 2914.0f}},
-    {{{2908, 6, 206}, {3032, 24, 244}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)2, {2967.2f, 13.8f, 239.0f, 2972.8f}},
+    {{{2904, 6, 206}, {3036, 24, 244}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)2, {2967.2f, 13.8f, 239.0f, 2972.8f}},
     {{{2988, 8, 192}, {3008, 20, 210}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)3, {2994.2f, 13.8f, 196.2f, 3001.8f}},
     {{{2956, 8, 174}, {2984, 26, 198}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)4, {0,0,0,0}},
     {{{2938, 8, 140}, {3002, 24, 180}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)5, {2964.8f, 14.0f, 174.0f, 2975.2f}},
     {{{2942, 8, 82},  {2998, 30, 144}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)6, {0,0,0,0}},
     {{{2912, 10, 36}, {3028, 28, 88}},  DrawLamKinhGroupCb, NULL, (void *)(intptr_t)7, {2958.0f, 15.8f, 58.0f, 2982.0f}},
-    {{{2896, 8, 30},  {3044, 22, 190}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)8, {0,0,0,0}},
-    {{{2846, 10, 142},{2886, 28, 180}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)9, {0,0,0,0}},
+    {{{2896, 8, 30},  {3044, 26, 190}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)8, {0,0,0,0}},
+    {{{2846, 10, 142},{2886, 28, 182}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)9, {0,0,0,0}},
     {{{3028, 8, 248}, {3058, 22, 280}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)10, {3043.2f, 13.7f, 259.5f, 3043.2f}},
 };
 

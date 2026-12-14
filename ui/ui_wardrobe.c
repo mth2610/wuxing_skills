@@ -194,6 +194,7 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
     Vector2 mouse = ctx->pointerPos;
     bool clicked  = ctx->pointerReleased;
 
+    const bool openedThisFrame = s_justOpened;
     if (s_justOpened) {
         s_justOpened = false;
     } else if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_B)) {
@@ -237,9 +238,10 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
                                  11.0f, WUXIA_TEXT_MUTED);
     }
 
-    // Close Button
+    // Close Button (ignore the same-frame mouse release that opened the wardrobe)
     if (WuxiaUI_DrawButton((Rectangle){ screenW - 146.0f, 22.0f, 114.0f, 38.0f },
-                           ctx->isTouchMode ? "ĐÓNG" : "ĐÓNG [ESC]", WUXIA_CRIMSON, false, 13.0f)) {
+                           ctx->isTouchMode ? "ĐÓNG" : "ĐÓNG [ESC]", WUXIA_CRIMSON, false, 13.0f) &&
+        !openedThisFrame) {
         UI_Wardrobe_Close();
         return;
     }

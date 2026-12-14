@@ -132,6 +132,7 @@ typedef struct {
     // Entity_Update while dashTimer > 0) ---
     Vector3 dashVelocity;
     float   dashTimer;       // seconds remaining of the burst
+    bool    isGliding;       // Khinh Công Lướt Gió (holding jump while descending)
 
     // --- Cảnh Giới Thái Cực (Module 6) ---
     // True while in the Taiji state: immune to elemental counters (combat/
@@ -209,6 +210,8 @@ void Entity_SetLastCast(int agentId, int skillIndex, float pveDamageScale);
 // --- Vertical physics ---
 void Entity_Jump(int agentId, float force);
 bool Entity_PerformJump(int agentId, float verticalForce, Vector3 horizontalVelocity);
+void Entity_SetGliding(int agentId, bool gliding, Vector3 steerDir);
+bool Entity_IsGliding(int agentId);
 void Entity_SetRunning(int agentId, bool running);
 bool Entity_IsRunning(int agentId);
 void Entity_Dash(int agentId, Vector3 direction, float speed);

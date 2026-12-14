@@ -25,7 +25,8 @@ typedef enum {
 // IDs 0 through 4 remain the elemental realms.
 enum {
     UI_HUB_LOCATION_LAM_KINH = 5,
-    UI_HUB_LOCATION_LAM_KINH_CITADEL = 6
+    UI_HUB_LOCATION_LAM_KINH_CITADEL = 6,
+    UI_HUB_LOCATION_NUI_MAT_RONG = 7
 };
 
 void UI_Hub_Init(void);

@@ -1,0 +1,3 @@
+#include "skills/earth/ttcp_lien_hoan_tho_quyen_skill/ttcp_lien_hoan_tho_quyen_skill.h"
+
+TTCP_SKILL_CALLBACKS(TtcpLienHoanThoQuyen, TTCP_LIEN_HOAN_THO)

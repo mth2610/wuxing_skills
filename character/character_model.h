@@ -63,6 +63,10 @@ typedef enum {
     CHAR_ANIM_KNOCKDOWN,
     CHAR_ANIM_DEATH,
 
+    // Water / Swimming
+    CHAR_ANIM_SWIM,
+    CHAR_ANIM_TREAD_WATER,
+
     CHAR_ANIM_COUNT
 } CharacterAnimSlot;
 
@@ -76,10 +80,15 @@ typedef struct CharacterAnimState {
     bool  oneShotActive;    // true while an action one-shot is playing
     float oneShotSpeed;     // playback multiplier for the current one-shot (1.0 = clip's natural speed)
     int   prevAnimIndex;    // previous clip index for cross-fade blending (-1 if none)
-    int   prevFrame;        // frozen frame in prevAnimIndex at transition time
+    int   prevFrame;        // live advancing frame in prevAnimIndex during cross-fade
+    float prevFrameTimer;   // fractional frame accumulator for prevAnimIndex
+    float prevSpeed;        // playback speed of prevAnimIndex during cross-fade
     float blendTimer;       // elapsed blend time in seconds
     float blendDuration;    // total cross-fade duration in seconds (0 = instant)
 } CharacterAnimState;
+
+// Returns normalized [0..1] progress of the active one-shot clip (1.0 if idle/looping).
+float CharacterModel_GetOneShotProgress(const CharacterAnimState *state);
 
 // Loads (once, cached via core/resource_manager.h) the shared character Model + its
 // animation clips from filePath (e.g. "assets/characters/player.glb").

@@ -843,3 +843,278 @@ memory_id = mem_ong_phac
 memory_state = erased
 require_flag = 10
 set_flag = 11
+
+
+[BEAT]
+id = b1c1e2_q02_doan_tro_xuan_pha
+order = 2
+book = 1
+chapter = 1
+episode = 2
+section = 5
+kind = talk
+time = noon
+title = Đoàn Trò Xuân Phả & Tấm Ván Than
+objective = Ra sân hội gặp A Mây của đoàn trò Xuân Phả để đọc dòng chữ trên tấm ván than dưới gầm phản ông Phác.
+map = bai_dau
+location = san_hoi_lang_bai_dau
+npc = a_may
+companion = tieu_linh
+require_flag = 11
+set_flag = 12
+
+[BEAT]
+id = b1c1e2_q03_ben_do_cu
+order = 3
+book = 1
+chapter = 1
+episode = 2
+section = 7
+kind = investigate
+time = afternoon
+title = Bến Đò Cũ Dưới Cây Đa Ôm Cây Thị
+objective = Theo lối thượng lưu sông Chu tới bến đò cũ, gặp lão Sầm và tìm chiếc thẻ gỗ sáu lỗ khắc bông hoa năm cánh dưới bậc đá thứ sáu.
+map = bai_dau
+location = ben_do_cu_bai_dau
+npc = lao_sam
+companion = tieu_linh
+require_flag = 12
+set_flag = 13
+
+[BEAT]
+id = b1c1e2_q04_dem_ben_do_cu
+order = 4
+book = 1
+chapter = 1
+episode = 2
+section = 12
+kind = cutscene
+time = night
+title = Sợi Chỉ Đỏ Đêm Hội Thứ Nhất
+objective = Lần theo sợi chỉ đỏ từ lỗ thứ sáu ra bến đò cũ trong đêm hội thứ nhất và chứng kiến ngôi làng Bãi Dâu rực đèn bên kia sông.
+map = bai_dau
+location = ben_do_cu_bai_dau
+npc = a_may
+companion = tieu_linh
+require_flag = 13
+set_flag = 14
+
+[BEAT]
+id = b1c1e3_q01_mai_cheo_cu
+order = 1
+book = 1
+chapter = 1
+episode = 3
+section = 2
+kind = talk
+time = morning
+title = Mái Chèo Cũ & Con Dao Mũi Cong
+objective = Mượn mái chèo cũ của lão Sầm ở bến cũ và ghé xưởng mộc nhận con dao mũi cong của ông Phác từ chị Hạnh trước khi sang sông.
+map = bai_dau
+location = ben_do_cu_bai_dau
+npc = lao_sam
+companion = tieu_linh
+require_flag = 14
+set_flag = 15
+
+[BEAT]
+id = b1c1e3_q02_qua_song_ky_uc
+order = 2
+book = 1
+chapter = 1
+episode = 3
+section = 10
+kind = investigate
+time = night
+title = Đêm Hội Bên Kia Sông
+objective = Xuống chuyến đò đêm hội thứ hai sang bờ ký ức, tìm thấy ông Phác thật sau ngõ mộc và đối đầu chiếc mặt nạ thứ sáu.
+map = bai_dau
+location = ben_do_cu_bai_dau
+npc = ong_phac
+companion = tieu_linh
+require_flag = 15
+set_flag = 16
+
+[BEAT]
+id = b1c1e3_q03_khuon_mat_a_ba
+order = 3
+book = 1
+chapter = 1
+episode = 3
+section = 14
+kind = cutscene
+time = dawn
+title = Khuôn Mặt Trên Khúc Gỗ Mít
+objective = Trở lại xưởng mộc lúc rạng sáng cùng ông Từ và A Mây — chiếc mặt nạ thứ sáu đã mang khuôn mặt và giọng nói của chính A Bá.
+map = bai_dau
+location = xuong_moc_ong_phac
+npc = ong_tu
+companion = tieu_linh
+require_flag = 16
+set_flag = 17
+
+[BEAT]
+id = b1c1e4_q01_ten_that_ong_do
+order = 1
+book = 1
+chapter = 1
+episode = 4
+section = 6
+kind = talk
+time = dusk
+title = Tên Thật Của Người Lái Đò
+objective = Mang mái chèo cũ ra bến nước sông Chu cho bà Lựu và lão Sầm xem dấu khắc — gọi lại cái tên thật: Ông Độ.
+map = bai_dau
+location = ben_song_chu
+npc = ba_luu
+companion = tieu_linh
+memory_id = mem_chong_ba_luu
+memory_state = intact
+require_flag = 17
+set_flag = 18
+
+[BEAT]
+id = b1c1e4_q02_dieu_mua_vo_dien
+order = 2
+book = 1
+chapter = 1
+episode = 4
+section = 12
+kind = ritual
+time = midnight
+title = Điệu Múa Của Người Vô Diện
+objective = Theo chuyến đò cuối của ông Độ sang bờ bên kia, phá vòng lặp năm mặt nạ, đưa ông Phác trở về và thu được mũi tên đồng ba cạnh.
+map = bai_dau
+location = ben_do_cu_bai_dau
+npc = ong_phac
+companion = tieu_linh
+memory_id = mem_ong_phac
+memory_state = intact
+require_flag = 18
+set_flag = 19
+
+[BEAT]
+id = b1c1e5_q01_khe_nuoc_mat_rong
+order = 1
+book = 1
+chapter = 1
+episode = 5
+section = 2
+kind = investigate
+time = morning
+title = Máng Nước Cạn Trên Khe Núi
+objective = Cùng ông Từ lên khe nước núi Mắt Rồng kiểm tra máng tre bị tắc, lần theo dấu guốc sứt gót và nhựa đen ngược lên sườn núi.
+map = bai_dau
+location = nui_mat_rong
+npc = ong_tu
+companion = tieu_linh
+require_flag = 19
+set_flag = 20
+
+[BEAT]
+id = b1c1e5_q02_hai_ho_mat_rong
+order = 2
+book = 1
+chapter = 1
+episode = 5
+section = 10
+kind = combat
+time = afternoon
+title = Hai Hốc Mắt Rồng & Người Chép Chuyện
+objective = Lên hai hốc đá trên lưng núi Mắt Rồng, gặp Người Chép Chuyện bên am đá của bác Lê Mộc và khơi thông dòng nước ngầm.
+map = bai_dau
+location = nui_mat_rong
+npc = nguoi_chep_chuyen
+companion = tieu_linh
+require_flag = 20
+set_flag = 21
+
+[BEAT]
+id = b1c1e5_q03_thu_gioi_thieu_lam_kinh
+order = 3
+book = 1
+chapter = 1
+episode = 5
+section = 15
+kind = talk
+time = dusk
+title = Thư Giới Thiệu Đến Lam Kinh
+objective = Về sân đình vượt qua bài thử của ông Từ, nhận bức thư giới thiệu gửi bác Ninh và cùng A Mây, Tiểu Linh lên đường sang Lam Kinh.
+map = bai_dau
+location = dinh_lang_goc_da
+npc = ong_tu
+companion = tieu_linh
+require_flag = 21
+set_flag = 22
+
+[BEAT]
+id = b1c1e6_q01_lam_son_lo
+order = 1
+book = 1
+chapter = 1
+episode = 6
+section = 1
+kind = talk
+time = dusk
+title = Lam Sơn Lộ & Tiệm Đồ Cổ Bác Ninh
+objective = Qua cầu gỗ Lam Sơn lộ vào chợ ngoài Lam Kinh, trao thư của ông Từ cho bác Ninh và lắng nghe tiếng chiêng lạ từ xưởng bác Thuyên.
+map = bai_dau
+location = cho_ngoai_lam_kinh
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 22
+set_flag = 23
+
+[BEAT]
+id = b1c1e6_q02_chinh_dien_lam_kinh
+order = 2
+book = 1
+chapter = 1
+episode = 6
+section = 4
+kind = explore
+time = morning
+title = Dưới Mái Chính Điện Lam Kinh
+objective = Qua Cầu Bạch và cổng Ngọ Môn tới công trường sửa mái Chính Điện, gặp Liên và lần theo dấu vết chiếc mõ nứt của bác Thuyên.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = lien
+companion = tieu_linh
+require_flag = 23
+set_flag = 24
+
+[BEAT]
+id = b1c1e6_q03_duong_tuc_ba_suong
+order = 3
+book = 1
+chapter = 1
+episode = 6
+section = 6
+kind = train
+time = afternoon
+title = Dưỡng Tức & Mộc Âm Tại Bãi Gỗ
+objective = Theo bác Ninh tới sân tập phường thợ học Dưỡng Tức cùng bà Sương, rồi truy vết Mộc Âm ăn âm thanh ở bãi gỗ phường thợ.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 24
+set_flag = 25
+
+[BEAT]
+id = b1c1e6_q04_gieng_co_lam_kinh
+order = 4
+book = 1
+chapter = 1
+episode = 6
+section = 12
+kind = ritual
+time = night
+title = Lưỡi Kiếm Dưới Giếng Cổ Lam Kinh
+objective = Nửa đêm ra Giếng Cổ Lam Kinh chứng kiến Mộc Âm hoàn tất năm nhịp gõ, mũi tên đồng rung lên và lời vọng từ đáy giếng kết thúc Chương I.
+map = bai_dau
+location = gieng_co_lam_kinh
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 25
+set_flag = 26

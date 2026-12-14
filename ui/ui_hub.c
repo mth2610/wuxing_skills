@@ -13,6 +13,8 @@
 #include "skills/skill_manager.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "story/story_novel.h"
+#include "story/story_loc.h"
+#include "audio/voice_system.h"
 #include "net/net_transport.h"
 #include "raylib.h"
 #include <math.h>
@@ -45,13 +47,15 @@ static const char *kRealmNames[] = {
     "Hoàng Thổ Đại Mạc — Ninh Thuận (Thổ · Hậu Thiên)",
     "Kim Tuyệt Cốc — Phú Quốc (Kim · Tông Sư)",
     [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh — Làng Bãi Dâu",
-    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh — Chính Điện & Lăng Tẩm"
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh — Chính Điện & Lăng Tẩm",
+    [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng — Động Long Quang"
 };
 
 static const char *kRealmShortNames[] = {
     "Mẫu Sơn", "Sông Quao", "Lý Sơn", "Ninh Thuận", "Phú Quốc",
     [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh · Bãi Dâu",
-    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh"
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh",
+    [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng"
 };
 
 static const char *kRealmSubtitles[] = {
@@ -61,7 +65,8 @@ static const char *kRealmSubtitles[] = {
     "Chương II · Ốc đảo Hoàng Sa, Thạch Lâm & Bàn Thạch Bát Cực",
     "Chương V · Kiếm Đình cổ phế, Thiên Cang Kiếm & Hắc Diện Tôn Giả",
     [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên",
-    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Chính Điện chữ Công, Cầu Bạch, Thái Miếu & Vĩnh Lăng"
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Chính Điện chữ Công, Cầu Bạch, Thái Miếu & Vĩnh Lăng",
+    [UI_HUB_LOCATION_NUI_MAT_RONG] = "Núi Hàm Rồng · Sông Mã · Hai cửa hang & Bia Ma Nhai"
 };
 
 static const Color kRealmColors[] = {
@@ -71,7 +76,8 @@ static const Color kRealmColors[] = {
     { 226, 178, 92, 255 },
     { 195, 210, 228, 255 },
     [UI_HUB_LOCATION_LAM_KINH] = { 117, 180, 150, 255 },
-    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = { 214, 174, 88, 255 }
+    [UI_HUB_LOCATION_LAM_KINH_CITADEL] = { 214, 174, 88, 255 },
+    [UI_HUB_LOCATION_NUI_MAT_RONG] = { 78, 172, 138, 255 }
 };
 
 static bool IsSkillSelectable(int skillIdx) {
@@ -102,6 +108,7 @@ static const char *VoHocFilterShortLabel(int filterId) {
         case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return "Xích Dương";
         case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực";
+        case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển";
         case VH_SET_NONE: return "Cơ Bản";
         default: return VoHoc_GetSetName((VoHocSetId)filterId);
     }
@@ -118,6 +125,7 @@ static Color VoHocFilterColor(int filterId) {
         case VH_SET_NGU_DOC_THAN_CHUONG: return ELEMENT_COLOR_WOOD;
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return ELEMENT_COLOR_FIRE;
         case VH_SET_TUYET_VUC_KIEM_PHAP: return ELEMENT_COLOR_WATER;
+        case VH_SET_THO_THIEN_CONG_PHU: return ELEMENT_COLOR_EARTH;
         case VH_SET_NONE: return WUXIA_TEXT_MUTED;
         default: return WUXIA_GOLD;
     }
@@ -401,14 +409,47 @@ static bool DrawStoryNovelTab(Rectangle p) {
         float navY = rBox.y + rBox.height - 34.0f;
         WuxiaUI_DrawText(TextFormat("Trang %d / %d", s_novelPageIdx + 1, totalPages),
                          rBox.x + 14.0f, navY + 6.0f, 11.5f, WUXIA_TEXT_MUTED);
+
+        // Auto-voice & Language controls right in the Story Reader footer
+        const bool speaking = Voice_IsSpeaking();
+        const bool autoVoice = Voice_IsAutoTtsEnabled();
+        const char *curLang = StoryLoc_GetLanguage();
+        const bool isEn = (curLang && strncmp(curLang, "en", 2) == 0);
+        float ctrlX = rBox.x + 112.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ ctrlX, navY, 92.0f, 26.0f },
+                               speaking ? "Dừng Đọc" : "Đọc Trang",
+                               speaking ? WUXIA_CRIMSON : WUXIA_JADE, speaking, 11.0f)) {
+            if (speaking) {
+                Voice_Stop();
+            } else {
+                char pageKey[64];
+                snprintf(pageKey, sizeof(pageKey), "novel_ep%d_sec%d_p%d",
+                         curEp ? curEp->episodeNum : 1, s_novelSecNum, s_novelPageIdx);
+                Voice_Speak(pageKey, NULL, pageSlice, curLang);
+            }
+        }
+        ctrlX += 98.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ ctrlX, navY, 108.0f, 26.0f },
+                               autoVoice ? "Tự Đọc: BẬT" : "Tự Đọc: TẮT",
+                               autoVoice ? WUXIA_GOLD : WUXIA_TEXT_MUTED, autoVoice, 10.5f)) {
+            Voice_SetAutoTts(!autoVoice);
+        }
+        ctrlX += 114.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ ctrlX, navY, 54.0f, 26.0f },
+                               isEn ? "EN" : "VI", WUXIA_AZURE, isEn, 11.0f)) {
+            StoryLoc_SetLanguage(isEn ? "vi" : "en");
+        }
+
         if (s_novelPageIdx > 0 &&
             WuxiaUI_DrawButton((Rectangle){ rBox.x + rBox.width - 210.0f, navY, 96.0f, 26.0f },
                                "< Trang Trước", WUXIA_GOLD, false, 11.0f)) {
+            Voice_Stop();
             s_novelPageIdx--;
         }
         if (s_novelPageIdx + 1 < totalPages &&
             WuxiaUI_DrawButton((Rectangle){ rBox.x + rBox.width - 106.0f, navY, 94.0f, 26.0f },
                                "Trang Sau >", WUXIA_GOLD, true, 11.0f)) {
+            Voice_Stop();
             s_novelPageIdx++;
         }
     } else if (s_novelSubTab == 1) {
@@ -1196,6 +1237,11 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
         return UI_HUB_ACT_NONE;
     }
 
+    if (IsKeyPressed(KEY_B)) {
+        UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
+        return UI_HUB_ACT_NONE;
+    }
+
     ClearBackground((Color){ 9, 11, 16, 255 });
 
     // Subtle atmospheric ink-wash backdrop gradient
@@ -1258,7 +1304,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
 
     const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
     WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
-    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, 1, 3, 0, 2, 4 };
+    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, 1, 3, 0, 2, 4 };
     const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
     const float realmY = realmHeaderY + 26.0f;
     const float realmGap = compact ? 5.0f : 8.0f;

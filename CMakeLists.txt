@@ -174,6 +174,7 @@ add_executable(wuxing
     environment/wind/wind_system.c
     # --- Audio System ---
     audio/audio_system.c
+    audio/voice_system.c
     # --- Maps System ---
     maps/map_manager.c
     # --- Skills System ---
@@ -324,6 +325,7 @@ add_executable(wuxing
     open_world/ow_story_ui.c
     # --- Serialized Novel / Story Module ("Sơn Hà Dị Truyện") ---
     story/story_novel.c
+    story/story_loc.c
     open_world/realms/ow_desert_earth.c
     open_world/realms/ow_song_quao.c
     open_world/realms/ow_wuxing_realms.c
