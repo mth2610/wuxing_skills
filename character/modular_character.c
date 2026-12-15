@@ -5,6 +5,7 @@
 #include "core/surface_material.h"
 #include "core/time_fx.h"
 #include "core/motion/motion_fields.h"
+#include "core/composition/visual_composer.h"
 #include "environment/wind/wind_system.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -1364,8 +1365,30 @@ void ModularInstance_SetWeaponTrailElement(ModularInstance *inst, int element)
         { 255, 255, 255, 255 },
         { 250, 235, 255, 255 }
     };
+    static const VFX_SlashPreset kPreset[6] = {
+        VFX_SLASH_PRESET_WATER_CAUSTICS, // Water
+        VFX_SLASH_PRESET_JADE_WIND,      // Wood
+        VFX_SLASH_PRESET_FLAME_PLASMA,   // Fire
+        VFX_SLASH_PRESET_CRACKED_MAGMA,  // Earth
+        VFX_SLASH_PRESET_AIR_MACH,       // Metal
+        VFX_SLASH_PRESET_SUMIE_INK       // Taiji
+    };
     int idx = (element >= 0 && element < 6) ? element : 4;
     WeaponTrail_SetColors(&inst->weaponTrail, kGlow[idx], kCore[idx]);
+    WeaponTrail_SetPreset(&inst->weaponTrail, (int)kPreset[idx]);
+}
+
+void ModularInstance_SetWeaponTrailPreset(ModularInstance *inst, int slashPreset)
+{
+    if (!inst) return;
+    WeaponTrail_SetPreset(&inst->weaponTrail, slashPreset);
+}
+
+void ModularInstance_PushWeaponTrailOverride(ModularInstance *inst, int slashPreset,
+                                             float widthScale, float glowScale, float duration)
+{
+    if (!inst) return;
+    WeaponTrail_PushSkillOverride(&inst->weaponTrail, slashPreset, widthScale, glowScale, duration);
 }
 
 bool ModularInstance_GetBladeKinematics(const ModularInstance *inst,

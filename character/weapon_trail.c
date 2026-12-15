@@ -1,6 +1,7 @@
 #include "character/weapon_trail.h"
 #include "core/vfx_render.h"
 #include "core/path_spline.h"
+#include "core/composition/visual_composer.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
@@ -119,11 +120,14 @@ static void WeaponTrail_EnsureTexture(void) {
 void WeaponTrail_Init(WeaponTrail *trail) {
     if (!trail) return;
     memset(trail, 0, sizeof(WeaponTrail));
-    trail->minSpeed  = 1.50f; // m/s (triggers on attacks and quick turns)
-    trail->maxAge    = 0.28f; // ~280ms duration for wide crescent arc coverage
-    trail->glowColor = (Color){ 160, 220, 255, 255 }; // Metal sword cyan/silver aura
-    trail->coreColor = (Color){ 255, 255, 255, 255 }; // Pure white-hot cutting core
-    trail->enabled   = true;
+    trail->minSpeed    = 1.50f; // m/s (triggers on attacks and quick turns)
+    trail->maxAge      = 0.28f; // ~280ms duration for wide crescent arc coverage
+    trail->glowColor   = (Color){ 160, 220, 255, 255 }; // Metal sword cyan/silver aura
+    trail->coreColor   = (Color){ 255, 255, 255, 255 }; // Pure white-hot cutting core
+    trail->slashPreset = VFX_SLASH_PRESET_AIR_MACH;
+    trail->widthScale  = 1.0f;
+    trail->glowScale   = 1.0f;
+    trail->enabled     = true;
 }
 
 void WeaponTrail_Reset(WeaponTrail *trail) {
@@ -136,6 +140,35 @@ void WeaponTrail_SetColors(WeaponTrail *trail, Color glowColor, Color coreColor)
     if (!trail) return;
     trail->glowColor = glowColor;
     trail->coreColor = coreColor;
+}
+
+void WeaponTrail_SetPreset(WeaponTrail *trail, int slashPreset) {
+    if (!trail) return;
+    if (slashPreset < 0 || slashPreset >= VFX_SLASH_PRESET_COUNT)
+        trail->slashPreset = -1;
+    else
+        trail->slashPreset = slashPreset;
+}
+
+void WeaponTrail_SetWidthScale(WeaponTrail *trail, float widthScale) {
+    if (!trail) return;
+    trail->widthScale = (isfinite(widthScale) && widthScale > 0.1f) ? Clamp(widthScale, 0.25f, 4.0f) : 1.0f;
+}
+
+void WeaponTrail_PushSkillOverride(WeaponTrail *trail, int slashPreset,
+                                   float widthScale, float glowScale, float duration) {
+    if (!trail || !isfinite(duration) || duration <= 0.0f) return;
+    trail->overrideActive     = true;
+    trail->overridePreset     = (slashPreset >= 0 && slashPreset < VFX_SLASH_PRESET_COUNT) ? slashPreset : trail->slashPreset;
+    trail->overrideWidthScale = (isfinite(widthScale) && widthScale > 0.1f) ? Clamp(widthScale, 0.25f, 4.0f) : 1.0f;
+    trail->overrideGlowScale  = (isfinite(glowScale)  && glowScale  > 0.0f) ? Clamp(glowScale,  0.10f, 3.0f) : 1.0f;
+    trail->overrideTimer      = duration;
+}
+
+void WeaponTrail_ClearSkillOverride(WeaponTrail *trail) {
+    if (!trail) return;
+    trail->overrideActive = false;
+    trail->overrideTimer  = 0.0f;
 }
 
 // -----------------------------------------------------------------------------
@@ -163,6 +196,13 @@ static void WeaponTrail_PushNode(WeaponTrail *trail, Vector3 base, Vector3 tip, 
 // Newest-first ordering is public and consumed by ModularInstance_GetBladeKinematics.
 // Compact in one pass (no repeated shifts when multiple points expire).
 static void WeaponTrail_Age(WeaponTrail *trail, float dt) {
+    if (trail->overrideActive) {
+        trail->overrideTimer -= dt;
+        if (!isfinite(trail->overrideTimer) || trail->overrideTimer <= 0.0f) {
+            trail->overrideActive = false;
+            trail->overrideTimer  = 0.0f;
+        }
+    }
     if (!isfinite(trail->maxAge) || trail->maxAge <= 0.0f) {
         WeaponTrail_Reset(trail);
         return;
@@ -413,11 +453,48 @@ static void Trail_DrawLayer(const TrailSection *sections, int n, Color tint, int
 
 void WeaponTrail_Draw(const WeaponTrail *trail) {
     if (!trail || !trail->enabled || Trail_Count(trail) < 2) return;
-    if (trail->glowColor.a == 0 && trail->coreColor.a == 0) return;
 
     TrailSection sections[TRAIL_MAX_SECTIONS];
     int n = Trail_BuildSections(trail, sections);
     if (n < 2) return;
+
+    // 1. Unified GPU Slash Shader path (12 VFX_SlashPreset styles)
+    int activePreset = trail->overrideActive ? trail->overridePreset : trail->slashPreset;
+    if (activePreset >= 0 && activePreset < VFX_SLASH_PRESET_COUNT) {
+        float wScale = trail->overrideActive ? trail->overrideWidthScale : trail->widthScale;
+        float gScale = trail->overrideActive ? trail->overrideGlowScale  : trail->glowScale;
+        if (!isfinite(wScale) || wScale <= 0.1f) wScale = 1.0f;
+        if (!isfinite(gScale) || gScale <= 0.0f) gScale = 1.0f;
+
+        Vector3 bases[TRAIL_MAX_SECTIONS];
+        Vector3 tips[TRAIL_MAX_SECTIONS];
+        float   uCoords[TRAIL_MAX_SECTIONS];
+        float   alphas[TRAIL_MAX_SECTIONS];
+
+        for (int i = 0; i < n; ++i) {
+            const TrailSection *s = &sections[i];
+            Vector3 tip = s->tip;
+            if (fabsf(wScale - 1.0f) > 1e-3f) {
+                Vector3 blade = Vector3Subtract(s->tip, s->base);
+                tip = Vector3Add(s->base, Vector3Scale(blade, wScale));
+            }
+            // Preserve razor-sharp trailing taper toward the tip as tail ages
+            float taper = Clamp(s->emissionEnv, 0.0f, 1.0f);
+            bases[i]   = Vector3Lerp(tip, s->base, taper);
+            tips[i]    = tip;
+            uCoords[i] = 1.0f - s->v; // slash_vfx.fs expects u=1 at head, u=0 at tail
+            alphas[i]  = Clamp(s->alpha * (0.25f + 0.75f * taper), 0.0f, 1.0f);
+        }
+
+        VFX_SlashConfig cfg = VFX_Slash_DefaultConfig((VFX_SlashPreset)activePreset);
+        cfg.shape = VFX_SLASH_SHAPE_WEAPON_RIBBON;
+        cfg.glow *= gScale;
+        if (VFX_Slash_DrawRibbonImmediate(&cfg, bases, tips, uCoords, alphas, n))
+            return;
+    }
+
+    // 2. Legacy fixed-function fallback (when slashPreset == -1 or shader unavailable)
+    if (trail->glowColor.a == 0 && trail->coreColor.a == 0) return;
 
     WeaponTrail_EnsureTexture();
     if (s_trailTex.id == 0) return;

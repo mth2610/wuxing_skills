@@ -188,8 +188,15 @@ bool ModularInstance_GetBladeKinematics(const ModularInstance *inst,
                                         Vector3 *outWorldBase, Vector3 *outWorldTip,
                                         Vector3 *outSwingDir, Vector3 *outPlaneNormal);
 
-// Tints the instance's weapon trail by Wuxing element (0=Water..4=Metal, 5=Taiji).
+// Tints & styles the instance's weapon trail by Wuxing element (0=Water..4=Metal, 5=Taiji).
 void ModularInstance_SetWeaponTrailElement(ModularInstance *inst, int element);
+
+// Explicitly sets the GPU VFX_SlashPreset on the instance's weapon trail (-1 = legacy).
+void ModularInstance_SetWeaponTrailPreset(ModularInstance *inst, int slashPreset);
+
+// Temporarily overrides the weapon trail style/width/glow during a skill swing.
+void ModularInstance_PushWeaponTrailOverride(ModularInstance *inst, int slashPreset,
+                                             float widthScale, float glowScale, float duration);
 
 // Calculates world transform for rigid socket attachment (fallback to calibrated socket anchors)
 bool ModularSystem_GetSocketMatrix(Vector3 charPos, float charYaw, float charScale,

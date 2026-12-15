@@ -2732,6 +2732,7 @@ typedef enum {
     VFX_SLASH_SHAPE_WHIRLWIND,     // 350-deg full wrap-around spin slash
     VFX_SLASH_SHAPE_CRESCENT_WAVE, // Advancing flying crescent wave
     VFX_SLASH_SHAPE_SEVER_LINE,    // Straight spatial sever cut-line
+    VFX_SLASH_SHAPE_THRUST,        // 3D piercing lance cone + sonic shock rings
     VFX_SLASH_SHAPE_WEAPON_RIBBON  // Live weapon-bound Catmull-Rom ribbon
 } VFX_SlashShape;
 
@@ -2796,11 +2797,17 @@ typedef struct {
 VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset);
 const char     *VFX_SlashPreset_Name(VFX_SlashPreset preset);
 VFX_SlashConfig *VFX_Slash_GetLiveConfig(void);
+VFX_SlashConfig *VFX_Slash_GetThrustLiveConfig(void);
 void            VFX_Slash_ApplyPreset(VFX_SlashConfig *cfg, VFX_SlashPreset preset);
 int             VFX_Slash_GetParams(VFX_SlashConfig *cfg, VFX_ParamDef *out, int maxCount);
 int             VFX_Slash_Spawn(const VFX_SlashConfig *cfg);
 void            VFX_Slash_Kill(int handle);
 void            VFX_Slash_DrawImmediate(const VFX_SlashConfig *cfg, float t01, Camera3D cam);
+void            VFX_Slash_DrawThrustImmediate(const VFX_SlashConfig *cfg, float t01, Camera3D cam);
+bool            VFX_Slash_DrawRibbonImmediate(const VFX_SlashConfig *cfg,
+                                              const Vector3 *bases, const Vector3 *tips,
+                                              const float *uCoords, const float *alphas,
+                                              int sectionCount);
 Texture2D       VFX_Slash_GetMask(void);
 Texture2D       VFX_Slash_GetHaloMask(void);
 
@@ -2808,6 +2815,8 @@ Texture2D       VFX_Slash_GetHaloMask(void);
 int  VFX_Slash_SpawnFromWeapon(VFX_SlashPreset preset, Vector3 worldBase, Vector3 worldTip,
                                Vector3 swingDir, Vector3 planeNormal,
                                float arcDeg, float duration, float scale);
+int  VFX_Slash_SpawnThrust(VFX_SlashPreset preset, Vector3 origin, Vector3 dir,
+                           float length, float radius, float duration, float scale);
 int  VFX_Slash_BeginWeaponRibbon(VFX_SlashPreset preset, float duration, float scale);
 void VFX_Slash_FeedWeaponSample(int handle, Vector3 worldBase, Vector3 worldTip);
 void VFX_Slash_EndWeaponRibbon(int handle);

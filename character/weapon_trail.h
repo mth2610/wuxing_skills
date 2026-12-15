@@ -21,8 +21,16 @@ typedef struct {
     bool             hasPrev;
     float            minSpeed;       // Speed in m/s to trigger trail (e.g. 2.0f)
     float            maxAge;         // Trail duration in seconds (e.g. 0.22f)
-    Color            glowColor;      // Element/weapon glow aura tint
-    Color            coreColor;      // Hot razor cutting edge tint
+    Color            glowColor;      // Element/weapon glow aura tint (legacy fallback)
+    Color            coreColor;      // Hot razor cutting edge tint (legacy fallback)
+    int              slashPreset;    // VFX_SlashPreset (0..count-1), or -1 for legacy quad path
+    float            widthScale;     // Outward blade-tip scale multiplier (default 1.0f)
+    float            glowScale;      // Shader glow multiplier (default 1.0f)
+    bool             overrideActive; // Temporary skill override active
+    int              overridePreset;
+    float            overrideWidthScale;
+    float            overrideGlowScale;
+    float            overrideTimer;
     bool             enabled;
 } WeaponTrail;
 
@@ -32,8 +40,21 @@ void WeaponTrail_Init(WeaponTrail *trail);
 // Resets/clears active trail points
 void WeaponTrail_Reset(WeaponTrail *trail);
 
-// Sets custom element colors (aura glow & razor core)
+// Sets custom element colors (aura glow & razor core for legacy fallback)
 void WeaponTrail_SetColors(WeaponTrail *trail, Color glowColor, Color coreColor);
+
+// Sets the GPU slash shader preset (VFX_SlashPreset, or -1 for legacy quad trail)
+void WeaponTrail_SetPreset(WeaponTrail *trail, int slashPreset);
+
+// Sets outward blade-width multiplier (1.0f = physical blade length)
+void WeaponTrail_SetWidthScale(WeaponTrail *trail, float widthScale);
+
+// Temporarily overrides trail preset/width/glow during a skill swing (auto-expires)
+void WeaponTrail_PushSkillOverride(WeaponTrail *trail, int slashPreset,
+                                   float widthScale, float glowScale, float duration);
+
+// Immediately clears any active temporary skill override
+void WeaponTrail_ClearSkillOverride(WeaponTrail *trail);
 
 // Updates and samples new blade ribbon points if moving or attacking
 void WeaponTrail_Sample(WeaponTrail *trail, Matrix weaponWorldMat, Vector3 localBase, Vector3 localTip, float dt, bool forceEmit);

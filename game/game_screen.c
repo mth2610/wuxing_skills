@@ -2168,7 +2168,12 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 const char *castName = GetRegisteredSkillName(castIdx);
                 const bool isThoThien = (castName && strncmp(castName, "TTCP_", 5) == 0);
                 int castElem = GameSkillElementByName(castName);
-                ModularInstance_SetWeaponTrailElement(Wardrobe_GetGlobalModularInstance(), castElem);
+                int trailElem = (pc && pc->taijiActive) ? 5 : castElem;
+                ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
+                ModularInstance_SetWeaponTrailElement(modInst, trailElem);
+                if (PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
+                    ModularInstance_PushWeaponTrailOverride(modInst, -1, 1.45f, 1.35f, castSecs);
+                }
                 if (pc != NULL) {
                     if (isThoThien) {
                         Audio_PlaySFXAt(SFX_MARTIAL_SWING, player->position);
@@ -2349,10 +2354,17 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 
             if (localStance == COMBAT_STANCE_SWORD)
             {
-                ModularInstance_SetWeaponTrailElement(Wardrobe_GetGlobalModularInstance(),
-                                                      selfAgent ? selfAgent->currentElement : 4);
+                ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
+                int trailElem = (selfAgent && selfAgent->taijiActive)
+                    ? 5
+                    : (selfAgent ? selfAgent->currentElement : 4);
+                ModularInstance_SetWeaponTrailElement(modInst, trailElem);
                 bool isAirborne = (selfAgent && selfAgent->vState == AGENT_JUMPING);
                 bool isDashing  = (selfAgent && selfAgent->dashTimer > 0.02f);
+                if (isAirborne || isDashing || beat == 3)
+                {
+                    ModularInstance_PushWeaponTrailOverride(modInst, -1, 1.55f, 1.40f, swingSecs * 1.1f);
+                }
                 if (isAirborne)
                 {
                     CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_SWORD_JUMP_SLASH, 0, swingSecs * 1.15f);
@@ -2378,6 +2390,21 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     };
                     CharacterModel_TriggerVariantTimed(&player->anim, kSwordSlots[s_swordComboSet][beat],
                                                        kSwordVars[s_swordComboSet][beat], swingSecs);
+                    if (beat == 2)
+                    {
+                        Vector3 bBase, bTip, sDir, pNorm;
+                        Vector3 thrustOrigin = { player->position.x, player->position.y + 1.10f, player->position.z };
+                        if (ModularInstance_GetBladeKinematics(modInst, &bBase, &bTip, &sDir, &pNorm))
+                            thrustOrigin = bBase;
+                        float curYaw = Control_GetYaw();
+                        Vector3 thrustDir = { sinf(curYaw), 0.0f, cosf(curYaw) };
+                        int pIdx = (modInst && modInst->weaponTrail.slashPreset >= 0 &&
+                                    modInst->weaponTrail.slashPreset < VFX_SLASH_PRESET_COUNT)
+                                       ? modInst->weaponTrail.slashPreset
+                                       : VFX_SLASH_PRESET_AIR_MACH;
+                        VFX_Slash_SpawnThrust((VFX_SlashPreset)pIdx, thrustOrigin, thrustDir,
+                                              2.85f, 0.0f, swingSecs * 0.72f, 1.0f);
+                    }
                 }
             }
             else
@@ -2417,11 +2444,16 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 TimeFX_Hitstop(hits[h].isFinisher ? 0.045f : 0.025f, 0.08f);
                 if (localStance == COMBAT_STANCE_SWORD && hits[h].isFinisher)
                 {
+                    ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
                     Vector3 bBase, bTip, sDir, pNorm;
-                    if (ModularInstance_GetBladeKinematics(Wardrobe_GetGlobalModularInstance(),
-                                                           &bBase, &bTip, &sDir, &pNorm))
+                    if (ModularInstance_GetBladeKinematics(modInst, &bBase, &bTip, &sDir, &pNorm))
                     {
-                        VFX_MetalSlash_Spawn(bBase, sDir, pNorm, 2.2f, 110.0f, 0.28f, 1.0f, false);
+                        int pIdx = (modInst && modInst->weaponTrail.slashPreset >= 0 &&
+                                    modInst->weaponTrail.slashPreset < VFX_SLASH_PRESET_COUNT)
+                                       ? modInst->weaponTrail.slashPreset
+                                       : VFX_SLASH_PRESET_AIR_MACH;
+                        VFX_Slash_SpawnFromWeapon((VFX_SlashPreset)pIdx, bBase, bTip, sDir, pNorm,
+                                                  115.0f, 0.28f, 1.15f);
                     }
                 }
             }

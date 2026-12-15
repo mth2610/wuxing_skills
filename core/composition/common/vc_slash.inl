@@ -57,6 +57,8 @@ static Texture2D       s_vfxSlashFallbackTex = {0};
 static Texture2D       s_vfxSlashHaloTex     = {0};
 static VFX_SlashConfig s_vfxSlashLiveCfg;
 static bool            s_vfxSlashLiveInit = false;
+static VFX_SlashConfig s_vfxThrustLiveCfg;
+static bool            s_vfxThrustLiveInit = false;
 
 // GPU Slash Shader + cached uniform locations
 static Shader s_slashShader        = {0};
@@ -92,12 +94,13 @@ static const char *s_vfxSlashPresetLabels[VFX_SLASH_PRESET_COUNT] = {
     "12. Glacial Ink (Han Mac)"
 };
 
-static const char *s_vfxSlashFormLabels[5] = {
+static const char *s_vfxSlashFormLabels[6] = {
     "Crescent (Trang Khuyet)",
     "Cross X (Chu Thap)",
     "Whirlwind 360 (Xoay)",
     "Flying Wave (Kiem Khi)",
-    "Sever Line (Doan Thien)"
+    "Sever Line (Doan Thien)",
+    "Piercing Thrust (Kiem Thich)"
 };
 
 // -----------------------------------------------------------------------------
@@ -464,14 +467,28 @@ VFX_SlashConfig *VFX_Slash_GetLiveConfig(void)
     return &s_vfxSlashLiveCfg;
 }
 
+VFX_SlashConfig *VFX_Slash_GetThrustLiveConfig(void)
+{
+    if (!s_vfxThrustLiveInit) {
+        s_vfxThrustLiveCfg = VFX_Slash_DefaultConfig(VFX_SLASH_PRESET_AIR_MACH);
+        s_vfxThrustLiveCfg.shape = VFX_SLASH_SHAPE_THRUST;
+        s_vfxThrustLiveCfg.width = 0.45f;
+        s_vfxThrustLiveInit = true;
+    }
+    return &s_vfxThrustLiveCfg;
+}
+
 void VFX_Slash_ApplyPreset(VFX_SlashConfig *cfg, VFX_SlashPreset preset)
 {
     if (!cfg) return;
     if (preset < 0 || preset >= VFX_SLASH_PRESET_COUNT) preset = VFX_SLASH_PRESET_AIR_MACH;
     VFX_SlashShape keepShape = cfg->shape;
     *cfg = VFX_Slash_DefaultConfig(preset);
-    if (keepShape >= VFX_SLASH_SHAPE_ARC && keepShape <= VFX_SLASH_SHAPE_SEVER_LINE) {
+    if (keepShape >= VFX_SLASH_SHAPE_ARC && keepShape <= VFX_SLASH_SHAPE_THRUST) {
         cfg->shape = keepShape;
+    }
+    if (cfg->shape == VFX_SLASH_SHAPE_THRUST) {
+        cfg->width = 0.45f;
     }
 }
 
@@ -486,8 +503,8 @@ int VFX_Slash_GetParams(VFX_SlashConfig *cfg, VFX_ParamDef *out, int maxCount)
     };
     if (n < maxCount) out[n++] = (VFX_ParamDef){
         .name = "Form", .group = "Slash", .type = VFX_PARAM_ENUM,
-        .valPtr = &cfg->shape, .minInt = 0, .maxInt = 4,
-        .enumNames = s_vfxSlashFormLabels, .enumCount = 5
+        .valPtr = &cfg->shape, .minInt = 0, .maxInt = 5,
+        .enumNames = s_vfxSlashFormLabels, .enumCount = 6
     };
     if (n < maxCount) out[n++] = (VFX_ParamDef){
         .name = "Distortion", .group = "Slash", .type = VFX_PARAM_FLOAT,
@@ -877,6 +894,20 @@ int VFX_Slash_SpawnFromWeapon(VFX_SlashPreset preset, Vector3 worldBase, Vector3
     return VFX_Slash_Spawn(&cfg);
 }
 
+int VFX_Slash_SpawnThrust(VFX_SlashPreset preset, Vector3 origin, Vector3 dir,
+                          float length, float radius, float duration, float scale)
+{
+    VFX_SlashConfig cfg = VFX_Slash_DefaultConfig(preset);
+    cfg.shape    = VFX_SLASH_SHAPE_THRUST;
+    cfg.origin   = origin;
+    cfg.dir      = (Vector3LengthSqr(dir) > 1e-5f) ? Vector3Normalize(dir) : (Vector3){ 0.0f, 0.0f, 1.0f };
+    cfg.range    = (length > 0.3f) ? length : 3.2f;
+    cfg.width    = (radius > 0.01f) ? (radius / 0.24f) : 0.45f;
+    cfg.duration = (duration > 0.05f) ? duration : 0.28f;
+    cfg.scale    = (scale > 0.05f) ? scale : 1.0f;
+    return VFX_Slash_Spawn(&cfg);
+}
+
 int VFX_Slash_BeginWeaponRibbon(VFX_SlashPreset preset, float duration, float scale)
 {
     VFX_SlashConfig cfg = VFX_Slash_DefaultConfig(preset);
@@ -1004,7 +1035,8 @@ static bool VFXSlash_BeginPass(int pass, const VFX_SlashConfig *cfg, float t01,
     if (s_slLocAirEdge     >= 0) SetShaderValue(s_slashShader, s_slLocAirEdge,     &cfg->airEdge,     SHADER_UNIFORM_FLOAT);
     if (s_slLocDistortion   >= 0) SetShaderValue(s_slashShader, s_slLocDistortion,   &cfg->distortion,  SHADER_UNIFORM_FLOAT);
     if (s_slLocChromatic    >= 0) SetShaderValue(s_slashShader, s_slLocChromatic,    &cfg->chromatic,   SHADER_UNIFORM_FLOAT);
-    float fullCrescentF = (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE) ? 1.0f : 0.0f;
+    float fullCrescentF = (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE ||
+                           cfg->shape == VFX_SLASH_SHAPE_WEAPON_RIBBON) ? 1.0f : 0.0f;
     if (s_slLocFullCrescent >= 0) SetShaderValue(s_slashShader, s_slLocFullCrescent, &fullCrescentF,    SHADER_UNIFORM_FLOAT);
     if (s_slLocHasScene    >= 0) SetShaderValue(s_slashShader, s_slLocHasScene,    &hasScene,         SHADER_UNIFORM_INT);
     if (s_slLocCoreColor   >= 0) SetShaderValue(s_slashShader, s_slLocCoreColor,   coreRGB,           SHADER_UNIFORM_VEC3);
@@ -1153,6 +1185,86 @@ static void VFXSlash_DrawSeverLine(const VC_SlashInst *inst, Camera3D cam, bool 
     }
 }
 
+static inline float Slash_Smoothstep(float e0, float e1, float x)
+{
+    float t = Clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void VFXSlash_DrawThrust(const VC_SlashInst *inst, Camera3D cam, bool refractionOnly)
+{
+    (void)cam;
+    const VFX_SlashConfig *cfg = &inst->cfg;
+    float t01 = Clamp(inst->elapsed / cfg->duration, 0.0f, 1.0f);
+
+    Vector3 fwd = (Vector3LengthSqr(inst->dir) > 1e-5f) ? Vector3Normalize(inst->dir) : (Vector3){ 0.0f, 0.0f, 1.0f };
+    Vector3 upRef = (fabsf(fwd.y) < 0.92f) ? (Vector3){ 0.0f, 1.0f, 0.0f } : (Vector3){ 1.0f, 0.0f, 0.0f };
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(upRef, fwd));
+    Vector3 up    = Vector3CrossProduct(fwd, right);
+
+    float length   = ((cfg->range > 0.3f) ? cfg->range : 3.4f) * cfg->scale;
+    float maxHalfW = fmaxf(0.10f, cfg->width * 0.24f) * cfg->scale;
+    Vector3 startPt = cfg->origin;
+
+    Texture2D tex = VFXSlash_GetTexture(cfg->texId);
+    int pStart = refractionOnly ? 2 : 0;
+    int pEnd   = refractionOnly ? 3 : 2;
+
+    const int SEG_Z = 24;
+
+    for (int pass = pStart; pass < pEnd; pass++) {
+        VFXRenderScope scope;
+        if (!VFXSlash_BeginPass(pass, cfg, t01, tex, &scope)) continue;
+
+        rlBegin(RL_TRIANGLES);
+        rlColor4ub(255, 255, 255, 255);
+
+        // Pure straight piercing spear-blade (2 orthogonal crossed planes — sharp from any camera angle)
+        for (int fin = 0; fin < 2; fin++) {
+            Vector3 finAxis = (fin == 0) ? right : up;
+            Vector3 finNorm = (fin == 0) ? up    : right;
+            rlNormal3f(finNorm.x, finNorm.y, finNorm.z);
+
+            for (int iz = 0; iz < SEG_Z; iz++) {
+                float u0 = (float)iz / (float)SEG_Z;
+                float u1 = (float)(iz + 1) / (float)SEG_Z;
+
+                // Crisp spearhead silhouette: slender trailing wake -> piercing shoulder at u=0.72 -> needle point at u=1.0
+                float prof0 = (u0 < 0.72f)
+                    ? (0.28f + 0.72f * (u0 / 0.72f)) * Slash_Smoothstep(0.0f, 0.16f, u0)
+                    : powf(Clamp((1.0f - u0) / 0.28f, 0.0f, 1.0f), 0.70f);
+                float prof1 = (u1 < 0.72f)
+                    ? (0.28f + 0.72f * (u1 / 0.72f)) * Slash_Smoothstep(0.0f, 0.16f, u1)
+                    : powf(Clamp((1.0f - u1) / 0.28f, 0.0f, 1.0f), 0.70f);
+                if (iz == SEG_Z - 1) prof1 = 0.0f;
+
+                float w0 = maxHalfW * prof0;
+                float w1 = maxHalfW * prof1;
+
+                Vector3 c0 = Vector3Add(startPt, Vector3Scale(fwd, u0 * length));
+                Vector3 c1 = Vector3Add(startPt, Vector3Scale(fwd, u1 * length));
+
+                for (int side = -1; side <= 1; side += 2) {
+                    Vector3 e0 = Vector3Add(c0, Vector3Scale(finAxis, (float)side * w0));
+                    Vector3 e1 = Vector3Add(c1, Vector3Scale(finAxis, (float)side * w1));
+
+                    // Spine at v=0.85 (white-hot razor core), outer edge at v=0.04 (feathered elemental edge)
+                    rlTexCoord2f(u0, 0.85f); rlVertex3f(c0.x, c0.y, c0.z);
+                    rlTexCoord2f(u1, 0.85f); rlVertex3f(c1.x, c1.y, c1.z);
+                    rlTexCoord2f(u0, 0.04f); rlVertex3f(e0.x, e0.y, e0.z);
+
+                    rlTexCoord2f(u1, 0.85f); rlVertex3f(c1.x, c1.y, c1.z);
+                    rlTexCoord2f(u1, 0.04f); rlVertex3f(e1.x, e1.y, e1.z);
+                    rlTexCoord2f(u0, 0.04f); rlVertex3f(e0.x, e0.y, e0.z);
+                }
+            }
+        }
+
+        rlEnd();
+        VFXSlash_EndPass(&scope);
+    }
+}
+
 static void VFXSlash_DrawWeaponRibbon(const VC_SlashInst *inst, Camera3D cam, bool refractionOnly)
 {
     (void)cam;
@@ -1230,6 +1342,64 @@ void VFX_Slash_DrawImmediate(const VFX_SlashConfig *cfg, float t01, Camera3D cam
                             cfg->radius * cfg->scale, cfg->width * cfg->scale, t01, false);
 }
 
+void VFX_Slash_DrawThrustImmediate(const VFX_SlashConfig *cfg, float t01, Camera3D cam)
+{
+    if (!cfg || t01 <= 0.0f || t01 >= 1.0f) return;
+    VC_SlashInst tmp = { 0 };
+    tmp.active   = true;
+    tmp.cfg      = *cfg;
+    tmp.cfg.shape = VFX_SLASH_SHAPE_THRUST;
+    if (tmp.cfg.duration <= 0.05f) tmp.cfg.duration = 0.35f;
+    tmp.elapsed  = t01 * tmp.cfg.duration;
+    tmp.dir      = (Vector3LengthSqr(cfg->dir) > 1e-5f) ? Vector3Normalize(cfg->dir) : (Vector3){ 1.0f, 0.0f, 0.0f };
+    VFXSlash_DrawThrust(&tmp, cam, false);
+}
+
+bool VFX_Slash_DrawRibbonImmediate(const VFX_SlashConfig *cfg,
+                                   const Vector3 *bases, const Vector3 *tips,
+                                   const float *uCoords, const float *alphas,
+                                   int sectionCount)
+{
+    if (!cfg || !bases || !tips || !uCoords || !alphas || sectionCount < 2) return false;
+    VFXSlash_EnsureShader();
+    if (s_slashShader.id == 0 || s_slashShader.locs == NULL) return false;
+
+    VFX_SlashConfig ribbonCfg = *cfg;
+    ribbonCfg.shape = VFX_SLASH_SHAPE_WEAPON_RIBBON;
+    Texture2D tex = VFXSlash_GetTexture(ribbonCfg.texId);
+
+    bool drew = false;
+    for (int pass = 0; pass < 2; pass++) {
+        VFXRenderScope scope;
+        if (!VFXSlash_BeginPass(pass, &ribbonCfg, 0.35f, tex, &scope)) continue;
+        drew = true;
+
+        rlBegin(RL_TRIANGLES);
+        rlNormal3f(0.0f, 1.0f, 0.0f);
+        for (int i = 0; i < sectionCount - 1; i++) {
+            unsigned char a0 = (unsigned char)Clamp(alphas[i] * 255.0f, 0.0f, 255.0f);
+            unsigned char a1 = (unsigned char)Clamp(alphas[i + 1] * 255.0f, 0.0f, 255.0f);
+            if (a0 == 0 && a1 == 0) continue;
+
+            rlColor4ub(255, 255, 255, a0);
+            rlTexCoord2f(uCoords[i], 0.0f);     rlVertex3f(bases[i].x,     bases[i].y,     bases[i].z);
+            rlColor4ub(255, 255, 255, a1);
+            rlTexCoord2f(uCoords[i + 1], 0.0f); rlVertex3f(bases[i + 1].x, bases[i + 1].y, bases[i + 1].z);
+            rlColor4ub(255, 255, 255, a0);
+            rlTexCoord2f(uCoords[i], 1.0f);     rlVertex3f(tips[i].x,      tips[i].y,      tips[i].z);
+
+            rlColor4ub(255, 255, 255, a1);
+            rlTexCoord2f(uCoords[i + 1], 0.0f); rlVertex3f(bases[i + 1].x, bases[i + 1].y, bases[i + 1].z);
+            rlTexCoord2f(uCoords[i + 1], 1.0f); rlVertex3f(tips[i + 1].x,  tips[i + 1].y,  tips[i + 1].z);
+            rlColor4ub(255, 255, 255, a0);
+            rlTexCoord2f(uCoords[i], 1.0f);     rlVertex3f(tips[i].x,      tips[i].y,      tips[i].z);
+        }
+        rlEnd();
+        VFXSlash_EndPass(&scope);
+    }
+    return drew;
+}
+
 static void VC_Slash_DrawPass(Camera3D cam, bool refractionOnly)
 {
     for (int i = 0; i < VC_SLASH_MAX; i++) {
@@ -1263,6 +1433,10 @@ static void VC_Slash_DrawPass(Camera3D cam, bool refractionOnly)
 
             case VFX_SLASH_SHAPE_SEVER_LINE:
                 VFXSlash_DrawSeverLine(inst, cam, refractionOnly);
+                break;
+
+            case VFX_SLASH_SHAPE_THRUST:
+                VFXSlash_DrawThrust(inst, cam, refractionOnly);
                 break;
 
             case VFX_SLASH_SHAPE_WEAPON_RIBBON:

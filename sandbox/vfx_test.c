@@ -929,6 +929,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_Slash_GetParams(VFX_Slash_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("PIERCING THRUST"))
+    {
+        s_inspectorParamCount = VFX_Slash_GetParams(VFX_Slash_GetThrustLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL"))
     {
         s_inspectorParamCount = VFX_VolumeTrail_GetParams(&s_liveVolumeTrailConfig,
@@ -1683,6 +1687,10 @@ static void VFXTest_StopFixtures(void)
         VFX_KillSandFunnel(s_vfxFixtureHandle[72]);
     s_vfxFixtureHandle[72] = -1;
     s_vfxFixtureLastTime[72] = -1.0f;
+    if (s_vfxFixtureHandle[73] > 0)
+        VFX_Slash_Kill(s_vfxFixtureHandle[73]);
+    s_vfxFixtureHandle[73] = -1;
+    s_vfxFixtureLastTime[73] = -1.0f;
 // @gen:newfx_stop end
 }
 
@@ -1876,7 +1884,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST",
 };
 // @gen:newfx_names end
 
@@ -1939,7 +1947,7 @@ static const int s_newFxCategories[] = {
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     2, 2, 2, 2, 2, 0, 0, 0, 1, 1,
-    4, 4, 4,
+    4, 4, 4, 6,
 };
 // @gen:newfx_categories end
 
@@ -2387,10 +2395,12 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_EarthSpikeConfig *scfg = VFX_EarthSpike_GetLiveConfig();
             VFX_EarthSpike_ApplyPreset(scfg, scfg->preset);
             VFXTest_RefreshInspectorParams(true);
-        } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
-            VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+        } else if (VFXTest_IsNewFxNamed("SWEEP SLASH") || VFXTest_IsNewFxNamed("PIERCING THRUST")) {
+            VFX_SlashConfig *slcfg = VFXTest_IsNewFxNamed("PIERCING THRUST")
+                ? VFX_Slash_GetThrustLiveConfig() : VFX_Slash_GetLiveConfig();
             VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
             s_vfxFixtureHandle[27] = -1;
+            s_vfxFixtureHandle[73] = -1;
             VFXTest_RefreshInspectorParams(true);
         } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
             VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
@@ -2545,12 +2555,14 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){3.5f, 0.0f, 1.5f});
                 target.y = MapManager_GetGroundHeightAt(target.x, target.z);
                 VFX_ComposeEarthSpikeEx(s_prefabStartPos, target, scfg);
-            } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
-                VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+            } else if (VFXTest_IsNewFxNamed("SWEEP SLASH") || VFXTest_IsNewFxNamed("PIERCING THRUST")) {
+                VFX_SlashConfig *slcfg = VFXTest_IsNewFxNamed("PIERCING THRUST")
+                    ? VFX_Slash_GetThrustLiveConfig() : VFX_Slash_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
                     VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
                 }
                 s_vfxFixtureHandle[27] = -1;
+                s_vfxFixtureHandle[73] = -1;
             } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                 VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
@@ -2603,12 +2615,14 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         Vector3 target = Vector3Add(s_prefabStartPos, (Vector3){3.5f, 0.0f, 1.5f});
                         target.y = MapManager_GetGroundHeightAt(target.x, target.z);
                         VFX_ComposeEarthSpikeEx(s_prefabStartPos, target, scfg);
-                    } else if (VFXTest_IsNewFxNamed("SWEEP SLASH")) {
-                        VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                    } else if (VFXTest_IsNewFxNamed("SWEEP SLASH") || VFXTest_IsNewFxNamed("PIERCING THRUST")) {
+                        VFX_SlashConfig *slcfg = VFXTest_IsNewFxNamed("PIERCING THRUST")
+                            ? VFX_Slash_GetThrustLiveConfig() : VFX_Slash_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
                             VFX_Slash_ApplyPreset(slcfg, slcfg->preset);
                         }
                         s_vfxFixtureHandle[27] = -1;
+                        s_vfxFixtureHandle[73] = -1;
                     } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
                         VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
@@ -2772,6 +2786,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("MARTIAL ENV BURST")) return VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvBurst_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE")) return VFX_MartialShockConePreset_Name(VFX_MartialShockCone_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SWEEP SLASH")) return VFX_SlashPreset_Name(VFX_Slash_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("PIERCING THRUST")) return VFX_SlashPreset_Name(VFX_Slash_GetThrustLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("[PARTICLE] SMOKE VOLUME")) return VFX_SmokeStyle_Name(s_smokeVolumeFixtureStyle);
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
     if (VFXTest_IsNewFxNamed("DECAL")) return VFX_DecalVariant_Name(s_decalFixtureVariant);
@@ -3932,19 +3947,22 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "RUNE CIRCLE variant: %s (>, next; <, previous)", VFX_RuneCircleVariant_Name(rc->variant));
             }
         }
-        else if (VFXTest_IsNewFxNamed("SWEEP SLASH"))
+        else if (VFXTest_IsNewFxNamed("SWEEP SLASH") || VFXTest_IsNewFxNamed("PIERCING THRUST"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
             if (direction != 0)
             {
-                VFX_SlashConfig *slcfg = VFX_Slash_GetLiveConfig();
+                VFX_SlashConfig *slcfg = VFXTest_IsNewFxNamed("PIERCING THRUST")
+                    ? VFX_Slash_GetThrustLiveConfig() : VFX_Slash_GetLiveConfig();
                 VFX_SlashPreset nextPreset = (VFX_SlashPreset)(((int)slcfg->preset + direction + VFX_SLASH_PRESET_COUNT) % VFX_SLASH_PRESET_COUNT);
                 VFX_Slash_ApplyPreset(slcfg, nextPreset);
                 s_vfxFixtureHandle[27] = -1;
                 s_vfxFixtureLastTime[27] = -1.0f;
+                s_vfxFixtureHandle[73] = -1;
+                s_vfxFixtureLastTime[73] = -1.0f;
                 s_meshTime = 0.0f;
                 VFXTest_RefreshInspectorParams(true);
-                TraceLog(LOG_INFO, "SWEEP SLASH preset: %s (>, next; <, previous)", VFX_SlashPreset_Name(slcfg->preset));
+                TraceLog(LOG_INFO, "SLASH/THRUST preset: %s (>, next; <, previous)", VFX_SlashPreset_Name(slcfg->preset));
             }
         }
         else if (VFXTest_IsNewFxNamed("GUIDED FIRE"))
@@ -4619,6 +4637,22 @@ void VFXTest_Draw3D(void)
                       icfg->autoPlungeDelay   = 0.30f;
                       icfg->autoDetonateDelay = 1.35f;
                       s_vfxFixtureHandle[69] = VFX_IceSwordArray_Spawn(s_prefabStartPos, s_prefabStartPos, icfg);
+                  }
+                  break;
+              }
+              case 73: {
+                  VFX_SlashConfig *slcfg = VFX_Slash_GetThrustLiveConfig();
+                  float cycle = fmaxf(0.75f, slcfg->duration + 0.35f);
+                  if (s_vfxFixtureHandle[73] < 0 || s_vfxFixtureLastTime[73] < 0.0f ||
+                      s_meshTime < s_vfxFixtureLastTime[73] ||
+                      (s_meshTime - s_vfxFixtureLastTime[73]) >= cycle) {
+                      VFX_SlashConfig instCfg = *slcfg;
+                      instCfg.shape  = VFX_SLASH_SHAPE_THRUST;
+                      instCfg.origin = Vector3Add(s_prefabStartPos, (Vector3){ -1.2f, 1.05f, 0.0f });
+                      instCfg.dir    = (Vector3){ 1.0f, 0.0f, 0.0f };
+                      instCfg.range  = 3.4f;
+                      s_vfxFixtureHandle[73] = VFX_Slash_Spawn(&instCfg);
+                      s_vfxFixtureLastTime[73] = s_meshTime;
                   }
                   break;
               }
