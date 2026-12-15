@@ -404,19 +404,19 @@ static const OWRealmDef kPhuQuocMetalRealm = {
     .martialSteles = {
         {
             .pos = { 76.0f, 0.0f, 184.0f }, .element = 4, .poiBit = 52,
-            .titleVN = "Cổ Bi Kim Tinh — Thiên Cang Kiếm Pháp",
-            .inscriptionVN = "Ba vết kiếm khắc sâu vào đá trắng: Toái Giáp Trảm, Thiên La Kiếm Võng và Chấn Âm Kiếm Trận.",
-            .unlockSkillName = "TCDK_TOAI_GIAP_TRAM",
-            .unlockSkillName2 = "TCDK_THIEN_LA_KIEM_VONG",
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_THIEN_CANG_DOAN_KIM_KIEM, .unlockLoreId = 11, .grantQi = 140u
+            .titleVN = "Cổ Bi Kim Tinh",
+            .inscriptionVN = "Ba vết kiếm khắc sâu vào đá trắng của Kim Kiếm Môn cổ xưa, vẫn ánh lên hàn quang dưới nắng Phú Quốc.",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
+            .unlockTamPhapId = -1, .grantSetScroll = 0, .unlockLoreId = 11, .grantQi = 140u
         },
         {
             .pos = { 120.0f, 0.0f, 106.0f }, .element = 4, .poiBit = 53,
-            .titleVN = "Kiếm Bi Bạch Kim — Canh Kim Kiếm Vực",
-            .inscriptionVN = "Đỉnh cao hộ thân của Kim Kiếm Môn: Kim Cang Phản Chấn và Canh Kim Kiếm Vực.",
-            .unlockSkillName = "TCDK_KIM_CANG_PHAN_CHAN",
-            .unlockSkillName2 = "TCDK_CANH_KIM_KIEM_VUC",
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_THIEN_CANG_DOAN_KIM_KIEM, .unlockLoreId = -1, .grantQi = 150u
+            .titleVN = "Kiếm Bi Bạch Kim",
+            .inscriptionVN = "Đỉnh cao hộ thân của Kim Kiếm Môn cổ xưa khắc trên đá trắng, trầm mặc canh giữ Kim Mạch suốt ba mươi năm.",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
+            .unlockTamPhapId = -1, .grantSetScroll = 0, .unlockLoreId = -1, .grantQi = 150u
         }
     },
     .npcCount = 4,
@@ -426,7 +426,7 @@ static const OWRealmDef kPhuQuocMetalRealm = {
             .role = OW_NPC_ROLE_STORY_MENTOR, .look = OW_NPC_LOOK_SWORD_MASTER,
             .pos = { 100.0f, 0.0f, 139.5f }, .yawDeg = 15.0f, .requireStoryFlag = -1,
             .ambientLineVN = "Kiếm đạo vô hình, Ngũ Hành quy nhất — Hắc Diện Tôn Giả đang chờ ngươi ở Thạch Mạch Bạch Kim.",
-            .teachSkillName = "TCDK_CHAN_AM_KIEM_TRAN", .teachMinRealm = CULT_TONG_SU
+            .teachSkillName = NULL, .teachMinRealm = CULT_TONG_SU
         },
         {
             .npcId = NPC_DATAU, .nameVN = "Sứ Giả Dã Tẩu", .titleVN = "Giang Hồ Bách Hiểu Sinh",

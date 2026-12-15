@@ -223,7 +223,7 @@ static float ComputeQiGainMultiplier(void) {
 }
 
 static void EquipTamMaLoadout(int botId, int tier) {
-    static const struct { const char *name; int elem; } kPool[10] = {
+    static const struct { const char *name; int elem; } kPool[8] = {
         { "TTC_BE_CAN_CHUONG", 1 },
         { "TTC_DAN_CAN_CHUONG", 1 },
         { "BTBC_KHAI_SON_THACH_DAN", 3 },
@@ -231,17 +231,15 @@ static void EquipTamMaLoadout(int botId, int tier) {
         { "TTQP_PHA_LANG_QUYEN", 0 },
         { "TTQP_BANG_TRIEU_DAO_HAI", 0 },
         { "LHPT_XICH_DIEM_TRAC_CUOC", 2 },
-        { "LHPT_PHI_HOA_XUNG_CUOC", 2 },
-        { "TCDK_LUU_TINH_THU", 4 },
-        { "TCDK_TOAI_GIAP_TRAM", 4 }
+        { "LHPT_PHI_HOA_XUNG_CUOC", 2 }
     };
-    int start = (tier * 2) % 10;
+    int start = (tier * 2) % 8;
     int slotCount = (tier <= 0) ? 2 : (tier == 1 ? 3 : 5);
     for (int s = 0; s < AGENT_SKILL_SLOTS; s++) {
         Entity_SetEquippedSkill(botId, s, -1, 0);
     }
     for (int s = 0; s < slotCount && s < AGENT_STRIKE_SLOTS; s++) {
-        int pick = (start + s) % 10;
+        int pick = (start + s) % 8;
         int idx = Skill_GetIndexByName(kPool[pick].name);
         if (idx >= 0) Entity_SetEquippedSkill(botId, s, idx, kPool[pick].elem);
     }

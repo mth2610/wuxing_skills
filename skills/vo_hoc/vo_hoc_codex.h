@@ -17,14 +17,13 @@ typedef enum {
     VH_SET_NONE = 0,
     VH_SET_THUY_TRIEU_QUYEN_PHAP = 1, /* Bộ Thủy 7 chiêu (SWE) */
     VH_SET_BAN_THACH_BAT_CUC_QUYEN = 2, /* Bộ Thổ 7 chiêu (Bát Cực Quyền) */
-    VH_SET_THIEN_CANG_DOAN_KIM_KIEM = 3, /* Bộ Kim 7 chiêu (Thiên Cang Đoạn Kim Kiếm Pháp) */
-    VH_SET_LIET_HOA_PHAN_THIEN_CUOC = 4, /* Bộ Hỏa 7 chiêu (Liệt Hỏa Phần Thiên Cước) */
-    VH_SET_GIANG_LONG_THAP_BAT_CHUONG = 5, /* Bộ Hỏa 7 chiêu (Giáng Long Thập Bát Chưởng) */
-    VH_SET_TOI_TAM_CHUONG = 6,
-    VH_SET_NGU_DOC_THAN_CHUONG = 7,
-    VH_SET_XICH_DUONG_LUU_TINH_CHUONG = 8,
-    VH_SET_TUYET_VUC_KIEM_PHAP = 9,
-    VH_SET_THO_THIEN_CONG_PHU = 10, /* Bộ Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ) */
+    VH_SET_LIET_HOA_PHAN_THIEN_CUOC = 3, /* Bộ Hỏa 7 chiêu (Liệt Hỏa Phần Thiên Cước) */
+    VH_SET_GIANG_LONG_THAP_BAT_CHUONG = 4, /* Bộ Hỏa 7 chiêu (Giáng Long Thập Bát Chưởng) */
+    VH_SET_TOI_TAM_CHUONG = 5,
+    VH_SET_NGU_DOC_THAN_CHUONG = 6,
+    VH_SET_XICH_DUONG_LUU_TINH_CHUONG = 7,
+    VH_SET_TUYET_VUC_KIEM_PHAP = 8,
+    VH_SET_THO_THIEN_CONG_PHU = 9, /* Bộ Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ) */
     VH_SET_COUNT
 } VoHocSetId;
 

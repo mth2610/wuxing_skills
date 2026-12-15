@@ -1,4 +1,4 @@
-// vc_metal_magnetic_zone.inl — Tier-1 Ground-Layer Magnetic Domain (Canh Kim Kiếm Vực)
+// vc_metal_magnetic_zone.inl — Tier-1 Ground-Layer Magnetic Domain
 // Included once via metal/metal.inl -> visual_composer.c (after vc_metal_blades.inl)
 //
 // C11 Compliant:

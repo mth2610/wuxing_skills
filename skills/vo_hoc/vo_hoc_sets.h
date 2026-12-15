@@ -44,24 +44,6 @@ bool VoHoc_ApplyEarthMark(int casterId, int targetId, int stacks);
 bool VoHoc_OnBangSonConsume(int casterId, int targetId, int bangSonSkillIndex,
                             Vector3 impactPos, float *outMult);
 
-/* Thiên Cang Đoạn Kim Kiếm Pháp: adds `stacks` of Tử Kim Ấn (element 4, duration 4.5s).
- * - Tương Sinh (Thổ -> Kim): if target has Earth mark (3), consumes it for +1 Tử Kim Ấn
- *   and restores 5 Mana to caster.
- * - At 3 stacks (Cộng Hưởng Phá Khí): triggers Silence (0.85s) + Vulnerable (+15%, 2.0s),
- *   clears stacks, sets 3.0s Kháng Cộng Hưởng.
- * - Tiểu Thành (>= 4 pieces) — Kiếm Minh Dư Âm: on 3-stack trigger, propagates +1 Tử Kim Ấn
- *   to up to 2 nearby enemies (r=2.5m) and refunds 8 Mana to caster.
- * Returns true if Cộng Hưởng Phá Khí triggered. */
-bool VoHoc_ApplyMetalMark(int casterId, int targetId, int stacks);
-
-/* Nhất Kiếm Đoạn Thiên finisher hook: consumes all Tử Kim Ấn on target.
- * - Base: +10% damage multiplier per stack consumed (max +30%).
- * - Đại Thành (7/7 pieces) — Vạn Kiếm Quy Tông: if >= 3 stacks consumed, reduces
- *   Nhất Kiếm cooldown by 45% (10s ICD) and immediately resets Lưu Tinh Thứ cooldown.
- * Writes damage multiplier to *outMult if non-NULL; returns true if Đại Thành triggered. */
-bool VoHoc_OnNhatKiemConsume(int casterId, int targetId, int nhatKiemSkillIndex,
-                             int luuTinhSkillIndex, float *outMult);
-
 /* Liệt Hỏa Phần Thiên Cước: adds `stacks` of Hỏa Chước Ấn (element 2, duration 4.5s).
  * - Tương Sinh (Mộc -> Hỏa): consumes Wood mark, or reads Poison, for up to one
  *   Hỏa Chước Ấn plus Mana within 10% of the activating Fire skill's value.

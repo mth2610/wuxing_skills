@@ -63,7 +63,7 @@ static const char *kRealmSubtitles[] = {
     "Chương I · Thôn nhỏ vô danh, Linh Mạch gốc đào & Mộc Linh",
     "Chương IV · Miệng núi lửa, Cổng Tò Vò & Hỏa Cước / Giáng Long",
     "Chương II · Ốc đảo Hoàng Sa, Thạch Lâm & Bàn Thạch Bát Cực",
-    "Chương V · Kiếm Đình cổ phế, Thiên Cang Kiếm & Hắc Diện Tôn Giả",
+    "Chương V · Kiếm Đình cổ phế & Hắc Diện Tôn Giả",
     [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên",
     [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Chính Điện chữ Công, Cầu Bạch, Thái Miếu & Vĩnh Lăng",
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Núi Hàm Rồng · Sông Mã · Hai cửa hang & Bia Ma Nhai"
@@ -101,7 +101,6 @@ static const char *VoHocFilterShortLabel(int filterId) {
         case -1: return "Tất cả";
         case VH_SET_THUY_TRIEU_QUYEN_PHAP: return "Thủy";
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return "Thổ";
-        case VH_SET_THIEN_CANG_DOAN_KIM_KIEM: return "Kim";
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Hỏa";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long";
         case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm";
@@ -118,7 +117,6 @@ static Color VoHocFilterColor(int filterId) {
     switch (filterId) {
         case VH_SET_THUY_TRIEU_QUYEN_PHAP: return ELEMENT_COLOR_WATER;
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return ELEMENT_COLOR_EARTH;
-        case VH_SET_THIEN_CANG_DOAN_KIM_KIEM: return ELEMENT_COLOR_METAL;
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return ELEMENT_COLOR_FIRE;
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return WUXIA_GOLD;
         case VH_SET_TOI_TAM_CHUONG: return ELEMENT_COLOR_WOOD;

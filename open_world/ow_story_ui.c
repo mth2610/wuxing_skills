@@ -31,7 +31,7 @@ static const TravelRealmCard kTravelCards[5] = {
     { 2, "Xích Hỏa Sơn (Lý Sơn)", "Vọng Hỏa Đồn", "Hỏa", CULT_TIEN_THIEN,
       { 226, 92, 72, 255 }, "Miệng núi lửa, Cổng Tò Vò, Hỏa Cước & Giáng Long kỳ ngộ." },
     { 4, "Kim Tuyệt Cốc (Phú Quốc)", "Suối Tranh Kiếm Đình", "Kim", CULT_TONG_SU,
-      { 205, 218, 236, 255 }, "Kiếm đình cổ phế, Thiên Cang Kiếm Pháp và quyết chiến Hắc Diện Tôn Giả." }
+      { 205, 218, 236, 255 }, "Kiếm đình cổ phế và quyết chiến Hắc Diện Tôn Giả." }
 };
 
 bool OWStoryUI_IsBlockingInput(void) {

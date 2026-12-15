@@ -10,8 +10,6 @@ static double s_noHaiResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Tiểu Thành Tụ Thạch Thành Sơn (6s) & Đại Thành Bất Động Như Sơn (10s) */
 static double s_tuThachLastTime[MAX_AGENTS];
 static double s_batDongLastTime[MAX_AGENTS];
-/* Per-agent ICD for Đại Thành Vạn Kiếm Quy Tông (10s) */
-static double s_nhatKiemResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Tiểu Thành Dư Hỏa Phản Lực (6s) & Đại Thành Phần Thiên Liên Hoàn Cước (10s) */
 static double s_duHoaLastTime[MAX_AGENTS];
 static double s_phanThienResetLastTime[MAX_AGENTS];
@@ -160,75 +158,6 @@ bool VoHoc_OnBangSonConsume(int casterId, int targetId, int bangSonSkillIndex,
         Entity_ApplyAoEDamageFrom(casterId, impactPos, 2.2f, 8.0f, 2.5f);
         VFX_ComposeEarthCrackRadial(impactPos, 2.4f, NULL);
 return true;
-    }
-    return false;
-}
-
-bool VoHoc_ApplyMetalMark(int casterId, int targetId, int stacks) {
-    if (stacks <= 0) return false;
-    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_THIEN_CANG_DOAN_KIM_KIEM);
-
-    /* Tương Sinh: Thổ (3) -> Kim (4): if target has Earth mark, consume it for +1 Tử Kim Ấn & +5 Mana */
-    int bonus = 0;
-    if (Entity_GetMarkStacks(targetId, 3) > 0) {
-        Entity_ConsumeMarks(targetId, 3);
-        Entity_RestoreMana(casterId, 5.0f);
-        bonus = 1;
-    }
-
-    int total = Entity_AddMark(targetId, 4, stacks + bonus, 3, 4.5f);
-    if (total >= 3) {
-        Entity_ConsumeMarks(targetId, 4);
-        Entity_ApplySilence(targetId, 0.85f);
-        Entity_ApplyStatus(targetId, STATUS_VULNERABLE, 0.15f, 2.0f, casterId);
-        Entity_SetMarkImmune(targetId, 4, 3.0f);
-
-        const Agent *tgt = Entity_GetAgent(targetId);
-        if (tgt) {
-            Vector3 chest = { tgt->position.x, tgt->position.y + 1.05f, tgt->position.z };
-            VFX_ComposeDeflectFlash(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_METAL, 1.15f);
-        }
-
-        if (tier >= VO_HOC_TIER_MINOR_COUNT) {
-            /* Tiểu Thành: Kiếm Minh Dư Âm — +8 Mana and spread 1 Tử Kim Ấn to up to 2 enemies in 2.5m */
-            Entity_RestoreMana(casterId, 8.0f);
-            if (tgt) {
-                int nearby[12];
-                int cnt = Entity_GetNearbyTargets(tgt->position, 2.5f, nearby, 12);
-                int spread = 0;
-                for (int i = 0; i < cnt && spread < 2; i++) {
-                    int nid = nearby[i];
-                    if (nid == targetId || nid == casterId || !Entity_CanDamageTarget(casterId, nid)) continue;
-                    Entity_AddMark(nid, 4, 1, 3, 4.5f);
-                    spread++;
-                }
-            }
-        }
-        return true;
-    }
-    return false;
-}
-
-bool VoHoc_OnNhatKiemConsume(int casterId, int targetId, int nhatKiemSkillIndex,
-                             int luuTinhSkillIndex, float *outMult) {
-    int consumed = Entity_ConsumeMarks(targetId, 4);
-    if (consumed > 3) consumed = 3;
-    if (outMult) {
-        *outMult = 1.0f + 0.10f * (float)consumed;
-    }
-    if (consumed >= 3 && VoHoc_GetAgentSetTier(casterId, VH_SET_THIEN_CANG_DOAN_KIM_KIEM) >= VO_HOC_TIER_MAJOR_COUNT) {
-        if (casterId >= 0 && casterId < MAX_AGENTS) {
-            double now = GetTime();
-            if (s_nhatKiemResetLastTime[casterId] <= 0.0 || (now - s_nhatKiemResetLastTime[casterId]) >= 10.0) {
-                s_nhatKiemResetLastTime[casterId] = now;
-                float baseCd = Skill_GetCooldown(nhatKiemSkillIndex);
-                SkillManager_TriggerCooldown(nhatKiemSkillIndex, casterId, baseCd * 0.55f);
-                if (luuTinhSkillIndex >= 0) {
-                    SkillManager_TriggerCooldown(luuTinhSkillIndex, casterId, 0.0f);
-                }
-                return true;
-            }
-        }
     }
     return false;
 }

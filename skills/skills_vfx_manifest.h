@@ -107,48 +107,8 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "CleanseBurst", SKILL_VFX_CAT_COMPOSITION },
         { "StatusVFX", SKILL_VFX_CAT_COMPOSITION },
     }},
-    { "TCDK_THIEN_LA_KIEM_VONG", 3, {
-        { "VFX_Slash (Steel Wave)", SKILL_VFX_CAT_COMPOSITION },
-        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
-        { "WindGust", SKILL_VFX_CAT_MOTION },
-    }},
     { "METAL_BLADE_STORM", 1, {
         { "MetalBlades", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TCDK_CANH_KIM_KIEM_VUC", 1, {
-        { "MetalMagneticZone", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TCDK_NHAT_KIEM_DOAN_THIEN", 9, {
-        { "VFX_Slash (Steel Razor)", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Iaido Sever)", SKILL_VFX_CAT_COMPOSITION },
-        { "MetalIaidoCoil", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "ShockRing", SKILL_VFX_CAT_COMPOSITION },
-        { "Afterimage", SKILL_VFX_CAT_COMPOSITION },
-        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
-        { "Motion: BladeWake", SKILL_VFX_CAT_MOTION },
-        { "WindGust", SKILL_VFX_CAT_MOTION },
-    }},
-    { "TCDK_KIM_CANG_PHAN_CHAN", 3, {
-        { "MetalParryGuard", SKILL_VFX_CAT_COMPOSITION },
-        { "CleanseBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "DeflectFlash", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TCDK_CHAN_AM_KIEM_TRAN", 2, {
-        { "MetalResonanceArray", SKILL_VFX_CAT_COMPOSITION },
-        { "ShockRing", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TCDK_LUU_TINH_THU", 4, {
-        { "MetalLance", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
-        { "WindGust", SKILL_VFX_CAT_MOTION },
-    }},
-    { "TCDK_TOAI_GIAP_TRAM", 4, {
-        { "VFX_Slash (Steel Razor)", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "RibbonBurst", SKILL_VFX_CAT_TRAIL },
-        { "WindBlast", SKILL_VFX_CAT_MOTION },
     }},
     { "GALAXY_SPIRAL", 1, {
         { "GPU Particles", SKILL_VFX_CAT_PARTICLE },

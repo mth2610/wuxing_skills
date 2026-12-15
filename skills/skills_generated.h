@@ -13,14 +13,7 @@
 #include "skills/water/ttqp_no_hai_long_quyen_skill/ttqp_no_hai_long_quyen_skill.h"
 #include "skills/water/ttqp_trieu_tich_linh_tuyen_skill/ttqp_trieu_tich_linh_tuyen_skill.h"
 #include "skills/water/ttqp_thuy_kinh_quyen_thuan_skill/ttqp_thuy_kinh_quyen_thuan_skill.h"
-#include "skills/metal/tcdk_thien_la_kiem_vong_skill/tcdk_thien_la_kiem_vong_skill.h"
 #include "skills/metal/metal_blade_storm_skill/metal_blade_storm_skill.h"
-#include "skills/metal/tcdk_canh_kim_kiem_vuc_skill/tcdk_canh_kim_kiem_vuc_skill.h"
-#include "skills/metal/tcdk_nhat_kiem_doan_thien_skill/tcdk_nhat_kiem_doan_thien_skill.h"
-#include "skills/metal/tcdk_kim_cang_phan_chan_skill/tcdk_kim_cang_phan_chan_skill.h"
-#include "skills/metal/tcdk_chan_am_kiem_tran_skill/tcdk_chan_am_kiem_tran_skill.h"
-#include "skills/metal/tcdk_luu_tinh_thu_skill/tcdk_luu_tinh_thu_skill.h"
-#include "skills/metal/tcdk_toai_giap_tram_skill/tcdk_toai_giap_tram_skill.h"
 #include "skills/taiji/galaxy_spiral_skill/galaxy_spiral_skill.h"
 #include "skills/fire/lhpt_hoa_vu_hoi_phong_cuoc_skill/lhpt_hoa_vu_hoi_phong_cuoc_skill.h"
 #include "skills/fire/lhpt_phan_dia_tram_cuoc_skill/lhpt_phan_dia_tram_cuoc_skill.h"
@@ -92,14 +85,7 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("TTQP_NO_HAI_LONG_QUYEN", ELEMENT_COLOR_WATER, InitTtqpNoHaiLongQuyenSkill, CastTtqpNoHaiLongQuyenSkill, UpdateTtqpNoHaiLongQuyenSkill, DrawTtqpNoHaiLongQuyenSkill, UnloadTtqpNoHaiLongQuyenSkill);
     RegisterSkill("TTQP_TRIEU_TICH_LINH_TUYEN", ELEMENT_COLOR_WATER, InitTtqpTrieuTichLinhTuyenSkill, CastTtqpTrieuTichLinhTuyenSkill, UpdateTtqpTrieuTichLinhTuyenSkill, DrawTtqpTrieuTichLinhTuyenSkill, UnloadTtqpTrieuTichLinhTuyenSkill);
     RegisterSkill("TTQP_THUY_KINH_QUYEN_THUAN", ELEMENT_COLOR_WATER, InitTtqpThuyKinhQuyenThuanSkill, CastTtqpThuyKinhQuyenThuanSkill, UpdateTtqpThuyKinhQuyenThuanSkill, DrawTtqpThuyKinhQuyenThuanSkill, UnloadTtqpThuyKinhQuyenThuanSkill);
-    RegisterSkill("TCDK_THIEN_LA_KIEM_VONG", ELEMENT_COLOR_METAL, InitTcdkThienLaKiemVongSkill, CastTcdkThienLaKiemVongSkill, UpdateTcdkThienLaKiemVongSkill, DrawTcdkThienLaKiemVongSkill, UnloadTcdkThienLaKiemVongSkill);
     RegisterSkill("METAL_BLADE_STORM", ELEMENT_COLOR_METAL, InitMetalBladeStormSkill, CastMetalBladeStormSkill, UpdateMetalBladeStormSkill, DrawMetalBladeStormSkill, UnloadMetalBladeStormSkill);
-    RegisterSkill("TCDK_CANH_KIM_KIEM_VUC", ELEMENT_COLOR_METAL, InitTcdkCanhKimKiemVucSkill, CastTcdkCanhKimKiemVucSkill, UpdateTcdkCanhKimKiemVucSkill, DrawTcdkCanhKimKiemVucSkill, UnloadTcdkCanhKimKiemVucSkill);
-    RegisterSkill("TCDK_NHAT_KIEM_DOAN_THIEN", ELEMENT_COLOR_METAL, InitTcdkNhatKiemDoanThienSkill, CastTcdkNhatKiemDoanThienSkill, UpdateTcdkNhatKiemDoanThienSkill, DrawTcdkNhatKiemDoanThienSkill, UnloadTcdkNhatKiemDoanThienSkill);
-    RegisterSkill("TCDK_KIM_CANG_PHAN_CHAN", ELEMENT_COLOR_METAL, InitTcdkKimCangPhanChanSkill, CastTcdkKimCangPhanChanSkill, UpdateTcdkKimCangPhanChanSkill, DrawTcdkKimCangPhanChanSkill, UnloadTcdkKimCangPhanChanSkill);
-    RegisterSkill("TCDK_CHAN_AM_KIEM_TRAN", ELEMENT_COLOR_METAL, InitTcdkChanAmKiemTranSkill, CastTcdkChanAmKiemTranSkill, UpdateTcdkChanAmKiemTranSkill, DrawTcdkChanAmKiemTranSkill, UnloadTcdkChanAmKiemTranSkill);
-    RegisterSkill("TCDK_LUU_TINH_THU", ELEMENT_COLOR_METAL, InitTcdkLuuTinhThuSkill, CastTcdkLuuTinhThuSkill, UpdateTcdkLuuTinhThuSkill, DrawTcdkLuuTinhThuSkill, UnloadTcdkLuuTinhThuSkill);
-    RegisterSkill("TCDK_TOAI_GIAP_TRAM", ELEMENT_COLOR_METAL, InitTcdkToaiGiapTramSkill, CastTcdkToaiGiapTramSkill, UpdateTcdkToaiGiapTramSkill, DrawTcdkToaiGiapTramSkill, UnloadTcdkToaiGiapTramSkill);
     RegisterSkill("GALAXY_SPIRAL", ELEMENT_COLOR_TAIJI, InitGalaxySpiralSkill, CastGalaxySpiralSkill, UpdateGalaxySpiralSkill, DrawGalaxySpiralSkill, UnloadGalaxySpiralSkill);
     RegisterSkill("LHPT_HOA_VU_HOI_PHONG_CUOC", ELEMENT_COLOR_FIRE, InitLhptHoaVuHoiPhongCuocSkill, CastLhptHoaVuHoiPhongCuocSkill, UpdateLhptHoaVuHoiPhongCuocSkill, DrawLhptHoaVuHoiPhongCuocSkill, UnloadLhptHoaVuHoiPhongCuocSkill);
     RegisterSkill("LHPT_PHAN_DIA_TRAM_CUOC", ELEMENT_COLOR_FIRE, InitLhptPhanDiaTramCuocSkill, CastLhptPhanDiaTramCuocSkill, UpdateLhptPhanDiaTramCuocSkill, DrawLhptPhanDiaTramCuocSkill, UnloadLhptPhanDiaTramCuocSkill);

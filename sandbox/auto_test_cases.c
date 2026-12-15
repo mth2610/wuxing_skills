@@ -1760,12 +1760,6 @@ static AutoTestResult AutoTest_VoHocEntitiesExtStep(int frameInCase, char *outRe
   ok &= AutoTest_ExpectTrue(VoHoc_ApplyWaterMark(a, b, 1), "3rd mark triggers freeze", outReason, outReasonSize);
   ok &= AutoTest_ExpectTrue(Entity_IsFrozen(b), "target frozen on 3rd mark", outReason, outReasonSize);
 
-  /* 3 Tử Kim Ấn triggers Cộng Hưởng Phá Khí (Silence + Vulnerable) */
-  ok &= AutoTest_ExpectTrue(!VoHoc_ApplyMetalMark(a, b, 2), "2 metal marks no silence yet", outReason, outReasonSize);
-  ok &= AutoTest_ExpectTrue(VoHoc_ApplyMetalMark(a, b, 1), "3rd metal mark triggers silence + vuln", outReason, outReasonSize);
-  ok &= AutoTest_ExpectTrue(Entity_IsSilenced(b) && Entity_HasStatus(b, STATUS_VULNERABLE),
-                            "target silenced and vulnerable on 3rd metal mark", outReason, outReasonSize);
-
   Entity_ApplyDamage(a, 1e9f, (Vector3){ 0 });
   Entity_ApplyDamage(b, 1e9f, (Vector3){ 0 });
   return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;

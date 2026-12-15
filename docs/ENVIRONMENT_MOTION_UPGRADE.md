@@ -223,10 +223,9 @@ To make all P0–P4 MotionField, Volumetric Fog Carving/Advection/Emission, Time
   - **Wind Sweep** pushes a curved front along the supplied horizontal direction.
   - **Rising Burst** lifts a flaring wake above the supplied origin.
   - Set `WUXING_MARTIAL_ENV_PRESET` to `ground-wave`, `wind-sweep`, or `rising-burst` for captures. Numeric selectors follow the new order from 0 to 2. Scale, force, repeat interval, tint, and mist are configurable. Mist carving is available for Ground Wave and Wind Sweep.
-- **4 Flagship Gameplay Skills Wired to `MotionRecipe_*`:**
+- **3 Flagship Gameplay Skills Wired to `MotionRecipe_*`:**
   - `skills/fire/gltbc_khang_long_huu_hoi_skill/gltbc_khang_long_huu_hoi_skill.c`: `MotionRecipe_ConeBlast` on launch + `MotionRecipe_ThermalPlume` (glowing smoke + `SCORCH`) on impact.
   - `skills/earth/btbc_dia_liet_chan_ba_skill/btbc_dia_liet_chan_ba_skill.c`: `MotionRecipe_GroundWave` (terrain-following wave + fog carver + `WET` zone).
-  - `skills/metal/tcdk_nhat_kiem_doan_thien_skill/tcdk_nhat_kiem_doan_thien_skill.c`: `MotionRecipe_BladeWake` along dash path (wake + fog corridor).
   - `skills/water/ice_crystal_lance_skill/ice_crystal_lance_skill.c`: `MotionRecipe_ColdDowndraft` at target (cold mist + timed `FROST` grass zone).
 - Run `scripts/render_vfx_matrix.sh "MARTIAL ENV BURST" 12 24 36` for the attack, release, and dissipation phases.
 

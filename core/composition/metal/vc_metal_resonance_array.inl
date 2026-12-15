@@ -1,4 +1,4 @@
-// vc_metal_resonance_array.inl — Tier-3 Acoustic Resonance Sword Array (Chấn Âm Kiếm Trận)
+// vc_metal_resonance_array.inl — Tier-3 Acoustic Resonance Sword Array
 // Included once via metal/metal.inl -> visual_composer.c (after vc_metal_blades.inl)
 //
 // 3-Phase Kinematics (C9 + C10 compliant):

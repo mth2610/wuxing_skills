@@ -2812,7 +2812,7 @@ int  VFX_Slash_BeginWeaponRibbon(VFX_SlashPreset preset, float duration, float s
 void VFX_Slash_FeedWeaponSample(int handle, Vector3 worldBase, Vector3 worldTip);
 void VFX_Slash_EndWeaponRibbon(int handle);
 
-// ── Metal Element: Thiên Cang Đoạn Kim Kiếm Pháp VFX Primitives ──────────────
+// ── Metal Element: VFX Primitives ─────────────────────────────────────────────
 // Legacy slash wrappers delegate to VFX_Slash_Spawn with Steel/Iaido presets.
 int  VFX_MetalSlash_Spawn(Vector3 origin, Vector3 dir, Vector3 planeNormal,
                           float radius, float arcDeg, float duration,

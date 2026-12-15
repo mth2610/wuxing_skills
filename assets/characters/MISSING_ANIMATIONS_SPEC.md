@@ -1,6 +1,6 @@
 # Đặc Tả Kỹ Thuật & Mỹ Thuật Các Animation Cần Bổ Sung (`humanoid_anims.glb`)
 
-Tài liệu này mô tả chi tiết các animation còn thiếu để thay thế toàn bộ clip dùng tạm trong [player_anims.json](file:///Users/mth2610/Desktop/c_games/wuxing_skills/assets/characters/player_anims.json) và 21 chiêu Võ Học (`TCDK_*`, `TTQP_*`, `BTBC_*`), theo phong cách kiếm hiệp / võ hiệp (*Cửu Âm Chân Kinh*, *Where Winds Meet*).
+Tài liệu này mô tả chi tiết các animation còn thiếu để thay thế toàn bộ clip dùng tạm trong [player_anims.json](file:///Users/mth2610/Desktop/c_games/wuxing_skills/assets/characters/player_anims.json) và 14 chiêu Võ Học (`TTQP_*`, `BTBC_*`), theo phong cách kiếm hiệp / võ hiệp (*Cửu Âm Chân Kinh*, *Where Winds Meet*).
 
 ---
 
@@ -157,26 +157,26 @@ Tài liệu này mô tả chi tiết các animation còn thiếu để thay th�
 
 ## 4. Nhóm P2 — Chiêu Thức Đặc Trưng (Signature Võ Học)
 
-### 4.1. `iaido_sheath_hold` (`tcdk_nhat_kiem_doan_thien` — Pha tụ kình)
+### 4.1. `iaido_sheath_hold` (Iaido — Pha tụ kình)
 - **Loại & Thời lượng:** `Loop / Hold` — **0.60s (36 frames @60fps)**
 - **Thay thế cho:** `sheath_sword_1` (hiện đang cất kiếm ra sau lưng)
 - **Tư thế:** Chân trái bước trước hơi khuỵu; tay trái giữ vỏ kiếm tưởng tượng ngang hông trái; tay phải đặt lên chuôi kiếm hơi kéo hé lưỡi kiếm ~5 cm, đầu hơi cúi, ánh mắt khóa chặt mục tiêu.
 
-### 4.2. `iaido_draw_slash` (`tcdk_nhat_kiem_doan_thien` — Pha bạt kiếm)
+### 4.2. `iaido_draw_slash` (Iaido — Pha bạt kiếm)
 - **Loại & Thời lượng:** `One-Shot` — **0.45s (27 frames @60fps)** | **Hit-Apex:** **0.08s (frame 5)**
 - **Keyframes:**
   - **0–6f (Apex @5f):** Từ tư thế `iaido_sheath_hold`, xoay bật hông rút kiếm chém ngang cực nhanh từ trái sang phải (1 đường thẳng sắc lẹm), đồng bộ `VFX_MetalSeverLine_Spawn`.
   - **6–18f:** Dừng kiếm chếch sang phải, thân giữ thăng bằng thấp.
   - **18–27f:** Vẩy nhẹ giọt sương/kiếm khí trên lưỡi kiếm rồi thu về thế thủ.
 
-### 4.3. `sword_finger_command` (`tcdk_chan_am_kiem_tran` — Ngự kiếm)
+### 4.3. `sword_finger_command` (Ngự kiếm)
 - **Loại & Thời lượng:** `One-Shot` — **0.50s (30 frames @60fps)** | **Peak:** **0.18s (frame 11)**
 - **Keyframes:**
   - **0–8f:** Tay phải cầm kiếm dựng dọc bên sườn; tay trái kết Kiếm Quyết thu về trước ngực.
   - **8–18f (Peak @11f):** Đưa thẳng cánh tay trái chỉ Kiếm Quyết về phía trước (hoặc vạch vòng tròn chỉ huy phi kiếm hạ xuống trận pháp).
   - **18–30f:** Thu tay về hông.
 
-### 4.4. `sword_whirlwind_spin` (`tcdk_canh_kim_kiem_vuc`, `metal_blade_storm`)
+### 4.4. `sword_whirlwind_spin` (`metal_blade_storm`)
 - **Loại & Thời lượng:** `One-Shot` — **0.60s (36 frames @60fps)** | **Peak:** **0.18s (frame 11)**
 - **Keyframes:**
   - **0–6f:** Khuỵu gối lấy đà, mở kiếm sang trái.
@@ -234,7 +234,6 @@ Tài liệu này mô tả chi tiết các animation còn thiếu để thay th�
 | Basic Beat 4 (Finisher) | `wuxia_sword_finisher_4` | `0.22s` | Frame `13` |
 | Active Parry Deflect | `sword_parry_deflect` | `0.00s–0.22s` | Frame `4–12` |
 | Thiết Sơn Kháo | `baji_shoulder_ram` | `0.15s` | Frame `9` |
-| Nhất Kiếm Đoạn Thiên | `iaido_draw_slash` | `0.08s` | Frame `5` |
 
 ---
 

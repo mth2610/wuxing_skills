@@ -450,8 +450,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetNpcId = NPC_KIEM_LAO,
         .targetPoiBit = -1, .targetCount = 1,
         .rewardGold = 320, .rewardQi = 200u,
-        .rewardSkill1 = "TCDK_LUU_TINH_THU",
-        .rewardSkill2 = "TCDK_NHAT_KIEM_DOAN_THIEN",
         .rewardTamPhapId = TP_CANH_KIM_DOAN_COT,
         .rewardLoreId = 11, .rewardStoryFlag = -1,
         .dialogueCount = 2,
@@ -463,7 +461,7 @@ static const StoryQuestDef kStoryQuests[] = {
             },
             {
                 .speakerName = "Kiếm Lão Độc Cô", .speakerTitle = "Kiếm Đình Ẩn Lão",
-                .text = "Nhận lấy [Thiên Cang Đoạn Kim Kiếm Pháp] và [Canh Kim Đoạn Cốt Kinh]. Phía trước Thạch Mạch Bạch Kim chính là Hắc Diện Tôn Giả — hãy chấm dứt ân oán ba mươi năm!",
+                .text = "Nhận lấy [Canh Kim Đoạn Cốt Kinh]. Phía trước Thạch Mạch Bạch Kim chính là Hắc Diện Tôn Giả — hãy chấm dứt ân oán ba mươi năm!",
                 .choiceCount = 0, .setStoryFlag = -1
             }
         }
@@ -479,7 +477,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetPosBase = { 132.0f, 0.0f, 92.0f },
         .bossVariant = 0, // BOSS_HAC_DIEN_TON_GIA
         .rewardGold = 1000, .rewardQi = 600u,
-        .rewardScrollSet = VH_SET_THIEN_CANG_DOAN_KIM_KIEM,
         .rewardTamPhapId = TP_THAI_CUC_HON_NGUYEN,
         .rewardLoreId = -1, .rewardStoryFlag = SFLAG_ACT5_COMPLETED,
         .dialogueCount = 0
@@ -551,8 +548,6 @@ const char *OWStoryData_GetSkillSourceHint(const char *skillName) {
             return "Kỳ ngộ Lý Sơn: Cái Bang Du Hiệp & Cổ Bi Cổng Tò Vò";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG:
             return "Kỳ ngộ Lý Sơn: Cổ Bi Dung Nham (Khuyến nghị Tông Sư)";
-        case VH_SET_THIEN_CANG_DOAN_KIM_KIEM:
-            return "Chương V (Phú Quốc): Kiếm Lão Độc Cô & Cổ Bi Kiếm Đình";
         default:
             return "Ngộ Đạo tại Cổ Bi Ngũ Hành hoặc đổi Tàn Quyển";
     }

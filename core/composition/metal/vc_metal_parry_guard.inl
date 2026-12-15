@@ -1,4 +1,4 @@
-// vc_metal_parry_guard.inl — Tier-1 Elastic Sword-Qi Parry Guard (Kim Cang Phản Chấn)
+// vc_metal_parry_guard.inl — Tier-1 Elastic Sword-Qi Parry Guard
 // Included once via metal/metal.inl -> visual_composer.c (after vc_metal_blades.inl)
 //
 // Torso-layer (y ~ 1.05m), semi-transparent (alpha <= 0.35), zero permanent bloom.
