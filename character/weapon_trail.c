@@ -489,6 +489,7 @@ void WeaponTrail_Draw(const WeaponTrail *trail) {
         VFX_SlashConfig cfg = VFX_Slash_DefaultConfig((VFX_SlashPreset)activePreset);
         cfg.shape = VFX_SLASH_SHAPE_WEAPON_RIBBON;
         cfg.glow *= gScale;
+        if (cfg.shaderMode == 0 && cfg.airEdge < 0.72f) cfg.airEdge = 0.72f * gScale;
         if (VFX_Slash_DrawRibbonImmediate(&cfg, bases, tips, uCoords, alphas, n))
             return;
     }

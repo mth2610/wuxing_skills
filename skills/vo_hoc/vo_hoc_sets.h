@@ -107,6 +107,19 @@ bool VoHoc_ApplyFrostMark(int casterId, int targetId, int stacks);
 float VoHoc_OnThienSuongConsume(int casterId, int targetId, int thienSuongSkillIndex,
                                 int soTuyetSkillIndex, float *outMult);
 
+/* Lăng Phong Kiếm Pháp (Hệ Kim): adds `stacks` of Kiếm Ngân (element 4, duration 4.5s / 6.0s Tiểu Thành).
+ * - Tương Sinh (Thổ -> Kim): if target has Earth mark (3), consumes it for +1 Kiếm Ngân & +15% Haste.
+ * - At 3 stacks (Đoạn Cân): triggers 6.0 HP Bleed over 3.0s, clears stacks, sets 3.0s immunity,
+ *   and spawns crisp steel clash sparks.
+ * - Tiểu Thành (>= 4 pieces) — Ngự Kiếm Lăng Phong: restores 8 Mana & +20% Haste for 2.0s (6s ICD). */
+bool VoHoc_ApplySteelMark(int casterId, int targetId, int stacks);
+
+/* Nhất Kiếm Quang Hàn finisher hook: consumes all Kiếm Ngân on target.
+ * - Base: +12% damage multiplier per stack consumed (max +36%).
+ * - Đại Thành (7/7 pieces) — Quang Hàn Cửu Châu: if >= 3 stacks consumed, adds +10 execution
+ *   damage and cuts Nhất Kiếm Quang Hàn cooldown by 40% (10s ICD). */
+float VoHoc_OnQuangHanConsume(int casterId, int targetId, int quangHanSkillIndex, float *outMult);
+
 #ifdef __cplusplus
 }
 #endif

@@ -2763,6 +2763,7 @@ typedef enum {
     VFX_SLASH_PRESET_CRACKED_MAGMA,     // 10. Địa Liệt (Basalt Crust + Lava Veins)
     VFX_SLASH_PRESET_JADE_WIND,         // 11. Phong Nhẫn (Silky Emerald Wind)
     VFX_SLASH_PRESET_GLACIAL_INK,       // 12. Hàn Mặc (Abyssal Ink-Indigo + Glacial Rim)
+    VFX_SLASH_PRESET_FORGED_STEEL,      // 13. Hàn Thiết (Tempered Gunmetal + Platinum-Gold Rim)
     VFX_SLASH_PRESET_COUNT
 } VFX_SlashPreset;
 
@@ -2832,6 +2833,8 @@ void VFX_MetalLance_Kill(int handle);
 int  VFX_MetalCrescentWave_Spawn(Vector3 origin, Vector3 dir, float rollDeg,
                                  float range, float coneDeg, float duration, float scale);
 int  VFX_MetalSeverLine_Spawn(Vector3 startPos, Vector3 endPos, float duration, float scale);
+int  VFX_SteelGlint_Spawn(Vector3 pos, Vector3 dir, float scale, float duration);
+int  VFX_MetalIaidoCoil_Spawn(Vector3 pos, Vector3 dir, float range, float duration);
 void VFX_MetalIaidoCoil_Draw(Vector3 pos, Vector3 dir, float progress, float range, Camera3D cam);
 void VC_MetalSlash_Update(float dt);
 void VC_MetalSlash_Draw3D(Camera3D cam);

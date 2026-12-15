@@ -24,6 +24,7 @@ typedef enum {
     VH_SET_XICH_DUONG_LUU_TINH_CHUONG = 7,
     VH_SET_TUYET_VUC_KIEM_PHAP = 8,
     VH_SET_THO_THIEN_CONG_PHU = 9, /* Bộ Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ) */
+    VH_SET_LANG_PHONG_KIEM_PHAP = 10, /* Bộ Kim 7 chiêu (Lăng Phong Kiếm Pháp — Khinh Công) */
     VH_SET_COUNT
 } VoHocSetId;
 
@@ -88,6 +89,7 @@ typedef enum {
     VH_FX_VENOM_MARK,
     VH_FX_SOLAR_MARK,
     VH_FX_FROST_MARK,
+    VH_FX_STEEL_MARK,
     VH_FX_COUNT
 } VoHocFx;
 

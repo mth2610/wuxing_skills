@@ -74,6 +74,13 @@
 #include "skills/earth/ttcp_lien_hoan_tho_quyen_skill/ttcp_lien_hoan_tho_quyen_skill.h"
 #include "skills/earth/ttcp_phong_tran_bo_skill/ttcp_phong_tran_bo_skill.h"
 #include "skills/earth/ttcp_thu_tan_bai_dau_skill/ttcp_thu_tan_bai_dau_skill.h"
+#include "skills/metal/lfkp_diep_anh_lien_thich_skill/lfkp_diep_anh_lien_thich_skill.h"
+#include "skills/metal/lfkp_ngu_phong_bo_skill/lfkp_ngu_phong_bo_skill.h"
+#include "skills/metal/lfkp_nhat_kiem_quang_han_skill/lfkp_nhat_kiem_quang_han_skill.h"
+#include "skills/metal/lfkp_ta_phong_phan_kiem_skill/lfkp_ta_phong_phan_kiem_skill.h"
+#include "skills/metal/lfkp_thap_bo_sat_nhan_skill/lfkp_thap_bo_sat_nhan_skill.h"
+#include "skills/metal/lfkp_toai_khong_kiem_khi_skill/lfkp_toai_khong_kiem_khi_skill.h"
+#include "skills/metal/lfkp_truy_phong_thich_skill/lfkp_truy_phong_thich_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -146,6 +153,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("TTCP_LIEN_HOAN_THO_QUYEN", ELEMENT_COLOR_EARTH, InitTtcpLienHoanThoQuyenSkill, CastTtcpLienHoanThoQuyenSkill, UpdateTtcpLienHoanThoQuyenSkill, DrawTtcpLienHoanThoQuyenSkill, UnloadTtcpLienHoanThoQuyenSkill);
     RegisterSkill("TTCP_PHONG_TRAN_BO", ELEMENT_COLOR_EARTH, InitTtcpPhongTranBoSkill, CastTtcpPhongTranBoSkill, UpdateTtcpPhongTranBoSkill, DrawTtcpPhongTranBoSkill, UnloadTtcpPhongTranBoSkill);
     RegisterSkill("TTCP_THU_TAN_BAI_DAU", ELEMENT_COLOR_EARTH, InitTtcpThuTanBaiDauSkill, CastTtcpThuTanBaiDauSkill, UpdateTtcpThuTanBaiDauSkill, DrawTtcpThuTanBaiDauSkill, UnloadTtcpThuTanBaiDauSkill);
+    RegisterSkill("LFKP_DIEP_ANH_LIEN_THICH", ELEMENT_COLOR_METAL, InitLfkpDiepAnhLienThichSkill, CastLfkpDiepAnhLienThichSkill, UpdateLfkpDiepAnhLienThichSkill, DrawLfkpDiepAnhLienThichSkill, UnloadLfkpDiepAnhLienThichSkill);
+    RegisterSkill("LFKP_NGU_PHONG_BO", ELEMENT_COLOR_METAL, InitLfkpNguPhongBoSkill, CastLfkpNguPhongBoSkill, UpdateLfkpNguPhongBoSkill, DrawLfkpNguPhongBoSkill, UnloadLfkpNguPhongBoSkill);
+    RegisterSkill("LFKP_NHAT_KIEM_QUANG_HAN", ELEMENT_COLOR_METAL, InitLfkpNhatKiemQuangHanSkill, CastLfkpNhatKiemQuangHanSkill, UpdateLfkpNhatKiemQuangHanSkill, DrawLfkpNhatKiemQuangHanSkill, UnloadLfkpNhatKiemQuangHanSkill);
+    RegisterSkill("LFKP_TA_PHONG_PHAN_KIEM", ELEMENT_COLOR_METAL, InitLfkpTaPhongPhanKiemSkill, CastLfkpTaPhongPhanKiemSkill, UpdateLfkpTaPhongPhanKiemSkill, DrawLfkpTaPhongPhanKiemSkill, UnloadLfkpTaPhongPhanKiemSkill);
+    RegisterSkill("LFKP_THAP_BO_SAT_NHAN", ELEMENT_COLOR_METAL, InitLfkpThapBoSatNhanSkill, CastLfkpThapBoSatNhanSkill, UpdateLfkpThapBoSatNhanSkill, DrawLfkpThapBoSatNhanSkill, UnloadLfkpThapBoSatNhanSkill);
+    RegisterSkill("LFKP_TOAI_KHONG_KIEM_KHI", ELEMENT_COLOR_METAL, InitLfkpToaiKhongKiemKhiSkill, CastLfkpToaiKhongKiemKhiSkill, UpdateLfkpToaiKhongKiemKhiSkill, DrawLfkpToaiKhongKiemKhiSkill, UnloadLfkpToaiKhongKiemKhiSkill);
+    RegisterSkill("LFKP_TRUY_PHONG_THICH", ELEMENT_COLOR_METAL, InitLfkpTruyPhongThichSkill, CastLfkpTruyPhongThichSkill, UpdateLfkpTruyPhongThichSkill, DrawLfkpTruyPhongThichSkill, UnloadLfkpTruyPhongThichSkill);
 }
 
 #endif // SKILLS_GENERATED_H

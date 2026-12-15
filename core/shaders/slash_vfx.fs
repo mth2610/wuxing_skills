@@ -147,6 +147,12 @@ void main()
             float crust = smoothstep(0.30, 0.64, texG) * ribbonMask;
             bodyCol = u_edgeColor;
             bodyA   = clamp(crust * 1.15, 0.0, 0.92);
+        } else if (mode == 10) {
+            // Forged Steel (Hàn Thiết Ngân Mang): deep Damascus gunmetal ink core
+            // along the blade fuller so the cut holds strong darken% on bright daylight.
+            float steelBody = smoothstep(0.26, 0.60, texR) * smoothstep(0.15, 0.48, vUv.y) * ribbonMask;
+            bodyCol = u_coreColor;
+            bodyA   = clamp(steelBody * 1.48, 0.0, 0.96);
         } else {
             float carrier = clamp(texR * 0.85 + sharpEdge * 0.45, 0.0, 1.0) * ribbonMask;
             bodyCol = u_edgeColor * 0.50;
@@ -195,6 +201,18 @@ void main()
             vec3 lavaCol = mix(u_midColor, u_coreColor, lava);
             emCol = lavaCol * lava * (1.8 + u_glow * 1.35);
             emA   = clamp(lava * 1.3, 0.0, 1.0);
+        } else if (mode == 10) {
+            // Forged Steel (Hàn Thiết Ngân Mang): preserve dark gunmetal core in the fuller
+            // (suppress emission where darkCore is opaque) and concentrate platinum-silver
+            // + pale champagne-gold ONLY along the calligraphy rims and razor cutting wire.
+            float darkCore   = smoothstep(0.32, 0.62, texR) * smoothstep(0.18, 0.52, vUv.y);
+            float rimHalo    = clamp(smoothstep(0.12, 0.46, texR) - darkCore * 0.92, 0.0, 1.0) * ribbonMask;
+            float razorWire  = smoothstep(0.74, 0.88, vUv.y) * smoothstep(0.99, 0.87, vUv.y) * ribbonMask;
+            vec3 silverCol   = u_midColor * rimHalo * (1.45 + u_glow * 0.95);
+            vec3 goldCol     = u_edgeColor * razorWire * (1.90 + u_glow * 1.15);
+            vec3 whiteTip    = vec3(1.0, 0.99, 0.95) * pow(razorWire, 2.0) * 1.25;
+            emCol = silverCol + goldCol + whiteTip;
+            emA   = clamp(max(rimHalo * 1.15, razorWire * 1.35), 0.0, 1.0);
         } else {
             float intensity = clamp(texR * 0.95 + sharpEdge * 0.68, 0.0, 1.0) * ribbonMask;
             vec3 gradCol = mix(u_edgeColor, u_midColor, smoothstep(0.10, 0.52, intensity));

@@ -91,7 +91,8 @@ static const char *s_vfxSlashPresetLabels[VFX_SLASH_PRESET_COUNT] = {
     "9. Sacred Runes (Thanh An)",
     "10. Cracked Magma (Dia Liet)",
     "11. Jade Wind (Phong Nhan)",
-    "12. Glacial Ink (Han Mac)"
+    "12. Glacial Ink (Han Mac)",
+    "13. Forged Steel (Han Thiet)"
 };
 
 static const char *s_vfxSlashFormLabels[6] = {
@@ -471,8 +472,9 @@ VFX_SlashConfig *VFX_Slash_GetThrustLiveConfig(void)
 {
     if (!s_vfxThrustLiveInit) {
         s_vfxThrustLiveCfg = VFX_Slash_DefaultConfig(VFX_SLASH_PRESET_AIR_MACH);
-        s_vfxThrustLiveCfg.shape = VFX_SLASH_SHAPE_THRUST;
-        s_vfxThrustLiveCfg.width = 0.45f;
+        s_vfxThrustLiveCfg.shape   = VFX_SLASH_SHAPE_THRUST;
+        s_vfxThrustLiveCfg.width   = 0.45f;
+        s_vfxThrustLiveCfg.airEdge = 0.35f;
         s_vfxThrustLiveInit = true;
     }
     return &s_vfxThrustLiveCfg;
@@ -767,6 +769,24 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.duration    = 0.62f;
             break;
 
+        case VFX_SLASH_PRESET_FORGED_STEEL:
+            /* Exquisite Wuxia Metal swordsmanship (Hàn Thiết Ngân Mang):
+             * Bold gunmetal calligraphy body + burnished platinum-silver rim +
+             * incandescent pale champagne-gold cutting wire + whisper of refraction. */
+            c.texId       = VFX_SLASH_TEX_SUMIE_BRUSH;
+            c.shaderMode  = 10;
+            c.coreColor   = (Color){  12,  16,  26, 255 };
+            c.midColor    = (Color){ 205, 224, 245, 255 };
+            c.edgeColor   = (Color){ 255, 240, 188, 255 };
+            c.texScale    = 1.22f;
+            c.texContrast = 1.25f;
+            c.glow        = 1.65f;
+            c.airEdge     = 0.24f;
+            c.distortion  = 0.00f;
+            c.chromatic   = 0.00f;
+            c.duration    = 0.44f;
+            break;
+
         default:
             break;
     }
@@ -905,6 +925,7 @@ int VFX_Slash_SpawnThrust(VFX_SlashPreset preset, Vector3 origin, Vector3 dir,
     cfg.width    = (radius > 0.01f) ? (radius / 0.24f) : 0.45f;
     cfg.duration = (duration > 0.05f) ? duration : 0.28f;
     cfg.scale    = (scale > 0.05f) ? scale : 1.0f;
+    if (preset == VFX_SLASH_PRESET_AIR_MACH && cfg.airEdge < 0.35f) cfg.airEdge = 0.35f;
     return VFX_Slash_Spawn(&cfg);
 }
 
@@ -1036,6 +1057,7 @@ static bool VFXSlash_BeginPass(int pass, const VFX_SlashConfig *cfg, float t01,
     if (s_slLocDistortion   >= 0) SetShaderValue(s_slashShader, s_slLocDistortion,   &cfg->distortion,  SHADER_UNIFORM_FLOAT);
     if (s_slLocChromatic    >= 0) SetShaderValue(s_slashShader, s_slLocChromatic,    &cfg->chromatic,   SHADER_UNIFORM_FLOAT);
     float fullCrescentF = (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE ||
+                           cfg->shape == VFX_SLASH_SHAPE_THRUST ||
                            cfg->shape == VFX_SLASH_SHAPE_WEAPON_RIBBON) ? 1.0f : 0.0f;
     if (s_slLocFullCrescent >= 0) SetShaderValue(s_slashShader, s_slLocFullCrescent, &fullCrescentF,    SHADER_UNIFORM_FLOAT);
     if (s_slLocHasScene    >= 0) SetShaderValue(s_slashShader, s_slLocHasScene,    &hasScene,         SHADER_UNIFORM_INT);
@@ -1202,15 +1224,22 @@ static void VFXSlash_DrawThrust(const VC_SlashInst *inst, Camera3D cam, bool ref
     Vector3 right = Vector3Normalize(Vector3CrossProduct(upRef, fwd));
     Vector3 up    = Vector3CrossProduct(fwd, right);
 
-    float length   = ((cfg->range > 0.3f) ? cfg->range : 3.4f) * cfg->scale;
-    float maxHalfW = fmaxf(0.10f, cfg->width * 0.24f) * cfg->scale;
-    Vector3 startPt = cfg->origin;
+    float length    = ((cfg->range > 0.3f) ? cfg->range : 3.4f) * cfg->scale;
+    // Ultra-sleek razor needle thickness (default width=0.45 -> ~0.10m half-width core, never a chunky paddle)
+    float coreHalfW = fmaxf(0.045f, cfg->width * 0.22f) * cfg->scale;
+
+    // Fast explosive piercing lunge over first 20% of lifetime, then sleek forward slip
+    float punchT    = Clamp(t01 / 0.20f, 0.0f, 1.0f);
+    float punch     = 1.0f - powf(1.0f - punchT, 3.0f);
+    float curLen    = length * (0.25f + 0.75f * punch);
+    float slide     = length * 0.16f * t01;
+    Vector3 startPt = Vector3Add(cfg->origin, Vector3Scale(fwd, slide));
 
     Texture2D tex = VFXSlash_GetTexture(cfg->texId);
     int pStart = refractionOnly ? 2 : 0;
     int pEnd   = refractionOnly ? 3 : 2;
 
-    const int SEG_Z = 24;
+    const int SEG_Z = 20;
 
     for (int pass = pStart; pass < pEnd; pass++) {
         VFXRenderScope scope;
@@ -1219,7 +1248,7 @@ static void VFXSlash_DrawThrust(const VC_SlashInst *inst, Camera3D cam, bool ref
         rlBegin(RL_TRIANGLES);
         rlColor4ub(255, 255, 255, 255);
 
-        // Pure straight piercing spear-blade (2 orthogonal crossed planes — sharp from any camera angle)
+        // 1. Razor-slender central piercing needle (2 orthogonal crossed planes, hot spine at center, soft feathered outer edge)
         for (int fin = 0; fin < 2; fin++) {
             Vector3 finAxis = (fin == 0) ? right : up;
             Vector3 finNorm = (fin == 0) ? up    : right;
@@ -1229,34 +1258,86 @@ static void VFXSlash_DrawThrust(const VC_SlashInst *inst, Camera3D cam, bool ref
                 float u0 = (float)iz / (float)SEG_Z;
                 float u1 = (float)(iz + 1) / (float)SEG_Z;
 
-                // Crisp spearhead silhouette: slender trailing wake -> piercing shoulder at u=0.72 -> needle point at u=1.0
-                float prof0 = (u0 < 0.72f)
-                    ? (0.28f + 0.72f * (u0 / 0.72f)) * Slash_Smoothstep(0.0f, 0.16f, u0)
-                    : powf(Clamp((1.0f - u0) / 0.28f, 0.0f, 1.0f), 0.70f);
-                float prof1 = (u1 < 0.72f)
-                    ? (0.28f + 0.72f * (u1 / 0.72f)) * Slash_Smoothstep(0.0f, 0.16f, u1)
-                    : powf(Clamp((1.0f - u1) / 0.28f, 0.0f, 1.0f), 0.70f);
+                // Sleek needle profile: thin whip tail -> crisp piercing shoulder at u=0.76 -> needle tip at u=1.0
+                float prof0 = (u0 < 0.76f)
+                    ? (0.15f + 0.85f * powf(u0 / 0.76f, 0.65f)) * Slash_Smoothstep(0.0f, 0.18f, u0)
+                    : powf(Clamp((1.0f - u0) / 0.24f, 0.0f, 1.0f), 0.78f);
+                float prof1 = (u1 < 0.76f)
+                    ? (0.15f + 0.85f * powf(u1 / 0.76f, 0.65f)) * Slash_Smoothstep(0.0f, 0.18f, u1)
+                    : powf(Clamp((1.0f - u1) / 0.24f, 0.0f, 1.0f), 0.78f);
                 if (iz == SEG_Z - 1) prof1 = 0.0f;
 
-                float w0 = maxHalfW * prof0;
-                float w1 = maxHalfW * prof1;
+                float w0 = coreHalfW * prof0;
+                float w1 = coreHalfW * prof1;
 
-                Vector3 c0 = Vector3Add(startPt, Vector3Scale(fwd, u0 * length));
-                Vector3 c1 = Vector3Add(startPt, Vector3Scale(fwd, u1 * length));
+                Vector3 c0 = Vector3Add(startPt, Vector3Scale(fwd, u0 * curLen));
+                Vector3 c1 = Vector3Add(startPt, Vector3Scale(fwd, u1 * curLen));
 
                 for (int side = -1; side <= 1; side += 2) {
                     Vector3 e0 = Vector3Add(c0, Vector3Scale(finAxis, (float)side * w0));
                     Vector3 e1 = Vector3Add(c1, Vector3Scale(finAxis, (float)side * w1));
 
-                    // Spine at v=0.85 (white-hot razor core), outer edge at v=0.04 (feathered elemental edge)
-                    rlTexCoord2f(u0, 0.85f); rlVertex3f(c0.x, c0.y, c0.z);
-                    rlTexCoord2f(u1, 0.85f); rlVertex3f(c1.x, c1.y, c1.z);
-                    rlTexCoord2f(u0, 0.04f); rlVertex3f(e0.x, e0.y, e0.z);
+                    // Hot blazing spine strictly at the center axis (v=0.86), feathered smoothly to zero at outer edge (v=0.02)
+                    rlTexCoord2f(u0, 0.86f); rlVertex3f(c0.x, c0.y, c0.z);
+                    rlTexCoord2f(u1, 0.86f); rlVertex3f(c1.x, c1.y, c1.z);
+                    rlTexCoord2f(u0, 0.02f); rlVertex3f(e0.x, e0.y, e0.z);
 
-                    rlTexCoord2f(u1, 0.85f); rlVertex3f(c1.x, c1.y, c1.z);
-                    rlTexCoord2f(u1, 0.04f); rlVertex3f(e1.x, e1.y, e1.z);
-                    rlTexCoord2f(u0, 0.04f); rlVertex3f(e0.x, e0.y, e0.z);
+                    rlTexCoord2f(u1, 0.86f); rlVertex3f(c1.x, c1.y, c1.z);
+                    rlTexCoord2f(u1, 0.02f); rlVertex3f(e1.x, e1.y, e1.z);
+                    rlTexCoord2f(u0, 0.02f); rlVertex3f(e0.x, e0.y, e0.z);
                 }
+            }
+        }
+
+        // 2. Four delicate flanking air-shear speed-lines (offset fine piercing needles conveying supersonic velocity)
+        static const float kAng[4]   = { 0.45f, 2.05f, 3.60f, 5.15f };
+        static const float kRad[4]   = { 1.55f, 1.95f, 1.65f, 2.15f };
+        static const float kStart[4] = { 0.08f, 0.18f, 0.12f, 0.24f };
+        static const float kEnd[4]   = { 0.88f, 0.94f, 0.84f, 0.96f };
+        const int SEG_S = 10;
+
+        for (int s = 0; s < 4; s++) {
+            float ca = cosf(kAng[s]), sa = sinf(kAng[s]);
+            Vector3 radDir  = Vector3Add(Vector3Scale(right, ca), Vector3Scale(up, sa));
+            Vector3 tanDir  = Vector3Add(Vector3Scale(right, -sa), Vector3Scale(up, ca));
+            float   offR    = coreHalfW * kRad[s] * (0.90f + 0.35f * t01);
+            float   lineW   = coreHalfW * 0.34f;
+            float   zStart  = curLen * kStart[s];
+            float   zSpan   = curLen * (kEnd[s] - kStart[s]);
+
+            rlNormal3f(radDir.x, radDir.y, radDir.z);
+            for (int iz = 0; iz < SEG_S; iz++) {
+                float u0 = (float)iz / (float)SEG_S;
+                float u1 = (float)(iz + 1) / (float)SEG_S;
+                float env0 = powf(sinf(Clamp(u0, 0.0f, 1.0f) * PI), 0.70f);
+                float env1 = powf(sinf(Clamp(u1, 0.0f, 1.0f) * PI), 0.70f);
+                // Taper radially inward toward tip so the speed-lines converge gracefully toward the spear point
+                float r0 = offR * (1.0f - 0.58f * u0);
+                float r1 = offR * (1.0f - 0.58f * u1);
+
+                Vector3 p0 = Vector3Add(Vector3Add(startPt, Vector3Scale(fwd, zStart + u0 * zSpan)), Vector3Scale(radDir, r0));
+                Vector3 p1 = Vector3Add(Vector3Add(startPt, Vector3Scale(fwd, zStart + u1 * zSpan)), Vector3Scale(radDir, r1));
+                Vector3 a0 = Vector3Add(p0, Vector3Scale(tanDir,  lineW * env0));
+                Vector3 b0 = Vector3Add(p0, Vector3Scale(tanDir, -lineW * env0));
+                Vector3 a1 = Vector3Add(p1, Vector3Scale(tanDir,  lineW * env1));
+                Vector3 b1 = Vector3Add(p1, Vector3Scale(tanDir, -lineW * env1));
+
+                rlColor4ub(255, 255, 255, 215);
+                rlTexCoord2f(u0, 0.84f); rlVertex3f(p0.x, p0.y, p0.z);
+                rlTexCoord2f(u1, 0.84f); rlVertex3f(p1.x, p1.y, p1.z);
+                rlTexCoord2f(u0, 0.04f); rlVertex3f(a0.x, a0.y, a0.z);
+
+                rlTexCoord2f(u1, 0.84f); rlVertex3f(p1.x, p1.y, p1.z);
+                rlTexCoord2f(u1, 0.04f); rlVertex3f(a1.x, a1.y, a1.z);
+                rlTexCoord2f(u0, 0.04f); rlVertex3f(a0.x, a0.y, a0.z);
+
+                rlTexCoord2f(u0, 0.84f); rlVertex3f(p0.x, p0.y, p0.z);
+                rlTexCoord2f(u0, 0.04f); rlVertex3f(b0.x, b0.y, b0.z);
+                rlTexCoord2f(u1, 0.84f); rlVertex3f(p1.x, p1.y, p1.z);
+
+                rlTexCoord2f(u1, 0.84f); rlVertex3f(p1.x, p1.y, p1.z);
+                rlTexCoord2f(u0, 0.04f); rlVertex3f(b0.x, b0.y, b0.z);
+                rlTexCoord2f(u1, 0.04f); rlVertex3f(b1.x, b1.y, b1.z);
             }
         }
 

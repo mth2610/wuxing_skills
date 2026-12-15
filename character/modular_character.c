@@ -1370,7 +1370,7 @@ void ModularInstance_SetWeaponTrailElement(ModularInstance *inst, int element)
         VFX_SLASH_PRESET_JADE_WIND,      // Wood
         VFX_SLASH_PRESET_FLAME_PLASMA,   // Fire
         VFX_SLASH_PRESET_CRACKED_MAGMA,  // Earth
-        VFX_SLASH_PRESET_AIR_MACH,       // Metal
+        VFX_SLASH_PRESET_AIR_MACH,       // Metal (Vô Ảnh)
         VFX_SLASH_PRESET_SUMIE_INK       // Taiji
     };
     int idx = (element >= 0 && element < 6) ? element : 4;

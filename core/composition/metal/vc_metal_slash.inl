@@ -8,6 +8,35 @@
 #endif
 
 #define VC_METAL_LANCE_MAX 16
+#define VC_STEEL_GLINT_MAX 24
+#define VC_IAIDO_COIL_MAX  8
+
+typedef struct {
+    bool    active;
+    int     id;
+    Vector3 pos;
+    Vector3 dir;
+    float   range;
+    float   elapsed;
+    float   duration;
+} VC_IaidoCoilInst;
+
+static VC_IaidoCoilInst s_iaidoCoils[VC_IAIDO_COIL_MAX];
+static int              s_iaidoCoilNextId = 1;
+
+typedef struct {
+    bool    active;
+    int     id;
+    Vector3 pos;
+    Vector3 dir;
+    float   elapsed;
+    float   duration;
+    float   scale;
+    float   seed;
+} VC_SteelGlintInst;
+
+static VC_SteelGlintInst s_steelGlints[VC_STEEL_GLINT_MAX];
+static int               s_steelGlintNextId = 1;
 
 typedef struct {
     bool    active;
@@ -78,10 +107,49 @@ int VFX_MetalSeverLine_Spawn(Vector3 startPos, Vector3 endPos, float duration, f
     cfg.shape    = VFX_SLASH_SHAPE_SEVER_LINE;
     cfg.origin   = startPos;
     cfg.endPos   = endPos;
-    cfg.duration = (duration > 0.05f) ? duration : 0.38f;
+    cfg.duration = (duration > 0.05f) ? duration : 0.34f;
     cfg.scale    = (scale > 0.1f) ? scale : 1.0f;
-    cfg.airEdge  = 0.75f;
+    cfg.airEdge  = 0.40f;
     return VFX_Slash_Spawn(&cfg);
+}
+
+int VFX_SteelGlint_Spawn(Vector3 pos, Vector3 dir, float scale, float duration)
+{
+    int slot = -1;
+    for (int i = 0; i < VC_STEEL_GLINT_MAX; i++) {
+        if (!s_steelGlints[i].active) { slot = i; break; }
+    }
+    if (slot < 0) slot = 0;
+
+    VC_SteelGlintInst *g = &s_steelGlints[slot];
+    g->active   = true;
+    g->id       = s_steelGlintNextId++;
+    g->pos      = pos;
+    g->dir      = (Vector3LengthSqr(dir) > 1e-5f) ? Vector3Normalize(dir) : (Vector3){ 1.0f, 0.0f, 0.0f };
+    g->elapsed  = 0.0f;
+    g->duration = (duration > 0.05f) ? duration : 0.22f;
+    g->scale    = (scale > 0.1f) ? scale : 1.0f;
+    g->seed     = (float)(g->id * 37 % 100) * 0.0628f;
+    return g->id;
+}
+
+int VFX_MetalIaidoCoil_Spawn(Vector3 pos, Vector3 dir, float range, float duration)
+{
+    int slot = -1;
+    for (int i = 0; i < VC_IAIDO_COIL_MAX; i++) {
+        if (!s_iaidoCoils[i].active) { slot = i; break; }
+    }
+    if (slot < 0) slot = 0;
+
+    VC_IaidoCoilInst *ic = &s_iaidoCoils[slot];
+    ic->active   = true;
+    ic->id       = s_iaidoCoilNextId++;
+    ic->pos      = pos;
+    ic->dir      = (Vector3LengthSqr(dir) > 1e-5f) ? Vector3Normalize(dir) : (Vector3){ 0.0f, 0.0f, 1.0f };
+    ic->range    = (range > 0.5f) ? range : 3.6f;
+    ic->elapsed  = 0.0f;
+    ic->duration = (duration > 0.05f) ? duration : 0.26f;
+    return ic->id;
 }
 
 int VFX_MetalLance_Spawn(Vector3 pos, Vector3 dir, float scale, float duration)
@@ -158,6 +226,20 @@ void VC_MetalSlash_Update(float dt)
             inst->active = false;
         }
     }
+    for (int i = 0; i < VC_STEEL_GLINT_MAX; i++) {
+        if (!s_steelGlints[i].active) continue;
+        s_steelGlints[i].elapsed += dt;
+        if (s_steelGlints[i].elapsed >= s_steelGlints[i].duration) {
+            s_steelGlints[i].active = false;
+        }
+    }
+    for (int i = 0; i < VC_IAIDO_COIL_MAX; i++) {
+        if (!s_iaidoCoils[i].active) continue;
+        s_iaidoCoils[i].elapsed += dt;
+        if (s_iaidoCoils[i].elapsed >= s_iaidoCoils[i].duration) {
+            s_iaidoCoils[i].active = false;
+        }
+    }
 }
 
 void VFX_MetalIaidoCoil_Draw(Vector3 pos, Vector3 dir, float progress, float range, Camera3D cam)
@@ -195,8 +277,8 @@ void VFX_MetalIaidoCoil_Draw(Vector3 pos, Vector3 dir, float progress, float ran
     Vector3 hiltPos = Vector3Add(pos, Vector3Add(Vector3Scale(rgt, -0.18f), (Vector3){ 0.0f, 0.78f, 0.0f }));
     float starRad   = 0.14f + 0.12f * progress;
     float streakLen = 0.45f + 1.15f * powf(progress, 2.0f);
-    VFX_DrawOpticalStarburstStreak(hiltPos, (Color){ 255, 255, 255, 255 }, (Color){ 205, 232, 255, 255 },
-                                   starRad, streakLen, 0.024f, 0.65f + 0.55f * progress, cam);
+    VFX_DrawOpticalStarburstStreak(hiltPos, (Color){ 255, 248, 224, 255 }, (Color){ 214, 228, 245, 255 },
+                                   starRad, streakLen, 0.022f, 0.70f + 0.60f * progress, cam);
 }
 
 void VC_MetalSlash_Draw3D(Camera3D cam)
@@ -234,6 +316,143 @@ void VC_MetalSlash_Draw3D(Camera3D cam)
             if (s_bladeLocBaseColor >= 0) SetShaderValue(s_bladeShader, s_bladeLocBaseColor, goldBase, SHADER_UNIFORM_VEC4);
             if (s_bladeLocRimColor >= 0)  SetShaderValue(s_bladeShader, s_bladeLocRimColor,  goldRim,  SHADER_UNIFORM_VEC4);
             DrawMesh(s_subGold.mesh, s_bladeDrawMat, xf);
+        }
+    }
+
+    // Pooled Iaido aiming seams + hilt starburst glints
+    for (int i = 0; i < VC_IAIDO_COIL_MAX; i++) {
+        const VC_IaidoCoilInst *ic = &s_iaidoCoils[i];
+        if (!ic->active || ic->duration <= 1e-4f) continue;
+        float t01 = Clamp(ic->elapsed / ic->duration, 0.0f, 0.999f);
+        VFX_MetalIaidoCoil_Draw(ic->pos, ic->dir, t01, ic->range, cam);
+    }
+
+    // Refined Wuxia Steel Glint (Kiếm Mang): crisp bounded 3D crossed-diamond blade
+    // flash + ultra-thin tangent spark hairlines (zero screen-spanning laser lines or fuzzy orbs).
+    for (int i = 0; i < VC_STEEL_GLINT_MAX; i++) {
+        const VC_SteelGlintInst *g = &s_steelGlints[i];
+        if (!g->active || g->duration <= 1e-4f) continue;
+
+        float t01 = Clamp(g->elapsed / g->duration, 0.0f, 1.0f);
+        float flash = (t01 < 0.16f) ? (t01 / 0.16f) : powf(Clamp(1.0f - (t01 - 0.16f) / 0.84f, 0.0f, 1.0f), 1.60f);
+        if (flash <= 0.01f) continue;
+
+        float sc = g->scale;
+        Vector3 fwd = g->dir;
+        Vector3 upRef = (fabsf(fwd.y) < 0.90f) ? (Vector3){ 0.0f, 1.0f, 0.0f } : (Vector3){ 1.0f, 0.0f, 0.0f };
+        Vector3 rgt = Vector3Normalize(Vector3CrossProduct(upRef, fwd));
+        Vector3 up  = Vector3CrossProduct(fwd, rgt);
+        Vector3 toCam = Vector3Normalize(Vector3Subtract(cam.position, g->pos));
+        Vector3 camRgt = Vector3CrossProduct((Vector3){ 0.0f, 1.0f, 0.0f }, toCam);
+        if (Vector3LengthSqr(camRgt) < 1e-5f) camRgt = rgt;
+        else camRgt = Vector3Normalize(camRgt);
+        Vector3 camUp = Vector3CrossProduct(toCam, camRgt);
+
+        // Dual-pass: Pass 0 = crisp dark gunmetal contrast backing; Pass 1 = blazing platinum-gold diamond flash
+        for (int pass = 0; pass < 2; pass++) {
+            VFXRenderScope scope = VFXRender_BeginDraw(
+                (pass == 0) ? VFX_RENDER_PASS_BODY : VFX_RENDER_PASS_EMISSION,
+                (pass == 0) ? VFX_SURFACE_ALPHA : VFX_SURFACE_PREMULTIPLIED,
+                false);
+            rlSetTexture(0);
+            rlDisableBackfaceCulling();
+            rlBegin(RL_TRIANGLES);
+
+            // 1. Bounded 4-point calligraphic diamond blade glint (main axis tilted 12 deg + crisp perpendicular star)
+            float mainLen = (0.38f + 0.42f * sinf(t01 * PI)) * sc;
+            float crossLen = mainLen * 0.42f;
+            float mainW = ((pass == 0) ? 0.036f : 0.018f) * sc * flash;
+            float crossW = ((pass == 0) ? 0.026f : 0.013f) * sc * flash;
+            Vector3 axA = Vector3Normalize(Vector3Add(Vector3Scale(camRgt, 0.96f), Vector3Scale(camUp, 0.28f)));
+            Vector3 axB = Vector3Normalize(Vector3Add(Vector3Scale(camRgt, -0.28f), Vector3Scale(camUp, 0.96f)));
+
+            Color cCenter, cTip;
+            if (pass == 0) {
+                unsigned char aB = (unsigned char)Clamp(flash * 210.0f, 0.0f, 255.0f);
+                cCenter = (Color){ 14, 18, 28, aB };
+                cTip    = (Color){ 14, 18, 28, 0 };
+            } else {
+                cCenter = VC_Premultiply((Color){ 255, 248, 220, 255 }, Clamp(flash * 1.25f, 0.0f, 1.0f));
+                cTip    = (Color){ 0, 0, 0, 0 };
+            }
+
+            // Two crossed razor-tapered 4-triangle diamonds
+            for (int arm = 0; arm < 2; arm++) {
+                Vector3 uAx = (arm == 0) ? axA : axB;
+                Vector3 vAx = (arm == 0) ? axB : axA;
+                float len   = (arm == 0) ? mainLen : crossLen;
+                float wid   = (arm == 0) ? mainW   : crossW;
+
+                Vector3 pPos = Vector3Add(g->pos, Vector3Scale(uAx,  len));
+                Vector3 pNeg = Vector3Add(g->pos, Vector3Scale(uAx, -len));
+                Vector3 wPos = Vector3Add(g->pos, Vector3Scale(vAx,  wid));
+                Vector3 wNeg = Vector3Add(g->pos, Vector3Scale(vAx, -wid));
+
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(g->pos.x, g->pos.y, g->pos.z);
+                rlColor4ub(cTip.r,    cTip.g,    cTip.b,    cTip.a);    rlVertex3f(pPos.x,   pPos.y,   pPos.z);
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(wPos.x,   wPos.y,   wPos.z);
+
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(g->pos.x, g->pos.y, g->pos.z);
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(wNeg.x,   wNeg.y,   wNeg.z);
+                rlColor4ub(cTip.r,    cTip.g,    cTip.b,    cTip.a);    rlVertex3f(pPos.x,   pPos.y,   pPos.z);
+
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(g->pos.x, g->pos.y, g->pos.z);
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(wPos.x,   wPos.y,   wPos.z);
+                rlColor4ub(cTip.r,    cTip.g,    cTip.b,    cTip.a);    rlVertex3f(pNeg.x,   pNeg.y,   pNeg.z);
+
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(g->pos.x, g->pos.y, g->pos.z);
+                rlColor4ub(cTip.r,    cTip.g,    cTip.b,    cTip.a);    rlVertex3f(pNeg.x,   pNeg.y,   pNeg.z);
+                rlColor4ub(cCenter.r, cCenter.g, cCenter.b, cCenter.a); rlVertex3f(wNeg.x,   wNeg.y,   wNeg.z);
+            }
+
+            // 2. Crisp needle spark hairlines shooting along the cut tangent
+            static const float kAng[5]   = { 0.0f, 0.34f, -0.34f, 0.68f, -0.68f };
+            static const float kPitch[5] = { 0.18f, -0.14f, 0.24f, 0.08f, -0.22f };
+            static const float kSpd[5]   = { 1.15f, 0.92f, 0.88f, 0.72f, 0.76f };
+
+            for (int k = 0; k < 5; k++) {
+                float a = kAng[k] + sinf(g->seed + (float)k * 1.7f) * 0.12f;
+                float p = kPitch[k] + cosf(g->seed + (float)k * 2.3f) * 0.08f;
+                Vector3 sd = Vector3Normalize(
+                    Vector3Add(Vector3Add(Vector3Scale(fwd, cosf(a)), Vector3Scale(rgt, sinf(a))),
+                               Vector3Scale(up, p)));
+                Vector3 perp = Vector3CrossProduct(sd, toCam);
+                if (Vector3LengthSqr(perp) < 1e-5f) perp = up;
+                else perp = Vector3Normalize(perp);
+
+                float travel = (0.12f + 1.05f * kSpd[k] * powf(t01, 0.55f)) * sc;
+                float segLen = (0.34f * kSpd[k] * (1.0f - 0.55f * t01)) * sc;
+                float halfW  = ((pass == 0) ? 0.014f : 0.007f) * sc * flash;
+
+                Vector3 head = Vector3Add(g->pos, Vector3Scale(sd, travel));
+                Vector3 tail = Vector3Add(g->pos, Vector3Scale(sd, fmaxf(0.0f, travel - segLen)));
+                Vector3 mid  = Vector3Lerp(tail, head, 0.65f);
+                Vector3 lPt  = Vector3Subtract(mid, Vector3Scale(perp, halfW));
+                Vector3 rPt  = Vector3Add(mid,      Vector3Scale(perp, halfW));
+
+                Color cHead, cTail;
+                if (pass == 0) {
+                    unsigned char aBody = (unsigned char)Clamp(flash * 195.0f, 0.0f, 255.0f);
+                    cHead = (Color){ 16, 20, 30, aBody };
+                    cTail = (Color){ 16, 20, 30, 0 };
+                } else {
+                    cHead = VC_Premultiply((k == 0) ? (Color){ 255, 246, 210, 255 } : (Color){ 216, 232, 248, 255 },
+                                           Clamp(flash * 1.15f, 0.0f, 1.0f));
+                    cTail = (Color){ 0, 0, 0, 0 };
+                }
+
+                rlColor4ub(cTail.r, cTail.g, cTail.b, cTail.a); rlVertex3f(tail.x, tail.y, tail.z);
+                rlColor4ub(cHead.r, cHead.g, cHead.b, cHead.a); rlVertex3f(lPt.x,  lPt.y,  lPt.z);
+                rlColor4ub(cHead.r, cHead.g, cHead.b, cHead.a); rlVertex3f(rPt.x,  rPt.y,  rPt.z);
+
+                rlColor4ub(cHead.r, cHead.g, cHead.b, cHead.a); rlVertex3f(lPt.x,  lPt.y,  lPt.z);
+                rlColor4ub(cHead.r, cHead.g, cHead.b, cHead.a); rlVertex3f(head.x, head.y, head.z);
+                rlColor4ub(cHead.r, cHead.g, cHead.b, cHead.a); rlVertex3f(rPt.x,  rPt.y,  rPt.z);
+            }
+
+            rlEnd();
+            rlEnableBackfaceCulling();
+            VFXRender_EndDraw(&scope);
         }
     }
 }

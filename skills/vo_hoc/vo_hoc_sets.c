@@ -22,6 +22,9 @@ static double s_luuTinhResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Tuyết Vực Kiếm Pháp Tiểu Thành (6s) & Đại Thành (10s) */
 static double s_suongHanLastTime[MAX_AGENTS];
 static double s_toaiTuyetResetLastTime[MAX_AGENTS];
+/* Per-agent ICD for Lăng Phong Kiếm Pháp Tiểu Thành (6s) & Đại Thành (10s) */
+static double s_langPhongLastTime[MAX_AGENTS];
+static double s_quangHanResetLastTime[MAX_AGENTS];
 
 int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId) {
     const Agent *a = Entity_GetAgent(agentId);
@@ -422,6 +425,73 @@ float VoHoc_OnThienSuongConsume(int casterId, int targetId, int thienSuongSkillI
                 if (soTuyetSkillIndex >= 0) {
                     SkillManager_TriggerCooldown(soTuyetSkillIndex, casterId, 0.0f);
                 }
+            }
+        }
+    }
+    return bonusDmg;
+}
+
+bool VoHoc_ApplySteelMark(int casterId, int targetId, int stacks) {
+    if (stacks <= 0) return false;
+    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_LANG_PHONG_KIEM_PHAP);
+    float duration = (tier >= VO_HOC_TIER_MINOR_COUNT) ? 6.0f : 4.5f;
+
+    /* Tương Sinh: Thổ (3) -> Kim (4): consume Earth mark for +1 Kiếm Ngân & +15% Haste */
+    int bonus = 0;
+    if (Entity_GetMarkStacks(targetId, 3) > 0) {
+        Entity_ConsumeMarks(targetId, 3);
+        Entity_AddModifier(casterId, 1.15f, 1.5f);
+        bonus = 1;
+    }
+
+    int total = Entity_AddMark(targetId, 4, stacks + bonus, 3, duration);
+    if (total >= 3) {
+        Entity_ConsumeMarks(targetId, 4);
+        Entity_ApplyStatus(targetId, STATUS_BLEED, 2.0f, 3.0f, casterId); /* 6.0 HP Bleed */
+        Entity_SetMarkImmune(targetId, 4, 3.0f);
+
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            Vector3 fp = { tgt->position.x, tgt->position.y + 1.0f, tgt->position.z };
+            VFX_SteelGlint_Spawn(fp, (Vector3){ 0.8f, 0.3f, 0.5f }, 1.15f, 0.24f);
+            VFX_NeedleBurst_Spawn(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, 1.05f, 0.22f, VFX_NEEDLE_TAIJI_MONO);
+        }
+
+        if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_langPhongLastTime[casterId] <= 0.0 || (now - s_langPhongLastTime[casterId]) >= 6.0) {
+                s_langPhongLastTime[casterId] = now;
+                Entity_RestoreMana(casterId, 8.0f);
+                Entity_AddModifier(casterId, 1.20f, 2.0f);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+float VoHoc_OnQuangHanConsume(int casterId, int targetId, int quangHanSkillIndex, float *outMult) {
+    int consumed = Entity_ConsumeMarks(targetId, 4);
+    if (consumed > 3) consumed = 3;
+    if (outMult) {
+        *outMult = 1.0f + 0.12f * (float)consumed;
+    }
+    float bonusDmg = 0.0f;
+    if (consumed >= 3 &&
+        VoHoc_GetAgentSetTier(casterId, VH_SET_LANG_PHONG_KIEM_PHAP) >= VO_HOC_TIER_MAJOR_COUNT) {
+        bonusDmg = 10.0f;
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            Vector3 fp = { tgt->position.x, tgt->position.y + 1.05f, tgt->position.z };
+            VFX_SteelGlint_Spawn(fp, (Vector3){ 1.0f, 0.2f, 0.0f }, 1.55f, 0.28f);
+            VFX_NeedleBurst_Spawn(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, 1.45f, 0.26f, VFX_NEEDLE_TAIJI_MONO);
+        }
+        if (casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_quangHanResetLastTime[casterId] <= 0.0 || (now - s_quangHanResetLastTime[casterId]) >= 10.0) {
+                s_quangHanResetLastTime[casterId] = now;
+                float baseCd = Skill_GetCooldown(quangHanSkillIndex);
+                SkillManager_TriggerCooldown(quangHanSkillIndex, casterId, baseCd * 0.60f);
             }
         }
     }

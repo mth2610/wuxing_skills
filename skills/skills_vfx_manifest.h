@@ -353,6 +353,20 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "TTCP_THU_TAN_BAI_DAU", 0, {
     }},
+    { "LFKP_DIEP_ANH_LIEN_THICH", 0, {
+    }},
+    { "LFKP_NGU_PHONG_BO", 0, {
+    }},
+    { "LFKP_NHAT_KIEM_QUANG_HAN", 0, {
+    }},
+    { "LFKP_TA_PHONG_PHAN_KIEM", 0, {
+    }},
+    { "LFKP_THAP_BO_SAT_NHAN", 0, {
+    }},
+    { "LFKP_TOAI_KHONG_KIEM_KHI", 0, {
+    }},
+    { "LFKP_TRUY_PHONG_THICH", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {
