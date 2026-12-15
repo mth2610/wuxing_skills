@@ -1,0 +1,197 @@
+#ifndef MAP_ZONE_DATA_H
+#define MAP_ZONE_DATA_H
+
+#include "maps/toolkit/map_patch_vfs.h"
+#include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_village_kit.h"
+#include "maps/toolkit/map_world_stream.h"
+#include "raylib.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define MAP_ZONE_ID_CAP 48
+#define MAP_ZONE_MAX_MANIFEST_ZONES 32
+#define MAP_DATA_ZONE_MAX_WATERS 8
+
+typedef struct {
+    char  id[MAP_ZONE_ID_CAP];
+    float x, z;
+} MapZoneAnchorData;
+
+typedef enum {
+    MAP_STAMP_RECT = 0,
+    MAP_STAMP_CIRCLE = 1,
+} MapZoneStampKind;
+
+typedef struct {
+    char             id[MAP_ZONE_ID_CAP];
+    MapZoneStampKind kind;
+    float            x0, x1, z0, z1;
+    float            cx, cz, radius;
+    float            feather;
+    float            targetY;
+} MapZoneHeightStamp;
+
+typedef enum {
+    MAP_PROP_STONE_LANTERN = 0,
+    MAP_PROP_HOUSE,
+    MAP_PROP_PAVILION,
+    MAP_PROP_MARKET_STALL,
+    MAP_PROP_STONE_WELL,
+    MAP_PROP_WATER_JAR,
+    MAP_PROP_PAVING,
+    MAP_PROP_FOOTBRIDGE,
+    MAP_PROP_VILLAGE_GATE,
+    MAP_PROP_HAYSTACK,
+    MAP_PROP_BAMBOO_FENCE,
+    MAP_PROP_NGO_MON,
+    MAP_PROP_CHINH_DIEN,
+    MAP_PROP_THAI_MIEU,
+    MAP_PROP_VINH_LANG,
+    MAP_PROP_CITADEL_WALL,
+    MAP_PROP_ARCHED_BRIDGE,
+    MAP_PROP_CORRIDOR_HALL,
+    MAP_PROP_ANCIENT_WELL,
+} MapZonePropKind;
+
+typedef struct {
+    char            id[MAP_ZONE_ID_CAP];
+    MapZonePropKind kind;
+    float           x, y, z;
+    float           x2, z2;
+    float           yaw;
+    float           w, d, h;
+    bool            grounded;
+    int             roofStyle;
+    int             wallStyle;
+    int             pavingStyle;
+    int             bays;
+    bool            hasVeranda;
+    bool            hasLamp;
+    bool            flag;
+    uint32_t        seed;
+} MapZonePropData;
+
+typedef struct {
+    char  id[MAP_ZONE_ID_CAP];
+    float x, z, rx, rz, top;
+    bool  round;
+} MapZoneColliderData;
+
+typedef enum {
+    MAP_WATER_DATA_POND = 0,
+    MAP_WATER_DATA_PATCH = 1,
+} MapZoneWaterKind;
+
+typedef struct {
+    char             id[MAP_ZONE_ID_CAP];
+    MapZoneWaterKind kind;
+    float            x, y, z;
+    float            w, d;
+    float            bedY;
+    uint32_t         seed;
+} MapZoneWaterData;
+
+typedef struct {
+    char  id[MAP_ZONE_ID_CAP];
+    char  builder[MAP_ZONE_ID_CAP];
+    float minX, minZ, maxX, maxZ;
+    float loadRadius;
+    float unloadRadius;
+    float proxyRadius;
+    float patchStep;
+    bool  hasPatch;
+
+    MapZoneAnchorData   *anchors;
+    int                  anchorCount;
+    int                  anchorCap;
+
+    MapZoneHeightStamp  *stamps;
+    int                  stampCount;
+    int                  stampCap;
+
+    MapZonePropData     *props;
+    int                  propCount;
+    int                  propCap;
+
+    MapZoneColliderData *colliders;
+    int                  colliderCount;
+    int                  colliderCap;
+
+    MapZoneWaterData    *waters;
+    int                  waterCount;
+    int                  waterCap;
+} MapZoneData;
+
+typedef struct {
+    char id[MAP_ZONE_ID_CAP];
+    char file[160];
+    char builder[MAP_ZONE_ID_CAP];
+} MapManifestZoneEntry;
+
+typedef struct {
+    int                  schemaVersion;
+    char                 elevationAsset[160];
+    MapManifestZoneEntry zones[MAP_ZONE_MAX_MANIFEST_ZONES];
+    int                  zoneCount;
+} MapWorldManifest;
+
+// --- Manifest & Zone JSON Loading + Layered Patching ---
+
+void MapWorldManifest_Init(MapWorldManifest *manifest);
+bool MapWorldManifest_ApplyJson(MapWorldManifest *manifest, const char *jsonText);
+bool MapWorldManifest_LoadFromVFS(MapWorldManifest *manifest, const MapPatchVFS *vfs);
+
+void MapZoneData_Init(MapZoneData *data);
+void MapZoneData_Free(MapZoneData *data);
+bool MapZoneData_ApplyJson(MapZoneData *data, const char *jsonText);
+bool MapZoneData_LoadFromVFS(MapZoneData *data, const MapPatchVFS *vfs,
+                             const char *zoneId, const char *zoneRelPath);
+
+// --- Runtime Helpers (usable by both hybrid C zones and pure data zones) ---
+
+bool  MapZoneData_FindAnchor(const MapZoneData *data, const char *anchorId, Vector2 *outXZ);
+float MapZoneData_ApplyHeightStamps(const MapZoneData *data, float x, float z, float baseY);
+bool  MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z);
+void  MapZoneData_DrawProps(const MapZoneData *data,
+                            float (*sampleGroundY)(float x, float z, void *ctx), void *ctx);
+void  MapZoneData_AddColliders(const MapZoneData *data, MapSolidColliderSet *solids);
+
+// --- Generic Pure Data-Driven Zone Runner (Zero-Recompile Expansions) ---
+
+typedef struct {
+    const MapRegionTerrain *region;
+    MapRegionMeshBuilderFn  buildPatchMesh;
+    float (*sampleGroundY)(float x, float z, void *ctx);
+    void *groundCtx;
+    const MapSurfaceShader *staticShader;
+    const MapSurfaceShader *batchShader;
+    const int              *debugView;
+    const float            *timeSec;
+    uint64_t (*variantFn)(int groupIndex, void *ctx);
+    void      *variantCtx;
+    void     (*beforeBakeFn)(bool shadowPass, void *ctx);
+    void      *beforeBakeCtx;
+    void (*syncKitContext)(bool shadowPass, void *ctx);
+    void *syncKitCtx;
+} MapDataZoneHost;
+
+typedef struct {
+    MapZoneData         data;
+    MapDataZoneHost     host;
+    VillageScene        scene;
+    VillageSceneGroup   group;
+    MapRegionPatch      patch;
+    MapSolidCollider   *solidStorage;
+    MapSolidColliderSet solids;
+    MapWaterSurface     waters[MAP_DATA_ZONE_MAX_WATERS];
+    int                 waterCount;
+    bool                loaded;
+} MapDataZoneRuntime;
+
+bool MapDataZone_Register(MapDataZoneRuntime *rt, MapWorldStream *stream,
+                          const MapDataZoneHost *host);
+void MapDataZone_Destroy(MapDataZoneRuntime *rt);
+
+#endif // MAP_ZONE_DATA_H

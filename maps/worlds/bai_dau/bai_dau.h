@@ -58,6 +58,7 @@ void SetWaterInteractorLamKinhMap(Vector3 position, Vector3 velocity, float radi
 void AddWaterRippleLamKinhMap(Vector3 position, float radius, float intensity);
 
 Vector3 BaiDau_GetAnchor(BaiDauAnchor anchor);
+bool LamKinh_FindAnchorById(const char *anchorId, Vector3 *outPos);
 void BaiDau_SetStoryLighting(int phase);
 Color BaiDau_GetSkyColor(void);
 void BaiDau_SetInteriorFocus(Vector3 playerPosition);

@@ -2004,6 +2004,20 @@ typedef struct
     int tileCount;
 } MapRegionTerrain;
 
+typedef struct
+{
+    float minX, minZ, maxX, maxZ;
+    float step;
+    int cols, rows;
+    Model model;
+    Model proxyModel;
+    BoundingBox bounds;
+    bool ready;
+    bool proxyReady;
+} MapRegionPatch;
+
+typedef Model (*MapRegionMeshBuilderFn)(const float *xs, int cols, const float *zs, int rows, void *ctx);
+
 bool MapProp_LoadRegionElevation(MapRegionTerrain *region, const char *path,
                                  float minStep, float localMinX, float localMinZ,
                                  float localMaxX, float localMaxZ);
@@ -2016,11 +2030,28 @@ bool MapProp_SampleRegionSurface(const MapRegionTerrain *region,
 bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
                               float localMinX, float localMinZ, float localStep,
                               int localCols, int localRows, int tileCells,
-                              Model (*buildMeshFn)(const float *xs, int cols, const float *zs, int rows, void *ctx),
+                              MapRegionMeshBuilderFn buildMeshFn,
                               void *ctx);
 void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float maxDrawDistance,
                              Color tint, Shader shader, Texture2D diffuseOverride);
 void MapProp_UnloadRegionTerrain(MapRegionTerrain *region);
+
+// Multi-patch high-res terrain insets stitched onto DEM grid boundaries
+bool MapProp_InitRegionPatch(MapRegionPatch *patch, float minX, float minZ,
+                             float maxX, float maxZ, float step);
+bool MapProp_BuildRegionPatchMesh(MapRegionPatch *patch, bool isProxy, float proxyStep,
+                                  MapRegionMeshBuilderFn buildMeshFn, void *ctx);
+void MapProp_DrawRegionPatch(const MapRegionPatch *patch, Vector3 eye, float maxDrawDistance,
+                             Color tint, Shader shader, Texture2D diffuseOverride);
+bool MapProp_PointInsideRegionPatch(const MapRegionPatch *patch, float x, float z);
+bool MapProp_SampleRegionPatchSurface(const MapRegionPatch *patch,
+                                      float (*heightFn)(float x, float z, void *ctx), void *ctx,
+                                      float x, float z, Vector3 *outPosition, Vector3 *outNormal);
+float MapProp_SnapRegionPatchBorderHeight(const MapRegionTerrain *region, const MapRegionPatch *patch,
+                                          float x, float z,
+                                          float (*heightFn)(float x, float z, void *ctx), void *ctx);
+void MapProp_UnloadRegionPatchHighRes(MapRegionPatch *patch);
+void MapProp_UnloadRegionPatch(MapRegionPatch *patch);
 
 // Multi-phase lighting, atmosphere & PostFX controller (map_props_lighting.inl)
 typedef struct

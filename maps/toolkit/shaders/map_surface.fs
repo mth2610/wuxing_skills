@@ -277,31 +277,41 @@ void main()
     vec2 hillUV = p * 0.2;
     vec2 hillDx = dFdx(hillUV), hillDy = dFdy(hillUV);
     float hillsideHeight = 0.0;
+    float regionMicro = 0.0;
     if (regional > 0.0) {
-        vec3 hillside = MapSurfaceHillside(p, hillsideHeight);
+        vec3 hillside = MapSurfaceHillsideLod(p, footprint, hillsideHeight);
         float hillGrain = textureGrad(texture0, hillUV, hillDx, hillDy).a;
-        vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80);
+        float regFine = 1.0 - smoothstep(0.08, 0.35, footprint);
+        vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.16 * regFine);
         soil = mix(soil, farSoil, regional);
+        regionMicro = (0.009 * (hillGrain - 0.765) + 0.014 * speckle) * regFine;
     }
     float tracks = -0.032 * rut - 0.009 * road + 0.014 * shoulder
                  + (bed.x - 0.5) * 0.024 * loose;
     float furrows = 0.023 * furrow * field * (1.0 - masks.r);
     float relief = mix(tracks + furrows, hillsideHeight, regional);
-    float micro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded)
-                + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
+    float villageMicro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded)
+                       + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
+    float micro = mix(villageMicro, regionMicro, regional);
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
 #elif defined(MAP_SURFACE_WATER)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, fragColor.a * colDiffuse.a);
 #elif defined(MAP_SURFACE_REGION)
+    vec2 regP = surfaceWorld.xz;
     vec2 grainUV = fragUV * 1.08;
     vec2 grainDx = dFdx(grainUV), grainDy = dFdy(grainUV);
     vec2 grainWidth = abs(grainDx) + abs(grainDy);
     float detail = (1.0 - smoothstep(0.30, 1.40, max(grainWidth.x, grainWidth.y))) * 0.80;
     float grain = (detail > 0.001) ? textureGrad(texture0, grainUV, grainDx, grainDy).a : 0.765;
-    float pxSize = max(length(dFdx(surfaceWorld.xz)), length(dFdy(surfaceWorld.xz)));
+    float pxSize = max(length(dFdx(regP)), length(dFdy(regP)));
+    float regFine = 1.0 - smoothstep(0.08, 0.35, pxSize);
+    float regCover = (regFine > 0.001) ? (fbm2(regP * 0.13) - 0.5) : 0.0;
+    float regSpeckle = (regFine > 0.001) ? (vnoise(regP * 3.4) - 0.5) : 0.0;
     float relief;
-    vec3 hillside = MapSurfaceHillsideLod(surfaceWorld.xz, pxSize, relief);
-    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside * (1.0 + (grain - 0.765) * detail), 1.0);
+    vec3 hillside = MapSurfaceHillsideLod(regP, pxSize, relief);
+    float regMicro = (0.009 * (grain - 0.765) + 0.014 * regSpeckle) * regFine;
+    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside *
+                      (1.0 + (grain - 0.765) * detail + regCover * 0.16 * regFine), 1.0);
 #elif defined(MAP_SURFACE_TREE)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
     vec2 barkDx = dFdx(fragUV), barkDy = dFdy(fragUV);
@@ -353,7 +363,7 @@ void main()
 #if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
-    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.42);
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);

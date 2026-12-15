@@ -1,0 +1,27 @@
+{
+  "id": "bai_dau",
+  "builder": "bai_dau",
+  "minX": -145.0,
+  "minZ": -117.5,
+  "maxX": 145.0,
+  "maxZ": 117.5,
+  "loadRadius": 530.0,
+  "unloadRadius": 650.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "BAI_DAU_CAKE", "x": 53.0, "z": 20.0 },
+    { "id": "BAI_DAU_DINH", "x": 17.0, "z": -18.0 },
+    { "id": "BAI_DAU_TRAINING", "x": 20.0, "z": -8.0 },
+    { "id": "BAI_DAU_WORKSHOP_PORCH", "x": -7.0, "z": -34.0 },
+    { "id": "BAI_DAU_STREAM", "x": -27.0, "z": -47.0 },
+    { "id": "BAI_DAU_GUAVA", "x": -51.0, "z": -75.0 },
+    { "id": "BAI_DAU_RIVER", "x": -56.0, "z": -25.0 },
+    { "id": "BAI_DAU_HOME_YARD", "x": 18.0, "z": 40.0 },
+    { "id": "BAI_DAU_OLD_FERRY", "x": -71.0, "z": -60.0 },
+    { "id": "BAI_DAU_FESTIVAL_STAGE", "x": 24.5, "z": 4.5 }
+  ],
+  "height_stamps": [],
+  "props": [],
+  "colliders": [],
+  "water": []
+}

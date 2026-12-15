@@ -8,6 +8,10 @@
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_foliage_grid.h"
+#include "maps/toolkit/map_patch_vfs.h"
+#include "maps/toolkit/map_world_stream.h"
+#include "maps/toolkit/map_zone_data.h"
 #include "maps/toolkit/map_village_kit.h"
 #include "maps/toolkit/map_imperial_kit.h"
 #include "maps/toolkit/meadow_palette.h"
@@ -240,13 +244,21 @@ static Model s_villageRiver;
 static MapWaterSurface s_riceWaterSurf[6];
 static MapWaterSurface s_pondWaterSurf;
 static Model s_approachModel;
-static MapMeadowSurface s_approachGrass;
+static MapFoliageGrid s_worldFoliage;
 static Texture2D s_terrainGrain;
 static MapRegionTerrain s_region;
+static MapWorldStream s_worldStream;
+static MapPatchVFS s_worldVfs;
+static MapWorldManifest s_worldManifest;
+static MapZoneData s_baiDauPatchData;
+static MapZoneData s_matRongPatchData;
+static MapZoneData s_lamKinhPatchData;
+static MapDataZoneRuntime s_extraZones[MAP_ZONE_MAX_MANIFEST_ZONES];
+static int s_extraZoneCount = 0;
 static MapTreeSystem s_forest;
 static MapSkyDome s_sky;
 static Model s_regionalRiver;
-enum { DINH_BANYAN, RIVER_BANYAN, GUAVA_TREE, OLD_FERRY_BANYAN, LAM_KINH_GARDEN_BANYAN, LANDMARK_COUNT };
+enum { DINH_BANYAN, RIVER_BANYAN, GUAVA_TREE, OLD_FERRY_BANYAN, LANDMARK_COUNT };
 static MapLandmarkTree s_landmarks[LANDMARK_COUNT];
 static BoundingBox s_approachBounds, s_regionalRiverBounds, s_riceDikeBounds;
 static MapMistSystem s_mist;
@@ -262,10 +274,15 @@ static MapSolidCollider s_solidItems[MAX_SOLIDS];
 static MapSolidColliderSet s_solids = {s_solidItems, 0, MAX_SOLIDS};
 
 static float Smooth(float edge0, float edge1, float value);
-static float MatRong_ShapeHeight(float x, float z, float demY);
-static bool MatRong_GetWaterInfo(float x, float z, float *outSurfaceY, float *outWaterDepth);
-static float LamKinh_ShapeHeight(float x, float z, float demY);
-static bool LamKinhCitadel_GetWaterInfo(float x, float z, float *outSurfaceY, float *outWaterDepth);
+static void MatRong_RegisterZone(MapWorldStream *stream);
+static void LamKinhCitadel_RegisterZone(MapWorldStream *stream);
+static void SyncVillageKitContext(bool shadowPass);
+static void BaiDauBeforeBakeCb(bool shadowPass, void *ctx);
+static uint64_t BaiDauGroupVariantCb(int groupIndex, void *ctx);
+static float LamKinhGroundHeightCb(float x, float z, void *ctx);
+static MapSurfaceShader s_villageBatch;
+static MapSurfaceShader s_villageStatic;
+static int s_villageDebug;
 
 static float Smooth(float edge0, float edge1, float value)
 {
@@ -332,22 +349,26 @@ static float DemWeight(float x, float z)
     return fmaxf(Smooth(96.0f, 226.0f, fabsf(x)), Smooth(90.0f, 221.0f, fabsf(z))) * (1.0f - paddy);
 }
 
+// Reaches 1.0 smoothly before the outer edge of s_terrain (|x|=145, |z|=117.5) so
+// MAP_SURFACE_TERRAIN and MAP_SURFACE_REGION match seamlessly with zero border line.
+static float DemMaterialWeight(float x, float z)
+{
+    if (!s_region.heights) return 0.0f;
+    const float paddy = RicePaddyBasinMask(x, z);
+    return fmaxf(Smooth(88.0f, 138.0f, fabsf(x)), Smooth(78.0f, 112.0f, fabsf(z))) * (1.0f - paddy);
+}
+
 static float BlendedHeight(float x, float z)
 {
     const float regional = DemWeight(x, z);
     if (regional >= 1.0f) {
         const float demY = MapProp_SampleRegionHeight(&s_region, x, z);
-        if (x >= -120.0f && x <= 80.0f && z <= -95.0f && z >= -280.0f)
-            return MatRong_ShapeHeight(x, z, demY);
-        if (x >= 2750.0f && x <= 3160.0f && z >= 10.0f && z <= 340.0f)
-            return LamKinh_ShapeHeight(x, z, demY);
-        return demY;
+        return MapWorldStream_ShapeHeight(&s_worldStream, x, z, demY);
     }
     const float village = TerrainHeight(x, z);
     if (regional > 0.0f) {
         float demY = MapProp_SampleRegionHeight(&s_region, x, z);
-        if (x >= -120.0f && x <= 80.0f && z <= -95.0f && z >= -280.0f)
-            demY = MatRong_ShapeHeight(x, z, demY);
+        demY = MapWorldStream_ShapeHeight(&s_worldStream, x, z, demY);
         return Lerp(village, demY, regional);
     }
     return village;
@@ -361,6 +382,10 @@ static float BlendedHeightCb(float x, float z, void *ctx)
 
 bool SampleGroundSurfaceLamKinhMap(float x, float z, Vector3 *outPosition, Vector3 *outNormal)
 {
+    if (MapWorldStream_SamplePatchSurface(&s_worldStream, BlendedHeightCb, NULL,
+                                          x, z, outPosition, outNormal)) {
+        return true;
+    }
     return MapProp_SampleRegionSurface(&s_region, GRID_MIN_X, GRID_MIN_Z, GRID_STEP,
                                        GRID_COLS, GRID_ROWS, BlendedHeightCb, NULL,
                                        x, z, outPosition, outNormal);
@@ -375,12 +400,7 @@ float GetGroundHeightLamKinhMap(float x, float z)
 
 bool GetWaterInfoLamKinhMap(float x, float z, float *outSurfaceY, float *outWaterDepth)
 {
-    if (x >= -20.0f && x <= 10.0f && z <= -180.0f && z >= -210.0f &&
-        MatRong_GetWaterInfo(x, z, outSurfaceY, outWaterDepth)) {
-        return true;
-    }
-    if (x >= 2750.0f && x <= 3160.0f && z >= 10.0f && z <= 340.0f &&
-        LamKinhCitadel_GetWaterInfo(x, z, outSurfaceY, outWaterDepth)) {
+    if (MapWorldStream_GetWaterInfo(&s_worldStream, x, z, outSurfaceY, outWaterDepth)) {
         return true;
     }
     // 1. Ao Làng (village lotus pond)
@@ -469,6 +489,25 @@ Vector3 BaiDau_GetAnchor(BaiDauAnchor anchor)
 {
     if (anchor < 0 || anchor >= BAI_DAU_ANCHOR_COUNT) anchor = BAI_DAU_HOME_YARD;
     return Grounded(kAnchors[anchor].x, kAnchors[anchor].y);
+}
+
+bool LamKinh_FindAnchorById(const char *anchorId, Vector3 *outPos)
+{
+    if (!anchorId || !anchorId[0]) return false;
+    Vector2 xz = {0};
+    if (MapZoneData_FindAnchor(&s_baiDauPatchData, anchorId, &xz) ||
+        MapZoneData_FindAnchor(&s_matRongPatchData, anchorId, &xz) ||
+        MapZoneData_FindAnchor(&s_lamKinhPatchData, anchorId, &xz)) {
+        if (outPos) *outPos = Grounded(xz.x, xz.y);
+        return true;
+    }
+    for (int i = 0; i < s_extraZoneCount; ++i) {
+        if (MapZoneData_FindAnchor(&s_extraZones[i].data, anchorId, &xz)) {
+            if (outPos) *outPos = Grounded(xz.x, xz.y);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool LamKinh_HasElevation(void)
@@ -591,7 +630,8 @@ static bool InsideVillageTerrain(float x, float z)
     return x >= GRID_MIN_X && x <= GRID_MAX_X && z >= GRID_MIN_Z && z <= GRID_MAX_Z;
 }
 
-static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int rows, bool region)
+static Model CreateGroundMeshEx(const float *xs, int cols, const float *zs, int rows,
+                                bool region, const MapRegionPatch *snapPatch)
 {
     Mesh mesh = {0};
     mesh.vertexCount = rows * cols;
@@ -614,15 +654,22 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
             const int i = row * cols + col;
             const float x = xs[col];
             const float z = zs[row];
-            const float y = BlendedHeight(x, z);
-            const float blend = DemWeight(x, z);
+            const float y = snapPatch
+                ? MapProp_SnapRegionPatchBorderHeight(&s_region, snapPatch, x, z, BlendedHeightCb, NULL)
+                : BlendedHeight(x, z);
+            const float blend = region ? 1.0f : DemMaterialWeight(x, z);
             const VillageSoil soil = blend < 1.0f ? SampleVillageSoil(x, z) : (VillageSoil){0};
             Vector3 distantNormal = {0, 1, 0};
             if (blend > 0.0f) {
-                // A wider gradient keeps regional slope tones stable along shared tile edges.
-                const float dx = BlendedHeight(x + 12.0f, z) - BlendedHeight(x - 12.0f, z);
-                const float dz = BlendedHeight(x, z + 12.0f) - BlendedHeight(x, z - 12.0f);
-                distantNormal = Vector3Normalize((Vector3){-dx, 24.0f, -dz});
+                float nStep = 12.0f;
+                if (snapPatch) {
+                    const float edgeDist = fminf(fminf(x - snapPatch->minX, snapPatch->maxX - x),
+                                                 fminf(z - snapPatch->minZ, snapPatch->maxZ - z));
+                    nStep = Lerp(12.0f, 2.5f, Smooth(0.0f, 18.0f, edgeDist));
+                }
+                const float dx = BlendedHeight(x + nStep, z) - BlendedHeight(x - nStep, z);
+                const float dz = BlendedHeight(x, z + nStep) - BlendedHeight(x, z - nStep);
+                distantNormal = Vector3Normalize((Vector3){-dx, 2.0f * nStep, -dz});
             }
             const Color regionalColor = RegionColor(x, y, z, distantNormal);
             Color color = blend < 1.0f ? ColorLerp(LandColor(x, y, z, soil), regionalColor, blend)
@@ -652,7 +699,12 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     unsigned short *index = mesh.indices;
     for (int row = 0; row < rows - 1; ++row) {
         for (int col = 0; col < cols - 1; ++col) {
-            if (region && InsideVillageTerrain(0.5f * (xs[col] + xs[col + 1]), 0.5f * (zs[row] + zs[row + 1]))) continue;
+            if (region && !snapPatch) {
+                const float mx = 0.5f * (xs[col] + xs[col + 1]);
+                const float mz = 0.5f * (zs[row] + zs[row + 1]);
+                if (InsideVillageTerrain(mx, mz) || MapWorldStream_IsInsideAnyPatch(&s_worldStream, mx, mz))
+                    continue;
+            }
             const unsigned short a = (unsigned short)(row * cols + col);
             const unsigned short b = (unsigned short)(a + 1);
             const unsigned short c = (unsigned short)(a + cols);
@@ -664,6 +716,16 @@ static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int ro
     mesh.triangleCount = (int)(index - mesh.indices) / 3;
     UploadMesh(&mesh, false);
     return LoadModelFromMesh(mesh);
+}
+
+static Model CreateGroundMesh(const float *xs, int cols, const float *zs, int rows, bool region)
+{
+    return CreateGroundMeshEx(xs, cols, zs, rows, region, NULL);
+}
+
+static Model CreatePatchGroundMeshCb(const float *xs, int cols, const float *zs, int rows, void *ctx)
+{
+    return CreateGroundMeshEx(xs, cols, zs, rows, true, (const MapRegionPatch *)ctx);
 }
 
 static Texture2D CreateTerrainGrain(const MapMeadowPlacement *grass, int count)
@@ -696,16 +758,92 @@ static Model CreateRegionTileMeshCb(const float *xs, int cols, const float *zs, 
     return CreateGroundMesh(xs, cols, zs, rows, true);
 }
 
+static void ExtraZoneSyncKitCb(bool shadowPass, void *ctx)
+{
+    (void)ctx;
+    SyncVillageKitContext(shadowPass);
+}
+
 static bool CreateRegion(void)
 {
+    MapPatchVFS_Init(&s_worldVfs, "assets/worlds/lam_kinh", "patches/lam_kinh", "WUXING_LAM_KINH_PATCH_DIR");
+    const bool hasManifest = MapWorldManifest_LoadFromVFS(&s_worldManifest, &s_worldVfs);
+    const char *elevPath = (hasManifest && s_worldManifest.elevationAsset[0])
+        ? s_worldManifest.elevationAsset
+        : "assets/maps/lam_kinh/elevation.bin";
+    char patchedElev[MAP_PATCH_VFS_PATH_CAP];
+    if (MapPatchVFS_ResolveFile(&s_worldVfs, "elevation.bin", patchedElev, sizeof(patchedElev))) {
+        elevPath = patchedElev;
+    }
+
     const char *noDEM = getenv("WUXING_BAI_DAU_NO_DEM");
     if ((noDEM && strcmp(noDEM, "1") == 0) ||
-        !MapProp_LoadRegionElevation(&s_region, "assets/maps/lam_kinh/elevation.bin",
+        !MapProp_LoadRegionElevation(&s_region, elevPath,
                                      GRID_STEP, GRID_MIN_X, GRID_MIN_Z, GRID_MAX_X, GRID_MAX_Z))
         return false;
-    return MapProp_BuildRegionTiles(&s_region, GRID_MIN_X, GRID_MIN_Z, GRID_STEP,
-                                    GRID_COLS, GRID_ROWS, REGION_TILE_CELLS,
-                                    CreateRegionTileMeshCb, NULL);
+
+    // Register streamed sub-zones from manifest (supporting base + post-release patch expansions).
+    s_extraZoneCount = 0;
+    bool regMatRong = false;
+    bool regLamKinh = false;
+    if (hasManifest && s_worldManifest.zoneCount > 0) {
+        const MapDataZoneHost dataHost = {
+            .region = &s_region,
+            .buildPatchMesh = CreatePatchGroundMeshCb,
+            .sampleGroundY = LamKinhGroundHeightCb,
+            .groundCtx = NULL,
+            .staticShader = &s_villageStatic,
+            .batchShader = &s_villageBatch,
+            .debugView = &s_villageDebug,
+            .timeSec = &s_time,
+            .variantFn = BaiDauGroupVariantCb,
+            .variantCtx = NULL,
+            .beforeBakeFn = BaiDauBeforeBakeCb,
+            .beforeBakeCtx = NULL,
+            .syncKitContext = ExtraZoneSyncKitCb,
+            .syncKitCtx = NULL,
+        };
+        for (int i = 0; i < s_worldManifest.zoneCount; ++i) {
+            const MapManifestZoneEntry *e = &s_worldManifest.zones[i];
+            if (strcmp(e->builder, "bai_dau") == 0) {
+                MapZoneData_LoadFromVFS(&s_baiDauPatchData, &s_worldVfs, e->id, e->file);
+            } else if (strcmp(e->builder, "hang_mat_rong") == 0) {
+                MapZoneData_LoadFromVFS(&s_matRongPatchData, &s_worldVfs, e->id, e->file);
+                MatRong_RegisterZone(&s_worldStream);
+                regMatRong = true;
+            } else if (strcmp(e->builder, "thanh_lam_kinh") == 0) {
+                MapZoneData_LoadFromVFS(&s_lamKinhPatchData, &s_worldVfs, e->id, e->file);
+                LamKinhCitadel_RegisterZone(&s_worldStream);
+                regLamKinh = true;
+            } else if (s_extraZoneCount < MAP_ZONE_MAX_MANIFEST_ZONES) {
+                MapDataZoneRuntime *rt = &s_extraZones[s_extraZoneCount];
+                memset(rt, 0, sizeof(*rt));
+                if (MapZoneData_LoadFromVFS(&rt->data, &s_worldVfs, e->id, e->file) &&
+                    MapDataZone_Register(rt, &s_worldStream, &dataHost)) {
+                    s_extraZoneCount++;
+                    TraceLog(LOG_INFO, "WORLD_VFS: Registered data-driven expansion zone=%s", e->id);
+                } else {
+                    MapDataZone_Destroy(rt);
+                }
+            }
+        }
+    }
+    if (!regMatRong) MatRong_RegisterZone(&s_worldStream);
+    if (!regLamKinh) LamKinhCitadel_RegisterZone(&s_worldStream);
+
+    if (!MapProp_BuildRegionTiles(&s_region, GRID_MIN_X, GRID_MIN_Z, GRID_STEP,
+                                  GRID_COLS, GRID_ROWS, REGION_TILE_CELLS,
+                                  CreateRegionTileMeshCb, NULL))
+        return false;
+
+    // Build lightweight 30m proxy patches so unloaded distant zones keep a continuous horizon.
+    for (int i = 0; i < s_worldStream.zoneCount; ++i) {
+        MapRegionPatch *patch = s_worldStream.zones[i].desc.terrainPatch;
+        if (patch) {
+            MapProp_BuildRegionPatchMesh(patch, true, s_region.stepX, CreatePatchGroundMeshCb, patch);
+        }
+    }
+    return true;
 }
 
 static float UnitHash(uint32_t value)
@@ -1595,7 +1733,7 @@ static Model CreateVillageRiver(void)
     });
 }
 
-static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye)
+static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye, float reachSplitY)
 {
     const MapSurfaceWaterParams params = {
         .eye = eye,
@@ -1607,14 +1745,19 @@ static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye)
         .time = s_time,
         .wake = s_wake,
         .windTravel = FogVolume_GetWindTravel(),
-        .reachSplitY = -4.0f,
+        .reachSplitY = reachSplitY,
     };
     MapSurface_SetWaterParams(target, &params);
 }
 
 static void UploadWaterUniforms(Vector3 eye)
 {
-    UploadWaterUniformsTo(s_villageWater, eye);
+    UploadWaterUniformsTo(s_villageWater, eye, -4.0f);
+}
+
+static void UploadRibbonWaterUniforms(Vector3 eye)
+{
+    UploadWaterUniformsTo(s_villageWater, eye, 100.0f);
 }
 
 static void DrawRiver(Vector3 eye)
@@ -1670,63 +1813,76 @@ static Model CreateApproachModel(void)
                                     8.0f, VillageTexObj(TEX_EARTH));
 }
 
-static bool ApproachGrassExcludedCb(float x, float z, float clearance, void *ctx)
-{
-    (void)ctx;
-    return InsideVillageTerrain(x, z) || OnApproach(x, z, clearance);
-}
-
-static bool ApproachGrassSurfaceCb(float x, float z, Vector3 *outPos, Vector3 *outNormal, void *ctx)
+static bool WorldFoliage_SurfaceCb(float x, float z, Vector3 *outPos, Vector3 *outNormal, void *ctx)
 {
     (void)ctx;
     return SampleGroundSurfaceLamKinhMap(x, z, outPos, outNormal);
 }
 
-static bool ApproachGrassWaterCb(float x, float z, void *ctx)
+static bool WorldFoliage_ExcludedCb(float x, float z, void *ctx)
 {
     (void)ctx;
-    return GetWaterInfoLamKinhMap(x, z, NULL, NULL);
+    // Match Bãi Dâu's exact s_flora bounds [-94.0..71.6] x [-93.0..100.2] with an organic
+    // noise-warped boundary so s_flora and s_worldFoliage interlock with zero straight line.
+    const float warp = 3.5f * sinf(x * 0.11f + z * 0.09f) + 2.0f * cosf(z * 0.17f - x * 0.07f);
+    if (x >= -91.5f + warp && x <= 69.5f + warp && z >= -90.5f + warp && z <= 97.5f + warp)
+        return true;
+    if (RicePaddyBasinMask(x, z) > 0.05f) return true;
+    if (OnApproach(x, z, 3.4f)) return true;
+    if (GetWaterInfoLamKinhMap(x, z, NULL, NULL)) return true;
+    if (MapWorldStream_IsFoliageExcluded(&s_worldStream, x, z)) return true;
+    if (MapZoneData_IsFoliageExcluded(&s_baiDauPatchData, x, z)) return true;
+    return false;
 }
 
-static void CreateApproachGrass(void)
+static float WorldFoliage_DensityCb(float x, float z, float y, Vector3 normal, void *ctx)
 {
-    enum { GRASS_CAPACITY = 8000 };
-    MapMeadowPlacement *tufts = MemAlloc(GRASS_CAPACITY * sizeof(*tufts));
-    if (!tufts) return;
+    (void)ctx;
+    if (y < WATER_Y + 0.10f) return 0.0f;
+    // Continuous lush meadow density across the entire 15x12 km valley (matches Bãi Dâu's fullness)
+    const float wave = 0.84f + 0.16f * sinf(x * 0.023f + z * 0.017f) * cosf(z * 0.029f - x * 0.011f);
+    const float slopeFactor = Smooth(0.70f, 0.85f, normal.y);
+    const float altFactor = 1.0f - 0.35f * Smooth(70.0f, 130.0f, y);
+    return Clamp(wave * slopeFactor * altFactor, 0.0f, 1.0f);
+}
 
-    const int count = MapProp_GenerateRoadsideGrass(&(MapRoadsideGrassConfig){
-        .paths = kApproach,
-        .pathCount = (int)(sizeof(kApproach) / sizeof(kApproach[0])),
-        .stepMeters = 2.6f, .lanes = 8,
-        .edgeOffset = 0.92f, .laneStride = 3.3f, .laneJitter = 2.4f,
-        .minHeight = 0.27f, .maxHeight = 0.53f,
-        .minRadius = 0.20f, .maxRadius = 0.36f,
-        .minSlopeY = 0.72f, .seed = 5701u,
-        .isExcluded = ApproachGrassExcludedCb,
-        .sampleSurface = ApproachGrassSurfaceCb,
-        .isWater = ApproachGrassWaterCb,
-    }, tufts, GRASS_CAPACITY);
-    s_approachGrass = MapProp_CreateMeadow(tufts, count, (MapMeadowStyle){
-        .rootColor = {31, 47, 24, 255},
-        .tipColor = {76, 96, 54, 255},
-        .bladesPerClump = 7,
-        .bladeSegments = 3,
-        .bladeWidthScale = 0.12f,
-        .chunkSize = 12.0f,
-        .lodDistance = 36.0f,
-        .midLodDistance = 24.0f,
-        .drawDistance = 110.0f,
-        .shadowDistance = 14.0f,
-        .growthForm = MAP_MEADOW_GROWTH_GRASS,
-        .botanicalVariation = 0.60f,
-        .minBladeHeight = 0.14f,
-        .maxBladeHeight = 0.62f,
-        .minBladeWidth = 0.009f,
-        .maxBladeWidth = 0.017f,
-        .clumpHeightVariation = 1.05f,
+static void InitWorldFoliageGrid(void)
+{
+    MapFoliageGrid_Init(&s_worldFoliage, &(MapFoliageGridConfig){
+        .cellSize = 18.0f,
+        .halfExtentCells = 4,
+        .spacing = 0.42f,
+        .maxTuftsPerCell = 1850,
+        .minSlopeY = 0.70f,
+        .minHeight = 0.22f,
+        .maxHeight = 0.54f,
+        .minRadius = 0.22f,
+        .maxRadius = 0.38f,
+        .worldSeed = 5701u,
+        .style = {
+            .rootColor = {34, 42, 28, 255},
+            .tipColor = {80, 91, 57, 255},
+            .bladesPerClump = 7,
+            .bladeSegments = 4,
+            .bladeWidthScale = 0.15f,
+            .chunkSize = 10.0f,
+            .lodDistance = 38.0f,
+            .midLodDistance = 26.0f,
+            .drawDistance = 95.0f,
+            .shadowDistance = 18.0f,
+            .growthForm = MAP_MEADOW_GROWTH_GRASS,
+            .botanicalVariation = 0.48f,
+            .minBladeHeight = 0.13f,
+            .maxBladeHeight = 0.60f,
+            .minBladeWidth = 0.0095f,
+            .maxBladeWidth = 0.0185f,
+            .clumpHeightVariation = 1.05f,
+        },
+        .sampleSurface = WorldFoliage_SurfaceCb,
+        .isExcluded = WorldFoliage_ExcludedCb,
+        .sampleDensity = WorldFoliage_DensityCb,
+        .ctx = NULL,
     });
-    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: approachGrass=%d", s_approachGrass.ready ? count : 0);
-    MemFree(tufts);
 }
 
 static void DrawApproach(void)
@@ -1844,6 +2000,7 @@ void BaiDau_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, 
     BaiDau_ClampPlayer(pos);
     MapProp_ResolveSolidCollisions(&s_solids, pos, agentRadius, stepHeight, inOutGroundY,
                                    LamKinhGroundHeightCb, NULL);
+    MapWorldStream_ResolveCollision(&s_worldStream, pos, agentRadius, stepHeight, inOutGroundY);
     if (inOutGroundY) *inOutGroundY = fmaxf(*inOutGroundY, GetGroundHeightLamKinhMap(pos->x, pos->z));
 }
 
@@ -2274,8 +2431,7 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
     VillageScene_DrawShadowCasters(&s_villageScene, depth, staticPass, lightVP, useBaked);
-    MatRong_DrawCasters(depth, staticPass, lightVP, useBaked);
-    LamKinhCitadel_DrawCasters(depth, staticPass, lightVP, useBaked);
+    MapWorldStream_DrawCasters(&s_worldStream, depth, staticPass, lightVP);
     for (int i = 0; i < LANDMARK_COUNT; ++i) {
         const MapLandmarkTree *tree = &s_landmarks[i];
         if (MapProp_IsBoxInLight(tree->bounds, lightVP))
@@ -2291,8 +2447,8 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
                                                               s_time, s_flora.windDirection, kRiceWind);
         }
     }
-    if (!staticPass && s_approachGrass.ready)
-        MapProp_DrawMeadowShadowCasters(&s_approachGrass, (Vector3){0}, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
+    if (!staticPass)
+        MapFoliageGrid_DrawShadowCasters(&s_worldFoliage, focus, extent, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
     if (s_forest.ready)
         MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
@@ -2303,27 +2459,28 @@ static void DrawVillageShadowCasters(Shader depth, void *user)
     DrawVillageCasters(depth, false);
 }
 
+static void DrawVillageStaticCastersCb(Shader depth, bool staticPass, void *user)
+{
+    (void)user;
+    DrawVillageCasters(depth, staticPass);
+}
+
 void LamKinh_PrepareFrame(Camera3D camera)
 {
     s_camera = camera;
     s_cameraValid = true;
+    MapWorldStream_UpdateStreaming(&s_worldStream, camera.position, 1);
     for (int i = 0; i < LANDMARK_COUNT; ++i)
         MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
     // Tighter 26 m dynamic cascade gives 2.54 cm/texel (2.14x higher texel density per m^2)
-    // while the 105 m static shadow cache seamlessly covers the wider village via NEAR_PRIORITY.
+    // while the 105 m static shadow cache dynamically recenters across streamed zones.
     EnvShadow_SetFocus(camera.target, 26.0f);
     EnsureVillageBaked();
-    MatRong_SyncAndPrepare(&s_lighting, camera.position);
-    LamKinhCitadel_SyncAndPrepare(&s_lighting, camera.position);
-    // World-fixed static layer for the village core: without it, building
-    // shadows only exist inside the 38 m dynamic box around the camera
-    // target and wash out at its edge fade in wide views.
-    if (s_ready && EnvShadow_NeedsStaticCapture()) {
-        EnvShadow_BeginStaticCapture((Vector3){5.0f, 0.0f, -15.0f}, 105.0f);
-        if (EnvShadow_IsCapturing()) {
-            DrawVillageCasters(EnvShadow_GetDepthShader(), true);
-            EnvShadow_EndStaticCapture();
-        }
+    MapWorldStream_PrepareFrame(&s_worldStream, camera, &s_lighting);
+    if (s_ready) {
+        MapWorldStream_UpdateStaticShadow(&s_worldStream, camera.target,
+                                          (Vector3){5.0f, 0.0f, -15.0f}, 105.0f, 60.0f,
+                                          DrawVillageStaticCastersCb, NULL);
     }
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
 }
@@ -2363,6 +2520,7 @@ void InitLamKinhMap(void)
 {
     // Same-scale map activation can call Init again with the old resources still live.
     UnloadLamKinhMap();
+    MapWorldStream_Init(&s_worldStream);
     if (!CreateRegion()) {
         MapProp_UnloadRegionTerrain(&s_region);
         TraceLog(LOG_WARNING, "LAM_KINH: regional elevation unavailable; using Bãi Dâu terrain only");
@@ -2401,7 +2559,8 @@ void InitLamKinhMap(void)
             s_approachModel = CreateApproachModel();
             if (s_approachModel.meshCount) s_approachBounds = GetModelBoundingBox(s_approachModel);
             if (s_regionalRiver.meshCount) s_regionalRiverBounds = GetModelBoundingBox(s_regionalRiver);
-            CreateApproachGrass();
+            InitWorldFoliageGrid();
+            MapFoliageGrid_Update(&s_worldFoliage, s_focus, 0);
         }
         if (VillageTexObj(TEX_EARTH).id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, VillageTexObj(TEX_EARTH));
@@ -2486,8 +2645,7 @@ void InitLamKinhMap(void)
     AddSolid(24.5f, 4.5f, 2.3f, 1.6f, YARD_Y + 2.8f, false);      // Rạp Hội Xuân Phả
     AddSolid(20.8f, 4.2f, 0.45f, 0.45f, YARD_Y + 1.1f, true);     // Trống chầu
     AddSolid(-50.2f, -90.6f, 1.35f, 1.35f, GetGroundHeightLamKinhMap(-50.2f, -90.6f) + 1.8f, true); // Tảng đá đầu trâu
-    MatRong_Init(s_region.heights != NULL);
-    LamKinhCitadel_Init(s_region.heights != NULL);
+    MapZoneData_AddColliders(&s_baiDauPatchData, &s_solids);
 
     const float minX = s_region.heights ? s_region.minX : PLAY_MIN_X;
     const float minZ = s_region.heights ? s_region.minZ : PLAY_MIN_Z;
@@ -2509,8 +2667,7 @@ void InitLamKinhMap(void)
     s_lighting.applyMistCallback = ApplyVillageMistPhase;
     BaiDau_SetStoryLighting(1);
     EnsureVillageBaked();
-    MatRong_SyncAndPrepare(&s_lighting, camera.position);
-    LamKinhCitadel_SyncAndPrepare(&s_lighting, camera.position);
+    MapWorldStream_UpdateStreaming(&s_worldStream, s_focus, 0);
     EnvShadow_SetFocus(s_focus, 26.0f);
     if (s_ready) EnvShadow_SetMapCasterCallback(DrawVillageShadowCasters, NULL);
 }
@@ -2535,9 +2692,8 @@ void UpdateLamKinhMap(float dt)
     if (fabsf(s_focus.x) <= 255.0f && fabsf(s_focus.z) <= 235.0f)
         MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     MapProp_EndNatureInteraction();
-    if (s_approachGrass.ready) MapProp_PrepareMeadow(&s_approachGrass, (Vector3){0});
-    MatRong_Update(dt);
-    LamKinhCitadel_Update(dt);
+    MapFoliageGrid_Update(&s_worldFoliage, s_focus, 2);
+    MapWorldStream_Update(&s_worldStream, dt, s_focus);
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
     if (s_pondWaterSurf.ready) {
@@ -2569,8 +2725,7 @@ void DrawLamKinhMap(void)
     if (inVillageRange) {
         VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
     }
-    MatRong_Draw(eye, s_villageStatic, s_villageBatch, &surfaceState, s_villageDebug, useBaked);
-    LamKinhCitadel_Draw(eye, s_villageStatic, s_villageBatch, &surfaceState, s_villageDebug, useBaked);
+    MapWorldStream_DrawOpaque(&s_worldStream, eye, &surfaceState);
 
     BeginVillageReceiver(s_landmarkSurface, false);
     for (int i = 0; i < LANDMARK_COUNT; ++i) {
@@ -2591,8 +2746,8 @@ void DrawLamKinhMap(void)
         if (s_rice.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
             MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, kRiceWind);
     }
-    if (s_approachGrass.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
-        MapProp_DrawMeadow(&s_approachGrass, origin, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
+    if (!(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
+        MapFoliageGrid_Draw(&s_worldFoliage, eye, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
 
     // 3. Village river and local terrain.
     if (inVillageRange) {
@@ -2629,6 +2784,7 @@ void DrawLamKinhMap(void)
     if (s_region.tileCount) {
         BeginVillageReceiver(s_villageRegion, false);
         MapProp_DrawRegionTiles(&s_region, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
+        MapWorldStream_DrawTerrainPatches(&s_worldStream, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
         if (s_villageRegion.shader.id) EndShaderMode();
     }
 
@@ -2646,8 +2802,7 @@ void DrawTransparentLamKinhMap(void)
                 if (s_riceWaterSurf[f].ready) MapProp_DrawWaterOverlay(&s_riceWaterSurf[f], s_time);
             }
         }
-        MatRong_DrawTransparent(eye);
-        LamKinhCitadel_DrawTransparent(eye);
+        MapWorldStream_DrawTransparent(&s_worldStream, eye);
     }
     if (!s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
@@ -2669,8 +2824,14 @@ void UnloadLamKinhMap(void)
         MapMist_Unload(&s_mist);
     }
     VillageScene_Unload(&s_villageScene);
-    MatRong_Unload();
-    LamKinhCitadel_Unload();
+    MapWorldStream_Unload(&s_worldStream);
+    MatRong_UnloadProxy();
+    LamKinhCitadel_UnloadProxy();
+    for (int i = 0; i < s_extraZoneCount; ++i) MapDataZone_Destroy(&s_extraZones[i]);
+    s_extraZoneCount = 0;
+    MapZoneData_Free(&s_baiDauPatchData);
+    MapZoneData_Free(&s_matRongPatchData);
+    MapZoneData_Free(&s_lamKinhPatchData);
     if (s_ready) UnloadModel(s_terrain);
     MapProp_UnloadSkyDome(&s_sky);
     if (s_regionalRiver.meshCount > 0) UnloadModel(s_regionalRiver);
@@ -2679,7 +2840,7 @@ void UnloadLamKinhMap(void)
     s_villageRiver = (Model){0};
     if (s_approachModel.meshCount > 0) UnloadModel(s_approachModel);
     s_approachModel = (Model){0};
-    MapProp_UnloadMeadow(&s_approachGrass);
+    MapFoliageGrid_Unload(&s_worldFoliage);
     for (int i = 0; i < LANDMARK_COUNT; ++i)
         MapProp_UnloadLandmarkTree(&s_landmarks[i]);
     if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);

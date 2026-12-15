@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "elevation": "assets/maps/lam_kinh/elevation.bin",
+  "zones": [
+    {
+      "id": "bai_dau",
+      "file": "zones/bai_dau.zone.json",
+      "builder": "bai_dau"
+    },
+    {
+      "id": "hang_mat_rong",
+      "file": "zones/hang_mat_rong.zone.json",
+      "builder": "hang_mat_rong"
+    },
+    {
+      "id": "thanh_lam_kinh",
+      "file": "zones/thanh_lam_kinh.zone.json",
+      "builder": "thanh_lam_kinh"
+    }
+  ]
+}

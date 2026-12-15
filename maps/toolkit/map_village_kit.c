@@ -2243,6 +2243,8 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
     const int count=scene->groupCount;
     int budget=scene->lightingRebakeBudget;
     const bool unlimited=budget<=0;
+    int coldBudget=scene->coldBakeBudget;
+    const bool coldUnlimited=coldBudget<=0;
     const int start=scene->rebakeCursor>=0 && scene->rebakeCursor<count ? scene->rebakeCursor : 0;
     int next=(start+1)%count;
     bool touched=false;
@@ -2251,6 +2253,8 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
         VillageBakedGroup *bg=&scene->baked[i];
         VillageSceneBakeKey want=baseKey;
         if(variantFn) want.variantTag=variantFn(i,variantCtx);
+        const bool isCold = !bg->opaqueReady || !bg->shadowReady;
+        if (isCold && !coldUnlimited && coldBudget <= 0) continue;
         if(!bg->shadowReady || bg->shadowVariantTag!=want.variantTag){
             if(beforeGroupBake) beforeGroupBake(true,bakeCtx);
             VillageBake_Begin(true);
@@ -2264,7 +2268,8 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
         VillageBake_Begin(false);
         if(scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
         if(VkBakeEndChecked(bg)) scene->keys[i]=want;
-        if(!urgent && !unlimited) { --budget; next=(i+1)%count; touched=true; }
+        if (isCold && !coldUnlimited) { --coldBudget; next=(i+1)%count; touched=true; }
+        else if(!urgent && !unlimited) { --budget; next=(i+1)%count; touched=true; }
     }
     scene->rebakeCursor=touched?next:(start+1)%count;
 }

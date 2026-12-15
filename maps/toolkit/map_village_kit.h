@@ -216,6 +216,7 @@ typedef struct {
     bool                     anyDynamic;
     int                      rebakeCursor;
     int                      lightingRebakeBudget; // default 2 per Sync; <=0 unlimited
+    int                      coldBakeBudget;       // default 0 (unlimited); >0 time-slices initial streamed zone bakes
 } VillageScene;
 
 // scene must be zero-initialized before first Init; callbacks run on render thread.

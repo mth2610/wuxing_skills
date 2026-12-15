@@ -270,3 +270,178 @@ void MapProp_UnloadRegionTerrain(MapRegionTerrain *region)
     MemFree(region->heights);
     *region = (MapRegionTerrain){0};
 }
+
+// ============================================================================
+// Multi-Patch High-Res Terrain Insets (Stitched to DEM Grid Lines)
+// ============================================================================
+
+bool MapProp_InitRegionPatch(MapRegionPatch *patch, float minX, float minZ,
+                             float maxX, float maxZ, float step)
+{
+    if (!patch || step <= 0.1f || maxX <= minX || maxZ <= minZ) return false;
+    *patch = (MapRegionPatch){0};
+    const int cols = (int)roundf((maxX - minX) / step) + 1;
+    const int rows = (int)roundf((maxZ - minZ) / step) + 1;
+    if (cols < 2 || rows < 2 || (size_t)cols * (size_t)rows > 65535u) return false;
+    patch->minX = minX;
+    patch->minZ = minZ;
+    patch->maxX = maxX;
+    patch->maxZ = maxZ;
+    patch->step = step;
+    patch->cols = cols;
+    patch->rows = rows;
+    return true;
+}
+
+bool MapProp_BuildRegionPatchMesh(MapRegionPatch *patch, bool isProxy, float proxyStep,
+                                  MapRegionMeshBuilderFn buildMeshFn, void *ctx)
+{
+    if (!patch || !buildMeshFn || patch->cols < 2 || patch->rows < 2) return false;
+    const float useStep = isProxy ? fmaxf(proxyStep, patch->step) : patch->step;
+    const int cols = isProxy ? ((int)roundf((patch->maxX - patch->minX) / useStep) + 1) : patch->cols;
+    const int rows = isProxy ? ((int)roundf((patch->maxZ - patch->minZ) / useStep) + 1) : patch->rows;
+    if (cols < 2 || rows < 2 || (size_t)cols * (size_t)rows > 65535u) return false;
+
+    float *xs = (float *)MemAlloc((unsigned int)cols * sizeof(float));
+    float *zs = (float *)MemAlloc((unsigned int)rows * sizeof(float));
+    if (!xs || !zs) {
+        MemFree(xs);
+        MemFree(zs);
+        return false;
+    }
+    for (int c = 0; c < cols; ++c)
+        xs[c] = (c == cols - 1) ? patch->maxX : (patch->minX + (float)c * useStep);
+    for (int r = 0; r < rows; ++r)
+        zs[r] = (r == rows - 1) ? patch->maxZ : (patch->minZ + (float)r * useStep);
+
+    Model built = buildMeshFn(xs, cols, zs, rows, ctx);
+    MemFree(xs);
+    MemFree(zs);
+    if (built.meshCount <= 0) return false;
+
+    if (isProxy) {
+        if (patch->proxyReady && patch->proxyModel.meshCount > 0) UnloadModel(patch->proxyModel);
+        patch->proxyModel = built;
+        patch->proxyReady = true;
+        if (!patch->ready) patch->bounds = GetMeshBoundingBox(built.meshes[0]);
+    } else {
+        if (patch->ready && patch->model.meshCount > 0) UnloadModel(patch->model);
+        patch->model = built;
+        patch->ready = true;
+        patch->bounds = GetMeshBoundingBox(built.meshes[0]);
+    }
+    return true;
+}
+
+void MapProp_DrawRegionPatch(const MapRegionPatch *patch, Vector3 eye, float maxDrawDistance,
+                             Color tint, Shader shader, Texture2D diffuseOverride)
+{
+    if (!patch) return;
+    const Model *target = patch->ready ? &patch->model : (patch->proxyReady ? &patch->proxyModel : NULL);
+    if (!target || target->meshCount <= 0) return;
+
+    const float dx = eye.x - Clamp(eye.x, patch->minX, patch->maxX);
+    const float dz = eye.z - Clamp(eye.z, patch->minZ, patch->maxZ);
+    if (dx * dx + dz * dz >= maxDrawDistance * maxDrawDistance) return;
+    if (!MapProp_IsBoxVisible(patch->bounds)) return;
+
+    if (!shader.id) {
+        DrawModel(*target, (Vector3){0}, 1.0f, tint);
+        return;
+    }
+    MaterialMap maps[12] = {0};
+    Material mat = {.shader = shader, .maps = maps};
+    maps[MATERIAL_MAP_DIFFUSE].color = tint;
+    if (diffuseOverride.id)
+        maps[MATERIAL_MAP_DIFFUSE].texture = diffuseOverride;
+    MapShadow_AttachMaterial(&mat);
+    const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
+    if (cloudNoise.id)
+        maps[MATERIAL_MAP_METALNESS].texture = cloudNoise;
+    for (int m = 0; m < target->meshCount; ++m) {
+        if (!diffuseOverride.id) {
+            const Material src = target->materials[target->meshMaterial[m]];
+            maps[MATERIAL_MAP_DIFFUSE].texture = src.maps[MATERIAL_MAP_DIFFUSE].texture;
+        }
+        DrawMesh(target->meshes[m], mat, target->transform);
+    }
+}
+
+bool MapProp_PointInsideRegionPatch(const MapRegionPatch *patch, float x, float z)
+{
+    if (!patch || patch->cols < 2 || patch->rows < 2) return false;
+    return x >= patch->minX && x <= patch->maxX && z >= patch->minZ && z <= patch->maxZ;
+}
+
+bool MapProp_SampleRegionPatchSurface(const MapRegionPatch *patch,
+                                      float (*heightFn)(float x, float z, void *ctx), void *ctx,
+                                      float x, float z, Vector3 *outPosition, Vector3 *outNormal)
+{
+    if (!patch || !heightFn || !MapProp_PointInsideRegionPatch(patch, x, z)) return false;
+    const float u = Clamp((x - patch->minX) / patch->step, 0.0f, (float)(patch->cols - 1));
+    const float v = Clamp((z - patch->minZ) / patch->step, 0.0f, (float)(patch->rows - 1));
+    const int col = (int)fminf(floorf(u), (float)(patch->cols - 2));
+    const int row = (int)fminf(floorf(v), (float)(patch->rows - 2));
+    const float x0 = patch->minX + (float)col * patch->step;
+    const float z0 = patch->minZ + (float)row * patch->step;
+    const float fx = Clamp((x - x0) / patch->step, 0.0f, 1.0f);
+    const float fz = Clamp((z - z0) / patch->step, 0.0f, 1.0f);
+    float y, dx, dz;
+    if (fx + fz <= 1.0f) {
+        const float origin = heightFn(x0, z0, ctx);
+        dx = heightFn(x0 + patch->step, z0, ctx) - origin;
+        dz = heightFn(x0, z0 + patch->step, ctx) - origin;
+        y = origin + fx * dx + fz * dz;
+    } else {
+        const float corner = heightFn(x0 + patch->step, z0 + patch->step, ctx);
+        dx = corner - heightFn(x0, z0 + patch->step, ctx);
+        dz = corner - heightFn(x0 + patch->step, z0, ctx);
+        y = corner + (fx - 1.0f) * dx + (fz - 1.0f) * dz;
+    }
+    if (outPosition) *outPosition = (Vector3){x, y, z};
+    if (outNormal) *outNormal = Vector3Normalize((Vector3){-dx / patch->step, 1.0f, -dz / patch->step});
+    return true;
+}
+
+float MapProp_SnapRegionPatchBorderHeight(const MapRegionTerrain *region, const MapRegionPatch *patch,
+                                          float x, float z,
+                                          float (*heightFn)(float x, float z, void *ctx), void *ctx)
+{
+    if (!heightFn) return 0.0f;
+    if (!region || !region->heights || !patch) return heightFn(x, z, ctx);
+    const float eps = 0.05f;
+    const bool onWestOrEast = (fabsf(x - patch->minX) <= eps || fabsf(x - patch->maxX) <= eps);
+    const bool onNorthOrSouth = (fabsf(z - patch->minZ) <= eps || fabsf(z - patch->maxZ) <= eps);
+    if (onWestOrEast && !onNorthOrSouth) {
+        const float v = (z - region->minZ) / region->stepZ;
+        const float z0 = region->minZ + floorf(v) * region->stepZ;
+        const float z1 = z0 + region->stepZ;
+        const float t = Clamp((z - z0) / region->stepZ, 0.0f, 1.0f);
+        return Lerp(heightFn(x, z0, ctx), heightFn(x, z1, ctx), t);
+    }
+    if (onNorthOrSouth && !onWestOrEast) {
+        const float u = (x - region->minX) / region->stepX;
+        const float x0 = region->minX + floorf(u) * region->stepX;
+        const float x1 = x0 + region->stepX;
+        const float t = Clamp((x - x0) / region->stepX, 0.0f, 1.0f);
+        return Lerp(heightFn(x0, z, ctx), heightFn(x1, z, ctx), t);
+    }
+    return heightFn(x, z, ctx);
+}
+
+void MapProp_UnloadRegionPatchHighRes(MapRegionPatch *patch)
+{
+    if (!patch) return;
+    if (patch->ready && patch->model.meshCount > 0) UnloadModel(patch->model);
+    patch->model = (Model){0};
+    patch->ready = false;
+}
+
+void MapProp_UnloadRegionPatch(MapRegionPatch *patch)
+{
+    if (!patch) return;
+    MapProp_UnloadRegionPatchHighRes(patch);
+    if (patch->proxyReady && patch->proxyModel.meshCount > 0) UnloadModel(patch->proxyModel);
+    patch->proxyModel = (Model){0};
+    patch->proxyReady = false;
+}
