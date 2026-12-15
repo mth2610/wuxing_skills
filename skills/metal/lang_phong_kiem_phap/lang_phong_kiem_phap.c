@@ -677,8 +677,7 @@ static void Lfkp_UpdateCast(LfkpCastInst *c, float dt)
                 if (c->stage == 0) {
                     c->stage = 1;
                     Lfkp_SpawnAfterimage(c->origin, c->yaw, 150, 0.34f);
-                    Lfkp_SpawnQinggongSwirl(c->origin, c->dir, 1.30f, 0.20f, 12.0f, 0.28f);
-                    /* Full ual2_sword_ground_pound (1.167s natural -> 0.58s, 2.01x): rise -> plunge impact at 0.36s! */
+                    /* Full ual2_sword_ground_pound (1.167s natural -> 0.58s): real WeaponTrail carries the leap arc cleanly */
                     Skill_RequestAnim(c->ownerId, "ual2_sword_ground_pound", 0.58f);
                     Wind_SpawnGust(c->origin, c->dir, 3.2f, 12.0f, 0.28f);
                 }
@@ -691,18 +690,16 @@ static void Lfkp_UpdateCast(LfkpCastInst *c, float dt)
                     }
                 }
 
-                /* Climax landing cut synced exactly to ual2_sword_ground_pound impact (leapT >= 0.94 -> 0.60s) */
+                /* Climax landing cut: ONE clean Vô Ảnh sever-line + diamond glint (no overlapping arcs on top of WeaponTrail) */
                 if (c->stage == 1 && leapT >= 0.94f) {
                     c->stage = 2;
                     Vector3 landPos = { p.x, Lfkp_GroundY(p.x, p.z), p.z };
                     Vector3 cutPos  = { landPos.x, landPos.y + 1.05f, landPos.z };
 
-                    Lfkp_SpawnAirArc(cutPos, c->dir, 3.05f, 0.78f, 195.0f, -12.0f, 0.34f, 0.38f);
                     Vector3 sv0 = Vector3Add(cutPos, Vector3Scale(c->dir, -0.55f));
-                    Vector3 sv1 = Vector3Add(cutPos, Vector3Scale(c->dir,  4.00f));
-                    Lfkp_SpawnAirSever(sv0, sv1, 0.44f, 0.34f);
+                    Vector3 sv1 = Vector3Add(cutPos, Vector3Scale(c->dir,  4.20f));
+                    Lfkp_SpawnAirSever(sv0, sv1, 0.46f, 0.36f);
                     VFX_SteelGlint_Spawn(Vector3Add(cutPos, Vector3Scale(c->dir, 2.00f)), c->dir, 1.45f, 0.26f);
-                    Lfkp_SpawnQinggongSwirl(landPos, c->dir, 2.25f, 0.16f, -6.0f, 0.32f);
                     Audio_PlaySFXAt(SFX_MARTIAL_SWING, cutPos);
 
                     Lfkp_HitEnemiesInArc(c, landPos, 3.60f, -0.15f,
