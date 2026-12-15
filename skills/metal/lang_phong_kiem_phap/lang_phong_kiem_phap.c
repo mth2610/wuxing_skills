@@ -560,8 +560,24 @@ static void Lfkp_UpdateCast(LfkpCastInst *c, float dt)
         }
 
         case LFKP_THAP_BO: {
+            /* 0.00-0.12s: crouch coil. At 0.12s, the piercing Vô Ảnh sword-qi streak
+             * shoots forward FIRST along the full 5.8m lane; then the swordsman
+             * flashes through the cloven air (0.14-0.48s) with afterimages & blade trail. */
+            if (c->stage == 0 && c->elapsed >= LFKP_DASH_COIL_SECS - 0.02f) {
+                c->stage = 1;
+                Vector3 s0 = { c->origin.x + c->dir.x * 0.25f, c->origin.y + 1.04f, c->origin.z + c->dir.z * 0.25f };
+                Vector3 s1 = { c->origin.x + c->dir.x * (LFKP_DASH_DIST + 0.65f), c->origin.y + 1.04f,
+                               c->origin.z + c->dir.z * (LFKP_DASH_DIST + 0.65f) };
+                VFX_Slash_SpawnThrust(VFX_SLASH_PRESET_AIR_MACH, s0, c->dir,
+                                      LFKP_DASH_DIST + 0.60f, 0.0f, 0.34f, 1.05f);
+                Lfkp_SpawnAirSever(s0, s1, 0.32f, 0.38f);
+                Lfkp_SpawnAfterimage(c->origin, c->yaw, 145, 0.30f);
+                Lfkp_SpawnQinggongSwirl(c->origin, c->dir, 1.15f, 0.18f, 10.0f, 0.26f);
+                Wind_SpawnGust(c->origin, c->dir, 2.8f, 12.0f, 0.30f);
+                Audio_PlaySFXAt(SFX_MARTIAL_SWING, s0);
+            }
+
             if (c->elapsed < LFKP_DASH_COIL_SECS) {
-                /* Crouch-launch coil synced with ual2_sword_dash startup */
                 Lfkp_SetPose(c->ownerId, c->origin, c->yaw, true);
             } else {
                 float tDash = Clamp((c->elapsed - LFKP_DASH_COIL_SECS) / LFKP_DASH_GLIDE_SECS, 0.0f, 1.0f);
@@ -569,13 +585,6 @@ static void Lfkp_UpdateCast(LfkpCastInst *c, float dt)
                 Vector3 p   = Vector3Add(c->origin, Vector3Scale(c->dir, LFKP_DASH_DIST * ease));
                 p.y = Lfkp_GroundY(p.x, p.z);
                 Lfkp_SetPose(c->ownerId, p, c->yaw, true);
-
-                if (c->stage == 0) {
-                    c->stage = 1;
-                    Lfkp_SpawnAfterimage(c->origin, c->yaw, 145, 0.30f);
-                    Lfkp_SpawnQinggongSwirl(c->origin, c->dir, 1.15f, 0.18f, 10.0f, 0.26f);
-                    Wind_SpawnGust(c->origin, c->dir, 2.8f, 11.0f, 0.28f);
-                }
 
                 if (tDash < 0.90f) {
                     c->afterimageAccum += dt;
@@ -590,14 +599,11 @@ static void Lfkp_UpdateCast(LfkpCastInst *c, float dt)
                                          19.0f, 5.0f, 0.0f, 1.50f, 0.0f, 0.0f, true, false, 4, 1.10f);
                 }
 
-                /* Sever line flashes right as the sword finishes the dash-cut (tDash >= 0.84) */
-                if (c->stage == 1 && tDash >= 0.84f) {
+                /* Crisp blade-stop diamond glint on arrival */
+                if (c->stage == 1 && tDash >= 0.88f) {
                     c->stage = 2;
-                    Vector3 s0 = { c->origin.x, c->origin.y + 1.02f, c->origin.z };
-                    Vector3 s1 = { p.x + c->dir.x * 0.65f, p.y + 1.02f, p.z + c->dir.z * 0.65f };
-                    Lfkp_SpawnAirSever(s0, s1, 0.36f, 0.30f);
-                    VFX_SteelGlint_Spawn(s1, c->dir, 1.15f, 0.22f);
-                    Audio_PlaySFXAt(SFX_MARTIAL_SWING, p);
+                    Vector3 endGlint = { p.x + c->dir.x * 0.55f, p.y + 1.02f, p.z + c->dir.z * 0.55f };
+                    VFX_SteelGlint_Spawn(endGlint, c->dir, 1.15f, 0.22f);
                 }
             }
             break;
