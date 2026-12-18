@@ -366,13 +366,19 @@ typedef struct {
     bool hasOpenWorldCamera;
     float characterFrameDt;
     bool hasCamera;
-    CastMember cast[CAST_COUNT];
-    Model models[ASSET_COUNT];
-    Sound cue[CUE_COUNT];
-    bool audioReady;
 } EpisodeState;
 
 static EpisodeState s;
+
+// Modular render caches belong to the instance address. Keep assets separate
+// so the story reset after the intro never moves an instance or loses a sound.
+static struct {
+    CastMember cast[CAST_COUNT];
+    Model models[ASSET_COUNT]; // borrowed from ResourceManager
+    Sound cue[CUE_COUNT];
+    bool worldReady;
+    bool audioReady;
+} s_assets;
 
 static const Color s_earth = { 75, 49, 37, 255 };
 static const Color s_skin = { 182, 140, 108, 255 };
@@ -521,7 +527,7 @@ static void FinishScene(void)
 
 static void LoadAudio(void)
 {
-    if (!IsAudioDeviceReady()) return;
+    if (s_assets.audioReady || !IsAudioDeviceReady()) return;
     enum { SAMPLE_RATE = 22050, MAX_SAMPLES = SAMPLE_RATE * 2 };
     static short samples[MAX_SAMPLES];
     static const float duration[CUE_COUNT] = { 1.30f, 0.17f, 0.14f, 0.65f, 2.00f };
@@ -566,14 +572,14 @@ static void LoadAudio(void)
             .frameCount = frames, .sampleRate = SAMPLE_RATE,
             .sampleSize = 16, .channels = 1, .data = samples,
         };
-        s.cue[cue] = LoadSoundFromWave(wave);
+        s_assets.cue[cue] = LoadSoundFromWave(wave);
     }
-    s.audioReady = true;
+    s_assets.audioReady = true;
 }
 
 static void PlayCue(Cue cue)
 {
-    if (s.audioReady && s.cue[cue].frameCount > 0) PlaySound(s.cue[cue]);
+    if (s_assets.audioReady && s_assets.cue[cue].frameCount > 0) PlaySound(s_assets.cue[cue]);
 }
 
 static size_t CountSceneCues(EpisodeScene scene, Cue *cue, const float **schedule)
@@ -1000,13 +1006,14 @@ static int LoadedPart(const char *itemId, ModularSlot slot)
     return part && part->slot == slot && part->loaded && part->model.meshCount > 0 ? index : -1;
 }
 
-static void LoadCast(void)
+static void LoadCast(bool prewarm)
 {
     if (!CharacterModel_IsLoaded()) return;
 
     bool privateBuffers = !CharacterModel_IsGpuSkinningEnabled();
     int readyCount = 0;
     for (int i = 0; i < CAST_COUNT; ++i) {
+        if (s_assets.cast[i].ready) continue;
         const CastDef *def = &s_castDefs[i];
         ModularLoadout loadout;
         for (int slot = 0; slot < MODULAR_SLOT_COUNT; ++slot) loadout.itemIndices[slot] = -1;
@@ -1028,13 +1035,22 @@ static void LoadCast(void)
         loadout.itemIndices[MODULAR_SLOT_BEARD] = LoadedPart(def->beard, MODULAR_SLOT_BEARD);
         loadout.itemIndices[MODULAR_SLOT_HEADGEAR] = LoadedPart(def->hat, MODULAR_SLOT_HEADGEAR);
 
-        ModularInstance *figure = &s.cast[i].figure;
+        ModularInstance *figure = &s_assets.cast[i].figure;
         ModularInstance_Init(figure, MODULAR_TIER_HERO);
         figure->useUniqueGpuBuffers = privateBuffers;
         if (!ModularInstance_ApplyLoadout(figure, &loadout, 0, false)) continue;
-        CharacterModel_ResetState(&figure->animState);
-        CharacterModel_UpdateLocomotion(&figure->animState, (float)i * 0.075f, CHAR_ANIM_IDLE);
-        s.cast[i].ready = true;
+        s_assets.cast[i].ready = true;
+        // These are the two opening villagers at the cake stall. Their fitted
+        // clothing would otherwise be uploaded inside the transparent pass.
+        if (prewarm && (i == CAST_BA_CHIN || i == CAST_BA_LUU))
+            ModularInstance_Prewarm(figure, NULL, NULL);
+    }
+    if (prewarm) return;
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        if (!s_assets.cast[i].ready) continue;
+        CharacterAnimState *state = &s_assets.cast[i].figure.animState;
+        CharacterModel_ResetState(state);
+        CharacterModel_UpdateLocomotion(state, (float)i * 0.075f, CHAR_ANIM_IDLE);
         readyCount++;
     }
     TraceLog(LOG_INFO, "BAI_DAU: %d/%d chapter characters use the shared humanoid rig", readyCount, CAST_COUNT);
@@ -1042,36 +1058,29 @@ static void LoadCast(void)
 
 static void LoadWorld(void)
 {
+    if (s_assets.worldReady) return;
     for (int i = 0; i < ASSET_COUNT; ++i) {
         char path[128];
         snprintf(path, sizeof(path), "assets/models/%s.glb", s_modelPaths[i]);
-        if (FileExists(path)) s.models[i] = ResourceManager_LoadModel(path);
+        if (FileExists(path)) s_assets.models[i] = ResourceManager_LoadModel(path);
     }
+    s_assets.worldReady = true;
 }
 
 void BaiDauEpisode_PrewarmAssets(void)
 {
-    if (!IsWindowReady()) return;
-    for (int i = 0; i < ASSET_COUNT; ++i) {
-        char path[128];
-        snprintf(path, sizeof(path), "assets/models/%s.glb", s_modelPaths[i]);
-        if (FileExists(path)) (void)ResourceManager_LoadModel(path);
-    }
-    if (!CharacterModel_IsLoaded()) return;
-    for (int i = 0; i < CAST_COUNT; ++i) {
-        const CastDef *def = &s_castDefs[i];
-        (void)LoadedPart(def->body, MODULAR_SLOT_BASE_BODY);
-        (void)LoadedPart(def->shirt, MODULAR_SLOT_TORSO);
-        (void)LoadedPart(def->pants, MODULAR_SLOT_LEGS);
-        (void)LoadedPart(def->hair, MODULAR_SLOT_HAIR);
-        (void)LoadedPart(def->beard, MODULAR_SLOT_BEARD);
-        (void)LoadedPart(def->hat, MODULAR_SLOT_HEADGEAR);
-    }
+    if (s.active || !IsWindowReady()) return;
+    // Discover platform voices while loading. Direct chapter starts still
+    // initialize the voice service in StartEpisode.
+    Voice_Init();
+    LoadWorld();
+    LoadCast(true);
+    LoadAudio();
 }
 
-bool BaiDauEpisode_Init(const char *savePath)
+static bool StartEpisode(const char *savePath)
 {
-    if (s.active || !StoryNovel_Init(NULL)) return false;
+    if (!StoryNovel_Init(NULL)) return false;
     memset(&s, 0, sizeof(s));
     if (savePath) {
         if (strlen(savePath) >= sizeof(s.savePath)) { StoryNovel_Shutdown(); return false; }
@@ -1104,25 +1113,40 @@ bool BaiDauEpisode_Init(const char *savePath)
     ApplyLighting();
     if (IsWindowReady()) {
         LoadWorld();
-        LoadCast();
+        LoadCast(false);
         LoadAudio();
     }
     return true;
 }
 
-void BaiDauEpisode_Unload(void)
+static void ReleaseEpisodeAssets(void)
 {
-    Voice_Stop();
-    if (!s.active) return;
-    if (s.saveFailed) SaveCheckpoint();
     for (int i = 0; i < CAST_COUNT; ++i) {
-        if (s.cast[i].ready) ModularInstance_ReleaseRenderCache(&s.cast[i].figure);
+        if (s_assets.cast[i].ready) ModularInstance_ReleaseRenderCache(&s_assets.cast[i].figure);
     }
-    if (s.audioReady) {
+    if (s_assets.audioReady) {
         for (int i = 0; i < CUE_COUNT; ++i) {
-            if (s.cue[i].frameCount > 0) UnloadSound(s.cue[i]);
+            if (s_assets.cue[i].frameCount > 0) UnloadSound(s_assets.cue[i]);
         }
     }
+    memset(&s_assets, 0, sizeof(s_assets));
+}
+
+bool BaiDauEpisode_Init(const char *savePath)
+{
+    if (s.active) return false;
+    if (StartEpisode(savePath)) return true;
+    ReleaseEpisodeAssets();
+    return false;
+}
+
+void BaiDauEpisode_Unload(void)
+{
+    // A cancelled intro owns the prewarmed assets but no story or voice state.
+    ReleaseEpisodeAssets();
+    if (!s.active) return;
+    Voice_Stop();
+    if (s.saveFailed) SaveCheckpoint();
     StoryNovel_Shutdown();
     memset(&s, 0, sizeof(s));
 }
@@ -1314,7 +1338,7 @@ static void UpdateEpisodeCamera(Camera3D *camera)
 static void UpdateCastAnimation(float dt, bool guideMoved)
 {
     for (int i = 0; i < CAST_COUNT; ++i) {
-        if (!s.cast[i].ready) continue;
+        if (!s_assets.cast[i].ready) continue;
         CharacterAnimSlot slot = CHAR_ANIM_IDLE;
         if (guideMoved && (i == CAST_TI || i == CAST_HANH || i == CAST_DUC)) {
             slot = CHAR_ANIM_WALK;
@@ -1322,7 +1346,7 @@ static void UpdateCastAnimation(float dt, bool guideMoved)
                    s.sceneClock >= 18.2f && s.sceneClock < 20.01f) {
             slot = CHAR_ANIM_WALK;
         }
-        CharacterModel_UpdateLocomotion(&s.cast[i].figure.animState, dt, slot);
+        CharacterModel_UpdateLocomotion(&s_assets.cast[i].figure.animState, dt, slot);
     }
 }
 
@@ -1358,10 +1382,10 @@ static void AdvanceEpisode(Camera3D *camera, Vector3 *openWorldPlayer, float dt,
         Vector3 shoulder = Vector3Add(s.player, (Vector3){ -0.44f, 1.25f, 0.35f });
         s.companion = Vector3Lerp(s.companion, shoulder, Clamp(dt * 6.0f, 0.0f, 1.0f));
     }
-    if (s.audioReady && s.cue[CUE_RIVER].frameCount > 0) {
+    if (s_assets.audioReady && s_assets.cue[CUE_RIVER].frameCount > 0) {
         float distance = PlanarDistance(s.player, BaiDau_GetAnchor(BAI_DAU_RIVER));
         float volume = s.beat < BEAT_NIGHT ? Clamp(1.0f - distance / 24.0f, 0, 1) : 0;
-        Sound river = s.cue[CUE_RIVER];
+        Sound river = s_assets.cue[CUE_RIVER];
         if (volume > 0) {
             SetSoundVolume(river, volume * 0.36f);
             if (!IsSoundPlaying(river)) PlaySound(river);
@@ -1398,8 +1422,8 @@ void BaiDauEpisode_AdvanceOpenWorld(Camera3D *camera, Vector3 *playerPosition,
 
 static bool DrawAsset(AssetId asset, Vector3 at, float heading, Color tint)
 {
-    if (s.models[asset].meshCount == 0) return false;
-    DrawModelEx(s.models[asset], at, (Vector3){ 0, 1, 0 }, heading,
+    if (s_assets.models[asset].meshCount == 0) return false;
+    DrawModelEx(s_assets.models[asset], at, (Vector3){ 0, 1, 0 }, heading,
                 (Vector3){ 1, 1, 1 }, tint);
     return true;
 }
@@ -1475,7 +1499,7 @@ static void DrawCast(CastId id, Vector3 at, Vector2 facing, float gait, float at
     if (s.hasCamera && PlanarDistance(at, s.cameraPosition) > 48.0f) return;
 
     const CastDef *def = &s_castDefs[id];
-    CastMember *member = &s.cast[id];
+    CastMember *member = &s_assets.cast[id];
     if (!member->ready) {
         DrawPerson(at, facing, def->height, def->fallbackFabric, gait, attack, false);
         return;
@@ -1844,7 +1868,7 @@ static void DrawStoryProps(void)
             Peg(flute, Vector3Add(flute, (Vector3){ 0.28f, 0, 0.12f }), 0.018f, 0.018f, s_bamboo);
         }
     }
-    if (s.beat == BEAT_ROOT && s.step == 0 && s.models[ASSET_GAI].meshCount > 0) {
+    if (s.beat == BEAT_ROOT && s.step == 0 && s_assets.models[ASSET_GAI].meshCount > 0) {
         for (int i = 0; i < 3; ++i) {
             if (!(s.harvestMask & (1u << i))) {
                 DrawAsset(ASSET_GAI, BaiDau_GetAnchor((BaiDauAnchor)(BAI_DAU_GAI_1 + i)),
@@ -1855,7 +1879,7 @@ static void DrawStoryProps(void)
     if (Finished(BEAT_CARVER) && !Finished(BEAT_RIVER)) {
         Vector3 basket = Vector3Add(s.player, (Vector3){ 0.31f, 0.66f, -0.07f });
         bool filled = (s.harvestMask != 0u) || Finished(BEAT_ROOT);
-        AssetId bAsset = (filled && s.models[ASSET_BASKET_FILLED].meshCount > 0)
+        AssetId bAsset = (filled && s_assets.models[ASSET_BASKET_FILLED].meshCount > 0)
                              ? ASSET_BASKET_FILLED : ASSET_BASKET;
         if (!DrawAsset(bAsset, basket, 0, WHITE)) {
             DrawCylinder(basket, 0.176f, 0.13f, 0.2f, 12, s_bamboo);

@@ -12,6 +12,10 @@
 // Returns capture time for deterministic fixtures and wall time during play.
 double MapProp_GetRenderTime(void);
 
+// Before upload only. Compacts owned, static triangle streams in place.
+// False leaves all streams untouched, including on allocation/index overflow.
+bool MapProp_IndexStaticMesh(Mesh *mesh);
+
 // Shared math helper for smooth monotonic transitions (LOD, habitat masks).
 // Preserve the legacy step for equal/reversed/nearly equal edges and the
 // ordinary float path for normal scene distances. A finite pair of edges

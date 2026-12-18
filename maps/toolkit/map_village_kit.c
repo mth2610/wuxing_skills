@@ -174,6 +174,20 @@ void VillageBake_Begin(bool shadowOnly)
     s_bake.transform = MatrixIdentity();
 }
 
+static BoundingBox VkBakeUpload(Mesh *mesh)
+{
+    // Both passes bake world-space positions and draw with the identity transform.
+    const int sourceCount = mesh->vertexCount;
+    (void)MapProp_IndexStaticMesh(mesh);
+    const BoundingBox bounds = GetMeshBoundingBox(*mesh);
+    UploadMesh(mesh, false);
+    const char *trace = getenv("WUXING_VILLAGE_BAKE_TRACE");
+    if (trace && trace[0] == '1')
+        TraceLog(LOG_INFO, "VILLAGE_BAKE: shadow=%d source=%d uploaded=%d triangles=%d",
+                 s_bake.shadowOnly, sourceCount, mesh->vertexCount, mesh->triangleCount);
+    return bounds;
+}
+
 // Keep existing public void API; scene manager uses the checked result.
 static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
 {
@@ -190,7 +204,7 @@ static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
             m.vertexCount = b->vertexCount;
             m.triangleCount = b->vertexCount / 3;
             m.vertices = b->vertices; b->vertices = NULL;
-            UploadMesh(&m, false);
+            outGroup->shadowBounds = VkBakeUpload(&m);
         }
         if (outGroup->shadowReady && outGroup->shadowMesh.vertexCount > 0)
             UnloadMesh(outGroup->shadowMesh);
@@ -211,8 +225,9 @@ static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
                 m.vertexCount = b->vertexCount; m.triangleCount = b->vertexCount / 3;
                 m.vertices = b->vertices; m.texcoords = b->texcoords; m.colors = b->colors;
                 b->vertices = NULL; b->texcoords = NULL; b->colors = NULL;
-                UploadMesh(&m, false);
-                next[out++] = (VillageBakedBucket){.mesh = m, .texture = b->texture, .alphaBlended = b->alphaBlended};
+                const BoundingBox bounds = VkBakeUpload(&m);
+                next[out++] = (VillageBakedBucket){.mesh = m, .texture = b->texture,
+                    .alphaBlended = b->alphaBlended, .bounds = bounds};
             }
         }
         if (outGroup->buckets) {
@@ -2323,7 +2338,7 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
         }
         const VillageBakedGroup *bg = &scene->baked[i];
         for (int b = 0; b < bg->bucketCount; ++b) {
-            if (bg->buckets[b].alphaBlended) continue;
+            if (bg->buckets[b].alphaBlended || !MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
             maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
             DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
         }
@@ -2355,7 +2370,7 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
                 const VillageBakedGroup *bg = &scene->baked[i];
                 bool lampSet=false;
                 for (int b = 0; b < bg->bucketCount; ++b) {
-                    if (!bg->buckets[b].alphaBlended) continue;
+                    if (!bg->buckets[b].alphaBlended || !MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
                     if (useLamp && !lampSet) {
                         lampSet=true;
                         rlEnableShader(staticShader.shader.id);
@@ -2410,7 +2425,8 @@ void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
         for (int i = 0; i < scene->groupCount; ++i) {
             const bool inLight = staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds, lightVP);
             if (!inLight) continue;
-            if (scene->baked[i].shadowReady && scene->baked[i].shadowMesh.vertexCount > 0)
+            if (scene->baked[i].shadowReady && scene->baked[i].shadowMesh.vertexCount > 0 &&
+                MapProp_IsBoxInLight(scene->baked[i].shadowBounds, lightVP))
                 DrawMesh(scene->baked[i].shadowMesh, depthMat, MatrixIdentity());
             if (scene->groups[i].drawDynamic) anyDyn = true;
         }

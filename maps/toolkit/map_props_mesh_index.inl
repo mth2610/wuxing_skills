@@ -2,13 +2,13 @@
 // attribute byte; coincident positions with different normals/UVs stay distinct.
 // Static meshes only: boneWeights is shared by raylib layouts; do not depend
 // on the version-specific name of the bone index stream.
-static bool MapProp_IndexStaticMesh(Mesh *mesh)
+bool MapProp_IndexStaticMesh(Mesh *mesh)
 {
     if (!mesh || mesh->indices || mesh->vertexCount < 6 ||
         mesh->vertexCount > 196605 || mesh->vertexCount % 3 != 0 || mesh->triangleCount != mesh->vertexCount / 3 ||
         mesh->vaoId || mesh->vboId || mesh->animVertices || mesh->animNormals ||
         mesh->boneWeights ||
-        !mesh->vertices || !mesh->normals)
+        !mesh->vertices)
         return false;
     int count = mesh->vertexCount;
     unsigned int capacity = 1;
@@ -105,7 +105,7 @@ static bool MapProp_IndexStaticMesh(Mesh *mesh)
 
 static bool Nature_IndexBladeMesh(Mesh *mesh)
 {
-    if (!mesh || !mesh->texcoords || !mesh->texcoords2 || !mesh->colors)
+    if (!mesh || !mesh->normals || !mesh->texcoords || !mesh->texcoords2 || !mesh->colors)
         return false;
     return MapProp_IndexStaticMesh(mesh);
 }

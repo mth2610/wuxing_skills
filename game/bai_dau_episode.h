@@ -41,8 +41,9 @@ typedef struct {
     bool complete;
 } BaiDauEpisodeView;
 
-// Requires the Lam Kinh map with Bãi Dâu active. A null save path starts an unsaved playthrough.
+// On the render thread before the chapter intro. Call Unload even if cancelled.
 void BaiDauEpisode_PrewarmAssets(void);
+// Requires the Lam Kinh map with Bãi Dâu active. A null save path starts an unsaved playthrough.
 bool BaiDauEpisode_Init(const char *savePath);
 void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input);
 BaiDauEpisodeView BaiDauEpisode_GetView(void);

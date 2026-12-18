@@ -62,8 +62,15 @@ int NatureBladeId(int localBlade)
 {
     int tuft = NatureTuftId();
     if (u_canonicalBladeData != 0) {
-        int botanicalBlade = (u_bladesPerTuft > 1 && u_bladesPerTuft < u_canonicalBlades)
-            ? (localBlade * (u_canonicalBlades - 1)) / (u_bladesPerTuft - 1) : localBlade;
+        // Reduced templates use two blades (endpoints) or three (plus
+        // the integer midpoint). Keep the general mapping for larger sets.
+        int botanicalBlade = localBlade;
+        if (u_bladesPerTuft < u_canonicalBlades && u_bladesPerTuft > 1) {
+            int last = u_canonicalBlades - 1;
+            if (u_bladesPerTuft == 2) botanicalBlade = localBlade * last;
+            else if (u_bladesPerTuft == 3) botanicalBlade = (localBlade * last) >> 1;
+            else botanicalBlade = (localBlade * last) / (u_bladesPerTuft - 1);
+        }
         return tuft * u_canonicalBlades + botanicalBlade;
     }
     return u_bladeOffset + (tuft - u_chunkTuftOffset) * u_bladesPerTuft + localBlade;
@@ -169,6 +176,21 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     int columns = NatureBladeColumns();
     ivec2 baseCoord = ivec2((blade & 255) * columns, blade >> 8);
+#ifdef NATURE_BLADE_POSITION_ONLY
+    // A one-segment shadow triangle only needs P0 and P1 at the base.
+    // The tip lies exactly at P3 (zero side and arch), before wind and
+    // seismic deformation. Packed descriptors still need all four texels.
+    if (columns == 5 && vertexPosition.y == 1.0 && vertexPosition.x == 0.0) {
+        vec4 root = texelFetch(u_bladeParameters, baseCoord, 0);
+        position = texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0).xyz;
+        s_cachedClumpTexel = vec4(root.xyz, 0.0);
+        normal = vec3(0.0, 1.0, 0.0);
+        color = vec4(1.0);
+        windUV = vec2(root.w, 1.0);
+        surfaceUV = vec2(0.0, 1.0);
+        return;
+    }
+#endif
     // The final texel stores the exact tuft center shared by its blades.
     // Only blade zero can reuse the legacy LOD probe's metadata (other blades
     // have their own lean angle and flags).
@@ -196,7 +218,11 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 #endif
     vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
     vec4 p1 = texelFetch(u_bladeParameters, baseCoord + ivec2(1, 0), 0);
-    vec4 p2 = texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0);
+    bool needUpper = true;
+#ifdef NATURE_BLADE_POSITION_ONLY
+    needUpper = columns == 4 || vertexPosition.y != 0.0;
+#endif
+    vec4 p2 = needUpper ? texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0) : vec4(0.0);
     vec4 p3;
     if (columns == 4) {
         float quantum = p2.z;
@@ -211,7 +237,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         p3 = vec4(clump.xyz + vec3(e.y, f) * quantum, p2.y);
         p2 = vec4(clump.xyz + vec3(d, e.x) * quantum, p2.x);
     } else {
-        p3 = texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0);
+        p3 = needUpper ? texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0) : vec4(0.0);
     }
 #ifdef NATURE_VISIBLE_TUFT_LOD
     // View assistance still uses the individual blade root, not the tuft center.

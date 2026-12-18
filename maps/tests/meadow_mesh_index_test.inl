@@ -2,6 +2,7 @@
 // cc -x c -std=c99 -Wall -Wextra -Werror maps/tests/meadow_mesh_index_test.inl -o /tmp/meadow_mesh_index_test
 #include <assert.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,8 @@ typedef struct Mesh {
     float *vertices, *normals, *texcoords, *texcoords2;
     unsigned char *colors;
     unsigned short *indices;
+    float *tangents, *animVertices, *animNormals, *boneWeights;
+    unsigned int vaoId, *vboId;
 } Mesh;
 static int allocationCall, failAllocation;
 static bool failShrink;
@@ -23,6 +26,8 @@ static void *MemRealloc(void *ptr, unsigned int bytes)
     return failShrink ? NULL : realloc(ptr, bytes);
 }
 static void MemFree(void *ptr) { free(ptr); }
+// Force collisions so distinct streams must pass the byte comparisons.
+static unsigned int Nature_HashU32(unsigned int x) { return x >> 8; }
 #include "../toolkit/map_props_mesh_index.inl"
 
 static unsigned char *stream(Mesh *m, int s)
@@ -80,8 +85,37 @@ static void check(bool expectPacked, bool seams, int count, bool allUnique)
     for (int s = 0; s < 5; s++) free(original[s]);
     destroy(&m);
 }
+static void checkVillage(bool shadow)
+{
+    Mesh m = makeMesh(60, false);
+    free(m.normals); m.normals = NULL;
+    free(m.texcoords2); m.texcoords2 = NULL;
+    if (shadow) {
+        free(m.texcoords); m.texcoords = NULL;
+        free(m.colors); m.colors = NULL;
+    } else {
+        m.texcoords[3] = 1.0f;
+        m.colors[15] = 255;
+    }
+    assert(MapProp_IndexStaticMesh(&m));
+    assert(m.triangleCount == 20 && m.vertexCount == (shadow ? 30 : 32));
+    for (unsigned int i = 0; i < 60; ++i) {
+        unsigned int id = i / 2;
+        unsigned int v = m.indices[i];
+        assert(v < (unsigned int)m.vertexCount);
+        assert(!memcmp(m.vertices + 3*v, &id, 4));
+        if (!shadow) {
+            assert(!memcmp(m.texcoords + 2*v, &id, 4));
+            assert(m.texcoords[2*v+1] == (i == 1 ? 1.0f : 0.0f));
+            assert(m.colors[4*v+3] == (i == 3 ? 255 : 0));
+        }
+    }
+    destroy(&m);
+}
 int main(void)
 {
+    checkVillage(false);
+    checkVillage(true);
     check(true, true, 600, false);
     failShrink = true; check(true, true, 600, false); failShrink = false;
     for (failAllocation = 1; failAllocation <= 3; failAllocation++) check(false, false, 600, false);

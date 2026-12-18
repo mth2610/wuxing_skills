@@ -48,6 +48,16 @@ intro. The benchmark loop in `main.c` supplies a fixed raw delta and records
 wall-clock frame times. In Lam Kinh the replay walks west from the bakery
 and back, then cycles punch, palm and kick without advancing story prompts.
 
+For the Bãi Dâu chapter, `ResetMatch` in `game_screen.c` calls
+`BaiDauEpisode_PrewarmAssets()` before the intro. Pair this with
+`GameScreen_Shutdown()` even if the intro is cancelled.
+`bai_dau_episode.c` keeps the cast instances alive across story initialization
+and prepares the fitted clothing for Bà Chín and Bà Lưu at the cake stall.
+It also initializes the voice service, prepares sound cues and retains the
+resource manager's world model handles. Cancelling the intro leaves existing
+voice playback alone. `BaiDauEpisode_Init()` can load the assets directly after a reload
+and releases pending assets if story initialization fails.
+
 For `--bai-dau-verify <new-directory>`, call
 `BaiDauVerify_AdvanceOpenWorld(camera, &player.position, savePath)` from
 `game/tests/bai_dau_walkthrough.h` after the chapter enters `GAME_FIGHTING`.
@@ -151,6 +161,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-18 | Codex | Chapter cast preparation and cancellation | `game_screen.c`, `bai_dau_episode.c` | Ground-truth |
 | 2026-12-12 | Codex | Lam Kinh replay and Open World walkthrough | `game_screen.c`, `tests/bai_dau_walkthrough.h/.c`, `main.c` | Ground-truth |
 | 2026-12-06 | Antigravity | Exported `GameScreen_CycleTargetFPS` for Open World `Tiện Ích` drawer | `game/game_screen.h/.c` | Ground-truth |
 | 2026-12-01 | Codex | Target-dependent wardrobe preparation | `game_screen.c` | Ground-truth |

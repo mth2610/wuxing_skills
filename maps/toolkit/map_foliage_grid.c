@@ -28,26 +28,20 @@ static void UnloadCell(MapFoliageCell *cell)
     memset(cell, 0, sizeof(*cell));
 }
 
-static int FindCell(const MapFoliageGrid *grid, int cx, int cz)
-{
-    for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
-        if (grid->cells[i].occupied && grid->cells[i].cx == cx && grid->cells[i].cz == cz)
-            return i;
-    }
-    return -1;
-}
-
 static int AcquireSlot(MapFoliageGrid *grid, int centerCX, int centerCZ)
 {
     for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
         if (!grid->cells[i].occupied) return i;
     }
-    // Pool full: evict farthest cell from current center.
+    // At radius four the whole pool is needed. A corner inside the active
+    // square can be farther away than a retained cell outside it.
     int best = 0;
     int bestDistSq = -1;
     for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
         const int dx = grid->cells[i].cx - centerCX;
         const int dz = grid->cells[i].cz - centerCZ;
+        if (abs(dx) <= grid->cfg.halfExtentCells && abs(dz) <= grid->cfg.halfExtentCells)
+            continue;
         const int d2 = dx * dx + dz * dz;
         if (d2 > bestDistSq) {
             bestDistSq = d2;
@@ -183,11 +177,18 @@ void MapFoliageGrid_Update(MapFoliageGrid *grid, Vector3 focus, int maxBuildsPer
 
     // 1. Hysteresis eviction: free cells strictly outside (R + 1) ring.
     const int evictR = R + 1;
+    const int width = 2 * R + 1;
+    bool resident[MAP_FOLIAGE_GRID_MAX_CELLS] = {false};
     for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
         if (!grid->cells[i].occupied) continue;
-        if (abs(grid->cells[i].cx - centerCX) > evictR ||
-            abs(grid->cells[i].cz - centerCZ) > evictR) {
+        const int dx = grid->cells[i].cx - centerCX;
+        const int dz = grid->cells[i].cz - centerCZ;
+        if (abs(dx) > evictR || abs(dz) > evictR) {
             UnloadCell(&grid->cells[i]);
+        } else if (abs(dx) <= R && abs(dz) <= R) {
+            // Empty excluded cells are resident too. Index them during eviction
+            // instead of searching the whole pool for each requested coordinate.
+            resident[(dz + R) * width + dx + R] = true;
         }
     }
 
@@ -198,7 +199,7 @@ void MapFoliageGrid_Update(MapFoliageGrid *grid, Vector3 focus, int maxBuildsPer
         for (int dx = -R; dx <= R; ++dx) {
             const int cx = centerCX + dx;
             const int cz = centerCZ + dz;
-            if (FindCell(grid, cx, cz) < 0 && missingCount < MAP_FOLIAGE_GRID_MAX_CELLS) {
+            if (!resident[(dz + R) * width + dx + R]) {
                 missing[missingCount++] = (PendingCell){cx, cz, dx * dx + dz * dz};
             }
         }

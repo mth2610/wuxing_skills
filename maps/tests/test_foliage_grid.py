@@ -106,6 +106,21 @@ int main(void) {
     MapFoliageGrid_Draw(&grid, (Vector3){16.0f, 12.0f, 16.0f}, 1.0f, (Vector2){1.0f, 0.0f}, 0.1f);
     assert(s_draws > 0);
 
+    // Fill the 9x9 pool and cross a negative cell boundary. Exactly one
+    // column must change, with no repeated corner builds on a steady camera.
+    grid.cfg.halfExtentCells = 4;
+    MapFoliageGrid_Update(&grid, (Vector3){16,12,16}, 0);
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 81);
+    const int full = s_creates;
+    for (int i = 0; i < 9; ++i)
+        MapFoliageGrid_Update(&grid, (Vector3){-1,12,16}, 1);
+    assert(s_creates == full + 9);
+    for (int i = 0; i < 81; ++i) {
+        assert(abs(grid.cells[i].cx + 1) <= 4 && abs(grid.cells[i].cz) <= 4);
+    }
+    MapFoliageGrid_Update(&grid, (Vector3){-1,12,16}, 0);
+    assert(s_creates == full + 9);
+
     MapFoliageGrid_Unload(&grid);
     assert(MapFoliageGrid_GetActiveCellCount(&grid) == 0);
     assert(s_creates == s_unloads); // zero leaks!

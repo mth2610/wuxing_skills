@@ -152,6 +152,7 @@ typedef struct {
     Mesh      mesh;
     Texture2D texture;      // id == 0 uses default white texture
     bool      alphaBlended; // true for soft-edge ground aprons (sorted first)
+    BoundingBox bounds;     // world-space extent of this material only
 } VillageBakedBucket;
 
 typedef struct {
@@ -161,6 +162,7 @@ typedef struct {
     bool                opaqueReady;
     bool                shadowReady;
     uint64_t            shadowVariantTag; // geometry variant of cached caster
+    BoundingBox         shadowBounds;
 } VillageBakedGroup;
 
 void VillageBake_Begin(bool shadowOnly);

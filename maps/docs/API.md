@@ -36,6 +36,10 @@ The toolkit consists of several files, all **owned by the Map Agent** (not the C
 
 ### `maps/toolkit/map_props.h` — the main function set, use this first
 
+`bool MapProp_IndexStaticMesh(Mesh *mesh)` packs owned static triangle streams before upload. It compares all supplied vertex attributes byte for byte and preserves triangle order. On failure the original streams remain usable. See `map_props_mesh_index.inl`.
+
+Set `WUXING_VILLAGE_BAKE_TRACE=1` to log source and uploaded vertex counts for each baked village material and shadow mesh. The baker caches world-space bounds for each mesh in `map_village_kit.c`.
+
 `bool MapProp_IsBoxVisible(BoundingBox bounds)` tests a world-space AABB during the active camera pass and returns true if the frustum is unavailable. For shadow casters use `bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP)` with the active light projection. See `map_props_cull.inl`.
 
 A zero-initialized `MapSkyDome` follows the environment. Set `nightFloor` to raise its minimum nighttime blend or `moonOcclusion` to fade its lunar disc and halo (0 to 1). A `MapMeadowStyle` with `useReedPalette` enabled mixes authored root and tip colors into reed blades. The default retains wild reed colors.
@@ -1245,6 +1249,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-18 | Codex | Static mesh packing and village bake trace | `map_props_mesh_index.inl`, `map_village_kit.c` | Ground-truth |
 | 2026-12-14 | Codex | Shared species, bamboo placement and branch normal and roughness atlas | `map_props_trees.inl`, `tree_bark.glsl`, `generate_tree_bark_material.py` | Ground-truth |
 | 2026-12-14 | Codex | Landmark and instanced bark selection | `map_props.h`, `map_props_trees.inl`, `tree_instanced.vs`, `tree_bark.glsl` | Ground-truth |
 | 2026-12-14 | Codex | Landmark tree LOD, surface and shadow calls | `map_props.h`, `map_props_trees.inl`, `bai_dau.c`, `capture_bai_dau.sh` | Ground-truth |

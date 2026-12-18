@@ -70,6 +70,7 @@ static bool s_exploreLamKinh;
 static bool s_exploreLamKinhCitadel;
 static bool s_exploreNuiMatRong;
 static bool s_chapterActive;
+static bool s_chapterPrewarmed;
 static char s_chapterSavePath[1024];
 static bool s_benchmarkReplay;
 static int s_benchmarkReplayFrame;
@@ -640,8 +641,11 @@ static void ResetMatch(PlayerEntity *player)
 
     Boss_ClearAll();
     OWAutoNav_Cancel(NULL);
-    if (GameScreen_IsExploreLamKinh())
+    // The citadel and Núi Mắt Rồng use the same realm without the chapter.
+    if (s_mode == GAME_MODE_EXPLORE && s_exploreLamKinh) {
         BaiDauEpisode_PrewarmAssets();
+        s_chapterPrewarmed = true;
+    }
     PlayerProfile_FlushIfDirty(0.0f, true);
 }
 
@@ -698,8 +702,9 @@ bool GameScreen_IsExploreLamKinh(void)
 
 void GameScreen_Shutdown(void)
 {
-    if (!s_chapterActive) return;
+    if (!s_chapterActive && !s_chapterPrewarmed) return;
     BaiDauEpisode_Unload();
+    s_chapterPrewarmed = false;
     s_chapterActive = false;
 }
 void GameScreen_SetBenchmarkReplay(bool enabled) { s_benchmarkReplay = enabled; }
@@ -993,11 +998,13 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 } else {
                     const char *savePath = s_chapterSavePath[0] ? s_chapterSavePath : NULL;
                     if (!mapName || strcmp(mapName, "LAM_KINH") != 0 || !BaiDauEpisode_Init(savePath)) {
+                        GameScreen_Shutdown();
                         TraceLog(LOG_ERROR, "GAME: Could not start the Lam Kinh story area");
                         s_backToMenu = true;
                         return;
                     }
                     s_chapterActive = true;
+                    s_chapterPrewarmed = false;
                     // Auto-equip Bộ Thô Thiển Công Phu onto hotbar keys 1..7 (slots 0..6)
                     {
                         static const char *const kTtcpLoadout[AGENT_SKILL_SLOTS] = {
