@@ -21,6 +21,18 @@ static const float kRiceWind = 0.078f;
 static MapRockSystem s_villageRocks;
 static MapDebrisSystem s_groundDebris;
 
+// Density budget for Lam Kinh vegetation (village meadow + regional foliage
+// grid). 1.0 = authored density; spacing scales by 1/sqrt(density) so tuft
+// count scales ~linearly. Village count stays capped by GRASS_LIMIT (atlas
+// ceiling), so >1.0 only redistributes tufts; <1.0 relieves reservoir thinning.
+static float LamKinhDensityScale(void)
+{
+    const char *env = getenv("WUXING_LAMKINH_DENSITY");
+    float d = env ? atof(env) : 1.0f;
+    if (!(d > 0.0f)) d = 1.0f;
+    return d < 0.25f ? 0.25f : (d > 2.0f ? 2.0f : d);
+}
+
 static bool InYard(float x, float z, float cx, float cz, float width, float depth)
 {
     return fabsf(x - cx) < width * 0.5f && fabsf(z - cz) < depth * 0.5f;
@@ -129,17 +141,32 @@ static float VillageMoisture(float x, float z)
 static float VillageGrassDensity(float x, float z, float moisture)
 {
     float density = 0.14f + 0.58f * moisture;
+    // Squared-radius rejects are exact: each Smooth term is precisely 0 once
+    // d >= radius * 1.12, so skipping far influences changes nothing.
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i) {
-        const float d = Vector2Distance((Vector2){x, z}, kBroadleafPosition[i]);
+        const float dx = x - kBroadleafPosition[i].x;
+        const float dz = z - kBroadleafPosition[i].y;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= 31.36f) continue; // (5.0 * 1.12)^2
+        const float d = sqrtf(d2);
         density += 0.34f * (1.0f - Smooth(0.55f, 1.12f, d / 5.0f));
     }
     for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
-        const float d = Vector2Distance((Vector2){x, z}, kBambooGroves[i]);
+        const float dx = x - kBambooGroves[i].x;
+        const float dz = z - kBambooGroves[i].y;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= 8.480944f) continue; // (2.6 * 1.12)^2
+        const float d = sqrtf(d2);
         density += 0.26f * (1.0f - Smooth(0.55f, 1.12f, d / 2.6f));
     }
     static const float landmarks[][3] = {{2.0f, -18.8f, 6.0f}, {-60.6f, -35.3f, 5.0f}, {-52.1f, -75.0f, 3.5f}};
     for (size_t i = 0; i < sizeof(landmarks) / sizeof(landmarks[0]); ++i) {
-        const float d = hypotf(x - landmarks[i][0], z - landmarks[i][1]);
+        const float dx = x - landmarks[i][0];
+        const float dz = z - landmarks[i][1];
+        const float reach = landmarks[i][2] * 1.12f;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= reach * reach) continue;
+        const float d = sqrtf(d2);
         density += 0.34f * (1.0f - Smooth(0.55f, 1.12f, d / landmarks[i][2]));
     }
     if (VillageInDripRing(x, z)) density += 0.38f;
@@ -198,9 +225,12 @@ static void CreateVillageFlora(void)
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
+    const float density = LamKinhDensityScale();
+    if (density > 1.15f)
+        TraceLog(LOG_WARNING, "LAM_KINH_FLORA: density=%.2f exceeds atlas headroom; village tufts stay capped at %d (reservoir thinning increases)", density, GRASS_LIMIT);
     MapFloraMeadowConfig meadow = {
         .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
-        .spacing = 0.247f,
+        .spacing = 0.247f / sqrtf(density),
         .densityFn = VillageGrassCover,
         .moistureFn = VillageGrassMoisture,
         .heightScaleFn = VillageGrassHeightScale,
@@ -248,7 +278,7 @@ static void CreateVillageFlora(void)
     const bool fullCurves = mode && strcmp(mode, "full") == 0;
     if (grass && !baseline && grassCount < GRASS_LIMIT) {
         meadow.seed = 0xbad517u;
-        meadow.spacing = 0.398f;
+        meadow.spacing = 0.398f / sqrtf(density);
         meadow.densityFn = VillageUnderstoreyCover;
         grassCount += MapFlora_GenerateMeadowPlacements(grass + grassCount, GRASS_LIMIT - grassCount,
                                                         NULL, (Vector3){0}, meadow);
@@ -316,6 +346,8 @@ static void CreateVillageFlora(void)
         .bladeWidthScale = 0.12f,
         .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
         .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 9.0f,
+        .packedAtlas = true,
+        .noFocalLod = true,
         .lodDistance = 38.0f,
         .midLodDistance = 26.0f,
         .drawDistance = 118.0f,

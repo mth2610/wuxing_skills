@@ -18,6 +18,7 @@ typedef struct {
     int                  halfExtentCells;   // Active ring radius in cells (3 -> 7x7 = 49 cells)
     float                spacing;           // World meters between candidate tufts (e.g. 1.05f)
     int                  maxTuftsPerCell;   // Hard cap per cell (e.g. 1100)
+    float                buildBudgetMs;     // >0: max CPU ms of cell building per Update call (sampled in row slices; 0 = legacy count-only slicing)
     float                minSlopeY;         // Minimum ground normal.y (e.g. 0.72f)
     float                minHeight;         // Minimum blade height (e.g. 0.24f)
     float                maxHeight;         // Maximum blade height (e.g. 0.56f)
@@ -38,6 +39,12 @@ typedef struct {
     MapMeadowSurface meadow;
     BoundingBox      bounds;
     int              tuftCount;
+    // In-progress time-sliced build (single builder at a time; scratch-owned).
+    bool             building;
+    int              buildCount;
+    int              buildIx0, buildIz0, buildIx1, buildIz1;
+    int              buildIx, buildIz;
+    float            buildMinY, buildMaxY;
 } MapFoliageCell;
 
 typedef struct {

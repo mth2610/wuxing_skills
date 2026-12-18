@@ -123,11 +123,24 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
     const float lodZoom = (zoom > 1.0f) ? sqrtf(zoom) : zoom;
     const float scale = lodScale * lodZoom;
     const float focalOffset = focalDistanceXZ * 0.95f;
+    // Per-meadow opt-in (MapMeadowStyle.noFocalLod); env overrides globally:
+    // WUXING_MEADOW_FOCAL_LOD=0 disables focal LOD offset everywhere, =1 forces
+    // it on. Default (unset) keeps the focal-coupled bands for existing maps.
+    static int s_focalEnv = -1; // -1 unset, 0 force off, 1 force on
+    if (s_focalEnv < 0)
+    {
+        const char *focalEnv = getenv("WUXING_MEADOW_FOCAL_LOD");
+        s_focalEnv = (focalEnv && strcmp(focalEnv, "0") == 0) ? 0
+                   : (focalEnv && strcmp(focalEnv, "1") == 0) ? 1 : -1;
+        if (s_focalEnv < 0) s_focalEnv = 2; // resolved: style decides
+    }
+    const bool useFocalLod = (s_focalEnv == 1) || (s_focalEnv == 2 && !meadow->noFocalLod);
+    const float lodFocalOffset = useFocalLod ? focalOffset : 0.0f;
 
     NatureMeadowView view;
     view.lodScale = lodScale;
     view.zoomFactor = zoom;
-    view.lodDistance = focalOffset + meadow->lodDistance * scale;
+    view.lodDistance = lodFocalOffset + meadow->lodDistance * scale;
     view.drawDistance = (meadow->drawDistance > 0.0f)
                             ? (focalOffset + meadow->drawDistance * rangeScale * fminf(zoom, 1.20f))
                             : 0.0f;
@@ -135,7 +148,7 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
     const float rawMidDist = (meadow->midLodDistance > 0.0f)
                                  ? meadow->midLodDistance
                                  : (meadow->lodDistance > 12.0f ? meadow->lodDistance * 0.48f : 0.0f);
-    const float midDist = (rawMidDist > 0.0f) ? (focalOffset + rawMidDist * scale) : 0.0f;
+    const float midDist = (rawMidDist > 0.0f) ? (lodFocalOffset + rawMidDist * scale) : 0.0f;
     float nearBlend = NATURE_LOD_NEAR_BLEND_HALF_WIDTH * scale;
     float farBlend = NATURE_LOD_FAR_BLEND_HALF_WIDTH * scale;
     if (midDist > 0.0f && view.lodDistance > midDist)
@@ -916,7 +929,9 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         goto failed;
     const int height = (int)((total + NATURE_PARAMETER_ROW_BLADES - 1) / NATURE_PARAMETER_ROW_BLADES);
     const char *atlasMode = getenv("WUXING_MEADOW_ATLAS");
-    const bool requestPacking = data->canonical && atlasMode && strcmp(atlasMode, "packed") == 0;
+    const bool envPacked = atlasMode && strcmp(atlasMode, "packed") == 0;
+    const bool envOff = atlasMode && strcmp(atlasMode, "0") == 0;
+    const bool requestPacking = data->canonical && !envOff && (style.packedAtlas || envPacked);
     const bool enablePacking = requestPacking &&
                                s_natureParameterColumnsLoc[0] >= 0 &&
                                (!shadows || s_natureParameterColumnsLoc[1] >= 0);
@@ -1074,6 +1089,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                                  : (style.lodDistance > 12.0f ? style.lodDistance * 0.48f : 0.0f);
     meadow->drawDistance = style.drawDistance;
     meadow->shadowDistance = style.shadowDistance;
+    meadow->noFocalLod = style.noFocalLod;
     meadow->alphaCutoff = style.alphaCutoff;
     meadow->ready = true;
     TraceLog(LOG_INFO, "MEADOW_PARAMETRIC: chunks=%d tufts=%d parameter_bytes=%lld atlas_columns=%d shared_atlas=1 canonical=%d compact=%d gpu_cull=%d gpu_blocks=%d immutable_templates=%d",

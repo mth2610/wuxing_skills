@@ -769,6 +769,10 @@ typedef struct VFX_SandFunnelConfig {
     float spinSpeed;     // Helical wind curtain rotation speed
     float opacity;       // Master alpha opacity [0..1]
     float durationSec;   // 0 = caller-controlled until Stop/Kill
+    // Appended fields (0 = legacy smooth crown / co-rotating layers).
+    float scallopM;      // Crown-lip angular wave amplitude (m); 0 = smooth anvil crown
+    float scallopFreq;   // Crown-lip angular frequency (lobes around); <=0.5 defaults to 8
+    float counterSpin01; // 0..1: blends the inner core layer to counter-rotation (Taiji vortex read)
 } VFX_SandFunnelConfig;
 
 VFX_SandFunnelConfig VFX_SandFunnel_DefaultConfig(void);
@@ -1555,6 +1559,14 @@ typedef enum {
     VFX_SHOCKWAVE_VARIANT_COUNT
 } VFX_ShockwaveVariant;
 
+typedef enum {
+    VFX_SHOCK_FRONT_ROUND = 0,  // legacy: per-variant lobe shapes the front (default)
+    VFX_SHOCK_FRONT_OCTAGON,    // crisp Bát Quái octagon boundary, apothem-normalized
+    VFX_SHOCK_FRONT_LOTUS8,     // 8-petal lotus mandala front
+    VFX_SHOCK_FRONT_JAGGED,     // torn lightning/crystal perimeter
+    VFX_SHOCK_FRONT_COUNT
+} VFX_ShockwaveFrontShape;
+
 typedef struct {
     VFX_ShockwaveShape shape;
     VFX_ShockwaveVariant variant;
@@ -1565,6 +1577,12 @@ typedef struct {
     Vector3 arcForward;  // projected into the disc plane
     bool inward;
     unsigned int seed;
+    // Appended fields (default via VFX_Shockwave_DefaultDesc; zero-init by
+    // designated initializers keeps legacy behaviour: ROUND, no extras).
+    VFX_ShockwaveFrontShape frontShape; // disc/dome only; ignored for SPHERE
+    int echoExtra;       // extra lagged echo bands behind the front: 0=legacy 1 echo, 1..2 add narrower echoes
+    float anticipationSec; // SPAWN only (VFX_SpawnShockwaveEx): inward Qi-gather phase before the outward wave; ignored when inward
+    bool crackReveal;    // SPAWN only: spawn a synced radial EarthCrack as the outward front launches
 } VFX_ShockwaveDesc;
 
 typedef struct {
@@ -2969,6 +2987,7 @@ typedef enum {
     VFX_SHOCKCONE_GROUND_BREAKER,
     VFX_SHOCKCONE_TWIN_PULSE,
     VFX_SHOCKCONE_NEEDLE_FRONT,
+    VFX_SHOCKCONE_GLIDING,       // cruise=true: sustained needle cone for dash/glide carriers
     VFX_SHOCKCONE_PRESET_COUNT,
 
     // Legacy selectors share the default pressure front.
@@ -2986,6 +3005,9 @@ typedef struct {
     float swirl;
     bool showRings;
     bool showStreaks;
+    // Appended: cruise holds the cone at travel≈0.42 with looping flow
+    // (t01 ignored) for dash/glide/skills that carry the front themselves.
+    bool cruise;
 } VFX_MartialShockConeConfig;
 
 const char *VFX_MartialShockConePreset_Name(VFX_MartialShockConePreset preset);
@@ -3001,6 +3023,13 @@ int  VFX_MartialShockCone_SpawnEx(Vector3 origin, Vector3 dir,
                                   const VFX_MartialShockConeConfig *cfg, float duration);
 int  VFX_MartialShockCone_Spawn(Vector3 origin, Vector3 dir, VC_MaterialId mat,
                                 float length, float maxRadius, float duration);
+// Cruise: sustained cone held at full reach with looping flow. `duration` is
+// the cruise lifetime in seconds (fade in/out at both ends); carry it by
+// calling SetTransform every frame (handle = SpawnCruise return, 0 = refused).
+int  VFX_MartialShockCone_SpawnCruise(Vector3 origin, Vector3 dir,
+                                      const VFX_MartialShockConeConfig *cfg, float duration);
+void VFX_MartialShockCone_SetTransform(int handle, Vector3 origin, Vector3 dir);
+void VFX_MartialShockCone_Stop(int handle);
 
 int  VFX_HydroTether_Spawn(Vector3 from, Vector3 to, float thickness, float duration);
 void VFX_HydroTether_SetEndpoints(int handle, Vector3 from, Vector3 to);

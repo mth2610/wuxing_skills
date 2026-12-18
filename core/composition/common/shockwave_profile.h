@@ -12,10 +12,46 @@ static inline float Shockwave_Front(float t, bool inward)
                   : t * (2.0f - t * (1.5f - 0.5f * t));
 }
 
+static inline float Shockwave_EchoDistanceDelay(float t, bool inward, float delay)
+{
+    float past = fmaxf(t - delay, 0.0f);
+    return fabsf(Shockwave_Front(t, inward) - Shockwave_Front(past, inward));
+}
+
 static inline float Shockwave_EchoDistance(float t, bool inward)
 {
-    float delay = fmaxf(t - 0.14f, 0.0f);
-    return fabsf(Shockwave_Front(t, inward) - Shockwave_Front(delay, inward));
+    return Shockwave_EchoDistanceDelay(t, inward, 0.14f);
+}
+
+#ifndef PI
+#define PI 3.1415926535f
+#endif
+
+// Front-shape multipliers (VFX_ShockwaveFrontShape order in visual_composer.h;
+// kept as int here so this header stays dependency-free for headless tests).
+// ROUND (0) returns 1.0f: the legacy per-variant lobe still shapes the front.
+// OCTAGON (1) is apothem-normalized: face centres sit at cos(PI/8), corners at 1.
+// LOTUS8 (2) and JAGGED (3) modulate around 1.0f and always stay positive.
+static inline float Shockwave_OctagonMul(float angle)
+{
+    const float sector = PI * 0.25f;
+    float x = fmodf(angle + sector * 0.5f, sector);
+    if (x < 0.0f) x += sector;
+    x -= sector * 0.5f;
+    return cosf(PI * 0.125f) / cosf(x);
+}
+
+static inline float Shockwave_FrontShapeMul(int shape, float angle, float seed, float front)
+{
+    float a = angle + seed;
+    (void)front;
+    switch (shape) {
+        case 1: return Shockwave_OctagonMul(a);
+        case 2: return 1.0f + 0.16f * cosf(8.0f * a) - 0.03f * cosf(16.0f * a);
+        case 3: return 1.0f + 0.20f * sinf(7.0f * a + 1.3f) + 0.11f * sinf(13.0f * a)
+                        + 0.06f * sinf(23.0f * a + seed);
+        default: return 1.0f;
+    }
 }
 
 // Modulate front radius without a negative radius, exceeding the target or

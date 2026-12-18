@@ -130,15 +130,90 @@ int main(void) {
 """
 
 
+TEST_MAIN_BUDGET = r"""
+static bool BudgetSurface(float x, float z, Vector3 *p, Vector3 *n, void *ctx) {
+    (void)ctx;
+    *p = (Vector3){x, 12.0f, z};
+    *n = (Vector3){0.0f, 1.0f, 0.0f};
+    return true;
+}
+
+int main(void) {
+    // Budgeted slicing: final counts must match the unsliced deterministic
+    // build, and a teleport mid-build must cancel the partial cell cleanly.
+    MapFoliageGridConfig cfg = (MapFoliageGridConfig){
+        .cellSize = 18.0f,
+        .halfExtentCells = 2, // 5x5 = 25 active cells
+        .spacing = 0.5f,
+        .maxTuftsPerCell = 4096,
+        .minSlopeY = 0.7f,
+        .minHeight = 0.25f, .maxHeight = 0.55f,
+        .minRadius = 0.2f, .maxRadius = 0.35f,
+        .worldSeed = 777u,
+        .style = {.drawDistance = 90.0f},
+        .sampleSurface = BudgetSurface,
+        .buildBudgetMs = 0.01f,
+    };
+    MapFoliageGrid grid = {0};
+    MapFoliageGrid_Init(&grid, &cfg);
+
+    // Legacy reference counts (unlimited warm-up ignores the budget).
+    MapFoliageGrid_Update(&grid, (Vector3){9.0f, 12.0f, 9.0f}, 0);
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 25);
+    const int legacyTufts = MapFoliageGrid_GetResidentTuftCount(&grid);
+    assert(legacyTufts > 0);
+
+    // Teleport away (evicts all), then return with budgeted builds only.
+    MapFoliageGrid_Update(&grid, (Vector3){2970.0f, 13.0f, 170.0f}, 0);
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 25);
+    int calls = 0;
+    while (MapFoliageGrid_GetActiveCellCount(&grid) < 25 && calls < 5000) {
+        MapFoliageGrid_Update(&grid, (Vector3){9.0f, 12.0f, 9.0f}, 8);
+        calls++;
+    }
+    // Include any still-building cells: keep calling until no cell is building
+    // and every cell has its final tuft count.
+    for (int i = 0; i < 5000; ++i) {
+        bool anyBuilding = false;
+        for (int c = 0; c < MAP_FOLIAGE_GRID_MAX_CELLS; ++c)
+            if (grid.cells[c].occupied && grid.cells[c].building) anyBuilding = true;
+        if (!anyBuilding) break;
+        MapFoliageGrid_Update(&grid, (Vector3){9.0f, 12.0f, 9.0f}, 8);
+    }
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 25);
+    assert(MapFoliageGrid_GetResidentTuftCount(&grid) == legacyTufts);
+
+    // Mid-build teleport: start budgeted builds at origin, jump far away.
+    MapFoliageGrid_Update(&grid, (Vector3){2970.0f, 13.0f, 170.0f}, 0);
+    MapFoliageGrid_Update(&grid, (Vector3){9.0f, 12.0f, 9.0f}, 8);
+    MapFoliageGrid_Update(&grid, (Vector3){2970.0f, 13.0f, 170.0f}, 0);
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 25);
+    for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
+        if (!grid.cells[i].occupied) continue;
+        const int dx = grid.cells[i].cx - 165; // floor(2970/18)
+        const int dz = grid.cells[i].cz - 9;   // floor(170/18)
+        assert(dx >= -2 && dx <= 2 && dz >= -2 && dz <= 2);
+    }
+
+    MapFoliageGrid_Unload(&grid);
+    assert(MapFoliageGrid_GetActiveCellCount(&grid) == 0);
+    assert(s_creates == s_unloads); // zero leaks, cancelled builds never created
+    printf("test_foliage_grid_budget: ALL CHECKS PASSED\n");
+    return 0;
+}
+"""
+
+
 def main():
-    src = "\n".join([STUBS, strip_local_includes(GRID_H), strip_local_includes(GRID_C), TEST_MAIN])
-    with tempfile.TemporaryDirectory(prefix="wuxing-foliage-grid-") as tmp:
-        c_file = Path(tmp) / "test_foliage_grid.c"
-        exe = Path(tmp) / "test_foliage_grid"
-        c_file.write_text(src, encoding="utf-8")
-        subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(c_file), "-lm", "-o", str(exe)], check=True)
-        res = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
-        print(res.stdout.strip())
+    for name, main_src in (("test_foliage_grid", TEST_MAIN), ("test_foliage_grid_budget", TEST_MAIN_BUDGET)):
+        src = "\n".join([STUBS, strip_local_includes(GRID_H), strip_local_includes(GRID_C), main_src])
+        with tempfile.TemporaryDirectory(prefix="wuxing-foliage-grid-") as tmp:
+            c_file = Path(tmp) / f"{name}.c"
+            exe = Path(tmp) / name
+            c_file.write_text(src, encoding="utf-8")
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(c_file), "-lm", "-o", str(exe)], check=True)
+            res = subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+            print(res.stdout.strip())
 
 
 if __name__ == "__main__":

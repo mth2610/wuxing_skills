@@ -993,6 +993,8 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .maxBladeWidth = style.maxBladeWidth,
                                                       .clumpHeightVariation = style.clumpHeightVariation,
                                                       .fullCurveDistance = style.fullCurveDistance,
+                                                      .packedAtlas = style.packedAtlas,
+                                                      .noFocalLod = style.noFocalLod,
                                                   });
         flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
     }

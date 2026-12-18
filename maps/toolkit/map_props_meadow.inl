@@ -1562,6 +1562,7 @@ MapMeadowSurface MapProp_CreateMeadow(const MapMeadowPlacement *placements, int 
                                 : (style.lodDistance > 0.0f ? style.lodDistance * 0.48f : 0.0f);
     meadow.drawDistance = style.drawDistance;
     meadow.shadowDistance = style.shadowDistance;
+    meadow.noFocalLod = style.noFocalLod;
     const bool buildRealShadowLod = (style.shadowDistance > 0.0f);
     const Shader mainShader = Nature_GetShader(textured);
     const Shader realShadowShader = buildRealShadowLod ? NatureShadow_GetShader() : (Shader){0};

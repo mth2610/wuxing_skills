@@ -44,6 +44,13 @@ int main(void)
     bad += !Has(fvs, "u_projection * (u_view * vec4(wp, 1.0))");
     bad += !Has(svs, "u_projection * (u_view * vec4(wp, 1.0))");
 
+    /* Scalloped crown lip + counter-rotating inner core (appended config fields) */
+    bad += !Has(api, "scallopM");
+    bad += !Has(api, "counterSpin01");
+    bad += !Has(vc, "u_scallop");
+    bad += !Has(fvs, "u_scallopFreq");
+    bad += !Has(vc, "counterSpin01");
+
     /* Mali-safe noise (zero fract(sin(...))) */
     bad += Has(ffs, "fract(sin(");
     bad += Has(sfs, "fract(sin(");

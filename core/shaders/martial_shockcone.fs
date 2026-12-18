@@ -10,6 +10,7 @@ flat in int v_surface;
 uniform vec3 u_bodyColor;
 uniform vec3 u_glowColor;
 uniform vec4 u_wave; // lifetime, seed phase, intensity, swirl
+uniform vec2 u_cruise; // (flow time, cruise enabled); flow replaces t only for noise advection
 
 // Match MSC_Surface. The integer is constant across each quad.
 const int BOW = 0;
@@ -40,6 +41,7 @@ void main()
     float u = uv.x;
     float v = uv.y;
     float t = u_wave.x;
+    float ft = u_cruise.y > 0.5 ? u_cruise.x : t;
     float seed = u_wave.y;
     // Compute derivatives outside the primitive-specific branches.
     vec2 pixel = clamp(fwidth(uv) * 0.62, vec2(0.002), vec2(0.14));
@@ -65,9 +67,9 @@ void main()
     } else {
         bool closed = v_surface == BOW || v_surface == COLLAR;
         float twist = closed ? v * (0.12 + 0.10 * v) * u_wave.w : 0.0;
-        float coarse = polarNoise(vec2(u * 7.0 - t * 0.44, v * 3.5 + seed), 7.0);
+        float coarse = polarNoise(vec2(u * 7.0 - ft * 0.44, v * 3.5 + seed), 7.0);
         float folds = polarNoise(vec2((u + twist + 0.17 * coarse) * 17.0,
-                                     v * 7.5 - t * 3.8 + seed * 2.6), 17.0);
+                                     v * 7.5 - ft * 3.8 + seed * 2.6), 17.0);
         folds = mix(folds, 0.5, smoothstep(0.23, 0.65, pixel.x * 17.0));
         float vapour = smoothstep(0.22, 0.79, coarse * 0.48 + folds * 0.52);
         float flash = 1.0 - smoothstep(0.19, 0.76, t);

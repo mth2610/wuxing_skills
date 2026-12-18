@@ -67,6 +67,7 @@ typedef struct {
     int wave, profile, optics, variant;
     int primary, highlight, shadow;
     int arcAxis, arcNormal, arcCos;
+    int echo; // u_echo (disc shader only; -1 on the sphere program)
 } ShockwaveShader;
 
 static ShockwaveShader s_shockwaveDisc;
@@ -92,6 +93,16 @@ static void Shockwave_LoadShader(ShockwaveShader *s, const char *vs, const char 
     s->arcAxis   = GetShaderLocation(s->shader, "u_arcAxis");
     s->arcNormal = GetShaderLocation(s->shader, "u_arcNormal");
     s->arcCos    = GetShaderLocation(s->shader, "u_arcCos");
+    s->echo      = GetShaderLocation(s->shader, "u_echo");
+}
+
+static const char *const k_shockFrontShapeNames[VFX_SHOCK_FRONT_COUNT] = {
+    "ROUND", "OCTAGON", "LOTUS8", "JAGGED"
+};
+
+static VFX_ShockwaveFrontShape Shockwave_ValidateFrontShape(VFX_ShockwaveFrontShape shape)
+{
+    return (unsigned int)shape < VFX_SHOCK_FRONT_COUNT ? shape : VFX_SHOCK_FRONT_ROUND;
 }
 
 static void Shockwave_InitShader(void)
@@ -112,6 +123,10 @@ VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant)
         .bloomBoost = 1.45f,
         .arcSpan = 2.0f * PI,
         .arcForward = {0.0f, 0.0f, 1.0f},
+        .frontShape = VFX_SHOCK_FRONT_ROUND,
+        .echoExtra = 0,
+        .anticipationSec = 0.0f,
+        .crackReveal = false,
     };
 }
 
@@ -159,6 +174,23 @@ int VFX_Shockwave_GetParams(VFX_ShockwaveDesc *cfg, VFX_ParamDef *out, int max)
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Inward", .group = "Shockwave", .type = VFX_PARAM_BOOL, .valPtr = &cfg->inward
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Front Shape", .group = "Shockwave", .type = VFX_PARAM_ENUM,
+        .valPtr = &cfg->frontShape, .enumNames = k_shockFrontShapeNames,
+        .enumCount = VFX_SHOCK_FRONT_COUNT,
+        .minInt = 0, .maxInt = VFX_SHOCK_FRONT_COUNT - 1, .stepFloat = 1.0f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Extra Echoes", .group = "Shockwave", .type = VFX_PARAM_INT,
+        .valPtr = &cfg->echoExtra, .minInt = 0, .maxInt = 2, .stepFloat = 1.0f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Anticipation s (spawn)", .group = "Shockwave", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->anticipationSec, .minFloat = 0.0f, .maxFloat = 2.0f, .stepFloat = 0.05f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Crack Reveal (spawn)", .group = "Shockwave", .type = VFX_PARAM_BOOL, .valPtr = &cfg->crackReveal
     };
     return n;
 }
@@ -273,7 +305,8 @@ static void Shockwave_EmitVertex(const ShockwaveVertex *v, float u)
 
 static void Shockwave_DrawPolar(Vector3 center, const ShockwaveFrame *f, float radius, float front,
                                float direction, float wake, float lead, float height, float archWidth,
-                               float phase, VFX_ShockwaveVariant variant, int slices, int wakeRows)
+                               float phase, VFX_ShockwaveVariant variant, VFX_ShockwaveFrontShape frontShape,
+                               int slices, int wakeRows)
 {
     ShockwaveRay rays[SHOCKWAVE_POLAR_MAX_SLICES + 1];
     float weight = Shockwave_TerrainWeight(center, f->n, radius);
@@ -288,7 +321,12 @@ static void Shockwave_DrawPolar(Vector3 center, const ShockwaveFrame *f, float r
         *r = (ShockwaveRay){0};
         r->ray = Vector3Add(Vector3Scale(f->a, cosf(angle)), Vector3Scale(f->b, sinf(angle)));
         float lobe = Shockwave_Lobe(angle, phase, variant);
-        r->front = Shockwave_LobedFront(front, lobe);
+        if (frontShape == VFX_SHOCK_FRONT_ROUND) {
+            r->front = Shockwave_LobedFront(front, lobe);
+        } else {
+            float mul = Shockwave_FrontShapeMul((int)frontShape, angle, phase, front);
+            r->front = fminf(front * mul, 1.25f);
+        }
         // Let the ends of a cut skim the floor. Lift the centre of each
         // stroke above the next one while keeping collision radius unchanged.
         float relief = variant == VFX_SHOCKWAVE_SWORD_QI ? 0.43f : 0.29f;
@@ -354,6 +392,8 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
     VFX_ShockwaveDesc d = desc ? *desc : VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_GOLD);
     d.shape = Shockwave_ValidateShape(d.shape);
     d.variant = Shockwave_ValidateVariant(d.variant);
+    d.frontShape = Shockwave_ValidateFrontShape(d.frontShape);
+    d.echoExtra = Clamp(d.echoExtra, 0, 2);
     float alpha = isfinite(s_shockwaveAlpha) ? Clamp(s_shockwaveAlpha, 0.0f, 3.0f) : 1.0f;
     float front = Shockwave_Front(t01, d.inward);
     float life = Shockwave_Life(t01, front, d.inward) * alpha *
@@ -376,7 +416,13 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
     float width = (0.024f + 0.010f * t01) * Clamp(sqrtf(thickness) * band, 0.3f, 2.5f);
     float bloom = isfinite(d.bloomBoost) && d.bloomBoost >= 0.0f ? fminf(d.bloomBoost, 4.0f) : 1.45f;
     float echo = Shockwave_EchoDistance(t01, d.inward);
+    float echo2 = Shockwave_EchoDistanceDelay(t01, d.inward, 0.28f);
+    float echo3 = Shockwave_EchoDistanceDelay(t01, d.inward, 0.42f);
     float wake = fmaxf(echo + width * 2.8f, 0.19f + width * 2.1f);
+    if (d.echoExtra >= 1) wake = fmaxf(wake, echo2 + width * 2.2f);
+    if (d.echoExtra >= 2) wake = fmaxf(wake, echo3 + width * 1.8f);
+    Vector4 echoExtra = {echo2, d.echoExtra >= 1 ? 0.85f : 0.0f,
+                         echo3, d.echoExtra >= 2 ? 0.60f : 0.0f};
     float lead = fmaxf(width * 2.8f, 0.069f);
     float curR = radius * front;
     bool partial = frame.halfArc < PI;
@@ -416,13 +462,15 @@ void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
         DrawCoreSphere(center, curR, rings, slices, WHITE);
     } else {
         SetShaderValue(shader, s->profile, &profile, SHADER_UNIFORM_VEC4);
+        if (s->echo >= 0) SetShaderValue(shader, s->echo, &echoExtra, SHADER_UNIFORM_VEC4);
         int fullSlices = quality >= GFX_HIGH ? SHOCKWAVE_POLAR_MAX_SLICES : (quality >= GFX_MED ? 64 : 40);
         int slices = Shockwave_SliceCount(frame.halfArc / PI, fullSlices);
         float height = radius * (dome ? 0.20f : 0.035f) *
                        SmoothStep01(front / 0.49f) * Clamp(sqrtf(thickness), 0.35f, 1.8f);
         float archWidth = fminf(0.16f + width * 1.6f, fminf(lead / 0.40f, wake / 1.91f));
         Shockwave_DrawPolar(center, &frame, radius, front, d.inward ? -1.0f : 1.0f,
-                            wake, lead, height, archWidth, seed + turn, d.variant, slices, dome ? 11 : 7);
+                            wake, lead, height, archWidth, seed + turn, d.variant, d.frontShape,
+                            slices, dome ? 11 : 7);
     }
 
     rlDrawRenderBatchActive();
@@ -491,6 +539,8 @@ typedef struct {
     VC_MaterialId mat;
     float radius, elapsed, duration;
     VFX_ShockwaveDesc desc;
+    float anticipation;  // seconds of inward gather before the outward wave (0 = none)
+    bool crackSpawned;   // crackReveal fires once, at outward launch
 } ShockwaveSlot;
 
 static ShockwaveSlot s_shockwavePool[SHOCKWAVE_POOL_MAX];
@@ -508,7 +558,8 @@ int VFX_SpawnShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
             slot = i;
             break;
         }
-        float progress = candidate->elapsed / candidate->duration;
+        float total = candidate->duration + candidate->anticipation;
+        float progress = total > 0.0f ? candidate->elapsed / total : 1.0f;
         if (progress > maxProgress) {
             maxProgress = progress;
             slot = i;
@@ -519,10 +570,13 @@ int VFX_SpawnShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
         unsigned int posHash = (unsigned int)(Shockwave_Seed(center, 0u) * 65536.0f);
         d.seed = (posHash + s_shockwaveSeedSalt++ * 2654435761u) | 1u;
     }
+    float antic = (!d.inward && isfinite(d.anticipationSec))
+                      ? Clamp(d.anticipationSec, 0.0f, 2.0f) : 0.0f;
     s_shockwavePool[slot] = (ShockwaveSlot){
         .active = true, .center = center, .normal = normal, .mat = mat,
         .radius = isfinite(radius) && radius > 0.0f ? radius : 1.2f,
-        .duration = isfinite(duration) && duration > 0.0f ? duration : 0.35f, .desc = d
+        .duration = isfinite(duration) && duration > 0.0f ? duration : 0.35f, .desc = d,
+        .anticipation = antic, .crackSpawned = false
     };
     return slot + 1;
 }
@@ -533,6 +587,22 @@ int VFX_SpawnShockwave(Vector3 center, Vector3 normal, VC_MaterialId mat,
     return VFX_SpawnShockwaveEx(center, normal, mat, radius, duration, NULL);
 }
 
+static void Shockwave_SpawnCrackReveal(const ShockwaveSlot *wave)
+{
+    VFX_EarthCrackConfig cfg = VFX_EarthCrack_DefaultConfig();
+    ShockwaveStyle style = Shockwave_GetStyle(wave->desc.variant, wave->mat);
+    cfg.length = wave->radius * 1.02f;
+    cfg.spreadDuration = fmaxf(wave->duration * 0.85f, 0.06f);
+    cfg.holdDuration = 0.0f;
+    cfg.fadeDuration = fmaxf(wave->duration * 0.70f, 0.06f);
+    cfg.seed = (int)(wave->desc.seed & 0x7FFFFFFFu);
+    cfg.veinGlowIntensity = 1.35f;
+    cfg.glowColor = (Color){Clamp(style.highlight.x, 0.0f, 1.0f),
+                            Clamp(style.highlight.y, 0.0f, 1.0f),
+                            Clamp(style.highlight.z, 0.0f, 1.0f), 1.0f};
+    VFX_ComposeEarthCrackRadial(wave->center, wave->radius * 1.02f, &cfg);
+}
+
 static void Shockwave_Update(float dt)
 {
     if (!isfinite(dt) || dt <= 0.0f) return;
@@ -540,7 +610,12 @@ static void Shockwave_Update(float dt)
         ShockwaveSlot *wave = &s_shockwavePool[i];
         if (!wave->active) continue;
         wave->elapsed += dt;
-        if (wave->elapsed >= wave->duration) wave->active = false;
+        if (wave->desc.crackReveal && !wave->crackSpawned &&
+            wave->elapsed >= wave->anticipation) {
+            wave->crackSpawned = true;
+            Shockwave_SpawnCrackReveal(wave);
+        }
+        if (wave->elapsed >= wave->anticipation + wave->duration) wave->active = false;
     }
 }
 
@@ -549,7 +624,22 @@ static void Shockwave_DrawPool(void)
     for (int i = 0; i < SHOCKWAVE_POOL_MAX; ++i) {
         const ShockwaveSlot *wave = &s_shockwavePool[i];
         if (!wave->active) continue;
-        VFX_ComposeShockwaveEx(wave->center, wave->normal, wave->mat, wave->radius,
-                               wave->elapsed / wave->duration, &wave->desc);
+        if (wave->anticipation > 0.0f && wave->elapsed < wave->anticipation) {
+            // Qi-gather: the same wave contracted inward from 0.62R to the seal.
+            float g = Clamp(wave->elapsed / wave->anticipation, 0.001f, 0.999f);
+            VFX_ShockwaveDesc gather = wave->desc;
+            gather.inward = true;
+            gather.anticipationSec = 0.0f;
+            gather.crackReveal = false;
+            gather.echoExtra = 0;
+            gather.intensity *= 0.85f;
+            VFX_ComposeShockwaveEx(wave->center, wave->normal, wave->mat,
+                                   wave->radius * 0.62f, g, &gather);
+        } else {
+            float t = Clamp((wave->elapsed - wave->anticipation) / wave->duration,
+                            0.001f, 0.999f);
+            VFX_ComposeShockwaveEx(wave->center, wave->normal, wave->mat, wave->radius,
+                                   t, &wave->desc);
+        }
     }
 }

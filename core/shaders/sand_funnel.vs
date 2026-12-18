@@ -26,6 +26,8 @@ uniform float u_implosion;
 uniform float u_radiusMul;
 uniform float u_spinSpeed;
 uniform float u_waveAmp;
+uniform float u_scallop;     // crown-lip angular wave amplitude (m); 0 = smooth crown
+uniform float u_scallopFreq; // crown-lip lobes around the axis
 
 out vec2  v_uv;
 out float v_h;
@@ -75,11 +77,19 @@ void main()
 
     vec3 center = sf_sampleSpine(h);
     vec3 wp = center + radDir * r;
+    // Scalloped crown lip: angular wave growing with h^2 so the mouth blooms
+    // into petals/crests instead of one smooth anvil ring. Same lift feeds the
+    // normal estimate below, so shading follows the sculpted lip.
+    float lipLift = cos(ang * u_scallopFreq - u_time * u_spinSpeed * 0.35)
+                  * u_scallop * h * h * growth;
+    wp.y += lipLift;
 
     float hUp = min(1.0, h + 0.025);
     vec3 cUp = sf_sampleSpine(hUp);
     float rUp = sf_funnelRadius(hUp) * u_radiusMul * growth;
     vec3 pUp = cUp + radDir * rUp;
+    pUp.y += cos(ang * u_scallopFreq - u_time * u_spinSpeed * 0.35)
+           * u_scallop * hUp * hUp * growth;
     vec3 tangY = normalize(pUp - wp + vec3(0.0, 0.0001, 0.0));
     vec3 tangT = normalize(cross(tangY, radDir) + vec3(0.0001, 0.0, 0.0));
     v_worldNormal = normalize(cross(tangT, tangY));

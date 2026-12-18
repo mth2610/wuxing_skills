@@ -2817,6 +2817,26 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
     if (!sys || !sys->ready)
         return;
 
+    // Epsilon early-out (same pattern as MapProp_PrepareShrubSystem): the
+    // per-archetype scan over every placement is wasted work when the camera
+    // has not moved perceptibly since the last prepare.
+    if (sys->prepareCached &&
+        sys->preparedQuality == GfxQuality_Get() &&
+        sys->preparedScreenW == GetScreenWidth() &&
+        sys->preparedScreenH == GetScreenHeight() &&
+        sys->preparedDrawDistance == sys->drawDistance &&
+        sys->preparedLod0Distance == sys->lod0Distance &&
+        sys->preparedLod1Distance == sys->lod1Distance &&
+        sys->preparedCamera.projection == cam.projection &&
+        Vector3DistanceSqr(sys->preparedCamera.position, cam.position) < 0.0049f &&
+        Vector3DistanceSqr(sys->preparedCamera.target, cam.target) < 0.0049f &&
+        Vector3DistanceSqr(sys->preparedCamera.up, cam.up) < 0.0001f &&
+        fabsf(sys->preparedCamera.fovy - cam.fovy) < 0.05f)
+    {
+        sys->preparedThisFrame = true;
+        return;
+    }
+
     const TreeCameraBasis camBasis = Tree_MakeCameraBasis(cam, sys->drawDistance + 28.0f);
     const float fdx = cam.position.x - cam.target.x;
     const float fdz = cam.position.z - cam.target.z;
@@ -2976,6 +2996,14 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
             sys->lastUploadedHash[a] = h;
         }
     }
+    sys->prepareCached = true;
+    sys->preparedCamera = cam;
+    sys->preparedDrawDistance = sys->drawDistance;
+    sys->preparedLod0Distance = sys->lod0Distance;
+    sys->preparedLod1Distance = sys->lod1Distance;
+    sys->preparedQuality = GfxQuality_Get();
+    sys->preparedScreenW = GetScreenWidth();
+    sys->preparedScreenH = GetScreenHeight();
     sys->preparedThisFrame = true;
 }
 

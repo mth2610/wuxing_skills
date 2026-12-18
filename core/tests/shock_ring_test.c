@@ -75,6 +75,61 @@ static void TestMotion(void)
           "both timelines start and finish without a discontinuity in coverage");
 }
 
+static void TestEchoDelaysAndFrontShapes(void)
+{
+    bool lagsOrdered = true, lagsZeroAtStart = true;
+    for (int direction = 0; direction < 2; ++direction) {
+        bool inward = direction != 0;
+        // Lag is measured from front(0), so it is exactly 0 only at t=0; the
+        // shader hides the early band with its own smoothstep(t) gates.
+        lagsZeroAtStart &= Shockwave_EchoDistanceDelay(0.0f, inward, 0.28f) == 0.0f &&
+                           Shockwave_EchoDistanceDelay(0.0f, inward, 0.42f) == 0.0f;
+        for (int i = 0; i <= 200; ++i) {
+            float t = (float)i / 200.0f;
+            float l1 = Shockwave_EchoDistanceDelay(t, inward, 0.14f);
+            float l2 = Shockwave_EchoDistanceDelay(t, inward, 0.28f);
+            float l3 = Shockwave_EchoDistanceDelay(t, inward, 0.42f);
+            lagsOrdered &= l1 >= 0.0f && l2 >= l1 - 1e-6f && l3 >= l2 - 1e-6f && l3 <= 1.0f;
+        }
+    }
+    Check(lagsOrdered, "longer echo delays never lag less than shorter ones");
+    Check(lagsZeroAtStart, "every echo lag is exactly zero at the cast origin");
+    Check(fabsf(Shockwave_EchoDistance(0.5f, false) -
+                Shockwave_EchoDistanceDelay(0.5f, false, 0.14f)) < 1e-6f,
+          "legacy single-echo distance is the 0.14 delay");
+
+    const float faceCentre = cosf(3.1415926535f * 0.125f);
+    {
+        bool inRange = true, periodic = true;
+        for (int i = 0; i <= 720; ++i) {
+            float a = (float)i * 0.01f;
+            float m = Shockwave_OctagonMul(a);
+            inRange &= m >= faceCentre - 1e-6f && m <= 1.0f + 1e-6f;
+            periodic &= fabsf(Shockwave_OctagonMul(a + 3.1415926535f * 0.25f) - m) < 1e-5f;
+        }
+        Check(inRange, "octagon multiplier stays within [cos(PI/8), 1]");
+        Check(periodic, "octagon multiplier repeats every sector");
+        Check(fabsf(Shockwave_OctagonMul(0.0f) - faceCentre) < 1e-6f &&
+              fabsf(Shockwave_OctagonMul(3.1415926535f * 0.125f) - 1.0f) < 1e-6f,
+              "octagon face centre is the apothem and the corner is the circumradius");
+    }
+
+    bool lotusOk = true, jaggedOk = true;
+    for (int i = 0; i <= 720; ++i) {
+        float a = (float)i * 0.01f;
+        float lotus = Shockwave_FrontShapeMul(2, a, 0.0f, 0.5f);
+        float jagged = Shockwave_FrontShapeMul(3, a, 0.37f, 0.5f);
+        lotusOk &= lotus > 0.75f && lotus < 1.25f &&
+                   fabsf(lotus - Shockwave_FrontShapeMul(2, a + 3.1415926535f * 0.25f, 0.0f, 0.5f)) < 1e-5f;
+        jaggedOk &= jagged > 0.5f && jagged < 1.5f;
+    }
+    Check(lotusOk, "lotus8 front is positive, bounded, and 8-fold periodic");
+    Check(jaggedOk, "jagged front stays positive and bounded");
+    Check(Shockwave_FrontShapeMul(0, 1.23f, 0.5f, 0.5f) == 1.0f &&
+          Shockwave_FrontShapeMul(99, 1.23f, 0.5f, 0.5f) == 1.0f,
+          "ROUND and unknown shapes fall back to the legacy lobe (multiplier 1)");
+}
+
 static void TestArch(void)
 {
     const float width = 0.19f;
@@ -118,11 +173,22 @@ static void TestRenderContract(void)
     Check(Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal") &&
           Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\""),
           "legacy casts and the unified fixture still reach the renderer");
+    Check(Has(wave, "Shockwave_FrontShapeMul") && Has(wave, "\"u_echo\"") &&
+          Has(polar, "echo2") && Has(polar, "echo3"),
+          "front shapes and the two extra echo bands are wired C->shader");
+    Check(Has(wave, "Shockwave_SpawnCrackReveal") &&
+          Has(wave, "VFX_ComposeEarthCrackRadial(wave->center"),
+          "crack reveal spawns a synced radial crack at outward launch");
+    Check(Has("core/composition/common/vc_martial_shockcone.inl", "VFX_MartialShockCone_SpawnCruise") &&
+          Has("core/composition/common/vc_martial_shockcone.inl", "VFX_SHOCKCONE_GLIDING") &&
+          Has("core/shaders/martial_shockcone.fs", "u_cruise"),
+          "shock-cone cruise (GLIDING preset + spawn) is wired C->shader");
 }
 
 int main(void)
 {
     TestMotion();
+    TestEchoDelaysAndFrontShapes();
     TestArch();
     TestRenderContract();
     printf("Shockwave: %d checks, %d failures\n", checks, failures);

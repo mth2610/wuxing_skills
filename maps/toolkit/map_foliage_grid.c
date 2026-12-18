@@ -5,6 +5,12 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static float FoliageNowMs(void)
+{
+    return (float)clock() * 1000.0f / (float)CLOCKS_PER_SEC;
+}
 
 static uint32_t FoliageHashU32(uint32_t v)
 {
@@ -52,12 +58,19 @@ static int AcquireSlot(MapFoliageGrid *grid, int centerCX, int centerCZ)
     return best;
 }
 
-static void BuildCell(MapFoliageGrid *grid, MapFoliageCell *cell, int cx, int cz)
+static void BeginBuild(MapFoliageGrid *grid, MapFoliageCell *cell, int cx, int cz)
 {
     UnloadCell(cell);
     cell->cx = cx;
     cell->cz = cz;
     cell->occupied = true;
+    cell->building = true;
+    cell->buildCount = 0;
+    cell->buildMinY = 1e30f;
+    cell->buildMaxY = -1e30f;
+    cell->buildIx0 = cell->buildIx1 = 0;
+    cell->buildIz0 = cell->buildIz1 = 0;
+    cell->buildIx = cell->buildIz = 0;
 
     const MapFoliageGridConfig *cfg = &grid->cfg;
     if (!cfg->sampleSurface || !grid->scratch || grid->scratchCap <= 0) return;
@@ -69,25 +82,42 @@ static void BuildCell(MapFoliageGrid *grid, MapFoliageCell *cell, int cx, int cz
     const float maxX = minX + cellSize;
     const float maxZ = minZ + cellSize;
 
-    const int ix0 = (int)floorf(minX / spacing);
-    const int iz0 = (int)floorf(minZ / spacing);
-    const int ix1 = (int)ceilf(maxX / spacing);
-    const int iz1 = (int)ceilf(maxZ / spacing);
+    cell->buildIx0 = (int)floorf(minX / spacing);
+    cell->buildIz0 = (int)floorf(minZ / spacing);
+    cell->buildIx1 = (int)ceilf(maxX / spacing);
+    cell->buildIz1 = (int)ceilf(maxZ / spacing);
+    cell->buildIx = cell->buildIx0;
+    cell->buildIz = cell->buildIz0;
+}
 
-    int count = 0;
-    float minY = 1e30f;
-    float maxY = -1e30f;
+// Samples candidate rows until the cell is complete or the time budget is
+// exhausted (budgetMs <= 0 = finish in one step, the legacy behavior).
+// Returns true when the cell build is finished and the meadow is created.
+static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs)
+{
+    const MapFoliageGridConfig *cfg = &grid->cfg;
+    const float cellSize = cfg->cellSize;
+    const float spacing = fmaxf(cfg->spacing, 0.35f);
+    const float minX = (float)cell->cx * cellSize;
+    const float minZ = (float)cell->cz * cellSize;
+    const float maxX = minX + cellSize;
+    const float maxZ = minZ + cellSize;
     const int cap = (cfg->maxTuftsPerCell > 0 && cfg->maxTuftsPerCell < grid->scratchCap)
         ? cfg->maxTuftsPerCell : grid->scratchCap;
 
-    for (int iz = iz0; iz < iz1 && count < cap; ++iz) {
-        for (int ix = ix0; ix < ix1 && count < cap; ++ix) {
+    const float startMs = budgetMs > 0.0f ? FoliageNowMs() : 0.0f;
+    int ix = cell->buildIx;
+    int iz = cell->buildIz;
+
+    while (iz < cell->buildIz1 && cell->buildCount < cap) {
+        while (ix < cell->buildIx1 && cell->buildCount < cap) {
             // Deterministic global seed from world grid indices (zero seam across cell boundaries)
             const uint32_t seed = cfg->worldSeed ^
                                   ((uint32_t)ix * 73856093u) ^
                                   ((uint32_t)iz * 19349663u);
             const float x = ((float)ix + 0.10f + 0.80f * FoliageHash01(seed + 1u)) * spacing;
             const float z = ((float)iz + 0.10f + 0.80f * FoliageHash01(seed + 2u)) * spacing;
+            ix++;
             if (x < minX || x >= maxX || z < minZ || z >= maxZ) continue;
             if (cfg->isExcluded && cfg->isExcluded(x, z, cfg->ctx)) continue;
 
@@ -104,27 +134,39 @@ static void BuildCell(MapFoliageGrid *grid, MapFoliageCell *cell, int cx, int cz
             const float heightScale = 0.72f + 0.28f * density;
             const float h = Lerp(cfg->minHeight, cfg->maxHeight, FoliageHash01(seed + 4u)) * heightScale;
             const float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u));
-            grid->scratch[count++] = (MapMeadowPlacement){
+            grid->scratch[cell->buildCount++] = (MapMeadowPlacement){
                 .position = pos,
                 .radius = r,
                 .height = h,
                 .rotationDeg = 360.0f * FoliageHash01(seed + 6u),
                 .phase = FoliageHash01(seed + 7u),
             };
-            if (pos.y < minY) minY = pos.y;
-            if (pos.y + h > maxY) maxY = pos.y + h;
+            if (pos.y < cell->buildMinY) cell->buildMinY = pos.y;
+            if (pos.y + h > cell->buildMaxY) cell->buildMaxY = pos.y + h;
         }
+        ix = cell->buildIx0;
+        iz++;
+        if (budgetMs > 0.0f && iz < cell->buildIz1 && cell->buildCount < cap &&
+            FoliageNowMs() - startMs >= budgetMs)
+            break;
     }
+    cell->buildIx = ix;
+    cell->buildIz = iz;
 
-    cell->tuftCount = count;
-    if (count > 0) {
-        cell->meadow = MapProp_CreateMeadow(grid->scratch, count, cfg->style);
+    if (iz < cell->buildIz1 && cell->buildCount < cap)
+        return false; // Budget exhausted; resume on a later Update.
+
+    cell->building = false;
+    cell->tuftCount = cell->buildCount;
+    if (cell->buildCount > 0) {
+        cell->meadow = MapProp_CreateMeadow(grid->scratch, cell->buildCount, cfg->style);
         cell->hasMeadow = cell->meadow.ready;
         cell->bounds = (BoundingBox){
-            .min = {minX - 0.5f, minY - 0.5f, minZ - 0.5f},
-            .max = {maxX + 0.5f, maxY + 0.5f, maxZ + 0.5f},
+            .min = {minX - 0.5f, cell->buildMinY - 0.5f, minZ - 0.5f},
+            .max = {maxX + 0.5f, cell->buildMaxY + 0.5f, maxZ + 0.5f},
         };
     }
+    return true;
 }
 
 void MapFoliageGrid_Init(MapFoliageGrid *grid, const MapFoliageGridConfig *cfg)
@@ -208,12 +250,47 @@ void MapFoliageGrid_Update(MapFoliageGrid *grid, Vector3 focus, int maxBuildsPer
         qsort(missing, (size_t)missingCount, sizeof(missing[0]), ComparePendingCell);
     }
 
-    // 3. Time-sliced build (1 cell/frame during gameplay, unlimited when maxBuildsPerFrame <= 0).
+    // 3. Time-sliced build. maxBuildsPerFrame caps completed cells (<= 0 =
+    // unlimited warm-up). When cfg.buildBudgetMs > 0, sampling is sliced by
+    // rows so one call costs at most ~budgetMs (+ one row) of CPU; an
+    // unfinished cell resumes on later calls and is cancelled if focus moves
+    // it out of the active ring.
     const int buildLimit = (maxBuildsPerFrame <= 0 || maxBuildsPerFrame > missingCount)
         ? missingCount : maxBuildsPerFrame;
-    for (int i = 0; i < buildLimit; ++i) {
-        const int slot = AcquireSlot(grid, centerCX, centerCZ);
-        BuildCell(grid, &grid->cells[slot], missing[i].cx, missing[i].cz);
+    const float budgetMs = maxBuildsPerFrame > 0 ? grid->cfg.buildBudgetMs : 0.0f;
+    const float startMs = FoliageNowMs();
+    int builds = 0;
+    int nextMissing = 0;
+    while (builds < buildLimit) {
+        MapFoliageCell *building = NULL;
+        for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
+            if (grid->cells[i].occupied && grid->cells[i].building) { building = &grid->cells[i]; break; }
+        }
+        if (building) {
+            const int bdx = building->cx - centerCX;
+            const int bdz = building->cz - centerCZ;
+            if (abs(bdx) > R || abs(bdz) > R) {
+                UnloadCell(building);
+                building = NULL;
+            }
+        }
+        if (!building) {
+            if (nextMissing >= missingCount) break;
+            if (budgetMs > 0.0f && builds > 0 && FoliageNowMs() - startMs >= budgetMs) break;
+            const int slot = AcquireSlot(grid, centerCX, centerCZ);
+            building = &grid->cells[slot];
+            BeginBuild(grid, building, missing[nextMissing].cx, missing[nextMissing].cz);
+            nextMissing++;
+        }
+        float remain = 0.0f;
+        if (budgetMs > 0.0f) {
+            remain = budgetMs - (FoliageNowMs() - startMs);
+            if (remain <= 0.0f && builds > 0) break;
+            if (remain <= 0.0f) remain = budgetMs; // first cell always gets a slice
+        }
+        if (!StepBuild(grid, building, remain)) break; // Budget exhausted mid-cell.
+        builds++;
+        if (budgetMs > 0.0f && FoliageNowMs() - startMs >= budgetMs) break;
     }
 
     // 4. Prepare visible resident cells for GPU instancing.

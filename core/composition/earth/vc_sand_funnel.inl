@@ -60,6 +60,7 @@ static int s_skirtIndexCount = 0;
 static struct {
     int view, projection, time, spineTime, basePos, height, baseRadius, topRadius;
     int swayAmp, tilt, power, implosion, radiusMul, spinSpeed, waveAmp;
+    int scallop, scallopFreq;
     int camPos, lightDir, litColor, midColor, shadowColor, rimColor;
     int uvScaleU, uvScaleV, scrollU, scrollV, shearSlope;
     int opacity, erosionMin, erosionMax, fresnelPow, coreShadowBoost;
@@ -190,6 +191,8 @@ static void SandFunnel_InitGpu(void)
     s_sfUni.radiusMul       = GetShaderLocation(s_sandFunnelShader, "u_radiusMul");
     s_sfUni.spinSpeed       = GetShaderLocation(s_sandFunnelShader, "u_spinSpeed");
     s_sfUni.waveAmp         = GetShaderLocation(s_sandFunnelShader, "u_waveAmp");
+    s_sfUni.scallop         = GetShaderLocation(s_sandFunnelShader, "u_scallop");
+    s_sfUni.scallopFreq     = GetShaderLocation(s_sandFunnelShader, "u_scallopFreq");
     s_sfUni.camPos          = GetShaderLocation(s_sandFunnelShader, "u_camPos");
     s_sfUni.lightDir        = GetShaderLocation(s_sandFunnelShader, "u_lightDir");
     s_sfUni.litColor        = GetShaderLocation(s_sandFunnelShader, "u_litColor");
@@ -428,11 +431,15 @@ static void VC_SandFunnel_Draw3D(Camera3D cam)
         /* 2. Inner Core Funnel + 3. Outer Wind-Shear Veil */
         for (int layer = 0; layer < 2; layer++) {
             float radMul   = (layer == 0) ? 0.92f : 1.22f;
-            float spinSpd  = f->cfg.spinSpeed * ((layer == 0) ? 0.95f : 1.25f);
+            // counterSpin01 > 0 flips the INNER core to counter-rotation
+            // (vertex twist + curtain scroll) against the outer veil.
+            float cspin    = Clamp(f->cfg.counterSpin01, 0.0f, 1.0f);
+            float spinSpd  = f->cfg.spinSpeed * ((layer == 0)
+                               ? Lerp(0.95f, -0.75f, cspin) : 1.25f);
             float waveAmp  = (layer == 0) ? 0.055f : 0.095f;
             float uvScaleU = (layer == 0) ? 2.0f  : 3.0f;
             float uvScaleV = (layer == 0) ? 2.2f  : 2.6f;
-            float scrollU  = (layer == 0) ? 0.82f : 1.18f;
+            float scrollU  = (layer == 0) ? Lerp(0.82f, -0.65f, cspin) : 1.18f;
             float scrollV  = (layer == 0) ? 0.52f : 0.72f;
             float shearSl  = (layer == 0) ? 3.40f : 4.20f;
             float opacity  = f->cfg.opacity * ((layer == 0) ? 1.10f : 0.56f);
@@ -457,6 +464,12 @@ static void VC_SandFunnel_Draw3D(Camera3D cam)
             if (s_sfUni.radiusMul       >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.radiusMul, &radMul, SHADER_UNIFORM_FLOAT);
             if (s_sfUni.spinSpeed       >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.spinSpeed, &spinSpd, SHADER_UNIFORM_FLOAT);
             if (s_sfUni.waveAmp         >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.waveAmp, &waveAmp, SHADER_UNIFORM_FLOAT);
+            {
+                float scallopM = fmaxf(f->cfg.scallopM, 0.0f);
+                float scallopF = f->cfg.scallopFreq > 0.5f ? f->cfg.scallopFreq : 8.0f;
+                if (s_sfUni.scallop     >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.scallop, &scallopM, SHADER_UNIFORM_FLOAT);
+                if (s_sfUni.scallopFreq >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.scallopFreq, &scallopF, SHADER_UNIFORM_FLOAT);
+            }
             if (s_sfUni.camPos          >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.camPos, &cam.position.x, SHADER_UNIFORM_VEC3);
             if (s_sfUni.lightDir        >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.lightDir, &sunDir.x, SHADER_UNIFORM_VEC3);
             if (s_sfUni.litColor        >= 0) SetShaderValue(s_sandFunnelShader, s_sfUni.litColor, litCol, SHADER_UNIFORM_VEC3);

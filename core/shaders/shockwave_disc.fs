@@ -10,6 +10,7 @@ precision highp int;
 
 uniform vec4 u_wave;    // age, seed, front rotation, angular coverage in turns
 uniform vec4 u_profile; // crest width, lagged crest distance, wake reach, lead reach
+uniform vec4 u_echo;    // extra echo 2 (lag, amp), extra echo 3 (lag, amp); amp 0 = off
 uniform vec4 u_optics;  // life and intensity, bloom boost, thickness, partial arc flag
 uniform int u_variant;
 uniform vec3 u_primary;
@@ -130,6 +131,14 @@ void main()
     float fold = ShockwaveBand(d + w * (1.8 + eddy), w * 0.67, pixel) * flow;
     float echo = ShockwaveBand(d + u_profile.y * (0.88 + 0.11 * curl), w * 0.35, pixel)
                * smoothstep(0.13, 0.25, t) * smoothstep(0.21, 0.76, rolls) * amplitude;
+    // Optional trailing echoes: narrower and later than the legacy band, so the
+    // wake reads as successive pressure phases instead of one blurred skirt.
+    float echo2 = ShockwaveBand(d + u_echo.x * (0.92 + 0.08 * curl), w * 0.28, pixel)
+                * u_echo.y * smoothstep(0.24, 0.38, t) * (1.0 - smoothstep(0.72, 1.0, t))
+                * smoothstep(0.2, 0.7, rolls) * amplitude;
+    float echo3 = ShockwaveBand(d + u_echo.z * (0.95 + 0.05 * curl), w * 0.22, pixel)
+                * u_echo.w * smoothstep(0.36, 0.52, t) * (1.0 - smoothstep(0.8, 1.0, t))
+                * smoothstep(0.2, 0.7, rolls) * amplitude;
     float wash = behind * wakeWeight * (0.08 + 0.92 * flow * flow);
     float fibers = 1.0 - smoothstep(0.08, 0.32, abs(rolls - grain));
     float wisps = behind * detail * (0.4 + 0.6 * rim) * (0.24 + 0.76 * fibers);
@@ -147,11 +156,11 @@ void main()
     float release = smoothstep(0.33, 0.96, t);
     float life = u_optics.x * arc * limits * stroke * (1.0 - release * (1.0 - flow) * 0.83);
     float density = 1.25 * crest + (0.73 + 0.66 * rim) * wash + 0.78 * fold
-                  + 0.94 * echo + wisps + 1.38 * ink + 1.23 * shard;
+                  + 0.94 * echo + 0.80 * echo2 + 0.62 * echo3 + wisps + 1.38 * ink + 1.23 * shard;
     float coverage = 1.0 - exp2(-2.55 * density * life);
     vec3 body = mix(u_shadow * 0.31, u_primary * 0.48,
                     clamp(0.15 * flow + 0.34 * crest + 0.18 * rim + 0.12 * detail, 0.0, 1.0));
-    vec3 light = u_primary * (crest * 0.27 + ink * 0.52 + echo * 0.47 + wisps * 0.46)
+    vec3 light = u_primary * (crest * 0.27 + ink * 0.52 + echo * 0.47 + echo2 * 0.40 + echo3 * 0.30 + wisps * 0.46)
                + u_highlight * (compression * amplitude * (0.53 + 0.55 * grain)
                               + 0.52 * ink + 1.17 * shard + flash * (0.32 * crest + 0.38 * behind));
     vec3 glow = VFX_TonemapSafeEmission(light, 1.0 + 1.45 * u_optics.y, life);

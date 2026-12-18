@@ -497,6 +497,8 @@ typedef struct
     float maxBladeWidth;  // Maximum physical blade base width in metres (0 = growthForm default)
     float clumpHeightVariation; // Per-clump tall-vs-short height variation strength (0 = default 1.0)
     float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
+    bool packedAtlas; // Canonical only: quantized 4-texel atlas instead of 5 (20% less fetch bandwidth). Env WUXING_MEADOW_ATLAS=packed|0 overrides.
+    bool noFocalLod; // Parametric only: select blade detail from true camera distance (no orbit focal offset in LOD bands; draw range keeps it). Env WUXING_MEADOW_FOCAL_LOD=0|1 overrides.
 } MapMeadowStyle;
 
 typedef struct
@@ -527,6 +529,7 @@ typedef struct
     float midLodDistance;
     float drawDistance;
     float shadowDistance;
+    bool noFocalLod;
     bool textured;
     float alphaCutoff;
     bool ready;
@@ -901,6 +904,8 @@ typedef struct
     float maxBladeWidth;        // Maximum physical grass blade base width in metres (0 = default)
     float clumpHeightVariation; // Per-clump tall-vs-short variation strength (0 = default 1.0)
     float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
+    bool packedAtlas; // Forwarded to the valley meadow style (see MapMeadowStyle.packedAtlas).
+    bool noFocalLod; // Forwarded to the valley meadow style (see MapMeadowStyle.noFocalLod).
 } MapFloraStyle;
 
 typedef struct
@@ -1644,6 +1649,14 @@ typedef struct MapTreeSystem
     float globalDryness; // 0.0..1.0 global minimum dryness override (zero mesh rebuild)
     float globalScorch;  // 0.0..1.0 global minimum scorch override (zero mesh rebuild)
     bool preparedThisFrame;
+    bool prepareCached; // Camera/quality/size epsilon cache for MapProp_PrepareTreeSystem (shrubs pattern).
+    Camera3D preparedCamera;
+    float preparedDrawDistance;
+    float preparedLod0Distance;
+    float preparedLod1Distance;
+    int preparedQuality;
+    int preparedScreenW;
+    int preparedScreenH;
     bool ready;
     void *shadowState; // Private immutable caster atlas and mesh bounds.
     float effectiveLeafLod0Dist; // Camera-space distance for broadleaf geometry.

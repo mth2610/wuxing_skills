@@ -1906,16 +1906,33 @@ static float WorldFoliage_DensityCb(float x, float z, float y, Vector3 normal, v
     const float wave = 0.84f + 0.16f * sinf(x * 0.023f + z * 0.017f) * cosf(z * 0.029f - x * 0.011f);
     const float slopeFactor = Smooth(0.70f, 0.85f, normal.y);
     const float altFactor = 1.0f - 0.35f * Smooth(70.0f, 130.0f, y);
-    return Clamp(wave * slopeFactor * altFactor, 0.0f, 1.0f);
+    // Ecology coupling: valley floors and riverbanks carry the thickest grass;
+    // high dry ground thins. Patchiness stays subtle ([0.90, 1.0]) so it never
+    // punches clearing holes into the canopy.
+    const float lowland = 1.0f - Smooth(6.0f, 30.0f, y - REGIONAL_WATER_Y);
+    const float riparian = 1.0f - Smooth(4.0f, 30.0f, RegionalRiverDistance(x, z));
+    const float moisture = Clamp(0.45f * lowland + 0.55f * riparian, 0.0f, 1.0f);
+    const float patch = 0.95f + 0.05f * sinf(x * 0.31f + sinf(z * 0.23f) * 2.0f) * cosf(z * 0.27f + sinf(x * 0.19f) * 1.7f);
+    return Clamp(wave * slopeFactor * altFactor * (0.80f + 0.20f * moisture) * patch, 0.0f, 1.0f);
 }
 
 static void InitWorldFoliageGrid(void)
 {
+    const float density = LamKinhDensityScale();
+    const float gridSpacing = 0.42f / sqrtf(density);
+    // Per-cell atlas budget: 7 blades x 64 B packed texels; cap resident atlas
+    // at ~1.2 MB/cell (81 cells -> ~97 MB worst case) regardless of density.
+    const int atlasTuftCap = 1200000 / (7 * 64);
+    int maxTuftsPerCell = (int)(1850.0f * density);
+    if (maxTuftsPerCell > atlasTuftCap) maxTuftsPerCell = atlasTuftCap;
+    if (maxTuftsPerCell < 200) maxTuftsPerCell = 200;
+    TraceLog(LOG_INFO, "LAM_KINH_GRID: density=%.2f spacing=%.3f maxTuftsPerCell=%d", density, gridSpacing, maxTuftsPerCell);
     MapFoliageGrid_Init(&s_worldFoliage, &(MapFoliageGridConfig){
         .cellSize = 18.0f,
         .halfExtentCells = 4,
-        .spacing = 0.42f,
-        .maxTuftsPerCell = 1850,
+        .spacing = gridSpacing,
+        .maxTuftsPerCell = maxTuftsPerCell,
+        .buildBudgetMs = 1.5f,
         .minSlopeY = 0.70f,
         .minHeight = 0.22f,
         .maxHeight = 0.54f,
@@ -1932,7 +1949,9 @@ static void InitWorldFoliageGrid(void)
             .lodDistance = 38.0f,
             .midLodDistance = 26.0f,
             .drawDistance = 95.0f,
-            .shadowDistance = 18.0f,
+            .shadowDistance = 22.0f,
+            .packedAtlas = true,
+            .noFocalLod = true,
             .growthForm = MAP_MEADOW_GROWTH_GRASS,
             .botanicalVariation = 0.48f,
             .minBladeHeight = 0.13f,
@@ -2540,12 +2559,16 @@ void LamKinh_PrepareFrame(Camera3D camera)
     // Keep normal gameplay centred on the player and stream remote views at the target.
     const float dx = camera.target.x - s_focus.x, dz = camera.target.z - s_focus.z;
     const Vector3 foliageFocus = dx * dx + dz * dz > 48.0f * 48.0f ? camera.target : s_focus;
-    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 2);
+    // Completions cap only; the 1.5 ms build budget in the grid config bounds CPU time.
+    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 8);
     for (int i = 0; i < LANDMARK_COUNT; ++i)
         MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
-    // Tighter 26 m dynamic cascade gives 2.54 cm/texel (2.14x higher texel density per m^2)
-    // while the 105 m static shadow cache dynamically recenters across streamed zones.
-    EnvShadow_SetFocus(camera.target, 26.0f);
+    // 20 m dynamic cascade: matches the meadow caster hard cap (HIGH 20 m) and the
+    // authored grass shadowDistance (22 m), so every texel of the cascade can receive
+    // grass casters (the old 26 m cascade left a 20-26 m caster-less seam band).
+    // 2048 px over 40 m = 1.95 cm/texel; the 105 m static shadow cache dynamically
+    // recenters across streamed zones and covers buildings/trees beyond the cascade.
+    EnvShadow_SetFocus(camera.target, 20.0f);
     EnsureVillageBaked();
     MapWorldStream_PrepareFrame(&s_worldStream, camera, &s_lighting);
     if (s_ready) {

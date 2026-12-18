@@ -19,6 +19,7 @@ typedef struct {
     int bodyColor;
     int glowColor;
     int wave;
+    int cruise; // u_cruise: (flow time, enabled) — absent loc = legacy flow
 } VC_ShockConeShader;
 
 static VC_MartialShockConeInst s_shockCones[VC_SHOCKCONE_MAX] = {0};
@@ -26,13 +27,15 @@ static VC_ShockConeShader s_shockConeShader = {0};
 static VFX_MartialShockConeConfig s_liveShockConeCfg;
 static bool s_liveShockConeInit = false;
 static unsigned int s_shockConeSeedSalt = 1u;
+static float s_shockConeAnimTime = 0.0f; // accumulated in Update; drives cruise flow for immediate-mode callers
 
 static const char *const k_shockConePresetNames[VFX_SHOCKCONE_PRESET_COUNT] = {
     [VFX_SHOCKCONE_PRESSURE_FRONT] = "PRESSURE FRONT",
     [VFX_SHOCKCONE_HELICAL_WAKE] = "HELICAL WAKE",
     [VFX_SHOCKCONE_GROUND_BREAKER] = "GROUND BREAKER",
     [VFX_SHOCKCONE_TWIN_PULSE] = "TWIN PULSE",
-    [VFX_SHOCKCONE_NEEDLE_FRONT] = "NEEDLE FRONT"
+    [VFX_SHOCKCONE_NEEDLE_FRONT] = "NEEDLE FRONT",
+    [VFX_SHOCKCONE_GLIDING] = "GLIDING"
 };
 
 static const VFX_MartialShockConeConfig k_shockConePresets[VFX_SHOCKCONE_PRESET_COUNT] = {
@@ -58,6 +61,11 @@ static const VFX_MartialShockConeConfig k_shockConePresets[VFX_SHOCKCONE_PRESET_
         .preset = VFX_SHOCKCONE_NEEDLE_FRONT, .material = VC_MAT_FIRE,
         .length = 3.20f, .maxRadius = 0.58f, .intensity = 1.18f, .swirl = 0.24f,
         .showStreaks = true
+    },
+    [VFX_SHOCKCONE_GLIDING] = {
+        .preset = VFX_SHOCKCONE_GLIDING, .material = VC_MAT_METAL,
+        .length = 3.10f, .maxRadius = 0.72f, .intensity = 1.15f, .swirl = 0.35f,
+        .showStreaks = true, .cruise = true
     }
 };
 
@@ -154,6 +162,12 @@ int VFX_MartialShockCone_GetParams(VFX_MartialShockConeConfig *cfg, VFX_ParamDef
             .valPtr = &cfg->showStreaks
         };
     }
+    if (n < maxParams) {
+        outParams[n++] = (VFX_ParamDef){
+            .name = "Cruise (hold + flow)", .group = "Mode", .type = VFX_PARAM_BOOL,
+            .valPtr = &cfg->cruise
+        };
+    }
     return n;
 }
 
@@ -167,7 +181,8 @@ static void MSC_InitShader(void)
         .shader = shader,
         .bodyColor = GetShaderLocation(shader, "u_bodyColor"),
         .glowColor = GetShaderLocation(shader, "u_glowColor"),
-        .wave = GetShaderLocation(shader, "u_wave")
+        .wave = GetShaderLocation(shader, "u_wave"),
+        .cruise = GetShaderLocation(shader, "u_cruise")
     };
 }
 
@@ -180,17 +195,20 @@ static bool MSC_HasShader(void)
 }
 
 static void MSC_SetUniforms(const VFX_ElementMaterial *material, float t, float seed,
-                            float intensity, float swirl)
+                            float intensity, float swirl, float flowT, bool cruise)
 {
     Vector4 body = ColorNormalize(material->body);
     Vector4 glow = ColorNormalize(material->glow);
     Vector3 bodyRgb = {body.x, body.y, body.z};
     Vector3 glowRgb = {glow.x, glow.y, glow.z};
     Vector4 wave = {t, seed, intensity, swirl};
+    Vector2 cruiseVec = {flowT, cruise ? 1.0f : 0.0f};
     Shader shader = s_shockConeShader.shader;
     SetShaderValue(shader, s_shockConeShader.bodyColor, &bodyRgb, SHADER_UNIFORM_VEC3);
     SetShaderValue(shader, s_shockConeShader.glowColor, &glowRgb, SHADER_UNIFORM_VEC3);
     SetShaderValue(shader, s_shockConeShader.wave, &wave, SHADER_UNIFORM_VEC4);
+    if (s_shockConeShader.cruise >= 0)
+        SetShaderValue(shader, s_shockConeShader.cruise, &cruiseVec, SHADER_UNIFORM_VEC2);
 }
 
 typedef enum {
@@ -336,14 +354,14 @@ static void MSC_DrawHelix(const MSC_Frame *f, float front, float reach, float ra
 {
     enum { rings = 26 };
     MSC_Section sections[rings + 1];
-    for (int strand = 0; strand < 2; ++strand) {
+    for (int strand = 0; strand < 3; ++strand) {
         for (int j = 0; j <= rings; ++j) {
             float v = (float)j / rings;
             float span = 1.42f - 0.52f * v + 0.27f * sinf(v * PI);
             sections[j] = (MSC_Section){
                 front - reach * v,
                 radius * (0.16f + 0.92f * v - 0.22f * v * v),
-                PI * strand + f->phase + 2.0f * PI * turns * v - time * 6.5f,
+                2.0f * PI * (float)strand / 3.0f + f->phase + 2.0f * PI * turns * v - time * 6.5f,
                 span, 0.35f, 0.94f
             };
         }
@@ -419,12 +437,14 @@ static void MSC_DrawStreaks(const MSC_Frame *f, float front, float t, unsigned i
     }
 }
 
-void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
-                                   const VFX_MartialShockConeConfig *cfg, unsigned int seed)
+// Internal split: travelT drives front position + envelopes (fixed at 0.42 in
+// cruise), animT drives looping flow (helix rotation, streak deaths, shader
+// advection). Legacy callers pass travelT == animT == t01, byte-identical.
+static void MSC_ComposeInternal(Vector3 origin, Vector3 dir, float travelT, float animT,
+                                const VFX_MartialShockConeConfig *cfg, unsigned int seed)
 {
-    if (!(t01 > 0.002f && t01 < 0.998f)) return;
-
     const VFX_MartialShockConeConfig *c = cfg ? cfg : &k_shockConePresets[VFX_SHOCKCONE_PRESSURE_FRONT];
+    bool cruise = c->cruise;
     float intensity = c->intensity >= 0.05f ? Clamp(c->intensity, 0.05f, 2.2f) : 1.0f;
     MSC_InitShader();
     if (!MSC_HasShader()) return;
@@ -438,7 +458,7 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
     Vector3 ref = fabsf(f.forward.y) < 0.95f ? (Vector3){0, 1, 0} : (Vector3){1, 0, 0};
     f.right = Vector3Normalize(Vector3CrossProduct(ref, f.forward));
     f.up = Vector3CrossProduct(f.forward, f.right);
-    float t = t01;
+    float t = travelT;
     float speed = 1.0f - t;
     float travel = 1.0f - speed * speed * speed;
     float front = f.length * (0.24f + 0.76f * travel);
@@ -451,7 +471,8 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
     if (!scope.active) return;
     rlDisableBackfaceCulling();
     SkillManager_BeginShader(s_shockConeShader.shader);
-    MSC_SetUniforms(VFX_Material(c->material), t, f.phase, intensity, swirl);
+    MSC_SetUniforms(VFX_Material(c->material), t, f.phase, intensity, swirl,
+                    cruise ? animT : t, cruise);
     rlSetTexture(0);
     rlBegin(RL_QUADS);
 
@@ -459,7 +480,8 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
         case VFX_SHOCKCONE_HELICAL_WAKE: {
             float twist = Lerp(0.48f, 1.38f, swirl / 2.5f);
             float wake = MSC_Envelope(t, 0.13f, 0.47f);
-            MSC_DrawHelix(&f, front, front * (0.72f + 0.19f * t), radius, t, twist, wake);
+            MSC_DrawHelix(&f, front, front * (0.72f + 0.19f * t), radius,
+                          cruise ? animT : t, twist, wake);
             if (c->showRings)
                 MSC_DrawCollar(&f, front * 0.72f, radius * 0.72f, f.length * 0.10f, 0.69f,
                                0.45f * MSC_Envelope(t, 0.24f, 0.55f));
@@ -486,7 +508,8 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
         case VFX_SHOCKCONE_NEEDLE_FRONT:
             MSC_DrawBow(&f, front, front * 0.78f, radius * 0.46f,
                         0.85f * MSC_Envelope(t, 0.09f, 0.21f), 0.025f);
-            if (c->showStreaks) MSC_DrawStreaks(&f, front, t, seed, 13, radius * 1.25f, 0.96f);
+            if (c->showStreaks) MSC_DrawStreaks(&f, front, cruise ? fmodf(animT, 1.0f) : t,
+                                                seed, 13, radius * 1.25f, 0.96f);
             break;
         case VFX_SHOCKCONE_PRESSURE_FRONT:
         default:
@@ -495,7 +518,8 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
                                front * 0.25f, 0.68f, 0.27f * MSC_Envelope(t, 0.30f, 0.48f));
             MSC_DrawBow(&f, front, front * (0.66f + 0.15f * t), radius,
                         MSC_Envelope(t, 0.095f, 0.25f), 0.025f + 0.065f * t);
-            if (c->showStreaks) MSC_DrawStreaks(&f, front * 0.88f, t, seed, 6, radius, 0.32f);
+            if (c->showStreaks) MSC_DrawStreaks(&f, front * 0.88f, cruise ? fmodf(animT, 1.0f) : t,
+                                                seed, 6, radius, 0.32f);
             break;
     }
 
@@ -504,6 +528,19 @@ void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
     SkillManager_EndShader();
     rlEnableBackfaceCulling();
     VFXRender_EndDraw(&scope);
+}
+
+void VFX_ComposeMartialShockConeEx(Vector3 origin, Vector3 dir, float t01,
+                                   const VFX_MartialShockConeConfig *cfg, unsigned int seed)
+{
+    if (cfg && cfg->cruise) {
+        // Held cone: t01 ignored, flow loops on the producer clock (one
+        // legacy life every 0.9s so advection speeds match one-shots).
+        MSC_ComposeInternal(origin, dir, 0.42f, s_shockConeAnimTime / 0.9f, cfg, seed);
+        return;
+    }
+    if (!(t01 > 0.002f && t01 < 0.998f)) return;
+    MSC_ComposeInternal(origin, dir, t01, t01, cfg, seed);
 }
 
 void VFX_ComposeMartialShockCone(Vector3 origin, Vector3 dir, VC_MaterialId mat,
@@ -556,8 +593,38 @@ int VFX_MartialShockCone_Spawn(Vector3 origin, Vector3 dir, VC_MaterialId mat,
     return VFX_MartialShockCone_SpawnEx(origin, dir, &cfg, duration);
 }
 
+int VFX_MartialShockCone_SpawnCruise(Vector3 origin, Vector3 dir,
+                                     const VFX_MartialShockConeConfig *cfg, float duration)
+{
+    VFX_MartialShockConeConfig c = cfg ? *cfg : VFX_MartialShockCone_DefaultConfig();
+    c.cruise = true;
+    return VFX_MartialShockCone_SpawnEx(origin, dir, &c, duration);
+}
+
+static VC_MartialShockConeInst *MSC_FindSlot(int handle)
+{
+    if (handle <= 0 || handle > VC_SHOCKCONE_MAX) return NULL;
+    VC_MartialShockConeInst *inst = &s_shockCones[handle - 1];
+    return inst->active ? inst : NULL;
+}
+
+void VFX_MartialShockCone_SetTransform(int handle, Vector3 origin, Vector3 dir)
+{
+    VC_MartialShockConeInst *inst = MSC_FindSlot(handle);
+    if (!inst) return;
+    inst->origin = origin;
+    inst->dir = dir;
+}
+
+void VFX_MartialShockCone_Stop(int handle)
+{
+    VC_MartialShockConeInst *inst = MSC_FindSlot(handle);
+    if (inst) inst->active = false;
+}
+
 static void VC_MartialShockCone_Update(float dt)
 {
+    if (dt > 0.0f && isfinite(dt)) s_shockConeAnimTime += dt;
     for (int i = 0; i < VC_SHOCKCONE_MAX; i++) {
         if (!s_shockCones[i].active) continue;
         s_shockCones[i].elapsed += dt;
@@ -573,6 +640,16 @@ static void VC_MartialShockCone_Draw3D(Camera3D cam)
     for (int i = 0; i < VC_SHOCKCONE_MAX; i++) {
         const VC_MartialShockConeInst *inst = &s_shockCones[i];
         if (!inst->active) continue;
+        if (inst->cfg.cruise) {
+            // Fade in over 0.15s, out over the last 0.30s; flow loops meanwhile.
+            VFX_MartialShockConeConfig cfg = inst->cfg;
+            float fadeIn = Clamp(inst->elapsed / 0.15f, 0.0f, 1.0f);
+            float fadeOut = Clamp((inst->duration - inst->elapsed) / 0.30f, 0.0f, 1.0f);
+            cfg.intensity *= fadeIn < fadeOut ? fadeIn : fadeOut;
+            MSC_ComposeInternal(inst->origin, inst->dir, 0.42f,
+                                inst->elapsed / 0.9f, &cfg, inst->seed);
+            continue;
+        }
         float t01 = Clamp(inst->elapsed / inst->duration, 0.0f, 1.0f);
         VFX_ComposeMartialShockConeEx(inst->origin, inst->dir, t01, &inst->cfg, inst->seed);
     }
