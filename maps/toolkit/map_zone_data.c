@@ -873,6 +873,30 @@ void MapZoneData_DrawProps(const MapZoneData *data,
     }
 }
 
+bool MapZoneData_SampleBridge(const MapZoneData *data, float x, float z,
+                              float (*sampleTerrainY)(float, float, void *), void *ctx,
+                              Vector3 *position, Vector3 *normal)
+{
+    if (!data || x < data->minX || x > data->maxX || z < data->minZ || z > data->maxZ)
+        return false;
+    for (int i = 0; i < data->propCount; ++i) {
+        const MapZonePropData *p = &data->props[i];
+        if (p->kind != MAP_PROP_FOOTBRIDGE && p->kind != MAP_PROP_ARCHED_BRIDGE) continue;
+        const bool grounded = p->grounded && sampleTerrainY;
+        const float y = grounded ? sampleTerrainY(p->x, p->z, ctx) : p->y;
+        const Vector3 origin = {p->x, y, p->z};
+        MapBridge deck;
+        if (p->kind == MAP_PROP_FOOTBRIDGE) {
+            const float y2 = grounded ? sampleTerrainY(p->x2, p->z2, ctx) : y;
+            deck = MapBridge_Foot(origin, (Vector3){p->x2, y2, p->z2}, p->w, p->h);
+        } else {
+            deck = MapBridge_Arched(origin, p->yaw, p->w, p->d, p->h, y - 1.2f);
+        }
+        if (MapBridge_Sample(&deck, x, z, position, normal)) return true;
+    }
+    return false;
+}
+
 void MapZoneData_AddColliders(const MapZoneData *data, MapSolidColliderSet *solids)
 {
     if (!data || !solids) return;
@@ -1018,6 +1042,10 @@ static void DataZone_DrawOpaque(Vector3 eye, const MapSurfaceLightingState *surf
     const int dbg = rt->host.debugView ? *rt->host.debugView : 0;
     const bool useBaked = (rt->host.staticShader->shader.id != 0);
     VillageScene_DrawOpaque(&rt->scene, eye, *rt->host.staticShader, surfaceState, dbg, useBaked);
+    const float t = rt->host.timeSec ? *rt->host.timeSec : 0.0f;
+    for (int i = 0; i < rt->waterCount; ++i) {
+        if (rt->waters[i].ready) MapProp_DrawWaterBed(&rt->waters[i], t);
+    }
     if (rt->host.syncKitContext) rt->host.syncKitContext(false, rt->host.syncKitCtx);
     VillageScene_DrawOverlayAndDynamic(&rt->scene, *rt->host.staticShader, *rt->host.batchShader,
                                        surfaceState, dbg, useBaked);
@@ -1054,13 +1082,14 @@ static void DataZone_ResolveCollision(Vector3 *pos, float agentRadius, float ste
 bool MapDataZone_Register(MapDataZoneRuntime *rt, MapWorldStream *stream,
                           const MapDataZoneHost *host)
 {
-    if (!rt || !stream || !host || !rt->data.id[0]) return false;
+    if (!rt || !stream || !host || !rt->data.id[0] ||
+        rt->data.waterCount > MAP_DATA_ZONE_MAX_WATERS) return false;
     rt->host = *host;
     MapRegionPatch *patchPtr = NULL;
-    if (rt->data.hasPatch &&
-        MapProp_InitRegionPatch(&rt->patch, rt->data.minX, rt->data.minZ,
+    if (rt->data.hasPatch) {
+        if (!MapProp_InitRegionPatch(&rt->patch, rt->data.minX, rt->data.minZ,
                                 rt->data.maxX, rt->data.maxZ,
-                                rt->data.patchStep > 0.5f ? rt->data.patchStep : 2.5f)) {
+                                rt->data.patchStep > 0.5f ? rt->data.patchStep : 2.5f)) return false;
         patchPtr = &rt->patch;
     }
 

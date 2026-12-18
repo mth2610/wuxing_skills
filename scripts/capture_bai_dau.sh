@@ -15,7 +15,7 @@ capture() {
     local name=$1 phase=$2 eye=$3 target=$4 size=${5:-1280,720} debug=${6:-0}
     if [[ -n "$filter" && " $filter " != *" $name "* ]]; then return; fi
     printf 'Capturing %s\n' "$name"
-    local log="$out/$name.log"
+    local zone log="$out/$name.log"
     # 999 is the background plate sentinel used by render_vfx_matrix.sh.
     WUXING_BAI_DAU_PHASE="$phase" WUXING_BAI_DAU_DEBUG="$debug" ./build/wuxing \
        --map LAM_KINH --render-vfx 999 --warmup 40 --size "$size" --origin "$target" \
@@ -34,6 +34,18 @@ capture() {
     fi
     grep -q 'simulation_frame=40' "$log"
     case "$name" in
+        tea_post) zone=quan_tra ;;
+        wayside) zone=dinh_nghi ;;
+        market_post) zone=cho_duong ;;
+        wood_bridge|white_bridge|ngo_mon|palace|thai_mieu) zone=thanh_lam_kinh ;;
+        dragon_cave|dragon_shrine) zone=hang_mat_rong ;;
+        *) zone= ;;
+    esac
+    if [[ -n "$zone" ]]; then
+        grep -Fq "WORLD_STREAM: LOAD zone=$zone " "$log"
+        grep -Eq 'NATURE_STATS: visible=[1-9]' "$log"
+    fi
+    case "$name" in
         banyan*|bark*|branch*|bamboo|forest|leaves|river_banyan|guava)
             grep -Fq '[assets/textures/tree_bark_material.png] File loaded successfully' "$log" ;;
     esac
@@ -46,6 +58,21 @@ capture() {
     if grep -E '^ERROR:|^WARNING: SHADER:' "$log"; then return 1; fi
 }
 filter="$*"
+if [[ " $filter " == *" lam_kinh "* ]]; then
+    filter="$filter dragon_cave dragon_shrine tea_post wayside market_post wood_bridge white_bridge ngo_mon palace thai_mieu"
+fi
+if [[ -n "$filter" ]]; then
+    capture dragon_cave 1 -20,45,-165 -20,44,-178
+    capture dragon_shrine 1 -25,47,-211 -20,45,-222
+    capture tea_post 1 707,5,184 720,2,170
+    capture wayside 1 1336,6,115 1320,2,130
+    capture market_post 1 2486,17,188 2500,13,170
+    capture wood_bridge 1 2824,20,244 2835,16,250
+    capture white_bridge 1 2950,18,240 2970,15,225
+    capture ngo_mon 1 2970,15,206 2970,16,186
+    capture palace 1 2983,21,174 2970,17,127
+    capture thai_mieu 3 2955,22,80 2970,17,50
+fi
 if [[ " $filter " == *" terrain "* ]]; then
     filter="$filter trail ford rice road river stream workshop hill dusk meadows"
 fi

@@ -14,13 +14,13 @@
     { "id": "LAM_KINH_WOOD_BRIDGE", "x": 2835.0, "z": 250.0 },
     { "id": "LAM_KINH_OUTER_MARKET", "x": 2905.0, "z": 276.0 },
     { "id": "LAM_KINH_WHITE_BRIDGE", "x": 2970.0, "z": 225.0 },
-    { "id": "LAM_KINH_ANCIENT_WELL", "x": 2998.0, "z": 200.0 },
+    { "id": "LAM_KINH_ANCIENT_WELL", "x": 2998.0, "z": 204.0 },
     { "id": "LAM_KINH_NGO_MON", "x": 2970.0, "z": 186.0 },
-    { "id": "LAM_KINH_PALACE", "x": 2970.0, "z": 112.0 },
-    { "id": "LAM_KINH_OLD_GARDEN", "x": 2944.0, "z": 174.0 },
+    { "id": "LAM_KINH_PALACE", "x": 2970.0, "z": 144.0 },
+    { "id": "LAM_KINH_OLD_GARDEN", "x": 2944.0, "z": 177.0 },
     { "id": "LAM_KINH_TIMBER_YARD", "x": 3042.0, "z": 264.0 },
     { "id": "LAM_KINH_THAI_MIEU", "x": 2970.0, "z": 56.0 },
-    { "id": "LAM_KINH_VINH_LANG", "x": 2862.0, "z": 158.0 }
+    { "id": "LAM_KINH_VINH_LANG", "x": 2862.0, "z": 165.0 }
   ],
   "height_stamps": [],
   "props": [],

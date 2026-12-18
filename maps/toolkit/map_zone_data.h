@@ -154,6 +154,10 @@ bool MapZoneData_LoadFromVFS(MapZoneData *data, const MapPatchVFS *vfs,
 bool  MapZoneData_FindAnchor(const MapZoneData *data, const char *anchorId, Vector2 *outXZ);
 float MapZoneData_ApplyHeightStamps(const MapZoneData *data, float x, float z, float baseY);
 bool  MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z);
+// sampleTerrainY must return the bare terrain (no bridge overrides).
+bool  MapZoneData_SampleBridge(const MapZoneData *data, float x, float z,
+                               float (*sampleTerrainY)(float, float, void *), void *ctx,
+                               Vector3 *position, Vector3 *normal);
 void  MapZoneData_DrawProps(const MapZoneData *data,
                             float (*sampleGroundY)(float x, float z, void *ctx), void *ctx);
 void  MapZoneData_AddColliders(const MapZoneData *data, MapSolidColliderSet *solids);

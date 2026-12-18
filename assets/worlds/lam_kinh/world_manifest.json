@@ -16,6 +16,21 @@
       "id": "thanh_lam_kinh",
       "file": "zones/thanh_lam_kinh.zone.json",
       "builder": "thanh_lam_kinh"
+    },
+    {
+      "id": "quan_tra",
+      "file": "zones/quan_tra.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "dinh_nghi",
+      "file": "zones/dinh_nghi.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "cho_duong",
+      "file": "zones/cho_duong.zone.json",
+      "builder": ""
     }
   ]
 }

@@ -8,7 +8,11 @@
 #include <math.h>
 #include "raymath.h"
 
-enum { MIN_X = -81, MIN_Z = -98, COLS = 328, ROWS = 322, CELL_COUNT = COLS * ROWS };
+// Reuse one local half-metre grid at each objective, including the distant
+// citadel. The longest leg runs from the Mắt Rồng hollows back to the đình.
+enum { COLS = 352, ROWS = 480, CELL_COUNT = COLS * ROWS, CHAPTER_BEATS = 27 };
+static float s_minX, s_minZ;
+static int s_cols, s_rows;
 static const float kStep = 0.5f;
 static const float kTick = 1.0f / 60.0f;
 static int s_parent[CELL_COUNT];
@@ -38,19 +42,21 @@ static Vector3 GroundPoint(float x, float z)
 
 static Vector3 CellPoint(int cell)
 {
-    return GroundPoint(MIN_X + (cell % COLS) * kStep, MIN_Z + (cell / COLS) * kStep);
+    return GroundPoint(s_minX + (cell % COLS) * kStep, s_minZ + (cell / COLS) * kStep);
 }
 
 static int PointCell(Vector3 point)
 {
-    int x = (int)lroundf((point.x - MIN_X) / kStep);
-    int z = (int)lroundf((point.z - MIN_Z) / kStep);
-    if (x < 0 || x >= COLS || z < 0 || z >= ROWS) return -1;
+    int x = (int)lroundf((point.x - s_minX) / kStep);
+    int z = (int)lroundf((point.z - s_minZ) / kStep);
+    if (x < 0 || x >= s_cols || z < 0 || z >= s_rows) return -1;
     return z * COLS + x;
 }
 
 static bool Walkable(Vector3 p)
 {
+    // Cross Sông Ngọc on the deck. The walkable bridge reports no water.
+    if (p.x > 2760.0f && GetWaterInfoLamKinhMap(p.x, p.z, NULL, NULL)) return false;
     Vector3 resolved = p;
     float ground = p.y;
     BaiDau_ClampPlayer(&resolved);
@@ -61,6 +67,21 @@ static bool Walkable(Vector3 p)
 static bool FindRoute(Vector3 player, Vector3 goal)
 {
     s_pathLeft = 0;
+    const float margin = 18.0f;
+    float west = fminf(player.x, goal.x), east = fmaxf(player.x, goal.x);
+    // The timber yard and well are both east of the crossing.
+    if (west > 2760.0f) {
+        const Vector3 crossing = BaiDau_GetAnchor(LAM_KINH_WHITE_BRIDGE);
+        if ((player.z - crossing.z) * (goal.z - crossing.z) < 0.0f) {
+            west = fminf(west, crossing.x);
+            east = fmaxf(east, crossing.x);
+        }
+    }
+    s_minX = floorf(west - margin);
+    s_minZ = floorf(fminf(player.z, goal.z) - margin);
+    s_cols = (int)ceilf((east + margin - s_minX) / kStep) + 1;
+    s_rows = (int)ceilf((fmaxf(player.z, goal.z) + margin - s_minZ) / kStep) + 1;
+    if (s_cols > COLS || s_rows > ROWS) return false;
     int start = PointCell(player);
     if (start < 0) return false;
     for (int i = 0; i < CELL_COUNT; ++i) s_parent[i] = -1;
@@ -80,7 +101,7 @@ static bool FindRoute(Vector3 player, Vector3 goal)
         const int offsets[][2] = {{1,0}, {-1,0}, {0,1}, {0,-1}};
         for (int i = 0; i < 4; ++i) {
             int nx = x + offsets[i][0], nz = z + offsets[i][1];
-            if (nx < 0 || nx >= COLS || nz < 0 || nz >= ROWS) continue;
+            if (nx < 0 || nx >= s_cols || nz < 0 || nz >= s_rows) continue;
             int next = nz * COLS + nx;
             if (s_parent[next] >= 0) continue;
             Vector3 destination = CellPoint(next);
@@ -156,10 +177,20 @@ static bool AdvanceTick(Camera3D *camera, Vector3 *player, BaiDauEpisodeInput in
         BaiDauEpisode_SkipScene();
         input.skip = false;
     }
+    const Vector3 original = *player;
     BaiDauEpisode_AdvanceOpenWorld(camera, player, input, kTick);
     if (BaiDauEpisode_IsSceneActive()) {
         float distance = Vector3Distance(camera->target, camera->position);
         return isfinite(distance) && distance > 0.1f && camera->fovy > 0.0f && camera->fovy < 180.0f;
+    }
+    // Mirror the game screen's position correction after an episode moves
+    // the player (the letter of introduction takes the party to Cầu Gỗ).
+    Vector3 correction = Vector3Subtract(*player, original);
+    if (Vector3LengthSqr(correction) > 1e-6f) {
+        camera->position = Vector3Add(camera->position, correction);
+        camera->target = Vector3Add(camera->target, correction);
+        s_gameCamera.position = Vector3Add(s_gameCamera.position, correction);
+        s_gameCamera.target = Vector3Add(s_gameCamera.target, correction);
     }
     return Vector3Distance(camera->position, s_gameCamera.position) < 0.001f &&
            Vector3Distance(camera->target, s_gameCamera.target) < 0.001f &&
@@ -170,9 +201,9 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
 {
     for (int i = 0; i < 32; ++i) {
         BaiDauEpisodeView view = BaiDauEpisode_GetView();
-        if (view.beatNumber >= 1 && view.beatNumber <= 12)
+        if (view.beatNumber >= 1 && view.beatNumber <= CHAPTER_BEATS)
             s_beats |= 1u << (view.beatNumber - 1);
-        if (++s_ticks > 60 * 510) return Fail(view, "walkthrough timed out");
+        if (++s_ticks > 60 * 900) return Fail(view, "walkthrough timed out");
         if (!(s_captured & (1u << 8))) {
             if (!savePath || !savePath[0] || view.beatNumber != 1)
                 return Fail(view, "walkthrough requires a fresh scratch save");
@@ -198,18 +229,23 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
             if (!BaiDauEpisode_Init(savePath)) return Fail(view, "final checkpoint could not reload");
             view = BaiDauEpisode_GetView();
             if (!view.complete || !view.hasTechnique || !view.hasCompanion || view.pay != 20 ||
-                StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_ERASED ||
-                StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_ERASED ||
-                s_captured != 511u || s_beats != 0xfffu) {
+                StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_INTACT ||
+                StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_INTACT ||
+                BaiDauEpisode_GetTotalBeats() != CHAPTER_BEATS ||
+                s_captured != 511u || s_beats != (1u << CHAPTER_BEATS) - 1u) {
                 return Fail(view, "wrong final checkpoint, memory or capture state");
             }
             if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){.move = {1, 0}}))
                 return Fail(view, "invalid final exploration camera");
             if (Distance(view.player, BaiDauEpisode_GetView().player) < 0.02f)
                 return Fail(view, "free exploration unavailable after finale");
-            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 12 beats (Hoi 1 + Hoi 2 dawn), four reloads, 20 dong, mem_ong_phac ERASED, free exploration and 9 captures passed");
+            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 27 beats (Hoi 1-6), four reloads, 20 dong, both memories restored, free exploration and 9 captures passed");
             return BAI_DAU_VERIFY_PASSED;
         }
+        if (view.beatNumber == 13 &&
+            (StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_ERASED ||
+             StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_ERASED))
+            return Fail(view, "wrong memory state after dawn");
         if (view.beatNumber == 1 && !(s_captured & 1u)) {
             if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){0}))
                 return Fail(view, "initial camera changed");
@@ -273,6 +309,18 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
                 input.guard = view.step == 0 || (view.step == 1 && view.stepClock >= 0.68f);
                 input.palm = view.step == 2;
                 input.kick = view.step == 2;
+            } else if (view.beatNumber == 14 && view.step == 0) {
+                input.jump = (s_ticks & 1) == 0;
+                input.dash = !input.jump;
+            } else if (view.beatNumber == 16 && view.step == 0) {
+                input.palm = true;
+            } else if (view.beatNumber == 20 && view.step == 0) {
+                input.punch = true;
+            } else if (view.beatNumber == 21 && view.step == 0) {
+                input.airJump = true;
+            } else if (view.beatNumber == 26 && view.step < 2) {
+                input.finisher = view.step == 0;
+                input.guard = view.step == 1;
             } else if ((view.beatNumber == 3 && view.step == 1) ||
                        (view.beatNumber == 11 && view.step == 0)) {
                 input.punch = true;
@@ -282,6 +330,12 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
         }
         if (!AdvanceTick(camera, player, input))
             return Fail(view, "open-world prompt or camera handoff failed");
+        if (view.inScene && view.beatNumber == 23 && !BaiDauEpisode_IsSceneActive()) {
+            if (Distance(BaiDauEpisode_GetView().player, BaiDau_GetAnchor(LAM_KINH_WOOD_BRIDGE)) > 0.5f)
+                return Fail(view, "wrong arrival at Lam Kinh");
+            // Let the next prepare pass activate the citadel's collision set.
+            return BAI_DAU_VERIFY_RUNNING;
+        }
     }
     return BAI_DAU_VERIFY_RUNNING;
 }

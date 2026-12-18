@@ -4,12 +4,28 @@
 // Included by maps/worlds/bai_dau/bai_dau.c.
 
 #define LAM_KINH_RIVER_Y    11.40f
-#define LAM_KINH_MAX_SOLIDS 48
+#define LAM_KINH_MAX_SOLIDS 96
+
+static const Vector3 kWoodStart = {2829.5f, 15.8f, 244.5f}, kWoodEnd = {2840.5f, 15.8f, 255.5f};
+static const Vector3 kWhiteCenter = {2970.0f, 12.8f, 225.0f};
+static const float kWhiteLength = 26.0f, kWhiteWidth = 4.6f, kWhiteRise = 1.85f;
+
+static bool LamKinhCitadel_SampleBridge(float x, float z, Vector3 *position, Vector3 *normal)
+{
+    const MapBridge wood = MapBridge_Foot(kWoodStart, kWoodEnd, 3.8f, 0.45f);
+    const MapBridge white = MapBridge_Arched(kWhiteCenter, 0.0f, kWhiteLength, kWhiteWidth,
+                                             kWhiteRise, LAM_KINH_RIVER_Y);
+    return MapBridge_Sample(&wood, x, z, position, normal) ||
+           MapBridge_Sample(&white, x, z, position, normal);
+}
 
 static VillageScene s_lamKinhScene;
 static VillageScene s_lamKinhProxyScene;
 static bool s_lamKinhProxyInit = false;
 static Model s_lamKinhRiverModel;
+static Model s_woodCreek;
+static BoundingBox s_woodCreekBounds;
+static const float kCreekY = 15.05f;
 static BoundingBox s_lamKinhRiverBounds;
 static MapWaterSurface s_lamKinhWestLakeSurf;
 static MapWaterSurface s_lamKinhWellSurf;
@@ -60,7 +76,33 @@ static float LamKinh_ShapeHeight(float x, float z, float demY, void *user)
     const float riverDist = fabsf(z - LamKinhSongNgocCenterZ(x));
     y = Lerp(y, 9.10f, (1.0f - Smooth(11.0f, 21.0f, riverDist)) * riverX);
     // Hồ Tây (western lake feeding Sông Ngọc)
-    y = Lerp(y, 9.20f, LamKinhRectMask(x, z, 2848.0f, 2904.0f, 202.0f, 246.0f, 10.0f));
+    // Keep the lake rim above its water plane. Only the eastern channel
+    // opens onto Sông Ngọc, so the rectangular water mesh ends inside terrain.
+    const float shore = LamKinhRectMask(x, z, 2848, 2904, 201, 247, 7);
+    const float mouth = Smooth(2892, 2902, x) * (1.0f - Smooth(10, 14, riverDist));
+    y = Lerp(y, fmaxf(y, 12.8f), shore * (1.0f - mouth));
+    const float basin = LamKinhRectMask(x, z, 2855, 2898, 209, 239, 5);
+    y = Lerp(y, 9.20f, fmaxf(basin, mouth * (1.0f - Smooth(2902, 2908, x))));
+    // Keep two terrain rows level at each abutment. The riverbed is still
+    // continuous beneath the deck, independent of the walking surface.
+    const float bank = fabsf(z - kWhiteCenter.z);
+    const float crossing = 1.0f - Smooth(5.0f, 10.0f, fabsf(x - kWhiteCenter.x));
+    const float landing = Smooth(10.0f, 12.5f, bank) * (1.0f - Smooth(17.5f, 32.5f, bank));
+    y = Lerp(y, LAM_KINH_RIVER_Y + 1.10f, crossing * landing);
+    y = Lerp(y, kWoodStart.y, LamKinhRectMask(x, z, 2824, 2846, 239, 261, 5));
+    // Narrow irrigation channel perpendicular to the timber span.
+    const float along = ((x - 2835.0f) - (z - 250.0f)) * 0.70710678f;
+    const float across = ((x - 2835.0f) + (z - 250.0f)) * 0.70710678f;
+    const float channel = (1.0f - Smooth(2.0f, 5.8f, fabsf(across))) *
+                          (1.0f - Smooth(8.0f, 12.5f, fabsf(along)));
+    y = Lerp(y, 14.05f, channel);
+    // Keep the full palace foundation and the feet of the stairs on the terrace.
+    y = Lerp(y, 13.6f, LamKinhRectMask(x, z, 2940, 3000, 84, 143, 3));
+    // Grade the market street and the return to the south landing.
+    const float street = LamKinhRectMask(x, z, 2880, 2980, 265, 287, 8);
+    y = Lerp(y, 13.4f, street);
+    const float approach = LamKinhRectMask(x, z, 2960, 2980, 246, 280, 6);
+    y = Lerp(y, Lerp(12.5f, 13.4f, Smooth(242.5f, 270.0f, z)), approach);
     y = MapZoneData_ApplyHeightStamps(&s_lamKinhPatchData, x, z, y);
     return Lerp(demY, y, edgeMask);
 }
@@ -68,13 +110,20 @@ static float LamKinh_ShapeHeight(float x, float z, float demY, void *user)
 static void DrawLamKinhWoodBridge(void)
 {
     // Cầu Gỗ & biển Lam Sơn lộ (Ep 6 Sec 0)
-    const Vector3 g = Grounded(2835.0f, 250.0f);
-    VillageKit_DrawFootbridge((Vector3){g.x - 5.5f, g.y, g.z - 5.5f},
-                              (Vector3){g.x + 5.5f, g.y, g.z + 5.5f}, 3.8f, 0.45f);
-    Post((Vector3){g.x - 4.2f, g.y, g.z - 2.2f}, (Vector3){g.x - 4.2f, g.y + 2.35f, g.z - 2.2f}, 0.08f, 0.07f, kWood);
-    FinishBox(TEX_PLANK, g.x - 4.2f, g.y + 1.85f, g.z - 2.2f, 0.95f, 0.42f, 0.10f, (Color){168, 132, 86, 255}, kWoodCut);
-    VillageKit_DrawMarketStall((Vector3){g.x - 7.5f, g.y, g.z + 2.8f}, 45.0f, 401u);
-    VillageKit_DrawStoneLantern((Vector3){g.x + 5.8f, g.y, g.z + 2.4f});
+    const Vector3 g = Vector3Lerp(kWoodStart, kWoodEnd, 0.5f);
+    VillageKit_DrawFootbridge(kWoodStart, kWoodEnd, 3.8f, 0.45f);
+    for (int i = -1; i <= 1; ++i) {
+        const Vector3 mid = Vector3Lerp(kWoodStart, kWoodEnd, 0.5f + i * 0.28f);
+        for (int side = -1; side <= 1; side += 2) {
+            const float x = mid.x + side * 1.16f, z = mid.z - side * 1.16f;
+            Post((Vector3){x, 13.85f, z}, (Vector3){x, GetGroundHeightLamKinhMap(x,z) - 0.1f, z},
+                 0.14f, 0.12f, kWood);
+        }
+    }
+    Post((Vector3){g.x - 7.0f, g.y, g.z - 2.4f}, (Vector3){g.x - 7.0f, g.y + 2.35f, g.z - 2.4f}, 0.08f, 0.07f, kWood);
+    FinishBox(TEX_PLANK, g.x - 7.0f, g.y + 1.85f, g.z - 2.4f, 0.95f, 0.42f, 0.10f, (Color){168, 132, 86, 255}, kWoodCut);
+    VillageKit_DrawMarketStall((Vector3){g.x - 10.0f, g.y, g.z - 3.0f}, 45.0f, 401u);
+    VillageKit_DrawStoneLantern((Vector3){g.x + 7.0f, g.y, g.z + 2.8f});
 }
 
 static void DrawLamKinhOuterMarket(void)
@@ -129,7 +178,7 @@ static void DrawLamKinhOuterMarket(void)
 static void DrawLamKinhWhiteBridge(void)
 {
     // Cầu Bạch (Tiên Loan Kiều) arched covered bridge + kè đá bờ Sông Ngọc
-    ImperialKit_DrawArchedBridge((Vector3){2970.0f, 12.8f, 225.0f}, 0.0f, 26.0f, 4.6f, 1.85f, LAM_KINH_RIVER_Y);
+    ImperialKit_DrawArchedBridge(kWhiteCenter, 0.0f, kWhiteLength, kWhiteWidth, kWhiteRise, LAM_KINH_RIVER_Y);
     // Stone embankments (kè đá xanh) lining both banks of Sông Ngọc deep into the riverbed
     ImperialKit_DrawStoneEmbankment((Vector3){2906.0f, 0.0f, 212.5f}, (Vector3){2966.5f, 0.0f, 212.5f}, 12.85f, 9.0f);
     ImperialKit_DrawStoneEmbankment((Vector3){2973.5f, 0.0f, 212.5f}, (Vector3){3034.0f, 0.0f, 212.5f}, 12.85f, 9.0f);
@@ -177,16 +226,19 @@ static void DrawLamKinhPalace(void)
     ImperialKit_DrawChinhDienLamKinh((Vector3){2970.0f, 13.6f, 112.0f}, 0.0f, true);
 }
 
+static Vector3 ThaiMieuLocation(int i, float *yawDeg)
+{
+    const float angle = Lerp(PI * 0.10f, PI * 0.90f, (float)i / 8.0f);
+    *yawDeg = (angle - PI * 0.5f) * RAD2DEG;
+    return Grounded(2970.0f - cosf(angle) * 48.0f, 84.0f - sinf(angle) * 34.0f);
+}
+
 static void DrawLamKinhThaiMieu(void)
 {
-    // Thái Miếu (Cửu Miếu): 9 DEM-grounded imperial ancestral halls arranged in an arc behind Chính Điện
     const float cx = 2970.0f, cz = 84.0f;
     for (int i = 0; i < 9; ++i) {
-        const float angle = Lerp(PI * 0.10f, PI * 0.90f, (float)i / 8.0f);
-        const float mx = cx - cosf(angle) * 48.0f;
-        const float mz = cz - sinf(angle) * 34.0f;
-        const float yawDeg = (angle - PI * 0.5f) * 180.0f / PI;
-        const Vector3 pos = Grounded(mx, mz);
+        float yawDeg;
+        const Vector3 pos = ThaiMieuLocation(i, &yawDeg);
         ImperialKit_DrawThaiMieuHall(pos, yawDeg);
     }
     // Axial walkway & bronze tripod in front of central Thái Miếu
@@ -197,15 +249,23 @@ static void DrawLamKinhThaiMieu(void)
     VillageKit_DrawStoneLantern(Grounded(cx + 12.0f, cz - 26.0f));
 }
 
+static const struct {
+    Vector3 start, end;
+    float height;
+    bool crenellated;
+} kInnerWalls[] = {
+    {{2900,0,34},  {3040,0,34},  3.2f, true},
+    {{2900,0,34},  {2900,0,186}, 3.0f, false},
+    {{3040,0,34},  {3040,0,186}, 3.0f, false},
+    {{2900,0,186}, {2961,0,186}, 2.8f, true},
+    {{2979,0,186}, {3040,0,186}, 2.8f, true},
+};
+
 static void DrawLamKinhInnerWall(void)
 {
-    // Vòng Thành Nội — DEM-grounded brick-and-stone Hậu Lê inner citadel wall with deep bluestone foundations
-    const float x0 = 2900.0f, x1 = 3040.0f, z0 = 34.0f, z1 = 186.0f;
-    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z0}, (Vector3){x1, 0.0f, z0}, 3.2f, true, LamKinhGroundHeightCb, NULL);
-    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z0}, (Vector3){x0, 0.0f, z1}, 3.0f, false, LamKinhGroundHeightCb, NULL);
-    ImperialKit_DrawCitadelWallGrounded((Vector3){x1, 0.0f, z0}, (Vector3){x1, 0.0f, z1}, 3.0f, false, LamKinhGroundHeightCb, NULL);
-    ImperialKit_DrawCitadelWallGrounded((Vector3){x0, 0.0f, z1}, (Vector3){2961.0f, 0.0f, z1}, 2.8f, true, LamKinhGroundHeightCb, NULL);
-    ImperialKit_DrawCitadelWallGrounded((Vector3){2979.0f, 0.0f, z1}, (Vector3){x1, 0.0f, z1}, 2.8f, true, LamKinhGroundHeightCb, NULL);
+    for (size_t i = 0; i < sizeof(kInnerWalls) / sizeof(kInnerWalls[0]); ++i)
+        ImperialKit_DrawCitadelWallGrounded(kInnerWalls[i].start, kInnerWalls[i].end,
+            kInnerWalls[i].height, kInnerWalls[i].crenellated, LamKinhGroundHeightCb, NULL);
 }
 
 static void DrawLamKinhVinhLang(void)
@@ -241,6 +301,7 @@ static const VillageSceneGroup kLamKinhGroups[] = {
     {{{2896, 8, 30},  {3044, 26, 190}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)8, {0,0,0,0}},
     {{{2846, 10, 142},{2886, 28, 182}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)9, {0,0,0,0}},
     {{{3028, 8, 248}, {3058, 22, 280}}, DrawLamKinhGroupCb, NULL, (void *)(intptr_t)10, {3043.2f, 13.7f, 259.5f, 3043.2f}},
+    {{{2760,-8,0},{3150,128,360}}, DrawZonePropsCb, NULL, &s_lamKinhPatchData, {0,0,0,0}},
 };
 
 enum { LAM_KINH_GROUP_COUNT = (int)(sizeof(kLamKinhGroups) / sizeof(kLamKinhGroups[0])) };
@@ -254,7 +315,6 @@ static void DrawLamKinhGroupCb(void *idxPtr)
     };
     const int idx = (int)(intptr_t)idxPtr;
     if (idx >= 0 && idx < LAM_KINH_GROUP_COUNT && kFns[idx]) kFns[idx]();
-    if (idx == 0) MapZoneData_DrawProps(&s_lamKinhPatchData, LamKinhGroundHeightCb, NULL);
 }
 
 static void LamKinhCitadel_CreateRocks(void)
@@ -266,6 +326,7 @@ static void LamKinhCitadel_CreateRocks(void)
         const uint32_t s = 7411u + (uint32_t)i * 53u;
         const float x = Lerp(2785.0f, 3125.0f, UnitHash(s));
         const float z = Lerp(20.0f, 335.0f, UnitHash(s + 11u));
+        if (OnApproach(x, z, 7.0f) || MapWorldStream_IsFoliageExcluded(&s_worldStream, x, z)) continue;
         if (x > 2925.0f && x < 3018.0f && z > 30.0f && z < 212.0f) continue;
         if (x > 2876.0f && x < 2940.0f && z > 256.0f && z < 298.0f) continue;
         if (fabsf(z - LamKinhSongNgocCenterZ(x)) < 14.0f && x > 2845.0f && x < 3095.0f) continue;
@@ -284,6 +345,9 @@ static void LamKinhCitadel_CreateRocks(void)
 static bool LamKinhCitadel_IsFoliageExcluded(float x, float z, void *user)
 {
     (void)user;
+    if (x > 2916.0f && x < 3024.0f && z > 40.0f && z < 80.0f) return true;
+    if (x > 3027.0f && x < 3054.0f && z > 252.0f && z < 276.0f) return true;
+    if (x > 2823.0f && x < 2847.0f && z > 239.0f && z < 261.0f) return true;
     if (x > 2934.0f && x < 3008.0f && z > 36.0f && z < 208.0f) return true;  // Sân Rồng, Chính Điện, Thái Miếu
     if (x > 2880.0f && x < 2936.0f && z > 258.0f && z < 294.0f) return true; // Chợ Ngoài
     if (x > 2850.0f && x < 2884.0f && z > 144.0f && z < 178.0f) return true; // Vĩnh Lăng pad
@@ -296,7 +360,7 @@ static bool LamKinhCitadel_LoadZone(void *user)
 {
     (void)user;
     if (s_lamKinhLoaded) return true;
-    VillageScene_Init(&s_lamKinhScene, kLamKinhGroups, LAM_KINH_GROUP_COUNT);
+    VillageScene_Init(&s_lamKinhScene, kLamKinhGroups, LAM_KINH_GROUP_COUNT - (s_lamKinhPatchData.propCount == 0));
     s_lamKinhScene.coldBakeBudget = 2;
     if (s_region.heights) {
         MapProp_BuildRegionPatchMesh(&s_lamKinhPatch, false, 30.0f, CreatePatchGroundMeshCb, &s_lamKinhPatch);
@@ -306,16 +370,25 @@ static bool LamKinhCitadel_LoadZone(void *user)
             .sampleGroundY = LamKinhGroundHeightCb,
         });
         // Sông Ngọc rendered with MAP_SURFACE_WATER ribbon (exact same high-quality river shader as Bãi Dâu!)
-        Vector2 songNgocPts[13];
-        for (int i = 0; i < 13; ++i) {
-            const float x = Lerp(2856.0f, 3084.0f, (float)i / 12.0f);
-            songNgocPts[i] = (Vector2){x, LamKinhSongNgocCenterZ(x)};
+        Vector2 songNgocPts[77];
+        for (int i = 0; i < 77; ++i) {
+            const float x = Lerp(2902.0f, 3084.0f, (float)i / 76.0f);
+            songNgocPts[i] = (Vector2){x, LamKinhSongNgocCenterZ(i == 1 ? 2902.0f : x)};
         }
-        s_lamKinhRiverModel = MapProp_CreateRiverRibbon(songNgocPts, 13, 14.5f, LAM_KINH_RIVER_Y, 6,
+        s_lamKinhRiverModel = MapProp_CreateRiverRibbon(songNgocPts, 77, 14.5f, LAM_KINH_RIVER_Y, 15,
                                                         (Color){118, 138, 114, 255}, (Color){50, 92, 96, 255}, 1.8f,
-                                                        LamKinhGroundHeightCb, NULL);
+                                                        LamKinhTerrainHeightCb, NULL);
         if (s_lamKinhRiverModel.meshCount > 0)
             s_lamKinhRiverBounds = GetModelBoundingBox(s_lamKinhRiverModel);
+
+        Vector2 creek[15];
+        for (int i = 0; i < 15; ++i) {
+            const float offset = (i - 7) * 1.41421356f;
+            creek[i] = (Vector2){2835.0f + offset, 250.0f - offset};
+        }
+        s_woodCreek = MapProp_CreateRiverRibbon(creek, 15, 5.5f, kCreekY, 9,
+            (Color){139, 149, 110, 255}, (Color){62, 105, 99, 255}, 1.1f, LamKinhTerrainHeightCb, NULL);
+        if (s_woodCreek.meshCount) s_woodCreekBounds = GetModelBoundingBox(s_woodCreek);
 
         // Hồ Tây (western lake feeding Sông Ngọc) + Giếng Cổ
         s_lamKinhWestLakeSurf = MapProp_CreateWaterPatch(
@@ -338,14 +411,37 @@ static bool LamKinhCitadel_LoadZone(void *user)
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2892.0f, 265.0f, 4.6f, 2.8f, 16.5f, false);  // Nhà Trọ Bà Đoan
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2914.0f, 265.5f, 4.2f, 2.7f, 16.5f, false);  // Tiệm Đồ Cổ Bác Ninh
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2914.0f, 284.5f, 4.2f, 2.7f, 16.5f, false);  // Xưởng Nhạc Cụ Bác Thuyên
-    MapProp_AddSolidCollider(&s_lamKinhSolids, 2998.0f, 197.7f, 2.4f, 0.45f, 13.6f, false); // Giếng Cổ north rim
-    MapProp_AddSolidCollider(&s_lamKinhSolids, 2998.0f, 202.3f, 2.4f, 0.45f, 13.6f, false); // Giếng Cổ south rim
+    MapProp_AddSolidCollider(&s_lamKinhSolids, 2998, 200, 2.55f, 2.55f, 13.7f, true);
+    MapProp_AddSolidCollider(&s_lamKinhSolids, 2970, 148.5f, 0.85f, 0.85f, 14.6f, true);
+    MapProp_AddSolidCollider(&s_lamKinhSolids, 2970, 60, 0.85f, 0.85f, 16.4f, true);
+    for (int side = -1; side <= 1; side += 2) {
+        MapProp_AddSolidCollider(&s_lamKinhSolids, kWhiteCenter.x + side * (kWhiteWidth * 0.5f - 0.18f),
+                                 kWhiteCenter.z, 0.11f, kWhiteLength * 0.5f, 15.2f, false);
+        MapProp_AddSolidCollider(&s_lamKinhSolids, 2970 + side * 9, 174, 0.55f, 0.55f, 17.6f, true);
+    }
+    for (size_t i = 0; i < sizeof(kInnerWalls) / sizeof(kInnerWalls[0]); ++i) {
+        const Vector3 a = kInnerWalls[i].start, b = kInnerWalls[i].end;
+        const int n = (int)ceilf(Vector3Distance(a, b) / 15.0f);
+        for (int j = 0; j < n; ++j) {
+            const Vector3 mid = Vector3Lerp(a, b, (j + 0.5f) / n);
+            MapProp_AddSolidCollider(&s_lamKinhSolids, mid.x, mid.z,
+                fmaxf(0.65f, fabsf(b.x - a.x) / (2 * n)), fmaxf(0.65f, fabsf(b.z - a.z) / (2 * n)),
+                GetGroundHeightLamKinhMap(mid.x, mid.z) + kInnerWalls[i].height, false);
+        }
+    }
+    for (int i = 0; i < 9; ++i) {
+        float yaw;
+        const Vector3 pos = ThaiMieuLocation(i, &yaw);
+        const float c = fabsf(cosf(yaw * DEG2RAD)), sn = fabsf(sinf(yaw * DEG2RAD));
+        MapProp_AddSolidCollider(&s_lamKinhSolids, pos.x, pos.z, 4.6f*c + 3.5f*sn,
+                                 3.5f*c + 4.6f*sn, pos.y + 4.0f, false);
+    }
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2965.1f, 186.0f, 2.6f, 5.5f, 18.0f, false);  // Ngọ Môn west wing
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2974.9f, 186.0f, 2.6f, 5.5f, 18.0f, false);  // Ngọ Môn east wing
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2944.0f, 174.0f, 1.0f, 1.0f, 20.0f, true);   // Cây đa ôm cây thị
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2947.5f, 160.0f, 2.7f, 12.0f, 17.0f, false); // Hữu Vu
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2992.5f, 160.0f, 2.7f, 12.0f, 17.0f, false); // Tả Vu
-    MapProp_AddSolidCollider(&s_lamKinhSolids, 2970.0f, 112.0f, 19.0f, 23.0f, 23.0f, false);// Chính Điện chữ Công
+    MapProp_AddSolidCollider(&s_lamKinhSolids, 2970.0f, 112.0f, 22.0f, 26.0f, 23.0f, false);// Chính Điện chữ Công
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2862.0f, 153.5f, 5.6f, 5.6f, 19.0f, false);  // Vĩnh Lăng tumulus
     MapProp_AddSolidCollider(&s_lamKinhSolids, 2875.5f, 169.5f, 3.8f, 3.8f, 21.0f, false);  // Nhà Bia Vĩnh Lăng
     MapProp_AddSolidCollider(&s_lamKinhSolids, 3046.5f, 268.4f, 3.0f, 2.0f, 14.5f, false);  // Bãi gỗ phường thợ
@@ -361,6 +457,8 @@ static void LamKinhCitadel_UnloadZone(void *user)
     MapProp_UnloadLandmarkTree(&s_lamKinhGardenBanyan);
     if (s_lamKinhRiverModel.meshCount > 0) UnloadModel(s_lamKinhRiverModel);
     s_lamKinhRiverModel = (Model){0};
+    if (s_woodCreek.meshCount) UnloadModel(s_woodCreek);
+    s_woodCreek = (Model){0};
     MapProp_UnloadWaterSurface(&s_lamKinhWestLakeSurf);
     MapProp_UnloadWaterSurface(&s_lamKinhWellSurf);
     MapProp_UnloadRockSystem(&s_lamKinhRocks);
@@ -411,10 +509,13 @@ static void LamKinhCitadel_DrawOpaqueZone(Vector3 eye, const MapSurfaceLightingS
 
     MapProp_DrawRockSystem(&s_lamKinhRocks, false);
 
-    if (s_lamKinhRiverModel.meshCount > 0 && MapProp_IsBoxVisible(s_lamKinhRiverBounds)) {
+    const bool riverVisible = s_lamKinhRiverModel.meshCount > 0 && MapProp_IsBoxVisible(s_lamKinhRiverBounds);
+    const bool creekVisible = s_woodCreek.meshCount > 0 && MapProp_IsBoxVisible(s_woodCreekBounds);
+    if (riverVisible || creekVisible) {
         BeginVillageReceiver(s_villageWater, false);
         UploadRibbonWaterUniforms(eye);
-        DrawVillageMesh(s_lamKinhRiverModel, PhaseColor(WHITE), s_villageWater.shader);
+        if (creekVisible) DrawVillageMesh(s_woodCreek, PhaseColor(WHITE), s_villageWater.shader);
+        if (riverVisible) DrawVillageMesh(s_lamKinhRiverModel, PhaseColor(WHITE), s_villageWater.shader);
         if (s_villageWater.shader.id) EndShaderMode();
     }
     if (s_lamKinhWestLakeSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWestLakeSurf, s_time);
@@ -460,19 +561,17 @@ static bool LamKinhCitadel_GetWaterInfoZone(float x, float z, float *outSurfaceY
 {
     (void)user;
     if (!s_region.heights) return false;
-    if (x >= 2860.0f && x <= 3080.0f && z >= 205.0f && z <= 245.0f) {
-        if (fabsf(z - LamKinhSongNgocCenterZ(x)) <= 13.5f) {
-            if (outSurfaceY) *outSurfaceY = LAM_KINH_RIVER_Y;
-            if (outWaterDepth) *outWaterDepth = fmaxf(0.15f, LAM_KINH_RIVER_Y - BlendedHeight(x, z));
-            return true;
-        }
-    }
-    if (x >= 2850.0f && x <= 2902.0f && z >= 204.0f && z <= 244.0f) {
-        if (outSurfaceY) *outSurfaceY = LAM_KINH_RIVER_Y;
-        if (outWaterDepth) *outWaterDepth = fmaxf(0.15f, LAM_KINH_RIVER_Y - BlendedHeight(x, z));
-        return true;
-    }
-    return false;
+    const bool river = x >= 2902.0f && x <= 3084.0f && fabsf(z - LamKinhSongNgocCenterZ(x)) <= 14.5f;
+    const bool lake = x >= 2850.0f && x <= 2902.0f && z >= 204.0f && z <= 244.0f;
+    const bool creek = fabsf((x - 2835) - (z - 250)) <= 14.0f * 1.41421356f &&
+                       fabsf((x - 2835) + (z - 250)) <= 5.5f * 1.41421356f;
+    if (!river && !lake && !creek) return false;
+    const float surface = creek ? kCreekY : LAM_KINH_RIVER_Y;
+    const float depth = surface - LamKinhTerrainHeightCb(x, z, NULL);
+    if (depth <= 0.0f) return false;
+    if (outSurfaceY) *outSurfaceY = surface;
+    if (outWaterDepth) *outWaterDepth = depth;
+    return true;
 }
 
 static void DrawLamKinhProxySilhouette(void *user)

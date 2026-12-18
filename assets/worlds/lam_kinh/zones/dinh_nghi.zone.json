@@ -1,0 +1,33 @@
+{
+  "id": "dinh_nghi",
+  "minX": 1260,
+  "minZ": 60,
+  "maxX": 1380,
+  "maxZ": 180,
+  "loadRadius": 340,
+  "unloadRadius": 440,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_DINH_NGHI", "x": 1320, "z": 127}
+  ],
+  "height_stamps": [
+    {"id": "yard", "kind": "rect", "x0": 1298, "x1": 1342, "z0": 109, "z1": 151, "feather": 8, "targetY": 0.12}
+  ],
+  "props": [
+    {"id": "court", "kind": "paving", "x": 1320, "z": 131, "w": 16, "d": 12, "seed": 908},
+    {"id": "shelter", "kind": "pavilion", "x": 1320, "z": 133, "w": 3.6, "d": 3.2, "yaw": 180, "flag": true},
+    {"id": "west_light", "kind": "stone_lantern", "x": 1316, "z": 126},
+    {"id": "east_light", "kind": "stone_lantern", "x": 1324, "z": 126},
+    {"id": "jar", "kind": "water_jar", "x": 1325, "z": 132, "w": 0.5},
+    {"id": "back", "kind": "bamboo_fence", "x": 1310, "z": 139, "x2": 1330, "z2": 139, "h": 1.0}
+  ],
+  "colliders": [
+    {"id": "base_solid", "x": 1320, "z": 133, "rx": 3.87, "rz": 3.87, "top": 0.39, "round": false},
+    {"id": "back_solid", "x": 1320, "z": 139, "rx": 10, "rz": 0.1, "top": 1.12, "round": false},
+    {"id": "post0_solid", "x": 1317.2, "z": 130.2, "rx": 0.16, "rz": 0.16, "top": 3.32, "round": true},
+    {"id": "post1_solid", "x": 1322.8, "z": 130.2, "rx": 0.16, "rz": 0.16, "top": 3.32, "round": true},
+    {"id": "post2_solid", "x": 1317.2, "z": 135.8, "rx": 0.16, "rz": 0.16, "top": 3.32, "round": true},
+    {"id": "post3_solid", "x": 1322.8, "z": 135.8, "rx": 0.16, "rz": 0.16, "top": 3.32, "round": true}
+  ]
+}

@@ -7,8 +7,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 def function(source, name):
-    start = source.index(name+'(')
-    start = source.rfind('\n', 0, start)+1
+    start = re.search(r'^[\w ]+ ' + name + r'\([^;{}]*\)\s*\{', source, re.M).start()
     opening = source.index('{', start)
     depth = 1
     end = opening+1
@@ -17,22 +16,29 @@ def function(source, name):
         end += 1
     return source[start:end]
 
-glsl = function((ROOT/'maps/toolkit/shaders/nature_parametric.glsl').read_text(),
-                'NatureTuftUsesCurrentLod')
+shader = (ROOT/'maps/toolkit/shaders/nature_parametric.glsl').read_text()
+glsl = '\n'.join(function(shader, name) for name in
+                 ('NatureHybridDist', 'NatureLodWeight', 'NatureTuftUsesCurrentLod'))
 # Adapt only GLSL vector I/O and language syntax; hash, thresholds and selection
 # remain copied directly from the production shader.
-glsl = re.sub(r'vec3 root = texelFetch\(u_bladeParameters,.*?\)\.xyz;',
+glsl = re.sub(r'int columns = NatureBladeColumns\(\);.*?vec3 root = s_cachedClumpTexel.xyz;',
               'Vector3 root = FetchRoot(blade);', glsl, flags=re.S)
-glsl = re.sub(r'vec3 worldRoot = root \+ u_worldOffset;',
+glsl = glsl.replace('worldRoot - camPos', '(Vector3){worldRoot.x-camPos.x,worldRoot.y-camPos.y,worldRoot.z-camPos.z}')
+glsl = glsl.replace('vec3(', 'MakeVector(').replace('vec3 ', 'Vector3 ')
+glsl = glsl.replace('dot(hd, hd)', 'hd.x*hd.x + hd.y*hd.y + hd.z*hd.z')
+glsl = re.sub(r'\b(sqrt|sin|cos|max)\(', lambda m: ('fmax' if m[1]=='max' else m[1])+'f(', glsl)
+glsl = re.sub(r'\b\d+(?:\.\d+|e-\d+)\b', r'\g<0>f', glsl)
+glsl = re.sub(r'Vector3 worldRoot = root \+ u_worldOffset;',
               'Vector3 worldRoot = TransformRoot(root);', glsl, flags=re.S)
 glsl = re.sub(r'\buint\b', 'uint32_t', glsl)
 glsl = re.sub(r'\bfloat\(', '(float)(', glsl)
 compact_source = (ROOT/'maps/toolkit/map_props_meadow_parametric.inl').read_text()
 view_type = re.search(r'typedef struct\s*\{[^}]*\} NatureMeadowView;', compact_source).group()
 view_function = function(compact_source, 'NatureParametric_View')
-cpu_selection = '\n'.join(function(compact_source,name) for name in ('NatureParametric_Rank','NatureParametric_Smoothstep','NatureParametric_SelectLod'))
-culling = function((ROOT/'maps/toolkit/map_props_meadow_parametric.inl').read_text(),
-                   'NatureParametric_LodIntersectsSphere')
+props = (ROOT/'maps/toolkit/map_props.c').read_text()
+cpu_selection = '\n'.join(function(props,name) for name in ('Nature_HashU32','Nature_Hash01'))
+cpu_selection += '\n' + '\n'.join(function(compact_source,name) for name in ('NatureParametric_Rank','NatureParametric_Smoothstep','NatureParametric_SelectLod'))
+culling = function(compact_source, 'NatureParametric_LodIntersectsSphere')
 STUBS = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -54,6 +60,10 @@ static int GfxQuality_Get(void) {return quality;}
 #define NATURE_LOD_NEAR_BLEND_HALF_WIDTH 2.0f
 #define NATURE_LOD_FAR_BLEND_HALF_WIDTH 5.0f
 static Vector4 u_tuftLodBands;
+static Vector4 u_tuftFadeRange;
+static int s_cachedTuftId;
+static float s_cachedDistToCam;
+static bool s_hasCachedClumpTexel;
 static int u_compactTuftSubmission;
 static int u_tuftLodLevel,u_bladeOffset,gl_InstanceID,u_bladesPerTuft,expectedBlade,addressBias;
 static Vector3 u_tuftLodCamera,rootInput,worldOffset;
@@ -61,11 +71,17 @@ static int NatureBladeId(int localBlade) {return u_bladeOffset+gl_InstanceID*u_b
 static Vector3 FetchRoot(int blade) {assert(blade==expectedBlade);return rootInput;}
 static Vector3 TransformRoot(Vector3 r) {return (Vector3){r.x+worldOffset.x,r.y+worldOffset.y,r.z+worldOffset.z};}
 static uint32_t floatBitsToUint(float f) {uint32_t u;memcpy(&u,&f,sizeof(u));return u;}
-static float distance(Vector3 a,Vector3 b) {float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return sqrtf(x*x+y*y+z*z);}
-static float Vector3Distance(Vector3 a,Vector3 b) {return distance(a,b);}
+static Vector3 MakeVector(float x,float y,float z) {return (Vector3){x,y,z};}
+static float fract(float x) {return x-floorf(x);}
 static float smoothstep(float a,float b,float x) {float t=fmaxf(0,fminf(1,(x-a)/(b-a)));return t*t*(3-2*t);}
 '''
 TEST = r'''
+/* Mirror the world-space scale used by the CPU tuft cache independently
+   of the translated vertex shader. */
+static float MacroScale(Vector3 r) {
+    float noise=sinf(r.x*.085f+r.z*.062f)*.55f+cosf(r.z*.125f-r.x*.071f+1.4f)*.45f;
+    return 1.0f+noise*.14f;
+}
 static int Selected(void) {
     int count=0,result=-1;
     for(int lod=0;lod<3;lod++) {
@@ -76,11 +92,19 @@ static int Selected(void) {
         if(NatureTuftUsesCurrentLod()) {count++;result=lod;}
     }
     assert(count==1);
-    assert(result==NatureParametric_SelectLod(TransformRoot(rootInput),NatureParametric_Rank(rootInput),u_tuftLodCamera,u_tuftLodBands));
+    /* The reference selector takes Euclidean distance. Feed it the effective
+       LOD distance after the shader's vertical compression and macro noise. */
+    Vector3 r=TransformRoot(rootInput);
+    float dx=r.x-u_tuftLodCamera.x,dy=(r.y-u_tuftLodCamera.y)*.35f,dz=r.z-u_tuftLodCamera.z;
+    float d=sqrtf(dx*dx+dy*dy+dz*dz)*MacroScale(r);
+    if(u_tuftLodBands.y>0) assert(fabsf(s_cachedDistToCam-d)<.0001f);
+    assert(result==NatureParametric_SelectLod((Vector3){d,0,0},NatureParametric_Rank(rootInput),(Vector3){0},u_tuftLodBands));
     return result;
 }
 static void SetDistance(float d) {
-    Vector3 r=TransformRoot(rootInput);u_tuftLodCamera=(Vector3){r.x+d,r.y,r.z};
+    Vector3 r=TransformRoot(rootInput);
+    u_tuftLodCamera=(Vector3){r.x+d/MacroScale(r),r.y,r.z};
+    assert(fabsf(NatureHybridDist(r,u_tuftLodCamera)-d)<0.0001f);
 }
 static void CheckSphere(int selected,float rootDistance,float radius,float offset) {
     /* A root within a chunk sphere may lie anywhere between its nearest and
@@ -99,20 +123,21 @@ static void CheckView(void) {
         NatureMeadowView baseline=NatureParametric_View(&meadow);
         camera.position.z=30;
         NatureMeadowView orbit=NatureParametric_View(&meadow);
-        Close(orbit.lodDistance,baseline.lodDistance);
-        Close(orbit.bands.x,baseline.bands.x);Close(orbit.bands.y,baseline.bands.y);
+        const float shift=20*.95f, focal=30*.95f;
+        Close(orbit.lodDistance,baseline.lodDistance+shift);
+        Close(orbit.bands.x,baseline.bands.x+shift);Close(orbit.bands.y,baseline.bands.y+shift);
         Close(orbit.bands.z,baseline.bands.z);Close(orbit.bands.w,baseline.bands.w);
         Close(orbit.zoomFactor,baseline.zoomFactor);
-        Close(orbit.drawDistance-baseline.drawDistance,20);
+        Close(orbit.drawDistance-baseline.drawDistance,shift);
         // Narrower FOV retains more geometric detail and visible range.
         camera.fovy=30;
         NatureMeadowView zoom=NatureParametric_View(&meadow);
         assert(zoom.zoomFactor>orbit.zoomFactor);
         assert(zoom.bands.x>orbit.bands.x && zoom.bands.y>orbit.bands.y);
         assert(zoom.drawDistance>orbit.drawDistance);
-        Close(zoom.bands.x/orbit.bands.x,zoom.zoomFactor/orbit.zoomFactor);
-        Close(zoom.bands.y/orbit.bands.y,zoom.zoomFactor/orbit.zoomFactor);
-        Close((zoom.drawDistance-30)/(orbit.drawDistance-30),zoom.zoomFactor/orbit.zoomFactor);
+        Close((zoom.bands.x-focal)/(orbit.bands.x-focal),sqrtf(zoom.zoomFactor/orbit.zoomFactor));
+        Close((zoom.bands.y-focal)/(orbit.bands.y-focal),sqrtf(zoom.zoomFactor/orbit.zoomFactor));
+        Close((zoom.drawDistance-focal)/(orbit.drawDistance-focal),1.2f);
         // Extreme zoom remains bounded; broad FOV retains a conservative floor.
         camera.fovy=1;NatureMeadowView narrow=NatureParametric_View(&meadow);
         camera.fovy=120;NatureMeadowView wide=NatureParametric_View(&meadow);
@@ -120,11 +145,14 @@ static void CheckView(void) {
         assert(wide.zoomFactor>=.8f && wide.zoomFactor<=orbit.zoomFactor);
         assert(wide.drawDistance>30 && narrow.drawDistance>=zoom.drawDistance);
         meadow.drawDistance=0;meadow.midLodDistance=0;
+        NatureMeadowView automatic=NatureParametric_View(&meadow);
+        Close(automatic.bands.x-focal,(automatic.bands.y-focal)*.48f);
+        meadow.lodDistance=0;
         NatureMeadowView disabled=NatureParametric_View(&meadow);
         assert(disabled.drawDistance==0 && disabled.bands.x==0);
-        meadow.drawDistance=60;meadow.midLodDistance=9;
+        meadow.drawDistance=60;meadow.midLodDistance=9;meadow.lodDistance=23;
     }
-    printf("meadow view: orbit-independent geometry LOD, visibility orbit compensation, FOV scaling and bounded zoom passed\n");
+    printf("meadow view: focal offset, automatic mid band, FOV scaling and bounded zoom passed\n");
 }
 int main(void) {
     CheckView();
@@ -152,11 +180,12 @@ int main(void) {
         SetDistance(9);int base=Selected();nearCounts[base]++;
         for(int frame=0;frame<4;frame++) {addressBias=frame*127;assert(Selected()==base);}
         addressBias=0;
-        /* Translating camera and geometry changes matrices but must not
-           change immutable authoring-space rank or the relative distance. */
+        /* A world offset changes macro noise. Hold effective LOD distance
+           fixed to isolate the immutable authoring-space rank. */
         worldOffset=(Vector3){100,-3,200};SetDistance(9);assert(Selected()==base);
         worldOffset=(Vector3){0};SetDistance(9.00001f);tinyChanges+=(Selected()!=base);
         SetDistance(23);farCounts[Selected()]++;
+        u_tuftLodCamera.y+=12;Selected();
     }
     assert(nearCounts[2]==0 && nearCounts[0]>3500 && nearCounts[1]>3500);
     assert(farCounts[0]==0 && farCounts[1]>3500 && farCounts[2]>3500);

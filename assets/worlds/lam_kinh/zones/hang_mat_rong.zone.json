@@ -12,7 +12,7 @@
   "hasPatch": true,
   "anchors": [
     { "id": "BAI_DAU_DRAGON_EYE_STREAM", "x": -48.0, "z": -92.0 },
-    { "id": "BAI_DAU_DRAGON_EYE_HOLLOWS", "x": -20.0, "z": -195.0 },
+    { "id": "BAI_DAU_DRAGON_EYE_HOLLOWS", "x": -23.5, "z": -195.0 },
     { "id": "BAI_DAU_DRAGON_EYE_SHRINE", "x": -20.0, "z": -222.0 },
     { "id": "BAI_DAU_DRAGON_EYE_CAVERN", "x": -20.0, "z": -184.0 }
   ],

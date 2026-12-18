@@ -43,15 +43,17 @@ static float MatRong_ShapeHeight(float x, float z, float demY, void *user)
 
     // East hollow (hốc phía đông: clear green water) at (-6, -195)
     const float de = hypotf(x + 6.0f, z + 195.0f);
-    y = Lerp(y, 40.60f, 1.0f - Smooth(3.5f, 10.5f, de));
+    // The basin rises above the water before the edge of the pond mesh.
+    const float rimY = Lerp(40.6f, 43.6f, Smooth(2.4f, 5.2f, de));
+    y = Lerp(y, rimY, 1.0f - Smooth(6.5f, 10.5f, de));
 
     // West hollow (hốc phía tây: half-dry with upside-down tree) at (-34, -195)
     const float dw = hypotf(x + 34.0f, z + 195.0f);
     y = Lerp(y, 40.30f, 1.0f - Smooth(3.5f, 10.5f, dw));
 
     // Walkable flat cavern floor at Hang Mắt Rồng (-20, -184..-170)
-    const float caveAlong = Smooth(-188.0f, -184.0f, z) * (1.0f - Smooth(-172.0f, -168.0f, z));
-    const float cavePerp  = 1.0f - Smooth(3.4f, 7.5f, fabsf(x + 20.0f));
+    const float caveAlong = Smooth(-193.0f, -187.5f, z) * (1.0f - Smooth(-170.0f, -160.0f, z));
+    const float cavePerp  = 1.0f - Smooth(5.0f, 10.0f, fabsf(x + 20.0f));
     y = Lerp(y, 42.40f, caveAlong * cavePerp);
 
     // Am Đá flat shelter pad behind the hollows at (-20, -222)
@@ -121,7 +123,7 @@ static void DrawMatRongCaveVault(void)
             inRing[i][j] = (Vector3){cx + cosf(theta) * inRx, floorY - 0.5f + sinf(theta) * inRy, z};
 
             const float outRx = (7.2f + nOut) * (0.88f + 0.12f * sinf(u * PI));
-            const float outRy = (9.2f + nOut) * (0.86f + 0.14f * sinf(u * PI));
+            const float outRy = fmaxf(inRy + 2.3f, (9.2f + nOut) * (0.86f + 0.14f * sinf(u * PI)));
             outRing[i][j] = (Vector3){cx + cosf(theta) * outRx, floorY - 1.8f + sinf(theta) * outRy, z};
         }
     }
@@ -136,14 +138,14 @@ static void DrawMatRongCaveVault(void)
             const float v1 = (float)(j + 1) / (float)arcSegs;
 
             const Vector3 ia = inRing[i][j], ib = inRing[i + 1][j], ic = inRing[i + 1][j + 1], id = inRing[i][j + 1];
-            const Vector3 nIn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(id, ia), Vector3Subtract(ib, ia)));
+            const Vector3 nIn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(ib, ia), Vector3Subtract(id, ia)));
             const Color cIn0 = VillageKit_FaceTint(ColorTint((Color){(unsigned char)(144 * shade0), (unsigned char)(146 * shade0), (unsigned char)(136 * shade0), 255}, tint), nIn);
             const Color cIn1 = VillageKit_FaceTint(ColorTint((Color){(unsigned char)(144 * shade1), (unsigned char)(146 * shade1), (unsigned char)(136 * shade1), 255}, tint), nIn);
             VillageBake_EmitQuad(stoneTex, false,
                                  ia, (Vector2){u0 * 5.0f, v0 * 4.0f}, cIn0,
-                                 id, (Vector2){u0 * 5.0f, v1 * 4.0f}, cIn0,
+                                 ib, (Vector2){u1 * 5.0f, v0 * 4.0f}, cIn1,
                                  ic, (Vector2){u1 * 5.0f, v1 * 4.0f}, cIn1,
-                                 ib, (Vector2){u1 * 5.0f, v0 * 4.0f}, cIn1);
+                                 id, (Vector2){u0 * 5.0f, v1 * 4.0f}, cIn0);
 
             const Vector3 oa = outRing[i][j], ob = outRing[i + 1][j], oc = outRing[i + 1][j + 1], od = outRing[i][j + 1];
             const Vector3 nOut = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(od, oa), Vector3Subtract(ob, oa)));
@@ -165,7 +167,7 @@ static void DrawMatRongCaveVault(void)
         for (int j = 0; j < arcSegs; ++j) {
             const Vector3 a = inRing[idx][j], b = inRing[idx][j + 1];
             const Vector3 c = outRing[idx][j + 1], d = outRing[idx][j];
-            if (end == 0) {
+            if (end == 1) {
                 VillageBake_EmitQuad(stoneTex, false, a, (Vector2){0,0}, cRim, d, (Vector2){0,1}, cRim, c, (Vector2){1,1}, cRim, b, (Vector2){1,0}, cRim);
             } else {
                 VillageBake_EmitQuad(stoneTex, false, a, (Vector2){0,0}, cRim, b, (Vector2){1,0}, cRim, c, (Vector2){1,1}, cRim, d, (Vector2){0,1}, cRim);
@@ -177,12 +179,13 @@ static void DrawMatRongCaveVault(void)
     const Color stalCol = ColorTint((Color){154, 150, 134, 255}, tint);
     for (int k = 0; k < 14; ++k) {
         const uint32_t s = 9101u + (uint32_t)k * 37u;
-        const float z = Lerp(zStart + 1.5f, zEnd - 1.5f, UnitHash(s));
-        const float rx = Lerp(-2.2f, 2.2f, UnitHash(s + 11u));
+        // Embed each root in a real vault facet so it follows the irregular dome.
+        const int row = 1 + (int)(s % (lenSegs - 2));
+        const int col = 3 + (int)((s / 7u) % 4u);
+        const Vector3 root = Vector3Lerp(inRing[row][col], inRing[row + 1][col + 1], 0.5f);
         const float len = 0.8f + 1.5f * UnitHash(s + 23u);
-        const float ceilY = floorY + 6.0f * sqrtf(fmaxf(0.18f, 1.0f - (rx / 3.6f) * (rx / 3.6f)));
-        VillageBake_EmitCylinderEx((Vector3){cx + rx, ceilY + 0.15f, z},
-                                   (Vector3){cx + rx, ceilY - len, z},
+        VillageBake_EmitCylinderEx((Vector3){root.x, root.y + 0.28f, root.z},
+                                   (Vector3){root.x, root.y - len, root.z},
                                    0.18f + 0.16f * UnitHash(s + 31u), 0.03f, 6, stalCol);
     }
     VillageKit_DrawAncientPaving((Vector3){cx, floorY + 0.04f, 0.5f * (zStart + zEnd)}, 0.0f, 5.2f, 15.0f, VK_PAVING_DINH_FLAGSTONE, 921u);
@@ -211,7 +214,6 @@ static void DrawMatRongTrailMarker(void)
     VillageBake_EmitSphereEx((Vector3){rock.x, rock.y + 1.0f, rock.z}, 1.75f, 7, 8, PhaseColor(kStone));
     VillageBake_EmitSphereEx((Vector3){rock.x + 1.15f, rock.y + 0.75f, rock.z + 0.45f}, 0.92f, 6, 7, PhaseColor((Color){96, 100, 88, 255}));
     VillageKit_DrawStoneLantern((Vector3){rock.x - 2.0f, rock.y, rock.z + 1.2f});
-    MapZoneData_DrawProps(&s_matRongPatchData, LamKinhGroundHeightCb, NULL);
 }
 
 static void DrawMatRongGroupCb(void *idxPtr);
@@ -221,6 +223,7 @@ static const VillageSceneGroup kMatRongGroups[] = {
     {{{-29, 38, -187}, {-11, 56, -169}}, DrawMatRongGroupCb, NULL, (void *)(intptr_t)1, {0,0,0,0}},
     {{{-26, 40, -230}, {-14, 52, -215}}, DrawMatRongGroupCb, NULL, (void *)(intptr_t)2, {0,0,0,0}},
     {{{-45, 22, -152}, {-35, 34, -138}}, DrawMatRongGroupCb, NULL, (void *)(intptr_t)3, {0,0,0,0}},
+    {{{-120,-8,-300},{90,128,-120}}, DrawZonePropsCb, NULL, &s_matRongPatchData, {0,0,0,0}},
 };
 
 enum { MAT_RONG_GROUP_COUNT = (int)(sizeof(kMatRongGroups) / sizeof(kMatRongGroups[0])) };
@@ -244,6 +247,7 @@ static void MatRong_CreateRocks(void)
         const float x = Lerp(-98.0f, 65.0f, UnitHash(s));
         const float z = Lerp(-272.0f, -126.0f, UnitHash(s + 11u));
         // Keep cave floor, Am Đá, East Hollow pool, and approach trail clear
+        if (fabsf(x + 23.5f) < 4.0f && z > -220.0f && z < -183.0f) continue;
         if (fabsf(x + 20.0f) < 7.5f && z > -190.0f && z < -166.0f) continue;
         if (hypotf(x + 20.0f, z + 222.0f) < 7.5f) continue;
         if (hypotf(x + 6.0f, z + 195.0f) < 8.0f) continue;
@@ -263,6 +267,7 @@ static void MatRong_CreateRocks(void)
 static bool MatRong_IsFoliageExcluded(float x, float z, void *user)
 {
     (void)user;
+    if (fabsf(x + 23.5f) < 1.5f && z > -219.0f && z < -185.0f) return true;
     if (fabsf(x + 20.0f) < 6.0f && z > -188.0f && z < -168.0f) return true; // Cave interior
     if (hypotf(x + 6.0f, z + 195.0f) < 6.4f) return true;                   // East Hollow pool
     if (hypotf(x + 20.0f, z + 222.0f) < 4.5f) return true;                  // Am Đá shelter
@@ -276,7 +281,7 @@ static bool MatRong_LoadZone(void *user)
 {
     (void)user;
     if (s_matRongLoaded) return true;
-    VillageScene_Init(&s_matRongScene, kMatRongGroups, MAT_RONG_GROUP_COUNT);
+    VillageScene_Init(&s_matRongScene, kMatRongGroups, MAT_RONG_GROUP_COUNT - (s_matRongPatchData.propCount == 0));
     s_matRongScene.coldBakeBudget = 2;
     if (s_region.heights) {
         MapProp_BuildRegionPatchMesh(&s_matRongPatch, false, 30.0f, CreatePatchGroundMeshCb, &s_matRongPatch);
@@ -293,7 +298,10 @@ static bool MatRong_LoadZone(void *user)
     MapProp_AddSolidCollider(&s_matRongSolids, -34.0f, -195.0f, 0.55f, 0.55f, 45.0f, true);
     MapProp_AddSolidCollider(&s_matRongSolids, -25.2f, -178.0f, 1.8f, 7.5f, 50.0f, false); // Cave west flank
     MapProp_AddSolidCollider(&s_matRongSolids, -14.8f, -178.0f, 1.8f, 7.5f, 50.0f, false); // Cave east flank
-    MapProp_AddSolidCollider(&s_matRongSolids, -20.0f, -222.0f, 3.0f, 2.2f, 47.0f, false);
+    // The three walls surround an open shelter. The quest marker is inside it.
+    MapProp_AddSolidCollider(&s_matRongSolids, -20, -224.2f, 2.7f, 0.7f, 46.1f, false);
+    MapProp_AddSolidCollider(&s_matRongSolids, -22.4f, -222, 0.45f, 1.9f, 46.0f, false);
+    MapProp_AddSolidCollider(&s_matRongSolids, -17.6f, -222, 0.45f, 1.9f, 46.0f, false);
     MapProp_AddSolidCollider(&s_matRongSolids, -40.0f, -145.0f, 1.8f, 1.8f, Grounded(-40.0f, -145.0f).y + 2.4f, true);
     MapZoneData_AddColliders(&s_matRongPatchData, &s_matRongSolids);
     s_matRongLoaded = true;
@@ -374,9 +382,11 @@ static bool MatRong_GetWaterInfoZone(float x, float z, float *outSurfaceY, float
     (void)user;
     if (!s_region.heights) return false;
     const float d = hypotf(x + 6.0f, z + 195.0f);
-    if (d <= 5.5f) {
+    if (d <= 5.8f) {
+        const float depth = MAT_RONG_EAST_WATER_Y - LamKinhTerrainHeightCb(x, z, NULL);
+        if (depth <= 0.0f) return false;
         if (outSurfaceY) *outSurfaceY = MAT_RONG_EAST_WATER_Y;
-        if (outWaterDepth) *outWaterDepth = fmaxf(0.15f, MAT_RONG_EAST_WATER_Y - BlendedHeight(x, z));
+        if (outWaterDepth) *outWaterDepth = depth;
         return true;
     }
     return false;

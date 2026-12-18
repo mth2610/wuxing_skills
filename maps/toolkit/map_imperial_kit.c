@@ -228,15 +228,21 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
                         (Vector2){u1 * tileU, v1 * tileV}, (Vector2){u0 * tileU, v1 * tileV},
                         n, kImpTile);
 
-                // Underside timber eaves soffit on bottom two rows
-                if (!s_impCtx.shadowPass && row < 2) {
+                // Open halls expose the full soffit when viewed from below.
+                if (!s_impCtx.shadowPass) {
                     const Vector3 ua = {wa.x, wa.y - 0.14f, wa.z};
                     const Vector3 ub = {wb.x, wb.y - 0.14f, wb.z};
                     const Vector3 uc = {wc.x, wc.y - 0.14f, wc.z};
                     const Vector3 ud = {wd.x, wd.y - 0.14f, wd.z};
                     ImpQuad(woodTex, ud, uc, ub, ua,
                             (Vector2){0,0}, (Vector2){1,0}, (Vector2){1,1}, (Vector2){0,1},
-                            (Vector3){0,-1,0}, kImpLimWoodLight);
+                            Vector3Negate(n), kImpLimWoodLight);
+                    if (row == 0) {
+                        const Vector3 edgeN = Vector3Normalize(Vector3CrossProduct(
+                            Vector3Subtract(ub, ua), Vector3Subtract(wa, ua)));
+                        ImpQuad(woodTex, ua, ub, wb, wa, (Vector2){0,0}, (Vector2){1,0},
+                                (Vector2){1,0.12f}, (Vector2){0,0.12f}, edgeN, kImpVermilion);
+                    }
                 }
             }
         }
@@ -612,11 +618,13 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
     const float cosY = cosf(rad), sinY = sinf(rad);
     const float halfL = length * 0.5f;
     const float halfW = width * 0.5f;
-    const float baseY = waterY + 1.10f - center.y;
+    const MapBridge deck = MapBridge_Arched(center, yawDeg, length, width, archHeight, waterY);
+    const float baseY = deck.start.y - center.y;
+    VillageKit_DrawBridgeDeck(&deck, kImpLimWoodLight);
 
     // Stone abutments at both riverbanks
-    ImpBox(center, cosY, sinY, 0.0f, waterY - 1.4f - center.y, -halfL - 1.4f, width + 1.6f, 2.75f, 3.2f, VK_TEX_STONE, kImpBlueStone);
-    ImpBox(center, cosY, sinY, 0.0f, waterY - 1.4f - center.y,  halfL + 1.4f, width + 1.6f, 2.75f, 3.2f, VK_TEX_STONE, kImpBlueStone);
+    ImpBox(center, cosY, sinY, 0.0f, waterY - 1.65f - center.y, -halfL - 1.4f, width + 1.6f, 2.75f, 3.2f, VK_TEX_STONE, kImpBlueStone);
+    ImpBox(center, cosY, sinY, 0.0f, waterY - 1.65f - center.y,  halfL + 1.4f, width + 1.6f, 2.75f, 3.2f, VK_TEX_STONE, kImpBlueStone);
 
     // 3 pairs of stone river piers standing in Sông Ngọc
     for (int p = -1; p <= 1; ++p) {
@@ -629,22 +637,17 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
     }
 
     // Segmented parabolic arched deck, red railings (lan can con tiện), columns & curved tiled roof
-    const int segs = 8;
-    const float segLen = length / (float)segs;
+    const int segs = MAP_BRIDGE_SPANS;
     const float roofClear = 2.75f;
     for (int i = 0; i < segs; ++i) {
         const float t0 = (float)i / (float)segs;
         const float t1 = (float)(i + 1) / (float)segs;
-        const float tm = 0.5f * (t0 + t1);
         const float z0 = -halfL + t0 * length;
         const float z1 = -halfL + t1 * length;
-        const float zm = 0.5f * (z0 + z1);
-        const float y0 = baseY + archHeight * 4.0f * t0 * (1.0f - t0);
-        const float y1 = baseY + archHeight * 4.0f * t1 * (1.0f - t1);
-        const float ym = baseY + archHeight * 4.0f * tm * (1.0f - tm);
+        const float y0 = MapBridge_Height(&deck, i) - center.y;
+        const float y1 = MapBridge_Height(&deck, i + 1) - center.y;
 
-        // Timber deck plank & arched side stringers
-        ImpBox(center, cosY, sinY, 0.0f, ym - 0.16f, zm, width, 0.22f, segLen + 0.15f, VK_TEX_PLANK, kImpLimWoodLight);
+        // Arched side stringers
         ImpPost(center, cosY, sinY, (Vector3){-halfW, y0 - 0.25f, z0}, (Vector3){-halfW, y1 - 0.25f, z1}, 0.14f, 0.14f, kImpLimWood);
         ImpPost(center, cosY, sinY, (Vector3){ halfW, y0 - 0.25f, z0}, (Vector3){ halfW, y1 - 0.25f, z1}, 0.14f, 0.14f, kImpLimWood);
 
@@ -676,12 +679,19 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
         for (int side = -1; side <= 1; side += 2) {
             const Vector3 e0 = ImpLocalToWorld(center, cosY, sinY, (Vector3){(float)side * eaveX, y0 + roofClear - 0.10f, z0});
             const Vector3 e1 = ImpLocalToWorld(center, cosY, sinY, (Vector3){(float)side * eaveX, y1 + roofClear - 0.10f, z1});
-            const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(e1, e0), Vector3Subtract(r0, e0)));
+            const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(r0, e0), Vector3Subtract(e1, e0)));
             const Vector3 nf = (side > 0) ? n : Vector3Negate(n);
             if (side > 0)
                 ImpQuad(tileTex, e0, r0, r1, e1, (Vector2){0,0}, (Vector2){0,1.8f}, (Vector2){1.5f,1.8f}, (Vector2){1.5f,0}, nf, kImpTile);
             else
                 ImpQuad(tileTex, r0, e0, e1, r1, (Vector2){0,1.8f}, (Vector2){0,0}, (Vector2){1.5f,0}, (Vector2){1.5f,1.8f}, nf, kImpTile);
+            if (!s_impCtx.shadowPass) {
+                const Texture2D timber = VillageKit_GetTexture(VK_TEX_PLANK);
+                const Vector3 a = side > 0 ? r0 : e0, b = side > 0 ? e0 : r0;
+                const Vector3 c = side > 0 ? e1 : r1, d = side > 0 ? r1 : e1;
+                ImpQuad(timber, a, b, c, d, (Vector2){0,0}, (Vector2){1,0},
+                        (Vector2){1,1}, (Vector2){0,1}, Vector3Negate(nf), kImpLimWood);
+            }
         }
         ImpPost(center, cosY, sinY, (Vector3){0.0f, y0 + roofClear + ridgeH, z0},
                 (Vector3){0.0f, y1 + roofClear + ridgeH, z1}, 0.11f, 0.11f, kImpRidge);
@@ -881,8 +891,8 @@ void ImperialKit_DrawChinhDienLamKinh(Vector3 origin, float yawDeg, bool withRep
         ImpPost(origin, cosY, sinY, (Vector3){20.8f, 3.2f, 11.5f}, (Vector3){20.8f, 3.2f, 23.4f}, 0.055f, 0.055f, bamboo);
         ImpPost(origin, cosY, sinY, (Vector3){22.2f, 3.2f, 11.5f}, (Vector3){22.2f, 3.2f, 23.4f}, 0.055f, 0.055f, bamboo);
         for (int b = 0; b < 3; ++b) {
-            ImpPost(origin, cosY, sinY, (Vector3){15.5f + (float)b * 0.56f, 0.24f, 29.0f},
-                    (Vector3){15.5f + (float)b * 0.56f, 0.24f, 34.5f}, 0.22f, 0.22f, kImpLimWood);
+            ImpPost(origin, cosY, sinY, (Vector3){23.0f + (float)b * 0.56f, 0.22f, 15.0f},
+                    (Vector3){23.0f + (float)b * 0.56f, 0.22f, 20.5f}, 0.22f, 0.22f, kImpLimWood);
         }
     }
 }

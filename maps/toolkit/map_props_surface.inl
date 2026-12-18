@@ -321,6 +321,11 @@ static Vector2 MapSurface_PathJoin(const MapSurfacePathSegment *paths, int left,
     return Vector2Scale(join, width / fmaxf(0.76f, Vector2DotProduct(join, b)));
 }
 
+static bool MapSurface_ContinuesPath(const MapSurfacePathSegment *paths, int leg)
+{
+    return leg > 0 && Vector2Distance(paths[leg - 1].b, paths[leg].a) < 0.001f;
+}
+
 Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount,
                                float (*sampleHeight)(float x, float z, void *ctx), void *ctx,
                                float stepMeters, float liftY, Color colorA, Color colorB,
@@ -334,15 +339,16 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
 
     int *steps = (int *)MemAlloc((unsigned int)pathCount * sizeof(int));
     if (!steps) return (Model){0};
-    int rows = 1;
+    int rows = 0, spans = 0;
     for (int i = 0; i < pathCount; ++i) {
         steps[i] = (int)fmaxf(1.0f, ceilf(Vector2Distance(paths[i].a, paths[i].b) / step));
-        rows += steps[i];
+        spans += steps[i];
+        rows += steps[i] + !MapSurface_ContinuesPath(paths, i);
     }
 
     Mesh mesh = {0};
     mesh.vertexCount = rows * BANDS;
-    mesh.triangleCount = (rows - 1) * (BANDS - 1) * 2;
+    mesh.triangleCount = spans * (BANDS - 1) * 2;
     if (mesh.vertexCount > UINT16_MAX) {
         MemFree(steps);
         return (Model){0};
@@ -360,15 +366,17 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
         return (Model){0};
     }
 
+    unsigned short *index = mesh.indices;
     int row = 0;
     float distance = 0.0f;
     for (int leg = 0; leg < pathCount; ++leg) {
         const MapSurfacePathSegment *path = &paths[leg];
         const float length = Vector2Distance(path->a, path->b);
         const Vector2 mid = Vector2Scale(MapSurface_PathNormal(path), path->halfWidth);
-        const Vector2 from = leg > 0 ? MapSurface_PathJoin(paths, leg - 1, leg) : mid;
-        const Vector2 to = leg + 1 < pathCount ? MapSurface_PathJoin(paths, leg, leg + 1) : mid;
-        for (int j = (leg == 0 ? 0 : 1); j <= steps[leg]; ++j, ++row) {
+        const bool joined = MapSurface_ContinuesPath(paths, leg);
+        const Vector2 from = joined ? MapSurface_PathJoin(paths, leg - 1, leg) : mid;
+        const Vector2 to = leg + 1 < pathCount && MapSurface_ContinuesPath(paths, leg + 1) ? MapSurface_PathJoin(paths, leg, leg + 1) : mid;
+        for (int j = (joined ? 1 : 0); j <= steps[leg]; ++j, ++row) {
             const float t = (float)j / (float)steps[leg];
             const Vector2 at = Vector2Lerp(path->a, path->b, t);
             const Vector2 lateral = t < 0.5f ? Vector2Lerp(from, mid, MapSurface_Smooth(0.0f, 0.20f, t))
@@ -395,22 +403,20 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
                 const float fade = (edgeFadeMeters > 0.0f) ? MapSurface_Smooth(0.0f, edgeFadeMeters, along) : 1.0f;
                 mesh.colors[i * 4 + 3] = (unsigned char)((float)opacity[band] * fade);
             }
+            // A new run has its own start row. Never span a bridge or a ford with road triangles.
+            if (j == 0) continue;
+            for (int col = 0; col < BANDS - 1; ++col) {
+                const unsigned short a = (unsigned short)((row - 1) * BANDS + col);
+                const unsigned short b = (unsigned short)(a + 1);
+                const unsigned short c = (unsigned short)(a + BANDS);
+                const unsigned short d = (unsigned short)(c + 1);
+                *index++ = a; *index++ = c; *index++ = b;
+                *index++ = b; *index++ = c; *index++ = d;
+            }
         }
         distance += length;
     }
     MemFree(steps);
-
-    unsigned short *index = mesh.indices;
-    for (int i = 0; i < rows - 1; ++i) {
-        for (int col = 0; col < BANDS - 1; ++col) {
-            const unsigned short a = (unsigned short)(i * BANDS + col);
-            const unsigned short b = (unsigned short)(a + 1);
-            const unsigned short c = (unsigned short)(a + BANDS);
-            const unsigned short d = (unsigned short)(c + 1);
-            *index++ = a; *index++ = c; *index++ = b;
-            *index++ = b; *index++ = c; *index++ = d;
-        }
-    }
     UploadMesh(&mesh, false);
     Model model = LoadModelFromMesh(mesh);
     if (model.materialCount > 0 && diffuseTex.id)
@@ -491,8 +497,9 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
             const unsigned short b = (unsigned short)(a + 1);
             const unsigned short c = (unsigned short)(a + cols);
             const unsigned short d = (unsigned short)(c + 1);
-            *index++ = a; *index++ = c; *index++ = b;
-            *index++ = b; *index++ = c; *index++ = d;
+            // River offsets use the left normal, opposite to the road ribbon.
+            *index++ = a; *index++ = b; *index++ = c;
+            *index++ = b; *index++ = d; *index++ = c;
         }
     }
     UploadMesh(&mesh, false);

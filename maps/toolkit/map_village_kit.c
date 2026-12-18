@@ -554,10 +554,10 @@ static Vector3 VkRotateNormal(float cosY, float sinY, Vector3 n)
 }
 
 // Draws an oriented textured box whose bottom face sits at local.y = yBase.
-static void VkBoxTex(Vector3 origin, float cosY, float sinY,
+static void VkSlopedBoxTex(Vector3 origin, float cosY, float sinY,
                      float lx, float yBase, float lz,
                      float w, float h, float d,
-                     VkTexId texId, Color tint)
+                     VkTexId texId, Color tint, float rise)
 {
     if (!(w > 0 && h > 0 && d > 0)) return;
     const float hx = w * 0.5f, hz = d * 0.5f;
@@ -566,17 +566,24 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
     const float invScale = ((unsigned int)texId < VK_TEX_COUNT && kVkTexScale[texId] > 0.01f) ? (1.0f / kVkTexScale[texId]) : 1.0f;
     const Color base = VkTint(tint);
 
-    static const float faceN[6][3] = {
+    float faceN[6][3] = {
         { 0,  0,  1}, { 0,  0, -1},
         { 1,  0,  0}, {-1,  0,  0},
         { 0,  1,  0}, { 0, -1,  0}
     };
+    if (rise != 0.0f) {
+        const float inv = 1.0f / hypotf(d, rise);
+        faceN[4][1] = d * inv;
+        faceN[4][2] = -rise * inv;
+        faceN[5][1] = -faceN[4][1];
+        faceN[5][2] = -faceN[4][2];
+    }
     // Transform eight shared corners once. Keep the original face winding,
     // UV seams and flat shading when emitting the 24 immediate vertices.
     Vector3 corners[8];
     for (int i = 0; i < 8; ++i) {
         corners[i] = VkLocalToWorld(origin, cosY, sinY, (Vector3){
-            (i & 1) ? lx + hx : lx - hx, (i & 2) ? y1 : y0, (i & 4) ? lz + hz : lz - hz
+            (i & 1) ? lx + hx : lx - hx, ((i & 2) ? y1 : y0) + ((i & 4) ? rise : 0.0f), (i & 4) ? lz + hz : lz - hz
         });
     }
     static const unsigned char faces[6][4] = {
@@ -637,6 +644,14 @@ static void VkBoxTex(Vector3 origin, float cosY, float sinY,
     }
     rlEnd();
     rlSetTexture(0);
+}
+
+static void VkBoxTex(Vector3 origin, float cosY, float sinY,
+                     float lx, float yBase, float lz,
+                     float w, float h, float d,
+                     VkTexId texId, Color tint)
+{
+    VkSlopedBoxTex(origin, cosY, sinY, lx, yBase, lz, w, h, d, texId, tint, 0.0f);
 }
 
 static void VkBoxColor(Vector3 origin, float cosY, float sinY,
@@ -979,6 +994,22 @@ void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant)
     }
 }
 
+void VillageKit_DrawBridgeDeck(const MapBridge *bridge, Color tint)
+{
+    const Vector3 diff = Vector3Subtract(bridge->end, bridge->start);
+    const float length = hypotf(diff.x, diff.z);
+    if (length < 0.8f || bridge->width <= 0.0f) return;
+    const float span = length / MAP_BRIDGE_SPANS;
+    const float thickness = bridge->covered ? 0.22f : 0.12f;
+    for (int i = 0; i < MAP_BRIDGE_SPANS; ++i) {
+        const float y0 = MapBridge_Height(bridge, i);
+        const float y1 = MapBridge_Height(bridge, i + 1);
+        VkSlopedBoxTex(bridge->start, diff.z / length, diff.x / length,
+                       0.0f, y0 - bridge->start.y - thickness, (i + 0.5f) * span,
+                       bridge->width, thickness, span, VK_TEX_PLANK, tint, y1 - y0);
+    }
+}
+
 void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float archHeight)
 {
     if (!s_ready) VillageKit_Init();
@@ -989,14 +1020,8 @@ void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float ar
     float cosY = cosf(yaw), sinY = sinf(yaw);
     Vector3 mid = Vector3Lerp(start, end, 0.5f);
 
-    const int segs = 7;
-    const float segLen = len / (float)segs;
-    for (int i = 0; i < segs; ++i) {
-        float t = ((float)i + 0.5f) / (float)segs;
-        float arch = sinf(PI * t) * archHeight + (t - 0.5f) * diff.y;
-        float lz = (t - 0.5f) * len;
-        VkBoxTex(mid, cosY, sinY, 0.0f, arch, lz, width, 0.12f, segLen * 0.96f, VK_TEX_PLANK, kVkWoodLight);
-    }
+    const MapBridge bridge = MapBridge_Foot(start, end, width, archHeight);
+    VillageKit_DrawBridgeDeck(&bridge, kVkWoodLight);
     // Side handrails & posts
     for (int side = -1; side <= 1; side += 2) {
         float rx = side * (width * 0.5f - 0.08f);

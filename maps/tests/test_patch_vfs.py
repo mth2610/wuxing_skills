@@ -15,6 +15,8 @@ PARSER_AND_STAMPS_C = ZDATA_C[:ZDATA_C.index("void MapZoneData_DrawProps(")]
 
 STUBS = r"""
 #define MAP_PATCH_VFS_STANDALONE 1
+#define PI 3.14159265358979323846f
+#define DEG2RAD (PI / 180.0f)
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
@@ -58,24 +60,46 @@ int main(int argc, char **argv) {
     const char *baseDir = argv[1];
     const char *patchRoot = argv[2];
 
-    // 1. Mount base + patch_001 (hotfix) + patch_002 (new 4th zone expansion)
+    // 1. Mount base + patch_001 (hotfix) + patch_002 (new zone expansion)
     MapPatchVFS vfs;
     MapPatchVFS_Init(&vfs, baseDir, patchRoot, NULL);
     assert(MapPatchVFS_GetLayerCount(&vfs) == 3);
 
-    // 2. Load merged manifest -> should have 3 base zones + 1 expansion zone ("ben_do_moi")
+    // 2. Load merged manifest -> should have 6 base zones + 1 expansion zone ("ben_do_moi")
     MapWorldManifest manifest;
     assert(MapWorldManifest_LoadFromVFS(&manifest, &vfs));
     assert(manifest.schemaVersion == 1);
-    assert(manifest.zoneCount == 4);
+    assert(manifest.zoneCount == 7);
     assert(strcmp(manifest.zones[0].id, "bai_dau") == 0);
     assert(strcmp(manifest.zones[1].id, "hang_mat_rong") == 0);
     assert(strcmp(manifest.zones[2].id, "thanh_lam_kinh") == 0);
-    assert(strcmp(manifest.zones[3].id, "ben_do_moi") == 0);
-    assert(manifest.zones[3].builder[0] == '\0'); // pure data-driven zone!
+    assert(strcmp(manifest.zones[6].id, "ben_do_moi") == 0);
+    assert(manifest.zones[6].builder[0] == '\0'); // pure data-driven zone!
+
+    const char *stops[] = {"quan_tra", "dinh_nghi", "cho_duong"};
+    const char *anchors[] = {"LAM_KINH_QUAN_TRA", "LAM_KINH_DINH_NGHI", "LAM_KINH_CHO_DUONG"};
+    const float roadZ[] = {180, 120, 180};
+    for (int i = 0; i < 3; ++i) {
+        const MapManifestZoneEntry *entry = &manifest.zones[3 + i];
+        assert(strcmp(entry->id, stops[i]) == 0 && !entry->builder[0]);
+        MapZoneData zone;
+        assert(MapZoneData_LoadFromVFS(&zone, &vfs, entry->id, entry->file));
+        assert(zone.hasPatch && zone.patchStep == 2.5f && zone.loadRadius < zone.unloadRadius);
+        assert(zone.propCount >= 6 && zone.colliderCount >= 4 && zone.stampCount == 1);
+        Vector2 point;
+        assert(MapZoneData_FindAnchor(&zone, anchors[i], &point));
+        assert(fabsf(MapZoneData_ApplyHeightStamps(&zone, point.x, point.y, -10.0f)
+                     - zone.stamps[0].targetY) < 0.001f);
+        for (int j = 0; j < zone.colliderCount; ++j) {
+            const MapZoneColliderData *c = &zone.colliders[j];
+            assert(fabsf(c->z - roadZ[i]) > 4.0f + c->rz);
+            assert(fabsf(point.x - c->x) > c->rx + 0.4f || fabsf(point.y - c->z) > c->rz + 0.4f);
+        }
+        MapZoneData_Free(&zone);
+    }
 
     // 3. Verify hotfix in patch_001 applied to thanh_lam_kinh:
-    //    - LAM_KINH_PALACE anchor shifted from (2970, 112) -> (2972.5, 114.0)
+    //    - LAM_KINH_PALACE anchor shifted from (2970, 144) -> (2972.5, 114.0)
     //    - LAM_KINH_TIMBER_YARD removed
     //    - new prop "hotfix_lantern_01" added
     //    - new circle height stamp "hotfix_mound" raises (2960, 150) to 15.5
@@ -93,12 +117,19 @@ int main(int argc, char **argv) {
 
     // 4. Verify expansion zone "ben_do_moi" from patch_002
     MapZoneData bdm;
-    assert(MapZoneData_LoadFromVFS(&bdm, &vfs, "ben_do_moi", manifest.zones[3].file));
+    assert(MapZoneData_LoadFromVFS(&bdm, &vfs, "ben_do_moi", manifest.zones[6].file));
     assert(bdm.hasPatch == true);
-    assert(fabsf(bdm.minX - 1200.0f) < 1e-4f && fabsf(bdm.maxX - 1380.0f) < 1e-4f);
+    assert(fabsf(bdm.minX - 1500.0f) < 1e-4f && fabsf(bdm.maxX - 1680.0f) < 1e-4f);
     assert(MapZoneData_FindAnchor(&bdm, "BEN_DO_MOI_PIER", &pos));
-    assert(fabsf(pos.x - 1290.0f) < 1e-4f && fabsf(pos.y - 150.0f) < 1e-4f);
-    assert(bdm.propCount == 2);
+    assert(fabsf(pos.x - 1590.0f) < 1e-4f && fabsf(pos.y - 150.0f) < 1e-4f);
+    assert(bdm.propCount == 4);
+    Vector3 surface, normal;
+    assert(MapZoneData_SampleBridge(&bdm, 1605, 165, NULL, NULL, &surface, &normal));
+    assert(fabsf(surface.y - 5.62f) < 0.001f && normal.y > 0.95f);
+    assert(!MapZoneData_SampleBridge(&bdm, 1605, 168, NULL, NULL, NULL, NULL));
+    assert(MapZoneData_SampleBridge(&bdm, 1540, 150, NULL, NULL, &surface, &normal));
+    assert(fabsf(surface.y - 7.0f) < 0.001f);
+    assert(!MapZoneData_SampleBridge(&bdm, 1542, 150, NULL, NULL, NULL, NULL));
     assert(bdm.colliderCount == 1);
     assert(bdm.waterCount == 1);
     MapZoneData_Free(&bdm);
@@ -130,7 +161,7 @@ def main():
             ],
         }), encoding="utf-8")
 
-        # Simulate post-release DLC/expansion patch_002 adding a brand-new 4th zone
+        # Simulate post-release DLC/expansion patch_002 adding a brand-new zone
         p2 = patch_root / "patch_002"
         (p2 / "zones").mkdir(parents=True)
         (p2 / "world_manifest.add.json").write_text(json.dumps({
@@ -140,15 +171,19 @@ def main():
         }), encoding="utf-8")
         (p2 / "zones/ben_do_moi.zone.json").write_text(json.dumps({
             "id": "ben_do_moi",
-            "minX": 1200.0, "minZ": 90.0, "maxX": 1380.0, "maxZ": 240.0,
+            "minX": 1500.0, "minZ": 90.0, "maxX": 1680.0, "maxZ": 240.0,
             "loadRadius": 400.0, "unloadRadius": 500.0, "hasPatch": True, "patchStep": 2.5,
-            "anchors": [{"id": "BEN_DO_MOI_PIER", "x": 1290.0, "z": 150.0}],
+            "anchors": [{"id": "BEN_DO_MOI_PIER", "x": 1590.0, "z": 150.0}],
             "props": [
-                {"id": "bdm_pavilion", "kind": "pavilion", "x": 1290.0, "z": 145.0, "w": 3.5, "d": 3.5},
-                {"id": "bdm_lantern", "kind": "stone_lantern", "x": 1286.0, "z": 150.0},
+                {"id": "bdm_pavilion", "kind": "pavilion", "x": 1590.0, "z": 145.0, "w": 3.5, "d": 3.5},
+                {"id": "bdm_lantern", "kind": "stone_lantern", "x": 1586.0, "z": 150.0},
+                {"id": "bdm_foot", "kind": "footbridge", "x": 1592, "y": 4.5, "z": 165,
+                 "x2": 1618, "z2": 165, "w": 2, "h": 1},
+                {"id": "bdm_arch", "kind": "arched_bridge", "x": 1540, "y": 6.1, "z": 150,
+                 "w": 12, "d": 3, "h": 1},
             ],
-            "colliders": [{"id": "bdm_col_1", "x": 1290.0, "z": 145.0, "rx": 1.8, "rz": 1.8, "top": 18.0}],
-            "water": [{"id": "bdm_cove", "kind": "pond", "x": 1305.0, "y": 4.0, "z": 165.0, "w": 24.0, "d": 18.0, "bedY": 1.5}],
+            "colliders": [{"id": "bdm_col_1", "x": 1590.0, "z": 145.0, "rx": 1.8, "rz": 1.8, "top": 18.0}],
+            "water": [{"id": "bdm_cove", "kind": "pond", "x": 1605.0, "y": 4.0, "z": 165.0, "w": 24.0, "d": 18.0, "bedY": 1.5}],
         }), encoding="utf-8")
 
         c_src = "\n".join([
@@ -157,6 +192,8 @@ def main():
             strip_local_includes(VFS_C),
             strip_local_includes(ZDATA_H),
             strip_local_includes(PARSER_AND_STAMPS_C),
+            strip_local_includes((ROOT / "maps/toolkit/map_bridge.h").read_text()),
+            ZDATA_C[ZDATA_C.index("bool MapZoneData_SampleBridge("):ZDATA_C.index("void MapZoneData_AddColliders(")],
             TEST_MAIN,
         ])
         c_file = tmp_path / "test_patch_vfs.c"

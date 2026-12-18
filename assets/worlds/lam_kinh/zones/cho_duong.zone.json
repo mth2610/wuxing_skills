@@ -1,0 +1,35 @@
+{
+  "id": "cho_duong",
+  "minX": 2430,
+  "minZ": 120,
+  "maxX": 2580,
+  "maxZ": 240,
+  "loadRadius": 340,
+  "unloadRadius": 440,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_CHO_DUONG", "x": 2500, "z": 173}
+  ],
+  "height_stamps": [
+    {"id": "yard", "kind": "rect", "x0": 2470, "x1": 2530, "z0": 148, "z1": 193, "feather": 8, "targetY": 11.55}
+  ],
+  "props": [
+    {"id": "square", "kind": "paving", "x": 2500, "z": 169, "w": 31, "d": 13, "pavingStyle": 1, "seed": 490},
+    {"id": "store", "kind": "house", "x": 2492, "z": 163, "w": 9, "d": 6, "h": 2.8, "bays": 3, "wallStyle": 1, "roofStyle": 1, "hasVeranda": true, "hasLamp": true},
+    {"id": "west", "kind": "market_stall", "x": 2501, "z": 166, "seed": 191},
+    {"id": "east", "kind": "market_stall", "x": 2508, "z": 166, "seed": 97},
+    {"id": "hay", "kind": "haystack", "x": 2513, "z": 163, "w": 1.65, "h": 3.2},
+    {"id": "jar", "kind": "water_jar", "x": 2511, "z": 168, "w": 0.4},
+    {"id": "lamp_left", "kind": "stone_lantern", "x": 2487, "z": 173},
+    {"id": "lamp_right", "kind": "stone_lantern", "x": 2513, "z": 173},
+    {"id": "fence", "kind": "bamboo_fence", "x": 2482, "z": 160, "x2": 2482, "z2": 172, "h": 1.25}
+  ],
+  "colliders": [
+    {"id": "store_solid", "x": 2492, "z": 163, "rx": 4.5, "rz": 3, "top": 15.05, "round": false},
+    {"id": "west_solid", "x": 2501, "z": 166, "rx": 1.7, "rz": 1.15, "top": 12.95, "round": false},
+    {"id": "east_solid", "x": 2508, "z": 166, "rx": 1.7, "rz": 1.15, "top": 12.95, "round": false},
+    {"id": "hay_solid", "x": 2513, "z": 163, "rx": 1.65, "rz": 1.65, "top": 14.75, "round": true},
+    {"id": "fence_solid", "x": 2482, "z": 166, "rx": 0.1, "rz": 6, "top": 12.8, "round": false}
+  ]
+}

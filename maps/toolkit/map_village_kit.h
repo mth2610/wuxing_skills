@@ -11,6 +11,7 @@
 #define MAP_VILLAGE_KIT_H
 
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_bridge.h"
 #include "raylib.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -124,6 +125,7 @@ void VillageKit_AddHouseSolids(MapSolidColliderSet *solids, const VillageHouseSp
 void VillageKit_DrawPavilion(Vector3 origin, float yawDeg, float radius, float height, bool tiledRoof);
 void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, bool withFences);
 void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant);
+void VillageKit_DrawBridgeDeck(const MapBridge *bridge, Color tint);
 void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float archHeight);
 void VillageKit_DrawRiverPier(Vector3 bankOrigin, float yawDeg, float length, float waterY, bool drawMooredSkiff);
 void VillageKit_DrawRiverPierSkiff(Vector3 bankOrigin, float yawDeg, float length, float waterY);

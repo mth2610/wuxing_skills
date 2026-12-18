@@ -67,6 +67,15 @@ interaction API. After drawing, `BaiDauVerify_TakeCapture()` consumes the
 pending PNG filename or returns NULL. Stop when the result leaves
 `BAI_DAU_VERIFY_RUNNING`.
 
+The verifier covers 27 objectives across six episodes. It rebuilds a local
+half-metre pathfinding grid for each walk, rejects submerged crossings at
+the citadel, and returns control after the Cầu Gỗ arrival so the map can
+activate its colliders before the next route. It supplies the chapter's
+jump, dash, attack and guard actions directly. Completing a beat resets its
+training count. The walkthrough checks the erased memories after dawn and
+their restoration after the final reload, along with the technique,
+companion, pay, free movement and nine capture requests.
+
 ### 2b. GAME_MODE_TEAM_BATTLE (Phase A3 — PvP 1v1 → 4v4)
 
 Entry: the net lobby's START button (BẮT ĐẦU, `Net_ConsumeMatchStart` in
@@ -161,6 +170,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-18 | Codex | Six-episode Lam Kinh walkthrough and training counters | `bai_dau_episode.c`, `tests/bai_dau_walkthrough.c` | Ground-truth |
 | 2026-12-18 | Codex | Chapter cast preparation and cancellation | `game_screen.c`, `bai_dau_episode.c` | Ground-truth |
 | 2026-12-12 | Codex | Lam Kinh replay and Open World walkthrough | `game_screen.c`, `tests/bai_dau_walkthrough.h/.c`, `main.c` | Ground-truth |
 | 2026-12-06 | Antigravity | Exported `GameScreen_CycleTargetFPS` for Open World `Tiện Ích` drawer | `game/game_screen.h/.c` | Ground-truth |

@@ -1,0 +1,32 @@
+{
+  "id": "quan_tra",
+  "minX": 660,
+  "minZ": 120,
+  "maxX": 780,
+  "maxZ": 240,
+  "loadRadius": 340,
+  "unloadRadius": 440,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_QUAN_TRA", "x": 720, "z": 173}
+  ],
+  "height_stamps": [
+    {"id": "yard", "kind": "rect", "x0": 697, "x1": 743, "z0": 151, "z1": 191, "feather": 8, "targetY": 0.25}
+  ],
+  "props": [
+    {"id": "patio", "kind": "paving", "x": 720, "z": 170, "w": 23, "d": 10, "pavingStyle": 1, "seed": 194},
+    {"id": "tea_house", "kind": "house", "x": 718, "z": 165, "w": 9, "d": 5.8, "h": 2.6, "bays": 3, "hasVeranda": true, "hasLamp": true},
+    {"id": "kettle", "kind": "water_jar", "x": 713, "z": 169, "w": 0.48},
+    {"id": "tea_stall", "kind": "market_stall", "x": 727, "z": 169, "seed": 77},
+    {"id": "well", "kind": "stone_well", "x": 711, "z": 172},
+    {"id": "lantern", "kind": "stone_lantern", "x": 715, "z": 174},
+    {"id": "screen", "kind": "bamboo_fence", "x": 707, "z": 166, "x2": 707, "z2": 173, "h": 1.1}
+  ],
+  "colliders": [
+    {"id": "tea_house_solid", "x": 718, "z": 165, "rx": 4.5, "rz": 2.9, "top": 3.55, "round": false},
+    {"id": "tea_stall_solid", "x": 727, "z": 169, "rx": 1.7, "rz": 1.15, "top": 1.65, "round": false},
+    {"id": "well_solid", "x": 711, "z": 172, "rx": 1, "rz": 1, "top": 1.4, "round": true},
+    {"id": "screen_solid", "x": 707, "z": 169.5, "rx": 0.1, "rz": 3.5, "top": 1.35, "round": false}
+  ]
+}

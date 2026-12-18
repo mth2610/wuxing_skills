@@ -459,6 +459,7 @@ static void CompleteBeat(void)
         PlayerProfile_MarkDirty();
     }
     s.beat++;
+    s.trainingFinishes = 0;
     s.step = 0;
     s.stepClock = 0;
     s.guideDistance = 0;
