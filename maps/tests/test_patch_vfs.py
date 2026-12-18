@@ -152,6 +152,14 @@ int main(int argc, char **argv) {
     assert(bdm.waterCount == 1);
     MapZoneData_Free(&bdm);
 
+    MapZonePropData gallery = {.kind=MAP_PROP_CORRIDOR_HALL, .yaw=90, .w=47, .d=10};
+    MapZoneData court = {.props=&gallery, .propCount=1};
+    assert(MapZoneData_IsFoliageExcluded(&court, 4.9f, 23));
+    assert(!MapZoneData_IsFoliageExcluded(&court, 8, 0));
+    gallery.kind = MAP_PROP_THAI_MIEU;
+    assert(MapZoneData_IsFoliageExcluded(&court, 10, 0));
+    assert(!MapZoneData_IsFoliageExcluded(&court, -10, 0));
+
     printf("test_patch_vfs: ALL CHECKS PASSED\n");
     return 0;
 }

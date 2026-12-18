@@ -371,8 +371,9 @@ static float BlendedHeight(float x, float z)
     const float village = MapZoneData_ApplyHeightStamps(&s_baiDauPatchData, x, z, TerrainHeight(x, z));
     if (regional > 0.0f) {
         float demY = MapProp_SampleRegionHeight(&s_region, x, z);
-        demY = MapWorldStream_ShapeHeight(&s_worldStream, x, z, RoadGrade(x, z, demY));
-        return Lerp(village, demY, regional);
+        // Streamed zones own their final pad elevations, even in the DEM feather.
+        float base = Lerp(village, RoadGrade(x, z, demY), regional);
+        return MapWorldStream_ShapeHeight(&s_worldStream, x, z, base);
     }
     return village;
 }
@@ -924,6 +925,8 @@ static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
                           uint32_t seed, bool authored, float woodland)
 {
     if (*count >= REGION_TREE_LIMIT) return;
+    if (!authored && fabsf(x-2970)<79 && z>29 && z<190) return;
+    if (fabsf(x-2970)<73 && z>32 && z<104) return;
     // Account for crown reach along the cave portals and the shrine approach.
     if (fabsf(x + 20.0f) < 10.0f && z > -231.0f && z < -161.0f) return;
     Vector3 ground, normal;
@@ -996,6 +999,23 @@ static void CreateForest(void)
     }
 
     if (s_region.heights) {
+        // Reserve room before the background tree sweep fills the pool.
+        // Irregular woodland belts frame the skyline beyond the shrines.
+        for (int row = 0; row < 3; ++row) {
+            for (int i = 0; i < 23; ++i) {
+                const uint32_t seed = 179923u + row*31u + i;
+                AddForestTree(trees,&count,2880+8.0f*i+UnitHash(seed)*4,
+                              24-10.5f*row-UnitHash(seed+1)*4,seed,true,1.0f);
+            }
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            for (int i = 0; i < 9; ++i) {
+                const uint32_t seed = 179500u+17*side+i;
+                AddForestTree(trees,&count,2970+side*(45+UnitHash(seed)*14),
+                              106+8.6f*i+UnitHash(seed+3)*3,seed,true,0.94f);
+            }
+            AddForestTree(trees,&count,2970+side*14,196,179650u+side,true,1.0f);
+        }
         AddValleyWoodland(trees, &count);
         const int before = count;
         PlantRoadWoods(trees, &count);
@@ -1034,7 +1054,7 @@ static void CreateForest(void)
         };
         for (size_t i = 0; i < sizeof(kLamKinhGrove) / sizeof(kLamKinhGrove[0]); ++i) {
             AddForestTree(trees, &count, kLamKinhGrove[i][0], kLamKinhGrove[i][1],
-                          99301u + (uint32_t)i * 73u, false, 0.0f);
+                          99301u + (uint32_t)i * 73u, true, 0.95f);
         }
     }
     s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 370.0f);

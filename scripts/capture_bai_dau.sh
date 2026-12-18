@@ -43,7 +43,7 @@ capture() {
         tea_post) zone=quan_tra ;;
         wayside) zone=dinh_nghi ;;
         market_post) zone=cho_duong ;;
-        wood_bridge|white_bridge|ngo_mon|palace|thai_mieu) zone=thanh_lam_kinh ;;
+        wood_bridge|white_bridge|ngo_mon|palace|thai_mieu|royal_plan|palace_steps|gate_dusk) zone=thanh_lam_kinh ;;
         dragon_cave|dragon_shrine) zone=hang_mat_rong ;;
         *) zone= ;;
     esac
@@ -95,7 +95,11 @@ if [[ -n "$filter" ]]; then
     capture white_bridge 1 2950,18,240 2970,15,225
     capture ngo_mon 1 2970,15,206 2970,16,186
     capture palace 1 2983,21,174 2970,17,127
-    capture thai_mieu 3 2955,22,80 2970,17,50
+    # The north roof now occupies the previous shrine camera at z=80.
+    capture thai_mieu 3 2962,20,69 2970,17,46
+    capture royal_plan 1 2970,222,151 2970,13,116
+    capture palace_steps 1 2963,15,139 2970,17,119
+    capture gate_dusk 4 2982,16,204 2970,16,186
 fi
 if [[ " $filter " == *" terrain "* ]]; then
     filter="$filter trail ford rice road river stream workshop hill dusk meadows"

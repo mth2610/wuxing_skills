@@ -26,14 +26,19 @@ static const char *const kVkTexPaths[VK_TEX_COUNT] = {
     "assets/textures/village/yard_earth.png",
     "assets/textures/village/foundation_stone.png",
     "assets/textures/village/split_bamboo.png",
+    "assets/textures/village/fired_square.png",
+    "assets/textures/village/brick_bond.png",
+    "assets/textures/village/tile_nose.png",
+    "assets/textures/village/lacquer_grain.png",
+    "assets/textures/village/karst.png",
 };
 
 static const float kVkTexScale[VK_TEX_COUNT] = {
-    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 1.6f, 1.4f
+    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 1.6f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
 };
 
 static const float kVkArchTexMeters[VK_TEX_COUNT] = {
-    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 1.25f, 0.75f
+    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 1.25f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
 };
 
 static Texture2D         s_tex[VK_TEX_COUNT];
@@ -524,15 +529,9 @@ static Color VkTint(Color base)
 
 static Color VkShadeFace(Color c, Vector3 n)
 {
-    // Subtle directional sun-key shading matching rural daylight/dusk feel
-    float key = n.x * 0.36f + n.y * 0.72f + n.z * 0.32f;
-    float mult = Clamp(0.76f + 0.28f * key, 0.56f, 1.08f);
-    return (Color){
-        (unsigned char)Clamp((float)c.r * mult, 0.0f, 255.0f),
-        (unsigned char)Clamp((float)c.g * mult, 0.0f, 255.0f),
-        (unsigned char)Clamp((float)c.b * mult, 0.0f, 255.0f),
-        c.a
-    };
+    // Only contact/hemisphere darkening belongs in the static mesh.
+    // The surface shader owns the moving sun and its shadows.
+    return ColorBrightness(c, -0.075f * (1.0f - n.y));
 }
 
 static Vector3 VkLocalToWorld(Vector3 origin, float cosY, float sinY, Vector3 local)
@@ -684,6 +683,20 @@ static Vector3 VkRoofPoint(VkRoofPatch patch, float u, float t, float lap);
 static void VkRoofFace(VkRoofPatch patch, VillageKitTexId tex, Color tint, bool near, float underside);
 static void VkRoofEave(VkRoofPatch patch, VillageKitTexId tex, float thickness, Color tint, bool near);
 
+void VillageKit_DrawTileSlope(Vector3 a, Vector3 b, Vector3 topA, Vector3 topB,
+                              float lift, float curvature, float thickness, Color clay, Color fascia)
+{
+    if (!s_ready) VillageKit_Init();
+    if (Vector3DistanceSqr(a, b) < 1e-8f || thickness <= 0.0f) return;
+    const float rise = 0.5f * (topA.y + topB.y - a.y - b.y);
+    const VkRoofPatch patch = {a, b, topA, topB, rise, lift, curvature, 0.0f, 6};
+    const VkTexId tile = s_tex[VK_TEX_TILE_NOSE].id ? VK_TEX_TILE_NOSE : VK_TEX_TILE;
+    VkRoofFace(patch, tile, VkTint(clay), true, 0);
+    VkRoofEave(patch, VK_TEX_PLANK, thickness, VkTint(fascia), true);
+    if (!s_ctx.shadowPass)
+        VkRoofFace(patch, VK_TEX_PLANK, VkTint((Color){166,126,90,255}), true, thickness);
+}
+
 // A shared curved roof profile for rotated cottages, communal gates and pavilions.
 static void VkRoof(Vector3 origin, float cosY, float sinY,
                    float lx, float yBase, float lz,
@@ -707,6 +720,17 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
     for (int side=0; side<4; ++side) {
         int next = (side+1)%4;
         VkRoofPatch patch = {VkLocalToWorld(origin,cosY,sinY,local[side]), VkLocalToWorld(origin,cosY,sinY,local[next]), ridges[side], ridges[next], rise, lift, curve, 0.0f, rows};
+        if (!thatch) {
+            VillageKit_DrawTileSlope(patch.a, patch.b, patch.topA, patch.topB,
+                                     lift, curve, thickness, surface, (Color){176,132,88,255});
+            Vector3 prev = VkRoofPoint(patch, 0, 0, 0);
+            for (int i = 1; i <= 6; ++i) {
+                const Vector3 point = VkRoofPoint(patch, 0, i / 6.0f, 0);
+                VkPost(prev, point, 0.065f, 0.065f, ridgeCol);
+                prev = point;
+            }
+            continue;
+        }
         Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(patch.b,patch.a),Vector3Subtract(patch.topA,patch.a)));
         const Color face = VkShadeFace(VkTint(surface),n);
         VkRoofFace(patch,tex,face,true,0.0f);
@@ -767,12 +791,12 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
     const float h = spec->wallHeight > 1.0f ? spec->wallHeight : 2.25f;
     const VkTexId wallTex = (spec->wallStyle == VK_WALL_TIMBER) ? VK_TEX_PLANK : VK_TEX_WALL;
     const Color wallCol = (spec->wallStyle == VK_WALL_TIMBER)
-                              ? (Color){168, 134, 102, 255}
+                              ? (Color){218, 185, 146, 255}
                               : (Color){218, 204, 174, 255};
 
     // 1. Courtyard apron: ancient moss-grouted stone paving or swept earth
     if (spec->hasStonePaving && !s_ctx.shadowPass) {
-        Vector3 yardCenter = VkLocalToWorld(spec->origin, cosY, sinY, (Vector3){0.0f, 0.0f, d * 0.5f + 2.35f});
+        Vector3 yardCenter = VkLocalToWorld(spec->origin, cosY, sinY, (Vector3){0.0f, 0.012f, d * 0.5f + 2.35f});
         unsigned int pSeed = (unsigned int)(fabsf(spec->origin.x) * 37.0f + fabsf(spec->origin.z) * 73.0f) + 17u;
         VillageKit_DrawAncientPaving(yardCenter, spec->yawDeg, w + 1.8f, 3.8f,
                                      VK_PAVING_COURTYARD_BRICK, pSeed);
@@ -808,12 +832,26 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
     for(int side=-1;side<=1;side+=2)
         VkBoxColor(spec->origin,cosY,sinY,side*0.68f,0.24f,fz+0.04f,0.11f,1.88f,0.16f,kVkWoodDark);
     VkBoxColor(spec->origin,cosY,sinY,0,0.27f,fz+0.07f,0.055f,1.78f,0.04f,kVkWoodDark);
+    // Recessed paired panels with a horizontal rail and bronze pulls.
+    for (int side = -1; side <= 1; side += 2) {
+        for (int k = 0; k < 2; ++k)
+            VkBoxTex(spec->origin, cosY, sinY, side*0.33f, 0.36f + k*0.82f, fz+0.061f,
+                     0.49f, 0.70f, 0.022f, VK_TEX_PLANK, (Color){205,163,126,255});
+        VkBoxColor(spec->origin, cosY, sinY, side*0.11f, 1.09f, fz+0.085f,
+                   0.05f, 0.13f, 0.04f, (Color){183,132,64,255});
+    }
     const float winOff = w * 0.30f;
     for (int side = -1; side <= 1; side += 2) {
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.18f, fz, 0.92f, 0.72f, 0.08f, winCol);
         for(int j=-1;j<=1;j+=2)
             VkBoxColor(spec->origin,cosY,sinY,side*winOff+j*0.48f,1.18f,fz+0.04f,0.075f,0.72f,0.12f,kVkWoodDark);
         VkBoxColor(spec->origin,cosY,sinY,side*winOff,1.18f,fz+0.06f,0.045f,0.72f,0.045f,kVkWoodDark);
+        for (int j = -1; j <= 1; j += 2) {
+            VkBoxColor(spec->origin,cosY,sinY,side*winOff+j*0.22f,1.18f,fz+0.06f,
+                       0.033f,0.72f,0.045f,kVkWoodLight);
+            VkBoxColor(spec->origin,cosY,sinY,side*winOff,1.53f+j*0.16f,fz+0.076f,
+                       0.92f,0.032f,0.04f,kVkWoodLight);
+        }
         // Wooden window sill & lintel
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.12f, fz + 0.03f, 1.04f, 0.07f, 0.12f, kVkWoodDark);
         VkBoxColor(spec->origin, cosY, sinY, side * winOff, 1.90f, fz + 0.03f, 1.04f, 0.07f, 0.12f, kVkWoodDark);
@@ -834,6 +872,12 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
                         0.095f, 0.082f, kVkWood);
         }
         VkBoxColor(spec->origin, cosY, sinY, 0.0f, 0.24f + h - 0.18f, vz, w + 0.10f, 0.14f, 0.14f, kVkWoodDark);
+        for (int i = 0; i < colCount; ++i) {
+            float x = w * 0.92f * ((float)i / bays - 0.5f);
+            VkBoxColor(spec->origin,cosY,sinY,x,h-0.03f,vz,0.43f,0.13f,0.25f,kVkWoodLight);
+            VkPostLocal(spec->origin,cosY,sinY,(Vector3){x,h-0.42f,vz},
+                        (Vector3){x,h+0.12f,vz+0.60f},0.072f,0.05f,kVkWood);
+        }
         roofDepth = d + 2.85f;
         roofZ = 0.55f;
     }
@@ -969,12 +1013,22 @@ void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant)
 
     for (int ix = -1; ix <= 1; ix += 2) {
         for (int iz = -1; iz <= 1; iz += 2) {
-            const float h = iz < 0 ? 2.38f : 1.98f;
+            const float h = 2.02f;
+            VkPostLocal(origin,cosY,sinY,(Vector3){ix*1.65f,1.56f,iz*1.15f},
+                        (Vector3){ix*1.18f,1.97f,iz*1.15f},0.042f,0.042f,kVkBamboo);
             VkPostLocal(origin, cosY, sinY,
                         (Vector3){ix * 1.65f, 0.0f, iz * 1.15f},
                         (Vector3){ix * 1.65f, h, iz * 1.15f}, 0.068f, 0.056f, kVkBamboo);
         }
     }
+    for (int side = -1; side <= 1; side += 2)
+        VkBoxTex(origin,cosY,sinY,0,1.91f,side*1.15f,3.55f,0.12f,0.10f,VK_TEX_BAMBOO,kVkWoodLight);
+    // Folded fabric and a hanging woven sun screen at the rear of each stall.
+    const Color cloth = (variant & 1) ? (Color){178,66,44,255} : (Color){68,113,118,255};
+    VkBoxTex(origin,cosY,sinY,0,0.66f,-1.14f,3.22f,1.26f,0.045f,VK_TEX_MAT,(Color){232,200,142,255});
+    VkBoxColor(origin,cosY,sinY,1.28f,1.17f,1.17f,0.44f,0.74f,0.026f,cloth);
+    for (int i = 0; i < 2; ++i)
+        VkBoxColor(origin,cosY,sinY,1.28f,1.23f+i*0.065f,1.19f,0.44f,0.026f,0.012f,kVkLantern);
     VkRoof(origin, cosY, sinY, 0.0f, 2.02f, 0.0f, 3.85f, 2.85f, 0.56f, VK_ROOF_THATCH);
     VkBoxTex(origin, cosY, sinY, 0.0f, 0.62f, 0.35f, 3.10f, 0.10f, 0.95f, VK_TEX_PLANK, kVkWoodLight);
     VkPostLocal(origin, cosY, sinY, (Vector3){-1.25f, 0.0f, 0.35f}, (Vector3){-1.25f, 0.62f, 0.35f}, 0.075f, 0.075f, kVkWood);
@@ -982,7 +1036,16 @@ void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant)
     VkBoxTex(origin, cosY, sinY, 0.0f, 0.72f, 0.35f, 2.75f, 0.03f, 0.80f, VK_TEX_MAT, (Color){228, 208, 160, 255});
 
     if ((variant & 1) == 0) {
-        // Produce baskets
+        // Fruit piled in three shallow baskets.
+        const Color fruit[] = {{186,69,34,255}, {135,155,57,255}, {227,146,38,255}};
+        for (int basket = 0; basket < 3; ++basket) {
+            for (int i = 0; i < 7; ++i) {
+                const float a = i * PI / 3;
+                Vector3 p = {(basket-1)*0.83f + (i<6 ? cosf(a)*0.13f : 0),
+                             i<6 ? 0.94f : 1.025f, 0.35f + (i<6 ? sinf(a)*0.13f : 0)};
+                VillageBake_EmitSphereEx(VkLocalToWorld(origin,cosY,sinY,p),0.079f,4,6,VkTint(fruit[basket]));
+            }
+        }
         VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.85f, 0.75f, 0.35f}), 0.25f, 0.19f, 0.18f, 10, VkTint(kVkThatch));
         VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){ 0.00f, 0.75f, 0.35f}), 0.22f, 0.17f, 0.16f, 10, VkTint((Color){145, 166, 78, 255}));
         VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){ 0.82f, 0.75f, 0.35f}), 0.24f, 0.18f, 0.17f, 10, VkTint((Color){194, 134, 72, 255}));
@@ -1319,6 +1382,14 @@ static void VkLathe(Vector3 origin, const Vector2 *profile, int count, int sides
     }
 }
 
+void VillageKit_DrawLacquerPost(Vector3 base, float height, float radius, Color finish)
+{
+    if (!(height > 0 && radius > 0)) return;
+    if (!s_ready) VillageKit_Init();
+    const Vector2 profile[] = {{radius,0},{radius*0.88f,height}};
+    VkLathe(base,profile,2,16,VK_TEX_LACQUER,finish,base.x+base.z);
+}
+
 void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg)
 {
     if (!s_ready) VillageKit_Init();
@@ -1516,6 +1587,41 @@ void VillageKit_DrawLotusCluster(Vector3 waterCenter, float radius, int count, u
     }
 }
 
+// A continuous UV field keeps 40 cm fired squares at the same scale on a
+// doorstep and a city square. The coarse mesh only carries dirt and wear.
+static void VkFiredPaving(Vector3 center, float c, float sn, float w, float d,
+                          VillagePavingStyle style, unsigned seed)
+{
+    const int nx = (int)Clamp(ceilf(w / 2.0f), 2, 64);
+    const int nz = (int)Clamp(ceilf(d / 2.0f), 2, 64);
+    const float inv = 1.0f / kVkArchTexMeters[VK_TEX_FIRED_SQUARE];
+    const bool diagonal = style == VK_PAVING_FIRED_DIAGONAL;
+    const float off = (seed % 8) * 0.125f;
+    Vector3 p[2][65];
+    Vector2 uv[2][65];
+    Color tint[2][65];
+    for (int j = 0; j <= nz; ++j) {
+        const int row = j & 1, prev = row ^ 1;
+        for (int i = 0; i <= nx; ++i) {
+            const float x = w * ((float)i / nx - 0.5f);
+            const float z = d * ((float)j / nz - 0.5f);
+            p[row][i] = VkLocalToWorld(center,c,sn,(Vector3){x,0.052f,z});
+            uv[row][i] = diagonal ? (Vector2){(x-z)*0.70710678f*inv+off,(x+z)*0.70710678f*inv}
+                                  : (Vector2){x*inv+off,z*inv};
+            const float age = VkHash01(seed + 71u*j + 193u*i);
+            const bool edge = !j || j == nz || !i || i == nx;
+            const Color base = style == VK_PAVING_COURTYARD_BRICK ? (Color){197,220,225,255} : WHITE;
+            const float stains = 0.16f + 0.13f*sinf(x*0.72f + z*0.51f + sinf(z*0.91f));
+            tint[row][i] = VkTint(ColorLerp(base,(Color){112,141,118,255},
+                                           age*0.30f + stains + (edge ? 0.38f : 0)));
+            if (i && j)
+                VillageBake_EmitQuad(s_tex[VK_TEX_FIRED_SQUARE],false,
+                    p[row][i-1],uv[row][i-1],tint[row][i-1],p[row][i],uv[row][i],tint[row][i],
+                    p[prev][i],uv[prev][i],tint[prev][i],p[prev][i-1],uv[prev][i-1],tint[prev][i-1]);
+        }
+    }
+}
+
 void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, float depth,
                                   VillagePavingStyle style, unsigned int seed)
 {
@@ -1524,6 +1630,12 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
     const float rad = yawDeg * DEG2RAD;
     const float cosY = cosf(rad), sinY = sinf(rad);
 
+    if (!(width > 0 && depth > 0)) return;
+    if (style != VK_PAVING_DINH_FLAGSTONE && s_tex[VK_TEX_FIRED_SQUARE].id) {
+        VkFiredPaving(center,cosY,sinY,width,depth,style,seed);
+        return;
+    }
+
     // Damp mossy earth grout bed slightly recessed under the flagstones
     VkBoxTex(center, cosY, sinY, 0.0f, -0.024f, 0.0f,
              width - 0.18f, 0.032f, depth - 0.18f, VK_TEX_EARTH, (Color){74, 82, 56, 255});
@@ -1531,7 +1643,7 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
     const bool isDinh = (style == VK_PAVING_DINH_FLAGSTONE);
     const float slabW = isDinh ? 1.04f : 0.66f;
     const float slabD = isDinh ? 0.80f : 0.50f;
-    const float gap = isDinh ? 0.065f : 0.048f;
+    const float gap = isDinh ? 0.019f : 0.016f;
     const int cols = (int)Clamp(floorf(width / (slabW + gap)), 2.0f, 22.0f);
     const int rows = (int)Clamp(floorf(depth / (slabD + gap)), 2.0f, 18.0f);
     const float stepX = width / (float)cols;
@@ -1550,13 +1662,13 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
             const float edgeX = fminf((float)c, (float)(cols - 1 - c));
             const float edgeMin = fminf(edgeX, edgeZ);
             const float h0 = VkHash01(h + 11u);
-            if (edgeMin < 0.5f && h0 < 0.26f) continue;
-            if (edgeX < 0.5f && edgeZ < 0.5f && h0 < 0.55f) continue;
+            if (edgeMin < 0.5f && h0 < 0.045f) continue;
+            if (edgeX < 0.5f && edgeZ < 0.5f && h0 < 0.24f) continue;
 
             const float h1 = VkHash01(h + 29u);
             const float h2 = VkHash01(h + 53u);
-            const float wVar = (stepX - gap) * (0.90f + 0.12f * h1);
-            const float dVar = (stepZ - gap) * (0.90f + 0.12f * h2);
+            const float wVar = (stepX - gap) * (0.976f + 0.024f * h1);
+            const float dVar = (stepZ - gap) * (0.976f + 0.024f * h2);
             const float yJitter = -0.008f + 0.018f * VkHash01(h + 71u);
             const float thick = 0.048f + 0.016f * h1;
 
@@ -1640,11 +1752,7 @@ static float VkArchUnitHash(uint32_t value)
 
 static Color VkArchFaceTint(Color tint, Vector3 normal)
 {
-    Vector3 sunDir = s_ctx.sunDirection;
-    if (Vector3LengthSqr(sunDir) < 1e-6f) sunDir = (Vector3){0.4f, -0.8f, 0.4f};
-    const float diffuse = fmaxf(0.0f, -Vector3DotProduct(normal, sunDir));
-    const float weight = fminf(1.0f, 0.30f + s_ctx.directLight * 0.63f);
-    return ColorLerp(tint, ColorBrightness(tint, -0.28f), weight * (1.0f - diffuse) * 0.35f);
+    return VkShadeFace(tint, normal);
 }
 
 Color VillageKit_FaceTint(Color tint, Vector3 normal)
@@ -2022,7 +2130,8 @@ void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, floa
                     : (Vector3DistanceSqr(eye, (Vector3){x, y, z}) < 95.0f * 95.0f);
     const bool home = (style == VK_HIP_ROOF_HOME);
     const bool thatch = (style == VK_HIP_ROOF_THATCH || home);
-    const VillageKitTexId tex = thatch ? VK_TEX_THATCH : VK_TEX_TILE;
+    const VillageKitTexId tex = thatch ? VK_TEX_THATCH :
+        (s_tex[VK_TEX_TILE_NOSE].id ? VK_TEX_TILE_NOSE : VK_TEX_TILE);
     const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
     const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
     const float hip = w * (style == VK_HIP_ROOF_DINH ? 0.36f : home ? 0.45f : 0.39f);
@@ -2040,7 +2149,7 @@ void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, floa
         const VkRoofPatch patch = {corners[side], corners[next], ridges[side], ridges[next],
                                    rise, lift, curve, near ? (thatch ? 0.065f : 0.028f) : 0.0f, near ? 12 : 5};
         const Color surface = s_tex[tex].id ? base : thatch ? kVkArchThatch : ridgeColor;
-        const float shade = side == 0 ? 0.0f : side == 2 ? -0.19f : -0.10f;
+        const float shade = 0.0f;
         VkRoofFace(patch, tex, VkTint(ColorBrightness(surface, shade)), near, 0.0f);
         if (!s_ctx.shadowPass && (VillageBake_IsActive() || eye.y <= y + rise) && near)
             VkRoofFace(patch, VK_TEX_PLANK, VkTint((Color){118, 97, 78, 255}), near, thickness);

@@ -1,11 +1,5 @@
-// maps/worlds/nui_mat_rong/nui_mat_rong.c
-// Standalone Open World Map: Hang Mắt Rồng (Động Long Quang) — Dãy Núi Hàm Rồng, Sông Mã, Thanh Hóa.
-// Faithful to real-world geology & heritage:
-//   - Limestone karst headland ("Đầu Rồng") overlooking the wide Sông Mã river (NE)
-//   - Walkable 38m vaulted through-cave pierced SW -> NE ("Đôi Mắt Rồng": Mắt Phải SW, Mắt Trái NE)
-//   - Organic ribbed limestone vault (width ~8.5m, height ~11.5m), stalactites (nhũ đá), stalagmites,
-//     carved Bia Ma Nhai (Lê Thánh Tông 1478 "Thiên Nam Động Chủ", Lê Hiến Tông 1501), stone altar
-//   - Carved bluestone mountainside staircase climbing to the SW mouth & Vọng Giang terrace at NE mouth
+// Động Long Quang. SW and NE portals follow the published orientation.
+// The ridge, river, approach and wall profiles are inferred rather than surveyed.
 
 #include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
 
@@ -13,6 +7,7 @@
 #include "environment/env_shadow.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_karst.h"
 #include "maps/toolkit/map_village_kit.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -22,19 +17,15 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define NMR_GRID_MIN    (-160.0f)
-#define NMR_GRID_MAX    ( 160.0f)
-#define NMR_GRID_STEP   2.5f
-#define NMR_GRID_N      129
+#define NMR_GRID_MIN    (-360.0f)
+#define NMR_GRID_MAX    ( 360.0f)
+#define NMR_GRID_N      241
 #define HMR_CAVE_FLOOR  22.0f
 #define HMR_RIVER_Y     1.60f
-#define NMR_MAX_SOLIDS  96
 
-// Cave axis runs SW (-X, +Z) -> NE (+X, -Z) at 45 degrees (unit vector: (+0.7071, 0, -0.7071))
-static const float kAxisX =  0.70710678f;
-static const float kAxisZ = -0.70710678f;
-static const float kPerpX =  0.70710678f;
-static const float kPerpZ =  0.70710678f;
+static const MapKarst kLongQuang = {{0,HMR_CAVE_FLOOR,0},{0.70710678f,-0.70710678f},30,11.4f,15.5f};
+static float s_heights[NMR_GRID_N][NMR_GRID_N];
+static bool s_heightsReady;
 
 static const MapLightingPhase kNmrLighting[1] = {
     {
@@ -58,14 +49,13 @@ static MapSurfaceShader s_batchShader;
 static MapSurfaceShader s_treeShader;
 static MapRockSystem s_rocks;
 static MapTreeSystem s_forest;
+static MapShrubSystem s_brush;
 static MapLandmarkTree s_landmarks[2];
 static MapWaterSurface s_songMa;
 static MapSkyDome s_sky;
 static MapMistSystem s_mist;
 static MapLightingController s_lighting;
 static VillageScene s_scene;
-static MapSolidCollider s_solidItems[NMR_MAX_SOLIDS];
-static MapSolidColliderSet s_solids = {s_solidItems, 0, NMR_MAX_SOLIDS};
 static Vector3 s_focus;
 static Camera3D s_camera;
 static bool s_cameraValid;
@@ -84,59 +74,92 @@ static float NmrHash(uint32_t s)
     return (float)(s & 0x00FFFFFFu) / 16777215.0f;
 }
 
-// Convert world (x, z) into cave-aligned coordinates:
-//   along: -19 (SW Mắt Phải mouth) .. +19 (NE Mắt Trái mouth)
-//   perp:  cross-tunnel distance (0 = tunnel centerline)
 static inline void HmrCaveCoords(float x, float z, float *along, float *perp)
 {
-    *along = x * kAxisX + z * kAxisZ;
-    *perp  = x * kPerpX + z * kPerpZ;
+    *along = x*kLongQuang.axis.x + z*kLongQuang.axis.y;
+    *perp  = z*kLongQuang.axis.x - x*kLongQuang.axis.y;
 }
 
-static inline Vector3 HmrCaveToWorld(float along, float y, float perp)
+// Dense one-metre grid through the passage and stairway. Coarser samples
+// beyond the foot of the ridge leave room for both banks and the skyline.
+static float NmrCoordinate(int i)
 {
-    return (Vector3){
-        along * kAxisX + perp * kPerpX,
-        y,
-        along * kAxisZ + perp * kPerpZ
-    };
+    const float d = i-(NMR_GRID_N-1)*0.5f;
+    return d + copysignf(fmaxf(0,fabsf(d)-70)*4.8f,d);
 }
 
+static float NmrGridIndex(float x)
+{
+    const float d = fabsf(x);
+    return Clamp(120 + copysignf(fminf(d,70)+fmaxf(0,d-70)/5.8f,x),0,NMR_GRID_N-1);
+}
+
+enum { NMR_STEPS = 92 };
+static float NmrTrail(float a)
+{
+    return 1.88f*sinf((a+68)*0.143f)*NmrSmooth(-68,-58,a)*(1-NmrSmooth(-36,-24,a));
+}
+
+static float NmrStairHeight(float a)
+{
+    return Lerp(4.2f,HMR_CAVE_FLOOR,Clamp((a+68)/44,0,1));
+}
+
+static float NmrBed(float x, float z)
+{
+    float a,b;
+    HmrCaveCoords(x,z,&a,&b);
+    const float wave = sinf(0.042f*b+0.8f)+0.3f*cosf(0.126f*b);
+    const float nearBank = 44+5*wave;
+    const float farBank = 145+12*sinf(0.027f*b)+7*wave;
+    const float bank = NmrSmooth(nearBank-7,nearBank+10,a)*(1-NmrSmooth(farBank-9,farBank+8,a));
+    const float river = bank*(1-NmrSmooth(235,270,fabsf(b)));
+    const float plain = 3.8f + 0.6f*cosf(0.053f*a+0.024f*b) + 0.32f*sinf(0.16f*b);
+    const float pearl = (47+4.2f*sinf(0.22f*b+0.11f*a)+2.7f*cosf(0.38f*a-0.17f*b))*
+        (1-NmrSmooth(0.06f,1,hypotf((a-203)/53,(b+21+4*wave)/49)));
+    const float distant = NmrSmooth(182,280,hypotf(a,b))*
+        (27+12*sinf(0.035f*b)+8*cosf(0.075f*a)+3*sinf(0.15f*(b-a)));
+    float y = plain + pearl + distant;
+    const float head = 1-NmrSmooth(0.12f,1.02f,hypotf((a+10)/66,b/86));
+    const float flank = 1-NmrSmooth(0.10f,1,hypotf((a+1)/27,(fabsf(b)-20)/25));
+    const float rock = 0.78f*sinf(b*0.41f+a*0.27f)+0.50f*cosf(a*0.75f-b*0.17f);
+    y += (head*(22+rock)+flank*(10.5f+rock))*(1-NmrSmooth(24,nearBank,a));
+    y = Lerp(y,-2.4f,river);
+
+    // The river-facing ledge breaks into a steep apron immediately beyond the eye.
+    const float drop = NmrSmooth(16.5f,34+2*wave,a)*(1-NmrSmooth(5,16,fabsf(b)));
+    y = Lerp(y,plain+rock*0.35f,drop*(1-NmrSmooth(34,nearBank,a)));
+    const float bench = NmrSmooth(-33,-24,a)*(1-NmrSmooth(16.5f,23,a));
+    y = Lerp(y,HMR_CAVE_FLOOR,bench*(1-NmrSmooth(4.4f,13.0f,fabsf(b))));
+    const float trail = NmrSmooth(-75,-68,a)*(1-NmrSmooth(-24,-20,a));
+    const float distance = fabsf(b-NmrTrail(a));
+    // Recess the grid under treads, including the two approach transitions.
+    const float sink = 0.22f*NmrSmooth(-69,-66,a)*(1-NmrSmooth(-26,-23,a));
+    return Lerp(y,NmrStairHeight(a)-sink,trail*(1-NmrSmooth(3,10,distance)));
+}
+
+// Match the diagonal used by NmrCreateTerrain, including dry banks.
 static float NmrHeight(float x, float z)
 {
-    float along, perp;
-    HmrCaveCoords(x, z, &along, &perp);
+    if (!s_heightsReady) return NmrBed(x,z);
+    const float u=NmrGridIndex(x), v=NmrGridIndex(z);
+    const int i=(int)fminf(u,NMR_GRID_N-2), j=(int)fminf(v,NMR_GRID_N-2);
+    const float dx=u-i, dz=v-j;
+    const float a=s_heights[j][i], b=s_heights[j][i+1];
+    const float d=s_heights[j+1][i], e=s_heights[j+1][i+1];
+    return dx+dz<=1 ? a+dx*(b-a)+dz*(d-a) : e+(1-dx)*(d-e)+(1-dz)*(b-e);
+}
 
-    // 1. Sông Mã broad river valley on the Northeast side (along > +34)
-    if (along > 66.0f) return -1.8f;
-
-    // 2. Hàm Rồng limestone promontory ("Đầu Rồng") jutting out toward Sông Mã
-    //    Flanks rise to 34-42m on NW & SE sides of the cave tunnel; central tunnel floor stays at 22m!
-    const float headland = 1.0f - NmrSmooth(0.18f, 1.05f, hypotf((along + 14.0f) / 68.0f, perp / 82.0f));
-    float y = 2.4f + 26.0f * headland;
-
-    // Twin high limestone flanks embracing the cave vault (perp around ±22m)
-    const float flankL = 13.5f * (1.0f - NmrSmooth(0.12f, 1.0f, hypotf((along + 2.0f) / 28.0f, (perp + 24.0f) / 24.0f)));
-    const float flankR = 14.5f * (1.0f - NmrSmooth(0.12f, 1.0f, hypotf((along + 2.0f) / 28.0f, (perp - 24.0f) / 24.0f)));
-    y += flankL + flankR;
-
-    // Steep cliff drop-off on the NE face overlooking Sông Mã (along = +24..+56)
-    const float riverDrop = NmrSmooth(25.0f, 54.0f, along);
-    y = Lerp(y, -1.8f, riverDrop);
-
-    // 3. Flat walkable cave floor & NE/SW viewing terraces (along = -26..+26, |perp| < 6.5m)
-    const float caveAlong = NmrSmooth(-30.0f, -23.0f, along) * (1.0f - NmrSmooth(22.0f, 27.5f, along));
-    const float cavePerp  = 1.0f - NmrSmooth(4.8f, 11.5f, fabsf(perp));
-    y = Lerp(y, HMR_CAVE_FLOOR, caveAlong * cavePerp);
-
-    // 4. Gently sloped SW staircase approach ramp (along = -68..-24, |perp| < 4.5m)
-    const float stairAlong = NmrSmooth(-74.0f, -66.0f, along) * (1.0f - NmrSmooth(-25.0f, -20.0f, along));
-    const float stairPerp  = 1.0f - NmrSmooth(2.8f, 8.0f, fabsf(perp));
-    const float tClimb = Clamp((along + 68.0f) / 44.0f, 0.0f, 1.0f);
-    const float stairY = Lerp(4.2f, HMR_CAVE_FLOOR, tClimb);
-    y = Lerp(y, stairY, stairAlong * stairPerp);
-
-    return y;
+static float NmrWalkHeight(float x,float z)
+{
+    float a,b;
+    HmrCaveCoords(x,z,&a,&b);
+    if (a>=-68 && a<=-24 && fabsf(b-NmrTrail(a))<1.46f) {
+        float step = floorf((a+68)*NMR_STEPS/44);
+        return NmrStairHeight(-68+(step+1)*44/NMR_STEPS)+0.035f;
+    }
+    if (fabsf(a)<=15 && fabsf(b)<3.1f) return HMR_CAVE_FLOOR+0.032f;
+    return NmrHeight(x,z);
 }
 
 static float NmrHeightCb(float x, float z, void *ctx)
@@ -147,7 +170,7 @@ static float NmrHeightCb(float x, float z, void *ctx)
 
 bool SampleGroundSurfaceNuiMatRongMap(float x, float z, Vector3 *outPosition, Vector3 *outNormal)
 {
-    const float y = NmrHeight(x, z);
+    const float y = NmrWalkHeight(x,z);
     if (outPosition) *outPosition = (Vector3){x, y, z};
     if (outNormal) {
         const float dx = NmrHeight(x + 0.8f, z) - NmrHeight(x - 0.8f, z);
@@ -159,7 +182,7 @@ bool SampleGroundSurfaceNuiMatRongMap(float x, float z, Vector3 *outPosition, Ve
 
 float GetGroundHeightNuiMatRongMap(float x, float z)
 {
-    return NmrHeight(x, z);
+    return NmrWalkHeight(x,z);
 }
 
 static Vector3 NmrGrounded(float x, float z)
@@ -169,14 +192,12 @@ static Vector3 NmrGrounded(float x, float z)
 
 bool GetWaterInfoNuiMatRongMap(float x, float z, float *outSurfaceY, float *outWaterDepth)
 {
-    float along, perp;
-    HmrCaveCoords(x, z, &along, &perp);
-    if (along >= 42.0f) {
-        if (outSurfaceY) *outSurfaceY = HMR_RIVER_Y;
-        if (outWaterDepth) *outWaterDepth = fmaxf(0.2f, HMR_RIVER_Y - NmrHeight(x, z));
-        return true;
-    }
-    return false;
+    if (fabsf(x)>NMR_GRID_MAX || fabsf(z)>NMR_GRID_MAX) return false;
+    const float depth = HMR_RIVER_Y-NmrHeight(x,z);
+    if (depth<=0) return false;
+    if (outSurfaceY) *outSurfaceY = HMR_RIVER_Y;
+    if (outWaterDepth) *outWaterDepth = depth;
+    return true;
 }
 
 void SetWaterInteractorNuiMatRongMap(Vector3 position, Vector3 velocity, float radius)
@@ -192,7 +213,9 @@ void AddWaterRippleNuiMatRongMap(Vector3 position, float radius, float intensity
 void NuiMatRong_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY)
 {
     if (!pos) return;
-    MapProp_ResolveSolidCollisions(&s_solids, pos, agentRadius, stepHeight, inOutGroundY, NmrHeightCb, NULL);
+    (void)stepHeight;
+    MapKarst_Resolve(&kLongQuang,pos,agentRadius);
+    if (inOutGroundY) *inOutGroundY=NmrWalkHeight(pos->x,pos->z);
 }
 
 static Color NmrTerrainColor(float x, float y, float z, Vector3 normal)
@@ -206,9 +229,9 @@ static Color NmrTerrainColor(float x, float y, float z, Vector3 normal)
     const Color limestone = ColorLerp((Color){114, 118, 110, 255}, (Color){154, 152, 140, 255}, grain);
     Color col = ColorLerp(grass, limestone, cliff * 0.90f);
     // Cave stone floor shading inside Động Long Quang
-    if (fabsf(along) < 22.0f && fabsf(perp) < 6.0f) {
-        col = ColorLerp(col, (Color){116, 118, 112, 255}, 0.85f);
-    }
+    const float wear=(1-NmrSmooth(1.8f,5.5f,fabsf(perp-NmrTrail(along))))*
+                     NmrSmooth(-74,-66,along)*(1-NmrSmooth(17,24,along));
+    col = ColorLerp(col, (Color){139,132,115,255}, wear);
     // Riverbank alluvial sand
     if (y < HMR_RIVER_Y + 0.9f) {
         col = ColorLerp(col, (Color){142, 132, 106, 255}, 0.65f);
@@ -218,6 +241,10 @@ static Color NmrTerrainColor(float x, float y, float z, Vector3 normal)
 
 static Model NmrCreateTerrain(void)
 {
+    for (int r=0; r<NMR_GRID_N; ++r)
+        for (int c=0; c<NMR_GRID_N; ++c)
+            s_heights[r][c] = NmrBed(NmrCoordinate(c),NmrCoordinate(r));
+    s_heightsReady=true;
     Mesh mesh = {0};
     mesh.vertexCount = NMR_GRID_N * NMR_GRID_N;
     mesh.triangleCount = 2 * (NMR_GRID_N - 1) * (NMR_GRID_N - 1);
@@ -226,13 +253,23 @@ static Model NmrCreateTerrain(void)
     mesh.normals = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
     mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
     mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.normals || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices);
+        MemFree(mesh.texcoords);
+        MemFree(mesh.normals);
+        MemFree(mesh.colors);
+        MemFree(mesh.indices);
+        s_heightsReady=false;
+        return (Model){0};
+    }
     for (int r = 0; r < NMR_GRID_N; ++r) {
         for (int c = 0; c < NMR_GRID_N; ++c) {
             const int i = r * NMR_GRID_N + c;
-            const float x = NMR_GRID_MIN + (float)c * NMR_GRID_STEP;
-            const float z = NMR_GRID_MIN + (float)r * NMR_GRID_STEP;
+            const float x = NmrCoordinate(c);
+            const float z = NmrCoordinate(r);
             Vector3 pos, norm;
             SampleGroundSurfaceNuiMatRongMap(x, z, &pos, &norm);
+            pos.y = s_heights[r][c];
             const Color col = NmrTerrainColor(x, pos.y, z, norm);
             mesh.vertices[i * 3] = pos.x; mesh.vertices[i * 3 + 1] = pos.y; mesh.vertices[i * 3 + 2] = pos.z;
             mesh.texcoords[i * 2] = (x - NMR_GRID_MIN) / (NMR_GRID_MAX - NMR_GRID_MIN);
@@ -260,171 +297,103 @@ static Model NmrCreateTerrain(void)
 // Hang Mắt Rồng (Động Long Quang) — Walkable 3D Limestone Vaulted Through-Cave
 // ============================================================================
 
-static void DrawHangMatRongVault(void)
+// A hand-drawn reading of the recorded byline 天南洞主. Keep the strokes
+// on a single planar bay of the left wall, without a separate plaque.
+static void NmrByline(Color tint)
 {
-    const Texture2D stoneTex = VillageBake_IsShadow() ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_STONE);
-    const Color tint = s_lighting.current.propTint;
-
-    // 1. Organic double-walled limestone karst tunnel arch (along = -19m SW .. +19m NE)
-    //    Inner ceiling: width ~8.8m, height ~11.2m (iconic oval "Dragon Eye" silhouette!)
-    //    Outer mountain shell: width ~26m, height ~18.5m, seamlessly merging into the hillside flanks!
-    const int lenSegs = 14;
-    const int arcSegs = 14;
-    const float halfLen = 19.0f;
-
-    Vector3 inRing[15][15];
-    Vector3 outRing[15][15];
-    for (int i = 0; i <= lenSegs; ++i) {
-        const float u = (float)i / (float)lenSegs;
-        const float along = Lerp(-halfLen, halfLen, u);
-        // Slightly wider at the two open Dragon Eye mouths, majestic vaulted dome in the middle
-        const float mouthFlare = 1.0f + 0.14f * (2.0f * u - 1.0f) * (2.0f * u - 1.0f);
-        const float domeLift   = 1.0f + 0.12f * sinf(u * PI);
-        for (int j = 0; j <= arcSegs; ++j) {
-            const float v = (float)j / (float)arcSegs;
-            const float theta = v * PI; // 0 = right wall (+perp), PI/2 = ceiling apex, PI = left wall (-perp)
-            const float noiseIn  = 0.45f * sinf(along * 0.42f + theta * 3.0f) + 0.25f * cosf(along * 0.75f - theta * 5.0f);
-            const float noiseOut = 1.15f * sinf(along * 0.24f + theta * 2.5f) + 0.65f * cosf(along * 0.48f + theta * 4.0f);
-
-            const float inR_x = (4.6f * mouthFlare + noiseIn * 0.55f);
-            const float inR_y = (10.8f * domeLift  + noiseIn * 0.65f);
-            const float inPerp = cosf(theta) * inR_x;
-            const float inY    = HMR_CAVE_FLOOR - 0.6f + sinf(theta) * inR_y;
-            inRing[i][j] = HmrCaveToWorld(along, inY, inPerp);
-
-            // Outer limestone headland shell (forms the rocky mountain ridge above the cave)
-            const float outR_x = (15.5f + noiseOut * 1.4f) * (0.86f + 0.14f * sinf(u * PI));
-            const float outR_y = (17.2f + noiseOut * 1.2f) * (0.84f + 0.16f * sinf(u * PI));
-            const float outPerp = cosf(theta) * outR_x;
-            const float outY    = HMR_CAVE_FLOOR - 2.2f + sinf(theta) * outR_y;
-            outRing[i][j] = HmrCaveToWorld(along, outY, outPerp);
+    static const unsigned char strokes[][5] = {
+        {0,2,1,8,1},{0,1,4,9,4},{0,5,1,5,4},{0,5,4,4,7},{0,4,7,1,9},
+        {0,5,4,7,7},{0,7,7,9,9},
+        {1,1,1,9,1},{1,5,0,5,3},{1,1,3,1,9},{1,1,3,9,3},{1,9,3,9,9},
+        {1,9,9,8,8},{1,3,4,4,5},{1,7,4,6,5},{1,3,5,7,5},{1,3,7,7,7},{1,5,5,5,9},
+        {2,0,1,2,2},{2,0,4,2,5},{2,0,9,2,6},{2,3,1,3,9},{2,3,1,9,1},
+        {2,9,1,9,9},{2,9,9,8,8},{2,4,3,8,3},{2,5,5,5,7},{2,5,5,7,5},{2,7,5,7,7},{2,5,7,7,7},
+        {3,4,0,5,1},{3,2,2,8,2},{3,2,5,8,5},{3,5,2,5,9},{3,1,9,9,9}
+    };
+    const Vector2 uv = {0};
+    for (size_t i=0; i<sizeof(strokes)/sizeof(strokes[0]); ++i) {
+        const unsigned char *s=strokes[i];
+        const float x=-8.89f+0.029f*s[1], y=2.10f-0.35f*s[0]-0.029f*s[2];
+        const float dx=0.029f*(s[3]-s[1]), dy=0.029f*(s[2]-s[4]);
+        const float w=(0.011f+0.004f*NmrHash(i))/hypotf(dx,dy);
+        const float nx=-dy*w, ny=dx*w;
+        for (int layer=0; layer<2; ++layer) {
+            const float h=y-(layer ? 0 : 0.007f), inset=layer ? 0.006f : 0.003f;
+            const Color col=ColorTint(layer ? (Color){42,39,34,255} : (Color){163,155,134,255},tint);
+            Vector3 a=MapKarst_WallPoint(&kLongQuang,x-nx,-1,h-ny,inset);
+            Vector3 b=MapKarst_WallPoint(&kLongQuang,x+dx-nx,-1,h+dy-ny,inset);
+            Vector3 c=MapKarst_WallPoint(&kLongQuang,x+dx+nx,-1,h+dy+ny,inset);
+            Vector3 d=MapKarst_WallPoint(&kLongQuang,x+nx,-1,h+ny,inset);
+            VillageBake_EmitQuad((Texture2D){0},false,a,uv,col,b,uv,col,c,uv,col,d,uv,col);
         }
     }
-
-    for (int i = 0; i < lenSegs; ++i) {
-        const float u0 = (float)i / (float)lenSegs;
-        const float u1 = (float)(i + 1) / (float)lenSegs;
-        // Natural cavern lighting gradient: brighter near the two Dragon Eye mouths, cool deep rock inside
-        const float depthShade0 = 0.52f + 0.48f * fabsf(2.0f * u0 - 1.0f);
-        const float depthShade1 = 0.52f + 0.48f * fabsf(2.0f * u1 - 1.0f);
-
-        for (int j = 0; j < arcSegs; ++j) {
-            const float v0 = (float)j / (float)arcSegs;
-            const float v1 = (float)(j + 1) / (float)arcSegs;
-
-            // Inner vaulted cave ceiling & walls (facing inward toward the player!)
-            const Vector3 ia = inRing[i][j], ib = inRing[i + 1][j], ic = inRing[i + 1][j + 1], id = inRing[i][j + 1];
-            const Vector3 nIn = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(id, ia), Vector3Subtract(ib, ia)));
-            const Color cIn0 = VillageKit_FaceTint(ColorTint((Color){(unsigned char)(146 * depthShade0), (unsigned char)(148 * depthShade0), (unsigned char)(138 * depthShade0), 255}, tint), nIn);
-            const Color cIn1 = VillageKit_FaceTint(ColorTint((Color){(unsigned char)(146 * depthShade1), (unsigned char)(148 * depthShade1), (unsigned char)(138 * depthShade1), 255}, tint), nIn);
-            VillageBake_EmitQuad(stoneTex, false,
-                                 ia, (Vector2){u0 * 9.0f, v0 * 5.0f}, cIn0,
-                                 id, (Vector2){u0 * 9.0f, v1 * 5.0f}, cIn0,
-                                 ic, (Vector2){u1 * 9.0f, v1 * 5.0f}, cIn1,
-                                 ib, (Vector2){u1 * 9.0f, v0 * 5.0f}, cIn1);
-
-            // Outer limestone mountain shell (facing outward to sky & Sông Mã!)
-            const Vector3 oa = outRing[i][j], ob = outRing[i + 1][j], oc = outRing[i + 1][j + 1], od = outRing[i][j + 1];
-            const Vector3 nOut = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(od, oa), Vector3Subtract(ob, oa)));
-            // Mossy limestone top blending into weathered gray-beige karst cliff sides
-            const Color baseOut = (nOut.y > 0.55f) ? (Color){82, 108, 66, 255} : (Color){136, 138, 128, 255};
-            const Color cOut = VillageKit_FaceTint(ColorTint(baseOut, tint), nOut);
-            VillageBake_EmitQuad(stoneTex, false,
-                                 oa, (Vector2){u0 * 10.0f, v0 * 6.0f}, cOut,
-                                 od, (Vector2){u0 * 10.0f, v1 * 6.0f}, cOut,
-                                 oc, (Vector2){u1 * 10.0f, v1 * 6.0f}, cOut,
-                                 ob, (Vector2){u1 * 10.0f, v0 * 6.0f}, cOut);
-        }
-    }
-
-    // Close the thick rocky cave-mouth rims at both Dragon Eye openings (SW i=0 and NE i=lenSegs)
-    for (int end = 0; end < 2; ++end) {
-        const int idx = (end == 0) ? 0 : lenSegs;
-        const Vector3 nEnd = (end == 0) ? (Vector3){-kAxisX, 0.0f, -kAxisZ} : (Vector3){kAxisX, 0.0f, kAxisZ};
-        const Color cRim = VillageKit_FaceTint(ColorTint((Color){128, 130, 120, 255}, tint), nEnd);
-        for (int j = 0; j < arcSegs; ++j) {
-            const Vector3 a = inRing[idx][j], b = inRing[idx][j + 1];
-            const Vector3 c = outRing[idx][j + 1], d = outRing[idx][j];
-            if (end == 0) {
-                VillageBake_EmitQuad(stoneTex, false, a, (Vector2){0,0}, cRim, d, (Vector2){0,1}, cRim, c, (Vector2){1,1}, cRim, b, (Vector2){1,0}, cRim);
-            } else {
-                VillageBake_EmitQuad(stoneTex, false, a, (Vector2){0,0}, cRim, b, (Vector2){1,0}, cRim, c, (Vector2){1,1}, cRim, d, (Vector2){0,1}, cRim);
-            }
-        }
-    }
-
-    // 2. Hanging limestone stalactites (nhũ đá) along the vaulted ceiling & stalagmites along edges
-    const Color stalCol = ColorTint((Color){156, 152, 136, 255}, tint);
-    for (int k = 0; k < 28; ++k) {
-        const uint32_t s = 8101u + (uint32_t)k * 43u;
-        const float along = Lerp(-16.5f, 16.5f, NmrHash(s));
-        const float perp  = Lerp(-2.8f, 2.8f, NmrHash(s + 11u));
-        const float len   = 1.2f + 2.4f * NmrHash(s + 23u);
-        const float rTop  = 0.22f + 0.28f * NmrHash(s + 31u);
-        const float ceilY = HMR_CAVE_FLOOR + 10.6f * sqrtf(fmaxf(0.15f, 1.0f - (perp / 4.8f) * (perp / 4.8f)));
-        const Vector3 top = HmrCaveToWorld(along, ceilY + 0.2f, perp);
-        const Vector3 tip = HmrCaveToWorld(along, ceilY - len, perp);
-        VillageBake_EmitCylinderEx(top, tip, rTop, 0.03f, 7, stalCol);
-    }
-
-    // 3. Hệ thống Bia Ma Nhai (carved imperial poems on cave walls: Lê Thánh Tông 1478, Lê Hiến Tông 1501)
-    const Color steleFrame = ColorTint((Color){96, 98, 92, 255}, tint);
-    const Color steleFace  = ColorTint((Color){168, 162, 144, 255}, tint);
-    static const float kBiaAlong[4] = {-9.5f, -2.0f, 5.5f, 11.0f};
-    for (int b = 0; b < 4; ++b) {
-        const float side = (b % 2 == 0) ? -4.1f : 4.1f;
-        const Vector3 p = HmrCaveToWorld(kBiaAlong[b], HMR_CAVE_FLOOR + 1.4f, side);
-        VillageKit_DrawFinishBox(VK_TEX_STONE, p.x, p.y, p.z, 1.65f, 2.25f, 0.55f, steleFrame, steleFrame);
-        VillageKit_DrawFinishBox(VK_TEX_STONE, p.x, p.y + 0.18f, p.z, 1.32f, 1.85f, 0.62f, steleFace, steleFace);
-    }
-
-    // 4. Ancient stone incense altar (bàn thờ đá cổ) & stone lanterns inside Động Long Quang
-    const Vector3 altar = HmrCaveToWorld(0.0f, HMR_CAVE_FLOOR, -2.8f);
-    VillageKit_DrawFinishBox(VK_TEX_STONE, altar.x, altar.y, altar.z, 2.2f, 0.95f, 1.1f, steleFrame, steleFrame);
-    VillageBake_EmitCylinder((Vector3){altar.x, altar.y + 0.95f, altar.z}, 0.22f, 0.16f, 0.28f, 10, ColorTint((Color){82, 86, 74, 255}, tint));
-    VillageKit_DrawStoneLantern(HmrCaveToWorld(-14.0f, HMR_CAVE_FLOOR, -3.2f));
-    VillageKit_DrawStoneLantern(HmrCaveToWorld( 14.0f, HMR_CAVE_FLOOR,  3.2f));
-    VillageKit_DrawAncientPaving(HmrCaveToWorld(0.0f, HMR_CAVE_FLOOR + 0.04f, 0.0f), 45.0f, 38.0f, 6.8f, VK_PAVING_DINH_FLAGSTONE, 921u);
 }
 
-static void DrawHangMatRongStairsAndTerrace(void)
+static void DrawHangMatRongVault(void)
 {
-    // 1. Carved Thanh Hóa bluestone staircase properly aligned along the 45° SW -> NE axis
-    const Texture2D stoneTex = VillageBake_IsShadow() ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_STONE);
-    const Color topCol = VillageKit_FaceTint(ColorTint((Color){154, 156, 146, 255}, s_lighting.current.propTint), (Vector3){0,1,0});
-    const Color riserCol = VillageKit_FaceTint(ColorTint((Color){118, 120, 112, 255}, s_lighting.current.propTint), (Vector3){-kAxisX, 0, -kAxisZ});
-    const int steps = 44;
-    const float halfW = 2.1f;
-    for (int i = 0; i < steps; ++i) {
-        const float a0 = Lerp(-66.0f, -20.5f, (float)i / (float)steps);
-        const float a1 = Lerp(-66.0f, -20.5f, (float)(i + 1) / (float)steps);
-        const Vector3 mid = HmrCaveToWorld(0.5f * (a0 + a1), 0.0f, 0.0f);
-        const float y = NmrHeight(mid.x, mid.z) + 0.14f;
-        const Vector3 tl = HmrCaveToWorld(a0, y, -halfW), tr = HmrCaveToWorld(a0, y, halfW);
-        const Vector3 bl = HmrCaveToWorld(a1, y, -halfW), br = HmrCaveToWorld(a1, y, halfW);
-        const Vector3 fl = HmrCaveToWorld(a0, y - 0.55f, -halfW), fr = HmrCaveToWorld(a0, y - 0.55f, halfW);
-        VillageBake_EmitQuad(stoneTex, false, tl, (Vector2){0,0}, topCol, tr, (Vector2){2,0}, topCol, br, (Vector2){2,1}, topCol, bl, (Vector2){0,1}, topCol);
-        VillageBake_EmitQuad(stoneTex, false, fl, (Vector2){0,0}, riserCol, fr, (Vector2){2,0}, riserCol, tr, (Vector2){2,0.5f}, riserCol, tl, (Vector2){0,0.5f}, riserCol);
+    MapKarst_Draw(&kLongQuang,s_lighting.current.propTint,false);
+    // Interlock ledges with the two cliff faces. The innermost blocks
+    // stop short of the passage, leaving the sightline through both eyes.
+    for (int i=0; i<28; ++i) {
+        const float along=(i&1 ? 1 : -1)*(15+1.3f*NmrHash(i+182u));
+        const float across=(i&2 ? 1 : -1)*(5.3f+1.38f*(i/4));
+        Vector3 base=MapKarst_Point(&kLongQuang,along,across,0);
+        base.y=NmrHeight(base.x,base.z)-2.6f;
+        const float h=3.8f+4.7f*NmrHash(i+462u);
+        const float w=2.3f+1.5f*NmrHash(i+585u);
+        const Color stone=ColorLerp((Color){186,184,171,255},(Color){124,143,95,255},NmrHash(381u+i));
+        MapKarst_Outcrop(base,(Vector3){w,h,w*0.92f},i*7.1f,ColorTint(stone,s_lighting.current.propTint));
     }
-    const Vector3 l1 = HmrCaveToWorld(-44.0f, 0.0f, -2.8f);
-    const Vector3 l2 = HmrCaveToWorld(-24.0f, 0.0f,  2.8f);
-    VillageKit_DrawStoneLantern(NmrGrounded(l1.x, l1.z));
-    VillageKit_DrawStoneLantern(NmrGrounded(l2.x, l2.z));
+    if (!VillageBake_IsShadow()) NmrByline(s_lighting.current.propTint);
+}
 
-    // 2. Vọng Giang Terrace & viewing pavilion outside Mắt Trái (NE mouth) overlooking Sông Mã
-    const Vector3 nePos = HmrCaveToWorld(23.0f, HMR_CAVE_FLOOR, 0.0f);
-    VillageKit_DrawAncientPaving(nePos, 45.0f, 10.0f, 12.0f, VK_PAVING_DINH_FLAGSTONE, 941u);
-    const Vector3 pavPos = HmrCaveToWorld(22.0f, HMR_CAVE_FLOOR, 7.5f);
-    VillageKit_DrawPavilion(pavPos, 45.0f, 2.8f, 2.8f, true);
-    VillageKit_DrawStoneLantern(HmrCaveToWorld(24.5f, HMR_CAVE_FLOOR, -4.5f));
-    VillageKit_DrawStoneLantern(HmrCaveToWorld(24.5f, HMR_CAVE_FLOOR,  4.5f));
+static void DrawHangMatRongStairs(void)
+{
+    const Texture2D tex = VillageBake_IsShadow() ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_KARST);
+    const Color tint = s_lighting.current.propTint;
+    const Color side = ColorTint((Color){118,123,110,255},tint);
+    for (int i=0; i<NMR_STEPS; ++i) {
+        const float a = -68.0f+44.0f*i/NMR_STEPS, b = -68.0f+44.0f*(i+1)/NMR_STEPS;
+        const float y = NmrStairHeight(b)+0.035f-HMR_CAVE_FLOOR;
+        const float y0 = NmrStairHeight(a)+0.035f-HMR_CAVE_FLOOR;
+        const float w = 1.48f+0.10f*NmrHash(510u+i);
+        const float v = i*0.19f;
+        const Color top = ColorTint(ColorLerp((Color){157,154,139,255},(Color){202,193,166,255},NmrHash(412u+i)),tint);
+        const Vector3 l=MapKarst_Point(&kLongQuang,a,NmrTrail(a)-w,y);
+        const Vector3 r=MapKarst_Point(&kLongQuang,a,NmrTrail(a)+w,y);
+        const Vector3 p=MapKarst_Point(&kLongQuang,b,NmrTrail(b)-w,y);
+        const Vector3 q=MapKarst_Point(&kLongQuang,b,NmrTrail(b)+w,y);
+        const Vector3 lowL={l.x,y0+HMR_CAVE_FLOOR,l.z}, lowR={r.x,y0+HMR_CAVE_FLOOR,r.z};
+        VillageBake_EmitQuad(tex,false,l,(Vector2){0,v},top,r,(Vector2){1,v},top,
+                             q,(Vector2){1,v+0.19f},top,p,(Vector2){0,v+0.19f},top);
+        VillageBake_EmitQuad(tex,false,lowL,(Vector2){0,v},side,lowR,(Vector2){1,v},side,
+                             r,(Vector2){1,v+0.1f},side,l,(Vector2){0,v+0.1f},side);
+        for (int edge=0; edge<2; ++edge) {
+            Vector3 u=edge?r:p, t=edge?q:l;
+            Vector3 footU={u.x,u.y-0.69f,u.z}, footT={t.x,t.y-0.69f,t.z};
+            VillageBake_EmitQuad(tex,false,u,(Vector2){0,v},side,footU,(Vector2){0,v+0.3f},side,
+                                 footT,(Vector2){0.3f,v+0.3f},side,t,(Vector2){0.3f,v},side);
+        }
+    }
+}
+
+// Sample the downslope edge as well as the centre to seat slabs on steep banks.
+static Vector3 NmrRockBase(Vector3 p, float radius, float height)
+{
+    float low=p.y;
+    for (int i=0; i<8; ++i) {
+        const float angle=PI*i*0.25f;
+        low=fminf(low,NmrHeight(p.x+cosf(angle)*radius*0.72f,p.z+sinf(angle)*radius*0.72f));
+    }
+    p.y-=fminf(0.72f*height,0.29f*height+0.72f*(p.y-low));
+    return p;
 }
 
 static void NmrCreateRocks(void)
 {
     s_rocks = MapProp_CreateRockSystem("assets/textures/rock_diffuse.png",
                                        "assets/textures/rock_normal.png",
-                                       "assets/textures/rock_roughness.png", 140);
+                                       "assets/textures/rock_roughness.png", 300);
     // Broad natural limestone karst boulders clothing the Hàm Rồng headland & river cliff
     for (int i = 0; i < 110; ++i) {
         const uint32_t s = 5100u + (uint32_t)i * 41u;
@@ -436,19 +405,40 @@ static void NmrCreateRocks(void)
         if (along > -68.0f && along < 28.0f && fabsf(perp) < 8.5f) continue;
         if (along > 52.0f) continue;
         Vector3 p = NmrGrounded(x, z);
-        p.y -= 0.35f;
         const float r = 1.6f + 3.4f * NmrHash(s + 23u);
         const float h = r * (0.55f + 0.35f * NmrHash(s + 31u));
-        MapProp_AddRockItem(&s_rocks, p, r, h, 360.0f * NmrHash(s + 41u),
-                            (i % 3 == 0) ? MAP_ROCK_GRANITE : MAP_ROCK_BOULDER);
+        MapProp_AddRockItem(&s_rocks, NmrRockBase(p,r,h), r, h, 360.0f * NmrHash(s + 41u),
+                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE);
+    }
+    for (int i=0; i<26; ++i) {
+        Vector3 p=MapKarst_Point(&kLongQuang,172+32*NmrHash(831u+i),-54+70*NmrHash(451u+i),0);
+        p=NmrGrounded(p.x,p.z);
+        const float r=3+4*NmrHash(i+13u), h=4+5*NmrHash(i+39u);
+        MapProp_AddRockItem(&s_rocks,NmrRockBase(p,r,h),r,h,360*NmrHash(i+370u),
+                            i%3 ? MAP_ROCK_SLATE : MAP_ROCK_BOULDER);
+    }
+    for (int i=0; i<164; ++i) {
+        const int side = (i&1) ? 1 : -1;
+        const float t=NmrHash(443u+i);
+        const float a=Lerp(-68,28,t);
+        const bool portal = fabsf(a)<19;
+        const float radius = (portal ? 1.1f : 0.16f)+NmrHash(i+243u)*(portal ? 2.1f : 0.66f);
+        const float b=NmrTrail(a)+side*((portal ? 3.6f : 1.82f)+radius*1.4f+NmrHash(906u+i)*(portal ? 7 : 4));
+        const Vector3 point=MapKarst_Point(&kLongQuang,a,b,0);
+        Vector3 p=NmrGrounded(point.x,point.z);
+        const float h=radius*(0.54f+0.56f*NmrHash(i+837u));
+        MapProp_AddRockItem(&s_rocks,NmrRockBase(p,radius,h),radius,h,360*NmrHash(i),
+                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE);
     }
 }
 
 static void NmrCreateForest(void)
 {
-    MapTreePlacement *trees = MemAlloc(420u * sizeof(MapTreePlacement));
+    enum { LOCAL = 260, BANK = 280, TRAIL = 70 };
+    MapTreePlacement *trees = MemAlloc((LOCAL+BANK+TRAIL) * sizeof(MapTreePlacement));
+    if (!trees) return;
     int count = 0;
-    for (int i = 0; i < 760 && count < 400; ++i) {
+    for (int i = 0; i < 760 && count < LOCAL; ++i) {
         const uint32_t s = 7701u + (uint32_t)i * 53u;
         const float x = Lerp(-140.0f, 110.0f, NmrHash(s));
         const float z = Lerp(-110.0f, 140.0f, NmrHash(s + 7u));
@@ -467,8 +457,44 @@ static void NmrCreateForest(void)
             .archetype = (s % 5u == 0) ? MAP_TREE_BAMBOO : ((s % 2u == 0) ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_MEADOW_OAK),
         };
     }
+    for (int i=0; i<BANK+TRAIL; ++i) {
+        const float a=i<BANK ? Lerp(151,230,NmrHash(170u+i)) : Lerp(-67,-22,NmrHash(378u+i));
+        const float b=i<BANK ? Lerp(-116,116,NmrHash(477u+i)) :
+                        NmrTrail(a)+((i&1)?1:-1)*(4.2f+6*NmrHash(420u+i));
+        Vector3 p=MapKarst_Point(&kLongQuang,a,b,0);
+        p=NmrGrounded(p.x,p.z);
+        if (p.y < HMR_RIVER_Y+0.7f) continue;
+        p.y -= 0.20f;
+        const float scale=(i<BANK ? 0.9f : 0.59f)+NmrHash(146u+i)*0.64f;
+        trees[count++]=(MapTreePlacement){.position=p,.scaleXZ=scale,.scaleY=scale,
+            .rotationDeg=360*NmrHash(i),.phase=NmrHash(26u+i),
+            .canopyTint={183,204,145,255},.archetype=i%4 ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_BAMBOO};
+    }
     s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 280.0f);
     MemFree(trees);
+
+    // Low clusters on the approach, around both lips and on the exposed bank.
+    enum { BRUSH_COUNT = 340 };
+    MapShrubPlacement *brush=MemAlloc(BRUSH_COUNT*sizeof(*brush));
+    if (!brush) return;
+    int n=0;
+    for (int i=0; i<BRUSH_COUNT; ++i) {
+        const int clump=i/4;
+        const float a=(i>=238 ? ((clump&2) ? 18.6f : -18.6f) :
+                       i<148 ? Lerp(-67,-18,NmrHash(clump+990u)) :
+                               Lerp(16,34,NmrHash(clump+310u)))+2*sinf(2.31f*i);
+        if (fabsf(a)<16) continue;
+        const float b=NmrTrail(a)+(clump%2 ? 1 : -1)*
+                      (2.6f+NmrHash(clump+545u)*(i>=238 ? 15 : 7.2f)+NmrHash(i+330u)*1.9f);
+        Vector3 p=MapKarst_Point(&kLongQuang,a,b,0);
+        p.y=NmrHeight(p.x,p.z)-0.12f;
+        const float scale=0.52f+NmrHash(i+341u)*1.2f;
+        brush[n++]=(MapShrubPlacement){.position=p,.scaleXZ=scale,.scaleY=scale*0.79f,
+            .rotationDeg=360*NmrHash(i+32u),.phase=NmrHash(i+654u),.archetype=MAP_SHRUB_LUSH_AZALEA,
+            .foliageTint={158,191,124,255},.accentTint={163,156,105,255}};
+    }
+    s_brush=MapProp_CreateShrubSystem(brush,n,NULL,(Vector3){0},120);
+    MemFree(brush);
 }
 
 static void DrawNmrGroupCb(void *idxPtr);
@@ -483,7 +509,7 @@ enum { NMR_GROUP_COUNT = (int)(sizeof(kNmrGroups) / sizeof(kNmrGroups[0])) };
 static void DrawNmrGroupCb(void *idxPtr)
 {
     static void (*const kFns[NMR_GROUP_COUNT])(void) = {
-        DrawHangMatRongVault, DrawHangMatRongStairsAndTerrace,
+        DrawHangMatRongVault, DrawHangMatRongStairs,
     };
     const int idx = (int)(intptr_t)idxPtr;
     if (idx >= 0 && idx < NMR_GROUP_COUNT && kFns[idx]) kFns[idx]();
@@ -519,6 +545,8 @@ static void NmrDrawCasters(Shader depth, bool staticPass)
             MapProp_DrawLandmarkTree(&s_landmarks[i], WHITE, (Shader){0}, depth, staticPass);
     }
     MapProp_DrawRockSystemShadowCasters(&s_rocks, depth);
+    if (!staticPass && s_brush.ready)
+        MapProp_DrawShrubShadowCasters(&s_brush,(Vector3){0},s_time,(Vector2){0.72f,0.45f},0.16f);
     if (s_forest.ready) MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.72f, 0.45f}, 0.24f);
 }
 
@@ -542,6 +570,7 @@ void NuiMatRong_PrepareFrame(Camera3D camera)
             EnvShadow_EndStaticCapture();
         }
     }
+    if (s_brush.ready) MapProp_PrepareShrubSystem(&s_brush,(Vector3){0});
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
 }
 
@@ -558,9 +587,9 @@ void InitNuiMatRongMap(void)
     s_terrain = NmrCreateTerrain();
     s_ready = s_terrain.meshCount > 0;
     s_time = 0.0f;
-    s_solids.count = 0;
+
     // Spawn at foot of the SW carved staircase looking up at the Southwest Dragon Eye mouth!
-    s_focus = NmrGrounded(-46.0f, 46.0f);
+    s_focus = NmrGrounded(-49.0f,49.0f);
     s_cameraValid = false;
 
     if (s_ready) {
@@ -584,9 +613,13 @@ void InitNuiMatRongMap(void)
             .barkStyle = MAP_BARK_FURROWED, .sampleGroundY = NmrHeightCb,
         });
         // Broad Sông Mã river flowing past the Northeast cliff base of Hàm Rồng
-        s_songMa = MapProp_CreateWaterPatch(
-            (Vector3){72.0f, HMR_RIVER_Y, -72.0f}, 180.0f, 180.0f,
-            MapProp_DefaultPondWaterConfig((Vector3){72.0f, HMR_RIVER_Y, -72.0f}, 90.0f, 90.0f, -1.8f, 8911u));
+        MapWaterConfig river = MapProp_DefaultPondWaterConfig((Vector3){0,HMR_RIVER_Y,0},330,330,-2.4f,8911u);
+        river.deepColor = (Color){56,101,94,255};
+        river.shallowColor = (Color){112,132,106,255};
+        river.flowVelocity = (Vector2){0.64f,0.64f};
+        river.maxDepth = 4.0f;
+        river.waveHeight = 0.045f;
+        s_songMa = MapProp_CreateWaterPatch(river.center,660,660,river);
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
         MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){
@@ -596,22 +629,13 @@ void InitNuiMatRongMap(void)
         });
     }
 
-    // Solid colliders for cave side walls so player walks cleanly through the vaulted tunnel
-    for (int i = -3; i <= 3; ++i) {
-        const float along = (float)i * 5.2f;
-        const Vector3 wl = HmrCaveToWorld(along, HMR_CAVE_FLOOR, -5.6f);
-        const Vector3 wr = HmrCaveToWorld(along, HMR_CAVE_FLOOR,  5.6f);
-        MapProp_AddSolidCollider(&s_solids, wl.x, wl.z, 2.2f, 2.2f, HMR_CAVE_FLOOR + 11.0f, true);
-        MapProp_AddSolidCollider(&s_solids, wr.x, wr.z, 2.2f, 2.2f, HMR_CAVE_FLOOR + 11.0f, true);
-    }
-
     MapManager_SetActiveMetadata(&(MapSpatialMetadata){
         .spawnPoint = s_focus,
         .arenaCenter = {0.0f, 0.0f, 0.0f},
         .arenaRadius = 155.0f,
         .hasPlayableRect = true,
-        .minX = NMR_GRID_MIN + 10.0f, .maxX = NMR_GRID_MAX - 10.0f,
-        .minZ = NMR_GRID_MIN + 10.0f, .maxZ = NMR_GRID_MAX - 10.0f,
+        .minX = -150, .maxX = 150,
+        .minZ = -150, .maxZ = 150,
     });
     MapManager_RegisterCollisionHooks("NUI_MAT_RONG", NuiMatRong_ResolveCollision);
     Environment_SetTimeOfDaySpeed(0.0f);
@@ -665,6 +689,7 @@ void DrawNuiMatRongMap(void)
     NmrSyncVillageContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
 
+    if (s_brush.ready) MapProp_DrawShrubSystem(&s_brush,(Vector3){0},s_time,(Vector2){0.72f,0.45f},0.16f);
     if (s_forest.ready) MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.72f, 0.45f}, 0.24f);
     MapProp_DrawSkyDome(&s_sky);
 }
@@ -689,11 +714,14 @@ void UnloadNuiMatRongMap(void)
     if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);
     s_terrainGrain = (Texture2D){0};
     MapProp_UnloadRockSystem(&s_rocks);
+    MapProp_UnloadShrubSystem(&s_brush);
+    s_brush=(MapShrubSystem){0};
     MapProp_UnloadTreeSystem(&s_forest);
     s_forest = (MapTreeSystem){0};
     MapProp_UnloadWaterSurface(&s_songMa);
     s_terrain = (Model){0};
     s_ready = false;
-    s_solids.count = 0;
+    s_heightsReady = false;
+
     s_cameraValid = false;
 }

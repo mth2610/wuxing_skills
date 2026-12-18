@@ -15,7 +15,7 @@ static VillageKitContext s_impCtx = {
     .directLight = 1.0f,
 };
 
-// Authentic Hậu Lê / Lam Kinh palette
+// Interpretive timber, lacquer and clay palette
 static const Color kImpBlueStone     = {134, 138, 130, 255};
 static const Color kImpBlueStoneHi   = {164, 166, 156, 255};
 static const Color kImpBlueStoneDark = {98, 104, 96, 255};
@@ -119,10 +119,11 @@ void ImperialKit_DrawLotusColumn(Vector3 basePos, float height, float radius, bo
     VillageBake_EmitCylinder((Vector3){basePos.x, basePos.y + 0.40f, basePos.z},
                              r * 1.04f, r * 1.14f, 0.08f, 12, ImpTint(kImpBlueStoneDark));
     // Tapered ironwood column (cột lim)
-    const Color shaftCol = vermilion ? kImpVermilion : kImpLimWood;
-    VillageBake_EmitCylinderEx((Vector3){basePos.x, basePos.y + 0.46f, basePos.z},
-                               (Vector3){basePos.x, basePos.y + height - 0.18f, basePos.z},
-                               r, r * 0.88f, 14, ImpTint(shaftCol));
+    const Color shaftCol = vermilion ? (Color){171,59,42,255} : (Color){114,74,47,255};
+    VillageKit_DrawLacquerPost((Vector3){basePos.x,basePos.y+0.46f,basePos.z},
+                               height-0.64f,r,shaftCol);
+    VillageBake_EmitCylinder((Vector3){basePos.x,basePos.y+0.48f,basePos.z},
+                             r*1.02f,r*1.04f,0.083f,14,ImpTint(kImpLimWood));
     // Decorative brass/gold collar band near top & carved wooden capital (đấu)
     VillageBake_EmitCylinder((Vector3){basePos.x, basePos.y + height - 0.34f, basePos.z},
                              r * 0.94f, r * 0.94f, 0.08f, 12, ImpTint(kImpGold));
@@ -133,10 +134,11 @@ void ImperialKit_DrawLatticeDoorBay(Vector3 center, float yawDeg, float width, f
 {
     const float rad = yawDeg * DEG2RAD;
     const float cosY = cosf(rad), sinY = sinf(rad);
+    if (!(width > 0.2f && height > 0.44f)) return;
     const float sillH = 0.22f;
     // Wooden threshold (ngưỡng cửa) & top transom lintel (xà ngưỡng)
-    ImpBox(center, cosY, sinY, 0.0f, 0.0f, 0.0f, width, sillH, 0.24f, VK_TEX_PLANK, kImpLimWood);
-    ImpBox(center, cosY, sinY, 0.0f, height - 0.22f, 0.0f, width, 0.22f, 0.24f, VK_TEX_PLANK, kImpVermilion);
+    ImpBox(center, cosY, sinY, 0.0f, 0.0f, 0.0f, width, sillH, 0.24f, VK_TEX_LACQUER, kImpLimWood);
+    ImpBox(center, cosY, sinY, 0.0f, height - 0.22f, 0.0f, width, 0.22f, 0.24f, VK_TEX_LACQUER, kImpVermilion);
 
     // 4-leaf folding palace door (cửa bức bàn)
     const int leaves = 4;
@@ -149,19 +151,22 @@ void ImperialKit_DrawLatticeDoorBay(Vector3 center, float yawDeg, float width, f
             const float side = (i == 1) ? -1.0f : 1.0f;
             const float hx = lx + side * leafW * 0.45f;
             ImpBox(center, cosY, sinY, hx, sillH, -leafW * 0.50f, 0.09f, doorH * 0.52f, leafW * 0.92f,
-                   VK_TEX_PLANK, kImpVermilion);
+                   VK_TEX_LACQUER, kImpVermilion);
             ImpBox(center, cosY, sinY, hx, sillH + doorH * 0.52f, -leafW * 0.50f, 0.06f, doorH * 0.46f, leafW * 0.92f,
-                   VK_TEX_PLANK, kImpGold);
+                   VK_TEX_LACQUER, kImpGold);
         } else {
             // Closed panel: lower solid carved board + upper lattice mullions (song con tiện)
-            ImpBox(center, cosY, sinY, lx, sillH, 0.0f, leafW * 0.92f, doorH * 0.50f, 0.08f, VK_TEX_PLANK, kImpVermilion);
-            ImpBox(center, cosY, sinY, lx, sillH + 0.08f, 0.045f, leafW * 0.70f, doorH * 0.34f, 0.03f, VK_TEX_PLANK, kImpLimWood);
+            ImpBox(center, cosY, sinY, lx, sillH, 0.0f, leafW * 0.92f, doorH * 0.50f, 0.08f, VK_TEX_LACQUER, kImpVermilion);
+            ImpBox(center, cosY, sinY, lx, sillH + 0.08f, 0.045f, leafW * 0.70f, doorH * 0.34f, 0.03f, VK_TEX_LACQUER, kImpLimWood);
+            for (int j = 0; j < 3; ++j)
+                ImpBox(center,cosY,sinY,lx,sillH+doorH*(0.60f+0.12f*j),0.036f,
+                       leafW*0.94f,0.04f,0.042f,VK_TEX_LACQUER,kImpLimWoodLight);
             // Upper horizontal rails + vertical lattice bars
-            ImpBox(center, cosY, sinY, lx, sillH + doorH * 0.50f, 0.0f, leafW * 0.92f, 0.07f, 0.08f, VK_TEX_PLANK, kImpLimWood);
-            ImpBox(center, cosY, sinY, lx, sillH + doorH * 0.94f, 0.0f, leafW * 0.92f, 0.07f, 0.08f, VK_TEX_PLANK, kImpLimWood);
+            ImpBox(center, cosY, sinY, lx, sillH + doorH * 0.50f, 0.0f, leafW * 0.92f, 0.07f, 0.08f, VK_TEX_LACQUER, kImpLimWood);
+            ImpBox(center, cosY, sinY, lx, sillH + doorH * 0.94f, 0.0f, leafW * 0.92f, 0.07f, 0.08f, VK_TEX_LACQUER, kImpLimWood);
             for (int b = -1; b <= 1; ++b) {
                 const float bx = lx + (float)b * leafW * 0.24f;
-                ImpBox(center, cosY, sinY, bx, sillH + doorH * 0.55f, 0.0f, 0.045f, doorH * 0.40f, 0.05f, VK_TEX_PLANK, kImpGold);
+                ImpBox(center, cosY, sinY, bx, sillH + doorH * 0.51f, 0.0f, 0.057f, doorH * 0.44f, 0.05f, VK_TEX_LACQUER, kImpGold);
             }
         }
     }
@@ -171,8 +176,7 @@ void ImperialKit_DrawLatticeDoorBay(Vector3 center, float yawDeg, float width, f
 static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
                         float baseY, float w, float d, float rise, bool goldRidge)
 {
-    const Texture2D tileTex = s_impCtx.shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_TILE);
-    const Texture2D woodTex = s_impCtx.shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_PLANK);
+    if (!(w > 0 && d > 0 && rise > 0)) return;
     const float hw = w * 0.5f, hd = d * 0.5f;
     const float ridgeHalf = fmaxf(0.25f, (w >= d ? (w - d * 0.72f) : (d - w * 0.72f)) * 0.5f);
     const bool alongX = (w >= d);
@@ -195,57 +199,10 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
         const Vector3 t0 = rStart[side];
         const Vector3 t1 = rEnd[side];
 
-        for (int row = 0; row < segs; ++row) {
-            const float v0 = (float)row / (float)segs;
-            const float v1 = (float)(row + 1) / (float)segs;
-            // Concave Hậu Lê imperial roof sag curve
-            const float sag0 = -rise * 0.16f * sinf(v0 * PI);
-            const float sag1 = -rise * 0.16f * sinf(v1 * PI);
-            for (int col = 0; col < segs; ++col) {
-                const float u0 = (float)col / (float)segs;
-                const float u1 = (float)(col + 1) / (float)segs;
-
-                // Upturned corner eaves (đầu đao) concentrated near corners (u near 0 or 1, v near 0)
-                const float c00 = powf(fabsf(2.0f * u0 - 1.0f), 2.4f) * (1.0f - v0) * (1.0f - v0) * cornerLift;
-                const float c10 = powf(fabsf(2.0f * u1 - 1.0f), 2.4f) * (1.0f - v0) * (1.0f - v0) * cornerLift;
-                const float c11 = powf(fabsf(2.0f * u1 - 1.0f), 2.4f) * (1.0f - v1) * (1.0f - v1) * cornerLift;
-                const float c01 = powf(fabsf(2.0f * u0 - 1.0f), 2.4f) * (1.0f - v1) * (1.0f - v1) * cornerLift;
-
-                Vector3 p00 = Vector3Lerp(Vector3Lerp(e0, e1, u0), Vector3Lerp(t0, t1, u0), v0); p00.y += sag0 + c00;
-                Vector3 p10 = Vector3Lerp(Vector3Lerp(e0, e1, u1), Vector3Lerp(t0, t1, u1), v0); p10.y += sag0 + c10;
-                Vector3 p11 = Vector3Lerp(Vector3Lerp(e0, e1, u1), Vector3Lerp(t0, t1, u1), v1); p11.y += sag1 + c11;
-                Vector3 p01 = Vector3Lerp(Vector3Lerp(e0, e1, u0), Vector3Lerp(t0, t1, u0), v1); p01.y += sag1 + c01;
-
-                const Vector3 wa = ImpLocalToWorld(origin, cosY, sinY, p00);
-                const Vector3 wb = ImpLocalToWorld(origin, cosY, sinY, p10);
-                const Vector3 wc = ImpLocalToWorld(origin, cosY, sinY, p11);
-                const Vector3 wd = ImpLocalToWorld(origin, cosY, sinY, p01);
-                const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(wb, wa), Vector3Subtract(wd, wa)));
-                const float tileU = (side % 2 == 0 ? w : d) * 0.45f;
-                const float tileV = fmaxf(w, d) * 0.30f;
-                ImpQuad(tileTex, wa, wb, wc, wd,
-                        (Vector2){u0 * tileU, v0 * tileV}, (Vector2){u1 * tileU, v0 * tileV},
-                        (Vector2){u1 * tileU, v1 * tileV}, (Vector2){u0 * tileU, v1 * tileV},
-                        n, kImpTile);
-
-                // Open halls expose the full soffit when viewed from below.
-                if (!s_impCtx.shadowPass) {
-                    const Vector3 ua = {wa.x, wa.y - 0.14f, wa.z};
-                    const Vector3 ub = {wb.x, wb.y - 0.14f, wb.z};
-                    const Vector3 uc = {wc.x, wc.y - 0.14f, wc.z};
-                    const Vector3 ud = {wd.x, wd.y - 0.14f, wd.z};
-                    ImpQuad(woodTex, ud, uc, ub, ua,
-                            (Vector2){0,0}, (Vector2){1,0}, (Vector2){1,1}, (Vector2){0,1},
-                            Vector3Negate(n), kImpLimWoodLight);
-                    if (row == 0) {
-                        const Vector3 edgeN = Vector3Normalize(Vector3CrossProduct(
-                            Vector3Subtract(ub, ua), Vector3Subtract(wa, ua)));
-                        ImpQuad(woodTex, ua, ub, wb, wa, (Vector2){0,0}, (Vector2){1,0},
-                                (Vector2){1,0.12f}, (Vector2){0,0.12f}, edgeN, kImpVermilion);
-                    }
-                }
-            }
-        }
+        VillageKit_DrawTileSlope(ImpLocalToWorld(origin,cosY,sinY,e0), ImpLocalToWorld(origin,cosY,sinY,e1),
+                                 ImpLocalToWorld(origin,cosY,sinY,t0), ImpLocalToWorld(origin,cosY,sinY,t1),
+                                 cornerLift,0.60f,0.17f,goldRidge ? (Color){223,222,215,255} :
+                                 (Color){191,206,205,255},kImpVermilion);
 
         // Curved hip ridge (bờ chảy) & upturned dragon-tail corner finial (đầu đao)
         Vector3 prev = e0;
@@ -253,7 +210,7 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
         for (int s = 1; s <= segs; ++s) {
             const float v = (float)s / (float)segs;
             Vector3 cur = Vector3Lerp(e0, t0, v);
-            cur.y += -rise * 0.16f * sinf(v * PI) + (1.0f - v) * (1.0f - v) * cornerLift;
+            cur.y += rise * 0.60f * (v*v-v) + (1.0f - v) * (1.0f - v) * cornerLift;
             ImpPost(origin, cosY, sinY, prev, cur, 0.10f, 0.09f, kImpRidge);
             prev = cur;
         }
@@ -270,9 +227,10 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
         for (int r = 1; r < rafters; ++r) {
             const float u = (float)r / (float)rafters;
             Vector3 pt = Vector3Lerp(e0, e1, u);
-            pt.y += powf(fabsf(2.0f * u - 1.0f), 2.4f) * cornerLift - 0.16f;
+            pt.y += powf(fabsf(2.0f * u - 1.0f), 4.0f) * cornerLift - 0.16f;
             Vector3 inPt = Vector3Lerp(pt, Vector3Lerp(t0, t1, u), 0.16f);
             inPt.y = pt.y + 0.06f;
+            inPt.y += 0.077f * rise;
             ImpPost(origin, cosY, sinY, pt, inPt, 0.055f, 0.055f, kImpLimWoodLight);
         }
     }
@@ -294,6 +252,20 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
                     (Vector3){d1.x, d1.y + 0.18f, d1.z}, 0.11f, 0.07f, kImpGold);
         }
     }
+    // Curled ceramic ridge ends with an inner return and swept crest.
+    const Vector3 axis = Vector3Normalize(Vector3Subtract(rB,rA));
+    for (int side = -1; side <= 1; side += 2) {
+        Vector3 last = side > 0 ? rB : rA;
+        const Vector3 root = last;
+        for (int i = 1; i <= 6; ++i) {
+            const float t = i/6.0f;
+            Vector3 p = Vector3Add(root,Vector3Scale(axis,side*(0.62f*sinf(PI*t)-0.12f*t)));
+            p.y += 0.94f*t;
+            ImpPost(origin,cosY,sinY,last,p,0.19f-0.13f*t,0.17f-0.13f*t,
+                    i >= 5 && goldRidge ? kImpGold : kImpRidge);
+            last = p;
+        }
+    }
     // Kìm nóc (upturned ridge-end finials)
     ImpPost(origin, cosY, sinY, rA, (Vector3){rA.x, rA.y + 0.55f, rA.z}, 0.14f, 0.07f, goldRidge ? kImpGold : kImpRidge);
     ImpPost(origin, cosY, sinY, rB, (Vector3){rB.x, rB.y + 0.55f, rB.z}, 0.14f, 0.07f, goldRidge ? kImpGold : kImpRidge);
@@ -312,9 +284,14 @@ void ImperialKit_DrawImperialRoof(Vector3 center, float yawDeg, float width, flo
     ImpRoofTier(center, cosY, sinY, 0.0f, width, depth, rise * 0.58f, false);
     // Clerestory neck (cổ diêm) with vermilion frieze & gold lattice panels
     const float cw = width * 0.68f, cd = depth * 0.64f;
-    const float cy = rise * 0.44f, ch = rise * 0.34f;
+    const float cy = rise * 0.055f, ch = rise * 0.70f;
     ImpBox(center, cosY, sinY, 0.0f, cy, 0.0f, cw, ch, cd, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(center, cosY, sinY, 0.0f, cy + ch * 0.25f, 0.0f, cw + 0.08f, ch * 0.42f, cd + 0.08f, VK_TEX_PLANK, kImpGold);
+    ImpBox(center, cosY, sinY, 0.0f, cy + ch * 0.78f, 0.0f, cw + 0.08f, 0.10f, cd + 0.08f, VK_TEX_PLANK, kImpGold);
+    for (int side = -1; side <= 1; side += 2) {
+        for (int i = -5; i <= 5; ++i)
+            ImpBox(center,cosY,sinY,i*cw*0.096f,cy+ch*0.17f,side*cd*0.5f,0.14f,ch*0.60f,0.16f,
+                   VK_TEX_PLANK,kImpLimWoodLight);
+    }
     // Upper tier (chồng diêm)
     ImpRoofTier(center, cosY, sinY, cy + ch * 0.85f, width * 0.78f, depth * 0.74f, rise * 0.58f, goldRidge);
 }
@@ -332,7 +309,7 @@ void ImperialKit_DrawDragonStairs(Vector3 bottomCenter, float yawDeg, float widt
     for (int i = 0; i < n; ++i) {
         const float y = (float)i * stepH;
         const float z = -((float)i + 0.5f) * stepD;
-        ImpBox(bottomCenter, cosY, sinY, 0.0f, y, z, width, stepH + 0.06f, stepD + 0.08f,
+        ImpBox(bottomCenter, cosY, sinY, 0.0f, -0.01f, z, width, y + stepH + 0.01f, stepD,
                VK_TEX_STONE, (i % 2 == 0) ? kImpBlueStone : kImpBlueStoneHi);
     }
 
@@ -346,21 +323,50 @@ void ImperialKit_DrawDragonStairs(Vector3 bottomCenter, float yawDeg, float widt
             ImpBox(bottomCenter, cosY, sinY, bx, 0.0f, z, 0.54f, y + 0.58f, stepD + 0.06f,
                    VK_TEX_STONE, kImpBlueStone);
         }
-        // Undulating dragon spine (7 curved segments rising from head at bottom to tail at top)
-        const int segs = 7;
+        // Raised spine, dorsal crest and the narrowing tail follow the rake.
+        const int segs = 14;
         Vector3 prev = {bx, 0.68f, 0.15f};
         for (int s = 1; s <= segs; ++s) {
             const float t = (float)s / (float)segs;
             const float wave = 0.14f * sinf(t * PI * 3.0f);
             Vector3 cur = {bx, 0.68f + t * rise + wave, 0.15f - t * (run + 0.25f)};
-            ImpPost(bottomCenter, cosY, sinY, prev, cur, 0.22f - 0.06f * t, 0.20f - 0.06f * t, kImpBlueStoneHi);
+            const float r = 0.225f - 0.09f*t;
+            ImpPost(bottomCenter,cosY,sinY,prev,cur,r+0.007f,r,kImpBlueStone);
+            const Vector3 fin = {bx,cur.y+r+0.115f*(1-t),cur.z-0.10f};
+            ImpPost(bottomCenter,cosY,sinY,cur,fin,0.105f,0.022f,kImpBlueStoneHi);
+            if (s%2 == 0) {
+                const Vector3 curl = {bx+side*0.251f,cur.y-0.30f,cur.z};
+                VillageBake_EmitSphereEx(ImpLocalToWorld(bottomCenter,cosY,sinY,curl),
+                                         0.104f,4,7,ImpTint(kImpBlueStoneHi));
+                ImpPost(bottomCenter,cosY,sinY,curl,
+                        (Vector3){curl.x,curl.y+0.125f,curl.z-0.23f},0.078f,0.024f,kImpBlueStoneHi);
+            }
             prev = cur;
         }
         // Raised sculpted dragon head (đầu rồng chầu) + snout + mane crest at bottom
         const Vector3 headPos = ImpLocalToWorld(bottomCenter, cosY, sinY, (Vector3){bx, 0.86f, 0.34f});
         const Vector3 snoutPos = ImpLocalToWorld(bottomCenter, cosY, sinY, (Vector3){bx, 0.74f, 0.66f});
         const Vector3 crestPos = ImpLocalToWorld(bottomCenter, cosY, sinY, (Vector3){bx, 1.18f, 0.16f});
-        VillageBake_EmitSphereEx(headPos, 0.30f, 7, 8, ImpTint(kImpBlueStoneHi));
+        VillageBake_EmitSphereEx(headPos,0.314f,9,12,ImpTint(kImpBlueStone));
+        // Separate lower jaw, paired brows, nostrils and swept-back horns.
+        ImpPost(bottomCenter,cosY,sinY,(Vector3){bx,0.66f,0.31f},
+                (Vector3){bx,0.55f,0.69f},0.19f,0.105f,kImpBlueStoneDark);
+        for (int flank = -1; flank <= 1; flank += 2) {
+            const Vector3 eye = {bx+flank*0.225f,0.934f,0.54f};
+            VillageBake_EmitSphereEx(ImpLocalToWorld(bottomCenter,cosY,sinY,eye),
+                                     0.061f,5,8,ImpTint(kImpBlueStoneDark));
+            ImpPost(bottomCenter,cosY,sinY,(Vector3){bx+flank*0.11f,0.96f,0.59f},
+                    (Vector3){bx+flank*0.36f,1.08f,0.35f},0.071f,0.043f,kImpBlueStoneHi);
+            ImpPost(bottomCenter,cosY,sinY,(Vector3){bx+flank*0.16f,1.0f,0.30f},
+                    (Vector3){bx+flank*0.27f,1.36f,-0.06f},0.094f,0.021f,kImpBlueStoneHi);
+            ImpPost(bottomCenter,cosY,sinY,(Vector3){bx+flank*0.09f,0.82f,0.64f},
+                    (Vector3){bx+flank*0.095f,0.85f,0.71f},0.053f,0.042f,kImpBlueStoneDark);
+            for (int i = 0; i < 3; ++i) {
+                const float y = 0.69f+0.127f*i;
+                ImpPost(bottomCenter,cosY,sinY,(Vector3){bx+flank*0.24f,y,0.35f},
+                        (Vector3){bx+flank*0.36f,y+0.17f,-0.02f},0.096f,0.025f,kImpBlueStoneHi);
+            }
+        }
         VillageBake_EmitCylinderEx(headPos, snoutPos, 0.22f, 0.15f, 8, ImpTint(kImpBlueStoneHi));
         VillageBake_EmitCylinderEx(headPos, crestPos, 0.18f, 0.07f, 8, ImpTint(kImpBlueStone));
     }
@@ -377,7 +383,26 @@ void ImperialKit_DrawStoneGuardian(Vector3 origin, float yawDeg, ImperialStatueK
 
     switch (kind) {
         case IMP_STATUE_NGHE: {
-            // Seated mythical Nghê đá: haunches, upright chest, mane, raised head
+            // Curled mane framing the face, ears, brow, nose and forepaws.
+            for (int i = 0; i < 11; ++i) {
+                const float a = -0.45f+i*0.40f;
+                const Vector3 curl = {0.255f*cosf(a),y+0.87f+0.245f*sinf(a),0.15f};
+                VillageBake_EmitSphereEx(ImpLocalToWorld(origin,cosY,sinY,curl),
+                                         0.112f,5,7,ImpTint(kImpBlueStone));
+            }
+            for (int side = -1; side <= 1; side += 2) {
+                ImpPost(origin,cosY,sinY,(Vector3){side*0.17f,y+1.0f,0.18f},
+                        (Vector3){side*0.26f,y+1.21f,0.16f},0.11f,0.026f,kImpBlueStoneHi);
+                ImpPost(origin,cosY,sinY,(Vector3){side*0.04f,y+0.95f,0.425f},
+                        (Vector3){side*0.22f,y+1.05f,0.32f},0.056f,0.03f,kImpBlueStoneHi);
+                VillageBake_EmitSphereEx(ImpLocalToWorld(origin,cosY,sinY,
+                    (Vector3){side*0.116f,y+0.92f,0.394f}),0.045f,5,7,ImpTint(kImpBlueStoneDark));
+                VillageBake_EmitSphereEx(ImpLocalToWorld(origin,cosY,sinY,
+                    (Vector3){side*0.18f,y+0.075f,0.32f}),0.13f,5,7,ImpTint(kImpBlueStoneHi));
+            }
+            ImpPost(origin,cosY,sinY,(Vector3){0,y+0.83f,0.43f},(Vector3){0,y+0.85f,0.50f},
+                    0.079f,0.066f,kImpBlueStoneDark);
+            // Seated body and upright chest.
             VillageBake_EmitSphereEx(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 0.28f, -0.18f}), 0.32f, 7, 8, ImpTint(kImpBlueStone));
             ImpPost(origin, cosY, sinY, (Vector3){0.0f, y + 0.22f, -0.12f}, (Vector3){0.0f, y + 0.72f, 0.14f}, 0.28f, 0.24f, kImpBlueStoneHi);
             ImpPost(origin, cosY, sinY, (Vector3){-0.18f, y, 0.24f}, (Vector3){-0.16f, y + 0.56f, 0.18f}, 0.09f, 0.08f, kImpBlueStone);
@@ -538,7 +563,7 @@ void ImperialKit_DrawCitadelWall(Vector3 a, Vector3 b, float baseY, float height
     // 1. Stepped Thanh Hóa bluestone plinth (móng đá tảng)
     ImpBox(mid, cosY, sinY, 0.0f, -0.40f, 0.0f, len, 0.92f, 1.56f, VK_TEX_STONE, kImpBlueStoneDark);
     // 2. Main Hậu Lê terracotta-brick wall body (tường gạch vồ)
-    ImpBox(mid, cosY, sinY, 0.0f, 0.52f, 0.0f, len, height - 0.85f, 1.16f, VK_TEX_STONE, kImpBrick);
+    ImpBox(mid, cosY, sinY, 0.0f, 0.52f, 0.0f, len, height - 0.85f, 1.16f, VK_TEX_BRICK_BOND, kImpBrick);
     // 3. Projecting stone cornice & tiled coping ridge (mái tường)
     const float topY = height - 0.33f;
     ImpBox(mid, cosY, sinY, 0.0f, topY, 0.0f, len + 0.12f, 0.20f, 1.38f, VK_TEX_STONE, kImpBlueStone);
@@ -548,7 +573,7 @@ void ImperialKit_DrawCitadelWall(Vector3 a, Vector3 b, float baseY, float height
     const int piers = (int)Clamp(floorf(len / 9.0f), 1.0f, 24.0f);
     for (int i = 0; i <= piers; ++i) {
         const float px = -len * 0.5f + ((float)i / (float)piers) * len;
-        ImpBox(mid, cosY, sinY, px, -0.35f, 0.0f, 1.45f, height + 0.18f, 1.55f, VK_TEX_STONE, kImpBrickDark);
+        ImpBox(mid, cosY, sinY, px, -0.35f, 0.0f, 1.45f, height + 0.18f, 1.55f, VK_TEX_BRICK_BOND, kImpBrickDark);
         ImpBox(mid, cosY, sinY, px, height - 0.17f, 0.0f, 1.62f, 0.22f, 1.72f, VK_TEX_STONE, kImpBlueStoneHi);
     }
     if (withBastions) {
@@ -584,7 +609,7 @@ void ImperialKit_DrawCitadelWallGrounded(Vector3 a, Vector3 b, float height, boo
         // Deep bluestone plinth extending 1.8m underground so slopes never expose floating edges
         ImpBox(mid, cosY, sinY, 0.0f, -1.80f, 0.0f, bayLen + 0.18f, 2.42f, 1.62f, VK_TEX_STONE, kImpBlueStoneDark);
         // Main brick wall body (gạch vồ)
-        ImpBox(mid, cosY, sinY, 0.0f, 0.62f, 0.0f, bayLen + 0.12f, height - 0.90f, 1.18f, VK_TEX_STONE, kImpBrick);
+        ImpBox(mid, cosY, sinY, 0.0f, 0.62f, 0.0f, bayLen + 0.12f, height - 0.90f, 1.18f, VK_TEX_BRICK_BOND, kImpBrick);
         // Stone cornice & tiled coping ridge
         const float topY = height - 0.28f;
         ImpBox(mid, cosY, sinY, 0.0f, topY, 0.0f, bayLen + 0.16f, 0.20f, 1.42f, VK_TEX_STONE, kImpBlueStone);
@@ -595,7 +620,7 @@ void ImperialKit_DrawCitadelWallGrounded(Vector3 a, Vector3 b, float height, boo
         const float pz = Lerp(a.z, b.z, t0);
         const float pgy = groundFn ? groundFn(px, pz, groundCtx) : a.y;
         const Vector3 pMid = {px, pgy, pz};
-        ImpBox(pMid, cosY, sinY, 0.0f, -1.80f, 0.0f, 1.48f, height + 2.00f, 1.66f, VK_TEX_STONE, kImpBrickDark);
+        ImpBox(pMid, cosY, sinY, 0.0f, -1.80f, 0.0f, 1.48f, height + 2.00f, 1.66f, VK_TEX_BRICK_BOND, kImpBrickDark);
         ImpBox(pMid, cosY, sinY, 0.0f, height + 0.20f, 0.0f, 1.66f, 0.22f, 1.82f, VK_TEX_STONE, kImpBlueStoneHi);
     }
     if (withBastions) {
@@ -670,28 +695,22 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
         ImpPost(center, cosY, sinY, (Vector3){-halfW + 0.18f, y0 + roofClear - 0.12f, z0},
                 (Vector3){ halfW - 0.18f, y0 + roofClear - 0.12f, z0}, 0.09f, 0.09f, kImpLimWood);
 
-        // Dual pitched roof panels for this arch segment
-        const Texture2D tileTex = s_impCtx.shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_TILE);
+        // Match tile scale across spans and fold the fascia down over the rafters.
         const float eaveX = halfW + 0.92f;
         const float ridgeH = 1.38f;
-        const Vector3 r0 = ImpLocalToWorld(center, cosY, sinY, (Vector3){0.0f, y0 + roofClear + ridgeH, z0});
-        const Vector3 r1 = ImpLocalToWorld(center, cosY, sinY, (Vector3){0.0f, y1 + roofClear + ridgeH, z1});
+        const Vector3 r0 = ImpLocalToWorld(center, cosY, sinY, (Vector3){0,y0+roofClear+ridgeH,z0});
+        const Vector3 r1 = ImpLocalToWorld(center, cosY, sinY, (Vector3){0,y1+roofClear+ridgeH,z1});
         for (int side = -1; side <= 1; side += 2) {
-            const Vector3 e0 = ImpLocalToWorld(center, cosY, sinY, (Vector3){(float)side * eaveX, y0 + roofClear - 0.10f, z0});
-            const Vector3 e1 = ImpLocalToWorld(center, cosY, sinY, (Vector3){(float)side * eaveX, y1 + roofClear - 0.10f, z1});
-            const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(r0, e0), Vector3Subtract(e1, e0)));
-            const Vector3 nf = (side > 0) ? n : Vector3Negate(n);
-            if (side > 0)
-                ImpQuad(tileTex, e0, r0, r1, e1, (Vector2){0,0}, (Vector2){0,1.8f}, (Vector2){1.5f,1.8f}, (Vector2){1.5f,0}, nf, kImpTile);
-            else
-                ImpQuad(tileTex, r0, e0, e1, r1, (Vector2){0,1.8f}, (Vector2){0,0}, (Vector2){1.5f,0}, (Vector2){1.5f,1.8f}, nf, kImpTile);
-            if (!s_impCtx.shadowPass) {
-                const Texture2D timber = VillageKit_GetTexture(VK_TEX_PLANK);
-                const Vector3 a = side > 0 ? r0 : e0, b = side > 0 ? e0 : r0;
-                const Vector3 c = side > 0 ? e1 : r1, d = side > 0 ? r1 : e1;
-                ImpQuad(timber, a, b, c, d, (Vector2){0,0}, (Vector2){1,0},
-                        (Vector2){1,1}, (Vector2){0,1}, Vector3Negate(nf), kImpLimWood);
-            }
+            const Vector3 e0 = ImpLocalToWorld(center,cosY,sinY,(Vector3){side*eaveX,y0+roofClear-0.10f,z0});
+            const Vector3 e1 = ImpLocalToWorld(center,cosY,sinY,(Vector3){side*eaveX,y1+roofClear-0.10f,z1});
+            VillageKit_DrawTileSlope(side > 0 ? e1 : e0,side > 0 ? e0 : e1,
+                                     side > 0 ? r1 : r0,side > 0 ? r0 : r1,
+                                     0,0.26f,0.18f,(Color){219,214,199,255},kImpLimWoodLight);
+            const float rx = side*(halfW-0.18f);
+            ImpPost(center,cosY,sinY,(Vector3){rx,y0+roofClear-0.21f,z0},
+                    (Vector3){rx,y1+roofClear-0.21f,z1},0.11f,0.11f,kImpLimWood);
+            ImpPost(center,cosY,sinY,(Vector3){rx,y0+roofClear-0.66f,z0},
+                    (Vector3){side*(eaveX-0.12f),y0+roofClear-0.24f,z0},0.09f,0.074f,kImpLimWoodLight);
         }
         ImpPost(center, cosY, sinY, (Vector3){0.0f, y0 + roofClear + ridgeH, z0},
                 (Vector3){0.0f, y1 + roofClear + ridgeH, z1}, 0.11f, 0.11f, kImpRidge);
@@ -716,168 +735,157 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
     }
 }
 
+// Stepped bracket arms carry the purlin beyond the column line.
+static void ImpBracket(Vector3 o, float c, float s, float x, float y, float z, float side)
+{
+    ImpBox(o,c,s,x,y-0.45f,z,0.61f,0.16f,0.60f,VK_TEX_PLANK,kImpLimWoodLight);
+    ImpBox(o,c,s,x,y-0.29f,z+side*0.14f,0.96f,0.17f,0.74f,VK_TEX_PLANK,kImpVermilion);
+    ImpBox(o,c,s,x,y-0.12f,z+side*0.34f,0.35f,0.22f,1.22f,VK_TEX_PLANK,kImpLimWoodLight);
+    ImpPost(o,c,s,(Vector3){x,y-0.79f,z},(Vector3){x,y-0.11f,z+side*0.87f},
+            0.103f,0.075f,kImpLimWoodLight);
+}
+
+// A sequence of measured bay widths, centered on the local X axis. Both
+// open galleries and enclosed halls share the post, beam and door grid.
+void ImperialKit_DrawTimberFrame(Vector3 origin, float yawDeg, const ImperialFrameSpec *spec)
+{
+    if (!spec || !spec->widths || spec->bays < 1 || spec->bays > 64 ||
+        spec->rows < 2 || spec->rows > 12 || !(spec->depth > 1.25f && spec->height > 1)) return;
+    const float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    float width = 0;
+    for (int i = 0; i < spec->bays; ++i) {
+        if (!(spec->widths[i] > 0.6f)) return;
+        width += spec->widths[i];
+    }
+    const float h = spec->height, d = spec->depth, r = Clamp(spec->radius,0.14f,0.43f);
+    float x = -width*0.5f;
+    for (int i = 0; i <= spec->bays; ++i) {
+        for (int j = 0; j < spec->rows; ++j) {
+            const float z = d*((float)j/(spec->rows-1)-0.5f);
+            const bool outer = j == 0 || j == spec->rows-1;
+            const Vector3 foot = ImpLocalToWorld(origin,c,s,(Vector3){x,0,z});
+            ImperialKit_DrawLotusColumn(foot,h,outer ? r*0.86f : r,outer);
+            if (outer) ImpBracket(origin,c,s,x,h,z,j ? 1 : -1);
+        }
+        ImpBox(origin,c,s,x,h-0.18f,0,0.29f,0.32f,d+1.3f,VK_TEX_PLANK,kImpLimWood);
+        if (i == spec->bays) break;
+        const float bay = spec->widths[i];
+        if (spec->doors) {
+            const Vector3 door = ImpLocalToWorld(origin,c,s,(Vector3){x+0.5f*bay,0,d*0.5f-1.25f});
+            ImperialKit_DrawLatticeDoorBay(door,yawDeg,bay,h-0.46f,spec->openCenter && i == spec->bays/2);
+        }
+        x += bay;
+    }
+    for (int j = 0; j < spec->rows; ++j) {
+        const float z = d*((float)j/(spec->rows-1)-0.5f);
+        ImpBox(origin,c,s,0,h-0.30f,z,width+1.25f,0.33f,0.29f,VK_TEX_PLANK,kImpVermilion);
+    }
+    // Purlin seats and projecting ties close the gap to the sloped soffit.
+    for (int side = -1; side <= 1; side += 2)
+        ImpBox(origin,c,s,0,h-0.02f,side*d*0.5f,width+0.56f,0.36f,0.30f,VK_TEX_LACQUER,kImpLimWoodLight);
+    if (spec->doors) {
+        ImpBox(origin,c,s,0,h-0.52f,d*0.5f-1.25f,width,0.58f,0.31f,VK_TEX_PLANK,kImpLimWoodLight);
+        for (int side = -1; side <= 1; side += 2)
+            ImpBox(origin,c,s,side*(width*0.5f-0.04f),0,-0.62f,0.23f,h,d-1.25f,VK_TEX_BRICK_BOND,kImpBrick);
+    }
+    if (spec->backWall)
+        ImpBox(origin,c,s,0,0,-d*0.5f,width,h,0.24f,VK_TEX_BRICK_BOND,kImpBrick);
+}
+
 void ImperialKit_DrawNgoMonGate(Vector3 origin, float yawDeg)
 {
-    // Archaeological Nghi Môn / Ngọ Môn: 14m wide x 11m deep, 3 bays (4.6m central, 3.5m sides)
-    const float rad = yawDeg * DEG2RAD;
-    const float cosY = cosf(rad), sinY = sinf(rad);
-
-    VillageKit_DrawAncientPaving(origin, yawDeg, 20.0f, 15.0f, VK_PAVING_DINH_FLAGSTONE, 613u);
-    // Flanking stepped bluestone plinths leaving the 4.6m central imperial passage clear
+    const float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    VillageKit_DrawAncientPaving(origin,yawDeg,14.4f,11,VK_PAVING_FIRED_SQUARE,613u);
+    static const float bays[] = {3.5f,4.6f,3.5f};
+    const ImperialFrameSpec frame = {bays,3,4,8.8f,5.05f,0.39f,false,false,false};
+    ImperialKit_DrawTimberFrame(ImpLocalToWorld(origin,c,s,(Vector3){0,0.05f,0}),yawDeg,&frame);
+    // Framed pierced frieze above the three portals.
     for (int side = -1; side <= 1; side += 2) {
-        ImpBox(origin, cosY, sinY, (float)side * 4.85f, 0.0f, 0.0f, 5.1f, 0.65f, 11.0f, VK_TEX_STONE, kImpBlueStone);
-        ImpBox(origin, cosY, sinY, (float)side * 4.85f, 0.65f, 0.0f, 4.9f, 0.14f, 10.8f, VK_TEX_STONE, kImpBlueStoneHi);
-    }
-    // 4 rows x 4 columns of vermilion lim columns on lotus stone bases
-    static const float colX[4] = {-6.4f, -2.4f, 2.4f, 6.4f};
-    static const float colZ[3] = {-4.2f, 0.0f, 4.2f};
-    const float colH = 4.35f;
-    for (int ix = 0; ix < 4; ++ix) {
-        for (int iz = 0; iz < 3; ++iz) {
-            const float baseY = (ix == 0 || ix == 3) ? 0.78f : 0.78f;
-            ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){colX[ix], baseY, colZ[iz]}),
-                                        colH, (ix == 1 || ix == 2) ? 0.26f : 0.22f, true);
+        const float z = side*4.46f;
+        for (int j = 0; j < 2; ++j)
+            ImpBox(origin,c,s,0,4.09f+j*0.53f,z,11.65f,0.105f,0.18f,VK_TEX_LACQUER,kImpLimWoodLight);
+        for (int i = -15; i <= 15; ++i) {
+            const float x = i*0.36f;
+            for (int j = -1; j <= 1; j += 2) {
+                const Vector3 mid = {x+0.18f*j,4.41f,z};
+                ImpPost(origin,c,s,(Vector3){x,4.19f,z},mid,0.025f,0.025f,kImpLimWoodLight);
+                ImpPost(origin,c,s,mid,(Vector3){x,4.64f,z},0.025f,0.025f,kImpGold);
+            }
         }
-        // Tie beams along Z
-        ImpBox(origin, cosY, sinY, colX[ix], 0.78f + colH - 0.35f, 0.0f, 0.28f, 0.32f, 8.8f, VK_TEX_PLANK, kImpLimWood);
     }
-    // Main front & rear lintels + Imperial Hoành Phi plaque ("NGỌ MÔN")
-    ImpBox(origin, cosY, sinY, 0.0f, 0.78f + colH - 0.35f,  4.2f, 13.4f, 0.32f, 0.30f, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(origin, cosY, sinY, 0.0f, 0.78f + colH - 0.35f, -4.2f, 13.4f, 0.32f, 0.30f, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(origin, cosY, sinY, 0.0f, 0.78f + colH - 0.85f,  4.35f, 3.2f, 0.92f, 0.14f, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(origin, cosY, sinY, 0.0f, 0.78f + colH - 0.77f,  4.40f, 2.8f, 0.72f, 0.08f, VK_TEX_PLANK, kImpGold);
-
-    // Side bay lattice doors (cửa bức bàn) + open central passage doors
-    ImperialKit_DrawLatticeDoorBay(ImpLocalToWorld(origin, cosY, sinY, (Vector3){-4.4f, 0.78f, 0.0f}), yawDeg, 3.4f, 3.4f, false);
-    ImperialKit_DrawLatticeDoorBay(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 4.4f, 0.78f, 0.0f}), yawDeg, 3.4f, 3.4f, false);
-    ImperialKit_DrawLatticeDoorBay(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 0.0f, 0.0f,  0.0f}), yawDeg, 4.4f, 4.0f, true);
-
-    // Chồng diêm double-tiered imperial roof with gold ridge & lưỡng long chầu nguyệt
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 0.78f + colH, 0.0f}),
-                                 yawDeg, 16.4f, 12.6f, 3.4f, true, true);
-
-    // Sculpted Đôi Nghê Đá flanking the front approach
-    ImperialKit_DrawStoneGuardian(ImpLocalToWorld(origin, cosY, sinY, (Vector3){-3.8f, 0.0f, 7.2f}), yawDeg, IMP_STATUE_NGHE);
-    ImperialKit_DrawStoneGuardian(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 3.8f, 0.0f, 7.2f}), yawDeg, IMP_STATUE_NGHE);
-    VillageKit_DrawFestivalFlag(ImpLocalToWorld(origin, cosY, sinY, (Vector3){-6.8f, 0.0f, 6.6f}), 5.8f, (Color){188, 44, 34, 255}, 0.3f);
-    VillageKit_DrawFestivalFlag(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 6.8f, 0.0f, 6.6f}), 5.8f, (Color){214, 158, 40, 255}, 1.7f);
+    // Open paired doors folded along the jambs. No continuous stone podium
+    // across the two smaller passages.
+    for (int i = -1; i <= 1; ++i) {
+        const float x = 4.05f*i, clear = i ? 2.74f : 3.60f;
+        ImpBox(origin,c,s,x,3.86f,0,clear+0.48f,0.56f,0.43f,VK_TEX_PLANK,kImpVermilion);
+        ImpBox(origin,c,s,x,3.83f,0.22f,clear+0.51f,0.065f,0.08f,VK_TEX_PLANK,kImpGold);
+        for (int side = -1; side <= 1; side += 2) {
+            const float jamb = x+side*(clear*0.5f+0.08f);
+            ImpBox(origin,c,s,jamb,0.06f,0,0.16f,3.83f,0.38f,VK_TEX_PLANK,kImpLimWoodLight);
+            ImpBox(origin,c,s,jamb,0.12f,-clear*0.25f,0.13f,3.65f,clear*0.5f,VK_TEX_PLANK,kImpVermilion);
+            for (int k = 0; k < 3; ++k)
+                ImpBox(origin,c,s,jamb,0.49f+k*1.35f,-clear*0.25f,0.18f,0.11f,clear*0.49f,VK_TEX_PLANK,kImpGold);
+        }
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        ImpBox(origin,c,s,side*6.6f,0,0,1.6f,4.7f,8.9f,VK_TEX_BRICK_BOND,kImpBrick);
+        ImpBox(origin,c,s,side*6.6f,0,0,1.72f,0.55f,9.15f,VK_TEX_STONE,kImpBlueStoneHi);
+        ImperialKit_DrawStoneGuardian(ImpLocalToWorld(origin,c,s,(Vector3){side*2.45f,0,7.25f}),yawDeg,IMP_STATUE_NGHE);
+    }
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin,c,s,(Vector3){0,5.10f,0}),
+                                 yawDeg,16.4f,12.6f,3.5f,true,true);
 }
 
 void ImperialKit_DrawCorridorHall(Vector3 origin, float yawDeg, float length, float depth)
 {
-    // Tả Vu / Hữu Vu imperial side corridor framing Sân Rồng (front faces +Z)
-    const float rad = yawDeg * DEG2RAD;
-    const float cosY = cosf(rad), sinY = sinf(rad);
-    const float plinthH = 0.58f;
-    const float colH = 3.10f;
-
-    ImpBox(origin, cosY, sinY, 0.0f, 0.0f, 0.0f, length, plinthH, depth, VK_TEX_STONE, kImpBlueStone);
-    ImpBox(origin, cosY, sinY, 0.0f, plinthH, 0.0f, length - 0.2f, 0.10f, depth - 0.2f, VK_TEX_STONE, kImpBlueStoneHi);
-
-    const int bays = (int)Clamp(roundf(length / 4.2f), 3.0f, 9.0f);
-    for (int i = 0; i <= bays; ++i) {
-        const float bx = -length * 0.45f + ((float)i / (float)bays) * (length * 0.90f);
-        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){bx, plinthH + 0.10f,  depth * 0.36f}), colH, 0.18f, true);
-        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){bx, plinthH + 0.10f, -depth * 0.36f}), colH, 0.18f, false);
-    }
-    // Rear vermilion brick wall & eaves tie-beam
-    ImpBox(origin, cosY, sinY, 0.0f, plinthH + 0.10f, -depth * 0.42f, length - 0.8f, colH - 0.15f, 0.28f, VK_TEX_STONE, kImpBrick);
-    ImpBox(origin, cosY, sinY, 0.0f, plinthH + colH - 0.20f, depth * 0.36f, length - 0.4f, 0.24f, 0.24f, VK_TEX_PLANK, kImpLimWood);
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, plinthH + 0.10f + colH, 0.0f}),
-                                 yawDeg, length + 2.2f, depth + 2.4f, 2.0f, false, false);
+    if (!(length >= 3 && depth >= 2)) return;
+    const float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    const float span = length-1.0f;
+    const float end = fminf(2.5f,span*0.30f);
+    const int middle = (int)Clamp(roundf((span-2*end)/4),1,62);
+    float bays[64] = {end};
+    for (int i = 1; i <= middle; ++i) bays[i] = (span-2*end)/middle;
+    bays[middle+1] = end;
+    ImpBox(origin,c,s,0,0,0,length,0.49f,depth,VK_TEX_BRICK_BOND,kImpBrick);
+    ImpBox(origin,c,s,0,0.49f,0,length+0.12f,0.12f,depth+0.12f,VK_TEX_STONE,kImpBlueStoneHi);
+    const ImperialFrameSpec frame = {bays,middle+2,2,depth-1.25f,3.35f,0.23f,false,false,true};
+    ImperialKit_DrawTimberFrame(ImpLocalToWorld(origin,c,s,(Vector3){0,0.61f,0}),yawDeg,&frame);
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin,c,s,(Vector3){0,3.96f,0}),
+                                 yawDeg,length+2.2f,depth+2.4f,0.30f*depth+0.52f,false,false);
 }
 
 void ImperialKit_DrawChinhDienLamKinh(Vector3 origin, float yawDeg, bool withRepairScaffolding)
 {
-    // Archaeological Chính Điện Lam Kinh — Kiểu Chữ Công (工) (~1,645 m²):
-    //   Điện Quang Đức (Tiền điện, z = +17.5)
-    //   Điện Sùng Hiếu (Trung điện, z = 0)
-    //   Điện Diên Khánh (Hậu điện, z = -17.5)
-    const float rad = yawDeg * DEG2RAD;
-    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float cosY = cosf(yawDeg*DEG2RAD), sinY = sinf(yawDeg*DEG2RAD);
+    const float floorY = 1.80f;
+    ImpBox(origin,cosY,sinY,0,0,0,38.0f,0.31f,46.0f,VK_TEX_STONE,kImpBlueStoneDark);
+    ImpBox(origin,cosY,sinY,0,0.31f,0,37.8f,1.30f,45.8f,VK_TEX_BRICK_BOND,kImpBrick);
+    ImpBox(origin,cosY,sinY,0,1.61f,0,38.0f,0.19f,46.0f,VK_TEX_STONE,kImpBlueStoneHi);
+    VillageKit_DrawAncientPaving(ImpLocalToWorld(origin,cosY,sinY,(Vector3){0,floorY-0.04f,0}),
+                                 yawDeg,37.6f,45.6f,VK_PAVING_FIRED_SQUARE,651u);
+    for (int i = -1; i <= 1; ++i) {
+        const Vector3 foot = ImpLocalToWorld(origin,cosY,sinY,(Vector3){i*11.0f,0,27.2f});
+        ImperialKit_DrawDragonStairs(foot,yawDeg,i ? 3.6f : 7.6f,floorY,4.2f,9);
+    }
 
-    // 1. Two-stepped Thanh Hóa bluestone imperial terrace (44m x 52m) + terracotta brick deck paving
-    ImpBox(origin, cosY, sinY, 0.0f, 0.0f,  0.0f, 44.0f, 0.72f, 52.0f, VK_TEX_STONE, kImpBlueStoneDark);
-    ImpBox(origin, cosY, sinY, 0.0f, 0.72f, 0.0f, 40.5f, 0.68f, 48.0f, VK_TEX_STONE, kImpBlueStone);
-    ImpBox(origin, cosY, sinY, 0.0f, 1.40f, 0.0f, 40.7f, 0.12f, 48.2f, VK_TEX_STONE, kImpBlueStoneHi);
-    VillageKit_DrawAncientPaving(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 1.53f, 0.0f}),
-                                 yawDeg, 39.0f, 46.5f, VK_PAVING_COURTYARD_BRICK, 651u);
-
-    // Full carved stone terrace balustrade wrapping front, sides, and rear
+    // Excavated clear bay sequence. Depth subdivisions and roof heights
+    // are interpretive. The two cross halls share the same frame.
+    static const float cross[] = {2,3.5f,5,5,5,5,5,3.5f,2};
+    static const float waist[] = {2,3.5f,5,3.5f,2};
     for (int side = -1; side <= 1; side += 2) {
-        for (int i = 0; i < 4; ++i) {
-            const float px = (float)side * (5.5f + (float)i * 4.4f);
-            ImpBox(origin, cosY, sinY, px, 1.52f, 23.8f, 0.34f, 0.78f, 0.34f, VK_TEX_STONE, kImpBlueStoneHi);
-            if (i < 3)
-                ImpBox(origin, cosY, sinY, px + (float)side * 2.2f, 1.52f, 23.8f, 4.1f, 0.56f, 0.18f, VK_TEX_STONE, kImpBlueStone);
-        }
-        // Side balustrades along ±X
-        for (int j = -4; j <= 4; ++j) {
-            const float pz = (float)j * 5.2f;
-            ImpBox(origin, cosY, sinY, (float)side * 20.0f, 1.52f, pz, 0.34f, 0.78f, 0.34f, VK_TEX_STONE, kImpBlueStoneHi);
-            if (j < 4)
-                ImpBox(origin, cosY, sinY, (float)side * 20.0f, 1.52f, pz + 2.6f, 0.18f, 0.56f, 4.9f, VK_TEX_STONE, kImpBlueStone);
-        }
+        const float z = side*15.5f;
+        const ImperialFrameSpec frame = {cross,9,5,12.5f,5.12f,0.36f,side>0,true,side<0};
+        ImperialKit_DrawTimberFrame(ImpLocalToWorld(origin,cosY,sinY,(Vector3){0,floorY,z}),yawDeg,&frame);
+        ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin,cosY,sinY,(Vector3){0,floorY+5.12f,z}),
+                                     yawDeg,40.4f,16.6f,5.15f,false,true);
     }
-
-    // 2. Central grand stone dragon staircase (thành bậc rồng đá) + 2 side staircases
-    ImperialKit_DrawDragonStairs(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 0.0f, 27.6f}), yawDeg, 7.6f, 1.52f, 4.2f, 6);
-    ImperialKit_DrawDragonStairs(ImpLocalToWorld(origin, cosY, sinY, (Vector3){-13.5f, 0.0f, 27.2f}), yawDeg, 3.6f, 1.52f, 3.8f, 6);
-    ImperialKit_DrawDragonStairs(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 13.5f, 0.0f, 27.2f}), yawDeg, 3.6f, 1.52f, 3.8f, 6);
-
-    const float floorY = 1.52f;
-    const float colH = 4.95f;
-
-    // 3. Tiền Điện — Điện Quang Đức (z = +17.5, 7 bays wide, massive 0.72m lim columns)
-    for (int ix = -3; ix <= 3; ++ix) {
-        for (int iz = -1; iz <= 1; ++iz) {
-            const bool mainCol = (iz == 0 || (ix >= -2 && ix <= 2));
-            ImperialKit_DrawLotusColumn(
-                ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)ix * 4.9f, floorY, 17.5f + (float)iz * 4.5f}),
-                colH, mainCol ? 0.36f : 0.28f, iz == 1);
-        }
-        // Exposed dark-lim tie-beams (xà dọc)
-        ImpBox(origin, cosY, sinY, (float)ix * 4.9f, floorY + colH - 0.36f, 17.5f, 0.28f, 0.34f, 9.6f, VK_TEX_PLANK, kImpLimWood);
-    }
-    ImpBox(origin, cosY, sinY, 0.0f, floorY + colH - 0.36f, 22.0f, 30.2f, 0.34f, 0.30f, VK_TEX_PLANK, kImpVermilion);
-    // Front cửa bức bàn palace doors across the central 5 bays of Quang Đức
-    for (int bay = -2; bay <= 2; ++bay) {
-        ImperialKit_DrawLatticeDoorBay(
-            ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)bay * 4.9f, floorY, 21.8f}),
-            yawDeg, 4.3f, 3.6f, bay == 0);
-    }
-    // Front imperial plaque ("QUANG ĐỨC ĐIỆN")
-    ImpBox(origin, cosY, sinY, 0.0f, floorY + colH - 0.85f, 22.1f, 3.6f, 0.96f, 0.14f, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(origin, cosY, sinY, 0.0f, floorY + colH - 0.77f, 22.16f, 3.1f, 0.76f, 0.08f, VK_TEX_PLANK, kImpGold);
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, floorY + colH, 17.5f}),
-                                 yawDeg, 35.8f, 13.8f, 4.1f, true, true);
-
-    // 4. Trung Điện — Điện Sùng Hiếu (z = 0, connecting waist of 工, taller double-tier roof + Imperial Throne Dais)
-    for (int ix = -1; ix <= 1; ++ix) {
-        for (int iz = -2; iz <= 2; ++iz) {
-            ImperialKit_DrawLotusColumn(
-                ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)ix * 5.2f, floorY, (float)iz * 5.0f}),
-                colH + 0.35f, 0.36f, false);
-        }
-    }
-    // Gilded vermilion imperial throne dais & ancestral incense table (Long Ngai & Hương Án)
-    ImpBox(origin, cosY, sinY, 0.0f, floorY, 0.0f, 5.4f, 0.42f, 4.2f, VK_TEX_PLANK, kImpVermilion);
-    ImpBox(origin, cosY, sinY, 0.0f, floorY + 0.42f, -0.5f, 2.2f, 1.85f, 1.4f, VK_TEX_PLANK, kImpGold);
-    ImpBox(origin, cosY, sinY, 0.0f, floorY + 0.42f,  1.6f, 3.2f, 1.05f, 1.0f, VK_TEX_PLANK, kImpVermilion);
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, floorY + colH + 0.35f, 0.0f}),
-                                 yawDeg, 18.2f, 24.0f, 4.4f, true, true);
-
-    // 5. Hậu Điện — Điện Diên Khánh (z = -17.5, rear hall of 工)
-    for (int ix = -3; ix <= 3; ++ix) {
-        for (int iz = -1; iz <= 1; ++iz) {
-            ImperialKit_DrawLotusColumn(
-                ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)ix * 4.6f, floorY, -17.5f + (float)iz * 4.3f}),
-                colH, 0.34f, false);
-        }
-    }
-    ImpBox(origin, cosY, sinY, 0.0f, floorY, -21.8f, 28.5f, colH - 0.15f, 0.34f, VK_TEX_STONE, kImpBrick);
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, floorY + colH, -17.5f}),
-                                 yawDeg, 32.8f, 13.0f, 3.9f, true, true);
+    const ImperialFrameSpec connector = {waist,5,3,14.0f,5.45f,0.35f,false,false,false};
+    ImperialKit_DrawTimberFrame(ImpLocalToWorld(origin,cosY,sinY,(Vector3){0,floorY,0}),yawDeg,&connector);
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin,cosY,sinY,(Vector3){0,floorY+5.45f,0}),
+                                 yawDeg,18.8f,23.0f,4.7f,false,true);
+    ImpBox(origin,cosY,sinY,0,floorY,0,5.4f,0.42f,4.2f,VK_TEX_PLANK,kImpVermilion);
+    ImpBox(origin,cosY,sinY,0,floorY+0.42f,-0.5f,2.2f,1.85f,1.4f,VK_TEX_PLANK,kImpGold);
+    ImpBox(origin,cosY,sinY,0,floorY+0.42f,1.6f,3.2f,1.05f,1.0f,VK_TEX_PLANK,kImpVermilion);
 
     // 6. Ep 6 Sec 4: Side-corridor bamboo roof repair scaffolding & stacked lim beams (Liên's work site)
     if (withRepairScaffolding) {
@@ -899,29 +907,18 @@ void ImperialKit_DrawChinhDienLamKinh(Vector3 origin, float yawDeg, bool withRep
 
 void ImperialKit_DrawThaiMieuHall(Vector3 origin, float yawDeg)
 {
-    // Individual Thái Miếu (Cửu Miếu) ancestral temple hall
-    const float rad = yawDeg * DEG2RAD;
-    const float cosY = cosf(rad), sinY = sinf(rad);
-    const float plinthH = 0.65f;
-    const float colH = 3.20f;
-
-    ImpBox(origin, cosY, sinY, 0.0f, 0.0f, 0.0f, 9.2f, plinthH, 7.0f, VK_TEX_STONE, kImpBlueStone);
-    ImpBox(origin, cosY, sinY, 0.0f, plinthH, 0.0f, 9.0f, 0.12f, 6.8f, VK_TEX_STONE, kImpBlueStoneHi);
-    // Front stone steps
-    ImpBox(origin, cosY, sinY, 0.0f, 0.0f,  4.0f, 2.8f, 0.24f, 0.9f, VK_TEX_STONE, kImpBlueStoneHi);
-    ImpBox(origin, cosY, sinY, 0.0f, 0.24f, 3.6f, 2.6f, 0.24f, 0.7f, VK_TEX_STONE, kImpBlueStone);
-
-    for (int ix = -1; ix <= 1; ++ix) {
-        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)ix * 3.4f, plinthH + 0.12f,  2.4f}), colH, 0.20f, true);
-        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){(float)ix * 3.4f, plinthH + 0.12f, -2.4f}), colH, 0.20f, false);
-    }
-    // Rear & side brick walls + front lattice door + ancestral altar inside
-    ImpBox(origin, cosY, sinY, 0.0f, plinthH + 0.12f, -2.8f, 7.6f, colH - 0.12f, 0.28f, VK_TEX_STONE, kImpBrick);
-    ImpBox(origin, cosY, sinY, -3.75f, plinthH + 0.12f, 0.0f, 0.28f, colH - 0.12f, 5.6f, VK_TEX_STONE, kImpBrick);
-    ImpBox(origin, cosY, sinY,  3.75f, plinthH + 0.12f, 0.0f, 0.28f, colH - 0.12f, 5.6f, VK_TEX_STONE, kImpBrick);
-    ImperialKit_DrawLatticeDoorBay(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, plinthH + 0.12f, 2.4f}), yawDeg, 3.2f, 2.65f, false);
-    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, plinthH + 0.12f + colH, 0.0f}),
-                                 yawDeg, 10.8f, 8.4f, 2.35f, false, true);
+    const float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    // Representative foundation within the excavated size range.
+    ImpBox(origin,c,s,0,0,0,13.6f,0.79f,10.6f,VK_TEX_BRICK_BOND,kImpBrick);
+    ImpBox(origin,c,s,0,0.79f,0,13.72f,0.16f,10.72f,VK_TEX_STONE,kImpBlueStoneHi);
+    VillageKit_DrawAncientPaving(ImpLocalToWorld(origin,c,s,(Vector3){0,0,8.14f}),
+                                 yawDeg,11.8f,5.6f,VK_PAVING_FIRED_DIAGONAL,691u);
+    ImperialKit_DrawDragonStairs(ImpLocalToWorld(origin,c,s,(Vector3){0,0,7.5f}),yawDeg,3.2f,0.95f,2.2f,5);
+    static const float bays[] = {3.8f,4.4f,3.8f};
+    const ImperialFrameSpec frame = {bays,3,4,8.7f,3.7f,0.26f,true,false,true};
+    ImperialKit_DrawTimberFrame(ImpLocalToWorld(origin,c,s,(Vector3){0,0.95f,0}),yawDeg,&frame);
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin,c,s,(Vector3){0,4.65f,0}),
+                                 yawDeg,15.8f,12.7f,3.65f,false,false);
 }
 
 void ImperialKit_DrawVinhLang(Vector3 origin, float yawDeg)

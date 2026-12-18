@@ -25,6 +25,11 @@ typedef enum {
     VK_TEX_EARTH,
     VK_TEX_STONE,
     VK_TEX_BAMBOO,
+    VK_TEX_FIRED_SQUARE,
+    VK_TEX_BRICK_BOND,
+    VK_TEX_TILE_NOSE,
+    VK_TEX_LACQUER,
+    VK_TEX_KARST,
     VK_TEX_COUNT
 } VillageKitTexId;
 
@@ -41,7 +46,9 @@ typedef enum {
 
 typedef enum {
     VK_PAVING_DINH_FLAGSTONE = 0, // Large ancient mossy Thanh Hóa limestone slabs (đá tảng cổ)
-    VK_PAVING_COURTYARD_BRICK     // Aged terracotta-slate courtyard paving (gạch bát tràng cổ)
+    VK_PAVING_COURTYARD_BRICK,    // Aged terracotta-slate courtyard paving (gạch bát tràng cổ)
+    VK_PAVING_FIRED_SQUARE,       // Tight square courses on a level pad
+    VK_PAVING_FIRED_DIAGONAL
 } VillagePavingStyle;
 
 typedef struct {
@@ -49,8 +56,8 @@ typedef struct {
     float   nightFactor;    // 0.0 (day) .. 1.0 (night) — drives warm window & lamp glow
     float   timeSec;        // Elapsed map time — drives banner sway, skiff bobbing, lotus drift
     bool    shadowPass;     // True during depth-only shadow caster pass (skips flat ground decals)
-    Vector3 sunDirection;   // Normalized sun direction for residual face grounding tint
-    float   directLight;    // Direct light strength (0..1) for residual face grounding tint
+    Vector3 sunDirection;   // Legacy light direction, preserved for callers
+    float   directLight;    // Legacy direct strength, preserved for callers
 } VillageKitContext;
 
 typedef struct {
@@ -106,9 +113,14 @@ void VillageKit_DrawPlinthRing(float x, float z, float w, float d, float groundY
 void VillageKit_DrawCornerPosts(float x, float z, float w, float d, float h, float groundY);
 void VillageKit_DrawWattleWall(float x, float z, float w, float d, float h, float groundY, MapSolidColliderSet *solids);
 void VillageKit_DrawUtilityWalls(float x, float z, float w, float d, float h, float groundY);
+void VillageKit_DrawLacquerPost(Vector3 base, float height, float radius, Color finish);
 void VillageKit_DrawTimberColumn(float x, float base, float z, float top, float radius);
 void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, float rise,
                                VillageHipRoofStyle style, Vector3 eye);
+// Corners ordered around the eaves, then the corresponding two ridge points.
+// Coincident ridge points form a triangular hip. Colors are untinted albedos.
+void VillageKit_DrawTileSlope(Vector3 a, Vector3 b, Vector3 topA, Vector3 topB,
+                              float lift, float curvature, float thickness, Color clay, Color fascia);
 void VillageKit_DrawRoofAwning(Vector3 eaveLeft, Vector3 eaveRight, Vector3 ridgeLeft, Vector3 ridgeRight,
                                float cornerLift, float pitchCurve, float courseDepth, int rows,
                                VillageKitTexId tex, float thickness, Color surfaceTint, Color fallbackColor,

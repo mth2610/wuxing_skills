@@ -22,6 +22,17 @@ typedef float (*ImperialGroundHeightFn)(float x, float z, void *ctx);
 // Sync lighting/shadow context (call alongside VillageKit_SetContext).
 void ImperialKit_SetContext(const VillageKitContext *ctx);
 
+// Widths are successive column spacings. The outer rows span depth.
+// Origin is the center at floor level. Front faces local +Z.
+typedef struct {
+    const float *widths;
+    int bays, rows;
+    float depth, height, radius;
+    bool doors, openCenter, backWall;
+} ImperialFrameSpec;
+
+void ImperialKit_DrawTimberFrame(Vector3 origin, float yawDeg, const ImperialFrameSpec *spec);
+
 // --- Low-Level Imperial Architectural Elements ---
 void ImperialKit_DrawLotusColumn(Vector3 basePos, float height, float radius, bool vermilion);
 void ImperialKit_DrawLatticeDoorBay(Vector3 center, float yawDeg, float width, float height, bool openLeaves);

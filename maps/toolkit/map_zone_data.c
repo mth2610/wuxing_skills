@@ -777,12 +777,30 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
     }
     for (int i = 0; i < data->propCount; ++i) {
         const MapZonePropData *p = &data->props[i];
-        if (p->kind == MAP_PROP_PAVING || p->kind == MAP_PROP_HOUSE ||
-            p->kind == MAP_PROP_PAVILION || p->kind == MAP_PROP_CORRIDOR_HALL) {
-            const float hw = fmaxf(p->w * 0.5f, 1.5f) + 0.8f;
-            const float hd = fmaxf(p->d * 0.5f, 1.5f) + 0.8f;
-            if (fabsf(x - p->x) <= hw && fabsf(z - p->z) <= hd) return true;
+        float hw = p->w*0.5f, hd = p->d*0.5f, front = 0;
+        switch (p->kind) {
+            case MAP_PROP_PAVING: break;
+            case MAP_PROP_HOUSE:
+                if (p->w <= 1) hw = 3.6f;
+                if (p->d <= 1) hd = 2.5f;
+                hw += 0.9f;
+                front = 4.25f;
+                break;
+            case MAP_PROP_PAVILION: hw = hd = p->w; break;
+            case MAP_PROP_CORRIDOR_HALL: break;
+            case MAP_PROP_MARKET_STALL: hw = 1.93f; hd = 1.43f; break;
+            case MAP_PROP_NGO_MON: hw = 7.4f; hd = 5.5f; front = 2.6f; break;
+            case MAP_PROP_CHINH_DIEN: hw = 19; hd = 23; front = 5; break;
+            case MAP_PROP_THAI_MIEU: hw = 6.86f; hd = 5.36f; front = 5.58f; break;
+            default: continue;
         }
+        hw = fmaxf(hw,1.5f)+0.8f;
+        hd = fmaxf(hd,1.5f)+0.8f;
+        const float dx = x-p->x, dz = z-p->z;
+        if (fabsf(dx) > hw+hd+front || fabsf(dz) > hw+hd+front) continue;
+        const float c = cosf(p->yaw*DEG2RAD), sn = sinf(p->yaw*DEG2RAD);
+        const float localZ = dx*sn+dz*c;
+        if (fabsf(dx*c-dz*sn) <= hw && localZ >= -hd && localZ <= hd+front) return true;
     }
     return false;
 }
