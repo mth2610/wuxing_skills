@@ -34,6 +34,12 @@ capture() {
     fi
     grep -q 'simulation_frame=40' "$log"
     case "$name" in
+        road_exit|road_bend|road_hill) zone=dau_lang ;;
+        road_bamboo|road_farms) zone=xom_tre ;;
+        road_grove) zone=rung_truc ;;
+        road_bank) zone=ben_song ;;
+        road_rise) zone=xom_go ;;
+        road_gate) zone=cua_rung ;;
         tea_post) zone=quan_tra ;;
         wayside) zone=dinh_nghi ;;
         market_post) zone=cho_duong ;;
@@ -44,6 +50,10 @@ capture() {
     if [[ -n "$zone" ]]; then
         grep -Fq "WORLD_STREAM: LOAD zone=$zone " "$log"
         grep -Eq 'NATURE_STATS: visible=[1-9]' "$log"
+    fi
+    if [[ "$name" == road_* ]]; then
+        grep -Eq 'LAM_KINH_WOODLAND: roadside=[1-9]' "$log"
+        grep -Eq 'LAM_KINH_VERGE: shrubs=[1-9][0-9]* rocks=[1-9]' "$log"
     fi
     case "$name" in
         banyan*|bark*|branch*|bamboo|forest|leaves|river_banyan|guava)
@@ -58,6 +68,20 @@ capture() {
     if grep -E '^ERROR:|^WARNING: SHADER:' "$log"; then return 1; fi
 }
 filter="$*"
+if [[ " $filter " == *" approach "* ]]; then
+    filter="$filter road_exit road_bend road_hill road_bamboo road_farms road_grove road_bank road_rise road_gate"
+fi
+if [[ -n "$filter" ]]; then
+    capture road_exit 1 160,6,60 175,3,60
+    capture road_bend 1 375,5,75 391,2,91
+    capture road_hill 1 519,10,181 536,8,180
+    capture road_bamboo 1 865,2,180 882,-1,180
+    capture road_farms 1 1140,4,120 1156,2,120
+    capture road_grove 1 1640,2,90 1656,0,90
+    capture road_bank 1 1930,1,88 1946,-2,92
+    capture road_rise 1 2315,5,120 2331,3,120
+    capture road_gate 1 2670,15,180 2686,13,180
+fi
 if [[ " $filter " == *" lam_kinh "* ]]; then
     filter="$filter dragon_cave dragon_shrine tea_post wayside market_post wood_bridge white_bridge ngo_mon palace thai_mieu"
 fi

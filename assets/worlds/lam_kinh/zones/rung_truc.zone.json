@@ -1,0 +1,36 @@
+{
+  "id": "rung_truc",
+  "minX": 1380,
+  "minZ": 30,
+  "maxX": 1770,
+  "maxZ": 180,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_RUNG_TRUC", "x": 1510, "z": 121}
+  ],
+  "height_stamps": [
+    {"id": "courtyard", "kind": "rect", "x0": 1501, "x1": 1521, "z0": 119, "z1": 134, "feather": 5, "targetY": 0.12},
+    {"id": "offering", "kind": "rect", "x0": 1650, "x1": 1664, "z0": 74, "z1": 83, "feather": 4, "targetY": -1.25}
+  ],
+  "props": [
+    {"id": "cottage", "kind": "house", "x": 1511, "z": 128, "w": 7.2, "d": 4.6, "h": 2.3, "bays": 3, "roofStyle": 0, "wallStyle": 0, "yaw": 180, "hasVeranda": true, "hasLamp": true},
+    {"id": "cistern", "kind": "water_jar", "x": 1507, "z": 123, "w": 0.44},
+    {"id": "garden", "kind": "bamboo_fence", "x": 1502, "z": 121, "x2": 1508, "z2": 121, "h": 1.05},
+    {"id": "garden_side", "kind": "bamboo_fence", "x": 1502, "z": 121, "x2": 1502, "z2": 133, "h": 1.05},
+    {"id": "west", "kind": "stone_lantern", "x": 1514, "z": 121},
+    {"id": "west_lamp", "kind": "stone_lantern", "x": 1654, "z": 81},
+    {"id": "east_lamp", "kind": "stone_lantern", "x": 1662, "z": 82},
+    {"id": "stone", "kind": "paving", "x": 1658, "z": 80, "w": 7, "d": 4, "seed": 460}
+  ],
+  "colliders": [
+    {"id": "cottage_solid", "x": 1511, "z": 128, "rx": 3.6, "rz": 2.3, "top": 2.82, "round": false},
+    {"id": "garden_solid", "x": 1505.0, "z": 121.0, "rx": 3.0, "rz": 0.1, "top": 1.17, "round": false},
+    {"id": "garden_side_solid", "x": 1502.0, "z": 127.0, "rx": 0.1, "rz": 6.0, "top": 1.17, "round": false},
+    {"id": "west_solid", "x": 1514, "z": 121, "rx": 0.27, "rz": 0.27, "top": 1.57, "round": true},
+    {"id": "west_lamp_solid", "x": 1654, "z": 81, "rx": 0.27, "rz": 0.27, "top": 0.2, "round": true},
+    {"id": "east_lamp_solid", "x": 1662, "z": 82, "rx": 0.27, "rz": 0.27, "top": 0.2, "round": true}
+  ]
+}

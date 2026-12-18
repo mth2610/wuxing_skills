@@ -1,0 +1,43 @@
+{
+  "id": "dau_lang",
+  "minX": 150,
+  "minZ": 0,
+  "maxX": 660,
+  "maxZ": 240,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_DAU_LANG", "x": 180, "z": 60}
+  ],
+  "height_stamps": [
+    {"id": "threshold", "kind": "rect", "x0": 174, "x1": 190, "z0": 50, "z1": 70, "feather": 6, "targetY": 2.48},
+    {"id": "harvest", "kind": "rect", "x0": 284, "x1": 303, "z0": 25, "z1": 41, "feather": 6, "targetY": 1.32},
+    {"id": "shelf", "kind": "rect", "x0": 536, "x1": 548, "z0": 168, "z1": 175, "feather": 4, "targetY": 5.95}
+  ],
+  "props": [
+    {"id": "village_arch", "kind": "village_gate", "x": 183, "z": 60, "w": 8.6, "yaw": 90, "flag": false},
+    {"id": "mulberry", "kind": "bamboo_fence", "x": 173, "z": 54, "x2": 181, "z2": 54, "h": 1.05},
+    {"id": "bank", "kind": "bamboo_fence", "x": 185, "z": 66, "x2": 190, "z2": 66, "h": 1.05},
+    {"id": "straw", "kind": "haystack", "x": 292, "z": 38, "w": 1.65, "h": 3.2},
+    {"id": "straw_small", "kind": "haystack", "x": 295, "z": 37, "w": 1.05, "h": 2.25},
+    {"id": "field_edge", "kind": "bamboo_fence", "x": 282, "z": 41, "x2": 298, "z2": 41, "h": 1.05},
+    {"id": "barn", "kind": "house", "x": 289, "z": 31, "w": 7.0, "d": 4.6, "h": 2.3, "bays": 3, "roofStyle": 0, "wallStyle": 0, "yaw": 0, "hasVeranda": true, "hasLamp": true},
+    {"id": "pass_lamp", "kind": "stone_lantern", "x": 543, "z": 174},
+    {"id": "pass_jar", "kind": "water_jar", "x": 541, "z": 173, "w": 0.52},
+    {"id": "pass_rail", "kind": "bamboo_fence", "x": 536, "z": 171, "x2": 547, "z2": 171, "h": 0.95}
+  ],
+  "colliders": [
+    {"id": "village_arch-1_solid", "x": 183, "z": 55.4, "rx": 0.58, "rz": 0.58, "top": 6.88, "round": false},
+    {"id": "village_arch1_solid", "x": 183, "z": 64.6, "rx": 0.58, "rz": 0.58, "top": 6.88, "round": false},
+    {"id": "mulberry_solid", "x": 177.0, "z": 54.0, "rx": 4.0, "rz": 0.1, "top": 3.53, "round": false},
+    {"id": "bank_solid", "x": 187.5, "z": 66.0, "rx": 2.5, "rz": 0.1, "top": 3.53, "round": false},
+    {"id": "straw_solid", "x": 292, "z": 38, "rx": 1.65, "rz": 1.65, "top": 4.52, "round": true},
+    {"id": "straw_small_solid", "x": 295, "z": 37, "rx": 1.05, "rz": 1.05, "top": 3.57, "round": true},
+    {"id": "field_edge_solid", "x": 290.0, "z": 41.0, "rx": 8.0, "rz": 0.1, "top": 2.37, "round": false},
+    {"id": "barn_solid", "x": 289, "z": 31, "rx": 3.5, "rz": 2.3, "top": 4.02, "round": false},
+    {"id": "pass_lamp_solid", "x": 543, "z": 174, "rx": 0.27, "rz": 0.27, "top": 7.4, "round": true},
+    {"id": "pass_rail_solid", "x": 541.5, "z": 171.0, "rx": 5.5, "rz": 0.1, "top": 6.9, "round": false}
+  ]
+}

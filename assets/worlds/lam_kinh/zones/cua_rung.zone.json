@@ -1,0 +1,48 @@
+{
+  "id": "cua_rung",
+  "minX": 2580,
+  "minZ": 120,
+  "maxX": 2760,
+  "maxZ": 240,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_CUA_RUNG", "x": 2694, "z": 180}
+  ],
+  "height_stamps": [
+    {"id": "avenue", "kind": "rect", "x0": 2670, "x1": 2720, "z0": 161, "z1": 199, "feather": 8, "targetY": 11.8}
+  ],
+  "props": [
+    {"id": "outer_arch", "kind": "village_gate", "x": 2694, "z": 180, "w": 9, "yaw": 90, "flag": false},
+    {"id": "lamp_2676_174", "kind": "stone_lantern", "x": 2676, "z": 174},
+    {"id": "lamp_2676_186", "kind": "stone_lantern", "x": 2676, "z": 186},
+    {"id": "lamp_2686_174", "kind": "stone_lantern", "x": 2686, "z": 174},
+    {"id": "lamp_2686_186", "kind": "stone_lantern", "x": 2686, "z": 186},
+    {"id": "lamp_2703_174", "kind": "stone_lantern", "x": 2703, "z": 174},
+    {"id": "lamp_2703_186", "kind": "stone_lantern", "x": 2703, "z": 186},
+    {"id": "lamp_2714_174", "kind": "stone_lantern", "x": 2714, "z": 174},
+    {"id": "lamp_2714_186", "kind": "stone_lantern", "x": 2714, "z": 186},
+    {"id": "rail_west173", "kind": "bamboo_fence", "x": 2674, "z": 173, "x2": 2691, "z2": 173, "h": 0.9},
+    {"id": "rail_east173", "kind": "bamboo_fence", "x": 2697, "z": 173, "x2": 2717, "z2": 173, "h": 0.9},
+    {"id": "rail_west187", "kind": "bamboo_fence", "x": 2674, "z": 187, "x2": 2691, "z2": 187, "h": 0.9},
+    {"id": "rail_east187", "kind": "bamboo_fence", "x": 2697, "z": 187, "x2": 2717, "z2": 187, "h": 0.9}
+  ],
+  "colliders": [
+    {"id": "outer_arch-1_solid", "x": 2694, "z": 175.2, "rx": 0.58, "rz": 0.58, "top": 16.2, "round": false},
+    {"id": "outer_arch1_solid", "x": 2694, "z": 184.8, "rx": 0.58, "rz": 0.58, "top": 16.2, "round": false},
+    {"id": "lamp_2676_174_solid", "x": 2676, "z": 174, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2676_186_solid", "x": 2676, "z": 186, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2686_174_solid", "x": 2686, "z": 174, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2686_186_solid", "x": 2686, "z": 186, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2703_174_solid", "x": 2703, "z": 174, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2703_186_solid", "x": 2703, "z": 186, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2714_174_solid", "x": 2714, "z": 174, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "lamp_2714_186_solid", "x": 2714, "z": 186, "rx": 0.27, "rz": 0.27, "top": 13.25, "round": true},
+    {"id": "rail_west173_solid", "x": 2682.5, "z": 173.0, "rx": 8.5, "rz": 0.1, "top": 12.7, "round": false},
+    {"id": "rail_east173_solid", "x": 2707.0, "z": 173.0, "rx": 10.0, "rz": 0.1, "top": 12.7, "round": false},
+    {"id": "rail_west187_solid", "x": 2682.5, "z": 187.0, "rx": 8.5, "rz": 0.1, "top": 12.7, "round": false},
+    {"id": "rail_east187_solid", "x": 2707.0, "z": 187.0, "rx": 10.0, "rz": 0.1, "top": 12.7, "round": false}
+  ]
+}

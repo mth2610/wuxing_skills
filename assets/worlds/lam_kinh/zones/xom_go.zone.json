@@ -1,0 +1,37 @@
+{
+  "id": "xom_go",
+  "minX": 2130,
+  "minZ": 60,
+  "maxX": 2430,
+  "maxZ": 210,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_XOM_GO", "x": 2345, "z": 126}
+  ],
+  "height_stamps": [
+    {"id": "timber_yard", "kind": "rect", "x0": 2330, "x1": 2376, "z0": 125, "z1": 153, "feather": 5, "targetY": 1.55}
+  ],
+  "props": [
+    {"id": "shed", "kind": "house", "x": 2355, "z": 140, "w": 10.2, "d": 6.2, "h": 2.9, "bays": 3, "roofStyle": 1, "wallStyle": 1, "yaw": 180, "hasVeranda": true, "hasLamp": true},
+    {"id": "store", "kind": "house", "x": 2338, "z": 136, "w": 6.4, "d": 5.2, "h": 2.35, "bays": 3, "roofStyle": 0, "wallStyle": 0, "yaw": 180, "hasVeranda": true, "hasLamp": true},
+    {"id": "stall", "kind": "market_stall", "x": 2343, "z": 129, "seed": 831, "yaw": 180},
+    {"id": "pitcher", "kind": "water_jar", "x": 2346, "z": 130, "w": 0.44},
+    {"id": "apron", "kind": "paving", "x": 2348, "z": 132, "w": 16, "d": 9, "pavingStyle": 1, "seed": 431},
+    {"id": "west", "kind": "bamboo_fence", "x": 2330, "z": 126, "x2": 2340, "z2": 126, "h": 1.05},
+    {"id": "east", "kind": "bamboo_fence", "x": 2354, "z": 126, "x2": 2373, "z2": 126, "h": 1.05},
+    {"id": "straw", "kind": "haystack", "x": 2364, "z": 133, "w": 1.6, "h": 3.4},
+    {"id": "light", "kind": "stone_lantern", "x": 2352, "z": 126}
+  ],
+  "colliders": [
+    {"id": "shed_solid", "x": 2355, "z": 140, "rx": 5.1, "rz": 3.1, "top": 4.85, "round": false},
+    {"id": "store_solid", "x": 2338, "z": 136, "rx": 3.2, "rz": 2.6, "top": 4.3, "round": false},
+    {"id": "stall_solid", "x": 2343, "z": 129, "rx": 1.75, "rz": 1.15, "top": 3, "round": false},
+    {"id": "west_solid", "x": 2335.0, "z": 126.0, "rx": 5.0, "rz": 0.1, "top": 2.6, "round": false},
+    {"id": "east_solid", "x": 2363.5, "z": 126.0, "rx": 9.5, "rz": 0.1, "top": 2.6, "round": false},
+    {"id": "straw_solid", "x": 2364, "z": 133, "rx": 1.6, "rz": 1.6, "top": 4.95, "round": true},
+    {"id": "light_solid", "x": 2352, "z": 126, "rx": 0.27, "rz": 0.27, "top": 3.0, "round": true}
+  ]
+}

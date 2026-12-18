@@ -65,16 +65,16 @@ int main(int argc, char **argv) {
     MapPatchVFS_Init(&vfs, baseDir, patchRoot, NULL);
     assert(MapPatchVFS_GetLayerCount(&vfs) == 3);
 
-    // 2. Load merged manifest -> should have 6 base zones + 1 expansion zone ("ben_do_moi")
+    // 2. Load merged manifest -> should have 12 base zones + 1 expansion zone ("ben_do_moi")
     MapWorldManifest manifest;
     assert(MapWorldManifest_LoadFromVFS(&manifest, &vfs));
     assert(manifest.schemaVersion == 1);
-    assert(manifest.zoneCount == 7);
+    assert(manifest.zoneCount == 13);
     assert(strcmp(manifest.zones[0].id, "bai_dau") == 0);
     assert(strcmp(manifest.zones[1].id, "hang_mat_rong") == 0);
     assert(strcmp(manifest.zones[2].id, "thanh_lam_kinh") == 0);
-    assert(strcmp(manifest.zones[6].id, "ben_do_moi") == 0);
-    assert(manifest.zones[6].builder[0] == '\0'); // pure data-driven zone!
+    assert(strcmp(manifest.zones[12].id, "ben_do_moi") == 0);
+    assert(manifest.zones[12].builder[0] == '\0'); // pure data-driven zone!
 
     const char *stops[] = {"quan_tra", "dinh_nghi", "cho_duong"};
     const char *anchors[] = {"LAM_KINH_QUAN_TRA", "LAM_KINH_DINH_NGHI", "LAM_KINH_CHO_DUONG"};
@@ -98,6 +98,24 @@ int main(int argc, char **argv) {
         MapZoneData_Free(&zone);
     }
 
+    const char *country[] = {"dau_lang","xom_tre","rung_truc","ben_song","xom_go","cua_rung"};
+    for (int i=0; i<6; ++i) {
+        const MapManifestZoneEntry *entry = &manifest.zones[6+i];
+        MapZoneData zone;
+        assert(strcmp(entry->id,country[i])==0 && !entry->builder[0]);
+        assert(MapZoneData_LoadFromVFS(&zone,&vfs,entry->id,entry->file));
+        assert(zone.hasPatch && zone.patchStep==2.5f && zone.loadRadius < zone.unloadRadius);
+        assert(zone.anchorCount==1 && zone.stampCount>0 && zone.propCount>=6 && zone.colliderCount>=4);
+        assert((1+(zone.maxX-zone.minX)/zone.patchStep)*(1+(zone.maxZ-zone.minZ)/zone.patchStep)<=65535);
+        // Arrival points can be paved. Only solid obstacles block the player.
+        for (int j=0; j<zone.colliderCount; ++j) {
+            const MapZoneColliderData *c=&zone.colliders[j];
+            assert(fabsf(zone.anchors[0].x-c->x)>c->rx+.4f ||
+                   fabsf(zone.anchors[0].z-c->z)>c->rz+.4f);
+        }
+        MapZoneData_Free(&zone);
+    }
+
     // 3. Verify hotfix in patch_001 applied to thanh_lam_kinh:
     //    - LAM_KINH_PALACE anchor shifted from (2970, 144) -> (2972.5, 114.0)
     //    - LAM_KINH_TIMBER_YARD removed
@@ -117,7 +135,7 @@ int main(int argc, char **argv) {
 
     // 4. Verify expansion zone "ben_do_moi" from patch_002
     MapZoneData bdm;
-    assert(MapZoneData_LoadFromVFS(&bdm, &vfs, "ben_do_moi", manifest.zones[6].file));
+    assert(MapZoneData_LoadFromVFS(&bdm, &vfs, "ben_do_moi", manifest.zones[12].file));
     assert(bdm.hasPatch == true);
     assert(fabsf(bdm.minX - 1500.0f) < 1e-4f && fabsf(bdm.maxX - 1680.0f) < 1e-4f);
     assert(MapZoneData_FindAnchor(&bdm, "BEN_DO_MOI_PIER", &pos));
@@ -200,8 +218,7 @@ def main():
         exe = tmp_path / "test_patch_vfs"
         c_file.write_text(c_src, encoding="utf-8")
         subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(c_file), "-lm", "-o", str(exe)], check=True)
-        res = subprocess.run([str(exe), str(base_dir), str(patch_root)], check=True, capture_output=True, text=True)
-        print(res.stdout.strip())
+        subprocess.run([str(exe), str(base_dir), str(patch_root)], check=True)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ in vec3 surfaceWorld;
 in vec2 fragUV;
 #ifdef MAP_SURFACE_WATER
 #include "maps/toolkit/shaders/map_sky.glsl"
-#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE)
+#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
 #include "core/shaders/common/noise.glsl"
 #endif
 #ifdef MAP_SURFACE_TREE
@@ -130,7 +130,7 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
 }
 #endif
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 
@@ -336,8 +336,31 @@ void main()
 #elif defined(MAP_SURFACE_APPROACH)
     vec3 soil = texture(texture0, fragUV).rgb;
     float grain = dot(soil, vec3(0.2126, 0.7152, 0.0722));
+#ifdef MAP_CART_ROAD
+    // Follow the lane around bends. World-space grit stays round even at joins.
+    vec2 p = surfaceWorld.xz;
+    float pixel = max(length(dFdx(p)), length(dFdy(p)));
+    float fine = 1.0 - smoothstep(0.025, 0.095, pixel);
+    float wear = 1.0 - smoothstep(0.14, 0.48, pixel);
+    float patchiness = fbm2(p * 0.61);
+    float drift = vnoise(vec2(fragUV.y * 0.43, 3.2)) - 0.5;
+    float side = abs(fragUV.x + drift * 0.30);
+    float tread = abs(side - 0.47 - (patchiness - 0.45) * 0.065);
+    float rut = (1.0 - smoothstep(0.025, 0.135, tread)) * wear;
+    float edge = smoothstep(0.85, 1.60, side + (patchiness - 0.45) * 0.50);
+    float grit = vnoise(p * 9.0) - 0.5;
+    float chip = smoothstep(0.21, 0.40, grit) * fine * (0.42 + edge);
+    float damp = smoothstep(0.35, 0.74, patchiness) * (0.25 + 0.75 * rut);
+    vec3 earth = fragColor.rgb * (0.83 + 0.36 * grain + 0.38 * (patchiness - 0.45));
+    earth *= 1.0 - 0.19 * rut - 0.22 * damp + 0.23 * grit * fine;
+    earth = mix(earth, vec3(0.34, 0.345, 0.17), edge * 0.65);
+    earth = mix(earth, vec3(0.69, 0.62, 0.49), min(1.0, chip * 0.74));
+    float roadHeight = -0.027 * rut + 0.035 * patchiness + 0.012 * chip + 0.009 * grit * fine;
+    vec4 color = vec4(earth * colDiffuse.rgb, fragColor.a * colDiffuse.a * (1.0 - edge * 0.38));
+#else
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * (0.80 + 0.46 * grain),
                       fragColor.a * colDiffuse.a);
+#endif
 #else
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;
@@ -364,6 +387,8 @@ void main()
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
+#elif defined(MAP_CART_ROAD)
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadHeight, 0.0), 0.0, 0.36);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);

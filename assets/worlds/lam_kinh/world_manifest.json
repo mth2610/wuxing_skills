@@ -31,6 +31,36 @@
       "id": "cho_duong",
       "file": "zones/cho_duong.zone.json",
       "builder": ""
+    },
+    {
+      "id": "dau_lang",
+      "file": "zones/dau_lang.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "xom_tre",
+      "file": "zones/xom_tre.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "rung_truc",
+      "file": "zones/rung_truc.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "ben_song",
+      "file": "zones/ben_song.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "xom_go",
+      "file": "zones/xom_go.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "cua_rung",
+      "file": "zones/cua_rung.zone.json",
+      "builder": ""
     }
   ]
 }

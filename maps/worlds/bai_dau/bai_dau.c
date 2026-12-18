@@ -117,12 +117,7 @@ static const Path kPaths[] = {
 };
 
 static const Path kApproach[] = {
-    {{90, 60}, {360, 60}, 3.1f}, {{360, 60}, {480, 180}, 3.6f},
-    {{480, 180}, {960, 180}, 3.6f}, {{960, 180}, {1020, 120}, 3.6f},
-    {{1020, 120}, {1500, 120}, 3.6f}, {{1500, 120}, {1530, 90}, 3.6f},
-    {{1530, 90}, {2220, 90}, 3.6f}, {{2220, 90}, {2250, 120}, 3.6f},
-    {{2250, 120}, {2400, 120}, 3.6f}, {{2400, 120}, {2460, 180}, 3.6f},
-    {{2460, 180}, {2790, 180}, 3.6f}, {{2790, 180}, {2829.5f, 244.5f}, 3.6f},
+    {{2790, 180}, {2829.5f, 244.5f}, 3.6f},
     {{2840.5f, 255.5f}, {2905, 276}, 3.6f}, {{2905, 276}, {2970, 276}, 3.6f},
     {{2970, 276}, {2970, 238}, 3.6f}, {{2970, 212}, {2970, 186}, 3.6f},
 };
@@ -364,17 +359,19 @@ static float DemMaterialWeight(float x, float z)
     return fmaxf(Smooth(88.0f, 138.0f, fabsf(x)), Smooth(78.0f, 112.0f, fabsf(z))) * (1.0f - paddy);
 }
 
+#include "maps/worlds/bai_dau/lam_kinh_road.inl"
+
 static float BlendedHeight(float x, float z)
 {
     const float regional = DemWeight(x, z);
     if (regional >= 1.0f) {
         const float demY = MapProp_SampleRegionHeight(&s_region, x, z);
-        return MapWorldStream_ShapeHeight(&s_worldStream, x, z, demY);
+        return MapWorldStream_ShapeHeight(&s_worldStream, x, z, RoadGrade(x, z, demY));
     }
     const float village = MapZoneData_ApplyHeightStamps(&s_baiDauPatchData, x, z, TerrainHeight(x, z));
     if (regional > 0.0f) {
         float demY = MapProp_SampleRegionHeight(&s_region, x, z);
-        demY = MapWorldStream_ShapeHeight(&s_worldStream, x, z, demY);
+        demY = MapWorldStream_ShapeHeight(&s_worldStream, x, z, RoadGrade(x, z, demY));
         return Lerp(village, demY, regional);
     }
     return village;
@@ -667,7 +664,7 @@ static Color RegionColor(float x, float y, float z, Vector3 normal)
     Color color = ColorLerp((Color){78, 100, 69, 255}, (Color){116, 129, 81, 255}, grain);
     color = ColorLerp(color, ColorLerp((Color){47, 82, 62, 255}, (Color){76, 102, 73, 255}, grain), upland * 0.78f);
     color = ColorLerp(color, ColorLerp((Color){99, 101, 91, 255}, (Color){142, 132, 106, 255}, grain), scree * 0.68f);
-    const float canopy = ValleyWoodland(x, z) * Smooth(-0.9f, 2.4f, y) * Smooth(0.65f, 0.88f, normal.y);
+    const float canopy = fmaxf(ValleyWoodland(x, z) * Smooth(-0.9f, 2.4f, y), RoadWoodland(x, z)) * Smooth(0.65f, 0.88f, normal.y);
     const Color forestFloor = ColorLerp((Color){49, 74, 49, 255}, (Color){79, 98, 61, 255}, grain);
     color = ColorLerp(color, forestFloor, canopy * 0.74f);
     color = ColorLerp(color, (Color){138, 127, 98, 255}, 0.46f * (1.0f - Smooth(-21.0f, -1.0f, y)));
@@ -909,9 +906,17 @@ static float UnitHash(uint32_t value)
 
 static bool OnApproach(float x, float z, float clearance)
 {
-    const Vector2 point = {x, z};
-    for (size_t i = 0; i < sizeof(kApproach) / sizeof(kApproach[0]); ++i)
-        if (PointSegmentDistance(point, kApproach[i].a, kApproach[i].b) < clearance) return true;
+    if (x < ROAD_START-clearance || z < 25.0f || z > 292.0f) return false;
+    const Vector2 point = {x,z};
+    // Only inspect spans that can contain this point along the east-west axis.
+    int first = (int)floorf((x - clearance - ROAD_START)/ROAD_STEP);
+    if (first < 0) first = 0;
+    if (first > ROAD_LEGS) first = ROAD_LEGS;
+    for (int i = first; i < ROAD_TOTAL && s_road[i].a.x <= x+clearance; ++i) {
+        const Path *path = &s_road[i];
+        const float margin = fminf(clearance, path->halfWidth + clearance - 3.4f);
+        if (PointSegmentDistance(point, path->a, path->b) < margin) return true;
+    }
     return false;
 }
 
@@ -976,6 +981,8 @@ static void AddValleyWoodland(MapTreePlacement *trees, int *count)
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: valley=%d", *count - begin);
 }
 
+#include "maps/worlds/bai_dau/lam_kinh_road_flora.inl"
+
 static void CreateForest(void)
 {
     MapTreePlacement *trees = MemAlloc(REGION_TREE_LIMIT * sizeof(MapTreePlacement));
@@ -990,6 +997,9 @@ static void CreateForest(void)
 
     if (s_region.heights) {
         AddValleyWoodland(trees, &count);
+        const int before = count;
+        PlantRoadWoods(trees, &count);
+        TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: roadside=%d", count-before);
         // Wider spacing beyond the glades and the village-facing slopes.
         for (int row = 0; row <= 74; ++row) {
             for (int col = 0; col <= 173; ++col) {
@@ -1036,7 +1046,7 @@ static MapSurfaceShader s_villageMesh;
 static MapSurfaceShader s_landmarkSurface;
 static MapSurfaceShader s_villageTerrain;
 static MapSurfaceShader s_villageWater;
-static MapSurfaceShader s_villageApproach;
+static MapSurfaceShader s_villageApproach, s_cartRoad;
 static MapSurfaceShader s_villageRegion;
 static MapSurfaceShader s_villageBatch;
 static MapSurfaceShader s_villageStatic;
@@ -1860,8 +1870,8 @@ static void DrawRegionalWater(Vector3 eye)
 
 static Model CreateApproachModel(void)
 {
-    return MapProp_CreateRoadRibbon(kApproach, (int)(sizeof(kApproach) / sizeof(kApproach[0])),
-                                    LamKinhTerrainHeightCb, NULL, 2.45f, 0.075f,
+    return MapProp_CreateRoadRibbon(s_road, ROAD_TOTAL,
+                                    LamKinhTerrainHeightCb, NULL, 0.95f, 0.065f,
                                     (Color){134, 94, 71, 255}, (Color){175, 132, 93, 255},
                                     8.0f, VillageTexObj(TEX_EARTH));
 }
@@ -1941,9 +1951,9 @@ static void InitWorldFoliageGrid(void)
 static void DrawApproach(void)
 {
     if (s_approachModel.meshCount > 0 && MapProp_IsBoxVisible(s_approachBounds)) {
-        BeginVillageReceiver(s_villageApproach, false);
-        DrawVillageMesh(s_approachModel, PhaseColor(WHITE), s_villageApproach.shader);
-        if (s_villageApproach.shader.id) EndShaderMode();
+        BeginVillageReceiver(s_cartRoad, false);
+        DrawVillageMesh(s_approachModel, PhaseColor(WHITE), s_cartRoad.shader);
+        if (s_cartRoad.shader.id) EndShaderMode();
     }
 }
 
@@ -2044,6 +2054,8 @@ void BaiDau_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, 
     BaiDau_ClampPlayer(pos);
     MapProp_ResolveSolidCollisions(&s_solids, pos, agentRadius, stepHeight, inOutGroundY,
                                    LamKinhGroundHeightCb, NULL);
+    if (s_roadRocks.ready && pos->x > 350 && pos->x < 2140)
+        MapProp_ResolveRockSystemCollision(&s_roadRocks, pos, agentRadius, stepHeight, inOutGroundY);
     MapWorldStream_ResolveCollision(&s_worldStream, pos, agentRadius, stepHeight, inOutGroundY);
     if (inOutGroundY) *inOutGroundY = fmaxf(*inOutGroundY, GetGroundHeightLamKinhMap(pos->x, pos->z));
 }
@@ -2499,6 +2511,10 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     }
     if (!staticPass)
         MapFoliageGrid_DrawShadowCasters(&s_worldFoliage, focus, extent, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
+    if (s_roadRocks.ready && focus.x + extent > 350 && focus.x - extent < 2140)
+        MapProp_DrawRockSystemShadowCasters(&s_roadRocks, depth);
+    if (s_roadShrubs.ready && !staticPass)
+        MapProp_DrawShrubShadowCasters(&s_roadShrubs, (Vector3){0}, s_time, (Vector2){0.77f, 0.41f}, 0.12f);
     if (s_forest.ready)
         MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
@@ -2537,6 +2553,7 @@ void LamKinh_PrepareFrame(Camera3D camera)
                                           (Vector3){5.0f, 0.0f, -15.0f}, 105.0f, 60.0f,
                                           DrawVillageStaticCastersCb, NULL);
     }
+    if (s_roadShrubs.ready) MapProp_PrepareShrubSystem(&s_roadShrubs, (Vector3){0});
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
 }
 
@@ -2576,6 +2593,7 @@ void InitLamKinhMap(void)
     // Same-scale map activation can call Init again with the old resources still live.
     UnloadLamKinhMap();
     MapWorldStream_Init(&s_worldStream);
+    BuildRoadPath();
     if (!CreateRegion()) {
         MapProp_UnloadRegionTerrain(&s_region);
         TraceLog(LOG_WARNING, "LAM_KINH: regional elevation unavailable; using Bãi Dâu terrain only");
@@ -2591,6 +2609,7 @@ void InitLamKinhMap(void)
     s_villageBatch = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_villageStatic = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_villageWater = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
+    s_cartRoad = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n", false);
     s_villageApproach = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n", false);
     s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n", false);
     const char *debug = getenv("WUXING_BAI_DAU_DEBUG");
@@ -2628,6 +2647,7 @@ void InitLamKinhMap(void)
             if (s_hazePuff.id != 0) SetTextureFilter(s_hazePuff, TEXTURE_FILTER_BILINEAR);
         }
         CreateForest();
+        if (s_region.heights) CreateRoadVerge();
         // Capture the same tree under every bark material without changing its seed.
         MapTreeBarkStyle courtyardBark = MAP_BARK_FURROWED;
         const char *preview = getenv("WUXING_BAI_DAU_BARK");
@@ -2792,6 +2812,10 @@ void DrawLamKinhMap(void)
     }
     if (s_landmarkSurface.shader.id) EndShaderMode();
 
+    if (s_roadRocks.ready && eye.x > 130 && eye.x < 2390)
+        MapProp_DrawRockSystem(&s_roadRocks, false);
+    if (s_roadShrubs.ready && !(skip & MAP_SKIP_FLORA))
+        MapProp_DrawShrubSystem(&s_roadShrubs, origin, s_time, (Vector2){0.77f, 0.41f}, 0.12f);
     if (inFloraRange) MapProp_DrawRockSystem(&s_villageRocks, false);
 
     // 2. Opaque meadow/flora/rice (already sorted front-to-back) before terrain so Early-Z
@@ -2908,6 +2932,8 @@ void UnloadLamKinhMap(void)
     s_riceDikes = (Model){0};
     MapProp_UnloadWaterSurface(&s_pondWaterSurf);
     for (int f = 0; f < RICE_FIELDS; ++f) MapProp_UnloadWaterSurface(&s_riceWaterSurf[f]);
+    MapProp_UnloadShrubSystem(&s_roadShrubs);
+    MapProp_UnloadRockSystem(&s_roadRocks);
     MapProp_UnloadRockSystem(&s_villageRocks);
     MapProp_UnloadDebrisSystem(&s_groundDebris);
     MapProp_UnloadTreeSystem(&s_forest);

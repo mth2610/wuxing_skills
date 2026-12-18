@@ -1,0 +1,47 @@
+{
+  "id": "xom_tre",
+  "minX": 780,
+  "minZ": 60,
+  "maxX": 1260,
+  "maxZ": 240,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_XOM_TRE", "x": 1156, "z": 114}
+  ],
+  "height_stamps": [
+    {"id": "coppice", "kind": "rect", "x0": 886, "x1": 906, "z0": 162, "z1": 175, "feather": 4, "targetY": -1.95},
+    {"id": "farm", "kind": "rect", "x0": 1140, "x1": 1183, "z0": 83, "z1": 116, "feather": 6, "targetY": 0.6}
+  ],
+  "props": [
+    {"id": "thatcher", "kind": "house", "x": 896, "z": 169, "w": 7.5, "d": 4.2, "h": 2.4, "bays": 3, "roofStyle": 0, "wallStyle": 0, "yaw": 0, "hasVeranda": true, "hasLamp": true},
+    {"id": "drying", "kind": "bamboo_fence", "x": 886, "z": 173, "x2": 893, "z2": 173, "h": 1.05},
+    {"id": "jar", "kind": "water_jar", "x": 899, "z": 173, "w": 0.45},
+    {"id": "farmhouse", "kind": "house", "x": 1155, "z": 105, "w": 9.6, "d": 5.6, "h": 2.7, "bays": 3, "roofStyle": 1, "wallStyle": 1, "yaw": 0, "hasVeranda": true, "hasLamp": true},
+    {"id": "granary", "kind": "house", "x": 1170, "z": 101, "w": 6.5, "d": 4.5, "h": 2.3, "bays": 3, "roofStyle": 0, "wallStyle": 0, "yaw": 0, "hasVeranda": true, "hasLamp": true},
+    {"id": "yard", "kind": "paving", "x": 1161, "z": 111, "w": 18, "d": 7, "pavingStyle": 1, "seed": 154},
+    {"id": "rick", "kind": "haystack", "x": 1148, "z": 112, "w": 1.7, "h": 3.3},
+    {"id": "rick_small", "kind": "haystack", "x": 1145, "z": 111, "w": 1.15, "h": 2.35},
+    {"id": "stack", "kind": "haystack", "x": 1175, "z": 108, "w": 1.6, "h": 3.1},
+    {"id": "well", "kind": "stone_well", "x": 1166, "z": 111},
+    {"id": "cistern", "kind": "water_jar", "x": 1152, "z": 109, "w": 0.49},
+    {"id": "west", "kind": "bamboo_fence", "x": 1140, "z": 114, "x2": 1151, "z2": 114, "h": 1.05},
+    {"id": "east", "kind": "bamboo_fence", "x": 1164, "z": 114, "x2": 1181, "z2": 114, "h": 1.05},
+    {"id": "pen", "kind": "bamboo_fence", "x": 1181, "z": 94, "x2": 1181, "z2": 114, "h": 1.05}
+  ],
+  "colliders": [
+    {"id": "thatcher_solid", "x": 896, "z": 169, "rx": 3.75, "rz": 2.1, "top": 0.85, "round": false},
+    {"id": "drying_solid", "x": 889.5, "z": 173.0, "rx": 3.5, "rz": 0.1, "top": -0.9, "round": false},
+    {"id": "farmhouse_solid", "x": 1155, "z": 105, "rx": 4.8, "rz": 2.8, "top": 3.7, "round": false},
+    {"id": "granary_solid", "x": 1170, "z": 101, "rx": 3.25, "rz": 2.25, "top": 3.3, "round": false},
+    {"id": "rick_solid", "x": 1148, "z": 112, "rx": 1.7, "rz": 1.7, "top": 3.9, "round": true},
+    {"id": "rick_small_solid", "x": 1145, "z": 111, "rx": 1.15, "rz": 1.15, "top": 2.95, "round": true},
+    {"id": "stack_solid", "x": 1175, "z": 108, "rx": 1.6, "rz": 1.6, "top": 3.7, "round": true},
+    {"id": "well_solid", "x": 1166, "z": 111, "rx": 0.95, "rz": 0.95, "top": 1.75, "round": true},
+    {"id": "west_solid", "x": 1145.5, "z": 114.0, "rx": 5.5, "rz": 0.1, "top": 1.65, "round": false},
+    {"id": "east_solid", "x": 1172.5, "z": 114.0, "rx": 8.5, "rz": 0.1, "top": 1.65, "round": false},
+    {"id": "pen_solid", "x": 1181.0, "z": 104.0, "rx": 0.1, "rz": 10.0, "top": 1.65, "round": false}
+  ]
+}

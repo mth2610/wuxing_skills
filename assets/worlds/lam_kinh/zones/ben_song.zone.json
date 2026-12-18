@@ -1,0 +1,37 @@
+{
+  "id": "ben_song",
+  "minX": 1770,
+  "minZ": 30,
+  "maxX": 2130,
+  "maxZ": 150,
+  "loadRadius": 300,
+  "unloadRadius": 410,
+  "hasPatch": true,
+  "patchStep": 2.5,
+  "anchors": [
+    {"id": "LAM_KINH_BEN_SONG", "x": 1946, "z": 97}
+  ],
+  "height_stamps": [
+    {"id": "landing", "kind": "rect", "x0": 1930, "x1": 1961, "z0": 94, "z1": 111, "feather": 5, "targetY": -2.85}
+  ],
+  "props": [
+    {"id": "terrace", "kind": "paving", "x": 1947, "z": 102, "w": 18, "d": 12, "pavingStyle": 1, "seed": 441},
+    {"id": "river_pavilion", "kind": "pavilion", "x": 1948, "z": 103, "w": 3.9, "d": 3.3, "yaw": 180, "flag": true},
+    {"id": "bank_west", "kind": "bamboo_fence", "x": 1931, "z": 108, "x2": 1942, "z2": 108, "h": 0.85},
+    {"id": "bank_east", "kind": "bamboo_fence", "x": 1954, "z": 108, "x2": 1960, "z2": 108, "h": 0.85},
+    {"id": "west", "kind": "stone_lantern", "x": 1943, "z": 97},
+    {"id": "east", "kind": "stone_lantern", "x": 1953, "z": 97},
+    {"id": "pitcher", "kind": "water_jar", "x": 1940, "z": 102, "w": 0.51}
+  ],
+  "colliders": [
+    {"id": "dais_solid", "x": 1948, "z": 103, "rx": 4.2, "rz": 4.2, "top": -2.58, "round": false},
+    {"id": "pillar-3.1-3.1_solid", "x": 1944.9, "z": 99.9, "rx": 0.16, "rz": 0.16, "top": 0.35, "round": true},
+    {"id": "pillar-3.13.1_solid", "x": 1944.9, "z": 106.1, "rx": 0.16, "rz": 0.16, "top": 0.35, "round": true},
+    {"id": "pillar3.1-3.1_solid", "x": 1951.1, "z": 99.9, "rx": 0.16, "rz": 0.16, "top": 0.35, "round": true},
+    {"id": "pillar3.13.1_solid", "x": 1951.1, "z": 106.1, "rx": 0.16, "rz": 0.16, "top": 0.35, "round": true},
+    {"id": "bank_west_solid", "x": 1936.5, "z": 108.0, "rx": 5.5, "rz": 0.1, "top": -2.0, "round": false},
+    {"id": "bank_east_solid", "x": 1957.0, "z": 108.0, "rx": 3.0, "rz": 0.1, "top": -2.0, "round": false},
+    {"id": "west_solid", "x": 1943, "z": 97, "rx": 0.27, "rz": 0.27, "top": -1.4, "round": true},
+    {"id": "east_solid", "x": 1953, "z": 97, "rx": 0.27, "rz": 0.27, "top": -1.4, "round": true}
+  ]
+}

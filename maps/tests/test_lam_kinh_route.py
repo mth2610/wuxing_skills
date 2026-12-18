@@ -1,5 +1,6 @@
 """Exercise the production road and river meshes and walkable spans without a GPU."""
 from pathlib import Path
+import json
 import subprocess
 import tempfile
 
@@ -18,6 +19,8 @@ STUBS = r"""
 #include <stdbool.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
+#include <stdio.h>
 #include <assert.h>
 #define PI 3.14159265358979323846f
 #define DEG2RAD (PI/180.0f)
@@ -41,6 +44,7 @@ typedef struct { Mesh mesh; int materialCount; int *materials; } Model;
 #define LoadModelFromMesh(m) ((Model){.mesh=(m)})
 #define ColorBrightness(c,b) (c)
 static float Clamp(float v,float a,float b){return fmaxf(a,fminf(b,v));}
+static float Smooth(float a,float b,float x) {float t=Clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}
 static Vector2 Vector2Add(Vector2 a,Vector2 b){return (Vector2){a.x+b.x,a.y+b.y};}
 static Vector2 Vector2Subtract(Vector2 a,Vector2 b){return (Vector2){a.x-b.x,a.y-b.y};}
 static Vector2 Vector2Scale(Vector2 a,float t){return (Vector2){a.x*t,a.y*t};}
@@ -74,8 +78,38 @@ int main(void) {
     assert(!MapBridge_Sample(&rotated,0,2,NULL,NULL));
     MapBridge slope=MapBridge_Foot((Vector3){1,2,3},(Vector3){4,3,7},2,0.4f);
     assert(MapBridge_Sample(&slope,2.5f,5,&p,&n) && fabsf(p.y-3.02f)<0.001f);
-    const int count=sizeof(kApproach)/sizeof(kApproach[0]);
-    Mesh road=MapProp_CreateRoadRibbon(kApproach,count,bed,NULL,2.45f,0.075f,
+    BuildRoadPath();
+    const int count=ROAD_TOTAL;
+    for (int j=0;j<ROAD_LEGS;++j) {
+        assert(Vector2Distance(s_road[j].b,s_road[j+1].a)<0.001f);
+        assert(s_road[j].halfWidth>=2.6f);
+    }
+    int bends=0;
+    for(int x=150;x<2760;++x) {
+        RoadStation r=RoadAt(x), next=RoadAt(x+1);
+        assert(fabsf(next.y-r.y)<0.24f);
+        assert(r.y>-7 && r.y<14);
+        if(fabsf(next.z-r.z)>.18f) ++bends;
+        if(x>=175 && x<=2730) {
+            assert(fabsf(RoadGrade(x,r.z,-15)-r.y)<.06f);
+            assert(fabsf(RoadGrade(x,r.z+3.6f,15)-r.y)<.06f);
+        }
+        int patches=0;
+        for (size_t i=0; i<sizeof(zones)/sizeof(zones[0]); ++i)
+            if (x>=zones[i][0] && x<zones[i][2] && r.z-5>zones[i][1] && r.z+5<zones[i][3]) ++patches;
+        assert(patches==1);
+        for (size_t i=0; i<sizeof(solids)/sizeof(solids[0]); ++i) {
+            const float *c=solids[i];
+            float dx=fmaxf(0,fabsf(x-c[0])-c[2]), dz=fmaxf(0,fabsf(r.z-c[1])-c[3]);
+            if (hypotf(dx,dz)<r.halfWidth+.5f) {
+                fprintf(stderr,"obstructed lane x=%d z=%f solid %f,%f\n",x,r.z,c[0],c[1]);
+                return 2;
+            }
+        }
+    }
+    assert(bends>800);
+    assert(RoadWoodland(1930,120)<RoadWoodland(1610,65));
+    Mesh road=MapProp_CreateRoadRibbon(s_road,count,bed,NULL,0.95f,0.065f,
                                       (Color){0},(Color){0},8,(Texture2D){0}).mesh;
     assert(road.triangleCount>0 && road.vertexCount/7-road.triangleCount/12==3);
     for(int i=0;i<road.triangleCount*3;++i) {
@@ -106,11 +140,20 @@ def test_lam_kinh_route():
     surface = (KIT / "map_props_surface.inl").read_text()
     village = (WORLD / "bai_dau.c").read_text()
     citadel = (WORLD / "lam_kinh_citadel.inl").read_text()
+    assets = ROOT/"assets/worlds/lam_kinh"
+    zones = [json.loads((assets / e["file"]).read_text()) for e in
+             json.loads((assets/"world_manifest.json").read_text())["zones"] if not e["builder"]]
+    def table(name, objects, keys):
+        rows = [",".join(str(o[k]) for k in keys) for o in objects]
+        return "static const float " + name + "[][4]={{" + "},{".join(rows) + "}};"
     source = "\n".join([
         STUBS, (KIT / "map_bridge.h").read_text().replace('#include "raylib.h"', ''),
         section(surface, "static float MapSurface_Smooth", "static float MapSurface_PointSegmentDist"),
         section(surface, "static Vector2 MapSurface_PathNormal", "Model MapProp_CreateBankRiver"),
         section(village, "static const Path kApproach", "static const Vector3 kPondStart"),
+        (WORLD/"lam_kinh_road.inl").read_text(),
+        table("zones",zones,("minX","minZ","maxX","maxZ")),
+        table("solids",[c for z in zones for c in z["colliders"]],("x","z","rx","rz")),
         section(citadel, "#define LAM_KINH_RIVER_Y", "static VillageScene s_lamKinhScene"),
         MAIN,
     ])
