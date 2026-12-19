@@ -1896,6 +1896,7 @@ typedef struct
     int lightDir, strength, shadowMap, staticMap;
     int sunColor, skyAmbient, groundAmbient, upView;
     int cloud, worldFromView, debug, night, haze, lamp;
+    int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid;
     int clayGradient, clayColorA, clayColorB;
     int waterEye, waterSky, waterSun, waterToSun, waterTime, waterWake, waterWind, waterReachSplitY;
@@ -1965,6 +1966,10 @@ void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *
 void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerrainParams *params);
 void MapSurface_SetWaterParams(MapSurfaceShader receiver, const MapSurfaceWaterParams *params);
 void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp);
+// Built-stone weathering strength for MAP_SURFACE_VILLAGE/BATCH variants (0 = off).
+// Shares the rock-system world-space field (rock_weathering.glsl, scale 0.62) so
+// village paving/lanterns/wells age continuously with nearby prop_lit boulders.
+void MapSurface_SetStoneWeather(MapSurfaceShader receiver, float strength);
 void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride);
 void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster);
 Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg);

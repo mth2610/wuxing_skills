@@ -136,6 +136,7 @@
 - Place fixed-rate gas fronts at their scheduled event times so catch-up rings keep distinct positions.
 - Skip texture uploads only when quantized bytes and resource identity match; keep simulation running and allocate/release upload snapshots at initialization/unload.
 - Reset GPU timestamp queries outside render passes; report independent windows of available, ordered samples and reject zero spans or host-drained command splits.
+- Built village stone (paving, plinths, stone lanterns, wells) shares the rock system's materials and weathering: profile texture paths must stay byte-identical to the `MapRockArchetype` tables in `map_props_rocks.inl`, repeat stays 2.63 m, and `map_surface.fs` samples `RockSampleWeather` at the same 0.62 scale as `prop_lit.fs`. Never add a sampler to `map_surface.fs` for this (LANDMINES cloud-sampler trap) — carry weathering strength per baked bucket (`VillageBakedBucket.stoneWeather`) or per immediate textured primitive via `VillageKit_SetStoneWeatherShader`.
 - New modules follow existing Init/Update/Draw/Unload lifecycle shape (see `decal_system.h`, `vfx_light.h`).
 - Update `core/docs/API.md` (or relevant doc) in the same turn as the code change — docs must never lag code.
 
@@ -232,3 +233,4 @@
 | 2026-10-06 | Codex | §10.1 Guide/Wind snapshot ownership | core/motion/motion_fields.c; core/wind/wind_system.h | Ground-truth |
 | 2026-10-06 | Codex | §10.1 Vegetation airflow sampling height | maps/toolkit/map_props_nature.inl; maps/tests/test_nature_local_wind.py | Ground-truth |
 | 2026-11-28 | Codex | §10.1 Gas front scheduling | `vc_gas_shockwave.inl` | Ground-truth |
+| 2026-12-19 | Muse Spark | §10.1 Built stone shares rock weathering | `maps/toolkit/map_village_kit.c`, `shaders/map_surface.fs`+`rock_weathering.glsl`, `maps/tests/test_village_stone.py` | Ground-truth |

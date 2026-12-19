@@ -33,16 +33,111 @@ static const char *const kVkTexPaths[VK_TEX_COUNT] = {
     "assets/textures/village/karst.png",
 };
 
+// VK_TEX_STONE repeat is 2.63 m (1/0.38, prop_lit's rock uvScale) so dressed
+// stone grain matches natural boulders at the same distance.
 static const float kVkTexScale[VK_TEX_COUNT] = {
-    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 1.6f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
+    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 2.63f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
 };
 
 static const float kVkArchTexMeters[VK_TEX_COUNT] = {
-    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 1.25f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
+    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 2.63f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
 };
 
 static Texture2D         s_tex[VK_TEX_COUNT];
 static bool              s_ready = false;
+
+// --- Built-stone profile shared with the rock system -------------------------
+// Diffuse/normal/roughness paths are byte-identical to the rock archetype
+// tables in map_props_rocks.inl (guarded by maps/tests/test_village_stone.py).
+typedef struct {
+    MapRockArchetype archetype;
+    const char      *diffuse;
+    const char      *normal;
+    const char      *roughness;
+    Color            base, dark, moss, bleached;
+} VkStoneProfileDef;
+
+static const VkStoneProfileDef kVkStoneProfiles[VK_STONE_COUNT] = {
+    { MAP_ROCK_LIMESTONE, // Thanh Hóa limestone: pale warm diffuse, blue-grey dressed tint
+      "assets/textures/rocks/limestone_diffuse.png", "assets/textures/rocks/limestone_normal.png",
+      "assets/textures/rocks/limestone_roughness.png",
+      {132, 142, 148, 255}, {96, 104, 108, 255}, {104, 118, 104, 255}, {168, 172, 162, 255} },
+    { MAP_ROCK_GRANITE,
+      "assets/textures/rocks/granite_diffuse.png", "assets/textures/rocks/granite_normal.png",
+      "assets/textures/rocks/granite_roughness.png",
+      {160, 172, 178, 255}, {118, 126, 130, 255}, {112, 128, 112, 255}, {196, 200, 192, 255} },
+    { MAP_ROCK_SLATE,
+      "assets/textures/rocks/slate_diffuse.png", "assets/textures/rocks/slate_normal.png",
+      "assets/textures/rocks/slate_roughness.png",
+      {210, 196, 178, 255}, {150, 142, 130, 255}, {120, 140, 116, 255}, {232, 224, 204, 255} },
+    { MAP_ROCK_SANDSTONE,
+      "assets/textures/rocks/sandstone_diffuse.png", "assets/textures/rocks/sandstone_normal.png",
+      "assets/textures/rocks/sandstone_roughness.png",
+      {150, 168, 176, 255}, {112, 126, 128, 255}, {108, 124, 104, 255}, {188, 196, 188, 255} },
+    { MAP_ROCK_RIVER_STONE,
+      "assets/textures/rocks/river_stone_diffuse.png", "assets/textures/rocks/river_stone_normal.png",
+      "assets/textures/rocks/river_stone_roughness.png",
+      {196, 190, 198, 255}, {144, 140, 148, 255}, {128, 146, 122, 255}, {224, 220, 214, 255} },
+};
+
+static VillageStoneProfile s_stoneProfile = VK_STONE_LIMESTONE;
+
+static int VkTextureFilter(void)
+{
+    const GfxQuality q = GfxQuality_Get();
+    return (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_8X
+         : (q == GFX_MED)  ? TEXTURE_FILTER_ANISOTROPIC_4X
+                           : TEXTURE_FILTER_TRILINEAR;
+}
+
+static Texture2D VkLoadTexturePath(const char *path)
+{
+    if (!path || !FileExists(path)) return (Texture2D){0};
+    Texture2D tex = ResourceManager_LoadTextureVariant(path, true, VkTextureFilter(), TEXTURE_WRAP_REPEAT);
+    if (tex.id == 0) {
+        tex = ResourceManager_LoadTexture(path);
+        if (tex.id != 0) {
+            SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+            SetTextureWrap(tex, TEXTURE_WRAP_REPEAT);
+        }
+    }
+    return tex;
+}
+
+static Texture2D VkLoadStoneTexture(void)
+{
+    const char *path = kVkStoneProfiles[s_stoneProfile].diffuse;
+    Texture2D tex = VkLoadTexturePath(path);
+    if (tex.id == 0) tex = VkLoadTexturePath(kVkTexPaths[VK_TEX_STONE]); // legacy foundation_stone fallback
+    return tex;
+}
+
+typedef enum { VK_TINT_BASE = 0, VK_TINT_DARK, VK_TINT_MOSS, VK_TINT_BLEACHED } VkStoneTintKind;
+
+static Color VkStoneTint(VkStoneTintKind kind)
+{
+    const VkStoneProfileDef *p = &kVkStoneProfiles[s_stoneProfile];
+    switch (kind) {
+        case VK_TINT_DARK:     return p->dark;
+        case VK_TINT_MOSS:     return p->moss;
+        case VK_TINT_BLEACHED: return p->bleached;
+        default:               return p->base;
+    }
+}
+
+// Stone-weathering strength carried by a baked bucket / immediate texture:
+// dressed stone 1.0, fired courtyard brick 0.55, everything else off.
+static float VkBucketStoneStrength(Texture2D tex)
+{
+    if (!s_ready || tex.id == 0) return 0.0f;
+    if (tex.id == s_tex[VK_TEX_STONE].id) return 1.0f;
+    if (tex.id == s_tex[VK_TEX_FIRED_SQUARE].id) return 0.55f;
+    return 0.0f;
+}
+
+// Immediate-mode stone weathering state (helpers follow s_ctx below).
+static MapSurfaceShader s_vkActiveSurface;
+static bool             s_vkActiveSurfaceValid = false;
 static VillageKitContext s_ctx = {
     .propTint = {255, 255, 255, 255},
     .nightFactor = 0.0f,
@@ -51,6 +146,24 @@ static VillageKitContext s_ctx = {
     .sunDirection = {0.4f, -0.8f, 0.4f},
     .directLight = 0.85f,
 };
+
+// VillageScene registers the active batch receiver around dynamic/fallback
+// draws; maps drawing VillageKit directly under their own MapSurface_Begin
+// can register theirs via VillageKit_SetStoneWeatherShader.
+static void VkApplyStoneWeather(float strength)
+{
+    if (s_ctx.shadowPass || !s_vkActiveSurfaceValid || s_vkActiveSurface.shader.id == 0) return;
+    rlEnableShader(s_vkActiveSurface.shader.id);
+    MapSurface_SetStoneWeather(s_vkActiveSurface, strength);
+}
+
+static void VkApplyStoneWeatherTex(Texture2D tex) { VkApplyStoneWeather(VkBucketStoneStrength(tex)); }
+
+static void VkApplyStoneWeatherId(VillageKitTexId texId)
+{
+    VkApplyStoneWeather(texId == VK_TEX_STONE ? 1.0f
+                      : texId == VK_TEX_FIRED_SQUARE ? 0.55f : 0.0f);
+}
 
 // -----------------------------------------------------------------------------
 // Static Architecture Mesh Baker
@@ -232,7 +345,8 @@ static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
                 b->vertices = NULL; b->texcoords = NULL; b->colors = NULL;
                 const BoundingBox bounds = VkBakeUpload(&m);
                 next[out++] = (VillageBakedBucket){.mesh = m, .texture = b->texture,
-                    .alphaBlended = b->alphaBlended, .bounds = bounds};
+                    .alphaBlended = b->alphaBlended,
+                    .stoneWeather = VkBucketStoneStrength(b->texture), .bounds = bounds};
             }
         }
         if (outGroup->buckets) {
@@ -281,6 +395,7 @@ void VillageBake_EmitTri(Texture2D tex, bool alphaBlended,
 {
     if (!s_bake.active) {
         rlCheckRenderBatchLimit(3);
+        VkApplyStoneWeatherTex(tex);
         rlSetTexture(s_ctx.shadowPass ? 0u : tex.id);
         rlBegin(RL_TRIANGLES);
         rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlTexCoord2f(uva.x, uva.y); rlVertex3f(a.x, a.y, a.z);
@@ -305,6 +420,7 @@ void VillageBake_EmitQuad(Texture2D tex, bool alphaBlended,
 {
     if (!s_bake.active) {
         rlCheckRenderBatchLimit(4);
+        VkApplyStoneWeatherTex(tex);
         rlSetTexture(s_ctx.shadowPass ? 0u : tex.id);
         rlBegin(RL_QUADS);
         rlColor4ub(ca.r, ca.g, ca.b, ca.a); rlTexCoord2f(uva.x, uva.y); rlVertex3f(a.x, a.y, a.z);
@@ -330,6 +446,7 @@ void VillageBake_EmitCube(Vector3 center, float w, float h, float d, Color color
 {
     if (!(w > 0 && h > 0 && d > 0)) return;
     if (!s_bake.active) {
+        VkApplyStoneWeatherTex((Texture2D){0});
         DrawCube(center, w, h, d, color);
         return;
     }
@@ -360,6 +477,7 @@ void VillageBake_EmitCylinder(Vector3 pos, float rTop, float rBot, float height,
 {
     if (!(height > 0) || !(rTop >= 0 && rBot >= 0) || fmaxf(rTop, rBot) <= 1e-5f) return;
     if (!s_bake.active) {
+        VkApplyStoneWeatherTex((Texture2D){0});
         DrawCylinder(pos, rTop, rBot, height, slices, color);
         return;
     }
@@ -405,6 +523,7 @@ void VillageBake_EmitCylinderEx(Vector3 start, Vector3 end, float startR, float 
 {
     if (!(startR >= 0 && endR >= 0) || fmaxf(startR, endR) <= 1e-5f || Vector3DistanceSqr(start, end) < 1e-12f) return;
     if (!s_bake.active) {
+        VkApplyStoneWeatherTex((Texture2D){0});
         DrawCylinderEx(start, end, startR, endR, sides, color);
         return;
     }
@@ -614,6 +733,7 @@ static void VkSlopedBoxTex(Vector3 origin, float cosY, float sinY,
     }
 
     rlCheckRenderBatchLimit(24);
+    VkApplyStoneWeatherId(texId);
     rlSetTexture(tid);
     rlBegin(RL_QUADS);
     if (s_ctx.shadowPass) rlColor4ub(255, 255, 255, 255);
@@ -749,22 +869,11 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
 void VillageKit_Init(void)
 {
     if (s_ready) return;
-    const GfxQuality q = GfxQuality_Get();
-    const int filter = (q >= GFX_HIGH) ? TEXTURE_FILTER_ANISOTROPIC_8X
-                     : (q == GFX_MED)  ? TEXTURE_FILTER_ANISOTROPIC_4X
-                                       : TEXTURE_FILTER_TRILINEAR;
     for (int i = 0; i < VK_TEX_COUNT; ++i) {
-        if (FileExists(kVkTexPaths[i])) {
-            s_tex[i] = ResourceManager_LoadTextureVariant(
-                kVkTexPaths[i], true, filter, TEXTURE_WRAP_REPEAT);
-            if (s_tex[i].id == 0) {
-                s_tex[i] = ResourceManager_LoadTexture(kVkTexPaths[i]);
-                if (s_tex[i].id != 0) {
-                    SetTextureFilter(s_tex[i], TEXTURE_FILTER_BILINEAR);
-                    SetTextureWrap(s_tex[i], TEXTURE_WRAP_REPEAT);
-                }
-            }
-        }
+        // Dressed stone loads the active profile's rock-system diffuse (same
+        // texture set as the matching MapRockArchetype), falling back to the
+        // legacy foundation_stone plate if that file is missing.
+        s_tex[i] = (i == VK_TEX_STONE) ? VkLoadStoneTexture() : VkLoadTexturePath(kVkTexPaths[i]);
     }
     s_ready = true;
 }
@@ -773,6 +882,40 @@ void VillageKit_SetContext(const VillageKitContext *ctx)
 {
     if (!ctx) return;
     s_ctx = *ctx;
+}
+
+void VillageKit_SetStoneProfile(VillageStoneProfile profile)
+{
+    if ((int)profile < 0 || profile >= VK_STONE_COUNT) return;
+    if (profile == s_stoneProfile) return;
+    s_stoneProfile = profile;
+    if (s_ready) {
+        const Texture2D tex = VkLoadStoneTexture();
+        if (tex.id != 0) s_tex[VK_TEX_STONE] = tex;
+    }
+}
+
+VillageStoneProfile VillageKit_GetStoneProfile(void) { return s_stoneProfile; }
+
+VillageStoneMaterial VillageKit_GetStoneMaterial(void)
+{
+    const VkStoneProfileDef *p = &kVkStoneProfiles[s_stoneProfile];
+    return (VillageStoneMaterial){
+        .profile = s_stoneProfile, .archetype = p->archetype,
+        .diffusePath = p->diffuse, .normalPath = p->normal, .roughnessPath = p->roughness,
+        .baseTint = p->base, .darkTint = p->dark, .mossTint = p->moss, .bleachedTint = p->bleached,
+        .texMeters = kVkArchTexMeters[VK_TEX_STONE]};
+}
+
+void VillageKit_SetStoneWeatherShader(const MapSurfaceShader *surface)
+{
+    if (surface && surface->shader.id != 0) {
+        s_vkActiveSurface = *surface;
+        s_vkActiveSurfaceValid = true;
+    } else {
+        s_vkActiveSurface = (MapSurfaceShader){0};
+        s_vkActiveSurfaceValid = false;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1355,7 +1498,7 @@ static void VkLathe(Vector3 origin, const Vector2 *profile, int count, int sides
         const float dr=b.x-a.x, dy=b.y-a.y, length=hypotf(dr,dy);
         if(length<1e-5f) continue;
         const float uScale=2.0f*PI*fmaxf(a.x,b.x)*inv/sides, vNext=v+length*inv;
-        if(!s_bake.active){rlCheckRenderBatchLimit(sides*6);rlSetTexture(tex.id);rlBegin(RL_TRIANGLES);}
+        if(!s_bake.active){rlCheckRenderBatchLimit(sides*6);VkApplyStoneWeatherTex(tex);rlSetTexture(tex.id);rlBegin(RL_TRIANGLES);}
         for(int j=0;j<sides;++j){
             Vector2 c0=circle[j],c1=circle[j+1];
             Vector3 p0={origin.x+a.x*c0.x,origin.y+a.y,origin.z+a.x*c0.y};
@@ -1395,12 +1538,14 @@ void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg)
     if (!s_ready) VillageKit_Init();
     const float rad = yawDeg * DEG2RAD;
     const float cosY = cosf(rad), sinY = sinf(rad);
-    // Stepped ancient mossy stone well coping + stone apron
+    // Stepped ancient mossy stone well coping + dressed-stone apron, both in
+    // the shared profile material (same bucket/weathering as paving & rocks).
     if (!s_ctx.shadowPass) {
-        VillageBake_EmitCylinder(origin, 1.38f, 1.44f, 0.06f, 16, VkTint((Color){128, 130, 114, 255}));
+        const Vector2 apron[]={{0.0f,0.02f},{1.40f,0.02f},{1.44f,0.07f},{0.0f,0.07f}};
+        VkLathe(origin,apron,4,16,VK_TEX_STONE,VkStoneTint(VK_TINT_DARK),rad);
     }
     const Vector2 well[]={{1.04f,0.05f},{0.94f,0.70f},{1.02f,0.70f},{1.02f,0.82f},{0.73f,0.82f},{0.73f,0.35f}};
-    VkLathe(origin,well,6,16,VK_TEX_STONE,(Color){169,167,150,255},rad);
+    VkLathe(origin,well,6,16,VK_TEX_STONE,VkStoneTint(VK_TINT_BASE),rad);
     if(!s_ctx.shadowPass) VillageBake_EmitCylinder((Vector3){origin.x,origin.y+0.34f,origin.z},0.735f,0.735f,0.015f,16,VkTint((Color){38,52,48,255}));
     // Timber posts + small clay-tiled shelter roof + wooden windlass roller & bucket
     VkPostLocal(origin, cosY, sinY, (Vector3){-0.96f, 0.06f, 0.0f}, (Vector3){-0.92f, 2.30f, 0.0f}, 0.072f, 0.062f, kVkWoodDark);
@@ -1505,23 +1650,25 @@ void VillageKit_DrawDryingRack(Vector3 origin, float yawDeg)
 
 void VillageKit_DrawStoneLantern(Vector3 origin)
 {
-    const Color mossyStone = (Color){126, 128, 114, 255};
-    const Color darkStone = (Color){92, 94, 84, 255};
-    VillageBake_EmitCylinder(origin, 0.30f, 0.38f, 0.16f, 6, VkTint(mossyStone));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.16f, origin.z}, 0.20f, 0.26f, 0.10f, 6, VkTint(darkStone));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 0.26f, origin.z}, 0.105f, 0.135f, 0.92f, 6, VkTint(mossyStone));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 1.18f, origin.z}, 0.26f, 0.14f, 0.12f, 6, VkTint(darkStone));
+    if (!s_ready) VillageKit_Init();
+    // Hexagonal lathed body (base, shaft, collar) and cap in the shared
+    // dressed-stone material: previously flat vertex-colour cylinders, now the
+    // same VK_TEX_STONE bucket (grain + world weathering) as wells and paving.
+    const float phase = origin.x * 1.7f + origin.z * 0.3f;
+    const Vector2 body[] = {{0.38f, 0.00f}, {0.30f, 0.16f}, {0.27f, 0.16f}, {0.20f, 0.26f},
+                            {0.135f, 0.26f}, {0.105f, 1.18f}, {0.26f, 1.18f}, {0.14f, 1.30f}, {0.0f, 1.30f}};
+    VkLathe(origin, body, 9, 6, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE), phase);
+    const Vector2 cap[] = {{0.0f, 1.60f}, {0.42f, 1.60f}, {0.16f, 1.74f}, {0.05f, 1.82f}, {0.0f, 1.90f}};
+    VkLathe(origin, cap, 5, 6, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK), phase);
     Color glow = s_ctx.nightFactor > 0.35f ? kVkLantern : VkTint((Color){198, 148, 86, 255});
     VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 1.32f, origin.z}, 0.10f, 0.11f, 0.24f, 8, glow);
     for (int ix = -1; ix <= 1; ix += 2) {
         for (int iz = -1; iz <= 1; iz += 2) {
             VkPost((Vector3){origin.x + ix * 0.15f, origin.y + 1.30f, origin.z + iz * 0.15f},
                    (Vector3){origin.x + ix * 0.15f, origin.y + 1.60f, origin.z + iz * 0.15f},
-                   0.024f, 0.024f, darkStone);
+                   0.024f, 0.024f, VkStoneTint(VK_TINT_DARK));
         }
     }
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 1.60f, origin.z}, 0.14f, 0.42f, 0.16f, 6, VkTint(mossyStone));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + 1.76f, origin.z}, 0.03f, 0.14f, 0.12f, 6, VkTint(darkStone));
 }
 
 void VillageKit_DrawOilLamp(Vector3 origin)
@@ -1672,15 +1819,17 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
             const float yJitter = -0.008f + 0.018f * VkHash01(h + 71u);
             const float thick = 0.048f + 0.016f * h1;
 
+            // Per-slab tint from the shared stone profile; the shader adds the
+            // continuous world-space weathering field on top of this variation.
             Color col;
             if (isDinh) {
-                col = (h2 < 0.22f) ? (Color){118, 126, 112, 255}      // moss-stained limestone
-                    : (h2 < 0.62f) ? (Color){142, 144, 136, 255}      // weathered Thanh Hóa blue-grey
-                                   : (Color){156, 150, 136, 255};     // sun-bleached aged slab
+                col = (h2 < 0.22f) ? VkStoneTint(VK_TINT_MOSS)
+                    : (h2 < 0.62f) ? VkStoneTint(VK_TINT_BASE)
+                                   : VkStoneTint(VK_TINT_BLEACHED);
             } else {
-                col = (h2 < 0.24f) ? (Color){114, 118, 96, 255}       // damp mossy old paver
-                    : (h2 < 0.64f) ? (Color){154, 128, 108, 255}      // aged Bát Tràng terracotta-grey
-                                   : (Color){142, 136, 122, 255};     // worn courtyard stone
+                col = (h2 < 0.24f) ? VkStoneTint(VK_TINT_MOSS)
+                    : (h2 < 0.64f) ? VkStoneTint(VK_TINT_BLEACHED)
+                                   : VkStoneTint(VK_TINT_BASE);
             }
             VkBoxTex(center, cosY, sinY, lx, yJitter, lz, wVar, thick, dVar, VK_TEX_STONE, col);
 
@@ -1711,9 +1860,42 @@ void VillageKit_DrawSteppingStones(Vector3 start, Vector3 end, int count, unsign
         p.z -= sinY * sway;
         float sw = 0.58f + 0.24f * VkHash01(seed + (unsigned int)i * 71u);
         float sd = 0.42f + 0.18f * VkHash01(seed + (unsigned int)i * 97u);
-        Color col = (i % 3 == 0) ? (Color){126, 130, 114, 255} : (Color){148, 144, 132, 255};
+        Color col = (i % 3 == 0) ? VkStoneTint(VK_TINT_DARK) : VkStoneTint(VK_TINT_BASE);
         VkBoxTex(p, cosY, sinY, 0.0f, -0.005f, 0.0f, sw, 0.048f, sd, VK_TEX_STONE, col);
     }
+}
+
+void VillageKit_DrawStoneLanternRow(Vector3 a, Vector3 b, int count, float sideOffset, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    if (count < 1) count = 1;
+    Vector3 dir = Vector3Subtract(b, a);
+    const float len = hypotf(dir.x, dir.z);
+    if (count > 1 && len < 0.4f) return;
+    const Vector3 perp = (len > 1e-4f) ? (Vector3){dir.z / len, 0.0f, -dir.x / len} : (Vector3){1.0f, 0.0f, 0.0f};
+    for (int i = 0; i < count; ++i) {
+        const float t = (count > 1) ? (float)i / (float)(count - 1) : 0.5f;
+        // Perpendicular jitter keeps the row from reading as a ruled line.
+        const float sway = (VkHash01(seed + (unsigned int)i * 37u) - 0.5f) * 0.12f;
+        Vector3 p = Vector3Lerp(a, b, t);
+        p.x += perp.x * (sideOffset + sway);
+        p.z += perp.z * (sideOffset + sway);
+        VillageKit_DrawStoneLantern(p);
+    }
+}
+
+void VillageKit_DrawWellCourt(Vector3 origin, float yawDeg, float courtWidth, float courtDepth,
+                              VillagePavingStyle style, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float w = (courtWidth >= 3.4f) ? courtWidth : 5.2f;
+    const float d = (courtDepth >= 3.4f) ? courtDepth : 5.2f;
+    VillageKit_DrawAncientPaving(origin, yawDeg, w, d, style, seed);
+    VillageKit_DrawStoneWell(origin, yawDeg);
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){-w * 0.5f + 0.75f, 0.0f, d * 0.5f - 0.75f}));
+    VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){ w * 0.5f - 0.75f, 0.0f, d * 0.5f - 0.75f}));
 }
 
 // -----------------------------------------------------------------------------
@@ -2335,7 +2517,8 @@ static bool VkSceneKeyEquals(const VillageSceneBakeKey *a, const VillageSceneBak
            a->sunZ == b->sunZ &&
            a->directQ == b->directQ &&
            a->nightQ == b->nightQ &&
-           a->variantTag == b->variantTag;
+           a->variantTag == b->variantTag &&
+           a->stoneProfile == b->stoneProfile;
 }
 
 bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int groupCount)
@@ -2388,6 +2571,7 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
         // Separate the original lantern switch at night > 0.35.
         .nightQ = (int)roundf(Clamp(lighting->current.night,0,1)*16)*2 + (lighting->current.night>0.35f),
         .variantTag = 0,
+        .stoneProfile = (int)s_stoneProfile,
     };
     const int count=scene->groupCount;
     int budget=scene->lightingRebakeBudget;
@@ -2456,6 +2640,7 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
     const bool useLamp = (surfaceState->night > 0.0f);
     MapSurface_Begin(staticShader, surfaceState, debugView, false);
     if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
+    MapSurface_SetStoneWeather(staticShader, 0.0f);
     MaterialMap maps[12] = {0};
     Material mat = {.shader = staticShader.shader, .maps = maps};
     maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
@@ -2463,16 +2648,21 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
     const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
     maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
+    float prevStoneWeather = -1.0f;
     for (int v = 0; v < scene->visCount; ++v) {
         const int i = scene->visOrder[v];
         if (!scene->baked[i].opaqueReady) continue;
-        if (useLamp) {
-            rlEnableShader(staticShader.shader.id);
-            MapSurface_SetLamp(staticShader, scene->groups[i].lamp);
-        }
+        bool lampSet = false;
         const VillageBakedGroup *bg = &scene->baked[i];
         for (int b = 0; b < bg->bucketCount; ++b) {
             if (bg->buckets[b].alphaBlended || !MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
+            const float stoneWeather = bg->buckets[b].stoneWeather;
+            if (stoneWeather != prevStoneWeather || (useLamp && !lampSet)) {
+                rlEnableShader(staticShader.shader.id);
+                if (useLamp && !lampSet) { MapSurface_SetLamp(staticShader, scene->groups[i].lamp); lampSet = true; }
+                MapSurface_SetStoneWeather(staticShader, stoneWeather);
+                prevStoneWeather = stoneWeather;
+            }
             maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
             DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
         }
@@ -2491,6 +2681,7 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
         if (scene->anyAlphaApron) {
             MapSurface_Begin(staticShader, surfaceState, debugView, false);
             if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
+            MapSurface_SetStoneWeather(staticShader, 0.0f);
             MaterialMap maps[12] = {0};
             Material mat = {.shader = staticShader.shader, .maps = maps};
             maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
@@ -2519,12 +2710,15 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
         if (scene->anyDynamic) {
             MapSurface_Begin(batchShader, surfaceState, debugView, true);
             if (!useLamp) MapSurface_SetLamp(batchShader, (Vector4){0, 0, 0, 0});
+            MapSurface_SetStoneWeather(batchShader, 0.0f);
+            VillageKit_SetStoneWeatherShader(&batchShader);
             for (int v = 0; v < scene->visCount; ++v) {
                 const int i = scene->visOrder[v];
                 if (!scene->baked[i].opaqueReady || !scene->groups[i].drawDynamic) continue;
                 if (useLamp) { rlDrawRenderBatchActive(); MapSurface_SetLamp(batchShader, scene->groups[i].lamp); }
                 scene->groups[i].drawDynamic(scene->groups[i].user);
             }
+            VillageKit_SetStoneWeatherShader(NULL);
             if (batchShader.shader.id) EndShaderMode();
         }
         // Allocation failure on the initial bake must not make a village disappear.
@@ -2533,7 +2727,10 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
             if(scene->baked[i].opaqueReady || !scene->groups[i].drawStatic) continue;
             MapSurface_Begin(batchShader,surfaceState,debugView,true);
             MapSurface_SetLamp(batchShader,scene->groups[i].lamp);
+            MapSurface_SetStoneWeather(batchShader, 0.0f);
+            VillageKit_SetStoneWeatherShader(&batchShader);
             scene->groups[i].drawStatic(scene->groups[i].user);
+            VillageKit_SetStoneWeatherShader(NULL);
             if(batchShader.shader.id) EndShaderMode();
         }
         return;
@@ -2543,7 +2740,10 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
         if (!MapProp_IsBoxVisible(scene->groups[i].bounds)) continue;
         MapSurface_Begin(batchShader, surfaceState, debugView, true);
         MapSurface_SetLamp(batchShader, scene->groups[i].lamp);
+        MapSurface_SetStoneWeather(batchShader, 0.0f);
+        VillageKit_SetStoneWeatherShader(&batchShader);
         if (scene->groups[i].drawStatic) scene->groups[i].drawStatic(scene->groups[i].user);
+        VillageKit_SetStoneWeatherShader(NULL);
         if (batchShader.shader.id) EndShaderMode();
     }
 }

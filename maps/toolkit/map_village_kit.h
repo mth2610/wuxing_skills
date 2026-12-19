@@ -51,6 +51,47 @@ typedef enum {
     VK_PAVING_FIRED_DIAGONAL
 } VillagePavingStyle;
 
+// Built-stone material profile. Each profile reuses the SAME diffuse/normal/
+// roughness texture set as the matching MapRockArchetype in the rock system
+// (map_props_rocks.inl), so dressed stone (courtyard paving, plinths, stone
+// lanterns, wells, stepping stones) and natural boulders/crags are one stone
+// family: same grain, same repeat (2.63 m), and the same world-space
+// RockSampleWeather field in map_surface.fs / prop_lit.fs. Tints compensate
+// each rock diffuse's mean so profiles share one appearance target.
+typedef enum {
+    VK_STONE_LIMESTONE = 0, // Thanh Hóa blue-grey dressed limestone (default)
+    VK_STONE_GRANITE,
+    VK_STONE_SLATE,
+    VK_STONE_SANDSTONE,
+    VK_STONE_RIVER,
+    VK_STONE_COUNT
+} VillageStoneProfile;
+
+typedef struct {
+    VillageStoneProfile  profile;
+    MapRockArchetype     archetype;      // matching natural-rock archetype
+    const char          *diffusePath;    // identical paths to the rock system tables
+    const char          *normalPath;
+    const char          *roughnessPath;
+    Color                baseTint;       // fresh dressed stone multiplier
+    Color                darkTint;       // damp/shadowed dressed stone
+    Color                mossTint;       // moss-stained stone
+    Color                bleachedTint;   // sun-bleached slab
+    float                texMeters;     // diffuse repeat in metres (matches prop_lit uvScale)
+} VillageStoneMaterial;
+
+// Set before VillageKit_Init/baking when possible. After init, reloads the
+// VK_TEX_STONE texture; VillageScene rebakes because the profile is part of
+// the bake key. Immediate draws pick the new texture up at once.
+void VillageKit_SetStoneProfile(VillageStoneProfile profile);
+VillageStoneProfile VillageKit_GetStoneProfile(void);
+VillageStoneMaterial VillageKit_GetStoneMaterial(void);
+// Enables per-primitive stone weathering for immediate (non-baked) draws made
+// under a caller-owned MapSurface_Begin scope; pass NULL to clear. VillageScene
+// sets this itself around its dynamic/fallback draws. Baked buckets carry
+// their weathering strength from bake time and need no hook.
+void VillageKit_SetStoneWeatherShader(const MapSurfaceShader *surface);
+
 typedef struct {
     Color   propTint;       // Current lighting phase tint (e.g. s_lighting.current.propTint)
     float   nightFactor;    // 0.0 (day) .. 1.0 (night) — drives warm window & lamp glow
@@ -160,12 +201,20 @@ void VillageKit_DrawLotusCluster(Vector3 waterCenter, float radius, int count, u
 void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, float depth,
                                   VillagePavingStyle style, unsigned int seed);
 void VillageKit_DrawSteppingStones(Vector3 start, Vector3 end, int count, unsigned int seed);
+// Stone lanterns along a path/road edge: count lanterns from a to b (t=0..1),
+// pushed sideOffset metres to the perpendicular side with +/-6 cm jitter.
+void VillageKit_DrawStoneLanternRow(Vector3 a, Vector3 b, int count, float sideOffset, unsigned int seed);
+// One-call settlement wellhead: paved court + stone well at its centre + a
+// lantern pair flanking the +Z (entry) edge. Sizes clamp to a 3.4 m minimum.
+void VillageKit_DrawWellCourt(Vector3 origin, float yawDeg, float courtWidth, float courtDepth,
+                              VillagePavingStyle style, unsigned int seed);
 
 // --- Static Architecture Mesh Baker (backend-agnostic GPU VBO cache) ---
 typedef struct {
     Mesh      mesh;
     Texture2D texture;      // id == 0 uses default white texture
     bool      alphaBlended; // true for soft-edge ground aprons (sorted first)
+    float     stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; captured at bake time
     BoundingBox bounds;     // world-space extent of this material only
 } VillageBakedBucket;
 
@@ -218,6 +267,7 @@ typedef struct {
     int      directQ;
     int      nightQ;
     uint64_t variantTag;
+    int      stoneProfile; // VillageStoneProfile; changing it forces a rebake
 } VillageSceneBakeKey;
 
 typedef struct {

@@ -51,6 +51,7 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .night = GetShaderLocation(shader, "u_surfaceNight"),
         .haze = GetShaderLocation(shader, "u_surfaceHaze"),
         .lamp = GetShaderLocation(shader, "u_lamp"),
+        .stoneWeather = GetShaderLocation(shader, "u_stoneWeather"),
         .surfaceBounds = GetShaderLocation(shader, "u_surfaceBounds"),
         .streamWave = GetShaderLocation(shader, "u_streamWave"),
         .streamRange = GetShaderLocation(shader, "u_streamRange"),
@@ -163,6 +164,12 @@ void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp)
 {
     if (receiver.shader.id && receiver.lamp >= 0)
         SetShaderValue(receiver.shader, receiver.lamp, &lamp, SHADER_UNIFORM_VEC4);
+}
+
+void MapSurface_SetStoneWeather(MapSurfaceShader receiver, float strength)
+{
+    if (receiver.shader.id && receiver.stoneWeather >= 0)
+        SetShaderValue(receiver.shader, receiver.stoneWeather, &strength, SHADER_UNIFORM_FLOAT);
 }
 
 static void MapSurface_BindMaterialMaps(Material *material)

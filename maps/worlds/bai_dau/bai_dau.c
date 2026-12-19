@@ -2657,7 +2657,7 @@ void InitLamKinhMap(void)
     s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n", false);
     const char *debug = getenv("WUXING_BAI_DAU_DEBUG");
     s_villageDebug = debug ? atoi(debug) : 0;
-    if (s_villageDebug < 0 || s_villageDebug > 11) s_villageDebug = 0;
+    if (s_villageDebug < 0 || s_villageDebug > 12) s_villageDebug = 0; // 12 = village stone weathering mask
 
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;

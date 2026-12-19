@@ -436,6 +436,8 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "arched_bridge") == 0) return MAP_PROP_ARCHED_BRIDGE;
     if (strcmp(s, "corridor_hall") == 0) return MAP_PROP_CORRIDOR_HALL;
     if (strcmp(s, "ancient_well") == 0) return MAP_PROP_ANCIENT_WELL;
+    if (strcmp(s, "well_court") == 0) return MAP_PROP_WELL_COURT;
+    if (strcmp(s, "lantern_row") == 0) return MAP_PROP_LANTERN_ROW;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -780,6 +782,10 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
         float hw = p->w*0.5f, hd = p->d*0.5f, front = 0;
         switch (p->kind) {
             case MAP_PROP_PAVING: break;
+            case MAP_PROP_WELL_COURT:
+                if (p->w <= 1) hw = 2.6f;
+                if (p->d <= 1) hd = 2.6f;
+                break;
             case MAP_PROP_HOUSE:
                 if (p->w <= 1) hw = 3.6f;
                 if (p->d <= 1) hd = 2.5f;
@@ -838,6 +844,18 @@ void MapZoneData_DrawProps(const MapZoneData *data,
             case MAP_PROP_STONE_WELL:
                 VillageKit_DrawStoneWell(origin, p->yaw);
                 break;
+            case MAP_PROP_WELL_COURT:
+                VillageKit_DrawWellCourt(origin, p->yaw,
+                                          p->w > 0.05f ? p->w : 5.2f, p->d > 0.05f ? p->d : 5.2f,
+                                          (VillagePavingStyle)p->pavingStyle, p->seed);
+                break;
+            case MAP_PROP_LANTERN_ROW: {
+                const float y2 = (p->grounded && sampleGroundY) ? sampleGroundY(p->x2, p->z2, ctx) : y;
+                VillageKit_DrawStoneLanternRow(origin, (Vector3){p->x2, y2, p->z2},
+                                                p->bays > 0 ? p->bays : 4,
+                                                p->w > 0.05f ? p->w : 1.2f, p->seed);
+                break;
+            }
             case MAP_PROP_WATER_JAR:
                 VillageKit_DrawWaterJar(origin, p->w > 0.05f ? p->w : 0.34f);
                 break;

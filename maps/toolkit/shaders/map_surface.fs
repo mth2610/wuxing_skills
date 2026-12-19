@@ -20,12 +20,13 @@ uniform float u_surfaceNight;
 uniform vec3 u_surfaceHaze;
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 uniform vec4 u_lamp;
+uniform float u_stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; set per baked bucket / textured prim
 #endif
 in vec3 surfaceWorld;
 in vec2 fragUV;
 #ifdef MAP_SURFACE_WATER
 #include "maps/toolkit/shaders/map_sky.glsl"
-#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
+#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 #include "core/shaders/common/noise.glsl"
 #endif
 #ifdef MAP_SURFACE_TREE
@@ -132,6 +133,10 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
 
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
+#endif
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+// Same world-space weathering field as prop_lit rocks (no new sampler: see maps/docs/LANDMINES.md cloud-sampler trap).
+#include "maps/toolkit/shaders/rock_weathering.glsl"
 #endif
 
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
@@ -435,6 +440,10 @@ void main()
     vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
     vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
     vec3 lightMul = hemi * (0.48 + u_surfaceNight * 0.28) + direct * (ndl * shadow * 1.04);
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+    float stoneDebugMoss = 0.0;
+    float stoneDebugMineral = 0.0;
+#endif
 #ifdef MAP_SURFACE_TREE
     if (blade) {
         float cosine = dot(litNormal, u_surfaceLightDir);
@@ -467,6 +476,30 @@ void main()
     float spec = clamp(dot(litNormal, normalize(u_surfaceLightDir + toCam)), 0.0, 1.0);
     float roof = smoothstep(2.6, 3.2, surfaceWorld.y) * max(up, 0.0);
     lightMul += direct * shadow * mix(0.035 * pow(spec, 9.0), 0.18 * pow(spec, 34.0), roof);
+    if (u_stoneWeather > 0.001) {
+        // Dressed stone (paving, plinths, well, lantern) shares the rock system's
+        // continuous world-space field at the same scale, so moss/mineral patches
+        // continue across built stone and adjacent prop_lit boulders. UV grain stays
+        // the rock diffuse; only albedo weathering is applied (no normal/roughness here).
+        const float weatherScale = 0.62;
+        RockWeather stone = RockSampleWeather(surfaceWorld * weatherScale,
+                                              dFdx(surfaceWorld) * weatherScale,
+                                              dFdy(surfaceWorld) * weatherScale);
+        float luma = dot(color.rgb, vec3(0.3333333));
+        float mineralMix = smoothstep(0.12, 0.88, stone.mineral * 0.68 + stone.wear * 0.32);
+        vec3 weathered = mix(color.rgb, vec3(luma), 0.08) * 0.96
+                       * mix(vec3(0.86, 0.83, 0.80), vec3(1.10, 1.06, 1.00), mineralMix);
+        float mossPatch = clamp(0.36 * stone.wear + 0.64 * (1.0 - stone.mineral), 0.0, 1.0);
+        float mossMask = smoothstep(0.52, 0.82, mossPatch + (0.48 - luma) * 0.45)
+                       * clamp(smoothstep(0.45, 0.82, up) * 0.85 + damp * 0.55, 0.0, 1.0);
+        vec3 mossTone = mix(vec3(0.15, 0.21, 0.10), vec3(0.24, 0.30, 0.14), mossPatch * 0.7 + luma * 0.3);
+        mossTone = mix(mossTone, vec3(0.46, 0.45, 0.24), smoothstep(0.56, 0.88, color.rgb.r) * 0.50);
+        weathered = mix(weathered, mossTone, mossMask * 0.55);
+        stoneDebugMoss = mossMask;
+        stoneDebugMineral = mineralMix;
+        color.rgb = mix(color.rgb, weathered, u_stoneWeather);
+        lightMul += direct * shadow * pow(spec, 9.0) * 0.06 * u_stoneWeather * damp;
+    }
 #endif
 #ifdef MAP_SURFACE_WATER
     finalColor = vec4(MapSurfaceRiver(color.rgb, shadow), 1.0);
@@ -511,6 +544,9 @@ void main()
 #ifdef MAP_SURFACE_TERRAIN
         if (u_surfaceDebug == 8) finalColor.rgb = masks;
         if (u_surfaceDebug == 10) finalColor.rgb = vec3(rooted, colony, eligible);
+#endif
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+        if (u_surfaceDebug == 12) finalColor.rgb = mix(vec3(stoneDebugMineral), vec3(0.15, 0.35, 0.12), stoneDebugMoss);
 #endif
         if (u_surfaceDebug == 9) finalColor.rgb = vec3(visibility);
     }
