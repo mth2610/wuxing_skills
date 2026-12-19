@@ -82,8 +82,8 @@ static float EnvShadow_GetHalfExtent(void) { return 18.0f; }
 static int Rock_HashVariant(int i, float x, float z) { (void)i; (void)x; (void)z; return 0; }
 static const MapRockSet *Rock_ResolveArchetypeSet(MapRockSystem *rocks, MapRockArchetype archetype, int variant)
 { (void)rocks; (void)archetype; (void)variant; return NULL; }
-static void DrawModelEx(Model m, Vector3 p, Vector3 axis, float a, Vector3 scale, int color)
-{ (void)m; (void)p; (void)axis; (void)a; (void)scale; (void)color; }
+static void Rock_DrawItem(const MapRockSystem *sys, int id, const MapRockSet *set, int color)
+{ (void)sys; (void)id; (void)set; (void)color; }
 static void rlDrawRenderBatchActive(void) {}
 
 static Vector3 Vector3Add(Vector3 a, Vector3 b)

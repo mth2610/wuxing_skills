@@ -154,7 +154,7 @@ void main() {
         rockAlbedo = mix(rockAlbedo * vec3(0.84, 0.89, 0.96), snowCapAlbedo, snowCapMask * 0.86 * u_rockAlpineMode);
     }
     if (u_rockMetallicMode > 0.5) {
-        float veinMask = RockOreSeam(stone, detailLuma) * u_rockMetallicMode;
+        float veinMask = RockOreSeam(stone, detailLuma, worldPosition) * u_rockMetallicMode;
         vec3 veinTone = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), smoothstep(0.56, 0.72, stone.mineral));
         rockAlbedo = mix(rockAlbedo * vec3(0.88, 0.90, 0.94), veinTone, veinMask * 0.85);
         roughness = mix(roughness, 0.18, veinMask * 0.85);
@@ -218,9 +218,12 @@ void main() {
 
     // Ground & sand contact darkening at the base of every rock (lifted in arid/alpine modes for sand/snow bounce)
     float highBounceMode = max(u_rockAridMode, u_rockAlpineMode);
-    float skirtContact = 1.0 - smoothstep(-0.62, 0.10, fragLocalY);
+    // Grounded shells sit partly below grade. Feather the visible lower
+    // flank and break up the transition with the existing weather sample.
+    float contactHeight = fragLocalY + (stone.wear - 0.5) * 0.12;
+    float skirtContact = 1.0 - smoothstep(0.02, 0.43, contactHeight);
     rockAlbedo *= mix(1.0, mix(0.52, 0.86, highBounceMode), skirtContact * (isRiverStone > 0.5 ? 0.45 : 0.65));
-    float contactAO = clamp(mix(0.42, 0.78, highBounceMode) + mix(0.58, 0.22, highBounceMode) * smoothstep(-0.60, 0.15, fragLocalY), 0.42, 1.0);
+    float contactAO = mix(mix(0.57, 0.80, highBounceMode), 1.0, smoothstep(-0.08, 0.38, contactHeight));
 
     roughness = mix(roughness, 0.88, max(topMossMask, skirtMask) * 0.82);
     if (isRiverStone <= 0.5) {

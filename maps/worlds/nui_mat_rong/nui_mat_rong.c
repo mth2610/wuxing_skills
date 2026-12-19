@@ -377,18 +377,6 @@ static void DrawHangMatRongStairs(void)
     }
 }
 
-// Sample the downslope edge as well as the centre to seat slabs on steep banks.
-static Vector3 NmrRockBase(Vector3 p, float radius, float height)
-{
-    float low=p.y;
-    for (int i=0; i<8; ++i) {
-        const float angle=PI*i*0.25f;
-        low=fminf(low,NmrHeight(p.x+cosf(angle)*radius*0.72f,p.z+sinf(angle)*radius*0.72f));
-    }
-    p.y-=fminf(0.72f*height,0.29f*height+0.72f*(p.y-low));
-    return p;
-}
-
 static void NmrCreateRocks(void)
 {
     s_rocks = MapProp_CreateRockSystem("assets/textures/rock_diffuse.png",
@@ -407,15 +395,15 @@ static void NmrCreateRocks(void)
         Vector3 p = NmrGrounded(x, z);
         const float r = 1.6f + 3.4f * NmrHash(s + 23u);
         const float h = r * (0.55f + 0.35f * NmrHash(s + 31u));
-        MapProp_AddRockItem(&s_rocks, NmrRockBase(p,r,h), r, h, 360.0f * NmrHash(s + 41u),
-                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE);
+        MapProp_AddGroundedRock(&s_rocks, p, r, h, 360.0f * NmrHash(s + 41u),
+                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE, NmrHeightCb, NULL);
     }
     for (int i=0; i<26; ++i) {
         Vector3 p=MapKarst_Point(&kLongQuang,172+32*NmrHash(831u+i),-54+70*NmrHash(451u+i),0);
         p=NmrGrounded(p.x,p.z);
         const float r=3+4*NmrHash(i+13u), h=4+5*NmrHash(i+39u);
-        MapProp_AddRockItem(&s_rocks,NmrRockBase(p,r,h),r,h,360*NmrHash(i+370u),
-                            i%3 ? MAP_ROCK_SLATE : MAP_ROCK_BOULDER);
+        MapProp_AddGroundedRock(&s_rocks,p,r,h,360*NmrHash(i+370u),
+                            i%3 ? MAP_ROCK_SLATE : MAP_ROCK_BOULDER, NmrHeightCb, NULL);
     }
     for (int i=0; i<164; ++i) {
         const int side = (i&1) ? 1 : -1;
@@ -427,8 +415,8 @@ static void NmrCreateRocks(void)
         const Vector3 point=MapKarst_Point(&kLongQuang,a,b,0);
         Vector3 p=NmrGrounded(point.x,point.z);
         const float h=radius*(0.54f+0.56f*NmrHash(i+837u));
-        MapProp_AddRockItem(&s_rocks,NmrRockBase(p,radius,h),radius,h,360*NmrHash(i),
-                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE);
+        MapProp_AddGroundedRock(&s_rocks,p,radius,h,360*NmrHash(i),
+                            i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE, NmrHeightCb, NULL);
     }
 }
 

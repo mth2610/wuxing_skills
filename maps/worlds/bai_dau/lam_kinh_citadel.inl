@@ -359,11 +359,10 @@ static void LamKinhCitadel_CreateRocks(void)
         Vector3 p, n;
         SampleGroundSurfaceLamKinhMap(x, z, &p, &n);
         if (p.y < LAM_KINH_RIVER_Y - 0.1f) continue;
-        p.y -= 0.22f;
         const float r = 0.85f + 1.85f * UnitHash(s + 23u);
         const float h = r * (0.50f + 0.35f * UnitHash(s + 31u));
-        MapProp_AddRockItem(&s_lamKinhRocks, p, r, h, 360.0f * UnitHash(s + 41u),
-                            (i % 3 == 0) ? MAP_ROCK_RIVER_STONE : MAP_ROCK_BOULDER);
+        MapProp_AddGroundedRock(&s_lamKinhRocks, p, r, h, 360.0f * UnitHash(s + 41u),
+                            (i % 3 == 0) ? MAP_ROCK_RIVER_STONE : MAP_ROCK_BOULDER, LamKinhTerrainHeightCb, NULL);
     }
 }
 

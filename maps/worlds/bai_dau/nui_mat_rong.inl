@@ -154,9 +154,8 @@ static void MatRong_CreateRocks(void)
     // The broken stone divide follows the solid between the hollows.
     for (int i=0; i<8; ++i) {
         Vector3 p = Grounded(-20.0f+0.24f*sinf(3.8f*i), -200.7f+1.63f*i);
-        p.y -= 0.25f;
-        MapProp_AddRockItem(&s_matRongRocks,p,1.15f,0.88f+0.82f*UnitHash(i+18u),
-                            360*UnitHash(i+61u),i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE);
+        MapProp_AddGroundedRock(&s_matRongRocks,p,1.15f,0.88f+0.82f*UnitHash(i+18u),
+                            360*UnitHash(i+61u),i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE, LamKinhTerrainHeightCb, NULL);
     }
     for (int i = 0; i < 72; ++i) {
         const uint32_t s = 6101u + (uint32_t)i * 47u;
@@ -172,11 +171,10 @@ static void MatRong_CreateRocks(void)
             continue;
         Vector3 p, n;
         SampleGroundSurfaceLamKinhMap(x, z, &p, &n);
-        p.y -= 0.25f;
         const float r = 1.1f + 2.4f * UnitHash(s + 23u);
         const float h = r * (0.55f + 0.35f * UnitHash(s + 31u));
-        MapProp_AddRockItem(&s_matRongRocks, p, r, h, 360.0f * UnitHash(s + 41u),
-                            (i % 3 == 0) ? MAP_ROCK_GRANITE : MAP_ROCK_BOULDER);
+        MapProp_AddGroundedRock(&s_matRongRocks, p, r, h, 360.0f * UnitHash(s + 41u),
+                            (i % 3 == 0) ? MAP_ROCK_GRANITE : MAP_ROCK_BOULDER, LamKinhTerrainHeightCb, NULL);
     }
 }
 

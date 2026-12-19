@@ -468,8 +468,7 @@ static void CreateVillageStone(void)
         const float size = marker.y;
         const MapRockArchetype type = i < 6 ? MAP_ROCK_LIMESTONE : MAP_ROCK_RIVER_STONE;
         Vector3 position = Grounded(marker.x, marker.z);
-        position.y -= 0.12f * size;
-        MapProp_AddRockItem(&s_villageRocks, position, size, size * 0.63f, 83.0f * i, type);
+        MapProp_AddGroundedRock(&s_villageRocks, position, size, size * 0.63f, 83.0f * i, type, LamKinhTerrainHeightCb, NULL);
     }
 }
 

@@ -177,6 +177,13 @@ MapRockSystem MapProp_CreateRockSystem(const char *diffusePath, const char *norm
                                        const char *roughnessPath, int capacity);
 bool MapProp_AddRockItem(MapRockSystem *sys, Vector3 pos, float rScale, float hScale,
                          float rotDeg, MapRockArchetype archetype);
+bool MapProp_AddGroundedRock(MapRockSystem *sys, Vector3 pos, float radius, float height,
+                             float rotationDeg, MapRockArchetype type,
+                             float (*sampleGroundY)(float, float, void *), void *ctx);
+int MapProp_AddGroundedRockCluster(MapRockSystem *sys, MapRockItem anchor, int count,
+                                   float clusterRadius, unsigned int seed,
+                                   float (*sampleGroundY)(float, float, void *),
+                                   bool (*allowSite)(float, float, float, void *), void *ctx);
 int MapProp_AddRockCluster(MapRockSystem *sys, Vector3 center, MapRockArchetype archetype,
                            int count, float clusterRadius, float baseScale, unsigned int seed);
 void MapProp_DrawRockSystem(const MapRockSystem *sys, bool drawShadows);
@@ -555,7 +562,9 @@ void MapDem_AddWaterRipple(MapWaterSurface *water, Vector3 position, float radiu
 #### Shared Procedural Generators & Helpers:
 - `MapFlora_GenerateReedPlacements`: Procedurally clusters reeds along wetland/river margins based on water elevation, clearance, and splatmap wetness.
 - `MapFlora_GeneratePampasPlacements`: Procedurally groups wind-swept tall grass/silvergrass colonies along hillside swales while avoiding water, rocks, and wildflower beds.
-- `MapProp_PopulateRockItems` & `MapProp_AddCragPlacements`: Snaps authored/generated rock items to terrain with archetype-aware sinking offsets (e.g. flattening river stones) and places boundary crags.
+- `MapProp_AddRockItem` retains the supplied pose. `MapProp_AddGroundedRock` fits tilt and burial to the selected mesh and terrain at map creation. Supply raw terrain Y in metres at world XZ, returning `NAN` off the terrain. A single rock retains its authored Y if the centre sample is missing. Shadows, culling and collision use the fitted pose.
+- `MapProp_AddGroundedRockCluster` returns the number placed, including the fixed anchor. A missing or excluded anchor skips the group. The seed controls smaller neighbours within `clusterRadius` metres of the anchor. An optional `allowSite(x,z,radius,ctx)` filters each centre for map-specific clearance. Both callbacks share the context. Space and terrain constraints can reduce the count.
+- `MapProp_PopulateRockItems`, `MapProp_PopulateScaledRockItems` and `MapProp_AddCragPlacements` use the same surface fit. Arch mode expects two piers immediately before the two lintel indices. Stacked tor mode matches adjacent raised stones to a granite base and scales their offsets with the base. Both modes measure mesh contact at load time.
 - **MapFluffSystem**: Atmospheric pollen/dandelion spore particle system that drifts with wind and billards with camera tracking.
 - **MapOreSystem** (`maps/toolkit/map_props_ore.inl`, `shaders/ore_crystal.vs/.fs`): 3D procedural Mineral Ore & Crystal Cluster system (`MAP_ORE_GOLD_VEIN`, `MAP_ORE_SILVER_LODE`, `MAP_ORE_COPPER_PYRITE`, `MAP_ORE_CELESTIAL_METEORITE`) with Cook-Torrance GGX metallic conductor reflectance, frustum culling, and shadow casting (`MapProp_CreateOreSystem`, `MapProp_DrawOreSystem`, `MapProp_DrawOreShadowCasters`, `MapProp_UnloadOreSystem`).
 - **Metallic Biome Modes**: `MapGroundBiomeProfile.metallicFactor` / `oreVeinStrength`, `MapProp_SetRockMetallicMode`, and `MapProp_SetCliffMetallicMode` render hydrothermal gold/silver veins and placer crystal glint across terrain, boulders, and cliffs.
@@ -1261,6 +1270,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-19 | Codex | Rock terrain fit, groups and roadside clusters | `map_props.h`, `map_props_rocks.inl`, `lam_kinh_road_flora.inl`, `test_rock_placement.py` | Ground-truth |
 | 2026-12-18 | Codex | Shared karst mesh and clearance, Long Quang passage, story terrain and shelter | `map_karst.h`, `nui_mat_rong.c`, `nui_mat_rong.inl`, `test_mat_rong.py`, sources above | Ground-truth and inferred reconstruction |
 | 2026-12-18 | Codex | Settlement materials, framing and Lam Kinh layout | `map_village_kit.c`, `map_imperial_kit.c`, `lam_kinh_citadel.inl`, cited field reports | Ground-truth and inferred reconstruction |
 | 2026-12-18 | Codex | Lam Kinh route, bridge queries, data zones and captures | `map_bridge.h`, `map_props_surface.inl`, `map_zone_data.c`, `bai_dau.c`, `capture_bai_dau.sh` | Ground-truth |

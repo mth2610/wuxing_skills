@@ -30,15 +30,15 @@ RockWeather RockBedWeather(vec3 world, vec3 dx, vec3 dy)
     return RockSampleWeather(bedding * world, bedding * dx, bedding * dy);
 }
 
-// Limit precious metal to broken seams in mineral-rich patches. Filter the
-// signed field before taking its absolute value so narrow veins fade cleanly.
-float RockOreSeam(RockWeather stone, float grain)
+// Pick isolated peaks of a fine, layered field. Tracing a constant value
+// through the smooth weather field drew closed contours across tall faces.
+float RockOreSeam(RockWeather stone, float grain, vec3 world)
 {
-    float field = stone.wear - 0.52 + (stone.mineral - 0.5) * 0.32;
-    float width = fwidth(field);
-    float deposit = smoothstep(0.40, 0.71, stone.mineral + (grain - 0.5) * 0.35);
-    float seam = 1.0 - smoothstep(0.008, 0.045 + min(0.04, width * 0.5),
-                                  abs(field) + (0.5 - grain) * 0.042);
-    // The filtered mean alone lies inside the seam threshold at a distance.
-    return seam * deposit * stone.wearVisibility * (1.0 - smoothstep(0.035, 0.18, width));
+    vec3 layer = vec3(world.x * 8.7, dot(world, vec3(-4.2, 17.0, 3.1)), world.z * 8.7);
+    layer.y += 1.6 * stone.wear;
+    vec3 pixel = fwidth(layer);
+    float visibility = 1.0 - smoothstep(0.20, 1.25, max(pixel.x, max(pixel.y, pixel.z)));
+    float deposit = smoothstep(0.40, 0.74, stone.mineral * 0.65 + stone.wear * 0.35);
+    float flakes = vnoise3(layer) + (grain - 0.5) * 0.55;
+    return 0.52 * smoothstep(0.61, 0.85, flakes) * deposit * visibility * stone.wearVisibility;
 }

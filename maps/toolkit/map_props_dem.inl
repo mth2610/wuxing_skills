@@ -365,7 +365,6 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
     Vector3 focus = EnvShadow_GetFocus();
     float maxDist = EnvShadow_GetHalfExtent() + 4.0f;
     float maxDistSq = maxDist * maxDist;
-    Vector3 rotAxis = {0.0f, 1.0f, 0.0f};
     for (int i = 0; i < ctx->rocks->count; i++)
     {
         const MapRockItem *p = &ctx->rocks->items[i];
@@ -384,8 +383,7 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
             continue;
         Shader prev = set->model.materials[0].shader;
         set->model.materials[0].shader = depthShader;
-        DrawModelEx(set->model, p->position, rotAxis, p->rotationDeg,
-                    (Vector3){p->radiusScale, p->heightScale, p->radiusScale}, WHITE);
+        Rock_DrawItem(ctx->rocks, i, set, WHITE);
         set->model.materials[0].shader = prev;
     }
     rlDrawRenderBatchActive();

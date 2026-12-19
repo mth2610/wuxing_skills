@@ -186,7 +186,7 @@ def main():
         section(standalone, "static float NmrSmooth", "static float NmrHeightCb"),
         section(standalone, "bool GetWaterInfo", "void SetWaterInteractor"),
         "static struct { struct { Color propTint; } current; } s_lighting;",
-        section(standalone, "static void NmrByline", "// Sample the downslope edge"),
+        section(standalone, "static void NmrByline", "static void NmrCreateRocks"),
         BLEND,
         section(zone, "static const MapKarst", "static VillageScene"),
         section(zone, "static float MatRong_ShapeHeight", "static void DrawMatRongTwinHollows"),

@@ -11,6 +11,13 @@ static bool RoadPlantSite(float x, float z, float clearance, Vector3 *ground)
            ground->y > REGIONAL_WATER_Y + 0.35f && !GetWaterInfoLamKinhMap(x,z,NULL,NULL);
 }
 
+static bool RoadRockSite(float x, float z, float radius, void *ctx)
+{
+    (void)ctx;
+    Vector3 ground;
+    return RoadPlantSite(x,z,4.2f+1.35f*radius,&ground);
+}
+
 static void RoadTree(MapTreePlacement *trees, int *count, float x, float z,
                      MapTreeArchetype type, float scale, uint32_t seed)
 {
@@ -114,17 +121,12 @@ static void CreateRoadVerge(void)
         const float x0 = hill ? 374.0f + 5.55f*i : 1780.0f + 7.2f*(i-48);
         const float z0 = RoadAt(x0).z + (hill ? -1 : 1)*(8.3f + 12.0f*UnitHash(seed));
         if (x0 > 1924 && x0 < 1965) continue;
-        for (int j = 0; j < 5; ++j) {
-            const uint32_t stone = seed + (uint32_t)j*31u;
-            const float x = x0 + 6.0f*UnitHash(stone+3u)-3.0f;
-            const float z = z0 + 4.8f*UnitHash(stone+4u)-2.4f;
-            const float r = (hill ? 1.7f : 0.82f)*(0.48f+UnitHash(stone+5u))*(j == 0 ? 1.55f : 0.72f);
-            Vector3 p;
-            if (!RoadPlantSite(x,z,4.2f+1.35f*r,&p)) continue;
-            p.y -= r*0.29f;
-            MapProp_AddRockItem(&s_roadRocks,p,r,r*(hill ? 1.22f : 0.57f),360*UnitHash(stone+9u),
-                                hill ? MAP_ROCK_LIMESTONE : MAP_ROCK_RIVER_STONE);
-        }
+        float r = (hill ? 2.38f : 1.15f)*(0.80f+0.42f*UnitHash(seed+5u));
+        float height = r*(hill ? 0.70f+0.44f*UnitHash(seed+6u) : 0.57f);
+        MapRockItem anchor = {{x0,0,z0},r,height,360*UnitHash(seed+9u),
+                              hill ? MAP_ROCK_LIMESTONE : MAP_ROCK_RIVER_STONE};
+        MapProp_AddGroundedRockCluster(&s_roadRocks,anchor,5,1.95f*r,seed,
+                                       LamKinhTerrainHeightCb,RoadRockSite,NULL);
     }
     TraceLog(LOG_INFO,"LAM_KINH_VERGE: shrubs=%d rocks=%d",count,s_roadRocks.count);
 }

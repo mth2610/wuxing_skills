@@ -299,10 +299,20 @@ typedef struct
     int count;
     int capacity;
     bool ready;
+    struct MapRockPose *poses; // optional placement rotations and fitted bounds, owned by system
 } MapRockSystem;
 
 MapRockSystem MapProp_CreateRockSystem(const char *diffusePath, const char *normalPath, const char *roughnessPath, int capacity);
 bool MapProp_AddRockItem(MapRockSystem *sys, Vector3 pos, float rScale, float hScale, float rotDeg, MapRockArchetype archetype);
+// The terrain callback returns metres or NAN outside its domain (authored Y fallback).
+bool MapProp_AddGroundedRock(MapRockSystem *sys, Vector3 pos, float radius, float height,
+                             float rotationDeg, MapRockArchetype type,
+                             float (*sampleGroundY)(float, float, void *), void *ctx);
+// Count includes the fixed anchor. Filter every centre with its own radius.
+int MapProp_AddGroundedRockCluster(MapRockSystem *sys, MapRockItem anchor, int count,
+                                   float clusterRadius, unsigned int seed,
+                                   float (*sampleGroundY)(float, float, void *),
+                                   bool (*allowSite)(float, float, float, void *), void *ctx);
 int MapProp_AddRockCluster(MapRockSystem *sys, Vector3 center, MapRockArchetype archetype,
                            int count, float clusterRadius, float baseScale, unsigned int seed);
 void MapProp_DrawRockSystem(const MapRockSystem *sys, bool drawShadows);

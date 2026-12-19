@@ -70,7 +70,111 @@ static int Rock_GetMidpoint(int v1, int v2, Vector3 *verts, int *vCount,
     return midIdx;
 }
 
-static Mesh Nature_GenMeshIcoSphere(float radius, int subdivisions, bool needsUV)
+// Unit directions intersect a rounded set of fracture planes. A single radial
+// distance per direction keeps each shell closed and the two LODs registered.
+typedef struct
+{
+    Vector3 extent;
+    float rounding, taper, dip, chip;
+    int sides;
+} RockProfile;
+
+static const RockProfile kRockProfiles[MAP_ROCK_ARCHETYPE_COUNT] = {
+    //                                 X     Y     Z      bevel  taper  dip   chip  sides
+    [MAP_ROCK_BOULDER]     = {{1.14f,0.93f,0.94f}, 0.15f,0.09f,0.20f,0.14f, 6},
+    [MAP_ROCK_CRAG]        = {{1.04f,1.66f,0.76f}, 0.07f,0.32f,0.22f,0.18f, 5},
+    [MAP_ROCK_RIVER_STONE] = {{1.10f,0.46f,0.83f}, 0.44f,0.03f,0.05f,0.01f, 8},
+    [MAP_ROCK_GRANITE]     = {{1.12f,0.95f,0.92f}, 0.095f,0.10f,0.18f,0.14f, 5},
+    [MAP_ROCK_BASALT]      = {{1.02f,1.10f,0.94f}, 0.045f,0.06f,0.08f,0.09f, 6},
+    [MAP_ROCK_SANDSTONE]   = {{1.22f,0.63f,0.94f}, 0.13f,0.16f,0.14f,0.09f, 5},
+    [MAP_ROCK_LIMESTONE]   = {{1.02f,1.32f,0.86f}, 0.12f,0.22f,0.23f,0.17f, 6},
+    [MAP_ROCK_OBSIDIAN]    = {{1.06f,1.42f,0.69f}, 0.03f,0.53f,0.25f,0.13f, 4},
+    [MAP_ROCK_SLATE]       = {{1.30f,0.50f,0.84f}, 0.06f,0.08f,0.18f,0.08f, 5},
+    [MAP_ROCK_SCREE]       = {{1.08f,0.49f,0.76f}, 0.05f,0.23f,0.20f,0.12f, 4},
+};
+
+typedef struct
+{
+    RockProfile profile;
+    Vector3 planes[17]; // side joints, broken shoulders and cap
+    int count, type;
+    float lean, notch, strike, slip;
+} RockShape;
+
+static RockShape Rock_MakeShape(int type, int variant)
+{
+    RockShape s = {.profile = kRockProfiles[type], .type = type};
+    RockProfile *p = &s.profile;
+    const unsigned int seed = 149u * (unsigned int)type + 37u * (unsigned int)variant;
+    const float jitter = type == MAP_ROCK_BASALT ? 0.25f : 1.0f;
+    const float length = (float[]){1.0f, 1.13f, 0.90f, 1.05f}[variant];
+    p->extent.x *= length;
+    p->extent.z /= length;
+    p->extent.y *= 0.90f + 0.20f * Nature_Hash01(seed + 71u);
+    s.lean = (Nature_Hash01(seed + 72u) - 0.5f) * (0.16f + p->taper);
+    s.strike = Nature_Hash01(seed + 73u) * 1.4f - 0.7f;
+    s.notch = Nature_Hash01(seed + 74u) * 0.94f - 0.47f;
+    s.slip = (variant & 1) ? -1.0f : 1.0f;
+    for (int i = 0; i < p->sides; i++)
+    {
+        const unsigned int key = seed + 4u * (unsigned int)i;
+        const float angle = (2.0f * PI / p->sides) * (i + 0.17f * variant +
+                            jitter * (Nature_Hash01(key) - 0.5f) * 0.42f);
+        const float x = cosf(angle), z = sinf(angle);
+        const float depth = 1.0f + jitter * (Nature_Hash01(key + 1u) - 0.5f) * 0.34f;
+        const float slope = jitter * (Nature_Hash01(key + 2u) - 0.5f) * 0.34f;
+        s.planes[s.count++] = (Vector3){x * depth, slope, z * depth};
+        if (type != MAP_ROCK_BASALT)
+        {
+            const float cut = 0.32f + 0.64f * Nature_Hash01(key + 3u);
+            s.planes[s.count++] = (Vector3){x * cut, 1.24f - cut * 0.62f, z * cut};
+        }
+    }
+    s.planes[s.count++] = (Vector3){s.strike * p->dip, 1.04f + 0.19f * Nature_Hash01(seed + 75u), s.slip * p->dip};
+    return s;
+}
+
+static Vector3 Rock_ShapePoint(const RockShape *shape, Vector3 d)
+{
+    const RockProfile *p = &shape->profile;
+    // Smooth maximum of inverse distances bevels the edges without displacing
+    // the interior of a large flat facet. The sphere limits open corners.
+    float invR = shape->type == MAP_ROCK_RIVER_STONE ? 0.99f : 0.79f;
+    for (int i = 0; i < shape->count; i++)
+    {
+        Vector3 n = shape->planes[i];
+        float plane = d.x*n.x + d.y*n.y + d.z*n.z;
+        float k = fmaxf(0.0f, p->rounding - fabsf(plane - invR));
+        invR = fmaxf(invR, plane) + 0.25f * k*k / p->rounding;
+    }
+    invR = fmaxf(invR, -d.y * 1.08f);
+    // Offset two sides of one broken joint. A second, oblique fracture
+    // stops part-way down the flank instead of wrapping around the rock.
+    float joint = d.x + shape->strike*d.z - shape->notch + 0.16f*fabsf(d.y-d.z);
+    float chip = 1.0f - Rock_Smoothstep(0.0f, 0.24f, fabsf(joint));
+    float crown = Rock_Smoothstep(-0.32f, 0.62f, d.y + d.z*0.38f);
+    float slip = Rock_Smoothstep(-0.13f, 0.16f, joint * shape->slip);
+    float bedCut = fabsf(d.y + shape->strike*d.x*0.52f + 0.18f*d.z - 0.34f);
+    float flake = (1.0f - Rock_Smoothstep(0.0f, 0.20f, bedCut)) *
+                  Rock_Smoothstep(-0.22f, 0.57f, shape->slip*d.z - 0.44f*d.x);
+    float r = (1.0f - p->chip * ((chip + 0.60f*slip)*crown + flake)) / invR;
+    if (shape->type == MAP_ROCK_SANDSTONE || shape->type == MAP_ROCK_SLATE)
+    {
+        // Unequal bedding ledges, fading into the unbroken opposite flank.
+        float bed = d.y + p->dip * d.z + 0.08f * d.x;
+        float seam = 1.0f - Rock_Smoothstep(0.03f, 0.22f, fabsf(bed - 0.27f));
+        r *= 1.0f - seam * (0.06f + 0.045f * d.x);
+    }
+    float y = d.y * r;
+    float flank = 1.0f - p->taper * fmaxf(y, -0.30f);
+    // Shallow notches along the footprint break up straight polygon edges.
+    float nick = fabsf(0.66f*d.x - 0.72f*d.z + 0.31f*d.y + shape->notch);
+    flank *= 1.0f - p->chip * 0.75f * (1.0f - Rock_Smoothstep(0.01f, 0.28f, nick));
+    return (Vector3){(d.x * r * flank + shape->lean * y) * p->extent.x,
+                     y * p->extent.y, d.z * r * flank * p->extent.z};
+}
+
+static Mesh Rock_BuildShell(float radius, int subdivisions, bool needsUV, const RockShape *shape)
 {
     Mesh mesh = {0};
     if (subdivisions < 0)
@@ -174,12 +278,17 @@ static Mesh Nature_GenMeshIcoSphere(float radius, int subdivisions, bool needsUV
         float *restrict outV = mesh.vertices;
         float *restrict outN = mesh.normals;
         float *restrict outUV = mesh.texcoords;
+        // Lit meshes use world projection and can deform each unique point once.
+        if (shape && !needsUV)
+            for (int i = 0; i < vCount; i++)
+                verts[i] = Rock_ShapePoint(shape, verts[i]);
         for (int tIdx = 0; tIdx < tCount; tIdx++)
         {
             for (int c = 0; c < 3; c++)
             {
                 const int vi = tris[tIdx][c];
-                const Vector3 p = verts[vi];
+                const Vector3 dir = verts[vi];
+                const Vector3 p = shape && needsUV ? Rock_ShapePoint(shape, dir) : dir;
                 const int outIdx = tIdx * 3 + c;
                 outV[outIdx * 3 + 0] = p.x * radius;
                 outV[outIdx * 3 + 1] = p.y * radius;
@@ -191,8 +300,8 @@ static Mesh Nature_GenMeshIcoSphere(float radius, int subdivisions, bool needsUV
 
                 if (needsUV)
                 {
-                    outUV[outIdx * 2 + 0] = atan2f(p.z, p.x) * (0.5f / PI) + 0.5f;
-                    outUV[outIdx * 2 + 1] = asinf(fmaxf(-1.0f, fminf(1.0f, p.y))) * (1.0f / PI) + 0.5f;
+                    outUV[outIdx * 2 + 0] = atan2f(dir.z, dir.x) * (0.5f / PI) + 0.5f;
+                    outUV[outIdx * 2 + 1] = asinf(fmaxf(-1.0f, fminf(1.0f, dir.y))) * (1.0f / PI) + 0.5f;
                 }
             }
         }
@@ -212,6 +321,11 @@ static Mesh Nature_GenMeshIcoSphere(float radius, int subdivisions, bool needsUV
     return mesh;
 }
 
+static Mesh Nature_GenMeshIcoSphere(float radius, int subdivisions, bool needsUV)
+{
+    return Rock_BuildShell(radius, subdivisions, needsUV, NULL);
+}
+
 static Mesh Nature_BuildProceduralRockMeshVariantLod(int rockType, int variantSeed, int subdivisionsOverride, bool needsUV)
 {
     int subdivisions = 3; // 1280 triangles, 3840 vertices
@@ -220,358 +334,12 @@ static Mesh Nature_BuildProceduralRockMeshVariantLod(int rockType, int variantSe
     else if (rockType == MAP_ROCK_RIVER_STONE || rockType == MAP_ROCK_SCREE)
         subdivisions = 2; // 320 triangles, 960 vertices
 
-    Mesh mesh = Nature_GenMeshIcoSphere(1.0f, subdivisions, needsUV);
+    const RockShape shape = Rock_MakeShape(rockType, variantSeed);
+    Mesh mesh = Rock_BuildShell(1.0f, subdivisions, needsUV, &shape);
     if (!mesh.vertices)
         return mesh;
-
-    const float vPhase = (float)(variantSeed & 3) * 1.5707963f;
-    const float vAsymX = (variantSeed == 1) ? 1.16f : ((variantSeed == 2) ? 0.90f : ((variantSeed == 3) ? 1.08f : 1.0f));
-    const float vAsymZ = (variantSeed == 1) ? 0.88f : ((variantSeed == 2) ? 1.15f : ((variantSeed == 3) ? 0.94f : 1.0f));
-    float sinPhase, cosPhase;
-    Nature_FastSinCos(vPhase, &sinPhase, &cosPhase);
-
-    static const float kBoulderPlanes[9][4] = {
-        {0.78f, 0.48f, 0.39f, 0.52f},
-        {-0.72f, 0.52f, 0.46f, 0.50f},
-        {0.18f, 0.44f, -0.88f, 0.51f},
-        {-0.32f, 0.65f, -0.69f, 0.48f},
-        {0.55f, 0.74f, -0.38f, 0.45f},
-        {-0.64f, 0.28f, -0.71f, 0.54f},
-        {0.12f, 0.92f, 0.37f, 0.44f},
-        {0.84f, 0.18f, -0.51f, 0.53f},
-        {-0.22f, 0.58f, 0.78f, 0.49f},
-    };
-
     float *restrict mVerts = mesh.vertices;
     const int vCount = mesh.vertexCount;
-
-    for (int i = 0; i < vCount; i++)
-    {
-        const float x = mVerts[i * 3 + 0];
-        const float y = mVerts[i * 3 + 1];
-        const float z = mVerts[i * 3 + 2];
-
-        const float horizRSq = x * x + z * z;
-        const float horizR = sqrtf(horizRSq);
-        const float angle = atan2f(z, x);
-        float cosA, sinA;
-        if (horizR > 1e-6f)
-        {
-            const float invHR = 1.0f / horizR;
-            cosA = x * invHR;
-            sinA = z * invHR;
-        }
-        else
-        {
-            Nature_FastSinCos(angle, &sinA, &cosA);
-        }
-        const float heightFactor = (y + 1.0f) * 0.5f;
-
-        float vx = x, vy = y, vz = z;
-
-        if (rockType == MAP_ROCK_CRAG || rockType == MAP_ROCK_LIMESTONE)
-        {
-            float s1, c1, s2, c2, s3, c3;
-            Nature_FastSinCos(3.0f * angle + 0.45f, &s1, &c1);
-            Nature_FastSinCos(5.0f * angle - 0.85f, &s2, &c2);
-            Nature_FastSinCos(7.0f * angle + 1.10f, &s3, &c3);
-            const float ridge = 1.0f + 0.28f * (c1 >= 0.0f ? sqrtf(c1) : -sqrtf(-c1)) +
-                                0.15f * s2 - 0.10f * fabsf(c3);
-
-            const float strike = angle + vPhase * 0.25f;
-            float sFlute1, cFlute1, sFlute2, cFlute2;
-            Nature_FastSinCos(10.0f * strike, &sFlute1, &cFlute1);
-            Nature_FastSinCos(16.0f * strike, &sFlute2, &cFlute2);
-            const float fluting = 0.12f * cFlute1 - 0.08f * fabsf(sFlute2);
-
-            float distFromTop = (1.05f - y) * 0.5f;
-            if (distFromTop < 0.0f)
-                distFromTop = 0.0f;
-            const float taper = (0.22f + 0.78f * powf(distFromTop, 0.68f)) * 1.18f;
-
-            const float summitPinch = Rock_Smoothstep(0.35f, 0.98f, y);
-            float sStrike, ridgeStrike;
-            Nature_FastSinCos(angle - 0.4f, &sStrike, &ridgeStrike);
-            const float ridgeChisel = 1.0f - summitPinch * 0.65f * (1.0f - fabsf(ridgeStrike));
-
-            const float shoulder = Rock_Smoothstep(0.0f, 0.35f, horizR);
-            const float newR = horizR * (ridge + fluting * shoulder) * taper * ridgeChisel;
-            vx = cosA * newR * 1.25f;
-            vz = sinA * newR * 0.85f;
-
-            for (int p = 0; p < 9; p++)
-            {
-                const float nx = kBoulderPlanes[p][0], ny = kBoulderPlanes[p][1], nz = kBoulderPlanes[p][2];
-                const float d = kBoulderPlanes[p][3] * 1.12f;
-                const float dist = vx * nx + y * ny + vz * nz - d;
-                if (dist > 0.0f)
-                {
-                    vx -= nx * dist * 0.88f;
-                    vz -= nz * dist * 0.88f;
-                }
-            }
-
-            const float strataPhase = y * 16.0f + 1.5f * (x - z) + vPhase;
-            float sStr1, cStr1, sStr2, cStr2;
-            Nature_FastSinCos(strataPhase, &sStr1, &cStr1);
-            Nature_FastSinCos(strataPhase * 2.0f, &sStr2, &cStr2);
-            const float terrace = 0.07f * (sStr1 + 0.35f * sStr2);
-            const float baseWiden = (y < -0.30f) ? (1.0f + (-0.30f - y) * 0.85f) : 1.0f;
-            const float hf2 = heightFactor * heightFactor;
-            const float leanX = (0.19f + 0.09f * cosPhase) * hf2;
-            const float leanZ = (-0.14f + 0.12f * sinPhase) * hf2;
-
-            vx = vx * baseWiden + leanX;
-            vy = (y + 0.15f) * 2.65f + terrace;
-            vz = vz * baseWiden + leanZ;
-        }
-        else if (rockType == MAP_ROCK_BASALT)
-        {
-            const float strike = angle + vPhase * 0.15f;
-            const float sector = fabsf(remainderf(strike, PI / 3.0f));
-            float sSec, cSec;
-            Nature_FastSinCos(sector, &sSec, &cSec);
-            const float hexPrism = 1.0f / cSec;
-            const float cap = sqrtf(fmaxf(0.0f, (1.0f - y * y) / (1.0f - 0.68f * 0.68f)));
-            const float flank = fminf(cap, 1.0f) * (0.97f - 0.045f * y);
-            float sJoint, cJoint;
-            Nature_FastSinCos(y * 11.0f + 1.8f * z + vPhase, &sJoint, &cJoint);
-            const float joint = 0.035f * cJoint;
-            const float lean = (y + 1.0f) * 0.075f * cosPhase;
-            vx = cosA * hexPrism * flank * (1.06f + joint) * vAsymX + lean;
-            vz = sinA * hexPrism * flank * (0.92f + joint) * vAsymZ;
-            const float capY = copysignf(1.0f - 0.10f * (1.0f - fabsf(y)), y);
-            const float columnY = (fabsf(y) > 0.68f) ? (capY * 0.68f / 0.968f) : y;
-            vy = columnY * (1.50f + 0.12f * sinPhase) + 0.10f * vx - 0.08f * vz;
-        }
-        else if (rockType == MAP_ROCK_SANDSTONE)
-        {
-            const float sqX = copysignf(powf(fabsf(cosA), 0.62f), cosA) * 1.30f;
-            const float sqZ = copysignf(powf(fabsf(sinA), 0.62f), sinA) * 0.95f;
-
-            const float bedding = y * 11.0f + 0.60f * x + 0.35f * z + vPhase;
-            float sBed, cBed;
-            Nature_FastSinCos(bedding, &sBed, &cBed);
-            const float ledge = 0.12f * Rock_Smoothstep(-0.48f, 0.18f, sBed);
-            const float cap = fminf(1.0f, horizR * 1.22f);
-            const float flank = cap * (1.0f - ledge - 0.09f * y);
-            vx = sqX * flank * vAsymX + 0.10f * y * cosPhase;
-            vz = sqZ * flank * vAsymZ;
-            vy = y * (0.55f - 0.08f * y * y) + 0.050f * vx - 0.06f * vz;
-        }
-        else if (rockType == MAP_ROCK_OBSIDIAN)
-        {
-            float s1, c1, s2, c2;
-            Nature_FastSinCos(2.0f * angle - 0.4f, &s1, &c1);
-            Nature_FastSinCos(4.0f * angle + 0.9f, &s2, &c2);
-            const float shard = 1.0f + 0.42f * c1 - 0.26f * fabsf(s2);
-
-            float distFromTop = (1.05f - y) * 0.5f;
-            if (distFromTop < 0.0f)
-                distFromTop = 0.0f;
-            const float spireTaper = powf(distFromTop, 0.65f) * 1.28f;
-
-            vx = cosA * horizR * shard * spireTaper * 1.25f * vAsymX + 0.14f * heightFactor;
-            vy = y * 1.45f;
-            vz = sinA * horizR * shard * spireTaper * 0.85f * vAsymZ;
-
-            static const float kScallops[5][4] = {
-                {0.45f, 0.40f, 0.35f, 0.62f},
-                {-0.50f, 0.30f, -0.30f, 0.58f},
-                {0.15f, 0.85f, -0.40f, 0.55f},
-                {-0.35f, -0.15f, 0.45f, 0.52f},
-                {0.55f, -0.20f, -0.25f, 0.50f},
-            };
-            for (int s = 0; s < 5; s++)
-            {
-                const float dx = vx - kScallops[s][0];
-                const float dy = vy - kScallops[s][1];
-                const float dz = vz - kScallops[s][2];
-                const float distSq = dx * dx + dy * dy + dz * dz;
-                const float radius = kScallops[s][3];
-                if (distSq > 1e-10f && distSq < radius * radius)
-                {
-                    const float dist = sqrtf(distSq);
-                    const float invDist = 1.0f / dist;
-                    const float scoop = (radius - dist) * 0.82f;
-                    vx -= (dx * invDist) * scoop;
-                    vy -= (dy * invDist) * scoop;
-                    vz -= (dz * invDist) * scoop;
-                }
-            }
-        }
-        else if (rockType == MAP_ROCK_SLATE)
-        {
-            const float cosD = 0.9135f, sinD = 0.4067f;
-            const float rotY = y * cosD - z * sinD;
-            const float rotZ = y * sinD + z * cosD;
-
-            const float sheetY = rotY * 4.0f;
-            const float sheetIdx = floorf(sheetY + 0.5f);
-            const float sheetFrac = sheetY + 0.5f - sheetIdx;
-            const float steppedY = (sheetIdx + Rock_Smoothstep(0.15f, 0.85f, sheetFrac) * 0.40f - 0.5f) * (0.35f / 4.0f);
-
-            float sAng5, cAng5;
-            Nature_FastSinCos(angle * 5.0f + vPhase, &sAng5, &cAng5);
-            vy = steppedY * cosD + rotZ * sinD;
-            vz = (-steppedY * sinD + rotZ * cosD) * vAsymZ;
-            vx = x * 1.35f * vAsymX + 0.15f * horizR * sAng5;
-        }
-        else if (rockType == MAP_ROCK_RIVER_STONE)
-        {
-            float s1, c1, s2, c2, s3, c3;
-            Nature_FastSinCos(2.0f * angle + 0.35f, &s1, &c1);
-            Nature_FastSinCos(3.0f * angle - 0.45f, &s2, &c2);
-            Nature_FastSinCos(4.0f * angle + 1.15f, &s3, &c3);
-            const float pebble = 1.0f + 0.18f * c1 + 0.12f * s2 + 0.06f * c3;
-
-            vx = cosA * horizR * pebble * 1.28f * vAsymX;
-            vz = sinA * horizR * pebble * 0.92f * vAsymZ;
-
-            const float topArch = 0.70f + 0.30f * (1.0f - fminf(1.0f, horizRSq));
-            const float rawY = y * 0.42f * topArch;
-            float sTerr, cTerr;
-            Nature_FastSinCos(rawY * 12.0f + vx * 2.5f, &sTerr, &cTerr);
-            vy = rawY + sTerr * 0.020f;
-
-            for (int p = 0; p < 5; p++)
-            {
-                const float dist = vx * kBoulderPlanes[p][0] + vy * kBoulderPlanes[p][1] + vz * kBoulderPlanes[p][2] - kBoulderPlanes[p][3] * 0.88f;
-                if (dist > 0.0f)
-                {
-                    const float bevel = Rock_Smoothstep(0.0f, 0.22f, dist) * dist * 0.75f;
-                    vx -= kBoulderPlanes[p][0] * bevel;
-                    vy -= kBoulderPlanes[p][1] * bevel;
-                    vz -= kBoulderPlanes[p][2] * bevel;
-                }
-            }
-
-            if (y < -0.45f)
-            {
-                const float baseFlatten = (-0.45f - y) * (1.0f / 0.55f);
-                vy = vy * (1.0f - baseFlatten * 0.45f) - 0.05f * baseFlatten;
-            }
-        }
-        else if (rockType == MAP_ROCK_SCREE)
-        {
-            float s3, c3, s5, c5, s7, c7, sx8, cx8;
-            Nature_FastSinCos(3.0f * angle + vPhase, &s3, &c3);
-            Nature_FastSinCos(5.0f * angle - vPhase * 0.7f, &s5, &c5);
-            Nature_FastSinCos(7.0f * angle, &s7, &c7);
-            Nature_FastSinCos(x * 8.0f + vPhase, &sx8, &cx8);
-            const float chipNoise = 0.38f * c3 + 0.28f * s5 - 0.22f * fabsf(c7);
-            vx = cosA * horizR * (1.0f + chipNoise) * 1.15f * vAsymX;
-            vy = y * 0.45f + 0.12f * sx8;
-            vz = sinA * horizR * (1.0f + chipNoise) * 0.82f * vAsymZ;
-
-            for (int p = 0; p < 5; p++)
-            {
-                const float dist = vx * kBoulderPlanes[p][0] + vy * kBoulderPlanes[p][1] + vz * kBoulderPlanes[p][2] - kBoulderPlanes[p][3] * 0.78f;
-                if (dist > 0.0f)
-                {
-                    vx -= kBoulderPlanes[p][0] * dist * 0.94f;
-                    vy -= kBoulderPlanes[p][1] * dist * 0.94f;
-                    vz -= kBoulderPlanes[p][2] * dist * 0.94f;
-                }
-            }
-        }
-        else
-        {
-            float sWarp, cWarp;
-            Nature_FastSinCos(y * 2.4f + vPhase, &sWarp, &cWarp);
-            const float warpAngle = angle + 0.22f * sWarp + vPhase;
-            float s1, c1, s2, c2;
-            Nature_FastSinCos(2.0f * warpAngle + 0.35f, &s1, &c1);
-            Nature_FastSinCos(3.0f * warpAngle - 0.65f, &s2, &c2);
-            const float lobe = 0.14f * c1 + 0.09f * s2;
-
-            const float invSph = 1.0f / sqrtf(x * x + y * y + z * z + 1e-6f);
-            const float sxN = fabsf(x * invSph), syN = fabsf(y * invSph), szN = fabsf(z * invSph);
-            const float superMix = 0.22f * (powf(sxN, 2.4f) + powf(syN, 2.4f) + powf(szN, 2.4f));
-            const float rCore = 1.0f + lobe * horizR + superMix * 0.35f;
-
-            vx = cosA * horizR * rCore * 1.18f * vAsymX;
-            vy = y * 0.86f * (1.0f + 0.08f * c1 * horizR);
-            vz = sinA * horizR * rCore * 0.92f * vAsymZ;
-
-            if (variantSeed == 2)
-            {
-                const float dyNeck = y + 0.28f;
-                const float neckBand = expf(-(dyNeck * dyNeck) * 7.5f);
-                const float pinch = 1.0f - 0.22f * neckBand;
-                vx *= pinch;
-                vz *= pinch;
-            }
-            else if (variantSeed == 3)
-            {
-                float sJointY, cJointY;
-                Nature_FastSinCos(vy * 2.6f, &sJointY, &cJointY);
-                const float jointDist = fabsf(vx * 0.86f + vz * 0.50f - 0.05f * sJointY);
-                if (jointDist < 0.20f && vy > -0.25f)
-                {
-                    const float groove = (1.0f - jointDist * 5.0f) * (vy + 0.25f) * 0.32f;
-                    vy -= groove;
-                }
-            }
-
-            static const float kGraniteJoints[5][4] = {
-                {0.24f, 0.92f, 0.30f, 0.70f},
-                {-0.62f, 0.42f, -0.66f, 0.72f},
-                {0.78f, 0.22f, -0.58f, 0.76f},
-                {-0.45f, -0.18f, 0.87f, 0.75f},
-                {0.14f, 0.55f, -0.82f, 0.74f},
-            };
-            for (int p = 0; p < 5; p++)
-            {
-                const float nx = kGraniteJoints[p][0], ny = kGraniteJoints[p][1], nz = kGraniteJoints[p][2];
-                const float dist = vx * nx + vy * ny + vz * nz - kGraniteJoints[p][3];
-                if (dist > -0.06f)
-                {
-                    const float u = dist + 0.06f;
-                    const float softDist = 0.5f * (u + sqrtf(u * u + (p < 2 ? 0.018f : 0.008f)));
-                    const float strength = (p < 2) ? 0.56f : 0.44f;
-                    vx -= nx * softDist * strength;
-                    vy -= ny * softDist * strength;
-                    vz -= nz * softDist * strength;
-                }
-            }
-
-            float sShell, cShell;
-            Nature_FastSinCos(vx * 2.4f + vz * 2.1f + vPhase, &sShell, &cShell);
-            const float shellCoord = (vy + 0.85f) * 3.4f + 0.35f * sShell;
-            const float shellFrac = shellCoord - floorf(shellCoord);
-            const float exfoliationStep = 0.028f * (Rock_Smoothstep(0.10f, 0.32f, shellFrac) - 0.5f);
-            const float invRLen = 1.0f / sqrtf(vx * vx + vz * vz + 1e-6f);
-            vx += vx * invRLen * exfoliationStep;
-            vz += vz * invRLen * exfoliationStep;
-
-            if (vy < 0.25f && vy > -0.45f)
-            {
-                float sTx, cTx, sTz, cTz, sTy, cTy;
-                Nature_FastSinCos(vx * 4.2f + vPhase, &sTx, &cTx);
-                Nature_FastSinCos(vz * 4.0f - vPhase, &sTz, &cTz);
-                Nature_FastSinCos(vy * 4.8f, &sTy, &cTy);
-                const float tafoniWave = sTx * cTz * sTy;
-                if (tafoniWave > 0.36f)
-                {
-                    const float scoop = (tafoniWave - 0.36f) * 0.24f;
-                    vx *= (1.0f - scoop);
-                    vz *= (1.0f - scoop);
-                }
-            }
-
-            if (vy < -0.22f)
-            {
-                const float tuck = (-0.22f - vy) * 0.12f;
-                vx *= (1.0f - tuck);
-                vz *= (1.0f - tuck);
-            }
-        }
-
-        mVerts[i * 3 + 0] = vx;
-        mVerts[i * 3 + 1] = vy;
-        mVerts[i * 3 + 2] = vz;
-    }
 
     if (needsUV && mesh.texcoords)
     {
@@ -594,13 +362,13 @@ static Mesh Nature_BuildProceduralRockMeshVariantLod(int rockType, int variantSe
     // Recompute normals from deformed triangle geometry
     float *restrict mNorms = mesh.normals;
     memset(mNorms, 0, (size_t)vCount * 3u * sizeof(float));
-    const bool flatFaceted = (rockType == MAP_ROCK_OBSIDIAN || rockType == MAP_ROCK_SLATE);
+    const bool flatFaceted = (rockType == MAP_ROCK_OBSIDIAN);
 
     float cosCreaseThreshold = 0.819f; // ~35 deg
-    if (rockType == MAP_ROCK_BASALT || rockType == MAP_ROCK_SANDSTONE)
+    if (rockType == MAP_ROCK_BASALT || rockType == MAP_ROCK_SANDSTONE || rockType == MAP_ROCK_SLATE)
         cosCreaseThreshold = 0.906f; // ~25 deg
-    else if (rockType == MAP_ROCK_GRANITE)
-        cosCreaseThreshold = 0.743f; // ~42 deg
+    else if (rockType == MAP_ROCK_GRANITE || rockType == MAP_ROCK_BOULDER)
+        cosCreaseThreshold = 0.87f;
     else if (rockType == MAP_ROCK_RIVER_STONE)
         cosCreaseThreshold = 0.500f; // ~60 deg
     else if (rockType == MAP_ROCK_CRAG || rockType == MAP_ROCK_LIMESTONE)
@@ -1076,6 +844,21 @@ static void Rock_EnsureArchetypeLoaded(MapRockSystem *sys, MapRockArchetype arch
     }
 }
 
+typedef struct MapRockPose {
+    Vector3 axis;
+    float degrees;
+    float radiusXZ, minY, maxY;
+} MapRockPose;
+
+static void Rock_DrawItem(const MapRockSystem *sys, int id, const MapRockSet *set, Color tint)
+{
+    const MapRockItem *p = &sys->items[id];
+    const MapRockPose *pose = sys->poses ? &sys->poses[id] : NULL;
+    const Vector3 scale = {p->radiusScale, p->heightScale, p->radiusScale};
+    DrawModelEx(set->model, p->position, pose ? pose->axis : (Vector3){0,1,0},
+                pose ? pose->degrees : p->rotationDeg, scale, tint);
+}
+
 MapRockSystem MapProp_CreateRockSystem(const char *diffusePath, const char *normalPath, const char *roughnessPath, int capacity)
 {
     MapRockSystem sys = {0};
@@ -1091,6 +874,7 @@ MapRockSystem MapProp_CreateRockSystem(const char *diffusePath, const char *norm
     {
         sys.items = (MapRockItem *)RL_MALLOC((size_t)capacity * sizeof(MapRockItem));
         sys.capacity = sys.items ? capacity : 0;
+        if (sys.items) sys.poses = RL_MALLOC((size_t)capacity * sizeof(*sys.poses));
     }
     sys.count = 0;
     sys.ready = true;
@@ -1104,6 +888,8 @@ bool MapProp_AddRockItem(MapRockSystem *sys, Vector3 pos, float rScale, float hS
     if ((int)archetype < 0 || archetype >= MAP_ROCK_ARCHETYPE_COUNT)
         archetype = MAP_ROCK_BOULDER;
     Rock_EnsureArchetypeLoaded(sys, archetype);
+    if (sys->poses)
+        sys->poses[sys->count] = (MapRockPose){.axis = {0,1,0}, .degrees = rotDeg};
     sys->items[sys->count++] = (MapRockItem){
         .position = pos,
         .radiusScale = rScale,
@@ -1288,11 +1074,18 @@ void MapProp_DrawRockSystem(const MapRockSystem *sys, bool drawShadows)
         if (p->archetype == MAP_ROCK_SCREE && camDistSq > 3025.0f)
             continue;
 
-        const float halfHeight = 0.5f * (set->localMaxY - set->localMinY) * absSY;
-        const float radiusXZ = set->localRadiusXZ * absSX;
+        float halfHeight = 0.5f * (set->localMaxY - set->localMinY) * absSY;
+        float radiusXZ = set->localRadiusXZ * absSX;
+        float offsetY = 0.5f * (set->localMaxY + set->localMinY) * p->heightScale;
+        if (sys->poses && sys->poses[i].radiusXZ > 0.0f) {
+            // Use the fitted bounds, including the downhill tilt.
+            const MapRockPose *pose = &sys->poses[i];
+            offsetY = (pose->minY + pose->maxY)*0.5f;
+            halfHeight = (pose->maxY - pose->minY)*0.5f;
+            radiusXZ = pose->radiusXZ;
+        }
         const float radius = sqrtf(radiusXZ * radiusXZ + halfHeight * halfHeight);
-        const float centerY = pos.y + 0.5f * (set->localMaxY + set->localMinY) * p->heightScale;
-        const Vector3 center = {pos.x, centerY, pos.z};
+        Vector3 center = {pos.x, pos.y + offsetY, pos.z};
 
         const bool canCastFakeShadow = drawShadows &&
                                        p->archetype != MAP_ROCK_CRAG &&
@@ -1377,7 +1170,6 @@ void MapProp_DrawRockSystem(const MapRockSystem *sys, bool drawShadows)
     PropLit_UpdateLighting();
 
     bool materialPrepared[MAP_ROCK_ARCHETYPE_COUNT][MAP_ROCK_VARIANTS_PER_ARCHETYPE][2] = {{{false}}};
-    const Vector3 rotAxis = {0.0f, 1.0f, 0.0f};
     for (int k = 0; k < visCount; k++)
     {
         const RockDrawEntry *e = &visEntries[k];
@@ -1397,8 +1189,7 @@ void MapProp_DrawRockSystem(const MapRockSystem *sys, bool drawShadows)
             MapShadow_AttachMaterial(&set->model.materials[0]);
             *prepared = true;
         }
-        const Vector3 scale = {p->radiusScale, p->heightScale, p->radiusScale};
-        DrawModelEx(set->model, p->position, rotAxis, p->rotationDeg, scale, e->tint);
+        Rock_DrawItem(sys, e->itemIndex, set, e->tint);
     }
 }
 
@@ -1444,7 +1235,6 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
         }
     }
 
-    const Vector3 rotAxis = {0.0f, 1.0f, 0.0f};
     const MapRockItem *restrict items = sys->items;
     const int totalItems = sys->count;
     for (int i = 0; i < totalItems; i++)
@@ -1456,7 +1246,7 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
             continue;
         const float dx = p->position.x - focus.x;
         const float dz = p->position.z - focus.z;
-        const float pad = fabsf(p->radiusScale) * 2.0f;
+        const float pad = fmaxf(fabsf(p->radiusScale) * 2.0f, sys->poses ? sys->poses[i].radiusXZ : 0.0f);
         const float limit = cullBase + pad;
         if (fabsf(dx) > limit || fabsf(dz) > limit || (dx * dx + dz * dz > limit * limit))
             continue;
@@ -1471,8 +1261,7 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
         if (!set->ready || set->model.materialCount < 1)
             continue;
 
-        const Vector3 scale = {p->radiusScale, p->heightScale, p->radiusScale};
-        DrawModelEx(set->model, p->position, rotAxis, p->rotationDeg, scale, WHITE);
+        Rock_DrawItem(sys, i, set, WHITE);
     }
 
     rlDrawRenderBatchActive();
@@ -1499,64 +1288,201 @@ void MapProp_DrawRockSystemShadowCasters(MapRockSystem *sys, Shader depthShader)
 
 static void RockSupp_Reset(void);
 
+// Geometry and terrain queries run at map creation. Keep the authored XZ
+// anchor, so shoreline, vegetation exclusion and trail clearances still agree.
+typedef struct {
+    const MapGroundSurface *ground;
+    Vector3 center;
+} RockGround;
+
+static float Rock_GroundHeight(float x, float z, void *ctx)
+{
+    const RockGround *g = ctx;
+    Vector3 p;
+    return MapProp_SampleGroundSurface(g->ground, g->center, x, z, &p, NULL) ? p.y : NAN;
+}
+
+static const MapRockSet *Rock_ItemSet(const MapRockSystem *sys, int id)
+{
+    const MapRockItem *p = &sys->items[id];
+    return Rock_ResolveArchetypeSet(sys, p->archetype, Rock_HashVariant(id, p->position.x, p->position.z));
+}
+
+// Estimate the tangent from opposite samples. A missing edge or an abrupt
+// drop beyond the playable rim must not tip a rock into the void.
+static void Rock_FitTilt(MapRockPose *pose, const MapRockItem *p, float y,
+                         float (*height)(float, float, void *), void *ctx)
+{
+    static const Vector2 axes[] = {{1,0},{0,1},{0.707107f,0.707107f},{-0.707107f,0.707107f}};
+    float r = fmaxf(0.06f, p->radiusScale * 0.69f);
+    float gx = 0, gz = 0;
+    for (int j = 0; j < 4; j++) {
+        float dx = r * axes[j].x, dz = r * axes[j].y;
+        float a = height(p->position.x + dx, p->position.z + dz, ctx);
+        float b = height(p->position.x - dx, p->position.z - dz, ctx);
+        if (!isfinite(a) || !isfinite(b) || fabsf(a-y) > 1.8f*r || fabsf(b-y) > 1.8f*r) continue;
+        float slope = (a-b) / (2*r);
+        gx += axes[j].x * slope * 0.5f;
+        gz += axes[j].y * slope * 0.5f;
+    }
+    float slope = sqrtf(gx*gx + gz*gz);
+    if (slope < 0.025f) return;
+    // Low stones settle almost flush. Tall columns keep their vertical strike.
+    float flat = 1.0f - Rock_Smoothstep(0.32f, 1.20f, p->heightScale / p->radiusScale);
+    float follow = Rock_Mix(0.18f, 0.94f, flat);
+    if (p->archetype == MAP_ROCK_SLATE || p->archetype == MAP_ROCK_RIVER_STONE ||
+        p->archetype == MAP_ROCK_SCREE) follow = fmaxf(follow, 0.87f);
+    float tilt = fminf(atanf(slope), 0.82f) * follow;
+    Quaternion qTilt = QuaternionFromAxisAngle((Vector3){-gz/slope,0,gx/slope}, tilt);
+    Quaternion qYaw = QuaternionFromAxisAngle((Vector3){0,1,0}, p->rotationDeg * DEG2RAD);
+    QuaternionToAxisAngle(QuaternionMultiply(qTilt, qYaw), &pose->axis, &pose->degrees);
+    pose->degrees *= RAD2DEG;
+}
+
+static Vector3 Rock_Offset(const MapRockItem *p, Matrix rotation, const float *v)
+{
+    return Vector3Transform((Vector3){v[0]*p->radiusScale, v[1]*p->heightScale,
+                                      v[2]*p->radiusScale}, rotation);
+}
+
+static void Rock_Seat(MapRockSystem *sys, int id, float (*height)(float, float, void *), void *ctx)
+{
+    MapRockItem *p = &sys->items[id];
+    const MapRockSet *set = Rock_ItemSet(sys, id);
+    if (!height || !set->ready || !set->model.meshCount) return;
+    float y = height(p->position.x, p->position.z, ctx);
+    if (!isfinite(y)) return;
+
+    MapRockPose upright = {.axis = {0,1,0}, .degrees = p->rotationDeg};
+    MapRockPose *pose = sys->poses ? &sys->poses[id] : &upright;
+    if (sys->poses) Rock_FitTilt(pose, p, y, height, ctx);
+    Matrix rotation = MatrixRotate(pose->axis, pose->degrees * DEG2RAD);
+    const Mesh *mesh = &set->model.meshes[0];
+    if (!mesh->vertices || mesh->vertexCount <= 0) return;
+
+    // Choose a lower shoulder in each octant of the actual scaled variant.
+    // The band around mid-depth spans wide slabs as well as narrow pillars.
+    Vector3 support[8] = {0};
+    float scores[8] = {0};
+    float minY = FLT_MAX, maxY = -FLT_MAX, radiusSq = 0.0f;
+    for (int v = 0; v < mesh->vertexCount; v++) {
+        const float *src = &mesh->vertices[3*v];
+        Vector3 o = Rock_Offset(p, rotation, src);
+        minY = fminf(minY, o.y);
+        maxY = fmaxf(maxY, o.y);
+        radiusSq = fmaxf(radiusSq, o.x*o.x + o.z*o.z);
+        if (src[1] >= 0.0f) continue;
+        float depth = src[1] / set->localMinY;
+        float r2 = src[0]*src[0] + src[2]*src[2];
+        float score = r2 / (1.0f + 22.0f*(depth-0.62f)*(depth-0.62f));
+        int j = (src[0] < 0.0f ? 4 : 0) + (src[2] < 0.0f ? 2 : 0) +
+                (fabsf(src[0]) < fabsf(src[2]) ? 1 : 0);
+        if (score > scores[j]) { scores[j] = score; support[j] = o; }
+    }
+    pose->radiusXZ = sqrtf(radiusSq);
+    pose->minY = minY;
+    pose->maxY = maxY;
+
+    // Heights at which the shoulders touch soil. Use the lower quartile to
+    // bury most of them without chasing an isolated gully or cliff sample.
+    float contacts[8];
+    int count = 0;
+    for (int j = 0; j < 8; j++) {
+        if (scores[j] <= 0.0f) continue;
+        Vector3 o = support[j];
+        float h = height(p->position.x + o.x, p->position.z + o.z, ctx);
+        if (!isfinite(h) || fabsf(h-y) > 2.0f*p->radiusScale) continue;
+        float contact = h - o.y;
+        int k = count++;
+        while (k > 0 && contacts[k-1] > contact) { contacts[k] = contacts[k-1]; k--; }
+        contacts[k] = contact;
+    }
+    float half = 0.5f * (set->localMaxY - set->localMinY) * p->heightScale;
+    float burial = (p->archetype == MAP_ROCK_RIVER_STONE || p->archetype == MAP_ROCK_SCREE) ? 0.30f : 0.16f;
+    float centerY = y - burial * half;
+    if (count >= 4) {
+        float fitted = contacts[(count-1)/4] - (0.54f + burial) * half;
+        centerY = Rock_Mix(centerY, fitted, 0.68f);
+    }
+    p->position.y = fmaxf(y - 0.55f*half, fminf(y + 0.04f*half, centerY));
+}
+
+bool MapProp_AddGroundedRock(MapRockSystem *sys, Vector3 pos, float radius, float height,
+                             float rotationDeg, MapRockArchetype type,
+                             float (*sampleGroundY)(float, float, void *), void *ctx)
+{
+    if (!sampleGroundY || !(radius > 0.0f) || !(height > 0.0f) ||
+        !isfinite(radius) || !isfinite(height) || !isfinite(rotationDeg) ||
+        !isfinite(pos.x) || !isfinite(pos.y) || !isfinite(pos.z) ||
+        !MapProp_AddRockItem(sys, pos, radius, height, rotationDeg, type)) return false;
+    Rock_Seat(sys, sys->count-1, sampleGroundY, ctx);
+    return true;
+}
+
+int MapProp_AddGroundedRockCluster(MapRockSystem *sys, MapRockItem anchor, int count,
+                                   float clusterRadius, unsigned int seed,
+                                   float (*sampleGroundY)(float, float, void *),
+                                   bool (*allowSite)(float, float, float, void *), void *ctx)
+{
+    if (!sys || !sys->ready || sys->count >= sys->capacity || count <= 0 ||
+        !sampleGroundY || !isfinite(clusterRadius) || clusterRadius <= 0.0f) return 0;
+    int first = sys->count;
+    Vector3 center = anchor.position;
+    float r = anchor.radiusScale;
+    if (!isfinite(center.x) || !isfinite(center.z) || !isfinite(r) || r <= 0 ||
+        (allowSite && !allowSite(center.x, center.z, r, ctx))) return 0;
+    center.y = sampleGroundY(center.x, center.z, ctx);
+    if (!MapProp_AddGroundedRock(sys, center, r, anchor.heightScale, anchor.rotationDeg,
+                                 anchor.archetype, sampleGroundY, ctx)) return 0;
+
+    // Grow short irregular spurs. Prefer a slight downhill step and contact
+    // with a neighbour, rejecting crowded spots and abrupt changes in level.
+    if (count > sys->capacity - first) count = sys->capacity - first;
+    for (int j = 1; j < count; ++j) {
+        unsigned int key = seed + (unsigned int)j * 31u;
+        float scale = (0.80f + 0.32f*Nature_Hash01(key)) / (1.25f + 0.55f*j);
+        float radius = r * scale;
+        float best = FLT_MAX;
+        Vector3 site = {0};
+        for (int k = 0; k < 8; ++k) {
+            unsigned int s = key + (unsigned int)k*3u;
+            int parent = first + (int)(Nature_HashU32(s+1) % (unsigned int)(sys->count-first));
+            const MapRockItem *p = &sys->items[parent];
+            float angle = 6.2831853f * Nature_Hash01(s+2);
+            float d = (radius + p->radiusScale) * (0.83f + 0.31f*Nature_Hash01(s+3));
+            float x = p->position.x + d*cosf(angle), z = p->position.z + d*sinf(angle);
+            float dx = x-center.x, dz = z-center.z;
+            float dist = sqrtf(dx*dx + dz*dz);
+            if (dist > clusterRadius) continue;
+            float nearest = FLT_MAX;
+            for (int i = first; i < sys->count; ++i) {
+                const MapRockItem *q = &sys->items[i];
+                dx = x-q->position.x;
+                dz = z-q->position.z;
+                nearest = fminf(nearest, sqrtf(dx*dx + dz*dz)/(radius+q->radiusScale));
+            }
+            if (nearest < 0.74f) continue;
+            float y = sampleGroundY(x, z, ctx);
+            if (!isfinite(y) || fabsf(y-center.y) > dist) continue;
+            float grade = (y-center.y) / dist;
+            float cost = fabsf(nearest-0.95f) + 0.38f*fabsf(grade+0.24f);
+            if (cost >= best || (allowSite && !allowSite(x,z,radius,ctx))) continue;
+            site = (Vector3){x,y,z};
+            best = cost;
+        }
+        if (best == FLT_MAX) continue;
+        float yaw = anchor.rotationDeg + 82.0f*Nature_Hash01(key+25)-41.0f;
+        float height = anchor.heightScale * scale * (0.52f + 0.45f*Nature_Hash01(key+26));
+        if (!MapProp_AddGroundedRock(sys, site, radius, height, yaw,
+                                     anchor.archetype, sampleGroundY, ctx)) break;
+    }
+    return sys->count-first;
+}
+
 void MapProp_PopulateRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
                                Vector3 groundCenter, const MapRockItem *items, int itemCount)
 {
-    if (!sys || !items || itemCount <= 0)
-        return;
-    // The caller may have rescaled the same static source array since last map load.
-    RockSupp_Reset();
-    for (int i = 0; i < itemCount; i++)
-    {
-        const MapRockItem *item = &items[i];
-        Vector3 pos = item->position;
-        Vector3 normal = {0.0f, 1.0f, 0.0f};
-        if (ground && ground->ready)
-        {
-            if (!MapProp_SampleGroundSurface(ground, groundCenter, item->position.x, item->position.z, &pos, &normal))
-                pos = item->position;
-        }
-        float sinkOffset = item->heightScale * 0.20f;
-        switch (item->archetype)
-        {
-        case MAP_ROCK_BASALT:
-        case MAP_ROCK_CRAG:
-        case MAP_ROCK_LIMESTONE:
-            sinkOffset = item->heightScale * 0.10f;
-            break;
-        case MAP_ROCK_OBSIDIAN:
-            sinkOffset = item->heightScale * 0.12f;
-            break;
-        case MAP_ROCK_SLATE:
-            sinkOffset = item->heightScale * 0.15f;
-            break;
-        case MAP_ROCK_SANDSTONE:
-            sinkOffset = item->heightScale * 0.20f;
-            break;
-        case MAP_ROCK_GRANITE:
-        case MAP_ROCK_BOULDER:
-            sinkOffset = item->heightScale * 0.25f;
-            break;
-        case MAP_ROCK_RIVER_STONE:
-            sinkOffset = item->heightScale * 0.26f;
-            break;
-        case MAP_ROCK_SCREE:
-            sinkOffset = item->heightScale * 0.16f;
-            break;
-        default:
-            sinkOffset = item->heightScale * 0.20f;
-            break;
-        }
-        const float heightScale = item->heightScale;
-        const float radiusScale = item->radiusScale;
-        const float slopeCos = fmaxf(normal.y, 0.25f);
-        const float tanSlope = sqrtf(fmaxf(0.0f, 1.0f - slopeCos * slopeCos)) / slopeCos;
-        const float slopeSink = tanSlope * radiusScale * 0.55f;
-        sinkOffset = fminf(sinkOffset + slopeSink, fmaxf(sinkOffset, heightScale * 0.65f));
-        pos.y -= sinkOffset;
-
-        MapProp_AddRockItem(sys, pos, radiusScale, heightScale, item->rotationDeg, item->archetype);
-    }
+    MapProp_PopulateScaledRockItems(sys, ground, groundCenter, items, itemCount, (MapRockScaleConfig){0});
 }
 
 void MapProp_AddCragPlacements(MapRockSystem *sys, const MapGroundSurface *ground,
@@ -1575,7 +1501,9 @@ void MapProp_AddCragPlacements(MapRockSystem *sys, const MapGroundSurface *groun
         {
             const float rot = (float)((i * 67) % 360);
             const float scale = scaleBase + 0.35f * (float)(i % 3);
-            MapProp_AddRockItem(sys, pos, scale, scale * 0.85f, rot, MAP_ROCK_GRANITE);
+            RockGround surface = {ground, groundCenter};
+            MapProp_AddGroundedRock(sys, pos, scale, scale * 0.85f, rot, MAP_ROCK_GRANITE,
+                                    Rock_GroundHeight, &surface);
         }
     }
 }
@@ -1747,6 +1675,7 @@ static void EnsureRockCollisionHash(const MapRockSystem *sys)
     for (int i = 0; i < sys->count; i++)
     {
         const float mr = fmaxf(fabsf(sys->items[i].radiusScale), fabsf(sys->items[i].heightScale)) * 1.45f;
+        if (sys->poses) maxBroad = fmaxf(maxBroad, sys->poses[i].radiusXZ);
         if (mr > maxBroad)
             maxBroad = mr;
         const int cx = (int)Rock_FastFloorI32(sys->items[i].position.x * invCell);
@@ -1790,6 +1719,7 @@ void MapProp_UnloadRockSystem(MapRockSystem *sys)
         RL_FREE(sys->items);
         sys->items = NULL;
     }
+    RL_FREE(sys->poses);
     *sys = (MapRockSystem){0};
 }
 
@@ -1834,8 +1764,10 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                 if (!set || !set->ready || set->model.meshCount < 1)
                     continue;
 
-                const float maxScale = fmaxf(p->radiusScale, p->heightScale);
-                const float broadR = set->boundsRadius * maxScale + agentRadius + 0.5f;
+                const MapRockPose *pose = sys->poses ? &sys->poses[i] : NULL;
+                const float extent = pose && pose->radiusXZ > 0 ? pose->radiusXZ :
+                                     set->boundsRadius * fmaxf(p->radiusScale, p->heightScale);
+                const float broadR = extent + agentRadius + 0.5f;
                 float dx = pos->x - p->position.x;
                 if (fabsf(dx) > broadR)
                     continue;
@@ -1844,22 +1776,40 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                     continue;
                 if (dx * dx + dz * dz > broadR * broadR)
                     continue;
-                if (pos->y > p->position.y + set->localMaxY * p->heightScale + 1.0f)
+                float top = pose && pose->radiusXZ > 0 ? pose->maxY : set->localMaxY * p->heightScale;
+                if (pos->y > p->position.y + top + 1.0f)
                     continue;
 
                 const Mesh *m = &set->model.meshes[0];
                 if (!m->vertices || m->triangleCount <= 0)
                     continue;
 
-                float sinT, cosT;
-                Nature_FastSinCos(p->rotationDeg * (PI / 180.0f), &sinT, &cosT);
-                const float invR = 1.0f / p->radiusScale;
+                // A tilted mesh no longer has a vertical local Y axis. Transform
+                // just the nearby candidates once for both triangle passes.
+                float sinT = 0, cosT = 1;
+                float radiusScale = p->radiusScale, heightScale = p->heightScale;
+                const float *verts = m->vertices;
+                if (pose && (pose->axis.x != 0 || pose->axis.z != 0)) {
+                    // Largest generated shell has 1280 triangles before indexing.
+                    static float rotated[1280 * 3 * 3];
+                    if (m->vertexCount > 1280 * 3) continue;
+                    Matrix rotation = MatrixRotate(pose->axis, pose->degrees * DEG2RAD);
+                    for (int v = 0; v < m->vertexCount; v++) {
+                        Vector3 o = Rock_Offset(p, rotation, &verts[3*v]);
+                        rotated[3*v] = o.x;
+                        rotated[3*v+1] = o.y;
+                        rotated[3*v+2] = o.z;
+                    }
+                    verts = rotated;
+                    radiusScale = heightScale = 1.0f;
+                } else {
+                    Nature_FastSinCos(p->rotationDeg * DEG2RAD, &sinT, &cosT);
+                }
+                const float invR = 1.0f / radiusScale;
                 const float localAgentR = agentRadius * invR;
-
                 float lx = (dx * cosT - dz * sinT) * invR;
                 float lz = (dx * sinT + dz * cosT) * invR;
 
-                const float *restrict verts = m->vertices;
                 const unsigned short *restrict indices = m->indices;
                 const int triCount = m->triangleCount;
 
@@ -1911,7 +1861,7 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                     if (u >= -0.04f && v >= -0.04f && w >= -0.04f)
                     {
                         const float localY = w * v0y + u * v1y + v * v2y;
-                        const float surfY = p->position.y + localY * p->heightScale;
+                        const float surfY = p->position.y + localY * heightScale;
                         if (pos->y >= surfY - stepHeight && surfY > supportY)
                             supportY = surfY;
                     }
@@ -1930,8 +1880,8 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                     const float v0y = verts[i0 * 3 + 1];
                     const float v1y = verts[i1 * 3 + 1];
                     const float v2y = verts[i2 * 3 + 1];
-                    const float triMinY = p->position.y + fminf(v0y, fminf(v1y, v2y)) * p->heightScale;
-                    const float triMaxY = p->position.y + fmaxf(v0y, fmaxf(v1y, v2y)) * p->heightScale;
+                    const float triMinY = p->position.y + fminf(v0y, fminf(v1y, v2y)) * heightScale;
+                    const float triMaxY = p->position.y + fmaxf(v0y, fmaxf(v1y, v2y)) * heightScale;
                     if (triMaxY <= bodyMinY || triMinY >= bodyMaxY)
                         continue;
 
@@ -1950,8 +1900,8 @@ void MapProp_ResolveRockSystemCollision(const MapRockSystem *sys, Vector3 *pos,
                                                                      (Vector2){v0x, v0z},
                                                                      (Vector2){v1x, v1z},
                                                                      (Vector2){v2x, v2z});
-                    const float lPushX = (lx - cp.x) * p->radiusScale;
-                    const float lPushZ = (lz - cp.y) * p->radiusScale;
+                    const float lPushX = (lx - cp.x) * radiusScale;
+                    const float lPushZ = (lz - cp.y) * radiusScale;
                     const float distSq = lPushX * lPushX + lPushZ * lPushZ;
                     if (distSq >= agentRadiusSq)
                         continue;
@@ -2070,59 +2020,142 @@ bool MapProp_EvaluateRockShelter(float x, float z, const MapRockItem *items, int
     return true;
 }
 
+// Intersect a vertical line with a placed mesh. Only grouped formations need
+// this exact support query, once at load time. Heights are relative to origin.
+static bool Rock_Section(const MapRockSystem *sys, int id, float x, float z, float *lo, float *hi)
+{
+    const MapRockSet *set = Rock_ItemSet(sys, id);
+    if (!set->ready || set->model.meshCount < 1) return false;
+    const Mesh *m = &set->model.meshes[0];
+    if (!m->vertices) return false;
+    const MapRockItem *p = &sys->items[id];
+    const MapRockPose *pose = sys->poses ? &sys->poses[id] : NULL;
+    Matrix rotation = pose ? MatrixRotate(pose->axis, pose->degrees * DEG2RAD)
+                           : MatrixRotateY(p->rotationDeg * DEG2RAD);
+    *lo = FLT_MAX;
+    *hi = -FLT_MAX;
+    x -= p->position.x;
+    z -= p->position.z;
+    for (int i = 0; i < m->triangleCount * 3; i += 3) {
+        Vector3 v[3];
+        for (int j = 0; j < 3; j++) {
+            int k = m->indices ? m->indices[i+j] : i+j;
+            v[j] = Rock_Offset(p, rotation, &m->vertices[3*k]);
+        }
+        Vector3 a = Vector3Subtract(v[1], v[0]), b = Vector3Subtract(v[2], v[0]);
+        float det = a.x*b.z - a.z*b.x;
+        if (fabsf(det) < 1e-8f) continue;
+        float u = ((x-v[0].x)*b.z - (z-v[0].z)*b.x) / det;
+        float w = ((z-v[0].z)*a.x - (x-v[0].x)*a.z) / det;
+        if (u < -1e-5f || w < -1e-5f || u+w > 1.00001f) continue;
+        float h = v[0].y + a.y*u + b.y*w;
+        *lo = fminf(*lo, h);
+        *hi = fmaxf(*hi, h);
+    }
+    return *hi > *lo;
+}
+
+// The two stones immediately before the paired lintels are their piers.
+// Preserve the opening even when horizontal and vertical map scales differ.
+static void Rock_FitArch(MapRockSystem *sys, int first, RockGround *surface, float rise)
+{
+    MapRockItem *pier = &sys->items[first], *beam = pier + 2;
+    Vector3 a = pier[0].position, b = pier[1].position;
+    float dx = b.x-a.x, dz = b.z-a.z, span = hypotf(dx,dz);
+    float ground[2] = {Rock_GroundHeight(a.x,a.z,surface), Rock_GroundHeight(b.x,b.z,surface)};
+    if (!isfinite(ground[0]) || !isfinite(ground[1]) || span < 0.1f) return;
+    float floorY = fmaxf(ground[0], ground[1]);
+    for (int k = 1; k < 4; ++k)
+        floorY = fmaxf(floorY, Rock_GroundHeight(a.x+dx*k*0.25f, a.z+dz*k*0.25f, surface));
+    float underside = floorY + fmaxf(2.05f, 0.68f * rise);
+    for (int j = 0; j < 2; ++j) {
+        int id = first + j, top = id + 2;
+        const MapRockSet *cap = Rock_ItemSet(sys, top);
+        if (!cap->ready) continue;
+        float angle = atan2f(-dz, dx)*RAD2DEG + 180.0f*j;
+        beam[j].rotationDeg = angle;
+        if (sys->poses) sys->poses[top].degrees = angle;
+        beam[j].radiusScale = fmaxf(beam[j].radiusScale, span * 0.35f);
+        // A lintel should read as a slab even for a columnar basalt mesh.
+        float capDepth = cap->localMaxY - cap->localMinY;
+        beam[j].heightScale = fminf(beam[j].heightScale, 0.60f*beam[j].radiusScale / capDepth);
+        beam[j].position.y = underside - cap->localMinY * beam[j].heightScale;
+        // Both surfaces are evaluated at the same point inside the support.
+        float x = Rock_Mix(pier[j].position.x, beam[j].position.x, 0.20f);
+        float z = Rock_Mix(pier[j].position.z, beam[j].position.z, 0.20f);
+        float bottom, peak, soffit, roof;
+        if (!Rock_Section(sys, id, x, z, &bottom, &peak) || peak <= 0.0f ||
+            !Rock_Section(sys, top, x, z, &soffit, &roof)) continue;
+        float overlap = fminf(0.20f * (roof-soffit), 0.35f * beam[j].heightScale);
+        pier[j].position.y = ground[j] - 0.12f * pier[j].heightScale;
+        pier[j].heightScale *= (beam[j].position.y + soffit + overlap - pier[j].position.y) / peak;
+    }
+}
+
+static bool Rock_IsTorChild(const MapRockItem *base, const MapRockItem *item)
+{
+    if (base->archetype != MAP_ROCK_GRANITE || item->radiusScale >= base->radiusScale ||
+        item->archetype == MAP_ROCK_SCREE) return false;
+    float lift = item->position.y - base->position.y;
+    return lift > base->heightScale * 0.25f && lift < base->heightScale * 0.60f &&
+           hypotf(item->position.x-base->position.x, item->position.z-base->position.z)
+               <= base->radiusScale * 0.52f;
+}
+
 void MapProp_PopulateScaledRockItems(MapRockSystem *sys, const MapGroundSurface *ground,
                                      Vector3 groundCenter, const MapRockItem *sourceItems, int count,
                                      MapRockScaleConfig cfg)
 {
     if (!sys || !sourceItems || count <= 0) return;
     RockSupp_Reset();
-    const float scaleXZ = (cfg.scaleXZ > 0.0f) ? cfg.scaleXZ : 1.0f;
-    const float scaleY = (cfg.scaleY > 0.0f) ? cfg.scaleY : 1.0f;
-    const float rFactor = (cfg.radiusScaleFactor > 0.0f) ? cfg.radiusScaleFactor : 0.35f;
-    const float hFactor = (cfg.heightScaleFactor > 0.0f) ? cfg.heightScaleFactor : 0.25f;
-
-    if (cfg.seatingMode == MAP_ROCK_SEATING_SLOPE_AWARE) {
-        MapRockItem *tmp = (MapRockItem *)MemAlloc((unsigned int)count * sizeof(*tmp));
-        if (tmp) {
-            for (int i = 0; i < count; ++i) {
-                tmp[i] = sourceItems[i];
-                tmp[i].position.x *= scaleXZ;
-                tmp[i].position.z *= scaleXZ;
-                tmp[i].radiusScale *= (1.0f + rFactor * (scaleXZ - 1.0f));
-                tmp[i].heightScale *= (1.0f + hFactor * (scaleY - 1.0f));
-            }
-            MapProp_PopulateRockItems(sys, ground, groundCenter, tmp, count);
-            MemFree(tmp);
-            return;
-        }
-    }
-
-    float lastAnchorBaseY = 0.0f;
-    float lastAnchorHScale = 1.0f;
+    const float sx = cfg.scaleXZ > 0.0f ? cfg.scaleXZ : 1.0f;
+    const float sy = cfg.scaleY > 0.0f ? cfg.scaleY : 1.0f;
+    const float sr = 1.0f + (cfg.radiusScaleFactor > 0.0f ? cfg.radiusScaleFactor : 0.35f) * (sx-1.0f);
+    const float sh = 1.0f + (cfg.heightScaleFactor > 0.0f ? cfg.heightScaleFactor : 0.25f) * (sy-1.0f);
+    const int first = sys->count;
+    const bool arch = cfg.seatingMode == MAP_ROCK_SEATING_ARCH_LINTELS &&
+                      cfg.archStartIndex >= 2 && cfg.archEndIndex == cfg.archStartIndex+1 &&
+                      cfg.archEndIndex < count && cfg.archEndIndex < sys->capacity-first;
+    RockGround surface = {ground, groundCenter};
+    int anchor = -1;
     for (int i = 0; i < count; ++i) {
         const MapRockItem *item = &sourceItems[i];
-        Vector3 pos = {item->position.x * scaleXZ, item->position.y * scaleY, item->position.z * scaleXZ};
-        const float rScale = item->radiusScale * (1.0f + rFactor * (scaleXZ - 1.0f));
-        const float hScale = item->heightScale * (1.0f + hFactor * (scaleY - 1.0f));
-        Vector3 gPos = pos, gNorm = {0.0f, 1.0f, 0.0f};
-        if (ground && ground->ready &&
-            MapProp_SampleGroundSurface(ground, groundCenter, pos.x, pos.z, &gPos, &gNorm)) {
-            if (cfg.seatingMode == MAP_ROCK_SEATING_STACKED_TORS && i > 0 &&
-                item->position.y > sourceItems[i - 1].position.y + 0.25f &&
-                hypotf(item->position.x - sourceItems[i - 1].position.x,
-                       item->position.z - sourceItems[i - 1].position.z) < 4.5f) {
-                pos.y = lastAnchorBaseY + lastAnchorHScale * 0.42f - hScale * 0.14f;
-            } else if (cfg.seatingMode == MAP_ROCK_SEATING_ARCH_LINTELS &&
-                       i >= cfg.archStartIndex && i <= cfg.archEndIndex &&
-                       item->position.y > gPos.y + 1.5f) {
-                pos.y = gPos.y + (item->position.y - gPos.y) * scaleY;
-            } else {
-                const float sink = (item->archetype == MAP_ROCK_SCREE) ? hScale * 0.18f : hScale * 0.22f;
-                pos.y = gPos.y - sink;
-                lastAnchorBaseY = pos.y;
-                lastAnchorHScale = hScale;
+        Vector3 pos = {item->position.x*sx, item->position.y*sy, item->position.z*sx};
+        bool grouped = arch && i >= cfg.archStartIndex-2 && i <= cfg.archEndIndex;
+        bool child = cfg.seatingMode == MAP_ROCK_SEATING_STACKED_TORS && anchor >= 0 &&
+                     Rock_IsTorChild(&sourceItems[anchor], item);
+        if (child) {
+            // Scale within a formation by rock size, not by world distance.
+            const Vector3 origin = sourceItems[anchor].position;
+            pos.x = origin.x*sx + (item->position.x-origin.x)*sr;
+            pos.z = origin.z*sx + (item->position.z-origin.z)*sr;
+        }
+        if (!MapProp_AddRockItem(sys, pos, item->radiusScale*sr, item->heightScale*sh,
+                                 item->rotationDeg, item->archetype)) break;
+        int id = first+i;
+        if (grouped) {
+            if (i == cfg.archEndIndex) {
+                int start = cfg.archStartIndex-2;
+                float rise = sourceItems[start+2].position.y - sourceItems[start].position.y;
+                Rock_FitArch(sys, first+start, &surface, rise*sy);
+            }
+            continue;
+        }
+        if (child) {
+            float bottom, peak, foot, crown;
+            if (Rock_Section(sys, first+anchor, pos.x, pos.z, &bottom, &peak) &&
+                Rock_Section(sys, id, pos.x, pos.z, &foot, &crown)) {
+                // Side shoulders grow out of the same mass. A central crown
+                // rests higher, still interlocking with the underlying stone.
+                float lift = (item->position.y-sourceItems[anchor].position.y) /
+                             sourceItems[anchor].heightScale;
+                float cover = Rock_Mix(0.52f, 0.20f, Rock_Smoothstep(0.34f,0.48f,lift));
+                float overlap = fminf(cover*(crown-foot), 0.68f*(peak-bottom));
+                sys->items[id].position.y = sys->items[first+anchor].position.y + peak-foot-overlap;
+                continue;
             }
         }
-        MapProp_AddRockItem(sys, pos, rScale, hScale, item->rotationDeg, item->archetype);
+        anchor = i;
+        Rock_Seat(sys, id, Rock_GroundHeight, &surface);
     }
 }

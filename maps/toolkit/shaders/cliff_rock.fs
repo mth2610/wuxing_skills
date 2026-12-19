@@ -155,7 +155,7 @@ void main() {
         rockBase *= mix(0.84, 1.08, smoothstep(0.10, 0.64, column + (bed.wear - 0.5) * 0.24));
     }
     if (u_cliffMetallicMode > 0.5) {
-        float seamMask = RockOreSeam(bed, triAlbedo.r);
+        float seamMask = RockOreSeam(bed, triAlbedo.r, worldPosition);
         vec3 seamCol = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), smoothstep(0.56, 0.72, bed.mineral));
         rockBase = mix(rockBase * vec3(0.84, 0.87, 0.92), seamCol, seamMask * 0.78);
         roughness = mix(roughness, 0.20, seamMask * 0.80);

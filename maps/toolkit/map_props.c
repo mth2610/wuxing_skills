@@ -172,6 +172,11 @@ int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys,Vector3 center,f
         float rx=b.radius*r->radiusScale;
         float ry=(b.maxY*.5f-b.minY*.5f)*r->heightScale;
         MotionObstacle o={{r->position.x,r->position.y+(b.maxY*.5f+b.minY*.5f)*r->heightScale,r->position.z},{rx,ry,rx}};
+        if (sys->poses && sys->poses[i].radiusXZ > 0.0f) {
+            const MapRockPose *pose = &sys->poses[i];
+            o.center.y = r->position.y + (pose->maxY + pose->minY) * 0.5f;
+            o.radii = (Vector3){pose->radiusXZ, (pose->maxY - pose->minY) * 0.5f, pose->radiusXZ};
+        }
         if(!MotionObstacle_IsValid(&o)) continue;
         double x=fabs((double)center.x-o.center.x),y=fabs((double)center.y-o.center.y),z=fabs((double)center.z-o.center.z);
         double dx=fmax(0,x-o.radii.x),dy=fmax(0,y-o.radii.y),dz=fmax(0,z-o.radii.z);
