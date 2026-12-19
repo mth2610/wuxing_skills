@@ -56,6 +56,7 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .streamWave = GetShaderLocation(shader, "u_streamWave"),
         .streamRange = GetShaderLocation(shader, "u_streamRange"),
         .paddyRect = GetShaderLocation(shader, "u_paddyRect"),
+        .paddyGridNS = GetShaderLocation(shader, "u_paddyGridNS"),
         .paddyGrid = GetShaderLocation(shader, "u_paddyGrid"),
         .clayGradient = GetShaderLocation(shader, "u_clayGradient"),
         .clayColorA = GetShaderLocation(shader, "u_clayColorA"),
@@ -132,6 +133,8 @@ void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerr
         SetShaderValue(receiver.shader, receiver.paddyRect, &params->paddyRect, SHADER_UNIFORM_VEC4);
     if (receiver.paddyGrid >= 0)
         SetShaderValue(receiver.shader, receiver.paddyGrid, &params->paddyGrid, SHADER_UNIFORM_VEC4);
+    if (receiver.paddyGridNS >= 0)
+        SetShaderValue(receiver.shader, receiver.paddyGridNS, &params->paddyGridNS, SHADER_UNIFORM_VEC4);
     if (receiver.clayGradient >= 0)
         SetShaderValue(receiver.shader, receiver.clayGradient, &params->clayGradient, SHADER_UNIFORM_VEC4);
     if (receiver.clayColorA >= 0)
@@ -569,6 +572,28 @@ Model MapProp_CreateBankRiver(const MapBankRiverConfig *cfg)
     return LoadModelFromMesh(mesh);
 }
 
+static float MapSurface_PaddyHash01(unsigned int x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return (float)(x & 0xFFFFu) / 65535.0f;
+}
+
+// One seeded low breach per breachEvery metres along a ridge (Gaussian dip
+// centred mid-interval), or 1.0 when breaches are disabled.
+static float MapSurface_PaddyBreach(unsigned int seed, unsigned int ridge, float along, float breachEvery)
+{
+    if (!(breachEvery > 0.5f)) return 1.0f;
+    const float phase = MapSurface_PaddyHash01(seed + ridge * 911u) * breachEvery;
+    float ph = fmodf(along + phase, breachEvery);
+    if (ph < 0.0f) ph += breachEvery;
+    const float d = (ph - breachEvery * 0.5f) / 0.45f;
+    return 1.0f - 0.62f * expf(-d * d);
+}
+
 Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
 {
     if (!cfg || !cfg->groundHeight) return (Model){0};
@@ -599,6 +624,9 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
     const float invTex = 1.0f / (cfg->texMeters > 0.05f ? cfg->texMeters : 2.4f);
     unsigned short *index = mesh.indices;
 
+    const unsigned int dikeSeed = cfg->seed ? cfg->seed : 0x51ab3u;
+    const float crownJitter = Clamp(cfg->crownJitter, 0.0f, 0.5f);
+
     // 1. E-W main bunds
     for (int field = 0; field < ewCount; ++field) {
         float previous = 0.0f;
@@ -609,11 +637,16 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
             const float taper = cfg->roadClearance
                 ? MapSurface_Smooth(1.1f, 2.0f, cfg->roadClearance(x, z, cfg->ctx))
                 : 1.0f;
+            const float crownScale = 1.0f - crownJitter * MapSurface_PaddyHash01(dikeSeed + (unsigned int)field * 307u + (unsigned int)j * 17u);
+            const float breach = MapSurface_PaddyBreach(dikeSeed, (unsigned int)field, (float)j * cfg->ewStepX, cfg->breachEvery);
             for (int b = 0; b < BANDS; ++b) {
                 const int i = (field * cfg->ewSlices + j) * BANDS + b;
                 const float bz = z + width * (float)(b - 2);
                 const float baseY = cfg->groundHeight(x, bz, cfg->ctx);
-                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b], taper);
+                const float liftScale = (b == 2) ? crownScale * breach
+                                      : (b == 1 || b == 3) ? (0.5f + 0.5f * crownScale) * (1.0f - 0.30f * (1.0f - breach))
+                                                         : 1.0f;
+                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b] * liftScale, taper);
                 mesh.vertices[3 * i + 0] = x;
                 mesh.vertices[3 * i + 1] = targetY;
                 mesh.vertices[3 * i + 2] = bz;
@@ -621,7 +654,8 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
                 mesh.texcoords[2 * i + 1] = bz * invTex;
                 const float patch = MapFlora_MeadowPatch(x, bz);
                 const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
-                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                if (taper < 0.99f) crown = ColorLerp(crown, (Color){172, 152, 116, 255}, (1.0f - taper) * 0.55f); // worn clay at crossings
                 const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
                 memcpy(&mesh.colors[4 * i], &tint, sizeof(tint));
                 if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;
@@ -643,11 +677,16 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
             const float taper = cfg->roadClearance
                 ? MapSurface_Smooth(1.2f, 2.2f, cfg->roadClearance(x, z, cfg->ctx))
                 : 1.0f;
+            const float crownScale = 1.0f - crownJitter * MapSurface_PaddyHash01(dikeSeed + (unsigned int)col * 613u + (unsigned int)j * 23u);
+            const float breach = MapSurface_PaddyBreach(dikeSeed, (unsigned int)col + 64u, (float)j * cfg->nsStepZ, cfg->breachEvery);
             for (int b = 0; b < BANDS; ++b) {
                 const int i = ewVerts + (col * cfg->nsSlices + j) * BANDS + b;
                 const float bx = x + width * (float)(b - 2);
                 const float baseY = cfg->groundHeight(bx, z, cfg->ctx);
-                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b], taper);
+                const float liftScale = (b == 2) ? crownScale * breach
+                                      : (b == 1 || b == 3) ? (0.5f + 0.5f * crownScale) * (1.0f - 0.30f * (1.0f - breach))
+                                                         : 1.0f;
+                const float targetY = fmaxf(baseY, cfg->minFloorY) + Lerp(-0.045f, lift[b] * liftScale, taper);
                 mesh.vertices[3 * i + 0] = bx;
                 mesh.vertices[3 * i + 1] = targetY;
                 mesh.vertices[3 * i + 2] = z;
@@ -655,7 +694,8 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
                 mesh.texcoords[2 * i + 1] = z * invTex;
                 const float patch = MapFlora_MeadowPatch(bx, z);
                 const Color shoulder = ColorLerp((Color){58, 86, 42, 255}, (Color){82, 108, 52, 255}, patch);
-                const Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                Color crown = ColorLerp((Color){122, 108, 72, 255}, (Color){148, 130, 88, 255}, patch);
+                if (taper < 0.99f) crown = ColorLerp(crown, (Color){172, 152, 116, 255}, (1.0f - taper) * 0.55f); // worn clay at crossings
                 const Color tint = (b == 2) ? crown : (b == 1 || b == 3) ? ColorLerp(shoulder, crown, 0.35f) : shoulder;
                 memcpy(&mesh.colors[4 * i], &tint, sizeof(tint));
                 if (!j || !b || (taper <= 0.0f && previous <= 0.0f)) continue;

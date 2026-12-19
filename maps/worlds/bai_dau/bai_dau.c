@@ -219,12 +219,21 @@ static const MapLightingPhase kLightingPhases[7] = {
     },
 };
 
+// Single source for every rice-paddy layer (basin, dikes, shader parcels,
+// water patches, planting). Perimeter values are ridge centre lines:
+// E-W ridges at -54 + 22.2k, N-S ridges at 76.2 / 96.2 / 116.2.
+static const MapPaddyLayout kRiceLayout = {
+    .minX = 76.2f, .maxX = 116.2f, .minZ = -54.0f, .maxZ = 79.2f,
+    .fieldWidth = 20.0f, .fieldDepth = 22.2f,
+    .floorY = YARD_Y - 0.30f, .waterY = YARD_Y - 0.04f,
+    .rowSpacing = 0.73f, .colSpacing = 0.575f, .seed = 77001u,
+};
+
 static const MapSurfaceTerrainParams kBaiDauTerrainParams = {
     .minX = GRID_MIN_X, .maxX = GRID_MAX_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
     .streamWave = {-47.0f, 2.0f, 27.0f, 0.13f},
     .streamRange = {-71.0f, -58.0f, -17.0f, -12.0f},
-    .paddyRect = {75.0f, 117.4f, -55.0f, 80.0f},
-    .paddyGrid = {76.595f, 6.9046f, -54.0f, 22.2f},
+    // paddyRect/paddyGrid/paddyGridNS are filled from kRiceLayout at draw time.
     .clayGradient = {34.0f, 88.0f, 0.0f, 0.0f},
     .clayColorA = {0.63f, 0.52f, 0.385f},
     .clayColorB = {0.59f, 0.40f, 0.30f},
@@ -320,8 +329,7 @@ static float RegionalRiverDistance(float x, float z)
 
 static float RicePaddyBasinMask(float x, float z)
 {
-    const float rect = Smooth(73.2f, 76.2f, x) * (1.0f - Smooth(116.4f, 119.8f, x)) *
-                       Smooth(-56.2f, -53.6f, z) * (1.0f - Smooth(79.0f, 82.0f, z));
+    const float rect = MapPaddyLayout_BasinMask(&kRiceLayout, x, z, 3.0f);
     // Keep the Lam Kinh approach road (z ≈ 60) raised and dry across the eastern edge.
     const float roadDry = 1.0f - Smooth(2.2f, 4.4f, fabsf(z - 60.0f));
     return rect * (1.0f - roadDry);
@@ -2004,20 +2012,13 @@ static float VillageRoadClearanceCb(float x, float z, void *ctx)
 
 static Model CreateRiceDikes(void)
 {
-    float ewZ[RICE_FIELDS + 1];
-    for (int f = 0; f <= RICE_FIELDS; ++f) ewZ[f] = RiceFieldStart(f);
-    static const float nsX[3] = {76.2f, 96.2f, 116.2f};
-    return MapProp_CreatePaddyDikes(&(MapPaddyDikeConfig){
-        .ewRidgeZ = ewZ, .ewRidgeCount = RICE_FIELDS + 1,
-        .ewMinX = 76.0f, .ewStepX = 0.5f, .ewSlices = 82,
-        .nsRidgeX = nsX, .nsRidgeCount = 3,
-        .nsMinZ = -54.2f, .nsStepZ = 0.99f, .nsSlices = 136,
-        .minFloorY = YARD_Y - 0.30f,
-        .texMeters = VillageKit_GetArchTexMeters(TEX_EARTH),
-        .diffuseTex = VillageTexObj(TEX_EARTH),
-        .groundHeight = LamKinhGroundHeightCb,
-        .roadClearance = VillageRoadClearanceCb,
-    });
+    float ewZ[16], nsX[16];
+    MapPaddyLayout_FillEwRidges(&kRiceLayout, ewZ, 16);
+    MapPaddyLayout_FillNsRidges(&kRiceLayout, nsX, 16);
+    MapPaddyDikeConfig cfg;
+    MapPaddyLayout_DikeConfig(&kRiceLayout, ewZ, nsX, LamKinhGroundHeightCb, VillageRoadClearanceCb, NULL,
+                              VillageKit_GetArchTexMeters(TEX_EARTH), VillageTexObj(TEX_EARTH), &cfg);
+    return MapProp_CreatePaddyDikes(&cfg);
 }
 
 static void DrawRiceFields(void)
@@ -2037,18 +2038,17 @@ static void CreateVillageWaterSurfaces(void)
         MapProp_DefaultPondWaterConfig((Vector3){-4.5f, YARD_Y + 0.04f, 3.0f}, 5.65f, 4.35f, YARD_Y, 4129u));
 
     for (int f = 0; f < RICE_FIELDS; ++f) {
-        const float x0 = 76.45f, x1 = 116.05f;
-        float z0 = RiceFieldStart(f) + 0.42f;
-        float z1 = RiceFieldStart(f + 1) - 0.42f;
-        if (f == 5) z0 = 64.2f;
-        const float cx = 0.5f * (x0 + x1);
-        const float cz = 0.5f * (z0 + z1);
-        const float w = x1 - x0;
-        const float d = z1 - z0;
+        Vector4 rect;
+        if (!MapPaddyLayout_FieldRect(&kRiceLayout, f, -1, 0.42f, &rect)) continue;
+        if (f == 5) rect.z = fmaxf(rect.z, 64.2f); // approach road crosses this parcel at z ≈ 60
+        const float cx = 0.5f * (rect.x + rect.y);
+        const float cz = 0.5f * (rect.z + rect.w);
+        const float w = rect.y - rect.x;
+        const float d = rect.w - rect.z;
         if (d < 2.0f) continue;
 
         const MapWaterConfig paddyCfg = MapProp_DefaultPaddyWaterConfig(5201u + (unsigned int)f * 97u);
-        s_riceWaterSurf[f] = MapProp_CreateWaterPatch((Vector3){cx, YARD_Y - 0.04f, cz}, w, d, paddyCfg);
+        s_riceWaterSurf[f] = MapProp_CreateWaterPatch((Vector3){cx, kRiceLayout.waterY, cz}, w, d, paddyCfg);
     }
 }
 
@@ -2877,7 +2877,10 @@ void DrawLamKinhMap(void)
         DrawRiceFields();
     }
     BeginVillageReceiver(s_villageTerrain, false);
-    MapSurface_SetTerrainParams(s_villageTerrain, &kBaiDauTerrainParams);
+    MapSurfaceTerrainParams terrainParams = kBaiDauTerrainParams;
+    MapPaddyLayout_TerrainParams(&kRiceLayout, &terrainParams.paddyRect,
+                                 &terrainParams.paddyGrid, &terrainParams.paddyGridNS);
+    MapSurface_SetTerrainParams(s_villageTerrain, &terrainParams);
     DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
     if (s_villageTerrain.shader.id) EndShaderMode();
     if (inVillageRange && s_pondWaterSurf.ready) MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);

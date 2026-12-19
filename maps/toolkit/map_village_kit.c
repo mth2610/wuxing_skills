@@ -617,6 +617,9 @@ static const Color kVkWood      = { 88,  60,  38, 255 };
 static const Color kVkWoodDark  = { 62,  42,  28, 255 };
 static const Color kVkWoodLight = {138, 102,  68, 255 };
 static const Color kVkBamboo    = {112, 126,  66, 255 };
+static const Color kVkBambooFresh     = {112, 126, 66, 255};
+static const Color kVkBambooWeathered = {142, 143, 126, 255};
+static const Color kVkRopeDark        = {84, 66, 44, 255};
 static const Color kVkStone     = {136, 132, 120, 255 };
 static const Color kVkThatch    = {188, 166, 114, 255 };
 static const Color kVkClayTile  = {122,  76,  62, 255 };
@@ -709,7 +712,7 @@ static void VkSlopedBoxTex(Vector3 origin, float cosY, float sinY,
         {0, 4, 6, 2}, {6, 7, 3, 2}, {0, 1, 5, 4},
     };
     const float uvW[6] = { w, w, d, d, w, w };
-    const float uvOffset = (texId == VK_TEX_WALL || texId == VK_TEX_STONE || texId == VK_TEX_PLANK) ? 0.45f*sinf(origin.x*1.37f+origin.z*2.19f+lx*0.81f+lz*0.63f) : 0.0f;
+    const float uvOffset = (texId == VK_TEX_WALL || texId == VK_TEX_STONE || texId == VK_TEX_PLANK || texId == VK_TEX_BAMBOO) ? 0.45f*sinf(origin.x*1.37f+origin.z*2.19f+lx*0.81f+lz*0.63f) : 0.0f;
     const float uvH[6] = { h, h, h, h, d, d };
 
     if (s_bake.active) {
@@ -792,6 +795,13 @@ static void VkPostLocal(Vector3 origin, float cosY, float sinY,
     VkPost(VkLocalToWorld(origin, cosY, sinY, la),
            VkLocalToWorld(origin, cosY, sinY, lb), r0, r1, col);
 }
+
+// Defined with the props below; forward-declared so the gate (drawn earlier in
+// this file) can build bundled culm posts the same way fences do.
+static void VkLathe(Vector3 origin, const Vector2 *profile, int count, int sides,
+                    VillageKitTexId texId, Color tint, float rotation);
+static void VkBambooCulm(Vector3 base, float height, float radius, Color tint, float phase);
+static void VkBambooNodeBand(Vector3 centre, Vector3 axis, float radius, Color tint);
 
 typedef struct {
     Vector3 a, b, topA, topB;
@@ -1131,12 +1141,23 @@ void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, 
     }
     VkBoxColor(origin, cosY, sinY, 0.0f, 3.64f, 0.0f, halfSpan * 2.38f, 0.28f, 0.34f, kVkWoodDark);
     VkBoxColor(origin, cosY, sinY, 0.0f, 4.28f, 0.0f, halfSpan * 2.24f, 0.24f, 0.30f, kVkWoodDark);
-    // Inscribed wooden plaque
-    VkBoxColor(origin, cosY, sinY, 0.0f, 3.94f, 0.17f, 2.55f, 0.56f, 0.10f, (Color){44, 28, 20, 255});
+    // Rope lashings binding each beam into its post.
+    for (int side = -1; side <= 1; side += 2) {
+        const Vector3 pp = VkLocalToWorld(origin, cosY, sinY, (Vector3){side * halfSpan, 0.0f, 0.0f});
+        VillageBake_EmitCylinder((Vector3){pp.x, pp.y + 3.68f, pp.z}, 0.255f, 0.255f, 0.20f, 8, VkTint(kVkRopeDark));
+        VillageBake_EmitCylinder((Vector3){pp.x, pp.y + 4.30f, pp.z}, 0.245f, 0.245f, 0.18f, 8, VkTint(kVkRopeDark));
+    }
+    // Lacquered plaque in a bamboo frame
+    VkBoxTex(origin, cosY, sinY, 0.0f, 3.94f, 0.17f, 2.55f, 0.56f, 0.10f, VK_TEX_LACQUER, (Color){128, 52, 36, 255});
+    VkBoxTex(origin, cosY, sinY, 0.0f, 3.94f + 0.315f, 0.235f, 2.72f, 0.07f, 0.03f, VK_TEX_BAMBOO, kVkBambooFresh);
+    VkBoxTex(origin, cosY, sinY, 0.0f, 3.94f - 0.315f, 0.235f, 2.72f, 0.07f, 0.03f, VK_TEX_BAMBOO, kVkBambooFresh);
+    VkBoxTex(origin, cosY, sinY, -1.325f, 3.94f, 0.235f, 0.07f, 0.70f, 0.03f, VK_TEX_BAMBOO, kVkBambooFresh);
+    VkBoxTex(origin, cosY, sinY,  1.325f, 3.94f, 0.235f, 0.07f, 0.70f, 0.03f, VK_TEX_BAMBOO, kVkBambooFresh);
     VkRoof(origin, cosY, sinY, 0.0f, 4.42f, 0.0f, halfSpan * 2.70f, 2.50f, 1.18f, VK_ROOF_DINH_CURVED);
 
-    // Roadside stone lantern
+    // Roadside stone lantern pair flanking the passage
     VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){halfSpan + 1.25f, 0.0f, 0.85f}));
+    VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){-halfSpan - 1.25f, 0.0f, 0.85f}));
 
     if (withFences) {
         VillageKit_DrawBambooFence(
@@ -1146,6 +1167,63 @@ void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, 
             VkLocalToWorld(origin, cosY, sinY, (Vector3){halfSpan + 0.65f, 0.0f, 0.0f}),
             VkLocalToWorld(origin, cosY, sinY, (Vector3){halfSpan + 5.8f, 0.0f, 0.0f}), 1.26f);
     }
+}
+
+void VillageKit_DrawBambooGate(Vector3 origin, float yawDeg, float clearWidth)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float half = (clearWidth > 2.2f ? clearWidth : 3.6f) * 0.5f;
+    const unsigned int seed = (unsigned int)(int)(origin.x * 131.0f + origin.z * 17.0f) ^ 0x51ed270bu;
+
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = side * half;
+        // Dressed-stone footing (shared stone profile) under a 3-culm bundle.
+        VkBoxTex(origin, cosY, sinY, px, -0.08f, 0.0f, 0.62f, 0.30f, 0.62f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+        const Vector3 centre = VkLocalToWorld(origin, cosY, sinY, (Vector3){px, 0.18f, 0.0f});
+        VkBambooCulm(centre, 2.42f, 0.062f, kVkBambooFresh, centre.x + centre.z);
+        const Vector3 front = VkLocalToWorld(origin, cosY, sinY, (Vector3){px, 0.18f, 0.16f});
+        const Vector3 back = VkLocalToWorld(origin, cosY, sinY, (Vector3){px, 0.18f, -0.16f});
+        VkBambooCulm(front, 2.30f, 0.050f, ColorLerp(kVkBambooFresh, kVkBambooWeathered, 0.35f), front.x - front.z);
+        VkBambooCulm(back, 2.36f, 0.050f, ColorLerp(kVkBambooFresh, kVkBambooWeathered, 0.55f), back.x - back.z);
+        // Rope lashings around the bundle at each beam height.
+        VillageBake_EmitCylinder((Vector3){centre.x, centre.y + 1.85f, centre.z}, 0.175f, 0.175f, 0.20f, 8, VkTint(kVkRopeDark));
+        VillageBake_EmitCylinder((Vector3){centre.x, centre.y + 2.32f, centre.z}, 0.165f, 0.165f, 0.18f, 8, VkTint(kVkRopeDark));
+    }
+
+    // Horizontal culm beams with node bands, lashed into the bundles.
+    const float beamY[2] = {2.03f, 2.50f};
+    const float beamR[2] = {0.068f, 0.056f};
+    const Vector3 beamAxis = {cosY, 0.0f, -sinY};
+    for (int b = 0; b < 2; ++b) {
+        VkPostLocal(origin, cosY, sinY,
+                    (Vector3){-half - 0.55f, beamY[b], 0.0f}, (Vector3){half + 0.55f, beamY[b], 0.0f},
+                    beamR[b], beamR[b], kVkBambooFresh);
+        for (float lx = -half - 0.35f; lx < half + 0.45f; lx += 0.82f) {
+            const Vector3 c = VkLocalToWorld(origin, cosY, sinY, (Vector3){lx, beamY[b], 0.0f});
+            VkBambooNodeBand(c, beamAxis, beamR[b] * 1.18f, kVkBambooWeathered);
+        }
+    }
+
+    // Thatch eyebrow roof over the beams (same VK_TEX_THATCH as roofs/haystacks).
+    VkRoof(origin, cosY, sinY, 0.0f, 2.66f, 0.0f, half * 2.0f + 1.9f, 1.35f, 0.52f, VK_ROOF_THATCH);
+
+    // Hanging lacquered sign on rope drops.
+    const float sx = half * 0.45f;
+    VkBoxTex(origin, cosY, sinY, sx, 1.52f, 0.10f, 0.95f, 0.34f, 0.05f, VK_TEX_LACQUER, (Color){150, 60, 40, 255});
+    VkPostLocal(origin, cosY, sinY, (Vector3){sx - 0.35f, 2.03f, 0.10f}, (Vector3){sx - 0.35f, 1.72f, 0.10f}, 0.013f, 0.013f, kVkRopeDark);
+    VkPostLocal(origin, cosY, sinY, (Vector3){sx + 0.35f, 2.03f, 0.10f}, (Vector3){sx + 0.35f, 1.72f, 0.10f}, 0.013f, 0.013f, kVkRopeDark);
+
+    // Short picket wings tying the gate into the surrounding fence line.
+    const VillageBambooFenceSpec wingL = {.height = 1.05f, .seed = seed, .gapStart = 0.0f, .gapLength = 0.0f};
+    const VillageBambooFenceSpec wingR = {.height = 1.05f, .seed = seed ^ 0x85ebca6bu, .gapStart = 0.0f, .gapLength = 0.0f};
+    VillageKit_DrawBambooFenceEx(
+        VkLocalToWorld(origin, cosY, sinY, (Vector3){-half - 0.40f, 0.0f, 0.0f}),
+        VkLocalToWorld(origin, cosY, sinY, (Vector3){-half - 2.70f, 0.0f, 0.0f}), &wingL);
+    VillageKit_DrawBambooFenceEx(
+        VkLocalToWorld(origin, cosY, sinY, (Vector3){half + 0.40f, 0.0f, 0.0f}),
+        VkLocalToWorld(origin, cosY, sinY, (Vector3){half + 2.70f, 0.0f, 0.0f}), &wingR);
 }
 
 void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant)
@@ -1287,21 +1365,124 @@ void VillageKit_DrawRiverPier(Vector3 bankOrigin, float yawDeg, float length, fl
 // Code-Generated Props & Items
 // -----------------------------------------------------------------------------
 
-void VillageKit_DrawBambooFence(Vector3 a, Vector3 b, float height)
+// Vertical bamboo culm with node rings (đốt tre) bulging from a lathed
+// profile in VK_TEX_BAMBOO. Nodes every ~0.45 m, capped flat at the top.
+static void VkBambooCulm(Vector3 base, float height, float radius, Color tint, float phase)
 {
+    if (!(height > 0.05f) || !(radius > 0.005f)) return;
+    Vector2 pts[44];
+    int n = 0;
+    pts[n++] = (Vector2){radius * 0.96f, 0.0f};
+    const float node = 0.45f;
+    for (float y = node; y < height - 0.06f && n < 42; y += node) {
+        pts[n++] = (Vector2){radius * 0.95f, y - 0.035f};
+        pts[n++] = (Vector2){radius * 1.08f, y};
+        pts[n++] = (Vector2){radius * 0.95f, y + 0.035f};
+    }
+    pts[n++] = (Vector2){radius * 0.93f, height};
+    pts[n++] = (Vector2){0.0f, height};
+    VkLathe(base, pts, n, 8, VK_TEX_BAMBOO, tint, phase);
+}
+
+// Short darker band of a horizontal culm at a node position (shared by rails
+// and gate beams so the node rhythm reads along every horizontal member).
+static void VkBambooNodeBand(Vector3 centre, Vector3 axis, float radius, Color tint)
+{
+    const Vector3 half = Vector3Scale(axis, 0.016f);
+    VillageBake_EmitCylinderEx(Vector3Subtract(centre, half), Vector3Add(centre, half),
+                               radius, radius, 6, VkTint(tint));
+}
+
+void VillageKit_DrawBambooFenceEx(Vector3 a, Vector3 b, const VillageBambooFenceSpec *spec)
+{
+    if (!s_ready) VillageKit_Init();
+    const float height = (spec && spec->height > 0.2f) ? spec->height : 1.1f;
     const float dx = b.x - a.x, dz = b.z - a.z;
     const float len = hypotf(dx, dz);
     if (len < 0.35f) return;
-    const int posts = (int)Clamp(ceilf(len / 1.28f), 2.0f, 18.0f);
-    for (int i = 0; i <= posts; ++i) {
-        float t = (float)i / (float)posts;
-        Vector3 p = Vector3Lerp(a, b, t);
-        VkPost(p, (Vector3){p.x, p.y + height, p.z}, 0.048f, 0.040f, kVkBamboo);
+    unsigned int seed = (spec && spec->seed) ? spec->seed
+        : (unsigned int)(int)(a.x * 131.0f + a.z * 17.0f) ^ ((unsigned int)(int)(b.x * 7.0f + b.z * 3.0f) << 8);
+    if (!seed) seed = 1u;
+    const float gapStart = (spec && spec->gapLength > 0.05f) ? Clamp(spec->gapStart, 0.0f, len) : -1.0f;
+    const float gapEnd = (gapStart >= 0.0f) ? fminf(gapStart + spec->gapLength, len) : -1.0f;
+    const bool inGap = gapStart >= 0.0f;
+    const float yaw = atan2f(dx, dz);
+    const float cosY = cosf(yaw), sinY = sinf(yaw);
+    const Vector3 perp = {dz / len, 0.0f, -dx / len}; // local +X side of the run
+
+    // Structural culm posts: ends, every ~1.9 m, and flanking any gap.
+    const int spans = (int)Clamp(ceilf(len / 1.9f), 1.0f, 64.0f);
+    for (int i = 0; i <= spans; ++i) {
+        const float dist = len * (float)i / (float)spans;
+        if (inGap && dist > gapStart + 0.05f && dist < gapEnd - 0.05f) continue;
+        Vector3 p = Vector3Lerp(a, b, (float)i / (float)spans);
+        const float ph = VkHash01(seed + (unsigned int)i * 41u);
+        VkBambooCulm(p, height * (1.01f + 0.05f * ph), 0.046f,
+                     ColorLerp(kVkBambooFresh, kVkBambooWeathered, ph * 0.45f),
+                     p.x * 1.7f + p.z * 0.3f);
     }
-    VkPost((Vector3){a.x, a.y + height * 0.35f, a.z}, (Vector3){b.x, b.y + height * 0.35f, b.z},
-           0.032f, 0.032f, kVkBamboo);
-    VkPost((Vector3){a.x, a.y + height * 0.78f, a.z}, (Vector3){b.x, b.y + height * 0.78f, b.z},
-           0.034f, 0.034f, kVkBamboo);
+    if (inGap) {
+        const Vector3 g0 = Vector3Lerp(a, b, gapStart / len);
+        const Vector3 g1 = Vector3Lerp(a, b, gapEnd / len);
+        VkBambooCulm(g0, height * 1.06f, 0.05f, kVkBambooFresh, g0.x + g0.z);
+        VkBambooCulm(g1, height * 1.06f, 0.05f, kVkBambooFresh, g1.x + g1.z);
+    }
+
+    // Rear rails with node bands, lashed to the posts (skipped across a gap).
+    const float railHeights[2] = {height * 0.36f, height * 0.78f};
+    for (int r = 0; r < 2; ++r) {
+        const Vector3 off = Vector3Scale(perp, -0.055f);
+        const int segs = inGap ? 2 : 1;
+        for (int sgi = 0; sgi < segs; ++sgi) {
+            const float d0 = (sgi == 0) ? 0.0f : gapEnd;
+            const float d1 = (sgi == 0) ? (inGap ? gapStart : len) : len;
+            if (d1 - d0 < 0.05f) continue;
+            Vector3 p0 = Vector3Add(Vector3Lerp(a, b, d0 / len), off);
+            Vector3 p1 = Vector3Add(Vector3Lerp(a, b, d1 / len), off);
+            p0.y += railHeights[r];
+            p1.y += railHeights[r];
+            VkPost(p0, p1, 0.030f, 0.030f, kVkBambooFresh);
+            const Vector3 axis = Vector3Normalize(Vector3Subtract(p1, p0));
+            for (float d = d0 + 0.42f; d < d1 - 0.08f; d += 0.85f) {
+                const Vector3 c = Vector3Add(Vector3Lerp(a, b, d / len), off);
+                VkBambooNodeBand((Vector3){c.x, c.y + railHeights[r], c.z}, axis, 0.035f, kVkBambooWeathered);
+            }
+        }
+    }
+
+    // Dense split-bamboo pickets: jittered height/tint, embedded foot, capped count.
+    const float pitch = fmaxf(0.13f, len / 420.0f);
+    const int pickets = (int)floorf(len / pitch);
+    for (int i = 0; i <= pickets; ++i) {
+        const float dist = (float)i * pitch;
+        if (inGap && dist > gapStart && dist < gapEnd) continue;
+        const float h1 = VkHash01(seed + (unsigned int)i * 37u + 11u);
+        const float h2 = VkHash01(seed + (unsigned int)i * 91u + 53u);
+        Vector3 p = Vector3Lerp(a, b, dist / len);
+        p.x += perp.x * ((h2 - 0.5f) * 0.012f);
+        p.z += perp.z * ((h2 - 0.5f) * 0.012f);
+        const float ph = height * (0.97f + 0.06f * h1);
+        Color tint = (h2 < 0.30f) ? ColorLerp(kVkBambooFresh, kVkBambooWeathered, 0.55f + 0.45f * h1)
+                                  : ColorLerp(kVkBambooFresh, kVkBambooWeathered, h1 * 0.30f);
+        VkBoxTex(p, cosY, sinY, 0.0f, -0.04f, 0.0f, 0.024f, ph + 0.04f, 0.085f, VK_TEX_BAMBOO, tint);
+    }
+
+    // Rope lashings where each rail crosses a post.
+    for (int i = 0; i <= spans; ++i) {
+        const float dist = len * (float)i / (float)spans;
+        if (inGap && dist > gapStart + 0.05f && dist < gapEnd - 0.05f) continue;
+        Vector3 p = Vector3Lerp(a, b, (float)i / (float)spans);
+        for (int r = 0; r < 2; ++r) {
+            VillageBake_EmitCylinder((Vector3){p.x, p.y + railHeights[r] - 0.05f, p.z},
+                                     0.060f, 0.060f, 0.10f, 8, VkTint(kVkRopeDark));
+        }
+    }
+}
+
+void VillageKit_DrawBambooFence(Vector3 a, Vector3 b, float height)
+{
+    const VillageBambooFenceSpec spec = {.height = height, .seed = 0, .gapStart = 0.0f, .gapLength = 0.0f};
+    VillageKit_DrawBambooFenceEx(a, b, &spec);
 }
 
 void VillageKit_DrawGourdTrellis(Vector3 center, float yawDeg, float width, float depth, float height, unsigned int seed)
@@ -1427,16 +1608,77 @@ void VillageKit_DrawGourdTrellisDynamic(Vector3 center, float yawDeg, float widt
     }
 }
 
+void VillageKit_DrawHaystackEx(Vector3 origin, float yawDeg, float radius, float height, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float r = radius > 0.6f ? radius : 1.52f;
+    const float h = height > 1.2f ? height : 3.15f;
+    const unsigned int sd = seed ? seed
+        : (unsigned int)(int)(origin.x * 131.0f + origin.z * 17.0f) ^ 0x9e3779b9u;
+    const float phase = yawDeg * DEG2RAD;
+
+    // Bulged lathed stack in the shared roof-thatch material, ring radii
+    // jittered per seed so no two stacks share the perfect cone silhouette.
+    // Profile rows: (radius fraction, height fraction), bottom to top.
+    static const float prof[10][2] = {
+        {0.98f, 0.00f}, {1.03f, 0.07f}, {1.00f, 0.20f}, {0.94f, 0.40f}, {0.84f, 0.57f},
+        {0.70f, 0.71f}, {0.52f, 0.83f}, {0.32f, 0.93f}, {0.12f, 0.99f}, {0.0f, 1.04f},
+    };
+    Vector2 pts[10];
+    for (int i = 0; i < 10; ++i) {
+        const float jit = (i > 0 && i < 9) ? 0.97f + 0.06f * VkHash01(sd + (unsigned int)i * 77u) : 1.0f;
+        pts[i] = (Vector2){r * prof[i][0] * jit, h * prof[i][1]};
+    }
+    const Color stackTint = s_tex[VK_TEX_THATCH].id ? (Color){228, 220, 196, 255} : kVkThatch;
+    VkLathe(origin, pts, 10, 20, VK_TEX_THATCH, stackTint, phase);
+
+    // Centre pole standing proud of the top, with a messy tuft of straw.
+    VkPost(origin, (Vector3){origin.x, origin.y + h * 1.10f, origin.z}, 0.055f, 0.038f, kVkWood);
+    for (int i = 0; i < 7; ++i) {
+        const float ang = phase + VkHash01(sd + (unsigned int)i * 31u) * 2.0f * PI;
+        const float tilt = 0.22f + 0.25f * VkHash01(sd + (unsigned int)i * 57u);
+        const Vector3 top = {origin.x + cosf(ang) * tilt * r * 0.4f,
+                             origin.y + h * (0.99f - tilt * 0.25f),
+                             origin.z + sinf(ang) * tilt * r * 0.4f};
+        VkPost((Vector3){origin.x, origin.y + h * 0.96f, origin.z}, top, 0.016f, 0.008f, stackTint);
+    }
+
+    // Two rope bands proud of the stack surface (profile radius at band height).
+    static const float bandY[2] = {0.34f, 0.63f};
+    static const float bandR[2] = {0.99f, 0.78f};
+    for (int i = 0; i < 2; ++i) {
+        VillageBake_EmitCylinder((Vector3){origin.x, origin.y + h * bandY[i] - 0.035f, origin.z},
+                                 r * bandR[i] + 0.018f, r * bandR[i] + 0.018f, 0.07f, 20,
+                                 VkTint(kVkRopeDark));
+    }
+
+    // Straw fringe skirt leaning off the lower stack, plus loose straw
+    // scattered radially at the foot — the parts that sell hand-stacked hay.
+    const int fringe = 26;
+    for (int i = 0; i < fringe; ++i) {
+        const float ang = phase + (float)i / (float)fringe * 2.0f * PI
+                        + (VkHash01(sd + (unsigned int)i * 13u) - 0.5f) * 0.16f;
+        const float ca = cosf(ang), sa = sinf(ang);
+        const Vector3 top = {origin.x + ca * r * 1.00f, origin.y + h * 0.20f, origin.z + sa * r * 1.00f};
+        const Vector3 foot = {origin.x + ca * r * (1.18f + 0.12f * VkHash01(sd + (unsigned int)i * 29u)),
+                              origin.y + 0.01f,
+                              origin.z + sa * r * (1.18f + 0.12f * VkHash01(sd + (unsigned int)i * 29u))};
+        VkPost(top, foot, 0.015f, 0.007f, i & 1 ? stackTint : kVkThatch);
+    }
+    for (int i = 0; i < 14; ++i) {
+        const float ang = phase + VkHash01(sd + 500u + (unsigned int)i * 43u) * 2.0f * PI;
+        const float dist = r * (1.15f + 0.85f * VkHash01(sd + 700u + (unsigned int)i * 61u));
+        const float lenS = 0.35f + 0.55f * VkHash01(sd + 900u + (unsigned int)i * 71u);
+        const Vector3 c = {origin.x + cosf(ang) * dist, origin.y + 0.02f, origin.z + sinf(ang) * dist};
+        const Vector3 a2 = {c.x - cosf(ang + 1.35f) * lenS * 0.5f, c.y, c.z - sinf(ang + 1.35f) * lenS * 0.5f};
+        const Vector3 b2 = {c.x + cosf(ang + 1.35f) * lenS * 0.5f, c.y, c.z + sinf(ang + 1.35f) * lenS * 0.5f};
+        VkPost(a2, b2, 0.011f, 0.011f, i & 1 ? stackTint : kVkThatch);
+    }
+}
+
 void VillageKit_DrawHaystack(Vector3 origin, float radius, float height)
 {
-    float r = radius > 0.6f ? radius : 1.52f;
-    float h = height > 1.2f ? height : 3.15f;
-    VkPost(origin, (Vector3){origin.x, origin.y + h + 0.35f, origin.z}, 0.06f, 0.045f, kVkWood);
-    VillageBake_EmitCylinder(origin, r * 0.92f, r * 0.96f, h * 0.42f, 16, VkTint((Color){188, 162, 98, 255}));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + h * 0.40f, origin.z},
-                             r * 0.66f, r * 1.05f, h * 0.28f, 16, VkTint((Color){206, 180, 110, 255}));
-    VillageBake_EmitCylinder((Vector3){origin.x, origin.y + h * 0.66f, origin.z},
-                             0.12f, r * 0.72f, h * 0.34f, 16, VkTint((Color){216, 192, 122, 255}));
+    VillageKit_DrawHaystackEx(origin, 0.0f, radius, height, 0);
 }
 
 void VillageKit_DrawOxCart(Vector3 origin, float yawDeg, bool loadedSacks)

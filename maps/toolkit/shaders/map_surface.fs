@@ -182,6 +182,7 @@ uniform vec4 u_streamWave;      // (centerZ, ampZ, phaseX, freqX)
 uniform vec4 u_streamRange;     // (xIn0, xIn1, xOut0, xOut1); xOut1 <= xIn0 disables stream
 uniform vec4 u_paddyRect;       // (minX, maxX, minZ, maxZ); maxX <= minX disables field
 uniform vec4 u_paddyGrid;       // (furrowOriginX, furrowFreq, dikeOriginZ, dikePitch)
+uniform vec4 u_paddyGridNS;     // (dikeOriginX, dikePitchX, 0, 0); pitch <= 0.01 disables N-S dike mask
 uniform vec4 u_clayGradient;    // (zStart, zEnd, 0, 0)
 uniform vec3 u_clayColorA;
 uniform vec3 u_clayColorB;
@@ -249,7 +250,16 @@ void main()
         float pitch = u_paddyGrid.w;
         float ridge = floor((p.y - u_paddyGrid.z + pitch * 0.5) / pitch);
         float dike = abs(p.y - u_paddyGrid.z - ridge * pitch - 0.13 * sin(p.x * 0.53 + ridge));
-        flooded = parcel * smoothstep(0.28, 0.86, dike)
+        // N-S bunds share the same wet/dry edge treatment as E-W ridges so mud
+        // darkening stays continuous at parcel corners (geometry covers the crown).
+        float dikeNS = 1.0;
+        if (u_paddyGridNS.y > 0.01) {
+            float pitchX = u_paddyGridNS.y;
+            float ridgeX = floor((p.x - u_paddyGridNS.x + pitchX * 0.5) / pitchX);
+            float distX = abs(p.x - u_paddyGridNS.x - ridgeX * pitchX - 0.10 * sin(p.y * 0.36 + ridgeX * 2.1));
+            dikeNS = smoothstep(0.28, 0.86, distX);
+        }
+        flooded = parcel * smoothstep(0.28, 0.86, dike) * dikeNS
                 * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
     }
     wet = max(wet, parcel * 0.32 + flooded * 0.65);

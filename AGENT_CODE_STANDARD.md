@@ -234,3 +234,5 @@
 | 2026-10-06 | Codex | §10.1 Vegetation airflow sampling height | maps/toolkit/map_props_nature.inl; maps/tests/test_nature_local_wind.py | Ground-truth |
 | 2026-11-28 | Codex | §10.1 Gas front scheduling | `vc_gas_shockwave.inl` | Ground-truth |
 | 2026-12-19 | Muse Spark | §10.1 Built stone shares rock weathering | `maps/toolkit/map_village_kit.c`, `shaders/map_surface.fs`+`rock_weathering.glsl`, `maps/tests/test_village_stone.py` | Ground-truth |
+| 2026-12-19 | Muse Spark | §10.1 Bamboo/thatch props share village materials | `maps/toolkit/map_village_kit.c` (`VkBambooCulm`, fence Ex, haystack Ex, gates), `maps/tests/test_village_bamboo.py` | Ground-truth |
+| 2026-12-19 | Muse Spark | §10.1 Paddy layout single-sources dikes/shader/water/rice | `maps/toolkit/map_props_paddy.inl`, `shaders/map_surface.fs` (`u_paddyGridNS`), `maps/tests/test_paddy_layout.py` | Ground-truth |

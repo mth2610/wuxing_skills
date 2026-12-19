@@ -177,6 +177,10 @@ void VillageKit_AddHouseSolids(MapSolidColliderSet *solids, const VillageHouseSp
 
 void VillageKit_DrawPavilion(Vector3 origin, float yawDeg, float radius, float height, bool tiledRoof);
 void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, bool withFences);
+// Light rural bamboo gate (cổng tre): bundled node-ringed culm posts on stone
+// footings, lashed crossbeams, thatch eyebrow roof, hanging sign, and short
+// bamboo fence wings. Pair it with VillageKit_DrawVillageGate for settlements.
+void VillageKit_DrawBambooGate(Vector3 origin, float yawDeg, float clearWidth);
 void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant);
 void VillageKit_DrawBridgeDeck(const MapBridge *bridge, Color tint);
 void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float archHeight);
@@ -184,10 +188,22 @@ void VillageKit_DrawRiverPier(Vector3 bankOrigin, float yawDeg, float length, fl
 void VillageKit_DrawRiverPierSkiff(Vector3 bankOrigin, float yawDeg, float length, float waterY);
 
 // --- Reusable Code-Generated Village Props & Items ---
+// Split-bamboo picket fence: dense jittered pickets in VK_TEX_BAMBOO over two
+// lashed rear rails, with node-ringed culm posts. Deterministic per seed.
+typedef struct {
+    float             height;     // picket height in metres (<=0.2 falls back to 1.1)
+    unsigned int      seed;       // jitter/tint variation; 0 derives from the endpoints
+    float             gapStart;   // metres along a->b where an opening begins (ignored if gapLength <= 0)
+    float             gapLength;  // opening length in metres (e.g. a wicket gap flanked by culm posts)
+} VillageBambooFenceSpec;
+void VillageKit_DrawBambooFenceEx(Vector3 a, Vector3 b, const VillageBambooFenceSpec *spec);
 void VillageKit_DrawBambooFence(Vector3 a, Vector3 b, float height);
 void VillageKit_DrawGourdTrellis(Vector3 center, float yawDeg, float width, float depth, float height, unsigned int seed);
 void VillageKit_DrawGourdTrellisDynamic(Vector3 center, float yawDeg, float width, float depth, float height, unsigned int seed);
 void VillageKit_DrawHaystack(Vector3 origin, float radius, float height);
+// Seeded variant: lathed thatch-textured stack (same VK_TEX_THATCH as roofs)
+// with rope bands, straw fringe and scattered straw. Yaw only phases the scatter.
+void VillageKit_DrawHaystackEx(Vector3 origin, float yawDeg, float radius, float height, unsigned int seed);
 void VillageKit_DrawOxCart(Vector3 origin, float yawDeg, bool loadedSacks);
 void VillageKit_DrawStoneWell(Vector3 origin, float yawDeg);
 void VillageKit_DrawWaterJar(Vector3 origin, float scale);

@@ -31,6 +31,10 @@ typedef struct {
     bool tiled;
 } Hall;
 typedef struct { Vector3 position; float radius,height,rotationDeg,phase; } MapMeadowPlacement;
+typedef struct {
+    float minX, maxX, minZ, maxZ, fieldWidth, fieldDepth, floorY, waterY, rowSpacing, colSpacing;
+    unsigned int seed;
+} MapPaddyLayout;
 static float Lerp(float a,float b,float t) { return a + (b-a)*t; }
 static float Clamp(float a,float lo,float hi) { return fmaxf(lo,fminf(a,hi)); }
 static Vector2 Vector2Subtract(Vector2 a,Vector2 b) { return (Vector2){a.x-b.x,a.y-b.y}; }
@@ -59,9 +63,15 @@ for signature in ("static bool InYard(", "static float VillageRoadClearance(",
                   "static float VillageMoisture(", "static float VillageGrassDensity(",
                   "static float VillageGrassCover(", "static float VillageUnderstoreyCover("):
     production += function(flora, signature)
+production += village[village.index("static const MapPaddyLayout kRiceLayout"):village.index("static const MapSurfaceTerrainParams")]
+paddy = (ROOT / "maps/toolkit/map_props_paddy.inl").read_text()
+for signature in ("static float MapPaddy_Hash01(", "static int MapPaddy_ParcelCount(",
+                  "static float MapPaddy_FitBoundary(", "int MapPaddyLayout_GenerateRice("):
+    production += function(paddy, signature)
 production += flora[flora.index("enum { RICE_ROWS"):flora.index("static void CreateRice(")]
 checks = r"""
 int main(void) {
+    (void)VillageTuft; // still used by grass/reed placement in production; rice now goes through the layout generator
     int infill = 0;
     for (int ix = -188; ix <= 143; ix++) {
         for (int iz = -186; iz <= 200; iz++) {
@@ -82,33 +92,26 @@ int main(void) {
     static MapMeadowPlacement a[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     static MapMeadowPlacement b[RICE_FIELDS*RICE_ROWS*RICE_COLUMNS];
     const int n = PlaceRice(a);
-    assert(n == 10279 && PlaceRice(b) == n);
+    assert(n > 9000 && n < RICE_FIELDS*RICE_ROWS*RICE_COLUMNS);
+    assert(PlaceRice(b) == n);
     assert(memcmp(a, b, sizeof(a)) == 0);
-    int i = 0;
-    float minMargin = 100.0f, minSpacing = 100.0f;
-    for (int f = 0; f < RICE_FIELDS; ++f) {
-        float previous[RICE_COLUMNS] = {0};
-        for (int r = 0; r < RICE_ROWS; ++r) {
-            for (int c = 0; c < RICE_COLUMNS; ++c) {
-                const uint32_t seed = f*769 + r*RICE_COLUMNS + c + 85104;
-                if (UnitHash(seed) < 0.04f) continue;
-                const float x = 77.1f + 0.575f*c + 0.12f*UnitHash(seed + 315u);
-                if (fabsf(x - 96.2f) < 1.05f || x < 77.0f || x > 115.3f) continue;
-                assert(i < n);
-                const Vector3 p = a[i++].position;
-                assert(p.x == x && fabsf(p.x - 96.2f) >= 1.05f);
-                assert(p.z > RiceFieldStart(f) && p.z < RiceFieldStart(f+1));
-                assert(p.y == p.x - p.z);
-                minMargin = fminf(minMargin, VillageRoadClearance(p.x,p.z));
-                if (previous[c] != 0) minSpacing = fminf(minSpacing, p.z - previous[c]);
-                previous[c] = p.z;
-            }
-        }
+    // Layout-derived invariants (the generator is the production code):
+    // every tuft sits inside a parcel (clear of both ridge directions),
+    // on the ground surface, and clear of the approach road.
+    float minMargin = 100.0f;
+    for (int i = 0; i < n; ++i) {
+        const Vector3 p = a[i].position;
+        assert(p.x > kRiceLayout.minX && p.x < kRiceLayout.maxX);
+        assert(p.z > kRiceLayout.minZ && p.z < kRiceLayout.maxZ);
+        float dzr = fabsf(fmodf(p.z - kRiceLayout.minZ, kRiceLayout.fieldDepth));
+        dzr = fminf(dzr, kRiceLayout.fieldDepth - dzr);
+        float dxr = fabsf(fmodf(p.x - kRiceLayout.minX, kRiceLayout.fieldWidth));
+        dxr = fminf(dxr, kRiceLayout.fieldWidth - dxr);
+        assert(dzr >= 0.9f && dxr >= 0.75f); // 0.9 m col margin less the +0.12 m planting jitter
+        assert(p.y == p.x - p.z);
+        minMargin = fminf(minMargin, VillageRoadClearance(p.x,p.z));
     }
-    // The 28-row parcels compress beside the road. Pin both measured
-    // minima for this layout to within a millimetre.
-    assert(i == n && fabsf(minMargin - 0.561f) < 0.001f);
-    assert(fabsf(minSpacing - 0.401f) < 0.001f);
+    assert(minMargin >= 0.545f);
     const Hall halls[] = {kHome,kWorkshop};
     for (int h = 0; h < 2; ++h) {
         const Hall hall = halls[h];

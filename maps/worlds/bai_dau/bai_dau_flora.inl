@@ -237,14 +237,17 @@ static void CreateVillageFlora(void)
         .sampleGround = SampleFertileGround,
     };
     int grassCount = MapFlora_GenerateMeadowPlacements(grass, GRASS_LIMIT, NULL, (Vector3){0}, meadow);
-    // Fringing grass along all 7 E-W and 3 N-S rice paddy earthen dikes (bờ ruộng)
+    // Fringing grass along all E-W and N-S rice paddy earthen dikes (bờ ruộng)
     if (grass) {
         const float dikeTopY = YARD_Y + 0.08f;
-        for (int field = 0; field <= 6 && grassCount < GRASS_LIMIT; ++field) {
-            const float zBase = -54.0f + 22.2f * field;
+        float ewRidges[16], nsRidges[16];
+        const int ewRidgeCount = MapPaddyLayout_FillEwRidges(&kRiceLayout, ewRidges, 16);
+        const int nsRidgeCount = MapPaddyLayout_FillNsRidges(&kRiceLayout, nsRidges, 16);
+        for (int field = 0; field < ewRidgeCount && grassCount < GRASS_LIMIT; ++field) {
+            const float zBase = ewRidges[field];
             for (int s = 0; s < 120 && grassCount < GRASS_LIMIT; ++s) {
                 const uint32_t seed = 91003u + (uint32_t)(field * 997 + s * 31);
-                const float x = 76.0f + 40.5f * ((float)s / 119.0f) + 0.18f * (UnitHash(seed) - 0.5f);
+                const float x = (kRiceLayout.minX - 0.2f) + ((kRiceLayout.maxX - kRiceLayout.minX) + 0.5f) * ((float)s / 119.0f) + 0.18f * (UnitHash(seed) - 0.5f);
                 const float zCenter = zBase + 0.10f * sinf(x * 0.42f + field);
                 if (VillageRoadClearance(x, zCenter) < 1.65f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
@@ -255,12 +258,11 @@ static void CreateVillageFlora(void)
                 }
             }
         }
-        static const float nsX[3] = {76.2f, 96.2f, 116.2f};
-        for (int col = 0; col < 3 && grassCount < GRASS_LIMIT; ++col) {
+        for (int col = 0; col < nsRidgeCount && grassCount < GRASS_LIMIT; ++col) {
             for (int s = 0; s < 180 && grassCount < GRASS_LIMIT; ++s) {
                 const uint32_t seed = 98017u + (uint32_t)(col * 1511 + s * 37);
-                const float z = -54.0f + 133.2f * ((float)s / 179.0f) + 0.22f * (UnitHash(seed) - 0.5f);
-                const float xCenter = nsX[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
+                const float z = kRiceLayout.minZ + (kRiceLayout.maxZ - kRiceLayout.minZ) * ((float)s / 179.0f) + 0.22f * (UnitHash(seed) - 0.5f);
+                const float xCenter = nsRidges[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
                 if (VillageRoadClearance(xCenter, z) < 1.75f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
                     const float x = xCenter + (float)side * (0.28f + 0.20f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
@@ -375,57 +377,27 @@ static void CreateVillageFlora(void)
     TraceLog(LOG_INFO, "LAM_KINH_FLORA: grass=%d reeds=%d shrubs=%d", s_flora.valleyGrassCount, s_flora.reedCount, s_flora.shrubCount);
 }
 
-enum { RICE_ROWS = 28, RICE_COLUMNS = 68, RICE_FIELDS = 6 };
+enum { RICE_ROWS = 28, RICE_COLUMNS = 68, RICE_FIELDS = 6 }; // capacity estimate; the layout derives the real grid
 
-static float RiceFieldStart(int field)
+static float RiceGroundY(float x, float z, void *ctx)
 {
-    return -54.0f + 22.2f * field;
+    (void)ctx;
+    return Grounded(x, z).y;
 }
 
-// The approach crosses one parcel and grazes its neighbour. Find both
-// shoulders once per column and fit the rows between them. The road
-// distance is 1-Lipschitz, so a half-column jitter allowance at the
-// centre protects both ends of the planting interval.
-static float RiceRowBoundary(float x, float edge, float inward)
+static float RiceRoadClearance(float x, float z, void *ctx)
 {
-    const float margin = 0.45f + 0.095f;
-    float lo = edge;
-    if (VillageRoadClearance(x, lo) >= margin) return lo;
-    float hi = lo + inward;
-    for (int i = 0; i < 10; ++i) {
-        const float mid = 0.5f * (lo + hi);
-        if (VillageRoadClearance(x, mid) < margin) lo = mid;
-        else hi = mid;
-    }
-    return hi;
+    (void)ctx;
+    return VillageRoadClearance(x, z);
 }
 
+// The approach crosses one parcel and grazes its neighbour; the toolkit
+// generator fits each column's row interval against the road clearance by
+// bisection (the bespoke RiceRowBoundary logic, generalized to the layout).
 static int PlaceRice(MapMeadowPlacement *rice)
 {
-    int count = 0;
-    for (int field = 0; field < RICE_FIELDS; ++field) {
-        const float maturity = UnitHash(7201u + (uint32_t)field);
-        float first[RICE_COLUMNS], last[RICE_COLUMNS];
-        for (int c = 0; c < RICE_COLUMNS; ++c) {
-            const float x = 77.1f + 0.575f * c;
-            first[c] = RiceRowBoundary(x, RiceFieldStart(field) + 1.25f, 8.0f);
-            last[c] = RiceRowBoundary(x, RiceFieldStart(field) + 20.95f, -8.0f) - 0.30f;
-        }
-        for (int r = 0; r < RICE_ROWS; ++r) {
-            for (int c = 0; c < RICE_COLUMNS; ++c) {
-                const uint32_t seed = (uint32_t)(field * 769 + r * RICE_COLUMNS + c + 85104);
-                if (UnitHash(seed) < 0.04f) continue;
-                const float x = 77.1f + 0.575f * c + 0.12f * UnitHash(seed + 315u);
-                // Keep clean margins around the central N-S cross dike (x = 96.2) and perimeter dikes
-                if (fabsf(x - 96.2f) < 1.05f || x < 77.0f || x > 115.3f) continue;
-                const float row = Lerp(first[c], last[c], (float)r / (RICE_ROWS - 1));
-                const float z = row + 0.12f * UnitHash(seed + 189u) + 0.06f * (1.0f + sinf(0.34f * x + field));
-                const float growth = 0.40f * maturity + 0.60f * UnitHash(seed + 175u);
-                rice[count++] = VillageTuft(Grounded(x, z), 0.80f + 0.24f * growth, 0.28f, seed);
-            }
-        }
-    }
-    return count;
+    return MapPaddyLayout_GenerateRice(&kRiceLayout, rice, RICE_ROWS * RICE_COLUMNS * RICE_FIELDS,
+                                       RiceGroundY, NULL, RiceRoadClearance, NULL);
 }
 
 static void CreateRice(void)

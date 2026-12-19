@@ -55,6 +55,7 @@ typedef enum {
     MAP_PROP_ANCIENT_WELL,
     MAP_PROP_WELL_COURT,    // "well_court": paving + stone well + entry lantern pair (w/d court, pavingStyle)
     MAP_PROP_LANTERN_ROW,   // "lantern_row": (x,z)->(x2,z2), bays = count, w = side offset metres
+    MAP_PROP_BAMBOO_GATE,   // "bamboo_gate": light culm gate with fence wings (w = clear width)
 } MapZonePropKind;
 
 typedef struct {

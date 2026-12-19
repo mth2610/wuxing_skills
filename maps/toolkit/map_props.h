@@ -1897,7 +1897,7 @@ typedef struct
     int sunColor, skyAmbient, groundAmbient, upView;
     int cloud, worldFromView, debug, night, haze, lamp;
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
-    int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid;
+    int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
     int waterEye, waterSky, waterSun, waterToSun, waterTime, waterWake, waterWind, waterReachSplitY;
 } MapSurfaceShader;
@@ -1920,6 +1920,7 @@ typedef struct
     Vector4 streamRange;  // (xIn0, xIn1, xOut0, xOut1); xOut1 <= xIn0 disables stream
     Vector4 paddyRect;    // (minX, maxX, minZ, maxZ); maxX <= minX disables field
     Vector4 paddyGrid;    // (furrowOriginX, furrowFreq, dikeOriginZ, dikePitch)
+    Vector4 paddyGridNS;  // (dikeOriginX, dikePitchX, 0, 0); pitch <= 0.01 disables the N-S dike mask
     Vector4 clayGradient; // (zStart, zEnd, 0, 0)
     Vector3 clayColorA;
     Vector3 clayColorB;
@@ -2013,9 +2014,60 @@ typedef struct
     float (*groundHeight)(float x, float z, void *ctx);
     float (*roadClearance)(float x, float z, void *ctx); // Optional road taper distance callback
     void *ctx;
+    unsigned int seed;      // crown jitter + breach placement (0 = fixed legacy profile)
+    float crownJitter;      // 0..0.5: per-slice crown lift variation fraction (0 = off)
+    float breachEvery;      // metres between seeded low breaches along a ridge (<=0.5 = off)
 } MapPaddyDikeConfig;
 
 Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg);
+
+// --- Unified flooded-paddy layout (map_props_paddy.inl) ----------------------
+// One descriptor drives every paddy layer from the same numbers: dike ridge
+// lines (geometry), terrain basin mask, terrain-shader parcel/furrow/dike
+// uniforms, per-parcel water rects, and the rice planting grid. Perimeter
+// values are ridge CENTRE lines; fieldWidth/fieldDepth are parcel pitches.
+typedef struct
+{
+    float        minX, maxX, minZ, maxZ;
+    float        fieldWidth;   // N-S parcel pitch (ridge spacing along X)
+    float        fieldDepth;   // E-W parcel pitch (ridge spacing along Z)
+    float        floorY;       // absolute basin floor elevation
+    float        waterY;       // absolute flood surface elevation
+    float        rowSpacing;   // rice pitch along Z within a parcel
+    float        colSpacing;   // rice pitch along X within a parcel
+    unsigned int seed;
+} MapPaddyLayout;
+
+int  MapPaddyLayout_EwRidgeCount(const MapPaddyLayout *layout);
+int  MapPaddyLayout_NsRidgeCount(const MapPaddyLayout *layout);
+int  MapPaddyLayout_FillEwRidges(const MapPaddyLayout *layout, float *outZ, int maxOut);
+int  MapPaddyLayout_FillNsRidges(const MapPaddyLayout *layout, float *outX, int maxOut);
+// Shader uniforms derived from the layout: rect for u_paddyRect, grid for
+// u_paddyGrid (furrow freq = 2pi/colSpacing so mud furrows align with planting
+// columns), gridNS for u_paddyGridNS. Any output may be NULL.
+void MapPaddyLayout_TerrainParams(const MapPaddyLayout *layout, Vector4 *rect, Vector4 *grid, Vector4 *gridNS);
+// Parcel rect (x0,x1,z0,z1) inset metres from the ridge centres. nsIndex < 0
+// spans all columns (one water patch per E-W field). False if out of range.
+bool MapPaddyLayout_FieldRect(const MapPaddyLayout *layout, int ewIndex, int nsIndex, float inset, Vector4 *outRect);
+// Smooth 0..1 basin mask over the layout rect (feather outside the perimeter ridges).
+float MapPaddyLayout_BasinMask(const MapPaddyLayout *layout, float x, float z, float feather);
+// Fills a dike config from the layout (ridge arrays must outlive the call;
+// slice step 0.5 m E-W, 1.0 m N-S; seeded crown jitter + breaches enabled).
+void MapPaddyLayout_DikeConfig(const MapPaddyLayout *layout,
+                               const float *ewRidgeZ, const float *nsRidgeX,
+                               float (*groundHeight)(float, float, void *),
+                               float (*roadClearance)(float, float, void *), void *ctx,
+                               float texMeters, Texture2D diffuseTex,
+                               MapPaddyDikeConfig *outCfg);
+// Rice planting grid: rows/columns per parcel with dike margins, per-parcel
+// maturity, seeded holes/jitter, and optional ground (NAN = skip) / clearance
+// (>= 0.545 m post-jitter) callbacks. Column bounds are fitted against the
+// clearance callback by bisection, so rows bend around roads instead of
+// planting through them. Returns tufts written (<= capacity).
+int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
+                                MapMeadowPlacement *out, int capacity,
+                                float (*sampleGroundY)(float, float, void *), void *groundCtx,
+                                float (*clearance)(float, float, void *), void *clearanceCtx);
 
 // Regional DEM terrain tiles (map_props_region.inl)
 typedef struct

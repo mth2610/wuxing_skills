@@ -438,6 +438,7 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "ancient_well") == 0) return MAP_PROP_ANCIENT_WELL;
     if (strcmp(s, "well_court") == 0) return MAP_PROP_WELL_COURT;
     if (strcmp(s, "lantern_row") == 0) return MAP_PROP_LANTERN_ROW;
+    if (strcmp(s, "bamboo_gate") == 0) return MAP_PROP_BAMBOO_GATE;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -870,6 +871,9 @@ void MapZoneData_DrawProps(const MapZoneData *data,
             }
             case MAP_PROP_VILLAGE_GATE:
                 VillageKit_DrawVillageGate(origin, p->yaw, p->w > 1.0f ? p->w : 6.0f, p->flag);
+                break;
+            case MAP_PROP_BAMBOO_GATE:
+                VillageKit_DrawBambooGate(origin, p->yaw, p->w > 1.0f ? p->w : 3.6f);
                 break;
             case MAP_PROP_HAYSTACK:
                 VillageKit_DrawHaystack(origin, p->w > 0.2f ? p->w : 1.4f, p->h > 0.2f ? p->h : 2.6f);
