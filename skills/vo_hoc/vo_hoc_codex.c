@@ -5,6 +5,7 @@
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap.h"
+#include "skills/wood/hoi_truc_quyen/truc_an.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,7 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     0.85f * XDLC_SOLAR_MARK_BURN_HP / XDLC_SOLAR_MARK_STACKS,
     14.0f * TVKP_FROST_MARK_FREEZE_SECS / TVKP_FROST_MARK_STACKS,
     0.80f * LFKP_STEEL_MARK_BLEED_HP / LFKP_STEEL_MARK_STACKS,
+    [VH_FX_TRUC_MARK] = 8.0f * HTQ_ROOT_SECS / HTQ_MARK_STACKS,
 };
 
 /* Radar axis: 0=Công, 1=Thủ, 2=Khống, 3=Trợ */
@@ -107,7 +109,8 @@ static const int kFxAxis[VH_FX_COUNT] = {
     2, /* VENOM_MARK */
     0, /* SOLAR_MARK */
     2, /* FROST_MARK */
-    0  /* STEEL_MARK */
+    0, /* STEEL_MARK */
+    [VH_FX_TRUC_MARK] = 2,
 };
 
 static const VoHocSkillDef kVoHocSkills[] = {
@@ -630,6 +633,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap_codex.inl"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu_codex.inl"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap_codex.inl"
+#include "skills/wood/hoi_truc_quyen/hoi_truc_quyen_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -661,6 +665,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực Kiếm Pháp";
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển Công Phu";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong Kiếm Pháp";
+        case VH_SET_HOI_TRUC_QUYEN: return "Hồi Trúc Quyền";
         default: return "Cơ Bản";
     }
 }
@@ -796,14 +801,14 @@ bool VoHoc_IsSkillRoleCompatibleWithSlot(const char *skillName, int slot) {
     return role == VH_ROLE_SUPPORT;
 }
 
-bool VoHoc_ValidateAll(char *errBuf, int errLen) {
-    for (int setId = 1; setId < VH_SET_COUNT; setId++) {
+static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
+    for (int setId = first; setId < end; setId++) {
         int strikes = 0, supports = 0, elem = -1;
         int visualTiers[4] = { 0 };
         bool sapSchool = (setId == VH_SET_TOI_TAM_CHUONG || setId == VH_SET_NGU_DOC_THAN_CHUONG ||
                           setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG ||
                           setId == VH_SET_TUYET_VUC_KIEM_PHAP ||
-                          setId == VH_SET_LANG_PHONG_KIEM_PHAP);
+                          setId == VH_SET_LANG_PHONG_KIEM_PHAP || setId == VH_SET_HOI_TRUC_QUYEN);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
         float burstExp = 0.0f;
@@ -832,7 +837,7 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
             for (int f = 0; f < standalone.fxCount; f++) {
                 if (standalone.fx[f].fx == VH_FX_SAP_MARK || standalone.fx[f].fx == VH_FX_VENOM_MARK ||
                     standalone.fx[f].fx == VH_FX_SOLAR_MARK || standalone.fx[f].fx == VH_FX_FROST_MARK ||
-                    standalone.fx[f].fx == VH_FX_STEEL_MARK) {
+                    standalone.fx[f].fx == VH_FX_STEEL_MARK || standalone.fx[f].fx == VH_FX_TRUC_MARK) {
                     standalone.fx[f].amount = 0.0f;
                 }
             }
@@ -934,6 +939,18 @@ bool VoHoc_ValidateAll(char *errBuf, int errLen) {
         (void)sumB;
     }
     return true;
+}
+
+bool VoHoc_ValidateAll(char *errBuf, int errLen) {
+    return ValidateSets(VH_SET_NONE + 1, VH_SET_COUNT, errBuf, errLen);
+}
+
+bool VoHoc_ValidateSet(VoHocSetId setId, char *errBuf, int errLen) {
+    if (setId <= VH_SET_NONE || setId >= VH_SET_COUNT) {
+        snprintf(errBuf, (size_t)errLen, "Invalid Vo Hoc set %d", (int)setId);
+        return false;
+    }
+    return ValidateSets(setId, setId + 1, errBuf, errLen);
 }
 
 void VoHoc_GetSkillUnlockCost(const char *skillName, const bool *unlockedFlags, int skillCount,

@@ -1013,6 +1013,7 @@ typedef struct {
     float swayAmp;          /* Sway amplitude in meters (default 0.0f) */
     float time;             /* Animation time in seconds */
     unsigned int seed;      /* PRNG seed for deterministic roughness */
+    bool annularNodes;      /* Smooth shaft with narrow joints at knot peaks */
 } PMRmfTubeConfig;
 
 typedef struct {

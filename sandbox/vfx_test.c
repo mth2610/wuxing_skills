@@ -1119,6 +1119,16 @@ static VFX_WoodVineConfig VFXTest_BuildWoodVineConfig(Vector3 startPos, Vector3 
     // -------------------------------------------------------------------------
     float cycleT = fmodf(meshTime, 6.0f);
     cfg.sapPhase = meshTime * 2.0f;
+    if (cfg.variant == WOOD_VINE_VARIANT_BAMBOO)
+    {
+        // Expose the loaded bow and its release in profile, clear of the player.
+        cfg.startPos = Vector3Add(startPos, (Vector3){0.38f, 0.85f, 0.0f});
+        cfg.targetPos = Vector3Add(cfg.startPos, (Vector3){2.6f, 0.36f, 0.0f});
+        cfg.targetRadius = 0.0f;
+        cfg.combo = WOOD_VINE_COMBO_BARE_STEM;
+        const float release = VFXTest_Smoothstep(1.9f, 2.1f, cycleT);
+        cfg.bambooBend = (Vector3){0.0f, 0.65f * (1.0f - release), 0.0f};
+    }
 
     if (cycleT < 1.6f)
     {
@@ -2767,6 +2777,7 @@ void VFXTest_UpdateVolumeTrail(float dt)
 static bool VFXTest_UIVariantUsesShift(void)
 {
     return VFXTest_IsNewFxNamed("RIBBON BURST") ||
+           VFXTest_IsNewFxNamed("WOOD VINE") ||
            VFXTest_IsNewFxNamed("GUIDED MOTION") ||
            VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
@@ -2779,6 +2790,7 @@ static bool VFXTest_UIVariantUsesShift(void)
 
 static const char *VFXTest_UIActiveVariant(void)
 {
+    if (VFXTest_IsNewFxNamed("WOOD VINE")) return VFX_WoodVineVariant_Name(s_liveWoodVineConfig.variant);
     if (VFXTest_IsNewFxNamed("GUIDED MOTION")) return s_guidedFixturePresetNames[s_guidedFixturePreset];
     if (VFXTest_IsNewFxNamed("MESH PARTICLE EMITTER")) return VFX_MeshParticleVariant_Name(s_meshParticleFixtureVariant);
     if (VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL")) return VFX_VolumeTrailPreset_Name((VFX_VolumeTrailPreset)s_liveVolumeTrailConfig.preset);
@@ -4230,6 +4242,17 @@ void VFXTest_Draw3D(void)
         }
         else if (VFXTest_IsNewFxNamed("WOOD VINE") || VFXTest_IsNewFxNamed("WOOD LEAVES") || VFXTest_IsNewFxNamed("WOOD FLOWER") || VFXTest_IsNewFxNamed("WOOD PETALS"))
         {
+            if (VFXTest_IsNewFxNamed("WOOD VINE") && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)))
+            {
+                int step = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+                if (step)
+                {
+                    int variant = (int)s_liveWoodVineConfig.variant + step + WOOD_VINE_VARIANT_COUNT;
+                    s_liveWoodVineConfig.variant = (VFX_WoodVineVariant)(variant % WOOD_VINE_VARIANT_COUNT);
+                    s_meshTime = 0.0f;
+                    VFXTest_RefreshInspectorParams(true);
+                }
+            }
             if (IsKeyPressed(KEY_SEMICOLON))
             {
                 Vector3 spawnOrigin = Vector3Add(s_prefabStartPos, (Vector3){0, 3.2f, 0});
@@ -4869,6 +4892,22 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
             s_liveMotionRibbonConfig.width = MotionRibbonFixtureWidth(s_motionRibbonFixturePreset);
             s_liveMotionRibbonConfig.lifetime = MotionRibbonFixtureLifetime(s_motionRibbonFixturePreset);
         }
+    }
+
+    if (VFXTest_IsNewFxNamed("WOOD VINE")) {
+        VFXTest_InitLiveConfigs();
+        const char *value = getenv("WUXING_WOOD_VINE_VARIANT");
+        if (value && *value) {
+            for (int i = 0; i < WOOD_VINE_VARIANT_COUNT; ++i) {
+                VFX_WoodVineVariant variant = (VFX_WoodVineVariant)i;
+                if (VFXTest_StrCaseEq(value, VFX_WoodVineVariant_Name(variant)) ||
+                    (variant == WOOD_VINE_VARIANT_BAMBOO && VFXTest_StrCaseEq(value, "bamboo"))) {
+                    s_liveWoodVineConfig.variant = variant;
+                    break;
+                }
+            }
+        }
+        TraceLog(LOG_INFO, "WOOD VINE capture: %s", VFX_WoodVineVariant_Name(s_liveWoodVineConfig.variant));
     }
 
     const char *envR = getenv("WUXING_WOOD_REACTION");

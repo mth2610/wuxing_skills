@@ -1,6 +1,7 @@
 #include "sandbox/sandbox_core.h"
 #include "skills/skill_manager.h"
 #include "skills/skill_helper.h"
+#include "skills/wood/hoi_truc_quyen/hoi_truc_quyen.h"
 #include "core/composition/visual_composer.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h" // EnvShadow_IsCapturing — skip non-casters in the shadow pass
@@ -261,6 +262,8 @@ void Sandbox_FacePlayerToward(const PlayerEntity* player, Vector3 worldPos) {
     float dz = worldPos.z - player->position.z;
     if (dx * dx + dz * dz > 0.0001f) {
         g_playerModelYaw = atan2f(dx, dz);
+        if (HoiTrucQuyen_IsActive(player->agentId))
+            Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     }
 }
 
@@ -519,7 +522,8 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
     }
 
     {
-        bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
+        bool hasSword = !HoiTrucQuyen_IsActive(player->agentId) &&
+                        PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
         bool isMoving = (inputX != 0.0f || inputZ != 0.0f);
         const Agent *pa = Entity_GetAgent(player->agentId);
         CharacterAnimSlot locoSlot = hasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
@@ -877,6 +881,8 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         }
     }
     Entity_SetPosition(player->agentId, player->position);
+    if (HoiTrucQuyen_IsActive(player->agentId))
+        Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     if (!enemyCrowdControlled) {
         Entity_SetPosition(enemy->agentId, enemy->position);
     }
@@ -1008,7 +1014,20 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
         if (hasPose) {
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
         }
+        // Only change the renderer for this draw (shadow and colour). The
+        // outfit mask alone does not suppress weapons without a full outfit.
+        ModularInstance *unarmed = HoiTrucQuyen_IsActive(player->agentId)
+                                ? Wardrobe_GetGlobalModularInstance() : NULL;
+        int right = -1, left = -1;
+        if (unarmed) {
+            right = unarmed->loadout.itemIndices[MODULAR_SLOT_WEAPON_R];
+            left = unarmed->loadout.itemIndices[MODULAR_SLOT_WEAPON_L];
+            if (right >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_R, -1);
+            if (left >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_L, -1);
+        }
         CharacterModel_Draw(&player->anim, player->position, drawYaw, 1.0f, WHITE);
+        if (right >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_R, right);
+        if (left >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_L, left);
         if (hasPose) {
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
         }

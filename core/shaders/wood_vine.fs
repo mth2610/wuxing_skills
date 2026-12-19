@@ -6,6 +6,7 @@
 uniform float u_growth;
 uniform float u_wither;
 uniform float u_fire;
+uniform float u_bambooNodes;
 uniform float u_sapPulseFreq;
 uniform float u_sapPulseSpeed;
 uniform vec4  u_baseColor;     // Dark bark tone (e.g. 0.16, 0.10, 0.06)
@@ -39,6 +40,16 @@ void main()
     // Tender growth follows the active front, not the completed tip.
     float tipTender = smoothstep(max(0.0, u_growth - 0.22), max(0.001, u_growth), arc);
     vec3 lushAlbedo = mix(agedBark, u_foliageColor.rgb * (0.52 + woodNoise * 0.20), tipTender * 0.65);
+    float collar = 0.0;
+    if (u_bambooNodes > 0.0) {
+        // Pale, waxy sheaths on the widened rings with a dark lip underneath.
+        float joint = fract(arc * u_bambooNodes) - 0.5;
+        collar = 1.0 - smoothstep(0.045, 0.11, abs(joint));
+        float lip = 1.0 - smoothstep(0.025, 0.085, abs(joint + 0.12));
+        vec3 shaft = mix(u_baseColor.rgb, u_foliageColor.rgb, 0.38 + 0.26 * barkRibs + 0.19 * tipTender);
+        vec3 sheath = mix(u_foliageColor.rgb, vec3(1.0), 0.48);
+        lushAlbedo = mix(shaft * (1.0 - 0.56 * lip), sheath, collar);
+    }
     vec3 albedo = Wood_WitherAlbedo(lushAlbedo, u_wither, arc);
     // Char is independent of the dry-wood wither palette.
     albedo = mix(albedo, u_baseColor.rgb * (0.65 + 0.65 * barkRibs), clamp(u_fire, 0.0, 1.0));
@@ -62,6 +73,7 @@ void main()
 
     // Sap only shines through deep bark fissures, never as a flat wash
     float fissureVein = smoothstep(0.68, 0.94, barkFibers * 0.7 + (1.0 - barkRibs) * 0.3);
+    if (u_bambooNodes > 0.0) fissureVein = 0.34 * collar + 0.18 * tipTender;
     vec3 sapGlow = u_sapColor.rgb * (sapFactor * fissureVein * 1.5);
 
     // 6. Subtle botanical velvet rim lighting (subsurface peach-fuzz)

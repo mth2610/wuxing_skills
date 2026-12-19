@@ -40,7 +40,9 @@
 #include "sandbox/sandbox_core.h"
 #include "raymath.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static PlayerEntity *s_player;
@@ -2682,6 +2684,186 @@ static AutoTestResult AutoTest_OwAutoNavLakeAvoidanceStep(int frameInCase, char 
   return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
 }
 
+static const char *const s_hoiTrucNames[AGENT_SKILL_SLOTS] = {
+  "DOT_TRUC_CHI", "TAO_DIEP_CUOC", "CAU_TRUC_THU", "BAT_SAO_TRUU",
+  "SONG_CAN_PHACH", "KHEP_PHEN_THU", "THOAT_TROC_BO"
+};
+
+static AutoTestResult AutoTest_HoiTrucCombat(int frame, char *reason, int size)
+{
+  (void)frame;
+  if (!VoHoc_ValidateSet(VH_SET_HOI_TRUC_QUYEN, reason, size)) return AUTOTEST_FAIL;
+  bool unlocked[128] = {false};
+  int count = GetRegisteredSkillCount();
+  if (!AutoTest_ExpectTrue(count <= (int)(sizeof(unlocked) / sizeof(unlocked[0])),
+                           "shop unlock capacity", reason, size)) return AUTOTEST_FAIL;
+  AutoTest_ResetArenaToDefault();
+  Entity_Init();
+  const Vector3 zero = {0};
+  const SkillParams params = {.level = 1, .quantity = 1, .sizeScale = 1.0f};
+  for (int i = 0; i < AGENT_SKILL_SLOTS; ++i) {
+    const char *name = s_hoiTrucNames[i];
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    int id = Skill_GetIndexByName(name);
+    int wrongSlot = i < AGENT_STRIKE_SLOTS ? AGENT_STRIKE_SLOTS : 0;
+    if (!def || def->setId != VH_SET_HOI_TRUC_QUYEN || id < 0 || id >= count ||
+        !VoHoc_IsSkillRoleCompatibleWithSlot(name, i) || VoHoc_IsSkillRoleCompatibleWithSlot(name, wrongSlot)) {
+      snprintf(reason, (size_t)size, "%s missing or incompatible with slot %d", name, i);
+      return AUTOTEST_FAIL;
+    }
+    int gold = 0, element = -1, stones = 0;
+    VoHocSetId set = VH_SET_NONE;
+    VoHoc_GetSkillUnlockCost(name, unlocked, count, &gold, &element, &stones, &set);
+    if (gold != (i == 0 ? 150 : 300) || stones != (i == 0 ? 3 : 6) ||
+        element != 1 || set != VH_SET_HOI_TRUC_QUYEN) {
+      snprintf(reason, (size_t)size, "%s shop price %d/%d element %d set %d", name, gold, stones, element, (int)set);
+      return AUTOTEST_FAIL;
+    }
+    unlocked[id] = true;
+    // Independent close-range pairs. Leave entity timers frozen so we can inspect
+    // exact impact values after the skill manager has also finished recovery.
+    Vector3 origin = {6.0f * (i % 3), 0.0f, 4.4f + 6.0f * (i / 3 - 1)};
+    Vector3 aim = Vector3Add(origin, (Vector3){1.35f, 0, 0});
+    int caster = Entity_SpawnAgent(origin, 100, 1, TEAM_ALLY, ARCH_HERO);
+    int target = Entity_SpawnAgent(aim, 100, 0, TEAM_ENEMY, ARCH_HERO);
+    int rear = Entity_SpawnAgent(Vector3Subtract(origin, (Vector3){1,0,0}), 100, 0, TEAM_ENEMY, ARCH_HERO);
+    const Agent *c = Entity_GetAgent(caster), *t = Entity_GetAgent(target), *r = Entity_GetAgent(rear);
+    if (!AutoTest_ExpectTrue(c && t && r, "spawn Hồi Trúc test agents", reason, size)) return AUTOTEST_FAIL;
+    Entity_SetEquippedSkill(caster, i, id, 1);
+    if (i == 0) Entity_AddMark(target, 1, 2, 3, 4.0f);
+    if (i == 3) {
+      Entity_ApplyStun(target, 0.10f);
+      Entity_Update(0.20f); // First control ended, DR window still open.
+    }
+    if (i == 6) {
+      Entity_ApplyDamage(caster, 20, zero);
+      Entity_ApplyRoot(caster, 1.0f);
+    }
+    // A replay drops the free-cast flag before impact. It must stay visual only.
+    for (int replay = 1; replay >= 0; --replay) {
+      SkillManager_SetFreeCast(replay != 0);
+      bool cast = CastSkill(id, caster, origin, aim, params);
+      SkillManager_SetFreeCast(false);
+      UpdateSkillManager(def->castSecs - 0.01f, aim, 0.35f);
+      if (!cast || t->health != 100 || c->shield > 0 || (i == 6 && (!Entity_IsRooted(caster) || c->health != 80))) {
+        snprintf(reason, (size_t)size, "%s rejected or fired during windup", name);
+        return AUTOTEST_FAIL;
+      }
+      UpdateSkillManager(0.02f, aim, 0.35f);
+      float hp = 100 - (replay ? 0 : def->baseDamage);
+      if (!AutoTest_ExpectFloatNear(t->health, hp, 0.01f, name, reason, size)) return AUTOTEST_FAIL;
+      UpdateSkillManager(0.55f, aim, 0.35f);
+      if (r->health != 100 || fabsf(t->health - hp) > 0.01f ||
+          (replay && (c->shield > 0 || Entity_GetMarkStacks(target, 1) != (i == 0 ? 2 : 0)))) {
+        snprintf(reason, (size_t)size, "%s replay, rear hit or duplicate impact", name);
+        return AUTOTEST_FAIL;
+      }
+    }
+    if (i > 0 && i < AGENT_STRIKE_SLOTS && Entity_GetMarkStacks(target, 1) != 1) {
+      snprintf(reason, (size_t)size, "%s missing Trúc Ấn", name);
+      return AUTOTEST_FAIL;
+    }
+    bool effect = false;
+    switch (i) {
+      case 0: effect = fabsf(t->rootTimer - 0.45f) < 0.01f && Entity_GetMarkStacks(target, 1) == 0; break;
+      case 1: effect = fabsf(Entity_GetSpeedMult(target) - 0.70f) < 0.01f; break;
+      case 2: effect = t->pullTimer > 0 && t->pullTarget.x < aim.x; break;
+      case 3: effect = t->vState == AGENT_JUMPING && t->ccDrCount == 2 &&
+                       fabsf(t->velocity.y - 0.75f) < 0.02f; break; // 5 m/s² × 0.30 s / 2
+      case 4: effect = t->velocity.x > 0; break;
+      case 5: effect = fabsf(Entity_GetShield(caster) - 21) < 0.01f; break;
+      case 6: effect = !Entity_IsRooted(caster) && fabsf(c->health - 86) < 0.01f; break;
+    }
+    if (!AutoTest_ExpectTrue(effect, name, reason, size)) return AUTOTEST_FAIL;
+  }
+  // Two simultaneous bindings must pay the set bonus only once per sweep.
+  for (int pieces = VO_HOC_TIER_MINOR_COUNT; pieces <= VO_HOC_TIER_MAJOR_COUNT; pieces += 3) {
+    const bool full = pieces == VO_HOC_TIER_MAJOR_COUNT;
+    Vector3 p = {full ? 12 : 6, 0, 10.4f};
+    Vector3 aim = Vector3Add(p, (Vector3){1.35f, 0, 0});
+    int caster = Entity_SpawnAgent(p, 100, 1, TEAM_ALLY, ARCH_HERO);
+    int a = Entity_SpawnAgent(aim, 100, 0, TEAM_ENEMY, ARCH_HERO);
+    int b = Entity_SpawnAgent(Vector3Add(aim, (Vector3){0, 0, 0.75f}), 100, 0, TEAM_ENEMY, ARCH_HERO);
+    const Agent *c = Entity_GetAgent(caster), *ta = Entity_GetAgent(a), *tb = Entity_GetAgent(b);
+    if (!AutoTest_ExpectTrue(c && ta && tb, "spawn set-bonus agents", reason, size)) return AUTOTEST_FAIL;
+    for (int i = 0; i < pieces; ++i)
+      Entity_SetEquippedSkill(caster, i, Skill_GetIndexByName(s_hoiTrucNames[i]), 1);
+    Entity_AddMark(a, 1, 2, 3, 4.0f);
+    Entity_AddMark(b, 1, 2, 3, 4.0f);
+    Entity_AddMark(b, 0, 1, 3, 4.0f);
+    int jab = Skill_GetIndexByName(s_hoiTrucNames[0]);
+    if (!CastSkill(jab, caster, p, aim, params)) return AUTOTEST_FAIL;
+    AbortSkill(jab, caster);
+    UpdateSkillManager(0.3f, aim, 0.35f);
+    if (!AutoTest_ExpectTrue(!Skill_HasActiveInstance(jab, caster) && ta->health == 100, "abort jab", reason, size))
+      return AUTOTEST_FAIL;
+    int sweep = Skill_GetIndexByName(s_hoiTrucNames[1]);
+    float expectedMana = c->mana - Skill_GetManaCost(sweep) + 1;
+    if (!CastSkill(sweep, caster, p, aim, params)) return AUTOTEST_FAIL;
+    UpdateSkillManager(0.35f, aim, 0.35f);
+    if (!AutoTest_ExpectFloatNear(ta->rootTimer, 0.45f, 0.01f, "dry binding", reason, size) ||
+        !AutoTest_ExpectFloatNear(tb->rootTimer, 0.55f, 0.01f, "water binding", reason, size) ||
+        !AutoTest_ExpectFloatNear(c->mana, expectedMana, 0.01f, "one refund", reason, size) ||
+        !AutoTest_ExpectFloatNear(Entity_GetSpeedMult(caster), full ? 1.2f : 1.0f, 0.01f, "set haste", reason, size))
+      return AUTOTEST_FAIL;
+    Entity_Update(0.51f);
+    if (!AutoTest_ExpectFloatNear(Entity_GetSpeedMult(caster), 1, 0.01f, "haste expired", reason, size))
+      return AUTOTEST_FAIL;
+  }
+  return AUTOTEST_PASS;
+}
+
+// Opt-in capture. Use the actual player so model sockets and facing match gameplay.
+static AutoTestResult AutoTest_HoiTrucCapture(int frame, char *reason, int size)
+{
+  static int slot, elapsed, hit;
+  if (frame == 0) {
+    slot = elapsed = 0;
+    AutoTest_ResetArenaToDefault();
+    // GameScreen_Init runs after InitSandbox. Autotest skips the interactive
+    // sandbox's missing-player respawn, so provision a live caster here.
+    Entity_Init();
+    s_player->agentId = Entity_SpawnAgent(s_player->position, 100, 1, TEAM_ALLY, ARCH_HERO);
+    if (!AutoTest_ExpectTrue(s_player->agentId >= 0, "spawn capture player", reason, size))
+      return AUTOTEST_FAIL;
+    for (int i = 0; i < AGENT_SKILL_SLOTS; ++i)
+      Entity_SetEquippedSkill(s_player->agentId, i, Skill_GetIndexByName(s_hoiTrucNames[i]), 1);
+    camera.fovy = 30.0f;
+    return AUTOTEST_RUNNING;
+  }
+  const char *name = s_hoiTrucNames[slot];
+  Vector3 p = s_player->position;
+  if (elapsed == 0) {
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    int id = Skill_GetIndexByName(name);
+    // Side view for reach, three-quarter front for crossed forearms.
+    Vector3 aim = Vector3Add(p, slot < AGENT_STRIKE_SLOTS
+                                  ? (Vector3){2.0f,0,0} : (Vector3){0.45f,0,1.95f});
+    Entity_RestoreMana(s_player->agentId, 100);
+    if (!def || id < 0 || !CastSkill(id, s_player->agentId, p, aim,
+            (SkillParams){.level = 1, .quantity = 1, .sizeScale = 1.0f})) {
+      const Agent *agent = Entity_GetAgent(s_player->agentId);
+      snprintf(reason, (size_t)size, "Cannot capture %s (skill=%d, codex=%d, agent=%d, mana=%.1f)",
+               name, id, def != NULL, s_player->agentId, agent ? agent->mana : -1.0f);
+      return AUTOTEST_FAIL;
+    }
+    Sandbox_FacePlayerToward(s_player, aim);
+    hit = (int)ceilf(def->castSecs * 60.0f);
+  }
+  const char *phase = elapsed == hit / 2 ? "windup" : elapsed == hit + 1 ? "impact" :
+                      elapsed == hit + 7 ? "recoil" : NULL;
+  if (phase) {
+    char label[96];
+    snprintf(label, sizeof(label), "hoi_truc_%s_%s", name, phase);
+    AutoTest_SaveScreenshotWorld(label, camera, Vector3Add(p, (Vector3){1.0f, 1.0f, 0}), 2.65f);
+  }
+  if (++elapsed > hit + 32) {
+    elapsed = 0;
+    if (++slot == AGENT_SKILL_SLOTS) return AUTOTEST_PASS;
+  }
+  return AUTOTEST_RUNNING;
+}
+
 void AutoTestCases_Register(PlayerEntity *player)
 {
   s_player = player;
@@ -2731,5 +2913,9 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("ow_autonav_quest_flow", AutoTest_OwAutoNavQuestFlowStep, 5);
   AutoTest_Register("ow_autonav_lake_avoidance", AutoTest_OwAutoNavLakeAvoidanceStep, 5);
   Tvkp_RegisterSelfTest();
+  AutoTest_Register("hoi_truc_quyen_combat", AutoTest_HoiTrucCombat, 1);
+  const char *only = getenv("WUXING_AUTOTEST_CASE");
+  if (only && strcmp(only, "hoi_truc_quyen_capture") == 0)
+    AutoTest_Register(only, AutoTest_HoiTrucCapture, 600);
 }
 

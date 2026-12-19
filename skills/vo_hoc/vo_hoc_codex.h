@@ -25,6 +25,7 @@ typedef enum {
     VH_SET_TUYET_VUC_KIEM_PHAP = 8,
     VH_SET_THO_THIEN_CONG_PHU = 9, /* Bộ Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ) */
     VH_SET_LANG_PHONG_KIEM_PHAP = 10, /* Bộ Kim 7 chiêu (Lăng Phong Kiếm Pháp — Khinh Công) */
+    VH_SET_HOI_TRUC_QUYEN,
     VH_SET_COUNT
 } VoHocSetId;
 
@@ -90,6 +91,7 @@ typedef enum {
     VH_FX_SOLAR_MARK,
     VH_FX_FROST_MARK,
     VH_FX_STEEL_MARK,
+    VH_FX_TRUC_MARK,
     VH_FX_COUNT
 } VoHocFx;
 
@@ -165,8 +167,9 @@ VoHocLoadoutSummary VoHoc_EvalLoadout(const int *equippedSkillIds, int count);
 bool VoHoc_IsSkillRoleCompatibleWithSlot(const char *skillName, int slot);
 VoHocRole VoHoc_GetSkillRoleByName(const char *skillName);
 
-/* Machine-checks constraints C1-C8 for all registered sets. Returns true iff all pass. */
+/* Both entry points run the same balance checks and report the first failure. */
 bool VoHoc_ValidateAll(char *errBuf, int errLen);
+bool VoHoc_ValidateSet(VoHocSetId setId, char *errBuf, int errLen);
 
 /* Shop pricing helper (VO_HOC_BALANCE.md §7): 300 gold + 6 stones, 50% off for 1st skill in set. */
 void VoHoc_GetSkillUnlockCost(const char *skillName, const bool *unlockedFlags, int skillCount,

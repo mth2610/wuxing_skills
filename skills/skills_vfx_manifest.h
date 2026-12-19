@@ -367,6 +367,27 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "LFKP_TRUY_PHONG_THICH", 0, {
     }},
+    { "BAT_SAO_TRUU", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "CAU_TRUC_THU", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "DOT_TRUC_CHI", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "KHEP_PHEN_THU", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "SONG_CAN_PHACH", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "TAO_DIEP_CUOC", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "THOAT_TROC_BO", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

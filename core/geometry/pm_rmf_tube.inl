@@ -31,6 +31,7 @@ PMRmfTubeConfig PMRmfTube_DefaultConfig(void)
     cfg.swayAmp = 0.0f;
     cfg.time = 0.0f;
     cfg.seed = 12345;
+    cfg.annularNodes = false;
     return cfg;
 }
 
@@ -261,7 +262,8 @@ void PMRmf_BuildTube(const Vector3 *pathPoints, int pathCount,
         // c) Bark knots: 1.0 + knotAmp * sin^4(knotFreq * 2*PI * arc)
         float sKnot = sinf(cfg->knotFreq * (2.0f * PI) * arc);
         float sKnot4 = sKnot * sKnot * sKnot * sKnot;
-        float knot = 1.0f + cfg->knotAmp * sKnot4;
+        float profile = cfg->annularNodes ? sKnot4 * sKnot4 * sKnot4 * sKnot4 : sKnot4;
+        float knot = 1.0f + cfg->knotAmp * profile;
 
         float nominalRadius = cfg->baseRadius * taper * flare * knot;
         if (nominalRadius < 0.001f) nominalRadius = 0.001f;
@@ -276,8 +278,11 @@ void PMRmf_BuildTube(const Vector3 *pathPoints, int pathCount,
         {
             float phi = (float)j * (2.0f * PI) / (float)radialSegs;
             // Botanical corded sinews (demon vine fluting: 3 twisted cords spiral along length)
-            float fluting = 1.0f + 0.12f * cosf(phi * 3.0f + arc * 14.0f);
-            float dFluting_dPhi = -0.36f * sinf(phi * 3.0f + arc * 14.0f);
+            float fluting = 1.0f, dFluting_dPhi = 0.0f;
+            if (!cfg->annularNodes) {
+                fluting += 0.12f * cosf(phi * 3.0f + arc * 14.0f);
+                dFluting_dPhi = -0.36f * sinf(phi * 3.0f + arc * 14.0f);
+            }
 
             // Organic micro-roughness per vertex
             float noiseVal = ProceduralMesh__Noise2(i, j, (int)cfg->seed);

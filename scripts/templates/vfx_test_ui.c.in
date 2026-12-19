@@ -353,6 +353,7 @@ static void VFXTest_UIDrawButton(Rectangle rect, const char *text, bool active)
 static bool VFXTest_UIVariantUsesShift(void)
 {
     return VFXTest_IsNewFxNamed("GUIDED MOTION") ||
+           VFXTest_IsNewFxNamed("WOOD VINE") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
            VFXTest_IsNewFxNamed("SEISMIC WAVE") ||
@@ -362,6 +363,7 @@ static bool VFXTest_UIVariantUsesShift(void)
 
 static const char *VFXTest_UIActiveVariant(void)
 {
+    if (VFXTest_IsNewFxNamed("WOOD VINE")) return VFX_WoodVineVariant_Name(s_liveWoodVineConfig.variant);
     if (VFXTest_IsNewFxNamed("SHOCKWAVE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveDesc()->variant);
     if (VFXTest_IsNewFxNamed("SHOCKWAVE SPHERE")) return VFX_ShockwaveVariant_Name(VFXTest_GetShockwaveSphereDesc()->variant);
     if (VFXTest_IsNewFxNamed("GUIDED MOTION")) return s_guidedFixturePresetNames[s_guidedFixturePreset];

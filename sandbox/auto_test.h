@@ -6,7 +6,8 @@
 #include <stdbool.h>
 
 // Automated self-test harness, active only when the env var WUXING_AUTOTEST
-// is set. Lets any module register a test case from its own Init*() call
+// is set. WUXING_AUTOTEST_CASE optionally selects one exact case name.
+// Lets any module register a test case from its own Init*() call
 // site (no central registry file) using the same Update(dt)-style
 // state-machine idiom skills already use — see sandbox/CLAUDE.md for the
 // full convention and an example.

@@ -19,6 +19,7 @@
 #include "environment/environment_system.h"
 #include "core/map_manager.h"
 #include "core/composition/wood/vc_wood_vine_cut.h"
+#include "core/composition/wood/vc_wood_bamboo.h"
 
 static Shader s_woodVineShader = {0};
 static int s_locGrowth = -1;
@@ -32,6 +33,7 @@ static int s_locSwayAmp = -1;
 static int s_locTime = -1;
 static int s_locLightDir = -1;
 static int s_locFire = -1;
+static int s_locBambooNodes = -1;
 static bool s_woodVineShaderReady = false;
 
 static inline float WoodVine_Smoothstep(float edge0, float edge1, float x)
@@ -51,6 +53,7 @@ static void WoodVine_InitShader(void)
         s_locGrowth = GetShaderLocation(s_woodVineShader, "u_growth");
         s_locWither = GetShaderLocation(s_woodVineShader, "u_wither");
         s_locFire = GetShaderLocation(s_woodVineShader, "u_fire");
+        s_locBambooNodes = GetShaderLocation(s_woodVineShader, "u_bambooNodes");
         s_locSapPulseFreq = GetShaderLocation(s_woodVineShader, "u_sapPulseFreq");
         s_locSapPulseSpeed = GetShaderLocation(s_woodVineShader, "u_sapPulseSpeed");
         s_locBaseColor = GetShaderLocation(s_woodVineShader, "u_baseColor");
@@ -174,11 +177,12 @@ VFX_WoodVineConfig VFX_WoodVine_DefaultConfig(void)
     cfg.variant = WOOD_VINE_VARIANT_SERPENTINE;
     cfg.style = WOOD_VINE_STYLE_JADE_EMERALD;
     cfg.seed = 98765;
+    cfg.bambooBend = (Vector3){0};
     return cfg;
 }
 
 static const char *s_woodVineVariantDisplayNames[WOOD_VINE_VARIANT_COUNT] = {
-    "SERPENTINE", "ENTANGLE WHIP", "SPIKE SPEAR", "ANCIENT ROOT", "SEED SPROUT"
+    "SERPENTINE", "ENTANGLE WHIP", "SPIKE SPEAR", "ANCIENT ROOT", "SEED SPROUT", "BAMBOO"
 };
 
 static const char *s_woodReactionDisplayNames[WOOD_REACTION_COUNT] = {
@@ -237,6 +241,17 @@ int VFX_WoodVine_GetParams(VFX_WoodVineConfig *cfg, VFX_ParamDef *outParams, int
         };
     }
 
+    if (cfg->variant == WOOD_VINE_VARIANT_BAMBOO) {
+        float *bend[] = {&cfg->bambooBend.x, &cfg->bambooBend.y, &cfg->bambooBend.z};
+        const char *names[] = {"Bend X", "Bend Y", "Bend Z"};
+        for (int i = 0; i < 3 && n < maxParams; ++i) {
+            outParams[n++] = (VFX_ParamDef){
+                .name = names[i], .group = "Vine", .type = VFX_PARAM_FLOAT,
+                .valPtr = bend[i], .minFloat = -2.0f, .maxFloat = 2.0f, .stepFloat = 0.05f
+            };
+        }
+    }
+
     // 2. Child A (Leaves) embedded parameters [a1, a2, a3...]
     n += VFX_WoodLeaves_GetParams(&cfg->leaves, outParams + n, maxParams - n);
 
@@ -260,7 +275,7 @@ const char* VFX_WoodReactionState_Name(VFX_WoodReactionState state)
 
 #define VINE_PATH_MAX_POINTS 24
 
-/* Generates 3D path: Serpentine, Entangle, Spike Spear, Ancient Root, or Seed Sprout */
+/* Generate the shared spine for body, sockets and shadows. */
 static int WoodVine_GeneratePath(const VFX_WoodVineConfig *cfg, Vector3 *outPts, int maxPts, float strandOffsetAngle)
 {
     int count = (maxPts < VINE_PATH_MAX_POINTS) ? maxPts : VINE_PATH_MAX_POINTS;
@@ -276,6 +291,13 @@ static int WoodVine_GeneratePath(const VFX_WoodVineConfig *cfg, Vector3 *outPts,
 
     switch (var)
     {
+        case WOOD_VINE_VARIANT_BAMBOO:
+        {
+            // Pins and bend are caller-driven, including the release to a straight line.
+            if (count % 2 == 0) --count;
+            WoodVine_BambooPath(start, target, cfg->bambooBend, outPts, count);
+            return count;
+        }
         case WOOD_VINE_VARIANT_ENTANGLE:
         {
             // -----------------------------------------------------------------
@@ -780,7 +802,20 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
 
     // Tailor tube morphology to variant
     VFX_WoodVineVariant morphology = (eff.targetRadius > 0.02f) ? WOOD_VINE_VARIANT_ENTANGLE : eff.variant;
-    if (morphology == WOOD_VINE_VARIANT_SPIKE_SPEAR) {
+    if (morphology == WOOD_VINE_VARIANT_BAMBOO) {
+        // Four annular joints at rings 5, 15, 25 and 35. Keep the shaft full
+        // until the moving growth front forms the sharpened end.
+        eff.enableTwin = false;
+        if (eff.combo == WOOD_VINE_COMBO_AUTO) eff.enableThorns = false;
+        tubeCfg.annularNodes = true;
+        tubeCfg.taperPow = 1.0f;
+        tubeCfg.tipRadiusFrac = 0.72f;
+        tubeCfg.rootFlare = 0.0f;
+        tubeCfg.knotAmp = 0.26f;
+        tubeCfg.knotFreq = 2.0f;
+        tubeCfg.noiseAmp = 0.014f;
+        tubeCfg.tipLength = 0.14f;
+    } else if (morphology == WOOD_VINE_VARIANT_SPIKE_SPEAR) {
         tubeCfg.taperPow = 1.55f;
         tubeCfg.tipRadiusFrac = 0.012f;
         tubeCfg.rootFlare = 0.70f;
@@ -1035,6 +1070,8 @@ void VFX_ComposeWoodVine(const VFX_WoodVineConfig *config)
             }
         }
 
+        float nodes = tubeCfg.annularNodes ? 2.0f * tubeCfg.knotFreq : 0.0f;
+        SetShaderValue(s_woodVineShader, s_locBambooNodes, &nodes, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locGrowth, &g, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locWither, &w, SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_woodVineShader, s_locFire, &eff.fireFactor, SHADER_UNIFORM_FLOAT);
@@ -1301,6 +1338,7 @@ const char* VFX_WoodVineVariant_Name(VFX_WoodVineVariant variant)
         case WOOD_VINE_VARIANT_SPIKE_SPEAR: return "BRAMBLE SPIKE SPEAR";
         case WOOD_VINE_VARIANT_ANCIENT_ROOT:return "ANCIENT GROUND ROOT";
         case WOOD_VINE_VARIANT_SEED_SPROUT: return "SEED IMPACT SPROUT";
+        case WOOD_VINE_VARIANT_BAMBOO:      return "BAMBOO";
         default: return "UNKNOWN";
     }
 }

@@ -717,6 +717,27 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       ok = false;
       break;
     }
+    if (filter == 1) { // Mộc. The tab total alone cannot catch a missing registration.
+      int strikes = 0, supports = 0;
+      for (int i = 0; i < s_pickerItemCount; ++i) {
+        const SkillPickerItem *card = &s_pickerItems[i];
+        if (card->meta.setId != VH_SET_HOI_TRUC_QUYEN) continue;
+        if (card->meta.isSupport) ++supports;
+        else ++strikes;
+        float available = card->cardRect.width - 37.0f - UITextWidth(card->meta.roleLabel, 11.0f);
+        if (UITextWidth(card->meta.displayName, 13.5f) > available) {
+          snprintf(reason, (size_t)reasonSize, "Clipped card: %s", card->meta.displayName);
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) break;
+      if (strikes != AGENT_STRIKE_SLOTS || supports != AGENT_BUFF_SLOTS) {
+        snprintf(reason, (size_t)reasonSize, "Hồi Trúc Quyền cards: %d strikes and %d supports", strikes, supports);
+        ok = false;
+        break;
+      }
+    }
   }
 
   s_selectedElementFilter = previousFilter;

@@ -36,6 +36,8 @@ bool AutoTest_IsEnabled(void) {
 }
 
 void AutoTest_Register(const char *name, AutoTestStepFn step, int maxFrames) {
+    const char *only = getenv("WUXING_AUTOTEST_CASE");
+    if (only && *only && strcmp(only, name) != 0) return;
     if (s_caseCount >= AUTOTEST_MAX_CASES) {
         TraceLog(LOG_WARNING, "[AUTOTEST] Register(\"%s\") dropped — AUTOTEST_MAX_CASES (%d) reached", name, AUTOTEST_MAX_CASES);
         return;
@@ -93,12 +95,13 @@ bool AutoTest_IsFinished(void) {
 }
 
 int AutoTest_GetExitCode(void) {
-    return (s_passCount == s_caseCount) ? 0 : 1;
+    return (s_caseCount > 0 && s_passCount == s_caseCount) ? 0 : 1;
 }
 
 void AutoTest_PrintSummary(void) {
+    if (!s_caseCount) TraceLog(LOG_WARNING, "[AUTOTEST] No cases selected. Check WUXING_AUTOTEST_CASE.");
     TraceLog(LOG_INFO, "[AUTOTEST] SUMMARY: %d/%d passed", s_passCount, s_caseCount);
-    TraceLog(LOG_INFO, "[AUTOTEST] RESULT: %s", (s_passCount == s_caseCount) ? "PASS" : "FAIL");
+    TraceLog(LOG_INFO, "[AUTOTEST] RESULT: %s", AutoTest_GetExitCode() == 0 ? "PASS" : "FAIL");
 }
 
 bool AutoTest_ExpectTrue(bool cond, const char *desc, char *outReason, int outReasonSize) {

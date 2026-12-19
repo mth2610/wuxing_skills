@@ -52,7 +52,7 @@ static bool IsMouseButtonReleased(int button) { (void)button; return s_testRelea
 static bool CheckCollisionPointRec(Vector2 p, Rectangle r)
 { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
 static int VFXTest_NewFxCount(void) { return 1; }
-static bool VFXTest_IsNewFxNamed(const char *name) { (void)name; return false; }
+static bool VFXTest_IsNewFxNamed(const char *name) { return strcmp(name, s_newFxNames[s_testIndex]) == 0; }
 static void VFXTest_StopFixtures(void) {}
 static bool VFXTest_FireNewFx(int index, Vector3 pos) { (void)index; (void)pos; ++s_testCasts; return true; }
 static void VFXTest_RefreshInspectorParams(bool force) { (void)force; }
@@ -64,6 +64,10 @@ static const char *TextFormat(const char *format, ...)
 { static char buffers[4][512]; static int slot; char *buffer = buffers[slot++ % 4]; va_list args; va_start(args, format); vsnprintf(buffer, 512, format, args); va_end(args); return buffer; }
 static Color ColorAlpha(Color c, float alpha) { c.a = (unsigned char)(alpha * 255); return c; }
 #define VFX_MeshParticleVariant_Name(x) "Variant"
+#define VFX_WoodVineVariant_Name(x) "Bamboo"
+#define VFX_ShockwaveVariant_Name(x) "Variant"
+#define VFX_MartialEnvBurstPreset_Name(x) "Variant"
+#define VFX_MartialShockConePreset_Name(x) "Variant"
 #define MotionRibbonFixturePresetName(x) "Variant"
 #define VFX_SmokeStyle_Name(x) "Variant"
 #define VFX_MeshSurfaceAuraVariant_Name(x) "Variant"
@@ -103,6 +107,10 @@ static void Click(Rectangle rect)
 int main(void)
 {
     (void)s_dummyFireConfig;
+    s_newFxNames[0] = "WOOD VINE";
+    assert(VFXTest_UIVariantUsesShift());
+    assert(strcmp(VFXTest_UIActiveVariant(), "Bamboo") == 0);
+    s_newFxNames[0] = "Test";
     float value = 0.5f; int integer = 1, enumeration = 0; bool enabled = false;
     s_inspectorParamCount = 4;
     s_inspectorParams[0] = (VFX_ParamDef){.name="Float",.group="Body",.type=VFX_PARAM_FLOAT,.valPtr=&value,.minFloat=0,.maxFloat=1,.stepFloat=.25f};

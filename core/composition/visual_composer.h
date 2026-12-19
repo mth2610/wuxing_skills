@@ -2224,6 +2224,7 @@ typedef enum {
     WOOD_VINE_VARIANT_SPIKE_SPEAR,    // Explosive straight piercing wooden javelin/spear
     WOOD_VINE_VARIANT_ANCIENT_ROOT,   // Heavy gnarled ground crawler hugging terrain
     WOOD_VINE_VARIANT_SEED_SPROUT,    // Ground seed impact eruption with uncurling shoots
+    WOOD_VINE_VARIANT_BAMBOO,         // Jointed culm pinned to startPos and targetPos
     WOOD_VINE_VARIANT_COUNT
 } VFX_WoodVineVariant;
 
@@ -2394,6 +2395,8 @@ typedef struct {
     VFX_WoodVineVariant variant; // Morphological growth archetype
     VFX_WoodVineStyle   style;   // Elemental tonal palette & contrast style
     unsigned int seed;      // Deterministic PRNG seed
+    Vector3 bambooBend;     // Bamboo only: midpoint displacement from chord (world metres).
+                            // Zero straightens the culm. Set targetRadius to zero to avoid wrap.
 } VFX_WoodVineConfig;
 
 VFX_WoodVineConfig   VFX_WoodVine_DefaultConfig(void);

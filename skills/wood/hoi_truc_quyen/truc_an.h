@@ -1,0 +1,7 @@
+#ifndef HOI_TRUC_QUYEN_TRUC_AN_H
+#define HOI_TRUC_QUYEN_TRUC_AN_H
+
+#define HTQ_MARK_STACKS 3
+#define HTQ_ROOT_SECS 0.45f
+
+#endif

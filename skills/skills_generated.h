@@ -81,6 +81,13 @@
 #include "skills/metal/lfkp_thap_bo_sat_nhan_skill/lfkp_thap_bo_sat_nhan_skill.h"
 #include "skills/metal/lfkp_toai_khong_kiem_khi_skill/lfkp_toai_khong_kiem_khi_skill.h"
 #include "skills/metal/lfkp_truy_phong_thich_skill/lfkp_truy_phong_thich_skill.h"
+#include "skills/wood/hoi_truc_quyen/bat_sao_truu_skill/bat_sao_truu_skill.h"
+#include "skills/wood/hoi_truc_quyen/cau_truc_thu_skill/cau_truc_thu_skill.h"
+#include "skills/wood/hoi_truc_quyen/dot_truc_chi_skill/dot_truc_chi_skill.h"
+#include "skills/wood/hoi_truc_quyen/khep_phen_thu_skill/khep_phen_thu_skill.h"
+#include "skills/wood/hoi_truc_quyen/song_can_phach_skill/song_can_phach_skill.h"
+#include "skills/wood/hoi_truc_quyen/tao_diep_cuoc_skill/tao_diep_cuoc_skill.h"
+#include "skills/wood/hoi_truc_quyen/thoat_troc_bo_skill/thoat_troc_bo_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -160,6 +167,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("LFKP_THAP_BO_SAT_NHAN", ELEMENT_COLOR_METAL, InitLfkpThapBoSatNhanSkill, CastLfkpThapBoSatNhanSkill, UpdateLfkpThapBoSatNhanSkill, DrawLfkpThapBoSatNhanSkill, UnloadLfkpThapBoSatNhanSkill);
     RegisterSkill("LFKP_TOAI_KHONG_KIEM_KHI", ELEMENT_COLOR_METAL, InitLfkpToaiKhongKiemKhiSkill, CastLfkpToaiKhongKiemKhiSkill, UpdateLfkpToaiKhongKiemKhiSkill, DrawLfkpToaiKhongKiemKhiSkill, UnloadLfkpToaiKhongKiemKhiSkill);
     RegisterSkill("LFKP_TRUY_PHONG_THICH", ELEMENT_COLOR_METAL, InitLfkpTruyPhongThichSkill, CastLfkpTruyPhongThichSkill, UpdateLfkpTruyPhongThichSkill, DrawLfkpTruyPhongThichSkill, UnloadLfkpTruyPhongThichSkill);
+    RegisterSkill("BAT_SAO_TRUU", ELEMENT_COLOR_WOOD, InitBatSaoTruuSkill, CastBatSaoTruuSkill, UpdateBatSaoTruuSkill, DrawBatSaoTruuSkill, UnloadBatSaoTruuSkill);
+    RegisterSkill("CAU_TRUC_THU", ELEMENT_COLOR_WOOD, InitCauTrucThuSkill, CastCauTrucThuSkill, UpdateCauTrucThuSkill, DrawCauTrucThuSkill, UnloadCauTrucThuSkill);
+    RegisterSkill("DOT_TRUC_CHI", ELEMENT_COLOR_WOOD, InitDotTrucChiSkill, CastDotTrucChiSkill, UpdateDotTrucChiSkill, DrawDotTrucChiSkill, UnloadDotTrucChiSkill);
+    RegisterSkill("KHEP_PHEN_THU", ELEMENT_COLOR_WOOD, InitKhepPhenThuSkill, CastKhepPhenThuSkill, UpdateKhepPhenThuSkill, DrawKhepPhenThuSkill, UnloadKhepPhenThuSkill);
+    RegisterSkill("SONG_CAN_PHACH", ELEMENT_COLOR_WOOD, InitSongCanPhachSkill, CastSongCanPhachSkill, UpdateSongCanPhachSkill, DrawSongCanPhachSkill, UnloadSongCanPhachSkill);
+    RegisterSkill("TAO_DIEP_CUOC", ELEMENT_COLOR_WOOD, InitTaoDiepCuocSkill, CastTaoDiepCuocSkill, UpdateTaoDiepCuocSkill, DrawTaoDiepCuocSkill, UnloadTaoDiepCuocSkill);
+    RegisterSkill("THOAT_TROC_BO", ELEMENT_COLOR_WOOD, InitThoatTrocBoSkill, CastThoatTrocBoSkill, UpdateThoatTrocBoSkill, DrawThoatTrocBoSkill, UnloadThoatTrocBoSkill);
 }
 
 #endif // SKILLS_GENERATED_H
