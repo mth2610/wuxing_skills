@@ -666,17 +666,11 @@ void main()
             }
             vec3 triRock = rockTexX * triWeights.x + rockTexY * triWeights.y + rockTexZ * triWeights.z;
 
-            // Mountain slate-granite strata synchronized with cliff_rock.fs
-            const vec2 strikeDir = vec2(0.8480481, 0.5299193); // cos(32 deg), sin(32 deg)
-            float strikeCoord = dot(fragWorldPos.xz, strikeDir);
-            float strataCoord = fragWorldPos.y * 0.42 + strikeCoord * 0.16;
-            float strataWarp = sin(fragWorldPos.x * 0.14 - fragWorldPos.z * 0.18) * 1.25;
-            float strataMacro = sin(strataCoord * 2.40 + strataWarp) * 0.5 + 0.5;
-            float strataFine  = sin(strataCoord * 6.80 + strataWarp * 1.8) * 0.5 + 0.5;
-            float combinedStrata = strataMacro * 0.65 + strataFine * 0.35;
-
+            // Reuse the terrain sediment field. On steep faces its XZ
+            // projection stretches, so let the triplanar grain take over.
+            float grain = dot(triRock, vec3(0.299, 0.587, 0.114));
+            float combinedStrata = mix(grain, bed.x, 0.72 * absWN.y);
             float aridOrVolc = max(u_aridBiomeFactor, u_volcanicBiomeFactor);
-            float fissure = smoothstep(0.0, mix(0.28, 0.65, aridOrVolc), abs(sin(strikeCoord * 1.45 + strataWarp * 0.90)));
             vec3 slateBedrock = vec3(0.45, 0.46, 0.50);
             vec3 feldsparVein = vec3(0.64, 0.59, 0.52);
             if (hasArid) {
@@ -688,7 +682,7 @@ void main()
                 feldsparVein = mix(feldsparVein, vec3(0.32, 0.15, 0.11), u_volcanicBiomeFactor);
             }
             vec3 stoneTint = mix(slateBedrock, feldsparVein, combinedStrata * mix(0.42, 0.72, aridOrVolc)) * mix(1.32, 1.45, u_volcanicBiomeFactor);
-            vec3 rockBase = triRock * stoneTint * mix(mix(0.76, 0.92, u_aridBiomeFactor), 1.04, fissure);
+            vec3 rockBase = triRock * stoneTint;
 
             float ledgeFacing = smoothstep(0.76, 0.94, geomWorldNormal.y);
             vec3 ledgeMoss = mix(vec3(0.09, 0.14, 0.05), vec3(0.12, 0.18, 0.07), triRock.g);
@@ -716,18 +710,13 @@ void main()
             vec3 worldNz = vec3(rockNormZ.x * sgnN.z, rockNormZ.y, rockNormZ.z * sgnN.z);
             vec3 rawCliffN = worldNx * triWeights.x + worldNy * triWeights.y + worldNz * triWeights.z;
 
-            // GPU Gems 3 Ch. 1 Pre-Warped Stepped Horizontal Fracture Ledges & Exfoliation Shelves
-            float shelfPhase = fragWorldPos.y * 2.80 + strikeCoord * 0.25 + strataWarp * 0.65;
-            float shelfNormMod = (sin(shelfPhase) * 0.28 + sin(shelfPhase * 2.4) * 0.12 * u_strataStrength) * (1.0 + u_strataStrength * 1.15);
-            if (hasMetallic) {
-                float shelfFootprint = abs(wpDx3.y * 2.80 + dot(wpDx, strikeDir) * 0.25)
-                                     + abs(wpDy3.y * 2.80 + dot(wpDy, strikeDir) * 0.25);
-                shelfNormMod *= mix(1.0, 0.38 * (1.0 - smoothstep(0.22, 0.85, shelfFootprint)), u_metallicBiomeFactor);
-            }
+            // Weathered ledges follow the same bedding as the exposed colour.
+            float shelfNormMod = (combinedStrata - 0.5) * (0.54 + 0.64 * u_strataStrength);
+            shelfNormMod *= mix(1.0, 0.38, u_metallicBiomeFactor);
             rawCliffN.y += shelfNormMod * (1.0 - absWN.y);
             cliffTriNormal = rawCliffN * inversesqrt(max(dot(rawCliffN, rawCliffN), 1e-8));
 
-            cliffOcclusion = mix(0.58, 1.0, normCrevice * mix(0.78, 1.0, fissure));
+            cliffOcclusion = mix(0.58, 1.0, normCrevice);
             cliffRoughnessMod = (1.0 - normCrevice) * 0.14;
         }
 

@@ -139,6 +139,7 @@
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-19 | Codex | Repeating rock bands | `prop_lit.fs`, `cliff_rock.fs`, `ground_splat.fs`, `rock_weathering.glsl`, paired Núi Mắt Rồng and Phú Quốc captures | Ground-truth |
 | 2026-11-07 | Antigravity | PNG-loaded `MapEcology` shore sampling (`s_owner` guard) and interior terrace slope separation | `maps/toolkit/map_ecology.c`, `maps/worlds/song_quao/song_quao.c`, `maps/toolkit/shaders/ground_splat.fs`, matched 4-view captures | Ground-truth |
 | 2026-11-27 | Codex | Rock normal projection and lighting ownership | `prop_lit.fs`, `cliff_rock.fs`, `map_props_rocks.inl` | Ground-truth |
 | 2026-10-25 | Antigravity | Slope-gated scree rejection, reservoir-thinning guard, and focal-coupled LOD scaling | `maps/worlds/song_quao/song_quao.c`, `maps/toolkit/map_props_meadow_parametric.inl`, `maps/toolkit/shaders/ground_splat.fs`, `maps/toolkit/shaders/nature_surface.glsl` | Ground-truth |
@@ -426,6 +427,12 @@
 - **Symptom:** Texture orientation changes abruptly where a flank turns from X-facing to Z-facing. Bump lighting can rotate away from the grain, and the cliff lighting can flatten the actual slope.
 - **Cause:** Hard side-axis selection changes the sampled UV abruptly. Mesh UV tangents describe a different projection. Weighting axis normals alone also biases the result toward the dominant axis.
 - **Rule:** Use continuous axis weights, compute explicit UV derivatives before per-pixel sampling branches, and blend relief in the same world axes as the texture projection. Project the blended relief onto the geometric tangent plane so a neutral normal sample preserves the mesh normal. See `prop_lit.fs` and `cliff_rock.fs`.
+
+### Parallel dark bands across unrelated rock textures
+
+- **Symptom** — Granite and slate share the same wavy stripes. On Phú Quốc, metallic seams trace continuous loops over whole boulders.
+- **Cause** — In `prop_lit.fs`, an absolute sine of world position repeated every 2.33 m along X. Both albedo and ambient occlusion darkened the same line. A second periodic mask painted the ore.
+- **Rule** — Keep cavity shading tied to sampled relief. Use `rock_weathering.glsl` for irregular colour and deposits. Pass world derivatives calculated before terrain branches. Check granite beside slate on `NUI_MAT_RONG` with eye `46,17,120` and target `48.30,5,111.91` in Open World.
 
 ### Camera visibility drops or duplicates vegetation shadow casters
 

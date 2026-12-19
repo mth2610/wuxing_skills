@@ -46,6 +46,8 @@ def test_surface_links():
 def test_landscape_links():
     for vertex, fragment in (("sky_dome", "sky_dome"),
                              ("cloud_sea", "cloud_sea"),
+                             ("prop_lit", "prop_lit"),
+                             ("cliff_rock", "cliff_rock"),
                              ("tree_instanced", "tree_foliage"),
                              ("tree_shadow_instanced", "tree_shadow"),
                              ("shrub_instanced", "shrub_foliage"),

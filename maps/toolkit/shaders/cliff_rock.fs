@@ -1,5 +1,7 @@
 #version 330
 #include "core/shaders/common/lighting.glsl"
+#include "core/shaders/common/noise.glsl"
+#include "maps/toolkit/shaders/rock_weathering.glsl"
 #include "core/shaders/common/vfx_lights.glsl"
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 2.0
 #include "maps/toolkit/shaders/map_shadow.glsl"
@@ -135,19 +137,9 @@ void main() {
     float roughness = clamp(roughX * triWeights.x + roughY * triWeights.y + roughZ * triWeights.z, 0.18, 0.94);
 
     // ── 2. Natural 3D Geological Strata & Mineral Suite ──
-    // Aligned to tectonic joint strike (32 deg) + dip (14 deg) instead of horizontal scanlines
-    const float kStrikeAngle = 32.0 * 3.14159265 / 180.0;
-    vec2 strikeDir = vec2(cos(kStrikeAngle), sin(kStrikeAngle));
-    float strikeCoord = dot(worldPosition.xz, strikeDir);
-    float strataCoord = worldPosition.y * 0.42 + strikeCoord * 0.16;
-
-    // 3D domain-warped turbulence
-    float strataWarp = sin(worldPosition.x * 0.14 - worldPosition.z * 0.18) * 1.25;
-    float strataMacro = sin(strataCoord * 2.40 + strataWarp) * 0.5 + 0.5;
-    float finePhase = strataCoord * 6.80 + strataWarp * 1.8;
-    float strataFine = 0.5 + 0.5 * sin(finePhase) * (1.0 - smoothstep(0.5, 2.5, fwidth(finePhase)));
-    float combinedStrata = strataMacro * 0.65 + strataFine * 0.35;
-    float strataContrast = (strataMacro - 0.5) * 1.55 + (strataFine - 0.5) * 0.78;
+    RockWeather bed = RockBedWeather(worldPosition, wpDx, wpDy);
+    float combinedStrata = mix(bed.mineral, bed.wear, 0.35);
+    float strataContrast = (bed.mineral - 0.5) * 1.55 + (bed.wear - 0.5) * 0.78;
 
     // Authentic mountain slate-granite palette (or warm sun-baked Ninh Thuan granite in arid mode)
     vec3 slateBedrock = mix(vec3(0.46, 0.48, 0.51), vec3(0.68, 0.57, 0.46), u_cliffAridMode);
@@ -159,26 +151,19 @@ void main() {
     vec3 rockBase = triAlbedo * bedrockTint * colDiffuse.rgb;
     if (u_cliffVolcanicMode > 0.5) {
         // Vertical columnar basalt prism fluting (Hang Câu sea-cliff signature)
-        float colFlute = abs(sin((worldPosition.x + worldPosition.z * 0.72) * 1.85));
-        rockBase *= mix(0.74, 1.08, smoothstep(0.05, 0.55, colFlute));
+        float column = vnoise(worldPosition.xz * 0.83 + vec2(8.6, 1.3));
+        rockBase *= mix(0.84, 1.08, smoothstep(0.10, 0.64, column + (bed.wear - 0.5) * 0.24));
     }
     if (u_cliffMetallicMode > 0.5) {
-        // Hydrothermal gold & silver seams embedded in coastal slate/quartz strata
-        float seamPhase = strataCoord * 3.1 + strataWarp * 1.4;
-        float seamWave = abs(sin(seamPhase));
-        float hostRock = smoothstep(0.35, 0.65, triAlbedo.r);
-        float deposit = sin(worldPosition.x * 0.19 - worldPosition.z * 0.23 + strataWarp) * 0.5 + 0.5;
-        float seamMask = (1.0 - smoothstep(0.02, 0.14, seamWave))
-                       * mix(0.15, 1.0, smoothstep(0.38, 0.78, deposit * 0.7 + hostRock * 0.3));
-        vec3 seamCol = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), step(0.5, fract(strataMacro * 3.7)));
+        float seamMask = RockOreSeam(bed, triAlbedo.r);
+        vec3 seamCol = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), smoothstep(0.56, 0.72, bed.mineral));
         rockBase = mix(rockBase * vec3(0.84, 0.87, 0.92), seamCol, seamMask * 0.78);
         roughness = mix(roughness, 0.20, seamMask * 0.80);
     }
 
     // ── 3. Ledge Moss, Rim Turf Overhang & Lichen Colonization (or arid ochre crust & caliche rim) ──
     // Organic sod/crust drape over the top cliff lip (fragColor.g = rim moss mask, invariant to rim world Y)
-    float sodDropNoise = sin(worldPosition.x * 1.85 + worldPosition.z * 1.45) * 0.14
-                       + cos(worldPosition.z * 3.40 - worldPosition.x * 2.70) * 0.08;
+    float sodDropNoise = (bed.wear - 0.5) * 0.40;
     float rimSodDrape = smoothstep(0.32 + sodDropNoise * 0.35, 0.86, fragColor.g) * fragColor.g;
     float ledgeFacing = smoothstep(0.60, 0.86, worldNormal.y);
     float creviceMask = smoothstep(-0.35, 0.45, strataContrast * 0.75 + triAlbedo.g - 0.5);
@@ -195,7 +180,7 @@ void main() {
     vec3 rockAlbedo = mix(rockBase, mossColor, mossMask * mix(0.88, 0.82, max(u_cliffAridMode, u_cliffVolcanicMode)));
     if (u_cliffAlpineMode > 0.5) {
         // Windward hoarfrost streaks clinging to vertical alpine cliff strata
-        float frostStreak = smoothstep(0.42, 0.82, strataMacro * 0.65 + (1.0 - triAlbedo.r) * 0.35);
+        float frostStreak = smoothstep(0.42, 0.82, bed.mineral * 0.65 + (1.0 - triAlbedo.r) * 0.35);
         rockAlbedo = mix(rockAlbedo, vec3(0.84, 0.89, 0.96), frostStreak * 0.38 * u_cliffAlpineMode);
     }
 

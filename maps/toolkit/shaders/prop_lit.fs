@@ -1,5 +1,7 @@
 #version 330
 #include "core/shaders/common/lighting.glsl"
+#include "core/shaders/common/noise.glsl"
+#include "maps/toolkit/shaders/rock_weathering.glsl"
 // Đợt E / E2 — spell/effect point lights. Same shared block as the ground and
 // the character so a fireball agrees with every surface it stands on.
 #include "core/shaders/common/vfx_lights.glsl"
@@ -72,9 +74,12 @@ void main() {
     weights *= weights;
     weights *= weights;
     weights /= max(dot(weights, vec3(1.0)), 1e-6);
-    vec3 rockUV = worldPosition * mix(0.68, 0.82, isRiverStone);
-    vec3 dx = dFdx(rockUV);
-    vec3 dy = dFdy(rockUV);
+    vec3 worldDx = dFdx(worldPosition);
+    vec3 worldDy = dFdy(worldPosition);
+    float uvScale = mix(0.38, 0.82, isRiverStone);
+    vec3 rockUV = worldPosition * uvScale;
+    vec3 dx = worldDx * uvScale;
+    vec3 dy = worldDy * uvScale;
     const vec3 axisX = vec3(1.0, 0.0, 0.0);
     const vec3 axisY = vec3(0.0, 1.0, 0.0);
     const vec3 axisZ = vec3(0.0, 0.0, 1.0);
@@ -93,20 +98,16 @@ void main() {
     float detailLuma = dot(albedo.rgb, vec3(0.3333333));
     roughness = clamp(roughness, 0.08, 0.98);
 
-    // Natural mineral lithology calibration: preserve genuine granite, river stone & scree tones
-    albedo.rgb = mix(albedo.rgb, vec3(dot(albedo.rgb, vec3(0.3333333))), 0.08) * 0.96;
-    albedo.rgb *= colDiffuse.rgb;
+    // The source maps carry the actual fractures. Vary mineral colour over
+    // metres, reserving cavity shading for relief in the sampled normal map.
+    const float weatherScale = 0.62;
+    RockWeather stone = RockSampleWeather(worldPosition * weatherScale,
+                                           worldDx * weatherScale, worldDy * weatherScale);
+    float mineralMix = smoothstep(0.12, 0.88, stone.mineral * 0.68 + stone.wear * 0.32);
+    albedo.rgb = mix(albedo.rgb, vec3(detailLuma), 0.08) * 0.96 * colDiffuse.rgb;
     if (u_rockAridMode > 0.5) {
-        // Mali-safe sin-less 3D granite mineral variation preserving crisp texture & RNM relief
-        vec3 gP1 = worldPosition * 2.4;
-        vec3 i1 = floor(gP1); vec3 f1 = fract(gP1); f1 = f1 * f1 * (3.0 - 2.0 * f1);
-        vec3 h0 = fract(i1 * vec3(0.1031, 0.1030, 0.0973));
-        float c0 = fract((h0.x + h0.y) * h0.z + dot(h0, vec3(0.37, 0.71, 0.53)));
-        float c1 = fract((h0.x + 0.1031 + h0.y) * h0.z + 0.19);
-        float c2 = fract((h0.x + h0.y + 0.1030) * h0.z + 0.43);
-        float gCoarse = mix(mix(c0, c1, f1.x), c2, f1.y * 0.6 + f1.z * 0.4);
         float texGrain = dot(albedo.rgb, vec3(0.3333333));
-        vec3 feldsparBase = mix(vec3(0.68, 0.56, 0.44), vec3(0.86, 0.74, 0.58), gCoarse * 0.62 + 0.20);
+        vec3 feldsparBase = mix(vec3(0.68, 0.56, 0.44), vec3(0.86, 0.74, 0.58), stone.wear * 0.62 + 0.20);
         // Darken only natural texture crevices for warm biotite mineral flecks
         float biotiteMask = (1.0 - smoothstep(0.22, 0.46, texGrain)) * 0.42;
         vec3 procGranite = mix(feldsparBase, vec3(0.32, 0.25, 0.20), biotiteMask);
@@ -121,26 +122,20 @@ void main() {
     actualLight *= 1.0 / (1.0 + max(worldLightDir.y - 0.36, 0.0) * 0.82);
     vec3 actualAmbient = (dot(u_ambientColor, u_ambientColor) > 0.001) ? u_ambientColor : vec3(0.36, 0.42, 0.50);
 
-    // Coherent world-space geological strata & fracture cavity variation (no high-freq dotted contours)
-    float strataNoise = sin(worldPosition.y * 3.4 + sin(worldPosition.x * 0.32 + worldPosition.z * 0.26) * 1.45) * 0.5 + 0.5;
-    float finePhase = worldPosition.y * 10.5 + sin(worldPosition.x * 0.85 - worldPosition.z * 0.72) * 0.65;
-    float fineStrata = 0.5 + 0.5 * sin(finePhase) * (1.0 - smoothstep(0.5, 2.5, fwidth(finePhase)));
-    float fractureWave = abs(sin(worldPosition.x * 1.35 + worldPosition.y * 0.95 + sin(worldPosition.z * 1.15) * 1.25));
-    float fractureCavity = smoothstep(0.0, mix(0.28, 0.36, u_rockAridMode), fractureWave);
-    vec3 rockAlbedo = albedo.rgb * mix(vec3(0.86, 0.83, 0.80), vec3(1.10, 1.06, 1.00), strataNoise * 0.65 + fineStrata * 0.35);
-    rockAlbedo *= mix(mix(0.72, 0.92, u_rockAridMode), 1.03, fractureCavity);
+    vec3 rockAlbedo = albedo.rgb * mix(vec3(0.86, 0.83, 0.80), vec3(1.10, 1.06, 1.00), mineralMix);
 
-    // Top-surface moss & lichen colonization (or subtle desert varnish & sand dusting in arid mode)
-    float warpP = sin(worldPosition.x * 0.55 - worldPosition.z * 0.48) * 1.35;
-    float mossPatch = sin(worldPosition.x * 1.35 + cos(worldPosition.z * 1.15 + warpP) * 1.4) * 0.5 + 0.5;
+    // Broken lichen patches prefer rough, sheltered ledges. Keep the stone
+    // grain visible through the patina instead of painting opaque green bands.
+    float crevice = smoothstep(0.015, 0.24, 1.0 - reliefFacing);
+    float mossPatch = clamp(0.36 * stone.wear + 0.64 * (1.0 - stone.mineral)
+                          + (roughness - 0.65) * 0.32 + crevice * 0.14, 0.0, 1.0);
     float altitudeMoss = (1.0 - smoothstep(9.5, 13.5, worldPosition.y)) * 0.40 + 0.60;
-    float crevicePocket = (1.0 - fractureCavity) * 0.28 + (1.0 - reliefFacing) * 0.24;
-    float topMossMask = smoothstep(0.62, 0.88, worldNormal.y + crevicePocket * 0.14)
+    float topMossMask = smoothstep(0.62, 0.88, worldNormal.y + crevice * 0.05)
                       * smoothstep(0.08, 0.38, fragLocalY)
-                      * smoothstep(0.32, 0.78, mossPatch * 0.55 + albedo.g * 0.45)
+                      * smoothstep(0.48, 0.78, mossPatch + (0.48 - detailLuma) * 0.72)
                       * mix(altitudeMoss, 1.0, u_rockAridMode);
     topMossMask *= (1.0 - isRiverStone * 0.92);
-    vec3 lushCrownMoss = mix(vec3(0.13, 0.22, 0.08), vec3(0.20, 0.32, 0.11), mossPatch * 0.7 + detailLuma * 0.3);
+    vec3 lushCrownMoss = mix(vec3(0.15, 0.21, 0.10), vec3(0.24, 0.30, 0.14), mossPatch * 0.7 + detailLuma * 0.3);
     vec3 lichenTone = vec3(0.46, 0.45, 0.24);
     lushCrownMoss = mix(lushCrownMoss, lichenTone, smoothstep(0.56, 0.88, albedo.r) * 0.50);
     vec3 aridCrownVarnish = mix(vec3(0.54, 0.44, 0.33), vec3(0.65, 0.53, 0.38), smoothstep(0.40, 0.80, mossPatch * 0.65 + detailLuma * 0.35));
@@ -155,27 +150,21 @@ void main() {
         // Thick wind-packed snow cap on upward-facing rock surfaces + cool slate bedrock contrast
         vec3 snowCapAlbedo = mix(vec3(0.80, 0.87, 0.95), vec3(0.92, 0.95, 0.99), smoothstep(0.35, 0.85, mossPatch * 0.5 + detailLuma * 0.5));
         crownMossAlbedo = mix(crownMossAlbedo, snowCapAlbedo, u_rockAlpineMode);
-        float snowCapMask = smoothstep(0.46, 0.78, worldNormal.y + crevicePocket * 0.12) * smoothstep(0.02, 0.30, fragLocalY);
+        float snowCapMask = smoothstep(0.46, 0.78, worldNormal.y + crevice * 0.04) * smoothstep(0.02, 0.30, fragLocalY);
         rockAlbedo = mix(rockAlbedo * vec3(0.84, 0.89, 0.96), snowCapAlbedo, snowCapMask * 0.86 * u_rockAlpineMode);
     }
     if (u_rockMetallicMode > 0.5) {
-        float orePhase = worldPosition.x * 2.1 + worldPosition.y * 3.4 +
-                         sin(worldPosition.z * 1.9) * 1.2 + 0.4 * sin(worldPosition.x * 0.9 + worldPosition.z * 1.1);
-        float oreFootprint = fwidth(orePhase);
-        // Hydrothermal gold & silver mineral veins running through fracture cavities
-        float oreVeinWave = abs(sin(orePhase));
-        float veinMask = (1.0 - smoothstep(0.025, 0.12 + min(0.18, oreFootprint * 0.5), oreVeinWave))
-                       * (1.0 - smoothstep(0.08, 0.90, oreFootprint)) * u_rockMetallicMode;
-        vec3 veinTone = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), smoothstep(0.4, 0.7, mossPatch));
+        float veinMask = RockOreSeam(stone, detailLuma) * u_rockMetallicMode;
+        vec3 veinTone = mix(vec3(1.00, 0.78, 0.24), vec3(0.92, 0.95, 0.99), smoothstep(0.56, 0.72, stone.mineral));
         rockAlbedo = mix(rockAlbedo * vec3(0.88, 0.90, 0.94), veinTone, veinMask * 0.85);
         roughness = mix(roughness, 0.18, veinMask * 0.85);
     }
     rockAlbedo = mix(rockAlbedo, crownMossAlbedo, topMossMask * mix(0.64, 0.36, max(u_rockAridMode, u_rockVolcanicMode)));
     if (u_rockAridMode > 0.5) {
-        // Subtle vertical desert-varnish streaks on flanks + pale windblown sand dusting on ledges
-        float streak = sin(worldPosition.x * 2.2 + worldPosition.z * 1.9 + sin(worldPosition.y * 0.7) * 0.8) * 0.5 + 0.5;
+        // Desert varnish on flanks + pale windblown sand dusting on ledges
+        float varnish = smoothstep(0.28, 0.72, mineralMix);
         float flankMask = (1.0 - abs(worldNormal.y)) * smoothstep(-0.1, 0.4, fragLocalY);
-        rockAlbedo = mix(rockAlbedo, rockAlbedo * vec3(0.80, 0.74, 0.68), streak * flankMask * 0.22 * u_rockAridMode);
+        rockAlbedo = mix(rockAlbedo, rockAlbedo * vec3(0.80, 0.74, 0.68), varnish * flankMask * 0.22 * u_rockAridMode);
         float sandDustMask = smoothstep(0.68, 0.92, worldNormal.y) * smoothstep(0.05, 0.35, fragLocalY);
         rockAlbedo = mix(rockAlbedo, vec3(0.72, 0.62, 0.48), sandDustMask * 0.45 * u_rockAridMode);
     }
@@ -185,7 +174,7 @@ void main() {
     float skirtMask = (1.0 - smoothstep(-0.42, skirtTop, fragLocalY)) * (1.0 - isRiverStone * 0.85);
     vec3 skirtLoam = mix(vec3(0.13, 0.11, 0.08), vec3(0.44, 0.33, 0.22), u_rockAridMode);
     skirtLoam = mix(skirtLoam, vec3(0.16, 0.15, 0.16), u_rockVolcanicMode);
-    vec3 lushSkirtMoss = mix(skirtLoam, vec3(0.15, 0.24, 0.09), clamp(worldNormal.y * 0.85 + (1.0 - fractureCavity) * 0.35, 0.0, 1.0));
+    vec3 lushSkirtMoss = mix(skirtLoam, vec3(0.15, 0.24, 0.09), clamp(worldNormal.y * 0.85 + crevice * 0.35, 0.0, 1.0));
     vec3 aridSkirtSand = mix(skirtLoam, vec3(0.56, 0.44, 0.30), clamp(worldNormal.y * 0.85 + detailLuma * 0.35, 0.0, 1.0));
     vec3 skirtMossAlbedo = mix(lushSkirtMoss, aridSkirtSand, u_rockAridMode);
     skirtMossAlbedo = mix(skirtMossAlbedo, vec3(0.18, 0.17, 0.18), u_rockVolcanicMode);
@@ -202,8 +191,7 @@ void main() {
     if (u_rockAlpineMode > 0.5) {
         vec3 windward = normalize(vec3(0.82, 0.24, -0.52));
         float windFace = smoothstep(0.15, 0.85, dot(worldNormal, windward));
-        float rimeBand = sin(worldPosition.x * 2.4 + worldPosition.z * 2.1 + sin(worldPosition.y * 2.8) * 1.1) * 0.5 + 0.5;
-        float rimeMask = clamp((windFace * 0.35 + (1.0 - fractureCavity) * 0.30) * (0.40 + 0.60 * rimeBand), 0.0, 0.45) * u_rockAlpineMode;
+        float rimeMask = clamp((windFace * 0.35 + crevice * 0.30) * (0.40 + 0.60 * stone.wear), 0.0, 0.45) * u_rockAlpineMode;
         rockAlbedo = mix(rockAlbedo, vec3(0.84, 0.89, 0.96), rimeMask * 0.32);
     }
 
@@ -277,7 +265,7 @@ void main() {
     }
     float groundAO = clamp(worldPosition.y * 0.35 + mix(0.75, 0.90, highBounceMode), mix(0.40, 0.78, highBounceMode), 1.0);
     float skirtAO = clamp(mix(0.54, 0.82, highBounceMode) + mix(0.46, 0.18, highBounceMode) * smoothstep(-0.50, 0.12, fragLocalY), 0.54, 1.0);
-    float creviceAO = clamp((reliefFacing * 1.30 - 0.22) * mix(mix(0.62, 0.88, highBounceMode), 1.0, fractureCavity), mix(0.42, 0.74, highBounceMode), 1.0);
+    float creviceAO = clamp(reliefFacing * 1.30 - 0.22, mix(0.42, 0.74, highBounceMode), 1.0);
     float mossSSS = pow(max(dot(viewDir, -modelLightDir), 0.0), 3.0) * topMossMask * shadow * 0.22 * (1.0 - max(u_rockAridMode, u_rockVolcanicMode));
     vec3 lit = rockAlbedo * (ambient * groundAO * skirtAO * creviceAO + diff * actualLight * shadow)
              + crownMossAlbedo * actualLight * mossSSS
