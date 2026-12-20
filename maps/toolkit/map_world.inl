@@ -765,6 +765,18 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
         const float seaSpan = (w->scaleXZ > 1.5f) ? (620.0f * w->scaleXZ) : 840.0f;
         const int seaSegs = (w->scaleXZ > 1.5f) ? 84 : 72;
         MapWaterConfig sc = cfg->coastalSeaConfig;
+        if (sc.oceanMode == 0.0f && sc.surfStrength == 0.0f && sc.horizonFade == 0.0f) {
+            sc.oceanMode = 1.0f;
+            sc.surfStrength = 1.0f;
+            sc.shoreFieldIsSdf = 1.0f;
+            sc.horizonFade = 1.0f;
+            sc.minAlpha = 0.28f;
+            sc.opacityScale = 0.95f;
+            sc.reflectScale = 0.58f;
+            sc.bankReflect = 0.0f;
+            sc.disableWaveField = true;
+            sc.disableSceneDepth = true;
+        }
         sc.segments = seaSegs;
         sc.rings = seaSegs;
         w->coastalSea = MapProp_CreateWaterPatch((Vector3){w->mapCenter.x, seaY, w->mapCenter.z},

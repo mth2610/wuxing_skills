@@ -259,7 +259,7 @@ static const Color kBamboo = {108, 128, 63, 255};
 static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
-static Model s_villageRiver;
+static MapWaterSurface s_villageRiverSurf;
 static MapWaterSurface s_riceWaterSurf[6];
 static MapWaterSurface s_pondWaterSurf;
 static Model s_approachModel;
@@ -276,10 +276,10 @@ static MapDataZoneRuntime s_extraZones[MAP_ZONE_MAX_MANIFEST_ZONES];
 static int s_extraZoneCount = 0;
 static MapTreeSystem s_forest;
 static MapSkyDome s_sky;
-static Model s_regionalRiver;
+static MapWaterSurface s_regionalRiverSurf;
 enum { DINH_BANYAN, RIVER_BANYAN, GUAVA_TREE, OLD_FERRY_BANYAN, LANDMARK_COUNT };
 static MapLandmarkTree s_landmarks[LANDMARK_COUNT];
-static BoundingBox s_approachBounds, s_regionalRiverBounds, s_riceDikeBounds;
+static BoundingBox s_approachBounds, s_riceDikeBounds;
 static MapMistSystem s_mist;
 static bool s_ready;
 static MapLightingController s_lighting;
@@ -525,6 +525,12 @@ void SetWaterInteractorLamKinhMap(Vector3 position, Vector3 velocity, float radi
             : 0.0f;
         MapProp_SetWaterInteractor(&s_riceWaterSurf[f], position, velocity, radius, sub);
     }
+    if (s_villageRiverSurf.ready) {
+        const bool inRiver = (position.x >= GRID_MIN_X && position.x <= RiverBank(position.z) + GRID_STEP &&
+                              position.z >= GRID_MIN_Z && position.z <= GRID_MAX_Z);
+        const float sub = inRiver ? Clamp((WATER_Y + 0.18f - position.y) / 0.45f, 0.0f, 1.0f) : 0.0f;
+        MapProp_SetWaterInteractor(&s_villageRiverSurf, position, velocity, radius, sub);
+    }
 }
 
 void AddWaterRippleLamKinhMap(Vector3 position, float radius, float intensity)
@@ -532,6 +538,11 @@ void AddWaterRippleLamKinhMap(Vector3 position, float radius, float intensity)
     if (!s_ready) return;
     if (s_pondWaterSurf.ready) {
         MapProp_AddWaterRipple(&s_pondWaterSurf, position, radius, intensity);
+    }
+    if (s_villageRiverSurf.ready &&
+        position.x >= GRID_MIN_X - radius && position.x <= RiverBank(position.z) + GRID_STEP + radius &&
+        position.z >= GRID_MIN_Z - radius && position.z <= GRID_MAX_Z + radius) {
+        MapProp_AddWaterRipple(&s_villageRiverSurf, position, radius, intensity);
     }
     for (int f = 0; f < 6; ++f) {
         if (!s_riceWaterSurf[f].ready) continue;
@@ -1083,15 +1094,12 @@ static void CreateForest(void)
 static MapSurfaceShader s_villageMesh;
 static MapSurfaceShader s_landmarkSurface;
 static MapSurfaceShader s_villageTerrain;
-static MapSurfaceShader s_villageWater;
 static MapSurfaceShader s_villageApproach, s_cartRoad;
 static MapSurfaceShader s_villageRegion;
 static MapSurfaceShader s_villageBatch;
 static MapSurfaceShader s_villageStatic;
 static Shader s_villageCaster;
 static int s_villageDebug;
-static Vector4 s_wake;
-static Vector3 s_lastFocus;
 static bool s_villageReceivesShadow;
 static bool s_anyArchLoaded;
 
@@ -1820,90 +1828,37 @@ static float VillageRiverTangentCb(float z, void *ctx)
     return -0.416f * sinf((z + 29.0f) * 0.032f);
 }
 
-static Model CreateVillageRiver(void)
+static MapWaterSurface CreateVillageRiver(void)
 {
-    return MapProp_CreateBankRiver(&(MapBankRiverConfig){
+    const Color shallowCol = {38, 92, 92, 255};
+    const Color deepCol = {10, 34, 46, 255};
+    Model mesh = MapProp_CreateBankRiver(&(MapBankRiverConfig){
         .minX = GRID_MIN_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
         .strips = 24, .rows = 1 + (GRID_ROWS - 1) * 2,
         .surfaceY = WATER_Y, .bankOvershoot = GRID_STEP,
-        .shallowColor = {122, 140, 111, 255}, .deepColor = {53, 93, 96, 255},
+        .shallowColor = shallowCol, .deepColor = deepCol,
         .depthSpan = 1.9f,
         .bankX = VillageRiverBankCb,
         .bankTangent = VillageRiverTangentCb,
         .groundHeight = LamKinhGroundHeightCb,
     });
+    MapWaterConfig cfg = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.2f, (Vector2){0.12f, 0.34f}, 4201u);
+    cfg.opacityScale = 0.58f;
+    return MapProp_WrapDepthWaterModel(mesh, cfg);
 }
 
-static void UploadWaterUniformsTo(MapSurfaceShader target, Vector3 eye, float reachSplitY)
+static MapWaterSurface CreateRegionalRiver(void)
 {
-    const MapSurfaceWaterParams params = {
-        .eye = eye,
-        .sky = s_lighting.current.sky,
-        .sun = s_lighting.current.sun,
-        .sunDirection = s_lighting.current.sunDirection,
-        .direct = s_lighting.current.direct,
-        .moonOcclusion = s_lighting.current.moonOcclusion,
-        .time = s_time,
-        .wake = s_wake,
-        .windTravel = FogVolume_GetWindTravel(),
-        .reachSplitY = reachSplitY,
-    };
-    MapSurface_SetWaterParams(target, &params);
-}
-
-static void UploadWaterUniforms(Vector3 eye)
-{
-    UploadWaterUniformsTo(s_villageWater, eye, -4.0f);
-}
-
-static void UploadRibbonWaterUniforms(Vector3 eye)
-{
-    UploadWaterUniformsTo(s_villageWater, eye, 100.0f);
-}
-
-static void DrawRiver(Vector3 eye)
-{
-    const BoundingBox bounds = {{GRID_MIN_X, WATER_Y - 0.1f, GRID_MIN_Z},
-                                {-67.0f + GRID_STEP, WATER_Y + 0.1f, GRID_MAX_Z}};
-    if (s_villageRiver.meshCount > 0 && MapProp_IsBoxVisible(bounds)) {
-        BeginVillageReceiver(s_villageWater, false);
-        UploadWaterUniforms(eye);
-        DrawVillageMesh(s_villageRiver, PhaseColor(WHITE), s_villageWater.shader);
-        if (s_villageWater.shader.id) EndShaderMode();
-    }
-}
-
-static Model CreateRegionalRiver(void)
-{
-    return MapProp_CreateRiverRibbon(kRegionalRiver, (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0])),
-                                     114.0f, REGIONAL_WATER_Y, 9,
-                                     (Color){96, 128, 122, 255}, (Color){52, 92, 104, 255}, 2.2f,
-                                     LamKinhGroundHeightCb, NULL);
-}
-
-static void DrawRegionalWater(Vector3 eye)
-{
-    if (s_regionalRiver.meshCount > 0) {
-        if (!MapProp_IsBoxVisible(s_regionalRiverBounds)) return;
-        BeginVillageReceiver(s_villageWater, false);
-        UploadWaterUniforms(eye);
-        DrawVillageMesh(s_regionalRiver, s_lighting.current.propTint, s_villageWater.shader);
-        if (s_villageWater.shader.id) EndShaderMode();
-        return;
-    }
-    const Color color = (s_lighting.currentPhase >= 5) ? (Color){49, 80, 92, 255} : (Color){87, 133, 145, 255};
-    for (size_t i = 0; i + 1 < sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0]); ++i) {
-        const Vector2 p = kRegionalRiver[i];
-        const Vector2 q = kRegionalRiver[i + 1];
-        const Vector2 delta = Vector2Normalize(Vector2Subtract(q, p));
-        const Vector2 n = Vector2Scale((Vector2){-delta.y, delta.x}, 114.0f);
-        const Vector3 a = {p.x + n.x, REGIONAL_WATER_Y, p.y + n.y};
-        const Vector3 b = {q.x + n.x, REGIONAL_WATER_Y, q.y + n.y};
-        const Vector3 c = {p.x - n.x, REGIONAL_WATER_Y, p.y - n.y};
-        const Vector3 d = {q.x - n.x, REGIONAL_WATER_Y, q.y - n.y};
-        DrawTriangle3D(a, b, c, color);
-        DrawTriangle3D(b, d, c, color);
-    }
+    const Color shallowCol = {36, 86, 88, 255};
+    const Color deepCol = {10, 32, 48, 255};
+    Model mesh = MapProp_CreateRiverRibbon(kRegionalRiver, (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0])),
+                                           114.0f, REGIONAL_WATER_Y, 9,
+                                           shallowCol, deepCol, 2.2f,
+                                           LamKinhGroundHeightCb, NULL);
+    MapWaterConfig cfg = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, (Vector2){0.30f, 0.08f}, 4211u);
+    cfg.waveHeight = 0.028f;
+    cfg.opacityScale = 0.56f;
+    return MapProp_WrapDepthWaterModel(mesh, cfg);
 }
 
 static Model CreateApproachModel(void)
@@ -2661,7 +2616,6 @@ void InitLamKinhMap(void)
         : "#define MAP_SURFACE_TERRAIN 1\n", false);
     s_villageBatch = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_villageStatic = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
-    s_villageWater = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
     s_cartRoad = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n", false);
     s_villageApproach = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n", false);
     s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n", false);
@@ -2676,16 +2630,13 @@ void InitLamKinhMap(void)
     s_openHall = NULL;
     s_cameraValid = false;
     s_focus = BaiDau_GetAnchor(BAI_DAU_CAKE);
-    s_lastFocus = s_focus;
-    s_wake = (Vector4){0};
     if (s_ready) {
         CreateVillageFlora();
-        s_villageRiver = CreateVillageRiver();
+        s_villageRiverSurf = CreateVillageRiver();
         if (s_region.heights) {
-            s_regionalRiver = CreateRegionalRiver();
+            s_regionalRiverSurf = CreateRegionalRiver();
             s_approachModel = CreateApproachModel();
             if (s_approachModel.meshCount) s_approachBounds = GetModelBoundingBox(s_approachModel);
-            if (s_regionalRiver.meshCount) s_regionalRiverBounds = GetModelBoundingBox(s_regionalRiver);
             InitWorldFoliageGrid();
             MapFoliageGrid_Update(&s_worldFoliage, s_focus, 0);
         }
@@ -2805,14 +2756,6 @@ void UpdateLamKinhMap(float dt)
 {
     if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
     s_time += dt;
-    s_wake.z += dt;
-    const float travel = Vector3Distance(s_focus, s_lastFocus);
-    float surface;
-    if (dt > 0.0f && travel > 0.08f * dt && travel < 12.0f * dt &&
-        (s_wake.w == 0.0f || s_wake.z > 0.52f) &&
-        GetWaterInfoLamKinhMap(s_focus.x, s_focus.z, &surface, NULL) && s_focus.y < surface + 0.12f)
-        s_wake = (Vector4){s_focus.x, s_focus.z, 0.0f, Clamp(travel / (dt * 3.0f), 0.15f, 1.0f)};
-    s_lastFocus = s_focus;
     MapLighting_Update(&s_lighting, dt, &s_sky);
     MapProp_ResetNatureRenderStats();
     MapProp_BeginNatureInteraction(s_focus, dt);
@@ -2881,9 +2824,8 @@ void DrawLamKinhMap(void)
     if (!(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
         MapFoliageGrid_Draw(&s_worldFoliage, eye, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
 
-    // 3. Village river and local terrain.
+    // 3. Village paddy dikes and local terrain (rivers render transparently after terrain).
     if (inVillageRange) {
-        DrawRiver(eye);
         DrawRiceFields();
     }
     BeginVillageReceiver(s_villageTerrain, false);
@@ -2909,10 +2851,8 @@ void DrawLamKinhMap(void)
     if (s_forest.ready && !(skip & MAP_SKIP_TREES))
         MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 
-    // 6. Distant approach, regional river, and front-to-back regional DEM tiles.
-    if (s_region.heights) {
-        DrawRegionalWater(eye);
-    } else {
+    // 6. Distant terrain silhouette & front-to-back regional DEM tiles.
+    if (!s_region.heights) {
         DrawMountainSilhouette();
     }
     if (s_region.tileCount) {
@@ -2933,7 +2873,9 @@ void DrawTransparentLamKinhMap(void)
 {
     if (s_ready) {
         const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
+        if (s_regionalRiverSurf.ready) MapProp_DrawWaterOverlay(&s_regionalRiverSurf, s_time);
         if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
+            if (s_villageRiverSurf.ready) MapProp_DrawWaterOverlay(&s_villageRiverSurf, s_time);
             if (s_pondWaterSurf.ready) MapProp_DrawWaterOverlay(&s_pondWaterSurf, s_time);
             for (int f = 0; f < RICE_FIELDS; ++f) {
                 if (s_riceWaterSurf[f].ready) MapProp_DrawWaterOverlay(&s_riceWaterSurf[f], s_time);
@@ -2971,10 +2913,8 @@ void UnloadLamKinhMap(void)
     MapZoneData_Free(&s_lamKinhPatchData);
     if (s_ready) UnloadModel(s_terrain);
     MapProp_UnloadSkyDome(&s_sky);
-    if (s_regionalRiver.meshCount > 0) UnloadModel(s_regionalRiver);
-    s_regionalRiver = (Model){0};
-    if (s_villageRiver.meshCount > 0) UnloadModel(s_villageRiver);
-    s_villageRiver = (Model){0};
+    MapProp_UnloadWaterSurface(&s_regionalRiverSurf);
+    MapProp_UnloadWaterSurface(&s_villageRiverSurf);
     if (s_approachModel.meshCount > 0) UnloadModel(s_approachModel);
     s_approachModel = (Model){0};
     MapFoliageGrid_Unload(&s_worldFoliage);

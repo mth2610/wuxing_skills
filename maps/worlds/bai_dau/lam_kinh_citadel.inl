@@ -22,11 +22,9 @@ static bool LamKinhCitadel_SampleBridge(float x, float z, Vector3 *position, Vec
 static VillageScene s_lamKinhScene;
 static VillageScene s_lamKinhProxyScene;
 static bool s_lamKinhProxyInit = false;
-static Model s_lamKinhRiverModel;
-static Model s_woodCreek;
-static BoundingBox s_woodCreekBounds;
+static MapWaterSurface s_lamKinhRiverSurf;
+static MapWaterSurface s_woodCreekSurf;
 static const float kCreekY = 15.05f;
-static BoundingBox s_lamKinhRiverBounds;
 static MapWaterSurface s_lamKinhWestLakeSurf;
 static MapWaterSurface s_lamKinhWellSurf;
 static MapRockSystem s_lamKinhRocks;
@@ -491,26 +489,33 @@ static bool LamKinhCitadel_LoadZone(void *user)
             .barkStyle = MAP_BARK_MOSSY,
             .sampleGroundY = LamKinhGroundHeightCb,
         });
-        // Sông Ngọc rendered with MAP_SURFACE_WATER ribbon (exact same high-quality river shader as Bãi Dâu!)
+        // Sông Ngọc and woodland creek via unified transparent MapWaterSurface renderer
         Vector2 songNgocPts[77];
         for (int i = 0; i < 77; ++i) {
             const float x = Lerp(2902.0f, 3084.0f, (float)i / 76.0f);
             songNgocPts[i] = (Vector2){x, LamKinhSongNgocCenterZ(i == 1 ? 2902.0f : x)};
         }
-        s_lamKinhRiverModel = MapProp_CreateRiverRibbon(songNgocPts, 77, 14.5f, LAM_KINH_RIVER_Y, 15,
-                                                        (Color){118, 138, 114, 255}, (Color){50, 92, 96, 255}, 1.8f,
-                                                        LamKinhTerrainHeightCb, NULL);
-        if (s_lamKinhRiverModel.meshCount > 0)
-            s_lamKinhRiverBounds = GetModelBoundingBox(s_lamKinhRiverModel);
+        const Color riverShallow = {38, 92, 90, 255};
+        const Color riverDeep = {10, 34, 46, 255};
+        Model songNgocMesh = MapProp_CreateRiverRibbon(songNgocPts, 77, 14.5f, LAM_KINH_RIVER_Y, 15,
+                                                       riverShallow, riverDeep, 1.8f,
+                                                       LamKinhTerrainHeightCb, NULL);
+        MapWaterConfig riverCfg = MapProp_DefaultRiverWaterConfig(riverShallow, riverDeep, 1.8f, (Vector2){0.28f, 0.06f}, 8801u);
+        riverCfg.opacityScale = 0.56f;
+        s_lamKinhRiverSurf = MapProp_WrapDepthWaterModel(songNgocMesh, riverCfg);
 
         Vector2 creek[15];
         for (int i = 0; i < 15; ++i) {
             const float offset = (i - 7) * 1.41421356f;
             creek[i] = (Vector2){2835.0f + offset, 250.0f - offset};
         }
-        s_woodCreek = MapProp_CreateRiverRibbon(creek, 15, 5.5f, kCreekY, 9,
-            (Color){139, 149, 110, 255}, (Color){62, 105, 99, 255}, 1.1f, LamKinhTerrainHeightCb, NULL);
-        if (s_woodCreek.meshCount) s_woodCreekBounds = GetModelBoundingBox(s_woodCreek);
+        const Color creekShallow = {48, 96, 84, 255};
+        const Color creekDeep = {16, 46, 48, 255};
+        Model creekMesh = MapProp_CreateRiverRibbon(creek, 15, 5.5f, kCreekY, 9,
+                                                    creekShallow, creekDeep, 1.1f, LamKinhTerrainHeightCb, NULL);
+        MapWaterConfig creekCfg = MapProp_DefaultRiverWaterConfig(creekShallow, creekDeep, 1.1f, (Vector2){0.22f, -0.22f}, 8802u);
+        creekCfg.opacityScale = 0.52f;
+        s_woodCreekSurf = MapProp_WrapDepthWaterModel(creekMesh, creekCfg);
 
         // Hồ Tây (western lake feeding Sông Ngọc) + Giếng Cổ
         s_lamKinhWestLakeSurf = MapProp_CreateWaterPatch(
@@ -595,10 +600,8 @@ static void LamKinhCitadel_UnloadZone(void *user)
     (void)user;
     VillageScene_Unload(&s_lamKinhScene);
     MapProp_UnloadLandmarkTree(&s_lamKinhGardenBanyan);
-    if (s_lamKinhRiverModel.meshCount > 0) UnloadModel(s_lamKinhRiverModel);
-    s_lamKinhRiverModel = (Model){0};
-    if (s_woodCreek.meshCount) UnloadModel(s_woodCreek);
-    s_woodCreek = (Model){0};
+    MapProp_UnloadWaterSurface(&s_lamKinhRiverSurf);
+    MapProp_UnloadWaterSurface(&s_woodCreekSurf);
     MapProp_UnloadWaterSurface(&s_lamKinhWestLakeSurf);
     MapProp_UnloadWaterSurface(&s_lamKinhWellSurf);
     MapProp_UnloadRockSystem(&s_lamKinhRocks);
@@ -649,15 +652,6 @@ static void LamKinhCitadel_DrawOpaqueZone(Vector3 eye, const MapSurfaceLightingS
 
     MapProp_DrawRockSystem(&s_lamKinhRocks, false);
 
-    const bool riverVisible = s_lamKinhRiverModel.meshCount > 0 && MapProp_IsBoxVisible(s_lamKinhRiverBounds);
-    const bool creekVisible = s_woodCreek.meshCount > 0 && MapProp_IsBoxVisible(s_woodCreekBounds);
-    if (riverVisible || creekVisible) {
-        BeginVillageReceiver(s_villageWater, false);
-        UploadRibbonWaterUniforms(eye);
-        if (creekVisible) DrawVillageMesh(s_woodCreek, PhaseColor(WHITE), s_villageWater.shader);
-        if (riverVisible) DrawVillageMesh(s_lamKinhRiverModel, PhaseColor(WHITE), s_villageWater.shader);
-        if (s_villageWater.shader.id) EndShaderMode();
-    }
     if (s_lamKinhWestLakeSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWestLakeSurf, s_time);
     if (s_lamKinhWellSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWellSurf, s_time);
 
@@ -673,6 +667,8 @@ static void LamKinhCitadel_DrawTransparentZone(Vector3 eye, void *user)
     (void)eye;
     (void)user;
     if (!s_region.heights) return;
+    if (s_woodCreekSurf.ready) MapProp_DrawWaterOverlay(&s_woodCreekSurf, s_time);
+    if (s_lamKinhRiverSurf.ready) MapProp_DrawWaterOverlay(&s_lamKinhRiverSurf, s_time);
     if (s_lamKinhWestLakeSurf.ready) MapProp_DrawWaterOverlay(&s_lamKinhWestLakeSurf, s_time);
     if (s_lamKinhWellSurf.ready) MapProp_DrawWaterOverlay(&s_lamKinhWellSurf, s_time);
 }

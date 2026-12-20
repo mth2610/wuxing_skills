@@ -242,11 +242,10 @@ static int                  s_tileCount;
 static Model                s_skirt;
 static Model                s_roadsModel;
 static Model                s_paddyDikes;
-static Model                s_waterModel;
+static MapWaterSurface      s_waterSurf;
 static MapMeadowSurface     s_rice;
 static Texture2D            s_terrainGrain;
 static MapSurfaceShader     s_terrainShader;
-static MapSurfaceShader     s_waterShader;
 static MapSurfaceShader     s_staticShader;
 static MapSurfaceShader     s_batchShader;
 static MapSurfaceShader     s_treeShader;
@@ -1018,7 +1017,6 @@ void InitCoLoaMap(void)
     ClLoadZoneData();
 
     s_terrainShader = MapSurface_LoadShader("#define MAP_SURFACE_TERRAIN 1\n", false);
-    s_waterShader   = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
@@ -1064,12 +1062,16 @@ void InitCoLoaMap(void)
             VillageKit_GetTexture(VK_TEX_RAMMED_EARTH), &dikeCfg);
         s_paddyDikes = MapProp_CreatePaddyDikes(&dikeCfg);
 
-        // Sparse depth-encoded calm inland water (cool slate-steel/jade-grey Hệ Kim tone).
-        s_waterModel = MapProp_CreateDepthWaterGrid(
+        // Sparse depth-encoded calm inland water (cool slate-steel/jade-grey Hệ Kim tone) via unified MapWaterSurface.
+        const Color shallowCol = {46, 76, 86, 255};
+        const Color deepCol = {14, 34, 48, 255};
+        const Vector2 flow = {0.35f, 0.04f};
+        Model waterMesh = MapProp_CreateDepthWaterGrid(
             CL_CORE_MIN_X, CL_CORE_MAX_X, CL_CORE_MIN_Z, CL_CORE_MAX_Z,
             3.0f, CL_WATER_Y, 0.9f,
-            (Color){98, 120, 128, 255}, (Color){42, 68, 82, 255}, 2.6f,
-            (Vector2){0.85f, 0.05f}, ClTerrainBedCb, NULL);
+            shallowCol, deepCol, 2.6f, flow, ClTerrainBedCb, NULL);
+        s_waterSurf = MapProp_WrapDepthWaterModel(
+            waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.6f, flow, 7711u));
 
         // Calm non-ocean paddy water surface (radiusX = 44 << 80).
         MapWaterConfig paddyCfg = MapProp_DefaultPaddyWaterConfig(7719u);
@@ -1187,19 +1189,6 @@ void DrawCoLoaMap(void)
         if (s_staticShader.shader.id) EndShaderMode();
     }
 
-    // 3c. Calm depth-encoded inland water (moats, Hoàng Giang, Đầm Cả, Giếng Ngọc).
-    if (s_waterModel.meshCount > 0 && s_waterShader.shader.id) {
-        MapSurface_Begin(s_waterShader, &surfaceState, 0, false);
-        const MapSurfaceWaterParams wp = {
-            .eye = eye, .sky = s_lighting.current.sky, .sun = s_lighting.current.sun,
-            .sunDirection = s_lighting.current.sunDirection, .direct = s_lighting.current.direct,
-            .moonOcclusion = s_lighting.current.moonOcclusion, .time = s_time,
-            .windTravel = {s_time * 0.28f, s_time * 0.06f}, .reachSplitY = -1000.0f,
-        };
-        MapSurface_SetWaterParams(s_waterShader, &wp);
-        MapSurface_DrawModel(s_waterModel, WHITE, s_waterShader.shader, (Texture2D){0});
-        EndShaderMode();
-    }
     if (s_paddyWater.ready) MapProp_DrawWaterBed(&s_paddyWater, s_time);
 
     // 4. Dynamic bronze mechanism wheel & alpha overlays.
@@ -1218,6 +1207,7 @@ void DrawCoLoaMap(void)
 void DrawTransparentCoLoaMap(void)
 {
     if (!s_ready) return;
+    if (s_waterSurf.ready) MapProp_DrawWaterOverlay(&s_waterSurf, s_time);
     if (s_paddyWater.ready) MapProp_DrawWaterOverlay(&s_paddyWater, s_time);
 }
 
@@ -1242,8 +1232,7 @@ void UnloadCoLoaMap(void)
     s_roadsModel = (Model){0};
     if (s_paddyDikes.meshCount > 0) UnloadModel(s_paddyDikes);
     s_paddyDikes = (Model){0};
-    if (s_waterModel.meshCount > 0) UnloadModel(s_waterModel);
-    s_waterModel = (Model){0};
+    MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadMeadow(&s_rice);
     MapProp_UnloadRockSystem(&s_bankRocks);
     MapProp_UnloadSkyDome(&s_sky);

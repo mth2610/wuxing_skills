@@ -61,14 +61,6 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .clayGradient = GetShaderLocation(shader, "u_clayGradient"),
         .clayColorA = GetShaderLocation(shader, "u_clayColorA"),
         .clayColorB = GetShaderLocation(shader, "u_clayColorB"),
-        .waterEye = GetShaderLocation(shader, "u_waterEye"),
-        .waterSky = GetShaderLocation(shader, "u_waterSky"),
-        .waterSun = GetShaderLocation(shader, "u_waterSun"),
-        .waterToSun = GetShaderLocation(shader, "u_waterToSun"),
-        .waterTime = GetShaderLocation(shader, "u_waterTime"),
-        .waterWake = GetShaderLocation(shader, "u_waterWake"),
-        .waterWind = GetShaderLocation(shader, "u_waterWind"),
-        .waterReachSplitY = GetShaderLocation(shader, "u_waterReachSplitY"),
     };
 }
 
@@ -141,26 +133,6 @@ void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerr
         SetShaderValue(receiver.shader, receiver.clayColorA, &params->clayColorA, SHADER_UNIFORM_VEC3);
     if (receiver.clayColorB >= 0)
         SetShaderValue(receiver.shader, receiver.clayColorB, &params->clayColorB, SHADER_UNIFORM_VEC3);
-}
-
-void MapSurface_SetWaterParams(MapSurfaceShader receiver, const MapSurfaceWaterParams *params)
-{
-    if (!receiver.shader.id || !params) return;
-    const Shader s = receiver.shader;
-    const Vector3 sky = {params->sky.r / 255.0f, params->sky.g / 255.0f, params->sky.b / 255.0f};
-    const Vector3 sun = Vector3Scale((Vector3){params->sun.r / 255.0f, params->sun.g / 255.0f,
-                                               params->sun.b / 255.0f},
-                                     params->direct * (1.0f - params->moonOcclusion));
-    const Vector3 toSun = Vector3Normalize(Vector3Negate(params->sunDirection));
-    if (receiver.waterEye >= 0) SetShaderValue(s, receiver.waterEye, &params->eye, SHADER_UNIFORM_VEC3);
-    if (receiver.waterSky >= 0) SetShaderValue(s, receiver.waterSky, &sky, SHADER_UNIFORM_VEC3);
-    if (receiver.waterSun >= 0) SetShaderValue(s, receiver.waterSun, &sun, SHADER_UNIFORM_VEC3);
-    if (receiver.waterToSun >= 0) SetShaderValue(s, receiver.waterToSun, &toSun, SHADER_UNIFORM_VEC3);
-    if (receiver.waterTime >= 0) SetShaderValue(s, receiver.waterTime, &params->time, SHADER_UNIFORM_FLOAT);
-    if (receiver.waterWake >= 0) SetShaderValue(s, receiver.waterWake, &params->wake, SHADER_UNIFORM_VEC4);
-    if (receiver.waterWind >= 0) SetShaderValue(s, receiver.waterWind, &params->windTravel, SHADER_UNIFORM_VEC2);
-    if (receiver.waterReachSplitY >= 0)
-        SetShaderValue(s, receiver.waterReachSplitY, &params->reachSplitY, SHADER_UNIFORM_FLOAT);
 }
 
 void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp)

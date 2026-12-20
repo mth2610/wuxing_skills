@@ -114,6 +114,9 @@ MapWaterConfig MapProp_DefaultWaterConfig(MapWaterEcosystem eco)
     c.foamColor = (Color){215, 230, 222, 255};
     c.bankInnerColor = (Color){52, 58, 43, 255};
     c.bankOuterColor = (Color){65, 84, 51, 255};
+    c.opacityScale = 0.62f;
+    c.reflectScale = 1.0f;
+    c.bankReflect = 0.46f;
 
     switch (eco)
     {
@@ -160,12 +163,18 @@ MapWaterConfig MapProp_DefaultWaterConfig(MapWaterEcosystem eco)
 
 static void Water_ApplyConfigDefaults(MapWaterConfig *config)
 {
-    const bool isOcean = (config->shape == WATER_SHAPE_RECT && config->radiusX > 80.0f);
+    const bool ocean = (config->oceanMode > 0.5f);
     if (!(config->maxDepth > 0.0f) || !isfinite(config->maxDepth))
         config->maxDepth = 1.25f;
-    const float maxCap = isOcean ? 12.0f : 2.50f;
+    const float maxCap = ocean ? 12.0f : 6.0f;
     if (config->maxDepth > maxCap)
         config->maxDepth = maxCap;
+    if (!(config->opacityScale > 0.0f))
+        config->opacityScale = ocean ? 0.95f : 0.62f;
+    if (!(config->reflectScale > 0.0f))
+        config->reflectScale = ocean ? 0.58f : 1.0f;
+    if (!ocean && config->bankReflect == 0.0f)
+        config->bankReflect = 0.46f;
 
     if (config->absorption.x <= 0.0f && config->absorption.y <= 0.0f && config->absorption.z <= 0.0f)
     {
@@ -963,7 +972,7 @@ MapWaterSurface MapProp_CreateWaterPatch(Vector3 center, float width, float dept
         MemFree(patchBedMesh.colors);
     }
 
-    water.bedDiffuseTex = ResourceManager_LoadTexture("assets/textures/stone_path_diffuse.png");
+    water.bedDiffuseTex = ResourceManager_LoadTexture("assets/textures/dirt_diffuse.png");
     if (water.bedDiffuseTex.id != 0)
     {
         SetTextureWrap(water.bedDiffuseTex, TEXTURE_WRAP_REPEAT);
@@ -979,7 +988,7 @@ MapWaterSurface MapProp_CreateWaterPatch(Vector3 center, float width, float dept
         SetTextureFilter(water.causticTex, TEXTURE_FILTER_BILINEAR);
     }
 
-    if (config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
+    if (!config.disableWaveField && config.oceanMode < 0.5f && config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
     {
         water.waveGridCenter = config.center;
         water.waveGridRadius = fmaxf(config.radiusX, config.radiusZ);
@@ -1148,7 +1157,7 @@ MapWaterSurface MapProp_CreateWaterStrip(Vector3 start, Vector3 end, float width
         MemFree(stripBedMesh.colors);
     }
 
-    water.bedDiffuseTex = ResourceManager_LoadTexture("assets/textures/stone_path_diffuse.png");
+    water.bedDiffuseTex = ResourceManager_LoadTexture("assets/textures/dirt_diffuse.png");
     if (water.bedDiffuseTex.id != 0)
     {
         SetTextureWrap(water.bedDiffuseTex, TEXTURE_WRAP_REPEAT);
@@ -1164,13 +1173,57 @@ MapWaterSurface MapProp_CreateWaterStrip(Vector3 start, Vector3 end, float width
         SetTextureFilter(water.causticTex, TEXTURE_FILTER_BILINEAR);
     }
 
-    if (config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
+    if (!config.disableWaveField && config.oceanMode < 0.5f && config.radiusX <= 80.0f && config.radiusZ <= 80.0f)
     {
         water.waveGridCenter = config.center;
         water.waveGridRadius = fmaxf(config.radiusX, config.radiusZ);
         Water_InitializeWaveField(&water);
     }
 
+    water.ready = true;
+    return water;
+}
+
+MapWaterSurface MapProp_WrapDepthWaterModel(Model model, MapWaterConfig config)
+{
+    MapWaterSurface water = {0};
+    if (model.meshCount < 1 || model.materialCount < 1)
+    {
+        if (model.meshCount > 0 || model.materialCount > 0)
+            UnloadModel(model);
+        return water;
+    }
+    Water_ApplyConfigDefaults(&config);
+    config.shape = WATER_SHAPE_TERRAIN;
+    config.disableSceneDepth = true;
+    water.waterModel = model;
+    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    if (config.center.x == 0.0f && config.center.z == 0.0f)
+        config.center = water.boundsCenter;
+    if (config.radiusX <= 0.0f || config.radiusZ <= 0.0f)
+    {
+        config.radiusX = (water.boundsRadius > 0.0f) ? water.boundsRadius : 100.0f;
+        config.radiusZ = config.radiusX;
+    }
+    water.config = config;
+    Texture2D detail = ResourceManager_LoadTextureVariant("assets/textures/noise.png",
+                                                          true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT);
+    water.causticTex = ResourceManager_LoadTextureVariant("assets/textures/water_caustics.png",
+                                                          true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT);
+    Shader waterShader = Water_GetShader();
+    for (int i = 0; i < water.waterModel.materialCount; i++)
+    {
+        water.waterModel.materials[i].shader = waterShader;
+        water.waterModel.materials[i].maps[MATERIAL_MAP_DIFFUSE].texture = detail;
+    }
+    water.waveGridCenter = config.center;
+    water.waveGridRadius = (config.radiusX > config.radiusZ) ? config.radiusX : config.radiusZ;
+    if (!config.disableWaveField)
+    {
+        water.waveGridRadius = 16.0f;
+        water.waveGridCenter = (Vector3){0};
+        Water_InitializeWaveField(&water);
+    }
     water.ready = true;
     return water;
 }
@@ -1615,7 +1668,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
         SetShaderValue(shader, s_waterLocRain, &rainVisible, SHADER_UNIFORM_FLOAT);
     if (s_waterLocRainRise >= 0)
     {
-        float rise = (water->config.shape == WATER_SHAPE_TERRAIN) ? Water_StormLift() : 0.0f;
+        float rise = (water->config.shape == WATER_SHAPE_TERRAIN && water->hydrologyReady) ? Water_StormLift() : 0.0f;
         SetShaderValue(shader, s_waterLocRainRise, &rise, SHADER_UNIFORM_FLOAT);
     }
 
@@ -1628,6 +1681,24 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     int shapeInt = (int)water->config.shape;
     if (s_waterLocWaterShape >= 0)
         SetShaderValue(shader, s_waterLocWaterShape, &shapeInt, SHADER_UNIFORM_INT);
+    if (s_waterLocOceanMode >= 0)
+        SetShaderValue(shader, s_waterLocOceanMode, &water->config.oceanMode, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocSurfStrength >= 0)
+        SetShaderValue(shader, s_waterLocSurfStrength, &water->config.surfStrength, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocShoreFieldIsSdf >= 0)
+        SetShaderValue(shader, s_waterLocShoreFieldIsSdf, &water->config.shoreFieldIsSdf, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocHorizonFade >= 0)
+        SetShaderValue(shader, s_waterLocHorizonFade, &water->config.horizonFade, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocMinAlpha >= 0)
+        SetShaderValue(shader, s_waterLocMinAlpha, &water->config.minAlpha, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocOpacityScale >= 0)
+        SetShaderValue(shader, s_waterLocOpacityScale, &water->config.opacityScale, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocReflectScale >= 0)
+        SetShaderValue(shader, s_waterLocReflectScale, &water->config.reflectScale, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocUniformDepth >= 0)
+        SetShaderValue(shader, s_waterLocUniformDepth, &water->config.uniformDepth, SHADER_UNIFORM_FLOAT);
+    if (s_waterLocBankReflect >= 0)
+        SetShaderValue(shader, s_waterLocBankReflect, &water->config.bankReflect, SHADER_UNIFORM_FLOAT);
 
     if (s_waterLocLightDir >= 0)
         SetShaderValue(shader, s_waterLocLightDir, &s_waterCachedLightDir, SHADER_UNIFORM_VEC3);
@@ -1737,12 +1808,21 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
             params[i] = (Vector4){0};
         }
     }
-    for (int i = 0; i < MAX_WATER_RIPPLES; i++)
+    if (s_waterLocRippleRingsArray >= 0)
+        SetShaderValueV(shader, s_waterLocRippleRingsArray, rings, SHADER_UNIFORM_VEC4, MAX_WATER_RIPPLES);
+    else
     {
-        if (s_waterLocRippleRings[i] >= 0)
-            SetShaderValue(shader, s_waterLocRippleRings[i], &rings[i], SHADER_UNIFORM_VEC4);
-        if (s_waterLocRippleParams[i] >= 0)
-            SetShaderValue(shader, s_waterLocRippleParams[i], &params[i], SHADER_UNIFORM_VEC4);
+        for (int i = 0; i < MAX_WATER_RIPPLES; i++)
+            if (s_waterLocRippleRings[i] >= 0)
+                SetShaderValue(shader, s_waterLocRippleRings[i], &rings[i], SHADER_UNIFORM_VEC4);
+    }
+    if (s_waterLocRippleParamsArray >= 0)
+        SetShaderValueV(shader, s_waterLocRippleParamsArray, params, SHADER_UNIFORM_VEC4, MAX_WATER_RIPPLES);
+    else
+    {
+        for (int i = 0; i < MAX_WATER_RIPPLES; i++)
+            if (s_waterLocRippleParams[i] >= 0)
+                SetShaderValue(shader, s_waterLocRippleParams[i], &params[i], SHADER_UNIFORM_VEC4);
     }
     for (int i = 0; i < MAX_WATER_OBSTACLES; i++)
     {
@@ -1770,8 +1850,10 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     if (s_waterLocResolution >= 0)
         SetShaderValue(shader, s_waterLocResolution, &screenRes, SHADER_UNIFORM_VEC2);
 
-    const bool isOceanPatch = (water->config.shape == WATER_SHAPE_RECT && water->config.radiusX > 80.0f);
-    const bool needsSceneDepth = (quality >= GFX_MED) && !isOceanPatch &&
+    const bool needsSceneDepth = (quality >= GFX_MED) &&
+                                 !water->config.disableSceneDepth &&
+                                 water->config.oceanMode < 0.5f &&
+                                 !(water->config.uniformDepth > 0.0f) &&
                                  (water->config.shape != WATER_SHAPE_RADIAL &&
                                   water->config.shape != WATER_SHAPE_TERRAIN);
     if (needsSceneDepth)
@@ -1998,9 +2080,10 @@ void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)
     if (!water || !water->ready || !(dt > 0.0f) || !isfinite(dt))
         return;
 
-    // Large ocean patches use shader-driven Gerstner/shoreline waves, never CPU SWE
-    if (water->config.shape == WATER_SHAPE_RECT &&
-        (water->config.radiusX > 80.0f || water->config.radiusZ > 80.0f))
+    // Ocean patches and wave-field-disabled rivers use shader-driven waves, never CPU SWE
+    if (water->config.disableWaveField || water->config.oceanMode >= 0.5f ||
+        (water->config.shape == WATER_SHAPE_RECT &&
+         (water->config.radiusX > 80.0f || water->config.radiusZ > 80.0f)))
         return;
 
     const int n = WATER_FIELD_SIZE;
@@ -2962,6 +3045,7 @@ void MapProp_BuildOceanShoreField(MapWaterSurface *water, const MapGroundSurface
     {
         SetTextureFilter(water->flowFieldTex, TEXTURE_FILTER_BILINEAR);
         SetTextureWrap(water->flowFieldTex, TEXTURE_WRAP_CLAMP);
+        water->config.shoreFieldIsSdf = 1.0f;
         water->hydrologyReady = true;
     }
 
@@ -3062,6 +3146,77 @@ void MapProp_BuildOceanShoreField(MapWaterSurface *water, const MapGroundSurface
     free(rgba);
 }
 
+MapWaterConfig MapProp_DefaultOceanWaterConfig(Vector3 center, float radiusX, float radiusZ,
+                                               unsigned int seed)
+{
+    MapWaterConfig cfg = {0};
+    cfg.shape = WATER_SHAPE_RECT;
+    cfg.ecosystem = WATER_ECO_CUSTOM;
+    cfg.center = center;
+    cfg.radiusX = radiusX;
+    cfg.radiusZ = radiusZ;
+    cfg.maxDepth = 4.2f;
+    cfg.waveHeight = 0.28f;
+    cfg.waveScale = 0.45f;
+    cfg.waveSpeed = 1.20f;
+    cfg.flowVelocity = (Vector2){0.20f, 0.14f};
+    cfg.detailScale = 0.24f;
+    cfg.detailStrength = 0.42f;
+    cfg.absorption = (Vector3){0.58f, 0.16f, 0.08f};
+    cfg.scatterColor = (Vector3){0.06f, 0.48f, 0.50f};
+    cfg.scatterCoeff = 0.46f;
+    cfg.causticsStrength = 0.40f;
+    cfg.causticsScale = 1.45f;
+    cfg.foamThreshold = 0.28f;
+    cfg.deepColor = (Color){4, 24, 42, 255};
+    cfg.shallowColor = (Color){18, 152, 152, 255};
+    cfg.foamColor = (Color){248, 246, 240, 235};
+    cfg.oceanMode = 1.0f;
+    cfg.surfStrength = 1.0f;
+    cfg.shoreFieldIsSdf = 1.0f;
+    cfg.horizonFade = 1.0f;
+    cfg.minAlpha = 0.28f;
+    cfg.opacityScale = 0.95f;
+    cfg.reflectScale = 0.58f;
+    cfg.bankReflect = 0.0f;
+    cfg.disableWaveField = true;
+    cfg.disableSceneDepth = true;
+    cfg.seed = seed;
+    return cfg;
+}
+
+MapWaterConfig MapProp_DefaultRiverWaterConfig(Color shallowColor, Color deepColor,
+                                               float maxDepth, Vector2 flowVelocity,
+                                               unsigned int seed)
+{
+    MapWaterConfig cfg = {0};
+    cfg.shape = WATER_SHAPE_TERRAIN;
+    cfg.ecosystem = WATER_ECO_CUSTOM;
+    cfg.maxDepth = (maxDepth > 0.05f) ? maxDepth : 1.85f;
+    cfg.waveHeight = 0.022f;
+    cfg.waveScale = 1.20f;
+    cfg.waveSpeed = 0.62f;
+    cfg.flowVelocity = flowVelocity;
+    cfg.detailScale = 0.24f;
+    cfg.detailStrength = 0.20f;
+    cfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
+    cfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
+    cfg.scatterCoeff = 0.28f;
+    cfg.causticsStrength = 0.56f;
+    cfg.causticsScale = 2.05f;
+    cfg.foamThreshold = 0.09f;
+    cfg.deepColor = deepColor;
+    cfg.shallowColor = shallowColor;
+    cfg.foamColor = (Color){245, 250, 255, 220};
+    cfg.opacityScale = 0.58f;
+    cfg.reflectScale = 0.72f;
+    cfg.bankReflect = 0.46f;
+    cfg.disableWaveField = true;
+    cfg.disableSceneDepth = true;
+    cfg.seed = seed;
+    return cfg;
+}
+
 MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, float radiusZ,
                                               float bankGroundY, unsigned int seed)
 {
@@ -3086,11 +3241,15 @@ MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, flo
     cfg.causticsScale = 2.10f;
     cfg.foamThreshold = 0.075f;
     cfg.refractionStrength = 0.04f;
-    cfg.deepColor = (Color){8, 30, 44, 228};
-    cfg.shallowColor = (Color){34, 88, 92, 92};
+    cfg.deepColor = (Color){12, 42, 50, 228};
+    cfg.shallowColor = (Color){44, 102, 98, 92};
     cfg.foamColor = (Color){245, 250, 255, 210};
     cfg.bankInnerColor = (Color){68, 76, 56, 255};
     cfg.bankOuterColor = (Color){78, 94, 58, 255};
+    cfg.opacityScale = 0.62f;
+    cfg.reflectScale = 0.90f;
+    cfg.bankReflect = 0.46f;
+    cfg.disableSceneDepth = true;
     cfg.segments = 48;
     cfg.rings = 16;
     cfg.seed = seed;
@@ -3100,24 +3259,30 @@ MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, flo
 MapWaterConfig MapProp_DefaultPaddyWaterConfig(unsigned int seed)
 {
     MapWaterConfig cfg = {0};
+    cfg.shape = WATER_SHAPE_RECT;
     cfg.ecosystem = WATER_ECO_CUSTOM;
     cfg.maxDepth = 0.38f;
-    cfg.waveHeight = 0.008f;
+    cfg.waveHeight = 0.006f;
     cfg.waveScale = 1.20f;
-    cfg.waveSpeed = 0.42f;
-    cfg.flowVelocity = (Vector2){0.08f, 0.05f};
+    cfg.waveSpeed = 0.36f;
+    cfg.flowVelocity = (Vector2){0.04f, 0.02f};
     cfg.detailScale = 0.18f;
-    cfg.detailStrength = 0.11f;
-    cfg.absorption = (Vector3){0.52f, 0.14f, 0.06f};
-    cfg.scatterColor = (Vector3){0.08f, 0.38f, 0.36f};
-    cfg.scatterCoeff = 0.22f;
-    cfg.causticsStrength = 0.42f;
+    cfg.detailStrength = 0.10f;
+    cfg.absorption = (Vector3){0.62f, 0.44f, 0.28f};
+    cfg.scatterColor = (Vector3){0.24f, 0.34f, 0.22f};
+    cfg.scatterCoeff = 0.14f;
+    cfg.causticsStrength = 0.26f;
     cfg.causticsScale = 2.10f;
-    cfg.foamThreshold = 0.045f;
+    cfg.foamThreshold = 0.030f;
     cfg.refractionStrength = 0.036f;
-    cfg.deepColor = (Color){12, 46, 58, 185};
-    cfg.shallowColor = (Color){34, 88, 92, 78};
+    cfg.deepColor = (Color){44, 58, 42, 185};
+    cfg.shallowColor = (Color){82, 92, 68, 78};
     cfg.foamColor = (Color){245, 250, 255, 195};
+    cfg.uniformDepth = 0.22f;
+    cfg.opacityScale = 0.28f;
+    cfg.reflectScale = 0.62f;
+    cfg.bankReflect = 0.46f;
+    cfg.disableSceneDepth = true;
     cfg.segments = 24;
     cfg.rings = 12;
     cfg.seed = seed;

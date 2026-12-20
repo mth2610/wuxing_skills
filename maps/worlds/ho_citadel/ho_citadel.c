@@ -144,10 +144,9 @@ static int                   s_zoneLoadedCount;
 static HcTerrainTile         s_tiles[HC_MAX_TILES];
 static int                   s_tileCount;
 static Model                 s_roadsModel;
-static Model                 s_waterModel;
+static MapWaterSurface       s_waterSurf;
 static Texture2D             s_terrainGrain;
 static MapSurfaceShader      s_terrainShader;
-static MapSurfaceShader      s_waterShader;
 static MapSurfaceShader      s_staticShader;
 static MapSurfaceShader      s_batchShader;
 static MapSurfaceShader      s_treeShader;
@@ -784,7 +783,6 @@ void InitHoCitadelMap(void)
         HC_CORE_STEP, HC_CORE_MIN_X, HC_CORE_MIN_Z, HC_CORE_MAX_X, HC_CORE_MAX_Z);
 
     s_terrainShader = MapSurface_LoadShader("#define MAP_SURFACE_TERRAIN 1\n", false);
-    s_waterShader   = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
@@ -821,11 +819,15 @@ void InitHoCitadelMap(void)
             (Color){174, 168, 152, 255}, (Color){142, 138, 126, 255}, 0.88f,
             VillageKit_GetTexture(VK_TEX_STONE));
 
-        s_waterModel = MapProp_CreateDepthWaterGrid(
+        const Color shallowCol = {38, 82, 80, 255};
+        const Color deepCol = {10, 32, 42, 255};
+        const Vector2 flow = {0.36f, 0.03f};
+        Model waterMesh = MapProp_CreateDepthWaterGrid(
             -560.0f, 560.0f, -560.0f, 560.0f,
             6.0f, HC_WATER_Y, 0.9f,
-            (Color){64, 108, 104, 255}, (Color){26, 56, 62, 255}, 2.8f,
-            (Vector2){0.92f, 0.04f}, HcWaterBedCb, NULL);
+            shallowCol, deepCol, 2.8f, flow, HcWaterBedCb, NULL);
+        s_waterSurf = MapProp_WrapDepthWaterModel(
+            waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, flow, 7741u));
 
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
@@ -908,20 +910,6 @@ void DrawHoCitadelMap(void)
         if (s_staticShader.shader.id) EndShaderMode();
     }
 
-    // 3c. Slate-jade depth-encoded moat & southern Sông Bưởi valley river
-    if (s_waterModel.meshCount > 0 && s_waterShader.shader.id) {
-        MapSurface_Begin(s_waterShader, &surfaceState, 0, false);
-        const MapSurfaceWaterParams wp = {
-            .eye = eye, .sky = s_lighting.current.sky, .sun = s_lighting.current.sun,
-            .sunDirection = s_lighting.current.sunDirection, .direct = s_lighting.current.direct,
-            .moonOcclusion = s_lighting.current.moonOcclusion, .time = s_time,
-            .windTravel = {s_time * 0.26f, s_time * 0.06f}, .reachSplitY = -1000.0f,
-        };
-        MapSurface_SetWaterParams(s_waterShader, &wp);
-        MapSurface_DrawModel(s_waterModel, WHITE, s_waterShader.shader, (Texture2D){0});
-        EndShaderMode();
-    }
-
     // 4. Overlay aprons
     HcSyncKitContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
@@ -936,7 +924,8 @@ void DrawHoCitadelMap(void)
 
 void DrawTransparentHoCitadelMap(void)
 {
-    (void)0;
+    if (!s_ready) return;
+    if (s_waterSurf.ready) MapProp_DrawWaterOverlay(&s_waterSurf, s_time);
 }
 
 void UnloadHoCitadelMap(void)
@@ -957,8 +946,7 @@ void UnloadHoCitadelMap(void)
     s_hasDem = false;
     if (s_roadsModel.meshCount > 0) UnloadModel(s_roadsModel);
     s_roadsModel = (Model){0};
-    if (s_waterModel.meshCount > 0) UnloadModel(s_waterModel);
-    s_waterModel = (Model){0};
+    MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadRockSystem(&s_rocks);
     MapProp_UnloadSkyDome(&s_sky);
     for (int i = 0; i < 2; ++i) MapProp_UnloadLandmarkTree(&s_landmarks[i]);

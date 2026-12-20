@@ -601,13 +601,17 @@ void InitNuiMatRongMap(void)
             .barkStyle = MAP_BARK_FURROWED, .sampleGroundY = NmrHeightCb,
         });
         // Broad Sông Mã river flowing past the Northeast cliff base of Hàm Rồng
-        MapWaterConfig river = MapProp_DefaultPondWaterConfig((Vector3){0,HMR_RIVER_Y,0},330,330,-2.4f,8911u);
-        river.deepColor = (Color){56,101,94,255};
-        river.shallowColor = (Color){112,132,106,255};
-        river.flowVelocity = (Vector2){0.64f,0.64f};
-        river.maxDepth = 4.0f;
-        river.waveHeight = 0.045f;
-        s_songMa = MapProp_CreateWaterPatch(river.center,660,660,river);
+        const Color riverShallow = {42, 92, 86, 255};
+        const Color riverDeep = {10, 36, 44, 255};
+        const Vector2 riverFlow = {0.42f, 0.42f};
+        Model songMaMesh = MapProp_CreateDepthWaterGrid(
+            -330.0f, 330.0f, -330.0f, 330.0f,
+            6.0f, HMR_RIVER_Y, 1.2f,
+            riverShallow, riverDeep, 4.0f, riverFlow, NmrHeightCb, NULL);
+        MapWaterConfig river = MapProp_DefaultRiverWaterConfig(riverShallow, riverDeep, 4.0f, riverFlow, 8911u);
+        river.waveHeight = 0.032f;
+        river.opacityScale = 0.56f;
+        s_songMa = MapProp_WrapDepthWaterModel(songMaMesh, river);
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
         MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){

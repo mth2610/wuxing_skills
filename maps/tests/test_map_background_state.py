@@ -52,6 +52,9 @@ void SetShaderValue(Shader s,int loc,const void *value,int type){
     (void)loc;(void)value;(void)type;assert(active==(int)s.id);uploads++;
     if(type==SHADER_UNIFORM_VEC2 && s.id==cloudShader.id && loc==locCloudTiling) uploadedCloudTiling=*(const Vector2 *)value;
 }
+void SetShaderValueV(Shader s,int loc,const void *value,int type,int count){
+    (void)loc;(void)value;(void)type;assert(active==(int)s.id && count>0);uploads+=count;
+}
 void DrawModel(Model m,Vector3 pos,float scale,Color tint){
     (void)m;(void)pos;(void)scale;(void)tint;
     if(expectedDepth>=0)assert(depthWrite==(bool)expectedDepth);
@@ -84,8 +87,19 @@ EnvFrameLighting Environment_GetFrameLighting(void){
         .sunIntensity=3.0f,.sunColor={246,232,207,255},.skyAmbient={177,196,229,255},
         .atmosphere={.color={205,228,250,255}}};
 }
+static Vector3 s_waterCachedLightDir={0,1,0},s_waterCachedSunRgb={1,1,1},s_waterCachedAmbientRgb={0.3f,0.3f,0.3f};
+static void Water_RefreshFrameLightingCache(void){}
 static Shader Water_GetShader(void){return (Shader){.id=2};}
 static void Water_UploadWaveField(MapWaterSurface *w){(void)w;assert(!active);}
+static void Water_UploadFlowField(MapWaterSurface *w){(void)w;assert(!active);}
+static float Water_StormLift(void){return 0.0f;}
+static float MapProp_GetRain(void){return 0.0f;}
+static float MapProp_GetRunoff(void){return 0.0f;}
+AtmosphereProfile Environment_GetAtmosphereProfile(void){return (AtmosphereProfile){.color={205,228,250,255}};}
+float Environment_GetNightFactor(void){return 0.0f;}
+static int SceneTargets_GetWidth(void){return 1280;}
+static int SceneTargets_GetHeight(void){return 720;}
+GfxQuality GfxQuality_Get(void){return GFX_HIGH;}
 static void SceneTargets_RequestSoftDepthRegion(Rectangle r){(void)r;}
 static Texture2D SceneTargets_GetDepthTexture(void){return (Texture2D){.id=9};}
 '''
@@ -104,14 +118,14 @@ int main(void){
     MapProp_DrawCloudSea(&cloud,(Vector3){0},-12);
     assert(uploadedCloudTiling.x==4 && uploadedCloudTiling.y==3);
     expectedDepth=-1;
-    for(int shape=0;shape<3;shape++)for(int waves=0;waves<2;waves++){
+    for(int shape=0;shape<4;shape++)for(int waves=0;waves<2;waves++){
         MapWaterSurface water={.ready=true,.config={.shape=shape,.maxDepth=1.15f},
             .waveFieldTex={.id=waves ? 7 : 0}};
         int before=uploads;
         MapProp_DrawWaterOverlay(&water,2);
         assert(uploads>before+20 && !active && depthWrite && culling);
     }
-    assert(draws==9);
+    assert(draws==11);
     expectedDepth=0;
     cloud.mistReady=true;
     MapProp_DrawIslandMist(&cloud,(Vector3){50,0,37.5});
@@ -125,7 +139,8 @@ def main():
     parser.add_argument("--raylib-include", default="/tmp/rlvk_check_cache")
     args = parser.parse_args()
     nature = (ROOT / "maps/toolkit/map_props_nature.inl").read_text()
-    overlay = function(nature, "MapProp_DrawWaterOverlay")
+    water_src = (ROOT / "maps/toolkit/map_props_water.inl").read_text()
+    overlay = function(water_src, "MapProp_DrawWaterOverlay")
     declarations = "\n".join(line for line in re.findall(r"^static int s_waterLoc[^;]+;", nature, re.M)
                              if re.search(r"s_waterLoc\w+", line).group() in overlay)
     code = STUBS + declarations + "\n"

@@ -23,6 +23,15 @@ static int s_waterLocDetailScale = -1;
 static int s_waterLocDetailStrength = -1;
 static int s_waterLocFlowVelocity = -1;
 static int s_waterLocWaterShape = -1;
+static int s_waterLocOceanMode = -1;
+static int s_waterLocSurfStrength = -1;
+static int s_waterLocShoreFieldIsSdf = -1;
+static int s_waterLocHorizonFade = -1;
+static int s_waterLocMinAlpha = -1;
+static int s_waterLocOpacityScale = -1;
+static int s_waterLocReflectScale = -1;
+static int s_waterLocUniformDepth = -1;
+static int s_waterLocBankReflect = -1;
 static int s_waterLocLightDir = -1;
 static int s_waterLocLightColor = -1;
 static int s_waterLocAmbientColor = -1;
@@ -49,6 +58,8 @@ static int s_waterLocVelocity = -1;
 static int s_waterLocRadius = -1;
 static int s_waterLocRippleRings[MAX_WATER_RIPPLES] = {-1, -1, -1, -1};
 static int s_waterLocRippleParams[MAX_WATER_RIPPLES] = {-1, -1, -1, -1};
+static int s_waterLocRippleRingsArray = -1;
+static int s_waterLocRippleParamsArray = -1;
 static int s_waterLocObstacles[MAX_WATER_OBSTACLES] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 static int s_waterLocWaveFieldTex = -1;
 static int s_waterLocWaveFieldEnabled = -1;
@@ -2177,6 +2188,15 @@ static Shader Water_GetShader(void)
         s_waterLocDetailStrength = GetShaderLocation(s_waterShader, "u_detailStrength");
         s_waterLocFlowVelocity = GetShaderLocation(s_waterShader, "u_flowVelocity");
         s_waterLocWaterShape = GetShaderLocation(s_waterShader, "u_waterShape");
+        s_waterLocOceanMode = GetShaderLocation(s_waterShader, "u_oceanMode");
+        s_waterLocSurfStrength = GetShaderLocation(s_waterShader, "u_surfStrength");
+        s_waterLocShoreFieldIsSdf = GetShaderLocation(s_waterShader, "u_shoreFieldIsSdf");
+        s_waterLocHorizonFade = GetShaderLocation(s_waterShader, "u_horizonFade");
+        s_waterLocMinAlpha = GetShaderLocation(s_waterShader, "u_minAlpha");
+        s_waterLocOpacityScale = GetShaderLocation(s_waterShader, "u_opacityScale");
+        s_waterLocReflectScale = GetShaderLocation(s_waterShader, "u_reflectScale");
+        s_waterLocUniformDepth = GetShaderLocation(s_waterShader, "u_uniformDepth");
+        s_waterLocBankReflect = GetShaderLocation(s_waterShader, "u_bankReflect");
         s_waterLocLightDir = GetShaderLocation(s_waterShader, "u_lightDir");
         s_waterLocLightColor = GetShaderLocation(s_waterShader, "u_lightColor");
         s_waterLocAmbientColor = GetShaderLocation(s_waterShader, "u_ambientColor");
@@ -2210,6 +2230,13 @@ static Shader Water_GetShader(void)
             "u_obstacle0", "u_obstacle1", "u_obstacle2", "u_obstacle3",
             "u_obstacle4", "u_obstacle5", "u_obstacle6", "u_obstacle7",
             "u_obstacle8", "u_obstacle9", "u_obstacle10", "u_obstacle11"};
+        // Query base array name as fallback for rlvk SPIR-V reflection (ENGINE_LANDMINES §25)
+        s_waterLocRippleRingsArray = GetShaderLocation(s_waterShader, "u_rippleRings[0]");
+        if (s_waterLocRippleRingsArray < 0)
+            s_waterLocRippleRingsArray = GetShaderLocation(s_waterShader, "u_rippleRings");
+        s_waterLocRippleParamsArray = GetShaderLocation(s_waterShader, "u_rippleParams[0]");
+        if (s_waterLocRippleParamsArray < 0)
+            s_waterLocRippleParamsArray = GetShaderLocation(s_waterShader, "u_rippleParams");
         for (int i = 0; i < MAX_WATER_RIPPLES; i++)
         {
             s_waterLocRippleRings[i] = GetShaderLocation(s_waterShader, ringArrayNames[i]);

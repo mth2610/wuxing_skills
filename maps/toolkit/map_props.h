@@ -1230,6 +1230,18 @@ typedef struct
     float causticsScale;
     float foamThreshold;
     float refractionStrength;
+    // Unified surface parameters (append-only; zero selects inland defaults, no size-based isOcean heuristic)
+    float oceanMode;          // 0 = directional inland waves, 1 = Gerstner swells + ocean capillary ripples
+    float surfStrength;       // 0 = inland meniscus/riffle foam, 1 = coastal surf rollers & reef caustics
+    float shoreFieldIsSdf;    // 0 = flowFieldTex holds SWE velocity, 1 = coastal shore SDF (RG=dir, B=dist)
+    float horizonFade;        // 0 = no patch-edge horizon fog, 1 = fade expansive sea edge to horizon
+    float minAlpha;           // minimum opacity (0.0 transparent inland, ~0.28 deep ocean)
+    float opacityScale;       // Beer-Lambert depth -> alpha multiplier (0 = preset/default)
+    float reflectScale;       // Fresnel reflection multiplier (0 = preset/default)
+    float uniformDepth;       // >0 overrides edge-distance depth (e.g. flat flooded rice paddies)
+    float bankReflect;        // 0..1 shoreline foliage reflection band (0.0 sea, ~0.46 inland)
+    bool disableWaveField;    // true skips 128x128 CPU SWE grid (shader ripples/wakes remain active)
+    bool disableSceneDepth;   // true skips scene-depth snapshot & NDC linearization
 } MapWaterConfig;
 
 #define MAX_WATER_RIPPLES 4
@@ -1314,6 +1326,9 @@ typedef struct
 MapWaterConfig MapProp_DefaultWaterConfig(MapWaterEcosystem eco);
 MapWaterSurface MapProp_CreateWaterSurface(MapWaterConfig config);
 MapWaterSurface MapProp_CreateTerrainWater(const char *meshPath, MapWaterConfig config);
+// Wrap a world-space depth-encoded mesh (from MapProp_CreateRiverRibbon, MapProp_CreateBankRiver,
+// or MapProp_CreateDepthWaterGrid) in the unified transparent MapWaterSurface renderer.
+MapWaterSurface MapProp_WrapDepthWaterModel(Model model, MapWaterConfig config);
 MapWaterSurface MapProp_CreateWaterStrip(Vector3 start, Vector3 end, float width, MapWaterConfig config);
 MapWaterSurface MapProp_CreateWaterSpline(const Vector3 *points, const float *widths, int pointCount, MapWaterConfig config);
 MapWaterSurface MapProp_CreateWaterPatch(Vector3 center, float width, float depth, MapWaterConfig config);
@@ -1899,7 +1914,6 @@ typedef struct
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
-    int waterEye, waterSky, waterSun, waterToSun, waterTime, waterWake, waterWind, waterReachSplitY;
 } MapSurfaceShader;
 
 typedef struct
@@ -1928,20 +1942,6 @@ typedef struct
 
 typedef struct
 {
-    Vector3 eye;
-    Color sky;
-    Color sun;
-    Vector3 sunDirection;
-    float direct;
-    float moonOcclusion;
-    float time;
-    Vector4 wake;
-    Vector2 windTravel;
-    float reachSplitY;
-} MapSurfaceWaterParams;
-
-typedef struct
-{
     Vector2 a, b;
     float halfWidth;
 } MapSurfacePathSegment;
@@ -1965,7 +1965,6 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch);
 void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *lighting,
                       int debugView, bool batch);
 void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerrainParams *params);
-void MapSurface_SetWaterParams(MapSurfaceShader receiver, const MapSurfaceWaterParams *params);
 void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp);
 // Built-stone weathering strength for MAP_SURFACE_VILLAGE/BATCH variants (0 = off).
 // Shares the rock-system world-space field (rock_weathering.glsl, scale 0.62) so
@@ -1983,7 +1982,7 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
                                 float (*sampleHeight)(float x, float z, void *ctx), void *ctx);
 
 // Builds a sparse depth-encoded inland water mesh covering only submerged cells
-// (bed < surfaceY + shoreMargin). Compatible with MAP_SURFACE_WATER (zero ocean swells).
+// (bed < surfaceY + shoreMargin). Wrap with MapProp_WrapDepthWaterModel for unified rendering.
 Model MapProp_CreateDepthWaterGrid(float minX, float maxX, float minZ, float maxZ,
                                    float stepMeters, float surfaceY, float shoreMargin,
                                    Color shallowColor, Color deepColor, float maxDepth,
@@ -2194,7 +2193,12 @@ void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky);
 MapSurfaceLightingState MapLighting_GetSurfaceState(const MapLightingController *ctrl);
 void MapLighting_RestoreDefaults(void);
 
-// Reusable crystal-clear rural water presets (map_props_water.inl)
+// Unified MapWaterSurface presets (map_props_water.inl)
+MapWaterConfig MapProp_DefaultOceanWaterConfig(Vector3 center, float radiusX, float radiusZ,
+                                               unsigned int seed);
+MapWaterConfig MapProp_DefaultRiverWaterConfig(Color shallowColor, Color deepColor,
+                                               float maxDepth, Vector2 flowVelocity,
+                                               unsigned int seed);
 MapWaterConfig MapProp_DefaultPondWaterConfig(Vector3 center, float radiusX, float radiusZ,
                                               float bankGroundY, unsigned int seed);
 MapWaterConfig MapProp_DefaultPaddyWaterConfig(unsigned int seed);

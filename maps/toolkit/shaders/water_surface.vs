@@ -12,6 +12,7 @@ uniform float u_waveScale;
 uniform float u_waveSpeed;
 uniform vec2 u_flowVelocity;
 uniform int u_waterShape;    // 0 = Radial, 1 = Rect, 2 = Strip, 3 = Custom Depth
+uniform float u_oceanMode;   // 0 = inland wave trains, 1 = Gerstner swells
 uniform vec3 u_waterInteractor;
 uniform vec3 u_waterVelocity;
 uniform float u_waterRadius;
@@ -51,7 +52,7 @@ void main()
 {
     vec3 local = vertexPosition;
     vec3 world = (u_waterShape == 3) ? local : (local + u_modelPos);
-    bool isOcean = (u_waterShape == 1 && u_lakeRadii.x > 80.0);
+    bool oceanWaves = (u_oceanMode > 0.5);
 
     vec2 coord = vertexTexCoord * 2.0 - 1.0;
     float shoreFade = 1.0;
@@ -72,7 +73,7 @@ void main()
 
     float oceanCrestOut = 0.0;
     vec3 oceanNormalOut = vec3(0.0, 1.0, 0.0);
-    if (isOcean) {
+    if (oceanWaves) {
         float t = mod(u_time * u_waveSpeed, 6283.185307);
         float owWaveScale = (u_lakeRadii.x > 500.0) ? (u_lakeRadii.x * (1.0 / 420.0)) : 1.0;
         float horizonCalm = 1.0 - smoothstep(0.55, 0.90, max(abs(coord.x), abs(coord.y)));

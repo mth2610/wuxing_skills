@@ -18,9 +18,8 @@ uniform mat4 u_lightVP;
 uniform mat4 u_staticLightVP;
 
 out vec2 fragUV;
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER)
+#ifdef MAP_SURFACE_TERRAIN
 out vec2 fragSurfaceData;
-out vec3 fragLocalPosition;
 #endif
 out vec4 fragColor;
 out vec3 fragPosition;
@@ -36,9 +35,8 @@ void main()
 #else
     vec4 shaderPosition = matModel * vertex;
 #endif
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER)
+#ifdef MAP_SURFACE_TERRAIN
     fragUV = vertexPosition.xz;
-    fragLocalPosition = vertexPosition;
     fragSurfaceData = vertexTexCoord;
 #else
     fragUV = vertexTexCoord;

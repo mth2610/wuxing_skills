@@ -28,6 +28,15 @@ uniform float u_detailScale;
 uniform float u_detailStrength;
 uniform vec2 u_flowVelocity;        // Directional stream flow (x, z)
 uniform int u_waterShape;           // 0 = Radial, 1 = Rect, 2 = Strip, 3 = Terrain
+uniform float u_oceanMode;           // 0 = inland waves, 1 = Gerstner swells
+uniform float u_surfStrength;        // 0 = inland meniscus/riffles, 1 = coastal surf rollers
+uniform float u_shoreFieldIsSdf;     // 0 = u_flowFieldTex is SWE velocity, 1 = coastal shore SDF
+uniform float u_horizonFade;         // 0 = inland, 1 = patch-edge horizon haze fade
+uniform float u_minAlpha;            // minimum opacity (0.0 transparent inland, ~0.28 sea)
+uniform float u_opacityScale;        // Beer-Lambert depth -> alpha multiplier
+uniform float u_reflectScale;        // Fresnel reflection multiplier
+uniform float u_uniformDepth;        // >0 overrides edge-distance depth (e.g. flooded rice paddies)
+uniform float u_bankReflect;         // 0..1 shoreline foliage reflection band
 uniform vec3 u_modelPos;
 uniform vec2 u_lakeRadii;
 uniform int u_lakeSeed;
@@ -149,7 +158,13 @@ void main()
     vec2 lakeDy = dFdy(fragLakeCoord) * 0.5;
 
     float t = mod(u_time * u_waveSpeed, 6283.185307);
-    bool isOcean = (u_waterShape == 1 && u_lakeRadii.x > 80.0);
+    float oceanMode = clamp(u_oceanMode, 0.0, 1.0);
+    float surfWeight = clamp(u_surfStrength, 0.0, 1.0);
+    float horizonWeight = clamp(u_horizonFade, 0.0, 1.0);
+    float reflectScale = clamp(u_reflectScale, 0.0, 1.5);
+    bool oceanWaves = (oceanMode > 0.5);
+    bool hasShoreSdf = (u_shoreFieldIsSdf > 0.5);
+    bool coastalSurf = (surfWeight > 0.001 && hasShoreSdf);
 
     // Early terrain-water shoreline fade & discard before expensive wave/lighting math.
     // Beyond 0.12m depth, shoreWarp (max +0.026m) can never drop below smoothstep upper bound 0.072m,
@@ -169,9 +184,9 @@ void main()
         }
     }
 
-    // Local current from DEM-bound SWE velocity field
+    // Local current from DEM-bound SWE velocity field (when flowFieldTex holds velocity, not shore SDF)
     vec2 flowVel = u_flowVelocity;
-    if (u_flowFieldEnabled > 0 && u_waterShape == 3) {
+    if (u_flowFieldEnabled > 0 && !hasShoreSdf && u_waterShape == 3) {
         vec2 fEdge = smoothstep(vec2(0.68), vec2(0.92), abs(fragLakeCoord));
         float flowGridFade = (1.0 - fEdge.x) * (1.0 - fEdge.y);
         if (flowGridFade > 0.001) {
@@ -219,8 +234,9 @@ void main()
     float distToCam = distSq * invDist;
     vec3 viewDir = viewVec * invDist;
 
-    float detailDistFade = isOcean ? (1.0 / (1.0 + distSq * 0.00018)) : (1.0 / (1.0 + distSq * 0.0038));
-    float dualDetailFade = isOcean ? (1.0 - smoothstep(1600.0, 6400.0, distSq)) : (1.0 - smoothstep(256.0, 576.0, distSq));
+    float detailDistFade = 1.0 / (1.0 + distSq * mix(0.0038, 0.00018, oceanMode));
+    float dualDetailFade = 1.0 - smoothstep(mix(256.0, 1600.0, oceanMode),
+                                            mix(576.0, 6400.0, oceanMode), distSq);
 
     float effFlowLenSq = dot(flowVel, flowVel);
     vec2 normFlowDir = (effFlowLenSq > 1e-6) ? (flowVel * inversesqrt(effFlowLenSq)) : vec2(0.55, 0.83);
@@ -234,23 +250,23 @@ void main()
     vec2 oceanShoreDir = vec2(0.0);
     float oceanSurfCrest = 0.0;
 
-    if (isOcean) {
+    if (hasShoreSdf && u_flowFieldEnabled > 0) {
         float owShoreScale = max(1.0, u_lakeRadii.x * (1.0 / 420.0));
-        if (u_flowFieldEnabled > 0) {
-            vec4 shoreData = textureGrad(u_flowFieldTex, fragLakeCoord * 0.5 + 0.5, lakeDx, lakeDy);
-            if (shoreData.b <= 0.0015) {
-                finalColor = vec4(0.0);
-                return;
-            }
-            float shoreResolution = float(textureSize(u_flowFieldTex, 0).x);
-            fineOceanShore = step(1024.0, shoreResolution);
-            float cellCorrection = mix(1.2, 0.45, fineOceanShore) * owShoreScale * (512.0 / shoreResolution);
-            oceanShoreDist = max(0.0, shoreData.b * (24.0 * owShoreScale) - cellCorrection);
-            vec2 rawToShore = shoreData.rg * 2.0 - 1.0;
-            float sLenSq = dot(rawToShore, rawToShore);
-            oceanShoreDir = (sLenSq > 0.0025) ? (rawToShore * inversesqrt(sLenSq)) : vec2(0.0);
+        vec4 shoreData = textureGrad(u_flowFieldTex, fragLakeCoord * 0.5 + 0.5, lakeDx, lakeDy);
+        if (shoreData.b <= 0.0015) {
+            finalColor = vec4(0.0);
+            return;
         }
+        float shoreResolution = float(textureSize(u_flowFieldTex, 0).x);
+        fineOceanShore = step(1024.0, shoreResolution);
+        float cellCorrection = mix(1.2, 0.45, fineOceanShore) * owShoreScale * (512.0 / shoreResolution);
+        oceanShoreDist = max(0.0, shoreData.b * (24.0 * owShoreScale) - cellCorrection);
+        vec2 rawToShore = shoreData.rg * 2.0 - 1.0;
+        float sLenSq = dot(rawToShore, rawToShore);
+        oceanShoreDir = (sLenSq > 0.0025) ? (rawToShore * inversesqrt(sLenSq)) : vec2(0.0);
+    }
 
+    if (oceanWaves) {
         // Smooth ocean capillary ripples (wrapped time offsets avoid long-session float UV drift)
         vec2 cUV0 = fragWorldXZ * 0.042 + fract(vec2(t * 0.034, -t * 0.021));
         vec2 cUV1 = fragWorldXZ * 0.135 + fract(vec2(-t * 0.052, t * 0.036));
@@ -263,16 +279,16 @@ void main()
         vec2 gerstnerSlope = -fragOceanNormal.xz / max(fragOceanNormal.y, 0.25);
         slope = gerstnerSlope * 0.90 + g1 * (0.65 * detailDistFade);
 
-        if (oceanShoreDist < 16.0 && dot(oceanShoreDir, oceanShoreDir) > 0.01) {
+        if (coastalSurf && oceanShoreDist < 16.0 && dot(oceanShoreDir, oceanShoreDir) > 0.01) {
             float surfZone = 1.0 - smoothstep(3.0, 15.0, oceanShoreDist);
             float surfWarp = (cH0 - 0.5) * 2.4 + sin(fragWorldXZ.x * 0.14 + fragWorldXZ.y * 0.11) * 1.0;
             float surfPhase = oceanShoreDist * 0.82 - t * 1.65 + surfWarp;
             float w01 = clamp(sin(surfPhase) * 0.5 + 0.5, 0.0, 1.0);
             float wSurf = (w01 * w01) * sqrt(w01); // NaN-safe x^2.5 replacing pow(x, 2.4)
-            oceanSurfCrest = clamp(wSurf * surfZone + fragOceanCrest * 0.72, 0.0, 1.6);
-            slope += oceanShoreDir * (cos(surfPhase) * 0.28 * surfZone);
+            oceanSurfCrest = clamp(wSurf * surfZone + fragOceanCrest * 0.72, 0.0, 1.6) * surfWeight;
+            slope += oceanShoreDir * (cos(surfPhase) * 0.28 * surfZone * surfWeight);
         } else {
-            oceanSurfCrest = clamp(fragOceanCrest * 0.85, 0.0, 1.4);
+            oceanSurfCrest = clamp(fragOceanCrest * 0.85, 0.0, 1.4) * surfWeight;
         }
         waveFacet = clamp(oceanSurfCrest * 0.65, 0.0, 1.0);
     } else {
@@ -487,7 +503,7 @@ void main()
     float waterDepth = 0.0;
     bool hasValidDepth = false;
 
-    if (isOcean) {
+    if (hasShoreSdf) {
         waterDepth = mix(0.18, u_maxDepth, smoothstep(0.0, 14.0, oceanShoreDist));
         hasValidDepth = true;
     } else if (u_waterShape == 3) {
@@ -497,10 +513,15 @@ void main()
         float rad16 = radial * mix(1.0, radial, 0.6);
         waterDepth = u_maxDepth * (1.0 - rad16) + 0.015;
         hasValidDepth = true;
+    } else if (u_uniformDepth > 0.0) {
+        waterDepth = u_uniformDepth;
+        hasValidDepth = true;
     }
 
-    // Hardware scene depth buffer refinement
-    if (!isOcean && u_hasDepthTex > 0 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
+    // Hardware scene depth buffer refinement (never used for SDF, radial, terrain, or uniform-depth paddies)
+    if (!hasShoreSdf && !oceanWaves && !(u_uniformDepth > 0.0) &&
+        u_waterShape != 0 && u_waterShape != 3 &&
+        u_hasDepthTex > 0 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
         vec2 screenUV = gl_FragCoord.xy / u_resolution;
         float sceneLinear = textureLod(u_cameraDepthTex, screenUV, 0.0).r;
         float ndc = gl_FragCoord.z * 2.0 - 1.0;
@@ -549,7 +570,8 @@ void main()
     // ── 4. WATER CAUSTICS (Refracted Dual-Layer Photon Focusing) ─────────────
     float depthFadeCaustic = smoothstep(0.008, 0.12, waterDepth) * (1.0 - smoothstep(0.95, 1.70, waterDepth) * 0.55);
     vec3 causticLight = vec3(0.0);
-    if (!isOcean && distSq < 1600.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
+    float inlandCausticWeight = 1.0 - surfWeight;
+    if (inlandCausticWeight > 0.001 && distSq < 1600.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
         vec2 causticRefract = normal.xz * clamp(waterDepth * 0.25, 0.015, 0.18);
         vec2 causticBase = fragWorldXZ + causticRefract - normFlowDir * (t * 0.45);
         float cScale0 = u_causticsScale * 0.32;
@@ -562,7 +584,7 @@ void main()
         float causticWave = causticMin * sqrt(max(causticMin, 0.0));
 
         float causticIntensity = smoothstep(0.40, 0.82, causticWave) *
-                                 u_causticsStrength * 0.34 * depthFadeCaustic;
+                                 u_causticsStrength * 0.34 * depthFadeCaustic * inlandCausticWeight;
         causticLight = effectiveLight * (causticIntensity * transmittance);
     }
 
@@ -593,15 +615,13 @@ void main()
     float daySkyScale = clamp(dot(u_ambientColor, vec3(0.3333)) * 2.4, 0.14, 1.0);
     float nightBlend = clamp(u_nightFactor, 0.0, 1.0);
 
-    vec3 skyZenith, skyHorizon;
-    if (isOcean) {
-        skyZenith  = mix(vec3(0.02, 0.04, 0.09), vec3(0.10, 0.36, 0.64), daySkyScale);
-        skyHorizon = mix(vec3(0.24, 0.50, 0.68) * daySkyScale, effectiveLight * 0.55, 0.14 * sunAzimuth);
-    } else {
-        skyZenith  = mix(vec3(0.18, 0.42, 0.70) * daySkyScale, u_ambientColor * 1.18, 0.45);
-        skyHorizon = mix(u_ambientColor * 1.32 + vec3(0.10, 0.12, 0.14) * daySkyScale,
-                         effectiveLight * 0.68, 0.24 + 0.34 * sunAzimuth * sunAzimuth);
-    }
+    vec3 inlandZenith = mix(vec3(0.18, 0.42, 0.70) * daySkyScale, u_ambientColor * 1.18, 0.45);
+    vec3 inlandHorizon = mix(u_ambientColor * 1.32 + vec3(0.10, 0.12, 0.14) * daySkyScale,
+                             effectiveLight * 0.68, 0.24 + 0.34 * sunAzimuth * sunAzimuth);
+    vec3 oceanZenith = mix(vec3(0.02, 0.04, 0.09), vec3(0.10, 0.36, 0.64), daySkyScale);
+    vec3 oceanHorizon = mix(vec3(0.24, 0.50, 0.68) * daySkyScale, effectiveLight * 0.55, 0.14 * sunAzimuth);
+    vec3 skyZenith = mix(inlandZenith, oceanZenith, oceanMode);
+    vec3 skyHorizon = mix(inlandHorizon, oceanHorizon, oceanMode);
     if (dot(u_hazeColor, vec3(1.0)) > 0.001) {
         skyHorizon = mix(skyHorizon, u_hazeColor * (1.0 - 0.35 * nightBlend), 0.38);
     }
@@ -609,10 +629,11 @@ void main()
     skyHorizon = mix(skyHorizon, vec3(0.055, 0.095, 0.165), nightBlend * 0.55);
     vec3 reflectedSky = mix(skyHorizon, skyZenith, skyAngle);
 
-    if (!isOcean) {
+    float bankReflectWeight = clamp(u_bankReflect, 0.0, 1.0);
+    if (bankReflectWeight > 0.001) {
         float bankSilhouette = (1.0 - smoothstep(0.01, 0.20, max(reflectDir.y, 0.0))) * smoothstep(-0.15, 0.05, reflectDir.y);
         vec3 bankColor = mix(vec3(0.11, 0.17, 0.09), vec3(0.24, 0.26, 0.13), sunAzimuth) * (0.75 + u_ambientColor * 0.35);
-        reflectedSky = mix(reflectedSky, bankColor, bankSilhouette * 0.46);
+        reflectedSky = mix(reflectedSky, bankColor, bankSilhouette * bankReflectWeight);
     }
     if (u_rain > 0.01) {
         reflectedSky = mix(reflectedSky, vec3(0.24, 0.32, 0.38), min(u_rain, 1.0) * 0.32);
@@ -660,8 +681,9 @@ void main()
 
     // ── 7. SHORELINE FOAM & COASTAL SURF ─────────────────────────────────────
     float brokenFoam = 0.0;
-    if (isOcean) {
-        // Wrapped time offsets keep ocean surf crisp over long sessions
+    float surfFoam = 0.0;
+    if (coastalSurf) {
+        // Wrapped time offsets keep coastal surf crisp over long sessions
         vec2 fUV0 = fragWorldXZ * 0.078 + fract(vec2(t * 0.028, -t * 0.012));
         vec2 fUV1 = fragWorldXZ * 0.190 - fract(vec2(t * 0.042,  t * 0.032));
         float fMacro = textureGrad(texture0, fUV0, xzDx * 0.078, xzDy * 0.078).r;
@@ -674,9 +696,10 @@ void main()
         float sWave = max(0.0, sin(oceanShoreDist * 0.65 - t * 2.15 + surfWarp));
         float surfRoller = (sWave * sWave * sWave) * exp(-oceanShoreDist * 0.11) * bubbleWeb; // NaN-safe cubic roller
         float crestFoam = smoothstep(0.52, 1.05, oceanSurfCrest) * bubbleWeb * 0.72;
-        brokenFoam = clamp(max(solidEdge * 0.95, max(surfRoller * 0.88, crestFoam)), 0.0, 0.95);
-    } else {
-        float foamDist = clamp(u_foamThreshold, 0.06, 0.13);
+        surfFoam = clamp(max(solidEdge * 0.95, max(surfRoller * 0.88, crestFoam)), 0.0, 0.95);
+    }
+    if (surfWeight < 0.999 || dynamicWakeFoam > 0.001) {
+        float foamDist = clamp(u_foamThreshold, 0.04, 0.13);
         float contactMask = clamp(1.0 - waterDepth / foamDist, 0.0, 1.0) * smoothstep(0.002, 0.035, waterDepth);
         if (contactMask > 0.001 || dynamicWakeFoam > 0.001) {
             float meniscusLip = smoothstep(0.002, 0.018, waterDepth) * (1.0 - smoothstep(0.022, 0.085, waterDepth));
@@ -702,68 +725,64 @@ void main()
             }
         }
     }
+    brokenFoam = mix(brokenFoam, surfFoam, surfWeight);
 
-    // ── 8. CRYSTAL CLEAR SEE-THROUGH WATER TRANSPARENCY ──────────────────────
+    // ── 8. UNIFIED BEER-LAMBERT WATER TRANSPARENCY ───────────────────────────
     float volumeInScatter = 1.0 - exp(-3.8 * waterDepth);
-    float depthOpacity = (u_waterShape == 3)
-        ? (1.0 - exp(-1.65 * waterDepth))
-        : (1.0 - exp(-2.20 * waterDepth));
-    float waterColumnAlpha = (u_waterShape == 3)
-        ? clamp(depthOpacity * 0.78, 0.0, 0.88)
-        : clamp(depthOpacity * 0.75, 0.0, 0.85);
+    float opacityScale = (u_opacityScale > 0.0) ? u_opacityScale : mix(0.62, 0.95, oceanMode);
+    float effectiveDepth = waterDepth * opacityScale;
+    float waterColumnAlpha = clamp(1.0 - exp(-2.0 * effectiveDepth), 0.0, 1.0);
     float glintAlphaBoost = clamp(glintSharp * 0.38, 0.0, 0.26);
-    float opticalWaterAlpha = (fresnel * 0.62) + waterColumnAlpha * 0.88 + glintAlphaBoost;
+    float opticalWaterAlpha = clamp(waterColumnAlpha + (1.0 - waterColumnAlpha) * fresnel * 0.62 * reflectScale + glintAlphaBoost, 0.0, 1.0);
 
     float shoreEdgeFade = radialEdgeFade;
     float meniscusDepth = waterDepth;
     if (u_waterShape == 3) {
         shoreEdgeFade = terrainShoreEdgeFade;
         meniscusDepth = terrainMeniscusDepth;
-    } else if (!isOcean && u_waterShape != 0) {
+    } else if (!hasShoreSdf && u_waterShape != 0 && !(u_uniformDepth > 0.0)) {
         shoreEdgeFade = smoothstep(0.001, 0.045, waterDepth);
     }
 
-    float alpha;
-    if (isOcean) {
-        float baseOpacity = smoothstep(0.0, 6.0, oceanShoreDist) * 0.85 + (1.0 - exp(-waterDepth * 0.65)) * 0.35;
-        alpha = clamp(max(baseOpacity, max(brokenFoam * 0.96, fresnel * 0.65)), 0.28, 1.0);
-    } else {
-        float surfaceAlpha = opticalWaterAlpha * shoreEdgeFade;
-        alpha = clamp(surfaceAlpha + brokenFoam * 0.45 * smoothstep(0.002, 0.065, meniscusDepth) * shoreEdgeFade, 0.0, 0.92);
-        if (alpha < 0.002) {
-            finalColor = vec4(0.0);
-            return;
-        }
+    float surfAlpha = brokenFoam * 0.96 * surfWeight;
+    float inlandFoamAlpha = brokenFoam * 0.45 * smoothstep(0.002, 0.065, meniscusDepth) * (1.0 - surfWeight);
+    float shoreMask = mix(shoreEdgeFade, 1.0, surfWeight);
+    float baseAlpha = max(opticalWaterAlpha * shoreMask, surfAlpha) + inlandFoamAlpha * shoreEdgeFade;
+    float alphaCap = mix(0.95, 1.0, horizonWeight);
+    float alpha = clamp(max(baseAlpha, clamp(u_minAlpha, 0.0, 1.0)), 0.0, alphaCap);
+    if (alpha < 0.002) {
+        finalColor = vec4(0.0);
+        return;
     }
 
-    // ── 9. ENERGY-CONSERVING COMPOSITION ─────────────────────────────────────
-    vec3 shallowTint = isOcean ? vec3(0.055, 0.620, 0.610) : mix(u_shallowColor, vec3(0.20, 0.46, 0.40), 0.42);
-    vec3 deepTint    = isOcean ? vec3(0.012, 0.082, 0.145) : mix(u_deepColor,    vec3(0.04, 0.18, 0.23), 0.48);
+    // ── 9. ENERGY-CONSERVING COMPOSITION (CONFIG-DRIVEN COLORS) ──────────────
+    vec3 shallowTint = u_shallowColor;
+    vec3 deepTint    = u_deepColor;
 
     vec3 waterVolumeColor;
-    if (isOcean) {
-        vec3 midTeal = vec3(0.024, 0.275, 0.365);
+    if (hasShoreSdf) {
+        vec3 midTone = mix(deepTint, shallowTint, 0.42);
         float dFac = exp(-max(0.0, oceanShoreDist) * 0.14);
-        waterVolumeColor = mix(deepTint, midTeal, smoothstep(0.0, 0.45, dFac));
+        waterVolumeColor = mix(deepTint, midTone, smoothstep(0.0, 0.45, dFac));
         waterVolumeColor = mix(waterVolumeColor, shallowTint, smoothstep(0.40, 1.0, dFac));
-        if (oceanShoreDist < 12.0) {
+        if (coastalSurf && oceanShoreDist < 12.0) {
             vec2 reefUV = fragWorldXZ * 0.22 + fract(vec2(t * 0.045, -t * 0.032));
             float reefCaust = smoothstep(0.36, 0.86, textureGrad(texture0, reefUV, xzDx * 0.22, xzDy * 0.22).r);
             float caustGlow = (reefCaust * sqrt(reefCaust)) * exp(-oceanShoreDist * 0.22); // NaN-safe x^1.5
-            waterVolumeColor += effectiveLight * vec3(0.22, 0.80, 0.74) * (caustGlow * 0.65);
+            waterVolumeColor += effectiveLight * mix(shallowTint, vec3(0.22, 0.80, 0.74), 0.5) * (caustGlow * 0.65 * surfWeight);
         }
     } else {
-        vec3 depthBlend = clamp(mix(vec3(1.0 - smoothstep(0.05, 1.45, waterDepth)), transmittance, 0.72), 0.0, 1.0);
+        float depthRange = max(u_maxDepth, 0.35);
+        vec3 depthBlend = clamp(mix(vec3(1.0 - smoothstep(0.05, depthRange, waterDepth)), transmittance, 0.72), 0.0, 1.0);
         waterVolumeColor = mix(deepTint, shallowTint, depthBlend);
     }
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
     waterVolumeColor *= (0.86 + u_ambientColor * 0.36 + effectiveLight * 0.28) * scatterDensity;
 
     float shoreFadeOptical = (u_waterShape == 3) ? smoothstep(0.005, 0.18, fragWaterDepth) : 1.0;
-    float reflectWeight = (u_waterShape == 3)
-        ? clamp((fresnel * 0.70 + 0.10) * shoreFadeOptical, 0.0, 0.80)
-        : clamp(fresnel * (isOcean ? 0.36 : 0.76) + (isOcean ? 0.03 : 0.12), 0.0, isOcean ? 0.42 : 0.88);
-    vec3 surfGlow = isOcean ? (vec3(0.06, 0.78, 0.68) * (oceanSurfCrest * 0.58) * effectiveLight) : vec3(0.0);
+    float reflectWeight = clamp((fresnel * 0.76 + 0.12) * reflectScale * shoreFadeOptical,
+                                0.0, mix(0.88, 0.42, oceanMode));
+    vec3 surfGlow = coastalSurf ? (mix(shallowTint, vec3(0.06, 0.78, 0.68), 0.5) * (oceanSurfCrest * 0.58) * effectiveLight) : vec3(0.0);
     vec3 underwaterTerms = waterVolumeColor + causticLight * 1.42 + sssLight + waveLighting + surfGlow;
     vec3 color = mix(underwaterTerms, reflectedSky, reflectWeight);
 
@@ -778,7 +797,7 @@ void main()
         color += VFXLights_Accumulate(fragPosition, normal, shallowTint) * 0.65;
     }
 
-    if (isOcean) {
+    if (horizonWeight > 0.001) {
         float edgeMax = max(abs(fragLakeCoord.x), abs(fragLakeCoord.y));
         float owHorizonScale = max(1.0, u_lakeRadii.x * (1.0 / 420.0));
         float radialFog = smoothstep(0.42, 0.84, edgeMax);
@@ -786,8 +805,9 @@ void main()
         float horizonFog = clamp(max(radialFog, distFog * 0.88), 0.0, 1.0);
         vec3 horizonBlend = mix(u_ambientColor * vec3(1.22, 1.12, 0.98) + vec3(0.22, 0.18, 0.14),
                                 effectiveLight * vec3(0.52, 0.40, 0.28), 0.26 + 0.44 * sunAzimuth);
-        color = mix(color, horizonBlend, horizonFog);
-        alpha = mix(alpha, 1.0, horizonFog * 0.72) * (1.0 - smoothstep(0.70, 0.96, edgeMax));
+        color = mix(color, horizonBlend, horizonFog * horizonWeight);
+        float coastalAlpha = mix(alpha, 1.0, horizonFog * 0.72) * (1.0 - smoothstep(0.70, 0.96, edgeMax));
+        alpha = mix(alpha, coastalAlpha, horizonWeight);
     }
 
     finalColor = vec4(color, alpha);

@@ -19,13 +19,25 @@ def main():
     surface_fs = (shader_dir / "map_surface.fs").read_text(encoding="utf-8")
     for required in (
         "u_surfaceBounds", "u_streamWave", "u_streamRange",
-        "u_paddyRect", "u_paddyGrid", "u_clayGradient", "u_waterReachSplitY",
+        "u_paddyRect", "u_paddyGrid", "u_clayGradient",
     ):
         if required not in surface_fs:
             errors.append(f"map_surface.fs missing parameterized uniform: {required}")
+    for forbidden in ("MAP_SURFACE_WATER", "u_waterReachSplitY", "MapSurfaceRiver"):
+        if forbidden in surface_fs:
+            errors.append(f"map_surface.fs still contains duplicate water path: {forbidden}")
     for hardcoded in ("vec2(290.0, 235.0)", "-47.0 + 2.0", "75.0, 76.7", "22.2", "fragLocalPosition.y < -4.0"):
         if hardcoded in surface_fs:
             errors.append(f"map_surface.fs still contains hardcoded map coordinate: {hardcoded}")
+
+    # 2b. Unified water shader uses explicit parameters, never a size-based isOcean heuristic
+    for wshader in ("water_surface.vs", "water_surface.fs"):
+        wtxt = (shader_dir / wshader).read_text(encoding="utf-8")
+        if "u_oceanMode" not in wtxt:
+            errors.append(f"{wshader} missing unified u_oceanMode uniform")
+        for bad in ("isOcean", "u_lakeRadii.x > 80"):
+            if bad in wtxt:
+                errors.append(f"{wshader} still uses size-based ocean heuristic: {bad}")
 
     # 3. Bãi Dâu uses toolkit systems (no private landmark baker, shader loader, region loader, or lighting blender)
     if (ROOT / "maps/worlds/bai_dau/bai_dau_landmarks.inl").exists():
@@ -35,7 +47,9 @@ def main():
         "MapSurface_LoadShader",
         "MapSurface_Begin",
         "MapSurface_SetTerrainParams",
-        "MapSurface_SetWaterParams",
+        "MapProp_WrapDepthWaterModel",
+        "MapProp_DefaultRiverWaterConfig",
+        "MapProp_DrawWaterOverlay",
         "MapProp_LoadRegionElevation",
         "MapProp_BuildRegionTiles",
         "MapProp_DrawRegionTiles",
@@ -51,9 +65,23 @@ def main():
     ):
         if required not in bai_dau:
             errors.append(f"bai_dau.c missing toolkit call: {required}")
-    for forbidden in ("bai_dau_village", "bai_dau_landmarks.inl", "LoadRegionHeights", "BlendStoryLook"):
+    for forbidden in ("bai_dau_village", "bai_dau_landmarks.inl", "LoadRegionHeights", "BlendStoryLook", "MAP_SURFACE_WATER"):
         if forbidden in bai_dau:
             errors.append(f"bai_dau.c still references removed map-private code: {forbidden}")
+
+    # 3b. Heritage worlds & Nui Mat Rong use unified transparent MapWaterSurface
+    for rel in (
+        "maps/worlds/co_loa/co_loa.c",
+        "maps/worlds/do_ban/do_ban.c",
+        "maps/worlds/gia_dinh/gia_dinh.c",
+        "maps/worlds/ho_citadel/ho_citadel.c",
+        "maps/worlds/nui_mat_rong/nui_mat_rong.c",
+    ):
+        txt = (ROOT / rel).read_text(encoding="utf-8")
+        if "MapProp_WrapDepthWaterModel" not in txt or "MapProp_DrawWaterOverlay" not in txt:
+            errors.append(f"{rel} must use MapProp_WrapDepthWaterModel + MapProp_DrawWaterOverlay")
+        if "MAP_SURFACE_WATER" in txt:
+            errors.append(f"{rel} still references removed MAP_SURFACE_WATER")
 
     # 4. All 5 DEM worlds are pure MapWorldConfig descriptors delegating to MapWorld_*
     forbidden_boilerplate = (

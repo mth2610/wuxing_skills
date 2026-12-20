@@ -182,10 +182,9 @@ static int                   s_zoneLoadedCount;
 static GdTerrainTile         s_tiles[GD_MAX_TILES];
 static int                   s_tileCount;
 static Model                 s_roadsModel;
-static Model                 s_waterModel;
+static MapWaterSurface       s_waterSurf;
 static Texture2D             s_terrainGrain;
 static MapSurfaceShader      s_terrainShader;
-static MapSurfaceShader      s_waterShader;
 static MapSurfaceShader      s_staticShader;
 static MapSurfaceShader      s_batchShader;
 static MapSurfaceShader      s_treeShader;
@@ -811,7 +810,6 @@ void InitGiaDinhMap(void)
         GD_CORE_STEP, GD_CORE_MIN_X, GD_CORE_MIN_Z, GD_CORE_MAX_X, GD_CORE_MAX_Z);
 
     s_terrainShader = MapSurface_LoadShader("#define MAP_SURFACE_TERRAIN 1\n", false);
-    s_waterShader   = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
@@ -848,11 +846,15 @@ void InitGiaDinhMap(void)
             (Color){174, 170, 162, 255}, (Color){142, 138, 130, 255}, 0.88f,
             VillageKit_GetTexture(VK_TEX_STONE));
 
-        s_waterModel = MapProp_CreateDepthWaterGrid(
+        const Color shallowCol = {30, 96, 106, 255};
+        const Color deepCol = {8, 38, 56, 255};
+        const Vector2 flow = {0.38f, 0.04f};
+        Model waterMesh = MapProp_CreateDepthWaterGrid(
             -560.0f, 560.0f, -560.0f, 560.0f,
             6.0f, GD_WATER_Y, 0.9f,
-            (Color){56, 134, 146, 255}, (Color){22, 74, 96, 255}, 2.8f,
-            (Vector2){0.94f, 0.06f}, GdWaterBedCb, NULL);
+            shallowCol, deepCol, 2.8f, flow, GdWaterBedCb, NULL);
+        s_waterSurf = MapProp_WrapDepthWaterModel(
+            waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, flow, 7731u));
 
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
@@ -935,20 +937,6 @@ void DrawGiaDinhMap(void)
         if (s_staticShader.shader.id) EndShaderMode();
     }
 
-    // 3c. Sea-teal depth-encoded moat, Sông Sài Gòn, Rạch Thị Nghè & Rạch Bến Nghé
-    if (s_waterModel.meshCount > 0 && s_waterShader.shader.id) {
-        MapSurface_Begin(s_waterShader, &surfaceState, 0, false);
-        const MapSurfaceWaterParams wp = {
-            .eye = eye, .sky = s_lighting.current.sky, .sun = s_lighting.current.sun,
-            .sunDirection = s_lighting.current.sunDirection, .direct = s_lighting.current.direct,
-            .moonOcclusion = s_lighting.current.moonOcclusion, .time = s_time,
-            .windTravel = {s_time * 0.42f, s_time * 0.14f}, .reachSplitY = -1000.0f,
-        };
-        MapSurface_SetWaterParams(s_waterShader, &wp);
-        MapSurface_DrawModel(s_waterModel, WHITE, s_waterShader.shader, (Texture2D){0});
-        EndShaderMode();
-    }
-
     // 4. Overlay aprons
     GdSyncKitContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
@@ -963,7 +951,8 @@ void DrawGiaDinhMap(void)
 
 void DrawTransparentGiaDinhMap(void)
 {
-    (void)0;
+    if (!s_ready) return;
+    if (s_waterSurf.ready) MapProp_DrawWaterOverlay(&s_waterSurf, s_time);
 }
 
 void UnloadGiaDinhMap(void)
@@ -984,8 +973,7 @@ void UnloadGiaDinhMap(void)
     s_hasDem = false;
     if (s_roadsModel.meshCount > 0) UnloadModel(s_roadsModel);
     s_roadsModel = (Model){0};
-    if (s_waterModel.meshCount > 0) UnloadModel(s_waterModel);
-    s_waterModel = (Model){0};
+    MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadRockSystem(&s_bankRocks);
     MapProp_UnloadSkyDome(&s_sky);
     for (int i = 0; i < 2; ++i) MapProp_UnloadLandmarkTree(&s_landmarks[i]);

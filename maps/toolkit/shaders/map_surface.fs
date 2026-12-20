@@ -1,6 +1,6 @@
 #version 330
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_REGION)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_REGION)
 // Terrain is a receiver only. Keep the sample tight to contact edges with true sin(theta) offset.
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 0.35
 #define MAP_DYNAMIC_SHADOW_RADIUS 1.0
@@ -24,27 +24,17 @@ uniform float u_stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; set per
 #endif
 in vec3 surfaceWorld;
 in vec2 fragUV;
-#ifdef MAP_SURFACE_WATER
-#include "maps/toolkit/shaders/map_sky.glsl"
-#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 #include "core/shaders/common/noise.glsl"
 #endif
 #ifdef MAP_SURFACE_TREE
 #include "maps/toolkit/shaders/tree_bark.glsl"
 #endif
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_WATER)
+#ifdef MAP_SURFACE_TERRAIN
 in vec2 fragSurfaceData;
-in vec3 fragLocalPosition;
 #endif
 #if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
 in vec3 terrainNormal;
-#endif
-#ifdef MAP_SURFACE_WATER
-uniform vec3 u_waterEye, u_waterSky, u_waterSun, u_waterToSun;
-uniform float u_waterTime;
-uniform vec4 u_waterWake;
-uniform vec2 u_waterWind;
-uniform float u_waterReachSplitY;
 #endif
 in vec4 fragColor;
 in vec3 fragPosition;
@@ -61,76 +51,6 @@ uniform vec3 u_surfaceGroundAmbient;
 uniform vec3 u_surfaceUpView;
 
 out vec4 finalColor;
-
-#ifdef MAP_SURFACE_WATER
-vec3 MapSurfaceRiver(vec3 base, float shadow)
-{
-    vec2 p = fragUV;
-    vec2 pDx = dFdx(p), pDy = dFdy(p);
-    float pxW = max(length(pDx), length(pDy));
-    vec3 view = normalize(u_waterEye - fragLocalPosition);
-    float depth = max(0.0, fragSurfaceData.x);
-    float shoal = 1.0 - smoothstep(0.025, 0.95, depth);
-    // Support both bank-slope tangents and angular tangents across elevation reaches.
-    vec2 tangent = vec2(fragSurfaceData.y, 1.0);
-    if (fragLocalPosition.y < u_waterReachSplitY)
-        tangent = vec2(cos(fragSurfaceData.y), sin(fragSurfaceData.y));
-    tangent = normalize(tangent);
-    vec2 across = vec2(tangent.y, -tangent.x);
-    float t = u_waterTime;
-    // Advect in a fixed frame so bends and long reaches keep uniform wave scale.
-    mat2 turn = mat2(0.80, -0.60, 0.60, 0.80);
-    vec2 flow = p - vec2(0.0, 0.72 * t);
-    float broad = vnoise(flow * vec2(0.52, 0.32));
-    vec2 chop = (p - u_waterWind * 0.12 - vec2(0.16, 0.43) * t) * vec2(1.4, 2.9);
-    float shortWave = (pxW < 0.45) ? vnoise(turn * chop) : 0.5;
-    float breakup = (pxW < 0.85) ? fbm2(turn * flow * 0.78 + vec2(13.8, 7.6)) : 0.4375;
-    float a = flow.y * 3.35 + broad * 6.4 + breakup * 6.0;
-    float b = dot(flow, vec2(-4.6, 1.8)) + breakup * 6.3 + shortWave * 2.5;
-    float c = dot(chop, vec2(5.4, 5.7)) + shortWave * 5.5;
-    vec3 resolved = 1.0 - smoothstep(vec3(0.60), vec3(3.0), fwidth(vec3(a, b, c)));
-    vec2 slope = ((broad - 0.5) * 0.043 * across
-                  + cos(a) * (across * 0.011 + tangent * 0.027) * (0.35 + breakup) * resolved.x
-                  + cos(b) * (-across * 0.023 + tangent * 0.012) * (1.0 - broad) * resolved.y
-                  + cos(c) * vec2(0.022, 0.028) * resolved.z) * (1.0 - 0.68 * shoal);
-    vec2 delta = p - u_waterWake.xy;
-    float radius = length(delta);
-    float front = radius - u_waterWake.z * 1.65;
-    slope += delta / max(radius, 0.04) * cos(22.0 * front) * exp(-17.0 * front * front)
-           * (1.0 - smoothstep(0.2, 1.3, u_waterWake.z)) * u_waterWake.w * 0.08;
-    vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-    vec3 reflectedRay = reflect(-view, n);
-    float grazing = 1.0 - clamp(dot(n, view), 0.0, 1.0);
-    float fresnel = 0.022 + 0.978 * pow(grazing, 5.0);
-    // Project distant tree line onto the reflected horizon, independent of small ripples.
-    // Exact early-out: canopy <= 0.875 so 0.14*canopy <= 0.1225; when reflectedRay.y >= 0.35, bank == 0.
-    float canopy = 0.0;
-    float bank = 0.0;
-    if (reflectedRay.y < 0.35) {
-        vec2 horizon = p * 0.025 + reflectedRay.xz * 4.5;
-        vec2 hp = horizon * 3.0;
-        canopy = 0.500 * vnoise(hp) + 0.250 * vnoise(WUXING_FBM_ROT * hp * 2.0) + 0.0625;
-        bank = 1.0 - smoothstep(-0.10, 0.22, reflectedRay.y - 0.14 * canopy);
-    }
-    vec3 sky = MapSkyRadianceLunar(reflectedRay, u_waterToSun, u_surfaceSkyAmbient,
-                                  u_waterSky, u_waterSun, u_surfaceNight, 0.0);
-    vec3 reflected = mix(sky, base * vec3(0.39, 0.57, 0.42) * (0.72 + canopy), bank);
-
-    vec3 ray = refract(-view, n, 0.75);
-    float travel = depth / max(-ray.y, 0.45);
-    vec3 transmission = exp(-vec3(1.58, 0.90, 0.76) * travel);
-    float sand = 0.0;
-    if (resolved.y > 0.005 && (transmission.r + transmission.g + transmission.b) > 0.02) {
-        vec2 bedXZ = (p + ray.xz * travel) * 2.6;
-        sand = (0.500 * vnoise(bedXZ) + 0.250 * vnoise(WUXING_FBM_ROT * bedXZ * 2.0) + 0.0625) - 0.4375;
-    }
-    vec3 bed = base * vec3(1.20, 1.02, 0.78) * (1.0 + sand * 0.46 * resolved.y);
-    vec3 body = mix(base * vec3(0.52, 0.78, 0.85), bed, transmission);
-    body *= mix(0.50, 1.0, shadow) * (0.94 + 0.12 * broad);
-    float glint = pow(clamp(dot(reflectedRay, u_waterToSun), 0.0, 1.0), 84.0);
-    return mix(body, reflected, fresnel) + u_waterSun * (glint * 0.78 * shadow);
-}
-#endif
 
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
@@ -310,8 +230,6 @@ void main()
                        + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
     float micro = mix(villageMicro, regionMicro, regional);
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
-#elif defined(MAP_SURFACE_WATER)
-    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, fragColor.a * colDiffuse.a);
 #elif defined(MAP_SURFACE_REGION)
     vec2 regP = surfaceWorld.xz;
     vec2 grainUV = fragUV * 1.08;
@@ -433,11 +351,6 @@ void main()
     if (blade || dot(litNormal, u_surfaceLightDir) > 0.0 || u_surfaceDebug != 0)
         visibility = MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, biasNormal,
                                                   u_surfaceLightDir, dot(fragPosition, fragPosition));
-#elif defined(MAP_SURFACE_WATER)
-    float visibility = (geomSunDot > 0.005)
-        ? MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, shadowNormal,
-                                       u_surfaceLightDir, dot(fragPosition, fragPosition)) * smoothstep(0.005, 0.075, geomSunDot)
-        : 0.0;
 #else
     float visibility = (geomSunDot > 0.005)
         ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
@@ -512,9 +425,6 @@ void main()
         lightMul += direct * shadow * pow(spec, 9.0) * 0.06 * u_stoneWeather * damp;
     }
 #endif
-#ifdef MAP_SURFACE_WATER
-    finalColor = vec4(MapSurfaceRiver(color.rgb, shadow), 1.0);
-#else
     finalColor = vec4(color.rgb * lightMul, color.a);
 #ifdef MAP_SURFACE_TREE
     if (barkRoughness < 1.0 && shadow > 0.0)
@@ -522,7 +432,6 @@ void main()
 #endif
 #ifdef MAP_SURFACE_TERRAIN
     finalColor.rgb = mix(finalColor.rgb, reflectedSky, sheen);
-#endif
 #endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     if (u_lamp.y > 0.0 && u_surfaceNight > 0.0) {
@@ -535,7 +444,7 @@ void main()
                           (color.rgb * pool * 1.7 + wick * 1.9);
     }
 #endif
-#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_WATER) || defined(MAP_SURFACE_TERRAIN)
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_TERRAIN)
     float range = length(fragPosition);
     float air = 1.0 - exp(-max(range - 65.0, 0.0) * 0.00155);
     finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);

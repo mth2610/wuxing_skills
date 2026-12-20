@@ -201,10 +201,9 @@ static int                   s_zoneLoadedCount;
 static DbTerrainTile         s_tiles[DB_MAX_TILES];
 static int                   s_tileCount;
 static Model                 s_roadsModel;
-static Model                 s_waterModel;
+static MapWaterSurface       s_waterSurf;
 static Texture2D             s_terrainGrain;
 static MapSurfaceShader      s_terrainShader;
-static MapSurfaceShader      s_waterShader;
 static MapSurfaceShader      s_staticShader;
 static MapSurfaceShader      s_batchShader;
 static MapSurfaceShader      s_treeShader;
@@ -836,7 +835,6 @@ void InitDoBanMap(void)
         DB_CORE_STEP, DB_CORE_MIN_X, DB_CORE_MIN_Z, DB_CORE_MAX_X, DB_CORE_MAX_Z);
 
     s_terrainShader = MapSurface_LoadShader("#define MAP_SURFACE_TERRAIN 1\n", false);
-    s_waterShader   = MapSurface_LoadShader("#define MAP_SURFACE_WATER 1\n", false);
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
@@ -873,11 +871,15 @@ void InitDoBanMap(void)
             (Color){194, 146, 116, 255}, (Color){166, 118, 92, 255}, 0.88f,
             VillageKit_GetTexture(VK_TEX_LATERITE));
 
-        s_waterModel = MapProp_CreateDepthWaterGrid(
+        const Color shallowCol = {42, 82, 82, 255};
+        const Color deepCol = {12, 34, 44, 255};
+        const Vector2 flow = {0.36f, 0.03f};
+        Model waterMesh = MapProp_CreateDepthWaterGrid(
             DB_CORE_MIN_X, DB_CORE_MAX_X, DB_CORE_MIN_Z, DB_CORE_MAX_Z,
             3.0f, DB_WATER_Y, 0.9f,
-            (Color){78, 108, 106, 255}, (Color){32, 58, 66, 255}, 2.6f,
-            (Vector2){0.92f, 0.04f}, DbWaterBedCb, NULL);
+            shallowCol, deepCol, 2.6f, flow, DbWaterBedCb, NULL);
+        s_waterSurf = MapProp_WrapDepthWaterModel(
+            waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.6f, flow, 7721u));
 
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
@@ -963,20 +965,6 @@ void DrawDoBanMap(void)
         if (s_staticShader.shader.id) EndShaderMode();
     }
 
-    // 3c. Calm depth-encoded moats, Hồ Bán Nguyệt & southern river
-    if (s_waterModel.meshCount > 0 && s_waterShader.shader.id) {
-        MapSurface_Begin(s_waterShader, &surfaceState, 0, false);
-        const MapSurfaceWaterParams wp = {
-            .eye = eye, .sky = s_lighting.current.sky, .sun = s_lighting.current.sun,
-            .sunDirection = s_lighting.current.sunDirection, .direct = s_lighting.current.direct,
-            .moonOcclusion = s_lighting.current.moonOcclusion, .time = s_time,
-            .windTravel = {s_time * 0.28f, s_time * 0.05f}, .reachSplitY = -1000.0f,
-        };
-        MapSurface_SetWaterParams(s_waterShader, &wp);
-        MapSurface_DrawModel(s_waterModel, WHITE, s_waterShader.shader, (Texture2D){0});
-        EndShaderMode();
-    }
-
     // 4. Overlay aprons
     DbSyncKitContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
@@ -991,7 +979,8 @@ void DrawDoBanMap(void)
 
 void DrawTransparentDoBanMap(void)
 {
-    (void)0;
+    if (!s_ready) return;
+    if (s_waterSurf.ready) MapProp_DrawWaterOverlay(&s_waterSurf, s_time);
 }
 
 void UnloadDoBanMap(void)
@@ -1012,8 +1001,7 @@ void UnloadDoBanMap(void)
     s_hasDem = false;
     if (s_roadsModel.meshCount > 0) UnloadModel(s_roadsModel);
     s_roadsModel = (Model){0};
-    if (s_waterModel.meshCount > 0) UnloadModel(s_waterModel);
-    s_waterModel = (Model){0};
+    MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadRockSystem(&s_bankRocks);
     MapProp_UnloadSkyDome(&s_sky);
     for (int i = 0; i < 2; ++i) MapProp_UnloadLandmarkTree(&s_landmarks[i]);

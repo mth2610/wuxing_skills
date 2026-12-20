@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "maps/toolkit/shaders"
-VARIANTS = ("", "BATCH", "VILLAGE", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "CART_ROAD", "WATER", "TREE")
+VARIANTS = ("", "BATCH", "VILLAGE", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "CART_ROAD", "TREE")
 
 
 def expand(path):
@@ -59,7 +59,9 @@ def test_landscape_links():
                              ("flower_parametric", "flower_parametric"),
                              ("flower_parametric_shadow", "nature_shadow"),
                              ("ground_splat", "ground_splat"),
-                             ("ground_splat", "ground_splat_mobile")):
+                             ("ground_splat", "ground_splat_mobile"),
+                             ("water_surface", "water_surface"),
+                             ("water_bed", "water_bed")):
         link_pair(vertex, fragment)
 
 
