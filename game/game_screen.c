@@ -30,6 +30,7 @@
 #include "open_world/ow_story.h"
 #include "open_world/ow_weather.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
+#include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "open_world/realms/ow_desert_earth.h"
 #include "open_world/realms/ow_song_quao.h"
 #include "open_world/realms/ow_wuxing_realms.h"
@@ -2483,6 +2484,27 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         BaiDauEpisodeView previousChapter = BaiDauEpisode_GetView();
         BaiDauEpisodeInput actions = {0};
         if (s_state == GAME_FIGHTING && !owModalBlocked && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
+            // Unlock separate Ngũ Hành Quyền set in PlayerProfile once H11 completes.
+            if (s_chapterActive && !replay &&
+                PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED)) {
+                static const char *const kNhqUnlocks[AGENT_SKILL_SLOTS] = {
+                    "NHQ_KIM_PHONG_QUYEN", "NHQ_THUY_BA_CHUONG", "NHQ_MOC_DANG_CHUONG",
+                    "NHQ_HOA_DIEM_QUYEN", "NHQ_THO_CHAN_CUOC", "NHQ_DUONG_KHI",
+                    "NHQ_NGU_HANH_HO_THE"
+                };
+                bool unlockedAny = false;
+                for (int i = 0; i < AGENT_SKILL_SLOTS; ++i) {
+                    int skIdx = Skill_GetIndexByName(kNhqUnlocks[i]);
+                    if (skIdx >= 0 && !PlayerProfile_IsSkillUnlocked(skIdx)) {
+                        PlayerProfile_UnlockSkillByName(kNhqUnlocks[i], false);
+                        unlockedAny = true;
+                    }
+                }
+                if (unlockedAny) {
+                    AddFloatingText(player->position, "Lĩnh Ngộ Bộ Ngũ Hành Quyền!",
+                                    ELEMENT_COLOR_TAIJI, 18.0f, 1.8f);
+                }
+            }
             // Fast quest-testing dev hotkeys: F5=teleport goal, F6=skip/complete beat, F7/F8=next/prev episode
             if (!replay) {
                 if (IsKeyPressed(KEY_F5)) {

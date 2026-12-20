@@ -634,6 +634,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu_codex.inl"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap_codex.inl"
 #include "skills/wood/hoi_truc_quyen/hoi_truc_quyen_codex.inl"
+#include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -666,6 +667,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển Công Phu";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong Kiếm Pháp";
         case VH_SET_HOI_TRUC_QUYEN: return "Hồi Trúc Quyền";
+        case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành Quyền";
         default: return "Cơ Bản";
     }
 }
@@ -808,7 +810,9 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
         bool sapSchool = (setId == VH_SET_TOI_TAM_CHUONG || setId == VH_SET_NGU_DOC_THAN_CHUONG ||
                           setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG ||
                           setId == VH_SET_TUYET_VUC_KIEM_PHAP ||
-                          setId == VH_SET_LANG_PHONG_KIEM_PHAP || setId == VH_SET_HOI_TRUC_QUYEN);
+                          setId == VH_SET_LANG_PHONG_KIEM_PHAP || setId == VH_SET_HOI_TRUC_QUYEN ||
+                          setId == VH_SET_NGU_HANH_QUYEN);
+        bool allowMultiElement = (setId == VH_SET_NGU_HANH_QUYEN);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
         float burstExp = 0.0f;
@@ -819,7 +823,7 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
             if (d->setId != setId) continue;
 
             if (elem < 0) elem = d->element;
-            else if (d->element != elem) {
+            else if (!allowMultiElement && d->element != elem) {
                 snprintf(errBuf, (size_t)errLen, "C7: set %d mixed elements", setId);
                 return false;
             }

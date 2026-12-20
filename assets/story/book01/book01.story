@@ -88,6 +88,102 @@ file = book01/ch01_ep06_duoi_mai_dien_lam_kinh.txt
 sections = 13
 synopsis = Qua Lam Sơn lộ và cầu gỗ ngoài thành, A Bá và A Mây gặp bác Ninh ở tiệm đồ cổ, bà Đoan ở nhà trọ bên giếng, chị Liên ở công trường Chính Điện và bà Sương dạy Dưỡng Tức. Họ truy vết Mộc Âm thoát ra từ chiếc mõ nứt của bác Thuyên tới giếng cổ Lam Kinh, nơi vang lên lời vọng về thanh kiếm thiếu chuôi.
 
+[EPISODE]
+book = 1
+chapter = 1
+episode = 7
+status = published
+id = b1_c01_e07_luoi_kiem_duoi_day_gieng
+title = Hồi thứ bảy: Lưỡi kiếm dưới đáy giếng
+map = bai_dau
+file = book01/ch01_ep07_luoi_kiem_duoi_day_gieng.txt
+sections = 14
+synopsis = Mở gói vải tìm thấy vật đá giữ tiếng nước; gửi thư đầu tiên về Bãi Dâu; dò lối nước ngoài vườn cùng bác Khuê; học Dẫn Khí, Thủy Ba Chưởng và Dưỡng Khí với bà Sương.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 8
+status = published
+id = b1_c01_e08_tieng_bua_cua_nguoi_tho_tre
+title = Hồi thứ tám: Tiếng búa của người thợ trẻ
+map = bai_dau
+file = book01/ch01_ep08_tieng_bua_cua_nguoi_tho_tre.txt
+sections = 13
+synopsis = Duy thử gỗ trong xưởng bác Thuyên, lộ hiện tượng tiếng gõ bị dời chỗ; A Bá học Kim Phong Quyền ở sân tập phường thợ.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 9
+status = published
+id = b1_c01_e09_mach_nuoc_duoi_rung_lim
+title = Hồi thứ chín: Mạch nước dưới rừng lim
+map = bai_dau
+file = book01/ch01_ep09_mach_nuoc_duoi_rung_lim.txt
+sections = 15
+synopsis = Khơi đường nước dưới rừng lim cứu Lành và gỡ sinh linh mắc rễ; gặp Cẩn người đánh xe nhận đã để gói vải ở giếng; học Thổ Chấn Cước và Ngũ Hành Hộ Thể.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 10
+status = published
+id = b1_c01_e10_nguoi_tho_khong_nghe_thay_tieng_dan
+title = Hồi thứ mười: Người thợ không nghe thấy tiếng đàn
+map = bai_dau
+file = book01/ch01_ep10_nguoi_tho_khong_nghe_thay_tieng_dan.txt
+sections = 14
+synopsis = Gặp ông Hòe và Sim sau dãy sào vải chàm; học Mộc Đằng Chưởng; cùng Liên và Vinh giữ các sinh linh khớp gỗ ở kho sau sân phơi.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 11
+status = published
+id = b1_c01_e11_ngay_hoi_khong_co_tieng
+title = Hồi thứ mười một: Ngày hội không có tiếng
+map = bai_dau
+file = book01/ch01_ep11_ngay_hoi_khong_co_tieng.txt
+sections = 15
+synopsis = Học Hỏa Diễm Quyền hoàn thiện đủ bảy kỹ năng Ngũ Hành Quyền; dùng dấu tay sơ tán sân hội bị mất tiếng, tìm Mận và phát hiện vòng gỗ ba chốt.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 12
+status = published
+id = b1_c01_e12_moc_am
+title = Hồi thứ mười hai: Mộc Âm
+map = bai_dau
+file = book01/ch01_ep12_moc_am.txt
+sections = 16
+synopsis = Tháo lần lượt đường âm trên sân hội, giúp Mộc Âm nghe được tiếng riêng và chọn hộc đựng dùi bên cửa sổ xưởng bác Thuyên; ông Bường tới nhờ trả tay lưới.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 13
+status = published
+id = b1_c01_e13_luoi_kiem_tro_ve_voi_nuoc
+title = Hồi thứ mười ba: Lưỡi kiếm trở về với nước
+map = bai_dau
+file = book01/ch01_ep13_luoi_kiem_tro_ve_voi_nuoc.txt
+sections = 18
+synopsis = Tới bến cây gạo giúp ông Bường trả tay lưới cho bà Hến; qua bài thử bảy gáo của bà Sương; soi bản in ngược khớp mũi tên đồng ba cạnh dẫn tới bến Cổ Loa.
+
+[EPISODE]
+book = 1
+chapter = 1
+episode = 14
+status = published
+id = b1_c01_e14_qua_nhung_mai_nha_mau_cham
+title = Hồi thứ mười bốn: Qua những mái nhà màu chàm
+map = bai_dau
+file = book01/ch01_ep14_qua_nhung_mai_nha_mau_cham.txt
+sections = 13
+synopsis = Giữ lời hẹn để bà Hến ngồi làm thanh sắt ăn mía; sửa đệm tập ở lò rèn bác Dần; chặn xe chở vải chàm trong xóm nhuộm, nghe Sim hát, nhận bộ Lam Sơn Bố Y bình thường; học làm chả tôm, gửi thư Bãi Dâu, nhận đầu mối thợ đúc Cổ Loa từ Cẩn và rời Lam Kinh.
+
 # =============================================================================
 # LOCATIONS — Làng Bãi Dâu (map: bai_dau)
 # =============================================================================
@@ -267,6 +363,83 @@ first_book = 1
 first_chapter = 1
 first_episode = 6
 summary = Điện lớn mái ngói cong sâu thẫm, bậc thềm đá có hai thân rồng đá uốn dọc dốc và hàng cột gỗ lim đồ sộ; kề bên là vườn cổ thụ (cây đa ôm cây thị), sân tập phường thợ của bà Sương và bãi gỗ.
+
+[LOCATION]
+id = lo_ren_phuong_tho_lam_kinh
+name = Lò Rèn Phường Thợ Lam Kinh
+region = Phường thợ Lam Kinh
+map = bai_dau
+compass = Đông bắc sân tập bà Sương
+first_book = 1
+first_chapter = 1
+first_episode = 11
+summary = Lò rèn nhỏ của bác Dần với đe sắt, bễ thổi, thùng nước tôi sắt đen và dãy kìm dài.
+
+[LOCATION]
+id = san_hoi_phuong_tho_lam_kinh
+name = Sân Hội Phường Thợ Lam Kinh
+region = Phường thợ Lam Kinh
+map = bai_dau
+compass = Nam Sông Ngọc, giữa chợ ngoài và bãi gỗ
+first_book = 1
+first_chapter = 1
+first_episode = 11
+summary = Sân gạch diễn hội của phường thợ, có giá nhạc cụ, cờ hội và khu mái che tây sân nơi Mộc Âm từng quá tải.
+
+[LOCATION]
+id = xom_nhuom_cham_lam_kinh
+name = Xóm Nhuộm Chàm Lam Kinh
+region = Phường thợ Lam Kinh
+map = bai_dau
+compass = Dốc đá phía nam chợ ngoài
+first_book = 1
+first_chapter = 1
+first_episode = 14
+summary = Con ngõ lát gạch rêu phủ bóng những mái ngói ám bụi chàm, hàng chum nhuộm xanh đen và dãy sào vải phơi gió; nơi thợ phường may tặng bộ Lam Sơn Bố Y.
+
+[LOCATION]
+id = nha_nghe_nhan_hoe_lam_kinh
+name = Nhà Nghệ Nhân Hòe
+region = Xóm nhuộm chàm Lam Kinh
+map = bai_dau
+compass = Cuối dốc sau dãy sào phơi vải chàm
+first_book = 1
+first_chapter = 1
+first_episode = 10
+summary = Gian nhà sáng cửa có cây khế trước sân và mảnh gỗ báo khách trên cổng tre; nơi ông Hòe sửa đàn bằng cảm nhận độ rung.
+
+[LOCATION]
+id = ben_cay_gao_song_chu
+name = Bến Cây Gạo Sông Chu
+region = Ven sông gần Lam Kinh
+map = bai_dau
+compass = Bờ đông Sông Ngọc / bến đò ngang
+first_book = 1
+first_chapter = 1
+first_episode = 13
+summary = Bến đò gỗ bậc đá nơi chị em ông Bường và bà Hến gỡ vòng lặp tay lưới.
+
+[LOCATION]
+id = nha_ba_hen_ben_cay_gao
+name = Nhà Bà Hến Bên Cây Gạo
+region = Bến cây gạo
+map = bai_dau
+compass = Sau bến cây gạo
+first_book = 1
+first_chapter = 1
+first_episode = 13
+summary = Sân đất dưới giàn bí có sào phơi lưới và chiếc chiếu cói; nơi diễn kín trò kéo thanh sắt của hai chị em.
+
+[LOCATION]
+id = ben_hang_lam_kinh
+name = Bến Hàng Lam Kinh
+region = Ngoại vi Lam Kinh
+map = bai_dau
+compass = Tây nam chợ ngoài, đầu đường rời thành
+first_book = 1
+first_chapter = 1
+first_episode = 14
+summary = Kho gạch bến xe bò chất đầy bao muối, chum vại và kiện vải; nơi Cẩn đưa đầu mối thợ đúc đồng Cổ Loa.
 
 # =============================================================================
 # CHARACTERS — Tập 1 / Chương I / Hồi 1
@@ -1111,10 +1284,244 @@ section = 12
 kind = ritual
 time = night
 title = Lưỡi Kiếm Dưới Giếng Cổ Lam Kinh
-objective = Nửa đêm ra Giếng Cổ Lam Kinh chứng kiến Mộc Âm hoàn tất năm nhịp gõ, mũi tên đồng rung lên và lời vọng từ đáy giếng kết thúc Chương I.
+objective = Nửa đêm ra Giếng Cổ Lam Kinh chứng kiến Mộc Âm hoàn tất năm nhịp gõ, mũi tên đồng rung lên và lời vọng từ đáy giếng.
 map = bai_dau
 location = gieng_co_lam_kinh
 npc = bac_ninh
 companion = tieu_linh
 require_flag = 25
 set_flag = 26
+
+[BEAT]
+id = b1c1e7_q01_goi_vai_va_bac_khue
+order = 1
+book = 1
+chapter = 1
+episode = 7
+section = 1
+kind = investigate
+time = morning
+title = Gói Vải & Đường Nước Ngoài Vườn
+objective = Mở gói vải giữ tiếng nước của bác Ninh và cùng bác Khuê dò đường rãnh ngoài vườn cổ thụ.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 26
+set_flag = 27
+
+[BEAT]
+id = b1c1e7_q02_thuy_ba_chuong
+order = 2
+book = 1
+chapter = 1
+episode = 7
+section = 9
+kind = train
+time = afternoon
+title = Thủy Ba Chưởng & Dưỡng Khí
+objective = Học Dẫn Khí, Thủy Ba Chưởng và Dưỡng Khí cùng bà Sương tại sân tập phường thợ.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 27
+set_flag = 28
+
+[BEAT]
+id = b1c1e8_q01_mo_cu_va_kim_phong
+order = 1
+book = 1
+chapter = 1
+episode = 8
+section = 7
+kind = train
+time = dusk
+title = Tiếng Mõ Cũ & Kim Phong Quyền
+objective = Kiểm tra xưởng nhạc cụ bác Thuyên cùng Duy, phát hiện âm gõ bị dời chỗ và học Kim Phong Quyền.
+map = bai_dau
+location = cho_ngoai_lam_kinh
+npc = bac_thuyen
+companion = tieu_linh
+require_flag = 28
+set_flag = 29
+
+[BEAT]
+id = b1c1e9_q01_mach_nuoc_va_can
+order = 1
+book = 1
+chapter = 1
+episode = 9
+section = 5
+kind = combat
+time = afternoon
+title = Mạch Nước Rừng Lim & Người Đánh Xe Cẩn
+objective = Khơi đường nước cứu Lành, gặp Cẩn người đánh xe và học Thổ Chấn Cước, Ngũ Hành Hộ Thể.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = lien
+companion = tieu_linh
+require_flag = 29
+set_flag = 30
+
+[BEAT]
+id = b1c1e10_q01_ong_hoe_va_moc_dang
+order = 1
+book = 1
+chapter = 1
+episode = 10
+section = 1
+kind = explore
+time = morning
+title = Người Thợ Sửa Đàn & Mộc Đằng Chưởng
+objective = Gặp ông Hòe sau dãy sào vải chàm, học Mộc Đằng Chưởng và giữ sinh linh khớp gỗ ở kho sân phơi.
+map = bai_dau
+location = nha_nghe_nhan_hoe_lam_kinh
+npc = bac_thuyen
+companion = tieu_linh
+require_flag = 30
+set_flag = 31
+
+[BEAT]
+id = b1c1e11_q01_hoa_diem_va_san_hoi
+order = 1
+book = 1
+chapter = 1
+episode = 11
+section = 9
+kind = investigate
+time = dusk
+title = Hỏa Diễm Quyền & Sân Hội Mất Tiếng
+objective = Hoàn thiện bộ Ngũ Hành Quyền với Hỏa Diễm Quyền, sơ tán sân hội, tìm Mận và kiểm tra vòng gỗ ba chốt.
+map = bai_dau
+location = san_hoi_phuong_tho_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 31
+set_flag = 32
+
+[BEAT]
+id = b1c1e12_q01_moc_am_chon_cho
+order = 1
+book = 1
+chapter = 1
+episode = 12
+section = 12
+kind = ritual
+time = night
+title = Mộc Âm Chọn Chỗ Nghỉ
+objective = Tháo liên kết âm thanh tại sân hội giúp Mộc Âm nghe thấy tiếng riêng và về trú trong hộc đựng dùi của Duy.
+map = bai_dau
+location = san_hoi_phuong_tho_lam_kinh
+npc = bac_thuyen
+companion = tieu_linh
+require_flag = 32
+set_flag = 33
+
+[BEAT]
+id = b1c1e13_q01_tra_luoi_ben_cay_gao
+order = 1
+book = 1
+chapter = 1
+episode = 13
+section = 14
+kind = ritual
+time = afternoon
+title = Lưỡi Kiếm Trở Về Với Nước
+objective = Tới bến cây gạo giúp ông Bường và bà Hến tháo vòng lặp tay lưới.
+map = bai_dau
+location = ben_cay_gao_song_chu
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 33
+set_flag = 34
+
+[BEAT]
+id = b1c1e13_q02_bay_gao_va_ban_in
+order = 2
+book = 1
+chapter = 1
+episode = 13
+section = 16
+kind = train
+time = noon
+title = Bài Thử Bảy Gáo & Bản In Ngược
+objective = Vượt qua bài thử bảy gáo của bà Sương và đối chiếu mũi tên đồng ba cạnh với bản in ngược dẫn tới Cổ Loa.
+map = bai_dau
+location = chinh_dien_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 34
+set_flag = 35
+
+[BEAT]
+id = b1c1e14_q01_thanh_sat_an_mia
+order = 1
+book = 1
+chapter = 1
+episode = 14
+section = 2
+kind = talk
+time = afternoon
+title = Thanh Sắt Ăn Mía
+objective = Giữ lời hẹn kín ở nhà bà Hến bên cây gạo, ngồi dưới chiếu để bà Hến lần đầu làm thanh sắt ăn mía.
+map = bai_dau
+location = nha_ba_hen_ben_cay_gao
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 35
+set_flag = 36
+
+[BEAT]
+id = b1c1e14_q02_lo_ren_va_kho_go
+order = 2
+book = 1
+chapter = 1
+episode = 14
+section = 3
+kind = explore
+time = dusk
+title = Đệm Tập Ở Lò Rèn & Thăm Phường Thợ
+objective = Nhờ bác Dần buộc lại đệm tập ở lò rèn, rồi thăm Mộc Âm và kho gỗ của Liên, Vinh.
+map = bai_dau
+location = lo_ren_phuong_tho_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 36
+set_flag = 37
+
+[BEAT]
+id = b1c1e14_q03_xom_nhuom_va_lam_son_bo_y
+order = 3
+book = 1
+chapter = 1
+episode = 14
+section = 8
+kind = combat
+time = noon
+title = Xóm Nhuộm Chàm & Lam Sơn Bố Y
+objective = Chặn xe chở vải chàm trên dốc đá, nghe Sim hát dưới cây khế và nhận bộ Lam Sơn Bố Y từ phường thợ.
+map = bai_dau
+location = xom_nhuom_cham_lam_kinh
+npc = ba_suong
+companion = tieu_linh
+require_flag = 37
+set_flag = 38
+
+[BEAT]
+id = b1c1e14_q04_cha_tom_va_dau_moi_co_loa
+order = 4
+book = 1
+chapter = 1
+episode = 14
+section = 11
+kind = talk
+time = morning
+title = Chả Tôm, Thư Nhà & Đường Tới Cổ Loa
+objective = Học làm chả tôm và gửi thư Bãi Dâu, nhận đầu mối thợ đúc đồng Cổ Loa từ Cẩn tại bến hàng, rồi rời Lam Kinh qua cầu gỗ.
+map = bai_dau
+location = ben_hang_lam_kinh
+npc = bac_ninh
+companion = tieu_linh
+require_flag = 38
+set_flag = 39

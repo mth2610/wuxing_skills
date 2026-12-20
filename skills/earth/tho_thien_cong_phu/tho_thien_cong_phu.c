@@ -1,11 +1,14 @@
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "audio/audio_system.h"
+#include "core/composition/visual_composer.h"
 #include "entities/entities.h"
-#include "skills/skill_manager.h"
 #include "raymath.h"
+#include "skills/skill_manager.h"
 
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -16,72 +19,52 @@ typedef struct {
     float       range;
     float       damage;
     float       knockback;
+    float       dustScale;
     Color       vfxColor;
 } TtcpMoveSpec;
 
 static const TtcpMoveSpec kTtcpSpecs[TTCP_MOVE_COUNT] = {
     [TTCP_DON_CUI] = {
         "TTCP_DON_CUI_QUYEN", "Đốn Củi Quyền", "punching",
-        0.72f, 2.6f, 16.0f, 1.8f, { 225, 195, 130, 255 }
+        0.72f, 2.6f, 16.0f, 1.8f, 0.85f, { 225, 195, 130, 255 }
     },
     [TTCP_DAY_MAI_CHEO] = {
         "TTCP_DAY_MAI_CHEO_CHUONG", "Đẩy Mái Chèo Chưởng", "hook_punch",
-        1.05f, 3.4f, 18.0f, 4.2f, { 210, 180, 115, 255 }
+        1.05f, 3.4f, 18.0f, 4.2f, 1.00f, { 210, 180, 115, 255 }
     },
     [TTCP_DA_GOC_DAU] = {
         "TTCP_DA_GOC_DAU_CUOC", "Đá Gốc Dâu Cước", "mma_kick",
-        1.05f, 2.9f, 19.0f, 2.2f, { 205, 175, 105, 255 }
+        1.05f, 2.9f, 19.0f, 2.2f, 0.95f, { 205, 175, 105, 255 }
     },
     [TTCP_PHONG_TRAN_BO] = {
         "TTCP_PHONG_TRAN_BO", "Phong Trần Bộ", "flip_kick",
-        1.05f, 4.2f, 20.0f, 3.2f, { 165, 225, 235, 255 }
+        1.05f, 4.2f, 20.0f, 3.2f, 1.15f, { 200, 195, 160, 255 }
     },
     [TTCP_LIEN_HOAN_THO] = {
         "TTCP_LIEN_HOAN_THO_QUYEN", "Tảo Địa Quét Cước", "leg_sweep",
-        1.35f, 3.4f, 24.0f, 3.0f, { 245, 205, 120, 255 }
+        1.35f, 3.4f, 24.0f, 3.0f, 1.25f, { 235, 200, 125, 255 }
     },
     [TTCP_THU_TAN_BAI_DAU] = {
         "TTCP_THU_TAN_BAI_DAU", "Thủ Tấn Bãi Dâu", "wide_arm_spell_casting",
-        1.65f, 0.0f, 0.0f, 0.0f, { 195, 165, 110, 255 }
+        1.65f, 0.0f, 0.0f, 0.0f, 1.05f, { 195, 165, 110, 255 }
     },
     [TTCP_DUONG_TUC] = {
         "TTCP_DUONG_TUC_KHINH_THAN", "Dưỡng Tức Khinh Thân", "spell_casting",
-        1.85f, 0.0f, 0.0f, 0.0f, { 145, 225, 185, 255 }
+        1.85f, 0.0f, 0.0f, 0.0f, 1.15f, { 185, 205, 170, 255 }
     },
 };
 
-typedef struct {
-    bool    active;
-    TtcpMove move;
-    Vector3 origin;
-    Vector3 dir;
-    float   timer;
-    float   duration;
-} TtcpRingVfx;
+static float s_stanceTimeLeft[MAX_AGENTS];
+static bool  s_moveInited[TTCP_MOVE_COUNT];
 
-#define TTCP_MAX_VFX 16
-static TtcpRingVfx s_vfx[TTCP_MAX_VFX];
-static bool s_moveInited[TTCP_MOVE_COUNT];
-
-static void SpawnRingVfx(TtcpMove move, Vector3 origin, Vector3 dir, float duration)
+bool Ttcp_IsActive(int agentId)
 {
-    for (int i = 0; i < TTCP_MAX_VFX; ++i) {
-        if (!s_vfx[i].active) {
-            s_vfx[i].active = true;
-            s_vfx[i].move = move;
-            s_vfx[i].origin = origin;
-            s_vfx[i].dir = dir;
-            s_vfx[i].timer = 0.0f;
-            s_vfx[i].duration = duration;
-            return;
-        }
-    }
-    s_vfx[0].active = true;
-    s_vfx[0].move = move;
-    s_vfx[0].origin = origin;
-    s_vfx[0].dir = dir;
-    s_vfx[0].timer = 0.0f;
-    s_vfx[0].duration = duration;
+    return agentId >= 0 && agentId < MAX_AGENTS && s_stanceTimeLeft[agentId] > 0.0f;
+}
+
+void Ttcp_ResetState(void)
+{
+    memset(s_stanceTimeLeft, 0, sizeof(s_stanceTimeLeft));
 }
 
 void Ttcp_InitMove(TtcpMove move, int width, int height)
@@ -92,6 +75,8 @@ void Ttcp_InitMove(TtcpMove move, int width, int height)
     s_moveInited[move] = true;
     int idx = Skill_GetIndexByName(kTtcpSpecs[move].skillName);
     if (idx >= 0) {
+        /* Raw physical starter kung-fu: always costs 0 mana. */
+        RegisterSkillManaCost(idx, 0.0f);
         RegisterSkillCastAnimSeconds(idx, kTtcpSpecs[move].castSecs);
     }
 }
@@ -103,6 +88,7 @@ void Ttcp_CastMove(TtcpMove move, int agentId, Vector3 startPos, Vector3 targetP
     const TtcpMoveSpec *spec = &kTtcpSpecs[move];
     const Agent *caster = Entity_GetAgent(agentId);
     Vector3 origin = caster ? caster->position : startPos;
+    bool replay = SkillManager_IsFreeCast();
 
     Vector3 dir = Vector3Subtract(targetPos, origin);
     dir.y = 0.0f;
@@ -115,33 +101,46 @@ void Ttcp_CastMove(TtcpMove move, int agentId, Vector3 startPos, Vector3 targetP
     }
 
     Skill_RequestAnim(agentId, spec->animClip, spec->castSecs);
+    if (agentId >= 0 && agentId < MAX_AGENTS) {
+        s_stanceTimeLeft[agentId] = fmaxf(s_stanceTimeLeft[agentId], spec->castSecs);
+    }
     AddFloatingText((Vector3){ origin.x, origin.y + 1.85f, origin.z },
                     spec->displayName, spec->vfxColor, 15.0f, 0.85f);
 
-    if (move == TTCP_PHONG_TRAN_BO) {
-        // Khinh Công forward burst + flying kick
+    float groundY = VFX_GroundHeightFromMap(origin.x, origin.z, NULL) + 0.04f;
+    Vector3 groundPt = { origin.x, groundY, origin.z };
+
+    if (move == TTCP_PHONG_TRAN_BO && !replay) {
         Entity_Dash(agentId, dir, 13.5f);
     }
 
     if (move == TTCP_THU_TAN_BAI_DAU) {
-        // Support 1 (Key 6): Shield + brief dodge/guard grace
-        Entity_ArmDodgeGrace(agentId, 1.25f);
-        Entity_Heal(agentId, 8.0f);
-        SpawnRingVfx(move, origin, dir, 0.65f);
+        if (!replay) {
+            Entity_ArmDodgeGrace(agentId, 1.25f);
+            Entity_Heal(agentId, 8.0f);
+        }
+        VFX_ComposeGroundDustRing(groundPt, VC_MAT_EARTH, 1.05f, 0.45f);
         return;
     }
 
     if (move == TTCP_DUONG_TUC) {
-        // Support 2 (Key 7): Heal + Mana + Khinh Công speed boost
-        Entity_Heal(agentId, 14.0f);
-        Entity_RestoreMana(agentId, 20.0f);
-        Entity_ApplyAoEBuff(origin, 2.5f, 1.28f, 3.5f, caster ? caster->team : TEAM_ALLY);
-        SpawnRingVfx(move, origin, dir, 0.75f);
+        if (!replay) {
+            Entity_Heal(agentId, 14.0f);
+            Entity_RestoreMana(agentId, 20.0f);
+            Entity_ApplyAoEBuff(origin, 2.5f, 1.28f, 3.5f, caster ? caster->team : TEAM_ALLY);
+        }
+        VFX_ComposeGroundDustRing(groundPt, VC_MAT_EARTH, 1.15f, 0.50f);
         return;
     }
 
-    // Strike moves (Keys 1..5): melee hit volume in front of caster
+    /* Raw physical strike: neutral dust feedback, zero elemental energy. */
     Vector3 hitCenter = Vector3Add(origin, Vector3Scale(dir, spec->range * 0.55f));
+    Vector3 dustPt = { hitCenter.x, groundY, hitCenter.z };
+    VFX_ComposeGroundDustRing(dustPt, VC_MAT_EARTH, 0.90f * spec->dustScale, 0.40f);
+    VFX_ComposeImpactDustVariant(dustPt, VC_MAT_EARTH, 0.78f * spec->dustScale, 0.38f,
+                                 VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+    if (replay) return;
+
     float hitRadius = spec->range * 0.65f;
     int ids[16];
     int count = Entity_GetNearbyTargets(hitCenter, hitRadius, ids, 16);
@@ -165,46 +164,32 @@ void Ttcp_CastMove(TtcpMove move, int agentId, Vector3 startPos, Vector3 targetP
     if (landed) {
         Audio_PlaySFXAt(SFX_MELEE_HIT, hitCenter);
     }
-    SpawnRingVfx(move, hitCenter, dir, 0.38f);
 }
 
 void Ttcp_UpdateMove(TtcpMove move, float dt, Vector3 enemyPos, float enemyRadius)
 {
     (void)enemyPos;
     (void)enemyRadius;
-    for (int i = 0; i < TTCP_MAX_VFX; ++i) {
-        if (!s_vfx[i].active || s_vfx[i].move != move) continue;
-        s_vfx[i].timer += dt;
-        if (s_vfx[i].timer >= s_vfx[i].duration) {
-            s_vfx[i].active = false;
+    if (move != TTCP_DON_CUI || dt <= 0.0f) return;
+    for (int id = 0; id < MAX_AGENTS; ++id) {
+        if (s_stanceTimeLeft[id] > 0.0f) {
+            s_stanceTimeLeft[id] = fmaxf(0.0f, s_stanceTimeLeft[id] - dt);
         }
     }
 }
 
 void Ttcp_DrawMove(TtcpMove move)
 {
-    if (move < 0 || move >= TTCP_MOVE_COUNT) return;
-    const TtcpMoveSpec *spec = &kTtcpSpecs[move];
-    for (int i = 0; i < TTCP_MAX_VFX; ++i) {
-        if (!s_vfx[i].active || s_vfx[i].move != move) continue;
-        float t = Clamp(s_vfx[i].timer / s_vfx[i].duration, 0.0f, 1.0f);
-        float alpha = (1.0f - t) * 0.65f;
-        float rad = (move >= TTCP_THU_TAN_BAI_DAU) ? (0.65f + t * 1.45f) : (0.45f + t * 1.20f);
-        Vector3 p = { s_vfx[i].origin.x, s_vfx[i].origin.y + 0.14f, s_vfx[i].origin.z };
-        DrawCylinderWiresEx(p, (Vector3){ p.x, p.y + 0.06f, p.z }, rad, rad, 18, ColorAlpha(spec->vfxColor, alpha));
-        if (move < TTCP_THU_TAN_BAI_DAU) {
-            Vector3 tip = Vector3Add(p, Vector3Scale(s_vfx[i].dir, 0.8f + t * 1.1f));
-            DrawLine3D((Vector3){ p.x, p.y + 0.85f, p.z }, (Vector3){ tip.x, tip.y + 0.85f, tip.z },
-                       ColorAlpha(spec->vfxColor, alpha));
-        }
-    }
+    (void)move;
 }
 
 void Ttcp_UnloadMove(TtcpMove move)
 {
     if (move < 0 || move >= TTCP_MOVE_COUNT) return;
     s_moveInited[move] = false;
-    for (int i = 0; i < TTCP_MAX_VFX; ++i) {
-        if (s_vfx[i].move == move) s_vfx[i].active = false;
+    bool anyLeft = false;
+    for (int i = 0; i < TTCP_MOVE_COUNT; ++i) {
+        if (s_moveInited[i]) { anyLeft = true; break; }
     }
+    if (!anyLeft) Ttcp_ResetState();
 }

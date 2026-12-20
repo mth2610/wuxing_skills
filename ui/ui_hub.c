@@ -111,6 +111,7 @@ static const char *VoHocFilterShortLabel(int filterId) {
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong";
         case VH_SET_NONE: return "Cơ Bản";
         case VH_SET_HOI_TRUC_QUYEN: return "Hồi Trúc";
+        case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành";
         default: return VoHoc_GetSetName((VoHocSetId)filterId);
     }
 }
@@ -118,6 +119,7 @@ static const char *VoHocFilterShortLabel(int filterId) {
 static Color VoHocFilterColor(int filterId) {
     switch (filterId) {
         case VH_SET_HOI_TRUC_QUYEN: return WUXIA_JADE;
+        case VH_SET_NGU_HANH_QUYEN: return ELEMENT_COLOR_TAIJI;
         case VH_SET_THUY_TRIEU_QUYEN_PHAP: return ELEMENT_COLOR_WATER;
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return ELEMENT_COLOR_EARTH;
         case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return ELEMENT_COLOR_FIRE;

@@ -1,0 +1,92 @@
+    /* ── Bộ Ngũ Hành Quyền (Nâng cấp Thô Thiển Công Phu — 5 Đả Ngũ Hành + 2 Trợ) ──
+     * element values stay in 0..4 (0=Water,1=Wood,2=Fire,3=Earth,4=Metal) so
+     * ui_hub.c elementalStones[elem] never goes out of bounds. */
+    {
+        .skillName = "NHQ_KIM_PHONG_QUYEN", .displayName = "Kim Phong Quyền",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 4, .role = VH_ROLE_STRIKE,
+        .mana = 12.0f, .cooldown = 3.0f, .castSecs = 0.22f,
+        .range = VH_RANGE_MID, .hit = VH_HIT_FAST, .shape = VH_SHAPE_LINE,
+        .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f, .baseDamage = 15.0f, .vfxTier = 1,
+        .fx = {
+            { VH_FX_DMG,   VH_TGT_ENEMY, 15.0f },
+            { VH_FX_BLEED, VH_TGT_ENEMY,  6.0f },
+        },
+        .fxCount = 2,
+    },
+    {
+        .skillName = "NHQ_THUY_BA_CHUONG", .displayName = "Thủy Ba Chưởng",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 0, .role = VH_ROLE_STRIKE,
+        .mana = 14.0f, .cooldown = 4.0f, .castSecs = 0.28f,
+        .range = VH_RANGE_MID, .hit = VH_HIT_WAVE, .shape = VH_SHAPE_CONE,
+        .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f, .baseDamage = 12.0f, .vfxTier = 2,
+        .fx = {
+            { VH_FX_DMG,  VH_TGT_ENEMY, 12.0f },
+            { VH_FX_KB,   VH_TGT_ENEMY,  2.8f },
+            { VH_FX_SLOW, VH_TGT_ENEMY,  0.20f * 1.2f },
+        },
+        .fxCount = 3,
+    },
+    {
+        .skillName = "NHQ_MOC_DANG_CHUONG", .displayName = "Mộc Đằng Chưởng",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 1, .role = VH_ROLE_STRIKE,
+        .mana = 12.0f, .cooldown = 3.5f, .castSecs = 0.26f,
+        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_SMALL,
+        .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f, .baseDamage = 20.0f, .vfxTier = 2,
+        .fx = {
+            { VH_FX_DMG,  VH_TGT_ENEMY, 20.0f },
+            { VH_FX_ROOT, VH_TGT_ENEMY,  0.85f },
+        },
+        .fxCount = 2,
+    },
+    {
+        .skillName = "NHQ_HOA_DIEM_QUYEN", .displayName = "Hỏa Diễm Quyền",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 2, .role = VH_ROLE_STRIKE,
+        .mana = 14.0f, .cooldown = 4.5f, .castSecs = 0.32f,
+        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_SMALL,
+        .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f, .baseDamage = 24.5f, .vfxTier = 3,
+        .fx = {
+            { VH_FX_DMG,  VH_TGT_ENEMY, 24.5f },
+            { VH_FX_BURN, VH_TGT_ENEMY, 10.5f },
+        },
+        .fxCount = 2,
+    },
+    {
+        .skillName = "NHQ_THO_CHAN_CUOC", .displayName = "Thổ Chấn Cước",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 3, .role = VH_ROLE_STRIKE,
+        .mana = 14.0f, .cooldown = 5.0f, .castSecs = 0.35f,
+        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_MEDIUM,
+        .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f, .baseDamage = 16.0f, .vfxTier = 3,
+        .fx = {
+            { VH_FX_DMG,    VH_TGT_ENEMY, 16.0f },
+            { VH_FX_STUN,   VH_TGT_ENEMY,  0.55f },
+            { VH_FX_WEAKEN, VH_TGT_ENEMY,  0.20f * 2.5f },
+        },
+        .fxCount = 3,
+    },
+    {
+        .skillName = "NHQ_DUONG_KHI", .displayName = "Dưỡng Khí",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 1, .role = VH_ROLE_SUPPORT,
+        .mana = 12.0f, .cooldown = 10.0f, .castSecs = 0.24f,
+        .range = VH_RANGE_SELF, .hit = VH_HIT_SELF, .shape = VH_SHAPE_NONE,
+        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
+        .baseDamage = 0.0f, .vfxTier = 1,
+        .fx = {
+            { VH_FX_MANA, VH_TGT_ALLY, 36.0f },
+            { VH_FX_HEAL, VH_TGT_ALLY, 24.0f },
+        },
+        .fxCount = 2,
+    },
+    {
+        .skillName = "NHQ_NGU_HANH_HO_THE", .displayName = "Ngũ Hành Hộ Thể",
+        .setId = VH_SET_NGU_HANH_QUYEN, .element = 3, .role = VH_ROLE_SUPPORT,
+        .mana = 14.0f, .cooldown = 10.5f, .castSecs = 0.20f,
+        .range = VH_RANGE_SELF, .hit = VH_HIT_SELF, .shape = VH_SHAPE_NONE,
+        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
+        .baseDamage = 0.0f, .vfxTier = 1,
+        .fx = {
+            { VH_FX_SHIELD,  VH_TGT_ALLY, 34.0f },
+            { VH_FX_CLEANSE, VH_TGT_ONCE,  1.0f },
+            { VH_FX_BLOCK,   VH_TGT_ONCE,  1.0f },
+        },
+        .fxCount = 3,
+    },

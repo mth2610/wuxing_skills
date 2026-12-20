@@ -19,6 +19,10 @@ VALID_PROP_KINDS = {
     "water_jar", "paving", "footbridge", "village_gate", "haystack",
     "bamboo_fence", "ngo_mon", "chinh_dien", "thai_mieu", "vinh_lang",
     "citadel_wall", "arched_bridge", "corridor_hall", "ancient_well",
+    "well_court", "lantern_row", "bamboo_gate",
+    "indigo_dye_rack", "dye_vat_cluster", "smithy_forge",
+    "instrument_rack", "timber_stack", "fishing_net_rack",
+    "training_rack", "ward_archway", "cargo_hall",
 }
 VALID_STAMP_KINDS = {"rect", "circle"}
 VALID_WATER_KINDS = {"pond", "patch"}

@@ -5,6 +5,9 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
+#include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
+#include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
+#include "core/composition/visual_composer.h"
 #include "core/liquid/liquid_swe.h"
 #include "core/material/material_system.h"
 #include "maps/map_manager.h"
@@ -2864,6 +2867,205 @@ static AutoTestResult AutoTest_HoiTrucCapture(int frame, char *reason, int size)
   return AUTOTEST_RUNNING;
 }
 
+static const char *const s_nguHanhNames[AGENT_SKILL_SLOTS] = {
+  "NHQ_KIM_PHONG_QUYEN", "NHQ_THUY_BA_CHUONG", "NHQ_MOC_DANG_CHUONG",
+  "NHQ_HOA_DIEM_QUYEN", "NHQ_THO_CHAN_CUOC", "NHQ_DUONG_KHI", "NHQ_NGU_HANH_HO_THE"
+};
+
+static AutoTestResult AutoTest_NguHanhCombat(int frame, char *reason, int size)
+{
+  (void)frame;
+  if (!VoHoc_ValidateSet(VH_SET_NGU_HANH_QUYEN, reason, size)) return AUTOTEST_FAIL;
+  NguHanhQuyen_ResetState();
+  Ttcp_ResetState();
+  bool unlocked[256] = {false};
+  int count = GetRegisteredSkillCount();
+  if (!AutoTest_ExpectTrue(count <= (int)(sizeof(unlocked) / sizeof(unlocked[0])),
+                           "NHQ shop unlock capacity", reason, size)) return AUTOTEST_FAIL;
+  AutoTest_ResetArenaToDefault();
+  Entity_Init();
+  const Vector3 zero = {0};
+  const SkillParams params = {.level = 1, .quantity = 1, .sizeScale = 1.0f};
+  int ids[AGENT_SKILL_SLOTS];
+  for (int i = 0; i < AGENT_SKILL_SLOTS; ++i) {
+    const char *name = s_nguHanhNames[i];
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    ids[i] = Skill_GetIndexByName(name);
+    int wrongSlot = i < AGENT_STRIKE_SLOTS ? AGENT_STRIKE_SLOTS : 0;
+    if (!def || def->setId != VH_SET_NGU_HANH_QUYEN || ids[i] < 0 || ids[i] >= count ||
+        !VoHoc_IsSkillRoleCompatibleWithSlot(name, i) || VoHoc_IsSkillRoleCompatibleWithSlot(name, wrongSlot)) {
+      snprintf(reason, (size_t)size, "%s missing or incompatible with slot %d", name, i);
+      return AUTOTEST_FAIL;
+    }
+    int gold = 0, element = -1, stones = 0;
+    VoHocSetId set = VH_SET_NONE;
+    VoHoc_GetSkillUnlockCost(name, unlocked, count, &gold, &element, &stones, &set);
+    if (gold != (i == 0 ? 150 : 300) || stones != (i == 0 ? 3 : 6) ||
+        element < 0 || element > 4 || set != VH_SET_NGU_HANH_QUYEN) {
+      snprintf(reason, (size_t)size, "%s bad price %d/%d elem=%d set=%d", name, gold, stones, element, (int)set);
+      return AUTOTEST_FAIL;
+    }
+    unlocked[ids[i]] = true;
+  }
+
+  /* Verify TTCP remains pure 0-mana physical kung-fu with zero elemental riders. */
+  Vector3 origin = {0.0f, 0.0f, 0.0f};
+  Vector3 aim = {1.5f, 0.0f, 0.0f};
+  Vector3 rearPos = {-1.2f, 0.0f, 0.0f};
+  int caster = Entity_SpawnAgent(origin, 100.0f, 1, TEAM_ALLY, ARCH_HERO);
+  int target = Entity_SpawnAgent(aim, 200.0f, 0, TEAM_ENEMY, ARCH_HERO);
+  int rear = Entity_SpawnAgent(rearPos, 100.0f, 0, TEAM_ENEMY, ARCH_HERO);
+  const Agent *c = Entity_GetAgent(caster), *t = Entity_GetAgent(target), *r = Entity_GetAgent(rear);
+  if (!AutoTest_ExpectTrue(c && t && r, "spawn NHQ agents", reason, size)) return AUTOTEST_FAIL;
+  int ttcp0 = Skill_GetIndexByName("TTCP_DON_CUI_QUYEN");
+  Entity_RestoreMana(caster, 100.0f);
+  float preMana = c->mana;
+  CastSkill(ttcp0, caster, origin, aim, params);
+  if (!AutoTest_ExpectTrue(ttcp0 >= 0 && fabsf(c->mana - preMana) < 0.01f &&
+                           !Entity_HasStatus(target, STATUS_BLEED) &&
+                           !Entity_HasStatus(target, STATUS_BURN) &&
+                           !Entity_IsRooted(target),
+                           "TTCP stays pure 0-mana physical", reason, size)) return AUTOTEST_FAIL;
+
+  /* Equip full 7/7 separate Ngũ Hành Quyền loadout. */
+  Entity_SetPosition(target, aim);
+  Entity_Heal(target, 200.0f);
+  for (int i = 0; i < AGENT_SKILL_SLOTS; ++i) {
+    const VoHocSkillDef *def = VoHoc_FindByName(s_nguHanhNames[i]);
+    Entity_SetEquippedSkill(caster, i, ids[i], def->element);
+  }
+  Entity_RestoreMana(caster, 100.0f);
+
+  /* Replay must stay visual-only. */
+  SkillManager_SetFreeCast(true);
+  CastSkill(ids[0], caster, origin, aim, params);
+  SkillManager_SetFreeCast(false);
+  UpdateSkillManager(0.60f, aim, 0.35f);
+  if (!AutoTest_ExpectFloatNear(t->health, 200.0f, 0.01f, "NHQ replay no dmg", reason, size)) return AUTOTEST_FAIL;
+
+  /* 0: Kim Phong Quyền (Đốn Củi + Kim) -> Bleed + no rear hit. */
+  CastSkill(ids[0], caster, origin, aim, params);
+  UpdateSkillManager(0.60f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(Entity_HasStatus(target, STATUS_BLEED) && fabsf(t->health - 185.0f) < 0.05f &&
+                           fabsf(r->health - 100.0f) < 0.05f, "Kim Phong bleed/front", reason, size))
+    return AUTOTEST_FAIL;
+
+  /* 1: Thủy Ba Chưởng (Đẩy Mái Chèo + Thủy) -> fan wave hits front enemy. */
+  float preWaterHp = t->health;
+  CastSkill(ids[1], caster, origin, aim, params);
+  UpdateSkillManager(0.70f, aim, 0.35f);
+  if (!AutoTest_ExpectFloatNear(t->health, preWaterHp - 12.0f, 0.05f, "Thuy Ba dmg", reason, size)) return AUTOTEST_FAIL;
+
+  /* 2: Mộc Đằng Chưởng (Đá Gốc Dâu + Mộc) -> Root. */
+  Entity_SetPosition(target, aim);
+  CastSkill(ids[2], caster, origin, aim, params);
+  UpdateSkillManager(0.70f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(Entity_IsRooted(target), "Moc Dang root", reason, size)) return AUTOTEST_FAIL;
+
+  /* 3: Hỏa Diễm Quyền (Phong Trần Bộ + Hỏa) -> lunge + Burn. */
+  Entity_SetPosition(caster, origin);
+  Entity_SetPosition(target, aim);
+  float preFireHp = t->health;
+  CastSkill(ids[3], caster, origin, aim, params);
+  UpdateSkillManager(0.80f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(Entity_HasStatus(target, STATUS_BURN) &&
+                           fabsf(t->health - (preFireHp - 24.5f)) < 0.05f, "Hoa Diem burn/dmg", reason, size))
+    return AUTOTEST_FAIL;
+
+  /* 4: Thổ Chấn Cước (Tảo Địa Quét Cước + Thổ) -> 360 sweep hits front AND rear, Stun + Weaken. */
+  Entity_SetPosition(caster, origin);
+  Entity_SetPosition(target, aim);
+  Entity_SetPosition(rear, rearPos);
+  float preEarthHp = t->health;
+  CastSkill(ids[4], caster, origin, aim, params);
+  UpdateSkillManager(0.80f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(Entity_IsStunned(target) && Entity_HasStatus(target, STATUS_WEAKEN) &&
+                           fabsf(t->health - (preEarthHp - 16.0f)) < 0.05f &&
+                           fabsf(r->health - 84.0f) < 0.05f, "Tho Chan sweep/stun/weaken", reason, size))
+    return AUTOTEST_FAIL;
+
+  /* 5: Dưỡng Khí (Dưỡng Tức + Mộc/Khí) -> finite recovery (36 Mana + 24 HP over 4s, then stops). */
+  Entity_ApplyDamage(caster, 40.0f, zero);
+  Entity_TrySpendMana(caster, c->mana - 20.0f);
+  CastSkill(ids[5], caster, origin, aim, params);
+  UpdateSkillManager(0.30f, aim, 0.35f);
+  for (int k = 0; k < 20; ++k) UpdateSkillManager(0.20f, aim, 0.35f);
+  float manaAfter4s = c->mana;
+  float hpAfter4s = c->health;
+  for (int k = 0; k < 10; ++k) UpdateSkillManager(0.20f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(hpAfter4s > 79.0f && manaAfter4s > 40.0f &&
+                           fabsf(c->mana - manaAfter4s) < 0.01f &&
+                           fabsf(c->health - hpAfter4s) < 0.01f, "Duong Khi finite regen", reason, size))
+    return AUTOTEST_FAIL;
+
+  /* 6: Ngũ Hành Hộ Thể (Thủ Tấn + Thổ/Hộ Thể) -> finite Shield + Cleanse. */
+  Entity_ApplyRoot(caster, 1.0f);
+  CastSkill(ids[6], caster, origin, aim, params);
+  UpdateSkillManager(0.60f, aim, 0.35f);
+  if (!AutoTest_ExpectTrue(c->shield >= 33.9f && !Entity_IsRooted(caster), "Ho The shield/cleanse", reason, size))
+    return AUTOTEST_FAIL;
+
+  NguHanhQuyen_ResetState();
+  return AUTOTEST_PASS;
+}
+
+static AutoTestResult AutoTest_NguHanhCapture(int frame, char *reason, int size)
+{
+  static int slot, elapsed, hit, targetId;
+  if (frame == 0) {
+    slot = elapsed = 0;
+    targetId = -1;
+    NguHanhQuyen_ResetState();
+    AutoTest_ResetArenaToDefault();
+    Entity_Init();
+    s_player->agentId = Entity_SpawnAgent(s_player->position, 100, 1, TEAM_ALLY, ARCH_HERO);
+    if (!AutoTest_ExpectTrue(s_player->agentId >= 0, "spawn nhq capture player", reason, size))
+      return AUTOTEST_FAIL;
+    targetId = Entity_SpawnAgent(Vector3Add(s_player->position, (Vector3){2.05f, 0.0f, 0.0f}),
+                                 5000.0f, 1, TEAM_ENEMY, ARCH_HERO);
+    if (!AutoTest_ExpectTrue(targetId >= 0, "spawn nhq capture target", reason, size))
+      return AUTOTEST_FAIL;
+    for (int i = 0; i < AGENT_SKILL_SLOTS; ++i)
+      Entity_SetEquippedSkill(s_player->agentId, i, Skill_GetIndexByName(s_nguHanhNames[i]), 1);
+    camera.fovy = 34.0f;
+    return AUTOTEST_RUNNING;
+  }
+  const char *name = s_nguHanhNames[slot];
+  Vector3 p = s_player->position;
+  bool isStrike = (slot < AGENT_STRIKE_SLOTS);
+  Vector3 strikeTarget = Vector3Add(p, (Vector3){2.05f, 0.0f, 0.0f});
+  if (elapsed == 0) {
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    int id = Skill_GetIndexByName(name);
+    Vector3 aim = isStrike ? strikeTarget : Vector3Add(p, (Vector3){0.45f, 0.0f, 1.95f});
+    Entity_RestoreMana(s_player->agentId, 100);
+    Entity_SetPosition(targetId, isStrike ? strikeTarget : Vector3Add(p, (Vector3){25.0f, 0.0f, 25.0f}));
+    Entity_Heal(targetId, 5000.0f);
+    if (!def || id < 0 || !CastSkill(id, s_player->agentId, p, aim,
+            (SkillParams){.level = 1, .quantity = 1, .sizeScale = 1.0f})) {
+      snprintf(reason, (size_t)size, "Cannot capture %s", name);
+      return AUTOTEST_FAIL;
+    }
+    Sandbox_FacePlayerToward(s_player, aim);
+    hit = (int)ceilf(def->castSecs * 60.0f);
+  }
+  if (elapsed == hit + 3) {
+    char label[96];
+    snprintf(label, sizeof(label), "nhq_%s_impact", name);
+    Vector3 focus = isStrike ? Vector3Add(p, (Vector3){1.25f, 0.95f, 0.0f})
+                             : Vector3Add(p, (Vector3){0.15f, 1.00f, 0.15f});
+    float dist = (slot == 1 || slot == 4) ? 4.2f : (isStrike ? 3.35f : 2.95f);
+    AutoTest_SaveScreenshotWorld(label, camera, focus, dist);
+  }
+  if (++elapsed > hit + 95) {
+    VFX_EarthSpike_KillAll();
+    VFX_EarthCrack_KillAll();
+    elapsed = 0;
+    if (++slot == AGENT_SKILL_SLOTS) return AUTOTEST_PASS;
+  }
+  return AUTOTEST_RUNNING;
+}
+
 void AutoTestCases_Register(PlayerEntity *player)
 {
   s_player = player;
@@ -2914,8 +3116,11 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("ow_autonav_lake_avoidance", AutoTest_OwAutoNavLakeAvoidanceStep, 5);
   Tvkp_RegisterSelfTest();
   AutoTest_Register("hoi_truc_quyen_combat", AutoTest_HoiTrucCombat, 1);
+  AutoTest_Register("ngu_hanh_quyen_combat", AutoTest_NguHanhCombat, 1);
   const char *only = getenv("WUXING_AUTOTEST_CASE");
   if (only && strcmp(only, "hoi_truc_quyen_capture") == 0)
     AutoTest_Register(only, AutoTest_HoiTrucCapture, 600);
+  if (only && strcmp(only, "ngu_hanh_quyen_capture") == 0)
+    AutoTest_Register(only, AutoTest_NguHanhCapture, 1100);
 }
 

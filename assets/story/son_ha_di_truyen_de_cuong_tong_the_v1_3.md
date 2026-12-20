@@ -1,8 +1,8 @@
-# SƠN HÀ DỊ TRUYỆN — ĐỀ CƯƠNG TỔNG THỂ V1.1
+# SƠN HÀ DỊ TRUYỆN — ĐỀ CƯƠNG TỔNG THỂ V1.3
 
-Tài liệu nội bộ dành cho sáng tác tiểu thuyết và triển khai cốt truyện game. Có tiết lộ kết thúc. Kế hoạch: 5 chương, 65 hồi chính; chưa tính nhiệm vụ phụ. Sáu hồi đầu là bản đã viết; các hồi còn lại là định hướng đề xuất, có thể thay đổi chi tiết nhưng phải bảo toàn quan hệ nhân quả, giới hạn sức mạnh và các nút thắt.
+Tài liệu nội bộ dành cho sáng tác tiểu thuyết và triển khai cốt truyện game. Có tiết lộ kết thúc. Kế hoạch gồm 5 chương và 65 hồi chính, chưa tính nhiệm vụ phụ. Dấu ✓ chỉ những hồi đã có bản truyện. Từ Chương II Hồi 1 trở đi là định hướng sáng tác.
 
-**Thay đổi V1.1:** Tăng tốc tiến trình tu luyện từ Chương I H7. A Bá học Ngũ Hành Quyền (5 kỹ năng tấn công + 2 buff) trước trận Mộc Âm H12, hoàn thiện bộ kỹ năng khi rời Lam Kinh H14. Giữ nguyên sáu hồi đã viết, 65 hồi dự kiến, bí mật trung tâm và kết thúc. Tên, tác dụng chi tiết và thông số kỹ năng dưới đây là đề xuất thiết kế, chưa phải dữ liệu engine.
+**Cập nhật sau Chương I, Hồi 14** — Toàn bộ 14 hồi của Chương I (Mộc Linh Khởi Sinh) đã hoàn thành. A Bá đã giữ lời hứa với bà Hến và ông Bường, hoàn thành việc ở phường thợ, nhận bộ Lam Sơn Bố Y (trang phục đi đường bình thường, không thần hóa), học cách làm chả tôm từ bà Đoan, gửi thư về Bãi Dâu và nhận đầu mối người thợ đúc già ở Cổ Loa từ Cẩn. A Mây ở lại chép nốt bản nhạc cũ, hẹn gặp tại Cổ Loa. Giữ nguyên kế hoạch 65 hồi, các chương II–V và kết thúc của v1.2.
 
 ## 1. Quy chuẩn bất biến
 
@@ -25,7 +25,7 @@ Nhựa đen là phần kết tụ bất ổn khi linh tính bị giữ trong mô
 
 ### 2.2. Người Chép Chuyện và Lê Mộc
 
-Người Chép Chuyện muốn giữ những câu chuyện và kỹ nghệ khỏi biến mất. Ông đã mang gỗ lạ đến ông Phác, biết về linh thể tương tự Tiểu Linh và từng giúp giải quyết hậu quả ở Mắt Rồng, sau đó xin lỗi ông Phác. Không được viết lại ông thành kẻ chỉ biết làm ác. Dự kiến Lê Mộc, người thợ sửa đồ gỗ từng dạy ông Từ, là người cùng tham gia những chuyến vận chuyển cổ vật thời trước; bất đồng với việc tách ký ức khỏi người sống, đã rời nhóm. Hai người là hai nhân vật khác nhau. Chữ Mộc trên giấy ở Hồi 6 chưa chứng minh người viết là Lê Mộc. Xác nhận lai lịch qua nhân chứng và sổ nghề ở Chương II, gặp trực tiếp ở Chương IV, lời kể đầy đủ ở Chương V. Người áo vải cuối Hồi 6 chưa được xác định: dự kiến là người vận chuyển từng làm việc với Người Chép Chuyện, không phải mặc định chính ông.
+Người Chép Chuyện muốn giữ những câu chuyện và kỹ nghệ khỏi biến mất. Ông đã mang gỗ lạ đến ông Phác, biết về linh thể tương tự Tiểu Linh và từng giúp giải quyết hậu quả ở Mắt Rồng, sau đó xin lỗi ông Phác. Không được viết lại ông thành kẻ chỉ biết làm ác. Dự kiến Lê Mộc, người thợ sửa đồ gỗ từng dạy ông Từ, là người cùng tham gia những chuyến vận chuyển cổ vật thời trước; bất đồng với việc tách ký ức khỏi người sống, đã rời nhóm. Hai người là hai nhân vật khác nhau. Chữ Mộc trên giấy ở Hồi 6 chưa chứng minh người viết là Lê Mộc. Xác nhận lai lịch qua nhân chứng và sổ nghề ở Chương II, gặp trực tiếp ở Chương IV, lời kể đầy đủ ở Chương V. Hồi 9 xác nhận người để gói vải ở giếng là Cẩn, người đánh xe. Ông biết đường vận chuyển và một số cách đánh dấu kiện. Lời ông chưa đủ để xác nhận người từng thuê ông là Người Chép Chuyện, hay người thợ ông nhớ là Lê Mộc.
 
 ### 2.3. Tiểu Linh và Người Vô Diện
 
@@ -47,14 +47,14 @@ Chủ đề: sự sống, nguồn gốc của một cái tên, học cách sốn
 | 04 ✓ | Điệu múa của người vô diện | Bạn bè nhận ra A Bá nhờ thói quen và quan hệ thực; nhịp trò diễn giúp phối hợp; ông Phác được cứu, Người Vô Diện buông khuôn mặt vay mượn; ông Độ rời bến; bà Lựu tiếp tục sống. Mũi tên đồng ba cạnh có dấu lông chim được tìm thấy trong khối gỗ. Hình ghế còn dấu sáng; Tiểu Linh chạm được quả ổi. |
 | 05 ✓ | Đường qua núi Mắt Rồng | Cứu nguồn nước và các mầm cây khỏi mộc yêu; gặp Người Chép Chuyện, nghe về Lê Mộc; người khách xin lỗi ông Phác. Nhận giới thiệu đến bác Ninh; để lại hình ghế trong hộp ở nhà bà Chín; rời làng cùng A Mây, tới đầu cầu dẫn vào Lam Kinh. |
 | 06 ✓ | Dưới mái điện Lam Kinh | Bác Ninh, bà Đoan, bác Thuyên, Duy, bà Sương xuất hiện; làm thuê, xem cầu Bạch và giếng cổ, học Dưỡng Tức; Tiểu Linh nếm được một hạt cơm; Mộc Âm thu/dời âm thanh. Giấy dấu lông chim có chữ Mộc chưa rõ. Mộc Âm trượt xuống giếng, thoáng hiện bóng lưỡi kiếm không chuôi; người lạ bỏ gói vải có thẻ lông chim, Tiểu Linh nghe tiếng nước trong đó. |
-| 07 | Lưỡi kiếm dưới đáy giếng | Mở gói vải cùng bác Ninh, tìm một mảnh vật dẫn giữ âm nước và ghi chú nhịp; không phải thần kiếm. Đối chiếu câu chuyện người đánh cá và hai mảnh kiếm; truy tìm lối nước hư cấu ở ngoài khu giếng, tránh phá di tích. Mộc Âm phát ra một nhịp thiếu. Bà Sương dạy Dẫn Khí sơ cấp, từ Dưỡng Tức chuyển sang vận khí tới tay; A Bá thử Thủy Ba Chưởng trên mặt nước ở khu tập, mở khóa ở mức yếu. Học Dưỡng Khí (buff hồi chân khí) từ nhịp điều tức. |
-| 08 | Tiếng búa của người thợ trẻ | Duy và bác Thuyên phục dựng âm sắc cái mõ, thử gỗ và hình dạng; A Bá phụ xưởng, A Mây đối chiếu tiết tấu. Phát hiện tiếng bị dời chứ không mất hẳn. Bà Sương lấy sự sắc và gọn của đường đục làm hình dung cho Kim; dạy Kim Phong Quyền, luồng khí ngắn theo đường thẳng. A Bá học dùng đúng lực, không phóng khí trong xưởng đang có người làm việc. |
-| 09 | Mạch nước dưới rừng lim | Theo dòng nước đến xưởng cũ, cứu thợ và sinh vật mắc kẹt; thử cơ chế nghe hướng tiếng, đánh thường kết hợp né, không chém bừa vật dẫn. Gặp người vận chuyển từng mang đồ có dấu lông chim; chỉ biết đường hàng, không biết toàn bộ phương pháp. Học Thổ Chấn Cước tại bãi đất an toàn và Ngũ Hành Hộ Thể ở mức sơ cấp; dùng để ngắt đà mộc yêu, giữ vị trí bảo vệ người mắc kẹt. |
-| 10 | Người thợ không nghe thấy tiếng đàn | Nhiệm vụ đời thường về người nghệ nhân khiếm thính dùng rung động để nhận biết âm thanh; A Mây học cách ghi nhịp khác. A Bá đã dẫn được khí nhưng học kiểm soát nhịp, nghe rung động qua gỗ và lĩnh hội Mộc Đằng Chưởng. Dây leo linh khí ngắn chỉ giữ được mục tiêu nhẹ trong chốc lát. Học giới hạn của khả năng nghe Tiểu Linh. |
-| 11 | Ngày hội không có tiếng | Âm thanh dồn về một nút vật dẫn, khu phố im lặng; cứu người và giữ nhịp bằng tín hiệu thị giác. Nút thắt: Mộc Âm giữ tiếng vì đang cố hoàn thành một âm thanh dang dở, nhưng càng lấy càng không nghe ra nhịp của chính nó. Học Hỏa Diễm Quyền từ bài tập nén và giải phóng khí gần thân tại sân tập, không dùng lửa bừa bãi trong kiến trúc gỗ. Cuối hồi đã mở đủ bảy kỹ năng, chưa thuần thục. |
-| 12 | Mộc Âm | Boss linh thể âm vang bị quá tải, cơ chế nhịp, khoảng im và các vật cộng hưởng; Duy, Thuyên, A Mây phục dựng cái mõ, A Bá dùng Ngũ Hành Quyền và Thô Thiển Công Phu để bảo vệ nhóm, giữ khoảng cách, xử lý các linh thể phụ và tháo nút liên kết. Đây là lần thực chiến đầu tiên với bộ bảy kỹ năng; không bắt buộc dùng đủ năm hành theo thứ tự cứng. Trả âm thanh về các nguồn, Mộc Âm được chọn chỗ trú mới; không mặc định tiêu diệt nó. |
-| 13 | Lưỡi kiếm trở về với nước | Giải thích hình kiếm là dấu âm/hình của một vật hoặc chuyện được kể nhiều lần, không xác nhận kiếm Thuận Thiên thật. Đọc các dị bản, giúp người đánh cá trả vật mượn; bác Ninh truy được nơi trao đổi mũi tên là Cổ Loa. Bà Sương kiểm tra và xác nhận A Bá đã lĩnh hội Ngũ Hành Quyền sơ cấp, biết thu khí, điều tiết và dừng đúng lúc; không trao thần binh. |
-| 14 | Qua những mái nhà màu chàm | Hoàn thành việc ở phường thợ, nhận bộ Lam Sơn Bố Y như vật cảm ơn, không thần hóa. Gửi thư về Bãi Dâu; A Mây hẹn cùng đến Cổ Loa sau khi xong việc chép nhạc. Người vận chuyển để lại đầu mối người thợ đúc, chưa tiết lộ Người Chép Chuyện. Rời Lam Kinh. |
+| 07 ✓ | Lưỡi kiếm dưới đáy giếng | Mở gói vải, gặp vật đá giữ tiếng nước và thẻ có dấu lông chim. A Bá gửi thư về Bãi Dâu. Cụ bán giấy kể dị bản người đánh cá và hai phần kiếm. Dò lối nước ngoài vườn cùng bác Khuê. Bà Sương dạy Dẫn Khí, Thủy Ba Chưởng và Dưỡng Khí. |
+| 08 ✓ | Tiếng búa của người thợ trẻ | Duy thử gỗ, bác Thuyên giữ nguyên cái mõ cũ. Một âm phát ở chỗ khác cho thấy tiếng có thể bị dời. Duy để riêng số tiền còn lại từ lần gõ mõ cho khách xem. A Bá học Kim Phong Quyền và biết phải nhìn cả phía sau mục tiêu. |
+| 09 ✓ | Mạch nước dưới rừng lim | Qua xưởng cũ, khơi đường nước, cứu Lành và gỡ sinh linh nhỏ mắc dưới rễ. A Bá học Thổ Chấn Cước và Ngũ Hành Hộ Thể. Cẩn nhận đã đặt gói vải ở giếng, phân biệt các dấu lông chim, chưa xác định nguồn mũi tên. |
+| 10 ✓ | Người thợ không nghe thấy tiếng đàn | Ông Hòe chỉ cách ghi riêng những lần gỗ rung mà không có tiếng. Sim tập hát với đàn mượn. A Bá học Mộc Đằng Chưởng. Liên cùng nhóm giữ con vật bằng khớp gỗ trong cũi, để miếng gỗ tròn tại kho sau sân phơi. |
+| 11 ✓ | Ngày hội không có tiếng | Học Hỏa Diễm Quyền ở sân tập. Tiếng bị dời khỏi khu chợ. Dùng dấu tay sơ tán người đi hội, tìm Mận. Dưới giá ở góc tây sân hội có vòng gỗ ba chốt kê trên phiến đá nghiêng. Mộc Âm quá tải, phát bốn tiếng rồi chờ. Duy mang mõ mới tới, mõ nứt ở lại xưởng. |
+| 12 ✓ | Mộc Âm | Tháo lần lượt đường qua sàn diễn, đường nước và chốt cuốn hai sợi xanh. Cái vòng đẩy tiếng cuối sang nhịp sau. Nhờ Duy, bác Thuyên, A Mây, ông Hòe và cả nhóm, Mộc Âm nghe được tiếng mình. Nó chọn hộc đựng dùi cạnh cửa sổ. A Bá đã thực chiến với năm hành, hai kỹ năng hỗ trợ và Thô Thiển Công Phu. Ông Bường mang tay lưới mượn của chị tới tiệm bác Ninh. |
+| 13 ✓ | Lưỡi kiếm trở về với nước | Ông Bường được cứu bởi động tác kéo lưới của chính hai chị em thuở nhỏ còn lưu trên đồ diễn. A Bá học vai người vén chiếu của bà Lý, buông thanh kiếm hiện tên mình. Ông Bường trả lưới. Bà Sương kiểm tra và xác nhận A Bá đạt Ngũ Hành Quyền sơ cấp. Sổ giao hàng và bản in ba đầu tên dẫn tới bến Cổ Loa. Ông Bường tới nhờ A Bá giúp chị được làm thanh sắt một lần. |
+| 14 ✓ | Qua những mái nhà màu chàm | Diễn kín cho bà Hến làm thanh sắt ăn mía ở bến cây gạo; sửa đệm tập cùng bác Dần ở lò rèn; thăm Mộc Âm, Duy, Liên, Vinh; chặn xe chở vải chàm ở xóm nhuộm; nghe Sim hát dưới cây khế; nhận bộ Lam Sơn Bố Y bình thường làm quà cảm ơn. Học làm chả tôm từ bà Đoan, gửi thư về Bãi Dâu (mang theo con chim gỗ và mẩu chỉ trắng). A Mây ở lại chép nhạc hẹn gặp tại Cổ Loa; bác Ninh giữ ba mảnh sành, trả sổ gốc cho chủ kho; Cẩn đưa đầu mối thợ đúc đồng già không tiết lộ Người Chép Chuyện. Rời Lam Kinh hướng Cổ Loa. |
 
 **Mở khóa:** đánh thường, phòng thủ/né, nghề mộc và nhạc, Dưỡng Tức, Dẫn Khí sơ cấp, Ngũ Hành Quyền đủ 7 kỹ năng (5 tấn công + 2 buff). Chưa có ngự kiếm hoặc thần binh. Xem quy chuẩn bộ kỹ năng ở mục 9.1. Câu hỏi chương: điều gì làm một sinh linh trở thành chính nó?
 
@@ -147,20 +147,32 @@ Chủ đề: những người bình thường tạo nên di sản. Văn hóa: k�
 
 ## 8. Sổ theo dõi manh mối
 
-| Manh mối | Trạng thái sau H6 (đã viết) | Trả lời dự kiến |
+| Manh mối | Trạng thái sau Chương I, Hồi 13 | Hướng tiếp theo |
 |---|---|---|
-| Tiểu Linh nghe người hát, khóc, gọi ăn cơm | Chưa có nguồn gốc; chạm quả ổi, nếm một hạt cơm; cảm giác ấm khi chạm tay A Bá chưa xác nhận là chân khí | C2–4 tăng năng lực và quyền lựa chọn; C5 H8, H13 giải đáp |
+| Tiểu Linh | Chạm vật nhỏ trong chốc lát, nhận ra vị mặn, tự dừng khi mệt. Xin A Mây mẩu chỉ trắng cũ để buộc võng. Chưa rõ nguồn gốc. | C2–4 tăng năng lực và quyền lựa chọn, C5 H8 và H13 giải đáp |
 | Hình ghế do Người Vô Diện vẽ | Ở trong hộp tre tại nhà bà Chín, có nét than tự xuất hiện; không mang theo | Thư C2 H4, C3/C4 cập nhật ít; C5 H12 trả lời |
 | Sáu mặt nạ và thẻ sáu lỗ | Mặt nạ do ông Phác cất riêng, lỗ cuối không rỉ nước đen; không tái kích hoạt tùy tiện | Đối chiếu phương pháp ở C2; không dùng lại làm boss chính |
 | Ông Độ và bà Lựu | Ông Độ không còn xuất hiện ở bến cũ; mái chèo và bánh được trả; bà Lựu tiếp tục sống | C5 H13 khép vòng cảm xúc, không hồi sinh ông Độ |
-| Mũi tên đồng ba cạnh | Ông Phác tìm thấy trong khối gỗ, dấu giống lông chim; rung khi tiếng kim loại vang dưới giếng H6 | C1 H13 tìm đường; C2 H2–8 xác minh nguồn, dấu ghi hàng; C5 H7 giải cơ chế |
+| Mũi tên đồng ba cạnh | A Bá giữ riêng. Một hình in trong giấy giao hàng khớp chiều dài, dấu lông chim và vết lõm cắt qua nét thứ hai. Bến trao đổi ở Cổ Loa. Bác Ninh chép nơi tìm người giữ kho, A Bá tự vẽ dấu khuyết. Tên người mang hàng ra đổi bị mất. | C1 H14 lấy đầu mối người thợ đúc từ Cẩn. C2 H2–8 xác minh nguồn và dấu ghi hàng. C5 H7 giải cơ chế. |
 | Miếng gỗ hình thoi và chữ Mộc | Dấu gần giống nhưng không trùng tuyệt đối; chữ Mộc trên giấy ở H6 chưa xác định | C2 H8 xác minh Lê Mộc qua sổ/nhân chứng; C4 H6 gặp người; C5 H7 giải đáp |
 | Người Chép Chuyện | Đã gặp ở H5, giúp giải cứu và xin lỗi; không có tên thật được công bố | C2 H10 đối thoại, C4 H11 mâu thuẫn, C5 H7/H11 chịu trách nhiệm |
 | Lê Mộc | Người thợ sửa đồ gỗ, từng truyền vài đường võ cho ông Từ, đã đi theo đoàn thợ | C2 H8, C4 H6–7, C5 H7 |
-| Mộc Âm và cái mõ nứt | Mộc Âm trượt xuống vòng tối ở giếng, mang mảnh gỗ cong; chưa trở về mõ | C1 H7–12 |
-| Bóng lưỡi kiếm và gói vải cuối H6 | Bóng lưỡi kiếm không chuôi chỉ thoáng hiện; người lạ bỏ gói vải dấu lông chim, chưa mở, Tiểu Linh nghe tiếng nước | Mở gói đầu H7; C1 H13 giải bóng kiếm; người lạ xác minh H9 |
-| Bà Sương và Dưỡng Tức | Đang học; cảm giác ấm chưa xác định; chưa dùng chân khí | C1 H7 Dẫn Khí/Thủy, H8–11 học các hành còn lại và buff, H12 thực chiến, H13 kiểm tra |
-| Con chim gỗ, giỏ Đực, bát Tư, thư bà Chín | Quà của đời thường; thư H6 còn đặt dưới bát, định gửi sáng sau | Gửi thư H7 hoặc H8; nhắc vật qua hành trình, trở về C5 H12 |
+| Mộc Âm và hai cái mõ | Mảnh cong được nẹp tre, mẩu gỗ bẹt bật vào răng tạo đuôi tiếng thứ năm. Mộc Âm trú trong hộc cạnh chỗ Duy làm việc. Mõ cũ nứt được ghì tạm, người gửi chưa trở lại. Mõ mới bị Duy khoét miệng để giải cứu, vẫn còn tiếng thấp và dùng đựng dùi. | Trận sân hội đã khép. Duy còn việc sửa mõ với thầy và món tiền chưa trả. |
+| Vật đá và phao đỏ | Vật đá có vành đồng hai lỗ giữ tiếng nước. Sau vụ trả lưới, trong hộp có tiếng ông Bường trả lưới. Bác Ninh gói riêng phao đỏ từng lót cổ tay áo trò diễn, dây và vành đồng bà Hến cho mượn. | Chưa chứng minh bọc nào đặt dưới chiếu năm xưa chứa vật đá. Chưa biết người đặt bọc. Không tự quy mọi vật cho một người. |
+| Bà Sương và võ học | Sau bốn hôm hồi phục, A Bá qua bài thử bảy gáo, nhận biết hai ngón tay tê và dừng Hỏa Diễm Quyền đúng lúc. Bà cho phép nhận đã học với Sương ở phường thợ Lam Kinh. | H14 nhớ đem đệm tập sang bác Dần nhờ buộc lại. Chưa nâng cảnh giới. |
+| Thư và quà Bãi Dâu | Đầu H7 đã gửi một lá thư. A Bá lấy dải băng vừa tháo buộc đáy giỏ của Đực. Bát Tư còn nguyên. Đã hứa với Tư hỏi cách làm chả tôm. | H14 gửi thư mới. Nhớ con chim gỗ treo trong buồng trọ, mẩu chỉ Tiểu Linh định buộc võng. C5 H12 trở về. |
+| Kho gỗ và sân hội | Miếng tròn vẫn ở kho, que tre đã lặng. Một con ở cũi, hai con ở sân được giữ riêng. Vòng và ba chốt đã tách, phiến đá còn cạnh máng. | Liên và Vinh theo dõi. Hội chưa có lời xác nhận mở lại. Sim vẫn chờ hát. |
+| Ông Bường, bà Hến và bà Lý | Tay lưới đã được nhận lại. Ông Bường được ngồi trên tàu lá làm thanh sắt. Ông muốn bà Hến lần đầu được đổi vai. Bà Lý bận làm cỗ. | Mở H14 bằng lời nhờ riêng ngay tại sân tập. |
+| Kiếm dưới giếng | Nhận ra giọng bà Hến sau mặt nạ. Hình kiếm mang dấu khuyết của nửa đồng tiền trên đạo cụ. Khi vào tay A Bá, hiện tên A Bá. Giọng, hình và động tác có thể lưu trên nhiều vật. | Hình kiếm đã tan trong nước. Không có kiếm hay chuôi thật trong hành trang. Giữ truyền thuyết mở. |
+
+### Điểm nối từ Chương I (Hồi 14) sang Chương II, Hồi 1 — Ba vòng thành
+
+- A Bá đã rời Lam Kinh qua `cau_go_ngoai_lam_kinh` trên bộ **Lam Sơn Bố Y** (vải bố nhuộm chàm bình thường, có túi dẹt trong vạt áo trái đựng mũi tên đồng ba cạnh và bản chép dòng hàng năm món).
+- Tiểu Linh mang theo bát gỗ của Tư, con chim gỗ ông Phác tặng và mẩu chỉ trắng làm võng (tháo từ khung cửa nhà trọ bà Đoan).
+- Thư đã gửi về Bãi Dâu qua bác Ninh (báo tin bình an, dặn tưới mầm cây, giữ hộp hình ghế, chép cách làm chả tôm cho Tư). Ba mảnh sành men nâu nửa con chim ở lại Lam Kinh; bản gốc sổ giao hàng đã trả chủ kho.
+- **A Mây** tạm ở lại chép nốt tư liệu nhạc của bác Thuyên và ông Hòe, hẹn gặp tại bến hàng hoặc quán bún Cổ Loa.
+- **Cẩn** giao thẻ kiểm hàng mờ dấu và đầu mối một thợ đúc đồng già kém mắt nghe tiếng khuôn (chưa xác nhận liên quan mũi tên ba cạnh, chưa nhắc Người Chép Chuyện hay Lê Mộc).
+- Địa điểm hư cấu mới ở H14: `lo_ren_phuong_tho_lam_kinh`, `xom_nhuom_cham_lam_kinh`, `ben_hang_lam_kinh`.
 
 ## 9. Tiến trình võ học và gameplay
 
@@ -188,7 +200,7 @@ Bộ võ học huyền huyễn nhập môn do game sáng tác, không tuyên b�
 | 6 | Dưỡng Khí | Buff tài nguyên | Tăng tốc hồi chân khí có thời hạn, không hồi vô hạn | I.07 |
 | 7 | Ngũ Hành Hộ Thể | Buff phòng thủ | Giảm sát thương có thời hạn, không bất tử | I.09 |
 
-- H7 có lần phát khí thành công đầu tiên và kỹ năng tấn công đầu tiên; H8–11 lần lượt hoàn thiện đủ slot. H12 thử thách bộ kỹ năng trong trận Mộc Âm, H13 kiểm tra và củng cố, H14 rời thành với một bộ hoàn chỉnh. Các mốc cụ thể là kế hoạch chưa viết.
+- H7 phát khí lần đầu. H11 học đủ bộ. H12 thực chiến. H13 đã qua kiểm tra. H14 dự kiến rời Lam Kinh với Ngũ Hành Quyền sơ cấp.
 - Mọi nhân vật nam/nữ, mọi hướng tu luyện đều học được bộ nền này. Không yêu cầu đi hết năm thành mới mở đủ hành. Mộc/ Lam Kinh là chủ đề chương, không phải khóa nghề hay hệ nguyên tố.
 - Giới hạn: chỉ điều khiển chân khí và biểu hiện ngũ hành quy mô cá nhân, tiêu hao tài nguyên, có hồi chiêu; không điều khiển cả rừng, sông, núi hoặc đốt thành. Không đổi địa hình thật bằng kỹ năng nhập môn. Buff không tạo vòng hồi tài nguyên vô hạn. Khống chế boss dùng ngưỡng gián đoạn/kháng thay vì khóa cứng.
 - Hệ quả gameplay: đánh thường xen kỹ năng; mỗi hành có silhouette, vai trò và thời điểm dùng khác nhau. Không bắt buộc chuỗi tương sinh cứng hoặc dùng đủ năm hành để giết boss. Trận Mộc Âm vẫn cần nghệ nhân và giải đố âm thanh, không chuyển thành trận thuần sát thương.
@@ -214,5 +226,13 @@ Bộ võ học huyền huyễn nhập môn do game sáng tác, không tuyên b�
 - `ch01_ep04_dieu_mua_cua_nguoi_vo_dien.txt`
 - `ch01_ep05_duong_qua_nui_mat_rong.txt`
 - `ch01_ep06_duoi_mai_dien_lam_kinh.txt`
+- `ch01_ep07_luoi_kiem_duoi_day_gieng.txt`
+- `ch01_ep08_tieng_bua_cua_nguoi_tho_tre.txt`
+- `ch01_ep09_mach_nuoc_duoi_rung_lim.txt`
+- `ch01_ep10_nguoi_tho_khong_nghe_thay_tieng_dan.txt`
+- `ch01_ep11_ngay_hoi_khong_co_tieng.txt`
+- `ch01_ep12_moc_am.txt`
+- `ch01_ep13_luoi_kiem_tro_ve_voi_nuoc.txt`
+- `ch01_ep14_qua_nhung_mai_nha_mau_cham.txt`
 
-Các hồi 1–6 được tóm lược từ bản hiện có; mọi giải thích và chi tiết từ H7 trở đi là đề xuất sáng tác mới. Bản đề cương không sửa các file tiểu thuyết hiện hành và không thay cho tư liệu khảo cứu văn hóa.
+Bản v1.3 kế thừa phần theo dõi Hồi 1–12 của v1.2 và bổ sung bản truyện Hồi 13–14 (hoàn thành Chương I). Các tệp tiểu thuyết được giữ riêng. Đề cương phục vụ sáng tác, không thay cho tư liệu khảo cứu văn hóa.

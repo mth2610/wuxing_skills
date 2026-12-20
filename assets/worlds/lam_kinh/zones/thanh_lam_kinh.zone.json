@@ -20,7 +20,17 @@
     { "id": "LAM_KINH_OLD_GARDEN", "x": 2944.0, "z": 177.0 },
     { "id": "LAM_KINH_TIMBER_YARD", "x": 3042.0, "z": 264.0 },
     { "id": "LAM_KINH_THAI_MIEU", "x": 2970.0, "z": 56.0 },
-    { "id": "LAM_KINH_VINH_LANG", "x": 2862.0, "z": 165.0 }
+    { "id": "LAM_KINH_VINH_LANG", "x": 2862.0, "z": 165.0 },
+    { "id": "LAM_KINH_INN", "x": 2892.0, "z": 271.5 },
+    { "id": "LAM_KINH_ANTIQUE_SHOP", "x": 2914.0, "z": 271.5 },
+    { "id": "LAM_KINH_MUSIC_SHOP", "x": 2914.0, "z": 278.5 },
+    { "id": "LAM_KINH_SMITHY", "x": 3057.0, "z": 261.0 },
+    { "id": "LAM_KINH_FESTIVAL_YARD", "x": 2996.0, "z": 270.0 },
+    { "id": "LAM_KINH_INDIGO_LANE", "x": 2940.0, "z": 309.0 },
+    { "id": "LAM_KINH_HOE_HOUSE", "x": 2929.0, "z": 310.0 },
+    { "id": "LAM_KINH_KAPOK_FERRY", "x": 3070.0, "z": 244.0 },
+    { "id": "LAM_KINH_HEN_HOUSE", "x": 3090.0, "z": 260.0 },
+    { "id": "LAM_KINH_CARGO_WHARF", "x": 2870.0, "z": 287.5 }
   ],
   "height_stamps": [],
   "props": [],

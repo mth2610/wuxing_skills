@@ -439,6 +439,15 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "well_court") == 0) return MAP_PROP_WELL_COURT;
     if (strcmp(s, "lantern_row") == 0) return MAP_PROP_LANTERN_ROW;
     if (strcmp(s, "bamboo_gate") == 0) return MAP_PROP_BAMBOO_GATE;
+    if (strcmp(s, "indigo_dye_rack") == 0) return MAP_PROP_INDIGO_DYE_RACK;
+    if (strcmp(s, "dye_vat_cluster") == 0) return MAP_PROP_DYE_VAT_CLUSTER;
+    if (strcmp(s, "smithy_forge") == 0) return MAP_PROP_SMITHY_FORGE;
+    if (strcmp(s, "instrument_rack") == 0) return MAP_PROP_INSTRUMENT_RACK;
+    if (strcmp(s, "timber_stack") == 0) return MAP_PROP_TIMBER_STACK;
+    if (strcmp(s, "fishing_net_rack") == 0) return MAP_PROP_FISHING_NET_RACK;
+    if (strcmp(s, "training_rack") == 0) return MAP_PROP_TRAINING_RACK;
+    if (strcmp(s, "ward_archway") == 0) return MAP_PROP_WARD_ARCHWAY;
+    if (strcmp(s, "cargo_hall") == 0) return MAP_PROP_CARGO_HALL;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -799,6 +808,19 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
             case MAP_PROP_NGO_MON: hw = 7.4f; hd = 5.5f; front = 2.6f; break;
             case MAP_PROP_CHINH_DIEN: hw = 19; hd = 23; front = 5; break;
             case MAP_PROP_THAI_MIEU: hw = 6.86f; hd = 5.36f; front = 5.58f; break;
+            case MAP_PROP_INDIGO_DYE_RACK: hw = 1.9f; hd = 0.7f; break;
+            case MAP_PROP_DYE_VAT_CLUSTER: hw = 1.4f; hd = 1.2f; break;
+            case MAP_PROP_SMITHY_FORGE: hw = 2.6f; hd = 1.9f; break;
+            case MAP_PROP_INSTRUMENT_RACK: hw = 1.8f; hd = 0.8f; break;
+            case MAP_PROP_TIMBER_STACK: hw = 2.4f; hd = 1.3f; break;
+            case MAP_PROP_FISHING_NET_RACK: hw = 1.7f; hd = 0.9f; break;
+            case MAP_PROP_TRAINING_RACK: hw = 2.9f; hd = 2.2f; break;
+            case MAP_PROP_WARD_ARCHWAY: hw = fmaxf(p->w * 0.5f, 2.4f) + 1.0f; hd = 1.2f; break;
+            case MAP_PROP_CARGO_HALL:
+                hw = (p->w > 4.0f ? p->w : 11.4f) * 0.5f + 0.8f;
+                hd = (p->d > 3.5f ? p->d : 6.6f) * 0.5f + 0.9f;
+                front = 2.0f;
+                break;
             default: continue;
         }
         hw = fmaxf(hw,1.5f)+0.8f;
@@ -908,6 +930,33 @@ void MapZoneData_DrawProps(const MapZoneData *data,
                 break;
             case MAP_PROP_ANCIENT_WELL:
                 ImperialKit_DrawAncientWell(origin, p->yaw);
+                break;
+            case MAP_PROP_INDIGO_DYE_RACK:
+                VillageKit_DrawIndigoDyeRack(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_DYE_VAT_CLUSTER:
+                VillageKit_DrawDyeVatCluster(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_SMITHY_FORGE:
+                VillageKit_DrawSmithyForge(origin, p->yaw, p->flag);
+                break;
+            case MAP_PROP_INSTRUMENT_RACK:
+                VillageKit_DrawInstrumentRack(origin, p->yaw);
+                break;
+            case MAP_PROP_TIMBER_STACK:
+                VillageKit_DrawTimberStack(origin, p->yaw, p->bays > 0 ? p->bays : 3, p->seed);
+                break;
+            case MAP_PROP_FISHING_NET_RACK:
+                VillageKit_DrawFishingNetRack(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_TRAINING_RACK:
+                VillageKit_DrawTrainingRack(origin, p->yaw);
+                break;
+            case MAP_PROP_WARD_ARCHWAY:
+                ImperialKit_DrawWardArchway(origin, p->yaw, p->w > 2.4f ? p->w : 4.8f);
+                break;
+            case MAP_PROP_CARGO_HALL:
+                ImperialKit_DrawCargoHall(origin, p->yaw, p->w, p->d);
                 break;
         }
     }

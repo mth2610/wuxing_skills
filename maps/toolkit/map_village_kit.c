@@ -835,9 +835,14 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
     if (!(w > 0 && d > 0 && rise > 0)) return;
     const bool thatch = style == VK_ROOF_THATCH;
     const bool dinh = style == VK_ROOF_DINH_CURVED;
+    const bool indigo = style == VK_ROOF_INDIGO_TILE;
     const VkTexId tex = thatch ? VK_TEX_THATCH : VK_TEX_TILE;
-    const Color surface = s_tex[tex].id ? (thatch ? (Color){226,218,196,255} : (Color){228,222,214,255}) : (thatch ? kVkThatch : kVkClayTile);
-    const Color ridgeCol = thatch ? (Color){138,114,72,255} : (Color){82,72,64,255};
+    const Color surface = indigo ? (Color){98, 114, 146, 255}
+                        : s_tex[tex].id ? (thatch ? (Color){226,218,196,255} : (Color){228,222,214,255})
+                        : (thatch ? kVkThatch : kVkClayTile);
+    const Color ridgeCol = indigo ? (Color){54, 62, 82, 255}
+                         : thatch ? (Color){138,114,72,255} : (Color){82,72,64,255};
+    const Color fascia = indigo ? (Color){78, 86, 108, 255} : (Color){176,132,88,255};
     const float hip = w * (dinh ? 0.34f : 0.38f), hx = w * 0.5f, hz = d * 0.5f;
     const float thickness = dinh ? 0.18f : thatch ? 0.22f : 0.12f;
     const float lift = dinh ? fminf(0.45f, rise * 0.35f) : thatch ? 0.025f : 0.075f;
@@ -852,7 +857,7 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
         VkRoofPatch patch = {VkLocalToWorld(origin,cosY,sinY,local[side]), VkLocalToWorld(origin,cosY,sinY,local[next]), ridges[side], ridges[next], rise, lift, curve, 0.0f, rows};
         if (!thatch) {
             VillageKit_DrawTileSlope(patch.a, patch.b, patch.topA, patch.topB,
-                                     lift, curve, thickness, surface, (Color){176,132,88,255});
+                                     lift, curve, thickness, surface, fascia);
             Vector3 prev = VkRoofPoint(patch, 0, 0, 0);
             for (int i = 1; i <= 6; ++i) {
                 const Vector3 point = VkRoofPoint(patch, 0, i / 6.0f, 0);
@@ -1036,7 +1041,7 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
     }
 
     // 6. Main roof
-    const float rise = (spec->roofStyle == VK_ROOF_CLAY_TILE) ? 1.55f : 1.85f;
+    const float rise = (spec->roofStyle == VK_ROOF_CLAY_TILE || spec->roofStyle == VK_ROOF_INDIGO_TILE) ? 1.55f : 1.85f;
     VkRoof(spec->origin, cosY, sinY, 0.0f, 0.24f + h, roofZ, w + 1.50f, roofDepth, rise, spec->roofStyle);
 
     // 7. Optional side kitchen annex (+X)
@@ -2138,6 +2143,246 @@ void VillageKit_DrawWellCourt(Vector3 origin, float yawDeg, float courtWidth, fl
     const float cosY = cosf(rad), sinY = sinf(rad);
     VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){-w * 0.5f + 0.75f, 0.0f, d * 0.5f - 0.75f}));
     VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){ w * 0.5f - 0.75f, 0.0f, d * 0.5f - 0.75f}));
+}
+
+// -----------------------------------------------------------------------------
+// Reusable Craft Ward, Artisan & Riverfront Props
+// -----------------------------------------------------------------------------
+
+void VillageKit_DrawIndigoDyeRack(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float span = 3.20f;
+    const float height = 2.85f;
+    static const Color kIndigoPalette[3] = {
+        { 38,  58,  98, 255},
+        { 52,  78, 126, 255},
+        { 28,  44,  76, 255},
+    };
+    // Twin bamboo culm A-frame uprights on stone pads
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = side * (span * 0.5f);
+        VkBoxTex(origin, cosY, sinY, px, -0.04f, 0.0f, 0.34f, 0.14f, 0.92f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+        Vector3 foot = VkLocalToWorld(origin, cosY, sinY, (Vector3){px, 0.08f, 0.0f});
+        VkBambooCulm(foot, height, 0.056f, kVkBambooWeathered, (float)(seed + (unsigned)side * 19u));
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.08f, -0.38f}, (Vector3){px, 1.35f, -0.04f}, 0.036f, 0.030f, kVkBambooFresh);
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.08f,  0.38f}, (Vector3){px, 1.35f,  0.04f}, 0.036f, 0.030f, kVkBambooFresh);
+        VkBambooNodeBand(VkLocalToWorld(origin, cosY, sinY, (Vector3){px, height - 0.18f, 0.0f}),
+                         (Vector3){0.0f, 1.0f, 0.0f}, 0.068f, kVkRopeDark);
+    }
+    // Lashed horizontal drying poles
+    VkPostLocal(origin, cosY, sinY, (Vector3){-span * 0.56f, height - 0.18f, 0.0f},
+                (Vector3){span * 0.56f, height - 0.18f, 0.0f}, 0.042f, 0.040f, kVkBambooWeathered);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-span * 0.54f, height - 0.72f, 0.0f},
+                (Vector3){span * 0.54f, height - 0.72f, 0.0f}, 0.036f, 0.034f, kVkBambooFresh);
+    // Draped indigo cloth panels hanging from the upper & lower poles
+    const int bolts = 3;
+    for (int i = 0; i < bolts; ++i) {
+        const float cx = ((float)i - 1.0f) * 0.94f + (VkHash01(seed + (unsigned)i * 41u) - 0.5f) * 0.08f;
+        const float cw = 0.76f + 0.10f * VkHash01(seed + (unsigned)i * 53u);
+        const float poleY = (i == 1) ? (height - 0.72f) : (height - 0.18f);
+        const float drop = (i == 1) ? 1.56f : (1.88f + 0.18f * VkHash01(seed + (unsigned)i * 67u));
+        const float swayZ = (VkHash01(seed + (unsigned)i * 83u) - 0.5f) * 0.12f;
+        const Color col = kIndigoPalette[(seed + (unsigned)i) % 3u];
+        // Front & back faces of slightly bowed hanging cloth bolt
+        VkBoxTex(origin, cosY, sinY, cx, poleY - drop * 0.5f,  0.04f, cw, drop * 0.5f, 0.024f, VK_TEX_MAT, col);
+        VkBoxTex(origin, cosY, sinY, cx, poleY - drop, swayZ + 0.04f, cw, drop * 0.5f, 0.024f, VK_TEX_MAT, ColorBrightness(col, -0.06f));
+        VkBoxTex(origin, cosY, sinY, cx, poleY - drop * 0.88f, -0.04f, cw, drop * 0.88f, 0.022f, VK_TEX_MAT, ColorBrightness(col, -0.14f));
+        VkBoxTex(origin, cosY, sinY, cx, poleY - 0.02f, 0.0f, cw, 0.065f, 0.11f, VK_TEX_MAT, ColorBrightness(col, 0.08f));
+    }
+}
+
+void VillageKit_DrawDyeVatCluster(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    static const Vector2 kVatProfile[] = {
+        {0.34f, 0.00f}, {0.42f, 0.18f}, {0.47f, 0.44f}, {0.44f, 0.68f}, {0.49f, 0.74f}, {0.40f, 0.74f}
+    };
+    const Vector3 offsets[3] = {
+        {-0.62f, 0.0f, -0.22f}, {0.42f, 0.0f, -0.28f}, {-0.08f, 0.0f, 0.62f}
+    };
+    for (int i = 0; i < 3; ++i) {
+        const Vector3 vp = VkLocalToWorld(origin, cosY, sinY, offsets[i]);
+        const float phase = VkHash01(seed + (unsigned)i * 29u) * 6.283f;
+        const Color vatCol = (i % 2 == 0) ? (Color){78, 72, 68, 255} : (Color){96, 82, 72, 255};
+        VkLathe(vp, kVatProfile, 6, 12, VK_TEX_STONE, vatCol, phase);
+        // Deep indigo dye surface inside vat rim
+        const Color liquid = (i == 2) ? (Color){26, 46, 88, 255} : (Color){18, 32, 64, 255};
+        VillageBake_EmitCylinder((Vector3){vp.x, vp.y + 0.64f, vp.z}, 0.40f, 0.39f, 0.03f, 12, VkTint(liquid));
+    }
+    // Wooden stirring paddle leaning against the front vat
+    VkPostLocal(origin, cosY, sinY, (Vector3){0.36f, 0.0f, 0.96f}, (Vector3){0.02f, 1.18f, 0.56f}, 0.022f, 0.022f, kVkWoodLight);
+    VkBoxTex(origin, cosY, sinY, 0.34f, 0.02f, 0.94f, 0.14f, 0.30f, 0.035f, VK_TEX_PLANK, (Color){44, 62, 102, 255});
+    // Low stone drain slab beneath the cluster + cloth basket
+    VkBoxTex(origin, cosY, sinY, -0.06f, -0.02f, 0.04f, 2.35f, 0.06f, 1.98f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VillageKit_DrawBasketsCluster(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.86f, 0.0f, 0.48f}), seed + 77u);
+}
+
+void VillageKit_DrawSmithyForge(Vector3 origin, float yawDeg, bool withRoof)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Stone & brick hearth base
+    VkBoxTex(origin, cosY, sinY, -0.65f, -0.06f, -0.25f, 1.75f, 0.86f, 1.25f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxTex(origin, cosY, sinY, -0.65f,  0.80f, -0.58f, 1.75f, 0.72f, 0.58f, VK_TEX_BRICK_BOND, (Color){132, 92, 74, 255});
+    // Glowing charcoal ember bed (warmer at night)
+    const Color ember = ColorLerp((Color){196, 86, 36, 255}, (Color){255, 146, 54, 255},
+                                  Clamp(0.35f + s_ctx.nightFactor * 0.65f, 0.0f, 1.0f));
+    VkBoxColor(origin, cosY, sinY, -0.65f, 0.80f, -0.04f, 0.92f, 0.14f, 0.62f, ember);
+    // Wooden bellows box on -X flank
+    VkBoxTex(origin, cosY, sinY, -1.78f, 0.0f, -0.22f, 0.56f, 0.96f, 0.74f, VK_TEX_PLANK, kVkWood);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.56f, 0.72f, -0.18f}, (Vector3){-1.12f, 0.82f, -0.12f}, 0.04f, 0.03f, (Color){68, 66, 68, 255});
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.82f, 0.78f,  0.22f}, (Vector3){-1.82f, 0.78f,  0.66f}, 0.025f, 0.025f, kVkWoodLight);
+    // Iron anvil resting on timber chopping stump
+    Vector3 stump = VkLocalToWorld(origin, cosY, sinY, (Vector3){0.72f, 0.0f, 0.18f});
+    VillageBake_EmitCylinder(stump, 0.28f, 0.34f, 0.56f, 12, VkTint(kVkWoodDark));
+    VkBoxColor(origin, cosY, sinY, 0.72f, 0.56f, 0.18f, 0.42f, 0.26f, 0.20f, (Color){54, 56, 62, 255});
+    VkBoxColor(origin, cosY, sinY, 0.72f, 0.82f, 0.18f, 0.58f, 0.12f, 0.24f, (Color){72, 74, 82, 255});
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.00f, 0.86f, 0.18f}, (Vector3){1.24f, 0.86f, 0.18f}, 0.065f, 0.018f, (Color){78, 82, 90, 255});
+    // Quench water trough (thùng nước tôi sắt)
+    VkBoxTex(origin, cosY, sinY, 0.78f, 0.0f, -0.68f, 0.92f, 0.58f, 0.56f, VK_TEX_PLANK, kVkWoodDark);
+    VkBoxColor(origin, cosY, sinY, 0.78f, 0.52f, -0.68f, 0.78f, 0.05f, 0.42f, (Color){36, 48, 56, 255});
+    // Leaning iron bars & tongs beside the hearth
+    for (int i = 0; i < 3; ++i) {
+        const float ix = -0.04f + (float)i * 0.10f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){ix, 0.0f, -0.78f}, (Vector3){ix + 0.04f, 1.05f, -0.52f}, 0.020f, 0.018f, (Color){48, 48, 54, 255});
+    }
+    if (withRoof) {
+        const float colH = 2.75f;
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int iz = -1; iz <= 1; iz += 2) {
+                const float cx = ix * 1.98f;
+                const float cz = iz * 1.28f;
+                VkBoxTex(origin, cosY, sinY, cx, -0.05f, cz, 0.28f, 0.18f, 0.28f, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+                VkPostLocal(origin, cosY, sinY, (Vector3){cx, 0.12f, cz}, (Vector3){cx, colH, cz}, 0.095f, 0.085f, kVkWoodDark);
+            }
+        }
+        VkRoof(origin, cosY, sinY, -0.1f, colH, -0.05f, 4.95f, 3.65f, 1.08f, VK_ROOF_CLAY_TILE);
+    }
+}
+
+void VillageKit_DrawInstrumentRack(Vector3 origin, float yawDeg)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Timber upright frame for hanging bronze gong (chiêng) & wooden slit drum (mõ)
+    for (int side = -1; side <= 1; side += 2) {
+        const float sx = side * 0.92f;
+        VkBoxTex(origin, cosY, sinY, sx, 0.0f, 0.0f, 0.22f, 0.10f, 0.62f, VK_TEX_PLANK, kVkWoodDark);
+        VkPostLocal(origin, cosY, sinY, (Vector3){sx, 0.08f, 0.0f}, (Vector3){sx, 1.88f, 0.0f}, 0.058f, 0.052f, kVkWood);
+    }
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.12f, 1.84f, 0.0f}, (Vector3){1.12f, 1.84f, 0.0f}, 0.054f, 0.054f, kVkWoodDark);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.92f, 0.42f, 0.0f}, (Vector3){0.92f, 0.42f, 0.0f}, 0.042f, 0.042f, kVkWood);
+    // Suspended bronze gong with boss (chiêng)
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.38f, 1.82f, 0.0f}, (Vector3){-0.38f, 1.38f, 0.0f}, 0.012f, 0.012f, kVkRopeDark);
+    const Vector3 gongPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.38f, 1.08f, 0.0f});
+    VillageBake_EmitCylinderEx((Vector3){gongPos.x - sinY * 0.04f, gongPos.y, gongPos.z - cosY * 0.04f},
+                               (Vector3){gongPos.x + sinY * 0.04f, gongPos.y, gongPos.z + cosY * 0.04f},
+                               0.34f, 0.34f, 14, VkTint((Color){194, 152, 62, 255}));
+    VillageBake_EmitSphereEx((Vector3){gongPos.x + sinY * 0.05f, gongPos.y, gongPos.z + cosY * 0.05f},
+                             0.09f, 6, 8, VkTint((Color){222, 182, 84, 255}));
+    // Wooden slit drum (mõ gỗ) & resting lute beside the frame
+    VkBoxTex(origin, cosY, sinY, 0.42f, 0.44f, 0.0f, 0.44f, 0.24f, 0.26f, VK_TEX_PLANK, kVkWoodLight);
+    VkBoxColor(origin, cosY, sinY, 0.42f, 0.56f, 0.135f, 0.30f, 0.035f, 0.025f, kVkWoodDark);
+    // Frame drum (trống) resting on a low side stand
+    const Vector3 drumPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){1.42f, 0.22f, 0.10f});
+    VkBoxTex(origin, cosY, sinY, 1.42f, 0.0f, 0.10f, 0.42f, 0.22f, 0.42f, VK_TEX_PLANK, kVkWoodDark);
+    VillageBake_EmitCylinder(drumPos, 0.30f, 0.30f, 0.46f, 14, VkTint((Color){134, 48, 38, 255}));
+    VillageBake_EmitCylinder((Vector3){drumPos.x, drumPos.y + 0.455f, drumPos.z}, 0.29f, 0.29f, 0.02f, 14, VkTint((Color){220, 198, 156, 255}));
+}
+
+void VillageKit_DrawTimberStack(Vector3 origin, float yawDeg, int layers, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const int nLayers = (layers >= 1 && layers <= 5) ? layers : 3;
+    // Transverse sleepers (đòn kê) keeping timber off wet earth
+    for (int side = -1; side <= 1; side += 2) {
+        VkBoxTex(origin, cosY, sinY, side * 1.45f, -0.02f, 0.0f, 0.24f, 0.20f, 2.25f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    }
+    for (int row = 0; row < nLayers; ++row) {
+        const int count = 5 - (row > 2 ? 2 : row);
+        for (int i = 0; i < count; ++i) {
+            const float lz = ((float)i - (float)(count - 1) * 0.5f) * 0.38f;
+            const float ly = 0.34f + (float)row * 0.31f;
+            const float r = 0.165f - 0.01f * (float)(row % 2);
+            const float halfLen = 2.15f + (VkHash01(seed + (unsigned)(row * 17 + i * 7)) - 0.5f) * 0.36f;
+            const Color bark = ((i + row) % 2 == 0) ? kVkWood : kVkWoodDark;
+            VkPostLocal(origin, cosY, sinY, (Vector3){-halfLen, ly, lz}, (Vector3){halfLen, ly, lz}, r, r * 0.94f, bark);
+            VkPostLocal(origin, cosY, sinY, (Vector3){halfLen, ly, lz}, (Vector3){halfLen + 0.02f, ly, lz}, r * 0.88f, r * 0.86f, kVkWoodLight);
+            VkPostLocal(origin, cosY, sinY, (Vector3){-halfLen - 0.02f, ly, lz}, (Vector3){-halfLen, ly, lz}, r * 0.92f, r * 0.90f, kVkWoodLight);
+        }
+    }
+}
+
+void VillageKit_DrawFishingNetRack(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float span = 2.85f;
+    // Bamboo A-frame poles for drying river nets
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = side * (span * 0.5f);
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.0f, -0.52f}, (Vector3){px, 1.98f, 0.02f}, 0.044f, 0.036f, kVkBambooWeathered);
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.0f,  0.52f}, (Vector3){px, 1.98f, -0.02f}, 0.044f, 0.036f, kVkBambooFresh);
+    }
+    VkPostLocal(origin, cosY, sinY, (Vector3){-span * 0.56f, 1.88f, 0.0f}, (Vector3){span * 0.56f, 1.88f, 0.0f}, 0.036f, 0.036f, kVkBambooWeathered);
+    // Draped brown net bands with woven slats & signature red wooden float (phao đỏ)
+    const Color netDark = (Color){62, 54, 42, 255};
+    const Color netCord = (Color){92, 78, 60, 255};
+    for (int i = 0; i < 6; ++i) {
+        const float nx = -1.05f + (float)i * 0.42f;
+        const float drop = 1.48f + 0.14f * VkHash01(seed + (unsigned)i * 31u);
+        VkPostLocal(origin, cosY, sinY, (Vector3){nx, 1.88f, 0.0f}, (Vector3){nx + 0.04f, 1.88f - drop, 0.18f}, 0.018f, 0.018f, netDark);
+        VkPostLocal(origin, cosY, sinY, (Vector3){nx, 1.88f, 0.0f}, (Vector3){nx - 0.04f, 1.88f - drop * 0.92f, -0.16f}, 0.016f, 0.016f, netDark);
+    }
+    for (int r = 0; r < 5; ++r) {
+        const float ry = 0.56f + (float)r * 0.28f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){-1.12f, ry, 0.16f - (float)r * 0.035f}, (Vector3){1.12f, ry, 0.16f - (float)r * 0.035f}, 0.014f, 0.014f, netCord);
+    }
+    // Red wooden float hanging near the lower hem
+    const Vector3 floatPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){0.36f, 0.58f, 0.22f});
+    VillageBake_EmitCylinder(floatPos, 0.085f, 0.075f, 0.22f, 10, VkTint((Color){186, 54, 42, 255}));
+    // Fish basket & leaning oar
+    VillageKit_DrawBasketsCluster(VkLocalToWorld(origin, cosY, sinY, (Vector3){-1.15f, 0.0f, 0.52f}), seed + 23u);
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.24f, 0.0f, 0.62f}, (Vector3){1.42f, 2.05f, -0.18f}, 0.026f, 0.022f, kVkWoodLight);
+    VkBoxTex(origin, cosY, sinY, 1.24f, 0.06f, 0.60f, 0.18f, 0.42f, 0.032f, VK_TEX_PLANK, kVkWood);
+}
+
+void VillageKit_DrawTrainingRack(Vector3 origin, float yawDeg)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Overhead beam holding twin hanging sandbags (knee-height & shoulder-height)
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = side * 1.45f;
+        VkBoxTex(origin, cosY, sinY, px, -0.05f, 0.0f, 0.34f, 0.16f, 0.34f, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.10f, 0.0f}, (Vector3){px, 2.68f, 0.0f}, 0.092f, 0.082f, kVkWoodDark);
+    }
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.68f, 2.64f, 0.0f}, (Vector3){1.68f, 2.64f, 0.0f}, 0.082f, 0.082f, kVkWoodDark);
+    // Low sandbag (-0.56) & high sandbag (+0.52)
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.56f, 2.62f, 0.0f}, (Vector3){-0.56f, 1.32f, 0.0f}, 0.014f, 0.014f, kVkRopeDark);
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.56f, 0.42f, 0.0f}), 0.21f, 0.22f, 0.90f, 10, VkTint((Color){166, 138, 102, 255}));
+    VkPostLocal(origin, cosY, sinY, (Vector3){0.52f, 2.62f, 0.0f}, (Vector3){0.52f, 1.88f, 0.0f}, 0.014f, 0.014f, kVkRopeDark);
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.52f, 0.96f, 0.0f}), 0.22f, 0.23f, 0.92f, 10, VkTint((Color){152, 124, 92, 255}));
+    // Three low woven target screens (tấm phên) in front/side
+    for (int i = 0; i < 3; ++i) {
+        const float sx = -1.10f + (float)i * 1.10f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){sx, 0.0f, -1.85f}, (Vector3){sx, 1.24f, -1.85f}, 0.032f, 0.028f, kVkBamboo);
+        VkBoxTex(origin, cosY, sinY, sx, 0.22f, -1.82f, 0.58f, 0.94f, 0.055f, VK_TEX_MAT, (Color){184, 158, 110, 255});
+    }
+    // Brick/stone strike plinth with padded cap (bệ đất nung & đệm chịu nhiệt)
+    VkBoxTex(origin, cosY, sinY, 2.38f, -0.04f, -0.25f, 0.86f, 0.98f, 0.86f, VK_TEX_BRICK_BOND, (Color){142, 92, 72, 255});
+    VkBoxTex(origin, cosY, sinY, 2.38f,  0.94f, -0.25f, 0.78f, 0.16f, 0.78f, VK_TEX_MAT, (Color){92, 74, 62, 255});
 }
 
 // -----------------------------------------------------------------------------

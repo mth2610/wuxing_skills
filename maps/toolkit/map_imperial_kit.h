@@ -59,4 +59,12 @@ void ImperialKit_DrawThaiMieuHall(Vector3 origin, float yawDeg);
 void ImperialKit_DrawVinhLang(Vector3 origin, float yawDeg);
 void ImperialKit_DrawAncientWell(Vector3 origin, float yawDeg);
 
+// --- Urban Craft-Ward & Trade-Dock Architecture ---
+// Timber/stone craft-ward archway (cổng phường thợ) with upturned indigo-slate
+// eaves, hanging lacquer plaque, stone column bases, and paired lanterns.
+void ImperialKit_DrawWardArchway(Vector3 origin, float yawDeg, float clearWidth);
+// City cargo warehouse / dock shed (kho bến hàng): raised bluestone loading
+// plinth, open timber bays with wooden shutters, slate-indigo tiled roof, sign.
+void ImperialKit_DrawCargoHall(Vector3 origin, float yawDeg, float width, float depth);
+
 #endif // MAP_IMPERIAL_KIT_H

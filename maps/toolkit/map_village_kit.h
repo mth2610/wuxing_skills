@@ -36,7 +36,8 @@ typedef enum {
 typedef enum {
     VK_ROOF_THATCH = 0,     // Layered rural palm/straw thatch
     VK_ROOF_CLAY_TILE,      // Traditional curved clay tiles (ngói âm dương)
-    VK_ROOF_DINH_CURVED     // Sweeping upturned communal-hall / gate eaves
+    VK_ROOF_DINH_CURVED,    // Sweeping upturned communal-hall / gate eaves
+    VK_ROOF_INDIGO_TILE     // Slate-indigo weathered ward tiles (mái ngói màu chàm)
 } VillageKitRoofStyle;
 
 typedef enum {
@@ -224,6 +225,29 @@ void VillageKit_DrawStoneLanternRow(Vector3 a, Vector3 b, int count, float sideO
 // lantern pair flanking the +Z (entry) edge. Sizes clamp to a 3.4 m minimum.
 void VillageKit_DrawWellCourt(Vector3 origin, float yawDeg, float courtWidth, float courtDepth,
                               VillagePavingStyle style, unsigned int seed);
+
+// --- Reusable Craft Ward, Artisan & Riverfront Props ---
+// Indigo cloth drying rack (sào phơi vải chàm): lashed bamboo culm frame with
+// draped indigo cloth bolts in layered slate-indigo shades.
+void VillageKit_DrawIndigoDyeRack(Vector3 origin, float yawDeg, unsigned int seed);
+// Cluster of three glazed indigo dye vats (chum nhuộm chàm) with deep indigo
+// liquid discs, wooden stirring paddle, and woven cloth basket.
+void VillageKit_DrawDyeVatCluster(Vector3 origin, float yawDeg, unsigned int seed);
+// Artisan smithy forge (lò rèn phường thợ): dressed-stone hearth with warm
+// ember bed, wooden bellows box, iron anvil on log stump, quench water trough,
+// iron-bar rack, and optional open lean-to tiled shelter.
+void VillageKit_DrawSmithyForge(Vector3 origin, float yawDeg, bool withRoof);
+// Musical instrument workshop rack (giá nhạc cụ): hanging bronze gong (chiêng),
+// wooden slit drum (mõ gỗ), standing frame drum (trống), and wooden lutes.
+void VillageKit_DrawInstrumentRack(Vector3 origin, float yawDeg);
+// Stacked timber logs & sawn planks resting on stone/wood sleepers (bãi gỗ kê đòn).
+void VillageKit_DrawTimberStack(Vector3 origin, float yawDeg, int layers, unsigned int seed);
+// Riverfront fishing net drying rack (sào phơi lưới): bamboo A-frame with draped
+// weathered net bands, signature red wooden float (phao đỏ), fish basket, and oar.
+void VillageKit_DrawFishingNetRack(Vector3 origin, float yawDeg, unsigned int seed);
+// Martial training rack (bệ tập võ): twin hanging sandbags (low/high), three
+// low target screens (tấm phên), and stone/brick strike plinth with heat pad.
+void VillageKit_DrawTrainingRack(Vector3 origin, float yawDeg);
 
 // --- Static Architecture Mesh Baker (backend-agnostic GPU VBO cache) ---
 typedef struct {

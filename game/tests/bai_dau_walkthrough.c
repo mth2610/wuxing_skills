@@ -6,11 +6,12 @@
 #include "story/story_novel.h"
 
 #include <math.h>
+#include <stdint.h>
 #include "raymath.h"
 
 // Reuse one local half-metre grid at each objective, including the distant
 // citadel. The longest leg runs from the Mắt Rồng hollows back to the đình.
-enum { COLS = 352, ROWS = 480, CELL_COUNT = COLS * ROWS, CHAPTER_BEATS = 27 };
+enum { COLS = 512, ROWS = 480, CELL_COUNT = COLS * ROWS, CHAPTER_BEATS = 40 };
 static float s_minX, s_minZ;
 static int s_cols, s_rows;
 static const float kStep = 0.5f;
@@ -28,7 +29,7 @@ static unsigned s_captured;
 static const char *s_capture;
 static int s_ticks;
 static Camera3D s_gameCamera;
-static unsigned s_beats;
+static uint64_t s_beats;
 
 static float Distance(Vector3 a, Vector3 b)
 {
@@ -202,8 +203,8 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
     for (int i = 0; i < 32; ++i) {
         BaiDauEpisodeView view = BaiDauEpisode_GetView();
         if (view.beatNumber >= 1 && view.beatNumber <= CHAPTER_BEATS)
-            s_beats |= 1u << (view.beatNumber - 1);
-        if (++s_ticks > 60 * 900) return Fail(view, "walkthrough timed out");
+            s_beats |= UINT64_C(1) << (view.beatNumber - 1);
+        if (++s_ticks > 60 * 1800) return Fail(view, "walkthrough timed out");
         if (!(s_captured & (1u << 8))) {
             if (!savePath || !savePath[0] || view.beatNumber != 1)
                 return Fail(view, "walkthrough requires a fresh scratch save");
@@ -232,14 +233,14 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
                 StoryNovel_GetMemoryState("mem_chong_ba_luu") != STORY_MEM_INTACT ||
                 StoryNovel_GetMemoryState("mem_ong_phac") != STORY_MEM_INTACT ||
                 BaiDauEpisode_GetTotalBeats() != CHAPTER_BEATS ||
-                s_captured != 511u || s_beats != (1u << CHAPTER_BEATS) - 1u) {
+                s_captured != 511u || s_beats != ((UINT64_C(1) << CHAPTER_BEATS) - UINT64_C(1))) {
                 return Fail(view, "wrong final checkpoint, memory or capture state");
             }
             if (!AdvanceTick(camera, player, (BaiDauEpisodeInput){.move = {1, 0}}))
                 return Fail(view, "invalid final exploration camera");
             if (Distance(view.player, BaiDauEpisode_GetView().player) < 0.02f)
                 return Fail(view, "free exploration unavailable after finale");
-            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 27 beats (Hoi 1-6), four reloads, 20 dong, both memories restored, free exploration and 9 captures passed");
+            TraceLog(LOG_INFO, "BAI_DAU_VERIFY: 40 beats (Hoi 1-14), reloads, 20 dong, both memories restored, free exploration and 9 captures passed");
             return BAI_DAU_VERIFY_PASSED;
         }
         if (view.beatNumber == 13 &&
@@ -321,6 +322,16 @@ static BaiDauVerifyResult AdvanceWalkthrough(Camera3D *camera, Vector3 *player, 
             } else if (view.beatNumber == 26 && view.step < 2) {
                 input.finisher = view.step == 0;
                 input.guard = view.step == 1;
+            } else if (view.beatNumber == 29 && view.step == 0) {
+                input.palm = true;
+            } else if (view.beatNumber == 30 && view.step == 0) {
+                input.punch = true;
+            } else if ((view.beatNumber == 31 || view.beatNumber == 39) && view.step == 0) {
+                input.kick = true;
+            } else if (view.beatNumber == 33 && view.step == 0) {
+                input.finisher = true;
+            } else if (view.beatNumber == 36 && view.step == 0) {
+                input.guard = true;
             } else if ((view.beatNumber == 3 && view.step == 1) ||
                        (view.beatNumber == 11 && view.step == 0)) {
                 input.punch = true;

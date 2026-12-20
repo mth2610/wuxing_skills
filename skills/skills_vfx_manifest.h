@@ -388,6 +388,21 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     { "THOAT_TROC_BO", 1, {
         { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
     }},
+    { "NHQ_DUONG_KHI", 0, {
+    }},
+    { "NHQ_HOA_DIEM_QUYEN", 0, {
+    }},
+    { "NHQ_KIM_PHONG_QUYEN", 0, {
+    }},
+    { "NHQ_MOC_DANG_CHUONG", 1, {
+        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
+    }},
+    { "NHQ_NGU_HANH_HO_THE", 0, {
+    }},
+    { "NHQ_THO_CHAN_CUOC", 0, {
+    }},
+    { "NHQ_THUY_BA_CHUONG", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

@@ -1006,3 +1006,60 @@ void ImperialKit_DrawAncientWell(Vector3 origin, float yawDeg)
     VillageKit_DrawStoneLantern(ImpLocalToWorld(origin, cosY, sinY, (Vector3){-3.8f, 0.0f, -3.8f}));
     VillageKit_DrawStoneLantern(ImpLocalToWorld(origin, cosY, sinY, (Vector3){ 3.8f, 0.0f,  3.8f}));
 }
+
+void ImperialKit_DrawWardArchway(Vector3 origin, float yawDeg, float clearWidth)
+{
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float span = (clearWidth > 2.4f) ? clearWidth : 4.8f;
+    const float half = span * 0.5f;
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = side * half;
+        ImpBox(origin, cosY, sinY, px, -0.08f, 0.0f, 0.92f, 0.78f, 0.92f, VK_TEX_STONE, kImpBlueStone);
+        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){px, 0.68f, 0.0f}), 3.85f, 0.19f, true);
+        VillageKit_DrawStoneLantern(ImpLocalToWorld(origin, cosY, sinY, (Vector3){px + side * 0.85f, 0.0f, 0.85f}));
+    }
+    // Timber crossbeams & carved lacquer ward plaque
+    ImpBox(origin, cosY, sinY, 0.0f, 3.68f, 0.0f, span + 1.25f, 0.28f, 0.36f, VK_TEX_PLANK, kImpLimWood);
+    ImpBox(origin, cosY, sinY, 0.0f, 4.44f, 0.0f, span + 1.65f, 0.30f, 0.44f, VK_TEX_PLANK, kImpLimWoodLight);
+    ImpBox(origin, cosY, sinY, 0.0f, 3.92f, 0.22f, 2.35f, 0.56f, 0.10f, VK_TEX_LACQUER, (Color){44, 62, 102, 255});
+    ImpBox(origin, cosY, sinY, 0.0f, 4.21f, 0.27f, 2.48f, 0.06f, 0.04f, VK_TEX_PLANK, kImpGold);
+    ImpBox(origin, cosY, sinY, 0.0f, 3.90f, 0.27f, 2.48f, 0.06f, 0.04f, VK_TEX_PLANK, kImpGold);
+    // Upturned slate-indigo tiled gate roof
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 4.68f, 0.0f}),
+                                 yawDeg, span + 2.85f, 2.45f, 1.25f, false, false);
+}
+
+void ImperialKit_DrawCargoHall(Vector3 origin, float yawDeg, float width, float depth)
+{
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float w = (width > 4.0f) ? width : 11.4f;
+    const float d = (depth > 3.5f) ? depth : 6.6f;
+    const float h = 3.25f;
+    // Raised bluestone loading platform + front ramp apron
+    ImpBox(origin, cosY, sinY, 0.0f, -0.10f, 0.0f, w + 1.2f, 0.58f, d + 1.4f, VK_TEX_STONE, kImpBlueStone);
+    ImpBox(origin, cosY, sinY, 0.0f, -0.06f, d * 0.5f + 1.15f, 4.6f, 0.30f, 1.15f, VK_TEX_STONE, kImpBlueStoneHi);
+    // Rear & side brick-and-timber walls, open loading front (+Z)
+    ImpBox(origin, cosY, sinY, 0.0f, 0.48f, -d * 0.5f + 0.16f, w, h, 0.32f, VK_TEX_BRICK_BOND, kImpBrick);
+    for (int side = -1; side <= 1; side += 2) {
+        ImpBox(origin, cosY, sinY, side * (w * 0.5f - 0.16f), 0.48f, 0.0f, 0.32f, h, d, VK_TEX_BRICK_BOND, kImpBrickDark);
+    }
+    // Timber bay columns & open front loading header
+    for (int i = 0; i <= 3; ++i) {
+        const float cx = -w * 0.46f + (w * 0.92f) * ((float)i / 3.0f);
+        ImperialKit_DrawLotusColumn(ImpLocalToWorld(origin, cosY, sinY, (Vector3){cx, 0.48f, d * 0.46f}), h, 0.13f, false);
+    }
+    ImpBox(origin, cosY, sinY, 0.0f, 0.48f + h - 0.22f, d * 0.46f, w + 0.2f, 0.26f, 0.28f, VK_TEX_PLANK, kImpLimWood);
+    // Indigo-tinted cargo awning signboard
+    ImpBox(origin, cosY, sinY, 0.0f, 0.48f + h - 0.62f, d * 0.46f + 0.16f, 2.2f, 0.48f, 0.08f, VK_TEX_LACQUER, (Color){44, 62, 102, 255});
+    // Cargo crates & jars inside open bays
+    ImpBox(origin, cosY, sinY, -w * 0.28f, 0.48f, -0.45f, 1.35f, 0.95f, 1.15f, VK_TEX_PLANK, kImpLimWoodLight);
+    ImpBox(origin, cosY, sinY, -w * 0.28f, 1.43f, -0.52f, 0.98f, 0.72f, 0.88f, VK_TEX_PLANK, kImpLimWood);
+    ImpBox(origin, cosY, sinY,  w * 0.26f, 0.48f, -0.35f, 1.50f, 0.82f, 1.25f, VK_TEX_PLANK, kImpLimWoodLight);
+    VillageKit_DrawWaterJar(ImpLocalToWorld(origin, cosY, sinY, (Vector3){w * 0.36f, 0.48f, 1.35f}), 1.05f);
+    VillageKit_DrawWaterJar(ImpLocalToWorld(origin, cosY, sinY, (Vector3){w * 0.22f, 0.48f, 1.55f}), 0.92f);
+    // Hipped slate-indigo tiled roof
+    ImperialKit_DrawImperialRoof(ImpLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 0.48f + h, 0.0f}),
+                                 yawDeg, w + 1.8f, d + 2.2f, 2.15f, false, false);
+}

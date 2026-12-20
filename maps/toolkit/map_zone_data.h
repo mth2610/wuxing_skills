@@ -56,6 +56,15 @@ typedef enum {
     MAP_PROP_WELL_COURT,    // "well_court": paving + stone well + entry lantern pair (w/d court, pavingStyle)
     MAP_PROP_LANTERN_ROW,   // "lantern_row": (x,z)->(x2,z2), bays = count, w = side offset metres
     MAP_PROP_BAMBOO_GATE,   // "bamboo_gate": light culm gate with fence wings (w = clear width)
+    MAP_PROP_INDIGO_DYE_RACK, // "indigo_dye_rack": sào phơi vải chàm
+    MAP_PROP_DYE_VAT_CLUSTER, // "dye_vat_cluster": cụm chum nhuộm chàm
+    MAP_PROP_SMITHY_FORGE,    // "smithy_forge": lò rèn nhỏ (flag = withRoof)
+    MAP_PROP_INSTRUMENT_RACK, // "instrument_rack": giá chiêng, mõ, trống
+    MAP_PROP_TIMBER_STACK,    // "timber_stack": bãi gỗ kê đòn (bays = layers)
+    MAP_PROP_FISHING_NET_RACK,// "fishing_net_rack": sào phơi lưới & phao đỏ
+    MAP_PROP_TRAINING_RACK,   // "training_rack": giá bao cát, phên & bệ tập
+    MAP_PROP_WARD_ARCHWAY,    // "ward_archway": cổng phường thợ (w = clear width)
+    MAP_PROP_CARGO_HALL,      // "cargo_hall": kho bến hàng (w/d width, depth)
 } MapZonePropKind;
 
 typedef struct {
