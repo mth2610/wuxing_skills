@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -33,29 +34,112 @@ WGS84_A = 6378137.0
 WGS84_F = 1.0 / 298.257223563
 
 
+class _HttpRangeReader:
+    """Minimal seekable HTTP Range reader for Cloud-Optimized GeoTIFFs (zero disk use)."""
+    def __init__(self, url):
+        self.url = url
+        self.pos = 0
+        self.bytes_read = 0
+        self.etag = ""
+        self.size = 0
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            self.etag = resp.headers.get("ETag", "").strip('"')
+            self.size = int(resp.headers.get("Content-Length", "0"))
+    def seek(self, offset):
+        self.pos = int(offset)
+    def read(self, n):
+        end = self.pos + n - 1
+        req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+        self.pos += len(data)
+        self.bytes_read += len(data)
+        return data
+
+
+def _read_ifd_from_stream(stream, requested):
+    header = stream.read(8)
+    if len(header) != 8 or header[:2] not in (b"II", b"MM"):
+        raise ValueError("Invalid TIFF header")
+    endian = "<" if header[:2] == b"II" else ">"
+    magic, offset = struct.unpack(endian + "HI", header[2:])
+    if magic != 42:
+        raise ValueError("Expected classic TIFF")
+    stream.seek(offset)
+    count = struct.unpack(endian + "H", stream.read(2))[0]
+    entries = stream.read(count * 12)
+    tags = {}
+    for tag, kind, n, raw in struct.iter_unpack(endian + "HHI4s", entries):
+        if tag not in requested:
+            continue
+        fmt = {3: "H", 4: "I", 12: "d"}[kind]
+        size = struct.calcsize(endian + fmt) * n
+        if size > len(raw):
+            stream.seek(struct.unpack(endian + "I", raw)[0])
+            raw = stream.read(size)
+        tags[tag] = struct.unpack(endian + str(n) + fmt, raw[:size])
+    return endian, tags
+
+
 def read_ifd(path, requested):
     with path.open("rb") as stream:
-        header = stream.read(8)
-        if len(header) != 8 or header[:2] not in (b"II", b"MM"):
-            raise ValueError(f"Invalid TIFF header in {path}")
-        endian = "<" if header[:2] == b"II" else ">"
-        magic, offset = struct.unpack(endian + "HI", header[2:])
-        if magic != 42:
-            raise ValueError("Expected classic TIFF")
-        stream.seek(offset)
-        count = struct.unpack(endian + "H", stream.read(2))[0]
-        entries = stream.read(count * 12)
-        tags = {}
-        for tag, kind, n, raw in struct.iter_unpack(endian + "HHI4s", entries):
-            if tag not in requested:
-                continue
-            fmt = {3: "H", 4: "I", 12: "d"}[kind]
-            size = struct.calcsize(endian + fmt) * n
-            if size > len(raw):
-                stream.seek(struct.unpack(endian + "I", raw)[0])
-                raw = stream.read(size)
-            tags[tag] = struct.unpack(endian + str(n) + fmt, raw[:size])
-    return endian, tags
+        return _read_ifd_from_stream(stream, requested)
+
+
+def _decode_single_tile(stream, endian, tw, th, predictor, offset, size):
+    stream.seek(offset)
+    raw = zlib.decompress(stream.read(size))
+    if predictor == 3:
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(th, tw * 4).copy()
+        np.cumsum(b, axis=1, dtype=np.uint8, out=b)
+        planes = b.reshape(th, 4, tw)
+        tile_bytes = np.ascontiguousarray(planes.transpose(0, 2, 1))
+        return tile_bytes.view(">f4").reshape(th, tw).astype(np.float32)
+    return np.frombuffer(raw, dtype=endian + "f4").reshape(th, tw)
+
+
+def read_source_url_window(url, expect_west, expect_north, lon_bounds, lat_bounds):
+    """Fetch only the intersecting COG tiles over HTTP Range (zero temp disk usage)."""
+    reader = _HttpRangeReader(url)
+    req_tags = {256, 257, 258, 259, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735}
+    endian, tags = _read_ifd_from_stream(reader, req_tags)
+    cols, rows = tags[256][0], tags[257][0]
+    spacing_lon, spacing_lat, _ = tags[33550]
+    px, py, _, longitude, latitude, _ = tags[33922][:6]
+    key_directory = tags[34735][4:]
+    keys = {key_directory[i]: key_directory[i + 3] for i in range(0, len(key_directory), 4) if key_directory[i + 1] == 0}
+    if (keys.get(2048) != 4326 or keys.get(1025) != 2 or
+            (cols, rows) != (3600, 3600) or
+            not math.isclose(spacing_lon, 1.0 / 3600.0, abs_tol=1e-12) or
+            not math.isclose(spacing_lat, 1.0 / 3600.0, abs_tol=1e-12)):
+        raise ValueError("Expected an original GLO-30 WGS84 PixelIsPoint COG")
+    west = longitude - px * spacing_lon
+    north = latitude + py * spacing_lat
+    if not (math.isclose(west, expect_west) and math.isclose(north, expect_north)):
+        raise ValueError(f"Expected tile west={expect_west} north={expect_north}, got {west}, {north}")
+    if tags.get(258) != (32,) or tags.get(259) != (8,) or tags.get(339) != (3,):
+        raise ValueError("Remote COG is not tiled Float32 Deflate")
+    tw, th = tags[322][0], tags[323][0]
+    predictor = tags.get(317, (1,))[0]
+    offsets, sizes = tags[324], tags[325]
+    tx_count = (cols + tw - 1) // tw
+    c0 = max(0, int(math.floor((lon_bounds[0] - west) / spacing_lon)) - 2)
+    c1 = min(cols - 1, int(math.ceil((lon_bounds[1] - west) / spacing_lon)) + 2)
+    r0 = max(0, int(math.floor((north - lat_bounds[1]) / spacing_lat)) - 2)
+    r1 = min(rows - 1, int(math.ceil((north - lat_bounds[0]) / spacing_lat)) + 2)
+    tx0, tx1 = c0 // tw, c1 // tw
+    ty0, ty1 = r0 // th, r1 // th
+    pixels = np.full((rows, cols), np.nan, dtype=np.float32)
+    for ty in range(ty0, ty1 + 1):
+        for tx in range(tx0, tx1 + 1):
+            idx = ty * tx_count + tx
+            tile = _decode_single_tile(reader, endian, tw, th, predictor, offsets[idx], sizes[idx])
+            y0, x0 = ty * th, tx * tw
+            y1, x1 = min(rows, y0 + th), min(cols, x0 + tw)
+            pixels[y0:y1, x0:x1] = tile[:y1 - y0, :x1 - x0]
+    print(f"Fetched {(tx1 - tx0 + 1) * (ty1 - ty0 + 1)} COG tile(s), {reader.bytes_read / 1024:.1f} KiB transferred")
+    return pixels, (west, north, spacing_lon, spacing_lat), {"etag": reader.etag, "content_length": reader.size}
 
 
 def _decode_deflate_tiles(source, endian, cols, rows, tags):
@@ -209,7 +293,8 @@ def parse_landmark(spec):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("source", type=Path)
+    ap.add_argument("source", type=Path, nargs="?", default=None)
+    ap.add_argument("--url", default="", help="Stream intersecting COG tiles via HTTP Range (zero disk overhead)")
     ap.add_argument("--tile", required=True)
     ap.add_argument("--expect-west", type=float, required=True)
     ap.add_argument("--expect-north", type=float, required=True)
@@ -228,15 +313,29 @@ def main():
 
     central_meridian = -183.0 + 6.0 * args.utm_zone
     epsg = 32600 + args.utm_zone
-    pixels, geo = read_source(args.source, args.expect_west, args.expect_north)
     origin_e, origin_n = utm_forward(args.origin_lat, args.origin_lon, central_meridian)
-    origin_raw_y = float(resample(pixels, geo, args.origin_lon, args.origin_lat))
-
     min_x, max_x = -args.half_x, args.half_x
     min_z, max_z = -args.half_z, args.half_z
     xs = np.arange(min_x, max_x + 1, args.step, dtype=np.float64)
     zs = np.arange(min_z, max_z + 1, args.step, dtype=np.float64)
     lon, lat = utm_inverse(origin_e + xs[None, :], origin_n - zs[:, None], central_meridian)
+    remote_meta = None
+    if args.url:
+        lon_list = [float(lon.min()), float(lon.max()), args.origin_lon]
+        lat_list = [float(lat.min()), float(lat.max()), args.origin_lat]
+        for spec in args.landmark:
+            _, llat, llon = parse_landmark(spec)
+            lon_list.append(llon)
+            lat_list.append(llat)
+        pixels, geo, remote_meta = read_source_url_window(
+            args.url, args.expect_west, args.expect_north,
+            (min(lon_list), max(lon_list)), (min(lat_list), max(lat_list)),
+        )
+    else:
+        if args.source is None:
+            raise ValueError("Provide either source path or --url")
+        pixels, geo = read_source(args.source, args.expect_west, args.expect_north)
+    origin_raw_y = float(resample(pixels, geo, args.origin_lon, args.origin_lat))
     abs_heights = resample(pixels, geo, lon, lat)
 
     datum_mode = "origin sample"
@@ -281,20 +380,26 @@ def main():
             "egm2008_m": ly,
         }
 
-    url = f"https://copernicus-dem-30m.s3.amazonaws.com/{args.tile}/{args.tile}.tif"
+    url = args.url if args.url else f"https://copernicus-dem-30m.s3.amazonaws.com/{args.tile}/{args.tile}.tif"
+    source_meta = {
+        "dataset": "Copernicus DEM GLO-30 digital surface model",
+        "tile": args.tile,
+        "url": url,
+        "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
+        "horizontal_crs": "EPSG:4326",
+        "vertical_crs": "EPSG:3855 (EGM2008 height)",
+        "pixel_registration": "point",
+        "spacing_degrees_lon_lat": list(geo[2:]),
+    }
+    if remote_meta is not None:
+        source_meta["fetch_mode"] = "http-range-cog-window"
+        source_meta["etag"] = remote_meta["etag"]
+        source_meta["content_length"] = remote_meta["content_length"]
+    else:
+        source_meta["sha256"] = hashlib.sha256(args.source.read_bytes()).hexdigest()
     manifest = {
         "schema": 1,
-        "source": {
-            "dataset": "Copernicus DEM GLO-30 digital surface model",
-            "tile": args.tile,
-            "url": url,
-            "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
-            "sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
-            "horizontal_crs": "EPSG:4326",
-            "vertical_crs": "EPSG:3855 (EGM2008 height)",
-            "pixel_registration": "point",
-            "spacing_degrees_lon_lat": list(geo[2:]),
-        },
+        "source": source_meta,
         "bake": {
             "asset": "elevation.bin",
             "sha256": hashlib.sha256(data).hexdigest(),

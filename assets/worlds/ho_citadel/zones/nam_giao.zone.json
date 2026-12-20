@@ -1,0 +1,31 @@
+{
+  "id": "nam_giao",
+  "builder": "nam_giao",
+  "minX": -46.0,
+  "minZ": 140.0,
+  "maxX": 62.0,
+  "maxZ": 222.0,
+  "loadRadius": 560.0,
+  "unloadRadius": 700.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "HO_CITADEL_NAM_GIAO", "x": 0.0, "z": 182.0 },
+    { "id": "HO_CITADEL_GIENG_VUA", "x": 38.0, "z": 182.0 }
+  ],
+  "height_stamps": [
+    { "id": "nam_giao_pad", "kind": "rect", "x0": -34.0, "x1": 50.0, "z0": 154.0, "z1": 212.0, "feather": 6.0, "targetY": 3.00 }
+  ],
+  "props": [
+    { "id": "ng_paving", "kind": "paving", "x": 0.0, "z": 182.0, "w": 46.0, "d": 46.0, "grounded": true, "pavingStyle": 0, "seed": 9401 },
+    { "id": "ng_altar", "kind": "tiered_altar", "x": 0.0, "z": 182.0, "yaw": 0.0, "w": 24.0, "bays": 4, "grounded": true, "seed": 9403 },
+    { "id": "ng_gieng_vua", "kind": "stepped_well", "x": 38.0, "y": 3.00, "z": 182.0, "yaw": 0.0, "w": 8.4, "grounded": false, "seed": 9405 },
+    { "id": "ng_lantern_row_w", "kind": "lantern_row", "x": -9.0, "z": 142.0, "x2": -9.0, "z2": 164.0, "bays": 4, "w": 0.0, "grounded": true, "seed": 9407 },
+    { "id": "ng_lantern_row_e", "kind": "lantern_row", "x": 9.0, "z": 142.0, "x2": 9.0, "z2": 164.0, "bays": 4, "w": 0.0, "grounded": true, "seed": 9409 },
+    { "id": "ng_brazier_w", "kind": "bronze_brazier", "x": -15.0, "z": 166.0, "w": 1.15, "flag": true, "grounded": true, "seed": 9411 },
+    { "id": "ng_brazier_e", "kind": "bronze_brazier", "x": 15.0, "z": 166.0, "w": 1.15, "flag": true, "grounded": true, "seed": 9413 }
+  ],
+  "colliders": [
+    { "id": "ng_altar_solid", "x": 0.0, "z": 182.0, "rx": 12.2, "rz": 12.2, "top": 7.5, "round": false }
+  ],
+  "water": []
+}

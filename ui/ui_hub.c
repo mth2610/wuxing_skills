@@ -51,7 +51,8 @@ static const char *kRealmNames[] = {
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng — Động Long Quang",
     [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa — Kim Thành Cựu Mộng",
     [UI_HUB_LOCATION_DO_BAN] = "Thành Đồ Bàn — Hỏa Tháp Trường Minh",
-    [UI_HUB_LOCATION_GIA_DINH] = "Thành Gia Định — Giang Hải Phù Sinh"
+    [UI_HUB_LOCATION_GIA_DINH] = "Thành Gia Định — Giang Hải Phù Sinh",
+    [UI_HUB_LOCATION_HO_CITADEL] = "Thành nhà Hồ — Sơn Hà Vô Danh"
 };
 
 static const char *kRealmShortNames[] = {
@@ -61,7 +62,8 @@ static const char *kRealmShortNames[] = {
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng",
     [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa",
     [UI_HUB_LOCATION_DO_BAN] = "Thành Đồ Bàn",
-    [UI_HUB_LOCATION_GIA_DINH] = "Thành Gia Định"
+    [UI_HUB_LOCATION_GIA_DINH] = "Thành Gia Định",
+    [UI_HUB_LOCATION_HO_CITADEL] = "Thành nhà Hồ"
 };
 
 static const char *kRealmSubtitles[] = {
@@ -75,7 +77,8 @@ static const char *kRealmSubtitles[] = {
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Núi Hàm Rồng · Sông Mã · Hai cửa hang & Bia Ma Nhai",
     [UI_HUB_LOCATION_CO_LOA] = "Ba vòng thành đất, Giếng Ngọc, Đầm Cả, Mạch Tràng & Lò đúc đồng",
     [UI_HUB_LOCATION_DO_BAN] = "Tháp Cánh Tiên, Đôi voi đá, Gò Sành & DEM thực tế Bình Định",
-    [UI_HUB_LOCATION_GIA_DINH] = "Thành Bát Quái, Chợ Bến Nghé, Ba Son, Hát Bội & DEM Sài Gòn"
+    [UI_HUB_LOCATION_GIA_DINH] = "Thành Bát Quái, Chợ Bến Nghé, Ba Son, Hát Bội & DEM Sài Gòn",
+    [UI_HUB_LOCATION_HO_CITADEL] = "Cửa Nam ba vòm, Đôi rồng đá, An Tôn, Bình Khương & Nam Giao"
 };
 
 static const Color kRealmColors[] = {
@@ -89,7 +92,8 @@ static const Color kRealmColors[] = {
     [UI_HUB_LOCATION_NUI_MAT_RONG] = { 78, 172, 138, 255 },
     [UI_HUB_LOCATION_CO_LOA] = { 196, 146, 92, 255 },
     [UI_HUB_LOCATION_DO_BAN] = { 214, 96, 56, 255 },
-    [UI_HUB_LOCATION_GIA_DINH] = { 68, 158, 184, 255 }
+    [UI_HUB_LOCATION_GIA_DINH] = { 68, 158, 184, 255 },
+    [UI_HUB_LOCATION_HO_CITADEL] = { 166, 162, 128, 255 }
 };
 
 static bool IsSkillSelectable(int skillIdx) {
@@ -1312,7 +1316,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
 
     const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
     WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
-    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, UI_HUB_LOCATION_CO_LOA, UI_HUB_LOCATION_DO_BAN, UI_HUB_LOCATION_GIA_DINH, 1, 3, 0, 2, 4 };
+    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, UI_HUB_LOCATION_CO_LOA, UI_HUB_LOCATION_DO_BAN, UI_HUB_LOCATION_GIA_DINH, UI_HUB_LOCATION_HO_CITADEL, 1, 3, 0, 2, 4 };
     const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
     const float realmY = realmHeaderY + 26.0f;
     const float realmGap = compact ? 5.0f : 8.0f;

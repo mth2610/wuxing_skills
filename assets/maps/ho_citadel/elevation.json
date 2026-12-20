@@ -1,0 +1,126 @@
+{
+  "schema": 1,
+  "source": {
+    "dataset": "Copernicus DEM GLO-30 digital surface model",
+    "tile": "Copernicus_DSM_COG_10_N20_00_E105_00_DEM",
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N20_00_E105_00_DEM/Copernicus_DSM_COG_10_N20_00_E105_00_DEM.tif",
+    "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
+    "horizontal_crs": "EPSG:4326",
+    "vertical_crs": "EPSG:3855 (EGM2008 height)",
+    "pixel_registration": "point",
+    "spacing_degrees_lon_lat": [
+      0.0002777777777777778,
+      0.0002777777777777778
+    ],
+    "fetch_mode": "http-range-cog-window",
+    "etag": "383c76b7d177aacfe11ca1368c83df3a",
+    "content_length": 50597918
+  },
+  "bake": {
+    "asset": "elevation.bin",
+    "sha256": "e76e5400e2630209a251e8b1fe9d57fbdc00cf04c60ce713faed0707bae017a7",
+    "horizontal_crs": "EPSG:32648",
+    "sampling": "bilinear from the full-resolution source COG",
+    "axes": "+X east, +Y up, +Z south. All values in metres.",
+    "width": 501,
+    "height": 501,
+    "spacing_xz_m": [
+      30,
+      30
+    ],
+    "local_bounds_xz_m": [
+      -7500,
+      -7500,
+      7500,
+      7500
+    ],
+    "utm_bounds_e_n_m": [
+      555726.7468044403,
+      2212733.571591462,
+      570726.7468044403,
+      2227733.571591462
+    ],
+    "wgs84_bounds_lon_lat": [
+      105.53276332800642,
+      20.01002579262986,
+      105.67674232144017,
+      20.146058357368524
+    ],
+    "local_height_range_m": [
+      -10.535303115844727,
+      220.7737274169922
+    ]
+  },
+  "placement": {
+    "thanh_nha_ho": {
+      "status": "real site origin used as local elevation datum",
+      "lat_lon": [
+        20.078056,
+        105.604722
+      ],
+      "utm_e_n_m": [
+        563226.7468044403,
+        2220233.571591462
+      ],
+      "local_xyz_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vertical_origin_egm2008_m": 12.035303010235912,
+      "vertical_datum_mode": "median ring 300..650 m (origin raw=12.01 m)",
+      "origin_raw_dsm_egm2008_m": 12.014462731932964
+    },
+    "dan_te_nam_giao": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        20.045556,
+        105.621111
+      ],
+      "utm_e_n_m": [
+        564953.7258114311,
+        2216643.2269093036
+      ],
+      "local_xyz_m": [
+        1726.9790069907904,
+        1.5755564434690843,
+        3590.3446821584366
+      ],
+      "egm2008_m": 13.610859453704997
+    },
+    "nui_an_ton": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        20.095,
+        105.595
+      ],
+      "utm_e_n_m": [
+        562203.5462520669,
+        2222105.037168409
+      ],
+      "local_xyz_m": [
+        -1023.200552373426,
+        -1.6551808254831073,
+        -1871.465576947201
+      ],
+      "egm2008_m": 10.380122184752805
+    },
+    "don_son_hill": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        20.043,
+        105.627
+      ],
+      "utm_e_n_m": [
+        565570.6577070643,
+        2216362.6648334144
+      ],
+      "local_xyz_m": [
+        2343.9109026240185,
+        18.95771891658034,
+        3870.9067580476403
+      ],
+      "egm2008_m": 30.993021926816255
+    }
+  }
+}

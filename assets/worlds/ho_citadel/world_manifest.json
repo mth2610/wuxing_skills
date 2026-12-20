@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "elevation_asset": "assets/maps/ho_citadel/elevation.bin",
+  "zones": [
+    { "id": "tay_do", "file": "zones/tay_do.zone.json", "builder": "tay_do" },
+    { "id": "an_ton", "file": "zones/an_ton.zone.json", "builder": "an_ton" },
+    { "id": "binh_khuong", "file": "zones/binh_khuong.zone.json", "builder": "binh_khuong" },
+    { "id": "nam_giao", "file": "zones/nam_giao.zone.json", "builder": "nam_giao" }
+  ]
+}

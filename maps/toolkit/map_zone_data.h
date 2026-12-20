@@ -90,6 +90,13 @@ typedef enum {
     MAP_PROP_HAT_BOI_STAGE,   // "hat_boi_stage": w=width, d=depth
     MAP_PROP_NIPA_PALM,       // "nipa_palm": w=scale
     MAP_PROP_WATER_SHRINE,    // "water_shrine": miếu bến sông / miếu Nghinh Ông motif
+    MAP_PROP_MEGALITH_GATE,   // "megalith_gate": bays=arches(1|3), w=totalWidth, h=wallHeight
+    MAP_PROP_DRAGON_STAIR,    // "dragon_stair": w=width, h=rise, d=run (headless dragon balustrade)
+    MAP_PROP_QUARRY_BLOCK,    // "quarry_block": w=length, d=width, h=height, flag=onRollers
+    MAP_PROP_STONE_GANTRY,    // "stone_gantry": h=height (timber A-frame stone derrick)
+    MAP_PROP_TIERED_ALTAR,    // "tiered_altar": w=baseSize, bays=tiers (Nam Giao motif)
+    MAP_PROP_MEMORIAL_SHRINE, // "memorial_shrine": quiet stone-slab memorial shrine
+    MAP_PROP_STEPPED_WELL,    // "stepped_well": w=size (deep square stepped purification well)
 } MapZonePropKind;
 
 typedef struct {

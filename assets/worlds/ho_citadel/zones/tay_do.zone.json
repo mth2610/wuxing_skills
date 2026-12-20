@@ -1,0 +1,44 @@
+{
+  "id": "tay_do",
+  "builder": "tay_do",
+  "minX": -136.0,
+  "minZ": -136.0,
+  "maxX": 136.0,
+  "maxZ": 136.0,
+  "loadRadius": 560.0,
+  "unloadRadius": 700.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "HO_CITADEL_CENTER", "x": 0.0, "z": 0.0 },
+    { "id": "HO_CITADEL_SOUTH_GATE", "x": 0.0, "z": 110.0 },
+    { "id": "HO_CITADEL_NORTH_GATE", "x": 0.0, "z": -110.0 },
+    { "id": "HO_CITADEL_EAST_GATE", "x": 110.0, "z": 0.0 },
+    { "id": "HO_CITADEL_WEST_GATE", "x": -110.0, "z": 0.0 },
+    { "id": "HO_CITADEL_DRAGON_STAIR", "x": 0.0, "z": 14.0 }
+  ],
+  "height_stamps": [
+    { "id": "tay_do_palace_pad", "kind": "rect", "x0": -34.0, "x1": 34.0, "z0": -36.0, "z1": 28.0, "feather": 6.0, "targetY": 3.00 }
+  ],
+  "props": [
+    { "id": "td_south_gate", "kind": "megalith_gate", "x": 0.0, "z": 110.0, "yaw": 0.0, "bays": 3, "w": 22.0, "h": 9.6, "grounded": true, "seed": 9101 },
+    { "id": "td_north_gate", "kind": "megalith_gate", "x": 0.0, "z": -110.0, "yaw": 180.0, "bays": 1, "w": 13.4, "h": 7.8, "grounded": true, "seed": 9103 },
+    { "id": "td_east_gate", "kind": "megalith_gate", "x": 110.0, "z": 0.0, "yaw": 90.0, "bays": 1, "w": 13.4, "h": 7.8, "grounded": true, "seed": 9105 },
+    { "id": "td_west_gate", "kind": "megalith_gate", "x": -110.0, "z": 0.0, "yaw": -90.0, "bays": 1, "w": 13.4, "h": 7.8, "grounded": true, "seed": 9107 },
+    { "id": "td_palace_paving", "kind": "paving", "x": 0.0, "z": -6.0, "w": 50.0, "d": 48.0, "grounded": true, "pavingStyle": 0, "seed": 9111 },
+    { "id": "td_hoang_dao_s", "kind": "paving", "x": 0.0, "z": 58.0, "w": 12.0, "d": 82.0, "grounded": true, "pavingStyle": 0, "seed": 9113 },
+    { "id": "td_dragon_stair_s", "kind": "dragon_stair", "x": 0.0, "z": 10.0, "yaw": 0.0, "w": 6.8, "h": 1.85, "d": 6.8, "grounded": true, "seed": 9115 },
+    { "id": "td_dragon_stair_n", "kind": "dragon_stair", "x": 0.0, "z": -24.0, "yaw": 180.0, "w": 5.8, "h": 1.65, "d": 5.8, "grounded": true, "seed": 9117 },
+    { "id": "td_foundation_pad", "kind": "paving", "x": 0.0, "z": -7.0, "w": 30.0, "d": 26.0, "grounded": true, "pavingStyle": 1, "seed": 9119 },
+    { "id": "td_lantern_sw", "kind": "stone_lantern", "x": -9.0, "z": 18.0, "grounded": true },
+    { "id": "td_lantern_se", "kind": "stone_lantern", "x": 9.0, "z": 18.0, "grounded": true },
+    { "id": "td_lantern_nw", "kind": "stone_lantern", "x": -9.0, "z": -30.0, "grounded": true },
+    { "id": "td_lantern_ne", "kind": "stone_lantern", "x": 9.0, "z": -30.0, "grounded": true },
+    { "id": "td_pav_w", "kind": "pavilion", "x": -28.0, "z": 24.0, "yaw": 0.0, "w": 3.6, "h": 3.5, "grounded": true, "flag": false, "seed": 9123 },
+    { "id": "td_pav_e", "kind": "pavilion", "x": 28.0, "z": 24.0, "yaw": 0.0, "w": 3.6, "h": 3.5, "grounded": true, "flag": false, "seed": 9125 }
+  ],
+  "colliders": [
+    { "id": "td_pav_w_solid", "x": -28.0, "z": 24.0, "rx": 2.4, "rz": 2.4, "top": 7.0, "round": true },
+    { "id": "td_pav_e_solid", "x": 28.0, "z": 24.0, "rx": 2.4, "rz": 2.4, "top": 7.0, "round": true }
+  ],
+  "water": []
+}

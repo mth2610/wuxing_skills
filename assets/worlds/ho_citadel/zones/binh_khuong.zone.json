@@ -1,0 +1,28 @@
+{
+  "id": "binh_khuong",
+  "builder": "binh_khuong",
+  "minX": 134.0,
+  "minZ": -24.0,
+  "maxX": 192.0,
+  "maxZ": 52.0,
+  "loadRadius": 540.0,
+  "unloadRadius": 680.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "HO_CITADEL_BINH_KHUONG", "x": 158.0, "z": 16.0 }
+  ],
+  "height_stamps": [
+    { "id": "binh_khuong_pad", "kind": "rect", "x0": 140.0, "x1": 178.0, "z0": -8.0, "z1": 40.0, "feather": 5.0, "targetY": 3.00 }
+  ],
+  "props": [
+    { "id": "bk_paving", "kind": "paving", "x": 158.0, "z": 16.0, "w": 26.0, "d": 32.0, "grounded": true, "pavingStyle": 0, "seed": 9301 },
+    { "id": "bk_shrine", "kind": "memorial_shrine", "x": 160.0, "z": 16.0, "yaw": -90.0, "grounded": true, "seed": 9303 },
+    { "id": "bk_lantern_n", "kind": "stone_lantern", "x": 150.0, "z": 10.0, "grounded": true },
+    { "id": "bk_lantern_s", "kind": "stone_lantern", "x": 150.0, "z": 22.0, "grounded": true },
+    { "id": "bk_well", "kind": "well_court", "x": 158.0, "z": 34.0, "yaw": 0.0, "w": 6.4, "d": 6.4, "pavingStyle": 0, "grounded": true, "seed": 9307 }
+  ],
+  "colliders": [
+    { "id": "bk_shrine_solid", "x": 160.0, "z": 16.0, "rx": 4.4, "rz": 4.4, "top": 7.5, "round": false }
+  ],
+  "water": []
+}

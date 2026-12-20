@@ -17,6 +17,7 @@ void OW_InitLamKinh(Vector3 spawn);
 void OW_InitCoLoa(Vector3 spawn);
 void OW_InitDoBan(Vector3 spawn);
 void OW_InitGiaDinh(Vector3 spawn);
+void OW_InitHoCitadel(Vector3 spawn);
 void OW_Update(PlayerEntity *player, float dt);
 void OW_PrepareRender(float dt, ModularPreparedMeshFn visit, void *userData);
 void OW_Draw3D(const PlayerEntity *player, Camera3D cam);

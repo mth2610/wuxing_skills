@@ -73,6 +73,7 @@ static bool s_exploreNuiMatRong;
 static bool s_exploreCoLoa;
 static bool s_exploreDoBan;
 static bool s_exploreGiaDinh;
+static bool s_exploreHoCitadel;
 static bool s_chapterActive;
 static bool s_chapterPrewarmed;
 static char s_chapterSavePath[1024];
@@ -670,6 +671,7 @@ void GameScreen_SetExploreRealm(int realmId)
     s_exploreCoLoa = false;
     s_exploreDoBan = false;
     s_exploreGiaDinh = false;
+    s_exploreHoCitadel = false;
 }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
 
@@ -682,6 +684,7 @@ void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
         s_exploreCoLoa = false;
         s_exploreDoBan = false;
         s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
     }
     snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
 }
@@ -695,6 +698,7 @@ void GameScreen_SetExploreLamKinhCitadel(bool enabled)
         s_exploreCoLoa = false;
         s_exploreDoBan = false;
         s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -708,6 +712,7 @@ void GameScreen_SetExploreNuiMatRong(bool enabled)
         s_exploreCoLoa = false;
         s_exploreDoBan = false;
         s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -721,6 +726,7 @@ void GameScreen_SetExploreCoLoa(bool enabled)
         s_exploreNuiMatRong = false;
         s_exploreDoBan = false;
         s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -734,6 +740,7 @@ void GameScreen_SetExploreDoBan(bool enabled)
         s_exploreNuiMatRong = false;
         s_exploreCoLoa = false;
         s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -747,13 +754,28 @@ void GameScreen_SetExploreGiaDinh(bool enabled)
         s_exploreNuiMatRong = false;
         s_exploreCoLoa = false;
         s_exploreDoBan = false;
+        s_exploreHoCitadel = false;
+        s_chapterSavePath[0] = '\0';
+    }
+}
+
+void GameScreen_SetExploreHoCitadel(bool enabled)
+{
+    s_exploreHoCitadel = enabled;
+    if (enabled) {
+        s_exploreLamKinh = false;
+        s_exploreLamKinhCitadel = false;
+        s_exploreNuiMatRong = false;
+        s_exploreCoLoa = false;
+        s_exploreDoBan = false;
+        s_exploreGiaDinh = false;
         s_chapterSavePath[0] = '\0';
     }
 }
 
 bool GameScreen_IsExploreLamKinh(void)
 {
-    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong || s_exploreCoLoa || s_exploreDoBan || s_exploreGiaDinh);
+    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong || s_exploreCoLoa || s_exploreDoBan || s_exploreGiaDinh || s_exploreHoCitadel);
 }
 
 void GameScreen_Shutdown(void)
@@ -891,7 +913,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ? MAP_SCALE_OPEN_WORLD : MAP_SCALE_MOBA;
         MapManager_SetScaleMode(wantScale);
 
-        const char *targetMap = s_exploreGiaDinh ? "GIA_DINH" :
+        const char *targetMap = s_exploreHoCitadel ? "HO_CITADEL" :
+            s_exploreGiaDinh ? "GIA_DINH" :
             s_exploreDoBan ? "DO_BAN" :
             s_exploreCoLoa ? "CO_LOA" :
             s_exploreNuiMatRong ? "NUI_MAT_RONG" :
@@ -1028,7 +1051,19 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     srand(20260814u);
                 }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
-                if (s_exploreGiaDinh) {
+                if (s_exploreHoCitadel) {
+                    if (!mapName || strcmp(mapName, "HO_CITADEL") != 0) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start Thành nhà Hồ");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = false;
+                    Vector3 spawn = MapManager_GetActiveSpawnPoint();
+                    spawn.y = MapManager_GetGroundHeightAt(spawn.x, spawn.z);
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitHoCitadel(spawn);
+                } else if (s_exploreGiaDinh) {
                     if (!mapName || strcmp(mapName, "GIA_DINH") != 0) {
                         TraceLog(LOG_ERROR, "GAME: Could not start Thành Gia Định");
                         s_backToMenu = true;

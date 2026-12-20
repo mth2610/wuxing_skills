@@ -8,6 +8,7 @@
 #include "maps/worlds/co_loa/co_loa.h"
 #include "maps/worlds/mau_son/mau_son.h"
 #include "maps/worlds/do_ban/do_ban.h"
+#include "maps/worlds/ho_citadel/ho_citadel.h"
 #include "maps/worlds/gia_dinh/gia_dinh.h"
 #include "maps/worlds/ninh_thuan/ninh_thuan.h"
 #include "maps/worlds/phu_quoc/phu_quoc.h"
@@ -25,6 +26,8 @@ static inline void RegisterGeneratedMaps(void) {
     MapManager_RegisterWaterHooks("MAU_SON", GetWaterInfoMauSonMap, SetWaterInteractorMauSonMap, AddWaterRippleMauSonMap);
     MapManager_RegisterEx("DO_BAN", InitDoBanMap, UpdateDoBanMap, DrawDoBanMap, UnloadDoBanMap, GetGroundHeightDoBanMap, SampleGroundSurfaceDoBanMap, DrawTransparentDoBanMap);
     MapManager_RegisterWaterHooks("DO_BAN", GetWaterInfoDoBanMap, SetWaterInteractorDoBanMap, AddWaterRippleDoBanMap);
+    MapManager_RegisterEx("HO_CITADEL", InitHoCitadelMap, UpdateHoCitadelMap, DrawHoCitadelMap, UnloadHoCitadelMap, GetGroundHeightHoCitadelMap, SampleGroundSurfaceHoCitadelMap, DrawTransparentHoCitadelMap);
+    MapManager_RegisterWaterHooks("HO_CITADEL", GetWaterInfoHoCitadelMap, SetWaterInteractorHoCitadelMap, AddWaterRippleHoCitadelMap);
     MapManager_RegisterEx("GIA_DINH", InitGiaDinhMap, UpdateGiaDinhMap, DrawGiaDinhMap, UnloadGiaDinhMap, GetGroundHeightGiaDinhMap, SampleGroundSurfaceGiaDinhMap, DrawTransparentGiaDinhMap);
     MapManager_RegisterWaterHooks("GIA_DINH", GetWaterInfoGiaDinhMap, SetWaterInteractorGiaDinhMap, AddWaterRippleGiaDinhMap);
     MapManager_RegisterEx("NINH_THUAN", InitNinhThuanMap, UpdateNinhThuanMap, DrawNinhThuanMap, UnloadNinhThuanMap, GetGroundHeightNinhThuanMap, SampleGroundSurfaceNinhThuanMap, DrawTransparentNinhThuanMap);

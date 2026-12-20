@@ -1,0 +1,41 @@
+{
+  "id": "an_ton",
+  "builder": "an_ton",
+  "minX": -210.0,
+  "minZ": -155.0,
+  "maxX": -134.0,
+  "maxZ": 58.0,
+  "loadRadius": 560.0,
+  "unloadRadius": 700.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "HO_CITADEL_AN_TON_QUARRY", "x": -162.0, "z": 6.0 },
+    { "id": "HO_CITADEL_STORY_VAULT", "x": -172.0, "z": -126.0 }
+  ],
+  "height_stamps": [
+    { "id": "an_ton_yard", "kind": "rect", "x0": -184.0, "x1": -140.0, "z0": -28.0, "z1": 40.0, "feather": 6.0, "targetY": 3.00 },
+    { "id": "vault_terrace", "kind": "circle", "cx": -172.0, "cz": -126.0, "radius": 20.0, "feather": 8.0, "targetY": 4.20 }
+  ],
+  "props": [
+    { "id": "at_paving", "kind": "paving", "x": -162.0, "z": 6.0, "w": 32.0, "d": 48.0, "grounded": true, "pavingStyle": 0, "seed": 9201 },
+    { "id": "at_gantry_a", "kind": "stone_gantry", "x": -162.0, "z": -6.0, "yaw": 90.0, "h": 6.8, "grounded": true, "seed": 9203 },
+    { "id": "at_gantry_b", "kind": "stone_gantry", "x": -162.0, "z": 22.0, "yaw": 72.0, "h": 6.2, "grounded": true, "seed": 9205 },
+    { "id": "at_block_a", "kind": "quarry_block", "x": -152.0, "z": 4.0, "yaw": 90.0, "w": 4.6, "d": 1.7, "h": 1.35, "flag": true, "grounded": true, "seed": 9207 },
+    { "id": "at_block_b", "kind": "quarry_block", "x": -152.0, "z": 12.0, "yaw": 84.0, "w": 3.6, "d": 1.4, "h": 1.15, "flag": true, "grounded": true, "seed": 9209 },
+    { "id": "at_block_c", "kind": "quarry_block", "x": -172.0, "z": 8.0, "yaw": 12.0, "w": 5.1, "d": 1.6, "h": 1.25, "flag": false, "grounded": true, "seed": 9211 },
+    { "id": "at_block_d", "kind": "quarry_block", "x": -170.0, "z": -16.0, "yaw": -18.0, "w": 3.8, "d": 1.5, "h": 1.20, "flag": false, "grounded": true, "seed": 9213 },
+    { "id": "at_forge", "kind": "smithy_forge", "x": -173.0, "z": 26.0, "yaw": 90.0, "flag": true, "grounded": true, "seed": 9215 },
+    { "id": "at_timber", "kind": "timber_stack", "x": -154.0, "z": -18.0, "yaw": 6.0, "bays": 4, "grounded": true, "seed": 9217 },
+    { "id": "at_cart", "kind": "ore_cart", "x": -152.0, "z": 22.0, "yaw": 90.0, "flag": true, "grounded": true, "seed": 9219 },
+    { "id": "vault_paving", "kind": "paving", "x": -172.0, "z": -126.0, "w": 18.0, "d": 18.0, "grounded": true, "pavingStyle": 1, "seed": 9221 },
+    { "id": "vault_lantern_a", "kind": "stone_lantern", "x": -167.0, "z": -121.0, "grounded": true },
+    { "id": "vault_lantern_b", "kind": "stone_lantern", "x": -177.0, "z": -121.0, "grounded": true },
+    { "id": "vault_brazier", "kind": "bronze_brazier", "x": -172.0, "z": -123.0, "w": 1.25, "flag": true, "grounded": true, "seed": 9225 }
+  ],
+  "colliders": [
+    { "id": "at_block_a_solid", "x": -152.0, "z": 4.0, "rx": 2.4, "rz": 1.0, "top": 5.0, "round": false },
+    { "id": "at_block_c_solid", "x": -172.0, "z": 8.0, "rx": 1.0, "rz": 2.6, "top": 5.0, "round": false },
+    { "id": "vault_portal_solid", "x": -172.0, "z": -132.0, "rx": 5.8, "rz": 4.4, "top": 10.5, "round": false }
+  ],
+  "water": []
+}

@@ -2,6 +2,7 @@
 
 #include "maps/toolkit/map_champa_kit.h"
 #include "maps/toolkit/map_imperial_kit.h"
+#include "maps/toolkit/map_megalith_kit.h"
 #include "maps/toolkit/map_port_kit.h"
 #include "raymath.h"
 
@@ -475,6 +476,13 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "hat_boi_stage") == 0) return MAP_PROP_HAT_BOI_STAGE;
     if (strcmp(s, "nipa_palm") == 0) return MAP_PROP_NIPA_PALM;
     if (strcmp(s, "water_shrine") == 0) return MAP_PROP_WATER_SHRINE;
+    if (strcmp(s, "megalith_gate") == 0) return MAP_PROP_MEGALITH_GATE;
+    if (strcmp(s, "dragon_stair") == 0) return MAP_PROP_DRAGON_STAIR;
+    if (strcmp(s, "quarry_block") == 0) return MAP_PROP_QUARRY_BLOCK;
+    if (strcmp(s, "stone_gantry") == 0) return MAP_PROP_STONE_GANTRY;
+    if (strcmp(s, "tiered_altar") == 0) return MAP_PROP_TIERED_ALTAR;
+    if (strcmp(s, "memorial_shrine") == 0) return MAP_PROP_MEMORIAL_SHRINE;
+    if (strcmp(s, "stepped_well") == 0) return MAP_PROP_STEPPED_WELL;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -875,6 +883,13 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
             case MAP_PROP_SHOPHOUSE_ROW: hw = (p->bays > 1 ? p->bays : 3) * 2.1f + 0.8f; hd = 4.2f; front = 1.5f; break;
             case MAP_PROP_HAT_BOI_STAGE: hw = p->w * 0.5f + 1.2f; hd = p->d * 0.5f + 1.2f; front = 1.6f; break;
             case MAP_PROP_WATER_SHRINE: hw = 4.8f; hd = 5.0f; front = 1.6f; break;
+            case MAP_PROP_MEGALITH_GATE: hw = p->w * 0.5f + 1.4f; hd = 6.2f; break;
+            case MAP_PROP_DRAGON_STAIR: hw = p->w * 0.5f + 1.4f; hd = p->d * 0.5f + 1.0f; front = 1.4f; break;
+            case MAP_PROP_QUARRY_BLOCK: hw = p->d * 0.6f + 0.8f; hd = p->w * 0.6f + 0.8f; break;
+            case MAP_PROP_STONE_GANTRY: hw = 3.6f; hd = 2.8f; break;
+            case MAP_PROP_TIERED_ALTAR: hw = p->w * 0.5f + 2.4f; hd = p->w * 0.5f + 2.4f; break;
+            case MAP_PROP_MEMORIAL_SHRINE: hw = 4.8f; hd = 5.0f; front = 1.6f; break;
+            case MAP_PROP_STEPPED_WELL: hw = p->w * 0.5f + 1.2f; hd = p->w * 0.5f + 1.2f; break;
             default: continue;
         }
         hw = fmaxf(hw,1.5f)+0.8f;
@@ -1121,6 +1136,35 @@ void MapZoneData_DrawProps(const MapZoneData *data,
                 break;
             case MAP_PROP_WATER_SHRINE:
                 PortKit_DrawWaterShrine(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_MEGALITH_GATE:
+                MegalithKit_DrawPomeloArchGate(origin, p->yaw, p->bays > 0 ? p->bays : 1,
+                    p->w > 8.0f ? p->w : 13.4f, p->h > 5.0f ? p->h : 7.8f, p->seed);
+                break;
+            case MAP_PROP_DRAGON_STAIR:
+                MegalithKit_DrawHeadlessDragonStair(origin, p->yaw,
+                    p->w > 3.0f ? p->w : 6.0f, p->h > 0.8f ? p->h : 1.8f,
+                    p->d > 3.0f ? p->d : 6.2f, p->seed);
+                break;
+            case MAP_PROP_QUARRY_BLOCK:
+                MegalithKit_DrawQuarryBlock(origin, p->yaw,
+                    p->w > 1.0f ? p->w : 3.4f, p->d > 0.6f ? p->d : 1.5f,
+                    p->h > 0.5f ? p->h : 1.1f, p->flag, p->seed);
+                break;
+            case MAP_PROP_STONE_GANTRY:
+                MegalithKit_DrawStoneGantry(origin, p->yaw,
+                    p->h > 4.0f ? p->h : 6.4f, p->seed);
+                break;
+            case MAP_PROP_TIERED_ALTAR:
+                MegalithKit_DrawTieredAltar(origin, p->yaw,
+                    p->w > 8.0f ? p->w : 22.0f, p->bays > 1 ? p->bays : 4, p->seed);
+                break;
+            case MAP_PROP_MEMORIAL_SHRINE:
+                MegalithKit_DrawMemorialSlabShrine(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_STEPPED_WELL:
+                MegalithKit_DrawSteppedWell(origin, p->yaw,
+                    p->w > 4.0f ? p->w : 8.0f, p->seed);
                 break;
         }
     }
