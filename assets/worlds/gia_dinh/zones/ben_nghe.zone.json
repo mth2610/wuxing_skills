@@ -1,0 +1,36 @@
+{
+  "id": "ben_nghe",
+  "builder": "ben_nghe",
+  "minX": -40.0,
+  "minZ": 108.0,
+  "maxX": 110.0,
+  "maxZ": 210.0,
+  "loadRadius": 540.0,
+  "unloadRadius": 680.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "GIA_DINH_BEN_NGHE_MARKET", "x": 36.0, "z": 138.0 },
+    { "id": "GIA_DINH_BEN_NGHE_PIER", "x": 38.0, "z": 158.0 }
+  ],
+  "height_stamps": [
+    { "id": "ben_nghe_quay", "kind": "rect", "x0": 8.0, "x1": 74.0, "z0": 118.0, "z1": 158.0, "feather": 5.0, "targetY": 2.80 }
+  ],
+  "props": [
+    { "id": "bn_paving", "kind": "paving", "x": 40.0, "z": 139.0, "w": 52.0, "d": 26.0, "grounded": true, "pavingStyle": 0, "seed": 7201 },
+    { "id": "bn_shop_n", "kind": "shophouse_row", "x": 32.0, "z": 128.0, "yaw": 0.0, "bays": 4, "grounded": true, "seed": 7203 },
+    { "id": "bn_shop_e", "kind": "shophouse_row", "x": 58.0, "z": 136.0, "yaw": -90.0, "bays": 3, "grounded": true, "seed": 7205 },
+    { "id": "bn_stall_a", "kind": "market_stall", "x": 26.0, "z": 144.0, "yaw": 0.0, "grounded": true, "seed": 7207 },
+    { "id": "bn_stall_b", "kind": "market_stall", "x": 34.0, "z": 144.0, "yaw": 0.0, "grounded": true, "seed": 7209 },
+    { "id": "bn_noodle", "kind": "noodle_stall", "x": 44.0, "z": 144.0, "yaw": 180.0, "grounded": true, "seed": 7211 },
+    { "id": "bn_hoist", "kind": "harbor_hoist", "x": 22.0, "z": 150.0, "yaw": 0.0, "h": 5.8, "grounded": true, "seed": 7213 },
+    { "id": "bn_junk_a", "kind": "river_junk", "x": 26.0, "y": 1.15, "z": 170.0, "yaw": 92.0, "w": 13.5, "d": 3.5, "grounded": false, "flag": true, "seed": 7217 },
+    { "id": "bn_barge_a", "kind": "wooden_barge", "x": 52.0, "y": 1.15, "z": 168.0, "yaw": 84.0, "w": 9.4, "d": 2.7, "grounded": false, "flag": true, "seed": 7219 },
+    { "id": "bn_nipa_w", "kind": "nipa_palm", "x": 10.0, "y": 1.35, "z": 159.0, "yaw": 24.0, "w": 1.2, "grounded": false, "seed": 7221 },
+    { "id": "bn_nipa_e", "kind": "nipa_palm", "x": 70.0, "y": 1.35, "z": 159.0, "yaw": -18.0, "w": 1.1, "grounded": false, "seed": 7223 }
+  ],
+  "colliders": [
+    { "id": "bn_shop_n_solid", "x": 32.0, "z": 128.0, "rx": 8.6, "rz": 3.4, "top": 9.0, "round": false },
+    { "id": "bn_shop_e_solid", "x": 58.0, "z": 136.0, "rx": 3.4, "rz": 6.5, "top": 9.0, "round": false }
+  ],
+  "water": []
+}

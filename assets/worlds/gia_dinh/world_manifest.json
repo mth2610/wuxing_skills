@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "elevation_asset": "assets/maps/gia_dinh/elevation.bin",
+  "zones": [
+    { "id": "bat_quai", "file": "zones/bat_quai.zone.json", "builder": "bat_quai" },
+    { "id": "ben_nghe", "file": "zones/ben_nghe.zone.json", "builder": "ben_nghe" },
+    { "id": "ba_son", "file": "zones/ba_son.zone.json", "builder": "ba_son" },
+    { "id": "dinh_lang", "file": "zones/dinh_lang.zone.json", "builder": "dinh_lang" }
+  ]
+}

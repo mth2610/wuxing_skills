@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -57,8 +58,44 @@ def read_ifd(path, requested):
     return endian, tags
 
 
+def _decode_deflate_tiles(source, endian, cols, rows, tags):
+    """Zero-disk-overhead decoder for tiled Deflate (tag 259=8) Float32 COGs."""
+    if tags.get(258) != (32,) or tags.get(259) != (8,) or tags.get(339) != (3,):
+        return None
+    if 322 not in tags or 323 not in tags or 324 not in tags or 325 not in tags:
+        return None
+    tw, th = tags[322][0], tags[323][0]
+    predictor = tags.get(317, (1,))[0]
+    if predictor not in (1, 3):
+        return None
+    offsets, sizes = tags[324], tags[325]
+    tx_count = (cols + tw - 1) // tw
+    ty_count = (rows + th - 1) // th
+    if len(offsets) != tx_count * ty_count:
+        return None
+    pixels = np.empty((rows, cols), dtype=np.float32)
+    with source.open("rb") as stream:
+        for ty in range(ty_count):
+            for tx in range(tx_count):
+                idx = ty * tx_count + tx
+                stream.seek(offsets[idx])
+                raw = zlib.decompress(stream.read(sizes[idx]))
+                if predictor == 3:
+                    b = np.frombuffer(raw, dtype=np.uint8).reshape(th, tw * 4).copy()
+                    np.cumsum(b, axis=1, dtype=np.uint8, out=b)
+                    planes = b.reshape(th, 4, tw)
+                    tile_bytes = np.ascontiguousarray(planes.transpose(0, 2, 1))
+                    tile = tile_bytes.view(">f4").reshape(th, tw).astype(np.float32)
+                else:
+                    tile = np.frombuffer(raw, dtype=endian + "f4").reshape(th, tw)
+                y0, x0 = ty * th, tx * tw
+                y1, x1 = min(rows, y0 + th), min(cols, x0 + tw)
+                pixels[y0:y1, x0:x1] = tile[:y1 - y0, :x1 - x0]
+    return pixels
+
+
 def read_source(source, expect_west, expect_north):
-    _, tags = read_ifd(source, {256, 257, 33550, 33922, 34735})
+    endian, tags = read_ifd(source, {256, 257, 258, 259, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735})
     cols, rows = tags[256][0], tags[257][0]
     spacing_lon, spacing_lat, _ = tags[33550]
     px, py, _, longitude, latitude, _ = tags[33922][:6]
@@ -77,6 +114,9 @@ def read_source(source, expect_west, expect_north):
     north = latitude + py * spacing_lat
     if not (math.isclose(west, expect_west) and math.isclose(north, expect_north)):
         raise ValueError(f"Expected tile west={expect_west} north={expect_north}, got {west}, {north}")
+    pixels = _decode_deflate_tiles(source, endian, cols, rows, tags)
+    if pixels is not None:
+        return pixels, (west, north, spacing_lon, spacing_lat)
     tiffcp = shutil.which("tiffcp")
     if tiffcp is None:
         raise RuntimeError("LibTIFF tiffcp is required to decode the source COG")

@@ -1,0 +1,32 @@
+{
+  "id": "ba_son",
+  "builder": "ba_son",
+  "minX": 112.0,
+  "minZ": -110.0,
+  "maxX": 220.0,
+  "maxZ": -8.0,
+  "loadRadius": 560.0,
+  "unloadRadius": 700.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "GIA_DINH_BA_SON_SHIPYARD", "x": 152.0, "z": -56.0 }
+  ],
+  "height_stamps": [
+    { "id": "ba_son_yard", "kind": "rect", "x0": 128.0, "x1": 172.0, "z0": -84.0, "z1": -26.0, "feather": 5.0, "targetY": 2.80 }
+  ],
+  "props": [
+    { "id": "bs_paving", "kind": "paving", "x": 148.0, "z": -54.0, "w": 30.0, "d": 42.0, "grounded": true, "pavingStyle": 0, "seed": 7301 },
+    { "id": "bs_slip_n", "kind": "shipyard_slipway", "x": 168.0, "y": 1.15, "z": -66.0, "yaw": 90.0, "grounded": true, "seed": 7303 },
+    { "id": "bs_slip_s", "kind": "shipyard_slipway", "x": 168.0, "y": 1.15, "z": -46.0, "yaw": 90.0, "grounded": true, "seed": 7305 },
+    { "id": "bs_cargo_hall", "kind": "cargo_hall", "x": 142.0, "z": -56.0, "yaw": 90.0, "w": 14.0, "d": 6.8, "grounded": true },
+    { "id": "bs_timber", "kind": "timber_stack", "x": 150.0, "z": -36.0, "yaw": 8.0, "bays": 4, "grounded": true, "seed": 7307 },
+    { "id": "bs_hoist", "kind": "harbor_hoist", "x": 162.0, "z": -32.0, "yaw": 90.0, "h": 6.2, "grounded": true, "seed": 7309 },
+    { "id": "bs_junk_hero", "kind": "river_junk", "x": 192.0, "y": 1.15, "z": -56.0, "yaw": 6.0, "w": 15.2, "d": 3.8, "grounded": false, "flag": true, "seed": 7311 },
+    { "id": "bs_nipa_n", "kind": "nipa_palm", "x": 169.0, "y": 1.35, "z": -79.0, "yaw": 12.0, "w": 1.3, "grounded": false, "seed": 7313 },
+    { "id": "bs_nipa_s", "kind": "nipa_palm", "x": 169.0, "y": 1.35, "z": -30.0, "yaw": 48.0, "w": 1.2, "grounded": false, "seed": 7315 }
+  ],
+  "colliders": [
+    { "id": "bs_cargo_solid", "x": 142.0, "z": -56.0, "rx": 3.6, "rz": 7.2, "top": 7.5, "round": false }
+  ],
+  "water": []
+}

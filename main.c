@@ -61,6 +61,7 @@
 #include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
 #include "maps/worlds/co_loa/co_loa.h"
 #include "maps/worlds/do_ban/do_ban.h"
+#include "maps/worlds/gia_dinh/gia_dinh.h"
 #include "game/bai_dau_episode.h"
 #include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
@@ -1528,6 +1529,8 @@ int main(int argc, char **argv) {
                 GameScreen_SetExploreCoLoa(true);
             } else if (hubParam == UI_HUB_LOCATION_DO_BAN) {
                 GameScreen_SetExploreDoBan(true);
+            } else if (hubParam == UI_HUB_LOCATION_GIA_DINH) {
+                GameScreen_SetExploreGiaDinh(true);
             } else {
                 if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
                     if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))
@@ -2415,6 +2418,8 @@ int main(int argc, char **argv) {
         CoLoa_PrepareFrame(camera);
     else if (activeMapName && strcmp(activeMapName, "DO_BAN") == 0)
         DoBan_PrepareFrame(camera);
+    else if (activeMapName && strcmp(activeMapName, "GIA_DINH") == 0)
+        GiaDinh_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");

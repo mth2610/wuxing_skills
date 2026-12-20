@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "source": {
+    "dataset": "Copernicus DEM GLO-30 digital surface model",
+    "tile": "Copernicus_DSM_COG_10_N10_00_E106_00_DEM",
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N10_00_E106_00_DEM/Copernicus_DSM_COG_10_N10_00_E106_00_DEM.tif",
+    "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
+    "sha256": "37e5afce5979cf5d73da47f770d143dd8dfb8bc4e3f34caeb09d7fab3cbebd0c",
+    "horizontal_crs": "EPSG:4326",
+    "vertical_crs": "EPSG:3855 (EGM2008 height)",
+    "pixel_registration": "point",
+    "spacing_degrees_lon_lat": [
+      0.0002777777777777778,
+      0.0002777777777777778
+    ]
+  },
+  "bake": {
+    "asset": "elevation.bin",
+    "sha256": "4eba0013858148ba4af2dce572c36737cf57dba154dc59477b819203dc2cc39c",
+    "horizontal_crs": "EPSG:32648",
+    "sampling": "bilinear from the full-resolution source COG",
+    "axes": "+X east, +Y up, +Z south. All values in metres.",
+    "width": 501,
+    "height": 501,
+    "spacing_xz_m": [
+      30,
+      30
+    ],
+    "local_bounds_xz_m": [
+      -7500,
+      -7500,
+      7500,
+      7500
+    ],
+    "utm_bounds_e_n_m": [
+      678679.4588768332,
+      1185246.8796480636,
+      693679.4588768332,
+      1200246.8796480636
+    ],
+    "wgs84_bounds_lon_lat": [
+      106.6338597557667,
+      10.717016704662372,
+      106.77177093328574,
+      10.853372665458252
+    ],
+    "local_height_range_m": [
+      -12.448836326599121,
+      35.123050689697266
+    ]
+  },
+  "placement": {
+    "thanh_gia_dinh": {
+      "status": "real site origin used as local elevation datum",
+      "lat_lon": [
+        10.7852,
+        106.7028
+      ],
+      "utm_e_n_m": [
+        686179.4588768332,
+        1192746.8796480636
+      ],
+      "local_xyz_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vertical_origin_egm2008_m": 8.82598430907273,
+      "vertical_datum_mode": "median ring 600..1800 m (origin raw=16.30 m)",
+      "origin_raw_dsm_egm2008_m": 16.296663354525116
+    },
+    "ba_son_shipyard": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        10.7831,
+        106.7086
+      ],
+      "utm_e_n_m": [
+        686815.0871480063,
+        1192518.1230352835
+      ],
+      "local_xyz_m": [
+        635.6282711731037,
+        -3.592008189883048,
+        228.75661278003827
+      ],
+      "egm2008_m": 5.233976119189682
+    },
+    "cho_ben_thanh": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        10.7731,
+        106.6983
+      ],
+      "utm_e_n_m": [
+        685694.7280646092,
+        1191405.711509019
+      ],
+      "local_xyz_m": [
+        -484.7308122239774,
+        0.5304856105377826,
+        1341.168139044661
+      ],
+      "egm2008_m": 9.356469919610513
+    }
+  }
+}

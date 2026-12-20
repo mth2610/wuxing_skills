@@ -83,6 +83,13 @@ typedef enum {
     MAP_PROP_GO_SANH_KILN,    // "go_sanh_kiln": flag=active
     MAP_PROP_CHAMPA_BRAZIER,  // "champa_brazier": w=scale, flag=lit
     MAP_PROP_WEAVING_LOOM,    // "weaving_loom": khung dệt thổ cẩm Champa
+    MAP_PROP_VAUBAN_GATE,     // "vauban_gate": w=clearWidth, h=height
+    MAP_PROP_RIVER_JUNK,      // "river_junk": w=length, d=width, y=waterY, flag=hasSail
+    MAP_PROP_SHIPYARD_SLIPWAY,// "shipyard_slipway": y=waterY
+    MAP_PROP_SHOPHOUSE_ROW,   // "shophouse_row": bays=2..5
+    MAP_PROP_HAT_BOI_STAGE,   // "hat_boi_stage": w=width, d=depth
+    MAP_PROP_NIPA_PALM,       // "nipa_palm": w=scale
+    MAP_PROP_WATER_SHRINE,    // "water_shrine": miếu bến sông / miếu Nghinh Ông motif
 } MapZonePropKind;
 
 typedef struct {

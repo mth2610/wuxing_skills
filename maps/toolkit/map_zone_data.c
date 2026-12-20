@@ -2,6 +2,7 @@
 
 #include "maps/toolkit/map_champa_kit.h"
 #include "maps/toolkit/map_imperial_kit.h"
+#include "maps/toolkit/map_port_kit.h"
 #include "raymath.h"
 
 #include <ctype.h>
@@ -467,6 +468,13 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "go_sanh_kiln") == 0) return MAP_PROP_GO_SANH_KILN;
     if (strcmp(s, "champa_brazier") == 0) return MAP_PROP_CHAMPA_BRAZIER;
     if (strcmp(s, "weaving_loom") == 0) return MAP_PROP_WEAVING_LOOM;
+    if (strcmp(s, "vauban_gate") == 0) return MAP_PROP_VAUBAN_GATE;
+    if (strcmp(s, "river_junk") == 0) return MAP_PROP_RIVER_JUNK;
+    if (strcmp(s, "shipyard_slipway") == 0) return MAP_PROP_SHIPYARD_SLIPWAY;
+    if (strcmp(s, "shophouse_row") == 0) return MAP_PROP_SHOPHOUSE_ROW;
+    if (strcmp(s, "hat_boi_stage") == 0) return MAP_PROP_HAT_BOI_STAGE;
+    if (strcmp(s, "nipa_palm") == 0) return MAP_PROP_NIPA_PALM;
+    if (strcmp(s, "water_shrine") == 0) return MAP_PROP_WATER_SHRINE;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -862,6 +870,11 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
             case MAP_PROP_GO_SANH_KILN: hw = 3.4f; hd = 4.8f; front = 1.5f; break;
             case MAP_PROP_CHAMPA_BRAZIER: hw = 1.2f; hd = 1.2f; break;
             case MAP_PROP_WEAVING_LOOM: hw = 1.3f; hd = 1.6f; break;
+            case MAP_PROP_VAUBAN_GATE: hw = p->w * 0.5f + 3.6f; hd = 4.0f; break;
+            case MAP_PROP_SHIPYARD_SLIPWAY: hw = 4.2f; hd = 6.0f; break;
+            case MAP_PROP_SHOPHOUSE_ROW: hw = (p->bays > 1 ? p->bays : 3) * 2.1f + 0.8f; hd = 4.2f; front = 1.5f; break;
+            case MAP_PROP_HAT_BOI_STAGE: hw = p->w * 0.5f + 1.2f; hd = p->d * 0.5f + 1.2f; front = 1.6f; break;
+            case MAP_PROP_WATER_SHRINE: hw = 4.8f; hd = 5.0f; front = 1.6f; break;
             default: continue;
         }
         hw = fmaxf(hw,1.5f)+0.8f;
@@ -1082,6 +1095,32 @@ void MapZoneData_DrawProps(const MapZoneData *data,
                 break;
             case MAP_PROP_WEAVING_LOOM:
                 ChampaKit_DrawWeavingLoom(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_VAUBAN_GATE:
+                PortKit_DrawVaubanGate(origin, p->yaw,
+                    p->w > 3.5f ? p->w : 6.0f, p->h > 4.0f ? p->h : 5.4f, p->seed);
+                break;
+            case MAP_PROP_RIVER_JUNK:
+                PortKit_DrawRiverJunk(origin, p->yaw,
+                    p->w > 6.0f ? p->w : 12.5f, p->d > 2.0f ? p->d : 3.4f,
+                    p->y, p->flag, p->seed);
+                break;
+            case MAP_PROP_SHIPYARD_SLIPWAY:
+                PortKit_DrawShipyardSlipway(origin, p->yaw, p->y, p->seed);
+                break;
+            case MAP_PROP_SHOPHOUSE_ROW:
+                PortKit_DrawShophouseRow(origin, p->yaw, p->bays, p->seed);
+                break;
+            case MAP_PROP_HAT_BOI_STAGE:
+                PortKit_DrawHatBoiStage(origin, p->yaw,
+                    p->w > 6.0f ? p->w : 10.5f, p->d > 4.5f ? p->d : 7.0f, p->seed);
+                break;
+            case MAP_PROP_NIPA_PALM:
+                PortKit_DrawNipaPalmClump(origin, p->yaw,
+                    p->w > 0.4f && p->w < 3.0f ? p->w : 1.0f, p->seed);
+                break;
+            case MAP_PROP_WATER_SHRINE:
+                PortKit_DrawWaterShrine(origin, p->yaw, p->seed);
                 break;
         }
     }
