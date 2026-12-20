@@ -2549,7 +2549,7 @@ int main(int argc, char **argv) {
        EndTextureMode resets the camera — see SceneTargets_CaptureBackgroundLuma. */
     if (benchmarkVisible) profileTime[4] = GetTime();
     PASS_MARK("opaque");
-    if (SceneTargets_NeedsBackgroundLuma()) {
+    if (SceneTargets_NeedsMidFrameBackgroundLuma()) {
         MyEndMode3D();
         SceneTargets_CaptureBackgroundLuma();
         MyBeginMode3D(camera, false);
@@ -2607,6 +2607,7 @@ int main(int argc, char **argv) {
     MyEndMode3D();
     SceneTargets_End();
     Net_PumpSubFrame();
+    SceneTargets_CaptureBackgroundLuma(); // no-op if already captured mid-frame for VFX
     SceneTargets_SnapshotDepth(); // soft particles: snapshot this frame's depth for next frame's sampling
 
     /* SSF & 3D metaball fluid producers submit their streams/blobs before the

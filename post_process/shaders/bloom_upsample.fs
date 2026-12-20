@@ -12,7 +12,7 @@ uniform float u_scatter;
 out vec4 finalColor;
 
 vec3 SafeTap(vec2 uv) {
-    vec3 c = texture(texture0, uv).rgb;
+    vec3 c = textureLod(texture0, uv, 0.0).rgb;
     if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
     return clamp(c, vec3(0.0), vec3(65000.0));
 }

@@ -76,7 +76,7 @@ vec2 SafeUV(vec2 uv, vec2 texel) {
     return clamp(uv, halfTexel, vec2(1.0) - halfTexel);
 }
 vec3 SceneSample(vec2 uv) {
-    return texture(texture0, SafeUV(uv, u_sceneTexel)).rgb;
+    return textureLod(texture0, SafeUV(uv, u_sceneTexel), 0.0).rgb;
 }
 float Noise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -208,7 +208,7 @@ void main() {
     // 1c. GTAO: a linear interpolation between unoccluded and tinted
     // occlusion. Do not apply (1-AO) twice in the tinted branch.
     if (u_gtaoEnabled > 0.5 && u_gtaoStrength > 0.0001) {
-        float ao = clamp(SafeFloat(texture(u_gtaoTex, uv).r, 1.0), 0.0, 1.0);
+        float ao = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
         float occ = (1.0 - ao) * clamp(u_gtaoStrength, 0.0, 1.0);
         sceneCol *= mix(vec3(1.0), clamp(u_gtaoTint, 0.0, 1.0), occ);
     }
@@ -221,7 +221,7 @@ void main() {
     bool gradeOn = u_colorGradeEnabled > 0.5;
     bool shoulderOn = u_shoulderView > 0.5;
     if (u_autoExposure > 0.0 && (toneOn || shoulderOn || (bloomOn && u_bloomVeil > 0.001))) {
-        float autoE = SafeFloat(texture(u_exposureTex, vec2(0.5)).r, 1.0);
+        float autoE = SafeFloat(textureLod(u_exposureTex, vec2(0.5), 0.0).r, 1.0);
         if (autoE > 0.0) exposure *= mix(1.0, clamp(autoE, 0.1, 10.0), clamp(u_autoExposure, 0.0, 1.0));
     }
     exposure = clamp(exposure, 0.0, 16.0);
@@ -229,10 +229,10 @@ void main() {
     // 2. Bloom (4 bilinear taps = 3x3 tent filter) + Optical Chromatic Glare Veil
     if (bloomOn) {
         vec4 d = u_bloomTexel.xyxy * vec4(-0.5, 0.5, 0.5, -0.5);
-        vec3 bloomAvg = (texture(u_bloomTex, SafeUV(uv + d.xy, u_bloomTexel)).rgb
-                       + texture(u_bloomTex, SafeUV(uv + d.zy, u_bloomTexel)).rgb
-                       + texture(u_bloomTex, SafeUV(uv + d.xw, u_bloomTexel)).rgb
-                       + texture(u_bloomTex, SafeUV(uv + d.zw, u_bloomTexel)).rgb) * 0.25;
+        vec3 bloomAvg = (textureLod(u_bloomTex, SafeUV(uv + d.xy, u_bloomTexel), 0.0).rgb
+                       + textureLod(u_bloomTex, SafeUV(uv + d.zy, u_bloomTexel), 0.0).rgb
+                       + textureLod(u_bloomTex, SafeUV(uv + d.xw, u_bloomTexel), 0.0).rgb
+                       + textureLod(u_bloomTex, SafeUV(uv + d.zw, u_bloomTexel), 0.0).rgb) * 0.25;
         vec3 bloom = min(SafeHDR(bloomAvg), vec3(64.0)) * max(u_bloomIntensity, 0.0);
         float bPeak = max(bloom.r, max(bloom.g, bloom.b));
         if (bPeak > 1e-4 && u_bloomVeil > 0.001) {

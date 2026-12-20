@@ -108,7 +108,8 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
     float bank = 0.0;
     if (reflectedRay.y < 0.35) {
         vec2 horizon = p * 0.025 + reflectedRay.xz * 4.5;
-        canopy = fbm2(horizon * 3.0);
+        vec2 hp = horizon * 3.0;
+        canopy = 0.500 * vnoise(hp) + 0.250 * vnoise(WUXING_FBM_ROT * hp * 2.0) + 0.0625;
         bank = 1.0 - smoothstep(-0.10, 0.22, reflectedRay.y - 0.14 * canopy);
     }
     vec3 sky = MapSkyRadianceLunar(reflectedRay, u_waterToSun, u_surfaceSkyAmbient,
@@ -120,8 +121,8 @@ vec3 MapSurfaceRiver(vec3 base, float shadow)
     vec3 transmission = exp(-vec3(1.58, 0.90, 0.76) * travel);
     float sand = 0.0;
     if (resolved.y > 0.005 && (transmission.r + transmission.g + transmission.b) > 0.02) {
-        vec2 bedXZ = p + ray.xz * travel;
-        sand = fbm2(bedXZ * 2.6) - 0.4375;
+        vec2 bedXZ = (p + ray.xz * travel) * 2.6;
+        sand = (0.500 * vnoise(bedXZ) + 0.250 * vnoise(WUXING_FBM_ROT * bedXZ * 2.0) + 0.0625) - 0.4375;
     }
     vec3 bed = base * vec3(1.20, 1.02, 0.78) * (1.0 + sand * 0.46 * resolved.y);
     vec3 body = mix(base * vec3(0.52, 0.78, 0.85), bed, transmission);

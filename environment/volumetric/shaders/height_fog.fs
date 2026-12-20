@@ -167,7 +167,7 @@ float PositiveHeightIntegral(float y0,float y1,float len,float k) {
     return len*(below+(1.0-below)*exp(-k*lo)*ratio);
 }
 void main() {
-    float sceneDepth = texture(texture0, fragTexCoord).r;
+    float sceneDepth = textureLod(texture0, fragTexCoord, 0.0).r;
     bool isSky = (!(sceneDepth > 0.001) || sceneDepth >= (u_depthFar>0.0 ? u_depthFar*0.999999 : 900.0));
     if (isSky) sceneDepth = u_maxDist;
 
@@ -198,15 +198,20 @@ void main() {
     float localScatterSum=0.0;
     float localDensitySum=0.0;
     if (u_volumeCount>0 && min(startPos.y,endPos.y)<=u_volYBounds.y && max(startPos.y,endPos.y)>=u_volYBounds.x) {
-        for (int i=0;i<clamp(u_volumeCount,0,8);++i) {
-            vec2 span=LocalInterval(i,rayOrigin,rayDir,tStart,rayDist);
+        int volCount = clamp(u_volumeCount, 0, 8);
+        for (int i = 0; i < volCount; ++i) {
+            if (u_volExtentsDense[i].w <= 0.0 &&
+                max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) <= 1e-5)
+                continue;
+            vec2 span = LocalInterval(i, rayOrigin, rayDir, tStart, rayDist);
+            if (span.y <= span.x) continue;
             float segS, segA;
             vec3 segE;
-            LocalSegmentMedia(i,rayOrigin,rayDir,span,segS,segA,segE);
-            localScatterSum+=segS;
-            localDensitySum+=(segS + segA);
-            localFogAccum+=u_volColorSoft[i].rgb*segS;
-            localEmitAccum+=segE;
+            LocalSegmentMedia(i, rayOrigin, rayDir, span, segS, segA, segE);
+            localScatterSum += segS;
+            localDensitySum += (segS + segA);
+            localFogAccum += u_volColorSoft[i].rgb * segS;
+            localEmitAccum += segE;
         }
     }
     // Distant aerial perspective boost for distant terrain and sky horizon (14m..maxDist)

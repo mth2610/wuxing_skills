@@ -327,9 +327,9 @@ Texture2D TAA_Resolve(Texture2D currHdr)
         SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
     }
     if (s_locFastTaps >= 0) {
-        /* Full 3x3 rounded neighborhood on HIGH/ULTRA preserves diagonal
-           clothing & foliage silhouettes without false subpixel clipping. */
-        float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
+        /* 5-tap axial cross on HIGH (matches taa.fs contract, 44% fewer full-res
+           RGBA16F fetches); full 3x3 rounded neighborhood reserved for ULTRA. */
+        float fastTaps = (GfxQuality_Get() >= GFX_ULTRA) ? 0.0f : 1.0f;
         SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
     }
     rlDisableColorBlend();

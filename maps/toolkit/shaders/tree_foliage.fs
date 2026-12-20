@@ -2,6 +2,7 @@
 #include "core/shaders/common/vfx_lights.glsl"
 #include "core/shaders/common/noise.glsl"
 #include "maps/toolkit/shaders/tree_bark.glsl"
+#define MAP_SHADOW_NEAR_PRIORITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
@@ -104,7 +105,7 @@ void main()
     vec4 tex = vec4(1.0);
     if (isFoliage && !lodRejected)
         tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
-    float texLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+    float texLuma = (isFoliage && !individualBlade) ? dot(tex.rgb, vec3(0.299, 0.587, 0.114)) : 0.0;
     vec2 lumaGrad = vec2(dFdx(texLuma), dFdy(texLuma));
     if (lodRejected)
         discard;
@@ -222,12 +223,17 @@ void main()
         }
     }
 
-    float shadow = (v_lightSpace.w > 0.0)
-        ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
-        : 1.0;
-    float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
-
     float ndlRaw = dot(N, L);
+    // Unlit back-facing bark has zero diffuse, SSS, specular, and sparkle; skip shadow & cloud fetches.
+    float shadow = 0.0;
+    float directVis = 0.0;
+    if (isFoliage || ndlRaw > 0.0) {
+        shadow = (v_lightSpace.w > 0.0)
+            ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
+            : 1.0;
+        directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
+    }
+
     float ndl = isFoliage ? clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0) : max(ndlRaw, 0.0);
     if (individualBlade)
         ndl = clamp((ndlRaw + 0.24) * (1.0 / 1.24), 0.0, 1.0);

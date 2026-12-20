@@ -23,6 +23,7 @@ typedef struct MapShadowLocCache
     int locShadowTexel;
     int locStaticLightVP;
     int locStaticShadowTexel;
+    int locShadowMetrics;
 } MapShadowLocCache;
 
 static MapShadowLocCache s_shadowLocCache[MAP_SHADOW_CACHE_CAPACITY];
@@ -55,6 +56,7 @@ static const MapShadowLocCache *MapShadowGetOrPopulateCache(Shader shader)
     entry->locShadowTexel = GetShaderLocation(shader, "u_shadowTexel");
     entry->locStaticLightVP = GetShaderLocation(shader, "u_staticLightVP");
     entry->locStaticShadowTexel = GetShaderLocation(shader, "u_staticShadowTexel");
+    entry->locShadowMetrics = GetShaderLocation(shader, "u_shadowMetrics");
     return entry;
 }
 
@@ -162,19 +164,30 @@ void MapShadow_UpdateShader(Shader shader)
     // for immediate geometry.
     const Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
 
+    float shadowMetrics[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (dynamicEnabled)
     {
-        MapShadowSetMatrixLoc(shader, cache->locLightVP,
-                              MatrixMultiply(worldFromShaderSpace, EnvShadow_GetLightVP()));
-        MapShadowSetFloatLoc(shader, cache->locShadowTexel,
-                             shadowMap.width > 0 ? 1.0f / (float)shadowMap.width : 1.0f / 1024.0f);
+        const Matrix dynVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetLightVP());
+        const float dynTexel = shadowMap.width > 0 ? 1.0f / (float)shadowMap.width : 1.0f / 1024.0f;
+        const float r0Sq = fmaxf(dynVP.m0 * dynVP.m0 + dynVP.m4 * dynVP.m4 + dynVP.m8 * dynVP.m8, 1e-12f);
+        const float r2Sq = fmaxf(dynVP.m2 * dynVP.m2 + dynVP.m6 * dynVP.m6 + dynVP.m10 * dynVP.m10, 1e-12f);
+        shadowMetrics[0] = dynTexel * 2.0f / sqrtf(r0Sq);
+        shadowMetrics[1] = 0.5f * sqrtf(r2Sq);
+        MapShadowSetMatrixLoc(shader, cache->locLightVP, dynVP);
+        MapShadowSetFloatLoc(shader, cache->locShadowTexel, dynTexel);
     }
 
     if (staticEnabled)
     {
-        MapShadowSetMatrixLoc(shader, cache->locStaticLightVP,
-                              MatrixMultiply(worldFromShaderSpace, EnvShadow_GetStaticLightVP()));
-        MapShadowSetFloatLoc(shader, cache->locStaticShadowTexel,
-                             staticMap.width > 0 ? 1.0f / (float)staticMap.width : 1.0f / 512.0f);
+        const Matrix statVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetStaticLightVP());
+        const float statTexel = staticMap.width > 0 ? 1.0f / (float)staticMap.width : 1.0f / 512.0f;
+        const float r0Sq = fmaxf(statVP.m0 * statVP.m0 + statVP.m4 * statVP.m4 + statVP.m8 * statVP.m8, 1e-12f);
+        const float r2Sq = fmaxf(statVP.m2 * statVP.m2 + statVP.m6 * statVP.m6 + statVP.m10 * statVP.m10, 1e-12f);
+        shadowMetrics[2] = statTexel * 2.0f / sqrtf(r0Sq);
+        shadowMetrics[3] = 0.5f * sqrtf(r2Sq);
+        MapShadowSetMatrixLoc(shader, cache->locStaticLightVP, statVP);
+        MapShadowSetFloatLoc(shader, cache->locStaticShadowTexel, statTexel);
     }
+    if (cache->locShadowMetrics >= 0)
+        SetShaderValue(shader, cache->locShadowMetrics, shadowMetrics, SHADER_UNIFORM_VEC4);
 }

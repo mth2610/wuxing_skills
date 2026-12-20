@@ -56,20 +56,22 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
     float slope = 1.0 - clamp(dot(canopyN, lightDir), 0.0, 1.0);
 
     float rawDyn = 1.0;
+    float dynEdgeFade = 0.0;
     if (u_shadowEnabled > 0.5 && lightSpace.w > 0.001) {
         float invW = 1.0 / lightSpace.w;
         vec3 projected = (lightSpace.xyz * invW) * 0.5 + 0.5;
         if (all(greaterThan(projected, vec3(0.0))) && all(lessThan(projected, vec3(1.0)))) {
             float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.20);
             if (edgeFade > 0.0) {
+                dynEdgeFade = edgeFade;
                 // World-meter bias scaled to actual dynamic shadow texel & depth range (eliminates
                 // both near-field acne speckles and wide-frustum peter-panning across all maps).
                 // Reject grass-on-grass self-speckling (~0.38 m along light ray) while preserving
                 // full crisp shadows cast onto grass by trees, buildings, rocks, shrubs & characters.
                 // Ground shaders keep tight 1-3 cm bias so grass casts crisp shadows onto soil.
-                float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+                float dynTexel = MapShadowDynWorldTexel();
                 float dynBiasM = max(0.38, dynTexel * mix(2.5, 4.0, slope));
-                float bias = clamp(dynBiasM * MapShadowDepthPerMeter(u_lightVP), 0.0018, 0.0140);
+                float bias = clamp(dynBiasM * MapShadowDynDepthPerMeter(), 0.0018, 0.0140);
                 // Smooth 2x2 bilinear on close foreground blades (< 10m); fast 1-tap beyond 10m.
                 float sampleDyn = (u_shadowFilterQuality >= 0.5 && distToCam < 10.0)
                     ? MapShadowCompareBilinear(shadowMap, projected.xy, projected.z - bias, u_shadowTexel)
@@ -80,15 +82,17 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
     }
 
     float rawCombined = rawDyn;
-    if (u_staticShadowEnabled > 0.5 && staticLightSpace.w > 0.001 && rawDyn > 0.02) {
+    // Dynamic shadow cascade already contains all nearby static casters; match
+    // MAP_SHADOW_NEAR_PRIORITY and skip the static shadow fetch when coverage is full.
+    if (u_staticShadowEnabled > 0.5 && staticLightSpace.w > 0.001 && rawDyn > 0.02 && dynEdgeFade < 1.0) {
         float invW = 1.0 / staticLightSpace.w;
         vec3 projected = (staticLightSpace.xyz * invW) * 0.5 + 0.5;
         if (all(greaterThan(projected, vec3(0.0))) && all(lessThan(projected, vec3(1.0)))) {
             float edgeFade = MapShadowCoverageFadeWidth(projected.xy, 0.10);
             if (edgeFade > 0.0) {
-                float statTexel = MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
+                float statTexel = MapShadowStatWorldTexel();
                 float statBiasM = max(0.14, statTexel * mix(1.5, 2.6, slope));
-                float bias = clamp(statBiasM * MapShadowDepthPerMeter(u_staticLightVP), 0.00050, 0.0045);
+                float bias = clamp(statBiasM * MapShadowStatDepthPerMeter(), 0.00050, 0.0045);
                 // Static shadow texels are 10-15 cm wide; 1-tap compare on slender 1.5 cm blades
                 // is visually indistinguishable and saves 3 texture fetches per sunlit grass fragment.
                 float sampleStatic = MapShadowCompare(staticShadowMap, projected.xy, projected.z - bias);

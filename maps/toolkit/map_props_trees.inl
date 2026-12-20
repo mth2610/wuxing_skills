@@ -2789,8 +2789,16 @@ void MapProp_SetTreeState(MapTreeSystem *sys, MapTreeState state)
 typedef struct
 {
     int index;
+    float distSq;
     unsigned char lodMask; // bit 0 = LOD0, bit 1 = LOD1, bit 2 = LOD2
 } TreeVisEntry;
+
+static int Tree_CmpVisFrontToBack(const void *a, const void *b)
+{
+    const TreeVisEntry *ea = (const TreeVisEntry *)a;
+    const TreeVisEntry *eb = (const TreeVisEntry *)b;
+    return (ea->distSq > eb->distSq) - (ea->distSq < eb->distSq);
+}
 
 static TreeVisEntry *s_treeVisScratch = NULL;
 static int s_treeVisScratchCap = 0;
@@ -2855,9 +2863,13 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
 
     sys->effectiveLod0Dist = lod0Dist;
     sys->effectiveLod1Dist = lod1Dist;
-    // Keep the high-detail mesh footprint bounded independently of the orbit offset.
+    // Keep both high- and mid-detail mesh footprints bounded independently of the orbit offset.
     const float leafNear = (GfxQuality_Get() >= GFX_HIGH) ? 26.0f : 18.0f;
     sys->effectiveLeafLod0Dist = fminf(lod0Dist, leafNear * zoomFactor);
+    const float lod1Cap = (GfxQuality_Get() >= GFX_ULTRA) ? lod1Dist
+                        : (GfxQuality_Get() >= GFX_HIGH)  ? 88.0f * zoomFactor
+                                                          : 68.0f * zoomFactor;
+    sys->effectiveLod1Dist = fminf(lod1Dist, fmaxf(sys->effectiveLeafLod0Dist + 16.0f, lod1Cap));
 
     const float camX = cam.position.x;
     const float camY = cam.position.y;
@@ -2920,7 +2932,7 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
             }
             if (mask != 0u)
             {
-                vis[visCount++] = (TreeVisEntry){i, mask};
+                vis[visCount++] = (TreeVisEntry){i, dSq, mask};
                 h = (h ^ (((unsigned int)i << 3u) | (unsigned int)mask)) * 16777619u;
             }
         }
@@ -2967,6 +2979,10 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
 
         if (h != sys->lastUploadedHash[a])
         {
+            // Sort front-to-back once per visibility change so near trunks and
+            // canopies establish Z before occluded back groves run discard/shadow shading.
+            if (visCount > 1)
+                qsort(vis, (size_t)visCount, sizeof(TreeVisEntry), Tree_CmpVisFrontToBack);
             float *restrict dstTex = sys->visibleTexels[a];
             int writeIdx[3] = {sys->lodOffsets[a][0], sys->lodOffsets[a][1], sys->lodOffsets[a][2]};
             const int endIdx[3] = {
@@ -3075,32 +3091,31 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     const float eLod1 = (sys->effectiveLod1Dist > 1.0f) ? sys->effectiveLod1Dist : sys->lod1Distance;
     float lastSnowAmt = -1.0f;
 
-    for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+    // Draw LOD0 -> LOD1 -> LOD2 across archetypes so nearest opaque trunks and
+    // front canopies populate depth before distant groves shade behind them.
+    for (int lod = 0; lod < 3; lod++)
     {
-        if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
-            continue;
-        const int totalVis = sys->lodCounts[a][0] + sys->lodCounts[a][1] + sys->lodCounts[a][2];
-        if (totalVis <= 0)
-            continue;
-
-        const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
-                                  ? sys->effectiveLeafLod0Dist : eLod0;
-        const float snowAmt = (sys->snowCoverage >= 0.0f)
-                                  ? sys->snowCoverage
-                                  : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
-        if (s_treeLocSnowAmount >= 0 && snowAmt != lastSnowAmt)
+        for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
         {
-            SetShaderValue(sh, s_treeLocSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
-            lastSnowAmt = snowAmt;
-        }
-
-        rlActiveTextureSlot(0);
-        rlEnableTexture(sys->instanceTextures[a].id);
-        for (int lod = 0; lod < 3; lod++)
-        {
+            if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
+                continue;
             const int count = sys->lodCounts[a][lod];
             if (count <= 0)
                 continue;
+
+            const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
+                                      ? sys->effectiveLeafLod0Dist : eLod0;
+            const float snowAmt = (sys->snowCoverage >= 0.0f)
+                                      ? sys->snowCoverage
+                                      : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
+            if (s_treeLocSnowAmount >= 0 && snowAmt != lastSnowAmt)
+            {
+                SetShaderValue(sh, s_treeLocSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+                lastSnowAmt = snowAmt;
+            }
+
+            rlActiveTextureSlot(0);
+            rlEnableTexture(sys->instanceTextures[a].id);
             const int offset = sys->lodOffsets[a][lod];
             if (s_treeLocBaseOffset >= 0)
                 SetShaderValue(sh, s_treeLocBaseOffset, &offset, SHADER_UNIFORM_INT);
@@ -3867,8 +3882,12 @@ void MapProp_UnloadLandmarkTree(MapLandmarkTree *tree)
 void MapProp_DrawLandmarkTree(const MapLandmarkTree *tree, Color tint, Shader receiver, Shader depth, bool staticPass)
 {
     if (!tree || !tree->detail.meshCount) return;
-    // The cached shadow layer must be independent of the camera at capture time.
-    const Model model = tree->useDistant && !staticPass ? tree->distant : tree->detail;
+    // The cached static shadow layer stays camera-independent (detail). Dynamic
+    // shadow capture uses the simplified silhouette (distant) when available to cut
+    // depth-test-less BLEND_OP_MIN overdraw on the 2048^2 R32F target.
+    const bool useDistantShadow = (depth.id != 0 && !staticPass && tree->distant.meshCount > 0);
+    const Model model = (useDistantShadow || (tree->useDistant && !staticPass && tree->distant.meshCount > 0))
+                            ? tree->distant : tree->detail;
     rlDisableBackfaceCulling();
     if (depth.id) {
         Material material = model.materials[0];

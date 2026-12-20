@@ -220,6 +220,9 @@ Texture2D SceneTargets_GetRawDepthTexture(void);
 void SceneTargets_CaptureBackgroundLuma(void);
 // Checks this frame's capture schedule before switching out of 3D mode.
 bool SceneTargets_NeedsBackgroundLuma(void);
+// True only when a VFX consumer recently sampled bg luma and this frame needs
+// a mid-pass capture; otherwise CaptureBackgroundLuma runs after SceneTargets_End.
+bool SceneTargets_NeedsMidFrameBackgroundLuma(void);
 Texture2D SceneTargets_GetBackgroundLuma(void);
 
 /* AUTO EXPOSURE (§7.5) — one scalar, on the GPU, never read back.

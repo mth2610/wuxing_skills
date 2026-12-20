@@ -51,13 +51,13 @@ vec3 ClipHistory(vec3 center, vec3 history, vec3 lo, vec3 hi)
 }
 void main()
 {
-    vec4 currSample = texture(texture0, fragTexCoord);
+    vec4 currSample = textureLod(texture0, fragTexCoord, 0.0);
     vec3 curr = SafeColor(currSample.rgb, vec3(0.0));
     float alpha = (isnan(currSample.a) || isinf(currSample.a)) ? 1.0 : clamp(currSample.a,-65504.0,65504.0);
     finalColor = vec4(curr,alpha);
     if (u_firstFrame > 0.5) return;
 
-    vec3 rawHist = texture(u_historyTex,fragTexCoord).rgb;
+    vec3 rawHist = textureLod(u_historyTex,fragTexCoord,0.0).rgb;
     if (!Finite(rawHist)) return;
     vec3 hist = SafeColor(rawHist,curr);
     float currPeak = Peak(curr), histPeak = Peak(hist);
@@ -78,7 +78,7 @@ void main()
             vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
         );
         for (int k = 0; k < 4; ++k) {
-            vec3 sampleRGB = SafeColor(texture(texture0, fragTexCoord + offsets[k] * u_texelSize).rgb, curr);
+            vec3 sampleRGB = SafeColor(textureLod(texture0, fragTexCoord + offsets[k] * u_texelSize, 0.0).rgb, curr);
             neighborhoodPeak = max(neighborhoodPeak, Peak(sampleRGB));
             vec3 v = RGBToYCoCg(Compress(sampleRGB));
             m1 += v; m2 += v * v;
@@ -93,7 +93,7 @@ void main()
         for (int y=-1; y<=1; ++y) {
             for (int x=-1; x<=1; ++x) {
                 if (x==0 && y==0) continue;
-                vec3 sampleRGB = SafeColor(texture(texture0,fragTexCoord+vec2(float(x),float(y))*u_texelSize).rgb,curr);
+                vec3 sampleRGB = SafeColor(textureLod(texture0,fragTexCoord+vec2(float(x),float(y))*u_texelSize,0.0).rgb,curr);
                 neighborhoodPeak = max(neighborhoodPeak,Peak(sampleRGB));
                 vec3 v = RGBToYCoCg(Compress(sampleRGB));
                 m1+=v; m2+=v*v; lo=min(lo,v); hi=max(hi,v);
@@ -116,8 +116,8 @@ void main()
     // its neighbor texel and false-triggers history rejection.
     float depthReactive = 0.0;
     if (u_depthValid > 0.5) {
-        float dCurr = texture(u_currDepthTex, fragTexCoord).r;
-        float dPrev = texture(u_prevDepthTex, fragTexCoord).r;
+        float dCurr = textureLod(u_currDepthTex, fragTexCoord, 0.0).r;
+        float dPrev = textureLod(u_prevDepthTex, fragTexCoord, 0.0).r;
         bool pValid = dPrev > 0.01 && dPrev < 220.0;
         bool cValid = dCurr > 0.01 && dCurr < 220.0;
         // Exact early-out: when both sky (!cValid && !pValid) or center depths agree within
@@ -134,7 +134,7 @@ void main()
             for (int dy = -1; dy <= 1; ++dy) {
                 for (int dx = -1; dx <= 1; ++dx) {
                     if (dx == 0 && dy == 0) continue;
-                    float dn = texture(u_currDepthTex, fragTexCoord + vec2(float(dx), float(dy)) * dStep).r;
+                    float dn = textureLod(u_currDepthTex, fragTexCoord + vec2(float(dx), float(dy)) * dStep, 0.0).r;
                     if (dn > 0.01 && dn < 220.0) {
                         dMin = min(dMin, dn);
                         dMax = max(dMax, dn);

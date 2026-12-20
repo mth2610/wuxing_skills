@@ -21,7 +21,7 @@ float SafeFloat(float x, float fallback) {
     return (isnan(x) || isinf(x)) ? fallback : x;
 }
 vec3 SafeTap(vec2 uv) {
-    vec3 c = texture(texture0, uv).rgb;
+    vec3 c = textureLod(texture0, uv, 0.0).rgb;
     if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
     c = max(c, vec3(0.0));
     // Common scale rather than independent RGB clipping.

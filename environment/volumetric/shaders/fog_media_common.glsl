@@ -24,23 +24,28 @@ float FogHash31(vec3 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+vec4 FogHash31x4(vec4 px, vec4 py, vec4 pz) {
+    vec4 x = fract(px * 0.1031);
+    vec4 y = fract(py * 0.1031);
+    vec4 z = fract(pz * 0.1031);
+    vec4 d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+    x += d;
+    y += d;
+    z += d;
+    return fract((x + y) * z);
+}
+
 float FogValueNoise3D(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     vec3 u = f * f * (3.0 - 2.0 * f);
-    float n000 = FogHash31(i + vec3(0.0, 0.0, 0.0));
-    float n100 = FogHash31(i + vec3(1.0, 0.0, 0.0));
-    float n010 = FogHash31(i + vec3(0.0, 1.0, 0.0));
-    float n110 = FogHash31(i + vec3(1.0, 1.0, 0.0));
-    float n001 = FogHash31(i + vec3(0.0, 0.0, 1.0));
-    float n101 = FogHash31(i + vec3(1.0, 0.0, 1.0));
-    float n011 = FogHash31(i + vec3(0.0, 1.0, 1.0));
-    float n111 = FogHash31(i + vec3(1.0, 1.0, 1.0));
-    float nx00 = mix(n000, n100, u.x);
-    float nx10 = mix(n010, n110, u.x);
-    float nx01 = mix(n001, n101, u.x);
-    float nx11 = mix(n011, n111, u.x);
-    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+    vec4 ix = i.xxxx + vec4(0.0, 1.0, 0.0, 1.0);
+    vec4 iy = i.yyyy + vec4(0.0, 0.0, 1.0, 1.0);
+    vec4 h0 = FogHash31x4(ix, iy, i.zzzz);
+    vec4 h1 = FogHash31x4(ix, iy, i.zzzz + 1.0);
+    vec4 h = mix(h0, h1, u.z);
+    vec2 mx = mix(h.xz, h.yw, u.x);
+    return mix(mx.x, mx.y, u.y);
 }
 
 float FogFbm3D(vec3 p, float detailWeight) {

@@ -43,7 +43,9 @@ static bool            s_volHistoryValid = false;
 static unsigned int    s_temporalFrameIdx = 0;
 static Shader          s_raymarchShader;
 static Shader          s_compositeShader;
+static Shader          s_heightFogCompositeShader;
 static Shader          s_heightFogShader;
+static int             s_locHfCompDepthFar, s_locHfCompFullDepth, s_locHfCompLowTexel, s_locHfCompDepthThreshold;
 static Texture2D       s_jitterTex;
 
 // Uniform locations — height fog
@@ -316,6 +318,19 @@ void VolumetricFog_Init(int width, int height) {
     s_locCompLowTexel      = FogShaderLocation(s_compositeShader, "u_lowResTexel");
     s_locCompDepthThreshold= FogShaderLocation(s_compositeShader, "u_depthThreshold");
 
+    const char *heightFogCompFs =
+#ifdef __ANDROID__
+        "environment/volumetric/shaders/height_fog_composite.fs";
+#else
+        FileExists("environment/volumetric/shaders/height_fog_composite.fs")
+            ? "environment/volumetric/shaders/height_fog_composite.fs" : "environment/volumetric/shaders/volumetric_composite.fs";
+#endif
+    s_heightFogCompositeShader = FogLoadPreprocessedShader(heightFogCompFs);
+    s_locHfCompDepthFar = FogShaderLocation(s_heightFogCompositeShader, "u_depthFar");
+    s_locHfCompFullDepth = FogShaderLocation(s_heightFogCompositeShader, "u_fullResDepthTex");
+    s_locHfCompLowTexel = FogShaderLocation(s_heightFogCompositeShader, "u_lowResTexel");
+    s_locHfCompDepthThreshold = FogShaderLocation(s_heightFogCompositeShader, "u_depthThreshold");
+
     const char *heightFogFs =
 #ifdef __ANDROID__
         "environment/volumetric/shaders/height_fog.fs";
@@ -371,8 +386,9 @@ void VolumetricFog_Unload(void) {
     FogReleaseTarget();
     if (FogShaderValid(s_raymarchShader)) UnloadShader(s_raymarchShader);
     if (FogShaderValid(s_compositeShader)) UnloadShader(s_compositeShader);
+    if (FogShaderValid(s_heightFogCompositeShader)) UnloadShader(s_heightFogCompositeShader);
     if (FogShaderValid(s_heightFogShader)) UnloadShader(s_heightFogShader);
-    s_raymarchShader=(Shader){0}; s_compositeShader=(Shader){0}; s_heightFogShader=(Shader){0};
+    s_raymarchShader=(Shader){0}; s_compositeShader=(Shader){0}; s_heightFogCompositeShader=(Shader){0}; s_heightFogShader=(Shader){0};
     if (s_jitterTex.id != 0) UnloadTexture(s_jitterTex);
     s_jitterTex = (Texture2D){0};
     s_ready = false;
@@ -691,19 +707,31 @@ void VolumetricFog_Render(Camera3D camera) {
     }
 
     if (renderMode == FOG_MODE_HEIGHT) {
-        SceneTargets_BeginVFXBody();
-
-        rlDrawRenderBatchActive();
-        rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
-        rlMatrixMode(RL_PROJECTION);
-        rlPushMatrix();
-        rlLoadIdentity();
-        rlOrtho(0, SceneTargets_GetWidth(), SceneTargets_GetHeight(), 0, 0.0f, 1.0f);
-        rlMatrixMode(RL_MODELVIEW);
-        rlPushMatrix();
-        rlLoadIdentity();
-
-        BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
+        const bool useFastComp = FogShaderValid(s_heightFogCompositeShader);
+        Shader compSh = useFastComp ? s_heightFogCompositeShader : s_compositeShader;
+        const int locLowTexel = useFastComp ? s_locHfCompLowTexel : s_locCompLowTexel;
+        const int locDepthThresh = useFastComp ? s_locHfCompDepthThreshold : s_locCompDepthThreshold;
+        const int locDepthFar = useFastComp ? s_locHfCompDepthFar : s_locCompDepthFar;
+        const int locFullDepth = useFastComp ? s_locHfCompFullDepth : s_locCompFullDepth;
+        const bool useHalfRes = FogShaderValid(compSh) &&
+                                FogEnsureTarget(sceneWidth, sceneHeight) &&
+                                s_volumetricTarget[0].id != 0;
+        if (useHalfRes) {
+            BeginTextureMode(s_volumetricTarget[0]);
+            rlDisableColorBlend();
+        } else {
+            SceneTargets_BeginVFXBody();
+            rlDrawRenderBatchActive();
+            rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
+            rlMatrixMode(RL_PROJECTION);
+            rlPushMatrix();
+            rlLoadIdentity();
+            rlOrtho(0, SceneTargets_GetWidth(), SceneTargets_GetHeight(), 0, 0.0f, 1.0f);
+            rlMatrixMode(RL_MODELVIEW);
+            rlPushMatrix();
+            rlLoadIdentity();
+            BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
+        }
         BeginShaderMode(s_heightFogShader);
 
         SetShaderValueMatrix(s_heightFogShader, s_locHfInvViewProj, invViewProj);
@@ -747,18 +775,57 @@ void VolumetricFog_Render(Camera3D camera) {
         }
 
         Rectangle srcRect = { 0.0f, 0.0f, (float)sceneDepth.width, -(float)sceneDepth.height };
-        Rectangle dstRect = { 0.0f, 0.0f, (float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight() };
+        Rectangle dstRect = { 0.0f, 0.0f,
+                              (float)(useHalfRes ? s_lowWidth : SceneTargets_GetWidth()),
+                              (float)(useHalfRes ? s_lowHeight : SceneTargets_GetHeight()) };
         DrawTexturePro(sceneDepth, srcRect, dstRect, (Vector2){ 0, 0 }, 0.0f, WHITE);
 
-        EndShaderMode();
-        EndBlendMode();
+        if (useHalfRes) {
+            rlDrawRenderBatchActive();
+            EndShaderMode();
+            rlEnableColorBlend();
+            EndTextureMode();
+            s_volHistoryValid = false;
 
-        rlDrawRenderBatchActive();
-        rlMatrixMode(RL_PROJECTION);
-        rlPopMatrix();
-        rlMatrixMode(RL_MODELVIEW);
-        rlPopMatrix();
-        SceneTargets_EndVFXLayer();
+            SceneTargets_BeginVFXBody();
+            rlDrawRenderBatchActive();
+            rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
+            rlMatrixMode(RL_PROJECTION);
+            rlPushMatrix();
+            rlLoadIdentity();
+            rlOrtho(0, SceneTargets_GetWidth(), SceneTargets_GetHeight(), 0, 0.0f, 1.0f);
+            rlMatrixMode(RL_MODELVIEW);
+            rlPushMatrix();
+            rlLoadIdentity();
+            BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
+            BeginShaderMode(compSh);
+            Vector2 lowTexel = { 1.0f / (float)s_lowWidth, 1.0f / (float)s_lowHeight };
+            float depthThreshold = 2.0f;
+            SetShaderValue(compSh, locLowTexel, &lowTexel, SHADER_UNIFORM_VEC2);
+            SetShaderValue(compSh, locDepthThresh, &depthThreshold, SHADER_UNIFORM_FLOAT);
+            SetShaderValue(compSh, locDepthFar, &depthFar, SHADER_UNIFORM_FLOAT);
+            SetShaderValueTexture(compSh, locFullDepth, sceneDepth);
+            Rectangle volSrcRect = { 0.0f, 0.0f, (float)s_lowWidth, -(float)s_lowHeight };
+            Rectangle fullDstRect = { 0.0f, 0.0f, (float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight() };
+            DrawTexturePro(s_volumetricTarget[0].texture, volSrcRect, fullDstRect, (Vector2){ 0, 0 }, 0.0f, WHITE);
+            EndShaderMode();
+            EndBlendMode();
+            rlDrawRenderBatchActive();
+            rlMatrixMode(RL_PROJECTION);
+            rlPopMatrix();
+            rlMatrixMode(RL_MODELVIEW);
+            rlPopMatrix();
+            SceneTargets_EndVFXLayer();
+        } else {
+            EndShaderMode();
+            EndBlendMode();
+            rlDrawRenderBatchActive();
+            rlMatrixMode(RL_PROJECTION);
+            rlPopMatrix();
+            rlMatrixMode(RL_MODELVIEW);
+            rlPopMatrix();
+            SceneTargets_EndVFXLayer();
+        }
         PASS_MARK("fog_height");
         return;
     }

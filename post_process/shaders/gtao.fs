@@ -39,8 +39,8 @@ vec3 ReconstructViewNormal(vec2 uv, vec3 p, float z, vec3 viewDir)
     vec2 r = SnapUV(uv + vec2(u_texelSize.x, 0.0));
     vec2 d = SnapUV(uv - vec2(0.0, u_texelSize.y));
     vec2 u = SnapUV(uv + vec2(0.0, u_texelSize.y));
-    float zl = texture(texture0, l).r, zr = texture(texture0, r).r;
-    float zd = texture(texture0, d).r, zu = texture(texture0, u).r;
+    float zl = textureLod(texture0, l, 0.0).r, zr = textureLod(texture0, r, 0.0).r;
+    float zd = textureLod(texture0, d, 0.0).r, zu = textureLod(texture0, u, 0.0).r;
     float el = (l.x < uv.x && ValidDepth(zl)) ? abs(zl-z) : 1e20;
     float er = (r.x > uv.x && ValidDepth(zr)) ? abs(zr-z) : 1e20;
     float ed = (d.y < uv.y && ValidDepth(zd)) ? abs(zd-z) : 1e20;
@@ -66,7 +66,7 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     // Missing off-screen information is unoccluded, not a repeated edge sample.
     if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, vec2(1.0)))) return horizon;
     q = SnapUV(q);
-    float z = texture(texture0, q).r;
+    float z = textureLod(texture0, q, 0.0).r;
     if (!ValidDepth(z)) return horizon;
     vec3 delta = ReconstructViewPos(q,z)-p;
     float d2 = dot(delta,delta);
@@ -80,15 +80,17 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     return max(horizon, mix(baseCos,candidate,falloff));
 }
 
-float ArcIntegral(float h, float n, float cosN, float sinN)
+// Exact algebraic form of 0.25 * (cosN + 2*h*sinN - cos(2*h - n)), zero cos() calls.
+// For un-clamped horizons (h = +-acos(c)), cos(2h) = 2c^2 - 1 and sin(2h) = +-2c*sqrt(1-c^2).
+float ArcIntegralExact(float h, float n, float cosN, float sinN, float cos2hMinusN)
 {
-    return 0.25*(cosN + 2.0*h*sinN - cos(2.0*h-n));
+    return 0.25 * (cosN + 2.0 * h * sinN - cos2hMinusN);
 }
 
 void main()
 {
     vec2 uv = SnapUV(fragTexCoord);
-    float z = texture(texture0, uv).r;
+    float z = textureLod(texture0, uv, 0.0).r;
     if (!ValidDepth(z) || z >= 70.0 || !(u_radius > 0.0)) {
         finalColor = vec4(1.0); return;
     }
@@ -142,10 +144,33 @@ void main()
                 hp = SearchHorizon(uv, offset,p,normal,v,invR2,bias,basePos,hp);
                 hn = SearchHorizon(uv,-offset,p,normal,v,invR2,bias,baseNeg,hn);
             }
-            float hPos = min(acos(clamp(hp,-1.0,1.0)), n+HALF_PI);
-            float hNeg = max(-acos(clamp(hn,-1.0,1.0)), n-HALF_PI);
+            float hRawPos = acos(clamp(hp, -1.0, 1.0));
+            float hLimitPos = n + HALF_PI;
+            float hPos, cos2Pos;
+            if (hRawPos < hLimitPos) {
+                hPos = hRawPos;
+                float cp = clamp(hp, -1.0, 1.0);
+                float sp = sqrt(max(1.0 - cp * cp, 0.0));
+                cos2Pos = (2.0 * cp * cp - 1.0) * cosN + (2.0 * cp * sp) * sinN;
+            } else {
+                hPos = hLimitPos;
+                cos2Pos = -cosN;
+            }
+            float hRawNeg = -acos(clamp(hn, -1.0, 1.0));
+            float hLimitNeg = n - HALF_PI;
+            float hNeg, cos2Neg;
+            if (hRawNeg > hLimitNeg) {
+                hNeg = hRawNeg;
+                float cn = clamp(hn, -1.0, 1.0);
+                float sn = sqrt(max(1.0 - cn * cn, 0.0));
+                cos2Neg = (2.0 * cn * cn - 1.0) * cosN - (2.0 * cn * sn) * sinN;
+            } else {
+                hNeg = hLimitNeg;
+                cos2Neg = -cosN;
+            }
             float baseline = cosN+n*sinN;
-            float integral = ArcIntegral(hPos,n,cosN,sinN)+ArcIntegral(hNeg,n,cosN,sinN);
+            float integral = ArcIntegralExact(hPos, n, cosN, sinN, cos2Pos)
+                           + ArcIntegralExact(hNeg, n, cosN, sinN, cos2Neg);
             // Normalize by the unoccluded slice integral. In particular a
             // tilted, unobstructed plane remains white at every tier.
             visible += projectedLength*clamp(integral,0.0,baseline);

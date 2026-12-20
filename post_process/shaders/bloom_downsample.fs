@@ -22,7 +22,7 @@ float Brightness(vec3 c) {
     return mix(max(c.r, max(c.g, c.b)), dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.2);
 }
 vec3 SafeTap(vec2 uv) {
-    vec3 c = texture(texture0, uv).rgb;
+    vec3 c = textureLod(texture0, uv, 0.0).rgb;
     if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
     // Bloom targets have already been energy limited by the bright pass.
     return clamp(c, vec3(0.0), vec3(65000.0));

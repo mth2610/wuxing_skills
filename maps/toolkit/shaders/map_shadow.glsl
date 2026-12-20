@@ -57,6 +57,8 @@ uniform highp sampler2D staticShadowMap;
 uniform mat4 u_staticLightVP;
 uniform float u_staticShadowEnabled;
 uniform float u_staticShadowTexel;
+// Precomputed per draw by MapShadow_UpdateShader: (dynTexelM, dynDepthPerM, statTexelM, statDepthPerM).
+uniform vec4 u_shadowMetrics;
 
 // Exact world-space size of one orthographic shadow texel (metres), invariant to
 // view-transform folding because the upper 3x3 view rotation is orthonormal.
@@ -72,6 +74,23 @@ float MapShadowDepthPerMeter(mat4 lightVP)
 {
     vec3 row2 = vec3(lightVP[0][2], lightVP[1][2], lightVP[2][2]);
     return 0.5 * sqrt(max(dot(row2, row2), 1e-12));
+}
+
+float MapShadowDynWorldTexel(void)
+{
+    return u_shadowMetrics.x > 0.0 ? u_shadowMetrics.x : MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+}
+float MapShadowDynDepthPerMeter(void)
+{
+    return u_shadowMetrics.y > 0.0 ? u_shadowMetrics.y : MapShadowDepthPerMeter(u_lightVP);
+}
+float MapShadowStatWorldTexel(void)
+{
+    return u_shadowMetrics.z > 0.0 ? u_shadowMetrics.z : MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
+}
+float MapShadowStatDepthPerMeter(void)
+{
+    return u_shadowMetrics.w > 0.0 ? u_shadowMetrics.w : MapShadowDepthPerMeter(u_staticLightVP);
 }
 
 float MapShadowCompare(highp sampler2D mapTexture, vec2 uv, float compareDepth)
@@ -273,8 +292,8 @@ float MapDynamicShadowVisibilityCovLS(vec4 lightSpace, float slope, out float co
         return 1.0;
     coverage = edgeFade;
 
-    float bias = MapShadowComputeBiasNDC(u_lightVP, u_shadowTexel, slope,
-                                         0.42, 1.18, 0.00009, 0.0020);
+    float bias = clamp(MapShadowDynWorldTexel() * mix(0.42, 1.18, slope) * MapShadowDynDepthPerMeter(),
+                       0.00009, 0.0020);
     float compareDepth = projected.z - bias;
     float visibility = MapShadowFilteredVisibility(
         shadowMap, projected.xy, compareDepth, u_shadowTexel, MAP_DYNAMIC_SHADOW_RADIUS,
@@ -305,8 +324,8 @@ float MapStaticShadowVisibilityLS(vec4 lightSpace, float slope)
     float fade = MapShadowCoverageFade(projected.xy);
     if (fade <= 0.0)
         return 1.0;
-    float bias = MapShadowComputeBiasNDC(u_staticLightVP, u_staticShadowTexel, slope,
-                                         0.55, 1.45, 0.00022, 0.0028);
+    float bias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
+                       0.00022, 0.0028);
     float compareDepth = projected.z - bias;
     float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
     float visibility = MapShadowFilteredVisibilityTier(
@@ -327,8 +346,8 @@ float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDis
     float fade = MapShadowCoverageFade(projected.xy);
     if (fade <= 0.0)
         return 1.0;
-    float bias = MapShadowComputeBiasNDC(u_staticLightVP, u_staticShadowTexel, slope,
-                                         0.55, 1.45, 0.00022, 0.0028);
+    float bias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
+                       0.00022, 0.0028);
     float compareDepth = projected.z - bias;
     float visibility;
     if (camDistSqXZ > 324.0) {
@@ -375,11 +394,11 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
         vec3 nUnit = normal * inversesqrt(nLenSq);
         vec3 pushOffset = nUnit * (float(MAP_SHADOW_NORMAL_OFFSET_TEXELS) * sinTheta);
         if (inDyn && u_shadowTexel > 0.0) {
-            float dynTexel = MapShadowWorldTexelSize(u_lightVP, u_shadowTexel);
+            float dynTexel = MapShadowDynWorldTexel();
             dynLS.xyz += (u_lightVP * vec4(pushOffset * dynTexel, 0.0)).xyz;
         }
         if (inStat && u_staticShadowTexel > 0.0) {
-            float statTexel = MapShadowWorldTexelSize(u_staticLightVP, u_staticShadowTexel);
+            float statTexel = MapShadowStatWorldTexel();
             statLS.xyz += (u_staticLightVP * vec4(pushOffset * statTexel, 0.0)).xyz;
         }
     }
@@ -429,8 +448,8 @@ float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 
         float edgeFade = MapShadowCoverageFadeWidth(proj.xy, 0.18);
         if (edgeFade > 0.0) {
             dynCov = edgeFade;
-            float bias = MapShadowComputeBiasNDC(u_lightVP, u_shadowTexel, slope,
-                                                 0.42, 1.18, 0.00009, 0.0020);
+            float bias = clamp(MapShadowDynWorldTexel() * mix(0.42, 1.18, slope) * MapShadowDynDepthPerMeter(),
+                               0.00009, 0.0020);
             float vis = (MAP_SHADOW_QUALITY >= 0.5 && distSq < 576.0)
                 ? MapShadowCompareBilinear(shadowMap, proj.xy, proj.z - bias, u_shadowTexel)
                 : MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
@@ -450,8 +469,8 @@ float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 
     vec3 sProj = staticLightSpace.xyz * (0.5 / staticLightSpace.w) + 0.5;
     float sFade = MapShadowCoverageFade(sProj.xy);
     if (sFade > 0.0) {
-        float sBias = MapShadowComputeBiasNDC(u_staticLightVP, u_staticShadowTexel, slope,
-                                              0.55, 1.45, 0.00022, 0.0028);
+        float sBias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
+                            0.00022, 0.0028);
         statVis = mix(1.0, MapShadowCompare(staticShadowMap, sProj.xy, sProj.z - sBias), sFade);
     }
 #ifdef MAP_SHADOW_NEAR_PRIORITY

@@ -15,15 +15,15 @@ float fxaaLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main()
 {
     vec2 uv = fragTexCoord;
-    vec4 sampM = texture(texture0, uv);
+    vec4 sampM = textureLod(texture0, uv, 0.0);
     vec3 rgbM  = sampM.rgb;
     float lM   = sampM.a;
 
     // 1. Cardinal 4-tap neighborhood (N, S, W, E) for fast edge detection
-    float lN = texture(texture0, uv + vec2( 0.0, -u_texel.y)).a;
-    float lS = texture(texture0, uv + vec2( 0.0,  u_texel.y)).a;
-    float lW = texture(texture0, uv + vec2(-u_texel.x,  0.0)).a;
-    float lE = texture(texture0, uv + vec2( u_texel.x,  0.0)).a;
+    float lN = textureLod(texture0, uv + vec2( 0.0, -u_texel.y), 0.0).a;
+    float lS = textureLod(texture0, uv + vec2( 0.0,  u_texel.y), 0.0).a;
+    float lW = textureLod(texture0, uv + vec2(-u_texel.x,  0.0), 0.0).a;
+    float lE = textureLod(texture0, uv + vec2( u_texel.x,  0.0), 0.0).a;
 
     float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
     float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
@@ -45,10 +45,10 @@ void main()
 
     // 2. Diagonal corners complete the 3x3 neighborhood for edge orientation & subpixel AA
     vec4 d = u_texel.xyxy * vec4(-1.0, -1.0, 1.0, 1.0);
-    float lNW = texture(texture0, uv + d.xy).a;
-    float lNE = texture(texture0, uv + d.zy).a;
-    float lSW = texture(texture0, uv + d.xw).a;
-    float lSE = texture(texture0, uv + d.zw).a;
+    float lNW = textureLod(texture0, uv + d.xy, 0.0).a;
+    float lNE = textureLod(texture0, uv + d.zy, 0.0).a;
+    float lSW = textureLod(texture0, uv + d.xw, 0.0).a;
+    float lSE = textureLod(texture0, uv + d.zw, 0.0).a;
 
     float lNS = lN + lS;
     float lWE = lW + lE;
@@ -95,8 +95,8 @@ void main()
     vec2 uv1 = uvEdge - edgeStep;
     vec2 uv2 = uvEdge + edgeStep;
 
-    float lumaEnd1 = texture(texture0, uv1).a - lumaLocalAvg;
-    float lumaEnd2 = texture(texture0, uv2).a - lumaLocalAvg;
+    float lumaEnd1 = textureLod(texture0, uv1, 0.0).a - lumaLocalAvg;
+    float lumaEnd2 = textureLod(texture0, uv2, 0.0).a - lumaLocalAvg;
     bool done1 = abs(lumaEnd1) >= gradScaled;
     bool done2 = abs(lumaEnd2) >= gradScaled;
 
@@ -107,12 +107,12 @@ void main()
         float s = kSteps[i];
         if (!done1) {
             uv1 -= edgeStep * s;
-            lumaEnd1 = texture(texture0, uv1).a - lumaLocalAvg;
+            lumaEnd1 = textureLod(texture0, uv1, 0.0).a - lumaLocalAvg;
             done1 = abs(lumaEnd1) >= gradScaled;
         }
         if (!done2) {
             uv2 += edgeStep * s;
-            lumaEnd2 = texture(texture0, uv2).a - lumaLocalAvg;
+            lumaEnd2 = textureLod(texture0, uv2, 0.0).a - lumaLocalAvg;
             done2 = abs(lumaEnd2) >= gradScaled;
         }
     }
@@ -133,7 +133,7 @@ void main()
     if (isHorz) finalUv.y += finalOffset * stepLen;
     else        finalUv.x += finalOffset * stepLen;
 
-    vec3 aa = texture(texture0, finalUv).rgb;
+    vec3 aa = textureLod(texture0, finalUv, 0.0).rgb;
 
     // 6. Edge- and subpixel-protected CAS micro-sharpening: never re-sharpen
     // anti-aliased silhouette edges or thin subpixel tips.

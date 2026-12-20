@@ -210,6 +210,7 @@ static int s_bgLumaTexelLoc = -1, s_bgLumaDstTexelLoc = -1;
 static int s_bgLumaHDRLoc = -1;
 static bool s_bgLumaValid = false;
 static int s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
+static int s_vfxLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
 static bool s_bgLumaThrottled;
 static uint64_t s_lumaSerial, s_lumaThrottleSerial;
 static bool s_forceLuma = true;
@@ -475,6 +476,7 @@ void SceneTargets_Unload(void)
   s_primeExposure = s_hdrMetering;
   s_exposureCur = 0;
   s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
+  s_vfxLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
   s_sceneSnapshotRequested = s_depthRequested = false;
   s_fullResolutionDepth = false;
   s_softCacheCount = 0;
@@ -503,6 +505,7 @@ void SceneTargets_End(void)
   s_inScenePass = false;
   s_sceneFinished = true;
   if (s_bgLumaIdleFrames <= BG_LUMA_KEEPALIVE_FRAMES) ++s_bgLumaIdleFrames;
+  if (s_vfxLumaIdleFrames <= BG_LUMA_KEEPALIVE_FRAMES) ++s_vfxLumaIdleFrames;
   if (RenderTargetProbe_MatchesFrame(s_probeFrame)) {
     RenderTargetProbe_Dump(renderTex, "scene", true);
     if (s_bgLumaValid) RenderTargetProbe_Dump(s_bgLuma, "bgluma", false);
@@ -727,6 +730,13 @@ bool SceneTargets_NeedsBackgroundLuma(void)
   return false;
 }
 
+bool SceneTargets_NeedsMidFrameBackgroundLuma(void)
+{
+  // Avoid splitting fb=1 mid-3D-pass when only post-scene auto-exposure consumes luma.
+  if (s_vfxLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) return false;
+  return SceneTargets_NeedsBackgroundLuma();
+}
+
 void SceneTargets_CaptureBackgroundLuma(void)
 {
   if (!TargetValid(renderTex) || s_worldRefraction || (!s_inScenePass && !s_sceneFinished) ||
@@ -773,6 +783,7 @@ Texture2D SceneTargets_GetBackgroundLuma(void)
 {
   if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) s_forceLuma = true;
   s_bgLumaIdleFrames = 0;
+  s_vfxLumaIdleFrames = 0;
   return s_bgLumaValid && s_frameSerial - s_lumaSerial <= 1u ? s_bgLuma.texture : (Texture2D){0};
 }
 

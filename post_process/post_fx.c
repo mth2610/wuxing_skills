@@ -920,10 +920,10 @@ void PostFX_Draw(const PostFXConfig *config)
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
   // changes the active framebuffer and raylib's viewport/matrix state.
-  // Keep FXAA 3.11 active even when stationary TAA is settled: static TAA-resolved
-  // areas early-exit FXAA's contrast check, while animated clothing silhouettes and
-  // swaying grass tips (which flush temporal history) still receive spatial AA.
-  const bool wantFxaa = s_fxaa > 0.5f && PostFX_ValidShader(fxaaShader);
+  // Skip FXAA + ldrTex write/read once stationary TAA has settled (>= 2 frames),
+  // letting composite RCAS restore crispness with zero double-AA blur. FXAA 3.11
+  // stays active whenever the camera moves, during settle, and on LOW/MED.
+  const bool wantFxaa = s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
   if (wantFxaa) PostFX_EnsureLdrTarget();
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?
