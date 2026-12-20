@@ -85,3 +85,38 @@ vec2 TerrainGravel(vec2 p)
     }
     return rock;
 }
+
+// Unified gravel/soil/damp/rut corridor shading shared by terrain roads, dry stream beds,
+// mitered road ribbons, and packed-earth paddy dikes. Callers compute dFdx/dFdy gradients
+// in uniform control flow and pass pixel-footprint chipDetail so relief stays stable.
+vec3 TerrainShadeCorridor(vec3 baseColor, vec2 p, float grain, vec2 bed, float dirt,
+                          float cover, float speckle, float fine, float chipDetail,
+                          float mask, float rut, float shoulder, float wetness,
+                          vec4 style, vec4 detail, vec3 gravelDark, vec3 gravelLight,
+                          out float outChips, out float outMacroH, out float outMicroH)
+{
+    // style  = (gravelExposure, shoulderGravel, gravelTintMix, dampContrast)
+    // detail = (looseStrength, rutDepth, wetBase, reliefScale)
+    float deposit = smoothstep(0.24, 0.79, bed.x + 0.26 * (bed.y - 0.5) + cover * 0.52);
+    float exposure = max(mask * style.x, shoulder * style.y) * (1.0 - 0.68 * rut);
+    outChips = exposure * (0.18 + 0.82 * deposit);
+    vec2 rock = (outChips * chipDetail > 0.001) ? TerrainGravel(p) : vec2(0.0);
+
+    vec3 gravel = mix(gravelDark, gravelLight, deposit);
+    vec3 gravelTone = gravel * (1.03 + 0.42 * grain + 0.22 * speckle * fine);
+    vec3 surface = mix(baseColor, gravelTone, clamp(style.z, 0.0, 1.0));
+
+    // wetBase = 1.0 passes caller wetness directly (dry stream); lower values add moist hollows.
+    float moistPatch = smoothstep(0.04, 0.34, -cover + 0.35 * (bed.x - 0.5));
+    float damp = clamp(wetness * (detail.z + (1.0 - detail.z) * moistPatch), 0.0, 1.0);
+    float loose = mask * detail.x * (1.0 - 0.48 * rut);
+    surface *= 1.0 + outChips * chipDetail * rock.x - damp * style.w;
+    surface *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
+    surface = mix(surface, surface * vec3(0.91, 0.84, 0.78), rut * damp);
+
+    float rel = detail.w;
+    outMacroH = (-detail.y * rut - 0.009 * mask + 0.014 * shoulder
+                 + (bed.x - 0.5) * 0.024 * loose) * rel;
+    outMicroH = (loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + outChips * rock.y) * rel;
+    return surface;
+}

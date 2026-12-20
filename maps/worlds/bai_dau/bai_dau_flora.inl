@@ -448,13 +448,21 @@ static void CreateVillageStone(void)
 // toolkit fits and shades each piece exactly as it does on DEM landscapes.
 static bool VillageDebrisSurface(float x, float z, Vector3 *point, Vector3 *normal)
 {
-    return SampleGroundSurfaceLamKinhMap(x,z,point,normal) && point->y > WATER_Y + 0.04f;
+    if (!SampleGroundSurfaceLamKinhMap(x,z,point,normal) || point->y <= WATER_Y + 0.04f)
+        return false;
+    // Match s_approachModel liftY (0.065m) on the village-gate cart road ribbon.
+    if (x >= 95.0f && x <= 155.0f) {
+        const RoadStation st = RoadAt(x);
+        if (fabsf(z - st.z) < st.halfWidth) point->y += 0.062f;
+    }
+    return true;
 }
 
 static void CreateVillageDebris(void)
 {
-    enum { BED = 420, BANK = 480, LITTER = 1400 };
-    MapDebrisPlacement *items = MemAlloc((BED + BANK + LITTER)*sizeof(*items));
+    enum { BED = 420, BANK = 480, LITTER = 1050, PATH_EXTRA = 3800 };
+    const int cap = BED + BANK + LITTER + PATH_EXTRA;
+    MapDebrisPlacement *items = MemAlloc((unsigned int)cap * sizeof(*items));
     if (!items) return;
     int count = 0;
     for (int i = 0; i < BED + BANK + LITTER; ++i) {
@@ -474,17 +482,8 @@ static void CreateVillageDebris(void)
             x = RiverBank(z) + 2.4f + 5.9f*v;
             p.type = v > 0.72f && i%3 == 0 ? MAP_DEBRIS_MOSS : MAP_DEBRIS_PEBBLE;
         } else {
-            if (i%2) {
-                // Leaf litter accumulates on the shoulders of the bamboo paths.
-                const Path path = kPaths[4 + (i/2)%3];
-                float dx = path.b.x-path.a.x, dz = path.b.y-path.a.y;
-                float offset = (i%4 == 1 ? 1 : -1)*(path.halfWidth + 1.07f*v - 0.68f)/hypotf(dx,dz);
-                x = path.a.x + dx*u - dz*offset;
-                z = path.a.y + dz*u + dx*offset;
-            } else {
-                x = -55 + 120*u;
-                z = -88 + 151*v;
-            }
+            x = -55 + 120*u;
+            z = -88 + 151*v;
             if (!VillageFoliageClear(x,z,-0.69f) || NearBankEvent(x,z)) continue;
             p.type = UnitHash(seed+357) < 0.17f ? MAP_DEBRIS_TWIG : MAP_DEBRIS_LEAF;
             if (p.type == MAP_DEBRIS_LEAF && UnitHash(seed+710) < 0.27f)
@@ -493,8 +492,15 @@ static void CreateVillageDebris(void)
         p.position = (Vector3){x,0,z};
         items[count++] = p;
     }
+    count = MapProp_AppendPathDebris(items, count, cap,
+                                     kPaths, (int)(sizeof(kPaths) / sizeof(kPaths[0])),
+                                     6101u, 2.6f, 1.15f);
+    const int gateLegs = ROAD_TOTAL < 12 ? ROAD_TOTAL : 12;
+    count = MapProp_AppendPathDebris(items, count, cap,
+                                     s_road, gateLegs,
+                                     6211u, 3.0f, 1.25f);
     s_groundDebris = MapProp_CreateDebrisSystemEx(items,count,(MapDebrisConfig){
         .sampleSurface = VillageDebrisSurface, .style = MAP_DEBRIS_RIVER,
-        .scatterChips = true, .drawDistance = 58});
+        .scatterChips = true, .drawDistance = 72});
     MemFree(items);
 }

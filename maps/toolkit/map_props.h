@@ -1914,7 +1914,18 @@ typedef struct
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
+    int roadStyle, roadDetail, roadEdge, roadGravelDark, roadGravelLight, roadVergeTint;
 } MapSurfaceShader;
+
+typedef struct
+{
+    Vector4 style;       // (gravelExposure, shoulderGravel, gravelTintMix, dampContrast)
+    Vector4 detail;      // (looseStrength, rutDepth, wetBase, reliefScale)
+    Vector4 edge;        // (rutStrength, edgeBreakup, vergeMix, alphaFeather)
+    Vector3 gravelDark;
+    Vector3 gravelLight;
+    Vector3 vergeTint;
+} MapSurfaceRoadParams;
 
 typedef struct
 {
@@ -1946,6 +1957,12 @@ typedef struct
     float halfWidth;
 } MapSurfacePathSegment;
 
+// Scatter 3D gravel pebbles (with occasional road-edge cobbles) and shoulder leaf/twig litter
+// deterministically along any array of MapSurfacePathSegment corridors.
+int MapProp_AppendPathDebris(MapDebrisPlacement *outItems, int currentCount, int capacity,
+                             const MapSurfacePathSegment *paths, int pathCount,
+                             unsigned int seed, float pebblesPerMeter, float litterPerMeter);
+
 typedef struct
 {
     int width, height;
@@ -1965,6 +1982,13 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch);
 void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *lighting,
                       int debugView, bool batch);
 void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerrainParams *params);
+void MapSurface_SetRoadParams(MapSurfaceShader receiver, const MapSurfaceRoadParams *params);
+MapSurfaceRoadParams MapProp_DefaultDirtRoadParams(void);
+MapSurfaceRoadParams MapProp_DefaultDryStreamRoadParams(void);
+MapSurfaceRoadParams MapProp_DefaultLateriteRoadParams(void);
+MapSurfaceRoadParams MapProp_DefaultRammedEarthRoadParams(void);
+MapSurfaceRoadParams MapProp_DefaultStoneRoadParams(void);
+MapSurfaceRoadParams MapProp_DefaultDikeRoadParams(void);
 void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp);
 // Built-stone weathering strength for MAP_SURFACE_VILLAGE/BATCH variants (0 = off).
 // Shares the rock-system world-space field (rock_weathering.glsl, scale 0.62) so

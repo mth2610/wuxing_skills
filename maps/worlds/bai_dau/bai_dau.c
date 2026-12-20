@@ -1963,7 +1963,9 @@ static void InitWorldFoliageGrid(void)
 static void DrawApproach(void)
 {
     if (s_approachModel.meshCount > 0 && MapProp_IsBoxVisible(s_approachBounds)) {
+        const MapSurfaceRoadParams roadParams = MapProp_DefaultDirtRoadParams();
         BeginVillageReceiver(s_cartRoad, false);
+        MapSurface_SetRoadParams(s_cartRoad, &roadParams);
         DrawVillageMesh(s_approachModel, PhaseColor(WHITE), s_cartRoad.shader);
         if (s_cartRoad.shader.id) EndShaderMode();
     }
@@ -1989,8 +1991,10 @@ static Model CreateRiceDikes(void)
 static void DrawRiceFields(void)
 {
     if (!s_riceDikes.meshCount || !MapProp_IsBoxVisible(s_riceDikeBounds)) return;
-    // The raised banks use the same packed-earth treatment as the approach.
+    // Raised bunds share the unified corridor shader with ruts and edge feathering disabled.
+    const MapSurfaceRoadParams dikeParams = MapProp_DefaultDikeRoadParams();
     BeginVillageReceiver(s_villageApproach, false);
+    MapSurface_SetRoadParams(s_villageApproach, &dikeParams);
     DrawVillageMesh(s_riceDikes, PhaseColor(WHITE), s_villageApproach.shader);
     if (s_villageApproach.shader.id) EndShaderMode();
 }
@@ -2833,6 +2837,8 @@ void DrawLamKinhMap(void)
     MapPaddyLayout_TerrainParams(&kRiceLayout, &terrainParams.paddyRect,
                                  &terrainParams.paddyGrid, &terrainParams.paddyGridNS);
     MapSurface_SetTerrainParams(s_villageTerrain, &terrainParams);
+    const MapSurfaceRoadParams roadParams = MapProp_DefaultDirtRoadParams();
+    MapSurface_SetRoadParams(s_villageTerrain, &roadParams);
     DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
     if (s_villageTerrain.shader.id) EndShaderMode();
     if (inVillageRange && s_pondWaterSurf.ready) MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);

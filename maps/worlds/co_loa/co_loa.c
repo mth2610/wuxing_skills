@@ -249,6 +249,8 @@ static MapSurfaceShader     s_terrainShader;
 static MapSurfaceShader     s_staticShader;
 static MapSurfaceShader     s_batchShader;
 static MapSurfaceShader     s_treeShader;
+static MapSurfaceShader     s_roadShader;
+static MapDebrisSystem      s_roadDebris;
 static MapWaterSurface      s_paddyWater;
 static MapRockSystem        s_bankRocks;
 static MapSkyDome           s_sky;
@@ -993,6 +995,15 @@ void CoLoa_PrepareFrame(Camera3D camera)
 // Lifecycle (Init / Update / Draw / DrawTransparent / Unload)
 // ============================================================================
 
+static bool ClRoadDebrisSurface(float x, float z, Vector3 *point, Vector3 *normal)
+{
+    if (!SampleGroundSurfaceCoLoaMap(x, z, point, normal) || point->y <= CL_WATER_Y + 0.05f)
+        return false;
+    // Match s_roadsModel ribbon liftY (0.06m) so pebbles sit atop the road instead of under it.
+    if (ClRoadClearance(x, z) < 0.05f) point->y += 0.058f;
+    return true;
+}
+
 static void ClLoadZoneData(void)
 {
     s_zoneLoadedCount = 0;
@@ -1020,6 +1031,7 @@ void InitCoLoaMap(void)
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
+    s_roadShader    = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n", false);
 
     ClBuildTerrain();
     s_ready = s_tileCount > 0;
@@ -1061,6 +1073,19 @@ void InitCoLoaMap(void)
             ClTerrainBedCb, ClRoadClearanceCb, NULL, 2.2f,
             VillageKit_GetTexture(VK_TEX_RAMMED_EARTH), &dikeCfg);
         s_paddyDikes = MapProp_CreatePaddyDikes(&dikeCfg);
+
+        enum { ROAD_DEBRIS_CAP = 4200 };
+        MapDebrisPlacement *roadItems = (MapDebrisPlacement *)MemAlloc(ROAD_DEBRIS_CAP * sizeof(*roadItems));
+        if (roadItems) {
+            const int n = MapProp_AppendPathDebris(roadItems, 0, ROAD_DEBRIS_CAP,
+                                                   kRoads, (int)(sizeof(kRoads) / sizeof(kRoads[0])),
+                                                   7101u, 2.8f, 0.95f);
+            s_roadDebris = MapProp_CreateDebrisSystemEx(roadItems, n, (MapDebrisConfig){
+                .sampleSurface = ClRoadDebrisSurface, .style = MAP_DEBRIS_RIVER,
+                .scatterChips = true, .drawDistance = 72.0f,
+            });
+            MemFree(roadItems);
+        }
 
         // Sparse depth-encoded calm inland water (cool slate-steel/jade-grey Hệ Kim tone) via unified MapWaterSurface.
         const Color shallowCol = {46, 76, 86, 255};
@@ -1178,15 +1203,20 @@ void DrawCoLoaMap(void)
     }
     if (s_terrainShader.shader.id) EndShaderMode();
 
-    // 3b. Earth-textured roads & paddy dikes under village surface shader.
+    // 3b. Unified gravel/damp/rut corridor shader for roads and paddy dikes.
     if (s_roadsModel.meshCount > 0 || s_paddyDikes.meshCount > 0) {
-        MapSurface_Begin(s_staticShader, &surfaceState, 0, false);
-        MapSurface_SetStoneWeather(s_staticShader, 0.0f);
-        if (s_roadsModel.meshCount > 0)
-            MapSurface_DrawModel(s_roadsModel, tint, s_staticShader.shader, (Texture2D){0});
-        if (s_paddyDikes.meshCount > 0)
-            MapSurface_DrawModel(s_paddyDikes, tint, s_staticShader.shader, (Texture2D){0});
-        if (s_staticShader.shader.id) EndShaderMode();
+        MapSurface_Begin(s_roadShader, &surfaceState, 0, false);
+        if (s_roadsModel.meshCount > 0) {
+            const MapSurfaceRoadParams roadParams = MapProp_DefaultRammedEarthRoadParams();
+            MapSurface_SetRoadParams(s_roadShader, &roadParams);
+            MapSurface_DrawModel(s_roadsModel, tint, s_roadShader.shader, (Texture2D){0});
+        }
+        if (s_paddyDikes.meshCount > 0) {
+            const MapSurfaceRoadParams dikeParams = MapProp_DefaultDikeRoadParams();
+            MapSurface_SetRoadParams(s_roadShader, &dikeParams);
+            MapSurface_DrawModel(s_paddyDikes, tint, s_roadShader.shader, (Texture2D){0});
+        }
+        if (s_roadShader.shader.id) EndShaderMode();
     }
 
     if (s_paddyWater.ready) MapProp_DrawWaterBed(&s_paddyWater, s_time);
@@ -1194,6 +1224,7 @@ void DrawCoLoaMap(void)
     // 4. Dynamic bronze mechanism wheel & alpha overlays.
     ClSyncKitContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
+    if (s_roadDebris.ready) MapProp_DrawDebrisSystem(&s_roadDebris, eye);
 
     // 5. Flooded paddy rice + sliding meadow grass grid + forest trees.
     if (s_rice.ready) MapProp_DrawMeadow(&s_rice, (Vector3){0}, s_time, (Vector2){0.74f, 0.42f}, 0.14f);
@@ -1232,6 +1263,7 @@ void UnloadCoLoaMap(void)
     s_roadsModel = (Model){0};
     if (s_paddyDikes.meshCount > 0) UnloadModel(s_paddyDikes);
     s_paddyDikes = (Model){0};
+    MapProp_UnloadDebrisSystem(&s_roadDebris);
     MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadMeadow(&s_rice);
     MapProp_UnloadRockSystem(&s_bankRocks);

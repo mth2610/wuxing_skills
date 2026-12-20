@@ -24,7 +24,7 @@ uniform float u_stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; set per
 #endif
 in vec3 surfaceWorld;
 in vec2 fragUV;
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_SURFACE_APPROACH) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 #include "core/shaders/common/noise.glsl"
 #endif
 #ifdef MAP_SURFACE_TREE
@@ -52,7 +52,7 @@ uniform vec3 u_surfaceUpView;
 
 out vec4 finalColor;
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_CART_ROAD)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_SURFACE_APPROACH) || defined(MAP_CART_ROAD)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
@@ -116,8 +116,19 @@ float MapSurfaceStreamMask(vec2 p)
          * smoothstep(u_streamRange.x, u_streamRange.y, p.x)
          * (1.0 - smoothstep(u_streamRange.z, u_streamRange.w, p.x));
 }
+#endif
 
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_APPROACH)
 #include "maps/toolkit/shaders/terrain_surface.glsl"
+// Shared corridor shading parameters (set via MapSurface_SetRoadParams).
+uniform vec4 u_roadStyle;       // (gravelExposure, shoulderGravel, gravelTintMix, dampContrast)
+uniform vec4 u_roadDetail;      // (looseStrength, rutDepth, wetBase, reliefScale)
+uniform vec4 u_roadEdge;        // (rutStrength, edgeBreakup, vergeMix, alphaFeather)
+uniform vec3 u_roadGravelDark;
+uniform vec3 u_roadGravelLight;
+uniform vec3 u_roadVergeTint;
+#endif
+#ifdef MAP_SURFACE_TERRAIN
 #ifdef TERRAIN_EARTH_TEXTURE
 uniform sampler2D u_earthGrain;
 #endif
@@ -153,8 +164,7 @@ void main()
     float road = smoothstep(0.10, 0.86, masks.r + breakup);
     float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
     float bank = fragSurfaceData.x;
-    float wet = max(bank * (1.0 - smoothstep(-0.25, 0.28, surfaceWorld.y + breakup)),
-                    stream * smoothstep(0.12, 0.33, -cover) * 0.48);
+    float bankWet = bank * (1.0 - smoothstep(-0.25, 0.28, surfaceWorld.y + breakup));
     float field = 0.0;
     if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
         field = smoothstep(u_paddyRect.x, u_paddyRect.x + 1.7, p.x)
@@ -183,32 +193,59 @@ void main()
         flooded = parcel * smoothstep(0.28, 0.86, dike) * dikeNS
                 * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
     }
-    wet = max(wet, parcel * 0.32 + flooded * 0.65);
+    bankWet = max(bankWet, parcel * 0.32 + flooded * 0.65);
+    float regional = fragSurfaceData.y;
     vec3 soil = fragColor.rgb * (1.0 + grain * 0.68 + cover * 0.31);
-    float clayBlend = (u_clayGradient.y > u_clayGradient.x)
-        ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
-    vec3 clay = mix(u_clayColorA, u_clayColorB, clayBlend);
-    clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
-    soil = mix(soil, clay, road * (1.0 - fragSurfaceData.y));
+    float earth = max(parcel, (1.0 - rooted) * 0.48);
+    float loose = earth * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
+    soil *= 1.0 - bankWet * 0.21;
+    soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
+    soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
+
     float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
     float shoulder = 4.0 * road * (1.0 - road);
-    float deposit = smoothstep(0.24, 0.79, bed.x + 0.26 * (bed.y - 0.5) + cover * 0.52);
-    float exposure = max(stream, max(road * 0.52, shoulder)) * (1.0 - 0.68 * rut);
-    float chips = exposure * (0.18 + 0.82 * deposit);
-    vec2 rock = chips * chipDetail > 0.001 ? TerrainGravel(p) : vec2(0.0);
-    vec3 gravel = mix(vec3(0.43, 0.37, 0.31), vec3(0.69, 0.61, 0.50), deposit);
-    soil = mix(soil, gravel * (1.03 + 0.42 * grain + 0.22 * speckle * fine), stream);
-    float earth = max(max(road, stream), max(parcel, (1.0 - rooted) * 0.48));
-    float loose = earth * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
-    soil *= 1.0 + chips * chipDetail * rock.x - wet * 0.21;
-    soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
-    soil = mix(soil, soil * vec3(0.91, 0.84, 0.78), rut * wet);
-    soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
+    float roadMacroH = 0.0, roadMicroH = 0.0;
+    if (road > 0.001 && regional < 0.999) {
+        float clayBlend = (u_clayGradient.y > u_clayGradient.x)
+            ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
+        vec3 clay = mix(u_clayColorA, u_clayColorB, clayBlend);
+        clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
+        if (u_roadDetail.w > 0.001) {
+            float roadChips = 0.0;
+            float roadWet = max(0.85, bankWet);
+            clay = TerrainShadeCorridor(clay, p, grain, bed, dirt, cover, speckle, fine,
+                                        chipDetail, 1.0, rut, shoulder, roadWet,
+                                        u_roadStyle, u_roadDetail, u_roadGravelDark, u_roadGravelLight,
+                                        roadChips, roadMacroH, roadMicroH);
+            float roadW = road * (1.0 - regional);
+            roadMacroH *= roadW;
+            roadMicroH *= roadW;
+        }
+        soil = mix(soil, clay, road * (1.0 - regional));
+    }
+
+    float streamMacroH = 0.0, streamMicroH = 0.0;
+    float streamWet = 0.0;
+    if (stream > 0.001 && regional < 0.999) {
+        float streamChips = 0.0;
+        streamWet = max(bankWet, smoothstep(0.12, 0.33, -cover) * 0.48);
+        vec3 streamBed = TerrainShadeCorridor(
+            soil, p, grain, bed, dirt, cover, speckle, fine, chipDetail,
+            1.0, 0.0, 0.0, streamWet,
+            vec4(1.0, 0.0, 1.0, 0.21), vec4(1.0, 0.0, 1.0, 1.0),
+            vec3(0.43, 0.37, 0.31), vec3(0.69, 0.61, 0.50),
+            streamChips, streamMacroH, streamMicroH);
+        float streamW = stream * (1.0 - regional);
+        streamMacroH *= streamW;
+        streamMicroH *= streamW;
+        soil = mix(soil, streamBed, streamW);
+    }
+    float wet = max(bankWet, stream * streamWet);
+
     float colony = textureLod(texture0, uv, 2.0).b;
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
     soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
                         eligible, length(fragPosition));
-    float regional = fragSurfaceData.y;
     // Form gradients before branching. Only the blend zone uses hillside noise.
     vec2 hillUV = p * 0.2;
     vec2 hillDx = dFdx(hillUV), hillDy = dFdy(hillUV);
@@ -222,12 +259,14 @@ void main()
         soil = mix(soil, farSoil, regional);
         regionMicro = (0.009 * (hillGrain - 0.765) + 0.014 * speckle) * regFine;
     }
-    float tracks = -0.032 * rut - 0.009 * road + 0.014 * shoulder
-                 + (bed.x - 0.5) * 0.024 * loose;
+    float nonCorridor = 1.0 - max(road, stream);
+    float tracks = roadMacroH * (1.0 - stream) + streamMacroH
+                 + (bed.x - 0.5) * 0.024 * loose * nonCorridor;
     float furrows = 0.023 * furrow * field * (1.0 - masks.r);
     float relief = mix(tracks + furrows, hillsideHeight, regional);
-    float villageMicro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded)
-                       + loose * (0.013 * dirt + 0.012 * (bed.y - 0.5)) + chips * rock.y;
+    float villageMicro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded) * nonCorridor
+                       + loose * nonCorridor * (0.013 * dirt + 0.012 * (bed.y - 0.5))
+                       + roadMicroH * (1.0 - stream) + streamMicroH;
     float micro = mix(villageMicro, regionMicro, regional);
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
 #elif defined(MAP_SURFACE_REGION)
@@ -268,33 +307,55 @@ void main()
         }
     }
 #elif defined(MAP_SURFACE_APPROACH)
-    vec3 soil = texture(texture0, fragUV).rgb;
-    float grain = dot(soil, vec3(0.2126, 0.7152, 0.0722));
-#ifdef MAP_CART_ROAD
-    // Follow the lane around bends. World-space grit stays round even at joins.
+    // Unified parameter-driven corridor shader: road ribbons (rut/edge/alpha active)
+    // and paddy dikes (u_roadEdge = 0 disables ruts/breakup/feather) share TerrainShadeCorridor.
     vec2 p = surfaceWorld.xz;
-    float pixel = max(length(dFdx(p)), length(dFdy(p)));
-    float fine = 1.0 - smoothstep(0.025, 0.095, pixel);
-    float wear = 1.0 - smoothstep(0.14, 0.48, pixel);
-    float patchiness = fbm2(p * 0.61);
+    vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
+    float footprint = max(axes.x, axes.y);
+    float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
+    float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
+    float wear = 1.0 - smoothstep(0.14, 0.48, footprint);
+    float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
+    vec2 earthUV = p / 2.4;
+    vec2 earthDx = dFdx(earthUV), earthDy = dFdy(earthUV);
+    vec2 bed = TerrainSedimentLod(p, fine > 0.001 || chipDetail > 0.001);
+    float dirt = 0.0;
+    if (grains > 0.0)
+        dirt = TerrainGrain(texture0, earthUV, earthDx, earthDy,
+                            smoothstep(0.23, 0.77, bed.x)) * grains;
+    float baseTexLuma = dot(TerrainGrainSample(texture0, earthUV, earthDx, earthDy),
+                            vec3(0.2126, 0.7152, 0.0722));
+    float cover = fbm2(p * 0.16) - 0.5;
+    float patchiness = fbm2(p * 0.61) - 0.5;
+    float speckle = (fine > 0.001) ? (vnoise(p * 3.4) - 0.5) : 0.0;
+    float texGrain = (dirt * 0.48) + 0.14 * (bed.x - 0.5);
+
     float drift = vnoise(vec2(fragUV.y * 0.43, 3.2)) - 0.5;
-    float side = abs(fragUV.x + drift * 0.30);
-    float tread = abs(side - 0.47 - (patchiness - 0.45) * 0.065);
-    float rut = (1.0 - smoothstep(0.025, 0.135, tread)) * wear;
-    float edge = smoothstep(0.85, 1.60, side + (patchiness - 0.45) * 0.50);
-    float grit = vnoise(p * 9.0) - 0.5;
-    float chip = smoothstep(0.21, 0.40, grit) * fine * (0.42 + edge);
-    float damp = smoothstep(0.35, 0.74, patchiness) * (0.25 + 0.75 * rut);
-    vec3 earth = fragColor.rgb * (0.83 + 0.36 * grain + 0.38 * (patchiness - 0.45));
-    earth *= 1.0 - 0.19 * rut - 0.22 * damp + 0.23 * grit * fine;
-    earth = mix(earth, vec3(0.34, 0.345, 0.17), edge * 0.65);
-    earth = mix(earth, vec3(0.69, 0.62, 0.49), min(1.0, chip * 0.74));
-    float roadHeight = -0.027 * rut + 0.035 * patchiness + 0.012 * chip + 0.009 * grit * fine;
-    vec4 color = vec4(earth * colDiffuse.rgb, fragColor.a * colDiffuse.a * (1.0 - edge * 0.38));
-#else
-    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * (0.80 + 0.46 * grain),
-                      fragColor.a * colDiffuse.a);
-#endif
+    float side = abs(fragUV.x + drift * 0.28);
+    float tread = abs(side - 0.47 - patchiness * 0.065);
+    float rut = (u_roadEdge.x > 0.001)
+        ? (1.0 - smoothstep(0.025, 0.145, tread)) * wear * u_roadEdge.x
+        : 0.0;
+    float shoulderMask = (u_roadEdge.x > 0.001 || u_roadEdge.y > 0.001)
+        ? smoothstep(0.55, 1.35, side + patchiness * 0.35) * (1.0 - smoothstep(1.35, 1.85, side))
+        : 0.0;
+    float edgeBreakup = u_roadEdge.y * (0.34 * cover + 0.26 * (bed.x - 0.5)
+                                      + 0.22 * (bed.y - 0.5) * fine + 0.24 * dirt);
+    float edge = (u_roadEdge.y > 0.001 || u_roadEdge.w > 0.001)
+        ? smoothstep(0.82, 1.62, side + edgeBreakup + patchiness * 0.42)
+        : 0.0;
+    float roadMask = (u_roadEdge.y > 0.001) ? (1.0 - edge) : 1.0;
+    vec3 baseEarth = fragColor.rgb * (0.86 + 0.28 * baseTexLuma + 0.26 * (bed.x - 0.5) + 0.18 * cover);
+
+    float roadChips = 0.0, roadMacroH = 0.0, roadMicroH = 0.0;
+    vec3 earth = TerrainShadeCorridor(
+        baseEarth, p, texGrain, bed, dirt, cover, speckle, fine, chipDetail,
+        roadMask, rut, shoulderMask, max(0.45, 0.35 + 0.65 * rut),
+        u_roadStyle, u_roadDetail, u_roadGravelDark, u_roadGravelLight,
+        roadChips, roadMacroH, roadMicroH);
+    earth = mix(earth, u_roadVergeTint * (0.94 + 0.24 * cover + 0.18 * dirt), edge * u_roadEdge.z);
+    vec4 color = vec4(earth * colDiffuse.rgb,
+                      fragColor.a * colDiffuse.a * (1.0 - edge * u_roadEdge.w));
 #else
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;
@@ -321,8 +382,8 @@ void main()
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
-#elif defined(MAP_CART_ROAD)
-    litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadHeight, 0.0), 0.0, 0.36);
+#elif defined(MAP_SURFACE_APPROACH)
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadMacroH, roadMicroH), chipDetail, 0.42);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float relief = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.034;
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.32);

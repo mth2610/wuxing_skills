@@ -61,6 +61,12 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .clayGradient = GetShaderLocation(shader, "u_clayGradient"),
         .clayColorA = GetShaderLocation(shader, "u_clayColorA"),
         .clayColorB = GetShaderLocation(shader, "u_clayColorB"),
+        .roadStyle = GetShaderLocation(shader, "u_roadStyle"),
+        .roadDetail = GetShaderLocation(shader, "u_roadDetail"),
+        .roadEdge = GetShaderLocation(shader, "u_roadEdge"),
+        .roadGravelDark = GetShaderLocation(shader, "u_roadGravelDark"),
+        .roadGravelLight = GetShaderLocation(shader, "u_roadGravelLight"),
+        .roadVergeTint = GetShaderLocation(shader, "u_roadVergeTint"),
     };
 }
 
@@ -133,6 +139,95 @@ void MapSurface_SetTerrainParams(MapSurfaceShader receiver, const MapSurfaceTerr
         SetShaderValue(receiver.shader, receiver.clayColorA, &params->clayColorA, SHADER_UNIFORM_VEC3);
     if (receiver.clayColorB >= 0)
         SetShaderValue(receiver.shader, receiver.clayColorB, &params->clayColorB, SHADER_UNIFORM_VEC3);
+}
+
+void MapSurface_SetRoadParams(MapSurfaceShader receiver, const MapSurfaceRoadParams *params)
+{
+    if (!receiver.shader.id || !params) return;
+    if (receiver.roadStyle >= 0)
+        SetShaderValue(receiver.shader, receiver.roadStyle, &params->style, SHADER_UNIFORM_VEC4);
+    if (receiver.roadDetail >= 0)
+        SetShaderValue(receiver.shader, receiver.roadDetail, &params->detail, SHADER_UNIFORM_VEC4);
+    if (receiver.roadEdge >= 0)
+        SetShaderValue(receiver.shader, receiver.roadEdge, &params->edge, SHADER_UNIFORM_VEC4);
+    if (receiver.roadGravelDark >= 0)
+        SetShaderValue(receiver.shader, receiver.roadGravelDark, &params->gravelDark, SHADER_UNIFORM_VEC3);
+    if (receiver.roadGravelLight >= 0)
+        SetShaderValue(receiver.shader, receiver.roadGravelLight, &params->gravelLight, SHADER_UNIFORM_VEC3);
+    if (receiver.roadVergeTint >= 0)
+        SetShaderValue(receiver.shader, receiver.roadVergeTint, &params->vergeTint, SHADER_UNIFORM_VEC3);
+}
+
+MapSurfaceRoadParams MapProp_DefaultDirtRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {0.86f, 1.00f, 0.58f, 0.22f},
+        .detail = {1.00f, 0.032f, 0.42f, 1.00f},
+        .edge = {0.55f, 0.42f, 0.65f, 0.38f},
+        .gravelDark = {0.41f, 0.34f, 0.27f},
+        .gravelLight = {0.68f, 0.59f, 0.47f},
+        .vergeTint = {0.34f, 0.345f, 0.17f},
+    };
+}
+
+MapSurfaceRoadParams MapProp_DefaultDryStreamRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {1.00f, 0.00f, 1.00f, 0.21f},
+        .detail = {1.00f, 0.00f, 1.00f, 1.00f},
+        .edge = {0.00f, 0.38f, 0.00f, 0.00f},
+        .gravelDark = {0.43f, 0.37f, 0.31f},
+        .gravelLight = {0.69f, 0.61f, 0.50f},
+        .vergeTint = {0.34f, 0.345f, 0.17f},
+    };
+}
+
+MapSurfaceRoadParams MapProp_DefaultLateriteRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {0.78f, 0.92f, 0.56f, 0.18f},
+        .detail = {0.95f, 0.028f, 0.36f, 1.00f},
+        .edge = {0.48f, 0.40f, 0.55f, 0.36f},
+        .gravelDark = {0.45f, 0.27f, 0.20f},
+        .gravelLight = {0.72f, 0.48f, 0.36f},
+        .vergeTint = {0.40f, 0.36f, 0.19f},
+    };
+}
+
+MapSurfaceRoadParams MapProp_DefaultRammedEarthRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {0.72f, 0.90f, 0.52f, 0.26f},
+        .detail = {0.95f, 0.030f, 0.42f, 1.00f},
+        .edge = {0.50f, 0.42f, 0.58f, 0.38f},
+        .gravelDark = {0.42f, 0.40f, 0.35f},
+        .gravelLight = {0.68f, 0.65f, 0.56f},
+        .vergeTint = {0.31f, 0.35f, 0.18f},
+    };
+}
+
+MapSurfaceRoadParams MapProp_DefaultStoneRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {0.84f, 0.94f, 0.60f, 0.30f},
+        .detail = {0.85f, 0.018f, 0.46f, 0.95f},
+        .edge = {0.28f, 0.36f, 0.50f, 0.34f},
+        .gravelDark = {0.38f, 0.40f, 0.38f},
+        .gravelLight = {0.66f, 0.66f, 0.60f},
+        .vergeTint = {0.30f, 0.34f, 0.18f},
+    };
+}
+
+MapSurfaceRoadParams MapProp_DefaultDikeRoadParams(void)
+{
+    return (MapSurfaceRoadParams){
+        .style = {0.38f, 0.00f, 0.28f, 0.38f},
+        .detail = {0.85f, 0.00f, 0.40f, 0.85f},
+        .edge = {0.00f, 0.00f, 0.00f, 0.00f},
+        .gravelDark = {0.42f, 0.37f, 0.29f},
+        .gravelLight = {0.64f, 0.57f, 0.45f},
+        .vergeTint = {0.28f, 0.34f, 0.16f},
+    };
 }
 
 void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp)

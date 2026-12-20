@@ -150,6 +150,8 @@ static MapSurfaceShader      s_terrainShader;
 static MapSurfaceShader      s_staticShader;
 static MapSurfaceShader      s_batchShader;
 static MapSurfaceShader      s_treeShader;
+static MapSurfaceShader      s_roadShader;
+static MapDebrisSystem       s_roadDebris;
 static MapRockSystem         s_rocks;
 static MapSkyDome            s_sky;
 static MapMistSystem         s_mist;
@@ -754,6 +756,14 @@ void HoCitadel_PrepareFrame(Camera3D camera)
 // ============================================================================
 // Lifecycle (Init / Update / Draw / DrawTransparent / Unload)
 // ============================================================================
+static bool HcRoadDebrisSurface(float x, float z, Vector3 *point, Vector3 *normal)
+{
+    if (!SampleGroundSurfaceHoCitadelMap(x, z, point, normal) || point->y <= HC_WATER_Y + 0.05f)
+        return false;
+    if (HcRoadClearance(x, z) < 0.05f) point->y += 0.058f;
+    return true;
+}
+
 static void HcLoadZoneData(void)
 {
     s_zoneLoadedCount = 0;
@@ -786,6 +796,7 @@ void InitHoCitadelMap(void)
     s_staticShader  = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n", false);
     s_batchShader   = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n", true);
     s_treeShader    = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n", false);
+    s_roadShader    = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n", false);
 
     HcBuildCoreTerrain();
     if (s_hasDem) {
@@ -818,6 +829,19 @@ void InitHoCitadelMap(void)
             HcTerrainBedCb, NULL, 2.0f, 0.06f,
             (Color){174, 168, 152, 255}, (Color){142, 138, 126, 255}, 0.88f,
             VillageKit_GetTexture(VK_TEX_STONE));
+
+        enum { ROAD_DEBRIS_CAP = 4200 };
+        MapDebrisPlacement *roadItems = (MapDebrisPlacement *)MemAlloc(ROAD_DEBRIS_CAP * sizeof(*roadItems));
+        if (roadItems) {
+            const int n = MapProp_AppendPathDebris(roadItems, 0, ROAD_DEBRIS_CAP,
+                                                   kRoads, (int)(sizeof(kRoads) / sizeof(kRoads[0])),
+                                                   7401u, 2.6f, 0.85f);
+            s_roadDebris = MapProp_CreateDebrisSystemEx(roadItems, n, (MapDebrisConfig){
+                .sampleSurface = HcRoadDebrisSurface, .style = MAP_DEBRIS_MINERAL,
+                .scatterChips = true, .drawDistance = 72.0f,
+            });
+            MemFree(roadItems);
+        }
 
         const Color shallowCol = {38, 82, 80, 255};
         const Color deepCol = {10, 32, 42, 255};
@@ -902,17 +926,19 @@ void DrawHoCitadelMap(void)
     }
     if (s_terrainShader.shader.id) EndShaderMode();
 
-    // 3b. Limestone quarry & royal Hoàng Đạo roads
+    // 3b. Limestone quarry & royal Hoàng Đạo roads via unified corridor shader.
     if (s_roadsModel.meshCount > 0) {
-        MapSurface_Begin(s_staticShader, &surfaceState, 0, false);
-        MapSurface_SetStoneWeather(s_staticShader, 0.0f);
-        MapSurface_DrawModel(s_roadsModel, tint, s_staticShader.shader, (Texture2D){0});
-        if (s_staticShader.shader.id) EndShaderMode();
+        const MapSurfaceRoadParams roadParams = MapProp_DefaultStoneRoadParams();
+        MapSurface_Begin(s_roadShader, &surfaceState, 0, false);
+        MapSurface_SetRoadParams(s_roadShader, &roadParams);
+        MapSurface_DrawModel(s_roadsModel, tint, s_roadShader.shader, (Texture2D){0});
+        if (s_roadShader.shader.id) EndShaderMode();
     }
 
     // 4. Overlay aprons
     HcSyncKitContext(false);
     VillageScene_DrawOverlayAndDynamic(&s_scene, s_staticShader, s_batchShader, &surfaceState, 0, useBaked);
+    if (s_roadDebris.ready) MapProp_DrawDebrisSystem(&s_roadDebris, eye);
 
     // 5. Basin ochre-olive grass & foothill broadleaf groves
     MapFoliageGrid_Draw(&s_foliageGrid, eye, s_time, (Vector2){0.66f, 0.46f}, 0.20f);
@@ -946,6 +972,7 @@ void UnloadHoCitadelMap(void)
     s_hasDem = false;
     if (s_roadsModel.meshCount > 0) UnloadModel(s_roadsModel);
     s_roadsModel = (Model){0};
+    MapProp_UnloadDebrisSystem(&s_roadDebris);
     MapProp_UnloadWaterSurface(&s_waterSurf);
     MapProp_UnloadRockSystem(&s_rocks);
     MapProp_UnloadSkyDome(&s_sky);

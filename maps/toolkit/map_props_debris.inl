@@ -550,3 +550,66 @@ int MapProp_AppendScatteredDebris(MapDebrisPlacement *outItems, int currentCount
     }
     return count;
 }
+
+int MapProp_AppendPathDebris(MapDebrisPlacement *outItems, int currentCount, int capacity,
+                             const MapSurfacePathSegment *paths, int pathCount,
+                             unsigned int seed, float pebblesPerMeter, float litterPerMeter)
+{
+    if (!outItems || currentCount < 0 || capacity <= currentCount || !paths || pathCount <= 0)
+        return currentCount;
+    const unsigned int baseSeed = seed ? seed : 0x2C1B3C6Du;
+    int count = currentCount;
+    for (int i = 0; i < pathCount && count < capacity; ++i) {
+        const Vector2 a = paths[i].a;
+        const Vector2 b = paths[i].b;
+        const float dx = b.x - a.x;
+        const float dz = b.y - a.y;
+        const float len = hypotf(dx, dz);
+        if (len < 0.25f) continue;
+        const float nx = -dz / len;
+        const float nz = dx / len;
+        const float hw = fmaxf(paths[i].halfWidth, 0.4f);
+
+        const int pebbleTarget = (pebblesPerMeter > 0.0f) ? (int)floorf(len * pebblesPerMeter) : 0;
+        for (int j = 0; j < pebbleTarget && count < capacity; ++j) {
+            const uint32_t k = baseSeed ^ ((uint32_t)i * 73856093u) ^ ((uint32_t)j * 19349663u);
+            const float u = Debris_Random(k + 11u);
+            const float v = Debris_Random(k + 29u);
+            const float w = Debris_Random(k + 53u);
+            const float r = Debris_Random(k + 79u);
+            const float side = (v - 0.5f) * 2.0f;
+            // Bias slightly toward track edges & shoulders so stones frame ruts naturally.
+            const float across = copysignf(powf(fabsf(side), 0.72f), side) * hw * 1.08f;
+            float scale = 0.56f + 0.64f * w;
+            if (r < 0.18f) scale *= 2.0f + 0.60f * Debris_Random(k + 101u);
+            outItems[count++] = (MapDebrisPlacement){
+                .position = {a.x + dx * u + nx * across, 0.0f, a.y + dz * u + nz * across},
+                .rotationDeg = 360.0f * Debris_Random(k + 131u),
+                .scale = scale,
+                .type = MAP_DEBRIS_PEBBLE,
+            };
+        }
+
+        const int litterTarget = (litterPerMeter > 0.0f) ? (int)floorf(len * litterPerMeter) : 0;
+        for (int j = 0; j < litterTarget && count < capacity; ++j) {
+            const uint32_t k = (baseSeed + 0x9E37u) ^ ((uint32_t)i * 83492791u) ^ ((uint32_t)j * 2654435761u);
+            const float u = Debris_Random(k + 13u);
+            const float v = Debris_Random(k + 37u);
+            const float r = Debris_Random(k + 61u);
+            const float sign = (j & 1) ? 1.0f : -1.0f;
+            const float across = sign * (hw + (v - 0.35f) * 1.15f);
+            const unsigned char type = (r < 0.19f) ? MAP_DEBRIS_TWIG : MAP_DEBRIS_LEAF;
+            Color color = {0};
+            if (type == MAP_DEBRIS_LEAF && Debris_Random(k + 97u) < 0.27f)
+                color = (Color){137, 142, 70, 255};
+            outItems[count++] = (MapDebrisPlacement){
+                .position = {a.x + dx * u + nx * across, 0.0f, a.y + dz * u + nz * across},
+                .rotationDeg = 360.0f * Debris_Random(k + 149u),
+                .scale = 0.62f + 0.65f * Debris_Random(k + 173u),
+                .color = color,
+                .type = type,
+            };
+        }
+    }
+    return count;
+}
