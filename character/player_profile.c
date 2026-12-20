@@ -2,6 +2,7 @@
 #include "character/player_profile.h"
 #include "skills/skill_manager.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
+#include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "raylib.h"
 #include <ctype.h>
 #include <errno.h>
@@ -802,7 +803,8 @@ int PlayerProfile_CountUnlockedSkills(void) {
 }
 
 int PlayerProfile_GetUnlockedSkillSlotCount(bool isPvP) {
-    if (isPvP || s_devUnlockAll) return PROFILE_SKILL_SLOTS;
+    if (isPvP || s_devUnlockAll || PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED))
+        return PROFILE_SKILL_SLOTS;
     const PlayerProfile *p = PlayerProfile_GetGlobal();
     switch ((CultivationRealm)p->cultivationRealm) {
         case CULT_PHAM_NHAN:  return 2; // 2 Strike slots (basic opening moves)
@@ -814,7 +816,8 @@ int PlayerProfile_GetUnlockedSkillSlotCount(bool isPvP) {
 
 bool PlayerProfile_IsSlotUnlocked(int slot, bool isPvP) {
     if (slot < 0 || slot >= PROFILE_SKILL_SLOTS) return false;
-    if (isPvP || s_devUnlockAll) return true;
+    if (isPvP || s_devUnlockAll || PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED))
+        return true;
     const PlayerProfile *p = PlayerProfile_GetGlobal();
     switch ((CultivationRealm)p->cultivationRealm) {
         case CULT_PHAM_NHAN:

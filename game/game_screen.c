@@ -473,7 +473,8 @@ static void EquipDefaultLoadout(int agentId)
     bool strictExplore = (s_mode == GAME_MODE_EXPLORE) && !PlayerProfile_IsDevUnlockAll();
     for (int slot = 0; slot < AGENT_SKILL_SLOTS; slot++)
     {
-        if (GameScreen_IsExploreLamKinh()) {
+        if (GameScreen_IsExploreLamKinh() &&
+            !PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED)) {
             Entity_SetEquippedSkill(agentId, slot, -1, 0);
             continue;
         }
@@ -1017,10 +1018,21 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                             "TTCP_THU_TAN_BAI_DAU",
                             "TTCP_DUONG_TUC_KHINH_THAN"
                         };
+                        const PlayerProfile *chProf = PlayerProfile_GetGlobal();
+                        const bool useSavedLoadout = PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED);
                         for (int sl = 0; sl < AGENT_SKILL_SLOTS; ++sl) {
-                            int skIdx = Skill_GetIndexByName(kTtcpLoadout[sl]);
+                            int skIdx = -1;
+                            int elem = 3;
+                            if (useSavedLoadout && chProf && chProf->equippedSkillNames[sl][0] != '\0') {
+                                int savedIdx = Skill_GetIndexByName(chProf->equippedSkillNames[sl]);
+                                if (savedIdx >= 0 && PlayerProfile_IsSkillUnlocked(savedIdx)) {
+                                    skIdx = savedIdx;
+                                    elem = GameSkillElementByName(chProf->equippedSkillNames[sl]);
+                                }
+                            }
+                            if (skIdx < 0) skIdx = Skill_GetIndexByName(kTtcpLoadout[sl]);
                             if (skIdx >= 0) {
-                                Entity_SetEquippedSkill(player->agentId, sl, skIdx, 3);
+                                Entity_SetEquippedSkill(player->agentId, sl, skIdx, elem);
                             }
                         }
                     }
