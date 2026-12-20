@@ -33,16 +33,19 @@ static const char *const kVkTexPaths[VK_TEX_COUNT] = {
     "assets/textures/village/karst.png",
     "assets/textures/village/rammed_earth.png",
     "assets/textures/village/bronze_patina.png",
+    "assets/textures/village/champa_brick.png",
+    "assets/textures/village/champa_sandstone.png",
+    "assets/textures/village/laterite_stone.png",
 };
 
 // VK_TEX_STONE repeat is 2.63 m (1/0.38, prop_lit's rock uvScale) so dressed
 // stone grain matches natural boulders at the same distance.
 static const float kVkTexScale[VK_TEX_COUNT] = {
-    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 2.63f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f
+    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 2.63f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f, 1.8f, 2.0f, 2.0f
 };
 
 static const float kVkArchTexMeters[VK_TEX_COUNT] = {
-    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 2.63f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f
+    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 2.63f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f, 1.8f, 2.0f, 2.0f
 };
 
 static Texture2D         s_tex[VK_TEX_COUNT];

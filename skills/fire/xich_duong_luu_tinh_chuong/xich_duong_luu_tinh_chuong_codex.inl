@@ -1,4 +1,4 @@
-    /* ── Bộ 8: Xích Dương Lưu Tinh Chưởng (Hỏa — 5 Đả + 2 Trợ, Chưởng Pháp Phản Lực) ── */
+    /* ── Bộ 4: Xích Dương Lưu Tinh Chưởng (Hỏa — 5 Đả + 2 Trợ, Chưởng Pháp Phản Lực) ── */
     {
         .skillName = "XDLC_XICH_DUONG_DIEM_CHUONG", .displayName = "Xích Dương Điểm Chưởng",
         .setId = VH_SET_XICH_DUONG_LUU_TINH_CHUONG, .element = 2, .role = VH_ROLE_STRIKE,

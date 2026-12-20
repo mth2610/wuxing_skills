@@ -1,4 +1,4 @@
-    /* ── Bộ 10: Lăng Phong Kiếm Pháp (Hệ Kim — 5 Đả + 2 Trợ, Kiếm Pháp Khinh Công) ── */
+    /* ── Bộ 7: Lăng Phong Kiếm Pháp (Hệ Kim — 5 Đả + 2 Trợ, Kiếm Pháp Khinh Công) ── */
     {
         .skillName = "LFKP_TRUY_PHONG_THICH", .displayName = "Truy Phong Thích",
         .setId = VH_SET_LANG_PHONG_KIEM_PHAP, .element = 4, .role = VH_ROLE_STRIKE,

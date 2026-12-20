@@ -1,0 +1,29 @@
+{
+  "id": "ngon_thap_ao",
+  "builder": "ngon_thap_ao",
+  "minX": -192.0,
+  "minZ": -148.0,
+  "maxX": -122.0,
+  "maxZ": -78.0,
+  "loadRadius": 540.0,
+  "unloadRadius": 680.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "DO_BAN_SHADOWLESS_TOWER", "x": -158.0, "z": -112.0 }
+  ],
+  "height_stamps": [
+    { "id": "shadowless_terrace", "kind": "circle", "cx": -158.0, "cz": -112.0, "radius": 24.0, "feather": 8.0, "targetY": 5.20 }
+  ],
+  "props": [
+    { "id": "nt_paving", "kind": "paving", "x": -158.0, "y": 5.20, "z": -112.0, "w": 26.0, "d": 26.0, "grounded": false, "pavingStyle": 3, "seed": 6401 },
+    { "id": "nt_kalan_fictional", "kind": "champa_kalan", "x": -158.0, "y": 5.20, "z": -112.0, "yaw": 120.0, "w": 7.8, "h": 16.5, "bays": 3, "grounded": false, "hasVeranda": false, "hasLamp": true, "flag": true, "seed": 6403 },
+    { "id": "nt_brazier_ne", "kind": "champa_brazier", "x": -148.0, "y": 5.20, "z": -122.0, "w": 1.15, "grounded": false, "flag": true, "seed": 6405 },
+    { "id": "nt_brazier_nw", "kind": "champa_brazier", "x": -168.0, "y": 5.20, "z": -122.0, "w": 1.15, "grounded": false, "flag": true, "seed": 6407 },
+    { "id": "nt_brazier_se", "kind": "champa_brazier", "x": -148.0, "y": 5.20, "z": -102.0, "w": 1.15, "grounded": false, "flag": true, "seed": 6409 },
+    { "id": "nt_brazier_sw", "kind": "champa_brazier", "x": -168.0, "y": 5.20, "z": -102.0, "w": 1.15, "grounded": false, "flag": true, "seed": 6411 }
+  ],
+  "colliders": [
+    { "id": "nt_kalan_solid", "x": -158.0, "z": -112.0, "rx": 4.8, "rz": 4.8, "top": 21.8, "round": false }
+  ],
+  "water": []
+}

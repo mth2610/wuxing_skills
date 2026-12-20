@@ -1,7 +1,6 @@
 #include "sandbox/sandbox_core.h"
 #include "skills/skill_manager.h"
 #include "skills/skill_helper.h"
-#include "skills/wood/hoi_truc_quyen/hoi_truc_quyen.h"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "core/composition/visual_composer.h"
@@ -264,7 +263,7 @@ void Sandbox_FacePlayerToward(const PlayerEntity* player, Vector3 worldPos) {
     float dz = worldPos.z - player->position.z;
     if (dx * dx + dz * dz > 0.0001f) {
         g_playerModelYaw = atan2f(dx, dz);
-        if (HoiTrucQuyen_IsActive(player->agentId) || Ttcp_IsActive(player->agentId) ||
+        if (Ttcp_IsActive(player->agentId) ||
             NguHanhQuyen_IsActive(player->agentId))
             Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     }
@@ -525,8 +524,7 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
     }
 
     {
-        bool hasSword = !HoiTrucQuyen_IsActive(player->agentId) &&
-                        !Ttcp_IsActive(player->agentId) &&
+        bool hasSword = !Ttcp_IsActive(player->agentId) &&
                         !NguHanhQuyen_IsActive(player->agentId) &&
                         PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
         bool isMoving = (inputX != 0.0f || inputZ != 0.0f);
@@ -886,7 +884,7 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         }
     }
     Entity_SetPosition(player->agentId, player->position);
-    if (HoiTrucQuyen_IsActive(player->agentId) || Ttcp_IsActive(player->agentId) ||
+    if (Ttcp_IsActive(player->agentId) ||
         NguHanhQuyen_IsActive(player->agentId))
         Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     if (!enemyCrowdControlled) {
@@ -1022,8 +1020,7 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
         }
         // Only change the renderer for this draw (shadow and colour). The
         // outfit mask alone does not suppress weapons without a full outfit.
-        ModularInstance *unarmed = (HoiTrucQuyen_IsActive(player->agentId) ||
-                                    Ttcp_IsActive(player->agentId) ||
+        ModularInstance *unarmed = (Ttcp_IsActive(player->agentId) ||
                                     NguHanhQuyen_IsActive(player->agentId))
                                 ? Wardrobe_GetGlobalModularInstance() : NULL;
         int right = -1, left = -1;

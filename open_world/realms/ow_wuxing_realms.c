@@ -79,19 +79,19 @@ static const OWRealmDef kMauSonWaterRealm = {
     .martialSteles = {
         {
             .pos = { 102.0f, 0.0f, 152.0f }, .element = 0, .poiBit = 32,
-            .titleVN = "Cổ Bi Hàn Băng — Thủy Triều Quyền",
-            .inscriptionVN = "Sóng nước gặp cứng hóa nhu, gặp lạnh hóa băng: lĩnh hội Nghịch Lưu Cầm Nã và Hàn Uyên Quyền Toản.",
-            .unlockSkillName = "TTQP_NGHICH_LUU_CAM_NA",
-            .unlockSkillName2 = "TTQP_HAN_UYEN_QUYEN_TOAN",
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_THUY_TRIEU_QUYEN_PHAP, .unlockLoreId = 9, .grantQi = 85u
+            .titleVN = "Cổ Bi Hàn Băng",
+            .inscriptionVN = "Sóng nước gặp cứng hóa nhu, gặp lạnh hóa băng.",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_NONE, .unlockLoreId = 9, .grantQi = 85u
         },
         {
             .pos = { 170.0f, 0.0f, 80.0f }, .element = 0, .poiBit = 33,
-            .titleVN = "Bia Đỉnh Băng Phong — Nộ Hải Long Quyền",
-            .inscriptionVN = "Tuyệt kỹ tối thượng của Thủy Triều Quyền Pháp: tụ ba tầng Triều Ấn bộc phát kình lực phá băng.",
-            .unlockSkillName = "TTQP_NO_HAI_LONG_QUYEN",
-            .unlockSkillName2 = "TTQP_TRIEU_TICH_LINH_TUYEN",
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_THUY_TRIEU_QUYEN_PHAP, .unlockLoreId = -1, .grantQi = 100u
+            .titleVN = "Bia Đỉnh Băng Phong",
+            .inscriptionVN = "Băng phong tuyệt đỉnh nơi núi cao: hàn khí tích tụ đến cực điểm, lặng lẽ chờ người hữu duyên.",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_NONE, .unlockLoreId = -1, .grantQi = 100u
         },
         {
             .pos = { 94.0f, 0.0f, 96.0f }, .element = 1, .poiBit = 34,
@@ -109,7 +109,7 @@ static const OWRealmDef kMauSonWaterRealm = {
             .role = OW_NPC_ROLE_STORY_MENTOR, .look = OW_NPC_LOOK_WATER_MASTER_F,
             .pos = { 134.0f, 0.0f, 108.0f }, .yawDeg = 20.0f, .requireStoryFlag = -1,
             .ambientLineVN = "Tâm tĩnh như mặt hồ Mẫu Sơn thì kình lực mới thông suốt không tạp niệm.",
-            .teachSkillName = "TTQP_PHA_LANG_QUYEN", .teachMinRealm = CULT_HAU_THIEN
+            .teachSkillName = NULL, .teachMinRealm = CULT_HAU_THIEN
         },
         {
             .npcId = NPC_DATAU, .nameVN = "Sứ Giả Dã Tẩu", .titleVN = "Giang Hồ Bách Hiểu Sinh",
@@ -238,11 +238,11 @@ static const OWRealmDef kLySonFireRealm = {
     .martialSteles = {
         {
             .pos = { 114.0f, 0.0f, 140.0f }, .element = 2, .poiBit = 42,
-            .titleVN = "Cổ Bi Thới Lới — Liệt Hỏa Cước",
-            .inscriptionVN = "Dùng phản lực địa hỏa phát cước: lĩnh ngộ Phi Hỏa Xung Cước và Viêm Hồ Bán Nguyệt Cước.",
-            .unlockSkillName = "LHPT_PHI_HOA_XUNG_CUOC",
-            .unlockSkillName2 = "LHPT_VIEM_HO_BAN_NGUYET_CUOC",
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_LIET_HOA_PHAN_THIEN_CUOC, .unlockLoreId = 10, .grantQi = 110u
+            .titleVN = "Cổ Bi Thới Lới",
+            .inscriptionVN = "Dùng phản lực địa hỏa luyện cước lực trầm bền, lĩnh hội tinh yếu Hỏa Mạch.",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_NONE, .unlockLoreId = 10, .grantQi = 110u
         },
         {
             .pos = { 166.0f, 0.0f, 126.0f }, .element = 2, .poiBit = 43,
@@ -268,7 +268,7 @@ static const OWRealmDef kLySonFireRealm = {
             .role = OW_NPC_ROLE_STORY_MENTOR, .look = OW_NPC_LOOK_FIRE_MASTER,
             .pos = { 143.0f, 0.0f, 100.5f }, .yawDeg = 20.0f, .requireStoryFlag = -1,
             .ambientLineVN = "Hỏa lực mãnh liệt đòi hỏi thân pháp linh hoạt — chớ đứng yên chịu đòn!",
-            .teachSkillName = "LHPT_PHAN_DIA_TRAM_CUOC", .teachMinRealm = CULT_TIEN_THIEN
+            .teachSkillName = NULL, .teachMinRealm = CULT_TIEN_THIEN
         },
         {
             .npcId = NPC_CAI_BANG, .nameVN = "Cái Bang Du Hiệp", .titleVN = "Ẩn Sĩ Cổng Tò Vò",

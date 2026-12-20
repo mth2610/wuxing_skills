@@ -1,5 +1,6 @@
 #include "maps/toolkit/map_zone_data.h"
 
+#include "maps/toolkit/map_champa_kit.h"
 #include "maps/toolkit/map_imperial_kit.h"
 #include "raymath.h"
 
@@ -459,6 +460,13 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "slag_mold_heap") == 0) return MAP_PROP_SLAG_MOLD_HEAP;
     if (strcmp(s, "ore_cart") == 0) return MAP_PROP_ORE_CART;
     if (strcmp(s, "harbor_hoist") == 0) return MAP_PROP_HARBOR_HOIST;
+    if (strcmp(s, "champa_kalan") == 0) return MAP_PROP_CHAMPA_KALAN;
+    if (strcmp(s, "champa_kosa_grha") == 0) return MAP_PROP_CHAMPA_KOSA_GRHA;
+    if (strcmp(s, "champa_gopura") == 0) return MAP_PROP_CHAMPA_GOPURA;
+    if (strcmp(s, "champa_elephant") == 0) return MAP_PROP_CHAMPA_ELEPHANT;
+    if (strcmp(s, "go_sanh_kiln") == 0) return MAP_PROP_GO_SANH_KILN;
+    if (strcmp(s, "champa_brazier") == 0) return MAP_PROP_CHAMPA_BRAZIER;
+    if (strcmp(s, "weaving_loom") == 0) return MAP_PROP_WEAVING_LOOM;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -847,6 +855,13 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
             case MAP_PROP_SLAG_MOLD_HEAP: hw = 1.6f; hd = 1.2f; break;
             case MAP_PROP_ORE_CART: hw = 1.2f; hd = 1.9f; break;
             case MAP_PROP_HARBOR_HOIST: hw = 2.0f; hd = 2.4f; break;
+            case MAP_PROP_CHAMPA_KALAN: hw = p->w * 0.65f + 1.5f; hd = p->w * 0.65f + 1.5f; front = p->w * 0.48f; break;
+            case MAP_PROP_CHAMPA_KOSA_GRHA: hw = p->w * 0.55f + 0.8f; hd = p->d * 0.55f + 0.8f; front = 1.6f; break;
+            case MAP_PROP_CHAMPA_GOPURA: hw = p->w * 0.5f + 3.2f; hd = 3.2f; break;
+            case MAP_PROP_CHAMPA_ELEPHANT: hw = 1.6f; hd = 2.2f; break;
+            case MAP_PROP_GO_SANH_KILN: hw = 3.4f; hd = 4.8f; front = 1.5f; break;
+            case MAP_PROP_CHAMPA_BRAZIER: hw = 1.2f; hd = 1.2f; break;
+            case MAP_PROP_WEAVING_LOOM: hw = 1.3f; hd = 1.6f; break;
             default: continue;
         }
         hw = fmaxf(hw,1.5f)+0.8f;
@@ -1028,6 +1043,45 @@ void MapZoneData_DrawProps(const MapZoneData *data,
             case MAP_PROP_HARBOR_HOIST:
                 VillageKit_DrawHarborHoist(origin, p->yaw,
                     p->h > 3.5f ? p->h : 5.4f, p->seed);
+                break;
+            case MAP_PROP_CHAMPA_KALAN: {
+                const ChampaKalanSpec spec = {
+                    .baseWidth = p->w > 4.0f ? p->w : 9.6f,
+                    .totalHeight = p->h > 8.0f ? p->h : 20.0f,
+                    .tiers = (p->bays >= 2 && p->bays <= 5) ? p->bays : 4,
+                    .sandstoneCorners = p->hasVeranda,
+                    .hasVestibule = (p->roofStyle != 1),
+                    .litBraziers = p->hasLamp,
+                    .glowCore = p->flag,
+                    .seed = p->seed,
+                };
+                ChampaKit_DrawKalan(origin, p->yaw, &spec);
+                break;
+            }
+            case MAP_PROP_CHAMPA_KOSA_GRHA:
+                ChampaKit_DrawKosaGrha(origin, p->yaw,
+                    p->w > 4.5f ? p->w : 9.2f,
+                    p->d > 3.0f ? p->d : 5.2f,
+                    p->h > 3.0f ? p->h : 4.2f, p->seed);
+                break;
+            case MAP_PROP_CHAMPA_GOPURA:
+                ChampaKit_DrawGopura(origin, p->yaw,
+                    p->w > 3.0f ? p->w : 4.8f,
+                    p->h > 3.8f ? p->h : 6.2f, p->seed);
+                break;
+            case MAP_PROP_CHAMPA_ELEPHANT:
+                ChampaKit_DrawElephantGuardian(origin, p->yaw,
+                    p->w > 0.4f && p->w < 3.5f ? p->w : 1.15f, p->flag);
+                break;
+            case MAP_PROP_GO_SANH_KILN:
+                ChampaKit_DrawGoSanhKiln(origin, p->yaw, p->flag, p->seed);
+                break;
+            case MAP_PROP_CHAMPA_BRAZIER:
+                ChampaKit_DrawBrazierAltar(origin, p->yaw,
+                    p->w > 0.4f && p->w < 3.5f ? p->w : 1.0f, p->flag);
+                break;
+            case MAP_PROP_WEAVING_LOOM:
+                ChampaKit_DrawWeavingLoom(origin, p->yaw, p->seed);
                 break;
         }
     }

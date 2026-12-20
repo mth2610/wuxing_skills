@@ -134,11 +134,9 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetNpcId = NPC_TRAN_MOC_BA,
         .targetPoiBit = -1, .targetCount = 1,
         .rewardGold = 100, .rewardQi = 50u,
-        .rewardSkill1 = "TTC_BE_CAN_CHUONG",
-        .rewardSkill2 = "TTC_DUONG_CAN_HOI_TUC",
         .rewardTamPhapId = -1, .rewardLoreId = 3,
         .rewardStoryFlag = SFLAG_FAST_TRAVEL_OPEN,
-        .dialogueCount = 4,
+        .dialogueCount = 3,
         .dialogue = {
             {
                 .speakerName = "Trần Mộc Bá", .speakerTitle = "Cựu Hộ Pháp Ngũ Hành Minh",
@@ -155,11 +153,6 @@ static const StoryQuestDef kStoryQuests[] = {
             },
             {
                 .speakerName = "Trần Mộc Bá", .speakerTitle = "Cựu Hộ Pháp Ngũ Hành Minh",
-                .text = "Độc Ngũ Độc trong người ta khiến ta không thể ra khỏi thôn nữa. Hôm nay ta truyền cho ngươi hai chiêu khởi thủ của [Tồi Tâm Chưởng]: Bế Căn Chưởng và Dưỡng Căn Hồi Túc!",
-                .choiceCount = 0, .setStoryFlag = -1
-            },
-            {
-                .speakerName = "Trần Mộc Bá", .speakerTitle = "Cựu Hộ Pháp Ngũ Hành Minh",
                 .text = "Hãy đi tìm Cổ Bi trong Rừng Trúc Sông Quao để lĩnh hội thêm bí kíp, rồi lên Thượng Nguồn thanh tẩy Mộc Linh đang bị tà khí khống chế. Dịch Trạm ngoài làng và Sứ Giả Dã Tẩu cũng đã sẵn sàng giúp ngươi ngao du Ngũ Hành!",
                 .choiceCount = 0, .setStoryFlag = SFLAG_FAST_TRAVEL_OPEN
             }
@@ -170,7 +163,7 @@ static const StoryQuestDef kStoryQuests[] = {
         .actTitleVN = "CHƯƠNG I · THÔN NHỎ PHONG BA",
         .titleVN = "Cổ Bi Giữa Rừng Trúc",
         .objectiveTextVN = "Tìm và Ngộ Đạo tại Cổ Bi Rừng Trúc Sông Quao [F]",
-        .summaryVN = "Theo lời Trần Mộc Bá, tiền nhân Thanh Mộc Đường đã khắc tâm đắc Tồi Tâm Chưởng lên một Cổ Bi ẩn giữa vùng đồi cỏ và rừng trúc.",
+        .summaryVN = "Theo lời Trần Mộc Bá, tiền nhân Thanh Mộc Đường đã khắc tâm đắc Thanh Mộc Đường lên một Cổ Bi ẩn giữa vùng đồi cỏ và rừng trúc.",
         .objType = STORY_OBJ_INSPECT_STELE,
         .targetNpcId = 0, .targetPoiBit = 10, .targetCount = 1,
         .targetPosBase = { 126.0f, 0.0f, 182.0f },
@@ -188,7 +181,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetNpcId = 0, .targetPoiBit = -1, .targetCount = CULT_HAU_THIEN,
         .targetPosBase = { 148.0f, 0.0f, 212.0f },
         .rewardGold = 140, .rewardQi = 60u,
-        .rewardSkill1 = "TTC_DOAN_MACH_CHUONG",
         .rewardTamPhapId = -1, .rewardLoreId = -1, .rewardStoryFlag = -1,
         .dialogueCount = 0
     },
@@ -203,8 +195,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetPosBase = { 110.0f, 0.0f, 92.0f },
         .bossVariant = 1, // BOSS_MOC_LINH
         .rewardGold = 320, .rewardQi = 140u,
-        .rewardSkill1 = "TTC_THON_MACH_CHUONG",
-        .rewardScrollSet = VH_SET_TOI_TAM_CHUONG,
         .rewardTamPhapId = -1, .rewardLoreId = 5, .rewardStoryFlag = SFLAG_ACT1_COMPLETED,
         .dialogueCount = 0
     },
@@ -312,8 +302,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetNpcId = NPC_HAN_SUONG,
         .targetPoiBit = -1, .targetCount = 1,
         .rewardGold = 180, .rewardQi = 120u,
-        .rewardSkill1 = "TTQP_PHA_LANG_QUYEN",
-        .rewardSkill2 = "TTQP_THUY_KINH_QUYEN_THUAN",
         .rewardTamPhapId = TP_HAN_DAM_TINH_THUY,
         .rewardLoreId = 8, .rewardStoryFlag = SFLAG_LEARNED_POISON_LORE,
         .dialogueCount = 3,
@@ -325,7 +313,7 @@ static const StoryQuestDef kStoryQuests[] = {
             },
             {
                 .speakerName = "Hàn Sương Cô Nương", .speakerTitle = "Hàn Thủy Các Chủ",
-                .text = "Thủy lấy nhu khắc cương. Ta truyền cho ngươi [Thủy Triều Quyền Pháp] khởi thức và [Hàn Đàm Tĩnh Thủy Quyết] để khắc chế hỏa lực điên cuồng của Hắc Diện Giáo.",
+                .text = "Thủy lấy nhu khắc cương. Ta truyền cho ngươi [Hàn Đàm Tĩnh Thủy Quyết] để khắc chế hỏa lực điên cuồng của Hắc Diện Giáo.",
                 .choiceCount = 0, .setStoryFlag = -1
             },
             {
@@ -346,8 +334,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetPosBase = { 105.0f, 0.0f, 148.0f },
         .spawnCount = 4, .spawnElement = 0, .spawnKind = MONSTER_RANGED_CASTER,
         .rewardGold = 320, .rewardQi = 180u,
-        .rewardSkill1 = "TTQP_BANG_TRIEU_DAO_HAI",
-        .rewardScrollSet = VH_SET_THUY_TRIEU_QUYEN_PHAP,
         .rewardTamPhapId = -1, .rewardLoreId = 9, .rewardStoryFlag = SFLAG_ACT3_COMPLETED,
         .dialogueCount = 0
     },
@@ -377,8 +363,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetNpcId = NPC_XICH_VIEM,
         .targetPoiBit = -1, .targetCount = 1,
         .rewardGold = 240, .rewardQi = 150u,
-        .rewardSkill1 = "LHPT_XICH_DIEM_TRAC_CUOC",
-        .rewardSkill2 = "LHPT_HOA_VU_HOI_PHONG_CUOC",
         .rewardTamPhapId = TP_LIET_DUONG_PHAN_HUYET,
         .rewardLoreId = 10, .rewardStoryFlag = -1,
         .dialogueCount = 2,
@@ -390,7 +374,7 @@ static const StoryQuestDef kStoryQuests[] = {
             },
             {
                 .speakerName = "Xích Viêm Tôn Sư", .speakerTitle = "Xích Diệm Môn Chủ",
-                .text = "Ta trao ngươi [Liệt Hỏa Phần Thiên Cước] cùng [Liệt Dương Phần Huyết Quyết]. Ngoài Cổng Tò Vò còn có một vị Cái Bang ẩn sĩ giữ bí kíp Giáng Long — nếu có duyên hãy ghé thỉnh giáo!",
+                .text = "Ta trao ngươi [Liệt Dương Phần Huyết Quyết]. Ngoài Cổng Tò Vò còn có một vị Cái Bang ẩn sĩ giữ bí kíp Giáng Long — nếu có duyên hãy ghé thỉnh giáo!",
                 .choiceCount = 0, .setStoryFlag = -1
             }
         }
@@ -406,8 +390,6 @@ static const StoryQuestDef kStoryQuests[] = {
         .targetPosBase = { 112.0f, 0.0f, 136.0f },
         .spawnCount = 5, .spawnElement = 2, .spawnKind = MONSTER_ELITE_GUARD,
         .rewardGold = 420, .rewardQi = 240u,
-        .rewardSkill1 = "LHPT_PHAN_THIEN_TOAN_PHONG",
-        .rewardScrollSet = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
         .rewardTamPhapId = -1, .rewardLoreId = -1, .rewardStoryFlag = SFLAG_ACT4_COMPLETED,
         .dialogueCount = 0
     },
@@ -492,7 +474,7 @@ static const StoryLoreEntry kLoreEntries[] = {
       "Sát thủ Hắc Diện Giáo đều đeo mặt nạ sắt đen không ngũ quan, hành sự tàn nhẫn, chuyên săn lùng năm mảnh Ngũ Hành Ngọc Ấn." },
     { 3, "Đêm Thất Tịch Huyết Nguyệt", "Chương I",
       "Ba mươi năm trước, năm vị Hộ Pháp Ngũ Hành Minh bị phản đồ đánh lén ngay trong đêm tế ấn. Đại trận tan vỡ, bí kíp thất lạc khắp ngũ phương." },
-    { 4, "Bia Đá Tồi Tâm Chưởng", "Chương I",
+    { 4, "Bia Đá Thanh Mộc Đường", "Chương I",
       "Chưởng pháp hệ Mộc chú trọng đánh thẳng vào khí mạch, lấy bền thắng tốc, dùng sinh cơ thảo mộc nuôi dưỡng nội lực dài lâu." },
     { 5, "Mộc Mạch Hồi Sinh", "Chương I",
       "Sau khi Mộc Linh được thanh tẩy, thảo nguyên Sông Quao dịu lại. Mảnh ấn cát vàng rơi ra chỉ thẳng về Hoàng Thổ Đại Mạc." },
@@ -503,7 +485,7 @@ static const StoryLoreEntry kLoreEntries[] = {
     { 8, "Chân Tướng Phản Đồ", "Chương III",
       "Hắc Diện Tôn Giả hóa ra chính là Nhị sư huynh năm xưa của Ngũ Hành Minh, vì si mê cấm thuật Thái Cực Nghịch Chuyển mà phản sư diệt môn." },
     { 9, "Hàn Thủy Tĩnh Tâm", "Chương III",
-      "Thủy Triều Quyền Pháp vận dụng lực xoáy, sóng đẩy và chuyển pha hàn băng, lấy nhu chế cương, khắc chế tuyệt đối hỏa lực bạo liệt." },
+      "Tuyết Vực Kiếm Pháp vận dụng kiếm ý hàn băng, lấy nhu chế cương, khắc chế tuyệt đối hỏa lực bạo liệt." },
     { 10, "Hỏa Ấn Lý Sơn", "Chương IV",
       "Miệng núi lửa Thới Lới cất giữ Hỏa Long Mạch. Hắc Diện Giáo toan mượn địa hỏa để luyện thành ma công trước khi tiến về Phú Quốc." },
     { 11, "Ngũ Hành Quy Nhất", "Chương V",
@@ -534,16 +516,10 @@ const char *OWStoryData_GetSkillSourceHint(const char *skillName) {
     const VoHocSkillDef *def = VoHoc_FindByName(skillName);
     if (!def) return "Khám phá Cổ Bi hoặc đổi Tàn Quyển tại Luyện Đan Sư";
     switch (def->setId) {
-        case VH_SET_TOI_TAM_CHUONG:
-            return "Chương I (Sông Quao): Trần Mộc Bá & Cổ Bi Rừng Trúc";
         case VH_SET_NGU_DOC_THAN_CHUONG:
             return "Kỳ ngộ Sông Quao & Mẫu Sơn: Cổ Bi Độc Cốc ẩn";
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN:
             return "Chương II (Ninh Thuận): Thạch Lão Hán & Cổ Bi Thạch Lâm";
-        case VH_SET_THUY_TRIEU_QUYEN_PHAP:
-            return "Chương III (Mẫu Sơn): Hàn Sương Cô Nương & Cổ Bi Hàn Đàm";
-        case VH_SET_LIET_HOA_PHAN_THIEN_CUOC:
-            return "Chương IV (Lý Sơn): Xích Viêm Tôn Sư & Cổ Bi Thới Lới";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG:
             return "Kỳ ngộ Lý Sơn: Cái Bang Du Hiệp & Cổ Bi Cổng Tò Vò";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG:

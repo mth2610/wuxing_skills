@@ -80,20 +80,20 @@ static const OWRealmDef kSongQuaoWaterRealm = {
     .martialSteles = {
         {
             .pos = { 126.0f, 0.0f, 182.0f }, .element = 1, .poiBit = 10,
-            .titleVN = "Cổ Bi Rừng Trúc — Tồi Tâm Chưởng",
+            .titleVN = "Cổ Bi Rừng Trúc — Thanh Mộc Đường",
             .inscriptionVN = "Thanh Mộc Đường tiền bối khắc lưu: 'Đoạn mạch không ở lực nặng mà ở nhịp kình thấm sâu; dẫn mộc khí nuôi thân, đánh lâu tất thắng'.",
-            .unlockSkillName = "TTC_DAN_CAN_CHUONG",
-            .unlockSkillName2 = "TTC_HOANH_MACH_CHUONG",
+            .unlockSkillName = NULL,
+            .unlockSkillName2 = NULL,
             .unlockTamPhapId = TP_MOC_SINH_HOI_XUAN,
-            .grantSetScroll = VH_SET_TOI_TAM_CHUONG, .unlockLoreId = 4, .grantQi = 55u
+            .grantSetScroll = VH_SET_NONE, .unlockLoreId = 4, .grantQi = 55u
         },
         {
             .pos = { 154.0f, 0.0f, 218.0f }, .element = 1, .poiBit = 11,
-            .titleVN = "Bia Cổ Bờ Hồ — Thủ Mạch Hộ Tâm",
+            .titleVN = "Bia Cổ Bờ Hồ — Thanh Mộc Hộ Thể",
             .inscriptionVN = "Khắc họa thế thủ Thanh Mộc Đường: thu kình về đan điền hóa thành mộc thuẫn hộ thể, phản chấn kẻ địch lao tới.",
-            .unlockSkillName = "TTC_THU_MACH_HO_TAM",
+            .unlockSkillName = NULL,
             .unlockSkillName2 = NULL,
-            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_TOI_TAM_CHUONG, .unlockLoreId = -1, .grantQi = 45u
+            .unlockTamPhapId = -1, .grantSetScroll = VH_SET_NONE, .unlockLoreId = -1, .grantQi = 45u
         },
         {
             .pos = { 70.0f, 0.0f, 188.0f }, .element = 1, .poiBit = 12,

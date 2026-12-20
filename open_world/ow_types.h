@@ -135,7 +135,7 @@ typedef struct {
     Vector3     pos;
     int         element;         // 0..4 element, 5=Taiji
     int         poiBit;          // Persistent discovery bit in PlayerProfile
-    const char *titleVN;         // e.g. "Cổ Bi Rừng Trúc — Tồi Tâm Chưởng"
+    const char *titleVN;         // e.g. "Cổ Bi Rừng Trúc — Thanh Mộc Đường"
     const char *inscriptionVN;   // Short wuxia lore inscription shown on inspect
     const char *unlockSkillName; // Optional exact RegisterSkill name (NULL if none)
     const char *unlockSkillName2;// Optional 2nd skill unlocked together (NULL if none)

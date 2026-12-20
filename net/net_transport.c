@@ -963,13 +963,13 @@ static void HostSpawnPeerHero(int idx)
         const char *name;
         int element;
     } kLoadout[AGENT_SKILL_SLOTS] = {
-        {"TTQP_PHA_LANG_QUYEN", 0},
-        {"TTQP_NGHICH_LUU_CAM_NA", 0},
-        {"TTQP_BANG_TRIEU_DAO_HAI", 0},
-        {"TTQP_HAN_UYEN_QUYEN_TOAN", 0},
-        {"TTQP_NO_HAI_LONG_QUYEN", 0},
-        {"TTQP_THUY_KINH_QUYEN_THUAN", 0},
-        {"TTQP_TRIEU_TICH_LINH_TUYEN", 0},
+        {"TVKP_SO_TUYET_DIEM_KIEM", 0},
+        {"TVKP_HAN_MANG_TIET_ANH", 0},
+        {"TVKP_TAP_TUYET_LUOC_ANH", 0},
+        {"TVKP_BANG_LUAN_TOA_DIA", 0},
+        {"TVKP_THIEN_SUONG_TOAI_VUC", 0},
+        {"TVKP_TUYET_KINH_HOAN_KIEM", 0},
+        {"TVKP_TUYET_VUC_TINH_TAM", 0},
     };
     for (int slot = 0; slot < AGENT_SKILL_SLOTS; slot++)
     {

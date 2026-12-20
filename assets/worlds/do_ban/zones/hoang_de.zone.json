@@ -1,0 +1,39 @@
+{
+  "id": "hoang_de",
+  "builder": "hoang_de",
+  "minX": -108.0,
+  "minZ": -96.0,
+  "maxX": 108.0,
+  "maxZ": 120.0,
+  "loadRadius": 560.0,
+  "unloadRadius": 700.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "DO_BAN_TU_CAM_THANH", "x": 0.0, "z": 62.0 },
+    { "id": "DO_BAN_SOUTH_GATE", "x": 0.0, "z": 86.0 },
+    { "id": "DO_BAN_HO_BAN_NGUYET", "x": 0.0, "z": 52.0 },
+    { "id": "DO_BAN_WEAVING_COURT", "x": 56.0, "z": 26.0 }
+  ],
+  "height_stamps": [
+    { "id": "weaving_pad", "kind": "rect", "x0": 42.0, "x1": 74.0, "z0": 12.0, "z1": 42.0, "feather": 5.0, "targetY": 3.20 }
+  ],
+  "props": [
+    { "id": "hd_south_gopura", "kind": "champa_gopura", "x": 0.0, "z": 86.0, "yaw": 0.0, "w": 6.4, "h": 7.0, "grounded": true, "seed": 6201 },
+    { "id": "hd_elephant_w", "kind": "champa_elephant", "x": -6.8, "z": 107.2, "yaw": 0.0, "w": 1.38, "grounded": true, "flag": true, "seed": 6203 },
+    { "id": "hd_elephant_e", "kind": "champa_elephant", "x": 6.8, "z": 107.2, "yaw": 0.0, "w": 1.32, "grounded": true, "flag": false, "seed": 6205 },
+    { "id": "hd_brazier_sw", "kind": "champa_brazier", "x": -5.6, "z": 111.5, "w": 1.15, "grounded": true, "flag": true, "seed": 6207 },
+    { "id": "hd_brazier_se", "kind": "champa_brazier", "x": 5.6, "z": 111.5, "w": 1.15, "grounded": true, "flag": true, "seed": 6209 },
+    { "id": "hd_ho_ban_nguyet", "kind": "semicircular_well_court", "x": 0.0, "y": 3.20, "z": 58.0, "yaw": 0.0, "w": 9.8, "d": 2.2, "grounded": false, "pavingStyle": 2, "seed": 6211 },
+    { "id": "hd_weaving_paving", "kind": "paving", "x": 56.0, "z": 26.0, "w": 22.0, "d": 16.0, "grounded": true, "pavingStyle": 2, "seed": 6213 },
+    { "id": "hd_weaving_house", "kind": "house", "x": 60.0, "z": 20.0, "yaw": 0.0, "w": 9.6, "d": 5.6, "h": 2.6, "grounded": true, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 6217 },
+    { "id": "hd_loom_a", "kind": "weaving_loom", "x": 51.0, "z": 27.5, "yaw": 12.0, "grounded": true, "seed": 6219 },
+    { "id": "hd_loom_b", "kind": "weaving_loom", "x": 56.0, "z": 29.0, "yaw": -10.0, "grounded": true, "seed": 6221 },
+    { "id": "hd_weaving_brazier", "kind": "champa_brazier", "x": 63.0, "z": 29.0, "w": 0.95, "grounded": true, "flag": true, "seed": 6223 }
+  ],
+  "colliders": [
+    { "id": "hd_elephant_w_solid", "x": -6.8, "z": 107.2, "rx": 1.6, "rz": 2.2, "top": 7.5, "round": false },
+    { "id": "hd_elephant_e_solid", "x": 6.8, "z": 107.2, "rx": 1.6, "rz": 2.2, "top": 7.5, "round": false },
+    { "id": "hd_weaving_house_solid", "x": 60.0, "z": 20.0, "rx": 4.9, "rz": 2.9, "top": 7.2, "round": false }
+  ],
+  "water": []
+}

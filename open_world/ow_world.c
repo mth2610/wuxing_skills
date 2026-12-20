@@ -96,9 +96,9 @@ static bool  s_owBotsEnabled = false;
 
 static void EquipOwBotLoadout(int botId, int seed) {
     static const struct { const char *name; int elem; } kStrikes[8] = {
-        { "TTQP_PHA_LANG_QUYEN", 0 },
-        { "TTQP_NGHICH_LUU_CAM_NA", 0 },
-        { "TTQP_BANG_TRIEU_DAO_HAI", 0 },
+        { "TVKP_SO_TUYET_DIEM_KIEM", 0 },
+        { "TVKP_HAN_MANG_TIET_ANH", 0 },
+        { "TVKP_BANG_LUAN_TOA_DIA", 0 },
         { "ICE_CRYSTAL_LANCE", 0 },
         { "INFERNO_SURGE", 2 },
         { "VINE_SNARE", 1 },
@@ -110,8 +110,8 @@ static void EquipOwBotLoadout(int botId, int seed) {
         int idx = Skill_GetIndexByName(kStrikes[pick].name);
         if (idx >= 0) Entity_SetEquippedSkill(botId, s, idx, kStrikes[pick].elem);
     }
-    int sup0 = Skill_GetIndexByName("TTQP_THUY_KINH_QUYEN_THUAN");
-    int sup1 = Skill_GetIndexByName("TTQP_TRIEU_TICH_LINH_TUYEN");
+    int sup0 = Skill_GetIndexByName("TVKP_TUYET_KINH_HOAN_KIEM");
+    int sup1 = Skill_GetIndexByName("TVKP_TUYET_VUC_TINH_TAM");
     if (sup0 >= 0) Entity_SetEquippedSkill(botId, AGENT_STRIKE_SLOTS, sup0, 0);
     if (sup1 >= 0) Entity_SetEquippedSkill(botId, AGENT_STRIKE_SLOTS + 1, sup1, 0);
 }
@@ -494,6 +494,35 @@ void OW_InitCoLoa(Vector3 spawn) {
         .safeRadius = 0.0f,
         .defaultStartPos = spawn,
         .zones = { { .label = "Bến Hàng" } },
+        .zoneCount = 1,
+    };
+    ResetRealmTransientState();
+    s_windSurgeCount = 0;
+    s_owBotsEnabled = false;
+    for (int i = 0; i < OW_MAX_LIVING_BOTS; ++i) {
+        s_owBotIds[i] = -1;
+        s_owBotRespawn[i] = 0.0f;
+    }
+    AI_ClearHordeZones();
+    AI_SetSafeZone(s_realm.safeCenter, s_realm.safeRadius);
+
+    OWNpc_Shutdown();
+    OWStory_Init(&s_realm, false);
+    OWAutoNav_Init();
+    OWAutoNav_RebuildNavGrid();
+}
+
+void OW_InitDoBan(Vector3 spawn) {
+    s_lamKinh = true;
+    s_hasRealm = true;
+    s_realm = (OWRealmDef){
+        .realmId = -1,
+        .realmNameVN = "Đồ Bàn",
+        .hubNameVN = "Cổng Nam",
+        .safeCenter = spawn,
+        .safeRadius = 0.0f,
+        .defaultStartPos = spawn,
+        .zones = { { .label = "Thành Đồ Bàn" } },
         .zoneCount = 1,
     };
     ResetRealmTransientState();

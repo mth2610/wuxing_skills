@@ -1,4 +1,4 @@
-    /* ── Bộ 10: Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ, Quyền Cước & Khinh Công) ── */
+    /* ── Bộ 6: Thô Thiển Công Phu (Làng Bãi Dâu — 5 Đả + 2 Trợ, Quyền Cước & Khinh Công) ── */
     {
         .skillName = "TTCP_DON_CUI_QUYEN", .displayName = "Đốn Củi Quyền",
         .setId = VH_SET_THO_THIEN_CONG_PHU, .element = 3, .role = VH_ROLE_STRIKE,

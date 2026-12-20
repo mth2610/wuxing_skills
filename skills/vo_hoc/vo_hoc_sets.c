@@ -5,14 +5,9 @@
 #include "raylib.h"
 #include <math.h>
 
-/* Per-agent ICD for Đại Thành Nộ Hải cooldown reset (10s) */
-static double s_noHaiResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Tiểu Thành Tụ Thạch Thành Sơn (6s) & Đại Thành Bất Động Như Sơn (10s) */
 static double s_tuThachLastTime[MAX_AGENTS];
 static double s_batDongLastTime[MAX_AGENTS];
-/* Per-agent ICD for Tiểu Thành Dư Hỏa Phản Lực (6s) & Đại Thành Phần Thiên Liên Hoàn Cước (10s) */
-static double s_duHoaLastTime[MAX_AGENTS];
-static double s_phanThienResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Giáng Long Tiểu Thành (6s) & Đại Thành (10s) */
 static double s_longUyLastTime[MAX_AGENTS];
 static double s_khangLongResetLastTime[MAX_AGENTS];
@@ -33,68 +28,6 @@ int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId) {
     if (pieces >= VO_HOC_TIER_MAJOR_COUNT) return VO_HOC_TIER_MAJOR_COUNT;
     if (pieces >= VO_HOC_TIER_MINOR_COUNT) return VO_HOC_TIER_MINOR_COUNT;
     return 0;
-}
-
-bool VoHoc_ApplyWaterMark(int casterId, int targetId, int stacks) {
-    if (stacks <= 0) return false;
-    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_THUY_TRIEU_QUYEN_PHAP);
-    float duration = (tier >= VO_HOC_TIER_MINOR_COUNT) ? 6.0f : 4.0f;
-
-    /* Tương Sinh: Kim (4) -> Thủy (0): if target has Metal mark, consume 1 stack for
-     * +1 Triều Ấn, -1.0s cooldown on caster's Water skills, and +15% haste burst */
-    int bonus = 0;
-    if (Entity_GetMarkStacks(targetId, 4) > 0) {
-        Entity_ConsumeMarks(targetId, 4);
-        SkillManager_ReduceAgentCooldowns(casterId, 1.0f);
-        Entity_AddModifier(casterId, 1.15f, 1.5f);
-        bonus = 1;
-    }
-
-    int total = Entity_AddMark(targetId, 0, stacks + bonus, 3, duration);
-    if (total >= 3) {
-        Entity_ConsumeMarks(targetId, 0);
-        Entity_ApplyFreeze(targetId, 0.75f);
-        Entity_SetMarkImmune(targetId, 0, 3.0f);
-        const Agent *tgt = Entity_GetAgent(targetId);
-        if (tgt) {
-            Vector3 gp = { tgt->position.x, VFX_GroundHeightFromMap(tgt->position.x, tgt->position.z, NULL) + 0.04f, tgt->position.z };
-            VFX_FreezePatch_Spawn(gp, 1.45f, 0.16f, 0.75f, 0.35f, (Color){ 95, 205, 255, 220 }, (Color){ 215, 245, 255, 235 });
-            VFX_CrystalShatter_Spawn((Vector3){ tgt->position.x, tgt->position.y + 0.95f, tgt->position.z },
-                                     (Vector3){ 0.0f, 1.0f, 0.0f }, 3.4f, 8, 0.14f, VFX_CRYSTAL_STYLE_ICE);
-            VFX_SpawnShockRing((Vector3){ tgt->position.x, tgt->position.y + 0.9f, tgt->position.z },
-                               (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_ICE, 1.4f, 0.30f);
-        }
-        if (tier >= VO_HOC_TIER_MINOR_COUNT) {
-            Entity_RestoreMana(casterId, 10.0f);
-        }
-        return true;
-    }
-    return false;
-}
-
-float VoHoc_OnNoHaiConsume(int casterId, int targetId, int noHaiSkillIndex, float *outMult) {
-    int consumed = Entity_ConsumeMarks(targetId, 0);
-    if (outMult) {
-        *outMult = 1.0f + 0.12f * (float)consumed;
-    }
-    float bonusDmg = 0.0f;
-    if (consumed >= 3 && VoHoc_GetAgentSetTier(casterId, VH_SET_THUY_TRIEU_QUYEN_PHAP) >= VO_HOC_TIER_MAJOR_COUNT) {
-        bonusDmg = 10.0f; /* Phá Băng */
-        const Agent *tgt = Entity_GetAgent(targetId);
-        if (tgt) {
-            VFX_CrystalShatter_Spawn((Vector3){ tgt->position.x, tgt->position.y + 1.0f, tgt->position.z },
-                                     (Vector3){ 0.0f, 1.0f, 0.0f }, 5.2f, 14, 0.18f, VFX_CRYSTAL_STYLE_ICE);
-}
-        if (casterId >= 0 && casterId < MAX_AGENTS) {
-            double now = GetTime();
-            if (s_noHaiResetLastTime[casterId] <= 0.0 || (now - s_noHaiResetLastTime[casterId]) >= 10.0) {
-                s_noHaiResetLastTime[casterId] = now;
-                float baseCd = Skill_GetCooldown(noHaiSkillIndex);
-                SkillManager_TriggerCooldown(noHaiSkillIndex, casterId, baseCd * 0.5f);
-            }
-        }
-    }
-    return bonusDmg;
 }
 
 bool VoHoc_ApplyEarthMark(int casterId, int targetId, int stacks) {
@@ -182,63 +115,6 @@ static int ConsumeWoodFeed(int casterId, int targetId)
     if (marked) Entity_ConsumeMarks(targetId, 1);
     Entity_RestoreMana(casterId, fminf(5.0f, (budget - (float)bonus * stackValue) / 0.50f));
     return bonus;
-}
-
-bool VoHoc_ApplyFireMark(int casterId, int targetId, int stacks) {
-    if (stacks <= 0) return false;
-    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_LIET_HOA_PHAN_THIEN_CUOC);
-
-    int bonus = ConsumeWoodFeed(casterId, targetId);
-
-    int total = Entity_AddMark(targetId, 2, stacks + bonus, 3, 4.5f);
-    if (total >= 3) {
-        Entity_ConsumeMarks(targetId, 2);
-        Entity_ApplyStatus(targetId, STATUS_BURN, 12.5f / 3.0f, 3.0f, casterId);
-        Entity_SetMarkImmune(targetId, 2, 3.0f);
-
-        const Agent *tgt = Entity_GetAgent(targetId);
-        if (tgt) {
-            Vector3 burstPos = { tgt->position.x, tgt->position.y + 0.95f, tgt->position.z };
-            VFX_ComposeFireballBurst(burstPos, VC_MAT_FIRE, 1.05f, 0.85f);
-            VFX_SpawnShockRing(burstPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_FIRE, 1.45f, 0.30f);
-            VFX_ComposeEmberBurst(burstPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_FIRE, 0.85f, 0.80f);
-        }
-
-        if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
-            double now = GetTime();
-            if (s_duHoaLastTime[casterId] <= 0.0 || (now - s_duHoaLastTime[casterId]) >= 6.0) {
-                s_duHoaLastTime[casterId] = now;
-                Entity_RestoreMana(casterId, 8.0f);
-                Entity_AddModifier(casterId, 1.20f, 2.0f);
-            }
-        }
-        return true;
-    }
-    return false;
-}
-
-bool VoHoc_OnPhanThienConsume(int casterId, int targetId, int phanThienSkillIndex,
-                              int xichDiemSkillIndex, float *outMult) {
-    int consumed = Entity_ConsumeMarks(targetId, 2);
-    if (consumed > 3) consumed = 3;
-    if (outMult) {
-        *outMult = 1.0f + 0.12f * (float)consumed;
-    }
-    if (consumed >= 3 && VoHoc_GetAgentSetTier(casterId, VH_SET_LIET_HOA_PHAN_THIEN_CUOC) >= VO_HOC_TIER_MAJOR_COUNT) {
-        if (casterId >= 0 && casterId < MAX_AGENTS) {
-            double now = GetTime();
-            if (s_phanThienResetLastTime[casterId] <= 0.0 || (now - s_phanThienResetLastTime[casterId]) >= 10.0) {
-                s_phanThienResetLastTime[casterId] = now;
-                float baseCd = Skill_GetCooldown(phanThienSkillIndex);
-                SkillManager_TriggerCooldown(phanThienSkillIndex, casterId, baseCd * 0.55f);
-                if (xichDiemSkillIndex >= 0) {
-                    SkillManager_TriggerCooldown(xichDiemSkillIndex, casterId, 0.0f);
-                }
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 bool VoHoc_ApplyDragonMark(int casterId, int targetId, int stacks) {

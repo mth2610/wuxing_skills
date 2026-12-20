@@ -170,14 +170,6 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeLiquidImpact":       ("event",   "burst",      "oneshot"),
     "VFX_ComposeSurfaceImpact":      ("event",   "burst",      "oneshot"),
     "VFX_ComposeWaterOrb":           ("event",   "burst",      "oneshot"),
-    # SSF probe: it has no persistent handle to retain. The fixture is "timed"
-    # because Draw fixtures are, but the bench call passes a CONSTANT t01
-    # rather than $PROG: the ring exists to be stood in front of and orbited
-    # while the surface is judged, and a density that loops 0->1 would hide
-    # exactly what it is there to show.
-    "VFX_ComposeWaterRing":          ("draw",    "timed",      "continuous"),
-    # Registers CPU ellipsoids straight into the SSF surface every frame, so
-    # it is a plain draw-phase composer with no handle and no emitter.
     "VFX_ComposeLiquidBench":        ("draw",    "timed",      "continuous"),
     "VFX_ComposeOpticalFlare":       ("draw",    "timed",      "continuous"),
     "VFX_DrawMeshSurfaceAura":       ("draw",    "timed",      "continuous"),
@@ -369,13 +361,6 @@ FIXTURE_DRAW_OVERRIDES = {
     "VFX_ComposeGuidingWind":
         "VFX_ComposeGuidingWind(s_currentPlayerPos, Vector3Add(s_currentPlayerPos, Vector3Scale((Vector3){sinf(s_currentPlayerYaw), 0.0f, cosf(s_currentPlayerYaw)}, 24.0f)), $PROG, s_lastCam)",
 
-    # The inferred call passes $PROG for t01, looping the ring's density 0->1
-    # every two seconds. This fixture exists to JUDGE the fluid surface — you
-    # stand in front of it and orbit — so density is pinned at 1.0 and the only
-    # thing changing on screen is the water itself. Radius 0.9 m is for screen
-    # presence; splat coverage is scale-invariant, so it changes nothing else.
-    "VFX_ComposeWaterRing":
-        "VFX_ComposeWaterRing($POS, 0.9f, 1.0f)",
     "VFX_ComposeLiquidBench":
         "VFX_ComposeLiquidBench($POS, 1.1f, 1.0f)",
     "VFX_ComposeWoodVine":
@@ -746,7 +731,7 @@ def is_fixture_candidate(fn_name):
     helpers never deserve their own button."""
     if fn_name.endswith('Ex') or 'Test' in fn_name:
         return False
-    if fn_name in ('VFX_ComposeWaterRing', 'VFX_ComposeLiquidBench', 'VFX_ComposeLiquidImpact'):
+    if fn_name in ('VFX_ComposeLiquidBench', 'VFX_ComposeLiquidImpact'):
         return False
     return (fn_name.startswith(('VFX_Compose', 'VFX_Draw')) or
             (fn_name.endswith('_Spawn') and fn_name in FIXTURE_SPAWN_OVERRIDES))

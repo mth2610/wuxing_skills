@@ -114,6 +114,80 @@ def bronze_patina():
     save("bronze_patina", rgb)
 
 
+def champa_brick():
+    """Dry-laid resin-bonded Binh Dinh terracotta Champa brickwork (tight hairline joints)."""
+    rng = np.random.default_rng(1147)
+    v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
+    patina, grit, pores = (noise(rng, u, v, n) for n in (5, 28, 112))
+    nx, ny = 6.0, 20.0
+    x = u * nx + 0.005 * grit
+    y = v * ny + 0.005 * pores
+    x += 0.5 * (np.floor(y) % 2)
+    dx = np.abs(x % 1.0 - 0.5)
+    dy = np.abs(y % 1.0 - 0.5)
+    edge = np.minimum((0.5 - dx) * SIZE / nx, (0.5 - dy) * SIZE / ny)
+    ids = np.floor(y).astype(int) % int(ny), np.floor(x).astype(int) % int(nx)
+    fired = rng.uniform(-1.0, 1.0, (int(ny), int(nx)))[ids]
+    # Iconic deep fired terracotta / burnt sienna Champa brick with subtle dark kiln soot
+    base = np.array([168.0, 82.0, 56.0])
+    shade = 1.0 + patina * 0.07 + grit * 0.055 + pores * 0.045 + fired * 0.11
+    rgb = shade[..., None] * base + fired[..., None] * np.array([14.0, 6.0, -4.0])
+    # Very tight rubbed brick joints (NO wide white mortar lines!)
+    joint = 0.68 + 0.32 * np.clip((edge - 0.25) / 0.85, 0.0, 1.0)
+    rgb *= joint[..., None]
+    soot = np.clip((noise(rng, u, v, 8) - 0.65) * 0.38, 0.0, 0.28)[..., None]
+    rgb = rgb * (1.0 - soot) + np.array([58.0, 38.0, 32.0]) * soot
+    save("champa_brick", rgb)
+
+
+def champa_sandstone():
+    """Carved Binh Dinh purple-grey / rose-buff volcanic sandstone blocks."""
+    rng = np.random.default_rng(1283)
+    v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
+    broad, grain, fine = (noise(rng, u, v, n) for n in (6, 24, 96))
+    nx, ny = 4.0, 8.0
+    x = u * nx + 0.008 * grain
+    y = v * ny + 0.008 * fine
+    x += 0.5 * (np.floor(y) % 2)
+    dx = np.abs(x % 1.0 - 0.5)
+    dy = np.abs(y % 1.0 - 0.5)
+    edge = np.minimum((0.5 - dx) * SIZE / nx, (0.5 - dy) * SIZE / ny)
+    ids = np.floor(y).astype(int) % int(ny), np.floor(x).astype(int) % int(nx)
+    block_var = rng.uniform(-1.0, 1.0, (int(ny), int(nx)))[ids]
+    base = np.array([148.0, 128.0, 122.0])  # distinctive rose-violet Binh Dinh sandstone
+    warm = np.array([166.0, 138.0, 114.0])
+    w = np.clip(0.5 + 0.35 * broad + 0.15 * block_var, 0.0, 1.0)[..., None]
+    rgb = base * (1.0 - w) + warm * w
+    rgb *= (1.0 + 0.06 * grain + 0.05 * fine)[..., None]
+    seam = 0.60 + 0.40 * np.clip((edge - 0.45) / 1.25, 0.0, 1.0)
+    rgb *= seam[..., None]
+    save("champa_sandstone", rgb)
+
+
+def laterite_stone():
+    """Porous rust-brown volcanic laterite (da ong) masonry for Do Ban citadel walls."""
+    rng = np.random.default_rng(1429)
+    v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
+    broad, grain, pits = (noise(rng, u, v, n) for n in (6, 32, 128))
+    nx, ny = 5.0, 10.0
+    x = u * nx + 0.012 * grain
+    y = v * ny + 0.012 * grain
+    x += 0.5 * (np.floor(y) % 2)
+    dx = np.abs(x % 1.0 - 0.5)
+    dy = np.abs(y % 1.0 - 0.5)
+    edge = np.minimum((0.5 - dx) * SIZE / nx, (0.5 - dy) * SIZE / ny)
+    base = np.array([118.0, 74.0, 52.0])
+    rust = np.array([146.0, 86.0, 54.0])
+    w = np.clip(0.5 + 0.32 * broad + 0.18 * grain, 0.0, 1.0)[..., None]
+    rgb = base * (1.0 - w) + rust * w
+    # Characteristic porous laterite cavities
+    pitted = np.where(pits < -0.55, 0.58, 1.0 + 0.06 * pits)
+    rgb *= pitted[..., None]
+    seam = 0.52 + 0.48 * np.clip((edge - 0.45) / 1.4, 0.0, 1.0)
+    rgb *= seam[..., None]
+    save("laterite_stone", rgb)
+
+
 if __name__ == "__main__":
     lacquer()
     bake("fired_square", 8, 8, [179, 107, 80], 651)
@@ -121,3 +195,6 @@ if __name__ == "__main__":
     bake("tile_nose", 10, 12, [128, 87, 69], 346, roof=True)
     rammed_earth()
     bronze_patina()
+    champa_brick()
+    champa_sandstone()
+    laterite_stone()

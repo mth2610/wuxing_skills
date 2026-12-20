@@ -40,8 +40,7 @@ int main(void)
     int bad=0;
     char *host=ReadFile("core/liquid/liquid_surface.c");
     char *shader=ReadFile("core/liquid/shaders/liquid_surface.fs");
-    char *ring=ReadFile("core/composition/water/water_ring.inl");
-    if (!host || !shader || !ring) bad++;
+    if (!host || !shader) bad++;
     else {
         /* Exact anchors keep this behavioural mirror attached to production. */
         CHECK(strstr(host,"return LiquidSurface_DielectricDesc(m->body,m->glow,m->soft);")!=NULL);
@@ -53,10 +52,8 @@ int main(void)
         CHECK(strstr(shader,"mix(0.24, 1.0, mediumOpacity)")!=NULL);
         CHECK(strstr(shader,"backdropReflectionBoost")==NULL);
         CHECK(strstr(shader,"backdropTransmission")==NULL);
-        CHECK(strstr(ring,"LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER)")!=NULL);
-        CHECK(strstr(ring,"LiquidSurface_BindMaterial(&material)")!=NULL);
 
-        /* WATER RING's established preset is selective enough to retain a blue
+        /* The established water preset is selective enough to retain a blue
          * silhouette over green. The rejected near-white profile transmits all
          * channels similarly, so grass remains grass and the water vanishes. */
         CHECK(ReferenceTransmissionChroma(41.0f,128.0f,185.0f)>0.70f);
@@ -67,7 +64,7 @@ int main(void)
         CHECK(ScatterGain(1.2f)>0.38f && ScatterGain(1.2f)<0.42f);
         CHECK(ScatterGain(32.0f)>0.99f);
     }
-    free(host); free(shader); free(ring);
+    free(host); free(shader);
     printf("fluid profile palette: %s\n",bad?"FAIL":"PASS");
     return bad!=0;
 }

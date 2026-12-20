@@ -6,28 +6,14 @@
 
 #include "skills/wood/vine_snare_skill/vine_snare_skill.h"
 #include "skills/water/ice_crystal_lance_skill/ice_crystal_lance_skill.h"
-#include "skills/water/ttqp_pha_lang_quyen_skill/ttqp_pha_lang_quyen_skill.h"
-#include "skills/water/ttqp_bang_trieu_dao_hai_skill/ttqp_bang_trieu_dao_hai_skill.h"
-#include "skills/water/ttqp_han_uyen_quyen_toan_skill/ttqp_han_uyen_quyen_toan_skill.h"
-#include "skills/water/ttqp_nghich_luu_cam_na_skill/ttqp_nghich_luu_cam_na_skill.h"
-#include "skills/water/ttqp_no_hai_long_quyen_skill/ttqp_no_hai_long_quyen_skill.h"
-#include "skills/water/ttqp_trieu_tich_linh_tuyen_skill/ttqp_trieu_tich_linh_tuyen_skill.h"
-#include "skills/water/ttqp_thuy_kinh_quyen_thuan_skill/ttqp_thuy_kinh_quyen_thuan_skill.h"
 #include "skills/metal/metal_blade_storm_skill/metal_blade_storm_skill.h"
 #include "skills/taiji/galaxy_spiral_skill/galaxy_spiral_skill.h"
-#include "skills/fire/lhpt_hoa_vu_hoi_phong_cuoc_skill/lhpt_hoa_vu_hoi_phong_cuoc_skill.h"
-#include "skills/fire/lhpt_phan_dia_tram_cuoc_skill/lhpt_phan_dia_tram_cuoc_skill.h"
-#include "skills/fire/lhpt_phan_thien_toan_phong_skill/lhpt_phan_thien_toan_phong_skill.h"
 #include "skills/fire/gltbc_phi_long_tai_thien_skill/gltbc_phi_long_tai_thien_skill.h"
 #include "skills/fire/gltbc_mat_van_bat_vu_skill/gltbc_mat_van_bat_vu_skill.h"
 #include "skills/fire/gltbc_tiem_long_vat_dung_skill/gltbc_tiem_long_vat_dung_skill.h"
-#include "skills/fire/lhpt_phi_hoa_xung_cuoc_skill/lhpt_phi_hoa_xung_cuoc_skill.h"
-#include "skills/fire/lhpt_xich_diem_trac_cuoc_skill/lhpt_xich_diem_trac_cuoc_skill.h"
-#include "skills/fire/lhpt_chuoc_dia_hoa_tran_skill/lhpt_chuoc_dia_hoa_tran_skill.h"
 #include "skills/fire/gltbc_than_long_bai_vi_skill/gltbc_than_long_bai_vi_skill.h"
 #include "skills/fire/gltbc_long_chien_vu_da_skill/gltbc_long_chien_vu_da_skill.h"
 #include "skills/fire/gltbc_khang_long_huu_hoi_skill/gltbc_khang_long_huu_hoi_skill.h"
-#include "skills/fire/lhpt_viem_ho_ban_nguyet_cuoc_skill/lhpt_viem_ho_ban_nguyet_cuoc_skill.h"
 #include "skills/fire/gltbc_kien_long_tai_dien_skill/gltbc_kien_long_tai_dien_skill.h"
 #include "skills/earth/btbc_dia_liet_chan_ba_skill/btbc_dia_liet_chan_ba_skill.h"
 #include "skills/earth/earth_disc_volley_skill/earth_disc_volley_skill.h"
@@ -39,13 +25,6 @@
 #include "skills/earth/earth_pillar_prison_skill/earth_pillar_prison_skill.h"
 #include "skills/earth/sand_storm_skill/sand_storm_skill.h"
 #include "skills/earth/btbc_ban_thach_kim_cang_giap_skill/btbc_ban_thach_kim_cang_giap_skill.h"
-#include "skills/wood/be_can_chuong_skill/be_can_chuong_skill.h"
-#include "skills/wood/dan_can_chuong_skill/dan_can_chuong_skill.h"
-#include "skills/wood/doan_mach_chuong_skill/doan_mach_chuong_skill.h"
-#include "skills/wood/duong_can_hoi_tuc_skill/duong_can_hoi_tuc_skill.h"
-#include "skills/wood/hoanh_mach_chuong_skill/hoanh_mach_chuong_skill.h"
-#include "skills/wood/thon_mach_chuong_skill/thon_mach_chuong_skill.h"
-#include "skills/wood/thu_mach_ho_tam_skill/thu_mach_ho_tam_skill.h"
 #include "skills/wood/ndtc_bich_doc_ho_than_skill/ndtc_bich_doc_ho_than_skill.h"
 #include "skills/wood/ndtc_hat_vi_quet_doc_chuong_skill/ndtc_hat_vi_quet_doc_chuong_skill.h"
 #include "skills/wood/ndtc_ngo_cong_lien_chuong_skill/ndtc_ngo_cong_lien_chuong_skill.h"
@@ -81,13 +60,6 @@
 #include "skills/metal/lfkp_thap_bo_sat_nhan_skill/lfkp_thap_bo_sat_nhan_skill.h"
 #include "skills/metal/lfkp_toai_khong_kiem_khi_skill/lfkp_toai_khong_kiem_khi_skill.h"
 #include "skills/metal/lfkp_truy_phong_thich_skill/lfkp_truy_phong_thich_skill.h"
-#include "skills/wood/hoi_truc_quyen/bat_sao_truu_skill/bat_sao_truu_skill.h"
-#include "skills/wood/hoi_truc_quyen/cau_truc_thu_skill/cau_truc_thu_skill.h"
-#include "skills/wood/hoi_truc_quyen/dot_truc_chi_skill/dot_truc_chi_skill.h"
-#include "skills/wood/hoi_truc_quyen/khep_phen_thu_skill/khep_phen_thu_skill.h"
-#include "skills/wood/hoi_truc_quyen/song_can_phach_skill/song_can_phach_skill.h"
-#include "skills/wood/hoi_truc_quyen/tao_diep_cuoc_skill/tao_diep_cuoc_skill.h"
-#include "skills/wood/hoi_truc_quyen/thoat_troc_bo_skill/thoat_troc_bo_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_duong_khi_skill/nhq_duong_khi_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_hoa_diem_quyen_skill/nhq_hoa_diem_quyen_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_kim_phong_quyen_skill/nhq_kim_phong_quyen_skill.h"
@@ -99,28 +71,14 @@
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
     RegisterSkill("ICE_CRYSTAL_LANCE", ELEMENT_COLOR_WATER, InitIceCrystalLanceSkill, CastIceCrystalLanceSkill, UpdateIceCrystalLanceSkill, DrawIceCrystalLanceSkill, UnloadIceCrystalLanceSkill);
-    RegisterSkill("TTQP_PHA_LANG_QUYEN", ELEMENT_COLOR_WATER, InitTtqpPhaLangQuyenSkill, CastTtqpPhaLangQuyenSkill, UpdateTtqpPhaLangQuyenSkill, DrawTtqpPhaLangQuyenSkill, UnloadTtqpPhaLangQuyenSkill);
-    RegisterSkill("TTQP_BANG_TRIEU_DAO_HAI", ELEMENT_COLOR_WATER, InitTtqpBangTrieuDaoHaiSkill, CastTtqpBangTrieuDaoHaiSkill, UpdateTtqpBangTrieuDaoHaiSkill, DrawTtqpBangTrieuDaoHaiSkill, UnloadTtqpBangTrieuDaoHaiSkill);
-    RegisterSkill("TTQP_HAN_UYEN_QUYEN_TOAN", ELEMENT_COLOR_WATER, InitTtqpHanUyenQuyenToanSkill, CastTtqpHanUyenQuyenToanSkill, UpdateTtqpHanUyenQuyenToanSkill, DrawTtqpHanUyenQuyenToanSkill, UnloadTtqpHanUyenQuyenToanSkill);
-    RegisterSkill("TTQP_NGHICH_LUU_CAM_NA", ELEMENT_COLOR_WATER, InitTtqpNghichLuuCamNaSkill, CastTtqpNghichLuuCamNaSkill, UpdateTtqpNghichLuuCamNaSkill, DrawTtqpNghichLuuCamNaSkill, UnloadTtqpNghichLuuCamNaSkill);
-    RegisterSkill("TTQP_NO_HAI_LONG_QUYEN", ELEMENT_COLOR_WATER, InitTtqpNoHaiLongQuyenSkill, CastTtqpNoHaiLongQuyenSkill, UpdateTtqpNoHaiLongQuyenSkill, DrawTtqpNoHaiLongQuyenSkill, UnloadTtqpNoHaiLongQuyenSkill);
-    RegisterSkill("TTQP_TRIEU_TICH_LINH_TUYEN", ELEMENT_COLOR_WATER, InitTtqpTrieuTichLinhTuyenSkill, CastTtqpTrieuTichLinhTuyenSkill, UpdateTtqpTrieuTichLinhTuyenSkill, DrawTtqpTrieuTichLinhTuyenSkill, UnloadTtqpTrieuTichLinhTuyenSkill);
-    RegisterSkill("TTQP_THUY_KINH_QUYEN_THUAN", ELEMENT_COLOR_WATER, InitTtqpThuyKinhQuyenThuanSkill, CastTtqpThuyKinhQuyenThuanSkill, UpdateTtqpThuyKinhQuyenThuanSkill, DrawTtqpThuyKinhQuyenThuanSkill, UnloadTtqpThuyKinhQuyenThuanSkill);
     RegisterSkill("METAL_BLADE_STORM", ELEMENT_COLOR_METAL, InitMetalBladeStormSkill, CastMetalBladeStormSkill, UpdateMetalBladeStormSkill, DrawMetalBladeStormSkill, UnloadMetalBladeStormSkill);
     RegisterSkill("GALAXY_SPIRAL", ELEMENT_COLOR_TAIJI, InitGalaxySpiralSkill, CastGalaxySpiralSkill, UpdateGalaxySpiralSkill, DrawGalaxySpiralSkill, UnloadGalaxySpiralSkill);
-    RegisterSkill("LHPT_HOA_VU_HOI_PHONG_CUOC", ELEMENT_COLOR_FIRE, InitLhptHoaVuHoiPhongCuocSkill, CastLhptHoaVuHoiPhongCuocSkill, UpdateLhptHoaVuHoiPhongCuocSkill, DrawLhptHoaVuHoiPhongCuocSkill, UnloadLhptHoaVuHoiPhongCuocSkill);
-    RegisterSkill("LHPT_PHAN_DIA_TRAM_CUOC", ELEMENT_COLOR_FIRE, InitLhptPhanDiaTramCuocSkill, CastLhptPhanDiaTramCuocSkill, UpdateLhptPhanDiaTramCuocSkill, DrawLhptPhanDiaTramCuocSkill, UnloadLhptPhanDiaTramCuocSkill);
-    RegisterSkill("LHPT_PHAN_THIEN_TOAN_PHONG", ELEMENT_COLOR_FIRE, InitLhptPhanThienToanPhongSkill, CastLhptPhanThienToanPhongSkill, UpdateLhptPhanThienToanPhongSkill, DrawLhptPhanThienToanPhongSkill, UnloadLhptPhanThienToanPhongSkill);
     RegisterSkill("GLTBC_PHI_LONG_TAI_THIEN", ELEMENT_COLOR_FIRE, InitGltbcPhiLongTaiThienSkill, CastGltbcPhiLongTaiThienSkill, UpdateGltbcPhiLongTaiThienSkill, DrawGltbcPhiLongTaiThienSkill, UnloadGltbcPhiLongTaiThienSkill);
     RegisterSkill("GLTBC_MAT_VAN_BAT_VU", ELEMENT_COLOR_FIRE, InitGltbcMatVanBatVuSkill, CastGltbcMatVanBatVuSkill, UpdateGltbcMatVanBatVuSkill, DrawGltbcMatVanBatVuSkill, UnloadGltbcMatVanBatVuSkill);
     RegisterSkill("GLTBC_TIEM_LONG_VAT_DUNG", ELEMENT_COLOR_FIRE, InitGltbcTiemLongVatDungSkill, CastGltbcTiemLongVatDungSkill, UpdateGltbcTiemLongVatDungSkill, DrawGltbcTiemLongVatDungSkill, UnloadGltbcTiemLongVatDungSkill);
-    RegisterSkill("LHPT_PHI_HOA_XUNG_CUOC", ELEMENT_COLOR_FIRE, InitLhptPhiHoaXungCuocSkill, CastLhptPhiHoaXungCuocSkill, UpdateLhptPhiHoaXungCuocSkill, DrawLhptPhiHoaXungCuocSkill, UnloadLhptPhiHoaXungCuocSkill);
-    RegisterSkill("LHPT_XICH_DIEM_TRAC_CUOC", ELEMENT_COLOR_FIRE, InitLhptXichDiemTracCuocSkill, CastLhptXichDiemTracCuocSkill, UpdateLhptXichDiemTracCuocSkill, DrawLhptXichDiemTracCuocSkill, UnloadLhptXichDiemTracCuocSkill);
-    RegisterSkill("LHPT_CHUOC_DIA_HOA_TRAN", ELEMENT_COLOR_FIRE, InitLhptChuocDiaHoaTranSkill, CastLhptChuocDiaHoaTranSkill, UpdateLhptChuocDiaHoaTranSkill, DrawLhptChuocDiaHoaTranSkill, UnloadLhptChuocDiaHoaTranSkill);
     RegisterSkill("GLTBC_THAN_LONG_BAI_VI", ELEMENT_COLOR_FIRE, InitGltbcThanLongBaiViSkill, CastGltbcThanLongBaiViSkill, UpdateGltbcThanLongBaiViSkill, DrawGltbcThanLongBaiViSkill, UnloadGltbcThanLongBaiViSkill);
     RegisterSkill("GLTBC_LONG_CHIEN_VU_DA", ELEMENT_COLOR_FIRE, InitGltbcLongChienVuDaSkill, CastGltbcLongChienVuDaSkill, UpdateGltbcLongChienVuDaSkill, DrawGltbcLongChienVuDaSkill, UnloadGltbcLongChienVuDaSkill);
     RegisterSkill("GLTBC_KHANG_LONG_HUU_HOI", ELEMENT_COLOR_FIRE, InitGltbcKhangLongHuuHoiSkill, CastGltbcKhangLongHuuHoiSkill, UpdateGltbcKhangLongHuuHoiSkill, DrawGltbcKhangLongHuuHoiSkill, UnloadGltbcKhangLongHuuHoiSkill);
-    RegisterSkill("LHPT_VIEM_HO_BAN_NGUYET_CUOC", ELEMENT_COLOR_FIRE, InitLhptViemHoBanNguyetCuocSkill, CastLhptViemHoBanNguyetCuocSkill, UpdateLhptViemHoBanNguyetCuocSkill, DrawLhptViemHoBanNguyetCuocSkill, UnloadLhptViemHoBanNguyetCuocSkill);
     RegisterSkill("GLTBC_KIEN_LONG_TAI_DIEN", ELEMENT_COLOR_FIRE, InitGltbcKienLongTaiDienSkill, CastGltbcKienLongTaiDienSkill, UpdateGltbcKienLongTaiDienSkill, DrawGltbcKienLongTaiDienSkill, UnloadGltbcKienLongTaiDienSkill);
     RegisterSkill("BTBC_DIA_LIET_CHAN_BA", ELEMENT_COLOR_EARTH, InitBtbcDiaLietChanBaSkill, CastBtbcDiaLietChanBaSkill, UpdateBtbcDiaLietChanBaSkill, DrawBtbcDiaLietChanBaSkill, UnloadBtbcDiaLietChanBaSkill);
     RegisterSkill("EARTH_DISC_VOLLEY", ELEMENT_COLOR_EARTH, InitEarthDiscVolleySkill, CastEarthDiscVolleySkill, UpdateEarthDiscVolleySkill, DrawEarthDiscVolleySkill, UnloadEarthDiscVolleySkill);
@@ -132,13 +90,6 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("EARTH_PILLAR_PRISON", ELEMENT_COLOR_EARTH, InitEarthPillarPrisonSkill, CastEarthPillarPrisonSkill, UpdateEarthPillarPrisonSkill, DrawEarthPillarPrisonSkill, UnloadEarthPillarPrisonSkill);
     RegisterSkill("SAND_STORM", ELEMENT_COLOR_EARTH, InitSandStormSkill, CastSandStormSkill, UpdateSandStormSkill, DrawSandStormSkill, UnloadSandStormSkill);
     RegisterSkill("BTBC_BAN_THACH_KIM_CANG_GIAP", ELEMENT_COLOR_EARTH, InitBtbcBanThachKimCangGiapSkill, CastBtbcBanThachKimCangGiapSkill, UpdateBtbcBanThachKimCangGiapSkill, DrawBtbcBanThachKimCangGiapSkill, UnloadBtbcBanThachKimCangGiapSkill);
-    RegisterSkill("TTC_BE_CAN_CHUONG", ELEMENT_COLOR_WOOD, InitTtcBeCanChuongSkill, CastTtcBeCanChuongSkill, UpdateTtcBeCanChuongSkill, DrawTtcBeCanChuongSkill, UnloadTtcBeCanChuongSkill);
-    RegisterSkill("TTC_DAN_CAN_CHUONG", ELEMENT_COLOR_WOOD, InitTtcDanCanChuongSkill, CastTtcDanCanChuongSkill, UpdateTtcDanCanChuongSkill, DrawTtcDanCanChuongSkill, UnloadTtcDanCanChuongSkill);
-    RegisterSkill("TTC_DOAN_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcDoanMachChuongSkill, CastTtcDoanMachChuongSkill, UpdateTtcDoanMachChuongSkill, DrawTtcDoanMachChuongSkill, UnloadTtcDoanMachChuongSkill);
-    RegisterSkill("TTC_DUONG_CAN_HOI_TUC", ELEMENT_COLOR_WOOD, InitTtcDuongCanHoiTucSkill, CastTtcDuongCanHoiTucSkill, UpdateTtcDuongCanHoiTucSkill, DrawTtcDuongCanHoiTucSkill, UnloadTtcDuongCanHoiTucSkill);
-    RegisterSkill("TTC_HOANH_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcHoanhMachChuongSkill, CastTtcHoanhMachChuongSkill, UpdateTtcHoanhMachChuongSkill, DrawTtcHoanhMachChuongSkill, UnloadTtcHoanhMachChuongSkill);
-    RegisterSkill("TTC_THON_MACH_CHUONG", ELEMENT_COLOR_WOOD, InitTtcThonMachChuongSkill, CastTtcThonMachChuongSkill, UpdateTtcThonMachChuongSkill, DrawTtcThonMachChuongSkill, UnloadTtcThonMachChuongSkill);
-    RegisterSkill("TTC_THU_MACH_HO_TAM", ELEMENT_COLOR_WOOD, InitTtcThuMachHoTamSkill, CastTtcThuMachHoTamSkill, UpdateTtcThuMachHoTamSkill, DrawTtcThuMachHoTamSkill, UnloadTtcThuMachHoTamSkill);
     RegisterSkill("NDTC_BICH_DOC_HO_THAN", ELEMENT_COLOR_WOOD, InitNdtcBichDocHoThanSkill, CastNdtcBichDocHoThanSkill, UpdateNdtcBichDocHoThanSkill, DrawNdtcBichDocHoThanSkill, UnloadNdtcBichDocHoThanSkill);
     RegisterSkill("NDTC_HAT_VI_QUET_DOC_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcHatViQuetDocChuongSkill, CastNdtcHatViQuetDocChuongSkill, UpdateNdtcHatViQuetDocChuongSkill, DrawNdtcHatViQuetDocChuongSkill, UnloadNdtcHatViQuetDocChuongSkill);
     RegisterSkill("NDTC_NGO_CONG_LIEN_CHUONG", ELEMENT_COLOR_WOOD, InitNdtcNgoCongLienChuongSkill, CastNdtcNgoCongLienChuongSkill, UpdateNdtcNgoCongLienChuongSkill, DrawNdtcNgoCongLienChuongSkill, UnloadNdtcNgoCongLienChuongSkill);
@@ -174,13 +125,6 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("LFKP_THAP_BO_SAT_NHAN", ELEMENT_COLOR_METAL, InitLfkpThapBoSatNhanSkill, CastLfkpThapBoSatNhanSkill, UpdateLfkpThapBoSatNhanSkill, DrawLfkpThapBoSatNhanSkill, UnloadLfkpThapBoSatNhanSkill);
     RegisterSkill("LFKP_TOAI_KHONG_KIEM_KHI", ELEMENT_COLOR_METAL, InitLfkpToaiKhongKiemKhiSkill, CastLfkpToaiKhongKiemKhiSkill, UpdateLfkpToaiKhongKiemKhiSkill, DrawLfkpToaiKhongKiemKhiSkill, UnloadLfkpToaiKhongKiemKhiSkill);
     RegisterSkill("LFKP_TRUY_PHONG_THICH", ELEMENT_COLOR_METAL, InitLfkpTruyPhongThichSkill, CastLfkpTruyPhongThichSkill, UpdateLfkpTruyPhongThichSkill, DrawLfkpTruyPhongThichSkill, UnloadLfkpTruyPhongThichSkill);
-    RegisterSkill("BAT_SAO_TRUU", ELEMENT_COLOR_WOOD, InitBatSaoTruuSkill, CastBatSaoTruuSkill, UpdateBatSaoTruuSkill, DrawBatSaoTruuSkill, UnloadBatSaoTruuSkill);
-    RegisterSkill("CAU_TRUC_THU", ELEMENT_COLOR_WOOD, InitCauTrucThuSkill, CastCauTrucThuSkill, UpdateCauTrucThuSkill, DrawCauTrucThuSkill, UnloadCauTrucThuSkill);
-    RegisterSkill("DOT_TRUC_CHI", ELEMENT_COLOR_WOOD, InitDotTrucChiSkill, CastDotTrucChiSkill, UpdateDotTrucChiSkill, DrawDotTrucChiSkill, UnloadDotTrucChiSkill);
-    RegisterSkill("KHEP_PHEN_THU", ELEMENT_COLOR_WOOD, InitKhepPhenThuSkill, CastKhepPhenThuSkill, UpdateKhepPhenThuSkill, DrawKhepPhenThuSkill, UnloadKhepPhenThuSkill);
-    RegisterSkill("SONG_CAN_PHACH", ELEMENT_COLOR_WOOD, InitSongCanPhachSkill, CastSongCanPhachSkill, UpdateSongCanPhachSkill, DrawSongCanPhachSkill, UnloadSongCanPhachSkill);
-    RegisterSkill("TAO_DIEP_CUOC", ELEMENT_COLOR_WOOD, InitTaoDiepCuocSkill, CastTaoDiepCuocSkill, UpdateTaoDiepCuocSkill, DrawTaoDiepCuocSkill, UnloadTaoDiepCuocSkill);
-    RegisterSkill("THOAT_TROC_BO", ELEMENT_COLOR_WOOD, InitThoatTrocBoSkill, CastThoatTrocBoSkill, UpdateThoatTrocBoSkill, DrawThoatTrocBoSkill, UnloadThoatTrocBoSkill);
     RegisterSkill("NHQ_DUONG_KHI", ELEMENT_COLOR_TAIJI, InitNhqDuongKhiSkill, CastNhqDuongKhiSkill, UpdateNhqDuongKhiSkill, DrawNhqDuongKhiSkill, UnloadNhqDuongKhiSkill);
     RegisterSkill("NHQ_HOA_DIEM_QUYEN", ELEMENT_COLOR_TAIJI, InitNhqHoaDiemQuyenSkill, CastNhqHoaDiemQuyenSkill, UpdateNhqHoaDiemQuyenSkill, DrawNhqHoaDiemQuyenSkill, UnloadNhqHoaDiemQuyenSkill);
     RegisterSkill("NHQ_KIM_PHONG_QUYEN", ELEMENT_COLOR_TAIJI, InitNhqKimPhongQuyenSkill, CastNhqKimPhongQuyenSkill, UpdateNhqKimPhongQuyenSkill, DrawNhqKimPhongQuyenSkill, UnloadNhqKimPhongQuyenSkill);

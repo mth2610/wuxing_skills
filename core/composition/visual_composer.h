@@ -2630,28 +2630,6 @@ VFX_LiquidOrbConfig *VFX_LiquidOrb_GetLiveConfig(void);
 int VFX_LiquidOrb_GetParams(VFX_LiquidOrbConfig *cfg, VFX_ParamDef *outParams, int maxParams);
 void VFX_ComposeLiquidOrbEx(const VFX_LiquidOrbConfig *config);
 
-typedef struct {
-    Vector3 center;
-    float radius;
-    float tubeRatio;
-    float flowSpeed;
-    float swirlSpeed;
-    float turbulenceSpeed;
-    float pullForce;
-    int   motionProfile;
-    int   renderBackend;
-    int   blobCount;
-    float blobRadius;
-    float threshold;
-    float ior;
-    float roughness;
-    float opacity;
-} VFX_LiquidRingConfig;
-
-VFX_LiquidRingConfig VFX_LiquidRing_DefaultConfig(void);
-VFX_LiquidRingConfig *VFX_LiquidRing_GetLiveConfig(void);
-int VFX_LiquidRing_GetParams(VFX_LiquidRingConfig *cfg, VFX_ParamDef *outParams, int maxParams);
-void VFX_ComposeLiquidRingEx(const VFX_LiquidRingConfig *config);
 
 // ── Universal Botanical Foliage & Petal Simulation System ────────────────────
 typedef enum {
@@ -2936,7 +2914,6 @@ int VFX_ComposeShieldShell(Vector3 pos, VC_MaterialId mat, float radius, float i
 int VFX_ComposeSmokeTrail(const Matrix *followTransform, VC_MaterialId mat, float radius, float lifetime, VFX_ColumnKind kind, bool funnel);
 void VFX_ComposeStonePillar(Vector3 basePos, float progress);
 void VFX_ComposeSurfaceParticleRing(Vector3 pos, VC_MaterialId matId, float scale, float severity01, VFX_SurfaceParticleRingVariant variant);
-void VFX_ComposeWaterRing(Vector3 center, float radius, float t01);
 void VFX_ComposeWaterStream(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float radius, float progress, float time);
 void VFX_ComposeWaterStreamOnPath(const Vector3 *pathPoints, int pathCount, float radius, float progress, float segmentLengthRatio, float time);
 void VFX_ComposeWoodVineCluster(Vector3 center, float radius, float height, float growth, float wither, float sapPhase, int vineCount, unsigned int seed);
@@ -2952,7 +2929,6 @@ void VFX_KillRefBands(int id);
 void VFX_KillRefParticles(int id);
 void VFX_LiquidOrb_Spawn(Vector3 start, Vector3 target, LiquidMotionProfile profile);
 void VFX_SmokeTrail_Stop(int handle);
-void VFX_WaterRing_Stop(void);
 // @gen:vc_declarations end
 
 /* Legacy composition names remain source-compatible. */
@@ -3033,29 +3009,6 @@ int  VFX_MartialShockCone_SpawnCruise(Vector3 origin, Vector3 dir,
                                       const VFX_MartialShockConeConfig *cfg, float duration);
 void VFX_MartialShockCone_SetTransform(int handle, Vector3 origin, Vector3 dir);
 void VFX_MartialShockCone_Stop(int handle);
-
-int  VFX_HydroTether_Spawn(Vector3 from, Vector3 to, float thickness, float duration);
-void VFX_HydroTether_SetEndpoints(int handle, Vector3 from, Vector3 to);
-void VFX_HydroTether_Kill(int handle);
-
-int  VFX_WaterMirror_Spawn(Vector3 center, float radius, int mirrors, float duration);
-void VFX_WaterMirror_SetCenter(int handle, Vector3 center);
-void VFX_WaterMirror_ShatterOne(int handle, Vector3 hitPos);
-void VFX_WaterMirror_Stop(int handle);
-
-int  VFX_FireKickArc_Spawn(Vector3 origin, Vector3 dir, Vector3 planeNormal,
-                           float radius, float arcDeg, float duration, float scale);
-int  VFX_FireCrescentWave_Spawn(Vector3 origin, Vector3 dir, float range,
-                                float coneDeg, float duration, float scale);
-int  VFX_FireCyclone_Spawn(Vector3 center, float radius, float height, float duration);
-void VFX_FireCyclone_SetCenter(int handle, Vector3 center);
-int  VFX_FirePhoenixWard_Spawn(Vector3 center, float radius, int featherCount, float duration);
-void VFX_FirePhoenixWard_SetCenter(int handle, Vector3 center);
-void VFX_FirePhoenixWard_ExpendFeather(int handle, Vector3 hitPos);
-void VFX_FirePhoenixWard_Stop(int handle);
-int  VFX_FireScorchFormation_Spawn(Vector3 center, float radius, float duration);
-void VFX_FireScorchFormation_SetPulse(int handle, float pulse01);
-void VFX_FireScorchFormation_Stop(int handle);
 
 // ── Daoist Talisman VFX (Phù Chỉ 3D — 6-DOF Paper Aerodynamics) ─────────────
 typedef enum {

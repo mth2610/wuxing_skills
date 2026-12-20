@@ -166,7 +166,7 @@ static const MapSurfacePathSegment kRoads[] = {
     // Craft-ward spurs inside Thành Trung (Foundry & Fictional Mechanism Workshop)
     {{0.0f,  68.0f},  {-68.0f, 62.0f}, 1.9f},
     {{-68.0f, 62.0f}, {-84.0f, 18.0f}, 1.7f},
-    {{-84.0f, 18.0f}, {-89.0f, -14.0f}, 1.7f},
+    {{-84.0f, 18.0f}, {-89.0f, -15.2f}, 1.7f},
     // East ward road toward Đầm Cả & Mạch Tràng
     {{2.0f, 148.0f},  {121.0f, 138.0f}, 2.1f},
     {{2.0f, 214.0f},  {24.0f,  216.0f}, 2.4f},
@@ -185,16 +185,16 @@ static const MapPaddyLayout kWestPaddy = {
 // ============================================================================
 
 static const MapLightingPhase kCoLoaLighting[3] = {
-    // 0: Cool autumn morning (default — metallic slate-silver clarity & long shadows)
+    // 0: Cool autumn morning (default — metallic slate-silver sky/stone vs dry golden-ochre earth)
     {
-        .sky = {176, 192, 206, 255}, .propTint = {246, 244, 236, 255},
-        .ambient = {152, 168, 188, 255}, .sun = {246, 240, 224, 255},
+        .sky = {176, 192, 206, 255}, .propTint = {248, 244, 232, 255},
+        .ambient = {158, 170, 184, 255}, .sun = {248, 240, 220, 255},
         .sunDirection = {0.68f, -0.44f, -0.58f}, .direct = 1.12f,
         .fogNear = 118.0f, .fogFar = 540.0f, .fogDensity = 0.0024f, .fogCoverage = 0.30f,
-        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.10f, .saturation = 0.86f,
+        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.10f, .saturation = 0.94f,
                  .bloomIntensity = 0.14f, .bloomThreshold = 1.26f, .bloomKnee = 0.36f, .bloomScatter = 0.50f,
                  .hueRestore = 0.16f, .highlightProtection = 0.56f, .gtaoStrength = 0.56f,
-                 .shadowTint = {0.88f, 0.93f, 1.06f}, .highlightTint = {1.05f, 1.02f, 0.96f}, .gtaoTint = {0.68f, 0.70f, 0.72f}},
+                 .shadowTint = {0.89f, 0.93f, 1.05f}, .highlightTint = {1.06f, 1.02f, 0.95f}, .gtaoTint = {0.68f, 0.70f, 0.70f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.48f, .cloud = 0.32f, .mist = 0.58f,
     },
     // 1: Dusk (cool pewter-horizon fading against bronze ember glow)
@@ -324,10 +324,10 @@ static float ClDamCaMask(float x, float z)
 
 static float ClGiengNgocPondMask(float x, float z)
 {
-    // Widen rim slightly past outer curb radius (10.2 m) so coarse 2.5 m grid never peeks inside.
-    if (z >= 12.6f) return 0.0f;
+    // Keep z <= 13.15 and r <= 10.6 submerged so coarse 2.5 m grid never peeks inside the 10.2 m stone curb.
+    if (z >= 13.15f) return 0.0f;
     const float r = hypotf(x, z - 13.0f);
-    const float rim = 1.0f - ClSmooth(9.2f, 10.6f, r);
+    const float rim = 1.0f - ClSmooth(10.0f, 10.6f, r);
     // Keep causeway & wellhead pad dry enough that stones sit solidly.
     return rim;
 }
@@ -541,9 +541,9 @@ static Color ClTerrainVertexColor(float x, float y, float z, Vector3 normal)
 {
     const float grain = Clamp(0.5f + 0.22f * sinf(x * 0.06f + z * 0.04f) +
                               0.16f * cosf(z * 0.08f - x * 0.05f), 0.0f, 1.0f);
-    // Dry autumn golden-olive stubble & cool mineral loess (distinct from Wood-element Lam Kinh green)
-    Color dryGrass = ColorLerp((Color){126, 122, 86, 255}, (Color){154, 146, 108, 255}, grain);
-    const Color earthSoil = ColorLerp((Color){142, 132, 112, 255}, (Color){164, 152, 128, 255}, grain);
+    // Dry autumn golden-ochre stubble & mineral loess (warm earth vs cool slate-silver sky/stone/water)
+    Color dryGrass = ColorLerp((Color){146, 132, 86, 255}, (Color){172, 154, 104, 255}, grain);
+    const Color earthSoil = ColorLerp((Color){152, 136, 108, 255}, (Color){172, 154, 122, 255}, grain);
     const Color wetBank = (Color){96, 98, 92, 255};
     const Color hillSlate = ColorLerp((Color){96, 104, 102, 255}, (Color){124, 128, 120, 255}, grain);
     const float slope = 1.0f - normal.y;
@@ -750,7 +750,7 @@ static void ClDrawBenHangStatic(void *user)
     ImperialKit_DrawStoneEmbankment((Vector3){174.2f, 0.0f, -3.5f}, (Vector3){174.2f, 0.0f, 12.5f}, CL_PLAIN_Y + 0.08f, -1.2f);
     VillageKit_DrawRiverPier((Vector3){174.0f, CL_PLAIN_Y, 5.0f}, 90.0f, 12.0f, CL_WATER_Y, true);
     VillageKit_DrawHarborHoist((Vector3){172.0f, CL_PLAIN_Y, -0.5f}, 90.0f, 5.8f, 5205u);
-    VillageKit_DrawSlagAndMoldHeap((Vector3){166.5f, CL_PLAIN_Y, 10.0f}, 24.0f, 5207u);
+    VillageKit_DrawSlagAndMoldHeap((Vector3){166.5f, CL_PLAIN_Y, 7.5f}, 24.0f, 5207u);
     VillageKit_DrawWoodenBarge((Vector3){190.0f, CL_WATER_Y, 16.0f}, 12.0f, 9.6f, 2.8f, CL_WATER_Y, true, 5201u);
     VillageKit_DrawLotusCluster((Vector3){204.0f, CL_WATER_Y + 0.02f, -22.0f}, 9.0f, 18, 5221u);
     VillageKit_DrawLotusCluster((Vector3){198.0f, CL_WATER_Y + 0.02f, 38.0f}, 8.0f, 16, 5227u);
@@ -842,7 +842,7 @@ static void ClCreateFlora(void)
 
     // Restrained flora: clear monumental earthen sightlines inside Thành Nội/Trung;
     // preserve authentic bamboo/broadleaf groves around outer Mạch Tràng & riverbanks.
-    enum { TREE_CAP = 380 };
+    enum { TREE_CAP = 520 };
     MapTreePlacement *trees = MemAlloc(TREE_CAP * sizeof(*trees));
     int count = 0;
     if (trees) {

@@ -1,11 +1,9 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/skill_manager.h"
-#include "skills/wood/toi_tam_chuong/toi_tam_chuong.h"
 #include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong.h"
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap.h"
-#include "skills/wood/hoi_truc_quyen/truc_an.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,7 +61,7 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     12.00f, /* VULN */
     10.00f, /* WEAKEN */
     7.00f,  /* BLIND */
-    3.50f,  /* MARK (Trieu An: 3 stacks -> 0.75s Freeze = 10.5 UL -> 3.5/stack) */
+    3.50f,  /* MARK (generic 3-stack mark payoff, priced per stack) */
     0.80f,  /* SHIELD */
     1.00f,  /* HEAL */
     8.00f,  /* BLOCK */
@@ -71,12 +69,10 @@ static const float kFxUnitUL[VH_FX_COUNT] = {
     0.50f,  /* MANA */
     5.00f,  /* SPEED */
     3.00f,  /* CDR */
-    8.0f * TTC_SAP_MARK_ROOT_SECS / TTC_SAP_MARK_STACKS,
     9.0f * NDTC_VENOM_MARK_SILENCE_SECS / NDTC_VENOM_MARK_STACKS,
     0.85f * XDLC_SOLAR_MARK_BURN_HP / XDLC_SOLAR_MARK_STACKS,
     14.0f * TVKP_FROST_MARK_FREEZE_SECS / TVKP_FROST_MARK_STACKS,
     0.80f * LFKP_STEEL_MARK_BLEED_HP / LFKP_STEEL_MARK_STACKS,
-    [VH_FX_TRUC_MARK] = 8.0f * HTQ_ROOT_SECS / HTQ_MARK_STACKS,
 };
 
 /* Radar axis: 0=Công, 1=Thủ, 2=Khống, 3=Trợ */
@@ -105,146 +101,14 @@ static const int kFxAxis[VH_FX_COUNT] = {
     3, /* MANA */
     3, /* SPEED */
     3, /* CDR */
-    2, /* SAP_MARK */
     2, /* VENOM_MARK */
     0, /* SOLAR_MARK */
     2, /* FROST_MARK */
     0, /* STEEL_MARK */
-    [VH_FX_TRUC_MARK] = 2,
 };
 
 static const VoHocSkillDef kVoHocSkills[] = {
-    /* ===== BỘ 1: THỦY TRIỀU QUYỀN PHÁP (Hệ Thủy — 5 Đả + 2 Trợ, nhánh SWE) ===== */
-    {
-        .skillName = "TTQP_PHA_LANG_QUYEN",
-        .displayName = "Phá Lãng Quyền",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_STRIKE,
-        .mana = 14.0f, .cooldown = 1.4f, .castSecs = 0.25f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_FAST, .shape = VH_SHAPE_SINGLE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 18.5f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 18.5f },
-            { VH_FX_SLOW, VH_TGT_ENEMY, 0.20f * 1.0f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 1.0f }
-        },
-        .fxCount = 3
-    },
-    {
-        .skillName = "TTQP_NGHICH_LUU_CAM_NA",
-        .displayName = "Nghịch Lưu Cầm Nã",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_STRIKE,
-        .mana = 20.0f, .cooldown = 5.5f, .castSecs = 0.35f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_FAST, .shape = VH_SHAPE_SMALL,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 18.0f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 18.0f },
-            { VH_FX_PULL, VH_TGT_ENEMY, 4.0f },
-            { VH_FX_ROOT, VH_TGT_ENEMY, 0.80f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 1.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "TTQP_BANG_TRIEU_DAO_HAI",
-        .displayName = "Băng Triều Đảo Hải",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_STRIKE,
-        .mana = 24.0f, .cooldown = 7.5f, .castSecs = 0.40f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_WAVE, .shape = VH_SHAPE_CONE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 16.0f,
-        .fx = {
-            { VH_FX_DMG,   VH_TGT_ENEMY, 16.0f },
-            { VH_FX_KB,    VH_TGT_ENEMY, 5.5f },
-            { VH_FX_SLOW,  VH_TGT_ENEMY, 0.30f * 1.5f },
-            { VH_FX_MARK,  VH_TGT_ENEMY, 1.0f },
-            { VH_FX_BLOCK, VH_TGT_ONCE,  0.6f }
-        },
-        .fxCount = 5
-    },
-    {
-        .skillName = "TTQP_HAN_UYEN_QUYEN_TOAN",
-        .displayName = "Hàn Uyên Quyền Toản",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_STRIKE,
-        .mana = 26.0f, .cooldown = 8.0f, .castSecs = 0.70f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_GROUND, .shape = VH_SHAPE_LARGE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 27.5f,
-        .fx = {
-            { VH_FX_DMG,    VH_TGT_ENEMY, 27.5f },
-            { VH_FX_PULL,   VH_TGT_ENEMY, 3.0f },
-            { VH_FX_FREEZE, VH_TGT_ENEMY, 0.85f },
-            { VH_FX_MARK,   VH_TGT_ENEMY, 2.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "TTQP_NO_HAI_LONG_QUYEN",
-        .displayName = "Nộ Hải Long Quyền",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_STRIKE,
-        .mana = 24.0f, .cooldown = 7.0f, .castSecs = 0.35f,
-        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_SMALL,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 38.0f,
-        .fx = {
-            /* Standalone expected mark consumption: 0.5 stack -> 1.06x dmg */
-            { VH_FX_DMG,  VH_TGT_ENEMY, 38.0f * 1.06f },
-            { VH_FX_STUN, VH_TGT_ENEMY, 0.60f },
-            { VH_FX_KB,   VH_TGT_ENEMY, 3.5f }
-        },
-        .fxCount = 3
-    },
-    {
-        .skillName = "TTQP_THUY_KINH_QUYEN_THUAN",
-        .displayName = "Thủy Kính Quyền Thuẫn",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_SUPPORT,
-        .mana = 26.0f, .cooldown = 12.0f, .castSecs = 0.20f,
-        .range = VH_RANGE_SELF, .hit = VH_HIT_SELF, .shape = VH_SHAPE_NONE,
-        .allyTeamScope = true, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 0.0f,
-        .fx = {
-            /* Self 34 shield + ally 50% -> average 0.75 * 34 per ally slot */
-            { VH_FX_SHIELD,  VH_TGT_ALLY, 34.0f * 0.75f },
-            { VH_FX_SPEED,   VH_TGT_ALLY, 0.20f * 3.0f },
-            { VH_FX_BLOCK,   VH_TGT_ONCE, 2.0f },
-            { VH_FX_CLEANSE, VH_TGT_ONCE, 1.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "TTQP_TRIEU_TICH_LINH_TUYEN",
-        .displayName = "Triều Tịch Linh Tuyền",
-        .setId = VH_SET_THUY_TRIEU_QUYEN_PHAP,
-        .element = 0,
-        .role = VH_ROLE_SUPPORT,
-        .mana = 26.0f, .cooldown = 12.0f, .castSecs = 0.40f,
-        .range = VH_RANGE_SELF, .hit = VH_HIT_ZONE, .shape = VH_SHAPE_LARGE,
-        .allyTeamScope = true, .uptimeEnemy = 0.40f, .uptimeAlly = 0.60f,
-        .baseDamage = 0.0f,
-        .fx = {
-            { VH_FX_SLOW, VH_TGT_ENEMY, 0.30f * 5.0f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 2.0f },
-            { VH_FX_HEAL, VH_TGT_ALLY,  6.0f * 5.0f },
-            { VH_FX_MANA, VH_TGT_ALLY,  8.0f * 5.0f },
-            { VH_FX_CDR,  VH_TGT_ALLY,  2.0f }
-        },
-        .fxCount = 5
-    },
-
-    /* ===== BỘ 2: BÀN THẠCH BÁT CỰC QUYỀN (Hệ Thổ — 5 Đả + 2 Trợ) ===== */
+    /* ===== BỘ 1: BÀN THẠCH BÁT CỰC QUYỀN (Hệ Thổ — 5 Đả + 2 Trợ) ===== */
     {
         .skillName = "BTBC_KHAI_SON_THACH_DAN",
         .displayName = "Khai Sơn Thạch Đạn",
@@ -371,135 +235,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
         .fxCount = 4
     },
 
-    /* ===== BỘ 3: LIỆT HỎA PHẦN THIÊN CƯỚC (Hệ Hỏa — 5 Đả + 2 Trợ, Cước Pháp) ===== */
-    {
-        .skillName = "LHPT_XICH_DIEM_TRAC_CUOC",
-        .displayName = "Xích Diễm Trắc Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_STRIKE,
-        .mana = 13.0f, .cooldown = 1.5f, .castSecs = 0.16f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_FAST, .shape = VH_SHAPE_SINGLE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 14.0f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 14.0f },
-            { VH_FX_BURN, VH_TGT_ENEMY, 7.0f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 1.0f }
-        },
-        .fxCount = 3
-    },
-    {
-        .skillName = "LHPT_PHI_HOA_XUNG_CUOC",
-        .displayName = "Phi Hỏa Xung Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_STRIKE,
-        .mana = 19.0f, .cooldown = 5.0f, .castSecs = 0.20f,
-        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_SMALL,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 21.0f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 21.0f },
-            { VH_FX_BURN, VH_TGT_ENEMY, 10.0f },
-            { VH_FX_VULN, VH_TGT_ENEMY, 0.20f * 3.0f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 1.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "LHPT_VIEM_HO_BAN_NGUYET_CUOC",
-        .displayName = "Viêm Hồ Bán Nguyệt Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_STRIKE,
-        .mana = 23.0f, .cooldown = 7.0f, .castSecs = 0.28f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_WAVE, .shape = VH_SHAPE_CONE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 16.0f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 16.0f },
-            { VH_FX_BURN, VH_TGT_ENEMY, 11.0f },
-            { VH_FX_KB,   VH_TGT_ENEMY, 3.2f },
-            { VH_FX_MARK, VH_TGT_ENEMY, 1.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "LHPT_PHAN_DIA_TRAM_CUOC",
-        .displayName = "Phần Địa Trầm Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_STRIKE,
-        .mana = 24.0f, .cooldown = 7.5f, .castSecs = 0.65f,
-        .range = VH_RANGE_MID, .hit = VH_HIT_GROUND, .shape = VH_SHAPE_LARGE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 24.0f,
-        .fx = {
-            { VH_FX_DMG,    VH_TGT_ENEMY, 24.0f },
-            { VH_FX_BURN,   VH_TGT_ENEMY, 18.0f },
-            { VH_FX_LAUNCH, VH_TGT_ENEMY, 0.70f },
-            { VH_FX_MARK,   VH_TGT_ENEMY, 2.0f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "LHPT_PHAN_THIEN_TOAN_PHONG",
-        .displayName = "Phần Thiên Toàn Phong Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_STRIKE,
-        .mana = 24.0f, .cooldown = 7.5f, .castSecs = 0.28f,
-        .range = VH_RANGE_MELEE, .hit = VH_HIT_MELEE, .shape = VH_SHAPE_SMALL,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 33.0f,
-        .fx = {
-            { VH_FX_DMG,  VH_TGT_ENEMY, 33.0f },
-            { VH_FX_BURN, VH_TGT_ENEMY, 11.0f },
-            { VH_FX_STUN, VH_TGT_ENEMY, 0.55f },
-            { VH_FX_KB,   VH_TGT_ENEMY, 2.5f }
-        },
-        .fxCount = 4
-    },
-    {
-        .skillName = "LHPT_HOA_VU_HOI_PHONG_CUOC",
-        .displayName = "Hỏa Vũ Hồi Phong Cước",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_SUPPORT,
-        .mana = 24.0f, .cooldown = 11.5f, .castSecs = 0.18f,
-        .range = VH_RANGE_SELF, .hit = VH_HIT_SELF, .shape = VH_SHAPE_NONE,
-        .allyTeamScope = false, .uptimeEnemy = 1.0f, .uptimeAlly = 1.0f,
-        .baseDamage = 0.0f,
-        .fx = {
-            { VH_FX_SHIELD,  VH_TGT_ALLY, 20.0f },
-            { VH_FX_BLOCK,   VH_TGT_ONCE, 2.0f },
-            { VH_FX_CLEANSE, VH_TGT_ONCE, 1.0f },
-            { VH_FX_SPEED,   VH_TGT_ALLY, 0.35f * 3.5f },
-            { VH_FX_MANA,    VH_TGT_ALLY, 20.0f }
-        },
-        .fxCount = 5
-    },
-    {
-        .skillName = "LHPT_CHUOC_DIA_HOA_TRAN",
-        .displayName = "Chước Địa Hỏa Trận",
-        .setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC,
-        .element = 2,
-        .role = VH_ROLE_SUPPORT,
-        .mana = 24.0f, .cooldown = 12.0f, .castSecs = 0.28f,
-        .range = VH_RANGE_SELF, .hit = VH_HIT_ZONE, .shape = VH_SHAPE_LARGE,
-        .allyTeamScope = true, .uptimeEnemy = 0.70f, .uptimeAlly = 0.80f,
-        .baseDamage = 0.0f,
-        .fx = {
-            { VH_FX_MANA,  VH_TGT_ALLY,  7.0f * 5.0f },
-            { VH_FX_SPEED, VH_TGT_ALLY,  0.25f * 5.0f },
-            { VH_FX_CDR,   VH_TGT_ALLY,  2.5f },
-            { VH_FX_VULN,  VH_TGT_ENEMY, 0.20f * 5.0f },
-            { VH_FX_MARK,  VH_TGT_ENEMY, 2.0f }
-        },
-        .fxCount = 5
-    },
-    /* ── Bộ 5: Giáng Long Thập Bát Chưởng (Hỏa — 5 Đả + 2 Trợ) ─────────────── */
+    /* ── Bộ 2: Giáng Long Thập Bát Chưởng (Hỏa — 5 Đả + 2 Trợ) ─────────────── */
     {
         .skillName = "GLTBC_TIEM_LONG_VAT_DUNG",
         .displayName = "Tiềm Long Vật Dụng",
@@ -627,13 +363,11 @@ static const VoHocSkillDef kVoHocSkills[] = {
         },
         .fxCount = 5
     },
-#include "skills/wood/toi_tam_chuong/toi_tam_chuong_codex.inl"
 #include "skills/wood/ngu_doc_than_chuong/ngu_doc_than_chuong_codex.inl"
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong_codex.inl"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap_codex.inl"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu_codex.inl"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap_codex.inl"
-#include "skills/wood/hoi_truc_quyen/hoi_truc_quyen_codex.inl"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen_codex.inl"
 };
 
@@ -656,17 +390,13 @@ const VoHocSkillDef *VoHoc_FindByName(const char *skillName) {
 
 const char *VoHoc_GetSetName(VoHocSetId setId) {
     switch (setId) {
-        case VH_SET_THUY_TRIEU_QUYEN_PHAP: return "Thủy Triều Quyền Pháp";
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return "Bàn Thạch Bát Cực Quyền";
-        case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Liệt Hỏa Phần Thiên Cước";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long Thập Bát Chưởng";
-        case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm Chưởng";
         case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc Thần Chưởng";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return "Xích Dương Lưu Tinh Chưởng";
         case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực Kiếm Pháp";
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển Công Phu";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong Kiếm Pháp";
-        case VH_SET_HOI_TRUC_QUYEN: return "Hồi Trúc Quyền";
         case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành Quyền";
         default: return "Cơ Bản";
     }
@@ -807,10 +537,10 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
     for (int setId = first; setId < end; setId++) {
         int strikes = 0, supports = 0, elem = -1;
         int visualTiers[4] = { 0 };
-        bool sapSchool = (setId == VH_SET_TOI_TAM_CHUONG || setId == VH_SET_NGU_DOC_THAN_CHUONG ||
+        bool sapSchool = (setId == VH_SET_NGU_DOC_THAN_CHUONG ||
                           setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG ||
                           setId == VH_SET_TUYET_VUC_KIEM_PHAP ||
-                          setId == VH_SET_LANG_PHONG_KIEM_PHAP || setId == VH_SET_HOI_TRUC_QUYEN ||
+                          setId == VH_SET_LANG_PHONG_KIEM_PHAP ||
                           setId == VH_SET_NGU_HANH_QUYEN);
         bool allowMultiElement = (setId == VH_SET_NGU_HANH_QUYEN);
         float sumB = 0.0f, sumV = 0.0f;
@@ -839,9 +569,9 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
             /* C2: standalone V >= 0.95 * B */
             VoHocSkillDef standalone = *d;
             for (int f = 0; f < standalone.fxCount; f++) {
-                if (standalone.fx[f].fx == VH_FX_SAP_MARK || standalone.fx[f].fx == VH_FX_VENOM_MARK ||
+                if (standalone.fx[f].fx == VH_FX_VENOM_MARK ||
                     standalone.fx[f].fx == VH_FX_SOLAR_MARK || standalone.fx[f].fx == VH_FX_FROST_MARK ||
-                    standalone.fx[f].fx == VH_FX_STEEL_MARK || standalone.fx[f].fx == VH_FX_TRUC_MARK) {
+                    standalone.fx[f].fx == VH_FX_STEEL_MARK) {
                     standalone.fx[f].amount = 0.0f;
                 }
             }

@@ -1,0 +1,13 @@
+Do Ban (Vijaya / Binh Dinh) terrain data
+
+elevation.bin is a 30 metre UTM Zone 49N (EPSG:32649) reprojection of Copernicus DEM GLO-30 tile N13 E109, centered on Thap Canh Tien (13.9287 N, 109.0754 E, Nhon Hau, An Nhon, Binh Dinh). The accompanying elevation.json records its source and local world datum.
+
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
+
+Data catalogue
+https://doi.org/10.5270/ESA-c5d3d65
+
+Dataset licence
+https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf

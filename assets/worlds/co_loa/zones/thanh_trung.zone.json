@@ -38,9 +38,9 @@
     { "id": "mech_rig_a", "kind": "mechanism_rig", "x": -94.0, "z": -20.0, "yaw": 0.0, "grounded": true, "seed": 3209 },
     { "id": "mech_table", "kind": "bronze_artifact_table", "x": -87.0, "z": -23.0, "yaw": -90.0, "grounded": true, "seed": 3211 },
     { "id": "mech_slag", "kind": "slag_mold_heap", "x": -98.5, "z": -16.5, "yaw": 18.0, "grounded": true, "seed": 3213 },
-    { "id": "mech_ore_cart", "kind": "ore_cart", "x": -89.0, "z": -17.0, "yaw": -32.0, "grounded": true, "flag": true, "seed": 3215 },
+    { "id": "mech_ore_cart", "kind": "ore_cart", "x": -87.2, "z": -17.2, "yaw": -32.0, "grounded": true, "flag": true, "seed": 3215 },
     { "id": "mech_brazier", "kind": "bronze_brazier", "x": -85.0, "z": -18.5, "w": 0.95, "grounded": true, "flag": true, "seed": 3217 },
-    { "id": "mech_lantern", "kind": "stone_lantern", "x": -90.0, "z": -16.5, "grounded": true },
+    { "id": "mech_lantern", "kind": "stone_lantern", "x": -92.8, "z": -15.2, "grounded": true },
 
     { "id": "east_watch_house", "kind": "house", "x": 86.0, "z": -48.0, "yaw": 180.0, "w": 8.6, "d": 5.2, "h": 2.45, "grounded": true, "roofStyle": 3, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 3301 },
     { "id": "east_brazier", "kind": "bronze_brazier", "x": 82.0, "z": -39.0, "w": 1.0, "grounded": true, "flag": true, "seed": 3305 },

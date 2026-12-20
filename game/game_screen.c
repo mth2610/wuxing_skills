@@ -71,6 +71,7 @@ static bool s_exploreLamKinh;
 static bool s_exploreLamKinhCitadel;
 static bool s_exploreNuiMatRong;
 static bool s_exploreCoLoa;
+static bool s_exploreDoBan;
 static bool s_chapterActive;
 static bool s_chapterPrewarmed;
 static char s_chapterSavePath[1024];
@@ -462,13 +463,13 @@ static void EquipDefaultLoadout(int agentId)
         const char *name;
         int element;
     } kLoadout[AGENT_SKILL_SLOTS] = {
-        {"TTQP_PHA_LANG_QUYEN", 0},        // Thủy (Đả 1)
-        {"TTQP_NGHICH_LUU_CAM_NA", 0},     // Thủy (Đả 2)
-        {"TTQP_BANG_TRIEU_DAO_HAI", 0},    // Thủy (Đả 3)
-        {"TTQP_HAN_UYEN_QUYEN_TOAN", 0},   // Thủy (Đả 4)
-        {"TTQP_NO_HAI_LONG_QUYEN", 0},     // Thủy (Đả 5)
-        {"TTQP_THUY_KINH_QUYEN_THUAN", 0}, // Thủy (Trợ 1)
-        {"TTQP_TRIEU_TICH_LINH_TUYEN", 0}, // Thủy (Trợ 2)
+        {"TVKP_SO_TUYET_DIEM_KIEM", 0},        // Thủy (Đả 1)
+        {"TVKP_HAN_MANG_TIET_ANH", 0},     // Thủy (Đả 2)
+        {"TVKP_TAP_TUYET_LUOC_ANH", 0},    // Thủy (Đả 3)
+        {"TVKP_BANG_LUAN_TOA_DIA", 0},   // Thủy (Đả 4)
+        {"TVKP_THIEN_SUONG_TOAI_VUC", 0},     // Thủy (Đả 5)
+        {"TVKP_TUYET_KINH_HOAN_KIEM", 0}, // Thủy (Trợ 1)
+        {"TVKP_TUYET_VUC_TINH_TAM", 0}, // Thủy (Trợ 2)
     };
     const PlayerProfile *prof = PlayerProfile_GetGlobal();
     bool strictExplore = (s_mode == GAME_MODE_EXPLORE) && !PlayerProfile_IsDevUnlockAll();
@@ -511,9 +512,9 @@ static void EquipDefaultLoadout(int agentId)
 static void EquipBotVariedLoadout(int botId, int seed)
 {
     static const struct { const char *name; int elem; } kStrikes[8] = {
-        {"TTQP_PHA_LANG_QUYEN", 0},
-        {"TTQP_NGHICH_LUU_CAM_NA", 0},
-        {"TTQP_BANG_TRIEU_DAO_HAI", 0},
+        {"TVKP_SO_TUYET_DIEM_KIEM", 0},
+        {"TVKP_HAN_MANG_TIET_ANH", 0},
+        {"TVKP_TAP_TUYET_LUOC_ANH", 0},
         {"ICE_CRYSTAL_LANCE", 0},
         {"INFERNO_SURGE", 2},
         {"VINE_SNARE", 1},
@@ -521,16 +522,16 @@ static void EquipBotVariedLoadout(int botId, int seed)
         {"METAL_BLADE_STORM", 4}
     };
     static const struct { const char *name; int elem; } kSupports[2] = {
-        {"TTQP_THUY_KINH_QUYEN_THUAN", 0},
-        {"TTQP_TRIEU_TICH_LINH_TUYEN", 0}
+        {"TVKP_TUYET_KINH_HOAN_KIEM", 0},
+        {"TVKP_TUYET_VUC_TINH_TAM", 0}
     };
     if ((seed % 3) == 0)
     {
-        // Full 7-piece Thuy Trieu Quyen Phap set
+        // Full 7-piece Tuyet Vuc Kiem Phap set
         static const char *kFullSet[AGENT_SKILL_SLOTS] = {
-            "TTQP_PHA_LANG_QUYEN", "TTQP_NGHICH_LUU_CAM_NA", "TTQP_BANG_TRIEU_DAO_HAI",
-            "TTQP_HAN_UYEN_QUYEN_TOAN", "TTQP_NO_HAI_LONG_QUYEN",
-            "TTQP_THUY_KINH_QUYEN_THUAN", "TTQP_TRIEU_TICH_LINH_TUYEN"
+            "TVKP_SO_TUYET_DIEM_KIEM", "TVKP_HAN_MANG_TIET_ANH", "TVKP_TAP_TUYET_LUOC_ANH",
+            "TVKP_BANG_LUAN_TOA_DIA", "TVKP_THIEN_SUONG_TOAI_VUC",
+            "TVKP_TUYET_KINH_HOAN_KIEM", "TVKP_TUYET_VUC_TINH_TAM"
         };
         for (int s = 0; s < AGENT_SKILL_SLOTS; s++)
         {
@@ -666,6 +667,7 @@ void GameScreen_SetExploreRealm(int realmId)
     s_exploreLamKinhCitadel = false;
     s_exploreNuiMatRong = false;
     s_exploreCoLoa = false;
+    s_exploreDoBan = false;
 }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
 
@@ -676,6 +678,7 @@ void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
         s_exploreLamKinhCitadel = false;
         s_exploreNuiMatRong = false;
         s_exploreCoLoa = false;
+        s_exploreDoBan = false;
     }
     snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
 }
@@ -687,6 +690,7 @@ void GameScreen_SetExploreLamKinhCitadel(bool enabled)
         s_exploreLamKinh = false;
         s_exploreNuiMatRong = false;
         s_exploreCoLoa = false;
+        s_exploreDoBan = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -698,6 +702,7 @@ void GameScreen_SetExploreNuiMatRong(bool enabled)
         s_exploreLamKinh = false;
         s_exploreLamKinhCitadel = false;
         s_exploreCoLoa = false;
+        s_exploreDoBan = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -709,13 +714,26 @@ void GameScreen_SetExploreCoLoa(bool enabled)
         s_exploreLamKinh = false;
         s_exploreLamKinhCitadel = false;
         s_exploreNuiMatRong = false;
+        s_exploreDoBan = false;
+        s_chapterSavePath[0] = '\0';
+    }
+}
+
+void GameScreen_SetExploreDoBan(bool enabled)
+{
+    s_exploreDoBan = enabled;
+    if (enabled) {
+        s_exploreLamKinh = false;
+        s_exploreLamKinhCitadel = false;
+        s_exploreNuiMatRong = false;
+        s_exploreCoLoa = false;
         s_chapterSavePath[0] = '\0';
     }
 }
 
 bool GameScreen_IsExploreLamKinh(void)
 {
-    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong || s_exploreCoLoa);
+    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong || s_exploreCoLoa || s_exploreDoBan);
 }
 
 void GameScreen_Shutdown(void)
@@ -853,7 +871,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ? MAP_SCALE_OPEN_WORLD : MAP_SCALE_MOBA;
         MapManager_SetScaleMode(wantScale);
 
-        const char *targetMap = s_exploreCoLoa ? "CO_LOA" :
+        const char *targetMap = s_exploreDoBan ? "DO_BAN" :
+            s_exploreCoLoa ? "CO_LOA" :
             s_exploreNuiMatRong ? "NUI_MAT_RONG" :
             lamKinh ? "LAM_KINH" :
             s_mode == GAME_MODE_EXPLORE ? ExploreMapNameForRealm(s_exploreRealm) : MATCH_MAP_NAME;
@@ -988,7 +1007,19 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     srand(20260814u);
                 }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
-                if (s_exploreCoLoa) {
+                if (s_exploreDoBan) {
+                    if (!mapName || strcmp(mapName, "DO_BAN") != 0) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start Thành Đồ Bàn");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = false;
+                    Vector3 spawn = MapManager_GetActiveSpawnPoint();
+                    spawn.y = MapManager_GetGroundHeightAt(spawn.x, spawn.z);
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitDoBan(spawn);
+                } else if (s_exploreCoLoa) {
                     if (!mapName || strcmp(mapName, "CO_LOA") != 0) {
                         TraceLog(LOG_ERROR, "GAME: Could not start Thành Cổ Loa");
                         s_backToMenu = true;

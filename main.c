@@ -60,6 +60,7 @@
 #include "maps/worlds/bai_dau/bai_dau.h"
 #include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
 #include "maps/worlds/co_loa/co_loa.h"
+#include "maps/worlds/do_ban/do_ban.h"
 #include "game/bai_dau_episode.h"
 #include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
@@ -96,13 +97,13 @@ static float s_vfxAnimBannerTimer = 0.0f;
 
 static void BuildVfxTouchSlots(UITouchSkillSlot outSlots[7]) {
     static const char *kTouchSkills[7] = {
-        "TTQP_PHA_LANG_QUYEN",
-        "TTQP_NGHICH_LUU_CAM_NA",
-        "TTQP_BANG_TRIEU_DAO_HAI",
-        "TTQP_HAN_UYEN_QUYEN_TOAN",
-        "TTQP_NO_HAI_LONG_QUYEN",
-        "TTQP_THUY_KINH_QUYEN_THUAN",
-        "TTQP_TRIEU_TICH_LINH_TUYEN"
+        "TVKP_SO_TUYET_DIEM_KIEM",
+        "TVKP_HAN_MANG_TIET_ANH",
+        "TVKP_TAP_TUYET_LUOC_ANH",
+        "TVKP_BANG_LUAN_TOA_DIA",
+        "TVKP_THIEN_SUONG_TOAI_VUC",
+        "TVKP_TUYET_KINH_HOAN_KIEM",
+        "TVKP_TUYET_VUC_TINH_TAM"
     };
     for (int k = 0; k < 7; k++) {
         int idx = Skill_GetIndexByName(kTouchSkills[k]);
@@ -1525,6 +1526,8 @@ int main(int argc, char **argv) {
                 GameScreen_SetExploreNuiMatRong(true);
             } else if (hubParam == UI_HUB_LOCATION_CO_LOA) {
                 GameScreen_SetExploreCoLoa(true);
+            } else if (hubParam == UI_HUB_LOCATION_DO_BAN) {
+                GameScreen_SetExploreDoBan(true);
             } else {
                 if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
                     if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))
@@ -2410,6 +2413,8 @@ int main(int argc, char **argv) {
         NuiMatRong_PrepareFrame(camera);
     else if (activeMapName && strcmp(activeMapName, "CO_LOA") == 0)
         CoLoa_PrepareFrame(camera);
+    else if (activeMapName && strcmp(activeMapName, "DO_BAN") == 0)
+        DoBan_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");

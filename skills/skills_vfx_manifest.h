@@ -54,88 +54,11 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "Motion: ColdDowndraft", SKILL_VFX_CAT_MOTION },
     }},
-    { "TTQP_PHA_LANG_QUYEN", 5, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "WaterRing", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "MeleeTrails", SKILL_VFX_CAT_TRAIL },
-    }},
-    { "TTQP_BANG_TRIEU_DAO_HAI", 4, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "FreezePatch", SKILL_VFX_CAT_COMPOSITION },
-        { "DeflectFlash", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TTQP_HAN_UYEN_QUYEN_TOAN", 8, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "IceCrystal", SKILL_VFX_CAT_COMPOSITION },
-        { "IceCrystalBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "FreezePatch", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
-        { "WaterRing", SKILL_VFX_CAT_COMPOSITION },
-        { "RuneCircle", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TTQP_NGHICH_LUU_CAM_NA", 5, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "WaterRing", SKILL_VFX_CAT_COMPOSITION },
-        { "HydroTether", SKILL_VFX_CAT_COMPOSITION },
-        { "StatusVFX", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TTQP_NO_HAI_LONG_QUYEN", 6, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "IceCrystalBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "WaterRing", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "MeleeTrails", SKILL_VFX_CAT_TRAIL },
-    }},
-    { "TTQP_TRIEU_TICH_LINH_TUYEN", 5, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
-        { "WaterRing", SKILL_VFX_CAT_COMPOSITION },
-        { "RuneCircle", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TTQP_THUY_KINH_QUYEN_THUAN", 6, {
-        { "LiquidSWE", SKILL_VFX_CAT_LIQUID },
-        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
-        { "FlowShield", SKILL_VFX_CAT_COMPOSITION },
-        { "WaterMirror", SKILL_VFX_CAT_COMPOSITION },
-        { "CleanseBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "StatusVFX", SKILL_VFX_CAT_COMPOSITION },
-    }},
     { "METAL_BLADE_STORM", 1, {
         { "MetalBlades", SKILL_VFX_CAT_COMPOSITION },
     }},
     { "GALAXY_SPIRAL", 1, {
         { "GPU Particles", SKILL_VFX_CAT_PARTICLE },
-    }},
-    { "LHPT_HOA_VU_HOI_PHONG_CUOC", 5, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FirePhoenixWard", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Fire Kick)", SKILL_VFX_CAT_COMPOSITION },
-        { "CleanseBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "DeflectFlash", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "LHPT_PHAN_DIA_TRAM_CUOC", 8, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FireballBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Fire Kick)", SKILL_VFX_CAT_COMPOSITION },
-        { "RuneCircle", SKILL_VFX_CAT_COMPOSITION },
-        { "Decal (Scorch)", SKILL_VFX_CAT_COMPOSITION },
-        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
-        { "WindBlast", SKILL_VFX_CAT_MOTION },
-    }},
-    { "LHPT_PHAN_THIEN_TOAN_PHONG", 5, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FireballBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "FireCyclone", SKILL_VFX_CAT_COMPOSITION },
-        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-        { "WindBlast", SKILL_VFX_CAT_MOTION },
     }},
     { "GLTBC_PHI_LONG_TAI_THIEN", 4, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
@@ -152,25 +75,6 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
         { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-    }},
-    { "LHPT_PHI_HOA_XUNG_CUOC", 5, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FireballBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "MartialShockCone", SKILL_VFX_CAT_COMPOSITION },
-        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-        { "WindBlast", SKILL_VFX_CAT_MOTION },
-    }},
-    { "LHPT_XICH_DIEM_TRAC_CUOC", 6, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FireballBurst", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Fire Kick)", SKILL_VFX_CAT_COMPOSITION },
-        { "ShockRing", SKILL_VFX_CAT_COMPOSITION },
-        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-        { "WindGust", SKILL_VFX_CAT_MOTION },
-    }},
-    { "LHPT_CHUOC_DIA_HOA_TRAN", 2, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "FireScorchFormation", SKILL_VFX_CAT_COMPOSITION },
     }},
     { "GLTBC_THAN_LONG_BAI_VI", 4, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
@@ -193,14 +97,6 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "Motion: ConeBlast", SKILL_VFX_CAT_MOTION },
         { "Motion: ThermalPlume", SKILL_VFX_CAT_MOTION },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
-    }},
-    { "LHPT_VIEM_HO_BAN_NGUYET_CUOC", 6, {
-        { "GuidedFire", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Unified)", SKILL_VFX_CAT_COMPOSITION },
-        { "VFX_Slash (Fire Kick)", SKILL_VFX_CAT_COMPOSITION },
-        { "EarthCrackAB", SKILL_VFX_CAT_COMPOSITION },
-        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
-        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
     { "GLTBC_KIEN_LONG_TAI_DIEN", 3, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
@@ -283,20 +179,6 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "GroundDustRing", SKILL_VFX_CAT_PARTICLE },
         { "DebrisShards", SKILL_VFX_CAT_PARTICLE },
     }},
-    { "TTC_BE_CAN_CHUONG", 0, {
-    }},
-    { "TTC_DAN_CAN_CHUONG", 0, {
-    }},
-    { "TTC_DOAN_MACH_CHUONG", 0, {
-    }},
-    { "TTC_DUONG_CAN_HOI_TUC", 0, {
-    }},
-    { "TTC_HOANH_MACH_CHUONG", 0, {
-    }},
-    { "TTC_THON_MACH_CHUONG", 0, {
-    }},
-    { "TTC_THU_MACH_HO_TAM", 0, {
-    }},
     { "NDTC_BICH_DOC_HO_THAN", 0, {
     }},
     { "NDTC_HAT_VI_QUET_DOC_CHUONG", 0, {
@@ -366,27 +248,6 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     { "LFKP_TOAI_KHONG_KIEM_KHI", 0, {
     }},
     { "LFKP_TRUY_PHONG_THICH", 0, {
-    }},
-    { "BAT_SAO_TRUU", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "CAU_TRUC_THU", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "DOT_TRUC_CHI", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "KHEP_PHEN_THU", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "SONG_CAN_PHACH", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "TAO_DIEP_CUOC", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "THOAT_TROC_BO", 1, {
-        { "WoodVine", SKILL_VFX_CAT_COMPOSITION },
     }},
     { "NHQ_DUONG_KHI", 0, {
     }},

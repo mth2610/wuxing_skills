@@ -12,19 +12,6 @@ extern "C" {
 /* Returns 0 (none), 4 (Tiểu Thành), or 7 (Đại Thành) for the agent's equipped loadout. */
 int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId);
 
-/* Thủy Triều Quyền Pháp: adds `stacks` of Triều Ấn (element 0).
- * - At 3 stacks: triggers Freeze (0.75s, subject to DR), clears stacks, sets 3s Kháng Triều.
- * - Tiểu Thành (>= 4 pieces): mark duration 4s -> 6s, refunds 10 Mana to caster on freeze.
- * Returns true if Freeze triggered. */
-bool VoHoc_ApplyWaterMark(int casterId, int targetId, int stacks);
-
-/* Nộ Hải Long Quyền finisher hook: consumes all Triều Ấn on target.
- * - Base: +12% damage multiplier per stack consumed.
- * - Đại Thành (7/7 pieces): if >= 3 stacks consumed, halves Nộ Hải cooldown (10s ICD)
- *   and adds +10 Shatter bonus damage.
- * Returns extra flat damage to add; writes damage multiplier to *outMult if non-NULL. */
-float VoHoc_OnNoHaiConsume(int casterId, int targetId, int noHaiSkillIndex, float *outMult);
-
 /* Bàn Thạch Bát Cực Quyền: adds `stacks` of Chấn Ấn (element 3).
  * - At 3 stacks: triggers Địa Liệt Đảo Địa (Launch 0.75s, subject to DR), clears
  *   stacks, sets 3s Kháng Chấn.
@@ -43,24 +30,6 @@ bool VoHoc_ApplyEarthMark(int casterId, int targetId, int stacks);
  * aftershock triggered. */
 bool VoHoc_OnBangSonConsume(int casterId, int targetId, int bangSonSkillIndex,
                             Vector3 impactPos, float *outMult);
-
-/* Liệt Hỏa Phần Thiên Cước: adds `stacks` of Hỏa Chước Ấn (element 2, duration 4.5s).
- * - Tương Sinh (Mộc -> Hỏa): consumes Wood mark, or reads Poison, for up to one
- *   Hỏa Chước Ấn plus Mana within 10% of the activating Fire skill's value.
- * - At 3 stacks (Nhiệt Bạo): triggers 12.5 HP Burn over 3.0s (~10.6 UL), clears stacks,
- *   sets 3.0s Kháng Hỏa Chước, spawns Shader-Puff ember detonation.
- * - Tiểu Thành (>= 4 pieces) — Dư Hỏa Phản Lực: on 3-stack trigger, refunds 8 Mana
- *   and grants +20% Haste for 2.0s (6s ICD).
- * Returns true if Nhiệt Bạo triggered. */
-bool VoHoc_ApplyFireMark(int casterId, int targetId, int stacks);
-
-/* Phần Thiên Toàn Phong Cước finisher hook: consumes all Hỏa Chước Ấn on target.
- * - Base: +12% damage multiplier per stack consumed (max +36%).
- * - Đại Thành (7/7 pieces) — Phần Thiên Liên Hoàn Cước: if >= 3 stacks consumed,
- *   reduces Toàn Phong cooldown by 45% (10s ICD) and resets Xích Diễm Trắc Cước cooldown.
- * Writes damage multiplier to *outMult if non-NULL; returns true if Đại Thành triggered. */
-bool VoHoc_OnPhanThienConsume(int casterId, int targetId, int phanThienSkillIndex,
-                              int xichDiemSkillIndex, float *outMult);
 
 /* Giáng Long Thập Bát Chưởng: adds `stacks` of Long Ấn (element 2, duration 4.5s).
  * - Shares the Wood-to-Fire budget with Hỏa Chước Ấn.

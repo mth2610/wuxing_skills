@@ -139,10 +139,10 @@ int main(void)
     }
 
     /* ---- A SHELL: two splats separated by empty space, as a surface-spawning
-     * emitter (core/composition/water/water_ring.inl) produces. Dual depth
+     * emitter produces. Dual depth
      * measures the ENVELOPE, so it reports the gap as liquid. That is a real
      * property of the method and is asserted here so it cannot be mistaken for a
-     * regression later: the water ring's tube reads as its full diameter. */
+     * regression later: the shell's tube reads as its full diameter. */
     {
         float gap = 0.20f;
         float fronts[2] = { FrontViewZ(centre, radius, 0.0f),

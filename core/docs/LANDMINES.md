@@ -2422,8 +2422,8 @@ the mesh, not the ring's users.
 **Rule.** When a generated mesh does not look like its parameters, read the
 generator before tuning anything that consumes it — two sessions of splat-size
 and filter tuning here were spent on a shape that had already been ruled out by
-one line of par_shapes. Guarded by `core/tests/water_ring_coverage_test.c`, which
-now asserts the call form and rejects `GenMeshTorus(1.0f`.
+one line of par_shapes. The call form matters: `GenMeshTorus(1.0f` was rejected
+here because ratio 1.0 makes the tube meet itself.
 
 ## A depth buffer can do a MAX reduction — write the complement
 
@@ -2539,9 +2539,9 @@ decode's knee flattened the thickness gradient that gates the term.
 
 **What it actually is.** A probe comparing the new BACK depth against the scene
 depth showed the splat cloud's far surface reaching or passing the receiver over
-nearly the whole tube: `VFX_ComposeWaterRing` spawns a torus centred at the cast
-position, so with a 0.108 m tube at y = 0 the lower half is below the ground
-plane. The foam line is the genuine waterline of a half-sunk ring. The foam term
+nearly the whole tube: the (now removed) water-ring emitter spawned a torus
+centred at the cast position, so with a 0.108 m tube at y = 0 the lower half is
+below the ground plane. The foam line is the genuine waterline of a half-sunk ring. The foam term
 is behaving correctly; dual-depth only made it visible.
 
 **Rule.** Before deciding a term is misfiring, check the fixture's geometry.

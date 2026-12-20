@@ -139,5 +139,4 @@ static void WaterFx_InitShared(void)
 #include "water_stream.inl"
 #include "liquid_bench.inl"
 #include "liquid_impact_test.inl"
-#include "water_ring.inl"
 // @gen:water_includes end

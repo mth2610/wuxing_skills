@@ -1,6 +1,6 @@
 # Đặc Tả Kỹ Thuật & Mỹ Thuật Các Animation Cần Bổ Sung (`humanoid_anims.glb`)
 
-Tài liệu này mô tả chi tiết các animation còn thiếu để thay thế toàn bộ clip dùng tạm trong [player_anims.json](file:///Users/mth2610/Desktop/c_games/wuxing_skills/assets/characters/player_anims.json) và 14 chiêu Võ Học (`TTQP_*`, `BTBC_*`), theo phong cách kiếm hiệp / võ hiệp (*Cửu Âm Chân Kinh*, *Where Winds Meet*).
+Tài liệu này mô tả chi tiết các animation còn thiếu để thay thế toàn bộ clip dùng tạm trong [player_anims.json](file:///Users/mth2610/Desktop/c_games/wuxing_skills/assets/characters/player_anims.json) và 7 chiêu Võ Học (`BTBC_*`), theo phong cách kiếm hiệp / võ hiệp (*Cửu Âm Chân Kinh*, *Where Winds Meet*).
 
 ---
 
@@ -138,14 +138,7 @@ Tài liệu này mô tả chi tiết các animation còn thiếu để thay th�
   - **7–14f (Apex @11f):** Đẩy bật hai lòng bàn tay (gốc chưởng hướng ra ngoài, ngón tay dựng đứng) song song về phía trước cùng nhịp bước tấn.
   - **14–30f:** Rung nhẹ đầu ngón tay xả kình lực rồi thu về.
 
-### 3.7. `palm_combo_rapid` (Liên Hoàn Chưởng — `ttqp_pha_lang_quyen`, Beat 4 Unarmed)
-- **Loại & Thời lượng:** `One-Shot` — **0.55s (33 frames @60fps)** | **Hit-Apex:** **0.16s & 0.28s (frame 10 & 17)**
-- **Keyframes:**
-  - **0–12f:** Phóng chưởng trái thẳng ngực rồi thu ngay về hông.
-  - **12–22f:** Xoay hông tung chưởng phải mạnh hơn nối tiếp liên hoàn không ngừng nghỉ.
-  - **22–33f:** Thu tay về thế thủ quyền.
-
-### 3.8. `martial_ground_stomp` (Chấn Địa Cước — `btbc_dia_liet_chan_ba`, `earth_pillar_prison`)
+### 3.7. `martial_ground_stomp` (Chấn Địa Cước — `btbc_dia_liet_chan_ba`, `earth_pillar_prison`)
 - **Loại & Thời lượng:** `One-Shot` — **0.55s (33 frames @60fps)** | **Hit-Apex:** **0.22s (frame 13)**
 - **Thay thế cho:** `hell_slammer_a` (clip quái vật đập tay)
 - **Keyframes:**
@@ -183,20 +176,7 @@ Tài liệu này mô tả chi tiết các animation còn thiếu để thay th�
   - **6–22f:** Xoay tròn cơ thể 360° liên tục trên mũi chân, kiếm duỗi ngang tầm thắt lưng tạo vòng tròn kiếm khí quanh người.
   - **22–36f:** Hãm vòng xoay, cắm nhẹ mũi kiếm chếch xuống đất.
 
-### 4.5. `grappling_pull_palm` (`ttqp_nghich_luu_cam_na` — Cầm Nã kéo giật)
-- **Loại & Thời lượng:** `One-Shot` — **0.45s (27 frames @60fps)** | **Peak:** **0.18s (frame 11)**
-- **Keyframes:**
-  - **0–8f:** Vươn dài tay phải ra trước, các ngón tay mở rộng thành trảo (bàn tay hổ trảo).
-  - **8–16f (Peak @11f):** Nắm chặt bàn tay và kéo giật mạnh khuỷu tay về sát sườn phải đồng thời xoay hông tạo lực hút xoáy nước kéo địch lại gần.
-  - **16–27f:** Chuyển sang thế đánh bồi.
-
-### 4.6. `taiji_deflect_circle` (`ttqp_thuy_kinh_quyen_thuan` — Vẽ vòng Thái Cực)
-- **Loại & Thời lượng:** `One-Shot` — **0.55s (33 frames @60fps)** | **Peak:** **0.20s (frame 12)**
-- **Keyframes:**
-  - **0–18f:** Hai bàn tay mở mềm mại, tay phải vẽ nửa vòng cung phía trên sang phải, tay trái vẽ nửa vòng cung phía dưới sang trái tạo thành vòng tròn Âm Dương liên hoàn trước ngực (đẩy bật phản lực Thủy Kính).
-  - **18–33f:** Thu hai tay về đan điền.
-
-### 4.7. `qi_armor_burst` (`btbc_ban_thach_kim_cang_giap` — Vận công hộ thể)
+### 4.5. `qi_armor_burst` (`btbc_ban_thach_kim_cang_giap` — Vận công hộ thể)
 - **Loại & Thời lượng:** `One-Shot` — **0.55s (33 frames @60fps)** | **Peak:** **0.22s (frame 13)**
 - **Thay thế cho:** `mutant_roaring` (dáng quái vật gầm)
 - **Keyframes:**

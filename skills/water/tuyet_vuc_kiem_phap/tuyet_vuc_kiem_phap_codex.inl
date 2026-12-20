@@ -1,4 +1,4 @@
-    /* ── Bộ 9: Tuyết Vực Kiếm Pháp (Thủy/Hàn Băng — 5 Đả + 2 Trợ, Kiếm Pháp) ── */
+    /* ── Bộ 5: Tuyết Vực Kiếm Pháp (Thủy/Hàn Băng — 5 Đả + 2 Trợ, Kiếm Pháp) ── */
     {
         .skillName = "TVKP_SO_TUYET_DIEM_KIEM", .displayName = "Sơ Tuyết Điểm Kiếm",
         .setId = VH_SET_TUYET_VUC_KIEM_PHAP, .element = 0, .role = VH_ROLE_STRIKE,

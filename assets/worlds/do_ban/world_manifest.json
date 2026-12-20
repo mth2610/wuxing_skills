@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "elevation_asset": "assets/maps/do_ban/elevation.bin",
+  "zones": [
+    { "id": "canh_tien", "file": "zones/canh_tien.zone.json", "builder": "canh_tien" },
+    { "id": "hoang_de", "file": "zones/hoang_de.zone.json", "builder": "hoang_de" },
+    { "id": "go_sanh", "file": "zones/go_sanh.zone.json", "builder": "go_sanh" },
+    { "id": "ngon_thap_ao", "file": "zones/ngon_thap_ao.zone.json", "builder": "ngon_thap_ao" }
+  ]
+}

@@ -76,6 +76,13 @@ typedef enum {
     MAP_PROP_SLAG_MOLD_HEAP,  // "slag_mold_heap": đống xỉ đúc, khuôn đá & thỏi đồng
     MAP_PROP_ORE_CART,        // "ore_cart": xe gỗ chở quặng & thỏi đồng (flag=loaded)
     MAP_PROP_HARBOR_HOIST,    // "harbor_hoist": cần cẩu trục gỗ-đồng bến hàng (h=height)
+    MAP_PROP_CHAMPA_KALAN,    // "champa_kalan": w=baseWidth, h=totalHeight, bays=tiers, flag=glowCore, hasLamp=litBraziers, hasVeranda=sandstoneCorners
+    MAP_PROP_CHAMPA_KOSA_GRHA,// "champa_kosa_grha": w=length, d=width, h=height
+    MAP_PROP_CHAMPA_GOPURA,   // "champa_gopura": w=clearWidth, h=height
+    MAP_PROP_CHAMPA_ELEPHANT, // "champa_elephant": w=scale, flag=tusked
+    MAP_PROP_GO_SANH_KILN,    // "go_sanh_kiln": flag=active
+    MAP_PROP_CHAMPA_BRAZIER,  // "champa_brazier": w=scale, flag=lit
+    MAP_PROP_WEAVING_LOOM,    // "weaving_loom": khung dệt thổ cẩm Champa
 } MapZonePropKind;
 
 typedef struct {

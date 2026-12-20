@@ -49,7 +49,8 @@ static const char *kRealmNames[] = {
     [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh — Làng Bãi Dâu",
     [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh — Chính Điện & Lăng Tẩm",
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng — Động Long Quang",
-    [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa — Kim Thành Cựu Mộng"
+    [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa — Kim Thành Cựu Mộng",
+    [UI_HUB_LOCATION_DO_BAN] = "Thành Đồ Bàn — Hỏa Tháp Trường Minh"
 };
 
 static const char *kRealmShortNames[] = {
@@ -57,7 +58,8 @@ static const char *kRealmShortNames[] = {
     [UI_HUB_LOCATION_LAM_KINH] = "Lam Kinh · Bãi Dâu",
     [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Thành Lam Kinh",
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Hang Mắt Rồng",
-    [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa"
+    [UI_HUB_LOCATION_CO_LOA] = "Thành Cổ Loa",
+    [UI_HUB_LOCATION_DO_BAN] = "Thành Đồ Bàn"
 };
 
 static const char *kRealmSubtitles[] = {
@@ -69,7 +71,8 @@ static const char *kRealmSubtitles[] = {
     [UI_HUB_LOCATION_LAM_KINH] = "Làng bên sông Chu · Người không có tên",
     [UI_HUB_LOCATION_LAM_KINH_CITADEL] = "Chính Điện chữ Công, Cầu Bạch, Thái Miếu & Vĩnh Lăng",
     [UI_HUB_LOCATION_NUI_MAT_RONG] = "Núi Hàm Rồng · Sông Mã · Hai cửa hang & Bia Ma Nhai",
-    [UI_HUB_LOCATION_CO_LOA] = "Ba vòng thành đất, Giếng Ngọc, Đầm Cả, Mạch Tràng & Lò đúc đồng"
+    [UI_HUB_LOCATION_CO_LOA] = "Ba vòng thành đất, Giếng Ngọc, Đầm Cả, Mạch Tràng & Lò đúc đồng",
+    [UI_HUB_LOCATION_DO_BAN] = "Tháp Cánh Tiên, Đôi voi đá, Gò Sành & DEM thực tế Bình Định"
 };
 
 static const Color kRealmColors[] = {
@@ -81,7 +84,8 @@ static const Color kRealmColors[] = {
     [UI_HUB_LOCATION_LAM_KINH] = { 117, 180, 150, 255 },
     [UI_HUB_LOCATION_LAM_KINH_CITADEL] = { 214, 174, 88, 255 },
     [UI_HUB_LOCATION_NUI_MAT_RONG] = { 78, 172, 138, 255 },
-    [UI_HUB_LOCATION_CO_LOA] = { 196, 146, 92, 255 }
+    [UI_HUB_LOCATION_CO_LOA] = { 196, 146, 92, 255 },
+    [UI_HUB_LOCATION_DO_BAN] = { 214, 96, 56, 255 }
 };
 
 static bool IsSkillSelectable(int skillIdx) {
@@ -103,18 +107,14 @@ static const char *SkillDisplayNameVN(int skillIdx) {
 static const char *VoHocFilterShortLabel(int filterId) {
     switch (filterId) {
         case -1: return "Tất cả";
-        case VH_SET_THUY_TRIEU_QUYEN_PHAP: return "Thủy";
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return "Thổ";
-        case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return "Hỏa";
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return "Giáng Long";
-        case VH_SET_TOI_TAM_CHUONG: return "Tồi Tâm";
         case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return "Xích Dương";
         case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực";
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong";
         case VH_SET_NONE: return "Cơ Bản";
-        case VH_SET_HOI_TRUC_QUYEN: return "Hồi Trúc";
         case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành";
         default: return VoHoc_GetSetName((VoHocSetId)filterId);
     }
@@ -122,13 +122,9 @@ static const char *VoHocFilterShortLabel(int filterId) {
 
 static Color VoHocFilterColor(int filterId) {
     switch (filterId) {
-        case VH_SET_HOI_TRUC_QUYEN: return WUXIA_JADE;
         case VH_SET_NGU_HANH_QUYEN: return ELEMENT_COLOR_TAIJI;
-        case VH_SET_THUY_TRIEU_QUYEN_PHAP: return ELEMENT_COLOR_WATER;
         case VH_SET_BAN_THACH_BAT_CUC_QUYEN: return ELEMENT_COLOR_EARTH;
-        case VH_SET_LIET_HOA_PHAN_THIEN_CUOC: return ELEMENT_COLOR_FIRE;
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return WUXIA_GOLD;
-        case VH_SET_TOI_TAM_CHUONG: return ELEMENT_COLOR_WOOD;
         case VH_SET_NGU_DOC_THAN_CHUONG: return ELEMENT_COLOR_WOOD;
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return ELEMENT_COLOR_FIRE;
         case VH_SET_TUYET_VUC_KIEM_PHAP: return ELEMENT_COLOR_WATER;
@@ -1089,7 +1085,7 @@ void UI_Hub_UpdateDrawModal(void) {
         WuxiaUI_DrawText(TextFormat("Linh Thạch: Thủy [%d]  ·  Mộc [%d]  ·  Hỏa [%d]  ·  Thổ [%d]  ·  Kim [%d]   |   Tàn Quyển Thủy: %d",
                                     prof->elementalStones[0], prof->elementalStones[1], prof->elementalStones[2],
                                     prof->elementalStones[3], prof->elementalStones[4],
-                                    prof->setScrolls[VH_SET_THUY_TRIEU_QUYEN_PHAP]),
+                                    prof->setScrolls[VH_SET_TUYET_VUC_KIEM_PHAP]),
                          p.x + 20.0f, p.y + 126.0f, 12.5f, WUXIA_AZURE);
 
         float cardTop = DrawVoHocSetFilters(p.x + 20.0f, p.y + 148.0f, p.width - 40.0f) + 2.0f;
@@ -1312,7 +1308,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
 
     const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
     WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
-    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, UI_HUB_LOCATION_CO_LOA, 1, 3, 0, 2, 4 };
+    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, UI_HUB_LOCATION_CO_LOA, UI_HUB_LOCATION_DO_BAN, 1, 3, 0, 2, 4 };
     const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
     const float realmY = realmHeaderY + 26.0f;
     const float realmGap = compact ? 5.0f : 8.0f;

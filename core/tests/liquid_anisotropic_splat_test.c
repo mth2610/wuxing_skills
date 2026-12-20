@@ -14,8 +14,8 @@
 // fragment stage that disagreed on the kernel would put the PBD crown and the
 // particle streams on different surfaces.
 //
-// It cannot judge whether the beads are gone; that is the sandbox (NEW FX tab,
-// FLUID IMPACT for a crown rim, WATER RING for a swirling tube).
+// It cannot judge whether the beads are gone; that is the sandbox (NEW FX tab:
+// FLUID IMPACT for a crown rim).
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -78,7 +78,7 @@ int main(void)
 
     /* ---- The cap holds however fast the particle goes. An unbounded aspect
      * turns splats into streaks and reopens the coverage question
-     * water_ring_coverage_test guards. */
+     * the coverage contract guards. */
     {
         CHECK(fabsf(Aspect(1.0e6f, 1.0f) - LIQUID_ANISO_MAX_ASPECT) < 1e-4f);
         float reference = Aspect(LIQUID_ANISO_REFERENCE_SPEED, 1.0f);
@@ -91,7 +91,7 @@ int main(void)
      * (r*aspect) x (r*cross), so its area is pi*r^2*sqrt(aspect) — a
      * volume-preserving cigar seen side-on covers more screen than the sphere,
      * never less. Coverage can therefore only improve, which is why
-     * water_ring_coverage_test's threshold still holds under anisotropy. */
+     * the coverage threshold still holds under anisotropy. */
     {
         float previous = 1.0f;
         for (float speed = 0.0f; speed <= 12.0f; speed += 0.5f)

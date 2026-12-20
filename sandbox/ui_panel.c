@@ -407,12 +407,6 @@ static void SkillPicker_BuildLayout(float topY, float rightColX) {
 
     for (int pass = 1; pass <= VH_SET_COUNT; pass++) {
       VoHocSetId setId = pass < VH_SET_COUNT ? (VoHocSetId)pass : VH_SET_NONE;
-      // Keep Giáng Long ahead of Liệt Hỏa within the Fire tab.
-      if (setId == VH_SET_LIET_HOA_PHAN_THIEN_CUOC) {
-        setId = VH_SET_GIANG_LONG_THAP_BAT_CHUONG;
-      } else if (setId == VH_SET_GIANG_LONG_THAP_BAT_CHUONG) {
-        setId = VH_SET_LIET_HOA_PHAN_THIEN_CUOC;
-      }
       int matchedSlots[PICKER_MAX_ITEMS];
       int matchedCount = 0;
       const char *resolvedSetName = NULL;
@@ -721,7 +715,7 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       int strikes = 0, supports = 0;
       for (int i = 0; i < s_pickerItemCount; ++i) {
         const SkillPickerItem *card = &s_pickerItems[i];
-        if (card->meta.setId != VH_SET_HOI_TRUC_QUYEN) continue;
+        if (card->meta.setId != VH_SET_NGU_DOC_THAN_CHUONG) continue;
         if (card->meta.isSupport) ++supports;
         else ++strikes;
         float available = card->cardRect.width - 37.0f - UITextWidth(card->meta.roleLabel, 11.0f);
@@ -733,7 +727,7 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       }
       if (!ok) break;
       if (strikes != AGENT_STRIKE_SLOTS || supports != AGENT_BUFF_SLOTS) {
-        snprintf(reason, (size_t)reasonSize, "Hồi Trúc Quyền cards: %d strikes and %d supports", strikes, supports);
+        snprintf(reason, (size_t)reasonSize, "Ngũ Độc Thần Chưởng cards: %d strikes and %d supports", strikes, supports);
         ok = false;
         break;
       }

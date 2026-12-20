@@ -70,9 +70,6 @@
 #include "earth/vc_stone_armor.inl"
 #include "earth/vc_stone_formation_zone.inl"
 #include "metal/metal.inl"
-#include "water/vc_hydro_tether.inl"
-#include "water/vc_water_mirror.inl"
-#include "fire/vc_fire_martial.inl"
 #include "fire/vc_meteor_dive_cone.inl"
 #include "fire/vc_fire_ring_blade.inl"
 #include "fire/vc_solar_orbit_flares.inl"
@@ -267,7 +264,6 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_GranularSand_Update(dt);
     VC_SandFunnel_Update(dt);
     VC_GuidedLiquid_Update(dt);
-    WaterRing_Update(dt);
     VC_WaterDragon_Update(dt);
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
@@ -283,9 +279,6 @@ void VFX_Compose_UpdateProducers(float dt)
     Shockwave_Update(dt);
     VC_Slash_Update(dt);
     VC_MartialShockCone_Update(dt);
-    VC_HydroTether_Update(dt);
-    VC_WaterMirror_Update(dt);
-    VC_FireMartial_Update(dt);
     VC_MeteorDiveCone_Update(dt);
     VC_FireRingBlade_Update(dt);
     VC_SolarOrbitFlares_Update(dt);
@@ -374,9 +367,6 @@ void VFX_Compose_Draw3D(Camera3D cam)
     Shockwave_DrawPool();
     VC_Slash_Draw3D(cam);
     VC_MartialShockCone_Draw3D(cam);
-    VC_HydroTether_Draw3D(cam);
-    VC_WaterMirror_Draw3D(cam);
-    VC_FireMartial_Draw3D(cam);
     VC_MeteorDiveCone_Draw3D(cam);
     VC_FireRingBlade_Draw3D(cam);
     VC_SolarOrbitFlares_Draw3D(cam);
@@ -409,7 +399,6 @@ void VFX_Compose_DrawRefraction(Camera3D cam)
 void VFX_Compose_SubmitScreenSpaceVFX(void)
 {
     VC_GuidedLiquid_SubmitSurface();
-    WaterRing_SubmitSurface();
     VC_Tsunami_SubmitSurface();
     if (LiquidBench_EnvEnabled()) LiquidBench_SubmitSurface();
 }

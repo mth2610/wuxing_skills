@@ -27,7 +27,7 @@ static const TravelRealmCard kTravelCards[5] = {
     { 3, "Hoàng Thổ Đại Mạc (Ninh Thuận)", "Ốc Đảo Hoàng Sa", "Thổ", CULT_HAU_THIEN,
       { 226, 178, 92, 255 }, "Thạch Lâm cổ đạo, Bàn Thạch Bát Cực Quyền và dấu vết phản đồ." },
     { 0, "Hàn Đàm Mẫu Sơn (Mẫu Sơn)", "Hàn Đàm Trà Quán", "Thủy", CULT_TIEN_THIEN,
-      { 74, 168, 232, 255 }, "Băng tuyết hàn đàm, Thủy Triều Quyền Pháp và chân tướng độc chưởng." },
+      { 74, 168, 232, 255 }, "Băng tuyết hàn đàm, Tuyết Vực Kiếm Pháp và chân tướng độc chưởng." },
     { 2, "Xích Hỏa Sơn (Lý Sơn)", "Vọng Hỏa Đồn", "Hỏa", CULT_TIEN_THIEN,
       { 226, 92, 72, 255 }, "Miệng núi lửa, Cổng Tò Vò, Hỏa Cước & Giáng Long kỳ ngộ." },
     { 4, "Kim Tuyệt Cốc (Phú Quốc)", "Suối Tranh Kiếm Đình", "Kim", CULT_TONG_SU,

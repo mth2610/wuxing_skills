@@ -1,0 +1,32 @@
+{
+  "id": "go_sanh",
+  "builder": "go_sanh",
+  "minX": -186.0,
+  "minZ": 94.0,
+  "maxX": -110.0,
+  "maxZ": 162.0,
+  "loadRadius": 540.0,
+  "unloadRadius": 660.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "DO_BAN_GO_SANH", "x": -148.0, "z": 128.0 },
+    { "id": "DO_BAN_KILN_YARD", "x": -142.0, "z": 134.0 }
+  ],
+  "height_stamps": [
+    { "id": "go_sanh_pad", "kind": "rect", "x0": -172.0, "x1": -124.0, "z0": 108.0, "z1": 150.0, "feather": 6.0, "targetY": 3.20 }
+  ],
+  "props": [
+    { "id": "gs_paving", "kind": "paving", "x": -148.0, "z": 128.0, "w": 30.0, "d": 22.0, "grounded": true, "pavingStyle": 2, "seed": 6301 },
+    { "id": "gs_kiln_a", "kind": "go_sanh_kiln", "x": -153.0, "z": 127.0, "yaw": 0.0, "grounded": true, "flag": true, "seed": 6303 },
+    { "id": "gs_kiln_b", "kind": "go_sanh_kiln", "x": -141.0, "z": 128.0, "yaw": 8.0, "grounded": true, "flag": true, "seed": 6305 },
+    { "id": "gs_house", "kind": "house", "x": -147.0, "z": 141.0, "yaw": 180.0, "w": 9.8, "d": 5.4, "h": 2.55, "grounded": true, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 6307 },
+    { "id": "gs_brazier_w", "kind": "champa_brazier", "x": -158.0, "z": 135.0, "w": 1.0, "grounded": true, "flag": true, "seed": 6309 },
+    { "id": "gs_stall", "kind": "market_stall", "x": -136.0, "z": 138.0, "yaw": -90.0, "grounded": true, "seed": 6311 }
+  ],
+  "colliders": [
+    { "id": "gs_kiln_a_solid", "x": -153.0, "z": 127.0, "rx": 2.8, "rz": 4.4, "top": 6.8, "round": false },
+    { "id": "gs_kiln_b_solid", "x": -141.0, "z": 128.0, "rx": 2.8, "rz": 4.4, "top": 6.8, "round": false },
+    { "id": "gs_house_solid", "x": -147.0, "z": 141.0, "rx": 5.0, "rz": 2.8, "top": 7.2, "round": false }
+  ],
+  "water": []
+}

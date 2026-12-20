@@ -21,7 +21,7 @@
 | **Loadout** | Tối đa **7 ô chiêu** mang vào trận (`AGENT_SKILL_SLOTS = 7`), chia cứng thành **5 ô Đả (ô 1–5)** và **2 ô Trợ/Buff (ô 6–7)**. Tự do mang nguyên bộ hoặc trộn nhiều bộ. |
 | **Công Lực ($B$)** | *Ngân sách* của 1 chiêu, tính từ cái giá người chơi phải trả: Mana, hồi chiêu (CD), rủi ro tầm đánh, thời gian vận chiêu. |
 | **Uy Lực ($V$)** | *Tổng giá trị* chiêu mang lại (sát thương, CC, trạng thái, phòng thủ, hỗ trợ), quy đổi về cùng đơn vị **UL**. |
-| **Ấn Ngũ Hành** | Dấu cộng dồn đặc trưng của từng bộ (ví dụ **Triều Ấn** của *Thủy Triều Quyền Pháp*), làm cầu nối combo nội bộ và liên bộ theo vòng Tương Sinh. |
+| **Ấn Ngũ Hành** | Dấu cộng dồn đặc trưng của từng bộ (ví dụ **Tuyết Ấn** của *Tuyết Vực Kiếm Pháp*), làm cầu nối combo nội bộ và liên bộ theo vòng Tương Sinh. |
 | **Tiểu Thành / Đại Thành** | Thưởng cơ chế kích hoạt khi mang $\ge 4$ chiêu (Tiểu Thành) hoặc đủ $7/7$ chiêu (Đại Thành) của cùng một bộ. |
 | **Chỉ số $Q$** | $Q = V_{\text{hội-đồng}} / V_{\text{đơn-đấu}}$, đo mức độ thiên về đơn đấu hay hội đồng. |
 | **Radar 4 trục** | **Công / Thủ / Khống / Trợ** (tổng $= 10.0$ điểm), định nghĩa bản sắc chiêu, bộ và loadout. |
@@ -161,7 +161,7 @@ $$V = 0.5 \cdot V_{\text{đơn-đấu}} + 0.5 \cdot V_{\text{hội-đồng}}$$
 | **Phá giáp / Dễ tổn thương (Vulnerable)** | $1\text{s} \times \%\text{nhận thêm}$ | **$12.0$** | Trợ | Mục tiêu nhận thêm $X\%$ sát thương từ mọi nguồn. |
 | **Suy yếu (Weaken)** | $1\text{s} \times \%\text{giảm công}$ | **$10.0$** | Thủ | Giảm $X\%$ sát thương mục tiêu gây ra. |
 | **Mù / Nhiễu (Blind)** | $1\text{s}$ | **$7.0$** | Thủ | Giảm mạnh độ chính xác đánh thường / tự ngắm. |
-| **Ấn Ngũ Hành (Mark)** | $1$ tầng | $\frac{\text{Giá\_kích\_hoạt}}{\text{Số\_tầng}}$ | Khống | VD **Triều Ấn**: đủ 3 tầng $\to$ Đóng băng $0.75\text{s}$ ($0.75 \times 14 = 10.5\text{ UL}$) $\implies 3.5\text{ UL/tầng}$. |
+| **Ấn Ngũ Hành (Mark)** | $1$ tầng | $\frac{\text{Giá\_kích\_hoạt}}{\text{Số\_tầng}}$ | Khống | VD **Tuyết Ấn**: đủ 3 tầng $\to$ Đóng băng $0.40\text{s}$ ($0.40 \times 14 = 5.6\text{ UL}$) $\implies \approx 1.9\text{ UL/tầng}$. |
 
 #### D. Phòng thủ & Hỗ trợ (Buff / Support)
 
@@ -226,7 +226,7 @@ Radar của **loadout 7 chiêu (5 Đả + 2 Trợ)** được tính trực tiế
 * **Thưởng bộ là cơ chế vận hành, không cộng chỉ số phẳng:** Tiểu Thành ($\le +5\%$) và Đại Thành ($\le +10\%$) kích hoạt hoàn mana, giảm hồi chiêu, mở hiệu ứng phụ có điều kiện — không bao giờ là `+10% sát thương thụ động`.
 * **Giao thức Ấn Tương Sinh:** Theo vòng sinh:
   $$\text{Thủy} \to \text{Mộc} \to \text{Hỏa} \to \text{Thổ} \to \text{Kim} \to \text{Thủy}$$
-  Chiêu của hệ sau đánh trúng mục tiêu đang mang Ấn của hệ sinh ra mình sẽ nhận thưởng tương tác liên bộ (giới hạn giá trị $\le 10\% V$ của chiêu kích hoạt). Ví dụ: chiêu Thủy trúng mục tiêu có **Kim Ấn** $\to$ tặng thêm $+1$ **Triều Ấn**; chiêu Mộc trúng mục tiêu có **Triều Ấn** $\to$ kéo dài thời lượng Độc/Trói.
+  Chiêu của hệ sau đánh trúng mục tiêu đang mang Ấn của hệ sinh ra mình sẽ nhận thưởng tương tác liên bộ (giới hạn giá trị $\le 10\% V$ của chiêu kích hoạt). Ví dụ: chiêu Thủy trúng mục tiêu có **Kim Ấn** $\to$ tặng thêm $+1$ **Tuyết Ấn**; chiêu Mộc trúng mục tiêu có **Tuyết Ấn** $\to$ kéo dài thời lượng Độc/Trói.
 
 ### Ma trận Đánh đổi 4 Lối Tổ Hợp Chính
 
@@ -255,51 +255,11 @@ Radar của **loadout 7 chiêu (5 Đả + 2 Trợ)** được tính trực tiế
 
 ---
 
-## 9. Bộ Võ Học Mẫu (Hệ Thủy): **THỦY TRIỀU QUYỀN PHÁP**
+## 9. Giao Thức Sinh Bộ Võ Học Cho AI (AI Generation Protocol)
 
-> **Phong cách Võ thuật & Vật lý:** *Hydro-Martial Arts* — kết hợp nhu quyền dẫn lực với **Shallow Water Equations (`core/liquid/liquid_swe.h`)** cho mào sóng/vòi rồng 3D và **Screen Space Fluid (`core/liquid/liquid_impact.h`)** cho giọt văng/vũng nước (không dùng Metaball). Mọi đòn đánh tuân theo bảo toàn động lượng chất lỏng (kéo – đẩy – xoáy – chuyển pha đóng băng).
-> **Bản sắc:** Mạnh **Công + Khống chế vị trí & Đóng băng**; **Đa dụng nghiêng Hội đồng ($Q = 1.66$)**; yếu ở **Trợ thuần ($0.8/10$)** và **tầm đánh xa**.
+Khi được yêu cầu tạo một Bộ Võ Học mới, AI **bắt buộc thực hiện tuần tự 5 bước** dưới đây và xuất kết quả theo **Khuôn mẫu Chuẩn (§9.2)** để đảm bảo không sai số toán học, không vi phạm vật lý võ thuật và không gây rối mắt.
 
-**Cơ chế đặc trưng — Triều Ấn:** Tối đa 3 tầng, tồn tại $4\text{s}$. Đủ 3 tầng kích hoạt **Hàn Triều Đóng Băng** (`Freeze` $0.75\text{s}$, chịu DR), xóa hết tầng và cấp **Kháng Triều** $3\text{s}$.
-
-| # | Tên chiêu (`RegisterSkill`) | Vai & Tầm | Bậc VFX & Động học (Khởi–Phát–Thu) | Visual `SWE + SSF` | Mana / CD | Hiệu ứng chi tiết | $B$ | $V$ | Lệch | $Q$ | Radar C/T/K/Tr |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | **Phá Lãng Quyền** (`TTQP_PHA_LANG_QUYEN`) | Đả – Thăm dò, trung | **Bậc 1 (1đ)** · Thu quyền ngang hông $\to$ đấm thẳng kéo vệt sóng mảnh $\to$ thu tay nhanh | `TAI_CHI_WHIP` + SSF splash nhỏ | $14$ / $1.4\text{s}$ | Đòn sóng bay $16\text{ m/s}$ (Đấu Pháp được): $18.5$ ST, **Làm chậm** $20\%$ ($1.0\text{s}$), $+1$ Triều Ấn | $18.2$ | $18.0$ | $-1.1\%$ | $1.00$ | 8/0/2/0 |
-| 2 | **Nghịch Lưu Cầm Nã** (`TTQP_NGHICH_LUU_CAM_NA`) | Đả – Mở giao tranh, trung | **Bậc 2 (2đ)** · Vươn trảo dẫn dòng $\to$ phóng xúc tu nước bám mục tiêu $\to$ giật chỏ kéo người lùi | `OCTOPUS_FORM` + SSF giật ngược | $20$ / $5.5\text{s}$ | Xúc tu phóng $18\text{ m/s}$ (Đấu Pháp được): $18$ ST, **Giật lại gần** $4.0\text{m}$, **Trói chân** $0.8\text{s}$, $+1$ Triều Ấn | $38.3$ | $37.7$ | $-1.6\%$ | $1.40$ | 4/0/6/0 |
-| 3 | **Băng Triều Đảo Hải** (`TTQP_BANG_TRIEU_DAO_HAI`) | Đả – Diện rộng, trung | **Bậc 2 (2đ)** · Hạ tấn xoay hông $\to$ quét song chưởng đẩy mặt sóng thấp $\to$ dừng thế vững | `CURLING_WAVE` + 2 đợt SSF | $24$ / $7.5\text{s}$ | Mặt sóng tiến $0 \to 6\text{m}$ (nón $70^{\circ}$): $16$ ST, **Đẩy văng** $5.5\text{ m/s}$, **Làm chậm** $30\%$ ($1.5\text{s}$), **Phá đạn địch**, $+1$ Triều Ấn | $48.8$ | $50.1$ | $+2.6\%$ | $1.86$ | 4/1/5/0 |
-| 4 | **Hàn Uyên Quyền Toàn** (`TTQP_HAN_UYEN_QUYEN_TOAN`) | Đả – Kiểm soát vùng, trung | **Bậc 3 (3đ)** · Dậm chân chấn khí tạo nước sủi bọt $0.70\text{s}$ $\to$ xoay tay cuộn cột băng (peak $\le 0.4\text{s}$) $\to$ hạ tay | Vòng sủi bọt $0.70\text{s}$ + `WATER_SPOUT` (`cryo=1`) + cột SSF | $26$ / $8.0\text{s}$ | **Báo trước $0.70\text{s}$** (mặt nước sủi bọt), vùng $r = 3.5\text{m}$: $27.5$ ST, **Hút gom** $3.0\text{m}$, **Đóng băng** $0.85\text{s}$, $+2$ Triều Ấn | $55.0$ | $53.2$ | $-3.3\%$ | $2.40$ | 5/0/5/0 |
-| 5 | **Nộ Hải Long Quyền** (`TTQP_NO_HAI_LONG_QUYEN`) | Đả – Cận chiến kết liễu | **Bậc 3 (3đ)** · Đạp nước lấy đà $\to$ lướt xoắn tung song quyền tạo rồng sóng va chạm $\to$ trượt quán tính | `TWIN_TIDAL` + SSF va chạm | $24$ / $7.0\text{s}$ | Lướt cận chiến, vùng $r = 1.6\text{m}$: $38$ ST, **Choáng** $0.6\text{s}$, **Đẩy văng** $3.5\text{ m/s}$. **Tiêu thụ Triều Ấn:** $+12\%$ ST/tầng | $56.7$ | $57.4$ | $+1.2\%$ | $1.40$ | 7/0/3/0 |
-| 6 | **Thủy Kính Quyền Thuẫn** (`TTQP_THUY_KINH_QUYEN_THUAN`) | Trợ – Phòng thủ | **Bậc 1 (1đ)** · Vẽ vòng Thái Cực bằng cổ tay $\to$ lập màng nước mỏng trong suốt (chỉ lóe khi chặn đạn) | `ORBITAL_CHAKRAM` viền mảnh + SSF chặn đạn | $26$ / $12.0\text{s}$ | **Khiên** $34\text{ HP}$ trong $4\text{s}$ (đồng minh trong $5\text{m}$ nhận $50\%$), **Giải CC/trạng thái**, **Phá 2 đạn địch**, **Tăng tốc** $20\%$ ($3\text{s}$) | $62.0$ | $61.1$ | $-1.5\%$ | $1.47$ | 0/9/0/1 |
-| 7 | **Triều Tịch Linh Tuyền** (`TTQP_TRIEU_TICH_LINH_TUYEN`) | Trợ – Duy trì vùng | **Bậc 1 (1đ — Lớp nền)** · Dậm chân mở gợn sóng sát đất ($y \le 0.25\text{m}$, $\alpha \le 0.30$) | `RADIAL_DELUGE` ground-decal mảnh + SSF gợn nhẹ | $26$ / $12.0\text{s}$ | Tỏa tại chân $r = 4.0\text{m}$ ($5\text{s}$). Đồng minh: **Hồi $6\text{ HP/s}$**, **$+8\text{ Mana/s}$**, giảm CD (tổng $2\text{s}$). Địch: **Làm chậm** $30\%$ $+$ $1$ Triều Ấn / $2.5\text{s}$ | $65.1$ | $65.4$ | $+0.4\%$ | $2.08$ | 0/4/2/4 |
-| | **Tổng kết cả bộ** | **5 Đả + 2 Trợ** | **VFX = $13 / 13$ (3 Bậc 1, 2 Bậc 2, 2 Bậc 3)** | **SWE + SSF** | | **Tất cả C1–C12 ĐẠT** | **$344.1$** | **$342.9$** | **$-0.4\%$** | **$1.66$** | **3.4 / 2.6 / 3.2 / 0.8** |
-
-* **Kiểm toán ràng buộc C1–C12:**
-  * **C1 (lệch từng chiêu):** từ $-3.3\%$ đến $+2.6\%$ ($\le 5\%$) — **ĐẠT**
-  * **C2 (độc lập khi tháo lẻ):** mọi chiêu đều đạt $V_{\text{lẻ}} \ge 0.95 B$ (ngay cả *Nộ Hải Long Quyền* ở $0$ Triều Ấn đã đạt $57.4 \ge 0.95 \times 56.7$) — **ĐẠT**
-  * **C3 (Burst 5 chiêu Đả):** sát thương kỳ vọng $88.7 \le 90.0$ — **ĐẠT**
-  * **C4 (Hard CC):** Choáng $0.6\text{s} +$ Đóng băng $0.85\text{s} +$ Băng Triều Ấn $0.75\text{s} = 2.20\text{s} \le 2.50\text{s}$ — **ĐẠT**
-  * **C6 (Tỷ trọng CC):** $32.4\% \le 45\%$ — **ĐẠT**
-  * **C8 (Bản sắc):** Công $+$ Khống $= 6.6 \ge 6.0$, Trợ $= 0.8 \le 1.5$ — **ĐẠT**
-  * **C9 (Telegraph):** *Hàn Uyên Quyền Toàn* báo trước $0.70\text{s} \ge 0.60\text{s}$ bằng mặt nước sủi bọt — **ĐẠT**
-  * **C10–C12 (VFX & Võ thuật):** Tổng điểm VFX $= 13 \le 13$ ($3$ Bậc 1, $2$ Bậc 2, $2$ Bậc 3); *Triều Tịch Linh Tuyền* nằm sát mặt đất; 100% chiêu có động tác võ học & vật lý chất lỏng — **ĐẠT**
-
-### Thưởng bộ Thủy Triều Quyền Pháp
-* **Tiểu Thành ($\ge 4$ chiêu) — *Hàn Triều Dư Ba*:** Khi kích hoạt Đóng Băng từ đủ 3 Triều Ấn, hoàn **$10$ Mana** cho người ra chiêu và kéo dài thời gian tồn tại Triều Ấn từ $4\text{s} \to 6\text{s}$ (ước tính $+4.6\% \le 5\%$).
-* **Đại Thành (đủ $7/7$ chiêu) — *Nộ Triều Quy Hải*:** Khi **Nộ Hải Long Quyền** tiêu thụ đủ **3 Triều Ấn**, hồi chiêu của nó giảm ngay **$50\%$** (ICD $10\text{s}$) và kích hoạt **Phá Băng** gây thêm **$10$ sát thương** (ước tính $+9.2\% \le 10\%$).
-
-### Bốn lối lắp chiêu (Loadout 5 Đả + 2 Buff) tiêu biểu
-1. **Nguyên bộ 7/7 — Thủy Triều Chính Tông (Đại Thành):** Đủ 7 chiêu bộ Thủy. Mạnh về kéo–đẩy–đóng băng liên hoàn, hồi *Nộ Hải Long Quyền* nhanh; yếu khi gặp hệ Thổ khắc chế và thiếu DoT chống hồi máu.
-2. **Song hệ Tương Sinh 4 Thủy + 3 Mộc (Tiểu Thành + Ấn Tương Sinh):** 3 Đả + 1 Buff Thủy (*Nghịch Lưu*, *Hàn Uyên*, *Nộ Hải*, *Thủy Kính*) + 2 Đả + 1 Buff Mộc (gây Dính Độc). Kéo địch vào vùng Độc rồi đóng băng giữ chân, kích hoạt Triều Ấn $\to$ kéo dài Độc.
-3. **Song hệ Nghịch Hệ 4 Thủy + 3 Hỏa (Tiểu Thành + Combo vật lý):** Dùng *Hàn Uyên* hút gom + đóng băng nhiều mục tiêu, sau đó dồn 2 chiêu nổ/Bốc Hỏa diện rộng; chọn *Thủy Kính* + 1 Buff tăng tốc/công của Hỏa.
-4. **Đa hệ Tạp Phái 3 Kim + 2 Thủy + 2 Mộc (Bách Gia):** Nhặt *Nghịch Lưu Cầm Nã* (kéo) + *Thủy Kính* (giải CC/phá đạn) của Thủy, kết hợp chiêu đánh dấu Kim Ấn + 2 chiêu Đả Mộc. Không có thưởng bộ nhưng sở hữu chuỗi liên hoàn $\text{Kim} \to \text{Thủy} \to \text{Mộc}$ và không sợ bị bắt bài 1 hệ.
-
----
-
-## 10. Giao Thức Sinh Bộ Võ Học Cho AI (AI Generation Protocol)
-
-Khi được yêu cầu tạo một Bộ Võ Học mới, AI **bắt buộc thực hiện tuần tự 5 bước** dưới đây và xuất kết quả theo **Khuôn mẫu Chuẩn (§10.2)** để đảm bảo không sai số toán học, không vi phạm vật lý võ thuật và không gây rối mắt.
-
-### 10.1 Quy trình 5 bước bắt buộc
+### 9.1 Quy trình 5 bước bắt buộc
 
 1. **Bước 1 — Khóa Bản sắc & Nguyên lý Vật lý:**
    * Chọn **Hệ** (Kim / Mộc / Thủy / Hỏa / Thổ), **Vũ khí hoặc Quyền cước**, **Nguyên lý vật lý cốt lõi** (§3.2).
@@ -322,7 +282,7 @@ Khi được yêu cầu tạo một Bộ Võ Học mới, AI **bắt buộc th�
    * Thiết kế **Tiểu Thành** ($\le +5\% B$) và **Đại Thành** ($\le +10\% B$) dưới dạng **cơ chế kích hoạt có điều kiện** (không cộng chỉ số phẳng).
    * Xuất bảng tự kiểm toán **C1–C12** kèm tối thiểu 3 ví dụ Loadout (1 Nguyên bộ, 1 Song hệ, 1 Tạp phái).
 
-### 10.2 Khuôn mẫu Xuất Chuẩn cho AI (Output Template)
+### 9.2 Khuôn mẫu Xuất Chuẩn cho AI (Output Template)
 
 ```markdown
 # BỘ VÕ HỌC: [TÊN BỘ] (Hệ: [Kim/Mộc/Thủy/Hỏa/Thổ])

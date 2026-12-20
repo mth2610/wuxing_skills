@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "source": {
+    "dataset": "Copernicus DEM GLO-30 digital surface model",
+    "tile": "Copernicus_DSM_COG_10_N13_00_E109_00_DEM",
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N13_00_E109_00_DEM/Copernicus_DSM_COG_10_N13_00_E109_00_DEM.tif",
+    "catalog": "https://doi.org/10.5270/ESA-c5d3d65",
+    "sha256": "61c16c17c83b5315ed393b7a8d664d106a3e0f9e0f381021ada5613f57216eb4",
+    "horizontal_crs": "EPSG:4326",
+    "vertical_crs": "EPSG:3855 (EGM2008 height)",
+    "pixel_registration": "point",
+    "spacing_degrees_lon_lat": [
+      0.0002777777777777778,
+      0.0002777777777777778
+    ]
+  },
+  "bake": {
+    "asset": "elevation.bin",
+    "sha256": "7960202a4cef8a743839b123d691170fb81322ea9bb1b2f1510c877c995ac8f2",
+    "horizontal_crs": "EPSG:32649",
+    "sampling": "bilinear from the full-resolution source COG",
+    "axes": "+X east, +Y up, +Z south. All values in metres.",
+    "width": 501,
+    "height": 501,
+    "spacing_xz_m": [
+      30,
+      30
+    ],
+    "local_bounds_xz_m": [
+      -7500,
+      -7500,
+      7500,
+      7500
+    ],
+    "utm_bounds_e_n_m": [
+      284562.22087867843,
+      1533181.8003310694,
+      299562.22087867843,
+      1548181.8003310694
+    ],
+    "wgs84_bounds_lon_lat": [
+      109.00542885594228,
+      13.86036762612726,
+      109.14533073204949,
+      13.997017781090896
+    ],
+    "local_height_range_m": [
+      -13.567353248596191,
+      480.0755310058594
+    ]
+  },
+  "placement": {
+    "thap_canh_tien": {
+      "status": "real site origin used as local elevation datum",
+      "lat_lon": [
+        13.9287,
+        109.0754
+      ],
+      "utm_e_n_m": [
+        292062.22087867843,
+        1540681.8003310694
+      ],
+      "local_xyz_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vertical_origin_egm2008_m": 15.813467797295397,
+      "vertical_datum_mode": "median ring 240..420 m (origin raw=27.12 m)",
+      "origin_raw_dsm_egm2008_m": 27.122668087752416
+    },
+    "thap_phu_loc_hill": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        13.9544,
+        109.0898
+      ],
+      "utm_e_n_m": [
+        293641.3924327415,
+        1543512.9435927635
+      ],
+      "local_xyz_m": [
+        1579.1715540630394,
+        54.056520654899266,
+        -2831.1432616941165
+      ],
+      "egm2008_m": 69.86998845219466
+    },
+    "thap_banh_it": {
+      "status": "approximate real-world site reference",
+      "lat_lon": [
+        13.868,
+        109.132
+      ],
+      "utm_e_n_m": [
+        298126.7455697014,
+        1533916.8066504644
+      ],
+      "local_xyz_m": [
+        6064.524691022991,
+        -9.516996850027319,
+        6764.993680604966
+      ],
+      "egm2008_m": 6.2964709472680775
+    }
+  }
+}
