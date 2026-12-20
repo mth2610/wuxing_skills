@@ -1,0 +1,36 @@
+{
+  "id": "mach_trang",
+  "minX": 96.0,
+  "minZ": 100.0,
+  "maxX": 196.0,
+  "maxZ": 176.0,
+  "loadRadius": 450.0,
+  "unloadRadius": 560.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "CO_LOA_MACH_TRANG", "x": 146.0, "z": 134.0 },
+    { "id": "CO_LOA_NOODLE_STALL", "x": 142.0, "z": 140.0 }
+  ],
+  "height_stamps": [
+    { "id": "mach_trang_pad", "kind": "rect", "x0": 118.0, "x1": 176.0, "z0": 118.0, "z1": 158.0, "feather": 6.0, "targetY": 2.40 }
+  ],
+  "props": [
+    { "id": "mt_gate", "kind": "bamboo_gate", "x": 122.0, "z": 138.0, "yaw": 90.0, "w": 4.2, "grounded": true },
+    { "id": "mt_paving", "kind": "paving", "x": 146.0, "z": 136.0, "w": 26.0, "d": 14.0, "grounded": true, "pavingStyle": 1, "seed": 4101 },
+    { "id": "mt_noodle", "kind": "noodle_stall", "x": 142.0, "z": 140.0, "yaw": 180.0, "grounded": true, "seed": 4103 },
+    { "id": "mt_house_a", "kind": "house", "x": 136.0, "z": 126.0, "yaw": 0.0, "w": 8.6, "d": 5.2, "h": 2.35, "grounded": true, "roofStyle": 0, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 4109 },
+    { "id": "mt_house_b", "kind": "house", "x": 158.0, "z": 127.0, "yaw": 0.0, "w": 8.2, "d": 5.2, "h": 2.40, "grounded": true, "roofStyle": 3, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 4111 },
+    { "id": "mt_well", "kind": "well_court", "x": 162.0, "z": 142.0, "yaw": -90.0, "w": 6.0, "d": 6.0, "pavingStyle": 0, "grounded": true, "seed": 4117 },
+    { "id": "mt_stall", "kind": "market_stall", "x": 151.0, "z": 141.0, "yaw": 180.0, "grounded": true, "seed": 4121 },
+    { "id": "mt_hay_a", "kind": "haystack", "x": 168.0, "z": 126.0, "w": 1.6, "h": 2.8, "grounded": true },
+    { "id": "mt_fence", "kind": "bamboo_fence", "x": 128.0, "z": 152.0, "x2": 164.0, "z2": 152.0, "h": 1.15, "grounded": true },
+    { "id": "mt_lantern", "kind": "stone_lantern", "x": 138.0, "z": 136.0, "grounded": true }
+  ],
+  "colliders": [
+    { "id": "mt_house_a_solid", "x": 136.0, "z": 126.0, "rx": 4.4, "rz": 2.7, "top": 6.0, "round": false },
+    { "id": "mt_house_b_solid", "x": 158.0, "z": 127.0, "rx": 4.2, "rz": 2.7, "top": 6.0, "round": false },
+    { "id": "mt_noodle_solid", "x": 142.0, "z": 140.0, "rx": 2.1, "rz": 1.5, "top": 5.2, "round": false },
+    { "id": "mt_well_solid", "x": 162.0, "z": 142.0, "rx": 1.1, "rz": 1.1, "top": 3.8, "round": true }
+  ],
+  "water": []
+}

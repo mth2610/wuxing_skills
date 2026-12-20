@@ -30,6 +30,8 @@ typedef enum {
     VK_TEX_TILE_NOSE,
     VK_TEX_LACQUER,
     VK_TEX_KARST,
+    VK_TEX_RAMMED_EARTH,
+    VK_TEX_BRONZE_PATINA,
     VK_TEX_COUNT
 } VillageKitTexId;
 
@@ -248,6 +250,45 @@ void VillageKit_DrawFishingNetRack(Vector3 origin, float yawDeg, unsigned int se
 // Martial training rack (bệ tập võ): twin hanging sandbags (low/high), three
 // low target screens (tấm phên), and stone/brick strike plinth with heat pad.
 void VillageKit_DrawTrainingRack(Vector3 origin, float yawDeg);
+
+// --- Reusable Heritage Pond, Bronze Craft, Culinary, Defense & Mechanism Props ---
+// Semi-circular pond & central circular stepped stone well (ao bán nguyệt + giếng tròn).
+// Local +Z faces the straight entry quay; the curved rim wraps behind/around -Z.
+void VillageKit_DrawSemiCircularWellCourt(Vector3 origin, float yawDeg, float pondRadius,
+                                          float wellRadius, VillagePavingStyle style, unsigned int seed);
+// Ancient bronze-casting foundry (lò đúc đồng): rammed-earth hearth with ember bed,
+// bellows, stone 3-piece molds, crucibles, quench trough, hanging bronze tone-test
+// chime plates, and optional open tiled shelter.
+void VillageKit_DrawBronzeFoundry(Vector3 origin, float yawDeg, bool withRoof, unsigned int seed);
+// Traditional rural vermicelli / noodle stall (quán bún): lean-to tiled shelter,
+// earthen stove & terracotta broth pot, bamboo baskets, serving counter, low benches,
+// woven drying trays, and hanging oil lamp.
+void VillageKit_DrawNoodleStall(Vector3 origin, float yawDeg, unsigned int seed);
+// Fictional ancient timber-and-bronze mechanism rig (bệ cơ quan chốt và bánh xoay).
+// Pair DrawMechanismRig (static bake) with DrawMechanismRigDynamic (rotating wheel & pawl).
+void VillageKit_DrawMechanismRig(Vector3 origin, float yawDeg, unsigned int seed);
+void VillageKit_DrawMechanismRigDynamic(Vector3 origin, float yawDeg, float timeSec, unsigned int seed);
+// Defensive split-log timber palisade (hàng rào cọc gỗ phòng thủ) with double rear
+// bracing rails and lashed struts. Distinct from light rural bamboo picket fences.
+void VillageKit_DrawTimberPalisade(Vector3 a, Vector3 b, float height, unsigned int seed);
+// Workshop/display bench with 3-piece stone casting molds, cast tri-lobed bronze
+// arrowheads, bronze ingots, and coiled cord.
+void VillageKit_DrawBronzeArtifactTable(Vector3 origin, float yawDeg, unsigned int seed);
+// Larger planked river cargo barge (thuyền hàng gỗ) with curved woven-bamboo canopy,
+// upturned bow/stern, optional cargo sacks/jars, and mooring pole.
+void VillageKit_DrawWoodenBarge(Vector3 origin, float yawDeg, float length, float width,
+                                float waterY, bool loaded, unsigned int seed);
+// Three-legged cast-bronze ceremonial brazier / beacon cauldron (lư/đỉnh than đồng)
+// on a stepped stone dais with aged verdigris patina & glowing charcoal bed.
+void VillageKit_DrawBronzeBrazier(Vector3 origin, float yawDeg, float scale, bool lit, unsigned int seed);
+// Foundry yard pile of cracked stone bivalve molds, dark slag heap, stacked cast-bronze
+// ingots, and charcoal basket.
+void VillageKit_DrawSlagAndMoldHeap(Vector3 origin, float yawDeg, unsigned int seed);
+// Two-wheeled heavy timber foundry handcart hauling dark ore chunks and bronze ingots.
+void VillageKit_DrawOreCart(Vector3 origin, float yawDeg, bool loaded, unsigned int seed);
+// Timber A-frame dockside derrick hoist with cast-bronze pulley wheel, rope line,
+// and suspended cargo/bronze-ingot crate (optional overhang direction +Z).
+void VillageKit_DrawHarborHoist(Vector3 origin, float yawDeg, float height, unsigned int seed);
 
 // --- Static Architecture Mesh Baker (backend-agnostic GPU VBO cache) ---
 typedef struct {

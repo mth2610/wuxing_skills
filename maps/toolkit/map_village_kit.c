@@ -31,16 +31,18 @@ static const char *const kVkTexPaths[VK_TEX_COUNT] = {
     "assets/textures/village/tile_nose.png",
     "assets/textures/village/lacquer_grain.png",
     "assets/textures/village/karst.png",
+    "assets/textures/village/rammed_earth.png",
+    "assets/textures/village/bronze_patina.png",
 };
 
 // VK_TEX_STONE repeat is 2.63 m (1/0.38, prop_lit's rock uvScale) so dressed
 // stone grain matches natural boulders at the same distance.
 static const float kVkTexScale[VK_TEX_COUNT] = {
-    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 2.63f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
+    1.8f, 1.4f, 1.3f, 1.5f, 1.2f, 2.6f, 2.63f, 1.4f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f
 };
 
 static const float kVkArchTexMeters[VK_TEX_COUNT] = {
-    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 2.63f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f
+    2.15f, 1.55f, 1.45f, 1.70f, 0.95f, 2.40f, 2.63f, 0.75f, 3.20f, 1.92f, 1.80f, 2.4f, 3.5f, 2.6f, 1.6f
 };
 
 static Texture2D         s_tex[VK_TEX_COUNT];
@@ -2383,6 +2385,551 @@ void VillageKit_DrawTrainingRack(Vector3 origin, float yawDeg)
     // Brick/stone strike plinth with padded cap (bệ đất nung & đệm chịu nhiệt)
     VkBoxTex(origin, cosY, sinY, 2.38f, -0.04f, -0.25f, 0.86f, 0.98f, 0.86f, VK_TEX_BRICK_BOND, (Color){142, 92, 72, 255});
     VkBoxTex(origin, cosY, sinY, 2.38f,  0.94f, -0.25f, 0.78f, 0.16f, 0.78f, VK_TEX_MAT, (Color){92, 74, 62, 255});
+}
+
+// -----------------------------------------------------------------------------
+// Reusable Heritage Pond, Bronze Craft, Culinary, Defense & Mechanism Props
+// -----------------------------------------------------------------------------
+
+void VillageKit_DrawSemiCircularWellCourt(Vector3 origin, float yawDeg, float pondRadius,
+                                          float wellRadius, VillagePavingStyle style, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float pr = fmaxf(pondRadius, 4.5f);
+    const float wr = Clamp(wellRadius, 1.3f, pr * 0.42f);
+
+    // Straight entry stone quay along +Z framing the semi-circular pond rim.
+    const float quayW = pr * 2.25f;
+    VillageKit_DrawAncientPaving(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 0.0f, pr * 0.34f}),
+                                 yawDeg, quayW, 3.4f, style, seed + 3u);
+
+    // Curved semi-circular stone embankment (ao bán nguyệt) behind -Z.
+    const int segs = 16;
+    const float curbW = 0.62f;
+    const float rimH = 0.44f;
+    for (int i = 0; i < segs; ++i) {
+        const float a0 = PI * ((float)i / (float)segs);
+        const float a1 = PI * ((float)(i + 1) / (float)segs);
+        const float am = 0.5f * (a0 + a1);
+        const float sx = cosf(am) * pr;
+        const float sz = -sinf(am) * pr;
+        const float segLen = (PI * pr / (float)segs) + 0.14f;
+        const float segYaw = yawDeg + (am * RAD2DEG) - 90.0f;
+        const float sRad = segYaw * DEG2RAD;
+        const Vector3 segPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){sx, 0.0f, sz});
+        const Color stoneCol = (i % 2 == 0) ? VkStoneTint(VK_TINT_BASE) : VkStoneTint(VK_TINT_DARK);
+        VkBoxTex(segPos, cosf(sRad), sinf(sRad), 0.0f, -1.05f, 0.0f, segLen, 1.05f + rimH, curbW, VK_TEX_STONE, stoneCol);
+        VkBoxTex(segPos, cosf(sRad), sinf(sRad), 0.0f, rimH, 0.0f, segLen + 0.05f, 0.10f, curbW + 0.14f,
+                 VK_TEX_STONE, VkStoneTint(VK_TINT_BLEACHED));
+    }
+    // Straight retaining wall closing the +Z chord edge of the pond.
+    for (int side = -1; side <= 1; side += 2) {
+        const float wingW = (pr - 1.55f);
+        if (wingW > 0.4f) {
+            const float wx = (float)side * (1.55f + wingW * 0.5f);
+            VkBoxTex(origin, cosY, sinY, wx, -1.05f, 0.0f, wingW, 1.05f + rimH, curbW, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+            VkBoxTex(origin, cosY, sinY, wx, rimH, 0.0f, wingW + 0.06f, 0.10f, curbW + 0.14f,
+                     VK_TEX_STONE, VkStoneTint(VK_TINT_BLEACHED));
+        }
+    }
+
+    // Flat stone causeway stepping from the +Z quay out to the circular wellhead.
+    const float wellZ = -pr * 0.42f;
+    const float causeLen = fabsf(wellZ) - wr + 0.4f;
+    VkBoxTex(origin, cosY, sinY, 0.0f, -0.95f, wellZ + wr + causeLen * 0.5f - 0.15f, 2.35f, 1.04f, causeLen,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.09f, wellZ + wr + causeLen * 0.5f - 0.15f, 2.55f, 0.14f, causeLen + 0.08f,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+    for (int side = -1; side <= 1; side += 2) {
+        VkBoxTex(origin, cosY, sinY, (float)side * 1.18f, 0.23f, wellZ + wr + causeLen * 0.5f - 0.15f,
+                 0.20f, 0.26f, causeLen, VK_TEX_STONE, VkStoneTint(VK_TINT_BLEACHED));
+    }
+
+    // Circular stepped stone wellhead sitting inside the semi-circular pond.
+    const Vector3 wellCenter = VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, 0.0f, wellZ});
+    const int wSegs = 12;
+    const float wSegLen = (2.0f * PI * wr / (float)wSegs) + 0.10f;
+    for (int i = 0; i < wSegs; ++i) {
+        const float ang = ((float)i + 0.5f) * (2.0f * PI / (float)wSegs);
+        const float wx = cosf(ang) * wr;
+        const float wz = sinf(ang) * wr;
+        const float sYaw = yawDeg - ang * RAD2DEG + 90.0f;
+        const float sRad = sYaw * DEG2RAD;
+        const Vector3 p = VkLocalToWorld(wellCenter, cosY, sinY, (Vector3){wx, 0.0f, wz});
+        const float h = (i == 2 || i == 3) ? 0.34f : 0.72f;
+        VkBoxTex(p, cosf(sRad), sinf(sRad), 0.0f, -1.05f, 0.0f, wSegLen, 1.05f + h, 0.46f,
+                 VK_TEX_STONE, (i & 1) ? VkStoneTint(VK_TINT_BASE) : VkStoneTint(VK_TINT_MOSS));
+        VkBoxTex(p, cosf(sRad), sinf(sRad), 0.0f, h, 0.0f, wSegLen + 0.04f, 0.11f, 0.56f,
+                 VK_TEX_STONE, VkStoneTint(VK_TINT_BLEACHED));
+    }
+
+    // Stone entry lanterns flanking the causeway threshold.
+    for (int side = -1; side <= 1; side += 2) {
+        VillageKit_DrawStoneLantern(VkLocalToWorld(origin, cosY, sinY, (Vector3){(float)side * 2.1f, 0.05f, 1.4f}));
+    }
+}
+
+void VillageKit_DrawBronzeArtifactTable(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Heavy timber artisan bench
+    for (int ix = -1; ix <= 1; ix += 2) {
+        for (int iz = -1; iz <= 1; iz += 2) {
+            VkPostLocal(origin, cosY, sinY, (Vector3){ix * 1.15f, -0.02f, iz * 0.42f},
+                        (Vector3){ix * 1.15f, 0.78f, iz * 0.42f}, 0.065f, 0.055f, kVkWoodDark);
+        }
+    }
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.76f, 0.0f, 2.65f, 0.09f, 1.10f, VK_TEX_PLANK, kVkWoodLight);
+    // 3-piece stone arrowhead casting mold halves (khuôn đá 3 mảnh đúc mũi tên ba cạnh)
+    for (int m = 0; m < 3; ++m) {
+        const float mx = -0.88f + (float)m * 0.28f;
+        const float mz = -0.18f + 0.06f * (VkHash01(seed + (unsigned int)m * 17u) - 0.5f);
+        VkBoxTex(origin, cosY, sinY, mx, 0.85f, mz, 0.18f, 0.09f, 0.36f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    }
+    // Neat row of cast tri-lobed bronze arrowheads resting on a cloth mat
+    VkBoxTex(origin, cosY, sinY, 0.45f, 0.85f, -0.04f, 0.92f, 0.02f, 0.58f, VK_TEX_MAT, (Color){168, 146, 108, 255});
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float ax = 0.12f + (float)c * 0.20f;
+            const float az = -0.16f + (float)r * 0.24f;
+            VkPostLocal(origin, cosY, sinY, (Vector3){ax, 0.885f, az - 0.06f},
+                        (Vector3){ax, 0.885f, az + 0.08f}, 0.022f, 0.005f, (Color){132, 114, 72, 255});
+        }
+    }
+    // Raw bronze ingot block + clay crucible cup
+    VkBoxTex(origin, cosY, sinY, 1.02f, 0.85f, 0.20f, 0.28f, 0.08f, 0.16f, VK_TEX_BRONZE_PATINA, (Color){176, 148, 92, 255});
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.25f, 0.85f, 0.28f}),
+                             0.09f, 0.07f, 0.16f, 10, VkTint((Color){126, 98, 78, 255}));
+}
+
+void VillageKit_DrawBronzeFoundry(Vector3 origin, float yawDeg, bool withRoof, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Compacted rammed-earth casting pad underneath the pit furnace.
+    VkBoxTex(origin, cosY, sinY, -0.35f, -0.06f, -0.10f, 5.2f, 0.14f, 4.0f, VK_TEX_RAMMED_EARTH, (Color){206, 200, 188, 255});
+    // Rammed-earth circular pit furnace ("lò đúc đồng") with clay tuyere & glowing charcoal bed.
+    const Vector3 kilnPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){-1.15f, 0.06f, -0.25f});
+    VillageBake_EmitCylinder(kilnPos, 0.86f, 1.02f, 1.08f, 12, VkTint((Color){158, 138, 114, 255}));
+    VkBoxTex(origin, cosY, sinY, -1.15f, 0.06f, -0.25f, 1.38f, 0.96f, 1.38f, VK_TEX_RAMMED_EARTH, (Color){202, 192, 174, 255});
+    const Color ember = ColorLerp((Color){214, 96, 36, 255}, (Color){255, 162, 62, 255},
+                                  Clamp(0.45f + s_ctx.nightFactor * 0.55f, 0.0f, 1.0f));
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-1.15f, 1.06f, -0.25f}),
+                             0.52f, 0.52f, 0.10f, 12, VkTint(ember));
+    // Clay bellows pipe & twin-box air pump on -X flank
+    VkBoxTex(origin, cosY, sinY, -2.28f, 0.06f, -0.25f, 0.58f, 0.86f, 0.72f, VK_TEX_PLANK, kVkWood);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-2.05f, 0.58f, -0.25f}, (Vector3){-1.52f, 0.62f, -0.25f},
+                0.06f, 0.05f, (Color){126, 98, 78, 255});
+    // Clay crucibles & quench trough beside the furnace
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.25f, 0.06f, 0.52f}),
+                             0.18f, 0.13f, 0.34f, 10, VkTint((Color){132, 100, 78, 255}));
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.68f, 0.06f, 0.74f}),
+                             0.16f, 0.12f, 0.30f, 10, VkTint((Color){118, 88, 72, 255}));
+    VkBoxTex(origin, cosY, sinY, 0.35f, 0.06f, -0.95f, 1.05f, 0.56f, 0.62f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxColor(origin, cosY, sinY, 0.35f, 0.56f, -0.95f, 0.88f, 0.04f, 0.44f, (Color){38, 56, 62, 255});
+    // Bronze tone-test chime rack (giá thử âm sắc đồng cho người thợ đúc mù — Ch.II H2)
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.25f, 0.06f, -1.20f}, (Vector3){1.25f, 1.85f, -1.20f}, 0.06f, 0.055f, kVkWoodDark);
+    VkPostLocal(origin, cosY, sinY, (Vector3){2.35f, 0.06f, -1.20f}, (Vector3){2.35f, 1.85f, -1.20f}, 0.06f, 0.055f, kVkWoodDark);
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.10f, 1.80f, -1.20f}, (Vector3){2.50f, 1.80f, -1.20f}, 0.055f, 0.055f, kVkWoodDark);
+    for (int i = 0; i < 3; ++i) {
+        const float px = 1.48f + (float)i * 0.32f;
+        const float plateH = 0.44f - (float)i * 0.06f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 1.78f, -1.20f}, (Vector3){px, 1.38f, -1.20f}, 0.012f, 0.012f, kVkRopeDark);
+        VkBoxTex(origin, cosY, sinY, px, 1.38f - plateH, -1.20f, 0.22f, plateH, 0.035f,
+                 VK_TEX_BRONZE_PATINA, (Color){184, 162, 108, 255});
+    }
+    // Artifact & 3-piece stone mold workbench in front right
+    VillageKit_DrawBronzeArtifactTable(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.95f, 0.06f, 0.72f}), yawDeg, seed + 17u);
+    if (withRoof) {
+        const float colH = 2.95f;
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int iz = -1; iz <= 1; iz += 2) {
+                const float cx = -0.15f + (float)ix * 2.55f;
+                const float cz = -0.10f + (float)iz * 1.80f;
+                VkBoxTex(origin, cosY, sinY, cx, -0.04f, cz, 0.30f, 0.20f, 0.30f, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+                VkPostLocal(origin, cosY, sinY, (Vector3){cx, 0.14f, cz}, (Vector3){cx, colH, cz}, 0.10f, 0.09f, kVkWoodDark);
+            }
+        }
+        VkRoof(origin, cosY, sinY, -0.15f, colH, -0.10f, 6.20f, 4.70f, 1.30f, VK_ROOF_CLAY_TILE);
+    }
+}
+
+void VillageKit_DrawNoodleStall(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Open bamboo-and-timber vermicelli stall ("quán bún Mạch Tràng")
+    VkBoxTex(origin, cosY, sinY, 0.0f, -0.04f, 0.0f, 4.4f, 0.10f, 3.2f, VK_TEX_RAMMED_EARTH, (Color){212, 206, 194, 255});
+    const float colH = 2.38f;
+    for (int ix = -1; ix <= 1; ix += 2) {
+        for (int iz = -1; iz <= 1; iz += 2) {
+            const float cx = (float)ix * 1.92f;
+            const float cz = (float)iz * 1.28f;
+            VkBoxTex(origin, cosY, sinY, cx, 0.0f, cz, 0.22f, 0.16f, 0.22f, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+            VkPostLocal(origin, cosY, sinY, (Vector3){cx, 0.14f, cz}, (Vector3){cx, colH + (iz < 0 ? 0.18f : 0.0f), cz},
+                        0.075f, 0.068f, kVkWoodDark);
+        }
+    }
+    VkRoof(origin, cosY, sinY, 0.0f, colH + 0.06f, 0.0f, 4.85f, 3.65f, 1.05f, VK_ROOF_THATCH);
+    // Earthen broth stove with terracotta pot & faint glowing ember firebox
+    VkBoxTex(origin, cosY, sinY, -1.18f, 0.04f, -0.45f, 0.92f, 0.68f, 0.88f, VK_TEX_RAMMED_EARTH, (Color){202, 190, 172, 255});
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-1.18f, 0.72f, -0.45f}),
+                             0.36f, 0.30f, 0.38f, 12, VkTint((Color){126, 78, 56, 255}));
+    // Warm amber broth surface
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-1.18f, 1.06f, -0.45f}),
+                             0.30f, 0.30f, 0.04f, 10, VkTint((Color){212, 168, 96, 255}));
+    // Serving table with bowls & woven trays of pale rice vermicelli skeins
+    VkBoxTex(origin, cosY, sinY, 0.45f, 0.72f, -0.15f, 2.25f, 0.07f, 0.82f, VK_TEX_PLANK, kVkWoodLight);
+    for (int ix = -1; ix <= 1; ix += 2) {
+        for (int iz = -1; iz <= 1; iz += 2) {
+            VkPostLocal(origin, cosY, sinY, (Vector3){0.45f + ix * 0.95f, 0.04f, -0.15f + iz * 0.30f},
+                        (Vector3){0.45f + ix * 0.95f, 0.72f, -0.15f + iz * 0.30f}, 0.045f, 0.04f, kVkWoodDark);
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        const float bx = -0.25f + (float)i * 0.42f;
+        const float bz = -0.16f + 0.14f * (VkHash01(seed + (unsigned int)i * 19u) - 0.5f);
+        VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){bx, 0.79f, bz}),
+                                 0.11f, 0.06f, 0.09f, 10, VkTint((Color){222, 214, 194, 255}));
+    }
+    // Low wooden customer bench in front (+Z)
+    VkBoxTex(origin, cosY, sinY, 0.45f, 0.42f, 0.78f, 2.15f, 0.06f, 0.34f, VK_TEX_PLANK, kVkWood);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.42f, 0.04f, 0.78f}, (Vector3){-0.42f, 0.42f, 0.78f}, 0.04f, 0.035f, kVkWoodDark);
+    VkPostLocal(origin, cosY, sinY, (Vector3){ 1.32f, 0.04f, 0.78f}, (Vector3){ 1.32f, 0.42f, 0.78f}, 0.04f, 0.035f, kVkWoodDark);
+    // Bamboo drying rack of white vermicelli sheets flanking +X
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.82f, 0.04f, -0.45f}, (Vector3){1.82f, 1.48f, -0.45f}, 0.035f, 0.03f, kVkBamboo);
+    VkPostLocal(origin, cosY, sinY, (Vector3){1.82f, 0.04f,  0.55f}, (Vector3){1.82f, 1.48f,  0.55f}, 0.035f, 0.03f, kVkBamboo);
+    VkBoxTex(origin, cosY, sinY, 1.82f, 0.85f, 0.05f, 0.05f, 0.56f, 1.05f, VK_TEX_MAT, (Color){236, 228, 206, 255});
+    VillageKit_DrawOilLamp(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.48f, 0.79f, 0.05f}));
+}
+
+void VillageKit_DrawMechanismRig(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    (void)seed;
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    // Heavy dressed-stone machine plinth & timber gantry framing the fictional bronze mechanism.
+    VkBoxTex(origin, cosY, sinY, 0.0f, -0.06f, 0.0f, 3.2f, 0.42f, 2.2f, VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.36f, 0.0f, 2.8f, 0.14f, 1.8f, VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+    // Twin upright gantry frames holding the horizontal bronze axle
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = (float)side * 0.96f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.48f, -0.52f}, (Vector3){px, 2.45f, -0.10f}, 0.095f, 0.085f, kVkWoodDark);
+        VkPostLocal(origin, cosY, sinY, (Vector3){px, 0.48f,  0.52f}, (Vector3){px, 2.45f,  0.10f}, 0.095f, 0.085f, kVkWoodDark);
+        VkBoxTex(origin, cosY, sinY, px, 1.48f, 0.0f, 0.24f, 0.34f, 0.34f, VK_TEX_BRONZE_PATINA, (Color){164, 140, 88, 255});
+    }
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.15f, 2.42f, 0.0f}, (Vector3){1.15f, 2.42f, 0.0f}, 0.09f, 0.09f, kVkWoodDark);
+    // Horizontal trigger rail / crossbow-latch cradle box sitting on the plinth front
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.50f, 0.56f, 1.95f, 0.36f, 0.46f, VK_TEX_PLANK, kVkWoodLight);
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.86f, 0.56f, 0.62f, 0.24f, 0.38f, VK_TEX_BRONZE_PATINA, (Color){182, 152, 94, 255});
+}
+
+void VillageKit_DrawMechanismRigDynamic(Vector3 origin, float yawDeg, float timeSec, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float spin = timeSec * 0.42f + VkHash01(seed + 41u) * 6.28318f;
+    const Vector3 hub = {0.0f, 1.65f, 0.0f};
+    const Color bronzeCol = (Color){168, 142, 86, 255};
+    const Color bronzeDark = (Color){114, 108, 82, 255};
+
+    // Main horizontal axle
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.12f, hub.y, hub.z}, (Vector3){1.12f, hub.y, hub.z},
+                0.085f, 0.085f, bronzeDark);
+    // Rotating spoked bronze ratchet wheel in local YZ plane
+    const int teeth = 10;
+    const float rInner = 0.22f, rRim = 0.68f, rTooth = 0.84f;
+    for (int i = 0; i < teeth; ++i) {
+        const float a = spin + (2.0f * PI * (float)i) / (float)teeth;
+        const float cy = cosf(a), sy = sinf(a);
+        const Vector3 pIn = {0.0f, hub.y + cy * rInner, hub.z + sy * rInner};
+        const Vector3 pRim = {0.0f, hub.y + cy * rRim, hub.z + sy * rRim};
+        const Vector3 pTip = {0.0f, hub.y + cy * rTooth, hub.z + sy * rTooth};
+        VkPostLocal(origin, cosY, sinY, pIn, pRim, 0.042f, 0.036f, bronzeCol);
+        VkPostLocal(origin, cosY, sinY, pRim, pTip, 0.055f, 0.025f, bronzeCol);
+        const float aNext = spin + (2.0f * PI * (float)(i + 1)) / (float)teeth;
+        const Vector3 pRimNext = {0.0f, hub.y + cosf(aNext) * rRim, hub.z + sinf(aNext) * rRim};
+        VkPostLocal(origin, cosY, sinY, pRim, pRimNext, 0.052f, 0.052f, bronzeDark);
+    }
+    // Oscillating latch pawl arm tapping the ratchet teeth
+    const float pawlLift = 0.08f * sinf(spin * (float)teeth);
+    VkPostLocal(origin, cosY, sinY, (Vector3){0.0f, 0.96f, 0.64f},
+                (Vector3){0.0f, 1.18f + pawlLift, 0.16f}, 0.042f, 0.028f, bronzeCol);
+}
+
+void VillageKit_DrawTimberPalisade(Vector3 a, Vector3 b, float height, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float dx = b.x - a.x, dz = b.z - a.z;
+    const float len = hypotf(dx, dz);
+    if (len < 0.25f) return;
+    const float h = (height > 0.5f) ? height : 1.85f;
+    const float yaw = atan2f(-dz, dx) * RAD2DEG;
+    const float cosY = cosf(yaw * DEG2RAD), sinY = sinf(yaw * DEG2RAD);
+    const unsigned int baseSeed = seed ? seed : (unsigned int)(a.x * 31.0f + a.z * 97.0f + b.x * 13.0f);
+    const int posts = (int)Clamp(ceilf(len / 0.28f), 2.0f, 160.0f);
+    for (int i = 0; i <= posts; ++i) {
+        const float t = (float)i / (float)posts;
+        const float u = VkHash01(baseSeed + (unsigned int)i * 71u);
+        const float ph = h * (0.90f + 0.18f * u);
+        const Vector3 p = Vector3Lerp(a, b, t);
+        const Color c = ColorLerp(kVkWoodDark, kVkWood, 0.25f + 0.5f * VkHash01(baseSeed + (unsigned int)i * 19u));
+        VkPostLocal(p, cosY, sinY, (Vector3){0.0f, -0.18f, 0.0f}, (Vector3){0.0f, ph, 0.0f},
+                    0.10f, 0.06f, c);
+    }
+    // Two horizontal bracing logs pinned along the inner (-Z) side
+    for (int rail = 0; rail < 2; ++rail) {
+        const float ry = h * (rail == 0 ? 0.34f : 0.72f);
+        const Vector3 r0 = VkLocalToWorld(a, cosY, sinY, (Vector3){0.0f, ry, -0.13f});
+        const Vector3 r1 = VkLocalToWorld(b, cosY, sinY, (Vector3){0.0f, ry, -0.13f});
+        VillageBake_EmitCylinderEx(r0, r1, 0.065f, 0.065f, 6, VkTint(kVkWoodLight));
+    }
+}
+
+void VillageKit_DrawWoodenBarge(Vector3 origin, float yawDeg, float length, float width,
+                                float waterY, bool loaded, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const float L = fmaxf(length, 5.2f);
+    const float W = fmaxf(width, 1.8f);
+    const Vector3 hullOrigin = {origin.x, waterY + 0.08f, origin.z};
+
+    // Flat bottom deck + raised side gunwales
+    VkBoxTex(hullOrigin, cosY, sinY, 0.0f, -0.22f, 0.0f, W * 0.78f, 0.32f, L * 0.76f, VK_TEX_PLANK, kVkWoodDark);
+    for (int side = -1; side <= 1; side += 2) {
+        VkBoxTex(hullOrigin, cosY, sinY, (float)side * (W * 0.42f), 0.06f, 0.0f, 0.14f, 0.44f, L * 0.78f,
+                 VK_TEX_PLANK, kVkWood);
+    }
+    // Upturned tapered bow (+Z) & stern (-Z) prows
+    for (int end = -1; end <= 1; end += 2) {
+        const float pz = (float)end * (L * 0.38f);
+        const float tipZ = (float)end * (L * 0.56f);
+        VkPostLocal(hullOrigin, cosY, sinY, (Vector3){0.0f, 0.05f, pz}, (Vector3){0.0f, 0.68f, tipZ},
+                    W * 0.36f, 0.12f, kVkWoodDark);
+    }
+    // Woven-bamboo arched cargo cabin ("mui thuyền lá / cót ép")
+    const int ribs = 4;
+    for (int r = 0; r < ribs; ++r) {
+        const float rz = Lerp(-L * 0.24f, L * 0.22f, (float)r / (float)(ribs - 1));
+        for (int a = 0; a < 6; ++a) {
+            const float t0 = PI * ((float)a / 6.0f);
+            const float t1 = PI * ((float)(a + 1) / 6.0f);
+            const Vector3 p0 = {cosf(t0) * (W * 0.45f), 0.44f + sinf(t0) * 1.15f, rz};
+            const Vector3 p1 = {cosf(t1) * (W * 0.45f), 0.44f + sinf(t1) * 1.15f, rz};
+            VkPostLocal(hullOrigin, cosY, sinY, p0, p1, 0.04f, 0.04f, kVkBamboo);
+        }
+    }
+    VkBoxTex(hullOrigin, cosY, sinY, 0.0f, 1.38f, -L * 0.01f, W * 0.64f, 0.08f, L * 0.48f,
+             VK_TEX_MAT, (Color){188, 166, 122, 255});
+    for (int side = -1; side <= 1; side += 2) {
+        VkBoxTex(hullOrigin, cosY, sinY, (float)side * (W * 0.42f), 0.44f, -L * 0.01f, 0.07f, 0.96f, L * 0.48f,
+                 VK_TEX_MAT, (Color){174, 152, 110, 255});
+    }
+    if (loaded) {
+        VkBoxTex(hullOrigin, cosY, sinY, -0.25f, 0.10f, L * 0.28f, 0.62f, 0.38f, 0.72f,
+                 VK_TEX_MAT, (Color){194, 172, 128, 255});
+        VillageBake_EmitCylinder(VkLocalToWorld(hullOrigin, cosY, sinY, (Vector3){0.38f, 0.10f, L * 0.26f}),
+                                 0.22f, 0.18f, 0.46f, 10, VkTint((Color){126, 86, 62, 255}));
+    }
+    // Mooring pole planted into the riverbed beside the bow
+    const float poleSide = (VkHash01(seed + 11u) > 0.5f) ? 1.0f : -1.0f;
+    VkPostLocal(hullOrigin, cosY, sinY, (Vector3){poleSide * (W * 0.56f), -2.2f, L * 0.30f},
+                (Vector3){poleSide * (W * 0.56f), 1.45f, L * 0.30f}, 0.065f, 0.055f, kVkWoodDark);
+}
+
+void VillageKit_DrawBronzeBrazier(Vector3 origin, float yawDeg, float scale, bool lit, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    (void)seed;
+    const float sc = fmaxf(scale, 0.5f);
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const Color bronzeDark = {82, 84, 68, 255};
+    const Color bronzeMid  = {124, 118, 86, 255};
+    const Color bronzeHi   = {166, 146, 98, 255};
+
+    // Stepped dressed stone pedestal
+    VkBoxTex(origin, cosY, sinY, 0.0f, -0.06f, 0.0f, 1.45f * sc, 0.24f * sc, 1.45f * sc,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.18f * sc, 0.0f, 1.12f * sc, 0.16f * sc, 1.12f * sc,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+    const float y = 0.34f * sc;
+
+    // Three splayed cast-bronze tripod legs
+    for (int i = 0; i < 3; ++i) {
+        const float ang = (float)i * (2.0f * PI / 3.0f);
+        const Vector3 bot = {cosf(ang) * 0.38f * sc, y, sinf(ang) * 0.38f * sc};
+        const Vector3 top = {cosf(ang) * 0.26f * sc, y + 0.62f * sc, sinf(ang) * 0.26f * sc};
+        VkPostLocal(origin, cosY, sinY, bot, top, 0.075f * sc, 0.085f * sc, bronzeDark);
+    }
+    // Flared cast-bronze fire bowl & ringed rim with verdigris collar
+    const Vector3 bowlPos = VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 0.56f * sc, 0.0f});
+    VillageBake_EmitCylinder(bowlPos, 0.58f * sc, 0.34f * sc, 0.36f * sc, 12, VkTint(bronzeMid));
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 0.88f * sc, 0.0f}),
+                             0.64f * sc, 0.58f * sc, 0.09f * sc, 12, VkTint(bronzeHi));
+    for (int s = -1; s <= 1; s += 2) {
+        VkPostLocal(origin, cosY, sinY,
+                    (Vector3){(float)s * 0.54f * sc, y + 0.72f * sc, 0.0f},
+                    (Vector3){(float)s * 0.66f * sc, y + 1.06f * sc, 0.0f},
+                    0.048f * sc, 0.042f * sc, bronzeHi);
+    }
+    // Dark charcoal bed & subtle ember glow
+    const Color coal = {36, 34, 34, 255};
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 0.90f * sc, 0.0f}),
+                             0.48f * sc, 0.48f * sc, 0.08f * sc, 10, VkTint(coal));
+    if (lit) {
+        const Color ember = ColorLerp((Color){212, 92, 34, 255}, (Color){255, 168, 68, 255},
+                                      Clamp(0.45f + s_ctx.nightFactor * 0.55f, 0.0f, 1.0f));
+        VillageBake_EmitSphereEx(VkLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 0.98f * sc, 0.0f}),
+                                 0.22f * sc, 5, 7, VkTint(ember));
+    }
+}
+
+void VillageKit_DrawSlagAndMoldHeap(Vector3 origin, float yawDeg, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const Color slagDark = {52, 54, 56, 255};
+    const Color slagMid  = {76, 74, 70, 255};
+    const Color bronzeIngot = {148, 134, 92, 255};
+    // Low mound of smelted bronze slag & clinker
+    for (int i = 0; i < 6; ++i) {
+        const float a = (float)i * 1.05f + VkHash01(seed + (unsigned int)i * 17u) * 0.8f;
+        const float r = 0.25f + 0.55f * VkHash01(seed + 41u + (unsigned int)i * 13u);
+        const float sx = cosf(a) * r - 0.55f;
+        const float sz = sinf(a) * r - 0.15f;
+        const float sr = 0.26f + 0.20f * VkHash01(seed + 83u + (unsigned int)i * 19u);
+        VillageBake_EmitSphereEx(VkLocalToWorld(origin, cosY, sinY, (Vector3){sx, sr * 0.35f, sz}),
+                                 sr, 5, 7, VkTint((i & 1) ? slagDark : slagMid));
+    }
+    // Stacked cracked stone bivalve casting molds (khuôn đá 2-3 mảnh)
+    VkBoxTex(origin, cosY, sinY, 0.55f, -0.02f, -0.35f, 0.58f, 0.22f, 0.44f,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    VkBoxTex(origin, cosY, sinY, 0.52f, 0.20f, -0.32f, 0.52f, 0.20f, 0.40f,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_BASE));
+    VkBoxTex(origin, cosY, sinY, 0.98f, -0.02f, 0.12f, 0.46f, 0.28f, 0.36f,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_BLEACHED));
+    // Pyramid of cast bronze ingots (thỏi đồng)
+    for (int row = 0; row < 3; ++row) {
+        VkBoxTex(origin, cosY, sinY, 0.28f + (float)row * 0.22f, 0.0f, 0.48f,
+                 0.18f, 0.12f, 0.42f, VK_TEX_BRONZE_PATINA, bronzeIngot);
+    }
+    for (int row = 0; row < 2; ++row) {
+        VkBoxTex(origin, cosY, sinY, 0.39f + (float)row * 0.22f, 0.12f, 0.48f,
+                 0.18f, 0.12f, 0.42f, VK_TEX_BRONZE_PATINA, bronzeIngot);
+    }
+    // Charcoal basket
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.98f, 0.0f, 0.55f}),
+                             0.34f, 0.26f, 0.44f, 8, VkTint((Color){124, 106, 78, 255}));
+    VillageBake_EmitCylinder(VkLocalToWorld(origin, cosY, sinY, (Vector3){-0.98f, 0.40f, 0.55f}),
+                             0.28f, 0.28f, 0.08f, 8, VkTint(slagDark));
+}
+
+void VillageKit_DrawOreCart(Vector3 origin, float yawDeg, bool loaded, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    (void)seed;
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const Color wheelRim = {72, 74, 72, 255};
+    // Axle + two iron-rimmed timber spoked wheels
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.78f, 0.46f, 0.0f}, (Vector3){0.78f, 0.46f, 0.0f},
+                0.055f, 0.055f, kVkWoodDark);
+    for (int side = -1; side <= 1; side += 2) {
+        const float wx = (float)side * 0.72f;
+        for (int s = 0; s < 10; ++s) {
+            const float a0 = (float)s * (2.0f * PI / 10.0f);
+            const float a1 = (float)(s + 1) * (2.0f * PI / 10.0f);
+            VkPostLocal(origin, cosY, sinY,
+                        (Vector3){wx, 0.46f + sinf(a0) * 0.44f, cosf(a0) * 0.44f},
+                        (Vector3){wx, 0.46f + sinf(a1) * 0.44f, cosf(a1) * 0.44f},
+                        0.048f, 0.048f, wheelRim);
+        }
+        for (int sp = 0; sp < 4; ++sp) {
+            const float a = (float)sp * (PI * 0.25f);
+            VkPostLocal(origin, cosY, sinY,
+                        (Vector3){wx, 0.46f - sinf(a) * 0.42f, -cosf(a) * 0.42f},
+                        (Vector3){wx, 0.46f + sinf(a) * 0.42f,  cosf(a) * 0.42f},
+                        0.032f, 0.032f, kVkWood);
+        }
+    }
+    // Planked wagon bed, slatted sideboards & front draft shafts
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.50f, 0.0f, 1.24f, 0.10f, 2.05f, VK_TEX_PLANK, kVkWoodDark);
+    for (int side = -1; side <= 1; side += 2) {
+        VkBoxTex(origin, cosY, sinY, (float)side * 0.58f, 0.60f, 0.0f, 0.08f, 0.42f, 2.02f, VK_TEX_PLANK, kVkWood);
+        VkPostLocal(origin, cosY, sinY,
+                    (Vector3){(float)side * 0.46f, 0.52f, 1.00f},
+                    (Vector3){(float)side * 0.42f, 0.28f, 2.25f},
+                    0.05f, 0.045f, kVkWoodDark);
+    }
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.60f, -0.97f, 1.16f, 0.42f, 0.08f, VK_TEX_PLANK, kVkWood);
+    VkBoxTex(origin, cosY, sinY, 0.0f, 0.60f,  0.97f, 1.16f, 0.42f, 0.08f, VK_TEX_PLANK, kVkWood);
+    if (loaded) {
+        // Dark metallic ore chunks + cast bronze ingots
+        for (int i = 0; i < 4; ++i) {
+            const float ox = (i % 2 == 0) ? -0.26f : 0.22f;
+            const float oz = (i < 2) ? -0.35f : 0.20f;
+            VillageBake_EmitSphereEx(VkLocalToWorld(origin, cosY, sinY, (Vector3){ox, 0.78f, oz}),
+                                     0.28f, 5, 6, VkTint((Color){64, 66, 68, 255}));
+        }
+        VkBoxTex(origin, cosY, sinY, -0.18f, 0.62f, 0.58f, 0.22f, 0.14f, 0.46f,
+                 VK_TEX_BRONZE_PATINA, (Color){164, 144, 96, 255});
+        VkBoxTex(origin, cosY, sinY,  0.14f, 0.62f, 0.58f, 0.22f, 0.14f, 0.46f,
+                 VK_TEX_BRONZE_PATINA, (Color){164, 144, 96, 255});
+    }
+}
+
+void VillageKit_DrawHarborHoist(Vector3 origin, float yawDeg, float height, unsigned int seed)
+{
+    if (!s_ready) VillageKit_Init();
+    (void)seed;
+    const float h = fmaxf(height, 4.2f);
+    const float rad = yawDeg * DEG2RAD;
+    const float cosY = cosf(rad), sinY = sinf(rad);
+    const Color bronzeWheel = {152, 138, 92, 255};
+    // Dressed stone ballast plinth anchoring the A-frame hoist
+    VkBoxTex(origin, cosY, sinY, 0.0f, -0.08f, -0.65f, 3.2f, 0.34f, 2.2f,
+             VK_TEX_STONE, VkStoneTint(VK_TINT_DARK));
+    // Rear anchor struts & forward-leaning A-frame boom reaching toward +Z
+    const Vector3 apex = {0.0f, h, 1.85f};
+    for (int side = -1; side <= 1; side += 2) {
+        const float sx = (float)side * 1.25f;
+        VkPostLocal(origin, cosY, sinY, (Vector3){sx, 0.22f, -0.15f}, apex, 0.13f, 0.095f, kVkWoodDark);
+        VkPostLocal(origin, cosY, sinY, (Vector3){sx, 0.22f, -1.45f},
+                    (Vector3){sx * 0.25f, h * 0.80f, 1.15f}, 0.095f, 0.08f, kVkWood);
+    }
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.85f, h * 0.36f, 0.48f},
+                (Vector3){ 0.85f, h * 0.36f, 0.48f}, 0.08f, 0.08f, kVkWood);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.46f, h * 0.68f, 1.14f},
+                (Vector3){ 0.46f, h * 0.68f, 1.14f}, 0.07f, 0.07f, kVkWood);
+    // Winch drum with bronze end caps at rear base
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.15f, 0.92f, -0.85f},
+                (Vector3){ 1.15f, 0.92f, -0.85f}, 0.16f, 0.16f, kVkWood);
+    VkPostLocal(origin, cosY, sinY, (Vector3){-1.18f, 0.92f, -0.85f},
+                (Vector3){-1.08f, 0.92f, -0.85f}, 0.24f, 0.24f, bronzeWheel);
+    VkPostLocal(origin, cosY, sinY, (Vector3){ 1.08f, 0.92f, -0.85f},
+                (Vector3){ 1.18f, 0.92f, -0.85f}, 0.24f, 0.24f, bronzeWheel);
+    // Cast-bronze pulley wheel at apex + rope line + suspended cargo crate
+    VkPostLocal(origin, cosY, sinY, (Vector3){-0.08f, h - 0.18f, 1.85f},
+                (Vector3){ 0.08f, h - 0.18f, 1.85f}, 0.28f, 0.28f, bronzeWheel);
+    VkPostLocal(origin, cosY, sinY, (Vector3){0.0f, 1.04f, -0.85f},
+                (Vector3){0.0f, h - 0.18f, 1.85f}, 0.025f, 0.025f, kVkRopeDark);
+    const float crateY = h * 0.36f;
+    VkPostLocal(origin, cosY, sinY, (Vector3){0.0f, h - 0.18f, 1.85f},
+                (Vector3){0.0f, crateY + 0.85f, 1.85f}, 0.025f, 0.025f, kVkRopeDark);
+    VkBoxTex(origin, cosY, sinY, 0.0f, crateY, 1.85f, 1.05f, 0.82f, 1.05f, VK_TEX_PLANK, kVkWoodLight);
+    VkBoxTex(origin, cosY, sinY, 0.0f, crateY + 0.82f, 1.85f, 0.92f, 0.06f, 0.92f, VK_TEX_BRONZE_PATINA, bronzeWheel);
 }
 
 // -----------------------------------------------------------------------------

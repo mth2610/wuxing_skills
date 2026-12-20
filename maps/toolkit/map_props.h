@@ -1982,6 +1982,14 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
                                 int crossCols, Color shallowColor, Color deepColor, float maxDepth,
                                 float (*sampleHeight)(float x, float z, void *ctx), void *ctx);
 
+// Builds a sparse depth-encoded inland water mesh covering only submerged cells
+// (bed < surfaceY + shoreMargin). Compatible with MAP_SURFACE_WATER (zero ocean swells).
+Model MapProp_CreateDepthWaterGrid(float minX, float maxX, float minZ, float maxZ,
+                                   float stepMeters, float surfaceY, float shoreMargin,
+                                   Color shallowColor, Color deepColor, float maxDepth,
+                                   Vector2 flowDir,
+                                   float (*sampleBed)(float x, float z, void *ctx), void *ctx);
+
 typedef struct
 {
     float minX, minZ, maxZ;

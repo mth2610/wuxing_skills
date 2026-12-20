@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "elevation": "",
+  "zones": [
+    {
+      "id": "thanh_noi",
+      "file": "zones/thanh_noi.zone.json",
+      "builder": "thanh_noi"
+    },
+    {
+      "id": "thanh_trung",
+      "file": "zones/thanh_trung.zone.json",
+      "builder": "thanh_trung"
+    },
+    {
+      "id": "mach_trang",
+      "file": "zones/mach_trang.zone.json",
+      "builder": ""
+    },
+    {
+      "id": "ben_hang",
+      "file": "zones/ben_hang.zone.json",
+      "builder": ""
+    }
+  ]
+}

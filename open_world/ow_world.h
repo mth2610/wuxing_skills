@@ -14,6 +14,7 @@
 
 void OW_Init(const OWRealmDef *realm, bool spawnCamps);
 void OW_InitLamKinh(Vector3 spawn);
+void OW_InitCoLoa(Vector3 spawn);
 void OW_Update(PlayerEntity *player, float dt);
 void OW_PrepareRender(float dt, ModularPreparedMeshFn visit, void *userData);
 void OW_Draw3D(const PlayerEntity *player, Camera3D cam);

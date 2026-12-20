@@ -516,6 +516,97 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
     return LoadModelFromMesh(mesh);
 }
 
+Model MapProp_CreateDepthWaterGrid(float minX, float maxX, float minZ, float maxZ,
+                                   float stepMeters, float surfaceY, float shoreMargin,
+                                   Color shallowColor, Color deepColor, float maxDepth,
+                                   Vector2 flowDir,
+                                   float (*sampleBed)(float x, float z, void *ctx), void *ctx)
+{
+    if (!sampleBed || maxX <= minX || maxZ <= minZ || stepMeters <= 0.25f) return (Model){0};
+    const int cols = (int)ceilf((maxX - minX) / stepMeters);
+    const int rows = (int)ceilf((maxZ - minZ) / stepMeters);
+    if (cols < 1 || rows < 1 || cols > 512 || rows > 512) return (Model){0};
+
+    const float depthSpan = fmaxf(maxDepth, 0.25f);
+    const float flowAngle = atan2f(-flowDir.x, flowDir.y);
+
+    // Pass 1: count submerged quads (avoiding dry land completely).
+    int wetQuads = 0;
+    const float pad = fmaxf(shoreMargin, 0.15f);
+    for (int r = 0; r < rows; ++r) {
+        const float z0 = minZ + (float)r * stepMeters;
+        const float z1 = fminf(z0 + stepMeters, maxZ);
+        for (int c = 0; c < cols; ++c) {
+            const float x0 = minX + (float)c * stepMeters;
+            const float x1 = fminf(x0 + stepMeters, maxX);
+            const float d00 = surfaceY - sampleBed(x0, z0, ctx);
+            const float d10 = surfaceY - sampleBed(x1, z0, ctx);
+            const float d01 = surfaceY - sampleBed(x0, z1, ctx);
+            const float d11 = surfaceY - sampleBed(x1, z1, ctx);
+            const float mx = fmaxf(fmaxf(d00, d10), fmaxf(d01, d11));
+            if (mx > -pad) wetQuads++;
+        }
+    }
+    if (wetQuads <= 0 || wetQuads * 4 > UINT16_MAX) return (Model){0};
+
+    Mesh mesh = {0};
+    mesh.vertexCount = wetQuads * 4;
+    mesh.triangleCount = wetQuads * 2;
+    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(mesh.vertices); MemFree(mesh.texcoords);
+        MemFree(mesh.colors); MemFree(mesh.indices);
+        return (Model){0};
+    }
+
+    int vCursor = 0;
+    int iCursor = 0;
+    for (int r = 0; r < rows; ++r) {
+        const float z0 = minZ + (float)r * stepMeters;
+        const float z1 = fminf(z0 + stepMeters, maxZ);
+        for (int c = 0; c < cols; ++c) {
+            const float x0 = minX + (float)c * stepMeters;
+            const float x1 = fminf(x0 + stepMeters, maxX);
+            const float d00 = surfaceY - sampleBed(x0, z0, ctx);
+            const float d10 = surfaceY - sampleBed(x1, z0, ctx);
+            const float d01 = surfaceY - sampleBed(x0, z1, ctx);
+            const float d11 = surfaceY - sampleBed(x1, z1, ctx);
+            if (fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)) <= -pad) continue;
+
+            const float xs[4] = {x0, x1, x0, x1};
+            const float zs[4] = {z0, z0, z1, z1};
+            const float ds[4] = {d00, d10, d01, d11};
+            const unsigned short base = (unsigned short)vCursor;
+            for (int k = 0; k < 4; ++k) {
+                const float d = fmaxf(0.0f, ds[k]);
+                const Color col = ColorLerp(shallowColor, deepColor, MapSurface_Smooth(0.02f, depthSpan, d));
+                mesh.vertices[vCursor * 3 + 0] = xs[k];
+                mesh.vertices[vCursor * 3 + 1] = surfaceY;
+                mesh.vertices[vCursor * 3 + 2] = zs[k];
+                mesh.texcoords[vCursor * 2 + 0] = d;
+                mesh.texcoords[vCursor * 2 + 1] = flowAngle;
+                mesh.colors[vCursor * 4 + 0] = col.r;
+                mesh.colors[vCursor * 4 + 1] = col.g;
+                mesh.colors[vCursor * 4 + 2] = col.b;
+                mesh.colors[vCursor * 4 + 3] = 255;
+                vCursor++;
+            }
+            // CCW upward-facing winding (+Y normal: cross(+Z, +X) = +Y)
+            mesh.indices[iCursor++] = base;
+            mesh.indices[iCursor++] = (unsigned short)(base + 2);
+            mesh.indices[iCursor++] = (unsigned short)(base + 1);
+            mesh.indices[iCursor++] = (unsigned short)(base + 1);
+            mesh.indices[iCursor++] = (unsigned short)(base + 2);
+            mesh.indices[iCursor++] = (unsigned short)(base + 3);
+        }
+    }
+    UploadMesh(&mesh, false);
+    return LoadModelFromMesh(mesh);
+}
+
 Model MapProp_CreateBankRiver(const MapBankRiverConfig *cfg)
 {
     if (!cfg || !cfg->bankX || !cfg->groundHeight || cfg->strips < 1 || cfg->rows < 2)

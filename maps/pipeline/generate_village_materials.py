@@ -70,8 +70,54 @@ def lacquer():
     save("lacquer_grain", value[..., None] * [251, 239, 228])
 
 
+def rammed_earth():
+    rng = np.random.default_rng(719)
+    v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
+    # Periodic horizontal compaction lifts with organic warp and subtle weathering.
+    strata = np.sin(2.0 * np.pi * (v * 10.0 + 0.04 * noise(rng, u, v, 8)))
+    lift = np.sin(2.0 * np.pi * (v * 28.0 + 0.02 * noise(rng, u, v, 16)))
+    broad = noise(rng, u, v, 6)
+    grit = noise(rng, u, v, 32)
+    fine = noise(rng, u, v, 128)
+    # Weathered Red River Delta alluvial loess-clay (muted buff-taupe, not orange brick).
+    base = np.array([164.0, 150.0, 126.0])
+    silt = np.array([130.0, 120.0, 102.0])
+    w = np.clip(0.5 + 0.30 * strata + 0.14 * lift + 0.22 * broad, 0.0, 1.0)[..., None]
+    rgb = base * w + silt * (1.0 - w)
+    rgb *= (1.0 + 0.07 * grit + 0.05 * fine)[..., None]
+    # Subtle lichen/moss weathering patches & sparse weathered terracotta-sherd veins.
+    moss_mask = np.clip((noise(rng, u, v, 10) - 0.55) * 0.45, 0.0, 0.28)[..., None]
+    rgb = rgb * (1.0 - moss_mask) + np.array([104.0, 114.0, 82.0]) * moss_mask
+    band = np.exp(-((np.sin(2.0 * np.pi * v * 4.0)) ** 2) / 0.009)
+    sherd_mask = (band > 0.42) & (noise(rng, u, v, 64) > 1.05)
+    rgb[sherd_mask] = [154.0, 116.0, 96.0]
+    pebble_mask = noise(rng, u, v, 96) > 1.85
+    rgb[pebble_mask] = [138.0, 134.0, 122.0]
+    save("rammed_earth", rgb)
+
+
+def bronze_patina():
+    rng = np.random.default_rng(883)
+    v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
+    broad = noise(rng, u, v, 6)
+    grain = noise(rng, u, v, 32)
+    pits = noise(rng, u, v, 96)
+    # Dark cast Đông Sơn bronze base with restrained muted verdigris pooling in low grain.
+    bronze = np.array([116.0, 94.0, 56.0])
+    highlight = np.array([156.0, 130.0, 78.0])
+    patina = np.array([78.0, 118.0, 98.0])
+    shine = np.clip(0.45 + 0.28 * broad + 0.14 * grain, 0.0, 1.0)[..., None]
+    rgb = bronze * (1.0 - shine) + highlight * shine
+    verdigris = np.clip((-broad * 0.6 - pits * 0.5) * 0.55, 0.0, 0.62)[..., None]
+    rgb = rgb * (1.0 - verdigris) + patina * verdigris
+    rgb *= (1.0 + 0.04 * pits)[..., None]
+    save("bronze_patina", rgb)
+
+
 if __name__ == "__main__":
     lacquer()
     bake("fired_square", 8, 8, [179, 107, 80], 651)
     bake("brick_bond", 6, 16, [193, 156, 132], 237, bond=True)
     bake("tile_nose", 10, 12, [128, 87, 69], 346, roof=True)
+    rammed_earth()
+    bronze_patina()

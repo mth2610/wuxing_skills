@@ -70,6 +70,7 @@ static int s_exploreRealm = 0;           // 0=Thủy, 1=Mộc, 2=Hỏa, 3=Thổ,
 static bool s_exploreLamKinh;
 static bool s_exploreLamKinhCitadel;
 static bool s_exploreNuiMatRong;
+static bool s_exploreCoLoa;
 static bool s_chapterActive;
 static bool s_chapterPrewarmed;
 static char s_chapterSavePath[1024];
@@ -664,6 +665,7 @@ void GameScreen_SetExploreRealm(int realmId)
     GameScreen_SetExploreLamKinh(false, NULL);
     s_exploreLamKinhCitadel = false;
     s_exploreNuiMatRong = false;
+    s_exploreCoLoa = false;
 }
 int  GameScreen_GetExploreRealm(void) { return s_exploreRealm; }
 
@@ -673,6 +675,7 @@ void GameScreen_SetExploreLamKinh(bool enabled, const char *savePath)
     if (enabled) {
         s_exploreLamKinhCitadel = false;
         s_exploreNuiMatRong = false;
+        s_exploreCoLoa = false;
     }
     snprintf(s_chapterSavePath, sizeof(s_chapterSavePath), "%s", enabled && savePath ? savePath : "");
 }
@@ -683,6 +686,7 @@ void GameScreen_SetExploreLamKinhCitadel(bool enabled)
     if (enabled) {
         s_exploreLamKinh = false;
         s_exploreNuiMatRong = false;
+        s_exploreCoLoa = false;
         s_chapterSavePath[0] = '\0';
     }
 }
@@ -693,13 +697,25 @@ void GameScreen_SetExploreNuiMatRong(bool enabled)
     if (enabled) {
         s_exploreLamKinh = false;
         s_exploreLamKinhCitadel = false;
+        s_exploreCoLoa = false;
+        s_chapterSavePath[0] = '\0';
+    }
+}
+
+void GameScreen_SetExploreCoLoa(bool enabled)
+{
+    s_exploreCoLoa = enabled;
+    if (enabled) {
+        s_exploreLamKinh = false;
+        s_exploreLamKinhCitadel = false;
+        s_exploreNuiMatRong = false;
         s_chapterSavePath[0] = '\0';
     }
 }
 
 bool GameScreen_IsExploreLamKinh(void)
 {
-    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong);
+    return s_mode == GAME_MODE_EXPLORE && (s_exploreLamKinh || s_exploreLamKinhCitadel || s_exploreNuiMatRong || s_exploreCoLoa);
 }
 
 void GameScreen_Shutdown(void)
@@ -837,7 +853,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ? MAP_SCALE_OPEN_WORLD : MAP_SCALE_MOBA;
         MapManager_SetScaleMode(wantScale);
 
-        const char *targetMap = s_exploreNuiMatRong ? "NUI_MAT_RONG" :
+        const char *targetMap = s_exploreCoLoa ? "CO_LOA" :
+            s_exploreNuiMatRong ? "NUI_MAT_RONG" :
             lamKinh ? "LAM_KINH" :
             s_mode == GAME_MODE_EXPLORE ? ExploreMapNameForRealm(s_exploreRealm) : MATCH_MAP_NAME;
         if (strcmp(MapManager_GetName(MapManager_GetActiveIndex()), targetMap) != 0 ||
@@ -971,7 +988,19 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     srand(20260814u);
                 }
                 const char *mapName = MapManager_GetName(MapManager_GetActiveIndex());
-                if (s_exploreNuiMatRong) {
+                if (s_exploreCoLoa) {
+                    if (!mapName || strcmp(mapName, "CO_LOA") != 0) {
+                        TraceLog(LOG_ERROR, "GAME: Could not start Thành Cổ Loa");
+                        s_backToMenu = true;
+                        return;
+                    }
+                    s_chapterActive = false;
+                    Vector3 spawn = MapManager_GetActiveSpawnPoint();
+                    spawn.y = MapManager_GetGroundHeightAt(spawn.x, spawn.z);
+                    player->position = spawn;
+                    Entity_SetPosition(player->agentId, spawn);
+                    OW_InitCoLoa(spawn);
+                } else if (s_exploreNuiMatRong) {
                     if (!mapName || strcmp(mapName, "NUI_MAT_RONG") != 0) {
                         TraceLog(LOG_ERROR, "GAME: Could not start Núi Mắt Rồng");
                         s_backToMenu = true;

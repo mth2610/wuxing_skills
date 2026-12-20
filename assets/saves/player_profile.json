@@ -9,7 +9,7 @@
   "daTauTotalCompleted": 27,
   "cultivationRealm": 0,
   "cultivationQi": 17055,
-  "activeTamPhapMain": 0,
+  "activeTamPhapMain": -1,
   "activeTamPhapSub": -1,
   "unlockedTamPhapMask": 1,
   "currentStoryQuestId": 4,
@@ -64,5 +64,5 @@
   "sk_unl_NHQ_THUY_BA_CHUONG": 1,
   "sk_lvl_NHQ_THUY_BA_CHUONG": 1,
   "sk_xp_NHQ_THUY_BA_CHUONG": 0,
-  "integrityHash": 1571708046
+  "integrityHash": 778990161
 }

@@ -5,6 +5,7 @@
 #include "maps/map_manager.h"
 
 #include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
+#include "maps/worlds/co_loa/co_loa.h"
 #include "maps/worlds/mau_son/mau_son.h"
 #include "maps/worlds/ninh_thuan/ninh_thuan.h"
 #include "maps/worlds/phu_quoc/phu_quoc.h"
@@ -16,6 +17,8 @@
 static inline void RegisterGeneratedMaps(void) {
     MapManager_RegisterEx("NUI_MAT_RONG", InitNuiMatRongMap, UpdateNuiMatRongMap, DrawNuiMatRongMap, UnloadNuiMatRongMap, GetGroundHeightNuiMatRongMap, SampleGroundSurfaceNuiMatRongMap, DrawTransparentNuiMatRongMap);
     MapManager_RegisterWaterHooks("NUI_MAT_RONG", GetWaterInfoNuiMatRongMap, SetWaterInteractorNuiMatRongMap, AddWaterRippleNuiMatRongMap);
+    MapManager_RegisterEx("CO_LOA", InitCoLoaMap, UpdateCoLoaMap, DrawCoLoaMap, UnloadCoLoaMap, GetGroundHeightCoLoaMap, SampleGroundSurfaceCoLoaMap, DrawTransparentCoLoaMap);
+    MapManager_RegisterWaterHooks("CO_LOA", GetWaterInfoCoLoaMap, SetWaterInteractorCoLoaMap, AddWaterRippleCoLoaMap);
     MapManager_RegisterEx("MAU_SON", InitMauSonMap, UpdateMauSonMap, DrawMauSonMap, UnloadMauSonMap, GetGroundHeightMauSonMap, SampleGroundSurfaceMauSonMap, DrawTransparentMauSonMap);
     MapManager_RegisterWaterHooks("MAU_SON", GetWaterInfoMauSonMap, SetWaterInteractorMauSonMap, AddWaterRippleMauSonMap);
     MapManager_RegisterEx("NINH_THUAN", InitNinhThuanMap, UpdateNinhThuanMap, DrawNinhThuanMap, UnloadNinhThuanMap, GetGroundHeightNinhThuanMap, SampleGroundSurfaceNinhThuanMap, DrawTransparentNinhThuanMap);

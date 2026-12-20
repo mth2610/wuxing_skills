@@ -59,6 +59,7 @@
 #include "maps/map_manager.h"
 #include "maps/worlds/bai_dau/bai_dau.h"
 #include "maps/worlds/nui_mat_rong/nui_mat_rong.h"
+#include "maps/worlds/co_loa/co_loa.h"
 #include "game/bai_dau_episode.h"
 #include "game/tests/bai_dau_walkthrough.h"
 #include "sandbox/auto_test.h"
@@ -1522,6 +1523,8 @@ int main(int argc, char **argv) {
                 GameScreen_SetExploreLamKinhCitadel(true);
             } else if (hubParam == UI_HUB_LOCATION_NUI_MAT_RONG) {
                 GameScreen_SetExploreNuiMatRong(true);
+            } else if (hubParam == UI_HUB_LOCATION_CO_LOA) {
+                GameScreen_SetExploreCoLoa(true);
             } else {
                 if (Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
                     if (Net_JoinOrHostExploreRealm(hubParam, roomCode, (int)sizeof(roomCode)))
@@ -2405,6 +2408,8 @@ int main(int argc, char **argv) {
         LamKinh_PrepareFrame(camera);
     else if (activeMapName && strcmp(activeMapName, "NUI_MAT_RONG") == 0)
         NuiMatRong_PrepareFrame(camera);
+    else if (activeMapName && strcmp(activeMapName, "CO_LOA") == 0)
+        CoLoa_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");

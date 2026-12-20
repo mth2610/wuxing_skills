@@ -483,6 +483,35 @@ void OW_InitLamKinh(Vector3 spawn) {
     OWAutoNav_RebuildNavGrid();
 }
 
+void OW_InitCoLoa(Vector3 spawn) {
+    s_lamKinh = true;
+    s_hasRealm = true;
+    s_realm = (OWRealmDef){
+        .realmId = -1,
+        .realmNameVN = "Cổ Loa",
+        .hubNameVN = "Bến Hàng",
+        .safeCenter = spawn,
+        .safeRadius = 0.0f,
+        .defaultStartPos = spawn,
+        .zones = { { .label = "Bến Hàng" } },
+        .zoneCount = 1,
+    };
+    ResetRealmTransientState();
+    s_windSurgeCount = 0;
+    s_owBotsEnabled = false;
+    for (int i = 0; i < OW_MAX_LIVING_BOTS; ++i) {
+        s_owBotIds[i] = -1;
+        s_owBotRespawn[i] = 0.0f;
+    }
+    AI_ClearHordeZones();
+    AI_SetSafeZone(s_realm.safeCenter, s_realm.safeRadius);
+
+    OWNpc_Shutdown();
+    OWStory_Init(&s_realm, false);
+    OWAutoNav_Init();
+    OWAutoNav_RebuildNavGrid();
+}
+
 void OW_Update(PlayerEntity *player, float dt) {
     if (!s_hasRealm) return;
     s_clock += dt;

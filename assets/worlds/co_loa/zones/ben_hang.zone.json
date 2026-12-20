@@ -1,0 +1,43 @@
+{
+  "id": "ben_hang",
+  "minX": -40.0,
+  "minZ": 196.0,
+  "maxX": 136.0,
+  "maxZ": 268.0,
+  "loadRadius": 520.0,
+  "unloadRadius": 650.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "CO_LOA_CARGO_WHARF", "x": 42.0, "z": 218.0 },
+    { "id": "CO_LOA_CAU_VUC", "x": 2.0, "z": 242.0 },
+    { "id": "CO_LOA_OUTER_SOUTH_GATE", "x": 2.0, "z": 178.0 },
+    { "id": "CO_LOA_DAM_CA", "x": 196.0, "z": 6.0 }
+  ],
+  "height_stamps": [
+    { "id": "wharf_quay", "kind": "rect", "x0": 24.0, "x1": 78.0, "z0": 206.0, "z1": 226.0, "feather": 4.0, "targetY": 2.40 }
+  ],
+  "props": [
+    { "id": "wharf_arch", "kind": "ward_archway", "x": 24.0, "z": 216.0, "yaw": 90.0, "w": 5.2, "grounded": true },
+    { "id": "wharf_paving", "kind": "paving", "x": 48.0, "z": 216.0, "w": 36.0, "d": 12.0, "grounded": true, "pavingStyle": 1, "seed": 5101 },
+    { "id": "wharf_cargo_hall", "kind": "cargo_hall", "x": 54.0, "z": 212.0, "yaw": 0.0, "w": 11.4, "d": 6.6, "grounded": true },
+    { "id": "wharf_stall", "kind": "market_stall", "x": 35.0, "z": 214.0, "yaw": 0.0, "grounded": true, "seed": 5107 },
+    { "id": "wharf_timber", "kind": "timber_stack", "x": 66.0, "z": 215.0, "yaw": 8.0, "bays": 3, "grounded": true, "seed": 5111 },
+    { "id": "wharf_table", "kind": "bronze_artifact_table", "x": 44.0, "z": 218.0, "yaw": 0.0, "grounded": true, "seed": 5117 },
+    { "id": "wharf_hoist", "kind": "harbor_hoist", "x": 48.0, "z": 221.5, "yaw": 0.0, "h": 5.8, "grounded": true, "seed": 5118 },
+    { "id": "wharf_ore_cart", "kind": "ore_cart", "x": 38.5, "z": 219.0, "yaw": 112.0, "grounded": true, "flag": true, "seed": 5119 },
+    { "id": "wharf_slag", "kind": "slag_mold_heap", "x": 61.5, "z": 219.0, "yaw": -14.0, "grounded": true, "seed": 5121 },
+    { "id": "wharf_barge_a", "kind": "wooden_barge", "x": 42.0, "y": 1.25, "z": 236.5, "yaw": 90.0, "w": 9.4, "d": 2.7, "grounded": false, "flag": true, "seed": 5123 },
+    { "id": "wharf_barge_b", "kind": "wooden_barge", "x": 64.0, "y": 1.25, "z": 240.0, "yaw": 82.0, "w": 8.2, "d": 2.5, "grounded": false, "flag": false, "seed": 5129 },
+    { "id": "wharf_net_rack", "kind": "fishing_net_rack", "x": 72.0, "z": 221.0, "yaw": -20.0, "grounded": true, "seed": 5131 },
+    { "id": "cau_vuc_lantern_w", "kind": "stone_lantern", "x": -1.8, "z": 221.5, "grounded": true },
+    { "id": "cau_vuc_lantern_e", "kind": "stone_lantern", "x": 5.8, "z": 221.5, "grounded": true },
+    { "id": "cau_vuc_brazier_w", "kind": "bronze_brazier", "x": -3.2, "z": 219.6, "w": 1.05, "grounded": true, "flag": true, "seed": 5137 },
+    { "id": "cau_vuc_brazier_e", "kind": "bronze_brazier", "x": 7.2, "z": 219.6, "w": 1.05, "grounded": true, "flag": true, "seed": 5139 },
+    { "id": "cau_vuc_dig_table", "kind": "bronze_artifact_table", "x": -14.0, "z": 218.0, "yaw": 18.0, "grounded": true, "seed": 5141 }
+  ],
+  "colliders": [
+    { "id": "wharf_cargo_solid", "x": 54.0, "z": 212.0, "rx": 5.8, "rz": 3.4, "top": 6.8, "round": false },
+    { "id": "wharf_stall_solid", "x": 35.0, "z": 214.0, "rx": 1.7, "rz": 1.2, "top": 5.2, "round": false }
+  ],
+  "water": []
+}

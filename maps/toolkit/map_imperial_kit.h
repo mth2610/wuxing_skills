@@ -17,10 +17,18 @@ typedef enum {
     IMP_STATUE_TIGER         // Guardian tiger/rhino (Hổ đá)
 } ImperialStatueKind;
 
+typedef enum {
+    IMP_STYLE_HAU_LE = 0,     // Vermilion lacquer, gilded finials, Thanh Hóa limestone (default)
+    IMP_STYLE_BRONZE_AGE,     // Dark weathered ironwood, charcoal-slate tile, aged bronze fittings
+} ImperialStyle;
+
 typedef float (*ImperialGroundHeightFn)(float x, float z, void *ctx);
 
 // Sync lighting/shadow context (call alongside VillageKit_SetContext).
 void ImperialKit_SetContext(const VillageKitContext *ctx);
+// Select architectural era/element palette (default: IMP_STYLE_HAU_LE).
+void ImperialKit_SetStyle(ImperialStyle style);
+ImperialStyle ImperialKit_GetStyle(void);
 
 // Widths are successive column spacings. The outer rows span depth.
 // Origin is the center at floor level. Front faces local +Z.

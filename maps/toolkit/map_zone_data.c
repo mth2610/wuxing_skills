@@ -448,6 +448,17 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "training_rack") == 0) return MAP_PROP_TRAINING_RACK;
     if (strcmp(s, "ward_archway") == 0) return MAP_PROP_WARD_ARCHWAY;
     if (strcmp(s, "cargo_hall") == 0) return MAP_PROP_CARGO_HALL;
+    if (strcmp(s, "semicircular_well_court") == 0) return MAP_PROP_SEMICIRCULAR_WELL_COURT;
+    if (strcmp(s, "bronze_foundry") == 0) return MAP_PROP_BRONZE_FOUNDRY;
+    if (strcmp(s, "noodle_stall") == 0) return MAP_PROP_NOODLE_STALL;
+    if (strcmp(s, "mechanism_rig") == 0) return MAP_PROP_MECHANISM_RIG;
+    if (strcmp(s, "timber_palisade") == 0) return MAP_PROP_TIMBER_PALISADE;
+    if (strcmp(s, "bronze_artifact_table") == 0) return MAP_PROP_BRONZE_ARTIFACT_TABLE;
+    if (strcmp(s, "wooden_barge") == 0) return MAP_PROP_WOODEN_BARGE;
+    if (strcmp(s, "bronze_brazier") == 0) return MAP_PROP_BRONZE_BRAZIER;
+    if (strcmp(s, "slag_mold_heap") == 0) return MAP_PROP_SLAG_MOLD_HEAP;
+    if (strcmp(s, "ore_cart") == 0) return MAP_PROP_ORE_CART;
+    if (strcmp(s, "harbor_hoist") == 0) return MAP_PROP_HARBOR_HOIST;
     return MAP_PROP_STONE_LANTERN;
 }
 
@@ -821,6 +832,21 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
                 hd = (p->d > 3.5f ? p->d : 6.6f) * 0.5f + 0.9f;
                 front = 2.0f;
                 break;
+            case MAP_PROP_SEMICIRCULAR_WELL_COURT: {
+                const float pr = p->w > 4.5f ? p->w : 10.5f;
+                hw = pr + 1.4f;
+                hd = pr + 1.4f;
+                front = 2.4f;
+                break;
+            }
+            case MAP_PROP_BRONZE_FOUNDRY: hw = 3.2f; hd = 2.6f; front = 1.4f; break;
+            case MAP_PROP_NOODLE_STALL: hw = 2.6f; hd = 2.0f; front = 1.2f; break;
+            case MAP_PROP_MECHANISM_RIG: hw = 2.0f; hd = 1.5f; break;
+            case MAP_PROP_BRONZE_ARTIFACT_TABLE: hw = 1.6f; hd = 0.8f; break;
+            case MAP_PROP_BRONZE_BRAZIER: hw = 1.1f; hd = 1.1f; break;
+            case MAP_PROP_SLAG_MOLD_HEAP: hw = 1.6f; hd = 1.2f; break;
+            case MAP_PROP_ORE_CART: hw = 1.2f; hd = 1.9f; break;
+            case MAP_PROP_HARBOR_HOIST: hw = 2.0f; hd = 2.4f; break;
             default: continue;
         }
         hw = fmaxf(hw,1.5f)+0.8f;
@@ -957,6 +983,51 @@ void MapZoneData_DrawProps(const MapZoneData *data,
                 break;
             case MAP_PROP_CARGO_HALL:
                 ImperialKit_DrawCargoHall(origin, p->yaw, p->w, p->d);
+                break;
+            case MAP_PROP_SEMICIRCULAR_WELL_COURT:
+                VillageKit_DrawSemiCircularWellCourt(origin, p->yaw,
+                    p->w > 4.5f ? p->w : 10.5f,
+                    p->d > 1.3f ? p->d : 2.3f,
+                    (VillagePavingStyle)p->pavingStyle, p->seed);
+                break;
+            case MAP_PROP_BRONZE_FOUNDRY:
+                VillageKit_DrawBronzeFoundry(origin, p->yaw, p->flag, p->seed);
+                break;
+            case MAP_PROP_NOODLE_STALL:
+                VillageKit_DrawNoodleStall(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_MECHANISM_RIG:
+                VillageKit_DrawMechanismRig(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_TIMBER_PALISADE: {
+                const float y2 = (p->grounded && sampleGroundY) ? sampleGroundY(p->x2, p->z2, ctx) : y;
+                VillageKit_DrawTimberPalisade(origin, (Vector3){p->x2, y2, p->z2},
+                    p->h > 0.5f ? p->h : 1.85f, p->seed);
+                break;
+            }
+            case MAP_PROP_BRONZE_ARTIFACT_TABLE:
+                VillageKit_DrawBronzeArtifactTable(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_WOODEN_BARGE:
+                VillageKit_DrawWoodenBarge(origin, p->yaw,
+                    p->w > 5.0f ? p->w : 8.4f,
+                    p->d > 1.6f ? p->d : 2.6f,
+                    p->y, p->flag, p->seed);
+                break;
+            case MAP_PROP_BRONZE_BRAZIER:
+                VillageKit_DrawBronzeBrazier(origin, p->yaw,
+                    p->w > 0.4f && p->w < 4.0f ? p->w : 1.0f,
+                    p->flag, p->seed);
+                break;
+            case MAP_PROP_SLAG_MOLD_HEAP:
+                VillageKit_DrawSlagAndMoldHeap(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_ORE_CART:
+                VillageKit_DrawOreCart(origin, p->yaw, p->flag, p->seed);
+                break;
+            case MAP_PROP_HARBOR_HOIST:
+                VillageKit_DrawHarborHoist(origin, p->yaw,
+                    p->h > 3.5f ? p->h : 5.4f, p->seed);
                 break;
         }
     }

@@ -65,6 +65,17 @@ typedef enum {
     MAP_PROP_TRAINING_RACK,   // "training_rack": giá bao cát, phên & bệ tập
     MAP_PROP_WARD_ARCHWAY,    // "ward_archway": cổng phường thợ (w = clear width)
     MAP_PROP_CARGO_HALL,      // "cargo_hall": kho bến hàng (w/d width, depth)
+    MAP_PROP_SEMICIRCULAR_WELL_COURT, // "semicircular_well_court": w=pondR, d=wellR, pavingStyle
+    MAP_PROP_BRONZE_FOUNDRY,  // "bronze_foundry": lò đúc đồng (flag = withRoof)
+    MAP_PROP_NOODLE_STALL,    // "noodle_stall": quán bún truyền thống
+    MAP_PROP_MECHANISM_RIG,   // "mechanism_rig": bệ cơ quan chốt & bánh xoay (static base)
+    MAP_PROP_TIMBER_PALISADE, // "timber_palisade": (x,z)->(x2,z2), h=height
+    MAP_PROP_BRONZE_ARTIFACT_TABLE, // "bronze_artifact_table": bàn khuôn đá & mũi tên đồng
+    MAP_PROP_WOODEN_BARGE,    // "wooden_barge": w=length, d=width, y=waterY, flag=loaded
+    MAP_PROP_BRONZE_BRAZIER,  // "bronze_brazier": w=scale, flag=lit
+    MAP_PROP_SLAG_MOLD_HEAP,  // "slag_mold_heap": đống xỉ đúc, khuôn đá & thỏi đồng
+    MAP_PROP_ORE_CART,        // "ore_cart": xe gỗ chở quặng & thỏi đồng (flag=loaded)
+    MAP_PROP_HARBOR_HOIST,    // "harbor_hoist": cần cẩu trục gỗ-đồng bến hàng (h=height)
 } MapZonePropKind;
 
 typedef struct {

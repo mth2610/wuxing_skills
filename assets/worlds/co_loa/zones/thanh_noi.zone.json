@@ -1,0 +1,39 @@
+{
+  "id": "thanh_noi",
+  "builder": "thanh_noi",
+  "minX": -76.0,
+  "minZ": -70.0,
+  "maxX": 76.0,
+  "maxZ": 58.0,
+  "loadRadius": 450.0,
+  "unloadRadius": 560.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "CO_LOA_INNER_SOUTH_GATE", "x": 0.0, "z": 36.0 },
+    { "id": "CO_LOA_GIENG_NGOC", "x": 0.0, "z": 12.0 },
+    { "id": "CO_LOA_DEN_THUONG", "x": 0.0, "z": -24.0 },
+    { "id": "CO_LOA_DINH_NGU_TRIEU", "x": 30.0, "z": -4.0 },
+    { "id": "CO_LOA_AM_MY_CHAU", "x": 19.0, "z": -20.0 }
+  ],
+  "height_stamps": [
+    { "id": "den_thuong_mound", "kind": "rect", "x0": -14.0, "x1": 14.0, "z0": -33.0, "z1": -16.2, "feather": 1.8, "targetY": 3.60 }
+  ],
+  "props": [
+    { "id": "gieng_ngoc", "kind": "semicircular_well_court", "x": 0.0, "y": 2.40, "z": 13.0, "yaw": 0.0, "w": 10.2, "d": 2.2, "grounded": false, "pavingStyle": 0, "seed": 2101 },
+    { "id": "am_my_chau", "kind": "pavilion", "x": 19.0, "y": 2.40, "z": -20.0, "yaw": 0.0, "w": 3.4, "h": 3.4, "grounded": true, "flag": true, "seed": 2107 },
+    { "id": "dinh_paving", "kind": "paving", "x": 30.0, "y": 2.40, "z": -4.0, "yaw": -90.0, "w": 15.0, "d": 12.0, "grounded": true, "pavingStyle": 1, "seed": 2111 },
+    { "id": "dinh_ngu_trieu", "kind": "house", "x": 32.0, "y": 2.40, "z": -4.0, "yaw": -90.0, "w": 11.4, "d": 6.6, "h": 2.85, "grounded": true, "roofStyle": 3, "wallStyle": 1, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 2113 },
+    { "id": "inner_brazier_w", "kind": "bronze_brazier", "x": -4.8, "z": 31.5, "w": 1.10, "grounded": true, "flag": true, "seed": 2115 },
+    { "id": "inner_brazier_e", "kind": "bronze_brazier", "x": 4.8, "z": 31.5, "w": 1.10, "grounded": true, "flag": true, "seed": 2117 },
+    { "id": "inner_lantern_row_w", "kind": "lantern_row", "x": -3.6, "z": 28.0, "x2": -3.6, "z2": 18.0, "bays": 2, "w": 0.0, "grounded": true, "seed": 2119 },
+    { "id": "inner_lantern_row_e", "kind": "lantern_row", "x": 3.6, "z": 28.0, "x2": 3.6, "z2": 18.0, "bays": 2, "w": 0.0, "grounded": true, "seed": 2123 },
+    { "id": "am_lantern_w", "kind": "stone_lantern", "x": 15.8, "z": -16.8, "grounded": true },
+    { "id": "am_lantern_e", "kind": "stone_lantern", "x": 22.2, "z": -16.8, "grounded": true }
+  ],
+  "colliders": [
+    { "id": "dinh_solid", "x": 32.0, "z": -4.0, "rx": 3.4, "rz": 5.8, "top": 7.6, "round": false },
+    { "id": "am_solid", "x": 19.0, "z": -20.0, "rx": 2.6, "rz": 2.6, "top": 6.8, "round": true },
+    { "id": "gieng_well_solid", "x": 0.0, "z": 8.7, "rx": 2.3, "rz": 2.3, "top": 3.8, "round": true }
+  ],
+  "water": []
+}

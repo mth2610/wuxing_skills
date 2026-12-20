@@ -26,7 +26,8 @@ typedef enum {
 enum {
     UI_HUB_LOCATION_LAM_KINH = 5,
     UI_HUB_LOCATION_LAM_KINH_CITADEL = 6,
-    UI_HUB_LOCATION_NUI_MAT_RONG = 7
+    UI_HUB_LOCATION_NUI_MAT_RONG = 7,
+    UI_HUB_LOCATION_CO_LOA = 8
 };
 
 void UI_Hub_Init(void);

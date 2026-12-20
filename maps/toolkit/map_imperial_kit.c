@@ -15,19 +15,76 @@ static VillageKitContext s_impCtx = {
     .directLight = 1.0f,
 };
 
-// Interpretive timber, lacquer and clay palette
-static const Color kImpBlueStone     = {134, 138, 130, 255};
-static const Color kImpBlueStoneHi   = {164, 166, 156, 255};
-static const Color kImpBlueStoneDark = {98, 104, 96, 255};
-static const Color kImpLimWood       = {82, 54, 38, 255};
-static const Color kImpLimWoodLight  = {122, 86, 58, 255};
-static const Color kImpVermilion     = {152, 44, 34, 255};
-static const Color kImpGold          = {208, 166, 68, 255};
-static const Color kImpBrick         = {148, 86, 62, 255};
-static const Color kImpBrickDark     = {114, 66, 48, 255};
-static const Color kImpTile          = {206, 186, 168, 255};
-static const Color kImpRidge         = {92, 82, 74, 255};
-static const Color kImpTurf          = {96, 120, 74, 255};
+// Active architectural style palette (IMP_STYLE_HAU_LE default; IMP_STYLE_BRONZE_AGE for Metal-era citadels).
+static ImperialStyle s_impStyle = IMP_STYLE_HAU_LE;
+static Color kImpBlueStone     = {134, 138, 130, 255};
+static Color kImpBlueStoneHi   = {164, 166, 156, 255};
+static Color kImpBlueStoneDark = {98, 104, 96, 255};
+static Color kImpLimWood       = {82, 54, 38, 255};
+static Color kImpLimWoodLight  = {122, 86, 58, 255};
+static Color kImpVermilion     = {152, 44, 34, 255};
+static Color kImpGold          = {208, 166, 68, 255};
+static Color kImpBrick         = {148, 86, 62, 255};
+static Color kImpBrickDark     = {114, 66, 48, 255};
+static Color kImpTile          = {206, 186, 168, 255};
+static Color kImpRidge         = {92, 82, 74, 255};
+static Color kImpTurf          = {96, 120, 74, 255};
+static Color kImpShaftWarm     = {171, 59, 42, 255};
+static Color kImpShaftPlain    = {114, 74, 47, 255};
+static Color kImpSlopeHi       = {223, 222, 215, 255};
+static Color kImpSlopeAlt      = {191, 206, 205, 255};
+static Color kImpCorridorSlope = {219, 214, 199, 255};
+static Color kImpPlaque        = {44, 62, 102, 255};
+
+void ImperialKit_SetStyle(ImperialStyle style)
+{
+    s_impStyle = style;
+    if (style == IMP_STYLE_BRONZE_AGE) {
+        // Cool mineral slate-granite, charred weathered ironwood, charcoal-slate tile, aged Đông Sơn bronze.
+        kImpBlueStone     = (Color){118, 124, 128, 255};
+        kImpBlueStoneHi   = (Color){152, 158, 162, 255};
+        kImpBlueStoneDark = (Color){82, 88, 92, 255};
+        kImpLimWood       = (Color){56, 48, 42, 255};
+        kImpLimWoodLight  = (Color){92, 78, 66, 255};
+        kImpVermilion     = (Color){74, 60, 48, 255};    // dark bronze-umber replacing Hậu Lê red lacquer
+        kImpGold          = (Color){174, 146, 86, 255};  // aged cast bronze replacing bright gold leaf
+        kImpBrick         = (Color){126, 114, 100, 255};
+        kImpBrickDark     = (Color){94, 86, 76, 255};
+        kImpTile          = (Color){128, 134, 138, 255};
+        kImpRidge         = (Color){62, 66, 70, 255};
+        kImpTurf          = (Color){126, 120, 86, 255};
+        kImpShaftWarm     = (Color){74, 58, 48, 255};
+        kImpShaftPlain    = (Color){62, 52, 44, 255};
+        kImpSlopeHi       = (Color){142, 148, 152, 255};
+        kImpSlopeAlt      = (Color){126, 134, 138, 255};
+        kImpCorridorSlope = (Color){146, 150, 152, 255};
+        kImpPlaque        = (Color){52, 62, 64, 255};    // oxidized dark bronze-verdigris plaque
+    } else {
+        kImpBlueStone     = (Color){134, 138, 130, 255};
+        kImpBlueStoneHi   = (Color){164, 166, 156, 255};
+        kImpBlueStoneDark = (Color){98, 104, 96, 255};
+        kImpLimWood       = (Color){82, 54, 38, 255};
+        kImpLimWoodLight  = (Color){122, 86, 58, 255};
+        kImpVermilion     = (Color){152, 44, 34, 255};
+        kImpGold          = (Color){208, 166, 68, 255};
+        kImpBrick         = (Color){148, 86, 62, 255};
+        kImpBrickDark     = (Color){114, 66, 48, 255};
+        kImpTile          = (Color){206, 186, 168, 255};
+        kImpRidge         = (Color){92, 82, 74, 255};
+        kImpTurf          = (Color){96, 120, 74, 255};
+        kImpShaftWarm     = (Color){171, 59, 42, 255};
+        kImpShaftPlain    = (Color){114, 74, 47, 255};
+        kImpSlopeHi       = (Color){223, 222, 215, 255};
+        kImpSlopeAlt      = (Color){191, 206, 205, 255};
+        kImpCorridorSlope = (Color){219, 214, 199, 255};
+        kImpPlaque        = (Color){44, 62, 102, 255};
+    }
+}
+
+ImperialStyle ImperialKit_GetStyle(void)
+{
+    return s_impStyle;
+}
 
 void ImperialKit_SetContext(const VillageKitContext *ctx)
 {
@@ -119,7 +176,7 @@ void ImperialKit_DrawLotusColumn(Vector3 basePos, float height, float radius, bo
     VillageBake_EmitCylinder((Vector3){basePos.x, basePos.y + 0.40f, basePos.z},
                              r * 1.04f, r * 1.14f, 0.08f, 12, ImpTint(kImpBlueStoneDark));
     // Tapered ironwood column (cột lim)
-    const Color shaftCol = vermilion ? (Color){171,59,42,255} : (Color){114,74,47,255};
+    const Color shaftCol = vermilion ? kImpShaftWarm : kImpShaftPlain;
     VillageKit_DrawLacquerPost((Vector3){basePos.x,basePos.y+0.46f,basePos.z},
                                height-0.64f,r,shaftCol);
     VillageBake_EmitCylinder((Vector3){basePos.x,basePos.y+0.48f,basePos.z},
@@ -201,8 +258,8 @@ static void ImpRoofTier(Vector3 origin, float cosY, float sinY,
 
         VillageKit_DrawTileSlope(ImpLocalToWorld(origin,cosY,sinY,e0), ImpLocalToWorld(origin,cosY,sinY,e1),
                                  ImpLocalToWorld(origin,cosY,sinY,t0), ImpLocalToWorld(origin,cosY,sinY,t1),
-                                 cornerLift,0.60f,0.17f,goldRidge ? (Color){223,222,215,255} :
-                                 (Color){191,206,205,255},kImpVermilion);
+                                 cornerLift,0.60f,0.17f,goldRidge ? kImpSlopeHi :
+                                 kImpSlopeAlt,kImpVermilion);
 
         // Curved hip ridge (bờ chảy) & upturned dragon-tail corner finial (đầu đao)
         Vector3 prev = e0;
@@ -292,8 +349,8 @@ void ImperialKit_DrawImperialRoof(Vector3 center, float yawDeg, float width, flo
             ImpBox(center,cosY,sinY,i*cw*0.096f,cy+ch*0.17f,side*cd*0.5f,0.14f,ch*0.60f,0.16f,
                    VK_TEX_PLANK,kImpLimWoodLight);
     }
-    // Upper tier (chồng diêm)
-    ImpRoofTier(center, cosY, sinY, cy + ch * 0.85f, width * 0.78f, depth * 0.74f, rise * 0.58f, goldRidge);
+    // Upper tier (chồng diêm) clears the clerestory frieze cleanly with zero overlap.
+    ImpRoofTier(center, cosY, sinY, cy + ch * 0.96f, width * 0.78f, depth * 0.74f, rise * 0.58f, goldRidge);
 }
 
 void ImperialKit_DrawDragonStairs(Vector3 bottomCenter, float yawDeg, float width,
@@ -705,7 +762,7 @@ void ImperialKit_DrawArchedBridge(Vector3 center, float yawDeg, float length, fl
             const Vector3 e1 = ImpLocalToWorld(center,cosY,sinY,(Vector3){side*eaveX,y1+roofClear-0.10f,z1});
             VillageKit_DrawTileSlope(side > 0 ? e1 : e0,side > 0 ? e0 : e1,
                                      side > 0 ? r1 : r0,side > 0 ? r0 : r1,
-                                     0,0.26f,0.18f,(Color){219,214,199,255},kImpLimWoodLight);
+                                     0,0.26f,0.18f,kImpCorridorSlope,kImpLimWoodLight);
             const float rx = side*(halfW-0.18f);
             ImpPost(center,cosY,sinY,(Vector3){rx,y0+roofClear-0.21f,z0},
                     (Vector3){rx,y1+roofClear-0.21f,z1},0.11f,0.11f,kImpLimWood);
@@ -1022,7 +1079,7 @@ void ImperialKit_DrawWardArchway(Vector3 origin, float yawDeg, float clearWidth)
     // Timber crossbeams & carved lacquer ward plaque
     ImpBox(origin, cosY, sinY, 0.0f, 3.68f, 0.0f, span + 1.25f, 0.28f, 0.36f, VK_TEX_PLANK, kImpLimWood);
     ImpBox(origin, cosY, sinY, 0.0f, 4.44f, 0.0f, span + 1.65f, 0.30f, 0.44f, VK_TEX_PLANK, kImpLimWoodLight);
-    ImpBox(origin, cosY, sinY, 0.0f, 3.92f, 0.22f, 2.35f, 0.56f, 0.10f, VK_TEX_LACQUER, (Color){44, 62, 102, 255});
+    ImpBox(origin, cosY, sinY, 0.0f, 3.92f, 0.22f, 2.35f, 0.56f, 0.10f, VK_TEX_LACQUER, kImpPlaque);
     ImpBox(origin, cosY, sinY, 0.0f, 4.21f, 0.27f, 2.48f, 0.06f, 0.04f, VK_TEX_PLANK, kImpGold);
     ImpBox(origin, cosY, sinY, 0.0f, 3.90f, 0.27f, 2.48f, 0.06f, 0.04f, VK_TEX_PLANK, kImpGold);
     // Upturned slate-indigo tiled gate roof
@@ -1052,7 +1109,7 @@ void ImperialKit_DrawCargoHall(Vector3 origin, float yawDeg, float width, float 
     }
     ImpBox(origin, cosY, sinY, 0.0f, 0.48f + h - 0.22f, d * 0.46f, w + 0.2f, 0.26f, 0.28f, VK_TEX_PLANK, kImpLimWood);
     // Indigo-tinted cargo awning signboard
-    ImpBox(origin, cosY, sinY, 0.0f, 0.48f + h - 0.62f, d * 0.46f + 0.16f, 2.2f, 0.48f, 0.08f, VK_TEX_LACQUER, (Color){44, 62, 102, 255});
+    ImpBox(origin, cosY, sinY, 0.0f, 0.48f + h - 0.62f, d * 0.46f + 0.16f, 2.2f, 0.48f, 0.08f, VK_TEX_LACQUER, kImpPlaque);
     // Cargo crates & jars inside open bays
     ImpBox(origin, cosY, sinY, -w * 0.28f, 0.48f, -0.45f, 1.35f, 0.95f, 1.15f, VK_TEX_PLANK, kImpLimWoodLight);
     ImpBox(origin, cosY, sinY, -w * 0.28f, 1.43f, -0.52f, 0.98f, 0.72f, 0.88f, VK_TEX_PLANK, kImpLimWood);

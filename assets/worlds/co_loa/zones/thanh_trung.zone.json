@@ -1,0 +1,57 @@
+{
+  "id": "thanh_trung",
+  "builder": "thanh_trung",
+  "minX": -170.0,
+  "minZ": -146.0,
+  "maxX": 170.0,
+  "maxZ": 140.0,
+  "loadRadius": 500.0,
+  "unloadRadius": 620.0,
+  "hasPatch": false,
+  "anchors": [
+    { "id": "CO_LOA_MIDDLE_SOUTH_GATE", "x": 0.0, "z": 113.0 },
+    { "id": "CO_LOA_MIDDLE_EAST_GATE", "x": 140.5, "z": 3.8 },
+    { "id": "CO_LOA_MIDDLE_NORTH_GATE", "x": -63.0, "z": -113.0 },
+    { "id": "CO_LOA_FOUNDRY", "x": -80.0, "z": 62.0 },
+    { "id": "CO_LOA_MECHANISM_WORKSHOP", "x": -94.0, "z": -22.0 },
+    { "id": "CO_LOA_EAST_GARRISON", "x": 86.0, "z": -48.0 }
+  ],
+  "height_stamps": [
+    { "id": "foundry_yard", "kind": "rect", "x0": -102.0, "x1": -62.0, "z0": 46.0, "z1": 78.0, "feather": 5.0, "targetY": 2.40 },
+    { "id": "mechanism_yard", "kind": "rect", "x0": -112.0, "x1": -78.0, "z0": -38.0, "z1": -6.0, "feather": 5.0, "targetY": 2.40 }
+  ],
+  "props": [
+    { "id": "foundry_paving", "kind": "paving", "x": -82.0, "z": 62.0, "w": 24.0, "d": 16.0, "grounded": true, "pavingStyle": 1, "seed": 3101 },
+    { "id": "foundry_furnace", "kind": "bronze_foundry", "x": -82.0, "z": 60.0, "yaw": 0.0, "grounded": true, "flag": true, "seed": 3103 },
+    { "id": "foundry_house", "kind": "house", "x": -92.0, "z": 66.0, "yaw": 90.0, "w": 8.4, "d": 5.4, "h": 2.45, "grounded": true, "roofStyle": 3, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 3109 },
+    { "id": "foundry_table", "kind": "bronze_artifact_table", "x": -73.0, "z": 65.0, "yaw": -25.0, "grounded": true, "seed": 3113 },
+    { "id": "foundry_slag_a", "kind": "slag_mold_heap", "x": -77.5, "z": 57.5, "yaw": 24.0, "grounded": true, "seed": 3114 },
+    { "id": "foundry_slag_b", "kind": "slag_mold_heap", "x": -87.5, "z": 56.5, "yaw": -42.0, "grounded": true, "seed": 3115 },
+    { "id": "foundry_ore_cart", "kind": "ore_cart", "x": -72.0, "z": 61.5, "yaw": 72.0, "grounded": true, "flag": true, "seed": 3116 },
+    { "id": "foundry_brazier", "kind": "bronze_brazier", "x": -75.0, "z": 68.5, "w": 1.0, "grounded": true, "flag": true, "seed": 3118 },
+    { "id": "foundry_timber", "kind": "timber_stack", "x": -74.0, "z": 54.0, "yaw": 12.0, "bays": 3, "grounded": true, "seed": 3117 },
+    { "id": "foundry_palisade_n", "kind": "timber_palisade", "x": -96.0, "z": 50.0, "x2": -68.0, "z2": 50.0, "h": 1.65, "grounded": true, "seed": 3121 },
+    { "id": "foundry_lantern", "kind": "stone_lantern", "x": -78.0, "z": 69.0, "grounded": true },
+
+    { "id": "mech_paving", "kind": "paving", "x": -94.0, "z": -22.0, "w": 20.0, "d": 14.0, "grounded": true, "pavingStyle": 2, "seed": 3201 },
+    { "id": "mech_shed", "kind": "house", "x": -99.0, "z": -29.0, "yaw": 0.0, "w": 9.0, "d": 5.6, "h": 2.65, "grounded": true, "roofStyle": 3, "wallStyle": 1, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 3203 },
+    { "id": "mech_rig_a", "kind": "mechanism_rig", "x": -94.0, "z": -20.0, "yaw": 0.0, "grounded": true, "seed": 3209 },
+    { "id": "mech_table", "kind": "bronze_artifact_table", "x": -87.0, "z": -23.0, "yaw": -90.0, "grounded": true, "seed": 3211 },
+    { "id": "mech_slag", "kind": "slag_mold_heap", "x": -98.5, "z": -16.5, "yaw": 18.0, "grounded": true, "seed": 3213 },
+    { "id": "mech_ore_cart", "kind": "ore_cart", "x": -89.0, "z": -17.0, "yaw": -32.0, "grounded": true, "flag": true, "seed": 3215 },
+    { "id": "mech_brazier", "kind": "bronze_brazier", "x": -85.0, "z": -18.5, "w": 0.95, "grounded": true, "flag": true, "seed": 3217 },
+    { "id": "mech_lantern", "kind": "stone_lantern", "x": -90.0, "z": -16.5, "grounded": true },
+
+    { "id": "east_watch_house", "kind": "house", "x": 86.0, "z": -48.0, "yaw": 180.0, "w": 8.6, "d": 5.2, "h": 2.45, "grounded": true, "roofStyle": 3, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 3301 },
+    { "id": "east_brazier", "kind": "bronze_brazier", "x": 82.0, "z": -39.0, "w": 1.0, "grounded": true, "flag": true, "seed": 3305 },
+    { "id": "east_training_rack", "kind": "training_rack", "x": 86.0, "z": -38.0, "yaw": 0.0, "grounded": true, "seed": 3307 }
+  ],
+  "colliders": [
+    { "id": "foundry_house_solid", "x": -92.0, "z": 66.0, "rx": 2.8, "rz": 4.2, "top": 6.2, "round": false },
+    { "id": "foundry_furnace_solid", "x": -82.0, "z": 60.0, "rx": 2.5, "rz": 1.8, "top": 5.6, "round": false },
+    { "id": "mech_shed_solid", "x": -99.0, "z": -29.0, "rx": 4.5, "rz": 2.9, "top": 6.4, "round": false },
+    { "id": "mech_rig_solid", "x": -94.0, "z": -20.0, "rx": 1.6, "rz": 1.1, "top": 5.2, "round": false },
+    { "id": "east_house_solid", "x": 86.0, "z": -48.0, "rx": 4.4, "rz": 2.7, "top": 6.2, "round": false }
+  ],
+  "water": []
+}
