@@ -117,8 +117,8 @@ int main(void)
         "core/shaders/needle_burst.vs",
         "core/shaders/needle_burst.fs",
         "core/shaders/radiant_starburst.fs",
-        "core/shaders/shockwave_disc.fs",
-        "core/shaders/shockwave_sphere.fs",
+        "core/shaders/shockwave_sheet.vs",
+        "core/shaders/shockwave_sheet.fs",
     };
     char *cmake = read_entire_file("CMakeLists.txt", NULL);
     assert(cmake != NULL);

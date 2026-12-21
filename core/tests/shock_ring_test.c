@@ -150,39 +150,112 @@ static void TestArch(void)
     Check(derivativeMatches, "the normal follows the derivative of the drawn arch");
 }
 
+static void TestUnifiedGeometry(void)
+{
+    bool finiteAll = true;
+    for (int m = 0; m < SW_HTML_MESH_COUNT; ++m) {
+        float w, h;
+        Shockwave_HtmlMeshDefaults(m, &w, &h);
+        float arc = (m == SW_HTML_MESH_CRESCENT) ? PI : TAU;
+        for (int j = 0; j <= 12; ++j) {
+            float v = (float)j / 12.0f;
+            for (int i = 0; i <= 24; ++i) {
+                float u = (float)i / 24.0f;
+                float a = (u - 0.5f) * arc;
+                float x, y, z;
+                Shockwave_PointOn(m, a, v, w, h, 0.75f, 0.12f, arc, PI, &x, &y, &z);
+                finiteAll &= isfinite(x) && isfinite(y) && isfinite(z);
+            }
+        }
+    }
+    Check(finiteAll, "all 6 shockwave mesh geometries produce finite coordinates everywhere");
+
+    // Sphere full vs hemisphere dome poles & equator
+    {
+        float x, y, z;
+        Shockwave_PointOn(SW_HTML_MESH_SPHERE, 0.0f, 1.0f, 0.35f, 1.0f, 0.75f, 0.12f, TAU, PI, &x, &y, &z);
+        Check(fabsf(y - 1.0f) < 1e-5f && fabsf(x) < 1e-5f && fabsf(z) < 1e-5f,
+              "full sphere apex closes at +Y pole");
+        Shockwave_PointOn(SW_HTML_MESH_SPHERE, 0.3f, 0.0f, 0.35f, 1.0f, 0.75f, 0.12f, TAU, PI, &x, &y, &z);
+        Check(fabsf(y + 1.0f) < 1e-5f && fabsf(x) < 1e-5f && fabsf(z) < 1e-5f,
+              "full sphere base closes at -Y pole");
+        Shockwave_PointOn(SW_HTML_MESH_SPHERE, 0.0f, 0.0f, 0.35f, 1.0f, 0.75f, 0.12f, TAU, PI * 0.5f, &x, &y, &z);
+        Check(fabsf(y) < 1e-5f && fabsf(sqrtf(x * x + z * z) - 1.0f) < 1e-5f,
+              "hemisphere dome base lies cleanly on the ground equator");
+    }
+
+    // Crescent dual-arc inner circle & closed tips at 180 degrees
+    {
+        float w = 0.435f, h = 0.082f;
+        float xL, yL, zL, xR, yR, zR, xI, yI, zI, xO, yO, zO;
+        Shockwave_PointOn(SW_HTML_MESH_CRESCENT, -PI * 0.5f, 0.0f, w, h, 0.75f, 0.12f, PI, PI, &xL, &yL, &zL);
+        Shockwave_PointOn(SW_HTML_MESH_CRESCENT,  PI * 0.5f, 0.0f, w, h, 0.75f, 0.12f, PI, PI, &xR, &yR, &zR);
+        Shockwave_PointOn(SW_HTML_MESH_CRESCENT,  0.0f,      0.0f, w, h, 0.75f, 0.12f, PI, PI, &xI, &yI, &zI);
+        Shockwave_PointOn(SW_HTML_MESH_CRESCENT,  0.0f,      1.0f, w, h, 0.75f, 0.12f, PI, PI, &xO, &yO, &zO);
+        Check(fabsf(xL + 1.0f) < 1e-5f && fabsf(zL) < 1e-5f &&
+              fabsf(xR - 1.0f) < 1e-5f && fabsf(zR) < 1e-5f,
+              "180-degree crescent tips meet at (-1,0,0) and (+1,0,0)");
+        Check(fabsf(zI - (1.0f - w)) < 1e-5f && fabsf(zO - 1.0f) < 1e-5f,
+              "180-degree crescent inner sag equals 1-width and outer edge equals 1");
+    }
+
+    // Truncated cone tip and leading shock front radii
+    {
+        float x0, y0, z0, x1, y1, z1;
+        Shockwave_PointOn(SW_HTML_MESH_CONE, 0.0f, 0.0f, 0.38f, 1.97f, 0.75f, 0.12f, TAU, PI, &x0, &y0, &z0);
+        Shockwave_PointOn(SW_HTML_MESH_CONE, 0.0f, 1.0f, 0.38f, 1.97f, 0.75f, 0.12f, TAU, PI, &x1, &y1, &z1);
+        Check(fabsf(x0) < 1e-5f && fabsf(z0 - 0.12f) < 1e-5f &&
+              fabsf(x1 - 1.97f) < 1e-5f && fabsf(z1 - 0.79f) < 1e-5f,
+              "truncated cone travels along +X from tip radius to 0.79 leading lip");
+    }
+
+    // Ease curve & intensity envelope boundaries
+    Check(Shockwave_RadiusEase(0.0f, SW_STYLE_ORIGINAL) == 0.0f &&
+          Shockwave_RadiusEase(1.0f, SW_STYLE_ORIGINAL) == 1.0f &&
+          Shockwave_RadiusEase(0.5f, SW_STYLE_ORIGINAL) > Shockwave_RadiusEase(0.5f, SW_STYLE_WIND),
+          "radius easing starts at 0, reaches 1, and wind eases softer than jade");
+    Check(Shockwave_IntensityEnv(0.0f) == 0.0f && Shockwave_IntensityEnv(1.0f) == 0.0f &&
+          Shockwave_IntensityEnv(0.40f) > 0.99f,
+          "intensity envelope fades at both ends and peaks cleanly mid-life");
+}
+
 static void TestRenderContract(void)
 {
     const char *wave = "core/composition/common/vc_shockwave.inl";
-    const char *polar = "core/shaders/shockwave_disc.fs";
-    const char *sphere = "core/shaders/shockwave_sphere.fs";
+    const char *cone = "core/composition/common/vc_martial_shockcone.inl";
+    const char *sheetFs = "core/shaders/shockwave_sheet.fs";
+    const char *sheetVs = "core/shaders/shockwave_sheet.vs";
 
-    Check(Has(wave, "Shockwave_Arch(d, archWidth, &archSlope)") &&
-          Has(wave, "rlTexCoord2f(u, v->distance)") && Has(polar, "float d = fragTexCoord.y"),
-          "mesh and shader share signed distance through the crest");
-    Check(Has("core/shaders/common/shockwave_disc.glsl", "mod(i.x + 1.0, cells)") &&
-          Has(polar, "fwidth(d)"), "polar fields wrap and subpixel crests are filtered");
+    Check(Has(wave, "Shockwave_PointOn(") &&
+          Has(wave, "Shockwave_InitNoiseTex") && Has(sheetFs, "uniform sampler2D texture0;"),
+          "unified single-pass sheet uses Shockwave_PointOn and periodic noise texture0");
+    Check(!Has(wave, "shockwave_ribbon") && !Has(wave, "Shockwave_DrawRibbonPass"),
+          "ribbon pass is completely removed from shockwave renderer");
     Check(Has(wave, "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false") &&
-          Has(polar, "VFX_ResolvePremultiplied(body") && Has(sphere, "VFX_ResolvePremultiplied(body"),
-          "both geometry paths carry coverage and emission together with depth writes off");
-    Check(Has(sphere, "smoothstep(u_arcCos.x, u_arcCos.y, side)") &&
-          Has(wave, "Shockwave_EchoDistance(t01, d.inward)"),
-          "the sphere honors partial casts and the polar wake honors direction");
-    Check(Has(wave, "case VFX_SHOCKWAVE_SOLAR_INFERNO:") &&
-          Has(polar, "else if (u_variant == 5)") && Has(sphere, "else if (u_variant == 5)"),
-          "Eight Winds is a separate branch so Solar Inferno cannot inherit its eight lobes");
-    Check(Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal") &&
-          Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\""),
-          "legacy casts and the unified fixture still reach the renderer");
-    Check(Has(wave, "Shockwave_FrontShapeMul") && Has(wave, "\"u_echo\"") &&
-          Has(polar, "echo2") && Has(polar, "echo3"),
-          "front shapes and the two extra echo bands are wired C->shader");
-    Check(Has(wave, "Shockwave_SpawnCrackReveal") &&
+          Has(sheetFs, "VFX_ResolvePremultiplied(bodyCol"),
+          "sheet resolves premultiplied coverage + HDR emission with depth writes off");
+    Check(Has(sheetVs, "v_unitDir = vertexNormal;") &&
+          Has(sheetFs, "sw_triplanar("),
+          "local triplanar dir is wired to the sheet shader");
+    Check(Has(wave, "u_echo") && Has(sheetFs, "echo1") && Has(sheetFs, "echo2") &&
+          Has(wave, "Shockwave_FrontShapeMul") && Has(wave, "Shockwave_SpawnCrackReveal") &&
           Has(wave, "VFX_ComposeEarthCrackRadial(wave->center"),
-          "crack reveal spawns a synced radial crack at outward launch");
-    Check(Has("core/composition/common/vc_martial_shockcone.inl", "VFX_MartialShockCone_SpawnCruise") &&
-          Has("core/composition/common/vc_martial_shockcone.inl", "VFX_SHOCKCONE_GLIDING") &&
-          Has("core/shaders/martial_shockcone.fs", "u_cruise"),
-          "shock-cone cruise (GLIDING preset + spawn) is wired C->shader");
+          "extra echoes, front shapes, and crack reveal survive in the unified renderer");
+    Check(Has(wave, "VFX_SHOCKWAVE_SOLAR_INFERNO") &&
+          Has("core/composition/visual_composer.c", "return VFX_SpawnShockwaveEx(center, normal") &&
+          Has("scripts/vfx_test_manifest.json", "\"label\": \"SHOCKWAVE\""),
+          "legacy shockwave casts and the unified fixture reach the renderer");
+    Check(Has(cone, "VFX_MartialShockCone_SpawnCruise") &&
+          Has(cone, "VFX_SHOCKCONE_GLIDING") &&
+          Has(cone, "VFX_ComposeShockwaveEx(") &&
+          Has(cone, "VFX_SpawnShockwaveEx(") &&
+          Has(wave, "wave->desc.cruise") &&
+          Has(wave, "Shockwave_SetPoolTransform") &&
+          Has(wave, "Shockwave_StopPool"),
+          "MartialShockCone routes all presets, handles, and cruise flow through unified VFX_Shockwave");
+    Check(Has("CMakeLists.txt", "shockwave_sheet.fs") &&
+          !Has("CMakeLists.txt", "shockwave_ribbon.fs"),
+          "only shockwave_sheet shaders are packaged by CMake");
 }
 
 int main(void)
@@ -190,6 +263,7 @@ int main(void)
     TestMotion();
     TestEchoDelaysAndFrontShapes();
     TestArch();
+    TestUnifiedGeometry();
     TestRenderContract();
     printf("Shockwave: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

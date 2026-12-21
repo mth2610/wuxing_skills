@@ -164,8 +164,8 @@ int main(void)
         CHECK(Near(0.0f * body * 0.0f + 0.0f, 0.0f));
         CHECK(Near(0.0f * body * 0.0f + emission, emission));
     }
-    CHECK(Has("core/shaders/shockwave_disc.fs",
-              "VFX_ResolvePremultiplied(body"));
+    CHECK(Has("core/shaders/shockwave_sheet.fs",
+              "VFX_ResolvePremultiplied(bodyCol"));
     CHECK(Has("core/composition/common/vc_shockwave.inl",
               "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false"));
     CHECK(Has("core/trails/shaders/trail_deform.fs",

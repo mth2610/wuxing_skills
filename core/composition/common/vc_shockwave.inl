@@ -1,33 +1,71 @@
 #include "shockwave_profile.h"
 
-#define SHOCKWAVE_POLAR_MAX_SLICES 96
-#define SHOCKWAVE_POOL_MAX 16
+#define SHOCKWAVE_POOL_MAX 24
+#define SHOCKWAVE_NOISE_SIZE 512
 
 typedef struct {
-    Vector3 primary, highlight, shadow;
-    float swirl;
+    int htmlStyle;
+    Vector3 primary, highlight, shadow, carrier;
 } ShockwaveStyle;
 
+// Exact WebGL2 ShockwaveFX palettes for the 4 signature styles (Original Jade,
+// Solar Fire/Hỏa hoàn, Thunder/Lôi chấn, Wind/Phong khí), plus tuned element
+// variations for GOLD, BLOOD, and FROST when mat == VC_MAT_COUNT.
 static const ShockwaveStyle k_shockwaveStyles[VFX_SHOCKWAVE_VARIANT_COUNT] = {
-    [VFX_SHOCKWAVE_SWORD_QI]      = {{0.10f, 0.55f, 1.00f}, {0.90f, 0.98f, 1.00f}, {0.02f, 0.16f, 0.52f},  2.8f},
-    [VFX_SHOCKWAVE_GOLD]          = {{1.00f, 0.55f, 0.08f}, {1.00f, 0.94f, 0.66f}, {0.55f, 0.16f, 0.01f},  1.2f},
-    [VFX_SHOCKWAVE_BLOOD]         = {{0.90f, 0.03f, 0.10f}, {1.00f, 0.43f, 0.29f}, {0.36f, 0.00f, 0.03f}, -3.2f},
-    [VFX_SHOCKWAVE_FROST]         = {{0.22f, 0.66f, 1.00f}, {0.91f, 0.99f, 1.00f}, {0.03f, 0.22f, 0.54f},  0.35f},
-    [VFX_SHOCKWAVE_THUNDER]       = {{0.52f, 0.20f, 1.00f}, {0.95f, 0.90f, 1.00f}, {0.18f, 0.03f, 0.52f},  0.8f},
-    [VFX_SHOCKWAVE_EIGHT_WINDS]   = {{0.04f, 0.85f, 0.64f}, {0.86f, 1.00f, 0.96f}, {0.01f, 0.28f, 0.24f},  1.0f},
-    [VFX_SHOCKWAVE_SOLAR_INFERNO] = {{0.96f, 0.28f, 0.06f}, {1.00f, 0.86f, 0.46f}, {0.14f, 0.03f, 0.02f},  1.9f},
+    [VFX_SHOCKWAVE_SWORD_QI] = {
+        SW_STYLE_ORIGINAL,
+        {0.052f, 0.890f, 0.730f}, {1.090f, 1.480f, 1.460f},
+        {0.015f, 0.280f, 0.240f}, {0.040f, 0.360f, 0.320f}
+    },
+    [VFX_SHOCKWAVE_GOLD] = {
+        SW_STYLE_FIRE,
+        {1.950f, 0.860f, 0.100f}, {1.750f, 1.650f, 0.820f},
+        {0.820f, 0.200f, 0.010f}, {0.480f, 0.260f, 0.040f}
+    },
+    [VFX_SHOCKWAVE_BLOOD] = {
+        SW_STYLE_FIRE,
+        {1.780f, 0.080f, 0.100f}, {1.850f, 0.750f, 0.500f},
+        {0.620f, 0.010f, 0.030f}, {0.380f, 0.040f, 0.060f}
+    },
+    [VFX_SHOCKWAVE_FROST] = {
+        SW_STYLE_ORIGINAL,
+        {0.200f, 0.680f, 1.050f}, {1.050f, 1.420f, 1.560f},
+        {0.030f, 0.220f, 0.520f}, {0.080f, 0.280f, 0.460f}
+    },
+    [VFX_SHOCKWAVE_THUNDER] = {
+        SW_STYLE_THUNDER,
+        {0.320f, 0.056f, 1.150f}, {1.260f, 0.810f, 1.720f},
+        {0.140f, 0.020f, 0.480f}, {0.180f, 0.060f, 0.440f}
+    },
+    [VFX_SHOCKWAVE_EIGHT_WINDS] = {
+        SW_STYLE_WIND,
+        {0.380f, 0.620f, 0.880f}, {0.990f, 1.250f, 1.310f},
+        {0.120f, 0.240f, 0.380f}, {0.140f, 0.260f, 0.380f}
+    },
+    [VFX_SHOCKWAVE_SOLAR_INFERNO] = {
+        SW_STYLE_FIRE,
+        {2.160f, 0.435f, 0.010f}, {1.810f, 2.210f, 0.760f},
+        {1.140f, 0.038f, 0.001f}, {0.480f, 0.100f, 0.030f}
+    },
 };
 
 static const char *k_shockwaveNames[VFX_SHOCKWAVE_VARIANT_COUNT] = {
-    "KIEM KHI TRAM", "KIM QUANG CHAN", "HUYET MA SAT",
-    "HAN BANG CHAN", "CUU THIEN LOI KIEP", "BAT PHUONG CHAN",
-    "XICH DUONG LIET CHAN"
+    "NGUYEN BAN (JADE QI)", "KIM QUANG CHAN", "HUYET MA SAT",
+    "HAN BANG CHAN", "LOI CHAN (THUNDER)", "PHONG KHI (WIND)",
+    "HOA HOAN (SOLAR)"
 };
 
 static const char *const k_shockwaveShapeNames[VFX_SHOCKWAVE_SHAPE_COUNT] = {
-    "VOLUMETRIC DOME",
+    "RIDGED RING",
     "SPHERE SHELL",
-    "FLAT DISC"
+    "FLAT RING",
+    "CRESCENT ARC",
+    "CYLINDER WALL",
+    "SHOCK CONE"
+};
+
+static const char *const k_shockFrontShapeNames[VFX_SHOCK_FRONT_COUNT] = {
+    "ROUND", "OCTAGON", "LOTUS8", "JAGGED"
 };
 
 static VFX_ShockwaveVariant Shockwave_ValidateVariant(VFX_ShockwaveVariant variant)
@@ -40,6 +78,11 @@ static VFX_ShockwaveShape Shockwave_ValidateShape(VFX_ShockwaveShape shape)
     return (unsigned int)shape < VFX_SHOCKWAVE_SHAPE_COUNT ? shape : VFX_SHOCKWAVE_SHAPE_VOLUMETRIC;
 }
 
+static VFX_ShockwaveFrontShape Shockwave_ValidateFrontShape(VFX_ShockwaveFrontShape shape)
+{
+    return (unsigned int)shape < VFX_SHOCK_FRONT_COUNT ? shape : VFX_SHOCK_FRONT_ROUND;
+}
+
 static ShockwaveStyle Shockwave_GetStyle(VFX_ShockwaveVariant variant, VC_MaterialId mat)
 {
     ShockwaveStyle style = k_shockwaveStyles[variant];
@@ -47,9 +90,22 @@ static ShockwaveStyle Shockwave_GetStyle(VFX_ShockwaveVariant variant, VC_Materi
         const VFX_ElementMaterial *material = VFX_Material(mat);
         Vector4 body = ColorNormalize(material->body);
         Vector4 glow = ColorNormalize(material->glow);
-        style.primary = (Vector3){glow.x, glow.y, glow.z};
-        style.highlight = Vector3Lerp(style.primary, (Vector3){1.0f, 1.0f, 1.0f}, 0.65f);
-        style.shadow = Vector3Scale((Vector3){body.x, body.y, body.z}, 0.46f);
+        Vector3 g = {glow.x, glow.y, glow.z};
+        Vector3 b = {body.x, body.y, body.z};
+        if (style.htmlStyle == SW_STYLE_FIRE) {
+            style.primary = Vector3Scale(g, 1.45f);
+            style.highlight = Vector3Scale(Vector3Lerp(g, (Vector3){1.0f, 0.98f, 0.85f}, 0.65f), 1.65f);
+            style.shadow = Vector3Lerp(Vector3Scale(b, 0.72f), Vector3Scale(g, 0.95f), 0.35f);
+        } else {
+            style.primary = Vector3Scale(g, 1.15f);
+            style.highlight = Vector3Scale(Vector3Lerp(g, (Vector3){1.0f, 1.0f, 1.0f}, 0.58f), 1.38f);
+            style.shadow = Vector3Scale(b, 0.56f);
+        }
+        style.carrier = (Vector3){
+            Clamp(b.x * 0.58f, 0.0f, 1.0f),
+            Clamp(b.y * 0.58f, 0.0f, 1.0f),
+            Clamp(b.z * 0.58f, 0.0f, 1.0f)
+        };
     }
     return style;
 }
@@ -64,53 +120,125 @@ static float Shockwave_Seed(Vector3 center, unsigned int seed)
 
 typedef struct {
     Shader shader;
-    int wave, profile, optics, variant;
-    int primary, highlight, shadow;
-    int arcAxis, arcNormal, arcCos;
-    int echo; // u_echo (disc shader only; -1 on the sphere program)
-} ShockwaveShader;
+    int mesh, style, grid;
+    int clock, shape, rangeV, optics, echo;
+    int primary, highlight, shadow, carrier;
+    int axisX, axisY, axisZ;
+} ShockwavePassShader;
 
-static ShockwaveShader s_shockwaveDisc;
-static ShockwaveShader s_shockwaveSphere;
+static ShockwavePassShader s_shockwaveDisc;   // Single-pass sheet shader (name kept for VFX_Compose_GetShockwaveShader)
+static Texture2D s_shockwaveNoiseTex;
+static bool s_shockwaveNoiseTried;
 static bool s_shockwaveTuningInit;
 static float s_shockwaveBand = 1.0f;
 static float s_shockwaveThickness = 1.0f;
 static float s_shockwaveAlpha = 1.0f;
+static float s_shockwaveAnimTime = 0.0f;
 
-static void Shockwave_LoadShader(ShockwaveShader *s, const char *vs, const char *fs)
+static void Shockwave_LoadPassShader(ShockwavePassShader *s, const char *vs, const char *fs)
 {
     if (s->shader.id != 0) return;
     s->shader = ResourceManager_LoadShader(vs, fs);
     if (s->shader.id == 0 || s->shader.id == rlGetShaderIdDefault()) return;
 
-    s->wave      = GetShaderLocation(s->shader, "u_wave");
-    s->profile   = GetShaderLocation(s->shader, "u_profile");
+    s->mesh      = GetShaderLocation(s->shader, "u_mesh");
+    s->style     = GetShaderLocation(s->shader, "u_style");
+    s->grid      = GetShaderLocation(s->shader, "u_grid");
+    s->clock     = GetShaderLocation(s->shader, "u_clock");
+    s->shape     = GetShaderLocation(s->shader, "u_shape");
+    s->rangeV    = GetShaderLocation(s->shader, "u_rangeV");
     s->optics    = GetShaderLocation(s->shader, "u_optics");
-    s->variant   = GetShaderLocation(s->shader, "u_variant");
+    s->echo      = GetShaderLocation(s->shader, "u_echo");
     s->primary   = GetShaderLocation(s->shader, "u_primary");
     s->highlight = GetShaderLocation(s->shader, "u_highlight");
     s->shadow    = GetShaderLocation(s->shader, "u_shadow");
-    s->arcAxis   = GetShaderLocation(s->shader, "u_arcAxis");
-    s->arcNormal = GetShaderLocation(s->shader, "u_arcNormal");
-    s->arcCos    = GetShaderLocation(s->shader, "u_arcCos");
-    s->echo      = GetShaderLocation(s->shader, "u_echo");
+    s->carrier   = GetShaderLocation(s->shader, "u_carrier");
+    s->axisX     = GetShaderLocation(s->shader, "u_axisX");
+    s->axisY     = GetShaderLocation(s->shader, "u_axisY");
+    s->axisZ     = GetShaderLocation(s->shader, "u_axisZ");
 }
 
-static const char *const k_shockFrontShapeNames[VFX_SHOCK_FRONT_COUNT] = {
-    "ROUND", "OCTAGON", "LOTUS8", "JAGGED"
-};
+// Static scratch buffers keep core free of malloc/free.
+static float s_swNoiseTile[SHOCKWAVE_NOISE_SIZE * SHOCKWAVE_NOISE_SIZE];
+static float s_swNoiseAcc[SHOCKWAVE_NOISE_SIZE * SHOCKWAVE_NOISE_SIZE];
+static unsigned char s_swNoiseBytes[SHOCKWAVE_NOISE_SIZE * SHOCKWAVE_NOISE_SIZE * 4];
 
-static VFX_ShockwaveFrontShape Shockwave_ValidateFrontShape(VFX_ShockwaveFrontShape shape)
+static float Shockwave_NoiseRand(unsigned int *state)
 {
-    return (unsigned int)shape < VFX_SHOCK_FRONT_COUNT ? shape : VFX_SHOCK_FRONT_ROUND;
+    *state = (*state) * 1664525u + 1013904223u;
+    return (float)(*state) * (1.0f / 4294967296.0f);
+}
+
+static void Shockwave_InitNoiseTex(void)
+{
+    if (s_shockwaveNoiseTried) return;
+    s_shockwaveNoiseTried = true;
+
+    const int N = SHOCKWAVE_NOISE_SIZE;
+    unsigned int rng = 782631u;
+    for (int c = 0; c < 4; ++c) {
+        for (int i = 0; i < N * N; ++i) s_swNoiseAcc[i] = 0.0f;
+        int baseSize = 8 << c;
+        for (int size = baseSize, oct = 0; size <= N; size *= 2, ++oct) {
+            float gain = 0.49f * powf(0.68f, (float)oct);
+            int count = size * size;
+            for (int j = 0; j < count; ++j)
+                s_swNoiseTile[j] = gain * (Shockwave_NoiseRand(&rng) - 0.5f);
+
+            if (size == N) {
+                for (int j = 0; j < count; ++j) s_swNoiseAcc[j] += s_swNoiseTile[j];
+                continue;
+            }
+            float scale = (float)size / (float)N;
+            int mask = size - 1;
+            for (int y = 0; y < N; ++y) {
+                float fy = (float)y * scale;
+                int yi = (int)fy;
+                fy -= (float)yi;
+                fy *= fy * (3.0f - 2.0f * fy);
+                int r = (yi & mask) * size;
+                int s = ((yi + 1) & mask) * size;
+                int rowOut = y * N;
+                for (int x = 0; x < N; ++x) {
+                    float fx = (float)x * scale;
+                    int xi = (int)fx;
+                    int xj = (xi + 1) & mask;
+                    fx -= (float)xi;
+                    fx *= fx * (3.0f - 2.0f * fx);
+                    float a = s_swNoiseTile[r + xi] + (s_swNoiseTile[r + xj] - s_swNoiseTile[r + xi]) * fx;
+                    float b = s_swNoiseTile[s + xi] + (s_swNoiseTile[s + xj] - s_swNoiseTile[s + xi]) * fx;
+                    s_swNoiseAcc[rowOut + x] += a + (b - a) * fy;
+                }
+            }
+        }
+        for (int i = 0; i < N * N; ++i) {
+            int val = (int)(127.0f + s_swNoiseAcc[i] * 287.0f);
+            if (val < 0) val = 0;
+            if (val > 255) val = 255;
+            s_swNoiseBytes[i * 4 + c] = (unsigned char)val;
+        }
+    }
+
+    Image img = {
+        .data = s_swNoiseBytes,
+        .width = N,
+        .height = N,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    };
+    s_shockwaveNoiseTex = LoadTextureFromImage(img);
+    if (s_shockwaveNoiseTex.id != 0) {
+        GenTextureMipmaps(&s_shockwaveNoiseTex);
+        SetTextureWrap(s_shockwaveNoiseTex, TEXTURE_WRAP_REPEAT);
+        SetTextureFilter(s_shockwaveNoiseTex, TEXTURE_FILTER_TRILINEAR);
+    }
 }
 
 static void Shockwave_InitShader(void)
 {
-    Shockwave_LoadShader(&s_shockwaveDisc, "core/shaders/shockwave_disc.vs",
-                         "core/shaders/shockwave_disc.fs");
-    Shockwave_LoadShader(&s_shockwaveSphere, "core/shaders/shockwave_sphere.vs",
-                         "core/shaders/shockwave_sphere.fs");
+    Shockwave_InitNoiseTex();
+    Shockwave_LoadPassShader(&s_shockwaveDisc, "core/shaders/shockwave_sheet.vs",
+                             "core/shaders/shockwave_sheet.fs");
 }
 
 VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant)
@@ -127,6 +255,19 @@ VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant)
         .echoExtra = 0,
         .anticipationSec = 0.0f,
         .crackReveal = false,
+        .width = 0.0f,
+        .height = 0.0f,
+        .crest = 0.75f,
+        .tip = 0.12f,
+        .polarDeg = 180.0f,
+        .noDistortion = false,
+        .showCollar = false,
+        .twinPulse = false,
+        .cruise = false,
+        .flowTime = 0.0f,
+        .swirl = 1.0f,
+        .lod = 0,
+        .wireframe = false,
     };
 }
 
@@ -169,48 +310,71 @@ int VFX_Shockwave_GetParams(VFX_ShockwaveDesc *cfg, VFX_ParamDef *out, int max)
         .valPtr = &cfg->bloomBoost, .minFloat = 0.0f, .maxFloat = 3.0f, .stepFloat = 0.15f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Arc Span", .group = "Shockwave", .type = VFX_PARAM_FLOAT,
+        .name = "Arc Span", .group = "Shape", .type = VFX_PARAM_FLOAT,
         .valPtr = &cfg->arcSpan, .minFloat = 0.5f, .maxFloat = 2.0f * PI, .stepFloat = 0.25f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Inward", .group = "Shockwave", .type = VFX_PARAM_BOOL, .valPtr = &cfg->inward
+        .name = "Polar Deg", .group = "Shape", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->polarDeg, .minFloat = 30.0f, .maxFloat = 180.0f, .stepFloat = 10.0f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Front Shape", .group = "Shockwave", .type = VFX_PARAM_ENUM,
+        .name = "Width (0=def)", .group = "Shape", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->width, .minFloat = 0.0f, .maxFloat = 0.95f, .stepFloat = 0.05f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Height (0=def)", .group = "Shape", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->height, .minFloat = 0.0f, .maxFloat = 3.5f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Crest", .group = "Shape", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->crest, .minFloat = 0.1f, .maxFloat = 0.95f, .stepFloat = 0.05f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Cone Tip", .group = "Shape", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->tip, .minFloat = 0.02f, .maxFloat = 0.70f, .stepFloat = 0.02f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Front Shape", .group = "Shape", .type = VFX_PARAM_ENUM,
         .valPtr = &cfg->frontShape, .enumNames = k_shockFrontShapeNames,
         .enumCount = VFX_SHOCK_FRONT_COUNT,
         .minInt = 0, .maxInt = VFX_SHOCK_FRONT_COUNT - 1, .stepFloat = 1.0f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Extra Echoes", .group = "Shockwave", .type = VFX_PARAM_INT,
+        .name = "Inward", .group = "Motion", .type = VFX_PARAM_BOOL, .valPtr = &cfg->inward
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Cruise", .group = "Motion", .type = VFX_PARAM_BOOL, .valPtr = &cfg->cruise
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Swirl", .group = "Motion", .type = VFX_PARAM_FLOAT,
+        .valPtr = &cfg->swirl, .minFloat = 0.25f, .maxFloat = 2.5f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Extra Echoes", .group = "Layers", .type = VFX_PARAM_INT,
         .valPtr = &cfg->echoExtra, .minInt = 0, .maxInt = 2, .stepFloat = 1.0f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Anticipation s (spawn)", .group = "Shockwave", .type = VFX_PARAM_FLOAT,
+        .name = "Cone Collar", .group = "Layers", .type = VFX_PARAM_BOOL, .valPtr = &cfg->showCollar
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Twin Pulse", .group = "Layers", .type = VFX_PARAM_BOOL, .valPtr = &cfg->twinPulse
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Wireframe", .group = "Debug", .type = VFX_PARAM_BOOL, .valPtr = &cfg->wireframe
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Anticipation s (spawn)", .group = "Spawn", .type = VFX_PARAM_FLOAT,
         .valPtr = &cfg->anticipationSec, .minFloat = 0.0f, .maxFloat = 2.0f, .stepFloat = 0.05f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
-        .name = "Crack Reveal (spawn)", .group = "Shockwave", .type = VFX_PARAM_BOOL, .valPtr = &cfg->crackReveal
+        .name = "Crack Reveal (spawn)", .group = "Spawn", .type = VFX_PARAM_BOOL, .valPtr = &cfg->crackReveal
     };
     return n;
 }
 
 typedef struct {
-    Vector3 n, a, b, forward;
-    float halfArc;
+    Vector3 axisX, axisY, axisZ;
 } ShockwaveFrame;
-
-typedef struct {
-    Vector3 ray;
-    float front, back, ahead;
-    float height;
-    float groundBack, groundFront, groundAhead;
-} ShockwaveRay;
-
-typedef struct {
-    Vector3 position, normal;
-    float distance;
-} ShockwaveVertex;
 
 static bool Shockwave_FinitePosition(Vector3 v)
 {
@@ -224,41 +388,38 @@ static Vector3 Shockwave_Unit(Vector3 v, Vector3 fallback)
     return Vector3Normalize(Vector3Scale(v, 1.0f / scale));
 }
 
-static ShockwaveFrame Shockwave_MakeFrame(Vector3 normal, const VFX_ShockwaveDesc *d, bool sphere)
+static ShockwaveFrame Shockwave_MakeFrame(Vector3 normal, Vector3 forward, int htmlMesh)
 {
     ShockwaveFrame f;
-    f.n = Shockwave_Unit(normal, (Vector3){0.0f, 1.0f, 0.0f});
-    if (!sphere && f.n.y < -0.7f) f.n = Vector3Negate(f.n);
-    VC_PlaneFrame(f.n, &f.a, &f.b);
-    f.halfArc = isfinite(d->arcSpan) && d->arcSpan > 0.0f
-        ? Clamp(d->arcSpan * 0.5f, 0.0063f, PI) : PI;
-    Vector3 forward = Shockwave_Unit(d->arcForward, f.a);
-    forward = Vector3Subtract(forward, Vector3Scale(f.n, Vector3DotProduct(forward, f.n)));
-    f.forward = Shockwave_Unit(forward, f.a);
-    f.a = f.forward;
-    f.b = Vector3CrossProduct(f.n, f.a);
+    if (htmlMesh == SW_HTML_MESH_CONE) {
+        // Local +X is the cone's travel direction (matches ShockwaveFX WebGL2).
+        f.axisX = Shockwave_Unit(forward, (Vector3){0.0f, 0.0f, 1.0f});
+        Vector3 refUp = Shockwave_Unit(normal, (Vector3){0.0f, 1.0f, 0.0f});
+        if (fabsf(Vector3DotProduct(f.axisX, refUp)) > 0.94f)
+            refUp = fabsf(f.axisX.y) < 0.90f ? (Vector3){0.0f, 1.0f, 0.0f} : (Vector3){1.0f, 0.0f, 0.0f};
+        f.axisZ = Shockwave_Unit(Vector3CrossProduct(f.axisX, refUp), (Vector3){1.0f, 0.0f, 0.0f});
+        f.axisY = Vector3CrossProduct(f.axisZ, f.axisX);
+        return f;
+    }
+    // Local +Y is up/normal; local +Z is forward (Crescent arcs face +Z).
+    f.axisY = Shockwave_Unit(normal, (Vector3){0.0f, 1.0f, 0.0f});
+    if (htmlMesh != SW_HTML_MESH_SPHERE && f.axisY.y < -0.7f) f.axisY = Vector3Negate(f.axisY);
+    Vector3 a, b;
+    VC_PlaneFrame(f.axisY, &a, &b);
+    Vector3 fwd = Shockwave_Unit(forward, a);
+    fwd = Vector3Subtract(fwd, Vector3Scale(f.axisY, Vector3DotProduct(fwd, f.axisY)));
+    f.axisZ = Shockwave_Unit(fwd, a);
+    f.axisX = Vector3CrossProduct(f.axisY, f.axisZ);
     return f;
 }
 
-static float Shockwave_Lobe(float angle, float seed, VFX_ShockwaveVariant variant)
+static Vector3 Shockwave_LocalToWorld(const ShockwaveFrame *f, float px, float py, float pz)
 {
-    float a = angle + seed;
-    switch (variant) {
-        case VFX_SHOCKWAVE_SWORD_QI:
-            return 0.80f * cosf(2.0f * a) - 0.20f * sinf(4.0f * a);
-        case VFX_SHOCKWAVE_BLOOD:
-            return 0.64f * cosf(3.0f * a) + 0.36f * sinf(7.0f * a);
-        case VFX_SHOCKWAVE_FROST:
-            return 0.45f * cosf(12.0f * a) + 0.25f * cosf(24.0f * a) + 0.30f * sinf(5.0f * a);
-        case VFX_SHOCKWAVE_THUNDER:
-            return 0.58f * sinf(7.0f * a) + 0.27f * cosf(13.0f * a) + 0.15f * sinf(19.0f * a);
-        case VFX_SHOCKWAVE_EIGHT_WINDS:
-            return 0.78f * cosf(8.0f * a) - 0.22f * cosf(16.0f * a);
-        case VFX_SHOCKWAVE_SOLAR_INFERNO:
-            return 0.55f * sinf(5.0f * a) + 0.30f * cosf(11.0f * a) + 0.15f * sinf(17.0f * a);
-        default:
-            return 0.46f * sinf(5.0f * a) + 0.32f * cosf(9.0f * a) + 0.22f * cosf(2.0f * a);
-    }
+    return (Vector3){
+        f->axisX.x * px + f->axisY.x * py + f->axisZ.x * pz,
+        f->axisX.y * px + f->axisY.y * py + f->axisZ.y * pz,
+        f->axisX.z * px + f->axisY.z * py + f->axisZ.z * pz
+    };
 }
 
 static float Shockwave_TerrainWeight(Vector3 center, Vector3 normal, float radius)
@@ -271,212 +432,327 @@ static float Shockwave_TerrainWeight(Vector3 center, Vector3 normal, float radiu
            (1.0f - SmoothStep01(clearance / Clamp(radius * 0.24f, 0.25f, 0.65f)));
 }
 
-static float Shockwave_TerrainDelta(Vector3 center, Vector3 ray, float radius, float weight)
-{
-    Vector3 p = Vector3Add(center, Vector3Scale(ray, radius));
-    float ground = VFX_GroundHeightFromMap(p.x, p.z, NULL);
-    return isfinite(ground) && ground >= -1000.0f ? weight * (ground + 0.032f - p.y) : 0.0f;
-}
-
-static ShockwaveVertex Shockwave_PolarVertex(Vector3 center, Vector3 normal, const ShockwaveRay *ray,
-                                            float radius, float direction, float archWidth, float d)
-{
-    float radial = fmaxf(0.0f, ray->front + d * direction);
-    float end = d < 0.0f ? ray->back : ray->ahead;
-    float groundEnd = d < 0.0f ? ray->groundBack : ray->groundAhead;
-    float groundSlope = fabsf(end) > 1e-6f ? (groundEnd - ray->groundFront) / end : 0.0f;
-    float archSlope;
-    float arch = Shockwave_Arch(d, archWidth, &archSlope);
-    Vector3 p = Vector3Add(center, Vector3Scale(ray->ray, radial * radius));
-    p = Vector3Add(p, Vector3Scale(normal, ray->height * arch));
-    p.y += ray->groundFront + d * groundSlope;
-    Vector3 tangent = Vector3Add(ray->ray, Vector3Scale(normal, direction * ray->height * archSlope / radius));
-    tangent.y += direction * groundSlope / radius;
-    Vector3 across = Vector3CrossProduct(normal, ray->ray);
-    return (ShockwaveVertex){p, Vector3Normalize(Vector3CrossProduct(tangent, across)), d};
-}
-
-static void Shockwave_EmitVertex(const ShockwaveVertex *v, float u)
-{
-    rlNormal3f(v->normal.x, v->normal.y, v->normal.z);
-    rlTexCoord2f(u, v->distance);
-    rlVertex3f(v->position.x, v->position.y, v->position.z);
-}
-
-static void Shockwave_DrawPolar(Vector3 center, const ShockwaveFrame *f, float radius, float front,
-                               float direction, float wake, float lead, float height, float archWidth,
-                               float phase, VFX_ShockwaveVariant variant, VFX_ShockwaveFrontShape frontShape,
-                               int slices, int wakeRows)
-{
-    ShockwaveRay rays[SHOCKWAVE_POLAR_MAX_SLICES + 1];
-    float weight = Shockwave_TerrainWeight(center, f->n, radius);
-    for (int i = 0; i <= slices; ++i) {
-        if (i == slices && f->halfArc == PI) {
-            rays[i] = rays[0];
-            break;
-        }
-        float u = (float)i / (float)slices;
-        float angle = (2.0f * u - 1.0f) * f->halfArc;
-        ShockwaveRay *r = &rays[i];
-        *r = (ShockwaveRay){0};
-        r->ray = Vector3Add(Vector3Scale(f->a, cosf(angle)), Vector3Scale(f->b, sinf(angle)));
-        float lobe = Shockwave_Lobe(angle, phase, variant);
-        if (frontShape == VFX_SHOCK_FRONT_ROUND) {
-            r->front = Shockwave_LobedFront(front, lobe);
-        } else {
-            float mul = Shockwave_FrontShapeMul((int)frontShape, angle, phase, front);
-            r->front = fminf(front * mul, 1.25f);
-        }
-        // Let the ends of a cut skim the floor. Lift the centre of each
-        // stroke above the next one while keeping collision radius unchanged.
-        float relief = variant == VFX_SHOCKWAVE_SWORD_QI ? 0.43f : 0.29f;
-        r->height = height * (0.73f + relief * lobe + 0.10f * sinf(angle * 5.0f - phase));
-        Shockwave_StripBounds(r->front, direction, wake, lead, &r->back, &r->ahead);
-        if (weight > 0.0f) {
-            r->groundBack = Shockwave_TerrainDelta(center, r->ray,
-                radius * fmaxf(0.0f, r->front + direction * r->back), weight);
-            r->groundFront = Shockwave_TerrainDelta(center, r->ray, radius * r->front, weight);
-            r->groundAhead = Shockwave_TerrainDelta(center, r->ray,
-                radius * fmaxf(0.0f, r->front + direction * r->ahead), weight);
-        }
-    }
-
-    const int leadRows = 3;
-    ShockwaveVertex rows[2][SHOCKWAVE_POLAR_MAX_SLICES + 1];
-    ShockwaveVertex *prev = rows[0], *next = rows[1];
-    for (int i = 0; i <= slices; ++i) {
-        prev[i] = Shockwave_PolarVertex(center, f->n, &rays[i], radius, direction, archWidth, rays[i].back);
-    }
-    rlCheckRenderBatchLimit(slices * (wakeRows + leadRows) * 4);
-    rlBegin(RL_QUADS);
-    rlColor4ub(255, 255, 255, 255);
-    for (int row = 1 - wakeRows; row <= leadRows; ++row) {
-        bool trailing = row < 0;
-        float v = fabsf((float)row / (float)(trailing ? wakeRows : leadRows));
-        for (int i = 0; i <= slices; ++i) {
-            const ShockwaveRay *r = &rays[i];
-            float d = (trailing ? r->back : r->ahead) * v;
-            next[i] = Shockwave_PolarVertex(center, f->n, r, radius, direction, archWidth, d);
-        }
-        for (int i = 0; i < slices; ++i) {
-            float u0 = (float)i / (float)slices, u1 = (float)(i + 1) / (float)slices;
-            Shockwave_EmitVertex(&prev[i], u0);
-            Shockwave_EmitVertex(&prev[i + 1], u1);
-            Shockwave_EmitVertex(&next[i + 1], u1);
-            Shockwave_EmitVertex(&next[i], u0);
-        }
-        ShockwaveVertex *swap = prev;
-        prev = next;
-        next = swap;
-    }
-    rlEnd();
-}
-
 static float Shockwave_PositiveControl(float value, float fallback, float low, float high)
 {
     return isfinite(value) && value > 0.0f ? Clamp(value, low, high) : fallback;
 }
 
+static void Shockwave_SetCommonUniforms(const ShockwavePassShader *s, int htmlMesh, int style,
+                                        float flowSec, float q, float curR, float power,
+                                        float width, float height, float crest, float tip,
+                                        float arcRad, float polarRad, float distort,
+                                        float wireframe, float bloom, float swirlMul,
+                                        const Vector4 *echoVec, const ShockwaveStyle *st,
+                                        const ShockwaveFrame *f, float gridX, float gridY)
+{
+    float clockV[4]  = {flowSec, q, curR, power};
+    float shapeV[4]  = {width, height, crest, tip};
+    float rangeV[4]  = {arcRad, polarRad, distort, wireframe};
+    float opticsV[4] = {bloom, 1.0f, swirlMul, 0.0f};
+    float gridV[2]   = {gridX, gridY};
+    if (s->mesh >= 0)      SetShaderValue(s->shader, s->mesh, &htmlMesh, SHADER_UNIFORM_INT);
+    if (s->style >= 0)     SetShaderValue(s->shader, s->style, &style, SHADER_UNIFORM_INT);
+    if (s->grid >= 0)      SetShaderValue(s->shader, s->grid, gridV, SHADER_UNIFORM_VEC2);
+    if (s->clock >= 0)     SetShaderValue(s->shader, s->clock, clockV, SHADER_UNIFORM_VEC4);
+    if (s->shape >= 0)     SetShaderValue(s->shader, s->shape, shapeV, SHADER_UNIFORM_VEC4);
+    if (s->rangeV >= 0)    SetShaderValue(s->shader, s->rangeV, rangeV, SHADER_UNIFORM_VEC4);
+    if (s->optics >= 0)    SetShaderValue(s->shader, s->optics, opticsV, SHADER_UNIFORM_VEC4);
+    if (s->echo >= 0 && echoVec)
+        SetShaderValue(s->shader, s->echo, echoVec, SHADER_UNIFORM_VEC4);
+    if (s->primary >= 0)   SetShaderValue(s->shader, s->primary, &st->primary, SHADER_UNIFORM_VEC3);
+    if (s->highlight >= 0) SetShaderValue(s->shader, s->highlight, &st->highlight, SHADER_UNIFORM_VEC3);
+    if (s->shadow >= 0)    SetShaderValue(s->shader, s->shadow, &st->shadow, SHADER_UNIFORM_VEC3);
+    if (s->carrier >= 0)   SetShaderValue(s->shader, s->carrier, &st->carrier, SHADER_UNIFORM_VEC3);
+    if (s->axisX >= 0)     SetShaderValue(s->shader, s->axisX, &f->axisX, SHADER_UNIFORM_VEC3);
+    if (s->axisY >= 0)     SetShaderValue(s->shader, s->axisY, &f->axisY, SHADER_UNIFORM_VEC3);
+    if (s->axisZ >= 0)     SetShaderValue(s->shader, s->axisZ, &f->axisZ, SHADER_UNIFORM_VEC3);
+}
+
+static void Shockwave_DisplacePoint(int htmlMesh, int style, float a, float v,
+                                    float flowSec, float distort, float arcRad,
+                                    float *px, float *py, float *pz)
+{
+    if (distort <= 0.0f) return;
+    if (htmlMesh == SW_HTML_MESH_SPHERE) {
+        float k = Shockwave_Rumble(*px, *py, *pz, flowSec);
+        float f = Shockwave_Rumble(*px * 2.38f, *py * 2.38f, *pz * 2.38f, flowSec);
+        float h = (style == SW_STYLE_ORIGINAL) ? (0.017f * k)
+                : (style == SW_STYLE_FIRE)     ? (0.046f * k + 0.031f * f)
+                : (style == SW_STYLE_THUNDER)  ? (0.021f * f)
+                                               : (0.007f * k);
+        float mul = 1.0f + h * distort;
+        *px *= mul;
+        *py *= mul;
+        *pz *= mul;
+        return;
+    }
+    float w = Shockwave_Wriggle(a, flowSec, style);
+    float k = Shockwave_Wriggle(a * 2.0f + 0.71f, flowSec, style);
+    float h = (style == SW_STYLE_ORIGINAL) ? (0.026f * w)
+            : (style == SW_STYLE_FIRE)     ? (0.066f * w + 0.036f * k)
+            : (style == SW_STYLE_THUNDER)  ? (0.041f * k + 0.032f * w)
+                                           : (0.012f * w);
+    if (htmlMesh == SW_HTML_MESH_CRESCENT) h *= Shockwave_TipFactor(a, arcRad) * 0.64f;
+    if (htmlMesh == SW_HTML_MESH_CONE) {
+        float mul = 1.0f + h * distort;
+        *py *= mul;
+        *pz *= mul;
+        *px += v * h * distort;
+    } else {
+        float mul = 1.0f + h * distort;
+        *px *= mul;
+        *pz *= mul;
+        if (htmlMesh != SW_HTML_MESH_FLAT)
+            *py += h * distort * (htmlMesh == SW_HTML_MESH_CYLINDER ? 0.84f : 1.2f);
+    }
+}
+
+typedef struct {
+    Vector3 worldPos;
+    Vector3 unitDir;
+    float u, v;
+} ShockwaveSheetVert;
+
+#define SW_MAX_GRID_X 128
+
+static void Shockwave_DrawSheetPass(Vector3 center, const ShockwaveFrame *f,
+                                    int htmlMesh, int style, float flowSec, float q,
+                                    float curR, float power, float width, float height,
+                                    float crest, float tip, float arcRad, float polarRad,
+                                    float distort, float seed, VFX_ShockwaveFrontShape frontShape,
+                                    float bloom, float swirlMul, const Vector4 *echoVec,
+                                    const ShockwaveStyle *st, int gridX, int gridY,
+                                    bool wireframe, float terrainWeight)
+{
+    if (s_shockwaveDisc.shader.id == 0 || s_shockwaveDisc.shader.id == rlGetShaderIdDefault())
+        return;
+    if (gridX > SW_MAX_GRID_X) gridX = SW_MAX_GRID_X;
+    if (gridX < 8) gridX = 8;
+    if (gridY < 1) gridY = 1;
+
+    static ShockwaveSheetVert rows[2][SW_MAX_GRID_X + 1];
+    float shapeMul[SW_MAX_GRID_X + 1];
+    bool useFrontShape = (frontShape != VFX_SHOCK_FRONT_ROUND) &&
+                         (htmlMesh != SW_HTML_MESH_SPHERE && htmlMesh != SW_HTML_MESH_CONE);
+    for (int i = 0; i <= gridX; ++i) {
+        float u = (float)i / (float)gridX;
+        float a = (u - 0.5f) * arcRad;
+        shapeMul[i] = useFrontShape ? Shockwave_FrontShapeMul((int)frontShape, a, seed, q) : 1.0f;
+    }
+
+    SkillManager_BeginShader(s_shockwaveDisc.shader);
+    Shockwave_SetCommonUniforms(&s_shockwaveDisc, htmlMesh, style, flowSec, q, curR, power,
+                                width, height, crest, tip, arcRad, polarRad, distort,
+                                wireframe ? 1.0f : 0.0f, bloom, swirlMul, echoVec, st, f,
+                                (float)gridX, (float)gridY);
+    rlSetTexture(s_shockwaveNoiseTex.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255, 255, 255, 255);
+
+    for (int j = 0; j <= gridY; ++j) {
+        float v = (float)j / (float)gridY;
+        ShockwaveSheetVert *row = rows[j & 1];
+        for (int i = 0; i <= gridX; ++i) {
+            float u = (float)i / (float)gridX;
+            float a = (u - 0.5f) * arcRad;
+            float ux, uy, uz;
+            Shockwave_PointOn(htmlMesh, a, v, width, height, crest, tip,
+                              arcRad, polarRad, &ux, &uy, &uz);
+            float px = ux, py = uy, pz = uz;
+            Shockwave_DisplacePoint(htmlMesh, style, a, v, flowSec, distort, arcRad,
+                                    &px, &py, &pz);
+            if (useFrontShape) {
+                px *= shapeMul[i];
+                pz *= shapeMul[i];
+            }
+            Vector3 world = Vector3Add(center, Shockwave_LocalToWorld(f, px * curR, py * curR, pz * curR));
+            if (terrainWeight > 0.0f &&
+                (htmlMesh == SW_HTML_MESH_FLAT || htmlMesh == SW_HTML_MESH_RIDGED ||
+                 htmlMesh == SW_HTML_MESH_CRESCENT)) {
+                float ground = VFX_GroundHeightFromMap(world.x, world.z, NULL);
+                if (isfinite(ground) && ground >= -1000.0f) {
+                    world.y += terrainWeight * (ground + 0.032f + py * curR - world.y);
+                }
+            }
+            row[i] = (ShockwaveSheetVert){world, {ux, uy, uz}, u, v};
+        }
+        if (j > 0) {
+            const ShockwaveSheetVert *prev = rows[(j - 1) & 1];
+            rlCheckRenderBatchLimit(gridX * 4);
+            for (int i = 0; i < gridX; ++i) {
+                const ShockwaveSheetVert *v0 = &prev[i];
+                const ShockwaveSheetVert *v1 = &prev[i + 1];
+                const ShockwaveSheetVert *v2 = &row[i + 1];
+                const ShockwaveSheetVert *v3 = &row[i];
+                rlNormal3f(v0->unitDir.x, v0->unitDir.y, v0->unitDir.z);
+                rlTexCoord2f(v0->u, v0->v);
+                rlVertex3f(v0->worldPos.x, v0->worldPos.y, v0->worldPos.z);
+
+                rlNormal3f(v1->unitDir.x, v1->unitDir.y, v1->unitDir.z);
+                rlTexCoord2f(v1->u, v1->v);
+                rlVertex3f(v1->worldPos.x, v1->worldPos.y, v1->worldPos.z);
+
+                rlNormal3f(v2->unitDir.x, v2->unitDir.y, v2->unitDir.z);
+                rlTexCoord2f(v2->u, v2->v);
+                rlVertex3f(v2->worldPos.x, v2->worldPos.y, v2->worldPos.z);
+
+                rlNormal3f(v3->unitDir.x, v3->unitDir.y, v3->unitDir.z);
+                rlTexCoord2f(v3->u, v3->v);
+                rlVertex3f(v3->worldPos.x, v3->worldPos.y, v3->worldPos.z);
+            }
+        }
+    }
+    rlEnd();
+    rlDrawRenderBatchActive();
+    rlSetTexture(0);
+    SkillManager_EndShader();
+}
+
+static void Shockwave_RenderOne(Vector3 center, Vector3 normal, VC_MaterialId mat,
+                                float radius, float t01, const VFX_ShockwaveDesc *d)
+{
+    VFX_ShockwaveShape shape = Shockwave_ValidateShape(d->shape);
+    VFX_ShockwaveVariant variant = Shockwave_ValidateVariant(d->variant);
+    VFX_ShockwaveFrontShape frontShape = Shockwave_ValidateFrontShape(d->frontShape);
+    int htmlMesh = Shockwave_ToHtmlMesh((int)shape);
+    ShockwaveStyle st = Shockwave_GetStyle(variant, mat);
+    int style = st.htmlStyle;
+
+    float alpha = isfinite(s_shockwaveAlpha) ? Clamp(s_shockwaveAlpha, 0.0f, 3.0f) : 1.0f;
+    float q = d->cruise ? Shockwave_StylePeak(style) : Clamp(t01, 0.001f, 0.999f);
+    float env = d->cruise ? 1.0f : Shockwave_IntensityEnv(q);
+    float intensity = Shockwave_PositiveControl(d->intensity, 1.0f, 0.01f, 3.0f);
+    float power = env * Shockwave_StylePower(style) * intensity * alpha;
+    if (power < 0.001f) return;
+
+    float easeR = Shockwave_RadiusEase(q, style);
+    float curR = radius * (d->inward ? (1.0f - easeR) : easeR);
+    if (curR < 0.001f) return;
+
+    float defW, defH;
+    Shockwave_HtmlMeshDefaults(htmlMesh, &defW, &defH);
+    float thickness = Shockwave_PositiveControl(d->thickness, 1.0f, 0.15f, 3.0f) *
+                      Shockwave_PositiveControl(s_shockwaveThickness, 1.0f, 0.15f, 2.0f);
+    float band = Shockwave_PositiveControl(s_shockwaveBand, 1.0f, 0.15f, 2.0f);
+    float widthBase = (d->width > 0.0f && isfinite(d->width)) ? d->width : defW;
+    float width = Shockwave_Clamp(widthBase * Clamp(sqrtf(thickness) * band, 0.35f, 2.2f), 0.01f, 1.0f);
+    float height = (d->height > 0.0f && isfinite(d->height)) ? d->height : defH;
+    float crest = (d->crest > 0.0f && isfinite(d->crest)) ? Shockwave_Clamp(d->crest, 0.05f, 0.95f) : 0.75f;
+    float tip = (d->tip > 0.0f && isfinite(d->tip)) ? Shockwave_Clamp(d->tip, 0.01f, 0.78f) : 0.12f;
+    float polarDeg = (d->polarDeg > 0.0f && isfinite(d->polarDeg)) ? Shockwave_Clamp(d->polarDeg, 1.0f, 180.0f) : 180.0f;
+    float polarRad = polarDeg * (PI / 180.0f);
+    float arcRad;
+    if (htmlMesh == SW_HTML_MESH_CRESCENT) {
+        arcRad = (d->arcSpan > 0.01f && isfinite(d->arcSpan) && d->arcSpan < 2.0f * PI - 0.01f)
+               ? Shockwave_Clamp(d->arcSpan, 0.05f, 2.0f * PI) : PI;
+    } else if (htmlMesh == SW_HTML_MESH_SPHERE) {
+        arcRad = (d->arcSpan > 0.01f && isfinite(d->arcSpan))
+               ? Shockwave_Clamp(d->arcSpan, 0.05f, 2.0f * PI) : (2.0f * PI);
+    } else {
+        arcRad = 2.0f * PI;
+    }
+
+    float seed = Shockwave_Seed(center, d->seed);
+    float flowSec = d->cruise
+                  ? ((d->flowTime > 0.0f && isfinite(d->flowTime)) ? d->flowTime : s_shockwaveAnimTime)
+                  : (q * Shockwave_StyleDuration(style) + seed * 0.07f);
+    if (d->inward && !d->cruise) flowSec = -flowSec;
+
+    float distort = d->noDistortion ? 0.0f : 1.0f;
+    float bloom = isfinite(d->bloomBoost) && d->bloomBoost >= 0.0f ? fminf(d->bloomBoost, 4.0f) : 1.45f;
+    float swirlMul = (d->swirl > 0.0f && isfinite(d->swirl)) ? Clamp(d->swirl, 0.1f, 4.0f) : 1.0f;
+    int echoExtra = Clamp(d->echoExtra, 0, 2);
+    Vector4 echoVec = {
+        0.16f + 0.18f * q, echoExtra >= 1 ? 0.85f : 0.0f,
+        0.30f + 0.24f * q, echoExtra >= 2 ? 0.60f : 0.0f
+    };
+
+    int lod;
+    if (d->lod >= 1 && d->lod <= 3) {
+        lod = d->lod - 1;
+    } else {
+        int quality = GfxQuality_Get();
+        lod = quality >= GFX_HIGH ? 2 : (quality >= GFX_MED ? 1 : 0);
+    }
+    static const int kGridX[3][SW_HTML_MESH_COUNT] = {
+        { 64,  64, 48,  64, 48, 48 },
+        { 96,  96, 72,  96, 72, 72 },
+        {128, 128, 96, 128, 96, 96 }
+    };
+    static const int kGridY[3][SW_HTML_MESH_COUNT] = {
+        { 1, 4, 4,  6, 20,  6 },
+        { 1, 6, 6, 10, 28, 10 },
+        { 1, 8, 8, 12, 36, 12 }
+    };
+
+    ShockwaveFrame frame = Shockwave_MakeFrame(normal, d->arcForward, htmlMesh);
+    float terrainWeight = Shockwave_TerrainWeight(center, frame.axisY, radius);
+
+    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false);
+    if (!scope.active) return;
+    rlDisableBackfaceCulling();
+
+    Shockwave_DrawSheetPass(center, &frame, htmlMesh, style, flowSec, q, curR, power,
+                            width, height, crest, tip, arcRad, polarRad, distort,
+                            seed, frontShape, bloom, swirlMul, &echoVec, &st,
+                            kGridX[lod][htmlMesh], kGridY[lod][htmlMesh],
+                            d->wireframe, terrainWeight);
+
+    rlEnableBackfaceCulling();
+    VFXRender_EndDraw(&scope);
+}
+
 void VFX_ComposeShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
                             float radius, float t01, const VFX_ShockwaveDesc *desc)
 {
-    if (!(t01 > 0.0f && t01 < 1.0f) || !Shockwave_FinitePosition(center)) return;
+    if (!Shockwave_FinitePosition(center)) return;
+    VFX_ShockwaveDesc d = desc ? *desc : VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_GOLD);
+    if (!d.cruise && !(t01 > 0.0f && t01 < 1.0f)) return;
     radius = Shockwave_PositiveControl(radius, 3.0f, 0.001f, 10000.0f);
+
     if (!s_shockwaveTuningInit) {
         Tuning_RegisterFloat("shock_band", &s_shockwaveBand, 1.0f);
         Tuning_RegisterFloat("shock_thick", &s_shockwaveThickness, 1.0f);
         Tuning_RegisterFloat("shock_alpha", &s_shockwaveAlpha, 1.0f);
         s_shockwaveTuningInit = true;
     }
-
-    VFX_ShockwaveDesc d = desc ? *desc : VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_GOLD);
-    d.shape = Shockwave_ValidateShape(d.shape);
-    d.variant = Shockwave_ValidateVariant(d.variant);
-    d.frontShape = Shockwave_ValidateFrontShape(d.frontShape);
-    d.echoExtra = Clamp(d.echoExtra, 0, 2);
-    float alpha = isfinite(s_shockwaveAlpha) ? Clamp(s_shockwaveAlpha, 0.0f, 3.0f) : 1.0f;
-    float front = Shockwave_Front(t01, d.inward);
-    float life = Shockwave_Life(t01, front, d.inward) * alpha *
-                 Shockwave_PositiveControl(d.intensity, 1.0f, 0.01f, 3.0f);
-    if (life < 0.001f) return;
-
-    bool sphere = d.shape == VFX_SHOCKWAVE_SHAPE_SPHERE;
-    bool dome = d.shape == VFX_SHOCKWAVE_SHAPE_VOLUMETRIC;
     Shockwave_InitShader();
-    const ShockwaveShader *s = sphere ? &s_shockwaveSphere : &s_shockwaveDisc;
-    Shader shader = s->shader;
-    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || s->wave < 0) return;
+    if (s_shockwaveNoiseTex.id == 0 ||
+        s_shockwaveDisc.shader.id == 0 || s_shockwaveDisc.shader.id == rlGetShaderIdDefault())
+        return;
 
-    ShockwaveFrame frame = Shockwave_MakeFrame(normal, &d, sphere);
-    ShockwaveStyle style = Shockwave_GetStyle(d.variant, mat);
-    float seed = Shockwave_Seed(center, d.seed);
-    float thickness = Shockwave_PositiveControl(d.thickness, 1.0f, 0.15f, 3.0f) *
-                      Shockwave_PositiveControl(s_shockwaveThickness, 1.0f, 0.15f, 2.0f);
-    float band = Shockwave_PositiveControl(s_shockwaveBand, 1.0f, 0.15f, 2.0f);
-    float width = (0.024f + 0.010f * t01) * Clamp(sqrtf(thickness) * band, 0.3f, 2.5f);
-    float bloom = isfinite(d.bloomBoost) && d.bloomBoost >= 0.0f ? fminf(d.bloomBoost, 4.0f) : 1.45f;
-    float echo = Shockwave_EchoDistance(t01, d.inward);
-    float echo2 = Shockwave_EchoDistanceDelay(t01, d.inward, 0.28f);
-    float echo3 = Shockwave_EchoDistanceDelay(t01, d.inward, 0.42f);
-    float wake = fmaxf(echo + width * 2.8f, 0.19f + width * 2.1f);
-    if (d.echoExtra >= 1) wake = fmaxf(wake, echo2 + width * 2.2f);
-    if (d.echoExtra >= 2) wake = fmaxf(wake, echo3 + width * 1.8f);
-    Vector4 echoExtra = {echo2, d.echoExtra >= 1 ? 0.85f : 0.0f,
-                         echo3, d.echoExtra >= 2 ? 0.60f : 0.0f};
-    float lead = fmaxf(width * 2.8f, 0.069f);
-    float curR = radius * front;
-    bool partial = frame.halfArc < PI;
-    float turn = style.swirl * front * (d.variant == VFX_SHOCKWAVE_SWORD_QI ? 0.34f : 0.14f);
-    if (d.inward) turn = -turn;
-    Vector4 wave = {t01, seed, sphere ? style.swirl : turn, sphere ? curR : frame.halfArc / PI};
-    Vector4 profile = {width, echo, wake, lead};
-    Vector4 optics = {life, bloom, Clamp(thickness, 0.25f, 3.0f), partial ? 1.0f : 0.0f};
-    Vector2 arcCos = {cosf(frame.halfArc), cosf(frame.halfArc * 0.82f)};
-    int variant = (int)d.variant;
-    int quality = GfxQuality_Get();
-    bool twoSided = !sphere || Vector3DistanceSqr(camera.position, center) < curR * curR * 1.18f;
+    VFX_ShockwaveDesc mainDesc = d;
+    mainDesc.showCollar = false;
+    mainDesc.twinPulse = false;
+    Shockwave_RenderOne(center, normal, mat, radius, t01, &mainDesc);
 
-    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false);
-    if (twoSided) rlDisableBackfaceCulling();
-    SkillManager_BeginShader(shader);
-    SetShaderValue(shader, s->wave, &wave, SHADER_UNIFORM_VEC4);
-    SetShaderValue(shader, s->optics, &optics, SHADER_UNIFORM_VEC4);
-    SetShaderValue(shader, s->variant, &variant, SHADER_UNIFORM_INT);
-    SetShaderValue(shader, s->primary, &style.primary, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s->highlight, &style.highlight, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, s->shadow, &style.shadow, SHADER_UNIFORM_VEC3);
-
-    if (sphere) {
-        SetShaderValue(shader, s->arcAxis, &frame.forward, SHADER_UNIFORM_VEC3);
-        SetShaderValue(shader, s->arcNormal, &frame.n, SHADER_UNIFORM_VEC3);
-        SetShaderValue(shader, s->arcCos, &arcCos, SHADER_UNIFORM_VEC2);
-        int rings = quality >= GFX_HIGH ? 30 : (quality >= GFX_MED ? 22 : 14);
-        int slices = quality >= GFX_HIGH ? 48 : (quality >= GFX_MED ? 32 : 22);
-        if (partial && !twoSided) {
-            // Draw the far part of a clipped shell before its near surface.
-            rlSetCullFace(RL_CULL_FACE_FRONT);
-            DrawCoreSphere(center, curR, rings, slices, WHITE);
-            rlDrawRenderBatchActive();
-            rlSetCullFace(RL_CULL_FACE_BACK);
-        }
-        DrawCoreSphere(center, curR, rings, slices, WHITE);
-    } else {
-        SetShaderValue(shader, s->profile, &profile, SHADER_UNIFORM_VEC4);
-        if (s->echo >= 0) SetShaderValue(shader, s->echo, &echoExtra, SHADER_UNIFORM_VEC4);
-        int fullSlices = quality >= GFX_HIGH ? SHOCKWAVE_POLAR_MAX_SLICES : (quality >= GFX_MED ? 64 : 40);
-        int slices = Shockwave_SliceCount(frame.halfArc / PI, fullSlices);
-        float height = radius * (dome ? 0.20f : 0.035f) *
-                       SmoothStep01(front / 0.49f) * Clamp(sqrtf(thickness), 0.35f, 1.8f);
-        float archWidth = fminf(0.16f + width * 1.6f, fminf(lead / 0.40f, wake / 1.91f));
-        Shockwave_DrawPolar(center, &frame, radius, front, d.inward ? -1.0f : 1.0f,
-                            wake, lead, height, archWidth, seed + turn, d.variant, d.frontShape,
-                            slices, dome ? 11 : 7);
+    // Unified MartialShockCone layers: optional secondary collar and twin pulse.
+    if (d.showCollar && d.shape == VFX_SHOCKWAVE_SHAPE_CONE) {
+        ShockwaveFrame f = Shockwave_MakeFrame(normal, d.arcForward, SW_HTML_MESH_CONE);
+        float q = d.cruise ? Shockwave_StylePeak(k_shockwaveStyles[Shockwave_ValidateVariant(d.variant)].htmlStyle) : t01;
+        float defW, defH;
+        Shockwave_HtmlMeshDefaults(SW_HTML_MESH_CONE, &defW, &defH);
+        float h = (d.height > 0.0f && isfinite(d.height)) ? d.height : defH;
+        float backOffset = radius * h * (0.40f + 0.16f * q);
+        Vector3 collarPos = Vector3Add(center, Vector3Scale(f.axisX, backOffset));
+        VFX_ShockwaveDesc collar = mainDesc;
+        collar.shape = VFX_SHOCKWAVE_SHAPE_CYLINDER;
+        collar.height = 0.28f;
+        collar.width = 0.34f;
+        collar.intensity *= 0.62f;
+        collar.seed = d.seed ^ 0x9E3779B9u;
+        Shockwave_RenderOne(collarPos, f.axisX, mat, radius * 0.72f, t01, &collar);
     }
 
-    rlDrawRenderBatchActive();
-    SkillManager_EndShader();
-    if (twoSided) rlEnableBackfaceCulling();
-    VFXRender_EndDraw(&scope);
+    if (d.twinPulse && !d.cruise) {
+        float tFollow = (t01 - 0.25f) / 0.75f;
+        if (tFollow > 0.001f && tFollow < 0.999f) {
+            VFX_ShockwaveDesc follow = mainDesc;
+            follow.intensity *= 0.84f;
+            follow.seed = d.seed ^ 0x85EBCA6Bu;
+            Shockwave_RenderOne(center, normal, mat, radius * 0.92f, tFollow, &follow);
+        }
+    }
 }
 
 void VFX_ComposeShockwave(Vector3 center, Vector3 normal, VC_MaterialId mat,
@@ -539,12 +815,29 @@ typedef struct {
     VC_MaterialId mat;
     float radius, elapsed, duration;
     VFX_ShockwaveDesc desc;
-    float anticipation;  // seconds of inward gather before the outward wave (0 = none)
-    bool crackSpawned;   // crackReveal fires once, at outward launch
+    float anticipation;
+    bool crackSpawned;
 } ShockwaveSlot;
 
 static ShockwaveSlot s_shockwavePool[SHOCKWAVE_POOL_MAX];
 static unsigned int s_shockwaveSeedSalt = 1u;
+
+static void Shockwave_SetPoolTransform(int handle, Vector3 center, Vector3 forward)
+{
+    if (handle <= 0 || handle > SHOCKWAVE_POOL_MAX) return;
+    ShockwaveSlot *wave = &s_shockwavePool[handle - 1];
+    if (!wave->active || !Shockwave_FinitePosition(center)) return;
+    wave->center = center;
+    if (Vector3LengthSqr(forward) > 1e-6f) {
+        wave->desc.arcForward = Vector3Normalize(forward);
+    }
+}
+
+static void Shockwave_StopPool(int handle)
+{
+    if (handle <= 0 || handle > SHOCKWAVE_POOL_MAX) return;
+    s_shockwavePool[handle - 1].active = false;
+}
 
 int VFX_SpawnShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
                          float radius, float duration, const VFX_ShockwaveDesc *desc)
@@ -570,13 +863,13 @@ int VFX_SpawnShockwaveEx(Vector3 center, Vector3 normal, VC_MaterialId mat,
         unsigned int posHash = (unsigned int)(Shockwave_Seed(center, 0u) * 65536.0f);
         d.seed = (posHash + s_shockwaveSeedSalt++ * 2654435761u) | 1u;
     }
-    float antic = (!d.inward && isfinite(d.anticipationSec))
-                      ? Clamp(d.anticipationSec, 0.0f, 2.0f) : 0.0f;
+    float antic = (!d.inward && !d.cruise && isfinite(d.anticipationSec))
+                ? Clamp(d.anticipationSec, 0.0f, 2.0f) : 0.0f;
     s_shockwavePool[slot] = (ShockwaveSlot){
         .active = true, .center = center, .normal = normal, .mat = mat,
         .radius = isfinite(radius) && radius > 0.0f ? radius : 1.2f,
-        .duration = isfinite(duration) && duration > 0.0f ? duration : 0.35f, .desc = d,
-        .anticipation = antic, .crackSpawned = false
+        .duration = isfinite(duration) && duration > 0.0f ? duration : 0.35f,
+        .desc = d, .anticipation = antic, .crackSpawned = false
     };
     return slot + 1;
 }
@@ -606,6 +899,7 @@ static void Shockwave_SpawnCrackReveal(const ShockwaveSlot *wave)
 static void Shockwave_Update(float dt)
 {
     if (!isfinite(dt) || dt <= 0.0f) return;
+    s_shockwaveAnimTime += dt;
     for (int i = 0; i < SHOCKWAVE_POOL_MAX; ++i) {
         ShockwaveSlot *wave = &s_shockwavePool[i];
         if (!wave->active) continue;
@@ -624,8 +918,15 @@ static void Shockwave_DrawPool(void)
     for (int i = 0; i < SHOCKWAVE_POOL_MAX; ++i) {
         const ShockwaveSlot *wave = &s_shockwavePool[i];
         if (!wave->active) continue;
-        if (wave->anticipation > 0.0f && wave->elapsed < wave->anticipation) {
-            // Qi-gather: the same wave contracted inward from 0.62R to the seal.
+        if (wave->desc.cruise) {
+            VFX_ShockwaveDesc cruise = wave->desc;
+            float fadeIn = Clamp(wave->elapsed / 0.15f, 0.0f, 1.0f);
+            float fadeOut = Clamp((wave->duration - wave->elapsed) / 0.30f, 0.0f, 1.0f);
+            cruise.intensity *= fadeIn < fadeOut ? fadeIn : fadeOut;
+            cruise.flowTime = wave->elapsed;
+            VFX_ComposeShockwaveEx(wave->center, wave->normal, wave->mat,
+                                   wave->radius, 0.42f, &cruise);
+        } else if (wave->anticipation > 0.0f && wave->elapsed < wave->anticipation) {
             float g = Clamp(wave->elapsed / wave->anticipation, 0.001f, 0.999f);
             VFX_ShockwaveDesc gather = wave->desc;
             gather.inward = true;

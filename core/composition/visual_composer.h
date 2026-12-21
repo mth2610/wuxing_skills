@@ -1538,29 +1538,35 @@ void VFX_ComposeRuneCircle(Vector3 center, Vector3 normal, VC_MaterialId mat, fl
 void VFX_ComposeCoreGlow(Vector3 center, VC_MaterialId mat, float radius, float intensity01);
 
 
-// ── PRIMARY. Unified Volumetric / Sphere / Disc Shockwave ──────────────────
+// ── PRIMARY. Unified 6-Mesh Shockwave & Shock Cone (WebGL2-derived) ────────
+// One single-pass renderer (procedural periodic-noise sheet) covering Flat Ring,
+// Ridged Ring, Crescent Arc, Cylinder Wall, Sphere/Hemisphere Shell, and
+// Truncated Cone. MartialShockCone routes through this same pool and shader.
 // Progress runs from 0 to 1. Radius is the target front radius in metres.
 // VC_MAT_COUNT selects the preset palette. A material ID supplies element colours.
 typedef enum {
-    VFX_SHOCKWAVE_SHAPE_VOLUMETRIC = 0, // 3D terrain-conforming turbulent pressure dome (default)
-    VFX_SHOCKWAVE_SHAPE_SPHERE,         // 3D displaced spherical blast shell
-    VFX_SHOCKWAVE_SHAPE_DISC,           // Terrain-conforming flat pressure disc
+    VFX_SHOCKWAVE_SHAPE_VOLUMETRIC = 0, // Ridged Ring (Vành có gờ, terrain-conforming near ground)
+    VFX_SHOCKWAVE_SHAPE_SPHERE,         // Sphere / Hemisphere Shell (Vỏ cầu / Bán cầu via polarDeg)
+    VFX_SHOCKWAVE_SHAPE_DISC,           // Flat Ring (Vành phẳng, terrain-conforming near ground)
+    VFX_SHOCKWAVE_SHAPE_CRESCENT,       // Crescent Arc (Bán nguyệt, dual-arc cutout + beveled edge)
+    VFX_SHOCKWAVE_SHAPE_CYLINDER,       // Cylinder Wall (Thành trụ)
+    VFX_SHOCKWAVE_SHAPE_CONE,           // Truncated Shock Cone (Nón cụt, travels along arcForward)
     VFX_SHOCKWAVE_SHAPE_COUNT
 } VFX_ShockwaveShape;
 
 typedef enum {
-    VFX_SHOCKWAVE_SWORD_QI = 0, // Cyan wind crescent ripples & razor gusts
-    VFX_SHOCKWAVE_GOLD,         // Imperial amber-gold surge
-    VFX_SHOCKWAVE_BLOOD,        // Swirling crimson carnage vortices
-    VFX_SHOCKWAVE_FROST,        // Pale azure ground freeze wave & ice needles
-    VFX_SHOCKWAVE_THUNDER,      // Electric violet-cyan plasma & forked arcs
-    VFX_SHOCKWAVE_EIGHT_WINDS,  // Emerald-teal petal pressure petals
-    VFX_SHOCKWAVE_SOLAR_INFERNO,// Charred-obsidian + vermilion-gold solar thermal shockwave
+    VFX_SHOCKWAVE_SWORD_QI = 0, // Original / Jade-Cyan caustic ripples
+    VFX_SHOCKWAVE_GOLD,         // Imperial amber-gold fire-style surge
+    VFX_SHOCKWAVE_BLOOD,        // Swirling crimson fire-style vortices
+    VFX_SHOCKWAVE_FROST,        // Pale azure original-style freeze wave
+    VFX_SHOCKWAVE_THUNDER,      // Electric violet-lilac net & crackling shell
+    VFX_SHOCKWAVE_EIGHT_WINDS,  // Wind Qi mist-pearl silk wake
+    VFX_SHOCKWAVE_SOLAR_INFERNO,// Fire Ring (Hỏa hoàn) vermilion-gold thermal corona
     VFX_SHOCKWAVE_VARIANT_COUNT
 } VFX_ShockwaveVariant;
 
 typedef enum {
-    VFX_SHOCK_FRONT_ROUND = 0,  // legacy: per-variant lobe shapes the front (default)
+    VFX_SHOCK_FRONT_ROUND = 0,  // default: smooth WebGL2 front
     VFX_SHOCK_FRONT_OCTAGON,    // crisp Bát Quái octagon boundary, apothem-normalized
     VFX_SHOCK_FRONT_LOTUS8,     // 8-petal lotus mandala front
     VFX_SHOCK_FRONT_JAGGED,     // torn lightning/crystal perimeter
@@ -1573,16 +1579,29 @@ typedef struct {
     float intensity;
     float thickness;
     float bloomBoost;
-    float arcSpan;       // total angle in radians
-    Vector3 arcForward;  // projected into the disc plane
+    float arcSpan;       // total angle in radians (CRESCENT defaults to PI when 0 or >= 2*PI)
+    Vector3 arcForward;  // arc facing direction; for CONE, travel direction
     bool inward;
     unsigned int seed;
-    // Appended fields (default via VFX_Shockwave_DefaultDesc; zero-init by
-    // designated initializers keeps legacy behaviour: ROUND, no extras).
-    VFX_ShockwaveFrontShape frontShape; // disc/dome only; ignored for SPHERE
-    int echoExtra;       // extra lagged echo bands behind the front: 0=legacy 1 echo, 1..2 add narrower echoes
+    // Appended fields (default via VFX_Shockwave_DefaultDesc; zero-init keeps legacy behaviour).
+    VFX_ShockwaveFrontShape frontShape; // ring/disc/crescent/cylinder only; ignored for SPHERE/CONE
+    int echoExtra;       // extra lagged echo bands behind the front: 0=none, 1..2 add narrower echoes
     float anticipationSec; // SPAWN only (VFX_SpawnShockwaveEx): inward Qi-gather phase before the outward wave; ignored when inward
     bool crackReveal;    // SPAWN only: spawn a synced radial EarthCrack as the outward front launches
+    // Appended WebGL2 Shockwave + unified MartialShockCone controls (0/false = default).
+    float width;         // 0 = shape default; normalized band width (0.01..1.0)
+    float height;        // 0 = shape default; normalized ridge/cylinder/cone height ratio
+    float crest;         // 0 = default 0.75; peak position across the band (0.05..0.95)
+    float tip;           // 0 = default 0.12; small cone radius ratio for CONE
+    float polarDeg;      // 0 = default 180; SPHERE colatitude degrees (180=sphere, 90=hemisphere)
+    bool noDistortion;   // true disables wriggle/rumble vertex displacement
+    bool showCollar;     // true adds a trailing secondary collar ring (CONE / shock cone)
+    bool twinPulse;      // true emits a staggered follower pulse (TWIN_PULSE)
+    bool cruise;         // true holds expansion at style peak with looping flow (GLIDING)
+    float flowTime;      // >= 0 overrides shader advection time (s) when cruise=true
+    float swirl;         // twist multiplier for cone flow (0 = preset default 1.0)
+    int lod;             // 0 = auto from GfxQuality_Get(); 1=low, 2=mid, 3=high
+    bool wireframe;      // debug lattice wireframe overlay
 } VFX_ShockwaveDesc;
 
 typedef struct {

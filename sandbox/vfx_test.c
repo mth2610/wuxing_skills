@@ -4400,9 +4400,13 @@ void VFXTest_Draw3D(void)
               }
               case 24: {
                   const VFX_ShockwaveDesc *sd = VFXTest_GetShockwaveDesc();
-                  Vector3 swPos = (sd->shape == VFX_SHOCKWAVE_SHAPE_SPHERE)
-                      ? Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f})
-                      : s_prefabStartPos;
+                  Vector3 swPos = s_prefabStartPos;
+                  if (sd->shape == VFX_SHOCKWAVE_SHAPE_SPHERE && (sd->polarDeg <= 0.0f || sd->polarDeg > 100.0f))
+                      swPos = Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.5f, 0.0f});
+                  else if (sd->shape == VFX_SHOCKWAVE_SHAPE_CYLINDER)
+                      swPos = Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.65f, 0.0f});
+                  else if (sd->shape == VFX_SHOCKWAVE_SHAPE_CONE)
+                      swPos = Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.95f, -1.2f});
                   VFX_ComposeShockwaveEx(swPos, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_COUNT, 1.5f, progress, sd);
                   break;
               }
@@ -4805,6 +4809,27 @@ static void VFXTest_ApplyShockwaveCaptureOptions(void)
         char *end = NULL;
         long inward = strtol(value, &end, 10);
         if (end != value && !*end) desc->inward = inward != 0;
+    }
+
+    value = getenv("WUXING_SHOCKWAVE_POLAR");
+    if (value && *value) {
+        char *end = NULL;
+        float polar = strtof(value, &end);
+        if (end != value && !*end && isfinite(polar)) desc->polarDeg = polar;
+    }
+
+    value = getenv("WUXING_SHOCKWAVE_WIRE");
+    if (value && *value) {
+        char *end = NULL;
+        long wire = strtol(value, &end, 10);
+        if (end != value && !*end) desc->wireframe = wire != 0;
+    }
+
+    value = getenv("WUXING_SHOCKWAVE_CRUISE");
+    if (value && *value) {
+        char *end = NULL;
+        long cruise = strtol(value, &end, 10);
+        if (end != value && !*end) desc->cruise = cruise != 0;
     }
 }
 
