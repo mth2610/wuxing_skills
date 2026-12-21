@@ -616,20 +616,23 @@ static float VillageStreamMask(float x, float z)
 static VillageSoil SampleVillageSoil(float x, float z)
 {
     const Vector2 point = {x, z};
+    const float edgeWarp = MapFlora_EdgeNoise(x, z);
     VillageSoil soil = {0};
     for (size_t i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]); ++i) {
         const Path *path = &kPaths[i];
         const float distance = PointSegmentDistance(point, path->a, path->b);
-        soil.road = fmaxf(soil.road, 1.0f - Smooth(path->halfWidth - 0.7f, path->halfWidth + 1.2f, distance));
+        soil.road = fmaxf(soil.road, 1.0f - Smooth(path->halfWidth - 0.85f, path->halfWidth + 1.35f, distance + 0.45f * edgeWarp));
         const float rut = fabsf(distance - 0.30f * path->halfWidth);
         soil.track = fmaxf(soil.track, 1.0f - Smooth(0.20f, 0.70f, rut));
     }
-    const float yard = (1.0f - Smooth(8.0f, 15.0f, fabsf(x - 15.0f))) *
-                       (1.0f - Smooth(5.0f, 15.0f, fabsf(z + 11.0f)));
+    const float ox = fmaxf(fabsf(x - 15.0f) - 8.0f, 0.0f);
+    const float oz = fmaxf(fabsf(z + 11.0f) - 5.0f, 0.0f);
+    const float yardDist = hypotf(ox / 7.0f, oz / 10.0f);
+    const float yard = 1.0f - Smooth(0.0f, 1.05f, yardDist + 0.28f * edgeWarp);
     soil.road = fmaxf(soil.road, yard * 0.76f);
     soil.track *= 1.0f - yard * 0.9f;
     soil.stream = VillageStreamMask(x, z);
-    soil.bank = 1.0f - Smooth(0.2f, 9.2f, x - RiverBank(z));
+    soil.bank = 1.0f - Smooth(0.2f, 9.2f, x - RiverBank(z) + 0.9f * edgeWarp);
     return soil;
 }
 
@@ -642,9 +645,10 @@ static Color LandColor(float x, float y, float z, VillageSoil soil)
     const float southRoad = Smooth(34.0f, 88.0f, z);
     const Color earth = ColorLerp((Color){159, 131, 99, 255}, (Color){150, 102, 76, 255}, southRoad);
     color = ColorLerp(color, ColorBrightness(earth, -soil.track * 0.08f), soil.road);
+    const float riceWarp = 0.55f * MapFlora_EdgeNoise(x, z);
     const float edge = fminf(x - 76.0f, 116.5f - x);
-    const float rice = Smooth(-1.4f, 0.8f, edge) * Smooth(-55.0f, -53.0f, z) *
-                       (1.0f - Smooth(78.0f, 80.0f, z)) * (1.0f - soil.road);
+    const float rice = Smooth(-1.6f, 1.0f, edge + riceWarp) * Smooth(-55.2f, -52.8f, z + riceWarp) *
+                       (1.0f - Smooth(77.8f, 80.2f, z + riceWarp)) * (1.0f - soil.road);
     color = ColorLerp(color, (Color){106, 100, 64, 255}, rice);
     return ColorLerp(color, (Color){139, 124, 100, 255}, soil.bank * 0.91f);
 }
@@ -1875,16 +1879,33 @@ static bool WorldFoliage_SurfaceCb(float x, float z, Vector3 *outPos, Vector3 *o
     return SampleGroundSurfaceLamKinhMap(x, z, outPos, outNormal);
 }
 
+static float ApproachEdgeDist(float x, float z)
+{
+    if (x < ROAD_START - 8.0f || z < 20.0f || z > 296.0f) return 1.0e9f;
+    const Vector2 point = {x, z};
+    int first = (int)floorf((x - 8.0f - ROAD_START) / ROAD_STEP);
+    if (first < 0) first = 0;
+    if (first > ROAD_LEGS) first = ROAD_LEGS;
+    float best = 1.0e9f;
+    for (int i = first; i < ROAD_TOTAL && s_road[i].a.x <= x + 8.0f; ++i) {
+        const Path *path = &s_road[i];
+        const float d = PointSegmentDistance(point, path->a, path->b) - path->halfWidth;
+        if (d < best) best = d;
+    }
+    return best;
+}
+
 static bool WorldFoliage_ExcludedCb(float x, float z, void *ctx)
 {
     (void)ctx;
-    // Match Bãi Dâu's exact s_flora bounds [-94.0..71.6] x [-93.0..100.2] with an organic
-    // noise-warped boundary so s_flora and s_worldFoliage interlock with zero straight line.
-    const float warp = 3.5f * sinf(x * 0.11f + z * 0.09f) + 2.0f * cosf(z * 0.17f - x * 0.07f);
-    if (x >= -91.5f + warp && x <= 69.5f + warp && z >= -90.5f + warp && z <= 97.5f + warp)
+    // Match Bãi Dâu's s_flora bounds [-94.0..71.6] x [-93.0..100.2] strictly inside
+    // its outer edges so the warped handoff interlocks with zero straight bare gap.
+    const float warp = 3.2f * MapFlora_EdgeNoise(x * 0.45f, z * 0.45f);
+    if (x >= -89.0f + warp && x <= 66.5f + warp && z >= -88.0f + warp && z <= 94.5f + warp)
         return true;
-    if (RicePaddyBasinMask(x, z) > 0.05f) return true;
-    if (OnApproach(x, z, 3.4f) || SampleLamKinhBridge(x, z, NULL, NULL)) return true;
+    if (RicePaddyBasinMask(x, z) > 0.08f) return true;
+    if (VillageRoadClearance(x, z) < 0.30f) return true;
+    if (ApproachEdgeDist(x, z) < 0.25f || SampleLamKinhBridge(x, z, NULL, NULL)) return true;
     if (GetWaterInfoLamKinhMap(x, z, NULL, NULL)) return true;
     if (MapWorldStream_IsFoliageExcluded(&s_worldStream, x, z)) return true;
     if (MapZoneData_IsFoliageExcluded(&s_baiDauPatchData, x, z)) return true;
@@ -1899,14 +1920,15 @@ static float WorldFoliage_DensityCb(float x, float z, float y, Vector3 normal, v
     const float wave = 0.84f + 0.16f * sinf(x * 0.023f + z * 0.017f) * cosf(z * 0.029f - x * 0.011f);
     const float slopeFactor = Smooth(0.70f, 0.85f, normal.y);
     const float altFactor = 1.0f - 0.35f * Smooth(70.0f, 130.0f, y);
-    // Ecology coupling: valley floors and riverbanks carry the thickest grass;
-    // high dry ground thins. Patchiness stays subtle ([0.90, 1.0]) so it never
-    // punches clearing holes into the canopy.
     const float lowland = 1.0f - Smooth(6.0f, 30.0f, y - REGIONAL_WATER_Y);
     const float riparian = 1.0f - Smooth(4.0f, 30.0f, RegionalRiverDistance(x, z));
     const float moisture = Clamp(0.45f * lowland + 0.55f * riparian, 0.0f, 1.0f);
     const float patch = 0.95f + 0.05f * sinf(x * 0.31f + sinf(z * 0.23f) * 2.0f) * cosf(z * 0.27f + sinf(x * 0.19f) * 1.7f);
-    return Clamp(wave * slopeFactor * altFactor * (0.80f + 0.20f * moisture) * patch, 0.0f, 1.0f);
+    // Feather road shoulders and paddy rims organically instead of cutting along a straight corridor edge.
+    const float roadEdge = fminf(VillageRoadClearance(x, z) - 0.30f, ApproachEdgeDist(x, z) - 0.25f);
+    const float vergeFade = MapFlora_SoftEdgeFactor(roadEdge, 2.50f, 0.95f, x, z);
+    const float paddyFade = 1.0f - Smooth(0.0f, 0.45f, RicePaddyBasinMask(x, z) + 0.12f * MapFlora_EdgeNoise(x, z));
+    return Clamp(wave * slopeFactor * altFactor * (0.80f + 0.20f * moisture) * patch * vergeFade * paddyFade, 0.0f, 1.0f);
 }
 
 static void InitWorldFoliageGrid(void)
@@ -1941,7 +1963,7 @@ static void InitWorldFoliageGrid(void)
             .chunkSize = 10.0f,
             .lodDistance = 38.0f,
             .midLodDistance = 26.0f,
-            .drawDistance = 95.0f,
+            .drawDistance = 70.0f,
             .shadowDistance = 22.0f,
             .packedAtlas = true,
             .noFocalLod = true,
@@ -2547,7 +2569,7 @@ void LamKinh_PrepareFrame(Camera3D camera)
     // The player can stay in the village while the camera surveys a remote zone.
     // Keep normal gameplay centred on the player and stream remote views at the target.
     const float dx = camera.target.x - s_focus.x, dz = camera.target.z - s_focus.z;
-    const Vector3 foliageFocus = dx * dx + dz * dz > 48.0f * 48.0f ? camera.target : s_focus;
+    const Vector3 foliageFocus = dx * dx + dz * dz > 24.0f * 24.0f ? camera.target : s_focus;
     // Completions cap only; the 1.5 ms build budget in the grid config bounds CPU time.
     MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 8);
     for (int i = 0; i < LANDMARK_COUNT; ++i)

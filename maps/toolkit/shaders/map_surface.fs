@@ -158,8 +158,8 @@ void main()
         dirt = TerrainGrain(u_earthGrain, earthUV, earthDx, earthDy,
                             smoothstep(0.23, 0.77, bed.x)) * grains;
 #endif
-    float breakup = 0.33 * cover + 0.20 * speckle * fine + 0.15 * grain
-                  + 0.25 * (bed.y - 0.5) * fine + 0.28 * dirt;
+    float breakup = 0.42 * cover + 0.26 * speckle * fine + 0.16 * grain
+                  + 0.28 * (bed.y - 0.5) * fine + 0.30 * dirt;
     float stream = smoothstep(0.09, 0.84, masks.b + breakup);
     float road = smoothstep(0.10, 0.86, masks.r + breakup);
     float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
@@ -167,10 +167,11 @@ void main()
     float bankWet = bank * (1.0 - smoothstep(-0.25, 0.28, surfaceWorld.y + breakup));
     float field = 0.0;
     if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
-        field = smoothstep(u_paddyRect.x, u_paddyRect.x + 1.7, p.x)
-              * (1.0 - smoothstep(u_paddyRect.y - 1.2, u_paddyRect.y, p.x))
-              * smoothstep(u_paddyRect.z, u_paddyRect.z + 1.2, p.y)
-              * (1.0 - smoothstep(u_paddyRect.w - 2.0, u_paddyRect.w, p.y));
+        float pWarp = 0.55 * cover + 0.32 * (bed.x - 0.5);
+        field = smoothstep(u_paddyRect.x, u_paddyRect.x + 1.8, p.x + pWarp)
+              * (1.0 - smoothstep(u_paddyRect.y - 1.4, u_paddyRect.y, p.x + pWarp))
+              * smoothstep(u_paddyRect.z, u_paddyRect.z + 1.4, p.y + pWarp)
+              * (1.0 - smoothstep(u_paddyRect.w - 2.0, u_paddyRect.w, p.y + pWarp));
     }
     float parcel = field * (1.0 - road);
     float furrow = 0.5;
@@ -330,21 +331,31 @@ void main()
     float speckle = (fine > 0.001) ? (vnoise(p * 3.4) - 0.5) : 0.0;
     float texGrain = (dirt * 0.48) + 0.14 * (bed.x - 0.5);
 
-    float drift = vnoise(vec2(fragUV.y * 0.43, 3.2)) - 0.5;
-    float side = abs(fragUV.x + drift * 0.28);
+    float drift = (vnoise(vec2(fragUV.y * 0.43, 3.2)) - 0.5)
+                + 0.45 * (vnoise(vec2(fragUV.y * 1.37, 9.4)) - 0.5);
+    float side = abs(fragUV.x + drift * 0.30);
     float tread = abs(side - 0.47 - patchiness * 0.065);
     float rut = (u_roadEdge.x > 0.001)
         ? (1.0 - smoothstep(0.025, 0.145, tread)) * wear * u_roadEdge.x
         : 0.0;
     float shoulderMask = (u_roadEdge.x > 0.001 || u_roadEdge.y > 0.001)
-        ? smoothstep(0.55, 1.35, side + patchiness * 0.35) * (1.0 - smoothstep(1.35, 1.85, side))
+        ? smoothstep(0.55, 1.35, side + patchiness * 0.35) * (1.0 - smoothstep(1.35, 1.95, side))
         : 0.0;
-    float edgeBreakup = u_roadEdge.y * (0.34 * cover + 0.26 * (bed.x - 0.5)
-                                      + 0.22 * (bed.y - 0.5) * fine + 0.24 * dirt);
+    float edgeWarp = (fbm2(p * 0.21) - 0.5) * 0.85 + (vnoise(p * 1.85) - 0.5) * 0.30;
+    float edgeBreakup = u_roadEdge.y * (0.42 * cover + 0.30 * (bed.x - 0.5)
+                                      + 0.24 * (bed.y - 0.5) * fine + 0.28 * dirt + edgeWarp);
     float edge = (u_roadEdge.y > 0.001 || u_roadEdge.w > 0.001)
-        ? smoothstep(0.82, 1.62, side + edgeBreakup + patchiness * 0.42)
+        ? smoothstep(0.68, 1.56, side + edgeBreakup + patchiness * 0.52)
         : 0.0;
     float roadMask = (u_roadEdge.y > 0.001) ? (1.0 - edge) : 1.0;
+    float outerFade = (u_roadEdge.w > 0.001)
+        ? (1.0 - smoothstep(1.16, 1.86, side + edgeBreakup * 0.72))
+          * (1.0 - smoothstep(1.70, 2.08, abs(fragUV.x)))
+        : 1.0;
+    float startFade = fragColor.a;
+    if (u_roadEdge.w > 0.001 && startFade < 0.995) {
+        startFade = smoothstep(0.0, 1.0, startFade + (cover + 0.5 * (bed.x - 0.5)) * 0.55);
+    }
     vec3 baseEarth = fragColor.rgb * (0.86 + 0.28 * baseTexLuma + 0.26 * (bed.x - 0.5) + 0.18 * cover);
 
     float roadChips = 0.0, roadMacroH = 0.0, roadMicroH = 0.0;
@@ -354,8 +365,9 @@ void main()
         u_roadStyle, u_roadDetail, u_roadGravelDark, u_roadGravelLight,
         roadChips, roadMacroH, roadMicroH);
     earth = mix(earth, u_roadVergeTint * (0.94 + 0.24 * cover + 0.18 * dirt), edge * u_roadEdge.z);
-    vec4 color = vec4(earth * colDiffuse.rgb,
-                      fragColor.a * colDiffuse.a * (1.0 - edge * u_roadEdge.w));
+    float outAlpha = startFade * colDiffuse.a * outerFade * (1.0 - edge * u_roadEdge.w);
+    if (u_roadEdge.w > 0.001 && outAlpha < 0.008) discard;
+    vec4 color = vec4(earth * colDiffuse.rgb, outAlpha);
 #else
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;

@@ -2035,10 +2035,6 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
         return;
     }
 
-    // Damp mossy earth grout bed slightly recessed under the flagstones
-    VkBoxTex(center, cosY, sinY, 0.0f, -0.024f, 0.0f,
-             width - 0.18f, 0.032f, depth - 0.18f, VK_TEX_EARTH, (Color){74, 82, 56, 255});
-
     const bool isDinh = (style == VK_PAVING_DINH_FLAGSTONE);
     const float slabW = isDinh ? 1.04f : 0.66f;
     const float slabD = isDinh ? 0.80f : 0.50f;
@@ -2061,8 +2057,8 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
             const float edgeX = fminf((float)c, (float)(cols - 1 - c));
             const float edgeMin = fminf(edgeX, edgeZ);
             const float h0 = VkHash01(h + 11u);
-            if (edgeMin < 0.5f && h0 < 0.045f) continue;
-            if (edgeX < 0.5f && edgeZ < 0.5f && h0 < 0.24f) continue;
+            if (edgeMin < 0.5f && h0 < 0.14f) continue;
+            if (edgeX < 0.5f && edgeZ < 0.5f && h0 < 0.38f) continue;
 
             const float h1 = VkHash01(h + 29u);
             const float h2 = VkHash01(h + 53u);
@@ -2070,6 +2066,14 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
             const float dVar = (stepZ - gap) * (0.976f + 0.024f * h2);
             const float yJitter = -0.008f + 0.018f * VkHash01(h + 71u);
             const float thick = 0.048f + 0.016f * h1;
+            const float jx = (edgeMin < 0.5f) ? (VkHash01(h + 109u) - 0.5f) * 0.08f : 0.0f;
+            const float jz = (edgeMin < 0.5f) ? (VkHash01(h + 131u) - 0.5f) * 0.08f : 0.0f;
+
+            // Per-slab recessed mossy earth grout bed eliminates sharp protruding
+            // rectangle corners where perimeter stones are eroded away.
+            VkBoxTex(center, cosY, sinY, lx + jx, -0.024f, lz + jz,
+                     wVar + gap * 1.4f, 0.032f, dVar + gap * 1.4f,
+                     VK_TEX_EARTH, (Color){74, 82, 56, 255});
 
             // Per-slab tint from the shared stone profile; the shader adds the
             // continuous world-space weathering field on top of this variation.
@@ -2083,11 +2087,11 @@ void VillageKit_DrawAncientPaving(Vector3 center, float yawDeg, float width, flo
                     : (h2 < 0.64f) ? VkStoneTint(VK_TINT_BLEACHED)
                                    : VkStoneTint(VK_TINT_BASE);
             }
-            VkBoxTex(center, cosY, sinY, lx, yJitter, lz, wVar, thick, dVar, VK_TEX_STONE, col);
+            VkBoxTex(center, cosY, sinY, lx + jx, yJitter, lz + jz, wVar, thick, dVar, VK_TEX_STONE, col);
 
-            if (edgeMin < 1.5f && VkHash01(h + 97u) < 0.20f) {
+            if (edgeMin < 1.5f && VkHash01(h + 97u) < 0.26f) {
                 Vector3 mp = VkLocalToWorld(center, cosY, sinY, (Vector3){
-                    lx + wVar * 0.48f, 0.015f, lz + dVar * 0.44f
+                    lx + jx + wVar * 0.48f, 0.015f, lz + jz + dVar * 0.44f
                 });
                 VillageBake_EmitCylinder(mp, 0.06f, 0.11f, 0.025f, 6, VkTint((Color){64, 96, 48, 255}));
             }

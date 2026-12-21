@@ -163,7 +163,7 @@ MapSurfaceRoadParams MapProp_DefaultDirtRoadParams(void)
     return (MapSurfaceRoadParams){
         .style = {0.86f, 1.00f, 0.58f, 0.22f},
         .detail = {1.00f, 0.032f, 0.42f, 1.00f},
-        .edge = {0.55f, 0.42f, 0.65f, 0.38f},
+        .edge = {0.55f, 0.64f, 0.68f, 0.94f},
         .gravelDark = {0.41f, 0.34f, 0.27f},
         .gravelLight = {0.68f, 0.59f, 0.47f},
         .vergeTint = {0.34f, 0.345f, 0.17f},
@@ -187,7 +187,7 @@ MapSurfaceRoadParams MapProp_DefaultLateriteRoadParams(void)
     return (MapSurfaceRoadParams){
         .style = {0.78f, 0.92f, 0.56f, 0.18f},
         .detail = {0.95f, 0.028f, 0.36f, 1.00f},
-        .edge = {0.48f, 0.40f, 0.55f, 0.36f},
+        .edge = {0.48f, 0.62f, 0.62f, 0.92f},
         .gravelDark = {0.45f, 0.27f, 0.20f},
         .gravelLight = {0.72f, 0.48f, 0.36f},
         .vergeTint = {0.40f, 0.36f, 0.19f},
@@ -199,7 +199,7 @@ MapSurfaceRoadParams MapProp_DefaultRammedEarthRoadParams(void)
     return (MapSurfaceRoadParams){
         .style = {0.72f, 0.90f, 0.52f, 0.26f},
         .detail = {0.95f, 0.030f, 0.42f, 1.00f},
-        .edge = {0.50f, 0.42f, 0.58f, 0.38f},
+        .edge = {0.50f, 0.62f, 0.64f, 0.92f},
         .gravelDark = {0.42f, 0.40f, 0.35f},
         .gravelLight = {0.68f, 0.65f, 0.56f},
         .vergeTint = {0.31f, 0.35f, 0.18f},
@@ -211,7 +211,7 @@ MapSurfaceRoadParams MapProp_DefaultStoneRoadParams(void)
     return (MapSurfaceRoadParams){
         .style = {0.84f, 0.94f, 0.60f, 0.30f},
         .detail = {0.85f, 0.018f, 0.46f, 0.95f},
-        .edge = {0.28f, 0.36f, 0.50f, 0.34f},
+        .edge = {0.28f, 0.58f, 0.56f, 0.90f},
         .gravelDark = {0.38f, 0.40f, 0.38f},
         .gravelLight = {0.66f, 0.66f, 0.60f},
         .vergeTint = {0.30f, 0.34f, 0.18f},
@@ -324,31 +324,30 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
     for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
     const float mean = (float)(sum / (double)(W * H));
 
-    float *yardX = (float *)MemAlloc((unsigned int)W * sizeof(float));
-    if (yardX && cfg->yardIntensity > 0.0f) {
-        for (int c = 0; c < W; ++c) {
-            const float x = cfg->minX + ((float)c + 0.5f) * dx;
-            yardX[c] = 1.0f - MapSurface_Smooth(cfg->yardInnerRx, cfg->yardOuterRx, fabsf(x - cfg->yardCenter.x));
-        }
-    }
     for (int r = 0; r < H; ++r) {
         const float z = cfg->minZ + ((float)r + 0.5f) * dz;
-        const float yardZ = (yardX && cfg->yardIntensity > 0.0f)
-            ? (1.0f - MapSurface_Smooth(cfg->yardInnerRz, cfg->yardOuterRz, fabsf(z - cfg->yardCenter.y)))
-            : 0.0f;
         for (int c = 0; c < W; ++c) {
             const int i = r * W + c;
+            const float x = cfg->minX + ((float)c + 0.5f) * dx;
             const float grain = Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
-            const unsigned char yardR = (yardX && cfg->yardIntensity > 0.0f)
-                ? (unsigned char)(cfg->yardIntensity * yardX[c] * yardZ) : 0;
+            unsigned char yardR = 0;
+            if (cfg->yardIntensity > 0.0f) {
+                const float warp = 2.6f * MapFlora_EdgeNoise(x, z);
+                const float ox = fmaxf(fabsf(x - cfg->yardCenter.x) - cfg->yardInnerRx, 0.0f);
+                const float oz = fmaxf(fabsf(z - cfg->yardCenter.y) - cfg->yardInnerRz, 0.0f);
+                const float spanX = fmaxf(cfg->yardOuterRx - cfg->yardInnerRx, 0.5f);
+                const float spanZ = fmaxf(cfg->yardOuterRz - cfg->yardInnerRz, 0.5f);
+                const float d = hypotf(ox / spanX, oz / spanZ);
+                const float yardMask = 1.0f - MapSurface_Smooth(0.0f, 1.05f, d + warp / fmaxf(fminf(spanX, spanZ), 2.5f));
+                yardR = (unsigned char)(cfg->yardIntensity * yardMask);
+            }
             pixels[i] = (Color){yardR, 0, 0, (unsigned char)grain};
         }
     }
-    MemFree(yardX);
 
     for (int k = 0; k < cfg->pathCount; ++k) {
         const MapSurfacePathSegment path = cfg->paths[k];
-        const float margin = path.halfWidth + 1.3f;
+        const float margin = path.halfWidth + 2.0f;
         const int x0 = (int)fmaxf(0.0f, (fminf(path.a.x, path.b.x) - margin - cfg->minX) / dx);
         const int x1 = (int)fminf((float)W, (fmaxf(path.a.x, path.b.x) + margin - cfg->minX) / dx + 1.0f);
         const int z0 = (int)fmaxf(0.0f, (fminf(path.a.y, path.b.y) - margin - cfg->minZ) / dz);
@@ -357,7 +356,8 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
             for (int c = x0; c < x1; ++c) {
                 const Vector2 at = {cfg->minX + ((float)c + 0.5f) * dx, cfg->minZ + ((float)r + 0.5f) * dz};
                 const float d = MapSurface_PointSegmentDist(at, path.a, path.b);
-                const float road = 1.0f - MapSurface_Smooth(path.halfWidth - 0.7f, path.halfWidth + 1.2f, d);
+                const float widthWarp = 0.48f * MapFlora_EdgeNoise(at.x * 1.15f, at.y * 1.15f);
+                const float road = 1.0f - MapSurface_Smooth(path.halfWidth - 0.85f, path.halfWidth + 1.35f, d + widthWarp);
                 const float rut = 1.0f - MapSurface_Smooth(0.13f, 0.55f, fabsf(d - 0.30f * path.halfWidth));
                 Color *pixel = &pixels[r * W + c];
                 pixel->r = (unsigned char)fmaxf((float)pixel->r, 255.0f * road);
@@ -409,9 +409,9 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
                                float edgeFadeMeters, Texture2D diffuseTex)
 {
     if (!paths || pathCount <= 0 || !sampleHeight) return (Model){0};
-    enum { BANDS = 7 };
-    static const float offsets[BANDS] = {-1.14f, -0.86f, -0.32f, 0.0f, 0.32f, 0.86f, 1.14f};
-    static const unsigned char opacity[BANDS] = {0, 224, 251, 237, 251, 224, 0};
+    enum { BANDS = 9 };
+    static const float offsets[BANDS] = {-1.34f, -0.98f, -0.72f, -0.32f, 0.0f, 0.32f, 0.72f, 0.98f, 1.34f};
+    static const unsigned char opacity[BANDS] = {0, 148, 230, 250, 238, 250, 230, 148, 0};
     const float step = (stepMeters > 0.25f) ? stepMeters : 2.45f;
 
     int *steps = (int *)MemAlloc((unsigned int)pathCount * sizeof(int));
@@ -459,10 +459,11 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
             const Vector2 lateral = t < 0.5f ? Vector2Lerp(from, mid, MapSurface_Smooth(0.0f, 0.20f, t))
                                              : Vector2Lerp(mid, to, MapSurface_Smooth(0.80f, 1.0f, t));
             const float along = distance + length * t;
-            const float edgeWander = 0.043f * sinf(along * 0.46f) + 0.028f * sinf(along * 1.18f);
+            const float edgeWander = 0.090f * sinf(along * 0.37f) + 0.055f * sinf(along * 0.91f) + 0.030f * sinf(along * 2.13f);
             for (int band = 0; band < BANDS; ++band) {
                 const float u = offsets[band];
-                const Vector2 q = Vector2Add(at, Vector2Scale(lateral, u * (1.0f + edgeWander)));
+                const float wanderScale = fabsf(u) > 0.50f ? 1.0f : 0.30f;
+                const Vector2 q = Vector2Add(at, Vector2Scale(lateral, u * (1.0f + edgeWander * wanderScale)));
                 const float gy = sampleHeight(q.x, q.y, ctx);
                 const int i = row * BANDS + band;
                 mesh.vertices[i * 3 + 0] = q.x;
@@ -470,7 +471,7 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
                 mesh.vertices[i * 3 + 2] = q.y;
                 mesh.texcoords[i * 2 + 0] = u * 1.62f;
                 mesh.texcoords[i * 2 + 1] = along / 3.8f;
-                const bool wheelTrack = (band == 2 || band == 4);
+                const bool wheelTrack = (band == 3 || band == 5);
                 const float lighter = 0.5f + 0.5f * sinf(along * 0.16f + u);
                 const Color clay = ColorLerp(colorA, colorB, lighter);
                 const Color stain = ColorBrightness(clay, wheelTrack ? -0.12f : 0.0f);

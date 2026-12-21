@@ -168,7 +168,7 @@ int main(void) {
     assert(RoadWoodland(1930,120)<RoadWoodland(1610,65));
     Mesh road=MapProp_CreateRoadRibbon(s_road,count,bed,NULL,0.95f,0.065f,
                                       (Color){0},(Color){0},8,(Texture2D){0}).mesh;
-    assert(road.triangleCount>0 && road.vertexCount/7-road.triangleCount/12==3);
+    assert(road.triangleCount>0 && road.vertexCount/9-road.triangleCount/16==3);
     for(int i=0;i<road.triangleCount*3;++i) {
         assert(road.indices[i]<road.vertexCount);
         const float *v=&road.vertices[3*road.indices[i]];

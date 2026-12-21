@@ -52,6 +52,76 @@ static float VillageRoadClearance(float x, float z)
     return verge;
 }
 
+static float VillageRectSignedDist(float x, float z, float cx, float cz, float width, float depth)
+{
+    const float qx = fabsf(x - cx) - width * 0.5f;
+    const float qz = fabsf(z - cz) - depth * 0.5f;
+    const float ox = fmaxf(qx, 0.0f);
+    const float oz = fmaxf(qz, 0.0f);
+    return hypotf(ox, oz) + fminf(fmaxf(qx, qz), 0.0f);
+}
+
+// Physical walls, steps and level paving slabs where grass must never pierce through.
+static bool VillageHardStructureClear(float x, float z)
+{
+    return InYard(x, z, 20.0f, 33.0f, 11.4f, 9.4f) ||        // kHome walls
+           InYard(x, z, 19.8f, 39.2f, 7.3f, 3.3f) ||         // kHome fired-brick patio
+           InYard(x, z, -7.0f, -39.0f, 12.4f, 9.4f) ||       // kWorkshop walls
+           InYard(x, z, -7.0f, -31.2f, 10.7f, 4.1f) ||       // kWorkshop fired-brick patio
+           InYard(x, z, 17.0f, -25.0f, 14.1f, 9.9f) ||       // Đình platform
+           InYard(x, z, 17.0f, -19.9f, 7.4f, 1.8f) ||        // Đình stairs
+           InYard(x, z, 17.0f, -11.4f, 14.4f, 9.8f) ||       // Đình flagstone core (eroded rim allows moss/grass)
+           InYard(x, z, 28.0f, -24.6f, 4.8f, 5.6f) ||        // Đình annex
+           InYard(x, z, 24.5f, 4.5f, 4.6f, 3.2f) ||          // Festival stage floor
+           InYard(x, z, 50.8f, 19.6f, 9.8f, 8.4f) ||         // Cake-yard brick paving
+           InYard(x, z, 57.0f, 17.8f, 2.9f, 7.0f) ||         // Cake-yard annex
+           InYard(x, z, 32.8f, 44.5f, 7.0f, 3.8f) ||         // Village gate paving core
+           InYard(x, z, -11.4f, -1.6f, 4.8f, 4.8f) ||        // Pond pavilion paving
+           InYard(x, z, -32.0f, -10.0f, 7.6f, 5.6f) ||       // Bà Lựu house
+           InYard(x, z, 40.5f, -10.5f, 8.8f, 5.6f) ||        // Wine shop
+           InYard(x, z, 43.0f, 1.7f, 13.8f, 3.6f) ||         // Market stalls
+           InYard(x, z, 56.0f, -24.0f, 9.0f, 6.0f) ||        // Granary
+           InYard(x, z, 44.5f, -34.5f, 8.4f, 5.6f) ||        // NE farmer
+           InYard(x, z, 50.0f, 38.0f, 7.8f, 5.6f) ||         // Vinh house
+           InYard(x, z, 63.0f, 34.5f, 8.2f, 5.4f) ||         // SE farmer
+           InYard(x, z, -14.5f, 14.2f, 7.8f, 5.4f) ||        // West 1
+           InYard(x, z, -30.0f, 26.0f, 8.6f, 5.8f) ||        // West 2
+           InYard(x, z, -34.5f, 9.5f, 7.4f, 5.3f);           // West 3
+}
+
+// Minimum signed distance (m) outside all swept village yard rectangles.
+static float VillageYardEdgeDist(float x, float z)
+{
+    static const float yards[][4] = {
+        {52.8f, 20.0f, 16.0f, 13.4f},
+        {17.0f, -16.5f, 33.5f, 29.0f},
+        {-7.0f, -39.0f, 15.0f, 13.2f},
+        {21.8f, 34.5f, 20.0f, 14.7f},
+        {18.0f, 42.5f, 15.0f, 6.5f},
+        {-40.0f, -60.0f, 5.5f, 6.0f},
+        {-32.0f, -11.5f, 11.2f, 10.6f},
+        {40.5f, -8.5f, 11.8f, 11.2f},
+        {43.0f, 1.7f, 14.6f, 4.6f},
+        {56.5f, -21.5f, 14.5f, 11.5f},
+        {44.5f, -33.0f, 13.0f, 11.0f},
+        {51.8f, 37.5f, 13.5f, 10.5f},
+        {63.0f, 33.5f, 12.0f, 11.5f},
+        {-14.5f, 15.6f, 11.4f, 10.2f},
+        {-30.0f, 24.4f, 12.6f, 10.8f},
+        {-34.5f, 9.5f, 10.8f, 10.2f},
+        {-4.5f, 3.0f, 13.4f, 10.4f},
+        {-11.4f, -1.6f, 6.4f, 6.4f},
+        {24.5f, 4.5f, 6.2f, 5.2f},
+        {-69.5f, -59.5f, 9.5f, 13.0f},
+    };
+    float best = 1.0e9f;
+    for (size_t i = 0; i < sizeof(yards) / sizeof(yards[0]); ++i) {
+        const float d = VillageRectSignedDist(x, z, yards[i][0], yards[i][1], yards[i][2], yards[i][3]);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
 static bool VillageFoliageClear(float x, float z, float clearance)
 {
     if (InYard(x, z, 52.8f, 20.0f, 16.0f + clearance, 13.4f + clearance) ||
@@ -114,6 +184,8 @@ static bool VillageInDripRing(float x, float z)
     // allowing the yard override, including the step and threshold clearances.
     if (InYard(x, z, kHome.doorX, kHome.z + 0.5f * kHome.depth, kHome.doorWidth + 1.0f, 5.0f) ||
         InYard(x, z, kWorkshop.doorX, kWorkshop.z + 0.5f * kWorkshop.depth, kWorkshop.doorWidth + 1.0f, 5.0f) ||
+        InYard(x, z, 19.8f, 39.2f, 7.4f, 3.4f) ||
+        InYard(x, z, -7.0f, -31.2f, 10.8f, 4.2f) ||
         InYard(x, z, 17.0f, -19.9f, 8.0f, 2.8f) || InYard(x, z, 14.6f, 40.2f, 4.0f, 5.2f))
         return false;
     float nearest = 2.6f;
@@ -178,16 +250,41 @@ static float VillageGrassDensity(float x, float z, float moisture)
     return Clamp(density, 0.0f, 1.0f);
 }
 
+// Continuous noise-warped transition across roads, yards, riverbank, paddy rim,
+// and dry stream bed so no bare/grass boundary ever reads as a straight cut.
+static float VillageGrassEdgeFactor(float x, float z)
+{
+    const float verge = VillageRoadClearance(x, z);
+    float edge = MapFlora_SoftEdgeFactor(verge - 0.30f, 2.35f, 0.90f, x, z);
+    const bool drip = VillageInDripRing(x, z);
+    if (!drip) {
+        const float yardDist = VillageYardEdgeDist(x, z);
+        edge *= MapFlora_SoftEdgeFactor(yardDist + 0.85f, 3.80f, 1.95f, x, z);
+    }
+    edge *= MapFlora_SoftEdgeFactor(x - RiverBank(z), 3.40f, 1.45f, x, z);
+    if (z > -60.5f && z < 92.5f)
+        edge *= MapFlora_SoftEdgeFactor(69.75f - x, 3.80f, 1.65f, x, z);
+    edge *= 1.0f - 0.97f * VillageStreamMask(x, z);
+    return Clamp(edge, 0.0f, 1.0f);
+}
+
 // Local land use only. The toolkit samples, budgets and shapes the meadow.
 static float VillageGrassCover(float x, float z, void *userData)
 {
     (void)userData;
     if (x < RiverBank(z) || InYard(x, z, 73.5f, 16.0f, 7.5f, 153.0f)) return 0.0f;
-    if (!VillageFoliageClear(x, z, 0.30f) &&
-        (!VillageInDripRing(x, z) || VillageRoadClearance(x, z) < 0.30f)) return 0.0f;
+    if (VillageRoadClearance(x, z) < 0.30f || VillageHardStructureClear(x, z)) return 0.0f;
+    const float edge = VillageGrassEdgeFactor(x, z);
+    if (edge <= 0.004f) return 0.0f;
     const float density = VillageGrassDensity(x, z, VillageMoisture(x, z));
-    return MapFlora_MeadowCover(x, z, density)
-         * (1.0f - 0.97f * VillageStreamMask(x, z));
+    return MapFlora_MeadowCover(x, z, density) * edge;
+}
+
+static float VillageGrassEdgeTaper(float x, float z, void *userData)
+{
+    (void)userData;
+    const float edge = VillageGrassEdgeFactor(x, z);
+    return 0.28f + 0.72f * sqrtf(edge);
 }
 
 static float VillageGrassMoisture(float x, float z, void *userData)
@@ -232,6 +329,7 @@ static void CreateVillageFlora(void)
         .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
         .spacing = 0.247f / sqrtf(density),
         .densityFn = VillageGrassCover,
+        .edgeTaperFn = VillageGrassEdgeTaper,
         .moistureFn = VillageGrassMoisture,
         .heightScaleFn = VillageGrassHeightScale,
         .sampleGround = SampleFertileGround,
@@ -247,13 +345,15 @@ static void CreateVillageFlora(void)
             const float zBase = ewRidges[field];
             for (int s = 0; s < 120 && grassCount < GRASS_LIMIT; ++s) {
                 const uint32_t seed = 91003u + (uint32_t)(field * 997 + s * 31);
-                const float x = (kRiceLayout.minX - 0.2f) + ((kRiceLayout.maxX - kRiceLayout.minX) + 0.5f) * ((float)s / 119.0f) + 0.18f * (UnitHash(seed) - 0.5f);
+                const float x = (kRiceLayout.minX - 0.2f) + ((kRiceLayout.maxX - kRiceLayout.minX) + 0.5f) * ((float)s / 119.0f) + 0.26f * (UnitHash(seed) - 0.5f);
                 const float zCenter = zBase + 0.10f * sinf(x * 0.42f + field);
-                if (VillageRoadClearance(x, zCenter) < 1.65f) continue;
+                if (VillageRoadClearance(x, zCenter) < 0.42f) continue;
+                const bool nearRoad = VillageRoadClearance(x, zCenter) < 1.65f;
+                if (nearRoad && UnitHash(seed + 199u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
-                    const float z = zCenter + (float)side * (0.28f + 0.20f * UnitHash(seed + (uint32_t)(side + 3) * 19u));
-                    const float h = 0.16f + 0.26f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
-                    const float r = 0.16f + 0.12f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
+                    const float z = zCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 19u));
+                    const float h = (nearRoad ? 0.12f : 0.15f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
+                    const float r = 0.16f + 0.13f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
                     grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
                 }
             }
@@ -261,15 +361,32 @@ static void CreateVillageFlora(void)
         for (int col = 0; col < nsRidgeCount && grassCount < GRASS_LIMIT; ++col) {
             for (int s = 0; s < 180 && grassCount < GRASS_LIMIT; ++s) {
                 const uint32_t seed = 98017u + (uint32_t)(col * 1511 + s * 37);
-                const float z = kRiceLayout.minZ + (kRiceLayout.maxZ - kRiceLayout.minZ) * ((float)s / 179.0f) + 0.22f * (UnitHash(seed) - 0.5f);
+                const float z = kRiceLayout.minZ + (kRiceLayout.maxZ - kRiceLayout.minZ) * ((float)s / 179.0f) + 0.26f * (UnitHash(seed) - 0.5f);
                 const float xCenter = nsRidges[col] + 0.09f * sinf(z * 0.36f + col * 2.1f);
-                if (VillageRoadClearance(xCenter, z) < 1.75f) continue;
+                if (VillageRoadClearance(xCenter, z) < 0.42f) continue;
+                const bool nearRoad = VillageRoadClearance(xCenter, z) < 1.75f;
+                if (nearRoad && UnitHash(seed + 211u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
-                    const float x = xCenter + (float)side * (0.28f + 0.20f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
-                    const float h = 0.16f + 0.26f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
-                    const float r = 0.16f + 0.12f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
+                    const float x = xCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
+                    const float h = (nearRoad ? 0.12f : 0.15f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
+                    const float r = 0.16f + 0.13f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
                     grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
                 }
+            }
+        }
+        // Organic shoulder weeds along the dry approach berm between the cart road and rice paddies.
+        for (int s = 0; s < 110 && grassCount < GRASS_LIMIT; ++s) {
+            const uint32_t seed = 104729u + (uint32_t)(s * 53);
+            const float x = Lerp(kRiceLayout.minX - 0.8f, kRiceLayout.maxX + 0.8f, (float)s / 109.0f)
+                          + 0.35f * (UnitHash(seed + 7u) - 0.5f);
+            const RoadStation st = RoadAt(x);
+            for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
+                if (UnitHash(seed + (uint32_t)(side + 4) * 31u) < 0.36f) continue;
+                const float z = st.z + (float)side * (st.halfWidth + 0.12f + 0.58f * UnitHash(seed + (uint32_t)(side + 5) * 19u));
+                if (VillageRoadClearance(x, z) < 0.15f) continue;
+                const float h = 0.11f + 0.20f * UnitHash(seed + (uint32_t)(side + 6) * 41u);
+                const float r = 0.14f + 0.11f * UnitHash(seed + (uint32_t)(side + 8) * 67u);
+                grass[grassCount++] = VillageTuft((Vector3){x, GetGroundHeightLamKinhMap(x, z), z}, h, r, seed + (uint32_t)(side + 3));
             }
         }
     }

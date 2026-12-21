@@ -55,13 +55,17 @@ for signature in ("static float Smooth(", "static float RiverBank(", "static flo
                   "static float VillageStreamMask("):
     production += function(village, signature)
 toolkit = (ROOT / "maps/toolkit/map_props_flora.inl").read_text()
-for signature in ("float MapFlora_MeadowPatch(", "float MapFlora_MeadowCover("):
+for signature in ("float MapFlora_MeadowPatch(", "float MapFlora_MeadowCover(",
+                  "float MapFlora_EdgeNoise(", "float MapFlora_SoftEdgeFactor("):
     production += function(toolkit, signature)
 for signature in ("static bool InYard(", "static float VillageRoadClearance(",
                   "static MapMeadowPlacement VillageTuft(", "static float VillageRectDistance(",
-                  "static bool VillageInDripRing(", "static bool VillageFoliageClear(",
-                  "static float VillageMoisture(", "static float VillageGrassDensity(",
-                  "static float VillageGrassCover(", "static float VillageUnderstoreyCover("):
+                  "static float VillageRectSignedDist(", "static bool VillageHardStructureClear(",
+                  "static float VillageYardEdgeDist(", "static bool VillageInDripRing(",
+                  "static bool VillageFoliageClear(", "static float VillageMoisture(",
+                  "static float VillageGrassDensity(", "static float VillageGrassEdgeFactor(",
+                  "static float VillageGrassCover(", "static float VillageGrassEdgeTaper(",
+                  "static float VillageUnderstoreyCover("):
     production += function(flora, signature)
 production += village[village.index("static const MapPaddyLayout kRiceLayout"):village.index("static const MapSurfaceTerrainParams")]
 paddy = (ROOT / "maps/toolkit/map_props_paddy.inl").read_text()
@@ -123,6 +127,14 @@ int main(void) {
     }
     assert(!VillageInDripRing(14.6f,39.0f));
     assert(!VillageInDripRing(17.0f,-19.5f));
+    assert(!VillageFoliageClear(19.8f,39.2f,0.30f));
+    // Fired-brick patios and courtyard flagstone core stay free of piercing grass;
+    // taper stays bounded in [0.28, 1.0].
+    assert(VillageGrassCover(19.8f,39.2f,NULL) == 0.0f);
+    assert(VillageGrassCover(-7.0f,-31.2f,NULL) == 0.0f);
+    assert(VillageGrassCover(17.0f,-11.4f,NULL) == 0.0f);
+    const float taper = VillageGrassEdgeTaper(17.0f,-11.4f,NULL);
+    assert(taper >= 0.28f && taper <= 1.0f);
     printf("Bai Dau: %d rice roots, %.3f m road clearance, clear floors and doors\n",n,minMargin);
 }
 """

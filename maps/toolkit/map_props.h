@@ -970,6 +970,8 @@ typedef struct
 
 float MapFlora_MeadowPatch(float x, float z);
 float MapFlora_MeadowCover(float x, float z, float fertility);
+float MapFlora_EdgeNoise(float x, float z);
+float MapFlora_SoftEdgeFactor(float distMeters, float featherMeters, float warpAmp, float x, float z);
 
 int MapFlora_GenerateMeadowPlacements(
     MapMeadowPlacement *outPlacements,

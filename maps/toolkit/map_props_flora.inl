@@ -569,6 +569,26 @@ float MapFlora_MeadowCover(float x, float z, float fertility)
     return (0.13f + 1.25f * fertility) * (0.20f + 1.28f * MapFlora_MeadowPatch(x, z));
 }
 
+// Multi-scale non-grid-aligned warp in [-1, 1] for breaking straight region borders
+// (yards, roads, rice paddies, riverbanks, foliage exclusion boxes).
+float MapFlora_EdgeNoise(float x, float z)
+{
+    const float a = sinf(x * 0.19f + z * 0.13f + 0.7f * cosf(z * 0.31f - x * 0.17f));
+    const float b = cosf(z * 0.41f - x * 0.37f + 0.9f * sinf(x * 0.27f + z * 0.23f));
+    const float c = sinf((x - z) * 0.79f + 1.3f * sinf((x + z) * 0.47f));
+    return fmaxf(-1.0f, fminf(1.0f, 0.50f * a + 0.32f * b + 0.18f * c));
+}
+
+// Smoothly feathers a signed distance (positive = inside grass/eligible zone,
+// negative = inside road/yard/excluded zone) over featherMeters with organic warpAmp.
+float MapFlora_SoftEdgeFactor(float distMeters, float featherMeters, float warpAmp, float x, float z)
+{
+    const float f = featherMeters > 0.01f ? featherMeters : 0.01f;
+    const float d = distMeters + warpAmp * MapFlora_EdgeNoise(x, z);
+    const float t = fmaxf(0.0f, fminf(1.0f, d / f));
+    return t * t * (3.0f - 2.0f * t);
+}
+
 int MapFlora_GenerateMeadowPlacements(
     MapMeadowPlacement *outPlacements,
     int maxCount,
