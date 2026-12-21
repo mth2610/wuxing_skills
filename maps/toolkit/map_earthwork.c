@@ -325,6 +325,11 @@ bool MapEarthwork_GetGateFrame(const MapEarthworkRing *ring, int gateIndex,
     return true;
 }
 
+float MapEarthwork_GateDeckY(const MapEarthworkRing *ring, float baseY)
+{
+    return baseY + fminf(ring->height + .05f, 4.75f) + .22f;
+}
+
 bool MapEarthwork_GetGateBridge(const MapEarthworkRing *ring, int gateIndex,
                                 float baseY, MapBridge *outBridge)
 {
@@ -706,7 +711,7 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                 VillageKit_DrawStoneLantern((Vector3){lx, gy, lz});
             }
             // Low overhead timber watch-beam spanning the gateway opening.
-            const float beamY = gy + fminf(cribH + 0.05f, 4.75f);
+            const float beamY = MapEarthwork_GateDeckY(ring, gy) - .22f;
             const Vector3 lA = {c.x - tang.x * (halfW + 0.5f), beamY, c.y - tang.y * (halfW + 0.5f)};
             const Vector3 lB = {c.x + tang.x * (halfW + 0.5f), beamY, c.y + tang.y * (halfW + 0.5f)};
             VillageBake_EmitCylinderEx(lA, lB, 0.22f, 0.22f, 8, timberDark);
@@ -763,13 +768,28 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                 const Vector3 ap = end == 0 ? bridge.start : bridge.end;
                 const float hw = bridge.width * 0.54f;
                 const float dir = end == 0 ? -1.0f : 1.0f;
-                const Vector3 a0 = {ap.x - tang.x * hw, gy - 1.1f, ap.z - tang.y * hw};
-                const Vector3 a1 = {ap.x + tang.x * hw, gy - 1.1f, ap.z + tang.y * hw};
-                const Vector3 a2 = {a1.x + outN.x * dir * 0.6f, gy + 0.14f, a1.z + outN.y * dir * 0.6f};
-                const Vector3 a3 = {a0.x + outN.x * dir * 0.6f, gy + 0.14f, a0.z + outN.y * dir * 0.6f};
-                EwEmitOrientedQuad(stoneTex, a0, (Vector2){0, 0}, a1, (Vector2){2.0f, 0},
-                                   a2, (Vector2){2.0f, 0.7f}, a3, (Vector2){0, 0.7f},
-                                   (Vector3){outN.x * -dir, 0.35f, outN.y * -dir}, stoneCol, tint);
+                // Close the bank-facing side too. The terrain grid can fall below
+                // the nominal deck even when the analytic moat mask is dry here.
+                Vector3 top[4], bottom[4];
+                for (int j = 0; j < 4; ++j) {
+                    float along = dir * (j < 2 ? 0.0f : 1.05f);
+                    float across = (j == 0 || j == 3) ? -hw : hw;
+                    top[j] = (Vector3){ap.x + tang.x*across + outN.x*along, gy + .025f,
+                                       ap.z + tang.y*across + outN.y*along};
+                    bottom[j] = (Vector3){top[j].x, gy - 1.5f, top[j].z};
+                }
+                EwEmitOrientedQuad(stoneTex, top[0], (Vector2){0,0}, top[1], (Vector2){2,0},
+                                   top[2], (Vector2){2,.4f}, top[3], (Vector2){0,.4f},
+                                   (Vector3){0,1,0}, stoneCol, tint);
+                const Vector3 normals[] = {{-dir*outN.x,0,-dir*outN.y}, {tang.x,0,tang.y},
+                                           {dir*outN.x,0,dir*outN.y}, {-tang.x,0,-tang.y}};
+                for (int j = 0; j < 4; ++j) {
+                    int k = (j+1)%4;
+                    float u = (j%2 == 0) ? 2.0f : .4f;
+                    EwEmitOrientedQuad(stoneTex, bottom[j], (Vector2){0,0}, bottom[k], (Vector2){u,0},
+                                       top[k], (Vector2){u,.6f}, top[j], (Vector2){0,.6f},
+                                       normals[j], stoneCol, tint);
+                }
             }
             const float drop = fmaxf(ring->moatDepth + 1.4f, 2.5f);
             for (int k = 1; k <= 3; k += 2) {
@@ -799,6 +819,8 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                                         Lerp(bridge.start.z, bridge.end.z, t1) + sz};
                     VillageBake_EmitCylinderEx(p0, p1, 0.05f, 0.05f, 6, timberLight);
                     VillageBake_EmitCylinderEx((Vector3){p0.x, y0 - 0.85f, p0.z}, p0, 0.06f, 0.05f, 6, timberDark);
+                    if (k == MAP_BRIDGE_SPANS - 1)
+                        VillageBake_EmitCylinderEx((Vector3){p1.x, y1 - 0.85f, p1.z}, p1, 0.06f, 0.05f, 6, timberDark);
                 }
             }
         }

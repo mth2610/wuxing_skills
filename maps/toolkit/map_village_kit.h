@@ -274,6 +274,12 @@ void VillageKit_DrawMechanismRigDynamic(Vector3 origin, float yawDeg, float time
 // Defensive split-log timber palisade (hàng rào cọc gỗ phòng thủ) with double rear
 // bracing rails and lashed struts. Distinct from light rural bamboo picket fences.
 void VillageKit_DrawTimberPalisade(Vector3 a, Vector3 b, float height, unsigned int seed);
+// Đông Sơn props. House width/depth measure the raised deck. Local +Z faces forward.
+void VillageKit_DrawDongSonCanopy(Vector3 deck, float yawDeg, float width);
+void VillageKit_DrawDongSonPloughshares(Vector3 origin, float yawDeg);
+void VillageKit_DrawDongSonDrum(Vector3 origin, float yawDeg);
+void VillageKit_DrawDongSonHouse(Vector3 origin, float yawDeg, float width, float depth);
+
 // Workshop/display bench with 3-piece stone casting molds, cast tri-lobed bronze
 // arrowheads, bronze ingots, and coiled cord.
 void VillageKit_DrawBronzeArtifactTable(Vector3 origin, float yawDeg, unsigned int seed);

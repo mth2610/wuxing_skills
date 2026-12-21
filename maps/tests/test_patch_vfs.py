@@ -160,6 +160,17 @@ int main(int argc, char **argv) {
     assert(MapZoneData_IsFoliageExcluded(&court, 10, 0));
     assert(!MapZoneData_IsFoliageExcluded(&court, -10, 0));
 
+    gallery.kind = MAP_PROP_DONG_SON_HOUSE;
+    gallery.w = 11;
+    gallery.d = 5;
+    assert(MapZoneData_IsFoliageExcluded(&court, 4.5f, 0)); // +90 degree stair
+    assert(!MapZoneData_IsFoliageExcluded(&court, -4.5f, 0));
+    gallery.kind = MAP_PROP_DONG_SON_DRUM;
+    assert(MapZoneData_IsFoliageExcluded(&court, 0, 0));
+    assert(!MapZoneData_IsFoliageExcluded(&court, 3, 0));
+    gallery.kind = MAP_PROP_DONG_SON_PLOUGHSHARES;
+    assert(MapZoneData_IsFoliageExcluded(&court, .4f, .8f));
+
     printf("test_patch_vfs: ALL CHECKS PASSED\n");
     return 0;
 }

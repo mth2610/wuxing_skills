@@ -108,6 +108,9 @@ bool  MapEarthwork_IsFoliageExcluded(const MapEarthworkRing *ring, float x, floa
 bool  MapEarthwork_GetGateFrame(const MapEarthworkRing *ring, int gateIndex,
                                 Vector2 *outCenter, Vector2 *outTangent, Vector2 *outOutward);
 
+// Y of the timber watch deck above a gate with hasTimberPortal.
+float MapEarthwork_GateDeckY(const MapEarthworkRing *ring, float baseY);
+
 // Builds the MapBridge descriptor matching a gate's moat crossing.
 bool  MapEarthwork_GetGateBridge(const MapEarthworkRing *ring, int gateIndex,
                                  float baseY, MapBridge *outBridge);

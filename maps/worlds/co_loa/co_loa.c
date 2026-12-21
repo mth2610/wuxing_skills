@@ -2,7 +2,7 @@
 // Thành Cổ Loa (Đông Anh, Hà Nội) — Three Concentric Earthen Ramparts, Moats,
 // Đầm Cả, Hoàng Giang, Giếng Ngọc, Đền Thượng, Đình Ngự Triều Di Quy, Am Mỵ Châu,
 // Mạch Tràng, Cầu Vực & Ch.II Story Craft Zones (Sơn Hà Dị Truyện v1.3).
-// Horizontal scale ~1:5 compressed for traversal; vertical & architectural scale 1:1.
+// Horizontal compression varies by ring. Buildings and objects use metres.
 // Built entirely on reusable maps/toolkit/ primitives (map_earthwork, map_village_kit,
 // map_imperial_kit, map_zone_data, map_patch_vfs, map_foliage_grid).
 // Note: Fictional mechanism workshop (CO_LOA_MECHANISM_WORKSHOP) is clearly separated
@@ -44,19 +44,19 @@
 
 // ============================================================================
 // Hệ Kim (Metal) Archaeological Earthen Rampart Style ("thành đất không phải thành kim loại")
-// Cool slate-granite toe, dry grey-buff loess, autumn olive-ochre shoulders, aged bronze trim.
+// Cool slate-granite toe, warm red-brown tamped soil, autumn olive-ochre shoulders, aged bronze trim.
 // ============================================================================
 static const MapEarthworkStyle kCoLoaEarthworkStyle = {
     .stoneCol    = {154, 160, 166, 255},
-    .ramCol      = {194, 186, 170, 255},
+    .ramCol      = {218, 159, 115, 255},
     .sherdCol    = {162, 138, 122, 255},
     .crestCol    = {188, 182, 166, 255},
-    .turfOuter   = {148, 146, 108, 255},
-    .turfInner   = {142, 138, 102, 255},
+    .turfOuter   = {140, 153, 94, 255},
+    .turfInner   = {137, 152, 98, 255},
     .bastionCap  = {156, 148, 114, 255},
     .timberDark  = { 62,  52,  44, 255},
     .timberLight = {108,  92,  74, 255},
-    .cheekEarth  = {188, 180, 166, 255},
+    .cheekEarth  = {207, 156, 118, 255},
     .bronzeTrim  = true,
 };
 
@@ -156,13 +156,17 @@ static const MapSurfacePathSegment kRoads[] = {
     // South axial approach (Cầu Vực -> Cửa Nam Ngoại -> Cửa Nam Trung -> Cửa Nam Nội -> Giếng Ngọc quay)
     {{2.0f, 204.0f},  {2.0f, 223.5f}, 2.9f},
     {{2.0f, 260.5f},  {2.0f, 290.0f}, 2.9f},
-    {{2.0f, 134.0f},  {2.0f, 174.0f}, 2.8f},
-    {{0.0f,  57.0f},  {0.0f,  98.0f}, 2.6f},
+    {{1.55f,138.5f},  {2.0f, 178.0f}, 2.8f},
+    {{0.0f,  56.5f},  {0.32f,113.0f}, 2.6f},
     {{0.0f,  18.5f},  {0.0f,  34.0f}, 2.4f},
     // Inner courtyard links (around Giếng Ngọc pond to Đền Thượng stairs & Đình)
     {{-11.5f, 13.0f}, {-11.5f, -10.0f}, 1.5f},
     {{-11.5f, -10.0f}, {-3.0f, -12.5f}, 1.5f},
     {{11.5f,  13.0f}, {22.0f,  -4.0f},  1.6f},
+    // Western casting court and river landing.
+    {{-11.5f,  2.0f}, {-29.0f,  2.0f}, 1.55f},
+    {{-18.5f,  2.0f}, {-23.5f,  9.0f}, 1.30f},
+    {{  2.0f,214.0f}, {-12.0f,215.5f}, 1.65f},
     // Craft-ward spurs inside Thành Trung (Foundry & Fictional Mechanism Workshop)
     {{0.0f,  68.0f},  {-68.0f, 62.0f}, 1.9f},
     {{-68.0f, 62.0f}, {-84.0f, 18.0f}, 1.7f},
@@ -174,8 +178,8 @@ static const MapSurfacePathSegment kRoads[] = {
 
 // Flooded rice paddy layout south-west outside Thành Ngoại
 static const MapPaddyLayout kWestPaddy = {
-    .minX = -170.0f, .maxX = -82.0f, .minZ = 200.0f, .maxZ = 264.0f,
-    .fieldWidth = 22.0f, .fieldDepth = 16.0f,
+    .minX = -265.0f, .maxX = -177.0f, .minZ = 173.0f, .maxZ = 215.0f,
+    .fieldWidth = 22.0f, .fieldDepth = 14.0f,
     .floorY = 1.05f, .waterY = CL_WATER_Y,
     .rowSpacing = 0.85f, .colSpacing = 0.85f, .seed = 7711u,
 };
@@ -191,7 +195,7 @@ static const MapLightingPhase kCoLoaLighting[3] = {
         .ambient = {158, 170, 184, 255}, .sun = {248, 240, 220, 255},
         .sunDirection = {0.68f, -0.44f, -0.58f}, .direct = 1.12f,
         .fogNear = 118.0f, .fogFar = 540.0f, .fogDensity = 0.0024f, .fogCoverage = 0.30f,
-        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.10f, .saturation = 0.94f,
+        .post = {.enabled = true, .exposure = 1.08f, .contrast = 1.06f, .saturation = 1.02f,
                  .bloomIntensity = 0.14f, .bloomThreshold = 1.26f, .bloomKnee = 0.36f, .bloomScatter = 0.50f,
                  .hueRestore = 0.16f, .highlightProtection = 0.56f, .gtaoStrength = 0.56f,
                  .shadowTint = {0.89f, 0.93f, 1.05f}, .highlightTint = {1.06f, 1.02f, 0.95f}, .gtaoTint = {0.68f, 0.70f, 0.70f}},
@@ -329,7 +333,6 @@ static float ClGiengNgocPondMask(float x, float z)
     if (z >= 13.15f) return 0.0f;
     const float r = hypotf(x, z - 13.0f);
     const float rim = 1.0f - ClSmooth(10.0f, 10.6f, r);
-    // Keep causeway & wellhead pad dry enough that stones sit solidly.
     return rim;
 }
 
@@ -385,6 +388,13 @@ static float ClTerrainBedCb(float x, float z, void *ctx)
     return ClTerrainBedY(x, z);
 }
 
+// The rice basin has its own water patch. Avoid two surfaces at the same height.
+static float ClChannelBed(float x, float z, void *ctx)
+{
+    if (MapPaddyLayout_BasinMask(&kWestPaddy, x, z, 3.5f) > 0) return CL_PLAIN_Y;
+    return ClTerrainBedCb(x, z, ctx);
+}
+
 static float ClRoadClearance(float x, float z)
 {
     const Vector2 p = {x, z};
@@ -425,7 +435,13 @@ static float ClWalkHeight(float x, float z)
         if (MapEarthwork_SampleWalkHeight(kAllRings[r], x, z, CL_PLAIN_Y, &ry)) return ry;
     }
 
-    return ClTerrainBedY(x, z);
+    // Finished surfaces over the excavated bed, matching the VillageKit slabs.
+    if (fabsf(x) <= 1.275f && z >= 10.726f && z <= 13.29f) return CL_PLAIN_Y + .23f;
+    float bed = ClTerrainBedY(x, z);
+    if ((fabsf(x-42) <= 1.175f && z >= 225.8f && z <= 235.7f) ||
+        (fabsf(z-5) <= 1.175f && x >= 173.8f && x <= 186.2f))
+        return fmaxf(bed, CL_WATER_Y + .56f);
+    return bed;
 }
 
 static float ClWalkHeightCb(float x, float z, void *ctx)
@@ -542,7 +558,7 @@ static Color ClTerrainVertexColor(float x, float y, float z, Vector3 normal)
 {
     const float grain = Clamp(0.5f + 0.22f * sinf(x * 0.06f + z * 0.04f) +
                               0.16f * cosf(z * 0.08f - x * 0.05f), 0.0f, 1.0f);
-    // Dry autumn golden-ochre stubble & mineral loess (warm earth vs cool slate-silver sky/stone/water)
+    // Dry autumn golden-ochre stubble & alluvial soil (warm earth vs cool slate-silver sky/stone/water)
     Color dryGrass = ColorLerp((Color){146, 132, 86, 255}, (Color){172, 154, 104, 255}, grain);
     const Color earthSoil = ColorLerp((Color){152, 136, 108, 255}, (Color){172, 154, 122, 255}, grain);
     const Color wetBank = (Color){96, 98, 92, 255};
@@ -683,12 +699,22 @@ static void ClDrawDenThuongTemple(void)
     VillageKit_DrawTexBox(VK_TEX_STONE, 19.0f, 3.50f, -20.8f, 0.72f, 0.92f, 0.28f, (Color){168, 172, 160, 255});
 }
 
+// Each ring lists its southern entrance first. Deck and canopy share the gate frame.
+static void ClDrawSouthCanopy(const MapEarthworkRing *ring)
+{
+    Vector2 c, out;
+    if (!MapEarthwork_GetGateFrame(ring, 0, &c, NULL, &out) || !ring->gates[0].hasTimberPortal) return;
+    Vector3 deck = {c.x, MapEarthwork_GateDeckY(ring, CL_PLAIN_Y), c.y};
+    VillageKit_DrawDongSonCanopy(deck, atan2f(out.x, out.y)*RAD2DEG, ring->gates[0].clearWidth);
+}
+
 static void ClDrawThanhNoiGroup(void *user)
 {
     (void)user;
     const Color tint = s_lighting.current.propTint;
     MapEarthwork_DrawRampart(&kInnerRing, CL_PLAIN_Y, NULL, NULL, tint);
     MapEarthwork_DrawGates(&kInnerRing, CL_PLAIN_Y, NULL, NULL, tint);
+    ClDrawSouthCanopy(&kInnerRing);
     ClDrawDenThuongTemple();
     if (s_zoneLoadedCount > 0) MapZoneData_DrawProps(&s_zones[0], ClWalkHeightCb, NULL);
 }
@@ -699,6 +725,7 @@ static void ClDrawThanhTrungStatic(void *user)
     const Color tint = s_lighting.current.propTint;
     MapEarthwork_DrawRampart(&kMiddleRing, CL_PLAIN_Y, NULL, NULL, tint);
     MapEarthwork_DrawGates(&kMiddleRing, CL_PLAIN_Y, NULL, NULL, tint);
+    ClDrawSouthCanopy(&kMiddleRing);
     if (s_zoneLoadedCount > 1) MapZoneData_DrawProps(&s_zones[1], ClWalkHeightCb, NULL);
 }
 
@@ -716,6 +743,7 @@ static void ClDrawThanhNgoaiStatic(void *user)
     const Color tint = s_lighting.current.propTint;
     MapEarthwork_DrawRampart(&kOuterRing, CL_PLAIN_Y, NULL, NULL, tint);
     MapEarthwork_DrawGates(&kOuterRing, CL_PLAIN_Y, NULL, NULL, tint);
+    ClDrawSouthCanopy(&kOuterRing);
 }
 
 static void ClDrawMachTrangStatic(void *user)
@@ -762,7 +790,7 @@ static void ClDrawBenHangStatic(void *user)
 static const VillageSceneGroup kSceneGroups[5] = {
     {{{-80.0f, -2.0f, -74.0f}, {80.0f, 16.0f, 62.0f}}, ClDrawThanhNoiGroup, NULL, NULL, {0, 4.0f, 13.0f, 0}},
     {{{-176.0f, -2.0f, -150.0f}, {176.0f, 16.0f, 148.0f}}, ClDrawThanhTrungStatic, ClDrawThanhTrungDynamic, NULL, {-82.0f, 4.0f, 60.0f, 0}},
-    {{{-270.0f, -2.0f, -230.0f}, {286.0f, 12.0f, 210.0f}}, ClDrawThanhNgoaiStatic, NULL, NULL, {0, 0, 0, 0}},
+    {{{-270.0f, -2.0f, -230.0f}, {286.0f, 14.0f, 210.0f}}, ClDrawThanhNgoaiStatic, NULL, NULL, {0, 0, 0, 0}},
     {{{112.0f, 0.0f, 110.0f}, {182.0f, 10.0f, 164.0f}}, ClDrawMachTrangStatic, NULL, NULL, {142.0f, 4.0f, 140.0f, 0}},
     {{{-26.0f, -2.0f, -12.0f}, {204.0f, 12.0f, 266.0f}}, ClDrawBenHangStatic, NULL, NULL, {42.0f, 4.0f, 216.0f, 0}},
 };
@@ -794,7 +822,7 @@ static void ClBeforeBakeCb(bool shadowPass, void *ctx)
 
 static bool ClSampleGroundPoint(float x, float z, Vector3 *ground)
 {
-    if (!ground) return false;
+    if (!ground || ClIsFoliageExcluded(x, z, NULL)) return false;
     *ground = (Vector3){x, ClTerrainBedY(x, z), z};
     return true;
 }
@@ -848,8 +876,10 @@ static void ClCreateFlora(void)
     int count = 0;
     if (trees) {
         const Vector2 groves[] = {
-            {118, 122}, {138, 112}, {158, 110}, {178, 126}, {178, 150},
-            {-116, 66}, {-96, 84}, {-120, -30},
+            {132, 114}, {138, 112}, {158, 110}, {178, 126}, {178, 150},
+            {-116, 66}, {-92, 75}, {-120, -30},
+            {-42, 58}, {-13, 60}, {-51, 74}, {-40, 12}, {-22, -12},
+            {-24, 211}, {-7, 208}, {14, 207}, {35, 158}, {-24, 154},
             {84, 216}, {-44, 218},
             {214, -52}, {232, -16}, {234, 34}, {202, 76},
         };
@@ -1094,7 +1124,7 @@ void InitCoLoaMap(void)
         Model waterMesh = MapProp_CreateDepthWaterGrid(
             CL_CORE_MIN_X, CL_CORE_MAX_X, CL_CORE_MIN_Z, CL_CORE_MAX_Z,
             3.0f, CL_WATER_Y, 0.9f,
-            shallowCol, deepCol, 2.6f, flow, ClTerrainBedCb, NULL);
+            shallowCol, deepCol, 2.6f, flow, ClChannelBed, NULL);
         s_waterSurf = MapProp_WrapDepthWaterModel(
             waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.6f, flow, 7711u));
 

@@ -9,6 +9,7 @@ Compiles maps/toolkit/map_earthwork.c with lightweight stubs (no GPU) and verifi
 """
 from pathlib import Path
 import json
+import math
 import re
 import struct
 import subprocess
@@ -31,6 +32,8 @@ def check_png(path):
 def check_textures():
     check_png(TEX_DIR / "rammed_earth.png")
     check_png(TEX_DIR / "bronze_patina.png")
+    atlas = (TEX_DIR / "dong_son.png").read_bytes()
+    assert struct.unpack(">II", atlas[16:24]) == (1024, 1536)
 
 
 def check_toolkit_wiring():
@@ -43,7 +46,11 @@ def check_toolkit_wiring():
     for path in ("rammed_earth.png", "bronze_patina.png"):
         assert path in vk_c, f"missing {path} in map_village_kit.c"
 
+    vk_c += (ROOT / "maps/toolkit/map_dong_son.inl").read_text(encoding="utf-8")
     pairs = [
+        ("VillageKit_DrawDongSonPloughshares", "dong_son_ploughshares", "MAP_PROP_DONG_SON_PLOUGHSHARES"),
+        ("VillageKit_DrawDongSonHouse", "dong_son_house", "MAP_PROP_DONG_SON_HOUSE"),
+        ("VillageKit_DrawDongSonDrum", "dong_son_drum", "MAP_PROP_DONG_SON_DRUM"),
         ("VillageKit_DrawSemiCircularWellCourt", "semicircular_well_court", "MAP_PROP_SEMICIRCULAR_WELL_COURT"),
         ("VillageKit_DrawBronzeFoundry", "bronze_foundry", "MAP_PROP_BRONZE_FOUNDRY"),
         ("VillageKit_DrawNoodleStall", "noodle_stall", "MAP_PROP_NOODLE_STALL"),
@@ -67,6 +74,7 @@ def check_manifests():
     assert manifest["schema_version"] == 1
     seen_anchors = set()
     known_kinds = {
+        "dong_son_drum", "dong_son_house", "dong_son_ploughshares",
         "stone_lantern", "house", "pavilion", "market_stall", "stone_well", "water_jar",
         "paving", "footbridge", "village_gate", "haystack", "bamboo_fence", "bamboo_gate",
         "well_court", "lantern_row", "fishing_net_rack", "training_rack", "ward_archway",
@@ -87,6 +95,14 @@ def check_manifests():
             assert p["id"] not in ids, f"duplicate prop {p['id']} in {z['id']}"
             ids.add(p["id"])
             assert p["kind"] in known_kinds, f"unknown kind {p['kind']}"
+            if p["kind"] == "water_jar":
+                assert 0.1 < p["w"] < 1.6
+            if p["kind"] in ("dong_son_drum", "dong_son_house"):
+                assert any((c["x"], c["z"]) == (p["x"], p["z"]) and c["top"] > 3.5
+                           for c in z["colliders"]), p["id"]
+                if p["kind"] == "dong_son_house":
+                    assert 5 <= p["w"] <= 16 and 3.6 <= p["d"] <= 8
+                    assert any(c["id"] == p["id"] + "_steps_solid" for c in z["colliders"])
         for c in z.get("colliders", []):
             assert c["id"] not in ids, f"duplicate collider {c['id']} in {z['id']}"
             ids.add(c["id"])
@@ -94,9 +110,53 @@ def check_manifests():
         "CO_LOA_DEN_THUONG", "CO_LOA_GIENG_NGOC", "CO_LOA_DINH_NGU_TRIEU",
         "CO_LOA_AM_MY_CHAU", "CO_LOA_FOUNDRY", "CO_LOA_MECHANISM_WORKSHOP",
         "CO_LOA_MACH_TRANG", "CO_LOA_NOODLE_STALL", "CO_LOA_CARGO_WHARF",
-        "CO_LOA_CAU_VUC", "CO_LOA_DAM_CA",
+        "CO_LOA_CAU_VUC", "CO_LOA_DAM_CA", "CO_LOA_MA_TRE", "CO_LOA_INNER_CASTING",
     ):
         assert required in seen_anchors, f"missing story anchor {required}"
+
+
+def check_craft_route():
+    src = CO_LOA_C.read_text(encoding="utf-8")
+    roads = src.split("kRoads[] = {", 1)[1].split("};", 1)[0]
+    segments = [list(map(float, re.findall(r"(-?[0-9.]+)f", line)))
+                for line in roads.splitlines() if "{{" in line]
+    zones = [json.loads(path.read_text()) for path in (WORLD_DIR / "zones").glob("*.zone.json")]
+    props = {p["id"]: p for z in zones for p in z["props"]}
+    anchors = {a["id"]: a for z in zones for a in z["anchors"]}
+    colliders = [c for z in zones for c in z["colliders"]]
+    # Southwest of the inner south gate, between the inner moat and middle rampart.
+    drum = props["ma_tre_drum"]
+    assert drum["kind"] == "dong_son_drum" and drum["x"] < 0 and 56 < drum["z"] < 97
+    assert props["ma_tre_tools"]["kind"] == "dong_son_ploughshares"
+    furnace = props["inner_casting"]
+    assert furnace["kind"] == "bronze_foundry" and -44 < furnace["x"] < 0 and 0 < furnace["z"] < 26
+    for name in ("CO_LOA_MA_TRE", "CO_LOA_INNER_CASTING"):
+        point = anchors[name]
+        assert all(abs(c["x"]-point["x"]) > c["rx"]+.4 or
+                   abs(c["z"]-point["z"]) > c["rz"]+.4 for c in colliders), name
+
+    # Walk the lane centre and both shoulders. The timber fence lacks a physical collider.
+    fence = props["foundry_palisade_n"]
+    assert fence["z"] == fence["z2"]
+    assert len(segments) >= 16
+    assert any(ax == 0 and bx == -68 for ax, _, bx, _, _ in segments)
+    for ax, az, bx, bz, width in segments:
+        if min(ax, bx) >= 0:
+            continue
+        length = math.hypot(bx-ax, bz-az)
+        steps = math.ceil(length/.25)
+        for i in range(steps+1):
+            for offset in (0, width-.45, .45-width):
+                x = ax + (bx-ax)*i/steps - offset*(bz-az)/length
+                z = az + (bz-az)*i/steps + offset*(bx-ax)/length
+                for c in colliders:
+                    assert abs(x-c["x"]) > c["rx"]+.35 or abs(z-c["z"]) > c["rz"]+.35, c
+                assert abs(z-fence["z"]) > .5 or not (fence["x"]-.5 < x < fence["x2"]+.5)
+                wood = props["foundry_timber"]
+                assert math.hypot(wood["x"]-x, wood["z"]-z) > 3.0
+                for cart in ("foundry_ore_cart", "mech_ore_cart"):
+                    p = props[cart]
+                    assert math.hypot(p["x"]-x, p["z"]-z) > 1.55, cart
 
 
 def extract_rings():
@@ -204,6 +264,10 @@ int main(void) {
         for (int g = 0; g < ring->gateCount; ++g) {
             Vector2 gc, gt, gn;
             assert(MapEarthwork_GetGateFrame(ring, g, &gc, &gt, &gn));
+            if (g == 0) {
+                assert(gn.y > .99f && ring->gates[g].hasTimberPortal);
+                assert(MapEarthwork_GateDeckY(ring, plainY) > plainY + 4.0f);
+            }
             MapEarthworkSample gs;
             assert(MapEarthwork_Query(ring, gc.x, gc.y, &gs));
             assert(gs.gateMask > 0.99f);
@@ -257,5 +321,6 @@ if __name__ == "__main__":
     check_textures()
     check_toolkit_wiring()
     check_manifests()
+    check_craft_route()
     run_earthwork_c_test()
     print("PASS: test_co_loa.py")

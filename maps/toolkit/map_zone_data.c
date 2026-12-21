@@ -482,6 +482,9 @@ static MapZonePropKind ParsePropKindStr(const char *s)
     if (strcmp(s, "stone_gantry") == 0) return MAP_PROP_STONE_GANTRY;
     if (strcmp(s, "tiered_altar") == 0) return MAP_PROP_TIERED_ALTAR;
     if (strcmp(s, "memorial_shrine") == 0) return MAP_PROP_MEMORIAL_SHRINE;
+    if (strcmp(s, "dong_son_drum") == 0) return MAP_PROP_DONG_SON_DRUM;
+    if (strcmp(s, "dong_son_ploughshares") == 0) return MAP_PROP_DONG_SON_PLOUGHSHARES;
+    if (strcmp(s, "dong_son_house") == 0) return MAP_PROP_DONG_SON_HOUSE;
     if (strcmp(s, "stepped_well") == 0) return MAP_PROP_STEPPED_WELL;
     return MAP_PROP_STONE_LANTERN;
 }
@@ -889,6 +892,13 @@ bool MapZoneData_IsFoliageExcluded(const MapZoneData *data, float x, float z)
             case MAP_PROP_STONE_GANTRY: hw = 3.6f; hd = 2.8f; break;
             case MAP_PROP_TIERED_ALTAR: hw = p->w * 0.5f + 2.4f; hd = p->w * 0.5f + 2.4f; break;
             case MAP_PROP_MEMORIAL_SHRINE: hw = 4.8f; hd = 5.0f; front = 1.6f; break;
+            case MAP_PROP_DONG_SON_PLOUGHSHARES: hw = .9f; hd = .44f; break;
+            case MAP_PROP_DONG_SON_DRUM: hw = hd = .55f; break;
+            case MAP_PROP_DONG_SON_HOUSE:
+                hw = fminf(16, fmaxf(5,p->w))*.5f+.32f;
+                hd = fminf(8, fmaxf(3.6f,p->d))*.5f;
+                front = 1.55f;
+                break;
             case MAP_PROP_STEPPED_WELL: hw = p->w * 0.5f + 1.2f; hd = p->w * 0.5f + 1.2f; break;
             default: continue;
         }
@@ -1161,6 +1171,15 @@ void MapZoneData_DrawProps(const MapZoneData *data,
                 break;
             case MAP_PROP_MEMORIAL_SHRINE:
                 MegalithKit_DrawMemorialSlabShrine(origin, p->yaw, p->seed);
+                break;
+            case MAP_PROP_DONG_SON_PLOUGHSHARES:
+                VillageKit_DrawDongSonPloughshares(origin, p->yaw);
+                break;
+            case MAP_PROP_DONG_SON_DRUM:
+                VillageKit_DrawDongSonDrum(origin, p->yaw);
+                break;
+            case MAP_PROP_DONG_SON_HOUSE:
+                VillageKit_DrawDongSonHouse(origin, p->yaw, p->w, p->d);
                 break;
             case MAP_PROP_STEPPED_WELL:
                 MegalithKit_DrawSteppedWell(origin, p->yaw,

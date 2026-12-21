@@ -18,8 +18,8 @@
     { "id": "mt_gate", "kind": "bamboo_gate", "x": 122.0, "z": 138.0, "yaw": 90.0, "w": 4.2, "grounded": true },
     { "id": "mt_paving", "kind": "paving", "x": 146.0, "z": 136.0, "w": 26.0, "d": 14.0, "grounded": true, "pavingStyle": 1, "seed": 4101 },
     { "id": "mt_noodle", "kind": "noodle_stall", "x": 142.0, "z": 140.0, "yaw": 180.0, "grounded": true, "seed": 4103 },
-    { "id": "mt_house_a", "kind": "house", "x": 136.0, "z": 126.0, "yaw": 0.0, "w": 8.6, "d": 5.2, "h": 2.35, "grounded": true, "roofStyle": 0, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 4109 },
-    { "id": "mt_house_b", "kind": "house", "x": 158.0, "z": 127.0, "yaw": 0.0, "w": 8.2, "d": 5.2, "h": 2.40, "grounded": true, "roofStyle": 3, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 4111 },
+    { "id": "mt_house_a", "kind": "dong_son_house", "x": 136.0, "z": 126.0, "yaw": 0.0, "w": 8.6, "d": 5.2, "grounded": true },
+    { "id": "mt_house_b", "kind": "dong_son_house", "x": 158.0, "z": 127.0, "yaw": 0.0, "w": 8.2, "d": 5.2, "grounded": true },
     { "id": "mt_well", "kind": "well_court", "x": 162.0, "z": 142.0, "yaw": -90.0, "w": 6.0, "d": 6.0, "pavingStyle": 0, "grounded": true, "seed": 4117 },
     { "id": "mt_stall", "kind": "market_stall", "x": 151.0, "z": 141.0, "yaw": 180.0, "grounded": true, "seed": 4121 },
     { "id": "mt_hay_a", "kind": "haystack", "x": 168.0, "z": 126.0, "w": 1.6, "h": 2.8, "grounded": true },
@@ -30,7 +30,9 @@
     { "id": "mt_house_a_solid", "x": 136.0, "z": 126.0, "rx": 4.4, "rz": 2.7, "top": 6.0, "round": false },
     { "id": "mt_house_b_solid", "x": 158.0, "z": 127.0, "rx": 4.2, "rz": 2.7, "top": 6.0, "round": false },
     { "id": "mt_noodle_solid", "x": 142.0, "z": 140.0, "rx": 2.1, "rz": 1.5, "top": 5.2, "round": false },
-    { "id": "mt_well_solid", "x": 162.0, "z": 142.0, "rx": 1.1, "rz": 1.1, "top": 3.8, "round": true }
+    { "id": "mt_well_solid", "x": 162.0, "z": 142.0, "rx": 1.1, "rz": 1.1, "top": 3.8, "round": true },
+    { "id": "mt_house_a_steps_solid", "x": 136.0, "z": 129.4, "rx": 0.68, "rz": 0.68, "top": 3.6, "round": false },
+    { "id": "mt_house_b_steps_solid", "x": 158.0, "z": 130.4, "rx": 0.68, "rz": 0.68, "top": 3.6, "round": false }
   ],
   "water": []
 }

@@ -13,7 +13,8 @@
     { "id": "CO_LOA_GIENG_NGOC", "x": 0.0, "z": 12.0 },
     { "id": "CO_LOA_DEN_THUONG", "x": 0.0, "z": -24.0 },
     { "id": "CO_LOA_DINH_NGU_TRIEU", "x": 30.0, "z": -4.0 },
-    { "id": "CO_LOA_AM_MY_CHAU", "x": 19.0, "z": -20.0 }
+    { "id": "CO_LOA_AM_MY_CHAU", "x": 19.0, "z": -20.0 },
+    { "id": "CO_LOA_INNER_CASTING", "x": -25, "z": 9 }
   ],
   "height_stamps": [
     { "id": "den_thuong_mound", "kind": "rect", "x0": -14.0, "x1": 14.0, "z0": -33.0, "z1": -16.2, "feather": 1.8, "targetY": 3.60 }
@@ -28,12 +29,24 @@
     { "id": "inner_lantern_row_w", "kind": "lantern_row", "x": -3.6, "z": 28.0, "x2": -3.6, "z2": 18.0, "bays": 2, "w": 0.0, "grounded": true, "seed": 2119 },
     { "id": "inner_lantern_row_e", "kind": "lantern_row", "x": 3.6, "z": 28.0, "x2": 3.6, "z2": 18.0, "bays": 2, "w": 0.0, "grounded": true, "seed": 2123 },
     { "id": "am_lantern_w", "kind": "stone_lantern", "x": 15.8, "z": -16.8, "grounded": true },
-    { "id": "am_lantern_e", "kind": "stone_lantern", "x": 22.2, "z": -16.8, "grounded": true }
+    { "id": "am_lantern_e", "kind": "stone_lantern", "x": 22.2, "z": -16.8, "grounded": true },
+    { "id": "western_hall", "kind": "dong_son_house", "x": -30, "z": -5.5, "yaw": 0, "grounded": true, "w": 11, "d": 5.2 },
+    { "id": "inner_casting", "kind": "bronze_foundry", "x": -30, "z": 9, "yaw": 90, "grounded": true, "flag": false, "seed": 2283 },
+    { "id": "inner_moulds", "kind": "bronze_artifact_table", "x": -25.2, "z": 5.5, "yaw": 0, "grounded": true, "seed": 2284 },
+    { "id": "inner_slag", "kind": "slag_mold_heap", "x": -33.8, "z": 10, "yaw": 25, "grounded": true, "seed": 2285 },
+    { "id": "inner_fuel", "kind": "timber_stack", "x": -35, "z": 5, "yaw": 90, "grounded": true, "bays": 3, "seed": 2286 },
+    { "id": "inner_jar", "kind": "water_jar", "w": 1.05, "x": -26.8, "z": 6.9, "yaw": 0, "grounded": true },
+    { "id": "court_drum", "kind": "dong_son_drum", "x": -6.5, "z": 21, "yaw": 35, "grounded": true }
   ],
   "colliders": [
     { "id": "dinh_solid", "x": 32.0, "z": -4.0, "rx": 3.4, "rz": 5.8, "top": 7.6, "round": false },
     { "id": "am_solid", "x": 19.0, "z": -20.0, "rx": 2.6, "rz": 2.6, "top": 6.8, "round": true },
-    { "id": "gieng_well_solid", "x": 0.0, "z": 8.7, "rx": 2.3, "rz": 2.3, "top": 3.8, "round": true }
+    { "id": "gieng_well_solid", "x": 0.0, "z": 8.7, "rx": 2.3, "rz": 2.3, "top": 3.8, "round": true },
+    { "id": "western_hall_solid", "x": -30, "z": -5.5, "rx": 5.64, "rz": 2.74, "top": 9.8, "round": false },
+    { "id": "western_hall_steps_solid", "x": -30, "z": -2.1, "rx": 0.64, "rz": 0.72, "top": 3.6, "round": false },
+    { "id": "inner_casting_solid", "x": -30, "z": 9, "rx": 1.95, "rz": 2.85, "top": 4.45, "round": false },
+    { "id": "inner_moulds_solid", "x": -25.2, "z": 5.5, "rx": 1.34, "rz": 0.57, "top": 3.44, "round": false },
+    { "id": "court_drum_solid", "x": -6.5, "z": 21, "rx": 0.49, "rz": 0.49, "top": 3.88, "round": true }
   ],
   "water": []
 }

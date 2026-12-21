@@ -2478,6 +2478,8 @@ void VillageKit_DrawSemiCircularWellCourt(Vector3 origin, float yawDeg, float po
     }
 }
 
+#include "maps/toolkit/map_dong_son.inl"
+
 void VillageKit_DrawBronzeArtifactTable(Vector3 origin, float yawDeg, unsigned int seed)
 {
     if (!s_ready) VillageKit_Init();

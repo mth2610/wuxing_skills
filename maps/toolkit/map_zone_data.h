@@ -97,6 +97,9 @@ typedef enum {
     MAP_PROP_TIERED_ALTAR,    // "tiered_altar": w=baseSize, bays=tiers (Nam Giao motif)
     MAP_PROP_MEMORIAL_SHRINE, // "memorial_shrine": quiet stone-slab memorial shrine
     MAP_PROP_STEPPED_WELL,    // "stepped_well": w=size (deep square stepped purification well)
+    MAP_PROP_DONG_SON_DRUM,  // "dong_son_drum": Cổ Loa I on an inclined cradle
+    MAP_PROP_DONG_SON_HOUSE, // "dong_son_house": w=deck width, d=deck depth
+    MAP_PROP_DONG_SON_PLOUGHSHARES, // "dong_son_ploughshares": Mả Tre farm tools
 } MapZonePropKind;
 
 typedef struct {

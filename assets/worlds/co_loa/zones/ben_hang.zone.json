@@ -14,7 +14,10 @@
     { "id": "CO_LOA_DAM_CA", "x": 196.0, "z": 6.0 }
   ],
   "height_stamps": [
-    { "id": "wharf_quay", "kind": "rect", "x0": 24.0, "x1": 78.0, "z0": 206.0, "z1": 226.0, "feather": 4.0, "targetY": 2.40 }
+    { "id": "wharf_quay", "kind": "rect", "x0": 24.0, "x1": 78.0, "z0": 206.0, "z1": 226.0, "feather": 4.0, "targetY": 2.40 },
+    { "id": "cau_vuc_approach", "kind": "rect", "x0": -3, "x1": 7, "z0": 199, "z1": 226, "feather": 2, "targetY": 2.4 },
+    { "id": "dam_ca_quay", "kind": "rect", "x0": 162, "x1": 176, "z0": -6, "z1": 16, "feather": 1.5, "targetY": 2.4 },
+    { "id": "river_ward", "kind": "rect", "x0": -21, "x1": -5, "z0": 203, "z1": 220, "feather": 2, "targetY": 2.4 }
   ],
   "props": [
     { "id": "wharf_arch", "kind": "ward_archway", "x": 24.0, "z": 216.0, "yaw": 90.0, "w": 5.2, "grounded": true },
@@ -33,11 +36,16 @@
     { "id": "cau_vuc_lantern_e", "kind": "stone_lantern", "x": 5.8, "z": 221.5, "grounded": true },
     { "id": "cau_vuc_brazier_w", "kind": "bronze_brazier", "x": -3.2, "z": 219.6, "w": 1.05, "grounded": true, "flag": true, "seed": 5137 },
     { "id": "cau_vuc_brazier_e", "kind": "bronze_brazier", "x": 7.2, "z": 219.6, "w": 1.05, "grounded": true, "flag": true, "seed": 5139 },
-    { "id": "cau_vuc_dig_table", "kind": "bronze_artifact_table", "x": -14.0, "z": 218.0, "yaw": 18.0, "grounded": true, "seed": 5141 }
+    { "id": "cau_vuc_dig_table", "kind": "bronze_artifact_table", "x": -14.0, "z": 218.0, "yaw": 18.0, "grounded": true, "seed": 5141 },
+    { "id": "river_ward", "kind": "dong_son_house", "x": -13, "z": 209.3, "yaw": 0, "grounded": true, "w": 9.4, "d": 5.6 },
+    { "id": "river_ward_net", "kind": "fishing_net_rack", "x": -19, "z": 215, "yaw": 30, "grounded": true, "seed": 5147 },
+    { "id": "river_ward_jar", "kind": "water_jar", "w": 1.05, "x": -9, "z": 214, "yaw": 0, "grounded": true }
   ],
   "colliders": [
     { "id": "wharf_cargo_solid", "x": 54.0, "z": 212.0, "rx": 5.8, "rz": 3.4, "top": 6.8, "round": false },
-    { "id": "wharf_stall_solid", "x": 35.0, "z": 214.0, "rx": 1.7, "rz": 1.2, "top": 5.2, "round": false }
+    { "id": "wharf_stall_solid", "x": 35.0, "z": 214.0, "rx": 1.7, "rz": 1.2, "top": 5.2, "round": false },
+    { "id": "river_ward_solid", "x": -13, "z": 209.3, "rx": 4.84, "rz": 2.94, "top": 9.8, "round": false },
+    { "id": "river_ward_steps_solid", "x": -13, "z": 212.9, "rx": 0.64, "rz": 0.72, "top": 3.6, "round": false }
   ],
   "water": []
 }
