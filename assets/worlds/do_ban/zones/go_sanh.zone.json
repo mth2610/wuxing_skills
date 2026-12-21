@@ -3,30 +3,51 @@
   "builder": "go_sanh",
   "minX": -186.0,
   "minZ": 94.0,
-  "maxX": -110.0,
+  "maxX": -26,
   "maxZ": 162.0,
   "loadRadius": 540.0,
   "unloadRadius": 660.0,
   "hasPatch": false,
   "anchors": [
     { "id": "DO_BAN_GO_SANH", "x": -148.0, "z": 128.0 },
-    { "id": "DO_BAN_KILN_YARD", "x": -142.0, "z": 134.0 }
+    { "id": "DO_BAN_KILN_YARD", "x": -142.0, "z": 134.0 },
+    { "id": "DO_BAN_KILN_FIREBOX", "x": -155, "z": 116 },
+    { "id": "DO_BAN_GLAZED_WARES", "x": -146, "z": 132 }
   ],
   "height_stamps": [
     { "id": "go_sanh_pad", "kind": "rect", "x0": -172.0, "x1": -124.0, "z0": 108.0, "z1": 150.0, "feather": 6.0, "targetY": 3.20 }
   ],
   "props": [
     { "id": "gs_paving", "kind": "paving", "x": -148.0, "z": 128.0, "w": 30.0, "d": 22.0, "grounded": true, "pavingStyle": 2, "seed": 6301 },
-    { "id": "gs_kiln_a", "kind": "go_sanh_kiln", "x": -153.0, "z": 127.0, "yaw": 0.0, "grounded": true, "flag": true, "seed": 6303 },
-    { "id": "gs_kiln_b", "kind": "go_sanh_kiln", "x": -141.0, "z": 128.0, "yaw": 8.0, "grounded": true, "flag": true, "seed": 6305 },
+    { "id": "gs_kiln_a", "kind": "go_sanh_kiln", "x": -155, "z": 125, "yaw": 0.0, "grounded": true, "flag": true, "seed": 6303 },
     { "id": "gs_house", "kind": "house", "x": -147.0, "z": 141.0, "yaw": 180.0, "w": 9.8, "d": 5.4, "h": 2.55, "grounded": true, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 6307 },
     { "id": "gs_brazier_w", "kind": "champa_brazier", "x": -158.0, "z": 135.0, "w": 1.0, "grounded": true, "flag": true, "seed": 6309 },
-    { "id": "gs_stall", "kind": "market_stall", "x": -136.0, "z": 138.0, "yaw": -90.0, "grounded": true, "seed": 6311 }
+    { "id": "gs_stall", "kind": "market_stall", "x": -136.0, "z": 138.0, "yaw": -90.0, "grounded": true, "seed": 6311 },
+    { "id": "gs_wares_1", "kind": "go_sanh_wares", "x": -146, "z": 130, "yaw": 0, "grounded": true, "seed": 6401 },
+    { "id": "gs_wares_2", "kind": "go_sanh_wares", "x": -139, "z": 123, "yaw": 90, "grounded": true, "seed": 6402 },
+    { "id": "gs_wares_3", "kind": "go_sanh_wares", "x": -89, "z": 129, "yaw": 0, "grounded": true, "seed": 6403 },
+    { "id": "gs_wares_4", "kind": "go_sanh_wares", "x": -42, "z": 140, "yaw": 180, "grounded": true, "seed": 6404 },
+    { "id": "gs_shed_1", "kind": "house", "x": -141, "z": 118, "yaw": 0, "grounded": true, "w": 7.4, "d": 4.4, "h": 2.35, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "seed": 6421 },
+    { "id": "gs_shed_2", "kind": "house", "x": -89, "z": 124, "yaw": 0, "grounded": true, "w": 7.4, "d": 4.4, "h": 2.35, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "seed": 6422 },
+    { "id": "gs_shed_3", "kind": "house", "x": -42, "z": 145, "yaw": 180, "grounded": true, "w": 7.4, "d": 4.4, "h": 2.35, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "seed": 6423 },
+    { "id": "gs_jar_1", "kind": "water_jar", "x": -150, "z": 122, "yaw": 0, "grounded": true, "w": 1.1 },
+    { "id": "gs_jar_2", "kind": "water_jar", "x": -149, "z": 122.8, "yaw": 0, "grounded": true, "w": 0.88 },
+    { "id": "gs_jar_3", "kind": "water_jar", "x": -143, "z": 130, "yaw": 0, "grounded": true, "w": 1.1 },
+    { "id": "gs_jar_4", "kind": "water_jar", "x": -94, "z": 128, "yaw": 0, "grounded": true, "w": 0.88 },
+    { "id": "gs_jar_5", "kind": "water_jar", "x": -47, "z": 140, "yaw": 0, "grounded": true, "w": 1.1 }
   ],
   "colliders": [
-    { "id": "gs_kiln_a_solid", "x": -153.0, "z": 127.0, "rx": 2.8, "rz": 4.4, "top": 6.8, "round": false },
-    { "id": "gs_kiln_b_solid", "x": -141.0, "z": 128.0, "rx": 2.8, "rz": 4.4, "top": 6.8, "round": false },
-    { "id": "gs_house_solid", "x": -147.0, "z": 141.0, "rx": 5.0, "rz": 2.8, "top": 7.2, "round": false }
+    { "id": "gs_kiln_a_solid", "x": -155, "z": 129.7, "rx": 5, "rz": 2.45, "top": 6.2, "round": false },
+    { "id": "gs_house_solid", "x": -147.0, "z": 141.0, "rx": 5.0, "rz": 2.8, "top": 7.2, "round": false },
+    { "id": "gs_chamber_solid", "x": -155, "z": 125, "rx": 3.87, "rz": 2.25, "top": 5.95, "round": false },
+    { "id": "gs_firebox_solid", "x": -155, "z": 120.35, "rx": 2.65, "rz": 2.4, "top": 5.65, "round": false },
+    { "id": "gs_wares_1_solid", "x": -146, "z": 130, "rx": 1.82, "rz": 0.5, "top": 4.95, "round": false },
+    { "id": "gs_wares_2_solid", "x": -139, "z": 123, "rx": 0.5, "rz": 1.82, "top": 4.95, "round": false },
+    { "id": "gs_wares_3_solid", "x": -89, "z": 129, "rx": 1.82, "rz": 0.5, "top": 4.95, "round": false },
+    { "id": "gs_wares_4_solid", "x": -42, "z": 140, "rx": 1.82, "rz": 0.5, "top": 4.95, "round": false },
+    { "id": "gs_shed_1_solid", "x": -141, "z": 118, "rx": 3.7, "rz": 2.22, "top": 7.2, "round": false },
+    { "id": "gs_shed_2_solid", "x": -89, "z": 124, "rx": 3.7, "rz": 2.22, "top": 7.2, "round": false },
+    { "id": "gs_shed_3_solid", "x": -42, "z": 145, "rx": 3.7, "rz": 2.22, "top": 7.2, "round": false }
   ],
   "water": []
 }

@@ -104,6 +104,7 @@
 ## 10. Core layer (`core/`, `environment/`, `maps/`, common shaders)
 
 ### 10.1 General
+- For a lined basin, share the finished floor and tread elevations between walking and water sampling. Keep any extra terrain excavation under the lining separate from the playable depth.
 - Set zone prop `w` explicitly for scale-based props such as `water_jar`. The shared parser defaults width to 8 m for buildings, which makes a jar eight times its intended size.
 - DEM terrain and water must share grid diagonals and quantized heights; preserve projected metre units, NoData and provenance. Label geology/ecology proxies and reconstructed bathymetry as inferred.
 - Meadow habitat and canopy colors must agree between the CPU blade bake, ecology texture and distant ground. Keep `meadow_palette.h` and its GLSL counterpart synchronized; contour mist thresholds must remain below interior relief. Canonical GPU LOD reconstruction must retain the CPU authoring tip floor, bend and droop; compare all visible and shadow descriptors.
@@ -203,6 +204,7 @@
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-21 | Codex | §10.1 Lined basin heights | `map_champa_kit.c`, `do_ban.c`, `test_do_ban.py` | Ground-truth |
 | 2026-12-21 | Codex | §10.1 Zone prop scale | `map_zone_data.c`, `test_co_loa.py` | Ground-truth |
 | 2026-12-12 | Codex | §7 Atmospheric extinction | `environment/volumetric/shaders/fog_media_common.glsl` | Ground-truth |
 | 2026-12-05 | Codex | §6 In-place creature gait playback | `game/horde_renderer.c`, Vulkan locomotion validation | Ground-truth |

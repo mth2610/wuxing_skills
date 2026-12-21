@@ -100,6 +100,7 @@ typedef enum {
     MAP_PROP_DONG_SON_DRUM,  // "dong_son_drum": Cổ Loa I on an inclined cradle
     MAP_PROP_DONG_SON_HOUSE, // "dong_son_house": w=deck width, d=deck depth
     MAP_PROP_DONG_SON_PLOUGHSHARES, // "dong_son_ploughshares": Mả Tre farm tools
+    MAP_PROP_GO_SANH_WARES,  // "go_sanh_wares": rack of glazed jars and bowls
 } MapZonePropKind;
 
 typedef struct {

@@ -66,10 +66,10 @@ static const MapEarthworkStyle kDoBanLateriteStyle = {
 };
 
 // ============================================================================
-// Archaeological Two-Ring Laterite Fortifications (CW winding -> outwardSign=+1)
+// Two moated rings outside the low court enclosure. Compressed interpretation of the layered citadel (CW winding -> outwardSign=+1)
 // ============================================================================
 
-// Thành Nội / Tử Cấm Thành (Hoàng Đế inner enclosure around Tháp Cánh Tiên)
+// Thành Nội. The later bathing court is represented inside this gameplay ring.
 static const Vector2 kInnerPts[] = {
     {-92.0f, -78.0f}, {92.0f, -78.0f}, {92.0f, 86.0f}, {-92.0f, 86.0f},
 };
@@ -95,19 +95,22 @@ static const MapEarthworkRing kInnerRing = {
 // Thành Ngoại (outer earthen/laterite rampart encircling citadel, Gò Sành & ritual hill)
 static const Vector2 kOuterPts[] = {
     {-218.0f, -172.0f}, {0.0f, -196.0f}, {204.0f, -166.0f}, {238.0f, -40.0f},
-    {228.0f,  108.0f},  {162.0f, 188.0f}, {-10.0f, 200.0f}, {-204.0f, 178.0f},
+    {228.0f,  108.0f},  {96.0f, 196.0f}, {-96.0f, 196.0f}, {-204.0f, 178.0f},
     {-236.0f,  42.0f},
 };
 static const MapEarthworkGate kOuterGates[] = {
-    {.edgeIndex = 6, .tCenter = 0.48f, .clearWidth = 12.0f, .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 6.0f, .bridgeRise = 0.45f}, // Cửa Nam Ngoại
-    {.edgeIndex = 3, .tCenter = 0.55f, .clearWidth = 9.5f,  .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 5.0f, .bridgeRise = 0.42f}, // Cửa Đông Ngoại
+    {.edgeIndex = 5, .tCenter = 0.50f, .clearWidth = 12.0f, .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 6.0f, .bridgeRise = 0.45f}, // Cửa Nam Ngoại
+    {.edgeIndex = 3, .tCenter = 40.0f/148.0f, .clearWidth = 9.5f,  .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 5.0f, .bridgeRise = 0.42f}, // Cửa Đông Ngoại
     {.edgeIndex = 0, .tCenter = 0.52f, .clearWidth = 9.0f,  .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 4.8f, .bridgeRise = 0.40f}, // Cửa Bắc Ngoại
     {.edgeIndex = 8, .tCenter = 0.50f, .clearWidth = 9.0f,  .hasMoatBridge = true, .hasTimberPortal = true, .bridgeWidth = 4.8f, .bridgeRise = 0.40f}, // Cửa Tây Ngoại
+    // Tân Khai. The offset from the axial Vệ gate is compressed for play.
+    {.edgeIndex = 5, .tCenter = .125f, .clearWidth = 9, .hasMoatBridge = true,
+     .hasTimberPortal = true, .bridgeWidth = 4.8f, .bridgeRise = .40f},
 };
 static const MapEarthworkBastion kOuterBastions[] = {
-    {.edgeIndex = 6, .tCenter = 0.25f, .width = 13.0f, .projection = 6.2f, .extraHeight = 0.70f},
-    {.edgeIndex = 6, .tCenter = 0.72f, .width = 13.0f, .projection = 6.2f, .extraHeight = 0.70f},
-    {.edgeIndex = 3, .tCenter = 0.28f, .width = 12.0f, .projection = 5.8f, .extraHeight = 0.65f},
+    {.edgeIndex = 5, .tCenter = 0.25f, .width = 13.0f, .projection = 6.2f, .extraHeight = 0.70f},
+    {.edgeIndex = 5, .tCenter = 0.72f, .width = 13.0f, .projection = 6.2f, .extraHeight = 0.70f},
+    {.edgeIndex = 3, .tCenter = 0.62f, .width = 12.0f, .projection = 5.8f, .extraHeight = 0.65f},
     {.edgeIndex = 1, .tCenter = 0.50f, .width = 12.0f, .projection = 5.8f, .extraHeight = 0.65f},
 };
 static const MapEarthworkRing kOuterRing = {
@@ -115,7 +118,7 @@ static const MapEarthworkRing kOuterRing = {
     .height = 5.6f, .crestWidth = 5.6f, .outerSlopeWidth = 3.8f, .innerSlopeWidth = 8.4f,
     .footStoneHeight = 1.25f, .moatOffset = 2.0f, .moatWidth = 13.0f, .moatDepth = 3.0f,
     .undulationAmp = 0.22f,
-    .gates = kOuterGates, .gateCount = 4,
+    .gates = kOuterGates, .gateCount = 5,
     .bastions = kOuterBastions, .bastionCount = 4,
     .seed = 502u,
     .style = &kDoBanLateriteStyle,
@@ -125,21 +128,57 @@ static const MapEarthworkRing *const kAllRings[2] = {&kInnerRing, &kOuterRing};
 
 // Axial sandstone & brick ceremonial road network
 static const MapSurfacePathSegment kRoads[] = {
-    // South approach -> Đôi voi đá -> Nam Lâu Gopura -> Hồ Bán Nguyệt
-    {{0.0f, 108.0f}, {0.0f, 186.0f}, 3.2f},
-    {{0.0f, 226.0f}, {0.0f, 286.0f}, 3.0f},
-    {{0.0f, 64.0f},  {0.0f, 82.0f},  2.9f},
-    // East sacred axis out from Tháp Cánh Tiên Gopura
-    {{30.0f, 0.0f},  {84.0f, 0.0f},  2.8f},
-    {{104.0f, 0.0f}, {226.0f, 0.0f}, 2.6f},
-    // Branches to Weaving Court, Gò Sành kiln quarter, and fictional Shadowless Tower
-    {{0.0f, 26.0f},  {46.0f, 26.0f}, 2.0f},
-    {{-2.0f, 134.0f}, {-134.0f, 134.0f}, 2.4f},
-    {{-98.0f, -12.0f}, {-146.0f, -100.0f}, 2.0f},
+    // Gaps coincide with bridge decks. The south processional lane stays dry between the baths.
+    {{0, 266.3f}, {0, 286}, 2.7f},
+    {{0, 219.7f}, {0, 221.9f}, 2.7f},
+    {{0, 105.3f}, {0, 202.9f}, 3.0f},
+    {{0, 37}, {0, 91.5f}, 2.8f},
+    // Walk around the sanctuary wall to its east entrance, then to the looms.
+    {{0, 37}, {40, 37}, 1.9f},
+    {{40, 37}, {40, 0}, 1.9f},
+    {{40, 26}, {45, 26}, 1.8f},
+    {{30.8f, 0}, {97.5f, .72f}, 2.8f},
+    {{111.3f, .72f}, {242, -.44f}, 2.5f},
+    {{259, .65f}, {270, 1.4f}, 2.4f},
+    // Western approach avoids the wall and the banyan, then crosses the west bridge.
+    {{0, 37}, {-29, 37}, 1.85f},
+    {{-29, 37}, {-49, 43}, 1.85f},
+    {{-49, 43}, {-60, .72f}, 1.85f},
+    {{-60, .72f}, {-97.5f, .72f}, 1.85f},
+    {{-111.3f, .72f}, {-124, .72f}, 1.85f},
+    {{-124, .72f}, {-129, -48}, 1.85f},
+    {{-129, -48}, {-145, -100}, 1.85f},
+    {{-1, 134}, {-133, 134}, 2.4f},
+    {{0, 159}, {72, 159}, 1.9f},
+    {{72, 159}, {72, 202.9f}, 1.9f},
+    {{72, 219.7f}, {72, 225}, 1.9f},
+    {{72, 225}, {12, 225}, 1.9f},
+    {{12, 225}, {0, 221}, 1.9f},
+    {{24, 58.5f}, {40, 58.5f}, 1.6f},
+    {{40, 58.5f}, {40, 37}, 1.6f},
+    {{-24, 58.5f}, {-45, 58.5f}, 1.6f},
+    {{-45, 58.5f}, {-49, 43}, 1.6f},
 };
 
+// Tử Cấm Thành. Leave openings on all four sides and raise the SE corner.
+// Shared by the bake, vegetation exclusions and movement colliders.
+typedef struct { float x, z, width, depth, height; } DbWall;
+static const DbWall kCourtWalls[] = {
+    {-18.5f,42,31,1.5f,1.8f}, {18.5f,42,31,1.5f,1.8f},
+    {-19,74,30,1.5f,1.8f}, {16,74,24,1.5f,1.8f}, {31,74,6,1.5f,3.1f},
+    {-34,49.25f,1.5f,13,1.8f}, {-34,67.25f,1.5f,12,1.8f},
+    {34,49.25f,1.5f,13,1.8f}, {34,64.25f,1.5f,6,1.8f}, {34,70.25f,1.5f,6,3.1f},
+};
+enum { DB_COURT_WALL_COUNT = sizeof(kCourtWalls)/sizeof(kCourtWalls[0]) };
+
+static const ChampaBath kBaths[] = {
+    {{-15, DB_PLAIN_Y, 56}, 8.5f, 1.6f},
+    {{ 15, DB_PLAIN_Y, 56}, 8.5f, 1.6f},
+};
+#define DB_BATH_WATER_Y (DB_PLAIN_Y - .38f)
+
 static const Vector3 kSouthBridgeStart = {0.0f, DB_PLAIN_Y, 222.0f};
-static const Vector3 kSouthBridgeEnd   = {0.0f, DB_PLAIN_Y, 260.0f};
+static const Vector3 kSouthBridgeEnd   = {0.0f, DB_PLAIN_Y, 266.0f};
 
 // ============================================================================
 // Lighting Phases (default: sun-drenched Binh Dinh golden-crimson late afternoon)
@@ -201,7 +240,7 @@ static int                   s_zoneLoadedCount;
 static DbTerrainTile         s_tiles[DB_MAX_TILES];
 static int                   s_tileCount;
 static Model                 s_roadsModel;
-static MapWaterSurface       s_waterSurf;
+static MapWaterSurface       s_waterSurf, s_bathWater;
 static Texture2D             s_terrainGrain;
 static MapSurfaceShader      s_terrainShader;
 static MapSurfaceShader      s_staticShader;
@@ -262,12 +301,10 @@ static float DbRiverMask(float x, float z)
     return 1.0f - DbSmooth(11.0f, 16.5f, d);
 }
 
-static float DbHoBanNguyetMask(float x, float z)
+static float DbBathFloor(float x, float z, void *ctx)
 {
-    // Keep z <= 58.6 and r <= 10.7 submerged so coarse 2.5 m grid fills Hồ Bán Nguyệt cleanly.
-    if (z >= 58.6f) return 0.0f;
-    const float r = hypotf(x, z - 58.0f);
-    return 1.0f - DbSmooth(10.1f, 10.7f, r);
+    (void)ctx;
+    return ChampaKit_BathHeight(&kBaths[x > 0], x, z);
 }
 
 static float DbDemHeight(float x, float z)
@@ -283,7 +320,10 @@ static float DbTerrainBedY(float x, float z)
 
     // Inside playable core: smooth out the Copernicus DSM tower spike around Tháp Cánh Tiên
     // and terrace cleanly at DB_PLAIN_Y, blending 100% back into the real DEM by ±300 m.
-    const float blendToDem = DbSmooth(240.0f, 300.0f, boxDist);
+    float blendToDem = DbSmooth(240.0f, 300.0f, boxDist);
+    // Keep both landing strips at deck height until clear of the abutments.
+    if (z > 256) blendToDem *= 1-(1-DbSmooth(4,12,fabsf(x)))*DbSmooth(256,264,z)*(1-DbSmooth(268,284,z));
+    if (x > 240) blendToDem *= 1-(1-DbSmooth(5,12,fabsf(z)))*(1-DbSmooth(261,283,x));
     float coreY = DB_PLAIN_Y;
 
     for (int i = 0; i < s_zoneLoadedCount; ++i)
@@ -291,8 +331,12 @@ static float DbTerrainBedY(float x, float z)
 
     const float rv = DbRiverMask(x, z);
     if (rv > 0.0f) coreY = Lerp(coreY, -0.8f, rv);
-    const float hb = DbHoBanNguyetMask(x, z);
-    if (hb > 0.0f) coreY = Lerp(coreY, 0.35f, hb);
+    // Cut slightly under the coping to hide the transition to the terrain grid.
+    if (fabsf(x) < 25 && z > 46 && z < 57) {
+        const ChampaBath *bath = &kBaths[x > 0];
+        if (z < bath->bank.z+.32f && hypotf(x-bath->bank.x,z-bath->bank.z) < bath->radius+.35f)
+            coreY = bath->bank.y-bath->depth;
+    }
 
     for (int i = 0; i < 2; ++i)
         coreY = MapEarthwork_ShapeTerrain(kAllRings[i], x, z, coreY);
@@ -315,7 +359,7 @@ static float DbWaterBedCb(float x, float z, void *ctx)
         if (MapEarthwork_SampleMoat(kAllRings[r], x, z, DB_PLAIN_Y, DB_WATER_Y, &sy, &depth))
             return sy - depth;
     }
-    if (DbRiverMask(x, z) > 0.05f || DbHoBanNguyetMask(x, z) > 0.05f) {
+    if (DbRiverMask(x, z) > 0.05f) {
         const float y = DbTerrainBedY(x, z);
         if (y < DB_WATER_Y) return y;
     }
@@ -350,6 +394,7 @@ static float DbWalkHeight(float x, float z)
         float ry;
         if (MapEarthwork_SampleWalkHeight(kAllRings[r], x, z, DB_PLAIN_Y, &ry)) return ry;
     }
+    if (fabsf(x) < 25 && z > 46 && z < 57) return DbBathFloor(x,z,NULL);
     return DbTerrainBedY(x, z);
 }
 
@@ -362,6 +407,13 @@ static float DbWalkHeightCb(float x, float z, void *ctx)
 static bool DbIsFoliageExcluded(float x, float z, void *ctx)
 {
     (void)ctx;
+    if (fabsf(x) < 25 && z > 46 && z < 58) return true;
+    if (fabsf(x) < 36 && z > 40 && z < 76) {
+        for (int i = 0; i < DB_COURT_WALL_COUNT; ++i) {
+            const DbWall *w = &kCourtWalls[i];
+            if (fabsf(x-w->x)<w->width*.5f+.5f && fabsf(z-w->z)<w->depth*.5f+.5f) return true;
+        }
+    }
     if (DbTerrainBedY(x, z) < DB_WATER_Y + 0.35f) return true;
     if (DbRoadClearance(x, z) < 1.2f) return true;
     // Keep sacred Tháp Cánh Tiên brick court, Gò Sành kiln yard, and fictional tower terrace clear
@@ -423,8 +475,14 @@ bool GetWaterInfoDoBanMap(float x, float z, float *outSurfaceY, float *outDepth)
             return true;
         }
     }
+    const float floor = DbBathFloor(x,z,NULL);
+    if (floor < DB_BATH_WATER_Y) {
+        if (outSurfaceY) *outSurfaceY = DB_BATH_WATER_Y;
+        if (outDepth) *outDepth = DB_BATH_WATER_Y-floor;
+        return true;
+    }
     const float bedY = DbTerrainBedY(x, z);
-    if ((DbRiverMask(x, z) > 0.05f || DbHoBanNguyetMask(x, z) > 0.05f) && bedY < DB_WATER_Y - 0.05f) {
+    if (DbRiverMask(x, z) > 0.05f && bedY < DB_WATER_Y - 0.05f) {
         if (outSurfaceY) *outSurfaceY = DB_WATER_Y;
         if (outDepth) *outDepth = DB_WATER_Y - bedY;
         return true;
@@ -434,12 +492,15 @@ bool GetWaterInfoDoBanMap(float x, float z, float *outSurfaceY, float *outDepth)
 
 void SetWaterInteractorDoBanMap(Vector3 pos, Vector3 vel, float radius)
 {
-    (void)pos; (void)vel; (void)radius;
+    float depth = DB_BATH_WATER_Y-DbBathFloor(pos.x,pos.z,NULL);
+    if (s_bathWater.ready && depth > 0)
+        MapProp_SetWaterInteractor(&s_bathWater,pos,vel,radius,Clamp(depth,0,1));
 }
 
 void AddWaterRippleDoBanMap(Vector3 pos, float radius, float strength)
 {
-    (void)pos; (void)radius; (void)strength;
+    if (s_bathWater.ready && DbBathFloor(pos.x,pos.z,NULL) < DB_BATH_WATER_Y)
+        MapProp_AddWaterRipple(&s_bathWater,pos,radius,strength);
 }
 
 bool DoBan_FindAnchorById(const char *anchorId, Vector3 *outPos)
@@ -507,7 +568,16 @@ static Model DbBuildMeshFromAxes(const float *xs, int cols, const float *zs, int
         const float z = zs[r];
         for (int c = 0; c < cols; ++c) {
             const float x = xs[c];
-            const float y = DbTerrainBedY(x, z);
+            float y = DbTerrainBedY(x, z);
+            // Snap extra courtyard edge samples to the neighbouring coarse triangle.
+            if ((z == 0 || z == 100) && fabsf(x) < 25) {
+                float left = floorf(x/DB_CORE_STEP)*DB_CORE_STEP;
+                y = Lerp(DbTerrainBedY(left,z),DbTerrainBedY(left+DB_CORE_STEP,z),(x-left)/DB_CORE_STEP);
+            }
+            if (fabsf(x) == 100 && z > 45 && z < 60) {
+                float nearZ = floorf(z/DB_CORE_STEP)*DB_CORE_STEP;
+                y = Lerp(DbTerrainBedY(x,nearZ),DbTerrainBedY(x,nearZ+DB_CORE_STEP),(z-nearZ)/DB_CORE_STEP);
+            }
             const float stepSample = (fabsf(x) > 300.0f || fabsf(z) > 300.0f) ? 15.0f : 0.9f;
             const float dx = DbTerrainBedY(x + stepSample, z) - DbTerrainBedY(x - stepSample, z);
             const float dz = DbTerrainBedY(x, z + stepSample) - DbTerrainBedY(x, z - stepSample);
@@ -549,18 +619,33 @@ static Model DbCreateRegionMeshCb(const float *xs, int cols, const float *zs, in
     return DbBuildMeshFromAxes(xs, cols, zs, rows);
 }
 
+// Only the two court tiles need sub-metre samples behind the laterite banks.
+// Keep all original grid vertices and subdivide only across the flat courtyard.
+static int DbCourtAxis(float *values, float start, int cells, float lo, float hi)
+{
+    int n = 0;
+    for (int i = 0; i < cells; ++i) {
+        float v = start+i*DB_CORE_STEP;
+        int div = v >= lo && v < hi ? 10 : 1;
+        for (int j = 0; j < div; ++j) values[n++] = v+j*DB_CORE_STEP/div;
+    }
+    values[n++] = start+cells*DB_CORE_STEP;
+    return n;
+}
+
 static void DbBuildCoreTerrain(void)
 {
     s_tileCount = 0;
-    float xs[DB_TILE_CELLS + 1], zs[DB_TILE_CELLS + 1];
+    float xs[DB_TILE_CELLS*10+1], zs[DB_TILE_CELLS*10+1];
     for (int r = 0; r < DB_CORE_ROWS - 1 && s_tileCount < DB_MAX_TILES; r += DB_TILE_CELLS) {
         const int r1 = (r + DB_TILE_CELLS < DB_CORE_ROWS - 1) ? (r + DB_TILE_CELLS) : (DB_CORE_ROWS - 1);
-        const int nRows = (r1 - r) + 1;
-        for (int i = 0; i < nRows; ++i) zs[i] = DB_CORE_MIN_Z + (float)(r + i) * DB_CORE_STEP;
+        float startZ = DB_CORE_MIN_Z + r*DB_CORE_STEP;
         for (int c = 0; c < DB_CORE_COLS - 1 && s_tileCount < DB_MAX_TILES; c += DB_TILE_CELLS) {
             const int c1 = (c + DB_TILE_CELLS < DB_CORE_COLS - 1) ? (c + DB_TILE_CELLS) : (DB_CORE_COLS - 1);
-            const int nCols = (c1 - c) + 1;
-            for (int i = 0; i < nCols; ++i) xs[i] = DB_CORE_MIN_X + (float)(c + i) * DB_CORE_STEP;
+            float startX = DB_CORE_MIN_X + c*DB_CORE_STEP;
+            bool court = startZ == 0 && (startX == -100 || startX == 0);
+            int nCols = DbCourtAxis(xs,startX,c1-c,-25,court ? 25 : -25);
+            int nRows = DbCourtAxis(zs,startZ,r1-r,45,court ? 60 : 45);
             Model m = DbBuildMeshFromAxes(xs, nCols, zs, nRows);
             if (m.meshCount > 0) {
                 s_tiles[s_tileCount++] = (DbTerrainTile){
@@ -594,6 +679,12 @@ static void DbDrawHoangDeGroup(void *user)
     const Color tint = s_lighting.current.propTint;
     MapEarthwork_DrawRampart(&kInnerRing, DB_PLAIN_Y, NULL, NULL, tint);
     MapEarthwork_DrawGates(&kInnerRing, DB_PLAIN_Y, NULL, NULL, tint);
+    for (int i = 0; i < DB_COURT_WALL_COUNT; ++i) {
+        const DbWall *w = &kCourtWalls[i];
+        ChampaKit_DrawLateriteWall((Vector3){w->x,DB_PLAIN_Y,w->z}, w->width>w->depth ? 0 : 90,
+                                   fmaxf(w->width,w->depth),w->height);
+    }
+    for (int i = 0; i < 2; ++i) ChampaKit_DrawHalfMoonBath(&kBaths[i]);
     if (s_zoneLoadedCount > 1) MapZoneData_DrawProps(&s_zones[1], DbWalkHeightCb, NULL);
 }
 
@@ -616,7 +707,12 @@ static void DbDrawOuterGroup(void *user)
                                        0.16f, 0.14f, 8, ColorTint((Color){76, 52, 38, 255}, tint));
         }
     }
-    // Distant real-DEM hilltop temple silhouette: Tháp Phú Lốc on its actual ~70 m NE peak!
+}
+
+static void DbDrawPhuLocGroup(void *user)
+{
+    (void)user;
+    // The distant hilltop reference has its own culling bounds.
     const ChampaKalanSpec phuLoc = {
         .baseWidth = 10.0f, .totalHeight = 22.0f, .tiers = 4,
         .sandstoneCorners = true, .hasVestibule = true, .litBraziers = false, .glowCore = false, .seed = 7001u,
@@ -637,11 +733,12 @@ static void DbDrawNgonThapAoGroup(void *user)
     if (s_zoneLoadedCount > 3) MapZoneData_DrawProps(&s_zones[3], DbWalkHeightCb, NULL);
 }
 
-static const VillageSceneGroup kSceneGroups[5] = {
+static const VillageSceneGroup kSceneGroups[] = {
     {{{-42.0f, -2.0f, -42.0f}, {48.0f, 28.0f, 42.0f}}, DbDrawCanhTienGroup, NULL, NULL, {18.0f, 6.0f, 0.0f, 0}},
     {{{-116.0f, -2.0f, -104.0f}, {116.0f, 16.0f, 118.0f}}, DbDrawHoangDeGroup, NULL, NULL, {0.0f, 5.0f, 92.0f, 0}},
-    {{{-260.0f, -4.0f, -2900.0f}, {1650.0f, 96.0f, 280.0f}}, DbDrawOuterGroup, NULL, NULL, {0, 0, 0, 0}},
-    {{{-190.0f, -2.0f, 92.0f}, {-108.0f, 14.0f, 166.0f}}, DbDrawGoSanhGroup, NULL, NULL, {-147.0f, 4.5f, 128.0f, 0}},
+    {{{-270.0f, -4.0f, -225.0f}, {270.0f, 18.0f, 280.0f}}, DbDrawOuterGroup, NULL, NULL, {0, 0, 0, 0}},
+    {{{1560,-3,-2850}, {1600,96,-2810}}, DbDrawPhuLocGroup, NULL, NULL, {0}},
+    {{{-190.0f, -2.0f, 92.0f}, {-26.0f, 14.0f, 166.0f}}, DbDrawGoSanhGroup, NULL, NULL, {-147.0f, 4.5f, 128.0f, 0}},
     {{{-196.0f, -2.0f, -150.0f}, {-120.0f, 26.0f, -74.0f}}, DbDrawNgonThapAoGroup, NULL, NULL, {-158.0f, 6.5f, -112.0f, 0}},
 };
 
@@ -698,6 +795,24 @@ static void DbCreateFlora(void)
     MapTreePlacement *trees = MemAlloc(TREE_CAP * sizeof(*trees));
     int count = 0;
     if (trees) {
+        // Shade at the court edges, bridge landings and along the potters' road.
+        static const Vector2 shade[] = {
+            {-28,54},{-31,48},{-22,64},{-15,69},{27,55},{30,50},{22,65},
+            {14,68},{48,15},{68,23},{64,36},{50,37},{-19,117},{19,116},
+            {-22,121},{23,123},{-12,178},{14,184},{-10,218},{11,219},
+            {-28,126},{-32,124},{-36,144},{-55,141},{-63,127},{-68,125},
+            {-79,125},{-98,120},{-108,143},{-112,140},{-130,124},{-165,128},
+        };
+        for (size_t i = 0; i < sizeof(shade)/sizeof(shade[0]); ++i) {
+            float x = shade[i].x, z = shade[i].y, y = DbTerrainBedY(x,z);
+            if (y < DB_PLAIN_Y-.3f || y > DB_PLAIN_Y+.3f) continue;
+            float sc = .92f+.5f*DbHash01(843u+(uint32_t)i);
+            trees[count++] = (MapTreePlacement){
+                .position = {x,y-.12f,z}, .scaleXZ = sc, .scaleY = sc*1.14f,
+                .rotationDeg = 137.5f*i, .phase = DbHash01(217u+(uint32_t)i),
+                .canopyTint = {146,171,103,255}, .archetype = MAP_TREE_VALLEY_BROADLEAF,
+            };
+        }
         for (int i = 0; i < 2200 && count < TREE_CAP; ++i) {
             const uint32_t s = 8400u + (uint32_t)i * 73u;
             const float x = Lerp(-290.0f, 290.0f, DbHash01(s));
@@ -860,7 +975,7 @@ void InitDoBanMap(void)
     s_time = 0.0f;
     s_cameraValid = false;
 
-    // Spawn on South Gate ceremonial axis facing Đôi voi đá, Nam Lâu Gopura & Tháp Cánh Tiên!
+    // Spawn on South Gate ceremonial axis facing Đôi voi đá, south Gopura & Tháp Cánh Tiên!
     s_focus = (Vector3){0.0f, DbWalkHeight(0.0f, 122.0f), 122.0f};
 
     if (s_ready) {
@@ -905,15 +1020,25 @@ void InitDoBanMap(void)
         s_waterSurf = MapProp_WrapDepthWaterModel(
             waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.6f, flow, 7721u));
 
+        MapWaterConfig bath = MapProp_DefaultPondWaterConfig(
+            (Vector3){0, DB_BATH_WATER_Y, 52}, 25, 6, DB_PLAIN_Y, 7781u);
+        bath.maxDepth = kBaths[0].depth + DB_BATH_WATER_Y - DB_PLAIN_Y;
+        Model pools = MapProp_CreateDepthWaterGrid(-25,25,46,57,.32f,DB_BATH_WATER_Y,.16f,
+            bath.shallowColor,bath.deepColor,bath.maxDepth,(Vector2){0,1},DbBathFloor,NULL);
+        s_bathWater = MapProp_WrapDepthWaterModel(pools,bath);
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
         DbCreateFlora();
     }
 
     s_solids.count = 0;
+    for (int i = 0; i < DB_COURT_WALL_COUNT; ++i) {
+        const DbWall *w = &kCourtWalls[i];
+        MapProp_AddSolidCollider(&s_solids,w->x,w->z,w->width*.5f,w->depth*.5f,DB_PLAIN_Y+w->height,false);
+    }
     for (int i = 0; i < s_zoneLoadedCount; ++i) MapZoneData_AddColliders(&s_zones[i], &s_solids);
 
-    VillageScene_Init(&s_scene, kSceneGroups, 5);
+    VillageScene_Init(&s_scene, kSceneGroups, (int)(sizeof(kSceneGroups)/sizeof(kSceneGroups[0])));
     MapManager_SetActiveMetadata(&(MapSpatialMetadata){
         .spawnPoint = s_focus,
         .arenaCenter = {0.0f, DB_PLAIN_Y, 0.0f},
@@ -937,6 +1062,10 @@ void UpdateDoBanMap(float dt)
     if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
     s_time += dt;
     MapLighting_Update(&s_lighting, dt, &s_sky);
+    if (s_bathWater.ready) {
+        MapProp_UpdateWaterSurface(&s_bathWater,dt);
+        MapProp_PrepareWaterSurface(&s_bathWater);
+    }
 }
 
 void DrawDoBanMap(void)
@@ -1006,6 +1135,7 @@ void DrawDoBanMap(void)
 void DrawTransparentDoBanMap(void)
 {
     if (!s_ready) return;
+    if (s_bathWater.ready) MapProp_DrawWaterOverlay(&s_bathWater,s_time);
     if (s_waterSurf.ready) MapProp_DrawWaterOverlay(&s_waterSurf, s_time);
 }
 
@@ -1029,6 +1159,7 @@ void UnloadDoBanMap(void)
     s_roadsModel = (Model){0};
     MapProp_UnloadDebrisSystem(&s_roadDebris);
     MapProp_UnloadWaterSurface(&s_waterSurf);
+    MapProp_UnloadWaterSurface(&s_bathWater);
     MapProp_UnloadRockSystem(&s_bankRocks);
     MapProp_UnloadSkyDome(&s_sky);
     for (int i = 0; i < 2; ++i) MapProp_UnloadLandmarkTree(&s_landmarks[i]);

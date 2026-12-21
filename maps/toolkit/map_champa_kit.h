@@ -25,6 +25,15 @@ typedef struct {
     unsigned int seed;
 } ChampaKalanSpec;
 
+// Hoàng Đế bath. Straight bank centred at grade, basin towards -Z.
+// Uses metre dimensions (radius >= 5 m). Sampled steps share the drawn profile.
+typedef struct {
+    Vector3 bank;
+    float radius, depth;
+} ChampaBath;
+float ChampaKit_BathHeight(const ChampaBath *pool, float x, float z);
+void ChampaKit_DrawHalfMoonBath(const ChampaBath *pool);
+
 // Sync lighting/shadow context (call alongside VillageKit_SetContext).
 void ChampaKit_SetContext(const VillageKitContext *ctx);
 
@@ -47,11 +56,17 @@ void ChampaKit_DrawGopura(Vector3 origin, float yawDeg, float clearWidth,
 void ChampaKit_DrawEnclosureWall(Vector3 a, Vector3 b, float height,
                                  ChampaGroundHeightFn groundFn, void *ctx);
 
+// Laterite court masonry. Local X follows the wall, foundation below grade.
+void ChampaKit_DrawLateriteWall(Vector3 origin, float yawDeg, float length, float height);
+
 // Monumental carved sandstone elephant guardian (Đôi voi đá Champa style).
 void ChampaKit_DrawElephantGuardian(Vector3 origin, float yawDeg, float scale, bool tusked);
 
-// Climbing cross-draft pottery kiln (Lò gốm Gò Sành) with glazed jar drying rack.
+// Cây Quảng kiln reconstruction, firebox at -Z and six rear vents at +Z.
 void ChampaKit_DrawGoSanhKiln(Vector3 origin, float yawDeg, bool active, unsigned int seed);
+
+// Separate rack of celadon bowls and brown jars.
+void ChampaKit_DrawGoSanhWares(Vector3 origin, float yawDeg, unsigned int seed);
 
 // Carved sandstone & terracotta sacred fire brazier altar (đài lửa).
 void ChampaKit_DrawBrazierAltar(Vector3 origin, float yawDeg, float scale, bool lit);

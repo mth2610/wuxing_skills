@@ -118,11 +118,11 @@ bool  MapEarthwork_GetGateBridge(const MapEarthworkRing *ring, int gateIndex,
 // --- VillageBake-Compatible Rendering ---
 // Emits stratified rammed-earth outer scarp, basal stone footing toe, mid-face
 // ceramic-sherd stabilizing courses, compacted earth crest, gentle inner ramp,
-// and protruding earthen bastions. Safe in shadow passes.
+// gate cut faces and protruding earthen bastions. Safe in shadow passes.
 void  MapEarthwork_DrawRampart(const MapEarthworkRing *ring, float baseY,
                                MapEarthworkBaseHeightFn baseFn, void *ctx, Color tint);
 
-// Emits timber-cribbed cut-earth gate cheeks, lintel watch-beams, and moat bridge deck.
+// Emits timber retaining posts, watch decks with beams and moat bridges.
 void  MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                              MapEarthworkBaseHeightFn baseFn, void *ctx, Color tint);
 

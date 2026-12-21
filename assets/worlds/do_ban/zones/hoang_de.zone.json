@@ -12,28 +12,41 @@
     { "id": "DO_BAN_TU_CAM_THANH", "x": 0.0, "z": 62.0 },
     { "id": "DO_BAN_SOUTH_GATE", "x": 0.0, "z": 86.0 },
     { "id": "DO_BAN_HO_BAN_NGUYET", "x": 0.0, "z": 52.0 },
-    { "id": "DO_BAN_WEAVING_COURT", "x": 56.0, "z": 26.0 }
+    { "id": "DO_BAN_WEAVING_COURT", "x": 56.0, "z": 26.0 },
+    { "id": "DO_BAN_BATH_W", "x": -15, "z": 58.2 },
+    { "id": "DO_BAN_BATH_E", "x": 15, "z": 58.2 }
   ],
   "height_stamps": [
     { "id": "weaving_pad", "kind": "rect", "x0": 42.0, "x1": 74.0, "z0": 12.0, "z1": 42.0, "feather": 5.0, "targetY": 3.20 }
   ],
   "props": [
     { "id": "hd_south_gopura", "kind": "champa_gopura", "x": 0.0, "z": 86.0, "yaw": 0.0, "w": 6.4, "h": 7.0, "grounded": true, "seed": 6201 },
-    { "id": "hd_elephant_w", "kind": "champa_elephant", "x": -6.8, "z": 107.2, "yaw": 0.0, "w": 1.38, "grounded": true, "flag": true, "seed": 6203 },
-    { "id": "hd_elephant_e", "kind": "champa_elephant", "x": 6.8, "z": 107.2, "yaw": 0.0, "w": 1.32, "grounded": true, "flag": false, "seed": 6205 },
+    { "id": "hd_elephant_w", "kind": "champa_elephant", "x": -11.7, "z": 111, "yaw": 90, "w": 1.38, "grounded": true, "flag": true, "seed": 6203 },
+    { "id": "hd_elephant_e", "kind": "champa_elephant", "x": 11.7, "z": 111, "yaw": -90, "w": 1.32, "grounded": true, "flag": false, "seed": 6205 },
     { "id": "hd_brazier_sw", "kind": "champa_brazier", "x": -5.6, "z": 111.5, "w": 1.15, "grounded": true, "flag": true, "seed": 6207 },
     { "id": "hd_brazier_se", "kind": "champa_brazier", "x": 5.6, "z": 111.5, "w": 1.15, "grounded": true, "flag": true, "seed": 6209 },
-    { "id": "hd_ho_ban_nguyet", "kind": "semicircular_well_court", "x": 0.0, "y": 3.20, "z": 58.0, "yaw": 0.0, "w": 9.8, "d": 2.2, "grounded": false, "pavingStyle": 2, "seed": 6211 },
     { "id": "hd_weaving_paving", "kind": "paving", "x": 56.0, "z": 26.0, "w": 22.0, "d": 16.0, "grounded": true, "pavingStyle": 2, "seed": 6213 },
     { "id": "hd_weaving_house", "kind": "house", "x": 60.0, "z": 20.0, "yaw": 0.0, "w": 9.6, "d": 5.6, "h": 2.6, "grounded": true, "roofStyle": 1, "wallStyle": 0, "bays": 3, "hasVeranda": true, "hasLamp": true, "seed": 6217 },
     { "id": "hd_loom_a", "kind": "weaving_loom", "x": 51.0, "z": 27.5, "yaw": 12.0, "grounded": true, "seed": 6219 },
     { "id": "hd_loom_b", "kind": "weaving_loom", "x": 56.0, "z": 29.0, "yaw": -10.0, "grounded": true, "seed": 6221 },
-    { "id": "hd_weaving_brazier", "kind": "champa_brazier", "x": 63.0, "z": 29.0, "w": 0.95, "grounded": true, "flag": true, "seed": 6223 }
+    { "id": "hd_weaving_brazier", "kind": "champa_brazier", "x": 63.0, "z": 29.0, "w": 0.95, "grounded": true, "flag": true, "seed": 6223 },
+    { "id": "hd_bath_w_walk", "kind": "paving", "x": -15, "z": 58.5, "yaw": 0, "grounded": true, "w": 19, "d": 3.4, "pavingStyle": 2, "seed": 6199 },
+    { "id": "hd_bath_w_court", "kind": "paving", "x": -15, "z": 45.9, "yaw": 0, "grounded": true, "w": 19, "d": 1.8, "pavingStyle": 2, "seed": 6299 },
+    { "id": "hd_bath_w_approach", "kind": "paving", "x": -4.24, "z": 58.5, "yaw": 0, "grounded": true, "w": 2.58, "d": 3.4, "pavingStyle": 2, "seed": 6399 },
+    { "id": "hd_jar_w", "kind": "water_jar", "x": 56.1, "z": 24.7, "yaw": 0, "grounded": true, "w": 1.12 },
+    { "id": "hd_bath_e_walk", "kind": "paving", "x": 15, "z": 58.5, "yaw": 0, "grounded": true, "w": 19, "d": 3.4, "pavingStyle": 2, "seed": 6201 },
+    { "id": "hd_bath_e_court", "kind": "paving", "x": 15, "z": 45.9, "yaw": 0, "grounded": true, "w": 19, "d": 1.8, "pavingStyle": 2, "seed": 6301 },
+    { "id": "hd_bath_e_approach", "kind": "paving", "x": 4.24, "z": 58.5, "yaw": 0, "grounded": true, "w": 2.58, "d": 3.4, "pavingStyle": 2, "seed": 6401 },
+    { "id": "hd_jar_e", "kind": "water_jar", "x": 63.9, "z": 24.7, "yaw": 0, "grounded": true, "w": 1.12 }
   ],
   "colliders": [
-    { "id": "hd_elephant_w_solid", "x": -6.8, "z": 107.2, "rx": 1.6, "rz": 2.2, "top": 7.5, "round": false },
-    { "id": "hd_elephant_e_solid", "x": 6.8, "z": 107.2, "rx": 1.6, "rz": 2.2, "top": 7.5, "round": false },
-    { "id": "hd_weaving_house_solid", "x": 60.0, "z": 20.0, "rx": 4.9, "rz": 2.9, "top": 7.2, "round": false }
+    { "id": "hd_elephant_w_solid", "x": -11.4, "z": 111, "rx": 2.54, "rz": 1.33, "top": 7.5, "round": false },
+    { "id": "hd_elephant_e_solid", "x": 11.4, "z": 111, "rx": 2.54, "rz": 1.33, "top": 7.5, "round": false },
+    { "id": "hd_weaving_house_solid", "x": 60.0, "z": 20.0, "rx": 4.9, "rz": 2.9, "top": 7.2, "round": false },
+    { "id": "hd_gate_w_solid", "x": -4.5, "z": 86, "rx": 1.475, "rz": 2.91, "top": 10.5, "round": false },
+    { "id": "hd_gate_e_solid", "x": 4.5, "z": 86, "rx": 1.475, "rz": 2.91, "top": 10.5, "round": false },
+    { "id": "hd_loom_a_solid", "x": 51, "z": 27.7, "rx": 1.14, "rz": 1.27, "top": 4.9, "round": false },
+    { "id": "hd_loom_b_solid", "x": 56, "z": 29.2, "rx": 1.12, "rz": 1.26, "top": 4.9, "round": false }
   ],
   "water": []
 }

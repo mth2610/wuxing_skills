@@ -9,7 +9,8 @@
   "unloadRadius": 680.0,
   "hasPatch": false,
   "anchors": [
-    { "id": "DO_BAN_SHADOWLESS_TOWER", "x": -158.0, "z": -112.0 }
+    { "id": "DO_BAN_SHADOWLESS_TOWER", "x": -158.0, "z": -112.0 },
+    { "id": "DO_BAN_SHADOWLESS_APPROACH", "x": -146, "z": -106 }
   ],
   "height_stamps": [
     { "id": "shadowless_terrace", "kind": "circle", "cx": -158.0, "cz": -112.0, "radius": 24.0, "feather": 8.0, "targetY": 5.20 }

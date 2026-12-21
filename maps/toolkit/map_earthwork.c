@@ -399,7 +399,7 @@ static MapEarthworkStyle EwResolveStyle(const MapEarthworkRing *ring)
 }
 
 static void EwEmitStationBand(const MapEarthworkRing *ring, EwStation s0, EwStation s1,
-                              Vector2 edgeOutUnit, Color tint, bool shadowPass)
+                              Vector2 edgeOutUnit, Color tint, bool shadowPass, bool cutStart, bool cutEnd)
 {
     const float segLen = hypotf(s1.pos.x - s0.pos.x, s1.pos.y - s0.pos.y);
     if (segLen < 0.08f) return;
@@ -453,6 +453,33 @@ static void EwEmitStationBand(const MapEarthworkRing *ring, EwStation s0, EwStat
     const Vector3 iFoot0 = PT(s0, innerToeD, s0.baseY - 0.14f), iFoot1 = PT(s1, innerToeD, s1.baseY - 0.14f);
 
     #undef PT
+
+    // Close gate cuts with the exact profile of the adjacent station. This also
+    // seals openings with a separate masonry portal and no timber watch deck.
+    for (int end = 0; end < 2; ++end) {
+        if (!(end ? cutEnd : cutStart)) continue;
+        const Vector3 profile[] = {
+            end ? iFoot1 : iFoot0, end ? iMid1 : iMid0, end ? iCrs1 : iCrs0,
+            end ? oCrs1 : oCrs0, end ? oLip1 : oLip0, end ? oShdT1 : oShdT0,
+            end ? oShd1 : oShd0, end ? oStn1 : oStn0, end ? oFoot1 : oFoot0,
+        };
+        const float bottom = (end ? s1.baseY : s0.baseY) - 1.55f;
+        Vector3 normal = Vector3Scale((Vector3){s1.pos.x-s0.pos.x,0,s1.pos.y-s0.pos.y},
+                                      (end ? 1.0f : -1.0f)/segLen);
+        float u = 0;
+        Vector3 a = profile[0];
+        for (int j = 1; j < (int)(sizeof(profile)/sizeof(profile[0])); ++j) {
+            if (j == 7 && toeH <= .08f) continue;
+            Vector3 b = profile[j];
+            float next = u + .24f*hypotf(b.x-a.x,b.z-a.z);
+            EwEmitOrientedQuad(ramTex,(Vector3){a.x,bottom,a.z},(Vector2){u,0},
+                               (Vector3){b.x,bottom,b.z},(Vector2){next,0},
+                               b,(Vector2){next,(b.y-bottom)*.28f},a,(Vector2){u,(a.y-bottom)*.28f},
+                               normal,st.cheekEarth,tint);
+            a = b;
+            u = next;
+        }
+    }
 
     const float u0 = s0.arc * 0.22f, u1 = s1.arc * 0.22f;
     const Vector3 nOuter = Vector3Normalize((Vector3){edgeOutUnit.x * h0, outerSlope, edgeOutUnit.y * h0});
@@ -622,7 +649,8 @@ void MapEarthwork_DrawRampart(const MapEarthworkRing *ring, float baseY,
                 const Vector2 p1 = {a.x + tang.x * d1, a.y + tang.y * d1};
                 const EwStation st0 = {p0, ov0, arc + d0, baseFn ? baseFn(p0.x, p0.y, ctx) : baseY};
                 const EwStation st1 = {p1, ov1, arc + d1, baseFn ? baseFn(p1.x, p1.y, ctx) : baseY};
-                EwEmitStationBand(ring, st0, st1, outUnit, tint, shadowPass);
+                EwEmitStationBand(ring, st0, st1, outUnit, tint, shadowPass,
+                                  s == 0 && intA > 0, s == steps-1 && intB < edgeLen);
             }
         }
 
@@ -647,13 +675,11 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
     if (!ring || !ring->gates || ring->gateCount <= 0) return;
     const bool shadowPass = VillageBake_IsShadow();
     const Texture2D plankTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_PLANK);
-    const Texture2D ramTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_RAMMED_EARTH);
     const Texture2D stoneTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_STONE);
     const MapEarthworkStyle st = EwResolveStyle(ring);
     const Color timberDark = ColorTint(st.timberDark, tint);
     const Color timberLight = ColorTint(st.timberLight, tint);
     const Color bronzeCol = ColorTint((Color){142, 134, 96, 255}, tint);
-    const Color cheekEarth = st.cheekEarth;
     const Color stoneCol = st.stoneCol;
 
     const float halfCrest = ring->crestWidth * 0.5f;
@@ -673,14 +699,9 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                 const float sx = c.x + tang.x * ((float)side * halfW);
                 const float sz = c.y + tang.y * ((float)side * halfW);
                 const Vector3 faceN = {-tang.x * (float)side, 0.0f, -tang.y * (float)side};
-                // Full vertical cross-section cheek sealing the cut earthen wall cleanly.
-                const Vector3 iBot = {sx - outN.x * innerSpan, gy - 0.30f, sz - outN.y * innerSpan};
-                const Vector3 oBot = {sx + outN.x * outerSpan, gy - 0.30f, sz + outN.y * outerSpan};
-                const Vector3 oTop = {sx + outN.x * halfCrest, gy + cribH, sz + outN.y * halfCrest};
-                const Vector3 iTop = {sx - outN.x * halfCrest, gy + cribH, sz - outN.y * halfCrest};
-                EwEmitOrientedQuad(ramTex, iBot, (Vector2){0, 0}, oBot, (Vector2){3.2f, 0},
-                                   oTop, (Vector2){3.2f, 1.8f}, iTop, (Vector2){0, 1.8f},
-                                   faceN, cheekEarth, tint);
+                // Offset the curb from the closed section to avoid coplanar surfaces.
+                const Vector3 iBot = {sx - outN.x * innerSpan + .02f*faceN.x, gy, sz - outN.y * innerSpan + .02f*faceN.z};
+                const Vector3 oBot = {sx + outN.x * outerSpan + .02f*faceN.x, gy, sz + outN.y * outerSpan + .02f*faceN.z};
 
                 // Timber retaining posts pinning the cut earthen cheek.
                 for (int p = -1; p <= 1; ++p) {
@@ -739,6 +760,16 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
             EwEmitOrientedQuad(plankTex, deck0, (Vector2){0, 0}, deck1, (Vector2){3.0f, 0},
                                deck2, (Vector2){3.0f, 1.0f}, deck3, (Vector2){0, 1.0f},
                                (Vector3){0, 1, 0}, (Color){206, 198, 182, 255}, tint);
+            // The walk deck is seen from below when crossing the gate.
+            EwEmitOrientedQuad(plankTex,deck3,(Vector2){0,1},deck2,(Vector2){3,1},
+                               deck1,(Vector2){3,0},deck0,(Vector2){0,0},
+                               (Vector3){0,-1,0},st.timberDark,tint);
+            for (int side = -1; side <= 1; side += 2) {
+                float dx = side*1.3f*outN.x, dz = side*1.3f*outN.y;
+                VillageBake_EmitCylinderEx((Vector3){lA.x+dx,beamY+.08f,lA.z+dz},
+                                           (Vector3){lB.x+dx,beamY+.08f,lB.z+dz},
+                                           .15f,.15f,8,timberDark);
+            }
             for (int r = 0; r <= 4; ++r) {
                 const float u = Lerp(-halfW, halfW, (float)r / 4.0f);
                 const float rx = c.x + tang.x * u, rz = c.y + tang.y * u;

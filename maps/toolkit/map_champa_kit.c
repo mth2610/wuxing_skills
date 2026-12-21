@@ -107,11 +107,92 @@ static void ChPost(Vector3 origin, float cosY, float sinY,
                                rBot, rTop, sides, ChTint(color));
 }
 
+// A low, pointed ridge swept along a local XY curve. Each adjacent pair
+// shares an edge so the relief keeps its silhouette under raking light.
+static void ChRelief(Vector3 o, float c, float s, float z, const Vector2 *points,
+                     int count, float halfWidth, float depth, Color tone)
+{
+    const Texture2D stone = VillageKit_GetTexture(VK_TEX_CHAMPA_SANDSTONE);
+    Vector3 prev[3];
+    for (int i = 0; i < count; ++i) {
+        Vector2 a = points[i ? i-1 : 0], b = points[i+1 < count ? i+1 : i];
+        float scale = halfWidth / fmaxf(.001f, hypotf(b.x-a.x,b.y-a.y));
+        Vector3 row[3];
+        for (int k = 0; k < 3; ++k) {
+            float f = (k-1)*scale;
+            row[k] = ChLocalToWorld(o,c,s,(Vector3){points[i].x+f*(b.y-a.y),
+                points[i].y-f*(b.x-a.x),z+(k == 1 ? depth : 0)});
+        }
+        if (i > 0) {
+            for (int k = 0; k < 2; ++k) {
+                Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(prev[k+1],prev[k]),
+                                                                Vector3Subtract(row[k],prev[k])));
+                float v = i*.12f;
+                ChQuad(stone,prev[k],prev[k+1],row[k+1],row[k],
+                       (Vector2){0,v-.12f},(Vector2){.08f,v-.12f},(Vector2){.08f,v},(Vector2){0,v},n,tone);
+            }
+        }
+        for (int k = 0; k < 3; ++k) prev[k] = row[k];
+    }
+}
+
+// Interpreted sandstone vine carved down the outer faces of a corner pier.
+static void ChVine(Vector3 o, float c, float s, float x, float y, float z, float w, float h)
+{
+    if (s_chCtx.shadowPass) return;
+    ChBox(o,c,s,x,y,z,w*.78f,h,.064f,VK_TEX_CHAMPA_SANDSTONE,kChSandDark);
+    for (int sign = -1; sign <= 1; sign += 2)
+        ChBox(o,c,s,x+sign*w*.40f,y,z+.04f,w*.066f,h,.12f,VK_TEX_CHAMPA_SANDSTONE,kChSandHi);
+    int repeats = (int)Clamp(roundf(h/w),3,8);
+    for (int i = 0; i < repeats; ++i) {
+        float dir = (i&1) ? -1.0f : 1.0f;
+        Vector2 wave[13], curl[13];
+        for (int j = 0; j <= 12; ++j) {
+            float t = j/12.0f;
+            wave[j] = (Vector2){x+dir*w*.225f*sinf(PI*t), y+h*(i+t)/repeats};
+            float r = .21f*(1-.82f*t), a = PI*(1.87f*t-.52f);
+            curl[j] = (Vector2){x+dir*w*(-.085f+r*cosf(a)), y+h*(i+.47f+r*sinf(a))/repeats};
+        }
+        ChRelief(o,c,s,z+.031f,wave,13,w*.072f,.062f,kChSandHi);
+        ChRelief(o,c,s,z+.031f,curl,13,w*.041f,.042f,kChSand);
+    }
+}
+
+// Carved projecting stone leaves on the diagonal of each roof corner.
+// The folded section has thickness on both sides, including in the depth bake.
+static void ChTailLeaf(Vector3 origin, float c, float s, float w, float h)
+{
+    const Texture2D stone = VillageKit_GetTexture(VK_TEX_CHAMPA_SANDSTONE);
+    Vector3 prev[4];
+    for (int i = 0; i <= 9; ++i) {
+        float t = i/9.0f;
+        float x = w*(.1f + .96f*sinf(t*1.68f) - .10f*t*t);
+        float y = h*(.12f*t+.88f*t*t);
+        float r = (.035f + .22f*(1-t) + .15f*sinf(PI*t))*w;
+        Vector3 row[4];
+        const Vector3 section[] = {{x-r,y,0},{x,y,.68f*r},{x+r,y,0},{x,y,-.68f*r}};
+        for (int k = 0; k < 4; ++k) row[k] = ChLocalToWorld(origin,c,s,section[k]);
+        if (i) {
+            for (int k = 0; k < 4; ++k) {
+                int j = (k+1)%4;
+                Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(prev[j],prev[k]),
+                                                                Vector3Subtract(row[k],prev[k])));
+                ChQuad(stone,prev[k],prev[j],row[j],row[k],(Vector2){0,t-.11f},(Vector2){.22f,t-.11f},
+                       (Vector2){.22f,t},(Vector2){0,t},n,k%2 ? kChSand : kChSandHi);
+            }
+        }
+        if (i == 9)
+            ChQuad(stone,row[0],row[1],row[2],row[3],(Vector2){0,0},(Vector2){.1f,0},
+                   (Vector2){.1f,.1f},(Vector2){0,.1f},(Vector3){0,1,0},kChSandHi);
+        for (int k = 0; k < 4; ++k) prev[k] = row[k];
+    }
+}
+
 // Soaring spearhead Champa Kala-Makara arch / leaf tympanum (vòm cửa lá đề)
 // placed on a local +Z face centered at (0, baseY, faceZ).
 static void ChEmitSpearArch(Vector3 origin, float cosY, float sinY,
                             float faceZ, float baseY, float width, float height,
-                            float depth, bool isOpenPortal, bool glowInside)
+                            float depth, bool isOpenPortal, bool glowInside, float recess)
 {
     const float postW = fmaxf(width * 0.16f, 0.22f);
     const float openingW = width - postW * 2.0f;
@@ -131,7 +212,7 @@ static void ChEmitSpearArch(Vector3 origin, float cosY, float sinY,
 
     // Sanctuary interior slab (deep dark open doorway, glowing core for fictional tower, or blind brick door)
     if (isOpenPortal) {
-        ChBox(origin, cosY, sinY, 0.0f, baseY, faceZ + depth * 0.12f, openingW, postH, 0.22f,
+        ChBox(origin, cosY, sinY, 0.0f, baseY, faceZ + depth * 0.12f - recess, openingW, postH, 0.22f,
               VK_TEX_CHAMPA_BRICK, glowInside ? (Color){245, 148, 52, 255} : kChVoidDark);
         // Sandstone lintel
         ChBox(origin, cosY, sinY, 0.0f, baseY + postH, faceZ + depth * 0.45f, width * 1.06f, 0.28f, depth * 1.08f,
@@ -146,29 +227,28 @@ static void ChEmitSpearArch(Vector3 origin, float cosY, float sinY,
               VK_TEX_CHAMPA_SANDSTONE, kChSand);
     }
 
-    // Multi-tiered corbeled ogive leaf-arch ("vòm lá đề mũi giáo") — 10 fine stepped courses
-    const int steps = 10;
+    // Paired ogee mouldings follow the pointed arch continuously across brick courses.
     const float archY0 = baseY + postH + 0.24f;
     const float archH = height * 0.48f;
-    const float sh = archH / (float)steps;
-    for (int i = 0; i < steps; ++i) {
-        const float t = (float)i / (float)steps;
-        const float w = width * (1.14f * powf(1.0f - t, 0.86f));
-        const float y = archY0 + (float)i * sh;
-        // Carved sandstone outer arch rim + recessed terracotta tympanum relief
-        ChBox(origin, cosY, sinY, 0.0f, y, faceZ + depth * 0.42f, w + 0.26f, sh * 1.06f, depth * 0.88f,
-              VK_TEX_CHAMPA_SANDSTONE, (i & 1) ? kChSandHi : kChSand);
-        if (w > 0.36f) {
-            ChBox(origin, cosY, sinY, 0.0f, y, faceZ + depth * 0.66f, w * 0.76f, sh * 0.94f, depth * 0.44f,
-                  VK_TEX_CHAMPA_BRICK, (i & 1) ? kChBrick : kChBrickDark);
-        }
-        // Subtle makara curl scrolls flanking lower base courses
-        if (i < 2) {
-            for (int s = -1; s <= 1; s += 2) {
-                ChBox(origin, cosY, sinY, (float)s * (w * 0.58f), y, faceZ + depth * 0.56f,
-                      0.24f, sh * 1.02f, depth * 0.62f, VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
+    for (int i = 0; i < 16; ++i) {
+        float t = i/16.0f;
+        float w = width*(1.14f*powf(1-t,.86f));
+        ChBox(origin,cosY,sinY,0,archY0+t*archH,faceZ+.36f*depth,w,archH/16+.002f,
+              .72f*depth,VK_TEX_CHAMPA_BRICK,kChBrick);
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        for (int layer = 0; layer < 2; ++layer) {
+            Vector2 path[17];
+            for (int i = 0; i <= 16; ++i) {
+                float t = i/16.0f;
+                path[i] = (Vector2){side*width*(.57f-.132f*layer)*powf(1-t,.86f),
+                                    archY0+t*archH*(1-.15f*layer)};
             }
+            ChRelief(origin,cosY,sinY,faceZ+depth*.715f,path,17,width*(.061f-.025f*layer),
+                     depth*(.48f-.12f*layer),layer ? kChSand : kChSandHi);
         }
+        ChTailLeaf(ChLocalToWorld(origin,cosY,sinY,(Vector3){side*width*.51f,archY0,faceZ+depth*.72f}),
+                   side*cosY,side*sinY,width*.18f,archH*.31f);
     }
     // Compact vertical sandstone flame/kala finial crowning the ogive tip
     ChBox(origin, cosY, sinY, 0.0f, archY0 + archH - 0.04f, faceZ + depth * 0.50f,
@@ -203,6 +283,15 @@ static void ChEmitWingedCorner(Vector3 origin, float cosY, float sinY,
           VK_TEX_CHAMPA_BRICK, kChBrickDark);
     ChBox(origin, cosY, sinY, cx + sx * miniW * 0.06f, cy + tierH * 0.92f, cz + sz * miniW * 0.06f,
           miniW * 0.88f, tierH * 0.14f, miniW * 0.88f, VK_TEX_CHAMPA_SANDSTONE, colHi);
+    if (useSandstone) {
+        const float dc = (cosY*sx+sinY*sz)*.70710678f;
+        const float ds = (sinY*sx-cosY*sz)*.70710678f;
+        for (int i = 0; i < 2; ++i) {
+            Vector3 root = ChLocalToWorld(origin,cosY,sinY,
+                (Vector3){cx+sx*miniW*.39f,cy+tierH*(.59f+.38f*i),cz+sz*miniW*.39f});
+            ChTailLeaf(root,dc,ds,miniW*(.92f-.26f*i),tierH*(.59f-.16f*i));
+        }
+    }
     // Compact carved lotus-bud cap finial
     ChBox(origin, cosY, sinY, cx, cy + tierH * 1.06f, cz, miniW * 0.48f, tierH * 0.16f, miniW * 0.48f,
           VK_TEX_CHAMPA_SANDSTONE, col);
@@ -308,6 +397,9 @@ void ChampaKit_DrawKalan(Vector3 origin, float yawDeg, const ChampaKalanSpec *sp
         const float fc = cosf(fRad), fs = sinf(fRad);
         const bool isFront = (face == 0);
         for (int s = -1; s <= 1; s += 2) {
+            if (stoneCorners)
+                ChVine(origin,fc,fs,s*(bodyW*.5f-pierW*.22f),bodyY+.21f,bodyW*.5f+pierW*.28f,
+                       pierW*.90f,bodyH-.80f);
             const float ox = (float)s * (bodyW * 0.26f);
             ChBox(origin, fc, fs, ox, bodyY, bodyW * 0.51f, bodyW * 0.10f, bodyH, 0.36f,
                   VK_TEX_CHAMPA_BRICK, kChBrickHi);
@@ -321,20 +413,27 @@ void ChampaKit_DrawKalan(Vector3 origin, float yawDeg, const ChampaKalanSpec *sp
             // Vestibule plinth + side steps
             ChBox(origin, fc, fs, 0.0f, -1.6f, vestZ, vestW * 1.18f, 1.6f + plinthH, vestD + 0.5f,
                   VK_TEX_LATERITE, kChLaterite);
-            for (int st = 0; st < 4; ++st) {
-                const float stH = plinthH * (1.0f - (float)st * 0.24f);
-                ChBox(origin, fc, fs, 0.0f, 0.0f, bodyW * 0.50f + vestD + 0.35f + (float)st * 0.48f,
-                      vestW * 0.78f, stH, 0.52f, VK_TEX_CHAMPA_SANDSTONE, (st & 1) ? kChSand : kChSandDark);
+            int steps = (int)ceilf(plinthH/.21f);
+            for (int st = 0; st < steps; ++st) {
+                const float stH = plinthH * (1.0f - (float)st / steps);
+                ChBox(origin, fc, fs, 0.0f, 0.0f, bodyW * 0.50f + vestD + .39f + (float)st * .28f,
+                      vestW * 0.78f, stH, .285f, VK_TEX_CHAMPA_SANDSTONE, (st & 1) ? kChSand : kChSandDark);
             }
             // Vestibule walls & vaulted spearhead arch
-            ChBox(origin, fc, fs, 0.0f, bodyY, vestZ, vestW, vestH, vestD, VK_TEX_CHAMPA_BRICK, kChBrick);
+            float opening = vestW*.78f*.68f, jamb = (vestW-opening)*.5f;
+            for (int side = -1; side <= 1; side += 2)
+                ChBox(origin,fc,fs,side*(opening+jamb)*.5f,bodyY,vestZ,jamb,vestH,vestD,
+                      VK_TEX_CHAMPA_BRICK,kChBrick);
+            ChBox(origin,fc,fs,0,bodyY+vestH*.56f,vestZ,opening,vestH*.44f,vestD,
+                  VK_TEX_CHAMPA_BRICK,kChBrick);
+            ChBox(origin,fc,fs,0,bodyY,vestZ,opening,.10f,vestD+.34f,VK_TEX_CHAMPA_SANDSTONE,kChSand);
             ChBox(origin, fc, fs, 0.0f, bodyY + vestH, vestZ - 0.12f, vestW * 1.06f, 0.42f, vestD * 1.04f,
                   VK_TEX_CHAMPA_SANDSTONE, kChSandHi);
             ChEmitSpearArch(origin, fc, fs, bodyW * 0.50f + vestD - 0.02f, bodyY,
-                            vestW * 0.78f, vestH * 1.12f, 0.48f, true, glowCore);
+                            vestW * 0.78f, vestH * 1.12f, 0.48f, true, glowCore, vestD*.85f);
         } else {
             ChEmitSpearArch(origin, fc, fs, bodyW * 0.50f, bodyY,
-                            bodyW * 0.44f, bodyH * 0.96f, 0.42f, isFront, glowCore);
+                            bodyW * 0.44f, bodyH * 0.96f, 0.42f, isFront, glowCore, 0);
         }
     }
 
@@ -346,7 +445,7 @@ void ChampaKit_DrawKalan(Vector3 origin, float yawDeg, const ChampaKalanSpec *sp
 
     // 3. Diminishing upper roof stories repeating miniature pilasters & winged sandstone corner motifs
     float curY = bodyY + bodyH + 0.82f;
-    const float roofSpan = totalH * 0.405f;
+    const float roofSpan = (totalH*.885f-curY)/(1.06f-.04f*(tiers-1));
     const float baseTierH = roofSpan / (float)tiers;
     for (int t = 0; t < tiers; ++t) {
         const float shrink = powf(0.75f, (float)t + 1.0f);
@@ -377,7 +476,7 @@ void ChampaKit_DrawKalan(Vector3 origin, float yawDeg, const ChampaKalanSpec *sp
 
     // 4. Tiered sandstone lotus-stupa crown finial (amalaka-stupa spire)
     const float crownW = bodyW * powf(0.75f, (float)tiers + 1.0f) * 0.92f;
-    const float remH = fmaxf(totalH - curY, totalH * 0.13f);
+    const float remH = (totalH-curY)/1.08f; // Crown includes its projecting tip.
     ChEmitLotusCrown(origin, cosY, sinY, curY, crownW, remH);
 
     if (litBraziers) {
@@ -411,7 +510,7 @@ void ChampaKit_DrawKosaGrha(Vector3 origin, float yawDeg, float length, float wi
         ChBox(origin, cosY, sinY, px, bodyY, -W * 0.51f, 0.42f, H, 0.24f, VK_TEX_CHAMPA_BRICK, kChBrickHi);
     }
     // Sandstone entry arch on +Z long face
-    ChEmitSpearArch(origin, cosY, sinY, W * 0.50f, bodyY, 2.1f, H * 0.92f, 0.34f, true, false);
+    ChEmitSpearArch(origin, cosY, sinY, W * 0.50f, bodyY, 2.1f, H * 0.92f, 0.34f, true, false, 0);
     // Cornice band
     const float roofY = bodyY + H;
     ChBox(origin, cosY, sinY, 0.0f, roofY, 0.0f, L + 0.55f, 0.30f, W + 0.55f, VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
@@ -496,6 +595,8 @@ void ChampaKit_DrawGopura(Vector3 origin, float yawDeg, float clearWidth,
     // Soaring front/back spearhead crest moldings above the open passage
     for (int s = -1; s <= 1; s += 2) {
         const float fRad = rad + (s > 0 ? 0.0f : PI);
+        for (int j = -1; j <= 1; j += 2)
+            ChVine(origin,cosf(fRad),sinf(fRad),j*(cw+pierW)*.5f,.91f,d*.5f+.21f,.73f,h-1.08f);
         ChBox(origin, cosf(fRad), sinf(fRad), 0.0f, h - 0.15f, d * 0.54f, cw * 0.72f, 0.95f, 0.34f,
               VK_TEX_CHAMPA_SANDSTONE, kChSand);
         ChBox(origin, cosf(fRad), sinf(fRad), 0.0f, h + 0.80f, d * 0.54f, cw * 0.42f, 0.85f, 0.30f,
@@ -534,13 +635,28 @@ void ChampaKit_DrawEnclosureWall(Vector3 a, Vector3 b, float height,
     }
 }
 
+void ChampaKit_DrawLateriteWall(Vector3 o, float yawDeg, float length, float height)
+{
+    float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    ChBox(o,c,s,0,-.25f,0,length,.55f,1.6f,VK_TEX_LATERITE,kChSandDark);
+    ChBox(o,c,s,0,.3f,0,length,height-.52f,1.45f,VK_TEX_LATERITE,kChLaterite);
+    int blocks = (int)ceilf(length/1.32f);
+    for (int i = 0; i < blocks; ++i) {
+        float w = length/blocks;
+        ChBox(o,c,s,(i+.5f)*w-length*.5f,height-.22f,0,w-.008f,.22f,1.5f,
+              VK_TEX_LATERITE,i%3 ? kChSand : kChSandHi);
+    }
+    for (int side = -1; side <= 1; side += 2)
+        ChBox(o,c,s,side*(length-.46f)*.5f,0,0,.92f,height+.09f,1.68f,VK_TEX_LATERITE,kChSandDark);
+}
+
 void ChampaKit_DrawElephantGuardian(Vector3 origin, float yawDeg, float scale, bool tusked)
 {
     const float sc = fmaxf(scale, 0.5f);
     const float rad = yawDeg * DEG2RAD;
     const float cosY = cosf(rad), sinY = sinf(rad);
     // Low dressed sandstone plinth
-    ChBox(origin, cosY, sinY, 0.0f, -0.4f, 0.0f, 1.75f * sc, 0.72f * sc, 2.95f * sc,
+    ChBox(origin, cosY, sinY, 0.0f, -0.4f * sc, 0.0f, 1.75f * sc, 0.72f * sc, 2.95f * sc,
           VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
     const float y = 0.32f * sc;
     // 4 heavy monolithic sandstone pillar legs (solid rose-grey sandstone vertex colors)
@@ -555,87 +671,172 @@ void ChampaKit_DrawElephantGuardian(Vector3 origin, float yawDeg, float scale, b
     // Barrel torso + carved ceremonial saddle cloth band
     ChPost(origin, cosY, sinY, (Vector3){0.0f, y + 1.18f * sc, -0.92f * sc},
            (Vector3){0.0f, y + 1.24f * sc, 0.85f * sc}, 0.74f * sc, 0.78f * sc, 10, kChSandSolid);
-    ChBox(origin, cosY, sinY, 0.0f, y + 0.92f * sc, -0.05f * sc, 1.56f * sc, 0.82f * sc, 1.10f * sc,
-          VK_TEX_CHAMPA_SANDSTONE, kChSandHi);
-    // Broad domed head, flared ears, curved trunk & tusks
-    VillageBake_EmitSphereEx(ChLocalToWorld(origin, cosY, sinY, (Vector3){0.0f, y + 1.52f * sc, 1.08f * sc}),
-                             0.62f * sc, 7, 9, ChTint(kChSandHiSolid));
-    for (int sx = -1; sx <= 1; sx += 2) {
-        ChBox(origin, cosY, sinY, (float)sx * 0.62f * sc, y + 1.16f * sc, 0.96f * sc,
-              0.22f * sc, 0.72f * sc, 0.48f * sc, VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
+    ChPost(origin,cosY,sinY,(Vector3){0,y+1.19f*sc,-.65f*sc},(Vector3){0,y+1.22f*sc,.43f*sc},
+           .796f*sc,.812f*sc,16,kChSandHiSolid);
+    for (int side = -1; side <= 1; side += 2) {
+        float z = (-.11f+side*.51f)*sc;
+        ChPost(origin,cosY,sinY,(Vector3){0,y+1.2f*sc,z},(Vector3){0,y+1.2f*sc,z+.07f*sc},
+               .83f*sc,.83f*sc,16,kChSandDarkSolid);
+    }
+    VillageBake_EmitSphereEx(ChLocalToWorld(origin,cosY,sinY,(Vector3){0,y+1.52f*sc,1.08f*sc}),
+                             .62f*sc,10,14,ChTint(kChSandHiSolid));
+    for (int side = -1; side <= 1; side += 2) {
+        float x = side*sc;
+        ChPost(origin,cosY,sinY,(Vector3){.52f*x,y+1.53f*sc,.92f*sc},
+               (Vector3){.62f*x,y+1.45f*sc,1.14f*sc},.42f*sc,.34f*sc,10,kChSandSolid);
+        VillageBake_EmitSphereEx(ChLocalToWorld(origin,cosY,sinY,(Vector3){.396f*x,y+1.59f*sc,1.55f*sc}),
+                                 .055f*sc,5,7,ChTint(kChSandDarkSolid));
         if (tusked) {
-            ChPost(origin, cosY, sinY,
-                   (Vector3){(float)sx * 0.24f * sc, y + 1.14f * sc, 1.48f * sc},
-                   (Vector3){(float)sx * 0.28f * sc, y + 1.06f * sc, 2.02f * sc},
-                   0.10f * sc, 0.03f * sc, 6, (Color){196, 182, 162, 255});
+            Vector3 bend = {.33f*x,y+1.04f*sc,1.8f*sc};
+            Color tusk = {196,182,162,255};
+            ChPost(origin,cosY,sinY,(Vector3){.24f*x,y+1.15f*sc,1.42f*sc},bend,
+                   .10f*sc,.063f*sc,8,tusk);
+            ChPost(origin,cosY,sinY,bend,(Vector3){.31f*x,y+1.13f*sc,2.02f*sc},
+                   .064f*sc,.012f*sc,8,tusk);
         }
     }
-    ChPost(origin, cosY, sinY, (Vector3){0.0f, y + 1.26f * sc, 1.56f * sc},
-           (Vector3){0.0f, y + 0.52f * sc, 1.72f * sc}, 0.22f * sc, 0.14f * sc, 7, kChSandSolid);
-    ChPost(origin, cosY, sinY, (Vector3){0.0f, y + 0.52f * sc, 1.72f * sc},
-           (Vector3){0.0f, y + 0.28f * sc, 1.48f * sc}, 0.14f * sc, 0.10f * sc, 7, kChSandDarkSolid);
+    static const Vector3 trunk[] = { // height, forward, radius
+        {1.59f,1.51f,.255f},{1.31f,1.65f,.224f},{1.00f,1.70f,.186f},
+        {.64f,1.72f,.15f},{.38f,1.63f,.128f},{.27f,1.47f,.105f},{.33f,1.32f,.09f}};
+    for (size_t i = 1; i < sizeof(trunk)/sizeof(*trunk); ++i) {
+        Vector3 a = trunk[i-1], b = trunk[i];
+        ChPost(origin,cosY,sinY,(Vector3){0,y+a.x*sc,a.y*sc},(Vector3){0,y+b.x*sc,b.y*sc},
+               a.z*sc,b.z*sc,10,kChSandHiSolid);
+    }
 }
 
-void ChampaKit_DrawGoSanhKiln(Vector3 origin, float yawDeg, bool active, unsigned int seed)
+// Facets in world space. Use metre-based UV spans on the curved brickwork.
+static void ChFacet(Texture2D tex, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
 {
-    (void)seed;
-    const float rad = yawDeg * DEG2RAD;
-    const float cosY = cosf(rad), sinY = sinf(rad);
-    // Compacted red clay work pad
-    ChBox(origin, cosY, sinY, 0.0f, -0.06f, 0.0f, 5.6f, 0.14f, 8.8f, VK_TEX_LATERITE, kChLaterite);
-    // Elongated vaulted climbing red-brick pottery kiln ("lò gốm Gò Sành") — textured brick tunnel + ribs!
-    for (int i = 0; i < 6; ++i) {
-        const float t = (float)i / 5.0f;
-        const float z = Lerp(-2.8f, 2.8f, t);
-        const float segH = 1.55f + t * 0.65f;
-        const float segW = 2.48f - fabsf(t - 0.5f) * 0.36f;
-        // Stepped vaulted brick chamber (lower wall + curved arched crown)
-        ChBox(origin, cosY, sinY, -0.65f, 0.06f, z, segW, segH * 0.58f, 1.24f, VK_TEX_CHAMPA_BRICK, kChBrick);
-        ChBox(origin, cosY, sinY, -0.65f, 0.06f + segH * 0.58f, z, segW * 0.80f, segH * 0.28f, 1.22f,
-              VK_TEX_CHAMPA_BRICK, kChBrickDark);
-        ChBox(origin, cosY, sinY, -0.65f, 0.06f + segH * 0.86f, z, segW * 0.52f, segH * 0.18f, 1.20f,
-              VK_TEX_CHAMPA_SANDSTONE, kChSand);
-        if (i == 5) {
-            // Twin stepped rear brick chimney flues (rich terracotta, modest height)
-            ChBox(origin, cosY, sinY, -1.18f, 0.06f, z + 0.56f, 0.62f, segH + 1.35f, 0.62f,
-                  VK_TEX_CHAMPA_BRICK, kChBrickDark);
-            ChBox(origin, cosY, sinY, -1.18f, segH + 1.40f, z + 0.56f, 0.74f, 0.20f, 0.74f,
-                  VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
-            ChBox(origin, cosY, sinY, -0.14f, 0.06f, z + 0.56f, 0.56f, segH + 0.98f, 0.56f,
-                  VK_TEX_CHAMPA_BRICK, kChBrick);
-            ChBox(origin, cosY, sinY, -0.14f, segH + 1.03f, z + 0.56f, 0.68f, 0.18f, 0.68f,
-                  VK_TEX_CHAMPA_SANDSTONE, kChSandDark);
+    Vector3 ab = Vector3Subtract(b,a), ad = Vector3Subtract(d,a);
+    float u = Vector3Length(ab)*.5f, v = Vector3Length(ad)*.5f;
+    ChQuad(tex,a,b,c,d,(Vector2){0,0},(Vector2){u,0},(Vector2){u,v},(Vector2){0,v},
+           Vector3Normalize(Vector3CrossProduct(ab,ad)),color);
+}
+
+// Cây Quảng plan. The spring line and roof curve are interpretive.
+static Vector3 ChKilnPoint(Vector3 o, float c, float s, float t, float angle)
+{
+    return ChLocalToWorld(o,c,s,(Vector3){Lerp(1.4f,5,t)*cosf(angle),
+        1.12f+Lerp(1.05f,1.85f,t)*sinf(angle), Lerp(-7,7,t)});
+}
+
+void ChampaKit_DrawGoSanhKiln(Vector3 o, float yawDeg, bool active, unsigned int seed)
+{
+    float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    Texture2D brick = s_chCtx.shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_CHAMPA_BRICK);
+    enum { ARCH = 16 };
+    for (int i = 0; i < ARCH; ++i) {
+        float a = PI*i/ARCH, b = PI*(i+1)/ARCH;
+        Vector3 p = ChKilnPoint(o,c,s,0,a), q = ChKilnPoint(o,c,s,0,b);
+        Vector3 r = ChKilnPoint(o,c,s,1,b), t = ChKilnPoint(o,c,s,1,a);
+        ChFacet(brick,p,q,r,t,(i+seed)%4 == 0 ? kChBrickDark : kChBrick);
+        Vector3 pb=p, qb=q, rb=r, tb=t;
+        pb.y = qb.y = rb.y = tb.y = o.y+1;
+        ChFacet(brick,q,p,pb,qb,kChBrickDark);
+        ChFacet(brick,t,r,rb,tb,kChBrick);
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        // Leave the side loading port clear between 5 and 7 m from the firebox.
+        for (int i = 0; i < 3; ++i) {
+            static const float runs[] = {0,5,7,14};
+            if (side > 0 && i == 1) continue;
+            float a = runs[i]/14, b = runs[i+1]/14;
+            Vector3 p = ChKilnPoint(o,c,s,side>0 ? a : b,side>0 ? 0 : PI);
+            Vector3 q = ChKilnPoint(o,c,s,side>0 ? b : a,side>0 ? 0 : PI);
+            Vector3 pb=p, qb=q;
+            pb.y = qb.y = o.y-.08f;
+            ChFacet(brick,p,q,qb,pb,kChBrickDark);
+        }
+        ChBox(o,c,s,side*.96f,-.04f,-6.72f,.88f,1.06f,.56f,VK_TEX_CHAMPA_BRICK,kChBrickDark);
+    }
+    ChBox(o,c,s,0,0,-6.42f,1.12f,1.04f,.14f,VK_TEX_CHAMPA_BRICK,kChVoidDark);
+    if (active) {
+        for (int j = -2; j <= 2; ++j)
+            ChPost(o,c,s,(Vector3){.19f*j,.12f,-7.14f},(Vector3){.17f*j,.16f,-6.5f},
+                   .094f,.078f,7,(Color){203,79,26,255});
+    }
+    // The wall splays out by 3.6 m over 14 m. Align the jambs to its tangent.
+    Vector3 port = ChLocalToWorld(o,c,s,(Vector3){1.4f+3.6f*6/14,0,-1});
+    float angle = yawDeg*DEG2RAD + PI*.5f + atan2f(3.6f,14);
+    float pc = cosf(angle), ps = sinf(angle);
+    for (int j = -1; j <= 1; j += 2)
+        ChBox(port,pc,ps,j*.98f,0,0,.32f,1.18f,.52f,VK_TEX_CHAMPA_BRICK,kChBrick);
+    ChBox(port,pc,ps,0,1.12f,0,2.4f,.21f,.6f,VK_TEX_CHAMPA_BRICK,kChBrickHi);
+    ChBox(port,pc,ps,0,0,-.29f,2.14f,1.2f,.16f,VK_TEX_CHAMPA_BRICK,kChVoidDark);
+
+    // Six outlets through the rear wall, horizontal ceramic saggar ends below.
+    ChBox(o,c,s,0,-.04f,6.8f,9.84f,.52f,.4f,VK_TEX_CHAMPA_BRICK,kChBrickDark);
+    ChBox(o,c,s,0,.43f,6.61f,9.64f,.63f,.16f,VK_TEX_CHAMPA_BRICK,kChVoidDark);
+    for (int j = -3; j <= 3; ++j)
+        ChBox(o,c,s,j*1.48f,.48f,6.8f,.99f,.54f,.4f,VK_TEX_CHAMPA_BRICK,kChBrick);
+    for (int j = -11; j <= 11; ++j) {
+        float x = j*.42f;
+        ChPost(o,c,s,(Vector3){x,.23f,6.98f},(Vector3){x,.23f,7.08f},.20f,.19f,10,kChBrickSolid);
+        ChPost(o,c,s,(Vector3){x,.23f,7.08f},(Vector3){x,.23f,7.10f},.145f,.14f,10,kChBrickDarkSolid);
+    }
+}
+
+// Turn a radius/height section from foot to lip and down the inside.
+static void ChWare(Vector3 o, bool jar, float scale)
+{
+    static const Vector2 brown[] = {{.14f,0},{.14f,.04f},{.21f,.19f},{.24f,.39f},
+        {.22f,.49f},{.14f,.56f},{.12f,.58f},{.12f,.63f},{.14f,.64f},{.14f,.67f},
+        {.105f,.67f},{.10f,.57f},{.16f,.48f}};
+    static const Vector2 green[] = {{.086f,0},{.086f,.036f},{.13f,.055f},{.2f,.124f},
+        {.235f,.19f},{.235f,.205f},{.219f,.205f},{.18f,.135f},{.113f,.078f},{.05f,.062f}};
+    const Vector2 *profile = jar ? brown : green;
+    int count = jar ? sizeof(brown)/sizeof(*brown) : sizeof(green)/sizeof(*green);
+    Color glaze = jar ? (Color){139,78,39,255} : (Color){132,182,154,255};
+    Color rim = jar ? (Color){188,121,64,255} : (Color){198,217,174,255};
+    enum { SIDES = 16 };
+    Vector3 last[SIDES];
+    for (int j = 0; j < count; ++j) {
+        Vector3 ring[SIDES];
+        for (int i = 0; i < SIDES; ++i) {
+            float a = 2*PI*i/SIDES;
+            ring[i] = ChLocalToWorld(o,cosf(a),sinf(a),
+                                     (Vector3){scale*profile[j].x,scale*profile[j].y,0});
+        }
+        if (j > 0) {
+            Color col = (j == 1 || j == count-4 || j == count-3) ? rim : glaze;
+            for (int i = 0; i < SIDES; ++i) {
+                int next = (i+1)%SIDES;
+                ChFacet((Texture2D){0},last[i],last[next],ring[next],ring[i],col);
+            }
+        }
+        for (int i = 0; i < SIDES; ++i) last[i] = ring[i];
+    }
+    // Small paired lugs on the shoulders of the larger storage jars.
+    if (jar && scale > 1) {
+        for (int side = -1; side <= 1; side += 2) {
+            float x = side*scale;
+            Vector3 top = {.245f*x,.588f*scale,0};
+            ChPost(o,1,0,(Vector3){.14f*x,.545f*scale,0},top,.022f*scale,.019f*scale,7,glaze);
+            ChPost(o,1,0,top,(Vector3){.215f*x,.48f*scale,0},.02f*scale,.024f*scale,7,glaze);
         }
     }
-    // Brick firebox stoking mouth on -Z front with glowing embers
-    ChBox(origin, cosY, sinY, -0.65f, 0.06f, -3.55f, 1.85f, 1.35f, 0.95f, VK_TEX_CHAMPA_BRICK, kChBrickDark);
-    const Color mouth = active ? (Color){248, 128, 38, 255} : kChVoidDark;
-    ChBox(origin, cosY, sinY, -0.65f, 0.08f, -4.02f, 0.88f, 0.72f, 0.14f, VK_TEX_CHAMPA_BRICK, mouth);
-    // Low kiln firebox vent hood / soot cap
-    ChPost(origin, cosY, sinY, (Vector3){-0.65f, 1.40f, -3.55f},
-           (Vector3){-0.65f, 1.82f, -3.55f}, 0.24f, 0.18f, 8, kChBrickDarkSolid);
-    // Drying rack loaded with glazed brown/celadon Gò Sành ceramic jars
-    ChBox(origin, cosY, sinY, 1.75f, 0.08f, -0.4f, 1.25f, 0.10f, 4.4f, VK_TEX_PLANK, kChWood);
-    ChBox(origin, cosY, sinY, 1.75f, 0.92f, -0.4f, 1.20f, 0.10f, 4.4f, VK_TEX_PLANK, kChWood);
-    for (int sz = -1; sz <= 1; sz += 2) {
-        ChPost(origin, cosY, sinY, (Vector3){1.25f, 0.08f, (float)sz * 2.0f - 0.4f},
-               (Vector3){1.25f, 1.75f, (float)sz * 2.0f - 0.4f}, 0.07f, 0.06f, 6, kChWoodDark);
-        ChPost(origin, cosY, sinY, (Vector3){2.25f, 0.08f, (float)sz * 2.0f - 0.4f},
-               (Vector3){2.25f, 1.75f, (float)sz * 2.0f - 0.4f}, 0.07f, 0.06f, 6, kChWoodDark);
-    }
-    for (int j = 0; j < 5; ++j) {
-        const float jz = -2.0f + (float)j * 0.85f;
-        const Color glaze = (j & 1) ? (Color){118, 128, 92, 255} : (Color){136, 86, 52, 255};
-        VillageBake_EmitSphereEx(ChLocalToWorld(origin, cosY, sinY, (Vector3){1.75f, 0.42f, jz}),
-                                 0.26f, 6, 8, ChTint(glaze));
-        VillageBake_EmitSphereEx(ChLocalToWorld(origin, cosY, sinY, (Vector3){1.75f, 1.24f, jz}),
-                                 0.22f, 6, 8, ChTint((j % 3 == 0) ? (Color){142, 132, 92, 255} : glaze));
+    ChPost(o,1,0,(Vector3){0,0,0},(Vector3){0,profile[count-1].y*scale,0},
+           profile[0].x*scale,profile[count-1].x*scale,SIDES,jar ? kChWoodDark : glaze);
+}
+
+void ChampaKit_DrawGoSanhWares(Vector3 o, float yawDeg, unsigned int seed)
+{
+    float c = cosf(yawDeg*DEG2RAD), s = sinf(yawDeg*DEG2RAD);
+    for (int x = -1; x <= 1; x += 2)
+        for (int z = -1; z <= 1; z += 2)
+            ChBox(o,c,s,1.61f*x,-.06f,.34f*z,.12f,.9f,.12f,VK_TEX_PLANK,kChWoodDark);
+    ChBox(o,c,s,0,.83f,0,3.64f,.10f,.98f,VK_TEX_PLANK,kChWood);
+    ChBox(o,c,s,0,.15f,0,3.46f,.08f,.86f,VK_TEX_PLANK,kChWoodDark);
+    for (int i = -2; i <= 2; ++i) {
+        bool jar = (i+2+(int)(seed%5))%5 < 2;
+        ChWare(ChLocalToWorld(o,c,s,(Vector3){i*.68f,.93f,jar ? -.12f : .14f}),jar,jar ? 1.2f : 1.1f);
+        ChWare(ChLocalToWorld(o,c,s,(Vector3){i*.58f,.23f,0}),true,.85f);
     }
 }
 
 void ChampaKit_DrawWeavingLoom(Vector3 origin, float yawDeg, unsigned int seed)
 {
-    (void)seed;
     const float rad = yawDeg * DEG2RAD;
     const float cosY = cosf(rad), sinY = sinf(rad);
     // Wooden weaving loom frame with red-gold-ochre Champa brocade textile strip
@@ -646,9 +847,91 @@ void ChampaKit_DrawWeavingLoom(Vector3 origin, float yawDeg, unsigned int seed)
         ChPost(origin, cosY, sinY, (Vector3){px, 1.48f, -0.75f}, (Vector3){px, 1.05f,  0.75f}, 0.045f, 0.045f, 6, kChWood);
     }
     ChPost(origin, cosY, sinY, (Vector3){-0.95f, 1.55f, -0.75f}, (Vector3){0.95f, 1.55f, -0.75f}, 0.05f, 0.05f, 6, kChWoodDark);
-    ChBox(origin, cosY, sinY, 0.0f, 0.72f, 0.05f, 1.38f, 0.05f, 1.38f, VK_TEX_MAT, kChRedCloth);
-    ChBox(origin, cosY, sinY, 0.0f, 0.76f, -0.18f, 1.38f, 0.04f, 0.28f, VK_TEX_MAT, kChGoldCloth);
-    ChBox(origin, cosY, sinY, 0.0f, 0.76f,  0.34f, 1.38f, 0.04f, 0.22f, VK_TEX_MAT, kChGoldCloth);
+    ChPost(origin,cosY,sinY,(Vector3){-.94f,1.03f,.75f},(Vector3){.94f,1.03f,.75f},.07f,.07f,8,kChWood);
+    // Woven strip under tension between the two beams.
+    const Color indigo = {43,53,89,255};
+    Color ground = (seed&2) ? kChRedCloth : indigo;
+    Texture2D mat = s_chCtx.shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_MAT);
+    Vector3 a = ChLocalToWorld(origin,cosY,sinY,(Vector3){-.69f,1.08f,.75f});
+    Vector3 b = ChLocalToWorld(origin,cosY,sinY,(Vector3){ .69f,1.08f,.75f});
+    Vector3 c = ChLocalToWorld(origin,cosY,sinY,(Vector3){ .69f,1.59f,-.75f});
+    Vector3 d = ChLocalToWorld(origin,cosY,sinY,(Vector3){-.69f,1.59f,-.75f});
+    ChFacet(mat,a,b,c,d,ground);
+    ChFacet(mat,d,c,b,a,ground);
+    ChBox(origin,cosY,sinY,0,.53f,.807f,1.38f,.55f,.023f,VK_TEX_MAT,ground);
+    if (!s_chCtx.shadowPass) {
+        for (int edge = -1; edge <= 1; edge += 2) {
+            for (int k = 0; k < 2; ++k) {
+                float x = edge*(.56f+k*.066f);
+                ChPost(origin,cosY,sinY,(Vector3){x,1.08f,.75f},(Vector3){x,1.59f,-.75f},
+                       .014f,.014f,5,kChGoldCloth);
+                ChBox(origin,cosY,sinY,0,.80f+edge*(.172f+k*.055f),.822f,1.38f,.024f,.012f,VK_TEX_MAT,kChGoldCloth);
+            }
+        }
+        // Diamond repeats derived from living Cham textile practice.
+        for (int i = -2; i <= 2; ++i) {
+            for (int k = 0; k < 2; ++k) {
+                float x = i*.267f, r = k ? .065f : .122f, z = .83f+k*.006f;
+                ChFacet((Texture2D){0},
+                        ChLocalToWorld(origin,cosY,sinY,(Vector3){x-r,.81f,z}),
+                        ChLocalToWorld(origin,cosY,sinY,(Vector3){x,.81f-r,z}),
+                        ChLocalToWorld(origin,cosY,sinY,(Vector3){x+r,.81f,z}),
+                        ChLocalToWorld(origin,cosY,sinY,(Vector3){x,.81f+r,z}),
+                        k ? ground : kChGoldCloth);
+            }
+        }
+    }
+    for (int side = -1; side <= 1; side += 2)
+        ChBox(origin,cosY,sinY,side*.49f,0,1.15f,.11f,.42f,.29f,VK_TEX_PLANK,kChWoodDark);
     // Low weaver bench
     ChBox(origin, cosY, sinY, 0.0f, 0.42f, 1.15f, 1.25f, 0.08f, 0.36f, VK_TEX_PLANK, kChWood);
+}
+
+// Paired baths are part of the later Hoàng Đế landscape. Origin is the
+// centre of the straight bank at grade, curved wall towards local -Z.
+enum { CH_BATH_STEPS = 8 };
+static const float kBathTread = .34f;
+
+float ChampaKit_BathHeight(const ChampaBath *pool, float x, float z)
+{
+    float dx = fabsf(x-pool->bank.x), inward = pool->bank.z-z;
+    float r = pool->radius;
+    if (inward <= 0 || dx*dx+inward*inward >= r*r) return pool->bank.y;
+    int step = (int)(inward/kBathTread);
+    if (step < CH_BATH_STEPS && fabsf(dx-r*.68f) <= 1.02f)
+        return pool->bank.y - pool->depth*(step+1)/CH_BATH_STEPS;
+    return pool->bank.y-pool->depth;
+}
+
+void ChampaKit_DrawHalfMoonBath(const ChampaBath *pool)
+{
+    const Vector3 o = pool->bank;
+    const float r = pool->radius, depth = pool->depth, stairX = r*.68f;
+    const int n = (int)ceilf(PI*r/.84f);
+    for (int i = 0; i < n; ++i) {
+        float a = PI*(i+.5f)/n;
+        float c = cosf(a), s = sinf(a);
+        Vector3 mid = {o.x+(r+.36f)*c, o.y, o.z-(r+.36f)*s};
+        float span = 2*(r+.75f)*tanf(PI*.5f/n);
+        for (int j = 0; j < 4; ++j) {
+            float course = depth*.25f;
+            ChBox(mid,s,-c,0,-depth+j*course,0,span,course,.72f,VK_TEX_LATERITE,
+                  (i+2*j)%5 ? kChLaterite : kChSandDark);
+        }
+        ChBox(mid,s,-c,0,0,0,span-.012f,.13f,.86f,VK_TEX_LATERITE,kChSandHi);
+        if (i%3 == 1)
+            ChBox(mid,s,-c,0,-.26f,.37f,.15f,.12f,.082f,VK_TEX_CHAMPA_SANDSTONE,(Color){248,241,213,255});
+    }
+    ChBox(o,1,0,0,-depth,.36f,2*r+1.5f,depth,.72f,VK_TEX_LATERITE,kChLaterite);
+    ChBox(o,1,0,0,0,.36f,2*(stairX-1.02f),.13f,.84f,VK_TEX_LATERITE,kChSandHi);
+    for (int side = -1; side <= 1; side += 2) {
+        float end = r+.75f, start = stairX+1.02f;
+        ChBox(o,1,0,side*(start+end)*.5f,0,.36f,end-start,.13f,.84f,VK_TEX_LATERITE,kChSandHi);
+        for (int k = 0; k < CH_BATH_STEPS; ++k) {
+            float inward = (k+.5f)*kBathTread, x = side*stairX;
+            float h = ChampaKit_BathHeight(pool,o.x+x,o.z-inward)-o.y;
+            ChBox(o,1,0,x,-depth-.05f,-inward,2.04f,depth+.05f+h,kBathTread,
+                  VK_TEX_LATERITE,(k&1) ? kChSandHi : kChLaterite);
+        }
+    }
 }

@@ -15,7 +15,7 @@
   "currentStoryQuestId": 4,
   "storyObjectiveProgress": 0,
   "unlockedLoreMask": 3,
-  "lastRealmId": 2,
+  "lastRealmId": -1,
   "lastPosX": 0.00,
   "lastPosZ": 0.00,
   "storyFlag_0": 1,
@@ -64,5 +64,5 @@
   "sk_unl_NHQ_THUY_BA_CHUONG": 1,
   "sk_lvl_NHQ_THUY_BA_CHUONG": 1,
   "sk_xp_NHQ_THUY_BA_CHUONG": 18,
-  "integrityHash": 1690160939
+  "integrityHash": 170420177
 }
