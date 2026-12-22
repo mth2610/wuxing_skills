@@ -85,6 +85,7 @@ typedef struct CharacterAnimState {
     float prevSpeed;        // playback speed of prevAnimIndex during cross-fade
     float blendTimer;       // elapsed blend time in seconds
     float blendDuration;    // total cross-fade duration in seconds (0 = instant)
+    bool  hideWeapons;      // draw this pose bare-handed without touching the loadout
 } CharacterAnimState;
 
 // Returns normalized [0..1] progress of the active one-shot clip (1.0 if idle/looping).
@@ -129,6 +130,10 @@ void CharacterModel_TriggerAttackTimed(CharacterAnimState *state, CharacterAnimS
 // E.g. CharacterModel_TriggerByName(state, "jumping_down", 0.0f);
 // Returns true if a matching clip was found and triggered, false otherwise.
 bool CharacterModel_TriggerByName(CharacterAnimState *state, const char *clipName, float seconds);
+
+// For skills timed to a measured pose. Plays the clip in the requested
+// duration (minimum one animation frame) without the usual speed clamp.
+bool CharacterModel_TriggerByNameExact(CharacterAnimState *state, const char *clipName, float seconds);
 
 // Directly triggers an animation clip by its raw index (0..CharacterModel_GetTotalAnimCount() - 1).
 bool CharacterModel_TriggerByIndex(CharacterAnimState *state, int animIndex, float seconds);

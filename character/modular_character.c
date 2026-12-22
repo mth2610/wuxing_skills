@@ -1881,6 +1881,8 @@ void ModularInstance_Draw(ModularInstance *inst)
     {
         if (s == MODULAR_SLOT_BASE_BODY || s == MODULAR_SLOT_FULL_OUTFIT)
             continue;
+        if (inst->animState.hideWeapons && (s == MODULAR_SLOT_WEAPON_R || s == MODULAR_SLOT_WEAPON_L))
+            continue;
         if (isShadow)
         {
             if (s == MODULAR_SLOT_EYEBROWS || s == MODULAR_SLOT_BEARD || s == MODULAR_SLOT_MASK)
@@ -1976,7 +1978,10 @@ void ModularInstance_Draw(ModularInstance *inst)
     {
         if (!weaponSampled && stepTrail)
             WeaponTrail_Fade(&inst->weaponTrail, dt);
-        WeaponTrail_Draw(&inst->weaponTrail);
+        if (inst->animState.hideWeapons)
+            WeaponTrail_Reset(&inst->weaponTrail); // don't bridge a cast with a stale blade segment
+        else
+            WeaponTrail_Draw(&inst->weaponTrail);
     }
 }
 

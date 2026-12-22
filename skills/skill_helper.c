@@ -1086,6 +1086,17 @@ void SkillHelper_UpdateMeleeTrails(int agentId, float dt, const struct Character
     }
 }
 
+bool SkillHelper_PlayRequestedAnimation(int agentId, struct CharacterAnimState *anim)
+{
+    char name[64];
+    float seconds;
+    bool exact;
+    if (!anim || !Skill_ConsumeAnimTriggerEx(agentId, name, sizeof(name), &seconds, &exact))
+        return false;
+    return exact ? CharacterModel_TriggerByNameExact(anim, name, seconds)
+                 : CharacterModel_TriggerByName(anim, name, seconds);
+}
+
 bool SkillHelper_GetBoneWorldPos(const struct CharacterAnimState *anim,
                                  Vector3 charPos, float yaw, const char *boneName,
                                  Vector3 localOffset, Vector3 *outWorldPos)

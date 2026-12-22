@@ -36,9 +36,10 @@ typedef struct {
     float roughnessScale;   /* scales the authored perceptual roughness; <= 0 -> 1 */
     float opacityPerMetre;  /* grey extinction ON TOP of the body colour's own */
     float foam;             /* 0..1 gain on foam (dielectric) / crust (emissive) */
+    bool waterOptics;       /* share the SSF / SWE water response */
 } LiquidDesc;
 
-/* Water, unchanged from what LiquidSurface_SetMaterialColors has always built. */
+/* Canonical water optics with a caller-supplied palette. */
 LiquidDesc LiquidSurface_DielectricDesc(Color body, Color glow, Color soft);
 
 /* Canonical optical identity paired with LiquidMotion_Get(profile). This is

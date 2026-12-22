@@ -7,6 +7,9 @@
 
 #ifndef LIQUID_SWE_HEADLESS
 #include "core/liquid/liquid_impact.h"
+#include "core/liquid/liquid_surface.h"
+#include "core/gfx_quality.h"
+#include "core/time_fx.h"
 #include "core/map_manager.h"
 #include "core/resource_manager.h"
 #include "core/skill_manager.h"
@@ -64,6 +67,8 @@ typedef struct {
 
 static LiquidSWEInstance s_sweInstances[LIQUID_SWE_MAX_INSTANCES];
 static int s_sweNextHandle = 1;
+static double s_sweTickRemainder;
+static bool s_sweSprayTick;
 
 #define SWE_MAX_DROPLETS 256
 typedef struct {
@@ -77,7 +82,8 @@ typedef struct {
 } SWEDroplet;
 
 static SWEDroplet s_sweDroplets[SWE_MAX_DROPLETS];
-static unsigned int s_sweRngState = 0x9E3779B9u;
+#define SWE_RNG_SEED 0x9E3779B9u
+static unsigned int s_sweRngState = SWE_RNG_SEED;
 
 static float SWE_Rand01(void)
 {
@@ -122,6 +128,14 @@ static int s_sweCrestColorLoc = -1;
 static int s_sweFoamColorLoc = -1;
 static int s_sweRenderModeLoc = -1;
 static int s_sweCryoAmountLoc = -1;
+static int s_sweOpticsLoc = -1, s_sweTierLoc = -1, s_sweTimeLoc = -1;
+static int s_sweWorldLoc = -1, s_sweCameraLoc = -1;
+static int s_sweSunLoc = -1, s_sweSkyLoc = -1, s_sweGroundLoc = -1;
+
+static Vector3 SWE_ColorRGB(Color c)
+{
+    return (Vector3){c.r / 255.0f, c.g / 255.0f, c.b / 255.0f};
+}
 
 static void SWE_InitShaderIfNeeded(void)
 {
@@ -135,6 +149,14 @@ static void SWE_InitShaderIfNeeded(void)
             s_sweFoamColorLoc = GetShaderLocation(s_sweShader, "u_foamColor");
             s_sweRenderModeLoc = GetShaderLocation(s_sweShader, "u_renderMode");
             s_sweCryoAmountLoc = GetShaderLocation(s_sweShader, "u_cryoAmount");
+            s_sweOpticsLoc = GetShaderLocation(s_sweShader, "u_waterOptics");
+            s_sweTierLoc = GetShaderLocation(s_sweShader, "u_qualityTier");
+            s_sweTimeLoc = GetShaderLocation(s_sweShader, "u_time");
+            s_sweWorldLoc = GetShaderLocation(s_sweShader, "u_worldFromShaderSpace");
+            s_sweCameraLoc = GetShaderLocation(s_sweShader, "viewPos");
+            s_sweSunLoc = GetShaderLocation(s_sweShader, "u_sunColor");
+            s_sweSkyLoc = GetShaderLocation(s_sweShader, "u_skyAmbient");
+            s_sweGroundLoc = GetShaderLocation(s_sweShader, "u_groundAmbient");
         }
     }
 }
@@ -345,6 +367,8 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
     Vector3 pos = m->center;
     Vector3 nrm = {0.0f, 1.0f, 0.0f};
 
+    /* Closed shells draw both faces, so each contributes one local radius.
+     * Open sheets use a wall thickness based on the local span. */
     switch (m->shape) {
     case LIQUID_SWE_SHAPE_SPHERE: {
         float sCenter = SWE_Clamp(tau, 0.0f, 1.02f);
@@ -366,6 +390,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         float neckPull = SWE_SmoothStep(0.22f, 0.02f, tau) * SWE_SmoothStep(-0.2f, -0.95f, sphN.y);
         float effR = orbR * 0.92f + fminf(localH, 0.45f) * 0.16f + laminarWave * orbR;
 
+        out.columnMetres = effR;
         pos = SWE_V3Add(center3D, SWE_V3Scale(sphN, effR));
         pos.y -= neckPull * center3D.y * 0.65f;
         nrm = SWE_V3Norm(SWE_V3Sub(sphN, SWE_V3Scale(tan3D, 0.12f * alignT)));
@@ -401,6 +426,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
 
         Vector3 radialDir = SWE_V3Add(SWE_V3Scale(bRot, sinf(thetaTube) * 1.32f),
                                       SWE_V3Scale(nRot, cosf(thetaTube) * 0.75f));
+        out.columnMetres = baseR;
         pos = SWE_V3Add(spinePt, SWE_V3Scale(radialDir, baseR));
         nrm = SWE_V3Norm(SWE_V3Add(SWE_V3Scale(bRot, sinf(thetaTube) * 0.75f),
                                    SWE_V3Scale(nRot, cosf(thetaTube) * 1.32f)));
@@ -423,10 +449,9 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         Vector3 baseFwd = {moveDir.x, 0.0f, moveDir.y};
         Vector3 baseUp = {0.0f, 1.0f, 0.0f};
 
-        /* Rotate baseRight/baseUp by tiltRoll around baseFwd */
-        Vector3 r1 = SWE_V3Add(SWE_V3Scale(baseRight, cosf(tiltRoll)), SWE_V3Scale(baseUp, sinf(tiltRoll)));
+        /* Rotate baseUp by tiltRoll around baseFwd */
         Vector3 u1 = SWE_V3Sub(SWE_V3Scale(baseUp, cosf(tiltRoll)), SWE_V3Scale(baseRight, sinf(tiltRoll)));
-        /* Rotate baseFwd/u1 by tiltPitch around r1 */
+        /* Pitch around the rolled right axis. */
         Vector3 ringFwd = SWE_V3Norm(SWE_V3Add(SWE_V3Scale(baseFwd, cosf(tiltPitch)), SWE_V3Scale(u1, sinf(tiltPitch))));
         Vector3 ringUp = SWE_V3Norm(SWE_V3Sub(SWE_V3Scale(u1, cosf(tiltPitch)), SWE_V3Scale(baseFwd, sinf(tiltPitch))));
         Vector3 ringRight = SWE_V3Norm(SWE_V3Cross(ringUp, ringFwd));
@@ -450,6 +475,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         pos = SWE_V3Add(center3D,
                         SWE_V3Add(SWE_V3Scale(radialRingDir, majorR + cosf(tubeTheta) * minorR_rad),
                                   SWE_V3Scale(ringUp, sinf(tubeTheta) * minorR_up)));
+        out.columnMetres = sqrtf(fmaxf(minorR_rad * minorR_up, 0.0f));
         nrm = SWE_V3Norm(SWE_V3Add(SWE_V3Scale(radialRingDir, cosf(tubeTheta) * bladeSharpness * 0.75f),
                                    SWE_V3Scale(ringUp, sinf(tubeTheta))));
         break;
@@ -489,6 +515,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
             fmaxf(0.02f, curHeight),
             spoutZ + leanZ + cZ * effFunnelR
         };
+        out.columnMetres = 0.22f * effFunnelR;
         float slopeY = 0.32f * (1.0f - 2.0f * sHeight);
         nrm = SWE_V3Norm((Vector3){cX, slopeY, cZ});
         break;
@@ -518,6 +545,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         float armTaper = (1.0f - 0.72f * sArm) * SWE_SmoothStep(0.0f, 0.15f, sArm);
         float armTubeR = (orbR * 0.25f + fminf(localH, 0.40f) * 0.08f) * armTaper;
 
+        out.columnMetres = armTubeR;
         float spineX = m->center.x + armRadX * reachR + armTangX * (0.20f * sArm * armWave);
         float spineZ = m->center.z + armRadZ * reachR + armTangZ * (0.20f * sArm * armWave);
 
@@ -547,6 +575,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         float forwardOverhang = (sCrest * 1.40f - (1.0f - cosf(curlAngle)) * 0.92f) * orbR;
         float crescentCurve = -0.55f * (uCross * uCross) * orbR;
 
+        out.columnMetres = orbR * spanFalloff * (0.38f - 0.28f * sCrest);
         float posX = baseX + moveDir.x * (forwardOverhang + crescentCurve) + perpDir.x * (uCross * orbR * 2.25f);
         float posZ = baseZ + moveDir.y * (forwardOverhang + crescentCurve) + perpDir.y * (uCross * orbR * 2.25f);
         float crestRibs = 0.06f * sinf(uCross * 10.0f + phase * 1.8f) * sCrest;
@@ -583,6 +612,7 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
 
         Vector3 radialOffset = SWE_V3Add(SWE_V3Scale(binorm3D, sinf(thetaTube) * horizBladeFlatten),
                                          SWE_V3Scale(norm3D, cosf(thetaTube) * vertBladeFlatten));
+        out.columnMetres = tubeR;
         pos = SWE_V3Add(spinePt, SWE_V3Scale(radialOffset, tubeR));
         nrm = SWE_V3Norm(SWE_V3Add(SWE_V3Scale(binorm3D, sinf(thetaTube) * vertBladeFlatten),
                                    SWE_V3Scale(norm3D, cosf(thetaTube) * horizBladeFlatten)));
@@ -654,8 +684,11 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
                         float tangX = -dirZ;
                         float tangZ = dirX;
 
-                        float fx = em->linearVel.x + tangX * em->swirl + dirX * em->radialImpulse;
-                        float fz = em->linearVel.y + tangZ * em->swirl + dirZ * em->radialImpulse;
+                        /* Emitters use world XZ. Flux lives in the cast's right/forward grid. */
+                        float worldX = em->linearVel.x + tangX * em->swirl + dirX * em->radialImpulse;
+                        float worldZ = em->linearVel.y + tangZ * em->swirl + dirZ * em->radialImpulse;
+                        float fx = worldX * inst->right.x + worldZ * inst->right.z;
+                        float fz = worldX * inst->fwd.x + worldZ * inst->fwd.z;
                         float boost = dt * falloff * 0.92f;
 
                         fR += fmaxf(0.0f,  fx) * boost;
@@ -829,7 +862,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
     memcpy(inst->wet, inst->wetNext, sizeof(inst->wet));
 }
 
-static void SWE_RebuildMeshCache(LiquidSWEInstance *inst)
+static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam)
 {
     float curlGain = SWE_Clamp(inst->desc.curlIntensity, 0.0f, 1.5f);
     bool isATLA = SWE_IsATLAPattern(inst->desc.pattern);
@@ -869,7 +902,7 @@ static void SWE_RebuildMeshCache(LiquidSWEInstance *inst)
             float skirtFollow = fminf(inst->bObs[iz][ix], 0.55f) * SWE_SmoothStep(0.0f, 0.025f, h);
             float y = inst->b[iz][ix] + skirtFollow + fmaxf(h - curlDrop, 0.0f);
             inst->posGrid[iz][ix] = (Vector3){wp.x, y, wp.z};
-            if (!isATLA) {
+            if (updateFoam && !isATLA) {
                 inst->foam[iz][ix] = fmaxf(inst->foam[iz][ix], SWE_Clamp(breakFactor * 1.45f, 0.0f, 1.0f));
             }
 
@@ -1171,6 +1204,9 @@ void LiquidSWE_Init(void)
     memset(s_sweInstances, 0, sizeof(s_sweInstances));
     memset(s_sweDroplets, 0, sizeof(s_sweDroplets));
     s_sweNextHandle = 1;
+    s_sweTickRemainder = 0.0;
+    s_sweSprayTick = false;
+    s_sweRngState = SWE_RNG_SEED;
 }
 
 void LiquidSWE_Unload(void)
@@ -1222,6 +1258,10 @@ int LiquidSWE_Spawn(const LiquidSWEDesc *desc)
         }
     }
     if (slot < 0) slot = oldest;
+    /* Spray must never inherit another cast's palette, freeze phase or wetting grid. */
+    for (int d = 0; d < SWE_MAX_DROPLETS; ++d) {
+        if (s_sweDroplets[d].instIdx == slot) s_sweDroplets[d].active = false;
+    }
 
     LiquidSWEDesc c = desc ? *desc : LiquidSWE_DefaultDesc();
     float minW = c.allowCompactBounds ? 1.8f : 4.0f;
@@ -1314,7 +1354,7 @@ int LiquidSWE_Spawn(const LiquidSWEDesc *desc)
     }
 
     SWE_ScheduleATLAEmitters(inst);
-    SWE_RebuildMeshCache(inst);
+    SWE_RebuildMeshCache(inst, true);
     return inst->handle;
 }
 
@@ -1399,11 +1439,8 @@ void LiquidSWE_SetManifold(int handle, int slot, const LiquidSWEManifold *manifo
     inst->manifolds[slot] = *manifold;
 }
 
-void LiquidSWE_Update(float dt)
+static void SWE_Step(float dt, bool sprayTick, bool finalTick)
 {
-    if (dt <= 0.0f) return;
-    float stepDt = fminf(dt, 0.033f) * 0.5f;
-
     for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i) {
         LiquidSWEInstance *inst = &s_sweInstances[i];
         if (!inst->active) continue;
@@ -1418,9 +1455,11 @@ void LiquidSWE_Update(float dt)
             SWE_ScheduleATLAEmitters(inst);
         }
 
-        SWE_StepVirtualPipe(inst, stepDt);
-        SWE_StepVirtualPipe(inst, stepDt);
-        SWE_RebuildMeshCache(inst);
+        SWE_StepVirtualPipe(inst, dt);
+        /* Odd ticks may refresh geometry for a high-refresh display, but
+         * never feed the extra render sample back into the foam field. */
+        if (sprayTick || finalTick) SWE_RebuildMeshCache(inst, sprayTick);
+        if (!sprayTick) continue;
 
         /* Spawn ballistic spray & falling water droplets */
         if (inst->desc.emitCrestSpray) {
@@ -1457,9 +1496,9 @@ void LiquidSWE_Update(float dt)
                         float vx = (inst->fR[iz][ix] - inst->fL[iz][ix]) * 9.0f;
                         float vz = (inst->fT[iz][ix] - inst->fB[iz][ix]) * 9.0f;
                         Vector3 v = {
-                            vx + (SWE_Rand01() - 0.5f) * 2.4f,
+                            inst->right.x * vx + inst->fwd.x * vz + (SWE_Rand01() - 0.5f) * 2.4f,
                             2.2f + SWE_Rand01() * 3.2f,
-                            vz + (SWE_Rand01() - 0.5f) * 2.4f
+                            inst->right.z * vx + inst->fwd.z * vz + (SWE_Rand01() - 0.5f) * 2.4f
                         };
                         SWE_SpawnDroplet(i, p, v, 0.026f + SWE_Rand01() * 0.034f, 0.50f + SWE_Rand01() * 0.45f);
                         crestEmitted++;
@@ -1475,13 +1514,13 @@ void LiquidSWE_Update(float dt)
                 Vector3 vel = SWE_V3Scale(inst->fwd, inst->desc.waveSpeed);
                 MapManager_SetWaterInteractor((Vector3){inst->peakPos.x, wy, inst->peakPos.z},
                                               vel, fmaxf(inst->desc.width * 0.28f, 1.4f));
-                inst->rippleTimer += dt;
+                inst->rippleTimer += 2.0f * dt;
                 if (inst->rippleTimer >= 0.16f) {
                     inst->rippleTimer = 0.0f;
                     MapManager_AddWaterRipple((Vector3){inst->peakPos.x, wy, inst->peakPos.z}, 5.5f, 1.3f);
                 }
             } else if (inst->desc.emitWetGround) {
-                inst->wetTimer += dt;
+                inst->wetTimer += 2.0f * dt;
                 if (inst->wetTimer >= 0.28f) {
                     inst->wetTimer = 0.0f;
                     Vector3 hitPt = inst->peakPos;
@@ -1551,6 +1590,31 @@ void LiquidSWE_Update(float dt)
     }
 }
 
+void LiquidSWE_Update(float dt)
+{
+    if (!(dt > 0.0f) || !isfinite(dt)) return;
+    /* Pipe transfer, sponge and smoothing are calibrated per 120 Hz step.
+     * Keep spray and wet-ground contacts on their original 60 Hz cadence. */
+    const double tickHz = 120.0;
+    const float maxCatchUp = 8.0f / 120.0f;
+    if (dt > maxCatchUp) {
+        /* A long stall must not extend a cast beyond its animation. */
+        float skipped = dt - maxCatchUp;
+        for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i)
+            if (s_sweInstances[i].active) s_sweInstances[i].age += skipped;
+        for (int d = 0; d < SWE_MAX_DROPLETS; ++d)
+            if (s_sweDroplets[d].active) s_sweDroplets[d].age += skipped;
+        dt = maxCatchUp;
+    }
+    s_sweTickRemainder += dt * tickHz;
+    int steps = (int)(s_sweTickRemainder + 1e-6);
+    s_sweTickRemainder -= steps;
+    for (int tick = 0; tick < steps; ++tick) {
+        SWE_Step((float)(1.0 / tickHz), s_sweSprayTick, tick + 1 == steps);
+        s_sweSprayTick = !s_sweSprayTick;
+    }
+}
+
 bool LiquidSWE_GetStats(int handle, float *outMaxH, float *outTotalVolume, float *outMaxFoam)
 {
     const LiquidSWEInstance *inst = SWE_FindInstance(handle);
@@ -1614,6 +1678,7 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
 
     float groundBase = SWE_SampleGroundY(inst->desc.sampleTerrain, mf->center.x, mf->center.z, inst->origin.y);
 
+    float hLoc = SWE_SampleLocalH(inst, mf->center.x, mf->center.z);
     rlCheckRenderBatchLimit(nu * nv * 6);
     rlBegin(RL_TRIANGLES);
     for (int iu = 0; iu < nu; ++iu) {
@@ -1623,7 +1688,6 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
             float v0 = -1.0f + 2.0f * ((float)iv / (float)nv);
             float v1 = -1.0f + 2.0f * ((float)(iv + 1) / (float)nv);
 
-            float hLoc = SWE_SampleLocalH(inst, mf->center.x, mf->center.z);
             LiquidSWESample s00 = LiquidSWE_EvalManifoldPoint(mf, u0, v0, hLoc);
             LiquidSWESample s10 = LiquidSWE_EvalManifoldPoint(mf, u1, v0, hLoc);
             LiquidSWESample s01 = LiquidSWE_EvalManifoldPoint(mf, u0, v1, hLoc);
@@ -1636,7 +1700,7 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
                 Vector3 wp = sp->position;
                 wp.y += groundBase;
                 rlColor4ub(orbByte, spdByte, 0, fadeByte);
-                rlTexCoord2f(0.58f, 0.25f);
+                rlTexCoord2f(sp->columnMetres, 0.25f);
                 rlNormal3f(sp->normal.x, sp->normal.y, sp->normal.z);
                 rlVertex3f(wp.x, wp.y, wp.z);
             }
@@ -1651,6 +1715,13 @@ void LiquidSWE_Draw3D(Camera3D cam)
     if (s_sweShader.id == 0) return;
 
     bool drawSmartShadow = !EnvShadow_IsEnabled();
+    const LiquidDesc water = LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER);
+    const Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
+    const int tier = (int)GfxQuality_Get();
+    const float time = TimeFX_Elapsed();
+    const Vector3 sun = Vector3Scale(SWE_ColorRGB(Environment_GetSunColor()), Environment_GetSunIntensity());
+    const Vector3 sky = SWE_ColorRGB(Environment_GetSkyAmbient());
+    const Vector3 ground = SWE_ColorRGB(Environment_GetGroundAmbient());
 
     for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i) {
         const LiquidSWEInstance *inst = &s_sweInstances[i];
@@ -1665,9 +1736,11 @@ void LiquidSWE_Draw3D(Camera3D cam)
                                         ENV_SHAPE_SPHERE, inst->desc.width * 0.45f * fade, inst->peakH * 0.9f * fade);
         }
 
-        float deepV[4] = {inst->desc.deepColor.r / 255.0f, inst->desc.deepColor.g / 255.0f, inst->desc.deepColor.b / 255.0f, 1.0f};
-        float crestV[4] = {inst->desc.crestColor.r / 255.0f, inst->desc.crestColor.g / 255.0f, inst->desc.crestColor.b / 255.0f, 1.0f};
-        float foamV[4] = {inst->desc.foamColor.r / 255.0f, inst->desc.foamColor.g / 255.0f, inst->desc.foamColor.b / 255.0f, 1.0f};
+        const Vector3 deepV = SWE_ColorRGB(inst->desc.deepColor);
+        const Vector3 crestV = SWE_ColorRGB(inst->desc.crestColor);
+        const Vector3 foamV = SWE_ColorRGB(inst->desc.foamColor);
+        const Vector4 optics = {water.ior, water.opacityPerMetre, water.roughnessScale,
+                                1.0f / fmaxf(inst->desc.waveHeight * 0.78f, 0.35f)};
 
         VFXRenderScope renderScope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, false);
         rlDisableBackfaceCulling();
@@ -1675,12 +1748,21 @@ void LiquidSWE_Draw3D(Camera3D cam)
         SkillManager_BeginShader(s_sweShader);
 
         if (s_sweFadeLoc >= 0) SetShaderValue(s_sweShader, s_sweFadeLoc, &fade, SHADER_UNIFORM_FLOAT);
-        if (s_sweDeepColorLoc >= 0) SetShaderValue(s_sweShader, s_sweDeepColorLoc, deepV, SHADER_UNIFORM_VEC4);
-        if (s_sweCrestColorLoc >= 0) SetShaderValue(s_sweShader, s_sweCrestColorLoc, crestV, SHADER_UNIFORM_VEC4);
-        if (s_sweFoamColorLoc >= 0) SetShaderValue(s_sweShader, s_sweFoamColorLoc, foamV, SHADER_UNIFORM_VEC4);
+        if (s_sweDeepColorLoc >= 0) SetShaderValue(s_sweShader, s_sweDeepColorLoc, &deepV, SHADER_UNIFORM_VEC3);
+        if (s_sweCrestColorLoc >= 0) SetShaderValue(s_sweShader, s_sweCrestColorLoc, &crestV, SHADER_UNIFORM_VEC3);
+        if (s_sweFoamColorLoc >= 0) SetShaderValue(s_sweShader, s_sweFoamColorLoc, &foamV, SHADER_UNIFORM_VEC3);
         if (s_sweRenderModeLoc >= 0) SetShaderValue(s_sweShader, s_sweRenderModeLoc, &inst->desc.renderMode, SHADER_UNIFORM_INT);
         float cryoAmt = SWE_ComputeCryoProgress(inst);
         if (s_sweCryoAmountLoc >= 0) SetShaderValue(s_sweShader, s_sweCryoAmountLoc, &cryoAmt, SHADER_UNIFORM_FLOAT);
+
+        if (s_sweOpticsLoc >= 0) SetShaderValue(s_sweShader, s_sweOpticsLoc, &optics, SHADER_UNIFORM_VEC4);
+        if (s_sweTierLoc >= 0) SetShaderValue(s_sweShader, s_sweTierLoc, &tier, SHADER_UNIFORM_INT);
+        if (s_sweTimeLoc >= 0) SetShaderValue(s_sweShader, s_sweTimeLoc, &time, SHADER_UNIFORM_FLOAT);
+        if (s_sweWorldLoc >= 0) SetShaderValueMatrix(s_sweShader, s_sweWorldLoc, worldFromShaderSpace);
+        if (s_sweCameraLoc >= 0) SetShaderValue(s_sweShader, s_sweCameraLoc, &cam.position, SHADER_UNIFORM_VEC3);
+        if (s_sweSunLoc >= 0) SetShaderValue(s_sweShader, s_sweSunLoc, &sun, SHADER_UNIFORM_VEC3);
+        if (s_sweSkyLoc >= 0) SetShaderValue(s_sweShader, s_sweSkyLoc, &sky, SHADER_UNIFORM_VEC3);
+        if (s_sweGroundLoc >= 0) SetShaderValue(s_sweShader, s_sweGroundLoc, &ground, SHADER_UNIFORM_VEC3);
 
         /* 1. Draw Terrain-Conforming Ground Wetness Pass */
         if (inst->desc.emitWetGround) {
@@ -1724,7 +1806,6 @@ void LiquidSWE_Draw3D(Camera3D cam)
         }
 
         /* 2. Draw Ground SWE Sheet */
-        float invRefH = 1.0f / fmaxf(inst->desc.waveHeight * 0.78f, 0.35f);
         rlBegin(RL_TRIANGLES);
         for (int iz = 0; iz < SWE_NZ - 1; ++iz) {
             float nz0 = (float)iz / (float)(SWE_NZ - 1);
@@ -1774,10 +1855,10 @@ void LiquidSWE_Draw3D(Camera3D cam)
                 const int idx[6] = {0, 1, 2, 1, 3, 2};
                 for (int t = 0; t < 6; ++t) {
                     int id = idx[t];
-                    float depth01 = SWE_Clamp(hs[id] * invRefH, 0.0f, 1.0f) * edgeF[id];
+                    float columnMetres = hs[id] * edgeF[id];
                     unsigned char spdByte = (unsigned char)SWE_Clamp(spds[id] * 180.0f, 0.0f, 255.0f);
                     rlColor4ub(0, spdByte, 0, 255);
-                    rlTexCoord2f(depth01, fm[id] * edgeF[id]);
+                    rlTexCoord2f(columnMetres, fm[id] * edgeF[id]);
                     rlNormal3f(nrm[id].x, nrm[id].y, nrm[id].z);
                     rlVertex3f(vtx[id].x, vtx[id].y, vtx[id].z);
                 }
@@ -1785,7 +1866,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
         }
         rlEnd();
 
-        /* 2. Draw Detached 3D ATLA Waterbending Manifolds */
+        /* 3. Detached manifolds use the same instance fade as the sheet. */
         for (int m = 0; m < LIQUID_SWE_MAX_MANIFOLDS; ++m) {
             const LiquidSWEManifold *mf = &inst->manifolds[m];
             if (!mf->active || mf->detachAlpha <= 0.02f) continue;
@@ -1795,56 +1876,18 @@ void LiquidSWE_Draw3D(Camera3D cam)
                 for (int arm = 0; arm < 8; ++arm) {
                     float u0 = -1.0f + 2.0f * ((float)arm + 0.02f) / 8.0f;
                     float u1 = -1.0f + 2.0f * ((float)arm + 0.98f) / 8.0f;
-                    SWE_DrawManifoldStrip(inst, mf, fade, u0, u1);
+                    SWE_DrawManifoldStrip(inst, mf, 1.0f, u0, u1);
                 }
             } else {
-                SWE_DrawManifoldStrip(inst, mf, fade, -1.0f, 1.0f);
+                SWE_DrawManifoldStrip(inst, mf, 1.0f, -1.0f, 1.0f);
             }
         }
 
-        rlDrawRenderBatchActive();
-        SkillManager_EndShader();
-        EndShaderMode();
-        rlEnableBackfaceCulling();
-        VFXRender_EndDraw(&renderScope);
-    }
-
-    /* 4. Draw Velocity-Stretched Ballistic Spray Droplets (1 shared batch) */
-    bool anyDroplets = false;
-    for (int d = 0; d < SWE_MAX_DROPLETS; ++d) {
-        if (s_sweDroplets[d].active) { anyDroplets = true; break; }
-    }
-    if (anyDroplets) {
-        const LiquidSWEInstance *refInst = NULL;
-        for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i) {
-            if (s_sweInstances[i].active) { refInst = &s_sweInstances[i]; break; }
-        }
-        Color deepC = refInst ? refInst->desc.deepColor : (Color){18, 118, 124, 240};
-        Color crestC = refInst ? refInst->desc.crestColor : (Color){36, 189, 173, 232};
-        Color foamC = refInst ? refInst->desc.foamColor : (Color){216, 248, 246, 245};
-        float deepV[4] = {deepC.r / 255.0f, deepC.g / 255.0f, deepC.b / 255.0f, 1.0f};
-        float crestV[4] = {crestC.r / 255.0f, crestC.g / 255.0f, crestC.b / 255.0f, 1.0f};
-        float foamV[4] = {foamC.r / 255.0f, foamC.g / 255.0f, foamC.b / 255.0f, 1.0f};
-        float oneFade = 1.0f;
-        int rMode = refInst ? refInst->desc.renderMode : 0;
-
-        VFXRenderScope dropScope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, false);
-        rlDisableBackfaceCulling();
-        BeginShaderMode(s_sweShader);
-        SkillManager_BeginShader(s_sweShader);
-
-        if (s_sweFadeLoc >= 0) SetShaderValue(s_sweShader, s_sweFadeLoc, &oneFade, SHADER_UNIFORM_FLOAT);
-        if (s_sweDeepColorLoc >= 0) SetShaderValue(s_sweShader, s_sweDeepColorLoc, deepV, SHADER_UNIFORM_VEC4);
-        if (s_sweCrestColorLoc >= 0) SetShaderValue(s_sweShader, s_sweCrestColorLoc, crestV, SHADER_UNIFORM_VEC4);
-        if (s_sweFoamColorLoc >= 0) SetShaderValue(s_sweShader, s_sweFoamColorLoc, foamV, SHADER_UNIFORM_VEC4);
-        if (s_sweRenderModeLoc >= 0) SetShaderValue(s_sweShader, s_sweRenderModeLoc, &rMode, SHADER_UNIFORM_INT);
-        float refCryo = refInst ? SWE_ComputeCryoProgress(refInst) : 0.0f;
-        if (s_sweCryoAmountLoc >= 0) SetShaderValue(s_sweShader, s_sweCryoAmountLoc, &refCryo, SHADER_UNIFORM_FLOAT);
-
+        /* 4. Draw only this cast's spray while its palette and cryo uniforms are active. */
         rlBegin(RL_TRIANGLES);
         for (int d = 0; d < SWE_MAX_DROPLETS; ++d) {
             const SWEDroplet *dr = &s_sweDroplets[d];
-            if (!dr->active) continue;
+            if (!dr->active || dr->instIdx != i) continue;
 
             float life01 = dr->age / fmaxf(dr->maxAge, 0.05f);
             float alpha = (1.0f - SWE_SmoothStep(0.65f, 1.0f, life01)) * SWE_SmoothStep(0.0f, 0.08f, life01);
@@ -1867,12 +1910,13 @@ void LiquidSWE_Draw3D(Camera3D cam)
             const float uvs[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}};
             const int idx[6] = {0, 1, 2, 1, 3, 2};
             unsigned char aByte = (unsigned char)SWE_Clamp(alpha * 255.0f, 0.0f, 255.0f);
+            unsigned char diameter = (unsigned char)SWE_Clamp(halfW * 510.0f + 0.5f, 0.0f, 255.0f);
 
             for (int t = 0; t < 6; ++t) {
                 int id = idx[t];
-                rlColor4ub(0, 0, 128, aByte);
+                rlColor4ub(0, diameter, 128, aByte);
                 rlTexCoord2f(uvs[id][0], uvs[id][1]);
-                rlNormal3f(toCam.x, toCam.y, toCam.z);
+                rlNormal3f(sideAxis.x, sideAxis.y, sideAxis.z);
                 rlVertex3f(pts[id].x, pts[id].y, pts[id].z);
             }
         }
@@ -1882,7 +1926,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
         SkillManager_EndShader();
         EndShaderMode();
         rlEnableBackfaceCulling();
-        VFXRender_EndDraw(&dropScope);
+        VFXRender_EndDraw(&renderScope);
     }
 }
 

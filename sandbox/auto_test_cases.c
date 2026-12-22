@@ -2,9 +2,11 @@
 
 #include "sandbox/auto_test.h"
 #include "skills/skill_manager.h"
+#include "skills/skill_helper.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
+#include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "core/composition/visual_composer.h"
@@ -2884,6 +2886,146 @@ static AutoTestResult AutoTest_NguHanhCapture(int frame, char *reason, int size)
   return AUTOTEST_RUNNING;
 }
 
+static const char *const s_tvqMoves[AGENT_SKILL_SLOTS] = {
+  "TVQ_DAN_LUU", "TVQ_HOI_LAN", "TVQ_TAO_TRIEU", "TVQ_XUYEN_HA",
+  "TVQ_HAI_TRIEU", "TVQ_HU_THUY", "TVQ_LOC_VU"
+};
+
+static bool AutoTest_TvqSetup(char *reason, int size)
+{
+  TrieuVuQuyen_ResetState();
+  Entity_Init();
+  AutoTest_ResetArenaToDefault();
+  Entity_ClearPlayableRect();
+  s_player->position = (Vector3){-6.0f, 0.0f, 4.4f};
+  s_player->position.y = MapManager_GetGroundHeightAt(s_player->position.x, s_player->position.z);
+  int caster = Entity_SpawnAgent(s_player->position, 100, 0, TEAM_ALLY, ARCH_HERO);
+  s_player->agentId = caster;
+  CharacterModel_ResetState(&s_player->anim);
+  // The sandbox moves its legacy enemy each frame. Keep that slot separate
+  // from the stationary training dummy used to verify contact.
+  int enemy = Entity_SpawnAgent((Vector3){9, 0, 3.5f}, 100, 0, TEAM_ENEMY, ARCH_HERO);
+  SkillManager_SetEnemyAgentId(enemy);
+  Sandbox_ResetTrainingDummy();
+  if (!AutoTest_ExpectTrue(caster >= 0 && enemy >= 0 && Sandbox_GetTrainingDummyAgentId() >= 0 &&
+                           SkillManager_GetAgentAnim(caster) == &s_player->anim,
+                           "TVQ sandbox actors and animation provider", reason, size)) return false;
+  for (int i = 0; i < AGENT_SKILL_SLOTS; ++i)
+    Entity_SetEquippedSkill(caster, i, Skill_GetIndexByName(s_tvqMoves[i]), 0);
+  return true;
+}
+
+static bool AutoTest_TvqCast(int slot, char *reason, int size)
+{
+  const char *name = s_tvqMoves[slot];
+  int id = Skill_GetIndexByName(name), caster = s_player->agentId;
+  Vector3 p = s_player->position, aim = Vector3Add(p, (Vector3){1.8f, 0, 0});
+  Entity_SetPosition(Sandbox_GetTrainingDummyAgentId(), slot < AGENT_STRIKE_SLOTS
+                     ? aim : (Vector3){6.0f, 0, 8.0f});
+  Entity_RestoreMana(caster, 100);
+  if (id < 0 || !CastSkill(id, caster, p, aim, (SkillParams){.level=1, .quantity=1, .sizeScale=1}) ||
+      !SkillHelper_PlayRequestedAnimation(caster, &s_player->anim)) {
+    snprintf(reason, (size_t)size, "%s cast or animation failed (id=%d)", name, id);
+    return false;
+  }
+  Sandbox_FacePlayerToward(s_player, aim);
+  return true;
+}
+
+static AutoTestResult AutoTest_TrieuVuCombat(int frame, char *reason, int size)
+{
+  (void)frame;
+  if (!VoHoc_ValidateSet(VH_SET_TRIEU_VU_QUYEN, reason, size) || !AutoTest_TvqSetup(reason, size))
+    return AUTOTEST_FAIL;
+  int count = GetRegisteredSkillCount();
+  if (!AutoTest_ExpectTrue(count <= MAX_PROFILE_SKILLS, "TVQ profile capacity", reason, size))
+    return AUTOTEST_FAIL;
+  int caster = s_player->agentId;
+  const Agent *user = Entity_GetAgent(caster), *target = Entity_GetAgent(Sandbox_GetTrainingDummyAgentId());
+  if (!AutoTest_ExpectTrue(user && target && VoHoc_EvalLoadout(user->equippedSkills, AGENT_SKILL_SLOTS).setTier
+                           == VO_HOC_TIER_MAJOR_COUNT, "TVQ full set tier", reason, size)) return AUTOTEST_FAIL;
+  bool learned[MAX_PROFILE_SKILLS] = {false};
+  Entity_ApplyDamage(caster, 45.0f, (Vector3){0});
+  for (int slot = 0; slot < AGENT_SKILL_SLOTS; ++slot) {
+    const char *name = s_tvqMoves[slot];
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    int id = user->equippedSkills[slot], gold, elem, stones;
+    VoHocSetId set;
+    VoHoc_GetSkillUnlockCost(name, learned, count, &gold, &elem, &stones, &set);
+    if (!def || id < 0 || id >= count || set != VH_SET_TRIEU_VU_QUYEN || elem != 0 ||
+        gold != (slot ? 300 : 150) || stones != (slot ? 6 : 3) ||
+        !VoHoc_IsSkillRoleCompatibleWithSlot(name, slot)) {
+      snprintf(reason, (size_t)size, "%s registry, slot or shop mismatch", name);
+      return AUTOTEST_FAIL;
+    }
+    learned[id] = true;
+    float hp = target->health, selfHp = user->health;
+    if (!AutoTest_TvqCast(slot, reason, size)) return AUTOTEST_FAIL;
+    if (slot == 6) Entity_ApplyRoot(caster, 2.0f);
+    // Peak reach in the humanoid bank (foot on the sweep, overhead on the heal).
+    static const float reachPhase[] = {0.57f, 0.52f, 0.48f, 0.605f, 0.73f, 0.47f, 0.685f};
+    for (int f = 0; f < (int)ceilf((def->castSecs + 0.55f) * 60); ++f) {
+      CharacterModel_Update(&s_player->anim, 1.0f/60, false);
+      if (f + 1 == (int)roundf(def->castSecs * 60) &&
+          !AutoTest_ExpectFloatNear(CharacterModel_GetOneShotProgress(&s_player->anim),
+                                    reachPhase[slot], 0.04f, name, reason, size))
+        return AUTOTEST_FAIL;
+      UpdateSkillManager(1.0f/60, target->position, 0.35f);
+    }
+    bool ok = slot < AGENT_STRIKE_SLOTS ? target->health < hp
+             : slot == 5 ? user->shield > 0.0f : user->health > selfHp && !Entity_IsRooted(caster);
+    if (!ok) {
+      snprintf(reason, (size_t)size, "%s missing combat effect", name);
+      return AUTOTEST_FAIL;
+    }
+    AbortSkill(id, caster);
+  }
+  TrieuVuQuyen_ResetState();
+  return AUTOTEST_PASS;
+}
+
+static AutoTestResult AutoTest_TrieuVuCapture(int frame, char *reason, int size)
+{
+  static const int impactDelay[] = {5, 8, 6, 16, 18, 7, 10};
+  static int slot, elapsed, release;
+  if (frame == 0) {
+    if (!AutoTest_TvqSetup(reason, size)) return AUTOTEST_FAIL;
+    slot = elapsed = 0;
+    return AUTOTEST_RUNNING;
+  }
+  const char *name = s_tvqMoves[slot];
+  const bool wide = slot == 3 || slot == 4;
+  if (elapsed == 0) {
+    if (!AutoTest_TvqCast(slot, reason, size)) return AUTOTEST_FAIL;
+    // Keep one framing for all three poses, including the long outgoing jets.
+    camera.fovy = wide ? 38.0f : slot == 2 ? 25.0f : 22.0f;
+    release = (int)ceilf(60 * VoHoc_FindByName(name)->castSecs);
+  }
+  int gather = (int)(0.80f * release), impact = release + impactDelay[slot];
+  if (elapsed == gather || elapsed == release || elapsed == impact) {
+    if (elapsed == gather) {
+      Matrix bone;
+      const char *socket = slot == 2 ? "mixamorig:RightFoot" : "mixamorig:RightHand";
+      if (!s_player->anim.oneShotActive || !CharacterModel_GetBoneTransform(socket, &s_player->anim, &bone) ||
+          (slot >= 3 && !CharacterModel_GetBoneTransform("mixamorig:LeftHand", &s_player->anim, &bone))) {
+        snprintf(reason, (size_t)size, "%s missing animated socket", name);
+        return AUTOTEST_FAIL;
+      }
+    }
+    char label[80];
+    snprintf(label, sizeof(label), "%s_%s", name,
+             elapsed == gather ? "gather" : elapsed == release ? "release" : "impact");
+    Vector3 center = Vector3Add(s_player->position,
+        (Vector3){wide ? 1.8f : slot < AGENT_STRIKE_SLOTS ? 0.75f : 0, 1.0f, 0});
+    AutoTest_SaveScreenshotWorld(label, camera, center, wide ? 4.8f : 2.55f);
+  }
+  if (++elapsed > impact + 55) {
+    elapsed = 0;
+    if (++slot == AGENT_SKILL_SLOTS) return AUTOTEST_PASS;
+  }
+  return AUTOTEST_RUNNING;
+}
+
 void AutoTestCases_Register(PlayerEntity *player)
 {
   s_player = player;
@@ -2934,7 +3076,10 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("ow_autonav_lake_avoidance", AutoTest_OwAutoNavLakeAvoidanceStep, 5);
   Tvkp_RegisterSelfTest();
   AutoTest_Register("ngu_hanh_quyen_combat", AutoTest_NguHanhCombat, 1);
+  AutoTest_Register("trieu_vu_quyen_combat", AutoTest_TrieuVuCombat, 1);
   const char *only = getenv("WUXING_AUTOTEST_CASE");
+  if (only && strcmp(only, "trieu_vu_quyen_capture") == 0)
+    AutoTest_Register(only, AutoTest_TrieuVuCapture, 1100);
   if (only && strcmp(only, "ngu_hanh_quyen_capture") == 0)
     AutoTest_Register(only, AutoTest_NguHanhCapture, 1100);
 }

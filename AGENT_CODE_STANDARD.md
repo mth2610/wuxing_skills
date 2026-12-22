@@ -87,6 +87,7 @@
 - White-screen mesh on Android → check logcat for `SHADER: compile failed` or `Link error...precision does not match` first, fix via rules above, rebuild.
 
 ## 8. Aesthetic (Anti-Robotic) Laws
+- Match socket-driven releases to a measured clip phase. Verify playback progress at contact because ordinary named triggers clamp speed to 0.5–2.25×.
 - Any NEW FX fixture with more than one authored variant must expose the active
   variant and wrap deterministic `>` next / `<` previous controls in NEW FX.
 - No raylib primitives for real meshes (see §6).

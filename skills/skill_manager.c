@@ -1766,6 +1766,7 @@ float Skill_GetCastAnimSeconds(int skillIndex)
 #define MAX_SKILL_ANIM_TRIGGERS 16
 typedef struct {
   bool pending;
+  bool exact;
   int agentId;
   char clipName[64];
   float seconds;
@@ -1773,7 +1774,7 @@ typedef struct {
 
 static SkillAnimTriggerEntry s_animTriggers[MAX_SKILL_ANIM_TRIGGERS];
 
-void Skill_RequestAnim(int agentId, const char *clipName, float seconds)
+static void QueueSkillAnim(int agentId, const char *clipName, float seconds, bool exact)
 {
   if (!isfinite(seconds) || seconds < 0.0f || !clipName || clipName[0] == '\0')
     return;
@@ -1790,12 +1791,29 @@ void Skill_RequestAnim(int agentId, const char *clipName, float seconds)
   if (freeSlot < 0)
     freeSlot = 0;
   s_animTriggers[freeSlot].pending = true;
+  s_animTriggers[freeSlot].exact = exact;
   s_animTriggers[freeSlot].agentId = agentId;
   snprintf(s_animTriggers[freeSlot].clipName, sizeof(s_animTriggers[freeSlot].clipName), "%s", clipName);
   s_animTriggers[freeSlot].seconds = seconds;
 }
 
+void Skill_RequestAnim(int agentId, const char *clipName, float seconds)
+{
+  QueueSkillAnim(agentId, clipName, seconds, false);
+}
+
+void Skill_RequestAnimExact(int agentId, const char *clipName, float seconds)
+{
+  QueueSkillAnim(agentId, clipName, seconds, true);
+}
+
 bool Skill_ConsumeAnimTrigger(int agentId, char *outClipName, int maxLen, float *outSeconds)
+{
+  return Skill_ConsumeAnimTriggerEx(agentId, outClipName, maxLen, outSeconds, NULL);
+}
+
+bool Skill_ConsumeAnimTriggerEx(int agentId, char *outClipName, int maxLen,
+                                float *outSeconds, bool *outExact)
 {
   if (!outClipName || maxLen <= 0)
     return false;
@@ -1805,6 +1823,8 @@ bool Skill_ConsumeAnimTrigger(int agentId, char *outClipName, int maxLen, float 
       snprintf(outClipName, (size_t)maxLen, "%s", s_animTriggers[i].clipName);
       if (outSeconds)
         *outSeconds = s_animTriggers[i].seconds;
+      if (outExact)
+        *outExact = s_animTriggers[i].exact;
       return true;
     }
   }

@@ -369,6 +369,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu_codex.inl"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap_codex.inl"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen_codex.inl"
+#include "skills/water/trieu_vu_quyen/trieu_vu_quyen_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -398,6 +399,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển Công Phu";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong Kiếm Pháp";
         case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành Quyền";
+        case VH_SET_TRIEU_VU_QUYEN: return "Triều Vũ Quyền";
         default: return "Cơ Bản";
     }
 }
@@ -541,7 +543,8 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
                           setId == VH_SET_XICH_DUONG_LUU_TINH_CHUONG ||
                           setId == VH_SET_TUYET_VUC_KIEM_PHAP ||
                           setId == VH_SET_LANG_PHONG_KIEM_PHAP ||
-                          setId == VH_SET_NGU_HANH_QUYEN);
+                          setId == VH_SET_NGU_HANH_QUYEN ||
+                          setId == VH_SET_TRIEU_VU_QUYEN);
         bool allowMultiElement = (setId == VH_SET_NGU_HANH_QUYEN);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };
@@ -643,8 +646,8 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
             return false;
         }
         /* C4: total hard CC (direct + mark freeze) <= 2.5s */
-        float markHardCc = (setId == VH_SET_TUYET_VUC_KIEM_PHAP) ? TVKP_FROST_MARK_FREEZE_SECS
-                                                                 : (sapSchool ? 0.0f : 0.75f);
+        bool frost = setId == VH_SET_TUYET_VUC_KIEM_PHAP || setId == VH_SET_TRIEU_VU_QUYEN;
+        float markHardCc = frost ? TVKP_FROST_MARK_FREEZE_SECS : (sapSchool ? 0.0f : 0.75f);
         float hardCc = hardCcDirect + markHardCc;
         if (hardCc > VH_HARD_CC_SET) {
             snprintf(errBuf, (size_t)errLen, "C4: set %d hardCC=%.2fs > 2.5s", setId, hardCc);

@@ -120,6 +120,7 @@ static const char *VoHocFilterShortLabel(int filterId) {
         case VH_SET_NGU_DOC_THAN_CHUONG: return "Ngũ Độc";
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return "Xích Dương";
         case VH_SET_TUYET_VUC_KIEM_PHAP: return "Tuyết Vực";
+        case VH_SET_TRIEU_VU_QUYEN: return "Triều Vũ";
         case VH_SET_THO_THIEN_CONG_PHU: return "Thô Thiển";
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong";
         case VH_SET_NONE: return "Cơ Bản";
@@ -135,7 +136,8 @@ static Color VoHocFilterColor(int filterId) {
         case VH_SET_GIANG_LONG_THAP_BAT_CHUONG: return WUXIA_GOLD;
         case VH_SET_NGU_DOC_THAN_CHUONG: return ELEMENT_COLOR_WOOD;
         case VH_SET_XICH_DUONG_LUU_TINH_CHUONG: return ELEMENT_COLOR_FIRE;
-        case VH_SET_TUYET_VUC_KIEM_PHAP: return ELEMENT_COLOR_WATER;
+        case VH_SET_TUYET_VUC_KIEM_PHAP:
+        case VH_SET_TRIEU_VU_QUYEN: return ELEMENT_COLOR_WATER;
         case VH_SET_THO_THIEN_CONG_PHU: return ELEMENT_COLOR_EARTH;
         case VH_SET_LANG_PHONG_KIEM_PHAP: return ELEMENT_COLOR_METAL;
         case VH_SET_NONE: return WUXIA_TEXT_MUTED;
@@ -1090,10 +1092,13 @@ void UI_Hub_UpdateDrawModal(void) {
     } else {
         // Tab 4: Dã Tẩu Shop, Tàn Quyển & Alchemy
         WuxiaUI_DrawSectionHeader(p.x + 20.0f, p.y + 104.0f, p.width - 40.0f, "MỞ KHÓA VÕ HỌC & ĐỔI VẬT PHẨM DÃ TẨU");
-        WuxiaUI_DrawText(TextFormat("Linh Thạch: Thủy [%d]  ·  Mộc [%d]  ·  Hỏa [%d]  ·  Thổ [%d]  ·  Kim [%d]   |   Tàn Quyển Thủy: %d",
+        int scrollCount = 0;
+        for (int set = 1; set < VH_SET_COUNT && set < PROFILE_MAX_SETS; ++set)
+            if (s_setFilter < 0 || s_setFilter == set) scrollCount += prof->setScrolls[set];
+        WuxiaUI_DrawText(TextFormat("Linh Thạch: Thủy [%d]  ·  Mộc [%d]  ·  Hỏa [%d]  ·  Thổ [%d]  ·  Kim [%d]   |   Tàn Quyển (%s): %d",
                                     prof->elementalStones[0], prof->elementalStones[1], prof->elementalStones[2],
                                     prof->elementalStones[3], prof->elementalStones[4],
-                                    prof->setScrolls[VH_SET_TUYET_VUC_KIEM_PHAP]),
+                                    VoHocFilterShortLabel(s_setFilter), scrollCount),
                          p.x + 20.0f, p.y + 126.0f, 12.5f, WUXIA_AZURE);
 
         float cardTop = DrawVoHocSetFilters(p.x + 20.0f, p.y + 148.0f, p.width - 40.0f) + 2.0f;

@@ -31,6 +31,7 @@
 #include "open_world/ow_weather.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
+#include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
 #include "open_world/realms/ow_desert_earth.h"
 #include "open_world/realms/ow_song_quao.h"
 #include "open_world/realms/ow_wuxing_realms.h"
@@ -2205,11 +2206,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                         SkillManager_TriggerCooldown(castIdx, player->agentId, Skill_GetCooldown(castIdx) * cdMult);
                         Control_FaceTowards(intent.aimPoint);
                         float castSecs = Skill_GetCastAnimSeconds(castIdx);
-                        char animClip[64];
-                        float animSecs = 0.0f;
-                        if (Skill_ConsumeAnimTrigger(player->agentId, animClip, sizeof(animClip), &animSecs))
-                            CharacterModel_TriggerByName(&player->anim, animClip, animSecs);
-                        else
+                        if (!SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim))
                         {
                             CombatStance castSt = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
                             CharacterModel_TriggerAttackTimed(&player->anim,
@@ -2297,11 +2294,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             {
                 if (replay) TraceLog(LOG_INFO, "[BENCH_REPLAY] cast=%s", GetRegisteredSkillName(castIdx));
                 float castSecs = Skill_GetCastAnimSeconds(castIdx);
-                char animClip[64];
-                float animSecs = 0.0f;
-                if (Skill_ConsumeAnimTrigger(player->agentId, animClip, sizeof(animClip), &animSecs))
-                    CharacterModel_TriggerByName(&player->anim, animClip, animSecs);
-                else
+                if (!SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim))
                 {
                     CombatStance castSt = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
                     CharacterModel_TriggerAttackTimed(&player->anim,
@@ -2319,7 +2312,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 int trailElem = (pc && pc->taijiActive) ? 5 : castElem;
                 ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
                 ModularInstance_SetWeaponTrailElement(modInst, trailElem);
-                if (PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
+                if (!TrieuVuQuyen_IsActive(player->agentId) &&
+                    PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
                     ModularInstance_PushWeaponTrailOverride(modInst, -1, 1.45f, 1.35f, castSecs);
                 }
                 if (pc != NULL) {
@@ -2367,15 +2361,11 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     s_animOwnerPlayer = player;
 
     {
-        char animClip[64];
-        float animSecs = 0.0f;
-        if (Skill_ConsumeAnimTrigger(player->agentId, animClip, sizeof(animClip), &animSecs))
-            CharacterModel_TriggerByName(&player->anim, animClip, animSecs);
+        SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim);
         for (int i = 0; i < MAX_AGENTS; i++)
         {
             if (i == player->agentId || !s_remoteAnimInit[i]) continue;
-            if (Skill_ConsumeAnimTrigger(i, animClip, sizeof(animClip), &animSecs))
-                CharacterModel_TriggerByName(&s_remoteAnim[i], animClip, animSecs);
+            SkillHelper_PlayRequestedAnimation(i, &s_remoteAnim[i]);
         }
     }
 
@@ -2481,6 +2471,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             locoSlot = isRunning ? CHAR_ANIM_RUN : CHAR_ANIM_WALK;
     }
     CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
+    if (TrieuVuQuyen_IsActive(player->agentId))
+        Entity_SetFacingYaw(player->agentId, Control_GetYaw());
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, Control_GetYaw());
 
     // 4-Beat Martial Arts Combo (Stance-aware Sword vs Unarmed + Hit-Apex Sync)
@@ -2887,7 +2879,9 @@ void GameScreen_Draw3D(const PlayerEntity *player)
                                              : (Color){255, 170, 150, 255};
             if (CharacterModel_IsLoaded())
             {
-                ModularInstance_DrawWithState(&s_remoteModular[i], &s_remoteAnim[i], a->position, s_remoteYaw[i], 1.0f, tint);
+                CharacterAnimState pose = s_remoteAnim[i];
+                pose.hideWeapons = TrieuVuQuyen_IsActive(i);
+                ModularInstance_DrawWithState(&s_remoteModular[i], &pose, a->position, s_remoteYaw[i], 1.0f, tint);
             }
             else
             {
@@ -2956,7 +2950,9 @@ void GameScreen_Draw3D(const PlayerEntity *player)
         float drawYaw = hasPose ? drawPose.yawRadians : Control_GetYaw();
         if (hasPose)
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
-        CharacterModel_Draw(&player->anim, player->position, drawYaw, 1.0f, WHITE);
+        CharacterAnimState pose = player->anim;
+        pose.hideWeapons = TrieuVuQuyen_IsActive(player->agentId);
+        CharacterModel_Draw(&pose, player->position, drawYaw, 1.0f, WHITE);
         if (hasPose)
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
     }

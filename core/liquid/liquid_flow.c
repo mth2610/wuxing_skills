@@ -98,14 +98,10 @@ int LiquidFlow_Spawn(const LiquidFlowDesc *desc)
     inst->travelTime = AnalyticFlow_TravelTime(&ad);
     inst->duration = (desc->duration > 0.1f) ? desc->duration : AnalyticFlow_DefaultDuration(&ad);
 
-    Color body = Flow_ColorUnset(desc->bodyColor) ? (Color){32, 152, 148, 255} : desc->bodyColor;
-    Color glow = Flow_ColorUnset(desc->glowColor) ? (Color){36, 189, 173, 255} : desc->glowColor;
-    Color soft = Flow_ColorUnset(desc->softColor) ? (Color){168, 232, 224, 255} : desc->softColor;
-    inst->material = LiquidSurface_DielectricDesc(body, glow, soft);
-    inst->material.ior = 1.333f;
-    inst->material.roughnessScale = 0.35f;
-    inst->material.opacityPerMetre = 0.32f;
-    inst->material.foam = 1.0f;
+    inst->material = LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER);
+    if (!Flow_ColorUnset(desc->bodyColor)) inst->material.body = desc->bodyColor;
+    if (!Flow_ColorUnset(desc->glowColor)) inst->material.glow = desc->glowColor;
+    if (!Flow_ColorUnset(desc->softColor)) inst->material.soft = desc->softColor;
     return slot;
 }
 

@@ -771,6 +771,7 @@ int main(int argc, char **argv) {
   }
 
   bool autoTestMode     = AutoTest_IsEnabled();
+  bool cleanCapture = AutoTest_HideUI();
   bool visualVerifyMode = VisualVerify_IsEnabled();
   if (baiDauRequested && (netHostPort || netJoinIp || netHostOnline || netJoinCode ||
       exploreRealmArg >= 0 || autoTestMode || visualVerifyMode || renderVFXMode)) {
@@ -1935,13 +1936,7 @@ int main(int argc, char **argv) {
             CastEnvironmentGuide(player.position, s_vfxPlayerYaw);
         }
 
-        {
-            char animClip[64];
-            float animSecs = 0.0f;
-            if (Skill_ConsumeAnimTrigger(player.agentId, animClip, sizeof(animClip), &animSecs)) {
-                CharacterModel_TriggerByName(&player.anim, animClip, animSecs);
-            }
-        }
+        SkillHelper_PlayRequestedAnimation(player.agentId, &player.anim);
 
         {
             bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
@@ -2226,11 +2221,7 @@ int main(int argc, char **argv) {
         // skill's own registered duration, not a fixed number.
         if (CastSkill(uiState.activeSkillIndex, player.agentId, player.position,
                       mouseTarget3D, uiState.currentParams)) {
-          char animClip[64];
-          float animSecs = 0.0f;
-          if (Skill_ConsumeAnimTrigger(player.agentId, animClip, sizeof(animClip), &animSecs)) {
-            CharacterModel_TriggerByName(&player.anim, animClip, animSecs);
-          } else {
+          if (!SkillHelper_PlayRequestedAnimation(player.agentId, &player.anim)) {
             CharacterModel_TriggerAttackTimed(&player.anim, CHAR_ANIM_CAST,
                                               Skill_GetCastAnimSeconds(uiState.activeSkillIndex));
           }
@@ -2739,13 +2730,13 @@ int main(int argc, char **argv) {
     // for every other screen. The VFX Tester keeps diagnostics hidden by default;
     // F3 toggles them through VFXTest_ShouldHideDebugOverlays — pure
     // clutter while judging how an effect looks.
-    if (currentScreen != SCREEN_GAME &&
+    if (!cleanCapture && currentScreen != SCREEN_GAME &&
         !(currentScreen == SCREEN_VFX_TESTER && VFXTest_ShouldHideDebugOverlays())) {
         DrawSkillManagerOverlay();
         PoolStats_DrawOverlay(); // CORE_ISSUES.md Item 3 test — on-screen depth readback (press L)
     }
 
-    if (!renderVFXMode && currentScreen != SCREEN_GAME && currentScreen != SCREEN_VFX_TESTER) {
+    if (!cleanCapture && !renderVFXMode && currentScreen != SCREEN_GAME && currentScreen != SCREEN_VFX_TESTER) {
         Vector2 enemyScreenHead = GetWorldToScreen(
             (Vector3){enemy.position.x, enemy.position.y + 0.55f, enemy.position.z},
             camera);
@@ -2753,7 +2744,7 @@ int main(int argc, char **argv) {
                  WHITE);
     }
 
-    if (!g_isDebuggerCapturing && (!renderVFXMode || captureVFXUI)) {
+    if (!cleanCapture && !g_isDebuggerCapturing && (!renderVFXMode || captureVFXUI)) {
         static float s_msAvg = 0, s_msWorst = 0, s_worstWindow = 0;
         float rawFrameSeconds = GetFrameTime();
         float msNow = rawFrameSeconds * 1000;

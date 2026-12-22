@@ -48,7 +48,7 @@ typedef struct {
     Vector2 posXZ;
     float radius;
     float heightRate;    /* >0 injects water/crest, <0 drains/suctions puddle */
-    Vector2 linearVel;
+    Vector2 linearVel;   /* World XZ, in the same space as posXZ */
     float swirl;         /* Tangential vortex torque */
     float radialImpulse; /* Radial shockwave push (+) or pull (-) */
 } LiquidSWEEmitter;
@@ -99,6 +99,7 @@ typedef struct {
 typedef struct {
     Vector3 position;
     Vector3 normal;
+    float columnMetres;  /* Local optical thickness per drawn face, before view-angle correction. */
 } LiquidSWESample;
 
 void LiquidSWE_Init(void);

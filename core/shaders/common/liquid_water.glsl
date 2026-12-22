@@ -1,0 +1,142 @@
+// Shared SSF and SWE water optics. Requires noise.glsl. All directions are
+// world-space, pointing away from the surface. Column length is in metres.
+#define LIQUID_SPECULAR_AA_VARIANCE 0.15
+#define LIQUID_SPECULAR_AA_THRESHOLD 0.25
+
+float IorToF0(float ior) {
+    float r = (ior - 1.0) / (ior + 1.0);
+    return r * r;
+}
+
+vec3 FresnelSchlick(float ndv, vec3 f0) {
+    float t = clamp(1.0 - ndv, 0.0, 1.0);
+    float t2 = t * t;
+    return f0 + (vec3(1.0) - f0) * (t2 * t2 * t);
+}
+
+/* Quality-tiered procedural wave slope in world space.
+ * Skewed 3D->2D coordinates prevent vertical stretching on orbs and splash walls,
+ * and proper 1/eps derivative scaling ensures physically meaningful ripple angles. */
+vec3 WaterMultiOctaveWaves(vec3 worldPosition, int qualityTier, float time) {
+    vec2 p = worldPosition.xz + worldPosition.y * vec2(0.37, -0.41);
+    if (qualityTier <= 1) {
+        vec2 uv = p * 1.65 + vec2(time * 1.20, -time * 0.85);
+        float h = vnoise(uv);
+        return vec3(h - vnoise(uv + vec2(0.12, 0.0)), 0.0,
+                    h - vnoise(uv + vec2(0.0, 0.12))) * 6.0;
+    }
+
+    const float eps = 0.05;
+    const float invEps = 20.0;
+    vec2 uv1 = p * 1.65 + vec2(time * 1.20, -time * 0.85);
+    float h0 = fbm2(uv1);
+    float hx = fbm2(uv1 + vec2(eps * 1.65, 0.0));
+    float hz = fbm2(uv1 + vec2(0.0, eps * 1.65));
+
+    if (qualityTier >= 3) {
+        vec2 uv2 = p * 3.40 + vec2(-time * 0.95, time * 1.35);
+        h0 += 0.45 * fbm2(uv2);
+        hx += 0.45 * fbm2(uv2 + vec2(eps * 3.40, 0.0));
+        hz += 0.45 * fbm2(uv2 + vec2(0.0, eps * 3.40));
+    }
+
+    vec2 dh = vec2(hx - h0, hz - h0) * (invEps * 0.42);
+    return vec3(-dh.x, 0.0, -dh.y);
+}
+
+float NormalFilteredRoughness(vec3 N, float perceptualRoughness) {
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float variance = LIQUID_SPECULAR_AA_VARIANCE * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
+    float kernelRoughness = min(2.0 * variance, LIQUID_SPECULAR_AA_THRESHOLD);
+    float alpha = perceptualRoughness * perceptualRoughness;
+    float squareAlpha = clamp(alpha * alpha + kernelRoughness, 0.0, 1.0);
+    return sqrt(sqrt(squareAlpha));
+}
+
+float BlinnExponentScale(float perceptualRoughness, float filteredRoughness) {
+    float alpha = perceptualRoughness * perceptualRoughness;
+    float filteredAlpha = filteredRoughness * filteredRoughness;
+    return clamp((alpha * alpha) / max(filteredAlpha * filteredAlpha, 1e-8), 0.02, 1.0);
+}
+
+/* GGX microfacet specular BRDF with algebraically cancelled 4*ndl*ndv visibility term
+ * to eliminate grazing-angle 0/0 spikes and clamping artifacts. */
+vec3 WaterSpecularBRDF(vec3 N, vec3 V, vec3 L, float roughness, vec3 f0) {
+    float ndl = max(dot(N, L), 0.0);
+    float ndv = max(dot(N, V), 0.0);
+    if (ndl <= 0.0 || ndv <= 0.0) return vec3(0.0);
+    vec3 H = normalize(V + L);
+    float ndh = max(dot(N, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / max(3.14159265 * denom * denom, 1e-5);
+    float k = (roughness + 1.0);
+    k = k * k * 0.125;
+    float vis = 0.25 / max((ndv * (1.0 - k) + k) * (ndl * (1.0 - k) + k), 1e-4);
+    vec3 F = FresnelSchlick(vdh, f0);
+    return min(D * vis * F, vec3(8.0));
+}
+
+vec3 LiquidWaterNormal(vec3 worldNormal, vec3 worldPosition, float time, int tier, float waveGain) {
+    vec3 waveSlope = WaterMultiOctaveWaves(worldPosition, tier, time);
+    waveSlope -= worldNormal * dot(waveSlope, worldNormal);
+    return normalize(worldNormal + waveSlope * waveGain);
+}
+
+struct LiquidWaterLight {
+    vec3 transmission;   // multiply by the refracted background
+    vec3 radiance;       // already weighted by absorption and reflection
+    vec3 reflection;     // available for replacement on a screen-space hit
+    float fresnel;
+    float roughness;
+    float lobeScale;
+};
+
+LiquidWaterLight LiquidWaterShade(vec3 N, vec3 V, vec3 L, vec3 sun, vec3 sky, vec3 ground,
+                                 vec3 body, vec3 glow, vec3 soft, float columnMetres,
+                                 float ior, float opacityPerMetre, float roughnessScale) {
+    LiquidWaterLight water;
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float ndl = max(0.0, dot(N, L));
+    float grazing = 1.0 - ndv;
+    float depth = max(columnMetres, 0.0);
+    // Log compression keeps thick curls translucent, without a hard depth plateau.
+    float path = log(1.0 + 1.65 * depth / max(ndv, 0.32)) / 1.65;
+    float peak = max(max(body.r, body.g), max(body.b, 0.001));
+    vec3 tint = clamp(body / peak, vec3(0.12), vec3(1.0));
+    vec3 absorption = -log(mix(vec3(1.0), tint, 0.72)) / 0.36
+                    + vec3(0.10 + opacityPerMetre);
+    vec3 through = exp(-absorption * path);
+    vec3 f0 = vec3(IorToF0(ior));
+    float volume = smoothstep(0.004, 0.08, depth);
+    water.fresnel = FresnelSchlick(ndv, f0).x * mix(0.20, 1.0, volume);
+    water.transmission = through * (1.0 - water.fresnel);
+
+    vec3 ambient = mix(ground, sky, N.y * 0.5 + 0.5);
+    vec3 R = reflect(-V, N);
+    vec3 skyLight = max(sky * 1.45, soft * 0.57);
+    water.reflection = mix(ground * 0.68 + body * 0.12, skyLight, smoothstep(-0.35, 0.78, R.y))
+                     + soft * (0.04 + 0.12 * pow(max(1.0 - abs(R.y), 0.0), 3.0));
+    float backlight = max(dot(-V, L), 0.0);
+    float loss = 1.0 - dot(through, vec3(0.2126, 0.7152, 0.0722));
+    vec3 scatter = body * loss * (0.33 + ambient * 0.46 + sun * (0.10 + 0.22 * ndl));
+    scatter += glow * (0.060 + 0.19 * backlight * backlight + 0.12 * grazing * grazing)
+             * exp(-path * 0.85) * volume;
+
+    float authoredRoughness = clamp(0.22 * roughnessScale, 0.09, 0.98);
+    water.roughness = NormalFilteredRoughness(N, authoredRoughness);
+    water.lobeScale = BlinnExponentScale(authoredRoughness, water.roughness);
+    vec3 H = (V + L) * inversesqrt(max(dot(V + L, V + L), 1e-6));
+    float ndh = clamp(dot(N, H), 0.0, 1.0);
+    float broadExponent = 48.0 * water.lobeScale;
+    float glintExponent = 96.0 * water.lobeScale;
+    float sheen = pow(ndh, broadExponent) * 0.20 * ((broadExponent + 2.0) / 50.0);
+    float glint = pow(ndh, glintExponent) * 0.68 * ((glintExponent + 2.0) / 98.0);
+    vec3 highlights = sun * ndl * (WaterSpecularBRDF(N, V, L, water.roughness, f0)
+                                + soft * sheen + vec3(glint));
+    water.radiance = mix(scatter, water.reflection, water.fresnel) + highlights * volume;
+    return water;
+}

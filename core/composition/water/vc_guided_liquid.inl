@@ -193,6 +193,7 @@ static LiquidDesc GL_BuildMaterial(const VFX_GuidedLiquidConfig *cfg)
     LiquidDesc mat = LiquidSurface_DielectricDesc(cfg->liquidBodyColor,
                                                   cfg->liquidGlowColor,
                                                   cfg->liquidFoamColor);
+    mat.waterOptics = cfg->liquidProfile == LIQUID_MOTION_WATER;
     mat.ior = (cfg->ior > 1.0f) ? cfg->ior : 1.333f;
     mat.foam = Clamp(cfg->foamAmount, 0.0f, 1.0f);
 
@@ -214,19 +215,16 @@ static LiquidDesc GL_BuildMaterial(const VFX_GuidedLiquidConfig *cfg)
         mat.liquidClass = LIQUID_CLASS_DIELECTRIC;
         mat.emission = 0.35f;
         mat.opacityPerMetre = 2.4f;
-    } else { // Water
-        mat.liquidClass = LIQUID_CLASS_DIELECTRIC;
-        mat.roughnessScale = 0.45f;
-        mat.opacityPerMetre = 0.85f;
     }
     return mat;
 }
 
 static void GL_SetWaterColors(VFX_GuidedLiquidConfig *cfg)
 {
-    cfg->liquidBodyColor = (Color){32, 152, 148, 255};
-    cfg->liquidGlowColor = (Color){36, 189, 173, 255};
-    cfg->liquidFoamColor = (Color){168, 232, 224, 255};
+    LiquidDesc water = LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER);
+    cfg->liquidBodyColor = water.body;
+    cfg->liquidGlowColor = water.glow;
+    cfg->liquidFoamColor = water.soft;
 }
 
 // ── Default & Preset Configurations ──────────────────────────────────────────

@@ -311,7 +311,12 @@ float Skill_GetCastAnimSeconds(int skillIndex);
 // (e.g. "earth_stomp_slam", "earth_pillar_punch") during Cast/Update without
 // skills/ depending on character/. Consumed by game_screen / sandbox_core.
 void Skill_RequestAnim(int agentId, const char *clipName, float seconds);
+// Opt in only when a named clip has a measured contact frame and the skill
+// times its gameplay and socket motion against that frame.
+void Skill_RequestAnimExact(int agentId, const char *clipName, float seconds);
 bool Skill_ConsumeAnimTrigger(int agentId, char *outClipName, int maxLen, float *outSeconds);
+bool Skill_ConsumeAnimTriggerEx(int agentId, char *outClipName, int maxLen,
+                                float *outSeconds, bool *outExact);
 
 // Read-only animation state provider — lets skills sample live bone sockets
 // (sword tip, fist, foot) without depending on game/ or sandbox/.

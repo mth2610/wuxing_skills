@@ -68,6 +68,13 @@
 #include "skills/taiji/ngu_hanh_quyen/nhq_tho_chan_cuoc_skill/nhq_tho_chan_cuoc_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_thuy_ba_chuong_skill/nhq_thuy_ba_chuong_skill.h"
 #include "skills/metal/dcck_tong_quyet_thuc_skill/dcck_tong_quyet_thuc_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_dan_luu_skill/tvq_dan_luu_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_hai_trieu_skill/tvq_hai_trieu_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_hoi_lan_skill/tvq_hoi_lan_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_hu_thuy_skill/tvq_hu_thuy_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_loc_vu_skill/tvq_loc_vu_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_tao_trieu_skill/tvq_tao_trieu_skill.h"
+#include "skills/water/trieu_vu_quyen/tvq_xuyen_ha_skill/tvq_xuyen_ha_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -134,6 +141,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("NHQ_THO_CHAN_CUOC", ELEMENT_COLOR_TAIJI, InitNhqThoChanCuocSkill, CastNhqThoChanCuocSkill, UpdateNhqThoChanCuocSkill, DrawNhqThoChanCuocSkill, UnloadNhqThoChanCuocSkill);
     RegisterSkill("NHQ_THUY_BA_CHUONG", ELEMENT_COLOR_TAIJI, InitNhqThuyBaChuongSkill, CastNhqThuyBaChuongSkill, UpdateNhqThuyBaChuongSkill, DrawNhqThuyBaChuongSkill, UnloadNhqThuyBaChuongSkill);
     RegisterSkill("DCCK_TONG_QUYET_THUC", ELEMENT_COLOR_METAL, InitDcckTongQuyetThucSkill, CastDcckTongQuyetThucSkill, UpdateDcckTongQuyetThucSkill, DrawDcckTongQuyetThucSkill, UnloadDcckTongQuyetThucSkill);
+    RegisterSkill("TVQ_DAN_LUU", ELEMENT_COLOR_WATER, InitTvqDanLuuSkill, CastTvqDanLuuSkill, UpdateTvqDanLuuSkill, DrawTvqDanLuuSkill, UnloadTvqDanLuuSkill);
+    RegisterSkill("TVQ_HAI_TRIEU", ELEMENT_COLOR_WATER, InitTvqHaiTrieuSkill, CastTvqHaiTrieuSkill, UpdateTvqHaiTrieuSkill, DrawTvqHaiTrieuSkill, UnloadTvqHaiTrieuSkill);
+    RegisterSkill("TVQ_HOI_LAN", ELEMENT_COLOR_WATER, InitTvqHoiLanSkill, CastTvqHoiLanSkill, UpdateTvqHoiLanSkill, DrawTvqHoiLanSkill, UnloadTvqHoiLanSkill);
+    RegisterSkill("TVQ_HU_THUY", ELEMENT_COLOR_WATER, InitTvqHuThuySkill, CastTvqHuThuySkill, UpdateTvqHuThuySkill, DrawTvqHuThuySkill, UnloadTvqHuThuySkill);
+    RegisterSkill("TVQ_LOC_VU", ELEMENT_COLOR_WATER, InitTvqLocVuSkill, CastTvqLocVuSkill, UpdateTvqLocVuSkill, DrawTvqLocVuSkill, UnloadTvqLocVuSkill);
+    RegisterSkill("TVQ_TAO_TRIEU", ELEMENT_COLOR_WATER, InitTvqTaoTrieuSkill, CastTvqTaoTrieuSkill, UpdateTvqTaoTrieuSkill, DrawTvqTaoTrieuSkill, UnloadTvqTaoTrieuSkill);
+    RegisterSkill("TVQ_XUYEN_HA", ELEMENT_COLOR_WATER, InitTvqXuyenHaSkill, CastTvqXuyenHaSkill, UpdateTvqXuyenHaSkill, DrawTvqXuyenHaSkill, UnloadTvqXuyenHaSkill);
 }
 
 #endif // SKILLS_GENERATED_H

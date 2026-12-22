@@ -35,6 +35,12 @@ bool AutoTest_IsEnabled(void) {
     return s_enabled;
 }
 
+bool AutoTest_HideUI(void) {
+    if (!AutoTest_IsEnabled()) return false;
+    const char *value = getenv("WUXING_AUTOTEST_HIDE_UI");
+    return value && strcmp(value, "1") == 0;
+}
+
 void AutoTest_Register(const char *name, AutoTestStepFn step, int maxFrames) {
     const char *only = getenv("WUXING_AUTOTEST_CASE");
     if (only && *only && strcmp(only, name) != 0) return;

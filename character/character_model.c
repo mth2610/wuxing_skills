@@ -1238,6 +1238,7 @@ void CharacterModel_ResetState(CharacterAnimState *state)
     state->prevSpeed = 1.0f;
     state->blendTimer = 0.0f;
     state->blendDuration = 0.0f;
+    state->hideWeapons = false;
 }
 
 static void CharacterModel_BeginBlend(CharacterAnimState *state, int oldAnimIdx, int oldFrame, float blendSecs)
@@ -1532,6 +1533,18 @@ bool CharacterModel_TriggerByName(CharacterAnimState *state, const char *clipNam
         return false;
     TraceLog(LOG_INFO, "CHARACTER_MODEL: TriggerByName \"%s\" -> idx=%d (%.2fs)", clipName, animIdx, seconds);
     return CharacterModel_TriggerByIndex(state, animIdx, seconds);
+}
+
+bool CharacterModel_TriggerByNameExact(CharacterAnimState *state, const char *clipName, float seconds)
+{
+    if (!isfinite(seconds) || seconds < 1.0f / ANIM_FPS ||
+        !CharacterModel_TriggerByName(state, clipName, seconds))
+        return false;
+    // A timed release is measured along this clip, even when its natural
+    // duration is several times the length of the attack.
+    state->oneShotSpeed = CharacterModel_GetAnimDuration(state->activeAnimIndex) / seconds;
+    state->blendDuration = fminf(state->blendDuration, 0.2f * seconds);
+    return true;
 }
 
 int CharacterModel_GetVariantCount(CharacterAnimSlot slot)

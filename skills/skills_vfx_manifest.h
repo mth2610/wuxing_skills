@@ -266,6 +266,27 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "DCCK_TONG_QUYET_THUC", 0, {
     }},
+    { "TVQ_DAN_LUU", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_HAI_TRIEU", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_HOI_LAN", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_HU_THUY", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_LOC_VU", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_TAO_TRIEU", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
+    { "TVQ_XUYEN_HA", 1, {
+        { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

@@ -20,6 +20,7 @@ void CharacterModel_TriggerTimed(CharacterAnimState *state, CharacterAnimSlot sl
 void CharacterModel_TriggerVariant(CharacterAnimState *state, CharacterAnimSlot slot, int variantIndex);
 void CharacterModel_TriggerVariantTimed(CharacterAnimState *state, CharacterAnimSlot slot, int variantIndex, float seconds);
 bool CharacterModel_TriggerByName(CharacterAnimState *state, const char *clipName, float seconds);
+bool CharacterModel_TriggerByNameExact(CharacterAnimState *state, const char *clipName, float seconds);
 bool CharacterModel_TriggerByIndex(CharacterAnimState *state, int animIndex, float seconds);
 
 void CharacterModel_Draw(const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint);
@@ -31,6 +32,8 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
 bool CharacterModel_GetBoneTransform(const char *boneName, const CharacterAnimState *state, Matrix *outTransform);
 bool CharacterModel_SampleSurfacePoint(const CharacterAnimState *state, Vector3 *outPos, Vector3 *outNormal);
 ```
+
+`CharacterModel_TriggerByNameExact` plays a named clip in the requested time without the normal 0.5–2.25× speed limit. It rejects nonfinite durations and durations below one animation frame. Blend-in takes at most 20% of the requested duration. A draw pose with `CharacterAnimState.hideWeapons` hides both hand weapons and clears the blade trail while preserving equipped items.
 
 ### Modular Character System (`character/modular_character.h`)
 ```c
@@ -214,3 +217,4 @@ The optional `body_coverage` field in `item_catalog.json` maps base body item ID
 | 2026-12-05 | Codex | Equipment body coverage | `wardrobe_system.c`, `modular_character.c` | Ground-truth |
 | 2026-12-05 | Codex | Cross-body fitting and clothing layers | `garment_fit.c`, `modular_character.c` | Ground-truth |
 | 2026-12-05 | Codex | Trouser tucking and skirt collision | `garment_fit.c`, `modular_character.c`, `spring_bone.c` | Ground-truth |
+| 2026-12-22 | Codex | Timed clips and unarmed poses | `character_model.c`, `modular_character.c` | Ground-truth |

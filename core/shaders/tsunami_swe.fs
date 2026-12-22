@@ -1,21 +1,42 @@
 #version 330
 #include "core/shaders/common/fs_header.glsl"
-#include "core/shaders/common/lighting.glsl"
 #include "core/shaders/common/noise.glsl"
+#include "core/shaders/common/lighting.glsl"
+#include "core/shaders/common/liquid_water.glsl"
 #include "core/shaders/common/vfx_composite.glsl"
 
 in vec3 v_worldPos;
 in vec4 fragColor;
 
 uniform float u_fade;
-uniform vec4  u_deepColor;
-uniform vec4  u_crestColor;
-uniform vec4  u_foamColor;
+uniform vec3  u_deepColor;
+uniform vec3  u_crestColor;
+uniform vec3  u_foamColor;
 uniform int   u_renderMode;
 uniform float u_cryoAmount;
+uniform vec4  u_waterOptics; // ior, opacity / m, roughness scale, inverse debug height
+uniform int   u_qualityTier;
+uniform vec3  u_sunColor;
+uniform vec3  u_skyAmbient;
+uniform vec3  u_groundAmbient;
+
+// The mesh pass draws into the scene and must never sample it. Convert the
+// shared radiance and RGB transmission to the straight-alpha BODY blend.
+// Approximate the residual tint using the local environment illumination.
+vec4 ShadeMeshWater(vec3 N, vec3 V, vec3 L, float columnMetres) {
+    LiquidWaterLight water = LiquidWaterShade(N, V, L, u_sunColor, u_skyAmbient, u_groundAmbient,
+        u_deepColor, u_crestColor, u_foamColor, columnMetres,
+        u_waterOptics.x, u_waterOptics.y, u_waterOptics.z);
+    vec3 t = water.transmission;
+    float alpha = clamp(1.0 - min(min(t.r, t.g), t.b), 0.18, 1.0);
+    vec3 ambient = mix(u_groundAmbient, u_skyAmbient, N.y * 0.5 + 0.5);
+    vec3 tint = max(t - vec3(1.0 - alpha), vec3(0.0)) * ambient;
+    return vec4((water.radiance + tint) / alpha, alpha);
+}
 
 void main() {
-    float depth01  = clamp(fragTexCoord.x, 0.0, 1.0);
+    float columnMetres = max(fragTexCoord.x, 0.0);
+    float depth01  = clamp(columnMetres * u_waterOptics.w, 0.0, 1.0);
     float foam     = clamp(fragTexCoord.y, 0.0, 1.0);
     float orbAlpha = clamp(fragColor.r, 0.0, 1.0);
     float flowSpd  = clamp(fragColor.g, 0.0, 1.0);
@@ -23,6 +44,8 @@ void main() {
 
     float fade = u_fade * vFade;
     float cryo = clamp(u_cryoAmount, 0.0, 1.0);
+    vec3 V = normalize(viewPos - v_worldPos);
+    vec3 L = dot(u_lightDir, u_lightDir) > 0.000001 ? normalize(u_lightDir) : vec3(0.0, 1.0, 0.0);
 
     // Ballistic Spray Droplets Pass (0.30 < fragColor.b < 0.70) — Water Drops -> Snow/Ice Motes
     if (fragColor.b > 0.30 && fragColor.b < 0.70) {
@@ -37,25 +60,16 @@ void main() {
         if (effR > 1.0) discard;
 
         // Crisp surface-tension meniscus edge (never soft/fuzzy like gas)
-        float edgeMask = smoothstep(1.0, mix(0.80, 0.55, cryo), effR);
+        float edgeMask = 1.0 - smoothstep(mix(0.80, 0.55, cryo), 1.0, effR);
         float sphereZ = sqrt(max(0.0, 1.0 - r * r));
-        vec3 N = normalize(vec3(uv.x * 2.0, uv.y * 2.0, sphereZ));
-        vec3 V = vec3(0.0, 0.0, 1.0);
-        vec3 L1 = normalize(vec3(0.45, 0.82, 0.48));
-        vec3 H1 = normalize(L1 + V);
-
-        float ndv = clamp(sphereZ, 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 3.0);
-        float specPinpoint = pow(max(0.0, dot(N, H1)), 96.0) * 3.2;
-
-        // Clear center (refractive lens), darker teal meniscus rim -> glittering snow/ice crystal
-        vec3 rimTint = mix(u_deepColor.rgb * 0.35, vec3(0.55, 0.85, 0.96), fresnel);
-        vec3 dropCol = rimTint + vec3(0.95, 0.99, 1.0) * specPinpoint;
-        vec3 snowCol = vec3(0.78, 0.93, 1.0) + vec3(0.25, 0.30, 0.35) * specPinpoint;
-        dropCol = mix(dropCol, snowCol, cryo);
-
-        float alpha = clamp(mix(0.10, 0.65, cryo) + fresnel * 0.62 + min(specPinpoint, 0.85), 0.0, 0.92);
-        alpha *= edgeMask * vFade;
+        vec3 side = normalize(fragNormal);
+        vec3 up = cross(side, V);
+        vec3 N = normalize((side * (uv.x * taper) + up * uv.y) * 2.0 + V * sphereZ);
+        // The spray lane stores the diameter in metres in the green channel.
+        vec4 water = ShadeMeshWater(N, V, L, fragColor.g * sphereZ);
+        vec3 snow = vec3(0.78, 0.93, 1.0) + 0.35 * calcSpecular(N, L, V, 96.0);
+        vec3 dropCol = mix(water.rgb, snow, cryo);
+        float alpha = mix(water.a, 0.86, cryo) * edgeMask * fade;
         finalColor = VFX_ResolveBody(dropCol, 1.0, alpha);
         return;
     }
@@ -68,11 +82,9 @@ void main() {
         if (wetMask <= 0.005) discard;
 
         vec3 N = normalize(fragNormal);
-        vec3 V = normalize(-fragPosition);
-        vec3 L1 = normalize(vec3(0.45, 0.82, 0.38));
         float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
         float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.0);
-        float wetSpec = calcSpecular(N, L1, V, 96.0) * 1.15;
+        float wetSpec = calcSpecular(N, L, V, 96.0) * 1.15;
 
         vec3 dampTint = vec3(0.05, 0.04, 0.03);
         vec3 sheenCol = vec3(0.38, 0.60, 0.78) * fresnel * 0.45 + vec3(0.95, 0.96, 0.90) * wetSpec;
@@ -88,7 +100,8 @@ void main() {
         return;
     }
 
-    float edgeAlpha = max(orbAlpha, smoothstep(0.02, 0.24, depth01));
+    float edgeAlpha = orbAlpha > 0.0 ? orbAlpha * smoothstep(0.0, 0.022, columnMetres)
+                                     : smoothstep(0.002, 0.075, columnMetres);
     if (edgeAlpha * fade <= 0.004) discard;
 
     // Debug Render Mode 1: Velocity & Foam
@@ -106,71 +119,25 @@ void main() {
         return;
     }
 
-    // World-space dual-scrolling FBM water ripples (dampened cleanly as water freezes into ice)
-    float ripTime = u_time * (1.0 - 0.88 * cryo);
-    vec2 uv1 = v_worldPos.xz * 1.45 + vec2(ripTime * 1.25, -ripTime * 0.90);
-    vec2 uv2 = v_worldPos.xz * 2.85 + vec2(-ripTime * 0.95, ripTime * 1.35);
-    float h0 = fbm2(uv1) + 0.5 * fbm2(uv2);
-    float hx = fbm2(uv1 + vec2(0.07, 0.0)) + 0.5 * fbm2(uv2 + vec2(0.07, 0.0));
-    float hz = fbm2(uv1 + vec2(0.0, 0.07)) + 0.5 * fbm2(uv2 + vec2(0.0, 0.07));
-    vec2 rippleGrad = vec2(h0 - hx, h0 - hz) * mix(4.2, 2.2, orbAlpha) * (1.0 - 0.65 * cryo);
-
     vec3 baseN = normalize(fragNormal);
-    if (!gl_FrontFacing) baseN = -baseN;
-    vec3 N = perturbNormal(baseN, rippleGrad, mix(0.42, 0.26, orbAlpha));
+    if (dot(baseN, V) < 0.0) baseN = -baseN;
+    vec3 N = LiquidWaterNormal(baseN, v_worldPos, u_time, u_qualityTier, 0.04 * (1.0 - cryo));
+    if (dot(N, V) < 0.0) N = -N;
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float sunLit = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+    vec4 water = ShadeMeshWater(N, V, L, columnMetres);
 
-    // In MyBeginMode3D, fragPosition is in view space (camera at origin)
-    vec3 V = normalize(-fragPosition);
-    vec3 L1 = (dot(u_lightDir, u_lightDir) > 0.001) ? normalize(u_lightDir) : normalize(vec3(0.45, 0.82, 0.38));
-    vec3 L2 = normalize(vec3(-L1.x, max(L1.y * 0.65, 0.30), -L1.z));
-
-    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
-    float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 3.6);
-    float specSharp = calcSpecular(N, L1, V, 220.0) * 3.2;
-    float specSoft  = calcSpecular(N, L2, V, 48.0)  * 0.36;
-    float sunLit    = clamp(dot(N, L1) * 0.5 + 0.5, 0.0, 1.0);
-
-    // True Beer-Lambert exponential absorption for rich sapphire/jade depth on bright sand
-    float effDepth = max(depth01, orbAlpha * 0.50);
-    vec3 beerTrans = exp(-vec3(2.40, 0.85, 0.55) * effDepth * 2.20);
-    vec3 shallowCol = u_crestColor.rgb * 0.42;
-    vec3 deepCol    = u_deepColor.rgb  * 0.36;
-    vec3 abyssCol   = u_deepColor.rgb  * 0.16;
-
-    vec3 waterBody = mix(deepCol, shallowCol, beerTrans);
-    waterBody = mix(waterBody, abyssCol, smoothstep(0.42, 1.0, effDepth));
-
-    // Sub-surface caustic web
-    vec2 cUv = v_worldPos.xz * 1.85 + v_worldPos.xy * 0.35 - vec2(u_time * 1.35, u_time * 0.95);
-    float causticNoise = fbm2(cUv);
-    float causticWeb = smoothstep(0.46, 0.78, causticNoise);
-
-    // Translucent sapphire/jade core for 3D detached ATLA manifolds
-    vec3 orbCoreCol = mix(deepCol * 0.80, u_crestColor.rgb * 0.78, pow(1.0 - ndv, 1.5));
-    orbCoreCol += vec3(0.14, 0.68, 0.88) * causticWeb * 0.28;
-    waterBody = mix(waterBody, orbCoreCol, orbAlpha);
-    waterBody *= (0.68 + 0.36 * sunLit);
-
-    // Controlled subsurface scattering on thin crests only (no whiteout)
-    float crestThickness = clamp(effDepth * 0.85 + flowSpd * 0.30, 0.0, 1.0);
-    vec3 sssCol = u_crestColor.rgb * pow(crestThickness, 1.8) * 0.26 * (1.0 - 0.50 * orbAlpha);
-    waterBody += sssCol + vec3(0.18, 0.62, 0.72) * causticWeb * (1.0 - foam * 0.80) * 0.22;
-
-    // Sky Fresnel reflection + crisp sun glints (kept moderate so body stays deep)
-    vec3 skyReflect = vec3(0.32, 0.62, 0.82);
-    vec3 color = mix(waterBody, skyReflect, fresnel * mix(0.28, 0.52, orbAlpha));
-    color += vec3(0.92, 0.98, 1.0) * (specSharp + specSoft) * (1.0 - foam * 0.55);
-
-    // Crest-only lacy aerated foam (multi-octave FBM breakup, never a milky blanket)
-    float fn1 = fbm2(v_worldPos.xz * 4.2 + vec2(u_time * 1.5, -u_time * 1.1));
-    float fn2 = fbm2(v_worldPos.xz * 9.6 - vec2(u_time * 2.1, u_time * 1.4));
-    float groundFoam = (foam * 0.92 + fn1 * 0.38 + fn2 * 0.22 - 0.42) * (1.0 - 0.88 * orbAlpha);
-    float orbFilaments = orbAlpha * (causticWeb * 0.38 + pow(1.0 - ndv, 4.0) * 0.28);
-    float lacyFoam = smoothstep(0.46, 0.86, groundFoam + orbFilaments);
-    float crestCore = smoothstep(0.76, 0.98, foam) * (1.0 - 0.78 * orbAlpha);
-    float foamMask = clamp(max(lacyFoam * 0.85, crestCore), 0.0, 1.0) * edgeAlpha;
-
-    color = mix(color, u_foamColor.rgb * (0.86 + 0.14 * sunLit), foamMask * mix(0.82, 0.40, orbAlpha));
+    // Only the solver identifies breaking crests. Match SSF foam breakup
+    // in world coordinates so transitions retain the same grain and drift.
+    float foamMask = 0.0;
+    if (foam > 0.1) {
+        float coarse = fbm2(v_worldPos.xz * 3.8 + vec2(u_time * 1.4, -u_time * 1.0));
+        float fine = u_qualityTier >= 1
+                   ? fbm2(v_worldPos.xz * 8.5 - vec2(u_time * 2.0, u_time * 1.3)) : coarse;
+        float pattern = smoothstep(0.38, 0.74, coarse * 0.65 + fine * 0.35);
+        foamMask = smoothstep(0.1, 0.92, foam) * (0.18 + 0.60 * pattern);
+    }
+    vec3 color = mix(water.rgb, mix(u_foamColor, vec3(1.0), 0.2) * (0.86 + 0.14 * sunLit), foamMask);
 
     // Cryo-Freeze Transition: Crystalline fracture veins + frosted glacial ice sheen
     if (cryo > 0.01) {
@@ -181,13 +148,7 @@ void main() {
         color = mix(color, glacialTint * (0.72 + 0.32 * sunLit), cryo * 0.78);
     }
 
-    // Rich translucent liquid alpha (higher solidity when frozen to glacial ice)
-    float bodyAlpha = mix(0.16, 0.56, pow(effDepth, 0.78));
-    bodyAlpha = mix(bodyAlpha, 0.68, orbAlpha);
-    bodyAlpha = mix(bodyAlpha, 0.84, cryo * 0.75);
-    float alpha = mix(bodyAlpha, 0.88, fresnel);
-    alpha = max(alpha, foamMask * 0.84);
-    alpha *= edgeAlpha * fade;
-
-    finalColor = VFX_ResolveBody(color, 1.0, clamp(alpha, 0.0, 0.92));
+    float alpha = mix(water.a, 0.88, foamMask);
+    alpha = mix(alpha, 0.90, cryo * 0.75);
+    finalColor = VFX_ResolveBody(color, 1.0, alpha * edgeAlpha * fade);
 }

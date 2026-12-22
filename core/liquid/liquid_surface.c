@@ -71,9 +71,9 @@ static int s_captureMaterialLoc = -1;
 static int s_captureBackMaterialLoc = -1, s_captureBackMatchLoc = -1, s_captureBackFrontTexLoc = -1;
 static int s_resolveBackLoc = -1, s_resolveInverseProjectionLoc = -1;
 static int s_blurTexelLoc = -1, s_blurDirectionLoc = -1, s_blurRadiusLoc = -1;
-static int s_texelLoc = -1, s_dirLoc = -1, s_fillLoc = -1;
+static int s_texelLoc = -1, s_fillLoc = -1;
 static int s_smoothProjectionLoc = -1, s_smoothInverseProjectionLoc = -1;
-static int s_kernelRadiusLoc = -1, s_filterRadiusLoc = -1, s_filter2DLoc = -1;
+static int s_kernelRadiusLoc = -1, s_filterRadiusLoc = -1;
 static int s_compositeTexelLoc = -1, s_sceneTexelLoc = -1, s_thicknessLoc = -1;
 static int s_sceneLoc = -1, s_sceneDepthLoc = -1, s_hasDepthLoc = -1;
 static int s_materialIdTexLoc = -1;
@@ -102,7 +102,6 @@ static float s_submissionKernelRadius = 0.022f;
 static float s_materialKernel[LIQUID_SURFACE_MATERIAL_SLOTS];
 
 static float s_frameBodyRadiusPx = -1.0f;
-static float s_frameKernelRadiusPx = -1.0f;
 static bool s_frameBoundsValid;
 static Vector3 s_frameBoundsMin, s_frameBoundsMax;
 static int s_reconstructionRoundOverride;
@@ -185,7 +184,6 @@ static void LiquidSurface_ResetFrameState(void)
     s_directRequested = 0;
     s_streamRejected = 0;
     s_frameBodyRadiusPx = -1.0f;
-    s_frameKernelRadiusPx = -1.0f;
     s_frameBoundsValid = false;
     s_frameTightRect.valid = false;
     s_frameCaptured = false;
@@ -563,7 +561,6 @@ void LiquidSurface_Init(int width, int height)
     s_captureBackFrontTexLoc = GetShaderLocation(s_captureBackShader, "u_frontDepthTex");
 
     s_texelLoc = GetShaderLocation(s_smooth, "u_texel");
-    s_dirLoc = GetShaderLocation(s_smooth, "u_direction");
     s_fillLoc = GetShaderLocation(s_smooth, "u_fillHoles");
     s_occupancyLoc = GetShaderLocation(s_smooth, "u_occupancyTex");
     s_useOccupancyLoc = GetShaderLocation(s_smooth, "u_useOccupancy");
@@ -578,7 +575,6 @@ void LiquidSurface_Init(int width, int height)
     s_compositeMultiLoc = GetShaderLocation(s_composite, "u_multipleMaterials");
     s_compositeSingleLoc = GetShaderLocation(s_composite, "u_singleMaterial");
     s_filterRadiusLoc = GetShaderLocation(s_smooth, "u_filterRadius");
-    s_filter2DLoc = GetShaderLocation(s_smooth, "u_filter2D");
     s_resolveBackLoc = GetShaderLocation(s_thicknessResolve, "u_backDepthTex");
     s_resolveInverseProjectionLoc = GetShaderLocation(s_thicknessResolve, "u_inverseProjection");
     s_blurTexelLoc = GetShaderLocation(s_thicknessBlur, "u_texel");
@@ -756,11 +752,8 @@ void LiquidSurface_HintBody(Vector3 center, float worldRadius)
     if (!isfinite(worldRadius) || worldRadius <= 0.0f)
         return;
     float bodyPx = LiquidSurface_ProjectedRadiusPx(center, worldRadius);
-    float kernelPx = LiquidSurface_ProjectedRadiusPx(center, s_reconstructionRadius);
     if (bodyPx > s_frameBodyRadiusPx)
         s_frameBodyRadiusPx = bodyPx;
-    if (kernelPx > s_frameKernelRadiusPx)
-        s_frameKernelRadiusPx = kernelPx;
 
     LiquidSurface_ExtendFrameBounds(center, worldRadius, false);
 }
@@ -772,10 +765,11 @@ LiquidDesc LiquidSurface_DielectricDesc(Color body, Color glow, Color soft)
     d.glow = glow;
     d.soft = soft;
     d.liquidClass = LIQUID_CLASS_DIELECTRIC;
+    d.waterOptics = true;
     d.emission = 0.0f;
     d.ior = 1.333f;
     d.roughnessScale = 0.72f;
-    d.opacityPerMetre = 2.4f;
+    d.opacityPerMetre = 0.32f;
     d.foam = 1.0f;
     return d;
 }
@@ -794,6 +788,7 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         d.opacityPerMetre = 4.8f;
         d.emission = 0.22f;
         d.foam = 0.50f;
+        d.waterOptics = false;
         return d;
     case LIQUID_MOTION_MUD:
     {
@@ -805,6 +800,7 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         d.roughnessScale = 2.40f;
         d.opacityPerMetre = 38.0f;
         d.foam = 0.05f;
+        d.waterOptics = false;
         return d;
     }
     case LIQUID_MOTION_LAVA:
@@ -817,6 +813,7 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         d.roughnessScale = 3.20f;
         d.opacityPerMetre = 42.0f;
         d.foam = 1.0f;
+        d.waterOptics = false;
         return d;
     case LIQUID_MOTION_LIQUID_METAL:
         d = LiquidSurface_DielectricDesc((Color){226, 224, 218, 255},
@@ -827,6 +824,7 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         d.roughnessScale = 0.45f;
         d.opacityPerMetre = 64.0f;
         d.foam = 0.0f;
+        d.waterOptics = false;
         return d;
     case LIQUID_MOTION_WATER:
     default:
@@ -834,10 +832,6 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         d = LiquidSurface_DielectricDesc((Color){32, 152, 148, 255},
                                          (Color){36, 189, 173, 255},
                                          (Color){168, 232, 224, 255});
-        d.ior = 1.333f;
-        d.roughnessScale = 0.35f;
-        d.opacityPerMetre = 0.32f;
-        d.foam = 1.0f;
         return d;
     }
 }
@@ -868,7 +862,7 @@ static bool LiquidSurface_DescEqual(const LiquidDesc *a, const LiquidDesc *b)
     return a->body.r == b->body.r && a->body.g == b->body.g && a->body.b == b->body.b &&
            a->glow.r == b->glow.r && a->glow.g == b->glow.g && a->glow.b == b->glow.b &&
            a->soft.r == b->soft.r && a->soft.g == b->soft.g && a->soft.b == b->soft.b &&
-           a->liquidClass == b->liquidClass &&
+           a->liquidClass == b->liquidClass && a->waterOptics == b->waterOptics &&
            fabsf(a->emission - b->emission) <= 1e-4f &&
            fabsf(a->ior - b->ior) <= 1e-4f &&
            fabsf(a->roughnessScale - b->roughnessScale) <= 1e-4f &&
@@ -1179,7 +1173,7 @@ void LiquidSurface_Capture(Camera3D camera)
             s_materialKernel[slot] = s_reconstructionRadius;
 
     Texture2D liveScene = SceneTargets_GetSceneTexture();
-    if (liveScene.id)
+    if (!liveScene.id) return;
     {
         if (s_sceneCopy.id == 0 || s_sceneCopy.texture.width != liveScene.width ||
             s_sceneCopy.texture.height != liveScene.height ||
@@ -1201,6 +1195,7 @@ void LiquidSurface_Capture(Camera3D camera)
             EndTextureMode();
         }
     }
+    if (!s_sceneCopy.id) return;
     s_stats.sceneCopyHostMs = LiquidSurface_HostElapsed(stageStart);
     stageStart = LiquidSurface_HostClock();
 
@@ -1211,7 +1206,6 @@ void LiquidSurface_Capture(Camera3D camera)
         Vector3 boxHalf = Vector3Scale(Vector3Subtract(s_frameBoundsMax, s_frameBoundsMin), 0.5f);
         float maxExtent = fmaxf(boxHalf.x, fmaxf(boxHalf.y, boxHalf.z));
         s_frameBodyRadiusPx = LiquidSurface_ProjectedRadiusPx(boxCenter, maxExtent);
-        s_frameKernelRadiusPx = LiquidSurface_ProjectedRadiusPx(boxCenter, s_reconstructionRadius);
     }
 
     /* Only enable tight screen-space bounds when 100% of active particles are covered by
@@ -1410,16 +1404,8 @@ void LiquidSurface_Capture(Camera3D camera)
 
     /* --- Adaptive Narrow-Range Depth Reconstruction ----------------------- */
     int tier = (int)GfxQuality_Get();
-    int maxFilterRadius = tier >= GFX_HIGH ? 16 : (tier >= GFX_MED ? 12 : 7);
-    int filterRadius = maxFilterRadius;
-    if (s_frameKernelRadiusPx > 0.0f && s_frameKernelRadiusPx < 1e6f)
-    {
-        /* Convert screen-space pixel radius to capture-target texels so the
-         * filter kernel stays consistent with target downscale factor. */
-        float kernelCaptureTexels = s_frameKernelRadiusPx * LiquidSurface_TargetScale();
-        int adaptive = (int)ceilf(kernelCaptureTexels * 2.25f);
-        filterRadius = (int)Clamp((float)adaptive, 6.0f, (float)maxFilterRadius);
-    }
+    /* Dense circular support. Limit reach, never skip alternate texels. */
+    int filterRadius = tier >= GFX_ULTRA ? 10 : tier >= GFX_HIGH ? 9 : tier >= GFX_MED ? 5 : 3;
 
     if (s_useOccupancy && s_occupancy.id)
     {
@@ -1452,23 +1438,18 @@ void LiquidSurface_Capture(Camera3D camera)
     if (s_reconstructionRoundOverride == 3)
         s_reconstructionABPrevRounds = reconstructionRounds;
 
-    /* Use separable 1D Narrow-Range Filter (H + V passes) across all quality
-     * tiers: ~10x fewer texture taps than the 2D nested loop while supporting
-     * wider smoothing radii to fuse spheres without crease artifacts. */
-    s_stats.reconstructionPasses = reconstructionRounds * 2;
-
-    int smoothPad = filterRadius * reconstructionRounds + 4;
-    int zero = 0;
+    /* A single pass already visits both axes and all diagonals. Large bodies
+     * get a short finishing pass. Always leave the result in smoothB. */
+    s_stats.reconstructionPasses = reconstructionRounds;
+    int smoothPad = filterRadius + 8;
     int mask = (s_useOccupancy && s_occupancy.id) ? 1 : 0;
-    Vector2 horizontal = {1.0f, 0.0f}, vertical = {0.0f, 1.0f};
-
     for (int iteration = 0; iteration < reconstructionRounds; ++iteration)
     {
-        Texture2D source = iteration ? s_smoothB.texture : s_capture.texture;
-        int fillHoles = iteration == 0 ? 1 : 0;
-        int sourceIsCapture = iteration == 0 ? 1 : 0;
-
-        BeginTextureMode(s_smoothA);
+        Texture2D source = iteration ? s_smoothA.texture : s_capture.texture;
+        RenderTexture2D target = iteration + 1 == reconstructionRounds ? s_smoothB : s_smoothA;
+        int sourceIsCapture = iteration == 0;
+        int radius = iteration ? 4 : filterRadius;
+        BeginTextureMode(target);
         ClearBackground(WHITE);
         rlDisableColorBlend();
         BeginShaderMode(s_smooth);
@@ -1477,41 +1458,19 @@ void LiquidSurface_Capture(Camera3D camera)
             LiquidSurface_SetUniformV(s_smooth, s_smoothKernelsLoc, s_materialKernel,
                                       SHADER_UNIFORM_FLOAT, LIQUID_SURFACE_MATERIAL_SLOTS);
             LiquidSurface_SetUniform(s_smooth, s_smoothMultiLoc, &multipleMaterials, SHADER_UNIFORM_INT);
-            LiquidSurface_SetUniform(s_smooth, s_filter2DLoc, &zero, SHADER_UNIFORM_INT);
             LiquidSurface_SetUniform(s_smooth, s_useOccupancyLoc, &mask, SHADER_UNIFORM_INT);
             LiquidSurface_SetUniform(s_smooth, s_texelLoc, &texel, SHADER_UNIFORM_VEC2);
             LiquidSurface_SetUniform(s_smooth, s_kernelRadiusLoc, &s_reconstructionRadius, SHADER_UNIFORM_FLOAT);
-            LiquidSurface_SetUniform(s_smooth, s_filterRadiusLoc, &filterRadius, SHADER_UNIFORM_INT);
             LiquidSurface_SetUniformMatrix(s_smooth, s_smoothProjectionLoc, s_fluidProjection);
             LiquidSurface_SetUniformMatrix(s_smooth, s_smoothInverseProjectionLoc, captureInverseProjection);
         }
-        LiquidSurface_SetUniform(s_smooth, s_dirLoc, &horizontal, SHADER_UNIFORM_VEC2);
-        LiquidSurface_SetUniform(s_smooth, s_fillLoc, &fillHoles, SHADER_UNIFORM_INT);
+        LiquidSurface_SetUniform(s_smooth, s_filterRadiusLoc, &radius, SHADER_UNIFORM_INT);
+        LiquidSurface_SetUniform(s_smooth, s_fillLoc, &sourceIsCapture, SHADER_UNIFORM_INT);
         LiquidSurface_SetUniform(s_smooth, s_smoothSourceMaterialLoc, &sourceIsCapture, SHADER_UNIFORM_INT);
         LiquidSurface_SetUniformTexture(s_smooth, s_smoothMaterialLoc, s_capture.texture);
         if (mask)
             LiquidSurface_SetUniformTexture(s_smooth, s_occupancyLoc, s_occupancy.texture);
-        LiquidSurface_DrawQuadPass(source, s_smoothA.texture.width, s_smoothA.texture.height,
-                                   tightRect, smoothPad);
-        rlDrawRenderBatchActive();
-        EndShaderMode();
-        rlEnableColorBlend();
-        EndTextureMode();
-
-        fillHoles = 0;
-        sourceIsCapture = 0;
-        BeginTextureMode(s_smoothB);
-        ClearBackground(WHITE);
-        rlDisableColorBlend();
-        BeginShaderMode(s_smooth);
-        LiquidSurface_SetUniform(s_smooth, s_dirLoc, &vertical, SHADER_UNIFORM_VEC2);
-        LiquidSurface_SetUniform(s_smooth, s_fillLoc, &fillHoles, SHADER_UNIFORM_INT);
-        LiquidSurface_SetUniform(s_smooth, s_smoothSourceMaterialLoc, &sourceIsCapture, SHADER_UNIFORM_INT);
-        LiquidSurface_SetUniformTexture(s_smooth, s_smoothMaterialLoc, s_capture.texture);
-        if (mask)
-            LiquidSurface_SetUniformTexture(s_smooth, s_occupancyLoc, s_occupancy.texture);
-        LiquidSurface_DrawQuadPass(s_smoothA.texture, s_smoothB.texture.width, s_smoothB.texture.height,
-                                   tightRect, smoothPad);
+        LiquidSurface_DrawQuadPass(source, target.texture.width, target.texture.height, tightRect, smoothPad);
         rlDrawRenderBatchActive();
         EndShaderMode();
         rlEnableColorBlend();
@@ -1534,7 +1493,7 @@ void LiquidSurface_Composite(void)
     int sceneW, sceneH;
     LiquidSurface_SceneSize(&sceneW, &sceneH);
 
-    Texture2D scene = s_sceneCopy.id ? s_sceneCopy.texture : SceneTargets_GetSceneTexture();
+    Texture2D scene = s_sceneCopy.texture;
     int sceneTexW = scene.id && scene.width > 0 ? scene.width : sceneW;
     int sceneTexH = scene.id && scene.height > 0 ? scene.height : sceneH;
 
@@ -1582,7 +1541,7 @@ void LiquidSurface_Composite(void)
         materialOptics[i * 4 + 0] = m->ior;
         materialOptics[i * 4 + 1] = m->roughnessScale;
         materialOptics[i * 4 + 2] = m->opacityPerMetre;
-        materialOptics[i * 4 + 3] = 0.0f;
+        materialOptics[i * 4 + 3] = m->waterOptics ? 1.0f : 0.0f;
     }
     float opticalTime = TimeFX_Elapsed();
 

@@ -112,6 +112,7 @@ def main():
         # (regex, label, category_enum)
         (r"VFXModel_Spawn\b",                    "VFXModel (Rồng Khí)",     "SKILL_VFX_CAT_MODEL"),
         (r"Material_Get\s*\(\s*MAT_ROCK",        "Mesh 3D (Đá)",            "SKILL_VFX_CAT_MODEL"),
+        (r"LiquidSurface_Register(?:Particle|Ellipsoid)\b", "LiquidSurface (SSF)", "SKILL_VFX_CAT_LIQUID"),
         (r"LiquidSWE_Spawn\b",                   "LiquidSWE",               "SKILL_VFX_CAT_LIQUID"),
         (r"LiquidImpact_SpawnWater\b",           "LiquidImpact (SSF)",      "SKILL_VFX_CAT_LIQUID"),
         (r"GranularSim_Init\b",                  "GranularSim (Cát/Bão)",   "SKILL_VFX_CAT_LIQUID"),
@@ -183,6 +184,10 @@ def main():
                 if fn.endswith(".c") or fn.endswith(".inl"):
                     with open(os.path.join(dir_path, fn), "r", encoding="utf-8", errors="ignore") as sf:
                         src += "\n" + sf.read()
+        # School wrappers delegate the entire water draw to the shared file.
+        if "TVQ_SKILL_CALLBACKS(" in src:
+            with open(os.path.join(dir_path, "..", "trieu_vu_quyen.c"), encoding="utf-8") as shared:
+                src += "\n" + shared.read()
         found = []
         seen = set()
         for pat, label, cat in vfx_patterns:

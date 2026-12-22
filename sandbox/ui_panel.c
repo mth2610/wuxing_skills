@@ -711,11 +711,12 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       ok = false;
       break;
     }
-    if (filter == 1) { // Mộc. The tab total alone cannot catch a missing registration.
+    if (filter == 0 || filter == 1) { // A tab total alone cannot catch a missing registration.
+      VoHocSetId school = filter == 0 ? VH_SET_TRIEU_VU_QUYEN : VH_SET_NGU_DOC_THAN_CHUONG;
       int strikes = 0, supports = 0;
       for (int i = 0; i < s_pickerItemCount; ++i) {
         const SkillPickerItem *card = &s_pickerItems[i];
-        if (card->meta.setId != VH_SET_NGU_DOC_THAN_CHUONG) continue;
+        if (card->meta.setId != school) continue;
         if (card->meta.isSupport) ++supports;
         else ++strikes;
         float available = card->cardRect.width - 37.0f - UITextWidth(card->meta.roleLabel, 11.0f);
@@ -727,7 +728,8 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       }
       if (!ok) break;
       if (strikes != AGENT_STRIKE_SLOTS || supports != AGENT_BUFF_SLOTS) {
-        snprintf(reason, (size_t)reasonSize, "Ngũ Độc Thần Chưởng cards: %d strikes and %d supports", strikes, supports);
+        snprintf(reason, (size_t)reasonSize, "%s cards: %d strikes and %d supports",
+                 VoHoc_GetSetName(school), strikes, supports);
         ok = false;
         break;
       }

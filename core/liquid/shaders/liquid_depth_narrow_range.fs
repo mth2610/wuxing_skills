@@ -5,7 +5,6 @@ out vec4 finalColor;
 
 uniform sampler2D texture0;
 uniform vec2 u_texel;
-uniform vec2 u_direction;
 uniform float u_kernelRadius;
 uniform sampler2D u_materialIdTex;
 uniform float u_materialKernels[6];
@@ -18,8 +17,6 @@ uniform int u_filterRadius;
 uniform int u_fillHoles;
 uniform sampler2D u_occupancyTex;
 uniform int u_useOccupancy;
-/* 0 = separable 1D Narrow-Range pass (run H + V by host), 1 = true 2D kernel. */
-uniform int u_filter2D;
 #define LIQUID_FILTER2D_MAX_RADIUS 10
 uniform mat4 u_projection;
 uniform mat4 u_inverseProjection;
@@ -162,174 +159,32 @@ void main() {
                        : u_kernelRadius;
 
     float centerDistance = ViewDistance(centerDevice);
-    float weightedDepth = centerDistance;
-    float weightSum = 1.0;
-
-    /* Unified perspective + orthographic screen-space projection scale. */
+    // Compact bilateral kernel. Both spatial and range weights go smoothly
+    // to zero, so crossing an integer radius never adds a ring of finite weight.
     float projScale = abs(u_projection[1][1]) * (0.5 / max(u_texel.y, 1e-6));
     float clipW = max(abs(-u_projection[2][3] * centerDistance + u_projection[3][3]), 0.05);
     float kernelPixels = kernelRadius * projScale / clipW;
-
-    float reachPixels = max(kernelPixels * 1.35, 2.5);
-    float sigmaS = max(reachPixels * 0.5, 1.15);
-    int adaptiveRadius = clamp(int(ceil(sigmaS * 2.5)), 2, max(u_filterRadius, 2));
-
-    float threshold = kernelRadius * 5.0;
-    float disjointLimit = threshold * 2.5;
-    float lowerClamp = max(centerDistance - kernelRadius, 0.0001);
-    float invTwoSigmaSq = -0.5 / (sigmaS * sigmaS);
-    float invTwoRangeSq = -0.5 / max(threshold * threshold * 0.35, 1e-6);
-
-    if (u_filter2D != 0) {
-        float threshold2D = kernelRadius * 10.5;
-        float invTwoRangeSq2D = -0.5 / max(threshold2D * threshold2D * 0.25, 1e-6);
-        vec4 upper = vec4(centerDistance + threshold2D);
-        vec4 lower = vec4(centerDistance - threshold2D);
-        int radius2D = min(adaptiveRadius, LIQUID_FILTER2D_MAX_RADIUS);
-        float radiusSquared = float(radius2D * radius2D);
-        for (int dy = 0; dy <= LIQUID_FILTER2D_MAX_RADIUS; dy++) {
-            if (dy > radius2D) break;
-            for (int m = 0; m <= LIQUID_FILTER2D_MAX_RADIUS; m++) {
-                if (m > radius2D) break;
-                if (dy == 0 && m == 0) continue;
-                float r2 = float(m * m + dy * dy);
-                if (r2 > radiusSquared) continue;
-                float w = exp(r2 * invTwoSigmaSq);
-
-                for (int pair = 0; pair < 2; pair++) {
-                    if (pair == 1 && (m == 0 || dy == 0)) continue;
-                    vec2 off = vec2((pair == 0 ? float(m) : -float(m)), float(dy)) * u_texel;
-                    int iPos = pair * 2, iNeg = pair * 2 + 1;
-
-                    float rawPos = DepthForMaterial(fragTexCoord + off, material);
-                    float rawNeg = DepthForMaterial(fragTexCoord - off, material);
-                    bool validPos = (rawPos < 0.99999);
-                    bool validNeg = (rawNeg < 0.99999);
-                    if (!validPos && !validNeg) continue;
-
-                    float dPos = validPos ? ViewDistance(rawPos) : 1e6;
-                    float dNeg = validNeg ? ViewDistance(rawNeg) : 1e6;
-                    float wPos = validPos ? w : 0.0;
-                    float wNeg = validNeg ? w : 0.0;
-
-                    if (validPos) {
-                        if (dPos > upper[iPos]) {
-                            wPos = 0.0;
-                        } else if (dPos < lower[iPos]) {
-                            if (centerDistance - dPos > threshold2D * 2.5) wPos = 0.0;
-                            else dPos = lowerClamp;
-                        } else {
-                            upper[iPos] = max(upper[iPos], dPos + threshold2D);
-                            lower[iPos] = min(lower[iPos], dPos - threshold2D);
-                        }
-                    }
-                    if (validNeg) {
-                        if (dNeg > upper[iNeg]) {
-                            wNeg = 0.0;
-                        } else if (dNeg < lower[iNeg]) {
-                            if (centerDistance - dNeg > threshold2D * 2.5) wNeg = 0.0;
-                            else dNeg = lowerClamp;
-                        } else {
-                            upper[iNeg] = max(upper[iNeg], dNeg + threshold2D);
-                            lower[iNeg] = min(lower[iNeg], dNeg - threshold2D);
-                        }
-                    }
-
-                    if (wPos > 0.0 && wNeg == 0.0) {
-                        float diff = dPos - centerDistance;
-                        wPos *= 0.45 * exp(diff * diff * invTwoRangeSq2D);
-                    } else if (wNeg > 0.0 && wPos == 0.0) {
-                        float diff = dNeg - centerDistance;
-                        wNeg *= 0.45 * exp(diff * diff * invTwoRangeSq2D);
-                    }
-
-                    weightedDepth += dPos * wPos + dNeg * wNeg;
-                    weightSum += wPos + wNeg;
-                }
-            }
+    float reach = clamp(1.65 * kernelPixels, 2.5, float(clamp(u_filterRadius, 3, LIQUID_FILTER2D_MAX_RADIUS)));
+    int radius = int(ceil(reach));
+    float invReachSq = 1.0 / (reach * reach);
+    float invRange = 1.0 / max(2.8 * kernelRadius, 0.001);
+    // Accumulate differences to retain small gradients at gameplay distance.
+    float deltaSum = 0.0;
+    float weightSum = 1.0;
+    for (int y = -radius; y <= radius; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
+            float r2 = float(x * x + y * y);
+            float radial = 1.0 - r2 * invReachSq;
+            if (radial <= 0.0 || r2 == 0.0) continue;
+            float raw = DepthForMaterial(fragTexCoord + vec2(x, y) * u_texel, material);
+            if (raw >= 0.99999) continue;
+            float dz = ViewDistance(raw) - centerDistance;
+            float q = dz * invRange;
+            float w = radial * max(0.0, 1.0 - q * q);
+            deltaSum += dz * w * w;
+            weightSum += w * w;
         }
-        finalColor = vec4(clamp(DeviceDepth(weightedDepth / max(weightSum, 0.0001)), 0.0, 1.0),
-                          0.0, 0.0, 1.0);
-        return;
     }
-
-    /* True separable 1D Narrow-Range Filter (Truong & Yuksel):
-     * - Dense integer texels for i = 1..4 preserve fine local detail without aliasing.
-     * - Trapezoid-weighted stride-2 outer taps reach full adaptiveRadius (up to 16 texels)
-     *   in at most 10 pairs (20 taps), fusing sphere creases while rejecting disjoint sheets. */
-    vec2 stepUV = u_direction * u_texel;
-    float upperPos = centerDistance + threshold;
-    float lowerPos = centerDistance - threshold;
-    float upperNeg = centerDistance + threshold;
-    float lowerNeg = centerDistance - threshold;
-
-    int maxRadius = min(adaptiveRadius, 16);
-    int offset = 1;
-    for (int iter = 0; iter < 10; iter++) {
-        if (offset > maxRadius) break;
-        float stepWidth = (offset <= 4 || maxRadius <= 6) ? 1.0 : 2.0;
-        float fi = float(offset);
-        float wSpatial = exp(fi * fi * invTwoSigmaSq) * stepWidth;
-        vec2 off = stepUV * fi;
-
-        float rawPos = DepthForMaterial(fragTexCoord + off, material);
-        float rawNeg = DepthForMaterial(fragTexCoord - off, material);
-        bool validPos = (rawPos < 0.99999);
-        bool validNeg = (rawNeg < 0.99999);
-
-        float dPos = centerDistance;
-        float dNeg = centerDistance;
-        float wPos = 0.0;
-        float wNeg = 0.0;
-
-        if (validPos) {
-            dPos = ViewDistance(rawPos);
-            if (dPos <= upperPos) {
-                if (dPos < lowerPos) {
-                    if (centerDistance - dPos <= disjointLimit) {
-                        dPos = lowerClamp;
-                        wPos = wSpatial;
-                    }
-                } else {
-                    upperPos = max(upperPos, dPos + threshold);
-                    lowerPos = min(lowerPos, dPos - threshold);
-                    wPos = wSpatial;
-                }
-            }
-        }
-
-        if (validNeg) {
-            dNeg = ViewDistance(rawNeg);
-            if (dNeg <= upperNeg) {
-                if (dNeg < lowerNeg) {
-                    if (centerDistance - dNeg <= disjointLimit) {
-                        dNeg = lowerClamp;
-                        wNeg = wSpatial;
-                    }
-                } else {
-                    upperNeg = max(upperNeg, dNeg + threshold);
-                    lowerNeg = min(lowerNeg, dNeg - threshold);
-                    wNeg = wSpatial;
-                }
-            }
-        }
-
-        /* Symmetric silhouette protection: when one side crosses an edge, attenuate the
-         * surviving interior tap by range similarity to prevent flat edge bevels. */
-        if (wPos > 0.0 && wNeg == 0.0) {
-            float diff = dPos - centerDistance;
-            wPos *= 0.45 * exp(diff * diff * invTwoRangeSq);
-        } else if (wNeg > 0.0 && wPos == 0.0) {
-            float diff = dNeg - centerDistance;
-            wNeg *= 0.45 * exp(diff * diff * invTwoRangeSq);
-        }
-
-        weightedDepth += dPos * wPos + dNeg * wNeg;
-        weightSum += wPos + wNeg;
-
-        offset += (offset < 4 || maxRadius <= 6) ? 1 : 2;
-    }
-
-    float filteredDistance = weightedDepth / max(weightSum, 0.0001);
+    float filteredDistance = centerDistance + deltaSum / weightSum;
     finalColor = vec4(clamp(DeviceDepth(filteredDistance), 0.0, 1.0), 0.0, 0.0, 1.0);
 }

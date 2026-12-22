@@ -331,6 +331,7 @@ void InitHelperResources(void);
 
 // Melee basic attack hand/foot trails & impact VFX
 struct CharacterAnimState;
+bool SkillHelper_PlayRequestedAnimation(int agentId, struct CharacterAnimState *anim);
 void SkillHelper_StartMeleeTrails(int agentId, const struct CharacterAnimState *anim,
                                   Vector3 charPos, float yaw, int attackType, float duration);
 void SkillHelper_UpdateMeleeTrails(int agentId, float dt, const struct CharacterAnimState *anim,

@@ -25,6 +25,7 @@ typedef enum {
 typedef AutoTestResult (*AutoTestStepFn)(int frameInCase, char *outReason, int outReasonSize);
 
 bool AutoTest_IsEnabled(void);
+bool AutoTest_HideUI(void); // WUXING_AUTOTEST_HIDE_UI=1 suppresses HUD and 3D guides
 void AutoTest_Register(const char *name, AutoTestStepFn step, int maxFrames);
 void AutoTest_RunFrame(void);
 bool AutoTest_IsFinished(void);

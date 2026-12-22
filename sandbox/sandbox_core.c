@@ -1,8 +1,10 @@
 #include "sandbox/sandbox_core.h"
+#include "sandbox/auto_test.h"
 #include "skills/skill_manager.h"
 #include "skills/skill_helper.h"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
+#include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
 #include "core/composition/visual_composer.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h" // EnvShadow_IsCapturing — skip non-casters in the shadow pass
@@ -258,13 +260,17 @@ void InitSandbox(PlayerEntity* player, EnemyEntity* enemy) {
 // mặt vẫn nhìn chuột.
 static float g_playerModelYaw = 0.0f;
 
+static bool Sandbox_IsUnarmedCast(int agentId) {
+    return Ttcp_IsActive(agentId) || NguHanhQuyen_IsActive(agentId) ||
+           TrieuVuQuyen_IsActive(agentId);
+}
+
 void Sandbox_FacePlayerToward(const PlayerEntity* player, Vector3 worldPos) {
     float dx = worldPos.x - player->position.x;
     float dz = worldPos.z - player->position.z;
     if (dx * dx + dz * dz > 0.0001f) {
         g_playerModelYaw = atan2f(dx, dz);
-        if (Ttcp_IsActive(player->agentId) ||
-            NguHanhQuyen_IsActive(player->agentId))
+        if (Sandbox_IsUnarmedCast(player->agentId))
             Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     }
 }
@@ -354,11 +360,7 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
                 // Animation cast chỉ phát khi CastSkill thật sự đi qua (không
                 // bị chặn bởi mana gate) — CastSkill trả bool cho đúng việc này.
                 if (CastSkill(skillIdx, player->agentId, player->position, enemy->position, uiState->currentParams)) {
-                    char animClip[64];
-                    float animSecs = 0.0f;
-                    if (Skill_ConsumeAnimTrigger(player->agentId, animClip, sizeof(animClip), &animSecs)) {
-                        CharacterModel_TriggerByName(&player->anim, animClip, animSecs);
-                    } else {
+                    if (!SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim)) {
                         CombatStance st = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
                         CharacterModel_TriggerAttackTimed(&player->anim,
                                                           (st == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST,
@@ -515,17 +517,10 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         moveDir = Vector3Normalize(moveDir);
     }
 
-    {
-        char animClip[64];
-        float animSecs = 0.0f;
-        if (Skill_ConsumeAnimTrigger(player->agentId, animClip, sizeof(animClip), &animSecs)) {
-            CharacterModel_TriggerByName(&player->anim, animClip, animSecs);
-        }
-    }
+    SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim);
 
     {
-        bool hasSword = !Ttcp_IsActive(player->agentId) &&
-                        !NguHanhQuyen_IsActive(player->agentId) &&
+        bool hasSword = !Sandbox_IsUnarmedCast(player->agentId) &&
                         PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
         bool isMoving = (inputX != 0.0f || inputZ != 0.0f);
         const Agent *pa = Entity_GetAgent(player->agentId);
@@ -884,8 +879,7 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
         }
     }
     Entity_SetPosition(player->agentId, player->position);
-    if (Ttcp_IsActive(player->agentId) ||
-        NguHanhQuyen_IsActive(player->agentId))
+    if (Sandbox_IsUnarmedCast(player->agentId))
         Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
     if (!enemyCrowdControlled) {
         Entity_SetPosition(enemy->agentId, enemy->position);
@@ -959,15 +953,16 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
     // bodies). Skipping fake shadows, HP/mana bars, wires, and outlines here removes a large chunk
     // of the per-frame shadow-map fill/geometry that was re-rendered pointlessly every frame.
     bool shadowPass = EnvShadow_IsCapturing();
+    const bool guides = !shadowPass && !AutoTest_HideUI();
 
     float playerGroundY = MapManager_GetGroundHeightAt(player->position.x, player->position.z);
     float enemyGroundY = MapManager_GetGroundHeightAt(enemy->position.x, enemy->position.z);
 
-    if (!shadowPass && player->position.y > playerGroundY + 0.05f) {
+    if (guides && player->position.y > playerGroundY + 0.05f) {
         DrawLine3D((Vector3){ player->position.x, playerGroundY, player->position.z }, player->position, ColorAlpha(GRAY, 0.5f));
     }
 
-    if (!shadowPass) {
+    if (guides) {
         DrawCircleOutline3D((Vector3){ player->position.x, playerGroundY + 0.008f, player->position.z }, 0.25f, ColorAlpha(LIME, 0.6f));
         DrawCircleOutline3D((Vector3){ enemy->position.x, enemyGroundY + 0.008f, enemy->position.z }, 0.3f, ColorAlpha(RED, 0.6f));
         if (mouseTarget.x != 0.0f || mouseTarget.z != 0.0f) {
@@ -985,7 +980,7 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
 
         if (!shadowPass && !EnvShadow_IsEnabled()) Environment_DrawSmartShadow(pillars[i].position, ENV_SHAPE_CYLINDER, pillars[i].radius, pillarHeight);
         DrawCylinder(center, pillars[i].radius, pillars[i].radius, pillarHeight, 16, pCol);
-        if (!shadowPass) DrawCylinderWires(center, pillars[i].radius, pillars[i].radius, pillarHeight, 16, pLineCol);
+        if (guides) DrawCylinderWires(center, pillars[i].radius, pillars[i].radius, pillarHeight, 16, pLineCol);
     }
 
     if (!shadowPass && !EnvShadow_IsEnabled()) Environment_DrawSmartShadow(enemy->position, ENV_SHAPE_SPHERE, 0.3f, 0.3f);
@@ -1018,21 +1013,9 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
         if (hasPose) {
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
         }
-        // Only change the renderer for this draw (shadow and colour). The
-        // outfit mask alone does not suppress weapons without a full outfit.
-        ModularInstance *unarmed = (Ttcp_IsActive(player->agentId) ||
-                                    NguHanhQuyen_IsActive(player->agentId))
-                                ? Wardrobe_GetGlobalModularInstance() : NULL;
-        int right = -1, left = -1;
-        if (unarmed) {
-            right = unarmed->loadout.itemIndices[MODULAR_SLOT_WEAPON_R];
-            left = unarmed->loadout.itemIndices[MODULAR_SLOT_WEAPON_L];
-            if (right >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_R, -1);
-            if (left >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_L, -1);
-        }
-        CharacterModel_Draw(&player->anim, player->position, drawYaw, 1.0f, WHITE);
-        if (right >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_R, right);
-        if (left >= 0) ModularInstance_EquipIndex(unarmed, MODULAR_SLOT_WEAPON_L, left);
+        CharacterAnimState pose = player->anim;
+        pose.hideWeapons = Sandbox_IsUnarmedCast(player->agentId);
+        CharacterModel_Draw(&pose, player->position, drawYaw, 1.0f, WHITE);
         if (hasPose) {
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
         }
@@ -1042,10 +1025,10 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
 
     // HP bars sourced from the Entities agentPool (Entity_GetAgent), not the
     // legacy PlayerEntity/EnemyEntity structs (which have no HP field).
-    if (!shadowPass) {
-    DrawAgentHealthBar3D(enemy->position, 0.5f, enemy->agentId, RED);
-    DrawAgentHealthBar3D(player->position, 0.46f, player->agentId, LIME);
-    DrawAgentManaBar3D(player->position, 0.40f, player->agentId, BLUE);
+    if (guides) {
+        DrawAgentHealthBar3D(enemy->position, 0.5f, enemy->agentId, RED);
+        DrawAgentHealthBar3D(player->position, 0.46f, player->agentId, LIME);
+        DrawAgentManaBar3D(player->position, 0.40f, player->agentId, BLUE);
     }
 
     // Training dummy — drawn straight from Entity_GetAgent (Entities owns
@@ -1064,7 +1047,7 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
         }
         if (!shadowPass && !EnvShadow_IsEnabled()) Environment_DrawSmartShadow(dummy->position, ENV_SHAPE_SPHERE, 0.3f, 0.3f);
         DrawCharacter3D(dummy->position, 0.3f, GetColor(0xE0E0E0FF), dummyClothes, WHITE, false, (Vector3){ 0 });
-        if (!shadowPass) DrawAgentHealthBar3D(dummy->position, 0.5f, trainingDummyAgentId, ORANGE);
+        if (guides) DrawAgentHealthBar3D(dummy->position, 0.5f, trainingDummyAgentId, ORANGE);
     }
 
     if (!shadowPass && s_windDebugEnabled) {

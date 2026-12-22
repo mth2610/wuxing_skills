@@ -145,7 +145,8 @@ int main(void)
                 for (int iv = -8; iv <= 8; ++iv) {
                     float uCross = (float)iv / 8.0f;
                     LiquidSWESample sp = LiquidSWE_EvalManifoldPoint(&mf, uLong, uCross, 0.25f);
-                    if (!IsFiniteV3(sp.position) || !IsFiniteV3(sp.normal)) {
+                    if (!IsFiniteV3(sp.position) || !IsFiniteV3(sp.normal) ||
+                        !isfinite(sp.columnMetres) || sp.columnMetres < 0.0f) {
                         allFinite = false;
                     }
                     float nLen = sqrtf(sp.normal.x * sp.normal.x + sp.normal.y * sp.normal.y + sp.normal.z * sp.normal.z);
@@ -156,6 +157,12 @@ int main(void)
             }
             CHECK(allFinite, "Manifold shape produces finite 3D positions & normals");
             CHECK(allUnitNormals, "Manifold shape produces unit normals");
+            float center = LiquidSWE_EvalManifoldPoint(&mf, 0.04f, 0.0f, 0.25f).columnMetres;
+            CHECK(center > 0.0f, "Each manifold has a positive local water column");
+            if (sh == LIQUID_SWE_SHAPE_TAI_CHI_WHIP || sh == LIQUID_SWE_SHAPE_TWIN_WHIP) {
+                float tip = LiquidSWE_EvalManifoldPoint(&mf, 1.0f, 0.0f, 0.25f).columnMetres;
+                CHECK(tip < 0.02f * center, "Whip tip becomes transparent as it narrows");
+            }
         }
 
         /* Torus Chakram center-hole clearance check */
@@ -239,8 +246,79 @@ int main(void)
         CHECK(LiquidSWE_GetCryoProgress(hnd2) > 0.85f, "Frozen octopus reaches cryo freeze state");
     }
 
+    /* Cells are oriented with the cast. A world-space impulse along its aim
+     * must always advance through +Z in the local grid. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        LiquidSWE_Init();
+        LiquidSWEDesc desc = LiquidSWE_DefaultDesc();
+        desc.sampleTerrain = false;
+        desc.target.x = desc.source.x + 6.0f * sign;
+        int handle = LiquidSWE_Spawn(&desc);
+        LiquidSWEInstance *inst = SWE_FindInstance(handle);
+        for (int z = 0; z < SWE_NZ; ++z) {
+            for (int x = 0; x < SWE_NX; ++x) {
+                inst->h[z][x] = 0.10f;
+                inst->fT[z][x] = 0.0f;
+            }
+        }
+        Vector3 p = SWE_CellWorldXZ(inst, 34, 34);
+        LiquidSWEEmitter emitter = {.posXZ = {p.x, p.z}, .radius = 1.0f, .linearVel = {3.0f * sign, 0}};
+        LiquidSWE_AddEmitter(handle, &emitter);
+        SWE_StepVirtualPipe(inst, 1.0f / 120.0f);
+        CHECK(inst->fT[34][34] > 0.01f && inst->fR[34][34] + inst->fL[34][34] < 0.0001f,
+              "World-space impulse follows the cast direction");
+    }
+
+    /* Equally long casts must keep the same water mass and spray cadence. */
+    {
+        float volume[3] = {0};
+        int count[3] = {0};
+        for (int n = 0; n < 3; ++n) {
+            int hz = 30 << n;
+            LiquidSWE_Init();
+            LiquidSWEDesc desc = LiquidSWE_DefaultDesc();
+            desc.sampleTerrain = false;
+            desc.emitCrestSpray = true;
+            int handle = LiquidSWE_Spawn(&desc);
+            for (int step = 0; step < hz; ++step) LiquidSWE_Update(1.0f / hz);
+            LiquidSWE_GetStats(handle, NULL, &volume[n], NULL);
+            for (int d = 0; d < SWE_MAX_DROPLETS; ++d) count[n] += s_sweDroplets[d].active;
+        }
+        CHECK(volume[1] > 0.0f && fabsf(volume[0] - volume[1]) < 0.001f &&
+              fabsf(volume[2] - volume[1]) < 0.001f, "30/60/120 Hz water volume agrees within one litre");
+        CHECK(count[0] > 0 && count[0] == count[1] && count[1] == count[2],
+              "30/60/120 Hz seeded spray counts match");
+    }
+
+    /* Spray belongs to the originating cast, including when its slot is reused. */
+    {
+        LiquidSWE_Init();
+        LiquidSWEDesc desc = LiquidSWE_DefaultDesc();
+        desc.sampleTerrain = false;
+        int first = LiquidSWE_Spawn(&desc);
+        LiquidSWE_Spawn(&desc);
+        SWE_SpawnDroplet(0, (Vector3){0, 1, 0}, (Vector3){0}, 0.05f, 0.7f);
+        SWE_SpawnDroplet(1, (Vector3){0, 1, 0}, (Vector3){0}, 0.05f, 0.7f);
+        LiquidSWE_Kill(first);
+        desc.cryoMode = 1.0f;
+        LiquidSWE_Spawn(&desc);
+        CHECK(!s_sweDroplets[0].active, "Recycled cast cannot claim the prior cast's spray");
+        CHECK(s_sweDroplets[1].active, "Unrelated casts keep their own spray");
+    }
+
     /* 6. Shader Contract Check */
     {
+        FILE *vs = fopen("core/shaders/tsunami_swe.vs", "rb");
+        CHECK(vs != NULL, "SWE vertex shader exists");
+        if (vs) {
+            char vertex[4096];
+            size_t got = fread(vertex, 1, sizeof(vertex) - 1, vs);
+            vertex[got] = '\0';
+            CHECK(strstr(vertex, "u_worldFromShaderSpace * vec4(vertexPosition, 1.0)") &&
+                  strstr(vertex, "mat3(u_worldFromShaderSpace) * vertexNormal"),
+                  "Immediate-mode positions and normals are both transformed back to world space");
+            fclose(vs);
+        }
         FILE *f = fopen("core/shaders/tsunami_swe.fs", "rb");
         CHECK(f != NULL, "core/shaders/tsunami_swe.fs exists");
         if (f) {
@@ -254,6 +332,10 @@ int main(void)
                 CHECK(strstr(buf, "VFX_ResolveBody") != NULL, "tsunami_swe.fs resolves via VFX_ResolveBody");
                 CHECK(strstr(buf, "u_renderMode") != NULL, "tsunami_swe.fs exposes u_renderMode");
                 CHECK(strstr(buf, "u_cryoAmount") != NULL, "tsunami_swe.fs exposes u_cryoAmount");
+                CHECK(strstr(buf, "LiquidWaterShade(") && strstr(buf, "LiquidWaterNormal("),
+                      "SWE uses the same surface optics and ripple field as SSF");
+                CHECK(strstr(buf, "viewPos - v_worldPos") != NULL,
+                      "Mesh lighting uses the same world space as SSF");
                 free(buf);
             }
             fclose(f);
