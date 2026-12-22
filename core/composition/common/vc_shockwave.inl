@@ -241,6 +241,12 @@ static void Shockwave_InitShader(void)
                              "core/shaders/shockwave_sheet.fs");
 }
 
+static Texture2D Shockwave_GetNoiseTex(void)
+{
+    Shockwave_InitNoiseTex();
+    return s_shockwaveNoiseTex;
+}
+
 VFX_ShockwaveDesc VFX_Shockwave_DefaultDesc(VFX_ShockwaveVariant variant)
 {
     return (VFX_ShockwaveDesc){

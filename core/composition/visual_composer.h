@@ -1180,6 +1180,11 @@ void                  VC_IceCrystal_Draw3D(Camera3D cam);
 void                  VC_IceCrystal_DrawShadowPass(void);
 
 // ── Tuyết Vực Kiếm Pháp: Frozen Humanoid Ice-Statue Clone & 3D Ice Sword Array ─
+typedef enum {
+    VFX_FROST_ECHO_STYLE_ICE_STATUE = 0,    // Frozen glacial-ice sculpture (legacy default)
+    VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD = 1 // Translucent azure-ink sword phantom (Độc Cô Kiếm Ảnh)
+} VFX_FrostEchoStyle;
+
 typedef struct VFX_FrostEchoConfig {
     Model   model;          // Reference to humanoid Model to freeze (never unloaded)
     Vector3 pos;
@@ -1194,6 +1199,14 @@ typedef struct VFX_FrostEchoConfig {
     Color   bodyColor;
     Color   rimColor;
     bool    shatterOnEnd;
+    VFX_FrostEchoStyle style;  // Append-only: 0 = ice statue, 1 = spectral sword phantom
+    bool    skipGroundInk;     // Append-only: suppress automatic ground InkSpread/QiStrands
+    bool    showSpectralBlade; // Append-only: draw a glowing spectral Jian blade in phantom's grip
+    float   bladeYawOffRad;    // Append-only: sword yaw offset relative to clone yaw
+    float   bladePitchDeg;     // Append-only: sword pitch (+up / -down, default 12 deg)
+    float   bladeLength;       // Append-only: sword blade length in meters (default 1.85m)
+    bool    hasBladeHandPos;   // Append-only: anchor spectral blade to model-space hand bone
+    Vector3 bladeHandLocal;    // Append-only: model-space hand position from CharacterModel_GetBoneTransform
 } VFX_FrostEchoConfig;
 
 VFX_FrostEchoConfig  VFX_FrostEcho_DefaultConfig(void);
@@ -1726,6 +1739,9 @@ typedef enum {
     VFX_OPTICAL_FLARE_CINE_STREAK = 0, // Multi-ray starburst + anamorphic cine streak
     VFX_OPTICAL_FLARE_IMPACT_CORE,     // Radiant dual-pass starburst impact flash (no cine bar)
     VFX_OPTICAL_FLARE_TAIJI_FLASH,     // Compact 12-point Taiji core flash + soft halo (HTML 8C)
+    VFX_OPTICAL_FLARE_FLASH_ORIGINAL,  // WebGL2 FlashFX 01: dual crossed optical flare (Nguyên bản)
+    VFX_OPTICAL_FLARE_FLASH_CLASH,     // WebGL2 FlashFX 02: blade clash razor cross & glints (Giao kiếm)
+    VFX_OPTICAL_FLARE_FLASH_HEAVY,     // WebGL2 FlashFX 03: heavy blunt fiery crown & sparks (Trọng kích)
     VFX_OPTICAL_FLARE_VARIANT_COUNT
 } VFX_OpticalFlareVariant;
 
@@ -1736,6 +1752,11 @@ typedef struct {
     float streakLength;
     float streakThickness;
     float intensity;
+    // Appended WebGL2 FlashFX controls (0/false = default).
+    float ageSeconds; // >= 0 explicit hit age; < 0 loops smoothly in immediate mode
+    float rollRad;    // image-plane rotation in radians
+    float bloomBoost; // 0 = default 1.0
+    bool  depthTest;  // FlashFX world occlusion (default false = always visible)
 } VFX_OpticalFlareConfig;
 
 VFX_OpticalFlareConfig  VFX_OpticalFlare_DefaultConfig(void);
@@ -1747,6 +1768,110 @@ void VFX_DrawOpticalStarburstStreak(Vector3 pos, Color coreCol, Color streakCol,
                                     float streakThickness, float intensity, Camera3D camera);
 void VFX_ComposeOpticalFlare(Vector3 pos, float starRadius, float streakLength, float intensity, Camera3D camera);
 void VFX_ComposeOpticalFlareEx(Vector3 pos, const VFX_OpticalFlareConfig *cfg, Camera3D camera);
+int  VFX_OpticalFlare_Spawn(Vector3 pos, const VFX_OpticalFlareConfig *cfg, float duration);
+
+// ── PRIMARY. Ground Pulse (WebGL2 GroundPulseFX: Thủy chấn / Địa liệt) ─────
+// Radial expanding ground-hugging shock pulse with concentric ripple/dust bands,
+// velocity slivers or tumbling rock flakes, and baked radial fracture cracks.
+typedef enum {
+    VFX_GROUND_PULSE_WATER = 0, // Thủy chấn: cyan/ice caustic ripple waves + splash slivers
+    VFX_GROUND_PULSE_EARTH,     // Địa liệt: glowing radial fracture cracks + dust/ember flakes
+    VFX_GROUND_PULSE_PRESET_COUNT
+} VFX_GroundPulsePreset;
+
+typedef struct {
+    VFX_GroundPulsePreset preset;
+    VC_MaterialId         material;    // VC_MAT_COUNT = authentic WebGL2 preset palette
+    float                 radius;      // target ground radius in metres (default 5.82)
+    float                 duration;    // seconds (0 = preset default: 0.88 water / 1.28 earth)
+    float                 intensity;   // radiance multiplier (default 1.0)
+    float                 bloomBoost;  // 0 = default 1.2
+    bool                  hideDetails; // true skips splash slivers / tumbling rock flakes
+    unsigned int          seed;
+} VFX_GroundPulseConfig;
+
+VFX_GroundPulseConfig  VFX_GroundPulse_DefaultConfig(VFX_GroundPulsePreset preset);
+VFX_GroundPulseConfig *VFX_GroundPulse_GetLiveConfig(void);
+void                   VFX_GroundPulse_ApplyPreset(VFX_GroundPulseConfig *cfg, VFX_GroundPulsePreset preset);
+const char            *VFX_GroundPulsePreset_Name(VFX_GroundPulsePreset preset);
+int                    VFX_GroundPulse_GetParams(VFX_GroundPulseConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeGroundPulse(Vector3 center, VFX_GroundPulsePreset preset, float radius, float t01);
+void VFX_ComposeGroundPulseEx(Vector3 center, float t01, const VFX_GroundPulseConfig *cfg);
+int  VFX_SpawnGroundPulse(Vector3 center, VFX_GroundPulsePreset preset, float radius, float duration);
+int  VFX_SpawnGroundPulseEx(Vector3 center, const VFX_GroundPulseConfig *cfg);
+
+// ── SwordFanArc: Pleated Radial Sword-Qi Fan & Leading Crescent Rim ─────────
+// Analytical 0-sampler shader rendering a curved 3D polar fan of N fwidth-AA
+// sword-light ribs behind a blazing crescent edge with a dark ink body carrier.
+typedef enum {
+    VFX_SWORD_FAN_AZURE_INK = 0, // Độc Cô Cửu Kiếm: ink-indigo + cobalt-azure + ice-white rim
+    VFX_SWORD_FAN_SILVER_MACH,   // Vô Ảnh Kim: gunmetal + cold silver + pure white rim
+    VFX_SWORD_FAN_SOLAR_BLADE,   // Hỏa Diễm: charred soot + amber-orange + solar-gold rim
+    VFX_SWORD_FAN_PRESET_COUNT
+} VFX_SwordFanPreset;
+
+typedef struct {
+    VFX_SwordFanPreset preset;
+    float innerRadius;   // hub cutout radius in metres (default 0.55)
+    float outerRadius;   // crescent tip radius in metres (default 3.25)
+    float arcDeg;        // total fan sweep angle in degrees (default 108)
+    float cupHeight;     // vertical bow lift at fan midpoint (default 0.22)
+    int   ribCount;      // radial blade ribs (default 18, clamped 4..40)
+    float duration;      // lifetime in seconds for pooled spawns (default 0.65)
+    float intensity;     // brightness & coverage multiplier (default 1.15)
+    float bloomBoost;    // HDR bloom scale (default 1.25)
+    float inkDensity;    // dark body carrier opacity for bright backgrounds (default 0.88)
+    bool  reverseSweep;  // flip angular sweep direction
+    float seed;          // deterministic rib variation seed (0 = position-derived)
+} VFX_SwordFanConfig;
+
+const char         *VFX_SwordFanPreset_Name(VFX_SwordFanPreset preset);
+VFX_SwordFanConfig  VFX_SwordFan_DefaultConfig(VFX_SwordFanPreset preset);
+void                VFX_SwordFan_ApplyPreset(VFX_SwordFanConfig *cfg, VFX_SwordFanPreset preset);
+VFX_SwordFanConfig *VFX_SwordFan_GetLiveConfig(void);
+int                 VFX_SwordFan_GetParams(VFX_SwordFanConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeSwordFan(Vector3 center, Vector3 forward, VFX_SwordFanPreset preset, float outerRadius, float arcDeg, float t01);
+void VFX_ComposeSwordFanEx(Vector3 center, Vector3 forward, Vector3 normal, float t01, const VFX_SwordFanConfig *cfg);
+int  VFX_SwordFan_Spawn(Vector3 center, Vector3 forward, VFX_SwordFanPreset preset, float outerRadius, float arcDeg, float duration);
+int  VFX_SwordFan_SpawnEx(Vector3 center, Vector3 forward, Vector3 normal, const VFX_SwordFanConfig *cfg);
+void VFX_SwordFan_Kill(int handle);
+
+// ── QiSwordOrbit: Phi Kiếm Quy Hoàn (Spinning Qi-Sword Inward Spiral Return) ─
+// 7..12 translucent pure-qi Jian spirit swords orbiting in contracting spirals
+// ("quay vòng vòng") with curved glowing qi-ribbon tails, crackling lightning
+// trails, and a central convergence absorption halo (wr8MJJUyttA 00:24–00:27).
+typedef enum {
+    VFX_QI_SWORD_ORBIT_DOC_CO = 0, // Electric cyan-azure & white spine (Độc Cô Cửu Kiếm)
+    VFX_QI_SWORD_ORBIT_SOLAR,      // Golden-white spine & crimson-amber qi
+    VFX_QI_SWORD_ORBIT_JADE,       // White-jade spine & emerald wind qi
+    VFX_QI_SWORD_ORBIT_PRESET_COUNT
+} VFX_QiSwordOrbitPreset;
+
+typedef struct {
+    VFX_QiSwordOrbitPreset preset;
+    int   swordCount;      // 3..12 translucent pure-qi swords (default 9)
+    float startRadius;     // outer spawn ring radius in metres (default 4.85)
+    float endRadius;       // convergence inner radius in metres (default 0.22)
+    float revolutions;     // full circular orbits during return (default 2.15)
+    float swordLength;     // spirit Jian length in metres (default 1.38)
+    float baseHeight;      // mean hover height above center in metres (default 0.92)
+    float duration;        // total spiral + absorption lifetime in seconds (default 1.35)
+    float intensity;       // radiance & coverage gain (default 1.25)
+    float bloomBoost;      // HDR bloom scale (default 1.30)
+    bool  lightningTails;  // attach crackling VFX_LightningTrail arcs to orbiting swords
+    bool  clockwise;       // reverse spin direction
+    float seed;            // deterministic angle/height offset seed
+} VFX_QiSwordOrbitConfig;
+
+const char             *VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbitPreset preset);
+VFX_QiSwordOrbitConfig  VFX_QiSwordOrbit_DefaultConfig(VFX_QiSwordOrbitPreset preset);
+void                    VFX_QiSwordOrbit_ApplyPreset(VFX_QiSwordOrbitConfig *cfg, VFX_QiSwordOrbitPreset preset);
+VFX_QiSwordOrbitConfig *VFX_QiSwordOrbit_GetLiveConfig(void);
+int                     VFX_QiSwordOrbit_GetParams(VFX_QiSwordOrbitConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeQiSwordOrbitEx(Vector3 center, float t01, const VFX_QiSwordOrbitConfig *cfg, Camera3D cam);
+int  VFX_QiSwordOrbit_Spawn(Vector3 center, VFX_QiSwordOrbitPreset preset, int swordCount, float startRadius, float duration);
+int  VFX_QiSwordOrbit_SpawnEx(Vector3 center, const VFX_QiSwordOrbitConfig *cfg);
+void VFX_QiSwordOrbit_Kill(int handle);
 
 // ── Generic mesh VFX: independent particle emitter and surface aura ─────────
 typedef enum {
@@ -2782,6 +2907,7 @@ typedef enum {
     VFX_SLASH_PRESET_JADE_WIND,         // 11. Phong Nhẫn (Silky Emerald Wind)
     VFX_SLASH_PRESET_GLACIAL_INK,       // 12. Hàn Mặc (Abyssal Ink-Indigo + Glacial Rim)
     VFX_SLASH_PRESET_FORGED_STEEL,      // 13. Hàn Thiết (Tempered Gunmetal + Platinum-Gold Rim)
+    VFX_SLASH_PRESET_AZURE_QI,          // 14. Độc Cô Lam Khí (Silky Ice-White Core + Electric Royal-Azure)
     VFX_SLASH_PRESET_COUNT
 } VFX_SlashPreset;
 
@@ -3069,6 +3195,7 @@ VFX_TalismanConfig *VFX_Talisman_GetLiveConfig(void);
 int                 VFX_Talisman_GetParams(VFX_TalismanConfig *cfg, VFX_ParamDef *outParams, int maxParams);
 void                VFX_ComposeTalisman(const VFX_TalismanConfig *config);
 void                VFX_Talisman_Throw(Vector3 origin, Vector3 aimDir);
+void                VFX_Talisman_SpawnBurst(Vector3 center, int count, VFX_TalismanPalette palette, float speed, float lifeSecs);
 void                VFX_Talisman_Reset(void);
 void                VC_Talisman_DrawShadowPass(void);
 
@@ -3118,6 +3245,7 @@ typedef enum {
     VFX_INK_VENOM_MIASMA,
     VFX_INK_SOLAR_EMBER,
     VFX_INK_GLACIAL_FROST,
+    VFX_INK_COBALT_MIST,
     VFX_INK_VARIANT_COUNT
 } VFX_InkSpreadVariant;
 

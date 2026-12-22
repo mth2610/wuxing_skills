@@ -23,7 +23,7 @@
 #include <math.h>
 #include <string.h>
 
-#define VC_FROST_ECHO_MAX       8
+#define VC_FROST_ECHO_MAX       12
 #define VC_FROST_ECHO_MAX_BONES 64
 
 typedef struct {
@@ -61,6 +61,83 @@ static int    s_feLocOpacity           = -1;
 static int    s_feLocIsBackFace        = -1;
 static int    s_feLocHasScene          = -1;
 static int    s_feLocSceneTex          = -1;
+static int    s_feLocStyle             = -1;
+
+/* Static-buffer glowing spectral Jian blade mesh (zero malloc/free) */
+#define FE_SWORD_MAX_TRIS 28
+static float s_feSwordVerts[FE_SWORD_MAX_TRIS * 9];
+static float s_feSwordNorms[FE_SWORD_MAX_TRIS * 9];
+static float s_feSwordUVs[FE_SWORD_MAX_TRIS * 6];
+static int   s_feSwordTris = 0;
+static Mesh  s_feSwordMesh = {0};
+static bool  s_feSwordInit = false;
+
+static void FrostEcho_SwordTri(Vector3 a, Vector3 b, Vector3 c)
+{
+    if (s_feSwordTris >= FE_SWORD_MAX_TRIS) return;
+    Vector3 n = Vector3CrossProduct(Vector3Subtract(b, a), Vector3Subtract(c, a));
+    n = Vector3LengthSqr(n) > 1e-10f ? Vector3Normalize(n) : (Vector3){ 0.0f, 1.0f, 0.0f };
+    int base = s_feSwordTris * 3;
+    Vector3 p[3] = { a, b, c };
+    for (int k = 0; k < 3; ++k) {
+        int vi = base + k;
+        s_feSwordVerts[vi * 3 + 0] = p[k].x;
+        s_feSwordVerts[vi * 3 + 1] = p[k].y;
+        s_feSwordVerts[vi * 3 + 2] = p[k].z;
+        s_feSwordNorms[vi * 3 + 0] = n.x;
+        s_feSwordNorms[vi * 3 + 1] = n.y;
+        s_feSwordNorms[vi * 3 + 2] = n.z;
+        s_feSwordUVs[vi * 2 + 0]   = 0.5f;
+        s_feSwordUVs[vi * 2 + 1]   = 0.5f;
+    }
+    s_feSwordTris++;
+}
+
+/* Unit Jian along +Z: z=-0.22 pommel, z=0.00 crossguard, z=1.00 needle tip. */
+static void FrostEcho_EnsureSwordMesh(void)
+{
+    if (s_feSwordInit) return;
+    s_feSwordInit = true;
+    s_feSwordTris = 0;
+
+    Vector3 tip   = { 0.0f,  0.0f,   1.00f };
+    Vector3 mR    = { 0.055f, 0.0f,  0.76f };
+    Vector3 mT    = { 0.0f,  0.020f, 0.76f };
+    Vector3 mL    = {-0.055f, 0.0f,  0.76f };
+    Vector3 mB    = { 0.0f, -0.020f, 0.76f };
+    Vector3 bR    = { 0.068f, 0.0f,  0.00f };
+    Vector3 bT    = { 0.0f,  0.026f, 0.00f };
+    Vector3 bL    = {-0.068f, 0.0f,  0.00f };
+    Vector3 bB    = { 0.0f, -0.026f, 0.00f };
+    Vector3 pom   = { 0.0f,  0.0f,  -0.22f };
+
+    /* Needle tip 4-face pyramid */
+    FrostEcho_SwordTri(tip, mT, mR); FrostEcho_SwordTri(tip, mL, mT);
+    FrostEcho_SwordTri(tip, mB, mL); FrostEcho_SwordTri(tip, mR, mB);
+    /* Blade fuller 4 quads */
+    FrostEcho_SwordTri(mR, mT, bT); FrostEcho_SwordTri(mR, bT, bR);
+    FrostEcho_SwordTri(mT, mL, bL); FrostEcho_SwordTri(mT, bL, bT);
+    FrostEcho_SwordTri(mL, mB, bB); FrostEcho_SwordTri(mL, bB, bL);
+    FrostEcho_SwordTri(mB, mR, bR); FrostEcho_SwordTri(mB, bR, bB);
+    /* Grip & pommel taper */
+    FrostEcho_SwordTri(bR, bT, pom); FrostEcho_SwordTri(bT, bL, pom);
+    FrostEcho_SwordTri(bL, bB, pom); FrostEcho_SwordTri(bB, bR, pom);
+    /* Swept crossguard wings */
+    Vector3 gL = {-0.20f, 0.0f, 0.02f}, gR = {0.20f, 0.0f, 0.02f};
+    Vector3 gF = { 0.0f,  0.0f, 0.07f}, gK = {0.0f,  0.0f,-0.04f};
+    Vector3 gU = { 0.0f,  0.032f, 0.01f}, gD = {0.0f, -0.032f, 0.01f};
+    FrostEcho_SwordTri(gL, gU, gF); FrostEcho_SwordTri(gL, gK, gU);
+    FrostEcho_SwordTri(gR, gF, gU); FrostEcho_SwordTri(gR, gU, gK);
+    FrostEcho_SwordTri(gL, gF, gD); FrostEcho_SwordTri(gL, gD, gK);
+    FrostEcho_SwordTri(gR, gD, gF); FrostEcho_SwordTri(gR, gK, gD);
+
+    s_feSwordMesh.vertexCount   = s_feSwordTris * 3;
+    s_feSwordMesh.triangleCount = s_feSwordTris;
+    s_feSwordMesh.vertices      = s_feSwordVerts;
+    s_feSwordMesh.normals       = s_feSwordNorms;
+    s_feSwordMesh.texcoords     = s_feSwordUVs;
+    UploadMesh(&s_feSwordMesh, false);
+}
 
 static void FrostEcho_InitResources(void)
 {
@@ -91,6 +168,7 @@ static void FrostEcho_InitResources(void)
         s_feLocIsBackFace = GetShaderLocation(s_feShader, "u_isBackFace");
         s_feLocHasScene   = GetShaderLocation(s_feShader, "u_hasScene");
         s_feLocSceneTex   = GetShaderLocation(s_feShader, "u_sceneTex");
+        s_feLocStyle      = GetShaderLocation(s_feShader, "u_style");
     }
     s_feShaderInit = true;
 }
@@ -119,11 +197,14 @@ VFX_FrostEchoConfig *VFX_FrostEcho_GetLiveConfig(void)
     return &s_frostEchoLiveCfg;
 }
 
+static const char *const k_feStyleNames[2] = { "ICE STATUE", "SPECTRAL SWORD" };
+
 int VFX_FrostEcho_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams)
 {
     if (!cfgPtr || !outParams || maxParams <= 0) return 0;
     VFX_FrostEchoConfig *c = (VFX_FrostEchoConfig *)cfgPtr;
     int n = 0;
+    if (n < maxParams) outParams[n++] = (VFX_ParamDef){ "Style", "Frost Echo", VFX_PARAM_ENUM, &c->style, 0, 1, 0, 0, 1.0f, k_feStyleNames, 2 };
     if (n < maxParams) outParams[n++] = (VFX_ParamDef){ "Scale", "Frost Echo", VFX_PARAM_FLOAT, &c->scale, 0, 0, 0.6f, 1.8f, 0.05f, NULL, 0 };
     if (n < maxParams) outParams[n++] = (VFX_ParamDef){ "Radius m", "Frost Echo", VFX_PARAM_FLOAT, &c->radius, 0, 0, 0.2f, 1.0f, 0.02f, NULL, 0 };
     if (n < maxParams) outParams[n++] = (VFX_ParamDef){ "Hold s", "Frost Echo", VFX_PARAM_FLOAT, &c->holdSecs, 0, 0, 0.2f, 2.0f, 0.05f, NULL, 0 };
@@ -222,22 +303,24 @@ int VFX_FrostEcho_Spawn(Vector3 pos, Vector3 forward, const VFX_FrostEchoConfig 
 
     FrostEcho_SnapshotPose(inst, &inst->cfg.model);
 
-    /* Subtle frozen footprint at boots + gentle cold-vapor spiral that frames the silhouette */
-    VFX_InkSpreadConfig ic = VFX_InkSpread_DefaultConfig();
-    ic.variant  = VFX_INK_GLACIAL_FROST;
-    ic.radius   = cfg.radius * 2.75f;
-    ic.inward   = false;
-    ic.density  = 0.78f;
-    ic.emission = 1.15f;
-    inst->inkHandle = VFX_InkSpread_SpawnEx(pos, &ic, cfg.holdSecs + 0.22f);
+    if (!cfg.skipGroundInk) {
+        /* Subtle frozen footprint at boots + gentle cold-vapor spiral that frames the silhouette */
+        VFX_InkSpreadConfig ic = VFX_InkSpread_DefaultConfig();
+        ic.variant  = VFX_INK_GLACIAL_FROST;
+        ic.radius   = cfg.radius * 2.75f;
+        ic.inward   = false;
+        ic.density  = 0.78f;
+        ic.emission = 1.15f;
+        inst->inkHandle = VFX_InkSpread_SpawnEx(pos, &ic, cfg.holdSecs + 0.22f);
 
-    VFX_QiStrandsConfig qc = VFX_QiStrands_DefaultConfig();
-    qc.variant     = VFX_QI_STRANDS_GLACIAL_WIND;
-    qc.radius      = cfg.radius * 2.15f;
-    qc.strandCount = 3;
-    qc.ribbonWidth = 0.16f;
-    qc.swirlSpeed  = 1.15f;
-    inst->qiHandle = VFX_QiStrands_SpawnEx(pos, &qc, cfg.holdSecs + 0.10f);
+        VFX_QiStrandsConfig qc = VFX_QiStrands_DefaultConfig();
+        qc.variant     = VFX_QI_STRANDS_GLACIAL_WIND;
+        qc.radius      = cfg.radius * 2.15f;
+        qc.strandCount = 3;
+        qc.ribbonWidth = 0.16f;
+        qc.swirlSpeed  = 1.15f;
+        inst->qiHandle = VFX_QiStrands_SpawnEx(pos, &qc, cfg.holdSecs + 0.10f);
+    }
 
     return inst->id;
 }
@@ -309,6 +392,10 @@ void VC_FrostEcho_Update(float dt)
             if (inst->cfg.shatterOnEnd) {
                 FrostEcho_DoDetonate(inst);
             } else {
+                if (inst->cfg.style == VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD) {
+                    Vector3 chest = { inst->cfg.pos.x, inst->cfg.pos.y + inst->cfg.height * inst->cfg.scale * 0.55f, inst->cfg.pos.z };
+                    VFX_ComposeNeedleBurst(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, inst->cfg.radius * 1.85f, 0.22f, VFX_NEEDLE_FROST_CRYSTAL);
+                }
                 FrostEcho_StopAux(inst);
                 inst->active = false;
             }
@@ -348,6 +435,7 @@ void VC_FrostEcho_DrawShadowPass(void)
     for (int i = 0; i < VC_FROST_ECHO_MAX; i++) {
         const VC_FrostEchoInst *inst = &s_frostEchoes[i];
         if (!inst->active || inst->cfg.model.meshCount <= 0 || !inst->cfg.model.meshes) continue;
+        if (inst->cfg.style == VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD) continue;
 
         Matrix finalXf = FrostEcho_BuildModelTransform(inst);
         bool useSkin = inst->hasSkinning && inst->boneCount > 0 && EnvShadow_HasSkinnedDepthShader();
@@ -377,6 +465,7 @@ void VC_FrostEcho_Draw3D(Camera3D cam)
     Environment_BeginShadowBatch();
     for (int i = 0; i < VC_FROST_ECHO_MAX; i++) {
         if (!s_frostEchoes[i].active) continue;
+        if (s_frostEchoes[i].cfg.style == VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD) continue;
         Environment_DrawSmartShadow(s_frostEchoes[i].cfg.pos, ENV_SHAPE_SPHERE,
                                     s_frostEchoes[i].cfg.radius * 1.15f,
                                     s_frostEchoes[i].cfg.radius * 1.35f);
@@ -430,16 +519,24 @@ void VC_FrostEcho_DrawRefraction(Camera3D cam)
             const VC_FrostEchoInst *inst = &s_frostEchoes[i];
             if (!inst->active || inst->cfg.model.meshCount <= 0 || !inst->cfg.model.meshes) continue;
 
+            int   style   = (inst->cfg.style == VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD) ? 1 : 0;
             float t01     = Clamp(inst->elapsed / fmaxf(inst->cfg.holdSecs, 0.05f), 0.0f, 1.0f);
-            float freezeY = Clamp(inst->elapsed / 0.14f, 0.0f, 1.0f) * 1.25f;
-            float crack   = 0.18f + 0.96f * t01 * t01;
-            float opacity = Clamp(inst->elapsed / 0.04f, 0.25f, 1.0f);
+            float freezeY = style == 1
+                          ? (Clamp(inst->elapsed / 0.09f, 0.0f, 1.0f) * 1.25f)
+                          : (Clamp(inst->elapsed / 0.14f, 0.0f, 1.0f) * 1.25f);
+            float crack   = style == 1
+                          ? Clamp((t01 - 0.62f) / 0.38f, 0.0f, 1.0f)
+                          : (0.18f + 0.96f * t01 * t01);
+            float opacity = style == 1
+                          ? (Clamp(inst->elapsed / 0.05f, 0.35f, 1.0f) * (1.0f - Clamp((t01 - 0.80f) / 0.20f, 0.0f, 1.0f)))
+                          : Clamp(inst->elapsed / 0.04f, 0.25f, 1.0f);
             float skinned = inst->hasSkinning ? 1.0f : 0.0f;
             float originY = inst->cfg.pos.y;
             float height  = inst->cfg.height * inst->cfg.scale;
             Vector4 baseC = ColorNormalize(inst->cfg.bodyColor);
             Vector4 rimC  = ColorNormalize(inst->cfg.rimColor);
 
+            if (s_feLocStyle >= 0)     SetShaderValue(s_feShader, s_feLocStyle, &style, SHADER_UNIFORM_INT);
             if (s_feLocSkinned >= 0)   SetShaderValue(s_feShader, s_feLocSkinned, &skinned, SHADER_UNIFORM_FLOAT);
             if (s_feLocOriginY >= 0)   SetShaderValue(s_feShader, s_feLocOriginY, &originY, SHADER_UNIFORM_FLOAT);
             if (s_feLocHeight >= 0)    SetShaderValue(s_feShader, s_feLocHeight, &height, SHADER_UNIFORM_FLOAT);
@@ -458,6 +555,37 @@ void VC_FrostEcho_DrawRefraction(Camera3D cam)
             for (int m = 0; m < inst->cfg.model.meshCount; m++) {
                 if (inst->cfg.model.meshes[m].vertexCount <= 0) continue;
                 DrawMesh(inst->cfg.model.meshes[m], passMat, finalXf);
+            }
+
+            if (style == 1 && inst->cfg.showSpectralBlade && !isBack) {
+                FrostEcho_EnsureSwordMesh();
+                if (s_feSwordMesh.vaoId != 0) {
+                    float zeroSkin = 0.0f;
+                    float len = (inst->cfg.bladeLength > 0.25f) ? inst->cfg.bladeLength : 1.85f;
+                    float yawS = inst->cfg.yawRad + inst->cfg.bladeYawOffRad;
+                    float pitchS = -inst->cfg.bladePitchDeg * (PI / 180.0f);
+                    Vector3 handW;
+                    if (inst->cfg.hasBladeHandPos) {
+                        handW = Vector3Transform(inst->cfg.bladeHandLocal, finalXf);
+                    } else {
+                        Vector3 handOff = {
+                            cosf(inst->cfg.yawRad) * 0.22f + sinf(inst->cfg.yawRad) * 0.24f,
+                            height * 0.60f,
+                            -sinf(inst->cfg.yawRad) * 0.22f + cosf(inst->cfg.yawRad) * 0.24f
+                        };
+                        handW = Vector3Add(inst->cfg.pos, handOff);
+                    }
+                    Matrix mS = MatrixScale(1.0f, 1.0f, len);
+                    Matrix mR = MatrixMultiply(MatrixRotateX(pitchS), MatrixRotateY(yawS));
+                    Matrix mT = MatrixTranslate(handW.x, handW.y, handW.z);
+                    Matrix swordXf = MatrixMultiply(MatrixMultiply(mS, mR), mT);
+                    Vector4 bladeBase = { 0.35f, 0.85f, 1.0f, 1.0f };
+                    Vector4 bladeRim  = { 0.96f, 0.99f, 1.0f, 1.0f };
+                    if (s_feLocSkinned >= 0)   SetShaderValue(s_feShader, s_feLocSkinned, &zeroSkin, SHADER_UNIFORM_FLOAT);
+                    if (s_feLocBaseColor >= 0) SetShaderValue(s_feShader, s_feLocBaseColor, &bladeBase, SHADER_UNIFORM_VEC4);
+                    if (s_feLocRimColor >= 0)  SetShaderValue(s_feShader, s_feLocRimColor, &bladeRim, SHADER_UNIFORM_VEC4);
+                    DrawMesh(s_feSwordMesh, passMat, swordXf);
+                }
             }
         }
 

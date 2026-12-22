@@ -234,9 +234,10 @@ static void TestRenderContract(void)
     Check(Has(wave, "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false") &&
           Has(sheetFs, "VFX_ResolvePremultiplied(bodyCol"),
           "sheet resolves premultiplied coverage + HDR emission with depth writes off");
-    Check(Has(sheetVs, "v_unitDir = vertexNormal;") &&
+    Check(Has(sheetVs, "v_unitDir = sw_vs_pointOn(") &&
+          !Has(sheetVs, "v_unitDir = vertexNormal;") &&
           Has(sheetFs, "sw_triplanar("),
-          "local triplanar dir is wired to the sheet shader");
+          "local triplanar dir is reconstructed from (u, v) to avoid rlvk normal rotation");
     Check(Has(wave, "u_echo") && Has(sheetFs, "echo1") && Has(sheetFs, "echo2") &&
           Has(wave, "Shockwave_FrontShapeMul") && Has(wave, "Shockwave_SpawnCrackReveal") &&
           Has(wave, "VFX_ComposeEarthCrackRadial(wave->center"),

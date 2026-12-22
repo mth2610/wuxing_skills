@@ -34,5 +34,12 @@ int main(void)
     CHECK(Has(flare, "rlDrawRenderBatchActive();\n    BeginBlendMode") &&
           Has(flare, "rlDrawRenderBatchActive();\n    rlEnableDepthTest"),
           "manual flare state transitions flush the deferred batch");
+    CHECK(Has(flare, "OptFlash_Bake") &&
+          Has(flare, "VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false") &&
+          Has("core/shaders/flash_fx.vs", "length(vertexNormal)") &&
+          Has("core/shaders/flash_fx.fs", "uniform int u_kind;") &&
+          Has("core/shaders/flash_fx.fs", "VFX_ResolvePremultiplied(bodyCol") &&
+          Has("CMakeLists.txt", "flash_fx.fs"),
+          "WebGL2 FlashFX presets are baked, avoid rlNormal3f rotation, premultiplied, and packaged");
     return failures ? 1 : 0;
 }

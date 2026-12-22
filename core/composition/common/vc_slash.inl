@@ -92,7 +92,8 @@ static const char *s_vfxSlashPresetLabels[VFX_SLASH_PRESET_COUNT] = {
     "10. Cracked Magma (Dia Liet)",
     "11. Jade Wind (Phong Nhan)",
     "12. Glacial Ink (Han Mac)",
-    "13. Forged Steel (Han Thiet)"
+    "13. Forged Steel (Han Thiet)",
+    "14. Azure Qi (Doc Co)"
 };
 
 static const char *s_vfxSlashFormLabels[6] = {
@@ -785,6 +786,23 @@ VFX_SlashConfig VFX_Slash_DefaultConfig(VFX_SlashPreset preset)
             c.distortion  = 0.00f;
             c.chromatic   = 0.00f;
             c.duration    = 0.44f;
+            break;
+
+        case VFX_SLASH_PRESET_AZURE_QI:
+            /* Độc Cô Cửu Kiếm blazing single-core sword-qi silk: smooth AIR_MACH
+             * single razor white-hot core + electric cobalt-azure glow (zero 3-stripe bands). */
+            c.texId       = VFX_SLASH_TEX_AIR_MACH;
+            c.shaderMode  = 6;
+            c.coreColor   = (Color){ 250, 254, 255, 255 };
+            c.midColor    = (Color){  46, 168, 255, 255 };
+            c.edgeColor   = (Color){  10,  46, 172, 255 };
+            c.texScale    = 1.00f;
+            c.texContrast = 0.88f;
+            c.glow        = 2.15f;
+            c.airEdge     = 0.34f;
+            c.distortion  = 0.00f;
+            c.chromatic   = 0.90f;
+            c.duration    = 0.54f;
             break;
 
         default:

@@ -67,6 +67,7 @@
 #include "skills/taiji/ngu_hanh_quyen/nhq_ngu_hanh_ho_the_skill/nhq_ngu_hanh_ho_the_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_tho_chan_cuoc_skill/nhq_tho_chan_cuoc_skill.h"
 #include "skills/taiji/ngu_hanh_quyen/nhq_thuy_ba_chuong_skill/nhq_thuy_ba_chuong_skill.h"
+#include "skills/metal/dcck_tong_quyet_thuc_skill/dcck_tong_quyet_thuc_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -132,6 +133,7 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("NHQ_NGU_HANH_HO_THE", ELEMENT_COLOR_TAIJI, InitNhqNguHanhHoTheSkill, CastNhqNguHanhHoTheSkill, UpdateNhqNguHanhHoTheSkill, DrawNhqNguHanhHoTheSkill, UnloadNhqNguHanhHoTheSkill);
     RegisterSkill("NHQ_THO_CHAN_CUOC", ELEMENT_COLOR_TAIJI, InitNhqThoChanCuocSkill, CastNhqThoChanCuocSkill, UpdateNhqThoChanCuocSkill, DrawNhqThoChanCuocSkill, UnloadNhqThoChanCuocSkill);
     RegisterSkill("NHQ_THUY_BA_CHUONG", ELEMENT_COLOR_TAIJI, InitNhqThuyBaChuongSkill, CastNhqThuyBaChuongSkill, UpdateNhqThuyBaChuongSkill, DrawNhqThuyBaChuongSkill, UnloadNhqThuyBaChuongSkill);
+    RegisterSkill("DCCK_TONG_QUYET_THUC", ELEMENT_COLOR_METAL, InitDcckTongQuyetThucSkill, CastDcckTongQuyetThucSkill, UpdateDcckTongQuyetThucSkill, DrawDcckTongQuyetThucSkill, UnloadDcckTongQuyetThucSkill);
 }
 
 #endif // SKILLS_GENERATED_H

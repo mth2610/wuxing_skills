@@ -41,12 +41,42 @@ uniform float     u_crack;       // Pre-shatter fracture intensity [0..1.2]
 uniform float     u_opacity;     // Overall statue opacity [0..1]
 uniform float     u_isBackFace;  // 1.0 on inner back-face pass, 0.0 on front pass
 uniform int       u_hasScene;
+uniform int       u_style;       // 0 = ice statue, 1 = spectral azure sword phantom
 uniform sampler2D u_sceneTex;
 
 out vec4 finalColor;
 
 void main()
 {
+    // 0. Spectral azure-ink sword phantom branch (Độc Cô Kiếm Ảnh)
+    if (u_style == 1) {
+        vec3 nS = normalize(fragWorldNormal);
+        vec3 vS = normalize(u_viewPos - fragWorldPos);
+        if (u_isBackFace > 0.5) nS = -nS;
+        float ndv = clamp(dot(nS, vS), 0.001, 1.0);
+        float h = clamp(fragHeight01, 0.0, 1.0);
+        float rim = pow(1.0 - ndv, 1.55);
+        float flowN = fbm3(fragLocalPos * 4.2 + vec3(0.0, -u_time * 2.4, 0.0));
+        float streak = 0.5 + 0.5 * sin(h * 22.0 - u_time * 12.0 + flowN * 5.0);
+        float dissolve = clamp(u_crack, 0.0, 1.0);
+        float erode = h + flowN * 0.26 - dissolve * 1.26;
+        if (erode < -0.02) discard;
+        float erodeEdge = exp(-pow(max(erode, 0.0) / 0.10, 2.0)) * step(0.02, dissolve);
+        float matWave = 1.0 - smoothstep(u_freezeY - 0.14, u_freezeY + 0.04, h);
+        // Luminous translucent azure-cyan phantom with crisp blazing ice-white Fresnel
+        // shoulders/robes and deep royal-blue inner shadow for bright-bg readability.
+        vec3 inkCore = mix(u_baseColor.rgb * 0.85, u_baseColor.rgb * 1.85 + vec3(0.08, 0.34, 0.62), h * 0.72 + streak * 0.20);
+        vec3 auraCol = mix(inkCore, u_rimColor.rgb * 1.85, clamp(rim * 0.94 + erodeEdge * 0.90, 0.0, 1.0));
+        auraCol += u_rimColor.rgb * (0.48 * streak * rim + 1.35 * erodeEdge + 0.28 * pow(rim, 2.2));
+        float alphaS = clamp(mix(0.36, 0.92, rim) + erodeEdge * 0.35, 0.0, 0.96) * matWave * u_opacity;
+        if (u_isBackFace > 0.5) {
+            auraCol *= 0.55;
+            alphaS *= 0.42;
+        }
+        finalColor = VFX_ResolveBody(auraCol, 1.0, alphaS);
+        return;
+    }
+
     // 1. Blend smooth anatomical normal with subtle flat-faceted ice planes
     vec3 smoothN = normalize(fragWorldNormal);
     vec3 dpdx    = dFdx(fragWorldPos);

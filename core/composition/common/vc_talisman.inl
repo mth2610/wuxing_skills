@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define TALISMAN_MAX_INSTANCES 120
+#define TALISMAN_BURST_MAX     40
 #define TALISMAN_TEX_W 256
 #define TALISMAN_TEX_H 512
 #define TALISMAN_HALF_W 0.2175f
@@ -24,6 +25,13 @@ typedef struct {
 } TalismanInstance;
 
 static TalismanInstance s_talismanPool[TALISMAN_MAX_INSTANCES];
+typedef struct {
+    TalismanInstance sheet;
+    float elapsed;
+    float life;
+} TalismanBurstSlot;
+static TalismanBurstSlot s_talismanBurstPool[TALISMAN_BURST_MAX];
+static int               s_talismanBurstCursor = 0;
 static int   s_talismanActiveCount = 0;
 static int   s_talismanThrowCursor = 0;
 static float s_talismanThrowAutoTimer = 0.0f;
@@ -625,6 +633,53 @@ void VFX_Talisman_Throw(Vector3 origin, Vector3 aimDir)
     inst->active = true;
 }
 
+void VFX_Talisman_SpawnBurst(Vector3 center, int count, VFX_TalismanPalette palette, float speed, float lifeSecs)
+{
+    static unsigned int s_burstRng = 391751u;
+    if (count < 1) return;
+    if (count > TALISMAN_BURST_MAX) count = TALISMAN_BURST_MAX;
+    float spd = (isfinite(speed) && speed > 0.5f) ? speed : 7.2f;
+    float life = (isfinite(lifeSecs) && lifeSecs > 0.15f) ? lifeSecs : 1.05f;
+    int palMode = (int)palette;
+
+    for (int k = 0; k < count; ++k) {
+        int slot = s_talismanBurstCursor++ % TALISMAN_BURST_MAX;
+        TalismanBurstSlot *b = &s_talismanBurstPool[slot];
+        float a = (2.0f * PI) * ((float)k / (float)count) + (Tal_Randf(&s_burstRng) - 0.5f) * 0.35f;
+        float elev = 0.08f + Tal_Randf(&s_burstRng) * 0.42f;
+        Vector3 dir = Vector3Normalize((Vector3){ cosf(a), elev, sinf(a) });
+        float startR = 0.45f + Tal_Randf(&s_burstRng) * 0.85f;
+        Vector3 pos = {
+            center.x + cosf(a) * startR,
+            center.y + 0.55f + Tal_Randf(&s_burstRng) * 0.85f,
+            center.z + sinf(a) * startR
+        };
+        Quaternion q = QuaternionFromEuler(
+            (Tal_Randf(&s_burstRng) - 0.5f) * 2.2f,
+            a + (Tal_Randf(&s_burstRng) - 0.5f) * 1.4f,
+            (Tal_Randf(&s_burstRng) - 0.5f) * 2.2f
+        );
+        float scale = 0.52f + Tal_Randf(&s_burstRng) * 0.24f;
+        float curl = (Tal_Randf(&s_burstRng) - 0.5f) * 0.22f;
+        SheetAero_InitState(&b->sheet.aero, pos, q, scale, curl, Tal_Randf(&s_burstRng) * 100.0f);
+        float vMag = spd * (0.65f + 0.65f * Tal_Randf(&s_burstRng));
+        b->sheet.aero.vel = Vector3Scale(dir, vMag);
+        b->sheet.aero.angVel = (Vector3){
+            (Tal_Randf(&s_burstRng) - 0.5f) * 6.5f,
+            (Tal_Randf(&s_burstRng) - 0.5f) * 6.5f,
+            (Tal_Randf(&s_burstRng) - 0.5f) * 5.5f
+        };
+        b->sheet.aero.cup = 0.08f;
+        b->sheet.aero.flutterAmp = 0.08f;
+        b->sheet.paletteId = Talisman_ResolvePalette(palMode, k);
+        b->sheet.throwBoost = 1.45f;
+        b->sheet.alpha = 1.0f;
+        b->sheet.active = true;
+        b->elapsed = 0.0f;
+        b->life = life * (0.78f + 0.36f * Tal_Randf(&s_burstRng));
+    }
+}
+
 VFX_TalismanConfig VFX_Talisman_DefaultConfig(void)
 {
     VFX_TalismanConfig cfg = {0};
@@ -755,6 +810,31 @@ void VFX_ComposeTalisman(const VFX_TalismanConfig *config)
 
 void VC_Talisman_Update(float dt)
 {
+    if (dt > 0.0f) {
+        float bDt = dt > 0.05f ? 0.05f : dt;
+        float tNow = TimeFX_Elapsed();
+        SheetAeroParams bp = SheetAero_DefaultPaper();
+        bp.halfWidth = TALISMAN_HALF_W;
+        bp.halfHeight = TALISMAN_HALF_H;
+        bp.gravity = 1.45f;
+        bp.softness = 0.85f;
+        for (int i = 0; i < TALISMAN_BURST_MAX; ++i) {
+            TalismanBurstSlot *b = &s_talismanBurstPool[i];
+            if (!b->sheet.active) continue;
+            b->elapsed += bDt;
+            if (b->elapsed >= b->life) {
+                b->sheet.active = false;
+                continue;
+            }
+            float u = b->elapsed / b->life;
+            b->sheet.alpha = 1.0f - Clamp((u - 0.58f) / 0.42f, 0.0f, 1.0f);
+            b->sheet.throwBoost = 1.55f * (1.0f - 0.45f * u);
+            Vector3 wind = Wind_EvaluateVelocity(b->sheet.aero.pos, tNow);
+            float floorY = VFX_GroundHeightFromMap(b->sheet.aero.pos.x, b->sheet.aero.pos.z, NULL);
+            if (!isfinite(floorY) || floorY < -1000.0f) floorY = 0.0f;
+            SheetAero_Step(&b->sheet.aero, &bp, wind, floorY + 0.04f, bDt, tNow);
+        }
+    }
     if (!s_talismanActiveThisFrame) {
         s_talismanShadowActive = false;
         return;
@@ -933,6 +1013,49 @@ static void Talisman_EmitSheetGrid(const TalismanInstance *inst, int segX, int s
 void VC_Talisman_Draw3D(Camera3D cam)
 {
     (void)cam;
+    bool hasBurst = false;
+    for (int i = 0; i < TALISMAN_BURST_MAX; ++i) {
+        if (s_talismanBurstPool[i].sheet.active) { hasBurst = true; break; }
+    }
+    if (hasBurst) {
+        Talisman_EnsureGpuReady();
+        if (s_talismanShader.id != 0 && s_talismanAtlasTex.id != 0) {
+            float modeBlend = 1.0f;
+            float glowInt = 2.35f;
+            float premulFlag = 1.0f;
+            VFXRenderScope bScope = VFXRender_BeginDraw(VFX_RENDER_PASS_EMISSION, VFX_SURFACE_PREMULTIPLIED, false);
+            rlDrawRenderBatchActive();
+            rlDisableBackfaceCulling();
+            rlDrawRenderBatchActive();
+            SkillManager_BeginShader(s_talismanShader);
+            if (s_talismanLocModeBlend >= 0)     SetShaderValue(s_talismanShader, s_talismanLocModeBlend, &modeBlend, SHADER_UNIFORM_FLOAT);
+            if (s_talismanLocGlowIntensity >= 0) SetShaderValue(s_talismanShader, s_talismanLocGlowIntensity, &glowInt, SHADER_UNIFORM_FLOAT);
+            if (s_talismanLocPremultiplied >= 0) SetShaderValue(s_talismanShader, s_talismanLocPremultiplied, &premulFlag, SHADER_UNIFORM_FLOAT);
+            Vector3 warmPos = { 8.0f, 4.0f, 0.0f };
+            Vector3 coolPos = { 0.0f, 6.0f, 8.0f };
+            float warmCol[3] = { 0.45f, 0.80f, 1.00f };
+            float coolCol[3] = { 0.35f, 0.72f, 1.00f };
+            if (s_talismanLocWarmPos >= 0) SetShaderValue(s_talismanShader, s_talismanLocWarmPos, &warmPos, SHADER_UNIFORM_VEC3);
+            if (s_talismanLocCoolPos >= 0) SetShaderValue(s_talismanShader, s_talismanLocCoolPos, &coolPos, SHADER_UNIFORM_VEC3);
+            if (s_talismanLocWarmCol >= 0) SetShaderValue(s_talismanShader, s_talismanLocWarmCol, warmCol, SHADER_UNIFORM_VEC3);
+            if (s_talismanLocCoolCol >= 0) SetShaderValue(s_talismanShader, s_talismanLocCoolCol, coolCol, SHADER_UNIFORM_VEC3);
+            rlSetTexture(s_talismanAtlasTex.id);
+            rlBegin(RL_TRIANGLES);
+            for (int i = 0; i < TALISMAN_BURST_MAX; ++i) {
+                if (!s_talismanBurstPool[i].sheet.active) continue;
+                rlCheckRenderBatchLimit(6 * 4 * 8);
+                Talisman_EmitSheetGrid(&s_talismanBurstPool[i].sheet, 3, 6);
+            }
+            rlEnd();
+            rlDrawRenderBatchActive();
+            rlSetTexture(0);
+            SkillManager_EndShader();
+            rlEnableBackfaceCulling();
+            rlDrawRenderBatchActive();
+            VFXRender_EndDraw(&bScope);
+        }
+    }
+
     if (!s_talismanDrawThisFrame || s_talismanActiveCount <= 0) return;
     s_talismanDrawThisFrame = false;
     Talisman_EnsureGpuReady();

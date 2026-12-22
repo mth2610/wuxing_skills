@@ -55,6 +55,9 @@
 #include "common/vc_martial_env_burst.inl"
 #include "common/vc_combat_readability.inl"
 #include "common/vc_martial_shockcone.inl"
+#include "common/vc_ground_pulse.inl"
+#include "common/vc_sword_fan.inl"
+#include "common/vc_qi_sword_orbit.inl"
 #include "fire/flame_volume.inl"   // F3 — owns its fallback smoke sprites
 #include "common/vc_guided_particle_presets.inl" // GuidedMotion particle styles (reuses FVol noise/LUT)
 #include "fire/vc_fireball_burst.inl" // one-shot primary; shares FVol's owned packed-sheet assets
@@ -277,6 +280,10 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_MetalParryGuard_Update(dt);
     VC_MetalMagneticZone_Update(dt);
     Shockwave_Update(dt);
+    VC_GroundPulse_Update(dt);
+    VC_SwordFan_Update(dt);
+    VC_QiSwordOrbit_Update(dt);
+    VC_OpticalFlare_Update(dt);
     VC_Slash_Update(dt);
     VC_MartialShockCone_Update(dt);
     VC_MeteorDiveCone_Update(dt);
@@ -365,6 +372,10 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_MetalParryGuard_Draw3D(cam);
     VC_MetalMagneticZone_Draw3D(cam);
     Shockwave_DrawPool();
+    VC_GroundPulse_Draw3D(cam);
+    VC_SwordFan_Draw3D(cam);
+    VC_QiSwordOrbit_Draw3D(cam);
+    VC_OpticalFlare_Draw3D(cam);
     VC_Slash_Draw3D(cam);
     VC_MartialShockCone_Draw3D(cam);
     VC_MeteorDiveCone_Draw3D(cam);

@@ -2652,6 +2652,45 @@ void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
     }
 }
 
+bool CharacterModel_PoseBoneMatrices(Model model, const CharacterAnimState *state)
+{
+    if (!s_loaded || !state || !model.boneMatrices || !model.skeleton.bones ||
+        model.skeleton.boneCount <= 0)
+        return false;
+    int animIdx = state->activeAnimIndex;
+    if (animIdx < 0 || animIdx >= s_animCount) return false;
+    const ModelAnimation *anim = &s_animations[animIdx];
+    if (!anim->keyframePoses || anim->keyframeCount <= 0) return false;
+
+    const SkeletonCacheEntry *skel = SkeletonCache_Get(&model, AnimIsFromBank(anim), anim->boneCount);
+    if (!skel) return false;
+
+    int frame = state->frame;
+    if (frame < 0) frame = 0;
+    if (frame >= anim->keyframeCount) frame = anim->keyframeCount - 1;
+    const Transform *poseArr = anim->keyframePoses[frame];
+    if (!poseArr) return false;
+
+    int boneCount = model.skeleton.boneCount;
+    for (int oi = 0; oi < boneCount; oi++) {
+        int b = skel->topoOrder[oi];
+        int parentIdx = skel->safeParent[b];
+        int animBoneIdx = (int)skel->animBoneIdx[b];
+        if (animBoneIdx >= 0) {
+            Transform t = poseArr[animBoneIdx];
+            t.rotation = QuaternionNormalizeSafe(t.rotation);
+            if (model.currentPose) model.currentPose[b] = t;
+            Matrix poseMat = TrsToMatrix(t.translation, t.rotation, t.scale);
+            model.boneMatrices[b] = AffineMultiply(skel->invBindPoseMat[b], poseMat);
+        } else {
+            model.boneMatrices[b] = (parentIdx >= 0)
+                ? model.boneMatrices[parentIdx]
+                : MatrixIdentity();
+        }
+    }
+    return true;
+}
+
 static bool SkinOutsideCurrentPass(Model model, const Matrix *mvp, bool deflateTorso, bool deflateLegs,
                                    const uint8_t *deflateFlags, const float *armY, const float *armZ)
 {

@@ -183,6 +183,9 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
 // Render-thread preparation for a modular mesh. Does not step its animation.
 void CharacterModel_PrewarmSkin(Model model, const CharacterAnimState *state,
                                 bool deflateTorso, bool deflateLegs, bool privateBuffers);
+// Evaluates skeletal animation pose into `model.boneMatrices` without drawing,
+// so posed clones (e.g. VFX_FrostEcho) snapshot an exact combat frame instead of T-pose.
+bool CharacterModel_PoseBoneMatrices(Model model, const CharacterAnimState *state);
 // GPU hardware skinning helpers (4-bone LBS in vertex shader via u_boneRows[192]).
 bool CharacterModel_IsGpuSkinningEnabled(void);
 void CharacterModel_EnsureGpuSkinAttribs(Model *model);

@@ -4,6 +4,14 @@
 > Cross-cutting traps (batching hazard, depth-test-vs-mask, `rlFrustum near<1.0`, lit-material-dark, emitter collision) live in root `ENGINE_LANDMINES.md` — read that too.
 > Long session logs and open backlog are in `PROGRESS.md`, not here.
 
+### `rlNormal3f` Is View-Matrix Rotated by `rlvk` Inside `BeginMode3D`
+
+**Symptom.** Immediate-mode VFX shaders packing RGB radiance, IDs, or local unit directions into `rlNormal3f` render with wrong rotated colors (e.g., white-cyan/gold turns magenta/purple) or camera-dependent noise distortion under Vulkan (`rlvk`).
+
+**Cause.** `third_party/vulkan/rlvk/rlvk_matrix.inl` CPU-multiplies `rlNormal3f(x, y, z)` by `RLVK.State.transform` (the camera view matrix) whenever `transformRequired == true` (inside `BeginMode3D`). Only `length(vertexNormal)` stays invariant; `vertexColor` and `vertexTexCoord` pass through untransformed.
+
+**Rule.** Never pack RGB colors, integer IDs, flags, or local-space triplanar directions into `rlNormal3f`. Put discrete IDs/kinds in uniforms (flushing `rlDrawRenderBatchActive()` between values), un-rotated linear chromaticity/attributes in `rlColor4ub`, scalar magnitude in `length(vertexNormal)` if needed, and reconstruct local-space directions from `vertexTexCoord` in the vertex shader.
+
 ### Sunken 3D Crevices / Fissures Occluded by Terrain Depth Buffer
 
 **Symptom.** A 3D crack mesh designed with physical depth (plunging below ground level $Y < \text{ground}$) is invisible or clipped away, or terrain displacement creates giant 1.5m blurry funnels and tanks frame rate from 60 to 15 FPS.

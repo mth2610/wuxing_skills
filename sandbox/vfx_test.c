@@ -1083,6 +1083,18 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_RibbonBurst_GetParams(VFX_RibbonBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("GROUND PULSE"))
+    {
+        s_inspectorParamCount = VFX_GroundPulse_GetParams(VFX_GroundPulse_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("SWORD FAN ARC"))
+    {
+        s_inspectorParamCount = VFX_SwordFan_GetParams(VFX_SwordFan_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("QI SWORD ORBIT"))
+    {
+        s_inspectorParamCount = VFX_QiSwordOrbit_GetParams(VFX_QiSwordOrbit_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1894,7 +1906,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM", "NEEDLE BURST",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT",
 };
 // @gen:newfx_names end
 
@@ -1957,7 +1969,7 @@ static const int s_newFxCategories[] = {
     2, 2, 4, 4, 1, 1, 1, 3, 4, 5,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     2, 2, 2, 2, 2, 0, 0, 0, 1, 1,
-    4, 4, 4, 6,
+    4, 4, 4, 6, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2811,6 +2823,9 @@ static const char *VFXTest_UIActiveVariant(void)
         return TextFormat("%s | %s", VFX_ShockwaveShape_Name(sd->shape), VFX_ShockwaveVariant_Name(sd->variant));
     }
     if (VFXTest_IsNewFxNamed("OPTICAL FLARE")) return VFX_OpticalFlareVariant_Name(VFX_OpticalFlare_GetLiveConfig()->variant);
+    if (VFXTest_IsNewFxNamed("GROUND PULSE")) return VFX_GroundPulsePreset_Name(VFX_GroundPulse_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("SWORD FAN ARC")) return VFX_SwordFanPreset_Name(VFX_SwordFan_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("QI SWORD ORBIT")) return VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbit_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("STRIKE BEAM")) return VFX_StrikeBeamVariant_Name(VFX_StrikeBeam_GetLiveConfig()->variant);
@@ -4093,6 +4108,42 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "OPTICAL FLARE variant: %s (> next; < previous)", VFX_OpticalFlareVariant_Name(ocfg->variant));
             }
         }
+        else if (VFXTest_IsNewFxNamed("GROUND PULSE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_GroundPulseConfig *gcfg = VFX_GroundPulse_GetLiveConfig();
+                VFX_GroundPulsePreset next = (VFX_GroundPulsePreset)(((int)gcfg->preset + direction + VFX_GROUND_PULSE_PRESET_COUNT) % VFX_GROUND_PULSE_PRESET_COUNT);
+                VFX_GroundPulse_ApplyPreset(gcfg, next);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "GROUND PULSE preset: %s (> next; < previous)", VFX_GroundPulsePreset_Name(gcfg->preset));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("SWORD FAN ARC"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_SwordFanConfig *sfcfg = VFX_SwordFan_GetLiveConfig();
+                VFX_SwordFanPreset next = (VFX_SwordFanPreset)(((int)sfcfg->preset + direction + VFX_SWORD_FAN_PRESET_COUNT) % VFX_SWORD_FAN_PRESET_COUNT);
+                VFX_SwordFan_ApplyPreset(sfcfg, next);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "SWORD FAN ARC preset: %s (> next; < previous)", VFX_SwordFanPreset_Name(sfcfg->preset));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("QI SWORD ORBIT"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_QiSwordOrbitConfig *qcfg = VFX_QiSwordOrbit_GetLiveConfig();
+                VFX_QiSwordOrbitPreset next = (VFX_QiSwordOrbitPreset)(((int)qcfg->preset + direction + VFX_QI_SWORD_ORBIT_PRESET_COUNT) % VFX_QI_SWORD_ORBIT_PRESET_COUNT);
+                VFX_QiSwordOrbit_ApplyPreset(qcfg, next);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "QI SWORD ORBIT preset: %s (> next; < previous)", VFX_QiSwordOrbitPreset_Name(qcfg->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4362,12 +4413,18 @@ void VFXTest_Draw3D(void)
               case 17: VFX_DrawModelSurfaceAura(s_meshParticleFixtureModel, MatrixMultiply(MatrixRotateY(s_currentPlayerYaw), MatrixTranslate(s_currentPlayerPos.x, s_currentPlayerPos.y, s_currentPlayerPos.z)), &(VFX_MeshSurfaceAuraParams){.materialColor=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).materialColor, .rimWidth=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimWidth, .rimIntensity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimIntensity, .opacity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).opacity}); break;
               case 19: {
                   VFX_OpticalFlareConfig *ocfg = VFX_OpticalFlare_GetLiveConfig();
+                  VFX_OpticalFlareConfig drawCfg = *ocfg;
                   Vector3 flarePos = (ocfg->variant == VFX_OPTICAL_FLARE_CINE_STREAK)
                       ? Vector3Add(s_currentPlayerPos, (Vector3){0.0f, 1.05f, 0.0f})
                       : (ocfg->variant == VFX_OPTICAL_FLARE_TAIJI_FLASH)
                           ? Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.52f, 0.0f})
                           : Vector3Add(s_prefabStartPos, (Vector3){0.0f, 1.05f, 0.0f});
-                  VFX_ComposeOpticalFlareEx(flarePos, ocfg, s_lastCam);
+                  if (drawCfg.variant >= VFX_OPTICAL_FLARE_FLASH_ORIGINAL && drawCfg.ageSeconds < 0.0f) {
+                      float dur = drawCfg.variant == VFX_OPTICAL_FLARE_FLASH_ORIGINAL ? 0.678f
+                                : drawCfg.variant == VFX_OPTICAL_FLARE_FLASH_CLASH ? 0.285f : 0.376f;
+                      drawCfg.ageSeconds = progress * dur;
+                  }
+                  VFX_ComposeOpticalFlareEx(flarePos, &drawCfg, s_lastCam);
                   break;
               }
               case 20:
@@ -4636,13 +4693,20 @@ void VFXTest_Draw3D(void)
                            * isolated matrix fixtures never freeze in T-pose (sub-mm invisible draw). */
                           CharacterAnimState poseState;
                           CharacterModel_ResetState(&poseState);
-                          CharacterModel_Trigger(&poseState, CHAR_ANIM_SWORD_SLASH);
+                          if (!CharacterModel_TriggerByName(&poseState, "ual2_sword_dash", 0.70f)) {
+                              CharacterModel_Trigger(&poseState, CHAR_ANIM_SWORD_SLASH);
+                          }
                           if (poseState.activeAnimIndex < 0) {
                               CharacterModel_Trigger(&poseState, CHAR_ANIM_SWORD_IDLE);
                           }
-                          CharacterModel_Update(&poseState, 0.28f, false);
-                          CharacterModel_Draw(&poseState, s_prefabStartPos, 0.55f, 0.0001f, (Color){ 0, 0, 0, 0 });
-                          fcfg->model = CharacterModel_GetModel();
+                          CharacterModel_Update(&poseState, 0.34f, false);
+                          CharacterModel_PoseBoneMatrices(fcfg->model, &poseState);
+                          Matrix hm;
+                          if (CharacterModel_GetBoneTransform("RightHand", &poseState, &hm) ||
+                              CharacterModel_GetBoneTransform("mixamorig:RightHand", &poseState, &hm)) {
+                              fcfg->hasBladeHandPos = true;
+                              fcfg->bladeHandLocal = (Vector3){ hm.m12, hm.m13, hm.m14 };
+                          }
                       } else {
                           fcfg->model = s_meshParticleFixtureModel;
                       }
@@ -4681,6 +4745,20 @@ void VFXTest_Draw3D(void)
                       s_vfxFixtureHandle[73] = VFX_Slash_Spawn(&instCfg);
                       s_vfxFixtureLastTime[73] = s_meshTime;
                   }
+                  break;
+              }
+              case 74: {
+                  VFX_ComposeGroundPulseEx(s_prefabStartPos, progress, VFX_GroundPulse_GetLiveConfig());
+                  break;
+              }
+              case 75: {
+                  Vector3 fanPos = Vector3Add(s_prefabStartPos, (Vector3){0.0f, 0.35f, 0.0f});
+                  VFX_ComposeSwordFanEx(fanPos, (Vector3){0.0f, 0.0f, 1.0f}, (Vector3){0.0f, 1.0f, 0.0f},
+                                        progress, VFX_SwordFan_GetLiveConfig());
+                  break;
+              }
+              case 76: {
+                  VFX_ComposeQiSwordOrbitEx(s_prefabStartPos, progress, VFX_QiSwordOrbit_GetLiveConfig(), s_lastCam);
                   break;
               }
           }
@@ -4978,6 +5056,42 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     if (envOptV && *envOptV) {
         int ov = (atoi(envOptV) % VFX_OPTICAL_FLARE_VARIANT_COUNT + VFX_OPTICAL_FLARE_VARIANT_COUNT) % VFX_OPTICAL_FLARE_VARIANT_COUNT;
         VFX_OpticalFlare_GetLiveConfig()->variant = (VFX_OpticalFlareVariant)ov;
+    }
+    const char *envOptAge = getenv("WUXING_OPTICAL_FLARE_AGE");
+    if (envOptAge && *envOptAge) {
+        char *end = NULL;
+        float age = strtof(envOptAge, &end);
+        if (end != envOptAge && !*end && isfinite(age))
+            VFX_OpticalFlare_GetLiveConfig()->ageSeconds = age;
+    }
+    const char *envGp = getenv("WUXING_GROUND_PULSE_PRESET");
+    if (envGp && *envGp) {
+        int gp = (atoi(envGp) % VFX_GROUND_PULSE_PRESET_COUNT + VFX_GROUND_PULSE_PRESET_COUNT) % VFX_GROUND_PULSE_PRESET_COUNT;
+        VFX_GroundPulse_ApplyPreset(VFX_GroundPulse_GetLiveConfig(), (VFX_GroundPulsePreset)gp);
+    }
+    const char *envSf = getenv("WUXING_SWORD_FAN_PRESET");
+    if (envSf && *envSf) {
+        int sf = (atoi(envSf) % VFX_SWORD_FAN_PRESET_COUNT + VFX_SWORD_FAN_PRESET_COUNT) % VFX_SWORD_FAN_PRESET_COUNT;
+        VFX_SwordFan_ApplyPreset(VFX_SwordFan_GetLiveConfig(), (VFX_SwordFanPreset)sf);
+    }
+    const char *envQso = getenv("WUXING_QI_SWORD_ORBIT_PRESET");
+    if (envQso && *envQso) {
+        int qso = (atoi(envQso) % VFX_QI_SWORD_ORBIT_PRESET_COUNT + VFX_QI_SWORD_ORBIT_PRESET_COUNT) % VFX_QI_SWORD_ORBIT_PRESET_COUNT;
+        VFX_QiSwordOrbit_ApplyPreset(VFX_QiSwordOrbit_GetLiveConfig(), (VFX_QiSwordOrbitPreset)qso);
+    }
+    const char *envFeStyle = getenv("WUXING_FROST_ECHO_STYLE");
+    if (envFeStyle && *envFeStyle) {
+        VFX_FrostEchoConfig *fcfg = VFX_FrostEcho_GetLiveConfig();
+        if (atoi(envFeStyle) == 1) {
+            fcfg->style = VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD;
+            fcfg->skipGroundInk = true;
+            fcfg->shatterOnEnd = false;
+            fcfg->showSpectralBlade = true;
+            fcfg->bladePitchDeg = 10.0f;
+            fcfg->bladeLength = 1.95f;
+            fcfg->bodyColor = (Color){ 18, 92, 210, 240 };
+            fcfg->rimColor = (Color){ 210, 248, 255, 255 };
+        }
     }
     const char *envInkV = getenv("WUXING_INK_SPREAD_VARIANT");
     if (envInkV && *envInkV) {

@@ -264,6 +264,8 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "NHQ_THUY_BA_CHUONG", 0, {
     }},
+    { "DCCK_TONG_QUYET_THUC", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

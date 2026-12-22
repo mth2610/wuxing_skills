@@ -56,7 +56,8 @@ static const char *const k_inkSpreadNames[VFX_INK_VARIANT_COUNT] = {
     "HOLY BLOOM",
     "VENOM MIASMA",
     "SOLAR EMBER WASH",
-    "GLACIAL FROST"
+    "GLACIAL FROST",
+    "COBALT INK MIST"
 };
 
 static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
@@ -80,6 +81,8 @@ static const VC_InkSpreadStyle k_inkSpreadStyles[VFX_INK_VARIANT_COUNT] = {
     { { 0.032f, 0.014f, 0.012f }, { 0.280f, 0.060f, 0.020f }, { 0.880f, 0.260f, 0.060f }, { 1.00f, 0.820f, 0.380f }, 1.06f, 2.90f, 0.36f },
     // GLACIAL_FROST: deep glacier-navy carrier for bright-bg darken% + pale frost-silver rime swirl (C11 safe)
     { { 0.025f, 0.060f, 0.115f }, { 0.120f, 0.280f, 0.440f }, { 0.480f, 0.840f, 0.980f }, { 0.86f, 0.970f, 1.000f }, 0.90f, 1.45f, 0.55f },
+    // COBALT_MIST: velvety deep royal-cobalt ink smoke bed with ZERO bright white snail spirals (Độc Cô Cửu Kiếm)
+    { { 0.006f, 0.018f, 0.065f }, { 0.016f, 0.068f, 0.240f }, { 0.065f, 0.260f, 0.680f }, { 0.20f, 0.580f, 0.960f }, 0.92f, 0.55f, 0.00f },
 };
 
 static float InkSpread_Smoothstep(float e0, float e1, float x)
