@@ -1,3 +1,4 @@
+#include "core/liquid/liquid_water_palette.h"
 #include "core/liquid/liquid_surface.h"
 #include "core/time_fx.h"
 #include "core/resource_manager.h"
@@ -94,9 +95,9 @@ static int s_frameMultipleMaterials;
 static int s_frameSingleMaterial;
 static LiquidScreenRectNorm s_frameTightRect;
 static Matrix s_fluidView, s_fluidProjection, s_fluidInverseProjection, s_fluidViewToWorld;
-static Color s_materialBody = {32, 152, 148, 255};
-static Color s_materialGlow = {36, 189, 173, 255};
-static Color s_materialSoft = {168, 232, 224, 255};
+static Color s_materialBody = LIQUID_WATER_BODY;
+static Color s_materialGlow = LIQUID_WATER_CREST;
+static Color s_materialSoft = LIQUID_WATER_FOAM;
 static float s_reconstructionRadius = 0.022f;
 static float s_submissionKernelRadius = 0.022f;
 static float s_materialKernel[LIQUID_SURFACE_MATERIAL_SLOTS];
@@ -331,6 +332,7 @@ static void LiquidSurface_UnloadTarget(RenderTexture2D *target)
 static void LiquidSurface_DrawEllipsoid(const LiquidSurfaceParticle *sp)
 {
     rlPushMatrix();
+    rlLoadIdentity();
     rlTranslatef(sp->position.x, sp->position.y, sp->position.z);
     rlScalef(sp->radii.x, sp->radii.y, sp->radii.z);
     DrawSphereEx((Vector3){0.0f, 0.0f, 0.0f}, 1.0f, 6, 6, WHITE);
@@ -828,10 +830,9 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile)
         return d;
     case LIQUID_MOTION_WATER:
     default:
-        /* Unified with song_quao river jade-emerald water palette */
-        d = LiquidSurface_DielectricDesc((Color){32, 152, 148, 255},
-                                         (Color){36, 189, 173, 255},
-                                         (Color){168, 232, 224, 255});
+        d = LiquidSurface_DielectricDesc((Color)LIQUID_WATER_BODY,
+                                         (Color)LIQUID_WATER_CREST,
+                                         (Color)LIQUID_WATER_FOAM);
         return d;
     }
 }
@@ -1174,28 +1175,21 @@ void LiquidSurface_Capture(Camera3D camera)
 
     Texture2D liveScene = SceneTargets_GetSceneTexture();
     if (!liveScene.id) return;
+    if (!s_sceneCopy.id || s_sceneCopy.texture.width != liveScene.width ||
+        s_sceneCopy.texture.height != liveScene.height ||
+        s_sceneCopy.texture.format != liveScene.format)
     {
-        if (s_sceneCopy.id == 0 || s_sceneCopy.texture.width != liveScene.width ||
-            s_sceneCopy.texture.height != liveScene.height ||
-            s_sceneCopy.texture.format != liveScene.format)
-        {
-            LiquidSurface_UnloadTarget(&s_sceneCopy);
-            s_sceneCopy = LiquidSurface_LoadColorTarget(liveScene.width, liveScene.height,
-                                                        liveScene.format);
-        }
-        if (s_sceneCopy.id)
-        {
-            BeginTextureMode(s_sceneCopy);
-            rlDisableColorBlend();
-            DrawTextureRec(liveScene,
-                           (Rectangle){0.0f, 0.0f, (float)liveScene.width, -(float)liveScene.height},
-                           (Vector2){0.0f, 0.0f}, WHITE);
-            rlDrawRenderBatchActive();
-            rlEnableColorBlend();
-            EndTextureMode();
-        }
+        LiquidSurface_UnloadTarget(&s_sceneCopy);
+        s_sceneCopy = LiquidSurface_LoadColorTarget(liveScene.width, liveScene.height, liveScene.format);
     }
     if (!s_sceneCopy.id) return;
+    BeginTextureMode(s_sceneCopy);
+    rlDisableColorBlend();
+    DrawTextureRec(liveScene, (Rectangle){0.0f, 0.0f, (float)liveScene.width, -(float)liveScene.height},
+                   (Vector2){0.0f, 0.0f}, WHITE);
+    rlDrawRenderBatchActive();
+    rlEnableColorBlend();
+    EndTextureMode();
     s_stats.sceneCopyHostMs = LiquidSurface_HostElapsed(stageStart);
     stageStart = LiquidSurface_HostClock();
 

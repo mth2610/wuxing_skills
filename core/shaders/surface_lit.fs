@@ -58,6 +58,7 @@ uniform float     u_sssStrength;    // P5c — fake jade/skin back-scatter, 0 = 
 uniform float     u_sssPower;
 uniform vec3      u_sssColor;       // Messiah SSS tint (warm flesh or jade green)
 uniform float     u_sssDistortion;  // Normal refraction weight (default ~0.35)
+uniform float     u_alphaCutoff;    // >0 enables alpha-cutout discard (hair cards / eyelashes)
 
 // Distance & Physical Height Fog (Ghost of Tsushima style)
 uniform vec3  u_fogColor;
@@ -174,10 +175,12 @@ void main() {
     vec4 tex = texture(texture0, fragTexCoord);
     vec3 albedo = tex.rgb * colDiffuse.rgb * fragColor.rgb;
     float alpha = tex.a * colDiffuse.a;
+    if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
 
     if (u_qualityTier == 0) { finalColor = vec4(albedo, alpha); return; } // UNLIT: cheap passthrough
 
     vec3 N = normalize(fragNormal);
+    if (!gl_FrontFacing) N = -N; // Double-sided alpha hair-cards & cloth backfaces
     if (u_qualityTier >= 3 && u_hasNormalMap > 0.5) {
         vec3 nTex = texture(normalMap, fragTexCoord).rgb * 2.0 - 1.0;
         N = normalize(fragTBN * nTex);
@@ -244,8 +247,6 @@ void main() {
         }
     }
 
-    // --- HIGH adds (tier >= 3): aniso sheen + fake SSS (normal map already
-    // perturbed N above, before any of the LOW/MED terms were computed) ---
     // --- HIGH adds (tier >= 3): aniso sheen ---
     if (u_qualityTier >= 3) {
         if (u_aniso > 0.5) {

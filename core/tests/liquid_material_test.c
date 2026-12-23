@@ -157,7 +157,7 @@ int main(void)
             CHECK(strstr(fs, "LIQUID_CLASS_CONDUCTOR") != NULL);
             /* A conductor has NO transmission: its base must not be the
              * dielectric assembly (transmitted + inScatter under Fresnel). */
-            CHECK(strstr(fs, "base = reflection * conductorFresnel") != NULL);
+            CHECK(strstr(fs, "base = conductor ? reflection * FresnelSchlick(ndv, specularF0)") != NULL);
             /* Water's IOR must not be hardcoded again. It used to appear as
              * two 0.02037 literals and one 1.0/1.333, which is precisely why a
              * liquid that is not water could not be expressed. The patterns
@@ -167,9 +167,12 @@ int main(void)
             CHECK(strstr(fs, "0.02037 + (1.0 - 0.02037)") == NULL);
             CHECK(strstr(fs, "N, 1.0 / 1.333") == NULL);
             /* ...and the parameterized forms that replaced them are present. */
-            CHECK(strstr(fs, "refract(incident, N, 1.0 / materialIor)") != NULL);
+            CHECK(strstr(fs, "LiquidRefractOffset(V, N, materialIor") != NULL);
+            char *water = ReadFile("core/shaders/common/liquid_water.glsl");
+            CHECK(water && strstr(water, "refract(incident, N, 1.0 / materialIor)"));
             CHECK(strstr(fs, "IorToF0(materialIor)") != NULL);
-            CHECK(strstr(fs, "FresnelSchlick(vdh, f0)") != NULL);
+            CHECK(water && strstr(water, "FresnelSchlick(vdh, f0)"));
+            free(water);
             free(fs);
         }
     }

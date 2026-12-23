@@ -334,6 +334,10 @@ int main(void)
                 CHECK(strstr(buf, "u_cryoAmount") != NULL, "tsunami_swe.fs exposes u_cryoAmount");
                 CHECK(strstr(buf, "LiquidWaterShade(") && strstr(buf, "LiquidWaterNormal("),
                       "SWE uses the same surface optics and ripple field as SSF");
+                CHECK(strstr(buf, "textureLod(texture0, sampleUV") && strstr(buf, "textureLod(u_sceneDepthTex"),
+                      "Batch texture carries scene colour independently of depth");
+                CHECK(strstr(buf, "fragColor.g * sphereZ, false)") && strstr(buf, "columnMetres, true)"),
+                      "Only the sheet refracts the snapshot beneath overlapping spray");
                 CHECK(strstr(buf, "viewPos - v_worldPos") != NULL,
                       "Mesh lighting uses the same world space as SSF");
                 free(buf);

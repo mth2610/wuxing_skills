@@ -26,6 +26,7 @@
 #define MODULAR_MAX_ITEMS        256
 #define MODULAR_MAX_MINION_BATCH  64
 #define MODULAR_MAX_BODY_COVERAGE  4
+#define MODULAR_FACE_MORPH_COUNT  11
 
 // Equipment slots (15 granular slots supporting Modular & Full Outfits)
 typedef enum {
@@ -44,6 +45,7 @@ typedef enum {
     MODULAR_SLOT_WEAPON_R,      // Binh khí tay phải (Kiếm / Đao / Quyền)
     MODULAR_SLOT_WEAPON_L,      // Binh khí tay trái (Khiên / Đoản kiếm)
     MODULAR_SLOT_FULL_OUTFIT,   // Trang phục nguyên bộ (Trường bào, Đạo bào toàn thân)
+    MODULAR_SLOT_HEAD,          // Dedicated high-res modular head (Tier 2/3; hides base body head)
     MODULAR_SLOT_COUNT
 } ModularSlot;
 
@@ -101,6 +103,10 @@ typedef struct {
     double             lastClothStepTime; // Guards against stepping the same instance twice a frame
     WeaponTrail        weaponTrail;       // Real-time blade ribbon trail (Sweep slash aesthetic)
     bool               useUniqueGpuBuffers; // True for remote heroes so Vulkan VBOs never collide
+    Color              slotTints[MODULAR_SLOT_COUNT]; // Per-slot tint (WHITE = none); HAIR tints mat[0] only
+    float              faceMorphWeights[MODULAR_FACE_MORPH_COUNT]; // Spawn-time face morph weights [-1..+1]
+    uint32_t           faceMorphStamp;      // Bumped when faceMorphWeights change (invalidates morphed bind buffer)
+    int                faceDetailId;        // 0=none, 1=elder, 2=scar, 3=weathered, 4=blush, 5=gaunt
 } ModularInstance;
 
 // Clustered minion render item
@@ -155,6 +161,12 @@ bool ModularInstance_ApplyLoadout(ModularInstance *inst, const ModularLoadout *l
 // Returns true if the instance currently has an active weapon equipped in
 // MODULAR_SLOT_WEAPON_R (and not suppressed by occupiedSlotsMask).
 bool ModularInstance_HasWeapon(const ModularInstance *inst);
+
+// Per-slot tint & face customization (zero extra draw calls / zero per-frame GPU overhead).
+// For MODULAR_SLOT_HAIR, only material 0 (hair strands) is tinted so gold/jade pins stay authentic.
+void ModularInstance_SetSlotTint(ModularInstance *inst, ModularSlot slot, Color tint);
+void ModularInstance_SetFaceMorphWeights(ModularInstance *inst, const float *weights, int count);
+void ModularInstance_SetFaceDetail(ModularInstance *inst, int detailId);
 
 // Advances animation playback for an instance (auto-detecting equipped weapon stance)
 void ModularInstance_Update(ModularInstance *inst, float dt, bool isMoving);

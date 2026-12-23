@@ -340,19 +340,21 @@ void LiquidImpact_SpawnWater(const LiquidImpactEvent *event)
      * mud and lava stay cohesive while water and liquid metal rebound crisply. */
     Vector3 outgoing = LiquidBody_ContactVelocity(incoming, normal,
                                                   fmaxf(motionDesc.restitution, 0.22f * motionDesc.normalLift));
-    LiquidImpact_AddResidue(event->hitPoint, normal,
-                            scale * (0.30f + 0.65f * force01), force01,
-                            &s_fluidMaterial, useSurface);
+    if (!event->transientReceiver) {
+        LiquidImpact_AddResidue(event->hitPoint, normal,
+                                scale * (0.30f + 0.65f * force01), force01,
+                                &s_fluidMaterial, useSurface);
+    }
     if (event->externalBody) return;
 
     const char *cpuEnv = getenv("WUXING_LIQUID_CPU_ONLY");
     bool cpuOnly = cpuEnv && atoi(cpuEnv) != 0;
     bool pbdRequested = !cpuOnly && !event->forceFieldOnly &&
                         event->backend == LIQUID_IMPACT_BACKEND_PBD;
-    bool gpuLiquid = useSurface && pbdRequested &&
+    bool gpuLiquid = useSurface && !event->transientReceiver && pbdRequested &&
                      !LiquidPBDGPU_IsActive() && LiquidPBDGPU_Init();
     if (gpuLiquid) LiquidPBDGPU_SpawnImpact(event->hitPoint, normal, incoming, force01, scale);
-    bool forceBody = useSurface && !gpuLiquid &&
+    bool forceBody = useSurface && !event->transientReceiver && !gpuLiquid &&
                      LiquidImpact_SpawnForceBody(event, normal, incoming, scale);
     Vector3 tangent, bitangent;
     LiquidImpact_Basis(normal, &tangent, &bitangent);

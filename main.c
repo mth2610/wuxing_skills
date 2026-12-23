@@ -32,6 +32,10 @@
 #include "sandbox/ui_panel.h"
 #include "ui/ui_wardrobe.h"
 #include "ui/ui_hub.h"
+#include "ui/ui_char_create.h"
+#include "character/appearance_recipe.h"
+#include "ui/ui_dev_drawer.h"
+#include "ui/ui_theme.h"
 #include "core/vfx_light.h"
 #include "sandbox/vfx_test.h" // MỚI: Chỉ giữ duy nhất file test này để điều phối
 #include "sandbox/vfx_recorder.h"
@@ -594,6 +598,8 @@ int main(int argc, char **argv) {
   const char *netJoinCode     = NULL;   // --join-online <code>
   bool        baiDauRequested = false;
   const char *verifyDir = NULL;
+  const char *verifyHairDir = NULL;
+  const char *verifyGroomDir = NULL;
   char verifySave[1024];
   BaiDauVerifyResult storyResult = BAI_DAU_VERIFY_RUNNING;
   const char *baiDauSavePath = "assets/saves/bai_dau_episode_1.sav";
@@ -619,6 +625,12 @@ int main(int argc, char **argv) {
           }
           verifyDir = argv[++i];
           baiDauRequested = true;
+      }
+      else if (strcmp(argv[i], "--verify-hair") == 0 && i + 1 < argc) {
+          verifyHairDir = argv[++i];
+      }
+      else if (strcmp(argv[i], "--verify-groom") == 0 && i + 1 < argc) {
+          verifyGroomDir = argv[++i];
       }
       else if (strcmp(argv[i], "--bai-dau-save") == 0) {
           if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
@@ -792,7 +804,9 @@ int main(int argc, char **argv) {
       snprintf(verifySave, sizeof(verifySave), "%s/episode.sav", verifyDir);
       baiDauSavePath = verifySave;
   }
-  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL;
+  if (verifyHairDir && !DirectoryExists(verifyHairDir)) MakeDirectory(verifyHairDir);
+  if (verifyGroomDir && !DirectoryExists(verifyGroomDir)) MakeDirectory(verifyGroomDir);
+  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL || verifyHairDir != NULL || verifyGroomDir != NULL;
 
   unsigned int configFlags = 0;
   if (headlessMode && !benchmarkVisible) {
@@ -924,6 +938,14 @@ int main(int argc, char **argv) {
   }
   Wardrobe_InitGlobal(WARDROBE_DEFAULT_SAVE_PATH);
   PlayerProfile_InitGlobal(PLAYER_PROFILE_DEFAULT_SAVE_PATH);
+  {
+      const PlayerProfile *bootProf = PlayerProfile_GetGlobal();
+      if (bootProf) {
+          Appearance_ApplyToInstance(Wardrobe_GetGlobalModularInstance(),
+                                     bootProf->skinToneIdx, bootProf->hairColorIdx,
+                                     bootProf->faceDetailId, bootProf->faceMorphs, 11);
+      }
+  }
   /* THE DEFAULT PARTICLE SPRITE.
    *
    * Was GenImageGradientRadial(64, 64, 0.0f, WHITE, BLANK) — raylib's built-in,
@@ -1169,13 +1191,23 @@ int main(int argc, char **argv) {
   float g_totalElapsed = 0.0f;
 
   typedef enum {
+      SCREEN_TEST_HUB,     // Instant-boot 4-choice Test Launchpad (no 3D preload)
       SCREEN_MAIN_MENU,
+      SCREEN_CHAR_CREATE,
       SCREEN_SKILL_SANDBOX,
       SCREEN_VFX_TESTER,
       SCREEN_GAME,
       SCREEN_LOBBY   // net room (Đợt A2) — waits for the host's BAT DAU
   } GameScreen;
-  GameScreen currentScreen = SCREEN_MAIN_MENU;
+  GameScreen currentScreen = SCREEN_TEST_HUB;
+  GameScreen homeReturnScreen = SCREEN_TEST_HUB;
+  UI_DevDrawer_SetDevHudEnabled(true);
+  float menuFadeAlpha = 0.0f;
+  int   menuFadePhase = 0; // 0 idle, 1 fading out, 2 fading in
+  int   pendingTransition = 0; // 0 none, 1 char_create, 2 bai_dau_new, 3 bai_dau_continue, 4 moba_1v1, 5 moba_2v2, 6 title
+  bool  charCreateAllowBack = true;
+  bool  titleBackdropReady = false;
+  int   devJumpEpPending = 0;
   if (netRequested) currentScreen = SCREEN_LOBBY; // PvP run: gather in the room
   if (exploreRealmArg >= 0 && exploreRealmArg < 5) {
       if (!benchmarkGameplay && Net_OnlineAvailable() && Net_GetMode() == NET_MODE_OFF) {
@@ -1202,6 +1234,12 @@ int main(int argc, char **argv) {
   // sandbox screen so AutoTest_RunFrame/VisualVerify actually tick (the menu
   // branch `continue;`s past them, which used to hang autotest forever).
   if (autoTestMode || visualVerifyMode) currentScreen = SCREEN_SKILL_SANDBOX;
+  if (verifyHairDir || verifyGroomDir) {
+      currentScreen = SCREEN_CHAR_CREATE;
+      menuFadeAlpha = 0.0f;
+      menuFadePhase = 0;
+      UI_CharCreate_Open(true);
+  }
   // Dev: WUXING_MAP=<name substring> forces the active map (case-insensitive)
   // so headless verify/screenshot runs can target a specific world.
   {
@@ -1482,6 +1520,208 @@ int main(int argc, char **argv) {
 
     Audio_Update(dt); // streams the music bed (SFX are fire-and-forget)
 
+    // Global Dev / Test Drawer toggle ([F12] outside headless/capture runs)
+    if (!cleanCapture && !renderVFXMode && !autoTestMode && !visualVerifyMode && !verifyDir &&
+        currentScreen != SCREEN_TEST_HUB && IsKeyPressed(KEY_F12)) {
+        UI_DevDrawer_Toggle();
+    }
+
+    // Smooth ink-black screen fade state machine (Title <-> CharCreate <-> Bãi Dâu <-> MOBA)
+    if (menuFadePhase == 1) {
+        menuFadeAlpha += unscaledSimDt * 3.8f;
+        if (menuFadeAlpha >= 1.0f) {
+            menuFadeAlpha = 1.0f;
+            int tr = pendingTransition;
+            pendingTransition = 0;
+            menuFadePhase = 2;
+            if (tr == 1) {
+                UI_CharCreate_Open(charCreateAllowBack);
+                currentScreen = SCREEN_CHAR_CREATE;
+            } else if (tr == 2) {
+                BaiDauEpisode_ResetSaveFile(baiDauSavePath);
+                GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+                GameScreen_SetMode(GAME_MODE_EXPLORE);
+                GameScreen_Init(&player);
+                currentScreen = SCREEN_GAME;
+            } else if (tr == 3) {
+                PlayerProfile *pf = PlayerProfile_GetGlobal();
+                if (!PlayerProfile_IsChapter1Completed()) {
+                    GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+                } else {
+                    int rId = (pf && pf->lastRealmId >= 0 && pf->lastRealmId < 5) ? pf->lastRealmId : 1;
+                    GameScreen_SetExploreRealm(rId);
+                }
+                GameScreen_SetMode(GAME_MODE_EXPLORE);
+                GameScreen_Init(&player);
+                currentScreen = SCREEN_GAME;
+            } else if (tr == 4) {
+                GameScreen_SetMode(GAME_MODE_PVP_ESCORT_1V1);
+                GameScreen_Init(&player);
+                currentScreen = SCREEN_GAME;
+            } else if (tr == 5) {
+                GameScreen_SetMode(GAME_MODE_PVP_ESCORT_2V2);
+                GameScreen_Init(&player);
+                currentScreen = SCREEN_GAME;
+            } else if (tr == 6) {
+                titleBackdropReady = false;
+                currentScreen = homeReturnScreen;
+            }
+        }
+    } else if (menuFadePhase == 2) {
+        menuFadeAlpha -= unscaledSimDt * 3.0f;
+        if (menuFadeAlpha <= 0.0f) {
+            menuFadeAlpha = 0.0f;
+            menuFadePhase = 0;
+        }
+    }
+
+    if (currentScreen == SCREEN_TEST_HUB) {
+        // Instant-boot 4-choice Test Launchpad (never preloads LAM_KINH 3D scene!)
+        if (menuOnlinePending != 0) {
+            int action = menuOnlinePending;
+            menuOnlinePending = 0;
+            if (action == 1) {
+                if (Net_StartHostOnline(roomCode, (int)sizeof(roomCode))) {
+                    GameScreen_SetOnlineCode(roomCode);
+                    currentScreen = SCREEN_LOBBY;
+                    continue;
+                }
+                snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "TAO PHONG THAT BAI — XEM LOG TERMINAL");
+            } else {
+                if (Net_JoinOnline(menuJoinInput)) {
+                    roomCode[0] = '\0';
+                    currentScreen = SCREEN_LOBBY;
+                    continue;
+                }
+                snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "KHONG VAO DUOC PHONG %s", menuJoinInput);
+            }
+        }
+
+        BeginDrawing();
+        ClearBackground((Color){ 9, 12, 18, 255 });
+        DrawRectangleGradientV(0, 0, GetScreenWidth(), GetScreenHeight(),
+                               (Color){ 17, 22, 32, 255 }, (Color){ 7, 9, 14, 255 });
+        WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 22, WUXIA_GOLD_BRIGHT);
+
+        int testParam = 0;
+        UIDevAction testAct = UI_DevDrawer_UpdateDrawHome(&testParam, menuJoinInput,
+                                                          (int)sizeof(menuJoinInput), menuOnlineMsg);
+        if (menuOnlinePending != 0) {
+            int sw = GetScreenWidth(), sh = GetScreenHeight();
+            const char *t = (menuOnlinePending == 1) ? "DANG TAO PHONG QUA EPIC..."
+                                                     : "DANG TIM PHONG QUA EPIC...";
+            int tw2 = MeasureText(t, 26);
+            DrawRectangle(sw/2 - tw2/2 - 20, sh/2 - 30, tw2 + 40, 44, (Color){ 15, 15, 25, 230 });
+            DrawText(t, sw/2 - tw2/2, sh/2 - 20, 26, (Color){ 240, 220, 120, 255 });
+        }
+        EndDrawing();
+
+        if (testAct == UI_DEV_ACT_EXPLORE_LOCATION) {
+            if (testParam == UI_HUB_LOCATION_LAM_KINH)
+                GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+            else if (testParam == UI_HUB_LOCATION_LAM_KINH_CITADEL)
+                GameScreen_SetExploreLamKinhCitadel(true);
+            else if (testParam == UI_HUB_LOCATION_NUI_MAT_RONG)
+                GameScreen_SetExploreNuiMatRong(true);
+            else if (testParam == UI_HUB_LOCATION_CO_LOA)
+                GameScreen_SetExploreCoLoa(true);
+            else if (testParam == UI_HUB_LOCATION_DO_BAN)
+                GameScreen_SetExploreDoBan(true);
+            else if (testParam == UI_HUB_LOCATION_GIA_DINH)
+                GameScreen_SetExploreGiaDinh(true);
+            else if (testParam == UI_HUB_LOCATION_HO_CITADEL)
+                GameScreen_SetExploreHoCitadel(true);
+            else
+                GameScreen_SetExploreRealm(testParam);
+            homeReturnScreen = SCREEN_TEST_HUB;
+            GameScreen_SetMode(GAME_MODE_EXPLORE);
+            GameScreen_Init(&player);
+            currentScreen = SCREEN_GAME;
+        } else if (testAct == UI_DEV_ACT_JUMP_EPISODE) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+            GameScreen_SetMode(GAME_MODE_EXPLORE);
+            GameScreen_Init(&player);
+            if (testParam >= 1 && testParam <= 14) {
+                BaiDauEpisode_DevJumpToEpisode(testParam);
+                BaiDauEpisodeView dv = BaiDauEpisode_GetView();
+                player.position = dv.player;
+                Entity_SetPosition(player.agentId, player.position);
+            }
+            currentScreen = SCREEN_GAME;
+        } else if (testAct == UI_DEV_ACT_MOBA_1V1) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            GameScreen_SetMode(GAME_MODE_PVP_ESCORT_1V1);
+            GameScreen_Init(&player);
+            currentScreen = SCREEN_GAME;
+        } else if (testAct == UI_DEV_ACT_MOBA_2V2) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            GameScreen_SetMode(GAME_MODE_PVP_ESCORT_2V2);
+            GameScreen_Init(&player);
+            currentScreen = SCREEN_GAME;
+        } else if (testAct == UI_DEV_ACT_BOSS_CLASSIC) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
+            GameScreen_SetMode(GAME_MODE_BOSS);
+            GameScreen_Init(&player);
+            currentScreen = SCREEN_GAME;
+        } else if (testAct == UI_DEV_ACT_HOST_ONLINE) {
+            if (!Net_OnlineAvailable())
+                snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "BUILD CHUA BAT EOS — cmake -DWUXING_EOS=ON");
+            else if (Net_GetMode() == NET_MODE_OFF) {
+                menuOnlineMsg[0] = '\0';
+                menuOnlinePending = 1;
+            }
+        } else if (testAct == UI_DEV_ACT_JOIN_ONLINE) {
+            if (!Net_OnlineAvailable())
+                snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "BUILD CHUA BAT EOS — cmake -DWUXING_EOS=ON");
+            else if (Net_GetMode() == NET_MODE_OFF) {
+                menuOnlineMsg[0] = '\0';
+                menuOnlinePending = 2;
+            }
+        } else if (testAct == UI_DEV_ACT_SANDBOX) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
+            currentScreen = SCREEN_SKILL_SANDBOX;
+            if (Entity_GetAgent(player.agentId) == NULL) {
+                player.agentId = Entity_SpawnAgent(player.position, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
+            }
+            Entity_RestoreMana(player.agentId, 1000.0f);
+        } else if (testAct == UI_DEV_ACT_VFX_TESTER) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
+            currentScreen = SCREEN_VFX_TESTER;
+        } else if (testAct == UI_DEV_ACT_OPEN_CHAR_CREATE) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            charCreateAllowBack = true;
+            UI_CharCreate_Open(true);
+            currentScreen = SCREEN_CHAR_CREATE;
+        } else if (testAct == UI_DEV_ACT_OPEN_REAL_TITLE) {
+            homeReturnScreen = SCREEN_MAIN_MENU;
+            titleBackdropReady = false;
+            UI_DevDrawer_SetDevHudEnabled(false);
+            currentScreen = SCREEN_MAIN_MENU;
+        } else if (testAct == UI_DEV_ACT_EXIT) {
+            break;
+        }
+        continue;
+    }
+
     if (currentScreen == SCREEN_MAIN_MENU) {
         Audio_PlayMusic(MUS_MENU_WUXIA);
         // Execute the online action queued LAST frame — its "DANG KET NOI"
@@ -1507,9 +1747,64 @@ int main(int argc, char **argv) {
             }
         }
 
+        // Live 3D Bãi Dâu dawn backdrop (only when interactive, not covered by Wardrobe modal)
+        if (!titleBackdropReady) {
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                const char *mn = MapManager_GetName(mi);
+                if (mn && strcmp(mn, "LAM_KINH") == 0) {
+                    if (MapManager_GetActiveIndex() != mi) MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
+            BaiDau_SetStoryLighting(0); // Golden dawn mist over Chu River & Bà Chín's cake stall
+            titleBackdropReady = true;
+        }
+        const char *curMapName = MapManager_GetName(MapManager_GetActiveIndex());
+        const bool hasLamKinhBackdrop = (curMapName && strcmp(curMapName, "LAM_KINH") == 0 && !UI_Wardrobe_IsOpen());
+        Camera3D titleCam = {0};
+        if (hasLamKinhBackdrop) {
+            UpdateLamKinhMap(dt);
+            Vector3 focal = BaiDau_GetAnchor(BAI_DAU_CAKE);
+            float t = (float)g_totalElapsed;
+            float orbit = 0.38f + sinf(t * 0.085f) * 0.42f;
+            float dist = 20.5f + sinf(t * 0.14f) * 2.2f;
+            titleCam.target = (Vector3){ focal.x + 1.5f, focal.y + 1.8f, focal.z - 2.0f };
+            titleCam.position = (Vector3){
+                focal.x + sinf(orbit) * dist,
+                focal.y + 6.4f + sinf(t * 0.19f) * 0.5f,
+                focal.z + cosf(orbit) * dist
+            };
+            titleCam.up = (Vector3){ 0.0f, 1.0f, 0.0f };
+            titleCam.fovy = 42.0f;
+            titleCam.projection = CAMERA_PERSPECTIVE;
+            LamKinh_PrepareFrame(titleCam);
+        }
+
         BeginDrawing();
+        if (hasLamKinhBackdrop) {
+            ClearBackground(BaiDau_GetSkyColor());
+            BeginMode3D(titleCam);
+            DrawLamKinhMap();
+            DrawTransparentLamKinhMap();
+            EndMode3D();
+            WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 32, WUXIA_GOLD_BRIGHT);
+        } else {
+            ClearBackground((Color){ 10, 14, 22, 255 });
+            DrawRectangleGradientV(0, 0, GetScreenWidth(), GetScreenHeight(),
+                                   (Color){ 18, 24, 34, 255 }, (Color){ 8, 10, 15, 255 });
+            WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 28, WUXIA_GOLD_BRIGHT);
+        }
+
         int hubParam = 0;
-        UIHubAction hubAct = UI_Hub_UpdateDrawMain(&hubParam, menuJoinInput, (int)sizeof(menuJoinInput), menuOnlineMsg);
+        UIHubAction hubAct = UI_HUB_ACT_NONE;
+        int devParam = 0;
+        UIDevAction devAct = UI_DEV_ACT_NONE;
+        if (UI_DevDrawer_IsOpen()) {
+            devAct = UI_DevDrawer_UpdateDraw(&devParam);
+        } else {
+            hubAct = UI_Hub_UpdateDrawMain(&hubParam, menuJoinInput, (int)sizeof(menuJoinInput), menuOnlineMsg);
+        }
+
         if (menuOnlinePending != 0) {
             int sw = GetScreenWidth(), sh = GetScreenHeight();
             const char *t = (menuOnlinePending == 1) ? "DANG TAO PHONG QUA EPIC..."
@@ -1518,9 +1813,69 @@ int main(int argc, char **argv) {
             DrawRectangle(sw/2 - tw2/2 - 20, sh/2 - 30, tw2 + 40, 44, (Color){ 15, 15, 25, 230 });
             DrawText(t, sw/2 - tw2/2, sh/2 - 20, 26, (Color){ 240, 220, 120, 255 });
         }
+        if (menuFadeAlpha > 0.005f) {
+            DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                          ColorAlpha((Color){ 6, 8, 12, 255 }, menuFadeAlpha));
+        }
         EndDrawing();
 
-        if (hubAct == UI_HUB_ACT_EXPLORE_REALM) {
+        if (devAct == UI_DEV_ACT_EXPLORE_LOCATION) {
+            hubAct = UI_HUB_ACT_EXPLORE_REALM;
+            hubParam = devParam;
+        } else if (devAct == UI_DEV_ACT_JUMP_EPISODE) {
+            devJumpEpPending = devParam;
+            GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+            GameScreen_SetMode(GAME_MODE_EXPLORE);
+            GameScreen_Init(&player);
+            if (devJumpEpPending >= 1 && devJumpEpPending <= 14) {
+                BaiDauEpisode_DevJumpToEpisode(devJumpEpPending);
+                BaiDauEpisodeView dv = BaiDauEpisode_GetView();
+                player.position = dv.player;
+                Entity_SetPosition(player.agentId, player.position);
+                devJumpEpPending = 0;
+            }
+            currentScreen = SCREEN_GAME;
+        } else if (devAct == UI_DEV_ACT_MOBA_1V1) {
+            hubAct = UI_HUB_ACT_PVP_1V1;
+        } else if (devAct == UI_DEV_ACT_MOBA_2V2) {
+            hubAct = UI_HUB_ACT_PVP_2V2;
+        } else if (devAct == UI_DEV_ACT_BOSS_CLASSIC) {
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
+            GameScreen_SetMode(GAME_MODE_BOSS);
+            GameScreen_Init(&player);
+            currentScreen = SCREEN_GAME;
+        } else if (devAct == UI_DEV_ACT_HOST_ONLINE) {
+            hubAct = UI_HUB_ACT_HOST_ONLINE;
+        } else if (devAct == UI_DEV_ACT_SANDBOX) {
+            hubAct = UI_HUB_ACT_SANDBOX;
+        } else if (devAct == UI_DEV_ACT_VFX_TESTER) {
+            hubAct = UI_HUB_ACT_VFX_TESTER;
+        } else if (devAct == UI_DEV_ACT_OPEN_CHAR_CREATE) {
+            charCreateAllowBack = true;
+            pendingTransition = 1;
+            menuFadePhase = 1;
+        } else if (devAct == UI_DEV_ACT_RETURN_TEST_HUB) {
+            homeReturnScreen = SCREEN_TEST_HUB;
+            titleBackdropReady = false;
+            currentScreen = SCREEN_TEST_HUB;
+            continue;
+        }
+
+        if (hubAct == UI_HUB_ACT_OPEN_DEV) {
+            UI_DevDrawer_Open();
+        } else if (hubAct == UI_HUB_ACT_NEW_GAME) {
+            charCreateAllowBack = true;
+            pendingTransition = 1;
+            menuFadePhase = 1;
+        } else if (hubAct == UI_HUB_ACT_CONTINUE_STORY) {
+            pendingTransition = 3;
+            menuFadePhase = 1;
+        } else if (hubAct == UI_HUB_ACT_EXPLORE_REALM) {
             if (hubParam == UI_HUB_LOCATION_LAM_KINH) {
                 GameScreen_SetExploreLamKinh(true, baiDauSavePath);
             } else if (hubParam == UI_HUB_LOCATION_LAM_KINH_CITADEL) {
@@ -1546,13 +1901,11 @@ int main(int argc, char **argv) {
             GameScreen_Init(&player);
             currentScreen = SCREEN_GAME;
         } else if (hubAct == UI_HUB_ACT_PVP_1V1) {
-            GameScreen_SetMode(GAME_MODE_PVP_ESCORT_1V1);
-            GameScreen_Init(&player);
-            currentScreen = SCREEN_GAME;
+            pendingTransition = 4;
+            menuFadePhase = 1;
         } else if (hubAct == UI_HUB_ACT_PVP_2V2) {
-            GameScreen_SetMode(GAME_MODE_PVP_ESCORT_2V2);
-            GameScreen_Init(&player);
-            currentScreen = SCREEN_GAME;
+            pendingTransition = 5;
+            menuFadePhase = 1;
         } else if (hubAct == UI_HUB_ACT_HOST_ONLINE) {
             if (!Net_OnlineAvailable())
                 snprintf(menuOnlineMsg, sizeof(menuOnlineMsg), "BUILD CHUA BAT EOS — cmake -DWUXING_EOS=ON");
@@ -1568,15 +1921,128 @@ int main(int argc, char **argv) {
                 menuOnlinePending = 2;
             }
         } else if (hubAct == UI_HUB_ACT_SANDBOX) {
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
             currentScreen = SCREEN_SKILL_SANDBOX;
             if (Entity_GetAgent(player.agentId) == NULL) {
                 player.agentId = Entity_SpawnAgent(player.position, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
             }
             Entity_RestoreMana(player.agentId, 1000.0f);
         } else if (hubAct == UI_HUB_ACT_VFX_TESTER) {
+            for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                    MapManager_SetActiveIndex(mi);
+                    break;
+                }
+            }
             currentScreen = SCREEN_VFX_TESTER;
         } else if (hubAct == UI_HUB_ACT_EXIT) {
             break;
+        }
+        continue;
+    }
+
+    if (currentScreen == SCREEN_CHAR_CREATE) {
+        if (verifyHairDir) {
+            static const struct {
+                const char *file; bool female; const char *hair; int color; bool closeUp; float yaw;
+            } kHairShots[] = {
+                { "01_m_ngan_tu_nhien_ear.png",   false, "toc_mh_ngan_tu_nhien",  0, true,  1.45f },
+                { "02_m_ngan_thu_sinh_ear.png",   false, "toc_mh_ngan_thu_sinh",  0, true,  1.45f },
+                { "03_m_duoi_ngua_ear.png",       false, "toc_mh_duoi_ngua",      0, true,  1.50f },
+                { "04_m_bui_ear.png",             false, "toc_mh_bui_co_trang",   0, true,  1.45f },
+                { "05_f_ngan_tu_nhien_ear.png",   true,  "toc_mh_ngan_tu_nhien",  0, true,  1.45f },
+                { "06_f_duoi_ngua_ear.png",       true,  "toc_mh_duoi_ngua",      0, true,  1.45f },
+                { "07_f_dai_suon_vai_ear.png",    true,  "toc_mh_dai_suon_vai",   0, true,  1.50f },
+                { "08_f_dai_suon_vai_back.png",   true,  "toc_mh_dai_suon_vai",   0, true,  2.95f },
+            };
+            static int s_vhIdx = 0;
+            static int s_vhWarm = 0;
+            if (s_vhIdx >= (int)(sizeof(kHairShots) / sizeof(kHairShots[0]))) break;
+            if (s_vhWarm == 0) {
+                UI_CharCreate_DebugSetView(kHairShots[s_vhIdx].female, kHairShots[s_vhIdx].hair,
+                                           kHairShots[s_vhIdx].color, kHairShots[s_vhIdx].closeUp,
+                                           kHairShots[s_vhIdx].yaw, 0);
+            }
+            BeginDrawing();
+            (void)UI_CharCreate_UpdateDraw(1.0f / 60.0f);
+            EndDrawing();
+            if (++s_vhWarm >= 3) {
+                char outPath[1024];
+                snprintf(outPath, sizeof(outPath), "%s/%s", verifyHairDir, kHairShots[s_vhIdx].file);
+                Image img = LoadImageFromScreen();
+                if (!ExportImage(img, outPath)) captureExportFailed = true;
+                UnloadImage(img);
+                s_vhWarm = 0;
+                s_vhIdx++;
+            }
+            continue;
+        }
+        if (verifyGroomDir) {
+            static const struct {
+                const char *file; bool female; const char *hair;
+                const char *brow; const char *beard; int color; float yaw;
+            } kGroomShots[] = {
+                { "01_brow_kiem_mi_m.png",         false, "toc_mh_ngan_tu_nhien", "long_may_kiem_mi",    "",               0, 0.14f },
+                { "02_brow_tuong_quan_m.png",      false, "toc_mh_bui_co_trang",  "long_may_tuong_quan", "",               0, 0.14f },
+                { "03_brow_thu_sinh_m.png",        false, "toc_mh_ngan_thu_sinh", "long_may_thu_sinh",   "",               0, 0.14f },
+                { "04_brow_dao_nhan_silver_m.png", false, "toc_mh_bui_co_trang",  "long_may_dao_nhan",   "rau_tien_ong",   5, 0.16f },
+                { "05_brow_lieu_diep_f.png",       true,  "toc_mh_dai_suon_vai",  "long_may_lieu_diep",  "",               0, 0.14f },
+                { "06_brow_phuong_vi_f.png",       true,  "toc_mh_duoi_ngua",     "long_may_phuong_vi",  "",               1, 0.14f },
+                { "07_beard_lang_tu_m.png",        false, "toc_mh_ngan_tu_nhien", "long_may_kiem_mi",    "rau_lang_tu",    0, 0.24f },
+                { "08_beard_kiem_khach_m.png",     false, "toc_mh_duoi_ngua",     "long_may_kiem_mi",    "rau_kiem_khach",    0, -0.58f },
+                { "09_beard_tam_chom_m.png",       false, "toc_mh_bui_co_trang",  "long_may_thu_sinh",   "rau_tam_chom",      0, 0.22f },
+                { "10_beard_quai_non_front.png",   false, "toc_mh_ngan_tu_nhien", "long_may_tuong_quan", "rau_quai_non",      0, -0.64f },
+                { "11_beard_quai_non_side.png",    false, "toc_mh_ngan_tu_nhien", "long_may_tuong_quan", "rau_quai_non",      1, 0.72f },
+                { "12_beard_quai_non_ngan_f.png",  false, "toc_mh_duoi_ngua",     "long_may_kiem_mi",    "rau_quai_non_ngan", 0, -0.66f },
+                { "13_beard_quai_non_ngan_s.png",  false, "toc_mh_ngan_tu_nhien", "long_may_kiem_mi",    "rau_quai_non_ngan", 1, 0.24f },
+                { "14_beard_son_duong_m.png",      false, "toc_mh_ngan_thu_sinh", "long_may_thu_sinh",   "rau_son_duong",     0, 0.20f },
+                { "15_beard_tien_ong_side.png",    false, "toc_mh_bui_co_trang",  "long_may_dao_nhan",   "rau_tien_ong",      5, 0.78f },
+                { "16_beard_tien_ong_ink.png",     false, "toc_mh_bui_co_trang",  "long_may_dao_nhan",   "rau_tien_ong",      0, 0.18f },
+            };
+            static int s_vgIdx = 0;
+            static int s_vgWarm = 0;
+            if (s_vgIdx >= (int)(sizeof(kGroomShots) / sizeof(kGroomShots[0]))) break;
+            if (s_vgWarm == 0) {
+                UI_CharCreate_DebugSetView(kGroomShots[s_vgIdx].female, kGroomShots[s_vgIdx].hair,
+                                           kGroomShots[s_vgIdx].color, true, kGroomShots[s_vgIdx].yaw, 0);
+                UI_CharCreate_DebugSetGroom(kGroomShots[s_vgIdx].brow, kGroomShots[s_vgIdx].beard);
+            }
+            BeginDrawing();
+            (void)UI_CharCreate_UpdateDraw(1.0f / 60.0f);
+            EndDrawing();
+            if (++s_vgWarm >= 3) {
+                char outPath[1024];
+                snprintf(outPath, sizeof(outPath), "%s/%s", verifyGroomDir, kGroomShots[s_vgIdx].file);
+                Image img = LoadImageFromScreen();
+                if (!ExportImage(img, outPath)) captureExportFailed = true;
+                UnloadImage(img);
+                s_vgWarm = 0;
+                s_vgIdx++;
+            }
+            continue;
+        }
+        Audio_PlayMusic(MUS_MENU_WUXIA);
+        BeginDrawing();
+        UICharCreateAction ccAct = UI_CharCreate_UpdateDraw(unscaledSimDt);
+        if (menuFadeAlpha > 0.005f) {
+            DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                          ColorAlpha((Color){ 6, 8, 12, 255 }, menuFadeAlpha));
+        }
+        EndDrawing();
+
+        if (ccAct == UI_CHAR_CREATE_BACK) {
+            UI_CharCreate_Close();
+            pendingTransition = 6;
+            menuFadePhase = 1;
+        } else if (ccAct == UI_CHAR_CREATE_CONFIRM) {
+            UI_CharCreate_Close();
+            pendingTransition = 2; // Fresh Bãi Dâu Episode 1 (BEAT_CAKE)!
+            menuFadePhase = 1;
         }
         continue;
     }
@@ -1626,7 +2092,8 @@ int main(int argc, char **argv) {
             Net_Stop();
             GameScreen_SetOnlineCode(NULL);
             roomCode[0] = '\0';
-            currentScreen = SCREEN_MAIN_MENU;
+            if (homeReturnScreen == SCREEN_MAIN_MENU) titleBackdropReady = false;
+            currentScreen = homeReturnScreen;
         }
         continue;
     }
@@ -1656,7 +2123,10 @@ int main(int argc, char **argv) {
             Entity_RestoreMana(player.agentId, 1000.0f);
         }
         if (!UI_Wardrobe_IsOpen()) UpdateUIPanel(GetMousePosition(), &uiState); // wardrobe modal must not leak clicks to panel below
-        if (uiState.requestedBackToMenu) currentScreen = SCREEN_MAIN_MENU;
+        if (uiState.requestedBackToMenu) {
+            if (homeReturnScreen == SCREEN_MAIN_MENU) titleBackdropReady = false;
+            currentScreen = homeReturnScreen;
+        }
 
         UpdateSandbox(&player, &enemy, dt, &uiState, &mouseTarget3D);
         CameraFX_Update(&camera, unscaledSimDt);
@@ -2031,7 +2501,8 @@ int main(int argc, char **argv) {
 
         VFXTest_SetPlayerYaw(s_vfxPlayerYaw);
         if (VFXTest_UpdateAndHandleInput(player.position, mouseTarget3D, testAtlasTex, globalParticleTex)) {
-            currentScreen = SCREEN_MAIN_MENU;
+            if (homeReturnScreen == SCREEN_MAIN_MENU) titleBackdropReady = false;
+            currentScreen = homeReturnScreen;
         }
         if (!renderVFXMode) CameraFX_Update(&camera, unscaledSimDt);
     } else if (currentScreen == SCREEN_GAME) {
@@ -2103,20 +2574,16 @@ int main(int argc, char **argv) {
             }
         }
         if (GameScreen_RequestedBackToMenu()) {
-            currentScreen = SCREEN_MAIN_MENU;
+            currentScreen = homeReturnScreen;
+            if (homeReturnScreen == SCREEN_MAIN_MENU) {
+                titleBackdropReady = false;
+                menuFadeAlpha = 1.0f;
+                menuFadePhase = 2;
+            }
             // Leaving a net match tears the session down (EOS: closes P2P +
             // leaves the lobby) so TAO PHONG / NHAP MA work again from the menu.
             Net_Stop();
             GameScreen_SetOnlineCode(NULL);
-            // The match pinned SONG_QUAO + its ring-out bounds — hand the
-            // sandbox its DEFAULT_ARENA world back (bounds are global; a
-            // sandbox player outside the match circle would fall forever).
-            for (int i = 0; i < MapManager_GetCount(); i++) {
-                if (strcmp(MapManager_GetName(i), "DEFAULT_ARENA") == 0) {
-                    MapManager_SetActiveIndex(i);
-                    break;
-                }
-            }
             Entity_SetArenaBounds((Vector3){ 6.0f, 0.0f, 4.4f }, 18.0f);
             player.position = (Vector3){ -11.0f, 0.0f, 4.4f }; // sandbox home
             Entity_SetPosition(player.agentId, player.position);
@@ -2786,6 +3253,80 @@ int main(int argc, char **argv) {
             }
         } else if (currentScreen == SCREEN_GAME) {
             GameScreen_DrawHUD(&player);
+            if (UI_DevDrawer_IsOpen()) {
+                int inGameDevParam = 0;
+                UIDevAction inGameDevAct = UI_DevDrawer_UpdateDraw(&inGameDevParam);
+                if (inGameDevAct == UI_DEV_ACT_JUMP_EPISODE && GameScreen_IsExploreLamKinh()) {
+                    BaiDauEpisode_DevJumpToEpisode(inGameDevParam);
+                    BaiDauEpisodeView dv = BaiDauEpisode_GetView();
+                    player.position = dv.player;
+                    Entity_SetPosition(player.agentId, player.position);
+                } else if (inGameDevAct == UI_DEV_ACT_MOBA_1V1) {
+                    pendingTransition = 4;
+                    menuFadePhase = 1;
+                } else if (inGameDevAct == UI_DEV_ACT_MOBA_2V2) {
+                    pendingTransition = 5;
+                    menuFadePhase = 1;
+                } else if (inGameDevAct == UI_DEV_ACT_BOSS_CLASSIC) {
+                    for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                        if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                            MapManager_SetActiveIndex(mi);
+                            break;
+                        }
+                    }
+                    GameScreen_SetMode(GAME_MODE_BOSS);
+                    GameScreen_Init(&player);
+                } else if (inGameDevAct == UI_DEV_ACT_SANDBOX) {
+                    for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                        if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                            MapManager_SetActiveIndex(mi);
+                            break;
+                        }
+                    }
+                    currentScreen = SCREEN_SKILL_SANDBOX;
+                } else if (inGameDevAct == UI_DEV_ACT_VFX_TESTER) {
+                    for (int mi = 0; mi < MapManager_GetCount(); mi++) {
+                        if (strcmp(MapManager_GetName(mi), "DEFAULT_ARENA") == 0) {
+                            MapManager_SetActiveIndex(mi);
+                            break;
+                        }
+                    }
+                    currentScreen = SCREEN_VFX_TESTER;
+                } else if (inGameDevAct == UI_DEV_ACT_OPEN_CHAR_CREATE) {
+                    charCreateAllowBack = true;
+                    pendingTransition = 1;
+                    menuFadePhase = 1;
+                } else if (inGameDevAct == UI_DEV_ACT_RETURN_TEST_HUB) {
+                    Net_Stop();
+                    GameScreen_SetOnlineCode(NULL);
+                    homeReturnScreen = SCREEN_TEST_HUB;
+                    titleBackdropReady = false;
+                    currentScreen = SCREEN_TEST_HUB;
+                } else if (inGameDevAct == UI_DEV_ACT_EXPLORE_LOCATION) {
+                    if (inGameDevParam == UI_HUB_LOCATION_LAM_KINH)
+                        GameScreen_SetExploreLamKinh(true, baiDauSavePath);
+                    else if (inGameDevParam == UI_HUB_LOCATION_LAM_KINH_CITADEL)
+                        GameScreen_SetExploreLamKinhCitadel(true);
+                    else if (inGameDevParam == UI_HUB_LOCATION_NUI_MAT_RONG)
+                        GameScreen_SetExploreNuiMatRong(true);
+                    else if (inGameDevParam == UI_HUB_LOCATION_CO_LOA)
+                        GameScreen_SetExploreCoLoa(true);
+                    else if (inGameDevParam == UI_HUB_LOCATION_DO_BAN)
+                        GameScreen_SetExploreDoBan(true);
+                    else if (inGameDevParam == UI_HUB_LOCATION_GIA_DINH)
+                        GameScreen_SetExploreGiaDinh(true);
+                    else if (inGameDevParam == UI_HUB_LOCATION_HO_CITADEL)
+                        GameScreen_SetExploreHoCitadel(true);
+                    else
+                        GameScreen_SetExploreRealm(inGameDevParam);
+                    GameScreen_SetMode(GAME_MODE_EXPLORE);
+                    GameScreen_Init(&player);
+                }
+            }
+            if (menuFadeAlpha > 0.005f) {
+                DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                              ColorAlpha((Color){ 6, 8, 12, 255 }, menuFadeAlpha));
+            }
         }
 
         const bool showRootDiagnostics = (currentScreen != SCREEN_VFX_TESTER &&
@@ -3015,6 +3556,7 @@ int main(int argc, char **argv) {
   Wardrobe_SaveGlobal();
 
   GameScreen_Shutdown();
+  UI_CharCreate_Shutdown();
   // Maps release owned meshes and restore environment hooks while their dependencies live.
   MapManager_Unload();
   UnloadTexture(globalParticleTex);

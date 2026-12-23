@@ -2,6 +2,7 @@
 
 #include "audio/voice_system.h"
 #include "character/modular_character.h"
+#include "character/appearance_recipe.h"
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "core/resource_manager.h"
@@ -9,6 +10,7 @@
 #include "maps/worlds/bai_dau/bai_dau.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "story/story_loc.h"
+#include "story/story_name_subst.h"
 #include "story/story_novel.h"
 #include "ui/ui_theme.h"
 
@@ -402,35 +404,87 @@ typedef enum {
 
 typedef struct {
     const char *body;
+    const char *head; // Optional Tier-3 MODULAR_SLOT_HEAD archetype (auto-fallback if absent)
     const char *shirt;
     const char *pants;
     const char *hair;
+    const char *eyebrows;
     const char *beard;
     const char *hat;
     float height;
-    Color tint;
+    int skinToneIdx;
+    int hairColorIdx;
+    int faceDetailId;
+    float morphs[FACE_MORPH_COUNT];
+    Color shirtTint;
+    Color pantsTint;
     Color fallbackFabric;
 } CastDef;
 
 static const CastDef s_castDefs[CAST_COUNT] = {
-    [CAST_ONG_TU] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                      "rau_tien_ong", NULL, 1.65f, {163, 157, 130, 255}, {107, 77, 53, 255}},
-    [CAST_BA_CHIN] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
-                      NULL, NULL, 1.56f, {229, 208, 157, 255}, {98, 95, 66, 255}},
-    [CAST_BA_LUU] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
-                     NULL, "non_la_hiep_khach", 1.47f, {169, 139, 144, 255}, {105, 70, 76, 255}},
-    [CAST_ONG_PHAC] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                       "rau_son_duong", NULL, 1.62f, {172, 156, 143, 255}, {107, 86, 73, 255}},
-    [CAST_HANH] = {"female_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_nu_hiep_truong_phat",
-                   NULL, NULL, 1.62f, {233, 203, 180, 255}, {100, 79, 90, 255}},
-    [CAST_DUC] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                  "rau_tam_chom", NULL, 1.79f, {189, 195, 175, 255}, {97, 86, 65, 255}},
-    [CAST_COI] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                  NULL, NULL, 1.61f, {197, 219, 181, 255}, {95, 103, 81, 255}},
-    [CAST_TU] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                 "rau_kiem_khach", NULL, 1.64f, {228, 179, 139, 255}, {126, 104, 72, 255}},
-    [CAST_TI] = {"male_body", "ao_so_nhap_nam", "quan_so_nhap_1", "toc_co_trang_kiem_hiep",
-                 NULL, NULL, 1.18f, {233, 203, 147, 255}, {146, 103, 65, 255}},
+    [CAST_ONG_TU] = {
+        "male_body", "head_m_elder", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_bui_co_trang", NULL, "rau_tien_ong", NULL, 1.65f,
+        3, 5, FACE_DETAIL_ELDER,
+        {-0.10f, -0.15f, 0.10f, -0.20f, -0.20f, -0.10f, 0.22f, 0.10f, 0.0f, -0.10f, 0.72f},
+        {138, 108, 84, 255}, {92, 82, 74, 255}, {107, 77, 53, 255}
+    },
+    [CAST_BA_CHIN] = {
+        "female_body", "head_f_village", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_van_bui_cao", NULL, NULL, NULL, 1.56f,
+        2, 4, FACE_DETAIL_ELDER,
+        {0.28f, 0.15f, -0.05f, 0.22f, -0.08f, -0.12f, 0.05f, 0.10f, 0.20f, 0.05f, 0.35f},
+        {148, 136, 98, 255}, {94, 88, 76, 255}, {98, 95, 66, 255}
+    },
+    [CAST_BA_LUU] = {
+        "female_body", "head_f_elder", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_bui_co_trang", NULL, NULL, "non_la_hiep_khach", 1.47f,
+        3, 5, FACE_DETAIL_GAUNT,
+        {-0.22f, -0.15f, 0.0f, -0.32f, -0.22f, -0.22f, 0.12f, 0.05f, -0.10f, -0.15f, 0.85f},
+        {136, 104, 114, 255}, {90, 82, 86, 255}, {105, 70, 76, 255}
+    },
+    [CAST_ONG_PHAC] = {
+        "male_body", "head_m_rugged", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_ngan_tu_nhien", NULL, "rau_son_duong", NULL, 1.62f,
+        3, 4, FACE_DETAIL_WEATHERED,
+        {0.18f, 0.42f, 0.10f, 0.15f, -0.12f, 0.05f, 0.15f, 0.20f, -0.05f, -0.22f, 0.48f},
+        {146, 118, 98, 255}, {98, 90, 82, 255}, {107, 86, 73, 255}
+    },
+    [CAST_HANH] = {
+        "female_body", "head_f_village", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_hai_bim", NULL, NULL, NULL, 1.62f,
+        0, 0, FACE_DETAIL_BLUSH,
+        {-0.12f, -0.18f, 0.08f, 0.18f, 0.22f, 0.15f, -0.06f, -0.08f, 0.10f, 0.08f, 0.0f},
+        {182, 134, 148, 255}, {96, 92, 104, 255}, {100, 79, 90, 255}
+    },
+    [CAST_DUC] = {
+        "male_body", "head_m_rugged", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_duoi_ngua", NULL, "rau_tam_chom", NULL, 1.79f,
+        4, 0, FACE_DETAIL_WEATHERED,
+        {0.38f, 0.60f, 0.08f, 0.25f, -0.10f, 0.05f, 0.12f, 0.25f, 0.10f, -0.20f, 0.15f},
+        {142, 128, 102, 255}, {92, 86, 78, 255}, {97, 86, 65, 255}
+    },
+    [CAST_COI] = {
+        "male_body", "head_m_scholar", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_ngan_thu_sinh", NULL, NULL, NULL, 1.61f,
+        1, 1, FACE_DETAIL_NONE,
+        {-0.35f, -0.32f, 0.05f, -0.05f, 0.20f, 0.10f, -0.05f, -0.10f, 0.18f, 0.12f, 0.0f},
+        {126, 152, 118, 255}, {90, 96, 92, 255}, {95, 103, 81, 255}
+    },
+    [CAST_TU] = {
+        "male_body", "head_m_wanderer", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_lang_tu", NULL, "rau_kiem_khach", NULL, 1.64f,
+        2, 2, FACE_DETAIL_NONE,
+        {0.18f, 0.10f, -0.05f, 0.15f, 0.20f, 0.05f, -0.05f, 0.08f, 0.28f, 0.08f, 0.05f},
+        {178, 146, 104, 255}, {98, 90, 80, 255}, {126, 104, 72, 255}
+    },
+    [CAST_TI] = {
+        "male_body", "head_m_youth", "ao_so_nhap_nam", "quan_so_nhap_1",
+        "toc_mh_ngan_thu_sinh", NULL, NULL, NULL, 1.18f,
+        1, 0, FACE_DETAIL_BLUSH,
+        {0.28f, -0.18f, -0.32f, 0.18f, 0.55f, 0.05f, -0.32f, -0.12f, 0.20f, 0.18f, -0.20f},
+        {196, 142, 98, 255}, {108, 92, 78, 255}, {146, 103, 65, 255}
+    },
 };
 
 typedef struct {
@@ -477,6 +531,11 @@ typedef struct {
 } EpisodeState;
 
 static EpisodeState s;
+static bool s_ch1JustCompleted = false;
+static char s_subSpeakerBuf[64];
+static char s_subLineBuf[512];
+static char s_subTitleBuf[192];
+static char s_subObjBuf[256];
 
 // Modular render caches belong to the instance address. Keep assets separate
 // so the story reset after the intro never moves an instance or loses a sound.
@@ -574,6 +633,11 @@ static void CompleteBeat(void)
         PlayerProfile_SetStoryFlag(NHQ_STORY_FLAG_QI_AWAKENED);
         PlayerProfile_SetStoryFlag(NHQ_STORY_FLAG_MASTERED);
         PlayerProfile_MarkDirty();
+    } else if (completedBeat == BEAT_H14_CO_LOA_LEAD &&
+               !PlayerProfile_HasStoryFlag(PLAYER_STORY_FLAG_CH1_COMPLETED)) {
+        PlayerProfile_SetStoryFlag(PLAYER_STORY_FLAG_CH1_COMPLETED);
+        PlayerProfile_SaveGlobal();
+        s_ch1JustCompleted = true;
     }
     s.beat++;
     s.trainingFinishes = 0;
@@ -1225,7 +1289,9 @@ static void LoadCast(bool prewarm)
             loadout.itemIndices[MODULAR_SLOT_LEGS] < 0) {
             continue;
         }
+        loadout.itemIndices[MODULAR_SLOT_HEAD] = LoadedPart(def->head, MODULAR_SLOT_HEAD);
         loadout.itemIndices[MODULAR_SLOT_HAIR] = LoadedPart(def->hair, MODULAR_SLOT_HAIR);
+        loadout.itemIndices[MODULAR_SLOT_EYEBROWS] = LoadedPart(def->eyebrows, MODULAR_SLOT_EYEBROWS);
         loadout.itemIndices[MODULAR_SLOT_BEARD] = LoadedPart(def->beard, MODULAR_SLOT_BEARD);
         loadout.itemIndices[MODULAR_SLOT_HEADGEAR] = LoadedPart(def->hat, MODULAR_SLOT_HEADGEAR);
 
@@ -1233,6 +1299,10 @@ static void LoadCast(bool prewarm)
         ModularInstance_Init(figure, MODULAR_TIER_HERO);
         figure->useUniqueGpuBuffers = privateBuffers;
         if (!ModularInstance_ApplyLoadout(figure, &loadout, 0, false)) continue;
+        Appearance_ApplyToInstance(figure, def->skinToneIdx, def->hairColorIdx,
+                                   def->faceDetailId, def->morphs, FACE_MORPH_COUNT);
+        ModularInstance_SetSlotTint(figure, MODULAR_SLOT_TORSO, def->shirtTint);
+        ModularInstance_SetSlotTint(figure, MODULAR_SLOT_LEGS, def->pantsTint);
         s_assets.cast[i].ready = true;
         // These are the two opening villagers at the cake stall. Their fitted
         // clothing would otherwise be uploaded inside the transparent pass.
@@ -1707,7 +1777,7 @@ static void DrawCast(CastId id, Vector3 at, Vector2 facing, float gait, float at
     figure->scale = scale;
     ModularInstance_UpdateCloth(figure, s.characterFrameDt);
     if (tilt != 0.0f) CharacterModel_SetBodyTilt(tilt, 0.0f, 0.85f);
-    ModularInstance_DrawWithState(figure, &figure->animState, at, yaw, scale, SceneTint(def->tint));
+    ModularInstance_DrawWithState(figure, &figure->animState, at, yaw, scale, SceneTint(WHITE));
     if (tilt != 0.0f) CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
 }
 
@@ -2209,18 +2279,30 @@ bool BaiDauEpisode_GetOpenWorldQuest(StoryQuestDef *out)
         "Hồi 14 · Qua những mái nhà màu chàm",
     };
     const int epIdx = (beat->episodeNum >= 1 && beat->episodeNum <= 14) ? beat->episodeNum : 0;
+    const char *pName = PlayerProfile_GetDisplayName();
     char actKey[16];
     snprintf(actKey, sizeof(actKey), "act_%d", epIdx);
     *out = (StoryQuestDef){
         .questId = -1,
         .actNumber = beat->episodeNum,
         .actTitleVN = StoryLoc_GetString(actKey, kEpTitles[epIdx]),
-        .titleVN = beat->title,
-        .objectiveTextVN = prompt ? prompt : beat->objective,
-        .summaryVN = beat->objective,
+        .titleVN = StoryName_Subst(beat->title, pName, s_subTitleBuf, sizeof(s_subTitleBuf)),
+        .objectiveTextVN = StoryName_Subst(prompt ? prompt : beat->objective, pName, s_subObjBuf, sizeof(s_subObjBuf)),
+        .summaryVN = StoryName_Subst(beat->objective, pName, s_subLineBuf, sizeof(s_subLineBuf)),
         .objType = STORY_OBJ_TALK_NPC,
     };
     return true;
+}
+
+static float ComputeUtf8RevealBytes(const char *text, float elapsedSec)
+{
+    if (!text || !text[0]) return 0.0f;
+    size_t len = strlen(text);
+    if (elapsedSec < 0.0f) elapsedSec = 0.0f;
+    size_t target = (size_t)(elapsedSec * 72.0f) + 6u;
+    if (target >= len) return (float)len;
+    while (target > 0 && ((unsigned char)text[target] & 0xC0u) == 0x80u) target--;
+    return (float)target;
 }
 
 bool BaiDauEpisode_GetOpenWorldDialogue(StoryDialogueView *out)
@@ -2228,20 +2310,24 @@ bool BaiDauEpisode_GetOpenWorldDialogue(StoryDialogueView *out)
     if (!out || !BaiDauEpisode_IsSceneActive()) return false;
     const int capIdx = ActiveCaptionIndex();
     const Caption *caption = (capIdx >= 0 && s.scene) ? &s.scene->captions[capIdx] : NULL;
-    const char *speaker = caption && caption->speaker ? caption->speaker : "Bãi Dâu";
+    const char *speaker = caption && caption->speaker ? caption->speaker : "";
     const char *line = caption ? caption->line : "";
+    float capStart = caption ? caption->start : 0.0f;
     if (caption && s.scene) {
         char lineKey[64];
         snprintf(lineKey, sizeof(lineKey), "%s_%d", s_sceneIds[s.scene->kind], capIdx);
         const char *locSpeaker = speaker;
         line = StoryLoc_GetLine(lineKey, &locSpeaker, speaker, line);
-        speaker = locSpeaker && locSpeaker[0] ? locSpeaker : "Bãi Dâu";
+        speaker = (locSpeaker && locSpeaker[0]) ? locSpeaker : "";
     }
+    const char *pName = PlayerProfile_GetDisplayName();
+    speaker = StoryName_Subst(StoryName_SubstSpeaker(speaker, pName), pName, s_subSpeakerBuf, sizeof(s_subSpeakerBuf));
+    line = StoryName_Subst(line, pName, s_subLineBuf, sizeof(s_subLineBuf));
     *out = (StoryDialogueView){
         .open = true,
         .speakerName = speaker,
         .fullText = line,
-        .revealChars = (float)strlen(line),
+        .revealChars = ComputeUtf8RevealBytes(line, s.sceneClock - capStart),
         .timedScene = true,
     };
     return true;
@@ -2281,6 +2367,44 @@ void BaiDauEpisode_SkipScene(void)
 int BaiDauEpisode_GetTotalBeats(void)
 {
     return BEAT_COUNT;
+}
+
+bool BaiDauEpisode_ConsumeChapter1JustCompleted(void)
+{
+    if (!s_ch1JustCompleted) return false;
+    s_ch1JustCompleted = false;
+    return true;
+}
+
+void BaiDauEpisode_GetChapterProgress(int *outCompletedBeats, int *outTotalBeats,
+                                      int *outCurrentEpisode, int *outTotalEpisodes)
+{
+    int completed = 0;
+    int ep = 1;
+    if (s.active) {
+        completed = s.beat;
+        if (completed < 0) completed = 0;
+        if (completed > BEAT_COUNT) completed = BEAT_COUNT;
+        ep = BaiDauEpisode_GetCurrentEpisode();
+    } else if (PlayerProfile_IsChapter1Completed()) {
+        completed = BEAT_COUNT;
+        ep = 14;
+    }
+    if (outCompletedBeats) *outCompletedBeats = completed;
+    if (outTotalBeats) *outTotalBeats = BEAT_COUNT;
+    if (outCurrentEpisode) *outCurrentEpisode = ep;
+    if (outTotalEpisodes) *outTotalEpisodes = 14;
+}
+
+void BaiDauEpisode_ResetSaveFile(const char *savePath)
+{
+    s_ch1JustCompleted = false;
+    if (savePath && savePath[0] != '\0') {
+        (void)remove(savePath);
+    }
+    if (StoryNovel_IsLoaded()) {
+        StoryNovel_ResetProgress();
+    }
 }
 
 int BaiDauEpisode_GetCurrentEpisode(void)

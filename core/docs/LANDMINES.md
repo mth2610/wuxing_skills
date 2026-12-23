@@ -4041,10 +4041,29 @@ Guard: `TestCloudCoherence` in `core/tests/guidance_physics_test.c`.
 World-space GPU ribbon camera transforms: see `ENGINE_LANDMINES.md`,
 "GPU world-space draws must resolve the camera view explicitly".
 
+### Stripes and dark seams on overlapping SSF droplets
+
+**Symptom** — A screen-aligned grid breaks up highlights on a moving water body.
+Sparse horizontal and vertical depth samples repeat the same offsets across
+adjacent pixels. Differentiating across a gap also turns a depth jump into a
+dark rim.
+
+**Rule** — Sample a dense disk in view depth. Reject background and other
+materials. Limit the normal fit to the local depth layer and scale the jump
+limit with the projected texel size. Compare `GUIDED LIQUID` at frames 40 and
+75 against both dark and white plates. For `TSUNAMI SWE`, keep the scene copy
+and the draw together in the refraction stage. Sampling a previous frame
+changes the apparent colour even when both effects use `LiquidWaterShade`.
+On the SWE triangle batch, bind scene colour as `texture0` with `rlSetTexture`
+and depth separately via `SetShaderValueTexture`. With both samplers custom,
+a black plate rendered white through the wave. Rebind after a batch flush.
+Spray uses alpha over the sheet because the snapshot predates both draws.
+
 ## Patch Log
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-23 | Codex | SSF stripes and shared water shading | `core/liquid/shaders/liquid_depth_narrow_range.fs`, `core/liquid/shaders/liquid_surface.fs`, `core/composition/visual_composer.c` | Ground-truth |
 | 2026-12-03 | Codex | Simulated gas solver, shader and compositor locations | `environment/volumetric/volumetric_gas.c`, `environment/volumetric/gas_sim.c`, `environment/volumetric/shaders/gas_volume.fs` | Ground-truth |
 | 2026-10-09 | Codex | Bounded field response without longitudinal drift | core/motion/motion_path_transport.h; core/tests/motion_path_response_test.c | Ground-truth |
 | 2026-10-09 | Codex | Force guidance versus prescribed spline transport | core/motion/motion_path_transport.h; core/trails/trail_ribbon.c; core/tests/ribbon_path_transport_test.c | Ground-truth |

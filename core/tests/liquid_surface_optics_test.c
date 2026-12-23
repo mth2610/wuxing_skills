@@ -159,10 +159,21 @@ int main(void)
         bad++;
     } else {
         CHECK(strstr(shader, "min(kernelThickness, max(0.022, depthGap * 1.25))") != NULL);
-        CHECK(strstr(shader, "return vec3(-dh.x, 0.0, -dh.y);") != NULL);
-        CHECK(strstr(shader, "waveSlope -= worldNormal * dot(waveSlope, worldNormal);") != NULL);
-        /* The tangent-space normal that was being added to a world normal. */
-        CHECK(strstr(shader, "vec3(-dh.x, 1.0") == NULL);
+        char *water = ReadFile("core/shaders/common/liquid_water.glsl");
+        char *swe = ReadFile("core/shaders/tsunami_swe.fs");
+        CHECK(water && strstr(water, "return vec3(-dh.x, 0.0, -dh.y);"));
+        CHECK(water && strstr(water, "waveSlope -= worldNormal * dot(waveSlope, worldNormal);"));
+        CHECK(water && !strstr(water, "vec3(-dh.x, 1.0"));
+        CHECK(water && strstr(water, "through * (1.0 - water.fresnel)"));
+        CHECK(water && strstr(water, "log(1.0 + 1.65 * depth"));
+        CHECK(swe && strstr(swe, "water.radiance + water.transmission * scene"));
+        CHECK(strstr(shader, "refractedScene * transmittance + waterLight.radiance"));
+        const char *shared[] = {"LiquidWaterShade(", "LiquidWaterNormal(", "LiquidRefractOffset(", "LiquidFoamPattern("};
+        for (int i = 0; i < 4; ++i) {
+            CHECK(swe && strstr(swe, shared[i]) && strstr(shader, shared[i]));
+        }
+        free(swe);
+        free(water);
         /* The regression itself (0262068): the receiver creating a column. */
         CHECK(strstr(shader, "max(kernelThickness, min(0.40") == NULL);
         /* The missing neighbour must be excluded, not substituted. */

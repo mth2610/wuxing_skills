@@ -355,6 +355,16 @@ static void TuneByName(SpringBone *b)
         b->boneRadius = 0.014f;
         b->isSleeve = false;
     }
+    else if (strstr(b->name, "hair"))
+    {
+        b->stiffness = 0.56f;
+        b->damping = 0.90f;
+        b->gravityFactor = 0.38f;
+        b->windInfluence = 0.22f;
+        b->maxAngleDeg = 16.0f;
+        b->boneRadius = 0.018f;
+        b->isSleeve = false;
+    }
     else if (IsSkirtPanel(b))
     {
         b->stiffness = 0.26f;
@@ -427,9 +437,11 @@ void SpringBone_AddDefaultColliders(SpringBoneSystem *sys)
     SpringBone_AddCollider(sys, "mixamorig:LeftForeArm", (Vector3){0.0f, 0.18f, 0.00f}, 0.085f);
     SpringBone_AddCollider(sys, "mixamorig:RightForeArm", (Vector3){0.0f, 0.18f, 0.00f}, 0.085f);
 
-    // Ngực & Thân trên
+    // Ngực, Thân trên & Cổ (bán kính bám sát lưng áo, không đẩy lệch tóc sang một bên)
     SpringBone_AddCollider(sys, "mixamorig:Spine1", (Vector3){0.0f, 0.04f, 0.00f}, 0.135f);
-    SpringBone_AddCollider(sys, "mixamorig:Spine2", (Vector3){0.0f, 0.05f, 0.00f}, 0.145f);
+    SpringBone_AddCollider(sys, "mixamorig:Spine2", (Vector3){0.0f, 0.05f, 0.005f}, 0.138f);
+    SpringBone_AddCollider(sys, "mixamorig:Spine2", (Vector3){0.0f, 0.11f, 0.000f}, 0.125f);
+    SpringBone_AddCollider(sys, "mixamorig:Neck",   (Vector3){0.0f, 0.01f, 0.005f}, 0.072f);
 }
 
 void SpringBone_FitTrouserColliders(SpringBoneSystem *sys, const Model *trousers)
@@ -570,7 +582,7 @@ int SpringBone_AddCollider(SpringBoneSystem *sys, const char *boneName, Vector3 
     c->radius = (radius > 0.01f) ? radius : 0.10f;
     c->worldRadius = c->radius;
     c->worldPos = (Vector3){0};
-    c->isArmCollider = (strstr(c->boneName, "Arm") != NULL);
+    c->isArmCollider = (strstr(c->boneName, "Arm") != NULL || strstr(c->boneName, "Shoulder") != NULL);
 
     return idx;
 }

@@ -462,6 +462,8 @@ static ModularSlot Wardrobe_SlotFromFolderName(const char *folder)
         return MODULAR_SLOT_MASK;
     if (strcmp(folder, "hair") == 0)
         return MODULAR_SLOT_HAIR;
+    if (strcmp(folder, "head") == 0 || strcmp(folder, "heads") == 0)
+        return MODULAR_SLOT_HEAD;
     if (strcmp(folder, "eyebrows") == 0 || strcmp(folder, "brows") == 0)
         return MODULAR_SLOT_EYEBROWS;
     if (strcmp(folder, "beard") == 0 || strcmp(folder, "facial_hair") == 0)
@@ -485,7 +487,7 @@ static bool Wardrobe_FolderIsSkinned(ModularSlot slot)
 {
     return (slot == MODULAR_SLOT_TORSO || slot == MODULAR_SLOT_LEGS || slot == MODULAR_SLOT_BOOTS ||
             slot == MODULAR_SLOT_BRACERS || slot == MODULAR_SLOT_FULL_OUTFIT || slot == MODULAR_SLOT_BASE_BODY ||
-            slot == MODULAR_SLOT_HAIR || slot == MODULAR_SLOT_EYEBROWS || slot == MODULAR_SLOT_BEARD);
+            slot == MODULAR_SLOT_HEAD || slot == MODULAR_SLOT_HAIR || slot == MODULAR_SLOT_EYEBROWS || slot == MODULAR_SLOT_BEARD);
 }
 
 static const char *Wardrobe_DefaultSocket(ModularSlot slot)
@@ -496,6 +498,7 @@ static const char *Wardrobe_DefaultSocket(ModularSlot slot)
         return "mixamorig:RightHand";
     case MODULAR_SLOT_WEAPON_L:
         return "mixamorig:LeftHand";
+    case MODULAR_SLOT_HEAD:
     case MODULAR_SLOT_HEADGEAR:
     case MODULAR_SLOT_MASK:
     case MODULAR_SLOT_HAIR:
@@ -706,6 +709,7 @@ static ModularSlot ParseSlotName(const char *name)
     if (!name || !*name)
         return (ModularSlot)-1;
     if (StrEqIgnoreCase(name, "base_body"))   return MODULAR_SLOT_BASE_BODY;
+    if (StrEqIgnoreCase(name, "head"))        return MODULAR_SLOT_HEAD;
     if (StrEqIgnoreCase(name, "hair"))        return MODULAR_SLOT_HAIR;
     if (StrEqIgnoreCase(name, "eyebrows"))    return MODULAR_SLOT_EYEBROWS;
     if (StrEqIgnoreCase(name, "beard"))       return MODULAR_SLOT_BEARD;
@@ -1686,7 +1690,8 @@ static const char *const s_slotKeys[MODULAR_SLOT_COUNT] = {
     [MODULAR_SLOT_BACK]        = "back",
     [MODULAR_SLOT_WEAPON_R]    = "weapon_r",
     [MODULAR_SLOT_WEAPON_L]    = "weapon_l",
-    [MODULAR_SLOT_FULL_OUTFIT] = "full_outfit"
+    [MODULAR_SLOT_FULL_OUTFIT] = "full_outfit",
+    [MODULAR_SLOT_HEAD]        = "head"
 };
 
 static void EnsureParentDirectories(const char *filePath)

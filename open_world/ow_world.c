@@ -1052,8 +1052,10 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     }
 
     // --- Compact Story Objective & Cảnh Giới HUD Card (Top-Left below main bars) ---
-    if (!UI_IsHudHidden() && !OWStoryUI_IsBlockingInput()) {
-        const StoryQuestDef *sq = OWStory_GetActiveQuest();
+    const StoryQuestDef *activeStoryQ = OWStory_GetActiveQuest();
+    const bool isBaiDauChapterCard = (s_lamKinh && activeStoryQ && activeStoryQ->questId == -1);
+    if (!UI_IsHudHidden() && !OWStoryUI_IsBlockingInput() && !isBaiDauChapterCard) {
+        const StoryQuestDef *sq = activeStoryQ;
         uint32_t reqQi = OWCultivation_GetQiRequiredNext((int)prof->cultivationRealm);
         float tx = ctx->safeRect.x;
         float ty = ctx->safeRect.y + 140.0f * s;
@@ -1144,9 +1146,10 @@ void OW_DrawHUD(const PlayerEntity *player, Camera3D cam) {
     }
 
     // --- Left Edge Collapsible 3x3 Quick Toolbox (Where Winds Meet Style) ---
+    if (!UI_IsHudHidden() && !OWStoryUI_IsBlockingInput())
     {
         float toggleX = ctx->safeRect.x;
-        float toggleY = ctx->safeRect.y + 232.0f * s;
+        float toggleY = isBaiDauChapterCard ? (ctx->safeRect.y + 102.0f * s) : (ctx->safeRect.y + 232.0f * s);
         if (WuxiaUI_DrawTagChip((Rectangle){ toggleX, toggleY, 88.0f * s, 24.0f * s },
                                 s_toolboxOpen ? "Thu Gọn" : "Tiện Ích", WUXIA_GOLD, s_toolboxOpen)) {
             s_toolboxOpen = !s_toolboxOpen;

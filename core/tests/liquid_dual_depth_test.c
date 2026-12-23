@@ -166,15 +166,16 @@ int main(void)
         char *resolve = ReadFile("core/liquid/shaders/liquid_thickness_resolve.fs");
         if (!resolve) { printf("FAIL: cannot read liquid_thickness_resolve.fs\n"); bad++; }
         else {
-            CHECK(strstr(resolve, "front >= 0.99999 || back <= 0.000001") != NULL);
+            CHECK(strstr(resolve, "front >= 0.99999) continue;") != NULL);
+            CHECK(strstr(resolve, "back <= 0.000001 || back >= 0.99999") != NULL);
             CHECK(strstr(resolve, "ViewDistance(back) - ViewDistance(front)") != NULL);
             free(resolve);
         }
         char *host = ReadFile("core/liquid/liquid_surface.c");
         if (!host) { printf("FAIL: cannot read liquid_surface.c\n"); bad++; }
         else {
-            CHECK(strstr(host, "BeginTextureMode(s_captureBack); ClearBackground(BLANK)") != NULL);
-            CHECK(strstr(host, "BeginTextureMode(s_capture); ClearBackground((Color){255,0,0,0})") != NULL);
+            CHECK(strstr(host, "BeginTextureMode(s_captureBack);\n        ClearBackground(BLANK)") != NULL);
+            CHECK(strstr(host, "BeginTextureMode(s_capture);\n    ClearBackground((Color){255, 0, 0, 0})") != NULL);
             /* Real geometry needs front-face culling to expose its far side. */
             CHECK(strstr(host, "rlSetCullFace(RL_CULL_FACE_FRONT)") != NULL);
             free(host);
@@ -210,7 +211,7 @@ int main(void)
             CHECK(strstr(shader, "LIQUID_KERNEL_OVERLAP") == NULL);
             CHECK(strstr(shader, "exp(-traversedPath") == NULL);
             /* Absorption is now derived from a stated reference depth. */
-            CHECK(strstr(shader, "-log(materialTransmission) / LIQUID_REFERENCE_DEPTH_M") != NULL);
+            CHECK(strstr(shader, "-log(materialTransmission) / (LIQUID_REFERENCE_DEPTH_M * 1.55)") != NULL);
             free(shader);
         }
     }

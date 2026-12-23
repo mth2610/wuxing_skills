@@ -117,4 +117,11 @@ void WuxiaUI_DrawResourceBar(Rectangle r, float ratio, Color fillTop, Color fill
 void WuxiaUI_DrawSleekBar(Rectangle r, float ratio, float trailRatio,
                           Color fillStart, Color fillEnd, bool slanted);
 
+// Production Title / CharCreate / Narrative widgets
+bool WuxiaUI_DrawTextInputUtf8(Rectangle r, char *buf, int bufCap, int maxChars,
+                               bool focused, const char *placeholder);
+void WuxiaUI_DrawSpeakerMedallion(Vector2 center, float radius, const char *speakerName, Color accent);
+void WuxiaUI_DrawAmbientMotes(float timeSec, int count, Color tint);
+void WuxiaUI_DrawInkSeal(Vector2 center, float radius, const char *label, Color sealColor);
+
 #endif // UI_THEME_H

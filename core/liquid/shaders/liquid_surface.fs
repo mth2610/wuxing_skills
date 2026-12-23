@@ -224,9 +224,12 @@ void main() {
     bool hasD = depthDown  < 0.99999;
     bool hasU = depthUp    < 0.99999;
 
-    /* Quadratic sub-texel view-space tangent reconstruction (6 taps total vs 9):
-     * eliminates 0.75x/0.60x POINT-filter staircase blocks while staying exact at edges. */
-    float maxJump = max(kernelRadius * 4.5, 0.25);
+    // A neighbouring sheet can be well inside a splat radius yet several
+    // pixels behind the front. Bound slope by the projected footprint too.
+    vec3 stepX = ReconstructViewPosition(uvR, fluidDepth) - posCenter;
+    vec3 stepY = ReconstructViewPosition(uvU, fluidDepth) - posCenter;
+    float pixelSize = max(max(length(stepX), length(stepY)), 1e-6);
+    float maxJump = min(max(1.8 * kernelRadius, 0.025), pixelSize * 4.0);
     float centerDistTexel = -posCenter.z;
 
     vec3 posL = hasL ? ReconstructViewPosition(uvL, depthLeft)  : posCenter;
@@ -239,43 +242,35 @@ void main() {
     bool validD = hasD && abs(-posD.z - centerDistTexel) <= maxJump;
     bool validU = hasU && abs(-posU.z - centerDistTexel) <= maxJump;
 
-    float sx = (subF.x >= 0.0) ? 1.0 : -1.0;
-    float sy = (subF.y >= 0.0) ? 1.0 : -1.0;
-    vec3 pCross = vec3(0.0);
-    if (!dilatedFringe && ((subF.x >= 0.0) ? validR : validL) && ((subF.y >= 0.0) ? validU : validD)) {
-        vec2 uvCorner = texelCenterUV + vec2(sx, sy) * u_texel;
-        float depthCorner = textureLod(texture0, uvCorner, 0.0).r;
-        if (depthCorner < 0.99999) {
-            vec3 posCorner = ReconstructViewPosition(uvCorner, depthCorner);
-            if (abs(-posCorner.z - centerDistTexel) <= maxJump) {
-                vec3 pSideX = (subF.x >= 0.0) ? posR : posL;
-                vec3 pSideY = (subF.y >= 0.0) ? posU : posD;
-                pCross = (sx * sy) * (posCorner - pSideX - pSideY + posCenter);
-            }
-        }
+    // Interpolate the slopes with a quadratic B-spline across all nine
+    // samples. Opposite sides of a texel boundary use the same derivative.
+    // Extrapolate the real one-sided slope where a neighbour is missing.
+    float l = validL ? posL.z - posCenter.z : (validR ? posCenter.z - posR.z : 0.0);
+    float r = validR ? posR.z - posCenter.z : -l;
+    float d = validD ? posD.z - posCenter.z : (validU ? posCenter.z - posU.z : 0.0);
+    float u = validU ? posU.z - posCenter.z : -d;
+    vec4 corners = vec4(l + d, r + d, l + u, r + u);
+    if (validL && validR && validD && validU && !dilatedFringe) {
+        vec4 raw = vec4(textureLod(texture0, uvL - vec2(0.0, u_texel.y), 0.0).r,
+                        textureLod(texture0, uvR - vec2(0.0, u_texel.y), 0.0).r,
+                        textureLod(texture0, uvL + vec2(0.0, u_texel.y), 0.0).r,
+                        textureLod(texture0, uvR + vec2(0.0, u_texel.y), 0.0).r);
+        vec4 dz = centerDistTexel - vec4(ViewDistance(raw.x), ViewDistance(raw.y),
+                                        ViewDistance(raw.z), ViewDistance(raw.w));
+        corners = mix(corners, dz, lessThan(abs(dz), vec4(maxJump)));
     }
-
-    vec3 dx;
-    if (validL && validR) {
-        dx = 0.5 * (posR - posL) + subF.x * (posR - 2.0 * posCenter + posL) + subF.y * pCross;
-    } else if (validR) {
-        dx = posR - posCenter;
-    } else if (validL) {
-        dx = posCenter - posL;
-    } else {
-        dx = vec3(1.0, 0.0, 0.0);
-    }
-
-    vec3 dy;
-    if (validD && validU) {
-        dy = 0.5 * (posU - posD) + subF.y * (posU - 2.0 * posCenter + posD) + subF.x * pCross;
-    } else if (validU) {
-        dy = posU - posCenter;
-    } else if (validD) {
-        dy = posCenter - posD;
-    } else {
-        dy = vec3(0.0, 1.0, 0.0);
-    }
+    mat3 heights = mat3(corners.x, l, corners.z, d, 0.0, u, corners.y, r, corners.w);
+    vec2 lo = 0.5 - subF;
+    vec2 hi = 0.5 + subF;
+    vec3 wx = vec3(0.5 * lo.x * lo.x, 0.75 - subF.x * subF.x, 0.5 * hi.x * hi.x);
+    vec3 wy = vec3(0.5 * lo.y * lo.y, 0.75 - subF.y * subF.y, 0.5 * hi.y * hi.y);
+    float dzdx = dot(wy, heights * vec3(-lo.x, -2.0 * subF.x, hi.x));
+    float dzdy = dot(vec3(-lo.y, -2.0 * subF.y, hi.y), heights * wx);
+    vec2 slope = vec2(dzdx, dzdy) / pixelSize;
+    slope *= inversesqrt(1.0 + dot(slope, slope) * 0.25);
+    vec3 ray = (abs(u_projection[2][3]) > 0.5) ? posCenter / posCenter.z : vec3(0.0, 0.0, 1.0);
+    vec3 dx = stepX + ray * (pixelSize * slope.x);
+    vec3 dy = stepY + ray * (pixelSize * slope.y);
 
     vec3 nCross = cross(dx, dy);
     float nLen2 = dot(nCross, nCross);
@@ -292,7 +287,7 @@ void main() {
     vec3 worldPosition = (u_viewToWorld * vec4(positionView, 1.0)).xyz;
     vec3 worldNormal = normalize(viewToWorld3 * N);
     if (!emissive) {
-        float waveGain = conductor ? 0.012 : 0.04 * (1.0 - smoothstep(0.32, 6.0, extraOpacityPerM));
+        float waveGain = conductor ? 0.012 : 0.080 * (1.0 - smoothstep(0.32, 6.0, extraOpacityPerM));
         worldNormal = LiquidWaterNormal(worldNormal, worldPosition, u_time, u_qualityTier, waveGain);
         N = normalize(worldNormal * viewToWorld3);
         if (dot(N, V) < 0.0) { N = -N; worldNormal = -worldNormal; }
@@ -349,12 +344,7 @@ void main() {
     float maxTransmittance = max(max(transmittance.r, transmittance.g), transmittance.b);
     vec3 refractedScene = ambient;
     if (!conductor && !emissive && maxTransmittance > 0.015) {
-        vec3 incident = -V;
-        vec3 refractedDirection = refract(incident, N, 1.0 / materialIor);
-        vec2 incidentSlope = incident.xy / max(abs(incident.z), 0.25);
-        vec2 refractedSlope = refractedDirection.xy / max(abs(refractedDirection.z), 0.25);
-        float travelPixels = clamp(opticalPath * 100.0, 0.35, 13.0);
-        vec2 refractOffset = (refractedSlope - incidentSlope) * travelPixels * u_sceneTexel;
+        vec2 refractOffset = LiquidRefractOffset(V, N, materialIor, opticalPath, u_sceneTexel);
         vec2 refractUV = clamp(fragTexCoord + refractOffset, u_sceneTexel, vec2(1.0) - u_sceneTexel);
 
         int sampleClass = ClassifyRefractSample(refractUV, sceneDistanceAtSurface, fluidDistance);
@@ -381,6 +371,10 @@ void main() {
 
     if (clearWater) {
         base = refractedScene * transmittance + waterLight.radiance;
+        // Recover the thin meniscus where the bilateral fit flattens against
+        // empty space. The rim follows silhouette coverage, never depth steps.
+        float rim = (1.0 - maskCoverage) * smoothstep(0.004, 0.05, kernelThickness);
+        base = mix(base, materialSoft, min(0.58, 1.45 * rim));
         roughness = waterLight.roughness;
         lobeScale = waterLight.lobeScale;
         specular = vec3(0.0);
@@ -569,11 +563,7 @@ void main() {
                     * mix(1.0, 0.16, airborneWeight);
         float rawFoam = max(shoreline, crest);
         if (rawFoam > 0.001) {
-            float foamFbm1 = fbm2(worldPosition.xz * 3.8 + vec2(u_time * 1.4, -u_time * 1.0));
-            float foamFbm2 = (u_qualityTier >= 1)
-                           ? fbm2(worldPosition.xz * 8.5 - vec2(u_time * 2.0, u_time * 1.3))
-                           : foamFbm1;
-            float foamPattern = smoothstep(0.38, 0.74, foamFbm1 * 0.65 + foamFbm2 * 0.35);
+            float foamPattern = LiquidFoamPattern(worldPosition, u_time, u_qualityTier);
             float foamMask = clamp(rawFoam * foamPattern, 0.0, 0.78);
             vec3 foamColor = mix(materialSoft, vec3(1.0), 0.20);
             foam = foamColor * foamMask * (0.38 + 0.62 * dot(ambient, vec3(0.333333))) * crustGain;

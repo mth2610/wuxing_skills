@@ -282,6 +282,8 @@ add_executable(wuxing
     ui/ui_lobby.c
     ui/ui_wardrobe.c
     ui/ui_hub.c
+    ui/ui_char_create.c
+    ui/ui_dev_drawer.c
 
     # --- Formations (Trận Pháp engine + one _def.c per formation — Module 10) ---
     formations/formation_system.c
@@ -297,6 +299,9 @@ add_executable(wuxing
     # pure gameplay logic) ---
     character/character_model.c
     character/modular_character.c
+    character/face_morph.c
+    character/face_detail.c
+    character/appearance_recipe.c
     character/garment_fit.c
     character/wardrobe_system.c
     character/player_profile.c
@@ -326,6 +331,7 @@ add_executable(wuxing
     # --- Serialized Novel / Story Module ("Sơn Hà Dị Truyện") ---
     story/story_novel.c
     story/story_loc.c
+    story/story_name_subst.c
     open_world/realms/ow_desert_earth.c
     open_world/realms/ow_song_quao.c
     open_world/realms/ow_wuxing_realms.c

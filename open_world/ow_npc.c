@@ -67,7 +67,7 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
         case OW_NPC_LOOK_ELDER_WOOD:
             EquipIfPresent(&rw, "male_body");
             EquipIfPresent(&rw, "ao_so_nhap_nam");
-            EquipIfPresent(&rw, "toc_co_trang_kiem_hiep");
+            EquipIfPresent(&rw, "toc_mh_bui_co_trang");
             EquipIfPresent(&rw, "rau_tien_ong");
             EquipIfPresent(&rw, "long_may_dao_nhan");
             actor->tint = (Color){ 215, 225, 200, 255 };
@@ -75,7 +75,7 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
         case OW_NPC_LOOK_HERBALIST_F:
             EquipIfPresent(&rw, "female_body");
             EquipIfPresent(&rw, "dpbb");
-            EquipIfPresent(&rw, "toc_nu_hiep_truong_phat");
+            EquipIfPresent(&rw, "toc_mh_dai_suon_vai");
             EquipIfPresent(&rw, "long_may_lieu_diep");
             actor->tint = (Color){ 220, 245, 228, 255 };
             break;
@@ -90,7 +90,7 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
         case OW_NPC_LOOK_ALCHEMIST:
             EquipIfPresent(&rw, "male_body");
             EquipIfPresent(&rw, "dpbb");
-            EquipIfPresent(&rw, "toc_co_trang_kiem_hiep");
+            EquipIfPresent(&rw, "toc_mh_bui_co_trang");
             EquipIfPresent(&rw, "rau_son_duong");
             EquipIfPresent(&rw, "long_may_thu_sinh");
             actor->tint = (Color){ 195, 240, 210, 255 };
@@ -107,13 +107,13 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
             EquipIfPresent(&rw, "ao_so_nhap_nam");
             EquipIfPresent(&rw, "rau_quai_non");
             EquipIfPresent(&rw, "long_may_tuong_quan");
-            EquipIfPresent(&rw, "toc_co_trang_kiem_hiep");
+            EquipIfPresent(&rw, "toc_mh_duoi_ngua");
             actor->tint = (Color){ 242, 220, 185, 255 };
             break;
         case OW_NPC_LOOK_WATER_MASTER_F:
             EquipIfPresent(&rw, "female_body");
             EquipIfPresent(&rw, "dpbb");
-            EquipIfPresent(&rw, "toc_nu_hiep_truong_phat");
+            EquipIfPresent(&rw, "toc_mh_van_bui_cao");
             EquipIfPresent(&rw, "long_may_phuong_vi");
             EquipIfPresent(&rw, "kiem_thuan_thien");
             actor->tint = (Color){ 215, 238, 255, 255 };
@@ -123,7 +123,7 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
             EquipIfPresent(&rw, "dpbb");
             EquipIfPresent(&rw, "rau_kiem_khach");
             EquipIfPresent(&rw, "long_may_tuong_quan");
-            EquipIfPresent(&rw, "toc_co_trang_kiem_hiep");
+            EquipIfPresent(&rw, "toc_mh_lang_tu");
             actor->tint = (Color){ 255, 205, 185, 255 };
             break;
         case OW_NPC_LOOK_BEGGAR_HERMIT:
@@ -137,7 +137,7 @@ static void BuildNpcModularLook(OWNpcActor *actor) {
         default:
             EquipIfPresent(&rw, "male_body");
             EquipIfPresent(&rw, "dpbb");
-            EquipIfPresent(&rw, "toc_co_trang_kiem_hiep");
+            EquipIfPresent(&rw, "toc_mh_duoi_ngua");
             EquipIfPresent(&rw, "rau_tien_ong");
             EquipIfPresent(&rw, "kiem_thuan_thien");
             EquipIfPresent(&rw, "vo_kiem_son_mai");

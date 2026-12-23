@@ -682,12 +682,13 @@ def _encode_png_rgb(rgb_u8: np.ndarray) -> bytes:
 def _make_hair_strand_png(size: int = 256) -> bytes:
     u = np.linspace(0.0, 2.0 * math.pi, size, endpoint=False)
     U, V = np.meshgrid(u, u)
-    s1 = 0.5 + 0.5 * np.sin(U * 42.0 + 0.35 * np.sin(V * 3.0))
-    s2 = 0.5 + 0.5 * np.sin(U * 88.0 - 0.25 * np.cos(V * 5.0))
-    s3 = 0.5 + 0.5 * np.cos(U * 21.0 + 0.40 * np.sin(V * 2.0))
-    strand = 0.45 * s1 + 0.35 * s2 + 0.20 * s3
-    dark = np.array([0.042, 0.040, 0.046], dtype=np.float64)[None, None, :]
-    sheen = np.array([0.125, 0.122, 0.138], dtype=np.float64)[None, None, :]
+    s1 = 0.5 + 0.5 * np.sin(U * 56.0 + 0.30 * np.sin(V * 3.0))
+    s2 = 0.5 + 0.5 * np.sin(U * 116.0 - 0.22 * np.cos(V * 5.0))
+    s3 = 0.5 + 0.5 * np.cos(U * 26.0 + 0.35 * np.sin(V * 2.0))
+    strand = 0.42 * s1 + 0.34 * s2 + 0.24 * s3
+    # Matte natural ink-charcoal (no metallic gray blowout under bright/moon light)
+    dark = np.array([0.036, 0.034, 0.039], dtype=np.float64)[None, None, :]
+    sheen = np.array([0.092, 0.088, 0.098], dtype=np.float64)[None, None, :]
     rgb = dark * (1.0 - strand[:, :, None]) + sheen * strand[:, :, None]
     return _encode_png_rgb(np.clip(rgb * 255.0, 0, 255).astype(np.uint8))
 
@@ -790,7 +791,7 @@ def _make_stubble_rgba_png(size: int = 512) -> bytes:
 
 
 _MAT_DEFS = {
-    MAT_HAIR:    ("Wuxia_Ink_Hair", _make_hair_strand_png, 256, "MAT_Wuxia_Ink_Hair", [1.0, 1.0, 1.0, 1.0], 0.0, 0.54, "OPAQUE"),
+    MAT_HAIR:    ("Wuxia_Ink_Hair", _make_hair_strand_png, 256, "MAT_Wuxia_Ink_Hair", [1.0, 1.0, 1.0, 1.0], 0.0, 0.72, "OPAQUE"),
     MAT_GOLD:    ("Antique_Gold_Crown", _make_gold_png, 128, "MAT_Gold_Hair_Crown", [1.0, 0.96, 0.86, 1.0], 0.65, 0.28, "OPAQUE"),
     MAT_JADE:    ("Celadon_Jade_Pin", _make_jade_png, 64, "MAT_Jade_Hairpin", [1.0, 1.0, 1.0, 1.0], 0.05, 0.24, "OPAQUE"),
     MAT_STUBBLE: ("Wuxia_Stubble_RGBA", _make_stubble_rgba_png, 512, "MAT_Wuxia_Stubble", [1.0, 1.0, 1.0, 1.0], 0.0, 0.88, "BLEND"),

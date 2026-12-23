@@ -360,7 +360,10 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_SandFunnel_Draw3D(cam);
     VC_GuidedLiquid_Draw3D(cam);
     VC_WaterDragon_Draw3D(cam);
-    if (VFX_Tsunami_IsAnyActive()) SceneTargets_RequestSceneSnapshot();
+    if (VFX_Tsunami_IsAnyActive()) {
+        SceneTargets_RequestDepth();
+        SceneTargets_RequestSceneSnapshot();
+    }
     VC_FreezePatch_Draw3D(cam);
     VC_Crystal_Draw3D(cam);
     VC_IceCrystal_Draw3D(cam);

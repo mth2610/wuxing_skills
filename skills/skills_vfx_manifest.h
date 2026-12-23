@@ -266,26 +266,33 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "DCCK_TONG_QUYET_THUC", 0, {
     }},
-    { "TVQ_DAN_LUU", 1, {
+    { "TVQ_DAN_LUU", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_HAI_TRIEU", 1, {
+    { "TVQ_HAI_TRIEU", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_HOI_LAN", 1, {
+    { "TVQ_HOI_LAN", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_HU_THUY", 1, {
+    { "TVQ_HU_THUY", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_LOC_VU", 1, {
+    { "TVQ_LOC_VU", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_TAO_TRIEU", 1, {
+    { "TVQ_TAO_TRIEU", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
-    { "TVQ_XUYEN_HA", 1, {
+    { "TVQ_XUYEN_HA", 2, {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
+        { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
 };
 

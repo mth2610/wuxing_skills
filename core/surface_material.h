@@ -54,6 +54,20 @@ void SurfaceMaterial_SetSSS(float strength, float power); // jade/skin back-scat
 void SurfaceMaterial_SetSSSExt(float strength, float power, Color sssColor, float distortion);
 void SurfaceMaterial_ClearSSS(void);
 
+// Modular head / portrait / alpha-card controls (call-around-the-draw pattern).
+void SurfaceMaterial_SetAlphaCutoff(float cutoff);
+void SurfaceMaterial_ClearAlphaCutoff(void);
+void SurfaceMaterial_SetSpecParams(float specStrength, float shininess);
+void SurfaceMaterial_RestoreSpecDefaults(void);
+
+// Dedicated 3-point portrait studio rig (Char Create / close-ups); never mutates
+// global Environment state. Pair with SurfaceMaterial_RestoreStudioDefaults().
+void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,
+                                       Color keyColor, float keyIntensity,
+                                       Color skyColor, Color groundColor,
+                                       Color rimColor, float rimStrength, float rimPower);
+void SurfaceMaterial_RestoreStudioDefaults(void);
+
 // Real Shading P6 — swap a model's materials to the shadow depth shader for
 // the EnvShadow_BeginCapture()..EndCapture() pass, then back to the lit
 // shader. `model` is passed by value (Model.materials is a pointer — the

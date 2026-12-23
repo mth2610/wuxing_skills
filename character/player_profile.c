@@ -61,6 +61,10 @@ static void InitDefaultProfile(PlayerProfile *p) {
     memset(p, 0, sizeof(*p));
     p->profileVersion = PLAYER_PROFILE_VERSION;
     p->storyModeActive = true;
+    p->setupCompleted = false;
+    CopyStrBounded(p->playerName, sizeof(p->playerName), PLAYER_DEFAULT_NAME);
+    p->playerGender = (uint8_t)PLAYER_GENDER_MALE;
+    p->facePreset = 0u;
     p->gold = 30;
     p->daTauPoints = 0;
     p->daTauTokens = 0;
@@ -351,6 +355,38 @@ bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
 
             if (strcmp(key, "profileVersion") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.profileVersion = iv;
+            } else if (strcmp(key, "setupCompleted") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.setupCompleted = (iv != 0);
+            } else if (strcmp(key, "playerName") == 0 && *valBegin == '"') {
+                char buf[PLAYER_NAME_MAX_LEN];
+                bool strOk = false;
+                if (JsonReadStringToken(valBegin, buf, sizeof(buf), &strOk) == valEnd && strOk && buf[0] != '\0') {
+                    CopyStrBounded(parsed.playerName, sizeof(parsed.playerName), buf);
+                }
+            } else if (strcmp(key, "playerGender") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    parsed.playerGender = (uint8_t)(iv == PLAYER_GENDER_FEMALE ? PLAYER_GENDER_FEMALE : PLAYER_GENDER_MALE);
+                }
+            } else if (strcmp(key, "facePreset") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) {
+                    if (iv > 255) iv = 255;
+                    parsed.facePreset = (uint8_t)iv;
+                }
+            } else if (strcmp(key, "skinTone") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.skinToneIdx = (uint8_t)(iv < 5 ? iv : 0);
+            } else if (strcmp(key, "hairColor") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.hairColorIdx = (uint8_t)(iv < 6 ? iv : 0);
+            } else if (strcmp(key, "faceDetail") == 0) {
+                if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.faceDetailId = (uint8_t)(iv < 6 ? iv : 0);
+            } else if (strncmp(key, "fm_", 3) == 0) {
+                if (ParseSuffixIndex(key + 3, 11, &idx)) {
+                    float fv = 0.0f;
+                    if (ParseFloatToken(valBegin, valEnd, &fv)) {
+                        if (fv < -1.0f) fv = -1.0f;
+                        if (fv >  1.0f) fv =  1.0f;
+                        parsed.faceMorphs[idx] = fv;
+                    }
+                }
             } else if (strcmp(key, "storyModeActive") == 0) {
                 if (ParseNonNegIntToken(valBegin, valEnd, &iv)) parsed.storyModeActive = (iv != 0);
             } else if (strcmp(key, "gold") == 0) {
@@ -572,6 +608,20 @@ bool PlayerProfile_SaveToFile(const PlayerProfile *p, const char *filePath) {
     uint32_t hash = ComputeProfileHash(p);
     fprintf(f, "{\n");
     fprintf(f, "  \"profileVersion\": %d,\n", p->profileVersion > 0 ? p->profileVersion : PLAYER_PROFILE_VERSION);
+    fprintf(f, "  \"setupCompleted\": %d,\n", p->setupCompleted ? 1 : 0);
+    fprintf(f, "  \"playerName\": ");
+    JsonWriteEscaped(f, p->playerName[0] ? p->playerName : PLAYER_DEFAULT_NAME, sizeof(p->playerName));
+    fputs(",\n", f);
+    fprintf(f, "  \"playerGender\": %u,\n", (unsigned int)p->playerGender);
+    fprintf(f, "  \"facePreset\": %u,\n", (unsigned int)p->facePreset);
+    fprintf(f, "  \"skinTone\": %u,\n", (unsigned int)p->skinToneIdx);
+    fprintf(f, "  \"hairColor\": %u,\n", (unsigned int)p->hairColorIdx);
+    fprintf(f, "  \"faceDetail\": %u,\n", (unsigned int)p->faceDetailId);
+    for (int i = 0; i < 11; ++i) {
+        if (fabsf(p->faceMorphs[i]) > 1e-4f) {
+            fprintf(f, "  \"fm_%d\": %.3f,\n", i, p->faceMorphs[i]);
+        }
+    }
     fprintf(f, "  \"storyModeActive\": %d,\n", p->storyModeActive ? 1 : 0);
     fprintf(f, "  \"gold\": %d,\n", p->gold);
     fprintf(f, "  \"daTauPoints\": %d,\n", p->daTauPoints);
@@ -831,6 +881,85 @@ bool PlayerProfile_IsSlotUnlocked(int slot, bool isPvP) {
     }
 }
 
+static void SanitizePlayerName(const char *src, char *dst, size_t dstCap) {
+    if (!dst || dstCap == 0) return;
+    if (!src) {
+        CopyStrBounded(dst, dstCap, PLAYER_DEFAULT_NAME);
+        return;
+    }
+    while (*src == ' ' || *src == '\t' || *src == '\n' || *src == '\r') src++;
+    size_t n = 0;
+    const unsigned char *p = (const unsigned char *)src;
+    while (*p) {
+        unsigned char c = *p;
+        if (c < 0x20u || c == 0x7Fu) { p++; continue; }
+        size_t seq = 1;
+        if ((c & 0x80u) == 0u) seq = 1;
+        else if ((c & 0xE0u) == 0xC0u) seq = 2;
+        else if ((c & 0xF0u) == 0xE0u) seq = 3;
+        else if ((c & 0xF8u) == 0xF0u) seq = 4;
+        else { p++; continue; }
+        bool valid = true;
+        for (size_t k = 1; k < seq; ++k) {
+            if ((p[k] & 0xC0u) != 0x80u) { valid = false; break; }
+        }
+        if (!valid) { p++; continue; }
+        if (n + seq + 1 > dstCap) break;
+        memcpy(dst + n, p, seq);
+        n += seq;
+        p += seq;
+    }
+    while (n > 0 && (dst[n - 1] == ' ' || dst[n - 1] == '\t')) n--;
+    dst[n] = '\0';
+    if (n == 0) CopyStrBounded(dst, dstCap, PLAYER_DEFAULT_NAME);
+}
+
+const char *PlayerProfile_GetDisplayName(void) {
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return (p && p->playerName[0] != '\0') ? p->playerName : PLAYER_DEFAULT_NAME;
+}
+
+bool PlayerProfile_IsSetupCompleted(void) {
+    const PlayerProfile *p = PlayerProfile_GetGlobal();
+    return p && p->setupCompleted;
+}
+
+bool PlayerProfile_IsChapter1Completed(void) {
+    return PlayerProfile_HasStoryFlag(PLAYER_STORY_FLAG_CH1_COMPLETED);
+}
+
+bool PlayerProfile_IsMobaUnlocked(void) {
+    return s_devUnlockAll || PlayerProfile_IsChapter1Completed();
+}
+
+void PlayerProfile_ApplyIdentity(const char *nameUtf8, PlayerGender gender, uint8_t facePreset) {
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    SanitizePlayerName(nameUtf8, p->playerName, sizeof(p->playerName));
+    p->playerGender = (uint8_t)(gender == PLAYER_GENDER_FEMALE ? PLAYER_GENDER_FEMALE : PLAYER_GENDER_MALE);
+    p->facePreset = facePreset;
+    p->setupCompleted = true;
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+    PlayerProfile_SaveGlobal();
+}
+
+void PlayerProfile_ApplyAppearance(uint8_t skinToneIdx, uint8_t hairColorIdx,
+                                   uint8_t faceDetailId, const float *morphs, int morphCount) {
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    p->skinToneIdx = (skinToneIdx < 5) ? skinToneIdx : 0;
+    p->hairColorIdx = (hairColorIdx < 6) ? hairColorIdx : 0;
+    p->faceDetailId = (faceDetailId < 6) ? faceDetailId : 0;
+    for (int i = 0; i < 11; ++i) {
+        float v = (morphs && i < morphCount && isfinite(morphs[i])) ? morphs[i] : 0.0f;
+        if (v < -1.0f) v = -1.0f;
+        if (v >  1.0f) v =  1.0f;
+        p->faceMorphs[i] = v;
+    }
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+    PlayerProfile_SaveGlobal();
+}
+
 bool PlayerProfile_HasStoryFlag(int bit) {
     if (bit < 0 || bit >= PROFILE_STORY_FLAG_WORDS * 32) return false;
     const PlayerProfile *p = PlayerProfile_GetGlobal();
@@ -841,6 +970,14 @@ void PlayerProfile_SetStoryFlag(int bit) {
     if (bit < 0 || bit >= PROFILE_STORY_FLAG_WORDS * 32) return;
     PlayerProfile *p = PlayerProfile_GetGlobal();
     p->storyFlags[bit / 32] |= (UINT32_C(1) << (bit % 32));
+    p->integrityHash = ComputeProfileHash(p);
+    PlayerProfile_MarkDirty();
+}
+
+void PlayerProfile_ClearStoryFlag(int bit) {
+    if (bit < 0 || bit >= PROFILE_STORY_FLAG_WORDS * 32) return;
+    PlayerProfile *p = PlayerProfile_GetGlobal();
+    p->storyFlags[bit / 32] &= ~(UINT32_C(1) << (bit % 32));
     p->integrityHash = ComputeProfileHash(p);
     PlayerProfile_MarkDirty();
 }

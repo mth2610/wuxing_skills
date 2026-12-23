@@ -67,6 +67,12 @@ void BaiDauEpisode_DevSkipCurrentBeat(void);
 void BaiDauEpisode_DevTeleportToGoal(void);
 int  BaiDauEpisode_GetCurrentEpisode(void);
 int  BaiDauEpisode_GetTotalBeats(void);
+// Edge-triggered once when BEAT_H14_CO_LOA_LEAD finishes (unlocks MOBA + epilogue).
+bool BaiDauEpisode_ConsumeChapter1JustCompleted(void);
+void BaiDauEpisode_GetChapterProgress(int *outCompletedBeats, int *outTotalBeats,
+                                      int *outCurrentEpisode, int *outTotalEpisodes);
+// Deletes the story save file and resets StoryNovel progress so Ep.1 starts fresh.
+void BaiDauEpisode_ResetSaveFile(const char *savePath);
 void BaiDauEpisode_Unload(void);
 
 #endif

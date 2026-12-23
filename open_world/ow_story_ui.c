@@ -101,6 +101,16 @@ static void DrawWrappedTextSimple(const char *text, float x, float y, float maxW
     }
 }
 
+static Color SpeakerAccentColor(const char *speaker) {
+    if (!speaker || !speaker[0]) return WUXIA_GOLD;
+    if (strstr(speaker, "Tiểu Linh") || strstr(speaker, "Mộc Âm")) return WUXIA_JADE;
+    if (strstr(speaker, "A Mây") || strstr(speaker, "Bà Sương") || strstr(speaker, "Liên")) return WUXIA_AZURE;
+    if (strstr(speaker, "Vô Diện") || strstr(speaker, "Người Chép")) return WUXIA_CRIMSON;
+    if (strstr(speaker, "Ông Từ") || strstr(speaker, "Ông Phác") || strstr(speaker, "Bác Ninh") || strstr(speaker, "Bà Chín"))
+        return WUXIA_GOLD_BRIGHT;
+    return WUXIA_GOLD;
+}
+
 static void DrawTitleCard(void) {
     const char *act = NULL;
     const char *title = NULL;
@@ -112,21 +122,26 @@ static void DrawTitleCard(void) {
     float sh = ctx->screenH;
     float s = ctx->scale;
 
-    float bh = 112.0f * s;
-    float by = sh * 0.24f - bh * 0.5f;
-    DrawRectangle(0, (int)by, (int)sw, (int)bh, ColorAlpha((Color){ 8, 10, 14, 255 }, 0.72f * alpha));
-    DrawLineEx((Vector2){ sw * 0.2f, by + 2.0f }, (Vector2){ sw * 0.8f, by + 2.0f },
-               1.5f, ColorAlpha(WUXIA_GOLD, 0.85f * alpha));
-    DrawLineEx((Vector2){ sw * 0.2f, by + bh - 2.0f }, (Vector2){ sw * 0.8f, by + bh - 2.0f },
-               1.5f, ColorAlpha(WUXIA_GOLD, 0.85f * alpha));
+    float bh = 128.0f * s;
+    float by = sh * 0.25f - bh * 0.5f;
+    DrawRectangleGradientV(0, (int)(by - 18.0f * s), (int)sw, (int)(18.0f * s),
+                           BLANK, ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha));
+    DrawRectangle(0, (int)by, (int)sw, (int)bh, ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha));
+    DrawRectangleGradientV(0, (int)(by + bh), (int)sw, (int)(22.0f * s),
+                           ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha), BLANK);
+
+    float ruleW = fminf(sw * 0.58f, 640.0f * s) * (0.6f + 0.4f * alpha);
+    float rx = sw * 0.5f - ruleW * 0.5f;
+    WuxiaUI_DrawSpecularRule(rx, by + 6.0f * s, ruleW, ColorAlpha(WUXIA_GOLD, 0.90f * alpha), true);
+    WuxiaUI_DrawSpecularRule(rx, by + bh - 8.0f * s, ruleW, ColorAlpha(WUXIA_GOLD, 0.75f * alpha), false);
 
     if (act && act[0]) {
-        Rectangle r1 = { 0.0f, by + 16.0f * s, sw, 24.0f * s };
+        Rectangle r1 = { 0.0f, by + 18.0f * s, sw, 26.0f * s };
         WuxiaUI_DrawTextCentered(act, r1, 14.5f * s, ColorAlpha(WUXIA_GOLD, alpha));
     }
     if (title && title[0]) {
-        Rectangle r2 = { 0.0f, by + 44.0f * s, sw, 46.0f * s };
-        WuxiaUI_DrawTextCentered(title, r2, 26.0f * s, ColorAlpha(WUXIA_TEXT_PRIMARY, alpha));
+        Rectangle r2 = { 0.0f, by + 48.0f * s, sw, 54.0f * s };
+        WuxiaUI_DrawTextCentered(title, r2, 30.0f * s, ColorAlpha(WUXIA_GOLD_BRIGHT, alpha));
     }
 }
 
@@ -140,41 +155,54 @@ static void DrawDialogueOverlay(void) {
     float sh = ctx->screenH;
     float s = ctx->scale;
 
-    // Subtle wuxia cinema letterbox strips
-    float barH = 32.0f * s;
-    DrawRectangle(0, 0, (int)sw, (int)barH, (Color){ 5, 7, 10, 195 });
+    // Cinematic letterbox strips framing story scenes
+    float barH = 38.0f * s;
+    DrawRectangle(0, 0, (int)sw, (int)barH, (Color){ 4, 6, 10, 215 });
+    DrawRectangle(0, (int)(sh - 14.0f * s), (int)sw, (int)(14.0f * s), (Color){ 4, 6, 10, 215 });
+    DrawLineEx((Vector2){ 0.0f, barH }, (Vector2){ sw, barH }, 1.0f, ColorAlpha(WUXIA_GOLD_DIM, 0.35f));
 
-    float boxW = fminf(780.0f * s, sw - 40.0f * s);
-    float boxH = (v.choiceCount > 0 ? 225.0f : 185.0f) * s;
-    Rectangle box = { sw * 0.5f - boxW * 0.5f, sh - boxH - 24.0f * s, boxW, boxH };
-    Color accent = v.isSteleInscription ? WUXIA_JADE : WUXIA_GOLD;
+    bool isNarration = (!v.speakerName || v.speakerName[0] == '\0' || strcmp(v.speakerName, "Bãi Dâu") == 0);
+    Color accent = v.isSteleInscription ? WUXIA_JADE : SpeakerAccentColor(v.speakerName);
+
+    float boxW = fminf(820.0f * s, sw - 40.0f * s);
+    float boxH = (v.choiceCount > 0 ? 228.0f : (isNarration ? 148.0f : 186.0f)) * s;
+    Rectangle box = { sw * 0.5f - boxW * 0.5f, sh - boxH - 28.0f * s, boxW, boxH };
     WuxiaUI_DrawPanel(box, accent, true);
 
-    // Speaker header ribbon
-    WuxiaUI_DrawDiamond((Vector2){ box.x + 22.0f * s, box.y + 24.0f * s }, 6.0f * s, accent, WUXIA_GOLD_BRIGHT);
-    const char *spk = (v.speakerName && v.speakerName[0]) ? v.speakerName : "Giang Hồ";
-    WuxiaUI_DrawTextTitle(spk, box.x + 36.0f * s, box.y + 11.0f * s, 19.0f * s, WUXIA_GOLD_BRIGHT);
-    if (v.speakerTitle && v.speakerTitle[0]) {
-        float nameW = WuxiaUI_MeasureText(spk, 19.0f * s);
-        WuxiaUI_DrawText(TextFormat("·  %s", v.speakerTitle),
-                         box.x + 48.0f * s + nameW, box.y + 16.0f * s, 13.5f * s, WUXIA_TEXT_MUTED);
+    int fullLen = v.fullText ? (int)strlen(v.fullText) : 0;
+    int showBytes = (int)v.revealChars;
+    if (showBytes < 1 && fullLen > 0) showBytes = 1;
+
+    if (isNarration) {
+        WuxiaUI_DrawSpecularRule(box.x + 28.0f * s, box.y + 18.0f * s, box.width - 56.0f * s,
+                                 ColorAlpha(WUXIA_GOLD_DIM, 0.65f), true);
+        DrawWrappedTextSimple(v.fullText, box.x + 36.0f * s, box.y + 34.0f * s,
+                              box.width - 72.0f * s, 15.5f * s, 23.0f * s,
+                              (Color){ 238, 228, 204, 255 }, showBytes);
+    } else {
+        // Speaker medallion + role-colored name ribbon
+        WuxiaUI_DrawSpeakerMedallion((Vector2){ box.x + 38.0f * s, box.y + 32.0f * s },
+                                     21.0f * s, v.speakerName, accent);
+        const char *spk = v.speakerName;
+        WuxiaUI_DrawTextTitle(spk, box.x + 70.0f * s, box.y + 14.0f * s, 20.0f * s, WUXIA_GOLD_BRIGHT);
+        if (v.speakerTitle && v.speakerTitle[0]) {
+            float nameW = WuxiaUI_MeasureTextTitle(spk, 20.0f * s);
+            WuxiaUI_DrawText(TextFormat("·  %s", v.speakerTitle),
+                             box.x + 82.0f * s + nameW, box.y + 20.0f * s, 13.0f * s, WUXIA_TEXT_MUTED);
+        }
+        WuxiaUI_DrawSpecularRule(box.x + 68.0f * s, box.y + 44.0f * s, box.width - 88.0f * s, accent, false);
+        DrawWrappedTextSimple(v.fullText, box.x + 70.0f * s, box.y + 56.0f * s,
+                              box.width - 98.0f * s, 15.2f * s, 22.5f * s, WUXIA_TEXT_PRIMARY, showBytes);
     }
 
-    Rectangle closeBtn = { box.x + box.width - 78.0f * s, box.y + 10.0f * s, 64.0f * s, 26.0f * s };
+    Rectangle closeBtn = { box.x + box.width - 78.0f * s, box.y + 12.0f * s, 64.0f * s, 26.0f * s };
     if (!v.timedScene && WuxiaUI_DrawButton(closeBtn, "ĐÓNG", WUXIA_CRIMSON, false, 12.0f * s)) {
         OWStory_CloseDialogue();
         return;
     }
 
-    WuxiaUI_DrawSpecularRule(box.x + 18.0f * s, box.y + 42.0f * s, box.width - 36.0f * s, accent, true);
-
-    int showBytes = (int)v.revealChars;
-    if (showBytes < 1) showBytes = 1;
-    DrawWrappedTextSimple(v.fullText, box.x + 24.0f * s, box.y + 54.0f * s,
-                          box.width - 48.0f * s, 15.0f * s, 22.0f * s, WUXIA_TEXT_PRIMARY, showBytes);
-
     if (v.rewardPreview && v.rewardPreview[0]) {
-        WuxiaUI_DrawText(v.rewardPreview, box.x + 24.0f * s, box.y + box.height - 64.0f * s,
+        WuxiaUI_DrawText(v.rewardPreview, box.x + 70.0f * s, box.y + box.height - 64.0f * s,
                          12.5f * s, WUXIA_JADE);
     }
 
@@ -193,11 +221,12 @@ static void DrawDialogueOverlay(void) {
             }
         }
     } else {
-        Rectangle contBtn = { box.x + box.width - 196.0f * s, box.y + box.height - 44.0f * s, 174.0f * s, 32.0f * s };
-        const char *label = v.timedScene ? "BỎ QUA [TAB]" : "TIẾP TỤC [SPACE / F]";
-        bool advanceKey = v.timedScene ? IsKeyPressed(KEY_TAB) :
-                          IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_F);
-        if (WuxiaUI_DrawButton(contBtn, label, accent, true, 12.5f * s) || advanceKey) {
+        Rectangle contBtn = { box.x + box.width - 196.0f * s, box.y + box.height - 42.0f * s, 174.0f * s, 30.0f * s };
+        const char *label = v.timedScene ? "BỎ QUA [SPACE / TAB]" : "TIẾP TỤC [SPACE / F]";
+        bool advanceKey = v.timedScene
+            ? (IsKeyPressed(KEY_TAB) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER))
+            : (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_F));
+        if (WuxiaUI_DrawButton(contBtn, label, accent, true, 11.8f * s) || advanceKey) {
             OWStory_AdvanceDialogue(0);
             return;
         }

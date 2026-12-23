@@ -54,6 +54,9 @@ typedef struct {
     /* Zero is water. Selects both canonical motion and optical class; any
      * non-zero body/glow/soft colors above override only those colour lanes. */
     LiquidMotionProfile motionProfile;
+    /* Moving targets scatter ballistic drops without creating a stationary
+     * receiver plane or a wet mark in the air. Drops still collide with terrain. */
+    bool transientReceiver;
 } LiquidImpactEvent;
 
 // One-shot water impact. Safe on both compute/SSBO and CPU/VBO particle paths.

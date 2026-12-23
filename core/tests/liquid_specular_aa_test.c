@@ -114,7 +114,7 @@ int main(void)
      * over a larger solid angle and ADDED light. On screen the needle vanished
      * and a bigger, brighter comma took its place. */
     {
-        const float baseExponent = 96.0f, baseAmplitude = 0.22f;   /* sharpGlint */
+        const float baseExponent = 180.0f, baseAmplitude = 0.90f;   /* sharpGlint */
         float reference = LobeEnergy(baseAmplitude, baseExponent);
         for (float g2 = 0.0f; g2 <= 4.0f; g2 += 0.1f)
         {
@@ -128,8 +128,8 @@ int main(void)
             CHECK(uncorrected >= corrected - 1e-9f);   /* the defect always brightens */
         }
         float worstExponent = baseExponent * BlinnExponentScale(authored, FilteredRoughness(authored, 1.0e6f));
-        printf("      sharpGlint exponent 96 -> %.1f; uncorrected that is %.1fx the energy\n",
-               worstExponent, LobeEnergy(baseAmplitude, worstExponent) / reference);
+        printf("      sharpGlint exponent %.0f -> %.1f; uncorrected that is %.1fx the energy\n",
+               baseExponent, worstExponent, LobeEnergy(baseAmplitude, worstExponent) / reference);
     }
 
     /* ---- The exponent scale stays in (0, 1]: it may only widen a lobe, and the
@@ -144,8 +144,8 @@ int main(void)
      * amplitude correction is silent — it looks like "the highlight got softer",
      * which is what the fix is supposed to do. */
     {
-        char *shader = ReadFile("core/liquid/shaders/liquid_surface.fs");
-        if (!shader) { printf("FAIL: cannot read liquid_surface.fs\n"); bad++; }
+        char *shader = ReadFile("core/shaders/common/liquid_water.glsl");
+        if (!shader) { printf("FAIL: cannot read liquid_water.glsl\n"); bad++; }
         else
         {
             CHECK(strstr(shader, "#define LIQUID_SPECULAR_AA_VARIANCE 0.15") != NULL);
@@ -154,8 +154,10 @@ int main(void)
             CHECK(strstr(shader, "NormalFilteredRoughness(N, authoredRoughness)") != NULL);
             /* Every un-normalized lobe must carry its (n+2) amplitude term. */
             CHECK(strstr(shader, "((broadExponent + 2.0) / 50.0)") != NULL);
-            CHECK(strstr(shader, "((glintExponent + 2.0) / 98.0)") != NULL);
-            CHECK(strstr(shader, "((pointExponent + 2.0) / 46.0)") != NULL);
+            CHECK(strstr(shader, "((glintExponent + 2.0) / 182.0)") != NULL);
+            free(shader);
+            shader = ReadFile("core/liquid/shaders/liquid_surface.fs");
+            CHECK(shader && strstr(shader, "((pointExponent + 2.0) / 46.0)") != NULL);
             free(shader);
         }
     }

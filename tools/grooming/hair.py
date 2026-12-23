@@ -61,28 +61,31 @@ def _add_sculpted_crown(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FacePro
 
             d_vec = np.array([math.cos(elev) * s, math.sin(elev), math.cos(elev) * c], dtype=np.float64)
             env_v = math.sin(min(1.0, v * 1.18) * math.pi * 0.86)
-            base_loft = lm.m(0.0025) + (0.0115 + 0.0032 * front_w + 0.0028 * back_w + 0.0018 * side_w) * loft_s * env_v
+            # Hug skull closely at the hairline root (v=0) without dipping inside head triangles
+            root_ramp = min(1.0, v / 0.14)
+            base_loft = lm.m(0.0018) + (0.0080 + 0.0024 * front_w + 0.0022 * back_w + 0.0016 * side_w) * loft_s * env_v * (0.35 + 0.65 * root_ramp)
 
             part_dist = abs(phi_s - part_phi)
-            part_groove = -lm.m(0.0026) * math.exp(-((part_dist / 0.14) ** 2)) * front_w * math.sin(v * math.pi)
+            part_groove = -lm.m(0.0016) * math.exp(-((part_dist / 0.14) ** 2)) * front_w * math.sin(v * math.pi)
             wave_env = math.sin(v * math.pi) * (1.0 - 0.35 * (v ** 2))
             silk_wave = lm.m(
-                0.0011 * math.sin(9.0 * phi_s + 2.2 * v)
-                + 0.0006 * math.cos(15.0 * phi_s - 3.0 * v)
-                + 0.0004 * math.sin(5.0 * phi_s + 1.4 * v)
+                0.0009 * math.sin(11.0 * phi_s + 2.2 * v)
+                + 0.0005 * math.cos(19.0 * phi_s - 3.0 * v)
+                + 0.0003 * math.sin(6.0 * phi_s + 1.4 * v)
             ) * wave_env
 
-            vol = max(lm.m(0.0018), base_loft + part_groove + silk_wave)
+            vol = max(lm.m(0.0020), base_loft + part_groove + silk_wave)
             pt, _ = head.sample_skull_dir(d_vec, offset=vol)
             P[iv, ip] = pt
-            UV[iv, ip] = (ip / n_phi * 7.0, v * 2.8)
-            strand_mod = 0.06 * math.sin(14.0 * phi_s + 1.8 * v) + 0.04 * math.cos(23.0 * phi_s)
+            UV[iv, ip] = (ip / n_phi * 8.0, v * 3.0)
+            strand_mod = 0.08 * math.sin(16.0 * phi_s + 1.8 * v) + 0.05 * math.cos(27.0 * phi_s)
             part_ao = -0.10 * math.exp(-((part_dist / 0.12) ** 2)) * front_w * math.sin(v * math.pi)
-            COL[iv, ip] = np.clip(0.76 + 0.18 * math.sin(v * math.pi * 0.85) + strand_mod + part_ao, 0.58, 0.98)
+            root_ao = 0.72 + 0.28 * root_ramp
+            COL[iv, ip] = np.clip((0.78 + 0.20 * math.sin(v * math.pi * 0.85) + strand_mod + part_ao) * root_ao, 0.50, 1.0)
 
     mb.add_solidified_grid(
         P, UV, COL, W, np.full((n_v - 1, n_phi), MAT_HAIR, dtype=np.int32),
-        thickness=lm.m(0.0028), wrap_u=True, flip=False, inner_shade=0.68,
+        thickness=lm.m(0.0019), wrap_u=True, flip=False, inner_shade=0.52,
     )
 
 
@@ -410,7 +413,300 @@ def build_nu_hiep_long(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProf
     )
 
 
+def _add_bun(mb: MeshBuilder, lm, nb: int, b_head: int, center: np.ndarray,
+             rad_x: float, rad_y: float, rad_z: float, n_v: int = 10, n_u: int = 18):
+    P = np.zeros((n_v, n_u, 3), dtype=np.float64)
+    UV = np.zeros((n_v, n_u, 2), dtype=np.float64)
+    COL = np.ones((n_v, n_u, 3), dtype=np.float64)
+    W = np.zeros((n_v, n_u, nb), dtype=np.float64)
+    W[:, :, b_head] = 1.0
+    for r in range(n_v):
+        v = r / (n_v - 1)
+        phi_v = (v - 0.5) * math.pi * 0.94
+        c = math.cos(phi_v)
+        ly = lm.m(rad_y) * math.sin(phi_v)
+        for i in range(n_u):
+            th = (i / n_u) * 2.0 * math.pi
+            P[r, i] = center + np.array([lm.m(rad_x) * c * math.sin(th), ly, lm.m(rad_z) * c * math.cos(th)])
+            UV[r, i] = (i / n_u * 3.0, v * 1.6)
+            COL[r, i] = 0.76 + 0.18 * v + 0.04 * math.sin(6.0 * th)
+    mb.add_grid(P, UV, COL, W, np.full((n_v - 1, n_u), MAT_HAIR, dtype=np.int32), wrap_u=True, flip=False)
+
+
+def _add_hair_ring(mb: MeshBuilder, lm, nb: int, b_head: int, center: np.ndarray,
+                   radius: float, height: float, mat_id: int, tilt_deg: float = 0.0):
+    tilt = math.radians(tilt_deg)
+    ct, st = math.cos(tilt), math.sin(tilt)
+    n_v, n_u = 6, 22
+    P = np.zeros((n_v, n_u, 3), dtype=np.float64)
+    UV = np.zeros((n_v, n_u, 2), dtype=np.float64)
+    COL = np.full((n_v, n_u, 3), 0.92, dtype=np.float64)
+    W = np.zeros((n_v, n_u, nb), dtype=np.float64)
+    W[:, :, b_head] = 1.0
+    for r in range(n_v):
+        v = r / (n_v - 1)
+        ly = lm.m(height) * (v - 0.5)
+        rr = lm.m(radius) * (1.0 + 0.08 * math.sin(v * math.pi))
+        for i in range(n_u):
+            th = (i / n_u) * 2.0 * math.pi
+            lx = rr * math.sin(th)
+            lz = rr * math.cos(th)
+            P[r, i] = center + np.array([lx, ly * ct - lz * st, ly * st + lz * ct])
+            UV[r, i] = (i / n_u * 2.0, v)
+    mb.add_solidified_grid(P, UV, COL, W, np.full((n_v - 1, n_u), mat_id, dtype=np.int32),
+                           thickness=lm.m(0.0024), wrap_u=True, flip=False, inner_shade=0.72)
+
+
+def _add_swept_bang(mb: MeshBuilder, head: HeadSurfaceSampler, nb: int, bidx: dict,
+                    xrf: float, xmf: float, xtf: float, ytf: float,
+                    hw: float, z_loft: float, sw_bone=None):
+    lm = head.landmarks
+    b_head = bidx["mixamorig:Head"]
+    yr = lm.skull_top_y - lm.m(0.022)
+    yt = lm.y(ytf)
+    cheek_y = lm.y(0.36)
+    xr, xm, xt = lm.x(xrf), lm.x(xmf), lm.x(xtf)
+    n_b = 9
+    spine = np.zeros((n_b, 3), dtype=np.float64)
+    out_h = np.zeros((n_b, 3), dtype=np.float64)
+    rx = np.zeros(n_b, dtype=np.float64)
+    rz = np.zeros(n_b, dtype=np.float64)
+    col_r = np.ones((n_b, 3), dtype=np.float64)
+    w_r = np.zeros((n_b, nb), dtype=np.float64)
+    for k in range(n_b):
+        t = k / (n_b - 1)
+        x = (1 - t) ** 2 * xr + 2 * (1 - t) * t * xm + t ** 2 * xt
+        y = yr * (1.0 - t ** 0.92) + yt * (t ** 0.92)
+        if y >= cheek_y:
+            d_v = np.array([x, y, lm.forehead_z - 0.52 * abs(x)], dtype=np.float64) - head.center
+            pt, nrm = head.sample_skull_dir(d_v, offset=lm.m(0.0032 + z_loft * 0.50 * math.sin(t * math.pi * 0.85)))
+        else:
+            sgn = 1.0 if x >= 0 else -1.0
+            pt = np.array([x + sgn * lm.m(0.003), y, lm.center[2] + lm.m(0.043 - 0.009 * t)], dtype=np.float64)
+            nrm = np.array([sgn * 0.65, 0.0, 0.76], dtype=np.float64)
+        spine[k] = pt
+        out_h[k] = nrm
+        taper = (0.48 + 0.52 * math.sin(t * math.pi * 0.8)) * (1.0 - 0.90 * (t ** 1.5))
+        rx[k] = max(lm.m(0.0010), lm.m(hw * 0.88) * taper)
+        rz[k] = max(lm.m(0.0006), lm.m(hw * 0.22) * taper)
+        col_r[k] = 0.78 + 0.18 * math.sin(t * math.pi * 0.8)
+        if sw_bone is not None:
+            ws = float(smoothstep(0.35, 0.85, t)) * 0.70
+            w_r[k, b_head] = 1.0 - ws
+            w_r[k, bidx[sw_bone]] = ws
+        else:
+            w_r[k, b_head] = 1.0
+    mb.add_tapered_tube(spine, rx, rz, col_r, w_r, MAT_HAIR, segs=7, uv_v_scale=2.0, out_hint=out_h)
+
+
+def build_bui_nong_dan(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Simple Vietnamese villager low bun tied with a cloth band & soft temple wisps."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    _add_sculpted_crown(mb, head, prof, bidx, part_phi=0.0, loft_mult=0.84)
+    bun_c = np.array([0.0, lm.y(0.56), lm.back_z - lm.m(0.008)], dtype=np.float64)
+    _add_bun(mb, lm, nb, b_head, bun_c, 0.036, 0.032, 0.032)
+    _add_hair_ring(mb, lm, nb, b_head, bun_c + np.array([0.0, 0.0, lm.m(0.012)]), 0.030, 0.012, MAT_JADE, tilt_deg=75.0)
+    # Soft natural temple wisps
+    _add_swept_bang(mb, head, nb, bidx,  0.65,  0.84,  0.88, 0.34, 0.011, 0.008, None)
+    _add_swept_bang(mb, head, nb, bidx, -0.65, -0.84, -0.88, 0.34, 0.011, 0.008, None)
+
+
+def build_cu_gia_bui_cao(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Elder swept-back hair with slightly higher forehead & modest topknot pinned with bamboo/jade."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    elder_prof = FaceProfile(**{**prof.__dict__, "hairline_front_elev": prof.hairline_front_elev + 0.16, "crown_loft_scale": 0.78})
+    _add_sculpted_crown(mb, head, elder_prof, bidx, part_phi=0.0, loft_mult=0.82)
+    bun_c = np.array([0.0, lm.skull_top_y + lm.m(0.010), lm.back_z + lm.m(0.056)], dtype=np.float64)
+    _add_bun(mb, lm, nb, b_head, bun_c, 0.029, 0.026, 0.029)
+    n_p = 10
+    xs = np.linspace(-0.068, 0.068, n_p) * lm.scale
+    sp_p = np.array([bun_c + np.array([float(xx), lm.m(0.002), 0.0]) for xx in xs])
+    rad_p = np.array([0.0030] * n_p) * lm.scale
+    mb.add_tapered_tube(sp_p, rad_p, rad_p, np.full((n_p, 3), 0.85), head_weights(nb, bidx, n_p), MAT_GOLD, segs=7)
+
+
+def build_thu_sinh_khan_dong(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Neat scholar topknot framed by a folded traditional dark silk headband (khăn vấn/đóng)."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    _add_sculpted_crown(mb, head, prof, bidx, part_phi=0.0, loft_mult=0.86)
+    # Sculpted circular wrap (khăn vấn) around upper brow/cranium
+    band_c = np.array([0.0, lm.y(0.76), lm.center[2] + lm.m(0.002)], dtype=np.float64)
+    _add_hair_ring(mb, lm, nb, b_head, band_c, max(lm.skull_half_w / lm.scale * 1.07, 0.088), 0.044, MAT_GOLD, tilt_deg=-10.0)
+    bun_c = np.array([0.0, lm.skull_top_y + lm.m(0.012), lm.back_z + lm.m(0.048)], dtype=np.float64)
+    _add_bun(mb, lm, nb, b_head, bun_c, 0.028, 0.028, 0.028)
+    _add_hair_ring(mb, lm, nb, b_head, bun_c - np.array([0.0, lm.m(0.006), 0.0]), 0.022, 0.012, MAT_JADE, tilt_deg=-12.0)
+
+
+def build_lang_tu_xoa_vai(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Loose shoulder-length tousled wanderer hair with soft bangs and swaying back curtain."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    _add_sculpted_crown(mb, head, prof, bidx, part_phi=-0.18, loft_mult=1.06)
+    for spec in [
+        (-0.22, -0.58, -0.82, 0.36, 0.018, 0.014, "cloth_hair_bang_r"),
+        ( 0.14,  0.48,  0.76, 0.42, 0.017, 0.013, "cloth_hair_bang_l"),
+        ( 0.62,  0.90,  0.95, 0.02, 0.015, 0.012, "cloth_hair_bang_l"),
+        (-0.62, -0.90, -0.95, 0.02, 0.015, 0.012, "cloth_hair_bang_r"),
+    ]:
+        _add_swept_bang(mb, head, nb, bidx, *spec)
+
+    hy = float(lm.head_bone_pos[1])
+    n_mr, n_mc = 13, 17
+    Pm = np.zeros((n_mr, n_mc, 3), dtype=np.float64)
+    UVm = np.zeros((n_mr, n_mc, 2), dtype=np.float64)
+    COLm = np.ones((n_mr, n_mc, 3), dtype=np.float64)
+    Wm = np.zeros((n_mr, n_mc, nb), dtype=np.float64)
+    for ir in range(n_mr):
+        t = ir / (n_mr - 1)
+        for ic in range(n_mc):
+            u = ic / (n_mc - 1)
+            su = 2.0 * u - 1.0
+            y = (hy + lm.m(0.020)) * (1.0 - t) + (hy - lm.m(0.245) + lm.m(0.055) * (su ** 2) + lm.m(0.018) * math.sin(9.0 * u)) * t
+            hw = lm.x(0.95) + lm.m(0.038) * math.sin(t * math.pi * 0.85)
+            z = lm.back_z + lm.m(0.012) - lm.m(0.068) * (t ** 0.72) + lm.m(0.034) * (su ** 2)
+            Pm[ir, ic] = [su * hw, y, z]
+            UVm[ir, ic] = (u * 3.5, t * 2.5)
+            COLm[ir, ic] = 0.72 + 0.18 * math.sin(t * math.pi * 0.8) + 0.05 * math.sin(11.0 * u)
+            Wm[ir, ic] = _make_back_hair_weights(nb, bidx, t * 0.85, su)
+    mb.add_solidified_grid(Pm, UVm, COLm, Wm, np.full((n_mr - 1, n_mc - 1), MAT_HAIR, dtype=np.int32),
+                           thickness=lm.m(0.0032), wrap_u=False, flip=True, inner_shade=0.66)
+
+
+def build_chom_tre_con(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Playful Vietnamese child tuft (chỏm tóc): close cropped crown + bouncy top-front tuft (for Tí)."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    kid_prof = FaceProfile(**{**prof.__dict__, "hairline_front_elev": prof.hairline_front_elev + 0.04, "crown_loft_scale": 0.72})
+    _add_sculpted_crown(mb, head, kid_prof, bidx, part_phi=0.0, loft_mult=0.72)
+    tuft_c = np.array([0.0, lm.skull_top_y + lm.m(0.015), lm.forehead_z - lm.m(0.058)], dtype=np.float64)
+    _add_bun(mb, lm, nb, b_head, tuft_c, 0.032, 0.028, 0.036)
+    _add_hair_ring(mb, lm, nb, b_head, tuft_c - np.array([0.0, lm.m(0.010), 0.0]), 0.022, 0.010, MAT_GOLD, tilt_deg=12.0)
+    # Short spiky fringe
+    _add_swept_bang(mb, head, nb, bidx,  0.04,  0.22,  0.34, 0.58, 0.014, 0.008, None)
+    _add_swept_bang(mb, head, nb, bidx, -0.04, -0.22, -0.34, 0.58, 0.014, 0.008, None)
+
+
+def build_ba_cu_khan_mo_qua(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Traditional Vietnamese elder woman hair wrapped neatly in a low bun + khăn mỏ quạ cloth band."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    elder_prof = FaceProfile(**{**prof.__dict__, "crown_loft_scale": 0.88})
+    _add_sculpted_crown(mb, head, elder_prof, bidx, part_phi=0.0, loft_mult=0.88)
+    # Low rear bun
+    bun_c = np.array([0.0, lm.y(0.42), lm.back_z - lm.m(0.012)], dtype=np.float64)
+    _add_bun(mb, lm, nb, b_head, bun_c, 0.046, 0.034, 0.034)
+    # Traditional pointed brow wrap (khăn mỏ quạ) using non-hair material so it contrasts gently with silver hair
+    n_v, n_u = 7, 36
+    P = np.zeros((n_v, n_u, 3), dtype=np.float64)
+    UV = np.zeros((n_v, n_u, 2), dtype=np.float64)
+    COL = np.full((n_v, n_u, 3), 0.24, dtype=np.float64) # deep indigo/charcoal velvet
+    W = np.zeros((n_v, n_u, nb), dtype=np.float64)
+    W[:, :, b_head] = 1.0
+    for iv in range(n_v):
+        v = iv / (n_v - 1)
+        for iu in range(n_u):
+            phi = (iu / n_u) * 2.0 * math.pi
+            phi_s = phi - 2.0 * math.pi if phi > math.pi else phi
+            beak = -0.14 * math.exp(-((phi_s / 0.25) ** 2))
+            elev = (0.48 + beak) * (1.0 - v) + (0.86 + beak * 0.35) * v
+            d_vec = np.array([math.cos(elev) * math.sin(phi_s), math.sin(elev), math.cos(elev) * math.cos(phi_s)], dtype=np.float64)
+            pt, _ = head.sample_skull_dir(d_vec, offset=lm.m(0.0155 + 0.002 * math.sin(v * math.pi)))
+            P[iv, iu] = pt
+            UV[iv, iu] = (iu / n_u * 4.0, v)
+    mb.add_solidified_grid(P, UV, COL, W, np.full((n_v - 1, n_u), MAT_JADE, dtype=np.int32),
+                           thickness=lm.m(0.0030), wrap_u=True, flip=False, inner_shade=0.55)
+
+
+def build_tet_bim_thon_nu(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Village maiden center-parted hair with twin forward braids & soft bangs (Hạnh / A Mây)."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    _add_sculpted_crown(mb, head, prof, bidx, part_phi=0.0, loft_mult=1.02)
+    _add_swept_bang(mb, head, nb, bidx,  0.10,  0.48,  0.76, 0.44, 0.015, 0.012, "cloth_hair_bang_l")
+    _add_swept_bang(mb, head, nb, bidx, -0.10, -0.48, -0.76, 0.44, 0.015, 0.012, "cloth_hair_bang_r")
+
+    hy = float(lm.head_bone_pos[1])
+    for sgn, sw_1, sw_2 in [(1.0, "cloth_hair_l_01", "cloth_hair_l_02"), (-1.0, "cloth_hair_r_01", "cloth_hair_r_02")]:
+        n_s = 18
+        sp = np.zeros((n_s, 3), dtype=np.float64)
+        rx = np.zeros(n_s, dtype=np.float64)
+        rz = np.zeros(n_s, dtype=np.float64)
+        col_r = np.zeros((n_s, 3), dtype=np.float64)
+        w_r = np.zeros((n_s, nb), dtype=np.float64)
+        for k in range(n_s):
+            t = k / (n_s - 1)
+            braid_w = 0.0055 * math.sin(t * 20.0)
+            x = sgn * (lm.x(0.86) + lm.m(0.022) * math.sin(t * math.pi * 0.65) + lm.m(braid_w))
+            y = (hy + lm.m(0.015)) * (1.0 - t) + (hy - lm.m(0.375)) * t
+            z = lm.center[2] + lm.m(-0.028) + lm.m(0.095) * (t ** 0.72) + lm.m(0.004 * math.cos(t * 20.0))
+            sp[k] = [x, y, z]
+            rad = lm.m(0.019 * (1.0 - 0.50 * t) * (1.0 + 0.14 * math.sin(t * 36.0)))
+            rx[k] = max(lm.m(0.004), rad)
+            rz[k] = max(lm.m(0.004), rad * 0.88)
+            col_r[k] = 0.76 + 0.18 * (0.5 + 0.5 * math.sin(t * 36.0))
+            wc = float(smoothstep(0.18, 0.42, t))
+            w2 = float(smoothstep(0.48, 0.82, t))
+            w_r[k, b_head] = 1.0 - wc
+            w_r[k, bidx[sw_1]] = wc * (1.0 - w2)
+            w_r[k, bidx[sw_2]] = wc * w2
+        mb.add_tapered_tube(sp, rx, rz, col_r, w_r, MAT_HAIR, segs=8, uv_v_scale=3.2)
+        tie_c = sp[-3]
+        _add_hair_ring(mb, lm, nb, bidx[sw_2], tie_c, 0.013, 0.014, MAT_GOLD, tilt_deg=0.0)
+
+
+def build_nu_hiep_buoc_cao(mb: MeshBuilder, head: HeadSurfaceSampler, prof: FaceProfile, bidx: dict):
+    """Sleek high combat ponytail with gold hair ring & dynamic spring-bone tail."""
+    lm = head.landmarks
+    nb = mb.num_bones
+    b_head = bidx["mixamorig:Head"]
+    _add_sculpted_crown(mb, head, prof, bidx, part_phi=0.12, loft_mult=0.95)
+    _add_swept_bang(mb, head, nb, bidx,  0.14,  0.52,  0.84, 0.42, 0.016, 0.012, "cloth_hair_bang_l")
+    _add_swept_bang(mb, head, nb, bidx, -0.14, -0.52, -0.84, 0.42, 0.016, 0.012, "cloth_hair_bang_r")
+    anchor = np.array([0.0, lm.skull_top_y - lm.m(0.025), lm.back_z + lm.m(0.024)], dtype=np.float64)
+    _add_hair_ring(mb, lm, nb, b_head, anchor, 0.024, 0.020, MAT_GOLD, tilt_deg=-35.0)
+    n_s = 18
+    sp = np.zeros((n_s, 3), dtype=np.float64)
+    rx = np.zeros(n_s, dtype=np.float64)
+    rz = np.zeros(n_s, dtype=np.float64)
+    col_r = np.zeros((n_s, 3), dtype=np.float64)
+    w_r = np.zeros((n_s, nb), dtype=np.float64)
+    for k in range(n_s):
+        t = k / (n_s - 1)
+        sp[k] = anchor + np.array([
+            0.0,
+            lm.m(0.045 * math.sin(t * math.pi * 0.45) - 0.44 * (t ** 1.25)),
+            lm.m(-0.075 * math.sin(t * math.pi * 0.65) - 0.095 * t),
+        ])
+        sw = (0.48 + 0.52 * math.sin(t * math.pi * 0.62)) * (1.0 - 0.80 * (t ** 1.5))
+        rx[k] = max(lm.m(0.005), lm.m(0.042) * sw)
+        rz[k] = max(lm.m(0.004), lm.m(0.026) * sw)
+        col_r[k] = 0.78 + 0.18 * math.sin(t * math.pi * 0.8)
+        wc = float(smoothstep(0.10, 0.28, t))
+        w2 = float(smoothstep(0.42, 0.78, t))
+        w_r[k, b_head] = 1.0 - wc
+        w_r[k, bidx["cloth_hair_c_01"]] = wc * (1.0 - w2)
+        w_r[k, bidx["cloth_hair_c_02"]] = wc * w2
+    mb.add_tapered_tube(sp, rx, rz, col_r, w_r, MAT_HAIR, segs=10, uv_v_scale=3.0)
+
+
 STYLE_BUILDERS = {
-    "kiem_hiep_ponytail": build_kiem_hiep_ponytail,
-    "nu_hiep_long": build_nu_hiep_long,
+    "kiem_hiep_ponytail":   build_kiem_hiep_ponytail,
+    "nu_hiep_long":         build_nu_hiep_long,
+    "bui_nong_dan":         build_bui_nong_dan,
+    "cu_gia_bui_cao":       build_cu_gia_bui_cao,
+    "thu_sinh_khan_dong":   build_thu_sinh_khan_dong,
+    "lang_tu_xoa_vai":      build_lang_tu_xoa_vai,
+    "chom_tre_con":         build_chom_tre_con,
+    "ba_cu_khan_mo_qua":    build_ba_cu_khan_mo_qua,
+    "tet_bim_thon_nu":      build_tet_bim_thon_nu,
+    "nu_hiep_buoc_cao":     build_nu_hiep_buoc_cao,
 }

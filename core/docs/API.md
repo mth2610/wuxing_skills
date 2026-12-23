@@ -16,6 +16,7 @@
 - **A system's `*_Init`/`*_Update`/`*_Draw`/`*_Unload` are the engine-loop lifecycle** — skill code does not call them; it calls the spawn/add entry points only. Exceptions are called out below.
 - **Trails:** `SpawnTrailEntity` returns an id. `TRAIL_TYPE_PROJECTILE` self-terminates; manually-driven trails use `KillTrail` when their lifecycle ends. Curved lightning uses `LightningStroke_SpawnPath` so it retains the stroke shader's continuous field and HDR profile.
 - **`VFXLight_Spawn` requires a `VFXPriority`** — a full pool evicts the lowest priority. Use `VFX_PRIORITY_HIGH_ULTIMATE` for casts that must not drop.
+- **Water** uses `LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER)` for SSF and `LiquidSWE_DefaultDesc()` for SWE. Override body, crest and foam together. `LiquidSWESample.columnMetres` is local thickness before view-angle correction in `core/shaders/common/liquid_water.glsl`.
 - **Metaballs:** call `MetaballFX_RegisterBlob` every frame per blob (1-frame lifetime); never call `MetaballFX_Prepare`, `MetaballFX_Composite`, or `MetaballFX_DrawRegistered` from skill code.
 - **ScreenDistort:** skills only call `ScreenDistort_Add` (auto-expires after `lifetime`); the rest is engine lifecycle.
 - **VFX rendering:** manager batches enter `VFXRender_BeginPass(BODY/EMISSION)` once per frame-wide pass. Standalone particle/ribbon/mesh draws use `VFXRender_BeginAppearance` or `VFXRender_BeginDraw`; the scope owns target, blend, depth-write and mandatory flushes. Never call `ScreenDistort_BeginVFX*` or hand-roll blend/depth state in feature code.
@@ -110,6 +111,33 @@ _Inline helpers / macros only — see header._
 ```
 **Enums:** LiquidClass { LIQUID_CLASS_DIELECTRIC,LIQUID_CLASS_EMISSIVE,LIQUID_CLASS_CONDUCTOR };LiquidSurfacePriority { LIQUID_PRIORITY_MINION,LIQUID_PRIORITY_BASIC,LIQUID_PRIORITY_CAST,LIQUID_PRIORITY_ULTIMATE }
 **Structs** (fields in header): LiquidDesc, LiquidSurfaceStats
+
+### `core/liquid/liquid_swe.h`
+```c
+  void LiquidSWE_Init(void);
+  void LiquidSWE_Unload(void);
+  LiquidSWEDesc LiquidSWE_DefaultDesc(void);
+  int LiquidSWE_Spawn(const LiquidSWEDesc *desc);
+  void LiquidSWE_Kill(int handle);
+  void LiquidSWE_Stop(int handle);
+  void LiquidSWE_SetOrigin(int handle, Vector3 origin, Vector3 forward);
+  bool LiquidSWE_IsAnyActive(void);
+  void LiquidSWE_ClearEmitters(int handle);
+  void LiquidSWE_AddEmitter(int handle, const LiquidSWEEmitter *emitter);
+  void LiquidSWE_SetManifold(int handle, int slot, const LiquidSWEManifold *manifold);
+  void LiquidSWE_Update(float dt);
+  void LiquidSWE_Draw3D(Camera3D cam);
+  void LiquidSWE_DrawShadowPass(void);
+  bool LiquidSWE_GetStats(int handle, float *outMaxH, float *outTotalVolume, float *outMaxFoam);
+  bool LiquidSWE_GetCell(int handle, int ix, int iz, float *outH, float *outB, float *outFoam, float *outWetness);
+  float LiquidSWE_GetCryoProgress(int handle);
+  Vector3 LiquidSWE_EvalWhipSpine3D(float s, float tau, Vector2 origXZ, Vector2 targetXZ, float archH, float latCurve, float swaySign, float phase);
+  Vector3 LiquidSWE_EvalHydroTrajectory3D(float s, Vector2 origXZ, Vector2 targetXZ, float archH, float latCurve, float swaySign, float phase);
+  Vector3 LiquidSWE_EvalTwinHorizontalWhip3D(float uLong, float tau, Vector2 origXZ, Vector2 targetXZ, float planeH, float orbR, float swaySign, float phase);
+  LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *manifold, float uLong, float uCross, float localH);
+```
+**Enums:** LiquidSWEShapeType { LIQUID_SWE_SHAPE_SPHERE,LIQUID_SWE_SHAPE_TAI_CHI_WHIP,LIQUID_SWE_SHAPE_TORUS_CHAKRAM,LIQUID_SWE_SHAPE_WATER_SPOUT,LIQUID_SWE_SHAPE_OCTOPUS_FORM,LIQUID_SWE_SHAPE_CURLING_WAVE,LIQUID_SWE_SHAPE_TWIN_WHIP,LIQUID_SWE_SHAPE_COUNT };LiquidSWEPattern { LIQUID_SWE_PATTERN_TIDAL_WAVE,LIQUID_SWE_PATTERN_RADIAL_DELUGE,LIQUID_SWE_PATTERN_TWIN_TIDAL,LIQUID_SWE_PATTERN_TAI_CHI_WHIP,LIQUID_SWE_PATTERN_ORBITAL_CHAKRAM,LIQUID_SWE_PATTERN_WATER_SPOUT,LIQUID_SWE_PATTERN_OCTOPUS_FORM,LIQUID_SWE_PATTERN_CURLING_WAVE,LIQUID_SWE_PATTERN_TRIPLE_DISCS,LIQUID_SWE_PATTERN_TWIN_WHIPS,LIQUID_SWE_PATTERN_AVATAR_STATE,LIQUID_SWE_PATTERN_GLACIAL_SURGE,LIQUID_SWE_PATTERN_FROZEN_OCTOPUS,LIQUID_SWE_PATTERN_COUNT }
+**Structs** (fields in header): LiquidSWEEmitter, LiquidSWEManifold, LiquidSWEDesc, LiquidSWESample
 
 ### `core/liquid/liquid_medium.h`
 _Inline helpers / macros only — see header._

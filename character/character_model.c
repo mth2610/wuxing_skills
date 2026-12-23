@@ -3307,8 +3307,9 @@ void CharacterModel_SetBodyTilt(float pitchRadians, float rollRadians, float piv
     s_bodyPivotY   = isfinite(pivotY)       ? pivotY       : 0.0f;
 }
 
-static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegrees, float scale,
-                                   Color tint, uint32_t hiddenMeshes)
+static void DrawVisibleModelMeshesEx(Model model, Vector3 position, float yawDegrees, float scale,
+                                     Color tint, uint32_t hiddenMeshes,
+                                     const CharacterDrawOverrides *overrides)
 {
     const Vector3 axis = {0.0f, 1.0f, 0.0f};
     const Vector3 size = {scale, scale, scale};
@@ -3324,7 +3325,9 @@ static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegre
         position = (Vector3){0.0f, 0.0f, 0.0f};
         yawDegrees = 0.0f;
     }
-    if (!hiddenMeshes)
+    const bool hasOvr = (overrides != NULL) &&
+                        (overrides->tintOnlyFirstMat || overrides->diffuseTexOverride.id != 0);
+    if (!hiddenMeshes && !hasOvr)
     {
         DrawModelEx(model, position, axis, yawDegrees, size, tint);
         if (hasTilt) rlPopMatrix();
@@ -3332,6 +3335,7 @@ static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegre
     }
 
     // Draw one mesh at a time after skinning, keeping stable source mesh addresses in the skin cache.
+    const int firstMatIdx = (model.meshCount > 0 && model.meshMaterial) ? model.meshMaterial[0] : 0;
     Model part = model;
     part.meshCount = 1;
     int defaultMaterial = 0;
@@ -3340,7 +3344,59 @@ static void DrawVisibleModelMeshes(Model model, Vector3 position, float yawDegre
         if (m < 32 && (hiddenMeshes & (UINT32_C(1) << m))) continue;
         part.meshes = &model.meshes[m];
         part.meshMaterial = model.meshMaterial ? &model.meshMaterial[m] : &defaultMaterial;
-        DrawModelEx(part, position, axis, yawDegrees, size, tint);
+        int matIdx = model.meshMaterial ? model.meshMaterial[m] : 0;
+        Color drawTint = tint;
+        Material tempMat;
+        MaterialMap tempMaps[12];
+        Material *savedMats = part.materials;
+        const bool isHeadProf = hasOvr && overrides->headMaterialProfile;
+        if (hasOvr && matIdx >= 0 && matIdx < model.materialCount && model.materials)
+        {
+            if (isHeadProf)
+            {
+                if (matIdx == firstMatIdx) {
+                    drawTint = ColorTint(tint, overrides->tintOnlyFirstMat ? overrides->mat0Tint : WHITE);
+                    SurfaceMaterial_SetSpecParams(0.14f, 22.0f);
+                    SurfaceMaterial_SetSSSExt(0.52f, 2.4f, (Color){ 235, 118, 92, 255 }, 0.35f);
+                    SurfaceMaterial_ClearAlphaCutoff();
+                } else if (matIdx == firstMatIdx + 1) {
+                    drawTint = WHITE;
+                    SurfaceMaterial_SetSpecParams(0.95f, 180.0f);
+                    SurfaceMaterial_ClearSSS();
+                    SurfaceMaterial_ClearAlphaCutoff();
+                } else {
+                    drawTint = WHITE;
+                    SurfaceMaterial_SetSpecParams(0.10f, 18.0f);
+                    SurfaceMaterial_ClearSSS();
+                    SurfaceMaterial_SetAlphaCutoff(0.45f);
+                }
+            }
+            else if (overrides->tintOnlyFirstMat && matIdx == firstMatIdx)
+            {
+                drawTint = ColorTint(tint, overrides->mat0Tint);
+            }
+            if (overrides->diffuseTexOverride.id != 0 &&
+                (overrides->diffuseMatIdx < 0 || overrides->diffuseMatIdx == matIdx))
+            {
+                tempMat = model.materials[matIdx];
+                memcpy(tempMaps, tempMat.maps, sizeof(tempMaps));
+                tempMaps[MATERIAL_MAP_DIFFUSE].texture = overrides->diffuseTexOverride;
+                tempMat.maps = tempMaps;
+                part.materials = &tempMat;
+                int zeroMat = 0;
+                part.meshMaterial = &zeroMat;
+                DrawModelEx(part, position, axis, yawDegrees, size, drawTint);
+                part.materials = savedMats;
+                continue;
+            }
+        }
+        DrawModelEx(part, position, axis, yawDegrees, size, drawTint);
+    }
+    if (hasOvr && overrides->headMaterialProfile)
+    {
+        SurfaceMaterial_ClearSSS();
+        SurfaceMaterial_ClearAlphaCutoff();
+        SurfaceMaterial_RestoreSpecDefaults();
     }
     if (hasTilt) rlPopMatrix();
 }
@@ -3349,7 +3405,8 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
                                               float yawRadians, float scale, Color tint,
                                               bool deflateTorso, bool deflateLegs,
                                               const SpringBoneSystem *spring, bool privateBuffers,
-                                              uint32_t hiddenMeshes)
+                                              uint32_t hiddenMeshes,
+                                              const CharacterDrawOverrides *overrides)
 {
     if (!state || !s_loaded || customModel.meshCount <= 0 || !customModel.meshes)
         return;
@@ -3508,11 +3565,46 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
                 MaterialMap maps[12];
                 memcpy(maps, drawMat.maps, sizeof(maps));
                 drawMat.maps = maps;
-                maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, tint);
+                Color effTint = tint;
+                const int firstMatIdx = (customModel.meshCount > 0 && customModel.meshMaterial)
+                                            ? customModel.meshMaterial[0] : 0;
+                if (overrides && overrides->headMaterialProfile)
+                {
+                    if (matIdx == firstMatIdx) {
+                        effTint = ColorTint(tint, overrides->tintOnlyFirstMat ? overrides->mat0Tint : WHITE);
+                        SurfaceMaterial_SetSpecParams(0.14f, 22.0f);
+                        SurfaceMaterial_SetSSSExt(0.52f, 2.4f, (Color){ 235, 118, 92, 255 }, 0.35f);
+                        SurfaceMaterial_ClearAlphaCutoff();
+                    } else if (matIdx == firstMatIdx + 1) {
+                        effTint = WHITE;
+                        SurfaceMaterial_SetSpecParams(0.95f, 180.0f);
+                        SurfaceMaterial_ClearSSS();
+                        SurfaceMaterial_ClearAlphaCutoff();
+                    } else {
+                        effTint = WHITE;
+                        SurfaceMaterial_SetSpecParams(0.10f, 18.0f);
+                        SurfaceMaterial_ClearSSS();
+                        SurfaceMaterial_SetAlphaCutoff(0.45f);
+                    }
+                }
+                else if (overrides && overrides->tintOnlyFirstMat && matIdx == firstMatIdx)
+                {
+                    effTint = ColorTint(effTint, overrides->mat0Tint);
+                }
+                if (overrides && overrides->diffuseTexOverride.id != 0 &&
+                    (overrides->diffuseMatIdx < 0 || overrides->diffuseMatIdx == matIdx))
+                    maps[MATERIAL_MAP_DIFFUSE].texture = overrides->diffuseTexOverride;
+                maps[MATERIAL_MAP_DIFFUSE].color = ColorTint(maps[MATERIAL_MAP_DIFFUSE].color, effTint);
                 DrawMesh(drawMesh, drawMat, finalTransform);
             }
         }
 
+        if (!shadow && overrides && overrides->headMaterialProfile)
+        {
+            SurfaceMaterial_ClearSSS();
+            SurfaceMaterial_ClearAlphaCutoff();
+            SurfaceMaterial_RestoreSpecDefaults();
+        }
         if (shadow)
             rlEnableShader(EnvShadow_GetDepthShader().id);
         return;
@@ -3535,21 +3627,21 @@ static void CharacterModel_DrawCustomInternal(Model customModel, const Character
             savedShaders[i] = customModel.materials[i].shader;
             customModel.materials[i].shader = depthShader;
         }
-        DrawVisibleModelMeshes(customModel, position, yawDegrees, scale, tint, hiddenMeshes);
+        DrawVisibleModelMeshesEx(customModel, position, yawDegrees, scale, tint, hiddenMeshes, NULL);
         for (int i = 0; i < matCount; i++)
             customModel.materials[i].shader = savedShaders[i];
         if (savedShaders != savedStack) free(savedShaders);
     }
     else
     {
-        DrawVisibleModelMeshes(customModel, position, yawDegrees, scale, tint, hiddenMeshes);
+        DrawVisibleModelMeshesEx(customModel, position, yawDegrees, scale, tint, hiddenMeshes, overrides);
     }
 }
 
 void CharacterModel_DrawCustomEx(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint, bool deflateTorso, bool deflateLegs)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, NULL, false, 0);
+                                      deflateTorso, deflateLegs, NULL, false, 0, NULL);
 }
 
 void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -3557,7 +3649,7 @@ void CharacterModel_DrawCustomCloth(Model customModel, const CharacterAnimState 
                                     const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      false, false, spring, false, 0);
+                                      false, false, spring, false, 0, NULL);
 }
 
 void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimState *state, Vector3 position,
@@ -3566,7 +3658,7 @@ void CharacterModel_DrawCustomClothEx(Model customModel, const CharacterAnimStat
                                       const SpringBoneSystem *spring)
 {
     CharacterModel_DrawCustomInternal(customModel, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, spring, false, 0);
+                                      deflateTorso, deflateLegs, spring, false, 0, NULL);
 }
 
 void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
@@ -3574,7 +3666,16 @@ void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state
                                      bool deflateLegs, const SpringBoneSystem *spring, bool privateBuffers)
 {
     CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, spring, privateBuffers, 0);
+                                      deflateTorso, deflateLegs, spring, privateBuffers, 0, NULL);
+}
+
+void CharacterModel_DrawModularPartEx(Model model, const CharacterAnimState *state, Vector3 position,
+                                       float yawRadians, float scale, Color tint, bool deflateTorso,
+                                       bool deflateLegs, const SpringBoneSystem *spring, bool privateBuffers,
+                                       const CharacterDrawOverrides *overrides)
+{
+    CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
+                                      deflateTorso, deflateLegs, spring, privateBuffers, 0, overrides);
 }
 
 void CharacterModel_DrawModularBody(Model model, const CharacterAnimState *state, Vector3 position,
@@ -3582,7 +3683,16 @@ void CharacterModel_DrawModularBody(Model model, const CharacterAnimState *state
                                     bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers)
 {
     CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
-                                      deflateTorso, deflateLegs, NULL, privateBuffers, hiddenMeshes);
+                                      deflateTorso, deflateLegs, NULL, privateBuffers, hiddenMeshes, NULL);
+}
+
+void CharacterModel_DrawModularBodyEx(Model model, const CharacterAnimState *state, Vector3 position,
+                                       float yawRadians, float scale, Color tint, bool deflateTorso,
+                                       bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers,
+                                       const CharacterDrawOverrides *overrides)
+{
+    CharacterModel_DrawCustomInternal(model, state, position, yawRadians, scale, tint,
+                                      deflateTorso, deflateLegs, NULL, privateBuffers, hiddenMeshes, overrides);
 }
 
 void CharacterModel_DrawCustom(Model customModel, const CharacterAnimState *state, Vector3 position, float yawRadians, float scale, Color tint)

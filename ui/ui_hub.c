@@ -14,6 +14,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "story/story_novel.h"
 #include "story/story_loc.h"
+#include "story/story_name_subst.h"
 #include "audio/voice_system.h"
 #include "net/net_transport.h"
 #include "raylib.h"
@@ -30,15 +31,18 @@ static int   s_shopSkillPage = 0;
 static int   s_loreScrollIdx = 0;
 static int   s_novelSubTab = 0;       // 0=Tiểu Thuyết, 1=Nhân Vật, 2=Địa Danh, 3=Bí Ẩn & Ký Ức
 static int   s_novelEpIdx = 0;
+static int   s_novelEpScroll = 0;
 static int   s_novelSecNum = 0;
 static int   s_novelSecScroll = 0;
 static int   s_novelPageIdx = 0;
 static int   s_novelCodexPage = 0;
+static bool  s_novelUseCustomName = true;
 static char  s_novelProseBuf[16384];
 static int   s_novelLoadedEp = -1;
 static int   s_novelLoadedSec = -1;
 static bool  s_confirmNewJourney = false;
 static bool  s_joinBoxOpen = false;
+static bool  s_mobaExpanded = false;
 
 static const char *kRealmNames[] = {
     "Hàn Đàm Mẫu Sơn (Thủy · Tiên Thiên)",
@@ -328,27 +332,51 @@ static bool DrawStoryNovelTab(Rectangle p) {
                                     11.0f, WUXIA_TEXT_MUTED, 2.0f);
         }
 
-        // Episode selector
+        // Episode selector (scrollable across all 14+ episodes!)
         int epCount = StoryNovel_GetEpisodeCount();
         if (s_novelEpIdx >= epCount) s_novelEpIdx = 0;
-        float epY = bodyY + 126.0f;
-        WuxiaUI_DrawSectionHeader(x0, epY, leftW, "MỤC LỤC HỒI & TIẾT");
-        float curY = epY + 26.0f;
-        for (int e = 0; e < epCount && e < 3; ++e) {
+        if (s_novelEpIdx < 0) s_novelEpIdx = 0;
+        int epUnlocked = 0;
+        for (int e = 0; e < epCount; ++e) {
+            if (devAll || StoryNovel_IsEpisodeUnlocked(e) || (e == 0)) epUnlocked++;
+        }
+        float epY = bodyY + 124.0f;
+        WuxiaUI_DrawSectionHeader(x0, epY, leftW,
+                                  TextFormat("MỤC LỤC HỒI (MỞ %d/%d)", epUnlocked, epCount > 0 ? epCount : 14));
+        const int maxEpVisible = 4;
+        int maxEpStart = (epCount > maxEpVisible) ? (epCount - maxEpVisible) : 0;
+        if (s_novelEpScroll > maxEpStart) s_novelEpScroll = maxEpStart;
+        if (s_novelEpScroll < 0) s_novelEpScroll = 0;
+        if (maxEpStart > 0) {
+            if (s_novelEpScroll > 0 &&
+                WuxiaUI_DrawButton((Rectangle){ x0 + leftW - 64.0f, epY - 3.0f, 28.0f, 20.0f }, "<", WUXIA_GOLD, false, 11.0f))
+                s_novelEpScroll--;
+            if (s_novelEpScroll < maxEpStart &&
+                WuxiaUI_DrawButton((Rectangle){ x0 + leftW - 32.0f, epY - 3.0f, 28.0f, 20.0f }, ">", WUXIA_GOLD, false, 11.0f))
+                s_novelEpScroll++;
+        }
+        float curY = epY + 24.0f;
+        for (int k = 0; k < maxEpVisible && s_novelEpScroll + k < epCount; ++k) {
+            int e = s_novelEpScroll + k;
             const StoryEpisode *ep = StoryNovel_GetEpisode(e);
             if (!ep) continue;
             bool unlocked = devAll || StoryNovel_IsEpisodeUnlocked(e) || (e == 0);
-            Rectangle eb = { x0, curY, leftW, 28.0f };
-            const char *lbl = unlocked ? ep->title : TextFormat("Hồi %d: ??? (Chưa Mở)", ep->episodeNum);
-            if (WuxiaUI_DrawButton(eb, lbl, unlocked ? WUXIA_AZURE : WUXIA_TEXT_MUTED,
-                                   s_novelEpIdx == e, 11.5f) && unlocked) {
+            bool isRead = StoryNovel_IsEpisodeRead(e);
+            Rectangle eb = { x0, curY, leftW, 25.0f };
+            const char *lbl = unlocked
+                ? TextFormat("%s%s", isRead ? "✓ " : "", ep->title)
+                : TextFormat("Hồi %d: ??? (Chưa Mở)", ep->episodeNum);
+            if (WuxiaUI_DrawButton(eb, lbl, unlocked ? (isRead ? WUXIA_JADE : WUXIA_AZURE) : WUXIA_TEXT_MUTED,
+                                   s_novelEpIdx == e, 11.0f) && unlocked) {
                 s_novelEpIdx = e;
                 s_novelSecNum = 0;
                 s_novelSecScroll = 0;
                 s_novelLoadedEp = -1;
             }
-            curY += 32.0f;
+            curY += 28.0f;
         }
+        curY += 2.0f;
+        WuxiaUI_DrawText("TIẾT TRONG HỒI", x0, curY + 2.0f, 10.5f, WUXIA_GOLD_DIM);
 
         // Section list for selected episode
         EnsureNovelSectionLoaded(s_novelEpIdx, s_novelSecNum);
@@ -356,7 +384,7 @@ static bool DrawStoryNovelTab(Rectangle p) {
         int secCount = epTxt ? epTxt->sectionCount : 0;
         const StoryProgressState *prog = StoryNovel_GetProgressConst();
         const StoryEpisode *curEp = StoryNovel_GetEpisode(s_novelEpIdx);
-        int maxSecVisible = 6;
+        int maxSecVisible = 5;
         int maxSecStart = (secCount > maxSecVisible) ? (secCount - maxSecVisible) : 0;
         if (s_novelSecScroll > maxSecStart) s_novelSecScroll = maxSecStart;
 
@@ -367,8 +395,8 @@ static bool DrawStoryNovelTab(Rectangle p) {
             if (s_novelSecScroll < maxSecStart &&
                 WuxiaUI_DrawButton((Rectangle){ x0 + leftW - 32.0f, curY - 2.0f, 28.0f, 20.0f }, ">", WUXIA_GOLD, false, 11.0f))
                 s_novelSecScroll++;
-            curY += 22.0f;
         }
+        curY += 20.0f;
 
         for (int k = 0; k < maxSecVisible && s_novelSecScroll + k < secCount; ++k) {
             const StorySectionSlice *sl = &epTxt->sections[s_novelSecScroll + k];
@@ -416,7 +444,12 @@ static bool DrawStoryNovelTab(Rectangle p) {
         memcpy(pageSlice, s_novelProseBuf + pStart, (size_t)sliceLen);
         pageSlice[sliceLen] = '\0';
 
-        WuxiaUI_DrawTextWrapped(pageSlice,
+        char pageSubst[1600];
+        const char *displaySlice = s_novelUseCustomName
+            ? StoryName_Subst(pageSlice, PlayerProfile_GetDisplayName(), pageSubst, sizeof(pageSubst))
+            : pageSlice;
+
+        WuxiaUI_DrawTextWrapped(displaySlice,
                                 (Rectangle){ rBox.x + 14.0f, rBox.y + 58.0f, rBox.width - 28.0f, rBox.height - 102.0f },
                                 12.2f, WUXIA_TEXT_PRIMARY, 4.0f);
 
@@ -452,6 +485,14 @@ static bool DrawStoryNovelTab(Rectangle p) {
         if (WuxiaUI_DrawButton((Rectangle){ ctrlX, navY, 54.0f, 26.0f },
                                isEn ? "EN" : "VI", WUXIA_AZURE, isEn, 11.0f)) {
             StoryLoc_SetLanguage(isEn ? "vi" : "en");
+        }
+        ctrlX += 60.0f;
+        if (strcmp(PlayerProfile_GetDisplayName(), PLAYER_DEFAULT_NAME) != 0) {
+            if (WuxiaUI_DrawButton((Rectangle){ ctrlX, navY, 76.0f, 26.0f },
+                                   s_novelUseCustomName ? "Tên: Bạn" : "Tên: A Bá",
+                                   s_novelUseCustomName ? WUXIA_JADE : WUXIA_TEXT_MUTED, s_novelUseCustomName, 10.5f)) {
+                s_novelUseCustomName = !s_novelUseCustomName;
+            }
         }
 
         if (s_novelPageIdx > 0 &&
@@ -1243,10 +1284,11 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     const WuxiaUIContext *ctx = WuxiaUI_GetContext();
     float sw = ctx->screenW;
     float sh = ctx->screenH;
+    float s = ctx->scale;
     PlayerProfile *prof = PlayerProfile_GetGlobal();
 
     if (UI_Hub_IsModalOpen()) {
-        ClearBackground((Color){ 10, 12, 18, 255 });
+        DrawRectangle(0, 0, (int)sw, (int)sh, (Color){ 8, 10, 16, 224 });
         if (UI_Wardrobe_IsOpen())   // main-menu path never reaches main.c's topmost overlay draw
             UI_Wardrobe_UpdateDraw(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance(), GetFrameTime());
         else
@@ -1259,215 +1301,215 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
         return UI_HUB_ACT_NONE;
     }
 
-    ClearBackground((Color){ 9, 11, 16, 255 });
+    // Soft atmospheric ink-wash scrims framing the live 3D Bãi Dâu vista drawn by main.c
+    WuxiaUI_DrawGradientScrim((Rectangle){ 0.0f, 0.0f, sw * 0.56f, sh }, (Color){ 8, 11, 17, 178 }, true);
+    WuxiaUI_DrawGradientScrim((Rectangle){ sw * 0.52f, 0.0f, sw * 0.48f, sh }, (Color){ 8, 11, 17, 198 }, false);
 
-    // Subtle atmospheric ink-wash backdrop gradient
-    DrawRectangleGradientV(0, 0, (int)sw, (int)sh, (Color){ 16, 20, 30, 255 }, (Color){ 8, 10, 15, 255 });
-
-    // --- LEFT STAGE: Journey & Open World destinations ---
-    float drawerW = fminf(470.0f, sw * 0.44f);
-    float leftW   = sw - drawerW - 56.0f;
-    float leftX   = 28.0f;
-
-    WuxiaUI_DrawDiamond((Vector2){ leftX + 12.0f, 34.0f }, 8.0f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawTextTitle("NGŨ HÀNH TỶ VÕ", leftX + 30.0f, 16.0f, 32.0f, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawText("Giang Hồ Kiếm Hiệp · Ngũ Hành Tương Sinh Tương Khắc",
-                     leftX + 32.0f, 52.0f, 13.5f, WUXIA_TEXT_MUTED);
-    WuxiaUI_DrawSpecularRule(leftX, 76.0f, leftW, WUXIA_GOLD, true);
-
-    const bool compact = leftW < 410.0f || sh < 610.0f;
-    const float journeyHeaderY = fmaxf(92.0f, ctx->safeRect.y);
-    WuxiaUI_DrawSectionHeader(leftX, journeyHeaderY, leftW, "NHẬP GIANG HỒ");
-    const StoryQuestDef *activeQ = OWStory_GetActiveQuest();
-    bool isFresh = (prof->currentStoryQuestId == 0 && prof->cultivationRealm == CULT_PHAM_NHAN &&
-                    prof->cultivationQi == 0u);
-    const char *heroTitle = isFresh
-        ? "NHẬP GIANG HỒ — KHỞI ĐẦU VÔ DANH (BẠCH KHÊ THÔN)"
-        : TextFormat("TIẾP TỤC HÀNH TRÌNH · %s", activeQ ? activeQ->titleVN : "Tự Do Ngao Du");
-    const char *heroSub = isFresh
-        ? "Bắt đầu từ một kẻ vô danh tại thôn nhỏ Sông Quao · Luyện nội công, học võ học, giải mã Ngũ Hành Mật Ấn"
-        : TextFormat("Cảnh Giới: %s · Võ Học: %d chiêu · %s",
-                     OWCultivation_GetRealmName((int)prof->cultivationRealm),
-                     PlayerProfile_CountUnlockedSkills(),
-                     activeQ ? activeQ->objectiveTextVN : "Đã hoàn thành chính truyện");
-
-    const float resetW = fminf(138.0f, leftW * 0.40f);
-    Rectangle journeyBtn = { leftX, journeyHeaderY + 26.0f, leftW - resetW - 8.0f, compact ? 46.0f : 76.0f };
-    bool playJourney = compact
-        ? WuxiaUI_DrawButton(journeyBtn, isFresh ? "Khởi đầu" : "Tiếp tục", WUXIA_GOLD_BRIGHT, true, 12.0f)
-        : WuxiaUI_DrawFeatureTile(journeyBtn, WUXIA_ICON_COMPASS, heroTitle, heroSub,
-                                  "ENTER", WUXIA_GOLD_BRIGHT, true, false);
-    if (playJourney) {
-        int startRealm = (prof->lastRealmId >= 0 && prof->lastRealmId < 5) ? prof->lastRealmId : 1;
-        if (isFresh) startRealm = 1; // Bạch Khê Thôn (Sông Quao)
-        if (outParam) *outParam = startRealm;
-        return UI_HUB_ACT_EXPLORE_REALM;
+    // Top-right discrete Dev / Test Drawer entry (never clutters main menu)
+    if (WuxiaUI_DrawIconPill((Rectangle){ sw - 126.0f * s, ctx->safeRect.y + 4.0f, 110.0f * s, 30.0f * s },
+                             WUXIA_ICON_GEAR, "Dev", "F12", WUXIA_TEXT_MUTED, false)) {
+        return UI_HUB_ACT_OPEN_DEV;
     }
 
-    Rectangle resetBtn = { leftX + leftW - resetW, journeyBtn.y, resetW, journeyBtn.height };
-    const char *resetLabel = s_confirmNewJourney ? "Xác nhận?" : (compact ? "Tạo mới" : "Hành Trình\nMới (Vô Danh)");
-    if (WuxiaUI_DrawButton(resetBtn, resetLabel,
-                           s_confirmNewJourney ? WUXIA_CRIMSON : WUXIA_TEXT_MUTED,
-                           s_confirmNewJourney, 12.0f)) {
-        if (s_confirmNewJourney) {
-            PlayerProfile_ResetNewJourney();
+    // --- LEFT HERO BRANDING over the open 3D Bãi Dâu morning vista ---
+    bool setupDone = PlayerProfile_IsSetupCompleted();
+    bool ch1Done = PlayerProfile_IsChapter1Completed();
+    bool mobaUnlocked = PlayerProfile_IsMobaUnlocked();
+    int doneBeats = 0, totalBeats = 40, curEp = 1, totalEps = 14;
+    BaiDauEpisode_GetChapterProgress(&doneBeats, &totalBeats, &curEp, &totalEps);
+    if (!setupDone) { curEp = 1; doneBeats = 0; }
+    float ch1Ratio = (totalBeats > 0) ? fminf(1.0f, (float)doneBeats / (float)totalBeats) : 0.0f;
+    if (ch1Done) ch1Ratio = 1.0f;
+
+    float leftX = ctx->safeRect.x + 18.0f * s;
+    float brandY = sh * 0.34f;
+    WuxiaUI_DrawInkSeal((Vector2){ leftX + 20.0f * s, brandY - 40.0f * s }, 18.0f * s, "SƠN\nHÀ", WUXIA_CRIMSON);
+    WuxiaUI_DrawText("QUYỂN I  ·  MỘC LINH KHỞI SINH",
+                     leftX + 50.0f * s, brandY - 48.0f * s, 12.5f * s, WUXIA_GOLD);
+    WuxiaUI_DrawTextTitle("SƠN HÀ DỊ TRUYỆN", leftX, brandY - 12.0f * s, 44.0f * s, WUXIA_GOLD_BRIGHT);
+    WuxiaUI_DrawText("Ngũ Hành Tỷ Võ  ·  Huyền Huyễn Giang Hồ Việt Nam",
+                     leftX + 2.0f, brandY + 42.0f * s, 14.5f * s, WUXIA_TEXT_PRIMARY);
+    WuxiaUI_DrawSpecularRule(leftX, brandY + 70.0f * s, fminf(430.0f * s, sw * 0.42f), WUXIA_GOLD, true);
+
+    const char *tagline = !setupDone
+        ? "\"Hai chiếc bánh gai đang nguội bên bến sông Chu.\n  Một cái tên chưa viết đang chờ người bước tới...\""
+        : (ch1Done
+            ? "\"Cổng thành Cổ Loa mở lối phía chân trời.\n  Đấu Trường Song Linh Hộ Pháp đã sẵn sàng khai chiến.\""
+            : TextFormat("\"Tiếp tục hành trình tại Hồi %d/%d.\n  Bí ẩn sáu chiếc mặt nạ vẫn đang đợi ngươi giải mã.\"",
+                         curEp, totalEps));
+    WuxiaUI_DrawTextWrapped(tagline,
+                            (Rectangle){ leftX + 2.0f, brandY + 86.0f * s, fminf(440.0f * s, sw * 0.44f), 64.0f * s },
+                            13.5f * s, ColorAlpha(WUXIA_TEXT_PRIMARY, 0.88f), 5.0f);
+
+    // Subtle bottom-left atmosphere / progress readout
+    WuxiaUI_DrawText("♫ Chờ Đợi  ·  Làng Bãi Dâu — Bình Minh Sông Chu",
+                     leftX, sh - 38.0f * s, 11.5f * s, ColorAlpha(WUXIA_TEXT_MUTED, 0.82f));
+
+    // --- RIGHT GLASS MENU CARD (Clean Player-Facing Flow) ---
+    float menuW = fminf(392.0f * s, sw * 0.40f);
+    if (menuW < 300.0f) menuW = fminf(300.0f, sw - 28.0f);
+    float menuH = fminf(setupDone ? 536.0f * s : 444.0f * s, sh - 86.0f * s);
+    Rectangle card = { sw - menuW - 26.0f * s, sh * 0.5f - menuH * 0.5f + 12.0f * s, menuW, menuH };
+    WuxiaUI_DrawPanel(card, WUXIA_GOLD, true);
+
+    float dx = card.x + 20.0f * s;
+    float dw = card.width - 40.0f * s;
+    float dy = card.y + 18.0f * s;
+
+    if (!setupDone) {
+        // First-time player experience: radiant single primary call-to-action
+        WuxiaUI_DrawTextTitle("KHỞI ĐẦU VÔ DANH", dx, dy, 22.0f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawText("Đặt tên · Chọn giới tính · Tạo diện mạo",
+                         dx, dy + 28.0f * s, 12.5f * s, WUXIA_JADE);
+        dy += 58.0f * s;
+        WuxiaUI_DrawSpecularRule(dx, dy, dw, WUXIA_GOLD, true);
+        dy += 16.0f * s;
+
+        if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, dw, 78.0f * s },
+                                    WUXIA_ICON_COMPASS, "BẮT ĐẦU HÀNH TRÌNH",
+                                    "Bước vào Làng Bãi Dâu — Hồi 1: Người không có tên",
+                                    "ENTER", WUXIA_GOLD_BRIGHT, true, false) ||
+            IsKeyPressed(KEY_ENTER)) {
+            return UI_HUB_ACT_NEW_GAME;
+        }
+        dy += 92.0f * s;
+    } else {
+        // Returning player identity header
+        const PlayerWardrobe *pwrd = Wardrobe_GetGlobalPlayer();
+        bool hasSword = pwrd && PlayerWardrobe_GetCombatStance(pwrd) == COMBAT_STANCE_SWORD;
+        Color nameAccent = (prof->playerGender == PLAYER_GENDER_FEMALE) ? WUXIA_JADE : WUXIA_AZURE;
+        WuxiaUI_DrawSpeakerMedallion((Vector2){ dx + 26.0f * s, dy + 26.0f * s }, 24.0f * s,
+                                     PlayerProfile_GetDisplayName(), nameAccent);
+        WuxiaUI_DrawTextTitle(PlayerProfile_GetDisplayName(), dx + 60.0f * s, dy + 2.0f * s, 20.0f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawText(TextFormat("%s · %s · %s",
+                                    (prof->playerGender == PLAYER_GENDER_FEMALE) ? "Nữ Hiệp" : "Thiếu Hiệp",
+                                    OWCultivation_GetRealmName((int)prof->cultivationRealm),
+                                    hasSword ? "Kiếm" : "Quyền"),
+                         dx + 60.0f * s, dy + 27.0f * s, 11.2f * s, WUXIA_JADE);
+        WuxiaUI_DrawText(TextFormat("Chương I: Hồi %d/%d  ·  Võ Học: %d chiêu",
+                                    curEp, totalEps, PlayerProfile_CountUnlockedSkills()),
+                         dx + 60.0f * s, dy + 43.0f * s, 10.8f * s, WUXIA_TEXT_MUTED);
+        dy += 68.0f * s;
+        WuxiaUI_DrawSpecularRule(dx, dy, dw, WUXIA_GOLD, true);
+        dy += 14.0f * s;
+
+        const char *contSub = ch1Done
+            ? "Đã hoàn thành Chương I · Tự do du ngoạn Lam Kinh & Ngũ Hành"
+            : TextFormat("Quyển I · Hồi %d/%d — Tiếp nối câu chuyện tại Lam Kinh", curEp, totalEps);
+        if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, dw, 68.0f * s },
+                                    WUXIA_ICON_COMPASS, "TIẾP TỤC HÀNH TRÌNH", contSub,
+                                    "ENTER", WUXIA_GOLD_BRIGHT, true, false) ||
+            (!s_joinBoxOpen && IsKeyPressed(KEY_ENTER))) {
             s_confirmNewJourney = false;
-            if (outParam) *outParam = 1;
-            return UI_HUB_ACT_EXPLORE_REALM;
-        } else {
+            return UI_HUB_ACT_CONTINUE_STORY;
+        }
+        dy += 76.0f * s;
+
+        const char *newLbl = s_confirmNewJourney ? "XÁC NHẬN XÓA TIẾN TRÌNH CŨ?" : "Hành Trình Mới (Tạo Nhân Vật)";
+        if (WuxiaUI_DrawButton((Rectangle){ dx, dy, dw, 32.0f * s }, newLbl,
+                               s_confirmNewJourney ? WUXIA_CRIMSON : WUXIA_TEXT_MUTED,
+                               s_confirmNewJourney, 12.0f * s)) {
+            if (s_confirmNewJourney) {
+                s_confirmNewJourney = false;
+                return UI_HUB_ACT_NEW_GAME;
+            }
             s_confirmNewJourney = true;
         }
+        dy += 42.0f * s;
     }
 
-    const float realmHeaderY = journeyBtn.y + journeyBtn.height + 14.0f;
-    WuxiaUI_DrawSectionHeader(leftX, realmHeaderY, leftW, "DU NGOẠN TỰ DO");
-    const int realmOrder[] = { UI_HUB_LOCATION_LAM_KINH, UI_HUB_LOCATION_LAM_KINH_CITADEL, UI_HUB_LOCATION_NUI_MAT_RONG, UI_HUB_LOCATION_CO_LOA, UI_HUB_LOCATION_DO_BAN, UI_HUB_LOCATION_GIA_DINH, UI_HUB_LOCATION_HO_CITADEL, 1, 3, 0, 2, 4 };
-    const int realmCount = (int)(sizeof(realmOrder) / sizeof(realmOrder[0]));
-    const float realmY = realmHeaderY + 26.0f;
-    const float realmGap = compact ? 5.0f : 8.0f;
-    const float realmAvailableH = sh - realmY - 64.0f;
-    const int realmColumns = leftW >= 225.0f && realmAvailableH < realmCount * 27.0f ? 2 : 1;
-    const int realmRows = (realmCount + realmColumns - 1) / realmColumns;
-    const float realmH = fminf(68.0f, (realmAvailableH - (realmRows - 1) * realmGap) / realmRows);
-    const float realmW = (leftW - (realmColumns - 1) * realmGap) / realmColumns;
-    for (int idx = 0; idx < realmCount; idx++) {
-        if (realmH < 18.0f) break;
-        int r = realmOrder[idx];
-        Rectangle btn = { leftX + (idx % realmColumns) * (realmW + realmGap),
-                          realmY + (idx / realmColumns) * (realmH + realmGap), realmW, realmH };
-        bool playRealm = compact || realmColumns > 1 || realmH < 44.0f
-            ? WuxiaUI_DrawButton(btn, kRealmShortNames[r], kRealmColors[r], r == prof->lastRealmId, 13.0f)
-            : WuxiaUI_DrawFeatureTile(btn, WUXIA_ICON_COMPASS, kRealmNames[r], kRealmSubtitles[r],
-                                      NULL, kRealmColors[r], r == prof->lastRealmId, false);
-        if (playRealm) {
-            s_confirmNewJourney = false;
-            if (outParam) *outParam = r;
-            return UI_HUB_ACT_EXPLORE_REALM;
+    // --- MOBA BLOCK: Song Linh Hộ Pháp (Locked until Ch.1 Ep.14!) ---
+    WuxiaUI_DrawSectionHeader(dx, dy, dw, "ĐẤU TRƯỜNG MOBA · SONG LINH HỘ PHÁP");
+    dy += 22.0f * s;
+    if (!mobaUnlocked) {
+        Rectangle lockBox = { dx, dy, dw, 74.0f * s };
+        DrawRectangleRec(lockBox, (Color){ 16, 14, 20, 215 });
+        DrawRectangleLinesEx(lockBox, 1.2f, ColorAlpha(WUXIA_CRIMSON, 0.52f));
+        WuxiaUI_DrawInkSeal((Vector2){ lockBox.x + 34.0f * s, lockBox.y + 36.0f * s }, 21.0f * s, "CHƯA\nMỞ", WUXIA_CRIMSON);
+        WuxiaUI_DrawText("Chế độ MOBA 1v1 · 2v2 · Online",
+                         lockBox.x + 68.0f * s, lockBox.y + 11.0f * s, 13.0f * s, WUXIA_TEXT_MUTED);
+        WuxiaUI_DrawText(TextFormat("Hoàn thành Chương I (Hồi %d/%d) để mở khóa", curEp, totalEps),
+                         lockBox.x + 68.0f * s, lockBox.y + 30.0f * s, 11.0f * s, WUXIA_GOLD_DIM);
+        WuxiaUI_DrawSleekBar((Rectangle){ lockBox.x + 68.0f * s, lockBox.y + 52.0f * s,
+                                          lockBox.width - 84.0f * s, 7.0f * s },
+                             ch1Ratio, ch1Ratio, WUXIA_CRIMSON, WUXIA_GOLD, true);
+        dy += 86.0f * s;
+    } else {
+        float bw2 = (dw - 8.0f) * 0.5f;
+        if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, bw2, 60.0f * s },
+                                    WUXIA_ICON_CROSSED_SWORDS, "MOBA 1v1", "Song Linh Hộ Pháp",
+                                    NULL, WUXIA_GOLD, true, false)) {
+            return UI_HUB_ACT_PVP_1V1;
         }
-    }
+        if (WuxiaUI_DrawFeatureTile((Rectangle){ dx + bw2 + 8.0f, dy, bw2, 60.0f * s },
+                                    WUXIA_ICON_CROSSED_SWORDS, "MOBA 2v2", "Tổ Đội Tranh Trụ",
+                                    NULL, WUXIA_CRIMSON, false, false)) {
+            return UI_HUB_ACT_PVP_2V2;
+        }
+        dy += 66.0f * s;
 
-    // Bottom-left Dev Tools
-    if (WuxiaUI_DrawIconPill((Rectangle){ leftX, sh - 52.0f, 180.0f, 34.0f },
-                             WUXIA_ICON_GEAR, "Skill Sandbox", NULL, WUXIA_TEXT_MUTED, false)) {
-        return UI_HUB_ACT_SANDBOX;
-    }
-    if (WuxiaUI_DrawIconPill((Rectangle){ leftX + 192.0f, sh - 52.0f, 170.0f, 34.0f },
-                             WUXIA_ICON_SPARK_EVENT, "VFX Tester", NULL, WUXIA_TEXT_MUTED, false)) {
-        return UI_HUB_ACT_VFX_TESTER;
-    }
+        bool onlineUp = Net_OnlineAvailable();
+        if (WuxiaUI_DrawButton((Rectangle){ dx, dy, bw2, 28.0f * s }, "Tạo Phòng Online",
+                               onlineUp ? WUXIA_AZURE : WUXIA_TEXT_MUTED, false, 11.0f * s)) {
+            return UI_HUB_ACT_HOST_ONLINE;
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ dx + bw2 + 8.0f, dy, bw2, 28.0f * s }, "Vào Phòng Online",
+                               onlineUp ? WUXIA_JADE : WUXIA_TEXT_MUTED, s_joinBoxOpen, 11.0f * s)) {
+            s_mobaExpanded = true;
+            s_joinBoxOpen = !s_joinBoxOpen;
+        }
+        dy += 34.0f * s;
 
-    // --- RIGHT DRAWER ("Where Winds Meet" Character & Mode Drawer) ---
-    Rectangle drawer = { sw - drawerW - 18.0f, 16.0f, drawerW, sh - 32.0f };
-    WuxiaUI_DrawPanel(drawer, WUXIA_GOLD, true);
-
-    float dx = drawer.x + 20.0f;
-    float dw = drawer.width - 40.0f;
-    float dy = drawer.y + 18.0f;
-
-    // Profile Header Card (like Image 1 top block)
-    Rectangle avatarBox = { dx, dy, 62.0f, 62.0f };
-    DrawRectangleRec(avatarBox, (Color){ 24, 28, 40, 240 });
-    DrawRectangleLinesEx(avatarBox, 1.5f, WUXIA_GOLD);
-    const PlayerWardrobe *pwrd = Wardrobe_GetGlobalPlayer();
-    bool hasSword = pwrd && PlayerWardrobe_GetCombatStance(pwrd) == COMBAT_STANCE_SWORD;
-    WuxiaUI_DrawIcon(hasSword ? WUXIA_ICON_SWORD : WUXIA_ICON_FIST,
-                     (Vector2){ avatarBox.x + 31.0f, avatarBox.y + 31.0f }, 19.0f, WUXIA_GOLD_BRIGHT);
-
-    WuxiaUI_DrawTextTitle(TextFormat("Hiệp Khách · %s", OWCultivation_GetRealmName((int)prof->cultivationRealm)),
-                          dx + 76.0f, dy + 2.0f, 18.5f, WUXIA_TEXT_PRIMARY);
-    WuxiaUI_DrawText(TextFormat("%s  ·  Võ Học: %d chiêu",
-                                hasSword ? "Thế Võ: Kiếm Pháp" : "Thế Võ: Quyền Cước",
-                                PlayerProfile_CountUnlockedSkills()),
-                     dx + 76.0f, dy + 26.0f, 12.0f, WUXIA_JADE);
-    WuxiaUI_DrawText(TextFormat("Vàng: %d  ·  Chân Khí: %u  ·  Dã Tẩu: %d",
-                                prof->gold, prof->cultivationQi, prof->daTauStreak),
-                     dx + 76.0f, dy + 44.0f, 12.0f, WUXIA_GOLD_BRIGHT);
-
-    dy += 74.0f;
-    WuxiaUI_DrawSpecularRule(dx, dy, dw, WUXIA_GOLD, true);
-    dy += 14.0f;
-
-    // Section: Nhân Vật & Võ Học
-    WuxiaUI_DrawSectionHeader(dx, dy, dw, "Nhân Vật & Chuẩn Bị");
-    dy += 24.0f;
-    float tileW3 = (dw - 16.0f) / 3.0f;
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, tileW3, 74.0f },
-                                WUXIA_ICON_SCROLL, "Võ Học", NULL, "TAB", WUXIA_GOLD, true, false)) {
-        UI_Hub_OpenModal(0);
-        return UI_HUB_ACT_NONE;
-    }
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx + tileW3 + 8.0f, dy, tileW3, 74.0f },
-                                WUXIA_ICON_BAG, "Tủ Đồ 3D", NULL, "B", WUXIA_AZURE, false, false)) {
-        UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
-        return UI_HUB_ACT_NONE;
-    }
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx + (tileW3 + 8.0f) * 2.0f, dy, tileW3, 74.0f },
-                                WUXIA_ICON_SPARK_EVENT, "Nội Công", NULL, "C", WUXIA_JADE, false, false)) {
-        UI_Hub_OpenModal(1);
-        return UI_HUB_ACT_NONE;
-    }
-    dy += 90.0f;
-
-    // Section: Đấu Trường Công Bằng (PvP)
-    WuxiaUI_DrawSectionHeader(dx, dy, dw, "Đấu Trường Hộ Pháp (PvP Công Bằng)");
-    dy += 24.0f;
-    float tileW2 = (dw - 10.0f) * 0.5f;
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, tileW2, 82.0f },
-                                WUXIA_ICON_CROSSED_SWORDS, "Đấu 1 vs 1", "Song Linh Hộ Pháp",
-                                NULL, WUXIA_GOLD, true, false)) {
-        return UI_HUB_ACT_PVP_1V1;
-    }
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx + tileW2 + 10.0f, dy, tileW2, 82.0f },
-                                WUXIA_ICON_CROSSED_SWORDS, "Đấu 2 vs 2", "Tổ Đội Tranh Trụ",
-                                NULL, WUXIA_CRIMSON, false, false)) {
-        return UI_HUB_ACT_PVP_2V2;
-    }
-    dy += 98.0f;
-
-    // Section: Chơi Online (EOS P2P)
-    WuxiaUI_DrawSectionHeader(dx, dy, dw, "Đồng Đạo Giang Hồ (Online EOS P2P)");
-    dy += 24.0f;
-    bool onlineUp = Net_OnlineAvailable();
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx, dy, tileW2, 68.0f },
-                                WUXIA_ICON_SPARK_EVENT, "Tạo Phòng", "Mời bạn qua mã",
-                                NULL, WUXIA_AZURE, false, !onlineUp)) {
-        return UI_HUB_ACT_HOST_ONLINE;
-    }
-    if (WuxiaUI_DrawFeatureTile((Rectangle){ dx + tileW2 + 10.0f, dy, tileW2, 68.0f },
-                                WUXIA_ICON_CHAT, "Vào Phòng", "Nhập mã phòng",
-                                NULL, WUXIA_JADE, false, !onlineUp)) {
-        s_joinBoxOpen = !s_joinBoxOpen;
-    }
-    dy += 80.0f;
-
-    if (s_joinBoxOpen && joinCodeBuf != NULL) {
-        int len = (int)strlen(joinCodeBuf);
-        int ch;
-        while ((ch = GetCharPressed()) != 0) {
-            if (ch >= 'a' && ch <= 'z') ch -= 32;
-            if (((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) && len < joinCodeMax - 1) {
-                joinCodeBuf[len++] = (char)ch;
-                joinCodeBuf[len] = '\0';
+        if (s_joinBoxOpen && s_mobaExpanded && joinCodeBuf != NULL) {
+            int len = (int)strlen(joinCodeBuf);
+            int ch;
+            while ((ch = GetCharPressed()) != 0) {
+                if (ch >= 'a' && ch <= 'z') ch -= 32;
+                if (((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) && len < joinCodeMax - 1) {
+                    joinCodeBuf[len++] = (char)ch;
+                    joinCodeBuf[len] = '\0';
+                }
             }
+            if (IsKeyPressed(KEY_BACKSPACE) && len > 0) joinCodeBuf[--len] = '\0';
+            Rectangle jb = { dx, dy, dw - 76.0f, 32.0f * s };
+            DrawRectangleRec(jb, (Color){ 16, 18, 28, 255 });
+            DrawRectangleLinesEx(jb, 1.4f, WUXIA_GOLD);
+            WuxiaUI_DrawText(TextFormat("Mã: %s_", joinCodeBuf), jb.x + 10.0f, jb.y + 8.0f, 13.0f * s, WUXIA_GOLD_BRIGHT);
+            if (WuxiaUI_DrawButton((Rectangle){ dx + dw - 70.0f, dy, 70.0f, 32.0f * s }, "VÀO", WUXIA_JADE, len >= 3, 12.5f * s) ||
+                (IsKeyPressed(KEY_ENTER) && len >= 3)) {
+                if (len >= 3) return UI_HUB_ACT_JOIN_ONLINE;
+            }
+            dy += 38.0f * s;
         }
-        if (IsKeyPressed(KEY_BACKSPACE) && len > 0) joinCodeBuf[--len] = '\0';
-        Rectangle jb = { dx, dy, dw - 86.0f, 42.0f };
-        DrawRectangleRec(jb, (Color){ 16, 18, 28, 255 });
-        DrawRectangleLinesEx(jb, 1.5f, WUXIA_GOLD);
-        WuxiaUI_DrawText(TextFormat("Mã phòng: %s_", joinCodeBuf), jb.x + 12.0f, jb.y + 12.0f, 15.0f, WUXIA_GOLD_BRIGHT);
-        if (WuxiaUI_DrawButton((Rectangle){ dx + dw - 78.0f, dy, 78.0f, 42.0f }, "VÀO", WUXIA_JADE, len >= 3, 14.0f)) {
-            if (len >= 3) return UI_HUB_ACT_JOIN_ONLINE;
-        }
-        if (IsKeyPressed(KEY_ENTER) && len >= 3) return UI_HUB_ACT_JOIN_ONLINE;
-        dy += 52.0f;
     }
 
     if (statusMsg && statusMsg[0] != '\0') {
-        WuxiaUI_DrawTextWrapped(statusMsg, (Rectangle){ dx, dy, dw, 48.0f }, 13.0f, WUXIA_CRIMSON, 4.0f);
+        WuxiaUI_DrawTextWrapped(statusMsg, (Rectangle){ dx, dy, dw, 32.0f * s }, 11.5f * s, WUXIA_CRIMSON, 2.0f);
+        dy += 30.0f * s;
     }
 
-    // Bottom of right-hand drawer: Exit Game button
-    Rectangle exitBtn = { dx, drawer.y + drawer.height - 52.0f, dw, 36.0f };
+    // Secondary Navigation Strip (Story / Martial Arts / Wardrobe)
+    float secY = card.y + card.height - 96.0f * s;
+    WuxiaUI_DrawSpecularRule(dx, secY - 10.0f * s, dw, WUXIA_GOLD_DIM, false);
+    float tw3 = (dw - 12.0f) / 3.0f;
+    if (WuxiaUI_DrawIconPill((Rectangle){ dx, secY, tw3, 34.0f * s },
+                             WUXIA_ICON_SCROLL, "Cốt Truyện", NULL, WUXIA_GOLD, false)) {
+        UI_Hub_OpenModal(2);
+        return UI_HUB_ACT_NONE;
+    }
+    if (WuxiaUI_DrawIconPill((Rectangle){ dx + tw3 + 6.0f, secY, tw3, 34.0f * s },
+                             WUXIA_ICON_FIST, "Võ Học", NULL, WUXIA_JADE, false)) {
+        UI_Hub_OpenModal(0);
+        return UI_HUB_ACT_NONE;
+    }
+    if (WuxiaUI_DrawIconPill((Rectangle){ dx + (tw3 + 6.0f) * 2.0f, secY, tw3, 34.0f * s },
+                             WUXIA_ICON_BAG, "Tủ Đồ 3D", NULL, WUXIA_AZURE, false)) {
+        UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
+        return UI_HUB_ACT_NONE;
+    }
+
+    // Exit button
+    Rectangle exitBtn = { dx, card.y + card.height - 48.0f * s, dw, 32.0f * s };
     if (WuxiaUI_DrawIconPill(exitBtn, WUXIA_ICON_CLOSE, "Thoát Game",
                              ctx->isTouchMode ? NULL : "ESC", WUXIA_CRIMSON, false)) {
         return UI_HUB_ACT_EXIT;

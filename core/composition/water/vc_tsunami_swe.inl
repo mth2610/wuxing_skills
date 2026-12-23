@@ -80,9 +80,10 @@ VFX_TsunamiConfig VFX_Tsunami_DefaultConfig(void)
     cfg.drag = 0.42f;
     cfg.emitCrestSpray = true;
     cfg.emitWetGround = true;
-    cfg.deepColor = (Color){18, 118, 124, 240};
-    cfg.crestColor = (Color){36, 189, 173, 232};
-    cfg.foamColor = (Color){216, 248, 246, 245};
+    LiquidSWEDesc water = LiquidSWE_DefaultDesc();
+    cfg.deepColor = water.deepColor;
+    cfg.crestColor = water.crestColor;
+    cfg.foamColor = water.foamColor;
     cfg.evaporation = 0.20f;
     cfg.obstacleScale = 0.0f;
     cfg.skillPower = 1.25f;

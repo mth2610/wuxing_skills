@@ -811,3 +811,189 @@ void WuxiaUI_DrawDiamond(Vector2 center, float radius, Color fill, Color border)
         DrawLineEx(pts[i], pts[(i + 1) % 4], 1.3f, border);
     }
 }
+
+static int WuxiaUtf8CodepointLen(int cp) {
+    if (cp < 0x80) return 1;
+    if (cp < 0x800) return 2;
+    if (cp < 0x10000) return 3;
+    if (cp <= 0x10FFFF) return 4;
+    return 0;
+}
+
+static int WuxiaUtf8Encode(int cp, char out[4]) {
+    if (cp < 0 || cp > 0x10FFFF) return 0;
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    } else if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    } else if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    } else {
+        out[0] = (char)(0xF0 | (cp >> 18));
+        out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (cp & 0x3F));
+        return 4;
+    }
+}
+
+static int WuxiaUtf8CountChars(const char *s) {
+    int count = 0;
+    if (!s) return 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        if ((*p & 0xC0u) != 0x80u) count++;
+        p++;
+    }
+    return count;
+}
+
+static int WuxiaUtf8PopLastCodepoint(char *buf) {
+    int len = (int)strlen(buf);
+    if (len <= 0) return 0;
+    int i = len - 1;
+    while (i > 0 && ((unsigned char)buf[i] & 0xC0u) == 0x80u) i--;
+    buf[i] = '\0';
+    return i;
+}
+
+bool WuxiaUI_DrawTextInputUtf8(Rectangle r, char *buf, int bufCap, int maxChars,
+                               bool focused, const char *placeholder) {
+    if (!buf || bufCap <= 1) return false;
+    bool changed = false;
+
+    if (focused) {
+        int cp;
+        while ((cp = GetCharPressed()) != 0) {
+            if (cp < 0x20 || cp == 0x7F) continue;
+            if (WuxiaUtf8CountChars(buf) >= maxChars) break;
+            int need = WuxiaUtf8CodepointLen(cp);
+            int curLen = (int)strlen(buf);
+            if (need > 0 && curLen + need < bufCap) {
+                char enc[4];
+                int n = WuxiaUtf8Encode(cp, enc);
+                memcpy(buf + curLen, enc, (size_t)n);
+                buf[curLen + n] = '\0';
+                changed = true;
+            }
+        }
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) {
+            int before = (int)strlen(buf);
+            if (before > 0) {
+                WuxiaUtf8PopLastCodepoint(buf);
+                changed = true;
+            }
+        }
+    }
+
+    DrawRectangleRec(r, focused ? (Color){ 20, 24, 34, 246 } : (Color){ 14, 17, 25, 228 });
+    DrawRectangleLinesEx(r, focused ? 1.8f : 1.1f, focused ? WUXIA_GOLD_BRIGHT : WUXIA_BORDER_SUBTLE);
+    DrawRectangle((int)r.x, (int)r.y, 4, (int)r.height, focused ? WUXIA_GOLD_BRIGHT : WUXIA_GOLD_DIM);
+
+    float fs = fmaxf(14.0f, fminf(18.0f, r.height * 0.42f));
+    float ty = r.y + (r.height - fs) * 0.5f - 1.0f;
+    float tx = r.x + 14.0f;
+    if (buf[0] != '\0') {
+        WuxiaUI_DrawText(buf, tx, ty, fs, WUXIA_GOLD_BRIGHT);
+        if (focused && (fmod(GetTime(), 1.0) < 0.58)) {
+            float tw = WuxiaUI_MeasureText(buf, fs);
+            DrawRectangle((int)(tx + tw + 2.0f), (int)(ty + 1.0f), 2, (int)fs, WUXIA_GOLD_BRIGHT);
+        }
+    } else if (placeholder && placeholder[0]) {
+        WuxiaUI_DrawText(placeholder, tx, ty, fs, ColorAlpha(WUXIA_TEXT_MUTED, 0.72f));
+        if (focused && (fmod(GetTime(), 1.0) < 0.58)) {
+            DrawRectangle((int)tx, (int)(ty + 1.0f), 2, (int)fs, WUXIA_GOLD_BRIGHT);
+        }
+    }
+    return changed;
+}
+
+static void ExtractUtf8Initials(const char *name, char *out, size_t outCap) {
+    if (!out || outCap < 3) return;
+    out[0] = '\0';
+    if (!name || !name[0]) return;
+    const char *lastWord = name;
+    for (const char *p = name; *p; p++) {
+        if (*p == ' ' && p[1] != '\0' && p[1] != ' ') lastWord = p + 1;
+    }
+    const unsigned char *lu = (const unsigned char *)lastWord;
+    bool lastIsLowerAscii = (lu[0] >= 'a' && lu[0] <= 'z');
+    bool lastIsLowerUtf8  = (lu[0] == 0xC4u && lu[1] == 0x91u) || (lu[0] == 0xC3u && lu[1] >= 0xA0u);
+    const char *src = (!lastIsLowerAscii && !lastIsLowerUtf8 && lastWord != name) ? lastWord : name;
+    const unsigned char *u = (const unsigned char *)src;
+    if (u[0] >= 'a' && u[0] <= 'z') {
+        out[0] = (char)(u[0] - ('a' - 'A'));
+        out[1] = '\0';
+        return;
+    }
+    if (u[0] == 0xC4u && u[1] == 0x91u) { // 'đ' -> 'Đ'
+        out[0] = (char)0xC4u;
+        out[1] = (char)0x90u;
+        out[2] = '\0';
+        return;
+    }
+    size_t seq = 1;
+    if ((*u & 0x80u) == 0u) seq = 1;
+    else if ((*u & 0xE0u) == 0xC0u) seq = 2;
+    else if ((*u & 0xF0u) == 0xE0u) seq = 3;
+    else if ((*u & 0xF8u) == 0xF0u) seq = 4;
+    if (seq + 1 > outCap) seq = 1;
+    memcpy(out, src, seq);
+    out[seq] = '\0';
+}
+
+void WuxiaUI_DrawSpeakerMedallion(Vector2 center, float radius, const char *speakerName, Color accent) {
+    DrawCircleV(center, radius + 2.5f, ColorAlpha((Color){ 6, 8, 12, 255 }, 0.85f));
+    DrawCircleV(center, radius, (Color){ 18, 22, 32, 248 });
+    DrawCircleLinesV(center, radius, accent);
+    DrawCircleLinesV(center, radius - 3.5f, ColorAlpha(WUXIA_GOLD_DIM, 0.55f));
+    char mono[8];
+    ExtractUtf8Initials(speakerName, mono, sizeof(mono));
+    if (mono[0] != '\0') {
+        float fs = radius * 0.92f;
+        float tw = WuxiaUI_MeasureTextTitle(mono, fs);
+        WuxiaUI_DrawTextTitle(mono, center.x - tw * 0.5f, center.y - fs * 0.52f, fs, WUXIA_GOLD_BRIGHT);
+    } else {
+        WuxiaUI_DrawDiamond(center, radius * 0.36f, accent, WUXIA_GOLD_BRIGHT);
+    }
+}
+
+void WuxiaUI_DrawAmbientMotes(float timeSec, int count, Color tint) {
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    float sw = ctx->screenW;
+    float sh = ctx->screenH;
+    if (count <= 0) return;
+    if (count > 80) count = 80;
+    for (int i = 0; i < count; i++) {
+        float seed = (float)(i + 1) * 12.9898f;
+        float rx = fmodf(fabsf(sinf(seed * 78.233f) * 43758.5453f), 1.0f);
+        float ry = fmodf(fabsf(sinf(seed * 39.425f) * 24634.6345f), 1.0f);
+        float speed = 0.012f + fmodf(fabsf(sinf(seed * 17.13f)), 0.025f);
+        float x = fmodf(rx * sw + sinf(timeSec * 0.35f + seed) * 34.0f + timeSec * 8.0f * ((i & 1) ? 1.0f : 0.45f), sw);
+        float y = fmodf(ry * sh - timeSec * sh * speed, sh);
+        if (x < 0.0f) x += sw;
+        if (y < 0.0f) y += sh;
+        float pulse = 0.45f + 0.55f * sinf(timeSec * 1.4f + seed * 3.1f);
+        float rad = (1.1f + (float)(i % 3) * 0.85f) * ctx->scale;
+        DrawCircleV((Vector2){ x, y }, rad * 2.2f, ColorAlpha(tint, 0.14f * pulse));
+        DrawCircleV((Vector2){ x, y }, rad, ColorAlpha(tint, 0.58f * pulse));
+    }
+}
+
+void WuxiaUI_DrawInkSeal(Vector2 center, float radius, const char *label, Color sealColor) {
+    Rectangle box = { center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f };
+    DrawRectangleRec(box, ColorAlpha(sealColor, 0.22f));
+    DrawRectangleLinesEx(box, 2.0f, ColorAlpha(sealColor, 0.90f));
+    DrawRectangleLinesEx((Rectangle){ box.x + 3.0f, box.y + 3.0f, box.width - 6.0f, box.height - 6.0f },
+                         1.0f, ColorAlpha(sealColor, 0.65f));
+    if (label && label[0]) {
+        float fs = fmaxf(9.0f, radius * 0.42f);
+        WuxiaUI_DrawTextCentered(label, box, fs, ColorAlpha(sealColor, 0.96f));
+    }
+}

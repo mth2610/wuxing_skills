@@ -50,7 +50,7 @@ static const char *kSfxPath[SFX_COUNT] = {
 static const char *kMusicPath[MUS_COUNT] = {
     [MUS_NONE]           = NULL,
     [MUS_ARENA_NIGHT]    = "assets/audio/music/arena_night.ogg",
-    [MUS_MENU_WUXIA]     = "assets/audio/music/menu_wuxia.ogg",
+    [MUS_MENU_WUXIA]     = "assets/audio/music/cho_doi.ogg",
     [MUS_COMBAT_INTENSE] = "assets/audio/music/combat_intense.ogg",
 };
 

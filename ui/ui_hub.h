@@ -12,11 +12,14 @@
 
 typedef enum {
     UI_HUB_ACT_NONE = 0,
+    UI_HUB_ACT_NEW_GAME,         // First-time or confirmed new journey -> SCREEN_CHAR_CREATE
+    UI_HUB_ACT_CONTINUE_STORY,   // Resume Bãi Dâu / Lam Kinh story or last realm
     UI_HUB_ACT_EXPLORE_REALM,    // outParam = Open World location ID
     UI_HUB_ACT_PVP_1V1,          // Song Linh Ho Phap 1v1
     UI_HUB_ACT_PVP_2V2,          // Song Linh Ho Phap 2v2
     UI_HUB_ACT_HOST_ONLINE,
     UI_HUB_ACT_JOIN_ONLINE,
+    UI_HUB_ACT_OPEN_DEV,         // Opens discrete Phòng Thử Nghiệm drawer
     UI_HUB_ACT_SANDBOX,
     UI_HUB_ACT_VFX_TESTER,
     UI_HUB_ACT_EXIT

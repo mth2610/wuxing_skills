@@ -195,13 +195,31 @@ bool CharacterModel_PoseBoneMatrices(Model model, const CharacterAnimState *stat
 bool CharacterModel_IsGpuSkinningEnabled(void);
 void CharacterModel_EnsureGpuSkinAttribs(Model *model);
 bool CharacterModel_EvalSkinnedVertex(Model model, int meshIndex, int vertIndex, Vector3 *outPos);
+// Optional draw-scoped per-material tint & diffuse texture override (used by modular_character
+// for skin tones, mat[0]-only hair color keeping gold/jade pins intact, garment dyes, and face details).
+typedef struct CharacterDrawOverrides {
+    bool      tintOnlyFirstMat;
+    Color     mat0Tint;
+    Texture2D diffuseTexOverride;
+    int       diffuseMatIdx;       // -1 = all materials, >=0 = specific material index
+    bool      headMaterialProfile; // True for MODULAR_SLOT_HEAD: prim[0]=skin SSS, prim[1]=glossy eyes, prim[2+]=alpha-cutout lashes
+} CharacterDrawOverrides;
+
 // Only exclusively owned modular buffers opt into pass-local skinning culling.
 void CharacterModel_DrawModularPart(Model model, const CharacterAnimState *state, Vector3 position,
                                      float yawRadians, float scale, Color tint, bool deflateTorso,
                                      bool deflateLegs, const struct SpringBoneSystem *spring, bool privateBuffers);
+void CharacterModel_DrawModularPartEx(Model model, const CharacterAnimState *state, Vector3 position,
+                                       float yawRadians, float scale, Color tint, bool deflateTorso,
+                                       bool deflateLegs, const struct SpringBoneSystem *spring, bool privateBuffers,
+                                       const CharacterDrawOverrides *overrides);
 void CharacterModel_DrawModularBody(Model model, const CharacterAnimState *state, Vector3 position,
                                      float yawRadians, float scale, Color tint, bool deflateTorso,
                                      bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers);
+void CharacterModel_DrawModularBodyEx(Model model, const CharacterAnimState *state, Vector3 position,
+                                       float yawRadians, float scale, Color tint, bool deflateTorso,
+                                       bool deflateLegs, uint32_t hiddenMeshes, bool privateBuffers,
+                                       const CharacterDrawOverrides *overrides);
 
 // Clones a skinned Model's GPU VBOs and CPU anim buffers (sharing materials/skeleton/textures)
 // so each remote hero has independent GPU vertex buffers on Vulkan (no pose overwrite).

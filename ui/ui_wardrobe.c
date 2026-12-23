@@ -83,6 +83,7 @@ static const char* GetSlotName(ModularSlot slot) {
         case MODULAR_SLOT_BACK:        return "PHI PHONG / VỎ KIẾM";
         case MODULAR_SLOT_WEAPON_R:    return "BINH KHÍ (VŨ KHÍ)";
         case MODULAR_SLOT_WEAPON_L:    return "TẢ BINH KHÍ";
+        case MODULAR_SLOT_HEAD:        return "KHUÔN MẶT (HEAD)";
         case MODULAR_SLOT_HAIR:        return "MÁI TÓC";
         case MODULAR_SLOT_EYEBROWS:    return "LÔNG MÀY / MI";
         case MODULAR_SLOT_BEARD:       return "RÂU";
@@ -264,6 +265,7 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
     ModularSlot slots[] = {
         MODULAR_SLOT_FULL_OUTFIT,
         MODULAR_SLOT_BASE_BODY,
+        MODULAR_SLOT_HEAD,
         MODULAR_SLOT_HAIR,
         MODULAR_SLOT_EYEBROWS,
         MODULAR_SLOT_BEARD,

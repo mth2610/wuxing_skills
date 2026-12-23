@@ -1,5 +1,7 @@
 // character/modular_character.c
 #include "character/modular_character.h"
+#include "character/face_morph.h"
+#include "character/face_detail.h"
 #include "character/garment_fit.h"
 #include "core/resource_manager.h"
 #include "core/surface_material.h"
@@ -43,12 +45,30 @@ typedef struct {
     Model  baseBodyFallback;
 } ModularInstanceVboCache;
 
+#define HEAD_SKULL_AZ 24
+#define HEAD_SKULL_EL 12
+
+typedef struct {
+    bool    valid;
+    Vector3 center;      // head-bone-LOCAL center of ear pinna
+    Vector3 half;        // half-extents (x=thickness, y=half-height, z=half-depth)
+    float   rootX;       // |x| where ear emerges from side of cranium
+    float   tipX;        // max |x| outer helix tip
+} EarRegionInfo;
+
 typedef struct {
     bool    valid;
     Vector3 headBone;    // model-space bind position of mixamorig:Head
     Vector3 center;      // head-bone-LOCAL center of skull
     Vector3 halfExtents; // head-bone-LOCAL half extents (upper cranium X/Z, chin..top Y)
     float   chinY;       // head-bone-LOCAL chin Y
+    float   craniumHalfW;// smooth cranium half-width measured above ears
+    // Universal spherical cranial dome (ears excluded) for non-rigid multi-head fitting
+    bool    hasSkullMap;
+    float   skullR[HEAD_SKULL_EL][HEAD_SKULL_AZ];
+    // Automatically detected Left (+X) & Right (-X) ear exclusion ellipsoids
+    EarRegionInfo earL;
+    EarRegionInfo earR;
     // Torso center for waist/back sockets.
     bool    bodyValid;
     float   torsoCenterZ;
@@ -57,13 +77,26 @@ typedef struct {
 typedef struct {
     const ModularInstance *owner;
     int   bodyIdx;
+    int   headIdx;
+    uint32_t morphStamp;
     int   itemIdx[BODY_REFIT_SLOTS];
     int   innerItemIdx[BODY_REFIT_SLOTS];
     Model fitted[BODY_REFIT_SLOTS];
     bool  ownsGeometry[BODY_REFIT_SLOTS];
     const Mesh *bodySource;
+    const Mesh *headSource;
     const Mesh *itemSources[BODY_REFIT_SLOTS];
 } GroomRefitEntry;
+
+typedef struct {
+    Model model;
+    const Mesh *baseSource;
+    int bodyIdx;
+    uint32_t morphStamp;
+    bool headHidden;
+    float *prim0Normals;
+    const float *origPrim0Normals;
+} FaceMorphCache;
 
 typedef struct {
     Model model;
@@ -82,6 +115,8 @@ typedef struct {
 // Render-thread-only cache. Stable node addresses, O(1) hash lookup, no fixed instance limit.
 typedef struct InstanceCache {
     ModularInstanceVboCache vbo;
+    FaceMorphCache morph;
+    FaceMorphCache headMorph;
     GroomRefitEntry groom;
     BodyClearanceCache clearance;
     TrouserLayerCache trouserLayer;
@@ -211,6 +246,7 @@ static InstanceCache *FindInstanceCache(const ModularInstance *inst, bool create
     c->vbo.owner = inst;
     c->groom.owner = inst;
     c->groom.bodyIdx = -1;
+    c->groom.headIdx = -1;
     c->trailTime = -1.0;
     for (int i = 0; i < MODULAR_SLOT_COUNT; ++i) c->vbo.slotSourceIdx[i] = -1;
     for (int i = 0; i < BODY_REFIT_SLOTS; ++i) c->groom.itemIdx[i] = -1;
@@ -259,6 +295,18 @@ static void UnloadRefittedModel(Model *model)
     CharacterModel_UnloadSkinnedClone(model);
 }
 
+static void ClearFaceMorphCache(FaceMorphCache *cache)
+{
+    if (!cache) return;
+    if (cache->model.meshCount > 0 && cache->model.meshes && cache->prim0Normals)
+    {
+        cache->model.meshes[0].normals = (float *)cache->origPrim0Normals;
+    }
+    free(cache->prim0Normals);
+    UnloadRefittedModel(&cache->model);
+    *cache = (FaceMorphCache){ .bodyIdx = -1 };
+}
+
 static void ClearBodyClearance(BodyClearanceCache *cache)
 {
     UnloadRefittedModel(&cache->model);
@@ -292,6 +340,8 @@ static void ClearInstanceNode(InstanceCache *c)
     ClearBodyClearance(&c->clearance);
     for (int g = 0; g < BODY_REFIT_SLOTS; ++g)
         GroomRefit_UnloadSlot(&c->groom, g);
+    ClearFaceMorphCache(&c->morph);
+    ClearFaceMorphCache(&c->headMorph);
     for (int i = 0; i < MODULAR_SLOT_COUNT; ++i)
         CharacterModel_UnloadSkinnedClone(&c->vbo.slotClones[i]);
     CharacterModel_UnloadSkinnedClone(&c->vbo.baseBodyFallback);
@@ -483,6 +533,135 @@ static HeadBoundsInfo MeasureBodyHeadBounds(Model bodyModel)
             fmaxf(0.06f, 0.5f * (uMaxZ - uMinZ))
         };
         hb.valid = true;
+
+        // -----------------------------------------------------------------
+        // Universal Anatomical Landmark Detection (works on ANY humanoid head):
+        //   1. Smooth cranium half-width above ears (y in 66%..84% of head height)
+        //   2. Left (+X) & Right (-X) ear pinna exclusion ellipsoids
+        //   3. Ear-excluded spherical cranial dome heightfield skullR[el][az]
+        // -----------------------------------------------------------------
+        const float headH = fmaxf(0.14f, maxY - chinY);
+        float cranMaxX = 0.0f;
+        int cranCnt = 0;
+        for (int i = 0; i < storedHead; ++i)
+        {
+            const Vector3 p = headVerts[i];
+            if (p.y >= chinY + 0.66f * headH && p.y <= chinY + 0.84f * headH)
+            {
+                float ax = fabsf(p.x - hb.center.x);
+                if (ax > cranMaxX) cranMaxX = ax;
+                ++cranCnt;
+            }
+        }
+        float cranHW = (cranCnt >= 8 && cranMaxX > 0.05f) ? cranMaxX : (hb.halfExtents.x * 0.84f);
+        hb.craniumHalfW = Clamp(cranHW, 0.055f, 0.125f);
+
+        // Detect Left (+X) and Right (-X) protruding ears in the mid-head lateral band.
+        // Using craniumHalfW * 1.00f excludes smooth parietal skull above the ear and isolates
+        // only the true protruding ear pinna on both male and female (or custom) heads.
+        float eMinX[2] = { 1e9f,  1e9f}, eMaxX[2] = {-1e9f, -1e9f};
+        float eMinY[2] = { 1e9f,  1e9f}, eMaxY[2] = {-1e9f, -1e9f};
+        float eMinZ[2] = { 1e9f,  1e9f}, eMaxZ[2] = {-1e9f, -1e9f};
+        int   eCnt[2]  = {0, 0};
+        const float earThreshX = hb.craniumHalfW * 1.00f;
+        const float earBandY0  = chinY + 0.28f * headH;
+        const float earBandY1  = chinY + 0.64f * headH;
+        const float earBandZ0  = hb.center.z - 0.055f;
+        const float earBandZ1  = hb.center.z + 0.032f;
+        for (int i = 0; i < storedHead; ++i)
+        {
+            const Vector3 p = headVerts[i];
+            float dx = p.x - hb.center.x;
+            float ax = fabsf(dx);
+            if (ax < earThreshX || p.y < earBandY0 || p.y > earBandY1 ||
+                p.z < earBandZ0 || p.z > earBandZ1)
+                continue;
+            int side = (dx >= 0.0f) ? 0 : 1; // 0 = Left (+X), 1 = Right (-X)
+            if (ax < eMinX[side]) eMinX[side] = ax;
+            if (ax > eMaxX[side]) eMaxX[side] = ax;
+            if (p.y < eMinY[side]) eMinY[side] = p.y;
+            if (p.y > eMaxY[side]) eMaxY[side] = p.y;
+            if (p.z < eMinZ[side]) eMinZ[side] = p.z;
+            if (p.z > eMaxZ[side]) eMaxZ[side] = p.z;
+            ++eCnt[side];
+        }
+        for (int side = 0; side < 2; ++side)
+        {
+            if (eCnt[side] >= 4 && eMaxX[side] > earThreshX + 0.003f)
+            {
+                EarRegionInfo *ear = (side == 0) ? &hb.earL : &hb.earR;
+                float sgn = (side == 0) ? 1.0f : -1.0f;
+                ear->rootX = hb.craniumHalfW * 0.96f;
+                ear->tipX  = eMaxX[side];
+                ear->center = (Vector3){
+                    hb.center.x + sgn * 0.5f * (ear->rootX + ear->tipX),
+                    0.5f * (eMinY[side] + eMaxY[side]),
+                    0.5f * (eMinZ[side] + eMaxZ[side])
+                };
+                ear->half = (Vector3){
+                    fmaxf(0.007f, 0.5f * (ear->tipX - ear->rootX)),
+                    Clamp(0.5f * (eMaxY[side] - eMinY[side]), 0.020f, 0.032f),
+                    Clamp(0.5f * (eMaxZ[side] - eMinZ[side]), 0.014f, 0.021f)
+                };
+                ear->valid = true;
+            }
+        }
+
+        // Build ear-excluded spherical cranial dome heightfield skullR[el][az]
+        for (int el = 0; el < HEAD_SKULL_EL; ++el)
+            for (int az = 0; az < HEAD_SKULL_AZ; ++az)
+                hb.skullR[el][az] = 0.0f;
+
+        for (int i = 0; i < storedHead; ++i)
+        {
+            const Vector3 p = headVerts[i];
+            float dx = p.x - hb.center.x;
+            float ax = fabsf(dx);
+            // Exclude protruding ears so the cranial dome stays smooth
+            if (ax > hb.craniumHalfW * 0.96f && p.y >= earBandY0 && p.y <= earBandY1)
+                continue;
+            float rx = dx;
+            float ry = p.y - hb.center.y;
+            float rz = p.z - hb.center.z;
+            float r = sqrtf(rx * rx + ry * ry + rz * rz);
+            if (r < 0.03f || r > 0.22f) continue;
+            float elAng = asinf(Clamp(ry / r, -1.0f, 1.0f)); // [-pi/2 .. +pi/2]
+            float azAng = atan2f(rx, rz);                     // [-pi .. +pi]
+            int ie = (int)((elAng / PI + 0.5f) * (float)HEAD_SKULL_EL);
+            int ia = (int)((azAng / (2.0f * PI) + 0.5f) * (float)HEAD_SKULL_AZ);
+            if (ie < 0) ie = 0;
+            if (ie >= HEAD_SKULL_EL) ie = HEAD_SKULL_EL - 1;
+            ia = ((ia % HEAD_SKULL_AZ) + HEAD_SKULL_AZ) % HEAD_SKULL_AZ;
+            if (r > hb.skullR[ie][ia]) hb.skullR[ie][ia] = r;
+        }
+        // Fill any sparse/ear-excluded cells from neighbor rings (3 passes)
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            float tmp[HEAD_SKULL_EL][HEAD_SKULL_AZ];
+            memcpy(tmp, hb.skullR, sizeof(tmp));
+            for (int el = 0; el < HEAD_SKULL_EL; ++el)
+            {
+                for (int az = 0; az < HEAD_SKULL_AZ; ++az)
+                {
+                    if (hb.skullR[el][az] > 0.001f) continue;
+                    float sum = 0.0f;
+                    int cnt = 0;
+                    for (int de = -1; de <= 1; ++de)
+                    {
+                        int ne = el + de;
+                        if (ne < 0 || ne >= HEAD_SKULL_EL) continue;
+                        for (int da = -1; da <= 1; ++da)
+                        {
+                            int na = (az + da + HEAD_SKULL_AZ) % HEAD_SKULL_AZ;
+                            if (hb.skullR[ne][na] > 0.001f) { sum += hb.skullR[ne][na]; ++cnt; }
+                        }
+                    }
+                    if (cnt > 0) tmp[el][az] = sum / (float)cnt;
+                }
+            }
+            memcpy(hb.skullR, tmp, sizeof(tmp));
+        }
+        hb.hasSkullMap = true;
     }
 
     if (headHeap) free(headVerts);
@@ -670,6 +849,43 @@ static const RefitPoint *RefitGrid_Nearest(const RefitGrid *grid, Vector3 p, flo
     return best;
 }
 
+static inline float SmoothstepF(float e0, float e1, float x)
+{
+    if (fabsf(e1 - e0) < 1e-6f) return (x >= e1) ? 1.0f : 0.0f;
+    float t = Clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static float SampleHeadSkullR(const HeadBoundsInfo *hb, Vector3 dir)
+{
+    if (!hb || !hb->hasSkullMap) return 0.0f;
+    float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    if (len < 1e-6f) return 0.0f;
+    float nx = dir.x / len, ny = dir.y / len, nz = dir.z / len;
+    float elAng = asinf(Clamp(ny, -1.0f, 1.0f));
+    float azAng = atan2f(nx, nz);
+    float fe = (elAng / PI + 0.5f) * (float)HEAD_SKULL_EL - 0.5f;
+    float fa = (azAng / (2.0f * PI) + 0.5f) * (float)HEAD_SKULL_AZ - 0.5f;
+    int e0 = (int)floorf(fe);
+    int a0 = (int)floorf(fa);
+    float te = fe - (float)e0;
+    float ta = fa - (float)a0;
+    int e1 = e0 + 1;
+    if (e0 < 0) { e0 = 0; te = 0.0f; }
+    if (e0 >= HEAD_SKULL_EL) { e0 = HEAD_SKULL_EL - 1; te = 0.0f; }
+    if (e1 < 0) e1 = 0;
+    if (e1 >= HEAD_SKULL_EL) e1 = HEAD_SKULL_EL - 1;
+    int aa0 = ((a0 % HEAD_SKULL_AZ) + HEAD_SKULL_AZ) % HEAD_SKULL_AZ;
+    int aa1 = (aa0 + 1) % HEAD_SKULL_AZ;
+    float r00 = hb->skullR[e0][aa0];
+    float r10 = hb->skullR[e0][aa1];
+    float r01 = hb->skullR[e1][aa0];
+    float r11 = hb->skullR[e1][aa1];
+    float r0 = r00 + (r10 - r00) * ta;
+    float r1 = r01 + (r11 - r01) * ta;
+    return r0 + (r1 - r0) * te;
+}
+
 static Model ModularVboCache_GetSlotModel(const ModularInstance *inst, int slot, int itemIdx, Model srcModel);
 
 static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int itemIdx,
@@ -680,28 +896,45 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
     if (gi < 0 || !inst || srcModel.meshCount <= 0 || bodyModel.meshCount <= 0)
         return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
 
-    // Exact canonical male_body.glb reference measurements
-    const Vector3 refCenter = { 0.0000f,  0.0107f, 0.0244f };
-    const Vector3 refHalf   = { 0.0800f,  0.1210f, 0.1036f };
-    const float   refChinY  = -0.1104f;
+    // Exact canonical male_body.glb reference measurements (relative to mixamorig:Head bindPos)
+    const Vector3 refCenter = { -0.0002f,  0.0583f, 0.0498f };
+    const Vector3 refHalf   = {  0.0982f,  0.1218f, 0.1043f };
+    const float   refChinY  = -0.0635f;
     const bool isHeadSlot = !IsFittedClothing((ModularSlot)slot);
     HeadBoundsInfo tgt = {0};
     if (isHeadSlot)
     {
-        tgt = GetBodyBounds(bodyIdx, bodyModel);
+        // FaceMorph only deforms facial features (nose/jaw/chin/cheeks), never the upper cranium;
+        // measuring morphed face bounds would shift the hair cap off the skull when sliders move.
+        bool hasMorphs = (slot != MODULAR_SLOT_HAIR) &&
+                         FaceMorph_HasNonZero(inst->faceMorphWeights, MODULAR_FACE_MORPH_COUNT);
+        tgt = hasMorphs ? MeasureBodyHeadBounds(bodyModel) : GetBodyBounds(bodyIdx, bodyModel);
         if (!tgt.valid) return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
         float dCenter = fabsf(tgt.center.x - refCenter.x) + fabsf(tgt.center.y - refCenter.y) + fabsf(tgt.center.z - refCenter.z);
         float dHalf = fabsf(tgt.halfExtents.x - refHalf.x) + fabsf(tgt.halfExtents.y - refHalf.y) + fabsf(tgt.halfExtents.z - refHalf.z);
-        if (dCenter < 0.005f && dHalf < 0.005f)
+        bool needHairUniversalFit = (slot == MODULAR_SLOT_HAIR) && (tgt.earL.valid || tgt.earR.valid || tgt.hasSkullMap);
+        if (!hasMorphs && !needHairUniversalFit && dCenter < 0.005f && dHalf < 0.005f)
             return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
     }
 
     InstanceCache *cache = FindInstanceCache(inst, true);
     if (!cache) return ModularVboCache_GetSlotModel(inst, slot, itemIdx, srcModel);
     GroomRefitEntry *e = &cache->groom;
-    if (e->bodyIdx != bodyIdx || e->bodySource != bodyModel.meshes)
+    if (isHeadSlot)
     {
-        for (int g = 0; g < BODY_REFIT_SLOTS; ++g) GroomRefit_UnloadSlot(e, g);
+        bool needMorphInvalidation = (slot == MODULAR_SLOT_EYEBROWS || slot == MODULAR_SLOT_BEARD) &&
+                                     e->morphStamp != inst->faceMorphStamp;
+        if (e->headIdx != bodyIdx || e->headSource != bodyModel.meshes || needMorphInvalidation)
+        {
+            for (int g = 0; g < 3; ++g) GroomRefit_UnloadSlot(e, g);
+            e->headIdx = bodyIdx;
+            e->headSource = bodyModel.meshes;
+            e->morphStamp = inst->faceMorphStamp;
+        }
+    }
+    else if (e->bodyIdx != bodyIdx || e->bodySource != bodyModel.meshes)
+    {
+        for (int g = 3; g < BODY_REFIT_SLOTS; ++g) GroomRefit_UnloadSlot(e, g);
         e->bodyIdx = bodyIdx;
         e->bodySource = bodyModel.meshes;
     }
@@ -739,6 +972,37 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
     float sy = Clamp(tgt.halfExtents.y / refHalf.y, 0.72f, 1.32f);
     float sz = Clamp(tgt.halfExtents.z / refHalf.z, 0.72f, 1.32f);
     float sUni = (sx + sy + sz) * (1.0f / 3.0f);
+    const float tgtHeadH = fmaxf(0.14f, 2.0f * tgt.halfExtents.y);
+
+    // Pre-classify hair archetype automatically (works on ANY hairstyle):
+    // Does this hair hang as a long curtain strictly BELOW the earlobe in the lateral ear zone?
+    bool isEarCurtain = false;
+    if (slot == MODULAR_SLOT_HAIR && (tgt.earL.valid || tgt.earR.valid))
+    {
+        const EarRegionInfo *refEar = tgt.earL.valid ? &tgt.earL : &tgt.earR;
+        float belowLobeY = (refEar->center.y - refEar->half.y) - 0.035f;
+        int curtainVerts = 0;
+        for (int m = 0; m < srcModel.meshCount && !isEarCurtain; ++m)
+        {
+            const Mesh *sm = &srcModel.meshes[m];
+            if (!sm->vertices || sm->vertexCount <= 0) continue;
+            for (int i = 0; i < sm->vertexCount; ++i)
+            {
+                float lx = sm->vertices[i * 3 + 0] - groomHeadBone.x;
+                float ly = sm->vertices[i * 3 + 1] - groomHeadBone.y;
+                float lz = sm->vertices[i * 3 + 2] - groomHeadBone.z;
+                float wx = tgt.center.x + (lx - refCenter.x) * sx;
+                float wy = (ly < refChinY) ? (tgt.chinY + (ly - refChinY) * sUni)
+                                           : (tgt.center.y + (ly - refCenter.y) * sy);
+                float wz = tgt.center.z + (lz - refCenter.z) * sz;
+                if (wy < belowLobeY && fabsf(wx - tgt.center.x) >= refEar->rootX - 0.005f &&
+                    wz >= refEar->center.z - 0.032f && wz <= refEar->center.z + 0.048f)
+                {
+                    if (++curtainVerts >= 28) { isEarCurtain = true; break; }
+                }
+            }
+        }
+    }
 
     bool doShrinkWrap = (slot == MODULAR_SLOT_EYEBROWS || slot == MODULAR_SLOT_BEARD);
     int faceCount = 0;
@@ -788,6 +1052,8 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
     RefitGrid faceGrid = {0};
     bool hasFaceGrid = doShrinkWrap && RefitGrid_Build(&faceGrid, facePoints, faceCount, faceSearchRadius);
 
+    int earAdjusted = 0;
+    int skullAdjusted = 0;
     for (int m = 0; m < clone.meshCount; m++)
     {
         Mesh *mesh = &clone.meshes[m];
@@ -802,17 +1068,115 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
             float ly = srcV[i * 3 + 1] - groomHeadBone.y;
             float lz = srcV[i * 3 + 2] - groomHeadBone.z;
 
-            // Stage 1: Proportions warp from canonical head-local box to target head-local box
+            // Stage 1: Proportions warp from canonical head-local box to target head-local box.
+            // Eyebrows anchor vertically to the cranial top (topY) rather than center.y so a
+            // shorter chin on female_body.glb never shifts eyebrows +5mm upward into double brows!
             float wx = tgt.center.x + (lx - refCenter.x) * sx;
-            float wy = (slot == MODULAR_SLOT_HAIR && ly < refChinY)
-                ? (tgt.chinY + (ly - refChinY) * sUni)
-                : (tgt.center.y + (ly - refCenter.y) * sy);
+            float wy;
+            if (slot == MODULAR_SLOT_HAIR && ly < refChinY) {
+                wy = tgt.chinY + (ly - refChinY) * sUni;
+            } else if (slot == MODULAR_SLOT_EYEBROWS) {
+                float refTopY = refCenter.y + refHalf.y;
+                float tgtTopY = tgt.center.y + tgt.halfExtents.y;
+                wy = tgtTopY + (ly - refTopY) * sy;
+            } else {
+                wy = tgt.center.y + (ly - refCenter.y) * sy;
+            }
             float wz = tgt.center.z + (lz - refCenter.z) * sz;
 
-            // Stage 2: Conformal surface shrink-wrap in head-local space
+            // Stage 2 (HAIR): Universal non-rigid spherical cranial dome clearance +
+            // automatic Left/Right ear exclusion or curtain vaulting (works on ANY head!)
+            if (slot == MODULAR_SLOT_HAIR)
+            {
+                const EarRegionInfo *ear = (wx >= tgt.center.x) ? &tgt.earL : &tgt.earR;
+                bool inEarBand = false;
+
+                if (ear->valid)
+                {
+                    float dx = wx - tgt.center.x;
+                    float sgn = (dx >= 0.0f) ? 1.0f : -1.0f;
+                    float ax = fabsf(dx);
+                    float padY = isEarCurtain ? 0.008f : 0.0015f;
+                    float padZ = isEarCurtain ? 0.009f : 0.0020f;
+                    float ry = ear->half.y + padY;
+                    float rz = ear->half.z + padZ;
+                    float pivY = ear->center.y - 0.002f;
+                    float pivZ = ear->center.z - 0.001f;
+                    float ny = (wy - pivY) / ry;
+                    float nz = (wz - pivZ) / rz;
+                    float ell2 = ny * ny + nz * nz;
+
+                    float ellLimit = isEarCurtain ? 1.45f : 1.12f;
+                    if (ell2 < ellLimit && ax > ear->rootX - 0.006f)
+                    {
+                        inEarBand = true;
+                        float dist = sqrtf(fmaxf(ell2, 1e-6f));
+                        if (!isEarCurtain)
+                        {
+                            // Ear-exposed style (short/ponytail/bun/braid):
+                            // Recess hair strictly inside the ear silhouette behind the ear cartilage
+                            // (zero bald halo above the ear, zero dark hair inside the ear bowl!)
+                            float tIn = SmoothstepF(1.06f, 0.72f, dist);
+                            float targetX = ear->rootX - 0.0015f;
+                            if (ax > targetX && tIn > 0.001f)
+                            {
+                                ax = ax + (targetX - ax) * tIn;
+                                wx = tgt.center.x + sgn * ax;
+                                ++earAdjusted;
+                            }
+                            if (dist < 1.00f)
+                            {
+                                float tSlide = SmoothstepF(1.00f, 0.40f, dist) *
+                                               SmoothstepF(ear->rootX - 0.004f, ear->rootX + 0.006f, fabsf(dx));
+                                float outDist = 1.02f;
+                                float uy = (dist > 0.05f) ? (ny / dist) : 1.0f;
+                                float uz = (dist > 0.05f) ? (nz / dist) : 0.0f;
+                                float outY = pivY + uy * outDist * ry;
+                                float outZ = pivZ + uz * outDist * rz;
+                                wy += (outY - wy) * (0.28f * tSlide);
+                                wz += (outZ - wz) * (0.28f * tSlide);
+                            }
+                        }
+                        else
+                        {
+                            // Long flowing curtain: vault smoothly OUTSIDE the outer ear helix so ear tips never poke through
+                            float targetTipX = ear->tipX + 0.0065f;
+                            if (ax < targetTipX)
+                            {
+                                float tOut = SmoothstepF(1.45f, 0.45f, dist);
+                                ax = ax + (targetTipX - ax) * tOut;
+                                wx = tgt.center.x + sgn * ax;
+                                ++earAdjusted;
+                            }
+                        }
+                    }
+                }
+
+                // Non-rigid spherical cranial dome clearance (outside ear zone) for any head shape
+                if (!inEarBand && tgt.hasSkullMap && wy >= tgt.chinY + 0.38f * tgtHeadH)
+                {
+                    Vector3 rel = { wx - tgt.center.x, wy - tgt.center.y, wz - tgt.center.z };
+                    float r = sqrtf(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
+                    if (r > 0.04f && r < 0.160f)
+                    {
+                        float rSkull = SampleHeadSkullR(&tgt, rel);
+                        float need = (rSkull + 0.0028f) - r;
+                        if (need > 0.0f && need < 0.026f)
+                        {
+                            float invR = 1.0f / r;
+                            wx += rel.x * invR * need;
+                            wy += rel.y * invR * need;
+                            wz += rel.z * invR * need;
+                            ++skullAdjusted;
+                        }
+                    }
+                }
+            }
+
+            // Stage 2 (EYEBROWS / BEARD): Conformal surface shrink-wrap in head-local space
             if (hasFaceGrid)
             {
-                bool freeHangingBeard = (slot == MODULAR_SLOT_BEARD && wy < tgt.chinY - 0.008f);
+                bool freeHangingBeard = (slot == MODULAR_SLOT_BEARD && wy < tgt.chinY - 0.006f);
                 if (!freeHangingBeard)
                 {
                     const RefitPoint *best = RefitGrid_Nearest(&faceGrid, (Vector3){wx, wy, wz}, faceSearchD2);
@@ -821,8 +1185,11 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
                         Vector3 pn = best->pos;
                         Vector3 nn = best->normal;
                         float signedD = (wx - pn.x) * nn.x + (wy - pn.y) * nn.y + (wz - pn.z) * nn.z;
-                        float minClr = (slot == MODULAR_SLOT_EYEBROWS) ? 0.0014f : 0.0008f;
-                        float maxClr = (slot == MODULAR_SLOT_EYEBROWS) ? 0.0046f : 0.0055f;
+                        // Eyebrows: single conformal alpha-card sheet hugs the brow ridge tightly [0.9..2.8 mm].
+                        // Beards: keep roots >=0.8 mm proud of any morphed/female face while preserving full
+                        // 3D layered hair-card volume up to 26 mm!
+                        float minClr = (slot == MODULAR_SLOT_EYEBROWS) ? 0.0009f : 0.0008f;
+                        float maxClr = (slot == MODULAR_SLOT_EYEBROWS) ? 0.0028f : 0.0260f;
                         if (signedD < minClr)
                         {
                             float push = minClr - signedD;
@@ -857,8 +1224,8 @@ static Model GroomRefit_GetModel(const ModularInstance *inst, int slot, int item
     e->fitted[gi] = clone;
     e->itemIdx[gi] = itemIdx;
     e->itemSources[gi] = srcModel.meshes;
-    TraceLog(LOG_INFO, "MODULAR: Auto-fitted slot %d (item %d) to body %d (scale %.2fx%.2fx%.2f, shift %+.3fY %+.3fZ)",
-             slot, itemIdx, bodyIdx, sx, sy, sz, tgt.center.y - refCenter.y, tgt.center.z - refCenter.z);
+    TraceLog(LOG_INFO, "MODULAR: Auto-fitted slot %d (item %d) to head %d (scale %.2fx%.2fx%.2f, ear=%s[%d], skull=%d)",
+             slot, itemIdx, bodyIdx, sx, sy, sz, isEarCurtain ? "curtain" : "carve", earAdjusted, skullAdjusted);
     return e->fitted[gi];
 }
 
@@ -914,6 +1281,8 @@ void ModularSystem_Init(void)
 
 void ModularSystem_Shutdown(void)
 {
+    FaceDetail_Shutdown();
+    FaceMorph_Shutdown();
     WeaponTrail_ReleaseResources();
     ClearAllInstanceCaches();
     memset(s_bodyBounds, 0, sizeof(s_bodyBounds));
@@ -1044,8 +1413,51 @@ void ModularInstance_Init(ModularInstance *inst, ModularTier tier)
     WeaponTrail_Init(&inst->weaponTrail);
     inst->scale = 1.0f;
     inst->tint = WHITE;
+    for (int s = 0; s < MODULAR_SLOT_COUNT; s++)
+        inst->slotTints[s] = WHITE;
+    inst->faceMorphStamp = 0u;
+    inst->faceDetailId = 0;
     inst->lastClothStepTime = -1.0;
     inst->active = true;
+}
+
+static inline Color EffectiveSlotTint(Color baseTint, Color slotTint)
+{
+    if (slotTint.r == 255 && slotTint.g == 255 && slotTint.b == 255 && slotTint.a == 255)
+        return baseTint;
+    return ColorTint(baseTint, slotTint);
+}
+
+void ModularInstance_SetSlotTint(ModularInstance *inst, ModularSlot slot, Color tint)
+{
+    if (!inst || slot < 0 || slot >= MODULAR_SLOT_COUNT)
+        return;
+    inst->slotTints[slot] = tint;
+}
+
+void ModularInstance_SetFaceMorphWeights(ModularInstance *inst, const float *weights, int count)
+{
+    if (!inst)
+        return;
+    bool changed = false;
+    for (int i = 0; i < MODULAR_FACE_MORPH_COUNT; ++i)
+    {
+        float v = (weights && i < count && isfinite(weights[i])) ? Clamp(weights[i], -1.0f, 1.0f) : 0.0f;
+        if (fabsf(inst->faceMorphWeights[i] - v) > 1e-4f)
+        {
+            inst->faceMorphWeights[i] = v;
+            changed = true;
+        }
+    }
+    if (changed)
+        inst->faceMorphStamp++;
+}
+
+void ModularInstance_SetFaceDetail(ModularInstance *inst, int detailId)
+{
+    if (!inst)
+        return;
+    inst->faceDetailId = (detailId >= 0) ? detailId : 0;
 }
 
 typedef struct {
@@ -1538,11 +1950,120 @@ static void ApplyBodyCoverage(const ModularInstance *inst, ModularRenderLoadout 
         (RenderShowItem(inst, MODULAR_SLOT_LEGS, loadout->fullOutfit) && !(coveredSlots & MODULAR_OCCUPIED_LEGS));
 }
 
+static Model ResolveMorphedMesh(FaceMorphCache *mc, const ModularInstance *inst,
+                                int itemIdx, Model srcModel, bool hideHeadAboveNeck)
+{
+    if (!mc || !inst || itemIdx < 0 || !ValidModel(srcModel)) return srcModel;
+    const char *itemId = s_itemRegistry[itemIdx].id;
+    const bool hasMorphWeights = FaceMorph_HasNonZero(inst->faceMorphWeights, MODULAR_FACE_MORPH_COUNT);
+    const bool hasBank = hasMorphWeights && FaceMorph_EnsureLoaded(itemId);
+    if (!hasBank && !hideHeadAboveNeck) return srcModel;
+
+    if (mc->bodyIdx == itemIdx && mc->baseSource == srcModel.meshes &&
+        mc->morphStamp == inst->faceMorphStamp && mc->headHidden == hideHeadAboveNeck &&
+        ValidModel(mc->model))
+    {
+        return mc->model;
+    }
+
+    ClearFaceMorphCache(mc);
+    Model cloned = CharacterModel_CloneSkinnedModel(srcModel);
+    if (!ValidModel(cloned)) return srcModel;
+    if (!AllocateRefitVertices(&cloned, srcModel))
+    {
+        CharacterModel_UnloadSkinnedClone(&cloned);
+        return srcModel;
+    }
+    const bool isFemale = (strstr(itemId, "female") != NULL);
+    const float neckCutY = isFemale ? 1.5650f : 1.5450f;
+    for (int m = 0; m < cloned.meshCount; ++m)
+    {
+        Mesh *dst = &cloned.meshes[m];
+        const Mesh *src = &srcModel.meshes[m];
+        if (!dst->vertices || !src->vertices || dst->vertexCount <= 0) continue;
+        if (m == 0)
+        {
+            if (hasBank)
+            {
+                FaceMorph_ApplyToBindBuffer(itemId, 0, src->vertices, dst->vertices,
+                                            dst->vertexCount, inst->faceMorphWeights, MODULAR_FACE_MORPH_COUNT);
+            }
+            else
+            {
+                memcpy(dst->vertices, src->vertices, (size_t)dst->vertexCount * 3u * sizeof(float));
+            }
+            if (hideHeadAboveNeck)
+            {
+                float maxY = -1e9f;
+                for (int v = 0; v < dst->vertexCount; ++v)
+                    if (dst->vertices[v * 3 + 1] > maxY) maxY = dst->vertices[v * 3 + 1];
+                if (maxY > 1.62f)
+                {
+                    // Collapse built-in head inside the neck so modular HEAD replaces it cleanly
+                    // even on full-body male_body.glb / female_body.glb without re-rigging.
+                    for (int v = 0; v < dst->vertexCount; ++v)
+                    {
+                        if (dst->vertices[v * 3 + 1] > neckCutY)
+                        {
+                            dst->vertices[v * 3 + 0] = 0.0f;
+                            dst->vertices[v * 3 + 1] = neckCutY - 0.015f;
+                            dst->vertices[v * 3 + 2] = 0.04f;
+                        }
+                    }
+                }
+            }
+            if (hasBank && src->normals)
+            {
+                size_t nb = (size_t)dst->vertexCount * 3u * sizeof(float);
+                float *nBuf = (float *)malloc(nb);
+                if (nBuf)
+                {
+                    FaceMorph_RecomputeNormals(itemId, 0, dst->vertices, src->indices,
+                                               src->triangleCount, src->normals, nBuf, dst->vertexCount);
+                    mc->origPrim0Normals = src->normals;
+                    mc->prim0Normals = nBuf;
+                    dst->normals = nBuf;
+                    if (dst->animNormals) memcpy(dst->animNormals, nBuf, nb);
+                    if (dst->vboId) UpdateMeshBuffer(*dst, SHADER_LOC_VERTEX_NORMAL, nBuf, (int)nb, 0);
+                }
+            }
+        }
+        else
+        {
+            memcpy(dst->vertices, src->vertices, (size_t)dst->vertexCount * 3u * sizeof(float));
+        }
+    }
+    UploadRefitVertices(cloned);
+    mc->model = cloned;
+    mc->baseSource = srcModel.meshes;
+    mc->bodyIdx = itemIdx;
+    mc->morphStamp = inst->faceMorphStamp;
+    mc->headHidden = hideHeadAboveNeck;
+    return mc->model;
+}
+
+static Model ResolveMorphedBody(const ModularInstance *inst, int bodyIndex, Model baseBody, bool hideHead)
+{
+    InstanceCache *ic = FindInstanceCache(inst, true);
+    if (!ic) return baseBody;
+    return ResolveMorphedMesh(&ic->morph, inst, bodyIndex, baseBody, hideHead);
+}
+
+static Model ResolveMorphedHead(const ModularInstance *inst, int headIndex, Model headModel)
+{
+    InstanceCache *ic = FindInstanceCache(inst, true);
+    if (!ic) return headModel;
+    return ResolveMorphedMesh(&ic->headMorph, inst, headIndex, headModel, false);
+}
+
 static ModularRenderLoadout GetRenderLoadout(const ModularInstance *inst)
 {
     int bodyIndex = VisibleItem(inst, MODULAR_SLOT_BASE_BODY)
         ? inst->loadout.itemIndices[MODULAR_SLOT_BASE_BODY] : -1;
+    bool hasModularHead = VisibleItem(inst, MODULAR_SLOT_HEAD) &&
+                          ValidModel(s_itemRegistry[inst->loadout.itemIndices[MODULAR_SLOT_HEAD]].model);
     Model body = (bodyIndex >= 0) ? s_itemRegistry[bodyIndex].model : CharacterModel_GetModel();
+    body = ResolveMorphedBody(inst, bodyIndex, body, hasModularHead);
     bool fullOutfit = VisibleItem(inst, MODULAR_SLOT_FULL_OUTFIT);
     bool torso = fullOutfit || VisibleItem(inst, MODULAR_SLOT_TORSO);
     bool legs = VisibleItem(inst, MODULAR_SLOT_LEGS);
@@ -1594,7 +2115,20 @@ static Model ResolveSkinnedItem(const ModularInstance *inst, ModularSlot slot,
         if (s_itemRegistry[innerIndex].isSkinned)
             innerLayer = ResolveSkinnedItem(inst, MODULAR_SLOT_LEGS, loadout);
     }
-    return GroomRefit_GetModel(inst, slot, itemIndex, model, loadout->bodyIndex, loadout->body, innerIndex, innerLayer);
+    // For head grooming slots (HAIR, EYEBROWS, BEARD), target the active MODULAR_SLOT_HEAD
+    // whenever a custom modular head is equipped so hair fits ANY face/head automatically!
+    int targetIdx = loadout->bodyIndex;
+    Model targetModel = loadout->body;
+    if (!IsFittedClothing(slot) && VisibleItem(inst, MODULAR_SLOT_HEAD))
+    {
+        int headIdx = inst->loadout.itemIndices[MODULAR_SLOT_HEAD];
+        if (headIdx >= 0 && headIdx < s_itemCount && ValidModel(s_itemRegistry[headIdx].model))
+        {
+            targetIdx = headIdx;
+            targetModel = s_itemRegistry[headIdx].model;
+        }
+    }
+    return GroomRefit_GetModel(inst, slot, itemIndex, model, targetIdx, targetModel, innerIndex, innerLayer);
 }
 
 static Model ResolveWornTrousers(const ModularInstance *inst, const ModularRenderLoadout *loadout, bool *tucked)
@@ -1815,17 +2349,42 @@ void ModularInstance_Draw(ModularInstance *inst)
     ModularRenderLoadout loadout = GetRenderLoadout(inst);
     const bool hasFullOutfit = loadout.fullOutfit;
 
-    // 1. Draw base body with CPU skinning (only when body is visible)
+    // 1. Draw base body with CPU/GPU skinning (only when body is visible)
     if (!inst->hideBaseBody)
     {
         Model masterModel = ResolveRenderableBody(inst, &loadout);
 
         if (ValidModel(masterModel))
         {
-            CharacterModel_DrawModularBody(masterModel, &inst->animState,
-                                           inst->position, inst->yaw, inst->scale, inst->tint,
-                                           loadout.deflateTorso, loadout.deflateLegs,
-                                           loadout.hiddenBodyMeshes, inst->useUniqueGpuBuffers);
+            bool hasModularHead = VisibleItem(inst, MODULAR_SLOT_HEAD) &&
+                                  ValidModel(s_itemRegistry[inst->loadout.itemIndices[MODULAR_SLOT_HEAD]].model);
+            Color bodyTint = EffectiveSlotTint(inst->tint, inst->slotTints[MODULAR_SLOT_BASE_BODY]);
+            CharacterDrawOverrides bodyOvr = {0};
+            if (!hasModularHead && inst->faceDetailId > 0 && loadout.bodyIndex >= 0)
+            {
+                Model baseModel = s_itemRegistry[loadout.bodyIndex].model;
+                Texture2D detailTex = FaceDetail_GetCompositeTexture(
+                    s_itemRegistry[loadout.bodyIndex].id, baseModel, inst->faceDetailId);
+                if (detailTex.id != 0)
+                {
+                    bodyOvr.diffuseTexOverride = detailTex;
+                    bodyOvr.diffuseMatIdx = (baseModel.meshCount > 0 && baseModel.meshMaterial)
+                                                ? baseModel.meshMaterial[0] : 0;
+                }
+            }
+            if (!isShadow && !hasModularHead) {
+                SurfaceMaterial_SetSpecParams(0.08f, 14.0f);
+                SurfaceMaterial_SetSSSExt(0.32f, 2.5f, (Color){ 235, 118, 92, 255 }, 0.35f);
+            }
+            CharacterModel_DrawModularBodyEx(masterModel, &inst->animState,
+                                             inst->position, inst->yaw, inst->scale, bodyTint,
+                                             loadout.deflateTorso, loadout.deflateLegs,
+                                             loadout.hiddenBodyMeshes, inst->useUniqueGpuBuffers,
+                                             bodyOvr.diffuseTexOverride.id != 0 ? &bodyOvr : NULL);
+            if (!isShadow && !hasModularHead) {
+                SurfaceMaterial_ClearSSS();
+                SurfaceMaterial_RestoreSpecDefaults();
+            }
         }
     }
 
@@ -1839,9 +2398,10 @@ void ModularInstance_Draw(ModularInstance *inst)
             Model foModel = ResolveSkinnedItem(inst, MODULAR_SLOT_FULL_OUTFIT, &loadout);
             // Pass cloth ONLY if this garment actually owns `cloth*` bones so rigid outfits keep SkinCache hits.
             const SpringBoneSystem *itemCloth = foItem->hasClothBones ? cloth : NULL;
-            CharacterModel_DrawModularPart(foModel, &inst->animState,
-                                           inst->position, inst->yaw, inst->scale, inst->tint,
-                                           false, false, itemCloth, inst->useUniqueGpuBuffers);
+            Color foTint = EffectiveSlotTint(inst->tint, inst->slotTints[MODULAR_SLOT_FULL_OUTFIT]);
+            CharacterModel_DrawModularPartEx(foModel, &inst->animState,
+                                             inst->position, inst->yaw, inst->scale, foTint,
+                                             false, false, itemCloth, inst->useUniqueGpuBuffers, NULL);
         }
     }
 
@@ -1885,7 +2445,8 @@ void ModularInstance_Draw(ModularInstance *inst)
             continue;
         if (isShadow)
         {
-            if (s == MODULAR_SLOT_EYEBROWS || s == MODULAR_SLOT_BEARD || s == MODULAR_SLOT_MASK)
+            if (s == MODULAR_SLOT_HAIR || s == MODULAR_SLOT_EYEBROWS ||
+                s == MODULAR_SLOT_BEARD || s == MODULAR_SLOT_MASK)
                 continue;
             if (s == MODULAR_SLOT_LEGS && (loadout.torso || hasFullOutfit))
                 continue;
@@ -1901,15 +2462,74 @@ void ModularInstance_Draw(ModularInstance *inst)
         if (item->isSkinned)
         {
             bool tucked = false;
-            Model drawModel = s == MODULAR_SLOT_LEGS ? ResolveWornTrousers(inst, &loadout, &tucked) :
-                ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
+            Model drawModel = (s == MODULAR_SLOT_HEAD) ? ResolveMorphedHead(inst, itemIdx, item->model) :
+                              (s == MODULAR_SLOT_LEGS) ? ResolveWornTrousers(inst, &loadout, &tucked) :
+                               ResolveSkinnedItem(inst, (ModularSlot)s, &loadout);
             bool deflateUnderRobe = (s == MODULAR_SLOT_LEGS) && loadout.torso && !tucked &&
                                     (loadout.coveredSlots & MODULAR_OCCUPIED_LEGS);
             // Only pass cloth solver for garments with `cloth*` bones (saves full skinning + VBO upload on hair/pants/boots/bracers).
             const SpringBoneSystem *itemCloth = item->hasClothBones ? cloth : NULL;
-            CharacterModel_DrawModularPart(drawModel, &inst->animState,
-                                           inst->position, inst->yaw, inst->scale, inst->tint,
-                                           false, deflateUnderRobe, itemCloth, inst->useUniqueGpuBuffers);
+            CharacterDrawOverrides ovr = {0};
+            Color partTint = inst->tint;
+            bool useAniso = false;
+            if (s == MODULAR_SLOT_HEAD)
+            {
+                ovr.headMaterialProfile = !isShadow;
+                ovr.tintOnlyFirstMat = true;
+                ovr.mat0Tint = inst->slotTints[MODULAR_SLOT_BASE_BODY];
+                if (!isShadow && inst->faceDetailId > 0)
+                {
+                    Texture2D detailTex = FaceDetail_GetCompositeTexture(item->id, item->model, inst->faceDetailId);
+                    if (detailTex.id != 0)
+                    {
+                        ovr.diffuseTexOverride = detailTex;
+                        ovr.diffuseMatIdx = (item->model.meshCount > 0 && item->model.meshMaterial)
+                                                ? item->model.meshMaterial[0] : 0;
+                    }
+                }
+            }
+            else if (s == MODULAR_SLOT_HAIR || s == MODULAR_SLOT_EYEBROWS || s == MODULAR_SLOT_BEARD)
+            {
+                useAniso = !isShadow;
+                // Preserve gold crowns (mat[1]) & jade hairpins (mat[2]); tint only mat[0] hair strands.
+                // Dark ink hair texture needs a neutral-bright grayscale base for brown/grey/silver tints.
+                Color hc = inst->slotTints[s];
+                if (hc.r != 255 || hc.g != 255 || hc.b != 255 || hc.a != 255)
+                {
+                    ovr.tintOnlyFirstMat = true;
+                    ovr.mat0Tint = hc;
+                    Texture2D neutralHair = FaceDetail_GetNeutralHairTexture(drawModel);
+                    if (neutralHair.id != 0)
+                    {
+                        ovr.diffuseTexOverride = neutralHair;
+                        ovr.diffuseMatIdx = (drawModel.meshCount > 0 && drawModel.meshMaterial)
+                                                ? drawModel.meshMaterial[0] : 0;
+                    }
+                }
+            }
+            else
+            {
+                partTint = EffectiveSlotTint(inst->tint, inst->slotTints[s]);
+            }
+            if (useAniso) {
+                SurfaceMaterial_SetSpecParams(0.08f, 16.0f);
+                // Hair uses 0.35 cutout; inner-to-outer 5-shell beards use 0.10 so fine outer hair
+                // tips and cheek borders alpha-blend smoothly without blocky cutout edges;
+                // single-sheet eyebrows use 0.06 for silky feathery hair-stroke blending.
+                float cutoff = (s == MODULAR_SLOT_HAIR) ? 0.35f :
+                               (s == MODULAR_SLOT_EYEBROWS ? 0.06f : 0.10f);
+                SurfaceMaterial_SetAlphaCutoff(cutoff);
+                rlDisableBackfaceCulling(); // Double-sided alpha hair-cards, eyebrows & beards
+            }
+            CharacterModel_DrawModularPartEx(drawModel, &inst->animState,
+                                             inst->position, inst->yaw, inst->scale, partTint,
+                                             false, deflateUnderRobe, itemCloth, inst->useUniqueGpuBuffers,
+                                             (ovr.headMaterialProfile || ovr.tintOnlyFirstMat || ovr.diffuseTexOverride.id != 0) ? &ovr : NULL);
+            if (useAniso) {
+                rlEnableBackfaceCulling();
+                SurfaceMaterial_ClearAlphaCutoff();
+                SurfaceMaterial_RestoreSpecDefaults();
+            }
         }
         else
         {

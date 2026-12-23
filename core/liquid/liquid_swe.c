@@ -1,3 +1,4 @@
+#include "core/liquid/liquid_water_palette.h"
 #include "core/liquid/liquid_swe.h"
 
 #include "raymath.h"
@@ -9,6 +10,7 @@
 #include "core/liquid/liquid_impact.h"
 #include "core/liquid/liquid_surface.h"
 #include "core/gfx_quality.h"
+#include "core/scene_targets.h"
 #include "core/time_fx.h"
 #include "core/map_manager.h"
 #include "core/resource_manager.h"
@@ -129,6 +131,7 @@ static int s_sweFoamColorLoc = -1;
 static int s_sweRenderModeLoc = -1;
 static int s_sweCryoAmountLoc = -1;
 static int s_sweOpticsLoc = -1, s_sweTierLoc = -1, s_sweTimeLoc = -1;
+static int s_sweSceneDepthLoc = -1, s_sweSnapshotLoc = -1;
 static int s_sweWorldLoc = -1, s_sweCameraLoc = -1;
 static int s_sweSunLoc = -1, s_sweSkyLoc = -1, s_sweGroundLoc = -1;
 
@@ -152,6 +155,8 @@ static void SWE_InitShaderIfNeeded(void)
             s_sweOpticsLoc = GetShaderLocation(s_sweShader, "u_waterOptics");
             s_sweTierLoc = GetShaderLocation(s_sweShader, "u_qualityTier");
             s_sweTimeLoc = GetShaderLocation(s_sweShader, "u_time");
+            s_sweSceneDepthLoc = GetShaderLocation(s_sweShader, "u_sceneDepthTex");
+            s_sweSnapshotLoc = GetShaderLocation(s_sweShader, "u_snapshotMode");
             s_sweWorldLoc = GetShaderLocation(s_sweShader, "u_worldFromShaderSpace");
             s_sweCameraLoc = GetShaderLocation(s_sweShader, "viewPos");
             s_sweSunLoc = GetShaderLocation(s_sweShader, "u_sunColor");
@@ -1236,9 +1241,9 @@ LiquidSWEDesc LiquidSWE_DefaultDesc(void)
     d.emitCrestSpray = false;
     d.emitWetGround = true;
     d.sampleTerrain = true;
-    d.deepColor = (Color){18, 118, 124, 240};
-    d.crestColor = (Color){36, 189, 173, 232};
-    d.foamColor = (Color){216, 248, 246, 245};
+    d.deepColor = (Color)LIQUID_WATER_BODY;
+    d.crestColor = (Color)LIQUID_WATER_CREST;
+    d.foamColor = (Color)LIQUID_WATER_FOAM;
     return d;
 }
 
@@ -1667,6 +1672,16 @@ static float SWE_SampleLocalH(const LiquidSWEInstance *inst, float worldX, float
     return inst->h[iz][ix];
 }
 
+/* Immediate-mode batch flushes can clear auxiliary samplers. Keep each row
+ * in one batch and restore the snapshot bindings before submitting its vertices. */
+static void SWE_BindScene(void)
+{
+    Texture2D scene = SceneTargets_GetSceneSnapshotTexture();
+    Texture2D depth = SceneTargets_GetCurrentDepthTexture();
+    if (scene.id) rlSetTexture(scene.id);  /* texture0 is the batch texture. */
+    if (scene.id && depth.id) SetShaderValueTexture(s_sweShader, s_sweSceneDepthLoc, depth);
+}
+
 static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWEManifold *mf,
                                   float fade, float uMin, float uMax)
 {
@@ -1679,9 +1694,9 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
     float groundBase = SWE_SampleGroundY(inst->desc.sampleTerrain, mf->center.x, mf->center.z, inst->origin.y);
 
     float hLoc = SWE_SampleLocalH(inst, mf->center.x, mf->center.z);
-    rlCheckRenderBatchLimit(nu * nv * 6);
     rlBegin(RL_TRIANGLES);
     for (int iu = 0; iu < nu; ++iu) {
+        if (rlCheckRenderBatchLimit(nv * 6)) SWE_BindScene();
         float u0 = SWE_Lerp(uMin, uMax, (float)iu / (float)nu);
         float u1 = SWE_Lerp(uMin, uMax, (float)(iu + 1) / (float)nu);
         for (int iv = 0; iv < nv; ++iv) {
@@ -1716,6 +1731,9 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
     bool drawSmartShadow = !EnvShadow_IsEnabled();
     const LiquidDesc water = LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER);
+    const Texture2D scene = SceneTargets_GetSceneSnapshotTexture();
+    const Texture2D depth = SceneTargets_GetCurrentDepthTexture();
+    const int snapshotMode = !scene.id ? 0 : depth.id ? 2 : 1;
     const Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
     const int tier = (int)GfxQuality_Get();
     const float time = TimeFX_Elapsed();
@@ -1758,6 +1776,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
         if (s_sweOpticsLoc >= 0) SetShaderValue(s_sweShader, s_sweOpticsLoc, &optics, SHADER_UNIFORM_VEC4);
         if (s_sweTierLoc >= 0) SetShaderValue(s_sweShader, s_sweTierLoc, &tier, SHADER_UNIFORM_INT);
         if (s_sweTimeLoc >= 0) SetShaderValue(s_sweShader, s_sweTimeLoc, &time, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(s_sweShader, s_sweSnapshotLoc, &snapshotMode, SHADER_UNIFORM_INT);
         if (s_sweWorldLoc >= 0) SetShaderValueMatrix(s_sweShader, s_sweWorldLoc, worldFromShaderSpace);
         if (s_sweCameraLoc >= 0) SetShaderValue(s_sweShader, s_sweCameraLoc, &cam.position, SHADER_UNIFORM_VEC3);
         if (s_sweSunLoc >= 0) SetShaderValue(s_sweShader, s_sweSunLoc, &sun, SHADER_UNIFORM_VEC3);
@@ -1806,8 +1825,10 @@ void LiquidSWE_Draw3D(Camera3D cam)
         }
 
         /* 2. Draw Ground SWE Sheet */
+        SWE_BindScene();
         rlBegin(RL_TRIANGLES);
         for (int iz = 0; iz < SWE_NZ - 1; ++iz) {
+            if (rlCheckRenderBatchLimit((SWE_NX - 1) * 6)) SWE_BindScene();
             float nz0 = (float)iz / (float)(SWE_NZ - 1);
             float nz1 = (float)(iz + 1) / (float)(SWE_NZ - 1);
             float fz0 = SWE_SmoothStep(0.0f, 0.08f, nz0) * SWE_SmoothStep(1.0f, 0.92f, nz0);
@@ -1893,6 +1914,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
             float alpha = (1.0f - SWE_SmoothStep(0.65f, 1.0f, life01)) * SWE_SmoothStep(0.0f, 0.08f, life01);
             if (alpha <= 0.02f) continue;
 
+            if (rlCheckRenderBatchLimit(6)) SWE_BindScene();
             Vector3 toCam = SWE_V3Norm(SWE_V3Sub(cam.position, dr->pos));
             float spd = SWE_V3Len(dr->vel);
             Vector3 upAxis = (spd > 0.25f) ? SWE_V3Scale(dr->vel, 1.0f / spd) : (Vector3){0.0f, 1.0f, 0.0f};
@@ -1923,6 +1945,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
         rlEnd();
 
         rlDrawRenderBatchActive();
+        rlSetTexture(0);
         SkillManager_EndShader();
         EndShaderMode();
         rlEnableBackfaceCulling();

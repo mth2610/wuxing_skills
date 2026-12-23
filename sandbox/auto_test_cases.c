@@ -1,6 +1,7 @@
 #include "sandbox/auto_test_cases.h"
 
 #include "sandbox/auto_test.h"
+#include "sandbox/vfx_recorder.h"
 #include "skills/skill_manager.h"
 #include "skills/skill_helper.h"
 #include "skills/vo_hoc/vo_hoc_codex.h"
@@ -11,6 +12,7 @@
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "core/composition/visual_composer.h"
 #include "core/liquid/liquid_swe.h"
+#include "core/liquid/liquid_impact.h"
 #include "core/material/material_system.h"
 #include "maps/map_manager.h"
 #include "entities/entities.h"
@@ -2891,11 +2893,11 @@ static const char *const s_tvqMoves[AGENT_SKILL_SLOTS] = {
   "TVQ_HAI_TRIEU", "TVQ_HU_THUY", "TVQ_LOC_VU"
 };
 
-static bool AutoTest_TvqSetup(char *reason, int size)
+static bool AutoTest_TvqSetup(char *reason, int size, bool keepMap)
 {
   TrieuVuQuyen_ResetState();
   Entity_Init();
-  AutoTest_ResetArenaToDefault();
+  if (!keepMap) AutoTest_ResetArenaToDefault();
   Entity_ClearPlayableRect();
   s_player->position = (Vector3){-6.0f, 0.0f, 4.4f};
   s_player->position.y = MapManager_GetGroundHeightAt(s_player->position.x, s_player->position.z);
@@ -2915,11 +2917,11 @@ static bool AutoTest_TvqSetup(char *reason, int size)
   return true;
 }
 
-static bool AutoTest_TvqCast(int slot, char *reason, int size)
+static bool AutoTest_TvqCastAt(int slot, Vector3 offset, char *reason, int size)
 {
   const char *name = s_tvqMoves[slot];
   int id = Skill_GetIndexByName(name), caster = s_player->agentId;
-  Vector3 p = s_player->position, aim = Vector3Add(p, (Vector3){1.8f, 0, 0});
+  Vector3 p = s_player->position, aim = Vector3Add(p, offset);
   Entity_SetPosition(Sandbox_GetTrainingDummyAgentId(), slot < AGENT_STRIKE_SLOTS
                      ? aim : (Vector3){6.0f, 0, 8.0f});
   Entity_RestoreMana(caster, 100);
@@ -2932,10 +2934,82 @@ static bool AutoTest_TvqCast(int slot, char *reason, int size)
   return true;
 }
 
+static bool AutoTest_TvqCast(int slot, char *reason, int size)
+{
+  return AutoTest_TvqCastAt(slot, (Vector3){1.8f, 0, 0}, reason, size);
+}
+
+// Rear camera isolates disconnected palms, holes in the crest and wall clipping.
+static AutoTestResult AutoTest_HaiTrieuRear(int frame, char *reason, int size)
+{
+  const int slot = 4;
+  static bool record, miss;
+  static float initialHP;
+  if (frame == 0) {
+    if (!AutoTest_TvqSetup(reason, size, true)) return AUTOTEST_FAIL;
+    Environment_SetTimeOfDaySpeed(0);
+    Environment_SetTimeOfDay(0.36f);
+    Vector3 origin = MapManager_GetActiveSpawnPoint();
+    if (!strcmp(MapManager_GetName(MapManager_GetActiveIndex()), "DEFAULT_ARENA"))
+      origin = (Vector3){6, 0, 6};
+    origin.y = MapManager_GetGroundHeightAt(origin.x, origin.z);
+    TraceLog(LOG_INFO, "TVQ rear %s at %.2f %.2f %.2f",
+             MapManager_GetName(MapManager_GetActiveIndex()), origin.x, origin.y, origin.z);
+    Entity_SetArenaBounds(origin, 18.0f);
+    s_player->position = origin;
+    Entity_SetPosition(s_player->agentId, s_player->position);
+    camera.fovy = 38;
+    const char *video = getenv("WUXING_TVQ_VIDEO");
+    record = video && strcmp(video, "1") == 0;
+    miss = getenv("WUXING_TVQ_MISS") && !strcmp(getenv("WUXING_TVQ_MISS"), "1");
+    const char *output = miss ? "autotest_output/hai_trieu_miss.mp4" : "autotest_output/hai_trieu_rear.mp4";
+    if (record && !VFXRecorder_Start(output, 60)) {
+      snprintf(reason, (size_t)size, "Rear view recorder unavailable");
+      return AUTOTEST_FAIL;
+    }
+    return AUTOTEST_RUNNING;
+  }
+  if (frame == 4 && !AutoTest_TvqCastAt(slot, (Vector3){-.9f, 0, -4.5f}, reason, size)) {
+    if (record) VFXRecorder_Stop();
+    return AUTOTEST_FAIL;
+  }
+  int dummy = Sandbox_GetTrainingDummyAgentId();
+  if (frame == 4) {
+    initialHP = Entity_GetAgent(dummy)->health;
+    if (miss) Entity_SetPosition(dummy, Vector3Add(s_player->position, (Vector3){6, 0, -4}));
+  }
+  int t = frame - 4 - (int)ceilf(60 * VoHoc_FindByName(s_tvqMoves[slot])->castSecs);
+  if (t == 25 || t == 51 || t == 132) {
+    int active = 0;
+    LiquidImpact_GetStats(&active, NULL);
+    const Agent *a = Entity_GetAgent(dummy);
+    bool damaged = a && a->health < initialHP;
+    bool expected = t < 132 && (!miss || t > 25);
+    TraceLog(LOG_INFO, "TVQ contact t=%d damaged=%d active=%d", t, damaged, active);
+    if (!a || damaged == miss || (active > 0) != expected ||
+        (t == 51 && TrieuVuQuyen_IsActive(s_player->agentId))) {
+      if (record) VFXRecorder_Stop();
+      snprintf(reason, (size_t)size, "TVQ hit/settlement mismatch t=%d damaged=%d active=%d", t, damaged, active);
+      return AUTOTEST_FAIL;
+    }
+  }
+  if (t == -6 || t == 4 || t == 11 || t == 18 || t == 26 || t == 31 || t == 36 || t == 44 || t == 55 || t == 75 || t == 106) {
+    char label[64];
+    snprintf(label, sizeof(label), "TVQ_HAI_TRIEU_%s_%d", miss ? "miss" : "rear", t);
+    AutoTest_SaveScreenshot(label);
+  }
+  if (t <= 132) return AUTOTEST_RUNNING;
+  if (record && !VFXRecorder_Stop()) {
+    snprintf(reason, (size_t)size, "Rear view video export failed");
+    return AUTOTEST_FAIL;
+  }
+  return AUTOTEST_PASS;
+}
+
 static AutoTestResult AutoTest_TrieuVuCombat(int frame, char *reason, int size)
 {
   (void)frame;
-  if (!VoHoc_ValidateSet(VH_SET_TRIEU_VU_QUYEN, reason, size) || !AutoTest_TvqSetup(reason, size))
+  if (!VoHoc_ValidateSet(VH_SET_TRIEU_VU_QUYEN, reason, size) || !AutoTest_TvqSetup(reason, size, false))
     return AUTOTEST_FAIL;
   int count = GetRegisteredSkillCount();
   if (!AutoTest_ExpectTrue(count <= MAX_PROFILE_SKILLS, "TVQ profile capacity", reason, size))
@@ -2988,8 +3062,15 @@ static AutoTestResult AutoTest_TrieuVuCapture(int frame, char *reason, int size)
 {
   static const int impactDelay[] = {5, 8, 6, 16, 18, 7, 10};
   static int slot, elapsed, release;
+  static bool record;
   if (frame == 0) {
-    if (!AutoTest_TvqSetup(reason, size)) return AUTOTEST_FAIL;
+    if (!AutoTest_TvqSetup(reason, size, false)) return AUTOTEST_FAIL;
+    const char *video = getenv("WUXING_TVQ_VIDEO");
+    record = video && strcmp(video, "1") == 0;
+    if (record && !VFXRecorder_Start("autotest_output/trieu_vu_quyen.mp4", 60)) {
+      snprintf(reason, (size_t)size, "TVQ video recorder unavailable");
+      return AUTOTEST_FAIL;
+    }
     slot = elapsed = 0;
     return AUTOTEST_RUNNING;
   }
@@ -3021,7 +3102,13 @@ static AutoTestResult AutoTest_TrieuVuCapture(int frame, char *reason, int size)
   }
   if (++elapsed > impact + 55) {
     elapsed = 0;
-    if (++slot == AGENT_SKILL_SLOTS) return AUTOTEST_PASS;
+    if (++slot == AGENT_SKILL_SLOTS) {
+      if (record && !VFXRecorder_Stop()) {
+        snprintf(reason, (size_t)size, "TVQ video export failed");
+        return AUTOTEST_FAIL;
+      }
+      return AUTOTEST_PASS;
+    }
   }
   return AUTOTEST_RUNNING;
 }
@@ -3078,6 +3165,8 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("ngu_hanh_quyen_combat", AutoTest_NguHanhCombat, 1);
   AutoTest_Register("trieu_vu_quyen_combat", AutoTest_TrieuVuCombat, 1);
   const char *only = getenv("WUXING_AUTOTEST_CASE");
+  if (only && strcmp(only, "hai_trieu_rear") == 0)
+    AutoTest_Register(only, AutoTest_HaiTrieuRear, 200);
   if (only && strcmp(only, "trieu_vu_quyen_capture") == 0)
     AutoTest_Register(only, AutoTest_TrieuVuCapture, 1100);
   if (only && strcmp(only, "ngu_hanh_quyen_capture") == 0)

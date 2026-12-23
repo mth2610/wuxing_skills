@@ -118,9 +118,9 @@ int main(void)
         else
         {
             CHECK(strstr(shader, "bool dilatedFringe = false;") != NULL);
-            CHECK(strstr(shader, "fluidDepth = min(min(dilateL, dilateR), min(dilateD, dilateU));") != NULL);
+            CHECK(strstr(shader, "fluidDepth = min(min(depthLeft, depthRight), min(depthDown, depthUp));") != NULL);
             CHECK(strstr(shader, "float maskCoverage = dilatedFringe ? (0.25 * insideCount)") != NULL);
-            CHECK(strstr(shader, "float geometricCoverage = dilatedFringe ? thicknessCoverage : 1.0;") != NULL);
+            CHECK(strstr(shader, "float geometricCoverage = dilatedFringe ? (thicknessCoverage * 0.85)") != NULL);
             CHECK(strstr(shader, "float surfaceCoverage = geometricCoverage") != NULL);
             CHECK(strstr(shader, "* intersectionVisibility * maskCoverage;") != NULL);
             /* The thickness tap has to be read BEFORE the mask test, or the

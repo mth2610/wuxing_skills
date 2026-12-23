@@ -20,6 +20,7 @@
 #include "game/match_layout.h"
 #include "game/quest_datau.h"
 #include "game/horde_renderer.h"
+#include "ui/ui_dev_drawer.h"
 #include "open_world/ow_world.h"
 #include "open_world/ow_autonav.h"
 #include "open_world/ow_cultivation.h"
@@ -77,6 +78,8 @@ static bool s_exploreGiaDinh;
 static bool s_exploreHoCitadel;
 static bool s_chapterActive;
 static bool s_chapterPrewarmed;
+static int  s_lastDisplayedEpisode = -1;
+static bool s_ch1EpilogueOpen = false;
 static char s_chapterSavePath[1024];
 static bool s_benchmarkReplay;
 static int s_benchmarkReplayFrame;
@@ -661,7 +664,21 @@ GameState GameScreen_GetState(void)
     return s_state;
 }
 
-void GameScreen_SetMode(GameMode mode) { s_mode = mode; }
+void GameScreen_SetMode(GameMode mode)
+{
+    s_mode = mode;
+    if (mode != GAME_MODE_EXPLORE) {
+        s_exploreLamKinh = false;
+        s_exploreLamKinhCitadel = false;
+        s_exploreNuiMatRong = false;
+        s_exploreCoLoa = false;
+        s_exploreDoBan = false;
+        s_exploreGiaDinh = false;
+        s_exploreHoCitadel = false;
+        s_chapterSavePath[0] = '\0';
+        s_ch1EpilogueOpen = false;
+    }
+}
 GameMode GameScreen_GetMode(void) { return s_mode; }
 void GameScreen_SetExploreRealm(int realmId)
 {
@@ -1136,6 +1153,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                     }
                     s_chapterActive = true;
                     s_chapterPrewarmed = false;
+                    s_lastDisplayedEpisode = -1;
+                    s_ch1EpilogueOpen = false;
                     // Auto-equip Bộ Thô Thiển Công Phu onto hotbar keys 1..7 (slots 0..6)
                     {
                         static const char *const kTtcpLoadout[AGENT_SKILL_SLOTS] = {
@@ -2615,7 +2634,27 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     if (s_chapterActive) {
         BaiDauEpisodeView previousChapter = BaiDauEpisode_GetView();
         BaiDauEpisodeInput actions = {0};
-        if (s_state == GAME_FIGHTING && !owModalBlocked && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
+        // Trigger cinematic title card whenever entering a new Chapter 1 episode
+        {
+            int curEp = BaiDauEpisode_GetCurrentEpisode();
+            if (!replay && s_state == GAME_FIGHTING && curEp != s_lastDisplayedEpisode && !previousChapter.complete) {
+                s_lastDisplayedEpisode = curEp;
+                StoryQuestDef eq = {0};
+                if (BaiDauEpisode_GetOpenWorldQuest(&eq)) {
+                    OWStory_ShowTitleCard(TextFormat("QUYỂN I · MỘC LINH KHỞI SINH  (%d/14)", curEp),
+                                          eq.actTitleVN ? eq.actTitleVN : "Sơn Hà Dị Truyện", 4.2f);
+                }
+            }
+        }
+        if (BaiDauEpisode_ConsumeChapter1JustCompleted() && !replay) {
+            s_ch1EpilogueOpen = true;
+        }
+        if (!replay && !owModalBlocked && !s_ch1EpilogueOpen && !UI_DevDrawer_IsOpen() &&
+            !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen() && IsKeyPressed(KEY_J)) {
+            UI_Hub_OpenModal(2); // Open Story Journal / Novel Reader
+        }
+        if (s_state == GAME_FIGHTING && !owModalBlocked && !s_ch1EpilogueOpen && !UI_DevDrawer_IsOpen() &&
+            !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen()) {
             // Unlock separate Ngũ Hành Quyền set in PlayerProfile once H11 completes.
             if (s_chapterActive && !replay &&
                 PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED)) {
@@ -2637,8 +2676,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                                     ELEMENT_COLOR_TAIJI, 18.0f, 1.8f);
                 }
             }
-            // Fast quest-testing dev hotkeys: F5=teleport goal, F6=skip/complete beat, F7/F8=next/prev episode
-            if (!replay) {
+            // Fast quest-testing dev hotkeys (gated by Dev Drawer toggle): F5=teleport, F6=skip, F7/F8=ep 1..14
+            if (!replay && UI_DevDrawer_IsDevHudEnabled()) {
                 if (IsKeyPressed(KEY_F5)) {
                     BaiDauEpisode_DevTeleportToGoal();
                     BaiDauEpisodeView v = BaiDauEpisode_GetView();
@@ -2654,20 +2693,20 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                                     v.beatNumber, BaiDauEpisode_GetTotalBeats()), GOLD, 16.0f, 1.2f);
                 } else if (IsKeyPressed(KEY_F7)) {
                     int nextEp = BaiDauEpisode_GetCurrentEpisode() + 1;
-                    if (nextEp > 6) nextEp = 1;
+                    if (nextEp > 14) nextEp = 1;
                     BaiDauEpisode_DevJumpToEpisode(nextEp);
                     BaiDauEpisodeView v = BaiDauEpisode_GetView();
                     player->position = v.player;
                     Entity_SetPosition(player->agentId, player->position);
-                    AddFloatingText(player->position, TextFormat("Nhảy tới Hồi %d (F7)", nextEp), GOLD, 17.0f, 1.4f);
+                    AddFloatingText(player->position, TextFormat("Nhảy tới Hồi %d/14 (F7)", nextEp), GOLD, 17.0f, 1.4f);
                 } else if (IsKeyPressed(KEY_F8)) {
                     int prevEp = BaiDauEpisode_GetCurrentEpisode() - 1;
-                    if (prevEp < 1) prevEp = 6;
+                    if (prevEp < 1) prevEp = 14;
                     BaiDauEpisode_DevJumpToEpisode(prevEp);
                     BaiDauEpisodeView v = BaiDauEpisode_GetView();
                     player->position = v.player;
                     Entity_SetPosition(player->agentId, player->position);
-                    AddFloatingText(player->position, TextFormat("Lùi về Hồi %d (F8)", prevEp), GOLD, 17.0f, 1.4f);
+                    AddFloatingText(player->position, TextFormat("Lùi về Hồi %d/14 (F8)", prevEp), GOLD, 17.0f, 1.4f);
                 }
             }
             bool touchInteract = !replay && OW_ConsumeTouchInteractRequest();
@@ -3027,7 +3066,8 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     PlayerProfile *prof = PlayerProfile_GetGlobal();
     bool lamKinh = GameScreen_IsExploreLamKinh();
     bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
-    bool owModalBlocked = chapterScene || (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    bool owModalBlocked = chapterScene || s_ch1EpilogueOpen || UI_DevDrawer_IsOpen() ||
+                          (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
 
     if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
         if (chapterScene)
@@ -3041,18 +3081,18 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         return;
     }
 
-    if (s_chapterActive && !chapterScene) {
+    if (s_chapterActive && !chapterScene && UI_DevDrawer_IsDevHudEnabled()) {
         const BaiDauEpisodeView cv = BaiDauEpisode_GetView();
         const int ep = BaiDauEpisode_GetCurrentEpisode();
         const int totalBeats = BaiDauEpisode_GetTotalBeats();
         const char *bar = TextFormat(
-            "Hồi %d · Bước %d/%d  |  Thô Thiển [1-5 Đả · 6-7 Trợ]  |  Khinh Công [Space×2/Giữ · Shift]  |  Test [F5 Tới mục tiêu · F6 Qua bước · F7/F8 Đổi hồi]",
+            "DEV [F12]  ·  Hồi %d/14 · Bước %d/%d  |  F5 Tới mục tiêu · F6 Qua bước · F7/F8 Đổi hồi 1–14",
             ep, cv.beatNumber, totalBeats);
         float bw = (float)sw - 32.0f * s;
         Rectangle r = { 16.0f * s, (float)sh - 28.0f * s, bw, 22.0f * s };
-        DrawRectangleRec(r, (Color){ 10, 14, 20, 185 });
-        DrawRectangleLinesEx(r, 1.0f, ColorAlpha(WUXIA_GOLD, 0.45f));
-        WuxiaUI_DrawText(bar, r.x + 8.0f * s, r.y + 4.0f * s, 10.5f * s, (Color){ 235, 226, 200, 240 });
+        DrawRectangleRec(r, (Color){ 10, 14, 20, 195 });
+        DrawRectangleLinesEx(r, 1.0f, ColorAlpha(WUXIA_AZURE, 0.65f));
+        WuxiaUI_DrawText(bar, r.x + 8.0f * s, r.y + 4.0f * s, 10.5f * s, WUXIA_AZURE);
     }
 
     // Register HUD corner exclusion zones so 3D projected NPC/Altar tags never collide with UI
@@ -3067,6 +3107,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 1. TOP-LEFT: Circular Compass Minimap + Borderless WWM Region/Weather/Quest Stack ---
+    if (!chapterScene)
     {
         bool isExplore = (s_mode == GAME_MODE_EXPLORE);
         bool inSafe = isExplore && OW_IsInSafeZone(player->position);
@@ -3074,8 +3115,41 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         UI_DrawCompassMinimap(player->position, s_camAngle, guideTarget, isExplore, inSafe);
 
         if (lamKinh) {
-            WuxiaUI_DrawText(ExploreRealmTitle(s_exploreRealm), ctx->safeRect.x + 92.0f * s,
-                             ctx->safeRect.y + 2.0f * s, 12.0f * s, WUXIA_GOLD_BRIGHT);
+            float qx = ctx->safeRect.x + 92.0f * s;
+            float qy = ctx->safeRect.y + 2.0f * s;
+            WuxiaUI_DrawGradientScrim((Rectangle){ qx - 8.0f * s, qy - 2.0f * s, 324.0f * s, 102.0f * s },
+                                      (Color){ 8, 11, 16, 152 }, true);
+            if (s_chapterActive && !chapterScene) {
+                int doneB = 0, totalB = 40, curEp = 1, totalEp = 14;
+                BaiDauEpisode_GetChapterProgress(&doneB, &totalB, &curEp, &totalEp);
+                float progFrac = (totalB > 0) ? fminf(1.0f, (float)doneB / (float)totalB) : 0.0f;
+                StoryQuestDef chQ = {0};
+                bool hasQ = BaiDauEpisode_GetOpenWorldQuest(&chQ);
+                WuxiaUI_DrawText(TextFormat("QUYỂN I · HỒI %d/%d", curEp, totalEp),
+                                 qx, qy, 11.2f * s, WUXIA_GOLD_BRIGHT);
+                if (WuxiaUI_DrawTagChip((Rectangle){ qx + 150.0f * s, qy - 2.0f * s, 86.0f * s, 17.0f * s },
+                                        "Ký Sự [J]", WUXIA_GOLD, false)) {
+                    UI_Hub_OpenModal(2);
+                }
+                WuxiaUI_DrawSleekBar((Rectangle){ qx, qy + 18.0f * s, 232.0f * s, 4.5f * s },
+                                     progFrac, progFrac, WUXIA_JADE, WUXIA_GOLD_BRIGHT, true);
+                if (hasQ) {
+                    WuxiaUI_DrawDiamond((Vector2){ qx + 5.0f * s, qy + 34.0f * s }, 3.8f * s, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
+                    WuxiaUI_DrawText(chQ.titleVN ? chQ.titleVN : "Sơn Hà Dị Truyện",
+                                     qx + 14.0f * s, qy + 27.0f * s, 13.0f * s, WUXIA_TEXT_PRIMARY);
+                    DrawRectangle((int)(qx + 4.0f * s), (int)(qy + 45.0f * s), 2, (int)(13.0f * s), ColorAlpha(WUXIA_JADE, 0.85f));
+                    WuxiaUI_DrawText(chQ.objectiveTextVN ? chQ.objectiveTextVN : "",
+                                     qx + 14.0f * s, qy + 44.0f * s, 11.5f * s, WUXIA_JADE);
+                } else {
+                    WuxiaUI_DrawText("Đã hoàn thành Chương I · MOBA đã mở!",
+                                     qx + 2.0f * s, qy + 28.0f * s, 12.2f * s, WUXIA_JADE);
+                }
+                WuxiaUI_DrawText(TextFormat("%s · Tiến độ %d/%d",
+                                            PlayerProfile_GetDisplayName(), doneB, totalB),
+                                 qx + 14.0f * s, qy + 62.0f * s, 10.2f * s, WUXIA_TEXT_MUTED);
+            } else {
+                WuxiaUI_DrawText(ExploreRealmTitle(s_exploreRealm), qx, qy, 12.5f * s, WUXIA_GOLD_BRIGHT);
+            }
         } else if (isExplore) {
             const DaTauQuest *dq = DaTau_GetCurrent();
             const Agent *pa = Entity_GetAgent(player->agentId);
@@ -3173,7 +3247,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 3. BOTTOM-RIGHT SKILL CLUSTER & AUTO-AIM RETICLE ---
-    UI_DrawOverlay(player->agentId);
+    if (!chapterScene) UI_DrawOverlay(player->agentId);
 
     // Floating 2D HP bars for nearby enemies
     if (s_state == GAME_FIGHTING && (s_mode == GAME_MODE_EXPLORE || s_mode == GAME_MODE_PVP_ESCORT_1V1 || s_mode == GAME_MODE_PVP_ESCORT_2V2))
@@ -3451,6 +3525,65 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         {
             EquipDefaultLoadout(player->agentId);
             ApplyModeBalanceToPlayer(player->agentId);
+        }
+    }
+
+    // Chapter 1 Completion Epilogue & MOBA Unlock Ceremony Overlay
+    if (s_ch1EpilogueOpen)
+    {
+        DrawRectangle(0, 0, sw, sh, (Color){ 6, 8, 13, 224 });
+        float pw = fminf(700.0f * s, (float)sw - 40.0f);
+        float ph = fminf(470.0f * s, (float)sh - 40.0f);
+        Rectangle epBox = { (float)sw * 0.5f - pw * 0.5f, (float)sh * 0.5f - ph * 0.5f, pw, ph };
+        WuxiaUI_DrawPanel(epBox, WUXIA_GOLD_BRIGHT, true);
+
+        WuxiaUI_DrawInkSeal((Vector2){ epBox.x + 54.0f * s, epBox.y + 54.0f * s }, 28.0f * s,
+                            "CHƯƠNG\nI", WUXIA_CRIMSON);
+        WuxiaUI_DrawText("QUYỂN I · MỘC LINH KHỞI SINH", epBox.x + 96.0f * s, epBox.y + 28.0f * s,
+                         12.5f * s, WUXIA_GOLD);
+        WuxiaUI_DrawTextTitle("KHỞI HÀNH TỚI CỔ LOA", epBox.x + 96.0f * s, epBox.y + 46.0f * s,
+                              28.0f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawSpecularRule(epBox.x + 24.0f * s, epBox.y + 92.0f * s, epBox.width - 48.0f * s,
+                                 WUXIA_GOLD, true);
+
+        const char *summary = TextFormat(
+            "Từ một kẻ làm thuê bên lò bánh gai làng Bãi Dâu, %s đã đi qua 14 hồi đầy biến cố: "
+            "giữ lời với bà Hến và ông Bường, lắng nghe Mộc Âm, khoác bộ Lam Sơn Bố Y và lĩnh ngộ "
+            "Ngũ Hành Quyền sơ cấp.\n\n"
+            "Tiểu Linh đã nếm được vị mặn đầu tiên. A Mây hẹn gặp lại nơi ba vòng thành đất Cổ Loa.",
+            PlayerProfile_GetDisplayName());
+        WuxiaUI_DrawTextWrapped(summary,
+                                (Rectangle){ epBox.x + 32.0f * s, epBox.y + 112.0f * s,
+                                             epBox.width - 64.0f * s, 128.0f * s },
+                                14.0f * s, WUXIA_TEXT_PRIMARY, 5.0f);
+
+        Rectangle unlockBand = { epBox.x + 28.0f * s, epBox.y + 258.0f * s,
+                                 epBox.width - 56.0f * s, 76.0f * s };
+        DrawRectangleRec(unlockBand, (Color){ 24, 34, 32, 238 });
+        DrawRectangleLinesEx(unlockBand, 1.8f, WUXIA_JADE);
+        WuxiaUI_DrawTextCentered("✦ ĐÃ MỞ KHÓA CHẾ ĐỘ MOBA ✦",
+                                 (Rectangle){ unlockBand.x, unlockBand.y + 10.0f * s, unlockBand.width, 24.0f * s },
+                                 16.5f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawTextCentered("SONG LINH HỘ PHÁP (1v1 · 2v2 · ONLINE EOS)",
+                                 (Rectangle){ unlockBand.x, unlockBand.y + 38.0f * s, unlockBand.width, 24.0f * s },
+                                 14.0f * s, WUXIA_JADE);
+
+        float by = epBox.y + epBox.height - 76.0f * s;
+        float bw = (epBox.width - 72.0f * s) / 3.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ epBox.x + 24.0f * s, by, bw, 46.0f * s },
+                               "Thử MOBA 1v1", WUXIA_GOLD_BRIGHT, true, 14.0f * s)) {
+            s_ch1EpilogueOpen = false;
+            GameScreen_SetMode(GAME_MODE_PVP_ESCORT_1V1);
+            GameScreen_Init((PlayerEntity *)player);
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ epBox.x + 36.0f * s + bw, by, bw, 46.0f * s },
+                               "Du Ngoạn Tiếp", WUXIA_JADE, false, 14.0f * s)) {
+            s_ch1EpilogueOpen = false;
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ epBox.x + 48.0f * s + bw * 2.0f, by, bw, 46.0f * s },
+                               "Về Màn Hình Chính", WUXIA_AZURE, false, 13.5f * s)) {
+            s_ch1EpilogueOpen = false;
+            s_backToMenu = true;
         }
     }
 }

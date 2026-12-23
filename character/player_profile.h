@@ -23,7 +23,15 @@
 #define PROFILE_STORY_FLAG_WORDS 4
 #define PROFILE_POI_FLAG_WORDS   4
 #define PROFILE_SKILL_NAME_LEN 48
+#define PLAYER_NAME_MAX_LEN    48   // UTF-8 (up to ~24 Vietnamese chars)
+#define PLAYER_DEFAULT_NAME    "A Bá"
+#define PLAYER_STORY_FLAG_CH1_COMPLETED 36 // Set upon finishing BEAT_H14_CO_LOA_LEAD
 #define PLAYER_PROFILE_DEFAULT_SAVE_PATH "assets/saves/player_profile.json"
+
+typedef enum {
+    PLAYER_GENDER_MALE = 0,
+    PLAYER_GENDER_FEMALE = 1
+} PlayerGender;
 
 typedef enum {
     CULT_PHAM_NHAN = 0,   // Phàm Nhân (Mortal)
@@ -47,6 +55,15 @@ typedef enum {
 typedef struct {
     int      profileVersion;
     bool     storyModeActive;
+    // --- Nhân vật & Tiến trình lần đầu ---
+    bool     setupCompleted;                    // false -> first-time CharCreate flow
+    char     playerName[PLAYER_NAME_MAX_LEN];   // UTF-8 Vietnamese display name
+    uint8_t  playerGender;                      // PlayerGender (0=Nam, 1=Nữ)
+    uint8_t  facePreset;                        // 0..5 curated look preset
+    uint8_t  skinToneIdx;                       // 0..4 skin tone swatch
+    uint8_t  hairColorIdx;                      // 0..5 hair/brow/beard tint swatch
+    uint8_t  faceDetailId;                      // 0..5 FaceDetailId overlay
+    float    faceMorphs[11];                    // Sparse face morph weights [-1..+1]
     int      gold;
     int      daTauPoints;
     int      daTauTokens;                          // Lệnh Bài Dã Tẩu (đổi nhiệm vụ giữ chuỗi)
@@ -106,9 +123,19 @@ bool PlayerProfile_AddSkillXp(int skillIndex, uint32_t xpAmount);
 uint32_t PlayerProfile_XpForNextLevel(int currentLevel);
 void PlayerProfile_EquipSkillSlot(int slot, int skillIndex);
 
+// Identity & Chapter 1 unlock helpers
+const char *PlayerProfile_GetDisplayName(void); // falls back to "A Bá" if empty
+bool        PlayerProfile_IsSetupCompleted(void);
+bool        PlayerProfile_IsChapter1Completed(void);
+bool        PlayerProfile_IsMobaUnlocked(void);   // Ch1 completed || DevUnlockAll
+void        PlayerProfile_ApplyIdentity(const char *nameUtf8, PlayerGender gender, uint8_t facePreset);
+void        PlayerProfile_ApplyAppearance(uint8_t skinToneIdx, uint8_t hairColorIdx,
+                                          uint8_t faceDetailId, const float *morphs, int morphCount);
+
 // Story, POI & Lore bitflag helpers
 bool PlayerProfile_HasStoryFlag(int bit);
 void PlayerProfile_SetStoryFlag(int bit);
+void PlayerProfile_ClearStoryFlag(int bit);
 bool PlayerProfile_HasDiscoveredPoi(int bit);
 void PlayerProfile_MarkDiscoveredPoi(int bit);
 bool PlayerProfile_HasLore(int bit);

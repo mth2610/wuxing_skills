@@ -101,7 +101,9 @@ int main(void)
         else
         {
             CHECK(strstr(src, "LiquidSurface_BeginCaptureMode3D") != NULL);
-            CHECK(strstr(src, "rlFrustum(-right, right, -top, top, 1.0, 1000.0)") != NULL);
+            CHECK(strstr(src, "MatrixFrustum(-right, right, -top, top, 1.0, 1000.0)") != NULL);
+            CHECK(strstr(src, "rlMultMatrixf(MatrixToFloat(s_fluidProjection))") != NULL);
+            CHECK(strstr(src, "s_fluidInverseProjection = MatrixInvert(s_fluidProjection)") != NULL);
             /* No bare BeginMode3D( call may remain in the capture path. */
             const char *p = src, *hit = NULL;
             while ((p = strstr(p, "BeginMode3D(camera)")) != NULL) { hit = p; p += 1; }

@@ -66,7 +66,7 @@ vec3 WaterSpecularBRDF(vec3 N, vec3 V, vec3 L, float roughness, vec3 f0) {
     float ndl = max(dot(N, L), 0.0);
     float ndv = max(dot(N, V), 0.0);
     if (ndl <= 0.0 || ndv <= 0.0) return vec3(0.0);
-    vec3 H = normalize(V + L);
+    vec3 H = (V + L) * inversesqrt(max(dot(V + L, V + L), 1e-6));
     float ndh = max(dot(N, H), 0.0);
     float vdh = max(dot(V, H), 0.0);
     float a = roughness * roughness;
@@ -84,6 +84,22 @@ vec3 LiquidWaterNormal(vec3 worldNormal, vec3 worldPosition, float time, int tie
     vec3 waveSlope = WaterMultiOctaveWaves(worldPosition, tier, time);
     waveSlope -= worldNormal * dot(waveSlope, worldNormal);
     return normalize(worldNormal + waveSlope * waveGain);
+}
+
+// Project Snell deflection into scene texels. V and N are in view space.
+vec2 LiquidRefractOffset(vec3 V, vec3 N, float materialIor, float opticalPath, vec2 texel) {
+    vec3 incident = -V;
+    vec3 refractedDirection = refract(incident, N, 1.0 / materialIor);
+    vec2 incidentSlope = incident.xy / max(abs(incident.z), 0.25);
+    vec2 refractedSlope = refractedDirection.xy / max(abs(refractedDirection.z), 0.25);
+    return (refractedSlope - incidentSlope) * clamp(opticalPath * 100.0, 0.35, 13.0) * texel;
+}
+
+float LiquidFoamPattern(vec3 pos, float time, int tier) {
+    vec2 p = pos.xz + pos.y * vec2(0.37, -0.41);
+    float coarse = fbm2(p * 3.8 + vec2(time * 1.4, -time));
+    float fine = tier >= 1 ? fbm2(p * 8.5 - vec2(time * 2.0, time * 1.3)) : coarse;
+    return smoothstep(0.38, 0.74, coarse * 0.65 + fine * 0.35);
 }
 
 struct LiquidWaterLight {
@@ -112,31 +128,46 @@ LiquidWaterLight LiquidWaterShade(vec3 N, vec3 V, vec3 L, vec3 sun, vec3 sky, ve
     vec3 through = exp(-absorption * path);
     vec3 f0 = vec3(IorToF0(ior));
     float volume = smoothstep(0.004, 0.08, depth);
-    water.fresnel = FresnelSchlick(ndv, f0).x * mix(0.20, 1.0, volume);
+    float edge = grazing * grazing;
+    // Preserve a cool sky reflection at near-normal incidence and a bright
+    // grazing band. The reflected horizon moves continuously with the normal.
+    float facing = 0.02 + f0.x;
+    water.fresnel = (facing + 0.72 * edge * edge) * mix(0.20, 1.0, volume);
     water.transmission = through * (1.0 - water.fresnel);
 
     vec3 ambient = mix(ground, sky, N.y * 0.5 + 0.5);
     vec3 R = reflect(-V, N);
-    vec3 skyLight = max(sky * 1.45, soft * 0.57);
+    vec3 skyLight = max(sky * 1.45, soft * 0.85);
     water.reflection = mix(ground * 0.68 + body * 0.12, skyLight, smoothstep(-0.35, 0.78, R.y))
-                     + soft * (0.04 + 0.12 * pow(max(1.0 - abs(R.y), 0.0), 3.0));
+                     + mix(glow, soft, 0.55) * (0.04 + 0.52 * exp(-7.0 * abs(R.y - 0.08)));
     float backlight = max(dot(-V, L), 0.0);
     float loss = 1.0 - dot(through, vec3(0.2126, 0.7152, 0.0722));
-    vec3 scatter = body * loss * (0.33 + ambient * 0.46 + sun * (0.10 + 0.22 * ndl));
+    vec3 scatter = body * loss * (0.29 + ambient * 0.37 + sun * (0.08 + 0.27 * ndl));
     scatter += glow * (0.060 + 0.19 * backlight * backlight + 0.12 * grazing * grazing)
              * exp(-path * 0.85) * volume;
 
+    // Light scattered through a thin, backlit crest stays coloured at night.
+    float crest = 0.5 + 0.5 * N.y;
+    scatter += mix(glow, soft, edge) * (0.025 + 0.18 * crest * crest + 0.22 * edge)
+             * volume * exp(-path * 0.60);
     float authoredRoughness = clamp(0.22 * roughnessScale, 0.09, 0.98);
     water.roughness = NormalFilteredRoughness(N, authoredRoughness);
     water.lobeScale = BlinnExponentScale(authoredRoughness, water.roughness);
     vec3 H = (V + L) * inversesqrt(max(dot(V + L, V + L), 1e-6));
     float ndh = clamp(dot(N, H), 0.0, 1.0);
     float broadExponent = 48.0 * water.lobeScale;
-    float glintExponent = 96.0 * water.lobeScale;
+    float glintExponent = 180.0 * water.lobeScale;
     float sheen = pow(ndh, broadExponent) * 0.20 * ((broadExponent + 2.0) / 50.0);
-    float glint = pow(ndh, glintExponent) * 0.68 * ((glintExponent + 2.0) / 98.0);
+    float glint = pow(ndh, glintExponent) * 0.90 * ((glintExponent + 2.0) / 182.0);
     vec3 highlights = sun * ndl * (WaterSpecularBRDF(N, V, L, water.roughness, f0)
                                 + soft * sheen + vec3(glint));
-    water.radiance = mix(scatter, water.reflection, water.fresnel) + highlights * volume;
+    // Keep a thin cool glint distinct from the sun even in shadow.
+    vec3 fill = normalize(vec3(-L.x, 0.65, -L.z));
+    highlights += glow * 0.18 * pow(max(dot(N, fill), 0.0), 14.0);
+    // A broad sky highlight describes the curved side away from direct sun.
+    vec3 skyDir = normalize(vec3(-L.x, 0.58, -L.z));
+    float skySheen = pow(max(0.0, dot(R, skyDir)), 12.0);
+    vec3 wetLight = mix(glow, soft, 0.62) * (0.28 * skySheen + 0.24 * edge);
+    water.radiance = mix(scatter, water.reflection, water.fresnel) + (highlights + wetLight) * volume;
     return water;
 }

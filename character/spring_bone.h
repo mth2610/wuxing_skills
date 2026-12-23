@@ -22,7 +22,7 @@
 struct CharacterAnimState;
 
 #define SPRING_BONE_MAX 48
-#define SPRING_COLLIDER_MAX 18
+#define SPRING_COLLIDER_MAX 24
 #define SPRING_BONE_HASH_SIZE 128
 
 typedef enum {

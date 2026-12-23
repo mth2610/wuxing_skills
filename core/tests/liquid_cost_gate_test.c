@@ -61,8 +61,8 @@ static int ReconstructionRounds(int quality, float bodyPx, float kernelPx,
      * metres, which made the compact path unreachable). Kept in the signature so
      * the cases below still document what a caller passes. */
     (void)kernelPx;
-    int compact = hasHint && bodyPx > 0.0f && bodyPx <= COMPACT_BODY_PX;
-    return quality >= 3 ? (compact ? 1 : 2) : (quality >= 2 ? 2 : 1);
+    int compact = hasHint && bodyPx > 0.0f && bodyPx < COMPACT_BODY_PX;
+    return quality >= 2 && !compact ? 2 : 1;
 }
 
 static char *ReadFile(const char *path)
@@ -137,7 +137,7 @@ int main(void)
 
     /* Compact dense force-field bodies already span a whole splat kernel in
      * one 2D round. Broad/close-up bodies and unhinted legacy callers keep the
-     * authored two-round HIGH path. Lower tiers are unchanged.
+     * two-round MED and HIGH path.
      *
      * A large projected KERNEL no longer forces the second round: the disc is
      * capped in texels anyway (LIQUID_FILTER2D_MAX_RADIUS), so compounding it
@@ -146,7 +146,8 @@ int main(void)
     CHECK(ReconstructionRounds(3,220.0f,5.0f,1)==2);
     CHECK(ReconstructionRounds(3,120.0f,40.0f,1)==1);
     CHECK(ReconstructionRounds(3,120.0f,5.0f,0)==2);
-    CHECK(ReconstructionRounds(2,120.0f,5.0f,1)==2);
+    CHECK(ReconstructionRounds(2,120.0f,5.0f,1)==1);
+    CHECK(ReconstructionRounds(2,180.0f,5.0f,1)==2);
     CHECK(ReconstructionRounds(1,120.0f,5.0f,1)==1);
 
     /* --- The anti-STROBE property ---
@@ -220,17 +221,18 @@ int main(void)
                 char *body = (char *)malloc(len + 1);
                 memcpy(body, fn, len); body[len] = '\0';
                 /* Live reads, not cached flags. */
-                CHECK(strstr(body, "GetFrameTime()") != NULL);
+                CHECK(strstr(body, "LiquidSurface_SampleBudgetMs()") != NULL);
+                CHECK(strstr(src, "GetFrameTime() * 1000.0f") != NULL);
                 CHECK(strstr(body, "s_surfaceRunStamp") != NULL);
                 free(body);
             }
             /* The stamp must be set where a composite actually completes. */
-            CHECK(strstr(src, "s_surfaceRunStamp=GetTime();") != NULL);
+            CHECK(strstr(src, "s_surfaceRunStamp = GetTime();") != NULL);
             CHECK(strstr(src, "void LiquidSurface_HintBody") != NULL);
-            CHECK(strstr(src, "compactHighBody?1:2") != NULL);
+            CHECK(strstr(src, "s_frameBodyRadiusPx < LIQUID_SURFACE_COMPACT_BODY_PX") != NULL);
             CHECK(strstr(src, "WUXING_LIQUID_RECON_ROUNDS") != NULL);
             CHECK(strstr(src, "LIQUID_PERF recon interleaved") != NULL);
-            CHECK(strstr(src, "s_reconstructionABSeed*1664525u+1013904223u") != NULL);
+            CHECK(strstr(src, "s_reconstructionABSeed * 1664525u + 1013904223u") != NULL);
             free(src);
         }
     }

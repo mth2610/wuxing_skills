@@ -20,13 +20,33 @@ uniform vec3  u_sunColor;
 uniform vec3  u_skyAmbient;
 uniform vec3  u_groundAmbient;
 
-// The mesh pass draws into the scene and must never sample it. Convert the
-// shared radiance and RGB transmission to the straight-alpha BODY blend.
-// Approximate the residual tint using the local environment illumination.
-vec4 ShadeMeshWater(vec3 N, vec3 V, vec3 L, float columnMetres) {
+uniform sampler2D texture0; // scene colour supplied by the draw batch
+uniform sampler2D u_sceneDepthTex;
+uniform int u_snapshotMode; // 0 alpha fallback, 1 colour, 2 colour and current linear depth
+uniform mat4 u_worldFromShaderSpace;
+
+vec4 ShadeMeshWater(vec3 N, vec3 V, vec3 L, float columnMetres, bool refractScene) {
     LiquidWaterLight water = LiquidWaterShade(N, V, L, u_sunColor, u_skyAmbient, u_groundAmbient,
         u_deepColor, u_crestColor, u_foamColor, columnMetres,
         u_waterOptics.x, u_waterOptics.y, u_waterOptics.z);
+    // Draw after the opaque scene snapshot. Use its full RGB transmission,
+    // keeping edge coverage and lifetime fade separate from absorption.
+    if (refractScene && u_snapshotMode > 0) {
+        vec2 texel = 1.0 / vec2(textureSize(texture0, 0));
+        vec2 uv = gl_FragCoord.xy * texel;
+        vec2 sampleUV = uv;
+        if (u_snapshotMode == 2) {
+            mat3 toView = transpose(mat3(u_worldFromShaderSpace));
+            float path = columnMetres / max(dot(N, V), 0.22);
+            vec2 offset = LiquidRefractOffset(toView * V, toView * N, u_waterOptics.x, path, texel);
+            vec2 candidate = clamp(uv + offset, texel, vec2(1.0) - texel);
+            float z = textureLod(u_sceneDepthTex, candidate, 0.0).r;
+            float viewDepth = (toView * (viewPos - v_worldPos)).z;
+            if (z > viewDepth + 0.002) sampleUV = candidate;
+        }
+        vec3 scene = textureLod(texture0, sampleUV, 0.0).rgb;
+        return vec4(water.radiance + water.transmission * scene, 1.0);
+    }
     vec3 t = water.transmission;
     float alpha = clamp(1.0 - min(min(t.r, t.g), t.b), 0.18, 1.0);
     vec3 ambient = mix(u_groundAmbient, u_skyAmbient, N.y * 0.5 + 0.5);
@@ -66,7 +86,9 @@ void main() {
         vec3 up = cross(side, V);
         vec3 N = normalize((side * (uv.x * taper) + up * uv.y) * 2.0 + V * sphereZ);
         // The spray lane stores the diameter in metres in the green channel.
-        vec4 water = ShadeMeshWater(N, V, L, fragColor.g * sphereZ);
+        // Spray overlaps the sheet drawn after the snapshot. Blend its residual
+        // transmission over that sheet so drops cannot punch through to the sky.
+        vec4 water = ShadeMeshWater(N, V, L, fragColor.g * sphereZ, false);
         vec3 snow = vec3(0.78, 0.93, 1.0) + 0.35 * calcSpecular(N, L, V, 96.0);
         vec3 dropCol = mix(water.rgb, snow, cryo);
         float alpha = mix(water.a, 0.86, cryo) * edgeMask * fade;
@@ -121,21 +143,19 @@ void main() {
 
     vec3 baseN = normalize(fragNormal);
     if (dot(baseN, V) < 0.0) baseN = -baseN;
-    vec3 N = LiquidWaterNormal(baseN, v_worldPos, u_time, u_qualityTier, 0.04 * (1.0 - cryo));
+    vec3 N = LiquidWaterNormal(baseN, v_worldPos, u_time, u_qualityTier, 0.080 * (1.0 - cryo));
     if (dot(N, V) < 0.0) N = -N;
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float sunLit = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    vec4 water = ShadeMeshWater(N, V, L, columnMetres);
+    vec4 water = ShadeMeshWater(N, V, L, columnMetres, true);
 
     // Only the solver identifies breaking crests. Match SSF foam breakup
     // in world coordinates so transitions retain the same grain and drift.
     float foamMask = 0.0;
     if (foam > 0.1) {
-        float coarse = fbm2(v_worldPos.xz * 3.8 + vec2(u_time * 1.4, -u_time * 1.0));
-        float fine = u_qualityTier >= 1
-                   ? fbm2(v_worldPos.xz * 8.5 - vec2(u_time * 2.0, u_time * 1.3)) : coarse;
-        float pattern = smoothstep(0.38, 0.74, coarse * 0.65 + fine * 0.35);
-        foamMask = smoothstep(0.1, 0.92, foam) * (0.18 + 0.60 * pattern);
+        float pattern = LiquidFoamPattern(v_worldPos, u_time, u_qualityTier);
+        float breaking = max(smoothstep(0.08, 0.66, 1.0 - abs(baseN.y)), orbAlpha);
+        foamMask = smoothstep(0.1, 0.92, foam) * (0.04 + 0.72 * pattern) * mix(0.20, 1.0, breaking);
     }
     vec3 color = mix(water.rgb, mix(u_foamColor, vec3(1.0), 0.2) * (0.86 + 0.14 * sunLit), foamMask);
 

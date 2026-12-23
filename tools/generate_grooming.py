@@ -28,9 +28,17 @@ from grooming import beard as beard_mod
 
 
 DEFAULT_OUTPUTS = {
-    # Hair
+    # Hair (10 Vietnamese / Wuxia styles)
     ("hair", "kiem_hiep_ponytail"):   ("toc_co_trang_kiem_hiep.glb", "assets/characters/equipment/hair/toc_co_trang_kiem_hiep.glb"),
     ("hair", "nu_hiep_long"):         ("toc_nu_hiep_truong_phat.glb", "assets/characters/equipment/hair/toc_nu_hiep_truong_phat.glb"),
+    ("hair", "bui_nong_dan"):         ("toc_bui_nong_dan.glb", "assets/characters/equipment/hair/toc_bui_nong_dan.glb"),
+    ("hair", "cu_gia_bui_cao"):       ("toc_cu_gia_bui_cao.glb", "assets/characters/equipment/hair/toc_cu_gia_bui_cao.glb"),
+    ("hair", "thu_sinh_khan_dong"):   ("toc_thu_sinh_khan_dong.glb", "assets/characters/equipment/hair/toc_thu_sinh_khan_dong.glb"),
+    ("hair", "lang_tu_xoa_vai"):      ("toc_lang_tu_xoa_vai.glb", "assets/characters/equipment/hair/toc_lang_tu_xoa_vai.glb"),
+    ("hair", "chom_tre_con"):         ("toc_chom_tre_con.glb", "assets/characters/equipment/hair/toc_chom_tre_con.glb"),
+    ("hair", "ba_cu_khan_mo_qua"):    ("toc_ba_cu_khan_mo_qua.glb", "assets/characters/equipment/hair/toc_ba_cu_khan_mo_qua.glb"),
+    ("hair", "tet_bim_thon_nu"):      ("toc_tet_bim_thon_nu.glb", "assets/characters/equipment/hair/toc_tet_bim_thon_nu.glb"),
+    ("hair", "nu_hiep_buoc_cao"):     ("toc_nu_hiep_buoc_cao.glb", "assets/characters/equipment/hair/toc_nu_hiep_buoc_cao.glb"),
     # Eyebrows + Eyelashes collection (6 styles)
     ("eyebrows", "kiem_mi"):          ("long_may_kiem_mi.glb", "assets/characters/equipment/eyebrows/long_may_kiem_mi.glb"),
     ("eyebrows", "tuong_quan_mi"):    ("long_may_tuong_quan.glb", "assets/characters/equipment/eyebrows/long_may_tuong_quan.glb"),
@@ -78,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description="Modular, gender-agnostic Wuxia Grooming Collection Generator.")
     parser.add_argument("--part", choices=["hair", "eyebrows", "beard", "all"], default="all")
     parser.add_argument("--collection", action="store_true", help="Generate the full eyebrows (6) + beard (6) collection")
+    parser.add_argument("--new-hairs", action="store_true", help="Generate the 8 new Vietnamese/Wuxia hairstyles straight into assets/characters/equipment/hair/")
     parser.add_argument("--profile", choices=list(FACE_PROFILES.keys()), default="male")
     parser.add_argument("--style", type=str, default=None, help="Style name for single-part generation")
     parser.add_argument("--body", type=Path, default=repo / "assets/characters/bodies/humanoid/male_body.glb")
@@ -86,6 +95,25 @@ def main():
     args = parser.parse_args()
 
     body = args.body.resolve()
+    if args.new_hairs:
+        male_body = repo / "assets/characters/bodies/humanoid/male_body.glb"
+        female_body = repo / "assets/characters/bodies/humanoid/female_body.glb"
+        hair_plan = [
+            ("bui_nong_dan",       male_body,   "male"),
+            ("cu_gia_bui_cao",     male_body,   "male"),
+            ("thu_sinh_khan_dong", male_body,   "male"),
+            ("lang_tu_xoa_vai",    male_body,   "male"),
+            ("chom_tre_con",       male_body,   "male"),
+            ("ba_cu_khan_mo_qua",  female_body, "female"),
+            ("tet_bim_thon_nu",    female_body, "female"),
+            ("nu_hiep_buoc_cao",   female_body, "female"),
+        ]
+        for style, bpath, prof_name in hair_plan:
+            _, def_rel = DEFAULT_OUTPUTS[("hair", style)]
+            out_path = repo / def_rel
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            build_part("hair", style, bpath, prof_name, out_path, None)
+        return
     if args.collection:
         plan = (
             [("eyebrows", s) for s in brow_mod.STYLE_BUILDERS.keys()]

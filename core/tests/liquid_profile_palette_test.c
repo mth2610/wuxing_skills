@@ -4,6 +4,7 @@
  * that make the materials readable under the same light: clear water is blue,
  * poison is yellow-green, mud is opaque earth, lava has a dark skin and warm
  * core, and liquid metal has a nearly neutral conductor F0. */
+#include "core/liquid/liquid_water_palette.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,16 +24,17 @@ static char *ReadFile(const char *path)
 
 static float ScatterGain(float opacityPerMetre)
 {
-    float mediumOpacity=1.0f-expf(-opacityPerMetre*0.20f);
-    return 0.24f+(1.0f-0.24f)*mediumOpacity;
+    float mediumOpacity=1.0f-expf(-opacityPerMetre*0.25f);
+    return 0.22f+(1.0f-0.22f)*mediumOpacity;
 }
 
-static float ReferenceTransmissionChroma(float r,float g,float b)
+/* Normal incidence through 36 cm of water, before Fresnel. */
+static float WaterTransmission(float channel, float peak)
 {
-    float peak=fmaxf(r,fmaxf(g,b));
-    float extinction=expf(-0.30f*0.20f);
-    r=(r/peak)*extinction; g=(g/peak)*extinction; b=(b/peak)*extinction;
-    return fmaxf(r,fmaxf(g,b))-fminf(r,fminf(g,b));
+    float tint=fmaxf(0.12f,channel/peak);
+    float path=log1pf(1.65f*0.36f)/1.65f;
+    float absorption=-logf(0.28f+0.72f*tint)/0.36f+0.10f+0.32f;
+    return expf(-absorption*path);
 }
 
 int main(void)
@@ -40,31 +42,38 @@ int main(void)
     int bad=0;
     char *host=ReadFile("core/liquid/liquid_surface.c");
     char *shader=ReadFile("core/liquid/shaders/liquid_surface.fs");
-    if (!host || !shader) bad++;
+    char *swe=ReadFile("core/liquid/liquid_swe.c");
+    char *wave=ReadFile("core/shaders/tsunami_swe.fs");
+    const int body[]=LIQUID_WATER_BODY, crest[]=LIQUID_WATER_CREST, foam[]=LIQUID_WATER_FOAM;
+    if (!host || !shader || !swe || !wave) bad++;
     else {
-        /* Exact anchors keep this behavioural mirror attached to production. */
-        CHECK(strstr(host,"return LiquidSurface_DielectricDesc(m->body,m->glow,m->soft);")!=NULL);
-        CHECK(strstr(host,"(Color){185,220,235,255}")==NULL);
-        CHECK(strstr(host,"(Color){150,215,55,255}")!=NULL);
-        CHECK(strstr(host,"(Color){96,63,38,255}")!=NULL);
-        CHECK(strstr(host,"(Color){105,20,6,255}")!=NULL);
-        CHECK(strstr(host,"(Color){224,220,212,255}")!=NULL);
-        CHECK(strstr(shader,"mix(0.24, 1.0, mediumOpacity)")!=NULL);
+        const char *swatches[]={"(Color)LIQUID_WATER_BODY","(Color)LIQUID_WATER_CREST","(Color)LIQUID_WATER_FOAM"};
+        for (int i=0;i<3;i++) {
+            CHECK(strstr(host,swatches[i]) && strstr(swe,swatches[i]));
+            CHECK(body[i]<crest[i] && crest[i]<foam[i]);
+        }
+        CHECK(body[2]>body[1] && body[1]>body[0]);
+        CHECK(strstr(shader,"LiquidWaterShade(") && strstr(wave,"LiquidWaterShade("));
+        CHECK(strstr(host,"(Color){52, 175, 42, 255}")!=NULL);
+        CHECK(strstr(host,"(Color){92, 58, 34, 255}")!=NULL);
+        CHECK(strstr(host,"(Color){78, 16, 5, 255}")!=NULL);
+        CHECK(strstr(host,"(Color){226, 224, 218, 255}")!=NULL);
+        CHECK(strstr(shader,"mix(0.22, 1.0, mediumOpacity)")!=NULL);
         CHECK(strstr(shader,"backdropReflectionBoost")==NULL);
         CHECK(strstr(shader,"backdropTransmission")==NULL);
 
         /* The established water preset is selective enough to retain a blue
          * silhouette over green. The rejected near-white profile transmits all
          * channels similarly, so grass remains grass and the water vanishes. */
-        CHECK(ReferenceTransmissionChroma(41.0f,128.0f,185.0f)>0.70f);
-        CHECK(ReferenceTransmissionChroma(185.0f,220.0f,235.0f)<0.22f);
+        CHECK(WaterTransmission(body[2],body[2])-WaterTransmission(body[0],body[2])>0.45f);
+        CHECK(WaterTransmission(235,235)-WaterTransmission(185,235)<0.15f);
 
         /* Clear liquids must not receive the same milky in-scatter as mud. */
-        CHECK(fabsf(ScatterGain(0.0f)-0.24f)<0.0001f);
-        CHECK(ScatterGain(1.2f)>0.38f && ScatterGain(1.2f)<0.42f);
+        CHECK(fabsf(ScatterGain(0.0f)-0.22f)<0.0001f);
+        CHECK(fabsf(ScatterGain(1.2f)-0.42216f)<0.0001f);
         CHECK(ScatterGain(32.0f)>0.99f);
     }
-    free(host); free(shader);
+    free(host); free(shader); free(swe); free(wave);
     printf("fluid profile palette: %s\n",bad?"FAIL":"PASS");
     return bad!=0;
 }
