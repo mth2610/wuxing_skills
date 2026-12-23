@@ -3118,7 +3118,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
             float qx = ctx->safeRect.x + 92.0f * s;
             float qy = ctx->safeRect.y + 2.0f * s;
             WuxiaUI_DrawGradientScrim((Rectangle){ qx - 8.0f * s, qy - 2.0f * s, 324.0f * s, 102.0f * s },
-                                      (Color){ 8, 11, 16, 152 }, true);
+                                      (Color){ 14, 12, 10, 168 }, true);
             if (s_chapterActive && !chapterScene) {
                 int doneB = 0, totalB = 40, curEp = 1, totalEp = 14;
                 BaiDauEpisode_GetChapterProgress(&doneB, &totalB, &curEp, &totalEp);
@@ -3160,7 +3160,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
 
             // Soft ink-wash gradient scrim behind borderless Top-Left stack
             WuxiaUI_DrawGradientScrim((Rectangle){ qx - 8.0f * s, qy - 2.0f * s, 315.0f * s, 108.0f * s },
-                                      (Color){ 8, 11, 16, 145 }, true);
+                                      (Color){ 14, 12, 10, 162 }, true);
 
             // Line 1: Realm + Zone + Clickable PK Mode Badge
             const char *realmTxt = ExploreRealmTitle(s_exploreRealm);
@@ -3339,11 +3339,11 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
             float bx = sw * 0.5f - bw * 0.5f;
             float by = ctx->safeRect.y + 4.0f * s;
             const char *bTitle = (s_mode == GAME_MODE_EXPLORE) ? "ĐẠI TINH LINH" : "HẮC DIỆN TÔN GIẢ";
-            WuxiaUI_DrawTextCentered(bTitle,
-                                     (Rectangle){ bx, by, bw, 20.0f * s }, 15.5f * s, WUXIA_TEXT_PRIMARY);
-            WuxiaUI_DrawSleekBar((Rectangle){ bx, by + 22.0f * s, bw, 10.0f * s }, bRatio, bRatio,
-                                 (Color){ 165, 48, 175, 255 }, (Color){ 220, 95, 210, 255 }, true);
-            WuxiaUI_DrawSpecularRule(bx + 12.0f * s, by + 36.0f * s, bw - 24.0f * s, WUXIA_GOLD, true);
+            WuxiaUI_DrawTextTitleCentered(bTitle,
+                                          (Rectangle){ bx, by, bw, 22.0f * s }, 17.0f * s, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawSleekBar((Rectangle){ bx, by + 23.0f * s, bw, 9.5f * s }, bRatio, bRatio,
+                                 (Color){ 136, 36, 34, 255 }, (Color){ 198, 76, 62, 255 }, true);
+            WuxiaUI_DrawSpecularRule(bx + 12.0f * s, by + 37.0f * s, bw - 24.0f * s, WUXIA_GOLD, true);
         }
     }
 
@@ -3488,25 +3488,25 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                       : (s_mode == GAME_MODE_PVP_ESCORT_1V1 || s_mode == GAME_MODE_PVP_ESCORT_2V2) ? "SONG LINH HỘ PHÁP"
                       : (s_mode == GAME_MODE_TEAM_BATTLE) ? "SONG ĐẤU"
                       : "HẮC DIỆN TÔN GIẢ";
-        WuxiaUI_DrawRibbon((Rectangle){ sw * 0.5f - 280.0f, sh * 0.5f - 76.0f, 560.0f, 64.0f }, WUXIA_GOLD);
-        float tw = WuxiaUI_MeasureTextTitle(t, 34.0f);
-        WuxiaUI_DrawTextTitle(t, sw * 0.5f - tw * 0.5f, sh * 0.5f - 62.0f, 34.0f, WUXIA_GOLD_BRIGHT);
+        Rectangle ir = { sw * 0.5f - 290.0f, sh * 0.5f - 78.0f, 580.0f, 68.0f };
+        WuxiaUI_DrawRibbon(ir, WUXIA_GOLD);
+        WuxiaUI_DrawTextTitleCentered(t, ir, 36.0f, WUXIA_GOLD_BRIGHT);
     }
     else if (s_state == GAME_VICTORY)
     {
-        WuxiaUI_DrawRibbon((Rectangle){ sw * 0.5f - 240.0f, sh * 0.5f - 82.0f, 480.0f, 88.0f }, WUXIA_GOLD);
-        float tw = WuxiaUI_MeasureTextTitle("CHIẾN THẮNG", 40.0f);
-        WuxiaUI_DrawTextTitle("CHIẾN THẮNG", sw * 0.5f - tw * 0.5f, sh * 0.5f - 72.0f, 40.0f, WUXIA_GOLD_BRIGHT);
+        Rectangle vr = { sw * 0.5f - 250.0f, sh * 0.5f - 84.0f, 500.0f, 92.0f };
+        WuxiaUI_DrawRibbon(vr, WUXIA_GOLD);
+        WuxiaUI_DrawTextTitleCentered("CHIẾN THẮNG", (Rectangle){ vr.x, vr.y + 8.0f, vr.width, 50.0f }, 42.0f, WUXIA_GOLD_BRIGHT);
         WuxiaUI_DrawTextCentered("Nhấn ENTER để tiếp tục",
-                                 (Rectangle){ 0, sh * 0.5f - 18.0f, (float)sw, 24.0f }, 16.0f, WUXIA_TEXT_PRIMARY);
+                                 (Rectangle){ 0, vr.y + 60.0f, (float)sw, 24.0f }, 14.5f, WUXIA_PARCHMENT);
     }
     else if (s_state == GAME_DEFEAT)
     {
-        WuxiaUI_DrawRibbon((Rectangle){ sw * 0.5f - 240.0f, sh * 0.5f - 82.0f, 480.0f, 88.0f }, WUXIA_CRIMSON);
-        float tw = WuxiaUI_MeasureTextTitle("THẤT BẠI", 40.0f);
-        WuxiaUI_DrawTextTitle("THẤT BẠI", sw * 0.5f - tw * 0.5f, sh * 0.5f - 72.0f, 40.0f, WUXIA_CRIMSON);
+        Rectangle dr = { sw * 0.5f - 250.0f, sh * 0.5f - 84.0f, 500.0f, 92.0f };
+        WuxiaUI_DrawRibbon(dr, WUXIA_CRIMSON);
+        WuxiaUI_DrawTextTitleCentered("THẤT BẠI", (Rectangle){ dr.x, dr.y + 8.0f, dr.width, 50.0f }, 42.0f, WUXIA_CRIMSON);
         WuxiaUI_DrawTextCentered("Nhấn ENTER để quay lại",
-                                 (Rectangle){ 0, sh * 0.5f - 18.0f, (float)sw, 24.0f }, 16.0f, WUXIA_TEXT_PRIMARY);
+                                 (Rectangle){ 0, dr.y + 60.0f, (float)sw, 24.0f }, 14.5f, WUXIA_PARCHMENT);
     }
 
     EndMode2D();

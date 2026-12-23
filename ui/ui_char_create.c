@@ -1,4 +1,5 @@
 // ui/ui_char_create.c
+// Live 3D Character Creation — "Where Winds Meet" Open-Stage Ink-Wash Aesthetic.
 #include "ui/ui_char_create.h"
 #include "ui/ui.h"
 #include "ui/ui_theme.h"
@@ -22,8 +23,8 @@ static const char *const kEyebrowChoices[] = {
     "long_may_dao_nhan", "long_may_lieu_diep", "long_may_phuong_vi"
 };
 static const char *const kEyebrowLabels[] = {
-    "Dùng mày gốc (Tự nhiên)", "Kiếm Mi (Sắc bén)", "Tướng Quân Mi (Uy nghi)", "Thư Sinh Mi (Thanh tú)",
-    "Đạo Nhân Mi (Trường mi)", "Liễu Diệp Mi (Dịu dàng)", "Phượng Vĩ Mi (Phóng khoáng)"
+    "Mày Gốc (Tự Nhiên)", "Kiếm Mi", "Tướng Quân Mi", "Thư Sinh Mi",
+    "Đạo Nhân Mi", "Liễu Diệp Mi", "Phượng Vĩ Mi"
 };
 static const int kEyebrowCount = 7;
 
@@ -32,8 +33,8 @@ static const char *const kBeardChoices[] = {
     "rau_quai_non_ngan", "rau_quai_non", "rau_son_duong", "rau_tien_ong"
 };
 static const char *const kBeardLabels[] = {
-    "Không râu", "Râu Lãng Tử Nhẹ", "Râu Kiếm Khách", "Râu Tam Chòm",
-    "Râu Quai Nón Ngắn", "Râu Quai Nón", "Râu Sơn Dương", "Râu Trường Tu"
+    "Không Râu", "Lãng Tử Nhẹ", "Kiếm Khách", "Tam Chòm",
+    "Quai Nón Ngắn", "Quai Nón", "Sơn Dương", "Trường Tu"
 };
 static const int kBeardCount = 8;
 
@@ -47,13 +48,13 @@ static int             s_hairCount = 1;
 static char            s_headIds[MAX_HEAD_CHOICES][WARDROBE_ID_MAX_LEN];
 static char            s_headLabels[MAX_HEAD_CHOICES][WARDROBE_NAME_MAX_LEN];
 static int             s_headCount = 1;
-static int             s_lightMood = 0; // 0 = Studio Sáng, 1 = Hoàng Hôn, 2 = Đêm Trăng
+static int             s_lightMood = 0; // 0 = Sáng, 1 = Hoàng Hôn, 2 = Đêm Trăng
 
 static bool            s_initialized = false;
 static bool            s_allowBack = true;
 static bool            s_nameFocused = true;
 static bool            s_closeUp = false;
-static int             s_subTab = 0; // 0 = Diện Mạo, 1 = Ngũ Quan (morph sliders)
+static int             s_subTab = 0; // 0 = Diện Mạo, 1 = Tạo Hình Ngũ Quan
 static char            s_nameBuf[PLAYER_NAME_MAX_LEN] = PLAYER_DEFAULT_NAME;
 static PlayerGender    s_gender = PLAYER_GENDER_MALE;
 static int             s_presetIdx = 0;
@@ -84,16 +85,15 @@ static bool            s_previewReady = false;
 static void RebuildHairCatalog(void) {
     s_hairCount = 0;
     s_hairIds[0][0] = '\0';
-    strncpy(s_hairLabels[0], "Tóc ngắn (mặc định)", WARDROBE_NAME_MAX_LEN - 1);
+    strncpy(s_hairLabels[0], "Tóc Ngắn (Mặc Định)", WARDROBE_NAME_MAX_LEN - 1);
     s_hairCount = 1;
 
     s_headCount = 0;
     s_headIds[0][0] = '\0';
-    strncpy(s_headLabels[0], "Mặc định (Thân gốc)", WARDROBE_NAME_MAX_LEN - 1);
+    strncpy(s_headLabels[0], "Tự Nhiên (Mặc Định)", WARDROBE_NAME_MAX_LEN - 1);
     s_headCount = 1;
 
     int total = Wardrobe_GetCatalogCount();
-    // Pass 1: Put MakeHuman Hair-Card styles (toc_mh_*) first so cycling starts with artist hairs.
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < total; ++i) {
             const WardrobeCatalogItem *it = Wardrobe_GetCatalogItemByIndex(i);
@@ -119,25 +119,19 @@ static void RebuildHairCatalog(void) {
 
 static int FindHeadIdx(const char *id) {
     if (!id || !id[0]) return 0;
-    for (int i = 0; i < s_headCount; ++i) {
-        if (strcmp(s_headIds[i], id) == 0) return i;
-    }
+    for (int i = 0; i < s_headCount; ++i) if (strcmp(s_headIds[i], id) == 0) return i;
     return 0;
 }
 
 static int FindHairIdx(const char *id) {
     if (!id || !id[0]) return 0;
-    for (int i = 0; i < s_hairCount; ++i) {
-        if (strcmp(s_hairIds[i], id) == 0) return i;
-    }
+    for (int i = 0; i < s_hairCount; ++i) if (strcmp(s_hairIds[i], id) == 0) return i;
     return 0;
 }
 
 static int FindConstIdx(const char *const *arr, int count, const char *id) {
     if (!id) id = "";
-    for (int i = 0; i < count; ++i) {
-        if (strcmp(arr[i], id) == 0) return i;
-    }
+    for (int i = 0; i < count; ++i) if (strcmp(arr[i], id) == 0) return i;
     return 0;
 }
 
@@ -176,25 +170,17 @@ static void SyncPreviewAppearance(void) {
     PlayerWardrobe_Equip(&s_previewWardrobe, "ao_so_nhap_nam");
     PlayerWardrobe_Equip(&s_previewWardrobe, "quan_so_nhap_1");
 
-    if (s_headIds[s_headIdx][0] != '\0')
-        PlayerWardrobe_Equip(&s_previewWardrobe, s_headIds[s_headIdx]);
-    else
-        PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_HEAD);
+    if (s_headIds[s_headIdx][0] != '\0') PlayerWardrobe_Equip(&s_previewWardrobe, s_headIds[s_headIdx]);
+    else PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_HEAD);
 
-    if (s_hairIds[s_hairIdx][0] != '\0')
-        PlayerWardrobe_Equip(&s_previewWardrobe, s_hairIds[s_hairIdx]);
-    else
-        PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_HAIR);
+    if (s_hairIds[s_hairIdx][0] != '\0') PlayerWardrobe_Equip(&s_previewWardrobe, s_hairIds[s_hairIdx]);
+    else PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_HAIR);
 
-    if (kEyebrowChoices[s_eyebrowIdx][0] != '\0')
-        PlayerWardrobe_Equip(&s_previewWardrobe, kEyebrowChoices[s_eyebrowIdx]);
-    else
-        PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_EYEBROWS);
+    if (kEyebrowChoices[s_eyebrowIdx][0] != '\0') PlayerWardrobe_Equip(&s_previewWardrobe, kEyebrowChoices[s_eyebrowIdx]);
+    else PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_EYEBROWS);
 
-    if (kBeardChoices[s_beardIdx][0] != '\0')
-        PlayerWardrobe_Equip(&s_previewWardrobe, kBeardChoices[s_beardIdx]);
-    else
-        PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_BEARD);
+    if (kBeardChoices[s_beardIdx][0] != '\0') PlayerWardrobe_Equip(&s_previewWardrobe, kBeardChoices[s_beardIdx]);
+    else PlayerWardrobe_Unequip(&s_previewWardrobe, MODULAR_SLOT_BEARD);
 
     PlayerWardrobe_ApplyToInstance(&s_previewWardrobe, &s_previewInst);
     Appearance_ApplyToInstance(&s_previewInst, s_skinToneIdx, s_hairColorIdx,
@@ -280,7 +266,6 @@ void UI_CharCreate_DebugSetView(bool isFemale, const char *hairId, int hairColor
     s_closeUp = closeUp;
     s_previewYaw = yaw;
     s_lightMood = (lightMood >= 0 && lightMood <= 2) ? lightMood : 0;
-    // Snap camera immediately (no lerp lag in headless single-frame captures)
     s_camDist = closeUp ? 1.34f : 3.55f;
     s_camTargetY = closeUp ? 1.62f : 0.90f;
     s_camPosY = closeUp ? 1.59f : 1.18f;
@@ -361,41 +346,35 @@ static void DrawStage3D(float dt, float panelLeftRatio) {
     cam.fovy = 34.0f;
     cam.projection = CAMERA_PERSPECTIVE;
 
-    // main.c sets global clip planes to (1.0, 1000.0) for the arena, which slices
-    // through the face, hair, and shoulder during Cận Mặt (~1.2–1.4 m camera distance).
     double prevNear = rlGetCullDistanceNear();
     double prevFar = rlGetCullDistanceFar();
     rlSetClipPlanes(0.08, 100.0);
     rlEnableDepthTest();
     BeginMode3D(cam);
     if (s_lightMood == 0) {
-        // Soft balanced portrait lighting (avoid blowing out cloth/hair specular)
         SurfaceMaterial_SetStudioLightRig(cam, (Vector3){ 0.50f, 0.45f, 0.72f },
             (Color){ 255, 240, 224, 255 }, 0.76f,
             (Color){ 112, 124, 142, 255 }, (Color){ 72, 62, 56, 255 },
             (Color){ 235, 218, 192, 255 }, 0.24f, 4.0f);
     } else if (s_lightMood == 1) {
-        // Gentle golden dusk
         SurfaceMaterial_SetStudioLightRig(cam, (Vector3){ -0.58f, 0.30f, 0.74f },
             (Color){ 255, 204, 158, 255 }, 0.80f,
             (Color){ 90, 92, 118, 255 }, (Color){ 68, 48, 38, 255 },
             (Color){ 248, 204, 156, 255 }, 0.28f, 3.8f);
     } else {
-        // Soft moonlit night (low rim so hair/cloth stay natural, not chrome)
         SurfaceMaterial_SetStudioLightRig(cam, (Vector3){ 0.45f, 0.60f, 0.65f },
             (Color){ 176, 198, 232, 255 }, 0.68f,
             (Color){ 60, 74, 102, 255 }, (Color){ 36, 42, 54, 255 },
             (Color){ 152, 188, 235, 255 }, 0.30f, 4.2f);
     }
 
-    DrawCylinder((Vector3){ 0.0f, -0.14f, 0.0f }, 1.26f, 1.34f, 0.10f, 40, (Color){ 16, 20, 28, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.14f, 0.0f }, 1.26f, 1.34f, 0.10f, 40, ColorAlpha(WUXIA_GOLD_DIM, 0.45f));
-    DrawCylinder((Vector3){ 0.0f, -0.05f, 0.0f }, 0.98f, 1.04f, 0.07f, 40, (Color){ 24, 30, 40, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.05f, 0.0f }, 0.98f, 1.04f, 0.07f, 40, ColorAlpha(WUXIA_GOLD, 0.72f));
-    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.80f, 0.82f, 0.02f, 40, (Color){ 30, 38, 46, 255 });
-
-    DrawCircle3D((Vector3){ 0.0f, 0.02f, 0.0f }, 1.12f + 0.04f * sinf(s_elapsed * 1.3f),
-                 (Vector3){ 1.0f, 0.0f, 0.0f }, 90.0f, ColorAlpha(WUXIA_JADE, 0.28f));
+    // Refined lacquered stone dais with soft antique-bronze rings (zero wireframe cylinders)
+    DrawCylinder((Vector3){ 0.0f, -0.14f, 0.0f }, 1.30f, 1.36f, 0.10f, 48, (Color){ 15, 13, 11, 255 });
+    DrawCylinder((Vector3){ 0.0f, -0.045f, 0.0f }, 1.00f, 1.04f, 0.06f, 48, (Color){ 24, 20, 16, 255 });
+    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.82f, 0.84f, 0.015f, 48, (Color){ 34, 28, 22, 255 });
+    DrawCircle3D((Vector3){ 0.0f, 0.012f, 0.0f }, 0.84f, (Vector3){ 1.0f, 0.0f, 0.0f }, 90.0f, ColorAlpha(WUXIA_GOLD, 0.72f));
+    DrawCircle3D((Vector3){ 0.0f, 0.012f, 0.0f }, 1.06f + 0.025f * sinf(s_elapsed * 1.15f),
+                 (Vector3){ 1.0f, 0.0f, 0.0f }, 90.0f, ColorAlpha(WUXIA_GOLD_DIM, 0.38f));
 
     if (s_previewReady) {
         ModularInstance_Update(&s_previewInst, dt, false);
@@ -413,38 +392,31 @@ static void DrawStage3D(float dt, float panelLeftRatio) {
 
 static bool DrawCycleRow(Rectangle r, const char *label, const char *value,
                          int idx, int total, int *outIdx) {
-    DrawRectangleRec(r, (Color){ 16, 20, 30, 210 });
-    DrawRectangleLinesEx(r, 1.0f, WUXIA_BORDER_SUBTLE);
-    WuxiaUI_DrawText(label, r.x + 10.0f, r.y + 4.0f, 10.5f, WUXIA_TEXT_MUTED);
-    WuxiaUI_DrawTextRight(TextFormat("%d / %d", idx + 1, total), r.x + r.width - 10.0f, r.y + 4.0f, 10.0f, WUXIA_GOLD_DIM);
+    WuxiaUI_DrawHairlineDivider(r.x, r.y + r.height - 1.0f, r.width, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.42f), false);
+    WuxiaUI_DrawTextMedium(label, r.x + 2.0f, r.y + 3.0f, 10.2f, WUXIA_TEXT_MUTED);
+    WuxiaUI_DrawTextRight(TextFormat("%d / %d", idx + 1, total), r.x + r.width - 2.0f, r.y + 3.0f, 9.8f, WUXIA_GOLD_DIM);
 
     float btnW = 28.0f;
-    float btnH = r.height - 20.0f;
-    if (btnH < 20.0f) btnH = 20.0f;
-    float by = r.y + r.height - btnH - 3.0f;
-    bool prevHit = WuxiaUI_DrawButton((Rectangle){ r.x + 6.0f, by, btnW, btnH }, "<", WUXIA_GOLD, false, 13.0f);
-    bool nextHit = WuxiaUI_DrawButton((Rectangle){ r.x + r.width - btnW - 6.0f, by, btnW, btnH }, ">", WUXIA_GOLD, false, 13.0f);
-    WuxiaUI_DrawTextCentered(value, (Rectangle){ r.x + btnW + 10.0f, by, r.width - btnW * 2.0f - 20.0f, btnH },
-                             11.8f, WUXIA_TEXT_PRIMARY);
-    if (prevHit && outIdx) {
-        *outIdx = (idx - 1 + total) % total;
-        return true;
-    }
-    if (nextHit && outIdx) {
-        *outIdx = (idx + 1) % total;
-        return true;
-    }
+    float btnH = r.height - 17.0f;
+    if (btnH < 19.0f) btnH = 19.0f;
+    float by = r.y + r.height - btnH - 2.0f;
+    bool prevHit = WuxiaUI_DrawButton((Rectangle){ r.x, by, btnW, btnH }, "<", WUXIA_GOLD, false, 12.5f);
+    bool nextHit = WuxiaUI_DrawButton((Rectangle){ r.x + r.width - btnW, by, btnW, btnH }, ">", WUXIA_GOLD, false, 12.5f);
+    WuxiaUI_DrawTextCentered(value, (Rectangle){ r.x + btnW + 6.0f, by, r.width - btnW * 2.0f - 12.0f, btnH },
+                             12.0f, WUXIA_TEXT_PRIMARY);
+    if (prevHit && outIdx) { *outIdx = (idx - 1 + total) % total; return true; }
+    if (nextHit && outIdx) { *outIdx = (idx + 1) % total; return true; }
     return false;
 }
 
 static bool DrawMorphSlider(Rectangle r, const char *label, int ch, float *val, const WuxiaUIContext *ctx) {
-    WuxiaUI_DrawText(label, r.x, r.y + 2.0f, 11.2f, WUXIA_TEXT_PRIMARY);
-    WuxiaUI_DrawTextRight(TextFormat("%+.2f", *val), r.x + r.width, r.y + 2.0f, 10.2f, WUXIA_GOLD_DIM);
+    WuxiaUI_DrawText(label, r.x, r.y + 3.0f, 11.2f, WUXIA_PARCHMENT);
+    WuxiaUI_DrawTextRight(TextFormat("%+.2f", *val), r.x + r.width, r.y + 3.0f, 10.0f, WUXIA_GOLD_DIM);
 
-    float trackX = r.x + 92.0f;
-    float trackW = r.width - 138.0f;
+    float trackX = r.x + 102.0f;
+    float trackW = r.width - 150.0f;
     if (trackW < 80.0f) trackW = 80.0f;
-    Rectangle track = { trackX, r.y + 6.0f, trackW, 10.0f };
+    float cy = r.y + r.height * 0.5f;
     Rectangle hit = { trackX - 6.0f, r.y, trackW + 12.0f, r.height };
 
     bool changed = false;
@@ -454,27 +426,34 @@ static bool DrawMorphSlider(Rectangle r, const char *label, int ch, float *val, 
     }
     if (s_draggingSlider == ch) {
         if (ctx->pointerDown) {
-            float t = Clamp((ctx->pointerPos.x - track.x) / track.width, 0.0f, 1.0f);
+            float t = Clamp((ctx->pointerPos.x - trackX) / trackW, 0.0f, 1.0f);
             float nv = t * 2.0f - 1.0f;
-            if (fabsf(nv - *val) > 0.005f) {
-                *val = nv;
-                changed = true;
-            }
+            if (fabsf(nv - *val) > 0.005f) { *val = nv; changed = true; }
         } else {
             s_draggingSlider = -1;
         }
     }
 
-    DrawRectangleRec(track, (Color){ 20, 24, 34, 240 });
-    DrawRectangleLinesEx(track, 1.0f, WUXIA_BORDER_SUBTLE);
-    float midX = track.x + track.width * 0.5f;
-    DrawRectangle((int)midX, (int)track.y - 1, 1, (int)track.height + 2, ColorAlpha(WUXIA_GOLD_DIM, 0.6f));
-    float knobX = track.x + (*val * 0.5f + 0.5f) * track.width;
-    float fillX = fminf(midX, knobX);
-    float fillW = fabsf(knobX - midX);
-    if (fillW > 1.0f) DrawRectangle((int)fillX, (int)track.y + 2, (int)fillW, (int)track.height - 4, WUXIA_JADE);
-    DrawCircleV((Vector2){ knobX, track.y + track.height * 0.5f }, 6.0f, WUXIA_GOLD_BRIGHT);
+    // Minimalist bronze hairline track + jade balance fill + diamond knob
+    DrawLineEx((Vector2){ trackX, cy }, (Vector2){ trackX + trackW, cy }, 2.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.65f));
+    float midX = trackX + trackW * 0.5f;
+    DrawLineEx((Vector2){ midX, cy - 4.0f }, (Vector2){ midX, cy + 4.0f }, 1.0f, ColorAlpha(WUXIA_GOLD_DIM, 0.85f));
+    float knobX = trackX + (*val * 0.5f + 0.5f) * trackW;
+    DrawLineEx((Vector2){ midX, cy }, (Vector2){ knobX, cy }, 2.6f, WUXIA_JADE);
+    WuxiaUI_DrawDiamond((Vector2){ knobX, cy }, 5.0f, WUXIA_GOLD_BRIGHT, WUXIA_GOLD);
     return changed;
+}
+
+static bool DrawPigmentSwatch(Vector2 center, float r, Color fill, bool selected, const WuxiaUIContext *ctx) {
+    float dx = ctx->pointerPos.x - center.x;
+    float dy = ctx->pointerPos.y - center.y;
+    bool hov = (dx * dx + dy * dy <= (r + 4.0f) * (r + 4.0f));
+    if (selected || hov) {
+        DrawCircleLinesV(center, r + 3.5f, selected ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD, 0.65f));
+    }
+    DrawCircleV(center, r, fill);
+    DrawCircleLinesV(center, r, ColorAlpha(WUXIA_INK_VOID, 0.55f));
+    return hov && ctx->pointerReleased;
 }
 
 UICharCreateAction UI_CharCreate_UpdateDraw(float dt) {
@@ -487,24 +466,34 @@ UICharCreateAction UI_CharCreate_UpdateDraw(float dt) {
     float sh = ctx->screenH;
     float s = ctx->scale;
 
-    ClearBackground((Color){ 14, 18, 24, 255 });
-    if (s_lightMood == 0)
-        DrawRectangleGradientV(0, 0, (int)sw, (int)sh, (Color){ 34, 42, 52, 255 }, (Color){ 14, 17, 22, 255 });
-    else if (s_lightMood == 1)
-        DrawRectangleGradientV(0, 0, (int)sw, (int)sh, (Color){ 44, 30, 26, 255 }, (Color){ 14, 12, 16, 255 });
-    else
-        DrawRectangleGradientV(0, 0, (int)sw, (int)sh, (Color){ 16, 24, 38, 255 }, (Color){ 7, 10, 16, 255 });
+    // Painted sumi-e karst mountain backdrop softly tinted by lighting mood
+    WuxiaUI_DrawBackdropWash(0.95f);
+    if (s_lightMood == 1) {
+        DrawRectangle(0, 0, (int)sw, (int)sh, ColorAlpha((Color){ 110, 56, 30, 255 }, 0.14f));
+    } else if (s_lightMood == 2) {
+        DrawRectangle(0, 0, (int)sw, (int)sh, ColorAlpha((Color){ 28, 46, 76, 255 }, 0.22f));
+    }
 
-    float panelW = fminf(490.0f * s, sw * 0.47f);
-    if (panelW < 360.0f) panelW = fminf(360.0f, sw - 24.0f);
-    float panelX = sw - panelW - 22.0f * s;
-    float stageW = panelX - 18.0f * s;
+    float panelW = fminf(446.0f * s, sw * 0.43f);
+    if (panelW < 340.0f) panelW = fminf(340.0f, sw - 24.0f);
+    float panelX = sw - panelW;
+    float stageW = panelX;
+
+    // Warm halo spotlight right behind the hero silhouette
+    Color haloCol = (s_lightMood == 1) ? ColorAlpha((Color){ 214, 150, 96, 255 }, 0.20f)
+                  : (s_lightMood == 2) ? ColorAlpha((Color){ 118, 152, 198, 255 }, 0.18f)
+                                       : ColorAlpha((Color){ 176, 154, 120, 255 }, 0.16f);
+    WuxiaUI_DrawRadialSpotlight((Vector2){ stageW * 0.50f, sh * 0.46f },
+                                stageW * 0.58f, sh * 0.56f, haloCol);
 
     DrawStage3D(dt, panelW / fmaxf(1.0f, sw) * 2.15f);
-    WuxiaUI_DrawAmbientMotes(s_elapsed, 28, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawGradientScrim((Rectangle){ panelX - 90.0f, 0.0f, 90.0f, sh }, (Color){ 8, 10, 16, 185 }, false);
+    WuxiaUI_DrawAmbientMotes(s_elapsed, 24, WUXIA_GOLD_BRIGHT);
 
-    Rectangle stageHit = { 0.0f, 64.0f * s, fmaxf(120.0f, stageW), sh - 160.0f * s };
+    // Directional right ink-wash scrim hosting the frameless customization rail
+    WuxiaUI_DrawGradientScrim((Rectangle){ panelX - 130.0f * s, 0.0f, panelW + 130.0f * s, sh },
+                              ColorAlpha(WUXIA_INK_VOID, 0.88f), false);
+
+    Rectangle stageHit = { 0.0f, 70.0f * s, fmaxf(120.0f, stageW - 16.0f), sh - 170.0f * s };
     if (ctx->pointerPressed && CheckCollisionPointRec(ctx->pointerPos, stageHit)) {
         s_isDragging = true;
         s_nameFocused = false;
@@ -512,164 +501,156 @@ UICharCreateAction UI_CharCreate_UpdateDraw(float dt) {
         s_dragStartYaw = s_previewYaw;
     }
     if (s_isDragging) {
-        if (ctx->pointerDown) {
-            s_previewYaw = s_dragStartYaw + (ctx->pointerPos.x - s_dragStartX) * 0.011f;
-        } else {
-            s_isDragging = false;
-        }
+        if (ctx->pointerDown) s_previewYaw = s_dragStartYaw + (ctx->pointerPos.x - s_dragStartX) * 0.011f;
+        else s_isDragging = false;
     }
 
-    WuxiaUI_DrawDiamond((Vector2){ ctx->safeRect.x + 12.0f, ctx->safeRect.y + 18.0f }, 7.0f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawTextTitle("KHAI DANH TÂN HIỆP", ctx->safeRect.x + 28.0f, ctx->safeRect.y + 3.0f, 24.0f * s, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawText("Khởi đầu tại Làng Bãi Dâu · 2 Base Body - Vô số diện mạo",
-                     ctx->safeRect.x + 29.0f, ctx->safeRect.y + 31.0f * s, 11.8f * s, WUXIA_TEXT_MUTED);
-    if (s_allowBack && (WuxiaUI_DrawButton((Rectangle){ ctx->safeRect.x, ctx->safeRect.y + 56.0f * s, 118.0f * s, 30.0f * s },
-                                           "< Quay lại", WUXIA_TEXT_MUTED, false, 12.0f * s) ||
+    // Top-left poetic header (clean, zero dev jargon)
+    WuxiaUI_DrawInkSeal((Vector2){ ctx->safeRect.x + 22.0f * s, ctx->safeRect.y + 22.0f * s },
+                        18.0f * s, "KHAI\nDANH", WUXIA_CRIMSON);
+    WuxiaUI_DrawTextTitle("KHAI DANH TÂN HIỆP", ctx->safeRect.x + 50.0f * s, ctx->safeRect.y + 4.0f,
+                          27.0f * s, WUXIA_GOLD_BRIGHT);
+    WuxiaUI_DrawText("Khởi đầu tại Làng Bãi Dâu — Bên dòng sông Chu",
+                     ctx->safeRect.x + 51.0f * s, ctx->safeRect.y + 34.0f * s, 11.8f * s, WUXIA_TEXT_MUTED);
+    if (s_allowBack && (WuxiaUI_DrawIconPill((Rectangle){ ctx->safeRect.x, ctx->safeRect.y + 58.0f * s, 116.0f * s, 28.0f * s },
+                                             WUXIA_ICON_CLOSE, "Quay lại", "ESC", WUXIA_TEXT_MUTED, false) ||
                         IsKeyPressed(KEY_ESCAPE))) {
         return UI_CHAR_CREATE_BACK;
     }
 
-    float viewY = sh - 104.0f * s;
-    float viewX = fmaxf(ctx->safeRect.x, stageW * 0.5f - 230.0f * s);
-    if (WuxiaUI_DrawTagChip((Rectangle){ viewX, viewY, 96.0f * s, 26.0f * s }, "Toàn Thân", WUXIA_GOLD, !s_closeUp))
+    // Soft bottom ink vignette so camera chips & quote stay crisp over bright robes
+    DrawRectangleGradientV(0, (int)(sh - 132.0f * s), (int)stageW, (int)(132.0f * s),
+                           ColorAlpha(WUXIA_INK_VOID, 0.0f), ColorAlpha(WUXIA_INK_VOID, 0.80f));
+
+    // Bottom stage camera & lighting chips (minimalist floating strip)
+    float viewY = sh - 92.0f * s;
+    float totalChipW = 434.0f * s;
+    float viewX = fmaxf(ctx->safeRect.x, stageW * 0.5f - totalChipW * 0.5f);
+    if (WuxiaUI_DrawTagChip((Rectangle){ viewX, viewY, 88.0f * s, 24.0f * s }, "Toàn Thân", WUXIA_GOLD, !s_closeUp))
         s_closeUp = false;
-    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 102.0f * s, viewY, 96.0f * s, 26.0f * s }, "Cận Mặt", WUXIA_JADE, s_closeUp))
+    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 94.0f * s, viewY, 88.0f * s, 24.0f * s }, "Cận Mặt", WUXIA_JADE, s_closeUp))
         s_closeUp = true;
-    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 214.0f * s, viewY, 72.0f * s, 26.0f * s }, "Sáng", WUXIA_GOLD_BRIGHT, s_lightMood == 0))
+    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 198.0f * s, viewY, 68.0f * s, 24.0f * s }, "Sáng", WUXIA_GOLD_BRIGHT, s_lightMood == 0))
         s_lightMood = 0;
-    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 292.0f * s, viewY, 84.0f * s, 26.0f * s }, "Hoàng Hôn", WUXIA_GOLD, s_lightMood == 1))
+    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 272.0f * s, viewY, 86.0f * s, 24.0f * s }, "Hoàng Hôn", WUXIA_GOLD, s_lightMood == 1))
         s_lightMood = 1;
-    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 382.0f * s, viewY, 72.0f * s, 26.0f * s }, "Trăng", WUXIA_AZURE, s_lightMood == 2))
+    if (WuxiaUI_DrawTagChip((Rectangle){ viewX + 364.0f * s, viewY, 68.0f * s, 24.0f * s }, "Trăng", WUXIA_AZURE, s_lightMood == 2))
         s_lightMood = 2;
+
     WuxiaUI_DrawTextCentered("Kéo chuột trên nhân vật để xoay 360°",
-                             (Rectangle){ ctx->safeRect.x, viewY + 30.0f * s, fmaxf(200.0f, stageW - 12.0f), 18.0f * s },
-                             10.5f * s, ColorAlpha(WUXIA_TEXT_MUTED, 0.80f));
-    WuxiaUI_DrawTextCentered("Bà Chín: \"Mưa thế này đi đâu cho khổ — vào ăn bát cơm nóng.\"",
-                             (Rectangle){ ctx->safeRect.x, sh - 38.0f * s, fmaxf(240.0f, stageW - 12.0f), 20.0f * s },
-                             11.2f * s, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.82f));
+                             (Rectangle){ ctx->safeRect.x, viewY + 29.0f * s, fmaxf(200.0f, stageW - 12.0f), 16.0f * s },
+                             10.5f * s, ColorAlpha(WUXIA_TEXT_MUTED, 0.72f));
+    WuxiaUI_DrawTextCentered("\"Mưa thế này đi đâu cho khổ — vào ăn bát cơm nóng.\"",
+                             (Rectangle){ ctx->safeRect.x, sh - 36.0f * s, fmaxf(240.0f, stageW - 12.0f), 20.0f * s },
+                             11.2f * s, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.78f));
 
-    // --- RIGHT PANEL ---
-    Rectangle p = { panelX, ctx->safeRect.y + 4.0f, panelW, sh - ctx->safeRect.y - 18.0f * s };
-    WuxiaUI_DrawPanel(p, WUXIA_GOLD, true);
-
-    float dx = p.x + 16.0f * s;
-    float dw = p.width - 32.0f * s;
-    float dy = p.y + 12.0f * s;
+    // --- RIGHT FRAMELESS CUSTOMIZATION RAIL ---
+    float dx = panelX + 20.0f * s;
+    float dw = panelW - 44.0f * s;
+    float dy = ctx->safeRect.y + 10.0f * s;
 
     // 1. Name input
-    WuxiaUI_DrawSectionHeader(dx, dy, dw, "1. TÊN HIỆP KHÁCH");
-    dy += 20.0f * s;
+    WuxiaUI_DrawSectionHeader(dx, dy, dw, "DANH XƯNG HIỆP KHÁCH");
+    dy += 22.0f * s;
     Rectangle nameRect = { dx, dy, dw, 36.0f * s };
     if (ctx->pointerPressed && CheckCollisionPointRec(ctx->pointerPos, nameRect)) s_nameFocused = true;
     WuxiaUI_DrawTextInputUtf8(nameRect, s_nameBuf, (int)sizeof(s_nameBuf), 24, s_nameFocused, PLAYER_DEFAULT_NAME);
-    dy += 40.0f * s;
+    dy += 42.0f * s;
     float chipW = (dw - 18.0f) / 4.0f;
     for (int i = 0; i < 4; i++) {
-        Rectangle cr = { dx + i * (chipW + 6.0f), dy, chipW, 22.0f * s };
+        Rectangle cr = { dx + i * (chipW + 6.0f), dy, chipW, 21.0f * s };
         if (WuxiaUI_DrawTagChip(cr, kNameSuggestions[i], WUXIA_GOLD_DIM, strcmp(s_nameBuf, kNameSuggestions[i]) == 0)) {
             strncpy(s_nameBuf, kNameSuggestions[i], sizeof(s_nameBuf) - 1);
             s_nameBuf[sizeof(s_nameBuf) - 1] = '\0';
         }
     }
-    dy += 29.0f * s;
+    dy += 30.0f * s;
 
-    // 2. Gender + Sub-tab
+    // 2. Gender underline tabs + Sub-tab underline tabs (zero clunky stacked boxes!)
     float gW = (dw - 10.0f) * 0.5f;
-    if (WuxiaUI_DrawButton((Rectangle){ dx, dy, gW, 30.0f * s }, "NAM (male_body)",
-                           WUXIA_AZURE, s_gender == PLAYER_GENDER_MALE, 12.2f * s)) {
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){ dx, dy, gW, 30.0f * s }, "Nam Hiệp",
+                                  WUXIA_AZURE, s_gender == PLAYER_GENDER_MALE, 14.0f * s)) {
         if (s_gender != PLAYER_GENDER_MALE) { s_gender = PLAYER_GENDER_MALE; s_nameFocused = false; ApplyPreset(s_presetIdx); }
     }
-    if (WuxiaUI_DrawButton((Rectangle){ dx + gW + 10.0f, dy, gW, 30.0f * s }, "NỮ (female_body)",
-                           WUXIA_JADE, s_gender == PLAYER_GENDER_FEMALE, 12.2f * s)) {
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){ dx + gW + 10.0f, dy, gW, 30.0f * s }, "Nữ Hiệp",
+                                  WUXIA_JADE, s_gender == PLAYER_GENDER_FEMALE, 14.0f * s)) {
         if (s_gender != PLAYER_GENDER_FEMALE) { s_gender = PLAYER_GENDER_FEMALE; s_nameFocused = false; ApplyPreset(s_presetIdx); }
     }
-    dy += 36.0f * s;
+    dy += 39.0f * s;
 
-    if (WuxiaUI_DrawButton((Rectangle){ dx, dy, gW, 28.0f * s }, "Diện Mạo & Tóc", WUXIA_GOLD, s_subTab == 0, 11.8f * s))
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){ dx, dy, gW, 28.0f * s }, "Diện Mạo & Tóc", WUXIA_GOLD, s_subTab == 0, 12.8f * s))
         s_subTab = 0;
-    if (WuxiaUI_DrawButton((Rectangle){ dx + gW + 10.0f, dy, gW, 28.0f * s }, "Ngũ Quan (Morph)", WUXIA_JADE, s_subTab == 1, 11.8f * s)) {
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){ dx + gW + 10.0f, dy, gW, 28.0f * s }, "Tạo Hình Ngũ Quan", WUXIA_JADE, s_subTab == 1, 12.8f * s)) {
         s_subTab = 1;
         s_closeUp = true;
     }
     dy += 36.0f * s;
 
     if (s_subTab == 0) {
-        // Presets (6 curated full looks)
-        float prW = (dw - 16.0f) / 3.0f;
+        // 6 curated full look presets
+        float prW = (dw - 14.0f) / 3.0f;
         float prH = 26.0f * s;
         for (int i = 0; i < APPEARANCE_PRESET_PER_SEX; i++) {
             const AppearancePresetDef *pd = Appearance_GetPreset(s_gender == PLAYER_GENDER_FEMALE, i);
-            Rectangle pr = { dx + (i % 3) * (prW + 8.0f), dy + (i / 3) * (prH + 5.0f), prW, prH };
-            if (WuxiaUI_DrawButton(pr, pd->labelVN, WUXIA_GOLD, s_presetIdx == i, 11.0f * s)) {
-                s_nameFocused = false;
-                s_closeUp = true;
-                ApplyPreset(i);
+            Rectangle pr = { dx + (i % 3) * (prW + 7.0f), dy + (i / 3) * (prH + 5.0f), prW, prH };
+            if (WuxiaUI_DrawButton(pr, pd->labelVN, WUXIA_GOLD, s_presetIdx == i, 11.2f * s)) {
+                s_nameFocused = false; s_closeUp = true; ApplyPreset(i);
             }
         }
-        dy += 2.0f * (prH + 5.0f) + 6.0f * s;
+        dy += 2.0f * (prH + 5.0f) + 8.0f * s;
 
         int nextIdx = 0;
-        float rowH = 35.0f * s;
-        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "KHUÔN MẶT (MODULAR HEAD)", s_headLabels[s_headIdx],
+        float rowH = 38.0f * s;
+        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "DIỆN MẠO", s_headLabels[s_headIdx],
                          s_headIdx, s_headCount, &nextIdx)) {
             s_headIdx = nextIdx; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
         }
         dy += rowH + 4.0f * s;
-
         if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "MÁI TÓC", s_hairLabels[s_hairIdx],
                          s_hairIdx, s_hairCount, &nextIdx)) {
             s_hairIdx = nextIdx; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
         }
         dy += rowH + 4.0f * s;
-
-        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "LÔNG MÀY / MI", kEyebrowLabels[s_eyebrowIdx],
+        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "LÔNG MÀY", kEyebrowLabels[s_eyebrowIdx],
                          s_eyebrowIdx, kEyebrowCount, &nextIdx)) {
             s_eyebrowIdx = nextIdx; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
         }
         dy += rowH + 4.0f * s;
-
         if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "RÂU & TÓC MAI", kBeardLabels[s_beardIdx],
                          s_beardIdx, kBeardCount, &nextIdx)) {
             s_beardIdx = nextIdx; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
         }
         dy += rowH + 4.0f * s;
-
-        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "NÉT MẶT / TUỔI / SẸO", FaceDetail_GetLabelVN(s_faceDetailId),
+        if (DrawCycleRow((Rectangle){ dx, dy, dw, rowH }, "NÉT MẶT & SẸO", FaceDetail_GetLabelVN(s_faceDetailId),
                          s_faceDetailId, FACE_DETAIL_COUNT, &nextIdx)) {
             s_faceDetailId = nextIdx; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
         }
-        dy += rowH + 6.0f * s;
+        dy += rowH + 10.0f * s;
 
-        // Skin tone swatches
-        WuxiaUI_DrawText("MÀU DA", dx, dy + 4.0f, 10.5f, WUXIA_TEXT_MUTED);
-        float swStart = dx + 74.0f;
-        float swSize = 24.0f * s;
+        // Circular dye-powder swatches (Where Winds Meet aesthetic)
+        float swR = 11.0f * s;
+        float swStart = dx + 82.0f * s;
+        WuxiaUI_DrawTextMedium("MÀU DA", dx, dy + 3.0f, 10.5f, WUXIA_TEXT_MUTED);
         for (int i = 0; i < APPEARANCE_SKIN_TONE_COUNT; ++i) {
             const AppearanceSwatch *swDef = Appearance_GetSkinTone(i);
-            Rectangle sr = { swStart + i * (swSize + 8.0f), dy, swSize, swSize };
-            DrawRectangleRec(sr, swDef->color);
-            DrawRectangleLinesEx(sr, s_skinToneIdx == i ? 2.2f : 1.0f, s_skinToneIdx == i ? WUXIA_GOLD_BRIGHT : WUXIA_BORDER_SUBTLE);
-            if (ctx->pointerReleased && CheckCollisionPointRec(ctx->pointerPos, sr)) {
+            if (DrawPigmentSwatch((Vector2){ swStart + i * (swR * 2.0f + 12.0f), dy + swR }, swR,
+                                  swDef->color, s_skinToneIdx == i, ctx)) {
                 s_skinToneIdx = i; s_nameFocused = false; SyncPreviewAppearance();
             }
         }
-        dy += swSize + 7.0f * s;
+        dy += swR * 2.0f + 14.0f * s;
 
-        // Hair color swatches (tints mat[0] only — gold/jade pins stay authentic!)
-        WuxiaUI_DrawText("MÀU TÓC", dx, dy + 4.0f, 10.5f, WUXIA_TEXT_MUTED);
+        WuxiaUI_DrawTextMedium("MÀU TÓC", dx, dy + 3.0f, 10.5f, WUXIA_TEXT_MUTED);
         for (int i = 0; i < APPEARANCE_HAIR_COLOR_COUNT; ++i) {
             const AppearanceSwatch *hcDef = Appearance_GetHairColor(i);
-            Rectangle hr = { swStart + i * (swSize + 8.0f), dy, swSize, swSize };
-            Color vis = (i == 0) ? (Color){ 30, 32, 40, 255 } : hcDef->color;
-            DrawRectangleRec(hr, vis);
-            DrawRectangleLinesEx(hr, s_hairColorIdx == i ? 2.2f : 1.0f, s_hairColorIdx == i ? WUXIA_GOLD_BRIGHT : WUXIA_BORDER_SUBTLE);
-            if (ctx->pointerReleased && CheckCollisionPointRec(ctx->pointerPos, hr)) {
+            Color vis = (i == 0) ? (Color){ 32, 29, 26, 255 } : hcDef->color;
+            if (DrawPigmentSwatch((Vector2){ swStart + i * (swR * 2.0f + 12.0f), dy + swR }, swR,
+                                  vis, s_hairColorIdx == i, ctx)) {
                 s_hairColorIdx = i; s_nameFocused = false; s_closeUp = true; SyncPreviewAppearance();
             }
         }
     } else {
-        // 11 live Face Morph Sliders (zero seam, instant CPU bind-buffer update)
-        float slH = fminf(24.0f * s, (p.y + p.height - dy - 102.0f * s) / (float)FACE_MORPH_COUNT);
+        float slH = fminf(26.0f * s, (sh - dy - 106.0f * s) / (float)FACE_MORPH_COUNT);
         bool anyMoved = false;
         for (int c = 0; c < FACE_MORPH_COUNT; ++c) {
             if (DrawMorphSlider((Rectangle){ dx, dy + c * slH, dw, slH },
@@ -681,21 +662,19 @@ UICharCreateAction UI_CharCreate_UpdateDraw(float dt) {
             Appearance_ApplyToInstance(&s_previewInst, s_skinToneIdx, s_hairColorIdx,
                                        s_faceDetailId, s_morphs, FACE_MORPH_COUNT);
         }
-        if (WuxiaUI_DrawButton((Rectangle){ dx, dy + FACE_MORPH_COUNT * slH + 6.0f * s, 128.0f * s, 26.0f * s },
-                               "Đặt lại ngũ quan", WUXIA_TEXT_MUTED, false, 11.0f * s)) {
+        if (WuxiaUI_DrawButton((Rectangle){ dx, dy + FACE_MORPH_COUNT * slH + 10.0f * s, 140.0f * s, 28.0f * s },
+                               "Đặt Lại Ngũ Quan", WUXIA_TEXT_MUTED, false, 11.2f * s)) {
             memset(s_morphs, 0, sizeof(s_morphs));
             Appearance_ApplyToInstance(&s_previewInst, s_skinToneIdx, s_hairColorIdx,
                                        s_faceDetailId, s_morphs, FACE_MORPH_COUNT);
         }
     }
 
-    float btnY = p.y + p.height - 56.0f * s;
-    WuxiaUI_DrawSpecularRule(dx, btnY - 10.0f * s, dw, WUXIA_GOLD, true);
-    bool confirm = WuxiaUI_DrawButton((Rectangle){ dx, btnY, dw, 42.0f * s },
-                                      "BƯỚC VÀO BÃI DÂU [ENTER]", WUXIA_GOLD_BRIGHT, true, 15.0f * s);
-    if (!confirm && IsKeyPressed(KEY_ENTER) && s_nameBuf[0] != '\0') {
-        confirm = true;
-    }
+    float btnY = sh - 66.0f * s;
+    WuxiaUI_DrawSpecularRule(dx, btnY - 12.0f * s, dw, WUXIA_GOLD, true);
+    bool confirm = WuxiaUI_DrawButton((Rectangle){ dx, btnY, dw, 44.0f * s },
+                                      "BƯỚC VÀO BÃI DÂU  [ENTER]", WUXIA_GOLD_BRIGHT, true, 15.0f * s);
+    if (!confirm && IsKeyPressed(KEY_ENTER) && s_nameBuf[0] != '\0') confirm = true;
 
     if (confirm) {
         CommitSelectionToGlobals();

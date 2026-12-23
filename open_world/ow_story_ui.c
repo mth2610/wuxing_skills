@@ -125,10 +125,10 @@ static void DrawTitleCard(void) {
     float bh = 128.0f * s;
     float by = sh * 0.25f - bh * 0.5f;
     DrawRectangleGradientV(0, (int)(by - 18.0f * s), (int)sw, (int)(18.0f * s),
-                           BLANK, ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha));
-    DrawRectangle(0, (int)by, (int)sw, (int)bh, ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha));
+                           BLANK, ColorAlpha(WUXIA_INK_VOID, 0.80f * alpha));
+    DrawRectangle(0, (int)by, (int)sw, (int)bh, ColorAlpha(WUXIA_INK_VOID, 0.80f * alpha));
     DrawRectangleGradientV(0, (int)(by + bh), (int)sw, (int)(22.0f * s),
-                           ColorAlpha((Color){ 6, 8, 13, 255 }, 0.78f * alpha), BLANK);
+                           ColorAlpha(WUXIA_INK_VOID, 0.80f * alpha), BLANK);
 
     float ruleW = fminf(sw * 0.58f, 640.0f * s) * (0.6f + 0.4f * alpha);
     float rx = sw * 0.5f - ruleW * 0.5f;
@@ -157,8 +157,8 @@ static void DrawDialogueOverlay(void) {
 
     // Cinematic letterbox strips framing story scenes
     float barH = 38.0f * s;
-    DrawRectangle(0, 0, (int)sw, (int)barH, (Color){ 4, 6, 10, 215 });
-    DrawRectangle(0, (int)(sh - 14.0f * s), (int)sw, (int)(14.0f * s), (Color){ 4, 6, 10, 215 });
+    DrawRectangle(0, 0, (int)sw, (int)barH, ColorAlpha(WUXIA_INK_VOID, 0.86f));
+    DrawRectangle(0, (int)(sh - 14.0f * s), (int)sw, (int)(14.0f * s), ColorAlpha(WUXIA_INK_VOID, 0.86f));
     DrawLineEx((Vector2){ 0.0f, barH }, (Vector2){ sw, barH }, 1.0f, ColorAlpha(WUXIA_GOLD_DIM, 0.35f));
 
     bool isNarration = (!v.speakerName || v.speakerName[0] == '\0' || strcmp(v.speakerName, "Bãi Dâu") == 0);
@@ -242,7 +242,7 @@ static void DrawTravelModal(void) {
     const PlayerProfile *prof = PlayerProfile_GetGlobal();
     int curRealm = GameScreen_GetExploreRealm();
 
-    DrawRectangle(0, 0, (int)sw, (int)sh, (Color){ 6, 8, 14, 210 });
+    DrawRectangle(0, 0, (int)sw, (int)sh, ColorAlpha(WUXIA_INK_VOID, 0.82f));
     float pw = fminf(780.0f * s, sw - 32.0f * s);
     float ph = fminf(470.0f * s, sh - 40.0f * s);
     Rectangle p = { sw * 0.5f - pw * 0.5f, sh * 0.5f - ph * 0.5f, pw, ph };
@@ -271,8 +271,7 @@ static void DrawTravelModal(void) {
         Rectangle card = { p.x + 20.0f * s, rowY + (float)i * (rowH + 8.0f * s), p.width - 40.0f * s, rowH };
         bool isHere = (c->realmId == curRealm);
         bool danger = ((int)prof->cultivationRealm < c->recRealm);
-        DrawRectangleRec(card, isHere ? (Color){ 28, 36, 46, 235 } : (Color){ 16, 20, 28, 220 });
-        DrawRectangleLinesEx(card, 1.2f, isHere ? WUXIA_GOLD_BRIGHT : ColorAlpha(c->accent, 0.55f));
+        WuxiaUI_DrawListRowBg(card, isHere ? WUXIA_GOLD_BRIGHT : c->accent, isHere, false, (i & 1) == 0);
 
         WuxiaUI_DrawText(TextFormat("%d. %s  [%s]", i + 1, c->nameVN, c->elemVN),
                          card.x + 14.0f * s, card.y + 10.0f * s, 15.0f * s, c->accent);

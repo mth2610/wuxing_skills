@@ -600,6 +600,7 @@ int main(int argc, char **argv) {
   const char *verifyDir = NULL;
   const char *verifyHairDir = NULL;
   const char *verifyGroomDir = NULL;
+  const char *verifyUIDir = NULL;
   char verifySave[1024];
   BaiDauVerifyResult storyResult = BAI_DAU_VERIFY_RUNNING;
   const char *baiDauSavePath = "assets/saves/bai_dau_episode_1.sav";
@@ -631,6 +632,9 @@ int main(int argc, char **argv) {
       }
       else if (strcmp(argv[i], "--verify-groom") == 0 && i + 1 < argc) {
           verifyGroomDir = argv[++i];
+      }
+      else if (strcmp(argv[i], "--verify-ui") == 0 && i + 1 < argc) {
+          verifyUIDir = argv[++i];
       }
       else if (strcmp(argv[i], "--bai-dau-save") == 0) {
           if (i + 1 >= argc || argv[i + 1][0] == '-' || !argv[i + 1][0]) {
@@ -806,7 +810,8 @@ int main(int argc, char **argv) {
   }
   if (verifyHairDir && !DirectoryExists(verifyHairDir)) MakeDirectory(verifyHairDir);
   if (verifyGroomDir && !DirectoryExists(verifyGroomDir)) MakeDirectory(verifyGroomDir);
-  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL || verifyHairDir != NULL || verifyGroomDir != NULL;
+  if (verifyUIDir && !DirectoryExists(verifyUIDir)) MakeDirectory(verifyUIDir);
+  bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL || verifyHairDir != NULL || verifyGroomDir != NULL || verifyUIDir != NULL;
 
   unsigned int configFlags = 0;
   if (headlessMode && !benchmarkVisible) {
@@ -1240,6 +1245,14 @@ int main(int argc, char **argv) {
       menuFadePhase = 0;
       UI_CharCreate_Open(true);
   }
+  if (verifyUIDir) {
+      menuFadeAlpha = 0.0f;
+      menuFadePhase = 0;
+      currentScreen = SCREEN_TEST_HUB;
+      if (Entity_GetAgent(player.agentId) == NULL) {
+          player.agentId = Entity_SpawnAgent((Vector3){ 0, 0, 0 }, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
+      }
+  }
   // Dev: WUXING_MAP=<name substring> forces the active map (case-insensitive)
   // so headless verify/screenshot runs can target a specific world.
   {
@@ -1575,6 +1588,83 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (verifyUIDir) {
+        static int s_uiIdx = 0;
+        static int s_uiWarm = 0;
+        if (s_uiIdx >= 7) break;
+        if (s_uiWarm == 0) {
+            UI_Hub_CloseModal();
+            if (s_uiIdx == 4) {
+                PlayerWardrobe *pw = Wardrobe_GetGlobalPlayer();
+                ModularInstance *mi = Wardrobe_GetGlobalModularInstance();
+                if (pw && mi) {
+                    PlayerWardrobe_UnlockItem(pw, "male_body");
+                    PlayerWardrobe_UnlockItem(pw, "ao_giao_linh");
+                    PlayerWardrobe_UnlockItem(pw, "quan_wuxia");
+                    PlayerWardrobe_UnlockItem(pw, "non_la_hiep_khach");
+                    PlayerWardrobe_Equip(pw, "male_body");
+                    PlayerWardrobe_Equip(pw, "ao_giao_linh");
+                    PlayerWardrobe_Equip(pw, "quan_wuxia");
+                    PlayerWardrobe_Equip(pw, "non_la_hiep_khach");
+                    PlayerWardrobe_ApplyToInstance(pw, mi);
+                    UI_Wardrobe_Open(pw, mi);
+                    UI_Wardrobe_SetPreviewYaw(0.28f);
+                }
+            } else if (s_uiIdx == 2) {
+                UI_Hub_OpenModal(0);
+            } else if (s_uiIdx == 3) {
+                UI_Hub_OpenModal(2);
+            }
+        }
+        BeginDrawing();
+        ClearBackground((Color){ 12, 11, 9, 255 });
+        WuxiaUI_DrawBackdropWash(0.95f);
+        WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 24, WUXIA_GOLD_BRIGHT);
+        int tmpP = 0;
+        if (s_uiIdx == 0) {
+            (void)UI_DevDrawer_UpdateDrawHome(&tmpP, menuJoinInput, (int)sizeof(menuJoinInput), NULL);
+        } else if (s_uiIdx == 1) {
+            (void)UI_Hub_UpdateDrawMain(&tmpP, menuJoinInput, (int)sizeof(menuJoinInput), NULL);
+        } else if (s_uiIdx == 2 || s_uiIdx == 3) {
+            UI_Hub_UpdateDrawModal();
+        } else if (s_uiIdx == 4) {
+            UI_Wardrobe_UpdateDraw(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance(), 1.0f / 60.0f);
+        } else if (s_uiIdx == 5) {
+            (void)UI_LobbyUpdateDraw("WUX88", true);
+        } else if (s_uiIdx == 6) {
+            WuxiaUI_BeginFrame(false);
+            UI_DrawCompassMinimap((Vector3){ 0, 0, 0 }, 0.3f, (Vector3){ 18, 0, 22 }, true, true);
+            bool uH = false, uM = false;
+            UI_DrawPlayerVitals(player.agentId, 5, 3, &uH, &uM);
+            UI_DrawOverlay(player.agentId);
+            float sw = (float)GetScreenWidth();
+            float bw = 460.0f;
+            WuxiaUI_DrawTextTitleCentered("HẮC DIỆN TÔN GIẢ", (Rectangle){ sw * 0.5f - bw * 0.5f, 18.0f, bw, 24.0f }, 18.0f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawSleekBar((Rectangle){ sw * 0.5f - bw * 0.5f, 44.0f, bw, 9.5f }, 0.64f, 0.78f,
+                                 (Color){ 136, 36, 34, 255 }, (Color){ 198, 76, 62, 255 }, true);
+            WuxiaUI_DrawSpecularRule(sw * 0.5f - bw * 0.5f + 12.0f, 58.0f, bw - 24.0f, WUXIA_GOLD, true);
+            Rectangle vr = { sw * 0.5f - 250.0f, 220.0f, 500.0f, 88.0f };
+            WuxiaUI_DrawRibbon(vr, WUXIA_GOLD);
+            WuxiaUI_DrawTextTitleCentered("CHIẾN THẮNG", (Rectangle){ vr.x, vr.y + 8.0f, vr.width, 48.0f }, 42.0f, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawTextCentered("Nhấn ENTER để tiếp tục", (Rectangle){ vr.x, vr.y + 56.0f, vr.width, 24.0f }, 14.5f, WUXIA_PARCHMENT);
+        }
+        EndDrawing();
+        if (++s_uiWarm >= 3) {
+            static const char *kNames[7] = {
+                "01_test_hub.png", "02_main_menu.png", "03_hub_modal_skills.png",
+                "04_hub_modal_story.png", "05_wardrobe.png", "06_lobby.png", "07_combat_hud.png"
+            };
+            char outPath[1024];
+            snprintf(outPath, sizeof(outPath), "%s/%s", verifyUIDir, kNames[s_uiIdx]);
+            Image img = LoadImageFromScreen();
+            if (!ExportImage(img, outPath)) captureExportFailed = true;
+            UnloadImage(img);
+            s_uiWarm = 0;
+            s_uiIdx++;
+        }
+        continue;
+    }
+
     if (currentScreen == SCREEN_TEST_HUB) {
         // Instant-boot 4-choice Test Launchpad (never preloads LAM_KINH 3D scene!)
         if (menuOnlinePending != 0) {
@@ -1598,9 +1688,8 @@ int main(int argc, char **argv) {
         }
 
         BeginDrawing();
-        ClearBackground((Color){ 9, 12, 18, 255 });
-        DrawRectangleGradientV(0, 0, GetScreenWidth(), GetScreenHeight(),
-                               (Color){ 17, 22, 32, 255 }, (Color){ 7, 9, 14, 255 });
+        ClearBackground((Color){ 12, 11, 9, 255 });
+        WuxiaUI_DrawBackdropWash(0.92f);
         WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 22, WUXIA_GOLD_BRIGHT);
 
         int testParam = 0;
@@ -1789,9 +1878,8 @@ int main(int argc, char **argv) {
             EndMode3D();
             WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 32, WUXIA_GOLD_BRIGHT);
         } else {
-            ClearBackground((Color){ 10, 14, 22, 255 });
-            DrawRectangleGradientV(0, 0, GetScreenWidth(), GetScreenHeight(),
-                                   (Color){ 18, 24, 34, 255 }, (Color){ 8, 10, 15, 255 });
+            ClearBackground((Color){ 12, 11, 9, 255 });
+            WuxiaUI_DrawBackdropWash(0.92f);
             WuxiaUI_DrawAmbientMotes((float)g_totalElapsed, 28, WUXIA_GOLD_BRIGHT);
         }
 

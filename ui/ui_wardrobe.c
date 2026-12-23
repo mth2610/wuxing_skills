@@ -1,5 +1,5 @@
 // ui/ui_wardrobe.c
-// Interactive Wuxia Wardrobe & Equipment Selection UI — Unified "Where Winds Meet" Theme.
+// Interactive Wuxia Wardrobe & Equipment UI — Frameless "Where Winds Meet" Open-Stage Aesthetic.
 #include "ui/ui_wardrobe.h"
 #include "ui/ui.h"
 #include "ui/ui_theme.h"
@@ -22,38 +22,39 @@ static RenderTexture2D s_previewTarget;
 static bool        s_cameraInit = false;
 static bool        s_justOpened = false;
 static float       s_listScroll = 0.0f;
+static float       s_slotScroll = 0.0f;
 
 static Color GetRarityColor(WardrobeRarity rarity) {
     switch (rarity) {
-        case WARDROBE_RARITY_COMMON:    return (Color){ 210, 215, 225, 255 };
-        case WARDROBE_RARITY_UNCOMMON:  return (Color){ 80, 220, 135, 255 };
-        case WARDROBE_RARITY_RARE:      return (Color){ 70, 165, 255, 255 };
-        case WARDROBE_RARITY_EPIC:      return (Color){ 195, 105, 255, 255 };
-        case WARDROBE_RARITY_LEGENDARY: return (Color){ 255, 215, 60, 255 };
-        default:                        return RAYWHITE;
+        case WARDROBE_RARITY_COMMON:    return (Color){ 214, 206, 192, 255 };
+        case WARDROBE_RARITY_UNCOMMON:  return WUXIA_JADE;
+        case WARDROBE_RARITY_RARE:      return WUXIA_AZURE;
+        case WARDROBE_RARITY_EPIC:      return (Color){ 186, 140, 212, 255 };
+        case WARDROBE_RARITY_LEGENDARY: return WUXIA_GOLD_BRIGHT;
+        default:                        return WUXIA_TEXT_PRIMARY;
     }
 }
 
 static const char* GetRarityName(WardrobeRarity rarity) {
     switch (rarity) {
-        case WARDROBE_RARITY_COMMON:    return "PHỔ THÔNG";
-        case WARDROBE_RARITY_UNCOMMON:  return "TINH XẢO";
-        case WARDROBE_RARITY_RARE:      return "HIẾM";
-        case WARDROBE_RARITY_EPIC:      return "SỬ THI";
-        case WARDROBE_RARITY_LEGENDARY: return "TRUYỀN THUYẾT";
-        default:                        return "VÔ HỆ";
+        case WARDROBE_RARITY_COMMON:    return "Phổ Thông";
+        case WARDROBE_RARITY_UNCOMMON:  return "Tinh Xảo";
+        case WARDROBE_RARITY_RARE:      return "Hiếm";
+        case WARDROBE_RARITY_EPIC:      return "Sử Thi";
+        case WARDROBE_RARITY_LEGENDARY: return "Truyền Thuyết";
+        default:                        return "Vô Hệ";
     }
 }
 
 static Color GetElementColor(WardrobeElement elem) {
     switch (elem) {
-        case WARDROBE_ELEM_METAL: return (Color){ 255, 228, 125, 255 };
-        case WARDROBE_ELEM_WOOD:  return (Color){ 85, 220, 100, 255 };
-        case WARDROBE_ELEM_WATER: return (Color){ 75, 170, 255, 255 };
-        case WARDROBE_ELEM_FIRE:  return (Color){ 255, 90, 70, 255 };
-        case WARDROBE_ELEM_EARTH: return (Color){ 225, 170, 90, 255 };
-        case WARDROBE_ELEM_TAIJI: return (Color){ 245, 245, 255, 255 };
-        default:                  return (Color){ 160, 165, 175, 255 };
+        case WARDROBE_ELEM_METAL: return (Color){ 228, 208, 152, 255 };
+        case WARDROBE_ELEM_WOOD:  return (Color){ 116, 184, 134, 255 };
+        case WARDROBE_ELEM_WATER: return (Color){ 112, 162, 196, 255 };
+        case WARDROBE_ELEM_FIRE:  return (Color){ 208, 102, 82, 255 };
+        case WARDROBE_ELEM_EARTH: return (Color){ 204, 166, 108, 255 };
+        case WARDROBE_ELEM_TAIJI: return WUXIA_TEXT_PRIMARY;
+        default:                  return WUXIA_TEXT_MUTED;
     }
 }
 
@@ -71,23 +72,23 @@ static const char* GetElementName(WardrobeElement elem) {
 
 static const char* GetSlotName(ModularSlot slot) {
     switch (slot) {
-        case MODULAR_SLOT_FULL_OUTFIT: return "NGUYÊN BỘ (TRƯỜNG BÀO)";
-        case MODULAR_SLOT_BASE_BODY:   return "THÂN THỂ";
-        case MODULAR_SLOT_TORSO:       return "Y PHỤC (ÁO)";
-        case MODULAR_SLOT_LEGS:        return "HẠ PHỤC (QUẦN)";
-        case MODULAR_SLOT_BOOTS:       return "CHIẾN HÀI (GIÀY)";
-        case MODULAR_SLOT_BRACERS:     return "HỘ UYỂN (CỔ TAY)";
-        case MODULAR_SLOT_HEADGEAR:    return "NÓN LÁ / MŨ";
-        case MODULAR_SLOT_MASK:        return "MẶT NẠ / KHĂN CHE";
-        case MODULAR_SLOT_WAIST:       return "NGỌC BỘI / ĐAI LƯNG";
-        case MODULAR_SLOT_BACK:        return "PHI PHONG / VỎ KIẾM";
-        case MODULAR_SLOT_WEAPON_R:    return "BINH KHÍ (VŨ KHÍ)";
-        case MODULAR_SLOT_WEAPON_L:    return "TẢ BINH KHÍ";
-        case MODULAR_SLOT_HEAD:        return "KHUÔN MẶT (HEAD)";
-        case MODULAR_SLOT_HAIR:        return "MÁI TÓC";
-        case MODULAR_SLOT_EYEBROWS:    return "LÔNG MÀY / MI";
-        case MODULAR_SLOT_BEARD:       return "RÂU";
-        default:                       return "TRANG BỊ";
+        case MODULAR_SLOT_FULL_OUTFIT: return "Nguyên Bộ";
+        case MODULAR_SLOT_BASE_BODY:   return "Thân Hình";
+        case MODULAR_SLOT_HEAD:        return "Diện Mạo";
+        case MODULAR_SLOT_HAIR:        return "Mái Tóc";
+        case MODULAR_SLOT_EYEBROWS:    return "Chân Mày";
+        case MODULAR_SLOT_BEARD:       return "Râu & Tóc Mai";
+        case MODULAR_SLOT_TORSO:       return "Y Phục";
+        case MODULAR_SLOT_LEGS:        return "Hạ Phục";
+        case MODULAR_SLOT_BOOTS:       return "Chiến Hài";
+        case MODULAR_SLOT_BRACERS:     return "Hộ Uyển";
+        case MODULAR_SLOT_HEADGEAR:    return "Nón & Mũ";
+        case MODULAR_SLOT_MASK:        return "Mặt Nạ";
+        case MODULAR_SLOT_WAIST:       return "Ngọc Bội & Đai";
+        case MODULAR_SLOT_BACK:        return "Vỏ Kiếm & Áo Choàng";
+        case MODULAR_SLOT_WEAPON_R:    return "Binh Khí";
+        case MODULAR_SLOT_WEAPON_L:    return "Tả Binh Khí";
+        default:                       return "Trang Bị";
     }
 }
 
@@ -118,6 +119,7 @@ void UI_Wardrobe_Open(PlayerWardrobe *pw, ModularInstance *inst) {
     s_isOpen = true;
     s_justOpened = true;
     s_listScroll = 0.0f;
+    s_slotScroll = 0.0f;
     s_previewYaw = 0.0f;
     s_isDragging = false;
 
@@ -154,18 +156,18 @@ static void DrawPreview(ModularInstance *inst, Rectangle bounds, float dt) {
     }
     if (!IsRenderTextureValid(s_previewTarget)) return;
 
-    // Give the 3D preview its own viewport and depth buffer before compositing it into the UI.
+    // Dedicated viewport and depth buffer for clean 3D preview compositing
     BeginTextureMode(s_previewTarget);
     ClearBackground(BLANK);
     BeginMode3D(s_previewCamera);
 
     ModularInstance_Update(inst, dt, false);
 
-    DrawCylinder((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 20, 22, 30, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.09f, 0.0f }, 1.05f, 1.05f, 0.05f, 36, (Color){ 90, 80, 55, 180 });
-    DrawCylinder((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, (Color){ 28, 32, 42, 255 });
-    DrawCylinderWires((Vector3){ 0.0f, -0.04f, 0.0f }, 0.88f, 0.88f, 0.05f, 36, WUXIA_GOLD);
-    DrawCylinder((Vector3){ 0.0f, 0.005f, 0.0f }, 0.74f, 0.74f, 0.01f, 36, (Color){ 36, 40, 52, 255 });
+    // Subtle lacquered stone dais with soft antique-gold halo rings (no harsh wireframes)
+    DrawCylinder((Vector3){ 0.0f, -0.07f, 0.0f }, 1.18f, 1.24f, 0.05f, 48, (Color){ 16, 14, 12, 240 });
+    DrawCylinder((Vector3){ 0.0f, -0.025f, 0.0f }, 0.92f, 0.96f, 0.03f, 48, (Color){ 28, 24, 19, 245 });
+    DrawCircle3D((Vector3){ 0.0f, -0.004f, 0.0f }, 0.94f, (Vector3){ 1.0f, 0.0f, 0.0f }, 90.0f, ColorAlpha(WUXIA_GOLD, 0.65f));
+    DrawCircle3D((Vector3){ 0.0f, -0.004f, 0.0f }, 1.16f, (Vector3){ 1.0f, 0.0f, 0.0f }, 90.0f, ColorAlpha(WUXIA_GOLD_DIM, 0.35f));
 
     Vector3 position = inst->position;
     float yaw = inst->yaw;
@@ -194,6 +196,7 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
     const WuxiaUIContext *ctx = WuxiaUI_GetContext();
     Vector2 mouse = ctx->pointerPos;
     bool clicked  = ctx->pointerReleased;
+    float s       = ctx->scale;
 
     const bool openedThisFrame = s_justOpened;
     if (s_justOpened) {
@@ -206,61 +209,82 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
     float screenW = ctx->screenW;
     float screenH = ctx->screenH;
 
-    // 1. Dark translucent backdrop
-    DrawRectangle(0, 0, (int)screenW, (int)screenH, (Color){ 8, 10, 15, 244 });
+    // 1. Atmospheric sumi-e karst mountain backdrop & subtle warm ambient motes
+    WuxiaUI_DrawBackdropWash(0.95f);
 
-    // 2. Top Header Bar
-    Rectangle headerRec = { 20.0f, 14.0f, screenW - 40.0f, 56.0f };
-    WuxiaUI_DrawPanel(headerRec, WUXIA_GOLD, true);
+    float leftW   = fminf(268.0f * s, screenW * 0.23f);
+    float rightW  = fminf(400.0f * s, screenW * 0.34f);
+    float stageX  = leftW;
+    float stageW  = fmaxf(260.0f, screenW - leftW - rightW);
+    Vector2 heroC = { stageX + stageW * 0.5f, screenH * 0.52f };
 
-    WuxiaUI_DrawDiamond((Vector2){ 38.0f, 34.0f }, 6.0f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawTextTitle("TỦ ĐỒ HIỆP KHÁCH", 52.0f, 18.0f, 22.0f, WUXIA_GOLD_BRIGHT);
-    WuxiaUI_DrawText("Kho Trang Bị & Bộ Sưu Tập Giang Hồ", 52.0f, 44.0f, 12.0f, WUXIA_TEXT_MUTED);
+    // Soft warm candlelight halo behind the 3D hero silhouette
+    WuxiaUI_DrawRadialSpotlight(heroC, stageW * 0.56f, screenH * 0.54f,
+                                ColorAlpha((Color){ 168, 146, 112, 255 }, 0.16f));
+    WuxiaUI_DrawAmbientMotes((float)GetTime(), 20, WUXIA_GOLD_BRIGHT);
 
-    // Combat Stance Banner in Center
-    CombatStance stance = PlayerWardrobe_GetCombatStance(pw);
-    float bannerW = fminf(320.0f, screenW * 0.28f);
-    Rectangle stanceRec = { screenW * 0.5f - bannerW * 0.5f, 20.0f, bannerW, 44.0f };
-    if (stance == COMBAT_STANCE_SWORD) {
-        WuxiaUI_DrawPanel(stanceRec, WUXIA_GOLD_BRIGHT, false);
-        WuxiaUI_DrawTextCentered("THẾ VÕ: KIẾM PHÁP",
-                                 (Rectangle){ stanceRec.x, stanceRec.y + 4.0f, stanceRec.width, 20.0f },
-                                 14.5f, WUXIA_GOLD_BRIGHT);
-        WuxiaUI_DrawTextCentered("Khai mở Trảm, Đâm, Đỡ, Gạt",
-                                 (Rectangle){ stanceRec.x, stanceRec.y + 23.0f, stanceRec.width, 16.0f },
-                                 11.0f, WUXIA_TEXT_MUTED);
-    } else {
-        WuxiaUI_DrawPanel(stanceRec, WUXIA_AZURE, false);
-        WuxiaUI_DrawTextCentered("THẾ VÕ: QUYỀN CƯỚC",
-                                 (Rectangle){ stanceRec.x, stanceRec.y + 4.0f, stanceRec.width, 20.0f },
-                                 14.5f, WUXIA_AZURE);
-        WuxiaUI_DrawTextCentered("Khai mở Quyền, Chưởng, Cước, Vận khí",
-                                 (Rectangle){ stanceRec.x, stanceRec.y + 23.0f, stanceRec.width, 16.0f },
-                                 11.0f, WUXIA_TEXT_MUTED);
+    // Directional smoked-ink scrims framing the left & right floating rails (zero heavy box walls)
+    WuxiaUI_DrawGradientScrim((Rectangle){ 0.0f, 0.0f, leftW + 100.0f * s, screenH },
+                              ColorAlpha(WUXIA_INK_VOID, 0.78f), true);
+    WuxiaUI_DrawGradientScrim((Rectangle){ screenW - rightW - 110.0f * s, 0.0f, rightW + 110.0f * s, screenH },
+                              ColorAlpha(WUXIA_INK_VOID, 0.84f), false);
+
+    // 2. Open Center 3D Character Stage (drag anywhere in the middle vista)
+    Rectangle centerHit = { stageX + 10.0f, 76.0f * s, stageW - 20.0f, screenH - 120.0f * s };
+    if (ctx->pointerPressed && CheckCollisionPointRec(mouse, centerHit)) {
+        s_isDragging = true;
+        s_dragStartMouse = mouse;
+        s_dragStartYaw = s_previewYaw;
     }
+    if (s_isDragging) {
+        if (ctx->pointerDown) {
+            s_previewYaw = s_dragStartYaw + (mouse.x - s_dragStartMouse.x) * 0.014f;
+        } else {
+            s_isDragging = false;
+        }
+    }
+    DrawPreview(inst, (Rectangle){ stageX, 46.0f * s, stageW, screenH - 76.0f * s }, dt);
 
-    // Close Button (ignore the same-frame mouse release that opened the wardrobe)
-    if (WuxiaUI_DrawButton((Rectangle){ screenW - 146.0f, 22.0f, 114.0f, 38.0f },
-                           ctx->isTouchMode ? "ĐÓNG" : "ĐÓNG [ESC]", WUXIA_CRIMSON, false, 13.0f) &&
-        !openedThisFrame) {
+    // 3. Frameless Top Header Bar
+    DrawRectangleGradientV(0, 0, (int)screenW, (int)(84.0f * s),
+                           ColorAlpha(WUXIA_INK_VOID, 0.82f), ColorAlpha(WUXIA_INK_VOID, 0.0f));
+    WuxiaUI_DrawInkSeal((Vector2){ 42.0f * s, 38.0f * s }, 18.0f * s, "Y\nPHỤC", WUXIA_CRIMSON);
+    WuxiaUI_DrawTextTitle("TỦ ĐỒ HIỆP KHÁCH", 70.0f * s, 18.0f * s, 26.0f * s, WUXIA_GOLD_BRIGHT);
+    WuxiaUI_DrawText("Bộ Sưu Tập Y Phục & Binh Khí Giang Hồ", 72.0f * s, 48.0f * s, 11.5f * s, WUXIA_TEXT_MUTED);
+    WuxiaUI_DrawHairlineDivider(24.0f * s, 72.0f * s, screenW - 48.0f * s, ColorAlpha(WUXIA_GOLD_DIM, 0.36f), true);
+
+    // Center Unboxed Stance Ribbon Crest
+    CombatStance stance = PlayerWardrobe_GetCombatStance(pw);
+    float bannerW = fminf(300.0f * s, screenW * 0.25f);
+    Rectangle stanceRec = { stageX + stageW * 0.5f - bannerW * 0.5f, 16.0f * s, bannerW, 44.0f * s };
+    Color stCol = (stance == COMBAT_STANCE_SWORD) ? WUXIA_GOLD_BRIGHT : WUXIA_AZURE;
+    WuxiaUI_DrawRibbon(stanceRec, stCol);
+    WuxiaUI_DrawTextTitleCentered((stance == COMBAT_STANCE_SWORD) ? "THẾ VÕ · KIẾM PHÁP" : "THẾ VÕ · QUYỀN CƯỚC",
+                                  (Rectangle){ stanceRec.x, stanceRec.y + 3.0f * s, stanceRec.width, 22.0f * s },
+                                  15.0f * s, stCol);
+    WuxiaUI_DrawTextCentered((stance == COMBAT_STANCE_SWORD) ? "Trảm · Đâm · Đỡ · Gạt" : "Quyền · Chưởng · Cước · Khí",
+                             (Rectangle){ stanceRec.x, stanceRec.y + 24.0f * s, stanceRec.width, 16.0f * s },
+                             10.5f * s, WUXIA_TEXT_MUTED);
+
+    if (WuxiaUI_DrawIconPill((Rectangle){ screenW - 142.0f * s, 21.0f * s, 114.0f * s, 34.0f * s },
+                             WUXIA_ICON_CLOSE, "Đóng", ctx->isTouchMode ? NULL : "ESC",
+                             WUXIA_CRIMSON, false) && !openedThisFrame) {
         UI_Wardrobe_Close();
         return;
     }
 
-    // Layout Dimensions
-    float contentY = 78.0f;
-    float contentH = screenH - contentY - 18.0f;
-    float leftW   = fminf(246.0f, screenW * 0.21f);
-    float centerW = fminf(440.0f, screenW * 0.36f);
-    float rightW  = screenW - leftW - centerW - 60.0f;
+    // Bottom stage rotate hint
+    Rectangle promptRec = { stageX + stageW * 0.5f - 140.0f * s, screenH - 40.0f * s, 280.0f * s, 24.0f * s };
+    WuxiaUI_DrawHairlineDivider(promptRec.x, promptRec.y, promptRec.width, ColorAlpha(WUXIA_GOLD_DIM, 0.40f), true);
+    WuxiaUI_DrawTextCentered(ctx->isTouchMode ? "Vuốt ngang để xoay 360°" : "Kéo chuột trái để xoay 360°",
+                             promptRec, 11.2f * s, WUXIA_TEXT_MUTED);
 
-    Rectangle leftPanel   = { 20.0f, contentY, leftW, contentH };
-    Rectangle centerPanel = { 30.0f + leftW, contentY, centerW, contentH };
-    Rectangle rightPanel  = { 40.0f + leftW + centerW, contentY, rightW, contentH };
-
-    // LEFT PANEL: Slot Category Tabs
-    WuxiaUI_DrawPanel(leftPanel, WUXIA_BORDER_SUBTLE, true);
-    WuxiaUI_DrawSectionHeader(leftPanel.x + 14.0f, leftPanel.y + 12.0f, leftW - 28.0f, "CÁC BỘ PHẬN");
+    // 4. LEFT FLOATING RAIL: Slot Categories (frameless brush-highlighted rows!)
+    float contentY = 86.0f * s;
+    float contentH = screenH - contentY - 20.0f * s;
+    float lx = 22.0f * s;
+    float lw = leftW - 36.0f * s;
+    WuxiaUI_DrawSectionHeader(lx, contentY, lw, "CÁC BỘ PHẬN");
 
     ModularSlot slots[] = {
         MODULAR_SLOT_FULL_OUTFIT,
@@ -280,16 +304,24 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
         MODULAR_SLOT_WEAPON_R
     };
     int slotCount = (int)(sizeof(slots) / sizeof(slots[0]));
-    float slotRowH = fminf(49.0f, (contentH - 48.0f) / (float)slotCount - 4.0f);
-    float slotRowGap = 4.0f;
-    bool hasFullOutfit = (pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT][0] != '\0');
+    Rectangle slotClip = { lx - 4.0f, contentY + 28.0f * s, lw + 8.0f, contentH - 22.0f * s };
+    float slotRowH = fminf(39.0f * s, (slotClip.height) / (float)slotCount);
+    float maxSlotScroll = fmaxf(0.0f, (float)slotCount * slotRowH - slotClip.height);
+    if (CheckCollisionPointRec(mouse, slotClip)) {
+        s_slotScroll -= GetMouseWheelMove() * 44.0f;
+    }
+    if (s_slotScroll < 0.0f) s_slotScroll = 0.0f;
+    if (s_slotScroll > maxSlotScroll) s_slotScroll = maxSlotScroll;
 
+    bool hasFullOutfit = (pw->equippedIds[MODULAR_SLOT_FULL_OUTFIT][0] != '\0');
+    BeginScissorMode((int)slotClip.x, (int)slotClip.y, (int)slotClip.width, (int)slotClip.height);
     for (int i = 0; i < slotCount; i++) {
         ModularSlot sl = slots[i];
-        Rectangle rowRec = { leftPanel.x + 10.0f, leftPanel.y + 38.0f + i * (slotRowH + slotRowGap), leftW - 20.0f, slotRowH };
-        bool isSelected = (s_selectedSlot == sl);
-        bool isHover = CheckCollisionPointRec(mouse, rowRec);
+        Rectangle rowRec = { lx, slotClip.y + (float)i * slotRowH - s_slotScroll, lw, slotRowH - 2.0f };
+        if (rowRec.y + rowRec.height < slotClip.y || rowRec.y > slotClip.y + slotClip.height) continue;
 
+        bool isSelected = (s_selectedSlot == sl);
+        bool isHover = CheckCollisionPointRec(mouse, slotClip) && CheckCollisionPointRec(mouse, rowRec);
         if (clicked && isHover) {
             s_selectedSlot = sl;
             s_listScroll = 0.0f;
@@ -298,217 +330,193 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
             else s_selectedItemId[0] = '\0';
         }
 
-        Color rowBg  = isSelected ? (Color){ 48, 42, 26, 255 } : (isHover ? WUXIA_BG_CARD_HOV : WUXIA_BG_CARD);
-        Color rowBrd = isSelected ? WUXIA_GOLD_BRIGHT : (isHover ? WUXIA_GOLD : WUXIA_BORDER_SUBTLE);
-        DrawRectangleRec(rowRec, rowBg);
-        DrawRectangleLinesEx(rowRec, isSelected ? 1.5f : 1.0f, rowBrd);
-
+        WuxiaUI_DrawListRowBg(rowRec, WUXIA_GOLD, isSelected, isHover, false);
         if (isSelected) {
-            DrawRectangle((int)rowRec.x, (int)rowRec.y, 4, (int)rowRec.height, WUXIA_GOLD_BRIGHT);
-            WuxiaUI_DrawDiamond((Vector2){ rowRec.x + rowRec.width - 12.0f, rowRec.y + rowRec.height * 0.5f },
-                                3.5f, WUXIA_GOLD_BRIGHT, WHITE);
+            WuxiaUI_DrawDiamond((Vector2){ rowRec.x + rowRec.width - 10.0f, rowRec.y + rowRec.height * 0.5f },
+                                3.5f, WUXIA_GOLD_BRIGHT, WUXIA_GOLD);
         }
 
-        WuxiaUI_DrawText(GetSlotName(sl), rowRec.x + 10.0f, rowRec.y + 4.0f, 11.0f,
-                         isSelected ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
+        WuxiaUI_DrawTextMedium(GetSlotName(sl), rowRec.x + 12.0f, rowRec.y + 4.0f * s, 10.5f * s,
+                               isSelected ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
 
-        bool isSuppressedByOutfit = (hasFullOutfit && (sl == MODULAR_SLOT_TORSO || sl == MODULAR_SLOT_LEGS));
+        bool isSuppressed = (hasFullOutfit && (sl == MODULAR_SLOT_TORSO || sl == MODULAR_SLOT_LEGS));
         const char *equippedId = PlayerWardrobe_GetEquippedId(pw, sl);
-        if (isSuppressedByOutfit) {
-            WuxiaUI_DrawText("[Ẩn bởi Nguyên Bộ]", rowRec.x + 10.0f, rowRec.y + 21.0f, 11.0f, WUXIA_GOLD_DIM);
+        if (isSuppressed) {
+            WuxiaUI_DrawText("Ẩn bởi Nguyên Bộ", rowRec.x + 12.0f, rowRec.y + 19.0f * s, 11.2f * s, WUXIA_GOLD_DIM);
         } else if (equippedId && equippedId[0] != '\0') {
             const WardrobeCatalogItem *cat = Wardrobe_GetCatalogItem(equippedId);
             const char *dispName = cat ? cat->name : equippedId;
-            Color nameCol = cat ? GetRarityColor(cat->rarity) : RAYWHITE;
-            WuxiaUI_DrawText(dispName, rowRec.x + 10.0f, rowRec.y + 21.0f, 13.0f, nameCol);
+            WuxiaUI_DrawText(dispName, rowRec.x + 12.0f, rowRec.y + 19.0f * s, 12.6f * s,
+                             cat ? GetRarityColor(cat->rarity) : WUXIA_TEXT_PRIMARY);
         } else {
-            WuxiaUI_DrawText("<Để trống>", rowRec.x + 10.0f, rowRec.y + 21.0f, 12.0f, WUXIA_TEXT_MUTED);
+            WuxiaUI_DrawText("— Để trống", rowRec.x + 12.0f, rowRec.y + 19.0f * s, 11.5f * s,
+                             ColorAlpha(WUXIA_TEXT_MUTED, 0.58f));
         }
     }
+    EndScissorMode();
 
-    // CENTER PANEL: 3D Character Preview Stage
-    WuxiaUI_DrawPanel(centerPanel, WUXIA_BORDER_SUBTLE, true);
-    bool inCenter = CheckCollisionPointRec(mouse, centerPanel);
-    if (ctx->pointerPressed && inCenter) {
-        s_isDragging = true;
-        s_dragStartMouse = mouse;
-        s_dragStartYaw = s_previewYaw;
-    }
-    if (s_isDragging) {
-        if (ctx->pointerDown) {
-            float dx = mouse.x - s_dragStartMouse.x;
-            s_previewYaw = s_dragStartYaw + dx * 0.015f;
-        } else {
-            s_isDragging = false;
-        }
-    }
+    // 5. RIGHT FLOATING RAIL: Item Catalog & Details (zero box soup!)
+    float rx = screenW - rightW + 10.0f * s;
+    float rw = rightW - 34.0f * s;
+    float detailsH = 216.0f * s;
+    float gridH = contentH - detailsH - 22.0f * s;
 
-    DrawPreview(inst, (Rectangle){ centerPanel.x + 2.0f, centerPanel.y + 2.0f,
-                                   centerPanel.width - 4.0f, centerPanel.height - 4.0f }, dt);
+    WuxiaUI_DrawSectionHeader(rx, contentY, rw, TextFormat("KHO ĐỒ · %s", GetSlotName(s_selectedSlot)));
 
-    Rectangle promptRec = { centerPanel.x + centerPanel.width * 0.5f - 145.0f,
-                            centerPanel.y + centerPanel.height - 34.0f, 290.0f, 24.0f };
-    WuxiaUI_DrawRibbon(promptRec, WUXIA_GOLD);
-    WuxiaUI_DrawTextCentered(ctx->isTouchMode ? "Vuốt ngang để xoay 360°" : "Kéo chuột trái để xoay 360°",
-                             promptRec, 12.0f, WUXIA_TEXT_PRIMARY);
-
-    // RIGHT PANEL: Item Catalog & Details
-    float detailsH = 212.0f;
-    float gridH = contentH - detailsH - 12.0f;
-    Rectangle gridPanel    = { rightPanel.x, rightPanel.y, rightW, gridH };
-    Rectangle detailsPanel = { rightPanel.x, rightPanel.y + gridH + 12.0f, rightW, detailsH };
-
-    WuxiaUI_DrawPanel(gridPanel, WUXIA_BORDER_SUBTLE, true);
-    WuxiaUI_DrawSectionHeader(gridPanel.x + 14.0f, gridPanel.y + 12.0f, rightW - 28.0f,
-                              TextFormat("KHO ĐỒ: %s", GetSlotName(s_selectedSlot)));
-
-    Rectangle listClip = { gridPanel.x + 2.0f, gridPanel.y + 38.0f, gridPanel.width - 4.0f, gridPanel.height - 44.0f };
+    Rectangle listClip = { rx - 4.0f, contentY + 28.0f * s, rw + 8.0f, gridH - 28.0f * s };
     bool listHover = CheckCollisionPointRec(mouse, listClip);
     if (listHover) s_listScroll -= GetMouseWheelMove() * 48.0f;
     if (s_listScroll < 0.0f) s_listScroll = 0.0f;
-    {
-        int n = 0, tc = Wardrobe_GetCatalogCount();
-        for (int i = 0; i < tc; i++) { const WardrobeCatalogItem *it = Wardrobe_GetCatalogItemByIndex(i); if (it && it->slot == s_selectedSlot) n++; }
-        if (s_selectedSlot != MODULAR_SLOT_BASE_BODY) n++;
-        float maxScroll = (float)n * 64.0f - listClip.height + 8.0f;
-        if (maxScroll < 0.0f) maxScroll = 0.0f;
-        if (s_listScroll > maxScroll) s_listScroll = maxScroll;
-    }
-    float cardY = gridPanel.y + 40.0f - s_listScroll;
-    float cardH = 56.0f;
-    float cardGap = 8.0f;
-
-    bool canUnequipSlot = (s_selectedSlot != MODULAR_SLOT_BASE_BODY);
-    if (canUnequipSlot && cardY >= listClip.y) {
-        Rectangle emptyCard = { gridPanel.x + 12.0f, cardY, rightW - 24.0f, cardH };
-        bool isEquippedEmpty = (PlayerWardrobe_GetEquippedId(pw, s_selectedSlot)[0] == '\0');
-        bool hoverEmpty = listHover && CheckCollisionPointRec(mouse, emptyCard);
-
-        if (clicked && hoverEmpty) {
-            PlayerWardrobe_Unequip(pw, s_selectedSlot);
-            PlayerWardrobe_ApplyToInstance(pw, inst);
-            Wardrobe_SaveGlobal();
-            s_selectedItemId[0] = '\0';
-        }
-
-        Color emptyBg = isEquippedEmpty ? (Color){ 44, 25, 25, 255 } : (hoverEmpty ? WUXIA_BG_CARD_HOV : WUXIA_BG_CARD);
-        Color emptyBrd = isEquippedEmpty ? WUXIA_CRIMSON : (hoverEmpty ? WUXIA_GOLD : WUXIA_BORDER_SUBTLE);
-        DrawRectangleRec(emptyCard, emptyBg);
-        DrawRectangleLinesEx(emptyCard, isEquippedEmpty ? 1.5f : 1.0f, emptyBrd);
-
-        const char *emptyTitle = (s_selectedSlot == MODULAR_SLOT_WEAPON_R) ? "Tay Không (Quyền Cước) — Tháo vũ khí" :
-                                 (s_selectedSlot == MODULAR_SLOT_FULL_OUTFIT) ? "Mặc Đồ Ghép Món (Tháo Nguyên Bộ)" :
-                                 "<Không Trang Bị — Để Trống>";
-        WuxiaUI_DrawText(emptyTitle, emptyCard.x + 14.0f, emptyCard.y + 19.0f, 14.0f,
-                         isEquippedEmpty ? (Color){ 255, 130, 130, 255 } : WUXIA_TEXT_PRIMARY);
-        cardY += cardH + cardGap;
-    } else if (canUnequipSlot) {
-        cardY += cardH + cardGap;
-    }
 
     int totalCat = Wardrobe_GetCatalogCount();
+    int itemCount = (s_selectedSlot != MODULAR_SLOT_BASE_BODY) ? 1 : 0;
+    for (int i = 0; i < totalCat; i++) {
+        const WardrobeCatalogItem *it = Wardrobe_GetCatalogItemByIndex(i);
+        if (it && it->slot == s_selectedSlot) itemCount++;
+    }
+    float cardH = 54.0f * s;
+    float contentListH = (float)itemCount * cardH;
+    float maxScroll = fmaxf(0.0f, contentListH - listClip.height);
+    if (s_listScroll > maxScroll) s_listScroll = maxScroll;
+
+    float cardY = listClip.y - s_listScroll;
+    BeginScissorMode((int)listClip.x, (int)listClip.y, (int)listClip.width, (int)listClip.height);
+
+    bool canUnequipSlot = (s_selectedSlot != MODULAR_SLOT_BASE_BODY);
+    if (canUnequipSlot) {
+        Rectangle emptyCard = { rx, cardY, rw - 8.0f, cardH - 3.0f };
+        if (emptyCard.y + emptyCard.height >= listClip.y && emptyCard.y <= listClip.y + listClip.height) {
+            bool isEquippedEmpty = (PlayerWardrobe_GetEquippedId(pw, s_selectedSlot)[0] == '\0');
+            bool hoverEmpty = listHover && CheckCollisionPointRec(mouse, emptyCard);
+            if (clicked && hoverEmpty) {
+                PlayerWardrobe_Unequip(pw, s_selectedSlot);
+                PlayerWardrobe_ApplyToInstance(pw, inst);
+                Wardrobe_SaveGlobal();
+                s_selectedItemId[0] = '\0';
+            }
+            WuxiaUI_DrawListRowBg(emptyCard, WUXIA_CRIMSON, isEquippedEmpty, hoverEmpty, false);
+            const char *emptyTitle = (s_selectedSlot == MODULAR_SLOT_WEAPON_R) ? "Tay Không — Tháo binh khí"
+                                   : (s_selectedSlot == MODULAR_SLOT_FULL_OUTFIT) ? "Mặc Đồ Ghép Món — Tháo Nguyên Bộ"
+                                   : "Không trang bị — Để trống";
+            WuxiaUI_DrawText(emptyTitle, emptyCard.x + 14.0f, emptyCard.y + (emptyCard.height - 13.0f * s) * 0.5f,
+                             12.8f * s, isEquippedEmpty ? WUXIA_CRIMSON : WUXIA_TEXT_MUTED);
+        }
+        cardY += cardH;
+    }
+
+    int visIdx = 1;
     for (int i = 0; i < totalCat; i++) {
         const WardrobeCatalogItem *item = Wardrobe_GetCatalogItemByIndex(i);
         if (!item || item->slot != s_selectedSlot) continue;
 
-        Rectangle cardRec = { gridPanel.x + 12.0f, cardY, rightW - 24.0f, cardH };
-        if (cardY < listClip.y || cardY + cardH > listClip.y + listClip.height) { cardY += cardH + cardGap; continue; }
-        bool isOwned = PlayerWardrobe_HasItem(pw, item->id);
-        bool isEquipped = (strcmp(PlayerWardrobe_GetEquippedId(pw, s_selectedSlot), item->id) == 0);
-        bool isCardSelected = (strcmp(s_selectedItemId, item->id) == 0);
-        bool cardHover = listHover && CheckCollisionPointRec(mouse, cardRec);
+        Rectangle cardRec = { rx, cardY, rw - 8.0f, cardH - 3.0f };
+        if (cardRec.y + cardRec.height >= listClip.y && cardRec.y <= listClip.y + listClip.height) {
+            bool isOwned = PlayerWardrobe_HasItem(pw, item->id);
+            bool isEquipped = (strcmp(PlayerWardrobe_GetEquippedId(pw, s_selectedSlot), item->id) == 0);
+            bool isCardSelected = (strcmp(s_selectedItemId, item->id) == 0);
+            bool cardHover = listHover && CheckCollisionPointRec(mouse, cardRec);
 
-        if (clicked && cardHover) {
-            strncpy(s_selectedItemId, item->id, sizeof(s_selectedItemId) - 1);
-            if (!isEquipped) {
-                PlayerWardrobe_UnlockItem(pw, item->id);
-                PlayerWardrobe_Equip(pw, item->id);
-                PlayerWardrobe_ApplyToInstance(pw, inst);
-                Wardrobe_SaveGlobal();
+            if (clicked && cardHover) {
+                strncpy(s_selectedItemId, item->id, sizeof(s_selectedItemId) - 1);
+                if (!isEquipped) {
+                    PlayerWardrobe_UnlockItem(pw, item->id);
+                    PlayerWardrobe_Equip(pw, item->id);
+                    PlayerWardrobe_ApplyToInstance(pw, inst);
+                    Wardrobe_SaveGlobal();
+                }
             }
+
+            Color accent = isEquipped ? WUXIA_JADE : (isCardSelected ? WUXIA_GOLD_BRIGHT : GetElementColor(item->element));
+            WuxiaUI_DrawListRowBg(cardRec, accent, isEquipped || isCardSelected, cardHover, (visIdx & 1) == 0);
+
+            Color elemCol = GetElementColor(item->element);
+            WuxiaUI_DrawDiamond((Vector2){ cardRec.x + 16.0f, cardRec.y + 16.0f * s }, 4.2f,
+                                elemCol, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawTextMedium(GetElementName(item->element), cardRec.x + 27.0f, cardRec.y + 8.5f * s,
+                                   10.0f * s, elemCol);
+            WuxiaUI_DrawText(item->name, cardRec.x + 14.0f, cardRec.y + 24.5f * s, 14.0f * s,
+                             isOwned ? GetRarityColor(item->rarity) : WUXIA_TEXT_MUTED);
+
+            const char *tag = isEquipped ? "ĐANG DÙNG" : (isOwned ? "TRANG BỊ" : "CHƯA MỞ");
+            Color tagCol = isEquipped ? WUXIA_JADE : (isOwned ? WUXIA_GOLD : ColorAlpha(WUXIA_TEXT_MUTED, 0.72f));
+            WuxiaUI_DrawTextRight(tag, cardRec.x + cardRec.width - 10.0f, cardRec.y + 19.0f * s, 10.8f * s, tagCol);
         }
+        cardY += cardH;
+        visIdx++;
+    }
+    EndScissorMode();
 
-        Color cardBg = isCardSelected ? (Color){ 44, 40, 26, 255 } : (cardHover ? WUXIA_BG_CARD_HOV : WUXIA_BG_CARD);
-        Color cardBrd = isCardSelected ? WUXIA_GOLD_BRIGHT : (isEquipped ? WUXIA_JADE : (cardHover ? WUXIA_GOLD : WUXIA_BORDER_SUBTLE));
-        DrawRectangleRec(cardRec, cardBg);
-        DrawRectangleLinesEx(cardRec, (isEquipped || isCardSelected) ? 1.5f : 1.0f, cardBrd);
-        if (isEquipped || isCardSelected) {
-            DrawRectangle((int)cardRec.x, (int)cardRec.y, 4, (int)cardRec.height, isEquipped ? WUXIA_JADE : WUXIA_GOLD_BRIGHT);
-        }
-
-        Color elemCol = GetElementColor(item->element);
-        WuxiaUI_DrawText(TextFormat("[%s]", GetElementName(item->element)), cardRec.x + 14.0f, cardRec.y + 8.0f, 11.0f, elemCol);
-        WuxiaUI_DrawText(item->name, cardRec.x + 14.0f, cardRec.y + 26.0f, 14.5f,
-                         isOwned ? GetRarityColor(item->rarity) : WUXIA_TEXT_MUTED);
-
-        const char *tag = isEquipped ? "ĐANG DÙNG" : (isOwned ? "TRANG BỊ" : "CHƯA MỞ");
-        Color tagCol = isEquipped ? WUXIA_JADE : (isOwned ? WUXIA_GOLD : WUXIA_TEXT_MUTED);
-        WuxiaUI_DrawTextRight(tag, cardRec.x + cardRec.width - 14.0f, cardRec.y + 20.0f, 12.0f, tagCol);
-
-        cardY += cardH + cardGap;
+    // Minimalist hairline scrollbar
+    if (maxScroll > 1.0f) {
+        float trackX = rx + rw - 2.0f;
+        float thumbH = fmaxf(26.0f, listClip.height * (listClip.height / contentListH));
+        float thumbY = listClip.y + (s_listScroll / maxScroll) * (listClip.height - thumbH);
+        DrawRectangle((int)trackX, (int)listClip.y, 2, (int)listClip.height, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.30f));
+        DrawRectangle((int)trackX, (int)thumbY, 2, (int)thumbH, WUXIA_GOLD);
     }
 
-    // DETAILS PANEL
-    WuxiaUI_DrawPanel(detailsPanel, WUXIA_BORDER_SUBTLE, true);
+    // 6. BOTTOM-RIGHT DETAILS SECTION (clean rule separation, warm literary layout)
+    float dy = contentY + gridH + 14.0f * s;
+    WuxiaUI_DrawSpecularRule(rx, dy, rw, WUXIA_GOLD, true);
+    dy += 14.0f * s;
+
     const WardrobeCatalogItem *selItem = (s_selectedItemId[0] != '\0') ? Wardrobe_GetCatalogItem(s_selectedItemId) : NULL;
     if (selItem) {
         bool isEquipped = (strcmp(PlayerWardrobe_GetEquippedId(pw, selItem->slot), selItem->id) == 0);
         bool isOwned = PlayerWardrobe_HasItem(pw, selItem->id);
+        Color rc = GetRarityColor(selItem->rarity);
 
-        WuxiaUI_DrawDiamond((Vector2){ detailsPanel.x + 22.0f, detailsPanel.y + 19.0f }, 4.5f,
-                            GetRarityColor(selItem->rarity), WUXIA_GOLD_BRIGHT);
-        WuxiaUI_DrawText(selItem->name, detailsPanel.x + 34.0f, detailsPanel.y + 10.0f, 17.0f, GetRarityColor(selItem->rarity));
+        WuxiaUI_DrawDiamond((Vector2){ rx + 6.0f, dy + 11.0f * s }, 4.5f, rc, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawTextTitle(selItem->name, rx + 18.0f, dy - 1.0f, 19.5f * s, rc);
 
         const char *typeStr = (selItem->itemType == ITEM_TYPE_FULL_OUTFIT) ? "Nguyên Bộ" : "Món Lẻ";
-        WuxiaUI_DrawText(TextFormat("Phẩm chất: %s  ·  Ngũ Hành: %s  ·  Loại: %s",
+        WuxiaUI_DrawText(TextFormat("%s  ·  %s  ·  %s",
                                     GetRarityName(selItem->rarity), GetElementName(selItem->element), typeStr),
-                         detailsPanel.x + 16.0f, detailsPanel.y + 34.0f, 11.5f, WUXIA_TEXT_MUTED);
-
+                         rx, dy + 25.0f * s, 11.0f * s, WUXIA_TEXT_MUTED);
         WuxiaUI_DrawText(isOwned ? TextFormat("Lai lịch: %s", selItem->source)
                                  : TextFormat("Điều kiện: %s", selItem->unlockHint[0] ? selItem->unlockHint : selItem->source),
-                         detailsPanel.x + 16.0f, detailsPanel.y + 52.0f, 11.5f,
-                         isOwned ? WUXIA_GOLD : (Color){ 255, 165, 95, 255 });
+                         rx, dy + 42.0f * s, 11.0f * s, isOwned ? WUXIA_GOLD : WUXIA_CRIMSON);
 
         WuxiaUI_DrawTextWrapped(selItem->description,
-                                (Rectangle){ detailsPanel.x + 16.0f, detailsPanel.y + 72.0f, detailsPanel.width - 32.0f, 52.0f },
-                                12.0f, WUXIA_TEXT_PRIMARY, 4.0f);
+                                (Rectangle){ rx, dy + 62.0f * s, rw, 56.0f * s },
+                                12.0f * s, WUXIA_PARCHMENT, 4.0f);
 
         char statsSummary[192] = "";
         if (selItem->stats.bonusHealth > 0.0f)
-            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f Sinh Lực  ", selItem->stats.bonusHealth);
+            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f Sinh Lực   ", selItem->stats.bonusHealth);
         if (selItem->stats.bonusMana > 0.0f)
-            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f Chân Khí  ", selItem->stats.bonusMana);
+            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f Chân Khí   ", selItem->stats.bonusMana);
         if (selItem->stats.speedMultiplier > 1.0f)
-            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Thân Pháp  ", (selItem->stats.speedMultiplier - 1.0f) * 100.0f);
+            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Thân Pháp   ", (selItem->stats.speedMultiplier - 1.0f) * 100.0f);
         if (selItem->stats.elementalBonus > 0.0f)
-            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Sát Thương  ", selItem->stats.elementalBonus * 100.0f);
+            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Sát Thương   ", selItem->stats.elementalBonus * 100.0f);
         if (selItem->stats.elementalResist > 0.0f)
-            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Kháng Thủ  ", selItem->stats.elementalResist * 100.0f);
+            snprintf(statsSummary + strlen(statsSummary), sizeof(statsSummary) - strlen(statsSummary), "+%.0f%% Kháng Thủ   ", selItem->stats.elementalResist * 100.0f);
 
         if (statsSummary[0] != '\0') {
-            WuxiaUI_DrawText(TextFormat("Thuộc tính: %s", statsSummary), detailsPanel.x + 16.0f, detailsPanel.y + 132.0f, 12.0f, WUXIA_JADE);
+            WuxiaUI_DrawTextMedium(statsSummary, rx, dy + 122.0f * s, 11.5f * s, WUXIA_JADE);
         }
         if (selItem->stats.specialPerk[0] != '\0') {
-            WuxiaUI_DrawText(TextFormat("Đặc tính: %s", selItem->stats.specialPerk), detailsPanel.x + 16.0f, detailsPanel.y + 150.0f, 11.5f, WUXIA_AZURE);
+            WuxiaUI_DrawText(selItem->stats.specialPerk, rx, dy + 139.0f * s, 11.0f * s, WUXIA_AZURE);
         }
 
-        Rectangle actBtn = { detailsPanel.x + detailsPanel.width - 166.0f, detailsPanel.y + detailsPanel.height - 46.0f, 150.0f, 34.0f };
+        Rectangle actBtn = { rx, screenH - 58.0f * s, rw, 38.0f * s };
         if (isEquipped) {
             if (selItem->slot != MODULAR_SLOT_BASE_BODY) {
-                if (WuxiaUI_DrawButton(actBtn, "THÁO RA", WUXIA_CRIMSON, false, 13.0f)) {
+                if (WuxiaUI_DrawButton(actBtn, "THÁO TRANG BỊ", WUXIA_CRIMSON, false, 13.0f * s)) {
                     PlayerWardrobe_Unequip(pw, selItem->slot);
                     PlayerWardrobe_ApplyToInstance(pw, inst);
                     Wardrobe_SaveGlobal();
                 }
             }
         } else if (isOwned) {
-            if (WuxiaUI_DrawButton(actBtn, "TRANG BỊ NGAY", WUXIA_GOLD, true, 13.0f)) {
+            if (WuxiaUI_DrawButton(actBtn, "TRANG BỊ NGAY", WUXIA_GOLD, true, 13.0f * s)) {
                 PlayerWardrobe_Equip(pw, selItem->id);
                 PlayerWardrobe_ApplyToInstance(pw, inst);
                 Wardrobe_SaveGlobal();
             }
         } else {
-            if (WuxiaUI_DrawButton(actBtn, "MỞ KHÓA & DÙNG", WUXIA_AZURE, false, 12.5f)) {
+            if (WuxiaUI_DrawButton(actBtn, "MỞ KHÓA & TRANG BỊ", WUXIA_AZURE, false, 13.0f * s)) {
                 PlayerWardrobe_UnlockItem(pw, selItem->id);
                 PlayerWardrobe_Equip(pw, selItem->id);
                 PlayerWardrobe_ApplyToInstance(pw, inst);
@@ -516,9 +524,8 @@ void UI_Wardrobe_UpdateDraw(PlayerWardrobe *pw, ModularInstance *inst, float dt)
             }
         }
     } else {
-        WuxiaUI_DrawText("CHƯA CHỌN TRANG BỊ", detailsPanel.x + 16.0f, detailsPanel.y + 16.0f, 15.0f, WUXIA_TEXT_MUTED);
-        WuxiaUI_DrawTextWrapped("Nhấn vào một trang bị trong danh sách bên trên để xem lai lịch, thuộc tính và trang bị.",
-                                (Rectangle){ detailsPanel.x + 16.0f, detailsPanel.y + 44.0f, detailsPanel.width - 32.0f, 60.0f },
-                                13.0f, WUXIA_TEXT_MUTED, 4.0f);
+        WuxiaUI_DrawTextTitle("Chưa chọn trang bị", rx, dy + 8.0f * s, 18.0f * s, WUXIA_TEXT_MUTED);
+        WuxiaUI_DrawTextWrapped("Chọn một vật phẩm trong danh sách bên trên để xem lai lịch và thuộc tính.",
+                                (Rectangle){ rx, dy + 38.0f * s, rw, 56.0f * s }, 12.2f * s, WUXIA_TEXT_MUTED, 4.0f);
     }
 }

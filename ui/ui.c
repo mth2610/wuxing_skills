@@ -252,41 +252,43 @@ void UI_DrawCompassMinimap(Vector3 playerPos, float camYaw,
                            Vector3 questTarget, bool hasQuestTarget, bool inSafeZone) {
     const WuxiaUIContext *ctx = WuxiaUI_GetContext();
     float s = ctx->scale;
-    float r = 40.0f * s;
-    Vector2 c = { ctx->safeRect.x + r + 4.0f, ctx->safeRect.y + r + 2.0f };
+    float r = 42.0f * s;
+    Vector2 c = { ctx->safeRect.x + r + 6.0f, ctx->safeRect.y + r + 4.0f };
 
-    // Translucent circular ink-wash radar
-    DrawCircleV(c, r, (Color){ 14, 18, 26, 178 });
-    DrawRing(c, r - 1.5f, r, 0.0f, 360.0f, 36,
-             inSafeZone ? ColorAlpha(WUXIA_JADE, 0.78f) : ColorAlpha(WUXIA_GOLD, 0.70f));
-    DrawRing(c, r * 0.52f - 0.5f, r * 0.52f + 0.5f, 0.0f, 360.0f, 24, ColorAlpha(WHITE, 0.10f));
+    // Warm translucent sumi-ink radar disc + subtle paper texture feel
+    DrawCircleV(c, r + 3.0f, ColorAlpha(WUXIA_INK_VOID, 0.50f));
+    DrawCircleGradient(c, r * 0.96f, (Color){ 28, 25, 20, 185 }, (Color){ 12, 11, 9, 204 });
+    // Engraved Feng-Shui luopan compass bezel from atlas
+    WuxiaUI_DrawCompassBezel(c, r, inSafeZone ? ColorAlpha(WUXIA_JADE, 0.88f) : ColorAlpha(WUXIA_GOLD, 0.86f));
 
-    // North cardinal + E/S/W subtle tick marks rotated by camera yaw
+    // Subtle North / South / East / West cardinal markers rotated by camera yaw
     float nAng = -camYaw - PI * 0.5f;
-    for (int d = 1; d < 4; d++) {
-        float tAng = nAng + (float)d * (PI * 0.5f);
-        Vector2 p0 = { c.x + cosf(tAng) * (r - 5.0f * s), c.y + sinf(tAng) * (r - 5.0f * s) };
-        Vector2 p1 = { c.x + cosf(tAng) * (r - 1.5f * s), c.y + sinf(tAng) * (r - 1.5f * s) };
-        DrawLineEx(p0, p1, 1.0f, ColorAlpha(WUXIA_GOLD, 0.38f));
+    static const char *kDirs[4] = { "B", "Đ", "N", "T" };
+    for (int d = 0; d < 4; d++) {
+        float ang = nAng + (float)d * (PI * 0.5f);
+        float distR = (d == 0) ? (r - 10.5f * s) : (r - 11.0f * s);
+        Vector2 pt = { c.x + cosf(ang) * distR, c.y + sinf(ang) * distR };
+        Color dc = (d == 0) ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_PARCHMENT, 0.52f);
+        float fs = (d == 0) ? (10.0f * s) : (8.2f * s);
+        float tw = WuxiaUI_MeasureText(kDirs[d], fs);
+        WuxiaUI_DrawTextMedium(kDirs[d], pt.x - tw * 0.5f, pt.y - fs * 0.52f, fs, dc);
     }
-    Vector2 nPt = { c.x + cosf(nAng) * (r - 8.0f * s), c.y + sinf(nAng) * (r - 8.0f * s) };
-    WuxiaUI_DrawText("B", nPt.x - 4.0f, nPt.y - 6.0f, 10.0f * s, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.88f));
 
-    // Quest / Objective direction dot
+    // Quest / Objective directional diamond pip
     if (hasQuestTarget) {
         float dx = questTarget.x - playerPos.x;
         float dz = questTarget.z - playerPos.z;
         float dist = sqrtf(dx * dx + dz * dz);
         float worldAng = atan2f(dx, dz) - camYaw;
-        float normDist = fminf(1.0f, dist / 60.0f) * (r - 9.0f * s);
+        float normDist = fminf(1.0f, dist / 60.0f) * (r - 12.0f * s);
         Vector2 qPt = { c.x + sinf(worldAng) * normDist, c.y - cosf(worldAng) * normDist };
-        WuxiaUI_DrawDiamond(qPt, 4.5f * s, WUXIA_GOLD_BRIGHT, WUXIA_GOLD);
+        WuxiaUI_DrawDiamond(qPt, 4.5f * s, WUXIA_GOLD_BRIGHT, WUXIA_CRIMSON);
     }
 
-    // Center player chevron + bottom-right safe-zone rim pip
+    // Center player diamond + subtle safe-zone rim clasp
     WuxiaUI_DrawDiamond(c, 3.8f * s, inSafeZone ? WUXIA_JADE : WUXIA_TEXT_PRIMARY, WUXIA_GOLD_BRIGHT);
     Vector2 rimPip = { c.x + cosf(PI * 0.25f) * (r - 1.0f), c.y + sinf(PI * 0.25f) * (r - 1.0f) };
-    WuxiaUI_DrawDiamond(rimPip, 4.0f * s, inSafeZone ? WUXIA_JADE : WUXIA_GOLD_DIM, WUXIA_BG_PANEL);
+    WuxiaUI_DrawDiamond(rimPip, 3.8f * s, inSafeZone ? WUXIA_JADE : WUXIA_GOLD_DIM, WUXIA_INK_VOID);
 }
 
 void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
@@ -315,40 +317,40 @@ void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
     float startX = sw * 0.5f - barW * 0.5f;
     float startY = sh - totalH - 16.0f * s;
 
-    // Soft ink scrim behind vitals text & bars for crisp contrast over bright grass/snow
-    WuxiaUI_DrawGradientScrim((Rectangle){ startX - 18.0f * s, startY - 19.0f * s, barW + 46.0f * s, totalH + 24.0f * s },
-                              (Color){ 8, 11, 16, 125 }, true);
+    // Soft warm ink halo behind vitals for crisp legibility over sunlit grass/snow
+    WuxiaUI_DrawRadialSpotlight((Vector2){ startX + barW * 0.48f, startY + 6.0f * s },
+                                barW * 0.72f, 44.0f * s, ColorAlpha(WUXIA_INK_VOID, 0.62f));
 
-    // Element Crest on left of the bars (layered double-diamond seal)
+    // Element Crest on left of the bars (layered antique-bronze diamond seal)
     Color elemCol = ElemColor(agent->currentElement);
-    Vector2 crestC = { startX - 22.0f * s, startY + 13.0f * s };
-    WuxiaUI_DrawDiamond(crestC, 13.5f * s, (Color){ 12, 16, 24, 210 },
-                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(elemCol, 0.85f));
-    WuxiaUI_DrawDiamond(crestC, 9.5f * s, ColorAlpha(elemCol, 0.35f), elemCol);
-    WuxiaUI_DrawDiamond(crestC, 5.2f * s, elemCol, WHITE);
+    Vector2 crestC = { startX - 24.0f * s, startY + 11.0f * s };
+    WuxiaUI_DrawDiamond(crestC, 14.5f * s, (Color){ 16, 14, 11, 224 },
+                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(elemCol, 0.90f));
+    WuxiaUI_DrawDiamond(crestC, 9.8f * s, ColorAlpha(elemCol, 0.30f), elemCol);
+    WuxiaUI_DrawDiamond(crestC, 5.2f * s, elemCol, WUXIA_TEXT_PRIMARY);
 
-    // Numeric HP & Level/Taiji tag above the bar
-    WuxiaUI_DrawText(TextFormat("Sinh Lực %d/%d", (int)hp, (int)maxHp),
-                     startX, startY - 15.0f * s, 11.5f * s, WUXIA_TEXT_PRIMARY);
+    // Numeric HP & Taiji tag above the bar
+    WuxiaUI_DrawTextMedium(TextFormat("Sinh Lực  %d / %d", (int)hp, (int)maxHp),
+                           startX, startY - 16.0f * s, 11.0f * s, WUXIA_PARCHMENT);
     if (agent->taijiActive) {
-        WuxiaUI_DrawTextRight("THÁI CỰC", startX + barW, startY - 15.0f * s, 11.0f * s, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawTextRight("THÁI CỰC", startX + barW, startY - 16.0f * s, 10.8f * s, WUXIA_GOLD_BRIGHT);
     }
 
-    // Main HP bar (with white damage trail)
-    Rectangle hpRec = { startX, startY, barW, 10.0f * s };
+    // Main HP bar — rich cinnabar-lacquer gradient with antique gold damage trail
+    Rectangle hpRec = { startX, startY, barW, 9.5f * s };
     WuxiaUI_DrawSleekBar(hpRec, hpRatio, s_hpTrailRatio,
-                         (Color){ 198, 52, 52, 255 }, (Color){ 238, 102, 82, 255 }, true);
+                         (Color){ 148, 38, 32, 255 }, (Color){ 208, 84, 62, 255 }, true);
 
-    // Sub-bar: Chân Khí (MP)
-    Rectangle mpRec = { startX, startY + 13.0f * s, barW * 0.86f, 5.0f * s };
-    Color mpA = agent->taijiActive ? WUXIA_GOLD : (Color){ 58, 138, 232, 255 };
-    Color mpB = agent->taijiActive ? WUXIA_GOLD_BRIGHT : (Color){ 108, 198, 252, 255 };
+    // Sub-bar: Chân Khí (mineral azurite / gold when Taiji)
+    Rectangle mpRec = { startX, startY + 12.5f * s, barW * 0.86f, 4.8f * s };
+    Color mpA = agent->taijiActive ? WUXIA_GOLD : (Color){ 68, 116, 146, 255 };
+    Color mpB = agent->taijiActive ? WUXIA_GOLD_BRIGHT : (Color){ 126, 174, 204, 255 };
     WuxiaUI_DrawSleekBar(mpRec, manaRatio, manaRatio, mpA, mpB, true);
 
-    // Sub-bar: Thể Lực (Stamina)
-    Rectangle stRec = { startX, startY + 20.5f * s, barW * 0.72f, 4.0f * s };
-    Color stA = agent->staminaExhausted ? (Color){ 185, 95, 45, 255 } : (Color){ 72, 188, 128, 255 };
-    Color stB = agent->staminaExhausted ? (Color){ 225, 135, 65, 255 } : (Color){ 126, 238, 178, 255 };
+    // Sub-bar: Thể Lực (celadon jade)
+    Rectangle stRec = { startX, startY + 20.0f * s, barW * 0.72f, 3.8f * s };
+    Color stA = agent->staminaExhausted ? (Color){ 160, 82, 46, 255 } : (Color){ 72, 134, 112, 255 };
+    Color stB = agent->staminaExhausted ? (Color){ 204, 118, 68, 255 } : (Color){ 122, 182, 156, 255 };
     WuxiaUI_DrawSleekBar(stRec, stamRatio, stamRatio, stA, stB, true);
 
     // Quick Potion slots right of the vitals bar (if any)
@@ -503,24 +505,24 @@ void UI_DrawOverlay(int agentId) {
 
     // --- Loadout panel (TAB in PvP) ---
     if (s_loadoutOpen && self != NULL) {
-        DrawRectangle(0, 0, sw, sh, (Color){ 6, 8, 14, 175 });
+        DrawRectangle(0, 0, sw, sh, ColorAlpha(WUXIA_INK_VOID, 0.74f));
         Rectangle p = LoadoutPanel();
-        WuxiaUI_DrawPanel(p, WUXIA_GOLD, true);
-        WuxiaUI_DrawDiamond((Vector2){ p.x + 22.0f, p.y + 26.0f }, 5.5f, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
-        WuxiaUI_DrawTextTitle("TRANG BỊ VÕ HỌC", p.x + 36.0f, p.y + 13.0f, 22.0f, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawPanelAlpha(p, WUXIA_GOLD, true, 0.94f);
+        WuxiaUI_DrawInkSeal((Vector2){ p.x + 28.0f, p.y + 28.0f }, 12.0f, "VÕ", WUXIA_CRIMSON);
+        WuxiaUI_DrawTextTitle("TRANG BỊ VÕ HỌC", p.x + 48.0f, p.y + 13.0f, 23.0f, WUXIA_GOLD_BRIGHT);
 
         static const char *elemNames[5] = { "THỦY", "MỘC", "HỎA", "THỔ", "KIM" };
         int ce = self->currentElement;
         if (ce >= 0 && ce <= 4) {
-            WuxiaUI_DrawTextRight(TextFormat("HỆ HIỆN TẠI: %s", elemNames[ce]),
-                                  p.x + p.width - 112.0f, p.y + 19.0f, 15.0f, ElemColor(ce));
+            WuxiaUI_DrawTextRight(TextFormat("HỆ HIỆN TẠI · %s", elemNames[ce]),
+                                  p.x + p.width - 112.0f, p.y + 20.0f, 13.0f, ElemColor(ce));
         }
         Rectangle closeRec = LoadoutCloseRect(p);
-        if (WuxiaUI_DrawButton(closeRec, "ĐÓNG", WUXIA_CRIMSON, false, 13.0f)) {
+        if (WuxiaUI_DrawButton(closeRec, "ĐÓNG", WUXIA_CRIMSON, false, 12.5f)) {
             s_loadoutOpen = false;
             return;
         }
-        WuxiaUI_DrawSpecularRule(p.x + 16.0f, p.y + 54.0f, p.width - 32.0f, WUXIA_GOLD, true);
+        WuxiaUI_DrawSpecularRule(p.x + 18.0f, p.y + 54.0f, p.width - 36.0f, WUXIA_GOLD, true);
 
         const WuxiaUIContext *ctx = WuxiaUI_GetContext();
         Vector2 m = ctx->pointerPos;
@@ -530,20 +532,18 @@ void UI_DrawOverlay(int agentId) {
             bool sel = (slot == s_selSlot);
             bool hov = CheckCollisionPointRec(m, r);
             bool isBuff = (slot >= AGENT_STRIKE_SLOTS);
-            Color brd = sel ? WUXIA_GOLD_BRIGHT : (hov ? WUXIA_GOLD : (isBuff ? ColorAlpha(WUXIA_JADE, 0.55f) : WUXIA_BORDER_SUBTLE));
-            DrawRectangleRec(r, sel ? (Color){ 44, 40, 26, 245 } : (hov ? WUXIA_BG_CARD_HOV : WUXIA_BG_CARD));
-            DrawRectangleLinesEx(r, sel ? 2.0f : 1.0f, brd);
+            WuxiaUI_DrawListRowBg(r, isBuff ? WUXIA_JADE : WUXIA_GOLD, sel, hov, (slot & 1) == 0);
 
-            WuxiaUI_DrawText(isBuff ? TextFormat("Ô TRỢ [%d]", slot + 1) : TextFormat("Ô ĐẢ [%d]", slot + 1),
-                             r.x + 10.0f, r.y + 6.0f, 11.5f, isBuff ? WUXIA_JADE : WUXIA_TEXT_MUTED);
+            WuxiaUI_DrawTextMedium(isBuff ? TextFormat("Ô TRỢ [%d]", slot + 1) : TextFormat("Ô ĐẢ [%d]", slot + 1),
+                                   r.x + 12.0f, r.y + 7.0f, 10.5f, isBuff ? WUXIA_JADE : WUXIA_TEXT_MUTED);
             int idx = self->equippedSkills[slot];
             if (idx >= 0) {
                 int e = self->equippedElements[slot];
-                DrawRectangle((int)r.x, (int)r.y, 4, (int)r.height, ElemColor(e));
-                WuxiaUI_DrawText(SkillDisplayNameVN(idx), r.x + 12.0f, r.y + 24.0f, 14.5f,
+                WuxiaUI_DrawDiamond((Vector2){ r.x + r.width - 14.0f, r.y + r.height * 0.5f }, 4.0f, ElemColor(e), WUXIA_GOLD_BRIGHT);
+                WuxiaUI_DrawText(SkillDisplayNameVN(idx), r.x + 12.0f, r.y + 25.0f, 14.0f,
                                  GetRegisteredSkillColor(idx));
             } else {
-                WuxiaUI_DrawText("<Trống>", r.x + 12.0f, r.y + 24.0f, 13.0f, WUXIA_TEXT_MUTED);
+                WuxiaUI_DrawText("— Trống", r.x + 12.0f, r.y + 25.0f, 12.5f, ColorAlpha(WUXIA_TEXT_MUTED, 0.65f));
             }
         }
 
@@ -554,29 +554,30 @@ void UI_DrawOverlay(int agentId) {
             if (r.y + r.height > p.y + p.height - 14.0f) break;
             bool hov = CheckCollisionPointRec(m, r);
             Color ec = ElemColor(SkillElement(i));
-            DrawRectangleRec(r, hov ? WUXIA_BG_CARD_HOV : WUXIA_BG_CARD);
-            DrawRectangleLinesEx(r, 1.0f, hov ? WUXIA_GOLD_BRIGHT : ColorAlpha(ec, 0.55f));
-            DrawRectangle((int)r.x, (int)r.y + 4, 3, (int)r.height - 8, ec);
-            WuxiaUI_DrawText(SkillDisplayNameVN(i), r.x + 10.0f, r.y + 13.0f, 13.5f,
+            WuxiaUI_DrawListRowBg(r, ec, false, hov, ((vis / 2) & 1) == 0);
+            WuxiaUI_DrawDiamond((Vector2){ r.x + 12.0f, r.y + r.height * 0.5f }, 3.2f, ec, WUXIA_GOLD_BRIGHT);
+            WuxiaUI_DrawText(SkillDisplayNameVN(i), r.x + 22.0f, r.y + 14.0f, 13.0f,
                              GetRegisteredSkillColor(i));
             vis++;
         }
     }
 
-    // --- Auto-aim reticle ---
+    // --- Auto-aim reticle (refined antique-gold twin diamond crosshair) ---
     if (s_hasTarget && s_camera != NULL) {
         Vector2 p = GetWorldToScreen((Vector3){ s_aimPoint.x, s_aimPoint.y + 0.4f, s_aimPoint.z }, *s_camera);
         if (p.x > -50 && p.x < sw + 50 && p.y > -50 && p.y < sh + 50) {
-            float pulse = 1.0f + 0.25f * sinf((float)GetTime() * 8.0f);
-            Color c = (Color){ 250, 235, 140, 255 };
+            float pulse = 1.0f + 0.16f * sinf((float)GetTime() * 6.5f);
+            Color c = WUXIA_GOLD_BRIGHT;
             for (int layer = 0; layer < 2; layer++) {
-                float r = (layer == 0 ? 12.0f : 7.0f) * pulse;
-                DrawLineEx((Vector2){ p.x, p.y - r }, (Vector2){ p.x + r, p.y }, 1.4f, c);
-                DrawLineEx((Vector2){ p.x + r, p.y }, (Vector2){ p.x, p.y + r }, 1.4f, c);
-                DrawLineEx((Vector2){ p.x, p.y + r }, (Vector2){ p.x - r, p.y }, 1.4f, c);
-                DrawLineEx((Vector2){ p.x - r, p.y }, (Vector2){ p.x, p.y - r }, 1.4f, c);
+                float r = (layer == 0 ? 13.5f : 7.5f) * pulse;
+                DrawLineEx((Vector2){ p.x, p.y - r }, (Vector2){ p.x + r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                DrawLineEx((Vector2){ p.x + r, p.y }, (Vector2){ p.x, p.y + r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                DrawLineEx((Vector2){ p.x, p.y + r }, (Vector2){ p.x - r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                DrawLineEx((Vector2){ p.x - r, p.y }, (Vector2){ p.x, p.y - r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
             }
-            DrawCircleV(p, 2.2f, c);
+            DrawLineEx((Vector2){ p.x - 19.0f, p.y }, (Vector2){ p.x - 15.0f, p.y }, 1.2f, c);
+            DrawLineEx((Vector2){ p.x + 15.0f, p.y }, (Vector2){ p.x + 19.0f, p.y }, 1.2f, c);
+            DrawCircleV(p, 2.0f, c);
         }
     }
 }
@@ -824,20 +825,15 @@ void UI_DrawTouchCombat(const UITouchSkillSlot slots[7], const UITouchCombatInpu
     TouchCombatLayout L = ComputeCombatClusterLayout(true);
     float s = L.scale;
 
-    // 1. Left Movement Joystick
+    // 1. Left Movement Joystick (warm sumi-ink + engraved compass bezel)
     bool joyActive = input ? input->joyActive : (s_touchJoyPointerId != -1);
-    DrawCircleV(L.joyCenter, L.joyBaseR, (Color){ 14, 18, 26, 125 });
-    DrawRing(L.joyCenter, L.joyBaseR - 2.0f * s, L.joyBaseR, 0.0f, 360.0f, 36,
-             joyActive ? WUXIA_JADE : ColorAlpha(WUXIA_GOLD, 0.55f));
-    for (int d = 0; d < 4; d++) {
-        float a = (float)d * (PI * 0.5f);
-        Vector2 tick = { L.joyCenter.x + cosf(a) * (L.joyBaseR - 8.0f * s),
-                         L.joyCenter.y + sinf(a) * (L.joyBaseR - 8.0f * s) };
-        DrawCircleV(tick, 2.2f * s, ColorAlpha(WHITE, 0.35f));
-    }
+    DrawCircleGradient(L.joyCenter, L.joyBaseR, (Color){ 26, 22, 18, 128 }, (Color){ 10, 9, 8, 165 });
+    WuxiaUI_DrawCompassBezel(L.joyCenter, L.joyBaseR,
+                             joyActive ? WUXIA_JADE : ColorAlpha(WUXIA_GOLD, 0.62f));
     Vector2 knobPos = { L.joyCenter.x + s_touchJoyKnob.x, L.joyCenter.y + s_touchJoyKnob.y };
-    DrawCircleV(knobPos, L.joyKnobR, joyActive ? ColorAlpha(WUXIA_JADE, 0.85f) : (Color){ 175, 185, 200, 155 });
-    DrawRing(knobPos, L.joyKnobR - 2.0f * s, L.joyKnobR, 0.0f, 360.0f, 24, WHITE);
+    DrawCircleGradient(knobPos, L.joyKnobR, joyActive ? ColorAlpha(WUXIA_JADE, 0.85f) : (Color){ 186, 174, 152, 175 },
+                       (Color){ 90, 82, 70, 185 });
+    DrawRing(knobPos, L.joyKnobR - 1.8f * s, L.joyKnobR, 0.0f, 360.0f, 24, WUXIA_GOLD_BRIGHT);
 
     // 2. Basic Attack
     bool atkActive = input ? input->attackHeld : s_prevTouchAttack;

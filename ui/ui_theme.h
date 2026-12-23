@@ -1,5 +1,5 @@
 // ui/ui_theme.h
-// Shared "Where Winds Meet" (Wuxia Ink-Wash & Antique Gold) UI Theme & Primitives.
+// Shared "Where Winds Meet" (Sumi-Ink Wash, Xuan Silk & Antique Bronze) UI Theme & Primitives.
 // Unified immediate-mode widget toolkit for both PC & Mobile (Touch) layouts.
 #ifndef UI_THEME_H
 #define UI_THEME_H
@@ -7,20 +7,24 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-// Ink-wash & Gold Wuxia Palette
-#define WUXIA_BG_PANEL      ((Color){ 12, 15, 22, 228 })
-#define WUXIA_BG_PANEL_TOP  ((Color){ 22, 27, 38, 238 })
-#define WUXIA_BG_CARD       ((Color){ 18, 22, 33, 220 })
-#define WUXIA_BG_CARD_HOV   ((Color){ 34, 40, 56, 240 })
-#define WUXIA_GOLD          ((Color){ 226, 192, 118, 255 })
-#define WUXIA_GOLD_BRIGHT   ((Color){ 250, 226, 162, 255 })
-#define WUXIA_GOLD_DIM      ((Color){ 165, 138, 82, 165 })
-#define WUXIA_JADE          ((Color){ 96, 208, 182, 255 })
-#define WUXIA_CRIMSON       ((Color){ 214, 78, 72, 255 })
-#define WUXIA_AZURE         ((Color){ 84, 168, 238, 255 })
-#define WUXIA_TEXT_PRIMARY  ((Color){ 244, 238, 226, 255 })
-#define WUXIA_TEXT_MUTED    ((Color){ 170, 178, 194, 235 })
-#define WUXIA_BORDER_SUBTLE ((Color){ 95, 102, 122, 135 })
+// Warm Sumi-Ink, Smoked Xuan Silk & Antique Bronze Palette
+#define WUXIA_INK_VOID      ((Color){ 9, 8, 7, 255 })
+#define WUXIA_BG_PANEL      ((Color){ 15, 14, 12, 226 })
+#define WUXIA_BG_PANEL_TOP  ((Color){ 27, 23, 19, 236 })
+#define WUXIA_BG_CARD       ((Color){ 23, 20, 17, 178 })
+#define WUXIA_BG_CARD_HOV   ((Color){ 42, 35, 27, 220 })
+#define WUXIA_GOLD          ((Color){ 200, 168, 110, 255 })
+#define WUXIA_GOLD_BRIGHT   ((Color){ 232, 208, 158, 255 })
+#define WUXIA_GOLD_DIM      ((Color){ 139, 114, 74, 178 })
+#define WUXIA_BRONZE_DEEP   ((Color){ 74, 59, 40, 255 })
+#define WUXIA_PARCHMENT     ((Color){ 217, 206, 184, 255 })
+#define WUXIA_JADE          ((Color){ 116, 168, 147, 255 })
+#define WUXIA_CRIMSON       ((Color){ 184, 68, 56, 255 })
+#define WUXIA_CINNABAR_DARK ((Color){ 110, 36, 30, 255 })
+#define WUXIA_AZURE         ((Color){ 123, 160, 184, 255 })
+#define WUXIA_TEXT_PRIMARY  ((Color){ 239, 230, 213, 255 })
+#define WUXIA_TEXT_MUTED    ((Color){ 168, 158, 142, 232 })
+#define WUXIA_BORDER_SUBTLE ((Color){ 124, 109, 86, 110 })
 
 // --- Responsive Layout & Input Context ---
 typedef struct {
@@ -36,7 +40,7 @@ typedef struct {
     bool      pointerConsumed; // true if any UI widget captured the pointer this frame
 } WuxiaUIContext;
 
-// Procedural Minimalist Vector Icons (no external texture dependency, crisp at any DPI)
+// Procedural Calligraphic Atlas Icons (crisp supersampled straight-alpha masks)
 typedef enum {
     WUXIA_ICON_NONE = 0,
     WUXIA_ICON_SWORD,          // Basic attack / Kiếm Pháp
@@ -70,17 +74,28 @@ const WuxiaUIContext *WuxiaUI_GetContext(void);
 bool                  WuxiaUI_IsPointerConsumed(void);
 void                  WuxiaUI_ConsumePointer(void);
 
-// Crisp anti-aliased Vietnamese text with subtle ink shadow
+// Crisp anti-aliased Vietnamese text with soft warm sumi-ink shadow
 void  WuxiaUI_DrawText(const char *text, float x, float y, float fontSize, Color color);
+void  WuxiaUI_DrawTextMedium(const char *text, float x, float y, float fontSize, Color color);
 void  WuxiaUI_DrawTextTitle(const char *text, float x, float y, float fontSize, Color color);
 void  WuxiaUI_DrawTextCentered(const char *text, Rectangle bounds, float fontSize, Color color);
+void  WuxiaUI_DrawTextTitleCentered(const char *text, Rectangle bounds, float fontSize, Color color);
 void  WuxiaUI_DrawTextRight(const char *text, float rightX, float y, float fontSize, Color color);
 void  WuxiaUI_DrawTextWrapped(const char *text, Rectangle bounds, float fontSize, Color color, float lineSpacing);
 float WuxiaUI_MeasureText(const char *text, float fontSize);
 float WuxiaUI_MeasureTextTitle(const char *text, float fontSize);
 
-// Signature Wuxia translucent ink-wash panel with hairline border and L-shaped gold corner brackets
+// Tactile Sumi-Ink / Xuan-Silk Textures & Backdrops
+void WuxiaUI_DrawBackdropWash(float alpha);
+void WuxiaUI_DrawPaperOverlay(Rectangle r, float alpha);
+void WuxiaUI_DrawRadialSpotlight(Vector2 center, float radiusX, float radiusY, Color tint);
+void WuxiaUI_DrawBrushHighlight(Rectangle r, Color tint);
+void WuxiaUI_DrawHairlineDivider(float x, float y, float width, Color color, bool fadeBoth);
+void WuxiaUI_DrawListRowBg(Rectangle r, Color accent, bool selected, bool hovered, bool alternate);
+
+// Signature Wuxia translucent ink-wash panel with paper grain, hairline border & huiwen corner filigree
 void WuxiaUI_DrawPanel(Rectangle r, Color accent, bool withCorners);
+void WuxiaUI_DrawPanelAlpha(Rectangle r, Color accent, bool withCorners, float bgAlpha);
 
 // "Where Winds Meet" decorative primitives
 void WuxiaUI_DrawSpecularRule(float x, float y, float width, Color accent, bool withCenterStar);
@@ -88,10 +103,15 @@ void WuxiaUI_DrawKeycap(float x, float y, const char *keyText, bool highlighted)
 void WuxiaUI_DrawIcon(WuxiaIconId icon, Vector2 center, float radius, Color color);
 void WuxiaUI_DrawDiamond(Vector2 center, float radius, Color fill, Color border);
 void WuxiaUI_DrawRibbon(Rectangle r, Color accent);
+void WuxiaUI_DrawCompassBezel(Vector2 center, float radius, Color tint);
 
 // Reusable WWM Components (shared between PC & Mobile)
 void WuxiaUI_DrawGradientScrim(Rectangle r, Color color, bool fadeRight);
 bool WuxiaUI_DrawButton(Rectangle r, const char *label, Color accent, bool active, float fontSize);
+bool WuxiaUI_DrawUnderlineTab(Rectangle r, const char *label, Color accent, bool active, float fontSize);
+bool WuxiaUI_DrawMenuRow(Rectangle r, WuxiaIconId icon, const char *title,
+                         const char *subtitle, const char *hotkey,
+                         Color accent, bool featured, bool locked);
 void WuxiaUI_DrawSectionHeader(float x, float y, float width, const char *title);
 bool WuxiaUI_DrawFeatureTile(Rectangle r, WuxiaIconId icon, const char *title,
                              const char *subtitle, const char *hotkey,
