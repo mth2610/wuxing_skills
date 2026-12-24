@@ -12,6 +12,7 @@ static RenderTexture2D s_aoRaw, s_aoDenoised;
 static Shader s_gtaoShader, s_denoiseShader;
 static int s_locTexelSize = -1, s_locProjScale = -1, s_locRadius = -1, s_locBias = -1, s_locMaxSteps = -1;
 static int s_locDenDepthTex = -1, s_locDenTexelSize = -1;
+static int s_locContactRadius = -1, s_locDenContactRadius = -1;
 static int s_width, s_height, s_aoWidth, s_aoHeight;
 static bool s_initialized, s_enabled = true, s_explicitEnvEnable = false, s_allocationFailed;
 static bool s_denoiseAllocationFailed;
@@ -108,6 +109,7 @@ void GTAO_Init(int width, int height)
         s_locTexelSize = GetShaderLocation(s_gtaoShader,"u_texelSize");
         s_locProjScale = GetShaderLocation(s_gtaoShader,"u_projScale");
         s_locRadius = GetShaderLocation(s_gtaoShader,"u_radius");
+        s_locContactRadius = GetShaderLocation(s_gtaoShader,"u_contactRadius");
         s_locBias = GetShaderLocation(s_gtaoShader,"u_bias");
         s_locMaxSteps = GetShaderLocation(s_gtaoShader,"u_maxSteps");
         if (s_locTexelSize < 0 || s_locProjScale < 0 || s_locRadius < 0 || s_locBias < 0) {
@@ -121,6 +123,7 @@ void GTAO_Init(int width, int height)
         if (ShaderValid(s_denoiseShader)) {
             s_locDenDepthTex = GetShaderLocation(s_denoiseShader,"u_depthTex");
             s_locDenTexelSize = GetShaderLocation(s_denoiseShader,"u_texelSize");
+            s_locDenContactRadius = GetShaderLocation(s_denoiseShader,"u_contactRadius");
             if (s_locDenDepthTex < 0 || s_locDenTexelSize < 0) {
                 TraceLog(LOG_WARNING,"GTAO: missing denoise uniforms; using raw AO");
                 UnloadShader(s_denoiseShader);
@@ -151,6 +154,7 @@ void GTAO_Shutdown(void)
     s_width = s_height = s_aoWidth = s_aoHeight = 0;
     s_locTexelSize = s_locProjScale = s_locRadius = s_locBias = s_locMaxSteps = -1;
     s_locDenDepthTex = s_locDenTexelSize = -1;
+    s_locContactRadius = s_locDenContactRadius = -1;
     s_initialized = s_allocationFailed = s_denoiseAllocationFailed = false;
 }
 
@@ -186,6 +190,11 @@ static void DrawFullscreen(Texture2D src)
 
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
 {
+    return GTAO_RenderWithRadius(linearDepth, camera, 0.0f);
+}
+
+Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float radiusMeters)
+{
     // Must run at 2D time, after SceneTargets_SnapshotDepth, with the same
     // perspective camera as the depth image. Reject stale-size snapshots.
     bool validDepthSize = (linearDepth.width == HalfSize(s_width) && linearDepth.height == HalfSize(s_height)) ||
@@ -210,17 +219,22 @@ Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
     }
     if (!EnsureTargets()) return (Texture2D){0};
     float texelSize[2] = {1.0f/(float)linearDepth.width,1.0f/(float)linearDepth.height};
-    float radius = 1.35f, bias = 0.035f;
+    bool detailed = radiusMeters > 0.0f && isfinite(radiusMeters);
+    float radius = detailed ? fminf(5.0f, fmaxf(0.5f, radiusMeters)) : 1.35f;
+    float contactRadius = detailed ? fminf(0.48f, 0.32f * radius) : 0.0f;
+    float bias = detailed ? 0.028f : 0.035f;
 
     BeginTextureMode(s_aoRaw);
     BeginShaderMode(s_gtaoShader);
     SetShaderValue(s_gtaoShader,s_locTexelSize,texelSize,SHADER_UNIFORM_VEC2);
     SetShaderValue(s_gtaoShader,s_locProjScale,projScale,SHADER_UNIFORM_VEC2);
     SetShaderValue(s_gtaoShader,s_locRadius,&radius,SHADER_UNIFORM_FLOAT);
+    if (s_locContactRadius >= 0)
+        SetShaderValue(s_gtaoShader,s_locContactRadius,&contactRadius,SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
     if (s_locMaxSteps >= 0) {
         int tier = GfxQuality_Get();
-        float maxSteps = tier >= GFX_ULTRA ? 6.0f : (tier >= GFX_HIGH ? 4.0f : 2.0f);
+        float maxSteps = detailed ? 8.0f : (tier >= GFX_ULTRA ? 6.0f : (tier >= GFX_HIGH ? 4.0f : 2.0f));
         SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
     }
     DrawFullscreen(linearDepth);
@@ -239,6 +253,8 @@ Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
     BeginShaderMode(s_denoiseShader);
     SetShaderValueTexture(s_denoiseShader,s_locDenDepthTex,linearDepth);
     SetShaderValue(s_denoiseShader,s_locDenTexelSize,texelSize,SHADER_UNIFORM_VEC2);
+    if (s_locDenContactRadius >= 0)
+        SetShaderValue(s_denoiseShader,s_locDenContactRadius,&contactRadius,SHADER_UNIFORM_FLOAT);
     DrawFullscreen(s_aoRaw.texture);
     EndShaderMode();
     EndTextureMode();

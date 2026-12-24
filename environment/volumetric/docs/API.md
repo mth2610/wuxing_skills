@@ -39,6 +39,12 @@ Quality tier scaling:
 - **`GFX_MED` / `GFX_HIGH` / `GFX_ULTRA`**: `volumetric_fog.c` uses
   6 / 18 / 32 steps without temporal history and 6 / 12 / 20 with history.
 
+On High and Ultra with a full-resolution depth snapshot,
+`volumetric_fog.c` evaluates fog at scene resolution. Height fog draws
+directly into the scene. Raymarched fog uses a matching intermediate
+target so each output pixel has a sample at its own depth, even when
+adjacent rows on distant terrain differ by more than 2 m.
+
 The raymarched tiers use depth-aware reconstruction in
 `shaders/volumetric_composite.fs`. The 3×3 quadratic B-spline filters premultiplied radiance and
 opacity together and rejects samples whose view-depth difference reaches the
@@ -66,6 +72,7 @@ their existing composition entry points in `core/composition/visual_composer.h`.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-24 | Codex | §2 Native resolution with full depth | `volumetric_fog.c` | Ground-truth |
 | 2026-12-12 | Codex | §2 Bilateral reconstruction | `shaders/volumetric_composite.fs` | Ground-truth |
 | 2026-12-12 | Codex | §2 High and Ultra shaft sample counts | `volumetric_fog.c` | Ground-truth |
 | 2026-10-03 | Codex | Reconstruction and quality tiers | core/volumetric/volumetric_fog.c; core/volumetric/shaders/volumetric_composite.fs | Ground-truth |

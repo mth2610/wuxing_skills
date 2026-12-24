@@ -3158,6 +3158,54 @@ void VFX_MetalMagneticZone_Kill(int handle);
 void VC_MetalMagneticZone_Update(float dt);
 void VC_MetalMagneticZone_Draw3D(Camera3D cam);
 
+/* Thập Hoàn Vũ Điệu (Ten Luminous Metal Rings) */
+typedef enum {
+    VFX_TEN_RINGS_HOLY = 0,   /* Imperial holy gold — the unified palette of the whole set */
+    VFX_TEN_RINGS_LAM_NGAN,
+    VFX_TEN_RINGS_HOANG_KIM,
+    VFX_TEN_RINGS_HAN_THIET,
+    VFX_TEN_RINGS_PRESET_COUNT
+} VFX_TenRingsPreset;
+
+typedef enum {
+    VFX_TEN_RINGS_MODE_FOREARM = 0,
+    VFX_TEN_RINGS_MODE_WHIP,
+    VFX_TEN_RINGS_MODE_BARRAGE,
+    VFX_TEN_RINGS_MODE_SLAM,
+    VFX_TEN_RINGS_MODE_SCATTER,
+    VFX_TEN_RINGS_MODE_AEGIS,
+    VFX_TEN_RINGS_MODE_GALE,
+    VFX_TEN_RINGS_MODE_COUNT
+} VFX_TenRingsMode;
+
+typedef struct {
+    VFX_TenRingsMode   mode;
+    VFX_TenRingsPreset preset;
+    float radiusScale;
+    float range;
+    float duration;
+    float intensity;
+    float bloomBoost;
+    bool  showArcs;
+    bool  persistent;  /* Non-expiring snug wrist-worn weapon mode (FOREARM) */
+    float seed;
+} VFX_TenRingsConfig;
+
+const char        *VFX_TenRingsPreset_Name(VFX_TenRingsPreset preset);
+const char        *VFX_TenRingsMode_Name(VFX_TenRingsMode mode);
+VFX_TenRingsConfig VFX_TenRings_DefaultConfig(VFX_TenRingsMode mode, VFX_TenRingsPreset preset);
+VFX_TenRingsConfig *VFX_TenRings_GetLiveConfig(void);
+int                VFX_TenRings_GetParams(VFX_TenRingsConfig *cfg, VFX_ParamDef *out, int maxCount);
+void               VFX_ComposeTenRingsEx(Vector3 center, Vector3 forward, float t01,
+                                         const VFX_TenRingsConfig *cfgIn, Camera3D cam);
+int                VFX_TenRings_SpawnEx(Vector3 origin, Vector3 forward, const VFX_TenRingsConfig *cfgIn);
+void               VFX_TenRings_SetTransform(int handle, Vector3 origin, Vector3 forward);
+void               VFX_TenRings_SetAnchors(int handle, Vector3 rightElbow, Vector3 rightHand,
+                                           Vector3 leftElbow, Vector3 leftHand);
+void               VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
+void               VFX_TenRings_Stop(int handle);
+void               VFX_TenRings_Kill(int handle);
+
 /* Local pressure front and matching motion field. */
 typedef enum {
     VFX_MARTIAL_ENV_GROUND_WAVE,

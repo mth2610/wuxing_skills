@@ -23,6 +23,8 @@ static MapLightingPhase MapLighting_BlendPhase(MapLightingPhase a, MapLightingPh
     out.post.hueRestore = Lerp(a.post.hueRestore, b.post.hueRestore, t);
     out.post.highlightProtection = Lerp(a.post.highlightProtection, b.post.highlightProtection, t);
     out.post.gtaoStrength = Lerp(a.post.gtaoStrength, b.post.gtaoStrength, t);
+    out.post.gtaoRadius = Lerp(a.post.gtaoRadius, b.post.gtaoRadius, t);
+    out.post.gamutCompression = Lerp(a.post.gamutCompression, b.post.gamutCompression, t);
     out.post.shadowTint = Vector3Lerp(a.post.shadowTint, b.post.shadowTint, t);
     out.post.highlightTint = Vector3Lerp(a.post.highlightTint, b.post.highlightTint, t);
     out.post.gtaoTint = Vector3Lerp(a.post.gtaoTint, b.post.gtaoTint, t);
@@ -79,7 +81,9 @@ void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky)
         .density = p->fogDensity,
         .enabled = true,
     };
-    const AtmosphereProfile atmosphere = Environment_DeriveAtmosphere(fog, p->direct);
+    const AtmosphereProfile atmosphere = ctrl->riverAtmosphere
+        ? Environment_DeriveRiverAtmosphere(fog, p->direct, ctrl->waterAltitude)
+        : Environment_DeriveAtmosphere(fog, p->direct);
     Environment_SetAtmosphereProfile(&atmosphere);
     VolumetricFog_SetGodRayIntensity(p->godRay);
 
@@ -91,6 +95,7 @@ void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky)
         .coverage = ctrl->cloudCoverage,
         .softness = ctrl->cloudSoftness,
         .windSpeedScale = ctrl->cloudWindSpeedScale,
+        .detailStrength = ctrl->cloudDetailStrength,
     };
     Environment_SetCloudShadowConfig(&cloud);
     PostFX_SetMapProfile(p->post);

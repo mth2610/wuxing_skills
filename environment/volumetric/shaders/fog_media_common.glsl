@@ -64,6 +64,23 @@ float FogPhiTau(float tau) {
 }
 
 uniform vec2 u_fogWindTravel;
+uniform float u_layerVariation;
+
+// Preserve the analytic vertical integral and vary only the horizontal
+// density. A fixed midpoint avoids jittering the bank when shadow rays move.
+float FogLayerModulation(vec3 a, vec3 b) {
+    vec2 xz = 0.5 * (a.xz + b.xz) - 0.18 * u_fogWindTravel;
+    float width = length(b.xz - a.xz);
+    // Unresolved bands converge to their mean on long segments.
+    float broad = 1.0 - smoothstep(16.0, 55.0, width);
+    if (broad <= 0.0) return 1.0;
+    float fine = 1.0 - smoothstep(4.0, 16.0, width);
+    vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * xz;
+    float banks = FogValueNoise3D(vec3(q * vec2(0.028, 0.049), 5.37));
+    float wisps = FogValueNoise3D(vec3(q * vec2(0.082, 0.182), 17.8));
+    float field = banks + 0.48 * fine * (wisps - 0.5);
+    return 1.0 + u_layerVariation * broad * (1.8 * smoothstep(0.19, 0.81, field) - 0.9);
+}
 
 // P2.2 Dual-Phase Inverse Domain Warping — coherent temporal evolution without stretching or flicker.
 float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 advParams, float volTime, float distToCam) {

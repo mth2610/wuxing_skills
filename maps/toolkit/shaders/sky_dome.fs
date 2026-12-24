@@ -10,6 +10,8 @@ uniform vec3 u_sunColor;
 uniform float u_nightFactor;
 uniform float u_moonVisibility;
 out vec4 finalColor;
+uniform float u_cumulus;
+#define MAP_SKY_CUMULUS
 #include "maps/toolkit/shaders/map_sky.glsl"
 void main()
 {

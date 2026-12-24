@@ -23,16 +23,32 @@
     { "id": "bq_east_gate", "kind": "vauban_gate", "x": 76.0, "z": 0.0, "yaw": 90.0, "w": 6.0, "h": 5.4, "grounded": true, "seed": 7103 },
     { "id": "bq_north_gate", "kind": "vauban_gate", "x": 0.0, "z": -76.0, "yaw": 180.0, "w": 5.6, "h": 5.4, "grounded": true, "seed": 7105 },
     { "id": "bq_west_gate", "kind": "vauban_gate", "x": -76.0, "z": 0.0, "yaw": -90.0, "w": 5.6, "h": 5.4, "grounded": true, "seed": 7107 },
-    { "id": "bq_center_paving", "kind": "paving", "x": 0.0, "z": 0.0, "w": 38.0, "d": 38.0, "grounded": true, "pavingStyle": 0, "seed": 7111 },
+    { "id": "bq_center_paving", "kind": "paving", "x": 0.0, "z": 0.0, "w": 38.0, "d": 38.0, "grounded": true, "pavingStyle": 1, "seed": 7111 },
     { "id": "bq_hall_main", "kind": "house", "x": 0.0, "z": -10.0, "yaw": 0.0, "w": 16.0, "d": 8.4, "h": 3.4, "grounded": true, "roofStyle": 2, "wallStyle": 1, "bays": 5, "hasVeranda": true, "hasLamp": true, "seed": 7113 },
     { "id": "bq_pavilion_w", "kind": "pavilion", "x": -18.0, "z": 10.0, "yaw": 0.0, "w": 3.6, "h": 3.6, "grounded": true, "flag": true, "seed": 7117 },
     { "id": "bq_pavilion_e", "kind": "pavilion", "x": 18.0, "z": 10.0, "yaw": 0.0, "w": 3.6, "h": 3.6, "grounded": true, "flag": true, "seed": 7119 },
-    { "id": "bq_well", "kind": "well_court", "x": -24.0, "z": -18.0, "yaw": 0.0, "w": 6.4, "d": 6.4, "pavingStyle": 0, "grounded": true, "seed": 7123 }
+    { "id": "bq_well", "kind": "well_court", "x": -24.0, "z": -18.0, "yaw": 0.0, "w": 6.4, "d": 6.4, "pavingStyle": 1, "grounded": true, "seed": 7123 },
+    { "id": "bq_guard_w", "kind": "house", "x": -28, "z": -11, "yaw": 90, "grounded": true, "w": 12, "d": 6, "h": 3, "roofStyle": 2, "wallStyle": 1, "bays": 3, "hasVeranda": true, "hasLamp": true },
+    { "id": "bq_drill_w", "kind": "training_rack", "x": -15, "z": 23, "yaw": 180, "grounded": true },
+    { "id": "bq_light_w", "kind": "lantern_row", "x": -5.4, "z": 16, "yaw": 0, "grounded": true, "x2": -5.4, "z2": 52, "bays": 5, "w": 0.1, "seed": 7321 },
+    { "id": "bq_guard_e", "kind": "house", "x": 28, "z": -11, "yaw": -90, "grounded": true, "w": 12, "d": 6, "h": 3, "roofStyle": 2, "wallStyle": 1, "bays": 3, "hasVeranda": true, "hasLamp": true },
+    { "id": "bq_drill_e", "kind": "training_rack", "x": 15, "z": 23, "yaw": 180, "grounded": true },
+    { "id": "bq_light_e", "kind": "lantern_row", "x": 5.4, "z": 16, "yaw": 0, "grounded": true, "x2": 5.4, "z2": 52, "bays": 5, "w": 0.1, "seed": 7321 }
   ],
   "colliders": [
     { "id": "bq_hall_solid", "x": 0.0, "z": -10.0, "rx": 8.2, "rz": 4.4, "top": 8.5, "round": false },
     { "id": "bq_pav_w_solid", "x": -18.0, "z": 10.0, "rx": 2.4, "rz": 2.4, "top": 7.0, "round": true },
-    { "id": "bq_pav_e_solid", "x": 18.0, "z": 10.0, "rx": 2.4, "rz": 2.4, "top": 7.0, "round": true }
+    { "id": "bq_pav_e_solid", "x": 18.0, "z": 10.0, "rx": 2.4, "rz": 2.4, "top": 7.0, "round": true },
+    { "id": "bq_south_jamb_0", "x": -5.05, "z": 76, "rx": 1.75, "rz": 4, "top": 8.2, "round": false },
+    { "id": "bq_south_jamb_1", "x": 5.05, "z": 76, "rx": 1.75, "rz": 4, "top": 8.2, "round": false },
+    { "id": "bq_north_jamb_0", "x": -4.55, "z": -76, "rx": 1.75, "rz": 4, "top": 8.2, "round": false },
+    { "id": "bq_north_jamb_1", "x": 4.55, "z": -76, "rx": 1.75, "rz": 4, "top": 8.2, "round": false },
+    { "id": "bq_east_jamb_0", "x": 76, "z": -4.75, "rx": 4, "rz": 1.75, "top": 8.2, "round": false },
+    { "id": "bq_east_jamb_1", "x": 76, "z": 4.75, "rx": 4, "rz": 1.75, "top": 8.2, "round": false },
+    { "id": "bq_west_jamb_0", "x": -76, "z": -4.55, "rx": 4, "rz": 1.75, "top": 8.2, "round": false },
+    { "id": "bq_west_jamb_1", "x": -76, "z": 4.55, "rx": 4, "rz": 1.75, "top": 8.2, "round": false },
+    { "id": "bq_wing_w", "x": -28, "z": -11, "rx": 3.1, "rz": 6.1, "top": 7.8, "round": false },
+    { "id": "bq_wing_e", "x": 28, "z": -11, "rx": 3.1, "rz": 6.1, "top": 7.8, "round": false }
   ],
   "water": []
 }

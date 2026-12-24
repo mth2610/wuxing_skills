@@ -36,10 +36,10 @@
 #define GD_CORE_MAX_X   (300.0f)
 #define GD_CORE_MIN_Z  (-300.0f)
 #define GD_CORE_MAX_Z   (300.0f)
-#define GD_CORE_STEP     2.5f
-#define GD_CORE_COLS     241
-#define GD_CORE_ROWS     241
-#define GD_TILE_CELLS    40
+#define GD_CORE_STEP     1.25f
+#define GD_CORE_COLS     481
+#define GD_CORE_ROWS     481
+#define GD_TILE_CELLS    80
 #define GD_REGION_CELLS  100
 #define GD_MAX_TILES     96
 #define GD_MAX_SOLIDS    192
@@ -49,8 +49,8 @@
 // ============================================================================
 static const MapEarthworkStyle kGiaDinhLateriteStyle = {
     .stoneCol    = {184, 190, 194, 255}, // dressed grey-white granite quoins & toe
-    .ramCol      = {156,  98,  74, 255}, // porous rust-brown đá ong Biên Hòa laterite
-    .sherdCol    = {124,  74,  58, 255}, // dark iron-oxide laterite course
+    .ramCol      = {206, 158, 128, 255}, // porous rust-brown đá ong Biên Hòa laterite
+    .sherdCol    = {174, 130, 106, 255}, // dark iron-oxide laterite course
     .crestCol    = {158, 152, 138, 255}, // damp coastal granite-gravel parapet walk
     .turfOuter   = { 76, 122,  92, 255}, // humid tropical delta grass shoulder
     .turfInner   = { 82, 128,  96, 255},
@@ -59,6 +59,7 @@ static const MapEarthworkStyle kGiaDinhLateriteStyle = {
     .timberLight = {112,  86,  64, 255},
     .cheekEarth  = {148,  92,  70, 255},
     .bronzeTrim  = false,
+    .lateriteParapet = true,
 };
 
 // ============================================================================
@@ -125,18 +126,27 @@ static const Vector3 kBenNgheBridgeEnd   = {0.0f, GD_PLAIN_Y, 198.0f};
 // ============================================================================
 // Lighting Phases (default: crisp tropical monsoon coastal daylight — Hệ Thủy)
 // ============================================================================
+// The lower end stops beside each boat. Keep the central pier on its zone anchor.
+static const MapBridge kLandings[] = {
+    {{38,2.92f,154}, {38,1.97f,171}, 3.80f, 0.08f, false},
+    {{22,2.92f,155}, {22,1.97f,166}, 2.65f, 0.04f, false},
+    {{53,2.92f,155}, {53,1.97f,165}, 2.65f, 0.04f, false},
+};
+#define GD_LANDING_COUNT (int)(sizeof(kLandings)/sizeof(kLandings[0]))
+
 static const MapLightingPhase kGiaDinhLighting[3] = {
     // 0: Bright humid cerulean-teal Saigon river daylight
     {
-        .sky = {142, 198, 228, 255}, .propTint = {252, 250, 244, 255},
-        .ambient = {148, 174, 188, 255}, .sun = {255, 246, 224, 255},
-        .sunDirection = {-0.54f, -0.62f, -0.56f}, .direct = 1.18f,
-        .fogNear = 200.0f, .fogFar = 2900.0f, .fogDensity = 0.0010f, .fogCoverage = 0.24f,
-        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.08f, .saturation = 1.04f,
+        .sky = {179, 208, 216, 255}, .propTint = {252, 250, 244, 255},
+        .ambient = {133, 158, 174, 255}, .sun = {255, 224, 182, 255},
+        .sunDirection = {-0.62f, -0.49f, -0.61f}, .direct = 1.58f,
+        .fogNear = 24.0f, .fogFar = 1400.0f, .fogDensity = 0.00235f, .fogCoverage = 0.94f,
+        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.04f, .saturation = 1.07f,
                  .bloomIntensity = 0.14f, .bloomThreshold = 1.28f, .bloomKnee = 0.36f, .bloomScatter = 0.48f,
-                 .hueRestore = 0.16f, .highlightProtection = 0.56f, .gtaoStrength = 0.48f,
-                 .shadowTint = {0.86f, 0.94f, 1.04f}, .highlightTint = {1.04f, 1.02f, 0.96f}, .gtaoTint = {0.62f, 0.68f, 0.72f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.58f, .cloud = 0.42f, .mist = 0.46f,
+                 .hueRestore = 0.24f, .highlightProtection = 0.82f, .gtaoStrength = 0.72f,
+                 .gtaoRadius = 2.6f, .gamutCompression = 0.90f,
+                 .shadowTint = {0.86f, 0.94f, 1.04f}, .highlightTint = {1.04f, 1.02f, 0.96f}, .gtaoTint = {0.10f, 0.07f, 0.045f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.58f, .cloud = 0.35f, .mist = 0.46f,
     },
     // 1: Monsoon silver-teal overcast dusk
     {
@@ -147,6 +157,7 @@ static const MapLightingPhase kGiaDinhLighting[3] = {
         .post = {.enabled = true, .exposure = 1.04f, .contrast = 1.06f, .saturation = 0.98f,
                  .bloomIntensity = 0.18f, .bloomThreshold = 1.18f, .bloomKnee = 0.38f, .bloomScatter = 0.54f,
                  .hueRestore = 0.18f, .highlightProtection = 0.52f, .gtaoStrength = 0.52f,
+                 .gtaoRadius = 2.6f, .gamutCompression = 0.90f,
                  .shadowTint = {0.84f, 0.92f, 1.06f}, .highlightTint = {1.02f, 1.00f, 0.96f}, .gtaoTint = {0.58f, 0.64f, 0.70f}},
         .night = 0.32f, .moonOcclusion = 0.3f, .godRay = 0.44f, .cloud = 0.62f, .mist = 0.70f,
     },
@@ -159,6 +170,7 @@ static const MapLightingPhase kGiaDinhLighting[3] = {
         .post = {.enabled = true, .exposure = 1.10f, .contrast = 1.08f, .saturation = 1.00f,
                  .bloomIntensity = 0.26f, .bloomThreshold = 1.06f, .bloomKnee = 0.40f, .bloomScatter = 0.60f,
                  .hueRestore = 0.18f, .highlightProtection = 0.52f, .gtaoStrength = 0.46f,
+                 .gtaoRadius = 2.6f, .gamutCompression = 0.90f,
                  .shadowTint = {0.84f, 0.92f, 1.10f}, .highlightTint = {1.04f, 0.98f, 0.90f}, .gtaoTint = {0.54f, 0.62f, 0.70f}},
         .night = 1.0f, .moonOcclusion = 0.0f, .godRay = 0.20f, .cloud = 0.30f, .mist = 0.76f,
     },
@@ -344,6 +356,8 @@ static float GdWalkHeight(float x, float z)
     const MapBridge bnBr = MapBridge_Foot(kBenNgheBridgeStart, kBenNgheBridgeEnd, 5.4f, 0.72f);
     Vector3 bp;
     if (MapBridge_Sample(&bnBr, x, z, &bp, NULL)) return bp.y;
+    for (int i = 0; i < GD_LANDING_COUNT; ++i)
+        if (MapBridge_Sample(&kLandings[i], x, z, &bp, NULL)) return bp.y;
 
     for (int g = 0; g < kCitadelRing.gateCount; ++g) {
         MapBridge br;
@@ -367,13 +381,12 @@ static bool GdIsFoliageExcluded(float x, float z, void *ctx)
 {
     (void)ctx;
     if (GdTerrainBedY(x, z) < GD_WATER_Y + 0.35f) return true;
-    if (GdRoadClearance(x, z) < 1.2f) return true;
-    // Clear citadel plaza, Chợ Bến Nghé, Ba Son shipyard, and Đình làng courtyard
-    if (fabsf(x) < 34.0f && fabsf(z) < 34.0f) return true;
-    if (x > 8.0f && x < 72.0f && z > 118.0f && z < 158.0f) return true;
-    if (x > 128.0f && x < 172.0f && z > -82.0f && z < -26.0f) return true;
-    if (x > 124.0f && x < 170.0f && z > 32.0f && z < 96.0f) return true;
-    if (MapEarthwork_IsFoliageExcluded(&kCitadelRing, x, z, 2.2f)) return true;
+    const float verge = 0.34f + 0.34f*sinf(x*1.1f + z*0.73f) + 0.23f*cosf(z*1.39f - x*0.28f);
+    if (GdRoadClearance(x, z) < verge) return true;
+    for (int i = 0; i < GD_LANDING_COUNT; ++i)
+        if (MapBridge_Sample(&kLandings[i], x, z, NULL, NULL)) return true;
+    // Paving and prop footprints come from the same data as the baked scene.
+    if (MapEarthwork_IsFoliageExcluded(&kCitadelRing, x, z, -0.65f)) return true;
     for (int i = 0; i < s_zoneLoadedCount; ++i)
         if (MapZoneData_IsFoliageExcluded(&s_zones[i], x, z)) return true;
     return false;
@@ -395,7 +408,7 @@ static float GdGrassDensity(float x, float z, float y, Vector3 normal, void *ctx
     (void)y; (void)ctx;
     if (normal.y < 0.72f) return 0.0f;
     if (GdIsFoliageExcluded(x, z, NULL)) return 0.0f;
-    return 0.48f + 0.28f * sinf(x * 0.045f + z * 0.035f);
+    return 0.76f + 0.14f * sinf(x * 0.23f + z * 0.11f) + 0.10f * cosf(x * 0.53f - z * 0.46f);
 }
 
 // ============================================================================
@@ -418,6 +431,15 @@ bool SampleGroundSurfaceGiaDinhMap(float x, float z, Vector3 *outPos, Vector3 *o
 
 bool GetWaterInfoGiaDinhMap(float x, float z, float *outSurfaceY, float *outDepth)
 {
+    for (int i = 0; i < GD_LANDING_COUNT; ++i)
+        if (MapBridge_Sample(&kLandings[i], x, z, NULL, NULL)) return false;
+    const MapBridge crossing = MapBridge_Foot(kBenNgheBridgeStart, kBenNgheBridgeEnd, 5.4f, 0.72f);
+    if (MapBridge_Sample(&crossing, x, z, NULL, NULL)) return false;
+    for (int g = 0; g < kCitadelRing.gateCount; ++g) {
+        MapBridge br;
+        if (MapEarthwork_GetGateBridge(&kCitadelRing, g, GD_PLAIN_Y, &br) &&
+            MapBridge_Sample(&br, x, z, NULL, NULL)) return false;
+    }
     float sy, depth;
     if (MapEarthwork_SampleMoat(&kCitadelRing, x, z, GD_PLAIN_Y, GD_WATER_Y, &sy, &depth)) {
         if (outSurfaceY) *outSurfaceY = sy;
@@ -471,7 +493,7 @@ static Color GdTerrainVertexColor(float x, float y, float z, Vector3 normal)
     const float grain = Clamp(0.5f + 0.22f * sinf(x * 0.05f + z * 0.035f) +
                               0.16f * cosf(z * 0.07f - x * 0.04f), 0.0f, 1.0f);
     // Humid Southern delta turf, damp alluvial silt along rivers, pale granite gravel roads
-    const Color deltaGrass = ColorLerp((Color){ 84, 126,  86, 255}, (Color){112, 146,  98, 255}, grain);
+    const Color deltaGrass = ColorLerp((Color){ 86, 112,  55, 255}, (Color){134, 147,  77, 255}, grain);
     const Color riverSilt  = ColorLerp((Color){106,  96,  78, 255}, (Color){128, 114,  92, 255}, grain);
     const Color citySubstr = ColorLerp((Color){122, 124, 118, 255}, (Color){142, 138, 128, 255}, grain);
     const float slope = 1.0f - normal.y;
@@ -515,7 +537,8 @@ static Model GdBuildMeshFromAxes(const float *xs, int cols, const float *zs, int
             mesh.vertices[i * 3 + 1] = y;
             mesh.vertices[i * 3 + 2] = z;
             const float regional = GdSmooth(240.0f, 300.0f, fmaxf(fabsf(x), fabsf(z)));
-            mesh.texcoords[i * 2] = 0.0f;
+            mesh.texcoords[i * 2] = (1.0f - GdSmooth(GD_WATER_Y + 0.2f, GD_PLAIN_Y, y))
+                                     * (1.0f - regional);
             mesh.texcoords[i * 2 + 1] = regional;
             mesh.normals[i * 3] = n.x;
             mesh.normals[i * 3 + 1] = n.y;
@@ -585,19 +608,10 @@ static void GdDrawBatQuaiGroup(void *user)
 static void GdDrawBenNgheGroup(void *user)
 {
     (void)user;
-    const Color tint = s_lighting.current.propTint;
     const MapBridge br = MapBridge_Foot(kBenNgheBridgeStart, kBenNgheBridgeEnd, 5.4f, 0.72f);
-    VillageKit_DrawBridgeDeck(&br, tint);
-    for (int k = 1; k <= 3; ++k) {
-        const float t = (float)k / 4.0f;
-        const float mz = Lerp(kBenNgheBridgeStart.z, kBenNgheBridgeEnd.z, t);
-        const float my = MapBridge_Height(&br, k * 2);
-        for (int side = -1; side <= 1; side += 2) {
-            VillageBake_EmitCylinderEx((Vector3){(float)side * 2.3f, -2.0f, mz},
-                                       (Vector3){(float)side * 2.3f, my, mz},
-                                       0.18f, 0.16f, 8, ColorTint((Color){68, 52, 42, 255}, tint));
-        }
-    }
+    VillageKit_DrawTimberDeck(&br, true, true, -2.0f);
+    for (int i = 0; i < GD_LANDING_COUNT; ++i)
+        VillageKit_DrawTimberDeck(&kLandings[i], false, true, -2.0f);
     if (s_zoneLoadedCount > 1) MapZoneData_DrawProps(&s_zones[1], GdWalkHeightCb, NULL);
 }
 
@@ -670,21 +684,25 @@ static void GdCreateFlora(void)
                                 GdTerrainBedCb, NULL);
     }
 
-    enum { TREE_CAP = 380 };
+    enum { TREE_CAP = 1120 };
     MapTreePlacement *trees = MemAlloc(TREE_CAP * sizeof(*trees));
     int count = 0;
     if (trees) {
-        for (int i = 0; i < 2400 && count < TREE_CAP; ++i) {
+        for (int i = 0; i < 5600 && count < TREE_CAP; ++i) {
             const uint32_t s = 9100u + (uint32_t)i * 79u;
             const float x = Lerp(-290.0f, 290.0f, GdHash01(s));
             const float z = Lerp(-290.0f, 290.0f, GdHash01(s + 13u));
             if (GdIsFoliageExcluded(x, z, NULL)) continue;
             if (GdRoadClearance(x, z) < 4.5f) continue;
+            if ((fabsf(x) < 25 && fabsf(z) < 25) ||
+                (x > 10 && x < 70 && z > 120 && z < 162) ||
+                (x > 126 && x < 176 && z > -86 && z < -25) ||
+                (x > 124 && x < 174 && z > 30 && z < 98)) continue;
             if (fabsf(x) < 18.0f && z > 84.0f && z < 146.0f) continue; // clear South Gate view corridor
             const float y = GdWalkHeight(x, z);
             if (y < GD_WATER_Y + 0.55f) continue;
-            const float sc = 0.85f + 0.72f * GdHash01(s + 29u);
-            const unsigned int kindRoll = s % 5u;
+            const float sc = 0.90f + 1.03f * GdHash01(s + 29u);
+            const unsigned int kindRoll = s % 9u;
             trees[count++] = (MapTreePlacement){
                 .position = {x, y - 0.12f, z},
                 .scaleXZ = sc,
@@ -692,19 +710,21 @@ static void GdCreateFlora(void)
                 .rotationDeg = 360.0f * GdHash01(s + 41u),
                 .phase = GdHash01(s + 47u),
                 .canopyTint = ColorLerp((Color){ 78, 128,  92, 255}, (Color){108, 152, 102, 255}, GdHash01(s + 53u)),
-                .archetype = (kindRoll < 3u) ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_GUAVA,
+                .archetype = kindRoll == 0 ? MAP_TREE_BANYAN :
+                             kindRoll < 3 ? MAP_TREE_BAMBOO :
+                             kindRoll < 7 ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_GUAVA,
             };
         }
-        s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 480.0f);
+        s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 690.0f);
         MemFree(trees);
     }
 
     MapFoliageGrid_Init(&s_foliageGrid, &(MapFoliageGridConfig){
         .cellSize = 20.0f,
         .halfExtentCells = 4,
-        .spacing = 0.54f,
-        .maxTuftsPerCell = 1200,
-        .buildBudgetMs = 1.5f,
+        .spacing = 0.39f,
+        .maxTuftsPerCell = 2800,
+        .buildBudgetMs = 0.0f,
         .minSlopeY = 0.72f,
         .minHeight = 0.22f,
         .maxHeight = 0.52f,
@@ -713,8 +733,8 @@ static void GdCreateFlora(void)
         .worldSeed = 8821u,
         .style = {
             .rootColor = { 42,  68,  46, 255},
-            .tipColor = { 98, 146,  92, 255},
-            .bladesPerClump = 6,
+            .tipColor = { 148, 162,  78, 255},
+            .bladesPerClump = 10,
             .bladeSegments = 3,
             .bladeWidthScale = 0.16f,
             .chunkSize = 10.0f,
@@ -752,6 +772,9 @@ static void GdDrawCasters(Shader depth, bool staticPass)
         if (MapProp_IsBoxInLight(s_landmarks[i].bounds, lightVP))
             MapProp_DrawLandmarkTree(&s_landmarks[i], WHITE, (Shader){0}, depth, staticPass);
     }
+    if (!staticPass)
+        MapFoliageGrid_DrawShadowCasters(&s_foliageGrid, s_camera.target, 48.0f, s_time,
+                                         (Vector2){0.62f, 0.50f}, 0.24f);
     if (s_forest.ready)
         MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.62f, 0.50f}, 0.24f);
 }
@@ -787,7 +810,7 @@ static bool GdRoadDebrisSurface(float x, float z, Vector3 *point, Vector3 *norma
 {
     if (!SampleGroundSurfaceGiaDinhMap(x, z, point, normal) || point->y <= GD_WATER_Y + 0.05f)
         return false;
-    if (GdRoadClearance(x, z) < 0.05f) point->y += 0.058f;
+    if (GdRoadClearance(x, z) < 0.05f) point->y += 0.032f;
     return true;
 }
 
@@ -840,7 +863,10 @@ void InitGiaDinhMap(void)
 
     if (s_ready) {
         s_terrainGrain = MapProp_BakeTerrainMaskTexture(&(MapTerrainMaskBakeConfig){
-            .width = 1024, .height = 1024,
+            .width = 1536, .height = 1536,
+            .paths = kRoads, .pathCount = (int)(sizeof(kRoads) / sizeof(kRoads[0])),
+            .yardCenter = {0,0}, .yardInnerRx = 19, .yardInnerRz = 19,
+            .yardOuterRx = 24, .yardOuterRz = 24, .yardIntensity = 212,
             .minX = GD_CORE_MIN_X, .maxX = GD_CORE_MAX_X,
             .minZ = GD_CORE_MIN_Z, .maxZ = GD_CORE_MAX_Z,
             .grainImagePath = "assets/textures/grass_ground_diffuse.png",
@@ -853,7 +879,7 @@ void InitGiaDinhMap(void)
         }
 
         s_roadsModel = MapProp_CreateRoadRibbon(kRoads, (int)(sizeof(kRoads) / sizeof(kRoads[0])),
-            GdTerrainBedCb, NULL, 2.0f, 0.06f,
+            GdTerrainBedCb, NULL, 1.0f, 0.032f,
             (Color){174, 170, 162, 255}, (Color){142, 138, 130, 255}, 0.88f,
             VillageKit_GetTexture(VK_TEX_STONE));
 
@@ -870,15 +896,22 @@ void InitGiaDinhMap(void)
             MemFree(roadItems);
         }
 
-        const Color shallowCol = {30, 96, 106, 255};
-        const Color deepCol = {8, 38, 56, 255};
+        const Color shallowCol = {84, 116, 89, 255};
+        const Color deepCol = {19, 55, 50, 255};
         const Vector2 flow = {0.38f, 0.04f};
         Model waterMesh = MapProp_CreateDepthWaterGrid(
             -560.0f, 560.0f, -560.0f, 560.0f,
-            6.0f, GD_WATER_Y, 0.9f,
+            4.0f, GD_WATER_Y, 0.9f,
             shallowCol, deepCol, 2.8f, flow, GdWaterBedCb, NULL);
-        s_waterSurf = MapProp_WrapDepthWaterModel(
-            waterMesh, MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, flow, 7731u));
+        MapWaterConfig river = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, flow, 7731u);
+        river.absorption = (Vector3){0.66f, 0.48f, 0.57f};
+        river.scatterColor = (Vector3){0.23f, 0.32f, 0.19f};
+        river.causticsStrength = 0.15f;
+        river.detailStrength = 0.52f;
+        river.waveScale = 2.1f;
+        river.reflectScale = 1.08f;
+        river.bankReflect = 0.84f;
+        s_waterSurf = MapProp_WrapDepthWaterModel(waterMesh, river);
 
         s_sky = MapProp_CreateSkyDome();
         MapMist_Init(&s_mist);
@@ -900,9 +933,23 @@ void InitGiaDinhMap(void)
     MapManager_RegisterCollisionHooks("GIA_DINH", GiaDinh_ResolveCollision);
     Environment_SetTimeOfDaySpeed(0.0f);
     MapLighting_Init(&s_lighting, kGiaDinhLighting, 3);
-    MapLighting_SetPhase(&s_lighting, 0, false, &s_sky);
-    MapLighting_Apply(&s_lighting, &s_sky);
+    s_lighting.groundBounceTint = (Vector3){0.86f, 0.70f, 0.54f};
+    s_lighting.cloudWorldSize = 330.0f;
+    s_lighting.cloudPlaneHeight = 125.0f;
+    s_lighting.cloudCoverage = 0.44f;
+    s_lighting.cloudSoftness = 0.14f;
+    s_lighting.cloudWindSpeedScale = 0.64f;
+    s_lighting.cloudDetailStrength = 0.85f;
+    s_lighting.riverAtmosphere = true;
+    s_lighting.waterAltitude = GD_WATER_Y;
+    s_sky.cumulus = 1.0f;
+    const char *phase = getenv("WUXING_GIA_DINH_PHASE");
+    const int initial = phase && phase[0] >= '0' && phase[0] <= '2' && !phase[1] ? phase[0] - '0' : 0;
+    MapLighting_SetPhase(&s_lighting, initial, false, &s_sky);
     VillageScene_Sync(&s_scene, &s_lighting, NULL, NULL, GdBeforeBakeCb, NULL);
+    if (s_waterSurf.ready && !VillageScene_BakeWaterReflections(&s_scene, &s_waterSurf,
+            (Rectangle){-128,-128,352,352}, GD_WATER_Y, 2048))
+        TraceLog(LOG_WARNING, "Gia Dinh: waterfront reflection bake failed");
     EnvShadow_SetFocus(s_focus, 48.0f);
     if (s_ready) EnvShadow_SetMapCasterCallback(GdShadowCasterCb, NULL);
 }
@@ -940,8 +987,8 @@ void DrawGiaDinhMap(void)
         .minX = GD_CORE_MIN_X, .maxX = GD_CORE_MAX_X,
         .minZ = GD_CORE_MIN_Z, .maxZ = GD_CORE_MAX_Z,
         .clayGradient = {120.0f, 240.0f, 0.0f, 0.0f},
-        .clayColorA = {0.48f, 0.50f, 0.44f},
-        .clayColorB = {0.42f, 0.46f, 0.40f},
+        .clayColorA = {0.51f, 0.44f, 0.32f},
+        .clayColorB = {0.47f, 0.41f, 0.32f},
     };
     MapSurface_SetTerrainParams(s_terrainShader, &tp);
     for (int i = 0; i < s_tileCount; ++i) {
@@ -955,7 +1002,7 @@ void DrawGiaDinhMap(void)
 
     // 3b. Granite gravel port roads via unified corridor shader.
     if (s_roadsModel.meshCount > 0) {
-        const MapSurfaceRoadParams roadParams = MapProp_DefaultStoneRoadParams();
+        const MapSurfaceRoadParams roadParams = MapProp_DefaultRammedEarthRoadParams();
         MapSurface_Begin(s_roadShader, &surfaceState, 0, false);
         MapSurface_SetRoadParams(s_roadShader, &roadParams);
         MapSurface_DrawModel(s_roadsModel, tint, s_roadShader.shader, (Texture2D){0});

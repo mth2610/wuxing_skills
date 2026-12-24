@@ -89,6 +89,18 @@ bool VoHoc_ApplySteelMark(int casterId, int targetId, int stacks);
  *   damage and cuts Nhất Kiếm Quang Hàn cooldown by 40% (10s ICD). */
 float VoHoc_OnQuangHanConsume(int casterId, int targetId, int quangHanSkillIndex, float *outMult);
 
+/* Thập Hoàn Vũ Điệu (Hệ Kim): adds `stacks` of Hoàn Ấn (element 4, duration 4.5s / 6.0s Tiểu Thành).
+ * - Tương Sinh (Thổ -> Kim): if target has Earth mark (3), consumes it for +1 Hoàn Ấn & +15% Haste.
+ * - At 3 stacks: triggers 6.0 HP Bleed over 3.0s, clears stacks, sets 3.0s immunity, and bursts sparks.
+ * - Tiểu Thành (>= 4 pieces) — Liên Hoàn Cộng Hưởng: restores 8 Mana & +20% Haste for 2.0s (6s ICD). */
+bool VoHoc_ApplyRingMark(int casterId, int targetId, int stacks);
+
+/* Thập Hoàn Bạo Phá finisher hook: consumes all Hoàn Ấn on target.
+ * - Base: +12% damage multiplier per stack consumed (max +36%).
+ * - Đại Thành (7/7 pieces) — Thập Hoàn Quy Nhất: if >= 3 stacks consumed, adds +10 resonant
+ *   damage and cuts Thập Hoàn Bạo Phá cooldown by 40% (10s ICD). */
+float VoHoc_OnBaoPhaConsume(int casterId, int targetId, int baoPhaSkillIndex, float *outMult);
+
 #ifdef __cplusplus
 }
 #endif

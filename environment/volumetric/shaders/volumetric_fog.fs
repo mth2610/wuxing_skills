@@ -288,6 +288,8 @@ void main() {
             if (u_sigmoidEnabled > 0.5) {
                 layer = FogMeanLayerDensity(rayOrigin.y + rayDir.y * t0,
                                             rayOrigin.y + rayDir.y * t1, u_sigmoidParams);
+                if (u_layerVariation > 0.0)
+                    layer *= FogLayerModulation(rayOrigin + rayDir * t0, rayOrigin + rayDir * t1);
             }
             float rawGlobalDen = (globalDensity * heightCoeff + frameFade * layer) * fade;
             float carvedGlobalDen = u_carverCount > 0 ? FogApplyCarvers(samplePos, rawGlobalDen) : rawGlobalDen;

@@ -45,6 +45,7 @@ typedef struct {
     Color timberLight; // bridge rail / bracing timber
     Color cheekEarth;  // cut earthen gate cheek tint
     bool  bronzeTrim;  // aged cast-bronze tie bands & gate-beam clamps
+    bool  lateriteParapet; // faced scarp, capped merlons and dressed coping
 } MapEarthworkStyle;
 
 typedef struct {

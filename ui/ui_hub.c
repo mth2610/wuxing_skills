@@ -1139,7 +1139,7 @@ void UI_Hub_UpdateDrawModal(void) {
         int locked[MAX_PROFILE_SKILLS];
         int lockedCount = 0;
         for (int i = 0; i < total; i++) {
-            if (!IsSkillSelectable(i) || prof->skillUnlocked[i]) continue;
+            if (!IsSkillSelectable(i) || PlayerProfile_IsSkillUnlocked(i)) continue;
             const VoHocSkillDef *def = VoHoc_FindByName(GetRegisteredSkillName(i));
             int setId = def ? (int)def->setId : VH_SET_NONE;
             if (s_setFilter >= 0 && s_setFilter != setId) continue;

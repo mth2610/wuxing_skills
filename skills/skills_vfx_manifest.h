@@ -294,6 +294,20 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "LiquidSurface (SSF)", SKILL_VFX_CAT_LIQUID },
         { "LiquidImpact (SSF)", SKILL_VFX_CAT_LIQUID },
     }},
+    { "THVD_LIEN_HOAN_PHONG_NHAT", 0, {
+    }},
+    { "THVD_LONG_TIEN_THAP_HOAN", 0, {
+    }},
+    { "THVD_THAP_HOAN_BAO_PHA", 0, {
+    }},
+    { "THVD_THAP_HOAN_CHAN_DIA", 0, {
+    }},
+    { "THVD_THAP_HOAN_HO_THUAN", 0, {
+    }},
+    { "THVD_THIET_TY_TRAN_HOAN", 0, {
+    }},
+    { "THVD_TOAN_HOAN_NGU_PHONG", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

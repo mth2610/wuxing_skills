@@ -191,7 +191,18 @@ void main() {
 
     float opticalDepth = max(u_fogDensity,0.0)*PositiveHeightIntegral(yStart,yEnd,L,max(u_heightFalloff,0.0));
     if (u_sigmoidEnabled > 0.5 && u_fogDensity > 0.0) {
-        opticalDepth += L * FogMeanLayerDensity(startPos.y, endPos.y, u_sigmoidParams);
+        if (u_layerVariation > 0.0) {
+            // Fixed quadrature for the horizontal field only. Each slice
+            // still integrates the full vertical profile at steep angles.
+            for (int i = 0; i < 8; ++i) {
+                vec3 a = mix(startPos, endPos, float(i) * 0.125);
+                vec3 b = mix(startPos, endPos, float(i + 1) * 0.125);
+                float layer = FogMeanLayerDensity(a.y, b.y, u_sigmoidParams);
+                opticalDepth += L * 0.125 * layer * FogLayerModulation(a, b);
+            }
+        } else {
+            opticalDepth += L * FogMeanLayerDensity(startPos.y, endPos.y, u_sigmoidParams);
+        }
     }
     vec3 localFogAccum=vec3(0.0);
     vec3 localEmitAccum=vec3(0.0);

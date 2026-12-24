@@ -186,6 +186,7 @@ void              Environment_SetAtmosphereProfile(const AtmosphereProfile *prof
 // SetFogConfig keep the untuned density side; set the derived profile when
 // the volumetric stack should match the authored fog.
 AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct);
+AtmosphereProfile Environment_DeriveRiverAtmosphere(EnvFogConfig fog, float direct, float waterAltitude);
 
 // --- Local Fog Volumes (Props, Map features, and Skill VFX) ---
 int                     FogVolume_Create(const LocalFogVolume *volume);
@@ -200,11 +201,25 @@ bool                    FogVolume_SetAdvection(int id, const FogVolumeAdvection 
 Vector2                 FogVolume_GetWindTravel(void);
 ```
 
+`Environment_DeriveRiverAtmosphere` in `environment/environment_system.c`
+returns a profile with diffuse background haze and a shallow mist layer.
+Pass world-space water elevation in metres. The layer peaks 0.95 m above
+that elevation and has a half-width of 1.65 m. Apply the result with
+`Environment_SetAtmosphereProfile`. Restore the previous profile on exit
+when switching to a map that only updates the legacy fog fields.
+
 `environment/environment_system.c` integrates horizontal macro wind once per
-simulation step while a volume uses `FOG_ADVECT_WIND`. In this mode `speed`
+simulation step while an active layer uses `density.layerVariation` or a
+volume uses `FOG_ADVECT_WIND`. In the local volume mode `speed`
 is a fraction of wind travel. Matching speeds and noise scales keep the
 density field continuous across adjacent volumes while their bounds stay
 fixed. `FogVolume_GetWindTravel()` returns XZ displacement in metres.
+
+`environment/volumetric/shaders/fog_media_common.glsl` uses
+`density.layerVariation` through `u_layerVariation` to break the layer into
+banks that drift at 18% of the macro wind speed. The range is 0 to 1.
+Zero retains the uniform layer. The field fades to its mean when integration
+segments are too long to resolve the pattern.
 
 `environment/environment_system.c` keeps sunlight tint and direct radiance
 separate: normalize `Environment_GetSunColor().rgb` to `[0,1]` and multiply by
@@ -323,7 +338,7 @@ fails, receiver strength resolves to zero. Core macro wind XZ velocity transport
 the repeating field; local skill gusts/vortices do not move clouds.
 
 The frame contains `noiseTexture`, `uvTransform` (inverse repeat size, wrapped
-UV drift XY, attenuation), `shape` (coverage, softness, plane height, reserved),
+UV drift XY, attenuation), `shape` (coverage, softness, plane height, detail strength),
 and `projection` (sun travel XZ divided by clamped downward Y). Upload these to
 `u_cloudUV`, `u_cloudShape`, and `u_cloudProjection` while the receiver shader is
 active. Bind the shared noise texture to the receiver's cloud sampler.
@@ -337,6 +352,11 @@ must use the same snapshot and sampler for coherent grass/ground/prop shading.
 Cloud visibility fades near the horizon. Cloud configuration has its own
 version; changing configuration or advancing drift does not invalidate the
 directional static-shadow cache.
+
+Set `EnvCloudShadowConfig.detailStrength` from 0 to 1 to control breakup of
+the shadow edges. `environment/shaders/cloud_shadow.glsl` combines two
+rotated, finer samples of the same periodic field with the original layer.
+Zero retains the single sample.
 
 `Environment_BindCloudShadowShader` in `environment/environment_system.c`
 uploads these shared uniforms and binds `u_cloudNoise` at raw texture unit 3,
@@ -357,6 +377,7 @@ field using the Python standard library. It performs no runtime generation.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-24 | Codex | §4 river atmosphere and shared cloud detail | `environment_system.c`, `volumetric/shaders/fog_media_common.glsl`, `shaders/cloud_shadow.glsl` | Ground-truth |
 | 2026-12-12 | Codex | §2 High and Ultra directional shadow sizes | `environment/env_shadow.c` | Ground-truth |
 | 2026-12-12 | Codex | §2 dynamic target sizes | `environment/env_shadow.c` | Ground-truth |
 | 2026-12-12 | Codex | §4 wind-driven mist | `environment/environment_system.c` | Ground-truth |

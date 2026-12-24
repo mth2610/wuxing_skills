@@ -43,10 +43,21 @@ Lessons learned during the implementation of volumetric fog and shadow raymarchi
   matched Gas/no-Gas captures verify integration. The matrix-stack cause is
   recorded in `ENGINE_LANDMINES.md`.
 
+### 8. Full-resolution depth can expose gaps in half-resolution fog
+- **Symptom.** Distant terrain in the Gia Định overview alternates between
+  clear and hazy rows when GTAO requests a full-resolution depth snapshot.
+- **Cause.** At grazing angles one pixel can span more than 2 m in view depth.
+  The half-resolution reconstruction in `shaders/height_fog_composite.fs`
+  rejects every tap for some rows and outputs transparent black.
+- **Rule.** Match the fog grid to the full-resolution snapshot on High and
+  Ultra in `volumetric_fog.c`. Retain the rejection radius for silhouettes.
+  Verify the same overview with full and reduced depth snapshots.
+
 ## Patch Log
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-24 | Codex | Full-resolution depth and fog reconstruction | `volumetric_fog.c`, `shaders/height_fog_composite.fs` | Ground-truth |
 | 2026-10-07 | Codex | Height fog distant framing | core/volumetric/shaders/height_fog.fs; core/volumetric/volumetric_fog.c; core/tests/height_fog_framing_test.c | Ground-truth |
 | 2026-10-05 | Codex | Local fog shape encoding | core/volumetric/volumetric_fog_volume.inl; core/tests/volumetric_fog_shape_upload_test.c; environment/environment_system.h | Ground-truth |
 | 2026-10-03 | Codex | Jitter and fog reconstruction | core/volumetric/shaders/volumetric_fog.fs; core/volumetric/shaders/volumetric_composite.fs; core/tests/volumetric_fog_composite_test.c | Ground-truth |

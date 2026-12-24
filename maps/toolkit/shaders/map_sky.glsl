@@ -140,6 +140,29 @@ vec3 MapSkyRadianceLunar(vec3 ray, vec3 sun, vec3 ambient, vec3 haze, vec3 direc
             float forward = pow(max(dot(ray, sun), 0.0), 8.0);
             vec3 shade = mix(haze, ambient, 0.48) * (0.88 - 0.29 * mass);
             vec3 scatter = direct * (0.17 + 0.42 * rim + 0.35 * forward);
+#ifdef MAP_SKY_CUMULUS
+            // A second, higher layer. Erode the cloud edge at two scales and
+            // sample towards the sun to separate silver edges from shaded cores.
+            if (u_cumulus > 0.0) {
+                float strength = min(u_cumulus, 1.0);
+                // Sample angular detail on the unit sphere. Planar projection
+                // alone stretches near-horizon edges into horizontal bands.
+                vec3 dome = ray * 8.0 + vec3(12.6, 4.1, 8.3);
+                float body = fbm3(dome);
+                float billow = fbm3(dome * 3.15 + 1.7 * body);
+                float cap = 0.28 * mass + 0.72 * body + 0.36 * (billow - 0.51);
+                float edge = smoothstep(0.455, 0.585, cap);
+                float extinction = smoothstep(0.36, 0.75, fbm3(dome + sun * 0.42) + 0.35 * (cap - 0.45));
+                float cirrus = smoothstep(0.53, 0.73, fbm3(dome * vec3(1.5, 4.7, 1.3)));
+                float depth = smoothstep(0.014, 0.18, mu);
+                vec3 base = mix(ambient, haze, 0.4) * (0.72 + 0.36 * billow);
+                vec3 sunlit = direct * (0.19 + 0.54 * (1.0 - extinction) + 0.14 * (1.0 - edge) + 0.4 * forward);
+                cloud = mix(cloud, depth * (edge + (1.0 - edge) * cirrus * 0.26), strength);
+                daySky = mix(daySky, daySky * vec3(0.62, 0.83, 1.07), depth * strength);
+                shade = mix(shade, base, strength);
+                scatter = mix(scatter, sunlit, strength);
+            }
+#endif
             daySky = mix(daySky, shade + scatter, cloud * 0.78);
             sunRadiance *= 1.0 - cloud * 0.73;
         }

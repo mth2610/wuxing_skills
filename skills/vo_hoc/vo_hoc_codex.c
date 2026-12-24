@@ -4,6 +4,7 @@
 #include "skills/fire/xich_duong_luu_tinh_chuong/xich_duong_luu_tinh_chuong.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap.h"
+#include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -368,6 +369,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap_codex.inl"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu_codex.inl"
 #include "skills/metal/lang_phong_kiem_phap/lang_phong_kiem_phap_codex.inl"
+#include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu_codex.inl"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen_codex.inl"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen_codex.inl"
 };
@@ -400,6 +402,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_LANG_PHONG_KIEM_PHAP: return "Lăng Phong Kiếm Pháp";
         case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành Quyền";
         case VH_SET_TRIEU_VU_QUYEN: return "Triều Vũ Quyền";
+        case VH_SET_THAP_HOAN_VU_DIEU: return "Thập Hoàn Vũ Điệu";
         default: return "Cơ Bản";
     }
 }
@@ -544,7 +547,8 @@ static bool ValidateSets(int first, int end, char *errBuf, int errLen) {
                           setId == VH_SET_TUYET_VUC_KIEM_PHAP ||
                           setId == VH_SET_LANG_PHONG_KIEM_PHAP ||
                           setId == VH_SET_NGU_HANH_QUYEN ||
-                          setId == VH_SET_TRIEU_VU_QUYEN);
+                          setId == VH_SET_TRIEU_VU_QUYEN ||
+                          setId == VH_SET_THAP_HOAN_VU_DIEU);
         bool allowMultiElement = (setId == VH_SET_NGU_HANH_QUYEN);
         float sumB = 0.0f, sumV = 0.0f;
         float share[4] = { 0, 0, 0, 0 };

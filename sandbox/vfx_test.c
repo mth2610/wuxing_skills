@@ -1098,6 +1098,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_QiSwordOrbit_GetParams(VFX_QiSwordOrbit_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("TEN RINGS"))
+    {
+        s_inspectorParamCount = VFX_TenRings_GetParams(VFX_TenRings_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1914,7 +1918,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS",
 };
 // @gen:newfx_names end
 
@@ -1977,7 +1981,7 @@ static const int s_newFxCategories[] = {
     4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
-    6, 6, 6, 6,
+    6, 6, 6, 6, 3,
 };
 // @gen:newfx_categories end
 
@@ -2836,6 +2840,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("GROUND PULSE")) return VFX_GroundPulsePreset_Name(VFX_GroundPulse_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SWORD FAN ARC")) return VFX_SwordFanPreset_Name(VFX_SwordFan_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("QI SWORD ORBIT")) return VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbit_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("TEN RINGS")) return TextFormat("%s | %s", VFX_TenRingsMode_Name(VFX_TenRings_GetLiveConfig()->mode), VFX_TenRingsPreset_Name(VFX_TenRings_GetLiveConfig()->preset));
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("STRIKE BEAM")) return VFX_StrikeBeamVariant_Name(VFX_StrikeBeam_GetLiveConfig()->variant);
@@ -4188,6 +4193,17 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "QI SWORD ORBIT preset: %s (> next; < previous)", VFX_QiSwordOrbitPreset_Name(qcfg->preset));
             }
         }
+        else if (VFXTest_IsNewFxNamed("TEN RINGS"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_TenRingsConfig *tcfg = VFX_TenRings_GetLiveConfig();
+                tcfg->mode = (VFX_TenRingsMode)(((int)tcfg->mode + direction + VFX_TEN_RINGS_MODE_COUNT) % VFX_TEN_RINGS_MODE_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "TEN RINGS mode: %s (> next; < previous)", VFX_TenRingsMode_Name(tcfg->mode));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4792,6 +4808,11 @@ void VFXTest_Draw3D(void)
                   VFX_ComposeQiSwordOrbitEx(s_prefabStartPos, progress, VFX_QiSwordOrbit_GetLiveConfig(), s_lastCam);
                   break;
               }
+              case 74: {
+                  VFX_ComposeTenRingsEx(s_prefabStartPos, (Vector3){0.0f, 0.0f, 1.0f}, progress,
+                                        VFX_TenRings_GetLiveConfig(), s_lastCam);
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -5109,6 +5130,16 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     if (envQso && *envQso) {
         int qso = (atoi(envQso) % VFX_QI_SWORD_ORBIT_PRESET_COUNT + VFX_QI_SWORD_ORBIT_PRESET_COUNT) % VFX_QI_SWORD_ORBIT_PRESET_COUNT;
         VFX_QiSwordOrbit_ApplyPreset(VFX_QiSwordOrbit_GetLiveConfig(), (VFX_QiSwordOrbitPreset)qso);
+    }
+    const char *envTrMode = getenv("WUXING_TEN_RINGS_MODE");
+    if (envTrMode && *envTrMode) {
+        int tm = (atoi(envTrMode) % VFX_TEN_RINGS_MODE_COUNT + VFX_TEN_RINGS_MODE_COUNT) % VFX_TEN_RINGS_MODE_COUNT;
+        VFX_TenRings_GetLiveConfig()->mode = (VFX_TenRingsMode)tm;
+    }
+    const char *envTrPreset = getenv("WUXING_TEN_RINGS_PRESET");
+    if (envTrPreset && *envTrPreset) {
+        int tp = (atoi(envTrPreset) % VFX_TEN_RINGS_PRESET_COUNT + VFX_TEN_RINGS_PRESET_COUNT) % VFX_TEN_RINGS_PRESET_COUNT;
+        VFX_TenRings_GetLiveConfig()->preset = (VFX_TenRingsPreset)tp;
     }
     const char *envFeStyle = getenv("WUXING_FROST_ECHO_STYLE");
     if (envFeStyle && *envFeStyle) {

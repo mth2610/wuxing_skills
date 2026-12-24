@@ -92,7 +92,7 @@ static void InitDefaultProfile(PlayerProfile *p) {
     for (int i = 0; i < MAX_PROFILE_SKILLS; i++) {
         p->skillLevel[i] = 1;
         p->skillXp[i] = 0;
-        p->skillUnlocked[i] = s_devUnlockAll;
+        p->skillUnlocked[i] = false; // DevUnlockAll is virtual/runtime-only, never persisted
     }
 
     for (int s = 0; s < PROFILE_SKILL_SLOTS; s++) {
@@ -516,14 +516,6 @@ bool PlayerProfile_LoadFromFile(PlayerProfile *out, const char *filePath) {
         return false;
     }
 
-    if (s_devUnlockAll) {
-        int count = GetRegisteredSkillCount();
-        if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
-        for (int i = 0; i < count; i++) {
-            parsed.skillUnlocked[i] = true;
-        }
-    }
-
     if (parsed.profileVersion < PLAYER_PROFILE_VERSION) {
         parsed.profileVersion = PLAYER_PROFILE_VERSION;
         parsed.storyModeActive = true;
@@ -743,15 +735,11 @@ void PlayerProfile_SetGlobalPersistenceEnabled(bool enabled) {
 }
 
 void PlayerProfile_SetDevUnlockAll(bool enabled) {
+    // Runtime-only developer mode: unlocks are virtual (IsSkillUnlocked /
+    // IsSlotUnlocked / CountUnlockedSkills consult this flag) and are never
+    // written into skillUnlocked[], so toggling OFF restores the profile's
+    // organically learned skills exactly and nothing pollutes the save.
     s_devUnlockAll = enabled;
-    if (enabled && s_initialized) {
-        int count = GetRegisteredSkillCount();
-        if (count > MAX_PROFILE_SKILLS) count = MAX_PROFILE_SKILLS;
-        for (int i = 0; i < count; i++) {
-            s_profile.skillUnlocked[i] = true;
-        }
-        s_profile.integrityHash = ComputeProfileHash(&s_profile);
-    }
 }
 
 bool PlayerProfile_IsDevUnlockAll(void) {

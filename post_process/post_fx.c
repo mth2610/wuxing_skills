@@ -133,6 +133,7 @@ static int exposureLoc;
 static int exposureTexLoc;
 static int autoExposureLoc;
 static int highlightProtectionLoc;
+static int gamutCompressionLoc;
 static float s_autoExposure = 0.60f;
 static int hueRestoreLoc;
 static int shoulderViewLoc;
@@ -148,6 +149,9 @@ static PostFXMapProfile s_mapProfile = {0};
 
 void PostFX_SetMapProfile(PostFXMapProfile profile) {
   profile.highlightProtection = profile.enabled ? PostFX_Clamp(profile.highlightProtection, 0.0f, 1.0f) : 0.0f;
+  profile.gamutCompression = profile.enabled ? PostFX_Clamp(profile.gamutCompression, 0.0f, 1.0f) : 0.0f;
+  if (!profile.enabled || !isfinite(profile.gtaoRadius) || profile.gtaoRadius <= 0.0f)
+    profile.gtaoRadius = 0.0f;
   s_mapProfile = profile;
   SceneTargets_SetHDRMetering(profile.highlightProtection > 0.0f);
 }
@@ -405,6 +409,7 @@ void PostFX_Init(int width, int height)
   exposureTexLoc = PostFX_UniformLocation(compositeShader, "u_exposureTex");
   autoExposureLoc = PostFX_UniformLocation(compositeShader, "u_autoExposure");
   highlightProtectionLoc = PostFX_UniformLocation(compositeShader, "u_highlightProtection");
+  gamutCompressionLoc = PostFX_UniformLocation(compositeShader, "u_gamutCompression");
   hueRestoreLoc = PostFX_UniformLocation(compositeShader, "u_hueRestore");
   shoulderViewLoc = PostFX_UniformLocation(compositeShader, "u_shoulderView");
   lutTexLoc = PostFX_UniformLocation(compositeShader, "u_lutTex");
@@ -915,7 +920,9 @@ void PostFX_Draw(const PostFXConfig *config)
                           ((depth.width == width / 2 + width % 2 && depth.height == height / 2 + height % 2) ||
                            (depth.width == width && depth.height == height));
     if (validDepthSize)
-      gtaoTex = GTAO_Render(depth, aoCamera);
+      gtaoTex = s_mapProfile.gtaoRadius > 0.0f
+                    ? GTAO_RenderWithRadius(depth, aoCamera, s_mapProfile.gtaoRadius)
+                    : GTAO_Render(depth, aoCamera);
   }
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
@@ -1102,6 +1109,7 @@ void PostFX_Draw(const PostFXConfig *config)
   float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useFxaa || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
   PostFX_SetUniform(compositeShader, autoExposureLoc, &compositeAuto, SHADER_UNIFORM_FLOAT);
   PostFX_SetUniform(compositeShader, highlightProtectionLoc, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(compositeShader, gamutCompressionLoc, &s_mapProfile.gamutCompression, SHADER_UNIFORM_FLOAT);
   PostFX_BindSampler(compositeShader, exposureTexLoc, compositeAuto > 0.0f ? exposureTex : srcTex);
 
   float effectiveHueRestore = (s_hueRestore >= 0.0f && isfinite(s_hueRestore)) ? s_hueRestore :
@@ -1239,7 +1247,10 @@ void PostFX_UseDirectSource(Texture2D sceneTex)
 void PostFX_SetCamera(Camera3D camera)
 {
   s_taaCamera = camera;
-  if (PostFX_UsesGTAO(camera)) SceneTargets_RequestDepth();
+  if (PostFX_UsesGTAO(camera)) {
+    if (s_mapProfile.gtaoRadius > 0.0f) SceneTargets_RequestFullResolutionDepth();
+    else SceneTargets_RequestDepth();
+  }
 }
 
 void PostFX_SetMonochrome(float intensity01)

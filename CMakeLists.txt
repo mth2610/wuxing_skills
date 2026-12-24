@@ -492,6 +492,8 @@ configure_file(core/shaders/sword_fan.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shader
 configure_file(core/shaders/sword_fan.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/sword_fan.vs COPYONLY)
 configure_file(core/shaders/qi_sword_orbit.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/qi_sword_orbit.fs COPYONLY)
 configure_file(core/shaders/qi_sword_orbit.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/qi_sword_orbit.vs COPYONLY)
+configure_file(core/shaders/ten_rings.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ten_rings.fs COPYONLY)
+configure_file(core/shaders/ten_rings.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ten_rings.vs COPYONLY)
 configure_file(core/shaders/radiant_starburst.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/radiant_starburst.fs COPYONLY)
 configure_file(core/shaders/ink_spread.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ink_spread.vs COPYONLY)
 configure_file(core/shaders/ink_spread.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ink_spread.fs COPYONLY)

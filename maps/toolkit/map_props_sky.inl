@@ -53,6 +53,7 @@ MapSkyDome MapProp_CreateSkyDome(void)
     sky.colorLoc = GetShaderLocation(sky.shader, "u_sunColor");
     sky.nightLoc = GetShaderLocation(sky.shader, "u_nightFactor");
     sky.moonLoc = GetShaderLocation(sky.shader, "u_moonVisibility");
+    sky.cumulusLoc = GetShaderLocation(sky.shader, "u_cumulus");
     sky.ready = (sky.shader.id != 0 && sky.sunLoc >= 0 && sky.skyLoc >= 0 &&
                  sky.hazeLoc >= 0 && sky.colorLoc >= 0);
     if (sky.model.materialCount > 0)
@@ -91,6 +92,8 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
         SetShaderValue(sky->shader, sky->nightLoc, &night, SHADER_UNIFORM_FLOAT);
     if (sky->moonLoc >= 0)
         SetShaderValue(sky->shader, sky->moonLoc, &moon, SHADER_UNIFORM_FLOAT);
+    if (sky->cumulusLoc >= 0)
+        SetShaderValue(sky->shader, sky->cumulusLoc, &sky->cumulus, SHADER_UNIFORM_FLOAT);
     DrawModel(sky->model, camera.position, 50.0f, WHITE);
     rlDrawRenderBatchActive();
     EndShaderMode();

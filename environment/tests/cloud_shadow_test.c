@@ -94,6 +94,61 @@ bool MapManager_GetWaterInfoAt(float x, float z, float *surface, float *depth) {
 
 static bool near(float a, float b) { return fabsf(a-b) < 0.00001f; }
 
+static void testRiverLayer(void) {
+    const AtmosphereProfile previous = Environment_GetAtmosphereProfile();
+    const EnvFogConfig fog = {
+        .start = 24.0f, .end = 1400.0f, .enabled = true,
+        .density = 0.00235f, .color = {161, 186, 201, 255}
+    };
+    AtmosphereProfile river = Environment_DeriveRiverAtmosphere(fog, 1.58f, 1.15f);
+    assert(near(river.density.baseAltitude, 1.15f));
+    assert(near(river.density.layerAltitude, 2.10f));
+    assert(near(river.density.baseDensity, fog.density));
+    assert(river.density.enableSigmoidLayer && river.density.layerVariation > 0.0f);
+    Environment_SetAtmosphereProfile(&river);
+    unsigned int version = Environment_GetFrameLighting().version;
+    Environment_SetAtmosphereProfile(&river);
+    assert(Environment_GetFrameLighting().version == version);
+
+    // No local volume is needed for bank drift. Removing a temporary
+    // volume must leave the persistent layer in place.
+    testWind.baseDirection = (Vector3){2.0f, 0.0f, -1.0f};
+    Environment_Update(0.25f);
+    assert(near(FogVolume_GetWindTravel().x, 0.5f));
+    int local = FogVolume_Create(&(LocalFogVolume){
+        .shape = FOG_SHAPE_SPHERE, .extents = {1,1,1}, .density = 0.01f
+    });
+    assert(local > 0);
+    FogVolume_Destroy(local);
+    assert(near(FogVolume_GetWindTravel().x, 0.5f));
+    FogVolume_ClearAll();
+    testWind.baseDirection = (Vector3){-1.0f, 0.0f, 0.0f};
+    Environment_Update(0.25f);
+    assert(near(FogVolume_GetWindTravel().x, 0.25f));
+    assert(near(FogVolume_GetWindTravel().y, -0.25f));
+    assert(Environment_DeriveAtmosphere(fog, 1.58f).density.layerVariation == 0.0f);
+
+    river.density.layerVariation = NAN;
+    Environment_SetAtmosphereProfile(&river);
+    assert(Environment_GetFrameLighting().version == version + 1);
+    assert(Environment_GetAtmosphereProfile().density.layerVariation == 0.0f);
+    Environment_Update(0.25f);
+    assert(FogVolume_GetWindTravel().x == 0.0f);
+    river.density.layerVariation = 2.0f;
+    Environment_SetAtmosphereProfile(&river);
+    assert(Environment_GetAtmosphereProfile().density.layerVariation == 1.0f);
+
+    EnvLightingPreset presets[2] = {
+        {.fog = fog, .atmosphere = river}, {.fog = fog, .atmosphere = river}
+    };
+    presets[0].atmosphere.density.layerVariation = 0.0f;
+    Environment_SetTimeOfDayPresets(presets, (float[]){0.0f, 0.5f}, 2);
+    Environment_SetTimeOfDay(0.25f);
+    assert(near(Environment_GetAtmosphereProfile().density.layerVariation, 0.5f));
+    Environment_SetTimeOfDayPresets(NULL, NULL, 0);
+    Environment_SetAtmosphereProfile(&previous);
+}
+
 int main(void) {
     Environment_Init();
     assert(near(Environment_GetSunIntensity(), 1.0f));
@@ -150,6 +205,19 @@ int main(void) {
     assert(near(frame.uvTransform.z, 1 - .55f / 96));
     assert(frame.version == cloudVersion);
     assert(Environment_GetFrameLighting().version == lightVersion);
+    assert(frame.shape.w == 0.0f);
+    config.detailStrength = 0.85f;
+    Environment_SetCloudShadowConfig(&config);
+    assert(Environment_GetCloudShadowFrame().version != cloudVersion);
+    assert(near(Environment_GetCloudShadowFrame().shape.w, 0.85f));
+    assert(near(Environment_GetCloudShadowFrame().uvTransform.y, frame.uvTransform.y));
+    assert(Environment_GetFrameLighting().version == lightVersion);
+    config.detailStrength = NAN;
+    Environment_SetCloudShadowConfig(&config);
+    assert(Environment_GetCloudShadowFrame().shape.w == 0.0f);
+    config.detailStrength = 2.0f;
+    Environment_SetCloudShadowConfig(&config);
+    assert(Environment_GetCloudShadowFrame().shape.w == 1.0f);
     Environment_Update(NAN);
     assert(near(Environment_GetCloudShadowFrame().uvTransform.y, frame.uvTransform.y));
     Environment_SetCloudShadowConfig(NULL);
@@ -170,6 +238,7 @@ int main(void) {
     Environment_SetCloudShadowConfig(NULL);
     assert(Environment_GetCloudShadowFrame().uvTransform.w == 0);
     assert(Environment_GetCloudShadowFrame().uvTransform.y == 0);
+    assert(Environment_GetCloudShadowFrame().shape.w == 0.0f);
     // Adjacent bank volumes share one noise field. Wind changes move its
     // details continuously while both banks remain anchored.
     LocalFogVolume bank = {.shape = FOG_SHAPE_SPHERE, .position = {-65, 1, -20},
@@ -193,12 +262,13 @@ int main(void) {
     Environment_Update(.25f);
     assert(near(FogVolume_GetWindTravel().x, 0));
     assert(near(FogVolume_GetWindTravel().y, 0));
+    testRiverLayer();
     Environment_Init();
     failTexture = true;
     config.enabled = true;
     Environment_SetCloudShadowConfig(&config);
     Environment_SetSunDirection((Vector3){ 0, -1, 0 });
     assert(Environment_GetCloudShadowFrame().uvTransform.w == 0);
-    puts("cloud_shadow_test: passed sun radiance, hemispheres, cloud transport, timestep, versions, lifecycle, invalid input, horizon, load failure");
+    puts("cloud_shadow_test: passed sun radiance, hemispheres, cloud detail, river mist, transport, timestep, versions, lifecycle, invalid input, horizon, load failure");
     return 0;
 }

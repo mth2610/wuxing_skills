@@ -1485,6 +1485,19 @@ _Inline helpers / macros only — see header._
   void VFX_MetalMagneticZone_Kill(int handle);
   void VC_MetalMagneticZone_Update(float dt);
   void VC_MetalMagneticZone_Draw3D(Camera3D cam);
+  // Thập Hoàn Vũ Điệu (Ten Luminous Metal Rings — vc_metal_ten_rings.inl, ten_rings.vs/.fs)
+  const char *VFX_TenRingsPreset_Name(VFX_TenRingsPreset preset);
+  const char *VFX_TenRingsMode_Name(VFX_TenRingsMode mode);
+  VFX_TenRingsConfig VFX_TenRings_DefaultConfig(VFX_TenRingsMode mode, VFX_TenRingsPreset preset);
+  VFX_TenRingsConfig *VFX_TenRings_GetLiveConfig(void);
+  int VFX_TenRings_GetParams(VFX_TenRingsConfig *cfg, VFX_ParamDef *out, int maxCount);
+  void VFX_ComposeTenRingsEx(Vector3 center, Vector3 forward, float t01, const VFX_TenRingsConfig *cfgIn, Camera3D cam);
+  int VFX_TenRings_SpawnEx(Vector3 origin, Vector3 forward, const VFX_TenRingsConfig *cfgIn);
+  void VFX_TenRings_SetTransform(int handle, Vector3 origin, Vector3 forward);
+  void VFX_TenRings_SetAnchors(int handle, Vector3 rightElbow, Vector3 rightHand, Vector3 leftElbow, Vector3 leftHand);
+  void VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
+  void VFX_TenRings_Stop(int handle);
+  void VFX_TenRings_Kill(int handle);
   const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset);
   VFX_MartialEnvBurstConfig VFX_MartialEnvBurst_DefaultConfig(void);
   void VFX_MartialEnvBurst_ApplyPreset(VFX_MartialEnvBurstConfig *cfg, VFX_MartialEnvPreset preset);

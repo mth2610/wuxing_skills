@@ -182,7 +182,7 @@ typedef struct { float x, y; } Vector2;
 typedef struct { float x, y, z; } Vector3;
 typedef struct { unsigned char r, g, b, a; } Color;
 typedef struct { int id; } Texture2D;
-enum { VK_TEX_RAMMED_EARTH = 1, VK_TEX_STONE, VK_TEX_EARTH, VK_TEX_PLANK };
+enum { VK_TEX_RAMMED_EARTH = 1, VK_TEX_STONE, VK_TEX_EARTH, VK_TEX_PLANK, VK_TEX_LATERITE };
 
 static inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -200,6 +200,7 @@ static inline Color VillageKit_FaceTint(Color c, Vector3 n) { (void)n; return c;
 static inline Texture2D VillageKit_GetTexture(int id) { return (Texture2D){id}; }
 static inline bool VillageBake_IsShadow(void) { return false; }
 
+#define VillageKit_DrawTimberDeck(br,rails,piles,bed) VillageKit_DrawBridgeDeck(br, ((Color){0}))
 static int g_quads = 0, g_cylinders = 0, g_bridges = 0, g_lanterns = 0;
 static void VillageBake_EmitQuad(Texture2D t, bool b, Vector3 a, Vector2 ua, Color ca,
                                  Vector3 p, Vector2 up, Color cp,

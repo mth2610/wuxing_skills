@@ -7,6 +7,7 @@ uniform sampler2D texture0; // Positive linear view-Z, matching the AO grid
 uniform vec2 u_texelSize;
 uniform vec2 u_projScale;   // tan(fovY/2) * scene aspect, tan(fovY/2)
 uniform float u_radius;
+uniform float u_contactRadius;
 uniform float u_bias;
 uniform float u_maxSteps;
 
@@ -76,6 +77,12 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     // offsets that would otherwise self-shadow a tilted planar surface.
     if (dot(delta,n)*invD <= bias) return horizon;
     float falloff = 1.0-d2*invR2;
+    if (u_contactRadius > 0.0) {
+        // Evaluate both lobes on the same visible surface. A nearby blocker
+        // can fill the horizon once, while overhangs cast a gentler falloff.
+        float contact = max(1.0 - d2/(u_contactRadius*u_contactRadius), 0.0);
+        falloff = mix(falloff, contact, 0.36);
+    }
     float candidate = clamp(dot(delta,v)*invD-bias, -1.0, 1.0);
     return max(horizon, mix(baseCos,candidate,falloff));
 }
@@ -91,14 +98,16 @@ void main()
 {
     vec2 uv = SnapUV(fragTexCoord);
     float z = textureLod(texture0, uv, 0.0).r;
-    if (!ValidDepth(z) || z >= 70.0 || !(u_radius > 0.0)) {
+    bool detailed = u_contactRadius > 0.0;
+    float endDepth = detailed ? 110.0 : 70.0;
+    if (!ValidDepth(z) || z >= endDepth || !(u_radius > 0.0)) {
         finalColor = vec4(1.0); return;
     }
-    float distFade = 1.0-smoothstep(28.0,70.0,z);
+    float distFade = 1.0-smoothstep(detailed ? 42.0 : 28.0,endDepth,z);
     // Radius in depth pixels. 0.5 converts NDC to UV. Equal pixel
     // offsets in x/y correspond to equal angular offsets, even on ultrawide.
     float radiusPx = min(0.5*u_radius/max(z*u_projScale.y,0.0001)/u_texelSize.y,
-                         0.065/u_texelSize.y);
+                         (detailed ? 0.10 : 0.065)/u_texelSize.y);
     float pixelFade = smoothstep(0.75,2.0,radiusPx);
     if (radiusPx <= 0.75) { finalColor = vec4(1.0); return; }
     int maxSteps = (u_maxSteps > 0.5) ? int(u_maxSteps + 0.5) : 3;
@@ -135,11 +144,14 @@ void main()
             // Unoccluded tangent limits of the projected normal hemisphere.
             float basePos = -sinN, baseNeg = sinN;
             float hp = basePos, hn = baseNeg;
-            for (int st = 0; st < 6; ++st) {
+            for (int st = 0; st < 8; ++st) {
                 if (st >= steps) break;
                 float f = (float(st)+0.65+0.35*jitter)/float(steps);
                 // More coverage near contact points for large radii.
                 float r = min(radiusPx, 1.0+max(radiusPx-1.0,0.0)*(radiusPx >= 5.0 ? f*f : f));
+                // Always include a one-pixel contact sample even for deep
+                // eaves. Keep the remaining strata jittered to avoid rings.
+                if (detailed && st == 0) r = 1.0;
                 vec2 offset = direction*u_texelSize*r;
                 hp = SearchHorizon(uv, offset,p,normal,v,invR2,bias,basePos,hp);
                 hn = SearchHorizon(uv,-offset,p,normal,v,invR2,bias,baseNeg,hn);

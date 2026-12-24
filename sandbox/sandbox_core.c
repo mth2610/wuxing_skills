@@ -5,6 +5,7 @@
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
+#include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu.h"
 #include "core/composition/visual_composer.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h" // EnvShadow_IsCapturing — skip non-casters in the shadow pass
@@ -262,7 +263,13 @@ static float g_playerModelYaw = 0.0f;
 
 static bool Sandbox_IsUnarmedCast(int agentId) {
     return Ttcp_IsActive(agentId) || NguHanhQuyen_IsActive(agentId) ||
-           TrieuVuQuyen_IsActive(agentId);
+           TrieuVuQuyen_IsActive(agentId) || Thvd_ShouldWearRings(agentId);
+}
+
+static bool Sandbox_IsThvdSelected(const UIPanelState *uiState) {
+    if (!uiState || uiState->activeSkillIndex < 0) return false;
+    const char *name = GetRegisteredSkillName(uiState->activeSkillIndex);
+    return name && strncmp(name, "THVD_", 5) == 0;
 }
 
 void Sandbox_FacePlayerToward(const PlayerEntity* player, Vector3 worldPos) {
@@ -533,6 +540,12 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
             locoSlot = hasSword ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_RUN;
         }
         CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
+    }
+    {
+        bool thvdSelected = Sandbox_IsThvdSelected(uiState);
+        if (thvdSelected || Thvd_ShouldWearRings(player->agentId))
+            Entity_SetFacingYaw(player->agentId, g_playerModelYaw);
+        Thvd_SyncWornRingsEx(player->agentId, thvdSelected);
     }
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, g_playerModelYaw);
 
@@ -1014,7 +1027,7 @@ void DrawSandbox3D(const PlayerEntity* player, const EnemyEntity* enemy, Vector3
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
         }
         CharacterAnimState pose = player->anim;
-        pose.hideWeapons = Sandbox_IsUnarmedCast(player->agentId);
+        pose.hideWeapons = Sandbox_IsUnarmedCast(player->agentId) || Sandbox_IsThvdSelected(uiState);
         CharacterModel_Draw(&pose, player->position, drawYaw, 1.0f, WHITE);
         if (hasPose) {
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);

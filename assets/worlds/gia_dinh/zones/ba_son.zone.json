@@ -15,7 +15,7 @@
     { "id": "ba_son_yard", "kind": "rect", "x0": 128.0, "x1": 172.0, "z0": -84.0, "z1": -26.0, "feather": 5.0, "targetY": 2.80 }
   ],
   "props": [
-    { "id": "bs_paving", "kind": "paving", "x": 148.0, "z": -54.0, "w": 30.0, "d": 42.0, "grounded": true, "pavingStyle": 0, "seed": 7301 },
+    { "id": "bs_paving", "kind": "paving", "x": 148.0, "z": -54.0, "w": 30.0, "d": 42.0, "grounded": true, "pavingStyle": 1, "seed": 7301 },
     { "id": "bs_slip_n", "kind": "shipyard_slipway", "x": 168.0, "y": 1.15, "z": -66.0, "yaw": 90.0, "grounded": true, "seed": 7303 },
     { "id": "bs_slip_s", "kind": "shipyard_slipway", "x": 168.0, "y": 1.15, "z": -46.0, "yaw": 90.0, "grounded": true, "seed": 7305 },
     { "id": "bs_cargo_hall", "kind": "cargo_hall", "x": 142.0, "z": -56.0, "yaw": 90.0, "w": 14.0, "d": 6.8, "grounded": true },
@@ -23,10 +23,16 @@
     { "id": "bs_hoist", "kind": "harbor_hoist", "x": 162.0, "z": -32.0, "yaw": 90.0, "h": 6.2, "grounded": true, "seed": 7309 },
     { "id": "bs_junk_hero", "kind": "river_junk", "x": 192.0, "y": 1.15, "z": -56.0, "yaw": 6.0, "w": 15.2, "d": 3.8, "grounded": false, "flag": true, "seed": 7311 },
     { "id": "bs_nipa_n", "kind": "nipa_palm", "x": 169.0, "y": 1.35, "z": -79.0, "yaw": 12.0, "w": 1.3, "grounded": false, "seed": 7313 },
-    { "id": "bs_nipa_s", "kind": "nipa_palm", "x": 169.0, "y": 1.35, "z": -30.0, "yaw": 48.0, "w": 1.2, "grounded": false, "seed": 7315 }
+    { "id": "bs_nipa_s", "kind": "nipa_palm", "x": 169.0, "y": 1.35, "z": -30.0, "yaw": 48.0, "w": 1.2, "grounded": false, "seed": 7315 },
+    { "id": "bs_shed", "kind": "cargo_hall", "x": 147, "z": -73, "yaw": 0, "grounded": true, "w": 14, "d": 6, "seed": 7350 },
+    { "id": "bs_frames", "kind": "timber_stack", "x": 154, "z": -66, "yaw": 2, "grounded": true, "bays": 4, "seed": 7354 },
+    { "id": "bs_frames2", "kind": "timber_stack", "x": 154, "z": -44, "yaw": -6, "grounded": true, "bays": 3, "seed": 7356 },
+    { "id": "bs_rope", "kind": "fishing_net_rack", "x": 157, "z": -53, "yaw": 90, "grounded": true, "seed": 7363 },
+    { "id": "bs_derrick", "kind": "harbor_hoist", "x": 162, "z": -75, "yaw": 90, "grounded": true, "h": 5.4, "seed": 7367 }
   ],
   "colliders": [
-    { "id": "bs_cargo_solid", "x": 142.0, "z": -56.0, "rx": 3.6, "rz": 7.2, "top": 7.5, "round": false }
+    { "id": "bs_cargo_solid", "x": 142.0, "z": -56.0, "rx": 3.6, "rz": 7.2, "top": 7.5, "round": false },
+    { "id": "bs_shed_solid", "x": 147, "z": -73, "rx": 7.1, "rz": 3.1, "top": 7.8, "round": false }
   ],
   "water": []
 }

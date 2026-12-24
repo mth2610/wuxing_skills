@@ -279,6 +279,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_MetalResonanceArray_Update(dt);
     VC_MetalParryGuard_Update(dt);
     VC_MetalMagneticZone_Update(dt);
+    VC_TenRings_Update(dt);
     Shockwave_Update(dt);
     VC_GroundPulse_Update(dt);
     VC_SwordFan_Update(dt);
@@ -373,6 +374,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_MetalResonanceArray_Draw3D(cam);
     VC_MetalParryGuard_Draw3D(cam);
     VC_MetalMagneticZone_Draw3D(cam);
+    VC_TenRings_Draw3D(cam);
     Shockwave_DrawPool();
     VC_GroundPulse_Draw3D(cam);
     VC_SwordFan_Draw3D(cam);

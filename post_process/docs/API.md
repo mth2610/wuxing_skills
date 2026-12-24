@@ -107,6 +107,8 @@ typedef struct {
   Vector3 gtaoTint;       // Multi-bounce colored AO tint (0 = legacy neutral black)
   float   bloomScatter;   // >0 overrides default 0.65 bloom pyramid spread
   float   highlightProtection; // (0,1] enables HDR metering, shadow recovery and neutral highlight rolloff
+  float   gtaoRadius;      // Positive outer radius in metres, zero retains single-scale AO
+  float   gamutCompression; // [0,1] blend toward soft grade and hue-preserving gamut limits
 } PostFXMapProfile;
 ```
 
@@ -115,6 +117,10 @@ Set the profile before the scene pass. A positive `highlightProtection` enables 
 `exposure.fs` meters that alpha channel on a grid up to 64 × 64. Before ACES, `post_process.fs` lifts shaded surfaces with a shared RGB multiplier. The lift preserves black and fades to zero when the brightest exposed channel reaches 0.48.
 
 With perspective depth available, `post_fx.c` enables GTAO on Ultra and on High for profiles with positive `gtaoStrength`. A negative profile strength or `WUXING_GTAO=0` disables it. `GTAO_Render` in `gtao.c` returns visibility at the current linear depth resolution, either full scene size or half size rounded up.
+
+A positive `gtaoRadius` selects `GTAO_RenderWithRadius` when AO is active. In `gtao.c` the outer radius is bounded to 0.5–5 m and the contact radius is the smaller of 0.48 m and 32% of the outer radius. The horizon shader in `shaders/gtao.fs` combines both distances before selecting each blocker. `PostFX_SetCamera` in `post_fx.c` requests full scene depth for this mode. `SceneTargets_RequestFullResolutionDepth` in `scene_targets.c` applies to the next snapshot and leaves the persistent depth policy intact. The existing half-resolution fallback remains available.
+
+In `shaders/post_process.fs`, `gamutCompression` softens the contrast endpoints before split toning. After tinting and before the optional LUT, it rolls off display luminance above 0.94 and reduces chroma along a constant-hue direction near the RGB limits. At zero the original contrast and channel clamps apply.
 
 ---
 
@@ -175,6 +181,7 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-24 | Codex | Map AO radius, native depth request and gamut compression | post_fx.h, post_fx.c, gtao.c, scene_targets.c, shaders/gtao.fs, shaders/post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Profile occlusion, depth resolution and HDR response | post_fx.c, gtao.c, gtao.h, exposure.fs, post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Optional highlight protection | post_fx.h, scene_targets.c | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA quick reference | taa.h, taa.c, post_fx.c | Ground-truth |

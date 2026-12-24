@@ -2856,11 +2856,6 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
     const float lod1Dist = fmaxf(lod0Dist + 8.0f, focalDist + sys->lod1Distance * zoomFactor);
     const float fadeHalf = 3.0f; // 6m Bayer screen-door cross-fade band
     const float drawDistSq = sys->drawDistance * sys->drawDistance;
-    const float lod1Lo = fmaxf(0.0f, lod1Dist - fadeHalf);
-    const float lod1Hi = lod1Dist + fadeHalf;
-    const float lod1LoSq = lod1Lo * lod1Lo;
-    const float lod1HiSq = lod1Hi * lod1Hi;
-
     sys->effectiveLod0Dist = lod0Dist;
     sys->effectiveLod1Dist = lod1Dist;
     // Keep both high- and mid-detail mesh footprints bounded independently of the orbit offset.
@@ -2870,6 +2865,13 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
                         : (GfxQuality_Get() >= GFX_HIGH)  ? 88.0f * zoomFactor
                                                           : 68.0f * zoomFactor;
     sys->effectiveLod1Dist = fminf(lod1Dist, fmaxf(sys->effectiveLeafLod0Dist + 16.0f, lod1Cap));
+
+    // Instance compaction and the shader must cross-fade at the same distance.
+    // Otherwise every tree between the High cap and the orbit cutoff disappears.
+    const float lod1Lo = fmaxf(0.0f, sys->effectiveLod1Dist - fadeHalf);
+    const float lod1Hi = sys->effectiveLod1Dist + fadeHalf;
+    const float lod1LoSq = lod1Lo * lod1Lo;
+    const float lod1HiSq = lod1Hi * lod1Hi;
 
     const float camX = cam.position.x;
     const float camY = cam.position.y;
@@ -2883,7 +2885,7 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
         if (!Tree_EnsureVisScratch(n))
             continue;
 
-        const float nearDist = Tree_HasGeometricFoliage(a) ? sys->effectiveLeafLod0Dist : lod0Dist;
+        const float nearDist = Tree_HasGeometricFoliage(a) ? sys->effectiveLeafLod0Dist : fminf(lod0Dist, sys->effectiveLod1Dist - 8.0f);
         const float lod0Lo = fmaxf(0.0f, nearDist - fadeHalf);
         const float lod0Hi = nearDist + fadeHalf;
         const float lod0LoSq = lod0Lo * lod0Lo;
@@ -3104,7 +3106,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
                 continue;
 
             const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
-                                      ? sys->effectiveLeafLod0Dist : eLod0;
+                                      ? sys->effectiveLeafLod0Dist : fminf(eLod0, eLod1 - 8.0f);
             const float snowAmt = (sys->snowCoverage >= 0.0f)
                                       ? sys->snowCoverage
                                       : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));

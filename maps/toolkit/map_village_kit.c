@@ -1288,6 +1288,59 @@ void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant)
     }
 }
 
+// Short timber boards follow the same eight spans as movement and water queries.
+// A recessed dark substrate closes joints without a second coplanar surface.
+void VillageKit_DrawTimberDeck(const MapBridge *bridge, bool rails, bool piles, float bedY)
+{
+    if (!bridge || bridge->width < 0.8f) return;
+    const Vector3 origin = bridge->start;
+    const Vector3 diff = Vector3Subtract(bridge->end, origin);
+    const float length = hypotf(diff.x, diff.z);
+    if (length < 0.8f) return;
+    const float c = diff.z/length, s = diff.x/length;
+    const float span = length/MAP_BRIDGE_SPANS;
+    const int boards = (int)Clamp(ceilf(span/0.31f), 1, 32);
+    const float step = span/boards;
+    const float edge = bridge->width*0.5f - 0.11f;
+    for (int i = 0; i < MAP_BRIDGE_SPANS; ++i) {
+        const float y0 = MapBridge_Height(bridge,i) - origin.y;
+        const float dy = MapBridge_Height(bridge,i+1) - origin.y - y0;
+        float z = span*i;
+        VkSlopedBoxTex(origin,c,s,0,y0-0.19f,z+span*0.5f,bridge->width-0.14f,
+                        0.105f,span,VK_TEX_PLANK,kVkWoodDark,dy);
+        for (int j = 0; j < boards; ++j) {
+            float h = VkHash01(2387u + (unsigned)(i*boards+j)*71u);
+            Color col = ColorLerp((Color){139,107,83,255},(Color){207,179,137,255},h);
+            float width = bridge->width + (h-0.5f)*0.065f;
+            float gap = fminf(0.012f,step*0.09f);
+            float y = y0 + dy * (j*step + gap*0.5f)/span;
+            VkSlopedBoxTex(origin,c,s,0,y-0.09f,z+(j+0.5f)*step,width,0.09f,
+                           step-gap,VK_TEX_PLANK,col,dy*(step-gap)/span);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            float x = side*edge;
+            VkSlopedBoxTex(origin,c,s,x,y0-0.32f,z+0.5f*span,0.21f,0.23f,span,VK_TEX_PLANK,kVkWoodDark,dy);
+            if (rails) {
+                for (int r = 0; r < 2; ++r)
+                    VkSlopedBoxTex(origin,c,s,x,y0+0.31f+0.53f*r,z+0.5f*span,0.12f,0.10f,span,
+                                   VK_TEX_PLANK,r ? kVkWoodLight : kVkWoodDark,dy);
+            }
+            int splits = rails ? (int)ceilf(span/2.85f) : 1;
+            for (int j = 0; j < splits + (i == MAP_BRIDGE_SPANS-1); ++j) {
+                const float t = (float)j / splits;
+                const bool pile = piles && j == 0 && i%2 == 0;
+                if (!rails && !pile) continue;
+                float ht = y0 + dy*t;
+                float base = pile ? fminf(bedY-origin.y, ht-0.4f) : ht-0.3f;
+                float post = rails ? 1.03f : 0.53f;
+                VkBoxTex(origin,c,s,x,base,z+t*span,0.18f,ht+post-base,0.18f,VK_TEX_PLANK,kVkWoodDark);
+                VkBoxTex(origin,c,s,x,ht+post-0.11f,z+t*span,0.21f,0.068f,0.21f,VK_TEX_MAT,kVkWoodLight);
+                VkBoxTex(origin,c,s,x,ht+post,z+t*span,0.23f,0.05f,0.23f,VK_TEX_PLANK,kVkWoodLight);
+            }
+        }
+    }
+}
+
 void VillageKit_DrawBridgeDeck(const MapBridge *bridge, Color tint)
 {
     const Vector3 diff = Vector3Subtract(bridge->end, bridge->start);
@@ -3581,6 +3634,87 @@ bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int
     }
     memset(scene->keys,0,(size_t)groupCount*sizeof(*scene->keys));
     scene->lightingRebakeBudget = 2;
+    return true;
+}
+
+// Top-down interval per texel. RG bounds relative to the water plane preserve
+// the opening below a deck. B is the surface value and A is the cast shadow
+// projected along the fixed key light. Rasterize indexed or triangle-list meshes.
+static void VkReflectMesh(Color *pixels, int size, Vector4 uv, float waterY, const Mesh *mesh,
+                          const Vector2 *projection)
+{
+    if (!mesh->vertices) return;
+    for (int tri = 0; tri < mesh->triangleCount; ++tri) {
+        Vector3 p[3];
+        int index = 0;
+        for (int k = 0; k < 3; ++k) {
+            index = mesh->indices ? mesh->indices[3*tri+k] : 3*tri+k;
+            const float *v = mesh->vertices + 3*index;
+            const float h = v[1] - waterY;
+            const float x = v[0] + (projection ? h * projection->x : 0.0f);
+            const float z = v[2] + (projection ? h * projection->y : 0.0f);
+            p[k] = (Vector3){(x-uv.x)*uv.z*size - 0.5f, h, (z-uv.y)*uv.w*size - 0.5f};
+        }
+        const Vector3 a = p[0], b = Vector3Subtract(p[1],a), c = Vector3Subtract(p[2],a);
+        const float det = b.x*c.z - c.x*b.z;
+        if (fabsf(det) < 1e-6f) continue;
+        const int x0 = (int)ceilf(fmaxf(0,fminf(a.x,fminf(p[1].x,p[2].x))));
+        const int x1 = (int)floorf(fminf(size-1,fmaxf(a.x,fmaxf(p[1].x,p[2].x))));
+        const int z0 = (int)ceilf(fmaxf(0,fminf(a.z,fminf(p[1].z,p[2].z))));
+        const int z1 = (int)floorf(fminf(size-1,fmaxf(a.z,fmaxf(p[1].z,p[2].z))));
+        const unsigned char *col = mesh->colors ? mesh->colors + 4*index : NULL;
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x) {
+                const float u = ((x-a.x)*c.z - (z-a.z)*c.x) / det;
+                const float v = ((z-a.z)*b.x - (x-a.x)*b.z) / det;
+                if (u < -1e-5f || v < -1e-5f || u+v > 1.00001f) continue;
+                const int h = (int)Clamp((a.y + u*b.y + v*c.y) * 12.0f, 0.0f, 255.0f);
+                Color *px = pixels + z*size + x;
+                if (projection) {
+                    if (h > 0) px->a = 255;
+                    continue;
+                }
+                if (h < px->r) px->r = (unsigned char)h;
+                if (h > px->g) {
+                    px->g = (unsigned char)h;
+                    px->b = col ? (unsigned char)((col[0] + col[1]) / 2) : 110;
+                }
+            }
+        }
+    }
+}
+
+bool VillageScene_BakeWaterReflections(const VillageScene *scene, MapWaterSurface *water,
+                                        Rectangle boundsXZ, float waterY, int resolution)
+{
+    if (!scene || !scene->baked || !water || !water->ready || water->hydrologyReady ||
+        water->config.shape != WATER_SHAPE_TERRAIN || water->config.shoreFieldIsSdf > 0.0f ||
+        !(boundsXZ.width > 0 && boundsXZ.height > 0) || resolution < 16 || resolution > 4096)
+        return false;
+    const Vector4 uv = {boundsXZ.x,boundsXZ.y,1.0f/boundsXZ.width,1.0f/boundsXZ.height};
+    Image field = GenImageColor(resolution,resolution,(Color){255,0,0,0});
+    if (!field.data) return false;
+    const Vector3 sun = Environment_GetSunDirection();
+    const float slope = 1.0f / fmaxf(-sun.y, 0.08f);
+    const Vector2 cast = {sun.x*slope, sun.z*slope};
+    for (int g = 0; g < scene->groupCount; ++g) {
+        const VillageBakedGroup *group = &scene->baked[g];
+        for (int i = 0; i < group->bucketCount; ++i) {
+            const VillageBakedBucket *bucket = &group->buckets[i];
+            if (bucket->alphaBlended) continue;
+            VkReflectMesh(field.data,resolution,uv,waterY,&bucket->mesh,NULL);
+            if (sun.y < 0.0f)
+                VkReflectMesh(field.data,resolution,uv,waterY,&bucket->mesh,&cast);
+        }
+    }
+    Texture2D texture = LoadTextureFromImage(field);
+    UnloadImage(field);
+    if (!texture.id) return false;
+    SetTextureFilter(texture,TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(texture,TEXTURE_WRAP_CLAMP);
+    if (water->reflectionField.id) UnloadTexture(water->reflectionField);
+    water->reflectionField = texture;
+    water->reflectionUV = uv;
     return true;
 }
 

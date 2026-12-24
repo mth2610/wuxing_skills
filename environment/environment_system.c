@@ -375,6 +375,7 @@ static AtmosphereProfile EnvSanitizeAtmosphere(AtmosphereProfile p)
     d->layerAltitude = EnvCloudClamp(d->layerAltitude, -1e9f, 1e9f, 5.0f);
     d->layerThickness = EnvCloudClamp(d->layerThickness, d->enableSigmoidLayer ? 0.001f : 0.0f, 1e9f, 3.0f);
     d->layerDensity = EnvCloudClamp(d->layerDensity, 0.0f, FLT_MAX, 0.0f);
+    d->layerVariation = EnvCloudClamp(d->layerVariation, 0.0f, 1.0f, 0.0f);
     return p;
 }
 
@@ -399,7 +400,8 @@ static bool EnvAtmosphereEq(const AtmosphereProfile *a, const AtmosphereProfile 
            x->mieAnisotropy==y->mieAnisotropy && x->multipleScatteringAmp==y->multipleScatteringAmp &&
            d->baseDensity==e->baseDensity && d->heightFalloff==e->heightFalloff && d->baseAltitude==e->baseAltitude &&
            d->enableSigmoidLayer==e->enableSigmoidLayer && d->layerAltitude==e->layerAltitude &&
-           d->layerThickness==e->layerThickness && d->layerDensity==e->layerDensity;
+           d->layerThickness==e->layerThickness && d->layerDensity==e->layerDensity &&
+           d->layerVariation==e->layerVariation;
 }
 
 static void EnvCommitProfile(Color ambient, Color sun, Color shadow, Vector3 direction, AtmosphereProfile atmosphere)
@@ -453,6 +455,7 @@ static void EnvApplyBlendedPreset(const EnvLightingPreset *a, const EnvLightingP
     p.density.layerThickness = EnvLerpFloat(x->density.layerThickness,y->density.layerThickness,t);
     if (p.density.enableSigmoidLayer) p.density.layerThickness = fmaxf(p.density.layerThickness,0.001f);
     p.density.layerDensity = EnvLerpFloat(layerX ? x->density.layerDensity : 0.0f,layerY ? y->density.layerDensity : 0.0f,t);
+    p.density.layerVariation = EnvLerpFloat(x->density.layerVariation,y->density.layerVariation,t);
     if (p.end <= p.start) p.end = fmaxf(p.start + 0.01f, nextafterf(p.start, INFINITY));
     EnvCommitProfile(EnvLerpColor(a->ambientColor,b->ambientColor,t),EnvLerpColor(a->sunColor,b->sunColor,t),
         EnvLerpColor(a->shadowColor,b->shadowColor,t),EnvSlerpDirection(a->sunDirection,b->sunDirection,t),p);
@@ -541,6 +544,13 @@ Vector2 FogVolume_GetWindTravel(void)
     return (Vector2){(float)s_fogWindX, (float)s_fogWindZ};
 }
 
+static bool EnvHasWindLayer(void)
+{
+    const AtmosphericDensityProfile *d = &s_atmosphereProfile.density;
+    return s_atmosphereProfile.enabled && d->enableSigmoidLayer && d->baseDensity > 0.0f &&
+           d->layerDensity > 0.0f && d->layerVariation > 0.0f;
+}
+
 void Environment_Update(float dt)
 {
     if (!isfinite(dt) || dt <= 0.0f) return;
@@ -550,7 +560,7 @@ void Environment_Update(float dt)
 
     // Compact the sorted active list only when volumes expire; no pool rescan.
     int write = 0;
-    bool windMist = false;
+    bool windMist = EnvHasWindLayer();
     for (int i = 0; i < s_activeFogCount; ++i)
     {
         int slot = s_activeFogIndices[i];
@@ -706,6 +716,25 @@ AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct)
     p.density.layerAltitude = 2.4f;
     p.density.layerThickness = 3.4f;
     p.density.layerDensity = density * 0.5f;
+    p.density.layerVariation = 0.0f;
+    return EnvSanitizeAtmosphere(p);
+}
+
+AtmosphereProfile Environment_DeriveRiverAtmosphere(EnvFogConfig fog, float direct, float waterAltitude)
+{
+    AtmosphereProfile p = Environment_DeriveAtmosphere(fog, direct);
+    // A broad background scale height separates distant roofs even above
+    // the dense, shallow inversion. Both elevations follow the same datum.
+    float water = EnvCloudClamp(waterAltitude, -1e9f, 1e9f, 0.0f);
+    p.density.baseAltitude = water;
+    p.density.heightFalloff = 0.038f;
+    p.density.layerAltitude = water + 0.95f;
+    p.density.layerThickness = 1.65f;
+    p.density.layerDensity = fminf(p.density.baseDensity * 1.45f, 0.018f);
+    p.density.layerVariation = 0.82f;
+    // Broader forward lobe gives a softer glow at grazing sun angles.
+    p.optics.mieAnisotropy = 0.68f;
+    p.optics.mieScattering = fminf(p.optics.mieScattering * 1.55f, 0.008f);
     return EnvSanitizeAtmosphere(p);
 }
 
@@ -809,14 +838,14 @@ void FogVolume_Destroy(int id)
     s_fogOptics[slot] = (FogVolumeOptics){0};
     s_fogOpticsSet[slot] = false;
     --s_activeFogCount;
-    if (!s_activeFogCount) s_fogWindX = s_fogWindZ = 0.0;
+    if (!s_activeFogCount && !EnvHasWindLayer()) s_fogWindX = s_fogWindZ = 0.0;
     for (;i<s_activeFogCount;++i) s_activeFogIndices[i] = s_activeFogIndices[i+1];
     s_fogPoolWarned = false;
 }
 
 void FogVolume_ClearAll(void)
 {
-    s_fogWindX = s_fogWindZ = 0.0;
+    if (!EnvHasWindLayer()) s_fogWindX = s_fogWindZ = 0.0;
     memset(s_fogVolumes,0,sizeof(s_fogVolumes));
     memset(s_fogMotion,0,sizeof(s_fogMotion));
     memset(s_fogFlags,0,sizeof(s_fogFlags));
@@ -1209,6 +1238,7 @@ void Environment_SetCloudShadowConfig(const EnvCloudShadowConfig *config)
     if (!config)
     {
         next.enabled = false;
+        next.detailStrength = 0.0f;
         driftReset = s_cloudPhaseX != 0.0 || s_cloudPhaseY != 0.0;
         EnvResetCloudDrift();
     }
@@ -1221,11 +1251,13 @@ void Environment_SetCloudShadowConfig(const EnvCloudShadowConfig *config)
         next.coverage = EnvCloudClamp(config->coverage,0.0f,1.0f,0.48f);
         next.softness = EnvCloudClamp(config->softness,0.01f,0.5f,0.16f);
         next.windSpeedScale = EnvCloudClamp(config->windSpeedScale,0.0f,4.0f,0.55f);
+        next.detailStrength = EnvCloudClamp(config->detailStrength,0.0f,1.0f,0.0f);
     }
     bool changed = next.enabled != s_cloudShadow.enabled || next.strength != s_cloudShadow.strength ||
         next.worldSize != s_cloudShadow.worldSize || next.planeHeight != s_cloudShadow.planeHeight ||
         next.coverage != s_cloudShadow.coverage || next.softness != s_cloudShadow.softness ||
-        next.windSpeedScale != s_cloudShadow.windSpeedScale;
+        next.windSpeedScale != s_cloudShadow.windSpeedScale ||
+        next.detailStrength != s_cloudShadow.detailStrength;
     s_cloudShadow = next;
     if (next.enabled && !s_cloudNoise.id)
     {
@@ -1253,7 +1285,7 @@ EnvCloudShadowFrame Environment_GetCloudShadowFrame(void)
             1.0f / s_cloudShadow.worldSize, s_cloudDriftUV.x, s_cloudDriftUV.y,
             (s_cloudShadow.enabled && s_cloudNoise.id) ? (s_cloudShadow.strength * daylight) : 0.0f};
         s_cachedCloudFrame.shape = (Vector4){
-            s_cloudShadow.coverage, s_cloudShadow.softness, s_cloudShadow.planeHeight, 0.0f};
+            s_cloudShadow.coverage, s_cloudShadow.softness, s_cloudShadow.planeHeight, s_cloudShadow.detailStrength};
         s_cachedCloudFrame.projection = (Vector2){
             s_sunDirection.x / sunElevation, s_sunDirection.z / sunElevation};
         s_cachedCloudFrame.version = s_cloudVersion;

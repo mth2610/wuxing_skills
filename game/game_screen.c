@@ -33,6 +33,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
+#include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu.h"
 #include "open_world/realms/ow_desert_earth.h"
 #include "open_world/realms/ow_song_quao.h"
 #include "open_world/realms/ow_wuxing_realms.h"
@@ -482,7 +483,8 @@ static void EquipDefaultLoadout(int agentId)
     for (int slot = 0; slot < AGENT_SKILL_SLOTS; slot++)
     {
         if (GameScreen_IsExploreLamKinh() &&
-            !PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED)) {
+            !PlayerProfile_HasStoryFlag(NHQ_STORY_FLAG_MASTERED) &&
+            !PlayerProfile_IsDevUnlockAll()) {
             Entity_SetEquippedSkill(agentId, slot, -1, 0);
             continue;
         }
@@ -512,6 +514,26 @@ static void EquipDefaultLoadout(int agentId)
         }
         if (idx >= 0)
             Entity_SetEquippedSkill(agentId, slot, idx, elem);
+    }
+}
+
+// Open-world developer toggle (HUD chip / [F9], see GameScreen_DrawHUD):
+// ON = every skill counts as learned and all 7 slots open for testing;
+// OFF = back to organically learned skills (dev unlocks are runtime-only,
+// never written to the save). Re-equips immediately so the hotbar updates
+// this frame even in Lam Kinh, where loadout equip is not per-frame.
+static void GameScreen_ToggleDevUnlockAll(PlayerEntity *player)
+{
+    bool on = !PlayerProfile_IsDevUnlockAll();
+    PlayerProfile_SetDevUnlockAll(on);
+    if (player && Entity_GetAgent(player->agentId)) {
+        EquipDefaultLoadout(player->agentId);
+        ApplyModeBalanceToPlayer(player->agentId);
+    }
+    if (player) {
+        AddFloatingText(player->position,
+                        on ? "DEV [F9]: Đã Học Hết Võ Học!" : "DEV [F9]: Tắt Học Hết Võ Học",
+                        GOLD, 17.0f, 1.6f);
     }
 }
 
@@ -2332,6 +2354,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
                 ModularInstance_SetWeaponTrailElement(modInst, trailElem);
                 if (!TrieuVuQuyen_IsActive(player->agentId) &&
+                    !Thvd_ShouldWearRings(player->agentId) &&
                     PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
                     ModularInstance_PushWeaponTrailOverride(modInst, -1, 1.45f, 1.35f, castSecs);
                 }
@@ -2490,8 +2513,9 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             locoSlot = isRunning ? CHAR_ANIM_RUN : CHAR_ANIM_WALK;
     }
     CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
-    if (TrieuVuQuyen_IsActive(player->agentId))
+    if (TrieuVuQuyen_IsActive(player->agentId) || Thvd_IsActive(player->agentId))
         Entity_SetFacingYaw(player->agentId, Control_GetYaw());
+    Thvd_SyncWornRings(player->agentId);
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, Control_GetYaw());
 
     // 4-Beat Martial Arts Combo (Stance-aware Sword vs Unarmed + Hit-Apex Sync)
@@ -2919,7 +2943,8 @@ void GameScreen_Draw3D(const PlayerEntity *player)
             if (CharacterModel_IsLoaded())
             {
                 CharacterAnimState pose = s_remoteAnim[i];
-                pose.hideWeapons = TrieuVuQuyen_IsActive(i);
+                Thvd_SyncWornRings(i);
+                pose.hideWeapons = TrieuVuQuyen_IsActive(i) || Thvd_ShouldWearRings(i);
                 ModularInstance_DrawWithState(&s_remoteModular[i], &pose, a->position, s_remoteYaw[i], 1.0f, tint);
             }
             else
@@ -2990,7 +3015,7 @@ void GameScreen_Draw3D(const PlayerEntity *player)
         if (hasPose)
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
         CharacterAnimState pose = player->anim;
-        pose.hideWeapons = TrieuVuQuyen_IsActive(player->agentId);
+        pose.hideWeapons = TrieuVuQuyen_IsActive(player->agentId) || Thvd_ShouldWearRings(player->agentId);
         CharacterModel_Draw(&pose, player->position, drawYaw, 1.0f, WHITE);
         if (hasPose)
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
@@ -3478,6 +3503,24 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
             float rcW = WuxiaUI_MeasureText(rcTxt, 10.5f * s) + 14.0f * s;
             WuxiaUI_DrawTagChip((Rectangle){ rightEdge - rcW, subY, rcW, 17.0f * s },
                                 rcTxt, WUXIA_GOLD_DIM, false);
+        }
+
+        // Developer mode (open world only): học hết mọi võ học để dễ test.
+        // Click chip or press [F9] — same underlying flag as the F12 dev
+        // drawer's "Unlock All" button (PlayerProfile_SetDevUnlockAll).
+        if (s_mode == GAME_MODE_EXPLORE) {
+            if (IsKeyPressed(KEY_F9)) {
+                GameScreen_ToggleDevUnlockAll((PlayerEntity *)player);
+            }
+            bool devAll = PlayerProfile_IsDevUnlockAll();
+            const char *devLbl = touchHud
+                ? (devAll ? "DEV Học Hết Skill: BẬT" : "DEV Học Hết Skill: TẮT")
+                : (devAll ? "DEV Học Hết Skill: BẬT [F9]" : "DEV Học Hết Skill: TẮT [F9]");
+            float devW = WuxiaUI_MeasureText(devLbl, 10.5f * s) + 14.0f * s;
+            if (WuxiaUI_DrawTagChip((Rectangle){ rightEdge - devW, subY + 22.0f * s, devW, 17.0f * s },
+                                    devLbl, devAll ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED, devAll)) {
+                GameScreen_ToggleDevUnlockAll((PlayerEntity *)player);
+            }
         }
     }
 

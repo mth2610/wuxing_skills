@@ -16,6 +16,30 @@ uniform sampler2D u_waveFieldTex;
 uniform int u_waveFieldEnabled;
 uniform sampler2D u_flowFieldTex;   // SWE velocity field: RG = 0.5 + v * 0.25, A = wet
 uniform int u_flowFieldEnabled;
+uniform vec4 u_reflectionUV; // zero when sampler 4 carries velocity or shore distances
+
+// Static geometry on the bank is visible even when the camera looks away
+// from the actual buildings. Keep the short steps near pilings and hulls.
+vec4 traceWaterfront(vec3 dir)
+{
+    vec2 start = (fragWorldXZ - u_reflectionUV.xy) * u_reflectionUV.zw;
+    vec2 delta = dir.xz * u_reflectionUV.zw;
+    for (int i = 0; i < 48; ++i) {
+        float f = float(i);
+        float t = 0.12 + f * (0.17 + f * 0.021);
+        vec2 uv = start + t * delta;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
+        vec4 col = textureLod(u_flowFieldTex, uv, 0.0);
+        vec2 heights = col.rg * (255.0 / 12.0);
+        float y = t * dir.y;
+        float pad = 0.08 + abs(dir.y) * (0.1 + f * 0.022);
+        if (heights.y > 0.0 && y >= heights.x - pad && y < heights.y + pad) {
+            vec3 albedo = col.b * vec3(1.11, 0.87, 0.68);
+            return vec4(albedo, 1.0 - smoothstep(24.0, 52.0, t));
+        }
+    }
+    return vec4(0.0);
+}
 uniform float u_rain;               // 0..2 smoothed rain intensity
 
 uniform int u_hasDepthTex;          // Flag: 1 if hardware scene depth is bound
@@ -549,6 +573,13 @@ void main()
     vec3 L = (lLenSq > 1e-8) ? (u_lightDir * inversesqrt(lLenSq)) : vec3(0.0, 1.0, 0.0);
     float zenithDamp = 1.0 / (1.0 + max(L.y - 0.36, 0.0) * 0.85);
     vec3 effectiveLight = u_lightColor * zenithDamp;
+    float bankShadow = 0.0;
+    if (u_reflectionUV.z > 0.0 && L.y > 0.0) {
+        vec2 shadowUV = (fragWorldXZ - u_reflectionUV.xy) * u_reflectionUV.zw;
+        if (all(greaterThan(shadowUV, vec2(0.0))) && all(lessThan(shadowUV, vec2(1.0))))
+            bankShadow = textureLod(u_flowFieldTex, shadowUV, 0.0).a;
+        effectiveLight *= 1.0 - 0.81 * bankShadow;
+    }
     float lightPeak = max(max(effectiveLight.r, effectiveLight.g), effectiveLight.b);
     if (lightPeak > 1.35) {
         effectiveLight *= (1.35 + (lightPeak - 1.35) * 0.35) / lightPeak;
@@ -650,6 +681,12 @@ void main()
     reflectedSky += effectiveLight * (sr8 * sr8 * 0.14);
 
     float crest = smoothstep(0.48, 0.92, waveFacet) * 0.042;
+    if (u_reflectionUV.z > 0.0) {
+        vec3 mirror = reflect(-viewDir, normalize(mix(vec3(0.0,1.0,0.0), normal, 0.65)));
+        vec4 hit = traceWaterfront(mirror);
+        vec3 imageColor = hit.rgb * (0.32 * u_ambientColor + 0.09 * effectiveLight);
+        reflectedSky = mix(reflectedSky, imageColor, hit.a * 0.83);
+    }
     vec3 waveHighlight = reflectedSky * (max(waveFacet, 0.0) * 0.035 + crest + wakeCrestHighlight * 0.38);
 
     vec3 halfSum = L + viewDir;
@@ -777,6 +814,7 @@ void main()
         waterVolumeColor = mix(deepTint, shallowTint, depthBlend);
     }
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
+    waterVolumeColor *= 1.0 - 0.45 * bankShadow;
     waterVolumeColor *= (0.86 + u_ambientColor * 0.36 + effectiveLight * 0.28) * scatterDensity;
 
     float shoreFadeOptical = (u_waterShape == 3) ? smoothstep(0.005, 0.18, fragWaterDepth) : 1.0;

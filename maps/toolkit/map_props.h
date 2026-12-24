@@ -413,6 +413,8 @@ typedef struct
     // Map-local overrides for story skies with an elevated nighttime key.
     // Both default to zero, preserving the environment's day/night cycle.
     float nightFloor, moonOcclusion;
+    int cumulusLoc;
+    float cumulus; // 0 keeps the original deck, 1 selects sculpted clouds.
 } MapSkyDome;
 MapSkyDome MapProp_CreateSkyDome(void);
 void MapProp_DrawSkyDome(const MapSkyDome *sky);
@@ -1323,6 +1325,8 @@ typedef struct
     float manning;       // Manning roughness n (s/m^(1/3)), default 0.045
     float rainDropAccum; // fractional raindrop splashes carried between substeps
     unsigned int rngState;
+    Texture2D reflectionField; // Optional owned static architecture, shares flow sampler on non-SWE water.
+    Vector4 reflectionUV;      // minX, minZ, inverse width and depth
 } MapWaterSurface;
 
 MapWaterConfig MapProp_DefaultWaterConfig(MapWaterEcosystem eco);
@@ -2210,6 +2214,9 @@ typedef struct
     float cloudWindSpeedScale;
     void (*applyMistCallback)(const MapLightingPhase *phase, void *ctx);
     void *applyMistCtx;
+    float cloudDetailStrength;
+    bool riverAtmosphere;
+    float waterAltitude;
 } MapLightingController;
 
 void MapLighting_Init(MapLightingController *ctrl, const MapLightingPhase *phases, int phaseCount);

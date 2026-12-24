@@ -1673,6 +1673,10 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     }
 
     const int flowEnabled = (water->hydrologyReady && water->flowFieldTex.id > 0) ? 1 : 0;
+    const bool reflectScene = !flowEnabled && water->reflectionField.id && !water->hydrologyReady;
+    const Vector4 reflectionUV = reflectScene ? water->reflectionUV : (Vector4){0};
+    if (s_waterLocReflectionUV >= 0)
+        SetShaderValue(shader, s_waterLocReflectionUV, &reflectionUV, SHADER_UNIFORM_VEC4);
     // Note: u_flowFieldTex sampler slot (4) is bound statically in Water_GetShader();
     // avoid SetShaderValueTexture() here so Raylib does not overwrite texture unit assignments.
     if (s_waterLocFlowFieldEnabled >= 0)
@@ -1840,7 +1844,8 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     rlActiveTextureSlot(3);
     rlEnableTexture(waveFieldEnabled ? water->waveFieldTex.id : defaultTexId);
     rlActiveTextureSlot(4);
-    rlEnableTexture(flowEnabled ? water->flowFieldTex.id : defaultTexId);
+    rlEnableTexture(flowEnabled ? water->flowFieldTex.id :
+                    reflectScene ? water->reflectionField.id : defaultTexId);
 
     const int targetW = SceneTargets_GetWidth();
     const int targetH = SceneTargets_GetHeight();
@@ -2859,6 +2864,7 @@ void MapProp_UnloadWaterSurface(MapWaterSurface *water)
     free(water->velU);
     free(water->velV);
     free(water->wavePixels);
+    if (water->reflectionField.id) UnloadTexture(water->reflectionField);
     if (water->flowFieldTex.id > 0)
         UnloadTexture(water->flowFieldTex);
     free(water->eqDepth);

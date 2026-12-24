@@ -31,6 +31,7 @@ static int s_waterLocMinAlpha = -1;
 static int s_waterLocOpacityScale = -1;
 static int s_waterLocReflectScale = -1;
 static int s_waterLocUniformDepth = -1;
+static int s_waterLocReflectionUV = -1;
 static int s_waterLocBankReflect = -1;
 static int s_waterLocLightDir = -1;
 static int s_waterLocLightColor = -1;
@@ -2196,6 +2197,7 @@ static Shader Water_GetShader(void)
         s_waterLocOpacityScale = GetShaderLocation(s_waterShader, "u_opacityScale");
         s_waterLocReflectScale = GetShaderLocation(s_waterShader, "u_reflectScale");
         s_waterLocUniformDepth = GetShaderLocation(s_waterShader, "u_uniformDepth");
+        s_waterLocReflectionUV = GetShaderLocation(s_waterShader, "u_reflectionUV");
         s_waterLocBankReflect = GetShaderLocation(s_waterShader, "u_bankReflect");
         s_waterLocLightDir = GetShaderLocation(s_waterShader, "u_lightDir");
         s_waterLocLightColor = GetShaderLocation(s_waterShader, "u_lightColor");

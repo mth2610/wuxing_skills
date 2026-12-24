@@ -22,5 +22,7 @@ bool GTAO_IsExplicitlyEnabled(void);
 // (RGB visibility 0.25..1, alpha 1), raw AO if denoise unavailable, or {0}
 // if disabled/unavailable. Valid until the next render/resize/shutdown.
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera);
+// Same contract. A positive outer radius in metres adds a short-range contact lobe.
+Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float radiusMeters);
 
 #endif // POST_PROCESS_GTAO_H

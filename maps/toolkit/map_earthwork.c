@@ -398,6 +398,51 @@ static MapEarthworkStyle EwResolveStyle(const MapEarthworkRing *ring)
     };
 }
 
+// Follow the crest miters and heights, including the sloped intervals at gates.
+// All lengths are in metres. The bottom is embedded in the masonry beneath.
+static void EwParapetBlock(Vector3 a, Vector3 b, Vector2 outward, Texture2D tex,
+                            float thickness, float bottom, float height, Color col, Color tint)
+{
+    const float length = Vector3Length(Vector3Subtract(b, a));
+    const Vector3 n = {outward.x, 0.0f, outward.y};
+    const Vector3 axis = Vector3Normalize(Vector3Subtract(b, a));
+    Vector3 p[4], top[4];
+    for (int i = 0; i < 4; ++i) {
+        const float offset = (i < 2 ? 0.5f : -0.5f) * thickness;
+        Vector3 q = (i == 0 || i == 3) ? a : b;
+        p[i] = (Vector3){q.x + offset*n.x, q.y + bottom, q.z + offset*n.z};
+        top[i] = (Vector3){p[i].x, p[i].y + height, p[i].z};
+    }
+    const Vector3 normals[4] = {n, axis, Vector3Scale(n, -1), Vector3Scale(axis, -1)};
+    for (int i = 0; i < 4; ++i) {
+        int j = (i+1) % 4;
+        float u = 0.5f * (i%2 ? thickness : length);
+        EwEmitOrientedQuad(tex, p[i], (Vector2){0,0}, p[j], (Vector2){u,0},
+            top[j], (Vector2){u,height*0.5f}, top[i], (Vector2){0,height*0.5f}, normals[i], col, tint);
+    }
+    EwEmitOrientedQuad(tex, top[0], (Vector2){0,0}, top[1], (Vector2){0.5f*length,0},
+        top[2], (Vector2){0.5f*length,0.5f*thickness}, top[3], (Vector2){0,0.5f*thickness},
+        (Vector3){0,1,0}, col, tint);
+}
+
+static void EwParapet(Vector3 a, Vector3 b, Vector2 outward, Texture2D wall, Texture2D stone,
+                       const MapEarthworkStyle *style, Color tint)
+{
+    const float span = Vector3Length(Vector3Subtract(b, a));
+    if (span < 0.4f) return;
+    EwParapetBlock(a,b,outward,wall,0.68f,-0.12f,0.60f,style->ramCol,tint);
+    EwParapetBlock(a,b,outward,stone,0.77f,0.46f,0.13f,style->stoneCol,tint);
+    const int count = (int)Clamp(roundf(span / 2.45f), 1, 32);
+    for (int i = 0; i < count; ++i) {
+        Vector3 x = Vector3Lerp(a,b,(i + 0.17f) / count);
+        Vector3 y = Vector3Lerp(a,b,(i + 0.83f) / count);
+        EwParapetBlock(x,y,outward,wall,0.58f,0.57f,0.53f,style->ramCol,tint);
+        x = Vector3Lerp(a,b,(i + 0.14f) / count);
+        y = Vector3Lerp(a,b,(i + 0.86f) / count);
+        EwParapetBlock(x,y,outward,stone,0.67f,1.08f,0.12f,style->crestCol,tint);
+    }
+}
+
 static void EwEmitStationBand(const MapEarthworkRing *ring, EwStation s0, EwStation s1,
                               Vector2 edgeOutUnit, Color tint, bool shadowPass, bool cutStart, bool cutEnd)
 {
@@ -421,6 +466,7 @@ static void EwEmitStationBand(const MapEarthworkRing *ring, EwStation s0, EwStat
     const Texture2D earthTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_EARTH);
 
     const MapEarthworkStyle st = EwResolveStyle(ring);
+    const Texture2D facing = st.lateriteParapet && !shadowPass ? VillageKit_GetTexture(VK_TEX_LATERITE) : ramTex;
     const Color stoneCol = st.stoneCol;
     const Color ramCol = st.ramCol;
     const Color sherdCol = st.sherdCol;
@@ -495,22 +541,27 @@ static void EwEmitStationBand(const MapEarthworkRing *ring, EwStation s0, EwStat
     // 2. Lower steep battered rammed-earth scarp.
     const Vector3 lo0 = toeH > 0.08f ? oStn0 : oFoot0;
     const Vector3 lo1 = toeH > 0.08f ? oStn1 : oFoot1;
-    EwEmitOrientedQuad(ramTex, lo0, (Vector2){u0, 0.0f}, lo1, (Vector2){u1, 0.0f},
+    EwEmitOrientedQuad(facing, lo0, (Vector2){u0, 0.0f}, lo1, (Vector2){u1, 0.0f},
                        oShd1, (Vector2){u1, 0.9f}, oShd0, (Vector2){u0, 0.9f},
                        nOuter, ramCol, tint);
     // 3. Exposed weathered pottery-sherd/tile stabilizing course ("lớp gốm vỡ/ngói vụn").
-    EwEmitOrientedQuad(ramTex, oShd0, (Vector2){u0 * 1.3f, 0.25f}, oShd1, (Vector2){u1 * 1.3f, 0.25f},
+    EwEmitOrientedQuad(facing, oShd0, (Vector2){u0 * 1.3f, 0.25f}, oShd1, (Vector2){u1 * 1.3f, 0.25f},
                        oShdT1, (Vector2){u1 * 1.3f, 0.48f}, oShdT0, (Vector2){u0 * 1.3f, 0.48f},
                        nOuter, sherdCol, tint);
     // 4. Upper steep rammed-earth face.
-    EwEmitOrientedQuad(ramTex, oShdT0, (Vector2){u0, 0.9f}, oShdT1, (Vector2){u1, 0.9f},
+    EwEmitOrientedQuad(facing, oShdT0, (Vector2){u0, 0.9f}, oShdT1, (Vector2){u1, 0.9f},
                        oLip1, (Vector2){u1, 1.8f}, oLip0, (Vector2){u0, 1.8f},
                        nOuter, ramCol, tint);
     // 5. Outer mossy grass shoulder bevel softening the rim.
-    EwEmitOrientedQuad(ramTex, oLip0, (Vector2){u0, 0.0f}, oLip1, (Vector2){u1, 0.0f},
+    EwEmitOrientedQuad(facing, oLip0, (Vector2){u0, 0.0f}, oLip1, (Vector2){u1, 0.0f},
                        oCrs1, (Vector2){u1, 0.45f}, oCrs0, (Vector2){u0, 0.45f},
                        Vector3Normalize((Vector3){edgeOutUnit.x * 0.5f, 0.85f, edgeOutUnit.y * 0.5f}),
-                       turfOuter, tint);
+                       st.lateriteParapet ? ramCol : turfOuter, tint);
+    if (st.lateriteParapet) {
+        float inset = fminf(0.30f / (2.0f * halfCrest), 0.4f);
+        EwParapet(Vector3Lerp(oCrs0, iCrs0, inset), Vector3Lerp(oCrs1, iCrs1, inset),
+                   edgeOutUnit, facing, stoneTex, &st, tint);
+    }
     // 6. Compacted earth crest road ("mặt thành rộng 5-12 m").
     EwEmitOrientedQuad(ramTex, iCrs0, (Vector2){u0, 0.0f}, iCrs1, (Vector2){u1, 0.0f},
                        oCrs1, (Vector2){u1, ring->crestWidth * 0.25f}, oCrs0, (Vector2){u0, ring->crestWidth * 0.25f},
@@ -531,7 +582,7 @@ static void EwEmitBastion(Vector2 center, Vector2 tang, Vector2 outN,
                           const MapEarthworkStyle *st,
                           float halfCrest, float outerSlope, Color tint, bool shadowPass)
 {
-    const Texture2D ramTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_RAMMED_EARTH);
+    const Texture2D ramTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(st->lateriteParapet ? VK_TEX_LATERITE : VK_TEX_RAMMED_EARTH);
     const Texture2D stoneTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_STONE);
     const Texture2D earthTex = shadowPass ? (Texture2D){0} : VillageKit_GetTexture(VK_TEX_EARTH);
     const Color ramCol = st->ramCol;
@@ -586,6 +637,7 @@ static void EwEmitBastion(Vector2 center, Vector2 tang, Vector2 outN,
     EwEmitOrientedQuad(ramTex, sBL, (Vector2){0, 0}, sFL, (Vector2){uLen, 0}, tfL, (Vector2){uLen, vH}, tbL, (Vector2){0, vH}, nLeft, sideCol, tint);
     EwEmitOrientedQuad(ramTex, sFR, (Vector2){0, 0}, sBR, (Vector2){uLen, 0}, tbR, (Vector2){uLen, vH}, tfR, (Vector2){0, vH}, nRight, sideCol, tint);
     EwEmitOrientedQuad(ramTex, tbL, (Vector2){0, 0}, tfL, (Vector2){0, uLen * 0.7f}, tfR, (Vector2){uLen, uLen * 0.7f}, tbR, (Vector2){uLen, 0}, nUp, capCol, tint);
+    if (st->lateriteParapet) EwParapet(tfL,tfR,outN,ramTex,stoneTex,st,tint);
     (void)earthTex;
 }
 
@@ -793,7 +845,9 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
         // Grounded timber moat bridge with stone bank abutments.
         MapBridge bridge;
         if (MapEarthwork_GetGateBridge(ring, g, gy, &bridge)) {
-            VillageKit_DrawBridgeDeck(&bridge, tint);
+            if (st.lateriteParapet)
+                VillageKit_DrawTimberDeck(&bridge, true, true, gy - ring->moatDepth - 0.5f);
+            else VillageKit_DrawBridgeDeck(&bridge, tint);
             // Stone abutment slabs pinning both ends into the dry embankment.
             for (int end = 0; end < 2; ++end) {
                 const Vector3 ap = end == 0 ? bridge.start : bridge.end;
@@ -822,6 +876,7 @@ void MapEarthwork_DrawGates(const MapEarthworkRing *ring, float baseY,
                                        normals[j], stoneCol, tint);
                 }
             }
+            if (st.lateriteParapet) continue;
             const float drop = fmaxf(ring->moatDepth + 1.4f, 2.5f);
             for (int k = 1; k <= 3; k += 2) {
                 const float t = (float)k / 4.0f;

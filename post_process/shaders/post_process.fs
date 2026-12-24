@@ -33,6 +33,7 @@ uniform float u_exposure;
 uniform sampler2D u_exposureTex;
 uniform float u_autoExposure;
 uniform float u_highlightProtection;
+uniform float u_gamutCompression;
 
 // ── Colour-grade LUT (Đợt G5) ────────────────────────────────────────────────
 uniform sampler2D u_lutTex;
@@ -140,6 +141,25 @@ vec3 toneMapScene(vec3 x) {
     float w = mix(baseW, max(baseW, 0.58), hdrLift) * (1.0 - 0.65 * coreRoll);
     vec3 hueKept = mix(x / peak, vec3(1.0), smoothstep(2.8, 7.8, peak)) * acesFilmicScalar(peak);
     return mix(perChannel, hueKept, w);
+}
+
+// Unit-slope join at the knee, asymptotically approaching one.
+float SoftLimit(float x, float knee) {
+    float excess = max(0.0, x - knee);
+    return min(x, knee) + excess * (1.0 - knee) / (1.0 - knee + excess);
+}
+
+vec3 CompressGrade(vec3 color) {
+    // Split tone and saturation can push individual channels past display
+    // white or below black. Fit chroma along one ray through the neutral
+    // axis, so a bright wall retains its hue and smooth highlight gradients.
+    float y = dot(color, LUMA_COEFF);
+    vec3 chroma = color - y;
+    float light = SoftLimit(max(y, 0.0), 0.94);
+    float extent = max(Peak(chroma) / max(1.0 - light, 1e-5),
+                       Peak(-chroma) / max(light, 1e-5));
+    float scale = extent > 0.82 ? SoftLimit(extent, 0.82) / extent : 1.0;
+    return clamp(vec3(light) + chroma * scale, 0.0, 1.0);
 }
 
 void main() {
@@ -274,7 +294,14 @@ void main() {
         float sBlend = clamp((u_contrast - 1.0) * 0.55, -0.25, 0.35);
         gradedCol = mix(gradedCol, sCurve, sBlend);
         float linContrast = 1.0 + (u_contrast - 1.0) * 0.45;
-        gradedCol = clamp((gradedCol - vec3(0.5)) * linContrast + vec3(0.5), 0.0, 1.0);
+        vec3 linearGrade = clamp((gradedCol - vec3(0.5)) * linContrast + vec3(0.5), 0.0, 1.0);
+        // Match midpoint slope while fixing black and white. A linear
+        // offset here would erase fine dark wood grain before gamut fitting.
+        if (u_gamutCompression > 0.0) {
+            vec3 bend = gradedCol * (1.0 - gradedCol) * (gradedCol - 0.5);
+            gradedCol = mix(linearGrade, gradedCol + bend * clamp(4.0*(linContrast-1.0),-1.0,1.9),
+                            u_gamutCompression);
+        } else gradedCol = linearGrade;
 
         float luma = dot(gradedCol, LUMA_COEFF);
 
@@ -288,6 +315,8 @@ void main() {
         vec3 toneTint = mix(u_shadowTint, mix(u_highlightTint, vec3(1.0), emissiveProtect * 0.85), smoothstep(0.0, 1.0, luma));
         gradedCol *= toneTint;
         sceneCol = clamp(gradedCol * u_colorTint, 0.0, 1.0);
+        if (u_gamutCompression > 0.0)
+            sceneCol = mix(sceneCol, CompressGrade(gradedCol * u_colorTint), u_gamutCompression);
     }
 
     // 3b. Colour-grade LUT

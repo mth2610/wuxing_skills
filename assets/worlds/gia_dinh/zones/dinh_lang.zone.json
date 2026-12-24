@@ -16,7 +16,7 @@
     { "id": "dinh_lang_pad", "kind": "rect", "x0": 124.0, "x1": 170.0, "z0": 32.0, "z1": 96.0, "feather": 5.0, "targetY": 2.80 }
   ],
   "props": [
-    { "id": "dl_paving", "kind": "paving", "x": 146.0, "z": 64.0, "w": 30.0, "d": 54.0, "grounded": true, "pavingStyle": 0, "seed": 7401 },
+    { "id": "dl_paving", "kind": "paving", "x": 146.0, "z": 64.0, "w": 30.0, "d": 54.0, "grounded": true, "pavingStyle": 3, "seed": 7401 },
     { "id": "dl_stage", "kind": "hat_boi_stage", "x": 142.0, "z": 48.0, "yaw": 90.0, "w": 11.2, "d": 7.2, "grounded": true, "seed": 7403 },
     { "id": "dl_shrine", "kind": "water_shrine", "x": 148.0, "z": 80.0, "yaw": 90.0, "grounded": true, "seed": 7405 },
     { "id": "dl_lantern_a", "kind": "stone_lantern", "x": 154.0, "z": 44.0, "grounded": true },
@@ -24,11 +24,17 @@
     { "id": "dl_junk", "kind": "river_junk", "x": 194.0, "y": 1.15, "z": 78.0, "yaw": -8.0, "w": 12.2, "d": 3.2, "grounded": false, "flag": false, "seed": 7407 },
     { "id": "dl_nipa_a", "kind": "nipa_palm", "x": 171.0, "y": 1.35, "z": 42.0, "yaw": 10.0, "w": 1.25, "grounded": false, "seed": 7409 },
     { "id": "dl_nipa_b", "kind": "nipa_palm", "x": 171.0, "y": 1.35, "z": 68.0, "yaw": 62.0, "w": 1.15, "grounded": false, "seed": 7411 },
-    { "id": "dl_nipa_c", "kind": "nipa_palm", "x": 171.0, "y": 1.35, "z": 94.0, "yaw": -30.0, "w": 1.30, "grounded": false, "seed": 7413 }
+    { "id": "dl_nipa_c", "kind": "nipa_palm", "x": 171.0, "y": 1.35, "z": 94.0, "yaw": -30.0, "w": 1.30, "grounded": false, "seed": 7413 },
+    { "id": "dl_drums", "kind": "instrument_rack", "x": 146, "z": 56, "yaw": 90, "grounded": true },
+    { "id": "dl_side", "kind": "pavilion", "x": 156, "z": 66, "yaw": 0, "grounded": true, "w": 3.2, "d": 3.4, "flag": true },
+    { "id": "dl_brazier", "kind": "stone_lantern", "x": 154, "z": 84, "yaw": 0, "grounded": true },
+    { "id": "dl_light", "kind": "stone_lantern", "x": 154, "z": 76, "yaw": 0, "grounded": true },
+    { "id": "dl_nets", "kind": "fishing_net_rack", "x": 166, "z": 60, "yaw": 90, "grounded": true, "seed": 7419 }
   ],
   "colliders": [
     { "id": "dl_stage_solid", "x": 142.0, "z": 48.0, "rx": 3.8, "rz": 5.8, "top": 8.0, "round": false },
-    { "id": "dl_shrine_solid", "x": 148.0, "z": 80.0, "rx": 4.4, "rz": 4.2, "top": 7.5, "round": false }
+    { "id": "dl_shrine_solid", "x": 148.0, "z": 80.0, "rx": 4.4, "rz": 4.2, "top": 7.5, "round": false },
+    { "id": "dl_side_solid", "x": 156, "z": 66, "rx": 2, "rz": 2, "top": 7.8, "round": false }
   ],
   "water": []
 }

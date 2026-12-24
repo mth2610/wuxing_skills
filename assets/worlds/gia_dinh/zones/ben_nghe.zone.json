@@ -16,7 +16,7 @@
     { "id": "ben_nghe_quay", "kind": "rect", "x0": 8.0, "x1": 74.0, "z0": 118.0, "z1": 158.0, "feather": 5.0, "targetY": 2.80 }
   ],
   "props": [
-    { "id": "bn_paving", "kind": "paving", "x": 40.0, "z": 139.0, "w": 52.0, "d": 26.0, "grounded": true, "pavingStyle": 0, "seed": 7201 },
+    { "id": "bn_paving", "kind": "paving", "x": 40.0, "z": 139.0, "w": 52.0, "d": 26.0, "grounded": true, "pavingStyle": 1, "seed": 7201 },
     { "id": "bn_shop_n", "kind": "shophouse_row", "x": 32.0, "z": 128.0, "yaw": 0.0, "bays": 4, "grounded": true, "seed": 7203 },
     { "id": "bn_shop_e", "kind": "shophouse_row", "x": 58.0, "z": 136.0, "yaw": -90.0, "bays": 3, "grounded": true, "seed": 7205 },
     { "id": "bn_stall_a", "kind": "market_stall", "x": 26.0, "z": 144.0, "yaw": 0.0, "grounded": true, "seed": 7207 },
@@ -26,11 +26,20 @@
     { "id": "bn_junk_a", "kind": "river_junk", "x": 26.0, "y": 1.15, "z": 170.0, "yaw": 92.0, "w": 13.5, "d": 3.5, "grounded": false, "flag": true, "seed": 7217 },
     { "id": "bn_barge_a", "kind": "wooden_barge", "x": 52.0, "y": 1.15, "z": 168.0, "yaw": 84.0, "w": 9.4, "d": 2.7, "grounded": false, "flag": true, "seed": 7219 },
     { "id": "bn_nipa_w", "kind": "nipa_palm", "x": 10.0, "y": 1.35, "z": 159.0, "yaw": 24.0, "w": 1.2, "grounded": false, "seed": 7221 },
-    { "id": "bn_nipa_e", "kind": "nipa_palm", "x": 70.0, "y": 1.35, "z": 159.0, "yaw": -18.0, "w": 1.1, "grounded": false, "seed": 7223 }
+    { "id": "bn_nipa_e", "kind": "nipa_palm", "x": 70.0, "y": 1.35, "z": 159.0, "yaw": -18.0, "w": 1.1, "grounded": false, "seed": 7223 },
+    { "id": "bn_fish", "kind": "fishing_net_rack", "x": 29, "z": 153, "yaw": 6, "grounded": true, "seed": 7267 },
+    { "id": "bn_jar", "kind": "water_jar", "x": 20, "z": 145, "yaw": 0, "grounded": true, "w": 0.78 },
+    { "id": "bn_dye", "kind": "indigo_dye_rack", "x": 47, "z": 132, "yaw": 8, "grounded": true, "seed": 7289 },
+    { "id": "bn_jar2", "kind": "water_jar", "x": 20.77, "z": 145.3, "yaw": 0, "grounded": true, "w": 0.55 },
+    { "id": "bn_tea", "kind": "market_stall", "x": 18.5, "z": 132, "yaw": 0, "grounded": true, "seed": 7265 },
+    { "id": "bn_fruit", "kind": "market_stall", "x": 51, "z": 144, "yaw": 180, "grounded": true, "seed": 7264 },
+    { "id": "bn_quay_cargo", "kind": "timber_stack", "x": 47, "z": 153, "yaw": 0, "grounded": true, "bays": 3, "seed": 7291 },
+    { "id": "bn_warehouse", "kind": "cargo_hall", "x": 62, "z": 149, "yaw": 180, "grounded": true, "w": 8.4, "d": 5.2, "seed": 7269 }
   ],
   "colliders": [
     { "id": "bn_shop_n_solid", "x": 32.0, "z": 128.0, "rx": 8.6, "rz": 3.4, "top": 9.0, "round": false },
-    { "id": "bn_shop_e_solid", "x": 58.0, "z": 136.0, "rx": 3.4, "rz": 6.5, "top": 9.0, "round": false }
+    { "id": "bn_shop_e_solid", "x": 58.0, "z": 136.0, "rx": 3.4, "rz": 6.5, "top": 9.0, "round": false },
+    { "id": "bn_warehouse_solid", "x": 62, "z": 149, "rx": 4.3, "rz": 2.7, "top": 7.8, "round": false }
   ],
   "water": []
 }

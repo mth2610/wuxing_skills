@@ -167,6 +167,8 @@ typedef struct {
   Vector3 gtaoTint;       // Optional multi-bounce occlusion tint (0,0,0 = legacy neutral black)
   float   bloomScatter;   // Optional (>0 overrides default 0.65 bloom pyramid spread)
   float   highlightProtection; // (0,1] enables cut-aware HDR metering and softens neutral highlights.
+  float   gtaoRadius;      // Positive metres enable native-depth detail + broad AO (0.5–5 m). Zero keeps legacy AO.
+  float   gamutCompression; // [0,1] blends in a soft grade with hue-preserving gamut limits.
 } PostFXMapProfile;
 
 void PostFX_SetMapProfile(PostFXMapProfile profile);

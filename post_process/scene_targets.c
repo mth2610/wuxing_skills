@@ -22,6 +22,7 @@ static RenderTexture2D renderTex;
  * cannot be exposed as a valid full-screen texture to either consumer. */
 static bool s_depthRequested;
 static bool s_fullResolutionDepth;
+static bool s_nativeDepthRequested, s_lastNativeDepth;
 static bool s_depthResizeFailed;
 static bool s_depthValid;
 static bool s_sceneFinished;
@@ -478,7 +479,7 @@ void SceneTargets_Unload(void)
   s_bgLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
   s_vfxLumaIdleFrames = BG_LUMA_KEEPALIVE_FRAMES + 1;
   s_sceneSnapshotRequested = s_depthRequested = false;
-  s_fullResolutionDepth = false;
+  s_fullResolutionDepth = s_nativeDepthRequested = s_lastNativeDepth = false;
   s_softCacheCount = 0;
   s_softCacheNext = 0;
   s_frameSerial = s_depthSerial = s_lumaSerial = s_lumaThrottleSerial = s_exposureSerial = 0;
@@ -877,6 +878,12 @@ void SceneTargets_SnapshotDepth(void)
   if (!s_depthRequested || !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
   if (s_depthValid && s_depthSerial == s_frameSerial) return;
   s_depthRequested = false;
+  bool nativeDepth = s_fullResolutionDepth || s_nativeDepthRequested;
+  s_nativeDepthRequested = false;
+  if (s_lastNativeDepth != nativeDepth) {
+    s_lastNativeDepth = nativeDepth;
+    s_depthResizeFailed = s_depthAllocationFailed = false;
+  }
   if (!s_depthTextureActive) return;
   Shader copy = depthCopyShader;
   bool useCameraShader = false;
@@ -904,7 +911,7 @@ void SceneTargets_SnapshotDepth(void)
     }
   }
   if (!ShaderValid(copy)) return;
-  int div = s_fullResolutionDepth ? 1 : SOFT_DEPTH_DOWNSCALE;
+  int div = nativeDepth ? 1 : SOFT_DEPTH_DOWNSCALE;
   int w = DivUp(s_targetWidth,div), h = DivUp(s_targetHeight,div);
 
   /* Rotate 2-slot ping-pong so previous frame's linear depth remains readable for temporal reprojection. */
@@ -917,7 +924,7 @@ void SceneTargets_SnapshotDepth(void)
   }
   /* On full-res allocation failure keep the previous half-res target, or
    * allocate a half-res fallback once if there was no target yet. */
-  if (!TargetValid(prevDepthTex[dstIdx]) && s_fullResolutionDepth && !s_depthAllocationFailed) {
+  if (!TargetValid(prevDepthTex[dstIdx]) && nativeDepth && !s_depthAllocationFailed) {
     prevDepthTex[dstIdx]=LoadLinearDepthTarget(DivUp(s_targetWidth,SOFT_DEPTH_DOWNSCALE),DivUp(s_targetHeight,SOFT_DEPTH_DOWNSCALE));
     s_depthAllocationFailed=!TargetValid(prevDepthTex[dstIdx]);
   }
@@ -965,6 +972,10 @@ void SceneTargets_SnapshotDepth(void)
 }
 
 void SceneTargets_RequestDepth(void) { s_depthRequested = true; }
+void SceneTargets_RequestFullResolutionDepth(void)
+{
+  s_nativeDepthRequested = s_depthRequested = true;
+}
 
 void SceneTargets_SetFullResolutionDepth(bool enabled)
 {

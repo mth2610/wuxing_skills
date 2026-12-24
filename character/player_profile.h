@@ -103,6 +103,8 @@ PlayerProfile *PlayerProfile_GetGlobal(void);
 // Global writes default to enabled. Disable before InitGlobal for a read-only
 // save session with mutable in-memory state; SaveGlobal succeeds in memory.
 void           PlayerProfile_SetGlobalPersistenceEnabled(bool enabled);
+// Runtime-only dev mode (never persisted): when on, every skill counts as
+// learned and all slots are open; when off, organic unlocks apply again.
 void           PlayerProfile_SetDevUnlockAll(bool enabled);
 bool           PlayerProfile_IsDevUnlockAll(void);
 void           PlayerProfile_ResetNewJourney(void);

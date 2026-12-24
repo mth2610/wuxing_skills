@@ -2446,6 +2446,52 @@ static AutoTestResult AutoTest_OwProfileNamelessStep(int frameInCase, char *outR
   return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
 }
 
+// Developer mode ([F9] HUD chip in open world): ON = all skills learned +
+// all slots open; OFF = organic unlocks again; and the mode is virtual, so
+// saving while ON must not persist any unlock into the profile file.
+static AutoTestResult AutoTest_OwDevUnlockAllToggleStep(int frameInCase, char *outReason, int outReasonSize)
+{
+  (void)frameInCase;
+  bool ok = true;
+  bool prevDev = PlayerProfile_IsDevUnlockAll();
+  PlayerProfile_SetGlobalPersistenceEnabled(false);
+  PlayerProfile_SetDevUnlockAll(false);
+  PlayerProfile_ResetNewJourney();
+
+  int total = GetRegisteredSkillCount();
+  if (total > MAX_PROFILE_SKILLS) total = MAX_PROFILE_SKILLS;
+  ok &= AutoTest_ExpectTrue(total > 0, "Skills registered for dev-unlock test", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(!PlayerProfile_IsDevUnlockAll(), "Dev mode starts OFF", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_CountUnlockedSkills() == 0, "Fresh profile has 0 learned skills", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(!PlayerProfile_IsSkillUnlocked(total - 1), "Last skill locked while dev OFF", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(!PlayerProfile_IsSlotUnlocked(PROFILE_SKILL_SLOTS - 1, false), "Slot 7 locked at Phàm Nhân while dev OFF", outReason, outReasonSize);
+
+  PlayerProfile_SetDevUnlockAll(true);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_IsDevUnlockAll(), "Dev mode ON after toggle", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_CountUnlockedSkills() == total, "Dev ON: every registered skill learned", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_IsSkillUnlocked(0) && PlayerProfile_IsSkillUnlocked(total - 1), "Dev ON: first+last skill learned", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_GetUnlockedSkillSlotCount(false) == PROFILE_SKILL_SLOTS, "Dev ON: all 7 slots open", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_IsSlotUnlocked(PROFILE_SKILL_SLOTS - 1, false), "Dev ON: slot 7 open", outReason, outReasonSize);
+
+  // Virtual unlock: a save written while dev ON carries no learned skills.
+  const char *tmpPath = "autotest_output/test_dev_unlock.json";
+  ok &= AutoTest_ExpectTrue(PlayerProfile_SaveToFile(PlayerProfile_GetGlobal(), tmpPath), "Save profile while dev ON succeeds", outReason, outReasonSize);
+
+  PlayerProfile_SetDevUnlockAll(false);
+  ok &= AutoTest_ExpectTrue(PlayerProfile_CountUnlockedSkills() == 0, "Dev OFF restores 0 learned skills", outReason, outReasonSize);
+  ok &= AutoTest_ExpectTrue(!PlayerProfile_IsSkillUnlocked(total - 1), "Dev OFF locks last skill again", outReason, outReasonSize);
+
+  PlayerProfile loaded = { 0 };
+  ok &= AutoTest_ExpectTrue(PlayerProfile_LoadFromFile(&loaded, tmpPath), "Load dev-ON save succeeds", outReason, outReasonSize);
+  bool anyPersisted = false;
+  for (int i = 0; i < total; i++) if (loaded.skillUnlocked[i]) anyPersisted = true;
+  ok &= AutoTest_ExpectTrue(!anyPersisted, "Dev unlocks not persisted into save file", outReason, outReasonSize);
+  remove(tmpPath);
+
+  PlayerProfile_SetDevUnlockAll(prevDev);
+  return ok ? AUTOTEST_PASS : AUTOTEST_FAIL;
+}
+
 static AutoTestResult AutoTest_OwCultivationPvpIsolationStep(int frameInCase, char *outReason, int outReasonSize)
 {
   (void)frameInCase;
@@ -3157,6 +3203,7 @@ void AutoTestCases_Register(PlayerEntity *player)
   AutoTest_Register("bot_utility_ai", AutoTest_BotUtilityAIStep, 5);
   AutoTest_Register("match_layout_and_lane_ai", AutoTest_MatchLayoutAndLaneAIStep, 5);
   AutoTest_Register("ow_profile_nameless", AutoTest_OwProfileNamelessStep, 5);
+  AutoTest_Register("ow_dev_unlock_all_toggle", AutoTest_OwDevUnlockAllToggleStep, 5);
   AutoTest_Register("ow_cultivation_pvp_isolation", AutoTest_OwCultivationPvpIsolationStep, 5);
   AutoTest_Register("ow_story_act1_flow", AutoTest_OwStoryAct1FlowStep, 5);
   AutoTest_Register("ow_autonav_quest_flow", AutoTest_OwAutoNavQuestFlowStep, 5);

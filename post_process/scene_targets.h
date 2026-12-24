@@ -45,6 +45,8 @@ bool SceneTargets_CanRunPostPass(void);
 /* Optional persistent resolution policy (default half each axis). Applied on
  * next requested snapshot; allocation failure retains available half-res data. */
 void SceneTargets_SetFullResolutionDepth(bool enabled);
+// Request native resolution for the next snapshot only. Independent of the persistent policy.
+void SceneTargets_RequestFullResolutionDepth(void);
 /* Optional camera-aware linearization. Publish once per scene after camera
  * matrices are established. Requires depth_copy_camera.fs. Legacy path unchanged
  * without publication. Caller must still invalidate previous depth on cuts. */

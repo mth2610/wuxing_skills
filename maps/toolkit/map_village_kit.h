@@ -188,6 +188,7 @@ void VillageKit_DrawVillageGate(Vector3 origin, float yawDeg, float clearWidth, 
 // bamboo fence wings. Pair it with VillageKit_DrawVillageGate for settlements.
 void VillageKit_DrawBambooGate(Vector3 origin, float yawDeg, float clearWidth);
 void VillageKit_DrawMarketStall(Vector3 origin, float yawDeg, int variant);
+void VillageKit_DrawTimberDeck(const MapBridge *bridge, bool rails, bool piles, float bedY);
 void VillageKit_DrawBridgeDeck(const MapBridge *bridge, Color tint);
 void VillageKit_DrawFootbridge(Vector3 start, Vector3 end, float width, float archHeight);
 void VillageKit_DrawRiverPier(Vector3 bankOrigin, float yawDeg, float length, float waterY, bool drawMooredSkiff);
@@ -377,6 +378,9 @@ typedef struct {
 
 // scene must be zero-initialized before first Init; callbacks run on render thread.
 bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int groupCount);
+// Call after the complete opaque bake. Rebuild after static geometry changes.
+bool VillageScene_BakeWaterReflections(const VillageScene *scene, MapWaterSurface *water,
+                                        Rectangle boundsXZ, float waterY, int resolution);
 void VillageScene_Unload(VillageScene *scene);
 void VillageScene_Sync(VillageScene *scene, const MapLightingController *lighting,
                        uint64_t (*variantFn)(int groupIndex, void *ctx), void *variantCtx,

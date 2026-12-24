@@ -101,6 +101,7 @@ typedef struct
     float layerAltitude;
     float layerThickness;
     float layerDensity; // Peak extinction in m^-1, added to the height profile.
+    float layerVariation; // 0..1 horizontal variation, transported by macro wind.
 } AtmosphericDensityProfile;
 
 typedef struct
@@ -124,6 +125,8 @@ void Environment_SetAtmosphereProfile(const AtmosphereProfile *profile);
 // scattering. A map that only calls SetFogConfig gets the merged fields but
 // keeps the untuned density profile; callers wanting the tuned stack set this.
 AtmosphereProfile Environment_DeriveAtmosphere(EnvFogConfig fog, float direct);
+// Distant aerial haze and a wind-driven low layer above the water datum (m).
+AtmosphereProfile Environment_DeriveRiverAtmosphere(EnvFogConfig fog, float direct, float waterAltitude);
 
 // Local Fog Volumes (props, map points, skill VFX). Main/render thread only.
 // Create/Spawn return 0 on invalid input or full pool. Transient duration must be > 0.
@@ -277,6 +280,7 @@ typedef struct
     float coverage;
     float softness;
     float windSpeedScale;
+    float detailStrength; // 0..1 multi-scale cloud breakup. Zero keeps the single field.
 } EnvCloudShadowConfig;
 
 typedef struct

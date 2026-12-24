@@ -15,8 +15,9 @@
 // Sync lighting/shadow context (call alongside VillageKit_SetContext).
 void PortKit_SetContext(const VillageKitContext *ctx);
 
-// Vauban laterite-and-granite citadel gatehouse with open tunnel passage, battered
-// parapet, cannon embrasures, and upper hipped dark-tile watch pavilion.
+// Vauban gatehouse with a granite arch, crenellated parapet and watch pavilion.
+// Passage width is max(clearWidth, 4.4 m). The vault springs at max(height,
+// 4.8 m) - 2.12 m. Allow 3.2 m each side for the piers, 7.4 m deep.
 void PortKit_DrawVaubanGate(Vector3 origin, float yawDeg, float clearWidth,
                             float height, unsigned int seed);
 
@@ -29,8 +30,8 @@ void PortKit_DrawRiverJunk(Vector3 origin, float yawDeg, float length, float wid
 // with keel blocks, half-built ribbed wooden hull, plank stacks, and sawyer trestle.
 void PortKit_DrawShipyardSlipway(Vector3 origin, float yawDeg, float waterY, unsigned int seed);
 
-// Sino-Viet river-port covered-arcade shophouse row (2..5 bays) with granite plinths,
-// upper shuttered loft, trade signboards, stepped party walls, jars, and lanterns.
+// Sino-Viet covered-arcade shophouses (2..5 bays, each 4.2 m wide) with
+// shuttered galleries, trade signboards, stepped party walls and lanterns.
 void PortKit_DrawShophouseRow(Vector3 origin, float yawDeg, int bays, unsigned int seed);
 
 // Southern communal-hall / hát bội stage pavilion with raised timber deck, backdrop
