@@ -4,6 +4,14 @@
 > Cross-cutting traps (batching hazard, depth-test-vs-mask, `rlFrustum near<1.0`, lit-material-dark, emitter collision) live in root `ENGINE_LANDMINES.md` — read that too.
 > Long session logs and open backlog are in `PROGRESS.md`, not here.
 
+### Immediate-Mode Shaders With Custom Samplers Lose Binding 0 Under `rlvk` Without `texture0`
+
+**Symptom.** A custom immediate-mode shader (`rlBegin`/`rlEnd`) with two custom samplers (`u_crackField`, `u_rockNoise`) and no `uniform sampler2D texture0;` compiles cleanly with no warnings, binds `u_rockNoise` normally, yet `u_crackField` silently samples `1×1` white `(1, 1, 1, 1)`.
+
+**Cause.** `third_party/vulkan/rlvk/rlvk_frame.inl` (`rlvkPushSet0Batch`) falls back to `texture0Binding = 0` when a shader does not declare `texture0`, unconditionally pushes `tex0Slot` (default white when `rlSetTexture` is 0) to binding 0, and skips `b == texture0Binding` in its remaining-sampler loop. Whichever custom sampler `shaderc` assigns to binding 0 gets overwritten by default white.
+
+**Rule.** Name the primary immediate-mode sampler `texture0` and wrap the draw in `rlSetTexture(tex.id)` ... `rlDrawRenderBatchActive()` `rlSetTexture(0)` (also keep `SetShaderValueTexture` for GL/GLES). Bind secondary samplers via `SetShaderValueTexture` inside `BeginShaderMode`.
+
 ### `rlNormal3f` Is View-Matrix Rotated by `rlvk` Inside `BeginMode3D`
 
 **Symptom.** Immediate-mode VFX shaders packing RGB radiance, IDs, or local unit directions into `rlNormal3f` render with wrong rotated colors (e.g., white-cyan/gold turns magenta/purple) or camera-dependent noise distortion under Vulkan (`rlvk`).

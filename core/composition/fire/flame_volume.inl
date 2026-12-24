@@ -1303,6 +1303,12 @@ static void FVol_EnsureProceduralNoise(void)
     UnloadImage(img);
 }
 
+static Texture2D FVol_GetProceduralNoise(void)
+{
+    FVol_EnsureProceduralNoise();
+    return s_fvolProceduralNoiseTex;
+}
+
 static VFX_FireConfig s_liveFireConfig = {
     .preset = VFX_FIRE_PRESET_TORCH,
     .mode = VFX_FIRE_MODE_SHADER_TONGUE,

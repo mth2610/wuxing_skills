@@ -500,65 +500,105 @@ void main()
         return;
     }
 
-    // ── MODE 7: PROCEDURAL SHADER FEATHERED DUST CLOUD (Zero-texture ALPHA BODY) ─
-    // Smooth domain-warped FBM x Gaussian radial falloff (zero Worley/cauliflower
-    // blobs, zero hard edges) with macro directional lighting + backlit Mie rim.
+    // ── MODE 7: PROCEDURAL SHADER BILLOWING POWDER / FLOUR DUST (ALPHA BODY) ──
+    // Domain-warped organic cloud silhouette (no soap-bubble discs, no center
+    // Swiss-cheese holes) with plush Gaussian powder falloff, gentle sunlit
+    // billow relief (zero dFdx/dFdy seams), medium-true core shadow via
+    // u_smokeTint, crisp solid grit mode when u_smokeGain > 1.7, backlit Mie
+    // rim via u_heatGain, and u_bgLuma bright-background relief protection.
     if (u_volumeSheet > 6.5)
     {
         if (fragColor.a < 0.004) discard;
         vec2 p = (fragTexCoord - 0.5) * 2.0;
-        float dist = length(p);
-        if (dist >= 1.0) discard;
+        float distSq = dot(p, p);
+        if (distSq >= 1.0) discard;
 
-        // Deep Gaussian-like radial feathering guarantees 0.0 well before quad edge
-        float radial = pow(max(0.0, 1.0 - dist), 2.15);
-        if (radial < 0.003) discard;
+        float densityCtrl = clamp(u_smokeGain, 0.30, 2.50);
+        float isGrit = smoothstep(1.65, 1.98, densityCtrl);
+        float fadeA = clamp(fragColor.a, 0.0, 1.0);
 
-        // Continuous world-coupled domain-warped FBM (1x fbm2 + 2x vnoise for fast fillrate)
-        vec2 drift = vec2(u_time * 0.16, -u_time * 0.24) + fragPosition.xz * 0.26;
-        vec2 baseUV = fragTexCoord * 2.45 + drift;
-        float wx = (vnoise(baseUV * 1.15 + vec2(0.4, 1.2)) - 0.44) * 0.42;
-        float wy = (vnoise(baseUV * 1.15 + vec2(3.1, 2.7)) - 0.44) * 0.42;
-        float fbmMain = fbm2(baseUV + vec2(wx, wy));
-        float fbmSoft = vnoise(baseUV * 1.45 - vec2(wx, -wy) * 0.65 + vec2(4.3, 2.1));
+        // Unwarped safety fade guarantees zero hard clipping against quad edges.
+        float invR2 = max(0.0, 1.0 - distSq);
+        float quadSafety = smoothstep(0.0, 0.34, invR2);
 
-        float cloudMask = clamp(0.48 + (fbmMain * 0.65 + fbmSoft * 0.35 - 0.38) * 1.42, 0.0, 1.0);
+        // Subtle world seed + slow drift gives every puff its own shape without
+        // fast-scrolling wallpaper strobing during snap launches.
+        vec3 worldSeed = fragPosition * 0.14;
+        vec2 drift = vec2(u_time * 0.07, -u_time * 0.09) + worldSeed.xz
+                   + vec2(worldSeed.y * 0.73, -worldSeed.y * 0.51);
+        vec2 baseUV = p * 1.18 + drift;
+        vec2 warp = vec2(vnoise(baseUV * 0.92 + vec2(0.4, 1.2)),
+                         vnoise(baseUV * 0.92 + vec2(3.1, 2.7))) - 0.48;
+        vec2 wUV = baseUV + warp * 0.55;
+        float nMain = fbm2(wUV);
+        float nDetail = vnoise(wUV * 2.30 - warp * 0.65 + vec2(4.3, 2.1));
+        float shapeN = clamp(nMain * 0.66 + nDetail * 0.34, 0.0, 1.0);
+
+        // Warp the silhouette radius itself with FBM so edges curl organically
+        // like dispersing flour instead of round discs, while bodyFill stays
+        // strictly positive inside the core (zero hole-punching).
+        vec2 wp = p + warp * 0.62 * (1.0 - isGrit) + vec2(nMain - 0.44, nDetail - 0.46) * 0.38 * (1.0 - isGrit);
+        float wDistSq = dot(wp, wp);
+        float wInvR2 = max(0.0, 1.0 - wDistSq);
+        // Diffuse powdery tail: smooth Gaussian-like attenuation to zero.
+        float cloudFalloff = wInvR2 * wInvR2 * (0.48 + 0.52 * wInvR2);
+        float billowTex = 0.58 + 0.62 * smoothstep(0.16, 0.86, shapeN);
+        float cloudMask = cloudFalloff * billowTex * quadSafety;
+
+        // Solid crisp micro-clumps for airborne flour grit (zero donut centers).
+        float gritMask = smoothstep(0.08, 0.50, invR2 * (0.80 + 0.36 * shapeN));
+        float mask = mix(cloudMask, gritMask, isGrit);
+
         float soft = (u_softFade > 0.0) ? SoftParticle_Factor(u_softFade) : 1.0;
-        float alpha = clamp(radial * smoothstep(0.06, 0.92, cloudMask) * 1.22, 0.0, 1.0) * fragColor.a * soft;
+        float bg = (u_resolution.x > 0.0) ? texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r : 0.0;
+        float brightBg = smoothstep(0.18, 0.65, bg);
+        float alpha = clamp(mask * mix(1.08, 1.24, brightBg), 0.0, 1.0) * fadeA * soft;
         if (alpha < 0.005) discard;
 
-        // Analytic view-aligned macro dome normal (zero derivative seam artifacts)
+        // Analytic view-aligned macro dome normal + soft directional billow relief.
         vec3 V = SafeNormalize(viewPos - fragPosition, vec3(0.0, 0.0, 1.0));
         vec3 upRef = abs(V.y) > 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
         vec3 camR = SafeNormalize(cross(upRef, V), vec3(1.0, 0.0, 0.0));
         vec3 camU = cross(V, camR);
-        float domeZ = sqrt(max(1.0 - min(dist * dist, 1.0), 0.04));
-        vec3 N = SafeNormalize(camR * (p.x * 0.78) + camU * (p.y * 0.78) + V * domeZ, V);
+        float domeZ = sqrt(max(invR2, 0.06));
+        vec3 N = SafeNormalize(camR * (p.x * 0.72) + camU * (p.y * 0.72) + V * domeZ, V);
 
         vec3 L = ParticleLightDir();
+        vec2 sunStep = vec2(dot(L, camR), dot(L, camU)) * 0.24;
+        float nSun = vnoise(wUV + sunStep) * 0.68 + vnoise(wUV * 2.0 + sunStep * 1.3) * 0.32;
+        float lightDelta = clamp((nMain - nSun) * 1.35, -0.32, 0.32) * (1.0 - isGrit);
+
         float ndotl = dot(N, L);
-        float shade = clamp(ndotl * 0.5 + 0.5 + (fbmMain - 0.44) * 0.22, 0.0, 1.0);
+        float shade = clamp(ndotl * 0.38 + 0.54 + lightDelta * 0.62 + (shapeN - 0.45) * 0.30, 0.0, 1.0);
+        shade = mix(shade, 0.78, isGrit * 0.65);
+        shade = mix(shade, pow(max(shade, 1e-4), 1.32), brightBg * 0.70);
 
-        // 3-tone macro earth dust ramp (warm shadow core -> golden sand midtone -> sunlit rim)
-        vec3 shadowCol = fragColor.rgb * vec3(0.46, 0.36, 0.24);
-        vec3 midCol    = fragColor.rgb * 0.94;
-        vec3 litCol    = min(fragColor.rgb * vec3(1.18, 1.08, 0.92), vec3(1.25));
-        vec3 dustCol   = mix(shadowCol, midCol, smoothstep(0.08, 0.54, shade));
-        dustCol        = mix(dustCol, litCol, smoothstep(0.45, 0.94, shade));
+        // Medium-true 3-tone ramp: u_smokeTint owns the occluded core shadow.
+        // On bright snow/daylight, pull midtone deeper so pale flour keeps crisp relief.
+        vec3 baseRgb = fragColor.rgb;
+        vec3 shadowCol = u_smokeTint;
+        vec3 midCol = mix(baseRgb * 0.96, mix(baseRgb * 0.80, shadowCol, 0.38), brightBg);
+        vec3 litCol = min(baseRgb * mix(1.16, 1.00, brightBg) + vec3(0.02 * (1.0 - brightBg)), vec3(1.28));
+        vec3 dustCol = mix(shadowCol, midCol, smoothstep(0.05, 0.50, shade));
+        dustCol = mix(dustCol, litCol, smoothstep(0.46, 0.95, shade));
 
-        // Gentle scene luminance coupling without washing sand into cool night blue-grey
+        // Dynamic scene + VFX point-light pickup (fire/lightning/qi illuminates nearby dust).
         float wrap;
         vec3 envLit = ParticleLightTerm(N, V, L, wrap);
-        float envY = clamp(dot(envLit, vec3(0.2126, 0.7152, 0.0722)), 0.58, 1.25);
-        dustCol *= mix(1.0, envY, 0.18);
+        float envY = dot(envLit, vec3(0.2126, 0.7152, 0.0722));
+        vec3 envColor = mix(vec3(clamp(envY, 0.68, 1.25)), clamp(envLit, vec3(0.40), vec3(1.40)), 0.32);
+        dustCol *= mix(vec3(1.0), envColor, 0.24);
 
-        // Subtle warm backlit Mie rim on wispy edges
-        float fwdScatter = pow(max(dot(-V, L), 0.0), 3.4);
-        float thinWisp = 1.0 - smoothstep(0.22, 0.84, cloudMask * radial);
-        vec3 rimTint = mix(litCol, vec3(0.95, 0.78, 0.50), 0.65);
-        dustCol += rimTint * fwdScatter * (0.08 + 0.14 * thinWisp);
+        // Backlit Mie forward-scattering ("silver lining" on thin outer powder wisps).
+        float scatterGain = clamp(u_heatGain, 0.0, 2.5);
+        float fwd = max(dot(-V, L), 0.0);
+        float fwdPhase = fwd * fwd * fwd;
+        float thinRim = (1.0 - smoothstep(0.18, 0.78, mask)) * smoothstep(0.02, 0.42, mask) * (1.0 - isGrit);
+        vec3 rimCol = mix(litCol, vec3(1.0, 0.97, 0.90), 0.30);
+        dustCol += rimCol * (fwdPhase * (0.14 + 0.34 * thinRim) + thinRim * 0.16 * max(ndotl, 0.0))
+                 * scatterGain * mix(1.0, 0.34, brightBg);
 
-        finalColor = VFX_ResolveBody(dustCol, 1.0, clamp(alpha, 0.0, 0.78));
+        finalColor = VFX_ResolveBody(dustCol, 1.0, clamp(alpha, 0.0, 0.86));
         return;
     }
 

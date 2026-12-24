@@ -237,7 +237,7 @@ FIXTURE_EVENT_OVERRIDES = {
     "VFX_ComposeEmberBurst":
         "VFX_ComposeEmberBurst($POS, (Vector3){0.0f, 1.0f, 0.0f}, VC_MAT_FIRE, 1.0f, 1.0f)",
     "VFX_ComposeSurfaceParticleRing":
-        "VFX_ComposeSurfaceParticleRing($POS, s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ? VC_MAT_LIGHTNING : VC_MAT_EARTH, 1.5f, 1.0f, s_surfaceParticleRingFixtureVariant)",
+        "VFX_ComposeParticleRingEx($POS, VFX_ParticleRing_GetLiveConfig())",
     "VFX_ComposeRibbonBurst":
         "VFX_ComposeRibbonBurstEx(Vector3Add($POS, (Vector3){0.0f, 1.05f, 0.0f}), VFX_RibbonBurst_GetLiveConfig())",
     # Long gameplay-scale run: character socket five metres behind the click
@@ -321,7 +321,7 @@ FIXTURE_METADATA_OVERRIDES = {
         "category": "common",
     },
     "VFX_ComposeSurfaceParticleRing": {
-        "label": "SURFACE PARTICLE RING",
+        "label": "PARTICLE RING",
         "category": "common",
         "modules": ["particle"],
     },
@@ -1391,7 +1391,7 @@ def gen_trigger_block(entries):
     guided_idx = next((i for i, e in enumerate(entries)
                        if e.get("fn") == "VFX_ComposeGuidedMotion"), None)
     if guided_idx is not None:
-        lines += [f"        if (s_testCategory == TEST_CAT_NEWFX && s_testIndex == {guided_idx}) {{",
+        lines += ['        if (s_testCategory == TEST_CAT_NEWFX && VFXTest_IsNewFxNamed("GUIDED MOTION")) {',
                   "            Vector3 castSocket = Vector3Add(playerPos, (Vector3){0.0f, 0.78f, 0.0f});",
                   "            Vector3 guidedTarget = mouseTarget3D;",
                   "            if (s_clickedOnUI) {",

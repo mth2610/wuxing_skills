@@ -2321,10 +2321,89 @@ typedef enum {
     VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP,
     VFX_SURFACE_PARTICLE_RING_VARIANT_SMOKE_PUFF_DENSE,
     VFX_SURFACE_PARTICLE_RING_VARIANT_PLASMA_VORTEX,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_SMOKE_ROIL,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_FIRE_ROIL,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_FIREBALL,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_FIRE_TONGUE,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_FIRE_VOLUME,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_SHADER_DUST,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_SHADER_FIRE_PUFF,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_SHADER_FIRE_TONGUE,
+    VFX_SURFACE_PARTICLE_RING_VARIANT_SPARK_RING,
     VFX_SURFACE_PARTICLE_RING_VARIANT_COUNT
 } VFX_SurfaceParticleRingVariant;
 
+typedef VFX_SurfaceParticleRingVariant VFX_ParticleRingVariant;
+
 const char *VFX_SurfaceParticleRingVariant_Name(VFX_SurfaceParticleRingVariant variant);
+const char *VFX_ParticleRingVariant_Name(VFX_ParticleRingVariant variant);
+
+// Spatial plane/angle of the expanding particle ring.
+// Elevation adds along world +Y from `pos`; gameplay callers passing an already
+// airborne world center should set `orientation = CUSTOM`, explicit `normal`,
+// and `elevation = 0.0f`.
+typedef enum {
+    VFX_PARTICLE_RING_ORIENT_GROUND = 0,     // Horizontal XZ ring hugging ground contact
+    VFX_PARTICLE_RING_ORIENT_AIR_HORIZONTAL, // Elevated horizontal XZ ring floating in mid-air
+    VFX_PARTICLE_RING_ORIENT_VERTICAL,       // Upright ring perpendicular to ground (facing yaw)
+    VFX_PARTICLE_RING_ORIENT_TILTED_45,      // Diagonal 45-degree mid-air ring
+    VFX_PARTICLE_RING_ORIENT_CROSS_PLANES,   // Twin intersecting +/-45-degree mid-air rings
+    VFX_PARTICLE_RING_ORIENT_CUSTOM,         // Explicit `normal` (or pitchDeg/yawDeg if zero)
+    VFX_PARTICLE_RING_ORIENT_COUNT
+} VFX_ParticleRingOrientation;
+
+typedef enum {
+    VFX_PARTICLE_RING_PRESET_CUSTOM = 0,
+    VFX_PARTICLE_RING_PRESET_GROUND_DUST,    // Ground-hugging dust blast with gentle upward flare
+    VFX_PARTICLE_RING_PRESET_AIR_SHOCK_RING, // Upright mid-air sonic/qi pressure ring
+    VFX_PARTICLE_RING_PRESET_FIRE_HALO,      // Diagonal 45-degree ray-marched flame halo
+    VFX_PARTICLE_RING_PRESET_FIRE_BLAST_WALL,// Upright vertical roaring fire ring
+    VFX_PARTICLE_RING_PRESET_PLASMA_GATE,    // Upright swirling plasma vortex ring + sparks
+    VFX_PARTICLE_RING_PRESET_SMOKE_COLLAR,   // Elevated horizontal roiling smoke collar
+    VFX_PARTICLE_RING_PRESET_QI_SPARK_RING,  // Upright radial velocity-stretched spark ring
+    VFX_PARTICLE_RING_PRESET_CROSS_CLASH,    // Twin intersecting mid-air energy shock rings
+    VFX_PARTICLE_RING_PRESET_COUNT
+} VFX_ParticleRingPreset;
+
+typedef struct VFX_ParticleRingConfig {
+    VFX_ParticleRingPreset      preset;
+    VFX_ParticleRingVariant     variant;
+    VFX_ParticleRingOrientation orientation;
+    VC_MaterialId               material;
+
+    Vector3 normal;          // Optional explicit ring axis (CUSTOM); zero uses pitch/yaw
+    float   pitchDeg;        // Ring axis tilt from +Y (0=ground XZ, 45=tilted, 90=vertical)
+    float   yawDeg;          // Horizontal heading of tilted/vertical ring axis (-180..180)
+    float   elevation;       // Height offset along world +Y from anchor pos (metres)
+
+    float   scale;           // Spatial scale (metres)
+    float   severity01;      // Population & energy intensity [0..1]
+    float   innerRadius;     // Starting R1 radius as multiple of scale
+    float   arcSpanDeg;      // Angular sweep (60..360; <360 creates a crescent arc)
+    float   tiltOutDeg;      // Launch cone flare off the ring plane (-45..+45 deg)
+    float   speedMul;        // Outward expansion velocity multiplier
+    float   drag;            // Linear drag s^-1
+    float   gravityScale;    // Gravity multiplier (0 keeps mid-air rings crisp)
+    float   swirlSpin;       // Tangential spin kick (m/s scaled by speed & scale)
+
+    float   opacityMul;      // Opacity/density multiplier
+    float   lifetimeMul;     // Lifetime multiplier
+    float   particleSizeMul; // Particle radius multiplier
+    float   accentRatio;     // [0..1] secondary grit (dust/smoke) or stretched sparks (energy/fire)
+    float   lobeStrength;    // [0..1] organic 2-3 lobe speed/radius asymmetry
+    bool    velocityAlign;   // Align billboards along velocity vector (streaks/blades)
+    Color   tintOverride;    // alpha > 0 overrides default variant base tint
+} VFX_ParticleRingConfig;
+
+const char *VFX_ParticleRingOrientation_Name(VFX_ParticleRingOrientation orientation);
+const char *VFX_ParticleRingPreset_Name(VFX_ParticleRingPreset preset);
+VFX_ParticleRingConfig VFX_ParticleRing_DefaultConfig(void);
+void VFX_ParticleRing_ApplyPreset(VFX_ParticleRingConfig *cfg, VFX_ParticleRingPreset preset);
+VFX_ParticleRingConfig *VFX_ParticleRing_GetLiveConfig(void);
+int  VFX_ParticleRing_GetParams(VFX_ParticleRingConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeParticleRingEx(Vector3 pos, const VFX_ParticleRingConfig *cfg);
+void VFX_ComposeParticleRingPreset(Vector3 pos, Vector3 normal, VFX_ParticleRingPreset preset,
+                                   VC_MaterialId matId, float scale, float severity01);
 
 typedef enum {
     VFX_IMPACT_DUST_VARIANT_DUST_PUFF = 0,
@@ -2336,6 +2415,83 @@ typedef enum {
 } VFX_ImpactDustVariant;
 
 const char *VFX_ImpactDustVariant_Name(VFX_ImpactDustVariant variant);
+
+// Spatial geometry of the contact dust event (what hit what).
+typedef enum {
+    VFX_IMPACT_DUST_SHAPE_BURST = 0,   // Radial 360-degree burst with slight lift (general hit / default)
+    VFX_IMPACT_DUST_SHAPE_DIRECTIONAL, // High-speed forward cone along `direction` (punch, kick, palm strike)
+    VFX_IMPACT_DUST_SHAPE_FAN_PLANE,   // Thin equatorial disc perpendicular to `direction` (clash, parry)
+    VFX_IMPACT_DUST_SHAPE_GROUND_RING, // Low ground-hugging apron + central billow (slam, stomp, landing)
+    VFX_IMPACT_DUST_SHAPE_BACK_WAKE,   // Entry collar + elongated slipstream wake (pierce, knockback)
+    VFX_IMPACT_DUST_SHAPE_COUNT
+} VFX_ImpactDustShape;
+
+// Wuxia combat presets combining shape, physical medium, snap-to-hang drag and layer mix.
+typedef enum {
+    VFX_IMPACT_DUST_PRESET_CUSTOM = 0,
+    VFX_IMPACT_DUST_PRESET_PUNCH,       // Tight ivory flour snap + short directional cone + crisp specks
+    VFX_IMPACT_DUST_PRESET_PALM_STRIKE, // Heavy chuong luc: wide billowing fan + collar + lingering haze
+    VFX_IMPACT_DUST_PRESET_KICK,        // Sweeping kick: elongated spray + velocity streaks + airborne grit
+    VFX_IMPACT_DUST_PRESET_CLASH,       // Skill/weapon clash: double-sided perpendicular disc + dense core
+    VFX_IMPACT_DUST_PRESET_GROUND_SLAM, // Slam/landing: heavy ground-hugging earth apron + soil specks
+    VFX_IMPACT_DUST_PRESET_QI_IMPACT,   // Internal-energy hit: backlit flour mist tinted by element glow
+    VFX_IMPACT_DUST_PRESET_FOOTSTEP,    // Light footfall: low-budget, soft fade
+    VFX_IMPACT_DUST_PRESET_COUNT
+} VFX_ImpactDustPreset;
+
+// Physical powder medium controlling base albedo, core shadow tint, scatter and fallout weight.
+typedef enum {
+    VFX_IMPACT_DUST_MEDIUM_AUTO = 0,   // Blend warm dust/flour with `material` (legacy compatibility)
+    VFX_IMPACT_DUST_MEDIUM_FLOUR,      // Classic wuxia film chalk/wheat flour (warm ivory, high hang)
+    VFX_IMPACT_DUST_MEDIUM_EARTH,      // Dry loess/arena sand & soil (warm ochre, heavier grit)
+    VFX_IMPACT_DUST_MEDIUM_SNOW,       // Cold snow / frost powder (cool alabaster, steel shadow)
+    VFX_IMPACT_DUST_MEDIUM_ASH,        // Charcoal / scorched soot (slate dark core)
+    VFX_IMPACT_DUST_MEDIUM_STONE,      // Limestone / granite dust (cool pale grey, dense grit)
+    VFX_IMPACT_DUST_MEDIUM_QI_MIST,    // Element-tinted qi powder mist with soft backlit rim
+    VFX_IMPACT_DUST_MEDIUM_COUNT
+} VFX_ImpactDustMedium;
+
+typedef struct VFX_ImpactDustConfig {
+    VFX_ImpactDustPreset  preset;
+    VFX_ImpactDustVariant variant;      // Surface renderer: flipbook variants or zero-texture SHADER_DUST
+    VFX_ImpactDustShape   shape;        // Contact geometry
+    VFX_ImpactDustMedium  medium;       // Palette & powder physics preset
+    VC_MaterialId         material;     // Element tint contribution (AUTO / QI_MIST / ENERGY_WISP)
+
+    Vector3 direction;                  // Strike axis or surface normal; zero falls back to +Y
+    float   scale;                      // Spatial scale in metres (1.0 ~= limb strike, 1.5 ~= heavy palm)
+    float   severity01;                 // Impact force [0..1]: scales count, snap speed, density & grit
+    float   coneAngleDeg;               // Half-angle for DIRECTIONAL / BACK_WAKE (12..85 deg)
+    float   speedMul;                   // Initial burst velocity multiplier
+    float   hangDrag;                   // Exponential air drag s^-1 (high = cinematic flour snap-to-hang)
+    float   opacityMul;                 // Coverage/density multiplier
+    float   lifetimeMul;                // Duration multiplier
+    float   buoyancy;                   // Gentle vertical drift m/s^2 (negative settles, positive rises)
+    float   backlitStrength;            // Forward Mie scattering gain [0..2.5]
+    float   recoilRatio;                // [0..1] fraction of spray kicked backward/sideways along contact
+
+    float   coreRatio;                  // [0..1] hero impact core billow
+    float   streakRatio;                // [0..1] high-velocity stretched powder jets
+    float   gritRatio;                  // [0..1] crisp fine flour/soil flecks
+    float   ringRatio;                  // [0..1] equatorial/ground shock collar puffs
+
+    Color   tintOverride;               // alpha > 0 overrides medium base color
+    Color   shadowOverride;             // alpha > 0 overrides medium core shadow color
+    bool    collideGround;              // Let grit/low skirt bounce/slide on ground plane
+    float   groundY;                    // Floor elevation when collideGround && !useWorldGround
+    bool    useWorldGround;             // Sample map terrain height via VFX_GroundHeightFromMap
+} VFX_ImpactDustConfig;
+
+const char *VFX_ImpactDustShape_Name(VFX_ImpactDustShape shape);
+const char *VFX_ImpactDustPreset_Name(VFX_ImpactDustPreset preset);
+const char *VFX_ImpactDustMedium_Name(VFX_ImpactDustMedium medium);
+VFX_ImpactDustConfig VFX_ImpactDust_DefaultConfig(void);
+void VFX_ImpactDust_ApplyPreset(VFX_ImpactDustConfig *cfg, VFX_ImpactDustPreset preset);
+VFX_ImpactDustConfig *VFX_ImpactDust_GetLiveConfig(void);
+int  VFX_ImpactDust_GetParams(VFX_ImpactDustConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+void VFX_ComposeImpactDustEx(Vector3 pos, const VFX_ImpactDustConfig *cfg);
+void VFX_ComposeImpactDustPreset(Vector3 pos, Vector3 direction, VFX_ImpactDustPreset preset,
+                                 VC_MaterialId matId, float scale, float severity01);
 
 /* Receiver vocabulary is deliberately supplied by gameplay/collision. The map
  * sampler owns geometry and normals, not a semantic material classification. */

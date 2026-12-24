@@ -21,7 +21,10 @@
     "taiji",
     "common"
   ],
-  "excluded": {},
+  "excluded": {
+    "VFX_ComposeDecal": "Tester fixture removed per user request (2026-12-24); vc_decal.inl kept for SCORCH/FROST/IMPACT callers",
+    "VFX_ComposeDecalVariant": "Tester fixture removed per user request (2026-12-24); vc_decal.inl kept for SCORCH/FROST/IMPACT callers"
+  },
   "exclude_from_auto_include": {
     "common": [
       "vc_guided_particle.inl"
@@ -49,17 +52,6 @@
       "_auto": true,
       "type": "oneshot",
       "trigger_call": "VFX_ComposeDebrisShards($POS, $VELOCITY, VC_MAT_METAL, 1.5f, 5)"
-    },
-    {
-      "source": "common/vc_decal.inl",
-      "fn": "VFX_ComposeDecal",
-      "label": "DECAL",
-      "category": "common",
-      "fixture": "burst",
-      "lifecycle": "event",
-      "_auto": true,
-      "type": "oneshot",
-      "trigger_call": "VFX_ComposeDecalVariant($POS, VC_MAT_FIRE, 1.5f, 0.65f, 1.5f, s_decalFixtureVariant)"
     },
     {
       "source": "common/vc_dissolve_exit.inl",
@@ -381,13 +373,13 @@
     {
       "source": "common/vc_surface_particle_ring.inl",
       "fn": "VFX_ComposeSurfaceParticleRing",
-      "label": "SURFACE PARTICLE RING",
+      "label": "PARTICLE RING",
       "category": "common",
       "fixture": "burst",
       "lifecycle": "event",
       "_auto": true,
       "type": "oneshot",
-      "trigger_call": "VFX_ComposeSurfaceParticleRing($POS, s_surfaceParticleRingFixtureVariant == VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP ? VC_MAT_LIGHTNING : VC_MAT_EARTH, 1.5f, 1.0f, s_surfaceParticleRingFixtureVariant)",
+      "trigger_call": "VFX_ComposeParticleRingEx($POS, VFX_ParticleRing_GetLiveConfig())",
       "modules": [
         "particle"
       ]
