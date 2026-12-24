@@ -406,9 +406,6 @@ static void Dcck_TriggerConvergenceBurst(DcckCastInst *c)
     VFX_SpawnShockwaveEx(ground, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_QI,
                          2.65f, 0.56f, &centerMist);
 
-    VFX_NeedleBurst_Spawn(chest, (Vector3){ 0.0f, 1.0f, 0.0f },
-                          DCCK_TQT_AOE_RADIUS * 0.96f, 0.42f, VFX_NEEDLE_FROST_CRYSTAL);
-
     VFX_OpticalFlareConfig fl = VFX_OpticalFlare_DefaultConfig();
     fl.variant = VFX_OPTICAL_FLARE_FLASH_ORIGINAL;
     fl.starRadius = 1.25f;

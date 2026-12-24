@@ -806,15 +806,17 @@ void main()
 
     if (u_premultiply > 0.5)
     {
-        // EMISSION PASS: tone-map-safe bloom strictly on rim, seam hot-glow, lightning, runes & impact rings.
+        // EMISSION PASS: unified blackbody HDR roll-off (via VFX_TonemapSafeEmission)
+        // on rim, seam hot-glow, lightning, runes & impact rings.
         float emSide = (u_passSide < 0.0) ? clamp(u_backWall * 1.25, 0.38, 0.65) : 1.0;
-        float emMask = pow(clamp(glowMask, 0.0, 1.0), 2.2) * u_opacity * emSide;
+        float emMask = pow(clamp(glowMask, 0.0, 1.0), 1.75) * u_opacity * emSide;
         vec3 glow = VFX_TonemapSafeEmission(glowCol, u_emissionGain, emMask);
         finalColor = VFX_ResolvePremultiplied(vec3(0.0), 0.0, 0.0, glow, 1.0, 1.0);
     }
     else
     {
-        // BODY PASS: blend crisp motifs & rim cleanly over the scene (preserving back wall & characters behind dome).
-        finalColor = VFX_ResolveBody(sideCol, 1.0, finalAlpha);
+        // BODY PASS: keep motifs richly saturated over both dark and bright scenes.
+        vec3 richBody = pow(max(sideCol, vec3(0.0)), vec3(1.08)) * 1.08;
+        finalColor = VFX_ResolveBody(richBody, 1.0, finalAlpha);
     }
 }

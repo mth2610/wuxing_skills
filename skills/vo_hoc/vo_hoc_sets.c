@@ -330,7 +330,6 @@ bool VoHoc_ApplySteelMark(int casterId, int targetId, int stacks) {
         if (tgt) {
             Vector3 fp = { tgt->position.x, tgt->position.y + 1.0f, tgt->position.z };
             VFX_SteelGlint_Spawn(fp, (Vector3){ 0.8f, 0.3f, 0.5f }, 1.15f, 0.24f);
-            VFX_NeedleBurst_Spawn(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, 1.05f, 0.22f, VFX_NEEDLE_TAIJI_MONO);
         }
 
         if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
@@ -360,7 +359,6 @@ float VoHoc_OnQuangHanConsume(int casterId, int targetId, int quangHanSkillIndex
         if (tgt) {
             Vector3 fp = { tgt->position.x, tgt->position.y + 1.05f, tgt->position.z };
             VFX_SteelGlint_Spawn(fp, (Vector3){ 1.0f, 0.2f, 0.0f }, 1.55f, 0.28f);
-            VFX_NeedleBurst_Spawn(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, 1.45f, 0.26f, VFX_NEEDLE_TAIJI_MONO);
         }
         if (casterId >= 0 && casterId < MAX_AGENTS) {
             double now = GetTime();

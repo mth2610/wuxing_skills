@@ -132,12 +132,13 @@ vec3 toneMapScene(vec3 x) {
     if (peak <= 0.0) return perChannel;
 
     float baseW = clamp(u_hueRestore, 0.0, 1.0);
-    // Keep SDR terrain/foliage identical (baseW ~ 0.62) while ramping HDR
-    // emissive highlights toward 0.90 hue preservation so glowing VFX retain
-    // their elemental chroma without ACES per-channel skew.
+    // Keep mid-HDR elemental hue intact on bright/snow scenes while releasing
+    // true incandescent cores (peak >= 2.4) toward natural per-channel ACES
+    // gold/cyan/cream-white roll-off instead of locking them to one flat hue.
     float hdrLift = smoothstep(1.0, 3.2, peak);
-    float w = mix(baseW, max(baseW, 0.90), hdrLift);
-    vec3 hueKept = mix(x / peak, vec3(1.0), smoothstep(4.5, 14.0, peak)) * acesFilmicScalar(peak);
+    float coreRoll = smoothstep(2.4, 6.2, peak);
+    float w = mix(baseW, max(baseW, 0.58), hdrLift) * (1.0 - 0.65 * coreRoll);
+    vec3 hueKept = mix(x / peak, vec3(1.0), smoothstep(2.8, 7.8, peak)) * acesFilmicScalar(peak);
     return mix(perChannel, hueKept, w);
 }
 

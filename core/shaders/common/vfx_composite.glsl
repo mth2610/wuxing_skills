@@ -31,25 +31,41 @@ float VFX_AcesScalar(float x)
                  (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
+vec3 VFX_AcesChannel(vec3 x)
+{
+    return clamp((x * (2.51 * x + 0.03)) /
+                 (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// Unified WebGL2-style blackbody display transfer for emissive VFX inside
+// Wuxing's linear pipeline: per-channel ACES hue shift (deep ember -> rich
+// saturated mid -> incandescent gold/cyan/cream-white peak) + gentle shadow
+// lift inverted through VFX_AcesInverse, with HDR bloom boost on true peaks.
+// Shadow lift fades to 1.0 near zero so faint dust/mist never gains grey haze.
+vec3 VFX_EmissiveFilmicHDR(vec3 hdr, float invGamma, float bloomBoost)
+{
+    vec3 x = VFX_Finite3(max(hdr, vec3(0.0)));
+    float peakIn = max(x.r, max(x.g, x.b));
+    if (peakIn <= 1e-4) return vec3(0.0);
+
+    float effInvG = mix(1.0, invGamma, smoothstep(0.02, 0.25, peakIn));
+    vec3 aces = max(VFX_AcesChannel(x * 1.08), vec3(1e-6));
+    vec3 target = pow(aces, vec3(effInvG)) * smoothstep(0.0, 0.0025, peakIn);
+    float tp = max(target.r, max(target.g, target.b));
+    if (tp <= 1e-4) return vec3(0.0);
+
+    float baseLin = VFX_AcesInverse(min(tp, 0.968));
+    // Push only true incandescent peaks above Wuxing's 1.25 bloom threshold.
+    float bloomLift = smoothstep(1.60, 4.20, peakIn) * bloomBoost;
+    return VFX_Finite3((target / tp) * (baseLin + bloomLift));
+}
+
 vec3 VFX_TonemapSafeHDR(vec3 hdr)
 {
-    hdr = VFX_Finite3(max(hdr, vec3(0.0)));
-    float peak = max(hdr.r, max(hdr.g, hdr.b));
-    if (peak <= 0.0) return vec3(0.0);
-
-    // Tone-map the peak once, retain channel ratios, then analytically invert
-    // each target channel. Because post_process.fs already applies HDR-adaptive
-    // hue restoration above 1.0, keep sub-threshold carrier ramps linear so
-    // internal density structure stays smooth, and blend calibrated residual
-    // inverse-ACES compensation above 1.0 HDR.
-    vec3 ratio = hdr / peak;
-    ratio = mix(ratio, vec3(1.0), smoothstep(5.0, 12.0, peak));
-    vec3 target = ratio * VFX_AcesScalar(peak);
-    vec3 inverseSolved = VFX_Finite3(vec3(VFX_AcesInverse(target.r),
-                                          VFX_AcesInverse(target.g),
-                                          VFX_AcesInverse(target.b)));
-    float excessWeight = smoothstep(1.0, 2.4, peak) * 0.45;
-    return mix(hdr, inverseSolved, excessWeight);
+    // Replaces the old flat ratio-lock (which pinned HDR 1.0..4.5 to a single
+    // hue across 27+ shaders) with the unified per-channel blackbody transfer
+    // while keeping sub-0.02 haze strictly linear and NaN/Inf-free.
+    return VFX_EmissiveFilmicHDR(hdr, 1.0 / 1.32, 0.55);
 }
 
 vec3 VFX_TonemapSafeEmission(vec3 emissionColor, float gain, float mask)

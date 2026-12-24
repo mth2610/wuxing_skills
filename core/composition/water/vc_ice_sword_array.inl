@@ -567,10 +567,6 @@ void VFX_IceSwordArray_DetonateAll(int handle)
         sw->phase  = ICE_SWORD_PHASE_DONE;
     }
 
-    VFX_ComposeNeedleBurst(
-        (Vector3){ arr->cfg.targetCenter.x, arr->cfg.targetCenter.y + 0.08f, arr->cfg.targetCenter.z },
-        (Vector3){ 0.0f, 1.0f, 0.0f },
-        arr->cfg.canopyRadius * 1.25f, 0.34f, VFX_NEEDLE_FROST_CRYSTAL);
     VFX_SpawnShockRing(arr->cfg.targetCenter, (Vector3){ 0.0f, 1.0f, 0.0f },
                        VC_MAT_ICE, arr->cfg.canopyRadius * 1.20f, 0.34f);
 
@@ -751,11 +747,7 @@ void VC_IceSwordArray_Update(float dt)
                             sw->trailHandle = -1;
                         }
                         if (i == 0) {
-                            /* Sovereign central sword lands with crisp frost starburst */
-                            VFX_ComposeNeedleBurst(
-                                (Vector3){ sw->targetTipPos.x, sw->targetTipPos.y + 0.06f, sw->targetTipPos.z },
-                                (Vector3){ 0.0f, 1.0f, 0.0f },
-                                arr->cfg.canopyRadius * 0.85f, 0.26f, VFX_NEEDLE_FROST_CRYSTAL);
+                            /* Sovereign central sword lands with a frost shock ring */
                             VFX_SpawnShockRing(sw->targetTipPos, (Vector3){ 0.0f, 1.0f, 0.0f },
                                                VC_MAT_ICE, arr->cfg.canopyRadius * 0.90f, 0.26f);
                         } else {

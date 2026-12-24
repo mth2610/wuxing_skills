@@ -2,7 +2,7 @@
 // Xích Dương Lưu Tinh Chưởng v2 (Crimson-Sun Meteor Palm — Fire Martial Art Set)
 //
 // 100% original Fire combustion & jet-propulsion choreography (zero NDTC overlap):
-//   1. Xích Dương Điểm Chưởng   — 1.6m jet-step lunge -> twin-palm VacuumRing clap
+//   1. Xích Dương Điểm Chưởng   — 1.6m jet-step lunge -> twin-palm clap
 //   2. Liệt Hỏa Xung Thiên      — Twin curving boomerang FireRingBlade scissor arcs
 //   3. Hỏa Vân Phản Chưởng      — Multi-layered GuidedMotion fire-cloud torrent + 0.9m recoil skid
 //   4. Phần Địa Liệt Diễm       — Racing molten basalt fissure (0.66s C9) -> 3 V-geysers
@@ -1341,9 +1341,6 @@ void Xdlc_Draw(XdlcMove move)
             if (cast->clapTimer > 0.0f) {
                 float p = 1.0f - Clamp(cast->clapTimer / 0.18f, 0.0f, 1.0f);
                 VFX_ComposeOpticalFlare(cast->clapPos, 0.45f, 1.85f, 1.15f * (1.0f - p), cam);
-                if (move == XDLC_DIEM_CHUONG) {
-                    VFX_ComposeVacuumRing(Xdlc_AtGround(cast->clapPos, 0.04f), 1.95f, p);
-                }
             }
         }
     }
@@ -1374,10 +1371,6 @@ void Xdlc_Draw(XdlcMove move)
         for (int owner = 0; owner < MAX_AGENTS; owner++) {
             const XdlcCast *cast = &s_casts[XDLC_LUU_TINH][owner];
             if (cast->phase == XDLC_PHASE_INACTIVE) continue;
-            if (cast->phase == XDLC_PHASE_WINDUP) {
-                float p = Clamp(cast->time / s_defs[XDLC_LUU_TINH]->castSecs, 0.0f, 1.0f);
-                VFX_ComposeVacuumRing(Xdlc_AtGround(cast->landingPos, 0.04f), XDLC_DIVE_HIT_RADIUS + 0.2f, 1.0f - p);
-            }
             for (int b = 0; b < XDLC_DIVE_BEATS; b++) {
                 const XdlcDivePalmBolt *bolt = &cast->diveBolts[b];
                 if (!bolt->active || bolt->duration <= 0.0f) continue;

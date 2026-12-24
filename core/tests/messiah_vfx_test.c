@@ -103,23 +103,6 @@ int main(void) {
     printf("[PASS] 3D Upper-Hemisphere Suction Vortex converges exactly at focal point.\n");
 
 
-    // 5. Test Vacuum Ring expansion easing & non-degeneracy
-    {
-        float targetR = 2.45f;
-        for (float prog = 0.0f; prog <= 1.0f; prog += 0.1f)
-        {
-            float groundP = prog / 0.75f;
-            if (groundP > 1.0f) groundP = 1.0f;
-            float ease = 1.0f - powf(1.0f - groundP, 3.0f);
-            float r = 0.40f + ease * (targetR - 0.40f);
-            float alpha = (1.0f - groundP) * 0.92f;
-            assert(r >= 0.40f && r <= targetR);
-            assert(alpha >= 0.0f && alpha <= 0.92f);
-            assert(!isnan(r) && !isnan(alpha));
-        }
-    }
-    printf("[PASS] Vacuum Ring expansion easing & boundary validation.\n");
-
     printf("--- All Messiah VFX Integration Tests PASSED ---\n");
     return 0;
 }

@@ -1,19 +1,23 @@
-// ── E5.2 — VFX_ComposeRuneCircle (Cổ Ấn Vạn Pháp — 6 WebGL Ancient Seals) ────
+// ── E5.2 — VFX_ComposeRuneCircle (Cổ Ấn Vạn Pháp — WebGL2 Analytic SDF) ─────
 //
-// Ported from the WebGL single-pass blackbody rune circle architecture:
-//   - 6 distinct procedural 1024x1024 seals (lazy-cached on CPU, zero malloc):
-//       0: Phần Thiên Cổ Ấn   (PHAN THIEN — Ancient Fire Seal)
-//       1: Bát Quái Thái Cực  (BAT QUAI   — Classic Dao Gold + Bagua + Octagons)
-//       2: Tru Tiên Kiếm Ấn   (TRU TIEN   — Frost Steel Cyan + 8 Sword Blades)
-//       3: Huyết Sát Ma Ấn    (HUYET SAT  — Abyssal Crimson + Sawtooth & Spikes)
-//       4: U Minh Linh Ấn     (U MINH     — Jade Soul Seal + Mirror Notches)
-//       5: Tinh Tú Chu Thiên  (TINH TU    — Violet Astral + 28 Star Mansions)
-//   - 3 thin counter-rotating parallax layers (Inner Core+Script, Outer Script+
-//     Geometric Motifs, Polar Energy Pulse) + 1 batched Pinpoint Ember draw.
-//   - Separate BODY (BLEND_ALPHA) and EMISSION (BLEND_ALPHA_PREMULTIPLY) passes
-//     so every seal stays crisp on bright daylight scenery as well as dark rock.
-//   - Terrain-conforming 16x16 draped surface (7x7 height grid) on ground seals;
-//     flat quad for standing portals or flat/headless arenas.
+// Upgraded directly from the WebGL2 Cổ Ấn architecture:
+//   - Single 512x512 seamless periodic noise texture (R: fbmA, G: fbmB,
+//     B: Voronoi f2-f1 cell edge, A: high-freq grain) — 1 MB total, zero malloc.
+//   - Zero baked rune textures: exact analytic 6-band SDF runs in rune_circle.fs
+//     (infinite sharpness, zero 8-bit banding, 1 sampler = rlvk-safe).
+//   - 6 distinct Wuxing sacred seals on true linear RGB palettes:
+//       0: PHAN THIEN (Ancient Fire Seal — exact WebGL2 pentagram + 5 seals)
+//       1: BAT QUAI   (Dao Gold — Taiji core, 8 trigrams, double octagon)
+//       2: TRU TIEN   (Frost Steel Cyan — 8 flying sword blades + compass star)
+//       3: HUYET SAT  (Abyssal Crimson — sawtooth ring, inverted pentagram, spikes)
+//       4: U MINH     (Jade Soul — 6-pointed hexagram + scalloped mirror arcs)
+//       5: TINH TU    (Violet Astral — eccentric astrolabe + 28 star mansions)
+//   - Percolation summon (core->rim + pre-warm + ignite front), radial dissolve
+//     (rim->core + burn edge), erosion/patina/pitting, Voronoi cracks, optional
+//     carved stone slab mode, tilted 3D holographic aura, and 3-kind velocity-
+//     aligned HDR spark streaks (single batched draw).
+//   - Separate BODY (BLEND_ALPHA) & EMISSION (BLEND_ALPHA_PREMULTIPLY) passes
+//     for bright-background readability + terrain-conforming 16x16 draped grid.
 
 #include <stdint.h>
 #include <string.h>
@@ -26,6 +30,9 @@
 #ifndef RUNE_TAU
 #define RUNE_TAU 6.28318530717958647692f
 #endif
+#ifndef RUNE_HALF_PI
+#define RUNE_HALF_PI 1.57079632679489661923f
+#endif
 
 // ── Tunables (lazily registered) ─────────────────────────────────────────────
 static bool  s_runeInit     = false;
@@ -34,65 +41,82 @@ static float s_runeSpin     = 1.0f;
 static float s_runeEmbers   = 1.0f;
 static float s_runeParallax = 1.0f;
 static float s_runeConform  = 1.0f;
+static float s_runeErosion  = 0.64f;
+static float s_runeCracks   = 0.58f;
+static float s_runeStone    = 0.0f;
 
-// ── Variant Definitions (exact WebGL palette, rotation, seed) ────────────────
+// ── Variant Definitions (linear RGB matching WebGL2 ELEMENTS) ───────────────
 typedef struct {
     const char *name;
-    Color core;
-    Color mid;
-    Color deep;
-    float rot[3];
-    uint32_t seed;
+    float hot[3];       // linear incandescent peak
+    float mid[3];       // linear saturated mid-tone
+    float deep[3];      // linear dark ember/shadow base
+    float params[4];    // x: flicker, y: waveSpeed, z: buoyancy, w: haloScale
+    float nodeCount;    // primary vertex count for spark idle anchors (5/6/7/8)
+    float nodeBaseAng;  // first vertex angle in radians
+    float nodeSpin;     // band 2 spin rate (-0.045 matches WebGL2)
 } RuneVariantDef;
 
 static const RuneVariantDef s_runeDefs[VFX_RUNE_VARIANT_COUNT] = {
     [VFX_RUNE_PHAN_THIEN] = {
-        .name = "PHAN THIEN",
-        .core = { 255, 245, 204, 255 }, // #fff5cc
-        .mid  = { 255, 140,  26, 255 }, // #ff8c1a
-        .deep = { 122,  25,   0, 255 }, // #7a1900
-        .rot  = { -0.22f, 0.14f, -0.09f },
-        .seed = 103u,
+        .name        = "PHAN THIEN",
+        .hot         = { 1.00f, 0.66f, 0.24f },
+        .mid         = { 1.00f, 0.27f, 0.018f },
+        .deep        = { 0.36f, 0.055f, 0.004f },
+        .params      = { 0.14f, 1.00f, 1.00f, 1.00f },
+        .nodeCount   = 5.0f,
+        .nodeBaseAng = RUNE_HALF_PI,
+        .nodeSpin    = -0.045f,
     },
     [VFX_RUNE_BAT_QUAI] = {
-        .name = "BAT QUAI",
-        .core = { 255, 243, 196, 255 }, // #fff3c4
-        .mid  = { 223, 160,  32, 255 }, // #dfa020
-        .deep = {  87,  37,   0, 255 }, // #572500
-        .rot  = { -0.18f, 0.16f, -0.11f },
-        .seed = 211u,
+        .name        = "BAT QUAI",
+        .hot         = { 1.00f, 0.84f, 0.44f },
+        .mid         = { 0.76f, 0.42f, 0.055f },
+        .deep        = { 0.20f, 0.082f, 0.014f },
+        .params      = { 0.07f, 0.65f, 0.72f, 0.90f },
+        .nodeCount   = 8.0f,
+        .nodeBaseAng = 0.0f,
+        .nodeSpin    = -0.045f,
     },
     [VFX_RUNE_TRU_TIEN] = {
-        .name = "TRU TIEN",
-        .core = { 235, 251, 255, 255 }, // #ebfbff
-        .mid  = {  60, 196, 255, 255 }, // #3cc4ff
-        .deep = {   7,  44,  77, 255 }, // #072c4d
-        .rot  = { -0.28f, 0.19f, -0.15f },
-        .seed = 317u,
+        .name        = "TRU TIEN",
+        .hot         = { 0.58f, 0.88f, 1.00f },
+        .mid         = { 0.030f, 0.36f, 1.00f },
+        .deep        = { 0.005f, 0.052f, 0.32f },
+        .params      = { 0.08f, 1.35f, 0.92f, 1.16f },
+        .nodeCount   = 8.0f,
+        .nodeBaseAng = 0.0f,
+        .nodeSpin    = -0.045f,
     },
     [VFX_RUNE_HUYET_SAT] = {
-        .name = "HUYET SAT",
-        .core = { 255, 216, 204, 255 }, // #ffd8cc
-        .mid  = { 230,  34,  23, 255 }, // #e62217
-        .deep = {  74,   2,   4, 255 }, // #4a0204
-        .rot  = { 0.24f, -0.18f, 0.12f },
-        .seed = 421u,
+        .name        = "HUYET SAT",
+        .hot         = { 1.00f, 0.48f, 0.24f },
+        .mid         = { 0.96f, 0.055f, 0.025f },
+        .deep        = { 0.30f, 0.006f, 0.006f },
+        .params      = { 0.24f, 1.45f, 1.48f, 1.08f },
+        .nodeCount   = 5.0f,
+        .nodeBaseAng = -RUNE_HALF_PI,
+        .nodeSpin    = -0.045f,
     },
     [VFX_RUNE_U_MINH] = {
-        .name = "U MINH",
-        .core = { 224, 255, 244, 255 }, // #e0fff4
-        .mid  = {  20, 207, 142, 255 }, // #14cf8e
-        .deep = {   3,  56,  39, 255 }, // #033827
-        .rot  = { 0.19f, -0.14f, 0.08f },
-        .seed = 523u,
+        .name        = "U MINH",
+        .hot         = { 0.62f, 1.00f, 0.46f },
+        .mid         = { 0.07f, 0.72f, 0.16f },
+        .deep        = { 0.008f, 0.16f, 0.042f },
+        .params      = { 0.10f, 0.78f, 1.25f, 1.12f },
+        .nodeCount   = 6.0f,
+        .nodeBaseAng = RUNE_HALF_PI,
+        .nodeSpin    = -0.045f,
     },
     [VFX_RUNE_TINH_TU] = {
-        .name = "TINH TU",
-        .core = { 243, 230, 255, 255 }, // #f3e6ff
-        .mid  = { 155, 100, 255, 255 }, // #9b64ff
-        .deep = {  39,  12,  82, 255 }, // #270c52
-        .rot  = { -0.15f, 0.12f, -0.08f },
-        .seed = 631u,
+        .name        = "TINH TU",
+        .hot         = { 0.86f, 0.68f, 1.00f },
+        .mid         = { 0.42f, 0.15f, 1.00f },
+        .deep        = { 0.095f, 0.022f, 0.28f },
+        .params      = { 0.12f, 1.15f, 1.10f, 1.14f },
+        .nodeCount   = 7.0f,
+        .nodeBaseAng = RUNE_HALF_PI,
+        .nodeSpin    = -0.045f,
     },
 };
 
@@ -123,51 +147,69 @@ VFX_RuneCircleVariant VFX_RuneCircle_VariantForMaterial(VC_MaterialId mat)
     }
 }
 
-// ── Deterministic Mulberry32 PRNG (exact match to WebGL makeRNG) ────────────
-static float Rune_RngNext(uint32_t *state)
+// ── Deterministic PCG PRNG (exact match to WebGL2 sparks.vs) ────────────────
+static inline uint32_t Rune_Pcg(uint32_t v)
 {
-    uint32_t s = (*state += 0x6D2B79F5u);
-    uint32_t t = (s ^ (s >> 15)) * (1u | s);
-    t = (t + ((t ^ (t >> 7)) * (61u | t))) ^ t;
-    return (float)((t ^ (t >> 14)) >> 8) * (1.0f / 16777216.0f);
+    uint32_t s = v * 747796405u + 2891336453u;
+    uint32_t w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
 }
 
-// ── 256x256 Seamless Periodic Noise Texture (generated once) ────────────────
-#define RUNE_NOISE_SIZE 256
+static inline float Rune_Rnd(uint32_t *s)
+{
+    *s = Rune_Pcg(*s);
+    return (float)(*s >> 8u) * (1.0f / 16777216.0f);
+}
+
+static inline float Rune_Clamp01(float v)
+{
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+static inline float Rune_Smoothstep(float e0, float e1, float x)
+{
+    float t = Rune_Clamp01((x - e0) / (e1 - e0));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// ── 512x512 Seamless Noise Texture (port of WebGL2 noise_bake.fs) ───────────
+// R: 5-octave periodic FBM A | G: 5-octave periodic FBM B
+// B: 8x8 periodic Voronoi edge (f2 - f1) | A: high-frequency grain
+#define RUNE_NOISE_SIZE  512
+#define RUNE_VOR_CELLS   8
 static Texture2D s_runeNoiseTex = {0};
 static bool      s_runeNoiseBuilt = false;
 static uint8_t   s_runeNoiseRGBA[RUNE_NOISE_SIZE * RUNE_NOISE_SIZE * 4];
+static float     s_runeVorX[RUNE_VOR_CELLS * RUNE_VOR_CELLS];
+static float     s_runeVorY[RUNE_VOR_CELLS * RUNE_VOR_CELLS];
 
-static float Rune_SamplePeriodic(int x, int y, int period, uint32_t seedOff)
+static inline float Rune_Hash2Periodic(int px, int py, int period, uint32_t seed)
 {
-    float fx = ((float)x / (float)RUNE_NOISE_SIZE) * (float)period;
-    float fy = ((float)y / (float)RUNE_NOISE_SIZE) * (float)period;
-    int ix = (int)floorf(fx);
-    int iy = (int)floorf(fy);
-    float tx = fx - (float)ix;
-    float ty = fy - (float)iy;
-    float ux = tx * tx * (3.0f - 2.0f * tx);
-    float uy = ty * ty * (3.0f - 2.0f * ty);
+    int x = ((px % period) + period) % period;
+    int y = ((py % period) + period) % period;
+    uint32_t h = (uint32_t)x * 374761393u ^ (uint32_t)y * 668265263u ^ seed * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h ^= (h >> 16u);
+    return (float)(h >> 8u) * (1.0f / 16777216.0f);
+}
 
-    int wx0 = ((ix % period) + period) % period;
-    int wy0 = ((iy % period) + period) % period;
-    int wx1 = (wx0 + 1) % period;
-    int wy1 = (wy0 + 1) % period;
-
-    float h[4];
-    int px[4] = { wx0, wx1, wx0, wx1 };
-    int py[4] = { wy0, wy0, wy1, wy1 };
-    for (int k = 0; k < 4; k++)
-    {
-        uint32_t n = ((uint32_t)(px[k] + 374761393) * 668265263u) ^
-                     ((uint32_t)(py[k] + 1274126177) * 2246822519u) ^ seedOff;
-        n = (n ^ (n >> 13)) * 1274126177u;
-        h[k] = (float)((n ^ (n >> 16)) >> 8) * (1.0f / 16777216.0f);
-    }
-
-    float ab = h[0] + (h[1] - h[0]) * ux;
-    float cd = h[2] + (h[3] - h[2]) * ux;
-    return ab + (cd - ab) * uy;
+static float Rune_ValueNoisePeriodic(float u, float v, int period, uint32_t seed)
+{
+    float gx = u * (float)period;
+    float gy = v * (float)period;
+    int ix = (int)floorf(gx);
+    int iy = (int)floorf(gy);
+    float fx = gx - (float)ix;
+    float fy = gy - (float)iy;
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fy = fy * fy * (3.0f - 2.0f * fy);
+    float a = Rune_Hash2Periodic(ix,     iy,     period, seed);
+    float b = Rune_Hash2Periodic(ix + 1, iy,     period, seed);
+    float c = Rune_Hash2Periodic(ix,     iy + 1, period, seed);
+    float d = Rune_Hash2Periodic(ix + 1, iy + 1, period, seed);
+    float ab = a + (b - a) * fx;
+    float cd = c + (d - c) * fx;
+    return ab + (cd - ab) * fy;
 }
 
 static void Rune_EnsureNoiseTex(void)
@@ -175,29 +217,71 @@ static void Rune_EnsureNoiseTex(void)
     if (s_runeNoiseBuilt) return;
     s_runeNoiseBuilt = true;
 
+    for (int cy = 0; cy < RUNE_VOR_CELLS; cy++)
+    {
+        for (int cx = 0; cx < RUNE_VOR_CELLS; cx++)
+        {
+            int idx = cy * RUNE_VOR_CELLS + cx;
+            s_runeVorX[idx] = 0.1f + 0.8f * Rune_Hash2Periodic(cx, cy, RUNE_VOR_CELLS, 91u);
+            s_runeVorY[idx] = 0.1f + 0.8f * Rune_Hash2Periodic(cx, cy, RUNE_VOR_CELLS, 92u);
+        }
+    }
+
+    const float invSize = 1.0f / (float)RUNE_NOISE_SIZE;
     for (int y = 0; y < RUNE_NOISE_SIZE; y++)
     {
+        float v = ((float)y + 0.5f) * invSize;
+        float cgy = v * (float)RUNE_VOR_CELLS;
+        int ciy = (int)floorf(cgy);
+        int row = y * RUNE_NOISE_SIZE * 4;
+
         for (int x = 0; x < RUNE_NOISE_SIZE; x++)
         {
-            int idx = (y * RUNE_NOISE_SIZE + x) * 4;
-            float rVal = Rune_SamplePeriodic(x, y, 8, 101u) * 0.65f +
-                         Rune_SamplePeriodic(x, y, 16, 202u) * 0.35f;
-            float gVal = Rune_SamplePeriodic(x, y, 16, 303u) * 0.55f +
-                         Rune_SamplePeriodic(x, y, 32, 404u) * 0.45f;
-            float bVal = Rune_SamplePeriodic(x, y, 32, 505u) * 0.50f +
-                         Rune_SamplePeriodic(x, y, 64, 606u) * 0.50f;
-            float aVal = Rune_SamplePeriodic(x, y * 2, 12, 707u) * 0.60f +
-                         Rune_SamplePeriodic(x * 2, y, 24, 808u) * 0.40f;
+            float u = ((float)x + 0.5f) * invSize;
 
-            int ri = (int)(rVal * 255.0f); if (ri > 255) ri = 255; if (ri < 0) ri = 0;
-            int gi = (int)(gVal * 255.0f); if (gi > 255) gi = 255; if (gi < 0) gi = 0;
-            int bi = (int)(bVal * 255.0f); if (bi > 255) bi = 255; if (bi < 0) bi = 0;
-            int ai = (int)(aVal * 255.0f); if (ai > 255) ai = 255; if (ai < 0) ai = 0;
+            float a = 0.0f, b = 0.0f, amp = 0.5f, norm = 0.0f;
+            int p = 4;
+            for (int o = 0; o < 5; o++)
+            {
+                a += Rune_ValueNoisePeriodic(u, v, p, 11u + (uint32_t)p) * amp;
+                b += Rune_ValueNoisePeriodic(u, v, p, 57u + (uint32_t)p) * amp;
+                norm += amp;
+                amp *= 0.55f;
+                p *= 2;
+            }
+            a = Rune_Clamp01((a / norm - 0.16f) / 0.68f);
+            b = Rune_Clamp01((b / norm - 0.16f) / 0.68f);
 
-            s_runeNoiseRGBA[idx + 0] = (uint8_t)ri;
-            s_runeNoiseRGBA[idx + 1] = (uint8_t)gi;
-            s_runeNoiseRGBA[idx + 2] = (uint8_t)bi;
-            s_runeNoiseRGBA[idx + 3] = (uint8_t)ai;
+            float cgx = u * (float)RUNE_VOR_CELLS;
+            int cix = (int)floorf(cgx);
+            float f1 = 9.0f, f2 = 9.0f;
+            for (int oy = -1; oy <= 1; oy++)
+            {
+                int cellY = ciy + oy;
+                int wy = ((cellY % RUNE_VOR_CELLS) + RUNE_VOR_CELLS) % RUNE_VOR_CELLS;
+                for (int ox = -1; ox <= 1; ox++)
+                {
+                    int cellX = cix + ox;
+                    int wx = ((cellX % RUNE_VOR_CELLS) + RUNE_VOR_CELLS) % RUNE_VOR_CELLS;
+                    int ci = wy * RUNE_VOR_CELLS + wx;
+                    float dx = ((float)cellX + s_runeVorX[ci]) - cgx;
+                    float dy = ((float)cellY + s_runeVorY[ci]) - cgy;
+                    float d = sqrtf(dx * dx + dy * dy);
+                    if (d < f1) { f2 = f1; f1 = d; }
+                    else if (d < f2) { f2 = d; }
+                }
+            }
+            float cellEdge = Rune_Clamp01(f2 - f1);
+
+            float grain = Rune_ValueNoisePeriodic(u, v, 64, 133u) * 0.6f +
+                          Rune_ValueNoisePeriodic(u, v, 128, 151u) * 0.4f;
+            grain = Rune_Clamp01((grain - 0.15f) / 0.70f);
+
+            int idx = row + x * 4;
+            s_runeNoiseRGBA[idx + 0] = (uint8_t)(a * 255.0f + 0.5f);
+            s_runeNoiseRGBA[idx + 1] = (uint8_t)(b * 255.0f + 0.5f);
+            s_runeNoiseRGBA[idx + 2] = (uint8_t)(cellEdge * 255.0f + 0.5f);
+            s_runeNoiseRGBA[idx + 3] = (uint8_t)(grain * 255.0f + 0.5f);
         }
     }
 
@@ -209,828 +293,19 @@ static void Rune_EnsureNoiseTex(void)
         .format  = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
     };
     s_runeNoiseTex = LoadTextureFromImage(img);
-    SetTextureWrap(s_runeNoiseTex, TEXTURE_WRAP_REPEAT);
-    SetTextureFilter(s_runeNoiseTex, TEXTURE_FILTER_BILINEAR);
-}
-
-// ── 1024x1024 CPU Razor Seal Forge (lazy-cached per variant) ────────────────
-#define RUNE_TEX_SIZE 1024
-#define RUNE_TEX_CX   512.0f
-#define RUNE_TEX_CY   512.0f
-
-static uint8_t s_forgeR[RUNE_TEX_SIZE * RUNE_TEX_SIZE];
-static uint8_t s_forgeG[RUNE_TEX_SIZE * RUNE_TEX_SIZE];
-static uint8_t s_forgeB[RUNE_TEX_SIZE * RUNE_TEX_SIZE];
-static uint8_t s_forgeTmp[RUNE_TEX_SIZE * RUNE_TEX_SIZE];
-static uint8_t s_forgeRGBA[RUNE_TEX_SIZE * RUNE_TEX_SIZE * 4];
-
-typedef struct {
-    bool      built;
-    Texture2D innerTex;
-    Texture2D outerTex;
-} RuneTexCache;
-
-static RuneTexCache s_runeCache[VFX_RUNE_VARIANT_COUNT] = {0};
-
-static inline void Forge_BlendMax(uint8_t *buf, int idx, float cov, uint8_t val)
-{
-    if (cov <= 0.0f) return;
-    int v = (int)(cov * (float)val + 0.5f);
-    if (v > 255) v = 255;
-    int sum = (int)buf[idx] + v;
-    buf[idx] = (uint8_t)(sum > 255 ? 255 : sum);
-}
-
-static void Forge_AddSeg(uint8_t *buf, float x0, float y0, float x1, float y1,
-                         float halfW, uint8_t val)
-{
-    float pad = halfW + 1.5f;
-    int minX = (int)floorf(fminf(x0, x1) - pad);
-    int maxX = (int)ceilf(fmaxf(x0, x1) + pad);
-    int minY = (int)floorf(fminf(y0, y1) - pad);
-    int maxY = (int)ceilf(fmaxf(y0, y1) + pad);
-    if (minX < 0) minX = 0;
-    if (minY < 0) minY = 0;
-    if (maxX >= RUNE_TEX_SIZE) maxX = RUNE_TEX_SIZE - 1;
-    if (maxY >= RUNE_TEX_SIZE) maxY = RUNE_TEX_SIZE - 1;
-
-    float dx = x1 - x0;
-    float dy = y1 - y0;
-    float len2 = dx * dx + dy * dy;
-    float invLen2 = (len2 > 1e-6f) ? (1.0f / len2) : 0.0f;
-
-    for (int y = minY; y <= maxY; y++)
+    if (s_runeNoiseTex.id != 0)
     {
-        float py = (float)y + 0.5f - y0;
-        int row = y * RUNE_TEX_SIZE;
-        for (int x = minX; x <= maxX; x++)
-        {
-            float px = (float)x + 0.5f - x0;
-            float h = (px * dx + py * dy) * invLen2;
-            if (h < 0.0f) h = 0.0f; else if (h > 1.0f) h = 1.0f;
-            float ex = px - dx * h;
-            float ey = py - dy * h;
-            float d = sqrtf(ex * ex + ey * ey);
-            float cov = halfW + 0.65f - d;
-            if (cov > 0.0f)
-            {
-                if (cov > 1.0f) cov = 1.0f;
-                Forge_BlendMax(buf, row + x, cov, val);
-            }
-        }
+        GenTextureMipmaps(&s_runeNoiseTex);
+        SetTextureWrap(s_runeNoiseTex, TEXTURE_WRAP_REPEAT);
+        SetTextureFilter(s_runeNoiseTex, TEXTURE_FILTER_TRILINEAR);
     }
 }
 
-static void Forge_AddDisc(uint8_t *buf, float cx, float cy, float r, uint8_t val)
-{
-    float pad = r + 1.5f;
-    int minX = (int)floorf(cx - pad);
-    int maxX = (int)ceilf(cx + pad);
-    int minY = (int)floorf(cy - pad);
-    int maxY = (int)ceilf(cy + pad);
-    if (minX < 0) minX = 0;
-    if (minY < 0) minY = 0;
-    if (maxX >= RUNE_TEX_SIZE) maxX = RUNE_TEX_SIZE - 1;
-    if (maxY >= RUNE_TEX_SIZE) maxY = RUNE_TEX_SIZE - 1;
-
-    for (int y = minY; y <= maxY; y++)
-    {
-        float dy = (float)y + 0.5f - cy;
-        int row = y * RUNE_TEX_SIZE;
-        for (int x = minX; x <= maxX; x++)
-        {
-            float dx = (float)x + 0.5f - cx;
-            float d = sqrtf(dx * dx + dy * dy);
-            float cov = r + 0.65f - d;
-            if (cov > 0.0f)
-            {
-                if (cov > 1.0f) cov = 1.0f;
-                Forge_BlendMax(buf, row + x, cov, val);
-            }
-        }
-    }
-}
-
-static void Forge_AddRing(uint8_t *buf, float cx, float cy, float r,
-                          float halfW, uint8_t val,
-                          const float *dash, int dashCount)
-{
-    float rOut = r + halfW + 1.5f;
-    float rIn  = fmaxf(0.0f, r - halfW - 1.5f);
-    int minX = (int)floorf(cx - rOut);
-    int maxX = (int)ceilf(cx + rOut);
-    int minY = (int)floorf(cy - rOut);
-    int maxY = (int)ceilf(cy + rOut);
-    if (minX < 0) minX = 0;
-    if (minY < 0) minY = 0;
-    if (maxX >= RUNE_TEX_SIZE) maxX = RUNE_TEX_SIZE - 1;
-    if (maxY >= RUNE_TEX_SIZE) maxY = RUNE_TEX_SIZE - 1;
-
-    float dashPeriod = 0.0f;
-    if (dash != NULL && dashCount >= 2)
-    {
-        for (int i = 0; i < dashCount; i++) dashPeriod += dash[i];
-    }
-
-    for (int y = minY; y <= maxY; y++)
-    {
-        float dy = (float)y + 0.5f - cy;
-        int row = y * RUNE_TEX_SIZE;
-        for (int x = minX; x <= maxX; x++)
-        {
-            float dx = (float)x + 0.5f - cx;
-            float d2 = dx * dx + dy * dy;
-            if (d2 > rOut * rOut || d2 < rIn * rIn) continue;
-            float dist = sqrtf(d2);
-            float cov = halfW + 0.65f - fabsf(dist - r);
-            if (cov <= 0.0f) continue;
-            if (cov > 1.0f) cov = 1.0f;
-
-            if (dashPeriod > 0.0f)
-            {
-                float ang = atan2f(dy, dx);
-                if (ang < 0.0f) ang += RUNE_TAU;
-                float arcPos = fmodf(ang * r, dashPeriod);
-                float acc = 0.0f;
-                bool on = true;
-                for (int k = 0; k < dashCount; k++)
-                {
-                    acc += dash[k];
-                    if (arcPos < acc) { on = ((k & 1) == 0); break; }
-                }
-                if (!on) continue;
-            }
-            Forge_BlendMax(buf, row + x, cov, val);
-        }
-    }
-}
-
-static void Forge_AddArc(uint8_t *buf, float cx, float cy, float r,
-                         float a0, float sweep, float halfW, uint8_t val)
-{
-    int segs = (int)ceilf(fabsf(sweep) * r / 6.0f);
-    if (segs < 4) segs = 4;
-    if (segs > 96) segs = 96;
-    float px = cx + cosf(a0) * r;
-    float py = cy + sinf(a0) * r;
-    for (int i = 1; i <= segs; i++)
-    {
-        float a = a0 + sweep * ((float)i / (float)segs);
-        float nx = cx + cosf(a) * r;
-        float ny = cy + sinf(a) * r;
-        Forge_AddSeg(buf, px, py, nx, ny, halfW, val);
-        px = nx; py = ny;
-    }
-}
-
-static void Forge_AddQuadBezier(uint8_t *buf, float x0, float y0,
-                                float cx, float cy, float x1, float y1,
-                                float halfW, uint8_t val)
-{
-    const int steps = 10;
-    float px = x0, py = y0;
-    for (int i = 1; i <= steps; i++)
-    {
-        float t = (float)i / (float)steps;
-        float it = 1.0f - t;
-        float nx = it * it * x0 + 2.0f * it * t * cx + t * t * x1;
-        float ny = it * it * y0 + 2.0f * it * t * cy + t * t * y1;
-        Forge_AddSeg(buf, px, py, nx, ny, halfW, val);
-        px = nx; py = ny;
-    }
-}
-
-static void Forge_AddPolygon(uint8_t *buf, float cx, float cy, float r,
-                             int sides, float rot, float halfW, uint8_t val)
-{
-    for (int i = 0; i < sides; i++)
-    {
-        float a0 = ((float)i / (float)sides) * RUNE_TAU + rot;
-        float a1 = ((float)(i + 1) / (float)sides) * RUNE_TAU + rot;
-        Forge_AddSeg(buf,
-                     cx + cosf(a0) * r, cy + sinf(a0) * r,
-                     cx + cosf(a1) * r, cy + sinf(a1) * r,
-                     halfW, val);
-    }
-}
-
-// Fast O(N) 2D separable box blur (1 pass H + 1 pass V)
-static void Forge_BoxBlurPass(uint8_t *buf, uint8_t *tmp, int radius)
-{
-    const int S = RUNE_TEX_SIZE;
-    int win = radius * 2 + 1;
-    // Horizontal
-    for (int y = 0; y < S; y++)
-    {
-        const uint8_t *src = &buf[y * S];
-        uint8_t *dst = &tmp[y * S];
-        int sum = 0;
-        for (int k = -radius; k <= radius; k++)
-        {
-            int x = k < 0 ? 0 : (k >= S ? S - 1 : k);
-            sum += src[x];
-        }
-        for (int x = 0; x < S; x++)
-        {
-            dst[x] = (uint8_t)(sum / win);
-            int xAdd = x + radius + 1; if (xAdd >= S) xAdd = S - 1;
-            int xSub = x - radius;     if (xSub < 0)  xSub = 0;
-            sum += (int)src[xAdd] - (int)src[xSub];
-        }
-    }
-    // Vertical
-    for (int x = 0; x < S; x++)
-    {
-        int sum = 0;
-        for (int k = -radius; k <= radius; k++)
-        {
-            int y = k < 0 ? 0 : (k >= S ? S - 1 : k);
-            sum += tmp[y * S + x];
-        }
-        for (int y = 0; y < S; y++)
-        {
-            buf[y * S + x] = (uint8_t)(sum / win);
-            int yAdd = y + radius + 1; if (yAdd >= S) yAdd = S - 1;
-            int ySub = y - radius;     if (ySub < 0)  ySub = 0;
-            sum += (int)tmp[yAdd * S + x] - (int)tmp[ySub * S + x];
-        }
-    }
-}
-
-// ── Calligraphy Glyph Styles (1-to-1 port of WebGL drawCalligraphyGlyph) ───
-typedef enum {
-    GLYPH_SEAL = 0,
-    GLYPH_DAO,
-    GLYPH_JADE,
-    GLYPH_SWORD,
-    GLYPH_BLOOD,
-    GLYPH_STAR
-} RuneGlyphStyle;
-
-static void Forge_GlyphSeg(uint8_t *buf, float gx, float gy, float ca, float sa,
-                           float hw, float hh,
-                           float x1, float y1, float x2, float y2,
-                           float strokeHalfW, uint8_t val)
-{
-    float lx1 = x1 * hw, ly1 = y1 * hh;
-    float lx2 = x2 * hw, ly2 = y2 * hh;
-    float wx1 = gx + lx1 * ca - ly1 * sa;
-    float wy1 = gy + lx1 * sa + ly1 * ca;
-    float wx2 = gx + lx2 * ca - ly2 * sa;
-    float wy2 = gy + lx2 * sa + ly2 * ca;
-    Forge_AddSeg(buf, wx1, wy1, wx2, wy2, strokeHalfW, val);
-}
-
-static void Forge_DrawGlyph(uint8_t *buf, RuneGlyphStyle style, uint32_t *rng,
-                            float gx, float gy, float angle,
-                            float w, float h, float strokeHalfW, uint8_t val)
-{
-    float hw = w * 0.46f;
-    float hh = h * 0.45f;
-    float ca = cosf(angle);
-    float sa = sinf(angle);
-
-    #define GSEG(a,b,c,d) Forge_GlyphSeg(buf, gx, gy, ca, sa, hw, hh, (a),(b),(c),(d), strokeHalfW, val)
-
-    if (style == GLYPH_SEAL || style == GLYPH_DAO || style == GLYPH_JADE)
-    {
-        int pick = (int)(Rune_RngNext(rng) * 7.0f);
-        if (pick == 0)
-        {
-            GSEG(-0.85f, -0.85f,  0.85f, -0.85f);
-            GSEG(-0.75f, -0.85f, -0.75f,  0.82f);
-            GSEG( 0.75f, -0.85f,  0.75f,  0.82f);
-            GSEG(-0.75f,  0.00f,  0.75f,  0.00f);
-            GSEG( 0.00f, -0.95f,  0.00f,  0.95f);
-            GSEG(-0.85f,  0.82f,  0.85f,  0.82f);
-        }
-        else if (pick == 1)
-        {
-            GSEG( 0.00f, -0.95f,  0.00f,  0.95f);
-            GSEG(-0.88f, -0.45f,  0.88f, -0.45f);
-            GSEG(-0.65f, -0.88f,  0.65f, -0.88f);
-            GSEG( 0.00f, -0.10f, -0.85f,  0.82f);
-            GSEG( 0.00f, -0.10f,  0.85f,  0.82f);
-            if (Rune_RngNext(rng) > 0.35f) GSEG(-0.55f, 0.42f, 0.55f, 0.42f);
-        }
-        else if (pick == 2)
-        {
-            GSEG(-0.85f, -0.85f,  0.85f, -0.85f);
-            GSEG( 0.85f, -0.85f,  0.85f,  0.04f);
-            GSEG( 0.85f,  0.04f, -0.85f,  0.04f);
-            GSEG(-0.85f,  0.04f, -0.85f,  0.85f);
-            GSEG(-0.85f,  0.85f,  0.85f,  0.85f);
-            GSEG( 0.00f, -0.50f,  0.00f,  0.55f);
-        }
-        else if (pick == 3)
-        {
-            GSEG(-0.85f, -0.78f, -0.85f,  0.78f);
-            GSEG( 0.00f, -0.95f,  0.00f,  0.85f);
-            GSEG( 0.85f, -0.78f,  0.85f,  0.78f);
-            GSEG(-0.90f,  0.78f,  0.90f,  0.78f);
-            GSEG(-0.85f, -0.15f,  0.85f, -0.15f);
-        }
-        else if (pick == 4)
-        {
-            GSEG( 0.00f, -0.98f, -0.90f, -0.20f);
-            GSEG( 0.00f, -0.98f,  0.90f, -0.20f);
-            GSEG(-0.62f, -0.12f,  0.62f, -0.12f);
-            GSEG(-0.56f, -0.12f, -0.56f,  0.84f);
-            GSEG( 0.56f, -0.12f,  0.56f,  0.84f);
-            GSEG(-0.56f,  0.35f,  0.56f,  0.35f);
-            GSEG(-0.82f,  0.84f,  0.82f,  0.84f);
-        }
-        else if (pick == 5)
-        {
-            GSEG(-0.65f, -0.92f,  0.00f, -0.58f);
-            GSEG( 0.65f, -0.92f,  0.00f, -0.58f);
-            GSEG( 0.00f, -0.95f,  0.00f,  0.95f);
-            GSEG(-0.75f, -0.32f,  0.75f, -0.02f);
-            GSEG( 0.75f, -0.02f, -0.75f,  0.32f);
-            GSEG(-0.75f,  0.32f,  0.75f,  0.66f);
-        }
-        else
-        {
-            GSEG(-0.78f, -0.82f,  0.78f, -0.82f);
-            GSEG(-0.78f,  0.82f,  0.78f,  0.82f);
-            GSEG(-0.78f, -0.82f, -0.45f,  0.82f);
-            GSEG( 0.78f, -0.82f,  0.45f,  0.82f);
-            GSEG(-0.62f,  0.00f,  0.62f,  0.00f);
-            GSEG( 0.00f, -0.82f,  0.00f,  0.82f);
-        }
-        if (Rune_RngNext(rng) > 0.4f)
-        {
-            float lx = (Rune_RngNext(rng) - 0.5f) * hw * 1.1f;
-            float ly = (Rune_RngNext(rng) - 0.5f) * hh * 1.1f;
-            Forge_AddDisc(buf, gx + lx * ca - ly * sa, gy + lx * sa + ly * ca, 1.8f, val);
-        }
-    }
-    else if (style == GLYPH_SWORD)
-    {
-        int p = (int)(Rune_RngNext(rng) * 4.0f);
-        GSEG(0.00f, -0.98f, 0.00f, 0.98f);
-        if (p == 0)
-        {
-            GSEG(-0.70f, -0.35f, 0.00f, -0.95f);
-            GSEG( 0.70f, -0.35f, 0.00f, -0.95f);
-            GSEG(-0.80f,  0.25f, 0.80f,  0.25f);
-            GSEG(-0.45f,  0.75f, 0.45f,  0.75f);
-        }
-        else if (p == 1)
-        {
-            GSEG(-0.78f, -0.65f,  0.78f,  0.65f);
-            GSEG( 0.78f, -0.65f, -0.78f,  0.65f);
-            GSEG(-0.60f, -0.82f,  0.60f, -0.82f);
-        }
-        else if (p == 2)
-        {
-            GSEG(-0.82f, -0.20f, 0.00f, -0.75f);
-            GSEG( 0.82f, -0.20f, 0.00f, -0.75f);
-            GSEG(-0.65f,  0.55f, 0.00f,  0.05f);
-            GSEG( 0.65f,  0.55f, 0.00f,  0.05f);
-        }
-        else
-        {
-            GSEG(-0.72f, -0.85f, -0.72f,  0.45f);
-            GSEG( 0.72f, -0.85f,  0.72f,  0.45f);
-            GSEG(-0.72f,  0.45f,  0.00f,  0.95f);
-            GSEG( 0.72f,  0.45f,  0.00f,  0.95f);
-            GSEG(-0.72f, -0.18f,  0.72f, -0.18f);
-        }
-    }
-    else if (style == GLYPH_BLOOD)
-    {
-        GSEG(-0.85f, -0.82f,  0.85f,  0.82f);
-        GSEG( 0.85f, -0.82f, -0.85f,  0.82f);
-        if (Rune_RngNext(rng) > 0.3f) GSEG(0.00f, -0.98f, 0.00f, 0.98f);
-        GSEG(-0.85f, -0.18f, 0.00f, -0.85f);
-        GSEG( 0.85f, -0.18f, 0.00f, -0.85f);
-        if (Rune_RngNext(rng) > 0.4f) GSEG(-0.78f, 0.55f, 0.78f, 0.55f);
-    }
-    else if (style == GLYPH_STAR)
-    {
-        float pts[6][2];
-        int n = 4 + (int)(Rune_RngNext(rng) * 2.0f);
-        for (int i = 0; i < n; i++)
-        {
-            pts[i][0] = Rune_RngNext(rng) * 1.5f - 0.75f;
-            pts[i][1] = Rune_RngNext(rng) * 1.6f - 0.80f;
-        }
-        for (int i = 0; i < n - 1; i++)
-        {
-            GSEG(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-        }
-        for (int i = 0; i < n; i += 2)
-        {
-            float lx = pts[i][0] * hw;
-            float ly = pts[i][1] * hh;
-            Forge_AddDisc(buf, gx + lx * ca - ly * sa, gy + lx * sa + ly * ca, 2.2f, val);
-        }
-    }
-    #undef GSEG
-}
-
-static void Forge_DrawGlyphRing(float r, int count, float gw, float gh, float lw,
-                                RuneGlyphStyle style, uint32_t seed, float gapProb)
-{
-    // Pass 1: Channel G — tight aura base (blurred later)
-    uint32_t rngG = seed;
-    for (int i = 0; i < count; i++)
-    {
-        bool skip = Rune_RngNext(&rngG) < gapProb;
-        float a = ((float)i / (float)count) * RUNE_TAU;
-        if (!skip)
-        {
-            Forge_DrawGlyph(s_forgeG, style, &rngG,
-                            RUNE_TEX_CX + cosf(a) * r, RUNE_TEX_CY + sinf(a) * r,
-                            a + RUNE_PI * 0.5f, gw, gh, lw * 0.82f, 200);
-        }
-    }
-    // Pass 2: Channel R — razor sharp zero-blur core
-    uint32_t rngR = seed;
-    for (int i = 0; i < count; i++)
-    {
-        bool skip = Rune_RngNext(&rngR) < gapProb;
-        float a = ((float)i / (float)count) * RUNE_TAU;
-        if (!skip)
-        {
-            Forge_DrawGlyph(s_forgeR, style, &rngR,
-                            RUNE_TEX_CX + cosf(a) * r, RUNE_TEX_CY + sinf(a) * r,
-                            a + RUNE_PI * 0.5f, gw, gh, lw * 0.50f, 255);
-        }
-    }
-}
-
-static void Forge_DrawPerimeterCurls(float rBase, int count, uint32_t seed)
-{
-    uint32_t rng = seed + 77u;
-    for (int i = 0; i < 18; i++)
-    {
-        float a0 = Rune_RngNext(&rng) * RUNE_TAU;
-        float span = 0.14f + Rune_RngNext(&rng) * 0.42f;
-        float rr = rBase + (Rune_RngNext(&rng) - 0.35f) * 44.0f;
-        float lw = 1.0f + Rune_RngNext(&rng) * 1.4f;
-        Forge_AddArc(s_forgeB, RUNE_TEX_CX, RUNE_TEX_CY, rr, a0, span, lw * 0.55f, 230);
-    }
-    for (int i = 0; i < count; i++)
-    {
-        float a = ((float)i / (float)count) * RUNE_TAU + (Rune_RngNext(&rng) - 0.5f) * 0.12f;
-        float rr = rBase + 10.0f + Rune_RngNext(&rng) * 42.0f;
-        float curlR = 6.0f + Rune_RngNext(&rng) * 14.0f;
-        float px = RUNE_TEX_CX + cosf(a) * rr;
-        float py = RUNE_TEX_CY + sinf(a) * rr;
-        float startA = a + (Rune_RngNext(&rng) - 0.5f) * 2.0f;
-        float sweep = (0.9f + Rune_RngNext(&rng) * 0.9f) * RUNE_PI;
-        float lw = 1.1f + Rune_RngNext(&rng) * 1.1f;
-        Forge_AddArc(s_forgeB, px, py, curlR, startA, sweep, lw * 0.55f, 230);
-
-        if (Rune_RngNext(&rng) > 0.35f)
-        {
-            float dx = px + cosf(startA) * (curlR + 4.0f);
-            float dy = py + sinf(startA) * (curlR + 4.0f);
-            float dr = 1.4f + Rune_RngNext(&rng) * 1.6f;
-            Forge_AddDisc(s_forgeR, dx, dy, dr, 220);
-            Forge_AddDisc(s_forgeB, dx, dy, dr, 180);
-        }
-    }
-}
-
-static void Forge_ClearBuffers(void)
-{
-    memset(s_forgeR, 0, sizeof(s_forgeR));
-    memset(s_forgeG, 0, sizeof(s_forgeG));
-    memset(s_forgeB, 0, sizeof(s_forgeB));
-}
-
-static Texture2D Forge_FinalizeTexture(void)
-{
-    // Tight Gaussian-like aura on G (2 box passes radius 5) & subtle glow on B (radius 2)
-    Forge_BoxBlurPass(s_forgeG, s_forgeTmp, 5);
-    Forge_BoxBlurPass(s_forgeG, s_forgeTmp, 5);
-    Forge_BoxBlurPass(s_forgeB, s_forgeTmp, 2);
-
-    // Clear pure void center (r < 240..262) and pack RGBA8
-    for (int y = 0; y < RUNE_TEX_SIZE; y++)
-    {
-        float dy = (float)y + 0.5f - RUNE_TEX_CY;
-        int row = y * RUNE_TEX_SIZE;
-        for (int x = 0; x < RUNE_TEX_SIZE; x++)
-        {
-            float dx = (float)x + 0.5f - RUNE_TEX_CX;
-            float r = sqrtf(dx * dx + dy * dy);
-            float keep = 1.0f;
-            if (r <= 254.0f) keep = 0.0f;
-            else if (r < 262.0f) keep = (r - 254.0f) / 8.0f;
-
-            int idx = row + x;
-            int idx4 = idx * 4;
-            uint8_t rv = (uint8_t)((float)s_forgeR[idx] * keep);
-            uint8_t gv = (uint8_t)((float)s_forgeG[idx] * keep);
-            uint8_t bv = (uint8_t)((float)s_forgeB[idx] * keep);
-            uint8_t av = rv > gv ? (rv > bv ? rv : bv) : (gv > bv ? gv : bv);
-
-            s_forgeRGBA[idx4 + 0] = rv;
-            s_forgeRGBA[idx4 + 1] = gv;
-            s_forgeRGBA[idx4 + 2] = bv;
-            s_forgeRGBA[idx4 + 3] = av;
-        }
-    }
-
-    Image img = {
-        .data    = s_forgeRGBA,
-        .width   = RUNE_TEX_SIZE,
-        .height  = RUNE_TEX_SIZE,
-        .mipmaps = 1,
-        .format  = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
-    };
-    Texture2D tex = LoadTextureFromImage(img);
-    GenTextureMipmaps(&tex);
-    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
-    SetTextureWrap(tex, TEXTURE_WRAP_CLAMP);
-    return tex;
-}
-
-static void Rune_EnsureVariantTextures(VFX_RuneCircleVariant v)
-{
-    if ((int)v < 0 || (int)v >= VFX_RUNE_VARIANT_COUNT) v = VFX_RUNE_PHAN_THIEN;
-    if (s_runeCache[v].built) return;
-    s_runeCache[v].built = true;
-
-    const RuneVariantDef *def = &s_runeDefs[v];
-    const float R_INNER = 274.0f;
-    static const float dashInner[4] = { 22.0f, 16.0f, 8.0f, 14.0f };
-    static const float dashOuter[4] = { 26.0f, 12.0f, 6.0f, 14.0f };
-
-    // =========================================================================
-    // TEXTURE 1 (LAYER 1): Molten Inner Core Ring + Dense Main Calligraphy Band
-    // =========================================================================
-    Forge_ClearBuffers();
-    Forge_AddRing(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, R_INNER, 6.0f, 235, NULL, 0);
-    Forge_AddRing(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, R_INNER, 2.7f, 255, NULL, 0);
-    Forge_AddRing(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, R_INNER + 12.0f, 1.0f, 180, NULL, 0);
-    Forge_AddRing(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, R_INNER + 12.0f, 0.7f, 230, NULL, 0);
-    Forge_AddRing(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 356.0f, 2.2f, 195, NULL, 0);
-    Forge_AddRing(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 356.0f, 1.1f, 245, NULL, 0);
-
-    if (v == VFX_RUNE_PHAN_THIEN)
-    {
-        Forge_DrawGlyphRing(317.0f, 64, 24.0f, 38.0f, 2.2f, GLYPH_SEAL, def->seed + 1u, 0.03f);
-        for (int i = 0; i < 64; i++)
-        {
-            float a = ((float)i / 64.0f) * RUNE_TAU + RUNE_PI / 64.0f;
-            Forge_AddDisc(s_forgeR, RUNE_TEX_CX + cosf(a) * 290.0f, RUNE_TEX_CY + sinf(a) * 290.0f, 1.45f, 255);
-        }
-    }
-    else if (v == VFX_RUNE_BAT_QUAI)
-    {
-        static const int trigrams[8][3] = {
-            {1,1,1}, {0,1,1}, {1,0,1}, {0,0,1},
-            {1,1,0}, {0,1,0}, {1,0,0}, {0,0,0}
-        };
-        for (int i = 0; i < 8; i++)
-        {
-            float a = ((float)i / 8.0f) * RUNE_TAU;
-            float gx = RUNE_TEX_CX + cosf(a) * 316.0f;
-            float gy = RUNE_TEX_CY + sinf(a) * 316.0f;
-            float ca = cosf(a + RUNE_PI * 0.5f);
-            float sa = sinf(a + RUNE_PI * 0.5f);
-            for (int b = 0; b < 3; b++)
-            {
-                float ly = (float)(b - 1) * 11.0f;
-                if (trigrams[i][b] == 1)
-                {
-                    Forge_GlyphSeg(s_forgeG, gx, gy, ca, sa, 1.0f, 1.0f, -28.0f, ly, 28.0f, ly, 3.3f, 200);
-                    Forge_GlyphSeg(s_forgeR, gx, gy, ca, sa, 1.0f, 1.0f, -28.0f, ly, 28.0f, ly, 1.8f, 255);
-                }
-                else
-                {
-                    Forge_GlyphSeg(s_forgeG, gx, gy, ca, sa, 1.0f, 1.0f, -28.0f, ly, -5.0f, ly, 3.3f, 200);
-                    Forge_GlyphSeg(s_forgeG, gx, gy, ca, sa, 1.0f, 1.0f,   5.0f, ly, 28.0f, ly, 3.3f, 200);
-                    Forge_GlyphSeg(s_forgeR, gx, gy, ca, sa, 1.0f, 1.0f, -28.0f, ly, -5.0f, ly, 1.8f, 255);
-                    Forge_GlyphSeg(s_forgeR, gx, gy, ca, sa, 1.0f, 1.0f,   5.0f, ly, 28.0f, ly, 1.8f, 255);
-                }
-            }
-        }
-        Forge_DrawGlyphRing(316.0f, 48, 17.0f, 28.0f, 1.7f, GLYPH_DAO, def->seed + 2u, 0.33f);
-    }
-    else if (v == VFX_RUNE_TRU_TIEN)
-    {
-        Forge_DrawGlyphRing(316.0f, 56, 22.0f, 36.0f, 2.0f, GLYPH_SWORD, def->seed + 3u, 0.04f);
-        for (int i = 0; i < 8; i++)
-        {
-            float a = ((float)i / 8.0f) * RUNE_TAU;
-            float x0 = RUNE_TEX_CX + cosf(a) * R_INNER;
-            float y0 = RUNE_TEX_CY + sinf(a) * R_INNER;
-            float x1 = RUNE_TEX_CX + cosf(a) * 360.0f;
-            float y1 = RUNE_TEX_CY + sinf(a) * 360.0f;
-            Forge_AddSeg(s_forgeG, x0, y0, x1, y1, 2.3f, 195);
-            Forge_AddSeg(s_forgeR, x0, y0, x1, y1, 1.05f, 255);
-        }
-    }
-    else if (v == VFX_RUNE_HUYET_SAT)
-    {
-        Forge_DrawGlyphRing(317.0f, 58, 24.0f, 38.0f, 2.1f, GLYPH_BLOOD, def->seed + 4u, 0.04f);
-        for (int i = 0; i < 72; i++)
-        {
-            float a0 = ((float)i / 72.0f) * RUNE_TAU;
-            float a1 = ((float)(i + 1) / 72.0f) * RUNE_TAU;
-            float r0 = (i % 2 == 0) ? 356.0f : 344.0f;
-            float r1 = ((i + 1) % 2 == 0) ? 356.0f : 344.0f;
-            float x0 = RUNE_TEX_CX + cosf(a0) * r0, y0 = RUNE_TEX_CY + sinf(a0) * r0;
-            float x1 = RUNE_TEX_CX + cosf(a1) * r1, y1 = RUNE_TEX_CY + sinf(a1) * r1;
-            Forge_AddSeg(s_forgeG, x0, y0, x1, y1, 1.7f, 185);
-            Forge_AddSeg(s_forgeR, x0, y0, x1, y1, 0.85f, 255);
-        }
-    }
-    else if (v == VFX_RUNE_U_MINH)
-    {
-        Forge_DrawGlyphRing(316.0f, 56, 22.0f, 36.0f, 2.0f, GLYPH_JADE, def->seed + 5u, 0.05f);
-        for (int i = 0; i < 16; i++)
-        {
-            float a0 = ((float)i / 16.0f) * RUNE_TAU;
-            float a1 = ((float)(i + 1) / 16.0f) * RUNE_TAU;
-            float am = (a0 + a1) * 0.5f;
-            float x0 = RUNE_TEX_CX + cosf(a0) * 356.0f, y0 = RUNE_TEX_CY + sinf(a0) * 356.0f;
-            float xm = RUNE_TEX_CX + cosf(am) * 374.0f, ym = RUNE_TEX_CY + sinf(am) * 374.0f;
-            float x1 = RUNE_TEX_CX + cosf(a1) * 356.0f, y1 = RUNE_TEX_CY + sinf(a1) * 356.0f;
-            Forge_AddQuadBezier(s_forgeG, x0, y0, xm, ym, x1, y1, 2.2f, 195);
-            Forge_AddQuadBezier(s_forgeR, x0, y0, xm, ym, x1, y1, 1.05f, 255);
-        }
-    }
-    else if (v == VFX_RUNE_TINH_TU)
-    {
-        Forge_DrawGlyphRing(317.0f, 56, 22.0f, 34.0f, 1.9f, GLYPH_STAR, def->seed + 6u, 0.04f);
-        for (int i = 0; i < 28; i++)
-        {
-            float a = ((float)i / 28.0f) * RUNE_TAU;
-            float x0 = RUNE_TEX_CX + cosf(a) * 340.0f, y0 = RUNE_TEX_CY + sinf(a) * 340.0f;
-            float x1 = RUNE_TEX_CX + cosf(a) * 366.0f, y1 = RUNE_TEX_CY + sinf(a) * 366.0f;
-            Forge_AddSeg(s_forgeG, x0, y0, x1, y1, 1.6f, 185);
-            Forge_AddSeg(s_forgeR, x0, y0, x1, y1, 0.8f, 255);
-        }
-    }
-    Forge_AddRing(s_forgeB, RUNE_TEX_CX, RUNE_TEX_CY, 366.0f, 0.85f, 220, dashInner, 4);
-    s_runeCache[v].innerTex = Forge_FinalizeTexture();
-
-    // =========================================================================
-    // TEXTURE 2 (LAYER 2): Counter-Rotating Sub-Script + Geometric Motifs + B
-    // =========================================================================
-    Forge_ClearBuffers();
-    Forge_AddRing(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 396.0f, 1.8f, 175, NULL, 0);
-    Forge_AddRing(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 396.0f, 0.85f, 235, NULL, 0);
-    Forge_AddRing(s_forgeB, RUNE_TEX_CX, RUNE_TEX_CY, 412.0f, 0.75f, 210, dashOuter, 4);
-
-    RuneGlyphStyle subStyle =
-        (v == VFX_RUNE_TRU_TIEN)  ? GLYPH_SWORD :
-        (v == VFX_RUNE_HUYET_SAT) ? GLYPH_BLOOD :
-        (v == VFX_RUNE_TINH_TU)   ? GLYPH_STAR  :
-        (v == VFX_RUNE_BAT_QUAI)  ? GLYPH_DAO   : GLYPH_SEAL;
-
-    Forge_DrawGlyphRing(377.0f, 86, 14.0f, 21.0f, 1.4f, subStyle, def->seed + 55u, 0.08f);
-
-    if (v == VFX_RUNE_PHAN_THIEN)
-    {
-        for (int i = 0; i < 96; i++)
-        {
-            float a = ((float)i / 96.0f) * RUNE_TAU;
-            bool maj = (i % 8 == 0);
-            float r1 = maj ? 414.0f : 405.0f;
-            float x0 = RUNE_TEX_CX + cosf(a) * 396.0f, y0 = RUNE_TEX_CY + sinf(a) * 396.0f;
-            float x1 = RUNE_TEX_CX + cosf(a) * r1,     y1 = RUNE_TEX_CY + sinf(a) * r1;
-            if (maj) Forge_AddSeg(s_forgeR, x0, y0, x1, y1, 0.95f, 240);
-            else     Forge_AddSeg(s_forgeG, x0, y0, x1, y1, 0.60f, 170);
-        }
-        Forge_DrawPerimeterCurls(408.0f, 34, def->seed);
-    }
-    else if (v == VFX_RUNE_BAT_QUAI)
-    {
-        Forge_AddPolygon(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 424.0f, 8, 0.0f, 1.6f, 175);
-        Forge_AddPolygon(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 424.0f, 8, 0.0f, 0.9f, 255);
-        Forge_AddPolygon(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 424.0f, 8, RUNE_PI / 8.0f, 1.3f, 175);
-        Forge_AddPolygon(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 424.0f, 8, RUNE_PI / 8.0f, 0.75f, 255);
-        Forge_DrawPerimeterCurls(420.0f, 24, def->seed);
-    }
-    else if (v == VFX_RUNE_TRU_TIEN)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            float a = ((float)i / 8.0f) * RUNE_TAU + RUNE_PI / 8.0f;
-            float ca = cosf(a), sa = sinf(a);
-            float pts[4][2] = { {0.0f, -470.0f}, {13.0f, -398.0f}, {0.0f, -356.0f}, {-13.0f, -398.0f} };
-            for (int k = 0; k < 4; k++)
-            {
-                int kn = (k + 1) & 3;
-                Forge_GlyphSeg(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,
-                               pts[k][0], pts[k][1], pts[kn][0], pts[kn][1], 2.1f, 200);
-                Forge_GlyphSeg(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,
-                               pts[k][0], pts[k][1], pts[kn][0], pts[kn][1], 1.0f, 255);
-            }
-            Forge_GlyphSeg(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,
-                           0.0f, -465.0f, 0.0f, -358.0f, 2.0f, 200);
-            Forge_GlyphSeg(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,
-                           0.0f, -465.0f, 0.0f, -358.0f, 0.95f, 255);
-        }
-        Forge_DrawPerimeterCurls(412.0f, 22, def->seed);
-    }
-    else if (v == VFX_RUNE_HUYET_SAT)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            float a = ((float)i / 16.0f) * RUNE_TAU;
-            float ca = cosf(a), sa = sinf(a);
-            float tip = (i % 2 == 0) ? 464.0f : 434.0f;
-            Forge_GlyphSeg(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f, -10.0f, -396.0f, 0.0f, -tip, 1.95f, 195);
-            Forge_GlyphSeg(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,   0.0f, -tip,   10.0f, -396.0f, 1.95f, 195);
-            Forge_GlyphSeg(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f, -10.0f, -396.0f, 0.0f, -tip, 0.95f, 255);
-            Forge_GlyphSeg(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, ca, sa, 1.0f, 1.0f,   0.0f, -tip,   10.0f, -396.0f, 0.95f, 255);
-        }
-        Forge_DrawPerimeterCurls(414.0f, 28, def->seed);
-    }
-    else if (v == VFX_RUNE_U_MINH)
-    {
-        Forge_AddPolygon(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 430.0f, 6, 0.0f, 1.6f, 175);
-        Forge_AddPolygon(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 430.0f, 6, 0.0f, 0.9f, 255);
-        Forge_AddPolygon(s_forgeG, RUNE_TEX_CX, RUNE_TEX_CY, 430.0f, 6, RUNE_PI / 6.0f, 1.35f, 175);
-        Forge_AddPolygon(s_forgeR, RUNE_TEX_CX, RUNE_TEX_CY, 430.0f, 6, RUNE_PI / 6.0f, 0.8f, 255);
-        Forge_DrawPerimeterCurls(418.0f, 28, def->seed);
-    }
-    else if (v == VFX_RUNE_TINH_TU)
-    {
-        Forge_AddRing(s_forgeB, RUNE_TEX_CX + 18.0f, RUNE_TEX_CY - 12.0f, 418.0f, 0.85f, 230, NULL, 0);
-        Forge_AddRing(s_forgeG, RUNE_TEX_CX - 16.0f, RUNE_TEX_CY + 14.0f, 418.0f, 0.85f, 185, NULL, 0);
-        uint32_t rngS = def->seed + 88u;
-        for (int i = 0; i < 28; i++)
-        {
-            float a = ((float)i / 28.0f) * RUNE_TAU;
-            float sr = 424.0f + sinf((float)i * 2.1f) * 14.0f;
-            float px = RUNE_TEX_CX + cosf(a) * sr;
-            float py = RUNE_TEX_CY + sinf(a) * sr;
-            bool big = (i % 4 == 0);
-            Forge_AddDisc(s_forgeR, px, py, big ? 4.2f : 2.3f, 255);
-            if (big)
-            {
-                Forge_AddRing(s_forgeG, px, py, 9.5f, 0.85f, 200, NULL, 0);
-            }
-            if (Rune_RngNext(&rngS) > 0.4f)
-            {
-                float a2 = ((float)(i + 1) / 28.0f) * RUNE_TAU;
-                float sr2 = 424.0f + sinf((float)(i + 1) * 2.1f) * 14.0f;
-                Forge_AddSeg(s_forgeB, px, py,
-                             RUNE_TEX_CX + cosf(a2) * sr2, RUNE_TEX_CY + sinf(a2) * sr2,
-                             0.65f, 180);
-            }
-        }
-        Forge_DrawPerimeterCurls(412.0f, 18, def->seed);
-    }
-    s_runeCache[v].outerTex = Forge_FinalizeTexture();
-}
-
-// ── Pinpoint Ember Seed Table (deterministic, 1 batched draw) ───────────────
-#define RUNE_EMBER_COUNT 220
-typedef struct {
-    float angle;
-    float radNorm;   // normalized to quad half-size (0.52..0.84)
-    float lifeSpeed;
-    float phase;
-    float sizeNorm;  // world radius fraction
-    float driftSign;
-    bool  isSkim;
-} RuneEmberSeed;
-
-static RuneEmberSeed s_runeEmbersData[RUNE_EMBER_COUNT];
-static bool          s_runeEmbersReady = false;
-
-static void Rune_InitEmbers(void)
-{
-    if (s_runeEmbersReady) return;
-    s_runeEmbersReady = true;
-
-    uint32_t rng = 1012u;
-    for (int i = 0; i < RUNE_EMBER_COUNT; i++)
-    {
-        bool skim = (Rune_RngNext(&rng) > 0.78f);
-        float a = Rune_RngNext(&rng) * RUNE_TAU;
-        // WebGL: ring radius ~1.93..2.98 on 3.6 half-size -> 0.52..0.83 normalized
-        float rNorm = skim
-            ? (0.42f + Rune_RngNext(&rng) * 0.58f)
-            : (0.52f + powf(Rune_RngNext(&rng), 1.35f) * 0.31f);
-        s_runeEmbersData[i].angle     = a;
-        s_runeEmbersData[i].radNorm   = rNorm;
-        s_runeEmbersData[i].lifeSpeed = 0.28f + Rune_RngNext(&rng) * 0.62f;
-        s_runeEmbersData[i].phase     = Rune_RngNext(&rng);
-        s_runeEmbersData[i].sizeNorm  = 0.008f + powf(Rune_RngNext(&rng), 2.2f) * 0.016f;
-        s_runeEmbersData[i].driftSign = (Rune_RngNext(&rng) > 0.5f ? 1.0f : -1.0f) *
-                                        (0.4f + Rune_RngNext(&rng) * 0.7f);
-        s_runeEmbersData[i].isSkim    = skim;
-    }
-}
-
-// ── Shader & Uniform Handles ────────────────────────────────────────────────
+// ── Shader & Uniform Handles (single texture0 sampler = rlvk-safe) ──────────
 typedef struct {
     Shader shader;
-    int noiseTex;
-    int deepColor, midColor, coreColor;
-    int params, style, layerRot;
+    int colHot, colMid, colDeep;
+    int elemParams, life, surface, mode, view, camLocal;
 } RuneShader;
 
 static RuneShader s_runeFx = {0};
@@ -1044,7 +319,9 @@ static void Rune_InitShared(void)
     Tuning_RegisterFloat("rune_embers",   &s_runeEmbers,   1.0f);
     Tuning_RegisterFloat("rune_parallax", &s_runeParallax, 1.0f);
     Tuning_RegisterFloat("rune_conform",  &s_runeConform,  1.0f);
-    Rune_InitEmbers();
+    Tuning_RegisterFloat("rune_erosion",  &s_runeErosion,  0.64f);
+    Tuning_RegisterFloat("rune_cracks",   &s_runeCracks,   0.58f);
+    Tuning_RegisterFloat("rune_stone",    &s_runeStone,    0.0f);
     s_runeInit = true;
 }
 
@@ -1055,25 +332,30 @@ static void Rune_InitShader(void)
 
     s_runeFx.shader = ResourceManager_LoadShader("core/shaders/rune_circle.vs",
                                                  "core/shaders/rune_circle.fs");
-    if (s_runeFx.shader.id == 0)
+    if (s_runeFx.shader.id == 0 || s_runeFx.shader.id == rlGetShaderIdDefault())
     {
         TraceLog(LOG_WARNING, "RuneCircle: rune_circle.vs/.fs failed to load");
+        s_runeFx.shader.id = 0;
         return;
     }
-    s_runeFx.noiseTex  = GetShaderLocation(s_runeFx.shader, "u_noiseTex");
-    s_runeFx.deepColor = GetShaderLocation(s_runeFx.shader, "u_deepColor");
-    s_runeFx.midColor  = GetShaderLocation(s_runeFx.shader, "u_midColor");
-    s_runeFx.coreColor = GetShaderLocation(s_runeFx.shader, "u_coreColor");
-    s_runeFx.params    = GetShaderLocation(s_runeFx.shader, "u_params");
-    s_runeFx.style     = GetShaderLocation(s_runeFx.shader, "u_style");
-    s_runeFx.layerRot  = GetShaderLocation(s_runeFx.shader, "u_layerRot");
+    s_runeFx.colHot     = GetShaderLocation(s_runeFx.shader, "u_colHot");
+    s_runeFx.colMid     = GetShaderLocation(s_runeFx.shader, "u_colMid");
+    s_runeFx.colDeep    = GetShaderLocation(s_runeFx.shader, "u_colDeep");
+    s_runeFx.elemParams = GetShaderLocation(s_runeFx.shader, "u_elemParams");
+    s_runeFx.life       = GetShaderLocation(s_runeFx.shader, "u_life");
+    s_runeFx.surface    = GetShaderLocation(s_runeFx.shader, "u_surface");
+    s_runeFx.mode       = GetShaderLocation(s_runeFx.shader, "u_mode");
+    s_runeFx.view       = GetShaderLocation(s_runeFx.shader, "u_view");
+    s_runeFx.camLocal   = GetShaderLocation(s_runeFx.shader, "u_camLocal");
 }
 
 static bool Rune_HasShader(void)
 {
-    return s_runeFx.shader.id != 0 && s_runeFx.deepColor >= 0 &&
-           s_runeFx.midColor >= 0 && s_runeFx.coreColor >= 0 &&
-           s_runeFx.params >= 0 && s_runeFx.style >= 0 && s_runeFx.layerRot >= 0;
+    return s_runeFx.shader.id != 0 &&
+           s_runeFx.colHot >= 0 && s_runeFx.colMid >= 0 && s_runeFx.colDeep >= 0 &&
+           s_runeFx.elemParams >= 0 && s_runeFx.life >= 0 &&
+           s_runeFx.surface >= 0 && s_runeFx.mode >= 0 &&
+           s_runeFx.view >= 0 && s_runeFx.camLocal >= 0;
 }
 
 static void Rune_PlaneBasis(Vector3 normal, Vector3 *outU, Vector3 *outV)
@@ -1101,10 +383,12 @@ static float Rune_Wrap01(double x)
 }
 
 // ── Terrain-Conforming Surface Grid (7x7 samples -> 16x16 draped quads) ─────
+// RUNE_QUAD_EXT = 1.64f matches WebGL2 DISC_R = 1.66f so r=1.00 equals radius
+// meters while leaving room for ambient wash & ragged carved stone slab edge.
 #define RUNE_MESH_CELLS 16
 #define RUNE_H_SAMPLES  7
 #define RUNE_Y_LIFT     0.035f
-#define RUNE_QUAD_EXT   1.22f
+#define RUNE_QUAD_EXT   1.64f
 #define RUNE_GRID_VERTS ((RUNE_MESH_CELLS + 1) * (RUNE_MESH_CELLS + 1))
 #define RUNE_H_COUNT    (RUNE_H_SAMPLES * RUNE_H_SAMPLES)
 
@@ -1174,11 +458,10 @@ static int Rune_BuildSurface(Vector3 center, Vector3 u, Vector3 v, Vector3 n,
     return cells;
 }
 
-static void Rune_SubmitSurface(Vector3 n, int cells, float extraLift)
+static void Rune_SubmitSurface(Vector3 n, int cells)
 {
     float step = 1.0f / (float)cells;
     int stride = cells + 1;
-    Vector3 off = Vector3Scale(n, extraLift);
 
     rlColor4ub(255, 255, 255, 255);
     for (int j = 0; j < cells; j++)
@@ -1189,10 +472,10 @@ static void Rune_SubmitSurface(Vector3 n, int cells, float extraLift)
         {
             float s0 = step * (float)i;
             float s1 = s0 + step;
-            Vector3 a = Vector3Add(s_runeVerts[j * stride + i], off);
-            Vector3 b = Vector3Add(s_runeVerts[j * stride + i + 1], off);
-            Vector3 c = Vector3Add(s_runeVerts[(j + 1) * stride + i + 1], off);
-            Vector3 d = Vector3Add(s_runeVerts[(j + 1) * stride + i], off);
+            Vector3 a = s_runeVerts[j * stride + i];
+            Vector3 b = s_runeVerts[j * stride + i + 1];
+            Vector3 c = s_runeVerts[(j + 1) * stride + i + 1];
+            Vector3 d = s_runeVerts[(j + 1) * stride + i];
 
             rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(s0, t0); rlVertex3f(a.x, a.y, a.z);
             rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(s1, t0); rlVertex3f(b.x, b.y, b.z);
@@ -1202,116 +485,262 @@ static void Rune_SubmitSurface(Vector3 n, int cells, float extraLift)
     }
 }
 
-static void Rune_SetCommonUniforms(const RuneVariantDef *def,
-                                   float fade, float glowGain,
-                                   float ignite, float igniteSpike,
-                                   float timeWrapped, float seed,
-                                   float passMode, float layerMode,
-                                   float layerRot)
+static void Rune_SetUniforms(const RuneVariantDef *def,
+                             VFX_RuneCircleVariant variant,
+                             float timeWrapped, float spin,
+                             float reveal, float dissolve,
+                             float erosion, float cracks, float stone,
+                             float glowGain, float passMode, float layerMode,
+                             float maxBandR, float tiltNorm, float liftH,
+                             float outerFade, Vector3 camLocal)
 {
-    Vector4 deep = ColorNormalize(def->deep);
-    Vector4 mid  = ColorNormalize(def->mid);
-    Vector4 core = ColorNormalize(def->core);
-    SetShaderValue(s_runeFx.shader, s_runeFx.deepColor, &deep, SHADER_UNIFORM_VEC4);
-    SetShaderValue(s_runeFx.shader, s_runeFx.midColor,  &mid,  SHADER_UNIFORM_VEC4);
-    SetShaderValue(s_runeFx.shader, s_runeFx.coreColor, &core, SHADER_UNIFORM_VEC4);
+    float hot[4]  = { def->hot[0],  def->hot[1],  def->hot[2],  1.0f };
+    float mid[4]  = { def->mid[0],  def->mid[1],  def->mid[2],  1.0f };
+    float deep[4] = { def->deep[0], def->deep[1], def->deep[2], 1.0f };
+    float life[4] = { timeWrapped, spin, reveal, dissolve };
+    float surf[4] = { erosion, cracks, stone, glowGain };
+    float mode[4] = { passMode, layerMode, (float)variant, maxBandR };
+    float view[4] = { RUNE_QUAD_EXT, tiltNorm, liftH, outerFade };
+    float cam[4]  = { camLocal.x, camLocal.y, camLocal.z, 1.0f };
 
-    float params[4] = { fade, glowGain, ignite, igniteSpike };
-    float style[4]  = { timeWrapped, seed, passMode, layerMode };
-    SetShaderValue(s_runeFx.shader, s_runeFx.params,   params,    SHADER_UNIFORM_VEC4);
-    SetShaderValue(s_runeFx.shader, s_runeFx.style,    style,     SHADER_UNIFORM_VEC4);
-    SetShaderValue(s_runeFx.shader, s_runeFx.layerRot, &layerRot, SHADER_UNIFORM_FLOAT);
-    if (s_runeFx.noiseTex >= 0 && s_runeNoiseTex.id != 0)
-        SetShaderValueTexture(s_runeFx.shader, s_runeFx.noiseTex, s_runeNoiseTex);
+    SetShaderValue(s_runeFx.shader, s_runeFx.colHot,     hot,         SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.colMid,     mid,         SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.colDeep,    deep,        SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.elemParams, def->params, SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.life,       life,        SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.surface,    surf,        SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.mode,       mode,        SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.view,       view,        SHADER_UNIFORM_VEC4);
+    SetShaderValue(s_runeFx.shader, s_runeFx.camLocal,   cam,         SHADER_UNIFORM_VEC4);
 }
 
+// ── 3-Kind Velocity-Aligned 3D Streaking Sparks (port of WebGL2 sparks.vs) ──
+#define RUNE_EMBER_COUNT 540
+
 static void Rune_SubmitEmbers(Vector3 center, Vector3 u, Vector3 v, Vector3 n,
-                              float radius, double time, float ignite,
-                              float igniteSpike, float emberRatio)
+                              Vector3 camPos, const RuneVariantDef *def,
+                              float radius, float timeWrapped, float spin,
+                              float reveal, float dissolve, float emberRatio)
 {
-    int count = (int)((float)RUNE_EMBER_COUNT * emberRatio);
+    int count = (int)((float)RUNE_EMBER_COUNT * Rune_Clamp01(emberRatio));
     if (count <= 0) return;
     if (count > RUNE_EMBER_COUNT) count = RUNE_EMBER_COUNT;
 
-    // Extract camera right/up from active view transform (ENGINE_LANDMINES 28)
-    Matrix view = rlGetMatrixTransform();
-    Vector3 camR = { view.m0, view.m4, view.m8 };
-    Vector3 camU = { view.m1, view.m5, view.m9 };
-    float rLen = Vector3Length(camR);
-    float uLen = Vector3Length(camU);
-    if (rLen > 1e-4f && uLen > 1e-4f)
-    {
-        camR = Vector3Scale(camR, 1.0f / rLen);
-        camU = Vector3Scale(camU, 1.0f / uLen);
-    }
-    else
-    {
-        camR = u;
-        camU = n;
-    }
+    float burst = sinf(Rune_Clamp01(dissolve) * RUNE_PI);
+    float summonBurst = sinf(Rune_Clamp01(reveal) * RUNE_PI);
+    float summonMix = 1.0f - Rune_Smoothstep(0.76f, 1.0f, reveal);
 
-    float half = radius * RUNE_QUAD_EXT;
-    float spd = s_runeSpin;
-    float tF = (float)fmod(time, 1000.0);
+    // Precompute the 3 per-kind powers once outside the spark loop.
+    float pow0 = 0.52f * Rune_Smoothstep(0.65f, 1.0f, reveal) * (1.0f - Rune_Smoothstep(0.12f, 0.65f, dissolve))
+               + Rune_Smoothstep(0.03f, 0.16f, reveal) * summonMix * (0.75f + 0.55f * summonBurst)
+               + burst * 0.85f;
+    float pow1 = (0.52f * Rune_Smoothstep(0.10f, 0.72f, reveal) + 0.35f * summonBurst)
+                 * (1.0f - Rune_Smoothstep(0.76f, 1.0f, dissolve))
+               + burst * 1.70f;
+    float pow2 = 0.18f * Rune_Smoothstep(0.18f, 0.82f, reveal) * (1.0f - dissolve)
+               + burst * 0.70f;
+
+    float rFront = 0.05f + (0.99f - 0.05f) * powf(Rune_Clamp01(reveal), 0.88f);
+    float maxWakeR = 0.18f + (1.02f - 0.18f) * powf(Rune_Clamp01(reveal), 0.88f);
+    float waveSpeed = def->params[1];
+    float buoyancy  = def->params[2];
+    float gravSignZ = (n.y > 0.7f) ? -1.0f : -0.45f;
+    float gravSignV = (n.y > 0.7f) ?  0.0f : -0.89f;
+    float gLen = sqrtf(gravSignZ * gravSignZ + gravSignV * gravSignV);
+    float gV = gravSignV / gLen;
+    float gZ = gravSignZ / gLen;
+    float upV = -gV;
+    float upZ = -gZ;
+    float revPow = powf(Rune_Clamp01(dissolve), 0.72f);
 
     rlBegin(RL_QUADS);
-    for (int i = 0; i < count; i++)
+    for (int id = 0; id < count; id++)
     {
-        const RuneEmberSeed *e = &s_runeEmbersData[i];
-        float life = Rune_Wrap01((double)e->phase + time * (double)e->lifeSpeed * (0.28 + (double)spd * 0.22));
-        float fadeIn = life < 0.12f ? (life / 0.12f) : 1.0f;
-        float fadeOut = powf(1.0f - life, 1.45f);
-        float alpha = fadeIn * fadeOut;
+        int slot = id % 10;
+        int kind = (slot < 6) ? 0 : ((slot < 9) ? 1 : 2);
+        float power = (kind == 0) ? pow0 : ((kind == 1) ? pow1 : pow2);
+        if (power <= 0.001f) continue;
 
-        float a = e->angle + tF * (e->isSkim ? 0.12f : 0.18f * spd) * e->driftSign;
-        float ca = cosf(a), sa = sinf(a);
-        float rx = ca, ry = sa;
-        float tx = -sa * e->driftSign, ty = ca * e->driftSign;
+        uint32_t base = Rune_Pcg((uint32_t)id * 2654435761u);
+        float rate = 0.58f + (1.42f - 0.58f) * Rune_Rnd(&base);
+        float phase = Rune_Rnd(&base);
+        float cyc = timeWrapped * rate + phase;
+        float cycFloor = floorf(cyc);
+        float a01 = cyc - cycFloor;
+        float age = a01 / rate;
+        uint32_t s = Rune_Pcg((uint32_t)id + (uint32_t)fmodf(cycFloor, 4096.0f) * 7919u);
+        uint32_t s2 = Rune_Pcg(s + 5u);
 
-        Vector3 wp;
-        if (!e->isSkim)
+        float a = Rune_Rnd(&s) * RUNE_TAU;
+        float lx, ly, lz, vx, vy, vz;
+
+        if (kind == 0)
         {
-            float outR = (e->radNorm + life * 0.095f) * half;
-            float tang = life * (0.13f + igniteSpike * 0.18f) * half;
-            float px = rx * outR + tx * tang;
-            float py = ry * outR + ty * tang;
-            float rise = RUNE_Y_LIFT + (0.015f + life * (0.20f + e->phase * 0.14f)) * radius;
-            wp = Vector3Add(center,
-                 Vector3Add(Vector3Add(Vector3Scale(u, px), Vector3Scale(v, py)),
-                            Vector3Scale(n, rise)));
+            float summonRad = rFront + (Rune_Rnd(&s) - 0.55f) * 0.24f;
+            if (summonRad < 0.04f) summonRad = 0.04f;
+            else if (summonRad > 1.02f) summonRad = 1.02f;
+
+            float idleRad = 0.976f;
+            if (Rune_Rnd(&s) < 0.28f)
+            {
+                float kNode = floorf(Rune_Rnd(&s) * def->nodeCount);
+                float ak = def->nodeBaseAng + kNode * (RUNE_TAU / def->nodeCount) + spin * def->nodeSpin;
+                idleRad = 0.65f;
+                float nodeA = ak + (Rune_Rnd(&s) - 0.5f) * 0.18f;
+                a = nodeA + (a - nodeA) * summonMix;
+            }
+            float rad0 = idleRad + (summonRad - idleRad) * summonMix;
+
+            float omegaIdle = 0.32f + 0.95f * Rune_Rnd(&s);
+            float omegaSum  = (Rune_Rnd(&s) - 0.35f) * 0.55f;
+            float omega = omegaIdle + (omegaSum - omegaIdle) * summonMix;
+
+            float rOut = Rune_Rnd(&s);
+            float outIdle = 0.02f + 0.26f * rOut * rOut;
+            float outSum  = 0.04f + 0.14f * Rune_Rnd(&s);
+            float outward = outIdle + (outSum - outIdle) * summonMix;
+
+            float liftBase = -0.15f + (0.12f - (-0.15f)) * summonMix;
+            float lift = (liftBase + Rune_Rnd(&s) * 0.85f) * 0.40f * buoyancy;
+
+            float eDrag = expf(-1.55f * age);
+            float drag = (1.0f - eDrag) / 1.55f;
+            float an = a + omega * drag;
+            float rCur = rad0 + outward * drag;
+            float rx = cosf(an), ry = sinf(an);
+            float tx = -ry, ty = rx;
+
+            lx = rx * rCur;
+            ly = ry * rCur + gV * 0.095f * age * age;
+            lz = fabsf(lift * drag + gZ * 0.095f * age * age);
+
+            vx = (rx * outward + tx * (omega * rCur)) * eDrag;
+            vy = (ry * outward + ty * (omega * rCur)) * eDrag + gV * 0.19f * age;
+            vz = lift * eDrag + gZ * 0.19f * age;
         }
         else
         {
-            float outR = e->radNorm * half;
-            float rise = RUNE_Y_LIFT + (0.008f + fabsf(sinf(tF * 3.0f + e->phase * 12.0f)) * 0.018f) * radius;
-            wp = Vector3Add(center,
-                 Vector3Add(Vector3Add(Vector3Scale(u, rx * outR), Vector3Scale(v, ry * outR)),
-                            Vector3Scale(n, rise)));
+            float rad;
+            if (dissolve > 0.02f)
+            {
+                rad = (1.02f + (0.08f - 1.02f) * revPow) + (Rune_Rnd(&s) - 0.5f) * 0.28f;
+            }
+            else
+            {
+                float uR = sqrtf(Rune_Rnd(&s));
+                rad = 0.06f + (maxWakeR - 0.06f) * uR;
+            }
+            if (rad < 0.04f) rad = 0.04f;
+            else if (rad > 1.05f) rad = 1.05f;
+
+            float bx = cosf(a) * rad;
+            float by = sinf(a) * rad;
+            float ph = Rune_Rnd(&s) * RUNE_TAU;
+            float wx = 3.1f * waveSpeed, wy = 2.3f * waveSpeed, wz = 1.7f * waveSpeed;
+            float sx = sinf(age * wx + ph), cx = cosf(age * wx + ph);
+            float sy = cosf(age * wy + ph), cy = -sinf(age * wy + ph);
+            float sz = sinf(age * wz + ph), cz = cosf(age * wz + ph);
+            float wobAmp = (kind == 1) ? 0.028f : 0.048f;
+
+            float wobX = sx * wobAmp * age;
+            float wobY = sy * wobAmp * age;
+            float wobZ = sz * wobAmp * age;
+            float dwX  = (sx + age * wx * cx) * wobAmp;
+            float dwY  = (sy + age * wy * cy) * wobAmp;
+            float dwZ  = (sz + age * wz * cz) * wobAmp;
+
+            if (kind == 1)
+            {
+                float climb = (0.09f + 0.25f * Rune_Rnd(&s)) * buoyancy * (1.0f + dissolve * 1.65f);
+                lx = bx + wobX;
+                ly = by + upV * age * climb + wobY;
+                lz = 0.01f + upZ * age * climb + wobZ;
+                vx = dwX;
+                vy = upV * climb + dwY;
+                vz = upZ * climb + dwZ;
+            }
+            else
+            {
+                lx = bx + wobX;
+                ly = by + gV * age * 0.065f + wobY;
+                lz = fabsf(0.01f + gZ * age * 0.065f + wobZ);
+                vx = dwX;
+                vy = gV * 0.065f + dwY;
+                vz = gZ * 0.065f + dwZ;
+            }
         }
 
-        float twinkle = 0.68f + 0.32f * sinf(tF * 11.0f + e->phase * RUNE_TAU * 10.0f);
-        float heat01 = (0.75f + 0.35f * twinkle + igniteSpike * 0.4f) * (1.0f - life * 0.45f) / 1.3f;
-        if (heat01 < 0.0f) heat01 = 0.0f; else if (heat01 > 1.0f) heat01 = 1.0f;
-        float aFinal = alpha * twinkle * (0.25f + 0.75f * ignite);
-        if (aFinal < 0.02f) continue;
-        if (aFinal > 1.0f) aFinal = 1.0f;
+        float fade = Rune_Smoothstep(0.0f, 0.05f, a01) * (1.0f - Rune_Smoothstep(0.64f, 1.0f, a01));
+        if (fade <= 0.005f) continue;
 
-        uint8_t hr = (uint8_t)(heat01 * 255.0f);
-        uint8_t aa = (uint8_t)(aFinal * 255.0f);
-        rlColor4ub(hr, 255, 255, aa);
+        float twinkle = 0.72f + 0.28f * sinf(timeWrapped * 22.0f + phase * 60.0f);
+        float trail = (kind == 0) ? 0.050f : ((kind == 1) ? 0.034f : 0.012f);
+        float size  = (kind == 0) ? 0.0046f : ((kind == 1) ? 0.0052f : 0.0074f);
+        size *= 0.5f + Rune_Rnd(&s2);
 
-        float sz = e->sizeNorm * half;
-        Vector3 rVec = Vector3Scale(camR, sz);
-        Vector3 uVec = Vector3Scale(camU, sz);
-        Vector3 p0 = Vector3Subtract(Vector3Subtract(wp, rVec), uVec);
-        Vector3 p1 = Vector3Subtract(Vector3Add(wp, rVec), uVec);
-        Vector3 p2 = Vector3Add(Vector3Add(wp, rVec), uVec);
-        Vector3 p3 = Vector3Add(Vector3Subtract(wp, rVec), uVec);
+        // Convert local seal pos/vel into world space.
+        Vector3 head = {
+            center.x + (u.x * lx + v.x * ly + n.x * lz) * radius,
+            center.y + (u.y * lx + v.y * ly + n.y * lz) * radius,
+            center.z + (u.z * lx + v.z * ly + n.z * lz) * radius,
+        };
+        head.x += n.x * RUNE_Y_LIFT;
+        head.y += n.y * RUNE_Y_LIFT;
+        head.z += n.z * RUNE_Y_LIFT;
 
-        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(0.0f, 0.0f); rlVertex3f(p0.x, p0.y, p0.z);
-        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(1.0f, 0.0f); rlVertex3f(p1.x, p1.y, p1.z);
-        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(1.0f, 1.0f); rlVertex3f(p2.x, p2.y, p2.z);
-        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(0.0f, 1.0f); rlVertex3f(p3.x, p3.y, p3.z);
+        Vector3 wVel = {
+            (u.x * vx + v.x * vy + n.x * vz) * radius,
+            (u.y * vx + v.y * vy + n.y * vz) * radius,
+            (u.z * vx + v.z * vy + n.z * vz) * radius,
+        };
+        Vector3 tail = {
+            head.x - wVel.x * trail,
+            head.y - wVel.y * trail,
+            head.z - wVel.z * trail,
+        };
+
+        // Camera-facing streak ribbon with angular minimum-width floor.
+        Vector3 toCam = Vector3Subtract(camPos, head);
+        float dist = Vector3Length(toCam);
+        Vector3 viewDir = (dist > 1e-4f) ? Vector3Scale(toCam, 1.0f / dist) : n;
+
+        Vector3 seg = Vector3Subtract(head, tail);
+        float segProj = Vector3DotProduct(seg, viewDir);
+        Vector3 segPerp = Vector3Subtract(seg, Vector3Scale(viewDir, segProj));
+        float segLen = Vector3Length(segPerp);
+        Vector3 tg = (segLen > 1e-5f) ? Vector3Scale(segPerp, 1.0f / segLen) : u;
+        Vector3 nm = Vector3Normalize(Vector3CrossProduct(viewDir, tg));
+
+        float rawW = size * radius;
+        float minW = dist * 0.0028f;
+        if (minW < 0.0022f * radius) minW = 0.0022f * radius;
+        float cover = Rune_Clamp01(rawW / minW);
+        if (cover < 0.35f) cover = 0.35f;
+        float w = rawW > minW ? rawW : minW;
+
+        float fp = fade * power * cover / 2.6f;
+        if (fp > 1.0f) fp = 1.0f;
+        if (fp < 0.004f) continue;
+
+        uint8_t rByte = (uint8_t)(Rune_Clamp01(a01) * 255.0f + 0.5f);
+        uint8_t gByte = (uint8_t)(kind * 127.0f + 0.5f);
+        uint8_t bByte = (uint8_t)(Rune_Clamp01(twinkle) * 255.0f + 0.5f);
+        uint8_t aByte = (uint8_t)(fp * 255.0f + 0.5f);
+        rlColor4ub(rByte, gByte, bByte, aByte);
+
+        Vector3 pTail = Vector3Subtract(tail, Vector3Scale(tg, w));
+        Vector3 pHead = Vector3Add(head, Vector3Scale(tg, w));
+        Vector3 side  = Vector3Scale(nm, w);
+
+        Vector3 p0 = Vector3Subtract(pTail, side);
+        Vector3 p1 = Vector3Subtract(pHead, side);
+        Vector3 p2 = Vector3Add(pHead, side);
+        Vector3 p3 = Vector3Add(pTail, side);
+
+        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(-1.0f, -1.0f); rlVertex3f(p0.x, p0.y, p0.z);
+        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f( 1.0f, -1.0f); rlVertex3f(p1.x, p1.y, p1.z);
+        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f( 1.0f,  1.0f); rlVertex3f(p2.x, p2.y, p2.z);
+        rlNormal3f(n.x, n.y, n.z); rlTexCoord2f(-1.0f,  1.0f); rlVertex3f(p3.x, p3.y, p3.z);
     }
     rlEnd();
 }
@@ -1329,7 +758,7 @@ void VFX_ComposeRuneCircleVariant(Vector3 center, Vector3 normal,
         variant = VFX_RUNE_PHAN_THIEN;
 
     Rune_EnsureNoiseTex();
-    Rune_EnsureVariantTextures(variant);
+    if (s_runeNoiseTex.id == 0) return;
 
     if (radius <= 0.0f) radius = 1.0f;
     if (t01 < 0.0f) t01 = 0.0f;
@@ -1337,51 +766,61 @@ void VFX_ComposeRuneCircleVariant(Vector3 center, Vector3 normal,
     if (ringCount < 1) ringCount = 1;
     if (ringCount > 4) ringCount = 4;
 
-    // Symmetric ignite sweep (0.00..0.24) + cooldown spike (0.24..0.42) + fade out (0.86..1.00)
-    float ignite = 1.0f;
-    float igniteSpike = 0.0f;
-    if (t01 < 0.24f)
+    // Lifecycle mapping:
+    //   0.00..0.28: organic core->rim percolation summon
+    //   0.28..0.76: full living counter-rotating seal
+    //   0.76..1.00: organic rim->core radial-weighted dissolve + spark burst
+    float reveal = 1.0f;
+    float dissolve = 0.0f;
+    if (t01 < 0.28f)
     {
-        float u = t01 / 0.24f;
-        ignite = 1.0f - powf(1.0f - u, 2.3f);
-        igniteSpike = sinf(u * RUNE_PI) * 0.90f;
+        reveal = t01 / 0.28f;
     }
-    else if (t01 < 0.42f)
+    else if (t01 > 0.76f)
     {
-        float c = (t01 - 0.24f) / 0.18f;
-        igniteSpike = (1.0f - c) * (1.0f - c) * 0.45f;
+        dissolve = (t01 - 0.76f) / 0.24f;
     }
-
-    float fade = 1.0f;
-    if (t01 < 0.03f) fade = t01 / 0.03f;
-    else if (t01 > 0.86f) fade = (1.0f - t01) / 0.14f;
-    if (fade <= 0.001f) return;
+    if (reveal <= 0.001f && dissolve <= 0.0f && s_runeStone <= 0.001f) return;
+    if (dissolve >= 0.999f && s_runeStone <= 0.001f) return;
 
     const RuneVariantDef *def = &s_runeDefs[variant];
-    const RuneTexCache *tex = &s_runeCache[variant];
-
     Vector3 u, v;
     Rune_PlaneBasis(normal, &u, &v);
     Vector3 n = Vector3Normalize(normal);
 
+    // Recover world-space camera position from active view matrix (ENGINE_LANDMINES 28).
+    Matrix view = rlGetMatrixTransform();
+    Matrix invView = MatrixInvert(view);
+    Vector3 camPos = Vector3Transform((Vector3){ 0.0f, 0.0f, 0.0f }, invView);
+    Vector3 relCam = Vector3Subtract(camPos, center);
+    float camDist = Vector3Length(relCam);
+    Vector3 camDir = (camDist > 1e-4f) ? Vector3Scale(relCam, 1.0f / camDist) : n;
+    float tiltNorm = Rune_Clamp01(1.0f - fabsf(Vector3DotProduct(camDir, n)));
+    Vector3 camLocal = {
+        Vector3DotProduct(relCam, u) / radius,
+        Vector3DotProduct(relCam, v) / radius,
+        Vector3DotProduct(relCam, n) / radius,
+    };
+
     double time = (double)TimeFX_Elapsed();
     float timeWrapped = (float)fmod(time, 500.0);
-    double spd = (double)s_runeSpin * (1.0 + (double)igniteSpike * 1.4);
-    float rot1 = Rune_WrapTau(time * (double)def->rot[0] * spd);
-    float rot2 = Rune_WrapTau(time * (double)def->rot[1] * spd);
-    float rot3 = Rune_WrapTau(time * (double)def->rot[2] * spd);
+    float wakeMul = 0.18f + 0.82f * (reveal * reveal * (3.0f - 2.0f * reveal));
+    float fadeMul = 1.0f - 0.65f * dissolve;
+    float spin = Rune_WrapTau(time * (double)s_runeSpin * (double)wakeMul * (double)fadeMul);
 
-    float pH = s_runeParallax * (radius / 2.2f);
-    float lift1 = 0.012f * pH;
-    float lift2 = 0.036f * pH;
-    float lift3 = 0.062f * pH;
-    float seedVal = (float)def->seed * 0.017f;
-    float seedPulse = (float)def->seed * 0.031f;
+    // ringCount == 1 keeps core + inner script + pentagram; >= 2 shows all 6 bands.
+    float maxBandR = (ringCount <= 1) ? 0.736f : 1.055f;
+    float erosion  = Rune_Clamp01(s_runeErosion);
+    float cracks   = Rune_Clamp01(s_runeCracks);
+    float stone    = Rune_Clamp01(s_runeStone);
+    float liftH    = 0.024f * (s_runeParallax > 0.0f ? s_runeParallax : 0.0f);
     float glowBase = s_runeGlow * (0.78f + 0.08f * (float)ringCount);
+    float outerFade = (t01 < 0.015f) ? (t01 / 0.015f) : 1.0f;
+    if (stone > 0.5f && t01 < 0.015f) outerFade = 1.0f;
 
     s_runeCells = Rune_BuildSurface(center, u, v, n, radius);
 
-    // ── Pass 0: BODY (BLEND_ALPHA) — pigment ink for bright-background readability
+    // ── Pass 0: BODY (BLEND_ALPHA) — stone slab + crisp pigment ink ─────────
     {
         VFXRenderScope scope = VFXRender_BeginDraw(
             VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, false);
@@ -1391,29 +830,14 @@ void VFX_ComposeRuneCircleVariant(Vector3 center, Vector3 normal,
         rlDrawRenderBatchActive();
 
         SkillManager_BeginShader(s_runeFx.shader);
-
-        // Layer 1 (inner core + main script)
-        Rune_SetCommonUniforms(def, fade * 0.94f, glowBase * 1.08f,
-                               ignite, igniteSpike, timeWrapped, seedVal,
-                               0.0f, 0.0f, rot1);
-        rlSetTexture(tex->innerTex.id);
+        Rune_SetUniforms(def, variant, timeWrapped, spin, reveal, dissolve,
+                         erosion, cracks, stone, glowBase,
+                         0.0f, 0.0f, maxBandR, tiltNorm, liftH, outerFade, camLocal);
+        rlSetTexture(s_runeNoiseTex.id);
         rlBegin(RL_QUADS);
-        Rune_SubmitSurface(n, s_runeCells, lift1);
+        Rune_SubmitSurface(n, s_runeCells);
         rlEnd();
         rlDrawRenderBatchActive();
-
-        // Layer 2 (outer counter-rotating script + geometric motifs)
-        if (ringCount >= 2)
-        {
-            Rune_SetCommonUniforms(def, fade * 0.90f, glowBase * 0.86f,
-                                   ignite, igniteSpike, timeWrapped, seedVal,
-                                   0.0f, 0.0f, rot2);
-            rlSetTexture(tex->outerTex.id);
-            rlBegin(RL_QUADS);
-            Rune_SubmitSurface(n, s_runeCells, lift2);
-            rlEnd();
-            rlDrawRenderBatchActive();
-        }
 
         rlSetTexture(0);
         SkillManager_EndShader();
@@ -1422,7 +846,7 @@ void VFX_ComposeRuneCircleVariant(Vector3 center, Vector3 normal,
         VFXRender_EndDraw(&scope);
     }
 
-    // ── Pass 1: EMISSION (BLEND_ALPHA_PREMULTIPLY) — 3 blackbody layers + embers
+    // ── Pass 1: EMISSION (BLEND_ALPHA_PREMULTIPLY) — HDR disc + 3D sparks ───
     {
         VFXRenderScope scope = VFXRender_BeginDraw(
             VFX_RENDER_PASS_EMISSION, VFX_SURFACE_PREMULTIPLIED, false);
@@ -1433,51 +857,25 @@ void VFX_ComposeRuneCircleVariant(Vector3 center, Vector3 normal,
 
         SkillManager_BeginShader(s_runeFx.shader);
 
-        // Layer 1: Inner molten core + main script
-        Rune_SetCommonUniforms(def, fade, glowBase * 1.08f,
-                               ignite, igniteSpike, timeWrapped, seedVal,
-                               1.0f, 0.0f, rot1);
-        rlSetTexture(tex->innerTex.id);
+        // Draw 1: 6-band analytic SDF HDR glow, ignition front, burn edge & 3D aura
+        Rune_SetUniforms(def, variant, timeWrapped, spin, reveal, dissolve,
+                         erosion, cracks, stone, glowBase,
+                         1.0f, 0.0f, maxBandR, tiltNorm, liftH, outerFade, camLocal);
+        rlSetTexture(s_runeNoiseTex.id);
         rlBegin(RL_QUADS);
-        Rune_SubmitSurface(n, s_runeCells, lift1);
+        Rune_SubmitSurface(n, s_runeCells);
         rlEnd();
         rlDrawRenderBatchActive();
 
-        // Layer 2: Outer counter-rotating script + geometric motifs
-        if (ringCount >= 2)
-        {
-            Rune_SetCommonUniforms(def, fade, glowBase * 0.86f,
-                                   ignite, igniteSpike, timeWrapped, seedVal,
-                                   1.0f, 0.0f, rot2);
-            rlSetTexture(tex->outerTex.id);
-            rlBegin(RL_QUADS);
-            Rune_SubmitSurface(n, s_runeCells, lift2);
-            rlEnd();
-            rlDrawRenderBatchActive();
-        }
-
-        // Layer 3: Perimeter energy pulse & sharp filaments
-        if (ringCount >= 2)
-        {
-            Rune_SetCommonUniforms(def, fade, glowBase * 0.95f,
-                                   ignite, igniteSpike, timeWrapped, seedPulse,
-                                   1.0f, 1.0f, rot3);
-            rlSetTexture(0);
-            rlBegin(RL_QUADS);
-            Rune_SubmitSurface(n, s_runeCells, lift3);
-            rlEnd();
-            rlDrawRenderBatchActive();
-        }
-
-        // Layer 4: Pinpoint orbital embers (1 batched draw)
+        // Draw 2: 3-kind velocity-aligned HDR spark streaks (1 batched draw)
         if (s_runeEmbers > 0.01f)
         {
-            Rune_SetCommonUniforms(def, fade, glowBase,
-                                   ignite, igniteSpike, timeWrapped, seedVal,
-                                   1.0f, 2.0f, 0.0f);
+            Rune_SetUniforms(def, variant, timeWrapped, spin, reveal, dissolve,
+                             erosion, cracks, stone, glowBase,
+                             1.0f, 2.0f, maxBandR, tiltNorm, liftH, outerFade, camLocal);
             rlSetTexture(0);
-            Rune_SubmitEmbers(center, u, v, n, radius, time,
-                              ignite, igniteSpike, s_runeEmbers);
+            Rune_SubmitEmbers(center, u, v, n, camPos, def, radius,
+                              timeWrapped, spin, reveal, dissolve, s_runeEmbers);
             rlDrawRenderBatchActive();
         }
 
@@ -1498,6 +896,9 @@ static VFX_RuneCircleConfig s_runeLiveConfig = {
     .glow      = 1.0f,
     .embers    = 1.0f,
     .parallax  = 1.0f,
+    .erosion   = 0.64f,
+    .cracks    = 0.58f,
+    .stone     = 0.0f,
 };
 
 VFX_RuneCircleConfig *VFX_RuneCircle_GetLiveConfig(void)
@@ -1544,6 +945,18 @@ int VFX_RuneCircle_GetParams(VFX_RuneCircleConfig *cfg, VFX_ParamDef *out, int m
     if (n < maxOut) out[n++] = (VFX_ParamDef){
         .name = "Parallax 3D", .group = "Tune", .type = VFX_PARAM_FLOAT,
         .valPtr = &s_runeParallax, .minFloat = 0.0f, .maxFloat = 2.5f, .stepFloat = 0.1f
+    };
+    if (n < maxOut) out[n++] = (VFX_ParamDef){
+        .name = "Erosion", .group = "Surface", .type = VFX_PARAM_FLOAT,
+        .valPtr = &s_runeErosion, .minFloat = 0.0f, .maxFloat = 1.0f, .stepFloat = 0.05f
+    };
+    if (n < maxOut) out[n++] = (VFX_ParamDef){
+        .name = "Cracks", .group = "Surface", .type = VFX_PARAM_FLOAT,
+        .valPtr = &s_runeCracks, .minFloat = 0.0f, .maxFloat = 1.0f, .stepFloat = 0.05f
+    };
+    if (n < maxOut) out[n++] = (VFX_ParamDef){
+        .name = "Stone Slab", .group = "Surface", .type = VFX_PARAM_FLOAT,
+        .valPtr = &s_runeStone, .minFloat = 0.0f, .maxFloat = 1.0f, .stepFloat = 0.1f
     };
     return n;
 }

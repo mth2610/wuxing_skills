@@ -1145,7 +1145,7 @@ int main(int argc, char **argv) {
                                // from feeding its own full-screen haze into the composite;
                                // HDR emissive VFX still exceed it and bloom normally.
                                .bloomThreshold = 1.25f,
-                               .bloomIntensity = 0.12f,
+                               .bloomIntensity = 0.24f,
                                .chromaticEnabled = false,
                                .chromaticStrength = 0.15f,
                                .vignetteEnabled = true,

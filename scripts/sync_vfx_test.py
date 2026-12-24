@@ -174,7 +174,6 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeOpticalFlare":       ("draw",    "timed",      "continuous"),
     "VFX_DrawMeshSurfaceAura":       ("draw",    "timed",      "continuous"),
     "VFX_ComposeVacuumArc":          ("draw",    "timed",      "continuous"),
-    "VFX_ComposeVacuumRing":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeIaidoStance":        ("draw",    "timed",      "continuous"),
     "VFX_ComposeGuidingWind":        ("draw",    "timed",      "continuous"),
     "VFX_ComposeWoodVine":           ("draw",    "timed",      "continuous"),
@@ -185,7 +184,6 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeInkSpread":          ("draw",    "timed",      "continuous"),
     "VFX_ComposeQiStrands":          ("draw",    "timed",      "continuous"),
     "VFX_ComposeStrikeBeam":         ("draw",    "timed",      "continuous"),
-    "VFX_ComposeNeedleBurst":        ("draw",    "timed",      "continuous"),
     "VFX_ComposeTaijiMotes":         ("draw",    "burst",      "oneshot"),
 }
 
@@ -354,8 +352,6 @@ FIXTURE_DRAW_OVERRIDES = {
         "VFX_DrawModelSurfaceAura(s_meshParticleFixtureModel, MatrixMultiply(MatrixRotateY(s_currentPlayerYaw), MatrixTranslate(s_currentPlayerPos.x, s_currentPlayerPos.y, s_currentPlayerPos.z)), &(VFX_MeshSurfaceAuraParams){.materialColor=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).materialColor, .rimWidth=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimWidth, .rimIntensity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).rimIntensity, .opacity=VFX_MeshSurfaceAuraParams_MakeVariant(s_meshSurfaceAuraFixtureVariant).opacity})",
     "VFX_ComposeVacuumArc":
         "VFX_ComposeVacuumConverge(Vector3Add(s_currentPlayerPos, (Vector3){0.0f, 1.05f, 0.0f}), 2.7f, $PROG, s_lastCam)",
-    "VFX_ComposeVacuumRing":
-        "VFX_ComposeVacuumRing(s_currentPlayerPos, 2.2f, $PROG)",
     "VFX_ComposeIaidoStance":
         "VFX_ComposeIaidoStance(s_currentPlayerPos, s_currentPlayerYaw, $PROG, 1.35f, s_lastCam, NULL)",
     "VFX_ComposeGuidingWind":

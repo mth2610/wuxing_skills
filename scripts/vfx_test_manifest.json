@@ -420,17 +420,6 @@
       "draw_call": "VFX_ComposeVacuumConverge(Vector3Add(s_currentPlayerPos, (Vector3){0.0f, 1.05f, 0.0f}), 2.7f, $PROG, s_lastCam)"
     },
     {
-      "source": "common/vc_vacuum_ring.inl",
-      "fn": "VFX_ComposeVacuumRing",
-      "label": "VACUUM RING",
-      "category": "common",
-      "fixture": "timed",
-      "lifecycle": "draw",
-      "_auto": true,
-      "type": "continuous",
-      "draw_call": "VFX_ComposeVacuumRing(s_currentPlayerPos, 2.2f, $PROG)"
-    },
-    {
       "source": "common/vc_volume_trail.inl",
       "fn": "VFX_ComposeVolumeTrail",
       "label": "[TRAIL/FLOW] VOLUME TRAIL",
@@ -618,16 +607,6 @@
       "source": "common/vc_strike_beam.inl",
       "fn": "VFX_ComposeStrikeBeam",
       "label": "STRIKE BEAM",
-      "category": "common",
-      "fixture": "timed",
-      "lifecycle": "draw",
-      "_auto": false,
-      "type": "continuous"
-    },
-    {
-      "source": "common/vc_needle_burst.inl",
-      "fn": "VFX_ComposeNeedleBurst",
-      "label": "NEEDLE BURST",
       "category": "common",
       "fixture": "timed",
       "lifecycle": "draw",

@@ -499,8 +499,6 @@ configure_file(core/shaders/qi_strands.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shade
 configure_file(core/shaders/qi_strands.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/qi_strands.fs COPYONLY)
 configure_file(core/shaders/strike_beam.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/strike_beam.vs COPYONLY)
 configure_file(core/shaders/strike_beam.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/strike_beam.fs COPYONLY)
-configure_file(core/shaders/needle_burst.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/needle_burst.vs COPYONLY)
-configure_file(core/shaders/needle_burst.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/needle_burst.fs COPYONLY)
 configure_file(core/shaders/common/shockwave_disc.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/shockwave_disc.glsl COPYONLY)
 configure_file(core/shaders/glass_shell.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/glass_shell.fs COPYONLY)
 configure_file(core/shaders/glass_shell.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/glass_shell.vs COPYONLY)

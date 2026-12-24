@@ -181,9 +181,7 @@ float Glyph3x3(vec2 p, float id)
 
 vec3 TrailToneMapSafeRadiance(vec3 radiance)
 {
-    float peak = max(radiance.r, max(radiance.g, radiance.b));
-    float safeWeight = clamp((peak - 1.25) / max(peak, 0.00001), 0.0, 1.0);
-    return mix(radiance, VFX_TonemapSafeHDR(radiance), safeWeight);
+    return VFX_EmissiveFilmicHDR(radiance * 0.76, 1.0 / 1.28, 0.35);
 }
 
 vec4 ResolvePass(vec3 colour, float inten, float vAlpha, float gain)
@@ -202,10 +200,12 @@ vec4 ResolvePass(vec3 colour, float inten, float vAlpha, float gain)
     }
     float cover = clamp(inten * vAlpha, 0.0, 1.0);
     vec3 radiance = VFX_Finite3(colour * max(gain, 0.0) * cover);
-    if (u_tonemapSafe > 0.5)
-        radiance = TrailToneMapSafeRadiance(radiance);
-    return VFX_ResolvePremultiplied(clamp(colour, 0.0, 1.0) * 0.52, 1.0,
-                                    clamp(cover * 0.68, 0.0, 0.86),
+    radiance = (u_tonemapSafe > 0.5)
+        ? TrailToneMapSafeRadiance(radiance)
+        : VFX_EmissiveFilmicHDR(radiance * 0.72, 1.0 / 1.28, 0.30);
+    vec3 deepCarrier = pow(clamp(colour, 0.0, 1.0), vec3(1.16)) * 0.60;
+    return VFX_ResolvePremultiplied(deepCarrier, 1.0,
+                                    clamp(cover * 0.62, 0.0, 0.84),
                                     radiance, 1.0, 1.0);
 }
 
@@ -220,13 +220,14 @@ vec4 ResolvePassEx(vec3 bodyCol, vec3 emissiveCol, float inten, float vAlpha, fl
         return VFX_ResolveBody(bodyCol, 1.0, coverage);
     }
     vec3 radiance = VFX_Finite3(emissiveCol * max(gain, 0.0) * a);
-    if (u_tonemapSafe > 0.5)
-        radiance = TrailToneMapSafeRadiance(radiance);
-    // Provide chromatic carrier coverage even for procedural additive styles
-    // (drawn under BLEND_ALPHA_PREMULTIPLY) so complementary blue snow cannot
-    // leak through and turn fire/gold ribbons into muddy peach.
-    float carrierCov = clamp(a * (isAdditive ? 0.68 : 0.78), 0.0, 0.88);
-    return VFX_ResolvePremultiplied(bodyCol * 0.55, 1.0, carrierCov,
+    radiance = (u_tonemapSafe > 0.5)
+        ? TrailToneMapSafeRadiance(radiance)
+        : VFX_EmissiveFilmicHDR(radiance * 0.72, 1.0 / 1.28, 0.30);
+    // Keep carrier deeply saturated so bright daylight ribbons (dragon scales,
+    // silk, fire) keep vivid hue while dark arenas avoid blowing out to white.
+    vec3 deepCarrier = pow(clamp(bodyCol, 0.0, 1.0), vec3(1.16)) * 0.62;
+    float carrierCov = clamp(a * (isAdditive ? 0.56 : 0.74), 0.0, 0.86);
+    return VFX_ResolvePremultiplied(deepCarrier, 1.0, carrierCov,
                                     radiance, 1.0, 1.0);
 }
 

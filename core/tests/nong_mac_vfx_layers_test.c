@@ -95,9 +95,6 @@ int main(void)
         "VFX_StrikeBeamVariant",
         "VFX_StrikeBeam_GetParams",
         "VFX_ComposeStrikeBeamEx",
-        "VFX_NeedleBurstVariant",
-        "VFX_NeedleBurst_GetParams",
-        "VFX_ComposeNeedleBurstEx",
         "VFX_TaijiMotesVariant",
         "VFX_TaijiMotes_GetParams",
         "VFX_ComposeTaijiMotesEx",
@@ -114,8 +111,6 @@ int main(void)
         "core/shaders/qi_strands.fs",
         "core/shaders/strike_beam.vs",
         "core/shaders/strike_beam.fs",
-        "core/shaders/needle_burst.vs",
-        "core/shaders/needle_burst.fs",
         "core/shaders/radiant_starburst.fs",
         "core/shaders/shockwave_sheet.vs",
         "core/shaders/shockwave_sheet.fs",
@@ -140,7 +135,6 @@ int main(void)
         "INK SPREAD",
         "QI STRAND VEIL",
         "STRIKE BEAM",
-        "NEEDLE BURST",
         "TAIJI MOTES",
     };
     for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
@@ -151,7 +145,6 @@ int main(void)
         "vc_ink_spread.inl",
         "vc_qi_strands.inl",
         "vc_strike_beam.inl",
-        "vc_needle_burst.inl",
         "vc_taiji_motes.inl",
     };
     for (size_t i = 0; i < sizeof(common_inls) / sizeof(common_inls[0]); i++) {
@@ -166,9 +159,8 @@ int main(void)
     assert_file_contains("scripts/sync_vfx_test.py", "VFX_ComposeInkSpread");
     assert_file_contains("scripts/sync_vfx_test.py", "VFX_ComposeQiStrands");
     assert_file_contains("scripts/sync_vfx_test.py", "VFX_ComposeStrikeBeam");
-    assert_file_contains("scripts/sync_vfx_test.py", "VFX_ComposeNeedleBurst");
     assert_file_contains("scripts/sync_vfx_test.py", "VFX_ComposeTaijiMotes");
 
-    printf("nong_mac_vfx_layers_test: OK (all 7 Nong Mac layers, 11 shaders, and wiring verified)\n");
+    printf("nong_mac_vfx_layers_test: OK (all 6 Nong Mac layers, 9 shaders, and wiring verified)\n");
     return 0;
 }

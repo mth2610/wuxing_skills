@@ -721,10 +721,6 @@ static void Tvkp_EnterActive(TvkpMove move, TvkpCast *c)
             Vector3 pB = { tg.x + ax.x * TVKP_CAGE_RADIUS, tg.y + 0.78f, tg.z + ax.z * TVKP_CAGE_RADIUS };
             Tvkp_SpawnSeverLine(pA, pB, 0.92f, 0.34f);
         }
-        /* No shock ring: the six crossing brush cuts + needle burst carry the
-         * closure; a pale ellipse on top only read as a generic UI circle. */
-        VFX_ComposeNeedleBurst((Vector3){ tg.x, tg.y + 0.12f, tg.z }, (Vector3){ 0.0f, 1.0f, 0.0f },
-                               TVKP_CAGE_RADIUS * 0.95f, 0.30f, VFX_NEEDLE_FROST_CRYSTAL);
         /* Snow curtain spinning inside the closing wheel at blade height: grains
          * orbit the iris, then the radial blast wind below flings them outward */
         Tvkp_SpawnSnowDrift((Vector3){ tg.x, tg.y + 0.30f, tg.z }, (Vector3){ tg.x, tg.y + 1.85f, tg.z },
@@ -926,7 +922,6 @@ void Tvkp_Update(TvkpMove move, float dt)
                     Tvkp_SpawnSeverLine(lineA, lineB, 1.28f, 0.36f);
 
                     Vector3 tip = { c->targetPos.x, c->targetPos.y + 1.00f, c->targetPos.z };
-                    VFX_ComposeNeedleBurst(tip, aim3, 1.35f, 0.26f, VFX_NEEDLE_FROST_CRYSTAL);
                     Tvkp_SpawnSnowDrift(lineA, lineB, 110, 0.55f, 7.5f, 2.2f, 1.15f, false);
                     Wind_SpawnGust(tip, aim3, 1.5f, 7.0f, 0.50f);
                     VFX_SpawnShockRing(Tvkp_GroundPos(c->targetPos.x, c->targetPos.z),
@@ -1145,9 +1140,6 @@ void Tvkp_Update(TvkpMove move, float dt)
                             VFX_CrystalShatter_Spawn(events[e].clashPoint, w->dir, 4.0f,
                                                      (k == TVKP_HAN_MANG_WAVES - 1) ? 10 : 5,
                                                      0.11f, VFX_CRYSTAL_STYLE_ICE);
-                            VFX_ComposeNeedleBurst(events[e].clashPoint, w->dir,
-                                                   (k == TVKP_HAN_MANG_WAVES - 1) ? 1.45f : 0.90f,
-                                                   0.22f, VFX_NEEDLE_FROST_CRYSTAL);
                             PlayImpactSound(EFFECT_PRESET_ICE_SHATTER);
                             destroyed = true;
                             break;
@@ -1165,10 +1157,6 @@ void Tvkp_Update(TvkpMove move, float dt)
                         VFX_CrystalShatter_Spawn(impPt, (Vector3){ 0.0f, 1.0f, 0.0f }, 3.4f,
                                                  (k == TVKP_HAN_MANG_WAVES - 1) ? 10 : 4,
                                                  0.10f, VFX_CRYSTAL_STYLE_ICE);
-                        if (k == TVKP_HAN_MANG_WAVES - 1) {
-                            VFX_ComposeNeedleBurst(impPt, (Vector3){ 0.0f, 1.0f, 0.0f },
-                                                   1.45f, 0.24f, VFX_NEEDLE_FROST_CRYSTAL);
-                        }
                         destroyed = true;
                     }
 
@@ -1366,8 +1354,6 @@ void Tvkp_Update(TvkpMove move, float dt)
                             Vector3 toPt   = { hits[h].pos.x, hits[h].pos.y + 0.15f, hits[h].pos.z };
                             Tvkp_SpawnSeverLine(fromPt, toPt, 0.85f, 0.26f);
                             VFX_ComposeClashBurst(hits[h].pos, ELEM_WATER, hits[h].elem, CLASH_B_WINS);
-                            VFX_ComposeNeedleBurst(hits[h].pos, Tvkp_FlatDir(owner->position, hits[h].pos),
-                                                   1.25f, 0.22f, VFX_NEEDLE_FROST_CRYSTAL);
                         }
                         PlayImpactSound(EFFECT_PRESET_ICE_SHATTER);
                     }

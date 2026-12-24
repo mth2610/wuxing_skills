@@ -1,9 +1,11 @@
-/* Contract for VFX_ComposeRuneCircle (Cổ Ấn Vạn Pháp — 6 WebGL-derived seals).
+/* Contract for VFX_ComposeRuneCircle (Cổ Ấn Vạn Pháp — WebGL2 Analytic SDF).
  *
  * Tests arithmetic invariants (alpha body chroma preservation on bright
- * backgrounds, blackbody heat ramp monotonicity) and the presence of the
- * structural mechanisms required by the engine's Bright-Background VFX
- * Contract, terrain conforming, and WebGL 6-variant seal forge.
+ * backgrounds, blackbody heat ramp monotonicity, spark fade envelope) and the
+ * presence of the structural mechanisms required by the engine's
+ * Bright-Background VFX Contract, terrain conforming, and WebGL2 6-band
+ * analytic SDF architecture (erosion, cracks, stone slab, percolation summon,
+ * radial dissolve, lifted 3D aura, and 3-kind velocity-aligned spark streaks).
  */
 #include <math.h>
 #include <stdio.h>
@@ -62,18 +64,18 @@ static Rgb PhysicalHeatRamp(float h, Rgb cDeep, Rgb cMid, Rgb cCore)
     col.g = col.g + (cMid.g - col.g) * s2;
     col.b = col.b + (cMid.b - col.b) * s2;
     Rgb hotGold = {
-        cMid.r * 1.45f * 0.55f + cCore.r * 0.45f,
-        cMid.g * 1.45f * 0.55f + cCore.g * 0.45f,
-        cMid.b * 1.45f * 0.55f + cCore.b * 0.45f,
+        cMid.r * 1.45f * 0.58f + cCore.r * 0.42f,
+        cMid.g * 1.45f * 0.58f + cCore.g * 0.42f,
+        cMid.b * 1.45f * 0.58f + cCore.b * 0.42f,
     };
     float s3 = Smoothstep(0.64f, 0.88f, h);
     col.r = col.r + (hotGold.r - col.r) * s3;
     col.g = col.g + (hotGold.g - col.g) * s3;
     col.b = col.b + (hotGold.b - col.b) * s3;
-    float s4 = Smoothstep(0.88f, 1.24f, h);
-    col.r = col.r + (cCore.r * 1.55f - col.r) * s4;
-    col.g = col.g + (cCore.g * 1.55f - col.g) * s4;
-    col.b = col.b + (cCore.b * 1.55f - col.b) * s4;
+    float s4 = Smoothstep(0.88f, 1.26f, h);
+    col.r = col.r + (cCore.r * 1.45f - col.r) * s4;
+    col.g = col.g + (cCore.g * 1.45f - col.g) * s4;
+    col.b = col.b + (cCore.b * 1.45f - col.b) * s4;
     return col;
 }
 
@@ -101,14 +103,14 @@ static int Has(const char *text, const char *needle)
 static void Test_AlphaBodyPreservesChroma(void)
 {
     const Rgb brightStone = {0.62f, 0.67f, 0.72f};
-    const Rgb warmRune = {1.00f, 0.28f, 0.06f};
+    const Rgb warmRune = {1.00f, 0.27f, 0.018f};
 
     Rgb additiveOnly = brightStone;
     additiveOnly = Additive(additiveOnly, warmRune, 0.32f);
     additiveOnly = Additive(additiveOnly, warmRune, 0.92f);
     additiveOnly = Additive(additiveOnly, warmRune, 1.00f);
 
-    Rgb split = AlphaOver(brightStone, warmRune, 0.90f);
+    Rgb split = AlphaOver(brightStone, warmRune, 0.92f);
     split = Additive(split, warmRune, 0.18f);
     split = Additive(split, warmRune, 0.72f);
 
@@ -119,9 +121,9 @@ static void Test_AlphaBodyPreservesChroma(void)
 /* ── 2. Blackbody heat ramp monotonicity & zero floor ────────────────────── */
 static void Test_PhysicalHeatRampMonotonic(void)
 {
-    const Rgb deep = {0.48f, 0.10f, 0.00f};
-    const Rgb mid  = {1.00f, 0.55f, 0.10f};
-    const Rgb core = {1.00f, 0.96f, 0.80f};
+    const Rgb deep = {0.36f, 0.055f, 0.004f};
+    const Rgb mid  = {1.00f, 0.27f,  0.018f};
+    const Rgb core = {1.00f, 0.66f,  0.24f};
 
     Rgb z = PhysicalHeatRamp(0.0f, deep, mid, core);
     Check(Luma(z) < 1e-5f, "heat ramp is strictly black at heat = 0");
@@ -134,10 +136,29 @@ static void Test_PhysicalHeatRampMonotonic(void)
         Check(lum >= prev - 1e-5f, "heat ramp luminance is monotonically non-decreasing");
         prev = lum;
     }
-    Check(prev > 1.2f, "heat ramp reaches HDR peak at high heat");
+    Check(prev > 0.9f, "heat ramp reaches bright linear peak at high heat");
 }
 
-/* ── 3. Structural mechanisms in composition & shaders ───────────────────── */
+/* ── 3. Percolation summon & dissolve lifecycle ordering ─────────────────── */
+static void Test_PercolationAndDissolveEnvelope(void)
+{
+    /* Core (rNorm=0) must ignite strictly before rim (rNorm=1) at same noise */
+    const float orgNoise = 0.5f;
+    float fieldCore = 0.0f * 0.58f + orgNoise * 0.44f;
+    float fieldRim  = 1.0f * 0.58f + orgNoise * 0.44f;
+    float rthMid = -0.22f + (1.18f - (-0.22f)) * powf(0.5f, 0.88f);
+    Check(rthMid > fieldCore && rthMid < fieldRim,
+          "summon percolation front propagates from core toward rim");
+
+    /* Radial-weighted dissolve clears rim (bias=0) strictly before core (bias=0.28) */
+    float dnRim  = 0.5f * 0.86f;
+    float dnCore = 0.5f * 0.86f + 0.28f;
+    float dthMid = -0.04f + (1.18f - (-0.04f)) * powf(0.42f, 0.72f);
+    Check(dthMid > dnRim && dthMid < dnCore,
+          "dissolve threshold consumes outer rim before inner core");
+}
+
+/* ── 4. Structural mechanisms in composition & shaders ───────────────────── */
 static void Test_MechanismsArePresent(void)
 {
     char *inl = ReadFile("core/composition/common/vc_rune_circle.inl");
@@ -151,6 +172,8 @@ static void Test_MechanismsArePresent(void)
 
     Check(!Has(inl, "DrawRibbonStripEx("),
           "the rune circle does not trace circles with ribbon geometry");
+    Check(!Has(inl, "malloc(") && !Has(inl, "free("),
+          "runtime uses static buffers only (zero malloc/free)");
 
     /* Bright-background VFX contract: BODY alpha + EMISSION premultiplied */
     Check(Has(inl, "VFX_RENDER_PASS_BODY") && Has(inl, "VFX_SURFACE_ALPHA"),
@@ -159,27 +182,45 @@ static void Test_MechanismsArePresent(void)
           "emission uses premultiplied blending in its own pass");
     Check(Has(fs, "VFX_ResolveBody") && Has(fs, "VFX_ResolvePremultiplied"),
           "shader resolves BODY and EMISSION via shared vfx_composite.glsl");
-    Check(Has(fs, "VividPigment("),
-          "shader preserves chroma across bright backgrounds via VividPigment");
+    Check(Has(fs, "rc_vividPigment("),
+          "shader preserves chroma across bright backgrounds via rc_vividPigment");
 
-    /* All 6 WebGL Ancient Seal variants */
+    /* Single sampler (texture0) for rlvk safety */
+    Check(Has(fs, "uniform sampler2D texture0;") && !Has(fs, "u_noiseTex") && !Has(fs, "uRuneTex"),
+          "shader declares single texture0 sampler (rlvk multi-sampler safe)");
+
+    /* All 6 WebGL2 Ancient Seal variants & append-only config knobs */
     Check(Has(hdr, "VFX_RUNE_PHAN_THIEN") && Has(hdr, "VFX_RUNE_BAT_QUAI") &&
           Has(hdr, "VFX_RUNE_TRU_TIEN") && Has(hdr, "VFX_RUNE_HUYET_SAT") &&
           Has(hdr, "VFX_RUNE_U_MINH") && Has(hdr, "VFX_RUNE_TINH_TU"),
-          "all 6 WebGL rune circle variants are declared in visual_composer.h");
+          "all 6 rune circle variants are declared in visual_composer.h");
+    Check(Has(hdr, "float erosion;") && Has(hdr, "float cracks;") && Has(hdr, "float stone;"),
+          "new surface knobs are present in VFX_RuneCircleConfig");
     Check(Has(inl, "VFX_ComposeRuneCircleVariant") && Has(inl, "VFX_RuneCircleVariant_Name"),
           "variant compose and name functions are implemented");
 
-    /* WebGL shader features: blackbody ramp, void cut, outer rim clip, 3 layers + embers */
-    Check(Has(fs, "physicalHeatRamp("), "blackbody physicalHeatRamp is present");
-    Check(Has(fs, "float rim =") && Has(fs, "voidCut"),
-          "outer rim and pure void interior cut are enforced");
-    Check(Has(inl, "Rune_SubmitEmbers"),
-          "batched pinpoint orbital embers are present");
+    /* WebGL2 analytic 6-band SDF + Voronoi noise + weathering/stone + lifecycle */
+    Check(Has(inl, "RUNE_NOISE_SIZE  512") && Has(inl, "RUNE_VOR_CELLS   8"),
+          "512x512 periodic FBM + Voronoi edge + grain noise texture is built");
+    Check(Has(fs, "rc_bandCore(") && Has(fs, "rc_bandInner(") && Has(fs, "rc_bandFive(") &&
+          Has(fs, "rc_bandChain(") && Has(fs, "rc_bandGreat(") && Has(fs, "rc_bandRim("),
+          "all 6 concentric analytic SDF bands are present in rune_circle.fs");
+    Check(Has(fs, "fwidth(p)"), "screen-space derivative AA is computed");
+    Check(Has(fs, "physicalHeatRamp("), "blackbody physicalHeatRamp is retained");
+    Check(Has(fs, "preWarm") && Has(fs, "ignite") && Has(fs, "burn"),
+          "percolation summon and radial dissolve burn fronts are present");
+    Check(Has(fs, "uErosion") && Has(fs, "uCracks") && Has(fs, "uStone") && Has(fs, "rc_stoneHeight("),
+          "erosion, Voronoi cracks, and carved stone slab mode are present");
+    Check(Has(fs, "pLift") && Has(fs, "auraHalo"),
+          "tilted 3D holographic lifted aura is present");
+    Check(Has(inl, "Rune_SubmitEmbers") && Has(inl, "Rune_Pcg") && Has(inl, "RUNE_EMBER_COUNT 540"),
+          "batched 3-kind velocity-aligned PCG spark streaks are present");
 
-    /* Phase folding & ground conforming */
+    /* Phase folding, camera recovery & ground conforming */
     Check(Has(inl, "Rune_WrapTau") && Has(inl, "Rune_Wrap01"),
           "rotating phases are folded into their period on the CPU");
+    Check(Has(inl, "MatrixInvert(view)"),
+          "camera position is recovered from rlGetMatrixTransform()");
     Check(Has(inl, "MapManager_SampleGroundSurfaceAt") &&
           Has(inl, "RUNE_Y_LIFT") &&
           Has(inl, "RUNE_MESH_CELLS") && Has(inl, "RUNE_H_SAMPLES"),
@@ -193,9 +234,10 @@ static void Test_MechanismsArePresent(void)
 
 int main(void)
 {
-    printf("=== rune circle (Cổ Ấn Vạn Pháp): 6 variants, blackbody, bright-bg contract ===\n");
+    printf("=== rune circle (Cổ Ấn Vạn Pháp): WebGL2 6-band analytic SDF contract ===\n");
     Test_AlphaBodyPreservesChroma();
     Test_PhysicalHeatRampMonotonic();
+    Test_PercolationAndDissolveEnvelope();
     Test_MechanismsArePresent();
     if (g_failures == 0)
         puts("PASS: rune circle contract holds");

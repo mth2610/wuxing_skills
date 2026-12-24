@@ -293,7 +293,6 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_InkSpread_Update(dt);
     VC_QiStrands_Update(dt);
     VC_StrikeBeam_Update(dt);
-    VC_NeedleBurst_Update(dt);
     VC_TaijiMotes_Update(dt);
     VC_PalmSeal_Update(dt);
     VC_VenomMiasma_Update(dt);
@@ -388,7 +387,6 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_InkSpread_Draw3D(cam);
     VC_QiStrands_Draw3D(cam);
     VC_StrikeBeam_Draw3D(cam);
-    VC_NeedleBurst_Draw3D(cam);
     VC_TaijiMotes_Draw3D(cam);
     VC_PalmSeal_Draw3D(cam);
     VC_VenomMiasma_Draw3D(cam);

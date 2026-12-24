@@ -286,7 +286,6 @@ static void Ndtc_SpawnMarkDetonationVfx(Vector3 pos, float spreadRadius)
     sc.emissionGain = 2.65f;
     VFX_VenomSporeCloud_SpawnEx(pos, (Vector3){ 0.0f, 1.0f, 0.0f }, &sc, 0.85f);
 
-    VFX_NeedleBurst_Spawn(pos, (Vector3){ 0.0f, 1.0f, 0.0f }, 1.25f, 0.28f, VFX_NEEDLE_VENOM_SPINES);
     VFX_TaijiMotes_Spawn(pos, 1.50f, 0.72f, VFX_TAIJI_MOTES_VENOM_ICHOR);
     if (spreadRadius > 0.1f) {
         VFX_ShockwaveDesc sd = VFX_Shockwave_DefaultDesc(VFX_SHOCKWAVE_BLOOD);
@@ -455,7 +454,6 @@ static void Ndtc_ReleaseXaAnh(NdtcCast *cast, int owner)
         cast->impact = hitPt;
         Ndtc_StrikeTarget(NDTC_XA_ANH, cast, owner, bestId, cast->aim);
 
-        VFX_NeedleBurst_Spawn(hitPt, Vector3Negate(cast->aim), 0.72f, 0.22f, VFX_NEEDLE_VENOM_SPINES);
         VFX_PollenConfig hitPb = VFX_PollenBurst_DefaultConfig();
         hitPb.variant = VFX_POLLEN_VENOM;
         hitPb.mode = VFX_POLLEN_CLOUD;
@@ -725,7 +723,6 @@ static void Ndtc_UpdateHatViSweep(NdtcCast *cast, int owner, float prevTime)
         Ndtc_StrikeTarget(NDTC_HAT_VI, cast, owner, tid, outDir);
 
         Vector3 hitPt = { v->position.x, v->position.y + 0.98f, v->position.z };
-        VFX_NeedleBurst_Spawn(hitPt, Vector3Negate(outDir), 0.85f, 0.25f, VFX_NEEDLE_VENOM_SPINES);
         Ndtc_SpawnVenomSplash(hitPt, Vector3Negate(outDir), outDir, 0.48f, 0.88f);
         VFX_VenomBubblesConfig hitBb = VFX_VenomBubbles_DefaultConfig();
         hitBb.mode = VFX_VENOM_BUBBLES_FIELD;
@@ -769,7 +766,6 @@ static void Ndtc_ReleaseTriChu(NdtcCast *cast, int owner)
     VFX_SpawnShockwaveEx(groundPt, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_POISON, radius, 0.38f, &sw);
 
     VFX_InkSpread_Spawn(groundPt, radius, 0.55f, VFX_INK_VENOM_MIASMA);
-    VFX_NeedleBurst_Spawn(groundPt, (Vector3){ 0.0f, 1.0f, 0.0f }, radius * 0.85f, 0.32f, VFX_NEEDLE_VENOM_SPINES);
     VFX_TaijiMotes_Spawn(groundPt, radius * 0.92f, 0.85f, VFX_TAIJI_MOTES_VENOM_ICHOR);
     Ndtc_SpawnVenomSplash(groundPt, (Vector3){ 0.0f, 1.0f, 0.0f }, (Vector3){ 0.0f, 1.0f, 0.0f }, 0.80f, 1.25f);
     VFXLight_Spawn(Vector3Add(groundPt, (Vector3){ 0.0f, 0.8f, 0.0f }), kVenomGlow, 3.2f, 0.34f, VFX_PRIORITY_HIGH_ULTIMATE);

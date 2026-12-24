@@ -81,9 +81,9 @@ int main(void)
           "trail runtime must opt MAGIC into tone-map-safe output");
     Check(Has(shader, "uniform float u_tonemapSafe;") &&
               Has(shader, "TrailToneMapSafeRadiance(radiance)"),
-          "trail shader must preserve only the HDR excess of MAGIC radiance");
-    Check(Has(shader, "(peak - 1.25) / max(peak, 0.00001)"),
-          "MAGIC trail must leave the sub-threshold colour carrier untouched");
+          "trail shader must opt MAGIC into the unified HDR filmic transfer");
+    Check(Has(shader, "VFX_EmissiveFilmicHDR(radiance"),
+          "trail shader must route radiance through shared VFX_EmissiveFilmicHDR");
 
     /* Mirror the shipped 1.90 MAGIC gain with the blue used by the material
      * output probe. Non-MAGIC profiles keep oldDisplay; only MAGIC selects the

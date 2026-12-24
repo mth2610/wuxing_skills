@@ -344,10 +344,6 @@ static void FrostEcho_DoDetonate(VC_FrostEchoInst *inst)
     VFX_CrystalShatter_Spawn(pChest, (Vector3){ 0.0f, 1.0f, 0.0f }, 4.8f, chipsEach + 2, 0.13f, VFX_CRYSTAL_STYLE_ICE);
     VFX_CrystalShatter_Spawn(pHead,  (Vector3){ 0.0f, 1.0f, 0.0f }, 3.9f, chipsEach,     0.10f, VFX_CRYSTAL_STYLE_ICE);
 
-    VFX_ComposeNeedleBurst(
-        (Vector3){ inst->cfg.pos.x, inst->cfg.pos.y + 0.08f, inst->cfg.pos.z },
-        (Vector3){ 0.0f, 1.0f, 0.0f },
-        inst->cfg.radius * 3.6f, 0.26f, VFX_NEEDLE_FROST_CRYSTAL);
     VFX_SpawnShockRing(pChest, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_ICE, inst->cfg.radius * 3.2f, 0.26f);
 
     /* Authentic snow & frost-shard burst — FREE AIRBORNE (no DEM bed): the
@@ -392,10 +388,6 @@ void VC_FrostEcho_Update(float dt)
             if (inst->cfg.shatterOnEnd) {
                 FrostEcho_DoDetonate(inst);
             } else {
-                if (inst->cfg.style == VFX_FROST_ECHO_STYLE_SPECTRAL_SWORD) {
-                    Vector3 chest = { inst->cfg.pos.x, inst->cfg.pos.y + inst->cfg.height * inst->cfg.scale * 0.55f, inst->cfg.pos.z };
-                    VFX_ComposeNeedleBurst(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, inst->cfg.radius * 1.85f, 0.22f, VFX_NEEDLE_FROST_CRYSTAL);
-                }
                 FrostEcho_StopAux(inst);
                 inst->active = false;
             }

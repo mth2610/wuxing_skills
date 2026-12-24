@@ -1522,6 +1522,9 @@ typedef struct {
     float glow;
     float embers;
     float parallax;
+    float erosion;   // 0..1 carved weathering, wobble, patina & pitting (WebGL2 default 0.64)
+    float cracks;    // 0..1 Voronoi fracture network & bleed glow (WebGL2 default 0.58)
+    float stone;     // 0..1 carved stone slab mode (WebGL2 default 0.0)
 } VFX_RuneCircleConfig;
 
 const char *VFX_RuneCircleVariant_Name(VFX_RuneCircleVariant variant);
@@ -1925,11 +1928,6 @@ void VFX_DrawMeshSurfaceAura(Mesh mesh, Matrix transform,
                              const VFX_MeshSurfaceAuraParams *params);
 void VFX_DrawModelSurfaceAura(Model model, Matrix transform,
                               const VFX_MeshSurfaceAuraParams *params);
-
-// ── E6.5g. Thin Expanding Vacuum Ground Ring (VFX 4) ─────────────────────────
-void VFX_DrawExpandingVacuumRing(Vector3 center, float radius, float bandWidth,
-                                 Color ringColor, float alpha01);
-void VFX_ComposeVacuumRing(Vector3 center, float radius, float progress);
 
 // ── E6.5i. Ghost of Tsushima Guiding Wind Ribbon (VFX 6) ─────────────────────
 void VFX_ComposeGuidingWind(Vector3 startPos, Vector3 targetPos, float progress, Camera3D camera);
@@ -3489,37 +3487,7 @@ int                   VFX_StrikeBeam_SpawnEx(Vector3 groundPos, const VFX_Strike
 int                   VFX_StrikeBeam_Spawn(Vector3 groundPos, float height, float width, float duration, VFX_StrikeBeamVariant variant);
 void                  VFX_StrikeBeam_Kill(int handle);
 
-// 4. NEEDLE BURST (Common): 360-degree surface/ground crisp radial spikes
-typedef enum {
-    VFX_NEEDLE_TAIJI_MONO = 0,
-    VFX_NEEDLE_SWORD_QI,
-    VFX_NEEDLE_THUNDER,
-    VFX_NEEDLE_GOLD_FLARE,
-    VFX_NEEDLE_VENOM_SPINES,
-    VFX_NEEDLE_FROST_CRYSTAL,
-    VFX_NEEDLE_VARIANT_COUNT
-} VFX_NeedleBurstVariant;
-
-typedef struct {
-    VFX_NeedleBurstVariant variant;
-    float radius;
-    float rayDensity;
-    float intensity;
-    float coreGlow;
-    float seed;
-} VFX_NeedleBurstConfig;
-
-const char            *VFX_NeedleBurstVariant_Name(VFX_NeedleBurstVariant v);
-VFX_NeedleBurstConfig  VFX_NeedleBurst_DefaultConfig(void);
-VFX_NeedleBurstConfig *VFX_NeedleBurst_GetLiveConfig(void);
-int                    VFX_NeedleBurst_GetParams(void *cfgPtr, VFX_ParamDef *outParams, int maxParams);
-void                   VFX_ComposeNeedleBurstEx(Vector3 center, Vector3 normal, float t01, const VFX_NeedleBurstConfig *cfg);
-void                   VFX_ComposeNeedleBurst(Vector3 center, Vector3 normal, float radius, float t01, VFX_NeedleBurstVariant variant);
-int                    VFX_NeedleBurst_SpawnEx(Vector3 center, Vector3 normal, const VFX_NeedleBurstConfig *cfg, float duration);
-int                    VFX_NeedleBurst_Spawn(Vector3 center, Vector3 normal, float radius, float duration, VFX_NeedleBurstVariant variant);
-void                   VFX_NeedleBurst_Kill(int handle);
-
-// 5. TAIJI MOTES (Common): co-swirling luminous spirit orbs & sumi-e ink droplets
+// 4. TAIJI MOTES (Common): co-swirling luminous spirit orbs & sumi-e ink droplets
 typedef enum {
     VFX_TAIJI_MOTES_DUAL_INK_QI = 0,
     VFX_TAIJI_MOTES_INK_SPLASH,
