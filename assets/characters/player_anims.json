@@ -789,6 +789,66 @@
         "finisher"
       ],
       "description": "Toan Phong Phi Khong Tram (360-degree aerial spinning sword slash): deep coiled crouch exploding into a soaring banked 360-degree mid-air whirlwind with asymmetric wuxia knee tuck, full-extension circular blade halo, natural head spotting, and an impact-heavy diagonal landing cut."
+    },
+    "sword_tg_leap": {
+      "slot": "custom",
+      "duration_sec": 1.6,
+      "loop": false,
+      "tags": [
+        "sword",
+        "aerial",
+        "leap",
+        "launch",
+        "invert",
+        "sequence_start",
+        "phase_1_of_3",
+        "wuxia",
+        "requires_code_lift"
+      ],
+      "description": "Phase 1 of 3 in the sword_tg sky-dive combo (chains into sword_tg_dive_loop, or directly into sword_tg_plunge_land). In-place launch with NO baked height lift (hips stay Y=0.57..0.95m; code must drive vertical ascent from +0.00m after crouch to +4.35m by end so world hips reach 5.30m). Breakdown: 0.00-0.40s deep knee crouch coil (min Y=0.57m at 0.40s), 0.40-0.65s explosive takeoff, 0.65-1.30s upright aerial ascent with wide sweeping blade flourishes (hand peaks at 0.70s, 0.83s, 1.10s, 1.30s), 1.30-1.60s sharp forward tuck flipping completely head-down inverted (up.y: +0.96 -> -0.93). End seam matches sword_tg_plunge_land(0) at 0.0 deg and sword_tg_dive_loop(0) within 18.9 deg (RightArm)."
+    },
+    "sword_tg_dive_loop": {
+      "slot": "custom",
+      "duration_sec": 1.4,
+      "loop": true,
+      "tags": [
+        "sword",
+        "aerial",
+        "dive",
+        "inverted",
+        "headfirst",
+        "loop",
+        "multi_hit",
+        "flurry",
+        "thrust",
+        "slash",
+        "sequence_mid",
+        "phase_2_of_3",
+        "wuxia",
+        "requires_code_descent"
+      ],
+      "description": "Phase 2 of 3 in the sword_tg sky-dive combo (seamless loop: 0.0 deg start-to-end diff across all bones; do NOT trigger standalone as a grounded attack). Character stays inverted head-down (hips locked Y=0.95m, up.y=-0.93, head below hips by 0.64m; code must drive vertical descent, e.g. from agentOffsetY=+4.35m down to +2.35m so world hips arrive at 3.30m to match sword_tg_plunge_land frame 0 with zero pop). Unleashes a continuous downward thrust-and-slash flurry beneath the diver; measured RightHand speed peaks (normalized t): 0.05 (downward thrust), 0.25 (wide diagonal slash), 0.39 (reverse diagonal slash), 0.52/0.62/0.70 (rapid triple downward thrust flurry, up to 15.1 m/s), 0.89 (climax 360-degree whip slash, 22.2 m/s). End seam matches sword_tg_plunge_land(0) within 18.9 deg (RightArm)."
+    },
+    "sword_tg_plunge_land": {
+      "slot": "custom",
+      "duration_sec": 1.6,
+      "loop": false,
+      "tags": [
+        "sword",
+        "aerial",
+        "plunge",
+        "slam",
+        "sword_plant",
+        "handstand",
+        "backflip",
+        "landing",
+        "finisher",
+        "sequence_end",
+        "phase_3_of_3",
+        "wuxia",
+        "baked_root_height"
+      ],
+      "description": "Phase 3 of 3 in the sword_tg sky-dive combo (follows sword_tg_dive_loop or sword_tg_leap). IMPORTANT: has BAKED vertical hips drop from Y=3.30m down to Y=0.87m — set agentPos.y = groundY at clip start (do not double-translate Y downward or the character sinks underground; match dive end world hips at Y=3.30m via agentOffsetY=2.35m). Breakdown: 0.00-0.20s high-speed inverted plunge driving the sword straight into the ground (impact/sword-plant at 0.20s, peak 0.15s, hand Y=0.99m), 0.20-0.50s suspended inverted handstand balanced on the planted blade (up.y=-1.00, hips Y~2.0m), 0.50-0.85s explosive backflip extraction pulling the blade free (peak 0.58s, upright by 0.85s), 0.90-1.10s heavy deep-crouch touchdown (feet contact ~0.95-1.00s, min hips Y=0.52m at 1.10s), 1.10-1.60s rise back into idle stance (end matches sword_tg_leap(0) at 0.0 deg)."
     }
   }
 }

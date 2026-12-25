@@ -82,6 +82,7 @@
 #include "skills/metal/thap_hoan_vu_dieu/thvd_thap_hoan_ho_thuan_skill/thvd_thap_hoan_ho_thuan_skill.h"
 #include "skills/metal/thap_hoan_vu_dieu/thvd_thiet_ty_tran_hoan_skill/thvd_thiet_ty_tran_hoan_skill.h"
 #include "skills/metal/thap_hoan_vu_dieu/thvd_toan_hoan_ngu_phong_skill/thvd_toan_hoan_ngu_phong_skill.h"
+#include "skills/wood/kmkp_lac_diep_truy_thien_skill/kmkp_lac_diep_truy_thien_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -162,6 +163,7 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("THVD_THAP_HOAN_HO_THUAN", ELEMENT_COLOR_METAL, InitThvdThapHoanHoThuanSkill, CastThvdThapHoanHoThuanSkill, UpdateThvdThapHoanHoThuanSkill, DrawThvdThapHoanHoThuanSkill, UnloadThvdThapHoanHoThuanSkill);
     RegisterSkill("THVD_THIET_TY_TRAN_HOAN", ELEMENT_COLOR_METAL, InitThvdThietTyTranHoanSkill, CastThvdThietTyTranHoanSkill, UpdateThvdThietTyTranHoanSkill, DrawThvdThietTyTranHoanSkill, UnloadThvdThietTyTranHoanSkill);
     RegisterSkill("THVD_TOAN_HOAN_NGU_PHONG", ELEMENT_COLOR_METAL, InitThvdToanHoanNguPhongSkill, CastThvdToanHoanNguPhongSkill, UpdateThvdToanHoanNguPhongSkill, DrawThvdToanHoanNguPhongSkill, UnloadThvdToanHoanNguPhongSkill);
+    RegisterSkill("KMKP_LAC_DIEP_TRUY_THIEN", ELEMENT_COLOR_WOOD, InitKmkpLacDiepTruyThienSkill, CastKmkpLacDiepTruyThienSkill, UpdateKmkpLacDiepTruyThienSkill, DrawKmkpLacDiepTruyThienSkill, UnloadKmkpLacDiepTruyThienSkill);
 }
 
 #endif // SKILLS_GENERATED_H

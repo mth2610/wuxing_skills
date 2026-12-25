@@ -308,6 +308,8 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "THVD_TOAN_HOAN_NGU_PHONG", 0, {
     }},
+    { "KMKP_LAC_DIEP_TRUY_THIEN", 0, {
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {
