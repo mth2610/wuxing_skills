@@ -16,8 +16,8 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `PostFX_SetMonochrome(intensity)` | `post_process/post_fx.h` | Overrides saturation towards greyscale (used for Cảnh Giới Thái Cực). |
 | `PostFXMapProfile` | `post_process/post_fx.h` | Optional per-map artistic color-grade, split-toning, bloom, and exposure profile. |
 | `PostFX_SetMapProfile(profile)` / `PostFX_ClearMapProfile()` | `post_process/post_fx.h` | Activates or clears a map-scoped post-processing profile without mutating global `PostFXConfig`. Clearing the profile also invalidates temporal AA history. |
-| `TAA_NextFrame(camera, width, height)` | `post_process/taa.h` | Selects temporal AA before scene rendering. Camera motion resets history and subpixel jitter, and post FX uses FXAA until a perspective camera settles. |
-| `TAA_Resolve(currHdr)` | `post_process/taa.h` | Accumulates HDR color at a stable camera pose. Returns the source when temporal AA is inactive or its targets are unready. |
+| `TAA_NextFrame(camera, width, height)` | `post_process/taa.h` | Configures full-motion TAA (8-sample zero-mean Halton jitter, camera-cut detection, stationary fast-path, depth request) before scene rendering. |
+| `TAA_Resolve(currHdr)` | `post_process/taa.h` | Accumulates HDR color (exact-texel native sampling, pixel-own `ndc.z=0` camera reprojection, 5-tap Catmull-Rom motion fetch, depth-interval disocclusion, 3×3 YCoCg clip). Returns source when inactive/unready. |
 | `PostFX_RadialBurst(pos, str, dur)` | `post_process/post_fx.h` | Triggers a transient screen-space burst/shockwave centered at a 3D world position. |
 | `PostFX_UpdateTransient(cam, dt)` | `post_process/post_fx.h` | Decays active bursts and projects world positions to screen UV coordinates. |
 | `ColorGradeLut_Init()` | `post_process/color_grade_lut.h` | Builds and binds the default neutral 16x16 strip LUT. |
@@ -166,7 +166,7 @@ step. Both were observed in play.
 - **Signal:** the *submit* time of the frame (top of the frame → just before `EndDrawing`),
   excluding the vsync wait. A delivered interval saturates at one refresh under
   `SetTargetFPS(60)` and cannot distinguish a 9 ms frame from a 16.5 ms one, so it is not used.
-- **Contrast-Adaptive Sharpening (CAS):** `fxaa.fs` weights sharpening by local contrast headroom (`1.0 - smoothstep(0.08, 0.28, range)`) so `0.78–0.85` upscaling restores crisp terrain and distant meadow detail without haloing high-contrast grass blade silhouettes.
+- **Contrast-Adaptive Sharpening (CAS / RCAS):** Settled TAA runs zero-ringing 5-tap FidelityFX RCAS (`0.55` default, `k = -0.22`, clamped to `[minN, maxN]`) in `post_process.fs`. FXAA 3.11 uses crisp thresholds (`1/10` relative, `1/24` absolute), `0.35` subpix cap, and edge-protected CAS recovery (`0.18` native up to `0.34` on sub-native scales) in `fxaa.fs` so terrain, architecture, and distant grass stay sharp without haloing silhouettes.
 - **World-space passes after `SceneTargets_End`** (shield / liquid-metaball 3D refraction) must be
   bracketed by `SceneTargets_BeginWorldRefraction()` / `SceneTargets_EndWorldRefraction()`:
   re-binding the scene FBO does not restore its viewport, and `EndTextureMode` left it at the

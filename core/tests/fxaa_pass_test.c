@@ -31,8 +31,8 @@ static int Has(const char *path, const char *needle)
 static int FxaaWouldFilter(float lumaMin, float lumaMax)
 {
     float range = lumaMax - lumaMin;
-    float relative = lumaMax * (1.0f / 16.0f);
-    float absolute = 1.0f / 32.0f;
+    float relative = lumaMax * (1.0f / 10.0f);
+    float absolute = 1.0f / 24.0f;
     float threshold = relative > absolute ? relative : absolute;
     return range >= threshold;
 }
@@ -90,7 +90,7 @@ int main(void)
           "FXAA does not use linear-luminance weights");
 
     /* True FXAA 3.11 Quality: 3x3 cardinal+diagonal neighborhood, bounded edge-endpoint
-       search along the edge normal, and subpixel aliasing offset (0.75) for thin tips/hems. */
+       search along the edge normal, and crisp subpixel aliasing offset (0.35) for thin tips/hems. */
     CHECK(Has(fs, "edgeHorz") && Has(fs, "edgeVert") && Has(fs, "kSteps"),
           "FXAA 3.11 Quality classifies edge orientation and searches bounded edge endpoints");
 
@@ -108,7 +108,7 @@ int main(void)
     /* The absolute floor is what makes the near-black case pass: without it the relative
        test alone would call 0.004 -> 0.020 an edge. */
     {
-        float relativeOnly = 0.020f * (1.0f / 16.0f);
+        float relativeOnly = 0.020f * (1.0f / 10.0f);
         CHECK((0.020f - 0.004f) > relativeOnly && !FxaaWouldFilter(0.004f, 0.020f),
               "the absolute floor, not the relative test, is what rejects dark noise");
     }

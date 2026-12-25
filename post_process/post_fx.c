@@ -1216,9 +1216,9 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
   }
   if (rcasSharpnessLoc >= 0) {
-    /* Only run composite RCAS when TAA is settled and FXAA is disabled; never
-       pre-sharpen reactive/un-antialiased edges ahead of FXAA. */
-    float rcas = (taaSettled && !useFxaa) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.12f, 0.0f, 1.0f) : 0.0f;
+    /* Run zero-ringing FidelityFX RCAS when TAA is settled and FXAA is disabled,
+       restoring crisp surface texture detail without haloing anti-aliased edges. */
+    float rcas = (taaSettled && !useFxaa) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.55f, 0.0f, 1.0f) : 0.0f;
     PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
   }
   if (writeLumaAlphaLoc >= 0) {
@@ -1273,11 +1273,12 @@ void PostFX_Draw(const PostFXConfig *config)
       if (sharpen < 0.0f)
       {
         const float scale = RenderScale_GetScale();
-        // Zero sharpening at native 1.0 (avoid re-sharpening 1px grass tips / hems);
-        // gentle contrast recovery only when upscaling from sub-native render scale.
-        sharpen = (scale > 0.01f && scale < 0.999f) ? (0.35f * (1.0f / scale - 1.0f)) : 0.0f;
-        if (sharpen > 0.14f)
-          sharpen = 0.14f;
+        // Gentle edge-protected CAS detail recovery for FXAA (protected against silhouette
+        // haloing by edgeSuppress in fxaa.fs), scaling up smoothly on sub-native render scale.
+        const float scaleBoost = (scale > 0.01f && scale < 0.999f) ? (0.35f * (1.0f / scale - 1.0f)) : 0.0f;
+        sharpen = 0.18f + scaleBoost;
+        if (sharpen > 0.34f)
+          sharpen = 0.34f;
       }
       sharpen = PostFX_Clamp(sharpen, 0.0f, 1.0f);
       PostFX_SetUniform(fxaaShader, fxaaSharpenLoc, &sharpen, SHADER_UNIFORM_FLOAT);

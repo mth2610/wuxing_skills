@@ -136,7 +136,7 @@ static void CheckGrowthForm(MapMeadowGrowthForm form, float customMinH, float cu
                 assert(h >= minH - 1e-4f && h <= maxH + 1e-4f);
                 assert(d.width >= minW - 1e-5f && d.width <= maxW + 1e-5f);
                 if (checkSlenderness) {
-                    assert(h / d.width >= 10.0f);
+                    assert(h / d.width >= 15.0f);
                 }
                 if (h < loH) loH = h;
                 if (h > hiH) hiH = h;
@@ -158,15 +158,17 @@ static void CheckGrowthForm(MapMeadowGrowthForm form, float customMinH, float cu
 int main(void)
 {
     printf("Testing grass blade bounds, slenderness & per-clump height variation:\n");
-    // Defaults for all 4 meadow grass forms (require >= 2.2x tall/short height variation within clumps)
-    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 2.2f);
-    CheckGrowthForm(MAP_MEADOW_GROWTH_XERIC_TUSSOCK, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 2.2f);
-    CheckGrowthForm(MAP_MEADOW_GROWTH_ALPINE_MAT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 2.0f);
-    CheckGrowthForm(MAP_MEADOW_GROWTH_METALLIC_SEDGE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 2.2f);
-    // Extreme hostile caller bounds must be clamped inside hard safety guardrails
-    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.001f, 9.5f, 0.0001f, 0.45f, 1.2f, true, 2.2f);
-    // Custom per-map bounds (Song Quao tall lush meadow)
-    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.15f, 0.78f, 0.009f, 0.019f, 1.10f, true, 2.4f);
+    // Defaults for all 4 meadow grass forms (rich per-clump height variation, zero stubby floor pile-up)
+    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 2.0f);
+    CheckGrowthForm(MAP_MEADOW_GROWTH_XERIC_TUSSOCK, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 1.9f);
+    CheckGrowthForm(MAP_MEADOW_GROWTH_ALPINE_MAT, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 1.8f);
+    CheckGrowthForm(MAP_MEADOW_GROWTH_METALLIC_SEDGE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, 1.9f);
+    // Extreme hostile / legacy too-short, too-thin caller bounds must clamp inside hard guardrails
+    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.001f, 9.5f, 0.0001f, 0.45f, 1.2f, true, 2.0f);
+    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.12f, 0.60f, 0.0085f, 0.017f, 1.05f, true, 1.9f);
+    // Custom per-map bounds (Song Quao tall lush meadow & Lam Kinh countryside meadow)
+    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.24f, 0.76f, 0.013f, 0.0205f, 1.08f, true, 2.1f);
+    CheckGrowthForm(MAP_MEADOW_GROWTH_GRASS, 0.22f, 0.60f, 0.0125f, 0.0195f, 1.02f, true, 2.0f);
     // Reeds & Pampas keep dedicated envelopes
     CheckGrowthForm(MAP_MEADOW_GROWTH_REED, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, 1.3f);
     CheckGrowthForm(MAP_MEADOW_GROWTH_PAMPAS, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, 1.4f);

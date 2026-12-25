@@ -280,9 +280,9 @@ static const MapWorldConfig kMauSonConfig = {
             .coLauPlumeTint = {235, 244, 255, 255},
             .grassGrowthForm = MAP_MEADOW_GROWTH_ALPINE_MAT,
             .shrubDrawDistance = 95.0f,
-            .minBladeHeight = 0.12f, .maxBladeHeight = 0.48f,
-            .minBladeWidth = 0.0085f, .maxBladeWidth = 0.0165f,
-            .clumpHeightVariation = 0.95f,
+            .minBladeHeight = 0.20f, .maxBladeHeight = 0.50f,
+            .minBladeWidth = 0.012f, .maxBladeWidth = 0.018f,
+            .clumpHeightVariation = 0.96f,
             .wildflowers = {
                 .seed = 0xA19E55u,
                 .species = {MAP_FLOWER_SPECIES_TUYET_LIEN, MAP_FLOWER_SPECIES_U_LAN,

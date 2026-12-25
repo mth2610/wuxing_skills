@@ -131,7 +131,7 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
                 if (density <= 0.01f || FoliageHash01(seed + 3u) > density) continue;
             }
 
-            const float heightScale = 0.72f + 0.28f * density;
+            const float heightScale = 0.80f + 0.20f * density;
             const float h = Lerp(cfg->minHeight, cfg->maxHeight, FoliageHash01(seed + 4u)) * heightScale;
             const float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u));
             grid->scratch[cell->buildCount++] = (MapMeadowPlacement){
@@ -180,7 +180,7 @@ void MapFoliageGrid_Init(MapFoliageGrid *grid, const MapFoliageGridConfig *cfg)
     if (grid->cfg.spacing < 0.35f) grid->cfg.spacing = 1.05f;
     if (grid->cfg.maxTuftsPerCell <= 0) grid->cfg.maxTuftsPerCell = 1200;
     if (grid->cfg.minSlopeY <= 0.0f) grid->cfg.minSlopeY = 0.72f;
-    if (grid->cfg.minHeight <= 0.0f) grid->cfg.minHeight = 0.24f;
+    if (grid->cfg.minHeight <= 0.0f) grid->cfg.minHeight = 0.30f;
     if (grid->cfg.maxHeight < grid->cfg.minHeight) grid->cfg.maxHeight = grid->cfg.minHeight + 0.28f;
     if (grid->cfg.minRadius <= 0.0f) grid->cfg.minRadius = 0.19f;
     if (grid->cfg.maxRadius < grid->cfg.minRadius) grid->cfg.maxRadius = grid->cfg.minRadius + 0.14f;

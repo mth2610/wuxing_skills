@@ -29,8 +29,9 @@ void main()
     float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
     float range = lMax - lMin;
 
-    // Early exit on low-contrast regions (sky ramps, bloom halos, near-black noise)
-    if (range < max(lMax * (1.0 / 16.0), 1.0 / 32.0))
+    // Early exit on low-contrast & fine texture grain regions so FXAA targets real
+    // silhouette staircases instead of smearing brick, thatch, bark, and grass detail.
+    if (range < max(lMax * (1.0 / 10.0), 1.0 / 24.0))
     {
         if (u_sharpen > 0.001) {
             float cardAvg = (lN + lS + lW + lE) * 0.25;
@@ -57,12 +58,12 @@ void main()
     float lCornersW = lNW + lSW;
     float lCornersE = lNE + lSE;
 
-    // True FXAA 3.11 weighted 3x3 subpixel aliasing filter: smooths 1px grass tips,
-    // thin clothing hems, and isolated subpixel pixels without smearing solid interiors.
+    // Crisp FXAA 3.11 subpixel filter (0.35 cap): tames 1px isolated sparkles without
+    // blurring interior surface textures across the frame (true edges still use full pixelOffset).
     float lAvg3x3 = (2.0 * (lNS + lWE) + lCornersN + lCornersS) * (1.0 / 12.0);
     float subpixA = clamp(abs(lAvg3x3 - lM) / max(range, 1e-4), 0.0, 1.0);
     float subpixB = (-2.0 * subpixA + 3.0) * subpixA * subpixA;
-    float subpixOffset = subpixB * subpixB * 0.75;
+    float subpixOffset = subpixB * subpixB * 0.35;
 
     // 3. Classify edge orientation (horizontal vs vertical)
     float edgeHorz = abs(-2.0 * lW + lCornersW) + abs(-2.0 * lM + lNS) * 2.0 + abs(-2.0 * lE + lCornersE);

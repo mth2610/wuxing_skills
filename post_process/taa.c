@@ -29,15 +29,20 @@ static bool s_hasPrevCamera;
 static Matrix s_currVP, s_prevVP, s_invCurrVP;
 static bool s_hasPrevVP;
 static unsigned int s_idleFrames;
-enum { TAA_MAX_HISTORY = 12, TAA_IDLE_RELEASE_FRAMES = 300 };
+enum { TAA_MAX_HISTORY = 8, TAA_IDLE_RELEASE_FRAMES = 300 };
 static float s_jitterX, s_jitterY;
+static bool s_cameraMoved;
 
-/* 16-sample recentered Halton(2,3) sequence in [-0.5, +0.5] pixels (zero mean) */
-static const Vector2 s_jitter[16] = {
-    { 0.000000f, -0.166667f}, {-0.250000f,  0.166667f}, { 0.250000f, -0.388889f}, {-0.375000f, -0.055556f},
-    { 0.125000f,  0.277778f}, {-0.125000f, -0.277778f}, { 0.375000f,  0.055556f}, {-0.437500f,  0.388889f},
-    { 0.062500f, -0.462963f}, {-0.187500f, -0.129630f}, { 0.312500f,  0.203704f}, {-0.312500f, -0.351852f},
-    { 0.187500f, -0.018519f}, {-0.062500f,  0.314815f}, { 0.437500f, -0.240741f}, {-0.468750f,  0.092593f}
+/* 8-sample recentered Halton(2,3) sequence (zero mean, +/-0.36 px crisp subpixel span) */
+static const Vector2 s_jitter[8] = {
+    { 0.042656f, -0.130000f},
+    {-0.152344f,  0.130000f},
+    { 0.237656f, -0.303333f},
+    {-0.249844f, -0.043333f},
+    { 0.140156f,  0.216667f},
+    {-0.054844f, -0.216667f},
+    { 0.335156f,  0.043333f},
+    {-0.298594f,  0.303333f}
 };
 
 static int SceneFormat(void)
@@ -145,6 +150,15 @@ static bool IsCameraCut(Camera3D a, Camera3D b)
     Vector3 fa = Vector3Normalize(Vector3Subtract(a.target, a.position));
     Vector3 fb = Vector3Normalize(Vector3Subtract(b.target, b.position));
     return Vector3DotProduct(fa, fb) < 0.35f; // >~70 deg snap cut
+}
+
+static bool IsCameraStationary(Camera3D a, Camera3D b)
+{
+    return a.projection == b.projection &&
+           fabsf(a.fovy - b.fovy) < 1e-4f &&
+           DistanceSquared(a.position, b.position) < 1e-8f &&
+           DistanceSquared(a.target, b.target) < 1e-8f &&
+           DistanceSquared(a.up, b.up) < 1e-8f;
 }
 
 static Matrix ComputeViewProj(Camera3D cam, int w, int h)
@@ -300,7 +314,9 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
         TAA_InvalidateHistory();
         s_prevVP = nextVP;
         s_hasPrevVP = false;
+        s_cameraMoved = false;
     } else {
+        s_cameraMoved = !IsCameraStationary(camera, s_prevCamera);
         s_prevVP = s_currVP;
         s_hasPrevVP = true;
     }
@@ -310,13 +326,14 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_currVP = nextVP;
     s_invCurrVP = MatrixInvert(s_currVP);
     SceneTargets_PublishCameraMatrices(s_currVP, s_prevVP, s_hasPrevVP);
+    SceneTargets_RequestDepth();
 
     if (!EnsureTargets()) return;
     s_idleFrames = 0;
     s_frameActive = true;
     s_jitterX = s_jitter[s_frameIdx].x;
     s_jitterY = s_jitter[s_frameIdx].y;
-    s_frameIdx = (s_frameIdx + 1) & 15;
+    s_frameIdx = (s_frameIdx + 1) & 7;
 }
 
 void TAA_GetJitterPixels(float *outJitterX, float *outJitterY)
@@ -364,7 +381,8 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     Texture2D velTex = SceneTargets_GetGBufferVelocity();
     Texture2D flagsTex = SceneTargets_GetGBufferFlags();
     float hasVel = (velTex.id != 0 && flagsTex.id != 0) ? 1.0f : 0.0f;
-    float hasCamReproj = s_hasPrevVP ? 1.0f : 0.0f;
+    // Skip float32 invVP->prevVP roundtrip when the camera pose is stationary
+    float hasCamReproj = (s_hasPrevVP && s_cameraMoved) ? 1.0f : 0.0f;
     Vector3 fwd = Vector3Normalize(Vector3Subtract(s_currCamera.target, s_currCamera.position));
     float jitterUV[2] = {s_jitterX / (float)s_width, s_jitterY / (float)s_height};
 
@@ -386,7 +404,8 @@ Texture2D TAA_Resolve(Texture2D currHdr)
         SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
     }
     if (s_locFastTaps >= 0) {
-        float fastTaps = (GfxQuality_Get() >= GFX_ULTRA) ? 0.0f : 1.0f;
+        // Full 3x3 rounded YCoCg neighborhood on HIGH/ULTRA for crisp diagonal detail
+        float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
         SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
     }
     if (s_locVelocityTex >= 0) SetShaderValueTexture(s_taaShader, s_locVelocityTex, hasVel > 0.5f ? velTex : currHdr);

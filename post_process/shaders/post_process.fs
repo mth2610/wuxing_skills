@@ -250,7 +250,7 @@ void main() {
         // original SDR bound (2 - maxN) shut sharpening down above 2.0.
         float range = max(1.0, Peak(maxN));
         vec3 amp = clamp(min(minN, 2.0 * range - maxN) / max(maxN, vec3(1e-4)), 0.0, 1.0);
-        float k = -0.18 * clamp(u_rcasSharpness, 0.0, 1.0);
+        float k = -0.22 * clamp(u_rcasSharpness, 0.0, 1.0);
         vec3 w4 = sqrt(amp) * k;
         vec3 sharpened = (c + (n + s + e + w) * w4) / (vec3(1.0) + 4.0 * w4);
         vec3 bounded = clamp(sharpened, minN, maxN);

@@ -268,9 +268,9 @@ static const MapWorldConfig kSongQuaoConfig = {
             .coLauPlumeDensity = 0.92f,
             .coLauPlumeTint = {238, 239, 233, 255},
             .shrubDrawDistance = 95.0f,
-            .minBladeHeight = 0.15f, .maxBladeHeight = 0.78f,
-            .minBladeWidth = 0.009f, .maxBladeWidth = 0.019f,
-            .clumpHeightVariation = 1.10f,
+            .minBladeHeight = 0.24f, .maxBladeHeight = 0.76f,
+            .minBladeWidth = 0.013f, .maxBladeWidth = 0.0205f,
+            .clumpHeightVariation = 1.08f,
         },
     },
 

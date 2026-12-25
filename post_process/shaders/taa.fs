@@ -101,12 +101,13 @@ vec3 SampleHistoryCatmullRom(sampler2D tex, vec2 uv, vec2 texel)
     return max(result / max(wSum, 1e-5), vec3(0.0));
 }
 
-// Reproject a pixel's world position from linear view-Z using unjittered camera matrices
+// Reproject a pixel's world position from linear view-Z using unjittered camera matrices.
+// Uses ndc.z = 0.0 (near mid-plane ~2m) instead of far-plane z = 1.0 for high float32 precision.
 vec2 ReprojectStaticUV(vec2 uv, float linearZ)
 {
     vec2 ndc = uv * 2.0 - 1.0;
-    vec4 farP = u_invCurrViewProj * vec4(ndc, 1.0, 1.0);
-    vec3 rayDir = normalize(farP.xyz / max(abs(farP.w), 1e-5) - u_camPos);
+    vec4 midP = u_invCurrViewProj * vec4(ndc, 0.0, 1.0);
+    vec3 rayDir = normalize(midP.xyz / max(abs(midP.w), 1e-5) - u_camPos);
     float cosView = max(dot(rayDir, u_camForward), 0.05);
     vec3 worldPos = u_camPos + rayDir * (linearZ / cosView);
     vec4 prevClip = u_prevViewProj * vec4(worldPos, 1.0);
@@ -116,26 +117,37 @@ vec2 ReprojectStaticUV(vec2 uv, float linearZ)
 
 void main()
 {
-    vec2 srcUV = clamp(fragTexCoord - u_jitterUV, 0.5 * u_texelSize, 1.0 - 0.5 * u_texelSize);
+    // Sample current frame at exact integer texel center (zero bilinear blur!) for native 1:1 TAA.
+    // Only apply +u_jitterUV alignment when temporally upscaling (history res > source res);
+    // rlFrustum(-right - jitX, ...) shifts rendered pixels by +u_jitterUV in UV space.
+    bool isUpscaling = u_historyTexelSize.x > 0.0 && (u_texelSize.x > u_historyTexelSize.x * 1.01);
+    vec2 srcUV = isUpscaling
+                     ? clamp(fragTexCoord + u_jitterUV, 0.5 * u_texelSize, 1.0 - 0.5 * u_texelSize)
+                     : fragTexCoord;
     vec4 currSample = textureLod(texture0, srcUV, 0.0);
     vec3 curr = SafeColor(currSample.rgb, vec3(0.0));
     float alpha = (isnan(currSample.a) || isinf(currSample.a)) ? 1.0 : clamp(currSample.a, -65504.0, 65504.0);
     finalColor = vec4(curr, alpha);
     if (u_firstFrame > 0.5) return;
 
-    // 1. Determine reprojected history UV via 3x3 closest-depth velocity dilation + static camera fallback
+    // 1. Depth neighborhood (for both velocity dilation and jitter-safe depth-interval disocclusion)
     vec2 prevUV = fragTexCoord;
     float dCurr = (u_depthValid > 0.5) ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : 1000.0;
+    float dMin = dCurr, dMax = dCurr;
     float closestDepth = dCurr;
     vec2 closestUV = fragTexCoord;
     if (u_depthValid > 0.5) {
         vec2 dStep = max(u_depthTexelSize, u_texelSize);
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                if (dx == 0 && dy == 0) continue;
-                vec2 q = clamp(fragTexCoord + vec2(float(dx), float(dy)) * dStep, vec2(0.0), vec2(1.0));
-                float dn = textureLod(u_currDepthTex, q, 0.0).r;
-                if (dn > 0.01 && dn < closestDepth) {
+        vec2 dOffs[4] = vec2[4](
+            vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
+        );
+        for (int k = 0; k < 4; ++k) {
+            vec2 q = clamp(fragTexCoord + dOffs[k] * dStep, vec2(0.0), vec2(1.0));
+            float dn = textureLod(u_currDepthTex, q, 0.0).r;
+            if (dn > 0.01) {
+                dMin = min(dMin, dn);
+                dMax = max(dMax, dn);
+                if (dn < closestDepth) {
                     closestDepth = dn;
                     closestUV = q;
                 }
@@ -154,12 +166,13 @@ void main()
         }
     }
     if (!usedVelocity && u_hasCameraReproj > 0.5) {
-        if (u_depthValid > 0.5 && closestDepth > 0.01 && closestDepth < 500.0) {
-            prevUV = ReprojectStaticUV(fragTexCoord, closestDepth);
+        // Use this pixel's own depth (dCurr), not foreground-dilated neighbor depth, so
+        // background pixels next to foreground silhouettes reproject accurately.
+        if (u_depthValid > 0.5 && dCurr > 0.01 && dCurr < 500.0) {
+            prevUV = ReprojectStaticUV(fragTexCoord, dCurr);
         } else {
-            // Sky / infinite depth: rotation-only reprojection via far plane
-            vec4 farP = u_invCurrViewProj * vec4(fragTexCoord * 2.0 - 1.0, 1.0, 1.0);
-            vec3 rayDir = normalize(farP.xyz / max(abs(farP.w), 1e-5) - u_camPos);
+            vec4 midP = u_invCurrViewProj * vec4(fragTexCoord * 2.0 - 1.0, 0.0, 1.0);
+            vec3 rayDir = normalize(midP.xyz / max(abs(midP.w), 1e-5) - u_camPos);
             vec4 prevClip = u_prevViewProj * vec4(u_camPos + rayDir * 800.0, 1.0);
             prevUV = (prevClip.w > 1e-5) ? ((prevClip.xy / prevClip.w) * 0.5 + 0.5) : vec2(-1.0);
         }
@@ -222,15 +235,15 @@ void main()
         roundHi = 0.5 * (hi + crossHi);
     }
 
-    // 3. Reprojected depth disocclusion check
+    // 3. Reprojected depth-interval disocclusion check (jitter-safe at silhouettes)
     float depthReactive = 0.0;
     if (u_depthValid > 0.5) {
         float dPrev = textureLod(u_prevDepthTex, prevUV, 0.0).r;
         bool pValid = dPrev > 0.01 && dPrev < 220.0;
-        bool cValid = dCurr > 0.01 && dCurr < 220.0;
+        bool cValid = dMin > 0.01 && dMax < 220.0;
         if (pValid && cValid) {
-            float relDepth = abs(dCurr - dPrev) / max(min(dCurr, dPrev), 0.5);
-            // Slightly looser tolerance during fast camera motion to avoid thin-edge false triggers
+            float dDist = max(dMin - dPrev, max(dPrev - dMax, 0.0));
+            float relDepth = dDist / max(min(dMin, dPrev), 0.5);
             float tolLo = mix(0.030, 0.065, clamp(motionMag * 0.15, 0.0, 1.0));
             depthReactive = smoothstep(tolLo, tolLo * 2.5, relDepth);
         } else if (pValid != cValid) {
@@ -238,24 +251,24 @@ void main()
         }
     }
 
-    // 4. Variance-box ray clipping + motion/reactive blend control
+    // 4. Crisp variance-box ray clipping + responsive motion/reactive blend control
     vec3 histYCoCg = RGBToYCoCg(Compress(hist));
-    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.022));
-    float ldrReactive = smoothstep(2.4, 4.5, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.020));
+    float ldrReactive = smoothstep(2.0, 4.0, max(normDelta.x, max(normDelta.y, normDelta.z)));
     float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
                         smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
     float hardReactive = max(max(hdrReactive, depthReactive), reactiveMask);
-    float motionTighten = clamp(motionMag * 0.08, 0.0, 0.65);
-    float gamma = mix(1.45, 0.78, max(hardReactive, motionTighten));
+    float motionTighten = clamp(motionMag * 0.14, 0.0, 0.78);
+    float gamma = mix(1.12, 0.72, max(hardReactive, motionTighten));
 
     vec3 low  = min(center, max(roundLo, mean - gamma * sigma));
     vec3 high = max(center, min(roundHi, mean + gamma * sigma));
     vec3 clipped = ClipHistory(center, histYCoCg, low, high);
 
-    // Base accumulation: steady 1/8..1/12; raises smoothly under camera motion or reactive VFX
-    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 10.0);
-    float motionAlpha = clamp(motionMag * 0.025, 0.0, 0.22);
-    float alphaBlend = clamp(max(baseAlpha + motionAlpha, max(hardReactive * 0.75, ldrReactive * 0.30)), 0.08, 0.92);
+    // Responsive accumulation: steady 1/6 (~16.7% current) for crisp AA; rises quickly under motion
+    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 6.0);
+    float motionAlpha = clamp(motionMag * 0.055, 0.0, 0.34);
+    float alphaBlend = clamp(max(baseAlpha + motionAlpha, max(hardReactive * 0.78, ldrReactive * 0.34)), 0.14, 0.92);
 
     vec3 blendedYCoCg = mix(clipped, center, alphaBlend);
     vec3 resolved = Decompress(YCoCgToRGB(blendedYCoCg));

@@ -271,9 +271,9 @@ static const MapWorldConfig kNinhThuanConfig = {
             .coLauPlumeTint = {240, 224, 186, 255},
             .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
             .shrubDrawDistance = 105.0f,
-            .minBladeHeight = 0.14f, .maxBladeHeight = 0.64f,
-            .minBladeWidth = 0.0085f, .maxBladeWidth = 0.017f,
-            .clumpHeightVariation = 1.05f,
+            .minBladeHeight = 0.22f, .maxBladeHeight = 0.62f,
+            .minBladeWidth = 0.012f, .maxBladeWidth = 0.0185f,
+            .clumpHeightVariation = 1.04f,
             .wildflowers = {
                 .seed = 0xD35F10u,
                 .species = {MAP_FLOWER_SPECIES_SA_LIEN, MAP_FLOWER_SPECIES_HOANG_THU,

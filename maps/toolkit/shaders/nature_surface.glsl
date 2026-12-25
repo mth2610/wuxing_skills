@@ -320,11 +320,12 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     // lower leaf while dry stems retain their warm straw gradient.
     vec3 rootSubstrateTone = mix(baseColor, vec3(0.53, 0.62, 0.73), frostNeutral);
 
-    if (distSq < 81.0 && antiShimmer < 1.0) {
-        float closeDetail = (1.0 - distSq * (1.0 / 81.0)) * (1.0 - antiShimmer);
-        float vein = 1.0 - 0.065 * abs(sin(u * 9.424778)) * closeDetail;
-        float edgeRoll = 1.0 - 0.085 * (u * u) * closeDetail;
-        baseColor *= vein * edgeRoll;
+    if (distSq < 100.0 && antiShimmer < 1.0) {
+        float closeDetail = (1.0 - distSq * 0.01) * (1.0 - antiShimmer);
+        float midrib = 1.0 - 0.070 * exp(-absU * 5.5) * (1.0 - h * 0.45) * closeDetail;
+        float vein = 1.0 - 0.045 * abs(sin(u * 9.424778)) * closeDetail;
+        float marginLift = 1.0 + 0.050 * (u * u) * smoothstep(0.15, 0.78, h) * closeDetail;
+        baseColor *= midrib * vein * marginLift;
     }
 
     if (dryness > 0.001 || scorch > 0.001) {
@@ -386,26 +387,26 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     // Lift root darkness smoothly starting at 18.0m while preserving frost-sedge silver-blue palette
     float distRootLift = FastRamp(18.0, 40.0, distToCam);
-    float rootBlend = (1.0 - FastRamp(0.0, 0.34, h)) * mix(0.42, 0.14, distRootLift);
+    float rootBlend = (1.0 - FastRamp(0.0, 0.30, h)) * mix(0.36, 0.14, distRootLift);
     baseColor = mix(baseColor, rootSubstrateTone, rootBlend);
     // Keep each biome's authored colour and surface state at distance.
-    // Compress the extreme green/yellow highlights of unresolved blades.
+    // Preserve rich fresh chroma up close while compressing unresolved distant variance.
     float bladeLuma = dot(baseColor, vec3(0.2126, 0.7152, 0.0722));
     float lush = (1.0 - frostNeutral) * (1.0 - max(dryness, scorch));
-    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.10 + 0.14 * distRootLift));
+    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.04 + 0.13 * distRootLift));
 
     vec3 skyAmbient = clamp(u_ambientColor * vec3(1.20, 1.24, 1.38), 0.0, 1.0);
     vec3 groundBounce = clamp(u_ambientColor * mix(u_groundBounceTint, vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
-    vec3 bounceOffset = mix(mix(vec3(0.042, 0.068, 0.032), vec3(0.052, 0.042, 0.026), dryness),
+    vec3 bounceOffset = mix(mix(vec3(0.048, 0.078, 0.036), vec3(0.052, 0.042, 0.026), dryness),
                             vec3(0.042, 0.048, 0.058), frostNeutral);
-    vec3 greenBounce = baseColor * (u_ambientColor * 1.35 + bounceOffset);
+    vec3 greenBounce = baseColor * (u_ambientColor * 1.40 + bounceOffset);
     float reflected = max(frostNeutral, dryness) * (1.0 - scorch);
-    vec3 ambientGround = mix(groundBounce, greenBounce, mix(0.62, 0.24, reflected));
+    vec3 ambientGround = mix(groundBounce, greenBounce, mix(0.66, 0.24, reflected));
     vec3 ambient = mix(ambientGround, skyAmbient, n.y * 0.5 + 0.5);
 
-    float rootAO = mix(mix(mix(0.74, 0.91, reflected), 0.92, distRootLift), 1.0, smoothstep(0.0, 0.40, h));
-    // Limit sky exposure within the crown, retaining sun on the tips.
-    ambient *= 1.0 - lush * (0.13 + 0.14 * (1.0 - h));
+    float rootAO = mix(mix(mix(0.78, 0.91, reflected), 0.92, distRootLift), 1.0, smoothstep(0.0, 0.38, h));
+    // Gentle self-occlusion within the lower crown while keeping roots grounded, never charcoal-black.
+    ambient *= 1.0 - lush * (0.06 + 0.10 * (1.0 - h));
     vec3 lit = baseColor * ambient * rootAO;
 
     if (archWindow > 0.005 && specScale > 0.01) {
@@ -459,10 +460,10 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 float sinTH16 = sinTH8 * sinTH8;
                 float sinTHBroad = mix(sinTH16, sinTH4, distRoughness);
 
-                vec3 primarySheen   = mix(baseColor, vec3(0.98, 0.96, 0.82), 0.65) * (sinTH8 * 0.095);
-                vec3 secondaryGlint = mix(baseColor, vec3(0.98, 0.96, 0.88), 0.50) * (sinTHBroad * 0.052 * (1.0 - distRoughness * 0.75));
+                vec3 primarySheen   = mix(baseColor, vec3(0.98, 0.96, 0.82), 0.65) * (sinTH8 * 0.115);
+                vec3 secondaryGlint = mix(baseColor, vec3(0.98, 0.96, 0.88), 0.50) * (sinTHBroad * 0.058 * (1.0 - distRoughness * 0.75));
                 vec3 anisoSpec = (primarySheen + secondaryGlint) * (specAA * max(NdotH + 0.20, 0.0));
-                float waxySpec = FastPow32(NdotH) * (0.045 * h) * specAA * (1.0 - distRoughness);
+                float waxySpec = FastPow32(NdotH) * (0.048 * h) * specAA * (1.0 - distRoughness);
                 specHighlight = anisoSpec + vec3(waxySpec * 0.34) * baseColor;
             }
 
@@ -475,12 +476,12 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 float backLight = max(-dot(faceNormal, modelLightDir), 0.0);
                 float forwardLobe = forwardScatter * forwardScatter * (0.85 + 0.55 * forwardScatter);
                 float backLobe = FastPow2(backLight) * (0.42 + 0.65 * forwardScatter);
-                float edgeThinness = 0.64 + 0.36 * absU;
-                float transmission = (backLobe * 0.65 + forwardLobe * 0.95 * (0.30 + 0.70 * h)) * sssWindow * edgeThinness * sssScale;
-                vec3 sssTint = mix(mix(vec3(1.16, 1.18, 0.62), vec3(1.14, 0.98, 0.64), dryness),
+                float edgeThinness = 0.60 + 0.40 * absU;
+                float transmission = (backLobe * 0.68 + forwardLobe * 1.02 * (0.30 + 0.70 * h)) * sssWindow * edgeThinness * sssScale;
+                vec3 sssTint = mix(mix(vec3(1.20, 1.24, 0.56), vec3(1.14, 0.98, 0.64), dryness),
                                    vec3(0.92, 1.06, 1.22), frostNeutral);
-                vec3 sssOffset = mix(vec3(0.026, 0.034, 0.014), vec3(0.024, 0.018, 0.008), dryness);
-                jadeTrans = (baseColor * sssTint + sssOffset * sssScale) * (transmission * 0.96);
+                vec3 sssOffset = mix(vec3(0.030, 0.040, 0.015), vec3(0.024, 0.018, 0.008), dryness);
+                jadeTrans = (baseColor * sssTint + sssOffset * sssScale) * (transmission * 1.12);
             }
 
             float diffuseLobe = wrapped * (0.44 + 0.52 * wrapped);

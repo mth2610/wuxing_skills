@@ -459,17 +459,17 @@ typedef struct
 } MapGrassCondition;
 
 // Canonical grass blade dimension guardrails (1 unit = 1 metre).
-// Enforced inside MapProp_CreateMeadow so blades are never microscopic or oversized
-// and always preserve a slender, graceful silhouette with rich per-clump height variation.
-#define MAP_GRASS_BLADE_MIN_HEIGHT_DEFAULT  0.14f
-#define MAP_GRASS_BLADE_MAX_HEIGHT_DEFAULT  0.76f
-#define MAP_GRASS_BLADE_MIN_WIDTH_DEFAULT   0.009f
-#define MAP_GRASS_BLADE_MAX_WIDTH_DEFAULT   0.019f
+// Enforced inside MapProp_CreateMeadow so blades are never subpixel-thin or stubby-short
+// while always preserving a slender, graceful silhouette with rich per-clump height variation.
+#define MAP_GRASS_BLADE_MIN_HEIGHT_DEFAULT  0.22f
+#define MAP_GRASS_BLADE_MAX_HEIGHT_DEFAULT  0.68f
+#define MAP_GRASS_BLADE_MIN_WIDTH_DEFAULT   0.0125f
+#define MAP_GRASS_BLADE_MAX_WIDTH_DEFAULT   0.0195f
 
-#define MAP_GRASS_BLADE_HEIGHT_HARD_MIN     0.10f
-#define MAP_GRASS_BLADE_HEIGHT_HARD_MAX     0.95f
-#define MAP_GRASS_BLADE_WIDTH_HARD_MIN      0.007f
-#define MAP_GRASS_BLADE_WIDTH_HARD_MAX      0.024f
+#define MAP_GRASS_BLADE_HEIGHT_HARD_MIN     0.20f
+#define MAP_GRASS_BLADE_HEIGHT_HARD_MAX     0.78f
+#define MAP_GRASS_BLADE_WIDTH_HARD_MIN      0.012f
+#define MAP_GRASS_BLADE_WIDTH_HARD_MAX      0.021f
 
 #define MAP_REED_BLADE_MIN_HEIGHT_DEFAULT   0.38f
 #define MAP_REED_BLADE_MAX_HEIGHT_DEFAULT   1.42f

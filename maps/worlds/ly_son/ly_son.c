@@ -245,9 +245,9 @@ static const MapWorldConfig kLySonConfig = {
             .botanicalVariation = 0.85f,
             .grassGrowthForm = MAP_MEADOW_GROWTH_XERIC_TUSSOCK,
             .shrubDrawDistance = 95.0f,
-            .minBladeHeight = 0.14f, .maxBladeHeight = 0.62f,
-            .minBladeWidth = 0.0085f, .maxBladeWidth = 0.017f,
-            .clumpHeightVariation = 1.05f,
+            .minBladeHeight = 0.22f, .maxBladeHeight = 0.62f,
+            .minBladeWidth = 0.012f, .maxBladeWidth = 0.0185f,
+            .clumpHeightVariation = 1.04f,
             .wildflowers = {
                 .seed = 0xB146A4u,
                 .species = {MAP_FLOWER_SPECIES_BI_NGAN, MAP_FLOWER_SPECIES_HOA_LIEN,

@@ -331,33 +331,33 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float tasselTaper = (t > 0.75) ? max(0.24, 1.0 - (t - 0.75) * 3.0) : 1.0;
         profile = stalk * tasselTaper;
     } else if (biomeForm == 1) {
-        float sheath = 0.88 + 0.10 * (1.0 - smoothstep(0.0, 0.20, t));
-        float taper = max(0.09, 1.0 - 0.48 * t - 0.43 * t2);
+        float sheath = 0.90 + 0.06 * (1.0 - smoothstep(0.0, 0.16, t));
+        float taper = max(0.05, 1.0 - 0.30 * t - 0.44 * t2 - 0.21 * t2 * t);
         profile = sheath * taper;
     } else if (biomeForm == 2) {
-        float sheath = 0.98 + 0.08 * (1.0 - smoothstep(0.0, 0.20, t));
-        float taper = max(0.11, 1.0 - 0.40 * t - 0.49 * t2);
+        float sheath = 0.96 + 0.06 * (1.0 - smoothstep(0.0, 0.16, t));
+        float taper = max(0.06, 1.0 - 0.26 * t - 0.46 * t2 - 0.22 * t2 * t);
         profile = sheath * taper;
     } else if (biomeForm == 3) {
-        float lancet = 0.90 + 0.18 * sinPiT;
-        float taper = max(0.09, 1.0 - 0.44 * t - 0.47 * t2);
+        float lancet = 0.92 + 0.12 * sinPiT;
+        float taper = max(0.05, 1.0 - 0.28 * t - 0.45 * t2 - 0.22 * t2 * t);
         profile = lancet * taper;
     } else {
-        float sheath = 0.96 + 0.08 * (1.0 - smoothstep(0.0, 0.20, t));
-        float taper = max(0.10, 1.0 - 0.36 * t - 0.54 * t2);
+        float sheath = 0.96 + 0.05 * (1.0 - smoothstep(0.0, 0.16, t));
+        float taper = max(0.05, 1.0 - 0.24 * t - 0.48 * t2 - 0.23 * t2 * t);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.50 * profile;
-    float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.105) * sinPiT;
+    float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.115) * sinPiT;
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    // Preserve thin, tapered grass silhouettes. A constant pixel floor alone
-    // turns the shortest distant shoots into broad, square fans.
+    // Preserve slender, cleanly tapered grass silhouettes at distance without
+    // letting narrow shoots snap into subpixel wires or broad square fans.
     float minHalfWidth = distToCam * 0.00080;
     if (!isReed && !isSeedhead) {
-        float support = min(distToCam * 0.00056, p1.w * 1.25);
-        minHalfWidth = support * (1.0 - 0.58 * smoothstep(0.45, 1.0, t));
+        float support = min(distToCam * 0.00056, p1.w * 1.15);
+        minHalfWidth = support * (1.0 - 0.68 * smoothstep(0.38, 1.0, t));
     }
     halfWidth = max(halfWidth, minHalfWidth);
 
@@ -408,22 +408,22 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     }
 
     float bladeHash = fract(float(localBlade) * 0.6180339 + p0.w * 1.73205);
-    float tierShade = (localBlade < 2) ? 1.04 : ((localBlade < 4) ? 0.99 : 0.94);
-    float bladeTone = (0.95 + 0.10 * bladeHash) * tierShade;
+    float tierShade = (localBlade < 2) ? 1.05 : ((localBlade < 4) ? 1.00 : 0.95);
+    float bladeTone = (0.94 + 0.13 * bladeHash) * tierShade;
 
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
-    vec3 hueVar = mix(vec3(0.95, 1.02, 0.96), vec3(1.06, 1.02, 0.86), bladeHash);
+    vec3 hueVar = mix(vec3(0.93, 1.04, 0.95), vec3(1.10, 1.04, 0.82), bladeHash);
     bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
     if (green) tipNorm *= hueVar;
-    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
-    if (green) viridianMid *= vec3(0.96, 1.06, 0.92);
+    vec3 viridianMid = mix(rootNorm, tipNorm, 0.58);
+    if (green) viridianMid *= vec3(0.96, 1.08, 0.92);
 
-    float lowerMix = smoothstep(0.0, 0.38, t);
-    float upperMix = smoothstep(0.28, 0.86, t);
+    float lowerMix = smoothstep(0.0, 0.42, t);
+    float upperMix = smoothstep(0.32, 0.88, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    float baseOcclusion = mix(0.92, 1.0, smoothstep(0.0, 0.24, t));
+    float baseOcclusion = mix(0.92, 1.0, smoothstep(0.0, 0.26, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);

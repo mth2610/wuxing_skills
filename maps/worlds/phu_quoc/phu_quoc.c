@@ -274,9 +274,9 @@ static const MapWorldConfig kPhuQuocConfig = {
             .coLauPlumeTint = {244, 238, 220, 255},
             .grassGrowthForm = MAP_MEADOW_GROWTH_METALLIC_SEDGE,
             .shrubDrawDistance = 95.0f,
-            .minBladeHeight = 0.14f, .maxBladeHeight = 0.66f,
-            .minBladeWidth = 0.009f, .maxBladeWidth = 0.018f,
-            .clumpHeightVariation = 1.05f,
+            .minBladeHeight = 0.22f, .maxBladeHeight = 0.66f,
+            .minBladeWidth = 0.0125f, .maxBladeWidth = 0.019f,
+            .clumpHeightVariation = 1.04f,
             .wildflowers = {
                 .seed = 0xC49F12u,
                 .species = {MAP_FLOWER_SPECIES_KIM_CUC, MAP_FLOWER_SPECIES_KIM_NGAN,

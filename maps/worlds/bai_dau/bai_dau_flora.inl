@@ -352,8 +352,8 @@ static void CreateVillageFlora(void)
                 if (nearRoad && UnitHash(seed + 199u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
                     const float z = zCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 19u));
-                    const float h = (nearRoad ? 0.12f : 0.15f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
-                    const float r = 0.16f + 0.13f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
+                    const float h = (nearRoad ? 0.24f : 0.28f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
+                    const float r = 0.18f + 0.14f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
                     grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
                 }
             }
@@ -368,8 +368,8 @@ static void CreateVillageFlora(void)
                 if (nearRoad && UnitHash(seed + 211u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
                     const float x = xCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
-                    const float h = (nearRoad ? 0.12f : 0.15f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
-                    const float r = 0.16f + 0.13f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
+                    const float h = (nearRoad ? 0.24f : 0.28f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
+                    const float r = 0.18f + 0.14f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
                     grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
                 }
             }
@@ -384,8 +384,8 @@ static void CreateVillageFlora(void)
                 if (UnitHash(seed + (uint32_t)(side + 4) * 31u) < 0.36f) continue;
                 const float z = st.z + (float)side * (st.halfWidth + 0.12f + 0.58f * UnitHash(seed + (uint32_t)(side + 5) * 19u));
                 if (VillageRoadClearance(x, z) < 0.15f) continue;
-                const float h = 0.11f + 0.20f * UnitHash(seed + (uint32_t)(side + 6) * 41u);
-                const float r = 0.14f + 0.11f * UnitHash(seed + (uint32_t)(side + 8) * 67u);
+                const float h = 0.24f + 0.22f * UnitHash(seed + (uint32_t)(side + 6) * 41u);
+                const float r = 0.17f + 0.12f * UnitHash(seed + (uint32_t)(side + 8) * 67u);
                 grass[grassCount++] = VillageTuft((Vector3){x, GetGroundHeightLamKinhMap(x, z), z}, h, r, seed + (uint32_t)(side + 3));
             }
         }
@@ -458,11 +458,11 @@ static void CreateVillageFlora(void)
                         MAP_FLOWER_SPECIES_U_LAN, MAP_FLOWER_SPECIES_HUAN_Y},
             .exclude = VillageFlowerExcluded,
         },
-        .grassRootColor = {34, 42, 28, 255},
-        .grassTipColor = {80, 91, 57, 255},
+        .grassRootColor = {42, 56, 30, 255},
+        .grassTipColor = {104, 126, 68, 255},
         .bladesPerClump = 7,
         .bladeSegments = 4,
-        .bladeWidthScale = 0.12f,
+        .bladeWidthScale = 0.135f,
         .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
         .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 9.0f,
         .packedAtlas = true,
@@ -473,7 +473,7 @@ static void CreateVillageFlora(void)
         .shadowDistance = 22.0f,
         .reedRootColor = {31, 45, 21, 255},
         .reedTipColor = {92, 110, 58, 255},
-        .botanicalVariation = 0.48f,
+        .botanicalVariation = 0.56f,
         .enableCoLauPlumes = true,
         .coLauOnReeds = true,
         .coLauPlumeDensity = 0.68f,
@@ -481,11 +481,11 @@ static void CreateVillageFlora(void)
         .shrubPlacements = shrubs,
         .shrubCount = shrubCount,
         .shrubDrawDistance = 89.0f,
-        .minBladeHeight = 0.13f,
+        .minBladeHeight = 0.22f,
         .maxBladeHeight = 0.60f,
-        .minBladeWidth = 0.0085f,
-        .maxBladeWidth = 0.017f,
-        .clumpHeightVariation = 1.05f,
+        .minBladeWidth = 0.0125f,
+        .maxBladeWidth = 0.0195f,
+        .clumpHeightVariation = 1.02f,
     });
     s_terrainGrain = CreateTerrainGrain(grass, s_flora.valleyGrassCount);
     MemFree(grass);

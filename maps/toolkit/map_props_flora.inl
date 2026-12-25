@@ -737,7 +737,7 @@ int MapFlora_GenerateMeadowPlacements(
         {
             float moisture = config.moistureFn(cx, cz, config.densityUserData);
             float growth = 0.45f * fminf(1.0f, fmaxf(0.0f, moisture)) + 0.55f * MapFlora_MeadowPatch(cx, cz);
-            clump->height *= 0.38f + 0.48f * growth;
+            clump->height *= 0.54f + 0.46f * growth;
         }
         if (config.heightScaleFn)
         {
@@ -757,13 +757,13 @@ int MapFlora_GenerateMeadowPlacements(
                     z < config.minBounds.y || z > config.maxBounds.y ||
                     !(config.densityFn(x, z, config.densityUserData) > 0.0f))
                 {
-                    clump->height *= 0.58f + 0.30f * clump->phase + 0.12f * hash;
-                    clump->radius *= 0.78f + 0.18f * clump->phase;
+                    clump->height *= 0.66f + 0.24f * clump->phase + 0.10f * hash;
+                    clump->radius *= 0.82f + 0.16f * clump->phase;
                     break;
                 }
             }
         }
-        clump->height = fmaxf(0.20f, fminf(clump->height, 0.85f));
+        clump->height = fmaxf(0.26f, fminf(clump->height, 0.82f));
         outPlacements[writeCount++] = *clump;
     }
 

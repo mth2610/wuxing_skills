@@ -202,10 +202,17 @@ Debugging lessons learned in post-processing. Format: **Symptom → Cause → Ru
 - **Cause:** `bloom_bright.fs` evaluated thresholds using raw `local.exposure` without `u_exposureTex` (`autoExposure`), picked bleached white-core `peakCol` for 65% of halo RGB, and `post_process.fs` added bloom purely additively onto `HDR ~ 1.0` snow where ACES slope is compressed 5×.
 - **Rule:** Bind `u_exposureTex` + `u_autoExposure` into `bloom_bright.fs`, lift thresholds gently for achromatic diffuse snow, separate peak thin-emitter energy from corona chromaticity (`chromaMatchedPeak`), and apply the chroma-weighted optical glare veil (`u_bloomVeil`) only on bright backgrounds (`bgLum > 0.28`, zero change on dark arenas). Guard: `core/tests/vfx_snow_radiance_contract_test.c`.
 
+### Anti-aliasing blurs fine textures (wrong-sign TAA un-jitter + aggressive FXAA subpix)
+
+- **Symptom:** Enabling TAA drops high-frequency image sharpness by 55–64% even on a stationary camera (roof thatch, stonework, and grass look out of focus); enabling FXAA drops sharpness by 29–40%.
+- **Cause:** Five compounding defects: (1) `taa.fs` sampled `texture0` at `fragTexCoord - u_jitterUV`, which both inverted `rlFrustum(-right - jitX, ...)`'s `+u_jitterUV` shift (doubling jitter to `±0.94 px`) and bilinearly blurred every current-frame tap; (2) `taa.fs` reprojected static pixels through a far-plane `z=1.0` raycast using foreground-dilated `closestDepth` even on stationary frames; (3) `taa.c` used 5-tap cross bounds on `GFX_HIGH`, loose `gamma=1.45`, and 10-frame lag without requesting depth when GTAO was off; (4) composite RCAS defaulted to `0.12 * 0.18 = 0.022` (nearly off); (5) `fxaa.fs` used `1/16` edge threshold and `0.75` subpix blur with zero native CAS recovery.
+- **Rule:** Sample native 1:1 TAA at exact `fragTexCoord` (only apply `+u_jitterUV` when upscaling), skip camera reprojection on stationary poses, reconstruct static rays from well-conditioned `ndc.z=0.0` using pixel-own `dCurr`, restore 5-tap depth-interval `[dMin, dMax]` disocclusion and 3×3 YCoCg bounds on `>= GFX_HIGH`, drive zero-ringing composite RCAS at `0.55` (`k=-0.22`) for settled TAA, and keep FXAA at `1/10` / `1/24` thresholds, `0.35` subpix cap, and gentle edge-protected CAS (`0.18`).
+
 ## Patch Log
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-25 | Antigravity | TAA wrong-sign un-jitter blur, reprojection precision, RCAS & crisp FXAA | `post_process/taa.c`, `shaders/taa.fs`, `shaders/fxaa.fs`, `post_fx.c`, `shaders/post_process.fs` | Ground-truth |
 | 2026-12-03 | Codex | Simulated gas compositor location | `environment/volumetric/volumetric_gas.c` | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA during camera movement | scene_targets.c, taa.c, shaders/taa.fs | Ground-truth |
 | 2026-12-01 | Antigravity | Stationary-camera TAA foliage ghosting | post_process/taa.c, post_process/shaders/taa.fs | Ground-truth |
