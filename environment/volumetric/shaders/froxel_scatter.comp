@@ -1,0 +1,47 @@
+#version 450
+
+// AAA Phase 6 — Froxel Fog Pass 3: Front-to-Back Beer-Lambert Scatter Integration.
+// One thread per (x,y) froxel column marches z = 0..gridZ-1 and writes cumulative
+// (inScatteredLight.rgb, transmittance.a) for O(1) lookup by opaques, water, and VFX!
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image3D u_outScatter;
+
+uniform sampler3D u_mediaVol;
+uniform ivec4 u_gridDims;
+uniform vec4  u_depthMeta; // x=near, y=far, z=log(far/near)
+
+float SliceZ(float sliceF, float countZ, float nearP, float logRatio) {
+    return nearP * exp(logRatio * (sliceF / countZ));
+}
+
+void main() {
+    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    if (xy.x >= u_gridDims.x || xy.y >= u_gridDims.y) return;
+
+    vec2 uv = (vec2(xy) + 0.5) / vec2(u_gridDims.xy);
+    float countZ = float(u_gridDims.z);
+
+    vec3 accumLight = vec3(0.0);
+    float transmittance = 1.0;
+
+    for (int z = 0; z < 64; ++z) {
+        if (z >= u_gridDims.z) break;
+        float z0 = SliceZ(float(z),     countZ, u_depthMeta.x, u_depthMeta.z);
+        float z1 = SliceZ(float(z + 1), countZ, u_depthMeta.x, u_depthMeta.z);
+        float dz = max(z1 - z0, 0.01);
+
+        vec4 media = texture(u_mediaVol, vec3(uv, (float(z) + 0.5) / countZ));
+        vec3 S = media.rgb;
+        float sigmaT = max(media.a, 1e-6);
+
+        float sliceT = exp(-sigmaT * dz);
+        vec3 sliceInt = (S - S * sliceT) / sigmaT;
+        accumLight += transmittance * sliceInt;
+        transmittance *= sliceT;
+        // Maintain visual transmittance floor matching volumetric_fog.h
+        float clampedT = max(transmittance, 0.20);
+        imageStore(u_outScatter, ivec3(xy, z), vec4(accumLight, clampedT));
+    }
+}

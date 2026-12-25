@@ -1,0 +1,92 @@
+#version 450
+
+// AAA Phase 6 — Froxel Fog Pass 1: Density + Sun Shadow + Clustered Light Injection.
+// Writes RGBA16F (rgb = single-scattered radiance per meter, a = extinction coeff sigma_t).
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct FroxelLight {
+    vec4 posRadius;
+    vec4 colorIntensity;
+    vec4 dirSpot;
+    vec4 extra;
+};
+
+layout(std430, binding = 0) readonly buffer FroxelLightBuf { FroxelLight b_lights[]; };
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image3D u_outMedia;
+
+uniform sampler2D u_shadowMap;
+uniform mat4  u_invViewProj;
+uniform mat4  u_lightVP;
+uniform vec3  u_camPos;
+uniform vec3  u_sunDir;
+uniform vec3  u_sunColor;
+uniform vec3  u_fogColor;
+uniform ivec4 u_gridDims;   // x, y, z, lightCount
+uniform vec4  u_depthMeta;  // x=near, y=far, z=log(far/near), w=time
+uniform vec4  u_fogMeta;    // x=density, y=heightFalloff, z=baseAlt, w=mieG
+uniform vec4  u_sigMeta;    // x=enableSigmoid, y=layerAlt, z=layerThick, w=layerDensity
+uniform float u_shadowEnabled;
+
+float Froxel_PhaseHG(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001), 1.5));
+}
+
+float Froxel_SliceToDepth(float sliceF, float countZ, float nearP, float logRatio) {
+    return nearP * exp(logRatio * (sliceF / countZ));
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
+    if (id.x >= u_gridDims.x || id.y >= u_gridDims.y || id.z >= u_gridDims.z) return;
+
+    vec2 uv = (vec2(id.xy) + 0.5) / vec2(u_gridDims.xy);
+    float z = Froxel_SliceToDepth(float(id.z) + 0.5, float(u_gridDims.z), u_depthMeta.x, u_depthMeta.z);
+
+    vec4 ndcFar = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wFar = u_invViewProj * ndcFar;
+    vec3 rayDir = normalize(wFar.xyz / max(wFar.w, 1e-5) - u_camPos);
+    vec3 worldPos = u_camPos + rayDir * z;
+
+    // 1. Exponential height + sigmoid valley blanket density
+    float h = max(worldPos.y - u_fogMeta.z, -20.0);
+    float density = u_fogMeta.x * exp(-max(u_fogMeta.y, 0.0) * max(h, 0.0));
+    if (u_sigMeta.x > 0.5) {
+        float diff = (worldPos.y - u_sigMeta.y) / max(u_sigMeta.z, 0.1);
+        density += (1.0 / (1.0 + diff * diff)) * u_sigMeta.w * 0.04;
+    }
+    density = clamp(density, 0.0, 0.25);
+
+    // 2. Directional sun visibility via shadow map (creates crisp volumetric god-rays!)
+    float sunVis = 1.0;
+    if (u_shadowEnabled > 0.5) {
+        vec4 ls = u_lightVP * vec4(worldPos, 1.0);
+        vec3 proj = (ls.xyz / max(ls.w, 1e-5)) * 0.5 + 0.5;
+        if (proj.x > 0.0 && proj.x < 1.0 && proj.y > 0.0 && proj.y < 1.0 && proj.z > 0.0 && proj.z < 1.0) {
+            float d = texture(u_shadowMap, proj.xy).r;
+            sunVis = step(proj.z - 0.0025, d);
+        }
+    }
+
+    float phase = Froxel_PhaseHG(dot(rayDir, normalize(u_sunDir)), clamp(u_fogMeta.w, 0.15, 0.88));
+    vec3 scatter = u_fogColor * 0.35 + u_sunColor * (sunVis * phase * 2.2);
+
+    // 3. Clustered Point/Spot/Capsule Spell & Lantern Scattering
+    int lightCount = min(u_gridDims.w, 64);
+    for (int i = 0; i < 64; ++i) {
+        if (i >= lightCount) break;
+        FroxelLight L = b_lights[i];
+        vec3 toL = L.posRadius.xyz - worldPos;
+        float dist = length(toL);
+        float rad = L.posRadius.w;
+        if (dist < rad && dist > 0.01) {
+            float r = dist / rad;
+            float w = max(1.0 - r * r * r * r, 0.0);
+            float atten = (w * w) / (dist * dist + 0.45);
+            scatter += L.colorIntensity.rgb * (atten * L.extra.w * 0.45);
+        }
+    }
+
+    imageStore(u_outMedia, id, vec4(scatter * density, density));
+}

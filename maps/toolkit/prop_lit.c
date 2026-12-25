@@ -3,6 +3,8 @@
 #include "core/resource_manager.h"
 #include "post_process/camera_context.h"
 #include "core/vfx_light.h"
+#include "core/ibl_system.h"
+#include "core/clustered_lights.h"
 #include "environment/environment_system.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -168,6 +170,8 @@ void PropLit_UpdateLighting(void)
   }
 
   MapShadow_UpdateShader(shader);
+  IBL_BindSHOnly(shader);
+  ClusteredLights_BindUniforms(shader);
   EndShaderMode();
 }
 

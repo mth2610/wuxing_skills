@@ -59,6 +59,12 @@ static VKAPI_ATTR void VKAPI_CALL rlvkPushDescriptorSetCompat(VkCommandBuffer cm
 static void rlvkLoadEntrypoints(void);                                                                                                                         // Load device-level entry points into the vk dispatch table
 static bool rlvkInitSet0Layout(void);                                                                                                                          // Initialize the push-descriptor set layout
 static u32 rlvkFindMemoryType(u32 typeBits, VkMemoryPropertyFlags wanted);                                                                                     // Find a device memory type index
+static VkImageView rlvkGetTextureLayerView(rlvkTextureSlot *t, int mip, int layer);                                                                            // Lazily create a 2D view for one (mip, layer)
+static VkImageView rlvkGetTextureMipView(rlvkTextureSlot *t, int mip, bool layered);                                                                           // Lazily create a storage-image view for one mip
+static void rlvkDestroyTextureExtraViews(rlvkTextureSlot *t, bool defer);                                                                                      // Release layerViews, mipViews, compareSampler
+static void rlvkInitPassTimers(void);                                                                                                                          // Init per-frame GPU timestamp query pools for rlvkPassBegin/End
+static void rlvkClosePassTimers(void);                                                                                                                         // Destroy pass timer pools
+static void rlvkPassTimersBeginFrame(VkCommandBuffer cmdBuffer, u32 frameIndex);                                                                               // Harvest previous timings and reset current frame's query pool
 
 void rlvkFinishSwapchainImage(VkCommandBuffer cmdBuffer);                                 // Flip-blit the frame into the swapchain image
 bool rlvkInitFrameRing(void);                                                             // Initialize per-frame command pools, semaphores, fences

@@ -1,9 +1,15 @@
 #include "post_process/color_grade_lut.h"
+#include "rlgl.h"
 
 #include <stddef.h>
 #include <stdlib.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+extern unsigned int rlvkLoadTexture3D(int width, int height, int depth, int format, int mipmaps) __attribute__((weak));
+#endif
+
 static Texture2D s_lut = {0};
+static Texture2D s_lut3d = {0};
 static bool s_initialized = false;
 static bool s_isNeutral = true;
 
@@ -181,7 +187,10 @@ void ColorGradeLut_Unload(void)
 {
     if (s_lut.id != 0)
         UnloadTexture(s_lut);
+    if (s_lut3d.id != 0)
+        rlUnloadTexture(s_lut3d.id);
     s_lut = (Texture2D){0};
+    s_lut3d = (Texture2D){0};
     s_initialized = false;
     s_isNeutral = true;
 }
@@ -217,3 +226,19 @@ void ColorGradeLut_UseNeutral(void)
 Texture2D ColorGradeLut_Texture(void) { return s_lut; }
 
 bool ColorGradeLut_IsNeutral(void) { return s_isNeutral; }
+
+Texture2D ColorGradeLut_Texture3D(void)
+{
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    if (s_lut3d.id == 0 && s_initialized && rlvkLoadTexture3D) {
+        unsigned int id = rlvkLoadTexture3D(LUT_SIZE, LUT_SIZE, LUT_SIZE, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+        if (id != 0) {
+            s_lut3d = (Texture2D){.id = id, .width = LUT_SIZE, .height = LUT_SIZE, .mipmaps = 1,
+                                  .format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        }
+    }
+#endif
+    return s_lut3d;
+}
+
+bool ColorGradeLut_Has3DTexture(void) { return s_lut3d.id != 0; }

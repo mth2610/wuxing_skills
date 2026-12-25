@@ -1,0 +1,70 @@
+#version 450
+
+// AAA Phase 4 — Screen-Space Contact Shadows Compute Pass.
+// Marches a short view-space ray toward the sun against linear camera depth.
+// Set 1 binding 0 = output rgba8 mask (.r = visibility [0..1]).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba8) writeonly uniform image2D u_outMask;
+
+uniform sampler2D u_linearDepthTex;
+uniform mat4  u_proj;
+uniform mat4  u_invProj;
+uniform vec3  u_sunDirView;
+uniform vec4  u_csParams; // x=rayLen(m), y=thickness(m), z=steps, w=maxDist(m)
+uniform ivec2 u_outSize;
+
+float CS_IGN(vec2 px) {
+    return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+}
+
+vec3 CS_ReconstructViewPos(vec2 uv, float linearZ) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 v = u_invProj * vec4(ndc, -1.0, 1.0);
+    vec3 ray = v.xyz / max(abs(v.z), 1e-5);
+    return ray * linearZ;
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(u_outSize);
+    float centerDepth = texture(u_linearDepthTex, uv).r;
+    if (centerDepth <= 0.05 || centerDepth >= u_csParams.w) {
+        imageStore(u_outMask, coord, vec4(1.0));
+        return;
+    }
+
+    vec3 originV = CS_ReconstructViewPos(uv, centerDepth);
+    float steps = clamp(u_csParams.z, 4.0, 16.0);
+    float rayLen = u_csParams.x * clamp(centerDepth * 0.12, 0.65, 2.2);
+    float thickness = u_csParams.y * clamp(centerDepth * 0.10, 0.6, 2.8);
+    float jitter = CS_IGN(vec2(coord));
+
+    float occ = 0.0;
+    int nSteps = int(steps);
+    for (int i = 1; i <= 16; ++i) {
+        if (i > nSteps) break;
+        float t = (float(i) - 0.5 + jitter * 0.65) / steps;
+        vec3 sampleV = originV + u_sunDirView * (rayLen * t);
+        vec4 clip = u_proj * vec4(sampleV, 1.0);
+        if (clip.w <= 1e-4) break;
+        vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
+        if (suv.x <= 0.002 || suv.x >= 0.998 || suv.y <= 0.002 || suv.y >= 0.998) break;
+
+        float sceneZ = texture(u_linearDepthTex, suv).r;
+        float rayZ = -sampleV.z;
+        float dz = rayZ - sceneZ;
+        if (dz > 0.015 && dz < thickness) {
+            float stepFade = 1.0 - t * t;
+            occ = max(occ, stepFade);
+            if (occ >= 0.95) break;
+        }
+    }
+
+    float distFade = 1.0 - smoothstep(u_csParams.w * 0.65, u_csParams.w, centerDepth);
+    float vis = 1.0 - occ * distFade * 0.85;
+    imageStore(u_outMask, coord, vec4(vis, vis, vis, 1.0));
+}

@@ -1,0 +1,74 @@
+#version 450
+
+// AAA Phase 7 — GPU Compute Morph Target & 4-Bone Affine Linear Blend Skinning.
+// Outputs deformed world/local position, normal, and tangent into double-buffered SSBOs.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct BaseVertex {
+    vec4 pos;
+    vec4 nrm;
+    vec4 tan;
+    vec4 boneIds;
+    vec4 boneWeights;
+};
+
+struct OutVertex {
+    vec4 pos;
+    vec4 nrm;
+    vec4 tan;
+};
+
+layout(std430, binding = 0) readonly  buffer BaseVertBuf  { BaseVertex b_base[]; };
+layout(std430, binding = 1) readonly  buffer BoneRowBuf   { vec4       b_rows[]; };
+layout(std430, binding = 2) writeonly buffer OutVertBuf   { OutVertex  b_out[];  };
+layout(std430, binding = 3) readonly  buffer MorphBuf     { vec4       b_morph[]; };
+
+uniform vec4 u_skinParams; // x=morphW0, y=morphW1, z=vertexCount, w=boneCount
+
+vec3 SkinPos(int idx, vec3 p) {
+    int r = clamp(idx, 0, 63) * 3;
+    vec4 p4 = vec4(p, 1.0);
+    return vec3(dot(b_rows[r + 0], p4), dot(b_rows[r + 1], p4), dot(b_rows[r + 2], p4));
+}
+
+vec3 SkinDir(int idx, vec3 d) {
+    int r = clamp(idx, 0, 63) * 3;
+    return vec3(dot(b_rows[r + 0].xyz, d), dot(b_rows[r + 1].xyz, d), dot(b_rows[r + 2].xyz, d));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint vCount = uint(u_skinParams.z);
+    if (i >= vCount) return;
+
+    BaseVertex v = b_base[i];
+    vec3 pos = v.pos.xyz;
+    vec3 nrm = v.nrm.xyz;
+    vec3 tanDir = v.tan.xyz;
+
+    if (abs(u_skinParams.x) > 1e-4) {
+        pos += b_morph[i].xyz * u_skinParams.x;
+    }
+
+    vec4 w = v.boneWeights;
+    float wSum = w.x + w.y + w.z + w.w;
+    if (wSum > 1e-4) {
+        w /= wSum;
+        ivec4 ids = ivec4(v.boneIds + 0.5);
+        vec3 sp = vec3(0.0), sn = vec3(0.0), st = vec3(0.0);
+        if (w.x > 0.0) { sp += SkinPos(ids.x, pos) * w.x; sn += SkinDir(ids.x, nrm) * w.x; st += SkinDir(ids.x, tanDir) * w.x; }
+        if (w.y > 0.0) { sp += SkinPos(ids.y, pos) * w.y; sn += SkinDir(ids.y, nrm) * w.y; st += SkinDir(ids.y, tanDir) * w.y; }
+        if (w.z > 0.0) { sp += SkinPos(ids.z, pos) * w.z; sn += SkinDir(ids.z, nrm) * w.z; st += SkinDir(ids.z, tanDir) * w.z; }
+        if (w.w > 0.0) { sp += SkinPos(ids.w, pos) * w.w; sn += SkinDir(ids.w, nrm) * w.w; st += SkinDir(ids.w, tanDir) * w.w; }
+        pos = sp;
+        float nl = length(sn);
+        nrm = (nl > 1e-4) ? (sn / nl) : nrm;
+        float tl = length(st);
+        tanDir = (tl > 1e-4) ? (st / tl) : tanDir;
+    }
+
+    b_out[i].pos = vec4(pos, 1.0);
+    b_out[i].nrm = vec4(nrm, 0.0);
+    b_out[i].tan = vec4(tanDir, v.tan.w);
+}

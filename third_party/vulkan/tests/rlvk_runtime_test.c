@@ -591,6 +591,103 @@ int main(int argc, char **argv)
                (int)RLVK.Caps.floatBlendR32, (int)RLVK.Caps.floatFilterR32);
     }
 
+    // 9. AAA Phase 1 extensions: extended formats, 2D array, cubemap, 3D texture,
+    //    MoltenVK-safe Set-1 compute storage image + Set-0 UBO + sampler3D round-trip.
+    {
+        CHECK(rlvkGetMaxGraphicsSSBOs() >= 4, "maxGraphicsSSBOs >= 4");
+        CHECK(rlvkFormatSupportsColorAttachment(RLVK_PIXELFORMAT_R16G16F), "R16G16F supports color attachment");
+        CHECK(rlvkFormatSupportsLinearFilter(RLVK_PIXELFORMAT_R16G16F), "R16G16F supports linear filter");
+        CHECK(rlvkFormatSupportsStorageImage(RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16), "RGBA16F supports compute storage image");
+
+        unsigned int arrTex = rlvkLoadTexture2DArray(32, 32, 4, RL_PIXELFORMAT_UNCOMPRESSED_R32, 1);
+        CHECK(arrTex != 0, "rlvkLoadTexture2DArray (4 layers) created");
+        if (arrTex)
+        {
+            unsigned int fb = rlLoadFramebuffer();
+            rlvkFramebufferAttachLayer(fb, arrTex, RL_ATTACHMENT_COLOR_CHANNEL0, 0, 2);
+            CHECK(rlFramebufferComplete(fb), "layered FBO attachment complete");
+            rlUnloadFramebuffer(fb);
+            rlUnloadTexture(arrTex);
+        }
+
+        unsigned int cubeTex = rlvkLoadTextureCubemapEmpty(32, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 4);
+        CHECK(cubeTex != 0, "rlvkLoadTextureCubemapEmpty (4 mips) created");
+        if (cubeTex)
+            rlUnloadTexture(cubeTex);
+
+        // Live GPU round-trip: compute #1 writes 3D storage image in Set 1 using a Set-0 UBO
+        // float (proves MoltenVK does NOT zero the UBO when Set 1 carries storage images);
+        // compute #2 samples the 3D texture via sampler3D in Set 0 and writes to an SSBO.
+        unsigned int tex3d = rlvkLoadTexture3D(4, 4, 4, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
+        CHECK(tex3d != 0, "rlvkLoadTexture3D (4x4x4 RGBA16F) created");
+        if (tex3d)
+        {
+            const char *writeSrc =
+                "#version 430\n"
+                "layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;\n"
+                "layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_volOut;\n"
+                "uniform float u_val;\n"
+                "void main() {\n"
+                "    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);\n"
+                "    imageStore(u_volOut, p, vec4(u_val, float(p.x) * 0.25, float(p.z) * 0.25, 1.0));\n"
+                "}\n";
+            const char *readSrc =
+                "#version 430\n"
+                "layout(local_size_x = 1) in;\n"
+                "layout(std430, binding = 0) buffer OutBuf { vec4 res[]; };\n"
+                "uniform sampler3D u_volIn;\n"
+                "void main() {\n"
+                "    res[0] = textureLod(u_volIn, vec3(0.625, 0.125, 0.875), 0.0);\n"
+                "}\n";
+            unsigned int csW = rlLoadShader(writeSrc, RL_COMPUTE_SHADER);
+            unsigned int progW = rlLoadShaderProgramCompute(csW);
+            unsigned int csR = rlLoadShader(readSrc, RL_COMPUTE_SHADER);
+            unsigned int progR = rlLoadShaderProgramCompute(csR);
+            CHECK(progW != 0 && RLVK.shaderSlots[progW].hasStorageImages, "Set-1 image3D compute compiled & reflected");
+            CHECK(progR != 0 && !RLVK.shaderSlots[progR].hasStorageImages, "Set-0 sampler3D compute compiled");
+            if (progW && progR)
+            {
+                float val = 3.5f;
+                int locVal = rlGetLocationUniform(progW, "u_val");
+                CHECK(locVal >= 0, "Set-0 UBO uniform reflected alongside Set-1 image3D");
+                rlEnableShader(progW);
+                rlSetUniform(locVal, &val, RL_SHADER_UNIFORM_FLOAT, 1);
+                rlvkBindComputeStorageImage(0, tex3d, 0, true);
+                rlComputeShaderDispatch(4, 4, 4);
+                rlDisableShader();
+
+                rlvkMemoryBarrierImage(tex3d, true);
+
+                float zero[4] = {0, 0, 0, 0};
+                unsigned int ssbo = rlLoadShaderBuffer(sizeof(zero), zero, RL_DYNAMIC_COPY);
+                int locSam = rlGetLocationUniform(progR, "u_volIn");
+                CHECK(locSam >= 0, "compute sampler3D reflected");
+                rlEnableShader(progR);
+                rlSetUniformSampler(locSam, tex3d);
+                rlBindShaderBuffer(ssbo, 0);
+                rlComputeShaderDispatch(1, 1, 1);
+                rlDisableShader();
+
+                float out[4] = {0, 0, 0, 0};
+                rlReadShaderBuffer(ssbo, out, sizeof(out), 0);
+                bool match = fabsf(out[0] - 3.5f) < 0.05f && fabsf(out[1] - 0.5f) < 0.05f &&
+                             fabsf(out[2] - 0.75f) < 0.05f && fabsf(out[3] - 1.0f) < 0.05f;
+                CHECK(match, "Set-1 image3D + Set-0 UBO -> sampler3D round-trip values match");
+                if (!match)
+                    printf("      got (%.3f, %.3f, %.3f, %.3f), expected (3.5, 0.5, 0.75, 1.0)\n",
+                           out[0], out[1], out[2], out[3]);
+                rlUnloadShaderBuffer(ssbo);
+            }
+            if (progW) rlUnloadShaderProgram(progW);
+            if (progR) rlUnloadShaderProgram(progR);
+            rlUnloadTexture(tex3d);
+        }
+
+        rlvkSetDepthCompareOp(RLVK_DEPTH_EQUAL);
+        CHECK(RLVK.State.depthCompareOp == RLVK_DEPTH_EQUAL, "rlvkSetDepthCompareOp updates state");
+        rlvkSetDepthCompareOp(RLVK_DEPTH_LEQUAL);
+    }
+
     if (argc == 4 && strcmp(argv[1], "--particle-motion") == 0)
         runParticleMotionParity(argv[2], argv[3]);
     else if (argc == 4 && strcmp(argv[1], "--ribbon-motion") == 0)

@@ -83,6 +83,19 @@ bool       EnvShadow_NeedsStaticCapture(void);
 Matrix     EnvShadow_GetStaticLightVP(void);
 Texture2D  EnvShadow_GetStaticShadowMap(void);
 
+// AAA Phase 4 — 4-Cascade Practical-Split CSM (Rotation-Invariant Bounding Spheres).
+// Coexists with the 2-layer dynamic/static targets for seamless incremental migration.
+#define ENV_SHADOW_CSM_COUNT 4
+void       EnvShadow_ComputeCascades(Camera3D camera, int screenW, int screenH, float nearP, float farP);
+bool       EnvShadow_IsCSMActive(void);
+bool       EnvShadow_BeginCascadeCapture(int cascadeIndex);
+void       EnvShadow_EndCascadeCapture(void);
+Texture2D  EnvShadow_GetCSMArrayTexture(void);
+Matrix     EnvShadow_GetCascadeVP(int cascadeIndex);
+Vector4    EnvShadow_GetCascadeSplits(void);
+Vector4    EnvShadow_GetCascadeTexelWorldSizes(void);
+int        EnvShadow_GetCSMResolution(void);
+
 // Set WUXING_SHADOW_DYNAMIC_VERIFY=1 for a one-shot R32F readback after the
 // first completed dynamic capture. The log reports minimum depth, occupied
 // texels, and projected ground-receiver coverage in both texture orientations;

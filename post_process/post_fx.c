@@ -7,6 +7,9 @@
 #include "post_process/color_grade_lut.h" // G5 — display-referred grading strip
 #include "post_process/taa.h"             // P1 — HDR Temporal Anti-Aliasing
 #include "post_process/gtao.h"
+#include "post_process/dof.h"
+#include "post_process/motion_blur.h"
+#include "post_process/exposure_histogram.h"
 #include "post_process/post_fx_debug_internal.inl"
 #include "rlgl.h"
 #include "post_process/render_scale.h"
@@ -129,6 +132,9 @@ static int colorTintLoc;
 static int shadowTintLoc;
 static int highlightTintLoc;
 static int tonemapEnabledLoc;
+static int tonemapModeLoc = -1;
+static PostFXTonemapMode s_tonemapMode = POSTFX_TONEMAP_ACES;
+static float s_tonemapModeTuning = -1.0f;
 static int exposureLoc;
 static int exposureTexLoc;
 static int autoExposureLoc;
@@ -146,6 +152,15 @@ static float s_lutStrengthOverride = 0.0f;
 static float s_contrastOverride = 0.0f;
 static float s_saturationOverride = 0.0f;
 static PostFXMapProfile s_mapProfile = {0};
+
+void PostFX_SetTonemapMode(PostFXTonemapMode mode) {
+  if (mode < POSTFX_TONEMAP_ACES || mode > POSTFX_TONEMAP_ACES2) mode = POSTFX_TONEMAP_ACES;
+  s_tonemapMode = mode;
+}
+
+PostFXTonemapMode PostFX_GetTonemapMode(void) {
+  return s_tonemapMode;
+}
 
 void PostFX_SetMapProfile(PostFXMapProfile profile) {
   profile.highlightProtection = profile.enabled ? PostFX_Clamp(profile.highlightProtection, 0.0f, 1.0f) : 0.0f;
@@ -405,7 +420,13 @@ void PostFX_Init(int width, int height)
   shadowTintLoc = PostFX_UniformLocation(compositeShader, "u_shadowTint");
   highlightTintLoc = PostFX_UniformLocation(compositeShader, "u_highlightTint");
   tonemapEnabledLoc = PostFX_UniformLocation(compositeShader, "u_tonemapEnabled");
+  tonemapModeLoc = PostFX_UniformLocation(compositeShader, "u_tonemapMode");
   exposureLoc = PostFX_UniformLocation(compositeShader, "u_exposure");
+  static bool s_tmReg = false;
+  if (!s_tmReg) {
+    s_tmReg = true;
+    Tuning_RegisterFloat("postfx_tonemap_mode", &s_tonemapModeTuning, -1.0f);
+  }
   exposureTexLoc = PostFX_UniformLocation(compositeShader, "u_exposureTex");
   autoExposureLoc = PostFX_UniformLocation(compositeShader, "u_autoExposure");
   highlightProtectionLoc = PostFX_UniformLocation(compositeShader, "u_highlightProtection");
@@ -911,18 +932,20 @@ void PostFX_Draw(const PostFXConfig *config)
 
   Texture2D gtaoTex = {0};
   // Use the projection that wrote this snapshot when the scene published one.
+  // When Forward+ already applied GTAO exclusively to ambient/IBL (ambient-only mode),
+  // skip the legacy post-process HDR multiply so direct sunlight & emissives stay un-darkened!
   SceneDepthCamera snapshot;
   Camera3D aoCamera = SceneTargets_GetCurrentDepthCamera(&snapshot) ? snapshot.camera : s_taaCamera;
-  if (PostFX_UsesGTAO(aoCamera)) {
+  if (!GTAO_IsAmbientOnlyMode() && PostFX_UsesGTAO(aoCamera)) {
     Texture2D depth = SceneTargets_GetCurrentDepthTexture();
     /* SceneTargets stores linear view-Z at ceil(scene resolution / 2) or full-res. */
     bool validDepthSize = PostFX_ValidTexture(depth) &&
                           ((depth.width == width / 2 + width % 2 && depth.height == height / 2 + height % 2) ||
                            (depth.width == width && depth.height == height));
-    if (validDepthSize)
-      gtaoTex = s_mapProfile.gtaoRadius > 0.0f
-                    ? GTAO_RenderWithRadius(depth, aoCamera, s_mapProfile.gtaoRadius)
-                    : GTAO_Render(depth, aoCamera);
+    if (validDepthSize) {
+      Texture2D gbNorm = SceneTargets_GetGBufferNormalRM();
+      gtaoTex = GTAO_RenderEx(depth, gbNorm, aoCamera, s_mapProfile.gtaoRadius);
+    }
   }
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
@@ -950,9 +973,27 @@ void PostFX_Draw(const PostFXConfig *config)
   }
   bool inTextureMode = false;
 
+  // AAA Phase 7 — Optional Bokeh DoF & Depth-Aware Motion Blur (before bloom & tone mapping)
+  {
+    Texture2D curDepth = SceneTargets_GetCurrentDepthTexture();
+    if (DoF_IsEnabled() && PostFX_ValidTexture(curDepth)) {
+      srcTex = DoF_Apply(srcTex, curDepth);
+    }
+    if (MotionBlur_IsEnabled() && PostFX_ValidTexture(curDepth)) {
+      Texture2D velTex = SceneTargets_GetGBufferVelocity();
+      if (PostFX_ValidTexture(velTex)) {
+        srcTex = MotionBlur_Apply(srcTex, velTex, curDepth);
+      }
+    }
+  }
+
   // Keep sampler bindings valid in both GL's batch-local slots and Vulkan's
   // descriptors, even when optional passes are disabled or assets are missing.
   Texture2D exposureTex = (s_autoExposure > 0.001f) ? SceneTargets_GetExposureTexture() : (Texture2D){0};
+  if (s_autoExposure > 0.001f && ExposureHistogram_IsReady() &&
+      PostFX_ValidTexture(ExposureHistogram_GetExposureTexture())) {
+    exposureTex = ExposureHistogram_GetExposureTexture();
+  }
   float effectiveAuto = PostFX_ValidTexture(exposureTex) ? PostFX_Clamp(s_autoExposure, 0.0f, 1.0f) : 0.0f;
   if (!PostFX_ValidTexture(exposureTex)) exposureTex = srcTex;
   float exposureVal = (local.exposure > 0.0f && isfinite(local.exposure)) ? local.exposure : 1.0f;
@@ -1105,6 +1146,13 @@ void PostFX_Draw(const PostFXConfig *config)
 
   float tonemapEnabledVal = (float)config->tonemapEnabled;
   PostFX_SetUniform(compositeShader, tonemapEnabledLoc, &tonemapEnabledVal, SHADER_UNIFORM_FLOAT);
+  if (tonemapModeLoc >= 0) {
+    int tmMode = (s_tonemapModeTuning >= 0.0f && isfinite(s_tonemapModeTuning))
+                     ? (int)(s_tonemapModeTuning + 0.5f)
+                     : (int)s_tonemapMode;
+    if (tmMode < 0 || tmMode > 2) tmMode = 0;
+    PostFX_SetUniform(compositeShader, tonemapModeLoc, &tmMode, SHADER_UNIFORM_INT);
+  }
   PostFX_SetUniform(compositeShader, exposureLoc, &exposureVal, SHADER_UNIFORM_FLOAT);
   float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useFxaa || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
   PostFX_SetUniform(compositeShader, autoExposureLoc, &compositeAuto, SHADER_UNIFORM_FLOAT);

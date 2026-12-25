@@ -383,6 +383,45 @@ RLVKAPI rlvkPipelinePrewarmResult rlvkPrewarmBatchPipeline(unsigned int shaderId
 RLVKAPI bool rlvkFormatSupportsColorAttachment(int rlFormat); // usable as an FBO colour attachment
 RLVKAPI bool rlvkFormatSupportsBlend(int rlFormat);           // ...and blending works on it
 RLVKAPI bool rlvkFormatSupportsLinearFilter(int rlFormat);    // sampler magFilter/minFilter LINEAR
+RLVKAPI bool rlvkFormatSupportsStorageImage(int rlFormat);    // usable as a compute storage image
+
+//------------------------------------------------------------------------------------
+// Functions Declaration - AAA Pipeline Extensions (2D Arrays, 3D Textures, Cubemap RTs,
+// MoltenVK-safe Set-1 Compute Storage Images, Depth Compare Ops, Pass Timing)
+//------------------------------------------------------------------------------------
+typedef enum rlvkPixelFormatEx
+{
+    RLVK_PIXELFORMAT_R16G16F     = 100, // VK_FORMAT_R16G16_SFLOAT (Velocity, Hi-Z min/max, BRDF LUT)
+    RLVK_PIXELFORMAT_R11G11B10F  = 101, // VK_FORMAT_B10G11R11_UFLOAT_PACK32 (Half-bandwidth HDR / SSR / SSGI)
+    RLVK_PIXELFORMAT_A2B10G10R10 = 102, // VK_FORMAT_A2B10G10R10_UNORM_PACK32 (Octahedral Normals + Flags)
+    RLVK_PIXELFORMAT_R8G8_UNORM  = 103, // VK_FORMAT_R8G8_UNORM (Roughness/Metallic or 2-channel data)
+    RLVK_PIXELFORMAT_SRGB8_A8    = 104, // VK_FORMAT_R8G8B8A8_SRGB (Hardware sRGB albedo decode)
+    RLVK_PIXELFORMAT_D32F        = 105, // VK_FORMAT_D32_SFLOAT (Native depth / CSM cascade array)
+} rlvkPixelFormatEx;
+
+typedef enum rlvkDepthCompareOp
+{
+    RLVK_DEPTH_LEQUAL = 0, // Default (GL_LEQUAL)
+    RLVK_DEPTH_LESS   = 1, // GL_LESS
+    RLVK_DEPTH_EQUAL  = 2, // GL_EQUAL (Early-Z Forward+ pass after Depth Pre-Pass)
+    RLVK_DEPTH_ALWAYS = 3, // GL_ALWAYS
+} rlvkDepthCompareOp;
+
+RLVKAPI unsigned int rlvkLoadTexture2DMips(int width, int height, int format, int mipmaps);
+RLVKAPI unsigned int rlvkLoadTexture2DArray(int width, int height, int layers, int format, int mipmaps);
+RLVKAPI unsigned int rlvkLoadTexture3D(int width, int height, int depth, int format, int mipmaps);
+RLVKAPI unsigned int rlvkLoadTextureCubemapEmpty(int size, int format, int mipmaps);
+RLVKAPI void rlvkFramebufferAttachLayer(unsigned int fbId, unsigned int texId, int attachType, int mipLevel, int layer);
+RLVKAPI void rlvkSetTextureCompareMode(unsigned int texId, bool enableLessEqual);
+RLVKAPI void rlvkBindComputeStorageImage(unsigned int slot, unsigned int texId, int mipLevel, bool layered);
+RLVKAPI void rlvkBindGraphicsSSBO(unsigned int slot, unsigned int ssboId);
+RLVKAPI void rlvkMemoryBarrierImage(unsigned int texId, bool toShaderRead);
+RLVKAPI void rlvkSetDepthCompareOp(int compareOp);
+RLVKAPI int  rlvkGetMaxGraphicsSSBOs(void);
+RLVKAPI bool rlvkSupportsNativeDepthCompare(void);
+RLVKAPI void rlvkPassBegin(const char *label);
+RLVKAPI void rlvkPassEnd(void);
+RLVKAPI int  rlvkGetPassTimings(const char **outLabels, float *outMs, int maxEntries);
 
 #if defined(__cplusplus)
 }
@@ -463,5 +502,6 @@ __declspec(dllimport) void *__stdcall GetProcAddress(void *hModule, const char *
 #include "rlvk/rlvk_pipeline.inl"
 #include "rlvk/rlvk_platform.inl"
 #include "rlvk/rlvk_format.inl"
+#include "rlvk/rlvk_rendergraph.inl"
 
 #endif // RLVK_IMPLEMENTATION

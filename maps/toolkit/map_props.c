@@ -6,9 +6,14 @@
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h"
 #include "environment/atmosphere.h"
+#include "environment/atmosphere_lut.h"
 #include "environment/volumetric/volumetric_fog.h"
+#include "environment/volumetric/volumetric_clouds.h"
 #include "core/vfx_light.h"             // Đợt E / E2 — VFXLight_BindToShader on the ground
+#include "core/ibl_system.h"
+#include "core/clustered_lights.h"
 #include "post_process/scene_targets.h" // Depth buffer for soft particles & shallow water
+#include "post_process/ssr.h"
 #include "post_process/post_fx.h"
 #include "post_process/color_grade_lut.h"
 #include "core/gfx_quality.h"

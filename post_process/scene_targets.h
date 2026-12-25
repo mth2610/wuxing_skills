@@ -270,4 +270,23 @@ void SceneTargets_InvalidateSoftShaderCache(void);
 void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot);
 void SceneTargets_UnbindSoftParticleDepth(int textureSlot);
 
+/* ============================================================================
+ * AAA PHASE 2 — THIN G-BUFFER MRT PRE-PASS (Normal+RM, Velocity, Material/Reactive Flags)
+ * --------------------------------------------------------------------------
+ * Shares renderTex.depth so opaques can populate Normal/Roughness/Metallic/Velocity
+ * in a lightweight pre-pass, then shade in Forward+ with Early-Z EQUAL and zero overdraw.
+ * Lazily allocated on GFX_HIGH/GFX_ULTRA when single-sampled (s_sceneSamples == 1).
+ * ==========================================================================*/
+bool      SceneTargets_HasGBuffer(void);
+bool      SceneTargets_BeginPrePass(Camera3D camera);
+void      SceneTargets_EndPrePass(void);
+bool      SceneTargets_PrePassPopulatedThisFrame(void);
+Shader    SceneTargets_GetPrePassShader(void);
+Shader    SceneTargets_GetPrePassSkinnedShader(void);
+Texture2D SceneTargets_GetGBufferNormalRM(void);
+Texture2D SceneTargets_GetGBufferVelocity(void);
+Texture2D SceneTargets_GetGBufferFlags(void);
+void      SceneTargets_PublishCameraMatrices(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter, bool hasPrev);
+bool      SceneTargets_GetCameraMatrices(Matrix *outCurrVP, Matrix *outPrevVP);
+
 #endif // SCENE_TARGETS_H

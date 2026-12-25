@@ -189,6 +189,61 @@ float MapShadowCompareBSpline3x3(highp sampler2D mapTexture, vec2 uv,
     return mix(smoothVis, min(smoothVis, s00), thinFeatureBoost * 0.22);
 }
 
+float MapShadowIGN(vec2 px)
+{
+    return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+}
+
+vec2 MapShadowVogelDisk(int idx, int count, float phi)
+{
+    float r = sqrt((float(idx) + 0.5) / float(count));
+    float theta = float(idx) * 2.39996323 + phi;
+    return vec2(cos(theta), sin(theta)) * r;
+}
+
+// AAA Phase 4 — PCSS Contact-Hardening Shadow Filter (GFX_ULTRA).
+// 8-tap Vogel disk blocker search -> receiver-to-blocker penumbra scaling ->
+// 12-tap IGN-rotated Vogel disk PCF. Sharp at contact edges, soft at canopy/roof distances.
+float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
+                           float compareDepth, float texelSize,
+                           float radiusScale)
+{
+    // Fast 5-tap uniform interior early-out avoids PCSS cost on ~85% of pixels
+    float c0 = MapShadowCompare(mapTexture, uv, compareDepth);
+    float c1 = MapShadowCompare(mapTexture, uv + vec2(-texelSize, -texelSize) * 1.5, compareDepth);
+    float c2 = MapShadowCompare(mapTexture, uv + vec2( texelSize, -texelSize) * 1.5, compareDepth);
+    float c3 = MapShadowCompare(mapTexture, uv + vec2(-texelSize,  texelSize) * 1.5, compareDepth);
+    float c4 = MapShadowCompare(mapTexture, uv + vec2( texelSize,  texelSize) * 1.5, compareDepth);
+    float pSum = c0 + c1 + c2 + c3 + c4;
+    if (pSum <= 0.001) return 0.0;
+    if (pSum >= 4.999) return 1.0;
+
+    float phi = MapShadowIGN(gl_FragCoord.xy) * 6.2831853;
+    float searchRadius = texelSize * 5.0 * max(radiusScale, 0.75);
+    float blockerSum = 0.0;
+    float blockerCount = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        vec2 off = MapShadowVogelDisk(i, 8, phi) * searchRadius;
+        float d = textureLod(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), 0.0).r;
+        if (d < compareDepth) {
+            blockerSum += d;
+            blockerCount += 1.0;
+        }
+    }
+    if (blockerCount < 0.5) return 1.0;
+
+    float avgBlocker = blockerSum / blockerCount;
+    float penumbraRatio = clamp((compareDepth - avgBlocker) * 42.0, 0.0, 1.0);
+    float filterRadius = mix(texelSize * 0.85, texelSize * 4.8 * max(radiusScale, 0.75), penumbraRatio);
+
+    float vis = 0.0;
+    for (int i = 0; i < 12; ++i) {
+        vec2 off = MapShadowVogelDisk(i, 12, phi + 1.17) * filterRadius;
+        vis += MapShadowCompare(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), compareDepth);
+    }
+    return vis * (1.0 / 12.0);
+}
+
 float MapShadowFilteredVisibilityTier(highp sampler2D mapTexture, vec2 uv,
                                       float compareDepth, float texelSize,
                                       float radiusScale, float thinFeatureBoost,
@@ -203,6 +258,10 @@ float MapShadowFilteredVisibilityTier(highp sampler2D mapTexture, vec2 uv,
     // LOW (0) and MED / static cap (1): smooth 2x2 bilinear comparison (4 point taps)
     if (quality < 1.5)
         return MapShadowCompareBilinearTexel(mapTexture, centerPos, compareDepth, texelSize);
+
+    // ULTRA (3): PCSS contact-hardening shadows with IGN-rotated Vogel disk PCF
+    if (quality >= 2.5)
+        return MapShadowComparePCSS(mapTexture, uv, compareDepth, texelSize, radiusScale);
 
 #if MAP_SHADOW_USE_GATHER
     float diagonal = radiusScale * 0.707;

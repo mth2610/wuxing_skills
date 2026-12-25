@@ -51,9 +51,18 @@ typedef struct rlvkTextureSlot
     VkDeviceMemory memory; // Backing device memory
     VkFormat format;
     int width, height;
+    int depth;        // 1 for 2D/Array/Cube; >1 for 3D textures
+    int arrayLayers;  // 1 for 2D/3D; layers for 2D_ARRAY; 6 for CUBE
     int mipCount;
     int rlFormat;
+    VkImageViewType viewType;
     VkImageLayout currentLayout; // Tracked image layout (barriers use it as oldLayout)
+    bool isDepthFormat;
+    bool isStorageImage;
+    bool compareEnable;
+    VkSampler compareSampler;  // Optional hardware shadow-compare sampler (LEQUAL)
+    VkImageView *mipViews;     // [mipCount] views for compute storage image writes (2D/3D/2D_ARRAY)
+    VkImageView *layerViews;   // [arrayLayers * mipCount] 2D views for layered/cube-face FBO attach
     // Sampleable depth twin (Caps.noSampledDepth only): the attachment `image` has no SAMPLED
     // usage on the quirk driver, so its depth is copied into this twin at FBO scope close and
     // rlvkPushTexture samples the twin instead (§7.1 shadow-copy). NULL on healthy drivers.
@@ -123,6 +132,8 @@ typedef struct rlvkShaderSlot
     int samplerUniformIdx[RLVK_MAX_TEXTURE_UNITS]; // Matching index into uniforms[] (for debug logging)
     int samplerCount;                           // Number of reflected samplers
     u32 ssboMask;                               // bit i: shader reads graphics SSBO index i (set0 binding RLVK_SSBO_BINDING_BASE+i)
+    u32 storageImageMask;                       // bit i: compute shader uses set1 storage image binding i
+    bool hasStorageImages;                      // compute shader uses computeImagePipelineLayout (set0 + set1)
     bool usesUbo;                               // runtime-compiled (reflected uniforms); false = embedded push-constant shader
     bool inUse;                                 // Slot occupied
 } rlvkShaderSlot;
@@ -132,7 +143,11 @@ typedef struct rlvkFramebufferSlot
     u32 width, height;         // Framebuffer dimensions (from first attachment)
     u32 colorCount;            // Color attachments in use (MRT)
     u32 colorTextures[8];      // Color attachment texture slots
+    int colorLayers[8];        // Attached array layer / cube face (-1 = default view)
+    int colorMips[8];          // Attached mip level (0 = base level)
     u32 depthTexture;          // Depth attachment texture slot (0 = none)
+    int depthLayer;            // Attached depth array layer (-1 = default view)
+    int depthMip;              // Attached depth mip level (0 = base level)
     u32 stencilTexture;        // Stencil attachment texture slot (0 = none)
     bool hasDepth, hasStencil; // Attachment presence flags
     bool inUse;                // Slot occupied
@@ -200,8 +215,10 @@ typedef struct rlvkPipelineKey
     unsigned char depthResolve;                          // [60]     Scope resolves MSAA depth (offscreen MSAA with a depth attachment):
                                                          //          a different render-pass compatibility class than the swapchain's
                                                          //          colour-only resolve, so it must key its own pipelines
-    unsigned char _pad[3];                               // [61..63] keep memcmp-comparable: always zero
+    unsigned char depthCompareOp;                        // [61]     rlvkDepthCompareOp (0=LEQUAL, 1=LESS, 2=EQUAL, 3=ALWAYS)
+    unsigned char _pad[2];                               // [62..63] keep memcmp-comparable: always zero
 } rlvkPipelineKey;
+typedef char rlvkPipelineKeySizeCheck[(sizeof(rlvkPipelineKey) == 64) ? 1 : -1];
 
 // One cached pipeline: the key it was built from and the pipeline itself
 typedef struct rlvkPipelineEntry
@@ -221,11 +238,11 @@ typedef struct rlvkPipelineEntry
 // Attachment order convention everywhere: colors [0..colorCount), then the MSAA resolve
 // target (when hasResolve), then depth last.
 //----------------------------------------------------------------------------------
-#define RLVK_MAX_RENDER_PASSES 32
-#define RLVK_MAX_CACHED_FRAMEBUFFERS 64
+#define RLVK_MAX_RENDER_PASSES 96
+#define RLVK_MAX_CACHED_FRAMEBUFFERS 192
 #define RLVK_MAX_SCOPE_ATTACHMENTS 11   // 8 colors + colour resolve + depth + depth resolve
 #define RLVK_DESC_SETS_PER_FRAME 4096   // pool-ring fallback: snapshot sets per frame slot
-#define RLVK_COMPUTE_SETS_PER_FRAME 256 // compute dispatch snapshot sets per frame slot
+#define RLVK_COMPUTE_SETS_PER_FRAME 512 // compute dispatch snapshot sets per frame slot
 #define RLVK_SET0_CACHE_SIZE 256        // pool-ring fallback: distinct set-0 snapshots reused within one frame
 
 typedef struct rlvkRenderPassKey
@@ -359,6 +376,7 @@ typedef struct rlvkData
         bool transformRequired;
         bool stereoRender;
         bool depthTest, depthWrite;
+        unsigned char depthCompareOp;
         bool cullEnabled;
         bool scissorEnabled;
         bool colorBlendEnabled;
@@ -457,17 +475,21 @@ typedef struct rlvkData
     u64 set0CacheHashes[RLVK_FRAME_INDEX_COUNT][RLVK_SET0_CACHE_SIZE];          // 64-bit hash pre-filter for set0Cache
     u32 set0CacheCount[RLVK_FRAME_INDEX_COUNT];                                 // live entries this frame slot (cleared on pool reset)
 
-    // Compute state (core Vulkan 1.0/1.1 features only). Fixed set-0 layout for every compute
-    // program: bindings 0..7 SSBO, 8..11 storage image, 12..13 combined sampler, 14 the
-    // implicit loose-uniform block. GL-style bind-then-dispatch: rlBindShaderBuffer /
-    // rlBindImageTexture record here; rlComputeShaderDispatch snapshots into a fresh set.
+    // Compute state (core Vulkan 1.0/1.1 features only).
+    // Set 0: 8 SSBOs (0..7), 8 combined samplers (8..15), 1 loose-uniform UBO (16).
+    // Set 1 (MoltenVK-safe): 8 storage images (0..7), bound only for shaders that declare them.
     VkDescriptorSetLayout computeSetLayout;
+    VkDescriptorSetLayout computeImageSetLayout;
     VkPipelineLayout computePipelineLayout;
-    VkDescriptorPool computeDescPools[RLVK_FRAME_INDEX_COUNT]; // reset with each frame slot's fence
-    u32 computeSSBO[8];                                        // buffer slots bound per SSBO index (0 = unbound); shared GL-style
-                                                               // bind table: compute dispatch reads 0..7, graphics draws read 0..3
-                                                               // into set0 bindings RLVK_SSBO_BINDING_BASE+i
-    u32 computeImage[4];                                       // texture slots bound per image unit (0 = unbound)
+    VkPipelineLayout computeImagePipelineLayout;
+    VkDescriptorPool computeDescPools[RLVK_FRAME_INDEX_COUNT];      // reset with each frame slot's fence
+    VkDescriptorPool computeImageDescPools[RLVK_FRAME_INDEX_COUNT]; // set-1 storage image pools
+    u32 computeSSBO[8];                                             // buffer slots bound per SSBO index (0 = unbound); shared GL-style
+                                                                    // bind table: compute dispatch reads 0..7, graphics draws read 0..maxGraphicsSSBOs-1
+                                                                    // into set0 bindings RLVK_SSBO_BINDING_BASE+i
+    u32 computeImage[RLVK_COMP_IMAGE_COUNT];                        // texture slots bound per set-1 storage image unit (0 = unbound)
+    int computeImageMip[RLVK_COMP_IMAGE_COUNT];                     // mip level bound per storage image unit
+    bool computeImageLayered[RLVK_COMP_IMAGE_COUNT];                // true -> bind full layered/3D view for mip
     VkExtent2D swapchainExtent;
     VkFormat swapchainFormat;
     VkFormat depthFormat;
@@ -550,6 +572,12 @@ typedef struct rlvkData
                              // like soft particles/screen distortion lose their input).
         bool samplerAnisotropy; // Core optional feature: anisotropic texture filtering
         f32 maxSamplerAnisotropy;
+        u32 maxGraphicsSSBOs;     // Clamped [4..RLVK_SET0_SSBO_COUNT] from maxPerStageDescriptorStorageBuffers
+        bool depthCompareSampler; // Native depth-texture comparison sampling (!noSampledDepth)
+        bool formatR11G11B10F;    // VK_FORMAT_B10G11R11_UFLOAT_PACK32 color + linear support
+        bool formatR16G16F;       // VK_FORMAT_R16G16_SFLOAT color + linear + storage support
+        bool formatA2B10G10R10;   // VK_FORMAT_A2B10G10R10_UNORM_PACK32 color + linear support
+        bool storageImage3D;      // RGBA16F 3D texture storage image support (Froxel fog)
     } Caps;
 
     // 4B scalars

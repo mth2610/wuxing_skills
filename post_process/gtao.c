@@ -1,6 +1,7 @@
 #include "post_process/gtao.h"
 #include "core/gfx_quality.h"
 #include "rlgl.h"
+#include "raymath.h"
 #include <math.h>
 #include <stdlib.h>
 
@@ -11,11 +12,15 @@ extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __
 static RenderTexture2D s_aoRaw, s_aoDenoised;
 static Shader s_gtaoShader, s_denoiseShader;
 static int s_locTexelSize = -1, s_locProjScale = -1, s_locRadius = -1, s_locBias = -1, s_locMaxSteps = -1;
+static int s_locGBufferNormalRM = -1, s_locHasGBufferNormals = -1;
+static int s_locViewMatrix = -1, s_locInvViewMatrix = -1;
 static int s_locDenDepthTex = -1, s_locDenTexelSize = -1;
 static int s_locContactRadius = -1, s_locDenContactRadius = -1;
 static int s_width, s_height, s_aoWidth, s_aoHeight;
 static bool s_initialized, s_enabled = true, s_explicitEnvEnable = false, s_allocationFailed;
 static bool s_denoiseAllocationFailed;
+static bool s_ambientOnlyMode = false;
+static Texture2D s_currentOutput = {0};
 
 static int HalfSize(int v) { return v/2 + v%2; }
 static bool ShaderValid(Shader s)
@@ -112,6 +117,10 @@ void GTAO_Init(int width, int height)
         s_locContactRadius = GetShaderLocation(s_gtaoShader,"u_contactRadius");
         s_locBias = GetShaderLocation(s_gtaoShader,"u_bias");
         s_locMaxSteps = GetShaderLocation(s_gtaoShader,"u_maxSteps");
+        s_locGBufferNormalRM = GetShaderLocation(s_gtaoShader,"u_gbufferNormalRM");
+        s_locHasGBufferNormals = GetShaderLocation(s_gtaoShader,"u_hasGBufferNormals");
+        s_locViewMatrix = GetShaderLocation(s_gtaoShader,"u_viewMatrix");
+        s_locInvViewMatrix = GetShaderLocation(s_gtaoShader,"u_invViewMatrix");
         if (s_locTexelSize < 0 || s_locProjScale < 0 || s_locRadius < 0 || s_locBias < 0) {
             TraceLog(LOG_WARNING,"GTAO: missing horizon shader uniforms");
             UnloadShader(s_gtaoShader);
@@ -153,8 +162,11 @@ void GTAO_Shutdown(void)
     s_gtaoShader = s_denoiseShader = (Shader){0};
     s_width = s_height = s_aoWidth = s_aoHeight = 0;
     s_locTexelSize = s_locProjScale = s_locRadius = s_locBias = s_locMaxSteps = -1;
+    s_locGBufferNormalRM = s_locHasGBufferNormals = s_locViewMatrix = s_locInvViewMatrix = -1;
     s_locDenDepthTex = s_locDenTexelSize = -1;
     s_locContactRadius = s_locDenContactRadius = -1;
+    s_currentOutput = (Texture2D){0};
+    s_ambientOnlyMode = false;
     s_initialized = s_allocationFailed = s_denoiseAllocationFailed = false;
 }
 
@@ -190,13 +202,21 @@ static void DrawFullscreen(Texture2D src)
 
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera)
 {
-    return GTAO_RenderWithRadius(linearDepth, camera, 0.0f);
+    return GTAO_RenderEx(linearDepth, (Texture2D){0}, camera, 0.0f);
 }
 
 Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float radiusMeters)
 {
-    // Must run at 2D time, after SceneTargets_SnapshotDepth, with the same
-    // perspective camera as the depth image. Reject stale-size snapshots.
+    return GTAO_RenderEx(linearDepth, (Texture2D){0}, camera, radiusMeters);
+}
+
+Texture2D GTAO_GetCurrentTexture(void) { return s_currentOutput; }
+void GTAO_SetAmbientOnlyMode(bool enabled) { s_ambientOnlyMode = enabled; }
+bool GTAO_IsAmbientOnlyMode(void) { return s_ambientOnlyMode && s_currentOutput.id != 0; }
+
+Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera3D camera, float radiusMeters)
+{
+    s_currentOutput = (Texture2D){0};
     bool validDepthSize = (linearDepth.width == HalfSize(s_width) && linearDepth.height == HalfSize(s_height)) ||
                           (linearDepth.width == s_width && linearDepth.height == s_height);
     if (!GTAO_IsEnabled() || camera.projection != CAMERA_PERSPECTIVE ||
@@ -205,12 +225,9 @@ Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float ra
         (s_aoRaw.texture.id && linearDepth.id == s_aoRaw.texture.id) ||
         (s_aoDenoised.texture.id && linearDepth.id == s_aoDenoised.texture.id)) return (Texture2D){0};
 
-    // Projection aspect is the original scene's aspect, not the rounded AO target.
     float tanHalf = tanf(camera.fovy*0.5f*DEG2RAD);
     float projScale[2] = {tanHalf*(float)s_width/(float)s_height,tanHalf};
     if (!(tanHalf > 0.0f) || !isfinite(projScale[0])) return (Texture2D){0};
-    // A depth tap and its AO tap must identify the same surface. Keep both
-    // passes on the actual snapshot grid, including full-size fallback changes.
     if (s_aoWidth != linearDepth.width || s_aoHeight != linearDepth.height) {
         DestroyTargets();
         s_aoWidth = linearDepth.width;
@@ -223,6 +240,10 @@ Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float ra
     float radius = detailed ? fminf(5.0f, fmaxf(0.5f, radiusMeters)) : 1.35f;
     float contactRadius = detailed ? fminf(0.48f, 0.32f * radius) : 0.0f;
     float bias = detailed ? 0.028f : 0.035f;
+
+    Matrix viewMat = MatrixLookAt(camera.position, camera.target, camera.up);
+    Matrix invViewMat = MatrixInvert(viewMat);
+    float hasGB = (gbufferNormalRM.id != 0 && gbufferNormalRM.width > 0) ? 1.0f : 0.0f;
 
     BeginTextureMode(s_aoRaw);
     BeginShaderMode(s_gtaoShader);
@@ -237,16 +258,22 @@ Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float ra
         float maxSteps = detailed ? 8.0f : (tier >= GFX_ULTRA ? 6.0f : (tier >= GFX_HIGH ? 4.0f : 2.0f));
         SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
     }
+    if (s_locHasGBufferNormals >= 0)
+        SetShaderValue(s_gtaoShader,s_locHasGBufferNormals,&hasGB,SHADER_UNIFORM_FLOAT);
+    if (s_locGBufferNormalRM >= 0)
+        SetShaderValueTexture(s_gtaoShader,s_locGBufferNormalRM,hasGB > 0.5f ? gbufferNormalRM : linearDepth);
+    if (s_locViewMatrix >= 0)
+        SetShaderValueMatrix(s_gtaoShader,s_locViewMatrix,viewMat);
+    if (s_locInvViewMatrix >= 0)
+        SetShaderValueMatrix(s_gtaoShader,s_locInvViewMatrix,invViewMat);
     DrawFullscreen(linearDepth);
     EndShaderMode();
     if (!TargetValid(s_aoDenoised)) {
         EndTextureMode();
+        s_currentOutput = s_aoRaw.texture;
         return s_aoRaw.texture;
     }
 
-    // Same size: retain the raylib orthographic matrices and avoid an empty
-    // swapchain pass between the two FBOs. The backend must end/transition
-    // the raw attachment when binding the denoise framebuffer.
     rlDrawRenderBatchActive();
     rlEnableFramebuffer(s_aoDenoised.id);
     rlViewport(0,0,s_aoWidth,s_aoHeight);
@@ -258,5 +285,6 @@ Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float ra
     DrawFullscreen(s_aoRaw.texture);
     EndShaderMode();
     EndTextureMode();
+    s_currentOutput = s_aoDenoised.texture;
     return s_aoDenoised.texture;
 }

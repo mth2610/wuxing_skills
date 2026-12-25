@@ -266,6 +266,28 @@ static bool rlvkCompileGlsl(const char *source, int stage /*0=vs 1=fs 2=cs*/, u3
     if (patched)
         source = patched;
 
+    // Graphics shaders using Forward+ SSBOs (std430) declare #version 330 for OpenGL/GLES
+    // compatibility; promote #version 330 -> #version 430 for Vulkan SPIR-V compilation.
+    char *verPatched = NULL;
+    if (stage != 2 && source && strstr(source, "std430") != NULL)
+    {
+        const char *v330 = strstr(source, "#version 330");
+        if (v330)
+        {
+            size_t len = strlen(source);
+            verPatched = (char *)RL_MALLOC(len + 1);
+            if (verPatched)
+            {
+                memcpy(verPatched, source, len + 1);
+                size_t off = (size_t)(v330 - source);
+                verPatched[off + 9] = '4';
+                verPatched[off + 10] = '3';
+                verPatched[off + 11] = '0';
+                source = verPatched;
+            }
+        }
+    }
+
     // On-disk SPIR-V cache keyed by GLSL source + stage hash (avoids re-running shaderc
     // across launches, especially impactful on Android cold/warm boots).
     char spvCachePath[512] = {0};
@@ -273,7 +295,7 @@ static bool rlvkCompileGlsl(const char *source, int stage /*0=vs 1=fs 2=cs*/, u3
     if (cacheDir && cacheDir[0] != '\0')
     {
         uint64_t srcHash = rlvkHashGlslSource(source, stage);
-        snprintf(spvCachePath, sizeof(spvCachePath), "%s/rlvk_spv_%016llx_s%d.spv",
+        snprintf(spvCachePath, sizeof(spvCachePath), "%s/rlvk_spv2_%016llx_s%d.spv",
                  cacheDir, (unsigned long long)srcHash, stage);
         FILE *cf = fopen(spvCachePath, "rb");
         if (cf)
@@ -288,6 +310,7 @@ static bool rlvkCompileGlsl(const char *source, int stage /*0=vs 1=fs 2=cs*/, u3
                 {
                     fclose(cf);
                     if (patched) RL_FREE(patched);
+                    if (verPatched) RL_FREE(verPatched);
                     *outWords = buf;
                     *outWordCount = (size_t)sz / 4;
                     return true;
@@ -322,11 +345,13 @@ static bool rlvkCompileGlsl(const char *source, int stage /*0=vs 1=fs 2=cs*/, u3
     // Vertex-stage samplers start at binding 8 so they never collide with FS samplers (0..7)
     p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_vertex_shader, shaderc_uniform_kind_texture, 8);
     p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_vertex_shader, shaderc_uniform_kind_sampler, 8);
-    // Compute stage: auto-bound resources land in the fixed compute set-0 layout ranges
-    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_image, 8);
-    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_texture, 12);
-    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_sampler, 12);
-    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_buffer, 14);
+    // Compute stage: auto-bound resources land in the fixed compute set-0 / set-1 layout ranges.
+    // Storage images live in set 1 bindings 0..7 (explicit `layout(set = 1, binding = N)` in GLSL),
+    // kept isolated from set 0 so MoltenVK never zeroes the compute UBO at set 0 binding 16.
+    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_image, 0);
+    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_texture, RLVK_COMP_SAMPLER_BASE);
+    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_sampler, RLVK_COMP_SAMPLER_BASE);
+    p_shaderc_compile_options_set_binding_base_for_stage(opts, shaderc_compute_shader, shaderc_uniform_kind_buffer, RLVK_COMP_UBO_BINDING);
 
     shaderc_shader_kind kind = (stage == 0) ? shaderc_vertex_shader : (stage == 1) ? shaderc_fragment_shader
                                                                                    : shaderc_compute_shader;
@@ -335,6 +360,8 @@ static bool rlvkCompileGlsl(const char *source, int stage /*0=vs 1=fs 2=cs*/, u3
     p_shaderc_compile_options_release(opts);
     if (patched)
         RL_FREE(patched);
+    if (verPatched)
+        RL_FREE(verPatched);
 
     if (p_shaderc_result_get_compilation_status(res) != shaderc_compilation_status_success)
     {
@@ -412,6 +439,7 @@ typedef struct rlvkSpvReflection
         int location;
     } outputs[16];
     u32 blockBinding, blockSize;
+    u32 storageImageMask;
     int memberCount, samplerCount, inputCount, outputCount;
     bool hasBlock;
 } rlvkSpvReflection;
@@ -465,6 +493,7 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
     {
         SpvOpName = 5,
         SpvOpMemberName = 6,
+        SpvOpTypeImage = 25,
         SpvOpTypeStruct = 30,
         SpvOpTypeArray = 28,
         SpvOpConstant = 43,
@@ -475,6 +504,7 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
         SpvDecorationArrayStride = 6,
         SpvDecorationLocation = 30,
         SpvDecorationBinding = 33,
+        SpvDecorationDescriptorSet = 34,
         SpvDecorationOffset = 35,
         SpvStorageUniformConstant = 0,
         SpvStorageInput = 1,
@@ -488,7 +518,9 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
 
     const char **idName = (const char **)RL_CALLOC(bound, sizeof(char *));
     int *idBinding = (int *)RL_MALLOC(bound * sizeof(int));
+    int *idDescSet = (int *)RL_CALLOC(bound, sizeof(int));
     int *idLoc = (int *)RL_MALLOC(bound * sizeof(int));
+    unsigned char *isStorageImgType = (unsigned char *)RL_CALLOC(bound, 1);
     u32 *ptrType = (u32 *)RL_CALLOC(bound, sizeof(u32));
     u32 *arrElem = (u32 *)RL_CALLOC(bound, sizeof(u32));   // OpTypeArray: element type
     u32 *arrLenId = (u32 *)RL_CALLOC(bound, sizeof(u32));  // OpTypeArray: length const id
@@ -547,6 +579,12 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
                 structCount++;
             }
             break;
+        case SpvOpTypeImage:
+            // OpTypeImage: result(a[0]), SampledType(a[1]), Dim(a[2]), Depth(a[3]),
+            // Arrayed(a[4]), MS(a[5]), Sampled(a[6]: 1=sampled, 2=storage image)
+            if (len >= 8 && a[0] < bound && a[6] == 2u)
+                isStorageImgType[a[0]] = 1;
+            break;
         case SpvOpTypeArray:
             if (a[0] < bound)
             {
@@ -574,6 +612,8 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
         case SpvOpDecorate:
             if (a[1] == SpvDecorationBinding && a[0] < bound)
                 idBinding[a[0]] = (int)a[2];
+            if (a[1] == SpvDecorationDescriptorSet && a[0] < bound)
+                idDescSet[a[0]] = (int)a[2];
             if (a[1] == SpvDecorationLocation && a[0] < bound)
                 idLoc[a[0]] = (int)a[2];
             if (a[1] == SpvDecorationArrayStride && a[0] < bound)
@@ -684,7 +724,16 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
         }
         else if (vars[v].storage == SpvStorageUniformConstant && idBinding[vars[v].id] >= 0)
         {
-            if (name && out->samplerCount < RLVK_MAX_TEXTURE_UNITS)
+            u32 pointee = (vars[v].ptrTypeId < bound) ? ptrType[vars[v].ptrTypeId] : 0;
+            bool isStorageImg = (pointee < bound && isStorageImgType[pointee] != 0) ||
+                                (idDescSet[vars[v].id] == 1);
+            if (isStorageImg)
+            {
+                int b = idBinding[vars[v].id];
+                if (b >= 0 && b < (int)RLVK_COMP_IMAGE_COUNT)
+                    out->storageImageMask |= (1u << (u32)b);
+            }
+            else if (name && out->samplerCount < RLVK_MAX_TEXTURE_UNITS)
             {
                 strncpy(out->samplers[out->samplerCount].name, name, 63);
                 out->samplers[out->samplerCount].name[63] = '\0';
@@ -716,7 +765,9 @@ static void rlvkReflectSpv(const u32 *spv, size_t wordCount, rlvkSpvReflection *
 
     RL_FREE(idName);
     RL_FREE(idBinding);
+    RL_FREE(idDescSet);
     RL_FREE(idLoc);
+    RL_FREE(isStorageImgType);
     RL_FREE(ptrType);
     RL_FREE(arrElem);
     RL_FREE(arrLenId);
@@ -925,6 +976,7 @@ static void rlvkRebaseStorageBuffers(u32 **pSpv, size_t *pWordCount, bool inject
         }
         i += len;
     }
+    u32 maxSsbos = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
     // Pass 2: find SSBO variables (StorageBuffer class, or Uniform class pointing at a
     // BufferBlock struct - shaderc's SPIR-V 1.3 output uses the latter)
     i = 5;
@@ -941,10 +993,10 @@ static void rlvkRebaseStorageBuffers(u32 **pSpv, size_t *pWordCount, bool inject
             bool ssbo = (sc == SpvStorageStorageBuffer) ||
                         ((sc == SpvStorageUniform) && (ptrStorage[a[0]] == SpvStorageUniform) &&
                          (ptrPointee[a[0]] < bound) && isBufferBlock[ptrPointee[a[0]]]);
-            if (ssbo && (ssboVarCount < (int)RLVK_SET0_SSBO_COUNT))
+            if (ssbo && (ssboVarCount < (int)maxSsbos))
                 ssboVars[ssboVarCount++] = a[1];
             else if (ssbo)
-                TRACELOG(RL_LOG_WARNING, "RLVK: shader uses more than %d graphics SSBOs - extras ignored", (int)RLVK_SET0_SSBO_COUNT);
+                TRACELOG(RL_LOG_WARNING, "RLVK: shader uses more than %u graphics SSBOs - extras ignored", maxSsbos);
         }
         i += len;
     }
@@ -972,10 +1024,10 @@ static void rlvkRebaseStorageBuffers(u32 **pSpv, size_t *pWordCount, bool inject
                 if (a[1] == SpvDecorationBinding)
                 {
                     u32 idx = a[2];
-                    if (idx >= RLVK_SET0_SSBO_COUNT)
+                    if (idx >= maxSsbos)
                     {
-                        TRACELOG(RL_LOG_WARNING, "RLVK: graphics SSBO binding %u out of range (max %d), clamping", idx, (int)RLVK_SET0_SSBO_COUNT - 1);
-                        idx = RLVK_SET0_SSBO_COUNT - 1;
+                        TRACELOG(RL_LOG_WARNING, "RLVK: graphics SSBO binding %u out of range (max %u), clamping", idx, maxSsbos - 1);
+                        idx = maxSsbos - 1;
                     }
                     *outMask |= (1u << idx);
                     a[2] = RLVK_SSBO_BINDING_BASE + idx;
@@ -1405,7 +1457,8 @@ static void rlvkBindShaderSsbos(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shade
     VkDescriptorBufferInfo infos[RLVK_SET0_SSBO_COUNT];
     VkWriteDescriptorSet writes[RLVK_SET0_SSBO_COUNT];
     u32 writeCount = 0;
-    for (u32 i = 0; i < RLVK_SET0_SSBO_COUNT; i++)
+    u32 maxSsbos = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
+    for (u32 i = 0; i < maxSsbos; i++)
     {
         if (!(shader->ssboMask & (1u << i)))
             continue;

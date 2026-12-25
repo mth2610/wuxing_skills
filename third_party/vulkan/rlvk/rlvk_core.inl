@@ -65,6 +65,7 @@ void rlglInit(int width, int height)
         return;
     }
     rlvkInitPipelineCache();
+    rlvkInitPassTimers();
 
     isGpuReady = true;
 
@@ -191,6 +192,7 @@ void rlglClose(void)
         rlvkTextureSlot *t = &RLVK.textureSlots[i];
         if (!t->inUse)
             continue;
+        rlvkDestroyTextureExtraViews(t, false);
         if (t->view)
             vkDestroyImageView(RLVK.device, t->view, RLVK_ALLOC);
         if (t->sampler)
@@ -243,6 +245,7 @@ void rlglClose(void)
         vkDestroyQueryPool(RLVK.device, s_gpuPool, RLVK_ALLOC);
         s_gpuPool = VK_NULL_HANDLE;
     }
+    rlvkClosePassTimers();
     memset(&s_gpuWindow, 0, sizeof(s_gpuWindow));
     memset(s_gpuFragmented, 0, sizeof(s_gpuFragmented));
 
@@ -276,6 +279,8 @@ void rlglClose(void)
             vkDestroyDescriptorPool(RLVK.device, RLVK.descPools[i], RLVK_ALLOC);
         if (RLVK.computeDescPools[i])
             vkDestroyDescriptorPool(RLVK.device, RLVK.computeDescPools[i], RLVK_ALLOC);
+        if (RLVK.computeImageDescPools[i])
+            vkDestroyDescriptorPool(RLVK.device, RLVK.computeImageDescPools[i], RLVK_ALLOC);
     }
     for (int i = 0; i < RLVK_MAX_SWAPCHAIN_IMAGES; i++)
     {
@@ -292,8 +297,12 @@ void rlglClose(void)
         vkDestroyPipelineLayout(RLVK.device, RLVK.pipelineLayout, RLVK_ALLOC);
     if (RLVK.computeSetLayout)
         vkDestroyDescriptorSetLayout(RLVK.device, RLVK.computeSetLayout, RLVK_ALLOC);
+    if (RLVK.computeImageSetLayout)
+        vkDestroyDescriptorSetLayout(RLVK.device, RLVK.computeImageSetLayout, RLVK_ALLOC);
     if (RLVK.computePipelineLayout)
         vkDestroyPipelineLayout(RLVK.device, RLVK.computePipelineLayout, RLVK_ALLOC);
+    if (RLVK.computeImagePipelineLayout)
+        vkDestroyPipelineLayout(RLVK.device, RLVK.computeImagePipelineLayout, RLVK_ALLOC);
     if (RLVK.device)
         vkDestroyDevice(RLVK.device, RLVK_ALLOC);
     if (RLVK.surface)

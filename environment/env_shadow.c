@@ -7,6 +7,13 @@
 #include <stddef.h> // NULL
 #include <stdio.h>  // snprintf (EnvShadow_DebugDump)
 #include <stdlib.h> // getenv (one-shot static-cache verification)
+#include <string.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+extern unsigned int rlvkLoadTexture2DArray(int width, int height, int layers, int format, int mipmaps) __attribute__((weak));
+extern void rlvkFramebufferAttachLayer(unsigned int fbId, unsigned int texId, int attachType, int mipLevel, int layer) __attribute__((weak));
+extern bool rlvkSupportsNativeDepthCompare(void) __attribute__((weak));
+#endif
 
 // Arena bounds (root CLAUDE.md "Standard coordinates & scale") — the light's
 // orthographic frustum is sized to cover this, not the whole level.
@@ -917,3 +924,169 @@ void EnvShadow_DebugDump(Vector3 worldPos)
 
     MemFree(px);
 }
+
+// ===========================================================================
+// AAA Phase 4 — 4-Cascade Practical-Split CSM (Rotation-Invariant Bounding Spheres)
+// ===========================================================================
+static unsigned int s_csmArrayTexId = 0;
+static unsigned int s_csmFbos[ENV_SHADOW_CSM_COUNT] = {0};
+static int          s_csmRes = 0;
+static bool         s_csmReady = false;
+static int          s_csmOpenCascade = -1;
+static Matrix       s_csmView[ENV_SHADOW_CSM_COUNT];
+static Matrix       s_csmVP[ENV_SHADOW_CSM_COUNT];
+static float        s_csmRadii[ENV_SHADOW_CSM_COUNT];
+static float        s_csmCaptureDist[ENV_SHADOW_CSM_COUNT];
+static Vector4      s_csmSplits = {12.0f, 36.0f, 100.0f, 240.0f};
+static Vector4      s_csmTexelWorld = {0.01f, 0.03f, 0.09f, 0.22f};
+static Texture2D    s_csmArrayTex = {0};
+
+static void CSM_Destroy(void)
+{
+    for (int i = 0; i < ENV_SHADOW_CSM_COUNT; i++) {
+        if (s_csmFbos[i] != 0) { rlUnloadFramebuffer(s_csmFbos[i]); s_csmFbos[i] = 0; }
+    }
+    if (s_csmArrayTexId != 0) { rlUnloadTexture(s_csmArrayTexId); s_csmArrayTexId = 0; }
+    s_csmArrayTex = (Texture2D){0};
+    s_csmRes = 0;
+    s_csmReady = false;
+    s_csmOpenCascade = -1;
+}
+
+static void CSM_EnsureAllocated(void)
+{
+    if (s_csmReady) return;
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    if (!rlvkLoadTexture2DArray || !rlvkFramebufferAttachLayer) return;
+    int res = (s_quality >= 3) ? 2048 : (s_quality >= 2 ? 1024 : 512);
+    // Use R32F 2D array when native sampled depth compare is unavailable (e.g. Intel/MoltenVK)
+    int fmt = RL_PIXELFORMAT_UNCOMPRESSED_R32;
+    unsigned int texId = rlvkLoadTexture2DArray(res, res, ENV_SHADOW_CSM_COUNT, fmt, 1);
+    if (!texId) return;
+
+    bool allOk = true;
+    for (int i = 0; i < ENV_SHADOW_CSM_COUNT; i++) {
+        unsigned int fbo = rlLoadFramebuffer();
+        if (!fbo) { allOk = false; break; }
+        rlEnableFramebuffer(fbo);
+        rlvkFramebufferAttachLayer(fbo, texId, RL_ATTACHMENT_COLOR_CHANNEL0, 0, i);
+        bool ok = rlFramebufferComplete(fbo);
+        rlDisableFramebuffer();
+        if (!ok) { rlUnloadFramebuffer(fbo); allOk = false; break; }
+        s_csmFbos[i] = fbo;
+    }
+    if (!allOk) {
+        s_csmArrayTexId = texId;
+        CSM_Destroy();
+        return;
+    }
+    s_csmArrayTexId = texId;
+    s_csmRes = res;
+    s_csmArrayTex = (Texture2D){
+        .id = texId, .width = res, .height = res,
+        .mipmaps = 1, .format = fmt
+    };
+    SetTextureFilter(s_csmArrayTex, TEXTURE_FILTER_POINT);
+    SetTextureWrap(s_csmArrayTex, TEXTURE_WRAP_CLAMP);
+    s_csmReady = true;
+    TraceLog(LOG_INFO, "ENV_SHADOW: 4-cascade CSM array ready (%dx%dx%d R32F)",
+             res, res, ENV_SHADOW_CSM_COUNT);
+#endif
+}
+
+void EnvShadow_ComputeCascades(Camera3D camera, int screenW, int screenH, float nearP, float farP)
+{
+    if (!s_ready || !s_enabled) return;
+    CSM_EnsureAllocated();
+
+    float nP = (nearP > 0.1f) ? nearP : 1.0f;
+    float fP = (farP > nP + 10.0f) ? farP : 240.0f;
+    if (fP > 260.0f) fP = 260.0f;
+    float aspect = (screenH > 0) ? ((float)screenW / (float)screenH) : (16.0f / 9.0f);
+    float fovyRad = camera.fovy * DEG2RAD;
+    float tanY = tanf(fovyRad * 0.5f);
+    float tanX = tanY * aspect;
+
+    Vector3 fwd = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    const ShadowLightBasis *basis = HeldLightBasis();
+    int res = (s_csmRes > 0) ? s_csmRes : ((s_resolution > 0) ? s_resolution : 1024);
+
+    float splits[ENV_SHADOW_CSM_COUNT];
+    const float lambda = 0.65f;
+    for (int i = 0; i < ENV_SHADOW_CSM_COUNT; i++) {
+        float p = (float)(i + 1) / (float)ENV_SHADOW_CSM_COUNT;
+        float logS = nP * powf(fP / nP, p);
+        float uniS = nP + (fP - nP) * p;
+        splits[i] = lambda * logS + (1.0f - lambda) * uniS;
+    }
+    s_csmSplits = (Vector4){splits[0], splits[1], splits[2], splits[3]};
+
+    float texelSizes[ENV_SHADOW_CSM_COUNT];
+    float prevZ = nP;
+    for (int i = 0; i < ENV_SHADOW_CSM_COUNT; i++) {
+        float z0 = prevZ;
+        float z1 = splits[i];
+        prevZ = z1;
+
+        float midZ = 0.5f * (z0 + z1);
+        float maxR = 0.0f;
+        float zs[2] = {z0, z1};
+        for (int zi = 0; zi < 2; zi++) {
+            float z = zs[zi];
+            float hx = z * tanX;
+            float hy = z * tanY;
+            float dz = z - midZ;
+            float r = sqrtf(hx * hx + hy * hy + dz * dz);
+            if (r > maxR) maxR = r;
+        }
+        // Rotation-invariant quantized bounding sphere radius (0.25m steps)
+        float radius = ceilf(maxR * 4.0f) * 0.25f;
+        if (radius < 6.0f) radius = 6.0f;
+
+        float texelWorld = (radius * 2.0f) / (float)res;
+        texelSizes[i] = texelWorld;
+
+        Vector3 center = Vector3Add(camera.position, Vector3Scale(fwd, midZ));
+        center = SnapToLightTexels(center, basis, texelWorld);
+
+        float dist = fmaxf(radius * 1.6f, 32.0f);
+        Vector3 lightPos = Vector3Subtract(center, Vector3Scale(basis->dir, dist));
+        s_csmView[i] = MatrixLookAt(lightPos, center, basis->up);
+        Matrix proj = MatrixOrtho(-radius, radius, -radius, radius, 0.1f, dist * 2.0f);
+        s_csmVP[i] = MatrixMultiply(s_csmView[i], proj);
+        s_csmRadii[i] = radius;
+        s_csmCaptureDist[i] = dist;
+    }
+    s_csmTexelWorld = (Vector4){texelSizes[0], texelSizes[1], texelSizes[2], texelSizes[3]};
+}
+
+bool EnvShadow_IsCSMActive(void) { return s_ready && s_enabled && s_csmReady; }
+
+bool EnvShadow_BeginCascadeCapture(int cascadeIndex)
+{
+    if (!EnvShadow_IsCSMActive() || s_capturing || s_csmOpenCascade >= 0) return false;
+    if (cascadeIndex < 0 || cascadeIndex >= ENV_SHADOW_CSM_COUNT) return false;
+    s_csmOpenCascade = cascadeIndex;
+    BeginCaptureTarget(s_csmFbos[cascadeIndex], s_csmRes,
+                       s_csmView[cascadeIndex], s_csmRadii[cascadeIndex], s_csmCaptureDist[cascadeIndex]);
+    return true;
+}
+
+void EnvShadow_EndCascadeCapture(void)
+{
+    if (s_csmOpenCascade < 0 || !s_capturing) return;
+    EndCaptureTarget();
+    s_csmOpenCascade = -1;
+}
+
+Texture2D EnvShadow_GetCSMArrayTexture(void) { return s_csmArrayTex; }
+
+Matrix EnvShadow_GetCascadeVP(int cascadeIndex)
+{
+    if (cascadeIndex < 0 || cascadeIndex >= ENV_SHADOW_CSM_COUNT) return s_lightVP;
+    return s_csmVP[cascadeIndex];
+}
+
+Vector4 EnvShadow_GetCascadeSplits(void) { return s_csmSplits; }
+Vector4 EnvShadow_GetCascadeTexelWorldSizes(void) { return s_csmTexelWorld; }
+int     EnvShadow_GetCSMResolution(void) { return s_csmRes; }

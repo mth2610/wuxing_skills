@@ -464,13 +464,10 @@ static unsigned short rlvkGetMeshVertexLayout(const rlvkVertexArray *vao, const 
         const bool realBones = rlvkMeshBufferReady(vao->boneIdSlot) && rlvkMeshBufferReady(vao->boneWtSlot);
         layout |= (realBones ? RLVK_VLAYOUT_MESH_BONES : RLVK_VLAYOUT_MESH_BONES_DUMMY);
     }
-    if (!(layout & (RLVK_VLAYOUT_MESH_INSTANCED | RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)))
-    {
-        if (rlvkMeshBufferReady(vao->uv2Slot) && shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0)
-            layout |= RLVK_VLAYOUT_MESH_UV2;
-        if (rlvkMeshBufferReady(vao->tangentSlot) && shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0)
-            layout |= RLVK_VLAYOUT_MESH_TANGENT;
-    }
+    if (rlvkMeshBufferReady(vao->uv2Slot) && shader->attribLocs[RLVK_ATTRIB_TEXCOORD2] >= 0)
+        layout |= RLVK_VLAYOUT_MESH_UV2;
+    if (rlvkMeshBufferReady(vao->tangentSlot) && shader->attribLocs[RLVK_ATTRIB_TANGENT] >= 0)
+        layout |= RLVK_VLAYOUT_MESH_TANGENT;
     return layout;
 }
 
@@ -615,10 +612,10 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
             rlvkPushTexture(cmdBuffer, 0, (u32)rlvkTexSlot);
     }
 
-    if (!sameBinding && !wantInst && !wantBones && (wantUV2 || wantTan))
+    if (!sameBinding && (wantUV2 || wantTan || wantBones || wantInst))
     {
-        VkBuffer extraBufs[2];
-        VkDeviceSize extraOffs[2];
+        VkBuffer extraBufs[5];
+        VkDeviceSize extraOffs[5];
         u32 extraCount = 0;
         if (wantUV2)
         {
@@ -632,25 +629,24 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
             extraOffs[extraCount] = a->tangentOffset;
             extraCount++;
         }
+        if (wantBones)
+        {
+            if (rlvkDebugFlag("RLVK_DEBUG_VAO", &s_dbgVao))
+                TRACELOG(RL_LOG_WARNING, "VKDBG draw vao=%u realBones=%d idSlot=%u wtSlot=%u", RLVK.State.currentVAO, (int)realBones, a->boneIdSlot, a->boneWtSlot);
+            extraBufs[extraCount] = realBones ? RLVK.bufferSlots[a->boneIdSlot].buffer : dummy;
+            extraOffs[extraCount] = realBones ? (VkDeviceSize)a->boneIdOffset : 24;
+            extraCount++;
+            extraBufs[extraCount] = realBones ? RLVK.bufferSlots[a->boneWtSlot].buffer : dummy;
+            extraOffs[extraCount] = realBones ? (VkDeviceSize)a->boneWtOffset : 28;
+            extraCount++;
+        }
+        if (wantInst)
+        {
+            extraBufs[extraCount] = RLVK.bufferSlots[a->instSlot].buffer;
+            extraOffs[extraCount] = a->instOffset;
+            extraCount++;
+        }
         vkCmdBindVertexBuffers(cmdBuffer, 4, extraCount, extraBufs, extraOffs);
-    }
-
-    if (!sameBinding && wantBones)
-    {
-        if (rlvkDebugFlag("RLVK_DEBUG_VAO", &s_dbgVao))
-            TRACELOG(RL_LOG_WARNING, "VKDBG draw vao=%u realBones=%d idSlot=%u wtSlot=%u", RLVK.State.currentVAO, (int)realBones, a->boneIdSlot, a->boneWtSlot);
-        vkCmdBindVertexBuffers(cmdBuffer, 4, 2,
-                               (VkBuffer[]){realBones ? RLVK.bufferSlots[a->boneIdSlot].buffer : dummy,
-                                            realBones ? RLVK.bufferSlots[a->boneWtSlot].buffer : dummy},
-                               (VkDeviceSize[]){realBones ? (VkDeviceSize)a->boneIdOffset : 24,
-                                                realBones ? (VkDeviceSize)a->boneWtOffset : 28});
-    }
-
-    if (wantInst && !sameBinding)
-    {
-        u32 instBind = wantBones ? 6u : 4u;
-        vkCmdBindVertexBuffers(cmdBuffer, instBind, 1,
-                               (VkBuffer[]){RLVK.bufferSlots[a->instSlot].buffer}, (VkDeviceSize[]){a->instOffset});
     }
 
     if (!sameBinding)
@@ -711,8 +707,12 @@ unsigned int rlLoadTexture(const void *data, int width, int height, int format, 
     rlvkTextureSlot *t = &RLVK.textureSlots[slot];
     t->width = width;
     t->height = height;
+    t->depth = 1;
+    t->arrayLayers = 1;
     t->mipCount = 1;
     t->rlFormat = format;
+    t->viewType = VK_IMAGE_VIEW_TYPE_2D;
+    t->isDepthFormat = (format == RLVK_PIXELFORMAT_D32F);
     VkFormat vkfmt = rlvkGetVkTextureFormat(format);
     t->format = vkfmt;
 
@@ -797,6 +797,25 @@ unsigned int rlLoadTexture(const void *data, int width, int height, int format, 
     }
     t->format = vkfmt;
 
+    bool isColorUncompressed = (!t->isDepthFormat) &&
+                               (format < RL_PIXELFORMAT_COMPRESSED_DXT1_RGB || format >= RLVK_PIXELFORMAT_R16G16F);
+    VkImageUsageFlags imgUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (t->isDepthFormat)
+    {
+        imgUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                   (RLVK.Caps.noSampledDepth ? 0 : VK_IMAGE_USAGE_SAMPLED_BIT);
+    }
+    else
+    {
+        if (isColorUncompressed && rlvkFormatSupportsColorAttachment(format))
+            imgUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (data == NULL && isColorUncompressed && rlvkFormatSupportsStorageImage(format))
+        {
+            imgUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+            t->isStorageImage = true;
+        }
+    }
+
     RLVK_CHECK(vkCreateImage(RLVK.device,
                              &(VkImageCreateInfo){
                                  VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -807,7 +826,7 @@ unsigned int rlLoadTexture(const void *data, int width, int height, int format, 
                                  .arrayLayers = 1,
                                  .samples = VK_SAMPLE_COUNT_1_BIT,
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | ((format < RL_PIXELFORMAT_COMPRESSED_DXT1_RGB) ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0),
+                                 .usage = imgUsage,
                                  .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                              },
                              RLVK_ALLOC, &t->image));
@@ -880,7 +899,11 @@ unsigned int rlLoadTextureDepth(int width, int height, bool useRenderBuffer)
     rlvkTextureSlot *t = &RLVK.textureSlots[slot];
     t->width = width;
     t->height = height;
+    t->depth = 1;
+    t->arrayLayers = 1;
     t->mipCount = 1;
+    t->viewType = VK_IMAGE_VIEW_TYPE_2D;
+    t->isDepthFormat = true;
     t->format = VK_FORMAT_D32_SFLOAT;
 
     RLVK_CHECK(vkCreateImage(RLVK.device,
@@ -986,8 +1009,11 @@ unsigned int rlLoadTextureCubemap(const void *data, int size, int format, int mi
     rlvkTextureSlot *t = &RLVK.textureSlots[slot];
     t->width = size;
     t->height = size;
+    t->depth = 1;
+    t->arrayLayers = 6;
     t->mipCount = 1;
     t->rlFormat = format;
+    t->viewType = VK_IMAGE_VIEW_TYPE_CUBE;
     VkFormat vkfmt = rlvkGetVkTextureFormat(format);
 
     const void *uploadData = data;
@@ -1316,13 +1342,545 @@ void rlUnloadTexture(unsigned int id)
     rlvkInvalidateDescriptorShadow(t->view, t->sampler);
     if (t->sampleView)
         rlvkInvalidateDescriptorShadow(t->sampleView, VK_NULL_HANDLE);
+    if (t->compareSampler)
+        rlvkInvalidateDescriptorShadow(VK_NULL_HANDLE, t->compareSampler);
 
+    rlvkDestroyTextureExtraViews(t, true);
     rlvkDeferDestroy(VK_NULL_HANDLE, t->image, t->view, t->sampler, t->memory, VK_NULL_HANDLE);
     if (t->sampleImage)
         rlvkDeferDestroy(VK_NULL_HANDLE, t->sampleImage, t->sampleView, VK_NULL_HANDLE, t->sampleMemory, VK_NULL_HANDLE);
     if (t->sampleScratch)
         rlvkDeferDestroy(t->sampleScratch, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, t->sampleScratchMemory, VK_NULL_HANDLE);
     memset(t, 0, sizeof(*t));
+}
+
+//-----------------------------------------------------------------------------------------
+// AAA Texture Extensions (2D Arrays, 3D Textures, Empty Cubemaps w/ Mips, Views, Compare)
+//-----------------------------------------------------------------------------------------
+
+static VkImageView rlvkGetTextureLayerView(rlvkTextureSlot *t, int mip, int layer)
+{
+    if (!t || !t->image)
+        return VK_NULL_HANDLE;
+    int mips = (t->mipCount > 0) ? t->mipCount : 1;
+    int layers = (t->arrayLayers > 0) ? t->arrayLayers : 1;
+    if (mip < 0 || mip >= mips || layer < 0 || layer >= layers)
+        return t->view;
+    if (mips == 1 && layers == 1 && t->viewType == VK_IMAGE_VIEW_TYPE_2D)
+        return t->view;
+    if (!t->layerViews)
+        t->layerViews = (VkImageView *)RL_CALLOC((size_t)(layers * mips), sizeof(VkImageView));
+    if (!t->layerViews)
+        return t->view;
+    int idx = layer * mips + mip;
+    if (t->layerViews[idx] == VK_NULL_HANDLE)
+    {
+        VkImageAspectFlags aspect = t->isDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                     &(VkImageViewCreateInfo){
+                                         VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                         .image = t->image,
+                                         .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                         .format = t->format,
+                                         .subresourceRange = {aspect, (u32)mip, 1, (u32)layer, 1},
+                                     },
+                                     RLVK_ALLOC, &t->layerViews[idx]));
+    }
+    return t->layerViews[idx];
+}
+
+static VkImageView rlvkGetTextureMipView(rlvkTextureSlot *t, int mip, bool layered)
+{
+    if (!t || !t->image)
+        return VK_NULL_HANDLE;
+    int mips = (t->mipCount > 0) ? t->mipCount : 1;
+    if (mip < 0 || mip >= mips)
+        mip = 0;
+    if (mips == 1 && !layered && t->viewType != VK_IMAGE_VIEW_TYPE_CUBE)
+        return t->view;
+    if (!t->mipViews)
+        t->mipViews = (VkImageView *)RL_CALLOC((size_t)mips, sizeof(VkImageView));
+    if (!t->mipViews)
+        return t->view;
+    if (t->mipViews[mip] == VK_NULL_HANDLE)
+    {
+        VkImageViewType vt = VK_IMAGE_VIEW_TYPE_2D;
+        u32 layerCount = 1;
+        if (t->viewType == VK_IMAGE_VIEW_TYPE_3D)
+            vt = VK_IMAGE_VIEW_TYPE_3D;
+        else if (t->viewType == VK_IMAGE_VIEW_TYPE_CUBE || t->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
+        {
+            vt = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            layerCount = (u32)(t->arrayLayers > 0 ? t->arrayLayers : 1);
+        }
+        VkImageAspectFlags aspect = t->isDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                     &(VkImageViewCreateInfo){
+                                         VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                         .image = t->image,
+                                         .viewType = vt,
+                                         .format = t->format,
+                                         .subresourceRange = {aspect, (u32)mip, 1, 0, layerCount},
+                                     },
+                                     RLVK_ALLOC, &t->mipViews[mip]));
+    }
+    return t->mipViews[mip];
+}
+
+static void rlvkDestroyTextureExtraViews(rlvkTextureSlot *t, bool defer)
+{
+    if (!t)
+        return;
+    int mips = (t->mipCount > 0) ? t->mipCount : 1;
+    int layers = (t->arrayLayers > 0) ? t->arrayLayers : 1;
+    if (t->layerViews)
+    {
+        for (int i = 0; i < layers * mips; i++)
+        {
+            if (!t->layerViews[i])
+                continue;
+            rlvkEvictFramebuffersForView(t->layerViews[i]);
+            if (defer)
+                rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, t->layerViews[i], VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
+            else
+                vkDestroyImageView(RLVK.device, t->layerViews[i], RLVK_ALLOC);
+        }
+        RL_FREE(t->layerViews);
+        t->layerViews = NULL;
+    }
+    if (t->mipViews)
+    {
+        for (int i = 0; i < mips; i++)
+        {
+            if (!t->mipViews[i])
+                continue;
+            if (defer)
+                rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, t->mipViews[i], VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
+            else
+                vkDestroyImageView(RLVK.device, t->mipViews[i], RLVK_ALLOC);
+        }
+        RL_FREE(t->mipViews);
+        t->mipViews = NULL;
+    }
+    if (t->compareSampler)
+    {
+        if (defer)
+            rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, t->compareSampler, VK_NULL_HANDLE, VK_NULL_HANDLE);
+        else
+            vkDestroySampler(RLVK.device, t->compareSampler, RLVK_ALLOC);
+        t->compareSampler = VK_NULL_HANDLE;
+    }
+}
+
+static void rlvkTransitionNewImageToReadOnly(VkImage image, VkImageAspectFlags aspect, u32 mips, u32 layers)
+{
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = rlvkOneShotBegin(&pool);
+    if (cmd == VK_NULL_HANDLE)
+        return;
+    vk.CmdPipelineBarrier2(cmd, &(VkDependencyInfo){
+                                    VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                    .imageMemoryBarrierCount = 1,
+                                    .pImageMemoryBarriers = &(VkImageMemoryBarrier2){
+                                        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                        .srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                                        .srcAccessMask = 0,
+                                        .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                        .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                        .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                        .image = image,
+                                        .subresourceRange = {aspect, 0, mips, 0, layers},
+                                    },
+                                });
+    rlvkOneShotEnd(pool, cmd);
+}
+
+unsigned int rlvkLoadTexture2DMips(int width, int height, int format, int mipmaps)
+{
+    if (!isGpuReady || width <= 0 || height <= 0)
+        return RLVK_INVALID_SLOT;
+    if (mipmaps < 1)
+        mipmaps = 1;
+    u32 slot = rlvkAllocTextureSlot();
+    if (slot == RLVK_INVALID_SLOT)
+        return RLVK_INVALID_SLOT;
+
+    rlvkTextureSlot *t = &RLVK.textureSlots[slot];
+    VkFormat vkfmt = rlvkGetVkTextureFormat(format);
+    t->width = width;
+    t->height = height;
+    t->depth = 1;
+    t->arrayLayers = 1;
+    t->mipCount = mipmaps;
+    t->rlFormat = format;
+    t->format = vkfmt;
+    t->viewType = VK_IMAGE_VIEW_TYPE_2D;
+    t->isDepthFormat = false;
+
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (rlvkFormatSupportsColorAttachment(format))
+        usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (rlvkFormatSupportsStorageImage(format))
+    {
+        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        t->isStorageImage = true;
+    }
+
+    RLVK_CHECK(vkCreateImage(RLVK.device,
+                             &(VkImageCreateInfo){
+                                 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                 .imageType = VK_IMAGE_TYPE_2D,
+                                 .format = vkfmt,
+                                 .extent = {(u32)width, (u32)height, 1},
+                                 .mipLevels = (u32)mipmaps,
+                                 .arrayLayers = 1,
+                                 .samples = VK_SAMPLE_COUNT_1_BIT,
+                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                 .usage = usage,
+                                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                             },
+                             RLVK_ALLOC, &t->image));
+    VkMemoryRequirements memReq;
+    vkGetImageMemoryRequirements(RLVK.device, t->image, &memReq);
+    t->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    RLVK_CHECK(vkBindImageMemory(RLVK.device, t->image, t->memory, 0));
+
+    RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                 &(VkImageViewCreateInfo){
+                                     VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                     .image = t->image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                     .format = vkfmt,
+                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)mipmaps, 0, 1},
+                                 },
+                                 RLVK_ALLOC, &t->view));
+
+    bool canLin = rlvkFormatSupportsLinearFilter(format);
+    t->minFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->magFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->mipMode = canLin ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    t->mipEnabled = (mipmaps > 1);
+    t->wrapS = t->wrapT = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    RLVK_CHECK(vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = t->wrapS,
+                                   .addressModeV = t->wrapT,
+                                   .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .maxLod = (f32)mipmaps,
+                               },
+                               RLVK_ALLOC, &t->sampler));
+    rlvkTransitionNewImageToReadOnly(t->image, VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipmaps, 1);
+    t->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return slot;
+}
+
+unsigned int rlvkLoadTexture2DArray(int width, int height, int layers, int format, int mipmaps)
+{
+    if (!isGpuReady || width <= 0 || height <= 0 || layers <= 0)
+        return RLVK_INVALID_SLOT;
+    if (mipmaps < 1)
+        mipmaps = 1;
+    u32 slot = rlvkAllocTextureSlot();
+    if (slot == RLVK_INVALID_SLOT)
+        return RLVK_INVALID_SLOT;
+
+    rlvkTextureSlot *t = &RLVK.textureSlots[slot];
+    bool isDepth = (format == RLVK_PIXELFORMAT_D32F);
+    VkFormat vkfmt = rlvkGetVkTextureFormat(format);
+    t->width = width;
+    t->height = height;
+    t->depth = 1;
+    t->arrayLayers = layers;
+    t->mipCount = mipmaps;
+    t->rlFormat = format;
+    t->format = vkfmt;
+    t->viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    t->isDepthFormat = isDepth;
+
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (isDepth)
+    {
+        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        if (!RLVK.Caps.noSampledDepth)
+            usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    }
+    else
+    {
+        usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (rlvkFormatSupportsColorAttachment(format))
+            usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (rlvkFormatSupportsStorageImage(format))
+        {
+            usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+            t->isStorageImage = true;
+        }
+    }
+
+    RLVK_CHECK(vkCreateImage(RLVK.device,
+                             &(VkImageCreateInfo){
+                                 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                 .imageType = VK_IMAGE_TYPE_2D,
+                                 .format = vkfmt,
+                                 .extent = {(u32)width, (u32)height, 1},
+                                 .mipLevels = (u32)mipmaps,
+                                 .arrayLayers = (u32)layers,
+                                 .samples = VK_SAMPLE_COUNT_1_BIT,
+                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                 .usage = usage,
+                                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                             },
+                             RLVK_ALLOC, &t->image));
+    VkMemoryRequirements memReq;
+    vkGetImageMemoryRequirements(RLVK.device, t->image, &memReq);
+    t->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    RLVK_CHECK(vkBindImageMemory(RLVK.device, t->image, t->memory, 0));
+
+    VkImageAspectFlags aspect = isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                 &(VkImageViewCreateInfo){
+                                     VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                     .image = t->image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                                     .format = vkfmt,
+                                     .subresourceRange = {aspect, 0, (u32)mipmaps, 0, (u32)layers},
+                                 },
+                                 RLVK_ALLOC, &t->view));
+
+    bool canLin = !isDepth && rlvkFormatSupportsLinearFilter(format);
+    t->minFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->magFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->mipMode = canLin ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    t->mipEnabled = (mipmaps > 1);
+    t->wrapS = t->wrapT = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    RLVK_CHECK(vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = t->wrapS,
+                                   .addressModeV = t->wrapT,
+                                   .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .maxLod = (f32)mipmaps,
+                               },
+                               RLVK_ALLOC, &t->sampler));
+    if (!isDepth || !RLVK.Caps.noSampledDepth)
+    {
+        rlvkTransitionNewImageToReadOnly(t->image, aspect, (u32)mipmaps, (u32)layers);
+        t->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    else
+        t->currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return slot;
+}
+
+unsigned int rlvkLoadTexture3D(int width, int height, int depth, int format, int mipmaps)
+{
+    if (!isGpuReady || width <= 0 || height <= 0 || depth <= 0)
+        return RLVK_INVALID_SLOT;
+    if (mipmaps < 1)
+        mipmaps = 1;
+    u32 slot = rlvkAllocTextureSlot();
+    if (slot == RLVK_INVALID_SLOT)
+        return RLVK_INVALID_SLOT;
+
+    rlvkTextureSlot *t = &RLVK.textureSlots[slot];
+    VkFormat vkfmt = rlvkGetVkTextureFormat(format);
+    t->width = width;
+    t->height = height;
+    t->depth = depth;
+    t->arrayLayers = 1;
+    t->mipCount = mipmaps;
+    t->rlFormat = format;
+    t->format = vkfmt;
+    t->viewType = VK_IMAGE_VIEW_TYPE_3D;
+    t->isDepthFormat = false;
+
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (rlvkFormatSupportsStorageImage(format))
+    {
+        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        t->isStorageImage = true;
+    }
+    RLVK_CHECK(vkCreateImage(RLVK.device,
+                             &(VkImageCreateInfo){
+                                 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                 .imageType = VK_IMAGE_TYPE_3D,
+                                 .format = vkfmt,
+                                 .extent = {(u32)width, (u32)height, (u32)depth},
+                                 .mipLevels = (u32)mipmaps,
+                                 .arrayLayers = 1,
+                                 .samples = VK_SAMPLE_COUNT_1_BIT,
+                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                 .usage = usage,
+                                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                             },
+                             RLVK_ALLOC, &t->image));
+    VkMemoryRequirements memReq;
+    vkGetImageMemoryRequirements(RLVK.device, t->image, &memReq);
+    t->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    RLVK_CHECK(vkBindImageMemory(RLVK.device, t->image, t->memory, 0));
+
+    RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                 &(VkImageViewCreateInfo){
+                                     VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                     .image = t->image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_3D,
+                                     .format = vkfmt,
+                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)mipmaps, 0, 1},
+                                 },
+                                 RLVK_ALLOC, &t->view));
+
+    bool canLin = rlvkFormatSupportsLinearFilter(format);
+    t->minFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->magFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->mipMode = canLin ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    t->mipEnabled = (mipmaps > 1);
+    t->wrapS = t->wrapT = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    RLVK_CHECK(vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .maxLod = (f32)mipmaps,
+                               },
+                               RLVK_ALLOC, &t->sampler));
+    rlvkTransitionNewImageToReadOnly(t->image, VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipmaps, 1);
+    t->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return slot;
+}
+
+unsigned int rlvkLoadTextureCubemapEmpty(int size, int format, int mipmaps)
+{
+    if (!isGpuReady || size <= 0)
+        return RLVK_INVALID_SLOT;
+    if (mipmaps < 1)
+        mipmaps = 1;
+    u32 slot = rlvkAllocTextureSlot();
+    if (slot == RLVK_INVALID_SLOT)
+        return RLVK_INVALID_SLOT;
+
+    rlvkTextureSlot *t = &RLVK.textureSlots[slot];
+    VkFormat vkfmt = rlvkGetVkTextureFormat(format);
+    t->width = size;
+    t->height = size;
+    t->depth = 1;
+    t->arrayLayers = 6;
+    t->mipCount = mipmaps;
+    t->rlFormat = format;
+    t->format = vkfmt;
+    t->viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+    t->isDepthFormat = false;
+
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (rlvkFormatSupportsColorAttachment(format))
+        usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (rlvkFormatSupportsStorageImage(format))
+    {
+        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        t->isStorageImage = true;
+    }
+
+    RLVK_CHECK(vkCreateImage(RLVK.device,
+                             &(VkImageCreateInfo){
+                                 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                 .flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT,
+                                 .imageType = VK_IMAGE_TYPE_2D,
+                                 .format = vkfmt,
+                                 .extent = {(u32)size, (u32)size, 1},
+                                 .mipLevels = (u32)mipmaps,
+                                 .arrayLayers = 6,
+                                 .samples = VK_SAMPLE_COUNT_1_BIT,
+                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                 .usage = usage,
+                                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                             },
+                             RLVK_ALLOC, &t->image));
+    VkMemoryRequirements memReq;
+    vkGetImageMemoryRequirements(RLVK.device, t->image, &memReq);
+    t->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    RLVK_CHECK(vkBindImageMemory(RLVK.device, t->image, t->memory, 0));
+
+    RLVK_CHECK(vkCreateImageView(RLVK.device,
+                                 &(VkImageViewCreateInfo){
+                                     VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                     .image = t->image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_CUBE,
+                                     .format = vkfmt,
+                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)mipmaps, 0, 6},
+                                 },
+                                 RLVK_ALLOC, &t->view));
+
+    bool canLin = rlvkFormatSupportsLinearFilter(format);
+    t->minFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->magFilter = canLin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    t->mipMode = canLin ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    t->mipEnabled = (mipmaps > 1);
+    t->wrapS = t->wrapT = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    RLVK_CHECK(vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                   .maxLod = (f32)mipmaps,
+                               },
+                               RLVK_ALLOC, &t->sampler));
+    rlvkTransitionNewImageToReadOnly(t->image, VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipmaps, 6);
+    t->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return slot;
+}
+
+void rlvkSetTextureCompareMode(unsigned int texId, bool enableLessEqual)
+{
+    if (!isGpuReady || texId == 0 || texId >= RLVK_MAX_TEXTURE_SLOTS)
+        return;
+    rlvkTextureSlot *t = &RLVK.textureSlots[texId];
+    if (!t->inUse || !t->image)
+        return;
+    if (enableLessEqual && !RLVK.Caps.depthCompareSampler)
+        return; // MoltenVK/Intel noSampledDepth fallback keeps non-compare sampling
+    t->compareEnable = enableLessEqual;
+    if (enableLessEqual && t->compareSampler == VK_NULL_HANDLE)
+    {
+        RLVK_CHECK(vkCreateSampler(RLVK.device,
+                                   &(VkSamplerCreateInfo){
+                                       VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                       .magFilter = VK_FILTER_LINEAR,
+                                       .minFilter = VK_FILTER_LINEAR,
+                                       .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                                       .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                       .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                       .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                       .compareEnable = VK_TRUE,
+                                       .compareOp = VK_COMPARE_OP_LESS_OR_EQUAL,
+                                       .maxLod = (f32)(t->mipCount > 0 ? t->mipCount : 1),
+                                   },
+                                   RLVK_ALLOC, &t->compareSampler));
+    }
+    rlvkInvalidateDescriptorShadow(t->view, t->sampler);
+}
+
+int rlvkGetMaxGraphicsSSBOs(void)
+{
+    return (int)(RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u);
+}
+
+bool rlvkSupportsNativeDepthCompare(void)
+{
+    return RLVK.Caps.depthCompareSampler;
 }
 
 void rlGenTextureMipmaps(unsigned int id, int w, int h, int format, int *mipmaps)
@@ -1646,32 +2204,46 @@ unsigned int rlLoadFramebuffer(void)
     u32 slot = rlvkAllocFramebufferSlot();
     if (slot == RLVK_INVALID_SLOT)
         return RLVK_INVALID_SLOT;
+    rlvkFramebufferSlot *f = &RLVK.fbSlots[slot];
+    for (int i = 0; i < 8; i++)
+    {
+        f->colorLayers[i] = -1;
+        f->colorMips[i] = 0;
+    }
+    f->depthLayer = -1;
+    f->depthMip = 0;
     return slot;
 }
 
-void rlFramebufferAttach(unsigned int fb, unsigned int texId, int attachType, int texType, int mipLevel)
+void rlvkFramebufferAttachLayer(unsigned int fb, unsigned int texId, int attachType, int mipLevel, int layer)
 {
     if (fb == 0 || fb >= RLVK_MAX_FRAMEBUFFER_SLOTS)
         return;
     rlvkFramebufferSlot *f = &RLVK.fbSlots[fb];
-    (void)texType;
-    (void)mipLevel;
+    if (mipLevel < 0)
+        mipLevel = 0;
 
     if (texId > 0 && texId < RLVK_MAX_TEXTURE_SLOTS && f->width == 0 && f->height == 0)
     {
-        f->width = (u32)RLVK.textureSlots[texId].width;
-        f->height = (u32)RLVK.textureSlots[texId].height;
+        int w = RLVK.textureSlots[texId].width >> mipLevel;
+        int h = RLVK.textureSlots[texId].height >> mipLevel;
+        f->width = (u32)(w > 1 ? w : 1);
+        f->height = (u32)(h > 1 ? h : 1);
     }
 
     if (attachType >= RL_ATTACHMENT_COLOR_CHANNEL0 && attachType <= RL_ATTACHMENT_COLOR_CHANNEL7)
     {
         f->colorTextures[attachType] = texId;
+        f->colorLayers[attachType] = layer;
+        f->colorMips[attachType] = mipLevel;
         if (texId != 0 && (u32)(attachType + 1) > f->colorCount)
             f->colorCount = attachType + 1;
     }
     else if (attachType == RL_ATTACHMENT_DEPTH)
     {
         f->depthTexture = texId;
+        f->depthLayer = layer;
+        f->depthMip = mipLevel;
         f->hasDepth = (texId != 0);
     }
     else if (attachType == RL_ATTACHMENT_STENCIL)
@@ -1679,6 +2251,14 @@ void rlFramebufferAttach(unsigned int fb, unsigned int texId, int attachType, in
         f->stencilTexture = texId;
         f->hasStencil = (texId != 0);
     }
+}
+
+void rlFramebufferAttach(unsigned int fb, unsigned int texId, int attachType, int texType, int mipLevel)
+{
+    int layer = -1;
+    if (texType >= RL_ATTACHMENT_CUBEMAP_POSITIVE_X && texType <= RL_ATTACHMENT_CUBEMAP_NEGATIVE_Z)
+        layer = texType - RL_ATTACHMENT_CUBEMAP_POSITIVE_X;
+    rlvkFramebufferAttachLayer(fb, texId, attachType, mipLevel, layer);
 }
 
 bool rlvkSetFramebufferDepthSampleOnDemand(unsigned int fbId, bool enabled)

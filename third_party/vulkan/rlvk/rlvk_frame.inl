@@ -38,6 +38,12 @@ static inline u64 rlvkHash64Aligned8(const void *data, size_t byteCount)
 // Initialize the Vulkan instance (surface extensions + validation message filter)
 static bool rlvkInitInstance(void)
 {
+#if defined(__APPLE__)
+    // MoltenVK Metal Argument Buffers crash on Tier-1 Intel GPUs (AppleIntelBDWGraphicsMTLDriver)
+    // when compute Set-1 contains writable storage images (image2D/image3D). Direct Metal
+    // resource binding handles all rlvk descriptor sets natively with lower CPU overhead.
+    setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
+#endif
     // Surface extensions so the platform layer can create a VkSurfaceKHR (via glfwCreateWindowSurface).
     const char *instanceExtensions[4];
     u32 instanceExtensionCount = 0;
@@ -363,9 +369,27 @@ static bool rlvkInitLogicalDevice(void)
         vkGetPhysicalDeviceProperties(RLVK.physicalDevice, &qprops);
         RLVK.Caps.noSampledDepth = hasPortabilitySubset && (qprops.vendorID == 0x8086);
         RLVK.Caps.maxSamplerAnisotropy = RLVK.Caps.samplerAnisotropy ? qprops.limits.maxSamplerAnisotropy : 1.0f;
+        u32 devSsbos = qprops.limits.maxPerStageDescriptorStorageBuffers;
+        if (devSsbos < 4u)
+            devSsbos = 4u;
+        RLVK.Caps.maxGraphicsSSBOs = (devSsbos < (u32)RLVK_SET0_SSBO_COUNT) ? devSsbos : (u32)RLVK_SET0_SSBO_COUNT;
     }
     if (RLVK.Caps.noSampledDepth)
         TRACELOG(RL_LOG_INFO, "RLVK: quirk noSampledDepth active (MoltenVK/Intel) - FBO depth textures are not sampleable");
+
+    RLVK.Caps.depthCompareSampler = !RLVK.Caps.noSampledDepth;
+    RLVK.Caps.formatR11G11B10F = rlvkFormatSupportsColorAttachment(RLVK_PIXELFORMAT_R11G11B10F) &&
+                                 rlvkFormatSupportsLinearFilter(RLVK_PIXELFORMAT_R11G11B10F);
+    RLVK.Caps.formatR16G16F = rlvkFormatSupportsColorAttachment(RLVK_PIXELFORMAT_R16G16F) &&
+                              rlvkFormatSupportsLinearFilter(RLVK_PIXELFORMAT_R16G16F) &&
+                              rlvkFormatSupportsStorageImage(RLVK_PIXELFORMAT_R16G16F);
+    RLVK.Caps.formatA2B10G10R10 = rlvkFormatSupportsColorAttachment(RLVK_PIXELFORMAT_A2B10G10R10) &&
+                                  rlvkFormatSupportsLinearFilter(RLVK_PIXELFORMAT_A2B10G10R10);
+    RLVK.Caps.storageImage3D = rlvkFormatSupportsStorageImage(RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
+    TRACELOG(RL_LOG_INFO, "RLVK: AAA caps gfxSSBO=%u depthCmp=%d R11G11B10F=%d R16G16F=%d A2B10G10R10=%d img3D=%d",
+             RLVK.Caps.maxGraphicsSSBOs, (int)RLVK.Caps.depthCompareSampler,
+             (int)RLVK.Caps.formatR11G11B10F, (int)RLVK.Caps.formatR16G16F,
+             (int)RLVK.Caps.formatA2B10G10R10, (int)RLVK.Caps.storageImage3D);
 
     // Optional float-format features. Neither is guaranteed by the spec for R32_SFLOAT, and
     // both are silently relied on by any screen-space pass that blends into, or bilinearly
@@ -562,9 +586,10 @@ static bool rlvkInitSet0Layout(void)
         .binding = RLVK_UBO_BINDING_VS, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT};
     bindings[RLVK_UBO_BINDING_FS] = (VkDescriptorSetLayoutBinding){
         .binding = RLVK_UBO_BINDING_FS, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
-    // Graphics-stage SSBOs (GPU-particle draws): GLSL bindings 0..3 rebased here by
-    // rlvkRebaseStorageBuffers; fed from the shared rlBindShaderBuffer table at draw time
-    for (u32 i = 0; i < RLVK_SET0_SSBO_COUNT; i++)
+    // Graphics-stage SSBOs (GPU-particle + Clustered Forward+ + GPU culling draws): GLSL bindings
+    // 0..(maxGraphicsSSBOs-1) rebased here by rlvkRebaseStorageBuffers.
+    u32 ssboCount = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
+    for (u32 i = 0; i < ssboCount; i++)
         bindings[RLVK_SSBO_BINDING_BASE + i] = (VkDescriptorSetLayoutBinding){
             .binding = RLVK_SSBO_BINDING_BASE + i, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT};
     RLVK_CHECK(vkCreateDescriptorSetLayout(RLVK.device,
@@ -573,7 +598,7 @@ static bool rlvkInitSet0Layout(void)
                                                // Push-descriptor layouts need the flag; the pool-ring fallback (no push
                                                // descriptor support) allocates plain sets from this same layout instead
                                                .flags = RLVK.Caps.pushDescriptor ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0,
-                                               .bindingCount = RLVK_SET0_BINDING_COUNT,
+                                               .bindingCount = RLVK_SSBO_BINDING_BASE + ssboCount,
                                                .pBindings = bindings,
                                            },
                                            RLVK_ALLOC, &RLVK.set0Layout));
@@ -760,7 +785,8 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
     // Graphics SSBO bindings mirror the shared bind table; unbound slots fall back to the
     // dummy attrib buffer (created with STORAGE usage) so every binding stays valid
     VkDescriptorBufferInfo ssboInfos[RLVK_SET0_SSBO_COUNT];
-    for (u32 i = 0; i < RLVK_SET0_SSBO_COUNT; i++)
+    u32 ssboCount = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
+    for (u32 i = 0; i < ssboCount; i++)
     {
         u32 slot = RLVK.computeSSBO[i];
         VkBuffer buf = (slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].buffer)
@@ -843,7 +869,9 @@ static void rlvkResolveTexBinding(u32 textureSlot, VkImageView *outView, VkSampl
         t->sampleWantedFrame = RLVK.frameCounter + 1; // (re-)arm the bounce window (§7.27/§7.29)
     VkImageView view = t->sampleImage ? t->sampleView : t->view;
     VkImageLayout layout = t->sampleImage ? t->sampleLayout : t->currentLayout;
-    VkSampler sampler = t->sampler;
+    VkSampler sampler = (t->compareEnable && t->compareSampler != VK_NULL_HANDLE && !t->sampleImage)
+                            ? t->compareSampler
+                            : t->sampler;
     // An attachment of the open scope can't be sampled (GL feedback loop, undefined there
     // too): substitute the default texture - same "undefined" class, but layout-legal
     if (layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || !view)
@@ -994,7 +1022,8 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     }
 
     // Graphics SSBOs the shader reads (GPU-particle-in-batch is rare, but keep set-0 complete).
-    for (u32 i = 0; i < RLVK_SET0_SSBO_COUNT; i++)
+    u32 ssboCount = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
+    for (u32 i = 0; i < ssboCount; i++)
     {
         if (!(shader->ssboMask & (1u << i)))
             continue;

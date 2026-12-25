@@ -51,6 +51,8 @@ static int s_waterLocCausticsScale = -1;
 static int s_waterLocFoamThreshold = -1;
 static int s_waterLocCausticTex = -1;
 static int s_waterLocCameraDepthTex = -1;
+static int s_waterLocSsrTex = -1;
+static int s_waterLocSsrEnabled = -1;
 static int s_waterLocHasDepthTex = -1;
 static int s_waterLocModelPos = -1;
 static int s_waterLocResolution = -1;
@@ -2217,6 +2219,8 @@ static Shader Water_GetShader(void)
         s_waterLocFoamThreshold = GetShaderLocation(s_waterShader, "u_foamThreshold");
         s_waterLocCausticTex = GetShaderLocation(s_waterShader, "u_causticTex");
         s_waterLocCameraDepthTex = GetShaderLocation(s_waterShader, "u_cameraDepthTex");
+        s_waterLocSsrTex = GetShaderLocation(s_waterShader, "u_ssrTex");
+        s_waterLocSsrEnabled = GetShaderLocation(s_waterShader, "u_ssrEnabled");
         s_waterLocHasDepthTex = GetShaderLocation(s_waterShader, "u_hasDepthTex");
         s_waterLocModelPos = GetShaderLocation(s_waterShader, "u_modelPos");
         s_waterLocResolution = GetShaderLocation(s_waterShader, "u_resolution");
@@ -2272,6 +2276,9 @@ static Shader Water_GetShader(void)
         int flowSlot = 4;
         if (s_waterLocFlowFieldTex >= 0)
             SetShaderValue(s_waterShader, s_waterLocFlowFieldTex, &flowSlot, SHADER_UNIFORM_INT);
+        int ssrSlot = 5;
+        if (s_waterLocSsrTex >= 0)
+            SetShaderValue(s_waterShader, s_waterLocSsrTex, &ssrSlot, SHADER_UNIFORM_INT);
         EndShaderMode();
 
         VFXLight_RegisterShader(s_waterShader);

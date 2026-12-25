@@ -1,0 +1,43 @@
+#version 450
+
+// AAA Phase 6 — Froxel Fog Pass 2: Temporal Reprojection Blend.
+// Reprojects each froxel center into previous frame's clip space and exponentially blends.
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image3D u_outBlended;
+
+uniform sampler3D u_currMedia;
+uniform sampler3D u_prevMedia;
+uniform mat4  u_invViewProj;
+uniform mat4  u_prevViewProj;
+uniform ivec4 u_gridDims;
+uniform vec4  u_depthMeta;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
+    if (id.x >= u_gridDims.x || id.y >= u_gridDims.y || id.z >= u_gridDims.z) return;
+
+    vec3 uvw = (vec3(id) + 0.5) / vec3(u_gridDims.xyz);
+    vec4 curr = texture(u_currMedia, uvw);
+
+    float z = u_depthMeta.x * exp(u_depthMeta.z * uvw.z);
+    vec4 wFar = u_invViewProj * vec4(uvw.xy * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wNear = u_invViewProj * vec4(uvw.xy * 2.0 - 1.0, -1.0, 1.0);
+    vec3 origin = wNear.xyz / max(wNear.w, 1e-5);
+    vec3 dir = normalize(wFar.xyz / max(wFar.w, 1e-5) - origin);
+    vec3 worldPos = origin + dir * z;
+
+    vec4 prevClip = u_prevViewProj * vec4(worldPos, 1.0);
+    vec4 outVal = curr;
+    if (prevClip.w > 0.05) {
+        vec2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+        float prevZ = prevClip.w;
+        float prevW = log(max(prevZ, u_depthMeta.x) / u_depthMeta.x) / max(u_depthMeta.z, 1e-4);
+        if (prevUv.x > 0.01 && prevUv.x < 0.99 && prevUv.y > 0.01 && prevUv.y < 0.99 && prevW > 0.0 && prevW < 1.0) {
+            vec4 prev = texture(u_prevMedia, vec3(prevUv, prevW));
+            outVal = mix(curr, prev, 0.82);
+        }
+    }
+    imageStore(u_outBlended, id, outVal);
+}

@@ -171,6 +171,17 @@ typedef struct {
   float   gamutCompression; // [0,1] blends in a soft grade with hue-preserving gamut limits.
 } PostFXMapProfile;
 
+// AAA Phase 7 — Selectable filmic tone mapping operators (0 = ACES legacy baseline,
+// 1 = Troy Sobotka AgX, 2 = ACES 2.0). Live-togglable via Dev Drawer or tuning.cfg.
+typedef enum {
+  POSTFX_TONEMAP_ACES  = 0,
+  POSTFX_TONEMAP_AGX   = 1,
+  POSTFX_TONEMAP_ACES2 = 2
+} PostFXTonemapMode;
+
+void              PostFX_SetTonemapMode(PostFXTonemapMode mode);
+PostFXTonemapMode PostFX_GetTonemapMode(void);
+
 void PostFX_SetMapProfile(PostFXMapProfile profile);
 void PostFX_ClearMapProfile(void);
 

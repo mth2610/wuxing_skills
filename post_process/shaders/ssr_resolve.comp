@@ -1,0 +1,70 @@
+#version 450
+
+// AAA Phase 5 — Spatiotemporal SSR Resolve Compute Shader.
+// Gathers hit HDR radiance across a 3x3 confidence-weighted footprint and blends
+// temporally with history for stable reflections on water, puddles, and armor.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outResolve;
+
+uniform sampler2D u_sceneColorTex;
+uniform sampler2D u_hitTex;
+uniform sampler2D u_historyTex;
+uniform sampler2D u_velocityTex;
+uniform ivec2 u_outSize;
+uniform vec4  u_resolveMeta; // x=temporalWeight, y=hasVelocity
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 invRes = 1.0 / vec2(u_outSize);
+    vec2 uv = (vec2(coord) + 0.5) * invRes;
+
+    vec3 sumCol = vec3(0.0);
+    float sumW = 0.0;
+    float maxConf = 0.0;
+
+    // 3x3 cross/box spatial reuse of valid neighboring reflection hits
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 suv = clamp(uv + vec2(float(dx), float(dy)) * invRes, vec2(0.001), vec2(0.999));
+            vec4 h = texture(u_hitTex, suv);
+            if (h.w > 0.005) {
+                float spatialW = (dx == 0 && dy == 0) ? 2.0 : ((dx == 0 || dy == 0) ? 1.0 : 0.5);
+                vec3 rad = texture(u_sceneColorTex, h.xy).rgb;
+                // Clamp fireflies (Karis-style radiance cap) so HDR spell cores don't strobe
+                float luma = dot(rad, vec3(0.2126, 0.7152, 0.0722));
+                if (luma > 8.0) rad *= (8.0 / luma);
+                float w = spatialW * h.w;
+                sumCol += rad * w;
+                sumW += w;
+                maxConf = max(maxConf, h.w);
+            }
+        }
+    }
+
+    vec4 current = (sumW > 1e-4) ? vec4(sumCol / sumW, clamp(maxConf, 0.0, 1.0)) : vec4(0.0);
+
+    // Temporal accumulation with velocity reprojection
+    float alpha = u_resolveMeta.x;
+    if (alpha > 0.001) {
+        vec2 prevUv = uv;
+        if (u_resolveMeta.y > 0.5) {
+            vec2 vel = texture(u_velocityTex, uv).rg;
+            prevUv = uv - vel;
+        }
+        if (prevUv.x > 0.002 && prevUv.x < 0.998 && prevUv.y > 0.002 && prevUv.y < 0.998) {
+            vec4 hist = texture(u_historyTex, prevUv);
+            // Soft luma rejection to prevent stale reflection ghosting
+            float curL = dot(current.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float hisL = dot(hist.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float diff = abs(curL - hisL) / max(max(curL, hisL), 0.25);
+            float effAlpha = alpha * (1.0 - smoothstep(0.45, 1.4, diff));
+            current = mix(current, hist, effAlpha);
+        }
+    }
+
+    imageStore(u_outResolve, coord, max(current, vec4(0.0)));
+}

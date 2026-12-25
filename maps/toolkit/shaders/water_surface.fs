@@ -12,6 +12,8 @@ in vec3 fragOceanNormal;
 uniform sampler2D texture0;         // Noise / microdetail texture
 uniform sampler2D u_causticTex;     // Dual-phase caustics texture
 uniform sampler2D u_cameraDepthTex; // Linear scene depth texture (if available)
+uniform sampler2D u_ssrTex;         // AAA Phase 5 — Hi-Z SSR reflection radiance + confidence
+uniform float     u_ssrEnabled;
 uniform sampler2D u_waveFieldTex;
 uniform int u_waveFieldEnabled;
 uniform sampler2D u_flowFieldTex;   // SWE velocity field: RG = 0.5 + v * 0.25, A = wet
@@ -686,6 +688,13 @@ void main()
         vec4 hit = traceWaterfront(mirror);
         vec3 imageColor = hit.rgb * (0.32 * u_ambientColor + 0.09 * effectiveLight);
         reflectedSky = mix(reflectedSky, imageColor, hit.a * 0.83);
+    }
+    // AAA Phase 5 — Real-time Hi-Z Screen-Space Reflections on water & rice paddies,
+    // blending seamlessly into traceWaterfront / Sky IBL where confidence drops.
+    if (u_ssrEnabled > 0.5 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
+        vec2 ssrUV = clamp(gl_FragCoord.xy / u_resolution + normal.xz * 0.028, vec2(0.002), vec2(0.998));
+        vec4 ssrSample = texture(u_ssrTex, ssrUV);
+        reflectedSky = mix(reflectedSky, ssrSample.rgb, clamp(ssrSample.a * reflectScale, 0.0, 0.92));
     }
     vec3 waveHighlight = reflectedSky * (max(waveFacet, 0.0) * 0.035 + crest + wakeCrestHighlight * 0.38);
 

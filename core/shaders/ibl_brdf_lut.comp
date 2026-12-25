@@ -1,0 +1,102 @@
+#version 430
+
+// AAA Phase 3 — Precomputed 2D Split-Sum BRDF Integration LUT (GGX + Charlie Sheen).
+// Output RGBA16F:
+//   .r = GGX specular scale (A)
+//   .g = GGX specular bias  (B)
+//   .b = Charlie sheen DFG integral (for silk/velvet wuxia garments)
+//   .a = 1.0
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D u_brdfLut;
+
+uniform int u_lutSize;
+
+const float PI = 3.14159265359;
+
+float RadicalInverseVdC(uint bits) {
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return float(bits) * 2.3283064365386963e-10;
+}
+
+vec2 Hammersley(uint i, uint N) {
+    return vec2(float(i) / float(N), RadicalInverseVdC(i));
+}
+
+vec3 ImportanceSampleGGX(vec2 xi, float alpha) {
+    float phi = 2.0 * PI * xi.x;
+    float cosTheta = sqrt((1.0 - xi.y) / max(1.0 + (alpha * alpha - 1.0) * xi.y, 1e-6));
+    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+    return vec3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
+}
+
+float GeometrySchlickGGX_IBL(float NdotV, float alpha) {
+    float k = (alpha * alpha) * 0.5;
+    return NdotV / max(NdotV * (1.0 - k) + k, 1e-6);
+}
+
+float GeometrySmith_IBL(float NdotV, float NdotL, float alpha) {
+    return GeometrySchlickGGX_IBL(NdotV, alpha) * GeometrySchlickGGX_IBL(NdotL, alpha);
+}
+
+float CharlieD(float roughness, float NdotH) {
+    float invR = 1.0 / max(roughness * roughness, 0.02);
+    float sin2H = max(1.0 - NdotH * NdotH, 1e-4);
+    return (2.0 + invR) * pow(sin2H, invR * 0.5) / (2.0 * PI);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_lutSize || coord.y >= u_lutSize) return;
+
+    float NdotV = max((float(coord.x) + 0.5) / float(u_lutSize), 0.001);
+    float roughness = clamp((float(coord.y) + 0.5) / float(u_lutSize), 0.02, 1.0);
+    float alpha = roughness * roughness;
+
+    vec3 V = vec3(sqrt(max(1.0 - NdotV * NdotV, 0.0)), 0.0, NdotV);
+
+    float A = 0.0;
+    float B = 0.0;
+    float C = 0.0;
+    const uint SAMPLE_COUNT = 256u;
+
+    for (uint i = 0u; i < SAMPLE_COUNT; ++i) {
+        vec2 xi = Hammersley(i, SAMPLE_COUNT);
+
+        // GGX split-sum integration
+        vec3 H = ImportanceSampleGGX(xi, alpha);
+        vec3 L = normalize(2.0 * dot(V, H) * H - V);
+        float NdotL = max(L.z, 0.0);
+        float NdotH = max(H.z, 0.0);
+        float VdotH = max(dot(V, H), 0.0);
+        if (NdotL > 0.0) {
+            float G = GeometrySmith_IBL(NdotV, NdotL, alpha);
+            float GVis = (G * VdotH) / max(NdotH * NdotV, 1e-5);
+            float Fc = pow(1.0 - VdotH, 5.0);
+            A += (1.0 - Fc) * GVis;
+            B += Fc * GVis;
+        }
+
+        // Uniform hemisphere integration for Charlie cloth sheen DFG
+        float phiC = 2.0 * PI * xi.x;
+        float cosThetaC = xi.y;
+        float sinThetaC = sqrt(max(1.0 - cosThetaC * cosThetaC, 0.0));
+        vec3 Lc = vec3(cos(phiC) * sinThetaC, sin(phiC) * sinThetaC, cosThetaC);
+        vec3 Hc = normalize(V + Lc);
+        float ndhC = max(Hc.z, 0.0);
+        float ndlC = max(Lc.z, 0.0);
+        if (ndlC > 0.0) {
+            float dc = CharlieD(max(roughness, 0.15), ndhC);
+            float vc = 1.0 / (4.0 * (ndlC + NdotV - ndlC * NdotV) + 0.001);
+            C += dc * vc * ndlC * (2.0 * PI);
+        }
+    }
+
+    float invN = 1.0 / float(SAMPLE_COUNT);
+    imageStore(u_brdfLut, coord, vec4(A * invN, B * invN, min(C * invN, 1.0), 1.0));
+}

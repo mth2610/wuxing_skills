@@ -60,4 +60,8 @@ Texture2D ColorGradeLut_Texture(void);
 // True while the active LUT is the generated identity strip.
 bool ColorGradeLut_IsNeutral(void);
 
+// AAA Phase 7 — Optional hardware 3D LUT texture (16x16x16 on Vulkan, 0 on GL fallback).
+Texture2D ColorGradeLut_Texture3D(void);
+bool      ColorGradeLut_Has3DTexture(void);
+
 #endif // POST_PROCESS_COLOR_GRADE_LUT_H

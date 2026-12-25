@@ -1869,6 +1869,12 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
         SetShaderValue(shader, s_waterLocHasDepthTex, &hasDepth, SHADER_UNIFORM_INT);
     rlActiveTextureSlot(2);
     rlEnableTexture(hasDepth ? depthTex.id : defaultTexId);
+    const Texture2D ssrTex = SSR_GetTexture();
+    const float ssrOn = (SSR_IsActive() && ssrTex.id > 0) ? 1.0f : 0.0f;
+    if (s_waterLocSsrEnabled >= 0)
+        SetShaderValue(shader, s_waterLocSsrEnabled, &ssrOn, SHADER_UNIFORM_FLOAT);
+    rlActiveTextureSlot(5);
+    rlEnableTexture(ssrOn > 0.5f ? ssrTex.id : defaultTexId);
 
     rlActiveTextureSlot(0);
     rlDisableBackfaceCulling();
@@ -1883,6 +1889,8 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     rlEnableDepthMask();
     rlEnableBackfaceCulling();
 
+    rlActiveTextureSlot(5);
+    rlDisableTexture();
     rlActiveTextureSlot(2);
     rlDisableTexture();
     rlActiveTextureSlot(4);

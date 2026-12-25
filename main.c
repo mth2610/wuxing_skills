@@ -12,6 +12,16 @@
 #include "core/granular/granular_sim.h"
 #include "post_process/post_fx.h"
 #include "post_process/taa.h"
+#include "post_process/hiz_pyramid.h"
+#include "post_process/contact_shadows.h"
+#include "post_process/ssr.h"
+#include "post_process/ssgi.h"
+#include "post_process/exposure_histogram.h"
+#include "post_process/dof.h"
+#include "post_process/motion_blur.h"
+#include "character/compute_skinning.h"
+#include "maps/toolkit/gpu_scene_cull.h"
+#include "environment/local_shadow_atlas.h"
 #include "post_process/render_scale.h"
 #include "sandbox/sandbox_core.h"
 #include "post_process/scene_targets.h"
@@ -21,7 +31,10 @@
 #include "core/surface_material.h"
 #include "core/gfx_quality.h"
 #include "environment/atmosphere.h"
+#include "environment/atmosphere_lut.h"
 #include "environment/volumetric/volumetric.h"
+#include "environment/volumetric/froxel_fog.h"
+#include "environment/volumetric/volumetric_clouds.h"
 #include "environment/wind/wind_system.h"
 #include "core/motion/motion_fields.h"
 #include "core/motion/motion_env_recipe.h"
@@ -37,6 +50,9 @@
 #include "ui/ui_dev_drawer.h"
 #include "ui/ui_theme.h"
 #include "core/vfx_light.h"
+#include "core/ibl_system.h"
+#include "core/clustered_lights.h"
+#include "post_process/gtao.h"
 #include "sandbox/vfx_test.h" // MỚI: Chỉ giữ duy nhất file test này để điều phối
 #include "sandbox/vfx_recorder.h"
 #include "core/resource_manager.h"
@@ -248,6 +264,10 @@ static void Main_OnBeforeMapSwitch(void) {
     GranularSim_Reset();
     SceneTargets_InvalidateViewHistory();
     TAA_InvalidateHistory();
+    HiZ_InvalidateHistory();
+    SSR_InvalidateHistory();
+    SSGI_InvalidateHistory();
+    FroxelFog_InvalidateHistory();
 }
 
 static int Main_RecipeSpawnFogVolume(Vector3 pos, float radius, float height, Color color,
@@ -924,6 +944,23 @@ int main(int argc, char **argv) {
   LiquidMetaball3D_Init();
   PostFX_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
               SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  HiZ_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+           SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  ContactShadows_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+                      SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  SSR_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+           SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  SSGI_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+            SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  ExposureHistogram_Init();
+  DoF_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+           SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  MotionBlur_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+                  SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
+  ComputeSkinning_Init();
+  GpuSceneCull_Init();
+  IBL_Init();
+  ClusteredLights_Init();
   SurfaceMaterial_Init(); // G2 — must precede InitSandbox (CharacterModel_Load applies it)
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
@@ -932,6 +969,10 @@ int main(int argc, char **argv) {
   Atmosphere_Configure((Vector3){6.0f, 3.0f, 4.4f}, (Vector3){15.0f, 5.0f, 15.0f},
                        340, (Color){160, 190, 235, 255});
   Volumetric_Init(screenWidth, screenHeight);
+  AtmosphereLUT_Init();
+  FroxelFog_Init();
+  VolumetricClouds_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
+                        SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
 #endif
@@ -1071,6 +1112,7 @@ int main(int argc, char **argv) {
   SkillDebugger_Init();
   Environment_Init();
   EnvShadow_Init(); // Real Shading P6 — depth-only shadow map, OFF until toggled
+  LocalShadowAtlas_Init();
 #if defined(PLATFORM_ANDROID) || defined(__ANDROID__)
   PollInputEvents();
 #endif
@@ -1409,7 +1451,16 @@ int main(int argc, char **argv) {
         int actualW = SceneTargets_GetWidth(), actualH = SceneTargets_GetHeight();
         // A failed transactional scene resize retains the old dimensions.
         if (actualW > 0 && actualH > 0 && (actualW != oldW || actualH != oldH))
+        {
           PostFX_Resize(actualW, actualH);
+          HiZ_Resize(actualW, actualH);
+          ContactShadows_Resize(actualW, actualH);
+          SSR_Resize(actualW, actualH);
+          SSGI_Resize(actualW, actualH);
+          DoF_Resize(actualW, actualH);
+          MotionBlur_Resize(actualW, actualH);
+          VolumetricClouds_Resize(actualW, actualH);
+        }
       }
     }
     const double frameClockStart = GetTime();
@@ -2972,6 +3023,9 @@ int main(int argc, char **argv) {
     else if (activeMapName && strcmp(activeMapName, "HO_CITADEL") == 0)
         HoCitadel_PrepareFrame(camera);
     if (EnvShadow_IsEnabled() && resolvedQuality != GFX_UNLIT) {
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+        rlvkPassBegin("Shadow");
+#endif
         EnvShadow_BeginCapture();
         PASS_MARK("sh_begin");
         Model charModel = CharacterModel_GetModel();
@@ -3013,6 +3067,9 @@ int main(int argc, char **argv) {
         }
         PASS_MARK("sh_draw");
         EnvShadow_EndCapture();
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+        rlvkPassEnd();
+#endif
         PASS_MARK("sh_end");
     }
     if (benchmarkVisible) profileTime[3] = GetTime();
@@ -3047,16 +3104,38 @@ int main(int argc, char **argv) {
 
     // Check at the render boundary, after GameScreen/skill updates that can switch maps.
     static int lastRenderedMap = -1, lastRenderedScreen = -1;
+    static Matrix s_prevViewProjNoJitter = {0};
+    static bool   s_hasPrevViewProj = false;
     int renderedMap = MapManager_GetActiveIndex();
     if (lastRenderedMap != renderedMap || lastRenderedScreen != (int)currentScreen) {
       SceneTargets_InvalidateViewHistory();
       TAA_InvalidateHistory();
+      s_hasPrevViewProj = false;
       lastRenderedMap = renderedMap;
       lastRenderedScreen = (int)currentScreen;
     }
     TAA_SetEnabled(GfxQuality_Get() >= GFX_HIGH);
-    TAA_NextFrame(camera, SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth(),
-                  SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight());
+    int curSceneW = SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth();
+    int curSceneH = SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight();
+    TAA_NextFrame(camera, curSceneW, curSceneH);
+    {
+        Matrix curView = MatrixLookAt(camera.position, camera.target, camera.up);
+        double curAspect = (curSceneH > 0) ? ((double)curSceneW / (double)curSceneH) : (16.0 / 9.0);
+        Matrix curProj = (camera.projection == CAMERA_ORTHOGRAPHIC)
+            ? MatrixOrtho(-(double)camera.fovy * 0.5 * curAspect, (double)camera.fovy * 0.5 * curAspect,
+                          -(double)camera.fovy * 0.5, (double)camera.fovy * 0.5, 1.0, 1000.0)
+            : MatrixPerspective((double)camera.fovy * DEG2RAD, curAspect, 1.0, 1000.0);
+        Matrix currVP = MatrixMultiply(curView, curProj);
+        SceneTargets_PublishCameraMatrices(currVP, s_hasPrevViewProj ? s_prevViewProjNoJitter : currVP, s_hasPrevViewProj);
+        s_prevViewProjNoJitter = currVP;
+        s_hasPrevViewProj = true;
+    }
+    EnvShadow_ComputeCascades(camera, curSceneW, curSceneH, 1.0f, 240.0f);
+    AtmosphereLUT_Update(camera);
+    IBL_Update();
+    ClusteredLights_UpdateAndCull(camera, curSceneW, curSceneH, 1.0f, 240.0f);
+    FroxelFog_Update(camera, 1.0f, 180.0f);
+    VolumetricClouds_Update(camera);
     PostFX_SetCamera(camera);
     SceneTargets_Begin();
     if (vfxBgActive) {
@@ -3067,6 +3146,9 @@ int main(int argc, char **argv) {
         ClearBackground(GetColor(0x111111FF));
     }
 
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    rlvkPassBegin("Opaque+VFX");
+#endif
     MyBeginMode3D(camera, true);
     // Đợt E / E2 — one place binds the VFX light pool to every registered lit
     // shader (characters, ground, path, props). Doing it per-surface inside each
@@ -3080,7 +3162,8 @@ int main(int argc, char **argv) {
     // that space off rlGetMatrixTransform(), which only holds the view matrix
     // once MyBeginMode3D has pushed it. See VFXLight_ShaderSpaceMatrix.
     VFXLight_BindAll(GfxQuality_Get() >= GFX_HIGH ? 4 : (GfxQuality_Get() >= GFX_MED ? 2 : 0));
-    SurfaceMaterial_UpdateFrame(camera); // G2 — push sun/ambient/fog to lit models
+    ClusteredLights_BindGraphicsSSBOs();
+    SurfaceMaterial_UpdateFrame(camera); // G2 — push sun/ambient/fog/IBL/Clustered to lit models
     VFXModel_UpdateFrame(camera);
     GroundShadow_UpdateFrame(); // Real Shading P6 — push shadow map to raw-immediate ground draws
     VolumetricFog_PreFrame();   // Ghost of Tsushima: arm depth snapshot for volumetric raymarch
@@ -3171,10 +3254,31 @@ int main(int argc, char **argv) {
     Atmosphere_Draw(camera); // G3 — owns its emission layer, including debug-only frames
 
     MyEndMode3D();
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    rlvkPassEnd();
+#endif
     SceneTargets_End();
     Net_PumpSubFrame();
     SceneTargets_CaptureBackgroundLuma(); // no-op if already captured mid-frame for VFX
     SceneTargets_SnapshotDepth(); // soft particles: snapshot this frame's depth for next frame's sampling
+    {
+        Texture2D curLinearDepth = SceneTargets_GetCurrentDepthTexture();
+        if (curLinearDepth.id != 0) {
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+            rlvkPassBegin("HiZ+CS+SSR+SSGI");
+#endif
+            HiZ_Build(curLinearDepth);
+            ContactShadows_Build(curLinearDepth, camera, Vector3Negate(Environment_GetSunDirection()));
+            Texture2D curColor = SceneTargets_GetSceneTexture();
+            Texture2D gbufNrm  = SceneTargets_GetGBufferNormalRM();
+            Texture2D gbufVel  = SceneTargets_GetGBufferVelocity();
+            SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
+            SSGI_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+            rlvkPassEnd();
+#endif
+        }
+    }
 
     /* SSF & 3D metaball fluid producers submit their streams/blobs before the
      * scene snapshot so refractive passes can capture the finished opaque scene. */
@@ -3268,10 +3372,22 @@ int main(int argc, char **argv) {
        Stray swapchain ClearBackground(BLACK) removed: PostFX_Draw overwrites
        100% of swapchain pixels with blending disabled. */
     SceneTargets_UpdateExposure(dt, 0.18f, 0.10f, 2.5f, 0.8f);
+    {
+        Texture2D bgLumaTex = SceneTargets_GetBackgroundLuma();
+        if (bgLumaTex.id != 0) {
+            ExposureHistogram_Update(bgLumaTex, dt, 0.18f, 0.8f, 2.5f);
+        }
+    }
     if (benchmarkVisible) profileTime[8] = GetTime();
     PASS_MARK("exposure");
 
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    rlvkPassBegin("PostFX");
+#endif
     PostFX_Draw(&postFXConfig);
+#if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
+    rlvkPassEnd();
+#endif
     Net_PumpSubFrame();
     if (benchmarkVisible) profileTime[9] = GetTime();
     PASS_MARK("post");
@@ -3655,6 +3771,21 @@ int main(int argc, char **argv) {
   DecalSystem_Unload();
   ScreenDistort_Unload();
   Volumetric_Unload();
+  VolumetricClouds_Shutdown();
+  FroxelFog_Shutdown();
+  AtmosphereLUT_Shutdown();
+  HiZ_Shutdown();
+  ContactShadows_Shutdown();
+  SSR_Shutdown();
+  SSGI_Shutdown();
+  ExposureHistogram_Shutdown();
+  DoF_Shutdown();
+  MotionBlur_Shutdown();
+  ComputeSkinning_Shutdown();
+  GpuSceneCull_Shutdown();
+  LocalShadowAtlas_Shutdown();
+  ClusteredLights_Shutdown();
+  IBL_Shutdown();
   PostFX_Unload();
   SceneTargets_Unload();
   LiquidSurface_Unload();

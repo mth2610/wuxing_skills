@@ -44,10 +44,10 @@
 #define RLVK_MAX_TEXTURE_SLOTS 16384
 #endif
 #ifndef RLVK_MAX_SHADER_SLOTS
-#define RLVK_MAX_SHADER_SLOTS 256
+#define RLVK_MAX_SHADER_SLOTS 512
 #endif
 #ifndef RLVK_MAX_FRAMEBUFFER_SLOTS
-#define RLVK_MAX_FRAMEBUFFER_SLOTS 64
+#define RLVK_MAX_FRAMEBUFFER_SLOTS 128
 #endif
 #ifndef RLVK_MAX_BUFFER_SLOTS
 #define RLVK_MAX_BUFFER_SLOTS 4096
@@ -66,7 +66,7 @@
 #endif
 // Max distinct cached pipelines (state combos). raylib workloads use a small bounded set.
 #ifndef RLVK_MAX_PIPELINES
-#define RLVK_MAX_PIPELINES 256
+#define RLVK_MAX_PIPELINES 1024
 #endif
 // Per-frame flush arena STARTING capacity, as a multiple of one batch buffer; the arena
 // grows automatically (with a mid-frame drain on first overflow) when a frame demands more
@@ -98,13 +98,28 @@ enum
 {
     RLVK_UBO_BINDING_VS = RLVK_MAX_TEXTURE_UNITS,
     RLVK_UBO_BINDING_FS,
-    // Graphics-stage SSBOs (GPU-particle draw path: vertex shader reads per-instance data).
-    // GLSL declares std430 bindings 0..3; rlvkRebaseStorageBuffers rewrites them to 18..21
+    // Graphics-stage SSBOs (GPU-particle + Clustered Forward+ + GPU-driven culling draws).
+    // GLSL declares std430 bindings 0..7; rlvkRebaseStorageBuffers rewrites them to 18..25
     // so they never collide with the sampler units at 0..15. READ-ONLY unless the device
     // has vertexPipelineStoresAndAtomics (NonWritable is injected otherwise).
+    // Active count is clamped to [4, RLVK_SET0_SSBO_COUNT] at device init via Caps.maxGraphicsSSBOs.
     RLVK_SSBO_BINDING_BASE,
-    RLVK_SET0_SSBO_COUNT = 4, // spec minimum maxPerStageDescriptorStorageBuffers
+    RLVK_SET0_SSBO_COUNT = 8,
     RLVK_SET0_BINDING_COUNT = RLVK_SSBO_BINDING_BASE + RLVK_SET0_SSBO_COUNT,
+};
+
+// Compute descriptor layout bindings.
+// Set 0: 8 SSBOs (0..7) + 8 combined image samplers (8..15) + 1 loose-uniform UBO (16).
+// Set 1: 8 storage images (0..7), strictly isolated from Set 0 so MoltenVK never zeroes the
+// Set-0 UBO when storage image bindings exist in the pipeline layout.
+enum
+{
+    RLVK_COMP_SSBO_COUNT = 8,
+    RLVK_COMP_SAMPLER_BASE = 8,
+    RLVK_COMP_SAMPLER_COUNT = 8,
+    RLVK_COMP_UBO_BINDING = 16,
+    RLVK_COMP_SET0_BINDINGS = RLVK_COMP_SSBO_COUNT + RLVK_COMP_SAMPLER_COUNT + 1,
+    RLVK_COMP_IMAGE_COUNT = 8,
 };
 // Canonical raylib vertex attributes (indices into rlvkShaderSlot.attribLocs)
 enum
@@ -224,7 +239,7 @@ static struct
 
 // Sync2 shim caps: sized for rlvk's own call sites (max seen: 2 image barriers, 1 of the
 // rest); generous headroom, loud failure if a future site outgrows them
-#define RLVK_SYNC1_MAX_BARRIERS 8
+#define RLVK_SYNC1_MAX_BARRIERS 16
 #define RLVK_SYNC1_MAX_SEMAPHORES 4
 #define RLVK_SYNC1_MAX_SUBMITS 4
 

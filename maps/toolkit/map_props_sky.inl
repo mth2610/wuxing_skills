@@ -94,6 +94,26 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
         SetShaderValue(sky->shader, sky->moonLoc, &moon, SHADER_UNIFORM_FLOAT);
     if (sky->cumulusLoc >= 0)
         SetShaderValue(sky->shader, sky->cumulusLoc, &sky->cumulus, SHADER_UNIFORM_FLOAT);
+    {
+        int locHasLut = GetShaderLocation(sky->shader, "u_hasSkyViewLut");
+        int locLutTex = GetShaderLocation(sky->shader, "u_skyViewLut");
+        Texture2D skyLut = AtmosphereLUT_GetSkyViewLUT();
+        float hasLut = (AtmosphereLUT_IsReady() && skyLut.id != 0) ? 1.0f : 0.0f;
+        if (locHasLut >= 0) SetShaderValue(sky->shader, locHasLut, &hasLut, SHADER_UNIFORM_FLOAT);
+        if (hasLut > 0.5f && locLutTex >= 0) SetShaderValueTexture(sky->shader, locLutTex, skyLut);
+
+        int locHasCloud = GetShaderLocation(sky->shader, "u_hasVolCloudTex");
+        int locCloudTex = GetShaderLocation(sky->shader, "u_volCloudTex");
+        int locScrInv   = GetShaderLocation(sky->shader, "u_skyScreenInv");
+        Texture2D cloudTex = VolumetricClouds_GetCloudTexture();
+        float hasCloud = (VolumetricClouds_IsActive() && cloudTex.id != 0) ? 1.0f : 0.0f;
+        int sw = SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth();
+        int sh = SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight();
+        Vector2 sInv = { sw > 0 ? 1.0f / (float)sw : 0.0f, sh > 0 ? 1.0f / (float)sh : 0.0f };
+        if (locHasCloud >= 0) SetShaderValue(sky->shader, locHasCloud, &hasCloud, SHADER_UNIFORM_FLOAT);
+        if (locScrInv   >= 0) SetShaderValue(sky->shader, locScrInv,   &sInv,     SHADER_UNIFORM_VEC2);
+        if (hasCloud > 0.5f && locCloudTex >= 0) SetShaderValueTexture(sky->shader, locCloudTex, cloudTex);
+    }
     DrawModel(sky->model, camera.position, 50.0f, WHITE);
     rlDrawRenderBatchActive();
     EndShaderMode();

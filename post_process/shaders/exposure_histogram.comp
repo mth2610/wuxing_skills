@@ -1,0 +1,37 @@
+#version 450
+
+// AAA Phase 7 — 256-Bin Log-Luminance Histogram Construction (Pre-VFX Background HDR).
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, binding = 0) buffer HistogramBuf { uint b_bins[256]; };
+
+uniform sampler2D u_bgHdrTex;
+uniform ivec2 u_imgSize;
+uniform vec4  u_logRange; // x=minLogLum (-10), y=invLogRange (1/14)
+
+shared uint s_localHist[256];
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    s_localHist[tid] = 0u;
+    barrier();
+
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x < u_imgSize.x && coord.y < u_imgSize.y) {
+        vec2 uv = (vec2(coord) + 0.5) / vec2(u_imgSize);
+        vec3 col = texture(u_bgHdrTex, uv).rgb;
+        float lum = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+        uint bin = 0u;
+        if (lum >= 0.001) {
+            float logL = clamp((log2(lum) - u_logRange.x) * u_logRange.y, 0.0, 1.0);
+            bin = uint(clamp(logL * 254.0 + 1.0, 1.0, 255.0));
+        }
+        atomicAdd(s_localHist[bin], 1u);
+    }
+    barrier();
+
+    if (s_localHist[tid] > 0u) {
+        atomicAdd(b_bins[tid], s_localHist[tid]);
+    }
+}

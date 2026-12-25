@@ -60,6 +60,15 @@ void SurfaceMaterial_ClearAlphaCutoff(void);
 void SurfaceMaterial_SetSpecParams(float specStrength, float shininess);
 void SurfaceMaterial_RestoreSpecDefaults(void);
 
+// AAA Phase 3 — Stylized-Realism Wuxia PBR material controls (call-around-the-draw).
+// Default calibrated values preserve legacy diffuse-only models cleanly (roughness 0.62,
+// metallic 0.0, clearcoat 0.0, sheen 0.18, stylizedWrap 0.32).
+void SurfaceMaterial_SetPBRParams(float roughness, float metallic, float clearcoat, float sheen, float stylizedWrap);
+void SurfaceMaterial_RestorePBRDefaults(void);
+void SurfaceMaterial_SetMetallicRoughnessMap(Texture2D mrTex);
+void SurfaceMaterial_ClearMetallicRoughnessMap(void);
+void SurfaceMaterial_SetWetness(float wetness);
+
 // Dedicated 3-point portrait studio rig (Char Create / close-ups); never mutates
 // global Environment state. Pair with SurfaceMaterial_RestoreStudioDefaults().
 void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,

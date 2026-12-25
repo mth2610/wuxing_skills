@@ -50,10 +50,14 @@ PROJECT_RESOURCES_PATH ?= resources
 PROJECT_SOURCE_FILES   := main.c \
                           environment/environment_system.c \
                           environment/env_shadow.c \
+                          environment/local_shadow_atlas.c \
                           environment/atmosphere.c \
+                          environment/atmosphere_lut.c \
                           environment/weather_system.c \
                           environment/volumetric/volumetric.c \
                           environment/volumetric/volumetric_fog.c \
+                          environment/volumetric/froxel_fog.c \
+                          environment/volumetric/volumetric_clouds.c \
                           environment/volumetric/volumetric_gas.c \
                           environment/volumetric/gas_sim.c \
                           environment/wind/wind_system.c \
@@ -99,6 +103,13 @@ PROJECT_SOURCE_FILES   := main.c \
                           core/path_spline.c \
                           post_process/post_fx.c \
                           post_process/gtao.c \
+                          post_process/hiz_pyramid.c \
+                          post_process/contact_shadows.c \
+                          post_process/ssr.c \
+                          post_process/ssgi.c \
+                          post_process/exposure_histogram.c \
+                          post_process/dof.c \
+                          post_process/motion_blur.c \
                           post_process/taa.c \
                           post_process/color_grade_lut.c \
                           post_process/scene_targets.c \
@@ -115,6 +126,8 @@ PROJECT_SOURCE_FILES   := main.c \
                           core/trails/trail_ribbon_gpu.c \
                           core/utils_math.c \
                           core/vfx_light.c \
+                          core/ibl_system.c \
+                          core/clustered_lights.c \
                           core/vfx_contrast.c \
                           core/decals/decal_system.c \
                           core/geometry/procedural_mesh_utils.c \
@@ -452,12 +465,12 @@ copy_project_resources: create_temp_project_dirs
 	@# Copy toàn bộ shader/texture trong environment/
 	mkdir -p $(PROJECT_BUILD_PATH)/assets/environment
 	cd environment && find . -type d -exec mkdir -p ../$(PROJECT_BUILD_PATH)/assets/environment/{} \;
-	cd environment && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/environment/{} \;
+	cd environment && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" -o -name "*.comp" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/environment/{} \;
 	
 	@# Tự động quét và sao chép cấu trúc thư mục của skills/ cùng các asset liên quan (.fs, .vs, .png)
 	mkdir -p $(PROJECT_BUILD_PATH)/assets/skills
 	cd skills && find . -type d -exec mkdir -p ../$(PROJECT_BUILD_PATH)/assets/skills/{} \;
-	cd skills && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/skills/{} \;
+	cd skills && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" -o -name "*.comp" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/skills/{} \;
 
 	@# Copy toàn bộ thư mục assets vào assets/assets để AssetManager đọc được chuỗi "assets/..." (bỏ raw_textures & file pipeline .npz)
 	rm -rf $(PROJECT_BUILD_PATH)/assets/assets
@@ -466,12 +479,14 @@ copy_project_resources: create_temp_project_dirs
 
 	@# post_process/shaders
 	mkdir -p $(PROJECT_BUILD_PATH)/assets/post_process/shaders
-	cp -f post_process/shaders/*.fs $(PROJECT_BUILD_PATH)/assets/post_process/shaders/ 2>/dev/null || true
+	cp -f post_process/shaders/*.fs post_process/shaders/*.comp $(PROJECT_BUILD_PATH)/assets/post_process/shaders/ 2>/dev/null || true
+	mkdir -p $(PROJECT_BUILD_PATH)/assets/character/shaders
+	cp -f character/shaders/*.comp $(PROJECT_BUILD_PATH)/assets/character/shaders/ 2>/dev/null || true
 
 	@# Tự động sao chép các tệp tài nguyên của maps/ (như shader bamboo_alpha.fs) vào assets của APK
 	mkdir -p $(PROJECT_BUILD_PATH)/assets/maps
 	cd maps && find . -type d -exec mkdir -p ../$(PROJECT_BUILD_PATH)/assets/maps/{} \;
-	cd maps && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/maps/{} \;
+	cd maps && find . -type f \( -name "*.fs" -o -name "*.png" -o -name "*.vs" -o -name "*.glsl" -o -name "*.comp" \) -exec cp -f {} ../$(PROJECT_BUILD_PATH)/assets/maps/{} \;
 	
 	@# Chạy script Python để convert Shader từ GLSL 330 sang GLES 100/300 es
 	@# rlvk (Vulkan backend) needs the ORIGINAL desktop-dialect GLSL 330 (in/out, #version 330)

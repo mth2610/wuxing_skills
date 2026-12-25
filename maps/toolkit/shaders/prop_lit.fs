@@ -5,6 +5,8 @@
 // Đợt E / E2 — spell/effect point lights. Same shared block as the ground and
 // the character so a fireball agrees with every surface it stands on.
 #include "core/shaders/common/vfx_lights.glsl"
+#include "core/shaders/common/pbr_wuxia.glsl"
+#include "core/shaders/common/clustered_lights.glsl"
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 1.8
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
@@ -38,6 +40,8 @@ uniform float u_rockAlpineMode; // 0.0 = normal, 1.0 = snow-capped slate/granite
 uniform float u_rockMetallicMode; // 0.0 = normal, 1.0 = gold/silver mineral-veined slate & quartz
 uniform sampler2D u_cloudNoise;
 uniform mat4 u_cloudWorldFromShader;
+uniform float u_iblEnabled;
+uniform vec4  u_iblSH[9];
 
 out vec4 finalColor;
 
@@ -255,6 +259,10 @@ void main() {
 
     vec3 rockHemiBounce = mix(vec3(0.55, 0.45, 0.40), vec3(0.84, 0.90, 1.02), u_rockAlpineMode);
     vec3 ambient = Environment_HemisphereIrradianceTinted(worldNormal, actualAmbient, rockHemiBounce);
+    if (u_iblEnabled > 0.5) {
+        vec3 shIrr = WuxiaPBR_EvalSH9(worldNormal, u_iblSH);
+        ambient = mix(ambient, max(ambient * 0.65, shIrr), 0.42);
+    }
     // Warm meadow turf bounce (or desert sand / volcanic magma / high-albedo alpine snow bounce) into lower rock facets
     vec3 bounceTint = mix(vec3(0.20, 0.32, 0.12), vec3(0.62, 0.46, 0.28), u_rockAridMode);
     bounceTint = mix(bounceTint, vec3(1.25, 0.42, 0.12), u_rockVolcanicMode);
@@ -292,7 +300,16 @@ void main() {
         lit += (actualAmbient * vec3(0.82, 0.86, 0.96) + actualLight * vec3(0.32, 0.26, 0.12)) * (metalRim * 0.34 * u_rockMetallicMode);
     }
 
-    lit += VFXLights_Accumulate(fragPosition, normal, albedo.rgb);
+    if (u_clusteredEnabled > 0.5) {
+        WuxiaMaterial rockMat = WuxiaPBR_DefaultMaterial(rockAlbedo, worldNormal);
+        rockMat.roughness = roughness;
+        rockMat.metallic = (u_rockMetallicMode > 0.5) ? 0.55 : 0.0;
+        rockMat.clearcoat = (isRiverStone > 0.5) ? (wetBase * 0.70) : 0.0;
+        vec3 worldViewDir = worldRot * viewDir;
+        lit += ClusteredLights_AccumulatePBR(worldPosition, camDist, gl_FragCoord.xy, rockMat, worldViewDir, vec3(0.5, 0.04, 0.2));
+    } else {
+        lit += VFXLights_Accumulate(fragPosition, normal, albedo.rgb);
+    }
 
     // Atmospheric aerial haze for distant mountain crags
     float hazeStart = mix(38.0, 42.0, max(u_rockAridMode, u_rockAlpineMode));

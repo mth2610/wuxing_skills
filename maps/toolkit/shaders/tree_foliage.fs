@@ -1,5 +1,7 @@
 #version 330
 #include "core/shaders/common/vfx_lights.glsl"
+#include "core/shaders/common/pbr_wuxia.glsl"
+#include "core/shaders/common/clustered_lights.glsl"
 #include "core/shaders/common/noise.glsl"
 #include "maps/toolkit/shaders/tree_bark.glsl"
 #define MAP_SHADOW_NEAR_PRIORITY 1
@@ -26,6 +28,8 @@ uniform vec3 u_ambientColor;
 uniform vec3 u_groundBounceTint;
 uniform vec3 u_viewPos;
 uniform float u_treeSnowAmount;
+uniform float u_iblEnabled;
+uniform vec4  u_iblSH[9];
 
 out vec4 finalColor;
 
@@ -303,10 +307,23 @@ void main()
         ? mix(u_groundBounceTint, vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
         : u_groundBounceTint;
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, treeBounce);
+    if (u_iblEnabled > 0.5) {
+        vec3 shIrr = WuxiaPBR_EvalSH9(N, u_iblSH);
+        hemi = mix(hemi, max(hemi * 0.68, shIrr), 0.38);
+    }
     vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + surfaceSpec + sparkle + emberGlow;
 
     if (distSq < 1600.0) {
-        lit += VFXLights_Accumulate(fragPosition, N, albedo);
+        if (u_clusteredEnabled > 0.5) {
+            WuxiaMaterial treeMat = WuxiaPBR_DefaultMaterial(albedo, N);
+            treeMat.roughness = isFoliage ? 0.48 : clamp(barkRoughness, 0.45, 0.92);
+            treeMat.sssStrength = isFoliage ? 0.35 : 0.0;
+            treeMat.sssColor = albedo * vec3(1.18, 1.12, 0.85);
+            vec3 Vcl = toCam * inversesqrt(distSq);
+            lit += ClusteredLights_AccumulatePBR(fragPosition, sqrt(distSq), gl_FragCoord.xy, treeMat, Vcl, vec3(0.5, 0.04, 0.2));
+        } else {
+            lit += VFXLights_Accumulate(fragPosition, N, albedo);
+        }
     }
 
     finalColor = vec4(lit, 1.0);

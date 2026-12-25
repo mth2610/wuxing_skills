@@ -4,11 +4,12 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-// Stationary-camera temporal AA: HDR/LDR history, centered Halton jitter,
-// YCoCg variance/segment clipping and bidirectional emissive rejection.
-// No depth or velocity reprojection; moving camera must use spatial AA.
+// AAA Phase 2: Full-Motion TAA & TSR-Lite temporal upscaler.
+// Uses per-object Thin G-Buffer motion vectors + unjittered analytical camera
+// depth reprojection + 5-tap Catmull-Rom bicubic history + VFX reactive mask.
 void TAA_Init(int width, int height);
 void TAA_Resize(int width, int height);
+void TAA_SetOutputSize(int displayWidth, int displayHeight); // Optional TSR-Lite target resolution
 void TAA_Shutdown(void);
 
 void TAA_SetEnabled(bool enabled);

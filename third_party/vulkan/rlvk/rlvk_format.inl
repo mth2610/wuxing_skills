@@ -118,11 +118,17 @@ static int rlvkGetPixelDataSize(int width, int height, int format)
     case RL_PIXELFORMAT_UNCOMPRESSED_R5G5B5A1:
     case RL_PIXELFORMAT_UNCOMPRESSED_R4G4B4A4:
     case RL_PIXELFORMAT_UNCOMPRESSED_R16:
+    case RLVK_PIXELFORMAT_R8G8_UNORM:
         return (int)(w * h * 2);
     case RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8:
         return (int)(w * h * 3);
     case RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
     case RL_PIXELFORMAT_UNCOMPRESSED_R32:
+    case RLVK_PIXELFORMAT_R16G16F:
+    case RLVK_PIXELFORMAT_R11G11B10F:
+    case RLVK_PIXELFORMAT_A2B10G10R10:
+    case RLVK_PIXELFORMAT_SRGB8_A8:
+    case RLVK_PIXELFORMAT_D32F:
         return (int)(w * h * 4);
     case RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16:
         return (int)(w * h * 6);
@@ -189,6 +195,18 @@ static VkFormat rlvkGetVkTextureFormat(int format)
         return VK_FORMAT_R16G16B16_SFLOAT;
     case RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16:
         return VK_FORMAT_R16G16B16A16_SFLOAT;
+    case RLVK_PIXELFORMAT_R16G16F:
+        return VK_FORMAT_R16G16_SFLOAT;
+    case RLVK_PIXELFORMAT_R11G11B10F:
+        return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    case RLVK_PIXELFORMAT_A2B10G10R10:
+        return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    case RLVK_PIXELFORMAT_R8G8_UNORM:
+        return VK_FORMAT_R8G8_UNORM;
+    case RLVK_PIXELFORMAT_SRGB8_A8:
+        return VK_FORMAT_R8G8B8A8_SRGB;
+    case RLVK_PIXELFORMAT_D32F:
+        return VK_FORMAT_D32_SFLOAT;
     case RL_PIXELFORMAT_COMPRESSED_DXT1_RGB:
         return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
     case RL_PIXELFORMAT_COMPRESSED_DXT1_RGBA:
@@ -253,4 +271,9 @@ bool rlvkFormatSupportsBlend(int rlFormat)
 bool rlvkFormatSupportsLinearFilter(int rlFormat)
 {
     return (rlvkQueryFormatFeatures(rlFormat) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+}
+
+bool rlvkFormatSupportsStorageImage(int rlFormat)
+{
+    return (rlvkQueryFormatFeatures(rlFormat) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
 }

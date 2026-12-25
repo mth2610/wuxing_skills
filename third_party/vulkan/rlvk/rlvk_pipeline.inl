@@ -37,7 +37,7 @@ typedef struct rlvkDiskPipelineCacheHeader
 typedef char rlvkDiskCacheHeaderLayout[(sizeof(rlvkDiskPipelineCacheHeader) == 56) ? 1 : -1];
 
 #define RLVK_DISK_CACHE_MAGIC 0x524c564bu
-#define RLVK_DISK_CACHE_VERSION 1u
+#define RLVK_DISK_CACHE_VERSION 2u
 #define RLVK_DISK_CACHE_MAX_BYTES (256u * 1024u * 1024u)
 
 static u64 rlvkDiskCacheChecksum(const void *data, size_t size)
@@ -355,28 +355,25 @@ static unsigned int rlvkLayoutCoverage(unsigned short vertexLayout, u32 *firstFr
     }
 
     u32 next = 4;
+    if (vertexLayout & RLVK_VLAYOUT_MESH_UV2)
+    {
+        covered |= (1u << RLVK_ATTRIB_TEXCOORD2);
+        next++;
+    }
+    if (vertexLayout & RLVK_VLAYOUT_MESH_TANGENT)
+    {
+        covered |= (1u << RLVK_ATTRIB_TANGENT);
+        next++;
+    }
     if (vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY))
     {
         covered |= (1u << RLVK_ATTRIB_BONEIDS) | (1u << RLVK_ATTRIB_BONEWEIGHTS);
-        next = 6;
+        next += 2;
     }
     if (vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED)
     {
         covered |= (1u << RLVK_ATTRIB_INSTANCE_TX);
-        next = (next > 4) ? 7 : 5;
-    }
-    if (!(vertexLayout & (RLVK_VLAYOUT_MESH_INSTANCED | RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)))
-    {
-        if (vertexLayout & RLVK_VLAYOUT_MESH_UV2)
-        {
-            covered |= (1u << RLVK_ATTRIB_TEXCOORD2);
-            next++;
-        }
-        if (vertexLayout & RLVK_VLAYOUT_MESH_TANGENT)
-        {
-            covered |= (1u << RLVK_ATTRIB_TANGENT);
-            next++;
-        }
+        next++;
     }
     *firstFreeBinding = next;
     return covered;
@@ -500,21 +497,23 @@ static void rlvkBuildVertexInput(const rlvkPipelineKey *key,
     if (key->vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY))
     {
         bool realBones = (key->vertexLayout & RLVK_VLAYOUT_MESH_BONES) != 0;
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = 4, .stride = realBones ? 4u : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
-        attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEIDS], .binding = 4, .format = VK_FORMAT_R8G8B8A8_USCALED};
+        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = nextBinding, .stride = realBones ? 4u : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+        attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEIDS], .binding = nextBinding, .format = VK_FORMAT_R8G8B8A8_USCALED};
         (*bindCount)++;
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = 5, .stride = realBones ? 4 * (u32)sizeof(f32) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
-        attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS], .binding = 5, .format = VK_FORMAT_R32G32B32A32_SFLOAT};
+        nextBinding++;
+        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = nextBinding, .stride = realBones ? 4 * (u32)sizeof(f32) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+        attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS], .binding = nextBinding, .format = VK_FORMAT_R32G32B32A32_SFLOAT};
         (*bindCount)++;
+        nextBinding++;
     }
     if (key->vertexLayout & RLVK_VLAYOUT_MESH_INSTANCED)
     {
-        u32 instBind = (key->vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY)) ? 6u : 4u;
         u32 base = (u32)shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX];
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = instBind, .stride = 16 * sizeof(f32), .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
+        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = nextBinding, .stride = 16 * sizeof(f32), .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
         for (u32 c = 0; c < 4; c++)
-            attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = base + c, .binding = instBind, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = c * 4 * sizeof(f32)};
+            attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = base + c, .binding = nextBinding, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = c * 4 * sizeof(f32)};
         (*bindCount)++;
+        nextBinding++;
     }
 
     rlvkAppendDummyAttribs(key->vertexLayout, shader, binds, bindCount, attrs, attrCount);
@@ -638,7 +637,10 @@ static VkPipeline rlvkBuildPipeline(const rlvkPipelineKey *key)
                                                         VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
                                                         .depthTestEnable = key->depthTest ? VK_TRUE : VK_FALSE,
                                                         .depthWriteEnable = key->depthWrite ? VK_TRUE : VK_FALSE,
-                                                        .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL,
+                                                        .depthCompareOp = (key->depthCompareOp == RLVK_DEPTH_LESS)     ? VK_COMPARE_OP_LESS
+                                                                          : (key->depthCompareOp == RLVK_DEPTH_EQUAL)  ? VK_COMPARE_OP_EQUAL
+                                                                          : (key->depthCompareOp == RLVK_DEPTH_ALWAYS) ? VK_COMPARE_OP_ALWAYS
+                                                                                                                       : VK_COMPARE_OP_LESS_OR_EQUAL,
                                                     },
                                                     .pColorBlendState = &(VkPipelineColorBlendStateCreateInfo){
                                                         VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
@@ -833,6 +835,7 @@ static rlvkPipelineKey rlvkCurrentPipelineKey(unsigned char topology, unsigned s
     key.colorCount = (unsigned char)RLVK.scope.colorCount;
     key.depthTest = RLVK.State.depthTest ? 1 : 0;
     key.depthWrite = RLVK.State.depthWrite ? 1 : 0;
+    key.depthCompareOp = RLVK.State.depthCompareOp;
     key.blendMode = RLVK.State.colorBlendEnabled ? (unsigned char)RLVK.State.blendMode : RLVK_BLEND_DISABLED;
     if (RLVK.State.colorBlendEnabled)
     {
@@ -941,6 +944,16 @@ static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, 
         vkCmdSetScissor(cmdBuffer, 0, 1, &(VkRect2D){{0, 0}, {RLVK.scope.width, RLVK.scope.height}});
 
     return true;
+}
+
+void rlvkSetDepthCompareOp(int compareOp)
+{
+    unsigned char op = (compareOp >= 0 && compareOp <= RLVK_DEPTH_ALWAYS) ? (unsigned char)compareOp : (unsigned char)RLVK_DEPTH_LEQUAL;
+    if (RLVK.State.depthCompareOp != op)
+    {
+        RLVK.State.depthCompareOp = op;
+        RLVK.State.stateGeneration++;
+    }
 }
 
 static void rlvkFlipToSwapchain(VkCommandBuffer cmdBuffer)

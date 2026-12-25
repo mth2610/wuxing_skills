@@ -1,0 +1,121 @@
+#version 450
+
+// AAA Phase 5 — Half-Res 1-Bounce SSGI Trace Compute Shader (GFX_ULTRA).
+// Fires 2 cosine-weighted hemisphere rays per pixel against linear depth to
+// gather colored diffuse bounce from sunlit terrain, lanterns, and elemental VFX.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outRawGi;
+
+uniform sampler2D u_sceneColorTex;
+uniform sampler2D u_linearDepthTex;
+uniform sampler2D u_gbufNormalTex;
+uniform mat4  u_view;
+uniform mat4  u_proj;
+uniform mat4  u_invProj;
+uniform ivec2 u_outSize;
+uniform ivec4 u_paramsI; // x=rays, y=steps, z=hasGbuf, w=frameIdx
+
+vec2 SSGI_Hash2(vec2 p, float seed) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + seed * 0.137);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 SSGI_OctDecode(vec2 e) {
+    vec2 f = e * 2.0 - 1.0;
+    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    float t = max(-n.z, 0.0);
+    n.x += (n.x >= 0.0) ? -t : t;
+    n.y += (n.y >= 0.0) ? -t : t;
+    return normalize(n);
+}
+
+vec3 SSGI_ReconstructViewPos(vec2 uv, float linearZ) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 v = u_invProj * vec4(ndc, -1.0, 1.0);
+    return (v.xyz / max(abs(v.z), 1e-5)) * linearZ;
+}
+
+vec3 SSGI_ReconstructNormal(vec2 uv, vec2 invRes, vec3 centerV) {
+    float zR = texture(u_linearDepthTex, uv + vec2(invRes.x, 0.0)).r;
+    float zU = texture(u_linearDepthTex, uv + vec2(0.0, invRes.y)).r;
+    vec3 pR = SSGI_ReconstructViewPos(uv + vec2(invRes.x, 0.0), zR);
+    vec3 pU = SSGI_ReconstructViewPos(uv + vec2(0.0, invRes.y), zU);
+    vec3 n = cross(pR - centerV, pU - centerV);
+    float l = length(n);
+    return (l > 1e-5) ? (n / l) : vec3(0.0, 1.0, 0.0);
+}
+
+vec3 SSGI_SampleCosineHemisphere(vec3 N, vec2 xi) {
+    float phi = 6.2831853 * xi.x;
+    float cosTheta = sqrt(max(1.0 - xi.y, 0.0));
+    float sinTheta = sqrt(xi.y);
+    vec3 up = (abs(N.z) < 0.99) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(up, N));
+    vec3 B = cross(N, T);
+    return normalize(T * (cos(phi) * sinTheta) + B * (sin(phi) * sinTheta) + N * cosTheta);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 invRes = 1.0 / vec2(u_outSize);
+    vec2 uv = (vec2(coord) + 0.5) * invRes;
+    float z = texture(u_linearDepthTex, uv).r;
+    if (z <= 0.1 || z >= 180.0) {
+        imageStore(u_outRawGi, coord, vec4(0.0));
+        return;
+    }
+
+    vec3 posV = SSGI_ReconstructViewPos(uv, z);
+    vec3 Nv;
+    if (u_paramsI.z > 0) {
+        vec4 g = texture(u_gbufNormalTex, uv);
+        Nv = (dot(g.xy, g.xy) > 1e-4) ? normalize(mat3(u_view) * SSGI_OctDecode(g.xy))
+                                      : SSGI_ReconstructNormal(uv, invRes, posV);
+    } else {
+        Nv = SSGI_ReconstructNormal(uv, invRes, posV);
+    }
+
+    int rayCount = clamp(u_paramsI.x, 1, 4);
+    int steps = clamp(u_paramsI.y, 6, 20);
+    float maxRadius = 6.5;
+    vec3 bounceAccum = vec3(0.0);
+
+    for (int r = 0; r < 4; ++r) {
+        if (r >= rayCount) break;
+        vec2 xi = SSGI_Hash2(vec2(coord) + float(r) * 19.3, float(u_paramsI.w));
+        vec3 dir = SSGI_SampleCosineHemisphere(Nv, xi);
+        float stepLen = maxRadius / float(steps);
+        float travel = stepLen * (0.4 + xi.x * 0.6);
+
+        for (int s = 0; s < 20; ++s) {
+            if (s >= steps) break;
+            vec3 curV = posV + dir * travel;
+            if (curV.z >= -0.15) break;
+            vec4 clip = u_proj * vec4(curV, 1.0);
+            if (clip.w <= 1e-4) break;
+            vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
+            if (suv.x <= 0.004 || suv.x >= 0.996 || suv.y <= 0.004 || suv.y >= 0.996) break;
+
+            float rayZ = -curV.z;
+            float sceneZ = texture(u_linearDepthTex, suv).r;
+            float dz = rayZ - sceneZ;
+            if (dz > 0.04 && dz < 0.85) {
+                vec3 rad = texture(u_sceneColorTex, suv).rgb;
+                float luma = dot(rad, vec3(0.2126, 0.7152, 0.0722));
+                if (luma > 4.0) rad *= (4.0 / luma);
+                float atten = (1.0 - travel / maxRadius);
+                bounceAccum += rad * (atten * atten * 0.65);
+                break;
+            }
+            travel += stepLen;
+        }
+    }
+
+    vec3 avgBounce = bounceAccum / float(rayCount);
+    imageStore(u_outRawGi, coord, vec4(avgBounce, 1.0));
+}

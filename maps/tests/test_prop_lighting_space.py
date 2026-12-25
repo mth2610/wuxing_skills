@@ -69,6 +69,8 @@ static void BeginShaderMode(Shader s) {assert(!activeShader);activeShader=s.id;}
 static void EndShaderMode(void) {assert(activeShader==17);activeShader=0;}
 static void Environment_BindCloudShadowShader(Shader s) {assert(activeShader==(int)s.id);cloudBindings++;}
 static void MapShadow_UpdateShader(Shader s) {assert(activeShader==(int)s.id);shadowBindings++;}
+static void IBL_BindSHOnly(Shader s) {assert(activeShader==(int)s.id);}
+static void ClusteredLights_BindUniforms(Shader s) {assert(activeShader==(int)s.id);}
 static void SetShaderValue(Shader s,int location,const void *data,int type) {
     assert(activeShader==(int)s.id);
     if (location >= 8 && location <= 11) {

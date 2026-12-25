@@ -271,22 +271,25 @@ unsigned int rlLoadShaderProgramEx(unsigned int vsId, unsigned int fsId)
     return rlLoadShaderProgram(vsCode, fsCode);
 }
 
-// Lazily create the fixed compute set-0 layout + pipeline layout + per-frame pools
+// Lazily create the fixed compute set-0 layout (SSBO + Samplers + UBO),
+// MoltenVK-isolated set-1 storage-image layout, both pipeline layouts, and per-frame pools.
 static bool rlvkInitComputeLayout(void)
 {
     if (RLVK.computePipelineLayout != VK_NULL_HANDLE)
         return true;
 
-    VkDescriptorSetLayoutBinding bindings[11];
-    for (u32 b = 0; b < 8; b++)
-        bindings[b] = (VkDescriptorSetLayoutBinding){.binding = b, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
-    bindings[8] = (VkDescriptorSetLayoutBinding){.binding = 12, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
-    bindings[9] = (VkDescriptorSetLayoutBinding){.binding = 13, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
-    bindings[10] = (VkDescriptorSetLayoutBinding){.binding = 14, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    VkDescriptorSetLayoutBinding bindings[RLVK_COMP_SET0_BINDINGS];
+    u32 idx = 0;
+    for (u32 b = 0; b < RLVK_COMP_SSBO_COUNT; b++)
+        bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = b, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    for (u32 s = 0; s < RLVK_COMP_SAMPLER_COUNT; s++)
+        bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = RLVK_COMP_SAMPLER_BASE + s, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = RLVK_COMP_UBO_BINDING, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+
     RLVK_CHECK(vkCreateDescriptorSetLayout(RLVK.device,
                                            &(VkDescriptorSetLayoutCreateInfo){
                                                VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                               .bindingCount = 11,
+                                               .bindingCount = idx,
                                                .pBindings = bindings,
                                            },
                                            RLVK_ALLOC, &RLVK.computeSetLayout));
@@ -297,19 +300,51 @@ static bool rlvkInitComputeLayout(void)
                                           .pSetLayouts = &RLVK.computeSetLayout,
                                       },
                                       RLVK_ALLOC, &RLVK.computePipelineLayout));
+
+    VkDescriptorSetLayoutBinding imgBindings[RLVK_COMP_IMAGE_COUNT];
+    for (u32 i = 0; i < RLVK_COMP_IMAGE_COUNT; i++)
+        imgBindings[i] = (VkDescriptorSetLayoutBinding){.binding = i, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    RLVK_CHECK(vkCreateDescriptorSetLayout(RLVK.device,
+                                           &(VkDescriptorSetLayoutCreateInfo){
+                                               VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                               .bindingCount = RLVK_COMP_IMAGE_COUNT,
+                                               .pBindings = imgBindings,
+                                           },
+                                           RLVK_ALLOC, &RLVK.computeImageSetLayout));
+    VkDescriptorSetLayout twoSets[2] = {RLVK.computeSetLayout, RLVK.computeImageSetLayout};
+    RLVK_CHECK(vkCreatePipelineLayout(RLVK.device,
+                                      &(VkPipelineLayoutCreateInfo){
+                                          VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                          .setLayoutCount = 2,
+                                          .pSetLayouts = twoSets,
+                                      },
+                                      RLVK_ALLOC, &RLVK.computeImagePipelineLayout));
+
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+    {
         RLVK_CHECK(vkCreateDescriptorPool(RLVK.device,
                                           &(VkDescriptorPoolCreateInfo){
                                               VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                               .maxSets = RLVK_COMPUTE_SETS_PER_FRAME,
                                               .poolSizeCount = 3,
                                               .pPoolSizes = (VkDescriptorPoolSize[]){
-                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RLVK_COMPUTE_SETS_PER_FRAME * 8},
-                                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, RLVK_COMPUTE_SETS_PER_FRAME * 2},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RLVK_COMPUTE_SETS_PER_FRAME * RLVK_COMP_SSBO_COUNT},
+                                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, RLVK_COMPUTE_SETS_PER_FRAME * RLVK_COMP_SAMPLER_COUNT},
                                                   {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, RLVK_COMPUTE_SETS_PER_FRAME},
                                               },
                                           },
                                           RLVK_ALLOC, &RLVK.computeDescPools[i]));
+        RLVK_CHECK(vkCreateDescriptorPool(RLVK.device,
+                                          &(VkDescriptorPoolCreateInfo){
+                                              VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                                              .maxSets = RLVK_COMPUTE_SETS_PER_FRAME,
+                                              .poolSizeCount = 1,
+                                              .pPoolSizes = (VkDescriptorPoolSize[]){
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, RLVK_COMPUTE_SETS_PER_FRAME * RLVK_COMP_IMAGE_COUNT},
+                                              },
+                                          },
+                                          RLVK_ALLOC, &RLVK.computeImageDescPools[i]));
+    }
     return true;
 }
 
@@ -366,13 +401,16 @@ unsigned int rlLoadShaderProgramCompute(unsigned int csId)
         return RLVK_INVALID_SLOT;
     }
 
+    shader->storageImageMask = ref.storageImageMask;
+    shader->hasStorageImages = (ref.storageImageMask != 0);
+
     r = vkCreateComputePipelines(RLVK.device, RLVK.pipelineCache, 1,
                                  &(VkComputePipelineCreateInfo){
                                      VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                                      .stage = (VkPipelineShaderStageCreateInfo){
                                          VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                          .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader->compMod, .pName = "main"},
-                                     .layout = RLVK.computePipelineLayout,
+                                     .layout = shader->hasStorageImages ? RLVK.computeImagePipelineLayout : RLVK.computePipelineLayout,
                                  },
                                  RLVK_ALLOC, &shader->computePipeline);
 
@@ -413,7 +451,7 @@ unsigned int rlLoadShaderProgramCompute(unsigned int csId)
     }
     shader->vsBlockSize = ref.hasBlock ? ref.blockSize : 0;
     shader->vsStage = shader->vsBlockSize ? (unsigned char *)RL_CALLOC(1, shader->vsBlockSize) : NULL;
-    shader->usesUbo = (shader->vsBlockSize > 0);
+    shader->usesUbo = true;
     shader->isCompute = true;
 
     TRACELOG(RL_LOG_INFO, "RLVK: [ID %u] compute program compiled (%d uniforms, block %uB at binding %u)",
@@ -727,7 +765,7 @@ void rlSetUniformMatrices(int loc, const Matrix *mat, int count)
 void rlSetUniformSampler(int loc, unsigned int textureId)
 {
     rlvkShaderSlot *shader = &RLVK.shaderSlots[RLVK.State.activeShaderSlot];
-    if (!shader->usesUbo || loc < 0 || loc >= shader->uniformCount)
+    if ((!shader->usesUbo && !shader->isCompute) || loc < 0 || loc >= shader->uniformCount)
         return;
     int b = shader->uniforms[loc].samplerBinding;
     if (b < 0 || b >= RLVK_MAX_TEXTURE_UNITS)

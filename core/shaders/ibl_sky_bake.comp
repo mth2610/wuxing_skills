@@ -1,0 +1,88 @@
+#version 430
+
+// AAA Phase 3 — Dynamic Sky + Ground-Bounce Cubemap Bake (Mip 0, 6 Faces).
+// Samples Hillaire Sky-View LUT when enabled (Phase 6), or evaluates physically
+// tuned Rayleigh + Mie + twilight sky + ground bounce hemisphere directly.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2DArray u_envCube;
+
+uniform sampler2D u_skyViewLut;
+uniform int   u_cubeSize;
+uniform int   u_hasSkyLut;
+uniform vec3  u_sunToLight;
+uniform vec3  u_sunColor;
+uniform vec3  u_skyAmbient;
+uniform vec3  u_groundAmbient;
+uniform vec3  u_fogColor;
+uniform float u_nightFactor;
+
+const float PI = 3.14159265359;
+
+vec3 CubeFaceDir(int face, vec2 uv) {
+    vec2 p = uv * 2.0 - 1.0;
+    if (face == 0) return normalize(vec3( 1.0, -p.y, -p.x));
+    if (face == 1) return normalize(vec3(-1.0, -p.y,  p.x));
+    if (face == 2) return normalize(vec3( p.x,  1.0,  p.y));
+    if (face == 3) return normalize(vec3( p.x, -1.0, -p.y));
+    if (face == 4) return normalize(vec3( p.x, -p.y,  1.0));
+    return normalize(vec3(-p.x, -p.y, -1.0));
+}
+
+vec2 SkyViewDirToUV(vec3 dir) {
+    float u = atan(dir.z, dir.x) / (2.0 * PI) + 0.5;
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    float s = (lat >= 0.0) ? 1.0 : -1.0;
+    float v = 0.5 + 0.5 * s * sqrt(abs(lat) / (0.5 * PI));
+    return clamp(vec2(u, v), vec2(0.002), vec2(0.998));
+}
+
+vec3 EvalAnalyticSky(vec3 dir) {
+    vec3 sun = normalize(u_sunToLight);
+    float mu = max(dir.y, 0.0);
+    float zenithT = smoothstep(0.0, 0.65, mu);
+    float twilight = 1.0 - smoothstep(-0.04, 0.32, sun.y);
+    float daylight = (1.0 - clamp(u_nightFactor, 0.0, 1.0)) * smoothstep(-0.12, 0.08, sun.y);
+
+    vec3 horizon = mix(u_fogColor * 0.85 + u_sunColor * 0.06, u_skyAmbient * 1.15, 0.35);
+    vec3 zenith  = u_skyAmbient * vec3(0.42, 0.62, 0.95) + vec3(0.03, 0.045, 0.075);
+    vec3 daySky  = mix(horizon, zenith, zenithT);
+
+    float cosSun = max(dot(dir, sun), 0.0);
+    float g = 0.76;
+    float den = max(1.0 + g * g - 2.0 * g * cosSun, 0.004);
+    float mie = (1.0 - g * g) / (4.0 * PI * den * sqrt(den));
+    daySky += u_sunColor * (min(mie * 0.04, 0.45) + pow(cosSun, 64.0) * 0.85 + twilight * pow(cosSun, 4.0) * (1.0 - zenithT) * 0.25);
+
+    vec3 nightHoriz = u_skyAmbient * vec3(0.14, 0.20, 0.32) + vec3(0.01, 0.016, 0.03);
+    vec3 nightZen   = u_skyAmbient * vec3(0.05, 0.08, 0.16) + vec3(0.004, 0.008, 0.02);
+    vec3 nightSky   = mix(nightHoriz, nightZen, zenithT);
+
+    return mix(nightSky, daySky, daylight);
+}
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    if (gid.x >= u_cubeSize || gid.y >= u_cubeSize || gid.z >= 6) return;
+
+    vec2 uv = (vec2(gid.xy) + 0.5) / float(u_cubeSize);
+    vec3 dir = CubeFaceDir(gid.z, uv);
+
+    vec3 col;
+    if (dir.y >= -0.02) {
+        vec3 upper = (u_hasSkyLut > 0)
+                         ? textureLod(u_skyViewLut, SkyViewDirToUV(max(dir, vec3(-1.0, 0.0, -1.0))), 0.0).rgb
+                         : EvalAnalyticSky(dir);
+        float blendGround = smoothstep(-0.02, 0.06, dir.y);
+        col = mix(u_groundAmbient, upper, blendGround);
+    } else {
+        // Lower hemisphere: physically tinted terrain/water bounce (darker toward nadir)
+        float nadir = clamp(-dir.y, 0.0, 1.0);
+        col = u_groundAmbient * mix(1.0, 0.58, nadir);
+    }
+
+    // Clamp extreme solar spikes so prefiltered specular mips stay firefly-free
+    col = clamp(col, vec3(0.0), vec3(16.0));
+    imageStore(u_envCube, gid, vec4(col, 1.0));
+}

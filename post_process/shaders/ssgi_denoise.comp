@@ -1,0 +1,50 @@
+#version 450
+
+// AAA Phase 5 — Edge-Preserving Bilateral + Temporal Denoiser for Half-Res SSGI.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outGi;
+
+uniform sampler2D u_rawGiTex;
+uniform sampler2D u_linearDepthTex;
+uniform sampler2D u_historyTex;
+uniform sampler2D u_velocityTex;
+uniform ivec2 u_outSize;
+uniform vec4  u_meta; // x=temporalWeight, y=hasVelocity
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 invRes = 1.0 / vec2(u_outSize);
+    vec2 uv = (vec2(coord) + 0.5) * invRes;
+    float centerZ = texture(u_linearDepthTex, uv).r;
+
+    const float k[3] = float[3](0.25, 0.50, 0.25);
+    vec3 sum = vec3(0.0);
+    float wSum = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 suv = clamp(uv + vec2(float(dx), float(dy)) * invRes * 2.0, vec2(0.001), vec2(0.999));
+            float sz = texture(u_linearDepthTex, suv).r;
+            float zDiff = abs(sz - centerZ) / max(centerZ * 0.08, 0.2);
+            float w = k[dx + 1] * k[dy + 1] * exp(-zDiff * zDiff);
+            sum += texture(u_rawGiTex, suv).rgb * w;
+            wSum += w;
+        }
+    }
+    vec3 denoised = (wSum > 1e-4) ? (sum / wSum) : vec3(0.0);
+
+    float alpha = u_meta.x;
+    if (alpha > 0.001) {
+        vec2 prevUv = uv;
+        if (u_meta.y > 0.5) prevUv = uv - texture(u_velocityTex, uv).rg;
+        if (prevUv.x > 0.002 && prevUv.x < 0.998 && prevUv.y > 0.002 && prevUv.y < 0.998) {
+            vec3 hist = texture(u_historyTex, prevUv).rgb;
+            denoised = mix(denoised, hist, alpha);
+        }
+    }
+
+    imageStore(u_outGi, coord, vec4(max(denoised, vec3(0.0)), 1.0));
+}

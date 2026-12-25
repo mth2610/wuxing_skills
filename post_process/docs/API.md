@@ -185,3 +185,4 @@ step. Both were observed in play.
 | 2026-12-12 | Codex | Profile occlusion, depth resolution and HDR response | post_fx.c, gtao.c, gtao.h, exposure.fs, post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Optional highlight protection | post_fx.h, scene_targets.c | Ground-truth |
 | 2026-11-26 | Codex | Temporal AA quick reference | taa.h, taa.c, post_fx.c | Ground-truth |
+| 2026-12-25 | Antigravity | AAA Phases 2/4/5/7: Thin G-Buffer MRT (`scene_targets.h`), Hi-Z pyramid (`hiz_pyramid.h`), ambient-only GTAO + bent normals (`gtao.h`), full-motion TAA/TSR-Lite (`taa.h`), screen-space contact shadows (`contact_shadows.h`), Hi-Z SSR (`ssr.h`), half-res SSGI (`ssgi.h`), 256-bin histogram exposure (`exposure_histogram.h`), AgX/ACES 2.0 + 3D LUT (`post_fx.h`, `color_grade_lut.h`), Bokeh DoF (`dof.h`), Motion Blur (`motion_blur.h`) | `post_process/*.h`, `post_process/shaders/*` | Ground-truth |

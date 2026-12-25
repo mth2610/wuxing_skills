@@ -8,10 +8,26 @@
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "net/net_transport.h"
+#include "post_process/post_fx.h"
+#include "post_process/dof.h"
+#include "post_process/motion_blur.h"
+#include "post_process/ssr.h"
+#include "post_process/ssgi.h"
+#include "post_process/exposure_histogram.h"
+#include "core/ibl_system.h"
+#include "core/clustered_lights.h"
+#include "environment/env_shadow.h"
+#include "environment/atmosphere_lut.h"
+#include "environment/volumetric/froxel_fog.h"
+#include "environment/volumetric/volumetric_clouds.h"
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+extern int rlvkGetPassTimings(const char **outNames, float *outMs, int maxCount) __attribute__((weak));
+#endif
 
 static bool s_open = false;
 static bool s_devHudEnabled = true;
@@ -305,7 +321,7 @@ UIDevAction UI_DevDrawer_UpdateDraw(int *outParam) {
     DrawRectangle(0, 0, (int)sw, (int)sh, ColorAlpha(WUXIA_INK_VOID, 0.80f));
 
     float pw = fminf(920.0f * s, sw - 32.0f);
-    float ph = fminf(600.0f * s, sh - 32.0f);
+    float ph = fminf(685.0f * s, sh - 24.0f);
     Rectangle p = { sw * 0.5f - pw * 0.5f, sh * 0.5f - ph * 0.5f, pw, ph };
     WuxiaUI_DrawPanelAlpha(p, WUXIA_GOLD, true, 0.94f);
 
@@ -383,6 +399,61 @@ UIDevAction UI_DevDrawer_UpdateDraw(int *outParam) {
         return UI_DEV_ACT_OPEN_CHAR_CREATE;
     }
     dy += 48.0f;
+
+    // AAA Phase 7 — Render Pipeline Telemetry, GPU Pass Profiler & Cinematic Toggles
+    WuxiaUI_DrawSectionHeader(dx, dy, dw, "AAA RENDERING PIPELINE & GPU PASS PROFILER");
+    dy += 22.0f;
+    {
+        static const char *kTmNames[3] = { "ACES", "AgX", "ACES 2.0" };
+        PostFXTonemapMode curTm = PostFX_GetTonemapMode();
+        DoFConfig dofCfg = DoF_GetConfig();
+        bool mbOn = MotionBlur_IsEnabled();
+        float bw3 = (dw - 16.0f) / 3.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ dx, dy, bw3, 30.0f },
+                               TextFormat("Tonemap: %s", kTmNames[(int)curTm % 3]),
+                               WUXIA_GOLD_BRIGHT, true, 11.2f)) {
+            PostFX_SetTonemapMode((PostFXTonemapMode)(((int)curTm + 1) % 3));
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ dx + bw3 + 8.0f, dy, bw3, 30.0f },
+                               dofCfg.enabled ? "Bokeh DoF: ON" : "Bokeh DoF: OFF",
+                               dofCfg.enabled ? WUXIA_JADE : WUXIA_TEXT_MUTED, dofCfg.enabled, 11.2f)) {
+            dofCfg.enabled = !dofCfg.enabled;
+            DoF_SetConfig(dofCfg);
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw3 + 8.0f) * 2.0f, dy, bw3, 30.0f },
+                               mbOn ? "Motion Blur: ON" : "Motion Blur: OFF",
+                               mbOn ? WUXIA_AZURE : WUXIA_TEXT_MUTED, mbOn, 11.2f)) {
+            MotionBlur_SetEnabled(!mbOn);
+        }
+        dy += 34.0f;
+
+        WuxiaUI_DrawText(TextFormat("Active: IBL:%d | Clust:%d | CSM:%d | SSR:%d | SSGI:%d | Atmo:%d | Froxel:%d | Clouds:%d | HistExp:%d",
+                                    IBL_IsReady() ? 1 : 0, ClusteredLights_GetActiveLightCount(),
+                                    EnvShadow_IsCSMActive() ? 1 : 0, SSR_IsActive() ? 1 : 0,
+                                    SSGI_IsActive() ? 1 : 0, AtmosphereLUT_IsReady() ? 1 : 0,
+                                    FroxelFog_IsActive() ? 1 : 0, VolumetricClouds_IsActive() ? 1 : 0,
+                                    ExposureHistogram_IsReady() ? 1 : 0),
+                         dx, dy, 11.0f, WUXIA_JADE);
+        dy += 16.0f;
+
+#if defined(__GNUC__) || defined(__clang__)
+        if (rlvkGetPassTimings) {
+            const char *passNames[8];
+            float passMs[8];
+            int nPass = rlvkGetPassTimings(passNames, passMs, 8);
+            if (nPass > 0) {
+                char line[256];
+                int off = snprintf(line, sizeof(line), "GPU Pass ms: ");
+                for (int i = 0; i < nPass && off < (int)sizeof(line) - 24; i++) {
+                    off += snprintf(line + off, sizeof(line) - (size_t)off, "%s=%.2f  ",
+                                    passNames[i] ? passNames[i] : "?", passMs[i]);
+                }
+                WuxiaUI_DrawText(line, dx, dy, 10.8f, WUXIA_GOLD);
+            }
+        }
+#endif
+        dy += 18.0f;
+    }
 
     PlayerProfile *prof = PlayerProfile_GetGlobal();
     WuxiaUI_DrawText(TextFormat("Hồ sơ: %s  ·  Giới tính: %s  ·  Setup: %s  ·  MOBA: %s",

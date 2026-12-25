@@ -366,12 +366,12 @@ static void rlvkCloseFramebufferColorsForSwitch(VkCommandBuffer cmdBuffer, u32 i
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             .image = color->image,
-            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(color->mipCount > 0 ? color->mipCount : 1), 0, (u32)(color->arrayLayers > 0 ? color->arrayLayers : 1)},
         };
         color->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
@@ -440,8 +440,11 @@ void rlEnableFramebuffer(unsigned int id)
     }
 
     bool fbMsaa = rlvkFramebufferUsesMsaa(f, colorCount, fbDepth);
-    int fbW = color ? color->width : fbDepth->width;
-    int fbH = color ? color->height : fbDepth->height;
+    int fbMip = color ? f->colorMips[0] : f->depthMip;
+    int rawW = color ? color->width : fbDepth->width;
+    int rawH = color ? color->height : fbDepth->height;
+    int fbW = (rawW >> fbMip) > 1 ? (rawW >> fbMip) : 1;
+    int fbH = (rawH >> fbMip) > 1 ? (rawH >> fbMip) : 1;
 
     // Defer attachment barriers + vkCmdBeginRenderPass until first draw/clear (R1/R2).
     RLVK.scope.fbSlot = id;
@@ -566,12 +569,12 @@ void rlDisableFramebuffer(void)
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = wasUndefined ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             .srcAccessMask = wasUndefined ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             .oldLayout = color->currentLayout,
             .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             .image = color->image,
-            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(color->mipCount > 0 ? color->mipCount : 1), 0, (u32)(color->arrayLayers > 0 ? color->arrayLayers : 1)},
         };
         color->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
@@ -634,12 +637,12 @@ void rlDisableFramebuffer(void)
                 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                 .srcStageMask = wasUndefined ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT),
                 .srcAccessMask = wasUndefined ? 0 : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                 .oldLayout = depth->currentLayout,
                 .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 .image = depth->image,
-                .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+                .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, (u32)(depth->mipCount > 0 ? depth->mipCount : 1), 0, (u32)(depth->arrayLayers > 0 ? depth->arrayLayers : 1)},
             };
             depth->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
@@ -859,16 +862,21 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
             continue;
         VkImageLayout oldL = colors[c]->currentLayout;
         bool wasRead = (oldL == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        bool wasGeneral = (oldL == VK_IMAGE_LAYOUT_GENERAL);
         batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = wasRead ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
-            .srcAccessMask = wasRead ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0,
+            .srcStageMask = wasGeneral ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                            : wasRead  ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                                       : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+            .srcAccessMask = wasGeneral ? (VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
+                             : wasRead  ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                        : 0,
             .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             .oldLayout = oldL,
             .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .image = colors[c]->image,
-            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(colors[c]->mipCount > 0 ? colors[c]->mipCount : 1), 0, (u32)(colors[c]->arrayLayers > 0 ? colors[c]->arrayLayers : 1)},
         };
         colors[c]->currentLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
@@ -879,7 +887,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
         batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = wasSampled
-                                ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                                ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
                                 : (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT),
             .srcAccessMask = wasSampled ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0,
             .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -887,7 +895,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
             .oldLayout = wasSampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             .image = depth->image,
-            .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
+            .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, (u32)(depth->mipCount > 0 ? depth->mipCount : 1), 0, (u32)(depth->arrayLayers > 0 ? depth->arrayLayers : 1)},
         };
         depth->currentLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     }
@@ -901,8 +909,11 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
                                           });
     }
 
-    int fbW = color ? color->width : depth->width;
-    int fbH = color ? color->height : depth->height;
+    int fbMip = color ? f->colorMips[0] : f->depthMip;
+    int rawW = color ? color->width : depth->width;
+    int rawH = color ? color->height : depth->height;
+    int fbW = (rawW >> fbMip) > 1 ? (rawW >> fbMip) : 1;
+    int fbH = (rawH >> fbMip) > 1 ? (rawH >> fbMip) : 1;
     bool fbHasDepth = (depth && depth->image);
     VkImageView scopeViews[RLVK_MAX_SCOPE_ATTACHMENTS];
     u32 scopeViewCount = 0;
@@ -912,24 +923,39 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
     {
         scopeViews[scopeViewCount++] = f->msColorView;
         rpKey.colorFormats[0] = colors[0]->format;
-        scopeViews[scopeViewCount++] = colors[0]->view;
+        scopeViews[scopeViewCount++] = (f->colorLayers[0] >= 0 || f->colorMips[0] > 0)
+                                           ? rlvkGetTextureLayerView(colors[0], f->colorMips[0], f->colorLayers[0] >= 0 ? f->colorLayers[0] : 0)
+                                           : colors[0]->view;
     }
     else
     {
         for (u32 c = 0; c < colorCount; c++)
         {
-            scopeViews[scopeViewCount++] = colors[c]->view;
+            // Match actual channel index in f->colorTextures for layer/mip metadata
+            int layer = f->colorLayers[c];
+            int mip = f->colorMips[c];
+            VkImageView cv = (layer >= 0 || mip > 0 || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_CUBE || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
+                                 ? rlvkGetTextureLayerView(colors[c], mip, layer >= 0 ? layer : 0)
+                                 : colors[c]->view;
+            scopeViews[scopeViewCount++] = cv;
             rpKey.colorFormats[c] = colors[c]->format;
         }
     }
     bool fbMsaaDepth = fbMsaa && fbHasDepth && (f->msDepthImage != VK_NULL_HANDLE);
+    VkImageView dv = VK_NULL_HANDLE;
+    if (fbHasDepth)
+    {
+        dv = (f->depthLayer >= 0 || f->depthMip > 0 || depth->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
+                 ? rlvkGetTextureLayerView(depth, f->depthMip, f->depthLayer >= 0 ? f->depthLayer : 0)
+                 : depth->view;
+    }
     if (fbMsaaDepth)
     {
         scopeViews[scopeViewCount++] = f->msDepthView;
-        scopeViews[scopeViewCount++] = depth->view;
+        scopeViews[scopeViewCount++] = dv;
     }
     else if (fbHasDepth)
-        scopeViews[scopeViewCount++] = depth->view;
+        scopeViews[scopeViewCount++] = dv;
 
     rpKey.depthFormat = fbHasDepth ? depth->format : VK_FORMAT_UNDEFINED;
     rpKey.colorCount = (unsigned char)colorCount;
@@ -1038,6 +1064,8 @@ static void rlvkFlushFrame(void)
     }
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
+    if (RLVK.computeImageDescPools[frameIndex])
+        vkResetDescriptorPool(RLVK.device, RLVK.computeImageDescPools[frameIndex], 0);
 
     // Host writes made after this point (arena bump continues) must be visible again
     vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){

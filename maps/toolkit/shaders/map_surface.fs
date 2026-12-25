@@ -14,7 +14,12 @@
 #include "maps/toolkit/shaders/map_shadow.glsl"
 
 #include "environment/shaders/cloud_shadow.glsl"
+#include "core/shaders/common/pbr_wuxia.glsl"
+#include "core/shaders/common/clustered_lights.glsl"
 uniform sampler2D u_cloudNoise;
+uniform mat4 u_worldFromView;
+uniform float u_iblEnabled;
+uniform vec4  u_iblSH[9];
 uniform int u_surfaceDebug;
 uniform float u_surfaceNight;
 uniform vec3 u_surfaceHaze;
@@ -434,7 +439,12 @@ void main()
     float shadow = visibility * cloud;
     float ndl = max(dot(litNormal, u_surfaceLightDir), 0.0);
     float up = clamp(dot(litNormal, u_surfaceUpView), -1.0, 1.0);
+    vec3 worldLitN = normalize(mat3(u_worldFromView) * litNormal);
     vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
+    if (u_iblEnabled > 0.5) {
+        vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
+        hemi = mix(hemi, max(hemi * 0.65, shIrr), 0.40);
+    }
     vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
     vec3 lightMul = hemi * (0.48 + u_surfaceNight * 0.28) + direct * (ndl * shadow * 1.04);
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
@@ -499,6 +509,20 @@ void main()
     }
 #endif
     finalColor = vec4(color.rgb * lightMul, color.a);
+    if (u_clusteredEnabled > 0.5) {
+        WuxiaMaterial surfMat = WuxiaPBR_DefaultMaterial(color.rgb, worldLitN);
+        surfMat.roughness = 0.78;
+#ifdef MAP_SURFACE_TERRAIN
+        surfMat.roughness = mix(0.84, 0.14, wet);
+        surfMat.clearcoat = wet * 0.65;
+#elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+        surfMat.roughness = mix(0.76, 0.34, roof);
+        surfMat.clearcoat = roof * 0.35;
+#endif
+        vec3 worldV = normalize(mat3(u_worldFromView) * toCam);
+        finalColor.rgb += ClusteredLights_AccumulatePBR(surfaceWorld, length(fragPosition), gl_FragCoord.xy,
+                                                        surfMat, worldV, vec3(0.5, 0.04, 0.2));
+    }
 #ifdef MAP_SURFACE_TREE
     if (barkRoughness < 1.0 && shadow > 0.0)
         finalColor.rgb += direct * shadow * TreeBarkSpecular(litNormal, toCam, u_surfaceLightDir, barkRoughness);

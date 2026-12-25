@@ -34,6 +34,8 @@ static VkCommandBuffer rlvkComputeBatchAcquire(void)
             vkWaitForFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
         if (RLVK.computeDescPools[frameIndex] != VK_NULL_HANDLE)
             vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
+        if (RLVK.computeImageDescPools[frameIndex] != VK_NULL_HANDLE)
+            vkResetDescriptorPool(RLVK.device, RLVK.computeImageDescPools[frameIndex], 0);
         RLVK.arenaOffset[frameIndex] = 0;
     }
 
@@ -172,13 +174,13 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
 
     if (ds != VK_NULL_HANDLE)
     {
-        VkWriteDescriptorSet writes[11]; // 8 SSBO (0..7) + 2 Samplers (12..13) + 1 UBO (14)
-        VkDescriptorBufferInfo bufInfos[9];
-        VkDescriptorImageInfo imgInfos[2];
+        VkWriteDescriptorSet writes[RLVK_COMP_SET0_BINDINGS];
+        VkDescriptorBufferInfo bufInfos[RLVK_COMP_SSBO_COUNT + 1];
+        VkDescriptorImageInfo imgInfos[RLVK_COMP_SAMPLER_COUNT];
         u32 nWrites = 0, nBuf = 0;
 
         // Every SSBO binding gets a valid buffer (unbound slots alias the arena)
-        for (u32 i = 0; i < 8; i++)
+        for (u32 i = 0; i < RLVK_COMP_SSBO_COUNT; i++)
         {
             u32 slot = RLVK.computeSSBO[i];
             bool bound = (slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].buffer != VK_NULL_HANDLE);
@@ -192,19 +194,21 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
             nBuf++;
         }
 
-        // Resolve bindings 12 and 13 once (avoiding duplicate writes to the same binding in one update)
+        // Resolve combined image sampler bindings 8..15 once
         rlvkTextureSlot *dt = &RLVK.textureSlots[RLVK.defaultTextureSlot];
-        for (u32 s = 0; s < 2; s++)
+        for (u32 s = 0; s < RLVK_COMP_SAMPLER_COUNT; s++)
         {
             imgInfos[s] = (VkDescriptorImageInfo){
                 .sampler = dt->sampler,
                 .imageView = dt->view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         }
+        VkImageMemoryBarrier2 samplerBarriers[RLVK_COMP_SAMPLER_COUNT];
+        u32 samplerBarrierCount = 0;
         for (int u = 0; u < shader->uniformCount; u++)
         {
             int b = shader->uniforms[u].samplerBinding;
-            if (b < 12 || b > 13)
+            if (b < RLVK_COMP_SAMPLER_BASE || b >= RLVK_COMP_SAMPLER_BASE + RLVK_COMP_SAMPLER_COUNT)
                 continue;
             u32 texSlot = shader->bindingTexture[b];
             if (texSlot == 0)
@@ -216,28 +220,54 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
             rlvkTextureSlot *t = &RLVK.textureSlots[(texSlot && texSlot < RLVK_MAX_TEXTURE_SLOTS) ? texSlot : RLVK.defaultTextureSlot];
             VkImageView view = t->sampleImage ? t->sampleView : t->view;
             VkImageLayout layout = t->sampleImage ? t->sampleLayout : t->currentLayout;
-            VkSampler sampler = t->sampler;
+            VkSampler sampler = (t->compareEnable && t->compareSampler != VK_NULL_HANDLE && !t->sampleImage) ? t->compareSampler : t->sampler;
             if (t->sampleImage)
                 t->sampleWantedFrame = RLVK.frameCounter + 1;
+            if (!t->sampleImage && t->image && layout == VK_IMAGE_LAYOUT_GENERAL && samplerBarrierCount < RLVK_COMP_SAMPLER_COUNT)
+            {
+                bool already = false;
+                for (u32 k = 0; k < samplerBarrierCount; k++)
+                    if (samplerBarriers[k].image == t->image)
+                        already = true;
+                if (!already)
+                {
+                    samplerBarriers[samplerBarrierCount++] = (VkImageMemoryBarrier2){
+                        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+                        .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        .image = t->image,
+                        .subresourceRange = {t->isDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(t->mipCount > 0 ? t->mipCount : 1), 0, (u32)(t->arrayLayers > 0 ? t->arrayLayers : 1)},
+                    };
+                    t->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                }
+            }
             if (layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || !view)
             {
                 view = dt->view;
                 sampler = dt->sampler;
             }
-            imgInfos[b - 12] = (VkDescriptorImageInfo){
+            imgInfos[b - RLVK_COMP_SAMPLER_BASE] = (VkDescriptorImageInfo){
                 .sampler = sampler,
                 .imageView = view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         }
-        for (u32 s = 0; s < 2; s++)
+        if (samplerBarrierCount > 0)
+            vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = samplerBarrierCount, .pImageMemoryBarriers = samplerBarriers});
+
+        for (u32 s = 0; s < RLVK_COMP_SAMPLER_COUNT; s++)
         {
             writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                       .dstBinding = 12 + s, .descriptorCount = 1,
+                                                       .dstBinding = RLVK_COMP_SAMPLER_BASE + s, .descriptorCount = 1,
                                                        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                        .pImageInfo = &imgInfos[s]};
         }
 
-        // Loose-uniform block (binding 14): snapshot the staging block into the frame arena
+        // Loose-uniform block (binding 16): snapshot the staging block into the frame arena
         bool uboWritten = false;
         if (shader->vsBlockSize && shader->vsStage)
         {
@@ -250,7 +280,7 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                 RLVK.arenaWanted[frameIndex] += shader->vsBlockSize + 256;
                 bufInfos[nBuf] = (VkDescriptorBufferInfo){arena->buffer, off, shader->vsBlockSize};
                 writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                           .dstBinding = 14, .descriptorCount = 1,
+                                                           .dstBinding = RLVK_COMP_UBO_BINDING, .descriptorCount = 1,
                                                            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                                                            .pBufferInfo = &bufInfos[nBuf]};
                 nBuf++;
@@ -263,7 +293,7 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
         {
             bufInfos[nBuf] = (VkDescriptorBufferInfo){RLVK.arena[frameIndex].buffer, 0, 16};
             writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                       .dstBinding = 14, .descriptorCount = 1,
+                                                       .dstBinding = RLVK_COMP_UBO_BINDING, .descriptorCount = 1,
                                                        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                                                        .pBufferInfo = &bufInfos[nBuf]};
             nBuf++;
@@ -271,8 +301,112 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
         if (nWrites)
             vkUpdateDescriptorSets(RLVK.device, nWrites, writes, 0, NULL);
 
+        VkPipelineLayout activeLayout = shader->hasStorageImages ? RLVK.computeImagePipelineLayout : RLVK.computePipelineLayout;
+        VkDescriptorSet sets[2] = {ds, VK_NULL_HANDLE};
+        u32 setCount = 1;
+
+        if (shader->hasStorageImages)
+        {
+            VkDescriptorSet ds1 = VK_NULL_HANDLE;
+            VkResult r1 = vkAllocateDescriptorSets(RLVK.device,
+                                                   &(VkDescriptorSetAllocateInfo){
+                                                       VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                                       .descriptorPool = RLVK.computeImageDescPools[frameIndex],
+                                                       .descriptorSetCount = 1,
+                                                       .pSetLayouts = &RLVK.computeImageSetLayout,
+                                                   },
+                                                   &ds1);
+            if (r1 == VK_SUCCESS && ds1 != VK_NULL_HANDLE)
+            {
+                VkDescriptorImageInfo sInfos[RLVK_COMP_IMAGE_COUNT];
+                VkWriteDescriptorSet sWrites[RLVK_COMP_IMAGE_COUNT];
+                VkImageMemoryBarrier2 sBarriers[RLVK_COMP_IMAGE_COUNT];
+                u32 swCount = 0, sbCount = 0;
+
+                // Find a valid fallback storage view among bound slots so no Set-1 descriptor stays uninitialized
+                VkImageView fallbackStorageView = VK_NULL_HANDLE;
+                for (u32 i = 0; i < RLVK_COMP_IMAGE_COUNT; i++)
+                {
+                    if (!(shader->storageImageMask & (1u << i)))
+                        continue;
+                    u32 texSlot = RLVK.computeImage[i];
+                    if (texSlot == 0 || texSlot >= RLVK_MAX_TEXTURE_SLOTS || !RLVK.textureSlots[texSlot].image || !RLVK.textureSlots[texSlot].isStorageImage)
+                    {
+                        TRACELOG(RL_LOG_WARNING, "RLVK: compute storage image slot %u is unbound or lacks STORAGE usage", i);
+                        continue;
+                    }
+                    rlvkTextureSlot *st = &RLVK.textureSlots[texSlot];
+                    int mip = RLVK.computeImageMip[i];
+                    bool layered = RLVK.computeImageLayered[i];
+                    VkImageView iv = rlvkGetTextureMipView(st, mip, layered);
+                    if (iv == VK_NULL_HANDLE)
+                        iv = st->view;
+                    if (fallbackStorageView == VK_NULL_HANDLE)
+                        fallbackStorageView = iv;
+                    if (st->currentLayout != VK_IMAGE_LAYOUT_GENERAL)
+                    {
+                        bool already = false;
+                        for (u32 k = 0; k < sbCount; k++)
+                            if (sBarriers[k].image == st->image)
+                                already = true;
+                        if (!already)
+                        {
+                            sBarriers[sbCount++] = (VkImageMemoryBarrier2){
+                                VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+                                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                .oldLayout = st->currentLayout,
+                                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                .image = st->image,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(st->mipCount > 0 ? st->mipCount : 1), 0, (u32)(st->arrayLayers > 0 ? st->arrayLayers : 1)},
+                            };
+                            st->currentLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        }
+                    }
+                    sInfos[swCount] = (VkDescriptorImageInfo){.sampler = VK_NULL_HANDLE, .imageView = iv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+                    sWrites[swCount] = (VkWriteDescriptorSet){
+                        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                        .dstSet = ds1,
+                        .dstBinding = i,
+                        .descriptorCount = 1,
+                        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        .pImageInfo = &sInfos[swCount],
+                    };
+                    swCount++;
+                }
+                if (fallbackStorageView != VK_NULL_HANDLE)
+                {
+                    for (u32 i = 0; i < RLVK_COMP_IMAGE_COUNT; i++)
+                    {
+                        if (shader->storageImageMask & (1u << i))
+                            continue;
+                        sInfos[swCount] = (VkDescriptorImageInfo){.sampler = VK_NULL_HANDLE, .imageView = fallbackStorageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+                        sWrites[swCount] = (VkWriteDescriptorSet){
+                            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                            .dstSet = ds1,
+                            .dstBinding = i,
+                            .descriptorCount = 1,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                            .pImageInfo = &sInfos[swCount],
+                        };
+                        swCount++;
+                    }
+                }
+                if (sbCount > 0)
+                    vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = sbCount, .pImageMemoryBarriers = sBarriers});
+                if (swCount > 0)
+                    vkUpdateDescriptorSets(RLVK.device, swCount, sWrites, 0, NULL);
+                sets[1] = ds1;
+                setCount = 2;
+            }
+            else
+                TRACELOG(RL_LOG_WARNING, "RLVK: compute set-1 storage-image descriptor pool exhausted");
+        }
+
         vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader->computePipeline);
-        vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, RLVK.computePipelineLayout, 0, 1, &ds, 0, NULL);
+        vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, activeLayout, 0, setCount, sets, 0, NULL);
         if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
             s_profileDispatches++;
         vkCmdDispatch(cmdBuffer, gx, gy, gz);
@@ -597,27 +731,82 @@ void rlCopyShaderBuffer(unsigned int destId, unsigned int srcId, unsigned int de
 // Get SSBO buffer size
 unsigned int rlGetShaderBufferSize(unsigned int id) { return (id < RLVK_MAX_BUFFER_SLOTS) ? RLVK.bufferSlots[id].sizeBytes : 0; }
 
-// Bind image texture at an image unit (GL glBindImageTexture semantics). Recorded but NOT
-// consumed yet: the fixed compute layout deliberately has no storage-image bindings (a
-// MoltenVK/Intel bug zeroes the UBO when they merely exist - see rlvkInitComputeLayout),
-// and rlLoadTexture images lack STORAGE usage anyway. Image load/store consumers need a
-// dedicated path (own descriptor set + STORAGE-usage image creation) when one appears.
+// Bind image texture at a Set-1 compute storage image unit (0..7).
+void rlvkBindComputeStorageImage(unsigned int slot, unsigned int texId, int mipLevel, bool layered)
+{
+    if (slot >= RLVK_COMP_IMAGE_COUNT)
+    {
+        TRACELOG(RL_LOG_WARNING, "RLVK: compute storage image slot %u out of range (max %u)", slot, (u32)RLVK_COMP_IMAGE_COUNT);
+        return;
+    }
+    RLVK.computeImage[slot] = (texId < RLVK_MAX_TEXTURE_SLOTS) ? texId : 0;
+    RLVK.computeImageMip[slot] = (mipLevel >= 0) ? mipLevel : 0;
+    RLVK.computeImageLayered[slot] = layered;
+}
+
+void rlvkBindGraphicsSSBO(unsigned int slot, unsigned int ssboId)
+{
+    rlBindShaderBuffer(ssboId, slot);
+}
+
+void rlvkMemoryBarrierImage(unsigned int texId, bool toShaderRead)
+{
+    if (!isGpuReady || texId == 0 || texId >= RLVK_MAX_TEXTURE_SLOTS)
+        return;
+    rlvkTextureSlot *t = &RLVK.textureSlots[texId];
+    if (!t->inUse || !t->image)
+        return;
+    VkImageLayout targetLayout = toShaderRead ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    if (t->currentLayout == targetLayout)
+        return;
+
+    VkCommandBuffer cmdBuffer;
+    u32 openFb = 0;
+    if (RLVK.frameActive)
+    {
+        cmdBuffer = RLVK.cmdBuffers[RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT];
+        openFb = RLVK.scope.fbSlot;
+        if (openFb)
+            rlDisableFramebuffer();
+        rlvkCloseScopeIfOpen(cmdBuffer);
+    }
+    else
+    {
+        cmdBuffer = rlvkComputeBatchAcquire();
+        if (cmdBuffer == VK_NULL_HANDLE)
+            return;
+    }
+
+    VkImageAspectFlags aspect = t->isDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
+                                          VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                          .imageMemoryBarrierCount = 1,
+                                          .pImageMemoryBarriers = &(VkImageMemoryBarrier2){
+                                              VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                              .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                              .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+                                              .dstStageMask = toShaderRead
+                                                                  ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                                                                  : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                              .dstAccessMask = toShaderRead
+                                                                   ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                                                   : (VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT),
+                                              .oldLayout = t->currentLayout,
+                                              .newLayout = targetLayout,
+                                              .image = t->image,
+                                              .subresourceRange = {aspect, 0, (u32)(t->mipCount > 0 ? t->mipCount : 1), 0, (u32)(t->arrayLayers > 0 ? t->arrayLayers : 1)},
+                                          },
+                                      });
+    t->currentLayout = targetLayout;
+    if (openFb)
+        rlEnableFramebuffer(openFb);
+}
+
 void rlBindImageTexture(unsigned int id, unsigned int index, int format, bool readonly)
 {
     (void)format;
     (void)readonly;
-    if (index >= 4)
-    {
-        TRACELOG(RL_LOG_WARNING, "RLVK: image unit %u out of range (max 4)", index);
-        return;
-    }
-    RLVK.computeImage[index] = (id < RLVK_MAX_TEXTURE_SLOTS) ? id : 0;
-    static bool warned = false;
-    if (!warned)
-    {
-        TRACELOG(RL_LOG_WARNING, "RLVK: rlBindImageTexture recorded but compute image load/store is not wired yet");
-        warned = true;
-    }
+    rlvkBindComputeStorageImage(index, id, 0, false);
 }
 
 // Matrix state management

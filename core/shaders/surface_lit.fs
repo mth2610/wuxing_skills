@@ -36,10 +36,34 @@ uniform float u_specStrength;
 uniform float u_shininess;
 uniform vec3  u_emissiveColor; // glowing runes/eyes/weapon energy (default 0)
 
-// Đợt E / E2 — VFX point lights. The uniforms and the accumulate function live
-// in the shared block so the ground, props and particles all use the same
-// falloff and wrap; a per-shader copy drifts the moment one of them is edited.
+// Đợt E / E2 — VFX point lights + AAA Phase 3 Stylized-Realism Wuxia PBR & Clustered Forward+.
 #include "core/shaders/common/vfx_lights.glsl"
+#include "core/shaders/common/pbr_wuxia.glsl"
+#include "core/shaders/common/clustered_lights.glsl"
+
+// AAA Phase 3 — Wuxia PBR, Dynamic Sky IBL & Ambient-Only GTAO uniforms
+uniform float       u_pbrRoughness;
+uniform float       u_pbrMetallic;
+uniform float       u_pbrClearcoat;
+uniform float       u_pbrSheen;
+uniform float       u_pbrWrap;
+uniform float       u_pbrWetness;
+uniform sampler2D   u_mrTex;
+uniform float       u_hasMrTex;
+uniform float       u_iblEnabled;
+uniform vec4        u_iblSH[9];
+uniform sampler2D   u_brdfLut;
+uniform samplerCube u_iblSpecCube;
+uniform sampler2D   u_gtaoTex;
+uniform float       u_gtaoAmbientOnly;
+uniform vec2        u_gtaoScreenInv;
+uniform sampler2D   u_contactShadowTex;
+uniform float       u_contactShadowEnabled;
+uniform vec2        u_contactShadowScreenInv;
+uniform sampler2D   u_ssrTex;
+uniform float       u_ssrEnabled;
+uniform sampler2D   u_ssgiTex;
+uniform float       u_ssgiEnabled;
 
 // Matcap / lit-sphere material (P3c) — jade/metal/energy props. Per-material,
 // set via SurfaceMaterial_SetMatcapActive/ClearMatcap right around a draw
@@ -120,6 +144,33 @@ float ShadowFactor(vec3 worldPos, float ndl) {
         dynamicShadow = 0.0;
     } else if (probe >= 4.999) {
         dynamicShadow = 1.0;
+    } else if (u_qualityTier >= 4) {
+        // AAA Phase 4 — PCSS Contact-Hardening Shadow Filter (GFX_ULTRA)
+        float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+        float searchR = u_shadowTexel * 4.5;
+        float bSum = 0.0, bCnt = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            float r = sqrt((float(i) + 0.5) * 0.125);
+            float a = float(i) * 2.39996323 + phi;
+            vec2 off = vec2(cos(a), sin(a)) * (r * searchR);
+            float d = texture(shadowMap, clamp(proj.xy + off, vec2(0.001), vec2(0.999))).r;
+            if (d < z) { bSum += d; bCnt += 1.0; }
+        }
+        if (bCnt < 0.5) {
+            dynamicShadow = 1.0;
+        } else {
+            float avgB = bSum / bCnt;
+            float penumbra = clamp((z - avgB) * 40.0, 0.0, 1.0);
+            float filtR = mix(u_shadowTexel * 0.85, u_shadowTexel * 4.4, penumbra);
+            float vis = 0.0;
+            for (int i = 0; i < 12; ++i) {
+                float r = sqrt((float(i) + 0.5) / 12.0);
+                float a = float(i) * 2.39996323 + phi + 1.17;
+                vec2 off = vec2(cos(a), sin(a)) * (r * filtR);
+                vis += step(z, texture(shadowMap, clamp(proj.xy + off, vec2(0.001), vec2(0.999))).r);
+            }
+            dynamicShadow = vis * (1.0 / 12.0);
+        }
     } else {
         float res = 1.0 / u_shadowTexel;
         float shadow = 0.0;
@@ -200,106 +251,167 @@ void main() {
     if (u_qualityTier >= 1 && u_shadowEnabled > 0.5) {
         shadow = ShadowFactor(fragWorldPos, ndl);
     }
+    if (u_contactShadowEnabled > 0.5 && u_contactShadowScreenInv.x > 0.0) {
+        vec2 csUv = clamp(gl_FragCoord.xy * u_contactShadowScreenInv, vec2(0.001), vec2(0.999));
+        shadow *= texture(u_contactShadowTex, csUv).r;
+    }
 
-    // --- LOW base (all tiers >= 1) ---
-    // Half-Lambert (Valve) — wraps light around the terminator for a soft,
-    // stylized falloff with no harsh dark/light boundary on skin & cloth.
-    float wrap = ndl * 0.5 + 0.5;
-    wrap *= wrap;
-    vec3 diffuse = albedo * u_sunColor * wrap * shadow;
+    vec3 color;
 
-    // Hemispheric ambient — sky tint above, ground/water bounce below.
-    // Upward bounce illuminates downward folds with warm ground or luminous water fill.
-    float hemi = N.y * 0.5 + 0.5;
-    vec3 upwardBounce = mix(u_groundColor, max(u_skyColor * 0.65, vec3(0.09, 0.22, 0.26)), 0.45);
-    vec3 ambient = albedo * (mix(upwardBounce, u_skyColor, hemi) + upwardBounce * ((1.0 - hemi) * 0.42));
+    // --- AAA Phase 3: Unified Stylized-Realism Wuxia PBR + Dynamic Sky IBL + Clustered Forward+ ---
+    if (u_qualityTier >= 2 && u_iblEnabled > 0.5) {
+        WuxiaMaterial mat = WuxiaPBR_DefaultMaterial(albedo, N);
+        float rough = clamp(u_pbrRoughness, 0.04, 1.0);
+        float metal = clamp(u_pbrMetallic, 0.0, 1.0);
+        if (u_hasMrTex > 0.5) {
+            vec4 mr = texture(u_mrTex, fragTexCoord);
+            rough = clamp(mr.g * rough, 0.04, 1.0);
+            metal = clamp(mr.b * max(metal, 1.0), 0.0, 1.0);
+        }
+        mat.roughness     = WuxiaPBR_GeometricRoughness(N, rough);
+        mat.metallic      = metal;
+        mat.clearcoat     = clamp(u_pbrClearcoat, 0.0, 1.0);
+        mat.sheen         = clamp(u_pbrSheen, 0.0, 1.0);
+        mat.sheenColor    = mix(vec3(0.92, 0.90, 0.86), albedo, 0.45);
+        mat.aniso         = (u_qualityTier >= 3 && u_aniso > 0.5) ? 0.65 : 0.0;
+        mat.tangent       = normalize(fragTBN[0]);
+        mat.sssStrength   = clamp(u_sssStrength, 0.0, 1.0);
+        mat.sssColor      = (length(u_sssColor) > 0.01) ? u_sssColor : vec3(1.0, 0.40, 0.20);
+        mat.sssDistortion = (u_sssDistortion > 0.001) ? u_sssDistortion : 0.35;
+        mat.stylizedWrap  = clamp(u_pbrWrap, 0.0, 0.65);
+        mat.rimStrength   = u_rimStrength;
+        mat.rimPower      = max(u_rimPower * (1.0 - normalVar * 0.25), 1.0);
+        mat.rimColor      = u_rimColor;
+        mat.emissive      = u_emissiveColor;
+        mat.wetness       = clamp(u_pbrWetness, 0.0, 1.0);
+        WuxiaPBR_ApplyWetness(mat, 0.72);
 
-    // Dual hero rim — omnipresent sky ambient edge keeps the silhouette readable against dark water/cliffs,
-    // plus directional sun kicker that catches golden-hour backlight.
-    float rimEdgeAA = 1.0 - normalVar * 0.45;
-    float fres = pow(1.0 - max(dot(N, V), 0.0), max(u_rimPower * (1.0 - normalVar * 0.25), 1.0));
-    float moonFacing = smoothstep(-0.2, 0.6, dot(N, -L));
-    vec3 skyRim = u_rimColor * (fres * u_rimStrength * 0.45 * rimEdgeAA);
-    vec3 sunRim = u_sunColor * (fres * u_rimStrength * 0.70 * moonFacing * rimEdgeAA);
-    vec3 rim = skyRim + sunRim;
+        float NdotV = max(dot(N, V), 1e-4);
+        vec3 brdfDFG = texture(u_brdfLut, vec2(NdotV, mat.roughness)).rgb;
 
-    vec3 emissive = u_emissiveColor; // additive, BEFORE fog so bloom nurses it
+        // Ambient-only GTAO + Jiménez Bent Normals (applied strictly to indirect IBL, never direct sun)
+        float gtaoVis = 1.0;
+        vec3 bentN = N;
+        if (u_gtaoAmbientOnly > 0.5 && u_gtaoScreenInv.x > 0.0) {
+            vec2 gtaoUv = clamp(gl_FragCoord.xy * u_gtaoScreenInv, vec2(0.001), vec2(0.999));
+            vec3 gtaoSample = texture(u_gtaoTex, gtaoUv).rgb;
+            gtaoVis = clamp(gtaoSample.r, 0.0, 1.0);
+            if (dot(gtaoSample.gb, gtaoSample.gb) > 1e-4) {
+                bentN = normalize(mix(N, WuxiaPBR_OctDecode(gtaoSample.gb), 0.65));
+            }
+        }
 
-    // Accumulated after the sun's half-Lambert and before the rim.
-    vec3 vfxLit = VFXLights_Accumulate(fragWorldPos, N, albedo);
+        // Dynamic Sky IBL: L2 SH9 diffuse irradiance + prefiltered GGX specular cubemap
+        vec3 diffIrr = WuxiaPBR_EvalSH9(bentN, u_iblSH);
+        // Preserve artistic moonlit night floor from environment sky/ground hemisphere
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 envFloor = mix(u_groundColor, u_skyColor, hemi);
+        diffIrr = max(diffIrr, envFloor * 0.78);
 
-    vec3 color = ambient + diffuse + vfxLit + rim + emissive;
+        vec3 R = reflect(-V, N);
+        vec3 specEnv = textureLod(u_iblSpecCube, R, mat.roughness * 4.0).rgb;
 
-    // --- MED adds (tier >= 2): Blinn spec sheen + matcap ---
-    float specAA = 1.0 / (1.0 + normalVar * 2.5);
-    if (u_qualityTier >= 2) {
-        float effShininess = u_shininess / (1.0 + u_shininess * normalVar * 0.55);
-        float spec = pow(max(dot(N, H), 0.0), effShininess) * u_specStrength * specAA;
-        spec *= smoothstep(0.0, 0.15, ndl);
-        color += u_sunColor * spec * shadow;
+        // 1. Direct sun radiance (multi-scatter GGX + Charlie sheen + clearcoat + SSS)
+        vec3 directSun = WuxiaPBR_EvalDirect(mat, V, L, u_sunColor * shadow, brdfDFG);
 
-        // Matcap / lit-sphere — huge "expensive material" payoff for near-zero
-        // cost; skipped entirely for materials without one (u_hasMatcap = 0).
+        // 2. Indirect IBL + Ambient-Only GTAO + Hi-Z SSR + Half-Res SSGI + Wuxia Hero Rim + Emissive
+        vec3 ssrCol = vec3(0.0);
+        float ssrConf = 0.0;
+        vec3 ssgiCol = vec3(0.0);
+        if (u_gtaoScreenInv.x > 0.0) {
+            vec2 screenUv = clamp(gl_FragCoord.xy * u_gtaoScreenInv, vec2(0.002), vec2(0.998));
+            if (u_ssrEnabled > 0.5 && mat.roughness < 0.65) {
+                vec4 ssrSample = texture(u_ssrTex, screenUv);
+                ssrCol = ssrSample.rgb;
+                ssrConf = ssrSample.a * (1.0 - smoothstep(0.32, 0.62, mat.roughness));
+            }
+            if (u_ssgiEnabled > 0.5) {
+                ssgiCol = texture(u_ssgiTex, screenUv).rgb;
+            }
+        }
+        vec3 indirect = WuxiaPBR_EvalIBL(mat, V, L, u_sunColor, diffIrr, specEnv, brdfDFG,
+                                         gtaoVis, ssrCol, ssrConf, ssgiCol);
+
+        // 3. Clustered Forward+ (up to 256 point/spot/capsule lights), fallback to VFXLights
+        float linearViewZ = length(u_viewPos - fragWorldPos);
+        vec3 localLit = (u_clusteredEnabled > 0.5)
+                            ? ClusteredLights_AccumulatePBR(fragWorldPos, linearViewZ, gl_FragCoord.xy, mat, V, brdfDFG)
+                            : VFXLights_Accumulate(fragWorldPos, N, albedo);
+
+        color = indirect + directSun + localLit;
+
         if (u_hasMatcap > 0.5) {
             vec2 muv = normalize(fragViewNormal).xy * 0.5 + 0.5;
             vec3 matcap = texture(matcapTex, muv).rgb;
             color = mix(color, color * matcap * 2.0, u_matcapAmount);
         }
-    }
+    } else {
+        // --- LOW / Legacy fallback path ---
+        float wrap = ndl * 0.5 + 0.5;
+        wrap *= wrap;
+        vec3 diffuse = albedo * u_sunColor * wrap * shadow;
 
-    // --- HIGH adds (tier >= 3): aniso sheen ---
-    if (u_qualityTier >= 3) {
-        if (u_aniso > 0.5) {
-            // Anisotropic sheen — streaks the highlight along the tangent
-            // instead of dotting it (long hair / silk robes).
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 upwardBounce = mix(u_groundColor, max(u_skyColor * 0.65, vec3(0.09, 0.22, 0.26)), 0.45);
+        vec3 ambient = albedo * (mix(upwardBounce, u_skyColor, hemi) + upwardBounce * ((1.0 - hemi) * 0.42));
+
+        float rimEdgeAA = 1.0 - normalVar * 0.45;
+        float fres = pow(1.0 - max(dot(N, V), 0.0), max(u_rimPower * (1.0 - normalVar * 0.25), 1.0));
+        float moonFacing = smoothstep(-0.2, 0.6, dot(N, -L));
+        vec3 skyRim = u_rimColor * (fres * u_rimStrength * 0.45 * rimEdgeAA);
+        vec3 sunRim = u_sunColor * (fres * u_rimStrength * 0.70 * moonFacing * rimEdgeAA);
+        vec3 rim = skyRim + sunRim;
+
+        vec3 emissive = u_emissiveColor;
+        vec3 vfxLit = VFXLights_Accumulate(fragWorldPos, N, albedo);
+        color = ambient + diffuse + vfxLit + rim + emissive;
+
+        float specAA = 1.0 / (1.0 + normalVar * 2.5);
+        if (u_qualityTier >= 2) {
+            float effShininess = u_shininess / (1.0 + u_shininess * normalVar * 0.55);
+            float spec = pow(max(dot(N, H), 0.0), effShininess) * u_specStrength * specAA;
+            spec *= smoothstep(0.0, 0.15, ndl);
+            color += u_sunColor * spec * shadow;
+
+            if (u_hasMatcap > 0.5) {
+                vec2 muv = normalize(fragViewNormal).xy * 0.5 + 0.5;
+                vec3 matcap = texture(matcapTex, muv).rgb;
+                color = mix(color, color * matcap * 2.0, u_matcapAmount);
+            }
+        }
+        if (u_qualityTier >= 3 && u_aniso > 0.5) {
             vec3  T = normalize(fragTBN[0]);
             float ToH = dot(T, H);
             float aniso = sqrt(max(0.0, 1.0 - ToH * ToH));
             float effAnisoShininess = u_anisoShininess / (1.0 + u_anisoShininess * normalVar * 0.55);
             color += u_sunColor * pow(aniso, effAnisoShininess) * u_specStrength * specAA * shadow;
         }
-    }
-
-    // --- Subsurface Scattering & Translucency (Messiah / Frostbite Thin-Tissue Model) ---
-    // Evaluates whenever SSS is explicitly requested by gameplay or test harness (u_sssStrength > 0.0)
-    if (u_sssStrength > 0.0) {
-        float distWeight = (u_sssDistortion > 0.001) ? u_sssDistortion : 0.35;
-        vec3 sssTint = (length(u_sssColor) > 0.01) ? u_sssColor : vec3(1.0, 0.40, 0.20);
-        vec3 sssAlbedo = mix(albedo, sssTint, 0.35);
-
-        // Thinness profile: geometry is thickest where N faces V directly (torso/core)
-        // and thinnest at grazing silhouette edges (ears, fingers, limbs, cloth rims)
-        float edgeFactor = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
-
-        // 1. Sun SSS: subtle back-scatter through thin parts
-        vec3 Lscatter = normalize(-L - N * distWeight);
-        float sunForward = pow(clamp(dot(V, Lscatter), 0.0, 1.0), u_sssPower) * (0.10 + 0.90 * edgeFactor);
-        float sunBackLight = clamp(dot(-N, -L), 0.0, 1.0);
-        float sunRim = edgeFactor * sunBackLight;
-        float sunTotal = (sunForward * 0.4 + sunRim * 0.9) * u_sssStrength;
-        color += sssAlbedo * sssTint * u_sunColor * sunTotal;
-
-        // 2. Translucency from nearby dynamic VFX lights (lanterns, fireballs, chân khí, orbs)
-        for (int i = 0; i < min(u_vfxLightCount, MAX_VFX_LIGHTS); ++i) {
-            vec3 toL = u_vfxLightPosRadius[i].xyz - fragWorldPos;
-            float vfxDist = length(toL);
-            float radius = u_vfxLightPosRadius[i].w;
-            if (vfxDist < radius && vfxDist > 0.001) {
-                vec3 vfxL = toL / vfxDist; // unit vector from fragment to light
-                vec3 vfxScatter = normalize(-vfxL - N * distWeight);
-                
-                // Light penetrates thin edges strongly; thick core absorbs most light
-                float vfxForward = pow(clamp(dot(V, vfxScatter), 0.0, 1.0), u_sssPower) * (0.12 + 0.88 * edgeFactor);
-                
-                // Backlight bleed: light striking the rear face radiates around silhouette edges
-                float vfxBackLight = clamp(dot(-N, vfxL), 0.0, 1.0);
-                float vfxRim = edgeFactor * vfxBackLight;
-
-                float atten = clamp(1.0 - vfxDist / radius, 0.0, 1.0);
-                atten *= atten; // quadratic falloff
-
-                float vfxTotal = (vfxForward * 0.5 + vfxRim * 1.3) * atten * u_sssStrength;
-                color += sssAlbedo * sssTint * u_vfxLightColor[i].rgb * (vfxTotal * u_vfxLightGain * 0.45);
+        if (u_sssStrength > 0.0) {
+            float distWeight = (u_sssDistortion > 0.001) ? u_sssDistortion : 0.35;
+            vec3 sssTint = (length(u_sssColor) > 0.01) ? u_sssColor : vec3(1.0, 0.40, 0.20);
+            vec3 sssAlbedo = mix(albedo, sssTint, 0.35);
+            float edgeFactor = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
+            vec3 Lscatter = normalize(-L - N * distWeight);
+            float sunForward = pow(clamp(dot(V, Lscatter), 0.0, 1.0), u_sssPower) * (0.10 + 0.90 * edgeFactor);
+            float sunBackLight = clamp(dot(-N, -L), 0.0, 1.0);
+            float sunRimSss = edgeFactor * sunBackLight;
+            float sunTotal = (sunForward * 0.4 + sunRimSss * 0.9) * u_sssStrength;
+            color += sssAlbedo * sssTint * u_sunColor * sunTotal;
+            for (int i = 0; i < min(u_vfxLightCount, MAX_VFX_LIGHTS); ++i) {
+                vec3 toL = u_vfxLightPosRadius[i].xyz - fragWorldPos;
+                float vfxDist = length(toL);
+                float radius = u_vfxLightPosRadius[i].w;
+                if (vfxDist < radius && vfxDist > 0.001) {
+                    vec3 vfxL = toL / vfxDist;
+                    vec3 vfxScatter = normalize(-vfxL - N * distWeight);
+                    float vfxForward = pow(clamp(dot(V, vfxScatter), 0.0, 1.0), u_sssPower) * (0.12 + 0.88 * edgeFactor);
+                    float vfxBackLight = clamp(dot(-N, vfxL), 0.0, 1.0);
+                    float vfxRimSss = edgeFactor * vfxBackLight;
+                    float atten = clamp(1.0 - vfxDist / radius, 0.0, 1.0);
+                    atten *= atten;
+                    float vfxTotal = (vfxForward * 0.5 + vfxRimSss * 1.3) * atten * u_sssStrength;
+                    color += sssAlbedo * sssTint * u_vfxLightColor[i].rgb * (vfxTotal * u_vfxLightGain * 0.45);
+                }
             }
         }
     }

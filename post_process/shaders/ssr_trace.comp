@@ -1,0 +1,166 @@
+#version 450
+
+// AAA Phase 5 — Hi-Z Stochastic SSR Raymarch Compute Shader.
+// Traces VNDF GGX-perturbed reflection rays against linear depth / Hi-Z pyramid.
+// Output RGBA16F: xy = hitUV, z = rayTravelMeters, w = hitConfidence [0..1].
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outHit;
+
+uniform sampler2D u_linearDepthTex;
+uniform sampler2D u_hizTex;
+uniform sampler2D u_gbufNormalTex;
+uniform mat4  u_view;
+uniform mat4  u_proj;
+uniform mat4  u_invProj;
+uniform ivec2 u_outSize;
+uniform ivec4 u_paramsI; // x=maxSteps, y=hizMips, z=hasGbuf, w=frameIdx
+
+vec2 SSR_Hash2(vec2 p, float frame) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + frame * 0.0618);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 SSR_OctDecode(vec2 e) {
+    vec2 f = e * 2.0 - 1.0;
+    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    float t = max(-n.z, 0.0);
+    n.x += (n.x >= 0.0) ? -t : t;
+    n.y += (n.y >= 0.0) ? -t : t;
+    return normalize(n);
+}
+
+vec3 SSR_ReconstructViewPos(vec2 uv, float linearZ) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 v = u_invProj * vec4(ndc, -1.0, 1.0);
+    return (v.xyz / max(abs(v.z), 1e-5)) * linearZ;
+}
+
+vec3 SSR_ReconstructNormalFromDepth(vec2 uv, vec2 invRes, vec3 centerV) {
+    float zR = texture(u_linearDepthTex, uv + vec2(invRes.x, 0.0)).r;
+    float zL = texture(u_linearDepthTex, uv - vec2(invRes.x, 0.0)).r;
+    float zU = texture(u_linearDepthTex, uv + vec2(0.0, invRes.y)).r;
+    float zD = texture(u_linearDepthTex, uv - vec2(0.0, invRes.y)).r;
+    vec3 pR = SSR_ReconstructViewPos(uv + vec2(invRes.x, 0.0), zR);
+    vec3 pL = SSR_ReconstructViewPos(uv - vec2(invRes.x, 0.0), zL);
+    vec3 pU = SSR_ReconstructViewPos(uv + vec2(0.0, invRes.y), zU);
+    vec3 pD = SSR_ReconstructViewPos(uv - vec2(0.0, invRes.y), zD);
+    vec3 dx = (abs(pR.z - centerV.z) < abs(pL.z - centerV.z)) ? (pR - centerV) : (centerV - pL);
+    vec3 dy = (abs(pU.z - centerV.z) < abs(pD.z - centerV.z)) ? (pU - centerV) : (centerV - pD);
+    vec3 n = cross(dx, dy);
+    float l = length(n);
+    return (l > 1e-5) ? (n / l) : vec3(0.0, 1.0, 0.0);
+}
+
+// Simple GGX half-vector importance sample in local frame around N
+vec3 SSR_SampleGGX(vec3 N, float roughness, vec2 xi) {
+    float a = max(roughness * roughness, 0.002);
+    float phi = 6.2831853 * xi.x;
+    float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (a * a - 1.0) * xi.y));
+    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+    vec3 up = (abs(N.z) < 0.99) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(up, N));
+    vec3 B = cross(N, T);
+    return normalize(T * (cos(phi) * sinTheta) + B * (sin(phi) * sinTheta) + N * cosTheta);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 invRes = 1.0 / vec2(u_outSize);
+    vec2 uv = (vec2(coord) + 0.5) * invRes;
+    float z = texture(u_linearDepthTex, uv).r;
+    if (z <= 0.1 || z >= 450.0) {
+        imageStore(u_outHit, coord, vec4(0.0));
+        return;
+    }
+
+    vec3 posV = SSR_ReconstructViewPos(uv, z);
+    vec3 V = normalize(-posV);
+
+    vec3 Nv;
+    float roughness = 0.16;
+    if (u_paramsI.z > 0) {
+        vec4 g = texture(u_gbufNormalTex, uv);
+        if (dot(g.xy, g.xy) > 1e-4) {
+            vec3 Nw = SSR_OctDecode(g.xy);
+            Nv = normalize(mat3(u_view) * Nw);
+            roughness = clamp(g.z, 0.04, 1.0);
+        } else {
+            Nv = SSR_ReconstructNormalFromDepth(uv, invRes, posV);
+        }
+    } else {
+        Nv = SSR_ReconstructNormalFromDepth(uv, invRes, posV);
+    }
+
+    // Rough surfaces rely on prefiltered Sky IBL (skip stochastic trace)
+    if (roughness > 0.65) {
+        imageStore(u_outHit, coord, vec4(0.0));
+        return;
+    }
+
+    vec2 xi = SSR_Hash2(vec2(coord), float(u_paramsI.w));
+    vec3 H = SSR_SampleGGX(Nv, min(roughness, 0.35), xi);
+    vec3 R = reflect(-V, H);
+    if (dot(R, Nv) <= 0.01) R = reflect(-V, Nv);
+    // Rays pointing back toward camera cannot reliably hit front-facing depth
+    float camBackFade = smoothstep(0.65, 0.15, R.z);
+    if (camBackFade <= 0.01) {
+        imageStore(u_outHit, coord, vec4(0.0));
+        return;
+    }
+
+    int maxSteps = clamp(u_paramsI.x, 8, 40);
+    int maxMip = max(u_paramsI.y - 1, 0);
+    float maxDist = clamp(z * 2.5, 16.0, 96.0);
+    float stepBase = maxDist / float(maxSteps);
+    float jitter = xi.x;
+    float thickness = clamp(z * 0.045, 0.15, 2.2);
+
+    vec2 hitUV = vec2(0.0);
+    float hitDist = 0.0;
+    float hitConf = 0.0;
+
+    float travel = stepBase * (0.35 + jitter * 0.65);
+    int mip = min(2, maxMip);
+    for (int i = 0; i < 40; ++i) {
+        if (i >= maxSteps || travel > maxDist) break;
+        vec3 curV = posV + R * travel;
+        if (curV.z >= -0.15) break;
+        vec4 clip = u_proj * vec4(curV, 1.0);
+        if (clip.w <= 1e-4) break;
+        vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
+        if (suv.x <= 0.002 || suv.x >= 0.998 || suv.y <= 0.002 || suv.y >= 0.998) break;
+
+        float rayZ = -curV.z;
+        float hizMinZ = textureLod(u_hizTex, suv, float(mip)).r;
+        if (rayZ > hizMinZ + 0.02) {
+            if (mip > 0) {
+                mip--;
+                continue;
+            }
+            float exactZ = texture(u_linearDepthTex, suv).r;
+            float dz = rayZ - exactZ;
+            if (dz > 0.01 && dz < thickness * (1.0 + travel * 0.04)) {
+                hitUV = suv;
+                hitDist = travel;
+                // Smooth screen-edge + distance + roughness + backward-ray fade
+                float edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
+                float edgeFade = smoothstep(0.01, 0.14, edge);
+                float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, travel);
+                float roughFade = 1.0 - smoothstep(0.35, 0.65, roughness);
+                hitConf = edgeFade * distFade * roughFade * camBackFade;
+                break;
+            }
+            travel += stepBase * 0.75;
+        } else {
+            travel += stepBase * float(1 << mip);
+            mip = min(mip + 1, min(3, maxMip));
+        }
+    }
+
+    imageStore(u_outHit, coord, vec4(hitUV, hitDist, hitConf));
+}

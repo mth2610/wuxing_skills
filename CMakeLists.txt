@@ -165,10 +165,14 @@ add_executable(wuxing
     # --- Environment System ---
     environment/environment_system.c
     environment/env_shadow.c
+    environment/local_shadow_atlas.c
     environment/atmosphere.c
+    environment/atmosphere_lut.c
     environment/weather_system.c
     environment/volumetric/volumetric.c
     environment/volumetric/volumetric_fog.c
+    environment/volumetric/froxel_fog.c
+    environment/volumetric/volumetric_clouds.c
     environment/volumetric/volumetric_gas.c
     environment/volumetric/gas_sim.c
     environment/wind/wind_system.c
@@ -222,6 +226,13 @@ add_executable(wuxing
     post_process/post_fx.c
     post_process/taa.c
     post_process/gtao.c
+    post_process/hiz_pyramid.c
+    post_process/contact_shadows.c
+    post_process/ssr.c
+    post_process/ssgi.c
+    post_process/exposure_histogram.c
+    post_process/dof.c
+    post_process/motion_blur.c
     post_process/color_grade_lut.c
     post_process/scene_targets.c
     post_process/render_scale.c
@@ -237,6 +248,8 @@ add_executable(wuxing
     core/trails/trail_ribbon_gpu.c
     core/utils_math.c
     core/vfx_light.c
+    core/ibl_system.c
+    core/clustered_lights.c
     core/vfx_contrast.c
     core/decals/decal_system.c
     core/geometry/procedural_mesh_utils.c
@@ -298,6 +311,7 @@ add_executable(wuxing
     # --- Character (model + animation rendering, counterpart to entities/'s
     # pure gameplay logic) ---
     character/character_model.c
+    character/compute_skinning.c
     character/modular_character.c
     character/face_morph.c
     character/face_detail.c
@@ -424,8 +438,18 @@ configure_file(core/shaders/flow_map.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders
 configure_file(core/shaders/distortion.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/distortion.fs COPYONLY)
 
 # --- Environment module shaders ---
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders)
+configure_file(environment/shaders/atmo_transmittance.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/atmo_transmittance.comp COPYONLY)
+configure_file(environment/shaders/atmo_multiscatter.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/atmo_multiscatter.comp COPYONLY)
+configure_file(environment/shaders/atmo_skyview.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/atmo_skyview.comp COPYONLY)
+configure_file(environment/shaders/atmo_aerial_lut.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/shaders/atmo_aerial_lut.comp COPYONLY)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders)
 configure_file(environment/volumetric/shaders/volumetric_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_fog.fs COPYONLY)
+configure_file(environment/volumetric/shaders/froxel_inject.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/froxel_inject.comp COPYONLY)
+configure_file(environment/volumetric/shaders/froxel_temporal.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/froxel_temporal.comp COPYONLY)
+configure_file(environment/volumetric/shaders/froxel_scatter.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/froxel_scatter.comp COPYONLY)
+configure_file(environment/volumetric/shaders/froxel_apply.glsl ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/froxel_apply.glsl COPYONLY)
+configure_file(environment/volumetric/shaders/volumetric_clouds.comp ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_clouds.comp COPYONLY)
 configure_file(environment/volumetric/shaders/volumetric_composite.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/volumetric_composite.fs COPYONLY)
 configure_file(environment/volumetric/shaders/height_fog.fs ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/height_fog.fs COPYONLY)
 configure_file(environment/volumetric/shaders/fog_media_common.glsl ${CMAKE_CURRENT_BINARY_DIR}/environment/volumetric/shaders/fog_media_common.glsl COPYONLY)
@@ -456,8 +480,30 @@ configure_file(post_process/shaders/exposure.fs ${CMAKE_CURRENT_BINARY_DIR}/post
 configure_file(post_process/shaders/bg_luma.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/bg_luma.fs COPYONLY)
 configure_file(post_process/shaders/gtao.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/gtao.fs COPYONLY)
 configure_file(post_process/shaders/gtao_denoise.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/gtao_denoise.fs COPYONLY)
+configure_file(post_process/shaders/hiz_build.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/hiz_build.comp COPYONLY)
+configure_file(post_process/shaders/contact_shadows.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/contact_shadows.comp COPYONLY)
+configure_file(post_process/shaders/ssr_trace.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/ssr_trace.comp COPYONLY)
+configure_file(post_process/shaders/ssr_resolve.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/ssr_resolve.comp COPYONLY)
+configure_file(post_process/shaders/ssgi_trace.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/ssgi_trace.comp COPYONLY)
+configure_file(post_process/shaders/ssgi_denoise.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/ssgi_denoise.comp COPYONLY)
+configure_file(post_process/shaders/exposure_histogram.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/exposure_histogram.comp COPYONLY)
+configure_file(post_process/shaders/exposure_adapt.comp ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/exposure_adapt.comp COPYONLY)
+configure_file(post_process/shaders/dof_gather.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/dof_gather.fs COPYONLY)
+configure_file(post_process/shaders/motion_blur.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/motion_blur.fs COPYONLY)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/character/shaders)
+configure_file(character/shaders/skin_morph.comp ${CMAKE_CURRENT_BINARY_DIR}/character/shaders/skin_morph.comp COPYONLY)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common)
 configure_file(core/shaders/common/soft_particle.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/soft_particle.glsl COPYONLY)
+configure_file(core/shaders/common/pbr_wuxia.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/pbr_wuxia.glsl COPYONLY)
+configure_file(core/shaders/common/clustered_lights.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/clustered_lights.glsl COPYONLY)
+configure_file(core/shaders/gbuffer_prepass.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/gbuffer_prepass.vs COPYONLY)
+configure_file(core/shaders/gbuffer_prepass_skinned.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/gbuffer_prepass_skinned.vs COPYONLY)
+configure_file(core/shaders/gbuffer_prepass.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/gbuffer_prepass.fs COPYONLY)
+configure_file(core/shaders/ibl_brdf_lut.comp ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ibl_brdf_lut.comp COPYONLY)
+configure_file(core/shaders/ibl_sky_bake.comp ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ibl_sky_bake.comp COPYONLY)
+configure_file(core/shaders/ibl_prefilter.comp ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ibl_prefilter.comp COPYONLY)
+configure_file(core/shaders/ibl_sh_reduce.comp ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/ibl_sh_reduce.comp COPYONLY)
+configure_file(core/shaders/cluster_cull.comp ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/cluster_cull.comp COPYONLY)
 
 # Backward-compatibility copies for core/shaders (and external visual tests)
 configure_file(core/shaders/bloom_bright.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/bloom_bright.fs COPYONLY)

@@ -3050,6 +3050,8 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     Nature_UpdateShader(sh, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     MapShadow_UpdateShader(sh);
+    IBL_BindSHOnly(sh);
+    ClusteredLights_BindUniforms(sh);
     rlDisableBackfaceCulling();
 
     const float distSq = sys->drawDistance * sys->drawDistance;

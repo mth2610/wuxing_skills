@@ -1,0 +1,109 @@
+#version 450
+
+// AAA Phase 6 — Hillaire Sky-View Panoramic LUT (192x108 RGBA16F).
+// Maps azimuth u=[0..1] and non-linear horizon-dense elevation v=[0..1] to physical
+// Rayleigh + Mie + Ozone + Multi-Scattering sky radiance. Feeds both sky_dome.fs and IBL!
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outSky;
+
+uniform sampler2D u_transLut;
+uniform sampler2D u_msLut;
+uniform vec3  u_sunDir;
+uniform vec3  u_sunColor;
+uniform vec4  u_atmoMeta; // x=camAltKm, y=nightFactor, z=mieG, w=exposure
+uniform ivec2 u_outSize;
+
+const float PI       = 3.14159265359;
+const float R_GROUND = 6360.0;
+const float R_ATMO   = 6460.0;
+const vec3  BETA_R   = vec3(5.802e-3, 13.558e-3, 33.100e-3);
+const float BETA_M_S = 3.996e-3;
+const float BETA_M_E = 4.400e-3;
+const vec3  BETA_O   = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+
+vec3 SampleTrans(float alt, float mu) {
+    return texture(u_transLut, vec2(clamp(mu * 0.5 + 0.5, 0.0, 1.0),
+                                    sqrt(clamp(alt / (R_ATMO - R_GROUND), 0.0, 1.0)))).rgb;
+}
+
+vec3 SampleMs(float alt, float sunMu) {
+    return texture(u_msLut, vec2(clamp(sunMu * 0.5 + 0.5, 0.0, 1.0),
+                                 clamp(alt / (R_ATMO - R_GROUND), 0.0, 1.0))).rgb;
+}
+
+float PhaseRayleigh(float cosTheta) {
+    return (3.0 / (16.0 * PI)) * (1.0 + cosTheta * cosTheta);
+}
+
+float PhaseMieHG(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001), 1.5));
+}
+
+float RayDist(float r, float mu, float radius) {
+    float d = r * r * (mu * mu - 1.0) + radius * radius;
+    return max(-r * mu + sqrt(max(d, 0.0)), 0.0);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(u_outSize);
+    float azimuth = (uv.x * 2.0 - 1.0) * PI;
+    // Non-linear horizon-concentrated elevation mapping (matches ibl_sky_bake.comp)
+    float v = uv.y * 2.0 - 1.0;
+    float elev = sign(v) * (v * v) * (0.5 * PI);
+    vec3 dir = normalize(vec3(cos(elev) * cos(azimuth), sin(elev), cos(elev) * sin(azimuth)));
+
+    vec3 sunD = normalize(u_sunDir);
+    float camAlt = max(u_atmoMeta.x, 0.002);
+    float r = R_GROUND + camAlt;
+    float mu = dir.y;
+    float sunMu = sunD.y;
+    float cosTheta = dot(dir, sunD);
+
+    float maxDist = (mu >= -0.02) ? RayDist(r, mu, R_ATMO) : min(RayDist(r, mu, R_ATMO), 25.0);
+    maxDist = min(maxDist, 180.0);
+
+    const int STEPS = 20;
+    float ds = maxDist / float(STEPS);
+    float pR = PhaseRayleigh(cosTheta);
+    float pM = PhaseMieHG(cosTheta, clamp(u_atmoMeta.z, 0.3, 0.92));
+
+    vec3 L = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 sunRad = max(u_sunColor, vec3(0.05)) * 12.0;
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * ds;
+        float ri = sqrt(r * r + t * t + 2.0 * r * mu * t);
+        float alt = max(ri - R_GROUND, 0.0);
+
+        float dR = exp(-alt / 8.0);
+        float dM = exp(-alt / 1.2);
+        float dO = max(0.0, 1.0 - abs(alt - 25.0) / 15.0);
+
+        vec3 sigmaSR = BETA_R * dR;
+        vec3 sigmaSM = vec3(BETA_M_S) * dM;
+        vec3 sigmaS  = sigmaSR + sigmaSM;
+        vec3 sigmaE  = sigmaSR + vec3(BETA_M_E) * dM + BETA_O * dO;
+
+        vec3 sunT = SampleTrans(alt, sunMu);
+        vec3 ms   = SampleMs(alt, sunMu);
+        vec3 scatter = (sigmaSR * pR + sigmaSM * pM) * sunT + sigmaS * ms;
+        vec3 stepT = exp(-sigmaE * ds);
+        vec3 S = scatter * sunRad;
+        L += throughput * (S - S * stepT) / max(sigmaE, vec3(1e-5));
+        throughput *= stepT;
+    }
+
+    // Smooth artistic nocturnal indigo floor when sun drops below horizon
+    float night = clamp(u_atmoMeta.y, 0.0, 1.0);
+    vec3 nightSky = mix(vec3(0.045, 0.075, 0.140), vec3(0.012, 0.022, 0.055), clamp(dir.y * 1.4, 0.0, 1.0));
+    L = mix(L, max(L, nightSky), night);
+
+    imageStore(u_outSky, coord, vec4(max(L, vec3(0.0)), 1.0));
+}

@@ -630,6 +630,9 @@ static void rlvkBeginFrame(void)
     rlvkComputeBatchFlush();
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
+    if (RLVK.computeImageDescPools[frameIndex])
+        vkResetDescriptorPool(RLVK.device, RLVK.computeImageDescPools[frameIndex], 0);
+    rlvkPassTimersBeginFrame(cmdBuffer, frameIndex);
 
     RLVK.arenaOffset[frameIndex] = 0; // reset this frame's bump arena (the frame fence gates reuse)
     // A freshly-begun frame WILL be presented: cancel any pending consumed-skip. Without this,

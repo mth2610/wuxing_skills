@@ -1,0 +1,91 @@
+#version 430
+
+// AAA Phase 3 — Single-Workgroup L2 Spherical Harmonics Cubemap Integrator.
+// Integrates 6 faces of u_envCubeSrc (sampled at 16x16 per face = 1536 solid-angle
+// weighted taps) into 9 cosine-convolved L2 SH irradiance bands in SSBO binding 0.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+uniform samplerCube u_envCubeSrc;
+
+layout(std430, binding = 0) writeonly buffer SHOutput {
+    vec4 b_sh[9];
+};
+
+shared vec3 s_sh[64][9];
+shared float s_w[64];
+
+const float PI = 3.14159265359;
+
+vec3 CubeFaceDir(int face, vec2 uv) {
+    vec2 p = uv * 2.0 - 1.0;
+    if (face == 0) return normalize(vec3( 1.0, -p.y, -p.x));
+    if (face == 1) return normalize(vec3(-1.0, -p.y,  p.x));
+    if (face == 2) return normalize(vec3( p.x,  1.0,  p.y));
+    if (face == 3) return normalize(vec3( p.x, -1.0, -p.y));
+    if (face == 4) return normalize(vec3( p.x, -p.y,  1.0));
+    return normalize(vec3(-p.x, -p.y, -1.0));
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    vec3 acc[9];
+    for (int k = 0; k < 9; ++k) acc[k] = vec3(0.0);
+    float wSum = 0.0;
+
+    // 6 faces * 16 * 16 = 1536 texels -> 24 texels per thread
+    const int RES = 16;
+    const int TOTAL = 6 * RES * RES;
+    for (int idx = int(tid); idx < TOTAL; idx += 64) {
+        int face = idx / (RES * RES);
+        int rem  = idx - face * (RES * RES);
+        int py   = rem / RES;
+        int px   = rem - py * RES;
+        vec2 uv  = (vec2(float(px), float(py)) + 0.5) / float(RES);
+        vec2 p   = uv * 2.0 - 1.0;
+        vec3 n   = CubeFaceDir(face, uv);
+        float d2 = 1.0 + p.x * p.x + p.y * p.y;
+        float dw = 4.0 / (sqrt(d2) * d2);
+        vec3 rad = textureLod(u_envCubeSrc, n, 1.0).rgb * dw;
+
+        acc[0] += rad * 0.282095;
+        acc[1] += rad * (0.488603 * n.y);
+        acc[2] += rad * (0.488603 * n.z);
+        acc[3] += rad * (0.488603 * n.x);
+        acc[4] += rad * (1.092548 * n.x * n.y);
+        acc[5] += rad * (1.092548 * n.y * n.z);
+        acc[6] += rad * (0.315392 * (3.0 * n.z * n.z - 1.0));
+        acc[7] += rad * (1.092548 * n.x * n.z);
+        acc[8] += rad * (0.546274 * (n.x * n.x - n.y * n.y));
+        wSum += dw;
+    }
+
+    for (int k = 0; k < 9; ++k) s_sh[tid][k] = acc[k];
+    s_w[tid] = wSum;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            for (int k = 0; k < 9; ++k) s_sh[tid][k] += s_sh[tid + stride][k];
+            s_w[tid] += s_w[tid + stride];
+        }
+        barrier();
+    }
+
+    if (tid == 0u) {
+        float norm = (4.0 * PI) / max(s_w[0], 1e-5);
+        // Convolve with Lambertian cosine lobe: A0 = pi, A1 = 2*pi/3, A2 = pi/4, divided by pi for BRDF
+        float c0 = 1.0 * norm;
+        float c1 = (2.0 / 3.0) * norm;
+        float c2 = 0.25 * norm;
+        b_sh[0] = vec4(s_sh[0][0] * c0, 0.0);
+        b_sh[1] = vec4(s_sh[0][1] * c1, 0.0);
+        b_sh[2] = vec4(s_sh[0][2] * c1, 0.0);
+        b_sh[3] = vec4(s_sh[0][3] * c1, 0.0);
+        b_sh[4] = vec4(s_sh[0][4] * c2, 0.0);
+        b_sh[5] = vec4(s_sh[0][5] * c2, 0.0);
+        b_sh[6] = vec4(s_sh[0][6] * c2, 0.0);
+        b_sh[7] = vec4(s_sh[0][7] * c2, 0.0);
+        b_sh[8] = vec4(s_sh[0][8] * c2, 0.0);
+    }
+}

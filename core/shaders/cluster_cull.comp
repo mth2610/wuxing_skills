@@ -1,0 +1,107 @@
+#version 430
+
+// AAA Phase 3 — Clustered Forward+ Frustum Light Culling (16x9x24 Exponential Depth Slices).
+// One invocation per 3D frustum cluster computes its view-space AABB analytically and
+// tests all active point/spot/capsule lights against it (max 32 lights/cluster).
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuLight {
+    vec4 posRadius;      // xyz = world pos, w = radius (m)
+    vec4 colorIntensity; // rgb = linear HDR radiance, w = type (0=point, 1=spot, 2=capsule)
+    vec4 dirSpot;        // xyz = spot dir or capsule end, w = cosOuter
+    vec4 extra;          // x = cosInner, y = sourceRadius, z = shadowSlot, w = volumetricGain
+};
+
+struct ClusterCell {
+    uint offset;
+    uint count;
+};
+
+layout(std430, binding = 0) readonly  buffer LightBuffer  { GpuLight    b_lights[]; };
+layout(std430, binding = 1) writeonly buffer ClusterGrid  { ClusterCell b_grid[];   };
+layout(std430, binding = 2) writeonly buffer LightIndices { uint        b_indices[]; };
+
+uniform mat4  u_viewMatrix;
+uniform mat4  u_invProj;
+uniform int   u_lightCount;
+uniform vec4  u_nearFar;  // x=near, y=far, z=log(far/near), w=gridZ/log(far/near)
+uniform ivec4 u_gridDims; // x=16, y=9, z=24, w=maxPerCell(32)
+
+vec3 ScreenToViewRay(vec2 ndc) {
+    vec4 v = u_invProj * vec4(ndc, -1.0, 1.0);
+    return v.xyz / max(abs(v.w), 1e-6);
+}
+
+vec3 IntersectZPlane(vec3 ray, float zNeg) {
+    float t = zNeg / min(ray.z, -1e-5);
+    return ray * t;
+}
+
+bool SphereIntersectsAABB(vec3 center, float radius, vec3 bmin, vec3 bmax) {
+    vec3 clamped = clamp(center, bmin, bmax);
+    vec3 d = clamped - center;
+    return dot(d, d) <= radius * radius;
+}
+
+void main() {
+    uint clusterIdx = gl_GlobalInvocationID.x;
+    uint total = uint(u_gridDims.x * u_gridDims.y * u_gridDims.z);
+    if (clusterIdx >= total) return;
+
+    uint gx = uint(u_gridDims.x);
+    uint gy = uint(u_gridDims.y);
+    uint gz = uint(u_gridDims.z);
+    uint maxPerCell = uint(u_gridDims.w);
+
+    uint zSlice = clusterIdx / (gx * gy);
+    uint rem    = clusterIdx - zSlice * (gx * gy);
+    uint yTile  = rem / gx;
+    uint xTile  = rem - yTile * gx;
+
+    vec2 ndcMin = (vec2(float(xTile),     float(yTile))     / vec2(float(gx), float(gy))) * 2.0 - 1.0;
+    vec2 ndcMax = (vec2(float(xTile + 1u), float(yTile + 1u)) / vec2(float(gx), float(gy))) * 2.0 - 1.0;
+
+    float nearP = u_nearFar.x;
+    float farP  = u_nearFar.y;
+    float zNear = -nearP * pow(farP / nearP, float(zSlice) / float(gz));
+    float zFar  = -nearP * pow(farP / nearP, float(zSlice + 1u) / float(gz));
+
+    vec3 rayBL = ScreenToViewRay(ndcMin);
+    vec3 rayTR = ScreenToViewRay(ndcMax);
+    vec3 p0 = IntersectZPlane(rayBL, zNear);
+    vec3 p1 = IntersectZPlane(rayBL, zFar);
+    vec3 p2 = IntersectZPlane(rayTR, zNear);
+    vec3 p3 = IntersectZPlane(rayTR, zFar);
+
+    vec3 aabbMin = min(min(p0, p1), min(p2, p3));
+    vec3 aabbMax = max(max(p0, p1), max(p2, p3));
+
+    uint baseOffset = clusterIdx * maxPerCell;
+    uint visible = 0u;
+    int count = min(u_lightCount, 256);
+
+    for (int i = 0; i < count; ++i) {
+        vec4 pr = b_lights[i].posRadius;
+        float r = pr.w;
+        vec3 centerVS = (u_viewMatrix * vec4(pr.xyz, 1.0)).xyz;
+
+        // Capsule light: expand bounding sphere around midpoint to cover segment
+        if (b_lights[i].colorIntensity.w > 1.5) {
+            vec3 endVS = (u_viewMatrix * vec4(b_lights[i].dirSpot.xyz, 1.0)).xyz;
+            vec3 midVS = 0.5 * (centerVS + endVS);
+            r += 0.5 * length(endVS - centerVS);
+            centerVS = midVS;
+        }
+
+        if (SphereIntersectsAABB(centerVS, r, aabbMin, aabbMax)) {
+            if (visible < maxPerCell) {
+                b_indices[baseOffset + visible] = uint(i);
+                visible++;
+            }
+        }
+    }
+
+    b_grid[clusterIdx].offset = baseOffset;
+    b_grid[clusterIdx].count  = visible;
+}

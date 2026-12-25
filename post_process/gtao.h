@@ -24,5 +24,11 @@ bool GTAO_IsExplicitlyEnabled(void);
 Texture2D GTAO_Render(Texture2D linearDepth, Camera3D camera);
 // Same contract. A positive outer radius in metres adds a short-range contact lobe.
 Texture2D GTAO_RenderWithRadius(Texture2D linearDepth, Camera3D camera, float radiusMeters);
+// AAA Phase 2: G-Buffer Normal + Bent Normal variant (outputs .r=AO, .gb=Oct World Bent Normal).
+Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera3D camera, float radiusMeters);
+// Cached AO+BentNormal texture from this frame's pre-lighting or post pass.
+Texture2D GTAO_GetCurrentTexture(void);
+void      GTAO_SetAmbientOnlyMode(bool enabled);
+bool      GTAO_IsAmbientOnlyMode(void);
 
 #endif // POST_PROCESS_GTAO_H

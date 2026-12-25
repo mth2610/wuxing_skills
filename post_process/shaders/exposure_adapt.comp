@@ -1,0 +1,57 @@
+#version 450
+
+// AAA Phase 7 — Percentile-Trimmed Log-Luminance Adaptation (1x1 RGBA16F Output).
+// Trims bottom 10% black pixels and top 2% glare/sun outliers before computing adapted exposure.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer HistogramBuf { uint b_bins[256]; };
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outExposure;
+
+uniform sampler2D u_prevExposureTex;
+uniform vec4 u_adaptParams; // x=dt, y=targetKey(0.18), z=speedUp, w=speedDown
+uniform vec4 u_logMeta;     // x=minLog(-10), y=logRange(14), z=lowCut(0.10), w=highCut(0.98)
+
+shared uint  s_counts[256];
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    s_counts[tid] = b_bins[tid];
+    barrier();
+
+    if (tid == 0u) {
+        float total = 0.0;
+        for (uint i = 1u; i < 256u; ++i) total += float(s_counts[i]);
+        float lowThresh  = total * u_logMeta.z;
+        float highThresh = total * u_logMeta.w;
+
+        float accum = 0.0;
+        float weightedSum = 0.0;
+        float keptWeight = 0.0;
+        for (uint i = 1u; i < 256u; ++i) {
+            float c = float(s_counts[i]);
+            float nextAccum = accum + c;
+            float overlapLo = max(accum, lowThresh);
+            float overlapHi = min(nextAccum, highThresh);
+            float kept = max(overlapHi - overlapLo, 0.0);
+            if (kept > 0.0) {
+                float binLog = u_logMeta.x + ((float(i) - 1.0) / 254.0) * u_logMeta.y;
+                weightedSum += binLog * kept;
+                keptWeight += kept;
+            }
+            accum = nextAccum;
+        }
+
+        float avgLum = (keptWeight > 0.5) ? exp2(weightedSum / keptWeight) : 0.18;
+        // Clamp <= 1.0 (BRIGHT_BACKGROUND_VFX_SPEC §7.5): never over-brighten night arenas;
+        // smoothly expose down bright daytime/snow backgrounds so emissive VFX keep headroom.
+        float targetExp = clamp(u_adaptParams.y / max(avgLum, 0.02), 0.10, 1.0);
+        float prevExp = texture(u_prevExposureTex, vec2(0.5)).r;
+        if (prevExp <= 0.01 || isnan(prevExp) || isinf(prevExp)) prevExp = targetExp;
+
+        float speed = (targetExp > prevExp) ? u_adaptParams.z : u_adaptParams.w;
+        float alpha = 1.0 - exp(-u_adaptParams.x * speed);
+        float adapted = mix(prevExp, targetExp, clamp(alpha, 0.0, 1.0));
+        imageStore(u_outExposure, ivec2(0, 0), vec4(adapted, avgLum, targetExp, 1.0));
+    }
+}

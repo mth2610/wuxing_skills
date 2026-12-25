@@ -1,0 +1,48 @@
+#version 450
+
+// AAA Phase 6 — Hillaire (EGSR 2020) Atmospheric Transmittance LUT (256x64 RGBA16F).
+// Integrates Rayleigh + Mie + Ozone optical depth from altitude h to top of atmosphere.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outTrans;
+uniform ivec2 u_outSize;
+
+const float R_GROUND = 6360.0;
+const float R_ATMO   = 6460.0;
+const vec3  BETA_R   = vec3(5.802e-3, 13.558e-3, 33.100e-3);
+const float BETA_M   = 4.400e-3;
+const vec3  BETA_O   = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+
+float RaySphereDist(float r, float mu, float radius) {
+    float disc = r * r * (mu * mu - 1.0) + radius * radius;
+    return max(-r * mu + sqrt(max(disc, 0.0)), 0.0);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(u_outSize);
+    float mu = uv.x * 2.0 - 1.0;
+    float h = mix(0.0, R_ATMO - R_GROUND, uv.y * uv.y);
+    float r = R_GROUND + h;
+
+    float dist = RaySphereDist(r, mu, R_ATMO);
+    const int STEPS = 32;
+    float ds = dist / float(STEPS);
+    vec3 opticalDepth = vec3(0.0);
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * ds;
+        float ri = sqrt(r * r + t * t + 2.0 * r * mu * t);
+        float alt = max(ri - R_GROUND, 0.0);
+        float dR = exp(-alt / 8.0);
+        float dM = exp(-alt / 1.2);
+        float dO = max(0.0, 1.0 - abs(alt - 25.0) / 15.0);
+        opticalDepth += (BETA_R * dR + vec3(BETA_M) * dM + BETA_O * dO) * ds;
+    }
+
+    vec3 T = exp(-opticalDepth);
+    imageStore(u_outTrans, coord, vec4(T, 1.0));
+}

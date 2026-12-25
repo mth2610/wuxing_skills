@@ -1,0 +1,62 @@
+#version 450
+
+// AAA Phase 7 — GPU Frustum + Previous-Frame Hi-Z Occlusion Culling Compute Shader.
+// Tests each bounding sphere against 6 frustum planes and the conservative max-Z mip
+// of the previous frame's Hi-Z pyramid, compacting visible indices via atomicAdd.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct CullInstance {
+    vec4 sphere; // xyz = world center, w = radius
+    vec4 extra;  // x = maxDist, y = sourceInstanceId
+};
+
+layout(std430, binding = 0) readonly  buffer InInstBuf  { CullInstance b_in[];  };
+layout(std430, binding = 1) writeonly buffer VisIdxBuf  { uint         b_vis[]; };
+layout(std430, binding = 2)           buffer CounterBuf { uint         b_cnt[]; };
+
+uniform sampler2D u_prevHiZTex;
+uniform mat4  u_viewProj;
+uniform vec4  u_frustumPlanes[6];
+uniform vec3  u_camPos;
+uniform ivec4 u_cullMeta; // x=count, y=useHiZ, z=hizMips
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uint(u_cullMeta.x)) return;
+
+    CullInstance inst = b_in[idx];
+    vec3 center = inst.sphere.xyz;
+    float radius = max(inst.sphere.w, 0.05);
+
+    // 1. Distance cutoff
+    float maxDist = inst.extra.x;
+    float dist = length(center - u_camPos);
+    if (maxDist > 0.0 && dist - radius > maxDist) return;
+
+    // 2. 6-plane frustum culling
+    for (int p = 0; p < 6; ++p) {
+        if (dot(u_frustumPlanes[p].xyz, center) + u_frustumPlanes[p].w < -radius)
+            return;
+    }
+
+    // 3. Conservative previous-frame Hi-Z occlusion test
+    if (u_cullMeta.y > 0 && dist > radius * 2.5) {
+        vec4 clip = u_viewProj * vec4(center, 1.0);
+        if (clip.w > 0.5) {
+            vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
+            if (uv.x > 0.02 && uv.x < 0.98 && uv.y > 0.02 && uv.y < 0.98) {
+                float nearestZ = max(clip.w - radius, 0.25);
+                int mip = clamp(u_cullMeta.z - 2, 0, max(u_cullMeta.z - 1, 0));
+                // Hi-Z .g stores conservative max linear depth over footprint
+                float hizMaxZ = textureLod(u_prevHiZTex, uv, float(mip)).g;
+                if (hizMaxZ > 0.1 && nearestZ > hizMaxZ + 0.5) {
+                    return; // Conservatively occluded behind opaque terrain/building
+                }
+            }
+        }
+    }
+
+    uint slot = atomicAdd(b_cnt[0], 1u);
+    b_vis[slot] = uint(inst.extra.y + 0.5);
+}
