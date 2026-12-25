@@ -67,6 +67,19 @@ typedef enum {
     CHAR_ANIM_SWIM,
     CHAR_ANIM_TREAD_WATER,
 
+    // Khinh Công (Qinggong lightness-skill locomotion & aerial combat)
+    CHAR_ANIM_KC_TAKEOFF,
+    CHAR_ANIM_KC_ASCEND,
+    CHAR_ANIM_KC_DOUBLE_JUMP,
+    CHAR_ANIM_KC_GLIDE,
+    CHAR_ANIM_KC_AIR_DASH,
+    CHAR_ANIM_KC_FALL,
+    CHAR_ANIM_KC_LAND,
+    CHAR_ANIM_KC_SPRINT,
+    CHAR_ANIM_KC_STANCE,
+    CHAR_ANIM_KC_WALL_RUN_L,
+    CHAR_ANIM_KC_WALL_RUN_R,
+
     CHAR_ANIM_COUNT
 } CharacterAnimSlot;
 

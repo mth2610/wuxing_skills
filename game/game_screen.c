@@ -2411,15 +2411,35 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
     }
 
+    float predVelY = 0.0f;
+    bool netAirborne = Net_ClientDrivesWorld() && NetPred_IsLocalAirborne(&predVelY);
+    bool localAirborne = netAirborne ||
+                         (selfAgent && (selfAgent->vState == AGENT_JUMPING ||
+                                        selfAgent->vState == AGENT_RING_OUT_FALLING));
+    float localVelY = netAirborne ? predVelY : (selfAgent ? selfAgent->velocity.y : 0.0f);
+    float waterSurfaceY = 0.0f, waterDepth = 0.0f;
+    bool inDeepWater = MapManager_GetWaterInfoAt(player->position.x, player->position.z,
+                                                 &waterSurfaceY, &waterDepth) &&
+                       waterDepth >= 1.10f;
+    CombatStance localStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
+    float moveLen = sqrtf(intent.moveDir.x * intent.moveDir.x + intent.moveDir.y * intent.moveDir.y);
+
     if (selfAgent)
     {
-        CombatStance curStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
         if (selfAgent->dashTimer > 0.12f &&
-            !player->anim.oneShotActive &&
+            (!player->anim.oneShotActive ||
+             player->anim.currentSlot == CHAR_ANIM_KC_LAND ||
+             player->anim.currentSlot == CHAR_ANIM_KC_TAKEOFF ||
+             player->anim.currentSlot == CHAR_ANIM_KC_DOUBLE_JUMP) &&
             player->anim.currentSlot != CHAR_ANIM_DODGE &&
-            player->anim.currentSlot != CHAR_ANIM_SWORD_DODGE)
+            player->anim.currentSlot != CHAR_ANIM_SWORD_DODGE &&
+            player->anim.currentSlot != CHAR_ANIM_KC_AIR_DASH)
         {
-            if (curStance == COMBAT_STANCE_SWORD)
+            if (localAirborne)
+            {
+                CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_AIR_DASH, 0.52f);
+            }
+            else if (localStance == COMBAT_STANCE_SWORD)
             {
                 float yaw = Control_GetYaw();
                 float leftDot = intent.moveDir.x * cosf(yaw) - intent.moveDir.y * sinf(yaw);
@@ -2433,13 +2453,13 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
         else if (selfAgent->hitFlashTimer > 0.09f && !player->anim.oneShotActive)
         {
-            CharacterAnimSlot hSlot = (curStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_HIT : CHAR_ANIM_HIT;
+            CharacterAnimSlot hSlot = (localStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_HIT : CHAR_ANIM_HIT;
             CharacterModel_TriggerTimed(&player->anim, hSlot, 0.30f);
         }
 
         if (intent.parry && selfAgent->parryWindowTimer > 0.40f)
         {
-            CharacterAnimSlot pSlot = (curStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_PARRY : CHAR_ANIM_PARRY;
+            CharacterAnimSlot pSlot = (localStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_PARRY : CHAR_ANIM_PARRY;
             CharacterModel_TriggerVariantTimed(&player->anim, pSlot, 0, 0.45f);
             s_swingSlowTimer = 0.28f;
         }
@@ -2449,7 +2469,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             int broken = Combat_DeflectProjectilesInRadiusEx(player->position, 1.85f, player->agentId, 4, hits, 4);
             if (broken > 0)
             {
-                if (curStance == COMBAT_STANCE_SWORD)
+                if (localStance == COMBAT_STANCE_SWORD)
                     CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_SWORD_PARRY, 1, 0.45f); // Riposte counter!
                 Entity_RestoreMana(player->agentId, 12.0f * (float)broken);
                 for (int b = 0; b < broken; b++) {
@@ -2462,33 +2482,38 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
     }
 
-    int jumpFired = Net_ClientDrivesWorld() ? NetPred_ConsumeLocalJumpFired() : Control_ConsumeJumpFired();
-    if (jumpFired == 1) {
-        CharacterModel_TriggerVariant(&player->anim, CHAR_ANIM_JUMP, 0);
-    } else if (jumpFired >= 2) {
-        // Smooth mid-air Khinh Công double-jump: crossfade 0.18s directly into the airborne
-        // somersault frames of front_flip (skipping ground-crouch windup frames 0..17).
-        CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_DODGE, 1, 1.05f);
-        player->anim.frame = 18;
-        player->anim.blendDuration = 0.18f;
-        player->anim.blendTimer = 0.0f;
+    static int s_localAirAgentId = -1;
+    static bool s_localWasAirborne = false;
+    if (s_localAirAgentId != player->agentId) {
+        s_localAirAgentId = player->agentId;
+        s_localWasAirborne = false;
     }
 
-    CombatStance localStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
-    float moveLen = sqrtf(intent.moveDir.x * intent.moveDir.x + intent.moveDir.y * intent.moveDir.y);
-    CharacterAnimSlot locoSlot = (localStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
-    float predVelY = 0.0f;
-    float waterSurfaceY = 0.0f, waterDepth = 0.0f;
-    bool inDeepWater = MapManager_GetWaterInfoAt(player->position.x, player->position.z,
-                                                 &waterSurfaceY, &waterDepth) &&
-                       waterDepth >= 1.10f;
-    if (Net_ClientDrivesWorld() && NetPred_IsLocalAirborne(&predVelY))
-    {
-        locoSlot = (predVelY > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+    int jumpFired = Net_ClientDrivesWorld() ? NetPred_ConsumeLocalJumpFired() : Control_ConsumeJumpFired();
+    if (jumpFired == 1) {
+        CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_TAKEOFF, 0.56f);
+    } else if (jumpFired >= 2) {
+        // Seamless Khinh Công double-jump (0.0 deg start/end match with kc_ascend_loop).
+        CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_DOUBLE_JUMP, 0.68f);
+    } else if (s_localWasAirborne && !localAirborne && !inDeepWater && !player->anim.oneShotActive) {
+        CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_LAND, 0.72f);
     }
-    else if (selfAgent && (selfAgent->vState == AGENT_JUMPING || selfAgent->vState == AGENT_RING_OUT_FALLING))
+    s_localWasAirborne = localAirborne;
+
+    if (player->anim.currentSlot == CHAR_ANIM_KC_LAND && player->anim.oneShotActive) {
+        if (intent.jump || intent.dash || intent.parry || intent.basicAttack > 0 ||
+            (moveLen > 0.0001f && CharacterModel_GetOneShotProgress(&player->anim) >= 0.22f)) {
+            player->anim.oneShotActive = false;
+        }
+    }
+
+    CharacterAnimSlot locoSlot = (localStance == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
+    if (localAirborne)
     {
-        locoSlot = (selfAgent->velocity.y > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+        bool gliding = (selfAgent && Entity_IsGliding(player->agentId)) ||
+                       (netAirborne && predVelY < -0.15f && intent.glideHeld);
+        locoSlot = gliding ? CHAR_ANIM_KC_GLIDE
+                           : ((localVelY > 0.25f) ? CHAR_ANIM_KC_ASCEND : CHAR_ANIM_KC_FALL);
     }
     else if (inDeepWater)
     {
@@ -2507,10 +2532,12 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     else if (moveLen > 0.0001f)
     {
         bool isRunning = (selfAgent && !selfAgent->staminaExhausted);
-        if (localStance == COMBAT_STANCE_SWORD)
-            locoSlot = isRunning ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_SWORD_WALK;
+        if (isRunning)
+            locoSlot = CHAR_ANIM_KC_SPRINT;
+        else if (localStance == COMBAT_STANCE_SWORD)
+            locoSlot = CHAR_ANIM_SWORD_WALK;
         else
-            locoSlot = isRunning ? CHAR_ANIM_RUN : CHAR_ANIM_WALK;
+            locoSlot = CHAR_ANIM_WALK;
     }
     CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
     if (TrieuVuQuyen_IsActive(player->agentId) || Thvd_IsActive(player->agentId))
@@ -2791,10 +2818,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             if (actions.airJump) {
                 AddFloatingText(player->position, "Khinh Công · Nhị Đoạn!", (Color){ 150, 235, 255, 255 }, 14.0f, 0.75f);
             } else if (actions.dash && !k4 && heroState && heroState->vState == AGENT_JUMPING) {
-                CharacterModel_TriggerVariantTimed(&player->anim, CHAR_ANIM_DODGE, 3, 1.10f);
-                player->anim.frame = 16;
-                player->anim.blendDuration = 0.16f;
-                player->anim.blendTimer = 0.0f;
+                CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_AIR_DASH, 0.56f);
                 AddFloatingText(player->position, "Khinh Công · Lướt Không!", (Color){ 150, 235, 255, 255 }, 14.0f, 0.75f);
             }
         }
@@ -2884,11 +2908,16 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
         CharacterAnimSlot remoteSlot = remoteHasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
         if (a->position.y > groundY + 0.25f)
         {
-            remoteSlot = (dy >= -0.005f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+            remoteSlot = a->isGliding ? CHAR_ANIM_KC_GLIDE
+                                      : ((dy >= -0.005f) ? CHAR_ANIM_KC_ASCEND : CHAR_ANIM_KC_FALL);
         }
         else if (a->isMeditating)
         {
             remoteSlot = CHAR_ANIM_MEDITATE;
+        }
+        else if (speed > 4.2f)
+        {
+            remoteSlot = CHAR_ANIM_KC_SPRINT;
         }
         else if (speed > 0.35f)
         {

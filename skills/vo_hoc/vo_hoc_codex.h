@@ -25,6 +25,7 @@ typedef enum {
     VH_SET_NGU_HANH_QUYEN,            /* Bộ Ngũ Hành Quyền (nâng cấp TTCP — 5 Đả ngũ hành + 2 Trợ) */
     VH_SET_TRIEU_VU_QUYEN,
     VH_SET_THAP_HOAN_VU_DIEU,         /* Bộ Kim 7 chiêu (Thập Hoàn Vũ Điệu — Thiết Tuyến Thập Hoàn) */
+    VH_SET_KHO_MOC_KIEM_PHAP,         /* Bộ Mộc 7 chiêu (Khô Mộc Kiếm Pháp — Vô Ảnh + Lá Khô + Bụi Đất) */
     VH_SET_COUNT
 } VoHocSetId;
 

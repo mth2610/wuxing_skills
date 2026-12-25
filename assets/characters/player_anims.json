@@ -110,6 +110,39 @@
     "tread_water": [
       "treading_water",
       "floating"
+    ],
+    "kc_takeoff": [
+      "kc_takeoff"
+    ],
+    "kc_ascend": [
+      "kc_ascend_loop"
+    ],
+    "kc_double_jump": [
+      "kc_double_jump"
+    ],
+    "kc_glide": [
+      "kc_glide_loop"
+    ],
+    "kc_air_dash": [
+      "kc_air_dash"
+    ],
+    "kc_fall": [
+      "kc_fall_loop"
+    ],
+    "kc_land": [
+      "kc_land"
+    ],
+    "kc_sprint": [
+      "kc_grass_sprint_loop"
+    ],
+    "kc_stance": [
+      "kc_bamboo_stance_loop"
+    ],
+    "kc_wall_run_l": [
+      "kc_wall_run_left_loop"
+    ],
+    "kc_wall_run_r": [
+      "kc_wall_run_right_loop"
     ]
   },
   "clips": {
@@ -849,6 +882,90 @@
         "baked_root_height"
       ],
       "description": "Phase 3 of 3 in the sword_tg sky-dive combo (follows sword_tg_dive_loop or sword_tg_leap). IMPORTANT: has BAKED vertical hips drop from Y=3.30m down to Y=0.87m — set agentPos.y = groundY at clip start (do not double-translate Y downward or the character sinks underground; match dive end world hips at Y=3.30m via agentOffsetY=2.35m). Breakdown: 0.00-0.20s high-speed inverted plunge driving the sword straight into the ground (impact/sword-plant at 0.20s, peak 0.15s, hand Y=0.99m), 0.20-0.50s suspended inverted handstand balanced on the planted blade (up.y=-1.00, hips Y~2.0m), 0.50-0.85s explosive backflip extraction pulling the blade free (peak 0.58s, upright by 0.85s), 0.90-1.10s heavy deep-crouch touchdown (feet contact ~0.95-1.00s, min hips Y=0.52m at 1.10s), 1.10-1.60s rise back into idle stance (end matches sword_tg_leap(0) at 0.0 deg)."
+    },
+    "kc_takeoff": {
+      "slot": "kc_takeoff",
+      "duration_sec": 0.833,
+      "loop": false,
+      "tags": ["khinh_cong", "qinggong", "jump", "takeoff", "one_shot", "aerial"],
+      "description": "Khinh Cong takeoff: in-place crouch coil (0.00-0.21s, hipsY 0.93->0.60m) launching sharply upright (0.21-0.62s, peak hipsY 1.02m, right arm sweeps high) into kc_ascend_loop poise (0.0 deg seam). End matches kc_ascend_loop(0); start matches kc_land(end)."
+    },
+    "kc_ascend_loop": {
+      "slot": "kc_ascend",
+      "duration_sec": 1.2,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "ascend", "jump", "rising", "loop", "aerial"],
+      "description": "Khinh Cong rising ascent loop (seamless 0.0 deg loop, upright up.y=+1.00, hipsY 0.95..0.99m, right hand raised high, left hand trailing back). Pairs seamlessly with kc_takeoff(end) and kc_double_jump(start/end)."
+    },
+    "kc_double_jump": {
+      "slot": "kc_double_jump",
+      "duration_sec": 0.933,
+      "loop": false,
+      "tags": ["khinh_cong", "qinggong", "double_jump", "air_jump", "one_shot", "aerial"],
+      "description": "Khinh Cong mid-air double jump flourish (in-place hipsY 0.90..1.00m, arms sweep wide at 0.47s). Start and end both match kc_ascend_loop(0) at 0.0 deg for seamless chaining."
+    },
+    "kc_glide_loop": {
+      "slot": "kc_glide",
+      "duration_sec": 2.4,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "glide", "loop", "aerial", "luot_gio"],
+      "description": "Khinh Cong Luot Gio gliding loop (seamless 0.0 deg loop, forward-tilted up.y=+0.81, up.z=+0.59, arms spread wide gently banking). Matches kc_air_dash start/end pose at 0.0 deg."
+    },
+    "kc_air_dash": {
+      "slot": "kc_air_dash",
+      "duration_sec": 0.8,
+      "loop": false,
+      "tags": ["khinh_cong", "qinggong", "air_dash", "dash", "one_shot", "aerial", "combat"],
+      "description": "Khinh Cong mid-air horizontal dash burst (in-place hipsY=0.95m, pitches aggressively forward to up.y=-0.26, up.z=+0.91 with right arm thrust ahead at 0.40s). Start and end match kc_glide_loop(0) at 0.0 deg."
+    },
+    "kc_air_dash_2": {
+      "slot": "custom",
+      "duration_sec": 0.8,
+      "loop": false,
+      "tags": ["khinh_cong", "qinggong", "air_dash", "duplicate"],
+      "description": "Duplicate copy of kc_air_dash (0 differing bone channels in humanoid_anims.glb). Primary runtime slot kc_air_dash uses kc_air_dash."
+    },
+    "kc_fall_loop": {
+      "slot": "kc_fall",
+      "duration_sec": 2.0,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "fall", "descent", "loop", "aerial"],
+      "description": "Khinh Cong controlled upright descent loop (seamless 0.0 deg loop, up.y=+1.00, hipsY 0.93..0.97m, left arm raised for poise). Start matches kc_land(0) at 0.0 deg."
+    },
+    "kc_land": {
+      "slot": "kc_land",
+      "duration_sec": 1.2,
+      "loop": false,
+      "tags": ["khinh_cong", "qinggong", "land", "landing", "one_shot"],
+      "description": "Khinh Cong absorbed landing (starts from kc_fall_loop(0) poise, drops into deep crouch at 0.60s hipsY=0.57m, recovers upright by 1.20s hipsY=0.93m matching kc_takeoff(0))."
+    },
+    "kc_grass_sprint_loop": {
+      "slot": "kc_sprint",
+      "duration_sec": 0.6,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "sprint", "run", "thao_thuong_phi", "loop"],
+      "description": "Khinh Cong Thao Thuong Phi lightness sprint loop (seamless 0.0 deg loop, forward lean up.y=+0.94, up.z=+0.34, hipsY 0.82..0.89m, both arms swept sleekly behind hips to stay clear of equipped swords)."
+    },
+    "kc_bamboo_stance_loop": {
+      "slot": "kc_stance",
+      "duration_sec": 4.0,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "stance", "idle", "perch", "loop"],
+      "description": "Khinh Cong poised stillness balance stance (seamless 0.0 deg loop, upright hipsY 0.93..0.94m, right hand raised high, left hand forward). Ready for rooftop/bamboo perch or skill-channel idling."
+    },
+    "kc_wall_run_left_loop": {
+      "slot": "kc_wall_run_l",
+      "duration_sec": 0.6,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "wall_run", "left", "loop"],
+      "description": "Khinh Cong left-banked wall-run loop (seamless 0.0 deg loop, up.x=-0.53, up.y=+0.81, hipsY 0.84..0.90m). Ready for future wall-run traversal."
+    },
+    "kc_wall_run_right_loop": {
+      "slot": "kc_wall_run_r",
+      "duration_sec": 0.6,
+      "loop": true,
+      "tags": ["khinh_cong", "qinggong", "wall_run", "right", "loop"],
+      "description": "Khinh Cong right-banked wall-run loop (seamless 0.0 deg loop, up.x=+0.53, up.y=+0.81, hipsY 0.84..0.90m). Ready for future wall-run traversal."
     }
   }
 }

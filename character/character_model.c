@@ -161,6 +161,17 @@ static const char *s_slotNames[CHAR_ANIM_COUNT] = {
     [CHAR_ANIM_DEATH] = "DEATH",
     [CHAR_ANIM_SWIM] = "SWIM",
     [CHAR_ANIM_TREAD_WATER] = "TREAD_WATER",
+    [CHAR_ANIM_KC_TAKEOFF] = "KC_TAKEOFF",
+    [CHAR_ANIM_KC_ASCEND] = "KC_ASCEND",
+    [CHAR_ANIM_KC_DOUBLE_JUMP] = "KC_DOUBLE_JUMP",
+    [CHAR_ANIM_KC_GLIDE] = "KC_GLIDE",
+    [CHAR_ANIM_KC_AIR_DASH] = "KC_AIR_DASH",
+    [CHAR_ANIM_KC_FALL] = "KC_FALL",
+    [CHAR_ANIM_KC_LAND] = "KC_LAND",
+    [CHAR_ANIM_KC_SPRINT] = "KC_SPRINT",
+    [CHAR_ANIM_KC_STANCE] = "KC_STANCE",
+    [CHAR_ANIM_KC_WALL_RUN_L] = "KC_WALL_RUN_L",
+    [CHAR_ANIM_KC_WALL_RUN_R] = "KC_WALL_RUN_R",
 };
 
 static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
@@ -194,6 +205,17 @@ static const char *s_keywords[CHAR_ANIM_COUNT][6] = {
     [CHAR_ANIM_DEATH] = {"death", "die", "defeat", NULL},
     [CHAR_ANIM_SWIM] = {"swimming", "swim", NULL},
     [CHAR_ANIM_TREAD_WATER] = {"treading_water", "tread_water", "floating", NULL},
+    [CHAR_ANIM_KC_TAKEOFF] = {"kc_takeoff", NULL},
+    [CHAR_ANIM_KC_ASCEND] = {"kc_ascend_loop", "kc_ascend", NULL},
+    [CHAR_ANIM_KC_DOUBLE_JUMP] = {"kc_double_jump", NULL},
+    [CHAR_ANIM_KC_GLIDE] = {"kc_glide_loop", "kc_glide", NULL},
+    [CHAR_ANIM_KC_AIR_DASH] = {"kc_air_dash", NULL},
+    [CHAR_ANIM_KC_FALL] = {"kc_fall_loop", "kc_fall", NULL},
+    [CHAR_ANIM_KC_LAND] = {"kc_land", NULL},
+    [CHAR_ANIM_KC_SPRINT] = {"kc_grass_sprint_loop", "kc_grass_sprint", NULL},
+    [CHAR_ANIM_KC_STANCE] = {"kc_bamboo_stance_loop", "kc_bamboo_stance", NULL},
+    [CHAR_ANIM_KC_WALL_RUN_L] = {"kc_wall_run_left_loop", "kc_wall_run_left", NULL},
+    [CHAR_ANIM_KC_WALL_RUN_R] = {"kc_wall_run_right_loop", "kc_wall_run_right", NULL},
 };
 
 // -----------------------------------------------------------------------------
@@ -1171,6 +1193,28 @@ bool CharacterModel_LoadEx(const char *meshPath, const char *animBankPath)
         else if (s_slots[CHAR_ANIM_WALK].count > 0)
             AddSlotIndex(CHAR_ANIM_DODGE, s_slots[CHAR_ANIM_WALK].indices[0]);
     }
+    if (s_slots[CHAR_ANIM_KC_TAKEOFF].count == 0 && s_slots[CHAR_ANIM_JUMP].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_TAKEOFF, s_slots[CHAR_ANIM_JUMP].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_ASCEND].count == 0 && s_slots[CHAR_ANIM_JUMP].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_ASCEND, s_slots[CHAR_ANIM_JUMP].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_DOUBLE_JUMP].count == 0 && s_slots[CHAR_ANIM_DODGE].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_DOUBLE_JUMP, s_slots[CHAR_ANIM_DODGE].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_GLIDE].count == 0 && s_slots[CHAR_ANIM_FALL].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_GLIDE, s_slots[CHAR_ANIM_FALL].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_AIR_DASH].count == 0 && s_slots[CHAR_ANIM_DODGE].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_AIR_DASH, s_slots[CHAR_ANIM_DODGE].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_FALL].count == 0 && s_slots[CHAR_ANIM_FALL].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_FALL, s_slots[CHAR_ANIM_FALL].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_LAND].count == 0 && s_slots[CHAR_ANIM_JUMP_DOWN].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_LAND, s_slots[CHAR_ANIM_JUMP_DOWN].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_SPRINT].count == 0 && s_slots[CHAR_ANIM_RUN].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_SPRINT, s_slots[CHAR_ANIM_RUN].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_STANCE].count == 0 && s_slots[CHAR_ANIM_IDLE].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_STANCE, s_slots[CHAR_ANIM_IDLE].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_WALL_RUN_L].count == 0 && s_slots[CHAR_ANIM_RUN].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_WALL_RUN_L, s_slots[CHAR_ANIM_RUN].indices[0]);
+    if (s_slots[CHAR_ANIM_KC_WALL_RUN_R].count == 0 && s_slots[CHAR_ANIM_RUN].count > 0)
+        AddSlotIndex(CHAR_ANIM_KC_WALL_RUN_R, s_slots[CHAR_ANIM_RUN].indices[0]);
     if (s_slots[CHAR_ANIM_HIT].count == 0 && s_slots[CHAR_ANIM_IDLE].count > 0)
     {
         AddSlotIndex(CHAR_ANIM_HIT, s_slots[CHAR_ANIM_IDLE].indices[0]);
@@ -1291,6 +1335,9 @@ static CharacterAnimSlot InferSlotForAnimIndex(int animIdx, CharacterAnimSlot fa
         CHAR_ANIM_HIT, CHAR_ANIM_KNOCKDOWN, CHAR_ANIM_DEATH,
         CHAR_ANIM_CAST, CHAR_ANIM_MEDITATE,
         CHAR_ANIM_JUMP, CHAR_ANIM_JUMP_DOWN, CHAR_ANIM_FALL,
+        CHAR_ANIM_KC_TAKEOFF, CHAR_ANIM_KC_DOUBLE_JUMP, CHAR_ANIM_KC_AIR_DASH,
+        CHAR_ANIM_KC_GLIDE, CHAR_ANIM_KC_ASCEND, CHAR_ANIM_KC_FALL, CHAR_ANIM_KC_LAND,
+        CHAR_ANIM_KC_SPRINT, CHAR_ANIM_KC_WALL_RUN_L, CHAR_ANIM_KC_WALL_RUN_R, CHAR_ANIM_KC_STANCE,
         CHAR_ANIM_SWORD_RUN, CHAR_ANIM_SWORD_WALK, CHAR_ANIM_SWORD_IDLE, CHAR_ANIM_RUN, CHAR_ANIM_WALK, CHAR_ANIM_IDLE};
     for (int i = 0; i < (int)(sizeof(kPriorityOrder) / sizeof(kPriorityOrder[0])); i++)
     {

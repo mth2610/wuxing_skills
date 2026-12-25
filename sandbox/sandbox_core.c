@@ -531,11 +531,47 @@ void UpdateSandbox(PlayerEntity* player, EnemyEntity* enemy, float dt, UIPanelSt
                         PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
         bool isMoving = (inputX != 0.0f || inputZ != 0.0f);
         const Agent *pa = Entity_GetAgent(player->agentId);
+        bool sbAirborne = !player->isFlying &&
+                          (player->jumpCount > 0 ||
+                           (pa && (pa->vState == AGENT_JUMPING || pa->vState == AGENT_RING_OUT_FALLING)));
+        float sbVelY = (pa && (pa->vState == AGENT_JUMPING || pa->vState == AGENT_RING_OUT_FALLING))
+                           ? pa->velocity.y
+                           : player->zVelocity;
+
+        static bool s_sbPrevAirborne = false;
+        static int s_sbPrevJumpCount = 0;
+        if (player->jumpCount == 1 && s_sbPrevJumpCount == 0) {
+            CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_TAKEOFF, 0.56f);
+        } else if (player->jumpCount == 2 && s_sbPrevJumpCount < 2) {
+            CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_DOUBLE_JUMP, 0.68f);
+        } else if (player->isDashing && sbAirborne &&
+                   player->anim.currentSlot != CHAR_ANIM_KC_AIR_DASH &&
+                   (!player->anim.oneShotActive ||
+                    player->anim.currentSlot == CHAR_ANIM_KC_TAKEOFF ||
+                    player->anim.currentSlot == CHAR_ANIM_KC_DOUBLE_JUMP)) {
+            CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_AIR_DASH, 0.52f);
+        } else if (s_sbPrevAirborne && !sbAirborne && !player->isFlying && !player->anim.oneShotActive) {
+            CharacterModel_TriggerTimed(&player->anim, CHAR_ANIM_KC_LAND, 0.72f);
+        }
+        s_sbPrevAirborne = sbAirborne;
+        s_sbPrevJumpCount = player->jumpCount;
+
+        if (player->anim.currentSlot == CHAR_ANIM_KC_LAND && player->anim.oneShotActive) {
+            if (jumpPressed || dashPressed || attackPressed ||
+                (isMoving && CharacterModel_GetOneShotProgress(&player->anim) >= 0.22f)) {
+                player->anim.oneShotActive = false;
+            }
+        }
+
         CharacterAnimSlot locoSlot = hasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
-        if (pa && (pa->vState == AGENT_JUMPING || pa->vState == AGENT_RING_OUT_FALLING)) {
-            locoSlot = (pa->velocity.y > 0.25f) ? CHAR_ANIM_JUMP : CHAR_ANIM_FALL;
+        if (sbAirborne) {
+            bool gliding = (sbVelY < -0.15f && IsKeyDown(KEY_SPACE));
+            locoSlot = gliding ? CHAR_ANIM_KC_GLIDE
+                               : ((sbVelY > 0.25f) ? CHAR_ANIM_KC_ASCEND : CHAR_ANIM_KC_FALL);
         } else if (pa && pa->isMeditating) {
             locoSlot = CHAR_ANIM_MEDITATE;
+        } else if (player->isDashing) {
+            locoSlot = CHAR_ANIM_KC_SPRINT;
         } else if (isMoving) {
             locoSlot = hasSword ? CHAR_ANIM_SWORD_RUN : CHAR_ANIM_RUN;
         }

@@ -372,6 +372,7 @@ static const VoHocSkillDef kVoHocSkills[] = {
 #include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu_codex.inl"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen_codex.inl"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen_codex.inl"
+#include "skills/wood/kho_moc_kiem_phap/kho_moc_kiem_phap_codex.inl"
 };
 
 static const int kVoHocSkillCount = (int)(sizeof(kVoHocSkills) / sizeof(kVoHocSkills[0]));
@@ -403,6 +404,7 @@ const char *VoHoc_GetSetName(VoHocSetId setId) {
         case VH_SET_NGU_HANH_QUYEN: return "Ngũ Hành Quyền";
         case VH_SET_TRIEU_VU_QUYEN: return "Triều Vũ Quyền";
         case VH_SET_THAP_HOAN_VU_DIEU: return "Thập Hoàn Vũ Điệu";
+        case VH_SET_KHO_MOC_KIEM_PHAP: return "Khô Mộc Kiếm Pháp";
         default: return "Cơ Bản";
     }
 }

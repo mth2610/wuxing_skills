@@ -23,6 +23,9 @@ static double s_quangHanResetLastTime[MAX_AGENTS];
 /* Per-agent ICD for Thập Hoàn Vũ Điệu Tiểu Thành (6s) & Đại Thành (10s) */
 static double s_thapHoanLastTime[MAX_AGENTS];
 static double s_baoPhaResetLastTime[MAX_AGENTS];
+/* Per-agent ICD for Khô Mộc Kiếm Pháp Tiểu Thành (6s) & Đại Thành (10s) */
+static double s_khoMocLastTime[MAX_AGENTS];
+static double s_truyThienResetLastTime[MAX_AGENTS];
 
 int VoHoc_GetAgentSetTier(int agentId, VoHocSetId setId) {
     const Agent *a = Entity_GetAgent(agentId);
@@ -436,6 +439,81 @@ float VoHoc_OnBaoPhaConsume(int casterId, int targetId, int baoPhaSkillIndex, fl
                 s_baoPhaResetLastTime[casterId] = now;
                 float baseCd = Skill_GetCooldown(baoPhaSkillIndex);
                 SkillManager_TriggerCooldown(baoPhaSkillIndex, casterId, baseCd * 0.60f);
+            }
+        }
+    }
+    return bonusDmg;
+}
+
+bool VoHoc_ApplyDryWoodMark(int casterId, int targetId, int stacks) {
+    if (stacks <= 0) return false;
+    int tier = VoHoc_GetAgentSetTier(casterId, VH_SET_KHO_MOC_KIEM_PHAP);
+    float duration = (tier >= VO_HOC_TIER_MINOR_COUNT) ? 6.0f : 4.5f;
+
+    /* Tương Sinh: Thủy (0) -> Mộc (1): consume Water mark for +1 Khô Ấn & +4 Mana */
+    int bonus = 0;
+    if (Entity_GetMarkStacks(targetId, 0) > 0) {
+        Entity_ConsumeMarks(targetId, 0);
+        Entity_RestoreMana(casterId, 4.0f);
+        bonus = 1;
+    }
+
+    int total = Entity_AddMark(targetId, 1, stacks + bonus, 3, duration);
+    if (total >= 3) {
+        Entity_ConsumeMarks(targetId, 1);
+        Entity_ApplyRoot(targetId, 0.95f);
+        Entity_ApplyStatus(targetId, STATUS_BLEED, 1.5f, 3.0f, casterId); /* 4.5 HP Bleed */
+        Entity_SetMarkImmune(targetId, 1, 3.0f);
+
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            VFX_FoliageSpawnParams lp = VFX_FoliageSpawnParams_Default();
+            lp.kind            = BOTANICAL_KIND_LEAF;
+            lp.leafShape       = WOOD_LEAF_SHAPE_MAPLE;
+            lp.style           = WOOD_VINE_STYLE_GOLDEN_AMBER;
+            lp.origin          = (Vector3){ tgt->position.x, tgt->position.y + 0.65f, tgt->position.z };
+            lp.radius          = 0.55f;
+            lp.count           = 12;
+            lp.attached        = false;
+            lp.initialVelocity = (Vector3){ 0.0f, 1.4f, 0.0f };
+            lp.velocitySpread  = 1.5f;
+            lp.mass            = 0.0f;
+            lp.size            = 0.12f;
+            lp.growth          = 1.0f;
+            lp.lifetime        = 2.6f;
+            lp.bodyMaterial    = BODY_LAMINA_LEAF_DRY;
+            VFX_FoliageSystem_SpawnCluster(&lp);
+        }
+
+        if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_khoMocLastTime[casterId] <= 0.0 || (now - s_khoMocLastTime[casterId]) >= 6.0) {
+                s_khoMocLastTime[casterId] = now;
+                Entity_RestoreMana(casterId, 8.0f);
+                Entity_AddModifier(casterId, 1.18f, 2.0f);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+float VoHoc_OnTruyThienConsume(int casterId, int targetId, int truyThienSkillIndex, float *outMult) {
+    int consumed = Entity_ConsumeMarks(targetId, 1);
+    if (consumed > 3) consumed = 3;
+    if (outMult) {
+        *outMult = 1.0f + 0.10f * (float)consumed;
+    }
+    float bonusDmg = 0.0f;
+    if (consumed >= 3 &&
+        VoHoc_GetAgentSetTier(casterId, VH_SET_KHO_MOC_KIEM_PHAP) >= VO_HOC_TIER_MAJOR_COUNT) {
+        bonusDmg = 10.0f;
+        if (casterId >= 0 && casterId < MAX_AGENTS) {
+            double now = GetTime();
+            if (s_truyThienResetLastTime[casterId] <= 0.0 || (now - s_truyThienResetLastTime[casterId]) >= 10.0) {
+                s_truyThienResetLastTime[casterId] = now;
+                float baseCd = Skill_GetCooldown(truyThienSkillIndex);
+                SkillManager_TriggerCooldown(truyThienSkillIndex, casterId, baseCd * 0.60f);
             }
         }
     }

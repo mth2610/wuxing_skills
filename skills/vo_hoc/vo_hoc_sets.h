@@ -101,6 +101,19 @@ bool VoHoc_ApplyRingMark(int casterId, int targetId, int stacks);
  *   damage and cuts Thập Hoàn Bạo Phá cooldown by 40% (10s ICD). */
 float VoHoc_OnBaoPhaConsume(int casterId, int targetId, int baoPhaSkillIndex, float *outMult);
 
+/* Khô Mộc Kiếm Pháp (Hệ Mộc): adds `stacks` of Khô Ấn (element 1, duration 4.5s / 6.0s Tiểu Thành).
+ * - Tương Sinh (Thủy -> Mộc): if target has Water mark (0), consumes it for +1 Khô Ấn & +4 Mana.
+ * - At 3 stacks (Khô Đằng Trói Hồn): triggers 0.95s Root + 4.5 HP Bleed (3.0s), clears stacks,
+ *   sets 3.0s immunity, and scatters a gentle swirl of dry leaves.
+ * - Tiểu Thành (>= 4 pieces) — Lạc Diệp Quy Căn: restores 8 Mana & +18% Haste for 2.0s (6s ICD). */
+bool VoHoc_ApplyDryWoodMark(int casterId, int targetId, int stacks);
+
+/* Lạc Diệp Trụy Thiên finisher hook: consumes all Khô Ấn on target.
+ * - Base: +10% damage multiplier per stack consumed (max +30%).
+ * - Đại Thành (7/7 pieces) — Khô Mộc Trụy Thiên: if >= 3 stacks consumed, adds +10 severance
+ *   damage and cuts Lạc Diệp Trụy Thiên cooldown by 40% (10s ICD). */
+float VoHoc_OnTruyThienConsume(int casterId, int targetId, int truyThienSkillIndex, float *outMult);
+
 #ifdef __cplusplus
 }
 #endif
