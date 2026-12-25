@@ -789,9 +789,10 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         const float bx = clump->position.x + radX * collarRadius;
         const float bz = clump->position.z + radZ * collarRadius;
 
-        // Cohesive wind-stream clump spread (48-58% radial rosette + 42-52% wind-flow alignment)
-        float flowBias = (archetype == 0) ? (0.42f + 0.10f * (1.0f - diskFrac))
-                                          : (0.48f + 0.12f * (1.0f - diskFrac));
+        // Organic botanical rosette spread (66-76% radial fountain + 24-34% gentle flow cohesion)
+        // so clumps blossom naturally instead of looking uniformly combed flat.
+        float flowBias = (archetype == 0) ? (0.24f + 0.08f * (1.0f - diskFrac))
+                                          : (0.28f + 0.08f * (1.0f - diskFrac));
         if (ctx->biomeForm == 1)
             flowBias *= 0.42f; // Xeric tussocks splay radially like spiny cushions
         else if (ctx->biomeForm == 2)
@@ -862,9 +863,9 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         height = clumpBase * bladeMul;
 
         // Graceful cantilevered posture stratified by tier:
-        // hero spires sweep into a smooth, kink-free fountain arc; basal shoots fan softly outward.
-        float leanFactor = 0.54f - 0.16f * tierNorm + 0.12f * bHash;
-        float droopFactor = 0.08f + 0.10f * tierNorm + 0.06f * bHash3;
+        // upright basal & mid shoots hold lush depth while hero spires arch in silky fountains.
+        float leanFactor = 0.44f - 0.14f * tierNorm + 0.14f * bHash;
+        float droopFactor = 0.07f + 0.11f * tierNorm + 0.06f * bHash3;
         if (ctx->biomeForm == 1)
         {
             leanFactor *= 0.86f;

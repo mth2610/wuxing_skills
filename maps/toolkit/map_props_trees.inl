@@ -1333,7 +1333,8 @@ static void Tree_EmitConiferBough(TreeMeshBuilder *b, Vector3 origin, float yaw,
 }
 
 static void Tree_EmitLeafBlade(TreeMeshBuilder *b, Vector3 root, Vector3 dir, Vector3 up,
-                               float length, float width, TreeAtlasCell cell, float rank,
+                               float length, float width, TreeAtlasCell cell,
+                               const TreeCanopyLobe *lobe, float rank,
                                float shell, Color base, Color tip, bool folded)
 {
     const Vector3 right = Vector3Normalize(Vector3CrossProduct(up, dir));
@@ -1349,6 +1350,10 @@ static void Tree_EmitLeafBlade(TreeMeshBuilder *b, Vector3 root, Vector3 dir, Ve
     const float v0 = shellBucket + (rect.y + rect.height - 8.0f) / TREE_ATLAS_H;
     const float v1 = shellBucket + (rect.y + 8.0f) / TREE_ATLAS_H;
     const int halves = folded ? 2 : 1;
+    const float lobeBlend = (lobe && lobe->normalBlend > 0.01f) ? lobe->normalBlend : 0.0f;
+    const float invRx = lobe ? (1.0f / fmaxf(lobe->rx, 0.05f)) : 1.0f;
+    const float invRy = lobe ? (1.0f / fmaxf(lobe->ry, 0.05f)) : 1.0f;
+    const float invRz = lobe ? (1.0f / fmaxf(lobe->rz, 0.05f)) : 1.0f;
 
     Vector3 p[3][2];
     Vector3 n[3];
@@ -1361,7 +1366,31 @@ static void Tree_EmitLeafBlade(TreeMeshBuilder *b, Vector3 root, Vector3 dir, Ve
                                        Vector3Scale(normal, -0.28f * width * fabsf(span)));
         p[i][0] = Vector3Add(baseCenter, edge);
         p[i][1] = Vector3Add(tipCenter, Vector3Add(edge, Vector3Scale(normal, width * span * 0.22f)));
-        n[i] = Vector3Normalize(Vector3Add(normal, Vector3Scale(right, 0.76f * span)));
+        Vector3 nGeom = Vector3Normalize(Vector3Add(normal, Vector3Scale(right, 0.76f * span)));
+        if (nGeom.y < 0.0f)
+            nGeom = Vector3Scale(nGeom, -1.0f);
+        if (lobeBlend > 0.01f)
+        {
+            const Vector3 midP = Vector3Scale(Vector3Add(p[i][0], p[i][1]), 0.5f);
+            const Vector3 rel = {
+                (midP.x - lobe->center.x) * invRx,
+                (midP.y - lobe->center.y) * invRy + 0.08f,
+                (midP.z - lobe->center.z) * invRz};
+            const float relSq = Vector3LengthSqr(rel);
+            if (relSq > 1e-4f)
+            {
+                const Vector3 nLobe = Vector3Scale(rel, 1.0f / sqrtf(relSq));
+                const Vector3 blended = Vector3Lerp(nGeom, nLobe, lobeBlend * 0.82f);
+                const float bSq = Vector3LengthSqr(blended);
+                nGeom = (bSq > 1e-6f) ? Vector3Scale(blended, 1.0f / sqrtf(bSq)) : nLobe;
+            }
+        }
+        else
+        {
+            const Vector3 lifted = Vector3Add(nGeom, (Vector3){0.0f, 0.14f, 0.0f});
+            nGeom = Vector3Normalize(lifted);
+        }
+        n[i] = nGeom;
         const float u = u0 + (u1 - u0) * column;
         uv[i][0] = (Vector2){u, v0};
         uv[i][1] = (Vector2){u, v1};
@@ -1398,8 +1427,10 @@ static void Tree_EmitLeafSpray(TreeMeshBuilder *b, Vector3 origin, float yaw, fl
     const bool birch = cell == TREE_CELL_BIRCH_SPRIG;
     const int pairs = trailing ? 8 : (acacia ? 7 : 5);
     const int stride = (lod == 0) ? 1 : ((lod == 1) ? 2 : 4);
-    const float sizeGain = (lod == 0) ? 1.0f : ((lod == 1) ? 1.22f : 1.42f);
-    const float bladeLength = flower ? 0.29f : (acacia ? 0.21f : (willow ? 0.36f : (bamboo ? 0.38f : 0.35f)));
+    const float sizeGain = bamboo
+        ? ((lod == 0) ? 1.0f : ((lod == 1) ? 1.26f : 1.52f))
+        : ((lod == 0) ? 1.0f : ((lod == 1) ? 1.24f : 1.48f));
+    const float bladeLength = flower ? 0.29f : (acacia ? 0.21f : (willow ? 0.36f : (bamboo ? 0.40f : 0.33f)));
     const float bladeRatio = flower ? 1.06f : (bamboo ? 0.20f : (willow ? 0.27f : (birch ? 0.62f : 0.63f)));
     float sy, cy, sp, cp;
     Nature_FastSinCos(yaw, &sy, &cy);
@@ -1453,7 +1484,7 @@ static void Tree_EmitLeafSpray(TreeMeshBuilder *b, Vector3 origin, float yaw, fl
                 z.a = a.a;
             }
             const bool folded = lod == 0 && !flower && !bamboo && !willow && !acacia && (pair & 1);
-            Tree_EmitLeafBlade(b, start, direction, leafUp, size, size * bladeRatio, cell, leafRank, shell, a, z, folded);
+            Tree_EmitLeafBlade(b, start, direction, leafUp, size, size * bladeRatio, cell, lobe, leafRank, shell, a, z, folded);
         }
     }
 }
@@ -1822,70 +1853,96 @@ static void Tree_BuildBonsaiPine(TreeMeshBuilder *b, TreeSkeleton *sk, MapTreeAr
 static void Tree_BuildBambooGrove(TreeMeshBuilder *b, TreeSkeleton *sk, int lod, unsigned int *rng)
 {
     const int culmSides = (lod == 0) ? 7 : (lod == 1 ? 5 : 4);
-    const Color culmBase = {66, 85, 44, 255};
-    const Color culmUpper = {110, 137, 72, 255};
-    const Color nodeRing = {59, 73, 37, 255};
-    const Color nodeLip = {147, 157, 92, 255};
-    const Color leafCore = {36, 74, 38, 255};
-    const Color leafTip = {108, 158, 72, 255};
+    const Color culmBasePal[6] = {
+        {38, 62, 30, 255}, {46, 68, 32, 255}, {34, 58, 32, 255},
+        {52, 72, 34, 255}, {40, 64, 29, 255}, {44, 66, 33, 255}};
+    const Color culmUpperPal[6] = {
+        {82, 114, 52, 255}, {94, 122, 56, 255}, {76, 108, 54, 255},
+        {104, 128, 60, 255}, {86, 116, 54, 255}, {80, 112, 56, 255}};
+    const Color nodeRing = {32, 48, 22, 255};
+    const Color nodeLip = {152, 162, 108, 255};
+    const Color leafCore = {26, 54, 28, 255};
+    const Color leafTip = {86, 124, 54, 255};
 
-    const int culms = 5;
-    const float ox[5] = {0.00f, 0.42f, -0.34f, 0.22f, -0.44f};
-    const float oz[5] = {0.00f, 0.28f, 0.36f, -0.38f, -0.22f};
-    const float hs[5] = {7.8f, 6.9f, 6.1f, 7.3f, 5.4f};
-    const float lx[5] = {0.95f, -0.82f, 0.65f, 0.72f, -0.68f};
-    const float lz[5] = {0.38f, 0.56f, -0.74f, -0.52f, 0.44f};
+    // Six staggered slender culms rising cleanly through the open lower half and arching
+    // gracefully outward into airy, separated feathery weeping bamboo fronds above.
+    const int culms = 6;
+    const float ox[6] = {0.02f, 0.36f, -0.32f, 0.24f, -0.40f, -0.06f};
+    const float oz[6] = {0.02f, 0.24f, 0.32f, -0.34f, -0.18f, 0.42f};
+    const float hs[6] = {8.8f, 7.7f, 6.9f, 8.2f, 6.1f, 7.2f};
+    const float lx[6] = {2.05f, -1.85f, 1.56f, 1.72f, -1.68f, -0.82f};
+    const float lz[6] = {0.92f, 1.32f, -1.72f, -1.26f, 1.06f, 1.82f};
 
     for (int c = 0; c < culms; c++)
     {
-        const int segs = (lod == 0) ? 10 : 6;
+        const int segs = (lod == 0) ? 9 : ((lod == 1) ? 6 : 5);
         Vector3 pts[12];
         float rads[12];
-        const float baseR = 0.086f - (float)c * 0.007f;
+        const float baseR = 0.066f - (float)c * 0.0040f;
         const float invSegs = 1.0f / (float)segs;
         for (int s = 0; s <= segs; s++)
         {
             const float t = (float)s * invSegs;
-            const float bow = t * t * (0.45f + 0.55f * t);
+            const float bow = t * t * (0.34f + 0.66f * t);
+            const float archDrop = (t > 0.70f) ? ((t - 0.70f) * (t - 0.70f) * 2.5f) : 0.0f;
             pts[s] = (Vector3){
                 ox[c] + lx[c] * bow,
-                -0.18f + hs[c] * t,
+                -0.18f + hs[c] * t - archDrop,
                 oz[c] + lz[c] * bow};
-            rads[s] = baseR * (1.0f - t * 0.62f);
+            rads[s] = baseR * (1.0f - t * 0.72f);
         }
-        Tree_SweepBranchSpline(b, pts, rads, segs + 1, culmSides, culmBase, culmUpper,
-                               0.05f, 0.85f, 0.0f, 1.0f, 0, 0.16f, 4.0f, true);
+        Tree_SweepBranchSpline(b, pts, rads, segs + 1, culmSides, culmBasePal[c], culmUpperPal[c],
+                               0.04f, 0.90f, 0.0f, 1.0f, 0, 0.14f, 4.0f, true);
 
         if (lod <= 1)
         {
             for (int s = 1; s < segs; s++)
             {
-                const Vector3 nPts[] = {Vector3Lerp(pts[s - 1], pts[s], 0.955f),
-                                        Vector3Lerp(pts[s - 1], pts[s], 0.989f), pts[s]};
-                const float nRad[] = {rads[s] * 1.08f, rads[s] * 1.16f, rads[s] * 1.02f};
+                const Vector3 nPts[] = {Vector3Lerp(pts[s - 1], pts[s], 0.952f),
+                                        Vector3Lerp(pts[s - 1], pts[s], 0.988f), pts[s]};
+                const float nRad[] = {rads[s] * 1.10f, rads[s] * 1.20f, rads[s] * 1.03f};
                 const float t = (float)s * invSegs;
                 Tree_SweepBranchSpline(b, nPts, nRad, 3, culmSides, nodeRing, nodeLip,
                                        t * 0.80f, t * 0.82f, t, t + 0.02f, 1, 0.0f, 0.0f, false);
             }
         }
 
-        const Vector3 lobeCtr = {ox[c] + lx[c] * 0.68f, hs[c] * 0.72f, oz[c] + lz[c] * 0.68f};
-        const int lobeIdx = TreeSkeleton_AddLobe(sk, lobeCtr, 1.35f, hs[c] * 0.34f, 1.35f,
-                                                 0.55f, TREE_CELL_BAMBOO_FAN, leafCore, leafTip);
+        const Vector3 lobeCtr = {ox[c] + lx[c] * 0.78f, hs[c] * 0.78f, oz[c] + lz[c] * 0.78f};
+        const int lobeIdx = TreeSkeleton_AddLobe(sk, lobeCtr, 1.80f, hs[c] * 0.28f, 1.80f,
+                                                 0.60f, TREE_CELL_BAMBOO_FAN, leafCore, leafTip);
 
-        for (int branch = 0; branch < 8; branch++)
+        const float leanYaw = atan2f(lx[c], lz[c]);
+        const int branchCount = (lod == 2) ? 5 : 7;
+        for (int branch = 0; branch < branchCount; branch++)
         {
-            const float t = 0.46f + 0.071f * (float)branch;
-            const float bow = t * t * (0.45f + 0.55f * t);
-            const Vector3 start = {ox[c] + lx[c] * bow, -0.18f + hs[c] * t, oz[c] + lz[c] * bow};
-            const float yaw = (float)c * 1.35f + (float)branch * 2.40f + (Tree_NextRand(rng) - 0.5f) * 0.38f;
-            const float length = 0.72f + Tree_NextRand(rng) * 0.34f;
-            const float rank = 0.18f + Tree_NextRand(rng) * 0.68f;
+            const float bf = (float)branch / (float)(branchCount - 1);
+            // Keep lower 54% of stalks clean & visible; cluster feathery fronds along the upper arch.
+            const float t = 0.54f + 0.42f * bf;
+            const float bow = t * t * (0.34f + 0.66f * t);
+            const float archDrop = (t > 0.70f) ? ((t - 0.70f) * (t - 0.70f) * 2.5f) : 0.0f;
+            const Vector3 start = {ox[c] + lx[c] * bow, -0.18f + hs[c] * t - archDrop, oz[c] + lz[c] * bow};
+            const float spiral = (float)c * 1.45f + (float)branch * 2.48f + (Tree_NextRand(rng) - 0.5f) * 0.42f;
+            const float yaw = (bf > 0.55f) ? (leanYaw + ((branch & 1) ? 0.68f : -0.68f) + (Tree_NextRand(rng) - 0.5f) * 0.48f)
+                                           : spiral;
+            const float crownSpan = 0.74f + 0.36f * sinf(bf * PI) + Tree_NextRand(rng) * 0.24f;
+            const float droop = 0.32f + 0.26f * bf;
+            const float rank = 0.14f + Tree_NextRand(rng) * 0.72f;
             const float flex = fminf(0.96f, t + 0.08f);
-            Tree_EmitLeafSpray(b, start, yaw, -0.14f, length, 0.22f, &sk->lobes[lobeIdx], rank,
+            Tree_EmitLeafSpray(b, start, yaw, -0.02f + 0.28f * bf, crownSpan, droop, &sk->lobes[lobeIdx], rank,
                                flex, lod, *rng);
-            Tree_EmitLeafSpray(b, start, yaw + 1.11f, 0.28f, length * 0.80f, 0.24f, &sk->lobes[lobeIdx], rank,
+            Tree_EmitLeafSpray(b, start, yaw + 1.32f, 0.28f + 0.24f * bf, crownSpan * 0.82f, droop * 1.18f, &sk->lobes[lobeIdx], rank,
                                flex, lod, Nature_HashU32(*rng));
+        }
+
+        // Graceful weeping apical plume at the arching tip of every culm
+        const Vector3 tip = pts[segs];
+        const int tipSprays = (lod == 2) ? 2 : 3;
+        for (int ts = 0; ts < tipSprays; ts++)
+        {
+            const float tyaw = leanYaw + ((float)ts - 0.5f * (float)(tipSprays - 1)) * 0.88f;
+            Tree_EmitLeafSpray(b, tip, tyaw, 0.44f + 0.12f * (float)ts, 0.96f, 0.48f,
+                               &sk->lobes[lobeIdx], 0.74f + 0.08f * (float)ts, 0.96f, lod,
+                               Nature_HashU32(*rng + (unsigned int)(c * 97 + ts * 31)));
         }
     }
 
@@ -1994,15 +2051,17 @@ static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
 {
     // A low camera sees mostly blade edges. Keep a nested set of tilted
     // leaves in the crown even after the fine terminal twigs disappear.
-    const int leafCount = 480;
+    // Sculpt outer-shell fullness at refined botanical leaf scale on LOD0,
+    // compensating coverage on LOD1/LOD2 so distant hillside canopies stay lush.
+    const int leafCount = 520;
     const int stride = 1 << lod;
-    const float lengthGain = lod == 0 ? 1.0f : lod == 1 ? 1.15f : 1.36f;
+    const float lengthGain = lod == 0 ? 1.0f : lod == 1 ? 1.28f : 1.62f;
     for (int i = 0; i < leafCount; i += stride)
     {
         unsigned int h = Nature_HashU32(seed + (unsigned int)i * 0x9e3779b9u);
         const float vertical = Tree_NextRand(&h) * 2.0f - 1.0f;
         const float azimuth = 2.0f * PI * Tree_NextRand(&h);
-        const float radius = cbrtf(Tree_NextRand(&h));
+        const float radius = powf(Tree_NextRand(&h), 0.28f);
         const float planar = radius * sqrtf(fmaxf(0.0f, 1.0f - vertical * vertical));
         float sine, cosine;
         Nature_FastSinCos(azimuth, &sine, &cosine);
@@ -2013,19 +2072,20 @@ static void Tree_EmitValleyCrown(TreeMeshBuilder *b, const TreeCanopyLobe *lobe,
         };
         const float heading = azimuth + (Tree_NextRand(&h) - 0.5f) * 2.83f;
         Nature_FastSinCos(heading, &sine, &cosine);
-        const float pitch = 1.65f * (Tree_NextRand(&h) - 0.52f) + 0.55f * vertical;
+        const float pitch = 1.45f * (Tree_NextRand(&h) - 0.52f) + 0.48f * vertical;
         const Vector3 forward = Vector3Normalize((Vector3){cosine, pitch, sine});
-        const float roll = (Tree_NextRand(&h) - 0.5f) * 2.10f;
+        const float roll = (Tree_NextRand(&h) - 0.5f) * 1.95f;
         const Vector3 up = Vector3Normalize((Vector3){-sine * roll, 1.0f, cosine * roll});
-        const float length = (0.37f + 0.24f * Tree_NextRand(&h)) * lengthGain;
-        const float shade = 0.23f + 0.45f * (vertical * 0.5f + 0.5f) + 0.19f * Tree_NextRand(&h);
-        Color base = Tree_LerpColor(lobe->colCore, lobe->colTip, shade);
-        Color tip = Tree_LerpColor(lobe->colCore, lobe->colTip, shade + 0.13f);
+        const float length = (0.28f + 0.16f * Tree_NextRand(&h)) * lengthGain;
+        const float shell01 = Clamp(radius * 0.58f + MapMath_SmoothStep01(-1.0f, 1.0f, vertical) * 0.42f, 0.0f, 1.0f);
+        const float shade = 0.20f + 0.56f * shell01 + 0.18f * Tree_NextRand(&h);
+        Color base = Tree_LerpColor(lobe->colCore, lobe->colTip, Clamp(shade, 0.0f, 1.0f));
+        Color tip = Tree_LerpColor(lobe->colCore, lobe->colTip, Clamp(shade + 0.16f, 0.0f, 1.0f));
         base.a = (unsigned char)(144.0f + 45.0f * radius);
         tip.a = (unsigned char)(base.a + 18u);
         Tree_EmitLeafBlade(b, origin, forward, up, length, length * 0.64f,
-                           TREE_CELL_OAK_BROADLEAF, 0.36f + 0.36f * Tree_NextRand(&h),
-                           radius, base, tip, lod == 0 && radius > 0.80f);
+                           TREE_CELL_OAK_BROADLEAF, lobe, 0.36f + 0.36f * Tree_NextRand(&h),
+                           shell01, base, tip, lod == 0 && radius > 0.82f);
     }
 }
 
@@ -2056,18 +2116,18 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
                                  : (isBirch ? TREE_CELL_BIRCH_SPRIG
                                             : (isAcacia ? TREE_CELL_ACACIA_LEAFLET : TREE_CELL_OAK_BROADLEAF));
 
-    const Color colCore = isValley ? (Color){43, 67, 41, 255} : isPeach ? (Color){176, 82, 118, 255}
+    const Color colCore = isValley ? (Color){32, 56, 28, 255} : isPeach ? (Color){176, 82, 118, 255}
                                   : (isFrosted ? (Color){168, 108, 42, 255}
                                                : (isAcacia ? (Color){84, 96, 46, 255}
-                                                           : (isBirch ? (Color){66, 114, 48, 255}
-                                                                      : (Color){44, 88, 42, 255})));
-    const Color colTip = isValley ? (Color){102, 130, 73, 255} : isPeach ? (Color){255, 206, 224, 255}
+                                                           : (isBirch ? (Color){54, 96, 42, 255}
+                                                                      : (Color){34, 68, 32, 255})));
+    const Color colTip = isValley ? (Color){102, 134, 60, 255} : isPeach ? (Color){255, 206, 224, 255}
                                  : (isFrosted ? (Color){248, 194, 96, 255}
                                               : (isAcacia ? (Color){174, 182, 92, 255}
-                                                          : (isBirch ? (Color){164, 218, 104, 255}
-                                                                     : (Color){126, 188, 82, 255})));
+                                                          : (isBirch ? (Color){142, 188, 86, 255}
+                                                                     : (Color){112, 156, 66, 255})));
 
-    const float trunkH = isValley ? 4.1f : isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
+    const float trunkH = isValley ? 3.55f : isBirch ? 6.8f : (isAcacia ? 2.6f : (isPeach ? 3.2f : (isDead ? 4.4f : 3.5f)));
     const float baseR = isBirch ? 0.22f : (isAcacia ? 0.28f : (isPeach ? 0.34f : (isDead ? 0.38f : 0.42f)));
     const int rings = isDead ? ((lod == 0) ? 9 : 6) : 7;
     Vector3 spine[10];
@@ -2109,7 +2169,8 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     for (int i = 0; i < primaryCount; i++)
     {
         const float frac = (float)i / (float)(primaryCount > 1 ? primaryCount - 1 : 1);
-        const float tTrunk = isBirch ? (0.34f + frac * 0.54f) : (0.58f + frac * 0.40f);
+        const float tTrunk = isBirch ? (0.34f + frac * 0.54f)
+                                     : (isValley ? (0.48f + frac * 0.48f) : (0.58f + frac * 0.40f));
         int idx0 = (int)(tTrunk * (float)(rings - 1));
         if (idx0 >= rings - 1)
             idx0 = rings - 2;
@@ -2136,10 +2197,10 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
         const float r1Base = fmaxf(0.055f, rParent * 0.64f);
         const float r1Tip = fmaxf(0.024f, r1Base * 0.36f);
 
-        const float lobeRX = isValley ? 1.72f : isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.52f));
-        const float lobeRY = isValley ? 1.54f : isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.12f));
-        const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){(mid.x + tip.x) * 0.5f, tip.y + lobeRY * 0.22f, (mid.z + tip.z) * 0.5f},
-                                                 lobeRX, lobeRY, lobeRX, 0.76f, leafCell, colCore, colTip);
+        const float lobeRX = isValley ? 1.92f : isAcacia ? 1.65f : (isBirch ? 1.15f : (isPeach ? 1.38f : 1.58f));
+        const float lobeRY = isValley ? 1.52f : isAcacia ? 0.56f : (isBirch ? 1.05f : (isPeach ? 0.96f : 1.16f));
+        const int lobeIdx = TreeSkeleton_AddLobe(sk, (Vector3){(mid.x + tip.x) * 0.5f, tip.y + lobeRY * 0.16f, (mid.z + tip.z) * 0.5f},
+                                                 lobeRX, lobeRY, lobeRX, 0.78f, leafCell, colCore, colTip);
 
         Tree_BuildCurvedLimb(b, sk, orig, mid, tip, r1Base, r1Tip, (lod == 0) ? 5 : 3, boughSides,
                              barkA, barkB, 0.20f + frac * 0.14f, 0.48f + frac * 0.16f,
@@ -2187,10 +2248,10 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
 
     const Vector3 topP = spine[rings - 1];
     const int topLobe = TreeSkeleton_AddLobe(sk, (Vector3){topP.x, topP.y + (isAcacia ? 0.65f : 1.35f), topP.z},
-                                             isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
-                                             isAcacia ? 0.58f : 1.15f,
-                                             isAcacia ? 1.85f : (isBirch ? 1.15f : 1.55f),
-                                             0.78f, leafCell, colCore, colTip);
+                                             isValley ? 1.82f : (isAcacia ? 1.85f : (isBirch ? 1.15f : 1.60f)),
+                                             isValley ? 1.34f : (isAcacia ? 0.58f : 1.15f),
+                                             isValley ? 1.82f : (isAcacia ? 1.85f : (isBirch ? 1.15f : 1.60f)),
+                                             0.80f, leafCell, colCore, colTip);
     if (!isBirch)
     {
         for (int u = 0; u < 3; u++)
@@ -3635,7 +3696,7 @@ static void Landmark_Crown(TreeMeshBuilder *tree, Vector3 center, float radius, 
                 root.a = (unsigned char)(255.0f * Clamp((base.y - 0.35f) * 0.12f, 0, 0.88f));
                 tip.a = 242;
                 Tree_EmitLeafBlade(tree, base, Vector3Normalize(d), up, size * cover, width * cover,
-                                   TREE_CELL_ACACIA_LEAFLET, Tree_UnitHash(f + 7u), t, root, tip,
+                                   TREE_CELL_ACACIA_LEAFLET, NULL, Tree_UnitHash(f + 7u), t, root, tip,
                                    tree->instanceLod == 1 && k >= 6);
             } else {
                 Landmark_Leaf(tree, base, Vector3Normalize(d), up, size, width, root, tip, k >= 6);

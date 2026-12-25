@@ -408,22 +408,30 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     }
 
     float bladeHash = fract(float(localBlade) * 0.6180339 + p0.w * 1.73205);
-    float tierShade = (localBlade < 2) ? 1.05 : ((localBlade < 4) ? 1.00 : 0.95);
-    float bladeTone = (0.94 + 0.13 * bladeHash) * tierShade;
+    float tierShade = (localBlade < 2) ? 1.05 : ((localBlade < 4) ? 1.00 : 0.94);
+    float nearBladeTone = (0.93 + 0.14 * bladeHash) * tierShade;
+    // Coalesce high-frequency per-blade tonal chatter into silky cohesive meadow waves beyond 10m.
+    float midCohesion = 0.0;
+#ifdef NATURE_VISIBLE_TUFT_LOD
+    midCohesion = smoothstep(9.0, 24.0, distToCam);
+#endif
+    float bladeTone = mix(nearBladeTone, 1.0, midCohesion * 0.82);
 
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
-    vec3 hueVar = mix(vec3(0.93, 1.04, 0.95), vec3(1.10, 1.04, 0.82), bladeHash);
+    vec3 hueVar = mix(vec3(0.92, 1.04, 0.94), vec3(1.12, 1.05, 0.80), bladeHash);
+    hueVar = mix(hueVar, vec3(1.01, 1.04, 0.89), midCohesion * 0.78);
     bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
     if (green) tipNorm *= hueVar;
-    vec3 viridianMid = mix(rootNorm, tipNorm, 0.58);
-    if (green) viridianMid *= vec3(0.96, 1.08, 0.92);
+    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
+    if (green) viridianMid *= vec3(0.94, 1.07, 0.90);
 
-    float lowerMix = smoothstep(0.0, 0.42, t);
-    float upperMix = smoothstep(0.32, 0.88, t);
+    float lowerMix = smoothstep(0.0, 0.44, t);
+    float upperMix = smoothstep(0.32, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    float baseOcclusion = mix(0.92, 1.0, smoothstep(0.0, 0.26, t));
+    // Grounded velvety lower turf occlusion up close, lifting softly in the midground so far fields stay lush.
+    float baseOcclusion = mix(mix(0.84, 0.94, midCohesion), 1.0, smoothstep(0.0, 0.30, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);

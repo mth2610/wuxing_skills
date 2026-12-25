@@ -293,6 +293,7 @@ typedef struct
     int lightColor;
     int ambientColor;
     int groundBounceTint;
+    int aerialHaze;
     int viewPos;
     int sssParams;
     int useTexture;
@@ -388,6 +389,7 @@ static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
     locs->lightColor = GetShaderLocation(shader, "u_lightColor");
     locs->ambientColor = GetShaderLocation(shader, "u_ambientColor");
     locs->groundBounceTint = GetShaderLocation(shader, "u_groundBounceTint");
+    locs->aerialHaze = GetShaderLocation(shader, "u_aerialHaze");
     locs->viewPos = GetShaderLocation(shader, "u_viewPos");
     locs->sssParams = GetShaderLocation(shader, "u_sssParams");
     locs->useTexture = GetShaderLocation(shader, "u_useTexture");
@@ -2736,6 +2738,18 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         {
             const Vector3 tint = Environment_GetGroundBounceTint();
             SetShaderValue(shader, locs->groundBounceTint, &tint, SHADER_UNIFORM_VEC3);
+        }
+        if (locs->aerialHaze >= 0)
+        {
+            const EnvFogConfig fog = Environment_GetFogConfig();
+            const float hazeScale = (fog.enabled && fog.density > 0.0001f) ? 0.83f : 0.0f;
+            const Vector4 haze = {
+                (fog.color.r / 255.0f) * 0.70f,
+                (fog.color.g / 255.0f) * 0.70f,
+                (fog.color.b / 255.0f) * 0.70f,
+                hazeScale,
+            };
+            SetShaderValue(shader, locs->aerialHaze, &haze, SHADER_UNIFORM_VEC4);
         }
         if (locs->viewPos >= 0)
             SetShaderValue(shader, locs->viewPos, &camera.position, SHADER_UNIFORM_VEC3);

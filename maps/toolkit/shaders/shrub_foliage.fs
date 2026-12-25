@@ -16,6 +16,7 @@ uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
 uniform vec3 u_groundBounceTint;
+uniform vec4 u_aerialHaze;
 uniform vec3 u_viewPos;
 
 out vec4 finalColor;
@@ -29,11 +30,11 @@ void main()
     float scorch = v_shrubParams.z;
     float frost = v_shrubParams.w;
 
-    // Woody surfaces use a true back-face flip; only foliage gets the
-    // upward-facing artistic lift used for thin leaves.
+    // Preserve outward canopy-dome normal on thin foliage back-faces; true flip on woody stems.
+    vec3 foliageBack = mix(fragNormal, vec3(0.0, 0.42, 0.0), 0.16);
     vec3 rawN = gl_FrontFacing
         ? fragNormal
-        : mix(-fragNormal, vec3(-fragNormal.x, max(abs(fragNormal.y), 0.20), -fragNormal.z), foliageMask);
+        : mix(-fragNormal, foliageBack, foliageMask);
     vec3 N = rawN * inversesqrt(max(dot(rawN, rawN), 1e-8));
 
     vec3 toCam = u_viewPos - fragPosition;
@@ -100,6 +101,12 @@ void main()
 
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);
+    }
+
+    if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
+        float camDist = sqrt(distSq);
+        float air = 1.0 - exp(-max(camDist - 65.0, 0.0) * 0.00155);
+        lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);
     }
 
     finalColor = vec4(lit, 1.0);

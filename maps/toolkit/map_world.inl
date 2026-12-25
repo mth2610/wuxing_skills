@@ -1085,7 +1085,7 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
     MapProp_BeginNatureInteraction(camera.target, dt);
     MapProp_AddNatureWindVorticles(w->flora.time);
     if (w->hasPlayerInteractor && w->playerRadius > 0.01f) {
-        MapProp_AddNatureInteractor(w->playerPos, 0.85f, 1.0f);
+        MapProp_AddNatureInteractor(w->playerPos, 1.15f, 1.25f);
     }
     MapProp_EndNatureInteraction();
 

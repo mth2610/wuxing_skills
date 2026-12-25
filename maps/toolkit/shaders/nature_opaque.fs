@@ -35,11 +35,15 @@ void main()
     vec3 lit = GrassShade(albedo, fragPosition, baseNormal, fragHeight,
                           uNorm, v_lightSpace, v_staticLightSpace, v_macroPatch);
 
-    // Dynamic Wind-Wave Glint & Sheen (tapered before the tip to prevent subpixel sparkle)
+    // Rolling Wind-Wave Crest Illumination (sunlit golden-jade ripple on sweeping gusts,
+    // gated by local lit luminance so shadowed grass beneath buildings/trees never glows).
     float windSheen = fragColor.a;
     if (windSheen > 0.001) {
-        float archMask = smoothstep(0.14, 0.46, fragHeight) * (1.0 - smoothstep(0.68, 0.90, fragHeight));
-        lit = lit * (1.0 + windSheen * 0.06 * archMask) + u_lightColor * (vec3(0.22, 0.215, 0.17) * (windSheen * archMask));
+        float archMask = smoothstep(0.16, 0.50, fragHeight) * (1.0 - smoothstep(0.72, 0.94, fragHeight));
+        float sunGate = smoothstep(0.06, 0.28, dot(lit, vec3(0.25, 0.60, 0.15)));
+        float waveRipple = windSheen * windSheen * archMask * sunGate;
+        lit = lit * (1.0 + waveRipple * 0.22)
+            + u_lightColor * (vec3(0.26, 0.26, 0.12) * (waveRipple * 0.85));
     }
 
     // Hardware Early-Z preserved: far tufts taper to substrate in VS and thin stochastically in C/Compute.

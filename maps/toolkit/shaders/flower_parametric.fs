@@ -150,9 +150,9 @@ void main()
     float membraneThickness = 1.0;
 
     if (part < 2) {
-        vec3 stemBase = vec3(0.11, 0.26, 0.08);
-        vec3 stemTip  = vec3(0.24, 0.48, 0.14);
-        sssTint = vec3(0.36, 0.68, 0.16);
+        vec3 stemBase = vec3(0.08, 0.19, 0.06);
+        vec3 stemTip  = vec3(0.19, 0.35, 0.11);
+        sssTint = vec3(0.32, 0.58, 0.15);
         if (sp == 9 || sp == 10) {
             // Arid desert olive-ochre stems
             stemBase = vec3(0.18, 0.20, 0.10);
@@ -229,18 +229,28 @@ void main()
     vec3 skyTint = u_ambientColor * mix(vec3(0.76, 0.82, 0.96), vec3(1.18, 1.18, 1.14), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 groundBounce = vec3(0.14, 0.24, 0.09) * u_ambientColor * (1.0 - v_ao);
 
+    // Soften distant 1-2px bright petal contrast so midground wildflower drifts blend painterly into grass.
+    float distPetalSoft = (part >= 2) ? smoothstep(14.0, 38.0, distToCam) : 0.0;
     float rimStrength = (u_sssParams.z > 0.01) ? u_sssParams.z : 0.78;
     vec3 directLight = albedo * u_lightColor * (wrapDiffuse * shadowVis);
-    vec3 sssLight = sssTint * u_lightColor * (sssFactor * shadowVis);
-    vec3 rimLight = mix(albedo, vec3(1.0, 0.97, 0.90), 0.5) * u_lightColor * (fresnel * 0.32 * rimStrength * shadowVis);
-    vec3 specLight = u_lightColor * (spec * shadowVis);
-    float baseContactAO = (part >= 2) ? mix(0.30, 1.0, smoothstep(0.0, 0.56, t)) : mix(0.52, 1.0, smoothstep(0.0, 0.45, t));
-    vec3 ambientLight = (albedo * skyTint + groundBounce) * (v_ao * baseContactAO) * mix(0.68, 1.0, shadowVis);
-    directLight *= mix(0.50, 1.0, smoothstep(0.0, 0.46, t));
+    vec3 sssLight = sssTint * u_lightColor * (sssFactor * shadowVis * (1.0 - 0.45 * distPetalSoft));
+    vec3 rimLight = mix(albedo, vec3(1.0, 0.97, 0.90), 0.5) * u_lightColor * (fresnel * 0.32 * rimStrength * shadowVis * (1.0 - 0.55 * distPetalSoft));
+    vec3 specLight = u_lightColor * (spec * shadowVis * (1.0 - 0.65 * distPetalSoft));
+    float baseContactAO = (part >= 2) ? mix(0.24, 1.0, smoothstep(0.0, 0.58, t)) : mix(0.42, 1.0, smoothstep(0.0, 0.48, t));
+    vec3 ambientLight = (albedo * skyTint + groundBounce) * (v_ao * baseContactAO) * mix(0.64, 1.0, shadowVis);
+    directLight *= mix(0.46, 1.0, smoothstep(0.0, 0.46, t));
 
     vec3 lit = ambientLight + directLight + sssLight + rimLight + specLight;
+    if (distPetalSoft > 0.001) {
+        // Gently temper bright white/pastel pop against the meadow canopy at distance
+        lit *= mix(1.0, 0.84, distPetalSoft);
+    }
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);
+    }
+    if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
+        float air = 1.0 - exp(-max(distToCam - 65.0, 0.0) * 0.00155);
+        lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);
     }
 
     finalColor = vec4(lit, 1.0);

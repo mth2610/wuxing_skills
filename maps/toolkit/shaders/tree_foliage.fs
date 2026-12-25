@@ -26,6 +26,7 @@ uniform vec3 u_lightDir;
 uniform vec3 u_lightColor;
 uniform vec3 u_ambientColor;
 uniform vec3 u_groundBounceTint;
+uniform vec4 u_aerialHaze;
 uniform vec3 u_viewPos;
 uniform float u_treeSnowAmount;
 uniform float u_iblEnabled;
@@ -126,11 +127,14 @@ void main()
     float distSq = max(dot(toCam, toCam), 1e-6);
 
     vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
+    float leafBackAtten = 1.0;
     if (!gl_FrontFacing) {
-        N = -N;
-        if (isFoliage && !individualBlade) {
-            vec3 liftN = mix(N, vec3(0.0, 0.34, 0.0), 0.34);
-            N = liftN * inversesqrt(max(dot(liftN, liftN), 1e-8));
+        if (isFoliage) {
+            // Keep outward canopy-dome normal coherent across thin leaves so overlapping
+            // foliage forms one sculpted 3D crown; lightly attenuate underside bounce.
+            leafBackAtten = 0.88;
+        } else {
+            N = -N;
         }
     }
 
@@ -146,8 +150,10 @@ void main()
             discard;
         albedo *= tex.rgb;
 
-        // 3D Canopy volumetric shell occlusion (rich shadowed core -> luminous sunlit outer crown)
-        ao = mix(0.56, 1.06, smoothstep(0.05, 0.92, canopyShell));
+        // 3D Canopy volumetric shell occlusion (deep shadowed emerald interior -> sunlit outer crown).
+        // Lift the interior floor subtly at mountain distances so far groves sit inside the haze.
+        float farCoreLift = smoothstep(4900.0, 28900.0, distSq) * 0.12;
+        ao = mix(0.46 + farCoreLift, 1.06, smoothstep(0.06, 0.92, canopyShell)) * leafBackAtten;
 
         // Progressive chlorophyll senescence: lush -> golden amber -> parched russet straw
         if (dryness > 0.02) {
@@ -238,9 +244,9 @@ void main()
         directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
     }
 
-    float ndl = isFoliage ? clamp((ndlRaw + 0.44) * 0.6944, 0.0, 1.0) : max(ndlRaw, 0.0);
+    float ndl = isFoliage ? clamp((ndlRaw + 0.36) * (1.0 / 1.36), 0.0, 1.0) : max(ndlRaw, 0.0);
     if (individualBlade)
-        ndl = clamp((ndlRaw + 0.24) * (1.0 / 1.24), 0.0, 1.0);
+        ndl = clamp((ndlRaw + 0.28) * (1.0 / 1.28), 0.0, 1.0);
 
     vec3 sss = vec3(0.0);
     vec3 surfaceSpec = vec3(0.0);
@@ -257,9 +263,11 @@ void main()
         if (individualBlade) {
             bool flower = fragTexCoord.y < 0.5;
             vec3 transmitted = flower ? albedo * vec3(1.10, 0.85, 0.88)
-                                      : mix(albedo, albedo.g * vec3(0.94, 1.0, 0.38), 0.44);
-            float backLight = max(-ndlRaw, 0.0) * (0.78 + 0.22 * backLit);
-            sss = u_lightColor * transmitted * (0.42 * backLight * directVis)
+                                      : mix(albedo, albedo.g * vec3(0.94, 1.00, 0.34), 0.44);
+            float shellOuter = 0.28 + 0.72 * canopyShell;
+            float backLight = max(-ndlRaw, 0.0) * (0.72 + 0.28 * backLit);
+            float canopyGlow = (backLit * 0.34 + rimDot * 0.12) * shellOuter;
+            sss = u_lightColor * transmitted * ((0.28 * backLight + 0.22 * canopyGlow) * directVis)
                 * (1.0 - 0.55 * dryness) * (1.0 - 0.78 * snowMask);
         } else if (sssAmt > 0.005 || isFoliage) {
             vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
@@ -324,6 +332,14 @@ void main()
         } else {
             lit += VFXLights_Accumulate(fragPosition, N, albedo);
         }
+    }
+
+    // Match distant terrain aerial perspective (map_surface.fs) so hillside trees sit inside the
+    // mountain atmosphere instead of reading as dark cutouts against hazy slopes. Zero cost < 65m.
+    if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
+        float camDist = sqrt(distSq);
+        float air = 1.0 - exp(-max(camDist - 65.0, 0.0) * 0.00155);
+        lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);
     }
 
     finalColor = vec4(lit, 1.0);

@@ -2786,7 +2786,7 @@ void UpdateLamKinhMap(float dt)
     MapProp_ResetNatureRenderStats();
     MapProp_BeginNatureInteraction(s_focus, dt);
     MapProp_AddNatureWindVorticles(s_flora.time);
-    MapProp_AddNatureInteractor(s_focus, 0.80f, 1.0f);
+    MapProp_AddNatureInteractor(s_focus, 1.15f, 1.25f);
     if (fabsf(s_focus.x) <= 255.0f && fabsf(s_focus.z) <= 235.0f)
         MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     MapProp_EndNatureInteraction();
