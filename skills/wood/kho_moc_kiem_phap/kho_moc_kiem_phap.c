@@ -6,6 +6,7 @@
 #include "combat/combat.h"
 #include "entities/entities.h"
 #include "core/composition/visual_composer.h"
+#include "core/motion/motion_fields.h"
 #include "core/time_fx.h"
 #include "environment/wind/wind_system.h"
 #include "audio/audio_system.h"
@@ -74,7 +75,7 @@
 #define KMKP_MAX_ACTIVE          12
 #define KMKP_MAX_PROJECTILES     16
 #define KMKP_MAX_HIT_TRACK       16
-#define KMKP_MAX_LEAVES_PER_CAST 360
+#define KMKP_MAX_LEAVES_PER_CAST 420
 #define KMKP_DUST_WAKE_MAX       14
 #define KMKP_DUST_WAKE_STEP_M    0.55f
 
@@ -93,7 +94,6 @@
 
 #define KMKP_BLADE_HILT_OFFSET_Y 0.10f
 #define KMKP_BLADE_TIP_OFFSET_Y  0.85f
-#define KMKP_RIBBON_FADE_SECS    0.24f
 
 #define KMKP_DIVE_AOE_RADIUS     3.10f
 #define KMKP_LAND_AOE_RADIUS     3.90f
@@ -130,7 +130,6 @@
 #define KMKP_SWEEP_VULN_SECS     2.50f
 #define KMKP_SWEEP_SLOW_SECS     2.00f
 #define KMKP_SWEEP_CUT_KB_SPEED  2.40f
-#define KMKP_SWEEP_RIBBON_FADE   0.26f
 
 /* ── Move 1: Lão Chi Xuyên Tâm (coil -> 6.5m flash-through -> delayed snap) ─ */
 #define KMKP_PIERCE_CLIP_NAME     "sword_km_whip_pierce"
@@ -154,7 +153,6 @@
 #define KMKP_PIERCE_BLEED_TOTAL   5.00f
 #define KMKP_PIERCE_VULN_SECS     1.80f
 #define KMKP_PIERCE_KB_SPEED      2.20f
-#define KMKP_PIERCE_RIBBON_FADE   0.26f
 
 /* ── Move 3: Khô Mộc Phản Diện (staggered triple-crescent leaf volley) ──── */
 #define KMKP_WAVE_CLIP_NAME       "sword_km_backhand_wave"
@@ -217,6 +215,11 @@ typedef struct {
     Vector3      lastDustPos;
     int          dustWakeCount;
     int          sweepArcIdx;
+    int          pierceSnapIdx;
+    int          guardPulseIdx;
+    MotionFieldHandle wakeHandle;
+    bool         hasPrevWake;
+    Vector3      prevWakePos;
     bool         usingCustomClip;
     int          skillIndex;
     int          team;
@@ -228,7 +231,6 @@ typedef struct {
     Vector3      dir;
     float        yaw;
     float        dashDist;
-    int          ribbonHandle;
     int          leavesSpawned;
     unsigned int rngState;
     unsigned int leapFlags;
@@ -330,6 +332,80 @@ static float Kmkp_GroundY(float x, float z)
 {
     float g = VFX_GroundHeightFromMap(x, z, NULL);
     return (isfinite(g) && g >= -1000.0f) ? g : 0.0f;
+}
+
+static bool Kmkp_SampleTerrainHeight(float x, float z, void *ud, float *outH)
+{
+    (void)ud;
+    if (!outH) return false;
+    *outH = Kmkp_GroundY(x, z);
+    return true;
+}
+
+static void Kmkp_EndWake(KmkpCastInst *c)
+{
+    if (!c || c->wakeHandle == MOTION_FIELD_INVALID) return;
+    MotionFields_EndWake(c->wakeHandle);
+    c->wakeHandle = MOTION_FIELD_INVALID;
+    c->hasPrevWake = false;
+}
+
+static void Kmkp_StartWake(KmkpCastInst *c, float radiusM, float tailLife,
+                           float emitDur, float velScale, float swirlMps)
+{
+    if (!c) return;
+    Kmkp_EndWake(c);
+    MotionWakeDesc wd = {
+        .radiusM             = radiusM,
+        .tailLifetimeSec     = tailLife,
+        .emissionDurationSec = emitDur,
+        .velocityScale       = velScale,
+        .swirlMps            = swirlMps,
+        .priority            = 12,
+        .receiverMask        = MOTION_RECEIVER_ALL_ENV
+    };
+    c->wakeHandle = MotionFields_CreateWake(&wd);
+    c->hasPrevWake = false;
+}
+
+static void Kmkp_RecordWake(KmkpCastInst *c, Vector3 pos, float dt, float minLiftY)
+{
+    if (!c || c->wakeHandle == MOTION_FIELD_INVALID) return;
+    /* Couple wake height near ground canopy so grass bends and settled leaves lift */
+    float gY = Kmkp_GroundY(pos.x, pos.z);
+    if (pos.y > gY + 1.05f) pos.y = gY + 1.05f;
+    if (pos.y < gY + 0.35f) pos.y = gY + 0.35f;
+
+    Vector3 vel = Vector3Scale(c->dir, 8.0f);
+    if (c->hasPrevWake && dt > 1e-4f) {
+        vel = Vector3Scale(Vector3Subtract(pos, c->prevWakePos), 1.0f / dt);
+        float spd = Vector3Length(vel);
+        if (spd > 28.0f) vel = Vector3Scale(vel, 28.0f / spd);
+    }
+    if (vel.y < minLiftY) vel.y = minLiftY;
+    MotionFields_RecordWake(c->wakeHandle, pos, vel, false);
+    c->prevWakePos = pos;
+    c->hasPrevWake = true;
+}
+
+static void Kmkp_SpawnGroundWave(Vector3 origin, float speedMps, float halfWidthM,
+                                 float heightBandM, float peakForceN, float liftRatio,
+                                 float durationSec)
+{
+    MotionTerrainWaveDesc tw = {
+        .origin         = origin,
+        .speedMps       = speedMps,
+        .halfWidthM     = halfWidthM,
+        .peakForceN     = peakForceN,
+        .decayDistanceM = speedMps * durationSec,
+        .heightBandM    = heightBandM,
+        .liftRatio      = liftRatio,
+        .durationSec    = durationSec,
+        .attackSec      = 0.04f,
+        .fadeSec        = fminf(0.24f, durationSec * 0.35f),
+        .receiverMask   = MOTION_RECEIVER_ALL_ENV
+    };
+    MotionFields_SpawnTerrainPressureWave(&tw, Kmkp_SampleTerrainHeight, NULL);
 }
 
 static Vector3 Kmkp_FlatDir(Vector3 from, Vector3 to, bool *outZero)
@@ -495,6 +571,14 @@ static void Kmkp_StepAirDustWake(KmkpCastInst *c, Vector3 pos)
     c->dustWakeCount++;
 }
 
+static float Kmkp_PickLeafSizeScale(KmkpCastInst *c)
+{
+    float r = Kmkp_Rand01(c);
+    if (r < 0.15f) return 0.68f; /* Fine dry fragments for depth & parallax */
+    if (r < 0.82f) return 1.02f; /* Primary autumn leaf silhouette */
+    return 1.36f;                /* Hero leaves readable from isometric camera */
+}
+
 /* ── Dry autumn leaf emitters (golden-amber dried wood, bounded budget) ─── */
 static void Kmkp_EmitDryLeafCluster(KmkpCastInst *c, Vector3 origin, float radius,
                                     int count, Vector3 baseVel, float velSpread,
@@ -506,6 +590,7 @@ static void Kmkp_EmitDryLeafCluster(KmkpCastInst *c, Vector3 origin, float radiu
 
     while (count > 0) {
         int chunk = (count > 6) ? 6 : count;
+        float tier = (sizeScale > 0.0f) ? sizeScale : Kmkp_PickLeafSizeScale(c);
 
         VFX_FoliageSpawnParams p = VFX_FoliageSpawnParams_Default();
         p.kind            = BOTANICAL_KIND_LEAF;
@@ -519,7 +604,8 @@ static void Kmkp_EmitDryLeafCluster(KmkpCastInst *c, Vector3 origin, float radiu
         p.velocitySpread  = velSpread;
         p.mass            = 0.0f; /* Derived from BODY_LAMINA_LEAF_DRY */
         p.densityKgM3     = 0.0f;
-        p.size            = 0.13f * sizeScale * Kmkp_RandRange(c, 0.85f, 1.25f);
+        /* SpawnCluster applies its own ±15% jitter, so pass clean tier scale here */
+        p.size            = 0.135f * tier;
         p.growth          = 1.0f;
         p.lifetime        = Kmkp_RandRange(c, lifeMin, lifeMax);
         p.seed            = Kmkp_NextU32(c);
@@ -531,38 +617,76 @@ static void Kmkp_EmitDryLeafCluster(KmkpCastInst *c, Vector3 origin, float radiu
     }
 }
 
-static void Kmkp_EmitLeafRing(KmkpCastInst *c, Vector3 center, float innerR,
-                              int totalLeaves, float outSpeed, float upSpeed,
-                              float swirlSpeed, float lifeMin, float lifeMax)
+static void Kmkp_EmitLeafArcBand(KmkpCastInst *c, Vector3 center, float innerR,
+                                 float heightSpan, float arcCenterRad, float arcSpanRad,
+                                 int totalLeaves, float outSpeed, float upSpeed,
+                                 float swirlSpeed, float lifeMin, float lifeMax)
 {
     if (totalLeaves <= 0 || c->leavesSpawned >= KMKP_MAX_LEAVES_PER_CAST) return;
-    int spokes = (totalLeaves > 16) ? 16 : totalLeaves;
-    int perSpoke = totalLeaves / spokes;
-    int extra = totalLeaves % spokes;
-    float baseAng = Kmkp_RandRange(c, 0.0f, 2.0f * PI);
+    int perSlot = (totalLeaves > 32) ? 2 : 1;
+    int slots = (totalLeaves + perSlot - 1) / perSlot;
+    float startAng = arcCenterRad - 0.5f * arcSpanRad;
+    bool fullRing = (arcSpanRad >= 6.20f);
+    float baseJit = fullRing ? Kmkp_RandRange(c, 0.0f, 2.0f * PI) : 0.0f;
 
-    for (int i = 0; i < spokes; ++i) {
-        int n = perSpoke + ((i < extra) ? 1 : 0);
-        if (n <= 0) continue;
-        float ang = baseAng + (2.0f * PI * (float)i) / (float)spokes + Kmkp_RandRange(c, -0.14f, 0.14f);
+    int remaining = totalLeaves;
+    for (int i = 0; i < slots && remaining > 0; ++i) {
+        int n = (remaining < perSlot) ? remaining : perSlot;
+        remaining -= n;
+
+        float u = fullRing
+            ? ((float)i / (float)slots)
+            : ((slots > 1) ? ((float)i / (float)(slots - 1)) : 0.5f);
+        float ang = baseJit + startAng + u * arcSpanRad
+                  + Kmkp_RandRange(c, -0.09f, 0.09f);
         Vector3 rad = { cosf(ang), 0.0f, sinf(ang) };
         Vector3 tan = { -rad.z, 0.0f, rad.x };
-        float rJit = innerR * Kmkp_RandRange(c, 0.80f, 1.22f);
+        float rJit = innerR * Kmkp_RandRange(c, 0.78f, 1.24f);
+        float yOff = 0.08f + heightSpan * Kmkp_Rand01(c);
         Vector3 pos = {
             center.x + rad.x * rJit,
-            center.y + Kmkp_RandRange(c, 0.06f, 0.24f),
+            center.y + yOff,
             center.z + rad.z * rJit
         };
-        float sp = outSpeed   * Kmkp_RandRange(c, 0.72f, 1.30f);
-        float up = upSpeed    * Kmkp_RandRange(c, 0.65f, 1.40f);
-        float sw = swirlSpeed * Kmkp_RandRange(c, 0.70f, 1.30f);
+        float sp = outSpeed   * Kmkp_RandRange(c, 0.74f, 1.28f);
+        float up = upSpeed    * Kmkp_RandRange(c, 0.70f, 1.32f);
+        float sw = swirlSpeed * Kmkp_RandRange(c, 0.74f, 1.28f);
         Vector3 vel = {
             rad.x * sp + tan.x * sw,
             up,
             rad.z * sp + tan.z * sw
         };
-        Kmkp_EmitDryLeafCluster(c, pos, 0.15f, n, vel, 0.90f,
-                                Kmkp_RandRange(c, 0.90f, 1.18f), lifeMin, lifeMax);
+        Kmkp_EmitDryLeafCluster(c, pos, 0.20f, n, vel, 0.52f, 0.0f, lifeMin, lifeMax);
+    }
+}
+
+static void Kmkp_EmitLeafRing(KmkpCastInst *c, Vector3 center, float innerR,
+                              int totalLeaves, float outSpeed, float upSpeed,
+                              float swirlSpeed, float lifeMin, float lifeMax)
+{
+    Kmkp_EmitLeafArcBand(c, center, innerR, 0.34f, 0.0f, 2.0f * PI,
+                         totalLeaves, outSpeed, upSpeed, swirlSpeed, lifeMin, lifeMax);
+}
+
+static void Kmkp_EmitLeafLineSpray(KmkpCastInst *c, Vector3 p0, Vector3 p1,
+                                   int totalLeaves, Vector3 sideDir, float sideSpeed,
+                                   float upSpeed, bool alternateSides,
+                                   float lifeMin, float lifeMax)
+{
+    if (totalLeaves <= 0 || c->leavesSpawned >= KMKP_MAX_LEAVES_PER_CAST) return;
+    int perSlot = (totalLeaves > 24) ? 2 : 1;
+    int slots = (totalLeaves + perSlot - 1) / perSlot;
+    int remaining = totalLeaves;
+    for (int i = 0; i < slots && remaining > 0; ++i) {
+        int n = (remaining < perSlot) ? remaining : perSlot;
+        remaining -= n;
+        float u = (slots > 1) ? ((float)i / (float)(slots - 1)) : 0.5f;
+        Vector3 pos = Vector3Lerp(p0, p1, u);
+        pos.y += Kmkp_RandRange(c, -0.10f, 0.14f);
+        float sgn = (alternateSides && (i & 1)) ? -1.0f : 1.0f;
+        Vector3 vel = Vector3Scale(sideDir, sgn * sideSpeed * Kmkp_RandRange(c, 0.72f, 1.32f));
+        vel.y += upSpeed * Kmkp_RandRange(c, 0.65f, 1.35f);
+        Kmkp_EmitDryLeafCluster(c, pos, 0.18f, n, vel, 0.55f, 0.0f, lifeMin, lifeMax);
     }
 }
 
@@ -582,26 +706,36 @@ static void Kmkp_StreamLeavesFromTip(KmkpCastInst *c, Vector3 tip, float dt,
     float vLen = Vector3Length(tipVel);
     if (vLen > 16.0f) tipVel = Vector3Scale(tipVel, 16.0f / vLen);
 
+    Vector3 refUp = (fabsf(tipVel.y) < 0.9f * fmaxf(vLen, 1.0f))
+        ? (Vector3){ 0.0f, 1.0f, 0.0f } : (Vector3){ 1.0f, 0.0f, 0.0f };
+    Vector3 perp = (vLen > 0.25f)
+        ? Vector3Normalize(Vector3CrossProduct(tipVel, refUp))
+        : (Vector3){ -c->dir.z, 0.0f, c->dir.x };
+
+    float startAccum = c->tipDistAccum;
     c->tipDistAccum += dist;
-    if (c->tipDistAccum >= stepDist && c->leavesSpawned < KMKP_MAX_LEAVES_PER_CAST) {
-        c->tipDistAccum = fmodf(c->tipDistAccum, stepDist);
+    int emittedSteps = 0;
+    /* Interpolate along prevTip -> tip so fast dashes & dives leave zero gaps */
+    while (c->tipDistAccum >= stepDist && emittedSteps < 6 &&
+           c->leavesSpawned < KMKP_MAX_LEAVES_PER_CAST) {
+        float need = stepDist - startAccum;
+        float frac = (dist > 1e-4f) ? Clamp(need / dist, 0.0f, 1.0f) : 1.0f;
+        startAccum -= stepDist;
+        c->tipDistAccum -= stepDist;
+        emittedSteps++;
 
-        Vector3 refUp = (fabsf(tipVel.y) < 0.9f * fmaxf(vLen, 1.0f))
-            ? (Vector3){ 0.0f, 1.0f, 0.0f } : (Vector3){ 1.0f, 0.0f, 0.0f };
-        Vector3 perp = (vLen > 0.25f)
-            ? Vector3Normalize(Vector3CrossProduct(tipVel, refUp))
-            : (Vector3){ -c->dir.z, 0.0f, c->dir.x };
-
-        Vector3 spawnPos = Vector3Add(tip, Vector3Scale(perp, Kmkp_RandRange(c, -0.09f, 0.09f)));
+        Vector3 spawnPos = Vector3Lerp(c->prevTip, tip, frac);
+        spawnPos = Vector3Add(spawnPos, Vector3Scale(perp, Kmkp_RandRange(c, -0.10f, 0.10f)));
         Vector3 vel = Vector3Scale(tipVel, inheritFrac);
         float vl = Vector3Length(vel);
         if (vl > 4.4f) vel = Vector3Scale(vel, 4.4f / vl);
-        vel.y += liftY + Kmkp_RandRange(c, -0.15f, 0.40f);
-        vel = Vector3Add(vel, Vector3Scale(perp, Kmkp_RandRange(c, -0.60f, 0.60f)));
+        vel.y += liftY + Kmkp_RandRange(c, -0.12f, 0.36f);
+        vel = Vector3Add(vel, Vector3Scale(perp, Kmkp_RandRange(c, -0.55f, 0.55f)));
 
-        Kmkp_EmitDryLeafCluster(c, spawnPos, 0.08f, burstCount, vel, spread,
-                                1.0f, 3.0f, 4.6f);
+        Kmkp_EmitDryLeafCluster(c, spawnPos, 0.09f, burstCount, vel, spread * 0.80f,
+                                0.0f, 3.6f, 5.4f);
     }
+    if (c->tipDistAccum >= stepDist) c->tipDistAccum = fmodf(c->tipDistAccum, stepDist);
 
     c->prevTip = tip;
 }
@@ -817,10 +951,7 @@ static void Kmkp_ApplyPierceLineHit(KmkpCastInst *c, float lineLen, float dmg,
 static void Kmkp_Cleanup(KmkpCastInst *c)
 {
     if (!c) return;
-    if (c->ribbonHandle > 0) {
-        VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-        c->ribbonHandle = 0;
-    }
+    Kmkp_EndWake(c);
     Skill_ClearAgentPoseOverride(c->ownerId);
 }
 
@@ -953,27 +1084,41 @@ static void Kmkp_UpdateWaves(float dt)
                                w->isHeavy ? 0.85f : 0.60f, w->isHeavy ? 0.48f : 0.30f,
                                w->isHeavy ? 0.72f : 0.52f, 5.4f, 0.90f, -0.06f, true, true);
         }
-        float leafStep = w->isHeavy ? 0.35f : 0.58f;
+        float leafStep = w->isHeavy ? 0.34f : 0.56f;
         if (w->leafAccum >= leafStep) {
             w->leafAccum = 0.0f;
-            VFX_FoliageSpawnParams lp = VFX_FoliageSpawnParams_Default();
-            lp.kind            = BOTANICAL_KIND_LEAF;
-            lp.leafShape       = (w->rngState & 1u) ? WOOD_LEAF_SHAPE_MAPLE : WOOD_LEAF_SHAPE_WILLOW;
-            lp.style           = WOOD_VINE_STYLE_GOLDEN_AMBER;
-            lp.origin          = w->pos;
-            lp.radius          = w->isHeavy ? 0.65f : 0.32f;
-            lp.count           = w->isHeavy ? 7 : 4;
-            lp.attached        = false;
-            lp.initialVelocity = Vector3Add(Vector3Scale(w->dir, w->isHeavy ? 3.2f : 2.2f),
-                                            (Vector3){ 0.0f, w->isHeavy ? 1.0f : 0.65f, 0.0f });
-            lp.velocitySpread  = w->isHeavy ? 1.95f : 1.25f;
-            lp.mass            = 0.0f;
-            lp.size            = w->isHeavy ? 0.145f : 0.125f;
-            lp.growth          = 1.0f;
-            lp.lifetime        = 3.4f;
-            lp.seed            = (w->rngState = w->rngState * 1664525u + 1013904223u);
-            lp.bodyMaterial    = BODY_LAMINA_LEAF_DRY;
-            VFX_FoliageSystem_SpawnCluster(&lp);
+            Vector3 perp = { -w->dir.z, 0.0f, w->dir.x };
+            int arcN = w->isHeavy ? 9 : 5;
+            float arcW = w->isHeavy ? 1.15f : 0.68f;
+            for (int li = 0; li < arcN; ++li) {
+                float u = (arcN > 1) ? ((float)li / (float)(arcN - 1)) : 0.5f;
+                float lat = (u * 2.0f - 1.0f) * arcW;
+                float bowBack = -0.32f * (lat * lat) / fmaxf(arcW * arcW, 0.1f);
+                w->rngState = w->rngState * 1664525u + 1013904223u;
+                float r0 = (float)(w->rngState & 0x00FFFFFFu) / (float)0x01000000u;
+                VFX_FoliageSpawnParams lp = VFX_FoliageSpawnParams_Default();
+                lp.kind            = BOTANICAL_KIND_LEAF;
+                lp.leafShape       = (r0 < 0.55f) ? WOOD_LEAF_SHAPE_MAPLE
+                                                  : (r0 < 0.85f) ? WOOD_LEAF_SHAPE_WILLOW : WOOD_LEAF_SHAPE_OVAL;
+                lp.style           = WOOD_VINE_STYLE_GOLDEN_AMBER;
+                lp.origin          = Vector3Add(w->pos,
+                                                Vector3Add(Vector3Scale(perp, lat),
+                                                           (Vector3){ w->dir.x * bowBack, (r0 - 0.5f) * 0.42f, w->dir.z * bowBack }));
+                lp.radius          = 0.16f;
+                lp.count           = 1;
+                lp.attached        = false;
+                lp.initialVelocity = Vector3Add(Vector3Scale(w->dir, w->isHeavy ? 3.4f : 2.3f),
+                                                Vector3Add(Vector3Scale(perp, lat * 1.45f),
+                                                           (Vector3){ 0.0f, w->isHeavy ? 1.05f : 0.65f, 0.0f }));
+                lp.velocitySpread  = 0.65f;
+                lp.mass            = 0.0f;
+                lp.size            = (r0 > 0.82f) ? 0.175f : (r0 < 0.15f) ? 0.095f : 0.135f;
+                lp.growth          = 1.0f;
+                lp.lifetime        = 3.8f + r0 * 1.4f;
+                lp.seed            = w->rngState;
+                lp.bodyMaterial    = BODY_LAMINA_LEAF_DRY;
+                VFX_FoliageSystem_SpawnCluster(&lp);
+            }
         }
 
         Combat_SubmitProjectile(w->ownerId, ELEM_WOOD, w->pos, w->radius, 0.0f, 0.0f, instId);
@@ -1008,15 +1153,39 @@ static void Kmkp_UpdateWaves(float dt)
                                    VFX_IMPACT_DUST_PRESET_GROUND_SLAM, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                                    1.22f, 0.74f, 0.86f, 5.1f, 1.02f, -0.14f, false, true);
                 Wind_SpawnRadialBlast(gEnd, 5.2f, 8.8f, 0.48f);
-                VFX_FoliageSpawnParams endL = VFX_FoliageSpawnParams_Default();
-                endL.kind = BOTANICAL_KIND_LEAF; endL.leafShape = WOOD_LEAF_SHAPE_MAPLE;
-                endL.style = WOOD_VINE_STYLE_GOLDEN_AMBER; endL.origin = gEnd;
-                endL.radius = 0.85f; endL.count = 32; endL.attached = false;
-                endL.initialVelocity = (Vector3){ 0.0f, 2.2f, 0.0f };
-                endL.velocitySpread = 3.2f; endL.size = 0.14f; endL.growth = 1.0f;
-                endL.lifetime = 3.8f; endL.bodyMaterial = BODY_LAMINA_LEAF_DRY;
-                endL.seed = w->rngState;
-                VFX_FoliageSystem_SpawnCluster(&endL);
+                Kmkp_SpawnGroundWave(gEnd, 12.0f, 1.2f, 2.6f, 32.0f, 0.52f, 0.65f);
+                int burstN = 36;
+                for (int bi = 0; bi < burstN; ++bi) {
+                    w->rngState = w->rngState * 1664525u + 1013904223u;
+                    float r0 = (float)(w->rngState & 0x00FFFFFFu) / (float)0x01000000u;
+                    float ang = (2.0f * PI * (float)bi) / (float)burstN + (r0 - 0.5f) * 0.18f;
+                    Vector3 rad = { cosf(ang), 0.0f, sinf(ang) };
+                    Vector3 tan = { -rad.z, 0.0f, rad.x };
+                    VFX_FoliageSpawnParams endL = VFX_FoliageSpawnParams_Default();
+                    endL.kind            = BOTANICAL_KIND_LEAF;
+                    endL.leafShape       = (r0 < 0.55f) ? WOOD_LEAF_SHAPE_MAPLE
+                                                        : (r0 < 0.85f) ? WOOD_LEAF_SHAPE_WILLOW : WOOD_LEAF_SHAPE_OVAL;
+                    endL.style           = WOOD_VINE_STYLE_GOLDEN_AMBER;
+                    endL.origin          = Vector3Add(gEnd,
+                                                      (Vector3){ rad.x * (0.45f + r0 * 0.55f),
+                                                                 0.10f + r0 * 0.60f,
+                                                                 rad.z * (0.45f + r0 * 0.55f) });
+                    endL.radius          = 0.16f;
+                    endL.count           = 1;
+                    endL.attached        = false;
+                    endL.initialVelocity = (Vector3){
+                        rad.x * (3.6f + r0 * 1.4f) + tan.x * 2.2f,
+                        1.4f + r0 * 1.6f,
+                        rad.z * (3.6f + r0 * 1.4f) + tan.z * 2.2f
+                    };
+                    endL.velocitySpread  = 0.55f;
+                    endL.size            = (r0 > 0.82f) ? 0.18f : (r0 < 0.15f) ? 0.095f : 0.135f;
+                    endL.growth          = 1.0f;
+                    endL.lifetime        = 4.0f + r0 * 1.6f;
+                    endL.bodyMaterial    = BODY_LAMINA_LEAF_DRY;
+                    endL.seed            = w->rngState;
+                    VFX_FoliageSystem_SpawnCluster(&endL);
+                }
             }
             w->active = false;
         }
@@ -1105,6 +1274,7 @@ void Kmkp_Cast(KmkpMove move, int agentId, Vector3 start, Vector3 target)
         Skill_RequestAnimExact(agentId,
                                c->usingCustomClip ? KMKP_SWEEP_CLIP_NAME : KMKP_SWEEP_FALLBACK_CLIP,
                                KMKP_SWEEP_TOTAL_DUR);
+        Kmkp_StartWake(c, 2.20f, 0.85f, 1.05f, 0.85f, 5.5f);
         Kmkp_SetPose(agentId, c->curPos, c->yaw, true);
     } else if (move == KMKP_LAO_CHI_XUYEN_TAM) {
         c->usingCustomClip = (CharacterModel_FindAnimIndex(KMKP_PIERCE_CLIP_NAME) >= 0);
@@ -1117,14 +1287,12 @@ void Kmkp_Cast(KmkpMove move, int agentId, Vector3 start, Vector3 target)
         Skill_RequestAnimExact(agentId,
                                c->usingCustomClip ? KMKP_WAVE_CLIP_NAME : KMKP_WAVE_FALLBACK_CLIP,
                                KMKP_WAVE_CAST_DUR);
-        c->ribbonHandle = VFX_Slash_BeginWeaponRibbon(VFX_SLASH_PRESET_AIR_MACH, 0.22f, 0.80f);
         Kmkp_SetPose(agentId, c->curPos, c->yaw, false);
     } else if (move == KMKP_LAC_DIEP_TU_PHUONG) {
         c->usingCustomClip = (CharacterModel_FindAnimIndex(KMKP_GATHER_CLIP_NAME) >= 0);
         Skill_RequestAnimExact(agentId,
                                c->usingCustomClip ? KMKP_GATHER_CLIP_NAME : KMKP_GATHER_FALLBACK_CLIP,
                                KMKP_GATHER_TOTAL_DUR);
-        c->ribbonHandle = VFX_Slash_BeginWeaponRibbon(VFX_SLASH_PRESET_AIR_MACH, 0.24f, 0.82f);
         Kmkp_SetPose(agentId, c->curPos, c->yaw, false);
     } else if (move == KMKP_KHO_DANG_HO_THAN) {
         c->deflectLeft = 2;
@@ -1141,7 +1309,11 @@ void Kmkp_Cast(KmkpMove move, int agentId, Vector3 start, Vector3 target)
         Kmkp_EmitDustSweepRing(c->origin, 1.45f, 4, atan2f(c->dir.z, c->dir.x),
                               34.0f, 0.66f, 0.36f, 0.68f, true);
         Wind_SpawnVortex(c->origin, (Vector3){ 0.0f, 1.0f, 0.0f }, 2.6f, 8.2f, 2.2f, 1.15f);
-        Kmkp_EmitLeafRing(c, c->origin, 1.25f, 48, -0.8f, 2.3f, 4.4f, 2.6f, 3.8f);
+        MotionFields_SpawnStaticVortex((Vector3){ c->origin.x, c->origin.y + 0.6f, c->origin.z },
+                                       (Vector3){ 0.0f, 1.0f, 0.0f }, 3.0f, 7.8f, 10.0f,
+                                       KMKP_GUARD_TOTAL_DUR, 0.10f, 0.35f);
+        Kmkp_EmitLeafArcBand(c, c->origin, 1.25f, 1.35f, 0.0f, 2.0f * PI,
+                             48, -0.8f, 2.1f, 4.4f, 3.2f, 4.6f);
     } else if (move == KMKP_THU_PHONG_BO) {
         c->usingCustomClip = (CharacterModel_FindAnimIndex(KMKP_BREEZE_CLIP_NAME) >= 0);
         Skill_RequestAnimExact(agentId,
@@ -1165,11 +1337,12 @@ void Kmkp_Cast(KmkpMove move, int agentId, Vector3 start, Vector3 target)
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                            1.02f, 0.56f, 0.78f, 5.3f, 0.94f, -0.04f, true, true);
         Wind_SpawnVortex(c->origin, (Vector3){ 0.0f, 1.0f, 0.0f }, 3.8f, 8.2f, 1.8f, 0.75f);
-        Kmkp_EmitLeafRing(c, c->origin, 1.05f, 42, 2.6f, 2.8f, 4.2f, 3.2f, 4.8f);
+        Kmkp_StartWake(c, 2.20f, 0.85f, 1.05f, 0.90f, 4.2f);
+        Kmkp_EmitLeafArcBand(c, c->origin, 1.05f, 0.45f, 0.0f, 2.0f * PI,
+                             42, 2.6f, 2.6f, 4.2f, 3.8f, 5.4f);
     } else {
-        c->ribbonHandle = VFX_Slash_BeginWeaponRibbon(VFX_SLASH_PRESET_AIR_MACH,
-                                                      KMKP_RIBBON_FADE_SECS, 0.85f);
         Skill_RequestAnimExact(agentId, "sword_tg_leap", KMKP_LEAP_DUR);
+        Kmkp_StartWake(c, 2.40f, 0.90f, KMKP_LEAP_DUR + KMKP_DIVE_DUR + 0.15f, 0.85f, 4.8f);
         Kmkp_SetPose(agentId, c->curPos, c->yaw, true);
     }
 
@@ -1212,6 +1385,7 @@ static void Kmkp_UpdateLeap(KmkpCastInst *c, float dt, Vector3 hilt, Vector3 tip
     if (norm >= 0.28f) {
         Kmkp_StreamLeavesFromTip(c, tip, dt, 0.22f, 2, 0.22f, 0.50f, 0.65f);
         Kmkp_StepAirDustWake(c, c->curPos);
+        Kmkp_RecordWake(c, c->curPos, dt, 2.2f);
     }
 
     if (c->elapsed >= KMKP_LEAP_DUR) {
@@ -1287,10 +1461,12 @@ static void Kmkp_UpdateDive(KmkpCastInst *c, float dt, Vector3 hilt, Vector3 tip
 
     Kmkp_StreamLeavesFromTip(c, tip, dt, 0.16f, 2, 0.28f, 0.40f, 0.80f);
     Kmkp_StepAirDustWake(c, c->curPos);
+    Kmkp_RecordWake(c, c->curPos, dt, 1.8f);
 
     if (c->elapsed >= KMKP_LEAP_DUR + KMKP_DIVE_DUR) {
         c->phase = KMKP_PHASE_LAND;
         c->hasPrevTip = false;
+        Kmkp_EndWake(c);
         c->curPos = (Vector3){ c->impactPos.x, Kmkp_GroundY(c->impactPos.x, c->impactPos.z), c->impactPos.z };
         Skill_RequestAnimExact(c->ownerId, "sword_tg_plunge_land", KMKP_LAND_DUR);
         Kmkp_SetPose(c->ownerId, c->curPos, c->yaw, true);
@@ -1316,6 +1492,7 @@ static void Kmkp_UpdateLand(KmkpCastInst *c, float dt, Vector3 hilt, Vector3 tip
         Kmkp_EmitDustSweepRing(c->curPos, 1.15f, 4, atan2f(c->dir.z, c->dir.x) + 0.40f,
                               32.0f, 0.72f, 0.40f, 0.72f, true);
         Wind_SpawnRadialBlast((Vector3){ gPos.x, gPos.y + 0.25f, gPos.z }, 6.0f, 10.5f, 0.55f);
+        Kmkp_SpawnGroundWave(c->curPos, 14.0f, 1.4f, 3.2f, 44.0f, 0.62f, 0.86f);
         Kmkp_EmitLeafRing(c, c->curPos, 0.60f, 58, 4.4f, 2.1f, 2.1f, 3.2f, 4.8f);
 
         Audio_PlaySFXAt(SFX_CLASH, gPos);
@@ -1342,14 +1519,6 @@ static void Kmkp_UpdateLand(KmkpCastInst *c, float dt, Vector3 hilt, Vector3 tip
         Wind_SpawnRadialBlast((Vector3){ c->curPos.x, c->curPos.y + 0.10f, c->curPos.z },
                               3.8f, 4.4f, 0.35f);
         VFX_FoliageSystem_DetachInRadius(c->curPos, 2.4f, (Vector3){ 0.0f, 1.3f, 0.0f });
-    }
-
-    if (!(c->landFlags & 8u) && landT >= 0.72f) {
-        c->landFlags |= 8u;
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-            c->ribbonHandle = 0;
-        }
     }
 
     if (landT < 0.13f || (landT >= 0.34f && landT <= 0.60f)) {
@@ -1388,8 +1557,6 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
 
     if (!(c->leapFlags & 1u) && t >= KMKP_SWEEP_DRAG_END) {
         c->leapFlags |= 1u;
-        c->ribbonHandle = VFX_Slash_BeginWeaponRibbon(VFX_SLASH_PRESET_AIR_MACH,
-                                                      KMKP_SWEEP_RIBBON_FADE, 0.95f);
         c->hasPrevTip = false;
         Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->curPos);
     }
@@ -1428,8 +1595,15 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
         VFX_ComposeImpactDustEx(arcPt, &cfg);
 
         Vector3 leafVel = Vector3Add(Vector3Scale(tan, 3.8f), Vector3Scale(rad, 1.8f));
-        leafVel.y = 1.65f + 0.65f * sinf(u * PI);
-        Kmkp_EmitDryLeafCluster(c, arcPt, 0.22f, 9, leafVel, 1.30f, 1.12f, 3.2f, 4.8f);
+        leafVel.y = 1.55f + 0.70f * sinf(u * PI);
+        Vector3 bandP0 = Vector3Add(arcPt, Vector3Scale(rad, -0.35f));
+        Vector3 bandP1 = Vector3Add(arcPt, Vector3Scale(rad,  0.40f));
+        bandP0.y += 0.08f + 0.12f * u;
+        bandP1.y += 0.24f + 0.50f * u;
+        Vector3 leafXZ = Vector3Normalize((Vector3){ leafVel.x, 0.0f, leafVel.z });
+        float leafSpdXZ = Vector3Length((Vector3){ leafVel.x, 0.0f, leafVel.z });
+        Kmkp_EmitLeafLineSpray(c, bandP0, bandP1, 9, leafXZ, leafSpdXZ,
+                               leafVel.y, false, 3.8f, 5.4f);
         c->sweepArcIdx++;
     }
 
@@ -1438,7 +1612,8 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
         c->leapFlags |= 2u;
         Kmkp_SpawnVoAnhCut((Vector3){ c->curPos.x, c->curPos.y + 0.28f, c->curPos.z },
                            c->dir, 2.25f, 0.34f, 290.0f, 6.0f, 0.30f);
-        Kmkp_EmitLeafRing(c, c->curPos, 1.45f, 44, 4.2f, 1.2f, 3.8f, 3.4f, 4.8f);
+        Kmkp_EmitLeafArcBand(c, c->curPos, 1.45f, 0.55f, atan2f(c->dir.z, c->dir.x),
+                             290.0f * DEG2RAD, 44, 4.2f, 1.3f, 3.8f, 4.0f, 5.6f);
         Kmkp_ApplySweepHit(c);
     }
     if (!(c->leapFlags & 64u) && t >= KMKP_SWEEP_APEX_2) {
@@ -1453,14 +1628,15 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
         if (!c->usingCustomClip) Skill_RequestAnimExact(c->ownerId, "sword_cleave_downward", 0.72f);
         Wind_SpawnVortex(Vector3Add(c->curPos, Vector3Scale(c->dir, 1.1f)),
                          (Vector3){ 0.0f, 1.0f, 0.0f }, 3.2f, 8.2f, 1.8f, 0.65f);
-        Kmkp_EmitLeafRing(c, Vector3Add(c->curPos, Vector3Scale(c->dir, 1.0f)),
-                          1.10f, 36, 0.65f, 3.6f, 2.8f, 3.2f, 4.8f);
+        Kmkp_EmitLeafArcBand(c, Vector3Add(c->curPos, Vector3Scale(c->dir, 1.0f)),
+                             1.10f, 0.65f, atan2f(c->dir.z, c->dir.x), 260.0f * DEG2RAD,
+                             38, 0.65f, 3.6f, 2.8f, 3.8f, 5.4f);
         c->hasPrevTip = false;
     }
 
     if (t >= KMKP_SWEEP_DRAG_END && t < KMKP_SWEEP_DEAD_STOP) {
         float lift = (t >= KMKP_SWEEP_ARC_END && t <= KMKP_SWEEP_RISE_PEAK) ? 1.55f : 0.50f;
-        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.22f, 2, 0.28f, lift, 0.90f);
+        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.24f, 2, 0.28f, lift, 0.85f);
     }
 
     if (!(c->leapFlags & 8u) && t >= KMKP_SWEEP_FOOT_PLANT) {
@@ -1469,6 +1645,12 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
         Kmkp_EmitEarthDust(footPos, (Vector3){ 0.0f, 1.0f, 0.0f },
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                            1.02f, 0.60f, 0.84f, 5.2f, 0.95f, -0.08f, true, true);
+    }
+
+    if (t <= KMKP_SWEEP_ARC_END) {
+        Kmkp_RecordWake(c, c->curPos, dt, 2.0f);
+    } else if (c->wakeHandle != MOTION_FIELD_INVALID) {
+        Kmkp_EndWake(c);
     }
 
     /* Act 4 (1.50s): crushing overhead split cleave tearing the leaf curtain in half! */
@@ -1487,18 +1669,13 @@ static void Kmkp_UpdateSweepMove(KmkpCastInst *c, float dt, Vector3 tip)
         Kmkp_EmitEarthDust(gImpact, (Vector3){ 0.0f, 1.0f, 0.0f },
                            VFX_IMPACT_DUST_PRESET_GROUND_SLAM, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                            1.28f, 0.82f, 0.90f, 5.1f, 1.05f, -0.14f, false, true);
-        Kmkp_EmitLeafRing(c, gImpact, 0.55f, 44, 4.6f, 2.0f, 2.4f, 3.4f, 4.8f);
+        Kmkp_EmitLeafLineSpray(c, s0, s1, 24, right, 3.8f, 1.15f, true, 4.0f, 5.6f);
+        Kmkp_EmitLeafArcBand(c, gImpact, 0.55f, 0.26f, 0.0f, 2.0f * PI,
+                             28, 4.6f, 1.9f, 2.4f, 4.0f, 5.6f);
         Wind_SpawnRadialBlast(gImpact, 5.4f, 9.8f, 0.48f);
+        Kmkp_SpawnGroundWave(gImpact, 13.0f, 1.3f, 2.8f, 36.0f, 0.55f, 0.72f);
         Audio_PlaySFXAt(SFX_CLASH, gImpact);
         Kmkp_ApplySweepCutHit(c);
-    }
-
-    if (!(c->leapFlags & 32u) && t >= KMKP_SWEEP_DEAD_STOP) {
-        c->leapFlags |= 32u;
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-            c->ribbonHandle = 0;
-        }
     }
 }
 
@@ -1529,14 +1706,13 @@ static void Kmkp_UpdatePierceMove(KmkpCastInst *c, float dt, Vector3 tip)
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                            0.92f, 0.46f, 0.72f, 5.3f, 0.85f, 0.04f, true, true);
         Wind_SpawnVortex(c->origin, (Vector3){ 0.0f, 1.0f, 0.0f }, 3.2f, 7.6f, 3.0f, 0.36f);
-        Kmkp_EmitLeafRing(c, c->origin, 1.65f, 26, -2.4f, 1.3f, 2.8f, 2.8f, 4.2f);
+        Kmkp_EmitLeafArcBand(c, c->origin, 1.65f, 0.45f, 0.0f, 2.0f * PI,
+                             28, -2.4f, 1.3f, 2.8f, 3.2f, 4.8f);
     }
 
     /* Act 2 (0.42s): explosive bow-snap flash-through — 3 staggered Vô Ảnh lances! */
     if (!(c->leapFlags & 2u) && t >= KMKP_PIERCE_SNAP_START) {
         c->leapFlags |= 2u;
-        c->ribbonHandle = VFX_Slash_BeginWeaponRibbon(VFX_SLASH_PRESET_AIR_MACH,
-                                                      KMKP_PIERCE_RIBBON_FADE, 0.96f);
         c->hasPrevTip = false;
         c->lastDustPos = c->curPos;
 
@@ -1546,6 +1722,7 @@ static void Kmkp_UpdatePierceMove(KmkpCastInst *c, float dt, Vector3 tip)
                               c->dashDist + 1.15f, 0.0f, 0.34f, 0.96f);
         Kmkp_SpawnVoAnhSever(s0, s1, 0.32f, 0.42f);
         Wind_SpawnGust(s0, c->dir, 2.8f, 13.0f, 0.36f);
+        Kmkp_StartWake(c, 2.10f, 0.85f, 0.45f, 0.90f, 4.8f);
         Kmkp_EmitEarthDust(c->origin, Vector3Negate(c->dir),
                            VFX_IMPACT_DUST_PRESET_GROUND_SLAM, VFX_IMPACT_DUST_SHAPE_BACK_WAKE,
                            1.12f, 0.68f, 0.85f, 5.2f, 1.04f, -0.06f, false, true);
@@ -1555,44 +1732,44 @@ static void Kmkp_UpdatePierceMove(KmkpCastInst *c, float dt, Vector3 tip)
     /* Continuous dense suspended leaf tunnel & dust trench throughout the dash */
     if (t >= KMKP_PIERCE_SNAP_START && t <= KMKP_PIERCE_DASH_END) {
         Kmkp_StepAirDustWake(c, (Vector3){ c->curPos.x, c->curPos.y + 0.14f, c->curPos.z });
-        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.12f, 3, 0.14f, 0.65f, 1.05f);
+        Kmkp_RecordWake(c, c->curPos, dt, 2.0f);
+        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.16f, 2, 0.14f, 0.60f, 0.90f);
         Kmkp_ApplyPierceLineHit(c, c->dashDist, KMKP_PIERCE_DASH_DMG, true, 0.6f, 0.0f);
     }
 
     /* Skidding brake stop (0.66s): crisp dust spray + quiet hush before snap! */
     if (!(c->leapFlags & 8u) && t >= KMKP_PIERCE_APEX) {
         c->leapFlags |= 8u;
+        Kmkp_EndWake(c);
         Kmkp_EmitEarthDust(c->curPos, c->dir,
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_DIRECTIONAL,
                            1.08f, 0.64f, 0.84f, 5.2f, 1.00f, -0.08f, true, true);
-        Kmkp_EmitLeafRing(c, c->curPos, 0.85f, 28, 3.2f, 1.6f, 2.4f, 3.2f, 4.6f);
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-            c->ribbonHandle = 0;
-        }
+        Kmkp_EmitLeafArcBand(c, c->curPos, 0.85f, 0.35f, atan2f(c->dir.z, c->dir.x),
+                             240.0f * DEG2RAD, 28, 3.2f, 1.6f, 2.4f, 3.6f, 5.2f);
     }
 
-    /* Act 3 (1.04s): iconic delayed ghost-cut snap shearing the whole corridor! */
+    /* Act 3 (1.04..1.145s): staggered delayed ghost-cut shear tearing down the corridor! */
     if (!(c->leapFlags & 16u) && t >= KMKP_PIERCE_FLICK_PEAK) {
         c->leapFlags |= 16u;
-        int segs = 4;
-        for (int s = 0; s < segs; ++s) {
-            float u = (float)s / (float)(segs - 1);
-            Vector3 p = Vector3Add(c->origin, Vector3Scale(c->dir, c->dashDist * (0.20f + 0.72f * u)));
-            p.y = Kmkp_GroundY(p.x, p.z) + 1.02f;
-            Vector3 f0 = Vector3Add(p, Vector3Scale(right, -1.25f));
-            Vector3 f1 = Vector3Add(p, Vector3Scale(right,  1.45f));
-            Kmkp_SpawnVoAnhSever(f0, f1, 0.24f, 0.24f);
-            Kmkp_EmitDryLeafCluster(c, p, 0.42f, 16,
-                                    Vector3Add(Vector3Scale(right, 4.4f), (Vector3){ 0.0f, 0.8f, 0.0f }),
-                                    1.45f, 1.08f, 3.2f, 4.8f);
-            Kmkp_EmitEarthDust(p, right, VFX_IMPACT_DUST_PRESET_KICK,
-                               VFX_IMPACT_DUST_SHAPE_DIRECTIONAL,
-                               0.82f, 0.48f, 0.68f, 5.4f, 0.96f, -0.06f, true, false);
-        }
-        Wind_SpawnGust(Vector3Lerp(c->origin, c->curPos, 0.5f), right, 4.5f, 10.5f, 0.36f);
+        Wind_SpawnGust(Vector3Lerp(c->origin, c->curPos, 0.5f), right, 4.5f, 10.5f, 0.42f);
         Audio_PlaySFXAt(SFX_CLASH, c->curPos);
         Kmkp_ApplyPierceLineHit(c, c->dashDist, KMKP_PIERCE_SNAP_DMG, false, KMKP_PIERCE_KB_SPEED, 0.048f);
+    }
+    while (c->pierceSnapIdx < 4 && t >= KMKP_PIERCE_FLICK_PEAK + 0.035f * (float)c->pierceSnapIdx) {
+        int s = c->pierceSnapIdx;
+        float u = (float)s / 3.0f;
+        float sgn = (s & 1) ? -1.0f : 1.0f;
+        Vector3 p = Vector3Add(c->origin, Vector3Scale(c->dir, c->dashDist * (0.18f + 0.72f * u)));
+        p.y = Kmkp_GroundY(p.x, p.z) + 0.72f + 0.55f * (s & 1);
+        Vector3 f0 = Vector3Add(p, Vector3Add(Vector3Scale(right, -1.35f * sgn), (Vector3){ 0.0f, -0.22f, 0.0f }));
+        Vector3 f1 = Vector3Add(p, Vector3Add(Vector3Scale(right,  1.45f * sgn), (Vector3){ 0.0f,  0.28f, 0.0f }));
+        Kmkp_SpawnVoAnhSever(f0, f1, 0.24f, 0.24f);
+        Kmkp_EmitLeafLineSpray(c, f0, f1, 18, Vector3Normalize(Vector3Add(Vector3Scale(right, sgn), Vector3Scale(c->dir, 0.25f))),
+                               4.4f, 0.95f, false, 4.0f, 5.6f);
+        Kmkp_EmitEarthDust(p, Vector3Scale(right, sgn), VFX_IMPACT_DUST_PRESET_KICK,
+                           VFX_IMPACT_DUST_SHAPE_DIRECTIONAL,
+                           0.82f, 0.48f, 0.68f, 5.4f, 0.96f, -0.06f, true, false);
+        c->pierceSnapIdx++;
     }
 
     if (!(c->leapFlags & 64u) && t >= KMKP_PIERCE_RETREAT_PLANT) {
@@ -1611,24 +1788,28 @@ static void Kmkp_UpdateWaveCast(KmkpCastInst *c, float dt, Vector3 tip)
     if (owner && owner->active) c->curPos = owner->position;
 
     if (t <= 0.95f) {
-        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.14f, 2, 0.28f, 0.60f, 0.85f);
+        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.18f, 2, 0.28f, 0.55f, 0.80f);
     }
     if (!(c->leapFlags & 1u) && t >= KMKP_WAVE_REL_1) {
         c->leapFlags |= 1u;
+        Vector3 right = { -c->dir.z, 0.0f, c->dir.x };
         Kmkp_SpawnWaveProj(c, -8.0f, -16.0f, 0.70f, 0.62f, 118.0f,
                            KMKP_WAVE_RADIUS, KMKP_WAVE_SMALL_DMG, KMKP_WAVE_MAX_DIST * 0.86f, false);
         Kmkp_EmitEarthDust(c->curPos, c->dir,
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_DIRECTIONAL,
                            0.78f, 0.44f, 0.68f, 5.3f, 0.90f, -0.06f, true, true);
-        Kmkp_EmitDryLeafCluster(c, tip, 0.22f, 16, Vector3Scale(c->dir, 4.0f), 1.4f,
-                                1.04f, 3.0f, 4.6f);
+        Vector3 a0 = Vector3Add(tip, Vector3Add(Vector3Scale(right, -0.75f), (Vector3){ 0.0f, -0.22f, 0.0f }));
+        Vector3 a1 = Vector3Add(tip, Vector3Add(Vector3Scale(right,  0.75f), (Vector3){ 0.0f,  0.22f, 0.0f }));
+        Kmkp_EmitLeafLineSpray(c, a0, a1, 18, c->dir, 4.2f, 0.85f, false, 3.6f, 5.2f);
     }
     if (!(c->leapFlags & 4u) && t >= KMKP_WAVE_REL_2) {
         c->leapFlags |= 4u;
+        Vector3 right = { -c->dir.z, 0.0f, c->dir.x };
         Kmkp_SpawnWaveProj(c,  8.0f,  18.0f, 1.15f, 0.64f, -122.0f,
                            KMKP_WAVE_RADIUS, KMKP_WAVE_SMALL_DMG, KMKP_WAVE_MAX_DIST * 0.90f, false);
-        Kmkp_EmitDryLeafCluster(c, tip, 0.24f, 18, Vector3Scale(c->dir, 4.4f), 1.5f,
-                                1.06f, 3.0f, 4.6f);
+        Vector3 b0 = Vector3Add(tip, Vector3Add(Vector3Scale(right, -0.78f), (Vector3){ 0.0f,  0.26f, 0.0f }));
+        Vector3 b1 = Vector3Add(tip, Vector3Add(Vector3Scale(right,  0.78f), (Vector3){ 0.0f, -0.22f, 0.0f }));
+        Kmkp_EmitLeafLineSpray(c, b0, b1, 20, c->dir, 4.5f, 0.95f, false, 3.6f, 5.2f);
     }
     if (!(c->leapFlags & 8u) && t >= KMKP_WAVE_REL_3) {
         c->leapFlags |= 8u;
@@ -1637,15 +1818,9 @@ static void Kmkp_UpdateWaveCast(KmkpCastInst *c, float dt, Vector3 tip)
         Kmkp_EmitEarthDust(c->curPos, c->dir,
                            VFX_IMPACT_DUST_PRESET_GROUND_SLAM, VFX_IMPACT_DUST_SHAPE_DIRECTIONAL,
                            1.15f, 0.72f, 0.86f, 5.1f, 1.02f, -0.08f, false, true);
-        Kmkp_EmitLeafRing(c, Vector3Add(c->curPos, Vector3Scale(c->dir, 1.0f)),
-                          0.80f, 34, 4.8f, 1.4f, 2.2f, 3.2f, 4.8f);
-    }
-    if (!(c->leapFlags & 2u) && t >= 0.98f) {
-        c->leapFlags |= 2u;
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-            c->ribbonHandle = 0;
-        }
+        Kmkp_EmitLeafArcBand(c, Vector3Add(c->curPos, Vector3Scale(c->dir, 1.0f)),
+                             0.90f, 0.55f, atan2f(c->dir.z, c->dir.x), 210.0f * DEG2RAD,
+                             34, 4.8f, 1.4f, 2.2f, 4.0f, 5.6f);
     }
 }
 
@@ -1661,9 +1836,13 @@ static void Kmkp_UpdateGatherMove(KmkpCastInst *c, float dt, Vector3 tip)
         c->leapFlags |= 1u;
         Wind_SpawnVortex((Vector3){ c->curPos.x, c->curPos.y + 0.50f, c->curPos.z },
                          (Vector3){ 0.0f, 1.0f, 0.0f }, KMKP_GATHER_RADIUS, 9.2f, 4.2f, 0.70f);
+        MotionFields_SpawnStaticVortex((Vector3){ c->curPos.x, c->origin.y + 0.6f, c->curPos.z },
+                                       (Vector3){ 0.0f, 1.0f, 0.0f }, KMKP_GATHER_RADIUS,
+                                       10.5f, 16.0f, 0.72f, 0.06f, 0.14f);
         Kmkp_EmitDustSweepRing(c->curPos, 2.40f, 6, atan2f(c->dir.z, c->dir.x),
                               36.0f, 0.78f, 0.46f, 0.76f, true);
-        Kmkp_EmitLeafRing(c, c->curPos, 3.20f, 48, -3.4f, 2.2f, 4.4f, 3.2f, 4.8f);
+        Kmkp_EmitLeafArcBand(c, (Vector3){ c->curPos.x, c->curPos.y + 0.20f, c->curPos.z },
+                             3.20f, 0.70f, 0.0f, 2.0f * PI, 52, -3.4f, 2.2f, 4.4f, 3.8f, 5.4f);
         Kmkp_SpawnVoAnhCut((Vector3){ c->curPos.x, c->curPos.y + 0.45f, c->curPos.z },
                            c->dir, 2.35f, 0.30f, 310.0f, 6.0f, 0.32f);
 
@@ -1678,21 +1857,23 @@ static void Kmkp_UpdateGatherMove(KmkpCastInst *c, float dt, Vector3 tip)
     /* Tier 2 mid rising cone wall */
     if (!(c->leapFlags & 4u) && t >= 0.44f) {
         c->leapFlags |= 4u;
-        Vector3 mid = { c->curPos.x, c->curPos.y + 1.25f, c->curPos.z };
-        Wind_SpawnVortex(mid, (Vector3){ 0.0f, 1.0f, 0.0f }, KMKP_GATHER_RADIUS * 0.75f, 10.2f, 3.8f, 0.46f);
-        Kmkp_EmitLeafRing(c, mid, 2.10f, 40, -2.6f, 2.8f, 4.8f, 3.0f, 4.6f);
-        Kmkp_SpawnVoAnhCut(mid, c->dir, 1.95f, 0.30f, -300.0f, -10.0f, 0.28f);
+        Vector3 mid = { c->curPos.x, c->curPos.y + 0.90f, c->curPos.z };
+        Wind_SpawnVortex((Vector3){ c->curPos.x, c->curPos.y + 1.25f, c->curPos.z },
+                         (Vector3){ 0.0f, 1.0f, 0.0f }, KMKP_GATHER_RADIUS * 0.75f, 10.2f, 3.8f, 0.46f);
+        Kmkp_EmitLeafArcBand(c, mid, 2.10f, 0.70f, 0.0f, 2.0f * PI, 44, -2.6f, 2.8f, 4.8f, 3.6f, 5.2f);
+        Kmkp_SpawnVoAnhCut((Vector3){ c->curPos.x, c->curPos.y + 1.25f, c->curPos.z },
+                           c->dir, 1.95f, 0.30f, -300.0f, -10.0f, 0.28f);
     }
     /* Tier 3 apex tight spiral crown */
     if (!(c->leapFlags & 8u) && t >= 0.68f) {
         c->leapFlags |= 8u;
-        Vector3 hi = { c->curPos.x, c->curPos.y + 2.05f, c->curPos.z };
-        Kmkp_EmitLeafRing(c, hi, 1.35f, 30, -1.8f, 2.2f, 5.2f, 3.0f, 4.6f);
+        Vector3 hi = { c->curPos.x, c->curPos.y + 1.60f, c->curPos.z };
+        Kmkp_EmitLeafArcBand(c, hi, 1.35f, 0.65f, 0.0f, 2.0f * PI, 34, -1.8f, 2.2f, 5.2f, 3.6f, 5.2f);
         if (!c->usingCustomClip) Skill_RequestAnimExact(c->ownerId, "ual2_sword_ground_pound", 0.58f);
     }
 
     if (t >= 0.16f && t < KMKP_GATHER_HUSH_T) {
-        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.22f, 2, 0.22f, 1.35f, 0.96f);
+        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.24f, 2, 0.22f, 1.35f, 0.90f);
     }
 
     /* Crushing stomp after brief vacuum hush (0.84 -> 0.98s) */
@@ -1705,13 +1886,11 @@ static void Kmkp_UpdateGatherMove(KmkpCastInst *c, float dt, Vector3 tip)
                               34.0f, 0.80f, 0.46f, 0.78f, true);
         Kmkp_SpawnVoAnhCut((Vector3){ c->curPos.x, c->curPos.y + 0.38f, c->curPos.z },
                            c->dir, 2.65f, 0.36f, 340.0f, 4.0f, 0.30f);
-        Kmkp_EmitLeafRing(c, c->curPos, 0.70f, 64, 5.2f, 2.2f, 2.6f, 3.4f, 4.8f);
+        Kmkp_EmitLeafArcBand(c, c->curPos, 0.70f, 0.45f, 0.0f, 2.0f * PI,
+                             68, 5.2f, 2.2f, 2.6f, 4.0f, 5.8f);
         Wind_SpawnRadialBlast((Vector3){ c->curPos.x, c->curPos.y + 0.25f, c->curPos.z }, 6.4f, 11.2f, 0.55f);
+        Kmkp_SpawnGroundWave(c->curPos, 13.5f, 1.4f, 3.0f, 42.0f, 0.60f, 0.82f);
         Audio_PlaySFXAt(SFX_CLASH, c->curPos);
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_EndWeaponRibbon(c->ribbonHandle);
-            c->ribbonHandle = 0;
-        }
 
         int ids[16];
         int n = Entity_GetNearbyTargets(c->curPos, KMKP_GATHER_RADIUS, ids, 16);
@@ -1745,9 +1924,14 @@ static void Kmkp_UpdateGuardMove(KmkpCastInst *c, float dt)
     c->leafTrailAccum += dt;
     if (c->leafTrailAccum >= 0.24f && c->leavesSpawned < KMKP_MAX_LEAVES_PER_CAST) {
         c->leafTrailAccum = 0.0f;
-        /* Counter-rotating double shell hugging the guarded swordsman */
-        float spinDir = ((int)(c->elapsed * 4.0f) & 1) ? 4.4f : -4.4f;
-        Kmkp_EmitLeafRing(c, c->curPos, 1.28f, 12, -0.35f, 1.85f, spinDir, 2.0f, 3.0f);
+        /* Coherent lower vortex shell + alternating upper counter-rotating collar */
+        Kmkp_EmitLeafArcBand(c, (Vector3){ c->curPos.x, c->curPos.y + 0.12f, c->curPos.z },
+                             1.18f, 0.92f, 0.0f, 2.0f * PI, 8, -0.35f, 1.65f, 4.6f, 2.4f, 3.4f);
+        if ((c->guardPulseIdx & 1) == 0) {
+            Kmkp_EmitLeafArcBand(c, (Vector3){ c->curPos.x, c->curPos.y + 0.95f, c->curPos.z },
+                                 1.45f, 0.70f, 0.0f, 2.0f * PI, 6, -0.25f, 0.85f, -3.0f, 2.2f, 3.2f);
+        }
+        c->guardPulseIdx++;
         Wind_SpawnVortex(c->curPos, (Vector3){ 0.0f, 1.0f, 0.0f }, 2.2f, 7.2f, 2.0f, 0.34f);
     }
     if (c->deflectLeft > 0) {
@@ -1771,6 +1955,8 @@ static void Kmkp_UpdateGuardMove(KmkpCastInst *c, float dt)
             Kmkp_SpawnVoAnhCut(chest, outDir, 1.75f, 0.30f, 170.0f, -24.0f, 0.24f);
             Kmkp_SpawnVoAnhCut(chest, outDir, 1.65f, 0.28f, -170.0f, 24.0f, 0.24f);
             Wind_SpawnRadialBlast(dPos, 4.8f, 8.8f, 0.38f);
+            MotionFields_SpawnPressureWave(dPos, 16.0f, 1.0f, 30.0f, 6.0f,
+                                           0.42f, 0.02f, 0.14f, MOTION_RECEIVER_ALL_ENV);
             TimeFX_Hitstop(0.042f, 0.08f);
             Audio_PlaySFXAt(SFX_CLASH, dPos);
         }
@@ -1796,14 +1982,20 @@ static void Kmkp_UpdateBreezeMove(KmkpCastInst *c, float dt, Vector3 tip)
     }
 
     if (t < glideDur) {
+        Vector3 right = { -c->dir.z, 0.0f, c->dir.x };
         Kmkp_StepAirDustWake(c, (Vector3){ c->curPos.x, c->curPos.y + 0.12f, c->curPos.z });
-        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.14f, 2, 0.18f, 0.65f, 0.95f);
+        Kmkp_RecordWake(c, c->curPos, dt, 1.8f);
+        Kmkp_StreamLeavesFromTip(c, tip, dt, 0.14f, 2, 0.18f, 0.65f, 0.85f);
         c->leafTrailAccum += dt;
-        if (c->leafTrailAccum >= 0.06f) {
+        if (c->leafTrailAccum >= 0.055f) {
             c->leafTrailAccum = 0.0f;
-            Vector3 footPt = { c->curPos.x, c->curPos.y + 0.18f, c->curPos.z };
-            Vector3 footVel = Vector3Add(Vector3Scale(c->dir, -1.2f), (Vector3){ 0.0f, 0.45f, 0.0f });
-            Kmkp_EmitDryLeafCluster(c, footPt, 0.16f, 2, footVel, 0.85f, 0.96f, 3.0f, 4.4f);
+            float sway = sinf(t * 14.0f) * 0.22f;
+            Vector3 footPt = Vector3Add((Vector3){ c->curPos.x, c->curPos.y + 0.20f, c->curPos.z },
+                                        Vector3Scale(right, sway));
+            Vector3 footVel = Vector3Add(Vector3Scale(c->dir, -1.2f),
+                                         Vector3Add(Vector3Scale(right, -sway * 2.2f),
+                                                    (Vector3){ 0.0f, 0.45f, 0.0f }));
+            Kmkp_EmitDryLeafCluster(c, footPt, 0.12f, 2, footVel, 0.55f, 0.0f, 3.6f, 5.2f);
         }
     }
 
@@ -1815,8 +2007,11 @@ static void Kmkp_UpdateBreezeMove(KmkpCastInst *c, float dt, Vector3 tip)
         Kmkp_EmitEarthDust(c->curPos, (Vector3){ 0.0f, 1.0f, 0.0f },
                            VFX_IMPACT_DUST_PRESET_FOOTSTEP, VFX_IMPACT_DUST_SHAPE_GROUND_RING,
                            1.12f, 0.54f, 0.78f, 5.3f, 0.96f, -0.04f, true, true);
+        Kmkp_EndWake(c);
         Wind_SpawnRadialBlast(c->curPos, KMKP_BREEZE_AURA_RADIUS, 7.6f, 0.50f);
-        Kmkp_EmitLeafRing(c, c->curPos, 0.85f, 44, 4.2f, 1.8f, 3.0f, 3.2f, 4.8f);
+        Kmkp_SpawnGroundWave(c->curPos, 12.0f, 1.1f, 2.4f, 28.0f, 0.55f, 0.68f);
+        Kmkp_EmitLeafArcBand(c, c->curPos, 0.85f, 0.35f, 0.0f, 2.0f * PI,
+                             48, 4.2f, 1.8f, 3.0f, 3.8f, 5.4f);
     }
 }
 
@@ -1836,9 +2031,6 @@ void Kmkp_Update(KmkpMove move, float dt)
 
         Vector3 hilt = { 0 }, tip = { 0 };
         Kmkp_SampleBladeWorld(c, &hilt, &tip);
-        if (c->ribbonHandle > 0) {
-            VFX_Slash_FeedWeaponSample(c->ribbonHandle, hilt, tip);
-        }
 
         if (c->move == KMKP_TAO_DIEP_HOI_PHONG) {
             Kmkp_UpdateSweepMove(c, dt, tip);

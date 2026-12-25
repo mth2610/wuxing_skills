@@ -3,8 +3,10 @@
 #include "ui/ui_dev_drawer.h"
 #include "ui/ui.h"
 #include "ui/ui_hub.h"
+#include "ui/ui_settings.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_wardrobe.h"
+#include "core/gfx_settings.h"
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "net/net_transport.h"
@@ -111,6 +113,10 @@ UIDevAction UI_DevDrawer_UpdateDrawHome(int *outParam, char *joinCodeBuf,
     WuxiaUI_DrawBackdropWash(0.95f);
     WuxiaUI_DrawAmbientMotes((float)GetTime(), 22, WUXIA_GOLD_BRIGHT);
 
+    if (UI_Settings_IsOpen()) {
+        UI_Settings_UpdateDraw(false);
+        return UI_DEV_ACT_NONE;
+    }
     if (UI_Wardrobe_IsOpen()) {
         UI_Wardrobe_UpdateDraw(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance(), GetFrameTime());
         return UI_DEV_ACT_NONE;
@@ -191,23 +197,28 @@ UIDevAction UI_DevDrawer_UpdateDrawHome(int *outParam, char *joinCodeBuf,
         WuxiaUI_DrawTextMedium("LUỒNG CHƠI THẬT & CÔNG CỤ", dx, utilY - 2.0f * s, 10.8f * s, WUXIA_GOLD);
         utilY += 18.0f * s;
 
-        float bw4 = (dw - 24.0f) / 4.0f;
-        if (WuxiaUI_DrawButton((Rectangle){ dx, utilY, bw4, 34.0f * s },
-                               "Màn Hình Chính Thật", WUXIA_GOLD_BRIGHT, true, 12.0f * s)) {
+        float bw5 = (dw - 32.0f) / 5.0f;
+        if (WuxiaUI_DrawButton((Rectangle){ dx, utilY, bw5, 34.0f * s },
+                               "Màn Hình Chính", WUXIA_GOLD_BRIGHT, true, 11.6f * s)) {
             return UI_DEV_ACT_OPEN_REAL_TITLE;
         }
-        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw4 + 8.0f) * 1.0f, utilY, bw4, 34.0f * s },
-                               "Tạo Nhân Vật", WUXIA_AZURE, false, 12.0f * s)) {
+        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw5 + 8.0f) * 1.0f, utilY, bw5, 34.0f * s },
+                               "Tạo Nhân Vật", WUXIA_AZURE, false, 11.6f * s)) {
             return UI_DEV_ACT_OPEN_CHAR_CREATE;
         }
-        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw4 + 8.0f) * 2.0f, utilY, bw4, 34.0f * s },
-                               "Tủ Đồ 3D [B]", WUXIA_AZURE, false, 12.0f * s) || IsKeyPressed(KEY_B)) {
+        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw5 + 8.0f) * 2.0f, utilY, bw5, 34.0f * s },
+                               "Tủ Đồ 3D [B]", WUXIA_AZURE, false, 11.6f * s) || IsKeyPressed(KEY_B)) {
             UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
             return UI_DEV_ACT_NONE;
         }
-        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw4 + 8.0f) * 3.0f, utilY, bw4, 34.0f * s },
-                               "Võ Học / Ký Sự", WUXIA_GOLD, false, 12.0f * s)) {
+        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw5 + 8.0f) * 3.0f, utilY, bw5, 34.0f * s },
+                               "Võ Học / Ký Sự", WUXIA_GOLD, false, 11.6f * s)) {
             UI_Hub_OpenModal(0);
+            return UI_DEV_ACT_NONE;
+        }
+        if (WuxiaUI_DrawButton((Rectangle){ dx + (bw5 + 8.0f) * 4.0f, utilY, bw5, 34.0f * s },
+                               "Cài Đặt Đồ Họa", WUXIA_JADE, false, 11.6f * s)) {
+            UI_Settings_Open();
             return UI_DEV_ACT_NONE;
         }
 
@@ -412,18 +423,22 @@ UIDevAction UI_DevDrawer_UpdateDraw(int *outParam) {
         if (WuxiaUI_DrawButton((Rectangle){ dx, dy, bw3, 30.0f },
                                TextFormat("Tonemap: %s", kTmNames[(int)curTm % 3]),
                                WUXIA_GOLD_BRIGHT, true, 11.2f)) {
-            PostFX_SetTonemapMode((PostFXTonemapMode)(((int)curTm + 1) % 3));
+            PostFXTonemapMode nextTm = (PostFXTonemapMode)(((int)curTm + 1) % 3);
+            PostFX_SetTonemapMode(nextTm);
+            GfxSettings_SetTonemapMode((int)nextTm);
         }
         if (WuxiaUI_DrawButton((Rectangle){ dx + bw3 + 8.0f, dy, bw3, 30.0f },
                                dofCfg.enabled ? "Bokeh DoF: ON" : "Bokeh DoF: OFF",
                                dofCfg.enabled ? WUXIA_JADE : WUXIA_TEXT_MUTED, dofCfg.enabled, 11.2f)) {
             dofCfg.enabled = !dofCfg.enabled;
             DoF_SetConfig(dofCfg);
+            GfxSettings_SetDoFEnabled(dofCfg.enabled);
         }
         if (WuxiaUI_DrawButton((Rectangle){ dx + (bw3 + 8.0f) * 2.0f, dy, bw3, 30.0f },
                                mbOn ? "Motion Blur: ON" : "Motion Blur: OFF",
                                mbOn ? WUXIA_AZURE : WUXIA_TEXT_MUTED, mbOn, 11.2f)) {
             MotionBlur_SetEnabled(!mbOn);
+            GfxSettings_SetMotionBlurEnabled(!mbOn);
         }
         dy += 34.0f;
 

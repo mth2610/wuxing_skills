@@ -23,14 +23,14 @@
   "daTauStreak": 0,
   "daTauTotalCompleted": 0,
   "cultivationRealm": 0,
-  "cultivationQi": 1358,
+  "cultivationQi": 1616,
   "activeTamPhapMain": -1,
   "activeTamPhapSub": -1,
   "unlockedTamPhapMask": 0,
   "currentStoryQuestId": 0,
   "storyObjectiveProgress": 0,
   "unlockedLoreMask": 0,
-  "lastRealmId": 4,
+  "lastRealmId": 3,
   "lastPosX": 0.00,
   "lastPosZ": 0.00,
   "potion_0": 1,
@@ -41,7 +41,7 @@
   "stone_0": 2,
   "stone_1": 0,
   "stone_2": 0,
-  "stone_3": 0,
+  "stone_3": 3,
   "stone_4": 0,
   "pvpMatchesToday": 0,
   "pvpDayStamp": 0,
@@ -313,5 +313,5 @@
   "sk_unl_KMKP_THU_PHONG_BO": 1,
   "sk_lvl_KMKP_THU_PHONG_BO": 1,
   "sk_xp_KMKP_THU_PHONG_BO": 54,
-  "integrityHash": 2401318205
+  "integrityHash": 2081472515
 }

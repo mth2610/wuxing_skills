@@ -242,6 +242,7 @@ add_executable(wuxing
     core/lightning/lightning_stroke.c
     core/surface_material.c
     core/gfx_quality.c
+    core/gfx_settings.c
     core/sprite_anim.c
     core/trails/trail_system.c
     core/trails/trail_ribbon.c
@@ -297,6 +298,7 @@ add_executable(wuxing
     ui/ui_hub.c
     ui/ui_char_create.c
     ui/ui_dev_drawer.c
+    ui/ui_settings.c
 
     # --- Formations (Trận Pháp engine + one _def.c per formation — Module 10) ---
     formations/formation_system.c

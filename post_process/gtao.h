@@ -11,6 +11,9 @@ void GTAO_Resize(int width, int height);
 void GTAO_Shutdown(void);
 
 void GTAO_SetEnabled(bool enabled);
+// User override from Graphics Settings: -1 = follow tier/map default, 0 = force OFF, 1 = force ON.
+void GTAO_SetUserOverride(int overrideMode);
+int  GTAO_GetUserOverride(void);
 // True if AO is enabled and the horizon shader/config are available. Does
 // not require allocated AO targets, so it can drive depth snapshot requests.
 bool GTAO_IsEnabled(void);

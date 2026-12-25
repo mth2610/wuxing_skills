@@ -15,6 +15,8 @@ void      ContactShadows_Shutdown(void);
 // Run compute raymarch against linear depth. Safe no-op below GFX_HIGH or without Vulkan compute.
 void      ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sunToLightWorld);
 
+void      ContactShadows_SetEnabled(bool enabled);
+bool      ContactShadows_IsEnabled(void);
 Texture2D ContactShadows_GetTexture(void);
 bool      ContactShadows_IsActive(void);
 

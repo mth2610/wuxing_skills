@@ -1,6 +1,7 @@
 /* SCENE TARGETS — the render targets the whole frame is built in. */
 #include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_settings.h"
 #include "core/vfx_render.h"
 #include "post_process/render_target_probe.h"
 #include "rlgl.h"
@@ -599,7 +600,7 @@ static bool SceneTargets_EnsureGBuffer(void)
     return true;
   if (s_gbufferAllocFailed || s_sceneSamples > 1 || !TargetValid(renderTex) || !renderTex.depth.id)
     return false;
-  if (GfxQuality_Get() < GFX_HIGH)
+  if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsGBuffer())
     return false;
 
   SceneTargets_DestroyGBuffer();

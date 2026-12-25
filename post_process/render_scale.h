@@ -69,6 +69,7 @@ void  RenderScale_NotifyMapChange(void);
 bool  RenderScale_TakeResize(int *width, int *height);
 
 void  RenderScale_SetScale(float scale);
+void  RenderScale_SetAdaptive(bool enabled);
 int   RenderScale_GetWidth(void);
 int   RenderScale_GetHeight(void);
 float RenderScale_GetScale(void);

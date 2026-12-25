@@ -18,6 +18,8 @@ void      SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
                       Texture2D gbufferNormalTex, Texture2D velocityTex,
                       Camera3D camera);
 
+void      SSGI_SetEnabled(bool enabled);
+bool      SSGI_IsEnabled(void);
 Texture2D SSGI_GetTexture(void);
 bool      SSGI_IsActive(void);
 

@@ -215,7 +215,7 @@ MotionRecipeBladeWakeDesc MotionRecipe_BladeWakeDefault(void)
         .startPos = {0.0f, 1.2f, 0.0f},
         .endPos = {0.0f, 1.2f, 6.0f},
         .bladeVelocityMps = {0.0f, 0.0f, 22.0f},
-        .radiusM = 0.85f,
+        .radiusM = 1.65f,
         .tailLifetimeSec = 0.75f,
         .emissionDurationSec = 0.45f,
         .velocityScale = 0.85f,

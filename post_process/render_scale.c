@@ -318,6 +318,17 @@ void RenderScale_SetScale(float scale)
   }
 }
 
+void RenderScale_SetAdaptive(bool enabled)
+{
+  if (s_hasFixedOverride)
+    return;
+  if (s_adaptive != enabled)
+  {
+    s_adaptive = enabled;
+    ResetCounters();
+  }
+}
+
 bool RenderScale_AdaptiveForced(void)
 {
   static int forced = -1;

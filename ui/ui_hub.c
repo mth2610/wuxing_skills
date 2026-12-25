@@ -1,6 +1,7 @@
 // ui/ui_hub.c — "Where Winds Meet" Character Drawer, Categorized Mode Hub & Global Modal.
 #include "ui/ui_hub.h"
 #include "ui/ui.h"
+#include "ui/ui_settings.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_wardrobe.h"
 #include "character/player_profile.h"
@@ -1278,6 +1279,11 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     float s = ctx->scale;
     PlayerProfile *prof = PlayerProfile_GetGlobal();
 
+    if (UI_Settings_IsOpen()) {
+        UI_Settings_UpdateDraw(true);
+        return UI_HUB_ACT_NONE;
+    }
+
     if (UI_Hub_IsModalOpen()) {
         DrawRectangle(0, 0, (int)sw, (int)sh, (Color){ 8, 10, 16, 224 });
         if (UI_Wardrobe_IsOpen())   // main-menu path never reaches main.c's topmost overlay draw
@@ -1343,7 +1349,7 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
     if (menuW < 292.0f) menuW = fminf(292.0f, sw - 28.0f);
     float dx = sw - menuW - 36.0f * s;
     float dw = menuW;
-    float dy = sh * (setupDone ? 0.16f : 0.25f);
+    float dy = sh * (setupDone ? 0.12f : 0.22f);
 
     if (!setupDone) {
         WuxiaUI_DrawTextTitle("KHỞI ĐẦU VÔ DANH", dx + 4.0f, dy, 24.0f * s, WUXIA_GOLD_BRIGHT);
@@ -1494,7 +1500,13 @@ UIHubAction UI_Hub_UpdateDrawMain(int *outParam, char *joinCodeBuf, int joinCode
         UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
         return UI_HUB_ACT_NONE;
     }
-    dy += 46.0f * s;
+    dy += 44.0f * s;
+    if (WuxiaUI_DrawMenuRow((Rectangle){ dx, dy, dw, 42.0f * s },
+                            WUXIA_ICON_GEAR, "Cài Đặt Đồ Họa", NULL, NULL, WUXIA_GOLD, false, false)) {
+        UI_Settings_Open();
+        return UI_HUB_ACT_NONE;
+    }
+    dy += 44.0f * s;
     if (WuxiaUI_DrawMenuRow((Rectangle){ dx, dy, dw, 40.0f * s },
                             WUXIA_ICON_CLOSE, "Thoát Game", NULL,
                             ctx->isTouchMode ? NULL : "ESC", WUXIA_CRIMSON, false, false)) {

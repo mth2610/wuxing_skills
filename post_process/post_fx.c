@@ -135,6 +135,7 @@ static int tonemapEnabledLoc;
 static int tonemapModeLoc = -1;
 static PostFXTonemapMode s_tonemapMode = POSTFX_TONEMAP_ACES;
 static float s_tonemapModeTuning = -1.0f;
+static bool  s_fxaaUserEnabled = true;
 static int exposureLoc;
 static int exposureTexLoc;
 static int autoExposureLoc;
@@ -156,6 +157,14 @@ static PostFXMapProfile s_mapProfile = {0};
 void PostFX_SetTonemapMode(PostFXTonemapMode mode) {
   if (mode < POSTFX_TONEMAP_ACES || mode > POSTFX_TONEMAP_ACES2) mode = POSTFX_TONEMAP_ACES;
   s_tonemapMode = mode;
+}
+
+void PostFX_SetFXAAEnabled(bool enabled) {
+  s_fxaaUserEnabled = enabled;
+}
+
+bool PostFX_IsFXAAEnabled(void) {
+  return s_fxaaUserEnabled;
 }
 
 PostFXTonemapMode PostFX_GetTonemapMode(void) {
@@ -953,7 +962,7 @@ void PostFX_Draw(const PostFXConfig *config)
   // Skip FXAA + ldrTex write/read once stationary TAA has settled (>= 2 frames),
   // letting composite RCAS restore crispness with zero double-AA blur. FXAA 3.11
   // stays active whenever the camera moves, during settle, and on LOW/MED.
-  const bool wantFxaa = s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
+  const bool wantFxaa = s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
   if (wantFxaa) PostFX_EnsureLdrTarget();
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?

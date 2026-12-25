@@ -67,7 +67,7 @@ void DoF_Shutdown(void)
 
 void      DoF_SetConfig(DoFConfig config) { s_cfg = config; }
 DoFConfig DoF_GetConfig(void)             { return s_cfg; }
-bool      DoF_IsEnabled(void)             { return s_ready && s_cfg.enabled && GfxQuality_Get() >= GFX_MED; }
+bool      DoF_IsEnabled(void)             { return s_ready && s_cfg.enabled && GfxQuality_Get() >= GFX_LOW; }
 
 Texture2D DoF_Apply(Texture2D sceneTex, Texture2D linearDepthTex)
 {

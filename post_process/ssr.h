@@ -19,6 +19,8 @@ void      SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
                      Texture2D gbufferNormalTex, Texture2D velocityTex,
                      Camera3D camera);
 
+void      SSR_SetEnabled(bool enabled);
+bool      SSR_IsEnabled(void);
 Texture2D SSR_GetTexture(void);
 bool      SSR_IsActive(void);
 

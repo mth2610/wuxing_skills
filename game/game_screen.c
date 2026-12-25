@@ -42,7 +42,9 @@
 #include "ui/ui.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_hub.h"
+#include "ui/ui_settings.h"
 #include "ui/ui_wardrobe.h"
+#include "core/gfx_settings.h"
 #include "net/net_transport.h"
 #include "combat/combat.h"
 #include "audio/audio_system.h"
@@ -65,6 +67,7 @@ static float s_camDist = SANDBOX_CAMERA_DEFAULT_DISTANCE / GAME_DEFAULT_ZOOM_RAT
 static float s_camPitch = GAME_DEFAULT_TILT_DEGREES; // Tilt 35.264 deg default
 static bool  s_camMouseLook = false;                 // PC Action Mouse-Look (toggle with ~ or MMB tap)
 static bool s_backToMenu = false;
+static bool s_pauseMenuOpen = false;
 
 // --- Module 7 match state ---
 static GameState s_state = GAME_ARENA_INTRO;
@@ -635,6 +638,8 @@ static void ResetMatch(PlayerEntity *player)
         UI_ToggleLoadout();
     if (UI_Hub_IsModalOpen())
         UI_Hub_CloseModal();
+    s_pauseMenuOpen = false;
+    UI_Settings_Close();
     AI_ClearMonsterCamps();
     AI_ClearHeroBots();
     memset(s_mobaBotSlots, 0, sizeof(s_mobaBotSlots));
@@ -905,6 +910,16 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     const bool lamKinh = GameScreen_IsExploreLamKinh();
     if (IsKeyPressed(KEY_ESCAPE))
     {
+        if (UI_Settings_IsOpen())
+        {
+            UI_Settings_Close();
+            return;
+        }
+        if (s_pauseMenuOpen)
+        {
+            s_pauseMenuOpen = false;
+            return;
+        }
         if (UI_Hub_IsModalOpen())
         {
             UI_Hub_CloseModal();
@@ -918,8 +933,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         }
         else
         {
-            s_backToMenu = true;
-            ResetMatch(player); // abort → next entry starts a fresh match
+            s_pauseMenuOpen = true;
             return;
         }
     }
@@ -1931,6 +1945,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     PlayerIntent intent = {.castSkillSlot = -1};
     // Release cursor lock automatically if entering a modal, cutscene, or leaving Open World
     if (s_camMouseLook && (chapterScene || UI_IsLoadoutOpen() || UI_Hub_IsModalOpen() ||
+                           UI_Settings_IsOpen() || s_pauseMenuOpen ||
                            s_mode != GAME_MODE_EXPLORE || IsKeyPressed(KEY_ESCAPE) ||
                            IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT))) {
         s_camMouseLook = false;
@@ -1942,7 +1957,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         if (s_state == GAME_FIGHTING && !chapterScene)
             intent = BenchmarkReplay_ReadIntent(player->position);
     }
-    else if (!chapterScene && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen())
+    else if (!chapterScene && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
+             !UI_Settings_IsOpen() && !s_pauseMenuOpen)
     {
         if (IsKeyDown(KEY_Q) || IsKeyDown(KEY_LEFT))
             s_camAngle -= 1.8f * dt;
@@ -2048,7 +2064,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     UITouchSkillSlot touchSlots[7];
     BuildGameTouchSlots(player, touchSlots);
     int touchExtraSkillIdx = -1;
-    bool owModalBlocked = chapterScene || (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    bool owModalBlocked = chapterScene || s_pauseMenuOpen || UI_Settings_IsOpen() ||
+                          (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
     if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
         UI_PollTouchCombat(touchSlots, &s_gameTouchInput);
@@ -2349,14 +2366,22 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 // Ngũ Hành Tương Sinh 3-step combo -> Ngộ Đạo Thái Cực!
                 const char *castName = GetRegisteredSkillName(castIdx);
                 const bool isThoThien = (castName && strncmp(castName, "TTCP_", 5) == 0);
+                const bool isKhoMoc   = (castName && strncmp(castName, "KMKP_", 5) == 0);
                 int castElem = GameSkillElementByName(castName);
                 int trailElem = (pc && pc->taijiActive) ? 5 : castElem;
                 ModularInstance *modInst = Wardrobe_GetGlobalModularInstance();
                 ModularInstance_SetWeaponTrailElement(modInst, trailElem);
+                if (isKhoMoc) {
+                    ModularInstance_SetWeaponTrailPreset(modInst, VFX_SLASH_PRESET_AIR_MACH);
+                }
                 if (!TrieuVuQuyen_IsActive(player->agentId) &&
                     !Thvd_ShouldWearRings(player->agentId) &&
                     PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
-                    ModularInstance_PushWeaponTrailOverride(modInst, -1, 1.45f, 1.35f, castSecs);
+                    ModularInstance_PushWeaponTrailOverride(modInst,
+                                                            isKhoMoc ? VFX_SLASH_PRESET_AIR_MACH : -1,
+                                                            1.45f,
+                                                            isKhoMoc ? 0.85f : 1.35f,
+                                                            castSecs);
                 }
                 if (pc != NULL) {
                     if (isThoThien) {
@@ -2547,6 +2572,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 
     // 4-Beat Martial Arts Combo (Stance-aware Sword vs Unarmed + Hit-Apex Sync)
     bool basicAttackPressed = !lamKinh && (s_state == GAME_FIGHTING) && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
+                              !UI_Settings_IsOpen() && !s_pauseMenuOpen &&
                               !(s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput()) &&
                               intent.basicAttack > 0;
 
@@ -2865,14 +2891,21 @@ static Color MinionElementColor(int elem)
 
 int GameScreen_GetTargetFPS(void) { return s_targetFpsCap; }
 
+void GameScreen_SetTargetFPS(int fps)
+{
+    s_targetFpsCap = GfxSettings_SanitizeFpsCap(fps);
+}
+
 void GameScreen_CycleTargetFPS(void)
 {
     switch (s_targetFpsCap) {
-    case 60: s_targetFpsCap = 45; break;
-    case 45: s_targetFpsCap = 30; break;
-    case 30: s_targetFpsCap = 0; break;
-    default: s_targetFpsCap = 60; break;
+    case 60:  s_targetFpsCap = 120; break;
+    case 120: s_targetFpsCap = 45; break;
+    case 45:  s_targetFpsCap = 30; break;
+    case 30:  s_targetFpsCap = 0; break;
+    default:  s_targetFpsCap = 60; break;
     }
+    GfxSettings_SetFpsCap(s_targetFpsCap);
 }
 
 void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
@@ -3120,7 +3153,8 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     PlayerProfile *prof = PlayerProfile_GetGlobal();
     bool lamKinh = GameScreen_IsExploreLamKinh();
     bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
-    bool owModalBlocked = chapterScene || s_ch1EpilogueOpen || UI_DevDrawer_IsOpen() ||
+    bool owModalBlocked = chapterScene || s_ch1EpilogueOpen || s_pauseMenuOpen ||
+                          UI_Settings_IsOpen() || UI_DevDrawer_IsOpen() ||
                           (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
 
     if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
@@ -3153,7 +3187,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     {
         Rectangle excl[4] = {
             { ctx->safeRect.x - 8.0f, ctx->safeRect.y - 8.0f, 410.0f * s, 268.0f * s },
-            { (float)sw - 280.0f * s, ctx->safeRect.y - 8.0f, 280.0f * s, 96.0f * s },
+            { (float)sw - 340.0f * s, ctx->safeRect.y - 8.0f, 340.0f * s, 96.0f * s },
             { (float)sw * 0.5f - 210.0f * s, (float)sh - 90.0f * s, 420.0f * s, 90.0f * s },
             { (float)sw - 380.0f * s, (float)sh - 390.0f * s, 380.0f * s, 390.0f * s }
         };
@@ -3482,11 +3516,17 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         float cx = (float)sw - 18.0f * s - medR;
         float cy = ctx->safeRect.y + medR + 2.0f * s;
 
-        // Menu [ESC]
+        // Menu / Tạm Dừng [ESC]
         if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_CLOSE,
                                         "Menu", touchHud ? NULL : "ESC", WUXIA_CRIMSON, false)) {
-            s_backToMenu = true;
-            ResetMatch((PlayerEntity *)player);
+            s_pauseMenuOpen = true;
+        }
+        cx -= stepX;
+
+        // Cài Đặt Đồ Họa
+        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_GEAR,
+                                        "Đồ Họa", NULL, WUXIA_GOLD, UI_Settings_IsOpen())) {
+            UI_Settings_Open();
         }
         cx -= stepX;
 
@@ -3597,6 +3637,50 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         {
             EquipDefaultLoadout(player->agentId);
             ApplyModeBalanceToPlayer(player->agentId);
+        }
+    }
+
+    // Compact In-Game System / Pause Overlay (ESC)
+    if (s_pauseMenuOpen && !UI_Settings_IsOpen())
+    {
+        WuxiaUI_BeginFrame(touchHud);
+        const WuxiaUIContext *pctx = WuxiaUI_GetContext();
+        float ps = pctx->scale;
+        DrawRectangle(0, 0, sw, sh, ColorAlpha(WUXIA_INK_VOID, 0.58f));
+        float pw = fminf(370.0f * ps, (float)sw - 36.0f);
+        float ph = 286.0f * ps;
+        Rectangle box = { (float)sw * 0.5f - pw * 0.5f, (float)sh * 0.5f - ph * 0.5f, pw, ph };
+        WuxiaUI_DrawPanelAlpha(box, WUXIA_GOLD, true, 0.94f);
+
+        float px = box.x + 22.0f * ps;
+        float pdw = box.width - 44.0f * ps;
+        WuxiaUI_DrawInkSeal((Vector2){ px + 15.0f * ps, box.y + 30.0f * ps }, 14.0f * ps, "TẠM\nDỪNG", WUXIA_CRIMSON);
+        WuxiaUI_DrawTextTitle("HỆ THỐNG", px + 40.0f * ps, box.y + 15.0f * ps, 22.0f * ps, WUXIA_GOLD_BRIGHT);
+        WuxiaUI_DrawSpecularRule(px, box.y + 54.0f * ps, pdw, WUXIA_GOLD, true);
+
+        float py = box.y + 68.0f * ps;
+        if (WuxiaUI_DrawMenuRow((Rectangle){ px, py, pdw, 56.0f * ps },
+                                WUXIA_ICON_COMPASS, "Tiếp Tục Hành Trình",
+                                "Quay lại trận đấu hiện tại",
+                                pctx->isTouchMode ? NULL : "ESC", WUXIA_JADE, true, false)) {
+            s_pauseMenuOpen = false;
+        }
+        py += 66.0f * ps;
+        if (WuxiaUI_DrawMenuRow((Rectangle){ px, py, pdw, 56.0f * ps },
+                                WUXIA_ICON_GEAR, "Cài Đặt Đồ Họa",
+                                "Chỉnh mức chất lượng, FPS, ánh sáng & hậu kỳ",
+                                NULL, WUXIA_GOLD, false, false)) {
+            s_pauseMenuOpen = false;
+            UI_Settings_Open();
+        }
+        py += 66.0f * ps;
+        if (WuxiaUI_DrawMenuRow((Rectangle){ px, py, pdw, 56.0f * ps },
+                                WUXIA_ICON_CLOSE, "Về Màn Hình Chính",
+                                "Thoát khỏi bản đồ / trận hiện tại",
+                                NULL, WUXIA_CRIMSON, false, false)) {
+            s_pauseMenuOpen = false;
+            s_backToMenu = true;
+            ResetMatch((PlayerEntity *)player);
         }
     }
 

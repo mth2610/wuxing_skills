@@ -21,6 +21,8 @@ void      FroxelFog_Shutdown(void);
 // Run 3-pass compute pipeline: Inject -> Temporal Reproject -> Front-to-Back Scatter Raymarch.
 void      FroxelFog_Update(Camera3D camera, float nearPlane, float farPlane);
 
+void      FroxelFog_SetEnabled(bool enabled);
+bool      FroxelFog_IsEnabled(void);
 bool      FroxelFog_IsActive(void);
 Texture2D FroxelFog_GetScatterVolume3D(void);
 Vector4   FroxelFog_GetDepthParams(void); // (nearP, farP, zScale, zBias)

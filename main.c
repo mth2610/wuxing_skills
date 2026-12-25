@@ -101,6 +101,9 @@
 #include "game/game_rules.h"
 #include "ai/ai.h"
 #include "ui/ui.h"
+#include "ui/ui_settings.h"
+#include "core/gfx_settings.h"
+#include "post_process/gtao.h"
 #include "net/net_transport.h"
 #include "formations/formation_system.h"
 #include "net/net.h"
@@ -462,7 +465,62 @@ static Rectangle DebugToggleRect(int index, bool vfxTester) {
 
 static void CycleGraphicsQuality(void)
 {
-    GfxQuality_Cycle();
+    GfxQuality next = GfxQuality_Cycle();
+    GfxSettings_SyncFromExternalQuality(next);
+}
+
+static void ApplyGfxSettingsToEngine(PostFXConfig *postFXCfg)
+{
+    const GfxSettings *s = GfxSettings_Get();
+    if (!s) return;
+
+    if (GfxQuality_Get() != GFX_UNLIT) {
+        EnvShadow_SetEnabled(s->shadowQuality != GFX_SHADOW_OFF);
+        if (s->shadowQuality != GFX_SHADOW_OFF) {
+            EnvShadow_SetQuality((int)s->shadowQuality - 1);
+        }
+    }
+
+    RenderScale_SetScale(s->renderScale);
+    RenderScale_SetAdaptive(s->adaptiveScale);
+    ContactShadows_SetEnabled(s->contactShadows);
+
+    if (!s->gtaoEnabled) {
+        GTAO_SetUserOverride(0);
+    } else if (s->preset == GFX_PRESET_CUSTOM) {
+        GTAO_SetUserOverride(1);
+    } else {
+        GTAO_SetUserOverride(-1);
+    }
+
+    SSR_SetEnabled(s->ssrEnabled);
+    SSGI_SetEnabled(s->ssgiEnabled);
+
+    if (s->fogQuality == GFX_FOG_OFF) {
+        Fog_SetRenderMode(FOG_MODE_OFF);
+        FroxelFog_SetEnabled(false);
+    } else if (s->fogQuality == GFX_FOG_HEIGHT) {
+        Fog_SetRenderMode(FOG_MODE_HEIGHT);
+        FroxelFog_SetEnabled(false);
+    } else {
+        Fog_SetRenderMode(FOG_MODE_VOLUMETRIC);
+        FroxelFog_SetEnabled(true);
+    }
+
+    VolumetricClouds_SetEnabled(s->volumetricClouds);
+
+    TAA_SetEnabled(s->aaMode == GFX_AA_TAA);
+    PostFX_SetFXAAEnabled(s->aaMode != GFX_AA_OFF);
+    PostFX_SetTonemapMode((PostFXTonemapMode)s->tonemapMode);
+    if (postFXCfg) {
+        postFXCfg->bloomEnabled = s->bloomEnabled;
+    }
+
+    DoFConfig dofCfg = DoF_GetConfig();
+    dofCfg.enabled = s->dofEnabled;
+    DoF_SetConfig(dofCfg);
+    MotionBlur_SetEnabled(s->motionBlurEnabled);
+    GameScreen_SetTargetFPS(s->fpsCap);
 }
 
 /* Manager-owned VFX uses the common semantic passes. Standalone skills and
@@ -564,12 +622,6 @@ static void CompositeScreenSpaceVFX(Camera3D camera)
   rlMatrixMode(RL_MODELVIEW);
   rlPopMatrix();
   RestoreDefaultFramebufferViewport();
-}
-
-static inline float QualityToRenderScale(GfxQuality q) {
-  return (q >= GFX_HIGH)  ? 1.00f :
-         (q >= GFX_MED)   ? 0.78f :
-         (q >= GFX_LOW)   ? 0.65f : 0.65f;
 }
 
 int main(int argc, char **argv) {
@@ -936,8 +988,15 @@ int main(int argc, char **argv) {
      composite upscales to the swapchain (that blit already existed for the
      Android native-size mismatch). See post_process/render_scale.h. */
   GfxQuality_InitDefault();
+  if (headlessMode || verifyUIDir != NULL || verifyDir != NULL ||
+      verifyHairDir != NULL || verifyGroomDir != NULL ||
+      autoTestMode || visualVerifyMode || renderVFXMode || benchmarkGameplay) {
+      GfxSettings_SetPersistenceEnabled(false);
+  }
+  GfxSettings_InitGlobal(GFX_SETTINGS_DEFAULT_PATH);
   RenderScale_Init(GetRenderWidth(), GetRenderHeight());
-  RenderScale_SetScale(QualityToRenderScale(GfxQuality_Get()));
+  RenderScale_SetScale(GfxSettings_Get()->renderScale);
+  RenderScale_SetAdaptive(GfxSettings_Get()->adaptiveScale);
   SceneTargets_Init(RenderScale_GetWidth(), RenderScale_GetHeight());
   ScreenDistort_Init();
   LiquidSurface_Init(screenWidth, screenHeight);
@@ -1474,14 +1533,14 @@ int main(int argc, char **argv) {
     float rawDt = (headlessFixedStep || benchmarkReplay) ? (1.0f / 60.0f) : GetFrameTime();
     if (!headlessFixedStep) GfxQuality_UpdateAuto(GetFrameTime());
     GfxQuality resolvedQuality = GfxQuality_Get();
-    EnvShadow_SetQuality(resolvedQuality >= GFX_ULTRA ? 3 :
-                         resolvedQuality >= GFX_HIGH ? 2 :
-                         resolvedQuality >= GFX_MED ? 1 : 0);
-    static GfxQuality s_lastScaledQuality = (GfxQuality)-1;
-    if (resolvedQuality != s_lastScaledQuality)
-    {
-        s_lastScaledQuality = resolvedQuality;
-        RenderScale_SetScale(QualityToRenderScale(resolvedQuality));
+    if (GfxQuality_IsAuto()) {
+        GfxSettings_SyncFromAutoQuality(resolvedQuality);
+    }
+    static uint32_t s_appliedGfxRev = 0u;
+    uint32_t gfxRevNow = GfxSettings_GetRevision();
+    if (gfxRevNow != s_appliedGfxRev) {
+        s_appliedGfxRev = gfxRevNow;
+        ApplyGfxSettingsToEngine(&postFXConfig);
     }
     ModularSystem_BeginFrame(++renderFrameSerial, rawDt);
 
@@ -1642,9 +1701,10 @@ int main(int argc, char **argv) {
     if (verifyUIDir) {
         static int s_uiIdx = 0;
         static int s_uiWarm = 0;
-        if (s_uiIdx >= 7) break;
+        if (s_uiIdx >= 8) break;
         if (s_uiWarm == 0) {
             UI_Hub_CloseModal();
+            UI_Settings_Close();
             if (s_uiIdx == 4) {
                 PlayerWardrobe *pw = Wardrobe_GetGlobalPlayer();
                 ModularInstance *mi = Wardrobe_GetGlobalModularInstance();
@@ -1665,6 +1725,8 @@ int main(int argc, char **argv) {
                 UI_Hub_OpenModal(0);
             } else if (s_uiIdx == 3) {
                 UI_Hub_OpenModal(2);
+            } else if (s_uiIdx == 7) {
+                UI_Settings_OpenTab(0);
             }
         }
         BeginDrawing();
@@ -1698,12 +1760,15 @@ int main(int argc, char **argv) {
             WuxiaUI_DrawRibbon(vr, WUXIA_GOLD);
             WuxiaUI_DrawTextTitleCentered("CHIẾN THẮNG", (Rectangle){ vr.x, vr.y + 8.0f, vr.width, 48.0f }, 42.0f, WUXIA_GOLD_BRIGHT);
             WuxiaUI_DrawTextCentered("Nhấn ENTER để tiếp tục", (Rectangle){ vr.x, vr.y + 56.0f, vr.width, 24.0f }, 14.5f, WUXIA_PARCHMENT);
+        } else if (s_uiIdx == 7) {
+            UI_Settings_UpdateDraw(false);
         }
         EndDrawing();
         if (++s_uiWarm >= 3) {
-            static const char *kNames[7] = {
+            static const char *kNames[8] = {
                 "01_test_hub.png", "02_main_menu.png", "03_hub_modal_skills.png",
-                "04_hub_modal_story.png", "05_wardrobe.png", "06_lobby.png", "07_combat_hud.png"
+                "04_hub_modal_story.png", "05_wardrobe.png", "06_lobby.png",
+                "07_combat_hud.png", "08_graphics_settings.png"
             };
             char outPath[1024];
             snprintf(outPath, sizeof(outPath), "%s/%s", verifyUIDir, kNames[s_uiIdx]);
@@ -3060,6 +3125,7 @@ int main(int argc, char **argv) {
             VC_IceSwordArray_DrawShadowPass();
             GranularSim_DrawShadowPass();
             VC_Talisman_DrawShadowPass();
+            VFX_FoliageSystem_DrawShadowPass();
             EndShaderMode();
         }
         if (CharacterModel_IsLoaded()) {
@@ -3114,7 +3180,7 @@ int main(int argc, char **argv) {
       lastRenderedMap = renderedMap;
       lastRenderedScreen = (int)currentScreen;
     }
-    TAA_SetEnabled(GfxQuality_Get() >= GFX_HIGH);
+    TAA_SetEnabled(GfxSettings_Get()->aaMode == GFX_AA_TAA);
     int curSceneW = SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth();
     int curSceneH = SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight();
     TAA_NextFrame(camera, curSceneW, curSceneH);
@@ -3603,7 +3669,10 @@ int main(int argc, char **argv) {
 
     GradientProbe_Readback();
 
-    // Topmost modal overlay: Wuxia Wardrobe & Equipment selection UI
+    // Topmost modal overlays: Graphics Settings & Wuxia Wardrobe
+    if (UI_Settings_IsOpen()) {
+        UI_Settings_UpdateDraw(true);
+    }
     Sandbox_DrawWardrobeUI();
 
     if (benchmarkVisible) profileTime[10] = GetTime();

@@ -14,6 +14,8 @@ void      VolumetricClouds_Shutdown(void);
 
 void      VolumetricClouds_Update(Camera3D camera);
 
+void      VolumetricClouds_SetEnabled(bool enabled);
+bool      VolumetricClouds_IsEnabled(void);
 bool      VolumetricClouds_IsActive(void);
 Texture2D VolumetricClouds_GetCloudTexture(void);
 Texture2D VolumetricClouds_GetShadowMap(void);

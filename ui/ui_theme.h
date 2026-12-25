@@ -122,6 +122,11 @@ bool WuxiaUI_DrawMedallionButton(Vector2 center, float radius, WuxiaIconId icon,
                                  const char *label, const char *hotkey,
                                  Color accent, bool active);
 bool WuxiaUI_DrawTagChip(Rectangle r, const char *text, Color accent, bool active);
+int  WuxiaUI_DrawSegmentedRow(Rectangle row, const char *label, const char *hint,
+                              const char *const *options, int optionCount,
+                              int selectedIndex, Color accent, bool locked, bool alternate);
+bool WuxiaUI_DrawToggleRow(Rectangle row, const char *label, const char *hint,
+                           bool value, Color accent, bool locked, bool alternate);
 bool WuxiaUI_DrawSkillNode(Vector2 center, float radius, WuxiaIconId icon,
                            const char *shortLabel, const char *hotkey,
                            Color elemColor, bool ready, bool active,

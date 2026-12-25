@@ -17,14 +17,16 @@
 
 #include "core/path_spline.h"
 #include "core/resource_manager.h"
+#include "core/motion/motion_fields.h"
 #include <string.h>
 
 #ifndef PI
 #define PI 3.1415926535f
 #endif
 
-#define VC_SLASH_MAX        32
-#define VC_SLASH_SEG_U      48
+#define VC_SLASH_MAX            32
+#define VC_SLASH_MAX_AUTO_WAKES 8
+#define VC_SLASH_SEG_U          48
 #define VC_SLASH_SEG_V      8
 #define VC_SLASH_WEAPON_PTS 28
 #define VC_SLASH_TEX_SIZE   256
@@ -46,12 +48,15 @@ typedef struct {
     float           delay;       // optional start delay (staggered X-Cross second cut)
     float           dist;        // advancing distance for CRESCENT_WAVE
     bool            weaponEnded;
+    bool            forceSpawned;
+    MotionFieldHandle wakeHandle;
     int             weaponCount;
     VC_SlashWeaponSample weaponPts[VC_SLASH_WEAPON_PTS];
 } VC_SlashInst;
 
 static VC_SlashInst    s_vfxSlashes[VC_SLASH_MAX];
 static int             s_vfxSlashNextId = 1;
+static int             s_vfxSlashWakeCount = 0;
 static Texture2D       s_vfxSlashBank[VFX_SLASH_TEX_COUNT];
 static Texture2D       s_vfxSlashFallbackTex = {0};
 static Texture2D       s_vfxSlashHaloTex     = {0};
@@ -839,10 +844,95 @@ static Vector3 VFXSlash_ResolvePlaneNormal(Vector3 dir, Vector3 planeNormal, flo
     return (Vector3LengthSqr(n) > 1e-5f) ? Vector3Normalize(n) : (Vector3){ 0.0f, 1.0f, 0.0f };
 }
 
+static void VFXSlash_ReleaseWake(VC_SlashInst *inst)
+{
+    if (!inst || inst->wakeHandle == MOTION_FIELD_INVALID) return;
+    MotionFields_EndWake(inst->wakeHandle);
+    inst->wakeHandle = MOTION_FIELD_INVALID;
+    if (s_vfxSlashWakeCount > 0) s_vfxSlashWakeCount--;
+}
+
+static void VFXSlash_ActivateAutoForce(VC_SlashInst *inst)
+{
+    if (!inst || inst->forceSpawned) return;
+    inst->forceSpawned = true;
+    const VFX_SlashConfig *cfg = &inst->cfg;
+    if (cfg->shape == VFX_SLASH_SHAPE_WEAPON_RIBBON) return;
+
+    float sc = (cfg->scale > 0.05f) ? cfg->scale : 1.0f;
+    if (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE) {
+        if (s_vfxSlashWakeCount < VC_SLASH_MAX_AUTO_WAKES) {
+            MotionWakeDesc wd = {
+                .radiusM             = Clamp(cfg->width * sc * 1.85f, 1.90f, 3.00f),
+                .tailLifetimeSec     = 0.72f,
+                .emissionDurationSec = cfg->duration + 0.16f,
+                .velocityScale       = 0.85f,
+                .swirlMps            = 4.2f,
+                .priority            = 10,
+                .receiverMask        = MOTION_RECEIVER_ALL_ENV
+            };
+            MotionFieldHandle h = MotionFields_CreateWake(&wd);
+            if (h != MOTION_FIELD_INVALID) {
+                inst->wakeHandle = h;
+                s_vfxSlashWakeCount++;
+                Vector3 adv = Vector3Add(cfg->origin, Vector3Scale(inst->dir, inst->dist));
+                float gY = VFX_GroundHeightFromMap(adv.x, adv.z, NULL);
+                if (!isfinite(gY) || gY < -1000.0f) gY = 0.0f;
+                if (adv.y > gY + 0.85f) adv.y = gY + 0.85f;
+                float spd = (cfg->range - 0.80f) * 2.0f / fmaxf(cfg->duration, 0.10f);
+                MotionFields_RecordWake(h, adv,
+                                        Vector3Add(Vector3Scale(inst->dir, spd),
+                                                   (Vector3){ 0.0f, 2.0f, 0.0f }),
+                                        false);
+            }
+        }
+        return;
+    }
+
+    if (cfg->shape == VFX_SLASH_SHAPE_THRUST) {
+        float spd = Clamp(cfg->range / fmaxf(cfg->duration, 0.10f), 12.0f, 28.0f);
+        MotionDirectionalWaveDesc dw = {
+            .origin         = cfg->origin,
+            .axis           = inst->dir,
+            .speedMps       = spd,
+            .halfWidthM     = Clamp(1.10f * sc, 0.70f, 1.80f),
+            .peakForceN     = 28.0f * Clamp(sc, 0.5f, 1.8f),
+            .decayDistanceM = fmaxf(cfg->range * 1.15f, 3.5f),
+            .startRadiusM   = 1.15f * sc,
+            .endRadiusM     = 2.15f * sc,
+            .durationSec    = Clamp(cfg->duration + 0.18f, 0.28f, 0.55f),
+            .attackSec      = 0.04f,
+            .fadeSec        = 0.14f,
+            .receiverMask   = MOTION_RECEIVER_ALL_ENV
+        };
+        MotionFields_SpawnDirectionalPressureWave(&dw);
+        return;
+    }
+
+    if (cfg->shape == VFX_SLASH_SHAPE_WHIRLWIND) {
+        float r = Clamp(cfg->radius * sc * 1.65f, 2.8f, 5.4f);
+        Wind_SpawnVortex(cfg->origin, (Vector3){ 0.0f, 1.0f, 0.0f }, r, 13.5f, 3.2f, 0.55f);
+        return;
+    }
+
+    if (cfg->shape == VFX_SLASH_SHAPE_SEVER_LINE) {
+        Vector3 mid = Vector3Lerp(cfg->origin, cfg->endPos, 0.5f);
+        float len = Vector3Distance(cfg->origin, cfg->endPos);
+        float r = Clamp(len * 0.75f + 1.4f, 2.6f, 4.2f);
+        Wind_SpawnGust(mid, inst->dir, r, 11.0f, 0.38f);
+        return;
+    }
+
+    /* VFX_SLASH_SHAPE_ARC */
+    float r = Clamp(cfg->radius * sc * 1.65f, 2.6f, 5.0f);
+    Wind_SpawnGust(cfg->origin, inst->dir, r, 11.5f, 0.42f);
+}
+
 static int VFXSlash_SpawnInternal(const VFX_SlashConfig *cfg, float startDelay)
 {
     int slot = VFXSlash_AllocSlot();
     VC_SlashInst *inst = &s_vfxSlashes[slot];
+    VFXSlash_ReleaseWake(inst);
     memset(inst, 0, sizeof(*inst));
 
     inst->active = true;
@@ -878,6 +968,9 @@ static int VFXSlash_SpawnInternal(const VFX_SlashConfig *cfg, float startDelay)
     inst->planeNormal = VFXSlash_ResolvePlaneNormal(d, cfg->planeNormal, inst->cfg.tiltDeg);
     inst->arcRad      = sgn * mag * DEG2RAD;
     inst->dist        = (cfg->shape == VFX_SLASH_SHAPE_CRESCENT_WAVE) ? 0.80f : 0.0f;
+    if (startDelay <= 0.0f) {
+        VFXSlash_ActivateAutoForce(inst);
+    }
     return inst->id;
 }
 
@@ -906,6 +999,7 @@ void VFX_Slash_Kill(int handle)
     if (handle <= 0) return;
     for (int i = 0; i < VC_SLASH_MAX; i++) {
         if (s_vfxSlashes[i].active && s_vfxSlashes[i].id == handle) {
+            VFXSlash_ReleaseWake(&s_vfxSlashes[i]);
             s_vfxSlashes[i].active = false;
             return;
         }
@@ -1001,8 +1095,10 @@ static void VC_Slash_Update(float dt)
 
         if (inst->delay > 0.0f) {
             inst->delay -= dt;
+            if (inst->delay <= 0.0f) VFXSlash_ActivateAutoForce(inst);
             continue;
         }
+        if (!inst->forceSpawned) VFXSlash_ActivateAutoForce(inst);
         inst->elapsed += dt;
 
         if (inst->cfg.shape == VFX_SLASH_SHAPE_WEAPON_RIBBON) {
@@ -1028,9 +1124,22 @@ static void VC_Slash_Update(float dt)
             float t01  = Clamp(inst->elapsed / inst->cfg.duration, 0.0f, 1.0f);
             float ease = 1.0f - powf(1.0f - t01, 2.0f);
             inst->dist = 0.80f + (inst->cfg.range - 0.80f) * ease;
+            if (inst->wakeHandle != MOTION_FIELD_INVALID) {
+                Vector3 adv = Vector3Add(inst->cfg.origin, Vector3Scale(inst->dir, inst->dist));
+                float gY = VFX_GroundHeightFromMap(adv.x, adv.z, NULL);
+                if (!isfinite(gY) || gY < -1000.0f) gY = 0.0f;
+                if (adv.y > gY + 0.85f) adv.y = gY + 0.85f;
+                float spd = (inst->cfg.range - 0.80f) * 2.0f * (1.0f - t01)
+                          / fmaxf(inst->cfg.duration, 0.10f);
+                MotionFields_RecordWake(inst->wakeHandle, adv,
+                                        Vector3Add(Vector3Scale(inst->dir, spd),
+                                                   (Vector3){ 0.0f, 2.0f, 0.0f }),
+                                        false);
+            }
         }
 
         if (inst->elapsed >= inst->cfg.duration) {
+            VFXSlash_ReleaseWake(inst);
             inst->active = false;
         } else if (inst->cfg.distortion > 0.01f) {
             needSnapshot = true;

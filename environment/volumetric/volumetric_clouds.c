@@ -20,6 +20,12 @@ static int s_width = 0, s_height = 0;
 static unsigned int s_frameIdx = 0;
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
+static int  s_userOverride = -1; // -1 = tier default (>= ULTRA), 0 = OFF, 1 = ON
+
+void VolumetricClouds_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
+bool VolumetricClouds_IsEnabled(void) {
+    return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_ULTRA);
+}
 
 static unsigned int VC_LoadCompute(const char *path)
 {
@@ -101,7 +107,7 @@ void VolumetricClouds_Update(Camera3D camera)
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || GfxQuality_Get() < GFX_ULTRA || !s_cloudTex.id) return;
+    if (!s_ready || !VolumetricClouds_IsEnabled() || !s_cloudTex.id) return;
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
     double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);

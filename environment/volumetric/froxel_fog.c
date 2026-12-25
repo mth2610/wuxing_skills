@@ -29,6 +29,16 @@ static unsigned int s_scatterComp  = 0;
 
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
+static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
+
+void FroxelFog_SetEnabled(bool enabled) {
+    int next = enabled ? 1 : 0;
+    if (s_userOverride != next) s_historyValid = false;
+    s_userOverride = next;
+}
+bool FroxelFog_IsEnabled(void) {
+    return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_HIGH);
+}
 static float s_nearP = 1.0f;
 static float s_farP  = 180.0f;
 static int s_gridX = FROXEL_GRID_X, s_gridY = FROXEL_GRID_Y, s_gridZ = FROXEL_GRID_Z;
@@ -107,7 +117,7 @@ void FroxelFog_Update(Camera3D camera, float nearPlane, float farPlane)
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || GfxQuality_Get() < GFX_HIGH || !VolumetricFog_IsEnabled() || Fog_GetRenderMode() == FOG_MODE_OFF)
+    if (!s_ready || !FroxelFog_IsEnabled() || !VolumetricFog_IsEnabled() || Fog_GetRenderMode() == FOG_MODE_OFF)
         return;
 
     s_nearP = (nearPlane > 0.1f) ? nearPlane : 1.0f;

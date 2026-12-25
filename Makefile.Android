@@ -120,6 +120,7 @@ PROJECT_SOURCE_FILES   := main.c \
                           core/lightning/lightning_stroke.c \
                           core/surface_material.c \
                           core/gfx_quality.c \
+                          core/gfx_settings.c \
                           core/sprite_anim.c \
                           core/trails/trail_system.c \
                           core/trails/trail_ribbon.c \

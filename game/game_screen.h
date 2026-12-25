@@ -82,7 +82,8 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
                               uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData);
 
 // User-selected software frame cap, with zero indicating uncapped.
-int GameScreen_GetTargetFPS(void);
+int  GameScreen_GetTargetFPS(void);
+void GameScreen_SetTargetFPS(int fps);
 void GameScreen_CycleTargetFPS(void);
 
 // Draws the player's own character mesh + fake shadow. Call inside the

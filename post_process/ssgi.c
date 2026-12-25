@@ -22,6 +22,16 @@ static unsigned int s_frameCounter = 0;
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
 static bool s_historyValid = false;
+static int  s_userOverride = -1; // -1 = tier default (>= ULTRA), 0 = OFF, 1 = ON
+
+void SSGI_SetEnabled(bool enabled) {
+    int next = enabled ? 1 : 0;
+    if (s_userOverride != next) s_historyValid = false;
+    s_userOverride = next;
+}
+bool SSGI_IsEnabled(void) {
+    return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_ULTRA);
+}
 
 static unsigned int SSGI_LoadCompute(const char *path)
 {
@@ -136,7 +146,7 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || GfxQuality_Get() < GFX_ULTRA || !sceneColorTex.id || !linearDepthTex.id)
+    if (!s_ready || !SSGI_IsEnabled() || !sceneColorTex.id || !linearDepthTex.id)
         return;
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);

@@ -18,6 +18,7 @@ static int s_locDenDepthTex = -1, s_locDenTexelSize = -1;
 static int s_locContactRadius = -1, s_locDenContactRadius = -1;
 static int s_width, s_height, s_aoWidth, s_aoHeight;
 static bool s_initialized, s_enabled = true, s_explicitEnvEnable = false, s_allocationFailed;
+static int  s_userOverride = -1; // -1 = follow tier/map, 0 = force OFF, 1 = force ON
 static bool s_denoiseAllocationFailed;
 static bool s_ambientOnlyMode = false;
 static Texture2D s_currentOutput = {0};
@@ -178,8 +179,25 @@ void GTAO_SetEnabled(bool enabled)
     s_enabled = enabled;
 }
 
+void GTAO_SetUserOverride(int overrideMode)
+{
+    if (overrideMode < -1) overrideMode = -1;
+    if (overrideMode > 1) overrideMode = 1;
+    if (overrideMode == 1 && s_userOverride != 1) {
+        s_allocationFailed = s_denoiseAllocationFailed = false;
+    }
+    s_userOverride = overrideMode;
+}
+
+int GTAO_GetUserOverride(void)
+{
+    return s_userOverride;
+}
+
 bool GTAO_IsExplicitlyEnabled(void)
 {
+    if (s_userOverride == 0) return false;
+    if (s_userOverride == 1) return true;
     return s_explicitEnvEnable;
 }
 
@@ -187,7 +205,9 @@ bool GTAO_IsEnabled(void)
 {
     // Availability, not whether this frame already allocated/rendered AO.
     // The caller may use this to request the current scene's depth snapshot.
-    return s_initialized && s_enabled && !s_allocationFailed &&
+    if (s_userOverride == 0) return false;
+    bool effectiveEnabled = (s_userOverride == 1) ? true : s_enabled;
+    return s_initialized && effectiveEnabled && !s_allocationFailed &&
            ShaderValid(s_gtaoShader) && s_width > 0 && s_height > 0;
 }
 

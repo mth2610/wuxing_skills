@@ -1,5 +1,6 @@
 #include "post_process/hiz_pyramid.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_settings.h"
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,7 +147,7 @@ bool HiZ_Build(Texture2D linearDepth)
 {
     if (!s_initialized || !s_compProg || !linearDepth.id || linearDepth.width < 8 || linearDepth.height < 8)
         return false;
-    if (GfxQuality_Get() < GFX_HIGH)
+    if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsHiZ())
         return false;
 #if defined(__GNUC__) || defined(__clang__)
     if (!rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)

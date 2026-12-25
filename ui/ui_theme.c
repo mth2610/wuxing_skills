@@ -1248,3 +1248,135 @@ void WuxiaUI_DrawInkSeal(Vector2 center, float radius, const char *label, Color 
         }
     }
 }
+
+int WuxiaUI_DrawSegmentedRow(Rectangle row, const char *label, const char *hint,
+                             const char *const *options, int optionCount,
+                             int selectedIndex, Color accent, bool locked, bool alternate) {
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    float s = ctx->scale;
+    bool rowHov = !locked && CheckCollisionPointRec(ctx->pointerPos, row);
+    WuxiaUI_DrawListRowBg(row, accent, false, rowHov, alternate);
+
+    float padX = 14.0f * s;
+    float ctrlW = fminf(row.width * 0.50f, 430.0f * s);
+    if (optionCount <= 3) ctrlW = fminf(row.width * 0.44f, 340.0f * s);
+    float ctrlX = row.x + row.width - padX - ctrlW;
+
+    Color lblCol = locked ? ColorAlpha(WUXIA_TEXT_MUTED, 0.70f) : WUXIA_TEXT_PRIMARY;
+    if (hint && hint[0] != '\0') {
+        WuxiaUI_DrawTextMedium(label ? label : "", row.x + padX, row.y + 6.0f * s, 13.0f * s, lblCol);
+        WuxiaUI_DrawText(hint, row.x + padX, row.y + 24.5f * s, 10.4f * s,
+                         locked ? ColorAlpha(WUXIA_GOLD_DIM, 0.72f) : WUXIA_TEXT_MUTED);
+    } else {
+        float ly = row.y + (row.height - 13.5f * s) * 0.5f;
+        WuxiaUI_DrawTextMedium(label ? label : "", row.x + padX, ly, 13.2f * s, lblCol);
+    }
+
+    if (!options || optionCount <= 0) return selectedIndex;
+
+    float pillH = fminf(28.0f * s, row.height - 10.0f * s);
+    float pillY = row.y + (row.height - pillH) * 0.5f;
+    float gap = 5.0f * s;
+    float pillW = (ctrlW - gap * (float)(optionCount - 1)) / (float)optionCount;
+
+    int result = selectedIndex;
+    for (int i = 0; i < optionCount; ++i) {
+        Rectangle pr = { ctrlX + (float)i * (pillW + gap), pillY, pillW, pillH };
+        bool active = (i == selectedIndex);
+        bool hov = !locked && CheckCollisionPointRec(ctx->pointerPos, pr);
+
+        Color fill = locked
+            ? (Color){ 20, 18, 16, 150 }
+            : (active ? ColorAlpha(accent, 0.30f)
+                      : (hov ? (Color){ 42, 36, 28, 224 } : (Color){ 19, 17, 14, 210 }));
+        Color border = locked
+            ? ColorAlpha(WUXIA_BORDER_SUBTLE, 0.38f)
+            : (active ? accent : (hov ? ColorAlpha(accent, 0.70f) : ColorAlpha(WUXIA_BORDER_SUBTLE, 0.55f)));
+        Color txtCol = locked
+            ? ColorAlpha(WUXIA_TEXT_MUTED, 0.65f)
+            : (active ? WUXIA_GOLD_BRIGHT : (hov ? WUXIA_TEXT_PRIMARY : WUXIA_PARCHMENT));
+
+        DrawRectangleRec(pr, fill);
+        DrawRectangleLinesEx(pr, active ? 1.5f : 1.0f, border);
+        if (active && !locked) {
+            DrawRectangle((int)(pr.x + 2.0f), (int)(pr.y + pr.height - 2.5f),
+                          (int)(pr.width - 4.0f), 2, accent);
+        }
+        float fs = (optionCount >= 6) ? (10.6f * s) : (optionCount >= 5 ? 11.0f * s : 11.6f * s);
+        WuxiaUI_DrawTextCentered(options[i] ? options[i] : "", pr, fs, txtCol);
+
+        if (hov && ctx->pointerReleased) {
+            WuxiaUI_ConsumePointer();
+            result = i;
+        }
+    }
+    return result;
+}
+
+bool WuxiaUI_DrawToggleRow(Rectangle row, const char *label, const char *hint,
+                           bool value, Color accent, bool locked, bool alternate) {
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    float s = ctx->scale;
+    bool rowHov = !locked && CheckCollisionPointRec(ctx->pointerPos, row);
+    WuxiaUI_DrawListRowBg(row, accent, false, rowHov, alternate);
+
+    float padX = 14.0f * s;
+    Color lblCol = locked ? ColorAlpha(WUXIA_TEXT_MUTED, 0.70f) : WUXIA_TEXT_PRIMARY;
+    if (hint && hint[0] != '\0') {
+        WuxiaUI_DrawTextMedium(label ? label : "", row.x + padX, row.y + 6.0f * s, 13.0f * s, lblCol);
+        WuxiaUI_DrawText(hint, row.x + padX, row.y + 24.5f * s, 10.4f * s,
+                         locked ? ColorAlpha(WUXIA_GOLD_DIM, 0.72f) : WUXIA_TEXT_MUTED);
+    } else {
+        float ly = row.y + (row.height - 13.5f * s) * 0.5f;
+        WuxiaUI_DrawTextMedium(label ? label : "", row.x + padX, ly, 13.2f * s, lblCol);
+    }
+
+    float ctrlW = 146.0f * s;
+    float pillH = fminf(28.0f * s, row.height - 10.0f * s);
+    float pillY = row.y + (row.height - pillH) * 0.5f;
+    float ctrlX = row.x + row.width - padX - ctrlW;
+
+    if (locked) {
+        Rectangle lr = { ctrlX, pillY, ctrlW, pillH };
+        DrawRectangleRec(lr, (Color){ 20, 18, 16, 150 });
+        DrawRectangleLinesEx(lr, 1.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.45f));
+        WuxiaUI_DrawTextCentered("Chỉ Vulkan", lr, 11.0f * s, ColorAlpha(WUXIA_TEXT_MUTED, 0.75f));
+        return value;
+    }
+
+    float gap = 6.0f * s;
+    float halfW = (ctrlW - gap) * 0.5f;
+    Rectangle offR = { ctrlX, pillY, halfW, pillH };
+    Rectangle onR  = { ctrlX + halfW + gap, pillY, halfW, pillH };
+
+    bool offHov = CheckCollisionPointRec(ctx->pointerPos, offR);
+    bool onHov  = CheckCollisionPointRec(ctx->pointerPos, onR);
+
+    // TẮT pill
+    bool offAct = !value;
+    DrawRectangleRec(offR, offAct ? (Color){ 54, 42, 34, 224 } : (offHov ? (Color){ 36, 32, 26, 210 } : (Color){ 19, 17, 14, 210 }));
+    DrawRectangleLinesEx(offR, offAct ? 1.4f : 1.0f,
+                         offAct ? WUXIA_GOLD_DIM : (offHov ? WUXIA_BORDER_SUBTLE : ColorAlpha(WUXIA_BORDER_SUBTLE, 0.48f)));
+    WuxiaUI_DrawTextCentered("TẮT", offR, 11.4f * s, offAct ? WUXIA_PARCHMENT : WUXIA_TEXT_MUTED);
+
+    // BẬT pill
+    bool onAct = value;
+    DrawRectangleRec(onR, onAct ? ColorAlpha(accent, 0.30f) : (onHov ? (Color){ 36, 32, 26, 210 } : (Color){ 19, 17, 14, 210 }));
+    DrawRectangleLinesEx(onR, onAct ? 1.5f : 1.0f,
+                         onAct ? accent : (onHov ? ColorAlpha(accent, 0.65f) : ColorAlpha(WUXIA_BORDER_SUBTLE, 0.48f)));
+    if (onAct) {
+        DrawRectangle((int)(onR.x + 2.0f), (int)(onR.y + onR.height - 2.5f),
+                      (int)(onR.width - 4.0f), 2, accent);
+    }
+    WuxiaUI_DrawTextCentered("BẬT", onR, 11.4f * s, onAct ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
+
+    if (offHov && ctx->pointerReleased) {
+        WuxiaUI_ConsumePointer();
+        return false;
+    }
+    if (onHov && ctx->pointerReleased) {
+        WuxiaUI_ConsumePointer();
+        return true;
+    }
+    return value;
+}

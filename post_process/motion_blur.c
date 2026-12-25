@@ -60,7 +60,7 @@ void MotionBlur_Shutdown(void)
 
 void MotionBlur_SetEnabled(bool enabled) { s_enabled = enabled; }
 void MotionBlur_SetStrength(float strength) { s_strength = fminf(fmaxf(strength, 0.0f), 1.5f); }
-bool MotionBlur_IsEnabled(void) { return s_ready && s_enabled && GfxQuality_Get() >= GFX_HIGH; }
+bool MotionBlur_IsEnabled(void) { return s_ready && s_enabled && GfxQuality_Get() >= GFX_LOW; }
 
 Texture2D MotionBlur_Apply(Texture2D sceneTex, Texture2D velocityTex, Texture2D linearDepthTex)
 {

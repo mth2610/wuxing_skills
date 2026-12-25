@@ -23,6 +23,12 @@ static int s_locOutSize = -1;
 static int s_width = 0, s_height = 0;
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
+static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
+
+void ContactShadows_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
+bool ContactShadows_IsEnabled(void) {
+    return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_HIGH);
+}
 
 static unsigned int CS_LoadCompute(const char *path)
 {
@@ -125,7 +131,7 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || GfxQuality_Get() < GFX_HIGH || linearDepthTex.id == 0 || s_maskTex.id == 0)
+    if (!s_ready || !ContactShadows_IsEnabled() || linearDepthTex.id == 0 || s_maskTex.id == 0)
         return;
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);

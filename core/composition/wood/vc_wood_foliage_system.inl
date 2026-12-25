@@ -1221,8 +1221,11 @@ void VFX_FoliageSystem_DrawShadowPass(void)
 {
     if (s_foliageActiveCount <= 0) return;
 
+    rlDrawRenderBatchActive();
     rlDisableBackfaceCulling();
+    rlDrawRenderBatchActive();
     rlBegin(RL_TRIANGLES);
+    rlColor4ub(255, 255, 255, 255);
 
     Color shadowCol = WHITE;
     Vector3 camPos = camera.position;
@@ -1238,6 +1241,7 @@ void VFX_FoliageSystem_DrawShadowPass(void)
     {
         const VFX_FoliageParticle *p = &s_foliagePool[i];
         if (!p->active || p->alpha <= 0.15f || p->growth <= 0.05f) continue;
+        if (p->state == BOTANICAL_STATE_SETTLED) continue;
 
         float cdx = p->pos.x - camPos.x;
         float cdy = p->pos.y - camPos.y;
@@ -1257,7 +1261,9 @@ void VFX_FoliageSystem_DrawShadowPass(void)
     }
 
     rlEnd();
+    rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
+    rlDrawRenderBatchActive();
 }
 
 // ============================================================================
