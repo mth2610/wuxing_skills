@@ -2,7 +2,8 @@
 #include "core/shaders/common/fs_header.glsl"
 #include "core/shaders/common/vfx_composite.glsl"
 
-// Premultiplied metal hoops, narrow links, contact sparks and trailing energy.
+// Premultiplied metal hoops, narrow links and contact sparks.
+// Ribbon-trail wake pass removed: solid hoops, surge wave and sparks carry the motion.
 in vec4 v_color;
 
 uniform int  u_pass;
@@ -10,6 +11,7 @@ uniform vec4 u_phase; // x = t01, y = timeSec, z = intensity, w = bloomBoost
 uniform vec3 u_body;  // dark gunmetal / bronze-iron carrier (bright-bg darken%)
 uniform vec3 u_mid;   // saturated lam-ngan / hoang-kim / han-thiet glow
 uniform vec3 u_core;  // incandescent inner spine
+uniform float u_surge; // WebGL Tu Luc strength 0..1 (decayed on CPU)
 
 // Pixel-integrated coverage of a narrow engraved line. The
 // projected width controls the transition even for an oblique, distant hoop.
@@ -92,6 +94,20 @@ void main()
         float width = mix(0.112, 0.165, face) + 0.038 * (1.0 - detail);
         float line = (face + wall) * RingStroke(cut, width, pixel);
         float groove = (face + wall) * RingStroke(cut, width + 0.14, pixel);
+
+        // 12-panel Hung Gar engraving (WebGL scroll/diamond motifs): a diamond
+        // outline + centre knot per panel, carved into the same groove mask so
+        // the rune glow lives only inside the cut. Fades with `detail` at range.
+        float panelU = abs(fract(uv.x * 12.0) - 0.5) * 2.0; // 0 centre .. 1 seam
+        float panelV = abs(uv.y * 2.0 - 1.0);
+        float diaDist = abs(panelU * 0.78 + panelV * 0.92 - 0.92);
+        float motifLine = RingStroke(diaDist, 0.10, pixel) * detail;
+        float knotDist = length(vec2(panelU * 0.90, panelV * 1.15));
+        float knot = (1.0 - smoothstep(0.16, 0.26, knotDist)) * detail;
+        float motif = clamp(max(motifLine, knot * 0.85), 0.0, 1.0) * (face + wall);
+        groove = max(groove, motif * 0.85);
+        line = max(line, motif);
+
         metal *= 1.0 - 0.82 * groove;
         metal += mix(vec3(0.46, 0.25, 0.09), u_mid, 0.30) * (0.34 + 0.27 * stroke) * line;
 
@@ -99,7 +115,16 @@ void main()
         // A steady simmer keeps the inlay legible when the wrists are still; at
         // peak impact heat, let warm forge-light catch the chamfered bevels.
         float sweep = 0.5 + 0.5 * cos(6.2831853 * (2.0 * uv.x - u_phase.y * 1.65));
-        float charge = heat * (0.67 + 0.58 * sweep * sweep);
+        // WebGL breath: two-lobe breathing of the rune charge around the hoop.
+        float breath = 0.86 + 0.14 * sin(uv.x * 12.56637 - u_phase.y * 1.5);
+        // WebGL surge wave: one incandescent pulse laps the groove per surge.
+        // Square by multiplication: pow(negative, 2.0) is undefined in GLSL and
+        // returned NaN on this backend, blacking out the whole hoop (surge=0 too).
+        float surgeD = fract(uv.x - u_phase.y * 0.95) - 0.5;
+        float surgeWave = exp(-surgeD * surgeD * 14.0)
+                        * clamp(u_surge, 0.0, 1.0) * 1.4;
+        float charge = clamp(heat * (0.67 + 0.58 * sweep * sweep) * breath
+                             + surgeWave * (0.30 + 0.70 * heat), 0.0, 2.6);
         float hot = heat * heat;
         vec3 amber = mix(u_mid, u_core, 0.045 + 0.12 * charge);
         float rimCatch = (bevel * 0.20 + bore * 0.12) * hot;
@@ -124,31 +149,6 @@ void main()
         vec3 glint = mix(u_mid, u_core, clamp(0.24 + 0.36 * knot + 0.12 * heat, 0.0, 0.75));
         vec3 glow = VFX_TonemapSafeEmission(glint, intensity * (0.72 + 0.45 * bloomScale), energyMask);
         finalColor = VFX_ResolvePremultiplied(u_body, 1.0, cov, glow, 1.0, 1.0);
-        return;
-    }
-
-    if (u_pass == 3) {
-        // History ribbon. A second thin thread peels from the hot spine,
-        // lags along the curve and expires before the transparent tip.
-        float x = uv.x;
-        float y = uv.y * 2.0 - 1.0;
-        float heat = v_color.b;
-        float lag = 6.2831853 * (v_color.g + x * 0.83 - u_phase.y * 0.88);
-        float spread = sin(3.14159265 * x);
-        float spine = y - 0.12 * spread * sin(lag);
-        float wisp = y + 0.56 * spread * cos(lag * 0.5);
-        float pixel = max(0.012, fwidth(uv.y));
-        float head = smoothstep(0.0, 0.055, x);
-        float filament = RingFilament(spine, mix(0.19, 0.035, x) * mix(0.36, 1.0, head), pixel);
-        float split = RingFilament(wisp, 0.086, pixel) * spread;
-        float haze = exp(-5.5 * spine * spine) * (1.0 - smoothstep(0.65, 1.0, d));
-        float fade = alphaIn * head * (1.0 - x) * (1.0 - smoothstep(0.65, 1.0, x));
-        float coverage = fade * (0.40 * haze + 0.39 * filament + 0.23 * split);
-        vec3 energy = u_mid * (0.16 * haze + 0.48 * split)
-                    + mix(u_mid, u_core, 0.11 + 0.17 * heat) * filament;
-        float gain = intensity * (0.62 + heat * (0.87 + 0.38 * bloomScale));
-        vec3 glow = VFX_TonemapSafeEmission(energy, gain, fade);
-        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, coverage, glow, 1.0, 1.0);
         return;
     }
 

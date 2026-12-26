@@ -3290,6 +3290,9 @@ void               VFX_TenRings_SetProjectile(int handle, int shot, Vector3 pos,
 void               VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
 void               VFX_TenRings_PulseDeflect(int handle, Vector3 hitPos);
 void               VFX_TenRings_SetResonance(int handle, bool enabled);
+/* WebGL Tu Luc (surge): one incandescent wave laps every groove, heat flare
+ * decays linearly over ~1.4s. Fire on burst moments (slam/scatter impact). */
+void               VFX_TenRings_TriggerSurge(int handle);
 void               VFX_TenRings_SpawnPulse(Vector3 center, Vector3 normal, VFX_TenRingsPreset preset,
                                            float radius, float duration, float intensity, bool inward);
 void               VFX_TenRings_Stop(int handle);
@@ -3880,5 +3883,76 @@ void                        VFX_SolarOrbitFlares_SetCenter(int handle, Vector3 c
 void                        VFX_SolarOrbitFlares_TriggerIntercept(int handle, Vector3 hitPos);
 void                        VFX_SolarOrbitFlares_Stop(int handle);
 void                        VFX_SolarOrbitFlares_Kill(int handle);
+
+// ── Volumetric Raymarched Qi Charge & Energy Burst (64^3 3D Noise Atlas) ────
+typedef enum VFX_VolumetricEnergyPalette {
+    VFX_VOL_ENERGY_PALETTE_FIRE_THUNDER = 0, // Fire & Ash: charcoal smoke, deep crimson, burnt amber, gold filaments
+    VFX_VOL_ENERGY_PALETTE_FROST_PLASMA,     // Frost Plasma: dark slate mist, deep sapphire, electric teal, pale-blue veins
+    VFX_VOL_ENERGY_PALETTE_VOID_VIOLET,      // Void Violet: obsidian smoke, deep indigo, magenta-violet cracks
+    VFX_VOL_ENERGY_PALETTE_JADE_QI,          // Jade Qi: dark ink-mist, deep emerald, luminous jade filaments
+    VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL,     // Golden Metal: iron soot, bronze-amber, molten gold filaments
+    VFX_VOL_ENERGY_PALETTE_EARTH_MAGMA,      // Earth Magma: basalt ash, umber-ochre, glowing magma amber
+    VFX_VOL_ENERGY_PALETTE_COUNT
+} VFX_VolumetricEnergyPalette;
+
+const char                 *VFX_VolumetricEnergyPalette_Name(VFX_VolumetricEnergyPalette palette);
+VFX_VolumetricEnergyPalette VFX_VolumetricEnergyPalette_FromMaterial(VC_MaterialId mat);
+
+// 1. VOLUMETRIC QI CHARGE (Tụ khí): spiral vortex implosion, inward tendrils, equatorial inflow disc & singularity lensing
+typedef struct VFX_VolumetricQiChargeConfig {
+    Vector3                     position;           // World-space center (meters)
+    VFX_VolumetricEnergyPalette palette;            // Color/smoke palette preset
+    float                       scale;              // Uniform world scale multiplier (meters, default 0.85)
+    float                       duration;           // Charge duration in seconds (default 1.55)
+    float                       exposure;           // Radiance exposure multiplier (0.30..1.80, default 0.92)
+    float                       smokeDensity;       // Absorptive swirling mist multiplier (0.20..2.50, default 1.15)
+    float                       turbulence;         // Spiral arm breakup & chaos (0.30..2.20, default 1.25)
+    float                       refractionStrength; // Inward gravitational lensing distortion (0..1.50, default 1.0)
+    int                         maxSteps;           // Max raymarch steps (20..72, default 40)
+    bool                        adaptiveStep;       // Empty-space stride acceleration (default true)
+    bool                        looping;            // Continuous looping charge (default false)
+    bool                        enableLight;        // Dynamic bounce VFXLight at center (default true)
+    unsigned int                seed;               // 0 = reproducible default noise phase
+} VFX_VolumetricQiChargeConfig;
+
+VFX_VolumetricQiChargeConfig  VFX_VolumetricQiCharge_DefaultConfig(void);
+VFX_VolumetricQiChargeConfig *VFX_VolumetricQiCharge_GetLiveConfig(void);
+int                           VFX_VolumetricQiCharge_GetParams(VFX_VolumetricQiChargeConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                           VFX_ComposeVolumetricQiCharge(const VFX_VolumetricQiChargeConfig *config);
+int                           VFX_ComposeVolumetricQiChargeSimple(Vector3 center, VC_MaterialId mat, float scale, float duration);
+void                          VFX_KillVolumetricQiCharge(int handle);
+void                          VFX_VolumetricQiCharge_KillAll(void);
+int                           VC_VolumetricQiCharge_GetActiveCount(void);
+void                          VC_VolumetricQiCharge_Update(float dt);
+void                          VC_VolumetricQiCharge_Draw3D(Camera3D cam);
+void                          VC_VolumetricQiCharge_DrawRefraction(Camera3D cam);
+
+// 2. VOLUMETRIC ENERGY BURST (Nổ): anisotropic detonation, plasma jets, shredded smoke plumes & Mach shockwave ring
+typedef struct VFX_VolumetricEnergyBurstConfig {
+    Vector3                     position;           // World-space detonation center (meters)
+    VFX_VolumetricEnergyPalette palette;            // Color/smoke palette preset
+    float                       scale;              // Uniform world scale multiplier (meters, default 0.85)
+    float                       duration;           // Detonation duration in seconds (default 3.15)
+    float                       exposure;           // Radiance exposure multiplier (0.30..1.80, default 0.90)
+    float                       smokeDensity;       // Absorptive shredded smoke multiplier (0.20..2.50, default 1.15)
+    float                       turbulence;         // Domain warp, ejecta spikes & chaos (0.30..2.20, default 1.25)
+    float                       refractionStrength; // Outward turbulent shockwave distortion (0..1.50, default 1.0)
+    int                         maxSteps;           // Max raymarch steps (20..72, default 40)
+    bool                        adaptiveStep;       // Empty-space stride acceleration (default true)
+    bool                        enableLight;        // Dynamic detonation VFXLight at center (default true)
+    unsigned int                seed;               // 0 = reproducible default noise phase
+} VFX_VolumetricEnergyBurstConfig;
+
+VFX_VolumetricEnergyBurstConfig  VFX_VolumetricEnergyBurst_DefaultConfig(void);
+VFX_VolumetricEnergyBurstConfig *VFX_VolumetricEnergyBurst_GetLiveConfig(void);
+int                              VFX_VolumetricEnergyBurst_GetParams(VFX_VolumetricEnergyBurstConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                              VFX_ComposeVolumetricEnergyBurst(const VFX_VolumetricEnergyBurstConfig *config);
+int                              VFX_ComposeVolumetricEnergyBurstSimple(Vector3 center, VC_MaterialId mat, float scale, float duration);
+void                             VFX_KillVolumetricEnergyBurst(int handle);
+void                             VFX_VolumetricEnergyBurst_KillAll(void);
+int                              VC_VolumetricEnergyBurst_GetActiveCount(void);
+void                             VC_VolumetricEnergyBurst_Update(float dt);
+void                             VC_VolumetricEnergyBurst_Draw3D(Camera3D cam);
+void                             VC_VolumetricEnergyBurst_DrawRefraction(Camera3D cam);
 
 #endif // VISUAL_COMPOSER_H

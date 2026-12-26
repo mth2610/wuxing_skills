@@ -1106,6 +1106,14 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_SurfaceFreeze_GetParams(VFX_SurfaceFreeze_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE"))
+    {
+        s_inspectorParamCount = VFX_VolumetricQiCharge_GetParams(VFX_VolumetricQiCharge_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST"))
+    {
+        s_inspectorParamCount = VFX_VolumetricEnergyBurst_GetParams(VFX_VolumetricEnergyBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1725,6 +1733,8 @@ static void VFXTest_StopFixtures(void)
     s_vfxFixtureHandle[70] = -1;
     s_vfxFixtureLastTime[70] = -1.0f;
     VFX_SurfaceFreeze_KillAll();
+    VFX_VolumetricQiCharge_KillAll();
+    VFX_VolumetricEnergyBurst_KillAll();
 // @gen:newfx_stop end
 }
 
@@ -1785,6 +1795,22 @@ static int VFXTest_FireSurfaceFreeze(Vector3 originPos, Vector3 targetPos, bool 
     }
     sf->seed = 0;
     return VFX_ComposeSurfaceFreeze(sf);
+}
+
+static int VFXTest_FireVolumetricQiCharge(Vector3 pos)
+{
+    VFX_VolumetricQiChargeConfig *vc = VFX_VolumetricQiCharge_GetLiveConfig();
+    float groundY = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    vc->position = (Vector3){ pos.x, groundY + 1.35f * fmaxf(vc->scale, 0.35f), pos.z };
+    return VFX_ComposeVolumetricQiCharge(vc);
+}
+
+static int VFXTest_FireVolumetricEnergyBurst(Vector3 pos)
+{
+    VFX_VolumetricEnergyBurstConfig *vb = VFX_VolumetricEnergyBurst_GetLiveConfig();
+    float groundY = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    vb->position = (Vector3){ pos.x, groundY + 1.35f * fmaxf(vb->scale, 0.35f), pos.z };
+    return VFX_ComposeVolumetricEnergyBurst(vb);
 }
 
 // All burst fixtures live here. UI clicks and automated render warm-up both
@@ -1924,6 +1950,14 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_SurfaceFreeze_KillAll();
         s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(pos, pos, false);
         return true;
+    case 76:
+        VFX_VolumetricQiCharge_KillAll();
+        s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(pos);
+        return true;
+    case 77:
+        VFX_VolumetricEnergyBurst_KillAll();
+        s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(pos);
+        return true;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1953,7 +1987,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST",
 };
 // @gen:newfx_names end
 
@@ -2016,7 +2050,7 @@ static const int s_newFxCategories[] = {
     4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
-    6, 6, 6, 6, 3, 1,
+    6, 6, 6, 6, 3, 1, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2513,6 +2547,12 @@ static void VFXTest_UIEditParameter(int index, int direction)
     } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         VFX_SurfaceFreeze_KillAll();
         s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
+    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE")) {
+        VFX_VolumetricQiCharge_KillAll();
+        s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(s_prefabStartPos);
+    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
+        VFX_VolumetricEnergyBurst_KillAll();
+        s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
     }
 }
 
@@ -2666,6 +2706,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 }
                 VFX_SurfaceFreeze_KillAll();
                 s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
+            } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE")) {
+                VFX_VolumetricQiCharge_KillAll();
+                s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(s_prefabStartPos);
+            } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
+                VFX_VolumetricEnergyBurst_KillAll();
+                s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
             } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                 VFXTest_MotionRibbonParameterEdited(param);
             }
@@ -2735,6 +2781,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         }
                         VFX_SurfaceFreeze_KillAll();
                         s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
+                    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE")) {
+                        VFX_VolumetricQiCharge_KillAll();
+                        s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(s_prefabStartPos);
+                    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
+                        VFX_VolumetricEnergyBurst_KillAll();
+                        s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
                     } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                         VFXTest_MotionRibbonParameterEdited(param);
                     }
@@ -2908,6 +2960,12 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         const VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
         return TextFormat("%s | %s", VFX_SurfaceFreezeMode_Name(sf->mode), VFX_SurfaceFreezeStyle_Name(sf->style));
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE")) {
+        return VFX_VolumetricEnergyPalette_Name(VFX_VolumetricQiCharge_GetLiveConfig()->palette);
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
+        return VFX_VolumetricEnergyPalette_Name(VFX_VolumetricEnergyBurst_GetLiveConfig()->palette);
     }
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
@@ -4297,6 +4355,32 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "SURFACE FREEZE preset: %s (> next; < previous)", VFX_SurfaceFreezePreset_Name(sf->preset));
             }
         }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_VolumetricQiChargeConfig *vc = VFX_VolumetricQiCharge_GetLiveConfig();
+                vc->palette = (VFX_VolumetricEnergyPalette)(((int)vc->palette + direction + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT);
+                VFX_VolumetricQiCharge_KillAll();
+                s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(s_prefabStartPos);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "VOLUMETRIC QI CHARGE palette: %s (> next; < previous)", VFX_VolumetricEnergyPalette_Name(vc->palette));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_VolumetricEnergyBurstConfig *vb = VFX_VolumetricEnergyBurst_GetLiveConfig();
+                vb->palette = (VFX_VolumetricEnergyPalette)(((int)vb->palette + direction + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT);
+                VFX_VolumetricEnergyBurst_KillAll();
+                s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "VOLUMETRIC ENERGY BURST palette: %s (> next; < previous)", VFX_VolumetricEnergyPalette_Name(vb->palette));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4912,6 +4996,18 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
+              case 76: {
+                  if (VC_VolumetricQiCharge_GetActiveCount() <= 0) {
+                      s_vfxFixtureHandle[76] = VFXTest_FireVolumetricQiCharge(s_prefabStartPos);
+                  }
+                  break;
+              }
+              case 77: {
+                  if (VC_VolumetricEnergyBurst_GetActiveCount() <= 0) {
+                      s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
+                  }
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -5322,6 +5418,18 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         int ss = (atoi(envSfStyle) % VFX_SURFACE_FREEZE_STYLE_COUNT + VFX_SURFACE_FREEZE_STYLE_COUNT) % VFX_SURFACE_FREEZE_STYLE_COUNT;
         VFX_SurfaceFreeze_ApplyStyle(VFX_SurfaceFreeze_GetLiveConfig(), (VFX_SurfaceFreezeStyle)ss);
         TraceLog(LOG_WARNING, "SURFACE FREEZE: WUXING_SURFACE_FREEZE_STYLE forced style -> %s", VFX_SurfaceFreezeStyle_Name((VFX_SurfaceFreezeStyle)ss));
+    }
+    const char *envVolChargePal = getenv("WUXING_VOL_CHARGE_PALETTE");
+    if (envVolChargePal && *envVolChargePal) {
+        int vp = (atoi(envVolChargePal) % VFX_VOL_ENERGY_PALETTE_COUNT + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT;
+        VFX_VolumetricQiCharge_GetLiveConfig()->palette = (VFX_VolumetricEnergyPalette)vp;
+        TraceLog(LOG_WARNING, "VOLUMETRIC QI CHARGE: WUXING_VOL_CHARGE_PALETTE forced palette -> %s", VFX_VolumetricEnergyPalette_Name((VFX_VolumetricEnergyPalette)vp));
+    }
+    const char *envVolBurstPal = getenv("WUXING_VOL_BURST_PALETTE");
+    if (envVolBurstPal && *envVolBurstPal) {
+        int vp = (atoi(envVolBurstPal) % VFX_VOL_ENERGY_PALETTE_COUNT + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT;
+        VFX_VolumetricEnergyBurst_GetLiveConfig()->palette = (VFX_VolumetricEnergyPalette)vp;
+        TraceLog(LOG_WARNING, "VOLUMETRIC ENERGY BURST: WUXING_VOL_BURST_PALETTE forced palette -> %s", VFX_VolumetricEnergyPalette_Name((VFX_VolumetricEnergyPalette)vp));
     }
     VFXTest_RefreshInspectorParams(true);
 

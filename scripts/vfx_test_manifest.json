@@ -758,6 +758,26 @@
       "lifecycle": "event",
       "_auto": false,
       "type": "oneshot"
+    },
+    {
+      "source": "common/vc_volumetric_qi_charge.inl",
+      "fn": "VFX_ComposeVolumetricQiCharge",
+      "label": "VOLUMETRIC QI CHARGE",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
+    },
+    {
+      "source": "common/vc_volumetric_energy_burst.inl",
+      "fn": "VFX_ComposeVolumetricEnergyBurst",
+      "label": "VOLUMETRIC ENERGY BURST",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
     }
   ],
   "schema": 2

@@ -535,71 +535,95 @@ static void SurfaceFreeze_BuildRadialCracks(VC_SurfaceFreezeInstance *inst,
     const VFX_SurfaceFreezeConfig *cfg = &inst->config;
     float R = fmaxf(cfg->radius, 0.45f);
     float jag = Clamp(cfg->dendriteJaggedness, 0.0f, 1.4f);
-    float baseHW = Clamp(R * 0.0085f, 0.016f, 0.034f);
+    // Razor-fine hairline cleavage width (looks like genuine fractured glass, never thick white sticks)
+    float baseHW = Clamp(R * 0.0058f, 0.011f, 0.023f);
 
-    // 1. Natural asymmetric ice-sheet fracture network (staggered Y/T-junctions, NEVER a cartoon spider wheel)
-    // First lay 3 major traversing stress fractures slightly offset around the core
+    // 1. Primary organic stress fractures radiating from a tight offset focal core
+    //    out to 0.74..0.90*R so fractures span the frozen disc gracefully and taper to needle tips.
+    float rayAng[8];
+    float rayLen[8];
+    float raySu[8], raySv[8];
+    int mainRays = 6;
     float baseRot = SurfaceFreeze_RandRange(rng, 0.0f, 2.0f * PI);
-    for (int m = 0; m < 3; m++) {
-        float ang = baseRot + ((float)m / 3.0f) * PI + SurfaceFreeze_RandRange(rng, -0.22f, 0.22f);
-        float offR = R * SurfaceFreeze_RandRange(rng, 0.03f, 0.16f);
+
+    for (int m = 0; m < mainRays; m++) {
+        float ang = baseRot + ((float)m / (float)mainRays) * 2.0f * PI
+                  + SurfaceFreeze_RandRange(rng, -0.22f, 0.22f);
+        float offR = R * SurfaceFreeze_RandRange(rng, 0.005f, 0.045f);
         float offA = ang + PI * 0.5f;
         float su = cosf(offA) * offR;
         float sv = sinf(offA) * offR;
-        // Grow both directions from an offset junction so cracks meet organically
-        for (int dir = 0; dir < 2; dir++) {
-            float dAng = ang + (dir == 1 ? PI : 0.0f) + SurfaceFreeze_RandRange(rng, -0.18f, 0.18f);
-            float len  = R * SurfaceFreeze_RandRange(rng, 0.58f, 0.90f);
-            int steps  = 16 + (int)(SurfaceFreeze_Rand01(rng) * 6.0f);
-            SurfaceFreeze_GrowGlassCrack(fs, rng, su, sv, dAng, len, steps,
-                                         baseHW * SurfaceFreeze_RandRange(rng, 0.90f, 1.25f),
-                                         SurfaceFreeze_RandRange(rng, 0.85f, 1.0f),
-                                         1, jag);
-        }
+        float len = R * SurfaceFreeze_RandRange(rng, 0.72f, 0.90f);
+
+        rayAng[m] = ang;
+        rayLen[m] = len;
+        raySu[m]  = su;
+        raySv[m]  = sv;
+
+        int steps = 16 + (int)(SurfaceFreeze_Rand01(rng) * 5.0f);
+        SurfaceFreeze_GrowGlassCrack(fs, rng, su, sv, ang, len, steps,
+                                     baseHW * SurfaceFreeze_RandRange(rng, 0.85f, 1.15f),
+                                     SurfaceFreeze_RandRange(rng, 0.84f, 1.0f),
+                                     1, jag * 0.78f);
     }
 
-    // 2. Secondary radial-oblique fractures starting from scattered inner-core points
-    int secCount = 6 + (int)(SurfaceFreeze_Rand01(rng) * 3.0f);
+    // 2. Secondary fine stress fractures starting in the mid-zone (0.18..0.34*R)
+    int secCount = 5;
     for (int i = 0; i < secCount; i++) {
-        float ang = baseRot + ((float)i / (float)secCount) * 2.0f * PI
-                  + SurfaceFreeze_RandRange(rng, -0.30f, 0.30f);
-        float startR = R * SurfaceFreeze_RandRange(rng, 0.12f, 0.36f);
-        float len    = R * SurfaceFreeze_RandRange(rng, 0.36f, 0.64f);
-        float shootA = ang + SurfaceFreeze_RandRange(rng, -0.35f, 0.35f);
+        float ang = baseRot + (((float)i + 0.5f) / (float)secCount) * 2.0f * PI
+                  + SurfaceFreeze_RandRange(rng, -0.24f, 0.24f);
+        float startR = R * SurfaceFreeze_RandRange(rng, 0.18f, 0.34f);
+        float len    = R * SurfaceFreeze_RandRange(rng, 0.34f, 0.50f);
+        float shootA = ang + SurfaceFreeze_RandRange(rng, -0.24f, 0.24f);
         SurfaceFreeze_GrowGlassCrack(fs, rng,
                                      cosf(ang) * startR, sinf(ang) * startR,
-                                     shootA, len, 12,
-                                     baseHW * SurfaceFreeze_RandRange(rng, 0.65f, 0.95f),
-                                     SurfaceFreeze_RandRange(rng, 0.70f, 0.92f),
-                                     1, jag);
+                                     shootA, len, 11,
+                                     baseHW * SurfaceFreeze_RandRange(rng, 0.58f, 0.80f),
+                                     SurfaceFreeze_RandRange(rng, 0.66f, 0.86f),
+                                     0, jag * 0.75f);
     }
 
-    // 3. Delicate chordal thermal-contraction web arcs forming polygonal frozen plates
-    static const float ringFracs[3] = { 0.28f, 0.52f, 0.72f };
-    for (int r = 0; r < 3; r++) {
-        float rr = R * ringFracs[r];
-        int arcs = 4 + r;
-        float aOff = SurfaceFreeze_RandRange(rng, 0.0f, 2.0f * PI);
-        for (int a = 0; a < arcs; a++) {
-            float a0 = aOff + ((float)a / (float)arcs) * 2.0f * PI + SurfaceFreeze_RandRange(rng, 0.06f, 0.30f);
-            float span = SurfaceFreeze_RandRange(rng, 0.32f, 0.72f);
-            int sub = 9;
-            float pu = cosf(a0) * rr * SurfaceFreeze_RandRange(rng, 0.94f, 1.06f);
-            float pv = sinf(a0) * rr * SurfaceFreeze_RandRange(rng, 0.94f, 1.06f);
+    // 3. Delicate connected polygonal cross-cracks bridging cleanly between adjacent primary rays
+    //    (real ice-sheet tension slabs — ZERO floating zigzag staples, ZERO thick center knots)
+    for (int m = 0; m < mainRays; m++) {
+        int next = (m + 1) % mainRays;
+        for (int ring = 0; ring < 2; ring++) {
+            if (SurfaceFreeze_Rand01(rng) < 0.32f) continue;
+            float frac0 = (ring == 0) ? SurfaceFreeze_RandRange(rng, 0.34f, 0.48f)
+                                      : SurfaceFreeze_RandRange(rng, 0.56f, 0.72f);
+            float frac1 = frac0 + SurfaceFreeze_RandRange(rng, -0.06f, 0.06f);
+            frac1 = Clamp(frac1, 0.30f, 0.74f);
+
+            float r0 = rayLen[m]    * frac0;
+            float r1 = rayLen[next] * frac1;
+            float u0 = raySu[m]    + cosf(rayAng[m])    * r0;
+            float v0 = raySv[m]    + sinf(rayAng[m])    * r0;
+            float u1 = raySu[next] + cosf(rayAng[next]) * r1;
+            float v1 = raySv[next] + sinf(rayAng[next]) * r1;
+
+            float du = u1 - u0, dv = v1 - v0;
+            float span = sqrtf(du * du + dv * dv);
+            if (span < 0.22f) continue;
+
+            float px = -dv / span, py = du / span;
+            float bow = SurfaceFreeze_RandRange(rng, -0.09f, 0.09f) * span;
+            const int sub = 7;
+            float pu = u0, pv = v0;
+            float jitterAcc = 0.0f;
             for (int k = 1; k <= sub; k++) {
                 float f0 = (float)(k - 1) / (float)sub;
                 float f1 = (float)k / (float)sub;
-                float ak = a0 + span * f1;
-                float rk = rr * SurfaceFreeze_RandRange(rng, 0.94f, 1.06f);
-                float nu = cosf(ak) * rk;
-                float nv = sinf(ak) * rk;
-                float e0 = sinf(f0 * PI);
-                float e1 = sinf(f1 * PI);
+                float arch = sinf(f1 * PI);
+                jitterAcc = jitterAcc * 0.55f + SurfaceFreeze_RandRange(rng, -0.018f, 0.018f) * span * jag;
+                float nu = u0 + du * f1 + px * (bow * arch + jitterAcc * arch);
+                float nv = v0 + dv * f1 + py * (bow * arch + jitterAcc * arch);
+
+                float e0 = 0.24f + 0.76f * sinf(f0 * PI);
+                float e1 = 0.24f + 0.76f * sinf(f1 * PI);
                 SurfaceFreeze_PushCrackSeg(fs, pu, pv, nu, nv,
-                                           baseHW * (0.35f + 0.45f * e0),
-                                           baseHW * (0.35f + 0.45f * e1),
-                                           0.76f * (0.20f + 0.80f * e0),
-                                           0.76f * (0.20f + 0.80f * e1));
+                                           baseHW * (0.38f + 0.30f * e0),
+                                           baseHW * (0.38f + 0.30f * e1),
+                                           0.66f * e0, 0.66f * e1);
                 pu = nu; pv = nv;
             }
         }
@@ -615,19 +639,20 @@ static void SurfaceFreeze_BuildPathCracks(VC_SurfaceFreezeInstance *inst,
     float jag = Clamp(cfg->dendriteJaggedness, 0.0f, 1.4f);
     int N = inst->spineCount;
     if (N < 2) return;
-    float baseHW = Clamp(W * 0.019f, 0.016f, 0.032f);
+    float baseHW = Clamp(W * 0.013f, 0.011f, 0.022f);
 
-    // 1. One primary meandering brittle tension spine + crisscrossing diagonal shatter forks
-    // (zero parallel railroad tracks!)
+    // 1. Primary organic meandering cleavage spine with sweeping Y-bifurcations
+    float spineU[40], spineV[40], spineAng[40];
+    int spinePts = 0;
     {
-        float cu = inst->spineUV[0].x + SurfaceFreeze_RandRange(rng, 0.08f, 0.24f) * W;
-        float cv = inst->spineUV[0].y + SurfaceFreeze_RandRange(rng, -0.14f, 0.14f) * W;
+        float cu = inst->spineUV[0].x + SurfaceFreeze_RandRange(rng, 0.12f, 0.28f) * W;
+        float cv = inst->spineUV[0].y + SurfaceFreeze_RandRange(rng, -0.16f, 0.16f) * W;
         float ca = atan2f(inst->spineUV[1].y - inst->spineUV[0].y,
                           inst->spineUV[1].x - inst->spineUV[0].x)
-                 + SurfaceFreeze_RandRange(rng, -0.22f, 0.22f);
+                 + SurfaceFreeze_RandRange(rng, -0.24f, 0.24f);
 
-        int steps = (int)Clamp(inst->spineTotalLen / 0.19f, 18.0f, 36.0f);
-        float stepLen = (inst->spineTotalLen * 0.90f) / (float)steps;
+        int steps = (int)Clamp(inst->spineTotalLen / 0.22f, 16.0f, 32.0f);
+        float stepLen = (inst->spineTotalLen * 0.85f) / (float)steps;
         float phase = SurfaceFreeze_RandRange(rng, 0.0f, 6.2831853f);
 
         for (int s = 0; s < steps; s++) {
@@ -641,7 +666,7 @@ static void SurfaceFreeze_BuildPathCracks(VC_SurfaceFreezeInstance *inst,
             }
             float sLen = fmaxf(inst->spineArc[si + 1] - inst->spineArc[si], 1e-4f);
             float sf   = Clamp((tgtArc - inst->spineArc[si]) / sLen, 0.0f, 1.0f);
-            float meander = sinf(f1 * 5.2f + phase) * 0.24f * W * sinf(f1 * PI);
+            float meander = sinf(f1 * 5.8f + phase) * 0.28f * W * sinf(f1 * PI);
             float tu   = inst->spineUV[si].x + (inst->spineUV[si + 1].x - inst->spineUV[si].x) * sf;
             float tv   = inst->spineUV[si].y + (inst->spineUV[si + 1].y - inst->spineUV[si].y) * sf + meander;
 
@@ -649,58 +674,50 @@ static void SurfaceFreeze_BuildPathCracks(VC_SurfaceFreezeInstance *inst,
             float diff = wantAng - ca;
             while (diff >  PI) diff -= 2.0f * PI;
             while (diff < -PI) diff += 2.0f * PI;
-            ca += diff * 0.38f + SurfaceFreeze_RandRange(rng, -0.16f, 0.16f) * (0.5f + 0.5f * jag);
+            ca += diff * 0.36f + SurfaceFreeze_RandRange(rng, -0.15f, 0.15f) * (0.5f + 0.5f * jag);
 
-            float sl = stepLen * SurfaceFreeze_RandRange(rng, 0.80f, 1.22f);
+            float sl = stepLen * SurfaceFreeze_RandRange(rng, 0.82f, 1.20f);
             float nu = cu + cosf(ca) * sl;
             float nv = cv + sinf(ca) * sl;
 
             float env0 = sinf(Clamp(f0, 0.02f, 0.98f) * PI);
             float env1 = sinf(Clamp(f1, 0.02f, 0.98f) * PI);
-            float st0 = 0.16f + 0.84f * powf(env0, 0.50f);
-            float st1 = 0.16f + 0.84f * powf(env1, 0.50f);
+            float st0 = 0.14f + 0.86f * powf(env0, 0.55f);
+            float st1 = 0.14f + 0.86f * powf(env1, 0.55f);
 
             SurfaceFreeze_PushCrackSeg(fs, cu, cv, nu, nv,
-                                       baseHW * (0.45f + 0.70f * st0),
-                                       baseHW * (0.45f + 0.70f * st1),
+                                       baseHW * (0.44f + 0.64f * st0),
+                                       baseHW * (0.44f + 0.64f * st1),
                                        st0, st1);
 
-            // Asymmetric angular crystal forks peeling cleanly off the main fracture
-            if (s >= 2 && s < steps - 3 && SurfaceFreeze_Rand01(rng) < 0.34f) {
-                float side = ((s & 1) == 0 ? 1.0f : -1.0f) * (SurfaceFreeze_Rand01(rng) < 0.75f ? 1.0f : -1.0f);
-                float bAng = ca + side * SurfaceFreeze_RandRange(rng, 0.42f, 1.25f);
-                float bLen = W * SurfaceFreeze_RandRange(rng, 0.48f, 1.05f) * (0.45f + 0.55f * env1);
-                SurfaceFreeze_GrowGlassCrack(fs, rng, nu, nv, bAng, bLen, 9,
-                                             baseHW * 0.78f, st1 * 0.90f, 1, jag);
+            if (spinePts < 40) {
+                spineU[spinePts] = nu;
+                spineV[spinePts] = nv;
+                spineAng[spinePts] = ca;
+                spinePts++;
             }
 
             cu = nu; cv = nv;
         }
     }
 
-    // 2. Transverse & diagonal polygonal cleavage cracks crossing the frozen path
-    int crossCount = (int)Clamp(inst->spineTotalLen / fmaxf(W * 0.58f, 0.42f), 6.0f, 14.0f);
-    for (int r = 0; r < crossCount; r++) {
-        float t = ((float)r + 0.32f + SurfaceFreeze_RandRange(rng, -0.18f, 0.18f)) / (float)crossCount;
-        t = Clamp(t, 0.07f, 0.90f);
-        float targetArc = t * inst->spineTotalLen;
-        int segIdx = 0;
-        for (int i = 0; i < N - 1; i++) {
-            if (inst->spineArc[i + 1] >= targetArc || i == N - 2) { segIdx = i; break; }
+    // 2. Long sweeping Y-bifurcation splits & oblique plate-cleaving forks
+    if (spinePts >= 6) {
+        int forkCount = (int)Clamp(inst->spineTotalLen / fmaxf(W * 0.65f, 0.48f), 6.0f, 12.0f);
+        for (int f = 0; f < forkCount; f++) {
+            float ft = ((float)f + 0.35f + SurfaceFreeze_RandRange(rng, -0.16f, 0.16f)) / (float)forkCount;
+            int idx = (int)Clamp(ft * (float)(spinePts - 2), 1.0f, (float)(spinePts - 2));
+            float side = ((f & 1) == 0 ? 1.0f : -1.0f);
+            float spreadAng = ((f % 3) == 0)
+                ? SurfaceFreeze_RandRange(rng, 0.38f, 0.72f)
+                : SurfaceFreeze_RandRange(rng, 0.78f, 1.34f);
+            float bAng = spineAng[idx] + side * spreadAng;
+            float env  = sinf(Clamp(ft, 0.08f, 0.92f) * PI);
+            float bLen = W * SurfaceFreeze_RandRange(rng, 0.50f, 0.86f) * (0.50f + 0.50f * env);
+            SurfaceFreeze_GrowGlassCrack(fs, rng, spineU[idx], spineV[idx], bAng, bLen, 9,
+                                         baseHW * SurfaceFreeze_RandRange(rng, 0.68f, 0.92f),
+                                         0.86f * (0.48f + 0.52f * env), 1, jag * 0.78f);
         }
-        float segLen = fmaxf(inst->spineArc[segIdx + 1] - inst->spineArc[segIdx], 1e-4f);
-        float f = Clamp((targetArc - inst->spineArc[segIdx]) / segLen, 0.0f, 1.0f);
-        float baseAng = atan2f(inst->spineUV[segIdx + 1].y - inst->spineUV[segIdx].y,
-                               inst->spineUV[segIdx + 1].x - inst->spineUV[segIdx].x);
-        float side = ((r & 1) == 0) ? 1.0f : -1.0f;
-        float pu = inst->spineUV[segIdx].x + (inst->spineUV[segIdx + 1].x - inst->spineUV[segIdx].x) * f;
-        float pv = inst->spineUV[segIdx].y + (inst->spineUV[segIdx + 1].y - inst->spineUV[segIdx].y) * f
-                 - side * W * SurfaceFreeze_RandRange(rng, 0.04f, 0.24f);
-
-        float crAng = baseAng + side * SurfaceFreeze_RandRange(rng, 0.52f, 1.38f);
-        float crLen = W * SurfaceFreeze_RandRange(rng, 0.55f, 1.05f) * (1.0f - 0.22f * t * t);
-        SurfaceFreeze_GrowGlassCrack(fs, rng, pu, pv, crAng, crLen, 10,
-                                     baseHW * 0.80f, 0.86f, 1, jag);
     }
 }
 

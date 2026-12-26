@@ -58,6 +58,9 @@
 #include "common/vc_ground_pulse.inl"
 #include "common/vc_sword_fan.inl"
 #include "common/vc_qi_sword_orbit.inl"
+#include "common/vc_volumetric_raymarch_shared.inl"
+#include "common/vc_volumetric_qi_charge.inl"
+#include "common/vc_volumetric_energy_burst.inl"
 #include "fire/flame_volume.inl"   // F3 — owns its fallback smoke sprites
 #include "common/vc_guided_particle_presets.inl" // GuidedMotion particle styles (reuses FVol noise/LUT)
 #include "fire/vc_fireball_burst.inl" // one-shot primary; shares FVol's owned packed-sheet assets
@@ -275,6 +278,8 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
     VC_SurfaceFreeze_Update(dt);
+    VC_VolumetricQiCharge_Update(dt);
+    VC_VolumetricEnergyBurst_Update(dt);
     VC_Crystal_Update(dt);
     VC_IceCrystal_Update(dt);
     VC_FrostEcho_Update(dt);
@@ -371,6 +376,8 @@ void VFX_Compose_Draw3D(Camera3D cam)
     }
     VC_FreezePatch_Draw3D(cam);
     VC_SurfaceFreeze_Draw3D(cam);
+    VC_VolumetricQiCharge_Draw3D(cam);
+    VC_VolumetricEnergyBurst_Draw3D(cam);
     VC_Crystal_Draw3D(cam);
     VC_IceCrystal_Draw3D(cam);
     VC_FrostEcho_Draw3D(cam);
@@ -408,6 +415,8 @@ void VFX_Compose_DrawRefraction(Camera3D cam)
 {
     if (VFX_Tsunami_IsAnyActive()) VC_Tsunami_Draw3D(cam);
     VC_SurfaceFreeze_DrawRefraction(cam);
+    VC_VolumetricQiCharge_DrawRefraction(cam);
+    VC_VolumetricEnergyBurst_DrawRefraction(cam);
     VC_Crystal_DrawRefraction(cam);
     VC_FrostEcho_DrawRefraction(cam);
     VC_IceSwordArray_DrawRefraction(cam);

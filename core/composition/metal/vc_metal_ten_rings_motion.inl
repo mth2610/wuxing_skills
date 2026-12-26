@@ -149,10 +149,14 @@ static void TR_EvalRings(const VFX_TenRingsConfig *cfg, Vector3 origin, Vector3 
         switch (mode) {
             case VFX_TEN_RINGS_MODE_FOREARM: {
                 if (cfg->persistent) {
-                    /* Subtle martial breathing micro-shift along the forearm (<= 2.5 mm), zero spin. */
+                    /* WebGL hover idle: rings slowly roll around their own hoop
+                     * (counter-rotating per wrist, engraving visibly travelling),
+                     * micro-shift along the forearm, and breathe heat per ring
+                     * instead of sitting dead at near-zero glow. */
                     float breathe = sinf(age * 2.1f + (float)j * 0.65f + (left ? PI : 0.0f));
                     ring.center = Vector3Add(ring.center, Vector3Scale(ring.normal, spacing * 0.055f * breathe));
-                    ring.heat = 0.06f + 0.05f * (0.5f + 0.5f * sinf(age * 1.4f - (float)j * 0.9f));
+                    ring.heat = 0.16f + 0.15f * (0.5f + 0.5f * sinf(age * 1.6f - (float)j * 0.9f + (left ? PI : 0.0f)));
+                    ring.spin = (left ? -0.85f : 0.85f) * age;
                     break;
                 }
                 // Both cross_punch and hook_punch strike with the right hand.
@@ -177,7 +181,14 @@ static void TR_EvalRings(const VFX_TenRingsConfig *cfg, Vector3 origin, Vector3 
             case VFX_TEN_RINGS_MODE_WHIP: {
                 // Phase-lagged martial S-curve whip: interior rings bow gracefully behind
                 // the driving sweep while tip ring 9 locks exactly onto the gameplay arc.
-                float reach = TR_Smooth01(t / 0.14f) * (1.0f - TR_Smooth01((t - 0.84f) / 0.16f));
+                // WebGL strike easing: easeOutQuad crack-out (fast launch, soft arrest),
+                // easeInOutQuad retract. THVD_LONG_TIEN hit volume mirrors this envelope.
+                float extU = Clamp(t / 0.14f, 0.0f, 1.0f);
+                float ext = 1.0f - (1.0f - extU) * (1.0f - extU);
+                float retU = Clamp((t - 0.84f) / 0.16f, 0.0f, 1.0f);
+                float ret = retU < 0.5f ? 2.0f * retU * retU
+                                       : 1.0f - ((-2.0f * retU + 2.0f) * (-2.0f * retU + 2.0f)) * 0.5f;
+                float reach = ext * (1.0f - ret);
                 float theta = atan2f(fwd.z, fwd.x) + t * (2.85f * 2.0f * PI);
                 float bow = sinf(PI * lane);
                 float wave = sinf(theta * 2.0f - lane * 4.2f);
@@ -276,7 +287,10 @@ static void TR_EvalRings(const VFX_TenRingsConfig *cfg, Vector3 origin, Vector3 
                 float ct = cosf(tilt), st = sinf(tilt);
                 Vector3 planeFwd = Vector3Add(Vector3Scale(fwd, ct), Vector3Scale(up, st));
                 Vector3 planeNorm = Vector3Subtract(Vector3Scale(up, ct), Vector3Scale(fwd, st));
-                float a = side * (age * 3.1f + j * (2.0f * PI / 5.0f));
+                /* WebGL taichi phase warp (phase = s + 0.14*sin(2s)): the orbit
+                 * breathes instead of ticking; equal j-spacing is preserved. */
+                float phase = age + 0.12f * sinf(age * 2.3f);
+                float a = side * (phase * 3.1f + j * (2.0f * PI / 5.0f));
                 float orbitR = (left ? 1.44f : 1.04f) * sc;
                 Vector3 p = VC_MotionOrbitAxis(chest, rgt, planeFwd, orbitR, a);
                 p.y += 0.16f * side * sc;
@@ -292,132 +306,6 @@ static void TR_EvalRings(const VFX_TenRingsConfig *cfg, Vector3 origin, Vector3 
     }
 }
 
-/* One bounded, timestamped history per cast. Store the actual solved centres
- * after collision updates. No shared trail handles across shots or casts. */
-#define VC_TR_SAMPLES 24
-#define VC_TR_WAKE_SECONDS 0.145f
-typedef struct {
-    float time;
-    Vector3 pos[VC_TR_RING_COUNT];
-} VC_TR_Frame;
-
-typedef struct {
-    VC_TR_Frame frames[VC_TR_SAMPLES];
-    Vector3 rim[VC_TR_RING_COUNT];
-    Vector3 origin;
-    int head, count;
-} VC_TR_History;
-
-typedef struct {
-    Vector3 pts[VC_TR_SAMPLES];
-    float distance[VC_TR_SAMPLES];
-    float width, alpha;
-    int count;
-} VC_TR_Wake;
-
-/* Reverse motion projected onto the band selects its trailing edge. For a
- * shot travelling down the axis, transport the previous edge through the
- * changing ring plane rather than amplifying tiny lateral steering errors. */
-static Vector3 TR_TrailingEdge(Vector3 normal, Vector3 back, Vector3 prior, float dt)
-{
-    Vector3 radial = Vector3Subtract(back, Vector3Scale(normal, Vector3DotProduct(back, normal)));
-    Vector3 ref = Vector3Subtract(prior, Vector3Scale(normal, Vector3DotProduct(prior, normal)));
-    float distance = sqrtf(Vector3LengthSqr(back));
-    float lateral = sqrtf(Vector3LengthSqr(radial));
-    float weight = TR_Smooth01((lateral / fmaxf(distance, 0.0001f) - 0.05f) / 0.25f)
-                 * TR_Smooth01(lateral / (0.15f * dt));
-    if (Vector3LengthSqr(ref) < 1e-5f) {
-        if (weight > 0.5f) return TR_SafeNorm(radial, prior);
-        Vector3 axis = fabsf(normal.y) < 0.9f ? (Vector3){0,1,0} : (Vector3){1,0,0};
-        ref = Vector3Subtract(axis, Vector3Scale(normal, Vector3DotProduct(axis, normal)));
-    }
-    ref = TR_SafeNorm(ref, prior);
-    if (weight <= 0.0f) return ref;
-    Vector3 side = Vector3CrossProduct(normal, ref);
-    float angle = atan2f(Vector3DotProduct(radial, side), Vector3DotProduct(radial, ref));
-    float limit = 32.0f * dt * weight;
-    angle = Clamp(angle, -limit, limit);
-    return Vector3Add(Vector3Scale(ref, cosf(angle)), Vector3Scale(side, sinf(angle)));
-}
-
-static void TR_RecordFrame(VC_TR_History *h, const VC_TR_RingState *rings, Vector3 origin, float age)
-{
-    if (h->count) {
-        float dt = age - h->frames[h->head].time;
-        float maxMove = 0.18f + 14.0f * dt;
-        if (dt <= 0.0f || dt > 0.10f ||
-            Vector3LengthSqr(Vector3Subtract(origin, h->origin)) > maxMove*maxMove) h->count = 0;
-        if (h->count) {
-            for (int i = 0; i < VC_TR_RING_COUNT; ++i) {
-                Vector3 back = Vector3Subtract(h->frames[h->head].pos[i], rings[i].center);
-                h->rim[i] = TR_TrailingEdge(rings[i].normal, back, h->rim[i], dt);
-            }
-        }
-    }
-    if (!h->count) memset(h->rim, 0, sizeof(h->rim));
-    // Keep the latest position exact while limiting retained samples at high FPS.
-    int previous = (h->head + VC_TR_SAMPLES - 1) % VC_TR_SAMPLES;
-    if (h->count < 2 || h->frames[h->head].time - h->frames[previous].time >= 1.0f/120.0f) {
-        h->head = (h->head + 1) % VC_TR_SAMPLES;
-        if (h->count < VC_TR_SAMPLES) ++h->count;
-    }
-    h->origin = origin;
-    VC_TR_Frame *frame = &h->frames[h->head];
-    frame->time = age;
-    for (int i = 0; i < VC_TR_RING_COUNT; ++i) frame->pos[i] = rings[i].center;
-}
-
-static bool TR_BuildWake(const VC_TR_History *h, const VC_TR_RingState *ring,
-                         VFX_TenRingsMode mode, int id, VC_TR_Wake *wake)
-{
-    if (h->count < 2 || ring->heat < 0.015f) return false;
-    bool punch = mode == VFX_TEN_RINGS_MODE_FOREARM;
-    bool whip = mode == VFX_TEN_RINGS_MODE_WHIP;
-    float lane = (float)id / (float)(VC_TR_RING_COUNT - 1);
-    float maxLength = whip ? Lerp(0.62f, 1.85f, lane) : (punch ? 0.52f : 1.15f);
-    float speedLimit = whip ? 105.0f : 68.0f;
-    float now = h->frames[h->head].time;
-    float length = 0.0f;
-    wake->pts[0] = ring->center;
-    wake->distance[0] = 0.0f;
-    wake->count = 1;
-    int current = h->head;
-    for (int k = 1; k < h->count; ++k) {
-        int next = (current + VC_TR_SAMPLES - 1) % VC_TR_SAMPLES;
-        const VC_TR_Frame *a = &h->frames[current], *b = &h->frames[next];
-        float dt = a->time - b->time;
-        float remaining = VC_TR_WAKE_SECONDS - (now - a->time);
-        if (remaining <= 0.0f || dt <= 0.0f) break;
-        Vector3 delta = Vector3Subtract(b->pos[id], a->pos[id]);
-        float segment = sqrtf(Vector3LengthSqr(delta));
-        if (segment > 0.10f + speedLimit * dt) break;
-        current = next;
-        if (segment < 0.0001f) continue;
-        // Cut at an abrupt reversal instead of drawing back over an impact.
-        int n = wake->count;
-        if (n >= 2) {
-            Vector3 last = Vector3Subtract(wake->pts[n-1], wake->pts[n-2]);
-            if (Vector3DotProduct(last, delta) < -0.35f * segment * (length - wake->distance[n-2])) break;
-        }
-        float fraction = fminf(1.0f, fminf(remaining/dt, (maxLength-length)/segment));
-        length += segment * fraction;
-        wake->pts[n] = Vector3Add(a->pos[id], Vector3Scale(delta, fraction));
-        wake->distance[n] = length;
-        ++wake->count;
-        if (fraction < 1.0f || length >= maxLength) break;
-    }
-    if (length < 0.01f) return false;
-    // Shift the short history as one piece to keep its length and curvature
-    // independent of any rotation of the metal or motion of the arm anchors.
-    Vector3 offset = Vector3Scale(h->rim[id], ring->radius);
-    for (int i = 0; i < wake->count; ++i) {
-        wake->pts[i] = Vector3Add(wake->pts[i], offset);
-        wake->distance[i] /= length;
-    }
-    float travel = TR_Smooth01(length / (punch ? 0.075f : 0.31f));
-    float widthScale = whip ? Lerp(0.27f, 0.46f, lane) : 0.39f;
-    wake->width = Clamp(widthScale * ring->radius, 0.028f, 0.105f);
-    wake->alpha = travel * TR_Smooth01(ring->heat / 0.30f) * (0.66f + 0.34f * ring->heat);
-    if (whip) wake->alpha *= (0.45f + 0.55f * lane);
-    return wake->alpha > 0.01f;
-}
+/* Ribbon-trail wake (history ribbon) deliberately removed: rings read as
+ * solid forged hoops only; velocity is already carried by spark streaks
+ * and the taut tension filaments (pass 1). No per-cast history is kept. */

@@ -621,13 +621,16 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
             const Agent *owner = Entity_GetAgent(c->ownerId);
             Vector3 base = (owner && owner->active) ? owner->position : c->origin;
             float t01 = Clamp(c->elapsed / c->duration, 0.0f, 1.0f);
+            /* Mirror TR_EvalRings WHIP reach: easeOutQuad crack-out, easeInOutQuad retract. */
             float env = 1.0f;
             if (t01 < 0.14f) {
                 float u = t01 / 0.14f;
-                env = u * u * (3.0f - 2.0f * u);
+                env = 1.0f - (1.0f - u) * (1.0f - u);
             } else if (t01 > 0.84f) {
                 float u = Clamp((t01 - 0.84f) / 0.16f, 0.0f, 1.0f);
-                env = 1.0f - u * u * (3.0f - 2.0f * u);
+                float ret = u < 0.5f ? 2.0f * u * u
+                                     : 1.0f - ((-2.0f * u + 2.0f) * (-2.0f * u + 2.0f)) * 0.5f;
+                env = 1.0f - ret;
             }
             float baseAng = atan2f(c->dir.z, c->dir.x);
             float theta = baseAng + t01 * (THVD_WHIP_REVS * 2.0f * PI);
@@ -696,6 +699,7 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 Vector3 imp = Vector3Add(base, Vector3Scale(c->dir, 1.10f));
                 imp.y = Thvd_GroundY(imp.x, imp.z);
                 if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, imp, 9);
+                if (c->ringHandle > 0) VFX_TenRings_TriggerSurge(c->ringHandle);
 
                 /* Native forged-iron ground acoustic pulse over the existing seismic fractures. */
                 VFX_TenRings_SpawnPulse((Vector3){ imp.x, imp.y + 0.06f, imp.z },
@@ -748,6 +752,7 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 Vector3 base = (owner && owner->active) ? owner->position : c->origin;
                 Vector3 chest = { base.x, base.y + 1.05f, base.z };
                 if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, chest, 10);
+                if (c->ringHandle > 0) VFX_TenRings_TriggerSurge(c->ringHandle);
 
                 VFX_TenRings_SpawnPulse(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
                                         THVD_SCATTER_RADIUS, 0.32f, 0.92f, false);

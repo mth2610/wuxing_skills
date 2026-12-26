@@ -45,56 +45,21 @@ float VFX_GroundHeightFromMap(float x, float z, void *unused)
 }
 #include "core/composition/metal/vc_metal_ten_rings_motion.inl"
 
-static void test_wake_history(void)
+static void test_persistent_idle(void)
 {
-    Vector3 zero = {0};
-    VC_TR_RingState rings[VC_TR_RING_COUNT] = {0};
-    VC_TR_Wake wake;
-    rings[0].heat = 1.0f;
-    rings[0].radius = 0.20f;
-    rings[0].normal = (Vector3){0,1,0};
-    const int rates[] = {30, 60, 120, 144, 224, 240};
-    for (size_t k = 0; k < sizeof(rates)/sizeof(rates[0]); ++k) {
-        int fps = rates[k];
-        VC_TR_History history = {0};
-        for (int i = 0; i <= fps; ++i) {
-            float age = (float)i/fps;
-            rings[0].center = (Vector3){3.0f*age,0,0};
-            TR_RecordFrame(&history, rings, zero, age);
-            if (i == 0) assert(!TR_BuildWake(&history, rings, VFX_TEN_RINGS_MODE_GALE, 0, &wake));
-        }
-        assert(TR_BuildWake(&history, rings, VFX_TEN_RINGS_MODE_GALE, 0, &wake));
-        assert(wake.count >= 2 && wake.count <= VC_TR_SAMPLES);
-        assert(fabsf(wake.pts[0].x - (3.0f-rings[0].radius)) < 0.001f);
-        assert(fabsf(wake.pts[0].x - wake.pts[wake.count-1].x - 3.0f*VC_TR_WAKE_SECONDS) < 0.001f);
-        assert(wake.distance[0] == 0.0f && wake.distance[wake.count-1] == 1.0f);
-        for (int i=1; i<wake.count; ++i) assert(wake.distance[i] > wake.distance[i-1]);
-        // A second band at rest cannot inherit a moving neighbour's path.
-        rings[1].heat = 1.0f;
-        assert(!TR_BuildWake(&history, &rings[1], VFX_TEN_RINGS_MODE_GALE, 1, &wake));
-        rings[0].center.x += 10.0f;
-        TR_RecordFrame(&history, rings, zero, 1.016f);
-        assert(!TR_BuildWake(&history, rings, VFX_TEN_RINGS_MODE_GALE, 0, &wake));
-        TR_RecordFrame(&history, rings, (Vector3){10,0,0}, 1.032f);
-        assert(history.count == 1);
+    const Vector3 zero = {0}, forward = {0,0,1};
+    VFX_TenRingsConfig cfg = {.mode=VFX_TEN_RINGS_MODE_FOREARM, .radiusScale=1.0f, .persistent=true};
+    VC_TR_RingState a[VC_TR_RING_COUNT], b[VC_TR_RING_COUNT];
+    TR_EvalRings(&cfg, zero, forward, false, zero, zero, zero, zero, 0, 0.0f, NULL, a);
+    TR_EvalRings(&cfg, zero, forward, false, zero, zero, zero, zero, 0, 2.0f, NULL, b);
+    for (int i = 0; i < VC_TR_RING_COUNT; ++i) {
+        /* WebGL hover idle: hoops roll (spin advances) and breathe heat. */
+        assert(fabsf(b[i].spin - a[i].spin) > 1.0f);
+        assert(b[i].heat >= 0.10f && b[i].heat <= 0.40f);
+        assert(Vector3Distance(a[i].center, b[i].center) < 0.05f);
     }
-    // Axial travel with changing submillimetre drift and reversible normals
-    // must keep the trail on the same side of the rim.
-    VC_TR_History history = {0};
-    Vector3 previous = zero;
-    for (int i=0; i<30; ++i) {
-        float sign = (i & 1) ? -1.0f : 1.0f;
-        rings[0].normal = (Vector3){0,0,sign};
-        rings[0].center = (Vector3){sign * 0.0001f,0,0.16f*i};
-        TR_RecordFrame(&history, rings, zero, i/60.0f);
-        if (!i) continue;
-        assert(TR_BuildWake(&history, rings, VFX_TEN_RINGS_MODE_BARRAGE, 0, &wake));
-        Vector3 offset = Vector3Subtract(wake.pts[0], rings[0].center);
-        assert(fabsf(Vector3DotProduct(offset, rings[0].normal)) < 0.001f);
-        assert(fabsf(Vector3LengthSqr(offset)-0.04f) < 0.0001f);
-        if (i>1) assert(Vector3Distance(offset, previous) < 0.001f);
-        previous = offset;
-    }
+    /* Counter-rotation per wrist. */
+    assert(b[0].spin > 0.0f && b[VC_TR_SHOTS].spin < 0.0f);
 }
 
 static void test_guard(void)
@@ -220,11 +185,12 @@ int main(void)
     VC_TR_RingState rings[10], start[10];
     Vector3 zero = {0}, forward = {0,0,1};
     int issues = 0;
+    test_persistent_idle();
     test_punch_contacts();
     test_guard();
     test_gale_gyro_clearance();
     test_slam_concentric_cascade();
-    test_wake_history();
+    /* Ribbon-trail wake removed: no history/wake API remains to exercise. */
     test_projectile_recall();
     for (int mode = 0; mode < VFX_TEN_RINGS_MODE_COUNT; ++mode) {
         VFX_TenRingsConfig cfg = {.mode=mode,.range=5.4f,.radiusScale=1.0f,.duration=1.5f};

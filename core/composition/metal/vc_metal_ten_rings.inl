@@ -26,14 +26,14 @@ typedef struct {
 static const VC_TR_Palette k_trPalettes[VFX_TEN_RINGS_PRESET_COUNT] = {
     [VFX_TEN_RINGS_HOLY] = {
         { 0.135f, 0.078f, 0.022f },   /* burnished bronze-amber carrier (matches VC_MAT_HOLY ink) */
-        { 1.000f, 0.700f, 0.170f },   /* imperial gold glow */
-        { 1.000f, 0.965f, 0.800f },   /* warm white-gold spine */
+        { 0.910f, 0.480f, 0.100f },   /* WebGL Shang-Chi edge #e87a1a */
+        { 1.000f, 0.810f, 0.420f },   /* WebGL Shang-Chi core #ffcf6b */
         VC_MAT_HOLY
     },
     [VFX_TEN_RINGS_LAM_NGAN] = {
         { 0.032f, 0.062f, 0.145f },
-        { 0.120f, 0.500f, 1.000f },
-        { 0.900f, 0.965f, 1.000f },
+        { 0.140f, 0.450f, 1.000f },   /* WebGL Wenwu edge #2374ff */
+        { 0.620f, 0.910f, 1.000f },   /* WebGL Wenwu core #9ee8ff */
         VC_MAT_METAL
     },
     [VFX_TEN_RINGS_HOANG_KIM] = {
@@ -45,7 +45,7 @@ static const VC_TR_Palette k_trPalettes[VFX_TEN_RINGS_PRESET_COUNT] = {
     [VFX_TEN_RINGS_HAN_THIET] = {
         { 0.048f, 0.058f, 0.078f },
         { 1.000f, 0.420f, 0.075f },
-        { 0.950f, 0.980f, 1.000f },
+        { 1.000f, 0.860f, 0.580f },   /* warm white-gold spine (WebGL core family) */
         VC_MAT_METAL
     }
 };
@@ -69,7 +69,7 @@ static const char *const k_trModeNames[VFX_TEN_RINGS_MODE_COUNT] = {
 
 typedef struct {
     Shader shader;
-    int pass, phase, body, mid, core;
+    int pass, phase, body, mid, core, surge;
 } VC_TR_Shader;
 
 static VC_TR_Shader s_trShader = {0};
@@ -99,7 +99,8 @@ typedef struct {
     bool    stopping;
     float   fadeTimer;
     VC_TR_Shot shots[VC_TR_SHOTS];
-    VC_TR_History history;
+    float   surge;     /* WebGL Tu Luc: 1 on trigger, linear decay 0.72/s */
+    float   shedAcc;   /* rim-wisp shedding accumulator (WebGL spawnWispOnRim) */
     unsigned int rng;
     VC_TR_RingState rings[VC_TR_RING_COUNT];
     bool    ringsInit;
@@ -140,7 +141,8 @@ static void TR_InitShader(void)
         .phase  = GetShaderLocation(sh, "u_phase"),
         .body   = GetShaderLocation(sh, "u_body"),
         .mid    = GetShaderLocation(sh, "u_mid"),
-        .core   = GetShaderLocation(sh, "u_core")
+        .core   = GetShaderLocation(sh, "u_core"),
+        .surge  = GetShaderLocation(sh, "u_surge")
     };
 }
 
@@ -252,6 +254,24 @@ static void TR_BurstSparks(VC_TR_Inst *inst, Vector3 pos, int count, float speed
         };
         TR_SpawnSpark(inst, pos, v, 0.095f + 0.16f * TR_Rand01(&inst->rng), gravity);
     }
+}
+
+/* WebGL spawnWispOnRim: a buoyant ember born on the rim, thrown radially and
+ * along the spin tangent, then rising (negative gravity = buoyant drift). */
+static void TR_ShedRimWisp(VC_TR_Inst *inst, const VC_TR_RingState *ring, float sideSign)
+{
+    Vector3 axis = TR_SafeNorm(ring->normal, (Vector3){ 0.0f, 1.0f, 0.0f });
+    Vector3 u, v;
+    VC_PlaneFrame(axis, &u, &v);
+    float a = TR_Rand01(&inst->rng) * 2.0f * PI;
+    Vector3 radial = Vector3Add(Vector3Scale(u, cosf(a)), Vector3Scale(v, sinf(a)));
+    Vector3 tangent = Vector3Add(Vector3Scale(u, -sinf(a)), Vector3Scale(v, cosf(a)));
+    Vector3 pos = Vector3Add(ring->center,
+                  Vector3Scale(radial, ring->radius + ring->halfW * 0.6f));
+    Vector3 vel = Vector3Add(Vector3Scale(radial, 0.30f + 0.50f * TR_Rand01(&inst->rng)),
+                  Vector3Add(Vector3Scale(tangent, sideSign * (0.35f + 0.40f * TR_Rand01(&inst->rng))),
+                             (Vector3){ 0.0f, 0.50f + 0.45f * TR_Rand01(&inst->rng), 0.0f }));
+    TR_SpawnSpark(inst, pos, vel, 0.30f + 0.35f * TR_Rand01(&inst->rng), -1.4f);
 }
 
 /* Closed chamfered section in (radial, axial) half-widths. Emit only the
@@ -379,7 +399,7 @@ static void TR_EmitSparkQuad(Vector3 head, Vector3 vel, float halfW, unsigned ch
 }
 
 static void TR_DrawState(const VFX_TenRingsConfig *cfg, const VC_TR_RingState rings[VC_TR_RING_COUNT],
-                         const VC_TR_History *history, float t01, float age, float alphaMul,
+                         float t01, float age, float alphaMul, float surge,
                          const VC_TR_Spark *sparks, int sparkCount, Camera3D cam)
 {
     TR_InitShader();
@@ -402,24 +422,11 @@ static void TR_DrawState(const VFX_TenRingsConfig *cfg, const VC_TR_RingState ri
     if (s_trShader.body >= 0)  SetShaderValue(s_trShader.shader, s_trShader.body,  &pal->body, SHADER_UNIFORM_VEC3);
     if (s_trShader.mid >= 0)   SetShaderValue(s_trShader.shader, s_trShader.mid,   &pal->mid, SHADER_UNIFORM_VEC3);
     if (s_trShader.core >= 0)  SetShaderValue(s_trShader.shader, s_trShader.core,  &pal->core, SHADER_UNIFORM_VEC3);
+    float surgeV = Clamp(surge, 0.0f, 1.0f);
+    if (s_trShader.surge >= 0) SetShaderValue(s_trShader.shader, s_trShader.surge, &surgeV, SHADER_UNIFORM_FLOAT);
     rlSetTexture(0);
 
-    /* Emit all wakes in one batch behind the opaque bands. */
-    if (!cfg->persistent && history->count > 1) {
-        int pass3 = 3;
-        if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass3, SHADER_UNIFORM_INT);
-        rlBegin(RL_QUADS);
-        rlNormal3f(0.0f, 1.0f, 0.0f);
-        for (int i = 0; i < VC_TR_RING_COUNT; ++i) {
-            VC_TR_Wake wake;
-            if (!TR_BuildWake(history, &rings[i], mode, i, &wake)) continue;
-            TR_EmitPolylineRibbon(wake.pts, wake.count, wake.width, wake.distance,
-                                  0, (unsigned char)(i * 23), (unsigned char)(255.0f * rings[i].heat),
-                                  (unsigned char)(255.0f * alphaMul * wake.alpha), cam);
-        }
-        rlEnd();
-        rlDrawRenderBatchActive();
-    }
+    /* No ribbon-trail wake: bands, tension filaments and sparks only. */
 
     /* Pass 1: Draw taut tension filaments before the solid metal bands so the
      * rings cleanly occlude the strand wherever a forged wall crosses in front. */
@@ -527,17 +534,46 @@ void VFX_ComposeTenRingsEx(Vector3 center, Vector3 forward, float t01,
     float age = clampedT * dur;
 
     VC_TR_RingState rings[VC_TR_RING_COUNT];
-    // Stateless previews can be sought in either direction. Sample their
-    // own past instead of borrowing a previous frame or another instance.
-    VC_TR_History history = {0};
-    int steps = cfg.persistent ? 0 : (int)ceilf(fminf(age, VC_TR_WAKE_SECONDS)*90.0f);
-    for (int i = steps; i >= 0; --i) {
-        float time = fmaxf(0.0f, age - i/90.0f);
-        TR_EvalRings(&cfg, center, forward, false, (Vector3){0}, (Vector3){0}, (Vector3){0}, (Vector3){0},
-                     time/dur, time, NULL, rings);
-        TR_RecordFrame(&history, rings, center, time);
+    TR_EvalRings(&cfg, center, forward, false, (Vector3){0}, (Vector3){0}, (Vector3){0}, (Vector3){0},
+                 clampedT, age, NULL, rings);
+
+    /* Stateless preview mirrors the live surge flash at each mode's burst
+     * moment and synthesises the rim-shed embers the update loop would own. */
+    static const float kBurstT[VFX_TEN_RINGS_MODE_COUNT] = {
+        0.25f, /* FOREARM first hit */ 0.50f, /* WHIP mid-revolutions */
+        0.35f, /* BARRAGE launches */  0.50f, /* SLAM impact */
+        0.225f, /* SCATTER burst */    0.30f, /* AEGIS ready */
+        0.40f  /* GALE unwind */
+    };
+    float surgeD = (clampedT - kBurstT[TR_ValidMode(cfg.mode)]) / 0.09f;
+    float surge = expf(-surgeD * surgeD);
+
+    VC_TR_Spark sparks[18];
+    int sparkCount = 0;
+    if (!cfg.persistent) {
+        unsigned int rng = 1234567u;
+        for (int i = 0; i < 18; i++) {
+            const VC_TR_RingState *ring = &rings[(i * 7 + 3) % VC_TR_RING_COUNT];
+            if (ring->heat < 0.20f || ring->radius <= 0.01f) continue;
+            Vector3 axis = TR_SafeNorm(ring->normal, (Vector3){ 0.0f, 1.0f, 0.0f });
+            Vector3 u, v;
+            VC_PlaneFrame(axis, &u, &v);
+            float a = TR_Rand01(&rng) * 2.0f * PI;
+            Vector3 radial = Vector3Add(Vector3Scale(u, cosf(a)), Vector3Scale(v, sinf(a)));
+            Vector3 tangent = Vector3Add(Vector3Scale(u, -sinf(a)), Vector3Scale(v, cosf(a)));
+            float sideSign = ((i * 7 + 3) % VC_TR_RING_COUNT) >= VC_TR_SHOTS ? -1.0f : 1.0f;
+            VC_TR_Spark *sp = &sparks[sparkCount++];
+            sp->pos = Vector3Add(ring->center, Vector3Scale(radial, ring->radius + ring->halfW * 0.6f
+                                          + (0.10f + 0.35f * TR_Rand01(&rng))));
+            sp->vel = Vector3Add(Vector3Scale(radial, 0.7f + 0.8f * TR_Rand01(&rng)),
+                                 Vector3Add(Vector3Scale(tangent, sideSign * (0.5f + 0.6f * TR_Rand01(&rng))),
+                                            (Vector3){ 0.0f, 0.6f + 0.5f * TR_Rand01(&rng), 0.0f }));
+            sp->maxLife = 0.40f;
+            sp->life = sp->maxLife * (0.35f + 0.65f * TR_Rand01(&rng));
+            sp->gravity = -1.4f;
+        }
     }
-    TR_DrawState(&cfg, rings, &history, clampedT, age, 1.0f, NULL, 0, cam);
+    TR_DrawState(&cfg, rings, clampedT, age, 1.0f, surge, sparks, sparkCount, cam);
 }
 
 static VC_TR_Inst *TR_Find(int handle)
@@ -618,6 +654,19 @@ void VFX_TenRings_PulseDeflect(int handle, Vector3 hitPos)
     inst->deflectTimer = 0.22f;
     inst->deflectPos = hitPos;
     TR_BurstSparks(inst, hitPos, 8, 4.0f, 9.81f);
+}
+
+void VFX_TenRings_TriggerSurge(int handle)
+{
+    VC_TR_Inst *inst = TR_Find(handle);
+    if (!inst) return;
+    inst->surge = 1.0f;
+    /* WebGL triggerSurgeBurst: every rim throws embers outward at surge start. */
+    if (inst->ringsInit) {
+        for (int k = 0; k < VC_TR_RING_COUNT; k++) {
+            TR_BurstSparks(inst, inst->rings[k].center, 2, 2.4f, 1.5f);
+        }
+    }
 }
 
 void VFX_TenRings_SetResonance(int handle, bool enabled)
@@ -790,7 +839,31 @@ static void VC_TenRings_Update(float dt)
                 inst->rings[k].heat = fminf(1.0f, inst->rings[k].heat + 0.20f);
             }
         }
-        if (!inst->cfg.persistent) TR_RecordFrame(&inst->history, inst->rings, inst->origin, inst->elapsed);
+        if (inst->surge > 0.0f) {
+            /* WebGL surge: linear decay 0.72/s; feeds groove heat + shader wave. */
+            inst->surge = fmaxf(0.0f, inst->surge - dt * 0.72f);
+            for (int k = 0; k < VC_TR_RING_COUNT; k++) {
+                inst->rings[k].heat = fminf(1.0f, inst->rings[k].heat + 0.30f * inst->surge);
+            }
+        }
+        {
+            /* WebGL rim wisps: hot rings continuously shed buoyant embers;
+             * rate follows peak ring heat (worn pose sheds sparsely). */
+            float maxHeat = 0.0f;
+            for (int k = 0; k < VC_TR_RING_COUNT; k++) {
+                maxHeat = fmaxf(maxHeat, inst->rings[k].heat);
+            }
+            float shedRate = (1.5f + 26.0f * maxHeat * maxHeat)
+                           * (inst->cfg.persistent ? 0.35f : 1.0f);
+            inst->shedAcc += dt * shedRate;
+            while (inst->shedAcc >= 1.0f) {
+                inst->shedAcc -= 1.0f;
+                int idx = (int)(TR_Rand01(&inst->rng) * (float)VC_TR_RING_COUNT) % VC_TR_RING_COUNT;
+                if (inst->rings[idx].heat < 0.15f) continue;
+                TR_ShedRimWisp(inst, &inst->rings[idx], idx >= VC_TR_SHOTS ? -1.0f : 1.0f);
+            }
+            if (inst->shedAcc > 4.0f) inst->shedAcc = 4.0f;
+        }
         inst->ringsInit = true;
 
         /* Step sparks (centripetal attraction in Gale mode, gravity + drag otherwise) */
@@ -837,8 +910,8 @@ static void VC_TenRings_Draw3D(Camera3D cam)
         if (!inst->active || !inst->ringsInit) continue;
         float t01 = Clamp(inst->elapsed / inst->duration, 0.0f, 1.0f);
         float fade = inst->stopping ? Clamp(inst->fadeTimer / 0.22f, 0.0f, 1.0f) : 1.0f;
-        TR_DrawState(&inst->cfg, inst->rings, &inst->history,
-                     t01, inst->elapsed, fade, inst->sparks, inst->sparkCount, cam);
+        TR_DrawState(&inst->cfg, inst->rings,
+                     t01, inst->elapsed, fade, inst->surge, inst->sparks, inst->sparkCount, cam);
     }
 }
 

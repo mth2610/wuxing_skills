@@ -281,8 +281,9 @@ int main(void) {
     CHECK(strstr(buf, "u_sceneTex") != NULL && strstr(buf, "u_depthTex") != NULL &&
           strstr(buf, "u_iceNoise") != NULL,
           "surface_freeze.fs declares scene refraction, linear depth, and ice microstructure samplers");
-    CHECK(strstr(buf, "sf_hexDendrite") != NULL && strstr(buf, "refract(") != NULL,
-          "surface_freeze.fs implements hexagonal dendrites and Snell refraction");
+    CHECK(strstr(buf, "sf_frostPatterns") != NULL && strstr(buf, "refract(") != NULL &&
+          strstr(buf, "v_viewPos") != NULL,
+          "surface_freeze.fs implements multi-scale frost patterns, Snell refraction, and 3D depth projection");
     CHECK(!HasGlslFloatSuffix(buf), "surface_freeze.fs has no GLSL 'f' float suffixes");
     CHECK(!HasCommentedInclude(buf), "surface_freeze.fs has no commented #include");
 
