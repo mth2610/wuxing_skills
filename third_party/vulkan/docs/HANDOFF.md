@@ -693,6 +693,40 @@ transfer barrier includes storage writes for read-modify-write atomics.
 synchronization error after the fix. The `indirect_draw` visual scenario also
 exercises the reset, compute dispatch, and indexed indirect draw sequence.
 
+### 7.38 Missing vertex streams on MoltenVK (2026-12-26)
+
+**Symptom.** Pipeline prewarm for a position-only VAO triggered portability
+validation VUID-04457. The visual suite also reported it for incomplete meshes.
+
+**Cause.** Several mesh bindings still used zero stride to broadcast default
+attributes. MoltenVK requires enough stride for the attribute and its offset.
+
+**Rule.** Build every optional stream through `rlvkDefaultBinding`. On Apple
+the shared dummy buffer contains repeated `rlvkDummyData` records, so missing
+streams advance once per instance with a full record stride. Real streams
+retain their vertex stride. Keep offsets and the backing record in sync.
+
+**Guard.** `testPipelinePrewarm` checks position, UV and color bindings.
+Run the runtime and visual suites with validation and inspect VUID output
+even when their process exit codes indicate success.
+
+### 7.39 Profiling and reusing compute bindings (2026-12-26)
+
+Use `rlvkPassTimingIsGpu(i)` for each published `rlvkGetPassTimings` entry.
+When a timestamp pair is unavailable, its host interval includes recording
+time and may include waits. Never add a mixed array to estimate GPU time.
+
+Compute set 0 snapshots are immutable within a recording. Match buffer
+handles, ranges, sampler handles and views. Capture the uniforms and bind
+the dynamic offset on each dispatch, including cache hits. Reset the cache
+when starting a fresh command buffer or recycling its descriptor pool.
+Storage-image set 1 remains per-dispatch. Validate each required view before
+committing any tracked storage layout change.
+
+Batch indexed indirect records only when all commands share a VAO, pipeline
+and descriptors. Use zero firstInstance. The backend splits calls at the
+device limit and submits single commands when multi-draw is unavailable.
+
 ## 8. What remains
 
 ### 8.1 Confirm in-game — **DONE (2026-07-17, user-confirmed)**
@@ -1777,3 +1811,4 @@ platform hooks. GL-vs-Vulkan stays a build-time choice per binary (both define t
 | 2026-10-08 | Codex | §7.35 verified persisted cache and atomic replacement | `rlvk_pipeline.inl`, `tests/rlvk_runtime_test.c`, captured MoltenVK startup stack | Ground-truth |
 | 2026-11-30 | Codex | §7.36 active-frame resource retirement | `rlvk_platform.inl`, `rlvk_core.inl`, `tests/rlvk_runtime_test.c`, five map startup captures | Ground-truth |
 | 2026-12-02 | Codex | §7.37 indirect buffer reuse | `rlvk_compute.inl`, `rlvk_core.inl`, two-submit synchronization probe | Ground-truth |
+| 2026-12-26 | Codex | §7.38–39 portable bindings, pass timing, compute cache and indirect batches | `rlvk_pipeline.inl`, `rlvk_rendergraph.inl`, `rlvk_compute.inl`, `rlvk_texture.inl`, runtime and visual tests | Ground-truth |

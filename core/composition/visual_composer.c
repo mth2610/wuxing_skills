@@ -118,10 +118,14 @@ void VFX_Compose_PrewarmCombat(void)
     // Keep the known first-hit resources ready before the first combat update.
     (void)VFX_SurfaceRegistry_Get(VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA);
     Shockwave_InitShader();
+    VFXSlash_EnsureShader();
+    GuidingWind_InitResources();
 }
 
 Shader VFX_Compose_GetShockwaveShader(void) { return s_shockwaveDisc.shader; }
 Shader VFX_Compose_GetShockRingShader(void) { return VFX_Compose_GetShockwaveShader(); }
+Shader VFX_Compose_GetSlashShader(void) { return s_slashShader; }
+Shader VFX_Compose_GetGuidingWindShader(void) { return s_gwindShader; }
 
 static const VFX_ShockwaveVariant k_legacyShockwaveStyles[VFX_SHOCK_RING_VARIANT_COUNT] = {
     VFX_SHOCKWAVE_GOLD, VFX_SHOCKWAVE_SWORD_QI, VFX_SHOCKWAVE_FROST,

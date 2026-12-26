@@ -510,7 +510,8 @@ static void ApplyGfxSettingsToEngine(PostFXConfig *postFXCfg)
     VolumetricClouds_SetEnabled(s->volumetricClouds);
 
     TAA_SetEnabled(s->aaMode == GFX_AA_TAA);
-    PostFX_SetFXAAEnabled(s->aaMode != GFX_AA_OFF);
+    PostFX_SetSMAAEnabled(s->aaMode == GFX_AA_SMAA);
+    PostFX_SetFXAAEnabled(s->aaMode == GFX_AA_FXAA || s->aaMode == GFX_AA_TAA);
     PostFX_SetTonemapMode((PostFXTonemapMode)s->tonemapMode);
     if (postFXCfg) {
         postFXCfg->bloomEnabled = s->bloomEnabled;
@@ -3020,12 +3021,18 @@ int main(int argc, char **argv) {
             previousPrewarmTargets = targets;
             wardrobeEpoch++;
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
-            const Shader wave = VFX_Compose_GetShockwaveShader();
-            if (wave.id != 0 && targets.sceneFbo != 0) {
-                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(wave.id, targets.sceneFbo,
+            const struct { Shader shader; bool premultiplied; } effects[] = {
+                {VFX_Compose_GetShockwaveShader(), true},
+                {VFX_Compose_GetSlashShader(), true},
+                {VFX_Compose_GetGuidingWindShader(), false},
+            };
+            for (size_t i = 0; targets.sceneFbo && i < sizeof(effects)/sizeof(effects[0]); ++i) {
+                if (!effects[i].shader.id || effects[i].shader.id == rlGetShaderIdDefault()) continue;
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(effects[i].shader.id, targets.sceneFbo,
                     true, false, RL_BLEND_ALPHA, RLVK_PREWARM_CULL_DISABLED));
-                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(wave.id, targets.sceneFbo,
-                    true, false, RL_BLEND_ALPHA_PREMULTIPLY, RLVK_PREWARM_CULL_DISABLED));
+                if (effects[i].premultiplied)
+                    CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(effects[i].shader.id, targets.sceneFbo,
+                        true, false, RL_BLEND_ALPHA_PREMULTIPLY, RLVK_PREWARM_CULL_DISABLED));
             }
 #endif
         }

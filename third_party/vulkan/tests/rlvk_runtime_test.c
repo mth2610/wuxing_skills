@@ -294,6 +294,19 @@ static void testPipelinePrewarm(void)
     const unsigned short layout =
         rlvkGetMeshVertexLayout(&RLVK.vertexArrays[vao], &RLVK.shaderSlots[RLVK.defaultShaderSlot], 1);
     const rlvkPipelineKey meshKey = rlvkCurrentPipelineKey(1, layout, RLVK.defaultShaderSlot);
+    VkVertexInputBindingDescription bindings[12];
+    VkVertexInputAttributeDescription attributes[16];
+    u32 bindingCount, attributeCount;
+    rlvkBuildVertexInput(&meshKey, bindings, &bindingCount, attributes, &attributeCount);
+    CHECK(bindingCount >= 4 && bindings[0].inputRate == VK_VERTEX_INPUT_RATE_VERTEX &&
+          bindings[0].stride == 3 * sizeof(float), "position stream stays per vertex");
+#if defined(__APPLE__)
+    CHECK(bindingCount >= 4 && bindings[1].stride == sizeof(rlvkDummyData) &&
+          bindings[3].stride == sizeof(rlvkDummyData) &&
+          bindings[1].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE &&
+          bindings[3].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE,
+          "missing UV and color use portable constant records on MoltenVK");
+#endif
     CHECK(rlvkGetPipeline(&meshKey, NULL) != VK_NULL_HANDLE && RLVK.pipelineCount == beforeCount + 1,
           "normal mesh lookup reuses the prewarmed depth/MSAA variant");
 
@@ -495,6 +508,20 @@ int main(int argc, char **argv)
                 if (readback[i] != expect) { ok = 0; printf("  mismatch [%d]: got %f want %f\n", i, readback[i], expect); break; }
             }
             CHECK(ok, "compute dispatch result correct");
+            // Two dispatches in one recording share the descriptor, never the UBO value.
+            rlEnableShader(prog);
+            rlBindShaderBuffer(ssbo, 0);
+            factor = 2.0f;
+            rlSetUniform(loc, &factor, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlComputeShaderDispatch(N/64, 1, 1);
+            factor = 4.0f;
+            rlSetUniform(loc, &factor, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlComputeShaderDispatch(N/64, 1, 1);
+            CHECK(RLVK.computeCache.sets == 1, "compute reuses immutable set across dynamic uniform offsets");
+            rlDisableShader();
+            float previous = readback[65];
+            rlReadShaderBuffer(ssbo, readback, sizeof(readback), 0);
+            CHECK(readback[65] == previous*8.0f, "cached set preserves both compute uniform snapshots");
             rlUnloadShader(prog);
         }
         rlUnloadShaderBuffer(ssbo);

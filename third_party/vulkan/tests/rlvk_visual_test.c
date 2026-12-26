@@ -2265,6 +2265,7 @@ static const char *sc_bright_vfx(void)
         if (brightHasNonFinite(px, BR_FW*BR_FH*4)) { why = "bloom composite contains NaN/Inf"; goto done; }
 
         bool bloomLanded = false;
+        float maxDelta = 0;
         for (int r = 0; r < BRIGHT_ROWS && why == NULL; r++)
         {
             if (BRIGHT_HUES[r].mode > 1.0f) continue;
@@ -2277,6 +2278,7 @@ static const char *sc_bright_vfx(void)
                 brightSample(px, BR_FH, cx + 3,  cy, flipped, smpS);
                 brightSample(px, BR_FH, cx + 11, cy, flipped, smpH);
 
+                maxDelta = fmaxf(maxDelta, lumaOf(smpH) - lumaHaloNoBloom[e][r][c]);
                 if (lumaOf(smpH) > lumaHaloNoBloom[e][r][c] + 0.002f) bloomLanded = true;
 
                 // §8.2's chroma-drop limit assumes bloom is driven by the SOURCE. Once
@@ -2326,8 +2328,12 @@ static const char *sc_bright_vfx(void)
         // authored — its emission was clipped away before the prefilter ever saw it.
         bool bloomPossible = (s_brightSceneFormat != RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
                              || (1.0f * exposures[e] >= BR_BLOOM_THRESHOLD);
+        if (getenv("BRIGHT_DEBUG")) printf("EV%.1f max halo delta %.6f\n", exposures[e], maxDelta);
         if (why == NULL && bloomPossible && !bloomLanded)
-            why = "bloom on/off produced identical halo energy - the pyramid never reached the composite";
+        {
+            snprintf(s_brightWhy, sizeof(s_brightWhy), "bloom halo increase %.6f at EV%.1f did not clear 0.002", maxDelta, exposures[e]);
+            why = s_brightWhy;
+        }
         RL_FREE(px); px = NULL;
     }
     if (why) goto done;
@@ -3803,6 +3809,7 @@ static const char *sc_ubo_arena(void)
 #include "rlvk_liquid_capture_test.inl"
 
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
+extern void rlvkDrawVertexArrayElementsIndirectBatch(unsigned int, unsigned int, unsigned int);
 extern void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes);
 extern void rlvkShaderBuffersPrepareWrite(const unsigned int *ids, unsigned int count);
 
@@ -3837,7 +3844,7 @@ static const char *sc_lazy_scope_clear(void)
     return ok ? NULL : "lazy scope / fused clear failed to produce green";
 }
 
-static const char *sc_indirect_draw(void)
+static const char *testIndirectDraw(bool batch)
 {
     const char *CS =
         "#version 430\n"
@@ -3862,7 +3869,7 @@ static const char *sc_indirect_draw(void)
     unsigned int csProg = rlLoadShaderProgramCompute(csId);
     Shader sh = LoadShaderFromMemory(VS, FS);
 
-    const unsigned int initCmd[5] = {6u, 0u, 0u, 0u, 0u};
+    unsigned int initCmd[10] = {6u, 0u, 0u, 0u, 0u, 6u, 1u, 0u, 0u, 0u};
     const unsigned int hiddenId = 1000u;
     unsigned int indirectSsbo = rlLoadShaderBuffer(sizeof(initCmd), NULL, RL_DYNAMIC_COPY);
     unsigned int idsSsbo = rlLoadShaderBuffer(sizeof(hiddenId), &hiddenId, RL_DYNAMIC_COPY);
@@ -3877,6 +3884,7 @@ static const char *sc_indirect_draw(void)
         BeginDrawing();
         rlvkBeginFrameCommands();
         rlvkShaderBuffersPrepareWrite(outputs, 2u);
+        if (batch) initCmd[0] = 0;
         rlUpdateShaderBuffer(indirectSsbo, initCmd, sizeof(initCmd), 0u);
         rlEnableShader(csProg);
         rlBindShaderBuffer(indirectSsbo, 0);
@@ -3891,7 +3899,13 @@ static const char *sc_indirect_draw(void)
         rlSetUniformMatrix(sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
         rlBindShaderBuffer(idsSsbo, 0);
         rlEnableVertexArray(quad.vaoId);
-        rlvkDrawVertexArrayElementsIndirect(indirectSsbo, 0);
+        if (batch)
+        {
+            // The first command alone draws nothing. Only the second can turn the pixel red.
+            rlvkDrawVertexArrayElementsIndirectBatch(indirectSsbo, 0, 2);
+        }
+        else
+            rlvkDrawVertexArrayElementsIndirect(indirectSsbo, 0);
         rlDisableVertexArray();
         rlDisableShader();
         EndMode3D();
@@ -3909,6 +3923,9 @@ static const char *sc_indirect_draw(void)
     bool ok = (c.r >= 180 && c.g < 80 && c.b < 80);
     return ok ? NULL : "indirect draw did not render red quad";
 }
+
+static const char *sc_indirect_draw(void) { return testIndirectDraw(false); }
+static const char *sc_indirect_batch(void) { return testIndirectDraw(true); }
 
 static const char *sc_aniso_filter(void)
 {
@@ -3992,6 +4009,7 @@ static const Scenario SCENARIOS[] = {
     { "ubo_arena",      sc_ubo_arena },
     { "lazy_scope_clear", sc_lazy_scope_clear },
     { "indirect_draw",  sc_indirect_draw },
+    { "indirect_batch", sc_indirect_batch },
     { "aniso_filter",   sc_aniso_filter },
     { "perf_base",      sc_perf_base },
     { "perf_dynmesh",   sc_perf_dynmesh },

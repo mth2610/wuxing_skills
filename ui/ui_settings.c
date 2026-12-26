@@ -208,15 +208,19 @@ bool UI_Settings_UpdateDraw(bool liveSceneBehind) {
         }
         ry += rowH + rowGap;
 
-        static const char *kAaOpts[3] = { "Tắt", "FXAA", "TAA" };
-        int aaIdx = (int)edited.aaMode;
+        static const char *kAaOpts[4] = { "Tắt", "FXAA", "SMAA", "TAA" };
+        static const GfxAAMode kAaModes[4] = { GFX_AA_OFF, GFX_AA_FXAA, GFX_AA_SMAA, GFX_AA_TAA };
+        int aaIdx = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (kAaModes[i] == edited.aaMode) { aaIdx = i; break; }
+        }
         int newAaIdx = WuxiaUI_DrawSegmentedRow(
             (Rectangle){ dx, ry, dw, rowH },
             "Chống Răng Cưa (Anti-Aliasing)",
-            "TAA khử răng cưa chuyển động + sắc nét RCAS; FXAA nhẹ cho máy cấu hình thấp",
-            kAaOpts, 3, aaIdx, WUXIA_AZURE, false, true);
-        if (newAaIdx != aaIdx) {
-            edited.aaMode = (GfxAAMode)newAaIdx;
+            "SMAA sắc nét tối đa, không nhòe · TAA khử răng cưa chuyển động + RCAS · FXAA nhẹ",
+            kAaOpts, 4, aaIdx, WUXIA_AZURE, false, true);
+        if (newAaIdx != aaIdx && newAaIdx >= 0 && newAaIdx < 4) {
+            edited.aaMode = kAaModes[newAaIdx];
             editedChanged = true;
         }
         ry += rowH + rowGap;

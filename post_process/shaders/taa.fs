@@ -251,24 +251,38 @@ void main()
         }
     }
 
-    // 4. Crisp variance-box ray clipping + responsive motion/reactive blend control
+    // 4. Crisp variance-box ray clipping + anti-smear motion & un-vectored ghosting rejection
     vec3 histYCoCg = RGBToYCoCg(Compress(hist));
     vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.020));
-    float ldrReactive = smoothstep(2.0, 4.0, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    float ldrReactive = smoothstep(1.8, 3.6, max(normDelta.x, max(normDelta.y, normDelta.z)));
     float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
                         smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
     float hardReactive = max(max(hdrReactive, depthReactive), reactiveMask);
-    float motionTighten = clamp(motionMag * 0.14, 0.0, 0.78);
-    float gamma = mix(1.12, 0.72, max(hardReactive, motionTighten));
+    float motionTighten = clamp(motionMag * 0.20, 0.0, 0.85);
+    float gamma = mix(1.02, 0.62, max(hardReactive, motionTighten));
 
     vec3 low  = min(center, max(roundLo, mean - gamma * sigma));
     vec3 high = max(center, min(roundHi, mean + gamma * sigma));
     vec3 clipped = ClipHistory(center, histYCoCg, low, high);
 
-    // Responsive accumulation: steady 1/6 (~16.7% current) for crisp AA; rises quickly under motion
-    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 6.0);
-    float motionAlpha = clamp(motionMag * 0.055, 0.0, 0.34);
-    float alphaBlend = clamp(max(baseAlpha + motionAlpha, max(hardReactive * 0.78, ldrReactive * 0.34)), 0.14, 0.92);
+    // Clip-distance reactivity catches un-vectored moving objects (hero, weapons,
+    // swaying foliage) whose history fell outside the current neighborhood box.
+    float clipDist = length(histYCoCg - clipped);
+    float boxSpan  = max(length(high - low), 0.030);
+    float clipReactive = smoothstep(0.10, 0.65, clipDist / boxSpan);
+
+    // Compensate for fractional bicubic resampling blur during camera pans: when prevUV
+    // lands mid-texel, raise current-frame authority so fine textures do not turn to mush.
+    vec2 histPos = prevUV / max(histTexel, vec2(1e-6)) - 0.5;
+    vec2 subpixDist = abs(fract(histPos) - 0.5);
+    float resampleBlur = clamp(1.0 - 2.0 * min(subpixDist.x, subpixDist.y), 0.0, 1.0);
+    float movingFactor = smoothstep(0.05, 0.75, motionMag);
+
+    // Responsive 4-frame RGSS accumulation (25% steady current); rises decisively under motion
+    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 4.0);
+    float motionAlpha = clamp(motionMag * 0.13, 0.0, 0.40) + resampleBlur * 0.16 * movingFactor;
+    float reactiveAlpha = max(hardReactive * 0.82, max(clipReactive * 0.72, ldrReactive * 0.42));
+    float alphaBlend = clamp(max(baseAlpha + motionAlpha, reactiveAlpha), 0.20, 0.94);
 
     vec3 blendedYCoCg = mix(clipped, center, alphaBlend);
     vec3 resolved = Decompress(YCoCgToRGB(blendedYCoCg));

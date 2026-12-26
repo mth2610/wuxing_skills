@@ -225,6 +225,7 @@ add_executable(wuxing
     # --- Post Process ---
     post_process/post_fx.c
     post_process/taa.c
+    post_process/smaa.c
     post_process/gtao.c
     post_process/hiz_pyramid.c
     post_process/contact_shadows.c
@@ -472,6 +473,9 @@ configure_file(post_process/shaders/bloom_downsample.fs ${CMAKE_CURRENT_BINARY_D
 configure_file(post_process/shaders/bloom_upsample.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/bloom_upsample.fs COPYONLY)
 configure_file(post_process/shaders/post_process.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/post_process.fs COPYONLY)
 configure_file(post_process/shaders/fxaa.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/fxaa.fs COPYONLY)
+configure_file(post_process/shaders/smaa_edges.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/smaa_edges.fs COPYONLY)
+configure_file(post_process/shaders/smaa_weights.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/smaa_weights.fs COPYONLY)
+configure_file(post_process/shaders/smaa_blend.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/smaa_blend.fs COPYONLY)
 configure_file(post_process/shaders/distortion.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/distortion.fs COPYONLY)
 configure_file(post_process/shaders/distortion_mesh.vs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/distortion_mesh.vs COPYONLY)
 configure_file(post_process/shaders/distortion_mesh.fs ${CMAKE_CURRENT_BINARY_DIR}/post_process/shaders/distortion_mesh.fs COPYONLY)

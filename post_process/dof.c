@@ -1,4 +1,5 @@
 #include "post_process/dof.h"
+#include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
 #include "rlgl.h"
 #include <math.h>
@@ -23,10 +24,9 @@ static bool DoF_AllocTarget(int w, int h)
 {
     if (s_outRT.id) { UnloadRenderTexture(s_outRT); s_outRT = (RenderTexture2D){0}; }
     if (w < 8 || h < 8) return false;
-    s_outRT = LoadRenderTexture(w, h);
+    s_outRT = SceneTargets_CreatePostColorTarget(w, h, true);
     if (!s_outRT.id) return false;
     SetTextureFilter(s_outRT.texture, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(s_outRT.texture, TEXTURE_WRAP_CLAMP);
     s_w = w;
     s_h = h;
     return true;
@@ -72,6 +72,7 @@ bool      DoF_IsEnabled(void)             { return s_ready && s_cfg.enabled && G
 Texture2D DoF_Apply(Texture2D sceneTex, Texture2D linearDepthTex)
 {
     if (!DoF_IsEnabled() || !sceneTex.id || !linearDepthTex.id) return sceneTex;
+    if (sceneTex.id == s_outRT.texture.id) return sceneTex;
     if (!s_outRT.id && !DoF_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
     if (s_outRT.texture.width != sceneTex.width || s_outRT.texture.height != sceneTex.height) {
         if (!DoF_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
@@ -90,7 +91,11 @@ Texture2D DoF_Apply(Texture2D sceneTex, Texture2D linearDepthTex)
     if (s_locDepth  >= 0) SetShaderValueTexture(s_dofShader, s_locDepth, linearDepthTex);
     if (s_locTexel  >= 0) SetShaderValue(s_dofShader, s_locTexel,  texel,  SHADER_UNIFORM_VEC2);
     if (s_locParams >= 0) SetShaderValue(s_dofShader, s_locParams, params, SHADER_UNIFORM_VEC4);
+    // Scene alpha is undefined. Fully replace the discarded color attachment.
+    rlDisableColorBlend();
     DoF_DrawFSQuad(sceneTex, s_outRT.texture.width, s_outRT.texture.height);
+    rlDrawRenderBatchActive();
+    rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();
     return s_outRT.texture;

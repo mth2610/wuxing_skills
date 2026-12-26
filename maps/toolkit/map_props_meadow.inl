@@ -2182,7 +2182,8 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
     // Early-out before any shader bind, uniform upload, or GL/Vulkan state switch if nothing is visible.
     const bool hasMainDraws = bandBatched
-                                  ? ((ordered->bandCount[0] + ordered->bandCount[1] + ordered->bandCount[2]) > 0)
+                                  ? (ordered->bandCount[0] || ordered->bandCount[NATURE_CURVE_BAND] ||
+                                     ordered->bandCount[1] || ordered->bandCount[2])
                                   : (meadow->parametric
                                          ? ((alreadyPrepared ? ordered->drawCount : lodCounts[0]) > 0)
                                          : ((lodCounts[0] + lodCounts[1] + lodCounts[2]) > 0));
@@ -2283,19 +2284,18 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
     if (bandBatched)
     {
-        for (int lod = 0; lod < 3; lod++)
+        // A patch can contain only reduced curves. Keep their draw independent
+        // of the full-curve band while preserving front-to-back ordering.
+        const int order[] = {0, NATURE_CURVE_BAND, 1, 2};
+        for (int i = 0; i < 4; i++)
         {
-            if (ordered->bandCount[lod] <= 0)
+            const int band = order[i];
+            if (ordered->bandCount[band] <= 0)
                 continue;
-            NatureParametric_DrawBand(meadow, lod, shader, worldOffset);
-            if (lod == 0 && ordered->fullCurveDistance > 0.0f)
-            {
-                NatureParametric_DrawBand(meadow, NATURE_CURVE_BAND, shader, worldOffset);
-                s_natureRenderStats.meadowNearDraws++;
-            }
-            if (lod == 2)
+            NatureParametric_DrawBand(meadow, band, shader, worldOffset);
+            if (band == 2)
                 s_natureRenderStats.meadowFarDraws++;
-            else if (lod == 1)
+            else if (band == 1)
                 s_natureRenderStats.meadowMidDraws++;
             else
                 s_natureRenderStats.meadowNearDraws++;

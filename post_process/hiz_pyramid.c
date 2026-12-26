@@ -4,6 +4,7 @@
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 extern unsigned int rlvkLoadTexture2DMips(int width, int height, int format, int mipmaps) __attribute__((weak));
@@ -22,6 +23,7 @@ static bool s_initialized = false;
 static bool s_currValid = false, s_prevValid = false;
 static bool s_allocFailed = false;
 static unsigned int s_compProg = 0;
+static int s_format;
 static int s_locSrcTex = -1, s_locPass = -1, s_locSrcSize = -1, s_locDstSize = -1;
 
 static int HiZ_CalcMips(int w, int h)
@@ -56,20 +58,17 @@ static bool HiZ_EnsureTextures(int w, int h)
 #if defined(__GNUC__) || defined(__clang__)
     if (!rlvkLoadTexture2DMips || !rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)
         return false;
-    int fmt = (rlvkFormatSupportsStorageImage && rlvkFormatSupportsStorageImage(HIZ_PIXELFORMAT_R16G16F))
-                  ? HIZ_PIXELFORMAT_R16G16F
-                  : RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
     HiZ_DestroyTextures();
     int mips = HiZ_CalcMips(w, h);
     for (int i = 0; i < 2; i++) {
-        unsigned int id = rlvkLoadTexture2DMips(w, h, fmt, mips);
+        unsigned int id = rlvkLoadTexture2DMips(w, h, s_format, mips);
         if (!id) {
             HiZ_DestroyTextures();
             s_allocFailed = true;
             TraceLog(LOG_WARNING, "HiZ: failed to allocate %dx%d (%d mips) pyramid", w, h, mips);
             return false;
         }
-        s_pyramids[i] = (Texture2D){.id = id, .width = w, .height = h, .mipmaps = mips, .format = fmt};
+        s_pyramids[i] = (Texture2D){.id = id, .width = w, .height = h, .mipmaps = mips, .format = s_format};
         SetTextureFilter(s_pyramids[i], TEXTURE_FILTER_POINT);
         SetTextureWrap(s_pyramids[i], TEXTURE_WRAP_CLAMP);
     }
@@ -91,6 +90,16 @@ static unsigned int HiZ_LoadCompute(const char *path)
         TraceLog(LOG_WARNING, "HiZ: compute shader missing: %s", path);
         return 0;
     }
+    // Storage image format declarations must match the actual mip views.
+    if (s_format == RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16) {
+        const char prefix[] = "#define HIZ_RGBA ";
+        char *flag = strstr(code, prefix);
+        if (!flag) {
+            UnloadFileText(code);
+            return 0;
+        }
+        flag[sizeof(prefix) - 1] = '1';
+    }
     unsigned int cs = rlLoadShader(code, RL_COMPUTE_SHADER);
     UnloadFileText(code);
     if (!cs) return 0;
@@ -106,6 +115,10 @@ void HiZ_Init(int width, int height)
     s_width = (width >= 8) ? width : 0;
     s_height = (height >= 8) ? height : 0;
 #if defined(GRAPHICS_API_VULKAN)
+    s_format = (rlvkFormatSupportsStorageImage && rlvkFormatSupportsStorageImage(HIZ_PIXELFORMAT_R16G16F))
+                   ? HIZ_PIXELFORMAT_R16G16F
+                   : RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+    if (rlvkFormatSupportsStorageImage && !rlvkFormatSupportsStorageImage(s_format)) return;
     s_compProg = HiZ_LoadCompute("post_process/shaders/hiz_build.comp");
     if (s_compProg) {
         s_locSrcTex  = rlGetLocationUniform(s_compProg, "u_srcDepth");
@@ -158,35 +171,30 @@ bool HiZ_Build(Texture2D linearDepth)
     int nextIdx = s_currValid ? (1 - s_currIdx) : s_currIdx;
     Texture2D dst = s_pyramids[nextIdx];
 
-    // Pass 0: seed mip 0 from linear depth (minZ = maxZ = linearZ)
-    int pass0 = 0;
-    int srcSize[2] = {linearDepth.width, linearDepth.height};
-    int dstSize[2] = {dst.width, dst.height};
+    // Each invocation writes a disjoint tile of mip m and reduces it directly
+    // to one texel of m+1. Only the next pair needs to read from the image.
     rlEnableShader(s_compProg);
     if (s_locSrcTex >= 0) rlSetUniformSampler(s_locSrcTex, linearDepth.id);
-    if (s_locPass >= 0) rlSetUniform(s_locPass, &pass0, RL_SHADER_UNIFORM_INT, 1);
-    if (s_locSrcSize >= 0) rlSetUniform(s_locSrcSize, srcSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    if (s_locDstSize >= 0) rlSetUniform(s_locDstSize, dstSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    rlvkBindComputeStorageImage(0, dst.id, 0, false);
-    rlvkBindComputeStorageImage(1, dst.id, 0, false);
-    rlComputeShaderDispatch((unsigned int)((dst.width + 7) / 8), (unsigned int)((dst.height + 7) / 8), 1);
-
-    // Passes 1..mipCount-1: conservative min/max reduction from mip (m-1) -> mip m
     int prevW = dst.width, prevH = dst.height;
-    for (int m = 1; m < s_mipCount; m++) {
-        int curW = (prevW > 1) ? (prevW >> 1) : 1;
-        int curH = (prevH > 1) ? (prevH >> 1) : 1;
-        int passM = m;
-        int sSz[2] = {prevW, prevH};
-        int dSz[2] = {curW, curH};
-        if (s_locPass >= 0) rlSetUniform(s_locPass, &passM, RL_SHADER_UNIFORM_INT, 1);
-        if (s_locSrcSize >= 0) rlSetUniform(s_locSrcSize, sSz, RL_SHADER_UNIFORM_IVEC2, 1);
-        if (s_locDstSize >= 0) rlSetUniform(s_locDstSize, dSz, RL_SHADER_UNIFORM_IVEC2, 1);
+    for (int m = 0; m < s_mipCount; m += 2) {
+        bool paired = m + 1 < s_mipCount;
+        int pass = m == 0 ? 0 : (paired ? 1 : 2);
+        int srcSize[2] = {prevW, prevH};
+        int dstSize[2] = {m && prevW > 1 ? prevW >> 1 : prevW,
+                          m && prevH > 1 ? prevH >> 1 : prevH};
+        int groupW = paired && dstSize[0] > 1 ? dstSize[0] >> 1 : dstSize[0];
+        int groupH = paired && dstSize[1] > 1 ? dstSize[1] >> 1 : dstSize[1];
+        if (s_locPass >= 0) rlSetUniform(s_locPass, &pass, RL_SHADER_UNIFORM_INT, 1);
+        if (s_locSrcSize >= 0) rlSetUniform(s_locSrcSize, srcSize, RL_SHADER_UNIFORM_IVEC2, 1);
+        if (s_locDstSize >= 0) rlSetUniform(s_locDstSize, dstSize, RL_SHADER_UNIFORM_IVEC2, 1);
+        // At least four mip levels exist (minimum input 8x8). Keep the inactive
+        // binding on a distinct, valid mip for the seed and odd tail passes.
         rlvkBindComputeStorageImage(0, dst.id, m, false);
-        rlvkBindComputeStorageImage(1, dst.id, m - 1, false);
-        rlComputeShaderDispatch((unsigned int)((curW + 7) / 8), (unsigned int)((curH + 7) / 8), 1);
-        prevW = curW;
-        prevH = curH;
+        rlvkBindComputeStorageImage(1, dst.id, m ? m - 1 : 2, false);
+        rlvkBindComputeStorageImage(2, dst.id, paired ? m + 1 : 0, false);
+        rlComputeShaderDispatch((unsigned int)((groupW + 7) / 8), (unsigned int)((groupH + 7) / 8), 1);
+        prevW = groupW;
+        prevH = groupH;
     }
     rlDisableShader();
     rlvkMemoryBarrierImage(dst.id, true);

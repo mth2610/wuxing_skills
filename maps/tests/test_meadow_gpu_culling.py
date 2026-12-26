@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the production flat and hierarchical meadow paths on Vulkan."""
+"""Verify CPU patch masks and compare the flat and hierarchical paths on Vulkan."""
 
 import argparse
 import os
@@ -12,6 +12,69 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SHADER = ROOT / "maps/toolkit/shaders/meadow_cull.comp"
 SOURCE = ROOT / "maps/toolkit/map_props_meadow_parametric.inl"
+
+MASK_TEST = r'''
+#include <assert.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+typedef struct { float x, y, z; } Vector3;
+typedef struct { float x, y, z, w; } Vector4;
+'''
+
+MASK_CASES = r'''
+int main(void)
+{
+    const Vector3 eye = {0};
+    const Vector4 bands = {20, 40, 2, 4};
+    const Vector4 planes[6] = {{1, 0, 0, 0}, {0, 0, 1, 0}};
+    const Vector4 blocks[] = {{1, -1, 1, 1}, {2, 1, 2, 0}, {-1, 0, -1, 3}, {3, 2, 3, 0}};
+    Vector4 lo, hi;
+    NatureParametric_MergeGpuBlocks(blocks, 2, &lo, &hi);
+    assert(lo.x == -1 && lo.y == -1 && lo.z == -1 && lo.w == 3);
+    assert(hi.x == 3 && hi.y == 2 && hi.z == 3);
+    assert(NatureParametric_GpuBandMask(lo, hi, eye, planes, bands, 80, 9) == 1u);
+    lo.w = -1;
+    assert(NatureParametric_GpuBandMask(lo, hi, eye, planes, bands, 80, 9) == 15u);
+
+    unsigned int rejected = 0, reducedOnly = 0;
+    // Scan every threshold from both sides, including split-only patches,
+    // tangent spheres, altitude weighting and the warp extrema.
+    for (int i = -1200; i <= 12000; i++)
+    {
+        const float x = (float)i * 0.01f;
+        lo = (Vector4){x, -1, 0, 1};
+        hi = (Vector4){x + 0.5f, 1, 1, 0};
+        unsigned int mask = NatureParametric_GpuBandMask(lo, hi, eye, planes, bands, 80, 9);
+        rejected += mask == 0;
+        reducedOnly += mask == 8;
+        for (int corner = 0; corner < 8; corner++)
+        {
+            float dx = (corner & 1) ? hi.x : lo.x;
+            float dy = (corner & 2) ? hi.y : lo.y;
+            float dz = (corner & 4) ? hi.z : lo.z;
+            if (dx < -1) continue;
+            float raw = sqrtf(dx*dx + dy*dy + dz*dz);
+            float weighted = sqrtf(dx*dx + dy*dy*0.1225f + dz*dz);
+            for (int step = -1; step <= 1; step++)
+            {
+                float d = weighted * (1.0f + 0.14f * step);
+                if (d > 80) continue;
+                if (d >= 36) assert(mask & 4u);
+                if (d >= 18 && d <= 44) assert(mask & 2u);
+                if (d <= 22 && raw <= 12.6f) assert(mask & 1u);
+                if (d <= 22 && raw >= 9) assert(mask & 8u);
+            }
+        }
+    }
+    assert(rejected > 3000 && reducedOnly > 100);
+    const Vector4 high = {0, 30, 0, 1};
+    assert(NatureParametric_GpuBandMask(high, high, eye, planes, bands, 80, 9) == 8u);
+    assert(NatureParametric_GpuBandMask(high, high, eye, planes, bands, 80, 0) == 1u);
+    printf("PASS: 13201 patch masks, %u empty, %u reduced-curve only\n", rejected, reducedOnly);
+    return 0;
+}
+'''
 
 PREAMBLE = r'''
 #include <assert.h>
@@ -53,6 +116,7 @@ enum { GROUP = NATURE_GPU_CULL_GROUP_SIZE, GROUPS = 96, MAX_TUFTS = GROUP * GROU
 typedef struct
 {
     unsigned int program, bounds, ids, commands;
+    Vector4 patchMin, patchMax;
 } Culling;
 
 static void SetUniform(Culling cull, const char *name, const void *values, int type, int count)
@@ -104,11 +168,14 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
     rlReadShaderBuffer(cull.commands, commands, sizeof(commands), 0);
     rlReadShaderBuffer(cull.ids, ids, sizeof(ids), 0);
 
+    const unsigned int mask = NatureParametric_GpuBandMask(cull.patchMin, cull.patchMax, camera,
+                                                           planes, bands, drawDistance, fullCurveDistance);
     memset(result, 0xff, MAX_TUFTS);
     for (int lod = 0; lod < 4; lod++)
     {
         const unsigned int bandCount = commands[lod * 5 + 1];
         assert(bandCount <= (unsigned int)count);
+        assert(!bandCount || (mask & (1u << lod)));
         commands[lod * 5 + 1] = 0;
         const unsigned int *band = ids + lod * stride;
         for (unsigned int i = 0; i < bandCount; i++)
@@ -174,6 +241,8 @@ int main(int argc, char **argv)
             };
         }
         NatureParametric_BuildGpuBounds(bounds, placements, order, count);
+        NatureParametric_MergeGpuBlocks(bounds + count, (count + GROUP - 1) / GROUP,
+                                         &cull.patchMin, &cull.patchMax);
         if (count > GROUP) bounds[count + 2].w = -1.0f;
         rlUpdateShaderBuffer(cull.bounds, bounds, sizeof(bounds), 0);
         for (int fixture = 0; fixture < 9; fixture++)
@@ -245,15 +314,28 @@ int main(int argc, char **argv)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raylib-include", type=pathlib.Path, required=True)
-    parser.add_argument("--vulkan-sdk", type=pathlib.Path, required=True)
+    parser.add_argument("--cpu-only", action="store_true")
+    parser.add_argument("--raylib-include", type=pathlib.Path)
+    parser.add_argument("--vulkan-sdk", type=pathlib.Path)
     args = parser.parse_args()
-    sdk = args.vulkan_sdk.resolve()
     source = SOURCE.read_text()
     group_size = re.search(r"^#define NATURE_GPU_CULL_GROUP_SIZE (\d+)$", source, re.M)
     block = re.search(r"^static void NatureParametric_BuildGpuBounds\(.*?^}", source, re.M | re.S)
     assert group_size and block
+    helpers = [re.search(r"^#define NATURE_CURVE_BAND \d+$", source, re.M)[0]]
+    for name in ("LodIntersectsSphere", "MergeGpuBlocks", "GpuBandMask"):
+        helpers.append(re.search(r"^static [\w ]+ NatureParametric_" + name + r"\(.*?^}", source, re.M | re.S)[0])
     assert re.search(r"local_size_x\s*=\s*" + group_size[1] + r"\b", SHADER.read_text())
+    with tempfile.TemporaryDirectory(prefix="meadow-patch-mask-") as directory:
+        test = pathlib.Path(directory) / "mask"
+        subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-x", "c", "-", "-lm", "-o", str(test)],
+                       input=MASK_TEST + "\n".join(helpers) + MASK_CASES, text=True, check=True)
+        subprocess.run([str(test)], check=True)
+    if args.cpu_only:
+        return
+    if not args.raylib_include or not args.vulkan_sdk:
+        parser.error("--raylib-include and --vulkan-sdk are required for the Vulkan comparison")
+    sdk = args.vulkan_sdk.resolve()
     backend = ROOT / "third_party/vulkan"
     env = dict(os.environ, VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation")
     moltenvk = sdk / "share/vulkan/icd.d/MoltenVK_icd.json"
@@ -266,7 +348,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="meadow-gpu-cull-") as directory:
         work = pathlib.Path(directory)
         test_src = work / "test.c"
-        test_src.write_text(PREAMBLE + "\n" + group_size[0] + "\n" + block[0] + TEST)
+        test_src.write_text(PREAMBLE + "\n" + group_size[0] + "\n" + block[0] + "\n" + "\n".join(helpers) + TEST)
         test = work / "test"
         subprocess.run([
             "cc", "-std=c11", "-I" + str(ROOT), "-I" + str(args.raylib_include),

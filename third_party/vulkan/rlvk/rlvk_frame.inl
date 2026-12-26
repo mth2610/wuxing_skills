@@ -269,6 +269,7 @@ static bool rlvkPickPhysicalDevice(void)
     }
     if (RLVK.transferFamily == UINT32_MAX)
         RLVK.transferFamily = RLVK.graphicsFamily;
+    RLVK.Caps.queueTimestamps = RLVK.graphicsFamily != UINT32_MAX && qfs[RLVK.graphicsFamily].timestampValidBits != 0;
     RL_FREE(qfs);
     return RLVK.graphicsFamily != UINT32_MAX;
 }
@@ -369,6 +370,8 @@ static bool rlvkInitLogicalDevice(void)
         vkGetPhysicalDeviceProperties(RLVK.physicalDevice, &qprops);
         RLVK.Caps.noSampledDepth = hasPortabilitySubset && (qprops.vendorID == 0x8086);
         RLVK.Caps.maxSamplerAnisotropy = RLVK.Caps.samplerAnisotropy ? qprops.limits.maxSamplerAnisotropy : 1.0f;
+        RLVK.Caps.integratedGpu = qprops.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        RLVK.Caps.indirectLimit = q2.features.multiDrawIndirect ? qprops.limits.maxDrawIndirectCount : 1;
         u32 devSsbos = qprops.limits.maxPerStageDescriptorStorageBuffers;
         if (devSsbos < 4u)
             devSsbos = 4u;
@@ -488,6 +491,7 @@ static bool rlvkInitLogicalDevice(void)
         .features = {
             // wideLines is deliberately NOT requested: every pipeline uses lineWidth 1.0
             // (rlSetLineWidth is stored for rlGetLineWidth but never widens rasterization)
+            .multiDrawIndirect = RLVK.Caps.indirectLimit > 1,
             .fillModeNonSolid = RLVK.Caps.fillModeNonSolid ? VK_TRUE : VK_FALSE,
             .samplerAnisotropy = RLVK.Caps.samplerAnisotropy ? VK_TRUE : VK_FALSE,
             // Graphics-stage SSBO writes (optional): without it SSBOs are read-only and

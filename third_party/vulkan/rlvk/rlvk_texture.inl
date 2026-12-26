@@ -248,6 +248,7 @@ static u32 rlvkCreateVBO(const void *data, int size, bool isIndex, bool dynamic)
     s_vboCreateCount++;
     b->sizeBytes = (u32)size;
     b->isIndex = isIndex;
+    b->indirect = false;
     VkBufferUsageFlags usage =
         (isIndex ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
                  : (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
@@ -260,8 +261,9 @@ static u32 rlvkCreateVBO(const void *data, int size, bool isIndex, bool dynamic)
                               RLVK_ALLOC, &b->buffer));
     VkMemoryRequirements memReq;
     vkGetBufferMemoryRequirements(RLVK.device, b->buffer, &memReq);
-    b->memory = rlvkAllocMemory(memReq, dynamic ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-                                                : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkMemoryPropertyFlags properties = dynamic ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+                                                : rlvkInitialBufferProperties(memReq, data);
+    b->memory = rlvkAllocMemory(memReq, properties);
     vkBindBufferMemory(RLVK.device, b->buffer, b->memory, 0);
     if (dynamic)
     {
@@ -273,7 +275,7 @@ static u32 rlvkCreateVBO(const void *data, int size, bool isIndex, bool dynamic)
     {
         b->mapped = NULL;
         if (data)
-            rlvkUploadBuffer(b->buffer, 0, data, (u32)size);
+            rlvkInitializeBuffer(b->buffer, b->memory, properties, data, (u32)size);
     }
     return slot;
 }
@@ -328,7 +330,7 @@ void rlUpdateVertexBuffer(unsigned int id, const void *d, int s, int o)
     if (b->mapped)
         memcpy((char *)b->mapped + o, d, (size_t)s);
     else if (b->buffer)
-        rlvkUploadBuffer(b->buffer, (u32)o, d, (u32)s);
+        rlvkUploadBuffer(b->buffer, (u32)o, d, (u32)s, true);
 }
 
 // Update vertex buffer elements with new data
@@ -472,7 +474,7 @@ static unsigned short rlvkGetMeshVertexLayout(const rlvkVertexArray *vao, const 
 }
 
 // Record a mesh draw (DrawMesh path, direct or indirect)
-static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instances, u32 indirectSsboId, u32 indirectOffsetBytes)
+static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instances, u32 indirectSsboId, u32 indirectOffsetBytes, u32 commandCount)
 {
     if (!isGpuReady || (indirectSsboId == 0 && count <= 0))
         return;
@@ -659,7 +661,23 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
         if (!sameBinding)
             vkCmdBindIndexBuffer(cmdBuffer, RLVK.bufferSlots[a->indexSlot].buffer, 0, VK_INDEX_TYPE_UINT16);
         if (indirectSsboId != 0)
-            vk.CmdDrawIndexedIndirect(cmdBuffer, RLVK.bufferSlots[indirectSsboId].buffer, (VkDeviceSize)indirectOffsetBytes, 1, 0);
+        {
+            const u32 stride = sizeof(VkDrawIndexedIndirectCommand);
+            u32 limit = RLVK.Caps.indirectLimit ? RLVK.Caps.indirectLimit : 1;
+            while (commandCount)
+            {
+                u32 chunk = commandCount < limit ? commandCount : limit;
+                vk.CmdDrawIndexedIndirect(cmdBuffer, RLVK.bufferSlots[indirectSsboId].buffer,
+                                          (VkDeviceSize)indirectOffsetBytes, chunk, stride);
+                if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+                {
+                    s_profileOps.indirectCalls++;
+                    s_profileOps.indirectCommands += chunk;
+                }
+                indirectOffsetBytes += chunk * stride;
+                commandCount -= chunk;
+            }
+        }
         else
             vk.CmdDrawIndexed(cmdBuffer, count, (instances > 0) ? instances : 1, offset, 0, 0);
     }
@@ -669,12 +687,23 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
 
 static void rlvkDrawMesh(int offset, int count, bool indexed, int instances)
 {
-    rlvkDrawMeshInternal(offset, count, indexed, instances, 0, 0);
+    rlvkDrawMeshInternal(offset, count, indexed, instances, 0, 0, 0);
 }
 
 void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes)
 {
-    rlvkDrawMeshInternal(0, 0, true, 1, indirectSsboId, offsetBytes);
+    rlvkDrawVertexArrayElementsIndirectBatch(indirectSsboId, offsetBytes, 1);
+}
+
+void rlvkDrawVertexArrayElementsIndirectBatch(unsigned int id, unsigned int offset, unsigned int commands)
+{
+    if (!id || id >= RLVK_MAX_BUFFER_SLOTS || !commands || (offset & 3u))
+        return;
+    const rlvkBufferSlot *buffer = &RLVK.bufferSlots[id];
+    if (!buffer->inUse || !buffer->indirect || offset > buffer->sizeBytes ||
+        commands > (buffer->sizeBytes - offset) / sizeof(VkDrawIndexedIndirectCommand))
+        return;
+    rlvkDrawMeshInternal(0, 0, true, 1, id, offset, commands);
 }
 
 void rlDrawVertexArray(int offset, int count) { rlvkDrawMesh(offset, count, false, 1); }
@@ -1395,13 +1424,13 @@ static VkImageView rlvkGetTextureMipView(rlvkTextureSlot *t, int mip, bool layer
         return VK_NULL_HANDLE;
     int mips = (t->mipCount > 0) ? t->mipCount : 1;
     if (mip < 0 || mip >= mips)
-        mip = 0;
+        return VK_NULL_HANDLE;
     if (mips == 1 && !layered && t->viewType != VK_IMAGE_VIEW_TYPE_CUBE)
         return t->view;
     if (!t->mipViews)
         t->mipViews = (VkImageView *)RL_CALLOC((size_t)mips, sizeof(VkImageView));
     if (!t->mipViews)
-        return t->view;
+        return VK_NULL_HANDLE;
     if (t->mipViews[mip] == VK_NULL_HANDLE)
     {
         VkImageViewType vt = VK_IMAGE_VIEW_TYPE_2D;

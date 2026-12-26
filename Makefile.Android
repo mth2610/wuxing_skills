@@ -111,6 +111,7 @@ PROJECT_SOURCE_FILES   := main.c \
                           post_process/dof.c \
                           post_process/motion_blur.c \
                           post_process/taa.c \
+                          post_process/smaa.c \
                           post_process/color_grade_lut.c \
                           post_process/scene_targets.c \
                           post_process/render_scale.c \

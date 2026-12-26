@@ -12,6 +12,23 @@ uniform float u_sharpen;    // Luma unsharp mask strength (0 = off)
 
 float fxaaLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
+// Zero-extra-tap perceptual AMD FidelityFX RCAS (hue-preserving, ring-free).
+vec3 ApplyLumaRCAS(vec3 rgb, float lC, float lN, float lS, float lW, float lE, float strength)
+{
+    if (strength <= 0.001) return rgb;
+    float mn4 = min(min(lN, lS), min(lW, lE));
+    float mx4 = max(max(lN, lS), max(lW, lE));
+    float hitMin = min(mn4, lC) / max(4.0 * mx4, 1e-4);
+    float hitMax = (1.0 - max(mx4, lC)) / min(4.0 * mn4 - 4.0, -1e-4);
+    float lobe = max(-hitMin, hitMax);
+    float edgeDamp = 1.0 - 0.86 * smoothstep(0.12, 0.36, mx4 - mn4);
+    float darkDamp = smoothstep(0.03, 0.10, lC);
+    lobe = clamp(lobe, -0.105 * clamp(strength, 0.0, 1.0) * edgeDamp * darkDamp, 0.0);
+    float lOut = clamp((lC + lobe * (lN + lS + lW + lE)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 1.0);
+    float gain = (lC > 0.02) ? clamp(lOut / lC, 0.86, 1.15) : 1.0;
+    return clamp(rgb * gain, 0.0, 1.0);
+}
+
 void main()
 {
     vec2 uv = fragTexCoord;
@@ -33,14 +50,7 @@ void main()
     // silhouette staircases instead of smearing brick, thatch, bark, and grass detail.
     if (range < max(lMax * (1.0 / 10.0), 1.0 / 24.0))
     {
-        if (u_sharpen > 0.001) {
-            float cardAvg = (lN + lS + lW + lE) * 0.25;
-            float casHeadroom = clamp(sqrt(min(lMin, 1.0 - lMax) / max(lMax, 1e-4)), 0.0, 1.0);
-            float sharpDelta = clamp(lM - cardAvg, -0.025, 0.025) * (2.5 * u_sharpen * casHeadroom);
-            finalColor = vec4(clamp(rgbM + sharpDelta, 0.0, 1.0), 1.0);
-        } else {
-            finalColor = vec4(rgbM, 1.0);
-        }
+        finalColor = vec4(ApplyLumaRCAS(rgbM, lM, lN, lS, lW, lE, u_sharpen), 1.0);
         return;
     }
 
@@ -58,12 +68,13 @@ void main()
     float lCornersW = lNW + lSW;
     float lCornersE = lNE + lSE;
 
-    // Crisp FXAA 3.11 subpixel filter (0.35 cap): tames 1px isolated sparkles without
-    // blurring interior surface textures across the frame (true edges still use full pixelOffset).
+    // Crisp FXAA 3.11 subpixel filter: gate on high-contrast isolated 1px aliasing so
+    // moderate-contrast surface textures (thatch, brickwork, bark) stay razor-sharp.
     float lAvg3x3 = (2.0 * (lNS + lWE) + lCornersN + lCornersS) * (1.0 / 12.0);
     float subpixA = clamp(abs(lAvg3x3 - lM) / max(range, 1e-4), 0.0, 1.0);
     float subpixB = (-2.0 * subpixA + 3.0) * subpixA * subpixA;
-    float subpixOffset = subpixB * subpixB * 0.35;
+    float subpixGate = smoothstep(0.16, 0.36, range);
+    float subpixOffset = subpixB * subpixB * 0.18 * subpixGate;
 
     // 3. Classify edge orientation (horizontal vs vertical)
     float edgeHorz = abs(-2.0 * lW + lCornersW) + abs(-2.0 * lM + lNS) * 2.0 + abs(-2.0 * lE + lCornersE);
@@ -76,7 +87,9 @@ void main()
     float grad1 = abs(luma1 - lM);
     float grad2 = abs(luma2 - lM);
     bool is1Steeper = grad1 >= grad2;
-    float gradScaled = 0.25 * max(grad1, grad2);
+    float maxGrad = max(grad1, grad2);
+    float minGrad = min(grad1, grad2);
+    float gradScaled = 0.25 * maxGrad;
 
     float stepLen = isHorz ? u_texel.y : u_texel.x;
     float lumaLocalAvg;
@@ -118,16 +131,24 @@ void main()
         }
     }
 
-    // 5. Compute subpixel perpendicular blend offset from endpoint distance
+    // 5. Compute subpixel perpendicular blend offset from endpoint distance.
+    // Protect fine symmetric interior texture ridges (straw fibers, brick mortar) from
+    // smear while giving true step silhouettes and long diagonal edges full FXAA smoothing.
     float dst1 = isHorz ? (uv.x - uv1.x) : (uv.y - uv1.y);
     float dst2 = isHorz ? (uv2.x - uv.x) : (uv2.y - uv.y);
     bool isDir1 = dst1 < dst2;
     float dstFinal = min(dst1, dst2);
     float edgeThickness = max(dst1 + dst2, 1e-6);
 
+    float stepAsym = (maxGrad - minGrad) / max(maxGrad, 1e-4);
+    float runPx = edgeThickness / max(isHorz ? u_texel.x : u_texel.y, 1e-6);
+    float ridgeProtect = clamp(smoothstep(0.16, 0.46, stepAsym)
+                             + smoothstep(2.5, 5.5, runPx)
+                             + smoothstep(0.24, 0.40, range), 0.15, 1.0);
+
     bool isMltAvg = lM < lumaLocalAvg;
     bool correctVar = ((isDir1 ? lumaEnd1 : lumaEnd2) < 0.0) != isMltAvg;
-    float pixelOffset = correctVar ? max(0.0, 0.5 - dstFinal / edgeThickness) : 0.0;
+    float pixelOffset = correctVar ? max(0.0, 0.5 - dstFinal / edgeThickness) * ridgeProtect : 0.0;
     float finalOffset = max(pixelOffset, subpixOffset);
 
     vec2 finalUv = uv;
@@ -136,15 +157,11 @@ void main()
 
     vec3 aa = textureLod(texture0, finalUv, 0.0).rgb;
 
-    // 6. Edge- and subpixel-protected CAS micro-sharpening: never re-sharpen
-    // anti-aliased silhouette edges or thin subpixel tips.
+    // 6. Edge-protected perceptual FidelityFX RCAS: restores texture crispness where
+    // FXAA did not blend a silhouette, without haloing or re-staircasing smoothed edges.
     if (u_sharpen > 0.001) {
-        float lMin3 = min(lMin, min(min(lNW, lNE), min(lSW, lSE)));
-        float lMax3 = max(lMax, max(max(lNW, lNE), max(lSW, lSE)));
-        float casHeadroom = clamp(sqrt(min(lMin3, 1.0 - lMax3) / max(lMax3, 1e-4)), 0.0, 1.0);
-        float edgeSuppress = (1.0 - smoothstep(0.06, 0.22, range)) * (1.0 - clamp(finalOffset * 2.0, 0.0, 1.0));
-        float sharpDelta = clamp(fxaaLuma(aa) - lAvg3x3, -0.025, 0.025) * (2.5 * u_sharpen * casHeadroom * edgeSuppress);
-        aa = clamp(aa + sharpDelta, 0.0, 1.0);
+        float aaProtect = 1.0 - clamp(finalOffset * 2.4, 0.0, 1.0);
+        aa = ApplyLumaRCAS(aa, fxaaLuma(aa), lN, lS, lW, lE, u_sharpen * aaProtect);
     }
 
     finalColor = vec4(aa, 1.0);

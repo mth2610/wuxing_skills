@@ -239,22 +239,46 @@ void main() {
         smearPixels = length(smear / max(u_sceneTexel, vec2(1e-6)));
     }
     if (u_rcasSharpness > 0.001 && !chromaOn && smearPixels < 1.0) {
-        vec3 n = SceneSample(uv - vec2(0.0, u_sceneTexel.y));
-        vec3 s = SceneSample(uv + vec2(0.0, u_sceneTexel.y));
-        vec3 e = SceneSample(uv + vec2(u_sceneTexel.x, 0.0));
-        vec3 w = SceneSample(uv - vec2(u_sceneTexel.x, 0.0));
+        vec3 n = max(SceneSample(uv - vec2(0.0, u_sceneTexel.y)), vec3(0.0));
+        vec3 s = max(SceneSample(uv + vec2(0.0, u_sceneTexel.y)), vec3(0.0));
+        vec3 e = max(SceneSample(uv + vec2(u_sceneTexel.x, 0.0)), vec3(0.0));
+        vec3 w = max(SceneSample(uv - vec2(u_sceneTexel.x, 0.0)), vec3(0.0));
         vec3 c = max(sceneCol, vec3(0.0));
-        vec3 minN = max(min(c, min(min(n, s), min(e, w))), vec3(0.0));
-        vec3 maxN = max(c, max(max(n, s), max(e, w)));
-        // Normalize the local HDR range with ONE shared RGB scale. The
-        // original SDR bound (2 - maxN) shut sharpening down above 2.0.
-        float range = max(1.0, Peak(maxN));
-        vec3 amp = clamp(min(minN, 2.0 * range - maxN) / max(maxN, vec3(1e-4)), 0.0, 1.0);
-        float k = -0.22 * clamp(u_rcasSharpness, 0.0, 1.0);
-        vec3 w4 = sqrt(amp) * k;
-        vec3 sharpened = (c + (n + s + e + w) * w4) / (vec3(1.0) + 4.0 * w4);
-        vec3 bounded = clamp(sharpened, minN, maxN);
-        sceneCol = mix(c, bounded, 1.0 - smoothstep(0.25, 1.0, smearPixels));
+
+        // Reversible perceptual luma domain T(l) = sqrt(l / (1 + l)) so RCAS
+        // operates perceptually on HDR input while preserving exact RGB hue ratios.
+        float lc = dot(c, LUMA_COEFF);
+        float ln = dot(n, LUMA_COEFF);
+        float ls = dot(s, LUMA_COEFF);
+        float le = dot(e, LUMA_COEFF);
+        float lw = dot(w, LUMA_COEFF);
+
+        float pc = sqrt(lc / (1.0 + lc));
+        float pn = sqrt(ln / (1.0 + ln));
+        float ps = sqrt(ls / (1.0 + ls));
+        float pe = sqrt(le / (1.0 + le));
+        float pw = sqrt(lw / (1.0 + lw));
+
+        // True AMD FidelityFX RCAS adaptive ring-free lobe (limit = -3/16 = -0.1875).
+        // Do NOT clamp to [minN, maxN] — clamping to the 5-tap extrema cancels 100% of
+        // sharpening on every local peak/valley (thatch straw, grass blades, brick seams).
+        float mn4 = min(min(pn, ps), min(pe, pw));
+        float mx4 = max(max(pn, ps), max(pe, pw));
+        float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
+        float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
+        float lobe = max(-hitMin, hitMax);
+
+        float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
+        float edgeDamp = 1.0 - 0.86 * smoothstep(0.12, 0.34, mx4 - mn4);
+        float maxHdr = max(Peak(c), max(max(Peak(n), Peak(s)), max(Peak(e), Peak(w))));
+        float hdrDamp = 1.0 - smoothstep(1.35, 3.0, maxHdr);
+        float darkDamp = smoothstep(0.03, 0.10, pc);
+        lobe = clamp(lobe, -0.110 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
+
+        float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
+        float lOut = (pOut * pOut) / max(1.0 - pOut * pOut, 1e-4);
+        float gain = (lc > 1e-5) ? clamp(lOut / lc, 0.84, 1.18) : 1.0;
+        sceneCol = c * mix(1.0, gain, 1.0 - smoothstep(0.25, 1.0, smearPixels));
     }
     if (chromaOn) {
         vec2 toCenter = uv - vec2(0.5);

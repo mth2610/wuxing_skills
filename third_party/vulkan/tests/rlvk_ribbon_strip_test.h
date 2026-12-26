@@ -79,7 +79,9 @@ static const char *ribbonGpuStripTest(bool worldFbo)
             if(c!=' ' && c!='\n' && c!='\r' && c!='\t') production[write++]=c;
         }
         production[write]=0;
-        bool wired=strstr(production,"MatrixMultiply(GetCameraMatrix(camera),rlGetMatrixProjection())")!=NULL;
+        const char *contract="MatrixmatView=GetCameraMatrix(camera);Matrixmvp=MatrixMultiply(matView,rlGetMatrixProjection());";
+        const char *first=strstr(production,contract);
+        bool wired=first && strstr(first+strlen(contract),contract);
         UnloadFileText(production);
         if(!wired) return "production ribbon world-space MVP differs from validated camera contract";
     }

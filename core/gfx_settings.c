@@ -250,7 +250,7 @@ static void SanitizeSettings(GfxSettings *s) {
     if (s->fogQuality < GFX_FOG_OFF) s->fogQuality = GFX_FOG_OFF;
     if (s->fogQuality > GFX_FOG_VOLUMETRIC) s->fogQuality = GFX_FOG_VOLUMETRIC;
     if (s->aaMode < GFX_AA_OFF) s->aaMode = GFX_AA_OFF;
-    if (s->aaMode > GFX_AA_TAA) s->aaMode = GFX_AA_TAA;
+    if (s->aaMode > GFX_AA_SMAA) s->aaMode = GFX_AA_SMAA;
     if (s->tonemapMode < 0 || s->tonemapMode > 2) s->tonemapMode = 0;
 }
 
@@ -498,6 +498,7 @@ float GfxSettings_EstimateGpuLoad01(const GfxSettings *s) {
     if (s->fogQuality == GFX_FOG_VOLUMETRIC) score += 0.055f;
     if (s->volumetricClouds) score += 0.09f;
     if (s->aaMode == GFX_AA_FXAA) score += 0.015f;
+    if (s->aaMode == GFX_AA_SMAA) score += 0.025f;
     if (s->aaMode == GFX_AA_TAA)  score += 0.035f;
     if (s->bloomEnabled)     score += 0.025f;
     if (s->dofEnabled)       score += 0.04f;

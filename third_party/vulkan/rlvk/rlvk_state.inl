@@ -183,6 +183,7 @@ typedef struct rlvkBufferSlot
     u32 sizeBytes;         // Buffer size in bytes
     int usageHint;         // rlgl usage hint (static/dynamic/stream)
     bool isIndex;          // Created as an index buffer
+    bool indirect;         // Created with VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
     bool inUse;            // Slot occupied
 } rlvkBufferSlot;
 
@@ -278,6 +279,16 @@ typedef struct rlvkFramebufferEntry
     u32 width, height;
 } rlvkFramebufferEntry;
 
+// Shared layout of the default attribute stream, including its portability stride.
+typedef struct
+{
+    f32 uv[2];
+    unsigned int white;
+    f32 normal[3];
+    unsigned char boneIds[4];
+    f32 boneW[4];
+} rlvkDummyData;
+
 // A "VAO": records buffer slot + byte offset per vertex attribute plus the index buffer slot.
 // Built by rlLoadVertexArray + rlLoadVertexBuffer + rlSetVertexAttribute at model-load time;
 // consumed by rlvkDrawMesh as real vertex-buffer bindings (vkCmdSetVertexInputEXT).
@@ -316,6 +327,16 @@ typedef struct rlvkSet0CacheEntry
 //----------------------------------------------------------------------------------
 // Global Variables Definition
 //----------------------------------------------------------------------------------
+// Immutable snapshots live only until this command buffer's descriptor pool resets.
+// Dynamic UBO offsets are per dispatch and deliberately excluded from the key.
+typedef struct rlvkComputeKey
+{
+    VkBuffer buffers[RLVK_COMP_SSBO_COUNT + 1];
+    VkDeviceSize ranges[RLVK_COMP_SSBO_COUNT + 1];
+    VkImageView views[RLVK_COMP_SAMPLER_COUNT];
+    VkSampler samplers[RLVK_COMP_SAMPLER_COUNT];
+} rlvkComputeKey;
+
 typedef struct rlvkData
 {
     // 8B-aligned tier - slot tables holding 8B handles, descending by total size
@@ -478,6 +499,13 @@ typedef struct rlvkData
     // Compute state (core Vulkan 1.0/1.1 features only).
     // Set 0: 8 SSBOs (0..7), 8 combined samplers (8..15), 1 loose-uniform UBO (16).
     // Set 1 (MoltenVK-safe): 8 storage images (0..7), bound only for shaders that declare them.
+    struct
+    {
+        VkPipeline pipeline;
+        u32 next, count, imageSets, sets;
+        rlvkComputeKey keys[8];
+        VkDescriptorSet snapshots[8];
+    } computeCache;
     VkDescriptorSetLayout computeSetLayout;
     VkDescriptorSetLayout computeImageSetLayout;
     VkPipelineLayout computePipelineLayout;
@@ -572,6 +600,9 @@ typedef struct rlvkData
                              // like soft particles/screen distortion lose their input).
         bool samplerAnisotropy; // Core optional feature: anisotropic texture filtering
         f32 maxSamplerAnisotropy;
+        bool integratedGpu;      // Prefer coherent device-local memory for initial buffer contents.
+        bool queueTimestamps;    // The graphics queue must advertise valid timestamp bits.
+        u32 indirectLimit;        // 1 on devices without multiDrawIndirect
         u32 maxGraphicsSSBOs;     // Clamped [4..RLVK_SET0_SSBO_COUNT] from maxPerStageDescriptorStorageBuffers
         bool depthCompareSampler; // Native depth-texture comparison sampling (!noSampledDepth)
         bool formatR11G11B10F;    // VK_FORMAT_B10G11R11_UFLOAT_PACK32 color + linear support
@@ -617,6 +648,13 @@ typedef struct rlvkViewportSig
 static bool s_viewportValid = false;
 static rlvkViewportSig s_viewportSig;
 
+static void rlvkResetComputeCache(void)
+{
+    RLVK.computeCache.pipeline = VK_NULL_HANDLE;
+    RLVK.computeCache.count = RLVK.computeCache.next = 0;
+    RLVK.computeCache.imageSets = RLVK.computeCache.sets = 0;
+}
+
 // Pipeline fast path: when no key-feeding state changed since the last draw, the previous
 // pipeline and viewport/scissor are still exactly right and the whole bind path is skipped
 static bool s_pipelineFastValid = false;
@@ -642,6 +680,13 @@ typedef struct rlvkProfileScope
     f64 recordMs;
 } rlvkProfileScope;
 static rlvkProfileScope s_profileScopes[RLVK_MAX_FRAMEBUFFER_SLOTS];
+static struct
+{
+    u64 pipelineHits, pipelineFast, pipelineBuilds, computeBuilds;
+    u64 computeSets, computeHits, computeWrites, computeBinds, computeBarriers;
+    u64 indirectCalls, indirectCommands, initialDirect, initialBytes, stagedInFrame, stagedSync;
+    f64 graphicsMs, computeMs;
+} s_profileOps;
 static u64 s_profileUboUploads, s_profileUboBytes, s_profileDispatches, s_profileDescriptors;
 static u64 s_profileTextureUploads, s_profileTextureBytes, s_profileTextureAsync;
 static u64 s_profileUniformSkipped;
@@ -752,6 +797,14 @@ static void rlvkProfileReport(void)
         TRACELOG(RL_LOG_WARNING, "VKPROFILE fb=%u %ux%u samples=%u opens=%.1f color_resolves=%.1f depth_resolves=%.1f draws=%.1f twin_pixels=%.1f host_record=%.3fms",
                  i, p->width, p->height, p->samples, p->opens / n, p->colorResolves / n, p->depthResolves / n, p->draws / n, p->twinPixels / n, p->recordMs / n);
     }
+    TRACELOG(RL_LOG_WARNING, "VKPROFILE frames=%u pipeline_hits=%.1f fast_hits=%.1f graphics_builds=%llu graphics_build_ms=%.3f compute_builds=%llu compute_build_ms=%.3f",
+             s_profileFrames, s_profileOps.pipelineHits/n, s_profileOps.pipelineFast/n, (ull)s_profileOps.pipelineBuilds, s_profileOps.graphicsMs, (ull)s_profileOps.computeBuilds, s_profileOps.computeMs);
+    TRACELOG(RL_LOG_WARNING, "VKPROFILE frames=%u compute_sets=%.1f set0_hits=%.1f compute_writes=%.1f compute_binds=%.1f compute_barriers=%.1f indirect_calls=%.1f indirect_commands=%.1f",
+             s_profileFrames, s_profileOps.computeSets/n, s_profileOps.computeHits/n, s_profileOps.computeWrites/n, s_profileOps.computeBinds/n, s_profileOps.computeBarriers/n, s_profileOps.indirectCalls/n, s_profileOps.indirectCommands/n);
+    TRACELOG(RL_LOG_WARNING, "VKPROFILE frames=%u buffer_initial_direct=%llu direct_bytes=%llu staged_frame=%llu staged_sync=%llu",
+             s_profileFrames, (ull)s_profileOps.initialDirect, (ull)s_profileOps.initialBytes,
+             (ull)s_profileOps.stagedInFrame, (ull)s_profileOps.stagedSync);
+    memset(&s_profileOps, 0, sizeof(s_profileOps));
     memset(s_profileScopes, 0, sizeof(s_profileScopes));
     s_profileUboUploads = s_profileUboBytes = s_profileDispatches = s_profileDescriptors = 0;
     s_profileTextureUploads = s_profileTextureBytes = s_profileTextureAsync = s_profileUniformSkipped = 0;

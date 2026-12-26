@@ -81,17 +81,9 @@ void rlglInit(int width, int height)
     unsigned char whitePixel[4] = {255, 255, 255, 255};
     RLVK.defaultTextureSlot = rlLoadTexture(whitePixel, 1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
 
-    // Dummy attribute buffer for the divisor-0 broadcast: missing attributes read constants -
+    // Dummy attribute buffer for constant inputs: missing attributes read constants -
     // uv vec2(0,0) @0, opaque white @8, +Z normal @12, bone ids/weights @24/@28 = GL's generic
     // attribute default (0,0,0,1)
-    typedef struct
-    {
-        f32 uv[2];
-        unsigned int white;
-        f32 normal[3];
-        unsigned char boneIds[4];
-        f32 boneW[4];
-    } rlvkDummyData;
     rlvkDummyData dummyData = {{0.0f, 0.0f}, 0xFFFFFFFFu, {0.0f, 0.0f, 1.0f}, {0, 0, 0, 1}, {0.0f, 0.0f, 0.0f, 1.0f}};
 #if defined(__APPLE__)
     // MoltenVK portability subset rejects stride < format size. We use stride = sizeof(rlvkDummyData)
@@ -840,16 +832,54 @@ void rlSetTexture(unsigned int id)
 // Vertex data management
 //-----------------------------------------------------------------------------------------
 
+// First upload only. A new allocation has no outstanding GPU readers. On UMA
+// prefer a coherent local type so loading a mesh does not submit or drain a queue.
+// Never apply this shortcut to updates, even if the allocation is host-visible.
+static VkMemoryPropertyFlags rlvkInitialBufferProperties(VkMemoryRequirements req, const void *data)
+{
+    const VkMemoryPropertyFlags direct = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (data && RLVK.Caps.integratedGpu && rlvkFindMemoryType(req.memoryTypeBits, direct) != UINT32_MAX)
+        return direct;
+    return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+}
+
+static void rlvkInitializeBuffer(VkBuffer buffer, VkDeviceMemory memory, VkMemoryPropertyFlags props,
+                                 const void *data, u32 size)
+{
+    void *ptr = NULL;
+    if ((props & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+        vkMapMemory(RLVK.device, memory, 0, size, 0, &ptr) == VK_SUCCESS)
+    {
+        memcpy(ptr, data, size);
+        vkUnmapMemory(RLVK.device, memory);
+        if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+        {
+            s_profileOps.initialDirect++;
+            s_profileOps.initialBytes += size;
+        }
+        return;
+    }
+    rlvkUploadBuffer(buffer, 0, data, size, false);
+}
+
 // Upload data into a DEVICE_LOCAL buffer: mid-frame the copy records into the frame's command
 // buffer (staged via the bump arena, GL command order); at load time it runs as a one-shot
 // fenced submission through a transient staging buffer
-static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 size)
+static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 size, bool update)
 {
     if (!isGpuReady || dst == VK_NULL_HANDLE || data == NULL || size == 0)
         return;
 
-    if (RLVK.frameActive)
+    // Use the fence-retired frame arena for between-frame updates after the first
+    // present. Headless callers, initialization and oversized copies stay synchronous.
+    const u32 next = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
+    if (!RLVK.frameActive && RLVK.swapchain && RLVK.frameCounter && size <= RLVK.arena[next].sizeBytes)
+        rlvkBeginFrame();
+    if (RLVK.frameActive && size <= RLVK.arena[next].sizeBytes)
     {
+        if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+            s_profileOps.stagedInFrame++;
         u32 frameIndex = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
         rlvkBatchBackingBuffer *arena = &RLVK.arena[frameIndex];
         VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
@@ -860,11 +890,6 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
             rlvkFlushFrame();
             cmdBuffer = RLVK.cmdBuffers[frameIndex];
             off = 0;
-            if (size > arena->sizeBytes)
-            {
-                TRACELOG(RL_LOG_WARNING, "RLVK: buffer upload larger than arena");
-                return;
-            }
         }
         memcpy((char *)arena->mapped + off, data, size);
         RLVK.arenaOffset[frameIndex] = off + size;
@@ -875,6 +900,28 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
             rlDisableFramebuffer();
         rlvkCloseScopeIfOpen(cmdBuffer);
 
+        // A queued update may overlap previous draws or copies, including
+        // those in an earlier submission. New allocations have no consumers.
+        if (update)
+        {
+            const VkBufferMemoryBarrier2 before = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+                .srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
+                                VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+                .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .buffer = dst, .offset = dstOffset, .size = size,
+            };
+            vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
+                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .bufferMemoryBarrierCount = 1, .pBufferMemoryBarriers = &before,
+            });
+        }
         vkCmdCopyBuffer(cmdBuffer, arena->buffer, dst, 1,
                         &(VkBufferCopy){.srcOffset = off, .dstOffset = dstOffset, .size = size});
         vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
@@ -889,8 +936,10 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
                                                   // GPU-particle vertex shader reads them as storage buffers);
                                                   // vertex-attribute/index visibility alone left those reads STALE
                                                   // (invisible particles - silently wrong, no validation error).
-                                                  .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                                  .dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT,
+                                                  .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                                  .dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                  .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                                  .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                                   .buffer = dst,
                                                   .offset = dstOffset,
                                                   .size = size,
@@ -902,6 +951,10 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
         return;
     }
 
+    if (RLVK.frameActive)
+        rlvkFlushFrame();
+    if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+        s_profileOps.stagedSync++;
     // Flush any pending out-of-frame compute batch so command submission order stays sequential
     rlvkComputeBatchFlush();
 

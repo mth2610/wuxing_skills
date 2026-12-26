@@ -324,6 +324,9 @@ RLVKAPI bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
 // Issue an indexed indirect draw from a device-local SSBO (VkDrawIndexedIndirectCommand at
 // offsetBytes) using the currently bound VAO, shader, and descriptors.
 RLVKAPI void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes);
+// Consecutive VkDrawIndexedIndirectCommand records, same VAO, pipeline and descriptors.
+// firstInstance must be zero. Devices without multiDrawIndirect issue single draws.
+RLVKAPI void rlvkDrawVertexArrayElementsIndirectBatch(unsigned int indirectSsboId, unsigned int offsetBytes, unsigned int commandCount);
 // Order reuse of up to eight shader buffers after earlier indirect, shader or
 // transfer accesses on the graphics queue. Call before the first copy or compute
 // write to these buffers. For frame work, call before opening the render pass.
@@ -421,6 +424,8 @@ RLVKAPI int  rlvkGetMaxGraphicsSSBOs(void);
 RLVKAPI bool rlvkSupportsNativeDepthCompare(void);
 RLVKAPI void rlvkPassBegin(const char *label);
 RLVKAPI void rlvkPassEnd(void);
+// True only for a valid GPU interval in the most recently published pass array.
+RLVKAPI bool rlvkPassTimingIsGpu(int index);
 RLVKAPI int  rlvkGetPassTimings(const char **outLabels, float *outMs, int maxEntries);
 
 #if defined(__cplusplus)

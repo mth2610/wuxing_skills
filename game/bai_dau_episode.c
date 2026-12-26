@@ -3,6 +3,7 @@
 #include "audio/voice_system.h"
 #include "character/modular_character.h"
 #include "character/appearance_recipe.h"
+#include "character/face_detail.h"
 #include "character/player_profile.h"
 #include "character/wardrobe_system.h"
 #include "core/resource_manager.h"
@@ -490,6 +491,7 @@ static const CastDef s_castDefs[CAST_COUNT] = {
 typedef struct {
     ModularInstance figure;
     bool ready;
+    uint64_t pipelineEpoch;
 } CastMember;
 
 typedef enum {
@@ -1264,6 +1266,22 @@ static int LoadedPart(const char *itemId, ModularSlot slot)
     return part && part->slot == slot && part->loaded && part->model.meshCount > 0 ? index : -1;
 }
 
+static bool OpeningVillager(int id)
+{
+    return id == CAST_BA_CHIN || id == CAST_BA_LUU;
+}
+
+void BaiDauEpisode_PrewarmPipelines(uint64_t epoch, ModularPreparedMeshFn visit, void *userData)
+{
+    if (!visit || !epoch) return;
+    for (int i = 0; i < CAST_COUNT; ++i) {
+        CastMember *member = &s_assets.cast[i];
+        if (!OpeningVillager(i) || !member->ready || member->pipelineEpoch == epoch) continue;
+        ModularInstance_Prewarm(&member->figure, visit, userData);
+        member->pipelineEpoch = epoch;
+    }
+}
+
 static void LoadCast(bool prewarm)
 {
     if (!CharacterModel_IsLoaded()) return;
@@ -1304,10 +1322,19 @@ static void LoadCast(bool prewarm)
         ModularInstance_SetSlotTint(figure, MODULAR_SLOT_TORSO, def->shirtTint);
         ModularInstance_SetSlotTint(figure, MODULAR_SLOT_LEGS, def->pantsTint);
         s_assets.cast[i].ready = true;
-        // These are the two opening villagers at the cake stall. Their fitted
-        // clothing would otherwise be uploaded inside the transparent pass.
-        if (prewarm && (i == CAST_BA_CHIN || i == CAST_BA_LUU))
+        if (prewarm && OpeningVillager(i)) {
+            // First-use face and hair composites read back the diffuse image.
+            // Fill the character-owned caches before the first story draw.
+            const int body = figure->loadout.itemIndices[MODULAR_SLOT_BASE_BODY];
+            const int hair = figure->loadout.itemIndices[MODULAR_SLOT_HAIR];
+            const ModularItemDef *base = body >= 0 ? ModularSystem_GetItem(body) : NULL;
+            const ModularItemDef *strands = hair >= 0 ? ModularSystem_GetItem(hair) : NULL;
+            if (base && base->loaded && figure->faceDetailId != FACE_DETAIL_NONE)
+                FaceDetail_GetCompositeTexture(base->id, base->model, figure->faceDetailId);
+            if (strands && strands->loaded)
+                FaceDetail_GetNeutralHairTexture(strands->model);
             ModularInstance_Prewarm(figure, NULL, NULL);
+        }
     }
     if (prewarm) return;
     for (int i = 0; i < CAST_COUNT; ++i) {

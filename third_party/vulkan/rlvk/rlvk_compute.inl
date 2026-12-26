@@ -11,7 +11,7 @@
 
 // Dispatch compute shader (equivalent to *draw* for graphics pipeline). Core 1.0 compute:
 // suspends the open render scope (dispatch is illegal inside a render pass), snapshots the
-// GL-style bind state into a fresh descriptor set, dispatches, and fences the writes so
+// GL-style bindings in an immutable descriptor set, dispatches, and orders writes so
 // later vertex/fragment/transfer reads observe them.
 /* Out-of-frame compute dispatches used to pay a full command pool + submit +
  * vkQueueWaitIdle + pool destroy EACH. perf_dispatch_count measured ~0.6 ms per
@@ -31,7 +31,8 @@ static VkCommandBuffer rlvkComputeBatchAcquire(void)
         // Out-of-frame dispatches run before rlvkBeginFrame waits on this slot's fence or
         // resets its descriptor pool and bump arena. Ensure the slot is idle and fresh now.
         if (RLVK.frameFences[frameIndex] != VK_NULL_HANDLE)
-            vkWaitForFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
+            rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
+        rlvkResetComputeCache();
         if (RLVK.computeDescPools[frameIndex] != VK_NULL_HANDLE)
             vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
         if (RLVK.computeImageDescPools[frameIndex] != VK_NULL_HANDLE)
@@ -126,6 +127,15 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
         }
     }
 
+    // Bound the pool before recording any transitions or taking an arena snapshot.
+    if (RLVK.computeCache.sets >= RLVK_COMPUTE_SETS_PER_FRAME ||
+        (shader->hasStorageImages && RLVK.computeCache.imageSets >= RLVK_COMPUTE_SETS_PER_FRAME))
+    {
+        if (inFrame)
+            rlvkFlushFrame();
+        else
+            rlvkComputeBatchFlush();
+    }
     VkCommandBuffer cmdBuffer;
     u32 openFb = 0;
     if (inFrame)
@@ -147,51 +157,20 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
 
     // Snapshot descriptor set: bound SSBOs, sampler uniforms, uniform block
     VkDescriptorSet ds = VK_NULL_HANDLE;
-    VkResult allocRes = vkAllocateDescriptorSets(RLVK.device,
-                                                 &(VkDescriptorSetAllocateInfo){
-                                                     VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                                                     .descriptorPool = RLVK.computeDescPools[frameIndex],
-                                                     .descriptorSetCount = 1,
-                                                     .pSetLayouts = &RLVK.computeSetLayout,
-                                                 },
-                                                 &ds);
-    if (allocRes != VK_SUCCESS && !inFrame)
+    const bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
     {
-        // Out-of-frame batch exhausted the per-frame compute pool: flush batch, reset pool, retry
-        rlvkComputeBatchFlush();
-        cmdBuffer = rlvkComputeBatchAcquire();
-        if (cmdBuffer == VK_NULL_HANDLE)
-            return;
-        allocRes = vkAllocateDescriptorSets(RLVK.device,
-                                            &(VkDescriptorSetAllocateInfo){
-                                                VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                                                .descriptorPool = RLVK.computeDescPools[frameIndex],
-                                                .descriptorSetCount = 1,
-                                                .pSetLayouts = &RLVK.computeSetLayout,
-                                            },
-                                            &ds);
-    }
-
-    if (ds != VK_NULL_HANDLE)
-    {
-        VkWriteDescriptorSet writes[RLVK_COMP_SET0_BINDINGS];
+        u32 dynamicOffset = 0;
         VkDescriptorBufferInfo bufInfos[RLVK_COMP_SSBO_COUNT + 1];
         VkDescriptorImageInfo imgInfos[RLVK_COMP_SAMPLER_COUNT];
-        u32 nWrites = 0, nBuf = 0;
 
         // Every SSBO binding gets a valid buffer (unbound slots alias the arena)
         for (u32 i = 0; i < RLVK_COMP_SSBO_COUNT; i++)
         {
             u32 slot = RLVK.computeSSBO[i];
             bool bound = (slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].buffer != VK_NULL_HANDLE);
-            bufInfos[nBuf] = bound
+            bufInfos[i] = bound
                                  ? (VkDescriptorBufferInfo){RLVK.bufferSlots[slot].buffer, 0, RLVK.bufferSlots[slot].sizeBytes}
                                  : (VkDescriptorBufferInfo){RLVK.arena[frameIndex].buffer, 0, 16};
-            writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                       .dstBinding = i, .descriptorCount = 1,
-                                                       .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                                       .pBufferInfo = &bufInfos[nBuf]};
-            nBuf++;
         }
 
         // Resolve combined image sampler bindings 8..15 once
@@ -259,16 +238,8 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
         if (samplerBarrierCount > 0)
             vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = samplerBarrierCount, .pImageMemoryBarriers = samplerBarriers});
 
-        for (u32 s = 0; s < RLVK_COMP_SAMPLER_COUNT; s++)
-        {
-            writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                       .dstBinding = RLVK_COMP_SAMPLER_BASE + s, .descriptorCount = 1,
-                                                       .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                                       .pImageInfo = &imgInfos[s]};
-        }
-
         // Loose-uniform block (binding 16): snapshot the staging block into the frame arena
-        bool uboWritten = false;
+        bufInfos[RLVK_COMP_SSBO_COUNT] = (VkDescriptorBufferInfo){RLVK.arena[frameIndex].buffer, 0, 16};
         if (shader->vsBlockSize && shader->vsStage)
         {
             rlvkBatchBackingBuffer *arena = &RLVK.arena[frameIndex];
@@ -278,28 +249,79 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                 memcpy((char *)arena->mapped + off, shader->vsStage, shader->vsBlockSize);
                 RLVK.arenaOffset[frameIndex] = off + shader->vsBlockSize;
                 RLVK.arenaWanted[frameIndex] += shader->vsBlockSize + 256;
-                bufInfos[nBuf] = (VkDescriptorBufferInfo){arena->buffer, off, shader->vsBlockSize};
-                writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                           .dstBinding = RLVK_COMP_UBO_BINDING, .descriptorCount = 1,
-                                                           .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                                           .pBufferInfo = &bufInfos[nBuf]};
-                nBuf++;
-                uboWritten = true;
+                dynamicOffset = (u32)off;
+                bufInfos[RLVK_COMP_SSBO_COUNT] = (VkDescriptorBufferInfo){arena->buffer, 0, shader->vsBlockSize};
             }
             else
-                TRACELOG(RL_LOG_WARNING, "RLVK: arena full, compute uniforms skipped this dispatch");
+            {
+                TRACELOG(RL_LOG_WARNING, "RLVK: arena full, skipping compute dispatch");
+                goto restoreScope;
+            }
         }
-        if (!uboWritten)
+        // The layouts, buffer offsets and binding types are fixed. Match actual
+        // handles, not recyclable texture/buffer slot indices. Always perform the
+        // layout transitions and uniform snapshot above, including on cache hits.
+        rlvkComputeKey key = {0};
+        for (u32 i = 0; i < RLVK_COMP_SSBO_COUNT + 1; ++i)
         {
-            bufInfos[nBuf] = (VkDescriptorBufferInfo){RLVK.arena[frameIndex].buffer, 0, 16};
-            writes[nWrites++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
-                                                       .dstBinding = RLVK_COMP_UBO_BINDING, .descriptorCount = 1,
-                                                       .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                                       .pBufferInfo = &bufInfos[nBuf]};
-            nBuf++;
+            key.buffers[i] = bufInfos[i].buffer;
+            key.ranges[i] = bufInfos[i].range;
         }
-        if (nWrites)
+        for (u32 i = 0; i < RLVK_COMP_SAMPLER_COUNT; ++i)
+        {
+            key.views[i] = imgInfos[i].imageView;
+            key.samplers[i] = imgInfos[i].sampler;
+        }
+        for (u32 i = 0; i < RLVK.computeCache.count; ++i)
+        {
+            if (memcmp(&key, &RLVK.computeCache.keys[i], sizeof(key)) == 0)
+            {
+                ds = RLVK.computeCache.snapshots[i];
+                if (profile) s_profileOps.computeHits++;
+                break;
+            }
+        }
+        if (!ds)
+        {
+            VkDescriptorSetAllocateInfo alloc = {
+                VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                .descriptorPool = RLVK.computeDescPools[frameIndex], .descriptorSetCount = 1,
+                .pSetLayouts = &RLVK.computeSetLayout};
+            if (vkAllocateDescriptorSets(RLVK.device, &alloc, &ds) != VK_SUCCESS)
+            {
+                TRACELOG(RL_LOG_WARNING, "RLVK: failed to allocate compute descriptor set");
+                goto restoreScope;
+            }
+            VkWriteDescriptorSet writes[RLVK_COMP_SET0_BINDINGS];
+            u32 nWrites = 0;
+            for (u32 i = 0; i < RLVK_COMP_SSBO_COUNT; ++i)
+                writes[nWrites++] = (VkWriteDescriptorSet){
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
+                    .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    .pBufferInfo = &bufInfos[i]};
+            for (u32 i = 0; i < RLVK_COMP_SAMPLER_COUNT; ++i)
+                writes[nWrites++] = (VkWriteDescriptorSet){
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
+                    .dstBinding = RLVK_COMP_SAMPLER_BASE + i, .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &imgInfos[i]};
+            writes[nWrites++] = (VkWriteDescriptorSet){
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
+                .dstBinding = RLVK_COMP_UBO_BINDING, .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .pBufferInfo = &bufInfos[RLVK_COMP_SSBO_COUNT]};
             vkUpdateDescriptorSets(RLVK.device, nWrites, writes, 0, NULL);
+            const u32 capacity = RLVK_COUNTOF(RLVK.computeCache.keys);
+            const u32 slot = RLVK.computeCache.next;
+            RLVK.computeCache.keys[slot] = key;
+            RLVK.computeCache.snapshots[slot] = ds;
+            RLVK.computeCache.next = (slot + 1) % capacity;
+            if (RLVK.computeCache.count < capacity) RLVK.computeCache.count++;
+            RLVK.computeCache.sets++;
+            if (profile)
+            {
+                s_profileOps.computeSets++;
+                s_profileOps.computeWrites += nWrites;
+            }
+        }
 
         VkPipelineLayout activeLayout = shader->hasStorageImages ? RLVK.computeImagePipelineLayout : RLVK.computePipelineLayout;
         VkDescriptorSet sets[2] = {ds, VK_NULL_HANDLE};
@@ -318,9 +340,11 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                                                    &ds1);
             if (r1 == VK_SUCCESS && ds1 != VK_NULL_HANDLE)
             {
+                RLVK.computeCache.imageSets++;
                 VkDescriptorImageInfo sInfos[RLVK_COMP_IMAGE_COUNT];
                 VkWriteDescriptorSet sWrites[RLVK_COMP_IMAGE_COUNT];
                 VkImageMemoryBarrier2 sBarriers[RLVK_COMP_IMAGE_COUNT];
+                rlvkTextureSlot *transitioned[RLVK_COMP_IMAGE_COUNT];
                 u32 swCount = 0, sbCount = 0;
 
                 // Find a valid fallback storage view among bound slots so no Set-1 descriptor stays uninitialized
@@ -333,14 +357,17 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                     if (texSlot == 0 || texSlot >= RLVK_MAX_TEXTURE_SLOTS || !RLVK.textureSlots[texSlot].image || !RLVK.textureSlots[texSlot].isStorageImage)
                     {
                         TRACELOG(RL_LOG_WARNING, "RLVK: compute storage image slot %u is unbound or lacks STORAGE usage", i);
-                        continue;
+                        goto restoreScope;
                     }
                     rlvkTextureSlot *st = &RLVK.textureSlots[texSlot];
                     int mip = RLVK.computeImageMip[i];
                     bool layered = RLVK.computeImageLayered[i];
                     VkImageView iv = rlvkGetTextureMipView(st, mip, layered);
                     if (iv == VK_NULL_HANDLE)
-                        iv = st->view;
+                    {
+                        TRACELOG(RL_LOG_WARNING, "RLVK: cannot bind storage image %u mip %d", i, mip);
+                        goto restoreScope;
+                    }
                     if (fallbackStorageView == VK_NULL_HANDLE)
                         fallbackStorageView = iv;
                     if (st->currentLayout != VK_IMAGE_LAYOUT_GENERAL)
@@ -351,6 +378,7 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                                 already = true;
                         if (!already)
                         {
+                            transitioned[sbCount] = st;
                             sBarriers[sbCount++] = (VkImageMemoryBarrier2){
                                 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                                 .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -362,7 +390,6 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                                 .image = st->image,
                                 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(st->mipCount > 0 ? st->mipCount : 1), 0, (u32)(st->arrayLayers > 0 ? st->arrayLayers : 1)},
                             };
-                            st->currentLayout = VK_IMAGE_LAYOUT_GENERAL;
                         }
                     }
                     sInfos[swCount] = (VkDescriptorImageInfo){.sampler = VK_NULL_HANDLE, .imageView = iv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
@@ -396,19 +423,38 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                 }
                 if (sbCount > 0)
                     vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = sbCount, .pImageMemoryBarriers = sBarriers});
+                // A later missing binding may cancel the dispatch. Only commit recorded transitions.
+                for (u32 i = 0; i < sbCount; ++i)
+                    transitioned[i]->currentLayout = VK_IMAGE_LAYOUT_GENERAL;
                 if (swCount > 0)
                     vkUpdateDescriptorSets(RLVK.device, swCount, sWrites, 0, NULL);
+                if (profile)
+                {
+                    s_profileOps.computeSets++;
+                    s_profileOps.computeWrites += swCount;
+                }
                 sets[1] = ds1;
                 setCount = 2;
             }
             else
+            {
                 TRACELOG(RL_LOG_WARNING, "RLVK: compute set-1 storage-image descriptor pool exhausted");
+                goto restoreScope;
+            }
         }
 
-        vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader->computePipeline);
-        vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, activeLayout, 0, setCount, sets, 0, NULL);
-        if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+        if (RLVK.computeCache.pipeline != shader->computePipeline)
+        {
+            vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader->computePipeline);
+            RLVK.computeCache.pipeline = shader->computePipeline;
+            if (profile) s_profileOps.computeBinds++;
+        }
+        vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, activeLayout, 0, setCount, sets, 1, &dynamicOffset);
+        if (profile)
+        {
             s_profileDispatches++;
+            s_profileOps.computeBarriers++;
+        }
         vkCmdDispatch(cmdBuffer, gx, gy, gz);
 
         // glMemoryBarrier semantics: compute writes visible to subsequent compute dispatches and graphics stages
@@ -419,14 +465,14 @@ void rlComputeShaderDispatch(unsigned int gx, unsigned int gy, unsigned int gz)
                                                   VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
                                                   .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                                   .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-                                                  .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                                                  .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT,
+                                                  .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                                                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+                                                                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
+                                                  .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT,
                                               },
                                           });
     }
-    else
-        TRACELOG(RL_LOG_WARNING, "RLVK: compute descriptor pool exhausted - raise RLVK_COMPUTE_SETS_PER_FRAME");
-
+restoreScope:
     if (inFrame && openFb)
         rlEnableFramebuffer(openFb);
     /* Else: left OPEN in the batch. It is submitted by rlvkComputeBatchFlush,
@@ -529,7 +575,8 @@ unsigned int rlLoadShaderBuffer(unsigned int size, const void *data, int usageHi
     }
     VkMemoryRequirements memReq;
     vkGetBufferMemoryRequirements(RLVK.device, buffer, &memReq);
-    VkDeviceMemory memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkMemoryPropertyFlags properties = rlvkInitialBufferProperties(memReq, data);
+    VkDeviceMemory memory = rlvkAllocMemory(memReq, properties);
     if (memory == VK_NULL_HANDLE)
     {
         vkDestroyBuffer(RLVK.device, buffer, RLVK_ALLOC);
@@ -550,8 +597,9 @@ unsigned int rlLoadShaderBuffer(unsigned int size, const void *data, int usageHi
     b->sizeBytes = size;
     b->usageHint = usageHint;
     b->isIndex = false;
+    b->indirect = true;
     if (data)
-        rlvkUploadBuffer(buffer, 0, data, size);
+        rlvkInitializeBuffer(buffer, memory, properties, data, size);
     return slot;
 
 failed:
@@ -595,9 +643,9 @@ void rlUpdateShaderBuffer(unsigned int id, const void *data, unsigned int dataSi
     if (id == 0 || id >= RLVK_MAX_BUFFER_SLOTS || !data || !dataSize)
         return;
     rlvkBufferSlot *b = &RLVK.bufferSlots[id];
-    if (b->buffer == VK_NULL_HANDLE || offset + dataSize > b->sizeBytes)
+    if (!b->inUse || b->buffer == VK_NULL_HANDLE || offset > b->sizeBytes || dataSize > b->sizeBytes - offset)
         return;
-    rlvkUploadBuffer(b->buffer, offset, data, dataSize);
+    rlvkUploadBuffer(b->buffer, offset, data, dataSize, true);
 }
 
 // Bind SSBO at an indexed binding point (GL glBindBufferBase semantics, consumed at dispatch)

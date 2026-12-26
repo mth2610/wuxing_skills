@@ -182,9 +182,11 @@ typedef enum {
 void              PostFX_SetTonemapMode(PostFXTonemapMode mode);
 PostFXTonemapMode PostFX_GetTonemapMode(void);
 
-// Player graphics setting toggle for FXAA 3.11 (true by default).
+// Player graphics setting toggles for FXAA 3.11 and SMAA 1x.
 void              PostFX_SetFXAAEnabled(bool enabled);
 bool              PostFX_IsFXAAEnabled(void);
+void              PostFX_SetSMAAEnabled(bool enabled);
+bool              PostFX_IsSMAAEnabled(void);
 
 void PostFX_SetMapProfile(PostFXMapProfile profile);
 void PostFX_ClearMapProfile(void);

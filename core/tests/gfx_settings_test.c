@@ -70,6 +70,7 @@ int main(void) {
     customSave.motionBlurEnabled = true;
     customSave.ssgiEnabled = true;
     customSave.shadowQuality = GFX_SHADOW_MED;
+    customSave.aaMode = GFX_AA_SMAA;
     GfxSettings_UpdateCustom(&customSave);
     CHECK(GfxSettings_Get()->preset == GFX_PRESET_CUSTOM, "Global state updated to CUSTOM");
     CHECK(GfxSettings_GetSaveCount() >= 1u, "Save counter incremented");
@@ -83,7 +84,8 @@ int main(void) {
           reloaded.dofEnabled &&
           reloaded.motionBlurEnabled &&
           reloaded.ssgiEnabled &&
-          reloaded.shadowQuality == GFX_SHADOW_MED,
+          reloaded.shadowQuality == GFX_SHADOW_MED &&
+          reloaded.aaMode == GFX_AA_SMAA,
           "Round-trip preserves every customized field");
 
     // 5. ApplyPreset preserves fpsCap, ResetDefaults restores fpsCap=60

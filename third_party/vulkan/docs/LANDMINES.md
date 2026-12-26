@@ -45,6 +45,8 @@
 
 ### Ring / lifecycle GPU faults
 - **Resetting a shared indirect command buffer hits a write-after-read hazard across submissions.** Prepare the reused indirect and visible-ID buffers before reset and compute writes. See HANDOFF §7.37.
+- **Missing mesh streams can trigger VUID-04457 on MoltenVK.** Use `rlvkDefaultBinding` for the repeated dummy records. See HANDOFF §7.38.
+- **Pass timings may mix host and device samples.** Check `rlvkPassTimingIsGpu(i)` before interpreting a published duration. See HANDOFF §7.39.
 - **Device lost (GPU timeout) after heavy VFX ran a while** — ring/fence lifecycle desync, not a value bug. Fix the FIRST unchecked step (`vkAcquireNextImageKHR`). → §7.3
 - **Present/readback lifecycle faults.** → §7.6
 - **`VUID-…-oldLayout-01211` ×30 in the validated suite** — two independent layout-transition causes. → §7.9
@@ -232,3 +234,4 @@ These are decisions, not accidents — don't "simplify" them away: driver quirks
 | 2026-12-02 | Codex | Indirect buffer reuse across submissions | `rlvk_compute.inl`, `rlvk_core.inl`, two-submit synchronization probe | Ground-truth |
 | 2026-11-30 | Codex | Active-frame resource retirement overflow | `rlvk_platform.inl`, `tests/rlvk_runtime_test.c` and startup captures | Ground-truth |
 | 2026-12-25 | Antigravity | AAA Phase 1 Set-1 storage images, Broadwell MVK arg-buffer crash fix, #version 330->430 SSBO promotion | `rlvk_platform.inl`, `rlvk_shaderc.inl`, `rlvk_compute.inl`, `rlvk_texture.inl`, `rlvk_rendergraph.inl`, `tests/rlvk_runtime_test.c` | Ground-truth |
+| 2026-12-26 | Codex | Portable dummy vertex bindings and timing provenance | `rlvk_pipeline.inl`, `rlvk_rendergraph.inl`, `tests/rlvk_runtime_test.c` | Ground-truth |

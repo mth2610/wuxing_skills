@@ -17,15 +17,20 @@ stubs = r"""
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 enum { MODULAR_SLOT_BASE_BODY, MODULAR_SLOT_TORSO, MODULAR_SLOT_LEGS, MODULAR_SLOT_HAIR,
-       MODULAR_SLOT_BEARD, MODULAR_SLOT_HEADGEAR, MODULAR_SLOT_COUNT };
+       MODULAR_SLOT_BEARD, MODULAR_SLOT_HEADGEAR, MODULAR_SLOT_HEAD, MODULAR_SLOT_EYEBROWS,
+       MODULAR_SLOT_COUNT };
 enum { MODULAR_TIER_HERO, CHAR_ANIM_IDLE, ASSET_COUNT = 1 };
+enum { FACE_DETAIL_NONE, FACE_DETAIL_ELDER, FACE_DETAIL_SCAR, FACE_DETAIL_WEATHERED,
+       FACE_DETAIL_BLUSH, FACE_DETAIL_GAUNT, FACE_MORPH_COUNT = 11 };
 typedef struct { unsigned char r, g, b, a; } Color;
 typedef struct { int itemIndices[MODULAR_SLOT_COUNT]; } ModularLoadout;
 typedef struct { int updates; } CharacterAnimState;
-typedef struct { bool useUniqueGpuBuffers; CharacterAnimState animState; } ModularInstance;
+typedef struct { bool useUniqueGpuBuffers; CharacterAnimState animState;
+                 ModularLoadout loadout; int faceDetailId; } ModularInstance;
 static bool s_chapterActive, s_chapterPrewarmed;
 static struct { bool active, saveFailed; } s;
 typedef int Model;
@@ -52,14 +57,40 @@ static void Voice_Stop(void) {++voices;}
 static void StoryNovel_Shutdown(void) {}
 static bool CharacterModel_IsLoaded(void) {return available;}
 static bool CharacterModel_IsGpuSkinningEnabled(void) {return true;}
-static int LoadedPart(const char *id, int slot) {return id ? slot : -1;}
+static bool missingHair;
+static int LoadedPart(const char *id, int slot) {
+    return id && !(slot == MODULAR_SLOT_HAIR && missingHair) ? slot : -1;
+}
+typedef struct { const char *id; Model model; bool loaded; } ModularItemDef;
+static const ModularItemDef *ModularSystem_GetItem(int slot) {
+    static const ModularItemDef body = {"female_body", 82, true}, hair = {"hair", 86, true};
+    assert(slot == MODULAR_SLOT_BASE_BODY || slot == MODULAR_SLOT_HAIR);
+    return slot == MODULAR_SLOT_HAIR ? &hair : &body;
+}
+static int faces, hairs, pipelines;
+static void FaceDetail_GetCompositeTexture(const char *id, Model model, int detail) {
+    assert(strcmp(id, "female_body") == 0 && model == 82);
+    assert(detail == (faces % 2 ? FACE_DETAIL_GAUNT : FACE_DETAIL_ELDER));
+    ++faces;
+}
+static void FaceDetail_GetNeutralHairTexture(Model model) {assert(model == 86); ++hairs;}
+static void Appearance_ApplyToInstance(ModularInstance *m, int skin, int hair, int face,
+                                      const float *morphs, int n) {
+    (void)skin; (void)hair; assert(morphs && n == FACE_MORPH_COUNT); m->faceDetailId = face;
+}
+static void ModularInstance_SetSlotTint(ModularInstance *m, int slot, Color tint) {
+    (void)m; (void)slot; (void)tint;
+}
 static void ModularInstance_Init(ModularInstance *m, int tier) {(void)m; (void)tier;}
 static bool ModularInstance_ApplyLoadout(ModularInstance *m, ModularLoadout *l, int mask, bool hide) {
-    (void)m; (void)l; (void)mask; (void)hide;
+    m->loadout = *l; (void)mask; (void)hide;
     ++loaded;
     return true;
 }
-static void ModularInstance_Prewarm(ModularInstance *m, void *visit, void *data) {
+typedef void (*ModularPreparedMeshFn)(void *);
+static void VisitPipeline(void *data) {assert(data == &pipelines); ++pipelines;}
+static void ModularInstance_Prewarm(ModularInstance *m, ModularPreparedMeshFn visit, void *data) {
+    if (visit) {assert(m == cache[0] || m == cache[1]); visit(data); return;}
     assert(!visit && !data && warmed < 2);
     cache[warmed++] = m;
 }
@@ -80,6 +111,15 @@ int main(void) {
     BaiDauEpisode_PrewarmAssets();
     assert(voiceReady && !voices);
     assert(loaded == CAST_COUNT && warmed == 2 && sounds == CUE_COUNT);
+    assert(faces == 2 && hairs == 2);
+    BaiDauEpisode_PrewarmPipelines(0, VisitPipeline, &pipelines);
+    BaiDauEpisode_PrewarmPipelines(1, NULL, NULL);
+    assert(pipelines == 0);
+    BaiDauEpisode_PrewarmPipelines(1, VisitPipeline, &pipelines);
+    BaiDauEpisode_PrewarmPipelines(1, VisitPipeline, &pipelines);
+    assert(pipelines == 2);
+    BaiDauEpisode_PrewarmPipelines(2, VisitPipeline, &pipelines);
+    assert(pipelines == 4);
     GameScreen_Shutdown();
     GameScreen_Shutdown();
     assert(!voices && released == CAST_COUNT && !cache[0] && !cache[1]);
@@ -93,6 +133,8 @@ int main(void) {
     assert(!s_assets.cast[CAST_BA_CHIN].figure.animState.updates);
     LoadCast(false);
     assert(loaded == 2*CAST_COUNT && warmed == 2);
+    BaiDauEpisode_PrewarmPipelines(2, VisitPipeline, &pipelines);
+    assert(faces == 4 && hairs == 4 && pipelines == 6);
     assert(cache[0] == &s_assets.cast[CAST_BA_CHIN].figure);
     assert(cache[1] == &s_assets.cast[CAST_BA_LUU].figure);
     assert(s_assets.cast[CAST_BA_CHIN].figure.animState.updates == 1);
@@ -106,12 +148,15 @@ int main(void) {
     s.active = s_chapterActive = true;
     LoadCast(false);
     assert(loaded == 3*CAST_COUNT && warmed == 2);
+    assert(faces == 4 && hairs == 4);
     GameScreen_Shutdown();
     assert(released == loaded);
 
     // A failed manifest load releases pending sounds and both fitted outfits.
     warmed = 0;
+    missingHair = true;
     BaiDauEpisode_PrewarmAssets();
+    assert(faces == 6 && hairs == 4);
     assert(!BaiDauEpisode_Init(NULL));
     assert(voices == 2); // only the two active chapters stopped playback
     assert(released == loaded && unloaded == sounds && !cache[0] && !cache[1]);
@@ -121,7 +166,9 @@ int main(void) {
 """
 cast_defs = episode[episode.index("typedef enum {\n    CAST_ONG_TU"):episode.index("} Cue;") + len("} Cue;")]
 assets = episode[episode.index("static struct {\n    CastMember cast["):episode.index("} s_assets;") + len("} s_assets;")]
-source = (stubs + cast_defs + assets + function(episode, "static void LoadCast(")
+source = (stubs + cast_defs + assets + function(episode, "static bool OpeningVillager(")
+          + function(episode, "void BaiDauEpisode_PrewarmPipelines(")
+          + function(episode, "static void LoadCast(")
           + function(episode, "static void LoadAudio(")
           + function(episode, "static void LoadWorld(")
           + function(episode, "static void ReleaseEpisodeAssets(")

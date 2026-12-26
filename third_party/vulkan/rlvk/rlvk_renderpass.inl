@@ -1062,6 +1062,7 @@ static void rlvkFlushFrame(void)
         RLVK.set0CacheCount[frameIndex] = 0; // pool reset freed every cached snapshot set
         RLVK.boundSet0 = VK_NULL_HANDLE;
     }
+    rlvkResetComputeCache();
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
     if (RLVK.computeImageDescPools[frameIndex])

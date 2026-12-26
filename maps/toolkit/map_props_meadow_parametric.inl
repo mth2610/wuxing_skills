@@ -79,6 +79,7 @@ typedef struct
     unsigned int indirectSsbo;
     int gpuBlockCulling;
     bool gpuCullReady;
+    Vector4 gpuRootMinReach, gpuRootMax;
 } NatureParametricMeadow;
 
 extern void rlvkDrawVertexArrayElementsIndirect(unsigned int indirectSsboId, unsigned int offsetBytes) __attribute__((weak));
@@ -570,6 +571,86 @@ static void NatureParametric_BuildGpuBounds(Vector4 *bounds, const MapMeadowPlac
     }
 }
 
+// Preserve the exact local-space root bounds used by meadow_cull.comp. The
+// ordinary CPU chunk visibility uses different margins and cannot reject
+// GPU patches. A single unbounded group must keep the full submission.
+static void NatureParametric_MergeGpuBlocks(const Vector4 *blocks, int groupCount,
+                                             Vector4 *minimum, Vector4 *maximum)
+{
+    *minimum = (Vector4){0, 0, 0, -1};
+    *maximum = (Vector4){0};
+    for (int i = 0; i < groupCount; i++)
+    {
+        const Vector4 lo = blocks[i * 2], hi = blocks[i * 2 + 1];
+        if (!(lo.w >= 0.0f))
+        {
+            minimum->w = -1.0f;
+            return;
+        }
+        if (i == 0)
+        {
+            *minimum = lo;
+            *maximum = hi;
+            continue;
+        }
+        minimum->x = fminf(minimum->x, lo.x);
+        minimum->y = fminf(minimum->y, lo.y);
+        minimum->z = fminf(minimum->z, lo.z);
+        minimum->w = fmaxf(minimum->w, lo.w);
+        maximum->x = fmaxf(maximum->x, hi.x);
+        maximum->y = fmaxf(maximum->y, hi.y);
+        maximum->z = fmaxf(maximum->z, hi.z);
+    }
+}
+
+// A bit means that the shader *may* write instances. Leave stochastic LOD
+// transitions and exact sphere tests to compute, including the jittered
+// full-curve cutoff, which uses unweighted 3D distance.
+static unsigned int NatureParametric_GpuBandMask(Vector4 lo, Vector4 hi, Vector3 eye,
+                                                 const Vector4 planes[6], Vector4 bands,
+                                                 float drawDistance, float curveDistance)
+{
+    if (!(lo.w >= 0.0f))
+        return curveDistance > 0.0f ? 15u : 7u;
+    for (int i = 0; i < 6; i++)
+    {
+        const Vector4 p = planes[i];
+        const float x = p.x * (p.x >= 0.0f ? hi.x : lo.x);
+        const float y = p.y * (p.y >= 0.0f ? hi.y : lo.y);
+        const float z = p.z * (p.z >= 0.0f ? hi.z : lo.z);
+        const float tolerance = (1.0f + fabsf(x) + fabsf(y) + fabsf(z) + fabsf(p.w) + lo.w) / 65536.0f;
+        if (x + y + z + p.w + lo.w < -tolerance)
+            return 0u;
+    }
+
+    const float nx = fmaxf(0.0f, fmaxf(lo.x - eye.x, eye.x - hi.x));
+    const float ny = fmaxf(0.0f, fmaxf(lo.y - eye.y, eye.y - hi.y));
+    const float nz = fmaxf(0.0f, fmaxf(lo.z - eye.z, eye.z - hi.z));
+    const float fx = fmaxf(fabsf(lo.x - eye.x), fabsf(hi.x - eye.x));
+    const float fy = fmaxf(fabsf(lo.y - eye.y), fabsf(hi.y - eye.y));
+    const float fz = fmaxf(fabsf(lo.z - eye.z), fabsf(hi.z - eye.z));
+    const float nearXZ = nx * nx + nz * nz;
+    const float farXZ = fx * fx + fz * fz;
+    // Outward-rounded bounds cover the +/-14% warp in ClassifyTuft.
+    const float nearest = sqrtf(nearXZ + ny * ny * 0.1225f) * 0.859f - 0.01f;
+    const float farthest = sqrtf(farXZ + fy * fy * 0.1225f) * 1.141f + 0.01f;
+    if (drawDistance > 0.0f && nearest > drawDistance)
+        return 0u;
+
+    unsigned int mask = 0;
+    for (int lod = 0; lod < 3; lod++)
+        if (NatureParametric_LodIntersectsSphere(lod, nearest, farthest, bands))
+            mask |= 1u << lod;
+    if ((mask & 1u) && curveDistance > 0.0f)
+    {
+        if (sqrtf(farXZ + fy * fy) * 1.001f + 0.01f >= curveDistance)
+            mask |= 1u << NATURE_CURVE_BAND;
+        if (sqrtf(nearXZ + ny * ny) * 0.999f - 0.01f > 1.4f * curveDistance)
+            mask &= ~1u;
+    }
+    return mask;
+}
+
 static float NatureParametric_GrowBladeCasterBounds(BoundingBox *bounds, const NatureBladeDescriptor *d,
                                                     float shadowWidthScale, float quantum)
 {
@@ -1005,6 +1086,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                 if (bounds)
                 {
                     NatureParametric_BuildGpuBounds(bounds, placements, sortedIndices, count);
+                    NatureParametric_MergeGpuBlocks(bounds + count, groupCount, &data->gpuRootMinReach, &data->gpuRootMax);
                     data->tuftBoundsSsbo = rlLoadShaderBuffer(boundsBytes, bounds, RL_STATIC_DRAW);
                     MemFree(bounds);
                     splitCurves = s_cullCurveRangeLoc >= 0 && segments[0] > 3 &&
@@ -1292,19 +1374,6 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
 
     if (data->gpuCullReady)
     {
-        const int bandCount = data->fullCurveDistance > 0.0f ? 4 : 3;
-        unsigned int initCmds[4 * 5] = {0};
-        for (int band = 0; band < bandCount; band++)
-        {
-            const int mesh = band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band;
-            initCmds[band * 5] = (unsigned int)data->templates[mesh].indexCount;
-            data->bandBase[band] = band * data->tuftCount;
-            data->bandCount[band] = 1; // Actual instance counts are GPU-owned.
-        }
-        const unsigned int outputs[] = {data->indirectSsbo, data->visibleIdsSsbo};
-        rlvkShaderBuffersPrepareWrite(outputs, sizeof(outputs) / sizeof(outputs[0]));
-        rlUpdateShaderBuffer(data->indirectSsbo, initCmds, (unsigned int)bandCount * 5u * sizeof(unsigned int), 0);
-
         const float aspect = (GetScreenHeight() > 0) ? ((float)GetScreenWidth() / (float)GetScreenHeight()) : 1.0f;
         const Matrix matView = MatrixLookAt(Vector3Subtract(camera.position, worldOffset),
                                             Vector3Subtract(camera.target, worldOffset),
@@ -1346,6 +1415,33 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             }
         }
 
+        float curveDistance = 0.0f;
+        if (data->fullCurveDistance > 0.0f && camera.projection == CAMERA_PERSPECTIVE)
+        {
+            const float zoom = tanf(22.5f * DEG2RAD) / tanf(fmaxf(camera.fovy, 1.0f) * 0.5f * DEG2RAD);
+            curveDistance = data->fullCurveDistance * zoom * (float)GetScreenHeight() / 720.0f;
+        }
+        const int bandCount = data->fullCurveDistance > 0.0f ? 4 : 3;
+        const unsigned int mask = data->gpuBlockCulling
+            ? NatureParametric_GpuBandMask(data->gpuRootMinReach, data->gpuRootMax, localEye,
+                                           planes, bands, fadeEnd, curveDistance)
+            : (1u << bandCount) - 1u;
+        for (int band = 0; band < bandCount; band++)
+            data->bandCount[band] = (int)((mask >> band) & 1u);
+        if (!mask)
+            return; // No indirect draw will reference the previous frame's commands.
+
+        unsigned int initCmds[4 * 5] = {0};
+        for (int band = 0; band < bandCount; band++)
+        {
+            const int mesh = band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band;
+            initCmds[band * 5] = (unsigned int)data->templates[mesh].indexCount;
+            data->bandBase[band] = band * data->tuftCount;
+        }
+        const unsigned int outputs[] = {data->indirectSsbo, data->visibleIdsSsbo};
+        rlvkShaderBuffersPrepareWrite(outputs, sizeof(outputs) / sizeof(outputs[0]));
+        rlUpdateShaderBuffer(data->indirectSsbo, initCmds, (unsigned int)bandCount * 5u * sizeof(unsigned int), 0);
+
         unsigned int bandStride = (unsigned int)data->tuftCount;
         float drawDistSq = hasFade ? fadeEndSq : 0.0f;
         const float fadeStart = fadeEnd * 0.68f;
@@ -1369,17 +1465,7 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             rlSetUniform(s_cullFrustumLoc, planes, RL_SHADER_UNIFORM_VEC4, 6);
         rlSetUniform(s_cullBlockCullingLoc, &data->gpuBlockCulling, RL_SHADER_UNIFORM_INT, 1);
         if (s_cullCurveRangeLoc >= 0)
-        {
-            // Hold projected curvature constant through zoom and resolution changes.
-            // Orthographic views have no distance-dependent change of scale.
-            float distance = 0.0f;
-            if (data->fullCurveDistance > 0.0f && camera.projection == CAMERA_PERSPECTIVE)
-            {
-                const float zoom = tanf(22.5f * DEG2RAD) / tanf(fmaxf(camera.fovy, 1.0f) * 0.5f * DEG2RAD);
-                distance = data->fullCurveDistance * zoom * (float)GetScreenHeight() / 720.0f;
-            }
-            rlSetUniform(s_cullCurveRangeLoc, &distance, RL_SHADER_UNIFORM_FLOAT, 1);
-        }
+            rlSetUniform(s_cullCurveRangeLoc, &curveDistance, RL_SHADER_UNIFORM_FLOAT, 1);
         rlBindShaderBuffer(data->tuftBoundsSsbo, 0);
         rlBindShaderBuffer(data->visibleIdsSsbo, 1);
         rlBindShaderBuffer(data->indirectSsbo, 2);

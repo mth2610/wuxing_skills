@@ -98,6 +98,11 @@ int main(void)
     CHECK(FileHas(inlPath, "GuidingWind_GetSilkTexture"), "Procedural Gaussian silk streamline texture generator present");
     CHECK(FileHas(inlPath, "spiralRadius"), "3D Helical braided tendril orbit solver present");
 
+    // Shader setup must precede the first combat and traversal draws.
+    const char *composer = "core/composition/visual_composer.c";
+    CHECK(FileHas(composer, "VFXSlash_EnsureShader();"), "Combat prewarm prepares the slash shader");
+    CHECK(FileHas(composer, "GuidingWind_InitResources();"), "Combat prewarm prepares the wind shader and silk texture");
+
     // 4. Source Bindings: wind_ribbon.fs
     const char *fsPath = "core/shaders/wind_ribbon.fs";
     CHECK(FileHas(fsPath, "smoothstep(threshold - soft, threshold + soft, silk)"), "Alpha erosion operator matches Ghost of Tsushima paper");

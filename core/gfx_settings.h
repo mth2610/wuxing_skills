@@ -25,7 +25,8 @@ typedef enum {
 typedef enum {
     GFX_AA_OFF  = 0,
     GFX_AA_FXAA = 1,
-    GFX_AA_TAA  = 2
+    GFX_AA_TAA  = 2,
+    GFX_AA_SMAA = 3
 } GfxAAMode;
 
 typedef enum {
@@ -65,7 +66,7 @@ typedef struct {
     bool           volumetricClouds;  // Temporal Volumetric Clouds (Vulkan compute)
 
     // Post-Processing & Anti-Aliasing
-    GfxAAMode      aaMode;            // OFF, FXAA, TAA
+    GfxAAMode      aaMode;            // OFF, FXAA, TAA, SMAA
     int            tonemapMode;       // 0=ACES, 1=AgX, 2=ACES 2.0
     bool           bloomEnabled;      // HDR Dual-Filter Bloom
     bool           dofEnabled;        // Physical Thin-Lens Bokeh DoF

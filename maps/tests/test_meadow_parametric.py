@@ -41,27 +41,28 @@ PREAMBLE = r'''
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#define RL_FLOAT 0
+#include <float.h>
+#include "rlgl.h"
 static bool vaoBound;
 static Vector3 capturedVertices[230];
 static unsigned short capturedIndices[330];
 static int capturedVertexCount,capturedIndexCount;
-static unsigned int rlLoadVertexArray(void) { vaoBound=false; return 1; }
-static bool rlEnableVertexArray(unsigned int id) { vaoBound=id!=0; return vaoBound; }
-static void rlDisableVertexArray(void) { vaoBound=false; }
-static unsigned int rlLoadVertexBuffer(const void *p,int bytes,bool dynamic) {
+unsigned int rlLoadVertexArray(void) { vaoBound=false; return 1; }
+bool rlEnableVertexArray(unsigned int id) { vaoBound=id!=0; return vaoBound; }
+void rlDisableVertexArray(void) { vaoBound=false; }
+unsigned int rlLoadVertexBuffer(const void *p,int bytes,bool dynamic) {
     (void)dynamic; assert(vaoBound); assert(bytes<=(int)sizeof(capturedVertices));
     memcpy(capturedVertices,p,bytes); capturedVertexCount=bytes/sizeof(Vector3); return 2;
 }
-static unsigned int rlLoadVertexBufferElement(const void *p,int bytes,bool dynamic) {
+unsigned int rlLoadVertexBufferElement(const void *p,int bytes,bool dynamic) {
     (void)dynamic; assert(vaoBound); assert(bytes<=(int)sizeof(capturedIndices));
     memcpy(capturedIndices,p,bytes); capturedIndexCount=bytes/sizeof(unsigned short); return 3;
 }
-static void rlSetVertexAttribute(unsigned int slot,int count,int type,bool normalized,int stride,int offset) {
+void rlSetVertexAttribute(unsigned int slot,int count,int type,bool normalized,int stride,int offset) {
     assert(vaoBound && slot==0 && count==3 && type==RL_FLOAT && !normalized);
     assert(stride==(int)sizeof(Vector3) && offset==0);
 }
-static void rlEnableVertexAttribute(unsigned int slot) { assert(vaoBound && slot==0); }
+void rlEnableVertexAttribute(unsigned int slot) { assert(vaoBound && slot==0); }
 '''
 
 LIFECYCLE = r'''
@@ -70,7 +71,24 @@ static int allocationCall, failAllocation, liveAllocations, liveTextures;
 static int s_natureTuftLodBandsLoc, s_natureTuftLodLevelLoc, s_natureTuftLodCameraLoc, s_natureTuftFadeRangeLoc;
 static int s_natureCanonicalBladesLoc[2],s_natureCanonicalLoc[2],s_natureGeometryLodLoc[2];
 static int s_natureTuftOffsetLoc[2],s_natureCompactLoc[2],s_natureVisibleIdsLoc,s_natureVisibleOffsetLoc;
-static int s_natureWorldOffsetLoc[2];
+static int s_natureWorldOffsetLoc[2],s_natureParameterLoc[2],s_natureParameterColumnsLoc[2];
+static int s_natureBladeCountLoc[2],s_natureBladeOffsetLoc[2],s_natureGpuIndirectLoc=-1;
+static unsigned int s_natureRenderFrameId=1;
+// The CPU fallback must never try to compile or dispatch a compute shader.
+static int unexpectedGpuCall(int unused,...) { (void)unused; abort(); }
+#define LoadFileText(...) (unexpectedGpuCall(0,__VA_ARGS__), (char *)NULL)
+#define UnloadFileText(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlLoadShader(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlLoadShaderProgramCompute(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlGetLocationUniform(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlLoadShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlUnloadShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlUpdateShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlBindShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlEnableShader(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlDisableShader() unexpectedGpuCall(0)
+#define rlSetUniform(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define rlComputeShaderDispatch(...) unexpectedGpuCall(0,__VA_ARGS__)
 static const char *testSubmission;
 static const char *testOrder;
 static const char *TestGetenv(const char *name) {
@@ -91,7 +109,7 @@ static int GfxQuality_Get(void) { return 2; }
 static Shader NatureParametric_Shader(bool shadow) {
     (void)shadow; static int locs[32]; return (Shader){.id=42,.locs=locs};
 }
-static unsigned int rlGetShaderIdDefault(void) { return 99; }
+unsigned int rlGetShaderIdDefault(void) { return 99; }
 int GetShaderLocation(Shader shader,const char *name) { (void)shader;(void)name; return 0; }
 void TraceLog(int level,const char *text,...) { (void)level;(void)text; }
 static int expectedTufts;
@@ -99,35 +117,41 @@ static Camera3D camera;
 static int testScreenWidth=1280,testScreenHeight=720;
 int GetScreenWidth(void) {return testScreenWidth;}
 int GetScreenHeight(void) {return testScreenHeight;}
-static float capturedAtlas[1792*4*4];
+static float capturedAtlas[1280*4*4];
 static int capturedAtlasFloats;
 static int idUploads;
-void UpdateTexture(Texture2D texture,const void *pixels) {
-    assert(texture.width==256); (void)pixels; idUploads++;
+static float uploadedIds[3];
+void UpdateTextureRec(Texture2D texture,Rectangle rec,const void *pixels) {
+    assert(rec.x==0 && rec.y==0 && rec.width==256 && rec.height==1);
+    assert(texture.width==256);
+    memcpy(uploadedIds,pixels,sizeof(uploadedIds));
+    idUploads++;
 }
 Texture2D LoadTextureFromImage(Image image) {
-    assert((image.width==1792 || image.width==256) && image.height<=2048);
+    assert((image.width==1280 || image.width==256) && image.height<=8192);
     if (image.width==256) { liveTextures++; return (Texture2D){.id=(unsigned int)liveTextures,.width=image.width,.height=image.height}; }
     const float *pixels=image.data;
     capturedAtlasFloats=image.width*image.height*4;
     assert(capturedAtlasFloats<=(int)(sizeof(capturedAtlas)/sizeof(capturedAtlas[0])));
     memcpy(capturedAtlas,pixels,capturedAtlasFloats*sizeof(float));
     int descriptors=0;
-    for(int texel=0;texel<image.width*image.height;texel+=7)
+    for(int texel=0;texel<image.width*image.height;texel+=5)
         if(pixels[texel*4+3]>0) descriptors++;
     // Every source root is retained, including minX=.01 rounding-sensitive root.
-    assert(descriptors==expectedTufts*5 || descriptors==expectedTufts*15);
+    assert(descriptors==expectedTufts*5 || descriptors==expectedTufts*12);
     liveTextures++;
     return (Texture2D){.id=(unsigned int)liveTextures,.width=image.width,.height=image.height};
 }
 void UnloadTexture(Texture2D texture) { assert(texture.id); liveTextures--; }
 void SetTextureFilter(Texture2D texture,int mode) { (void)texture;(void)mode; }
 void SetTextureWrap(Texture2D texture,int mode) { (void)texture;(void)mode; }
-static void rlUnloadVertexArray(unsigned int id) { (void)id; }
-static void rlUnloadVertexBuffer(unsigned int id) { (void)id; }
+void rlUnloadVertexArray(unsigned int id) { (void)id; }
+void rlUnloadVertexBuffer(unsigned int id) { (void)id; }
 '''
 
 TEST = r'''
+void rlvkDrawVertexArrayElementsIndirect(unsigned int id,unsigned int offset) {unexpectedGpuCall(0,id,offset);}
+void rlvkShaderBuffersPrepareWrite(const unsigned int *ids,unsigned int count) {unexpectedGpuCall(0,ids,count);}
 static void nearVector(Vector3 a,Vector3 b) {
     assert(Vector3Distance(a,b)<0.00002f);
 }
@@ -158,7 +182,7 @@ int main(void) {
         NatureTuftTemplate mesh={0};
         assert(NatureParametric_BuildTemplate(&mesh,blades,segments));
         assert(!vaoBound);
-        assert(capturedVertexCount==blades*((segments-1)*4+3));
+        assert(capturedVertexCount==blades*(segments*2+1));
         assert(capturedIndexCount==blades*((segments-1)*6+3));
         assert(mesh.blades==blades && mesh.segments==segments && mesh.indexCount==capturedIndexCount);
         style.bladesPerClump=blades; style.bladeSegments=segments;
@@ -169,14 +193,15 @@ int main(void) {
             int index=0;
             for(int blade=0;blade<blades;blade++) {
                 NatureBladeDescriptor d=Nature_DescribeMeadowBlade(&p,23,blade,style,blades,segments,1.0f);
-                assert(d.width>0 && d.phase==p.phase && d.p0.y==p.position.y);
+                assert(d.width>0 && d.phase==p.phase && d.p0.y>=p.position.y-.014f && d.p0.y<=p.position.y-.010f);
                 assert(d.isReed==(reed!=0));
                 for(int segment=0;segment<segments;segment++) {
-                    float tipStart=segments>1 ? 0.8f : 0;
-                    float t0=segment==segments-1 ? tipStart : tipStart*segment/(segments-1);
-                    float t1=segment==segments-1 ? 1 : tipStart*(segment+1)/(segments-1);
-                    Vector3 expected[6]={{-1,t0,blade+0.25f},{1,t0,blade+0.25f},{1,t1,blade+0.5f},
-                        {-1,t0,blade+0.25f},{1,t1,blade+0.5f},{-1,t1,blade+0.5f}};
+                    float tipStart=segments==2 ? .64f : .78f;
+                    float t0=segment ? tipStart*powf((float)segment/(segments-1),.96f) : 0;
+                    float t1=segment==segments-1 ? 1 : tipStart*powf((float)(segment+1)/(segments-1),.96f);
+                    float tag=blade+(segment ? .5f : .25f);
+                    Vector3 expected[6]={{-1,t0,tag},{1,t0,tag},{1,t1,blade+0.5f},
+                        {-1,t0,tag},{1,t1,blade+0.5f},{-1,t1,blade+0.5f}};
                     int n=6;
                     if(segment==segments-1) { n=3; expected[2]=(Vector3){0,1,blade+0.75f}; }
                     for(int corner=0;corner<n;corner++) {
@@ -203,18 +228,20 @@ int main(void) {
 
     // Execute production GLSL canonical reconstruction against independent
     // CPU-authoring LOD descriptors, preserving far and shadow silhouettes.
-    const int parityBlades[4]={5,4,3,3},paritySegments[4]={3,2,1,2};
-    const float parityWidths[4]={1,1.22f,1.65f,2.10f};
+    const int parityBlades[4]={5,3,2,2};
+    const float parityWidths[4]={1,powf(5.f/3,.35f)*1.06f,powf(2.5f,.35f)*1.12f,powf(2.5f,.35f)*1.06f};
     for(int form=0;form<2;form++) for(int sample=0;sample<64;sample++) for(int lod=0;lod<4;lod++) for(int blade=0;blade<parityBlades[lod];blade++) {
         style.growthForm=form ? MAP_MEADOW_GROWTH_GRASS : MAP_MEADOW_GROWTH_AUTO;
         style.botanicalVariation=(float)(sample%3)*0.5f;
         MapMeadowPlacement root={.position={3.19f+sample*.27f,.13f,5.71f},.height=(form ? 1.15f : .3f)+(sample%13)*.043f,
             .radius=.13f+(sample%7)*.012f,.rotationDeg=sample*17.3f,.phase=sample*.03f};
         int botanical=blade*(5-1)/(parityBlades[lod]-1);
-        NatureBladeDescriptor base=Nature_DescribeMeadowBlade(&root,sample,botanical,style,5,3,1);
+        int shaderId=CanonicalBladeId(blade,sample,5,parityBlades[lod]);
+        assert(shaderId==sample*5+botanical);
+        NatureBladeDescriptor base=Nature_DescribeMeadowBlade(&root,sample,shaderId%5,style,5,3,1);
         assert(!base.isReed);
-        NatureBladeDescriptor reconstructed=ReconstructCanonical(base,lod);
-        NatureBladeDescriptor authored=Nature_DescribeMeadowBlade(&root,sample,blade,style,parityBlades[lod],paritySegments[lod],parityWidths[lod]);
+        NatureBladeDescriptor reconstructed=ReconstructCanonical(base,lod,5,parityBlades[lod]);
+        NatureBladeDescriptor authored=Nature_DescribeMeadowBlade(&root,sample,botanical,style,5,3,parityWidths[lod]);
         nearVector(reconstructed.p0,authored.p0);nearVector(reconstructed.p1,authored.p1);
         nearVector(reconstructed.p2,authored.p2);nearVector(reconstructed.p3,authored.p3);
         assert(fabsf(reconstructed.width-authored.width)<.000002f);
@@ -239,23 +266,25 @@ int main(void) {
         assert(!allocationCall && !liveAllocations && !liveTextures);
         *lodLocations[i]=0;
     }
-    // Default retains GPU rejection and the shared atlas, with no ID uploads.
+    // Legacy submission retains GPU rejection and the shared atlas, with no ID uploads.
+    testSubmission="legacy";
+    testOrder="none";
     assert(NatureParametric_Create(&meadow,roots,3,style));
-    NatureParametricMeadow *defaultData=meadow.parametric;
-    assert(defaultData->canonical && !defaultData->compact && !defaultData->nearFirst);
+    NatureParametricMeadow *legacy=meadow.parametric;
+    assert(legacy->canonical && !legacy->compact && !legacy->nearFirst);
     MapProp_PrepareMeadow(&meadow,(Vector3){0});
-    assert(!idUploads && !defaultData->prepared);
+    assert(!idUploads && !legacy->prepared);
     NatureParametric_Destroy(&meadow);MemFree(meadow.chunks);
     assert(!liveAllocations && !liveTextures);
     memset(&meadow,0,sizeof(meadow));allocationCall=0;
-    testSubmission="compact";
-    testOrder="sorted";
+    testSubmission=NULL;
+    testOrder=NULL;
     assert(NatureParametric_Create(&meadow,roots,3,style));
     int allocations=allocationCall;
     NatureParametricMeadow *data=meadow.parametric;
     int tuftCount=0;
     for(int chunk=0;chunk<meadow.chunkCount;chunk++) tuftCount+=data->ranges[chunk].count;
-    assert(tuftCount==3 && meadow.ready && data->shadow && data->canonical && data->compact);
+    assert(tuftCount==3 && meadow.ready && data->shadow && data->canonical && data->compact && data->nearFirst && !data->gpuCullReady);
     assert(liveTextures==2);
     for(int c=0;c<meadow.chunkCount;c++) meadow.chunks[c].visibleThisFrame=true;
     camera.position=(Vector3){0,2,0};
@@ -266,10 +295,13 @@ int main(void) {
         for(int j=0;j<range->visibleCount[lod];j++) {
             int id=(int)data->idPixels[range->visibleOffset[lod]+j];
             assert(id>=0 && id<3 && !seen[id]);seen[id]++;submitted++;
-            assert(NatureParametric_SelectLod(data->roots[id],data->ranks[id],camera.position,(Vector4){9,23,2,5})==lod);
+            Vector3 delta=Vector3Subtract(data->roots[id],camera.position);
+            delta.y*=.35f;
+            delta=Vector3Scale(delta,sqrtf(data->macroScaleSq[id]));
+            assert(NatureParametric_SelectLod(delta,data->ranks[id],(Vector3){0},(Vector4){9,23,2,5})==lod);
         }
     }
-    assert(submitted==3 && idUploads==1);
+    assert(submitted==3 && idUploads==1 && !memcmp(uploadedIds,data->idPixels,sizeof(uploadedIds)));
     // Execute stable near-first production ordering, retaining the same IDs.
     camera.position=(Vector3){40,3,2};camera.target=(Vector3){0,0,2};
     data->prepared=false;
@@ -304,6 +336,7 @@ int main(void) {
     int culledCount=0;
     for(int c=0;c<meadow.chunkCount;c++) for(int lod=0;lod<3;lod++) culledCount+=data->ranges[c].visibleCount[lod];
     assert(culledCount==2 && idUploads==uploadsBeforeCull+1);
+    assert(!memcmp(uploadedIds,data->idPixels,culledCount*sizeof(float)));
     // Stage before the render passes; the same production helper called by
     // DrawMeadow must reuse the staged list without another texture upload.
     camera.fovy=45;camera.up=(Vector3){0,1,0};camera.target=(Vector3){12,0,0};
@@ -313,14 +346,18 @@ int main(void) {
     NatureMeadowView frameView=NatureParametric_View(&meadow);
     NatureParametric_PrepareVisible(&meadow,(Vector3){0},frameView.bands);
     assert(idUploads==preparedUploads);
+    // Camera and viewport changes invalidate preparation. Upload only when IDs change.
     camera.position.x+=.3f;
     assert(!NatureParametric_IsPrepared(&meadow,(Vector3){0},frameView.bands));
     NatureParametric_PrepareVisible(&meadow,(Vector3){0},frameView.bands);
-    assert(idUploads==preparedUploads+1);
+    assert(NatureParametric_IsPrepared(&meadow,(Vector3){0},frameView.bands));
+    assert(idUploads==preparedUploads && data->lastUploadedCount==3 && !memcmp(uploadedIds,data->idPixels,sizeof(uploadedIds)));
     testScreenWidth++;
     assert(!NatureParametric_IsPrepared(&meadow,(Vector3){0},frameView.bands));
     MapProp_PrepareMeadow(&meadow,(Vector3){0});
-    assert(idUploads==preparedUploads+2);
+    frameView=NatureParametric_View(&meadow);
+    assert(NatureParametric_IsPrepared(&meadow,(Vector3){0},frameView.bands));
+    assert(idUploads==preparedUploads && data->lastUploadedCount==3 && !memcmp(uploadedIds,data->idPixels,sizeof(uploadedIds)));
     assert(!NatureParametric_IsPrepared(&meadow,(Vector3){1,0,0},frameView.bands));
     camera.projection=CAMERA_ORTHOGRAPHIC;
     assert(!NatureParametric_IsPrepared(&meadow,(Vector3){0},frameView.bands));
@@ -328,7 +365,7 @@ int main(void) {
     // The descriptor atlas and independent shadow roots cannot change when
     // camera compaction reorders the visible ID texture.
     for(int c=0;c<meadow.chunkCount;c++) {
-        int offset=data->ranges[c].offset[3]*28;
+        int offset=data->ranges[c].offset[3]*20;
         NatureBladeDescriptor desc=Nature_DescribeMeadowBlade(&roots[c],c,0,style,5,3,1);
         nearVector((Vector3){capturedAtlas[offset],capturedAtlas[offset+1],capturedAtlas[offset+2]},desc.p0);
     }
@@ -353,8 +390,8 @@ int main(void) {
     for(int c=0;c<meadow.chunkCount;c++) {
         NatureBladeDescriptor desc=Nature_DescribeMeadowBlade(&roots[c],c,0,style,5,3,1);
         assert(!desc.isReed);
-        int offset=data->ranges[c].offset[0]*28;
-        assert(capturedAtlas[offset+11]==0.0f);
+        int offset=data->ranges[c].offset[0]*20;
+        assert(((int)capturedAtlas[offset+19]&4096)==0);
         for(int lod=1;lod<4;lod++)
             assert(data->ranges[c].offset[lod]==data->ranges[c].offset[0]);
     }
@@ -367,12 +404,12 @@ int main(void) {
     assert(NatureParametric_Create(&meadow,roots,3,style));
     data=meadow.parametric;
     assert(!data->canonical && liveTextures==2);
-    const int lodBlades[4]={5,4,3,3},lodSegments[4]={3,2,1,2};
-    const float lodWidths[4]={1,1.22f,1.65f,1.30f};
+    const int lodBlades[4]={5,3,2,2},lodSegments[4]={3,3,1,1};
+    const float lodWidths[4]={1,powf(5.f/3,.48f),powf(2.5f,.56f)*1.18f,powf(2.5f,.54f)*1.25f};
     for(int lod=0;lod<4;lod++) for(int c=0;c<meadow.chunkCount;c++) for(int b=0;b<lodBlades[lod];b++) {
         NatureBladeDescriptor desc=Nature_DescribeMeadowBlade(&roots[c],c,b,style,lodBlades[lod],lodSegments[lod],lodWidths[lod]);
         assert(desc.isReed==(roots[c].height>0.95f));
-        int offset=(data->ranges[c].offset[lod]+b)*28;
+        int offset=(data->ranges[c].offset[lod]+b)*20;
         nearVector((Vector3){capturedAtlas[offset],capturedAtlas[offset+1],capturedAtlas[offset+2]},desc.p0);
         nearVector((Vector3){capturedAtlas[offset+12],capturedAtlas[offset+13],capturedAtlas[offset+14]},desc.p3);
         assert(capturedAtlas[offset+7]==desc.width);
@@ -389,8 +426,8 @@ int main(void) {
     for(int lod=0;lod<4;lod++) for(int c=0;c<meadow.chunkCount;c++) {
         NatureBladeDescriptor desc=Nature_DescribeMeadowBlade(&roots[c],c,0,style,lodBlades[lod],lodSegments[lod],lodWidths[lod]);
         assert(desc.isReed);
-        int offset=data->ranges[c].offset[lod]*28;
-        assert(capturedAtlas[offset+11]==1.0f);
+        int offset=data->ranges[c].offset[lod]*20;
+        assert(((int)capturedAtlas[offset+19]&4096)!=0);
         nearVector((Vector3){capturedAtlas[offset+12],capturedAtlas[offset+13],capturedAtlas[offset+14]},desc.p3);
     }
     NatureParametric_Destroy(&meadow);MemFree(meadow.chunks);
@@ -401,12 +438,12 @@ int main(void) {
     style.hasPlumes=false; style.texturePath="authored-cutout";
     assert(!NatureParametric_Create(&meadow,roots,3,style));
     style.texturePath=NULL;
-    // Descriptor addressing exactly matches seven-texel packed rows, including the seam.
-    const int ids[]={0,255,256,511,512,524287};
-    for(unsigned int k=0;k<sizeof(ids)/sizeof(ids[0]);k++) for(int c=0;c<7;c++) {
-        int id=ids[k], x=(id%256)*7+c,y=id/256;
-        assert(x>=0 && x<1792 && y>=0 && y<2048);
-        assert(y*1792+x==id*7+c);
+    // Descriptor addressing exactly matches five-texel rows, including the seam.
+    const int ids[]={0,255,256,511,512,2097151};
+    for(unsigned int k=0;k<sizeof(ids)/sizeof(ids[0]);k++) for(int c=0;c<5;c++) {
+        int id=ids[k], x=(id%256)*5+c,y=id/256;
+        assert(x>=0 && x<1280 && y>=0 && y<8192);
+        assert(y*1280+x==id*5+c);
     }
     printf("PASS: %d topology/zero-wind parity cases, stable LOD identities, explicit VAO binding, atlas seams, allocation rollback\n",cases);
     return 0;
@@ -422,19 +459,32 @@ def main():
              (ROOT / "maps/toolkit/map_props_nature.inl").read_text() + "\n" + \
              (ROOT / "maps/toolkit/map_props_meadow.inl").read_text()
     compact = (ROOT / "maps/toolkit/map_props_meadow_parametric.inl").read_text()
-    source = PREAMBLE + "\n" + "\n".join(
-        re.findall(r"^#define NATURE_[^\n]+", compact, re.M))
-    source += "\n" + typedef(nature,"NatureBladeDescriptor") + "\n" + typedef(compact,"NatureTuftTemplate")
-    for name in ("Nature_NextRandom","Nature_Random01","Nature_LerpColor","Nature_EvalCubicBezier","Nature_EvalCubicBezierTangent","Nature_DescribeMeadowBlade"):
-        source += "\n" + function(nature,name)
-    for name in ("NatureParametric_Rank","NatureParametric_Smoothstep","NatureParametric_SelectLod","NatureParametric_LodIntersectsSphere"):
-        source += "\n" + function(compact,name)
-    source += "\n" + function(compact,"NatureParametric_BuildTemplate")
-    source += "\n" + typedef(compact,"NatureTuftRange") + "\n" + typedef(compact,"NatureParametricMeadow") + "\n" + LIFECYCLE
-    source += "\n" + typedef(compact,"NatureMeadowView")
-    for name in ("NatureParametric_View","NatureParametric_SameVector","NatureParametric_IsPrepared"):
-        source += "\n" + function(compact,name)
+    source = PREAMBLE + LIFECYCLE
+    for name in ("Nature_NextRandom", "Nature_Random01", "Nature_LerpColor", "Nature_ScaleColor",
+                 "Nature_HashU32", "Nature_Hash01", "Nature_FastSinCos", "Nature_FastInvSqrt",
+                 "Nature_ClampByte", "Nature_UseLegacyCasterPath", "Nature_EvalCubicBezier",
+                 "Nature_EvalCubicBezierTangent"):
+        source += "\n" + function(nature, name)
+    for name in ("NatureBladeDescriptor", "NatureClumpContext", "NatureFrustumCache"):
+        source += "\n" + typedef(nature, name)
+    source += "\nstatic NatureFrustumCache s_natureFrustumCache;\n"
+    for name in ("Nature_PrepareClumpContext", "Nature_ResolveBladeBounds", "Nature_DescribeMeadowBladeCtx",
+                 "Nature_DescribeMeadowBlade", "Nature_RefreshFrustumCache", "Nature_IsChunkVisibleFast"):
+        source += "\n" + function(nature, name)
+    source += "\n" + compact[:compact.index("static Shader s_natureParametricShader")]
+    source += compact[compact.index("static unsigned int s_meadowCullProg"):compact.index("static int s_natureWorldOffsetLoc")]
+    source += compact[compact.index("static const NatureParametricMeadow *s_activeParametricMeadow"):compact.index("static Vector3 s_activeParametricOffset")]
+    source += compact[compact.index("static float NatureParametric_Rank"):compact.index("static Shader NatureParametric_Shader")]
+    source += compact[compact.index("static bool NatureParametric_BuildTemplate"):compact.index("static void NatureParametric_BindReceivers")]
+    source += compact[compact.index("static void NatureParametric_SortChunksFrontToBack"):compact.index("static void NatureParametric_DrawChunk")]
+    source += "\n" + function(nature, "MapProp_PrepareMeadow")
     shader_source = (ROOT / "maps/toolkit/shaders/nature_parametric.glsl").read_text()
+    # Run the GLSL mapping with a supplied tuft ID, independently of the CPU authoring oracle.
+    blade_id = shader_source[shader_source.index("int NatureBladeId("):shader_source.index("int NatureBladeColumns(")]
+    blade_id = blade_id.replace("int NatureBladeId(int localBlade)",
+                                "int CanonicalBladeId(int localBlade,int tuft,int u_canonicalBlades,int u_bladesPerTuft)")
+    source += blade_id.replace("int tuft = NatureTuftId();",
+                               "const int u_canonicalBladeData=1,u_bladeOffset=0,u_chunkTuftOffset=0;")
     signature = "void NatureApplyCanonicalLod("
     start = shader_source.index(signature)
     opening = shader_source.index("{", start)
@@ -443,15 +493,17 @@ def main():
         depth += (shader_source[end] == "{") - (shader_source[end] == "}")
         end += 1
     body = shader_source[opening+1:end-1].replace("u_canonicalBladeData", "1").replace("u_geometryLod", "lod").replace("max(", "fmaxf(")
+    body = body.replace("float(", "(float)(")
     source += "\n" + r"""
-static NatureBladeDescriptor ReconstructCanonical(NatureBladeDescriptor d,int lod) {
+static NatureBladeDescriptor ReconstructCanonical(NatureBladeDescriptor d,int lod,int u_canonicalBlades,int u_bladesPerTuft) {
     Vector4 p0={d.p0.x,d.p0.y,d.p0.z,d.phase},p1={d.p1.x,d.p1.y,d.p1.z,d.width};
+    (void)p0;
     Vector4 p2={d.p2.x,d.p2.y,d.p2.z,0},p3={d.p3.x,d.p3.y,d.p3.z,0};
 """ + body + r"""
     d.p1=(Vector3){p1.x,p1.y,p1.z};d.p2=(Vector3){p2.x,p2.y,p2.z};d.p3=(Vector3){p3.x,p3.y,p3.z};d.width=p1.w;return d;
 }
 """
-    source += "\n" + function(compact,"NatureParametric_Destroy") + "\n" + function(compact,"NatureParametric_Create") + "\n" + function(compact,"NatureParametric_PrepareVisible") + "\n" + function(nature,"Nature_IsChunkVisible") + "\n" + function(nature,"MapProp_PrepareMeadow") + "\n" + TEST
+    source += TEST
     with tempfile.TemporaryDirectory(prefix="meadow-parametric-") as temp:
         path = pathlib.Path(temp)
         (path / "test.c").write_text(source)

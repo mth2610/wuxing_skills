@@ -1,62 +1,64 @@
 #version 430
 
-// AAA Phase 2 — Conservative Min/Max Linear Depth Hi-Z Pyramid Compute Builder.
-// Storage images live in Set 1 (MoltenVK-safe isolation from Set-0 UBO/samplers).
-// Output channel R = min view-Z (closest occluder), G = max view-Z (furthest depth).
-
+// One dispatch writes two adjacent min/max linear depth levels. The last
+// invocation on each axis also owns any odd edge texels (up to a 3x3 tile).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 uniform sampler2D u_srcDepth;
-uniform int u_pass;
+uniform int u_pass; // 0: seed and reduce, 1: reduce twice, 2: single tail mip
 uniform ivec2 u_srcSize;
 uniform ivec2 u_dstSize;
 
-layout(set = 1, binding = 0, rg16f) uniform writeonly image2D u_dstMip;
-layout(set = 1, binding = 1, rg16f) uniform readonly  image2D u_srcMip;
+#define HIZ_RGBA 0
+#if HIZ_RGBA
+#define HIZ_FMT rgba16f
+#else
+#define HIZ_FMT rg16f
+#endif
+layout(set = 1, binding = 0, HIZ_FMT) uniform writeonly image2D u_dstMip;
+layout(set = 1, binding = 1, HIZ_FMT) uniform readonly  image2D u_srcMip;
+layout(set = 1, binding = 2, HIZ_FMT) uniform writeonly image2D u_nextMip;
+
+// Bounds are exclusive. A one-pixel axis stays one pixel, without duplicate loads.
+ivec2 tileEnd(ivec2 p, ivec2 srcSize, ivec2 dstSize) {
+    return ivec2(p.x + 1 == dstSize.x ? srcSize.x : (p.x + 1) * 2,
+                 p.y + 1 == dstSize.y ? srcSize.y : (p.y + 1) * 2);
+}
+
+vec2 combineDepth(vec2 a, vec2 b) {
+    return vec2(min(a.x, b.x), max(a.y, b.y));
+}
+
+vec2 writeMip(ivec2 p) {
+    vec2 range = vec2(65504.0, 0.0);
+    if (u_pass == 0) {
+        float z = texelFetch(u_srcDepth, p, 0).r;
+        if (isnan(z) || isinf(z) || z <= 0.0) z = 1000.0;
+        range = vec2(clamp(z, 0.01, 65000.0));
+    } else {
+        ivec2 end = tileEnd(p, u_srcSize, u_dstSize);
+        for (int y = p.y * 2; y < end.y; ++y)
+            for (int x = p.x * 2; x < end.x; ++x)
+                range = combineDepth(range, imageLoad(u_srcMip, ivec2(x, y)).rg);
+    }
+    imageStore(u_dstMip, p, vec4(range, 0.0, 0.0));
+    return range;
+}
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    if (p.x >= u_dstSize.x || p.y >= u_dstSize.y) return;
-
-    if (u_pass == 0) {
-        vec2 uv = (vec2(p) + 0.5) / vec2(u_dstSize);
-        float z = textureLod(u_srcDepth, uv, 0.0).r;
-        if (isnan(z) || isinf(z) || z <= 0.0) z = 1000.0;
-        z = clamp(z, 0.01, 65000.0);
-        imageStore(u_dstMip, p, vec4(z, z, 0.0, 0.0));
+    if (u_pass == 2) {
+        if (all(lessThan(p, u_dstSize))) writeMip(p);
         return;
     }
-
-    ivec2 base = p * 2;
-    ivec2 maxCoord = u_srcSize - ivec2(1);
-    vec2 s00 = imageLoad(u_srcMip, clamp(base + ivec2(0, 0), ivec2(0), maxCoord)).rg;
-    vec2 s10 = imageLoad(u_srcMip, clamp(base + ivec2(1, 0), ivec2(0), maxCoord)).rg;
-    vec2 s01 = imageLoad(u_srcMip, clamp(base + ivec2(0, 1), ivec2(0), maxCoord)).rg;
-    vec2 s11 = imageLoad(u_srcMip, clamp(base + ivec2(1, 1), ivec2(0), maxCoord)).rg;
-
-    float minZ = min(min(s00.r, s10.r), min(s01.r, s11.r));
-    float maxZ = max(max(s00.g, s10.g), max(s01.g, s11.g));
-
-    // Conservative extra column/row when parent dimension is odd so boundary pixels are never dropped
-    bool oddX = ((u_srcSize.x & 1) != 0) && (p.x == u_dstSize.x - 1);
-    bool oddY = ((u_srcSize.y & 1) != 0) && (p.y == u_dstSize.y - 1);
-    if (oddX) {
-        vec2 e0 = imageLoad(u_srcMip, clamp(base + ivec2(2, 0), ivec2(0), maxCoord)).rg;
-        vec2 e1 = imageLoad(u_srcMip, clamp(base + ivec2(2, 1), ivec2(0), maxCoord)).rg;
-        minZ = min(minZ, min(e0.r, e1.r));
-        maxZ = max(maxZ, max(e0.g, e1.g));
-    }
-    if (oddY) {
-        vec2 e0 = imageLoad(u_srcMip, clamp(base + ivec2(0, 2), ivec2(0), maxCoord)).rg;
-        vec2 e1 = imageLoad(u_srcMip, clamp(base + ivec2(1, 2), ivec2(0), maxCoord)).rg;
-        minZ = min(minZ, min(e0.r, e1.r));
-        maxZ = max(maxZ, max(e0.g, e1.g));
-    }
-    if (oddX && oddY) {
-        vec2 c = imageLoad(u_srcMip, clamp(base + ivec2(2, 2), ivec2(0), maxCoord)).rg;
-        minZ = min(minZ, c.r);
-        maxZ = max(maxZ, c.g);
-    }
-
-    imageStore(u_dstMip, p, vec4(minZ, maxZ, 0.0, 0.0));
+    ivec2 nextSize = max(u_dstSize / 2, ivec2(1));
+    if (any(greaterThanEqual(p, nextSize))) return;
+    ivec2 end = tileEnd(p, u_dstSize, nextSize);
+    vec2 range = vec2(65504.0, 0.0);
+    for (int y = p.y * 2; y < end.y; ++y)
+        for (int x = p.x * 2; x < end.x; ++x)
+            range = combineDepth(range, writeMip(ivec2(x, y)));
+    // Min/max commute with monotone fp16 rounding. Both outputs match a
+    // separate reduction of the half-float image without re-reading it.
+    imageStore(u_nextMip, p, vec4(range, 0.0, 0.0));
 }

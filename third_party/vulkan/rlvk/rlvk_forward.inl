@@ -47,7 +47,7 @@ static void rlvkResolveTexBinding(u32 textureSlot, VkImageView *outView, VkSampl
 static void rlvkPushTexture(VkCommandBuffer cmdBuffer, u32 binding, u32 textureSlot);                                         // Push a texture descriptor at a GL texture unit binding
 static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader, u32 tex0Slot);                               // Coalesced set-0 push for the batch UBO path (§7.26)
 static u32 rlvkCreateVBO(const void *data, int size, bool isIndex, bool dynamic);                                             // Create a buffer slot (static: device-local, dynamic: host-mapped)
-static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 size);                                        // Copy into a device-local buffer (in-frame or one-shot)
+static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 size, bool update);                                        // Copy into a device-local buffer (in-frame or one-shot)
 static void rlvkShaderWriteUniform(rlvkShaderSlot *shader, int loc, const void *data, u32 bytes);                             // Write a uniform into the shader staging blocks
 static void rlvkBindShaderUbos(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader);                                            // Snapshot uniform staging and push UBO descriptors
 static void rlvkBindShaderSsbos(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader);                                           // Push graphics-SSBO descriptors from the shared bind table (native push path)

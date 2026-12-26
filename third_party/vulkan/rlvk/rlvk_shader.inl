@@ -284,7 +284,7 @@ static bool rlvkInitComputeLayout(void)
         bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = b, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
     for (u32 s = 0; s < RLVK_COMP_SAMPLER_COUNT; s++)
         bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = RLVK_COMP_SAMPLER_BASE + s, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
-    bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = RLVK_COMP_UBO_BINDING, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    bindings[idx++] = (VkDescriptorSetLayoutBinding){.binding = RLVK_COMP_UBO_BINDING, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
 
     RLVK_CHECK(vkCreateDescriptorSetLayout(RLVK.device,
                                            &(VkDescriptorSetLayoutCreateInfo){
@@ -330,7 +330,7 @@ static bool rlvkInitComputeLayout(void)
                                               .pPoolSizes = (VkDescriptorPoolSize[]){
                                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RLVK_COMPUTE_SETS_PER_FRAME * RLVK_COMP_SSBO_COUNT},
                                                   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, RLVK_COMPUTE_SETS_PER_FRAME * RLVK_COMP_SAMPLER_COUNT},
-                                                  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, RLVK_COMPUTE_SETS_PER_FRAME},
+                                                  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, RLVK_COMPUTE_SETS_PER_FRAME},
                                               },
                                           },
                                           RLVK_ALLOC, &RLVK.computeDescPools[i]));
@@ -404,6 +404,8 @@ unsigned int rlLoadShaderProgramCompute(unsigned int csId)
     shader->storageImageMask = ref.storageImageMask;
     shader->hasStorageImages = (ref.storageImageMask != 0);
 
+    bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
+    f64 start = profile ? rlvkProfileNow() : 0;
     r = vkCreateComputePipelines(RLVK.device, RLVK.pipelineCache, 1,
                                  &(VkComputePipelineCreateInfo){
                                      VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -414,6 +416,11 @@ unsigned int rlLoadShaderProgramCompute(unsigned int csId)
                                  },
                                  RLVK_ALLOC, &shader->computePipeline);
 
+    if (profile)
+    {
+        s_profileOps.computeBuilds++;
+        s_profileOps.computeMs += rlvkProfileNow() - start;
+    }
     if (r != VK_SUCCESS)
     {
         TRACELOG(RL_LOG_WARNING, "RLVK: vkCreateComputePipelines => %d", (int)r);

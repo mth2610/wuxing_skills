@@ -48,9 +48,12 @@
 // calls, already wired in main.c. A new pooled component needs no main.c edit.
 // Load shared first-hit assets while entering a playable screen.
 void VFX_Compose_PrewarmCombat(void);
-// The combat prewarm function loads the shader used for both disc passes.
+// Borrowed shader handles for render-target pipeline prewarming. Getters never
+// allocate or draw and can return a zero handle before VFX_Compose_PrewarmCombat.
 Shader VFX_Compose_GetShockwaveShader(void);
 Shader VFX_Compose_GetShockRingShader(void);
+Shader VFX_Compose_GetSlashShader(void);
+Shader VFX_Compose_GetGuidingWindShader(void);
 void VFX_Compose_UpdateProducers(float dt);
 void VFX_Compose_UpdateConsumers(float dt);
 void VFX_Compose_Update(float dt);

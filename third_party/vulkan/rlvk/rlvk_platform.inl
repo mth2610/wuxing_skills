@@ -628,6 +628,7 @@ static void rlvkBeginFrame(void)
      * references descriptor sets allocated from this pool, and resetting it
      * would free them out from under work that has not been submitted yet. */
     rlvkComputeBatchFlush();
+    rlvkResetComputeCache();
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
     if (RLVK.computeImageDescPools[frameIndex])
@@ -642,7 +643,7 @@ static void rlvkBeginFrame(void)
     RLVK.frameConsumed = false;
 
     // GPU trace: harvest the ring-behind frame's timestamps, then reset+stamp this frame's start
-    if (rlvkDebugFlag("RLVK_GPU_TRACE", &s_dbgGpu))
+    if (RLVK.Caps.queueTimestamps && rlvkDebugFlag("RLVK_GPU_TRACE", &s_dbgGpu))
     {
         if (s_gpuPool == VK_NULL_HANDLE)
         {

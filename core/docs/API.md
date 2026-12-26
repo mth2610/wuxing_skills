@@ -865,7 +865,7 @@ _Inline helpers / macros only — see header._
   bool GfxSettings_SaveToFile(const GfxSettings *s, const char *filePath);
   bool GfxSettings_SaveGlobal(void);
 ```
-**Enums:** GfxPreset { GFX_PRESET_AUTO,GFX_PRESET_LOW,GFX_PRESET_MED,GFX_PRESET_HIGH,GFX_PRESET_ULTRA,GFX_PRESET_CUSTOM };GfxAAMode { GFX_AA_OFF,GFX_AA_FXAA,GFX_AA_TAA } GfxShadowLevel { GFX_SHADOW_OFF,GFX_SHADOW_LOW,GFX_SHADOW_MED,GFX_SHADOW_HIGH,GFX_SHADOW_ULTRA };GfxFogLevel { GFX_FOG_OFF,GFX_FOG_HEIGHT,GFX_FOG_VOLUMETRIC }
+**Enums:** GfxPreset { GFX_PRESET_AUTO,GFX_PRESET_LOW,GFX_PRESET_MED,GFX_PRESET_HIGH,GFX_PRESET_ULTRA,GFX_PRESET_CUSTOM };GfxAAMode { GFX_AA_OFF,GFX_AA_FXAA,GFX_AA_TAA,GFX_AA_SMAA } GfxShadowLevel { GFX_SHADOW_OFF,GFX_SHADOW_LOW,GFX_SHADOW_MED,GFX_SHADOW_HIGH,GFX_SHADOW_ULTRA };GfxFogLevel { GFX_FOG_OFF,GFX_FOG_HEIGHT,GFX_FOG_VOLUMETRIC }
 **Structs** (fields in header): GfxSettings
 
 ### `core/material/material_system.h`
@@ -983,6 +983,8 @@ _Inline helpers / macros only — see header._
   void VFX_Compose_PrewarmCombat(void);
   Shader VFX_Compose_GetShockwaveShader(void);
   Shader VFX_Compose_GetShockRingShader(void);
+  Shader VFX_Compose_GetSlashShader(void);
+  Shader VFX_Compose_GetGuidingWindShader(void);
   void VFX_Compose_UpdateProducers(float dt);
   void VFX_Compose_UpdateConsumers(float dt);
   void VFX_Compose_Update(float dt);

@@ -45,10 +45,11 @@ STUBS = r'''
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct {float x,y,z;} Vector3;
 typedef struct {float x,y,z,w;} Vector4;
-typedef struct {float midLodDistance,lodDistance,drawDistance;} MapMeadowSurface;
+typedef struct {float midLodDistance,lodDistance,drawDistance; bool noFocalLod;} MapMeadowSurface;
 typedef struct {Vector3 position,target;float fovy;} Camera3D;
 static Camera3D camera;
 static int quality=3;

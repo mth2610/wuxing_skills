@@ -1,4 +1,5 @@
 #include "post_process/motion_blur.h"
+#include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
 #include "rlgl.h"
 #include <math.h>
@@ -16,10 +17,9 @@ static bool MB_AllocTarget(int w, int h)
 {
     if (s_outRT.id) { UnloadRenderTexture(s_outRT); s_outRT = (RenderTexture2D){0}; }
     if (w < 8 || h < 8) return false;
-    s_outRT = LoadRenderTexture(w, h);
+    s_outRT = SceneTargets_CreatePostColorTarget(w, h, true);
     if (!s_outRT.id) return false;
     SetTextureFilter(s_outRT.texture, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(s_outRT.texture, TEXTURE_WRAP_CLAMP);
     s_w = w;
     s_h = h;
     return true;
@@ -66,6 +66,7 @@ Texture2D MotionBlur_Apply(Texture2D sceneTex, Texture2D velocityTex, Texture2D 
 {
     if (!MotionBlur_IsEnabled() || !sceneTex.id || !velocityTex.id || !linearDepthTex.id)
         return sceneTex;
+    if (sceneTex.id == s_outRT.texture.id) return sceneTex;
     if (!s_outRT.id && !MB_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
     if (s_outRT.texture.width != sceneTex.width || s_outRT.texture.height != sceneTex.height) {
         if (!MB_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
@@ -77,10 +78,14 @@ Texture2D MotionBlur_Apply(Texture2D sceneTex, Texture2D velocityTex, Texture2D 
     if (s_locVel    >= 0) SetShaderValueTexture(s_mbShader, s_locVel, velocityTex);
     if (s_locDepth  >= 0) SetShaderValueTexture(s_mbShader, s_locDepth, linearDepthTex);
     if (s_locParams >= 0) SetShaderValue(s_mbShader, s_locParams, params, SHADER_UNIFORM_VEC4);
+    // Scene alpha is undefined. Fully replace the discarded color attachment.
+    rlDisableColorBlend();
     DrawTexturePro(sceneTex,
                    (Rectangle){0.0f, 0.0f, (float)sceneTex.width, -(float)sceneTex.height},
                    (Rectangle){0.0f, 0.0f, (float)s_outRT.texture.width, (float)s_outRT.texture.height},
                    (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    rlDrawRenderBatchActive();
+    rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();
     return s_outRT.texture;

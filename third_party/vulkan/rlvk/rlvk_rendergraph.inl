@@ -14,6 +14,7 @@ typedef struct rlvkPassTimerEntry
     f64 cpuStartNs;
     f32 lastMs;
     bool hasGpu;
+    u64 epoch;
 } rlvkPassTimerEntry;
 
 static struct
@@ -25,6 +26,7 @@ static struct
     int openIndex;
     const char *publishedLabels[RLVK_MAX_PASS_TIMERS];
     f32 publishedMs[RLVK_MAX_PASS_TIMERS];
+    bool publishedGpu[RLVK_MAX_PASS_TIMERS];
     int publishedCount;
     bool initialized;
 } s_passTimers;
@@ -37,7 +39,7 @@ static f64 rlvkPassNowNs(void)
         mach_timebase_info(&tb);
     return (f64)mach_absolute_time() * (f64)tb.numer / (f64)tb.denom;
 #elif defined(_WIN32)
-    return 0.0;
+    return rlvkProfileNow() * 1e6;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -55,7 +57,7 @@ static void rlvkInitPassTimers(void)
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(RLVK.physicalDevice, &props);
     s_passTimers.timestampPeriodNs = props.limits.timestampPeriod;
-    if (s_passTimers.timestampPeriodNs > 0.0f)
+    if (RLVK.Caps.queueTimestamps && s_passTimers.timestampPeriodNs > 0.0f)
     {
         for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
         {
@@ -98,12 +100,15 @@ static void rlvkPassTimersBeginFrame(VkCommandBuffer cmdBuffer, u32 frameIndex)
     {
         u64 raw[RLVK_MAX_PASS_TIMERS * 4]; // (timestamp, availability) pairs
         bool gpuValid = false;
+        memset(raw, 0, sizeof(raw));
         if (s_passTimers.pools[frameIndex] != VK_NULL_HANDLE && s_passTimers.timestampPeriodNs > 0.0f)
         {
             VkResult qr = vkGetQueryPoolResults(RLVK.device, s_passTimers.pools[frameIndex], 0,
                                                 (u32)(count * 2), sizeof(raw), raw, sizeof(u64) * 2,
                                                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-            gpuValid = (qr == VK_SUCCESS);
+            // A pass ending inside an open scope has no end timestamp.
+            // Its unavailable pair must not discard other completed passes.
+            gpuValid = (qr == VK_SUCCESS || qr == VK_NOT_READY);
         }
         s_passTimers.publishedCount = count;
         for (int i = 0; i < count; i++)
@@ -111,14 +116,21 @@ static void rlvkPassTimersBeginFrame(VkCommandBuffer cmdBuffer, u32 frameIndex)
             rlvkPassTimerEntry *e = &s_passTimers.active[frameIndex][i];
             s_passTimers.publishedLabels[i] = e->label;
             f32 ms = e->lastMs;
+            s_passTimers.publishedGpu[i] = false;
             if (gpuValid && e->hasGpu && raw[i * 4 + 1] && raw[i * 4 + 3] && raw[i * 4 + 2] >= raw[i * 4 + 0])
             {
                 u64 delta = raw[i * 4 + 2] - raw[i * 4 + 0];
                 f32 gpuMs = (f32)((f64)delta * (f64)s_passTimers.timestampPeriodNs * 1e-6);
                 if (gpuMs > 0.0f)
+                {
                     ms = gpuMs;
+                    s_passTimers.publishedGpu[i] = true;
+                }
             }
             s_passTimers.publishedMs[i] = ms;
+            if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile) && s_profileFrames == 59)
+                TRACELOG(RL_LOG_WARNING, "VKPROFILE pass=%s source=%s sample_ms=%.3f", e->label,
+                         s_passTimers.publishedGpu[i] ? "gpu" : "host", ms);
         }
     }
 
@@ -139,6 +151,7 @@ void rlvkPassBegin(const char *label)
 
     rlvkPassTimerEntry *e = &s_passTimers.active[frameIndex][idx];
     e->label = label;
+    e->epoch = RLVK.State.cbEpoch;
     e->cpuStartNs = rlvkPassNowNs();
     e->lastMs = 0.0f;
     e->hasGpu = false;
@@ -168,11 +181,16 @@ void rlvkPassEnd(void)
     if (now > e->cpuStartNs)
         e->lastMs = (f32)((now - e->cpuStartNs) * 1e-6);
 
-    if (e->hasGpu && s_passTimers.pools[frameIndex] != VK_NULL_HANDLE && !RLVK.scopeOpen)
+    if (e->hasGpu && e->epoch == RLVK.State.cbEpoch && s_passTimers.pools[frameIndex] != VK_NULL_HANDLE && !RLVK.scopeOpen)
         vkCmdWriteTimestamp(RLVK.cmdBuffers[frameIndex], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                             s_passTimers.pools[frameIndex], (u32)(idx * 2 + 1));
     else
         e->hasGpu = false;
+}
+
+bool rlvkPassTimingIsGpu(int index)
+{
+    return index >= 0 && index < s_passTimers.publishedCount && s_passTimers.publishedGpu[index];
 }
 
 int rlvkGetPassTimings(const char **outLabels, float *outMs, int maxEntries)

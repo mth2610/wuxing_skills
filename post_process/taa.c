@@ -29,20 +29,18 @@ static bool s_hasPrevCamera;
 static Matrix s_currVP, s_prevVP, s_invCurrVP;
 static bool s_hasPrevVP;
 static unsigned int s_idleFrames;
-enum { TAA_MAX_HISTORY = 8, TAA_IDLE_RELEASE_FRAMES = 300 };
+enum { TAA_MAX_HISTORY = 6, TAA_IDLE_RELEASE_FRAMES = 300 };
 static float s_jitterX, s_jitterY;
 static bool s_cameraMoved;
 
-/* 8-sample recentered Halton(2,3) sequence (zero mean, +/-0.36 px crisp subpixel span) */
-static const Vector2 s_jitter[8] = {
-    { 0.042656f, -0.130000f},
-    {-0.152344f,  0.130000f},
-    { 0.237656f, -0.303333f},
-    {-0.249844f, -0.043333f},
-    { 0.140156f,  0.216667f},
-    {-0.054844f, -0.216667f},
-    { 0.335156f,  0.043333f},
-    {-0.298594f,  0.303333f}
+/* 4-sample Rotated Grid (RGSS 2x2) subpixel jitter (zero mean, +/-0.27 px crisp span).
+   Matches MSAA-4x rotated-grid diagonal coverage while converging in 4 frames (2x faster
+   than 8-tap Halton) with a tighter footprint that preserves fine surface textures. */
+static const Vector2 s_jitter[4] = {
+    {-0.093750f, -0.265625f},
+    { 0.265625f, -0.093750f},
+    { 0.093750f,  0.265625f},
+    {-0.265625f,  0.093750f}
 };
 
 static int SceneFormat(void)
@@ -333,7 +331,7 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_frameActive = true;
     s_jitterX = s_jitter[s_frameIdx].x;
     s_jitterY = s_jitter[s_frameIdx].y;
-    s_frameIdx = (s_frameIdx + 1) & 7;
+    s_frameIdx = (s_frameIdx + 1) & 3;
 }
 
 void TAA_GetJitterPixels(float *outJitterX, float *outJitterY)

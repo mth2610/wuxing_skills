@@ -2,6 +2,7 @@
 #define BAI_DAU_EPISODE_H
 
 #include "open_world/ow_story.h"
+#include "character/modular_character.h"
 #include "raylib.h"
 
 typedef struct {
@@ -43,6 +44,8 @@ typedef struct {
 
 // On the render thread before the chapter intro. Call Unload even if cancelled.
 void BaiDauEpisode_PrewarmAssets(void);
+// Visit the opening cast once per render-target epoch after mesh preparation.
+void BaiDauEpisode_PrewarmPipelines(uint64_t epoch, ModularPreparedMeshFn visit, void *userData);
 // Requires the Lam Kinh map with Bãi Dâu active. A null save path starts an unsaved playthrough.
 bool BaiDauEpisode_Init(const char *savePath);
 void BaiDauEpisode_Advance(Camera3D *camera, float dt, BaiDauEpisodeInput input);

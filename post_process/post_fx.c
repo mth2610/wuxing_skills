@@ -6,6 +6,7 @@
 #include "core/gfx_quality.h"             // E8 — the tier budget for the two new passes
 #include "post_process/color_grade_lut.h" // G5 — display-referred grading strip
 #include "post_process/taa.h"             // P1 — HDR Temporal Anti-Aliasing
+#include "post_process/smaa.h"            // Analytical SMAA 1x (zero-blur morphological AA)
 #include "post_process/gtao.h"
 #include "post_process/dof.h"
 #include "post_process/motion_blur.h"
@@ -165,6 +166,14 @@ void PostFX_SetFXAAEnabled(bool enabled) {
 
 bool PostFX_IsFXAAEnabled(void) {
   return s_fxaaUserEnabled;
+}
+
+void PostFX_SetSMAAEnabled(bool enabled) {
+  SMAA_SetEnabled(enabled);
+}
+
+bool PostFX_IsSMAAEnabled(void) {
+  return SMAA_IsEnabled();
 }
 
 PostFXTonemapMode PostFX_GetTonemapMode(void) {
@@ -375,6 +384,7 @@ void PostFX_Resize(int width, int height)
   PostFX_DestroySizedTargets();
   PostFX_CreateSizedTargets(width, height);
   TAA_Resize(width, height);
+  SMAA_Resize(width, height);
   GTAO_Resize(width, height);
   TAA_InvalidateHistory();
   TraceLog(LOG_INFO, "PostFX: chain resized to %dx%d", width, height);
@@ -390,6 +400,7 @@ void PostFX_Init(int width, int height)
 
   PostFX_CreateSizedTargets(width, height);
   TAA_Init(width, height);
+  SMAA_Init(width, height);
   GTAO_Init(width, height);
   TraceLog(LOG_INFO, "PostFX: %s pipeline (%s)", s_hdrActive ? "HDR float" : "LDR",
            s_hdrActive ? "R16G16B16A16" : "R8G8B8A8");
@@ -489,6 +500,7 @@ void PostFX_Unload(void)
   fxaaShader = brightShader = dsShader = usShader = compositeShader = (Shader){0};
   ColorGradeLut_Unload();
   TAA_Shutdown();
+  SMAA_Shutdown();
   GTAO_Shutdown();
   s_initialized = false;
   s_targetWidth = s_targetHeight = 0;
@@ -959,12 +971,15 @@ void PostFX_Draw(const PostFXConfig *config)
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
   // changes the active framebuffer and raylib's viewport/matrix state.
-  // Skip FXAA + ldrTex write/read once stationary TAA has settled (>= 2 frames),
-  // letting composite RCAS restore crispness with zero double-AA blur. FXAA 3.11
-  // stays active whenever the camera moves, during settle, and on LOW/MED.
-  const bool wantFxaa = s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
-  if (wantFxaa) PostFX_EnsureLdrTarget();
+  // SMAA 1x (morphological edge-only AA) takes precedence when enabled and TAA is not settled.
+  // Skip FXAA + ldrTex write/read once TAA has settled (>= 2 frames), letting composite
+  // RCAS restore crispness with zero double-AA blur.
+  const bool wantSmaa = SMAA_IsEnabled() && !taaSettled;
+  const bool wantFxaa = !wantSmaa && s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
+  if (wantSmaa || wantFxaa) PostFX_EnsureLdrTarget();
+  const bool useSmaa = wantSmaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
+  const bool useLdrPass = useSmaa || useFxaa;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?
                                               s_bloomIntensityOverride : local.bloomIntensity, 0.0f));
   const bool wantBloom = local.bloomEnabled && bloomI > 0.0f &&
@@ -1075,8 +1090,8 @@ void PostFX_Draw(const PostFXConfig *config)
     }
   }
 
-  // PASS 6: Composite → screen (hoặc ldrTex nếu dùng FXAA khi TAA tắt)
-  if (useFxaa)
+  // PASS 6: Composite → screen (hoặc ldrTex nếu dùng SMAA / FXAA)
+  if (useLdrPass)
   {
     PostFX_BeginOrSwitchTarget(ldrTex, &inTextureMode, false);
   }
@@ -1163,7 +1178,7 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, tonemapModeLoc, &tmMode, SHADER_UNIFORM_INT);
   }
   PostFX_SetUniform(compositeShader, exposureLoc, &exposureVal, SHADER_UNIFORM_FLOAT);
-  float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useFxaa || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
+  float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useLdrPass || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
   PostFX_SetUniform(compositeShader, autoExposureLoc, &compositeAuto, SHADER_UNIFORM_FLOAT);
   PostFX_SetUniform(compositeShader, highlightProtectionLoc, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
   PostFX_SetUniform(compositeShader, gamutCompressionLoc, &s_mapProfile.gamutCompression, SHADER_UNIFORM_FLOAT);
@@ -1185,7 +1200,7 @@ void PostFX_Draw(const PostFXConfig *config)
                                                      : config->lutStrength;
   lutStrength = PostFX_Clamp(lutStrength, 0.0f, 1.0f);
   float lutOn = (float)(config->lutEnabled && lutEnabledLoc >= 0 && lutTexLoc >= 0 && PostFX_ValidTexture(lutTex) &&
-                         (!useFxaa || lutTex.id != ldrTex.texture.id) && lutStrength > 0.0f &&
+                         (!useLdrPass || lutTex.id != ldrTex.texture.id) && lutStrength > 0.0f &&
                          !ColorGradeLut_IsNeutral());
   PostFX_BindSampler(compositeShader, lutTexLoc, lutOn > 0.5f ? lutTex : srcTex);
   PostFX_SetUniform(compositeShader, lutEnabledLoc, &lutOn, SHADER_UNIFORM_FLOAT);
@@ -1216,17 +1231,17 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
   }
   if (rcasSharpnessLoc >= 0) {
-    /* Run zero-ringing FidelityFX RCAS when TAA is settled and FXAA is disabled,
-       restoring crisp surface texture detail without haloing anti-aliased edges. */
-    float rcas = (taaSettled && !useFxaa) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.55f, 0.0f, 1.0f) : 0.0f;
+    /* Run calibrated perceptual FidelityFX RCAS when TAA is settled (no double AA),
+       restoring ~100% native texture crispness with zero silhouette haloing. */
+    float rcas = (taaSettled && !useLdrPass) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.52f, 0.0f, 1.0f) : 0.0f;
     PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
   }
   if (writeLumaAlphaLoc >= 0) {
-    float writeLuma = useFxaa ? 1.0f : 0.0f;
+    float writeLuma = useLdrPass ? 1.0f : 0.0f;
     PostFX_SetUniform(compositeShader, writeLumaAlphaLoc, &writeLuma, SHADER_UNIFORM_FLOAT);
   }
   if (gtaoEnabledLoc >= 0) {
-    float gtaoOn = (PostFX_ValidTexture(gtaoTex) && (!useFxaa || gtaoTex.id != ldrTex.texture.id)) ? 1.0f : 0.0f;
+    float gtaoOn = (PostFX_ValidTexture(gtaoTex) && (!useLdrPass || gtaoTex.id != ldrTex.texture.id)) ? 1.0f : 0.0f;
     PostFX_BindSampler(compositeShader, gtaoTexLoc, gtaoOn > 0.5f ? gtaoTex : srcTex);
     PostFX_SetUniform(compositeShader, gtaoEnabledLoc, &gtaoOn, SHADER_UNIFORM_FLOAT);
     if (gtaoOn > 0.5f) {
@@ -1245,8 +1260,10 @@ void PostFX_Draw(const PostFXConfig *config)
     }
   }
 
-  const float outW = useFxaa ? (float)ldrTex.texture.width : (float)GetRenderWidth();
-  const float outH = useFxaa ? (float)ldrTex.texture.height : (float)GetRenderHeight();
+  const float outW = useSmaa ? (float)ldrTex.texture.width
+                             : (useFxaa ? (float)ldrTex.texture.width : (float)GetRenderWidth());
+  const float outH = useSmaa ? (float)ldrTex.texture.height
+                             : (useFxaa ? (float)ldrTex.texture.height : (float)GetRenderHeight());
   rlDisableColorBlend();
   DrawTexturePro(srcTex,
                  (Rectangle){0, 0, (float)width, -(float)height},
@@ -1257,7 +1274,28 @@ void PostFX_Draw(const PostFXConfig *config)
 
   EndShaderMode();
 
-  if (useFxaa)
+  if (useSmaa)
+  {
+    EndTextureMode();
+    float sharpen = PostFX_Finite(s_sharpen, -1.0f);
+    if (sharpen < 0.0f)
+    {
+      const float scale = RenderScale_GetScale();
+      sharpen = (scale > 0.01f && scale < 0.999f) ? fminf(0.45f, 0.45f * (1.0f / scale - 1.0f)) : 0.0f;
+    }
+    if (!SMAA_Resolve(ldrTex.texture, GetRenderWidth(), GetRenderHeight(), PostFX_Clamp(sharpen, 0.0f, 1.0f)))
+    {
+      rlDisableColorBlend();
+      DrawTexturePro(ldrTex.texture,
+                     (Rectangle){0, 0, (float)ldrTex.texture.width,
+                                 -(float)ldrTex.texture.height},
+                     (Rectangle){0, 0, (float)GetRenderWidth(), (float)GetRenderHeight()},
+                     (Vector2){0, 0}, 0.0f, WHITE);
+      rlDrawRenderBatchActive();
+      rlEnableColorBlend();
+    }
+  }
+  else if (useFxaa)
   {
     EndTextureMode();
     BeginShaderMode(fxaaShader);
@@ -1273,12 +1311,9 @@ void PostFX_Draw(const PostFXConfig *config)
       if (sharpen < 0.0f)
       {
         const float scale = RenderScale_GetScale();
-        // Gentle edge-protected CAS detail recovery for FXAA (protected against silhouette
-        // haloing by edgeSuppress in fxaa.fs), scaling up smoothly on sub-native render scale.
-        const float scaleBoost = (scale > 0.01f && scale < 0.999f) ? (0.35f * (1.0f / scale - 1.0f)) : 0.0f;
-        sharpen = 0.18f + scaleBoost;
-        if (sharpen > 0.34f)
-          sharpen = 0.34f;
+        // Keep native 1.0x untouched on early-exit pixels (no over-sharpen crunch);
+        // apply gentle perceptual RCAS when upscaling sub-native render scales.
+        sharpen = (scale > 0.01f && scale < 0.999f) ? fminf(0.45f, 0.45f * (1.0f / scale - 1.0f)) : 0.0f;
       }
       sharpen = PostFX_Clamp(sharpen, 0.0f, 1.0f);
       PostFX_SetUniform(fxaaShader, fxaaSharpenLoc, &sharpen, SHADER_UNIFORM_FLOAT);

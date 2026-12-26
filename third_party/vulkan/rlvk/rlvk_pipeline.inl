@@ -157,6 +157,9 @@ static void rlvkInitPipelineCache(void)
         .pInitialData = data,
     };
     RLVK.pipelineCache = VK_NULL_HANDLE;
+    const bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
+    f64 start = profile ? rlvkProfileNow() : 0;
+    (void)start;
     VkResult result = vkCreatePipelineCache(RLVK.device, &info, RLVK_ALLOC, &RLVK.pipelineCache);
     bool seeded = result == VK_SUCCESS && dataSize > 0;
     if (result != VK_SUCCESS && dataSize > 0)
@@ -167,6 +170,8 @@ static void rlvkInitPipelineCache(void)
         RLVK.pipelineCache = VK_NULL_HANDLE;
         result = vkCreatePipelineCache(RLVK.device, &info, RLVK_ALLOC, &RLVK.pipelineCache);
     }
+    if (profile)
+        TRACELOG(RL_LOG_WARNING, "VKPROFILE pipeline_cache_ms=%.3f seed_bytes=%llu", rlvkProfileNow() - start, (ull)dataSize);
     if (data != NULL)
         RL_FREE(data);
     if (result != VK_SUCCESS)
@@ -379,6 +384,21 @@ static unsigned int rlvkLayoutCoverage(unsigned short vertexLayout, u32 *firstFr
     return covered;
 }
 
+// A missing attribute reads a constant record. Portability devices reject zero
+// stride even for a missing mesh channel. Advance the repeated record per instance.
+static VkVertexInputBindingDescription rlvkDefaultBinding(u32 binding, u32 realStride)
+{
+    VkVertexInputBindingDescription b = {.binding = binding, .stride = realStride, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+#if defined(__APPLE__)
+    if (!realStride)
+    {
+        b.stride = sizeof(rlvkDummyData);
+        b.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+    }
+#endif
+    return b;
+}
+
 static void rlvkAppendDummyAttribs(unsigned short vertexLayout, rlvkShaderSlot *shader,
                                    VkVertexInputBindingDescription *binds, u32 *bindCount,
                                    VkVertexInputAttributeDescription *attrs, u32 *attrCount)
@@ -390,27 +410,16 @@ static void rlvkAppendDummyAttribs(unsigned short vertexLayout, rlvkShaderSlot *
         int idx = rlvkDummyAttribs[i].attrib;
         if ((covered & (1u << idx)) || (shader->attribLocs[idx] < 0))
             continue;
-#if defined(__APPLE__)
-        u32 stride = 44;
-        VkVertexInputRate rate = VK_VERTEX_INPUT_RATE_INSTANCE;
-#else
-        u32 stride = 0;
-        VkVertexInputRate rate = VK_VERTEX_INPUT_RATE_VERTEX;
-#endif
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = dummyBinding, .stride = stride, .inputRate = rate};
+        binds[*bindCount] = rlvkDefaultBinding(dummyBinding, 0);
         attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[idx], .binding = dummyBinding, .format = rlvkDummyAttribs[i].format};
         (*bindCount)++;
         dummyBinding++;
     }
     if (!(covered & (1u << RLVK_ATTRIB_INSTANCE_TX)) && (shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX] >= 0))
     {
-#if defined(__APPLE__)
-        u32 stride = 44;
-#else
-        u32 stride = 0;
-#endif
         u32 base = (u32)shader->attribLocs[RLVK_ATTRIB_INSTANCE_TX];
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = dummyBinding, .stride = stride, .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
+        binds[*bindCount] = rlvkDefaultBinding(dummyBinding, 0);
+        binds[*bindCount].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
         for (u32 c = 0; c < 4; c++)
             attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = base + c, .binding = dummyBinding, .format = VK_FORMAT_R32G32B32A32_SFLOAT};
         (*bindCount)++;
@@ -465,9 +474,9 @@ static void rlvkBuildVertexInput(const rlvkPipelineKey *key,
     bool hasColor = (key->vertexLayout & RLVK_VLAYOUT_MESH_COLOR) != 0;
 
     binds[0] = (VkVertexInputBindingDescription){.binding = 0, .stride = 3 * sizeof(f32), .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
-    binds[1] = (VkVertexInputBindingDescription){.binding = 1, .stride = hasUV ? 2 * (u32)sizeof(f32) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
-    binds[2] = (VkVertexInputBindingDescription){.binding = 2, .stride = hasNormal ? 3 * (u32)sizeof(f32) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
-    binds[3] = (VkVertexInputBindingDescription){.binding = 3, .stride = hasColor ? 4 * (u32)sizeof(unsigned char) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+    binds[1] = rlvkDefaultBinding(1, hasUV ? 2 * (u32)sizeof(f32) : 0u);
+    binds[2] = rlvkDefaultBinding(2, hasNormal ? 3 * (u32)sizeof(f32) : 0u);
+    binds[3] = rlvkDefaultBinding(3, hasColor ? 4 * (u32)sizeof(unsigned char) : 0u);
     *bindCount = 4;
 
     if (shader->attribLocs[RLVK_ATTRIB_POSITION] >= 0)
@@ -497,11 +506,11 @@ static void rlvkBuildVertexInput(const rlvkPipelineKey *key,
     if (key->vertexLayout & (RLVK_VLAYOUT_MESH_BONES | RLVK_VLAYOUT_MESH_BONES_DUMMY))
     {
         bool realBones = (key->vertexLayout & RLVK_VLAYOUT_MESH_BONES) != 0;
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = nextBinding, .stride = realBones ? 4u : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+        binds[*bindCount] = rlvkDefaultBinding(nextBinding, realBones ? 4u : 0u);
         attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEIDS], .binding = nextBinding, .format = VK_FORMAT_R8G8B8A8_USCALED};
         (*bindCount)++;
         nextBinding++;
-        binds[*bindCount] = (VkVertexInputBindingDescription){.binding = nextBinding, .stride = realBones ? 4 * (u32)sizeof(f32) : 0u, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+        binds[*bindCount] = rlvkDefaultBinding(nextBinding, realBones ? 4 * (u32)sizeof(f32) : 0u);
         attrs[(*attrCount)++] = (VkVertexInputAttributeDescription){.location = (u32)shader->attribLocs[RLVK_ATTRIB_BONEWEIGHTS], .binding = nextBinding, .format = VK_FORMAT_R32G32B32A32_SFLOAT};
         (*bindCount)++;
         nextBinding++;
@@ -688,6 +697,8 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewar
             (k->colorFormats[0] == key->colorFormats[0]) &&
             (memcmp(k, key, sizeof(rlvkPipelineKey)) == 0))
         {
+            if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+                s_profileOps.pipelineHits++;
             if (prewarm)
                 *prewarm = RLVK_PREWARM_PIPELINE_HIT;
             return RLVK.pipelines[i].pipeline;
@@ -703,7 +714,14 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewar
         return VK_NULL_HANDLE;
     }
 
+    bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
+    f64 start = profile ? rlvkProfileNow() : 0;
     VkPipeline pipeline = rlvkBuildPipeline(key);
+    if (profile)
+    {
+        s_profileOps.pipelineBuilds++;
+        s_profileOps.graphicsMs += rlvkProfileNow() - start;
+    }
     if (pipeline == VK_NULL_HANDLE)
         return VK_NULL_HANDLE;
 
@@ -863,7 +881,11 @@ static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, 
 {
     if (s_pipelineFastValid && (RLVK.State.stateGeneration == s_lastGeneration) &&
         (shaderSlot == s_lastShaderSlot) && (vertexLayout == s_lastVertexLayout) && (topology == s_lastTopology))
+    {
+        if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
+            s_profileOps.pipelineFast++;
         return true;
+    }
 
     const rlvkPipelineKey key = rlvkCurrentPipelineKey(topology, vertexLayout, shaderSlot);
     VkPipeline pipeline = rlvkGetPipeline(&key, NULL);

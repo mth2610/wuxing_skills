@@ -2912,6 +2912,8 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
                               uint64_t wardrobeEpoch, ModularPreparedMeshFn visit, void *userData)
 {
     if (s_state == GAME_DEFEAT || !CharacterModel_IsLoaded()) return;
+    if (s_chapterPrewarmed || s_chapterActive)
+        BaiDauEpisode_PrewarmPipelines(wardrobeEpoch, visit, userData);
 
     for (int i = 0; i < MAX_AGENTS; i++) {
         const Agent *a = Entity_GetAgent(i);
