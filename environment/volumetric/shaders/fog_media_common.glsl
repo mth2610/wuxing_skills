@@ -66,6 +66,18 @@ float FogPhiTau(float tau) {
 uniform vec2 u_fogWindTravel;
 uniform float u_layerVariation;
 
+// Fast 4-corner 2D value noise for horizontal-only mist layers (half the hash cost of 3D).
+float FogValueNoise2D(vec2 p, float seed) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec4 ix = i.xxxx + vec4(0.0, 1.0, 0.0, 1.0);
+    vec4 iy = i.yyyy + vec4(0.0, 0.0, 1.0, 1.0);
+    vec4 h = FogHash31x4(ix, iy, vec4(seed));
+    vec2 mx = mix(h.xz, h.yw, u.x);
+    return mix(mx.x, mx.y, u.y);
+}
+
 // Preserve the analytic vertical integral and vary only the horizontal
 // density. A fixed midpoint avoids jittering the bank when shadow rays move.
 float FogLayerModulation(vec3 a, vec3 b) {
@@ -76,10 +88,17 @@ float FogLayerModulation(vec3 a, vec3 b) {
     if (broad <= 0.0) return 1.0;
     float fine = 1.0 - smoothstep(4.0, 16.0, width);
     vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * xz;
-    float banks = FogValueNoise3D(vec3(q * vec2(0.028, 0.049), 5.37));
-    float wisps = FogValueNoise3D(vec3(q * vec2(0.082, 0.182), 17.8));
+    float banks = FogValueNoise2D(q * vec2(0.028, 0.049), 5.37);
+    float wisps = (fine > 0.02) ? FogValueNoise2D(q * vec2(0.082, 0.182), 17.8) : 0.5;
     float field = banks + 0.48 * fine * (wisps - 0.5);
     return 1.0 + u_layerVariation * broad * (1.8 * smoothstep(0.19, 0.81, field) - 0.9);
+}
+
+// Shared world-space wind-mist wisp field (mode == 6): 4-corner 2D noise with
+// diagonal height shear halves hash ALU vs 3D noise on thin horizontal mist banks.
+float FogWindWisp3D(vec3 worldPos, float speed, float scale, float distToCam) {
+    vec2 p = worldPos.xz - u_fogWindTravel * speed + vec2(worldPos.y * 0.45, -worldPos.y * 0.35);
+    return smoothstep(0.25, 0.75, FogValueNoise2D(p * scale, 11.7));
 }
 
 // P2.2 Dual-Phase Inverse Domain Warping — coherent temporal evolution without stretching or flicker.
@@ -90,14 +109,11 @@ float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 a
     float speed = advParams.y;
     float scale = max(advParams.z, 0.05);
     float strength = clamp(advParams.w, 0.0, 1.0);
-    float lod = 1.0 - smoothstep(18.0, 55.0, distToCam);
+    float lod = 1.0 - smoothstep(14.0, 42.0, distToCam);
     if (mode == 6) {
         // One world-space field shared by the entire bank, regardless of
         // which overlapping ellipsoid is currently being integrated.
-        vec3 p = worldPos;
-        p.xz -= u_fogWindTravel * speed;
-        p.y *= 2.5;
-        float wisps = smoothstep(0.25, 0.75, FogFbm3D(p * scale, lod));
+        float wisps = FogWindWisp3D(worldPos, speed, scale, distToCam);
         return mix(1.0, 0.35 + 1.30 * wisps, strength);
     }
 

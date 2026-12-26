@@ -13,11 +13,12 @@ RockWeather RockSampleWeather(vec3 p, vec3 dx, vec3 dy)
                            0.00,  0.80, -0.60,
                            0.60,  0.48,  0.64);
     float footprintSq = max(dot(dx, dx), dot(dy, dy));
-    float mineral = vnoise3(turn * p + vec3(2.8, 17.1, 5.2));
-    float wear = vnoise3(transpose(turn) * p * 3.73 + vec3(12.4, 7.8, 31.6));
-    // Fade unresolved variation towards its mean, including on grazing faces.
+    float mineralVis = 1.0 - smoothstep(0.09, 0.64, footprintSq);
     float visibility = 1.0 - smoothstep(0.0064, 0.046, footprintSq);
-    return RockWeather(mix(mineral, 0.5, smoothstep(0.09, 0.64, footprintSq)),
+    float mineral = (mineralVis > 0.001) ? vnoise3(turn * p + vec3(2.8, 17.1, 5.2)) : 0.5;
+    float wear = (visibility > 0.001) ? vnoise3(transpose(turn) * p * 3.73 + vec3(12.4, 7.8, 31.6)) : 0.5;
+    // Fade unresolved variation towards its mean, including on grazing faces.
+    return RockWeather(mix(0.5, mineral, mineralVis),
                        mix(0.5, wear, visibility), visibility);
 }
 

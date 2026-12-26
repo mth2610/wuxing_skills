@@ -147,9 +147,9 @@ void main()
     fragTexCoord = bladeSurfaceUV;
 
     // Receiver shading uses Euclidean distance, not the macro-warped LOD metric.
-    // Keep the existing 1m guard beyond the 40m shadow fade envelope.
+    // Match FoliageShadowVisibility's 30m cutoff (+1m guard).
     vec3 shadowViewDelta = world - u_viewPos;
-    if (dot(shadowViewDelta, shadowViewDelta) <= 41.0 * 41.0) {
+    if (dot(shadowViewDelta, shadowViewDelta) <= 31.0 * 31.0) {
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;
         v_staticLightSpace = u_staticLightVP * world4;

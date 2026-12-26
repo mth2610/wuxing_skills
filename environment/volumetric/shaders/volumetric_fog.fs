@@ -86,12 +86,14 @@ float HenyeyGreenstein(float cosTheta, float g) {
 }
 
 // Shadow factor from directional shadow map (1.0 = lit, 0.0 = shadowed)
-float SampleShadowLS(sampler2D shadowMap, vec4 posLS) {
+float SampleShadowLS(sampler2D shadowMap, vec4 posLS, out bool inBounds) {
+    inBounds = false;
     if (posLS.w <= 0.00001) return 1.0;
     vec3 proj = posLS.xyz / posLS.w * 0.5 + 0.5;
     if (proj.z < 0.0 || proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
         return 1.0;
     }
+    inBounds = true;
     float shadowDepth = textureLod(shadowMap, proj.xy, 0.0).r;
     return (proj.z <= shadowDepth + 0.0015) ? 1.0 : 0.0;
 }
@@ -150,7 +152,11 @@ float LocalFade(vec3 pos, float t, float ignoreFocus) {
 }
 // Two-point Gaussian quadrature over the clipped interval; narrow volumes
 // cannot be missed simply because their centre lies between march samples.
+// Advection noise is evaluated once at segment midpoint, and shared world-space
+// wind mist (mode == 6) is cached once per raymarch step across overlapping volumes.
 void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
+                       vec3 stepSamplePos, float stepSampleT,
+                       inout bool hasWindCache, inout vec2 windCacheKey, inout float windCacheWisp,
                        out float outSigmaS, out float outSigmaA, out vec3 outEmit) {
     outSigmaS = 0.0;
     outSigmaA = 0.0;
@@ -158,30 +164,72 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
     float len = span.y - span.x;
     if (len <= 0.0) return;
     float mid = (span.x + span.y) * 0.5;
+    float ignoreFocus = u_volOptics[i].w;
+    vec4 advP = u_volAdvect[i];
+    bool isWindMist = (advP.x > 5.5 && advP.x < 6.5);
+    float baseDen = max(u_volExtentsDense[i].w, 0.0);
+    float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
+    float absorbExtra = max(u_volOptics[i].y, 0.0);
+    bool hasVolEmit = max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5;
+
+    // Broad soft-edge wind mist volumes (e.g. 24m river mist banks) vary smoothly across a
+    // raymarch step; single midpoint integration halves LocalWeight+LocalFade ALU cleanly.
+    if (isWindMist && !hasVolEmit && u_carverCount <= 0) {
+        vec3 pm = origin + dir * mid;
+        float wm = LocalWeight(i, pm) * LocalFade(pm, mid, ignoreFocus);
+        if (wm <= 0.00001) return;
+        float advMid = 1.0;
+        if (advP.w > 0.001) {
+            float spd = advP.y;
+            float scl = max(advP.z, 0.05);
+            if (!hasWindCache || abs(windCacheKey.x - spd) > 1e-4 || abs(windCacheKey.y - scl) > 1e-4) {
+                windCacheWisp = FogWindWisp3D(stepSamplePos, spd, scl, stepSampleT);
+                windCacheKey = vec2(spd, scl);
+                hasWindCache = true;
+            }
+            advMid = mix(1.0, 0.35 + 1.30 * windCacheWisp, clamp(advP.w, 0.0, 1.0));
+        }
+        float tauBase = len * max(baseDen * wm * advMid, 0.0);
+        outSigmaS = tauBase * albedo;
+        outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
+        return;
+    }
+
     float offset = len * 0.2886751346;
     float a = mid - offset, b = mid + offset;
     vec3 pa = origin + dir * a, pb = origin + dir * b;
-    float ignoreFocus = u_volOptics[i].w;
     float wa = LocalWeight(i, pa) * LocalFade(pa, a, ignoreFocus);
     float wb = LocalWeight(i, pb) * LocalFade(pb, b, ignoreFocus);
-    float advA = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, a) : 1.0;
-    float advB = (u_volAdvect[i].x > 0.5) ? FogAdvectModulation(pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, u_volAdvect[i], u_volTime, b) : 1.0;
-    float baseDen = max(u_volExtentsDense[i].w, 0.0);
-    float rawA = max(baseDen * wa * advA, 0.0);
-    float rawB = max(baseDen * wb * advB, 0.0);
+    float advMid = 1.0;
+    if (advP.x > 0.5 && advP.w > 0.001) {
+        int advMode = int(advP.x + 0.5);
+        if (advMode == 6) {
+            float spd = advP.y;
+            float scl = max(advP.z, 0.05);
+            if (!hasWindCache || abs(windCacheKey.x - spd) > 1e-4 || abs(windCacheKey.y - scl) > 1e-4) {
+                windCacheWisp = FogWindWisp3D(stepSamplePos, spd, scl, stepSampleT);
+                windCacheKey = vec2(spd, scl);
+                hasWindCache = true;
+            }
+            advMid = mix(1.0, 0.35 + 1.30 * windCacheWisp, clamp(advP.w, 0.0, 1.0));
+        } else {
+            vec3 pm = origin + dir * mid;
+            advMid = FogAdvectModulation(pm, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, advP, u_volTime, mid);
+        }
+    }
+    float rawA = max(baseDen * wa * advMid, 0.0);
+    float rawB = max(baseDen * wb * advMid, 0.0);
     float dA = u_carverCount > 0 ? FogApplyCarvers(pa, rawA) : rawA;
     float dB = u_carverCount > 0 ? FogApplyCarvers(pb, rawB) : rawB;
     float tauBase = 0.5 * len * (dA + dB);
-    float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
-    float absorbExtra = max(u_volOptics[i].y, 0.0);
     outSigmaS = tauBase * albedo;
     outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
-    if (max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5) {
+    if (hasVolEmit) {
         int eProf = int(u_volEmit[i].a + 0.5);
         float carveA = (u_carverCount > 0 && rawA > 1e-6) ? clamp(dA / rawA, 0.0, 1.4) : 1.0;
         float carveB = (u_carverCount > 0 && rawB > 1e-6) ? clamp(dB / rawB, 0.0, 1.4) : 1.0;
-        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advA) * carveA;
-        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advB) * carveB;
+        vec3 eA = FogEvalEmission(u_volEmit[i].rgb, eProf, pa, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wa, advMid) * carveA;
+        vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advMid) * carveB;
         outEmit = 0.5 * len * (eA + eB);
     }
 }
@@ -216,10 +264,16 @@ void main() {
     int localCount = clamp(u_volumeCount,0,8);
     vec2 localSpans[8];
     int hitMask = 0;
+    float localMinT = 1e9;
+    float localMaxT = -1e9;
     if (rayMayHitVolumes) {
         for (int i=0; i<localCount; ++i) {
             localSpans[i] = LocalInterval(i,rayOrigin,rayDir,marchStart,rayDist);
-            if (localSpans[i].y > localSpans[i].x) hitMask |= (1 << i);
+            if (localSpans[i].y > localSpans[i].x) {
+                hitMask |= (1 << i);
+                localMinT = min(localMinT, localSpans[i].x);
+                localMaxT = max(localMaxT, localSpans[i].y);
+            }
         }
     }
     float frameFade = 1.0;
@@ -288,7 +342,7 @@ void main() {
             if (u_sigmoidEnabled > 0.5) {
                 layer = FogMeanLayerDensity(rayOrigin.y + rayDir.y * t0,
                                             rayOrigin.y + rayDir.y * t1, u_sigmoidParams);
-                if (u_layerVariation > 0.0)
+                if (u_layerVariation > 0.0 && layer > 0.0001)
                     layer *= FogLayerModulation(rayOrigin + rayDir * t0, rayOrigin + rayDir * t1);
             }
             float rawGlobalDen = (globalDensity * heightCoeff + frameFade * layer) * fade;
@@ -300,13 +354,19 @@ void main() {
         vec3 weightedColor = u_fogColor * globalTau;
         vec3 stepEmit = vec3(0.0);
         float weightedT = t * globalTau;
-        if (hitMask != 0) {
+        if (hitMask != 0 && t1 > localMinT && t0 < localMaxT) {
+            bool hasWindCache = false;
+            vec2 windCacheKey = vec2(0.0);
+            float windCacheWisp = 0.0;
             for (int j=0;j<localCount;++j) {
                 if ((hitMask & (1<<j)) == 0) continue;
                 vec2 span = vec2(max(t0,localSpans[j].x),min(t1,localSpans[j].y));
+                if (span.y <= span.x) continue;
                 float segS, segA;
                 vec3 segE;
-                LocalSegmentMedia(j, rayOrigin, rayDir, span, segS, segA, segE);
+                LocalSegmentMedia(j, rayOrigin, rayDir, span, samplePos, t,
+                                  hasWindCache, windCacheKey, windCacheWisp,
+                                  segS, segA, segE);
                 scatterTau += segS;
                 absorbTau += segA;
                 weightedColor += u_volColorSoft[j].rgb * segS;
@@ -322,10 +382,15 @@ void main() {
         float lightT = (opticalThickness > 0.000001) ? (weightedT / opticalThickness) : t;
         float shadow = 1.0;
         if (directEnabled && scatterTau > 0.000001) {
+            bool inDyn = false;
             if (u_shadowEnabled > 0.5)
-                shadow = SampleShadowLS(u_shadowMap,camPosLS+rayDirLS*lightT);
-            if (shadow > 0.0 && u_staticShadowEnabled > 0.5)
-                shadow = min(shadow,SampleShadowLS(u_staticShadowMap,staticCamPosLS+staticRayDirLS*lightT));
+                shadow = SampleShadowLS(u_shadowMap, camPosLS + rayDirLS * lightT, inDyn);
+            // Dynamic cascade already includes all static casters inside its bounds;
+            // only sample the 16 MB static shadow map outside dynamic coverage.
+            if (!inDyn && shadow > 0.0 && u_staticShadowEnabled > 0.5) {
+                bool inStat = false;
+                shadow = min(shadow, SampleShadowLS(u_staticShadowMap, staticCamPosLS + staticRayDirLS * lightT, inStat));
+            }
         }
         // Radiance calculation: warm golden sunlight in-scattering + luminous morning sky ambient
         vec3 directTerm = sunlight * shadow;

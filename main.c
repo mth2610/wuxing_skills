@@ -3340,13 +3340,36 @@ int main(int argc, char **argv) {
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
             rlvkPassBegin("HiZ+CS+SSR+SSGI");
 #endif
-            HiZ_Build(curLinearDepth);
-            ContactShadows_Build(curLinearDepth, camera, Vector3Negate(Environment_GetSunDirection()));
             Texture2D curColor = SceneTargets_GetSceneTexture();
             Texture2D gbufNrm  = SceneTargets_GetGBufferNormalRM();
             Texture2D gbufVel  = SceneTargets_GetGBufferVelocity();
-            SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
-            SSGI_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
+            // 4-frame staggered cadence once history is warm:
+            //   slot 0: HiZ(2 mips) + SSR (0.84 temporal blend)
+            //   slot 1: ContactShadows (5-step raymarch)
+            //   slot 2: SSGI (0.88 temporal blend)
+            //   slot 3: breathing frame (reuses warm temporal targets; zero extra compute barriers)
+            static unsigned int s_ssInterleave = 0;
+            const unsigned int slot = s_ssInterleave & 3u;
+            const bool runSsrThisFrame  = !SSR_HasValidHistory()  || (slot == 0u);
+            const bool runCsThisFrame   = !ContactShadows_HasValidResult() || (slot == 1u);
+            const bool runSsgiThisFrame = !SSGI_HasValidHistory() || (slot == 2u);
+            s_ssInterleave++;
+            if (runCsThisFrame) {
+                ContactShadows_Build(curLinearDepth, camera, Vector3Negate(Environment_GetSunDirection()));
+            } else {
+                ContactShadows_KeepActiveFromHistory();
+            }
+            if (runSsrThisFrame) {
+                HiZ_BuildMaxMips(curLinearDepth, 2);
+                SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
+            } else {
+                SSR_KeepActiveFromHistory();
+            }
+            if (runSsgiThisFrame) {
+                SSGI_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
+            } else {
+                SSGI_KeepActiveFromHistory();
+            }
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
             rlvkPassEnd();
 #endif
@@ -3444,12 +3467,21 @@ int main(int argc, char **argv) {
        spell cannot drive the exposure applied to itself.
        Stray swapchain ClearBackground(BLACK) removed: PostFX_Draw overwrites
        100% of swapchain pixels with blending disabled. */
-    SceneTargets_UpdateExposure(dt, 0.18f, 0.10f, 2.5f, 0.8f);
-    {
-        Texture2D bgLumaTex = SceneTargets_GetBackgroundLuma();
-        if (bgLumaTex.id != 0) {
-            ExposureHistogram_Update(bgLumaTex, dt, 0.18f, 0.8f, 2.5f);
+    if (ExposureHistogram_IsReady() && GfxQuality_Get() >= GFX_HIGH) {
+        static unsigned long long s_lastHistLumaSerial = 0;
+        static float s_histAccumDt = 0.0f;
+        Texture2D bgLumaTex = SceneTargets_GetPostBackgroundLuma();
+        unsigned long long lumaSerial = SceneTargets_GetBackgroundLumaSerial();
+        s_histAccumDt = fminf(s_histAccumDt + dt, 0.25f);
+        // Run histogram on first capture and every 2nd bgLuma capture (~8-10 Hz smooth eye adaptation).
+        if (bgLumaTex.id != 0 &&
+            (s_lastHistLumaSerial == 0 || (lumaSerial >= s_lastHistLumaSerial + 2))) {
+            ExposureHistogram_Update(bgLumaTex, s_histAccumDt, 0.18f, 0.8f, 2.5f);
+            s_lastHistLumaSerial = lumaSerial;
+            s_histAccumDt = 0.0f;
         }
+    } else {
+        SceneTargets_UpdateExposure(dt, 0.18f, 0.10f, 2.5f, 0.8f);
     }
     if (benchmarkVisible) profileTime[8] = GetTime();
     PASS_MARK("exposure");

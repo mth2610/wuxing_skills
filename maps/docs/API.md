@@ -259,9 +259,10 @@ bool MapProp_SetCloudSeaGroundBoundary(MapCloudSea *cloud,
     const MapGroundSurface *ground, float contourHeight, const MapBoundaryMistStyle *style);
 void MapProp_UnloadCloudSea(MapCloudSea *cloud);
 
-// Opt-in far-depth sky
-typedef struct { Model model; Shader shader; int sunLoc, skyLoc, hazeLoc, colorLoc; bool ready; int nightLoc, moonLoc; float nightFloor, moonOcclusion; } MapSkyDome;
+// Opt-in far-depth sky (with optional Vulkan compute panorama cache via MapProp_PrepareSkyDome)
+typedef struct { Model model; Shader shader; int sunLoc, skyLoc, hazeLoc, colorLoc; bool ready; int nightLoc, moonLoc; float nightFloor, moonOcclusion; int cumulusLoc; float cumulus; /* + cached uniform locs & 1024x512 RGBA16F baked panorama */ } MapSkyDome;
 MapSkyDome MapProp_CreateSkyDome(void);
+void MapProp_PrepareSkyDome(MapSkyDome *sky);
 void MapProp_DrawSkyDome(const MapSkyDome *sky);
 void MapProp_UnloadSkyDome(MapSkyDome *sky);
 ```

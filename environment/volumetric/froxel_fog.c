@@ -9,6 +9,7 @@
 #include "raymath.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 extern unsigned int rlvkLoadTexture3D(int width, int height, int depth, int format, int mipmaps) __attribute__((weak));
@@ -28,6 +29,8 @@ static unsigned int s_temporalComp = 0;
 static unsigned int s_scatterComp  = 0;
 
 static bool s_ready = false;
+static bool s_volumesAllocated = false;
+static bool s_consumerRequested = false;
 static bool s_activeThisFrame = false;
 static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
 
@@ -53,6 +56,39 @@ static unsigned int FF_LoadCompute(const char *path)
     return rlLoadShaderProgramCompute(cs);
 }
 
+static bool FF_EnsureVolumes(void)
+{
+    if (s_volumesAllocated) return true;
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    int fmt = RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+    // Use compact 128x72x48 on HIGH and full 160x90x64 on ULTRA
+    s_gridX = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_X : 128;
+    s_gridY = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_Y : 72;
+    s_gridZ = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_Z : 48;
+
+    unsigned int m0 = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
+    unsigned int m1 = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
+    unsigned int sc = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
+    if (!m0 || !m1 || !sc) {
+        if (m0) rlUnloadTexture(m0);
+        if (m1) rlUnloadTexture(m1);
+        if (sc) rlUnloadTexture(sc);
+        return false;
+    }
+
+    s_mediaVol[0] = (Texture2D){.id = m0, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
+    s_mediaVol[1] = (Texture2D){.id = m1, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
+    s_scatterVol  = (Texture2D){.id = sc, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
+    s_histIdx = 0;
+    s_historyValid = false;
+    s_volumesAllocated = true;
+    TraceLog(LOG_INFO, "FROXEL_FOG: 3D volumetric grid allocated (%dx%dx%d RGBA16F)", s_gridX, s_gridY, s_gridZ);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void FroxelFog_Init(void)
 {
     FroxelFog_Shutdown();
@@ -72,29 +108,10 @@ void FroxelFog_Init(void)
         return;
     }
 
-    // Use compact 128x72x48 on HIGH and full 160x90x64 on ULTRA
-    s_gridX = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_X : 128;
-    s_gridY = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_Y : 72;
-    s_gridZ = (GfxQuality_Get() >= GFX_ULTRA) ? FROXEL_GRID_Z : 48;
-
-    unsigned int m0 = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
-    unsigned int m1 = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
-    unsigned int sc = rlvkLoadTexture3D(s_gridX, s_gridY, s_gridZ, fmt, 1);
-    if (!m0 || !m1 || !sc) {
-        if (m0) rlUnloadTexture(m0);
-        if (m1) rlUnloadTexture(m1);
-        if (sc) rlUnloadTexture(sc);
-        FroxelFog_Shutdown();
-        return;
-    }
-
-    s_mediaVol[0] = (Texture2D){.id = m0, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
-    s_mediaVol[1] = (Texture2D){.id = m1, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
-    s_scatterVol  = (Texture2D){.id = sc, .width = s_gridX, .height = s_gridY, .mipmaps = 1, .format = fmt};
-    s_histIdx = 0;
-    s_historyValid = false;
+    const char *envForce = getenv("WUXING_FROXEL_FORCE");
+    s_consumerRequested = (envForce != NULL && atoi(envForce) != 0);
     s_ready = true;
-    TraceLog(LOG_INFO, "FROXEL_FOG: 3D volumetric grid ready (%dx%dx%d RGBA16F)", s_gridX, s_gridY, s_gridZ);
+    if (s_consumerRequested) FF_EnsureVolumes();
 #endif
 }
 
@@ -109,6 +126,8 @@ void FroxelFog_Shutdown(void)
     if (s_temporalComp)   { rlUnloadShaderProgram(s_temporalComp); s_temporalComp = 0; }
     if (s_scatterComp)    { rlUnloadShaderProgram(s_scatterComp);  s_scatterComp = 0; }
     s_ready = false;
+    s_volumesAllocated = false;
+    s_consumerRequested = false;
     s_activeThisFrame = false;
     s_historyValid = false;
 }
@@ -117,8 +136,11 @@ void FroxelFog_Update(Camera3D camera, float nearPlane, float farPlane)
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || !FroxelFog_IsEnabled() || !VolumetricFog_IsEnabled() || Fog_GetRenderMode() == FOG_MODE_OFF)
+    // Skip 3-pass 3D compute dispatch (921k voxels) when no shader consumes u_froxelFogTex.
+    if (!s_ready || !s_consumerRequested || !FroxelFog_IsEnabled() ||
+        !VolumetricFog_IsEnabled() || Fog_GetRenderMode() == FOG_MODE_OFF)
         return;
+    if (!FF_EnsureVolumes()) return;
 
     s_nearP = (nearPlane > 0.1f) ? nearPlane : 1.0f;
     s_farP  = (farPlane > s_nearP + 10.0f) ? farPlane : 180.0f;
@@ -257,6 +279,7 @@ Vector4 FroxelFog_GetDepthParams(void)
 void FroxelFog_BindToShader(Shader sh)
 {
     if (!sh.id || sh.id == rlGetShaderIdDefault()) return;
+    s_consumerRequested = true;
     float en = FroxelFog_IsActive() ? 1.0f : 0.0f;
     int locEn = GetShaderLocation(sh, "u_froxelFogEnabled");
     if (locEn >= 0) SetShaderValue(sh, locEn, &en, SHADER_UNIFORM_FLOAT);

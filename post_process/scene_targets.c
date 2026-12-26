@@ -16,7 +16,10 @@
 #define SOFT_PARTICLE_SCENE_FAR 1000.0f
 
 #if defined(GRAPHICS_API_VULKAN)
+#define SCENE_PIXELFORMAT_R11G11B10F 101
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
+extern bool rlvkFormatSupportsColorAttachment(int rlFormat) __attribute__((weak));
+extern bool rlvkFormatSupportsLinearFilter(int rlFormat) __attribute__((weak));
 #endif
 
 static RenderTexture2D renderTex;
@@ -366,11 +369,26 @@ static bool SceneTargets_CreateSizedTargets(int width, int height)
 {
   rlDrawRenderBatchActive();
   const bool forceLdr = getenv("WUXING_NO_HDR") != NULL;
-  const int formats[] = {RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16,
-                         RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+  const char *probePrefix = getenv("WUXING_VFX_PROBE_PREFIX");
+  const bool forceRgba16f = getenv("WUXING_FORCE_RGBA16F") != NULL ||
+                            (probePrefix != NULL && probePrefix[0] != '\0');
+  int formats[3];
+  int fmtCount = 0;
+  if (!forceLdr) {
+#if defined(GRAPHICS_API_VULKAN)
+    if (!forceRgba16f && rlvkFormatSupportsColorAttachment && rlvkFormatSupportsLinearFilter &&
+        rlvkFormatSupportsColorAttachment(SCENE_PIXELFORMAT_R11G11B10F) &&
+        rlvkFormatSupportsLinearFilter(SCENE_PIXELFORMAT_R11G11B10F)) {
+      formats[fmtCount++] = SCENE_PIXELFORMAT_R11G11B10F;
+    }
+#endif
+    formats[fmtCount++] = RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+  }
+  formats[fmtCount++] = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+
   RenderTexture2D next = {0};
   bool sampled = false;
-  for (int i = forceLdr ? 1 : 0; i < 2 && !TargetValid(next); ++i) {
+  for (int i = 0; i < fmtCount && !TargetValid(next); ++i) {
     next = LoadSceneTarget(width, height, formats[i], true, true);
     sampled = TargetValid(next);
     if (!sampled) next = LoadSceneTarget(width, height, formats[i], true, false);
@@ -383,7 +401,7 @@ static bool SceneTargets_CreateSizedTargets(int width, int height)
   renderTex = next;
   s_targetWidth = width;
   s_targetHeight = height;
-  s_hdrActive = next.texture.format == formats[0];
+  s_hdrActive = (next.texture.format != RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
   s_depthTextureActive = sampled;
   ConfigureTarget(renderTex, TEXTURE_FILTER_BILINEAR);
   if (sampled) {
@@ -411,8 +429,8 @@ static bool SceneTargets_CreateSizedTargets(int width, int height)
 #if defined(GRAPHICS_API_VULKAN)
   if (sampled) s_depthSampleOnDemand = rlvkSetFramebufferDepthSampleOnDemand(renderTex.id, true);
 #endif
-  TraceLog(LOG_INFO, "SceneTargets: %dx%d %s, depth sampling=%d, MSAA x%d", width, height,
-           s_hdrActive ? "HDR" : "LDR", sampled, s_sceneSamples);
+  TraceLog(LOG_INFO, "SceneTargets: %dx%d %s (fmt=%d), depth sampling=%d, MSAA x%d", width, height,
+           s_hdrActive ? "HDR" : "LDR", next.texture.format, sampled, s_sceneSamples);
   return true;
 }
 
@@ -491,6 +509,14 @@ int SceneTargets_GetWidth(void) { return s_targetWidth; }
 int SceneTargets_GetHeight(void) { return s_targetHeight; }
 
 bool SceneTargets_IsHDR(void) { return s_hdrActive; }
+
+int SceneTargets_GetColorFormat(void)
+{
+  if (renderTex.texture.id != 0 && renderTex.texture.format != 0)
+    return renderTex.texture.format;
+  return s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
+                     : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+}
 
 void SceneTargets_Unload(void)
 {
@@ -989,6 +1015,18 @@ Texture2D SceneTargets_GetBackgroundLuma(void)
   s_bgLumaIdleFrames = 0;
   s_vfxLumaIdleFrames = 0;
   return s_bgLumaValid && s_frameSerial - s_lumaSerial <= 1u ? s_bgLuma.texture : (Texture2D){0};
+}
+
+Texture2D SceneTargets_GetPostBackgroundLuma(void)
+{
+  if (s_bgLumaIdleFrames > BG_LUMA_KEEPALIVE_FRAMES) s_forceLuma = true;
+  s_bgLumaIdleFrames = 0;
+  return s_bgLumaValid && s_frameSerial - s_lumaSerial <= 1u ? s_bgLuma.texture : (Texture2D){0};
+}
+
+unsigned long long SceneTargets_GetBackgroundLumaSerial(void)
+{
+  return (unsigned long long)s_lumaSerial;
 }
 
 static void SceneTargets_PrimeExposure(void)

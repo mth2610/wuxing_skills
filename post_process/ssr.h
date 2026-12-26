@@ -23,5 +23,7 @@ void      SSR_SetEnabled(bool enabled);
 bool      SSR_IsEnabled(void);
 Texture2D SSR_GetTexture(void);
 bool      SSR_IsActive(void);
+bool      SSR_HasValidHistory(void);
+void      SSR_KeepActiveFromHistory(void);
 
 #endif // POST_PROCESS_SSR_H

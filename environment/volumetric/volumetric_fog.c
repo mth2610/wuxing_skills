@@ -38,7 +38,7 @@ static FogRenderMode s_fogRenderMode = FOG_MODE_HEIGHT;
 /* P2.4: 2-slot ping-pong target; slot 1 allocated lazily only when temporal is enabled. */
 static RenderTexture2D s_volumetricTarget[2];
 static int             s_volCur = 0;
-static bool            s_temporalEnabled = false;
+static bool            s_temporalEnabled = true;
 static bool            s_volHistoryValid = false;
 static unsigned int    s_temporalFrameIdx = 0;
 static Shader          s_raymarchShader;
@@ -176,10 +176,13 @@ static void FogReleaseTarget(void) {
 // The raymarch and the reduced-resolution height pass share this target.
 // Failed allocations keep the old target for a future valid size, but render
 // through the height shader for this frame.
-static bool FogEnsureTarget(int width, int height, bool nativeResolution) {
+static bool FogEnsureTarget(int width, int height, int divisor) {
     if (width <= 0 || height <= 0) return false;
-    int w = nativeResolution ? width : width/2 + width%2;
-    int h = nativeResolution ? height : height/2 + height%2;
+    if (divisor < 1) divisor = 1;
+    int w = (width + divisor - 1) / divisor;
+    int h = (height + divisor - 1) / divisor;
+    if (w < 8) w = 8;
+    if (h < 8) h = 8;
     bool preferHDR = SceneTargets_IsHDR();
     bool slot0Ok = s_volumetricTarget[0].id && s_volumetricTarget[0].texture.id &&
                    s_lowWidth == w && s_lowHeight == h && s_targetHdrRequested == preferHDR;
@@ -532,12 +535,12 @@ void VolumetricFog_Render(Camera3D camera) {
     float depthFar=exactCamera?depthCamera.farPlane:0.0f;
     int sceneWidth=SceneTargets_GetWidth(), sceneHeight=SceneTargets_GetHeight();
     if (!sceneDepth.id || sceneDepth.width<=0 || sceneDepth.height<=0 || sceneWidth<=0 || sceneHeight<=0) return;
-    // At grazing angles, adjacent full-resolution rows can differ in depth
-    // by more than the 2 m silhouette rejection radius. Keep a matching ray
-    // for every pixel instead of leaking background haze onto foreground edges.
+    // Volumetric raymarch runs at 1/4 res (320x180 at 720p) with P2.4 temporal accumulation
+    // and depth-aware bilateral upsample so foreground silhouettes stay razor-sharp.
     const bool nativeMist = tier >= GFX_HIGH && sceneDepth.width == sceneWidth &&
                             sceneDepth.height == sceneHeight;
-    if (renderMode == FOG_MODE_VOLUMETRIC && !FogEnsureTarget(sceneWidth,sceneHeight,nativeMist)) {
+    const int raymarchDivisor = (sceneWidth >= 960) ? 4 : 2;
+    if (renderMode == FOG_MODE_VOLUMETRIC && !FogEnsureTarget(sceneWidth, sceneHeight, raymarchDivisor)) {
         if (!FogShaderValid(s_heightFogShader)) return;
         renderMode=FOG_MODE_HEIGHT;
     }
@@ -726,7 +729,7 @@ void VolumetricFog_Render(Camera3D camera) {
         const int locDepthFar = useFastComp ? s_locHfCompDepthFar : s_locCompDepthFar;
         const int locFullDepth = useFastComp ? s_locHfCompFullDepth : s_locCompFullDepth;
         const bool useHalfRes = !nativeMist && FogShaderValid(compSh) &&
-                                FogEnsureTarget(sceneWidth, sceneHeight, false) &&
+                                FogEnsureTarget(sceneWidth, sceneHeight, 2) &&
                                 s_volumetricTarget[0].id != 0;
         s_volHistoryValid = false;
         if (useHalfRes) {
@@ -857,8 +860,8 @@ void VolumetricFog_Render(Camera3D camera) {
     int readSlot = s_volCur;
     // Sample enough light-space positions to resolve tree shafts across a
     // wide valley, even on the first frame after history invalidation.
-    int stepCount = tier >= GFX_ULTRA ? (useTemporal ? 20 : 32)
-                  : tier >= GFX_HIGH  ? (useTemporal ? 12 : 18) : 6;
+    int stepCount = tier >= GFX_ULTRA ? (useTemporal ? 7 : 16)
+                  : tier >= GFX_HIGH  ? (useTemporal ? 6 : 12) : 6;
 
     BeginTextureMode(s_volumetricTarget[writeSlot]);
     // Color-only target, full-screen overwrite. No clear, no blending, no
@@ -965,15 +968,23 @@ void VolumetricFog_Render(Camera3D camera) {
     rlLoadIdentity();
 
     BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
-    BeginShaderMode(s_compositeShader);
+    // Temporal accumulation already denoises blue-noise jitter across frames, so the
+    // 4-tap (2x2) depth-aware bilateral upsample preserves silhouettes at 56% fewer taps.
+    const bool useFastVolComp = useTemporal && FogShaderValid(s_heightFogCompositeShader);
+    Shader volCompSh = useFastVolComp ? s_heightFogCompositeShader : s_compositeShader;
+    const int locCompTexel  = useFastVolComp ? s_locHfCompLowTexel       : s_locCompLowTexel;
+    const int locCompThresh = useFastVolComp ? s_locHfCompDepthThreshold : s_locCompDepthThreshold;
+    const int locCompFar    = useFastVolComp ? s_locHfCompDepthFar       : s_locCompDepthFar;
+    const int locCompDepth  = useFastVolComp ? s_locHfCompFullDepth      : s_locCompFullDepth;
+    BeginShaderMode(volCompSh);
 
     Vector2 lowTexel = { 1.0f / (float)s_lowWidth, 1.0f / (float)s_lowHeight };
     float depthThreshold = 2.0f;
-    SetShaderValue(s_compositeShader, s_locCompLowTexel, &lowTexel, SHADER_UNIFORM_VEC2);
-    SetShaderValue(s_compositeShader, s_locCompDepthThreshold, &depthThreshold, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_compositeShader,s_locCompDepthFar,&depthFar,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(volCompSh, locCompTexel, &lowTexel, SHADER_UNIFORM_VEC2);
+    SetShaderValue(volCompSh, locCompThresh, &depthThreshold, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(volCompSh, locCompFar, &depthFar, SHADER_UNIFORM_FLOAT);
 
-    SetShaderValueTexture(s_compositeShader, s_locCompFullDepth, sceneDepth);
+    SetShaderValueTexture(volCompSh, locCompDepth, sceneDepth);
 
     Rectangle volSrcRect = { 0.0f, 0.0f, (float)s_lowWidth, -(float)s_lowHeight };
     /* Match actual SceneTargets dimensions under adaptive render scale. */

@@ -79,12 +79,14 @@ float MapSurfaceFbm2Oct(vec2 p)
 vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
-    float stand = (pxSize < 4.5) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053);
-    float brushVis = 1.0 - smoothstep(0.9, 2.2, pxSize);
+    float stand = (pxSize < 1.0)
+        ? ((pxSize < 0.35) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053))
+        : (0.500 * vnoise(q * 0.053) + 0.1875);
+    float brushVis = 1.0 - smoothstep(0.45, 1.15, pxSize);
     float brush = 0.4375;
     if (brushVis > 0.001) {
         vec2 bp = q * 0.38 + stand * 2.0;
-        float bRaw = (pxSize < 0.45) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
+        float bRaw = (pxSize < 0.25) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
         brush = mix(0.4375, bRaw, brushVis);
     }
     float clump = smoothstep(0.30, 0.64, stand * 0.68 + brush * 0.32);
@@ -151,7 +153,7 @@ void main()
     vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
     float footprint = max(axes.x, axes.y);
     float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
-    float cover = fbm2(p * 0.13) - 0.5;
+    float cover = (footprint < 0.08) ? (fbm2(p * 0.13) - 0.5) : (MapSurfaceFbm2Oct(p * 0.13) - 0.5);
     float speckle = (fine > 0.001) ? (vnoise(p * 3.4) - 0.5) : 0.0;
     vec2 bed = TerrainSedimentLod(p, fine > 0.001 || masks.b > 0.001);
     float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
@@ -161,7 +163,7 @@ void main()
     vec2 earthDx = dFdx(earthUV), earthDy = dFdy(earthUV);
     if (grains > 0.0)
         dirt = TerrainGrain(u_earthGrain, earthUV, earthDx, earthDy,
-                            smoothstep(0.23, 0.77, bed.x)) * grains;
+                            smoothstep(0.32, 0.68, bed.x)) * grains;
 #endif
     float breakup = 0.42 * cover + 0.26 * speckle * fine + 0.16 * grain
                   + 0.28 * (bed.y - 0.5) * fine + 0.30 * dirt;
@@ -208,7 +210,7 @@ void main()
     soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
     soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
 
-    float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
+    float chipDetail = 1.0 - smoothstep(0.018, 0.068, footprint);
     float shoulder = 4.0 * road * (1.0 - road);
     float roadMacroH = 0.0, roadMicroH = 0.0;
     if (road > 0.001 && regional < 0.999) {
@@ -284,7 +286,7 @@ void main()
     float grain = (detail > 0.001) ? textureGrad(texture0, grainUV, grainDx, grainDy).a : 0.765;
     float pxSize = max(length(dFdx(regP)), length(dFdy(regP)));
     float regFine = 1.0 - smoothstep(0.08, 0.35, pxSize);
-    float regCover = (regFine > 0.001) ? (fbm2(regP * 0.13) - 0.5) : 0.0;
+    float regCover = (regFine > 0.001) ? (MapSurfaceFbm2Oct(regP * 0.13) - 0.5) : 0.0;
     float regSpeckle = (regFine > 0.001) ? (vnoise(regP * 3.4) - 0.5) : 0.0;
     float relief;
     vec3 hillside = MapSurfaceHillsideLod(regP, pxSize, relief);
@@ -319,7 +321,7 @@ void main()
     vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
     float footprint = max(axes.x, axes.y);
     float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
-    float chipDetail = 1.0 - smoothstep(0.024, 0.11, footprint);
+    float chipDetail = 1.0 - smoothstep(0.018, 0.068, footprint);
     float wear = 1.0 - smoothstep(0.14, 0.48, footprint);
     float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
     vec2 earthUV = p / 2.4;
@@ -398,7 +400,8 @@ void main()
 #if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
-    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
+    if (pxSize < 0.85)
+        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
 #elif defined(MAP_SURFACE_APPROACH)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadMacroH, roadMicroH), chipDetail, 0.42);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
@@ -417,10 +420,18 @@ void main()
     float geomSunDot = dot(shadowNormal, u_surfaceLightDir);
     vec4 lightSpace = fragLightSpace;
     float coverage = 0.0;
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+    float surfDistSq = dot(fragPosition, fragPosition);
+#if defined(MAP_SURFACE_TERRAIN)
     float visibility = (geomSunDot > -0.15)
-        ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
-                                   u_surfaceLightDir, coverage)
+        ? MapShadowVisibilityCovLSFar(lightSpace, fragStaticLightSpace, shadowNormal,
+                                      u_surfaceLightDir, surfDistSq, coverage)
+        : 0.0;
+#elif defined(MAP_SURFACE_REGION)
+    float visibility = (geomSunDot > -0.15)
+        ? ((surfDistSq < 16900.0)
+            ? MapShadowVisibilityCovLSFar(lightSpace, fragStaticLightSpace, shadowNormal,
+                                          u_surfaceLightDir, surfDistSq, coverage)
+            : 1.0)
         : 0.0;
 #elif defined(MAP_SURFACE_TREE)
     vec3 biasNormal = blade && geomSunDot < 0.0 ? -shadowNormal : shadowNormal;
@@ -428,20 +439,31 @@ void main()
     float visibility = 0.0;
     if (blade || dot(litNormal, u_surfaceLightDir) > 0.0 || u_surfaceDebug != 0)
         visibility = MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, biasNormal,
-                                                  u_surfaceLightDir, dot(fragPosition, fragPosition));
+                                                  u_surfaceLightDir, surfDistSq);
 #else
     float visibility = (geomSunDot > 0.005)
-        ? MapShadowVisibilityCovLS(lightSpace, fragStaticLightSpace, shadowNormal,
-                                   u_surfaceLightDir, coverage) * smoothstep(0.005, 0.075, geomSunDot)
+        ? MapShadowVisibilityCovLSFar(lightSpace, fragStaticLightSpace, shadowNormal,
+                                      u_surfaceLightDir, surfDistSq, coverage) * smoothstep(0.005, 0.075, geomSunDot)
         : 0.0;
 #endif
-    float cloud = Environment_CloudVisibility(u_cloudNoise, surfaceWorld);
+    float cloud = (visibility > 0.001 || u_surfaceDebug == 7)
+        ? Environment_CloudVisibility(u_cloudNoise, surfaceWorld)
+        : 1.0;
     float shadow = visibility * cloud;
     float ndl = max(dot(litNormal, u_surfaceLightDir), 0.0);
     float up = clamp(dot(litNormal, u_surfaceUpView), -1.0, 1.0);
-    vec3 worldLitN = normalize(mat3(u_worldFromView) * litNormal);
+    vec3 worldLitN = vec3(0.0, 1.0, 0.0);
     vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
-    if (u_iblEnabled > 0.5) {
+#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
+    bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 2025.0);
+#else
+    bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 3600.0);
+#endif
+    if (evalSh9 || u_clusteredEnabled > 0.5) {
+        vec3 rawW = mat3(u_worldFromView) * litNormal;
+        worldLitN = rawW * inversesqrt(max(dot(rawW, rawW), 1e-8));
+    }
+    if (evalSh9) {
         vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
         hemi = mix(hemi, max(hemi * 0.65, shIrr), 0.40);
     }
@@ -468,21 +490,43 @@ void main()
         lightMul += hemi * 0.14;
     }
 #elif defined(MAP_SURFACE_TERRAIN)
-    vec3 halfVec = normalize(u_surfaceLightDir + toCam);
-    float wetSpec = pow(clamp(dot(litNormal, halfVec), 0.0, 1.0), 38.0) * wet * 0.20;
-    lightMul += direct * wetSpec * shadow;
-    float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);
-    float sheen = flooded * (0.09 + 0.61 * pow(grazing, 4.0));
-    vec3 reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
+    if (wet > 0.001 && shadow > 0.001) {
+        vec3 halfSum = u_surfaceLightDir + toCam;
+        vec3 halfVec = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8));
+        float nh = clamp(dot(litNormal, halfVec), 0.0, 1.0);
+        float nh2 = nh * nh;
+        float nh4 = nh2 * nh2;
+        float nh8 = nh4 * nh4;
+        float nh16 = nh8 * nh8;
+        float wetSpec = (nh16 * nh16 * nh4 * nh2) * wet * 0.20;
+        lightMul += direct * wetSpec * shadow;
+    }
+    float sheen = 0.0;
+    vec3 reflectedSky = vec3(0.0);
+    if (flooded > 0.001) {
+        float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);
+        float g2 = grazing * grazing;
+        sheen = flooded * (0.09 + 0.61 * (g2 * g2));
+        reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
+    }
     float steep = 1.0 - smoothstep(0.42, 0.78, up);
     color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float vertical = 1.0 - smoothstep(0.1, 0.65, abs(up));
     float damp = vertical * (1.0 - smoothstep(0.45, 1.25, surfaceWorld.y));
     color.rgb *= mix(vec3(1.0), vec3(0.70, 0.76, 0.77), damp);
-    float spec = clamp(dot(litNormal, normalize(u_surfaceLightDir + toCam)), 0.0, 1.0);
     float roof = smoothstep(2.6, 3.2, surfaceWorld.y) * max(up, 0.0);
-    lightMul += direct * shadow * mix(0.035 * pow(spec, 9.0), 0.18 * pow(spec, 34.0), roof);
+    float spec9 = 0.0;
+    if (shadow > 0.001) {
+        vec3 halfSum = u_surfaceLightDir + toCam;
+        float spec = clamp(dot(litNormal, halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8))), 0.0, 1.0);
+        float s2 = spec * spec;
+        float s4 = s2 * s2;
+        float s8 = s4 * s4;
+        spec9 = s8 * spec;
+        float s34 = (s8 * s8) * (s8 * s8) * s2;
+        lightMul += direct * shadow * mix(0.035 * spec9, 0.18 * s34, roof);
+    }
     if (u_stoneWeather > 0.001) {
         // Dressed stone (paving, plinths, well, lantern) shares the rock system's
         // continuous world-space field at the same scale, so moss/mineral patches
@@ -505,7 +549,7 @@ void main()
         stoneDebugMoss = mossMask;
         stoneDebugMineral = mineralMix;
         color.rgb = mix(color.rgb, weathered, u_stoneWeather);
-        lightMul += direct * shadow * pow(spec, 9.0) * 0.06 * u_stoneWeather * damp;
+        lightMul += direct * shadow * spec9 * 0.06 * u_stoneWeather * damp;
     }
 #endif
     finalColor = vec4(color.rgb * lightMul, color.a);
@@ -542,9 +586,11 @@ void main()
     }
 #endif
 #if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_TERRAIN)
-    float range = length(fragPosition);
-    float air = 1.0 - exp(-max(range - 65.0, 0.0) * 0.00155);
-    finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);
+    if (surfDistSq > 4225.0) {
+        float range = sqrt(surfDistSq);
+        float air = 1.0 - exp(-(range - 65.0) * 0.00155);
+        finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);
+    }
 #endif
     if (u_surfaceDebug != 0) {
         float slope = 1.0 - clamp(geomSunDot, 0.0, 1.0);

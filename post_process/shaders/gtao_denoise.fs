@@ -43,7 +43,7 @@ void main()
     vec2 lo = 0.5 * u_texelSize, hi = 1.0 - lo;
     vec2 uv = clamp((floor(fragTexCoord / u_texelSize) + 0.5) * u_texelSize, lo, hi);
     float z = textureLod(u_depthTex, uv, 0.0).r;
-    if (!ValidDepth(z) || z >= 140.0) { finalColor = vec4(1.0, 0.5, 1.0, 1.0); return; }
+    if (!ValidDepth(z) || z >= 64.0) { finalColor = vec4(1.0, 0.5, 1.0, 1.0); return; }
 
     vec4 centerTap = textureLod(texture0, uv, 0.0);
     float sumAO = SafeAO(centerTap.r) * 4.0;
@@ -54,9 +54,8 @@ void main()
     if (u_contactRadius > 0.0)
         tolerance = min(u_contactRadius, max(0.06, z * 0.009));
     float invTolerance = 1.0 / tolerance;
-    const vec2 offsets[8] = vec2[8](vec2(-1, 0), vec2(1, 0), vec2(0, -1), vec2(0, 1),
-                                     vec2(-1, -1), vec2(-1, 1), vec2(1, -1), vec2(1, 1));
-    for (int i = 0; i < 8; ++i) {
+    const vec2 offsets[4] = vec2[4](vec2(-1, 0), vec2(1, 0), vec2(0, -1), vec2(0, 1));
+    for (int i = 0; i < 4; ++i) {
         vec2 q = uv + offsets[i] * u_texelSize;
         if (any(lessThan(q, lo - 0.1 * u_texelSize)) || any(greaterThan(q, hi + 0.1 * u_texelSize))) continue;
         q = clamp(q, lo, hi);
@@ -65,7 +64,7 @@ void main()
         float x = abs(d - z) * invTolerance;
         if (x >= 1.0) continue;
         float w = 1.0 - x * x;
-        w = (i < 4 ? 2.0 : 1.0) * w * w;
+        w = 2.0 * w * w;
         vec4 tap = textureLod(texture0, q, 0.0);
         sumAO += SafeAO(tap.r) * w;
         sumBent += DenoiseOctDecode(tap.gb) * w;

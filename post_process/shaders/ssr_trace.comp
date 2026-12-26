@@ -40,16 +40,10 @@ vec3 SSR_ReconstructViewPos(vec2 uv, float linearZ) {
 
 vec3 SSR_ReconstructNormalFromDepth(vec2 uv, vec2 invRes, vec3 centerV) {
     float zR = texture(u_linearDepthTex, uv + vec2(invRes.x, 0.0)).r;
-    float zL = texture(u_linearDepthTex, uv - vec2(invRes.x, 0.0)).r;
     float zU = texture(u_linearDepthTex, uv + vec2(0.0, invRes.y)).r;
-    float zD = texture(u_linearDepthTex, uv - vec2(0.0, invRes.y)).r;
     vec3 pR = SSR_ReconstructViewPos(uv + vec2(invRes.x, 0.0), zR);
-    vec3 pL = SSR_ReconstructViewPos(uv - vec2(invRes.x, 0.0), zL);
     vec3 pU = SSR_ReconstructViewPos(uv + vec2(0.0, invRes.y), zU);
-    vec3 pD = SSR_ReconstructViewPos(uv - vec2(0.0, invRes.y), zD);
-    vec3 dx = (abs(pR.z - centerV.z) < abs(pL.z - centerV.z)) ? (pR - centerV) : (centerV - pL);
-    vec3 dy = (abs(pU.z - centerV.z) < abs(pD.z - centerV.z)) ? (pU - centerV) : (centerV - pD);
-    vec3 n = cross(dx, dy);
+    vec3 n = cross(pR - centerV, pU - centerV);
     float l = length(n);
     return (l > 1e-5) ? (n / l) : vec3(0.0, 1.0, 0.0);
 }

@@ -2920,11 +2920,10 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
     sys->effectiveLod0Dist = lod0Dist;
     sys->effectiveLod1Dist = lod1Dist;
     // Keep both high- and mid-detail mesh footprints bounded independently of the orbit offset.
-    const float leafNear = (GfxQuality_Get() >= GFX_HIGH) ? 26.0f : 18.0f;
+    const float leafNear = (GfxQuality_Get() >= GFX_HIGH) ? 8.5f : 8.0f;
     sys->effectiveLeafLod0Dist = fminf(lod0Dist, leafNear * zoomFactor);
-    const float lod1Cap = (GfxQuality_Get() >= GFX_ULTRA) ? lod1Dist
-                        : (GfxQuality_Get() >= GFX_HIGH)  ? 88.0f * zoomFactor
-                                                          : 68.0f * zoomFactor;
+    const float lod1Cap = (GfxQuality_Get() >= GFX_HIGH)  ? 28.0f * zoomFactor
+                                                          : 24.0f * zoomFactor;
     sys->effectiveLod1Dist = fminf(lod1Dist, fmaxf(sys->effectiveLeafLod0Dist + 16.0f, lod1Cap));
 
     // Instance compaction and the shader must cross-fade at the same distance.
@@ -3933,7 +3932,7 @@ void MapProp_PrepareLandmarkTree(MapLandmarkTree *tree, Camera3D camera)
     const Vector3 center = Vector3Lerp(tree->bounds.min, tree->bounds.max, 0.5f);
     const float span = camera.projection == CAMERA_ORTHOGRAPHIC ? camera.fovy :
         2.0f * Vector3Distance(center, camera.position) * tanf(Clamp(camera.fovy, 1, 175) * DEG2RAD * 0.5f);
-    tree->useDistant = span > tree->leafLength * (tree->useDistant ? 115.0f : 130.0f);
+    tree->useDistant = span > tree->leafLength * (tree->useDistant ? 75.0f : 85.0f);
 }
 
 void MapProp_UnloadLandmarkTree(MapLandmarkTree *tree)

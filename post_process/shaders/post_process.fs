@@ -239,46 +239,48 @@ void main() {
         smearPixels = length(smear / max(u_sceneTexel, vec2(1e-6)));
     }
     if (u_rcasSharpness > 0.001 && !chromaOn && smearPixels < 1.0) {
-        vec3 n = max(SceneSample(uv - vec2(0.0, u_sceneTexel.y)), vec3(0.0));
-        vec3 s = max(SceneSample(uv + vec2(0.0, u_sceneTexel.y)), vec3(0.0));
-        vec3 e = max(SceneSample(uv + vec2(u_sceneTexel.x, 0.0)), vec3(0.0));
-        vec3 w = max(SceneSample(uv - vec2(u_sceneTexel.x, 0.0)), vec3(0.0));
+        vec3 n = max(textureLod(texture0, uv - vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
+        vec3 s = max(textureLod(texture0, uv + vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
+        vec3 e = max(textureLod(texture0, uv + vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
+        vec3 w = max(textureLod(texture0, uv - vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
         vec3 c = max(sceneCol, vec3(0.0));
 
-        // Reversible perceptual luma domain T(l) = sqrt(l / (1 + l)) so RCAS
-        // operates perceptually on HDR input while preserving exact RGB hue ratios.
+        // Reversible rational perceptual luma domain T(l) = l / (0.5 + l) — avoids 5 SFU
+        // sqrt() calls per pixel while preserving exact RGB hue ratios on HDR input.
         float lc = dot(c, LUMA_COEFF);
         float ln = dot(n, LUMA_COEFF);
         float ls = dot(s, LUMA_COEFF);
         float le = dot(e, LUMA_COEFF);
         float lw = dot(w, LUMA_COEFF);
 
-        float pc = sqrt(lc / (1.0 + lc));
-        float pn = sqrt(ln / (1.0 + ln));
-        float ps = sqrt(ls / (1.0 + ls));
-        float pe = sqrt(le / (1.0 + le));
-        float pw = sqrt(lw / (1.0 + lw));
+        float pc = lc / (0.5 + lc);
+        float pn = ln / (0.5 + ln);
+        float ps = ls / (0.5 + ls);
+        float pe = le / (0.5 + le);
+        float pw = lw / (0.5 + lw);
 
         // True AMD FidelityFX RCAS adaptive ring-free lobe (limit = -3/16 = -0.1875).
         // Do NOT clamp to [minN, maxN] — clamping to the 5-tap extrema cancels 100% of
         // sharpening on every local peak/valley (thatch straw, grass blades, brick seams).
         float mn4 = min(min(pn, ps), min(pe, pw));
         float mx4 = max(max(pn, ps), max(pe, pw));
-        float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
-        float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
-        float lobe = max(-hitMin, hitMax);
+        if (mx4 - mn4 > 0.004) {
+            float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
+            float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
+            float lobe = max(-hitMin, hitMax);
 
-        float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
-        float edgeDamp = 1.0 - 0.86 * smoothstep(0.12, 0.34, mx4 - mn4);
-        float maxHdr = max(Peak(c), max(max(Peak(n), Peak(s)), max(Peak(e), Peak(w))));
-        float hdrDamp = 1.0 - smoothstep(1.35, 3.0, maxHdr);
-        float darkDamp = smoothstep(0.03, 0.10, pc);
-        lobe = clamp(lobe, -0.110 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
+            float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
+            float edgeDamp = 1.0 - 0.86 * smoothstep(0.12, 0.34, mx4 - mn4);
+            // Reuse perceptual luma peak (luma 1.35 -> 0.73, luma 3.0 -> 0.857) instead of 5 RGB Peak() calls.
+            float hdrDamp = 1.0 - smoothstep(0.73, 0.86, max(mx4, pc));
+            float darkDamp = smoothstep(0.03, 0.10, pc);
+            lobe = clamp(lobe, -0.110 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
 
-        float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
-        float lOut = (pOut * pOut) / max(1.0 - pOut * pOut, 1e-4);
-        float gain = (lc > 1e-5) ? clamp(lOut / lc, 0.84, 1.18) : 1.0;
-        sceneCol = c * mix(1.0, gain, 1.0 - smoothstep(0.25, 1.0, smearPixels));
+            float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
+            float lOut = (0.5 * pOut) / max(1.0 - pOut, 1e-4);
+            float gain = (lc > 1e-5) ? clamp(lOut / lc, 0.84, 1.18) : 1.0;
+            sceneCol = c * mix(1.0, gain, 1.0 - smoothstep(0.25, 1.0, smearPixels));
+        }
     }
     if (chromaOn) {
         vec2 toCenter = uv - vec2(0.5);
@@ -324,13 +326,9 @@ void main() {
     }
     exposure = clamp(exposure, 0.0, 16.0);
 
-    // 2. Bloom (4 bilinear taps = 3x3 tent filter) + Optical Chromatic Glare Veil
+    // 2. Bloom (single hardware-bilinear tap on the already tent-upsampled bloom pyramid)
     if (bloomOn) {
-        vec4 d = u_bloomTexel.xyxy * vec4(-0.5, 0.5, 0.5, -0.5);
-        vec3 bloomAvg = (textureLod(u_bloomTex, SafeUV(uv + d.xy, u_bloomTexel), 0.0).rgb
-                       + textureLod(u_bloomTex, SafeUV(uv + d.zy, u_bloomTexel), 0.0).rgb
-                       + textureLod(u_bloomTex, SafeUV(uv + d.xw, u_bloomTexel), 0.0).rgb
-                       + textureLod(u_bloomTex, SafeUV(uv + d.zw, u_bloomTexel), 0.0).rgb) * 0.25;
+        vec3 bloomAvg = textureLod(u_bloomTex, SafeUV(uv, u_bloomTexel), 0.0).rgb;
         vec3 bloom = min(SafeHDR(bloomAvg), vec3(64.0)) * max(u_bloomIntensity, 0.0);
         float bPeak = max(bloom.r, max(bloom.g, bloom.b));
         if (bPeak > 1e-4 && u_bloomVeil > 0.001) {
@@ -341,7 +339,7 @@ void main() {
             vec3 bTint = bloom / bPeak;
             sceneCol *= mix(vec3(1.0), 0.32 + 0.68 * bTint, clamp(veil, 0.0, 0.62));
         }
-        sceneCol = SafeHDR(sceneCol + bloom);
+        sceneCol = min(sceneCol + bloom, vec3(65504.0));
     }
 
     // 2b. Preserve RGB ratios at the legacy 64-unit HDR ceiling rather than
@@ -424,7 +422,7 @@ void main() {
 
     // Tính perceptual luma cho FXAA TRƯỚC khi cộng dither 8-bit để CAS sharpening
     // trong fxaa.fs không khuếch đại hạt nhiễu dither.
-    vec3 cleanRgb = clamp(SafeHDR(sceneCol * fragColor.rgb), 0.0, 1.0);
+    vec3 cleanRgb = clamp(sceneCol * fragColor.rgb, 0.0, 1.0);
     float outLuma = dot(cleanRgb, vec3(0.299, 0.587, 0.114));
 
     // 5. Stable screen-space dither. Two differently oriented noise fields

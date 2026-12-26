@@ -156,7 +156,7 @@ void HiZ_InvalidateHistory(void)
     s_prevValid = false;
 }
 
-bool HiZ_Build(Texture2D linearDepth)
+bool HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips)
 {
     if (!s_initialized || !s_compProg || !linearDepth.id || linearDepth.width < 8 || linearDepth.height < 8)
         return false;
@@ -170,14 +170,15 @@ bool HiZ_Build(Texture2D linearDepth)
 
     int nextIdx = s_currValid ? (1 - s_currIdx) : s_currIdx;
     Texture2D dst = s_pyramids[nextIdx];
+    int buildMips = (maxMips > 0 && maxMips < s_mipCount) ? maxMips : s_mipCount;
 
     // Each invocation writes a disjoint tile of mip m and reduces it directly
     // to one texel of m+1. Only the next pair needs to read from the image.
     rlEnableShader(s_compProg);
     if (s_locSrcTex >= 0) rlSetUniformSampler(s_locSrcTex, linearDepth.id);
     int prevW = dst.width, prevH = dst.height;
-    for (int m = 0; m < s_mipCount; m += 2) {
-        bool paired = m + 1 < s_mipCount;
+    for (int m = 0; m < buildMips; m += 2) {
+        bool paired = m + 1 < buildMips;
         int pass = m == 0 ? 0 : (paired ? 1 : 2);
         int srcSize[2] = {prevW, prevH};
         int dstSize[2] = {m && prevW > 1 ? prevW >> 1 : prevW,
@@ -204,9 +205,14 @@ bool HiZ_Build(Texture2D linearDepth)
     s_currValid = true;
     return true;
 #else
-    (void)linearDepth;
+    (void)linearDepth; (void)maxMips;
     return false;
 #endif
+}
+
+bool HiZ_Build(Texture2D linearDepth)
+{
+    return HiZ_BuildMaxMips(linearDepth, 0);
 }
 
 bool HiZ_IsReady(void) { return s_currValid && s_pyramids[s_currIdx].id != 0; }

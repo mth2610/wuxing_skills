@@ -26,15 +26,15 @@ vec4 traceWaterfront(vec3 dir)
 {
     vec2 start = (fragWorldXZ - u_reflectionUV.xy) * u_reflectionUV.zw;
     vec2 delta = dir.xz * u_reflectionUV.zw;
-    for (int i = 0; i < 48; ++i) {
-        float f = float(i);
-        float t = 0.12 + f * (0.17 + f * 0.021);
+    for (int i = 0; i < 10; ++i) {
+        float f = float(i) * 4.8;
+        float t = 0.12 + f * (0.17 + f * 0.023);
         vec2 uv = start + t * delta;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
         vec4 col = textureLod(u_flowFieldTex, uv, 0.0);
         vec2 heights = col.rg * (255.0 / 12.0);
         float y = t * dir.y;
-        float pad = 0.08 + abs(dir.y) * (0.1 + f * 0.022);
+        float pad = 0.16 + abs(dir.y) * (0.20 + f * 0.042);
         if (heights.y > 0.0 && y >= heights.x - pad && y < heights.y + pad) {
             vec3 albedo = col.b * vec3(1.11, 0.87, 0.68);
             return vec4(albedo, 1.0 - smoothstep(24.0, 52.0, t));
@@ -321,27 +321,36 @@ void main()
         // Pre-normalized wave train directions (zero normalize() calls)
         vec2 d0 = normFlowDir * 0.9805807 + perpFlow * 0.1961161;
         vec2 d1 = normFlowDir * 0.9805807 - perpFlow * 0.1961161;
-        vec2 d2 = normFlowDir * 0.9955424 + perpFlow * 0.0943145;
-        vec2 d3 = normFlowDir * 0.9955424 - perpFlow * 0.0943145;
-
         vec2 warp = vec2(sin(fragWorldXZ.y * 0.45 + t * 0.55), cos(fragWorldXZ.x * 0.45 - t * 0.45)) * 0.35;
         vec2 pw = fragWorldXZ + warp;
 
-        vec4 pWave = vec4(
-            dot(pw, d0) * (u_waveScale * 1.1) - t * 2.8,
-            dot(pw, d1) * (u_waveScale * 1.6) - t * 3.5,
-            dot(pw, d2) * (u_waveScale * 2.2) - t * 4.4,
-            dot(pw, d3) * (u_waveScale * 2.9) - t * 5.4
-        );
+        if (distSq < 900.0) {
+            vec2 d2 = normFlowDir * 0.9955424 + perpFlow * 0.0943145;
+            vec2 d3 = normFlowDir * 0.9955424 - perpFlow * 0.0943145;
+            vec4 pWave = vec4(
+                dot(pw, d0) * (u_waveScale * 1.1) - t * 2.8,
+                dot(pw, d1) * (u_waveScale * 1.6) - t * 3.5,
+                dot(pw, d2) * (u_waveScale * 2.2) - t * 4.4,
+                dot(pw, d3) * (u_waveScale * 2.9) - t * 5.4
+            );
+            vec4 cosP = cos(pWave);
+            vec4 sinP = sin(pWave);
+            waveFacet = dot(sinP, vec4(0.42, 0.30, 0.18, 0.10));
+            slope = (d0 * (cosP.x * 0.38) + d1 * (cosP.y * 0.32) + d2 * (cosP.z * 0.18) + d3 * (cosP.w * 0.12))
+                  * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
+        } else {
+            vec2 pWave = vec2(
+                dot(pw, d0) * (u_waveScale * 1.1) - t * 2.8,
+                dot(pw, d1) * (u_waveScale * 1.6) - t * 3.5
+            );
+            vec2 cosP = cos(pWave);
+            vec2 sinP = sin(pWave);
+            waveFacet = dot(sinP, vec2(0.58, 0.42));
+            slope = (d0 * (cosP.x * 0.52) + d1 * (cosP.y * 0.44))
+                  * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
+        }
 
-        vec4 cosP = cos(pWave);
-        vec4 sinP = sin(pWave);
-        waveFacet = dot(sinP, vec4(0.42, 0.30, 0.18, 0.10));
-
-        slope = (d0 * (cosP.x * 0.38) + d1 * (cosP.y * 0.32) + d2 * (cosP.z * 0.18) + d3 * (cosP.w * 0.12))
-              * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
-
-        if (distSq < 2500.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.015) {
+        if (distSq < 900.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.015) {
             const vec2 eps = vec2(0.065, 0.0);
             float detScale = u_detailScale * 0.72;
             vec2 detDx0 = xzDx * detScale;
@@ -361,7 +370,7 @@ void main()
                 vec2 s0 = vec2(textureGrad(texture0, uv0 + eps.xy, detDx0, detDy0).r,
                                textureGrad(texture0, uv0 + eps.yx, detDx0, detDy0).r) - n0;
 
-                if (distSq < 196.0) {
+                if (distSq < 100.0) {
                     vec2 uv1 = baseUV - flowAdvect * phase1 + vec2(3.7, 5.1);
                     float n1 = textureGrad(texture0, uv1, detDx0, detDy0).r;
                     vec2 s1 = vec2(textureGrad(texture0, uv1 + eps.xy, detDx0, detDy0).r,
@@ -444,8 +453,8 @@ void main()
         }
     }
 
-    // Evaluate river stone obstacles within 30m
-    if (distSq < 900.0 && u_obstacle0.z > 0.01) {
+    // Evaluate river stone obstacles within 22m
+    if (distSq < 484.0 && u_obstacle0.z > 0.01) {
         EvaluateObstacleWake(u_obstacle0, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
         EvaluateObstacleWake(u_obstacle1, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
         EvaluateObstacleWake(u_obstacle2, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
@@ -604,7 +613,7 @@ void main()
     float depthFadeCaustic = smoothstep(0.008, 0.12, waterDepth) * (1.0 - smoothstep(0.95, 1.70, waterDepth) * 0.55);
     vec3 causticLight = vec3(0.0);
     float inlandCausticWeight = 1.0 - surfWeight;
-    if (inlandCausticWeight > 0.001 && distSq < 1600.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
+    if (inlandCausticWeight > 0.001 && distSq < 400.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
         vec2 causticRefract = normal.xz * clamp(waterDepth * 0.25, 0.015, 0.18);
         vec2 causticBase = fragWorldXZ + causticRefract - normFlowDir * (t * 0.45);
         float cScale0 = u_causticsScale * 0.32;
@@ -683,18 +692,25 @@ void main()
     reflectedSky += effectiveLight * (sr8 * sr8 * 0.14);
 
     float crest = smoothstep(0.48, 0.92, waveFacet) * 0.042;
-    if (u_reflectionUV.z > 0.0) {
-        vec3 mirror = reflect(-viewDir, normalize(mix(vec3(0.0,1.0,0.0), normal, 0.65)));
-        vec4 hit = traceWaterfront(mirror);
-        vec3 imageColor = hit.rgb * (0.32 * u_ambientColor + 0.09 * effectiveLight);
-        reflectedSky = mix(reflectedSky, imageColor, hit.a * 0.83);
-    }
-    // AAA Phase 5 — Real-time Hi-Z Screen-Space Reflections on water & rice paddies,
-    // blending seamlessly into traceWaterfront / Sky IBL where confidence drops.
+    // Sample real-time Hi-Z SSR first; only run traceWaterfront where SSR confidence
+    // leaves room for off-screen bank reflections, avoiding redundant raymarching.
+    vec4 ssrSample = vec4(0.0);
+    float ssrWeight = 0.0;
     if (u_ssrEnabled > 0.5 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
         vec2 ssrUV = clamp(gl_FragCoord.xy / u_resolution + normal.xz * 0.028, vec2(0.002), vec2(0.998));
-        vec4 ssrSample = texture(u_ssrTex, ssrUV);
-        reflectedSky = mix(reflectedSky, ssrSample.rgb, clamp(ssrSample.a * reflectScale, 0.0, 0.92));
+        ssrSample = texture(u_ssrTex, ssrUV);
+        ssrWeight = clamp(ssrSample.a * reflectScale, 0.0, 0.92);
+    }
+    if (u_reflectionUV.z > 0.0 && distSq < 2500.0 && ssrWeight < 0.80) {
+        vec3 mirror = reflect(-viewDir, normalize(mix(vec3(0.0,1.0,0.0), normal, 0.65)));
+        if (mirror.y > -0.05) {
+            vec4 hit = traceWaterfront(mirror);
+            vec3 imageColor = hit.rgb * (0.32 * u_ambientColor + 0.09 * effectiveLight);
+            reflectedSky = mix(reflectedSky, imageColor, hit.a * 0.83);
+        }
+    }
+    if (ssrWeight > 0.001) {
+        reflectedSky = mix(reflectedSky, ssrSample.rgb, ssrWeight);
     }
     vec3 waveHighlight = reflectedSky * (max(waveFacet, 0.0) * 0.035 + crest + wakeCrestHighlight * 0.38);
 

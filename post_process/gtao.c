@@ -248,14 +248,18 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
     float tanHalf = tanf(camera.fovy*0.5f*DEG2RAD);
     float projScale[2] = {tanHalf*(float)s_width/(float)s_height,tanHalf};
     if (!(tanHalf > 0.0f) || !isfinite(projScale[0])) return (Texture2D){0};
-    if (s_aoWidth != linearDepth.width || s_aoHeight != linearDepth.height) {
+    int wantW = HalfSize(HalfSize(s_width));
+    int wantH = HalfSize(HalfSize(s_height));
+    if (wantW < 4) wantW = 4;
+    if (wantH < 4) wantH = 4;
+    if (s_aoWidth != wantW || s_aoHeight != wantH) {
         DestroyTargets();
-        s_aoWidth = linearDepth.width;
-        s_aoHeight = linearDepth.height;
+        s_aoWidth = wantW;
+        s_aoHeight = wantH;
         s_denoiseAllocationFailed = false;
     }
     if (!EnsureTargets()) return (Texture2D){0};
-    float texelSize[2] = {1.0f/(float)linearDepth.width,1.0f/(float)linearDepth.height};
+    float texelSize[2] = {1.0f/(float)s_aoWidth,1.0f/(float)s_aoHeight};
     bool detailed = radiusMeters > 0.0f && isfinite(radiusMeters);
     float radius = detailed ? fminf(5.0f, fmaxf(0.5f, radiusMeters)) : 1.35f;
     float contactRadius = detailed ? fminf(0.48f, 0.32f * radius) : 0.0f;
@@ -274,8 +278,7 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
         SetShaderValue(s_gtaoShader,s_locContactRadius,&contactRadius,SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
     if (s_locMaxSteps >= 0) {
-        int tier = GfxQuality_Get();
-        float maxSteps = detailed ? 8.0f : (tier >= GFX_ULTRA ? 6.0f : (tier >= GFX_HIGH ? 4.0f : 2.0f));
+        float maxSteps = 2.0f;
         SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
     }
     if (s_locHasGBufferNormals >= 0)

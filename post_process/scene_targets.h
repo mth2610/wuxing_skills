@@ -35,6 +35,10 @@ void SceneTargets_Resize(int width, int height);
 // values > 1.0 until PostFX tone-maps. false = LDR RGBA8 fallback (GLES2).
 // This is the AUTHORITATIVE HDR flag; PostFX_Init matches it. Valid after Init.
 bool SceneTargets_IsHDR(void);
+// Exact pixel format of the active scene color buffer (R11G11B10F on Vulkan when supported,
+// RGBA16F HDR fallback, or RGBA8 LDR). Pure-RGB HDR passes (TAA, Bloom) match this format
+// for half-bandwidth 32-bit HDR traffic.
+int  SceneTargets_GetColorFormat(void);
 /* Caller-owned color-only post target, RGBA16F if HDR preferred/supported,
  * otherwise RGBA8. Point/clamp sampling; no depth attachment. Fully overwrite
  * every pixel with blending disabled. Allocate outside active passes and free
@@ -226,6 +230,11 @@ bool SceneTargets_NeedsBackgroundLuma(void);
 // a mid-pass capture; otherwise CaptureBackgroundLuma runs after SceneTargets_End.
 bool SceneTargets_NeedsMidFrameBackgroundLuma(void);
 Texture2D SceneTargets_GetBackgroundLuma(void);
+// Post-scene luma getter for auto-exposure: keeps post-scene capture alive without
+// triggering a mid-3D-pass fb=1 split (reserved for VFX consumers).
+Texture2D SceneTargets_GetPostBackgroundLuma(void);
+// Monotonic serial incremented each time background luma is actually re-captured.
+unsigned long long SceneTargets_GetBackgroundLumaSerial(void);
 
 /* AUTO EXPOSURE (§7.5) — one scalar, on the GPU, never read back.
  *

@@ -72,8 +72,8 @@ vec2 TerrainGravel(vec2 p)
         float radius = 0.10 + 0.55 * size * size;
         vec2 delta = q - center;
         if (dot(delta, delta) > radius * radius + 0.00001) continue;
-        float angle = 6.2831853 * hash2(id + 28.3);
-        vec2 axis = vec2(cos(angle), sin(angle));
+        vec2 rawAxis = vec2(hash2(id + 28.3) - 0.5, hash2(id - 47.9) - 0.5) + vec2(0.001, 0.0);
+        vec2 axis = rawAxis * inversesqrt(dot(rawAxis, rawAxis));
         vec2 local = delta * mat2(axis, vec2(-axis.y, axis.x));
         local.y *= 1.0 + 0.85 * hash2(id - 31.0);
         local /= radius;

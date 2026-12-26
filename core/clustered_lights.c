@@ -203,6 +203,9 @@ void ClusteredLights_UpdateAndCull(Camera3D camera, int sceneWidth, int sceneHei
     s_sceneW = sceneWidth;
     s_sceneH = sceneHeight;
 
+    // Skip compute culling and per-fragment cluster SSBO reads when zero lights are active.
+    if (s_activeCount == 0) return;
+
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     unsigned int prep[3] = {s_lightSsbo, s_gridSsbo, s_indexSsbo};
     if (rlvkShaderBuffersPrepareWrite) rlvkShaderBuffersPrepareWrite(prep, 3);

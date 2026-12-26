@@ -26,6 +26,12 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `ColorGradeLut_Load(path)` | `post_process/color_grade_lut.h` | Loads an external $256 \times 16$ 3D LUT strip from disk. |
 | `ColorGradeLut_Texture()` | `post_process/color_grade_lut.h` | Returns the active 2D strip texture for shader binding. |
 | `SceneTargets_GetWidth()` / `GetHeight()` | `post_process/scene_targets.h` | Size actually in use by the scene chain — the render scale may make it smaller than the window. Anything drawing **into** the scene target must use these. |
+| `SceneTargets_GetColorFormat()` | `post_process/scene_targets.h` | Active HDR/LDR pixel format (`R11G11B10F` on Vulkan by default for half-bandwidth HDR; `RGBA16F` when `WUXING_FORCE_RGBA16F=1` or probe active). |
+| `SceneTargets_GetPostBackgroundLuma()` / `GetBackgroundLumaSerial()` | `post_process/scene_targets.h` | Downsampled scene luminance target and monotonic capture serial used to throttle auto-exposure histogram updates. |
+| `HiZ_BuildMaxMips(linearDepth, maxMips)` | `post_process/hiz_pyramid.h` | Builds a bounded subset of Hi-Z mip levels (keeping full-pyramid `HiZ_Build()` intact). |
+| `SSR_HasValidHistory()` / `SSR_KeepActiveFromHistory()` | `post_process/ssr.h` | Queries warm temporal history and keeps SSR bound on staggered non-trace frames. |
+| `SSGI_HasValidHistory()` / `SSGI_KeepActiveFromHistory()` | `post_process/ssgi.h` | Queries warm temporal history and keeps SSGI bound on staggered non-trace frames. |
+| `ContactShadows_HasValidResult()` / `ContactShadows_KeepActiveFromHistory()` | `post_process/contact_shadows.h` | Queries warm result and keeps contact shadows bound on staggered non-trace frames. |
 | `SceneTargets_BeginWorldRefraction()` / `EndWorldRefraction()` | `post_process/scene_targets.h` | Brackets the 3D refraction layer (shield / metaball 3D) that runs after `SceneTargets_End`: scene FBO with the **target** viewport, then the window viewport back for the 2D composite layer. |
 | `SceneTargets_RequestSoftDepthRegion(rect)` | `post_process/scene_targets.h` | Arms the part of the depth buffer soft particles need this frame. `rect` is in **scene-target** pixels; build it from a world position via `SceneTargets_WindowRectToTarget()` (`GetWorldToScreen` output is window pixels). |
 | `SceneTargets_WindowRectToTarget(rect)` | `post_process/scene_targets.h` | Converts a window-space rectangle to scene-target pixels (identity at scale 1.0). |

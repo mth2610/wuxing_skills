@@ -158,11 +158,12 @@ static void DestroyShadowTarget(unsigned int fbo, unsigned int depth, unsigned i
 static void ShadowQualitySizes(int quality, int *dynamicSize, int *staticSize)
 {
     EnsureShadowEnv();
-    // Large maps cover a much wider span than the arena. At 76 m dynamic
-    // and 210 m static, High resolves 3.7 cm and 10.3 cm per texel. Ultra
-    // spends its extra samples on the world-fixed layer (5.1 cm per texel).
-    *dynamicSize = quality < 2 ? 512 : 2048;
-    *staticSize = quality < 2 ? 512 : (quality == 2 ? 2048 : 4096);
+    // Dynamic cascade covers 40 m (20 m half-extent) on large maps: 1536 px yields
+    // 2.6 cm/texel with 44% fewer rasterized shadow pixels than 2048^2. Static
+    // world-fixed layer stays 2048^2 (16 MB vs 64 MB R32F) for 4x better L3 cache
+    // residency while dynamic covers all foreground/midground receivers.
+    *dynamicSize = quality < 2 ? 512 : (quality == 2 ? 1024 : 1536);
+    *staticSize = quality < 2 ? 512 : 2048;
     if (s_env.dynamicRes > 0)
         *dynamicSize = s_env.dynamicRes;
     if (s_env.staticRes > 0)
@@ -997,7 +998,8 @@ static void CSM_EnsureAllocated(void)
 void EnvShadow_ComputeCascades(Camera3D camera, int screenW, int screenH, float nearP, float farP)
 {
     if (!s_ready || !s_enabled) return;
-    CSM_EnsureAllocated();
+    // Allocate the 4-cascade R32F array lazily on first EnvShadow_BeginCascadeCapture
+    // so maps using the primary dynamic+static shadow path avoid 64 MB of unused VRAM.
 
     float nP = (nearP > 0.1f) ? nearP : 1.0f;
     float fP = (farP > nP + 10.0f) ? farP : 240.0f;
@@ -1064,7 +1066,9 @@ bool EnvShadow_IsCSMActive(void) { return s_ready && s_enabled && s_csmReady; }
 
 bool EnvShadow_BeginCascadeCapture(int cascadeIndex)
 {
-    if (!EnvShadow_IsCSMActive() || s_capturing || s_csmOpenCascade >= 0) return false;
+    if (!s_ready || !s_enabled || s_capturing || s_csmOpenCascade >= 0) return false;
+    CSM_EnsureAllocated();
+    if (!s_csmReady) return false;
     if (cascadeIndex < 0 || cascadeIndex >= ENV_SHADOW_CSM_COUNT) return false;
     s_csmOpenCascade = cascadeIndex;
     BeginCaptureTarget(s_csmFbos[cascadeIndex], s_csmRes,

@@ -74,8 +74,8 @@ Texture2D EnvShadow_GetStaticShadowMap(void);
 `environment/env_shadow.c` enables real directional shadows after successful
 initialization. Graphics owners resolve Auto before calling
 `EnvShadow_SetQuality`: `0=Low`, `1=Medium`, `2=High`, `3=Ultra`.
-Dynamic targets are `512/512/2048/2048` and static targets are
-`512/512/2048/4096`. The desktop default is High and Android default is Medium.
+Dynamic targets are `512/512/1024/1536` and static targets are
+`512/512/2048/2048`. The desktop default is High and Android default is Medium.
 All tiers retain real depth shadows. Before initialization the setter records
 the requested tier; afterward it allocates both replacements before swapping.
 Failure preserves the current targets and quality. Calls during capture fail.

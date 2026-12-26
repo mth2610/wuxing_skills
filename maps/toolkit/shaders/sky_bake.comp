@@ -1,0 +1,200 @@
+#version 450
+
+// Cached daytime equirectangular sky-dome panorama bake (MapSkyRadianceLunar).
+// MapSkyRadianceLunar has zero time dependence; baking its procedural 2D+3D cloud
+// and cumulus FBM into a 1024x512 RGBA16F texture (rebuilt only when sun/palette/
+// cumulus changes) turns sky_dome.fs from ~152 hashes/px into 1 bilinear fetch.
+// Output: .rgb = HDR sky radiance (without sun disc), .a = sun-disc cloud transmittance.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D u_outSky;
+
+uniform vec3  u_sunDirection;
+uniform vec3  u_skyAmbient;
+uniform vec3  u_hazeColor;
+uniform vec3  u_sunColor;
+uniform vec4  u_skyParams; // x=nightFactor, y=moonVisibility, z=cumulus, w=unused
+uniform ivec2 u_outSize;
+
+const mat2 WUXING_FBM_ROT = mat2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    vec4 c = vec4(i.x, i.y, i.x + 1.0, i.y + 1.0);
+    vec4 hx = fract(c.xzxz * 0.1031);
+    vec4 hy = fract(c.yyww * 0.1031);
+    vec4 hz = hx;
+
+    vec4 d = hx * (hy + 33.33) + hy * (hz + 33.33) + hz * (hx + 33.33);
+    hx += d;
+    hy += d;
+    hz += d;
+    vec4 h = fract((hx + hy) * hz);
+
+    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+    float v = 0.500 * vnoise(p);
+    p = WUXING_FBM_ROT * p * 2.0;
+    v += 0.250 * vnoise(p);
+    p = WUXING_FBM_ROT * p * 2.0;
+    v += 0.125 * vnoise(p);
+    return v;
+}
+
+float fbm2N(vec2 p, int octaves) {
+    float v     = 0.0;
+    float a     = 0.5;
+    float total = 0.0;
+    for (int i = 0; i < 6; i++) {
+        if (i >= octaves) break;
+        v     += a * vnoise(p);
+        total += a;
+        p  = WUXING_FBM_ROT * p * 2.0;
+        a *= 0.5;
+    }
+    return v / max(total, 1e-5);
+}
+
+float vnoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    vec4 cx = fract(vec4(i.x, i.x + 1.0, i.x, i.x + 1.0) * 0.1031);
+    vec4 cy = fract(vec4(i.y, i.y, i.y + 1.0, i.y + 1.0) * 0.1031);
+    vec2 cz = fract(vec2(i.z, i.z + 1.0) * 0.1031);
+
+    vec4 z0 = vec4(cz.x);
+    vec4 d0 = cx * (z0 + 31.32) + cy * (cy + 31.32) + z0 * (cx + 31.32);
+    vec4 h0 = fract((cx + cy + 2.0 * d0) * (z0 + d0));
+
+    vec4 z1 = vec4(cz.y);
+    vec4 d1 = cx * (z1 + 31.32) + cy * (cy + 31.32) + z1 * (cx + 31.32);
+    vec4 h1 = fract((cx + cy + 2.0 * d1) * (z1 + d1));
+
+    vec4 hz = mix(h0, h1, u.z);
+    return mix(mix(hz.x, hz.y, u.x), mix(hz.z, hz.w, u.x), u.y);
+}
+
+float fbm3(vec3 p) {
+    return (vnoise3(p) * 0.667 + vnoise3(p * 2.13 + vec3(17.3, 5.7, 11.1)) * 0.333);
+}
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(u_outSize);
+    float az = (uv.x - 0.5) * 6.2831853;
+    float v = uv.y;
+    float y;
+    if (v >= 0.08) {
+        float t = (v - 0.08) / 0.92;
+        y = t * t;
+    } else {
+        y = (v / 0.08 - 1.0) * 0.15;
+    }
+    y = clamp(y, -0.15, 1.0);
+    float rXZ = sqrt(max(1.0 - y * y, 0.0));
+    vec3 ray = vec3(cos(az) * rXZ, y, sin(az) * rXZ);
+
+    float sunLenSq = dot(u_sunDirection, u_sunDirection);
+    vec3 sun = (sunLenSq > 1e-8) ? (u_sunDirection * inversesqrt(sunLenSq)) : vec3(0.0, 1.0, 0.0);
+    vec3 ambient = u_skyAmbient;
+    vec3 haze = u_hazeColor;
+    vec3 direct = u_sunColor;
+    float nightClamped = clamp(u_skyParams.x, 0.0, 1.0);
+    float cumulus = u_skyParams.z;
+
+    float sunDay = smoothstep(-0.12, 0.08, sun.y);
+    float daylight = (1.0 - nightClamped) * sunDay;
+
+    float mu = max(ray.y, 0.0);
+    float zenithFactor = smoothstep(0.0, 0.65, mu);
+    float airmass = clamp(1.0 / (mu + 0.085), 1.0, 12.0);
+    float twilight = 1.0 - smoothstep(-0.04, 0.32, sun.y);
+    vec3 rayleighScatter = vec3(0.24, 0.52, 1.0) * (1.0 - exp(-0.16 * airmass));
+    vec3 ozoneTwilight = exp(-vec3(0.18, 0.35, 0.04) * (airmass * twilight * 0.45));
+    vec3 horizonColor = (haze * 0.78 + direct * 0.045) * mix(vec3(1.0), ozoneTwilight, 0.55);
+
+    float horizLenSq = dot(ray.xz, ray.xz);
+    float sunHorizLenSq = dot(sun.xz, sun.xz);
+    if (horizLenSq > 1e-6 && sunHorizLenSq > 1e-6) {
+        float sunAzimuth = dot(ray.xz, sun.xz) * inversesqrt(horizLenSq * sunHorizLenSq);
+        vec3 dawnColor = direct * mix(vec3(1.12, 0.72, 0.42), vec3(1.28, 0.56, 0.28), twilight);
+        horizonColor = mix(horizonColor, dawnColor, smoothstep(-0.2, 0.85, sunAzimuth) * (1.0 - zenithFactor) * (0.45 + 0.22 * twilight));
+    }
+
+    vec3 zenithBase = ambient * vec3(0.35, 0.52, 0.82) + vec3(0.036, 0.048, 0.065);
+    vec3 zenithColor = mix(zenithBase, zenithBase * (0.75 + 0.45 * rayleighScatter) * ozoneTwilight, 0.38);
+    vec3 daySky = mix(horizonColor, zenithColor, zenithFactor);
+
+    vec3 nightHorizon = ambient * vec3(0.08, 0.12, 0.20) + vec3(0.008, 0.012, 0.025);
+    vec3 nightZenith  = ambient * vec3(0.02, 0.03, 0.07) + vec3(0.002, 0.004, 0.012);
+    vec3 nightSky = mix(nightHorizon, nightZenith, zenithFactor);
+
+    vec3 sunRadiance = vec3(0.0);
+    float discTrans = 1.0;
+    if (daylight > 0.0001) {
+        float cosine = dot(ray, sun);
+        if (cosine > 0.0) {
+            cosine = min(cosine, 1.0);
+            float c2  = cosine * cosine;
+            float c4  = c2 * c2;
+            float c8  = c4 * c4;
+            float c16 = c8 * c8;
+
+            float gMie = 0.78;
+            float mieDen = max(1.0 + gMie * gMie - 2.0 * gMie * cosine, 0.002);
+            float miePhase = (1.0 - gMie * gMie) / (4.0 * 3.14159265 * mieDen * sqrt(mieDen));
+            float mieGlow = min(miePhase * 0.025, 0.35) * (1.0 - zenithFactor * 0.45);
+            float horizonGlow = (1.0 - zenithFactor) * c4 * 0.04;
+            float warmHalo = c4 * 0.08 * (1.0 - zenithFactor * 0.5);
+            vec3 haloTint = vec3(1.15, 0.95, 0.72);
+            // Sun disc is added analytically at full screen resolution in sky_dome.fs.
+            sunRadiance = direct * (horizonGlow + c16 * 0.18 + mieGlow) + direct * haloTint * warmHalo;
+        }
+
+        if (mu > 0.012) {
+            vec2 p = ray.xz * (1.85 / (mu + sqrt(mu * mu + 0.045)));
+            vec2 warp = vec2(fbm2(p * 0.73), fbm2(p * 0.73 + 17.2)) - 0.4375;
+            vec2 q = p + 0.58 * warp;
+            float mass = fbm2N(q, 5);
+            float litSide = fbm2(q + sun.xz * 0.14);
+            float cloud = smoothstep(0.40, 0.64, mass) * smoothstep(0.012, 0.14, mu);
+            float rim = smoothstep(0.015, 0.20, mass - litSide);
+            float forward = pow(max(dot(ray, sun), 0.0), 8.0);
+            vec3 shade = mix(haze, ambient, 0.48) * (0.88 - 0.29 * mass);
+            vec3 scatter = direct * (0.17 + 0.42 * rim + 0.35 * forward);
+            if (cumulus > 0.0) {
+                float strength = min(cumulus, 1.0);
+                vec3 dome = ray * 8.0 + vec3(12.6, 4.1, 8.3);
+                float body = fbm3(dome);
+                float billow = fbm3(dome * 3.15 + 1.7 * body);
+                float cap = 0.28 * mass + 0.72 * body + 0.36 * (billow - 0.51);
+                float edge = smoothstep(0.455, 0.585, cap);
+                float extinction = smoothstep(0.36, 0.75, fbm3(dome + sun * 0.42) + 0.35 * (cap - 0.45));
+                float cirrus = smoothstep(0.53, 0.73, fbm3(dome * vec3(1.5, 4.7, 1.3)));
+                float depth = smoothstep(0.014, 0.18, mu);
+                vec3 base = mix(ambient, haze, 0.4) * (0.72 + 0.36 * billow);
+                vec3 sunlit = direct * (0.19 + 0.54 * (1.0 - extinction) + 0.14 * (1.0 - edge) + 0.4 * forward);
+                cloud = mix(cloud, depth * (edge + (1.0 - edge) * cirrus * 0.26), strength);
+                daySky = mix(daySky, daySky * vec3(0.62, 0.83, 1.07), depth * strength);
+                shade = mix(shade, base, strength);
+                scatter = mix(scatter, sunlit, strength);
+            }
+            daySky = mix(daySky, shade + scatter, cloud * 0.78);
+            discTrans = 1.0 - cloud * 0.73;
+            sunRadiance *= discTrans;
+        }
+    }
+
+    vec3 outCol = mix(nightSky, daySky + sunRadiance, daylight);
+    imageStore(u_outSky, coord, vec4(outCol, discTrans));
+}

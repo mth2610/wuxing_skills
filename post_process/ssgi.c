@@ -57,8 +57,10 @@ static bool SSGI_AllocTargets(int fullW, int fullH)
     SSGI_ReleaseTargets();
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     if (!rlvkLoadTexture2DMips) return false;
-    int w = fullW / 2;
-    int h = fullH / 2;
+    // Quarter-res diffuse 1-bounce GI (320x180 at 720p): low-frequency indirect bounce
+    // denoised bilaterally and accumulated temporally (4x fewer invocations).
+    int w = fullW / 4;
+    int h = fullH / 4;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
 
@@ -122,7 +124,7 @@ void SSGI_Init(int width, int height)
 void SSGI_Resize(int width, int height)
 {
     if (!s_ready) return;
-    int w = width / 2, h = height / 2;
+    int w = width / 4, h = height / 4;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
     if (w == s_width && h == s_height) return;
@@ -156,7 +158,8 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     int outSize[2] = { s_width, s_height };
     int hasGbuf = (gbufferNormalTex.id != 0) ? 1 : 0;
-    int paramsI[4] = { 2, 14, hasGbuf, (int)(s_frameCounter & 1023u) };
+    // 1 temporally-jittered cosine ray x 8 steps converges cleanly via 0.88 temporal blend.
+    int paramsI[4] = { 1, 8, hasGbuf, (int)(s_frameCounter & 1023u) };
 
     // Pass 1: Cosine-hemisphere 1-bounce screen-space trace
     rlEnableShader(s_traceComp);
@@ -218,3 +221,5 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
 Texture2D SSGI_GetTexture(void) { return s_denoiseTex[s_histIdx]; }
 bool      SSGI_IsActive(void)   { return s_ready && s_activeThisFrame; }
+bool      SSGI_HasValidHistory(void) { return s_ready && s_historyValid && SSGI_IsEnabled(); }
+void      SSGI_KeepActiveFromHistory(void) { s_activeThisFrame = s_ready && s_historyValid && SSGI_IsEnabled(); }

@@ -19,5 +19,7 @@ void      ContactShadows_SetEnabled(bool enabled);
 bool      ContactShadows_IsEnabled(void);
 Texture2D ContactShadows_GetTexture(void);
 bool      ContactShadows_IsActive(void);
+bool      ContactShadows_HasValidResult(void);
+void      ContactShadows_KeepActiveFromHistory(void);
 
 #endif // POST_PROCESS_CONTACT_SHADOWS_H

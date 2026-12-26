@@ -37,11 +37,11 @@ float Cloud_Noise(vec3 x) {
 
 float Cloud_Density(vec3 pos, float baseAlt, float topAlt, float coverage, float t) {
     float h = clamp((pos.y - baseAlt) / max(topAlt - baseAlt, 1.0), 0.0, 1.0);
-    float heightProfile = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.62, 1.0, h));
+    float heightProfile = smoothstep(0.0, 0.26, h) * (1.0 - smoothstep(0.58, 1.0, h));
     if (heightProfile <= 0.001) return 0.0;
 
     vec3 p = pos * 0.00055 + vec3(t * 0.012, 0.0, t * 0.006);
-    float n = 0.55 * Cloud_Noise(p) + 0.30 * Cloud_Noise(p * 2.13 + 7.1) + 0.15 * Cloud_Noise(p * 4.41 + 13.7);
+    float n = 0.65 * Cloud_Noise(p) + 0.35 * Cloud_Noise(p * 2.13 + 7.1);
     float d = smoothstep(1.0 - coverage, 1.0, n * heightProfile);
     return d * 0.018;
 }
@@ -77,9 +77,11 @@ void main() {
 
     vec3 sunD = normalize(u_sunDir);
     float phase = Cloud_DualPhase(dot(rayDir, sunD));
-    const int STEPS = 20;
+    const int STEPS = 8;
     float dt = (t1 - t0) / float(STEPS);
-    float jitter = fract(52.9829189 * fract(dot(vec2(coord) + float(u_frameMod) * 3.7, vec2(0.06711056, 0.00583715))));
+    // Centered midpoint integration avoids 4x4 stipple blocks at quarter-res
+    // without requiring a temporal denoiser pass.
+    const float jitter = 0.5;
 
     vec3 lightAccum = vec3(0.0);
     float trans = 1.0;
@@ -89,12 +91,9 @@ void main() {
         vec3 p = u_camPos + rayDir * dist;
         float dens = Cloud_Density(p, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x);
         if (dens > 1e-5) {
-            // 3-step optical depth toward sun (Beer-Powder silver lining)
-            float sunOD = 0.0;
-            for (int s = 1; s <= 3; ++s) {
-                vec3 sp = p + sunD * (float(s) * 180.0);
-                sunOD += Cloud_Density(sp, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x) * 180.0;
-            }
+            // Single optical-depth probe toward sun (Beer-Powder silver lining)
+            vec3 sp = p + sunD * 340.0;
+            float sunOD = Cloud_Density(sp, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x) * 440.0;
             float beer = exp(-sunOD * 1.4);
             float powder = 1.0 - exp(-sunOD * 2.8);
             vec3 direct = u_sunColor * (beer * (0.4 + 0.6 * powder) * phase * 2.8);

@@ -415,8 +415,15 @@ typedef struct
     float nightFloor, moonOcclusion;
     int cumulusLoc;
     float cumulus; // 0 keeps the original deck, 1 selects sculpted clouds.
+    int hasSkyLutLoc, skyLutTexLoc;
+    int hasVolCloudLoc, volCloudTexLoc, skyScrInvLoc;
+    int hasBakedSkyLoc, bakedSkyTexLoc;
+    Texture2D bakedTex;
+    bool bakedValid;
+    float bakedKey[15];
 } MapSkyDome;
 MapSkyDome MapProp_CreateSkyDome(void);
+void MapProp_PrepareSkyDome(MapSkyDome *sky);
 void MapProp_DrawSkyDome(const MapSkyDome *sky);
 void MapProp_UnloadSkyDome(MapSkyDome *sky);
 

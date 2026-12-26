@@ -290,7 +290,7 @@ static RenderTexture2D LoadRenderTextureWithFormat(int width, int height, int fo
 
 static int PostFX_ColorFormat(void)
 {
-  return s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
+  return s_hdrActive ? SceneTargets_GetColorFormat()
                      : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 }
 
@@ -746,8 +746,10 @@ static void PostFX_ApplyQualityTier(PostFXConfig *c)
 
 static int PostFX_GetRequestedBloomLevels(void)
 {
-  GfxQuality q = GfxQuality_Get();
-  return (q >= GFX_ULTRA) ? 4 : (q >= GFX_MED ? 2 : 1);
+  // 1 dual-filter level (1/4 bright -> 1/8 13-tap Karis ds -> 1/4 9-tap tent us)
+  // saves 2 render passes + 2 Vulkan barriers while preserving wide glow + firefly suppression.
+  (void)GfxQuality_Get();
+  return 1;
 }
 
 static float s_perfLog = 0.0f;

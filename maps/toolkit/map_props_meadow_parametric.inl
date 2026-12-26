@@ -137,13 +137,14 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
     }
     const bool useFocalLod = (s_focalEnv == 1) || (s_focalEnv == 2 && !meadow->noFocalLod);
     const float lodFocalOffset = useFocalLod ? focalOffset : 0.0f;
+    const float drawFocalOffset = useFocalLod ? focalOffset : fminf(focalOffset * 0.45f, 24.0f);
 
     NatureMeadowView view;
     view.lodScale = lodScale;
     view.zoomFactor = zoom;
     view.lodDistance = lodFocalOffset + meadow->lodDistance * scale;
     view.drawDistance = (meadow->drawDistance > 0.0f)
-                            ? (focalOffset + meadow->drawDistance * rangeScale * fminf(zoom, 1.20f))
+                            ? (drawFocalOffset + meadow->drawDistance * rangeScale * fminf(zoom, 1.20f))
                             : 0.0f;
 
     const float rawMidDist = (meadow->midLodDistance > 0.0f)

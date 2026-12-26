@@ -22,5 +22,7 @@ void      SSGI_SetEnabled(bool enabled);
 bool      SSGI_IsEnabled(void);
 Texture2D SSGI_GetTexture(void);
 bool      SSGI_IsActive(void);
+bool      SSGI_HasValidHistory(void);
+void      SSGI_KeepActiveFromHistory(void);
 
 #endif // POST_PROCESS_SSGI_H

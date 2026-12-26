@@ -1380,12 +1380,8 @@ void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)
             MapProp_DrawShrubShadowCasters(
                 &flora->shrubs, offset, flora->time, flora->windDirection, flora->windStrength);
         }
-        if (GfxQuality_Get() >= GFX_HIGH && flora->flowerFields && flora->flowerClusterCount > 0)
-        {
-            MapProp_DrawFlowerFieldShadowCasterBatch(
-                flora->flowerFields, flora->flowerClusterCount, offset,
-                flora->time, flora->windDirection, 0.075f);
-        }
+        // Sub-pixel flower petals are rejected by the 0.38m foliage shadow bias and
+        // invisible against 2-3cm shadow texels; skip flower-field caster draws.
     }
 }
 

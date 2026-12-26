@@ -101,19 +101,21 @@ void main()
         }
     }
 
-    // textureGrad is legal in divergent flow; dFdx/dFdy are not. Reject
-    // crossfade pixels before the texture fetch, but keep their lanes alive
-    // until the luma derivatives have been evaluated after reconvergence.
-    // Luma gradients are only used on fully visible foliage (no Bayer mask).
     bool isFoliage = (fragTexCoord.x >= 0.0);
     bool individualBlade = isFoliage && (fragTexCoord.x >= 0.75 || fragTexCoord.y >= 0.5);
-    vec4 tex = vec4(1.0);
-    if (isFoliage && !lodRejected)
-        tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
-    float texLuma = (isFoliage && !individualBlade) ? dot(tex.rgb, vec3(0.299, 0.587, 0.114)) : 0.0;
-    vec2 lumaGrad = vec2(dFdx(texLuma), dFdy(texLuma));
     if (lodRejected)
         discard;
+
+    vec4 tex = vec4(1.0);
+    vec3 toCam = u_viewPos - fragPosition;
+    float distSq = max(dot(toCam, toCam), 1e-6);
+    if (isFoliage) {
+        tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
+        // Preserve the silhouette as the atlas filters down to its coarser mips.
+        float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
+        if (tex.a < cutoff)
+            discard;
+    }
 
     float canopyMask = isFoliage ? 1.0 : 0.0;
     vec3 albedo = fragColor.rgb;
@@ -122,9 +124,6 @@ void main()
     float canopyShell = v_treeState.z;
     float leafRank = v_treeState.w;
     float ao = 1.0;
-
-    vec3 toCam = u_viewPos - fragPosition;
-    float distSq = max(dot(toCam, toCam), 1e-6);
 
     vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
     float leafBackAtten = 1.0;
@@ -143,11 +142,6 @@ void main()
     vec3 emberGlow = vec3(0.0);
 
     if (isFoliage) {
-
-        // Preserve the silhouette as the atlas filters down to its coarser mips.
-        float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
-        if (tex.a < cutoff)
-            discard;
         albedo *= tex.rgb;
 
         // 3D Canopy volumetric shell occlusion (deep shadowed emerald interior -> sunlit outer crown).
@@ -200,17 +194,6 @@ void main()
         }
     }
 
-    // Analytic leaf-vein micro-normal perturbation (zero extra sampler, killed-lane safe)
-    if (isFoliage && !individualBlade && v_lodVis >= 0.995 && distSq < 900.0) {
-        vec3 bump = dPdx * lumaGrad.x + dPdy * lumaGrad.y;
-        float bLenSq = dot(bump, bump);
-        if (bLenSq > 1e-8) {
-            float nearFade = 1.0 - smoothstep(225.0, 900.0, distSq);
-            vec3 nPert = N - bump * (min(inversesqrt(bLenSq), 12.0) * 0.14 * nearFade);
-            N = nPert * inversesqrt(max(dot(nPert, nPert), 1e-8));
-        }
-    }
-
     vec3 L = u_lightDir * inversesqrt(max(dot(u_lightDir, u_lightDir), 1e-8));
 
     // World-Space Snow Accumulation (gated by N.y > 0.28 so undersides & vertical trunks pay 0 noise ALU)
@@ -238,7 +221,7 @@ void main()
     float shadow = 0.0;
     float directVis = 0.0;
     if (isFoliage || ndlRaw > 0.0) {
-        shadow = (v_lightSpace.w > 0.0)
+        shadow = (v_lightSpace.w > 0.0 && distSq < 14400.0)
             ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
             : 1.0;
         directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
@@ -252,33 +235,34 @@ void main()
     vec3 surfaceSpec = vec3(0.0);
     vec3 sparkle = vec3(0.0);
 
-    if (directVis > 0.005) {
+    if (directVis > 0.005 && (distSq < 3025.0 || barkRoughness < 1.0)) {
         vec3 V = toCam * inversesqrt(distSq);
+        float sssDistFade = 1.0 - smoothstep(1225.0, 3025.0, distSq);
         float backDot = max(dot(V, -L), 0.0);
         float backLit = backDot * backDot * backDot;
         float oneMinusNV = clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0);
         float rimDot = oneMinusNV * oneMinusNV * oneMinusNV;
 
-        float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask);
-        if (individualBlade) {
+        float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask) * sssDistFade;
+        if (individualBlade && sssDistFade > 0.001) {
             bool flower = fragTexCoord.y < 0.5;
             vec3 transmitted = flower ? albedo * vec3(1.10, 0.85, 0.88)
                                       : mix(albedo, albedo.g * vec3(0.94, 1.00, 0.34), 0.44);
             float shellOuter = 0.28 + 0.72 * canopyShell;
             float backLight = max(-ndlRaw, 0.0) * (0.72 + 0.28 * backLit);
             float canopyGlow = (backLit * 0.34 + rimDot * 0.12) * shellOuter;
-            sss = u_lightColor * transmitted * ((0.28 * backLight + 0.22 * canopyGlow) * directVis)
+            sss = u_lightColor * transmitted * ((0.28 * backLight + 0.22 * canopyGlow) * directVis * sssDistFade)
                 * (1.0 - 0.55 * dryness) * (1.0 - 0.78 * snowMask);
-        } else if (sssAmt > 0.005 || isFoliage) {
+        } else if (sssAmt > 0.005 || (isFoliage && sssDistFade > 0.001)) {
             vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
             vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
-            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.30 * directVis * (1.0 - dryness * 0.65)) : 0.0;
+            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.30 * directVis * sssDistFade * (1.0 - dryness * 0.65)) : 0.0;
             sss = u_lightColor * sssTint * ((backLit * 0.46 + rimDot * 0.16) * sssAmt * directVis)
                 + albedo * u_lightColor * leafTransmit;
         }
 
         // GPU Gems 3 Ch.4 waxy leaf cuticle specular (exact ndh^24 via 5 multiplies, zero pow())
-        if (isFoliage && distSq < 1600.0 && ndlRaw > 0.0) {
+        if (isFoliage && distSq < 256.0 && ndlRaw > 0.0) {
             vec3 halfSum = L + V;
             vec3 H = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
             float ndh = max(dot(N, H), 0.0);
@@ -315,7 +299,7 @@ void main()
         ? mix(u_groundBounceTint, vec3(0.82, 0.89, 1.00), smoothstep(0.25, 0.70, u_treeSnowAmount))
         : u_groundBounceTint;
     vec3 hemi = Environment_HemisphereIrradianceTinted(N, u_ambientColor, treeBounce);
-    if (u_iblEnabled > 0.5) {
+    if (u_iblEnabled > 0.5 && distSq < 900.0) {
         vec3 shIrr = WuxiaPBR_EvalSH9(N, u_iblSH);
         hemi = mix(hemi, max(hemi * 0.68, shIrr), 0.38);
     }

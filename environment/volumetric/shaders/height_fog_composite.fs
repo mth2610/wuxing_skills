@@ -8,35 +8,79 @@ uniform float u_depthThreshold;
 uniform float u_depthFar;
 
 // Fast 4-tap (2x2) depth-aware bilinear upsample for smooth, noise-free
-// FOG_MODE_HEIGHT output (56% fewer fetches than the 3x3 raymarch denoiser).
+// FOG_MODE_HEIGHT / temporal volumetric output (56% fewer fetches than 3x3).
 float DepthWeight(float a, float b) {
     float farLimit = u_depthFar > 0.0 ? u_depthFar * 0.999999 : 999.99;
     bool sa = !(a > 0.001) || a >= farLimit;
     bool sb = !(b > 0.001) || b >= farLimit;
     if (sa || sb) return sa == sb ? 1.0 : 0.0;
-    return 1.0 - smoothstep(0.0, max(u_depthThreshold, 0.001), abs(a - b));
+    float thresh = max(u_depthThreshold, min(a, b) * 0.14);
+    return 1.0 - smoothstep(0.0, max(thresh, 0.001), abs(a - b));
 }
 
 void main() {
     float depth = textureLod(u_fullResDepthTex, fragTexCoord, 0.0).r;
+    float farLimit = u_depthFar > 0.0 ? u_depthFar * 0.999999 : 999.99;
+    bool depthSky = !(depth > 0.001) || depth >= farLimit;
     vec2 pos = fragTexCoord / max(u_lowResTexel, vec2(1e-6)) - 0.5;
     ivec2 size = textureSize(texture0, 0);
     ivec2 base = ivec2(floor(pos));
     vec2 f = clamp(pos - vec2(base), 0.0, 1.0);
+
+    // Fast interior path (~90% of screen): check the two diagonal low-res depths first;
+    // when all 3 belong to the same smooth surface (sky or continuous geometry), hardware
+    // bilinear filtering matches the 4-tap bilateral upsample at less than half the bandwidth.
+    ivec2 q00 = clamp(base, ivec2(0), size - 1);
+    ivec2 q11 = clamp(base + ivec2(1, 1), ivec2(0), size - 1);
+    float d00 = textureLod(u_fullResDepthTex, (vec2(q00) + 0.5) * u_lowResTexel, 0.0).r;
+    float d11 = textureLod(u_fullResDepthTex, (vec2(q11) + 0.5) * u_lowResTexel, 0.0).r;
+    bool s00 = !(d00 > 0.001) || d00 >= farLimit;
+    bool s11 = !(d11 > 0.001) || d11 >= farLimit;
+    if (s00 == depthSky && s11 == depthSky) {
+        if (depthSky) {
+            finalColor = textureLod(texture0, fragTexCoord, 0.0);
+            return;
+        }
+        float smoothTol = max(u_depthThreshold, depth * 0.14) * 0.45;
+        if (abs(depth - d00) < smoothTol && abs(depth - d11) < smoothTol) {
+            finalColor = textureLod(texture0, fragTexCoord, 0.0);
+            return;
+        }
+    }
+
     float wx[2] = float[2](1.0 - f.x, f.x);
     float wy[2] = float[2](1.0 - f.y, f.y);
 
     vec4 sum = vec4(0.0);
     float totalWeight = 0.0;
+    vec4 bestSample = vec4(0.0);
+    float bestDiff = 1e20;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             ivec2 q = clamp(base + ivec2(x, y), ivec2(0), size - 1);
-            vec2 uv = (vec2(q) + 0.5) * u_lowResTexel;
-            float sampleDepth = textureLod(u_fullResDepthTex, uv, 0.0).r;
+            float sampleDepth;
+            if (x == 0 && y == 0) sampleDepth = d00;
+            else if (x == 1 && y == 1) sampleDepth = d11;
+            else sampleDepth = textureLod(u_fullResDepthTex, (vec2(q) + 0.5) * u_lowResTexel, 0.0).r;
+            vec4 tap = texelFetch(texture0, q, 0);
             float weight = wx[x] * wy[y] * DepthWeight(depth, sampleDepth);
-            sum += texelFetch(texture0, q, 0) * weight;
+            sum += tap * weight;
             totalWeight += weight;
+            bool sampleSky = !(sampleDepth > 0.001) || sampleDepth >= farLimit;
+            if (sampleSky == depthSky) {
+                float diff = depthSky ? 0.0 : abs(depth - sampleDepth);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestSample = tap;
+                }
+            }
         }
     }
-    finalColor = totalWeight > 0.00001 ? sum / totalWeight : vec4(0.0);
+    if (totalWeight > 0.00001) {
+        finalColor = sum / totalWeight;
+    } else if (bestDiff < 1e19) {
+        finalColor = bestSample;
+    } else {
+        finalColor = vec4(0.0);
+    }
 }

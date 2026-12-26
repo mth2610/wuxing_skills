@@ -23,6 +23,7 @@ static int s_locOutSize = -1;
 static int s_width = 0, s_height = 0;
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
+static bool s_hasValidResult = false;
 static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
 
 void ContactShadows_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
@@ -54,9 +55,10 @@ static bool CS_AllocTarget(int width, int height)
     CS_ReleaseTarget();
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     if (!rlvkLoadTexture2DMips) return false;
-    // Half-resolution screen-space contact mask is crisp after TAA and fast on Intel/mobile.
-    int w = width / 2;
-    int h = height / 2;
+    // Quarter-resolution screen-space contact mask (320x180 at 720p) matches SSR/SSGI
+    // and is bilinearly sampled on lit characters with 4x fewer raymarch invocations.
+    int w = width / 4;
+    int h = height / 4;
     if (w < 4) w = 4;
     if (h < 4) h = 4;
 
@@ -111,8 +113,8 @@ void ContactShadows_Init(int width, int height)
 void ContactShadows_Resize(int width, int height)
 {
     if (!s_ready) return;
-    int wantW = width / 2;
-    int wantH = height / 2;
+    int wantW = width / 4;
+    int wantH = height / 4;
     if (wantW < 4) wantW = 4;
     if (wantH < 4) wantH = 4;
     if (wantW == s_width && wantH == s_height) return;
@@ -125,6 +127,7 @@ void ContactShadows_Shutdown(void)
     if (s_compShader) { rlUnloadShaderProgram(s_compShader); s_compShader = 0; }
     s_ready = false;
     s_activeThisFrame = false;
+    s_hasValidResult = false;
 }
 
 void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sunToLightWorld)
@@ -148,7 +151,7 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
     sunView = Vector3Normalize(sunView);
 
     // x=rayLength(m), y=thickness(m), z=steps, w=fadeMaxDist(m)
-    float params[4] = { 0.45f, 0.08f, (GfxQuality_Get() >= GFX_ULTRA) ? 12.0f : 8.0f, 32.0f };
+    float params[4] = { 0.45f, 0.08f, (GfxQuality_Get() >= GFX_ULTRA) ? 5.0f : 4.0f, 22.0f };
     int outSize[2] = { s_width, s_height };
 
     rlEnableShader(s_compShader);
@@ -165,6 +168,7 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
     rlDisableShader();
     rlvkMemoryBarrierImage(s_maskTex.id, true);
     s_activeThisFrame = true;
+    s_hasValidResult = true;
 #else
     (void)linearDepthTex;
     (void)camera;
@@ -174,3 +178,5 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
 
 Texture2D ContactShadows_GetTexture(void) { return s_maskTex; }
 bool      ContactShadows_IsActive(void)   { return s_ready && s_activeThisFrame; }
+bool      ContactShadows_HasValidResult(void) { return s_ready && s_hasValidResult && ContactShadows_IsEnabled(); }
+void      ContactShadows_KeepActiveFromHistory(void) { s_activeThisFrame = s_ready && s_hasValidResult && ContactShadows_IsEnabled(); }

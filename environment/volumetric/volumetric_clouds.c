@@ -4,6 +4,7 @@
 #include "core/time_fx.h"
 #include "rlgl.h"
 #include "raymath.h"
+#include <math.h>
 #include <stddef.h>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -20,6 +21,9 @@ static int s_width = 0, s_height = 0;
 static unsigned int s_frameIdx = 0;
 static bool s_ready = false;
 static bool s_activeThisFrame = false;
+static bool s_hasCachedCloud = false;
+static Vector3 s_lastCamPos = {0};
+static Vector3 s_lastCamFwd = {0};
 static int  s_userOverride = -1; // -1 = tier default (>= ULTRA), 0 = OFF, 1 = ON
 
 void VolumetricClouds_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
@@ -42,8 +46,10 @@ static bool VC_AllocTarget(int fullW, int fullH)
     if (s_cloudTex.id) { rlUnloadTexture(s_cloudTex.id); s_cloudTex = (Texture2D){0}; }
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     if (!rlvkLoadTexture2DMips) return false;
-    int w = fullW / 2;
-    int h = fullH / 2;
+    // Quarter-res cloud slab (320x180 at 720p): clouds are soft high-altitude billows
+    // sampled with bilinear filtering in sky_dome.fs.
+    int w = fullW / 4;
+    int h = fullH / 4;
     if (w < 16) w = 16;
     if (h < 16) h = 16;
     int fmt = RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
@@ -86,10 +92,11 @@ void VolumetricClouds_Init(int width, int height)
 void VolumetricClouds_Resize(int width, int height)
 {
     if (!s_ready) return;
-    int w = width / 2, h = height / 2;
+    int w = width / 4, h = height / 4;
     if (w < 16) w = 16;
     if (h < 16) h = 16;
     if (w == s_width && h == s_height) return;
+    s_hasCachedCloud = false;
     s_ready = VC_AllocTarget(width, height);
 }
 
@@ -101,6 +108,30 @@ void VolumetricClouds_Shutdown(void)
     s_width = s_height = 0;
     s_ready = false;
     s_activeThisFrame = false;
+    s_hasCachedCloud = false;
+}
+
+static bool VC_FrustumSeesCloudSlab(Matrix invVP, Vector3 camPos)
+{
+    // Test the two top frustum corners (plus top center); clouds only exist for rayDir.y > 0.03.
+    static const float kTestX[3] = { -1.0f, 0.0f, 1.0f };
+    for (int i = 0; i < 3; ++i) {
+        Quaternion c = { kTestX[i], 1.0f, 1.0f, 1.0f };
+        Quaternion w = {
+            invVP.m0 * c.x + invVP.m4 * c.y + invVP.m8  * c.z + invVP.m12 * c.w,
+            invVP.m1 * c.x + invVP.m5 * c.y + invVP.m9  * c.z + invVP.m13 * c.w,
+            invVP.m2 * c.x + invVP.m6 * c.y + invVP.m10 * c.z + invVP.m14 * c.w,
+            invVP.m3 * c.x + invVP.m7 * c.y + invVP.m11 * c.z + invVP.m15 * c.w
+        };
+        float invW = (fabsf(w.w) > 1e-5f) ? (1.0f / w.w) : 1.0f;
+        Vector3 dir = Vector3Normalize((Vector3){
+            w.x * invW - camPos.x,
+            w.y * invW - camPos.y,
+            w.z * invW - camPos.z
+        });
+        if (dir.y > 0.025f) return true;
+    }
+    return false;
 }
 
 void VolumetricClouds_Update(Camera3D camera)
@@ -113,6 +144,34 @@ void VolumetricClouds_Update(Camera3D camera)
     double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
     Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect, 1.0, 2000.0);
     Matrix invVP = MatrixInvert(MatrixMultiply(view, proj));
+
+    // Skip dispatch entirely when no pixel in the frustum looks above the cloud horizon.
+    if (!VC_FrustumSeesCloudSlab(invVP, camera.position)) {
+        s_hasCachedCloud = false;
+        return;
+    }
+
+    // Reuse previous cloud slab across frames: clouds sit at 1200-2400m altitude
+    // and drift slowly (~1 px every few seconds), so 4-frame cadence when steady
+    // (2-frame while moving slowly) looks silky smooth at 75% lower compute cost.
+    Vector3 fwd = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    bool camSteady = s_hasCachedCloud &&
+                     Vector3DistanceSqr(camera.position, s_lastCamPos) < 0.04f &&
+                     Vector3DotProduct(fwd, s_lastCamFwd) > 0.99995f;
+    bool camSlowMove = s_hasCachedCloud &&
+                       Vector3DistanceSqr(camera.position, s_lastCamPos) < 4.0f &&
+                       Vector3DotProduct(fwd, s_lastCamFwd) > 0.9985f;
+    // Stagger cloud update onto frame slot 3 (the HiZ/CS/SSGI breathing slot)
+    // so cloud raymarching never collides with HiZ+SSR (slot 0) on the same frame.
+    if ((camSteady && (s_frameIdx & 3u) != 3u) ||
+        (!camSteady && camSlowMove && (s_frameIdx & 1u) == 0u)) {
+        s_frameIdx++;
+        s_activeThisFrame = true;
+        return;
+    }
+    s_lastCamPos = camera.position;
+    s_lastCamFwd = fwd;
+    s_hasCachedCloud = true;
 
     Vector3 sunDir = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
     Color sc = Environment_GetSunColor();

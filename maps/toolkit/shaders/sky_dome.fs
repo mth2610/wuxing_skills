@@ -14,6 +14,8 @@ uniform float     u_hasSkyViewLut;
 uniform sampler2D u_volCloudTex;
 uniform float     u_hasVolCloudTex;
 uniform vec2      u_skyScreenInv;
+uniform sampler2D u_bakedSkyTex;
+uniform float     u_hasBakedSky;
 out vec4 finalColor;
 uniform float u_cumulus;
 #define MAP_SKY_CUMULUS
@@ -24,14 +26,36 @@ void main()
     float sunLenSq = dot(u_sunDirection, u_sunDirection);
     vec3 safeSunDir = (sunLenSq > 1e-8) ? (u_sunDirection * inversesqrt(sunLenSq)) : vec3(0.0, 1.0, 0.0);
 
-    vec3 skyColor = MapSkyRadianceLunar(skyRay, safeSunDir, u_skyAmbient, u_hazeColor,
+    vec3 d = normalize(skyRay);
+    float uAz = 0.0;
+    bool haveAz = false;
+    vec3 skyColor;
+    if (u_hasBakedSky > 0.5) {
+        float az = atan(d.z, d.x);
+        uAz = fract(az / 6.2831853 + 0.5);
+        haveAz = true;
+        float vBake = (d.y >= 0.0)
+            ? (0.08 + 0.92 * sqrt(min(d.y, 1.0)))
+            : max(0.08 * (1.0 + d.y * 6.666667), 0.0);
+        vec4 baked = textureLod(u_bakedSkyTex, vec2(uAz, clamp(vBake, 0.002, 0.998)), 0.0);
+        skyColor = baked.rgb;
+        float sunDay = smoothstep(-0.12, 0.08, safeSunDir.y);
+        float daylight = (1.0 - clamp(u_nightFactor, 0.0, 1.0)) * sunDay;
+        if (daylight > 0.0001) {
+            float cosine = dot(d, safeSunDir);
+            if (cosine > 0.9999) {
+                float disc = smoothstep(0.999983, 0.999995, min(cosine, 1.0));
+                skyColor += u_sunColor * (disc * 4.0 * baked.a * daylight);
+            }
+        }
+    } else {
+        skyColor = MapSkyRadianceLunar(d, safeSunDir, u_skyAmbient, u_hazeColor,
                                        u_sunColor, u_nightFactor, u_moonVisibility);
+    }
 
     // AAA Phase 6 — Blend Hillaire Physical Sky-View LUT into sky dome (preserving Wuxia moon/stars/aurora)
     if (u_hasSkyViewLut > 0.5) {
-        vec3 d = normalize(skyRay);
-        float az = atan(d.z, d.x);
-        float u = fract(az / 6.2831853 + 0.5);
+        float u = haveAz ? uAz : fract(atan(d.z, d.x) / 6.2831853 + 0.5);
         float el = asin(clamp(d.y, -1.0, 1.0));
         float vNorm = sqrt(abs(el) / 1.5707963);
         float v = 0.5 + 0.5 * ((el >= 0.0) ? vNorm : -vNorm);

@@ -202,46 +202,46 @@ vec2 MapShadowVogelDisk(int idx, int count, float phi)
 }
 
 // AAA Phase 4 — PCSS Contact-Hardening Shadow Filter (GFX_ULTRA).
-// 8-tap Vogel disk blocker search -> receiver-to-blocker penumbra scaling ->
-// 12-tap IGN-rotated Vogel disk PCF. Sharp at contact edges, soft at canopy/roof distances.
+// 4-tap corner depth early-out (reused as 4 blocker probes on edges) + 4 IGN-rotated
+// Vogel blocker taps -> receiver-to-blocker penumbra scaling -> 8-tap IGN Vogel PCF.
 float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
                            float compareDepth, float texelSize,
                            float radiusScale)
 {
-    // Fast 5-tap uniform interior early-out avoids PCSS cost on ~85% of pixels
-    float c0 = MapShadowCompare(mapTexture, uv, compareDepth);
-    float c1 = MapShadowCompare(mapTexture, uv + vec2(-texelSize, -texelSize) * 1.5, compareDepth);
-    float c2 = MapShadowCompare(mapTexture, uv + vec2( texelSize, -texelSize) * 1.5, compareDepth);
-    float c3 = MapShadowCompare(mapTexture, uv + vec2(-texelSize,  texelSize) * 1.5, compareDepth);
-    float c4 = MapShadowCompare(mapTexture, uv + vec2( texelSize,  texelSize) * 1.5, compareDepth);
-    float pSum = c0 + c1 + c2 + c3 + c4;
+    // 4-tap corner depth early-out avoids PCSS cost on ~85% of interior lit/shadowed pixels
+    // and recycles all 4 depth reads into the blocker search on shadow-edge pixels.
+    float eOff = texelSize * 1.0;
+    float d0 = textureLod(mapTexture, clamp(uv + vec2(-eOff, -eOff), vec2(0.001), vec2(0.999)), 0.0).r;
+    float d1 = textureLod(mapTexture, clamp(uv + vec2( eOff, -eOff), vec2(0.001), vec2(0.999)), 0.0).r;
+    float d2 = textureLod(mapTexture, clamp(uv + vec2(-eOff,  eOff), vec2(0.001), vec2(0.999)), 0.0).r;
+    float d3 = textureLod(mapTexture, clamp(uv + vec2( eOff,  eOff), vec2(0.001), vec2(0.999)), 0.0).r;
+    float s0 = step(compareDepth, d0);
+    float s1 = step(compareDepth, d1);
+    float s2 = step(compareDepth, d2);
+    float s3 = step(compareDepth, d3);
+    float pSum = s0 + s1 + s2 + s3;
     if (pSum <= 0.001) return 0.0;
-    if (pSum >= 4.999) return 1.0;
+    if (pSum >= 3.999) return 1.0;
 
-    float phi = MapShadowIGN(gl_FragCoord.xy) * 6.2831853;
-    float searchRadius = texelSize * 5.0 * max(radiusScale, 0.75);
-    float blockerSum = 0.0;
-    float blockerCount = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        vec2 off = MapShadowVogelDisk(i, 8, phi) * searchRadius;
-        float d = textureLod(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), 0.0).r;
-        if (d < compareDepth) {
-            blockerSum += d;
-            blockerCount += 1.0;
-        }
-    }
-    if (blockerCount < 0.5) return 1.0;
-
-    float avgBlocker = blockerSum / blockerCount;
+    float blockerSum = d0 * (1.0 - s0) + d1 * (1.0 - s1) + d2 * (1.0 - s2) + d3 * (1.0 - s3);
+    float blockerCount = 4.0 - pSum;
+    float avgBlocker = blockerSum / max(blockerCount, 1.0);
     float penumbraRatio = clamp((compareDepth - avgBlocker) * 42.0, 0.0, 1.0);
-    float filterRadius = mix(texelSize * 0.85, texelSize * 4.8 * max(radiusScale, 0.75), penumbraRatio);
+    float filterRadius = mix(texelSize * 0.85, texelSize * 3.8 * max(radiusScale, 0.75), penumbraRatio);
 
+    // Single sin/cos per pixel + 4-tap IGN-rotated Vogel disk PCF (16 effective taps w/ 4-frame TAA).
+    float phi = MapShadowIGN(gl_FragCoord.xy) * 6.2831853;
+    vec2 rotDir = vec2(cos(phi), sin(phi));
+    const float cosGA = -0.73736888;
+    const float sinGA =  0.67549029;
+    const float kR4[4] = float[4](0.353553, 0.612372, 0.790569, 0.935414);
     float vis = 0.0;
-    for (int i = 0; i < 12; ++i) {
-        vec2 off = MapShadowVogelDisk(i, 12, phi + 1.17) * filterRadius;
+    for (int i = 0; i < 4; ++i) {
+        vec2 off = rotDir * (kR4[i] * filterRadius);
         vis += MapShadowCompare(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), compareDepth);
+        rotDir = vec2(rotDir.x * cosGA - rotDir.y * sinGA, rotDir.x * sinGA + rotDir.y * cosGA);
     }
-    return vis * (1.0 / 12.0);
+    return vis * 0.25;
 }
 
 float MapShadowFilteredVisibilityTier(highp sampler2D mapTexture, vec2 uv,
@@ -425,7 +425,7 @@ float MapStaticShadowVisibility(vec3 worldPos, float slope)
     return MapStaticShadowVisibilityLS(u_staticLightVP * vec4(worldPos, 1.0), slope);
 }
 
-float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, out float dynamicCoverage)
+float MapShadowVisibilityCovLSFar(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, float camDistSq, out float dynamicCoverage)
 {
     dynamicCoverage = 0.0;
     if (u_shadowEnabled < 0.5 && u_staticShadowEnabled < 0.5)
@@ -468,15 +468,25 @@ float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 norm
         return 0.0;
 
 #ifdef MAP_SHADOW_NEAR_PRIORITY
-    // Only valid when the dynamic pass includes all nearby static casters.
-    // The dynamic visibility has already been faded to one at its edge.
     if (dynamicCoverage >= 1.0 || !inStat) return dynamicShadow;
-    float farVisibility = MapStaticShadowVisibilityLS(statLS, slope);
+    // Beyond 18m a 4096x4096 static shadow texel (~5cm) projects sub-pixel; 1-tap lookup
+    // matches MapStaticShadowVisibilityLSDist and cuts 64 MB static shadow cache pressure 4x.
+    float farVisibility = (camDistSq > 324.0)
+        ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
+        : MapStaticShadowVisibilityLS(statLS, slope);
     return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
 #else
     if (!inStat) return dynamicShadow;
-    return min(dynamicShadow, MapStaticShadowVisibilityLS(statLS, slope));
+    float farVisibility = (camDistSq > 324.0)
+        ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
+        : MapStaticShadowVisibilityLS(statLS, slope);
+    return min(dynamicShadow, farVisibility);
 #endif
+}
+
+float MapShadowVisibilityCovLS(vec4 lightSpace, vec4 staticLightSpace, vec3 normal, vec3 lightDir, out float dynamicCoverage)
+{
+    return MapShadowVisibilityCovLSFar(lightSpace, staticLightSpace, normal, lightDir, 0.0, dynamicCoverage);
 }
 
 // Distance-tiered fast shadow receiver for high-overdraw foliage and rippling water:
@@ -509,9 +519,8 @@ float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 
             dynCov = edgeFade;
             float bias = clamp(MapShadowDynWorldTexel() * mix(0.42, 1.18, slope) * MapShadowDynDepthPerMeter(),
                                0.00009, 0.0020);
-            float vis = (MAP_SHADOW_QUALITY >= 0.5 && distSq < 576.0)
-                ? MapShadowCompareBilinear(shadowMap, proj.xy, proj.z - bias, u_shadowTexel)
-                : MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
+            // 1-tap lookup on individual canopy leaves (softened by 0.36 wrap + TAA jitter).
+            float vis = MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
             dynShadow = MapShadowContrast(mix(1.0, vis, edgeFade));
         }
     }

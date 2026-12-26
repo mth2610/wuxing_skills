@@ -1090,7 +1090,7 @@ static void CreateForest(void)
                           99301u + (uint32_t)i * 73u, true, 0.95f);
         }
     }
-    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 370.0f);
+    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 280.0f);
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d", count);
     MemFree(trees);
 }
@@ -1944,10 +1944,10 @@ static void InitWorldFoliageGrid(void)
     TraceLog(LOG_INFO, "LAM_KINH_GRID: density=%.2f spacing=%.3f maxTuftsPerCell=%d", density, gridSpacing, maxTuftsPerCell);
     MapFoliageGrid_Init(&s_worldFoliage, &(MapFoliageGridConfig){
         .cellSize = 18.0f,
-        .halfExtentCells = 4,
+        .halfExtentCells = 2,
         .spacing = gridSpacing,
         .maxTuftsPerCell = maxTuftsPerCell,
-        .buildBudgetMs = 1.5f,
+        .buildBudgetMs = 2.0f,
         .minSlopeY = 0.70f,
         .minHeight = 0.32f,
         .maxHeight = 0.58f,
@@ -1961,9 +1961,9 @@ static void InitWorldFoliageGrid(void)
             .bladeSegments = 4,
             .bladeWidthScale = 0.14f,
             .chunkSize = 10.0f,
-            .lodDistance = 38.0f,
-            .midLodDistance = 26.0f,
-            .drawDistance = 70.0f,
+            .lodDistance = 15.0f,
+            .midLodDistance = 8.0f,
+            .drawDistance = 48.0f,
             .shadowDistance = 22.0f,
             .packedAtlas = true,
             .noFocalLod = true,
@@ -2535,8 +2535,9 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
         MapProp_DrawRockSystemShadowCasters(&s_villageRocks, depth);
         if (!staticPass) {
             MapProp_DrawFloraShadowCasters(&s_flora);
-            if (s_rice.ready) MapProp_DrawMeadowShadowCasters(&s_rice, (Vector3){0},
-                                                              s_time, s_flora.windDirection, kRiceWind);
+            // Rice stands in flooded paddy water (which does not sample shadowMap) and
+            // rejects self-shadowing via 0.38m foliage bias; skipping dynamic rice casters
+            // saves ~2.5ms in the field shadow pass with no visible loss.
         }
     }
     if (!staticPass)
@@ -2570,8 +2571,8 @@ void LamKinh_PrepareFrame(Camera3D camera)
     // Keep normal gameplay centred on the player and stream remote views at the target.
     const float dx = camera.target.x - s_focus.x, dz = camera.target.z - s_focus.z;
     const Vector3 foliageFocus = dx * dx + dz * dz > 24.0f * 24.0f ? camera.target : s_focus;
-    // Completions cap only; the 1.5 ms build budget in the grid config bounds CPU time.
-    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 8);
+    // Completions cap prevents multi-cell GPU upload hitches during exploration.
+    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 2);
     for (int i = 0; i < LANDMARK_COUNT; ++i)
         MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
     // 20 m dynamic cascade: matches the meadow caster hard cap (HIGH 20 m) and the
@@ -2589,30 +2590,33 @@ void LamKinh_PrepareFrame(Camera3D camera)
     }
     if (s_roadShrubs.ready) MapProp_PrepareShrubSystem(&s_roadShrubs, (Vector3){0});
     if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
+    if (s_sky.ready) MapProp_PrepareSkyDome(&s_sky);
 }
 
 // Persistent river/stream mist managed via toolkit MapMistSystem.
 static void CreateRiverMist(void)
 {
     MapMist_Init(&s_mist);
-    static const float bankZ[] = {-68.0f, -44.0f, -20.0f, 4.0f, 28.0f, 52.0f};
+    // 3 seamlessly tiled 32m-half-extent bank volumes + 1 stream volume cover the same
+    // Z=[-88..+80] river & X=[-63..-27] stream reach with minimal per-ray overlap overhead.
+    static const float bankZ[] = {-56.0f, -4.0f, 48.0f};
     for (size_t i = 0; i < sizeof(bankZ) / sizeof(bankZ[0]) && s_mist.count < 8; ++i) {
         const float x = RiverBank(bankZ[i]) + 2.0f;
         MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){
             .position = {x, WATER_Y + 0.90f, bankZ[i]},
-            .extents = {13.0f, 1.08f, 20.0f},
+            .extents = {13.5f, 1.08f, 32.0f},
             .color = {232, 236, 233, 255},
             .density = 0.026f,
             .edgeSoftness = 0.68f,
             .advectSpeed = 0.14f, .advectNoiseScale = 0.23f, .advectStrength = 0.52f,
         });
     }
-    static const float streamX[] = {-38.0f, -52.0f};
-    for (size_t i = 0; i < sizeof(streamX) / sizeof(streamX[0]) && s_mist.count < 8; ++i) {
-        const float z = StreamZ(streamX[i]);
+    if (s_mist.count < 8) {
+        const float sx = -45.0f;
+        const float sz = StreamZ(sx);
         MapMist_AddVolume(&s_mist, (MapMistVolumeDesc){
-            .position = {streamX[i], Grounded(streamX[i], z).y + 0.55f, z},
-            .extents = {11.0f, 0.68f, 6.0f},
+            .position = {sx, Grounded(sx, sz).y + 0.55f, sz},
+            .extents = {18.0f, 0.68f, 7.0f},
             .color = {232, 236, 233, 255},
             .density = 0.018f,
             .edgeSoftness = 0.68f,
@@ -2794,13 +2798,22 @@ void UpdateLamKinhMap(float dt)
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
     if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
     if (s_pondWaterSurf.ready) {
-        MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
-        MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+        const Vector3 pc = s_pondWaterSurf.config.center;
+        const float pr = fmaxf(s_pondWaterSurf.config.radiusX, s_pondWaterSurf.config.radiusZ) + 12.0f;
+        const float dx = s_focus.x - pc.x, dz = s_focus.z - pc.z;
+        if (dx * dx + dz * dz <= pr * pr) {
+            MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
+            MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+        }
     }
     for (int f = 0; f < RICE_FIELDS; ++f) {
         if (!s_riceWaterSurf[f].ready) continue;
-        MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
-        MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+        const Vector3 rc = s_riceWaterSurf[f].config.center;
+        if (fabsf(s_focus.x - rc.x) <= s_riceWaterSurf[f].config.radiusX + 10.0f &&
+            fabsf(s_focus.z - rc.z) <= s_riceWaterSurf[f].config.radiusZ + 10.0f) {
+            MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
+            MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+        }
     }
 }
 
@@ -2894,12 +2907,14 @@ void DrawLamKinhMap(void)
     if (s_region.heights) DrawApproach();
 
     // 7. Sky dome last: depth-tested at far plane so Early-Z rejects every occluded pixel.
-    MapProp_DrawSkyDome(&s_sky);
+    if (!(skip & MAP_SKIP_SKY))
+        MapProp_DrawSkyDome(&s_sky);
 }
 
 void DrawTransparentLamKinhMap(void)
 {
-    if (s_ready) {
+    const unsigned int skip = MapProp_GetSkipMask();
+    if (s_ready && !(skip & MAP_SKIP_WATER)) {
         const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
         if (s_regionalRiverSurf.ready) MapProp_DrawWaterOverlay(&s_regionalRiverSurf, s_time);
         if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {

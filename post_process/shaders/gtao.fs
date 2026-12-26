@@ -124,13 +124,13 @@ void main()
     vec2 uv = SnapUV(fragTexCoord);
     float z = textureLod(texture0, uv, 0.0).r;
     bool detailed = u_contactRadius > 0.0;
-    float endDepth = detailed ? 110.0 : 70.0;
+    float endDepth = detailed ? 64.0 : 52.0;
     vec2 defaultBentOct = vec2(0.5, 1.0); // +Y world up
     if (!ValidDepth(z) || z >= endDepth || !(u_radius > 0.0)) {
         finalColor = vec4(1.0, defaultBentOct, 1.0);
         return;
     }
-    float distFade = 1.0 - smoothstep(detailed ? 42.0 : 28.0, endDepth, z);
+    float distFade = 1.0 - smoothstep(detailed ? 28.0 : 24.0, endDepth, z);
     float radiusPx = min(0.5 * u_radius / max(z * u_projScale.y, 0.0001) / u_texelSize.y,
                          (detailed ? 0.10 : 0.065) / u_texelSize.y);
     float pixelFade = smoothstep(0.75, 2.0, radiusPx);
@@ -140,7 +140,9 @@ void main()
     }
     int maxSteps = (u_maxSteps > 0.5) ? int(u_maxSteps + 0.5) : 3;
     int steps = min(maxSteps, radiusPx < 2.5 ? 1 : (radiusPx < 5.0 ? 2 : int(ceil(radiusPx * 0.5))));
-    int slices = maxSteps >= 6 ? 4 : (maxSteps >= 4 ? 3 : 2);
+    // 2 IGN-rotated slices x 4 steps/dir = 16 taps on Ultra (SIGGRAPH 2016 GTAO shipping preset)
+    // paired with bilateral denoise preserves contact grounding at ~3.5x lower bandwidth.
+    int slices = maxSteps >= 6 ? 3 : 2;
     float angle = PI / float(slices);
     vec2 rotation = vec2(cos(angle), sin(angle));
     vec3 p = ReconstructViewPos(uv, z);

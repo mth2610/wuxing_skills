@@ -2410,9 +2410,10 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     const float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
     const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.62f;
     const float sweepPad = (quality >= GFX_HIGH) ? 3.2f : 2.2f;
-    // Cap meadow blade shadow reach to the readable foreground/midground zone (20m HIGH / 26m ULTRA):
-    // beyond this distance individual blade shadows are sub-pixel and terrain root AO owns grounding.
-    const float meadowShadowCap = (quality >= GFX_ULTRA) ? 26.0f : 20.0f;
+    // Cap meadow blade shadow reach to the readable near-camera zone (12m):
+    // beyond 12m individual 1.5cm blades are sub-texel on the 2048px dynamic shadow map
+    // (1.95cm/texel) and MeadowGround root AO already grounds distant turf.
+    const float meadowShadowCap = 6.0f;
     const float maxDist = fminf(fminf(meadow->shadowDistance * qualityDistScale + 3.0f, meadowShadowCap),
                                 halfExtent + 3.0f);
     const bool filterActive = Nature_ShadowCasterFilterActive();

@@ -47,8 +47,8 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
     if (u_shadowEnabled <= 0.5 && u_staticShadowEnabled <= 0.5)
         return 1.0;
 
-    // Smooth distance fade beyond the active shadow cascade (covers foreground + midground 26m..40m)
-    float shadowFade = 1.0 - clamp((distToCam - 26.0) * (1.0 / 14.0), 0.0, 1.0);
+    // Smooth distance fade beyond the active 20m dynamic shadow cascade (covers 0..30m)
+    float shadowFade = 1.0 - clamp((distToCam - 20.0) * 0.1, 0.0, 1.0);
     if (shadowFade <= 0.0)
         return 1.0;
 
@@ -73,10 +73,9 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
                 float dynTexel = MapShadowDynWorldTexel();
                 float dynBiasM = max(0.38, dynTexel * mix(2.5, 4.0, slope));
                 float bias = clamp(dynBiasM * MapShadowDynDepthPerMeter(), 0.0018, 0.0140);
-                // Smooth 2x2 bilinear on close foreground blades (< 10m); fast 1-tap beyond 10m.
-                float sampleDyn = (u_shadowFilterQuality >= 0.5 && distToCam < 10.0)
-                    ? MapShadowCompareBilinear(shadowMap, projected.xy, projected.z - bias, u_shadowTexel)
-                    : MapShadowCompare(shadowMap, projected.xy, projected.z - bias);
+                // 1-tap lookup on slender 1.5 cm grass blades (2.6 cm shadow texels + TAA 4-sample
+                // jitter already smooths edges; cuts 3M+ R32F shadow reads on dense grass carpets).
+                float sampleDyn = MapShadowCompare(shadowMap, projected.xy, projected.z - bias);
                 rawDyn = mix(1.0, sampleDyn, edgeFade);
             }
         }
@@ -278,9 +277,11 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float tipConvergence = FastRamp(0.68, 0.96, h);
     float antiShimmer = max(max(unresolved, FastRamp(6.0, 18.0, distToCam)), tipConvergence * 0.92);
 
-    vec3 rawFaceN = vec3(worldNormal.x * 0.72, max(abs(worldNormal.y), 0.48), worldNormal.z * 0.72);
-    vec3 faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
+    vec3 faceNormal;
+    vec3 n;
     if (distToCam < 18.0) {
+        vec3 rawFaceN = vec3(worldNormal.x * 0.72, max(abs(worldNormal.y), 0.48), worldNormal.z * 0.72);
+        faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
         // Use the actual horizontal length; 1-y*y loses precision near vertical.
         float sideLenSq = dot(faceNormal.xz, faceNormal.xz);
         if (sideLenSq > 1e-6) {
@@ -290,15 +291,18 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
             vec3 curvedN = faceNormal + bladeSide * curvature;
             faceNormal = curvedN * inversesqrt(1.0 + curvature * curvature);
         }
+        float groundBlend = (1.0 - FastRamp(0.0, 0.38, h)) * 0.56;
+        float baseCanopySmooth = mix(0.52, 0.92, antiShimmer);
+        float terrainBlend = 1.0 - (1.0 - baseCanopySmooth) * (1.0 - groundBlend);
+        vec3 rawCanopyN = mix(faceNormal, vec3(0.0, 1.0, 0.0), terrainBlend);
+        n = rawCanopyN * inversesqrt(max(dot(rawCanopyN, rawCanopyN), 1e-8));
+    } else {
+        // Beyond 18m antiShimmer == 1.0 so terrainBlend >= 0.92; skip 3 inversesqrt() calls.
+        faceNormal = vec3(worldNormal.x * 0.55, 0.835, worldNormal.z * 0.55);
+        n = vec3(worldNormal.x * 0.055, 0.998, worldNormal.z * 0.055);
     }
 
-    float archWindow = FastRamp(0.16, 0.44, h) * (1.0 - FastRamp(0.68, 0.88, h));
-
-    float groundBlend = (1.0 - FastRamp(0.0, 0.38, h)) * 0.56;
-    float baseCanopySmooth = mix(0.52, 0.92, antiShimmer);
-    float terrainBlend = 1.0 - (1.0 - baseCanopySmooth) * (1.0 - groundBlend);
-    vec3 rawCanopyN = mix(faceNormal, vec3(0.0, 1.0, 0.0), terrainBlend);
-    vec3 n = rawCanopyN * inversesqrt(max(dot(rawCanopyN, rawCanopyN), 1e-8));
+    float archWindow = (distToCam < 18.0) ? (FastRamp(0.16, 0.44, h) * (1.0 - FastRamp(0.68, 0.88, h))) : 0.0;
 
     float warmShift = clamp(macroPatch * 0.5 + 0.5, 0.0, 1.0);
     float tipHeightMask = FastRamp(0.22, 0.88, h);
@@ -323,8 +327,11 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     if (distSq < 100.0 && antiShimmer < 1.0) {
         float closeDetail = (1.0 - distSq * 0.01) * (1.0 - antiShimmer);
-        float midrib = 1.0 - 0.070 * exp(-absU * 5.5) * (1.0 - h * 0.45) * closeDetail;
-        float vein = 1.0 - 0.045 * abs(sin(u * 9.424778)) * closeDetail;
+        float ribFalloff = 1.0 - absU;
+        float rib2 = ribFalloff * ribFalloff;
+        float midrib = 1.0 - 0.070 * (rib2 * rib2) * (1.0 - h * 0.45) * closeDetail;
+        float veinWave = abs(fract(u * 1.5 + 0.5) * 2.0 - 1.0);
+        float vein = 1.0 - 0.045 * veinWave * closeDetail;
         float marginLift = 1.0 + 0.050 * (u * u) * smoothstep(0.15, 0.78, h) * closeDetail;
         baseColor *= midrib * vein * marginLift;
     }
@@ -411,7 +418,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     ambient *= 1.0 - lush * (0.04 + 0.14 * (1.0 - h) * (1.0 - distRootLift * 0.65));
     vec3 lit = baseColor * ambient * rootAO;
 
-    if (archWindow > 0.005 && specScale > 0.01) {
+    if (distToCam < 18.0 && archWindow > 0.005 && specScale > 0.01) {
         float nv = max(dot(faceNormal, viewDir), 0.0);
         float waxFresnel = FastPow4(1.0 - nv);
         lit += skyAmbient * (waxFresnel * 0.055 * archWindow * specScale * (1.0 - antiShimmer * 0.85) * rootAO);
@@ -427,8 +434,11 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
             vec3 effectiveSunColor = u_lightColor * (horizonEnv / (1.0 + max(lightDir.y - 0.32, 0.0) * 1.18));
 
             float lowSunMacroBlend = 1.0 - smoothstep(0.08, 0.36, lightSunY);
-            vec3 rawShadingN = mix(faceNormal, n, mix(0.64, 0.86, lowSunMacroBlend));
-            vec3 shadingN = rawShadingN * inversesqrt(max(dot(rawShadingN, rawShadingN), 1e-8));
+            vec3 shadingN = n;
+            if (distToCam < 18.0) {
+                vec3 rawShadingN = mix(faceNormal, n, mix(0.64, 0.86, lowSunMacroBlend));
+                shadingN = rawShadingN * inversesqrt(max(dot(rawShadingN, rawShadingN), 1e-8));
+            }
             vec3 rawModelL = vec3(lightDir.x + 0.32 * lightDir.y, lightDir.y * 0.76, lightDir.z - 0.24 * lightDir.y);
             vec3 modelLightDir = rawModelL * inversesqrt(max(dot(rawModelL, rawModelL), 1e-8));
             float wrappedFace  = clamp((dot(shadingN, lightDir) + 0.38) * 0.7246, 0.0, 1.0);
@@ -443,36 +453,28 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
             vec3 specHighlight = vec3(0.0);
             // At antiShimmer == 1 the entire specular lobe is multiplied by zero.
-            if (archWindow > 0.005 && distToCam < 22.0 && specScale > 0.01 && antiShimmer < 1.0) {
+            if (archWindow > 0.005 && distToCam < 12.0 && specScale > 0.01 && antiShimmer < 1.0) {
                 vec3 halfSum = modelLightDir + viewDir;
                 vec3 halfDir = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
                 float signedNdotH = dot(faceNormal, halfDir);
                 float NdotH = max(signedNdotH, 0.0);
-                // Project the up vector onto the tangent plane using the signed
-                // dot product. Clamping first is wrong for backlit half vectors.
                 float tDotHUnnorm = halfDir.y - faceNormal.y * signedNdotH;
                 float shiftedTH = tDotHUnnorm - (h - 0.48) * 0.10;
                 float invTangentLenSq = 1.0 / max(dot(faceNormal.xz, faceNormal.xz), 1e-4);
                 float sinTHSq = clamp(1.0 - (shiftedTH * shiftedTH) * invTangentLenSq, 0.0, 1.0);
-
-                float distRoughness = clamp((distToCam - 8.0) * 0.07142857, 0.0, 1.0);
-                float specAA = (1.0 - antiShimmer) * archWindow * specScale;
-                float sinTH4  = sinTHSq * sinTHSq;
-                float sinTH8  = sinTH4 * sinTH4;
-                float sinTH16 = sinTH8 * sinTH8;
-                float sinTHBroad = mix(sinTH16, sinTH4, distRoughness);
-
-                vec3 primarySheen   = mix(baseColor, vec3(0.98, 0.96, 0.82), 0.65) * (sinTH8 * 0.115);
-                vec3 secondaryGlint = mix(baseColor, vec3(0.98, 0.96, 0.88), 0.50) * (sinTHBroad * 0.058 * (1.0 - distRoughness * 0.75));
-                vec3 anisoSpec = (primarySheen + secondaryGlint) * (specAA * max(NdotH + 0.20, 0.0));
-                float waxySpec = FastPow32(NdotH) * (0.048 * h) * specAA * (1.0 - distRoughness);
+                float specAA = (1.0 - antiShimmer) * archWindow * specScale * (1.0 - FastRamp(8.0, 12.0, distToCam));
+                float sinTH4 = sinTHSq * sinTHSq;
+                float sinTH8 = sinTH4 * sinTH4;
+                vec3 anisoSpec = mix(baseColor, vec3(0.98, 0.96, 0.84), 0.62) * (sinTH8 * 0.145 * specAA * max(NdotH + 0.20, 0.0));
+                float waxySpec = FastPow16(NdotH) * (0.042 * h) * specAA;
                 specHighlight = anisoSpec + vec3(waxySpec * 0.34) * baseColor;
             }
 
-            // Mie forward/backlit SSS (tapered on unresolved subpixel tips to prevent bright shimmer)
+            // Mie forward/backlit SSS (smoothly faded 12..18m; culled beyond 18m)
             vec3 jadeTrans = vec3(0.0);
-            float sssWindow = FastRamp(0.14, 0.52, h) * (1.0 - FastRamp(0.80, 1.0, h) * 0.42) * mix(1.0, 0.65, unresolved);
-            if (sssWindow > 0.001 && sssScale > 0.01) {
+            float sssDistFade = 1.0 - FastRamp(12.0, 18.0, distToCam);
+            float sssWindow = FastRamp(0.14, 0.52, h) * (1.0 - FastRamp(0.80, 1.0, h) * 0.42) * mix(1.0, 0.65, unresolved) * sssDistFade;
+            if (distSq < 324.0 && sssWindow > 0.001 && sssScale > 0.01) {
                 vec3 rawDistortedSun = lightDir + faceNormal * 0.32;
                 float forwardScatter = max(-dot(rawDistortedSun, viewDir) * inversesqrt(max(dot(rawDistortedSun, rawDistortedSun), 1e-8)), 0.0);
                 float backLight = max(-dot(faceNormal, modelLightDir), 0.0);

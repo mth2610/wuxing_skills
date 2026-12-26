@@ -45,8 +45,7 @@ static const Vector2 s_jitter[4] = {
 
 static int SceneFormat(void)
 {
-    return SceneTargets_IsHDR() ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
-                                : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    return SceneTargets_GetColorFormat();
 }
 
 static int ActiveOutW(void) { return (s_outWidth >= s_width && s_outWidth >= 8) ? s_outWidth : s_width; }
@@ -402,8 +401,9 @@ Texture2D TAA_Resolve(Texture2D currHdr)
         SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
     }
     if (s_locFastTaps >= 0) {
-        // Full 3x3 rounded YCoCg neighborhood on HIGH/ULTRA for crisp diagonal detail
-        float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
+        // 5-tap cross YCoCg neighborhood saves 4 full-res HDR taps/px (~3.7M fetches/frame)
+        // while keeping tighter ghosting rejection alongside 5-tap Catmull-Rom history + RCAS.
+        float fastTaps = 1.0f;
         SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
     }
     if (s_locVelocityTex >= 0) SetShaderValueTexture(s_taaShader, s_locVelocityTex, hasVel > 0.5f ? velTex : currHdr);

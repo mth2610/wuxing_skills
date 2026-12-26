@@ -130,13 +130,16 @@ void main()
     finalColor = vec4(curr, alpha);
     if (u_firstFrame > 0.5) return;
 
-    // 1. Depth neighborhood (for both velocity dilation and jitter-safe depth-interval disocclusion)
+    // 1. Center depth fetch; only gather 4 cross depth neighbors eagerly when velocity
+    // dilation needs closestUV (otherwise gather lazily only on depth-mismatch edges).
     vec2 prevUV = fragTexCoord;
     float dCurr = (u_depthValid > 0.5) ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : 1000.0;
     float dMin = dCurr, dMax = dCurr;
     float closestDepth = dCurr;
     vec2 closestUV = fragTexCoord;
-    if (u_depthValid > 0.5) {
+    bool gatheredDepthNeighbors = false;
+    if (u_depthValid > 0.5 && u_hasVelocity > 0.5) {
+        gatheredDepthNeighbors = true;
         vec2 dStep = max(u_depthTexelSize, u_texelSize);
         vec2 dOffs[4] = vec2[4](
             vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
@@ -186,14 +189,18 @@ void main()
     vec2 histTexel = (u_historyTexelSize.x > 0.0) ? u_historyTexelSize : u_texelSize;
     vec2 motionPx = (fragTexCoord - prevUV) / max(histTexel, vec2(1e-6));
     float motionMag = length(motionPx);
-    vec3 rawHist = (motionMag > 0.05)
+    vec3 rawHist = (motionMag > 0.35)
                        ? SampleHistoryCatmullRom(u_historyTex, prevUV, histTexel)
                        : textureLod(u_historyTex, prevUV, 0.0).rgb;
     if (!Finite(rawHist)) return;
     vec3 hist = SafeColor(rawHist, curr);
     float currPeak = Peak(curr), histPeak = Peak(hist);
     float difference = Peak(abs(curr - hist));
-    if (motionMag < 0.02 && difference <= 1e-6 * max(1.0, max(currPeak, histPeak))) return;
+    if (motionMag < 0.02 && difference <= 0.0025 * max(0.5, max(currPeak, histPeak))) {
+        float fastAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 4.0);
+        finalColor = vec4(mix(hist, curr, fastAlpha), alpha);
+        return;
+    }
 
     // 2. Neighborhood YCoCg statistics in compressed HDR space
     vec3 centerComp = Compress(curr);
@@ -207,7 +214,7 @@ void main()
             vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
         );
         for (int k = 0; k < 4; ++k) {
-            vec3 sampleRGB = SafeColor(textureLod(texture0, clamp(srcUV + offsets[k] * u_texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb, curr);
+            vec3 sampleRGB = max(textureLod(texture0, srcUV + offsets[k] * u_texelSize, 0.0).rgb, vec3(0.0));
             neighborhoodPeak = max(neighborhoodPeak, Peak(sampleRGB));
             vec3 v = RGBToYCoCg(Compress(sampleRGB));
             m1 += v; m2 += v * v;
@@ -240,11 +247,31 @@ void main()
     if (u_depthValid > 0.5) {
         float dPrev = textureLod(u_prevDepthTex, prevUV, 0.0).r;
         bool pValid = dPrev > 0.01 && dPrev < 220.0;
+        float tolLo = mix(0.030, 0.065, clamp(motionMag * 0.15, 0.0, 1.0));
+        bool centerValid = dCurr > 0.01 && dCurr < 220.0;
+        // Fast path (~95% of interior pixels): if center depth already matches prevDepth
+        // within tolLo, the 4-neighbor interval [dMin..dMax] also contains dPrev -> 0.0.
+        bool needNeighbors = !gatheredDepthNeighbors &&
+                             ((pValid != centerValid) ||
+                              (pValid && centerValid && abs(dCurr - dPrev) > tolLo * max(min(dCurr, dPrev), 0.5)));
+        if (needNeighbors) {
+            vec2 dStep = max(u_depthTexelSize, u_texelSize);
+            vec2 dOffs[4] = vec2[4](
+                vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
+            );
+            for (int k = 0; k < 4; ++k) {
+                vec2 q = clamp(fragTexCoord + dOffs[k] * dStep, vec2(0.0), vec2(1.0));
+                float dn = textureLod(u_currDepthTex, q, 0.0).r;
+                if (dn > 0.01) {
+                    dMin = min(dMin, dn);
+                    dMax = max(dMax, dn);
+                }
+            }
+        }
         bool cValid = dMin > 0.01 && dMax < 220.0;
         if (pValid && cValid) {
             float dDist = max(dMin - dPrev, max(dPrev - dMax, 0.0));
             float relDepth = dDist / max(min(dMin, dPrev), 0.5);
-            float tolLo = mix(0.030, 0.065, clamp(motionMag * 0.15, 0.0, 1.0));
             depthReactive = smoothstep(tolLo, tolLo * 2.5, relDepth);
         } else if (pValid != cValid) {
             depthReactive = 1.0;

@@ -1,3 +1,46 @@
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+extern unsigned int rlvkLoadTexture2DMips(int width, int height, int format, int mipmaps) __attribute__((weak));
+extern void rlvkBindComputeStorageImage(unsigned int slot, unsigned int texId, int mipLevel, bool layered) __attribute__((weak));
+extern void rlvkMemoryBarrierImage(unsigned int texId, bool toShaderRead) __attribute__((weak));
+extern bool rlvkFormatSupportsStorageImage(int rlFormat) __attribute__((weak));
+#endif
+
+static unsigned int s_skyBakeComp = 0;
+static bool s_skyBakeTried = false;
+static int s_skyBakeLocSun = -1, s_skyBakeLocSky = -1, s_skyBakeLocHaze = -1;
+static int s_skyBakeLocColor = -1, s_skyBakeLocParams = -1, s_skyBakeLocSize = -1;
+
+static void MapProp_EnsureSkyBakeCompute(void)
+{
+    if (s_skyBakeTried)
+        return;
+    s_skyBakeTried = true;
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    if (!rlvkLoadTexture2DMips || !rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)
+        return;
+    if (rlvkFormatSupportsStorageImage &&
+        !rlvkFormatSupportsStorageImage(RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16))
+        return;
+    char *code = LoadFileText("maps/toolkit/shaders/sky_bake.comp");
+    if (!code)
+        return;
+    unsigned int cs = rlLoadShader(code, RL_COMPUTE_SHADER);
+    UnloadFileText(code);
+    if (!cs)
+        return;
+    s_skyBakeComp = rlLoadShaderProgramCompute(cs);
+    if (s_skyBakeComp != 0)
+    {
+        s_skyBakeLocSun    = rlGetLocationUniform(s_skyBakeComp, "u_sunDirection");
+        s_skyBakeLocSky    = rlGetLocationUniform(s_skyBakeComp, "u_skyAmbient");
+        s_skyBakeLocHaze   = rlGetLocationUniform(s_skyBakeComp, "u_hazeColor");
+        s_skyBakeLocColor  = rlGetLocationUniform(s_skyBakeComp, "u_sunColor");
+        s_skyBakeLocParams = rlGetLocationUniform(s_skyBakeComp, "u_skyParams");
+        s_skyBakeLocSize   = rlGetLocationUniform(s_skyBakeComp, "u_outSize");
+    }
+#endif
+}
+
 // An indexed enclosing cube supplies continuous world-space view rays.
 // The vertex shader places it at far depth; opaque scenery rejects its pixels.
 MapSkyDome MapProp_CreateSkyDome(void)
@@ -54,11 +97,101 @@ MapSkyDome MapProp_CreateSkyDome(void)
     sky.nightLoc = GetShaderLocation(sky.shader, "u_nightFactor");
     sky.moonLoc = GetShaderLocation(sky.shader, "u_moonVisibility");
     sky.cumulusLoc = GetShaderLocation(sky.shader, "u_cumulus");
+    sky.hasSkyLutLoc = GetShaderLocation(sky.shader, "u_hasSkyViewLut");
+    sky.skyLutTexLoc = GetShaderLocation(sky.shader, "u_skyViewLut");
+    sky.hasVolCloudLoc = GetShaderLocation(sky.shader, "u_hasVolCloudTex");
+    sky.volCloudTexLoc = GetShaderLocation(sky.shader, "u_volCloudTex");
+    sky.skyScrInvLoc = GetShaderLocation(sky.shader, "u_skyScreenInv");
+    sky.hasBakedSkyLoc = GetShaderLocation(sky.shader, "u_hasBakedSky");
+    sky.bakedSkyTexLoc = GetShaderLocation(sky.shader, "u_bakedSkyTex");
     sky.ready = (sky.shader.id != 0 && sky.sunLoc >= 0 && sky.skyLoc >= 0 &&
                  sky.hazeLoc >= 0 && sky.colorLoc >= 0);
     if (sky.model.materialCount > 0)
         sky.model.materials[0].shader = sky.shader;
     return sky;
+}
+
+void MapProp_PrepareSkyDome(MapSkyDome *sky)
+{
+    if (!sky || !sky->ready || sky->hasBakedSkyLoc < 0 || sky->bakedSkyTexLoc < 0)
+        return;
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    EnvFrameLighting lighting = Environment_GetFrameLighting();
+    const float night = fmaxf(Environment_GetNightFactor(), sky->nightFloor);
+    // Procedural night sky skips the heavy cumulus FBM and renders crisp pixel-sharp stars/moon.
+    if (night > 0.05f)
+    {
+        sky->bakedValid = false;
+        return;
+    }
+    MapProp_EnsureSkyBakeCompute();
+    if (s_skyBakeComp == 0)
+        return;
+
+    Vector3 sun = Vector3Negate(lighting.sunDirection);
+    Color ambient = lighting.skyAmbient;
+    Color haze = lighting.atmosphere.color;
+    Color direct = lighting.sunColor;
+    const float inv255 = 1.0f / 255.0f;
+    const float sunScale = lighting.sunIntensity * inv255;
+    const float moon = 1.0f - Clamp(sky->moonOcclusion, 0.0f, 1.0f);
+    const float key[15] = {
+        sun.x, sun.y, sun.z,
+        (float)ambient.r * inv255, (float)ambient.g * inv255, (float)ambient.b * inv255,
+        (float)haze.r * inv255, (float)haze.g * inv255, (float)haze.b * inv255,
+        (float)direct.r * sunScale, (float)direct.g * sunScale, (float)direct.b * sunScale,
+        night, moon, sky->cumulus
+    };
+    if (sky->bakedValid && sky->bakedTex.id != 0)
+    {
+        bool unchanged = true;
+        for (int i = 0; i < 15; ++i)
+        {
+            if (fabsf(key[i] - sky->bakedKey[i]) > 1e-4f)
+            {
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged)
+            return;
+    }
+
+    const int kBakeW = 1024;
+    const int kBakeH = 512;
+    if (sky->bakedTex.id == 0)
+    {
+        unsigned int tid = rlvkLoadTexture2DMips(kBakeW, kBakeH,
+                                                 RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
+        if (tid == 0)
+            return;
+        sky->bakedTex = (Texture2D){
+            .id = tid, .width = kBakeW, .height = kBakeH, .mipmaps = 1,
+            .format = RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16
+        };
+        SetTextureFilter(sky->bakedTex, TEXTURE_FILTER_BILINEAR);
+        // Horizontal azimuth wraps seamlessly across +-pi; sky_dome.fs clamps V to [0.002, 0.998].
+        SetTextureWrap(sky->bakedTex, TEXTURE_WRAP_REPEAT);
+    }
+
+    float params[4] = { night, moon, sky->cumulus, 0.0f };
+    int outSize[2] = { kBakeW, kBakeH };
+    rlEnableShader(s_skyBakeComp);
+    if (s_skyBakeLocSun    >= 0) rlSetUniform(s_skyBakeLocSun,    &key[0],  RL_SHADER_UNIFORM_VEC3, 1);
+    if (s_skyBakeLocSky    >= 0) rlSetUniform(s_skyBakeLocSky,    &key[3],  RL_SHADER_UNIFORM_VEC3, 1);
+    if (s_skyBakeLocHaze   >= 0) rlSetUniform(s_skyBakeLocHaze,   &key[6],  RL_SHADER_UNIFORM_VEC3, 1);
+    if (s_skyBakeLocColor  >= 0) rlSetUniform(s_skyBakeLocColor,  &key[9],  RL_SHADER_UNIFORM_VEC3, 1);
+    if (s_skyBakeLocParams >= 0) rlSetUniform(s_skyBakeLocParams, params,   RL_SHADER_UNIFORM_VEC4, 1);
+    if (s_skyBakeLocSize   >= 0) rlSetUniform(s_skyBakeLocSize,   outSize,  RL_SHADER_UNIFORM_IVEC2, 1);
+    rlvkBindComputeStorageImage(0, sky->bakedTex.id, 0, false);
+    rlComputeShaderDispatch((unsigned int)((kBakeW + 7) / 8),
+                            (unsigned int)((kBakeH + 7) / 8), 1);
+    rlDisableShader();
+    rlvkMemoryBarrierImage(sky->bakedTex.id, true);
+
+    memcpy(sky->bakedKey, key, sizeof(key));
+    sky->bakedValid = true;
+#endif
 }
 
 void MapProp_DrawSkyDome(const MapSkyDome *sky)
@@ -95,24 +228,23 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
     if (sky->cumulusLoc >= 0)
         SetShaderValue(sky->shader, sky->cumulusLoc, &sky->cumulus, SHADER_UNIFORM_FLOAT);
     {
-        int locHasLut = GetShaderLocation(sky->shader, "u_hasSkyViewLut");
-        int locLutTex = GetShaderLocation(sky->shader, "u_skyViewLut");
+        float hasBaked = (sky->bakedValid && sky->bakedTex.id != 0 && night <= 0.05f) ? 1.0f : 0.0f;
+        if (sky->hasBakedSkyLoc >= 0) SetShaderValue(sky->shader, sky->hasBakedSkyLoc, &hasBaked, SHADER_UNIFORM_FLOAT);
+        if (hasBaked > 0.5f && sky->bakedSkyTexLoc >= 0) SetShaderValueTexture(sky->shader, sky->bakedSkyTexLoc, sky->bakedTex);
+
         Texture2D skyLut = AtmosphereLUT_GetSkyViewLUT();
         float hasLut = (AtmosphereLUT_IsReady() && skyLut.id != 0) ? 1.0f : 0.0f;
-        if (locHasLut >= 0) SetShaderValue(sky->shader, locHasLut, &hasLut, SHADER_UNIFORM_FLOAT);
-        if (hasLut > 0.5f && locLutTex >= 0) SetShaderValueTexture(sky->shader, locLutTex, skyLut);
+        if (sky->hasSkyLutLoc >= 0) SetShaderValue(sky->shader, sky->hasSkyLutLoc, &hasLut, SHADER_UNIFORM_FLOAT);
+        if (hasLut > 0.5f && sky->skyLutTexLoc >= 0) SetShaderValueTexture(sky->shader, sky->skyLutTexLoc, skyLut);
 
-        int locHasCloud = GetShaderLocation(sky->shader, "u_hasVolCloudTex");
-        int locCloudTex = GetShaderLocation(sky->shader, "u_volCloudTex");
-        int locScrInv   = GetShaderLocation(sky->shader, "u_skyScreenInv");
         Texture2D cloudTex = VolumetricClouds_GetCloudTexture();
         float hasCloud = (VolumetricClouds_IsActive() && cloudTex.id != 0) ? 1.0f : 0.0f;
         int sw = SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth();
         int sh = SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight();
         Vector2 sInv = { sw > 0 ? 1.0f / (float)sw : 0.0f, sh > 0 ? 1.0f / (float)sh : 0.0f };
-        if (locHasCloud >= 0) SetShaderValue(sky->shader, locHasCloud, &hasCloud, SHADER_UNIFORM_FLOAT);
-        if (locScrInv   >= 0) SetShaderValue(sky->shader, locScrInv,   &sInv,     SHADER_UNIFORM_VEC2);
-        if (hasCloud > 0.5f && locCloudTex >= 0) SetShaderValueTexture(sky->shader, locCloudTex, cloudTex);
+        if (sky->hasVolCloudLoc >= 0) SetShaderValue(sky->shader, sky->hasVolCloudLoc, &hasCloud, SHADER_UNIFORM_FLOAT);
+        if (sky->skyScrInvLoc   >= 0) SetShaderValue(sky->shader, sky->skyScrInvLoc,   &sInv,     SHADER_UNIFORM_VEC2);
+        if (hasCloud > 0.5f && sky->volCloudTexLoc >= 0) SetShaderValueTexture(sky->shader, sky->volCloudTexLoc, cloudTex);
     }
     DrawModel(sky->model, camera.position, 50.0f, WHITE);
     rlDrawRenderBatchActive();
@@ -123,8 +255,11 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
 
 void MapProp_UnloadSkyDome(MapSkyDome *sky)
 {
-    if (!sky || !sky->model.meshCount)
+    if (!sky)
         return;
-    UnloadModel(sky->model);
+    if (sky->bakedTex.id != 0)
+        rlUnloadTexture(sky->bakedTex.id);
+    if (sky->model.meshCount)
+        UnloadModel(sky->model);
     *sky = (MapSkyDome){0};
 }
