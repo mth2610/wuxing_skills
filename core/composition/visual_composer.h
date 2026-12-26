@@ -1140,6 +1140,85 @@ int             VC_FreezePatch_GetActiveCount(void);
 void            VC_FreezePatch_Update(float dt);
 void            VC_FreezePatch_Draw3D(Camera3D cam);
 
+// ── Realistic Surface Freezing VFX (Radial Circle & Directional Path A -> B) ─
+typedef enum VFX_SurfaceFreezeMode {
+    VFX_SURFACE_FREEZE_MODE_RADIAL = 0,     // Circular radial freeze expanding 360 deg from source
+    VFX_SURFACE_FREEZE_MODE_PATH_AB,        // Directional creeping freeze from point A (source) -> point B (target)
+    VFX_SURFACE_FREEZE_MODE_COUNT
+} VFX_SurfaceFreezeMode;
+
+typedef enum VFX_SurfaceFreezeStyle {
+    VFX_SURFACE_FREEZE_STYLE_NATURAL_GLAZE = 0, // Balanced realistic glaze ice, internal fractures & hoarfrost rim
+    VFX_SURFACE_FREEZE_STYLE_BLACK_ICE,         // Thick dark glassy lake ice, deep parallax cracks, sparse frost
+    VFX_SURFACE_FREEZE_STYLE_HOARFROST_RIME,    // Feathered crystalline winter hoarfrost & matte rime crust
+    VFX_SURFACE_FREEZE_STYLE_PERMAFROST_CRUST,  // Heavy compacted glacier crust with raised frost ridges
+    VFX_SURFACE_FREEZE_STYLE_COUNT
+} VFX_SurfaceFreezeStyle;
+
+typedef enum VFX_SurfaceFreezePreset {
+    VFX_SURFACE_FREEZE_PRESET_RADIAL_GLAZE = 0,
+    VFX_SURFACE_FREEZE_PRESET_PATH_FROST_TRAIL,
+    VFX_SURFACE_FREEZE_PRESET_RADIAL_BLACK_ICE,
+    VFX_SURFACE_FREEZE_PRESET_PATH_HOARFROST,
+    VFX_SURFACE_FREEZE_PRESET_PERMAFROST_FIELD,
+    VFX_SURFACE_FREEZE_PRESET_COUNT
+} VFX_SurfaceFreezePreset;
+
+typedef struct VFX_SurfaceFreezeConfig {
+    VFX_SurfaceFreezePreset preset;
+    VFX_SurfaceFreezeMode   mode;
+    VFX_SurfaceFreezeStyle  style;
+
+    // Endpoints / Control points (world meters)
+    Vector3 source;                 // Center in RADIAL mode, start point A in PATH_AB mode
+    Vector3 target;                 // End point B in PATH_AB mode
+    Vector3 pathPoints[16];         // Optional curved waypoints A -> ... -> B (if >= 2, overrides straight A -> B)
+    int     pathPointCount;
+
+    // Dimensions & Morphology (meters)
+    float   radius;                 // Max radius in RADIAL mode (0.45..12.0 m)
+    float   pathWidth;              // Corridor half-width in PATH_AB mode (0.25..4.5 m)
+    float   iceThickness;           // Optical Snell-parallax thickness (0.015..0.22 m)
+    float   frostDensity;           // Hoarfrost rime coverage balance (0.0..1.15)
+    float   crackDensity;           // Internal cleavage & surface stress fracture strength (0.0..1.6)
+    float   dendriteJaggedness;     // Perimeter crystalline dendrite irregularity (0.0..1.3)
+    float   refractionStrength;     // Screen-space underlying surface refraction (0.0..1.0)
+    int     seed;                   // Deterministic seed (0 = auto-unique per spawn)
+
+    // Timing & Lifecycle (seconds)
+    float   spreadDuration;         // Time for freeze front to reach full radius or B
+    float   holdDuration;           // Solid frozen hold duration
+    float   thawDuration;           // Organic melt/thaw duration (perimeter melts first -> wet glaze)
+    bool    linearSpread;           // false: physical decelerating front; true: constant-speed front
+
+    // Restrained Natural Ice Palette
+    Color   deepIceColor;           // Deep glacial slate absorption color
+    Color   glazeTintColor;         // Subtle glaze midtone tint
+    Color   rimeFrostColor;         // Crisp matte crystalline hoarfrost albedo
+    float   roughness;              // Base clear-glaze roughness
+    float   specularGain;           // Sun/sky specular highlight strength
+} VFX_SurfaceFreezeConfig;
+
+VFX_SurfaceFreezeConfig  VFX_SurfaceFreeze_DefaultConfig(void);
+VFX_SurfaceFreezeConfig *VFX_SurfaceFreeze_GetLiveConfig(void);
+void                     VFX_SurfaceFreeze_ApplyPreset(VFX_SurfaceFreezeConfig *cfg, VFX_SurfaceFreezePreset preset);
+void                     VFX_SurfaceFreeze_ApplyStyle(VFX_SurfaceFreezeConfig *cfg, VFX_SurfaceFreezeStyle style);
+int                      VFX_SurfaceFreeze_GetParams(VFX_SurfaceFreezeConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                      VFX_ComposeSurfaceFreeze(const VFX_SurfaceFreezeConfig *cfg);
+int                      VFX_ComposeSurfaceFreezeRadial(Vector3 center, float radius,
+                                                        float spreadDuration, float holdDuration);
+int                      VFX_ComposeSurfaceFreezePath(Vector3 pointA, Vector3 pointB, float width,
+                                                      float spreadDuration, float holdDuration);
+void                     VFX_KillSurfaceFreeze(int handle);
+void                     VFX_SurfaceFreeze_KillAll(void);
+int                      VC_SurfaceFreeze_GetActiveCount(void);
+const char              *VFX_SurfaceFreezeMode_Name(VFX_SurfaceFreezeMode mode);
+const char              *VFX_SurfaceFreezeStyle_Name(VFX_SurfaceFreezeStyle style);
+const char              *VFX_SurfaceFreezePreset_Name(VFX_SurfaceFreezePreset preset);
+void                     VC_SurfaceFreeze_Update(float dt);
+void                     VC_SurfaceFreeze_Draw3D(Camera3D cam);
+void                     VC_SurfaceFreeze_DrawRefraction(Camera3D cam);
+
 // ── Glacial Ice Spikes, Prison Ring, Ice Lance Volley & Snow (Hàn Băng) ──────
 typedef enum {
     VFX_ICE_PRESET_GLACIAL_SPIRE = 0,  // Hàn Băng Trụ: towering central ice spire + cluster

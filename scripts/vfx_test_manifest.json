@@ -748,6 +748,16 @@
       "type": "persistent",
       "spawn_call": "VFXTest_FireSandFunnel($POS)",
       "kill_fn": "VFX_KillSandFunnel"
+    },
+    {
+      "source": "water/vc_surface_freeze.inl",
+      "fn": "VFX_ComposeSurfaceFreeze",
+      "label": "SURFACE FREEZE",
+      "category": "water",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
     }
   ],
   "schema": 2

@@ -1102,6 +1102,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_TenRings_GetParams(VFX_TenRings_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("SURFACE FREEZE"))
+    {
+        s_inspectorParamCount = VFX_SurfaceFreeze_GetParams(VFX_SurfaceFreeze_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1720,6 +1724,7 @@ static void VFXTest_StopFixtures(void)
         VFX_Slash_Kill(s_vfxFixtureHandle[70]);
     s_vfxFixtureHandle[70] = -1;
     s_vfxFixtureLastTime[70] = -1.0f;
+    VFX_SurfaceFreeze_KillAll();
 // @gen:newfx_stop end
 }
 
@@ -1754,6 +1759,32 @@ static int VFXTest_FireSandFunnel(Vector3 pos)
     config.durationSec = 2.4f;
     pos.y = MapManager_GetGroundHeightAt(pos.x, pos.z);
     return VFX_ComposeSandFunnel(pos, VC_MAT_EARTH, &config);
+}
+
+static int VFXTest_FireSurfaceFreeze(Vector3 originPos, Vector3 targetPos, bool explicitEndpoints)
+{
+    VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+    if (sf->mode == VFX_SURFACE_FREEZE_MODE_RADIAL) {
+        Vector3 c = explicitEndpoints ? targetPos : originPos;
+        c.y = MapManager_GetGroundHeightAt(c.x, c.z);
+        sf->source = c;
+        sf->target = c;
+    } else {
+        Vector3 a, b;
+        if (explicitEndpoints) {
+            a = originPos;
+            b = targetPos;
+        } else {
+            a = Vector3Add(originPos, (Vector3){ -2.5f, 0.0f, -1.0f });
+            b = Vector3Add(originPos, (Vector3){  2.7f, 0.0f,  1.1f });
+        }
+        a.y = MapManager_GetGroundHeightAt(a.x, a.z);
+        b.y = MapManager_GetGroundHeightAt(b.x, b.z);
+        sf->source = a;
+        sf->target = b;
+    }
+    sf->seed = 0;
+    return VFX_ComposeSurfaceFreeze(sf);
 }
 
 // All burst fixtures live here. UI clicks and automated render warm-up both
@@ -1889,6 +1920,10 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         if (s_vfxFixtureHandle[69] >= 0) VFX_KillSandFunnel(s_vfxFixtureHandle[69]);
         s_vfxFixtureHandle[69] = VFXTest_FireSandFunnel(pos);
         return true;
+    case 75:
+        VFX_SurfaceFreeze_KillAll();
+        s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(pos, pos, false);
+        return true;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1918,7 +1953,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE",
 };
 // @gen:newfx_names end
 
@@ -1981,7 +2016,7 @@ static const int s_newFxCategories[] = {
     4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
-    6, 6, 6, 6, 3,
+    6, 6, 6, 6, 3, 1,
 };
 // @gen:newfx_categories end
 
@@ -2440,6 +2475,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
             VFX_EarthCrack_ApplyPreset(ccfg, ccfg->preset);
             VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+            VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+            VFX_SurfaceFreeze_ApplyPreset(sf, sf->preset);
+            VFXTest_RefreshInspectorParams(true);
         }
     } else if (param->type == VFX_PARAM_ENUM && strcmp(param->name, "Style") == 0) {
         if (VFXTest_IsNewFxNamed("STONE PILLAR")) {
@@ -2449,6 +2488,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
         } else if (VFXTest_IsNewFxNamed("FISSURE STREAK")) {
             VFX_EarthCrackConfig *ccfg = VFX_EarthCrack_GetLiveConfig();
             VFX_EarthCrack_ApplyStyle(ccfg, ccfg->style);
+            VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+            VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+            VFX_SurfaceFreeze_ApplyStyle(sf, sf->style);
             VFXTest_RefreshInspectorParams(true);
         }
     }
@@ -2467,6 +2510,9 @@ static void VFXTest_UIEditParameter(int index, int direction)
         ccfg->target = target;
         ccfg->seed = 0; // Trigger automatic unique seed diversification
         VFX_ComposeEarthCrack(ccfg);
+    } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+        VFX_SurfaceFreeze_KillAll();
+        s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
     }
 }
 
@@ -2611,6 +2657,15 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 ccfg->target = target;
                 ccfg->seed = 0; // Trigger automatic unique seed diversification
                 VFX_ComposeEarthCrack(ccfg);
+            } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+                VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+                if (strcmp(param->name, "Preset") == 0) {
+                    VFX_SurfaceFreeze_ApplyPreset(sf, sf->preset);
+                } else if (strcmp(param->name, "Style") == 0) {
+                    VFX_SurfaceFreeze_ApplyStyle(sf, sf->style);
+                }
+                VFX_SurfaceFreeze_KillAll();
+                s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
             } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                 VFXTest_MotionRibbonParameterEdited(param);
             }
@@ -2671,6 +2726,15 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         ccfg->target = target;
                         ccfg->seed = 0; // Trigger automatic unique seed diversification
                         VFX_ComposeEarthCrack(ccfg);
+                    } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+                        VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+                        if (strcmp(param->name, "Preset") == 0) {
+                            VFX_SurfaceFreeze_ApplyPreset(sf, sf->preset);
+                        } else if (strcmp(param->name, "Style") == 0) {
+                            VFX_SurfaceFreeze_ApplyStyle(sf, sf->style);
+                        }
+                        VFX_SurfaceFreeze_KillAll();
+                        s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
                     } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                         VFXTest_MotionRibbonParameterEdited(param);
                     }
@@ -2841,6 +2905,10 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("SWORD FAN ARC")) return VFX_SwordFanPreset_Name(VFX_SwordFan_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("QI SWORD ORBIT")) return VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbit_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("TEN RINGS")) return TextFormat("%s | %s", VFX_TenRingsMode_Name(VFX_TenRings_GetLiveConfig()->mode), VFX_TenRingsPreset_Name(VFX_TenRings_GetLiveConfig()->preset));
+    if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+        const VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+        return TextFormat("%s | %s", VFX_SurfaceFreezeMode_Name(sf->mode), VFX_SurfaceFreezeStyle_Name(sf->style));
+    }
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("STRIKE BEAM")) return VFX_StrikeBeamVariant_Name(VFX_StrikeBeam_GetLiveConfig()->variant);
@@ -3500,6 +3568,17 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
             ccfg->target = guidedTarget;
             ccfg->seed = 0; // Trigger automatic unique seed diversification
             VFX_ComposeEarthCrack(ccfg);
+            return false;
+        }
+        if (s_testCategory == TEST_CAT_NEWFX && VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
+            Vector3 castSocket = playerPos;
+            Vector3 guidedTarget = mouseTarget3D;
+            bool explicitPts = !s_clickedOnUI;
+            if (s_clickedOnUI) {
+                guidedTarget = Vector3Add(playerPos, (Vector3){5.0f, 0.0f, 2.0f});
+                guidedTarget.y = MapManager_GetGroundHeightAt(guidedTarget.x, guidedTarget.z);
+            }
+            s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(castSocket, guidedTarget, explicitPts);
             return false;
         }
           if (!VFXTest_FireNewFx(s_testIndex, s_prefabStartPos)) {
@@ -4204,6 +4283,20 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "TEN RINGS mode: %s (> next; < previous)", VFX_TenRingsMode_Name(tcfg->mode));
             }
         }
+        else if (VFXTest_IsNewFxNamed("SURFACE FREEZE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
+                VFX_SurfaceFreezePreset next = (VFX_SurfaceFreezePreset)(((int)sf->preset + direction + VFX_SURFACE_FREEZE_PRESET_COUNT) % VFX_SURFACE_FREEZE_PRESET_COUNT);
+                VFX_SurfaceFreeze_ApplyPreset(sf, next);
+                VFX_SurfaceFreeze_KillAll();
+                s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "SURFACE FREEZE preset: %s (> next; < previous)", VFX_SurfaceFreezePreset_Name(sf->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4813,6 +4906,12 @@ void VFXTest_Draw3D(void)
                                         VFX_TenRings_GetLiveConfig(), s_lastCam);
                   break;
               }
+              case 75: {
+                  if (VC_SurfaceFreeze_GetActiveCount() <= 0) {
+                      s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
+                  }
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -5205,6 +5304,24 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     if (envCrackP && *envCrackP) {
         int cp = (atoi(envCrackP) % VFX_EARTH_CRACK_PRESET_COUNT + VFX_EARTH_CRACK_PRESET_COUNT) % VFX_EARTH_CRACK_PRESET_COUNT;
         VFX_EarthCrack_ApplyPreset(VFX_EarthCrack_GetLiveConfig(), (VFX_EarthCrackPreset)cp);
+    }
+    const char *envSfPreset = getenv("WUXING_SURFACE_FREEZE_PRESET");
+    if (envSfPreset && *envSfPreset) {
+        int sp = (atoi(envSfPreset) % VFX_SURFACE_FREEZE_PRESET_COUNT + VFX_SURFACE_FREEZE_PRESET_COUNT) % VFX_SURFACE_FREEZE_PRESET_COUNT;
+        VFX_SurfaceFreeze_ApplyPreset(VFX_SurfaceFreeze_GetLiveConfig(), (VFX_SurfaceFreezePreset)sp);
+        TraceLog(LOG_WARNING, "SURFACE FREEZE: WUXING_SURFACE_FREEZE_PRESET forced preset -> %s", VFX_SurfaceFreezePreset_Name((VFX_SurfaceFreezePreset)sp));
+    }
+    const char *envSfMode = getenv("WUXING_SURFACE_FREEZE_MODE");
+    if (envSfMode && *envSfMode) {
+        int sm = (atoi(envSfMode) % VFX_SURFACE_FREEZE_MODE_COUNT + VFX_SURFACE_FREEZE_MODE_COUNT) % VFX_SURFACE_FREEZE_MODE_COUNT;
+        VFX_SurfaceFreeze_GetLiveConfig()->mode = (VFX_SurfaceFreezeMode)sm;
+        TraceLog(LOG_WARNING, "SURFACE FREEZE: WUXING_SURFACE_FREEZE_MODE forced mode -> %s", VFX_SurfaceFreezeMode_Name((VFX_SurfaceFreezeMode)sm));
+    }
+    const char *envSfStyle = getenv("WUXING_SURFACE_FREEZE_STYLE");
+    if (envSfStyle && *envSfStyle) {
+        int ss = (atoi(envSfStyle) % VFX_SURFACE_FREEZE_STYLE_COUNT + VFX_SURFACE_FREEZE_STYLE_COUNT) % VFX_SURFACE_FREEZE_STYLE_COUNT;
+        VFX_SurfaceFreeze_ApplyStyle(VFX_SurfaceFreeze_GetLiveConfig(), (VFX_SurfaceFreezeStyle)ss);
+        TraceLog(LOG_WARNING, "SURFACE FREEZE: WUXING_SURFACE_FREEZE_STYLE forced style -> %s", VFX_SurfaceFreezeStyle_Name((VFX_SurfaceFreezeStyle)ss));
     }
     VFXTest_RefreshInspectorParams(true);
 

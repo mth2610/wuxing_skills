@@ -274,6 +274,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_WaterDragon_Update(dt);
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
+    VC_SurfaceFreeze_Update(dt);
     VC_Crystal_Update(dt);
     VC_IceCrystal_Update(dt);
     VC_FrostEcho_Update(dt);
@@ -369,6 +370,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
         SceneTargets_RequestSceneSnapshot();
     }
     VC_FreezePatch_Draw3D(cam);
+    VC_SurfaceFreeze_Draw3D(cam);
     VC_Crystal_Draw3D(cam);
     VC_IceCrystal_Draw3D(cam);
     VC_FrostEcho_Draw3D(cam);
@@ -405,6 +407,7 @@ void VFX_Compose_Draw3D(Camera3D cam)
 void VFX_Compose_DrawRefraction(Camera3D cam)
 {
     if (VFX_Tsunami_IsAnyActive()) VC_Tsunami_Draw3D(cam);
+    VC_SurfaceFreeze_DrawRefraction(cam);
     VC_Crystal_DrawRefraction(cam);
     VC_FrostEcho_DrawRefraction(cam);
     VC_IceSwordArray_DrawRefraction(cam);

@@ -534,6 +534,8 @@ configure_file(core/shaders/tsunami_swe.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shad
 configure_file(core/shaders/tsunami_swe.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/tsunami_swe.vs COPYONLY)
 configure_file(core/shaders/freeze_patch.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/freeze_patch.fs COPYONLY)
 configure_file(core/shaders/freeze_patch.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/freeze_patch.vs COPYONLY)
+configure_file(core/shaders/surface_freeze.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/surface_freeze.fs COPYONLY)
+configure_file(core/shaders/surface_freeze.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/surface_freeze.vs COPYONLY)
 configure_file(core/shaders/shockwave_sheet.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_sheet.fs COPYONLY)
 configure_file(core/shaders/shockwave_sheet.vs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/shockwave_sheet.vs COPYONLY)
 configure_file(core/shaders/flash_fx.fs ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/flash_fx.fs COPYONLY)
