@@ -2408,14 +2408,12 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     float halfExtent = 0.0f;
     EnvShadow_GetActiveCaptureBounds(&shadowFocus, &halfExtent);
     const float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
-    const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.62f;
     const float sweepPad = (quality >= GFX_HIGH) ? 3.2f : 2.2f;
-    // Cap meadow blade shadow reach to the readable near-camera zone (12m):
-    // beyond 12m individual 1.5cm blades are sub-texel on the 2048px dynamic shadow map
-    // (1.95cm/texel) and MeadowGround root AO already grounds distant turf.
-    const float meadowShadowCap = 6.0f;
-    const float maxDist = fminf(fminf(meadow->shadowDistance * qualityDistScale + 3.0f, meadowShadowCap),
-                                halfExtent + 3.0f);
+    float fadeStart = 0.0f, fadeEnd = 0.0f;
+    MapShadow_ComputeMeadowFade(quality >= GFX_HIGH, halfExtent, meadow->shadowDistance,
+                                &fadeStart, &fadeEnd);
+    if (fadeEnd <= 0.0f)
+        return;
     const bool filterActive = Nature_ShadowCasterFilterActive();
     const Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
 
@@ -2452,8 +2450,26 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
         const float dx = center.x - shadowFocus.x;
         const float dz = center.z - shadowFocus.z;
         const float distSq = dx * dx + dz * dz;
-        const float limit = fminf(maxDist + chunk->radius * 0.35f, halfExtent + 2.0f);
-        if (distSq > limit * limit)
+        // Exact AABB-to-circle distance against fadeEnd: guarantees zero chunk boundary
+        // clipping inside fadeEnd while rejecting diagonal outer chunks on the CPU.
+        float boxDx = 0.0f, boxDz = 0.0f;
+        if (chunk->shadowBoundsReady)
+        {
+            const float minX = chunk->shadowBounds.min.x + worldOffset.x;
+            const float maxX = chunk->shadowBounds.max.x + worldOffset.x;
+            const float minZ = chunk->shadowBounds.min.z + worldOffset.z;
+            const float maxZ = chunk->shadowBounds.max.z + worldOffset.z;
+            if (shadowFocus.x < minX) boxDx = minX - shadowFocus.x;
+            else if (shadowFocus.x > maxX) boxDx = shadowFocus.x - maxX;
+            if (shadowFocus.z < minZ) boxDz = minZ - shadowFocus.z;
+            else if (shadowFocus.z > maxZ) boxDz = shadowFocus.z - maxZ;
+        }
+        else
+        {
+            boxDx = fmaxf(fabsf(dx) - chunk->radius, 0.0f);
+            boxDz = fmaxf(fabsf(dz) - chunk->radius, 0.0f);
+        }
+        if (boxDx * boxDx + boxDz * boxDz > fadeEnd * fadeEnd)
             continue;
         if (legacy)
         {
@@ -2486,7 +2502,21 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
                               meadow->textured, meadow->alphaCutoff,
                               NATURE_WIND_RESPONSE_GRASS);
     if (meadow->parametric)
+    {
+        static unsigned int s_shadowFadeShaderId = 0;
+        static int s_shadowFadeLoc = -1;
+        if (s_shadowFadeShaderId != shader.id)
+        {
+            s_shadowFadeShaderId = shader.id;
+            s_shadowFadeLoc = GetShaderLocation(shader, "u_shadowFade");
+        }
+        if (s_shadowFadeLoc >= 0)
+        {
+            const float fadeVec[4] = {shadowFocus.x, shadowFocus.z, fadeStart, fadeEnd};
+            SetShaderValue(shader, s_shadowFadeLoc, fadeVec, SHADER_UNIFORM_VEC4);
+        }
         NatureParametric_BindReceivers(shader, true);
+    }
     rlDisableBackfaceCulling();
 
     const Matrix worldTransform = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);

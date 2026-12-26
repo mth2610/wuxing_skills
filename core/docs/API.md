@@ -1538,6 +1538,7 @@ _Inline helpers / macros only — see header._
   int VFX_TenRings_SpawnEx(Vector3 origin, Vector3 forward, const VFX_TenRingsConfig *cfgIn);
   void VFX_TenRings_SetTransform(int handle, Vector3 origin, Vector3 forward);
   void VFX_TenRings_SetAnchors(int handle, Vector3 rightElbow, Vector3 rightHand, Vector3 leftElbow, Vector3 leftHand);
+  void VFX_TenRings_SetProjectile(int handle, int shot, Vector3 pos, bool returning);
   void VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
   void VFX_TenRings_Stop(int handle);
   void VFX_TenRings_Kill(int handle);

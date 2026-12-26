@@ -426,6 +426,27 @@ void main()
         ? MapShadowVisibilityCovLSFar(lightSpace, fragStaticLightSpace, shadowNormal,
                                       u_surfaceLightDir, surfDistSq, coverage)
         : 0.0;
+    // Luminance-matched analytical turf-canopy self-occlusion seamlessly replaces
+    // fading per-blade dynamic shadow casters on rooted meadow ground at every zoom.
+    if (u_shadowEnabled > 0.5 && visibility > 0.001) {
+        float grassCasterCov = 0.0;
+        if (u_meadowShadowFade.w > 0.001) {
+            float dFocus = length(surfaceWorld.xz - u_meadowShadowFade.xy);
+            grassCasterCov = (1.0 - smoothstep(u_meadowShadowFade.z * 0.86, u_meadowShadowFade.w * 0.92, dFocus)) * coverage;
+        }
+        float camDist = sqrt(surfDistSq);
+        float grassBladeVis = 1.0 - smoothstep(42.0, 66.0, camDist);
+        if (grassBladeVis > 0.001) {
+            float sunUp = max(dot(u_surfaceLightDir, u_surfaceUpView), 0.25);
+            float turfAngle = clamp(0.65 / sunUp, 0.72, 1.35);
+            float turfMicro = clamp(0.86 + 0.30 * (grain + 0.235) + 0.16 * cover, 0.70, 1.15);
+            float turfRoot = mix(rooted, colony, smoothstep(16.0, 48.0, camDist)) * eligible;
+            float slopeFlat = smoothstep(0.50, 0.78, dot(shadowNormal, u_surfaceUpView));
+            float turfCover = mix(turfRoot, slopeFlat * 0.72, regional);
+            float turfOcc = (1.0 - grassCasterCov) * turfCover * grassBladeVis * (0.30 * turfAngle * turfMicro);
+            visibility *= clamp(1.0 - turfOcc, 0.58, 1.0);
+        }
+    }
 #elif defined(MAP_SURFACE_REGION)
     float visibility = (geomSunDot > -0.15)
         ? ((surfDistSq < 16900.0)
@@ -433,6 +454,22 @@ void main()
                                           u_surfaceLightDir, surfDistSq, coverage)
             : 1.0)
         : 0.0;
+    if (u_shadowEnabled > 0.5 && visibility > 0.001 && surfDistSq < 4356.0) {
+        float grassCasterCov = 0.0;
+        if (u_meadowShadowFade.w > 0.001) {
+            float dFocus = length(surfaceWorld.xz - u_meadowShadowFade.xy);
+            grassCasterCov = (1.0 - smoothstep(u_meadowShadowFade.z * 0.86, u_meadowShadowFade.w * 0.92, dFocus)) * coverage;
+        }
+        float camDist = sqrt(surfDistSq);
+        float grassBladeVis = 1.0 - smoothstep(42.0, 66.0, camDist);
+        if (grassBladeVis > 0.001) {
+            float sunUp = max(dot(u_surfaceLightDir, u_surfaceUpView), 0.25);
+            float turfAngle = clamp(0.65 / sunUp, 0.72, 1.35);
+            float slopeFlat = smoothstep(0.50, 0.78, dot(shadowNormal, u_surfaceUpView));
+            float turfOcc = (1.0 - grassCasterCov) * (slopeFlat * 0.72) * grassBladeVis * (0.30 * turfAngle);
+            visibility *= clamp(1.0 - turfOcc, 0.58, 1.0);
+        }
+    }
 #elif defined(MAP_SURFACE_TREE)
     vec3 biasNormal = blade && geomSunDot < 0.0 ? -shadowNormal : shadowNormal;
     // Only blades transmit light. Unlit wood has no direct term to shadow.

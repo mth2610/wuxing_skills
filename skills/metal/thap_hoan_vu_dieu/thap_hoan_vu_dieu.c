@@ -21,8 +21,7 @@
 /* ============================================================================
  * THẬP HOÀN VŨ ĐIỆU (Metal / Kim — 5 Strikes + 2 Supports, Ten-Ring Gauntlets)
  *
- * Inspired by "Thập hoàn: vũ điệu vòng sáng" WebGL2 choreography:
- *   - 10 dynamic forged-steel luminous rings worn 5 per forearm (live bone anchors)
+ *   - 10 forged-steel rings worn 5 per forearm (live bone anchors)
  *   - Physics identity: Elastic steel recoil, shearing arcs, resonant shockwaves
  *   - Balance identity: Công + Khống control bruiser (Q up to 2.40), 13/13 VFX tier
  *   - Strictly zero malloc/free, zero raw Color{} literals, zero camera shake
@@ -32,6 +31,9 @@
 #define THVD_MAX_PROJECTILES  16
 #define THVD_MAX_HIT_TRACK    16
 
+#define THVD_CROSS_HIT        0.18f
+#define THVD_HOOK_START       0.34f
+#define THVD_HOOK_HIT         0.52f
 #define THVD_PROBE_RANGE      3.15f
 #define THVD_WHIP_RANGE       5.40f
 #define THVD_WHIP_SECS        1.45f
@@ -39,6 +41,9 @@
 #define THVD_WHIP_SPEED       18.5f
 #define THVD_WHIP_RADIUS      0.90f
 #define THVD_BARRAGE_RANGE    8.50f
+#define THVD_BARRAGE_STATUS_SECS 1.05f
+/* Last launch at 0.66s, up to 0.515s in flight, then recoil to the wrist. */
+#define THVD_BARRAGE_VISUAL_SECS 1.50f
 #define THVD_BARRAGE_SPEED    16.5f
 #define THVD_BARRAGE_RADIUS   0.52f
 #define THVD_SLAM_TELEGRAPH   0.65f
@@ -153,7 +158,26 @@ static void Thvd_ResolveSkillIndices(void)
     }
 }
 
-static void Thvd_UpdateRingAnchors(int handle, int agentId, Vector3 basePos, Vector3 dir)
+/* Take both joints from the same pose. A missing bone can yield the character
+ * origin, which must not stretch the stack from a good wrist to the feet. */
+static void Thvd_SampleArm(const struct CharacterAnimState *anim, Vector3 pos, float yaw,
+                           const char *elbowBone, const char *handBone,
+                           Vector3 *elbow, Vector3 *hand)
+{
+    const Vector3 zero = { 0 };
+    Vector3 e, h;
+    if (!SkillHelper_GetBoneWorldPos(anim, pos, yaw, elbowBone, zero, &e) ||
+        !SkillHelper_GetBoneWorldPos(anim, pos, yaw, handBone, zero, &h)) return;
+    float lengthSq = Vector3DistanceSqr(e, h);
+    if (lengthSq >= 0.10f * 0.10f && lengthSq <= 0.60f * 0.60f &&
+        Vector3DistanceSqr(e, pos) < 9.0f && Vector3DistanceSqr(h, pos) < 9.0f) {
+        *elbow = e;
+        *hand = h;
+    }
+}
+
+static void Thvd_UpdateRingAnchors(int handle, int agentId, Vector3 basePos, Vector3 dir,
+                                   bool followFacing)
 {
     if (handle <= 0) return;
     const Agent *a = Entity_GetAgent(agentId);
@@ -169,19 +193,12 @@ static void Thvd_UpdateRingAnchors(int handle, int agentId, Vector3 basePos, Vec
 
     const struct CharacterAnimState *anim = SkillManager_GetAgentAnim(agentId);
     if (a && anim) {
-        Vector3 bPos;
-        Vector3 zero = { 0.0f, 0.0f, 0.0f };
-        if (SkillHelper_GetBoneWorldPos(anim, pos, yaw, "mixamorig:RightForeArm", zero, &bPos) &&
-            Vector3DistanceSqr(bPos, pos) < 9.0f) rE = bPos;
-        if (SkillHelper_GetBoneWorldPos(anim, pos, yaw, "mixamorig:RightHand", zero, &bPos) &&
-            Vector3DistanceSqr(bPos, pos) < 9.0f) rH = bPos;
-        if (SkillHelper_GetBoneWorldPos(anim, pos, yaw, "mixamorig:LeftForeArm", zero, &bPos) &&
-            Vector3DistanceSqr(bPos, pos) < 9.0f) lE = bPos;
-        if (SkillHelper_GetBoneWorldPos(anim, pos, yaw, "mixamorig:LeftHand", zero, &bPos) &&
-            Vector3DistanceSqr(bPos, pos) < 9.0f) lH = bPos;
+        Thvd_SampleArm(anim, pos, yaw, "mixamorig:RightForeArm", "mixamorig:RightHand", &rE, &rH);
+        Thvd_SampleArm(anim, pos, yaw, "mixamorig:LeftForeArm", "mixamorig:LeftHand", &lE, &lH);
     }
 
-    VFX_TenRings_SetTransform(handle, pos, fwd);
+    /* Keep the guard in front of the torso. Attacks retain their combat heading. */
+    VFX_TenRings_SetTransform(handle, pos, followFacing ? fwd : dir);
     VFX_TenRings_SetAnchors(handle, rE, rH, lE, lH);
 }
 
@@ -228,17 +245,17 @@ void Thvd_SyncWornRingsEx(int agentId, bool forceWear)
     }
 
     if (s_wornHandle[agentId] <= 0) {
-        VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(VFX_TEN_RINGS_MODE_FOREARM, VFX_TEN_RINGS_HOLY);
+        VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(VFX_TEN_RINGS_MODE_FOREARM, VFX_TEN_RINGS_HAN_THIET);
         cfg.persistent = true;
         cfg.duration   = 2.0f;
         cfg.intensity  = 0.88f;
-        cfg.bloomBoost = 0.85f;
+        cfg.bloomBoost = 0.12f;
         cfg.showArcs   = false;
         Vector3 fwd = { sinf(a->facingYaw), 0.0f, cosf(a->facingYaw) };
         s_wornHandle[agentId] = VFX_TenRings_SpawnEx(a->position, fwd, &cfg);
     }
     Vector3 fwd = { sinf(a->facingYaw), 0.0f, cosf(a->facingYaw) };
-    Thvd_UpdateRingAnchors(s_wornHandle[agentId], agentId, a->position, fwd);
+    Thvd_UpdateRingAnchors(s_wornHandle[agentId], agentId, a->position, fwd, true);
 }
 
 void Thvd_SyncWornRings(int agentId)
@@ -255,11 +272,10 @@ static void Thvd_CleanupCast(ThvdCastInst *c)
         else VFX_TenRings_Stop(c->ringHandle);
         c->ringHandle = 0;
     }
-    Skill_ClearAgentPoseOverride(owner);
 }
 
 static int Thvd_AllocCast(ThvdMove move, int agentId, Vector3 start, Vector3 target,
-                          float duration, VFX_TenRingsMode mode, float range, VFX_TenRingsPreset preset)
+                          float duration, VFX_TenRingsMode mode, float range)
 {
     int slot = -1;
     for (int i = 0; i < THVD_MAX_ACTIVE; i++) {
@@ -293,21 +309,21 @@ static int Thvd_AllocCast(ThvdMove move, int agentId, Vector3 start, Vector3 tar
         s_wornHandle[agentId] = 0;
     }
 
-    VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(mode, preset);
+    VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(mode, VFX_TEN_RINGS_HAN_THIET);
     cfg.range = range;
     cfg.duration = duration;
-    cfg.intensity = 1.20f;
-    cfg.bloomBoost = 1.20f;
+    cfg.intensity = 1.0f;
+    cfg.bloomBoost = 0.50f;
+    cfg.showArcs = (mode == VFX_TEN_RINGS_MODE_WHIP);
     c->ringHandle = VFX_TenRings_SpawnEx(origin, dir, &cfg);
-    Thvd_UpdateRingAnchors(c->ringHandle, agentId, origin, dir);
+    Thvd_UpdateRingAnchors(c->ringHandle, agentId, origin, dir, move == THVD_HO_THUAN);
     return slot;
 }
 
-static void Thvd_SpawnHitFlash(int ringHandle, Vector3 pos, Vector3 dir, float scale)
+static void Thvd_Impact(int ringHandle, Vector3 fp, Vector3 dir, float scale)
 {
-    Vector3 fp = { pos.x, pos.y + 1.00f, pos.z };
-    if (ringHandle > 0) VFX_TenRings_TriggerBurst(ringHandle, fp, 18);
-    VFX_SteelGlint_Spawn(fp, dir, scale, 0.20f);
+    if (ringHandle > 0) VFX_TenRings_TriggerBurst(ringHandle, fp, 4);
+    VFX_SteelGlint_Spawn(fp, dir, scale * 0.48f, 0.11f);
     Audio_PlaySFXAt(SFX_MELEE_HIT, fp);
 }
 
@@ -393,7 +409,11 @@ static void Thvd_HitEnemiesInRadius(ThvdCastInst *c, Vector3 center, float radiu
         if (applyMark) {
             VoHoc_ApplyRingMark(c->ownerId, tid, 1);
         }
-        Thvd_SpawnHitFlash(c->ringHandle, tgt->position, pushDir, glintScale);
+        /* A crowd hit shares the central impulse. Avoid a fan of overlapping flares. */
+        if (hitNow == 0) {
+            Vector3 contact = Vector3Add(tgt->position, (Vector3){ 0, 1.0f, 0 });
+            Thvd_Impact(c->ringHandle, contact, pushDir, glintScale);
+        }
         hitNow++;
     }
     if (hitNow > 0 && (consumeFinisher || launchVy > 0.01f)) {
@@ -440,8 +460,9 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
     switch (move) {
         case THVD_THIET_TY: {
             int slot = Thvd_AllocCast(move, agentId, start, target, 0.72f,
-                                      VFX_TEN_RINGS_MODE_FOREARM, 2.2f, VFX_TEN_RINGS_HOLY);
-            Skill_RequestAnim(agentId, "cross_punch", 0.34f);
+                                      VFX_TEN_RINGS_MODE_FOREARM, 2.2f);
+            /* Peak forward wrist reach in humanoid_anims.glb, frame 68 of 0..120. */
+            Skill_RequestAnimExact(agentId, "cross_punch", THVD_CROSS_HIT * (120.0f / 68.0f));
             Wind_SpawnGust(s_casts[slot].origin, s_casts[slot].dir, 1.8f, 6.0f, 0.22f);
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
             break;
@@ -449,15 +470,15 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
 
         case THVD_LONG_TIEN: {
             int slot = Thvd_AllocCast(move, agentId, start, target, THVD_WHIP_SECS,
-                                      VFX_TEN_RINGS_MODE_WHIP, THVD_WHIP_RANGE, VFX_TEN_RINGS_HOLY);
+                                      VFX_TEN_RINGS_MODE_WHIP, THVD_WHIP_RANGE);
             Skill_RequestAnim(agentId, "standing_2h_cast_spell_01", THVD_WHIP_SECS * 0.85f);
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
             break;
         }
 
         case THVD_LIEN_HOAN: {
-            int slot = Thvd_AllocCast(move, agentId, start, target, 1.05f,
-                                      VFX_TEN_RINGS_MODE_BARRAGE, THVD_BARRAGE_RANGE, VFX_TEN_RINGS_HOLY);
+            int slot = Thvd_AllocCast(move, agentId, start, target, THVD_BARRAGE_VISUAL_SECS,
+                                      VFX_TEN_RINGS_MODE_BARRAGE, THVD_BARRAGE_RANGE);
             Skill_RequestAnim(agentId, "punch_combo", 0.92f);
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
             break;
@@ -466,14 +487,17 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
         case THVD_CHAN_DIA: {
             /* C9: >= 0.60s overhead trembling ring-stack telegraph + subtle ground ripple */
             int slot = Thvd_AllocCast(move, agentId, start, target, 1.30f,
-                                      VFX_TEN_RINGS_MODE_SLAM, 6.2f, VFX_TEN_RINGS_HOLY);
+                                      VFX_TEN_RINGS_MODE_SLAM, THVD_SLAM_RADIUS);
             ThvdCastInst *c = &s_casts[slot];
-            Skill_RequestAnim(agentId, "standing_2h_magic_area_attack_0", 1.15f);
+            /* Hands bottom out on frames 83 and 84 of 0..177. */
+            Skill_RequestAnimExact(agentId, "standing_2h_magic_area_attack_0",
+                                   THVD_SLAM_TELEGRAPH * (177.0f / 84.0f));
             Vector3 imp = Vector3Add(c->origin, Vector3Scale(c->dir, 1.10f));
             imp.y = Thvd_GroundY(imp.x, imp.z) + 0.08f;
             VFX_ShockRingDesc warn = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
             warn.inward = true;
-            warn.intensity = 0.72f;
+            warn.intensity = 0.48f;
+            warn.thickness = 0.50f;
             VFX_SpawnShockRingEx(imp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
                                  THVD_SLAM_RADIUS, THVD_SLAM_TELEGRAPH, &warn);
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->origin);
@@ -483,15 +507,17 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
         case THVD_BAO_PHA: {
             /* 1.60s: 0.36s coil -> burst -> magnetic return of all 10 rings to the wrists */
             int slot = Thvd_AllocCast(move, agentId, start, target, 1.60f,
-                                      VFX_TEN_RINGS_MODE_SCATTER, 6.8f, VFX_TEN_RINGS_HOLY);
-            Skill_RequestAnim(agentId, "wide_arm_spell_casting", 1.40f);
+                                      VFX_TEN_RINGS_MODE_SCATTER, THVD_SCATTER_RADIUS);
+            /* Maximum separation of the hands at frame 51 of 0..212. */
+            Skill_RequestAnimExact(agentId, "wide_arm_spell_casting",
+                                   THVD_SCATTER_WINDUP * (212.0f / 51.0f));
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
             break;
         }
 
         case THVD_HO_THUAN: {
             int slot = Thvd_AllocCast(move, agentId, start, target, THVD_AEGIS_SECS,
-                                      VFX_TEN_RINGS_MODE_AEGIS, 2.0f, VFX_TEN_RINGS_HOLY);
+                                      VFX_TEN_RINGS_MODE_AEGIS, THVD_AEGIS_RADIUS);
             ThvdCastInst *c = &s_casts[slot];
             c->deflectLeft = 2;
             Skill_RequestAnim(agentId, "two_hand_spell_casting", 0.72f);
@@ -505,7 +531,7 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
 
         case THVD_NGU_PHONG: {
             int slot = Thvd_AllocCast(move, agentId, start, target, THVD_GALE_SECS,
-                                      VFX_TEN_RINGS_MODE_GALE, 2.4f, VFX_TEN_RINGS_HOLY);
+                                      VFX_TEN_RINGS_MODE_GALE, 2.4f);
             ThvdCastInst *c = &s_casts[slot];
             Skill_RequestAnim(agentId, "standing_2h_cast_spell_01", 0.75f);
             Entity_AddModifier(agentId, 1.36f, 5.0f);
@@ -534,20 +560,23 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
 static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
 {
     c->elapsed += dt;
-    Thvd_UpdateRingAnchors(c->ringHandle, c->ownerId, c->origin, c->dir);
+    Thvd_UpdateRingAnchors(c->ringHandle, c->ownerId, c->origin, c->dir,
+                           c->move == THVD_HO_THUAN);
 
     switch (c->move) {
         case THVD_THIET_TY: {
             const Agent *owner = Entity_GetAgent(c->ownerId);
             Vector3 p = (owner && owner->active) ? owner->position : c->origin;
-            if (c->stage == 0 && c->elapsed >= 0.18f) {
+            if (c->stage == 0 && c->elapsed >= THVD_CROSS_HIT) {
                 c->stage = 1;
                 Thvd_HitEnemiesInRadius(c, p, THVD_PROBE_RANGE, 0.40f,
                                         8.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 1, 0.85f);
-            } else if (c->stage == 1 && c->elapsed >= 0.34f) {
+            } else if (c->stage == 1 && c->elapsed >= THVD_HOOK_START) {
                 c->stage = 2;
-                Skill_RequestAnim(c->ownerId, "hook_punch", 0.38f);
-            } else if (c->stage == 2 && c->elapsed >= 0.52f) {
+                /* Right hand reaches the front of the arc at frame 68 of 0..130. */
+                Skill_RequestAnimExact(c->ownerId, "hook_punch",
+                                       (THVD_HOOK_HIT - THVD_HOOK_START) * (130.0f / 68.0f));
+            } else if (c->stage == 2 && c->elapsed >= THVD_HOOK_HIT) {
                 c->stage = 3;
                 c->hitCount = 0;
                 /* 0.35 slow * 1.00s = 0.35 UL-units of slow */
@@ -605,7 +634,8 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                         Entity_AddModifier(tid, 0.65f, 1.20f);
                         VoHoc_ApplyRingMark(c->ownerId, tid, 1);
                     }
-                    Thvd_SpawnHitFlash(c->ringHandle, tgt->position, whipDir, 1.00f);
+                    Vector3 contact = Vector3Add(tgt->position, (Vector3){ 0, 1.0f, 0 });
+                    Thvd_Impact(c->ringHandle, contact, whipDir, 1.00f);
                 }
             }
             break;
@@ -629,9 +659,9 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 Vector3 base = (owner && owner->active) ? owner->position : c->origin;
                 Vector3 imp = Vector3Add(base, Vector3Scale(c->dir, 1.10f));
                 imp.y = Thvd_GroundY(imp.x, imp.z);
-                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, imp, 30);
+                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, imp, 9);
 
-                /* 5 small seismic waves radiate from the slam point (replaces the shockwave ring) */
+                /* Keep fractures low so the rebounding rings stay visible. */
                 for (int k = 0; k < 5; k++) {
                     float a = atan2f(c->dir.z, c->dir.x) + (float)k * (2.0f * PI / 5.0f) + 0.3141f;
                     Vector3 wDir = { cosf(a), 0.0f, sinf(a) };
@@ -640,15 +670,18 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                     VFX_SeismicWave_ApplyPreset(&sw, VFX_SEISMIC_PRESET_JAGGED_FRACTURE);
                     sw.travelSpeed    = 11.0f;
                     sw.waveWidth      = 0.85f;
-                    sw.waveAmplitude  = 0.20f;
+                    sw.waveAmplitude  = 0.14f;
                     sw.slabCount      = 4;
-                    sw.slabRadius     = 0.26f;
+                    sw.slabRadius     = 0.19f;
                     sw.packetLength   = 2.2f;
                     sw.impactBurst    = false;
                     sw.terminalPillar = false;
                     sw.emitFissure    = false;
                     sw.emitDebris     = false;
-                    sw.dustRate       = 6.0f;
+                    /* All five crests originate together. Only the forward one
+                     * kicks up dust, leaving the character and recall visible. */
+                    sw.emitDust       = (k == 0);
+                    sw.dustRate       = 3.0f;
                     sw.veinGlow       = 0.0f;
                     VFX_ComposeSeismicWaveEx(imp, wEnd, &sw);
                 }
@@ -668,7 +701,7 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 const Agent *owner = Entity_GetAgent(c->ownerId);
                 Vector3 base = (owner && owner->active) ? owner->position : c->origin;
                 Vector3 chest = { base.x, base.y + 1.05f, base.z };
-                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, chest, 34);
+                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, chest, 8);
 
                 Wind_SpawnRadialBlast(chest, THVD_SCATTER_RADIUS + 0.8f, 11.0f, 0.30f);
                 Audio_PlaySFXAt(SFX_MELEE_HIT, chest);
@@ -687,12 +720,14 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                                                                   c->ownerId, c->deflectLeft, hits, 4);
                 if (blocked > 0) {
                     c->deflectLeft -= blocked;
-                    Vector3 dPos = hits[0].pos;
-                    if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, dPos, 24);
-                    VFX_ShockRingDesc parry = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PARRY);
-                    VFX_SpawnShockRingEx(dPos, c->dir, VC_MAT_HOLY, 1.35f, 0.25f, &parry);
-                    VFX_SteelGlint_Spawn(dPos, c->dir, 1.15f, 0.22f);
-                    Audio_PlaySFXAt(SFX_MELEE_HIT, dPos);
+                    for (int i = 0; i < blocked; i++) {
+                        Vector3 dPos = hits[i].pos;
+                        Vector3 normal = Thvd_FlatDir(owner->position, dPos);
+                        VFX_ShockRingDesc parry = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PARRY);
+                        parry.intensity = 0.60f;
+                        VFX_SpawnShockRingEx(dPos, normal, VC_MAT_HOLY, 0.72f, 0.16f, &parry);
+                        Thvd_Impact(c->ringHandle, dPos, normal, 1.0f);
+                    }
                 }
             }
             break;
@@ -713,6 +748,13 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
     }
 }
 
+/* Render the same trajectory submitted to Combat, including an early recall. */
+static void Thvd_TrackRing(const ThvdProj *p, Vector3 pos, bool returning)
+{
+    if (p->kind == THVD_PROJ_BARRAGE && p->castRingHandle > 0)
+        VFX_TenRings_SetProjectile(p->castRingHandle, p->ringIndex, pos, returning);
+}
+
 static void Thvd_UpdateProjectiles(ThvdProjKind kind, float dt)
 {
     const ClashEvent *events = NULL;
@@ -729,7 +771,8 @@ static void Thvd_UpdateProjectiles(ThvdProjKind kind, float dt)
             if (ev->skillInstanceId == instId &&
                 (ev->outcome == CLASH_B_WINS || ev->outcome == CLASH_MUTUAL_DESTROY)) {
                 destroyed = true;
-                Thvd_SpawnHitFlash(p->castRingHandle, ev->clashPoint, p->dir, 1.10f);
+                Thvd_TrackRing(p, ev->clashPoint, true);
+                Thvd_Impact(p->castRingHandle, ev->clashPoint, p->dir, 1.10f);
                 break;
             }
         }
@@ -748,6 +791,7 @@ static void Thvd_UpdateProjectiles(ThvdProjKind kind, float dt)
         p->pos = Vector3Add(p->origin,
                  Vector3Add(Vector3Scale(p->dir, p->traveled), Vector3Scale(rgt, sway)));
 
+        Thvd_TrackRing(p, p->pos, p->traveled >= p->maxDist);
         Combat_SubmitProjectile(p->ownerId, ELEM_METAL, p->pos, p->radius, 0.0f, 0.0f, instId);
 
         int ids[16];
@@ -767,14 +811,15 @@ static void Thvd_UpdateProjectiles(ThvdProjKind kind, float dt)
                 Entity_ApplyPull(tid, pullTo, 4.5f, 0.40f);
                 Entity_AddModifier(tid, 0.65f, 1.20f);
                 VoHoc_ApplyRingMark(p->ownerId, tid, 1);
-                Thvd_SpawnHitFlash(p->castRingHandle, tgt->position, p->dir, 1.05f);
+                Thvd_Impact(p->castRingHandle, p->pos, p->dir, 1.05f);
             } else {
                 /* 5 staggered rings: 3.8 dmg each (19.0 total); silence/bleed/mark once per cast */
                 Entity_ApplyDamageFrom(tid, p->ownerId, 3.8f, 1.0f, (Vector3){ 0.0f, 0.0f, 0.0f });
                 bool statusApplied = false;
                 for (int ci = 0; ci < THVD_MAX_ACTIVE; ci++) {
                     ThvdCastInst *c = &s_casts[ci];
-                    if (c->active && c->ownerId == p->ownerId && c->ringHandle == p->castRingHandle) {
+                    if (c->active && c->elapsed < THVD_BARRAGE_STATUS_SECS &&
+                        c->ownerId == p->ownerId && c->ringHandle == p->castRingHandle) {
                         if (!Thvd_WasHit(c->statusIds, c->statusCount, tid)) {
                             Thvd_MarkHit(c->statusIds, &c->statusCount, tid);
                             Entity_ApplyStatus(tid, STATUS_BLEED, 6.0f / 3.0f, 3.0f, p->ownerId);
@@ -790,7 +835,7 @@ static void Thvd_UpdateProjectiles(ThvdProjKind kind, float dt)
                     Entity_ApplySilence(tid, 1.15f);
                     VoHoc_ApplyRingMark(p->ownerId, tid, 1);
                 }
-                Thvd_SpawnHitFlash(p->castRingHandle, tgt->position, p->dir, 0.85f);
+                Thvd_Impact(p->castRingHandle, p->pos, p->dir, 0.85f);
             }
         }
 
@@ -842,5 +887,6 @@ int Thvd_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 void Thvd_DeactivateProjectile(int index)
 {
     if (index < 0 || index >= THVD_MAX_PROJECTILES) return;
+    if (s_projs[index].active) Thvd_TrackRing(&s_projs[index], s_projs[index].pos, true);
     s_projs[index].active = false;
 }

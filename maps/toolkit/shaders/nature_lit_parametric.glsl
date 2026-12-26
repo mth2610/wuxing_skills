@@ -9,6 +9,7 @@ uniform mat4 mvp;
 uniform vec3 u_worldOffset;
 uniform mat4 u_lightVP;
 uniform mat4 u_staticLightVP;
+uniform vec4 u_meadowShadowFade;
 uniform float u_time;
 uniform float u_windStrength;
 uniform vec3 u_viewPos;
@@ -146,10 +147,16 @@ void main()
     fragHeight = h;
     fragTexCoord = bladeSurfaceUV;
 
-    // Receiver shading uses Euclidean distance, not the macro-warped LOD metric.
-    // Match FoliageShadowVisibility's 30m cutoff (+1m guard).
+    // Receiver shading uses Euclidean distance from camera OR active shadow focus.
+    // Match FoliageShadowVisibility's 32m cutoff (+1m guard) so zoomed-out views keep
+    // tree/building shadows on grass while low-angle horizon views skip distant foliage.
     vec3 shadowViewDelta = world - u_viewPos;
-    if (dot(shadowViewDelta, shadowViewDelta) <= 31.0 * 31.0) {
+    bool inShadowRange = dot(shadowViewDelta, shadowViewDelta) <= 33.0 * 33.0;
+    if (!inShadowRange && u_meadowShadowFade.w > 0.001) {
+        vec2 focusDelta = world.xz - u_meadowShadowFade.xy;
+        inShadowRange = dot(focusDelta, focusDelta) <= 33.0 * 33.0;
+    }
+    if (inShadowRange) {
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;
         v_staticLightSpace = u_staticLightVP * world4;

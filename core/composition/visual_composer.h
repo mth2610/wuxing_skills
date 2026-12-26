@@ -3163,7 +3163,7 @@ void VC_MetalMagneticZone_Draw3D(Camera3D cam);
 
 /* Thập Hoàn Vũ Điệu (Ten Luminous Metal Rings) */
 typedef enum {
-    VFX_TEN_RINGS_HOLY = 0,   /* Imperial holy gold — the unified palette of the whole set */
+    VFX_TEN_RINGS_HOLY = 0,   /* Imperial holy gold */
     VFX_TEN_RINGS_LAM_NGAN,
     VFX_TEN_RINGS_HOANG_KIM,
     VFX_TEN_RINGS_HAN_THIET,
@@ -3205,6 +3205,9 @@ int                VFX_TenRings_SpawnEx(Vector3 origin, Vector3 forward, const V
 void               VFX_TenRings_SetTransform(int handle, Vector3 origin, Vector3 forward);
 void               VFX_TenRings_SetAnchors(int handle, Vector3 rightElbow, Vector3 rightHand,
                                            Vector3 leftElbow, Vector3 leftHand);
+/* BARRAGE pairs 0..4 follow world-space shot positions. Send a final
+ * returning=true sample on collision or expiry to start recall there. */
+void               VFX_TenRings_SetProjectile(int handle, int shot, Vector3 pos, bool returning);
 void               VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
 void               VFX_TenRings_Stop(int handle);
 void               VFX_TenRings_Kill(int handle);

@@ -47,8 +47,14 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
     if (u_shadowEnabled <= 0.5 && u_staticShadowEnabled <= 0.5)
         return 1.0;
 
-    // Smooth distance fade beyond the active 20m dynamic shadow cascade (covers 0..30m)
-    float shadowFade = 1.0 - clamp((distToCam - 20.0) * 0.1, 0.0, 1.0);
+    // Measure distance from camera OR active shadow focus so zoomed-out top-down views
+    // retain full tree/building shadows on visible grass without sampling distant horizon grass.
+    float shadowMetricDist = distToCam;
+    if (u_meadowShadowFade.w > 0.001) {
+        vec2 df = worldPosition.xz - u_meadowShadowFade.xy;
+        shadowMetricDist = min(distToCam, sqrt(dot(df, df)));
+    }
+    float shadowFade = 1.0 - clamp((shadowMetricDist - 22.0) * 0.1, 0.0, 1.0);
     if (shadowFade <= 0.0)
         return 1.0;
 

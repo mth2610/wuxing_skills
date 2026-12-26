@@ -59,6 +59,8 @@ uniform float u_staticShadowEnabled;
 uniform float u_staticShadowTexel;
 // Precomputed per draw by MapShadow_UpdateShader: (dynTexelM, dynDepthPerM, statTexelM, statDepthPerM).
 uniform vec4 u_shadowMetrics;
+// Shared radial meadow shadow caster fade: (focusX, focusZ, fadeStart, fadeEnd).
+uniform vec4 u_meadowShadowFade;
 
 // Exact world-space size of one orthographic shadow texel (metres), invariant to
 // view-transform folding because the upper 3x3 view rotation is orthonormal.

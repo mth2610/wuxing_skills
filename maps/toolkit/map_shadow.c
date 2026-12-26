@@ -24,6 +24,7 @@ typedef struct MapShadowLocCache
     int locStaticLightVP;
     int locStaticShadowTexel;
     int locShadowMetrics;
+    int locMeadowShadowFade;
 } MapShadowLocCache;
 
 static MapShadowLocCache s_shadowLocCache[MAP_SHADOW_CACHE_CAPACITY];
@@ -57,6 +58,7 @@ static const MapShadowLocCache *MapShadowGetOrPopulateCache(Shader shader)
     entry->locStaticLightVP = GetShaderLocation(shader, "u_staticLightVP");
     entry->locStaticShadowTexel = GetShaderLocation(shader, "u_staticShadowTexel");
     entry->locShadowMetrics = GetShaderLocation(shader, "u_shadowMetrics");
+    entry->locMeadowShadowFade = GetShaderLocation(shader, "u_meadowShadowFade");
     return entry;
 }
 
@@ -153,6 +155,28 @@ void MapShadow_UpdateShader(Shader shader)
     MapShadowSetFloatLoc(shader, cache->locShadowThinFeatureBoost, high ? 0.10f : med ? 0.05f
                                                                                       : 0.0f);
     MapShadowSetFloatLoc(shader, cache->locStaticShadowEnabled, staticEnabled ? 1.0f : 0.0f);
+
+    if (cache->locMeadowShadowFade >= 0)
+    {
+#ifdef __ANDROID__
+        const bool meadowCastersActive = dynamicEnabled && high;
+#else
+        const bool meadowCastersActive = dynamicEnabled && med;
+#endif
+        float fadeVec[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (meadowCastersActive)
+        {
+            const Vector3 focus = EnvShadow_GetFocus();
+            const float halfExtent = EnvShadow_GetHalfExtent();
+            float fadeStart = 0.0f, fadeEnd = 0.0f;
+            MapShadow_ComputeMeadowFade(high, halfExtent, 0.0f, &fadeStart, &fadeEnd);
+            fadeVec[0] = focus.x;
+            fadeVec[1] = focus.z;
+            fadeVec[2] = fadeStart;
+            fadeVec[3] = fadeEnd;
+        }
+        SetShaderValue(shader, cache->locMeadowShadowFade, fadeVec, SHADER_UNIFORM_VEC4);
+    }
 
     if (!dynamicEnabled && !staticEnabled)
         return;

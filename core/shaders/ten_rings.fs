@@ -2,13 +2,7 @@
 #include "core/shaders/common/fs_header.glsl"
 #include "core/shaders/common/vfx_composite.glsl"
 
-// Pure 0-sampler analytical shader for VFX_TenRings (Thập Hoàn Vũ Điệu):
-//   u_pass == 0 : 3D energy rings (dark forged carrier + Gaussian corona + hot core)
-//   u_pass == 1 : jagged energy chain arcs & twin gale spiral ribbons
-//   u_pass == 2 : velocity-stretched spark streaks & burst flashes
-// Zero multi-sampler hazard under rlvk; zero sin-hash (Mali safe);
-// premultiplied output with bright-background darkening carrier.
-
+// Premultiplied metal hoops, narrow links, contact sparks and trailing energy.
 in vec4 v_color;
 
 uniform int  u_pass;
@@ -17,11 +11,27 @@ uniform vec3 u_body;  // dark gunmetal / bronze-iron carrier (bright-bg darken%)
 uniform vec3 u_mid;   // saturated lam-ngan / hoang-kim / han-thiet glow
 uniform vec3 u_core;  // incandescent inner spine
 
+// Pixel-integrated coverage of a narrow engraved line. The
+// projected width controls the transition even for an oblique, distant hoop.
+float RingStroke(float distanceToAxis, float radius, float footprint)
+{
+    return max(0.0, min(distanceToAxis + footprint, radius)
+                  - max(distanceToAxis - footprint, -radius)) / (2.0 * footprint);
+}
+
+// A soft filament widened by the projected pixel footprint. Keep its energy
+// proportional to the authored width as the camera pulls away.
+float RingFilament(float offset, float radius, float footprint)
+{
+    float invWidth = inversesqrt(radius * radius + 0.67 * footprint * footprint);
+    float z = offset * invWidth;
+    return radius * invWidth * exp(-z * z);
+}
+
 void main()
 {
-    float age = u_phase.y;
     float intensity = max(0.0, u_phase.z);
-    float bloomScale = mix(0.75, 1.35, clamp(u_phase.w * 0.5, 0.0, 1.0));
+    float bloomScale = clamp(u_phase.w, 0.0, 2.0);
     vec2 uv = clamp(fragTexCoord, 0.0, 1.0);
     float alphaIn = clamp(v_color.a, 0.0, 1.0);
     if (alphaIn <= 0.002) discard;
@@ -30,41 +40,105 @@ void main()
     float d = abs(uv.y - 0.5) * 2.0;
 
     if (u_pass == 0) {
-        // Primary & harmonic jitter rings — v_color.r marks jitter filament (1.0) vs main ring (0.0)
-        float isJitter = v_color.r;
-        float shimmer = 0.82 + 0.18 * sin(uv.x * 37.6991 - age * 11.0 + v_color.g * 12.566);
-        float bodyBand = 1.0 - smoothstep(mix(0.42, 0.30, isJitter), 0.98, d);
-        float gauss    = exp(-d * d * mix(5.2, 8.5, isJitter));
-        float wideHalo = 0.30 * exp(-d * d * 2.4) * (1.0 - d);
-        float core     = pow(max(0.0, 1.0 - d * mix(2.35, 1.90, isJitter)), 2.2);
+        // C sends finish, world-space sky exposure, impact heat and coverage.
+        float wall = 1.0 - step(0.16, v_color.r);
+        float bevel = step(0.16, v_color.r) - step(0.50, v_color.r);
+        float bore = step(0.84, v_color.r);
+        float heat = v_color.b;
+        vec3 N = normalize(fragNormal);
+        vec3 V = -fragPosition * inversesqrt(max(dot(fragPosition, fragPosition), 1e-6));
+        float facing = clamp(abs(dot(N, V)), 0.0, 1.0);
+        float fresnel = pow(1.0 - facing, 3.0);
 
-        // Dark forged carrier wraps the bright center so snow/daylight backgrounds darken cleanly
-        float cov = clamp((bodyBand * mix(0.86, 0.56, isJitter) + gauss * 0.22) * alphaIn, 0.0, 0.92);
-        vec3 bodyCol = mix(u_body, u_mid * 0.36, clamp(core * 0.55 + gauss * 0.22, 0.0, 0.62));
-        float emitScale = mix(1.0, 0.78, isJitter) * shimmer;
-        vec3 radiance = (u_mid * (gauss * 0.95 + wideHalo * 0.85) * emitScale
-                       + u_core * (core * mix(1.65, 1.15, isJitter))) * (intensity * alphaIn);
-        vec3 glow = VFX_TonemapSafeEmission(radiance, bloomScale, 1.0);
-        finalColor = VFX_ResolvePremultiplied(bodyCol, 1.0, cov, glow, 1.0, 1.0);
+        // Broad reflected sky and a narrow softbox in view space. The upper
+        // facets retain a world-space sky fill even when the camera turns.
+        vec3 R = reflect(-V, N);
+        float sky = smoothstep(-0.40, 0.75, R.y);
+        float key = max(dot(R, normalize(vec3(0.5, 0.8, 0.5))), 0.0);
+        float spec = pow(key, mix(25.0, 54.0, bevel));
+        float strip = 1.0 - smoothstep(0.02, 0.23, abs(R.y - 0.38));
+        vec3 steel = mix(u_body, u_core * 0.14, 0.20);
+        vec3 metal = steel * (0.66 + v_color.g * 0.84 + sky * 0.93);
+        metal += u_core * (sky * 0.072 + fresnel * 0.22 + strip * 0.19 + spec * 0.78);
+        metal *= 1.0 - 0.52 * bore;
+
+        // Light catches the circular brush direction on the otherwise planar
+        // end faces. Recover that direction from the projected band itself.
+        float face = 1.0 - wall - bevel - bore;
+        vec2 across = vec2(dFdx(uv.y), dFdy(uv.y));
+        vec2 tangent = vec2(across.y, -across.x) * inversesqrt(max(dot(across, across), 1e-8));
+        float sheen = abs(dot(tangent, normalize(vec2(0.78, 0.62))));
+        float stroke = pow(sheen, 5.0) + 0.66 * pow(sheen, 38.0);
+        float stepU = fwidth(uv.x);
+        stroke *= 1.0 - smoothstep(0.025, 0.12, stepU);
+        float footprint = max(fwidth(uv.y), 0.01);
+        float brush = sin(uv.y * 50.26548 + sin(uv.x * 37.69911))
+                    * (1.0 - smoothstep(0.025, 0.065, footprint));
+        float warmth = 0.5 + 0.5 * cos(uv.x * 18.84956);
+        vec3 polish = mix(u_core, vec3(1.0, 0.83, 0.63), 0.30 + 0.38 * warmth);
+        metal += polish * (bevel * (0.10 + 0.08 * sky + 0.105 * stroke)
+                         + face * (0.028 + 0.23 * stroke));
+        metal *= 1.0 + 0.08 * brush;
+
+        // Five alternating pairs of swept cuts. Each turns around a small
+        // lozenge, then rejoins the next cut. Leave the steel bevels unlit.
+        float phase = uv.x * 5.0;
+        float ramp = abs(fract(phase) - 0.5) * 4.0 - 1.0;
+        float detail = 1.0 - smoothstep(0.07, 0.30, 5.0 * stepU);
+        float track = 0.34 * clamp(ramp * 2.6, -1.0, 1.0) * detail;
+        float fork = 0.36 * max(0.0, (abs(ramp) - 0.44) / 0.56) * detail;
+        float cut = abs(abs(uv.y * 2.0 - 1.0 - track) - fork);
+        float pixel = max(footprint, 0.5 * fwidth(cut));
+        float width = mix(0.112, 0.165, face) + 0.038 * (1.0 - detail);
+        float line = (face + wall) * RingStroke(cut, width, pixel);
+        float groove = (face + wall) * RingStroke(cut, width + 0.14, pixel);
+        metal *= 1.0 - 0.82 * groove;
+        metal += mix(vec3(0.46, 0.25, 0.09), u_mid, 0.30) * (0.34 + 0.27 * stroke) * line;
+
+        // The radiant pulse travels through the recess, never over bare steel.
+        // A steady simmer keeps the inlay legible when the wrists are still.
+        float sweep = 0.5 + 0.5 * cos(6.2831853 * (2.0 * uv.x - u_phase.y * 1.65));
+        float charge = heat * (0.67 + 0.58 * sweep * sweep);
+        vec3 amber = mix(u_mid, u_core, 0.045 + 0.10 * charge);
+        float power = intensity * (0.76 + (1.35 + bloomScale) * charge);
+        vec3 glow = VFX_TonemapSafeEmission(amber, power, (line + 0.075 * groove) * alphaIn);
+        finalColor = VFX_ResolvePremultiplied(metal, 1.0, alphaIn, glow, 1.0, 1.0);
         return;
     }
 
     if (u_pass == 1) {
-        // Chain lightning arcs (v_color.r = 0) & twin gale spiral ribbons (v_color.r = 1)
-        float isSpiral = v_color.r;
-        float endFade = mix(sin(uv.x * 3.14159265), pow(max(0.0, 1.0 - uv.x), 0.85) * smoothstep(0.0, 0.12, uv.x), isSpiral);
-        float wDist = d / max(0.25, mix(0.88, 1.0, isSpiral));
-        if (wDist >= 1.25) discard;
+        float spiral = v_color.r;
+        float ends = smoothstep(0.0, 0.12, uv.x) * (1.0 - smoothstep(0.70, 1.0, uv.x));
+        float taper = mix(1.0, 1.0 - uv.x, spiral);
+        float strand = exp(-d * d * 6.0) * ends * taper * alphaIn;
+        vec3 glint = mix(u_mid, u_core, 0.55);
+        vec3 glow = VFX_TonemapSafeEmission(glint, 0.20 * intensity * bloomScale, strand);
+        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, 0.78 * strand, glow, 1.0, 1.0);
+        return;
+    }
 
-        float crackle = mix(0.70 + 0.30 * sin(uv.x * 26.0 - age * 28.0 + v_color.g * 19.0),
-                            0.78 + 0.22 * sin(uv.x * 16.0 - age * 14.0), isSpiral);
-        float core = exp(-wDist * wDist * mix(11.0, 7.5, isSpiral));
-        float halo = exp(-wDist * wDist * 2.8);
-        float cov = clamp((halo * 0.62 + core * 0.34) * endFade * alphaIn, 0.0, 0.82);
-        vec3 bodyCol = mix(u_body, u_mid * 0.38, clamp(core * 0.45, 0.0, 0.55));
-        vec3 radiance = (u_mid * halo * 1.15 + u_core * core * 1.85) * (crackle * endFade * intensity * alphaIn);
-        vec3 glow = VFX_TonemapSafeEmission(radiance, bloomScale, 1.0);
-        finalColor = VFX_ResolvePremultiplied(bodyCol, 1.0, cov, glow, 1.0, 1.0);
+    if (u_pass == 3) {
+        // History ribbon. A second thin thread peels from the hot spine,
+        // lags along the curve and expires before the transparent tip.
+        float x = uv.x;
+        float y = uv.y * 2.0 - 1.0;
+        float heat = v_color.b;
+        float lag = 6.2831853 * (v_color.g + x * 0.83 - u_phase.y * 0.88);
+        float spread = sin(3.14159265 * x);
+        float spine = y - 0.12 * spread * sin(lag);
+        float wisp = y + 0.56 * spread * cos(lag * 0.5);
+        float pixel = max(0.012, fwidth(uv.y));
+        float head = smoothstep(0.0, 0.055, x);
+        float filament = RingFilament(spine, mix(0.19, 0.035, x) * mix(0.36, 1.0, head), pixel);
+        float split = RingFilament(wisp, 0.086, pixel) * spread;
+        float haze = exp(-5.5 * spine * spine) * (1.0 - smoothstep(0.65, 1.0, d));
+        float fade = alphaIn * head * (1.0 - x) * (1.0 - smoothstep(0.65, 1.0, x));
+        float coverage = fade * (0.40 * haze + 0.39 * filament + 0.23 * split);
+        vec3 energy = u_mid * (0.16 * haze + 0.48 * split)
+                    + mix(u_mid, u_core, 0.11 + 0.17 * heat) * filament;
+        float gain = intensity * (0.62 + heat * (0.87 + 0.38 * bloomScale));
+        vec3 glow = VFX_TonemapSafeEmission(energy, gain, fade);
+        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, coverage, glow, 1.0, 1.0);
         return;
     }
 
@@ -75,7 +149,7 @@ void main()
     float rim  = 1.0 - smoothstep(0.45, 1.0, d);
     float cov = clamp((rim * 0.68 + core * 0.28) * taper * alphaIn, 0.0, 0.85);
     vec3 bodyCol = mix(u_body, u_mid * 0.45, clamp(core * 0.60, 0.0, 0.68));
-    vec3 radiance = (u_mid * rim * 1.05 + u_core * core * 2.15) * (taper * intensity * alphaIn);
+    vec3 radiance = (u_mid * rim * 0.36 + u_core * core * 1.18) * (taper * intensity * alphaIn);
     vec3 glow = VFX_TonemapSafeEmission(radiance, bloomScale, 1.0);
     finalColor = VFX_ResolvePremultiplied(bodyCol, 1.0, cov, glow, 1.0, 1.0);
 }

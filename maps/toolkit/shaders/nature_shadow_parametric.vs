@@ -8,6 +8,7 @@ in vec3 vertexPosition;
 
 uniform mat4 mvp;
 uniform vec3 u_worldOffset;
+uniform vec4 u_shadowFade; // (focusX, focusZ, fadeStart, fadeEnd); fadeEnd <= 0 disables fade
 uniform float u_time;
 uniform float u_windStrength;
 uniform sampler2D u_interactionMap;
@@ -24,6 +25,34 @@ out vec2 fragTexCoord;
 
 void main()
 {
+    float shadowScale = 1.0;
+    if (u_shadowFade.w > 0.0) {
+        // Early 1-fetch radial fade & secondary-blade culling BEFORE reading Bezier
+        // control points or evaluating wind/seismic deformation.
+        int localBlade = int(floor(vertexPosition.z));
+        int blade0 = NatureBladeId(0);
+        int columns = NatureBladeColumns();
+        vec4 clump = texelFetch(u_bladeParameters,
+            ivec2((blade0 & 255) * columns + columns - 1, blade0 >> 8), 0);
+        s_cachedClumpTexel = clump;
+        s_hasCachedClumpTexel = true;
+
+        vec2 fadeDelta = (clump.xyz + u_worldOffset).xz - u_shadowFade.xy;
+        float distFocus = sqrt(dot(fadeDelta, fadeDelta));
+        float fStart = u_shadowFade.z;
+        float fEnd = u_shadowFade.w;
+        if (localBlade > 0) {
+            fStart *= 0.82;
+            fEnd = mix(u_shadowFade.z, u_shadowFade.w, 0.45);
+        }
+        shadowScale = 1.0 - smoothstep(fStart, fEnd, distFocus);
+        if (shadowScale <= 0.04) {
+            fragTexCoord = vec2(0.0);
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+    }
+
     vec3 bladePosition, bladeNormal;
     vec4 bladeColor;
     vec2 bladeWindUV, bladeSurfaceUV;
@@ -41,6 +70,10 @@ void main()
         float dispLen, maxAllowedBend;
         MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend);
         local = spineCenter + s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
+    }
+
+    if (shadowScale < 0.999) {
+        local = mix(rootLocal, local, shadowScale);
     }
 
     // Keep shadow casters synchronized with seismic ground displacement
