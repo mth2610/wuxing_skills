@@ -96,24 +96,34 @@ void main()
         metal += mix(vec3(0.46, 0.25, 0.09), u_mid, 0.30) * (0.34 + 0.27 * stroke) * line;
 
         // The radiant pulse travels through the recess, never over bare steel.
-        // A steady simmer keeps the inlay legible when the wrists are still.
+        // A steady simmer keeps the inlay legible when the wrists are still; at
+        // peak impact heat, let warm forge-light catch the chamfered bevels.
         float sweep = 0.5 + 0.5 * cos(6.2831853 * (2.0 * uv.x - u_phase.y * 1.65));
         float charge = heat * (0.67 + 0.58 * sweep * sweep);
-        vec3 amber = mix(u_mid, u_core, 0.045 + 0.10 * charge);
+        float hot = heat * heat;
+        vec3 amber = mix(u_mid, u_core, 0.045 + 0.12 * charge);
+        float rimCatch = (bevel * 0.20 + bore * 0.12) * hot;
         float power = intensity * (0.76 + (1.35 + bloomScale) * charge);
-        vec3 glow = VFX_TonemapSafeEmission(amber, power, (line + 0.075 * groove) * alphaIn);
+        vec3 glow = VFX_TonemapSafeEmission(amber, power, (line + 0.075 * groove + rimCatch) * alphaIn);
         finalColor = VFX_ResolvePremultiplied(metal, 1.0, alphaIn, glow, 1.0, 1.0);
         return;
     }
 
     if (u_pass == 1) {
-        float spiral = v_color.r;
-        float ends = smoothstep(0.0, 0.12, uv.x) * (1.0 - smoothstep(0.70, 1.0, uv.x));
-        float taper = mix(1.0, 1.0 - uv.x, spiral);
-        float strand = exp(-d * d * 6.0) * ends * taper * alphaIn;
-        vec3 glint = mix(u_mid, u_core, 0.55);
-        vec3 glow = VFX_TonemapSafeEmission(glint, 0.20 * intensity * bloomScale, strand);
-        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, 0.78 * strand, glow, 1.0, 1.0);
+        // Taut forged-energy filament threading the rings (open whip or closed iris/decagon).
+        float closed = step(0.5, v_color.r);
+        float segs = floor(v_color.g * 25.5 + 0.5);
+        float heat = v_color.b;
+        float ends = mix(smoothstep(0.0, 0.05, uv.x) * (1.0 - smoothstep(0.95, 1.0, uv.x)), 1.0, closed);
+        float knot = (segs > 0.5) ? pow(0.5 + 0.5 * cos(6.2831853 * uv.x * segs), 6.0) : 0.0;
+        float travel = 0.5 + 0.5 * cos(6.2831853 * (uv.x * 2.0 - u_phase.y * 2.4));
+        float coreLine = exp(-d * d * 10.5);
+        float bodyBand = exp(-d * d * 3.8);
+        float cov = clamp((bodyBand * 0.78 + coreLine * 0.26) * ends * alphaIn, 0.0, 0.92);
+        float energyMask = (coreLine * (0.78 + 0.52 * knot + 0.20 * travel) + bodyBand * 0.16) * ends * alphaIn;
+        vec3 glint = mix(u_mid, u_core, clamp(0.24 + 0.36 * knot + 0.12 * heat, 0.0, 0.75));
+        vec3 glow = VFX_TonemapSafeEmission(glint, intensity * (0.72 + 0.45 * bloomScale), energyMask);
+        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, cov, glow, 1.0, 1.0);
         return;
     }
 
@@ -139,6 +149,27 @@ void main()
         float gain = intensity * (0.62 + heat * (0.87 + 0.38 * bloomScale));
         vec3 glow = VFX_TonemapSafeEmission(energy, gain, fade);
         finalColor = VFX_ResolvePremultiplied(u_body, 1.0, coverage, glow, 1.0, 1.0);
+        return;
+    }
+
+    if (u_pass == 4) {
+        // Native Ten-Rings acoustic/kinetic shock ring: razor-sharp forged leading
+        // hairline + faint lagging harmonic echo in the rings' exact steel/amber palette.
+        float inward = step(0.5, v_color.r);
+        float q = v_color.g;
+        float gain = v_color.b * 1.5;
+        float pixel = max(0.014, fwidth(uv.y));
+        float edgeMask = smoothstep(0.0, 0.08, uv.y) * (1.0 - smoothstep(0.92, 1.0, uv.y));
+        float leadU = mix(0.84, 0.16, inward);
+        float echoU = mix(0.38, 0.62, inward);
+        float lead = RingFilament(uv.y - leadU, 0.038, pixel);
+        float echo = RingFilament(uv.y - echoU, 0.026, pixel) * (0.40 * (1.0 - 0.55 * q));
+        float harmonic = 0.85 + 0.15 * cos(6.2831853 * (10.0 * uv.x - u_phase.y * 1.4));
+        float carrier = clamp((lead * 0.70 + echo * 0.32) * edgeMask * alphaIn, 0.0, 0.85);
+        float radiance = (lead * 1.02 + echo * 0.44) * harmonic * edgeMask * alphaIn;
+        vec3 tint = mix(u_mid, u_core, clamp(0.16 + 0.38 * lead * (1.0 - q), 0.0, 0.64));
+        vec3 glow = VFX_TonemapSafeEmission(tint, gain * (0.84 + 0.36 * bloomScale), radiance);
+        finalColor = VFX_ResolvePremultiplied(u_body, 1.0, carrier, glow, 1.0, 1.0);
         return;
     }
 

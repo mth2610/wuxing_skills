@@ -177,6 +177,44 @@ static void test_projectile_recall(void)
     }
 }
 
+static void test_gale_gyro_clearance(void)
+{
+    const Vector3 zero = {0}, forward = {0,0,1};
+    VFX_TenRingsConfig cfg = {.mode=VFX_TEN_RINGS_MODE_GALE, .radiusScale=1.0f, .duration=2.0f};
+    VC_TR_RingState rings[VC_TR_RING_COUNT];
+    bool sawOppositeTilts = false;
+    for (int frame = 20; frame <= 74; ++frame) {
+        float t = frame * 0.01f;
+        TR_EvalRings(&cfg, zero, forward, false, zero, zero, zero, zero, t, t * cfg.duration, NULL, rings);
+        float maxYRight = -10.0f, minYRight = 10.0f;
+        for (int i = 0; i < VC_TR_SHOTS; ++i) {
+            maxYRight = fmaxf(maxYRight, rings[i].center.y);
+            minYRight = fminf(minYRight, rings[i].center.y);
+        }
+        if (maxYRight - minYRight > 0.35f) sawOppositeTilts = true;
+        for (int i = 0; i < VC_TR_RING_COUNT; ++i) {
+            assert(fabsf(rings[i].spin) > 0.5f);
+            for (int k = 0; k < i; ++k) {
+                float gap = Vector3Distance(rings[i].center, rings[k].center)
+                          - rings[i].radius - rings[k].radius
+                          - 0.52f * (rings[i].halfW + rings[k].halfW);
+                assert(gap > 0.02f);
+            }
+        }
+    }
+    assert(sawOppositeTilts);
+}
+
+static void test_slam_concentric_cascade(void)
+{
+    const Vector3 zero = {0}, forward = {0,0,1};
+    VFX_TenRingsConfig cfg = {.mode=VFX_TEN_RINGS_MODE_SLAM, .radiusScale=1.0f, .duration=1.30f};
+    VC_TR_RingState rings[VC_TR_RING_COUNT];
+    TR_EvalRings(&cfg, zero, forward, false, zero, zero, zero, zero, 0.615f, 0.615f * cfg.duration, NULL, rings);
+    assert(rings[9].radius > rings[0].radius + 0.55f);
+    assert(fabsf(rings[9].spin) > 1.0f);
+}
+
 int main(void)
 {
     VC_TR_RingState rings[10], start[10];
@@ -184,6 +222,8 @@ int main(void)
     int issues = 0;
     test_punch_contacts();
     test_guard();
+    test_gale_gyro_clearance();
+    test_slam_concentric_cascade();
     test_wake_history();
     test_projectile_recall();
     for (int mode = 0; mode < VFX_TEN_RINGS_MODE_COUNT; ++mode) {
@@ -197,7 +237,11 @@ int main(void)
             if (!frame) memcpy(start, rings, sizeof(rings));
             for (int i=0; i<10; ++i) {
                 if (frame) maxStep = fmaxf(maxStep, Vector3Distance(prev[i].center, rings[i].center));
-                if (frame == 1000) err = fmaxf(err, Vector3Distance(start[i].center, rings[i].center));
+                if (frame == 1000) {
+                    err = fmaxf(err, Vector3Distance(start[i].center, rings[i].center));
+                    assert(fabsf(rings[i].spin) < 0.001f);
+                }
+                assert(isfinite(rings[i].spin));
                 assert(rings[i].heat >= 0 && rings[i].heat <= 1.001f);
                 assert(rings[i].radius > rings[i].halfW && rings[i].halfW > 0);
                 assert(fabsf(Vector3LengthSqr(rings[i].normal)-1) < .001f);
@@ -213,6 +257,11 @@ int main(void)
                 float a = PI * (.5f + 2.85f);
                 if (fabsf(rings[9].center.x-5.4f*cosf(a)) > .02f || fabsf(rings[9].center.z-5.4f*sinf(a))>.02f)
                     { ++issues; printf("Whip tip missed\n"); }
+                /* Interior mid-ring must curve off the straight ruler chord toward the tip. */
+                Vector3 chord = Vector3Normalize((Vector3){rings[9].center.x, 0.0f, rings[9].center.z});
+                Vector3 mid = (Vector3){rings[4].center.x, 0.0f, rings[4].center.z};
+                float offChord = fabsf(mid.x * (-chord.z) + mid.z * chord.x);
+                assert(offChord > 0.35f);
             }
         }
         if (maxStep > .15f || err > .001f) {

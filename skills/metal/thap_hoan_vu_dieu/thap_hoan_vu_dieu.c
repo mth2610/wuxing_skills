@@ -4,6 +4,8 @@
 #include "entities/entities.h"
 #include "combat/combat.h"
 #include "core/composition/visual_composer.h"
+#include "core/vfx_light.h"
+#include "core/screen_distort.h"
 #include "core/time_fx.h"
 #include "environment/wind/wind_system.h"
 #include "audio/audio_system.h"
@@ -113,6 +115,13 @@ static const char *kThvdSkillNames[THVD_MOVE_COUNT] = {
     "THVD_THAP_HOAN_HO_THUAN",
     "THVD_TOAN_HOAN_NGU_PHONG"
 };
+
+static inline Color Thvd_ForgeLightColor(bool imperialGold)
+{
+    return imperialGold
+        ? ColorLerp(ELEMENT_COLOR_EARTH, ELEMENT_COLOR_METAL, 0.28f)
+        : ColorLerp(ELEMENT_COLOR_EARTH, ELEMENT_COLOR_METAL, 0.45f);
+}
 
 static inline float Thvd_GroundY(float x, float z)
 {
@@ -309,12 +318,14 @@ static int Thvd_AllocCast(ThvdMove move, int agentId, Vector3 start, Vector3 tar
         s_wornHandle[agentId] = 0;
     }
 
-    VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(mode, VFX_TEN_RINGS_HAN_THIET);
+    bool harmonyStance = (move == THVD_HO_THUAN || move == THVD_NGU_PHONG || move == THVD_BAO_PHA);
+    VFX_TenRingsPreset preset = harmonyStance ? VFX_TEN_RINGS_HOLY : VFX_TEN_RINGS_HAN_THIET;
+    VFX_TenRingsConfig cfg = VFX_TenRings_DefaultConfig(mode, preset);
     cfg.range = range;
     cfg.duration = duration;
-    cfg.intensity = 1.0f;
-    cfg.bloomBoost = 0.50f;
-    cfg.showArcs = (mode == VFX_TEN_RINGS_MODE_WHIP);
+    cfg.intensity = harmonyStance ? 0.96f : 1.0f;
+    cfg.bloomBoost = harmonyStance ? 0.44f : 0.50f;
+    cfg.showArcs = (mode == VFX_TEN_RINGS_MODE_WHIP || mode == VFX_TEN_RINGS_MODE_AEGIS);
     c->ringHandle = VFX_TenRings_SpawnEx(origin, dir, &cfg);
     Thvd_UpdateRingAnchors(c->ringHandle, agentId, origin, dir, move == THVD_HO_THUAN);
     return slot;
@@ -324,6 +335,7 @@ static void Thvd_Impact(int ringHandle, Vector3 fp, Vector3 dir, float scale)
 {
     if (ringHandle > 0) VFX_TenRings_TriggerBurst(ringHandle, fp, 4);
     VFX_SteelGlint_Spawn(fp, dir, scale * 0.48f, 0.11f);
+    VFXLight_Spawn(fp, Thvd_ForgeLightColor(false), 1.65f * scale, 0.14f, VFX_PRIORITY_LOW);
     Audio_PlaySFXAt(SFX_MELEE_HIT, fp);
 }
 
@@ -387,6 +399,10 @@ static void Thvd_HitEnemiesInRadius(ThvdCastInst *c, Vector3 center, float radiu
         float bonusDmg = 0.0f;
         if (consumeFinisher) {
             bonusDmg = VoHoc_OnBaoPhaConsume(c->ownerId, tid, c->skillIndex, &mult);
+            if (bonusDmg > 0.0f && c->ringHandle > 0) {
+                VFX_TenRings_SetResonance(c->ringHandle, true);
+                Audio_PlaySFXAt(SFX_CLASH, tgt->position);
+            }
         }
 
         Vector3 pushDir = (minCos <= -0.99f) ? Thvd_FlatDir(center, tgt->position) : c->dir;
@@ -472,6 +488,7 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
             int slot = Thvd_AllocCast(move, agentId, start, target, THVD_WHIP_SECS,
                                       VFX_TEN_RINGS_MODE_WHIP, THVD_WHIP_RANGE);
             Skill_RequestAnim(agentId, "standing_2h_cast_spell_01", THVD_WHIP_SECS * 0.85f);
+            Audio_PlaySFXAt(SFX_CAST_METAL, s_casts[slot].origin);
             Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
             break;
         }
@@ -480,7 +497,7 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
             int slot = Thvd_AllocCast(move, agentId, start, target, THVD_BARRAGE_VISUAL_SECS,
                                       VFX_TEN_RINGS_MODE_BARRAGE, THVD_BARRAGE_RANGE);
             Skill_RequestAnim(agentId, "punch_combo", 0.92f);
-            Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
+            Audio_PlaySFXAt(SFX_CAST_METAL, s_casts[slot].origin);
             break;
         }
 
@@ -493,25 +510,25 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
             Skill_RequestAnimExact(agentId, "standing_2h_magic_area_attack_0",
                                    THVD_SLAM_TELEGRAPH * (177.0f / 84.0f));
             Vector3 imp = Vector3Add(c->origin, Vector3Scale(c->dir, 1.10f));
-            imp.y = Thvd_GroundY(imp.x, imp.z) + 0.08f;
-            VFX_ShockRingDesc warn = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PULSE);
-            warn.inward = true;
-            warn.intensity = 0.48f;
-            warn.thickness = 0.50f;
-            VFX_SpawnShockRingEx(imp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
-                                 THVD_SLAM_RADIUS, THVD_SLAM_TELEGRAPH, &warn);
-            Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->origin);
+            imp.y = Thvd_GroundY(imp.x, imp.z) + 0.06f;
+            VFX_TenRings_SpawnPulse(imp, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HAN_THIET,
+                                    THVD_SLAM_RADIUS, THVD_SLAM_TELEGRAPH, 0.56f, true);
+            Audio_PlaySFXAt(SFX_CAST_METAL, c->origin);
             break;
         }
 
         case THVD_BAO_PHA: {
-            /* 1.60s: 0.36s coil -> burst -> magnetic return of all 10 rings to the wrists */
+            /* 1.60s: 0.36s armillary coil -> burst -> magnetic return of all 10 rings to the wrists */
             int slot = Thvd_AllocCast(move, agentId, start, target, 1.60f,
                                       VFX_TEN_RINGS_MODE_SCATTER, THVD_SCATTER_RADIUS);
+            ThvdCastInst *c = &s_casts[slot];
             /* Maximum separation of the hands at frame 51 of 0..212. */
             Skill_RequestAnimExact(agentId, "wide_arm_spell_casting",
                                    THVD_SCATTER_WINDUP * (212.0f / 51.0f));
-            Audio_PlaySFXAt(SFX_MARTIAL_SWING, s_casts[slot].origin);
+            Vector3 chest = { c->origin.x, c->origin.y + 1.05f, c->origin.z };
+            VFX_TenRings_SpawnPulse(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
+                                    1.95f, THVD_SCATTER_WINDUP, 0.50f, true);
+            Audio_PlaySFXAt(SFX_CAST_METAL, c->origin);
             break;
         }
 
@@ -525,7 +542,9 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
             Entity_AddShield(agentId, 16.0f, 3.0f);
             Entity_Cleanse(agentId);
             Entity_AddModifier(agentId, 1.34f, 5.0f);
-            Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->origin);
+            VFXLight_Spawn((Vector3){ c->origin.x, c->origin.y + 1.05f, c->origin.z },
+                           Thvd_ForgeLightColor(true), 2.2f, 0.32f, VFX_PRIORITY_LOW);
+            Audio_PlaySFXAt(SFX_CAST_METAL, c->origin);
             break;
         }
 
@@ -547,8 +566,13 @@ void Thvd_Cast(ThvdMove move, int agentId, Vector3 start, Vector3 target)
                     SkillManager_ReduceAgentCooldowns(i, 2.1f);
                 }
             }
+            Vector3 ground = { c->origin.x, Thvd_GroundY(c->origin.x, c->origin.z) + 0.06f, c->origin.z };
+            VFX_TenRings_SpawnPulse(ground, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
+                                    THVD_GALE_RADIUS, 0.42f, 0.46f, false);
+            VFXLight_Spawn((Vector3){ c->origin.x, c->origin.y + 1.08f, c->origin.z },
+                           Thvd_ForgeLightColor(true), 2.6f, 0.42f, VFX_PRIORITY_LOW);
             Wind_SpawnVortex(c->origin, (Vector3){ 0.0f, 1.0f, 0.0f }, 2.6f, 6.5f, 1.8f, 0.55f);
-            Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->origin);
+            Audio_PlaySFXAt(SFX_CAST_METAL, c->origin);
             break;
         }
 
@@ -569,6 +593,8 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
             Vector3 p = (owner && owner->active) ? owner->position : c->origin;
             if (c->stage == 0 && c->elapsed >= THVD_CROSS_HIT) {
                 c->stage = 1;
+                Vector3 fist = { p.x + c->dir.x * 0.85f, p.y + 1.08f, p.z + c->dir.z * 0.85f };
+                VFXLight_Spawn(fist, Thvd_ForgeLightColor(false), 1.65f, 0.12f, VFX_PRIORITY_LOW);
                 Thvd_HitEnemiesInRadius(c, p, THVD_PROBE_RANGE, 0.40f,
                                         8.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 1, 0.85f);
             } else if (c->stage == 1 && c->elapsed >= THVD_HOOK_START) {
@@ -579,6 +605,10 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
             } else if (c->stage == 2 && c->elapsed >= THVD_HOOK_HIT) {
                 c->stage = 3;
                 c->hitCount = 0;
+                Vector3 fist = { p.x + c->dir.x * 0.92f, p.y + 1.08f, p.z + c->dir.z * 0.92f };
+                VFX_TenRings_SpawnPulse(fist, c->dir, VFX_TEN_RINGS_HAN_THIET,
+                                        0.86f, 0.15f, 0.68f, false);
+                VFXLight_Spawn(fist, Thvd_ForgeLightColor(true), 2.15f, 0.15f, VFX_PRIORITY_LOW);
                 /* 0.35 slow * 1.00s = 0.35 UL-units of slow */
                 Thvd_HitEnemiesInRadius(c, p, THVD_PROBE_RANGE + 0.30f, 0.45f,
                                         10.5f, 5.0f, 1.00f, 0.0f, 0.0f, 0.0f, true, false, 1, 1.05f);
@@ -608,6 +638,10 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
             if (rev > c->stage && rev < 3) {
                 c->stage = rev;
                 c->hitCount = 0; /* Allow next full revolution to sweep enemies again */
+                Vector3 skim = Vector3Add(base, Vector3Scale(whipDir, reach * 0.86f));
+                skim.y = Thvd_GroundY(skim.x, skim.z) + 0.16f;
+                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, skim, 4);
+                VFXLight_Spawn(skim, Thvd_ForgeLightColor(false), 2.1f, 0.16f, VFX_PRIORITY_LOW);
                 Audio_PlaySFXAt(SFX_MARTIAL_SWING, base);
             }
 
@@ -646,7 +680,9 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
             if (c->stage < 5 && c->elapsed >= kTimes[c->stage]) {
                 Thvd_SpawnProj(c, THVD_PROJ_BARRAGE, c->stage, THVD_BARRAGE_RANGE,
                                THVD_BARRAGE_SPEED, THVD_BARRAGE_RADIUS);
-                Audio_PlaySFXAt(SFX_MARTIAL_SWING, c->origin);
+                const Agent *owner = Entity_GetAgent(c->ownerId);
+                Vector3 bp = (owner && owner->active) ? owner->position : c->origin;
+                Audio_PlaySFXAt(SFX_MARTIAL_SWING, bp);
                 c->stage++;
             }
             break;
@@ -660,6 +696,11 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 Vector3 imp = Vector3Add(base, Vector3Scale(c->dir, 1.10f));
                 imp.y = Thvd_GroundY(imp.x, imp.z);
                 if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, imp, 9);
+
+                /* Native forged-iron ground acoustic pulse over the existing seismic fractures. */
+                VFX_TenRings_SpawnPulse((Vector3){ imp.x, imp.y + 0.06f, imp.z },
+                                        (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HAN_THIET,
+                                        THVD_SLAM_RADIUS * 1.06f, 0.34f, 0.88f, false);
 
                 /* Keep fractures low so the rebounding rings stay visible. */
                 for (int k = 0; k < 5; k++) {
@@ -685,8 +726,13 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                     sw.veinGlow       = 0.0f;
                     VFX_ComposeSeismicWaveEx(imp, wEnd, &sw);
                 }
+                VFXLight_Spawn((Vector3){ imp.x, imp.y + 0.35f, imp.z },
+                               Thvd_ForgeLightColor(true), 3.6f, 0.28f, VFX_PRIORITY_HIGH_ULTIMATE);
+                ScreenDistort_Add((Vector3){ imp.x, imp.y + 0.25f, imp.z },
+                                  THVD_SLAM_RADIUS, 0.016f, 0.22f, 11.0f);
                 Wind_SpawnRadialBlast(imp, THVD_SLAM_RADIUS + 1.0f, 9.5f, 0.28f);
                 Audio_PlaySFXAt(SFX_MELEE_HIT, imp);
+                Audio_PlaySFXAt(SFX_CLASH, imp);
 
                 /* 0.80s airtime -> v_y = 0.5 * 9.81 * 0.80 = 3.924 m/s; 0.35 slow * 3.86s = 1.35 */
                 Thvd_HitEnemiesInRadius(c, imp, THVD_SLAM_RADIUS, -1.0f,
@@ -701,8 +747,12 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                 const Agent *owner = Entity_GetAgent(c->ownerId);
                 Vector3 base = (owner && owner->active) ? owner->position : c->origin;
                 Vector3 chest = { base.x, base.y + 1.05f, base.z };
-                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, chest, 8);
+                if (c->ringHandle > 0) VFX_TenRings_TriggerBurst(c->ringHandle, chest, 10);
 
+                VFX_TenRings_SpawnPulse(chest, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
+                                        THVD_SCATTER_RADIUS, 0.32f, 0.92f, false);
+                VFXLight_Spawn(chest, Thvd_ForgeLightColor(true), 4.2f, 0.28f, VFX_PRIORITY_HIGH_ULTIMATE);
+                ScreenDistort_Add(chest, THVD_SCATTER_RADIUS * 0.92f, 0.018f, 0.24f, 14.0f);
                 Wind_SpawnRadialBlast(chest, THVD_SCATTER_RADIUS + 0.8f, 11.0f, 0.30f);
                 Audio_PlaySFXAt(SFX_MELEE_HIT, chest);
 
@@ -723,9 +773,11 @@ static void Thvd_UpdateCast(ThvdCastInst *c, float dt)
                     for (int i = 0; i < blocked; i++) {
                         Vector3 dPos = hits[i].pos;
                         Vector3 normal = Thvd_FlatDir(owner->position, dPos);
-                        VFX_ShockRingDesc parry = VFX_ShockRing_DefaultDesc(VFX_SHOCK_RING_PARRY);
-                        parry.intensity = 0.60f;
-                        VFX_SpawnShockRingEx(dPos, normal, VC_MAT_HOLY, 0.72f, 0.16f, &parry);
+                        VFX_TenRings_SpawnPulse(dPos, normal, VFX_TEN_RINGS_HOLY,
+                                                0.78f, 0.18f, 0.85f, false);
+                        if (c->ringHandle > 0) VFX_TenRings_PulseDeflect(c->ringHandle, dPos);
+                        VFXLight_Spawn(dPos, Thvd_ForgeLightColor(true), 2.1f, 0.16f, VFX_PRIORITY_LOW);
+                        Audio_PlaySFXAt(SFX_CLASH, dPos);
                         Thvd_Impact(c->ringHandle, dPos, normal, 1.0f);
                     }
                 }

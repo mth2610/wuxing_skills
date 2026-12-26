@@ -392,6 +392,15 @@ bool VoHoc_ApplyRingMark(int casterId, int targetId, int stacks) {
     }
 
     int total = Entity_AddMark(targetId, 4, stacks + bonus, 3, duration);
+    if (total > 0 && total < 3) {
+        const Agent *tgt = Entity_GetAgent(targetId);
+        if (tgt) {
+            Vector3 fp = { tgt->position.x, tgt->position.y + 0.98f, tgt->position.z };
+            VFX_TenRings_SpawnPulse(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HAN_THIET,
+                                    (total == 1) ? 0.52f : 0.72f, 0.22f,
+                                    (total == 1) ? 0.50f : 0.68f, false);
+        }
+    }
     if (total >= 3) {
         Entity_ConsumeMarks(targetId, 4);
         Entity_ApplyStatus(targetId, STATUS_BLEED, 2.0f, 3.0f, casterId); /* 6.0 HP Bleed */
@@ -401,7 +410,8 @@ bool VoHoc_ApplyRingMark(int casterId, int targetId, int stacks) {
         if (tgt) {
             Vector3 fp = { tgt->position.x, tgt->position.y + 1.0f, tgt->position.z };
             VFX_SteelGlint_Spawn(fp, (Vector3){ 0.8f, 0.3f, 0.5f }, 1.15f, 0.24f);
-            VFX_SpawnShockRing(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 1.25f, 0.26f);
+            VFX_TenRings_SpawnPulse(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
+                                    1.25f, 0.26f, 0.85f, false);
         }
 
         if (tier >= VO_HOC_TIER_MINOR_COUNT && casterId >= 0 && casterId < MAX_AGENTS) {
@@ -431,7 +441,8 @@ float VoHoc_OnBaoPhaConsume(int casterId, int targetId, int baoPhaSkillIndex, fl
         if (tgt) {
             Vector3 fp = { tgt->position.x, tgt->position.y + 1.05f, tgt->position.z };
             VFX_SteelGlint_Spawn(fp, (Vector3){ 1.0f, 0.2f, 0.0f }, 1.55f, 0.28f);
-            VFX_SpawnShockRing(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 1.75f, 0.30f);
+            VFX_TenRings_SpawnPulse(fp, (Vector3){ 0.0f, 1.0f, 0.0f }, VFX_TEN_RINGS_HOLY,
+                                    1.75f, 0.30f, 0.95f, false);
         }
         if (casterId >= 0 && casterId < MAX_AGENTS) {
             double now = GetTime();

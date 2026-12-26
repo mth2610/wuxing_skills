@@ -14,6 +14,7 @@
 #define VC_TR_RING_SEGS    48
 #define VC_TR_MAX_INST     12
 #define VC_TR_MAX_SPARKS   72
+#define VC_TR_MAX_PULSES   16
 
 typedef struct {
     Vector3 body;   /* Dark forged carrier for bright-bg darken% */
@@ -102,12 +103,29 @@ typedef struct {
     unsigned int rng;
     VC_TR_RingState rings[VC_TR_RING_COUNT];
     bool    ringsInit;
+    float   deflectTimer;
+    Vector3 deflectPos;
+    bool    resonance;
     VC_TR_Spark sparks[VC_TR_MAX_SPARKS];
     int     sparkCount;
 } VC_TR_Inst;
 
 static VC_TR_Inst s_trPool[VC_TR_MAX_INST];
 static int        s_trNextId = 1;
+
+typedef struct {
+    bool               active;
+    Vector3            center;
+    Vector3            normal;
+    VFX_TenRingsPreset preset;
+    float              radius;
+    float              elapsed;
+    float              duration;
+    float              intensity;
+    bool               inward;
+} VC_TR_Pulse;
+
+static VC_TR_Pulse s_trPulses[VC_TR_MAX_PULSES];
 
 static void TR_InitShader(void)
 {
@@ -260,7 +278,7 @@ static void TR_EmitRingBand(const VC_TR_RingState *ring, unsigned char alpha, Ca
     Vector3 u, v, radial[VC_TR_RING_SEGS];
     VC_PlaneFrame(axis, &u, &v);
     for (int k = 0; k < VC_TR_RING_SEGS; k++) {
-        float a = (2.0f * PI / VC_TR_RING_SEGS) * (float)k;
+        float a = (2.0f * PI / VC_TR_RING_SEGS) * (float)k + ring->spin;
         radial[k] = Vector3Add(Vector3Scale(u, cosf(a)), Vector3Scale(v, sinf(a)));
     }
     unsigned char heat = (unsigned char)(255.0f * Clamp(ring->heat, 0.0f, 1.0f) + 0.5f);
@@ -299,7 +317,8 @@ static void TR_EmitRingBand(const VC_TR_RingState *ring, unsigned char alpha, Ca
 }
 
 static void TR_EmitPolylineRibbon(const Vector3 *pts, int count, float halfW, const float *distance,
-                                  unsigned char seedByte, unsigned char heat, unsigned char alphaByte, Camera3D cam)
+                                  unsigned char flagByte, unsigned char seedByte, unsigned char heat,
+                                  unsigned char alphaByte, Camera3D cam)
 {
     if (count < 2 || alphaByte == 0) return;
     Vector3 prevSide = {0};
@@ -325,7 +344,7 @@ static void TR_EmitPolylineRibbon(const Vector3 *pts, int count, float halfW, co
         Vector3 pR = Vector3Add(p, Vector3Scale(side,  w));
         if (i > 0) {
             rlCheckRenderBatchLimit(4);
-            rlColor4ub(0, seedByte, heat, alphaByte);
+            rlColor4ub(flagByte, seedByte, heat, alphaByte);
             rlTexCoord2f(prevU, 0.0f); rlVertex3f(prevL.x, prevL.y, prevL.z);
             rlTexCoord2f(u,     0.0f); rlVertex3f(pL.x, pL.y, pL.z);
             rlTexCoord2f(u,     1.0f); rlVertex3f(pR.x, pR.y, pR.z);
@@ -395,11 +414,61 @@ static void TR_DrawState(const VFX_TenRingsConfig *cfg, const VC_TR_RingState ri
             VC_TR_Wake wake;
             if (!TR_BuildWake(history, &rings[i], mode, i, &wake)) continue;
             TR_EmitPolylineRibbon(wake.pts, wake.count, wake.width, wake.distance,
-                                  (unsigned char)(i*23), (unsigned char)(255.0f*rings[i].heat),
-                                  (unsigned char)(255.0f*alphaMul*wake.alpha), cam);
+                                  0, (unsigned char)(i * 23), (unsigned char)(255.0f * rings[i].heat),
+                                  (unsigned char)(255.0f * alphaMul * wake.alpha), cam);
         }
         rlEnd();
         rlDrawRenderBatchActive();
+    }
+
+    /* Pass 1: Draw taut tension filaments before the solid metal bands so the
+     * rings cleanly occlude the strand wherever a forged wall crosses in front. */
+    if (cfg->showArcs) {
+        if (mode == VFX_TEN_RINGS_MODE_WHIP) {
+            float envelope = TR_Smooth01((t01 - 0.08f) / 0.11f) * (1.0f - TR_Smooth01((t01 - 0.78f) / 0.13f));
+            if (envelope > 0.01f) {
+                int pass1 = 1;
+                if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass1, SHADER_UNIFORM_INT);
+                rlBegin(RL_QUADS);
+                rlNormal3f(0.0f, 1.0f, 0.0f);
+                Vector3 pts[VC_TR_RING_COUNT];
+                for (int i = 0; i < VC_TR_RING_COUNT; ++i) pts[i] = rings[i].center;
+                TR_EmitPolylineRibbon(pts, VC_TR_RING_COUNT, 0.032f * sc, NULL, 0, 90, 180,
+                                      (unsigned char)(220.0f * alphaMul * envelope), cam);
+                rlEnd();
+                rlDrawRenderBatchActive();
+            }
+        } else if (mode == VFX_TEN_RINGS_MODE_AEGIS) {
+            float envelope = TR_Smooth01((t01 - 0.14f) / 0.10f) * (1.0f - TR_Smooth01((t01 - 0.76f) / 0.12f));
+            if (envelope > 0.01f) {
+                static const int kIrisOrder[10] = { 0, 1, 2, 3, 5, 6, 7, 8, 9, 0 };
+                int pass1 = 1;
+                if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass1, SHADER_UNIFORM_INT);
+                rlBegin(RL_QUADS);
+                rlNormal3f(0.0f, 1.0f, 0.0f);
+                Vector3 pts[10];
+                for (int k = 0; k < 10; ++k) pts[k] = rings[kIrisOrder[k]].center;
+                TR_EmitPolylineRibbon(pts, 10, 0.015f * sc, NULL, 255, 90, 128,
+                                      (unsigned char)(115.0f * alphaMul * envelope), cam);
+                rlEnd();
+                rlDrawRenderBatchActive();
+            }
+        } else if (mode == VFX_TEN_RINGS_MODE_SCATTER) {
+            float envelope = TR_Smooth01((t01 - 0.23f) / 0.08f) * (1.0f - TR_Smooth01((t01 - 0.50f) / 0.12f));
+            if (envelope > 0.01f) {
+                static const int kDecagonOrder[11] = { 0, 1, 2, 3, 4, 9, 8, 7, 6, 5, 0 };
+                int pass1 = 1;
+                if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass1, SHADER_UNIFORM_INT);
+                rlBegin(RL_QUADS);
+                rlNormal3f(0.0f, 1.0f, 0.0f);
+                Vector3 pts[11];
+                for (int k = 0; k < 11; ++k) pts[k] = rings[kDecagonOrder[k]].center;
+                TR_EmitPolylineRibbon(pts, 11, 0.024f * sc, NULL, 255, 100, 220,
+                                      (unsigned char)(195.0f * alphaMul * envelope), cam);
+                rlEnd();
+                rlDrawRenderBatchActive();
+            }
+        }
     }
 
     /* Pass 0: draw the ten solid bands far to near without changing scene depth. */
@@ -426,21 +495,6 @@ static void TR_DrawState(const VFX_TenRingsConfig *cfg, const VC_TR_RingState ri
     }
     rlEnd();
     rlDrawRenderBatchActive();
-
-    /* The whip retains a single, narrow tension line through the rings. */
-    float envelope = TR_Smooth01((t01-0.08f)/0.11f) * (1.0f-TR_Smooth01((t01-0.78f)/0.13f));
-    if (cfg->showArcs && envelope > 0.01f && mode == VFX_TEN_RINGS_MODE_WHIP) {
-        int pass1 = 1;
-        if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass1, SHADER_UNIFORM_INT);
-        rlBegin(RL_QUADS);
-        rlNormal3f(0.0f, 1.0f, 0.0f);
-        Vector3 pts[VC_TR_RING_COUNT];
-        for (int i = 0; i < VC_TR_RING_COUNT; ++i) pts[i] = rings[i].center;
-        TR_EmitPolylineRibbon(pts, VC_TR_RING_COUNT, 0.026f*sc, NULL, 12, 0,
-                              (unsigned char)(185.0f * alphaMul * envelope), cam);
-        rlEnd();
-        rlDrawRenderBatchActive();
-    }
 
     /* Pass 2: Velocity-stretched spark streaks */
     if (sparks && sparkCount > 0) {
@@ -557,6 +611,139 @@ void VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount)
     TR_BurstSparks(inst, pos, sparkCount > 36 ? 36 : sparkCount, 3.6f, 9.81f);
 }
 
+void VFX_TenRings_PulseDeflect(int handle, Vector3 hitPos)
+{
+    VC_TR_Inst *inst = TR_Find(handle);
+    if (!inst) return;
+    inst->deflectTimer = 0.22f;
+    inst->deflectPos = hitPos;
+    TR_BurstSparks(inst, hitPos, 8, 4.0f, 9.81f);
+}
+
+void VFX_TenRings_SetResonance(int handle, bool enabled)
+{
+    VC_TR_Inst *inst = TR_Find(handle);
+    if (!inst) return;
+    inst->resonance = enabled;
+    if (enabled) inst->cfg.showArcs = true;
+}
+
+void VFX_TenRings_SpawnPulse(Vector3 center, Vector3 normal, VFX_TenRingsPreset preset,
+                             float radius, float duration, float intensity, bool inward)
+{
+    if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(center.z)) return;
+    int slot = -1;
+    float maxQ = -1.0f;
+    for (int i = 0; i < VC_TR_MAX_PULSES; i++) {
+        if (!s_trPulses[i].active) { slot = i; break; }
+        float q = s_trPulses[i].duration > 0.0f ? s_trPulses[i].elapsed / s_trPulses[i].duration : 1.0f;
+        if (q > maxQ) { maxQ = q; slot = i; }
+    }
+    if (slot < 0) slot = 0;
+    s_trPulses[slot] = (VC_TR_Pulse){
+        .active    = true,
+        .center    = center,
+        .normal    = TR_SafeNorm(normal, (Vector3){ 0.0f, 1.0f, 0.0f }),
+        .preset    = TR_ValidPreset(preset),
+        .radius    = (isfinite(radius) && radius > 0.05f) ? radius : 1.2f,
+        .elapsed   = 0.0f,
+        .duration  = (isfinite(duration) && duration > 0.04f) ? duration : 0.25f,
+        .intensity = Clamp(isfinite(intensity) ? intensity : 0.75f, 0.1f, 1.5f),
+        .inward    = inward
+    };
+}
+
+static void TR_DrawPulses(void)
+{
+    bool any = false;
+    for (int i = 0; i < VC_TR_MAX_PULSES; i++) {
+        if (s_trPulses[i].active) { any = true; break; }
+    }
+    if (!any) return;
+    TR_InitShader();
+    if (s_trShader.shader.id == 0) return;
+
+    VFXRenderScope scope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_PREMULTIPLIED, false);
+    if (!scope.active) return;
+    rlDrawRenderBatchActive();
+    rlDisableBackfaceCulling();
+    rlDrawRenderBatchActive();
+    SkillManager_BeginShader(s_trShader.shader);
+    int pass4 = 4;
+    if (s_trShader.pass >= 0) SetShaderValue(s_trShader.shader, s_trShader.pass, &pass4, SHADER_UNIFORM_INT);
+    rlSetTexture(0);
+
+    for (int i = 0; i < VC_TR_MAX_PULSES; i++) {
+        const VC_TR_Pulse *pl = &s_trPulses[i];
+        if (!pl->active) continue;
+        float q = Clamp(pl->elapsed / pl->duration, 0.0f, 1.0f);
+        float alpha = pl->inward
+            ? (TR_Smooth01(q / 0.20f) * (1.0f - TR_Smooth01((q - 0.82f) / 0.18f)))
+            : (TR_Smooth01(q / 0.08f) * powf(1.0f - q, 1.45f));
+        if (alpha <= 0.005f) continue;
+
+        float rCur = pl->inward
+            ? pl->radius * (0.14f + 0.86f * powf(1.0f - q, 1.85f))
+            : pl->radius * (0.14f + 0.86f * (1.0f - powf(1.0f - q, 3.0f)));
+        float bandW = Clamp(rCur * 0.18f, 0.08f, 0.42f);
+        float rOut = rCur;
+        float rIn = fmaxf(0.02f, rCur - bandW);
+
+        const VC_TR_Palette *pal = &k_trPalettes[TR_ValidPreset(pl->preset)];
+        float phaseV[4] = { q, pl->elapsed, 1.0f, 0.45f };
+        if (s_trShader.phase >= 0) SetShaderValue(s_trShader.shader, s_trShader.phase, phaseV, SHADER_UNIFORM_VEC4);
+        if (s_trShader.body >= 0)  SetShaderValue(s_trShader.shader, s_trShader.body,  &pal->body, SHADER_UNIFORM_VEC3);
+        if (s_trShader.mid >= 0)   SetShaderValue(s_trShader.shader, s_trShader.mid,   &pal->mid, SHADER_UNIFORM_VEC3);
+        if (s_trShader.core >= 0)  SetShaderValue(s_trShader.shader, s_trShader.core,  &pal->core, SHADER_UNIFORM_VEC3);
+
+        Vector3 axis = pl->normal;
+        Vector3 u, v;
+        VC_PlaneFrame(axis, &u, &v);
+        float groundY = VFX_GroundHeightFromMap(pl->center.x, pl->center.z, NULL);
+        bool hugGround = (fabsf(axis.y) > 0.85f && isfinite(groundY) && fabsf(pl->center.y - groundY) < 0.32f);
+
+        unsigned char rFlag = pl->inward ? 255 : 0;
+        unsigned char gQ    = (unsigned char)(q * 255.0f + 0.5f);
+        unsigned char bGain = (unsigned char)(Clamp(pl->intensity / 1.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+        unsigned char aByte = (unsigned char)(Clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+
+        rlBegin(RL_QUADS);
+        rlNormal3f(axis.x, axis.y, axis.z);
+        rlColor4ub(rFlag, gQ, bGain, aByte);
+        for (int k = 0; k < VC_TR_RING_SEGS; k++) {
+            float a0 = (2.0f * PI / VC_TR_RING_SEGS) * (float)k;
+            float a1 = (2.0f * PI / VC_TR_RING_SEGS) * (float)(k + 1);
+            Vector3 d0 = Vector3Add(Vector3Scale(u, cosf(a0)), Vector3Scale(v, sinf(a0)));
+            Vector3 d1 = Vector3Add(Vector3Scale(u, cosf(a1)), Vector3Scale(v, sinf(a1)));
+            Vector3 p0i = Vector3Add(pl->center, Vector3Scale(d0, rIn));
+            Vector3 p0o = Vector3Add(pl->center, Vector3Scale(d0, rOut));
+            Vector3 p1i = Vector3Add(pl->center, Vector3Scale(d1, rIn));
+            Vector3 p1o = Vector3Add(pl->center, Vector3Scale(d1, rOut));
+            if (hugGround) {
+                p0i.y = VFX_GroundHeightFromMap(p0i.x, p0i.z, NULL) + 0.055f;
+                p0o.y = VFX_GroundHeightFromMap(p0o.x, p0o.z, NULL) + 0.055f;
+                p1i.y = VFX_GroundHeightFromMap(p1i.x, p1i.z, NULL) + 0.055f;
+                p1o.y = VFX_GroundHeightFromMap(p1o.x, p1o.z, NULL) + 0.055f;
+            }
+            float u0 = (float)k / (float)VC_TR_RING_SEGS;
+            float u1 = (float)(k + 1) / (float)VC_TR_RING_SEGS;
+            rlCheckRenderBatchLimit(4);
+            rlTexCoord2f(u0, 0.0f); rlVertex3f(p0i.x, p0i.y, p0i.z);
+            rlTexCoord2f(u1, 0.0f); rlVertex3f(p1i.x, p1i.y, p1i.z);
+            rlTexCoord2f(u1, 1.0f); rlVertex3f(p1o.x, p1o.y, p1o.z);
+            rlTexCoord2f(u0, 1.0f); rlVertex3f(p0o.x, p0o.y, p0o.z);
+        }
+        rlEnd();
+        rlDrawRenderBatchActive();
+    }
+
+    SkillManager_EndShader();
+    rlDrawRenderBatchActive();
+    rlEnableBackfaceCulling();
+    rlDrawRenderBatchActive();
+    VFXRender_EndDraw(&scope);
+}
+
 void VFX_TenRings_Stop(int handle)
 {
     VC_TR_Inst *inst = TR_Find(handle);
@@ -586,6 +773,23 @@ static void VC_TenRings_Update(float dt)
         TR_EvalRings(&inst->cfg, inst->origin, inst->forward,
                      inst->hasAnchors, inst->rElbow, inst->rHand, inst->lElbow, inst->lHand,
                      t01, inst->elapsed, inst->shots, inst->rings);
+        if (inst->deflectTimer > 0.0f) {
+            inst->deflectTimer = fmaxf(0.0f, inst->deflectTimer - dt);
+            float p = inst->deflectTimer / 0.22f;
+            float kick = p * p;
+            for (int k = 0; k < VC_TR_RING_COUNT; k++) {
+                float d = Vector3Distance(inst->rings[k].center, inst->deflectPos);
+                float prox = Clamp(1.0f - d / 1.8f, 0.25f, 1.0f);
+                inst->rings[k].center = Vector3Subtract(
+                    inst->rings[k].center, Vector3Scale(inst->forward, 0.085f * kick * prox));
+                inst->rings[k].heat = fminf(1.0f, inst->rings[k].heat + 0.55f * p * prox);
+            }
+        }
+        if (inst->resonance) {
+            for (int k = 0; k < VC_TR_RING_COUNT; k++) {
+                inst->rings[k].heat = fminf(1.0f, inst->rings[k].heat + 0.20f);
+            }
+        }
         if (!inst->cfg.persistent) TR_RecordFrame(&inst->history, inst->rings, inst->origin, inst->elapsed);
         inst->ringsInit = true;
 
@@ -618,10 +822,16 @@ static void VC_TenRings_Update(float dt)
             inst->fadeTimer = 0.22f;
         }
     }
+    for (int i = 0; i < VC_TR_MAX_PULSES; i++) {
+        if (!s_trPulses[i].active) continue;
+        s_trPulses[i].elapsed += dt;
+        if (s_trPulses[i].elapsed >= s_trPulses[i].duration) s_trPulses[i].active = false;
+    }
 }
 
 static void VC_TenRings_Draw3D(Camera3D cam)
 {
+    TR_DrawPulses();
     for (int i = 0; i < VC_TR_MAX_INST; i++) {
         const VC_TR_Inst *inst = &s_trPool[i];
         if (!inst->active || !inst->ringsInit) continue;

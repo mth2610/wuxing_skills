@@ -1540,6 +1540,9 @@ _Inline helpers / macros only — see header._
   void VFX_TenRings_SetAnchors(int handle, Vector3 rightElbow, Vector3 rightHand, Vector3 leftElbow, Vector3 leftHand);
   void VFX_TenRings_SetProjectile(int handle, int shot, Vector3 pos, bool returning);
   void VFX_TenRings_TriggerBurst(int handle, Vector3 pos, int sparkCount);
+  void VFX_TenRings_PulseDeflect(int handle, Vector3 hitPos);
+  void VFX_TenRings_SetResonance(int handle, bool enabled);
+  void VFX_TenRings_SpawnPulse(Vector3 center, Vector3 normal, VFX_TenRingsPreset preset, float radius, float duration, float intensity, bool inward);
   void VFX_TenRings_Stop(int handle);
   void VFX_TenRings_Kill(int handle);
   const char *VFX_MartialEnvBurstPreset_Name(VFX_MartialEnvPreset preset);
