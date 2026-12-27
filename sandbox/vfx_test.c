@@ -1114,6 +1114,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_VolumetricEnergyBurst_GetParams(VFX_VolumetricEnergyBurst_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE"))
+    {
+        s_inspectorParamCount = VFX_RaymarchShockwave_GetParams(VFX_RaymarchShockwave_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1735,6 +1739,7 @@ static void VFXTest_StopFixtures(void)
     VFX_SurfaceFreeze_KillAll();
     VFX_VolumetricQiCharge_KillAll();
     VFX_VolumetricEnergyBurst_KillAll();
+    VFX_RaymarchShockwave_KillAll();
 // @gen:newfx_stop end
 }
 
@@ -1811,6 +1816,17 @@ static int VFXTest_FireVolumetricEnergyBurst(Vector3 pos)
     float groundY = MapManager_GetGroundHeightAt(pos.x, pos.z);
     vb->position = (Vector3){ pos.x, groundY + 1.35f * fmaxf(vb->scale, 0.35f), pos.z };
     return VFX_ComposeVolumetricEnergyBurst(vb);
+}
+
+static int VFXTest_FireRaymarchShockwave(Vector3 pos)
+{
+    VFX_RaymarchShockwaveConfig *rs = VFX_RaymarchShockwave_GetLiveConfig();
+    float groundY = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    float yOff = (rs->shape == VFX_RAYMARCH_SHOCK_GROUND_RING || rs->shape == VFX_RAYMARCH_SHOCK_DOUBLE_PULSE)
+        ? 0.18f
+        : (1.15f * fmaxf(rs->scale, 0.35f));
+    rs->position = (Vector3){ pos.x, groundY + yOff, pos.z };
+    return VFX_ComposeRaymarchShockwave(rs);
 }
 
 // All burst fixtures live here. UI clicks and automated render warm-up both
@@ -1958,6 +1974,10 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_VolumetricEnergyBurst_KillAll();
         s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(pos);
         return true;
+    case 78:
+        VFX_RaymarchShockwave_KillAll();
+        s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(pos);
+        return true;
     default: return false;
     }
 // @gen:newfx_fire end
@@ -1987,7 +2007,7 @@ static const char* s_newFxNames[] = {
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
-    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST",
+    "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST", "RAYMARCH SHOCKWAVE",
 };
 // @gen:newfx_names end
 
@@ -2050,7 +2070,7 @@ static const int s_newFxCategories[] = {
     4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
-    6, 6, 6, 6, 3, 1, 6, 6,
+    6, 6, 6, 6, 3, 1, 6, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2553,6 +2573,9 @@ static void VFXTest_UIEditParameter(int index, int direction)
     } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
         VFX_VolumetricEnergyBurst_KillAll();
         s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
+    } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
+        VFX_RaymarchShockwave_KillAll();
+        s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
     }
 }
 
@@ -2712,6 +2735,9 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
             } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
                 VFX_VolumetricEnergyBurst_KillAll();
                 s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
+            } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
+                VFX_RaymarchShockwave_KillAll();
+                s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
             } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                 VFXTest_MotionRibbonParameterEdited(param);
             }
@@ -2787,6 +2813,9 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                     } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
                         VFX_VolumetricEnergyBurst_KillAll();
                         s_vfxFixtureHandle[77] = VFXTest_FireVolumetricEnergyBurst(s_prefabStartPos);
+                    } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
+                        VFX_RaymarchShockwave_KillAll();
+                        s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
                     } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                         VFXTest_MotionRibbonParameterEdited(param);
                     }
@@ -2966,6 +2995,11 @@ static const char *VFXTest_UIActiveVariant(void)
     }
     if (VFXTest_IsNewFxNamed("VOLUMETRIC ENERGY BURST")) {
         return VFX_VolumetricEnergyPalette_Name(VFX_VolumetricEnergyBurst_GetLiveConfig()->palette);
+    }
+    if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
+        const VFX_RaymarchShockwaveConfig *rs = VFX_RaymarchShockwave_GetLiveConfig();
+        return TextFormat("%s | %s", VFX_RaymarchShockwaveShape_Name(rs->shape),
+                          VFX_VolumetricEnergyPalette_Name(rs->palette));
     }
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
@@ -4381,6 +4415,19 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "VOLUMETRIC ENERGY BURST palette: %s (> next; < previous)", VFX_VolumetricEnergyPalette_Name(vb->palette));
             }
         }
+        else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_RaymarchShockwaveConfig *rs = VFX_RaymarchShockwave_GetLiveConfig();
+                rs->shape = (VFX_RaymarchShockwaveShape)(((int)rs->shape + direction + VFX_RAYMARCH_SHOCK_SHAPE_COUNT) % VFX_RAYMARCH_SHOCK_SHAPE_COUNT);
+                VFX_RaymarchShockwave_KillAll();
+                s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "RAYMARCH SHOCKWAVE shape: %s (> next; < previous)", VFX_RaymarchShockwaveShape_Name(rs->shape));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -5008,6 +5055,12 @@ void VFXTest_Draw3D(void)
                   }
                   break;
               }
+              case 78: {
+                  if (VC_RaymarchShockwave_GetActiveCount() <= 0) {
+                      s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
+                  }
+                  break;
+              }
           }
 // @gen:newfx_draw end
         }
@@ -5430,6 +5483,18 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         int vp = (atoi(envVolBurstPal) % VFX_VOL_ENERGY_PALETTE_COUNT + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT;
         VFX_VolumetricEnergyBurst_GetLiveConfig()->palette = (VFX_VolumetricEnergyPalette)vp;
         TraceLog(LOG_WARNING, "VOLUMETRIC ENERGY BURST: WUXING_VOL_BURST_PALETTE forced palette -> %s", VFX_VolumetricEnergyPalette_Name((VFX_VolumetricEnergyPalette)vp));
+    }
+    const char *envRswShape = getenv("WUXING_RAYMARCH_SHOCK_SHAPE");
+    if (envRswShape && *envRswShape) {
+        int rs = (atoi(envRswShape) % VFX_RAYMARCH_SHOCK_SHAPE_COUNT + VFX_RAYMARCH_SHOCK_SHAPE_COUNT) % VFX_RAYMARCH_SHOCK_SHAPE_COUNT;
+        VFX_RaymarchShockwave_GetLiveConfig()->shape = (VFX_RaymarchShockwaveShape)rs;
+        TraceLog(LOG_WARNING, "RAYMARCH SHOCKWAVE: WUXING_RAYMARCH_SHOCK_SHAPE forced shape -> %s", VFX_RaymarchShockwaveShape_Name((VFX_RaymarchShockwaveShape)rs));
+    }
+    const char *envRswPal = getenv("WUXING_RAYMARCH_SHOCK_PALETTE");
+    if (envRswPal && *envRswPal) {
+        int rp = (atoi(envRswPal) % VFX_VOL_ENERGY_PALETTE_COUNT + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT;
+        VFX_RaymarchShockwave_GetLiveConfig()->palette = (VFX_VolumetricEnergyPalette)rp;
+        TraceLog(LOG_WARNING, "RAYMARCH SHOCKWAVE: WUXING_RAYMARCH_SHOCK_PALETTE forced palette -> %s", VFX_VolumetricEnergyPalette_Name((VFX_VolumetricEnergyPalette)rp));
     }
     VFXTest_RefreshInspectorParams(true);
 

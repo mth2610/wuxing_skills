@@ -1123,7 +1123,10 @@ void            VC_Crystal_Update(float dt);
 void            VC_Crystal_Draw3D(Camera3D cam);
 void            VC_Crystal_DrawRefraction(Camera3D cam);
 void            VC_Crystal_DrawShadowPass(void);
+void            VFX_Compose_PrepareRefraction(Camera3D cam);
+bool            VFX_Compose_HasPreparedRefraction(void);
 void            VFX_Compose_DrawRefraction(Camera3D cam);
+void            VFX_Compose_UnloadRefraction(void);
 
 void            VFX_CrystalShatter_Spawn(Vector3 center, Vector3 impulseDir,
                                          float spreadSpeed, int count,
@@ -3271,6 +3274,8 @@ typedef struct {
     bool  showArcs;
     bool  persistent;  /* Non-expiring snug wrist-worn weapon mode (FOREARM) */
     float seed;
+    float auraIntensity; /* Volumetric ring energy aura intensity (default 1.0) */
+    float auraReach;     /* Volumetric ring energy outward reach scale (default 1.0) */
 } VFX_TenRingsConfig;
 
 const char        *VFX_TenRingsPreset_Name(VFX_TenRingsPreset preset);
@@ -3927,17 +3932,17 @@ void                          VC_VolumetricQiCharge_Update(float dt);
 void                          VC_VolumetricQiCharge_Draw3D(Camera3D cam);
 void                          VC_VolumetricQiCharge_DrawRefraction(Camera3D cam);
 
-// 2. VOLUMETRIC ENERGY BURST (Nổ): anisotropic detonation, plasma jets, shredded smoke plumes & Mach shockwave ring
+// 2. VOLUMETRIC ENERGY BURST (Nổ): anisotropic detonation, plasma jets, optional smoke plumes & Mach shockwave ring
 typedef struct VFX_VolumetricEnergyBurstConfig {
     Vector3                     position;           // World-space detonation center (meters)
     VFX_VolumetricEnergyPalette palette;            // Color/smoke palette preset
     float                       scale;              // Uniform world scale multiplier (meters, default 0.85)
     float                       duration;           // Detonation duration in seconds (default 3.15)
     float                       exposure;           // Radiance exposure multiplier (0.30..1.80, default 0.90)
-    float                       smokeDensity;       // Absorptive shredded smoke multiplier (0.20..2.50, default 1.15)
+    float                       smokeDensity;       // Absorptive shredded smoke multiplier (0.0..2.50, default 0.0 = no smoke)
     float                       turbulence;         // Domain warp, ejecta spikes & chaos (0.30..2.20, default 1.25)
     float                       refractionStrength; // Outward turbulent shockwave distortion (0..1.50, default 1.0)
-    int                         maxSteps;           // Max raymarch steps (20..72, default 40)
+    int                         maxSteps;           // Max raymarch steps (16..72, default 32)
     bool                        adaptiveStep;       // Empty-space stride acceleration (default true)
     bool                        enableLight;        // Dynamic detonation VFXLight at center (default true)
     unsigned int                seed;               // 0 = reproducible default noise phase
@@ -3953,6 +3958,53 @@ void                             VFX_VolumetricEnergyBurst_KillAll(void);
 int                              VC_VolumetricEnergyBurst_GetActiveCount(void);
 void                             VC_VolumetricEnergyBurst_Update(float dt);
 void                             VC_VolumetricEnergyBurst_Draw3D(Camera3D cam);
+void                             VC_VolumetricEnergyBurst_Prepare(Camera3D cam);
+bool                             VC_VolumetricEnergyBurst_HasPrepared(void);
 void                             VC_VolumetricEnergyBurst_DrawRefraction(Camera3D cam);
+void                             VC_VolumetricEnergyBurst_Unload(void);
+
+// 3. RAYMARCH SHOCKWAVE (Sóng xung kích 3D): volumetric Mach ring, dome, supersonic cone & dual pulse
+typedef enum VFX_RaymarchShockwaveShape {
+    VFX_RAYMARCH_SHOCK_GROUND_RING = 0, // Expanding toroidal Mach pressure ring + vortex wake & echo ring
+    VFX_RAYMARCH_SHOCK_SPHERE_DOME,     // Hollow 3D expanding spherical shockwave shell + equatorial belt
+    VFX_RAYMARCH_SHOCK_MACH_CONE,       // Directional supersonic vapor cone + Prandtl-Glauert collars
+    VFX_RAYMARCH_SHOCK_DOUBLE_PULSE,    // Dual counter-swirling resonant shockwave rings
+    VFX_RAYMARCH_SHOCK_SHAPE_COUNT
+} VFX_RaymarchShockwaveShape;
+
+const char *VFX_RaymarchShockwaveShape_Name(VFX_RaymarchShockwaveShape shape);
+
+typedef struct VFX_RaymarchShockwaveConfig {
+    Vector3                     position;           // World-space origin (meters)
+    Vector3                     direction;          // Symmetry/up axis (GROUND_RING/DOME/PULSE) or forward blast axis (MACH_CONE)
+    VFX_RaymarchShockwaveShape  shape;              // 3D volumetric shockwave geometry preset
+    VFX_VolumetricEnergyPalette palette;            // Color/smoke palette preset (default FROST_PLASMA)
+    float                       scale;              // Uniform world scale multiplier (meters, default 0.95)
+    float                       duration;           // Shockwave duration in seconds (default 1.65)
+    float                       exposure;           // Radiance exposure multiplier (0.30..1.80, default 0.92)
+    float                       smokeDensity;       // Optional dust/soot entrainment (0.0..2.50, default 0.0 = no smoke)
+    float                       turbulence;         // Mach lip warp & radial rib chaos (0.25..2.20, default 1.15)
+    float                       refractionStrength; // Full-res shockwave air distortion (0..1.50, default 1.00)
+    int                         maxSteps;           // Max raymarch steps (14..64, default 22)
+    bool                        adaptiveStep;       // Empty-space stride acceleration (default true)
+    bool                        enableLight;        // Dynamic bounce VFXLight at origin (default true)
+    unsigned int                seed;               // 0 = reproducible default noise phase
+} VFX_RaymarchShockwaveConfig;
+
+VFX_RaymarchShockwaveConfig  VFX_RaymarchShockwave_DefaultConfig(void);
+VFX_RaymarchShockwaveConfig *VFX_RaymarchShockwave_GetLiveConfig(void);
+int                          VFX_RaymarchShockwave_GetParams(VFX_RaymarchShockwaveConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                          VFX_ComposeRaymarchShockwave(const VFX_RaymarchShockwaveConfig *config);
+int                          VFX_ComposeRaymarchShockwaveSimple(Vector3 center, VC_MaterialId mat,
+                                                                VFX_RaymarchShockwaveShape shape, float scale, float duration);
+void                         VFX_KillRaymarchShockwave(int handle);
+void                         VFX_RaymarchShockwave_KillAll(void);
+int                          VC_RaymarchShockwave_GetActiveCount(void);
+void                         VC_RaymarchShockwave_Update(float dt);
+void                         VC_RaymarchShockwave_Draw3D(Camera3D cam);
+void                         VC_RaymarchShockwave_Prepare(Camera3D cam);
+bool                         VC_RaymarchShockwave_HasPrepared(void);
+void                         VC_RaymarchShockwave_DrawRefraction(Camera3D cam);
+void                         VC_RaymarchShockwave_Unload(void);
 
 #endif // VISUAL_COMPOSER_H

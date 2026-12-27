@@ -778,6 +778,16 @@
       "lifecycle": "event",
       "_auto": false,
       "type": "oneshot"
+    },
+    {
+      "source": "common/vc_raymarch_shockwave.inl",
+      "fn": "VFX_ComposeRaymarchShockwave",
+      "label": "RAYMARCH SHOCKWAVE",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
     }
   ],
   "schema": 2

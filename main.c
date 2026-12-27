@@ -3383,19 +3383,28 @@ int main(int argc, char **argv) {
 
     // Glass shields refract the COMPLETE scene (characters, trails, atmosphere
     // all drawn by now). Only open this extra 3D pass when a refractive
-    // consumer actually requested a snapshot or has active 3D metaball blobs.
-    if (SceneTargets_HasSceneSnapshotRequest() || LiquidMetaball3D_HasBlobs()) {
+    // consumer actually requested a snapshot, has active 3D metaball blobs, or
+    // prepared an offscreen half-res volumetric raymarch pass (at 2D time).
+    bool hasRefractionPass = SceneTargets_HasSceneSnapshotRequest() || LiquidMetaball3D_HasBlobs();
+    if (hasRefractionPass) {
         SceneTargets_SnapshotScene();
+    }
+    VFX_Compose_PrepareRefraction(camera);
+    if (hasRefractionPass || VFX_Compose_HasPreparedRefraction()) {
         MyBeginMode3D(camera, false);
         /* Scene FBO + VIEWPORT. EndTextureMode (inside SceneTargets_End) restored the
            window viewport, so without this the whole refraction layer projects 1/scale
            too large and shifted off the cast point at any render scale < 1.0. */
         SceneTargets_BeginWorldRefraction();
-        VFX_ShieldShell_DrawRefraction(camera);
+        if (hasRefractionPass) {
+            VFX_ShieldShell_DrawRefraction(camera);
+        }
         VFX_Compose_DrawRefraction(camera);
-        VFXTest_DrawRefraction(camera);
-        if (LiquidMetaball3D_HasBlobs()) {
-            LiquidMetaball3D_Draw(camera, NULL, 0.0f);
+        if (hasRefractionPass) {
+            VFXTest_DrawRefraction(camera);
+            if (LiquidMetaball3D_HasBlobs()) {
+                LiquidMetaball3D_Draw(camera, NULL, 0.0f);
+            }
         }
         MyEndMode3D();
         /* Back to the window viewport: the 2D composites below draw with the window
@@ -3895,6 +3904,7 @@ int main(int argc, char **argv) {
   ClusteredLights_Shutdown();
   IBL_Shutdown();
   PostFX_Unload();
+  VFX_Compose_UnloadRefraction();
   SceneTargets_Unload();
   LiquidSurface_Unload();
   LiquidMetaball3D_Unload();

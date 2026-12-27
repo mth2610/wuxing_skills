@@ -441,15 +441,14 @@ static Vector3 VR_SeedOffset(unsigned int seed)
     return (Vector3){ ox, oy, oz };
 }
 
-// Emit 6 outward-CCW quads of an axis-aligned bounding cube around `center`.
+// Emit 6 outward-CCW quads of an axis-aligned bounding box [bmin..bmax].
 // Drawn with RL_CULL_FACE_FRONT + depth test disabled so both exterior and interior
-// camera views rasterize every pixel covering the bounding sphere cleanly.
-static void VR_EmitBoundingCube(Vector3 center, float halfExtent)
+// camera views rasterize every pixel covering the bounds exactly once.
+static void VR_EmitBoundingBox(Vector3 bmin, Vector3 bmax)
 {
-    float h = fmaxf(halfExtent, 0.25f);
-    float x0 = center.x - h, x1 = center.x + h;
-    float y0 = center.y - h, y1 = center.y + h;
-    float z0 = center.z - h, z1 = center.z + h;
+    float x0 = bmin.x, x1 = bmax.x;
+    float y0 = bmin.y, y1 = bmax.y;
+    float z0 = bmin.z, z1 = bmax.z;
 
     rlCheckRenderBatchLimit(24);
     rlBegin(RL_QUADS);
@@ -492,6 +491,14 @@ static void VR_EmitBoundingCube(Vector3 center, float halfExtent)
     rlVertex3f(x1, y0, z0);
 
     rlEnd();
+}
+
+// Emit 6 outward-CCW quads of an axis-aligned bounding cube around `center`.
+static void VR_EmitBoundingCube(Vector3 center, float halfExtent)
+{
+    float h = fmaxf(halfExtent, 0.25f);
+    VR_EmitBoundingBox((Vector3){ center.x - h, center.y - h, center.z - h },
+                       (Vector3){ center.x + h, center.y + h, center.z + h });
 }
 
 #endif // VC_VOLUMETRIC_RAYMARCH_SHARED_INL

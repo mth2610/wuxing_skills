@@ -99,8 +99,8 @@ void vr_sampleCharge(vec3 p, float t, float smokeMul, float chaos, float brightB
     smokeDensity *= lifeEnv;
 
     float energyDensity = (tendrils * 1.30 + focal * 0.95 + disc * 0.85 + critPulse) * lifeEnv;
-    float brightExtBoost = mix(1.0, 1.38, brightBg);
-    float totalExt = smokeDensity * 2.15 * brightExtBoost + energyDensity * mix(0.55, 0.78, brightBg);
+    float brightExtBoost = mix(1.0, 1.10, brightBg);
+    float totalExt = smokeDensity * 2.15 * brightExtBoost + energyDensity * mix(0.55, 0.68, brightBg);
     if (totalExt <= 0.002) return;
 
     // Zero-extra-tap radial self-shadowing
@@ -220,8 +220,8 @@ void main()
         vr_sampleCharge(pos, t, smokeMul, chaos, brightBg, smokeLit, emission, ext);
 
         if (ext > 0.002) {
-            if (adaptive && stepScale > 1.08) {
-                rayT = max(tMin, rayT - dt * (stepScale * 0.5));
+            if (adaptive && stepScale > 1.06) {
+                rayT = max(tMin, rayT - dt * (stepScale * 0.65));
                 stepScale = 1.0;
                 pos = roLocal + rd * rayT;
                 vr_sampleCharge(pos, t, smokeMul, chaos, brightBg, smokeLit, emission, ext);
@@ -236,7 +236,7 @@ void main()
             }
             stepScale = 1.0;
         } else if (adaptive) {
-            stepScale = min(stepScale * 1.38, 2.35);
+            stepScale = min(stepScale * 1.28, 1.85);
         }
 
         rayT += dt * stepScale;

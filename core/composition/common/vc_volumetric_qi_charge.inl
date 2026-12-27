@@ -65,7 +65,7 @@ VFX_VolumetricQiChargeConfig VFX_VolumetricQiCharge_DefaultConfig(void)
         .smokeDensity       = 1.15f,
         .turbulence         = 1.25f,
         .refractionStrength = 1.00f,
-        .maxSteps           = 40,
+        .maxSteps           = 48,
         .adaptiveStep       = true,
         .looping            = false,
         .enableLight        = true,

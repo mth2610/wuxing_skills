@@ -180,6 +180,45 @@ static void test_slam_concentric_cascade(void)
     assert(fabsf(rings[9].spin) > 1.0f);
 }
 
+static int read_file_buf(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static void test_qi_layers_contracts(void)
+{
+    static char buf[65536];
+    /* 1. ten_rings_qi.vs passes immediate-mode view-space attributes directly (no matModel double-view). */
+    int n = read_file_buf("core/shaders/ten_rings_qi.vs", buf, sizeof(buf));
+    assert(n > 150);
+    assert(strstr(buf, "VS_FinalOutput") == NULL);
+    assert(strstr(buf, "matModel") == NULL);
+
+    /* 2. ten_rings_qi.fs: single sampler, all 4 WebGL2 passes (0 HeatRim, 1 HollowWake, 2 Wisps, 3 Embers),
+     *    premultiplied VFX_ResolvePremultiplied output, zero fract(sin(...)). */
+    n = read_file_buf("core/shaders/ten_rings_qi.fs", buf, sizeof(buf));
+    assert(n > 500);
+    assert(strstr(buf, "VFX_ResolvePremultiplied") != NULL);
+    assert(strstr(buf, "u_pass == 0") != NULL);
+    assert(strstr(buf, "u_pass == 1") != NULL);
+    assert(strstr(buf, "u_pass == 2") != NULL);
+    assert(strstr(buf, "fract(sin") == NULL);
+    const char *s1 = strstr(buf, "uniform sampler2D");
+    assert(s1 != NULL);
+    assert(strstr(s1 + 17, "uniform sampler2D") == NULL);
+
+    /* 3. CMakeLists.txt copies ten_rings_qi.vs/.fs into the build directory. */
+    n = read_file_buf("CMakeLists.txt", buf, sizeof(buf));
+    assert(n > 500);
+    assert(strstr(buf, "core/shaders/ten_rings_qi.fs") != NULL);
+    assert(strstr(buf, "core/shaders/ten_rings_qi.vs") != NULL);
+}
+
 int main(void)
 {
     VC_TR_RingState rings[10], start[10];
@@ -190,6 +229,7 @@ int main(void)
     test_guard();
     test_gale_gyro_clearance();
     test_slam_concentric_cascade();
+    test_qi_layers_contracts();
     /* Ribbon-trail wake removed: no history/wake API remains to exercise. */
     test_projectile_recall();
     for (int mode = 0; mode < VFX_TEN_RINGS_MODE_COUNT; ++mode) {

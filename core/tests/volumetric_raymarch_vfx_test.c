@@ -73,12 +73,44 @@ static void VerifyPhaseCurves(void)
         float ringR = 0.28f + 2.95f * powf(t, 0.54f);
         float maxRadius = fminf(4.95f, fmaxf(1.35f, blastR * 1.68f + 1.15f * 1.25f));
         float shockR = 0.45f + 3.85f * sqrtf(t);
+        float pGrow = fminf(1.0f, t * 1.65f);
+        float lobeOuter = blastR * (0.80f + 0.38f * 1.25f);
+        float shellOuter = lobeOuter + shellThick * 1.40f + 0.32f;
+        float jetOuter = (t < 0.87f) ? (lobeOuter + 0.70f * (0.95f + 1.55f * pGrow) * 1.25f * 1.79f + 0.24f) : 0.0f;
+        float shellReach = (t < 0.87f) ? fmaxf(shellOuter, jetOuter) : 0.0f;
+        float ringReach = (t < 0.945f) ? (ringR + 0.45f * 1.25f + (0.14f + 0.24f * t) * 2.25f) : 0.0f;
+        float volRadius = fminf(maxRadius, fmaxf(0.85f, fmaxf(shellReach, ringReach)));
         Check(blastR >= prevBlastR - 1e-5f, "Energy Burst blastR must expand monotonically");
         Check(ringR >= prevRingR - 1e-5f, "Energy Burst ringR must expand monotonically");
         Check(shellThick > 0.20f, "Energy Burst shellThick must remain positive");
         Check(shockR < maxRadius, "Energy Burst shockwave sphere must stay inside maxRadius");
+        Check(volRadius <= maxRadius + 1e-5f && volRadius >= 0.85f,
+              "Energy Burst volRadius must stay bounded within [0.85, maxRadius]");
+        if (t > 0.34f) {
+            float innerHoleR = blastR * 0.34f - 0.32f;
+            Check(innerHoleR < ringR - 0.88f,
+                  "Energy Burst hollow-interior skip sphere must stay strictly inside equatorial ring hole");
+        }
         prevBlastR = blastR;
         prevRingR = ringR;
+    }
+
+    /* Phase 3: Raymarch Shockwave — monotonic expansion & strictly valid hollow hole bounds */
+    float prevWaveR = -1.0f;
+    for (int i = 0; i <= 20; i++) {
+        float t = (float)i / 20.0f;
+        float waveR = 0.34f + 3.45f * powf(t, 0.56f);
+        float ringThick = 0.22f + 0.42f * powf(t, 0.65f);
+        float outerR = waveR + ringThick * (1.60f + 0.35f * 1.15f) + 0.22f;
+        float domeWaveR = 0.35f + 3.15f * powf(t, 0.56f);
+        float domeThick = 0.20f + 0.36f * powf(t, 0.65f);
+        float domeOuter = domeWaveR + domeThick * (1.55f + 0.35f * 1.15f) + 0.22f;
+        float domeHole  = fmaxf(0.0f, domeWaveR - domeThick * (2.25f + 0.30f * 1.15f) - 0.14f);
+        Check(waveR >= prevWaveR - 1e-5f, "Raymarch Shockwave waveR must expand monotonically");
+        Check(outerR > waveR + 0.20f, "Raymarch Shockwave outerR must enclose waveR");
+        Check(domeHole < domeWaveR && domeWaveR < domeOuter,
+              "Raymarch Shockwave dome hollow-interior radius must stay strictly inside shell");
+        prevWaveR = waveR;
     }
 }
 
@@ -88,11 +120,19 @@ static void VerifyShaderContracts(void)
     char *cmn = ReadTextFile("core/shaders/common/volumetric_raymarch.glsl");
     char *qfs = ReadTextFile("core/shaders/volumetric_qi_charge.fs");
     char *bfs = ReadTextFile("core/shaders/volumetric_energy_burst.fs");
+    char *rfs = ReadTextFile("core/shaders/volumetric_energy_burst_refract.fs");
+    char *cfs = ReadTextFile("core/shaders/volumetric_energy_burst_composite.fs");
+    char *sfs = ReadTextFile("core/shaders/raymarch_shockwave.fs");
+    char *srfs = ReadTextFile("core/shaders/raymarch_shockwave_refract.fs");
 
     Check(vs != NULL,  "volumetric_raymarch.vs readable");
     Check(cmn != NULL, "common/volumetric_raymarch.glsl readable");
     Check(qfs != NULL, "volumetric_qi_charge.fs readable");
     Check(bfs != NULL, "volumetric_energy_burst.fs readable");
+    Check(rfs != NULL, "volumetric_energy_burst_refract.fs readable");
+    Check(cfs != NULL, "volumetric_energy_burst_composite.fs readable");
+    Check(sfs != NULL, "raymarch_shockwave.fs readable");
+    Check(srfs != NULL, "raymarch_shockwave_refract.fs readable");
 
     if (vs) {
         Check(strstr(vs, "VS_FinalOutput(vertexPosition)") != NULL,
@@ -132,12 +172,59 @@ static void VerifyShaderContracts(void)
               "volumetric_energy_burst.fs must bind both scene snapshot and linear depth");
         Check(strstr(bfs, "vr_sampleBurst(") != NULL,
               "volumetric_energy_burst.fs must implement Phase-2 burst sampler");
+        Check(strstr(bfs, "clamp(u_styleParams.y, 0.0, 3.0)") != NULL,
+              "volumetric_energy_burst.fs must allow smokeMul == 0.0 for zero-smoke fast path");
+        Check(strstr(bfs, "bf.hasSmoke") != NULL,
+              "volumetric_energy_burst.fs must gate smoke ALU behind hasSmoke");
+    }
+
+    if (rfs) {
+        Check(strstr(rfs, "VFX_ResolvePremultiplied(") != NULL,
+              "volumetric_energy_burst_refract.fs must resolve via VFX_ResolvePremultiplied");
+        Check(strstr(rfs, "fract(sin(") == NULL,
+              "volumetric_energy_burst_refract.fs must not use fract(sin(...))");
+        Check(strstr(rfs, "uniform sampler2D texture0;") != NULL,
+              "volumetric_energy_burst_refract.fs must bind primary sampler as texture0");
+    }
+
+    if (cfs) {
+        Check(strstr(cfs, "uniform sampler2D texture0;") != NULL,
+              "volumetric_energy_burst_composite.fs must bind half-res volume target as texture0");
+        Check(strstr(cfs, "VFX_Finite3(") != NULL,
+              "volumetric_energy_burst_composite.fs must sanitize HDR output via VFX_Finite3");
+    }
+
+    if (sfs) {
+        Check(strstr(sfs, "VFX_ResolvePremultiplied(") != NULL,
+              "raymarch_shockwave.fs must output through VFX_ResolvePremultiplied");
+        Check(strstr(sfs, "fract(sin(") == NULL,
+              "raymarch_shockwave.fs must not use fract(sin(...))");
+        Check(strstr(sfs, "uniform sampler2D texture0;") != NULL &&
+              strstr(sfs, "u_depthTex") != NULL && strstr(sfs, "u_sceneTex") != NULL,
+              "raymarch_shockwave.fs must bind texture0, scene snapshot/luma, and linear depth");
+        Check(strstr(sfs, "rsw_sampleWave(") != NULL,
+              "raymarch_shockwave.fs must implement 3D volumetric shockwave sampler");
+        Check(strstr(sfs, "clamp(u_styleParams.y, 0.0, 3.0)") != NULL,
+              "raymarch_shockwave.fs must allow smokeMul == 0.0");
+    }
+
+    if (srfs) {
+        Check(strstr(srfs, "VFX_ResolvePremultiplied(") != NULL,
+              "raymarch_shockwave_refract.fs must output through VFX_ResolvePremultiplied");
+        Check(strstr(srfs, "fract(sin(") == NULL,
+              "raymarch_shockwave_refract.fs must not use fract(sin(...))");
+        Check(strstr(srfs, "uniform sampler2D texture0;") != NULL,
+              "raymarch_shockwave_refract.fs must bind primary sampler as texture0");
     }
 
     free(vs);
     free(cmn);
     free(qfs);
     free(bfs);
+    free(rfs);
+    free(cfs);
+    free(sfs);
+    free(srfs);
 }
 
 static void VerifyHostAndSandboxWiring(void)
@@ -145,12 +232,14 @@ static void VerifyHostAndSandboxWiring(void)
     char *shared = ReadTextFile("core/composition/common/vc_volumetric_raymarch_shared.inl");
     char *charge = ReadTextFile("core/composition/common/vc_volumetric_qi_charge.inl");
     char *burst  = ReadTextFile("core/composition/common/vc_volumetric_energy_burst.inl");
+    char *shock  = ReadTextFile("core/composition/common/vc_raymarch_shockwave.inl");
     char *vc     = ReadTextFile("core/composition/visual_composer.c");
     char *testc  = ReadTextFile("sandbox/vfx_test.c");
 
     Check(shared != NULL, "vc_volumetric_raymarch_shared.inl readable");
     Check(charge != NULL, "vc_volumetric_qi_charge.inl readable");
     Check(burst != NULL,  "vc_volumetric_energy_burst.inl readable");
+    Check(shock != NULL,  "vc_raymarch_shockwave.inl readable");
     Check(vc != NULL,     "visual_composer.c readable");
     Check(testc != NULL,  "sandbox/vfx_test.c readable");
 
@@ -175,23 +264,54 @@ static void VerifyHostAndSandboxWiring(void)
               "Energy Burst must not trigger camera shake");
         Check(strstr(burst, "VFX_VolumetricEnergyBurst_GetParams") != NULL,
               "Energy Burst must expose universal VFX_ParamDef parameters");
+        Check(strstr(burst, ".smokeDensity       = 0.0f") != NULL,
+              "Energy Burst default config must have smokeDensity = 0.0f (no smoke by default)");
+        Check(strstr(burst, "Clamp(cfg.smokeDensity, 0.0f, 3.00f)") != NULL,
+              "Energy Burst compose clamp must permit 0.0f smokeDensity");
+        Check(strstr(burst, "SceneTargets_RequestFullResolutionDepth") == NULL,
+              "Energy Burst must not force expensive full-resolution R32F depth copies");
+        Check(strstr(burst, "VC_VolumetricEnergyBurst_Prepare") != NULL,
+              "Energy Burst must provide half-res offscreen Prepare pass");
+    }
+    if (shock) {
+        Check(strstr(shock, "VFX_SURFACE_PREMULTIPLIED") != NULL,
+              "Raymarch Shockwave must bind VFX_SURFACE_PREMULTIPLIED matching its shader");
+        Check(strstr(shock, "CameraFX_Shake") == NULL,
+              "Raymarch Shockwave must not trigger camera shake");
+        Check(strstr(shock, "VFX_RaymarchShockwave_GetParams") != NULL,
+              "Raymarch Shockwave must expose universal VFX_ParamDef parameters");
+        Check(strstr(shock, ".smokeDensity       = 0.0f") != NULL,
+              "Raymarch Shockwave default config must have smokeDensity = 0.0f");
+        Check(strstr(shock, "SceneTargets_RequestFullResolutionDepth") == NULL,
+              "Raymarch Shockwave must not force full-resolution R32F depth copies");
+        Check(strstr(shock, "VC_RaymarchShockwave_Prepare") != NULL,
+              "Raymarch Shockwave must provide half-res offscreen Prepare pass");
     }
     if (vc) {
         Check(strstr(vc, "VC_VolumetricQiCharge_DrawRefraction(cam);") != NULL,
               "visual_composer.c must draw Qi Charge in world refraction pass");
         Check(strstr(vc, "VC_VolumetricEnergyBurst_DrawRefraction(cam);") != NULL,
               "visual_composer.c must draw Energy Burst in world refraction pass");
+        Check(strstr(vc, "VC_VolumetricEnergyBurst_Prepare(cam);") != NULL,
+              "visual_composer.c must prepare Energy Burst half-res pass");
+        Check(strstr(vc, "VC_RaymarchShockwave_DrawRefraction(cam);") != NULL,
+              "visual_composer.c must draw Raymarch Shockwave in world refraction pass");
+        Check(strstr(vc, "VC_RaymarchShockwave_Prepare(cam);") != NULL,
+              "visual_composer.c must prepare Raymarch Shockwave half-res pass");
     }
     if (testc) {
         Check(strstr(testc, "\"VOLUMETRIC QI CHARGE\"") != NULL,
               "sandbox/vfx_test.c must register VOLUMETRIC QI CHARGE fixture");
         Check(strstr(testc, "\"VOLUMETRIC ENERGY BURST\"") != NULL,
               "sandbox/vfx_test.c must register VOLUMETRIC ENERGY BURST fixture");
+        Check(strstr(testc, "\"RAYMARCH SHOCKWAVE\"") != NULL,
+              "sandbox/vfx_test.c must register RAYMARCH SHOCKWAVE fixture");
     }
 
     free(shared);
     free(charge);
     free(burst);
+    free(shock);
     free(vc);
     free(testc);
 }

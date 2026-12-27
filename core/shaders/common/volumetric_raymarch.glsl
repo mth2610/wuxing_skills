@@ -54,22 +54,44 @@ float vr_luma(vec3 c)
 // index 65 wraps 0. Coordinate `xy01 * 64.0 + 1.5` spans [1.5, 65.5) seamlessly.
 vec4 vr_sampleNoiseSlice(sampler2D atlasTex, vec2 xy01, float slice)
 {
-    float tx = mod(slice, VR_NOISE_TILES_ROW);
-    float ty = floor(slice / VR_NOISE_TILES_ROW);
+    float ty = floor(slice * 0.125);
+    float tx = slice - ty * VR_NOISE_TILES_ROW;
     vec2 px = vec2(tx, ty) * VR_NOISE_TILE + xy01 * VR_NOISE_N + 1.5;
     return textureLod(atlasTex, px * VR_NOISE_INV_ATLAS, 0.0);
 }
 
-// Exact seamless periodic trilinear 3D texture sample (R: fBm, G: Worley, B: Warp, A: Ridged)
+// Exact seamless periodic trilinear 3D texture sample (R: fBm, G: Worley, B: Warp, A: Ridged).
+// Precomputes base XY atlas pixel offset once and avoids float mod() divisions.
 vec4 vr_sampleNoise3D(sampler2D atlasTex, vec3 uvw)
 {
     vec3 f = fract(uvw);
     float zf = f.z * VR_NOISE_N;
     float z0 = floor(zf);
-    float z1 = mod(z0 + 1.0, VR_NOISE_N);
     float tz = zf - z0;
-    return mix(vr_sampleNoiseSlice(atlasTex, f.xy, z0),
-               vr_sampleNoiseSlice(atlasTex, f.xy, z1), tz);
+    float z1 = (z0 >= 63.0) ? 0.0 : (z0 + 1.0);
+
+    vec2 basePx = f.xy * VR_NOISE_N + 1.5;
+    float ty0 = floor(z0 * 0.125);
+    float tx0 = z0 - ty0 * VR_NOISE_TILES_ROW;
+    float ty1 = floor(z1 * 0.125);
+    float tx1 = z1 - ty1 * VR_NOISE_TILES_ROW;
+
+    vec4 s0 = textureLod(atlasTex, (vec2(tx0, ty0) * VR_NOISE_TILE + basePx) * VR_NOISE_INV_ATLAS, 0.0);
+    vec4 s1 = textureLod(atlasTex, (vec2(tx1, ty1) * VR_NOISE_TILE + basePx) * VR_NOISE_INV_ATLAS, 0.0);
+    return mix(s0, s1, tz);
+}
+
+// Single-tap nearest-Z periodic 3D sample (1 textureLod instead of 2) for high-frequency
+// detail octaves integrated across IGN-jittered raymarch steps.
+vec4 vr_sampleNoise3DFast(sampler2D atlasTex, vec3 uvw)
+{
+    vec3 f = fract(uvw);
+    float z = floor(f.z * VR_NOISE_N + 0.5);
+    if (z >= VR_NOISE_N) z = 0.0;
+    float ty = floor(z * 0.125);
+    float tx = z - ty * VR_NOISE_TILES_ROW;
+    vec2 px = vec2(tx, ty) * VR_NOISE_TILE + f.xy * VR_NOISE_N + 1.5;
+    return textureLod(atlasTex, px * VR_NOISE_INV_ATLAS, 0.0);
 }
 
 // Saturation-preserving HDR shaping for volumetric plasma emission in Wuxing's linear pipeline.
@@ -82,9 +104,9 @@ vec3 vr_shapeEmissionHDR(vec3 hdr, float exposure, float brightBg)
     if (lum <= 1e-5) return vec3(0.0);
 
     // Gentle shoulder compression for broad glow so bright mid-tones stay vivid under global ACES,
-    // plus a controlled incandescent lift for narrow peak filaments (> 1.45 linear).
-    float softLum = lum / (1.0 + lum * 0.22);
-    float peakLift = smoothstep(1.35, 3.60, lum) * mix(1.05, 0.62, brightBg);
+    // plus a controlled incandescent lift for narrow peak filaments (> 1.35 linear).
+    float softLum = lum / (1.0 + lum * 0.20);
+    float peakLift = smoothstep(1.30, 3.40, lum) * mix(1.10, 0.82, brightBg);
     float targetLum = softLum + peakLift;
     vec3 shaped = col * (targetLum / lum);
 
@@ -107,9 +129,9 @@ void vr_prepareVolumeOutputs(vec3 accumSmoke, vec3 accumEmission, float transmit
     float rMask = clamp(refractMask, 0.0, 1.0);
     outAlpha = clamp(1.0 - T * (1.0 - rMask), 0.0, 1.0);
 
-    // Smoke stays grounded in linear physical reflectance; slightly deeper charcoal on bright daylight plates
-    vec3 smokeLin = max(accumSmoke * exposure * mix(1.0, 0.74, brightBg), vec3(0.0));
-    outEmitLin = vr_shapeEmissionHDR(accumEmission, exposure, brightBg);
+    // Preserve charcoal smoke + fiery internal scatter luminance across both night & daylight plates
+    vec3 smokeLin = max(accumSmoke * exposure * mix(1.0, 0.92, brightBg), vec3(0.0));
+    outEmitLin = vr_shapeEmissionHDR(accumEmission, exposure * mix(1.0, 1.16, brightBg), brightBg);
 
     // Carry refracted background + scattered smoke in the BODY slot so VFX_LuminousOpacity
     // responds strictly to saturated plasma emission, never to refracted white scenery.
