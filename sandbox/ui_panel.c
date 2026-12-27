@@ -711,8 +711,14 @@ static AutoTestResult AutoTest_SkillPickerLayout(int frame, char *reason, int re
       ok = false;
       break;
     }
-    if (filter == 0 || filter == 1) { // A tab total alone cannot catch a missing registration.
-      VoHocSetId school = filter == 0 ? VH_SET_TRIEU_VU_QUYEN : VH_SET_NGU_DOC_THAN_CHUONG;
+    // A tab total alone cannot catch a missing registration.
+    static const struct { int element; VoHocSetId school; } cases[] = {
+      {0, VH_SET_TRIEU_VU_QUYEN}, {0, VH_SET_HAN_BANG_CHUONG_PHAP},
+      {1, VH_SET_NGU_DOC_THAN_CHUONG}
+    };
+    for (size_t c = 0; ok && c < sizeof(cases) / sizeof(cases[0]); ++c) {
+      if (filter != cases[c].element) continue;
+      VoHocSetId school = cases[c].school;
       int strikes = 0, supports = 0;
       for (int i = 0; i < s_pickerItemCount; ++i) {
         const SkillPickerItem *card = &s_pickerItems[i];

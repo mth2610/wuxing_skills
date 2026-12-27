@@ -89,6 +89,13 @@
 #include "skills/wood/kmkp_kho_moc_phan_dien_skill/kmkp_kho_moc_phan_dien_skill.h"
 #include "skills/wood/kmkp_lac_diep_tu_phuong_skill/kmkp_lac_diep_tu_phuong_skill.h"
 #include "skills/wood/kmkp_thu_phong_bo_skill/kmkp_thu_phong_bo_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_bang_ha_hop_an_skill/hbcp_bang_ha_hop_an_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_bao_nguyet_skill/hbcp_bao_nguyet_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_diem_suong_skill/hbcp_diem_suong_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_han_luu_song_chuong_skill/hbcp_han_luu_song_chuong_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_hoi_phong_nhiep_tuyet_skill/hbcp_hoi_phong_nhiep_tuyet_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_phat_tuyet_skill/hbcp_phat_tuyet_skill.h"
+#include "skills/water/han_bang_chuong_phap/hbcp_tuyet_tan_hoi_xuan_skill/hbcp_tuyet_tan_hoi_xuan_skill.h"
 
 static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("VINE_SNARE", ELEMENT_COLOR_WOOD, InitVineSnareSkill, CastVineSnareSkill, UpdateVineSnareSkill, DrawVineSnareSkill, UnloadVineSnareSkill);
@@ -176,6 +183,13 @@ static inline void RegisterGeneratedSkills(void) {
     RegisterSkill("KMKP_KHO_MOC_PHAN_DIEN", ELEMENT_COLOR_WOOD, InitKmkpKhoMocPhanDienSkill, CastKmkpKhoMocPhanDienSkill, UpdateKmkpKhoMocPhanDienSkill, DrawKmkpKhoMocPhanDienSkill, UnloadKmkpKhoMocPhanDienSkill);
     RegisterSkill("KMKP_LAC_DIEP_TU_PHUONG", ELEMENT_COLOR_WOOD, InitKmkpLacDiepTuPhuongSkill, CastKmkpLacDiepTuPhuongSkill, UpdateKmkpLacDiepTuPhuongSkill, DrawKmkpLacDiepTuPhuongSkill, UnloadKmkpLacDiepTuPhuongSkill);
     RegisterSkill("KMKP_THU_PHONG_BO", ELEMENT_COLOR_WOOD, InitKmkpThuPhongBoSkill, CastKmkpThuPhongBoSkill, UpdateKmkpThuPhongBoSkill, DrawKmkpThuPhongBoSkill, UnloadKmkpThuPhongBoSkill);
+    RegisterSkill("HBCP_BANG_HA_HOP_AN", ELEMENT_COLOR_WATER, InitHbcpBangHaHopAnSkill, CastHbcpBangHaHopAnSkill, UpdateHbcpBangHaHopAnSkill, DrawHbcpBangHaHopAnSkill, UnloadHbcpBangHaHopAnSkill);
+    RegisterSkill("HBCP_BAO_NGUYET", ELEMENT_COLOR_WATER, InitHbcpBaoNguyetSkill, CastHbcpBaoNguyetSkill, UpdateHbcpBaoNguyetSkill, DrawHbcpBaoNguyetSkill, UnloadHbcpBaoNguyetSkill);
+    RegisterSkill("HBCP_DIEM_SUONG", ELEMENT_COLOR_WATER, InitHbcpDiemSuongSkill, CastHbcpDiemSuongSkill, UpdateHbcpDiemSuongSkill, DrawHbcpDiemSuongSkill, UnloadHbcpDiemSuongSkill);
+    RegisterSkill("HBCP_HAN_LUU_SONG_CHUONG", ELEMENT_COLOR_WATER, InitHbcpHanLuuSongChuongSkill, CastHbcpHanLuuSongChuongSkill, UpdateHbcpHanLuuSongChuongSkill, DrawHbcpHanLuuSongChuongSkill, UnloadHbcpHanLuuSongChuongSkill);
+    RegisterSkill("HBCP_HOI_PHONG_NHIEP_TUYET", ELEMENT_COLOR_WATER, InitHbcpHoiPhongNhiepTuyetSkill, CastHbcpHoiPhongNhiepTuyetSkill, UpdateHbcpHoiPhongNhiepTuyetSkill, DrawHbcpHoiPhongNhiepTuyetSkill, UnloadHbcpHoiPhongNhiepTuyetSkill);
+    RegisterSkill("HBCP_PHAT_TUYET", ELEMENT_COLOR_WATER, InitHbcpPhatTuyetSkill, CastHbcpPhatTuyetSkill, UpdateHbcpPhatTuyetSkill, DrawHbcpPhatTuyetSkill, UnloadHbcpPhatTuyetSkill);
+    RegisterSkill("HBCP_TUYET_TAN_HOI_XUAN", ELEMENT_COLOR_WATER, InitHbcpTuyetTanHoiXuanSkill, CastHbcpTuyetTanHoiXuanSkill, UpdateHbcpTuyetTanHoiXuanSkill, DrawHbcpTuyetTanHoiXuanSkill, UnloadHbcpTuyetTanHoiXuanSkill);
 }
 
 #endif // SKILLS_GENERATED_H

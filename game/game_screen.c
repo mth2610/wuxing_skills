@@ -33,6 +33,7 @@
 #include "skills/vo_hoc/vo_hoc_codex.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
+#include "skills/water/han_bang_chuong_phap/han_bang_chuong_phap.h"
 #include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu.h"
 #include "open_world/realms/ow_desert_earth.h"
 #include "open_world/realms/ow_song_quao.h"
@@ -387,6 +388,22 @@ static const float MATCH_ARENA_RADIUS = 75.0f;
 static const Vector3 PLAYER_SPAWN = {90.0f, 0.0f, 150.0f};
 static const Vector3 BOSS_SPAWN = {98.0f, 0.0f, 150.0f};
 static const float INTRO_SECONDS = 2.0f;
+
+static bool GameBareHandCast(int agentId)
+{
+    return TrieuVuQuyen_IsActive(agentId) || HanBangChuongPhap_IsActive(agentId);
+}
+
+static bool GameHideWeapons(int agentId)
+{
+    return GameBareHandCast(agentId) || Thvd_ShouldWearRings(agentId);
+}
+
+static CombatStance GameLocalStance(int agentId)
+{
+    return HanBangChuongPhap_IsActive(agentId) ? COMBAT_STANCE_UNARMED
+                                              : PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
+}
 
 static int GameSkillElementByName(const char *name)
 {
@@ -2266,7 +2283,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                         float castSecs = Skill_GetCastAnimSeconds(castIdx);
                         if (!SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim))
                         {
-                            CombatStance castSt = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
+                            CombatStance castSt = GameLocalStance(player->agentId);
                             CharacterModel_TriggerAttackTimed(&player->anim,
                                                               (castSt == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST,
                                                               castSecs);
@@ -2354,7 +2371,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 float castSecs = Skill_GetCastAnimSeconds(castIdx);
                 if (!SkillHelper_PlayRequestedAnimation(player->agentId, &player->anim))
                 {
-                    CombatStance castSt = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
+                    CombatStance castSt = GameLocalStance(player->agentId);
                     CharacterModel_TriggerAttackTimed(&player->anim,
                                                       (castSt == COMBAT_STANCE_SWORD) ? CHAR_ANIM_SWORD_CAST : CHAR_ANIM_CAST,
                                                       castSecs);
@@ -2374,8 +2391,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                 if (isKhoMoc) {
                     ModularInstance_SetWeaponTrailPreset(modInst, VFX_SLASH_PRESET_AIR_MACH);
                 }
-                if (!TrieuVuQuyen_IsActive(player->agentId) &&
-                    !Thvd_ShouldWearRings(player->agentId) &&
+                if (!GameHideWeapons(player->agentId) &&
                     PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD) {
                     ModularInstance_PushWeaponTrailOverride(modInst,
                                                             isKhoMoc ? VFX_SLASH_PRESET_AIR_MACH : -1,
@@ -2446,7 +2462,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     bool inDeepWater = MapManager_GetWaterInfoAt(player->position.x, player->position.z,
                                                  &waterSurfaceY, &waterDepth) &&
                        waterDepth >= 1.10f;
-    CombatStance localStance = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer());
+    CombatStance localStance = GameLocalStance(player->agentId);
     float moveLen = sqrtf(intent.moveDir.x * intent.moveDir.x + intent.moveDir.y * intent.moveDir.y);
 
     if (selfAgent)
@@ -2565,7 +2581,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             locoSlot = CHAR_ANIM_WALK;
     }
     CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
-    if (TrieuVuQuyen_IsActive(player->agentId) || Thvd_IsActive(player->agentId))
+    if (GameBareHandCast(player->agentId) || Thvd_IsActive(player->agentId))
         Entity_SetFacingYaw(player->agentId, Control_GetYaw());
     Thvd_SyncWornRings(player->agentId);
     SkillHelper_UpdateMeleeTrails(player->agentId, dt, &player->anim, player->position, Control_GetYaw());
@@ -2937,7 +2953,7 @@ void GameScreen_PrepareRender(const PlayerEntity *player, float frameDt,
             s_remoteYaw[i] = atan2f(dx, dz);
 
         EnsureRemoteModularInit(i);
-        bool remoteHasSword = ModularInstance_HasWeapon(&s_remoteModular[i]);
+        bool remoteHasSword = !HanBangChuongPhap_IsActive(i) && ModularInstance_HasWeapon(&s_remoteModular[i]);
         float groundY = MapManager_GetGroundHeightAt(a->position.x, a->position.z);
         float speed = (frameDt > 0.0001f) ? (moved / frameDt) : 0.0f;
         CharacterAnimSlot remoteSlot = remoteHasSword ? CHAR_ANIM_SWORD_IDLE : CHAR_ANIM_IDLE;
@@ -3008,7 +3024,7 @@ void GameScreen_Draw3D(const PlayerEntity *player)
             {
                 CharacterAnimState pose = s_remoteAnim[i];
                 Thvd_SyncWornRings(i);
-                pose.hideWeapons = TrieuVuQuyen_IsActive(i) || Thvd_ShouldWearRings(i);
+                pose.hideWeapons = GameHideWeapons(i);
                 ModularInstance_DrawWithState(&s_remoteModular[i], &pose, a->position, s_remoteYaw[i], 1.0f, tint);
             }
             else
@@ -3079,7 +3095,7 @@ void GameScreen_Draw3D(const PlayerEntity *player)
         if (hasPose)
             CharacterModel_SetBodyTilt(drawPose.pitchRadians, drawPose.rollRadians, drawPose.pivotY);
         CharacterAnimState pose = player->anim;
-        pose.hideWeapons = TrieuVuQuyen_IsActive(player->agentId) || Thvd_ShouldWearRings(player->agentId);
+        pose.hideWeapons = GameHideWeapons(player->agentId);
         CharacterModel_Draw(&pose, player->position, drawYaw, 1.0f, WHITE);
         if (hasPose)
             CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);
@@ -3781,7 +3797,8 @@ void GameScreen_OnBotCast(int agentId, int skillIndex, Vector3 aim)
         if (dx * dx + dz * dz > 0.001f)
             s_remoteYaw[agentId] = atan2f(dx, dz);
     }
-    bool hasSword = s_remoteModularInit[agentId] && ModularInstance_HasWeapon(&s_remoteModular[agentId]);
+    bool hasSword = !HanBangChuongPhap_IsActive(agentId) && s_remoteModularInit[agentId] &&
+                    ModularInstance_HasWeapon(&s_remoteModular[agentId]);
     if (skillIndex >= 250 && skillIndex <= 252)
     {
         int bType = skillIndex - 250;

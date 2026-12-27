@@ -8,6 +8,7 @@
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "skills/water/tuyet_vuc_kiem_phap/tuyet_vuc_kiem_phap.h"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
+#include "skills/water/han_bang_chuong_phap/han_bang_chuong_phap.h"
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "core/composition/visual_composer.h"
@@ -46,6 +47,7 @@
 #include "ui/ui_wardrobe.h"
 #include "sandbox/sandbox_core.h"
 #include "raymath.h"
+#include <ctype.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -2939,9 +2941,11 @@ static const char *const s_tvqMoves[AGENT_SKILL_SLOTS] = {
   "TVQ_HAI_TRIEU", "TVQ_HU_THUY", "TVQ_LOC_VU"
 };
 
-static bool AutoTest_TvqSetup(char *reason, int size, bool keepMap)
+static bool AutoTest_WaterSetup(const char *const moves[AGENT_SKILL_SLOTS],
+                                char *reason, int size, bool keepMap)
 {
   TrieuVuQuyen_ResetState();
+  HanBangChuongPhap_ResetState();
   Entity_Init();
   if (!keepMap) AutoTest_ResetArenaToDefault();
   Entity_ClearPlayableRect();
@@ -2957,15 +2961,16 @@ static bool AutoTest_TvqSetup(char *reason, int size, bool keepMap)
   Sandbox_ResetTrainingDummy();
   if (!AutoTest_ExpectTrue(caster >= 0 && enemy >= 0 && Sandbox_GetTrainingDummyAgentId() >= 0 &&
                            SkillManager_GetAgentAnim(caster) == &s_player->anim,
-                           "TVQ sandbox actors and animation provider", reason, size)) return false;
+                           "Water sandbox actors and animation provider", reason, size)) return false;
   for (int i = 0; i < AGENT_SKILL_SLOTS; ++i)
-    Entity_SetEquippedSkill(caster, i, Skill_GetIndexByName(s_tvqMoves[i]), 0);
+    Entity_SetEquippedSkill(caster, i, Skill_GetIndexByName(moves[i]), 0);
   return true;
 }
 
-static bool AutoTest_TvqCastAt(int slot, Vector3 offset, char *reason, int size)
+static bool AutoTest_WaterCastAt(const char *const moves[AGENT_SKILL_SLOTS], int slot,
+                                 Vector3 offset, char *reason, int size)
 {
-  const char *name = s_tvqMoves[slot];
+  const char *name = moves[slot];
   int id = Skill_GetIndexByName(name), caster = s_player->agentId;
   Vector3 p = s_player->position, aim = Vector3Add(p, offset);
   Entity_SetPosition(Sandbox_GetTrainingDummyAgentId(), slot < AGENT_STRIKE_SLOTS
@@ -2978,6 +2983,16 @@ static bool AutoTest_TvqCastAt(int slot, Vector3 offset, char *reason, int size)
   }
   Sandbox_FacePlayerToward(s_player, aim);
   return true;
+}
+
+static bool AutoTest_TvqSetup(char *reason, int size, bool keepMap)
+{
+  return AutoTest_WaterSetup(s_tvqMoves, reason, size, keepMap);
+}
+
+static bool AutoTest_TvqCastAt(int slot, Vector3 offset, char *reason, int size)
+{
+  return AutoTest_WaterCastAt(s_tvqMoves, slot, offset, reason, size);
 }
 
 static bool AutoTest_TvqCast(int slot, char *reason, int size)
@@ -3159,6 +3174,223 @@ static AutoTestResult AutoTest_TrieuVuCapture(int frame, char *reason, int size)
   return AUTOTEST_RUNNING;
 }
 
+static const char *const s_hbcpMoves[AGENT_SKILL_SLOTS] = {
+  "HBCP_DIEM_SUONG", "HBCP_PHAT_TUYET", "HBCP_HAN_LUU_SONG_CHUONG",
+  "HBCP_HOI_PHONG_NHIEP_TUYET", "HBCP_BANG_HA_HOP_AN", "HBCP_BAO_NGUYET",
+  "HBCP_TUYET_TAN_HOI_XUAN"
+};
+
+static bool AutoTest_HbcpCast(int slot, char *reason, int size)
+{
+  static const float distance[] = {1.65f, 2.45f, 5.3f, 2.6f, 4.7f, 1.5f, 1.5f};
+  Vector3 p = s_player->position;
+  float ground = MapManager_GetGroundHeightAt(p.x + distance[slot], p.z);
+  return AutoTest_WaterCastAt(s_hbcpMoves, slot, (Vector3){distance[slot], ground - p.y, 0}, reason, size);
+}
+
+static AutoTestResult AutoTest_HanBangCombat(int frame, char *reason, int size)
+{
+  (void)frame;
+  const VoHocSetId school = VH_SET_HAN_BANG_CHUONG_PHAP;
+  const int count = GetRegisteredSkillCount();
+  if (!VoHoc_ValidateSet(school, reason, size) ||
+      !AutoTest_ExpectTrue(count <= MAX_PROFILE_SKILLS && school < PROFILE_MAX_SETS,
+                           "HBCP profile capacity", reason, size) ||
+      !AutoTest_WaterSetup(s_hbcpMoves, reason, size, false)) return AUTOTEST_FAIL;
+
+  int caster = s_player->agentId, dummy = Sandbox_GetTrainingDummyAgentId();
+  int ally = Entity_SpawnAgent(Vector3Add(s_player->position, (Vector3){0,0,3}),
+                               100, 0, TEAM_ALLY, ARCH_HERO);
+  const Agent *user = Entity_GetAgent(caster), *target = Entity_GetAgent(dummy);
+  const Agent *allyAgent = Entity_GetAgent(ally);
+  if (!AutoTest_ExpectTrue(user && target && allyAgent &&
+      VoHoc_GetAgentSetTier(caster, school) == VO_HOC_TIER_MAJOR_COUNT,
+      "HBCP actors and full set", reason, size)) return AUTOTEST_FAIL;
+
+  bool learned[MAX_PROFILE_SKILLS] = {false};
+  for (int slot = 0; slot < AGENT_SKILL_SLOTS; ++slot) {
+    const char *name = s_hbcpMoves[slot];
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    int id = user->equippedSkills[slot], gold, elem, stones;
+    VoHocSetId set;
+    VoHoc_GetSkillUnlockCost(name, learned, count, &gold, &elem, &stones, &set);
+    if (!def || id < 0 || id >= count || set != school || elem != 0 ||
+        gold != (slot ? 300 : 150) || stones != (slot ? 6 : 3) ||
+        !VoHoc_IsSkillRoleCompatibleWithSlot(name, slot)) {
+      snprintf(reason, (size_t)size, "%s registry, slot or shop mismatch", name);
+      return AUTOTEST_FAIL;
+    }
+    learned[id] = true;
+    if (slot == 5) Entity_ApplyDamage(caster, 40.0f, (Vector3){0}); // Before the shield.
+    if (slot == 6) {
+      Entity_ApplyDamage(ally, 40.0f, (Vector3){0});
+      Entity_TrySpendMana(ally, 40.0f);
+    }
+    float hp = target->health, selfHp = user->health;
+    float allyHp = allyAgent->health, allyMana = allyAgent->mana;
+    if (!AutoTest_HbcpCast(slot, reason, size)) return AUTOTEST_FAIL;
+    if (slot == 5) Entity_ApplyRoot(caster, 2.0f);
+
+    // The custom bank may be installed one clip at a time. Verify both the
+    // selected clip and its playback phase when the palm reaches contact.
+    static const char *const fallback[] = {
+      "cross_punch", "hook_punch", "standing_2h_magic_attack_02", "wide_arm_spell_casting",
+      "standing_2h_magic_attack_05", "two_hand_spell_casting", "standing_2h_cast_spell_01"
+    };
+    static const float fallbackPhase[] = {.57f, .52f, .58f, .71f, .60f, .47f, .685f};
+    static const float customSecs[] = {.60f, .85f, 1.10f, 1.20f, 1.50f, .75f, 1.30f};
+    char clip[PROFILE_SKILL_NAME_LEN];
+    snprintf(clip, sizeof(clip), "%s", name);
+    for (char *p = clip; *p; ++p) *p = (char)tolower((unsigned char)*p);
+    int custom = CharacterModel_FindAnimIndex(clip);
+    int expected = custom >= 0 ? custom : CharacterModel_FindAnimIndex(fallback[slot]);
+    float phase = custom >= 0 ? def->castSecs / customSecs[slot] : fallbackPhase[slot];
+    int release = (int)roundf(def->castSecs * 60), hits = 0, firstHit = -1;
+    for (int f = 1; f <= release + 42; ++f) {
+      CharacterModel_Update(&s_player->anim, 1.0f / 60, false);
+      if (f == release &&
+          (!AutoTest_ExpectTrue(expected >= 0 && s_player->anim.activeAnimIndex == expected &&
+                                HanBangChuongPhap_IsActive(caster), name, reason, size) ||
+           !AutoTest_ExpectFloatNear(CharacterModel_GetOneShotProgress(&s_player->anim),
+                                     phase, .04f, name, reason, size))) return AUTOTEST_FAIL;
+      float before = target->health;
+      UpdateSkillManager(1.0f / 60, target->position, 0.35f);
+      if (target->health < before && ++hits == 1) firstHit = f;
+    }
+    // The third palm travels several metres before hitting. The return pull
+    // and the seal must resolve on contact, and supports must spare enemies.
+    bool ok = slot < AGENT_STRIKE_SLOTS
+        ? hits == 1 && target->health < hp && firstHit >= release - 1
+        : hits == 0;
+    if (slot < 2) ok &= Entity_GetSpeedMult(dummy) < 1.0f;
+    if (slot == 2) ok &= firstHit > release + 8;
+    if (slot == 3) ok &= target->pullTimer > 0.0f;
+    if (slot == 4) ok &= Entity_IsFrozen(dummy);
+    if (slot == 5) ok &= Entity_GetShield(caster) > 0.0f && !Entity_IsRooted(caster);
+    if (slot == 6) ok &= user->health > selfHp && allyAgent->health > allyHp && allyAgent->mana > allyMana &&
+                         Entity_GetSpeedMult(ally) > 1.0f;
+    AbortSkill(id, caster);
+    if (!ok) {
+      snprintf(reason, (size_t)size, "%s effect mismatch (hits=%d first=%d release=%d)",
+               name, hits, firstHit, release);
+      return AUTOTEST_FAIL;
+    }
+  }
+  // Reset both actors and skill state. Respawning only the dummy can reuse
+  // its frozen slot while the previous rotation's casts are still winding down.
+  if (!AutoTest_WaterSetup(s_hbcpMoves, reason, size, true)) return AUTOTEST_FAIL;
+  caster = s_player->agentId;
+  dummy = Sandbox_GetTrainingDummyAgentId();
+  target = Entity_GetAgent(dummy);
+  int seal = Skill_GetIndexByName(s_hbcpMoves[4]);
+  if (!AutoTest_ExpectTrue(target && !Entity_IsFrozen(dummy), "HBCP fresh dummy", reason, size))
+    return AUTOTEST_FAIL;
+  float hp = target->health;
+  if (!AutoTest_HbcpCast(4, reason, size)) return AUTOTEST_FAIL;
+  UpdateSkillManager(.4f, target->position, .35f); // Telegraph visible, seal still open.
+  if (!AutoTest_ExpectTrue(Skill_HasActiveInstance(seal, caster), "Seal missing before interrupt", reason, size))
+    return AUTOTEST_FAIL;
+  AbortSkill(seal, caster);
+  if (!AutoTest_ExpectTrue(!Skill_HasActiveInstance(seal, caster), "Seal still active after abort", reason, size))
+    return AUTOTEST_FAIL;
+  UpdateSkillManager(.65f, target->position, .35f);
+  if (!AutoTest_ExpectTrue(target->health == hp, "Interrupted seal damaged the dummy", reason, size) ||
+      !AutoTest_ExpectTrue(!Entity_IsFrozen(dummy), "Interrupted seal froze the dummy", reason, size))
+    return AUTOTEST_FAIL;
+
+  SkillManager_SetFreeCast(true);
+  bool replay = AutoTest_HbcpCast(0, reason, size);
+  SkillManager_SetFreeCast(false);
+  if (!replay) return AUTOTEST_FAIL;
+  UpdateSkillManager(.4f, target->position, .35f);
+  if (!AutoTest_ExpectTrue(target->health == hp && Entity_GetSpeedMult(dummy) == 1.0f,
+                           "Client replay damaged or slowed the dummy", reason, size)) return AUTOTEST_FAIL;
+  AbortSkill(Skill_GetIndexByName(s_hbcpMoves[0]), caster);
+
+  if (!AutoTest_HbcpCast(2, reason, size)) return AUTOTEST_FAIL;
+  UpdateSkillManager(.4f, target->position, .35f);
+  UpdateSkillManager(.6f, target->position, .35f); // Cross the entire wave in one late frame.
+  if (!AutoTest_ExpectTrue(target->health < hp, "Late wave skipped the dummy", reason, size))
+    return AUTOTEST_FAIL;
+  HanBangChuongPhap_ResetState();
+  return AUTOTEST_PASS;
+}
+
+static AutoTestResult AutoTest_HanBangCapture(int frame, char *reason, int size)
+{
+  static int slot, elapsed, release;
+  static bool record, daylight;
+  if (frame == 0) {
+    const char *day = getenv("WUXING_HBCP_DAYLIGHT");
+    daylight = day && !strcmp(day, "1");
+    if (daylight && !strcmp(MapManager_GetName(MapManager_GetActiveIndex()), "DEFAULT_ARENA")) {
+      for (int i = 0; i < MapManager_GetCount(); ++i) {
+        if (strcmp(MapManager_GetName(i), "SONG_QUAO")) continue;
+        MapManager_SetActiveIndex(i);
+        break;
+      }
+    }
+    if (!AutoTest_WaterSetup(s_hbcpMoves, reason, size, daylight)) return AUTOTEST_FAIL;
+    if (daylight) {
+      Environment_SetTimeOfDaySpeed(0);
+      Environment_SetTimeOfDay(.36f);
+      Vector3 origin = MapManager_GetActiveSpawnPoint();
+      Entity_SetArenaBounds(origin, 18.0f);
+      s_player->position = origin;
+      Entity_SetPosition(s_player->agentId, origin);
+      TraceLog(LOG_INFO, "HBCP daylight %s at %.2f %.2f %.2f",
+               MapManager_GetName(MapManager_GetActiveIndex()), origin.x, origin.y, origin.z);
+    }
+    const char *video = getenv("WUXING_HBCP_VIDEO");
+    record = video && !strcmp(video, "1");
+    const char *path = daylight ? "autotest_output/han_bang_chuong_phap_day.mp4"
+                                : "autotest_output/han_bang_chuong_phap.mp4";
+    if (record && !VFXRecorder_Start(path, 60)) {
+      snprintf(reason, (size_t)size, "HBCP video recorder unavailable");
+      return AUTOTEST_FAIL;
+    }
+    slot = elapsed = 0;
+    return AUTOTEST_RUNNING;
+  }
+  const char *name = s_hbcpMoves[slot];
+  if (elapsed == 0) {
+    const VoHocSkillDef *def = VoHoc_FindByName(name);
+    if (!def || !AutoTest_HbcpCast(slot, reason, size)) {
+      if (record) VFXRecorder_Stop();
+      if (!def) snprintf(reason, (size_t)size, "%s missing from codex", name);
+      return AUTOTEST_FAIL;
+    }
+    static const float fov[] = {22, 27, 42, 34, 44, 22, 35};
+    camera.fovy = fov[slot];
+    release = (int)roundf(60 * def->castSecs);
+  }
+  int gather = release * 2 / 3, impact = release + (slot == 2 ? 22 : 8);
+  if (elapsed == gather || elapsed == release || elapsed == impact || elapsed == impact + 22) {
+    Matrix bone;
+    if (elapsed == gather && (!HanBangChuongPhap_IsActive(s_player->agentId) ||
+        !s_player->anim.oneShotActive ||
+        !CharacterModel_GetBoneTransform("mixamorig:RightHand", &s_player->anim, &bone) ||
+        !CharacterModel_GetBoneTransform("mixamorig:LeftHand", &s_player->anim, &bone))) {
+      if (record) VFXRecorder_Stop();
+      snprintf(reason, (size_t)size, "%s inactive or missing hand sockets", name);
+      return AUTOTEST_FAIL;
+    }
+    char label[80];
+    snprintf(label, sizeof(label), "%s%s_%s", name, daylight ? "_day" : "",
+             elapsed == gather ? "gather" : elapsed == release ? "release" :
+             elapsed == impact ? "impact" : "settle");
+    AutoTest_SaveScreenshot(label);
+  }
+  if (++elapsed <= impact + 72) return AUTOTEST_RUNNING;
+  elapsed = 0;
+  if (++slot < AGENT_SKILL_SLOTS) return AUTOTEST_RUNNING;
+  if (record && !VFXRecorder_Stop()) {
+    snprintf(reason, (size_t)size, "HBCP video export failed");
+    return AUTOTEST_FAIL;
+  }
+  return AUTOTEST_PASS;
+}
+
 void AutoTestCases_Register(PlayerEntity *player)
 {
   s_player = player;
@@ -3211,7 +3443,10 @@ void AutoTestCases_Register(PlayerEntity *player)
   Tvkp_RegisterSelfTest();
   AutoTest_Register("ngu_hanh_quyen_combat", AutoTest_NguHanhCombat, 1);
   AutoTest_Register("trieu_vu_quyen_combat", AutoTest_TrieuVuCombat, 1);
+  AutoTest_Register("han_bang_chuong_phap_combat", AutoTest_HanBangCombat, 1);
   const char *only = getenv("WUXING_AUTOTEST_CASE");
+  if (only && strcmp(only, "han_bang_chuong_phap_capture") == 0)
+    AutoTest_Register(only, AutoTest_HanBangCapture, 1100);
   if (only && strcmp(only, "hai_trieu_rear") == 0)
     AutoTest_Register(only, AutoTest_HaiTrieuRear, 200);
   if (only && strcmp(only, "trieu_vu_quyen_capture") == 0)

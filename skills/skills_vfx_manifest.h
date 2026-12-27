@@ -322,6 +322,48 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "KMKP_THU_PHONG_BO", 0, {
     }},
+    { "HBCP_BANG_HA_HOP_AN", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_BAO_NGUYET", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_DIEM_SUONG", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_HAN_LUU_SONG_CHUONG", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_HOI_PHONG_NHIEP_TUYET", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_PHAT_TUYET", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
+    { "HBCP_TUYET_TAN_HOI_XUAN", 4, {
+        { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
+        { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
+        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
+        { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+    }},
 };
 
 static inline const SkillVfxManifestEntry *SkillVfxManifest_Find(const char *skillName) {

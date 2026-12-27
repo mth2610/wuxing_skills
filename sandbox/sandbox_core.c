@@ -5,6 +5,7 @@
 #include "skills/earth/tho_thien_cong_phu/tho_thien_cong_phu.h"
 #include "skills/taiji/ngu_hanh_quyen/ngu_hanh_quyen.h"
 #include "skills/water/trieu_vu_quyen/trieu_vu_quyen.h"
+#include "skills/water/han_bang_chuong_phap/han_bang_chuong_phap.h"
 #include "skills/metal/thap_hoan_vu_dieu/thap_hoan_vu_dieu.h"
 #include "core/composition/visual_composer.h"
 #include "environment/environment_system.h"
@@ -263,7 +264,8 @@ static float g_playerModelYaw = 0.0f;
 
 static bool Sandbox_IsUnarmedCast(int agentId) {
     return Ttcp_IsActive(agentId) || NguHanhQuyen_IsActive(agentId) ||
-           TrieuVuQuyen_IsActive(agentId) || Thvd_ShouldWearRings(agentId);
+           TrieuVuQuyen_IsActive(agentId) || HanBangChuongPhap_IsActive(agentId) ||
+           Thvd_ShouldWearRings(agentId);
 }
 
 static bool Sandbox_IsThvdSelected(const UIPanelState *uiState) {

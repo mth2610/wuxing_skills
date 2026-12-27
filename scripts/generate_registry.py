@@ -125,6 +125,8 @@ def main():
         (r"VFX_ComposeDragonSlam\b",             "DragonSlam",              "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeIceCrystal",               "IceCrystal",              "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_DrawIceCrystalBurst\b",           "IceCrystalBurst",         "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeSurfaceFreeze",           "SurfaceFreeze",           "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeGranularSand",            "GranularSand",            "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_FreezePatch_Spawn\b",             "FreezePatch",             "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_FrostEcho_Spawn\b",               "FrostEcho",               "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_IceSwordArray_Spawn\b",           "IceSwordArray",           "SKILL_VFX_CAT_COMPOSITION"),
@@ -187,6 +189,9 @@ def main():
         # School wrappers delegate the entire water draw to the shared file.
         if "TVQ_SKILL_CALLBACKS(" in src:
             with open(os.path.join(dir_path, "..", "trieu_vu_quyen.c"), encoding="utf-8") as shared:
+                src += "\n" + shared.read()
+        if "HBCP_SKILL_CALLBACKS(" in src:
+            with open(os.path.join(dir_path, "..", "han_bang_chuong_phap.c"), encoding="utf-8") as shared:
                 src += "\n" + shared.read()
         found = []
         seen = set()
