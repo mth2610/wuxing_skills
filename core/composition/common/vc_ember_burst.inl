@@ -8,8 +8,8 @@
 
 #include "core/vfx_light.h"
 
-#define EMBER_BURST_MIN_COUNT 30
-#define EMBER_BURST_MAX_COUNT 60
+#define EMBER_BURST_MIN_COUNT 42
+#define EMBER_BURST_MAX_COUNT 84
 #define EMBER_BURST_CONE_RAD 1.15f
 #define EMBER_BURST_BOUNCE 0.35f
 #define EMBER_BURST_SECONDARIES 1
@@ -18,9 +18,10 @@ static ForceField s_emberBurstField;
 static bool s_emberBurstReady = false;
 static const ParticleDynamicsProfile s_emberBurstDynamics = {
     /* Effective 0.25 kg carrier: a compact VFX unit, not literal ash mass.
-     * It converts an authored N*s launch impulse into a short 4-8 m/s arc. */
+     * It converts an authored N*s launch impulse into a short 4-8 m/s arc
+     * while remaining responsive to nearby dragon/wind motion fields. */
     .inverseMassKg = 4.0f, .gravityScale = 1.0f, .linearDragPerSecond = 3.2f,
-    .terminalSpeedMps = 7.0f, .windCouplingHz = 1.0f, .windSusceptibility = 0.12f,
+    .terminalSpeedMps = 12.0f, .windCouplingHz = 5.5f, .windSusceptibility = 0.85f,
 };
 
 // Short hot fragment shed on bounce. Static storage: the particle system keeps
@@ -38,15 +39,15 @@ static void EmberBurst_Init(void)
         .noiseScale = 2.0f,
     });
     s_emberBurstSecondary = (ParticleConfig){
-        .radius = 0.006f,
-        .lifetime = 0.25f,
-        .colorStart = (Color){255, 220, 110, 255},
-        .colorEnd = (Color){230, 85, 15, 0},
+        .radius = 0.022f,
+        .lifetime = 0.28f,
+        .colorStart = (Color){242, 178, 56, 210},
+        .colorEnd = (Color){195, 64, 10, 0},
         .physics.collisionEnabled = false,
         .render.texture = ParticleSystem_SparkCapsuleSprite(),
         .render.blendMode = VFX_BLEND_PREMULTIPLIED,
         .render.unlit = 1,
-        .render.emissiveBoost = 4.0f,
+        .render.emissiveBoost = 1.70f,
         .render.stretchStrength = 0.08f,
         .render.stretchMinSpeed = 0.5f,
         .render.facingMode = VFX_FACING_VELOCITY,
@@ -80,7 +81,7 @@ void VFX_ComposeEmberBurst(Vector3 pos, Vector3 normal,
                                         Random01(), Random01());
         float speed = Math_Mix(4.0f, 8.0f, Random01()) * scale;
         Vector3 velocity = Vector3Scale(dir, speed);
-        float radius = Math_Mix(0.018f, 0.028f, Random01()) * scale;
+        float radius = Math_Mix(0.036f, 0.074f, Random01()) * scale;
         float lifetime = Math_Mix(0.65f, 1.20f, Random01());
 
         ParticleConfig body = (ParticleConfig){
@@ -89,11 +90,13 @@ void VFX_ComposeEmberBurst(Vector3 pos, Vector3 normal,
             .radius = radius,
             .lifetime = lifetime,
             .forceField = &s_emberBurstField,
-            .windInfluence = 0.12f,
+            .windInfluence = 0.85f,
             .physics.dynamics = &s_emberBurstDynamics,
             .physics.initialImpulseNs = Vector3Scale(velocity, 0.25f),
-            .colorStart = (Color){255, 215, 95, 255},
-            .colorEnd = (Color){225, 75, 12, 0},
+            .physics.spatialMotionOnly = true,
+            .physics.receiveMotionFields = true,
+            .colorStart = (Color){246, 182, 54, 225},
+            .colorEnd = (Color){205, 68, 12, 0},
             .physics.collisionEnabled = true,
             .physics.collisionElasticity = EMBER_BURST_BOUNCE,
             .physics.collisionFloorY = pos.y,
@@ -103,7 +106,7 @@ void VFX_ComposeEmberBurst(Vector3 pos, Vector3 normal,
             .render.blendMode = VFX_BLEND_PREMULTIPLIED,
             .render.unlit = 1,
             .render.contrastProfile = VFX_CONTRAST_FIRE,
-            .render.emissiveBoost = 4.5f,
+            .render.emissiveBoost = 1.95f,
             .render.stretchStrength = 0.10f,
             .render.stretchMinSpeed = 1.0f,
             .render.facingMode = VFX_FACING_VELOCITY,

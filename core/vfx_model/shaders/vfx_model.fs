@@ -75,12 +75,14 @@ void main() {
 
     if (u_style == 1) {
         // QI_SPIRIT: Gaseous / Vaporous Celestial Qi Dragon ("Khí Hóa").
-        // Truly hollow see-through mist interior -> thin swirling Qi silk threads
-        // & sparkling golden motes -> blazing thin wispy Fresnel energy outline.
+        // 3-tier chromatic energy hierarchy matching volumetric raymarch VFX:
+        //   Tier 1: Burnished deep-gold vapor body (preserves sculpted colDiffuse + darkens bright bg)
+        //   Tier 2: Vivid luminous Imperial Gold silk threads & aura corona (u_glowColor)
+        //   Tier 3: Selective warm cream-gold Fresnel crest, pin-point sparkles & dissolve edge
         float faceWeight = gl_FrontFacing ? 1.0 : 0.20;
         float rim        = pow(1.0 - ndv, 2.85);
         float thinRim    = smoothstep(0.14, 0.92, rim);
-        float coreRim    = smoothstep(0.48, 0.96, rim + edgeGlow * 0.65);
+        float coreRim    = smoothstep(0.52, 0.96, rim + edgeGlow * 0.65);
 
         // Head stays slightly more coherent for iconic silhouette; tail dissolves into mist
         float headMask   = 1.0 - smoothstep(0.05, 0.24, fragSpineT);
@@ -101,33 +103,35 @@ void main() {
         float qiThread   = pow(clamp(1.0 - abs(silkField * 2.0 - 1.0), 0.0, 1.0), 4.6);
         float qiSparkle  = smoothstep(0.89, 0.985, silkField) * (0.40 + 0.60 * vaporWisp);
 
-        // Gaseous hollow density: center is translucent vapor (0.04..0.16) so
-        // ground/character shows right through; only rim + silk threads condense.
-        float wispMod    = mix(0.25, 1.0, vaporWisp);
-        float rimShell   = thinRim * mix(0.42, 1.15, vaporWisp);
-        float interior   = (0.04 + 0.34 * qiThread + 0.10 * vaporWisp + 0.14 * headMask) * (1.0 - thinRim);
+        // Gaseous hollow density: center is translucent vapor so ground/character
+        // shows through while sculpted golden body & rim stay crisp on dark and bright bg.
+        float wispMod    = mix(0.28, 1.0, vaporWisp);
+        float rimShell   = thinRim * mix(0.45, 1.12, vaporWisp);
+        float interior   = (0.08 + 0.36 * qiThread + 0.14 * vaporWisp + 0.20 * headMask) * (1.0 - thinRim);
         float gasDensity = clamp((interior + rimShell * 0.92 + edgeGlow * 0.90) * tailVapor * faceWeight, 0.0, 1.0);
 
-        vec3 vaporTint   = mix(colDiffuse.rgb, u_glowColor, 0.65);
-        vec3 mysticCore  = vaporTint * (0.28 + 0.55 * qiThread + 0.25 * headMask);
-        float coverage   = clamp(u_opacity * gasDensity * 0.64 * texel.a * colDiffuse.a, 0.0, 0.72);
+        // Preserve sculpted deep bronze-gold colDiffuse (scales, skin, mane) for chromatic
+        // richness on dark plates AND genuine bright-background attenuation (darken%).
+        vec3 vaporTint   = mix(colDiffuse.rgb, u_glowColor, 0.24);
+        vec3 mysticCore  = vaporTint * (0.38 + 0.45 * qiThread + 0.26 * headMask);
+        float coverage   = clamp(u_opacity * gasDensity * 0.72 * texel.a * colDiffuse.a, 0.0, 0.78);
 
-        // Keep interior emission low so premultiplied additive doesn't blow out
-        // the hollow center into solid yellow; concentrate HDR strictly in rim,
-        // thin Qi threads, and pin-point sparkles.
-        float interiorE  = (0.03 * vaporWisp + 0.58 * qiThread * wispMod + 0.22 * headMask * wispMod) * (1.0 - thinRim);
-        float rimE       = rimShell * 1.75 + qiSparkle * 1.85 + edgeGlow * 1.50;
-        float energyMask = clamp((interiorE + rimE) * tailVapor * faceWeight, 0.0, 2.6);
+        // Controlled emission budget keeps the dragon commanding as the brightest Hero
+        // focal point in molten Imperial Gold, with crisp cream-gold Fresnel crest & sparkles.
+        float interiorE  = (0.05 * vaporWisp + 0.48 * qiThread * wispMod + 0.22 * headMask * wispMod) * (1.0 - thinRim);
+        float rimE       = rimShell * 1.30 + qiSparkle * 1.55 + edgeGlow * 1.35;
+        float energyMask = clamp((interiorE + rimE) * tailVapor * faceWeight, 0.0, 1.85);
 
-        vec3 coronaCol   = mix(vaporTint, u_glowColor, 0.84);
-        vec3 whiteHot    = mix(u_glowColor, vec3(1.0, 0.99, 0.92), 0.86);
-        float hotMix     = clamp(coreRim * 0.88 + qiThread * 0.55 + qiSparkle * 0.90, 0.0, 1.0);
-        vec3 lineCol     = mix(coronaCol, whiteHot, hotMix);
+        vec3 coronaCol   = mix(vaporTint, u_glowColor, 0.78);
+        vec3 hotCol      = mix(u_glowColor, vec3(1.0, 0.96, 0.76), 0.58);
+        float hotMix     = clamp(coreRim * coreRim * 0.68 + qiSparkle * 0.85 + edgeGlow * 0.72 + qiThread * qiThread * 0.20, 0.0, 1.0);
+        vec3 lineCol     = mix(coronaCol, hotCol, hotMix);
         float qiPulse    = 0.92 + 0.08 * sin(u_time * 3.8 - fragSpineT * 6.0);
-        vec3 safeGlow    = VFX_TonemapSafeEmission(lineCol, max(u_glowIntensity, 2.5) * 1.45 * qiPulse, energyMask);
+        float effGain    = clamp(u_glowIntensity, 0.6, 3.2) * 0.86 * qiPulse;
+        vec3 safeGlow    = VFX_TonemapSafeEmission(lineCol, effGain, energyMask);
 
         vec4 res = VFX_ResolvePremultiplied(mysticCore, 1.0, coverage, safeGlow, 1.0, 1.0);
-        res.a = min(res.a, clamp(gasDensity * 0.82 + coreRim * 0.14, 0.0, 0.86));
+        res.a = min(res.a, clamp(gasDensity * 0.84 + coreRim * 0.12, 0.0, 0.88));
         finalColor = res;
         return;
     }

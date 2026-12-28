@@ -5,6 +5,7 @@
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
 #include "core/vfx_model/vfx_model.h"
+#include "core/vfx_light.h"
 #include "core/time_fx.h"
 #include "maps/map_manager.h"
 #include "entities/entities.h"
@@ -18,26 +19,31 @@
 #define PI 3.1415926535f
 #endif
 
-#define MAX_LCVD_INST    3
-#define LCVD_SPINE_BONES 24
-#define LCVD_BASE_SCALE  0.34f
-#define LCVD_SPEED_MPS   17.5f
-#define LCVD_DISSOLVE    0.34f
-#define LCVD_HIT_RADIUS  2.10f
+#define MAX_LCVD_INST     3
+#define LCVD_SPINE_BONES  24
+#define LCVD_BASE_SCALE   0.36f
+#define LCVD_WINDUP_SECS  0.10f
+#define LCVD_SPEED_MPS    18.5f
+#define LCVD_DISSOLVE     0.32f
+#define LCVD_HIT_RADIUS   2.10f
+#define LCVD_SPARK_PERIOD 0.034f
 
 typedef struct {
     bool                active;
+    bool                launched;
     bool                impacted;
     int                 ownerAgentId;
     int                 modelHandles[2];
-    int                 ribbonHandles[2];
-    Matrix              ribbonXforms[2];
+    MotionFieldHandle   wakeHandles[2];
     VFX_DragonCurveSpec curves[2];
+    Vector3             origin;
+    Vector3             prevHeadPos[2];
     float               targetRange;
     float               flightSecs;
     float               headArc;
     float               elapsed;
     float               impactTime;
+    float               sparkTimer;
     float               damage;
     float               sizeScale;
 } LongChienInst;
@@ -52,7 +58,7 @@ static void ReleaseLongChien(LongChienInst *inst)
     if (!inst) return;
     for (int j = 0; j < 2; j++) {
         if (inst->modelHandles[j] >= 0) { VFXModel_Kill(inst->modelHandles[j]); inst->modelHandles[j] = -1; }
-        if (inst->ribbonHandles[j] >= 0) { VFX_KillTrail(inst->ribbonHandles[j]); inst->ribbonHandles[j] = -1; }
+        VFX_DragonQi_EndMotionWake(&inst->wakeHandles[j], true);
     }
     inst->active = false;
 }
@@ -80,7 +86,6 @@ void InitGltbcLongChienVuDaSkill(int screenWidth, int screenHeight)
     for (int i = 0; i < MAX_LCVD_INST; i++) {
         s_inst[i].active = false;
         s_inst[i].modelHandles[0] = s_inst[i].modelHandles[1] = -1;
-        s_inst[i].ribbonHandles[0] = s_inst[i].ribbonHandles[1] = -1;
     }
     (void)VFX_DragonQi_GetAsset();
 
@@ -123,22 +128,22 @@ void CastGltbcLongChienVuDaSkill(int agentId, Vector3 startPos, Vector3 target, 
     origin.y = gY + 1.25f;
 
     float targetRange = Clamp(d - 0.9f, 4.0f, 11.5f);
-    float flightSecs  = targetRange / LCVD_SPEED_MPS;
+    float flightSecs  = fmaxf((targetRange - 0.85f) / LCVD_SPEED_MPS, 0.16f);
 
     LongChienInst *inst = &s_inst[slot];
     *inst = (LongChienInst){ 0 };
     inst->active       = true;
     inst->ownerAgentId = agentId;
     inst->modelHandles[0] = inst->modelHandles[1] = -1;
-    inst->ribbonHandles[0] = inst->ribbonHandles[1] = -1;
+    inst->origin       = origin;
     inst->targetRange  = targetRange;
     inst->flightSecs   = flightSecs;
-    inst->headArc      = 0.5f;
+    inst->headArc      = 0.35f;
     inst->damage       = baseDmg * lvlMult;
     inst->sizeScale    = scale;
 
-    Color flameBody = (Color){ 228, 192, 86, 255 };
-    Color flameGlow = (Color){ 255, 242, 166, 255 };
+    Color flameBody = (Color){ 242, 188, 62, 255 }; // lint: allow-color
+    Color flameGlow = (Color){ 250, 190, 42, 255 }; // lint: allow-color
     int asset = VFX_DragonQi_GetAsset();
 
     for (int j = 0; j < 2; j++) {
@@ -159,27 +164,33 @@ void CastGltbcLongChienVuDaSkill(int agentId, Vector3 startPos, Vector3 target, 
             mp.position      = origin;
             mp.scale         = LCVD_BASE_SCALE * scale;
             mp.loop          = true;
-            mp.lifetime      = flightSecs + LCVD_DISSOLVE + 0.15f;
-            mp.fadeInTime    = 0.08f;
+            mp.lifetime      = LCVD_WINDUP_SECS + flightSecs + LCVD_DISSOLVE + 0.15f;
+            mp.fadeInTime    = 0.06f;
             mp.fadeOutTime   = LCVD_DISSOLVE;
             mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
             mp.tint          = flameBody;
             mp.glowColor     = flameGlow;
-            mp.glowIntensity = 3.10f;
-            mp.opacity       = 0.80f;
+            mp.glowIntensity = 2.20f;
+            mp.opacity       = 0.84f;
             inst->modelHandles[j] = VFXModel_Spawn(asset, &mp);
             if (inst->modelHandles[j] >= 0) {
+                VFXModel_SetSpineReveal(inst->modelHandles[j], 0.0f, (j == 0) ? 0.22f : 0.12f);
                 VFXModel_SetSpinePathOverride(inst->modelHandles[j], LCVD_SPINE_BONES,
                                               inst->headArc, LCVD_BASE_SCALE * scale,
-                                              1.7f, 0.45f, VFX_DragonCurve_Evaluate, &inst->curves[j]);
+                                              1.7f, 0.36f, VFX_DragonCurve_Evaluate, &inst->curves[j]);
             }
         }
-        inst->ribbonXforms[j]  = MatrixTranslate(origin.x, origin.y, origin.z);
-        inst->ribbonHandles[j] = VFX_ComposeTrail(&inst->ribbonXforms[j], VC_MAT_HOLY,
-                                                  0.12f * scale, 0.35f, TRAIL_PRESET_DRAGON);
+        /* Counter-swirling twin helical MotionWake fields whip sparks into a double vortex */
+        inst->prevHeadPos[j] = VFX_DragonCurve_Evaluate(inst->headArc, &inst->curves[j]);
+        inst->wakeHandles[j] = VFX_DragonQi_CreateMotionWake(2.1f * scale,
+                                                             LCVD_WINDUP_SECS + flightSecs + 0.12f,
+                                                             0.85f, (j == 0) ? 9.0f : -9.0f);
+        VFX_DragonQi_UpdateMotionWake(inst->wakeHandles[j], inst->prevHeadPos[j],
+                                      Vector3Scale(dir, LCVD_SPEED_MPS * 0.45f));
     }
 
-    VFX_ComposePalmPrint(origin, dir, 1.30f * scale, 0.25f);
+    VFX_DragonQi_EmitWakeSparks(origin, dir, 0.95f * scale, 10);
+    VFXLight_Spawn(origin, (Color){ 255, 212, 92, 255 }, 2.4f * scale, LCVD_WINDUP_SECS, VFX_PRIORITY_HIGH_ULTIMATE); // lint: allow-color
     PlayCastSound(EFFECT_PRESET_FIRE_EXPLOSION);
 }
 
@@ -194,31 +205,65 @@ void UpdateGltbcLongChienVuDaSkill(float dt, Vector3 enemyPos, float enemyRadius
 
         inst->elapsed += dt;
         float revStart = 0.0f;
-        if (!inst->impacted) {
-            float ft = Clamp(inst->elapsed / fmaxf(inst->flightSecs, 0.05f), 0.0f, 1.0f);
-            inst->headArc = 0.5f + (inst->targetRange - 0.5f) * (0.75f * ft + 0.25f * ft * ft);
+        float revEnd0  = 1.0f;
+        float revEnd1  = 1.0f;
+
+        if (!inst->launched) {
+            float w = Clamp(inst->elapsed / LCVD_WINDUP_SECS, 0.0f, 1.0f);
+            inst->headArc = 0.35f + 0.50f * (w * w);
+            revEnd0 = Clamp(0.22f + 0.78f * w, 0.22f, 1.0f);
+            revEnd1 = Clamp(0.12f + 0.88f * Clamp((inst->elapsed - 0.03f) / (LCVD_WINDUP_SECS - 0.03f), 0.0f, 1.0f), 0.12f, 1.0f);
+            if (inst->elapsed >= LCVD_WINDUP_SECS) {
+                inst->launched = true;
+                /* Exact release frame: twin-dragon launch ember burst */
+                VFX_DragonQi_EmitWakeSparks(inst->origin, inst->curves[0].dir, 1.05f * inst->sizeScale, 14);
+            }
+        } else if (!inst->impacted) {
+            float ft = Clamp((inst->elapsed - LCVD_WINDUP_SECS) / fmaxf(inst->flightSecs, 0.05f), 0.0f, 1.0f);
+            inst->headArc = 0.85f + (inst->targetRange - 0.85f) * (0.76f * ft + 0.24f * ft * ft);
         } else {
             float pt = Clamp((inst->elapsed - inst->impactTime) / LCVD_DISSOLVE, 0.0f, 1.0f);
-            inst->headArc = inst->curves[0].impactArc + 1.8f * pt;
+            float inv = 1.0f - pt;
+            inst->headArc = inst->curves[0].impactArc + 1.9f * (1.0f - inv * inv);
             revStart = pt;
         }
 
         Vector3 centerHead = { 0 };
+        Vector3 headPos[2];
+        Vector3 headVel[2];
         for (int j = 0; j < 2; j++) {
+            float arcJ = inst->headArc - ((j == 1) ? 0.35f : 0.0f);
+            float revEndJ = (j == 0) ? revEnd0 : revEnd1;
             if (inst->modelHandles[j] >= 0) {
-                VFXModel_SetSpineReveal(inst->modelHandles[j], revStart, 1.0f);
+                VFXModel_SetSpineReveal(inst->modelHandles[j], revStart, revEndJ);
                 VFXModel_SetSpinePathOverride(inst->modelHandles[j], LCVD_SPINE_BONES,
-                                              inst->headArc, LCVD_BASE_SCALE * inst->sizeScale,
-                                              1.7f, inst->impacted ? 0.68f : 0.45f,
+                                              arcJ, LCVD_BASE_SCALE * inst->sizeScale,
+                                              1.7f, inst->impacted ? 0.70f : 0.46f,
                                               VFX_DragonCurve_Evaluate, &inst->curves[j]);
             }
-            Vector3 hp = VFX_DragonCurve_Evaluate(inst->headArc, &inst->curves[j]);
-            if (inst->modelHandles[j] >= 0) VFXModel_GetBoneWorldPos(inst->modelHandles[j], "head", &hp, NULL);
-            inst->ribbonXforms[j] = MatrixTranslate(hp.x, hp.y, hp.z);
-            centerHead = Vector3Add(centerHead, Vector3Scale(hp, 0.5f));
+            headPos[j] = VFX_DragonCurve_Evaluate(arcJ, &inst->curves[j]);
+            if (inst->modelHandles[j] >= 0) VFXModel_GetBoneWorldPos(inst->modelHandles[j], "head", &headPos[j], NULL);
+            headVel[j] = (dt > 1e-4f)
+                ? Vector3Scale(Vector3Subtract(headPos[j], inst->prevHeadPos[j]), 1.0f / dt)
+                : Vector3Scale(inst->curves[j].dir, LCVD_SPEED_MPS);
+            if (!inst->impacted) {
+                VFX_DragonQi_UpdateMotionWake(inst->wakeHandles[j], headPos[j], headVel[j]);
+                inst->prevHeadPos[j] = headPos[j];
+            }
+            centerHead = Vector3Add(centerHead, Vector3Scale(headPos[j], 0.5f));
         }
 
-        if (!inst->impacted) {
+        if (inst->launched && !inst->impacted) {
+            inst->sparkTimer += dt;
+            if (inst->sparkTimer >= LCVD_SPARK_PERIOD) {
+                inst->sparkTimer = 0.0f;
+                Vector3 trail0 = VFX_DragonCurve_Evaluate(fmaxf(inst->headArc - 1.4f * inst->sizeScale, 0.0f), &inst->curves[0]);
+                Vector3 trail1 = VFX_DragonCurve_Evaluate(fmaxf(inst->headArc - 1.75f * inst->sizeScale, 0.0f), &inst->curves[1]);
+                VFX_DragonQi_EmitWakeSparks(trail0, headVel[0], 0.85f * inst->sizeScale, 4);
+                VFX_DragonQi_EmitWakeSparks(trail1, headVel[1], 0.85f * inst->sizeScale, 4);
+                VFXLight_Spawn(centerHead, (Color){ 255, 212, 92, 255 }, 2.7f * inst->sizeScale, 0.10f, VFX_PRIORITY_LOW); // lint: allow-color
+            }
+
             int nearIds[8];
             int nearCnt = Entity_GetNearbyTargets(centerHead, LCVD_HIT_RADIUS * inst->sizeScale, nearIds, 8);
             bool hitAny = false;
@@ -228,18 +273,15 @@ void UpdateGltbcLongChienVuDaSkill(float dt, Vector3 enemyPos, float enemyRadius
                     break;
                 }
             }
-            if (hitAny || inst->elapsed >= inst->flightSecs) {
+            if (hitAny || (inst->elapsed - LCVD_WINDUP_SECS) >= inst->flightSecs) {
                 inst->impacted = true;
                 inst->impactTime = inst->elapsed;
                 for (int j = 0; j < 2; j++) {
                     inst->curves[j].impacted  = true;
                     inst->curves[j].impactArc = inst->headArc;
-                    if (inst->ribbonHandles[j] >= 0) {
-                        VFX_KillTrail(inst->ribbonHandles[j]);
-                        inst->ribbonHandles[j] = -1;
-                    }
+                    VFX_DragonQi_EndMotionWake(&inst->wakeHandles[j], false);
                 }
-                VFX_ComposeDragonSlam(centerHead, inst->sizeScale * 0.95f, false);
+                VFX_ComposeDragonSlam(centerHead, inst->sizeScale * 1.02f, false);
 
                 int targets[12];
                 int cnt = Entity_GetNearbyTargets(centerHead, LCVD_HIT_RADIUS * inst->sizeScale, targets, 12);
@@ -253,9 +295,9 @@ void UpdateGltbcLongChienVuDaSkill(float dt, Vector3 enemyPos, float enemyRadius
                     VoHoc_ApplyDragonMark(inst->ownerAgentId, tid, 1);
                     damaged = true;
                 }
+                PlayImpactSound(EFFECT_PRESET_FIRE_EXPLOSION);
                 if (damaged) {
                     TimeFX_Hitstop(0.045f, 0.08f);
-                    PlayImpactSound(EFFECT_PRESET_FIRE_EXPLOSION);
                 }
             }
         }

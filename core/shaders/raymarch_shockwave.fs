@@ -9,7 +9,7 @@
 // High-performance 3D volumetric shockwave raymarcher supporting 4 shapes:
 //   0: GROUND_RING  — asymmetric toroidal Mach pressure lip + vortex wake + echo ring
 //   1: SPHERE_DOME  — translucent hollow 3D shock shell + torn fissures + eq belt
-//   2: MACH_CONE    — hollow directional supersonic vapor cone + 2 Mach collars
+//   2: SONIC_RINGS  — 3 staggered hollow directional Mach pressure rings + subtle slipstream
 //   3: DOUBLE_PULSE — dual counter-swirling resonant shockwave rings
 //
 // Register-lean design:
@@ -30,7 +30,7 @@ uniform vec4 u_phaseParams;       // x: phaseT [0..1], y: frameIndex, z: maxStep
 uniform vec4 u_styleParams;       // x: exposure, y: smokeDensity, z: turbulence, w: refractionStrength
 uniform vec4 u_waveParams;        // x: waveR, y: ringThick, z: ringHeight, w: shapeId (0..3)
 uniform vec4 u_boundParams;       // x: outerR, y: innerHoleR, z: yMin, w: yMax
-uniform vec4 u_extraParams;       // x: secondaryR (or coneApexY), y: swirlAngle (or coneLen), z: lifeEnv, w: tanTheta (or echoLife)
+uniform vec4 u_extraParams;       // x: secondaryR (or ring1Y), y: swirlAngle (or axialSpan), z: lifeEnv, w: taperRatio (or echoLife)
 uniform vec4 u_envParams;         // x: hasScene, y: targetResX, z: targetResY, w: hasDepth
 uniform vec4 u_seedParams;        // xyz: noise phase offset, w: inlineRefractFlag
 
@@ -92,6 +92,42 @@ struct RSW_Frame {
     vec3  seedOff;
 };
 
+// Zero-tap asymmetric swept toroidal sonic pressure ring evaluator (reuses shared n1/n2 samples)
+void rsw_accumSonicRing(float rXZ, float py, float ringR, float ringY,
+                        float rScale, float weight, float warpR, float warpY,
+                        float carve, float cavity, float ridge, float n1g,
+                        RSW_Frame f,
+                        inout float energyDensity, inout float crestHeat, inout float smokeDensity)
+{
+    if (weight <= 0.01) return;
+    float dRaw = rXZ - ringR;
+    float d = dRaw + warpR * rScale;
+    // Slight swept-back Mach bow profile: outer edge sweeps backward like a supersonic shock lip
+    float bowShift = max(dRaw, 0.0) * 0.38;
+    float dy = (py - ringY) + bowShift + warpY * rScale;
+    float invScaleSq = 1.0 / max(rScale * rScale, 0.35);
+    // Sharp outer Mach rim, crisp inward drop keeping central corridor 100% hollow
+    float invRSq = ((d >= 0.0) ? f.invLeadSq : (f.invWakeSq * 1.40)) * invScaleSq;
+    // Razor-sharp forward pressure face (+y), longer feathery aerodynamic tail (-y)
+    float invYSq = ((dy >= 0.0) ? (f.invHeightSq * 2.85) : (f.invHeightSq * 0.28)) * invScaleSq;
+    float env = exp(-(d * d) * invRSq - (dy * dy) * invYSq) * weight;
+    if (env <= 0.008) return;
+
+    // Trailing tail breaks into torn aerodynamic shear streaks as dy goes negative
+    float tailBreak = (dy < 0.0) ? mix(1.0, 0.22 + 0.95 * ridge * cavity, clamp(-dy / max(f.ringHeight * 1.6, 0.15), 0.0, 1.0)) : 1.0;
+    float wakeMod = (0.34 + 0.96 * carve * (0.45 + 0.72 * cavity)) * tailBreak;
+    // Crisp incandescent leading rim strictly on the forward-outer Mach lip
+    float crestBand = exp(-(d * d) * invRSq * 3.0 - (dy * dy) * (f.invHeightSq * 3.2 * invScaleSq)) * weight;
+    float crest = crestBand * (0.42 + 1.20 * ridge) * (0.45 + 0.65 * n1g);
+
+    energyDensity += env * wakeMod * 1.55 + crest * 2.25;
+    crestHeat = max(crestHeat, crest * 1.45 + env * ridge * 0.42);
+    if (f.hasSmoke) {
+        float wakeBias = smoothstep(f.ringHeight * 0.15, -f.ringHeight * 1.25, dy);
+        smokeDensity += env * (0.22 + 0.85 * wakeBias) * cavity * 1.45;
+    }
+}
+
 // Unified low-register volumetric shockwave sampler (0 taps outside rough band, 3 textureLod inside)
 void rsw_sampleWave(vec3 p, vec2 pSwirlXZ, RSW_Frame f,
                     out vec3 outSmokeLit, out vec3 outEmission, out float outExt)
@@ -108,7 +144,6 @@ void rsw_sampleWave(vec3 p, vec2 pSwirlXZ, RSW_Frame f,
     float dr1 = 0.0;
     float dr2 = 0.0;
     float sNorm = 0.0;
-    float localThick = f.ringThick;
     bool nearPrimary = false;
     bool nearSecond = false;
     vec3 flowUVW;
@@ -126,17 +161,31 @@ void rsw_sampleWave(vec3 p, vec2 pSwirlXZ, RSW_Frame f,
         flowUVW = sp * 0.44 - sphereDir * (f.t * 1.45) + f.seedOff;
         ribUVW  = (sp * invR) * 1.18 + sp * 0.28 - sphereDir * (f.t * 0.90) + f.seedOff.yzx;
     } else if (f.shape == 2) {
-        float coneLen = max(f.swirlOrLen, 0.5);
-        float s = f.secR - p.y;
-        if (s < -0.22 || s > coneLen + 0.30) return;
-        sNorm = clamp(s / coneLen, 0.0, 1.0);
-        localThick = f.ringThick * (0.85 + 0.72 * sNorm);
-        float coneR = 0.08 + max(s, 0.0) * f.extraW;
-        dr1 = rXZ - coneR;
-        if (dr1 < -localThick * 1.85 || dr1 > localThick * 1.35) return;
-        nearPrimary = true;
-        flowUVW = vec3(pSwirlXZ * 0.54, p.y * 0.50 - f.t * 2.4) + f.seedOff;
-        ribUVW  = vec3(dirXZ * 1.25 + pSwirlXZ * 0.32, p.y * 0.92 - f.t * 3.1) + f.seedOff.yzx;
+        float y1 = f.secR;
+        float span = max(f.swirlOrLen, 0.40);
+        float y2 = y1 + span * 0.48;
+        float y3 = y1 + span;
+        float r1 = f.waveR;
+        float r3 = f.waveR * f.extraW;
+        float r2 = mix(r1, r3, 0.48);
+
+        float rPad = f.ringThick * (1.75 + 0.30 * f.turb);
+        float yPad = f.ringHeight * (2.25 + 0.35 * f.turb);
+        bool n1Hit = (abs(p.y - y1) < yPad) && (rXZ > r1 - rPad * 1.25) && (rXZ < r1 + rPad);
+        bool n2Hit = (abs(p.y - y2) < yPad * 0.92) && (rXZ > r2 - rPad * 1.15) && (rXZ < r2 + rPad * 0.92);
+        bool n3Hit = (abs(p.y - y3) < yPad * 0.85) && (rXZ > r3 - rPad * 1.10) && (rXZ < r3 + rPad * 0.85);
+
+        sNorm = clamp((p.y - (y1 - f.ringHeight * 1.35)) / (span + f.ringHeight * 1.95), 0.0, 1.0);
+        float slipR = mix(r1 * 0.98, r3 * 0.98, sNorm);
+        dr1 = rXZ - slipR;
+        bool nearSlip = (p.y > y1 - f.ringHeight * 1.55) && (p.y < y3 + f.ringHeight * 0.65) &&
+                        (abs(dr1) < f.ringThick * 0.95);
+
+        if (!n1Hit && !n2Hit && !n3Hit && !nearSlip) return;
+        nearPrimary = (n1Hit || n2Hit || n3Hit);
+        nearSecond  = nearSlip;
+        flowUVW = vec3(pSwirlXZ * 0.52, p.y * 0.56 - f.t * 2.55) + f.seedOff;
+        ribUVW  = vec3(dirXZ * 1.55 + pSwirlXZ * 0.28, p.y * 0.96 - f.t * 3.35) + f.seedOff.yzx;
     } else {
         dr1 = rXZ - f.waveR;
         nearPrimary = (dr1 > -f.ringThick * 2.30) && (dr1 < f.ringThick * 1.35);
@@ -185,28 +234,40 @@ void rsw_sampleWave(vec3 p, vec2 pSwirlXZ, RSW_Frame f,
             smokeDensity = shellEnv * innerFade * cavity * 1.45;
         }
     } else if (f.shape == 2) {
-        // MACH_CONE: Hollow supersonic vapor cone + 2 sharp Prandtl-Glauert collars + helical ribs
-        float warpR = (n1.r - 0.48) * localThick * 0.78 * f.turb;
-        float d = dr1 + warpR;
-        float sigma = (d >= 0.0) ? (localThick * 0.55) : (localThick * 1.25);
-        float wallEnv = exp(-(d * d) / max(sigma * sigma, 0.012));
-        float axialEnv = smoothstep(-0.04, 0.12, sNorm) * (1.0 - smoothstep(0.68, 1.02, sNorm));
-        float coneEnv = wallEnv * axialEnv;
-        if (coneEnv <= 0.01) return;
+        // SONIC RINGS (MACH_CONE): 3 staggered hollow Mach pressure rings + subtle outer slipstream
+        float y1 = f.secR;
+        float span = max(f.swirlOrLen, 0.40);
+        float y2 = y1 + span * 0.48;
+        float y3 = y1 + span;
+        float r1 = f.waveR;
+        float r3 = f.waveR * f.extraW;
+        float r2 = mix(r1, r3, 0.48);
 
-        float c1 = exp(-pow((sNorm - 0.22) / 0.10, 2.0));
-        float c2 = exp(-pow((sNorm - 0.58) / 0.13, 2.0)) * 0.82;
-        float collars = max(c1, c2);
-        float streaks = ridge * smoothstep(0.30, 0.84, n1.g * 0.52 + n2.g * 0.48);
+        float warpR = (n1.r - 0.48) * f.ringThick * 0.72 * f.turb;
+        float warpY = (n1.b - 0.50) * f.ringHeight * 0.58 * f.turb;
 
-        // Low diffuse wall (0.16) lets you see through the hollow cone to the far wall
-        float body = coneEnv * (0.16 + 0.58 * collars * (0.35 + 0.85 * cavity) + 0.85 * streaks);
-        float crest = exp(-(d * d) / max(localThick * localThick * 0.16, 0.008)) * axialEnv * (0.25 + 1.05 * collars) * (0.30 + 0.95 * ridge);
+        if (nearPrimary) {
+            float w1 = 1.0;
+            float w2 = smoothstep(0.03, 0.13, f.t) * 0.92;
+            float w3 = smoothstep(0.09, 0.22, f.t) * 0.78;
+            rsw_accumSonicRing(rXZ, p.y, r1, y1, 1.00, w1, warpR, warpY,
+                               carve, cavity, ridge, n1.g, f, energyDensity, crestHeat, smokeDensity);
+            rsw_accumSonicRing(rXZ, p.y, r2, y2, 0.86, w2, -warpR * 0.85, warpY * 0.85,
+                               carve, cavity, ridge, n1.g, f, energyDensity, crestHeat, smokeDensity);
+            rsw_accumSonicRing(rXZ, p.y, r3, y3, 0.72, w3, warpR * 0.70, -warpY * 0.75,
+                               carve, cavity, ridge, n1.g, f, energyDensity, crestHeat, smokeDensity);
+        }
 
-        energyDensity = body * 1.05 + crest * 1.65;
-        crestHeat = crest * 1.30 + collars * streaks * coneEnv * 0.55;
-        if (f.hasSmoke) {
-            smokeDensity = coneEnv * (0.40 + 0.60 * sNorm) * cavity * 1.35;
+        // Subtle hollow outer slipstream wisps linking the 3 rings (torn wind ribbons, no solid wall)
+        if (nearSecond) {
+            float dSlip = dr1 + warpR * 0.65;
+            float slipThick = max(f.ringThick * 0.46, 0.06);
+            float wallEnv = exp(-(dSlip * dSlip) / (slipThick * slipThick));
+            float axialEnv = smoothstep(0.0, 0.14, sNorm) * (1.0 - smoothstep(0.84, 1.0, sNorm));
+            float streak = ridge * smoothstep(0.30, 0.82, n1.g * 0.55 + n2.g * 0.45);
+            float slip = wallEnv * axialEnv * streak;
+            energyDensity += slip * 1.15;
+            crestHeat = max(crestHeat, slip * 0.65);
         }
     } else {
         // GROUND_RING (0) & DOUBLE_PULSE (3): Sculpted toroidal Mach lip + torn aerodynamic wake
@@ -350,7 +411,7 @@ void main()
         vec2 cyl  = rsw_intersectCylXZ(roW.xz, rdW.xz, outerR);
         tMin = max(0.0, max(slab.x, cyl.x));
         tMax = min(tSceneLocal, min(slab.y, cyl.y));
-        if (innerHoleR > 0.20 && shape != 2) {
+        if (innerHoleR > 0.20) {
             hole = rsw_intersectCylXZ(roW.xz, rdW.xz, innerHoleR);
             hasHole = (hole.y > tMin && hole.x < tMax);
         }
@@ -407,7 +468,9 @@ void main()
         bf.swirlOrLen      = u_extraParams.y;
         bf.lifeEnv         = u_extraParams.z;
         bf.extraW          = u_extraParams.w;
-        bf.energyExtWeight = mix(0.68, 0.92, brightBg);
+        // Thin sonic rings (shape == 2) have ~2.5x shorter ray chord than ground tori; boost
+        // optical extinction inside the thin band so bright daylight/white plates stay crisp.
+        bf.energyExtWeight = (shape == 2) ? mix(1.25, 2.35, brightBg) : mix(0.68, 0.92, brightBg);
         bf.smokeExtWeight  = 2.20 * mix(1.0, 1.08, brightBg);
         bf.smokeScatterCol = mix(u_colSecondary, u_colPrimary, 0.35);
         bf.seedOff         = u_seedParams.xyz;
@@ -417,10 +480,12 @@ void main()
         vec2 roSwirlXZ = swirlM * roW.xz;
         vec2 rdSwirlXZ = swirlM * rdW.xz;
 
-        float maxChord = (shape == 1) ? (2.0 * outerR) : min(2.0 * outerR, (yMax - yMin) * 2.4 + ringThick * 2.0);
+        float maxChord = (shape == 1) ? (2.0 * outerR)
+                       : ((shape == 2) ? min(2.0 * outerR, (yMax - yMin) * 1.35)
+                                       : min(2.0 * outerR, (yMax - yMin) * 2.4 + ringThick * 2.0));
         float baseDt = maxChord / float(steps);
         float activeLen = (tMax - tMin) - (hasHole ? max(0.0, min(tMax, hole.y) - max(tMin, hole.x)) : 0.0);
-        float minScale = (shape == 2) ? 0.52 : 0.72;
+        float minScale = (shape == 2) ? 0.50 : 0.72;
         float dt = max(activeLen / float(steps), baseDt * minScale);
         float jitter = vr_ign(gl_FragCoord.xy, frameIdx);
         float rayT = tMin + dt * jitter;

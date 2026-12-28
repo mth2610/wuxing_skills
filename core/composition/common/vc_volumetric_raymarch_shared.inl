@@ -89,13 +89,13 @@ static const VR_PaletteColors k_vrPalettes[VFX_VOL_ENERGY_PALETTE_COUNT] = {
         .smoke      = { 0.014f, 0.028f, 0.024f },
         .lightColor = { 72, 232, 152, 255 }
     },
-    // 4: GOLDEN METAL (Canh Kim) — dark iron soot, bronze-amber, molten gold, white-gold edge
+    // 4: GOLDEN METAL (Canh Kim / Hoàng Kim Long Khí) — burnished antique gold, Imperial molten gold, cream-gold core
     {
-        .core       = { 1.00f, 0.96f, 0.74f },
-        .primary    = { 0.94f, 0.66f, 0.12f },
-        .secondary  = { 0.44f, 0.22f, 0.04f },
+        .core       = { 1.00f, 0.96f, 0.76f },
+        .primary    = { 0.98f, 0.74f, 0.16f },
+        .secondary  = { 0.46f, 0.29f, 0.05f },
         .smoke      = { 0.026f, 0.024f, 0.022f },
-        .lightColor = { 255, 206, 84, 255 }
+        .lightColor = { 255, 212, 92, 255 }
     },
     // 5: EARTH MAGMA (Hậu Thổ) — basalt ash, deep umber-ochre, molten amber-red, cream-gold core
     {

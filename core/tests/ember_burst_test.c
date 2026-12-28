@@ -40,12 +40,12 @@ int main(void)
 
     CHECK(FileHas(src, "void VFX_ComposeEmberBurst(Vector3 pos, Vector3 normal,"),
           "ember burst is a reusable one-shot primary with an oriented launch hemisphere");
-    CHECK(FileHas(src, "#define EMBER_BURST_MIN_COUNT 30") &&
-          FileHas(src, "#define EMBER_BURST_MAX_COUNT 60"),
+    CHECK(FileHas(src, "#define EMBER_BURST_MIN_COUNT 42") &&
+          FileHas(src, "#define EMBER_BURST_MAX_COUNT 84"),
           "the one-shot population matches the NE_SparkDebris tier");
     CHECK(FileHas(src, "Math_Mix(4.0f, 8.0f") &&
           FileHas(src, "Math_Mix(0.65f, 1.20f") &&
-          FileHas(src, "Math_Mix(0.018f, 0.028f"),
+          FileHas(src, "Math_Mix(0.036f, 0.074f"),
           "embers use a short-range physical launch envelope");
     CHECK(FileHas(src, ".gravityScale = 1.0f") &&
           FileHas(src, ".inverseMassKg = 4.0f") &&

@@ -5,6 +5,7 @@
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
 #include "core/vfx_model/vfx_model.h"
+#include "core/vfx_light.h"
 #include "core/wind/wind_system.h"
 #include "maps/map_manager.h"
 #include "entities/entities.h"
@@ -14,19 +15,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define MAX_TLBV_INST    4
-#define TLBV_SPINE_BONES 24
-#define TLBV_BASE_SCALE  0.34f
-#define TLBV_DURATION    0.85f
+#define MAX_TLBV_INST     4
+#define TLBV_SPINE_BONES  24
+#define TLBV_BASE_SCALE   0.36f
+#define TLBV_WHIP_PEAK    0.18f /* Synced to castSecs=0.18s & hurricane_kick whip peak */
+#define TLBV_DURATION     0.78f
+#define TLBV_SPARK_PERIOD 0.034f
 
 typedef struct {
     bool                active;
+    bool                whipFired;
     int                 ownerAgentId;
     int                 modelHandle;
-    int                 ribbonHandle;
-    Matrix              ribbonXform;
+    MotionFieldHandle   wakeHandle;
     VFX_DragonCurveSpec curve;
+    Vector3             prevHeadPos;
     float               elapsed;
+    float               sparkTimer;
     float               sizeScale;
 } ThanLongInst;
 
@@ -39,7 +44,7 @@ static void ReleaseThanLong(ThanLongInst *inst)
 {
     if (!inst) return;
     if (inst->modelHandle >= 0) { VFXModel_Kill(inst->modelHandle); inst->modelHandle = -1; }
-    if (inst->ribbonHandle >= 0) { VFX_KillTrail(inst->ribbonHandle); inst->ribbonHandle = -1; }
+    VFX_DragonQi_EndMotionWake(&inst->wakeHandle, true);
     inst->active = false;
 }
 
@@ -64,9 +69,8 @@ void InitGltbcThanLongBaiViSkill(int screenWidth, int screenHeight)
     (void)screenHeight;
     VFX_Fire_Warmup();
     for (int i = 0; i < MAX_TLBV_INST; i++) {
-        s_inst[i].active       = false;
-        s_inst[i].modelHandle  = -1;
-        s_inst[i].ribbonHandle = -1;
+        s_inst[i].active      = false;
+        s_inst[i].modelHandle = -1;
     }
     (void)VFX_DragonQi_GetAsset();
 
@@ -108,7 +112,6 @@ void CastGltbcThanLongBaiViSkill(int agentId, Vector3 startPos, Vector3 target, 
     inst->active       = true;
     inst->ownerAgentId = agentId;
     inst->modelHandle  = -1;
-    inst->ribbonHandle = -1;
     inst->sizeScale    = scale;
 
     inst->curve.kind        = VFX_DRAGON_CURVE_ORBIT;
@@ -121,8 +124,8 @@ void CastGltbcThanLongBaiViSkill(int agentId, Vector3 startPos, Vector3 target, 
     inst->curve.waveSign    = 1.0f;
     inst->curve.phaseOffset = owner ? owner->facingYaw : 0.0f;
 
-    Color flameBody = (Color){ 228, 192, 86, 255 };
-    Color flameGlow = (Color){ 255, 242, 166, 255 };
+    Color flameBody = (Color){ 242, 188, 62, 255 }; // lint: allow-color
+    Color flameGlow = (Color){ 250, 190, 42, 255 }; // lint: allow-color
 
     int asset = VFX_DragonQi_GetAsset();
     if (asset >= 0) {
@@ -131,27 +134,42 @@ void CastGltbcThanLongBaiViSkill(int agentId, Vector3 startPos, Vector3 target, 
         mp.scale         = TLBV_BASE_SCALE * scale;
         mp.loop          = true;
         mp.lifetime      = TLBV_DURATION + 0.1f;
-        mp.fadeInTime    = 0.08f;
-        mp.fadeOutTime   = 0.28f;
+        mp.fadeInTime    = 0.06f;
+        mp.fadeOutTime   = 0.26f;
         mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
         mp.tint          = flameBody;
         mp.glowColor     = flameGlow;
-        mp.glowIntensity = 3.10f;
-        mp.opacity       = 0.80f;
+        mp.glowIntensity = 2.25f;
+        mp.opacity       = 0.84f;
         inst->modelHandle = VFXModel_Spawn(asset, &mp);
         if (inst->modelHandle >= 0) {
+            VFXModel_SetSpineReveal(inst->modelHandle, 0.0f, 0.15f);
             VFXModel_SetSpinePathOverride(inst->modelHandle, TLBV_SPINE_BONES,
                                           0.0f, TLBV_BASE_SCALE * scale,
-                                          1.6f, 0.40f, VFX_DragonCurve_Evaluate, &inst->curve);
+                                          1.6f, 0.36f, VFX_DragonCurve_Evaluate, &inst->curve);
         }
     }
 
-    Vector3 hp = VFX_DragonCurve_Evaluate(0.0f, &inst->curve);
-    inst->ribbonXform  = MatrixTranslate(hp.x, hp.y, hp.z);
-    inst->ribbonHandle = VFX_ComposeTrail(&inst->ribbonXform, VC_MAT_HOLY, 0.16f * scale, 0.38f, TRAIL_PRESET_DRAGON);
-    VFX_ComposePalmPrint((Vector3){ center.x, gY + 0.05f, center.z },
-                         (Vector3){ 0.0f, 1.0f, 0.0f }, 2.1f * scale, 0.35f);
-    Wind_SpawnRadialBlast(center, 2.5f * scale, 6.5f, 0.20f);
+    inst->prevHeadPos = VFX_DragonCurve_Evaluate(0.0f, &inst->curve);
+    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(2.2f * scale, TLBV_DURATION * 0.78f, 0.78f, 9.5f);
+    VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, inst->prevHeadPos, (Vector3){ 0.0f, 0.5f, 12.0f });
+
+    /* Immediate cleanse & golden protective dome */
+    {
+        VFX_RaymarchShockwaveConfig dome = VFX_RaymarchShockwave_DefaultConfig();
+        dome.position           = center;
+        dome.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+        dome.shape              = VFX_RAYMARCH_SHOCK_SPHERE_DOME;
+        dome.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+        dome.scale              = 0.66f * scale;
+        dome.duration           = 0.56f;
+        dome.exposure           = 0.98f;
+        dome.smokeDensity       = 0.0f;
+        dome.refractionStrength = 0.88f;
+        dome.maxSteps           = 20;
+        VFX_ComposeRaymarchShockwave(&dome);
+        VFX_ComposeEmberBurst(center, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 0.68f * scale, 0.55f);
+    }
     PlayCastSound(EFFECT_PRESET_FIRE_EXPLOSION);
 }
 
@@ -164,7 +182,8 @@ void UpdateGltbcThanLongBaiViSkill(float dt, Vector3 enemyPos, float enemyRadius
         ThanLongInst *inst = &s_inst[i];
         if (!inst->active) continue;
 
-        inst->elapsed += dt;
+        inst->elapsed    += dt;
+        inst->sparkTimer += dt;
         const Agent *owner = Entity_GetAgent(inst->ownerAgentId);
         if (owner) {
             float gY = MapManager_GetGroundHeightAt(owner->position.x, owner->position.z);
@@ -172,19 +191,61 @@ void UpdateGltbcThanLongBaiViSkill(float dt, Vector3 enemyPos, float enemyRadius
         }
 
         float t = Clamp(inst->elapsed / TLBV_DURATION, 0.0f, 1.0f);
-        float arc = t * 14.5f; /* Fast 360+ degree protective dragon tail whip */
+        float arc = t * 14.8f; /* Fast 360+ degree protective dragon tail whip */
+        float revEnd   = Clamp(0.15f + 0.85f * (inst->elapsed / 0.14f), 0.15f, 1.0f);
         float revStart = (t > 0.62f) ? Clamp((t - 0.62f) / 0.38f, 0.0f, 1.0f) : 0.0f;
 
         if (inst->modelHandle >= 0) {
-            VFXModel_SetSpineReveal(inst->modelHandle, revStart, 1.0f);
+            VFXModel_SetSpineReveal(inst->modelHandle, revStart, revEnd);
             VFXModel_SetSpinePathOverride(inst->modelHandle, TLBV_SPINE_BONES,
                                           arc, TLBV_BASE_SCALE * inst->sizeScale,
-                                          1.6f, 0.45f, VFX_DragonCurve_Evaluate, &inst->curve);
+                                          1.6f, 0.46f, VFX_DragonCurve_Evaluate, &inst->curve);
+        }
+
+        /* Exact hurricane_kick whip peak (0.18s): ground radial tail-whip shockwave + wind blast */
+        if (!inst->whipFired && inst->elapsed >= TLBV_WHIP_PEAK) {
+            inst->whipFired = true;
+            float gY = MapManager_GetGroundHeightAt(inst->curve.origin.x, inst->curve.origin.z);
+            Vector3 gp = { inst->curve.origin.x, gY + 0.16f, inst->curve.origin.z };
+            VFX_RaymarchShockwaveConfig whipRing = VFX_RaymarchShockwave_DefaultConfig();
+            whipRing.position           = gp;
+            whipRing.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+            whipRing.shape              = VFX_RAYMARCH_SHOCK_GROUND_RING;
+            whipRing.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+            whipRing.scale              = 0.64f * inst->sizeScale;
+            whipRing.duration           = 0.52f;
+            whipRing.exposure           = 0.94f;
+            whipRing.smokeDensity       = 0.0f;
+            whipRing.refractionStrength = 0.72f;
+            whipRing.maxSteps           = 18;
+            whipRing.enableLight        = false;
+            VFX_ComposeRaymarchShockwave(&whipRing);
+            Wind_SpawnRadialBlast(inst->curve.origin, 2.8f * inst->sizeScale, 7.5f, 0.22f);
         }
 
         Vector3 hp = VFX_DragonCurve_Evaluate(arc, &inst->curve);
-        if (inst->modelHandle >= 0) VFXModel_GetBoneWorldPos(inst->modelHandle, "head", &hp, NULL);
-        inst->ribbonXform = MatrixTranslate(hp.x, hp.y, hp.z);
+        Vector3 tp = VFX_DragonCurve_Evaluate(fmaxf(arc - 2.2f * inst->sizeScale, 0.0f), &inst->curve);
+        if (inst->modelHandle >= 0) {
+            VFXModel_GetBoneWorldPos(inst->modelHandle, "head", &hp, NULL);
+            VFXModel_GetBoneWorldPos(inst->modelHandle, "tail_06", &tp, NULL);
+        }
+        Vector3 headVel = (dt > 1e-4f)
+            ? Vector3Scale(Vector3Subtract(hp, inst->prevHeadPos), 1.0f / dt)
+            : Vector3Subtract(VFX_DragonCurve_Evaluate(arc + 0.30f, &inst->curve), hp);
+        if (revStart < 0.75f) {
+            VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, hp, headVel);
+            inst->prevHeadPos = hp;
+        } else {
+            VFX_DragonQi_EndMotionWake(&inst->wakeHandle, false);
+        }
+
+        if (inst->sparkTimer >= TLBV_SPARK_PERIOD && revStart < 0.75f) {
+            inst->sparkTimer = 0.0f;
+            Vector3 midPos = Vector3Lerp(hp, tp, 0.45f);
+            VFX_DragonQi_EmitWakeSparks(midPos, headVel, 0.86f * inst->sizeScale, 4);
+            VFX_DragonQi_EmitWakeSparks(tp, headVel, 0.82f * inst->sizeScale, 4);
+            VFXLight_Spawn(hp, (Color){ 255, 212, 92, 255 }, 2.4f * inst->sizeScale, 0.10f, VFX_PRIORITY_LOW); // lint: allow-color
+        }
 
         if (inst->elapsed >= TLBV_DURATION) ReleaseThanLong(inst);
     }

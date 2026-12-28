@@ -108,10 +108,19 @@ void main()
         float rXZ = length(sp.xz);
         float invRXZ = 1.0 / max(rXZ, 1e-4);
         nLocal = normalize(vec3(sp.x * invRXZ, sp.y * 0.35, sp.z * invRXZ));
-        float targetR = (shape == 2) ? (outerR * 0.72) : (waveR + ringThick * 0.28);
-        float dr = (rXZ - targetR) / (ringThick * 0.95);
-        float dy = (sp.y - ringHeight * 0.25) / (ringHeight * 1.15);
-        bandMask = exp(-(dr * dr + dy * dy * 0.65));
+        if (shape == 2) {
+            // Keep refraction strictly around the tapered outer sonic-ring corridor (clear hollow center)
+            float yFrac = clamp((sp.y - yMin) / max(yMax - yMin, 0.35), 0.0, 1.0);
+            float targetR = mix(waveR, waveR * 0.56, yFrac);
+            float dr = (rXZ - targetR) / (ringThick * 1.05);
+            float axialFade = smoothstep(0.0, 0.14, yFrac) * (1.0 - smoothstep(0.84, 1.0, yFrac));
+            bandMask = exp(-(dr * dr)) * axialFade;
+        } else {
+            float targetR = waveR + ringThick * 0.28;
+            float dr = (rXZ - targetR) / (ringThick * 0.95);
+            float dy = (sp.y - ringHeight * 0.25) / (ringHeight * 1.15);
+            bandMask = exp(-(dr * dr + dy * dy * 0.65));
+        }
     }
 
     if (bandMask <= 0.04) discard;

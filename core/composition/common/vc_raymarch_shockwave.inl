@@ -3,7 +3,7 @@
 // ============================================================================
 // High-performance 3D raymarched volumetric shockwave VFX for Wuxing's
 // Vulkan/GL HDR pipeline:
-//   - 4 volumetric shapes: GROUND_RING, SPHERE_DOME, MACH_CONE, DOUBLE_PULSE
+//   - 4 volumetric shapes: GROUND_RING, SPHERE_DOME, SONIC_RINGS (MACH_CONE), DOUBLE_PULSE
 //   - 6 Wuxing palettes shared with Volumetric Qi Charge / Energy Burst
 //   - Default pure-energy shockwave (smokeDensity = 0.0f; optional dust/smoke)
 //   - Half-resolution RGBA16F raymarch + crisp full-res analytic air refraction
@@ -22,7 +22,7 @@
 static const char *const k_rswShapeNames[VFX_RAYMARCH_SHOCK_SHAPE_COUNT] = {
     "GROUND RING",
     "SPHERE DOME",
-    "MACH CONE",
+    "SONIC RINGS",
     "DOUBLE PULSE"
 };
 
@@ -179,19 +179,23 @@ static void RSW_ComputeMetrics(const VFX_RaymarchShockwaveConfig *cfg, float t, 
         m->swirlOrLen = 0.25f + 1.35f * t;
         m->extraW     = 0.0f;
     } else if (shape == VFX_RAYMARCH_SHOCK_MACH_CONE) {
-        float apexY   = 0.45f + 4.10f * powf(t, 0.60f);
-        float coneLen = 1.45f + 2.15f * powf(t, 0.55f);
-        float tanTh   = 0.56f + 0.22f * t;
-        m->ringThick  = 0.18f + 0.32f * powf(t, 0.62f);
-        m->ringHeight = 0.24f + 0.28f * powf(t, 0.55f);
-        m->waveR      = 0.10f + coneLen * tanTh;
-        m->outerR     = m->waveR + m->ringThick * (1.60f + 0.35f * turb) + 0.25f;
-        m->innerHoleR = 0.0f;
-        m->yMin       = apexY - coneLen - 0.35f;
-        m->yMax       = apexY + 0.35f;
-        m->secR       = apexY;
-        m->swirlOrLen = coneLen;
-        m->extraW     = tanTh;
+        // Layered Sonic Pressure Rings + subtle outer slipstream anchored at launch origin:
+        // 3 crisp hollow rings staggered along +direction so dragons/palms/projectiles shoot
+        // cleanly through the open center without obstruction.
+        float y1 = 0.22f + 0.58f * powf(t, 0.58f);
+        float y3 = 1.62f + 1.50f * powf(t, 0.56f);
+        float r1 = 0.42f + 1.62f * powf(t, 0.52f);
+        float r3 = 0.26f + 0.88f * powf(t, 0.52f);
+        m->ringThick  = 0.13f + 0.16f * powf(t, 0.65f);
+        m->ringHeight = 0.13f + 0.14f * powf(t, 0.60f);
+        m->waveR      = r1;
+        m->outerR     = r1 + m->ringThick * (1.75f + 0.35f * turb) + 0.18f;
+        m->innerHoleR = fmaxf(0.0f, r3 - m->ringThick * (1.90f + 0.30f * turb) - 0.12f);
+        m->yMin       = y1 - m->ringHeight * (2.60f + 0.40f * turb) - 0.18f;
+        m->yMax       = y3 + m->ringHeight * (2.10f + 0.30f * turb) + 0.14f;
+        m->secR       = y1;
+        m->swirlOrLen = fmaxf(y3 - y1, 0.40f);
+        m->extraW     = Clamp(r3 / fmaxf(r1, 0.10f), 0.35f, 0.85f);
     } else if (shape == VFX_RAYMARCH_SHOCK_DOUBLE_PULSE) {
         float t2 = Clamp((t - 0.16f) / 0.84f, 0.0f, 1.0f);
         float waveR2 = 0.24f + 2.75f * powf(t2, 0.54f);

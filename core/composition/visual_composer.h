@@ -3504,7 +3504,8 @@ typedef enum {
     VFX_DRAGON_CURVE_HELIX,
     VFX_DRAGON_CURVE_RISING_ERUPT,
     VFX_DRAGON_CURVE_DIVE_SLAM,
-    VFX_DRAGON_CURVE_ORBIT
+    VFX_DRAGON_CURVE_ORBIT,
+    VFX_DRAGON_CURVE_KICK_ARC
 } VFX_DragonCurveKind;
 
 typedef struct VFX_DragonCurveSpec {
@@ -3528,6 +3529,11 @@ int     VFX_DragonQi_GetAsset(void);
 int     VFX_ComposeDragonQi(Vector3 origin, VC_MaterialId material);
 void    VFX_KillDragonQi(int handle);
 Vector3 VFX_DragonCurve_Evaluate(float s, void *userData);
+MotionFieldHandle VFX_DragonQi_CreateMotionWake(float radiusM, float emissionDurationSec,
+                                                float tailLifetimeSec, float swirlMps);
+void    VFX_DragonQi_UpdateMotionWake(MotionFieldHandle handle, Vector3 headPos, Vector3 headVel);
+void    VFX_DragonQi_EndMotionWake(MotionFieldHandle *handle, bool immediate);
+void    VFX_DragonQi_EmitWakeSparks(Vector3 pos, Vector3 velDir, float scale, int count);
 void    VFX_ComposeDragonSlam(Vector3 impactPos, float scale, bool withGroundCrack);
 void    VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float duration);
 
@@ -3967,7 +3973,7 @@ void                             VC_VolumetricEnergyBurst_Unload(void);
 typedef enum VFX_RaymarchShockwaveShape {
     VFX_RAYMARCH_SHOCK_GROUND_RING = 0, // Expanding toroidal Mach pressure ring + vortex wake & echo ring
     VFX_RAYMARCH_SHOCK_SPHERE_DOME,     // Hollow 3D expanding spherical shockwave shell + equatorial belt
-    VFX_RAYMARCH_SHOCK_MACH_CONE,       // Directional supersonic vapor cone + Prandtl-Glauert collars
+    VFX_RAYMARCH_SHOCK_MACH_CONE,       // Layered directional hollow sonic pressure rings + subtle slipstream
     VFX_RAYMARCH_SHOCK_DOUBLE_PULSE,    // Dual counter-swirling resonant shockwave rings
     VFX_RAYMARCH_SHOCK_SHAPE_COUNT
 } VFX_RaymarchShockwaveShape;

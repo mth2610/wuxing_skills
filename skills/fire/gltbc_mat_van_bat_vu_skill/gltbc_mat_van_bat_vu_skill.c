@@ -5,6 +5,7 @@
 #include "skills/vo_hoc/vo_hoc_sets.h"
 #include "core/composition/visual_composer.h"
 #include "core/vfx_model/vfx_model.h"
+#include "core/vfx_light.h"
 #include "maps/map_manager.h"
 #include "entities/entities.h"
 #include "raymath.h"
@@ -13,20 +14,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define MAX_MVBV_INST    2
-#define MVBV_SPINE_BONES 24
-#define MVBV_BASE_SCALE  0.34f
-#define MVBV_DURATION    5.0f
-#define MVBV_RADIUS      3.8f
+#define MAX_MVBV_INST      2
+#define MVBV_SPINE_BONES   24
+#define MVBV_BASE_SCALE    0.36f
+#define MVBV_DURATION      5.0f
+#define MVBV_OPEN_TIME     0.22f
+#define MVBV_DISSOLVE_SECS 0.42f
+#define MVBV_SPARK_PERIOD  0.052f
+#define MVBV_RADIUS        3.8f
 
 typedef struct {
     bool                active;
+    bool                opened;
+    bool                closing;
     int                 ownerAgentId;
     int                 modelHandle;
+    MotionFieldHandle   wakeHandle;
     VFX_DragonCurveSpec curve;
     Vector3             center;
+    Vector3             prevHeadPos;
     float               elapsed;
     float               tickTimer;
+    float               sparkTimer;
     float               sizeScale;
 } MatVanInst;
 
@@ -39,6 +48,7 @@ static void ReleaseMatVan(MatVanInst *inst)
 {
     if (!inst) return;
     if (inst->modelHandle >= 0) { VFXModel_Kill(inst->modelHandle); inst->modelHandle = -1; }
+    VFX_DragonQi_EndMotionWake(&inst->wakeHandle, true);
     inst->active = false;
 }
 
@@ -116,8 +126,8 @@ void CastGltbcMatVanBatVuSkill(int agentId, Vector3 startPos, Vector3 target, Sk
     inst->curve.waveSign    = 1.0f;
     inst->curve.phaseOffset = 0.0f;
 
-    Color flameBody = (Color){ 228, 192, 86, 255 };
-    Color flameGlow = (Color){ 255, 242, 166, 255 };
+    Color flameBody = (Color){ 242, 188, 62, 255 }; // lint: allow-color
+    Color flameGlow = (Color){ 250, 190, 42, 255 }; // lint: allow-color
 
     int asset = VFX_DragonQi_GetAsset();
     if (asset >= 0) {
@@ -126,23 +136,28 @@ void CastGltbcMatVanBatVuSkill(int agentId, Vector3 startPos, Vector3 target, Sk
         mp.scale         = MVBV_BASE_SCALE * scale;
         mp.loop          = true;
         mp.lifetime      = MVBV_DURATION + 0.15f;
-        mp.fadeInTime    = 0.25f;
-        mp.fadeOutTime   = 0.40f;
+        mp.fadeInTime    = 0.22f;
+        mp.fadeOutTime   = MVBV_DISSOLVE_SECS;
         mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
         mp.tint          = flameBody;
         mp.glowColor     = flameGlow;
-        mp.glowIntensity = 3.10f;
-        mp.opacity       = 0.80f;
+        mp.glowIntensity = 2.20f;
+        mp.opacity       = 0.84f;
         inst->modelHandle = VFXModel_Spawn(asset, &mp);
         if (inst->modelHandle >= 0) {
+            VFXModel_SetSpineReveal(inst->modelHandle, 0.0f, 0.12f);
             VFXModel_SetSpinePathOverride(inst->modelHandle, MVBV_SPINE_BONES,
                                           0.0f, MVBV_BASE_SCALE * scale,
                                           1.2f, 0.25f, VFX_DragonCurve_Evaluate, &inst->curve);
         }
     }
 
-    VFX_ComposePalmPrint((Vector3){ center.x, gY + 0.05f, center.z },
-                         (Vector3){ 0.0f, 1.0f, 0.0f }, MVBV_RADIUS * scale, 0.55f);
+    inst->prevHeadPos = VFX_DragonCurve_Evaluate(0.0f, &inst->curve);
+    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(2.4f * scale, MVBV_DURATION, 1.05f, 7.8f);
+    VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, inst->prevHeadPos, (Vector3){ 0.0f, 0.5f, 6.0f });
+
+    VFXLight_Spawn((Vector3){ center.x, gY + 1.1f, center.z },
+                   (Color){ 255, 212, 92, 255 }, 3.0f * scale, MVBV_OPEN_TIME, VFX_PRIORITY_HIGH_ULTIMATE); // lint: allow-color
     PlayCastSound(EFFECT_PRESET_FIRE_EXPLOSION);
 }
 
@@ -155,16 +170,66 @@ void UpdateGltbcMatVanBatVuSkill(float dt, Vector3 enemyPos, float enemyRadius)
         MatVanInst *inst = &s_inst[i];
         if (!inst->active) continue;
 
-        inst->elapsed   += dt;
-        inst->tickTimer += dt;
+        inst->elapsed    += dt;
+        inst->tickTimer  += dt;
+        inst->sparkTimer += dt;
 
         float arc = inst->elapsed * 7.2f; /* Steady majestic coiling orbit */
+        float revEnd = Clamp(0.12f + 0.88f * (inst->elapsed / 0.30f), 0.12f, 1.0f);
+        float revStart = (inst->elapsed > (MVBV_DURATION - MVBV_DISSOLVE_SECS))
+            ? Clamp((inst->elapsed - (MVBV_DURATION - MVBV_DISSOLVE_SECS)) / MVBV_DISSOLVE_SECS, 0.0f, 1.0f)
+            : 0.0f;
+
         if (inst->modelHandle >= 0) {
+            VFXModel_SetSpineReveal(inst->modelHandle, revStart, revEnd);
             VFXModel_SetSpinePathOverride(inst->modelHandle, MVBV_SPINE_BONES,
                                           arc, MVBV_BASE_SCALE * inst->sizeScale,
-                                          1.2f, 0.25f, VFX_DragonCurve_Evaluate, &inst->curve);
+                                          1.2f, 0.28f, VFX_DragonCurve_Evaluate, &inst->curve);
         }
 
+        /* Exact casting release peak (0.22s): grand Double-Pulse sanctuary opening */
+        if (!inst->opened && inst->elapsed >= MVBV_OPEN_TIME) {
+            inst->opened = true;
+            VFX_RaymarchShockwaveConfig zoneShock = VFX_RaymarchShockwave_DefaultConfig();
+            zoneShock.position           = (Vector3){ inst->center.x, inst->center.y + 0.16f, inst->center.z };
+            zoneShock.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+            zoneShock.shape              = VFX_RAYMARCH_SHOCK_DOUBLE_PULSE;
+            zoneShock.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+            zoneShock.scale              = 0.94f * inst->sizeScale;
+            zoneShock.duration           = 0.92f;
+            zoneShock.exposure           = 0.96f;
+            zoneShock.smokeDensity       = 0.0f;
+            zoneShock.refractionStrength = 0.72f;
+            zoneShock.maxSteps           = 20;
+            VFX_ComposeRaymarchShockwave(&zoneShock);
+            VFX_ComposeEmberBurst((Vector3){ inst->center.x, inst->center.y + 0.25f, inst->center.z },
+                                  (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
+                                  0.78f * inst->sizeScale, 0.55f);
+        }
+
+        /* Record orbiting dragon MotionWake + emit swirling golden embers around head & tail */
+        Vector3 headPos = VFX_DragonCurve_Evaluate(arc, &inst->curve);
+        Vector3 tailPos = VFX_DragonCurve_Evaluate(arc - 2.4f * inst->sizeScale, &inst->curve);
+        if (inst->modelHandle >= 0) {
+            VFXModel_GetBoneWorldPos(inst->modelHandle, "head", &headPos, NULL);
+            VFXModel_GetBoneWorldPos(inst->modelHandle, "tail_06", &tailPos, NULL);
+        }
+        Vector3 headVel = (dt > 1e-4f)
+            ? Vector3Scale(Vector3Subtract(headPos, inst->prevHeadPos), 1.0f / dt)
+            : Vector3Subtract(VFX_DragonCurve_Evaluate(arc + 0.25f, &inst->curve), headPos);
+        if (revStart < 0.75f) {
+            VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, headPos, headVel);
+            inst->prevHeadPos = headPos;
+        }
+        if (inst->sparkTimer >= MVBV_SPARK_PERIOD && revStart < 0.75f) {
+            inst->sparkTimer = 0.0f;
+            Vector3 midPos = Vector3Lerp(headPos, tailPos, 0.45f);
+            VFX_DragonQi_EmitWakeSparks(midPos, headVel, 0.80f * inst->sizeScale, 4);
+            VFX_DragonQi_EmitWakeSparks(tailPos, headVel, 0.76f * inst->sizeScale, 4);
+            VFXLight_Spawn(headPos, (Color){ 255, 212, 92, 255 }, 2.4f * inst->sizeScale, 0.14f, VFX_PRIORITY_LOW); // lint: allow-color
+        }
+
+        /* Exact 1.0s sanctuary heartbeat ticks (skip redundant pulse on final exit frame) */
         if (inst->tickTimer >= 1.0f) {
             inst->tickTimer -= 1.0f;
             float rad = MVBV_RADIUS * inst->sizeScale;
@@ -186,16 +251,42 @@ void UpdateGltbcMatVanBatVuSkill(float dt, Vector3 enemyPos, float enemyRadius)
                 VoHoc_ApplyDragonMark(inst->ownerAgentId, tid, 1);
             }
 
-            VFX_InkSpreadConfig pulseWash = VFX_InkSpread_DefaultConfig();
-            pulseWash.variant  = VFX_INK_HOLY_BLOOM;
-            pulseWash.radius   = rad * 0.90f;
-            pulseWash.swirl    = 1.25f;
-            pulseWash.density  = 1.10f;
-            pulseWash.speed    = 0.95f;
-            pulseWash.emission = 1.00f;
-            pulseWash.qiSwirl  = 0.32f;
-            VFX_InkSpread_SpawnEx((Vector3){ inst->center.x, inst->center.y + 0.05f, inst->center.z },
-                                  &pulseWash, 0.48f);
+            if (inst->elapsed < MVBV_DURATION - 0.35f) {
+                VFX_RaymarchShockwaveConfig pulseRing = VFX_RaymarchShockwave_DefaultConfig();
+                pulseRing.position           = (Vector3){ inst->center.x, inst->center.y + 0.16f, inst->center.z };
+                pulseRing.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+                pulseRing.shape              = VFX_RAYMARCH_SHOCK_GROUND_RING;
+                pulseRing.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+                pulseRing.scale              = 0.88f * inst->sizeScale;
+                pulseRing.duration           = 0.74f;
+                pulseRing.exposure           = 0.88f;
+                pulseRing.smokeDensity       = 0.0f;
+                pulseRing.refractionStrength = 0.45f;
+                pulseRing.maxSteps           = 18;
+                pulseRing.enableLight        = false;
+                VFX_ComposeRaymarchShockwave(&pulseRing);
+                VFXLight_Spawn((Vector3){ inst->center.x, inst->center.y + 0.8f, inst->center.z },
+                               (Color){ 255, 212, 92, 255 }, 3.2f * inst->sizeScale, 0.22f, VFX_PRIORITY_LOW); // lint: allow-color
+            }
+        }
+
+        /* Soft closing spherical dome dissipation as the dragon dissolves */
+        if (!inst->closing && inst->elapsed >= MVBV_DURATION - MVBV_DISSOLVE_SECS) {
+            inst->closing = true;
+            VFX_DragonQi_EndMotionWake(&inst->wakeHandle, false);
+            VFX_RaymarchShockwaveConfig closeDome = VFX_RaymarchShockwave_DefaultConfig();
+            closeDome.position           = (Vector3){ inst->center.x, inst->center.y + 1.05f, inst->center.z };
+            closeDome.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+            closeDome.shape              = VFX_RAYMARCH_SHOCK_SPHERE_DOME;
+            closeDome.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+            closeDome.scale              = 0.72f * inst->sizeScale;
+            closeDome.duration           = MVBV_DISSOLVE_SECS + 0.10f;
+            closeDome.exposure           = 0.74f;
+            closeDome.smokeDensity       = 0.0f;
+            closeDome.refractionStrength = 0.35f;
+            closeDome.maxSteps           = 18;
+            closeDome.enableLight        = false;
+            VFX_ComposeRaymarchShockwave(&closeDome);
         }
 
         if (inst->elapsed >= MVBV_DURATION) ReleaseMatVan(inst);

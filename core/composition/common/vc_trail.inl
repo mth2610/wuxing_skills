@@ -1481,10 +1481,10 @@ static void TrailPresets_Build(void)
         r->rollSpeed = 0.8f;
         r->p0 = (Vector4){5.0f, 1.5f, 8.0f, 1.0f};
         r->p1 = (Vector4){2.2f, 1.1f, 3.0f, 1.0f};
-        r->colRamp[0] = (Color){138, 108, 28, 255};
-        r->colRamp[1] = (Color){224, 188, 84, 255};
-        r->colRamp[2] = (Color){255, 238, 156, 255};
-        r->colRamp[3] = (Color){255, 252, 228, 255};
+        r->colRamp[0] = (Color){118, 74, 13, 255};
+        r->colRamp[1] = (Color){242, 184, 41, 255};
+        r->colRamp[2] = (Color){255, 230, 122, 255};
+        r->colRamp[3] = (Color){255, 245, 199, 255};
         r->add = 1.0f;
         r->alpha = 1.0f;
     }
@@ -1872,8 +1872,8 @@ static void TrailPresets_Build(void)
         k_trailStrands[TRAIL_PRESET_DRAGON][0].radiusDefault = 0.22f;
 
         InitMistLayer(&k_trailStrands[TRAIL_PRESET_DRAGON][1],
-                      (Color){74, 40, 0, 255}, (Color){208, 128, 16, 255},
-                      (Color){255, 208, 96, 255}, (Color){255, 250, 224, 255},
+                      (Color){82, 48, 8, 255}, (Color){220, 158, 30, 255},
+                      (Color){255, 220, 108, 255}, (Color){255, 245, 204, 255},
                       0.38f, 0.35f);
     }
 

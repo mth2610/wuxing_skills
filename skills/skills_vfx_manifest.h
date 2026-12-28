@@ -62,46 +62,42 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "GLTBC_PHI_LONG_TAI_THIEN", 4, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
         { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
-    }},
-    { "GLTBC_MAT_VAN_BAT_VU", 2, {
-        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-    }},
-    { "GLTBC_TIEM_LONG_VAT_DUNG", 4, {
-        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
+    }},
+    { "GLTBC_MAT_VAN_BAT_VU", 3, {
+        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
+        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
+    }},
+    { "GLTBC_TIEM_LONG_VAT_DUNG", 3, {
+        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
+        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
     { "GLTBC_THAN_LONG_BAI_VI", 4, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
-        { "WindBlast", SKILL_VFX_CAT_MOTION },
-    }},
-    { "GLTBC_LONG_CHIEN_VU_DA", 4, {
-        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
-    }},
-    { "GLTBC_KHANG_LONG_HUU_HOI", 8, {
-        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
+    }},
+    { "GLTBC_LONG_CHIEN_VU_DA", 3, {
+        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
+        { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
+    }},
+    { "GLTBC_KHANG_LONG_HUU_HOI", 5, {
+        { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
+        { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
         { "Motion: ConeBlast", SKILL_VFX_CAT_MOTION },
         { "Motion: ThermalPlume", SKILL_VFX_CAT_MOTION },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
     { "GLTBC_KIEN_LONG_TAI_DIEN", 3, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
-        { "PalmPrint", SKILL_VFX_CAT_COMPOSITION },
-        { "TrailRibbon", SKILL_VFX_CAT_TRAIL },
+        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
     { "BTBC_DIA_LIET_CHAN_BA", 7, {
         { "SeismicWave", SKILL_VFX_CAT_COMPOSITION },
@@ -322,47 +318,61 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "KMKP_THU_PHONG_BO", 0, {
     }},
-    { "HBCP_BANG_HA_HOP_AN", 4, {
+    { "HBCP_BANG_HA_HOP_AN", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_BAO_NGUYET", 4, {
+    { "HBCP_BAO_NGUYET", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_DIEM_SUONG", 4, {
+    { "HBCP_DIEM_SUONG", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_HAN_LUU_SONG_CHUONG", 4, {
+    { "HBCP_HAN_LUU_SONG_CHUONG", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_HOI_PHONG_NHIEP_TUYET", 4, {
+    { "HBCP_HOI_PHONG_NHIEP_TUYET", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_PHAT_TUYET", 4, {
+    { "HBCP_PHAT_TUYET", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_TUYET_TAN_HOI_XUAN", 4, {
+    { "HBCP_TUYET_TAN_HOI_XUAN", 6, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
         { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
+        { "WindBlast", SKILL_VFX_CAT_MOTION },
+        { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
 };
 

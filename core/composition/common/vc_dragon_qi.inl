@@ -28,10 +28,10 @@ int VFX_ComposeDragonQi(Vector3 origin, VC_MaterialId material)
     params.fadeInTime    = 0.25f;
     params.fadeOutTime   = 0.35f;
     params.style         = VFX_MODEL_STYLE_QI_SPIRIT;
-    params.tint          = (Color){ 228, 192, 86, 255 };
-    params.glowColor     = (Color){ 255, 242, 166, 255 };
-    params.glowIntensity = 3.10f;
-    params.opacity       = 0.80f;
+    params.tint          = (Color){ 242, 188, 62, 255 };
+    params.glowColor     = (Color){ 250, 190, 42, 255 };
+    params.glowIntensity = 2.20f;
+    params.opacity       = 0.82f;
 
     return VFXModel_Spawn(asset, &params);
 }
@@ -58,6 +58,23 @@ Vector3 VFX_DragonCurve_Evaluate(float s, void *userData)
             spec->origin.y + sinf(ang * 2.0f) * spec->verAmp,
             spec->origin.z + sinf(ang) * rad
         };
+        return p;
+    }
+
+    if (spec->kind == VFX_DRAGON_CURVE_KICK_ARC) {
+        /* 3D tilted crescent-kick arc around caster origin, matching inside_crescent_kick's
+         * oblique leg sweep plane (ang=0: +dir front, -PI/2: +right, +PI/2: -right left, +PI: behind).
+         * phaseOffset holds the azimuth (rad) of the tilted plane's vertical crest (+65 deg for RFoot). */
+        float rad      = (spec->radius > 0.2f) ? spec->radius : (1.26f * sc);
+        float vAmp     = (spec->verAmp > 0.01f) ? spec->verAmp : (0.64f * sc);
+        float arcScale = sqrtf(rad * rad + 0.5f * vAmp * vAmp);
+        float sign     = (spec->waveSign < 0.0f) ? -1.0f : 1.0f;
+        float ang      = s / fmaxf(arcScale, 0.25f);
+        float rLocal   = rad + sinf(ang * 3.0f) * spec->latAmp;
+        Vector3 p = spec->origin;
+        p = Vector3Add(p, Vector3Scale(dir,   cosf(ang) * rLocal));
+        p = Vector3Add(p, Vector3Scale(right, -sinf(ang) * rLocal * sign));
+        p.y = spec->groundY + 0.84f * sc + vAmp * cosf(ang - spec->phaseOffset);
         return p;
     }
 
@@ -132,55 +149,189 @@ Vector3 VFX_DragonCurve_Evaluate(float s, void *userData)
     return p;
 }
 
+static ForceField s_dragonWakeField;
+static bool       s_dragonWakeFieldReady = false;
+static const ParticleDynamicsProfile s_dragonWakeDynamics = {
+    .inverseMassKg = 3.8f,
+    .gravityScale = -0.14f,  /* Gentle golden thermal lift */
+    .linearDragPerSecond = 2.0f,
+    .terminalSpeedMps = 14.0f,
+    .windCouplingHz = 7.5f,  /* Responsive aerodynamic coupling to the dragon's MotionWake vortex */
+    .windSusceptibility = 1.0f,
+};
+
+MotionFieldHandle VFX_DragonQi_CreateMotionWake(float radiusM, float emissionDurationSec,
+                                                float tailLifetimeSec, float swirlMps)
+{
+    MotionWakeDesc wd = { 0 };
+    wd.radiusM             = Clamp(radiusM, 0.8f, 4.5f);
+    wd.emissionDurationSec = fmaxf(emissionDurationSec, 0.15f);
+    wd.tailLifetimeSec     = Clamp(tailLifetimeSec, 0.35f, 2.0f);
+    wd.velocityScale       = 0.72f;
+    wd.swirlMps            = Clamp(swirlMps, -16.0f, 16.0f);
+    wd.priority            = 7;
+    wd.receiverMask        = MOTION_RECEIVER_ALL_ENV;
+    return MotionFields_CreateWake(&wd);
+}
+
+void VFX_DragonQi_UpdateMotionWake(MotionFieldHandle handle, Vector3 headPos, Vector3 headVel)
+{
+    if (handle == MOTION_FIELD_INVALID) return;
+    MotionFields_RecordWake(handle, headPos, headVel, false);
+}
+
+void VFX_DragonQi_EndMotionWake(MotionFieldHandle *handle, bool immediate)
+{
+    if (!handle || *handle == MOTION_FIELD_INVALID) return;
+    if (immediate) {
+        MotionFields_Stop(*handle);
+    } else {
+        MotionFields_EndWake(*handle);
+    }
+    *handle = MOTION_FIELD_INVALID;
+}
+
+void VFX_DragonQi_EmitWakeSparks(Vector3 pos, Vector3 velDir, float scale, int count)
+{
+    if (scale <= 0.05f || count <= 0) return;
+    if (count > 24) count = 24;
+
+    if (!s_dragonWakeFieldReady) {
+        ForceField_Clear(&s_dragonWakeField);
+        ForceField_AddLayer(&s_dragonWakeField, (ForceLayer){
+            .type = FORCE_NOISE_CURL,
+            .strength = 0.85f,
+            .noiseScale = 2.1f,
+            .noiseSpeed = 1.8f
+        });
+        s_dragonWakeFieldReady = true;
+    }
+
+    Vector3 fwdDir = (Vector3LengthSqr(velDir) > 1e-4f)
+        ? Vector3Normalize(velDir)
+        : (Vector3){ 0.0f, 1.0f, 0.0f };
+    Vector3 refUp = (fabsf(fwdDir.y) < 0.90f) ? (Vector3){ 0.0f, 1.0f, 0.0f } : (Vector3){ 1.0f, 0.0f, 0.0f };
+    Vector3 basisR = Vector3Normalize(Vector3CrossProduct(refUp, fwdDir));
+    Vector3 basisU = Vector3Normalize(Vector3CrossProduct(fwdDir, basisR));
+    Texture2D sparkTex = ParticleSystem_SparkCapsuleSprite();
+
+    for (int i = 0; i < count; i++) {
+        /* Spawn in an outer 3D ring around the dragon's body so MotionWake's swirl whips
+         * embers around the silhouette without blocking or outshining the dragon's face. */
+        float ang = Random01() * 6.2831853f;
+        float ringR = Math_Mix(0.32f, 0.72f, Random01()) * scale;
+        float axial = (Random01() - 0.5f) * 0.45f * scale;
+        Vector3 radial = Vector3Add(Vector3Scale(basisR, cosf(ang)), Vector3Scale(basisU, sinf(ang)));
+        Vector3 spawnPos = Vector3Add(pos, Vector3Add(Vector3Scale(radial, ringR), Vector3Scale(fwdDir, axial)));
+
+        /* Subtle initial outward/forward puff; the dragon's MotionWake field drives the sweeping swirl */
+        Vector3 vel = Vector3Add(
+            Vector3Scale(fwdDir, Math_Mix(0.8f, 2.6f, Random01()) * scale),
+            Vector3Scale(radial, Math_Mix(0.6f, 2.0f, Random01()) * scale)
+        );
+        vel.y += Math_Mix(0.20f, 0.85f, Random01()) * scale;
+
+        ParticleConfig p = {
+            .position = spawnPos,
+            .velocity = { 0 },
+            .radius = Math_Mix(0.032f, 0.064f, Random01()) * scale,
+            .lifetime = Math_Mix(0.46f, 0.88f, Random01()),
+            .forceField = &s_dragonWakeField,
+            .windInfluence = 1.0f,
+            .physics.dynamics = &s_dragonWakeDynamics,
+            .physics.initialImpulseNs = Vector3Scale(vel, 0.26f),
+            .physics.spatialMotionOnly = true,
+            .physics.receiveMotionFields = true,
+            .colorStart = (Color){ 238, 168, 42, 205 },
+            .colorEnd = (Color){ 196, 72, 12, 0 },
+            .physics.collisionEnabled = false,
+            .render.texture = sparkTex,
+            .render.blendMode = VFX_BLEND_PREMULTIPLIED,
+            .render.unlit = 1,
+            .render.contrastProfile = VFX_CONTRAST_FIRE,
+            .render.emissiveBoost = 1.55f,
+            .render.stretchStrength = 0.11f,
+            .render.stretchMinSpeed = 0.6f,
+            .render.facingMode = VFX_FACING_VELOCITY,
+            .render.trailLength = 0,
+        };
+        SpawnParticle(p);
+    }
+}
+
 void VFX_ComposeDragonSlam(Vector3 impactPos, float scale, bool withGroundCrack)
 {
-    (void)withGroundCrack;
     float sc = (scale > 0.1f) ? scale : 1.0f;
-    Vector3 gp = { impactPos.x, MapManager_GetGroundHeightAt(impactPos.x, impactPos.z) + 0.04f, impactPos.z };
+    float groundY = MapManager_GetGroundHeightAt(impactPos.x, impactPos.z);
+    Vector3 gp = { impactPos.x, groundY + 0.16f, impactPos.z };
+    Vector3 burstPos = { impactPos.x, fmaxf(impactPos.y, groundY + 0.85f * sc), impactPos.z };
 
-    /* 1. Ground-hugging Holy Bloom ink & Golden Qi wash + silky Golden Energy Wisp ring moving outward */
-    VFX_InkSpreadConfig slamWash = VFX_InkSpread_DefaultConfig();
-    slamWash.variant  = VFX_INK_HOLY_BLOOM;
-    slamWash.radius   = 2.65f * sc;
-    slamWash.swirl    = 1.15f;
-    slamWash.density  = 1.15f;
-    slamWash.speed    = 1.25f;
-    slamWash.emission = 1.15f;
-    slamWash.qiSwirl  = 0.38f;
-    slamWash.inward   = false;
-    VFX_InkSpread_SpawnEx(gp, &slamWash, 0.42f);
+    /* 1. Volumetric Raymarched Energy Burst (unified Imperial Dragon Qi gold, zero smoke) */
+    VFX_VolumetricEnergyBurstConfig burst = VFX_VolumetricEnergyBurst_DefaultConfig();
+    burst.position           = burstPos;
+    burst.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+    burst.scale              = (withGroundCrack ? 0.64f : 0.54f) * sc;
+    burst.duration           = withGroundCrack ? 1.05f : 0.84f;
+    burst.exposure           = withGroundCrack ? 1.06f : 0.96f;
+    burst.smokeDensity       = 0.0f;
+    burst.turbulence         = withGroundCrack ? 1.38f : 1.24f;
+    burst.refractionStrength = withGroundCrack ? 1.05f : 0.85f;
+    burst.maxSteps           = withGroundCrack ? 28 : 26;
+    burst.enableLight        = false; /* Dedicated DragonSlam VFXLight below */
+    VFX_ComposeVolumetricEnergyBurst(&burst);
 
-    VFX_ComposeSurfaceParticleRing(gp, VC_MAT_HOLY, 1.30f * sc, 0.85f,
-                                   VFX_SURFACE_PARTICLE_RING_VARIANT_ENERGY_WISP);
+    /* 2. Ground-hugging Raymarch Mach Shockwave (Double Pulse on ultimate, Ground Ring on standard) */
+    VFX_RaymarchShockwaveConfig shock = VFX_RaymarchShockwave_DefaultConfig();
+    shock.position           = gp;
+    shock.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+    shock.shape              = withGroundCrack ? VFX_RAYMARCH_SHOCK_DOUBLE_PULSE
+                                               : VFX_RAYMARCH_SHOCK_GROUND_RING;
+    shock.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+    shock.scale              = (withGroundCrack ? 0.78f : 0.64f) * sc;
+    shock.duration           = withGroundCrack ? 0.88f : 0.70f;
+    shock.exposure           = withGroundCrack ? 1.00f : 0.96f;
+    shock.smokeDensity       = 0.0f;
+    shock.turbulence         = 1.22f;
+    shock.refractionStrength = 0.95f;
+    shock.maxSteps           = 22;
+    shock.enableLight        = false;
+    VFX_ComposeRaymarchShockwave(&shock);
 
-    /* 2. Translucent upward Golden Qi pressure cone where the dragon plunges into the earth */
-    VFX_MartialShockCone_Spawn(gp, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
-                               2.10f * sc, 1.55f * sc, 0.28f);
+    /* 2b. Ultimate slams add a crisp 3D spherical shock dome framing the volumetric detonation */
+    if (withGroundCrack) {
+        VFX_RaymarchShockwaveConfig dome = VFX_RaymarchShockwave_DefaultConfig();
+        dome.position           = burstPos;
+        dome.direction          = (Vector3){ 0.0f, 1.0f, 0.0f };
+        dome.shape              = VFX_RAYMARCH_SHOCK_SPHERE_DOME;
+        dome.palette            = VFX_VOL_ENERGY_PALETTE_GOLDEN_METAL;
+        dome.scale              = 0.46f * sc;
+        dome.duration           = 0.46f;
+        dome.exposure           = 0.90f;
+        dome.smokeDensity       = 0.0f;
+        dome.turbulence         = 1.15f;
+        dome.refractionStrength = 0.55f;
+        dome.maxSteps           = 18;
+        dome.enableLight        = false;
+        VFX_ComposeRaymarchShockwave(&dome);
+    }
 
-    /* 3. Refined golden sparks */
-    VFX_ComposeEmberBurst(impactPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY, 0.85f * sc, 0.62f);
+    /* 3. Two-tier bouncing golden ember cascade, radial foliage wind & bright Imperial Gold flash */
+    VFX_ComposeEmberBurst(impactPos, (Vector3){ 0.0f, 1.0f, 0.0f }, VC_MAT_HOLY,
+                          (withGroundCrack ? 1.02f : 0.84f) * sc, withGroundCrack ? 0.85f : 0.65f);
 
-    Wind_SpawnRadialBlast(impactPos, 3.2f * sc, 8.5f, 0.22f);
-    VFXLight_Spawn(impactPos, (Color){ 255, 234, 146, 255 }, 3.8f * sc, 0.30f, VFX_PRIORITY_HIGH_ULTIMATE);
+    Wind_SpawnRadialBlast(impactPos, (withGroundCrack ? 3.6f : 3.0f) * sc,
+                          withGroundCrack ? 9.5f : 8.0f, 0.24f);
+    VFXLight_Spawn(impactPos, (Color){ 255, 218, 98, 255 },
+                   (withGroundCrack ? 4.4f : 3.6f) * sc, 0.28f, VFX_PRIORITY_HIGH_ULTIMATE);
 }
 
 void VFX_ComposePalmPrint(Vector3 pos, Vector3 normal, float radius, float duration)
 {
+    /* Replaced flat 2D ground ink gather with pure 3D rising golden sparks + dynamic light */
     float r = (radius > 0.1f) ? radius : 1.4f;
     float d = (duration > 0.05f) ? duration : 0.32f;
     Vector3 n = (Vector3Length(normal) > 1e-4f) ? Vector3Normalize(normal) : (Vector3){ 0.0f, 1.0f, 0.0f };
 
-    /* Single clean inward-converging Holy Bloom ink & Golden Qi wash drawing energy into the landing point */
-    VFX_InkSpreadConfig gather = VFX_InkSpread_DefaultConfig();
-    gather.variant  = VFX_INK_HOLY_BLOOM;
-    gather.radius   = r;
-    gather.swirl    = 1.10f;
-    gather.density  = 1.05f;
-    gather.speed    = 1.00f;
-    gather.emission = 0.95f;
-    gather.qiSwirl  = 0.35f;
-    gather.inward   = true;
-    VFX_InkSpread_SpawnNormalEx(pos, n, &gather, d);
-
-    VFXLight_Spawn(pos, (Color){ 255, 228, 134, 255 }, r * 1.15f, d, VFX_PRIORITY_HIGH_ULTIMATE);
+    VFX_DragonQi_EmitWakeSparks(pos, Vector3Negate(n), r * 0.65f, 8);
+    VFXLight_Spawn(pos, (Color){ 255, 212, 92, 255 }, r * 1.15f, d, VFX_PRIORITY_HIGH_ULTIMATE);
 }
