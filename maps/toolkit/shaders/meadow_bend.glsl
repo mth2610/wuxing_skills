@@ -12,7 +12,7 @@ void MeadowBend(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 bla
     }
 
     float bladeSpanY = max(spineCenter.y - rootLocal.y, 0.0);
-    float bladeHeightEst = max(bladeSpanY / max(h, 0.25), 0.22);
+    float bladeHeightEst = max(bladeSpanY / max(h, 0.25), 0.10);
     float rootMask = h * (0.42 + 0.58 * h);
     // Natural per-blade stiffness diversity so neighboring blades sweep organically instead of like rigid combs.
     float bladeStiffness = 0.72 + 0.44 * fract(bladeWindUV.x * 13.37 + rootWorld.x * 0.17 + rootWorld.z * 0.11);

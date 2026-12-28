@@ -38,6 +38,7 @@ def build_program() -> str:
     )
     const_start = hdr.index("#define MAP_GRASS_BLADE_MIN_HEIGHT_DEFAULT")
     const_end = hdr.index("typedef struct", const_start)
+    default_tier_fn = extract_function(hdr, "MapProp_DefaultGrassTierSpec")
     parts = [
         r"""
 #include "raylib.h"
@@ -51,7 +52,10 @@ def build_program() -> str:
         extract_typedef(hdr, "MapMeadowPlacement"),
         extract_typedef(hdr, "MapMeadowGrowthForm"),
         extract_typedef(hdr, "MapGrassState"),
+        extract_typedef(hdr, "MapGrassTier"),
         hdr[const_start:const_end],
+        extract_typedef(hdr, "MapGrassTierSpec"),
+        default_tier_fn,
         extract_typedef(hdr, "MapMeadowStyle"),
         extract_function(nature, "Nature_NextRandom"),
         extract_function(nature, "Nature_Random01"),
@@ -64,6 +68,8 @@ def build_program() -> str:
         extract_function(nature, "Nature_LerpColor"),
         extract_typedef(nature, "NatureBladeDescriptor"),
         extract_typedef(nature, "NatureClumpContext"),
+        extract_function(nature, "Nature_ResolveGrassTier"),
+        extract_function(nature, "Nature_ResolveTierSpec"),
         extract_function(nature, "Nature_PrepareClumpContext"),
         extract_function(nature, "Nature_ResolveBladeBounds"),
         extract_function(nature, "Nature_DescribeMeadowBladeCtx"),
@@ -155,6 +161,64 @@ static void CheckGrowthForm(MapMeadowGrowthForm form, float customMinH, float cu
            (int)form, minH, maxH, minW, maxW, avgRatio);
 }
 
+static void CheckGrassTier(MapGrassTier tier, MapGrassTierSpec overrideSpec,
+                           float hardMinH, float hardMaxH, float hardMinW, float hardMaxW,
+                           float *outMeanH, float *outMeanW, float *outMeanCollar, int *outSeedheads)
+{
+    MapMeadowStyle style = {
+        .rootColor = {30, 52, 26, 255},
+        .tipColor = {108, 142, 66, 255},
+        .bladesPerClump = 7,
+        .bladeSegments = 4,
+        .bladeWidthScale = 0.155f,
+        .botanicalVariation = 0.68f,
+        .growthForm = MAP_MEADOW_GROWTH_GRASS,
+        .useGrassTiers = true,
+    };
+    style.grassTiers[tier - 1] = overrideSpec;
+    const MapGrassTierSpec resolved = Nature_ResolveTierSpec(style, tier);
+    assert(resolved.minBladeHeight >= hardMinH - 1e-5f);
+    assert(resolved.maxBladeHeight <= hardMaxH + 1e-5f);
+    assert(resolved.minBladeWidth >= hardMinW - 1e-6f);
+    assert(resolved.maxBladeWidth <= hardMaxW + 1e-6f);
+    assert(resolved.maxBladeHeight > resolved.minBladeHeight + 0.05f);
+    assert(resolved.maxBladeWidth > resolved.minBladeWidth + 0.0019f);
+
+    double sumH = 0.0, sumW = 0.0, sumCollar = 0.0;
+    int samples = 0, seedheads = 0;
+    const float clumpH = 0.5f * (resolved.minBladeHeight + resolved.maxBladeHeight);
+    for (int clump = 0; clump < 120; ++clump) {
+        MapMeadowPlacement p = {
+            .position = {(float)clump * 0.89f, 0.0f, (float)tier * 7.3f + (float)(clump % 19) * 0.53f},
+            .radius = 0.25f,
+            .height = clumpH,
+            .rotationDeg = (float)(clump * 41 % 360),
+            .phase = (float)(clump % 100) * 0.01f,
+            .tier = (unsigned char)tier,
+        };
+        for (int b = 0; b < 7; ++b) {
+            NatureBladeDescriptor d = Nature_DescribeMeadowBlade(&p, clump, b, style, 7, 4, 1.0f);
+            const float h = BladeNominalHeight(&d, MAP_MEADOW_GROWTH_GRASS, b);
+            assert(d.grassTier == (unsigned char)tier);
+            assert(isfinite(h) && isfinite(d.width));
+            assert(h >= resolved.minBladeHeight - 1e-4f && h <= resolved.maxBladeHeight + 1e-4f);
+            assert(d.width >= resolved.minBladeWidth - 1e-5f && d.width <= resolved.maxBladeWidth + 1e-5f);
+            sumH += (double)h;
+            sumW += (double)d.width;
+            sumCollar += (double)hypotf(d.p0.x - p.position.x, d.p0.z - p.position.z);
+            if (d.isSeedhead) seedheads++;
+            samples++;
+        }
+    }
+    *outMeanH = (float)(sumH / samples);
+    *outMeanW = (float)(sumW / samples);
+    *outMeanCollar = (float)(sumCollar / samples);
+    *outSeedheads = seedheads;
+    printf("  tier=%d H=[%.3f..%.3f] meanH=%.3f W=[%.4f..%.4f] meanW=%.4f collar=%.3f seedheads=%d\n",
+           (int)tier, resolved.minBladeHeight, resolved.maxBladeHeight, *outMeanH,
+           resolved.minBladeWidth, resolved.maxBladeWidth, *outMeanW, *outMeanCollar, seedheads);
+}
+
 int main(void)
 {
     printf("Testing grass blade bounds, slenderness & per-clump height variation:\n");
@@ -172,6 +236,45 @@ int main(void)
     // Reeds & Pampas keep dedicated envelopes
     CheckGrowthForm(MAP_MEADOW_GROWTH_REED, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, 1.3f);
     CheckGrowthForm(MAP_MEADOW_GROWTH_PAMPAS, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, 1.4f);
+
+    printf("Testing 3-tier grass separation (Short / Medium / Tall):\n");
+    float shortH, shortW, shortCollar, midH, midW, midCollar, tallH, tallW, tallCollar;
+    int shortSeeds, midSeeds, tallSeeds;
+    CheckGrassTier(MAP_GRASS_TIER_SHORT, (MapGrassTierSpec){0},
+                   MAP_GRASS_SHORT_HEIGHT_HARD_MIN, MAP_GRASS_SHORT_HEIGHT_HARD_MAX,
+                   MAP_GRASS_SHORT_WIDTH_HARD_MIN, MAP_GRASS_SHORT_WIDTH_HARD_MAX,
+                   &shortH, &shortW, &shortCollar, &shortSeeds);
+    CheckGrassTier(MAP_GRASS_TIER_MEDIUM, (MapGrassTierSpec){0},
+                   MAP_GRASS_MEDIUM_HEIGHT_HARD_MIN, MAP_GRASS_MEDIUM_HEIGHT_HARD_MAX,
+                   MAP_GRASS_MEDIUM_WIDTH_HARD_MIN, MAP_GRASS_MEDIUM_WIDTH_HARD_MAX,
+                   &midH, &midW, &midCollar, &midSeeds);
+    CheckGrassTier(MAP_GRASS_TIER_TALL, (MapGrassTierSpec){0},
+                   MAP_GRASS_TALL_HEIGHT_HARD_MIN, MAP_GRASS_TALL_HEIGHT_HARD_MAX,
+                   MAP_GRASS_TALL_WIDTH_HARD_MIN, MAP_GRASS_TALL_WIDTH_HARD_MAX,
+                   &tallH, &tallW, &tallCollar, &tallSeeds);
+    // Strict height, width, rosette spread, and seedhead stratification across the 3 tiers
+    assert(shortH < 0.20f && midH > shortH * 1.8f && tallH > midH * 1.6f);
+    assert(shortW < tallW);
+    assert(shortCollar > midCollar && midCollar > tallCollar);
+    assert(shortSeeds == 0 && tallSeeds > midSeeds);
+    // Hostile overrides must stay inside each tier's hard guardrails
+    float tmpH, tmpW, tmpC; int tmpS;
+    CheckGrassTier(MAP_GRASS_TIER_SHORT, (MapGrassTierSpec){.minBladeHeight = 0.001f, .maxBladeHeight = 9.0f, .minBladeWidth = 0.0001f, .maxBladeWidth = 0.5f},
+                   MAP_GRASS_SHORT_HEIGHT_HARD_MIN, MAP_GRASS_SHORT_HEIGHT_HARD_MAX,
+                   MAP_GRASS_SHORT_WIDTH_HARD_MIN, MAP_GRASS_SHORT_WIDTH_HARD_MAX,
+                   &tmpH, &tmpW, &tmpC, &tmpS);
+    CheckGrassTier(MAP_GRASS_TIER_TALL, (MapGrassTierSpec){.minBladeHeight = 0.01f, .maxBladeHeight = 9.0f, .minBladeWidth = 0.0001f, .maxBladeWidth = 0.5f},
+                   MAP_GRASS_TALL_HEIGHT_HARD_MIN, MAP_GRASS_TALL_HEIGHT_HARD_MAX,
+                   MAP_GRASS_TALL_WIDTH_HARD_MIN, MAP_GRASS_TALL_WIDTH_HARD_MAX,
+                   &tmpH, &tmpW, &tmpC, &tmpS);
+    // Auto-classification fallback when useGrassTiers is enabled on untagged placements
+    MapMeadowStyle autoStyle = {.useGrassTiers = true, .bladesPerClump = 7, .bladeSegments = 4, .growthForm = MAP_MEADOW_GROWTH_GRASS};
+    MapMeadowPlacement pLow = {.position = {1, 0, 1}, .radius = 0.25f, .height = 0.16f};
+    MapMeadowPlacement pMid = {.position = {2, 0, 2}, .radius = 0.25f, .height = 0.38f};
+    MapMeadowPlacement pHigh = {.position = {3, 0, 3}, .radius = 0.25f, .height = 0.78f};
+    assert(Nature_DescribeMeadowBlade(&pLow, 0, 0, autoStyle, 7, 4, 1.0f).grassTier == MAP_GRASS_TIER_SHORT);
+    assert(Nature_DescribeMeadowBlade(&pMid, 1, 0, autoStyle, 7, 4, 1.0f).grassTier == MAP_GRASS_TIER_MEDIUM);
+    assert(Nature_DescribeMeadowBlade(&pHigh, 2, 0, autoStyle, 7, 4, 1.0f).grassTier == MAP_GRASS_TIER_TALL);
     return 0;
 }
 """,

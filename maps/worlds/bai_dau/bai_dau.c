@@ -1937,6 +1937,40 @@ static float WorldFoliage_DensityCb(float x, float z, float y, Vector3 normal, v
     return Clamp(wave * slopeFactor * altFactor * (0.80f + 0.20f * moisture) * patch * vergeFade * paddyFade, 0.0f, 1.0f);
 }
 
+static MapGrassTier WorldFoliage_TierCb(float x, float z, float y, Vector3 normal, float density, void *ctx)
+{
+    (void)normal;
+    (void)density;
+    (void)ctx;
+    const float edgeWarp = MapFlora_EdgeNoise(x * 0.45f, z * 0.45f);
+    const float roadEdge = fminf(VillageRoadClearance(x, z), ApproachEdgeDist(x, z));
+    const uint32_t hSeed = ((uint32_t)(int32_t)floorf(x * 31.7f) * 73856093u) ^
+                           ((uint32_t)(int32_t)floorf(z * 47.3f) * 19349663u) ^ 0x62f19u;
+    const float dice = UnitHash(hSeed);
+
+    const float lowland = 1.0f - Smooth(6.0f, 30.0f, y - REGIONAL_WATER_Y);
+    const float riparian = 1.0f - Smooth(4.0f, 26.0f, RegionalRiverDistance(x, z));
+    const float moisture = Clamp(0.45f * lowland + 0.55f * riparian, 0.0f, 1.0f);
+    const float colony = 0.5f + 0.5f * (sinf(x * 0.068f + z * 0.052f + 0.8f * cosf(z * 0.11f - x * 0.06f)) * 0.62f +
+                                        cosf(z * 0.088f - x * 0.074f + 1.3f) * 0.38f);
+    const float micro = MapFlora_MeadowPatch(x * 0.55f + 3.1f, z * 0.52f - 4.7f);
+
+    float shortWeight = 1.0f - Smooth(1.20f, 3.40f, roadEdge - 0.75f * edgeWarp);
+    shortWeight = fmaxf(shortWeight, Smooth(28.0f, 44.0f, y - REGIONAL_WATER_Y) * (1.0f - Smooth(0.35f, 0.65f, colony)) * 0.82f);
+    if (moisture < 0.36f && micro < 0.38f)
+        shortWeight = fmaxf(shortWeight, Smooth(0.36f, 0.20f, moisture) * Smooth(0.38f, 0.18f, micro) * 0.78f);
+
+    float tallWeight = Smooth(0.32f, 0.62f, riparian) * Smooth(0.24f, 0.52f, colony) * 0.88f;
+    tallWeight = fmaxf(tallWeight, Smooth(0.80f, 1.02f, moisture + 0.35f * colony + 0.18f * micro) * 0.82f);
+    tallWeight *= Smooth(1.80f, 3.80f, roadEdge);
+
+    if (shortWeight > tallWeight)
+        return (dice < shortWeight) ? MAP_GRASS_TIER_SHORT : MAP_GRASS_TIER_MEDIUM;
+    if (tallWeight > 0.08f && dice < tallWeight)
+        return MAP_GRASS_TIER_TALL;
+    return MAP_GRASS_TIER_MEDIUM;
+}
+
 static void InitWorldFoliageGrid(void)
 {
     const float density = LamKinhDensityScale();
@@ -1948,7 +1982,7 @@ static void InitWorldFoliageGrid(void)
     if (maxTuftsPerCell > atlasTuftCap) maxTuftsPerCell = atlasTuftCap;
     if (maxTuftsPerCell < 200) maxTuftsPerCell = 200;
     TraceLog(LOG_INFO, "LAM_KINH_GRID: density=%.2f spacing=%.3f maxTuftsPerCell=%d", density, gridSpacing, maxTuftsPerCell);
-    MapFoliageGrid_Init(&s_worldFoliage, &(MapFoliageGridConfig){
+    MapFoliageGridConfig gridCfg = {
         .cellSize = 18.0f,
         .halfExtentCells = 2,
         .spacing = gridSpacing,
@@ -1973,6 +2007,7 @@ static void InitWorldFoliageGrid(void)
             .shadowDistance = 22.0f,
             .packedAtlas = true,
             .noFocalLod = true,
+            .useGrassTiers = true,
             .growthForm = MAP_MEADOW_GROWTH_GRASS,
             .botanicalVariation = 0.68f,
             .minBladeHeight = 0.25f,
@@ -1984,8 +2019,11 @@ static void InitWorldFoliageGrid(void)
         .sampleSurface = WorldFoliage_SurfaceCb,
         .isExcluded = WorldFoliage_ExcludedCb,
         .sampleDensity = WorldFoliage_DensityCb,
+        .sampleTier = WorldFoliage_TierCb,
         .ctx = NULL,
-    });
+    };
+    FillBaiDauGrassTiers(gridCfg.style.grassTiers);
+    MapFoliageGrid_Init(&s_worldFoliage, &gridCfg);
 }
 
 static void DrawApproach(void)

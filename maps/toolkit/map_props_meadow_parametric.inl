@@ -724,7 +724,8 @@ static Texture2D NatureParametric_CreateAtlas(
                     if (qAngle > 4095.0f)
                         qAngle = 4095.0f;
                     const float packedMeta = qAngle + (d.isReed ? 4096.0f : 0.0f) +
-                                             (d.isSeedhead ? 8192.0f : 0.0f) + biomeMetaBase;
+                                             (d.isSeedhead ? 8192.0f : 0.0f) + biomeMetaBase +
+                                             (float)(d.grassTier & 3u) * 65536.0f;
                     const Vector4 values[5] = {
                         {d.p0.x, d.p0.y, d.p0.z, d.phase},
                         {d.p1.x, d.p1.y, d.p1.z, d.width},
@@ -913,11 +914,11 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     data->canonical = style.bladesPerClump >= 3 && style.bladeSegments >= 2 &&
                       style.growthForm != MAP_MEADOW_GROWTH_REED &&
                       style.growthForm != MAP_MEADOW_GROWTH_PAMPAS;
-    if (data->canonical && style.growthForm == MAP_MEADOW_GROWTH_AUTO)
+    if (data->canonical && style.growthForm == MAP_MEADOW_GROWTH_AUTO && !style.useGrassTiers)
     {
         for (int i = 0; i < count; i++)
         {
-            if (placements[i].height > 0.95f)
+            if (placements[i].tier == MAP_GRASS_TIER_AUTO && placements[i].height > 0.95f)
             {
                 data->canonical = false;
                 break;

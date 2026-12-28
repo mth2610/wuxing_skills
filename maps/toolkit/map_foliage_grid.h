@@ -12,6 +12,7 @@
 typedef bool  (*MapFoliageGridSurfaceFn)(float x, float z, Vector3 *outPos, Vector3 *outNormal, void *ctx);
 typedef bool  (*MapFoliageGridExcludedFn)(float x, float z, void *ctx);
 typedef float (*MapFoliageGridDensityFn)(float x, float z, float y, Vector3 normal, void *ctx);
+typedef MapGrassTier (*MapFoliageGridTierFn)(float x, float z, float y, Vector3 normal, float density, void *ctx);
 
 typedef struct {
     float                cellSize;          // World meters per cell (e.g. 32.0f)
@@ -29,6 +30,7 @@ typedef struct {
     MapFoliageGridSurfaceFn  sampleSurface;
     MapFoliageGridExcludedFn isExcluded;
     MapFoliageGridDensityFn  sampleDensity;     // Optional 0..1 continuous world habitat multiplier
+    MapFoliageGridTierFn     sampleTier;        // Optional 3-tier grass classifier (Short/Medium/Tall)
     void                *ctx;
 } MapFoliageGridConfig;
 

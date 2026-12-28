@@ -251,6 +251,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     bool isReed = (metaInt & 1) != 0;
     bool isSeedhead = (metaInt & 2) != 0;
     int biomeForm = (metaInt >> 2) & 3; // 0=default, 1=xeric tussock, 2=alpine mat, 3=metallic sedge
+    int grassTier = (metaInt >> 4) & 3; // 0=auto/legacy, 1=short turf, 2=medium meadow, 3=tall tussock
 
     NatureApplyCanonicalLod(p0, p1, p2, p3);
 
@@ -342,13 +343,25 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float lancet = 0.92 + 0.12 * sinPiT;
         float taper = max(0.05, 1.0 - 0.28 * t - 0.45 * t2 - 0.22 * t2 * t);
         profile = lancet * taper;
+    } else if (grassTier == 1) {
+        // Short turf (low creeping lawn grass): fuller broad-leaf blade that holds
+        // width past mid-leaf before rounding smoothly into a soft lance tip.
+        float leafBody = 1.04 + 0.14 * sinPiT;
+        float softTip = max(0.10, 1.0 - 0.10 * t - 0.34 * t2 - 0.46 * t2 * t);
+        profile = leafBody * softTip;
+    } else if (grassTier == 3) {
+        // Tall wild tussock: sturdy lower ribbon culm tapering into a long whip-slender tip.
+        float culm = 0.94 + 0.18 * sinPiT * (1.0 - 0.35 * t);
+        float whipTaper = max(0.04, 1.0 - 0.24 * t - 0.52 * t2 - 0.20 * t2 * t);
+        profile = culm * whipTaper;
     } else {
         float sheath = 0.98 + 0.05 * (1.0 - smoothstep(0.0, 0.16, t));
         float taper = max(0.05, 1.0 - 0.18 * t - 0.50 * t2 - 0.27 * t2 * t);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.50 * profile;
-    float spineArch = p1.w * ((biomeForm == 3) ? 0.145 : 0.115) * sinPiT;
+    float archScale = (biomeForm == 3) ? 0.145 : ((grassTier == 1) ? 0.085 : ((grassTier == 3) ? 0.145 : 0.115));
+    float spineArch = p1.w * archScale * sinPiT;
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
@@ -375,9 +388,10 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Cohesive, texel-stable shadow blade width (~1.1-1.4x shadow texel across base and
-    // mid-arch) so blades rasterize cleanly into 1024/1536 dynamic maps without breaking up.
-    float shadowHalfFloor = 0.0185 * (1.0 - 0.35 * smoothstep(0.45, 1.0, t));
+    // Cohesive, texel-stable shadow blade width scaled by grass tier so short turf casts
+    // delicate ground shadows while tall wild tussocks project bold sweeping silhouettes.
+    float tierShadowBase = (grassTier == 1) ? 0.0145 : ((grassTier == 3) ? 0.0220 : 0.0185);
+    float shadowHalfFloor = tierShadowBase * (1.0 - 0.35 * smoothstep(0.45, 1.0, t));
     halfWidth = max(halfWidth * 1.45, shadowHalfFloor * max(profile, 0.45));
 #endif
 

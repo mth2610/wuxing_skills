@@ -132,14 +132,30 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
             }
 
             const float heightScale = 0.80f + 0.20f * density;
-            const float h = Lerp(cfg->minHeight, cfg->maxHeight, FoliageHash01(seed + 4u)) * heightScale;
-            const float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u));
+            float h = Lerp(cfg->minHeight, cfg->maxHeight, FoliageHash01(seed + 4u)) * heightScale;
+            float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u));
+            MapGrassTier tier = MAP_GRASS_TIER_AUTO;
+            if (cfg->sampleTier) {
+                tier = cfg->sampleTier(x, z, pos.y, norm, density, cfg->ctx);
+                if (tier >= MAP_GRASS_TIER_SHORT && tier <= MAP_GRASS_TIER_TALL) {
+                    const MapGrassTierSpec defSpec = MapProp_DefaultGrassTierSpec(tier);
+                    const MapGrassTierSpec ov = cfg->style.grassTiers[tier - 1];
+                    const float tMinH = (ov.minBladeHeight > 0.0f) ? ov.minBladeHeight : defSpec.minBladeHeight;
+                    const float tMaxH = (ov.maxBladeHeight > 0.0f) ? ov.maxBladeHeight : defSpec.maxBladeHeight;
+                    h = Lerp(tMinH * 1.25f, tMaxH * 0.88f, FoliageHash01(seed + 4u)) * (0.90f + 0.10f * density);
+                    if (tier == MAP_GRASS_TIER_SHORT)
+                        r = Lerp(0.24f, 0.36f, FoliageHash01(seed + 5u));
+                    else if (tier == MAP_GRASS_TIER_TALL)
+                        r = Lerp(0.20f, 0.30f, FoliageHash01(seed + 5u));
+                }
+            }
             grid->scratch[cell->buildCount++] = (MapMeadowPlacement){
                 .position = pos,
                 .radius = r,
                 .height = h,
                 .rotationDeg = 360.0f * FoliageHash01(seed + 6u),
                 .phase = FoliageHash01(seed + 7u),
+                .tier = (unsigned char)tier,
             };
             if (pos.y < cell->buildMinY) cell->buildMinY = pos.y;
             if (pos.y + h > cell->buildMaxY) cell->buildMaxY = pos.y + h;

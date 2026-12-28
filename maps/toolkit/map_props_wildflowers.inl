@@ -25,12 +25,14 @@ static int Flora_CollectBloomRoots(FloraBloomRoot *roots, const MapMeadowPlaceme
     {
         const MapMeadowPlacement *g = &grass[i];
         const float x = g->position.x, z = g->position.z;
-        if (!(g->height > 0.13f) || !isfinite(g->height) || !isfinite(g->position.y) ||
+        const float minGrassH = (g->tier == MAP_GRASS_TIER_SHORT) ? 0.08f : 0.13f;
+        if (!(g->height > minGrassH) || !isfinite(g->height) || !isfinite(g->position.y) ||
             !(fabsf(x) < 1.0e7f) || !(fabsf(z) < 1.0e7f)) continue;
         const unsigned int seed = Nature_HashU32(mix.seed ^ ((uint32_t)(int)(x * 97.0f) * 0x8da6b343u)
                                                           ^ ((uint32_t)(int)(z * 97.0f) * 0xd8163841u));
         const float roll = Nature_Hash01(seed);
         if (roll > 0.32f) continue;
+        if (g->tier == MAP_GRASS_TIER_TALL && roll > 0.11f) continue;
 
         // A warped field produces dense cores and loose satellites. The
         // broader species field keeps neighbouring blossoms related.
@@ -100,8 +102,9 @@ static int Flora_AppendWildflowers(const MapMeadowPlacement *grass, int count, M
         if (r.species != MAP_FLOWER_SPECIES_CO_LAU)
         {
             // Heads clear this patch's moving canopy without a level row of stems.
+            const float minFlowerH = (g->tier == MAP_GRASS_TIER_SHORT) ? 0.24f : 0.36f;
             const float height = 0.91f * g->height + 0.12f + 0.19f * f->phase;
-            f->height = fminf(1.32f, fmaxf(0.36f, height));
+            f->height = fminf(1.32f, fmaxf(minFlowerH, height));
             f->bloomRadius *= 0.73f + 0.20f * f->phase;
         }
     }

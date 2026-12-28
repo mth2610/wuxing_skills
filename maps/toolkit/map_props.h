@@ -436,6 +436,7 @@ typedef struct
     float height;
     float rotationDeg;
     float phase;
+    unsigned char tier; // Optional MapGrassTier (0 = auto/legacy, 1 = short, 2 = medium, 3 = tall)
 } MapMeadowPlacement;
 
 typedef enum
@@ -456,6 +457,14 @@ typedef enum
     MAP_GRASS_STATE_DRY = 2,
     MAP_GRASS_STATE_SCORCHED = 3
 } MapGrassState;
+
+typedef enum
+{
+    MAP_GRASS_TIER_AUTO = 0,   // Legacy flat envelope (or height-classified when useGrassTiers is enabled)
+    MAP_GRASS_TIER_SHORT = 1,  // Low ground turf / creeping cushion rosette
+    MAP_GRASS_TIER_MEDIUM = 2, // Classic upright-arching pastoral meadow grass
+    MAP_GRASS_TIER_TALL = 3    // Tall sweeping wild / riparian tussock grass with seedheads
+} MapGrassTier;
 
 typedef struct
 {
@@ -478,6 +487,37 @@ typedef struct
 #define MAP_GRASS_BLADE_WIDTH_HARD_MIN      0.012f
 #define MAP_GRASS_BLADE_WIDTH_HARD_MAX      0.021f
 
+// 3-tier grass dimension defaults and guardrails (1 unit = 1 metre).
+// Short turf: low creeping lawn rosette with broader groundcover blades.
+#define MAP_GRASS_SHORT_MIN_HEIGHT_DEFAULT   0.09f
+#define MAP_GRASS_SHORT_MAX_HEIGHT_DEFAULT   0.23f
+#define MAP_GRASS_SHORT_MIN_WIDTH_DEFAULT    0.0115f
+#define MAP_GRASS_SHORT_MAX_WIDTH_DEFAULT    0.0170f
+#define MAP_GRASS_SHORT_HEIGHT_HARD_MIN      0.07f
+#define MAP_GRASS_SHORT_HEIGHT_HARD_MAX      0.30f
+#define MAP_GRASS_SHORT_WIDTH_HARD_MIN       0.0095f
+#define MAP_GRASS_SHORT_WIDTH_HARD_MAX       0.0200f
+
+// Medium meadow: classic slender upright-arching pastoral grass.
+#define MAP_GRASS_MEDIUM_MIN_HEIGHT_DEFAULT  0.24f
+#define MAP_GRASS_MEDIUM_MAX_HEIGHT_DEFAULT  0.52f
+#define MAP_GRASS_MEDIUM_MIN_WIDTH_DEFAULT   0.0130f
+#define MAP_GRASS_MEDIUM_MAX_WIDTH_DEFAULT   0.0195f
+#define MAP_GRASS_MEDIUM_HEIGHT_HARD_MIN     0.20f
+#define MAP_GRASS_MEDIUM_HEIGHT_HARD_MAX     0.62f
+#define MAP_GRASS_MEDIUM_WIDTH_HARD_MIN      0.0110f
+#define MAP_GRASS_MEDIUM_WIDTH_HARD_MAX      0.0220f
+
+// Tall wild / riparian tussock: sweeping fountain arches with golden seedheads.
+#define MAP_GRASS_TALL_MIN_HEIGHT_DEFAULT    0.54f
+#define MAP_GRASS_TALL_MAX_HEIGHT_DEFAULT    0.98f
+#define MAP_GRASS_TALL_MIN_WIDTH_DEFAULT     0.0155f
+#define MAP_GRASS_TALL_MAX_WIDTH_DEFAULT     0.0245f
+#define MAP_GRASS_TALL_HEIGHT_HARD_MIN       0.44f
+#define MAP_GRASS_TALL_HEIGHT_HARD_MAX       1.18f
+#define MAP_GRASS_TALL_WIDTH_HARD_MIN        0.0130f
+#define MAP_GRASS_TALL_WIDTH_HARD_MAX        0.0280f
+
 #define MAP_REED_BLADE_MIN_HEIGHT_DEFAULT   0.38f
 #define MAP_REED_BLADE_MAX_HEIGHT_DEFAULT   1.42f
 #define MAP_REED_BLADE_MIN_WIDTH_DEFAULT    0.011f
@@ -487,6 +527,70 @@ typedef struct
 #define MAP_PAMPAS_BLADE_MAX_HEIGHT_DEFAULT 1.38f
 #define MAP_PAMPAS_BLADE_MIN_WIDTH_DEFAULT  0.010f
 #define MAP_PAMPAS_BLADE_MAX_WIDTH_DEFAULT  0.022f
+
+typedef struct
+{
+    float minBladeHeight;       // Minimum blade height in metres (0 = tier default)
+    float maxBladeHeight;       // Maximum blade height in metres (0 = tier default)
+    float minBladeWidth;        // Minimum blade base width in metres (0 = tier default)
+    float maxBladeWidth;        // Maximum blade base width in metres (0 = tier default)
+    float clumpHeightVariation; // Intra-clump height variation strength (0 = tier default)
+    float collarScale;          // Root rosette collar radius multiplier (0 = tier default)
+    float leanScale;            // Outward splay / cantilever multiplier (0 = tier default)
+    float droopScale;           // Tip weeping droop multiplier (0 = tier default)
+    float flowBiasScale;        // Wind-comb vs radial splay multiplier (0 = tier default)
+    float seedheadChance;       // 0 = tier default, <0 = disabled, (0..1] = blade-0 seedhead probability
+    Color rootTint;             // Optional tier root color (a == 0 uses style.rootColor)
+    Color tipTint;              // Optional tier tip color (a == 0 uses style.tipColor)
+} MapGrassTierSpec;
+
+typedef MapGrassTier (*MapGrassTierFn)(float x, float z, float moisture, float edgeFactor, void *userData);
+
+static inline MapGrassTierSpec MapProp_DefaultGrassTierSpec(MapGrassTier tier)
+{
+    if (tier == MAP_GRASS_TIER_SHORT)
+    {
+        return (MapGrassTierSpec){
+            .minBladeHeight = MAP_GRASS_SHORT_MIN_HEIGHT_DEFAULT,
+            .maxBladeHeight = MAP_GRASS_SHORT_MAX_HEIGHT_DEFAULT,
+            .minBladeWidth = MAP_GRASS_SHORT_MIN_WIDTH_DEFAULT,
+            .maxBladeWidth = MAP_GRASS_SHORT_MAX_WIDTH_DEFAULT,
+            .clumpHeightVariation = 0.78f,
+            .collarScale = 1.28f,
+            .leanScale = 1.38f,
+            .droopScale = 0.62f,
+            .flowBiasScale = 0.52f,
+            .seedheadChance = -1.0f,
+        };
+    }
+    if (tier == MAP_GRASS_TIER_TALL)
+    {
+        return (MapGrassTierSpec){
+            .minBladeHeight = MAP_GRASS_TALL_MIN_HEIGHT_DEFAULT,
+            .maxBladeHeight = MAP_GRASS_TALL_MAX_HEIGHT_DEFAULT,
+            .minBladeWidth = MAP_GRASS_TALL_MIN_WIDTH_DEFAULT,
+            .maxBladeWidth = MAP_GRASS_TALL_MAX_WIDTH_DEFAULT,
+            .clumpHeightVariation = 1.12f,
+            .collarScale = 0.74f,
+            .leanScale = 1.24f,
+            .droopScale = 1.38f,
+            .flowBiasScale = 1.22f,
+            .seedheadChance = 0.18f,
+        };
+    }
+    return (MapGrassTierSpec){
+        .minBladeHeight = MAP_GRASS_MEDIUM_MIN_HEIGHT_DEFAULT,
+        .maxBladeHeight = MAP_GRASS_MEDIUM_MAX_HEIGHT_DEFAULT,
+        .minBladeWidth = MAP_GRASS_MEDIUM_MIN_WIDTH_DEFAULT,
+        .maxBladeWidth = MAP_GRASS_MEDIUM_MAX_WIDTH_DEFAULT,
+        .clumpHeightVariation = 1.02f,
+        .collarScale = 1.00f,
+        .leanScale = 1.00f,
+        .droopScale = 1.00f,
+        .flowBiasScale = 1.00f,
+        .seedheadChance = 0.06f,
+    };
+}
 
 typedef struct
 {
@@ -518,6 +622,8 @@ typedef struct
     float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
     bool packedAtlas; // Canonical only: quantized 4-texel atlas instead of 5 (20% less fetch bandwidth). Env WUXING_MEADOW_ATLAS=packed|0 overrides.
     bool noFocalLod; // Parametric only: select blade detail from true camera distance (no orbit focal offset in LOD bands; draw range keeps it). Env WUXING_MEADOW_FOCAL_LOD=0|1 overrides.
+    bool useGrassTiers; // Enable 3-tier grass bounds/morphology (Short/Medium/Tall) for placements with tier or auto-classified by height.
+    MapGrassTierSpec grassTiers[3]; // [0]=SHORT, [1]=MEDIUM, [2]=TALL (zero fields fall back to tier defaults).
 } MapMeadowStyle;
 
 typedef struct
@@ -925,6 +1031,8 @@ typedef struct
     float fullCurveDistance; // Grass only. Metres at 720p/45 degrees for full tessellation (0 disables).
     bool packedAtlas; // Forwarded to the valley meadow style (see MapMeadowStyle.packedAtlas).
     bool noFocalLod; // Forwarded to the valley meadow style (see MapMeadowStyle.noFocalLod).
+    bool useGrassTiers; // Forwarded to the valley meadow style (enables Short/Medium/Tall grass tiers).
+    MapGrassTierSpec grassTiers[3]; // [0]=SHORT, [1]=MEDIUM, [2]=TALL (zero fields fall back to tier defaults).
 } MapFloraStyle;
 
 typedef struct
@@ -975,6 +1083,8 @@ typedef struct
     void *heightScaleUserData;
     bool (*sampleGround)(float x, float z, Vector3 *point); // Alternative to a heightfield
     MapFoliageDensityFn moistureFn; // Optional short turf, uses densityUserData
+    MapGrassTierFn grassTierFn; // Optional ecological 3-tier classifier (Short / Medium / Tall)
+    void *grassTierUserData;
 } MapFloraMeadowConfig;
 
 float MapFlora_MeadowPatch(float x, float z);

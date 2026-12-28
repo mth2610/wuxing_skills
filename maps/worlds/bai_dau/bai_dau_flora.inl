@@ -308,6 +308,165 @@ static float VillageGrassHeightScale(float x, float z, void *userData)
     return NearBankEvent(x, z) ? 0.72f : 1.0f;
 }
 
+static MapMeadowPlacement VillageTieredTuft(Vector3 position, float height, float radius,
+                                            uint32_t seed, MapGrassTier tier)
+{
+    MapMeadowPlacement p = VillageTuft(position, height, radius, seed);
+    p.tier = (unsigned char)tier;
+    return p;
+}
+
+static float VillageCanopyInfluence(float x, float z)
+{
+    float canopy = 0.0f;
+    for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i) {
+        const float dx = x - kBroadleafPosition[i].x;
+        const float dz = z - kBroadleafPosition[i].y;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= 31.36f) continue;
+        canopy = fmaxf(canopy, 1.0f - Smooth(0.42f, 1.12f, sqrtf(d2) / 5.0f));
+    }
+    for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
+        const float dx = x - kBambooGroves[i].x;
+        const float dz = z - kBambooGroves[i].y;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= 10.24f) continue;
+        canopy = fmaxf(canopy, 0.92f * (1.0f - Smooth(0.35f, 1.15f, sqrtf(d2) / 2.8f)));
+    }
+    static const float landmarks[][3] = {{2.0f, -18.8f, 6.4f}, {-60.6f, -35.3f, 5.4f}, {-52.1f, -75.0f, 3.8f}};
+    for (size_t i = 0; i < sizeof(landmarks) / sizeof(landmarks[0]); ++i) {
+        const float dx = x - landmarks[i][0];
+        const float dz = z - landmarks[i][1];
+        const float reach = landmarks[i][2] * 1.12f;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 >= reach * reach) continue;
+        canopy = fmaxf(canopy, 1.0f - Smooth(0.40f, 1.12f, sqrtf(d2) / landmarks[i][2]));
+    }
+    return Clamp(canopy, 0.0f, 1.0f);
+}
+
+// 3-tier ecological classifier for Bãi Dâu with smooth organic transition feathering:
+//   SHORT  (0.08-0.21 m): trampled road/path verges, swept courtyard margins, sunny dry glades & duel bank
+//   MEDIUM (0.24-0.52 m): pastoral open meadows, village clearings & mid-slopes (mediates short <-> tall)
+//   TALL   (0.54-0.96 m): moist riverbank/stream corridors, tree/bamboo drip rings, house eaves & fertile swales
+static MapGrassTier VillageGrassTier(float x, float z, float moisture, float edgeFactor, void *userData)
+{
+    (void)userData;
+    const float edgeWarp = MapFlora_EdgeNoise(x * 0.55f, z * 0.55f);
+    const float macroColony = 0.5f + 0.5f * (sinf(x * 0.085f + z * 0.062f + 0.9f * cosf(z * 0.13f - x * 0.07f)) * 0.62f +
+                                             cosf(z * 0.11f - x * 0.095f + 1.4f) * 0.38f);
+    const float microPatch = MapFlora_MeadowPatch(x * 0.68f + 5.2f, z * 0.64f - 3.7f);
+    const uint32_t hSeed = ((uint32_t)(int32_t)floorf(x * 41.3f) * 73856093u) ^
+                           ((uint32_t)(int32_t)floorf(z * 59.7f) * 19349663u) ^ 0x4b1d7u;
+    const float dice = UnitHash(hSeed);
+
+    const float verge = VillageRoadClearance(x, z);
+    const bool drip = VillageInDripRing(x, z);
+    const float yardDist = VillageYardEdgeDist(x, z);
+
+    // 1. Short-turf ecological affinity (trampled verges, swept yards, sparse outer fringes, dry sunny pockets)
+    if (NearBankEvent(x, z)) return MAP_GRASS_TIER_SHORT;
+    float shortWeight = 0.0f;
+    shortWeight = fmaxf(shortWeight, 1.0f - Smooth(1.10f, 3.05f, verge - 0.65f * edgeWarp));
+    if (!drip)
+        shortWeight = fmaxf(shortWeight, 1.0f - Smooth(1.35f, 3.85f, yardDist - 0.85f * edgeWarp));
+    shortWeight = fmaxf(shortWeight, 1.0f - Smooth(0.24f, 0.52f, edgeFactor - 0.08f * edgeWarp));
+    if (moisture < 0.36f && macroColony < 0.42f)
+        shortWeight = fmaxf(shortWeight, Smooth(0.36f, 0.22f, moisture) * Smooth(0.42f, 0.20f, macroColony) * 0.88f);
+    if (moisture < 0.44f && microPatch > 0.68f && macroColony < 0.56f)
+        shortWeight = fmaxf(shortWeight, Smooth(0.68f, 0.86f, microPatch) * 0.72f);
+
+    // 2. Tall-wild-grass ecological affinity (riparian/stream banks, tree/bamboo canopy drip rings, eaves, swales)
+    // Suppressed inside trampled road/yard verges so Medium naturally feathers Short <-> Tall seams.
+    float tallWeight = 0.0f;
+    const float vergeBuffer = drip ? 1.0f : (Smooth(1.80f, 3.40f, verge) * Smooth(1.60f, 3.60f, yardDist));
+    if (vergeBuffer > 0.05f) {
+        const float bankDist = x - RiverBank(z);
+        const float riverAff = Smooth(0.4f, 2.2f, bankDist) *
+                               (1.0f - Smooth(7.2f, 12.8f, bankDist - 2.6f * edgeWarp)) *
+                               Smooth(0.18f, 0.44f, microPatch);
+        tallWeight = fmaxf(tallWeight, riverAff * 0.90f);
+
+        if (x > -68.0f && x < -12.0f) {
+            const float streamAff = (1.0f - Smooth(2.6f, 6.2f, fabsf(z - StreamZ(x)) - 1.4f * edgeWarp)) *
+                                    Smooth(0.16f, 0.42f, microPatch);
+            tallWeight = fmaxf(tallWeight, streamAff * 0.88f);
+        }
+
+        const float canopy = VillageCanopyInfluence(x, z);
+        const float shelterAff = drip ? 0.86f : Smooth(0.24f, 0.56f, canopy - 0.10f * edgeWarp) * 0.86f;
+        tallWeight = fmaxf(tallWeight, shelterAff);
+
+        const float swaleMetric = moisture + 0.32f * macroColony + 0.20f * microPatch;
+        tallWeight = fmaxf(tallWeight, Smooth(0.78f, 0.98f, swaleMetric) * 0.82f);
+        tallWeight *= vergeBuffer;
+    }
+
+    // Smooth dithered selection: pure cores stay homogeneous, borders feather naturally via Medium tufts
+    if (shortWeight > tallWeight) {
+        if (dice < shortWeight) return MAP_GRASS_TIER_SHORT;
+        return MAP_GRASS_TIER_MEDIUM;
+    }
+    if (tallWeight > 0.08f && dice < tallWeight)
+        return MAP_GRASS_TIER_TALL;
+    return MAP_GRASS_TIER_MEDIUM;
+}
+
+static MapGrassTier VillageShortTierOnly(float x, float z, float moisture, float edgeFactor, void *userData)
+{
+    (void)x; (void)z; (void)moisture; (void)edgeFactor; (void)userData;
+    return MAP_GRASS_TIER_SHORT;
+}
+
+static void FillBaiDauGrassTiers(MapGrassTierSpec tiers[3])
+{
+    // Tier 1: Cỏ lùn thấp — velvety emerald creeping turf / rosette carpet
+    tiers[0] = (MapGrassTierSpec){
+        .minBladeHeight = 0.08f,
+        .maxBladeHeight = 0.21f,
+        .minBladeWidth = 0.0115f,
+        .maxBladeWidth = 0.0170f,
+        .clumpHeightVariation = 0.78f,
+        .collarScale = 1.35f,
+        .leanScale = 1.42f,
+        .droopScale = 0.58f,
+        .flowBiasScale = 0.48f,
+        .seedheadChance = -1.0f,
+        .rootTint = {24, 48, 22, 255},
+        .tipTint = {82, 122, 54, 255},
+    };
+    // Tier 2: Cỏ tầm trung — sunlit pastoral upright-arching meadow grass
+    tiers[1] = (MapGrassTierSpec){
+        .minBladeHeight = 0.24f,
+        .maxBladeHeight = 0.52f,
+        .minBladeWidth = 0.0130f,
+        .maxBladeWidth = 0.0195f,
+        .clumpHeightVariation = 1.02f,
+        .collarScale = 1.00f,
+        .leanScale = 1.00f,
+        .droopScale = 1.00f,
+        .flowBiasScale = 1.00f,
+        .seedheadChance = 0.05f,
+        .rootTint = {30, 52, 26, 255},
+        .tipTint = {106, 140, 64, 255},
+    };
+    // Tier 3: Cỏ tầm cao — proud sweeping wild/riparian tussocks with warm olive-gold tips & seedheads
+    tiers[2] = (MapGrassTierSpec){
+        .minBladeHeight = 0.54f,
+        .maxBladeHeight = 0.96f,
+        .minBladeWidth = 0.0155f,
+        .maxBladeWidth = 0.0240f,
+        .clumpHeightVariation = 1.12f,
+        .collarScale = 0.74f,
+        .leanScale = 1.24f,
+        .droopScale = 1.38f,
+        .flowBiasScale = 1.22f,
+        .seedheadChance = 0.18f,
+        .rootTint = {20, 42, 20, 255},
+        .tipTint = {116, 134, 62, 255},
+    };
+}
+
 static bool VillageFlowerExcluded(float x, float z, void *ctx)
 {
     (void)ctx;
@@ -331,6 +490,7 @@ static void CreateVillageFlora(void)
         .densityFn = VillageGrassCover,
         .edgeTaperFn = VillageGrassEdgeTaper,
         .moistureFn = VillageGrassMoisture,
+        .grassTierFn = VillageGrassTier,
         .heightScaleFn = VillageGrassHeightScale,
         .sampleGround = SampleFertileGround,
     };
@@ -352,9 +512,14 @@ static void CreateVillageFlora(void)
                 if (nearRoad && UnitHash(seed + 199u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
                     const float z = zCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 19u));
-                    const float h = (nearRoad ? 0.24f : 0.28f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 43u);
-                    const float r = 0.18f + 0.14f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
-                    grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
+                    const float roll = UnitHash(seed + (uint32_t)(side + 5) * 43u);
+                    const MapGrassTier dikeTier = nearRoad ? MAP_GRASS_TIER_SHORT
+                                                           : (roll > 0.86f ? MAP_GRASS_TIER_TALL : MAP_GRASS_TIER_MEDIUM);
+                    const float h = (dikeTier == MAP_GRASS_TIER_SHORT)  ? (0.12f + 0.09f * roll)
+                                  : (dikeTier == MAP_GRASS_TIER_TALL)   ? (0.60f + 0.24f * roll)
+                                                                        : (0.28f + 0.18f * roll);
+                    const float r = (dikeTier == MAP_GRASS_TIER_SHORT ? 0.22f : 0.19f) + 0.10f * UnitHash(seed + (uint32_t)(side + 7) * 71u);
+                    grass[grassCount++] = VillageTieredTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2), dikeTier);
                 }
             }
         }
@@ -368,13 +533,18 @@ static void CreateVillageFlora(void)
                 if (nearRoad && UnitHash(seed + 211u) < 0.55f) continue;
                 for (int side = -1; side <= 1 && grassCount < GRASS_LIMIT; side += 2) {
                     const float x = xCenter + (float)side * (0.24f + 0.30f * UnitHash(seed + (uint32_t)(side + 3) * 23u));
-                    const float h = (nearRoad ? 0.24f : 0.28f) + 0.24f * UnitHash(seed + (uint32_t)(side + 5) * 53u);
-                    const float r = 0.18f + 0.14f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
-                    grass[grassCount++] = VillageTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2));
+                    const float roll = UnitHash(seed + (uint32_t)(side + 5) * 53u);
+                    const MapGrassTier dikeTier = nearRoad ? MAP_GRASS_TIER_SHORT
+                                                           : (roll > 0.86f ? MAP_GRASS_TIER_TALL : MAP_GRASS_TIER_MEDIUM);
+                    const float h = (dikeTier == MAP_GRASS_TIER_SHORT)  ? (0.12f + 0.09f * roll)
+                                  : (dikeTier == MAP_GRASS_TIER_TALL)   ? (0.60f + 0.24f * roll)
+                                                                        : (0.28f + 0.18f * roll);
+                    const float r = (dikeTier == MAP_GRASS_TIER_SHORT ? 0.22f : 0.19f) + 0.10f * UnitHash(seed + (uint32_t)(side + 7) * 79u);
+                    grass[grassCount++] = VillageTieredTuft((Vector3){x, dikeTopY, z}, h, r, seed + (uint32_t)(side + 2), dikeTier);
                 }
             }
         }
-        // Organic shoulder weeds along the dry approach berm between the cart road and rice paddies.
+        // Organic short creeping shoulder grass along the dry approach berm between the cart road and rice paddies.
         for (int s = 0; s < 110 && grassCount < GRASS_LIMIT; ++s) {
             const uint32_t seed = 104729u + (uint32_t)(s * 53);
             const float x = Lerp(kRiceLayout.minX - 0.8f, kRiceLayout.maxX + 0.8f, (float)s / 109.0f)
@@ -384,14 +554,14 @@ static void CreateVillageFlora(void)
                 if (UnitHash(seed + (uint32_t)(side + 4) * 31u) < 0.36f) continue;
                 const float z = st.z + (float)side * (st.halfWidth + 0.12f + 0.58f * UnitHash(seed + (uint32_t)(side + 5) * 19u));
                 if (VillageRoadClearance(x, z) < 0.15f) continue;
-                const float h = 0.24f + 0.22f * UnitHash(seed + (uint32_t)(side + 6) * 41u);
-                const float r = 0.17f + 0.12f * UnitHash(seed + (uint32_t)(side + 8) * 67u);
-                grass[grassCount++] = VillageTuft((Vector3){x, GetGroundHeightLamKinhMap(x, z), z}, h, r, seed + (uint32_t)(side + 3));
+                const float h = 0.11f + 0.10f * UnitHash(seed + (uint32_t)(side + 6) * 41u);
+                const float r = 0.21f + 0.12f * UnitHash(seed + (uint32_t)(side + 8) * 67u);
+                grass[grassCount++] = VillageTieredTuft((Vector3){x, GetGroundHeightLamKinhMap(x, z), z}, h, r, seed + (uint32_t)(side + 3), MAP_GRASS_TIER_SHORT);
             }
         }
     }
-    // Append after the dikes so neither their budget nor existing root IDs
-    // change. The sampler distributes any oversubscription across the valley.
+    // Append low creeping groundcover turf (Tier 1: Short) beneath open meadow and tall-grass canopies
+    // so vertical layering hugs the soil without altering dike root IDs.
     const char *mode = getenv("WUXING_BAI_DAU_MEADOW");
     const bool baseline = mode && strcmp(mode, "baseline") == 0;
     const bool fullCurves = mode && strcmp(mode, "full") == 0;
@@ -399,6 +569,7 @@ static void CreateVillageFlora(void)
         meadow.seed = 0xbad517u;
         meadow.spacing = 0.398f / sqrtf(density);
         meadow.densityFn = VillageUnderstoreyCover;
+        meadow.grassTierFn = VillageShortTierOnly;
         grassCount += MapFlora_GenerateMeadowPlacements(grass + grassCount, GRASS_LIMIT - grassCount,
                                                         NULL, (Vector3){0}, meadow);
     }
@@ -451,7 +622,7 @@ static void CreateVillageFlora(void)
         }
     }
 
-    s_flora = MapProp_CreateFloraSystem(grass, grassCount, reeds, reedCount, NULL, NULL, 0, (MapFloraStyle){
+    MapFloraStyle floraStyle = {
         .wildflowers = {
             .seed = 0x7541u,
             .species = {MAP_FLOWER_SPECIES_TUYET_LIEN, MAP_FLOWER_SPECIES_KIM_CUC,
@@ -467,6 +638,7 @@ static void CreateVillageFlora(void)
         .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 9.5f,
         .packedAtlas = true,
         .noFocalLod = true,
+        .useGrassTiers = true,
         .lodDistance = 24.0f,
         .midLodDistance = 13.5f,
         .drawDistance = 72.0f,
@@ -486,12 +658,21 @@ static void CreateVillageFlora(void)
         .minBladeWidth = 0.0145f,
         .maxBladeWidth = 0.0205f,
         .clumpHeightVariation = 1.08f,
-    });
+    };
+    FillBaiDauGrassTiers(floraStyle.grassTiers);
+    s_flora = MapProp_CreateFloraSystem(grass, grassCount, reeds, reedCount, NULL, NULL, 0, floraStyle);
+    int shortCount = 0, midCount = 0, tallCount = 0;
+    for (int i = 0; i < grassCount; ++i) {
+        if (grass[i].tier == MAP_GRASS_TIER_SHORT) shortCount++;
+        else if (grass[i].tier == MAP_GRASS_TIER_TALL) tallCount++;
+        else midCount++;
+    }
     s_terrainGrain = CreateTerrainGrain(grass, s_flora.valleyGrassCount);
     MemFree(grass);
     MemFree(reeds);
     MemFree(shrubs);
-    TraceLog(LOG_INFO, "LAM_KINH_FLORA: grass=%d reeds=%d shrubs=%d", s_flora.valleyGrassCount, s_flora.reedCount, s_flora.shrubCount);
+    TraceLog(LOG_INFO, "LAM_KINH_FLORA: grass=%d (short=%d mid=%d tall=%d) reeds=%d shrubs=%d",
+             s_flora.valleyGrassCount, shortCount, midCount, tallCount, s_flora.reedCount, s_flora.shrubCount);
 }
 
 enum { RICE_ROWS = 28, RICE_COLUMNS = 68, RICE_FIELDS = 6 }; // capacity estimate; the layout derives the real grid

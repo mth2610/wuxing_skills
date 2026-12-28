@@ -733,11 +733,39 @@ int MapFlora_GenerateMeadowPlacements(
             clump->height *= taper;
             clump->radius *= (0.72f + 0.28f * taper);
         }
+        float moistureVal = 0.5f;
         if (config.moistureFn)
         {
-            float moisture = config.moistureFn(cx, cz, config.densityUserData);
-            float growth = 0.45f * fminf(1.0f, fmaxf(0.0f, moisture)) + 0.55f * MapFlora_MeadowPatch(cx, cz);
-            clump->height *= 0.54f + 0.46f * growth;
+            moistureVal = fminf(1.0f, fmaxf(0.0f, config.moistureFn(cx, cz, config.densityUserData)));
+            float moistGrowth = 0.45f * moistureVal + 0.55f * MapFlora_MeadowPatch(cx, cz);
+            clump->height *= 0.54f + 0.46f * moistGrowth;
+        }
+        if (config.grassTierFn)
+        {
+            const MapGrassTier tier = config.grassTierFn(cx, cz, moistureVal, taper, config.grassTierUserData);
+            clump->tier = (unsigned char)tier;
+            const float localVar = fminf(1.0f, fmaxf(0.0f, 0.45f * heightNorm + 0.35f * stratum + 0.20f * clumpCore));
+            if (tier == MAP_GRASS_TIER_SHORT)
+            {
+                clump->height = 0.11f + 0.10f * localVar;
+                clump->radius = 0.24f + 0.10f * (0.5f * biome + 0.5f * clumpCore);
+            }
+            else if (tier == MAP_GRASS_TIER_TALL)
+            {
+                clump->height = 0.64f + 0.30f * localVar;
+                clump->radius = 0.18f + 0.08f * (0.5f * biome + 0.5f * clumpCore);
+            }
+            else if (tier == MAP_GRASS_TIER_MEDIUM)
+            {
+                clump->height = 0.30f + 0.19f * localVar;
+                clump->radius = 0.21f + 0.09f * (0.5f * biome + 0.5f * clumpCore);
+            }
+            if (config.flowerClusters && config.flowerClusterCount > 0 && tier != MAP_GRASS_TIER_SHORT)
+            {
+                float understorey = MapFlora_EvaluateFlowerUnderstorey(
+                    cx, cz, config.flowerClusters, config.flowerClusterCount);
+                clump->height *= understorey;
+            }
         }
         if (config.heightScaleFn)
         {
@@ -759,11 +787,16 @@ int MapFlora_GenerateMeadowPlacements(
                 {
                     clump->height *= 0.66f + 0.24f * clump->phase + 0.10f * hash;
                     clump->radius *= 0.82f + 0.16f * clump->phase;
+                    if (config.grassTierFn && clump->tier == MAP_GRASS_TIER_TALL)
+                        clump->tier = MAP_GRASS_TIER_MEDIUM;
                     break;
                 }
             }
         }
-        clump->height = fmaxf(0.26f, fminf(clump->height, 0.82f));
+        if (config.grassTierFn)
+            clump->height = fmaxf(0.09f, fminf(clump->height, 1.05f));
+        else
+            clump->height = fmaxf(0.26f, fminf(clump->height, 0.82f));
         outPlacements[writeCount++] = *clump;
     }
 
@@ -1015,6 +1048,12 @@ MapFloraSystem MapProp_CreateFloraSystem(
                                                       .fullCurveDistance = style.fullCurveDistance,
                                                       .packedAtlas = style.packedAtlas,
                                                       .noFocalLod = style.noFocalLod,
+                                                      .useGrassTiers = style.useGrassTiers,
+                                                      .grassTiers = {
+                                                          style.grassTiers[0],
+                                                          style.grassTiers[1],
+                                                          style.grassTiers[2],
+                                                      },
                                                   });
         flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
     }
