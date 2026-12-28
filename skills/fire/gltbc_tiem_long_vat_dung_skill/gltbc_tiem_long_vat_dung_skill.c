@@ -28,8 +28,8 @@
 #define MAX_TLVD_INST        4
 #define TLVD_SPINE_BONES     24
 #define TLVD_BASE_SCALE      0.34f
-#define TLVD_ANIM_SECS       0.80f
-#define TLVD_DURATION        0.84f
+#define TLVD_ANIM_SECS       1.28f
+#define TLVD_DURATION        1.34f
 #define TLVD_IGNITE_U        0.25f
 #define TLVD_LIFTOFF_U       0.40f
 #define TLVD_STRIKE_U        0.50f
@@ -121,8 +121,8 @@ static void SpawnKickDragon(TiemLongInst *inst, float u)
         mp.scale         = TLVD_BASE_SCALE * inst->sizeScale;
         mp.loop          = true;
         mp.lifetime      = (TLVD_DURATION - inst->elapsed) + 0.12f;
-        mp.fadeInTime    = 0.06f;
-        mp.fadeOutTime   = 0.18f;
+        mp.fadeInTime    = 0.08f;
+        mp.fadeOutTime   = 0.26f;
         mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
         mp.tint          = flameBody;
         mp.glowColor     = flameGlow;
@@ -138,7 +138,7 @@ static void SpawnKickDragon(TiemLongInst *inst, float u)
     }
 
     inst->prevHeadPos = VFX_DragonCurve_Evaluate(inst->headArc, &inst->curve);
-    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(1.85f * inst->sizeScale, 0.44f, 0.72f, 9.5f);
+    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(1.85f * inst->sizeScale, 0.72f, 0.78f, 9.5f);
     VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, inst->prevHeadPos,
                                   (Vector3){ inst->curve.dir.x * 8.0f, 3.5f, inst->curve.dir.z * 8.0f });
 }

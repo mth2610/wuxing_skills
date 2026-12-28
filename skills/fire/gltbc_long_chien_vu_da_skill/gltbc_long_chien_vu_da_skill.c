@@ -33,13 +33,13 @@
 #define MAX_LCVD_INST       3
 #define LCVD_SPINE_BONES    24
 #define LCVD_BASE_SCALE     0.34f
-#define LCVD_ANIM_SECS      1.25f
+#define LCVD_ANIM_SECS      1.95f
 #define LCVD_TAKEOFF_U      0.14f
 #define LCVD_SPIN_START_U   0.24f
 #define LCVD_SPIN_END_U     0.57f
 #define LCVD_FINISHER_U     0.62f
 #define LCVD_LAND_U         0.76f
-#define LCVD_DISSOLVE_SECS  0.34f
+#define LCVD_DISSOLVE_SECS  0.44f
 #define LCVD_HELIX_RADIUS   0.88f
 #define LCVD_HIT_RADIUS     2.15f
 #define LCVD_DRILL_RADIUS   1.85f

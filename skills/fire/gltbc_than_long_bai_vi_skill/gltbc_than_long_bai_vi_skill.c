@@ -18,8 +18,8 @@
 #define MAX_TLBV_INST     4
 #define TLBV_SPINE_BONES  24
 #define TLBV_BASE_SCALE   0.36f
-#define TLBV_WHIP_PEAK    0.18f /* Synced to castSecs=0.18s & hurricane_kick whip peak */
-#define TLBV_DURATION     0.78f
+#define TLBV_WHIP_PEAK    0.30f /* Synced to hurricane_kick whip peak over 1.05s */
+#define TLBV_DURATION     1.12f
 #define TLBV_SPARK_PERIOD 0.034f
 
 typedef struct {
@@ -101,7 +101,7 @@ void CastGltbcThanLongBaiViSkill(int agentId, Vector3 startPos, Vector3 target, 
     center.y = gY + 1.05f;
 
     /* Cleanse CC + Shield + Block + Speed + Mana (Support Slot 6) */
-    Skill_RequestAnim(agentId, "hurricane_kick", 0.55f);
+    Skill_RequestAnimExact(agentId, "hurricane_kick", 1.05f);
     Entity_Cleanse(agentId);
     Entity_AddShield(agentId, 20.0f, 4.0f);
     Entity_AddModifier(agentId, 1.35f, 3.5f);
@@ -134,8 +134,8 @@ void CastGltbcThanLongBaiViSkill(int agentId, Vector3 startPos, Vector3 target, 
         mp.scale         = TLBV_BASE_SCALE * scale;
         mp.loop          = true;
         mp.lifetime      = TLBV_DURATION + 0.1f;
-        mp.fadeInTime    = 0.06f;
-        mp.fadeOutTime   = 0.26f;
+        mp.fadeInTime    = 0.08f;
+        mp.fadeOutTime   = 0.34f;
         mp.style         = VFX_MODEL_STYLE_QI_SPIRIT;
         mp.tint          = flameBody;
         mp.glowColor     = flameGlow;
@@ -192,7 +192,7 @@ void UpdateGltbcThanLongBaiViSkill(float dt, Vector3 enemyPos, float enemyRadius
 
         float t = Clamp(inst->elapsed / TLBV_DURATION, 0.0f, 1.0f);
         float arc = t * 14.8f; /* Fast 360+ degree protective dragon tail whip */
-        float revEnd   = Clamp(0.15f + 0.85f * (inst->elapsed / 0.14f), 0.15f, 1.0f);
+        float revEnd   = Clamp(0.15f + 0.85f * (inst->elapsed / 0.22f), 0.15f, 1.0f);
         float revStart = (t > 0.62f) ? Clamp((t - 0.62f) / 0.38f, 0.0f, 1.0f) : 0.0f;
 
         if (inst->modelHandle >= 0) {

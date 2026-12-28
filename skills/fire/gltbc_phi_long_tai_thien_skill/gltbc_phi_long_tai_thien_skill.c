@@ -30,14 +30,14 @@
 #define MAX_PLTT_INST          3
 #define PLTT_SPINE_BONES       24
 #define PLTT_BASE_SCALE        0.44f
-#define PLTT_ANIM_SECS         1.24f
+#define PLTT_ANIM_SECS         1.80f
 #define PLTT_IGNITE_U          0.12f
 #define PLTT_TAKEOFF_U         0.22f
 #define PLTT_APEX_U            0.40f
 #define PLTT_GRASP_U           0.38f
 #define PLTT_IMPACT_U          0.55f
 #define PLTT_RELEASE_POSE_U    0.78f
-#define PLTT_DRAGON_DISSOLVE   0.38f
+#define PLTT_DRAGON_DISSOLVE   0.46f
 #define PLTT_GROUND_FIRE_SECS  2.00f
 #define PLTT_LEAP_EXTRA_Y      2.45f
 #define PLTT_HIT_RADIUS        2.85f
@@ -273,8 +273,8 @@ static void SpawnSkyDragon(PhiLongInst *inst)
     }
 
     inst->prevHeadPos = PhiLongDrag_Evaluate(inst->headArc, &inst->dragCurve);
-    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(2.5f * inst->sizeScale, 0.68f,
-                                                      0.92f, 10.0f * inst->dragCurve.waveSign);
+    inst->wakeHandle  = VFX_DragonQi_CreateMotionWake(2.5f * inst->sizeScale, 0.95f,
+                                                      0.98f, 10.0f * inst->dragCurve.waveSign);
     VFX_DragonQi_UpdateMotionWake(inst->wakeHandle, inst->prevHeadPos,
                                   (Vector3){ inst->dir.x * 6.0f, 9.0f, inst->dir.z * 6.0f });
 }

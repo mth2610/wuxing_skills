@@ -29,13 +29,13 @@
 #define KLHH_DRAGON_COUNT   4
 #define KLHH_SPINE_BONES    24
 #define KLHH_SMALL_SCALE    0.26f
-#define KLHH_KATA_SECS      0.68f
-#define KLHH_PALM_SECS      0.64f
-#define KLHH_LAUNCH_SECS    (KLHH_KATA_SECS + KLHH_PALM_SECS * 0.50f) /* 1.00s exact palm-thrust frame */
-#define KLHH_SPEED_MPS      21.5f
+#define KLHH_KATA_SECS      1.15f
+#define KLHH_PALM_SECS      1.10f
+#define KLHH_LAUNCH_SECS    (KLHH_KATA_SECS + KLHH_PALM_SECS * 0.50f) /* 1.70s exact palm-thrust frame */
+#define KLHH_SPEED_MPS      16.0f
 #define KLHH_MIN_RANGE_M    3.5f
 #define KLHH_MAX_RANGE_M    13.0f
-#define KLHH_DISSOLVE_SECS  0.36f
+#define KLHH_DISSOLVE_SECS  0.44f
 #define KLHH_HIT_RADIUS     1.65f
 #define KLHH_ORBIT_R_WIDE   1.58f
 #define KLHH_ORBIT_R_REL    0.86f
@@ -103,7 +103,7 @@ static int           s_skillIndex    = -1;
 static int           s_tiemLongIndex = -1;
 
 /* Per-dragon launch stagger, speed multiplier, and out-of-phase helical profiles */
-static const float kLaunchDelay[KLHH_DRAGON_COUNT]   = { 0.00f, 0.08f, 0.16f, 0.24f };
+static const float kLaunchDelay[KLHH_DRAGON_COUNT]   = { 0.00f, 0.11f, 0.22f, 0.33f };
 static const float kSpeedMult[KLHH_DRAGON_COUNT]     = { 1.05f, 1.02f, 0.99f, 1.04f };
 static const float kDmgShare[KLHH_DRAGON_COUNT]      = { 0.25f, 0.20f, 0.20f, 0.35f };
 static const float kSide[KLHH_DRAGON_COUNT]          = { +1.0f, -1.0f, +1.0f, -1.0f };
@@ -641,7 +641,7 @@ void UpdateGltbcKhangLongHuuHoiSkill(float dt, Vector3 enemyPos, float enemyRadi
         for (int d = 0; d < KLHH_DRAGON_COUNT; d++) {
             KhangLongDragon *dr = &inst->dragons[d];
             float revStart = 0.0f;
-            float revEnd   = Clamp(0.14f + (inst->elapsed / 0.26f) * 0.86f, 0.14f, 1.0f);
+            float revEnd   = Clamp(0.14f + (inst->elapsed / 0.38f) * 0.86f, 0.14f, 1.0f);
             float jawOpen  = 0.44f;
 
             if (!dr->launched) {

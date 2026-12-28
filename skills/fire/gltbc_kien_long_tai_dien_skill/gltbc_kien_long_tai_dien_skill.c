@@ -29,14 +29,14 @@
 #define MAX_KLTD_INST      4
 #define KLTD_SPINE_BONES   24
 #define KLTD_BASE_SCALE    0.40f
-#define KLTD_ANIM_SECS     0.92f
-#define KLTD_CRACK_TIME    0.34f
-#define KLTD_ERUPT_TIME    0.36f
-#define KLTD_BREACH_HIT    0.44f /* Synced to flip_kick upward flash-kick apex (u=0.48) */
-#define KLTD_ZENITH_TIME   0.82f
-#define KLTD_PLUNGE_START  0.94f
-#define KLTD_SLAM_TIME     1.20f
-#define KLTD_DISSOLVE      0.36f
+#define KLTD_ANIM_SECS     1.18f
+#define KLTD_CRACK_TIME    0.44f
+#define KLTD_ERUPT_TIME    0.46f
+#define KLTD_BREACH_HIT    0.57f /* Synced to flip_kick upward flash-kick apex (u=0.48) */
+#define KLTD_ZENITH_TIME   1.06f
+#define KLTD_PLUNGE_START  1.24f
+#define KLTD_SLAM_TIME     1.58f
+#define KLTD_DISSOLVE      0.44f
 #define KLTD_HIT_RADIUS    2.15f
 #define KLTD_SPARK_PERIOD  0.028f
 
@@ -370,7 +370,7 @@ void UpdateGltbcKienLongTaiDienSkill(float dt, Vector3 enemyPos, float enemyRadi
         if (inst->dragonSpawned) {
             float sZenith  = inst->skyCurve.hAsc + 0.5f * inst->skyCurve.lTop;
             float revStart = 0.0f;
-            float revEnd   = Clamp(0.16f + ((inst->elapsed - KLTD_ERUPT_TIME) / 0.20f) * 0.84f, 0.16f, 1.0f);
+            float revEnd   = Clamp(0.16f + ((inst->elapsed - KLTD_ERUPT_TIME) / 0.26f) * 0.84f, 0.16f, 1.0f);
             float jawOpen  = 0.50f;
 
             if (inst->elapsed <= KLTD_ZENITH_TIME) {
@@ -395,7 +395,7 @@ void UpdateGltbcKienLongTaiDienSkill(float dt, Vector3 enemyPos, float enemyRadi
                 /* Post-slam: drive dragon body & tail violently straight down into the crater */
                 float postSec = inst->elapsed - KLTD_SLAM_TIME;
                 float pt      = Clamp(postSec / KLTD_DISSOLVE, 0.0f, 1.0f);
-                inst->headArc = inst->skyCurve.sImpact + 20.0f * sc * postSec;
+                inst->headArc = inst->skyCurve.sImpact + 16.0f * sc * postSec;
                 revStart      = Clamp(pt * 1.12f, 0.0f, 1.0f);
                 jawOpen       = 0.78f;
             }
