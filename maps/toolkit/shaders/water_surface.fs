@@ -657,15 +657,15 @@ void main()
     float daySkyScale = clamp(dot(u_ambientColor, vec3(0.3333)) * 2.4, 0.14, 1.0);
     float nightBlend = clamp(u_nightFactor, 0.0, 1.0);
 
-    vec3 inlandZenith = mix(vec3(0.18, 0.42, 0.70) * daySkyScale, u_ambientColor * 1.18, 0.45);
-    vec3 inlandHorizon = mix(u_ambientColor * 1.32 + vec3(0.10, 0.12, 0.14) * daySkyScale,
-                             effectiveLight * 0.68, 0.24 + 0.34 * sunAzimuth * sunAzimuth);
+    vec3 inlandZenith = mix(vec3(0.16, 0.38, 0.66) * daySkyScale, u_ambientColor * 1.12, 0.62);
+    vec3 inlandHorizon = mix(u_ambientColor * 1.18 + vec3(0.08, 0.09, 0.11) * daySkyScale,
+                             effectiveLight * 0.78, 0.26 + 0.42 * sunAzimuth * sunAzimuth);
     vec3 oceanZenith = mix(vec3(0.02, 0.04, 0.09), vec3(0.10, 0.36, 0.64), daySkyScale);
     vec3 oceanHorizon = mix(vec3(0.24, 0.50, 0.68) * daySkyScale, effectiveLight * 0.55, 0.14 * sunAzimuth);
     vec3 skyZenith = mix(inlandZenith, oceanZenith, oceanMode);
     vec3 skyHorizon = mix(inlandHorizon, oceanHorizon, oceanMode);
     if (dot(u_hazeColor, vec3(1.0)) > 0.001) {
-        skyHorizon = mix(skyHorizon, u_hazeColor * (1.0 - 0.35 * nightBlend), 0.38);
+        skyHorizon = mix(skyHorizon, u_hazeColor * (1.0 - 0.35 * nightBlend), 0.58);
     }
     skyZenith  = mix(skyZenith,  vec3(0.015, 0.032, 0.072), nightBlend * 0.75);
     skyHorizon = mix(skyHorizon, vec3(0.055, 0.095, 0.165), nightBlend * 0.55);
@@ -697,9 +697,11 @@ void main()
     vec4 ssrSample = vec4(0.0);
     float ssrWeight = 0.0;
     if (u_ssrEnabled > 0.5 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
-        vec2 ssrUV = clamp(gl_FragCoord.xy / u_resolution + normal.xz * 0.028, vec2(0.002), vec2(0.998));
+        vec2 ssrRipple = vec2(normal.x * 0.020, normal.z * 0.012) * shoreFade;
+        vec2 ssrUV = clamp(gl_FragCoord.xy / u_resolution + ssrRipple, vec2(0.002), vec2(0.998));
         ssrSample = texture(u_ssrTex, ssrUV);
-        ssrWeight = clamp(ssrSample.a * reflectScale, 0.0, 0.92);
+        float ssrDepthFade = (u_waterShape == 3) ? smoothstep(0.16, 0.72, waterDepth) : 1.0;
+        ssrWeight = clamp(ssrSample.a * reflectScale * ssrDepthFade, 0.0, 0.92);
     }
     if (u_reflectionUV.z > 0.0 && distSq < 2500.0 && ssrWeight < 0.80) {
         vec3 mirror = reflect(-viewDir, normalize(mix(vec3(0.0,1.0,0.0), normal, 0.65)));
@@ -840,11 +842,11 @@ void main()
     }
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
     waterVolumeColor *= 1.0 - 0.45 * bankShadow;
-    waterVolumeColor *= (0.86 + u_ambientColor * 0.36 + effectiveLight * 0.28) * scatterDensity;
+    waterVolumeColor *= (0.28 + u_ambientColor * 0.74 + effectiveLight * 0.42) * scatterDensity;
 
     float shoreFadeOptical = (u_waterShape == 3) ? smoothstep(0.005, 0.18, fragWaterDepth) : 1.0;
-    float reflectWeight = clamp((fresnel * 0.76 + 0.12) * reflectScale * shoreFadeOptical,
-                                0.0, mix(0.88, 0.42, oceanMode));
+    float reflectWeight = clamp((fresnel * 0.80 + 0.16) * reflectScale * shoreFadeOptical,
+                                0.0, mix(0.90, 0.44, oceanMode));
     vec3 surfGlow = coastalSurf ? (mix(shallowTint, vec3(0.06, 0.78, 0.68), 0.5) * (oceanSurfCrest * 0.58) * effectiveLight) : vec3(0.0);
     vec3 underwaterTerms = waterVolumeColor + causticLight * 1.42 + sssLight + waveLighting + surfGlow;
     vec3 color = mix(underwaterTerms, reflectedSky, reflectWeight);

@@ -49,23 +49,23 @@ static inline float CoLau_StemCurveX(float y, float invH)
         normY = 0.0f;
     else if (normY > 1.0f)
         normY = 1.0f;
-    return 0.16f * normY * normY;
+    return 0.36f * normY * normY * (0.55f + 0.45f * normY);
 }
 
 static inline float CoLau_StemCurveZ(float y)
 {
     float s, c;
     Nature_FastSinCos(y * 1.6f, &s, &c);
-    return 0.04f * s;
+    return 0.06f * s;
 }
 
 static inline float CoLau_Envelope(float u)
 {
     float clamped = (u > 0.0f) ? ((u < 1.0f) ? u : 1.0f) : 0.0f;
-    float uShaped = powf(clamped, 0.75f);
+    float uShaped = powf(clamped, 0.72f);
     float s, c;
     Nature_FastSinCos(3.14159265f * uShaped, &s, &c);
-    return 0.012f + 0.095f * powf(fmaxf(0.0f, s), 0.85f);
+    return 0.015f + 0.118f * powf(fmaxf(0.0f, s), 0.80f);
 }
 
 static void CoLau_UnloadTemplate(void)

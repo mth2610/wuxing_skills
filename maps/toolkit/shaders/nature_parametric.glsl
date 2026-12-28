@@ -343,8 +343,8 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         float taper = max(0.05, 1.0 - 0.28 * t - 0.45 * t2 - 0.22 * t2 * t);
         profile = lancet * taper;
     } else {
-        float sheath = 0.96 + 0.05 * (1.0 - smoothstep(0.0, 0.16, t));
-        float taper = max(0.05, 1.0 - 0.24 * t - 0.48 * t2 - 0.23 * t2 * t);
+        float sheath = 0.98 + 0.05 * (1.0 - smoothstep(0.0, 0.16, t));
+        float taper = max(0.05, 1.0 - 0.18 * t - 0.50 * t2 - 0.27 * t2 * t);
         profile = sheath * taper;
     }
     float halfWidth = p1.w * 0.50 * profile;
@@ -375,10 +375,10 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Cohesive, texel-stable shadow blade width (~1.1x shadow texel at base, tapering cleanly
-    // to a fine tip) so every clump casts a continuous, crisp shadow instead of dotted noise.
-    float shadowHalfFloor = 0.0135 * (1.0 - 0.52 * smoothstep(0.35, 1.0, t));
-    halfWidth = max(halfWidth * 1.28, shadowHalfFloor * profile);
+    // Cohesive, texel-stable shadow blade width (~1.1-1.4x shadow texel across base and
+    // mid-arch) so blades rasterize cleanly into 1024/1536 dynamic maps without breaking up.
+    float shadowHalfFloor = 0.0185 * (1.0 - 0.35 * smoothstep(0.45, 1.0, t));
+    halfWidth = max(halfWidth * 1.45, shadowHalfFloor * max(profile, 0.45));
 #endif
 
     s_cachedTangent = tangent;
@@ -419,19 +419,19 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
-    vec3 hueVar = mix(vec3(0.92, 1.04, 0.94), vec3(1.12, 1.05, 0.80), bladeHash);
-    hueVar = mix(hueVar, vec3(1.01, 1.04, 0.89), midCohesion * 0.78);
+    vec3 hueVar = mix(vec3(0.88, 1.04, 0.96), vec3(1.10, 1.04, 0.84), bladeHash);
+    hueVar = mix(hueVar, vec3(1.01, 1.03, 0.90), midCohesion * 0.78);
     bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
     if (green) tipNorm *= hueVar;
-    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
-    if (green) viridianMid *= vec3(0.94, 1.07, 0.90);
+    vec3 viridianMid = mix(rootNorm, tipNorm, 0.52);
+    if (green) viridianMid *= vec3(0.94, 1.06, 0.92);
 
-    float lowerMix = smoothstep(0.0, 0.44, t);
-    float upperMix = smoothstep(0.32, 0.90, t);
+    float lowerMix = smoothstep(0.0, 0.42, t);
+    float upperMix = smoothstep(0.30, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    // Grounded velvety lower turf occlusion up close, lifting softly in the midground so far fields stay lush.
-    float baseOcclusion = mix(mix(0.84, 0.94, midCohesion), 1.0, smoothstep(0.0, 0.30, t));
+    // Velvety lower turf occlusion up close without crushing foreground root stems to black.
+    float baseOcclusion = mix(mix(0.76, 0.92, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);

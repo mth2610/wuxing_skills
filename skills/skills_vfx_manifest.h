@@ -60,10 +60,12 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     { "GALAXY_SPIRAL", 1, {
         { "GPU Particles", SKILL_VFX_CAT_PARTICLE },
     }},
-    { "GLTBC_PHI_LONG_TAI_THIEN", 4, {
+    { "GLTBC_PHI_LONG_TAI_THIEN", 6, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
         { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
+        { "EarthCrackRadial", SKILL_VFX_CAT_COMPOSITION },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "DebrisShards", SKILL_VFX_CAT_PARTICLE },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
     { "GLTBC_MAT_VAN_BAT_VU", 3, {
@@ -87,16 +89,20 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
         { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
-    { "GLTBC_KHANG_LONG_HUU_HOI", 5, {
+    { "GLTBC_KHANG_LONG_HUU_HOI", 6, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
         { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
+        { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
         { "Motion: ConeBlast", SKILL_VFX_CAT_MOTION },
         { "Motion: ThermalPlume", SKILL_VFX_CAT_MOTION },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
-    { "GLTBC_KIEN_LONG_TAI_DIEN", 3, {
+    { "GLTBC_KIEN_LONG_TAI_DIEN", 6, {
         { "VFXModel (Rồng Khí)", SKILL_VFX_CAT_MODEL },
+        { "DragonSlam", SKILL_VFX_CAT_COMPOSITION },
+        { "EarthCrackRadial", SKILL_VFX_CAT_COMPOSITION },
         { "EmberBurst", SKILL_VFX_CAT_PARTICLE },
+        { "DebrisShards", SKILL_VFX_CAT_PARTICLE },
         { "VFXLight", SKILL_VFX_CAT_LIGHT_CAM },
     }},
     { "BTBC_DIA_LIET_CHAN_BA", 7, {

@@ -75,24 +75,33 @@ float MapSurfaceFbm2Oct(vec2 p)
 }
 
 // Shared hillside relief keeps near grid and regional tiles seamless at their border.
-// Fades subpixel brush/fine octaves to their exact analytical mean as world footprint grows.
+// Fades subpixel brush/fine octaves to their exact analytical mean as world footprint grows,
+// while giving distant peaks realistic forested ridge/gully relief and canopy texture.
 vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
-    float stand = (pxSize < 1.0)
-        ? ((pxSize < 0.35) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053))
+    float macroRidge = MapSurfaceFbm2Oct(q * 0.016);
+    float stand = (pxSize < 2.2)
+        ? ((pxSize < 0.45) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053))
         : (0.500 * vnoise(q * 0.053) + 0.1875);
-    float brushVis = 1.0 - smoothstep(0.45, 1.15, pxSize);
+    float canopyBump = (pxSize < 3.2) ? (vnoise(q * 0.14 + macroRidge * 2.5) - 0.5) : 0.0;
+    float brushVis = 1.0 - smoothstep(0.65, 2.2, pxSize);
     float brush = 0.4375;
     if (brushVis > 0.001) {
         vec2 bp = q * 0.38 + stand * 2.0;
-        float bRaw = (pxSize < 0.25) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
+        float bRaw = (pxSize < 0.30) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
         brush = mix(0.4375, bRaw, brushVis);
     }
-    float clump = smoothstep(0.30, 0.64, stand * 0.68 + brush * 0.32);
-    relief = stand * 1.20 + brush * 0.30;
-    return mix(vec3(1.11, 1.06, 0.97), vec3(0.65, 0.81, 0.76), clump)
-         * (0.86 + 0.38 * brush);
+    float clump = smoothstep(0.22, 0.68, stand * 0.52 + brush * 0.22 + macroRidge * 0.26);
+    // Physical world-meter macro ridge & forested-canopy bump so distant cones catch real directional relief
+    float macroWeight = 1.0 - smoothstep(3.5, 9.5, pxSize);
+    float standWeight = 1.0 - smoothstep(1.2, 4.5, pxSize);
+    relief = macroRidge * 9.5 * macroWeight + stand * 3.8 * standWeight
+           + canopyBump * 0.85 * standWeight + brush * 0.34;
+    vec3 sunlitSlope = vec3(1.16, 1.10, 0.88);
+    vec3 shadedGroves = vec3(0.46, 0.68, 0.60);
+    return mix(sunlitSlope, shadedGroves, clump)
+         * (0.74 + 0.28 * macroRidge + 0.32 * brush + 0.16 * canopyBump);
 }
 
 vec3 MapSurfaceHillside(vec2 p, out float relief)
@@ -302,6 +311,9 @@ void main()
     if (blade) {
         float side = abs(fragUV.x - 0.5);
         color.rgb *= 1.08 - side * 0.29;
+        // Subtle world-space botanical hue/value diversity across landmark foliage pillows
+        float crownVar = vnoise(surfaceWorld.xz * 0.48 + vec2(surfaceWorld.y * 0.24));
+        color.rgb *= mix(vec3(0.88, 1.04, 0.96), vec3(1.14, 1.06, 0.78), crownVar);
         float nearLeaf = 1.0 - smoothstep(0.025, 0.13, max(footprint.x, footprint.y));
         if (nearLeaf > 0.0) {
             float t = fragUV.y;
@@ -400,8 +412,17 @@ void main()
 #if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
-    if (pxSize < 0.85)
-        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.42);
+    if (pxSize < 9.5)
+        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.56);
+    // Expose weathered karst limestone outcrops & woodland ravines on mountain slopes so distant peaks don't look plastic.
+    float regUp = clamp(dot(normalize(terrainNormal), u_surfaceUpView), 0.0, 1.0);
+    float slopeBand = smoothstep(0.93, 0.68, regUp);
+    if (slopeBand > 0.01) {
+        float strata = MapSurfaceFbm2Oct(vec2(regP.x * 0.026 + regP.y * 0.020, surfaceWorld.y * 0.11));
+        float outcrop = smoothstep(0.36, 0.70, strata + slopeBand * 0.35);
+        vec3 rockCol = mix(vec3(0.28, 0.31, 0.30), vec3(0.54, 0.50, 0.44), strata) * colDiffuse.rgb;
+        color.rgb = mix(color.rgb, rockCol, slopeBand * outcrop * 0.62);
+    }
 #elif defined(MAP_SURFACE_APPROACH)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadMacroH, roadMicroH), chipDetail, 0.42);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
@@ -471,12 +492,16 @@ void main()
         }
     }
 #elif defined(MAP_SURFACE_TREE)
-    vec3 biasNormal = blade && geomSunDot < 0.0 ? -shadowNormal : shadowNormal;
+    // Use smooth crown-dome normal for leaf shadow-map bias so close individual leaves
+    // never show blocky self-shadow acne squares while keeping crisp canopy shadows.
+    vec3 biasNormal = blade ? litNormal : shadowNormal;
     // Only blades transmit light. Unlit wood has no direct term to shadow.
     float visibility = 0.0;
-    if (blade || dot(litNormal, u_surfaceLightDir) > 0.0 || u_surfaceDebug != 0)
+    if (blade || dot(litNormal, u_surfaceLightDir) > 0.0 || u_surfaceDebug != 0) {
         visibility = MapShadowFoliageVisibilityLS(lightSpace, fragStaticLightSpace, biasNormal,
                                                   u_surfaceLightDir, surfDistSq);
+        if (blade) visibility = mix(0.36, 1.0, visibility);
+    }
 #else
     float visibility = (geomSunDot > 0.005)
         ? MapShadowVisibilityCovLSFar(lightSpace, fragStaticLightSpace, shadowNormal,
@@ -513,18 +538,24 @@ void main()
 #ifdef MAP_SURFACE_TREE
     if (blade) {
         float cosine = dot(litNormal, u_surfaceLightDir);
-        float wrap = max(0.0, (cosine + 0.23) * 0.813);
-        float transmission = max(0.0, -cosine) * 0.54;
+        float wrap = max(0.0, (cosine + 0.30) * 0.7692);
+        // True AAA dual-lobe Mie backlit translucency + warm chlorophyll transmission
+        float backView = max(dot(toCam, -u_surfaceLightDir), 0.0);
+        float mieLobe = backView * backView * backView;
+        float transmission = max(0.0, -cosine) * 0.58 + mieLobe * (0.48 + 0.36 * max(up, 0.0));
+        float oneMinusNV = clamp(1.0 - max(dot(litNormal, toCam), 0.0), 0.0, 1.0);
+        float fresnelRim = oneMinusNV * oneMinusNV * oneMinusNV * 0.16 * max(0.25 + 0.75 * up, 0.0);
         float glint = 0.0;
-        if (shadow > 0.0 && footprint.x < 0.32) {
+        if (shadow > 0.0 && footprint.x < 0.36) {
             float spec = max(0.0, dot(litNormal, normalize(toCam + u_surfaceLightDir)));
             float s2 = spec * spec, s4 = s2 * s2, s8 = s4 * s4;
-            glint = s8 * s8 * s4 * s2 * (1.0 - smoothstep(0.08, 0.32, footprint.x));
+            glint = s8 * s8 * s4 * s2 * (1.0 - smoothstep(0.08, 0.36, footprint.x));
         }
-        lightMul = mix(hemi, u_surfaceSkyAmbient, 0.43) * (0.70 + u_surfaceNight * 0.17)
-                 + direct * shadow * (wrap + vec3(1.15, 1.0, 0.57) * transmission + 0.23 * glint);
+        vec3 canopyHemi = mix(u_surfaceGroundAmbient * 0.68, u_surfaceSkyAmbient * 1.12, clamp(up * 0.5 + 0.5, 0.0, 1.0));
+        lightMul = mix(hemi, canopyHemi, 0.62) * (0.64 + u_surfaceNight * 0.18)
+                 + direct * shadow * (wrap * 1.06 + vec3(1.22, 1.28, 0.44) * transmission + (0.28 * glint + fresnelRim));
     } else {
-        lightMul += hemi * 0.14;
+        lightMul += hemi * 0.12;
     }
 #elif defined(MAP_SURFACE_TERRAIN)
     if (wet > 0.001 && shadow > 0.001) {
@@ -623,10 +654,14 @@ void main()
     }
 #endif
 #if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_TERRAIN)
-    if (surfDistSq > 4225.0) {
+    if (surfDistSq > 3600.0) {
         float range = sqrt(surfDistSq);
-        float air = 1.0 - exp(-(range - 65.0) * 0.00155);
-        finalColor.rgb = mix(finalColor.rgb, u_surfaceHaze * 0.70, air * 0.83);
+        float air = 1.0 - exp(-(range - 60.0) * 0.00185);
+        // Layered atmospheric Rayleigh/mist perspective matching the sky horizon
+        vec3 atmoColor = mix(u_surfaceHaze * 0.78,
+                             u_surfaceSkyAmbient * 0.82 + u_surfaceHaze * 0.32,
+                             0.42 * (1.0 - u_surfaceNight));
+        finalColor.rgb = mix(finalColor.rgb, atmoColor, air * 0.86);
     }
 #endif
     if (u_surfaceDebug != 0) {

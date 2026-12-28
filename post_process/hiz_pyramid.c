@@ -18,7 +18,7 @@ extern bool rlvkFormatSupportsStorageImage(int rlFormat) __attribute__((weak));
 
 static Texture2D s_pyramids[2];
 static int s_currIdx = 0;
-static int s_width = 0, s_height = 0, s_mipCount = 0;
+static int s_width = 0, s_height = 0, s_mipCount = 0, s_builtMips = 0;
 static bool s_initialized = false;
 static bool s_currValid = false, s_prevValid = false;
 static bool s_allocFailed = false;
@@ -47,6 +47,7 @@ static void HiZ_DestroyTextures(void)
     }
     s_currValid = s_prevValid = false;
     s_mipCount = 0;
+    s_builtMips = 0;
 }
 
 static bool HiZ_EnsureTextures(int w, int h)
@@ -203,6 +204,7 @@ bool HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips)
     s_prevValid = s_currValid;
     s_currIdx = nextIdx;
     s_currValid = true;
+    s_builtMips = buildMips;
     return true;
 #else
     (void)linearDepth; (void)maxMips;
@@ -219,6 +221,6 @@ bool HiZ_IsReady(void) { return s_currValid && s_pyramids[s_currIdx].id != 0; }
 bool HiZ_HasPrevious(void) { return s_prevValid && s_pyramids[1 - s_currIdx].id != 0; }
 Texture2D HiZ_GetCurrentTexture(void) { return s_currValid ? s_pyramids[s_currIdx] : (Texture2D){0}; }
 Texture2D HiZ_GetPreviousTexture(void) { return s_prevValid ? s_pyramids[1 - s_currIdx] : (Texture2D){0}; }
-int HiZ_GetMipCount(void) { return s_mipCount; }
+int HiZ_GetMipCount(void) { return (s_currValid && s_builtMips > 0) ? s_builtMips : s_mipCount; }
 int HiZ_GetWidth(void) { return s_width; }
 int HiZ_GetHeight(void) { return s_height; }

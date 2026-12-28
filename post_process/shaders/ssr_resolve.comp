@@ -1,8 +1,9 @@
 #version 450
 
 // AAA Phase 5 — Spatiotemporal SSR Resolve Compute Shader.
-// Gathers hit HDR radiance across a 3x3 confidence-weighted footprint and blends
-// temporally with history for stable reflections on water, puddles, and armor.
+// Gathers hit HDR radiance across a 3x3 Gaussian confidence-weighted footprint
+// (energy-conserving average confidence, zero cross-shaped blob dilation) and
+// blends temporally in premultiplied space so fading misses never darken.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -24,44 +25,52 @@ void main() {
 
     vec3 sumCol = vec3(0.0);
     float sumW = 0.0;
-    float maxConf = 0.0;
+    float sumSpatial = 0.0;
 
-    // 5-tap axial cross spatial reuse of valid neighboring reflection hits
-    const vec2 crossOff[5] = vec2[5](vec2(0.0, 0.0), vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0));
-    for (int i = 0; i < 5; ++i) {
-        vec2 suv = clamp(uv + crossOff[i] * invRes, vec2(0.001), vec2(0.999));
-        vec4 h = texture(u_hitTex, suv);
-        if (h.w > 0.005) {
-            float spatialW = (i == 0) ? 2.0 : 1.0;
-            vec3 rad = texture(u_sceneColorTex, h.xy).rgb;
-            // Clamp fireflies (Karis-style radiance cap) so HDR spell cores don't strobe
-            float luma = dot(rad, vec3(0.2126, 0.7152, 0.0722));
-            if (luma > 8.0) rad *= (8.0 / luma);
-            float w = spatialW * h.w;
-            sumCol += rad * w;
-            sumW += w;
-            maxConf = max(maxConf, h.w);
+    // 3x3 symmetric Gaussian kernel (weights 4 / 2 / 1, total = 16)
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            float spatialW = (dx == 0 && dy == 0) ? 4.0 : ((dx == 0 || dy == 0) ? 2.0 : 1.0);
+            sumSpatial += spatialW;
+            vec2 suv = clamp(uv + vec2(float(dx), float(dy)) * invRes, vec2(0.001), vec2(0.999));
+            vec4 h = textureLod(u_hitTex, suv, 0.0);
+            if (h.w > 0.005) {
+                vec3 rad = textureLod(u_sceneColorTex, h.xy, 0.0).rgb;
+                // Clamp fireflies (Karis-style radiance cap) so HDR spell cores don't strobe
+                float luma = dot(rad, vec3(0.2126, 0.7152, 0.0722));
+                if (luma > 8.0) rad *= (8.0 / luma);
+                float w = spatialW * h.w;
+                sumCol += rad * w;
+                sumW += w;
+            }
         }
     }
 
-    vec4 current = (sumW > 1e-4) ? vec4(sumCol / sumW, clamp(maxConf, 0.0, 1.0)) : vec4(0.0);
+    float curConf = clamp(sumW / max(sumSpatial, 1.0), 0.0, 1.0);
+    vec3 curRgb = (sumW > 1e-4) ? (sumCol / sumW) : vec3(0.0);
+    vec4 current = vec4(curRgb, curConf);
 
-    // Temporal accumulation with velocity reprojection
+    // Premultiplied temporal accumulation with velocity reprojection
     float alpha = u_resolveMeta.x;
     if (alpha > 0.001) {
         vec2 prevUv = uv;
         if (u_resolveMeta.y > 0.5) {
-            vec2 vel = texture(u_velocityTex, uv).rg;
+            vec2 vel = textureLod(u_velocityTex, uv, 0.0).rg;
             prevUv = uv - vel;
         }
         if (prevUv.x > 0.002 && prevUv.x < 0.998 && prevUv.y > 0.002 && prevUv.y < 0.998) {
-            vec4 hist = texture(u_historyTex, prevUv);
-            // Soft luma rejection to prevent stale reflection ghosting
-            float curL = dot(current.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float hisL = dot(hist.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float diff = abs(curL - hisL) / max(max(curL, hisL), 0.25);
-            float effAlpha = alpha * (1.0 - smoothstep(0.45, 1.4, diff));
-            current = mix(current, hist, effAlpha);
+            vec4 hist = textureLod(u_historyTex, prevUv, 0.0);
+            float effAlpha = alpha;
+            if (curConf > 0.01 && hist.a > 0.01) {
+                float curL = dot(curRgb, vec3(0.2126, 0.7152, 0.0722));
+                float hisL = dot(hist.rgb, vec3(0.2126, 0.7152, 0.0722));
+                float diff = abs(curL - hisL) / max(max(curL, hisL), 0.25);
+                effAlpha = alpha * (1.0 - smoothstep(0.45, 1.4, diff));
+            }
+            float outA = mix(curConf, hist.a, effAlpha);
+            vec3 outPre = mix(curRgb * curConf, hist.rgb * hist.a, effAlpha);
+            vec3 outRgb = (outA > 1e-4) ? (outPre / outA) : vec3(0.0);
+            current = vec4(outRgb, outA);
         }
     }
 

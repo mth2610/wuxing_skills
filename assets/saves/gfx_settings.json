@@ -9,13 +9,13 @@
   "shadowQuality": 4,
   "contactShadows": 1,
   "gtaoEnabled": 1,
-  "ssrEnabled": 0,
-  "ssgiEnabled": 0,
+  "ssrEnabled": 1,
+  "ssgiEnabled": 1,
   "fogQuality": 0,
   "volumetricClouds": 0,
-  "aaMode": 1,
+  "aaMode": 0,
   "tonemapMode": 2,
   "bloomEnabled": 0,
   "dofEnabled": 0,
-  "motionBlurEnabled": 0
+  "motionBlurEnabled": 1
 }

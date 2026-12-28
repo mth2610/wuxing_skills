@@ -144,10 +144,15 @@ void main()
     if (isFoliage) {
         albedo *= tex.rgb;
 
-        // 3D Canopy volumetric shell occlusion (deep shadowed emerald interior -> sunlit outer crown).
-        // Lift the interior floor subtly at mountain distances so far groves sit inside the haze.
-        float farCoreLift = smoothstep(4900.0, 28900.0, distSq) * 0.12;
-        ao = mix(0.46 + farCoreLift, 1.06, smoothstep(0.06, 0.92, canopyShell)) * leafBackAtten;
+        // Subtle world-space botanical hue/value diversity across adjacent trees & canopy pillows
+        float crownNoise = vnoise(fragPosition.xz * 0.24 + vec2(fragPosition.y * 0.19));
+        vec3 organicShift = mix(vec3(0.88, 1.04, 0.96), vec3(1.12, 1.04, 0.80), crownNoise);
+        albedo *= mix(vec3(1.0), organicShift, 0.36);
+
+        // Deep 3D Canopy volumetric shell occlusion (cool emerald shadowed interior -> sunlit outer crown).
+        // Lift the interior floor subtly at mountain distances so far groves sit smoothly inside haze.
+        float farCoreLift = smoothstep(4900.0, 28900.0, distSq) * 0.14;
+        ao = mix(0.32 + farCoreLift, 1.12, smoothstep(0.05, 0.90, canopyShell)) * leafBackAtten;
 
         // Progressive chlorophyll senescence: lush -> golden amber -> parched russet straw
         if (dryness > 0.02) {
@@ -167,6 +172,13 @@ void main()
             if (fragTexCoord.x >= -40.0 && fragTexCoord.x <= -34.0) {
                 float collar = 1.0 - smoothstep(0.05, 0.95, v_localY);
                 albedo = mix(albedo, vec3(0.18, 0.16, 0.15), collar * 0.68);
+            }
+            // Bamboo culm waxy epidermis + powdery pale-celadon nodal bloom (MAP_BARK_BAMBOO = band 6 -> [-56..-48])
+            if (fragTexCoord.x >= -56.0 && fragTexCoord.x <= -48.0) {
+                float nodePhase = fract(v_localY * 1.15);
+                float powderRing = smoothstep(0.82, 0.98, nodePhase) * (1.0 - smoothstep(0.98, 1.0, nodePhase));
+                albedo = mix(albedo, albedo * vec3(1.26, 1.28, 1.12) + vec3(0.06, 0.07, 0.05), powderRing * 0.48);
+                barkRoughness = min(barkRoughness, 0.36);
             }
         }
 
@@ -246,23 +258,23 @@ void main()
         float sssAmt = mix(0.42 * canopyMask * (1.0 - dryness * 0.55), 0.32, snowMask) * sssDistFade;
         if (individualBlade && sssDistFade > 0.001) {
             bool flower = fragTexCoord.y < 0.5;
-            vec3 transmitted = flower ? albedo * vec3(1.10, 0.85, 0.88)
-                                      : mix(albedo, albedo.g * vec3(0.94, 1.00, 0.34), 0.44);
-            float shellOuter = 0.28 + 0.72 * canopyShell;
-            float backLight = max(-ndlRaw, 0.0) * (0.72 + 0.28 * backLit);
-            float canopyGlow = (backLit * 0.34 + rimDot * 0.12) * shellOuter;
-            sss = u_lightColor * transmitted * ((0.28 * backLight + 0.22 * canopyGlow) * directVis * sssDistFade)
+            vec3 transmitted = flower ? albedo * vec3(1.12, 0.86, 0.90)
+                                      : mix(albedo, albedo.g * vec3(1.06, 1.14, 0.32), 0.52);
+            float shellOuter = 0.24 + 0.76 * canopyShell;
+            float backLight = max(-ndlRaw, 0.0) * (0.74 + 0.26 * backLit);
+            float canopyGlow = (backLit * 0.52 + rimDot * 0.20) * shellOuter;
+            sss = u_lightColor * transmitted * ((0.38 * backLight + 0.34 * canopyGlow) * directVis * sssDistFade)
                 * (1.0 - 0.55 * dryness) * (1.0 - 0.78 * snowMask);
         } else if (sssAmt > 0.005 || (isFoliage && sssDistFade > 0.001)) {
-            vec3 leafSssTint = mix(albedo * vec3(1.24, 1.18, 1.06), albedo * vec3(1.18, 0.94, 0.62), dryness);
+            vec3 leafSssTint = mix(albedo * vec3(1.30, 1.28, 0.88), albedo * vec3(1.18, 0.94, 0.62), dryness);
             vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
-            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.30 * directVis * sssDistFade * (1.0 - dryness * 0.65)) : 0.0;
-            sss = u_lightColor * sssTint * ((backLit * 0.46 + rimDot * 0.16) * sssAmt * directVis)
+            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.36 * directVis * sssDistFade * (1.0 - dryness * 0.65)) : 0.0;
+            sss = u_lightColor * sssTint * ((backLit * 0.54 + rimDot * 0.22) * sssAmt * directVis)
                 + albedo * u_lightColor * leafTransmit;
         }
 
         // GPU Gems 3 Ch.4 waxy leaf cuticle specular (exact ndh^24 via 5 multiplies, zero pow())
-        if (isFoliage && distSq < 256.0 && ndlRaw > 0.0) {
+        if (isFoliage && distSq < 625.0 && ndlRaw > 0.0) {
             vec3 halfSum = L + V;
             vec3 H = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
             float ndh = max(dot(N, H), 0.0);
@@ -271,19 +283,20 @@ void main()
             float h8 = h4 * h4;
             float specPow = h8 * h8 * h8; // ndh^24
             float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
-            float spec = specPow * 0.24 + rimDot * 0.18;
+            float spec = specPow * 0.28 + rimDot * 0.20;
             if (individualBlade) {
-                // Broad cuticle lobe across the folded normals, faded before it goes subpixel.
+                // Broad waxy cuticle lobe across sunlit crown shells, faded before subpixel shimmer.
                 float distanceFade = 1.0 - smoothstep(144.0, 1225.0, distSq);
-                float strength = fragTexCoord.y < 0.5 ? 0.05 : 0.16;
-                spec = h8 * h4 * strength * distanceFade;
+                float strength = fragTexCoord.y < 0.5 ? 0.06 : 0.22;
+                spec = h8 * h4 * strength * distanceFade + rimDot * 0.08 * distanceFade;
             }
-            surfaceSpec = u_lightColor * (spec * waxyMask * directVis * (0.45 + 0.55 * canopyShell));
+            surfaceSpec = u_lightColor * (spec * waxyMask * directVis * (0.42 + 0.58 * canopyShell));
         }
 
         if (barkRoughness < 1.0) {
             float spec = TreeBarkSpecular(N, V, L, barkRoughness);
-            surfaceSpec = u_lightColor * (spec * directVis * (1.0 - snowMask) * (1.0 - scorch));
+            float bambooBoost = (fragTexCoord.x >= -56.0 && fragTexCoord.x <= -48.0) ? 2.6 : 1.0;
+            surfaceSpec = u_lightColor * (spec * bambooBoost * directVis * (1.0 - snowMask) * (1.0 - scorch));
         }
 
         // Sunlit snow micro-crystal sparkle glints
@@ -319,10 +332,10 @@ void main()
     }
 
     // Match distant terrain aerial perspective (map_surface.fs) so hillside trees sit inside the
-    // mountain atmosphere instead of reading as dark cutouts against hazy slopes. Zero cost < 65m.
-    if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
+    // mountain atmosphere instead of reading as dark or bright cutouts against hazy slopes.
+    if (u_aerialHaze.a > 0.001 && distSq > 3600.0) {
         float camDist = sqrt(distSq);
-        float air = 1.0 - exp(-max(camDist - 65.0, 0.0) * 0.00155);
+        float air = 1.0 - exp(-max(camDist - 60.0, 0.0) * 0.00185);
         lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);
     }
 

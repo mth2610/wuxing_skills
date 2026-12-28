@@ -1,7 +1,8 @@
 #version 450
 
-// AAA Phase 5 — Hi-Z Stochastic SSR Raymarch Compute Shader.
-// Traces VNDF GGX-perturbed reflection rays against linear depth / Hi-Z pyramid.
+// AAA Phase 5 — Hi-Z Screen-Space Reflections Raymarch Compute Shader.
+// Traces coherent mirror / GGX-perturbed reflection rays against linear depth
+// with Hi-Z empty-space early reject and binary-search hit refinement.
 // Output RGBA16F: xy = hitUV, z = rayTravelMeters, w = hitConfidence [0..1].
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -16,6 +17,11 @@ uniform mat4  u_proj;
 uniform mat4  u_invProj;
 uniform ivec2 u_outSize;
 uniform ivec4 u_paramsI; // x=maxSteps, y=hizMips, z=hasGbuf, w=frameIdx
+
+float SSR_IGN(vec2 px, float frame) {
+    vec2 p = px + vec2(5.588238, 5.588238) * mod(frame, 64.0);
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
 
 vec2 SSR_Hash2(vec2 p, float frame) {
     vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + frame * 0.0618);
@@ -38,17 +44,26 @@ vec3 SSR_ReconstructViewPos(vec2 uv, float linearZ) {
     return (v.xyz / max(abs(v.z), 1e-5)) * linearZ;
 }
 
-vec3 SSR_ReconstructNormalFromDepth(vec2 uv, vec2 invRes, vec3 centerV) {
-    float zR = texture(u_linearDepthTex, uv + vec2(invRes.x, 0.0)).r;
-    float zU = texture(u_linearDepthTex, uv + vec2(0.0, invRes.y)).r;
-    vec3 pR = SSR_ReconstructViewPos(uv + vec2(invRes.x, 0.0), zR);
-    vec3 pU = SSR_ReconstructViewPos(uv + vec2(0.0, invRes.y), zU);
-    vec3 n = cross(pR - centerV, pU - centerV);
+// 2-sided edge-aware normal reconstruction at source depth resolution with face-forward check.
+vec3 SSR_ReconstructNormalFromDepth(vec2 uv, vec2 depthInvRes, vec3 centerV, vec3 viewDir) {
+    float zR = textureLod(u_linearDepthTex, uv + vec2(depthInvRes.x, 0.0), 0.0).r;
+    float zL = textureLod(u_linearDepthTex, uv - vec2(depthInvRes.x, 0.0), 0.0).r;
+    float zU = textureLod(u_linearDepthTex, uv + vec2(0.0, depthInvRes.y), 0.0).r;
+    float zD = textureLod(u_linearDepthTex, uv - vec2(0.0, depthInvRes.y), 0.0).r;
+    vec3 pR = SSR_ReconstructViewPos(uv + vec2(depthInvRes.x, 0.0), zR);
+    vec3 pL = SSR_ReconstructViewPos(uv - vec2(depthInvRes.x, 0.0), zL);
+    vec3 pU = SSR_ReconstructViewPos(uv + vec2(0.0, depthInvRes.y), zU);
+    vec3 pD = SSR_ReconstructViewPos(uv - vec2(0.0, depthInvRes.y), zD);
+    vec3 dx = (abs(pR.z - centerV.z) < abs(pL.z - centerV.z)) ? (pR - centerV) : (centerV - pL);
+    vec3 dy = (abs(pU.z - centerV.z) < abs(pD.z - centerV.z)) ? (pU - centerV) : (centerV - pD);
+    vec3 n = cross(dx, dy);
     float l = length(n);
-    return (l > 1e-5) ? (n / l) : vec3(0.0, 1.0, 0.0);
+    if (l <= 1e-5) return vec3(0.0, 1.0, 0.0);
+    n /= l;
+    return (dot(n, viewDir) < 0.0) ? -n : n;
 }
 
-// Simple GGX half-vector importance sample in local frame around N
+// GGX half-vector importance sample in local frame around N
 vec3 SSR_SampleGGX(vec3 N, float roughness, vec2 xi) {
     float a = max(roughness * roughness, 0.002);
     float phi = 6.2831853 * xi.x;
@@ -66,28 +81,31 @@ void main() {
 
     vec2 invRes = 1.0 / vec2(u_outSize);
     vec2 uv = (vec2(coord) + 0.5) * invRes;
-    float z = texture(u_linearDepthTex, uv).r;
+    float z = textureLod(u_linearDepthTex, uv, 0.0).r;
     if (z <= 0.1 || z >= 450.0) {
         imageStore(u_outHit, coord, vec4(0.0));
         return;
     }
 
+    vec2 depthInvRes = 1.0 / max(vec2(textureSize(u_linearDepthTex, 0)), vec2(1.0));
     vec3 posV = SSR_ReconstructViewPos(uv, z);
     vec3 V = normalize(-posV);
 
     vec3 Nv;
-    float roughness = 0.16;
+    float roughness = 0.04;
+    bool useGbufNormal = false;
     if (u_paramsI.z > 0) {
-        vec4 g = texture(u_gbufNormalTex, uv);
+        vec4 g = textureLod(u_gbufNormalTex, uv, 0.0);
         if (dot(g.xy, g.xy) > 1e-4) {
             vec3 Nw = SSR_OctDecode(g.xy);
             Nv = normalize(mat3(u_view) * Nw);
             roughness = clamp(g.z, 0.04, 1.0);
+            useGbufNormal = true;
         } else {
-            Nv = SSR_ReconstructNormalFromDepth(uv, invRes, posV);
+            Nv = SSR_ReconstructNormalFromDepth(uv, depthInvRes, posV, V);
         }
     } else {
-        Nv = SSR_ReconstructNormalFromDepth(uv, invRes, posV);
+        Nv = SSR_ReconstructNormalFromDepth(uv, depthInvRes, posV, V);
     }
 
     // Rough surfaces rely on prefiltered Sky IBL (skip stochastic trace)
@@ -96,10 +114,18 @@ void main() {
         return;
     }
 
-    vec2 xi = SSR_Hash2(vec2(coord), float(u_paramsI.w));
-    vec3 H = SSR_SampleGGX(Nv, min(roughness, 0.35), xi);
-    vec3 R = reflect(-V, H);
-    if (dot(R, Nv) <= 0.01) R = reflect(-V, Nv);
+    // Use coherent mirror rays for smooth surfaces/water (wave perturbation lives in water_surface.fs);
+    // apply GGX cone scatter only when a genuine rough G-Buffer material requests glossy blur.
+    vec3 R;
+    if (useGbufNormal && roughness > 0.08) {
+        vec2 xi = SSR_Hash2(vec2(coord), float(u_paramsI.w));
+        vec3 H = SSR_SampleGGX(Nv, min(roughness, 0.35), xi);
+        R = reflect(-V, H);
+        if (dot(R, Nv) <= 0.01) R = reflect(-V, Nv);
+    } else {
+        R = reflect(-V, Nv);
+    }
+
     // Rays pointing back toward camera cannot reliably hit front-facing depth
     float camBackFade = smoothstep(0.65, 0.15, R.z);
     if (camBackFade <= 0.01) {
@@ -107,21 +133,25 @@ void main() {
         return;
     }
 
-    int maxSteps = clamp(u_paramsI.x, 8, 40);
+    int maxSteps = clamp(u_paramsI.x, 12, 40);
     int maxMip = max(u_paramsI.y - 1, 0);
-    float maxDist = clamp(z * 2.5, 16.0, 96.0);
-    float stepBase = maxDist / float(maxSteps);
-    float jitter = xi.x;
-    float thickness = clamp(z * 0.045, 0.15, 2.2);
+    float maxDist = clamp(z * 2.6, 18.0, 110.0);
+    float minTravel = max(0.18, z * 0.014);
+    float ign = SSR_IGN(vec2(coord), float(u_paramsI.w));
 
     vec2 hitUV = vec2(0.0);
     float hitDist = 0.0;
     float hitConf = 0.0;
 
-    float travel = stepBase * (0.35 + jitter * 0.65);
-    int mip = min(2, maxMip);
+    float prevTravel = minTravel;
+    float invSteps = 1.0 / float(maxSteps);
     for (int i = 0; i < 40; ++i) {
-        if (i >= maxSteps || travel > maxDist) break;
+        if (i >= maxSteps) break;
+        // Quadratic-linear distance ramp: tight near contacts, smooth across wide rivers
+        float u = (float(i) + 0.25 + ign * 0.75) * invSteps;
+        float travel = minTravel + (maxDist - minTravel) * (u * u * 0.72 + u * 0.28);
+        float stepSpan = max(travel - prevTravel, 0.15);
+
         vec3 curV = posV + R * travel;
         if (curV.z >= -0.15) break;
         vec4 clip = u_proj * vec4(curV, 1.0);
@@ -130,30 +160,56 @@ void main() {
         if (suv.x <= 0.002 || suv.x >= 0.998 || suv.y <= 0.002 || suv.y >= 0.998) break;
 
         float rayZ = -curV.z;
-        float hizMinZ = textureLod(u_hizTex, suv, float(mip)).r;
-        if (rayZ > hizMinZ + 0.02) {
-            if (mip > 0) {
-                mip--;
+        // Exact Hi-Z 2x2 tile early-reject: skip fine depth read when ray is strictly in front
+        if (maxMip >= 1) {
+            float hizMinZ = textureLod(u_hizTex, suv, 1.0).r;
+            if (hizMinZ > 0.05 && rayZ < hizMinZ - 0.02) {
+                prevTravel = travel;
                 continue;
             }
-            float exactZ = texture(u_linearDepthTex, suv).r;
+        }
+
+        float exactZ = textureLod(u_linearDepthTex, suv, 0.0).r;
+        if (exactZ > 0.1 && exactZ < 440.0) {
             float dz = rayZ - exactZ;
-            if (dz > 0.01 && dz < thickness * (1.0 + travel * 0.04)) {
-                hitUV = suv;
-                hitDist = travel;
-                // Smooth screen-edge + distance + roughness + backward-ray fade
-                float edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
+            // Overlap consecutive steps so thin canopies/banks cannot be skipped between samples,
+            // while bounding thickness so foreground obstacles do not create false hits.
+            float maxThick = max(3.5, rayZ * 0.16);
+            float thickness = clamp(max(stepSpan * 1.35, 0.22 + rayZ * 0.025), 0.18, maxThick);
+            if (dz > 0.015 && dz < thickness) {
+                // 3-iteration binary refinement between prevTravel and travel
+                float lo = prevTravel;
+                float hi = travel;
+                vec2 bestUV = suv;
+                float bestTravel = travel;
+                for (int b = 0; b < 3; ++b) {
+                    float mid = 0.5 * (lo + hi);
+                    vec3 mV = posV + R * mid;
+                    vec4 mClip = u_proj * vec4(mV, 1.0);
+                    if (mClip.w <= 1e-4) break;
+                    vec2 mUV = (mClip.xy / mClip.w) * 0.5 + 0.5;
+                    if (mUV.x <= 0.002 || mUV.x >= 0.998 || mUV.y <= 0.002 || mUV.y >= 0.998) break;
+                    float mExactZ = textureLod(u_linearDepthTex, mUV, 0.0).r;
+                    float mDz = (-mV.z) - mExactZ;
+                    if (mExactZ > 0.1 && mExactZ < 440.0 && mDz > 0.008 && mDz < thickness) {
+                        hi = mid;
+                        bestUV = mUV;
+                        bestTravel = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                hitUV = bestUV;
+                hitDist = bestTravel;
+                float edge = min(min(bestUV.x, 1.0 - bestUV.x), min(bestUV.y, 1.0 - bestUV.y));
                 float edgeFade = smoothstep(0.01, 0.14, edge);
-                float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, travel);
+                float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, bestTravel);
                 float roughFade = 1.0 - smoothstep(0.35, 0.65, roughness);
                 hitConf = edgeFade * distFade * roughFade * camBackFade;
                 break;
             }
-            travel += stepBase * 0.75;
-        } else {
-            travel += stepBase * float(1 << mip);
-            mip = min(mip + 1, min(3, maxMip));
         }
+        prevTravel = travel;
     }
 
     imageStore(u_outHit, coord, vec4(hitUV, hitDist, hitConf));

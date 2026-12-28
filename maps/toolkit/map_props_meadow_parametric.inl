@@ -988,12 +988,12 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         style.bladesPerClump,
         style.bladesPerClump >= 4 ? 3 : style.bladesPerClump,
         style.bladesPerClump >= 3 ? 2 : style.bladesPerClump,
-        style.bladesPerClump >= 3 ? 2 : style.bladesPerClump};
+        style.bladesPerClump >= 4 ? 3 : style.bladesPerClump};
     const int segments[4] = {
         (style.bladeSegments >= 4) ? 6 : style.bladeSegments,
         style.bladeSegments >= 2 ? 3 : 1,
         1,
-        1};
+        style.bladeSegments >= 2 ? 2 : 1};
 
     const float baseBlades = (float)(blades[0] > 0 ? blades[0] : 1);
     const float widths[4] = {

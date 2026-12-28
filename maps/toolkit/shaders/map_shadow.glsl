@@ -204,46 +204,54 @@ vec2 MapShadowVogelDisk(int idx, int count, float phi)
 }
 
 // AAA Phase 4 — PCSS Contact-Hardening Shadow Filter (GFX_ULTRA).
-// 4-tap corner depth early-out (reused as 4 blocker probes on edges) + 4 IGN-rotated
-// Vogel blocker taps -> receiver-to-blocker penumbra scaling -> 8-tap IGN Vogel PCF.
+// Center texel + 4 corner depth early-out (recycled into blocker search) prevents
+// 1-texel grass blades and slender stems from falling between diagonal probes,
+// then tightens contact penumbra while preserving soft canopy penumbrae.
 float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
                            float compareDepth, float texelSize,
                            float radiusScale)
 {
-    // 4-tap corner depth early-out avoids PCSS cost on ~85% of interior lit/shadowed pixels
-    // and recycles all 4 depth reads into the blocker search on shadow-edge pixels.
+    float dC = textureLod(mapTexture, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).r;
     float eOff = texelSize * 1.0;
     float d0 = textureLod(mapTexture, clamp(uv + vec2(-eOff, -eOff), vec2(0.001), vec2(0.999)), 0.0).r;
     float d1 = textureLod(mapTexture, clamp(uv + vec2( eOff, -eOff), vec2(0.001), vec2(0.999)), 0.0).r;
     float d2 = textureLod(mapTexture, clamp(uv + vec2(-eOff,  eOff), vec2(0.001), vec2(0.999)), 0.0).r;
     float d3 = textureLod(mapTexture, clamp(uv + vec2( eOff,  eOff), vec2(0.001), vec2(0.999)), 0.0).r;
+    float sC = step(compareDepth, dC);
     float s0 = step(compareDepth, d0);
     float s1 = step(compareDepth, d1);
     float s2 = step(compareDepth, d2);
     float s3 = step(compareDepth, d3);
-    float pSum = s0 + s1 + s2 + s3;
+    float pSum = sC + s0 + s1 + s2 + s3;
     if (pSum <= 0.001) return 0.0;
-    if (pSum >= 3.999) return 1.0;
+    if (pSum >= 4.999) return 1.0;
 
-    float blockerSum = d0 * (1.0 - s0) + d1 * (1.0 - s1) + d2 * (1.0 - s2) + d3 * (1.0 - s3);
-    float blockerCount = 4.0 - pSum;
+    float blockerSum = dC * (1.0 - sC) + d0 * (1.0 - s0) + d1 * (1.0 - s1)
+                     + d2 * (1.0 - s2) + d3 * (1.0 - s3);
+    float blockerCount = 5.0 - pSum;
     float avgBlocker = blockerSum / max(blockerCount, 1.0);
     float penumbraRatio = clamp((compareDepth - avgBlocker) * 42.0, 0.0, 1.0);
-    float filterRadius = mix(texelSize * 0.85, texelSize * 3.8 * max(radiusScale, 0.75), penumbraRatio);
+    float filterRadius = mix(texelSize * 0.52, texelSize * 3.6 * max(radiusScale, 0.75), penumbraRatio);
 
-    // Single sin/cos per pixel + 4-tap IGN-rotated Vogel disk PCF (16 effective taps w/ 4-frame TAA).
+    // Single sin/cos per pixel + 8-tap IGN-rotated Vogel disk PCF on shadow-edge pixels
+    // (smooth even under SMAA/FXAA without temporal TAA accumulation; ~85% pixels early-out above).
     float phi = MapShadowIGN(gl_FragCoord.xy) * 6.2831853;
     vec2 rotDir = vec2(cos(phi), sin(phi));
     const float cosGA = -0.73736888;
     const float sinGA =  0.67549029;
-    const float kR4[4] = float[4](0.353553, 0.612372, 0.790569, 0.935414);
+    const float kR8[8] = float[8](0.250000, 0.433013, 0.559017, 0.661438,
+                                  0.750000, 0.829156, 0.901388, 0.968246);
     float vis = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec2 off = rotDir * (kR4[i] * filterRadius);
+    for (int i = 0; i < 8; ++i) {
+        vec2 off = rotDir * (kR8[i] * filterRadius);
         vis += MapShadowCompare(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), compareDepth);
         rotDir = vec2(rotDir.x * cosGA - rotDir.y * sinGA, rotDir.x * sinGA + rotDir.y * cosGA);
     }
-    return vis * 0.25;
+    vis *= 0.125;
+    // Anchor thin contact shadows (grass blades, stems) with center-texel presence so
+    // narrow casters stay grounded instead of washing out under rotated taps.
+    float contactAnchor = (1.0 - smoothstep(0.02, 0.24, penumbraRatio)) * 0.42;
+    return mix(vis, min(vis, sC), contactAnchor);
 }
 
 float MapShadowFilteredVisibilityTier(highp sampler2D mapTexture, vec2 uv,

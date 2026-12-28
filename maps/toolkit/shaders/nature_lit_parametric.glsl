@@ -112,10 +112,12 @@ void main()
         bentNormal.xz += windBend * (0.95 * h);
         bentNormal.y  += dispLen * 0.45;
 
-        float archSheenMask = smoothstep(0.18, 0.55, h) * (1.0 - smoothstep(0.76, 0.96, h));
+        float archSheenMask = smoothstep(0.16, 0.52, h) * (1.0 - smoothstep(0.78, 0.98, h));
         float rootMaskEst = max(h * (0.42 + 0.58 * h), 0.05);
         float gustNorm = clamp(dispLen / max(maxAllowedBend * rootMaskEst, 0.001), 0.0, 1.0);
-        windSheen = smoothstep(0.32, 0.96, gustNorm) * archSheenMask;
+        // Live wind-driven sweeping wave sheen (strictly 0 when dispLen == 0)
+        float liveWave = smoothstep(0.08, 0.65, gustNorm);
+        windSheen = liveWave * archSheenMask;
     }
 
     // Physical seismic ground wave displacement: only perturb normal when wave is active

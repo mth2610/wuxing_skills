@@ -25,25 +25,23 @@ out vec2 fragTexCoord;
 
 void main()
 {
+    vec3 bladePosition, bladeNormal;
+    vec4 bladeColor;
+    vec2 bladeWindUV, bladeSurfaceUV;
+    NatureEvaluateBlade(bladePosition, bladeNormal, bladeColor, bladeWindUV, bladeSurfaceUV);
+
+    vec3 rootLocal = s_cachedClumpTexel.xyz;
+    vec3 rootWorld = rootLocal + u_worldOffset;
     float shadowScale = 1.0;
     if (u_shadowFade.w > 0.0) {
-        // Early 1-fetch radial fade & secondary-blade culling BEFORE reading Bezier
-        // control points or evaluating wind/seismic deformation.
         int localBlade = int(floor(vertexPosition.z));
-        int blade0 = NatureBladeId(0);
-        int columns = NatureBladeColumns();
-        vec4 clump = texelFetch(u_bladeParameters,
-            ivec2((blade0 & 255) * columns + columns - 1, blade0 >> 8), 0);
-        s_cachedClumpTexel = clump;
-        s_hasCachedClumpTexel = true;
-
-        vec2 fadeDelta = (clump.xyz + u_worldOffset).xz - u_shadowFade.xy;
+        vec2 fadeDelta = rootWorld.xz - u_shadowFade.xy;
         float distFocus = sqrt(dot(fadeDelta, fadeDelta));
         float fStart = u_shadowFade.z;
         float fEnd = u_shadowFade.w;
         if (localBlade > 0) {
-            fStart *= 0.82;
-            fEnd = mix(u_shadowFade.z, u_shadowFade.w, 0.45);
+            fStart *= 0.85;
+            fEnd = mix(u_shadowFade.z, u_shadowFade.w, 0.72);
         }
         shadowScale = 1.0 - smoothstep(fStart, fEnd, distFocus);
         if (shadowScale <= 0.04) {
@@ -52,14 +50,6 @@ void main()
             return;
         }
     }
-
-    vec3 bladePosition, bladeNormal;
-    vec4 bladeColor;
-    vec2 bladeWindUV, bladeSurfaceUV;
-    NatureEvaluateBlade(bladePosition, bladeNormal, bladeColor, bladeWindUV, bladeSurfaceUV);
-
-    vec3 rootLocal = s_cachedClumpTexel.xyz;
-    vec3 rootWorld = rootLocal + u_worldOffset;
     vec3 local = bladePosition;
     float h = bladeWindUV.y;
 

@@ -1,5 +1,6 @@
 #include "maps/worlds/bai_dau/bai_dau.h"
 
+#include "environment/atmosphere.h"
 #include "environment/environment_system.h"
 #include "environment/env_shadow.h"
 #include "environment/volumetric/volumetric_fog.h"
@@ -151,59 +152,59 @@ static const Vector2 kBroadleafPosition[] = {
 // Phase order matches story time: dawn, morning, noon, afternoon, dusk, night, midnight.
 static const MapLightingPhase kLightingPhases[7] = {
     {
-        .sky = {155, 178, 181, 255}, .propTint = {208, 214, 208, 255},
-        .ambient = {154, 169, 188, 255}, .sun = {255, 217, 168, 255},
-        .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 0.85f,
-        .fogNear = 55.0f, .fogFar = 185.0f, .fogDensity = 0.008f, .fogCoverage = 0.48f,
-        .post = {.enabled = true, .exposure = 1.04f, .contrast = 1.04f, .saturation = 0.98f,
-                 .bloomIntensity = 0.22f, .bloomThreshold = 1.13f, .bloomKnee = 0.38f, .bloomScatter = 0.60f,
-                 .hueRestore = 0.20f, .highlightProtection = 0.45f, .gtaoStrength = 0.50f,
-                 .shadowTint = {0.94f, 0.97f, 1.06f}, .highlightTint = {1.07f, 1.00f, 0.88f}, .gtaoTint = {0.74f, 0.74f, 0.62f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.90f, .cloud = 0.34f, .mist = 1.30f,
+        .sky = {166, 184, 194, 255}, .propTint = {222, 224, 214, 255},
+        .ambient = {118, 138, 168, 255}, .sun = {255, 206, 146, 255},
+        .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 1.20f,
+        .fogNear = 52.0f, .fogFar = 190.0f, .fogDensity = 0.0085f, .fogCoverage = 0.50f,
+        .post = {.enabled = true, .exposure = 1.06f, .contrast = 1.08f, .saturation = 1.05f,
+                 .bloomIntensity = 0.26f, .bloomThreshold = 1.08f, .bloomKnee = 0.40f, .bloomScatter = 0.62f,
+                 .hueRestore = 0.22f, .highlightProtection = 0.46f, .gtaoStrength = 0.60f,
+                 .shadowTint = {0.90f, 0.95f, 1.10f}, .highlightTint = {1.09f, 1.00f, 0.86f}, .gtaoTint = {0.66f, 0.70f, 0.60f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.15f, .cloud = 0.36f, .mist = 1.35f,
     },
     {
-        .sky = {170, 195, 205, 255}, .propTint = {250, 244, 218, 255},
-        .ambient = {169, 181, 191, 255}, .sun = {255, 238, 200, 255},
-        .sunDirection = {0.60f, -0.65f, -0.37f}, .direct = 1.0f,
-        .fogNear = 75.0f, .fogFar = 215.0f, .fogDensity = 0.0052f, .fogCoverage = 0.39f,
-        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.04f, .saturation = 0.99f,
-                 .bloomIntensity = 0.16f, .bloomThreshold = 1.25f, .bloomKnee = 0.34f, .bloomScatter = 0.56f,
-                 .hueRestore = 0.17f, .highlightProtection = 0.55f, .gtaoStrength = 0.50f,
-                 .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.72f, 0.75f, 0.62f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.60f, .cloud = 0.38f, .mist = 0.80f,
+        .sky = {164, 196, 214, 255}, .propTint = {252, 246, 224, 255},
+        .ambient = {132, 152, 176, 255}, .sun = {255, 236, 196, 255},
+        .sunDirection = {0.60f, -0.65f, -0.37f}, .direct = 1.26f,
+        .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0054f, .fogCoverage = 0.42f,
+        .post = {.enabled = true, .exposure = 1.03f, .contrast = 1.08f, .saturation = 1.01f,
+                 .bloomIntensity = 0.21f, .bloomThreshold = 1.15f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
+                 .hueRestore = 0.19f, .highlightProtection = 0.54f, .gtaoStrength = 0.60f,
+                 .shadowTint = {0.90f, 0.96f, 1.08f}, .highlightTint = {1.06f, 1.01f, 0.91f}, .gtaoTint = {0.66f, 0.71f, 0.60f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.85f,
     },
     {
-        .sky = {173, 204, 219, 255}, .propTint = {255, 255, 245, 255},
-        .ambient = {166, 183, 190, 255}, .sun = {255, 251, 229, 255},
-        .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.1f,
-        .fogNear = 90.0f, .fogFar = 250.0f, .fogDensity = 0.0042f, .fogCoverage = 0.33f,
-        .post = {.enabled = true, .exposure = 0.98f, .contrast = 1.04f, .saturation = 0.98f,
-                 .bloomIntensity = 0.13f, .bloomThreshold = 1.35f, .bloomKnee = 0.32f, .bloomScatter = 0.48f,
-                 .hueRestore = 0.15f, .highlightProtection = 0.63f, .gtaoStrength = 0.46f,
-                 .shadowTint = {0.94f, 0.99f, 1.04f}, .highlightTint = {1.03f, 1.01f, 0.95f}, .gtaoTint = {0.74f, 0.76f, 0.66f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.35f, .cloud = 0.42f, .mist = 0.45f,
+        .sky = {168, 204, 224, 255}, .propTint = {255, 255, 246, 255},
+        .ambient = {128, 150, 172, 255}, .sun = {255, 250, 226, 255},
+        .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.42f,
+        .fogNear = 88.0f, .fogFar = 260.0f, .fogDensity = 0.0044f, .fogCoverage = 0.35f,
+        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.08f, .saturation = 1.05f,
+                 .bloomIntensity = 0.18f, .bloomThreshold = 1.20f, .bloomKnee = 0.35f, .bloomScatter = 0.52f,
+                 .hueRestore = 0.18f, .highlightProtection = 0.60f, .gtaoStrength = 0.58f,
+                 .shadowTint = {0.91f, 0.97f, 1.07f}, .highlightTint = {1.04f, 1.01f, 0.94f}, .gtaoTint = {0.66f, 0.72f, 0.62f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.48f, .cloud = 0.42f, .mist = 0.48f,
     },
     {
-        .sky = {159, 189, 198, 255}, .propTint = {252, 238, 207, 255},
-        .ambient = {155, 172, 178, 255}, .sun = {255, 225, 175, 255},
-        .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.0f,
-        .fogNear = 75.0f, .fogFar = 220.0f, .fogDensity = 0.0055f, .fogCoverage = 0.42f,
-        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.05f, .saturation = 0.99f,
-                 .bloomIntensity = 0.19f, .bloomThreshold = 1.23f, .bloomKnee = 0.36f, .bloomScatter = 0.57f,
-                 .hueRestore = 0.19f, .highlightProtection = 0.53f, .gtaoStrength = 0.50f,
-                 .shadowTint = {0.92f, 0.97f, 1.06f}, .highlightTint = {1.06f, 1.01f, 0.90f}, .gtaoTint = {0.73f, 0.74f, 0.61f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.55f, .cloud = 0.38f, .mist = 0.70f,
+        .sky = {160, 190, 204, 255}, .propTint = {254, 238, 204, 255},
+        .ambient = {122, 140, 164, 255}, .sun = {255, 218, 158, 255},
+        .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.34f,
+        .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0058f, .fogCoverage = 0.44f,
+        .post = {.enabled = true, .exposure = 1.05f, .contrast = 1.09f, .saturation = 1.06f,
+                 .bloomIntensity = 0.24f, .bloomThreshold = 1.12f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
+                 .hueRestore = 0.21f, .highlightProtection = 0.50f, .gtaoStrength = 0.60f,
+                 .shadowTint = {0.88f, 0.95f, 1.10f}, .highlightTint = {1.08f, 1.01f, 0.88f}, .gtaoTint = {0.64f, 0.68f, 0.56f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.75f,
     },
     {
-        .sky = {154, 123, 118, 255}, .propTint = {238, 185, 149, 255},
-        .ambient = {161, 155, 166, 255}, .sun = {255, 170, 109, 255},
-        .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 0.80f,
-        .fogNear = 55.0f, .fogFar = 190.0f, .fogDensity = 0.013f, .fogCoverage = 0.51f,
-        .post = {.enabled = true, .exposure = 1.07f, .contrast = 1.03f, .saturation = 0.97f,
-                 .bloomIntensity = 0.26f, .bloomThreshold = 1.05f, .bloomKnee = 0.41f, .bloomScatter = 0.63f,
-                 .hueRestore = 0.25f, .highlightProtection = 0.46f, .gtaoStrength = 0.48f,
-                 .shadowTint = {0.88f, 0.94f, 1.08f}, .highlightTint = {1.09f, 0.99f, 0.84f}, .gtaoTint = {0.68f, 0.66f, 0.58f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.95f, .cloud = 0.30f, .mist = 1.15f,
+        .sky = {168, 134, 138, 255}, .propTint = {246, 192, 152, 255},
+        .ambient = {110, 118, 150, 255}, .sun = {255, 160, 88, 255},
+        .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 1.18f,
+        .fogNear = 52.0f, .fogFar = 195.0f, .fogDensity = 0.0125f, .fogCoverage = 0.54f,
+        .post = {.enabled = true, .exposure = 1.08f, .contrast = 1.08f, .saturation = 1.04f,
+                 .bloomIntensity = 0.30f, .bloomThreshold = 1.02f, .bloomKnee = 0.42f, .bloomScatter = 0.64f,
+                 .hueRestore = 0.26f, .highlightProtection = 0.46f, .gtaoStrength = 0.58f,
+                 .shadowTint = {0.83f, 0.90f, 1.15f}, .highlightTint = {1.12f, 0.98f, 0.80f}, .gtaoTint = {0.60f, 0.62f, 0.66f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.18f, .cloud = 0.34f, .mist = 1.18f,
     },
     {
         .sky = {44, 56, 72, 255}, .propTint = {117, 139, 164, 255},
@@ -283,6 +284,7 @@ static BoundingBox s_approachBounds, s_riceDikeBounds;
 static MapMistSystem s_mist;
 static bool s_ready;
 static MapLightingController s_lighting;
+static int s_atmoNightState = -1;
 static float s_time;
 static const Hall *s_openHall;
 static Vector3 s_focus;
@@ -979,15 +981,19 @@ static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
     else if (!authored && variant < 0.18f) type = MAP_TREE_BAMBOO;
     else if (!authored && variant < 0.29f && ground.y < 7.0f && woodland > 0.15f)
         type = MAP_TREE_WEEPING_WILLOW;
-    const Color sunlit = ColorLerp((Color){175, 198, 145, 255}, (Color){227, 241, 179, 255}, variant);
-    const Color sheltered = ColorLerp((Color){145, 171, 121, 255}, (Color){203, 216, 154, 255}, variant);
+    const Color sunlit = ColorLerp((Color){142, 174, 114, 255}, (Color){206, 224, 146, 255}, variant);
+    const Color sheltered = ColorLerp((Color){112, 146, 96, 255}, (Color){174, 196, 126, 255}, variant);
+    Color canopyTint = ColorLerp(sunlit, sheltered, layered);
+    // Natural multi-species highland foliage accents (subtle warm olive-ochre canopies)
+    if (!authored && type != MAP_TREE_BAMBOO && UnitHash(seed + 997u) > 0.84f)
+        canopyTint = ColorLerp(canopyTint, (Color){196, 178, 102, 255}, 0.36f);
     trees[(*count)++] = (MapTreePlacement){
         .position = ground,
         .scaleXZ = scale,
         .scaleY = scale * heightScale,
         .rotationDeg = variant * 360.0f,
         .phase = UnitHash(seed + 1723u),
-        .canopyTint = ColorLerp(sunlit, sheltered, layered),
+        .canopyTint = canopyTint,
         .archetype = type,
     };
 }
@@ -1834,8 +1840,8 @@ static float VillageRiverTangentCb(float z, void *ctx)
 
 static MapWaterSurface CreateVillageRiver(void)
 {
-    const Color shallowCol = {38, 92, 92, 255};
-    const Color deepCol = {10, 34, 46, 255};
+    const Color shallowCol = {44, 82, 72, 255};
+    const Color deepCol = {12, 30, 38, 255};
     Model mesh = MapProp_CreateBankRiver(&(MapBankRiverConfig){
         .minX = GRID_MIN_X, .minZ = GRID_MIN_Z, .maxZ = GRID_MAX_Z,
         .strips = 24, .rows = 1 + (GRID_ROWS - 1) * 2,
@@ -1853,8 +1859,8 @@ static MapWaterSurface CreateVillageRiver(void)
 
 static MapWaterSurface CreateRegionalRiver(void)
 {
-    const Color shallowCol = {36, 86, 88, 255};
-    const Color deepCol = {10, 32, 48, 255};
+    const Color shallowCol = {40, 78, 70, 255};
+    const Color deepCol = {12, 28, 38, 255};
     Model mesh = MapProp_CreateRiverRibbon(kRegionalRiver, (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0])),
                                            114.0f, REGIONAL_WATER_Y, 9,
                                            shallowCol, deepCol, 2.2f,
@@ -1955,25 +1961,25 @@ static void InitWorldFoliageGrid(void)
         .maxRadius = 0.40f,
         .worldSeed = 5701u,
         .style = {
-            .rootColor = {42, 56, 30, 255},
-            .tipColor = {104, 126, 68, 255},
+            .rootColor = {30, 52, 26, 255},
+            .tipColor = {104, 138, 66, 255},
             .bladesPerClump = 7,
             .bladeSegments = 4,
-            .bladeWidthScale = 0.14f,
+            .bladeWidthScale = 0.155f,
             .chunkSize = 10.0f,
-            .lodDistance = 15.0f,
-            .midLodDistance = 8.0f,
-            .drawDistance = 48.0f,
+            .lodDistance = 24.0f,
+            .midLodDistance = 13.5f,
+            .drawDistance = 54.0f,
             .shadowDistance = 22.0f,
             .packedAtlas = true,
             .noFocalLod = true,
             .growthForm = MAP_MEADOW_GROWTH_GRASS,
-            .botanicalVariation = 0.56f,
-            .minBladeHeight = 0.22f,
-            .maxBladeHeight = 0.58f,
-            .minBladeWidth = 0.0125f,
-            .maxBladeWidth = 0.0195f,
-            .clumpHeightVariation = 1.02f,
+            .botanicalVariation = 0.68f,
+            .minBladeHeight = 0.25f,
+            .maxBladeHeight = 0.66f,
+            .minBladeWidth = 0.0145f,
+            .maxBladeWidth = 0.0205f,
+            .clumpHeightVariation = 1.08f,
         },
         .sampleSurface = WorldFoliage_SurfaceCb,
         .isExcluded = WorldFoliage_ExcludedCb,
@@ -2121,10 +2127,28 @@ static void ApplyVillageMistPhase(const MapLightingPhase *phase, void *ctx)
     }
 }
 
+static void SyncBaiDauAtmosphere(void)
+{
+    const int isNight = (s_lighting.current.night >= 0.45f) ? 1 : 0;
+    if (isNight == s_atmoNightState) return;
+    s_atmoNightState = isNight;
+    if (isNight) {
+        Atmosphere_SetMode(ATMO_MODE_MOONLIGHT_DUST);
+        Atmosphere_Configure(s_focus, (Vector3){15.0f, 5.0f, 15.0f},
+                             180, (Color){180, 205, 235, 255});
+    } else {
+        // Clear night-arena moonlight dust motes during sunny daylight so faint additive
+        // dots do not float over bright meadows and dark river reflections.
+        Atmosphere_Configure(s_focus, (Vector3){15.0f, 5.0f, 15.0f},
+                             0, (Color){255, 245, 215, 255});
+    }
+}
+
 void BaiDau_SetStoryLighting(int phase)
 {
     const bool allowBlend = (s_time > 0.0f && !getenv("WUXING_BAI_DAU_PHASE"));
     MapLighting_SetPhase(&s_lighting, phase, allowBlend, &s_sky);
+    SyncBaiDauAtmosphere();
 }
 
 Color BaiDau_GetSkyColor(void)
@@ -2714,6 +2738,7 @@ void InitLamKinhMap(void)
         CreateVillageStone();
         CreateVillageDebris();
         s_sky = MapProp_CreateSkyDome();
+        s_sky.cumulus = 0.72f;
         CreateRiverMist();
     }
     HallShell(&kHome, true);
@@ -2787,6 +2812,7 @@ void UpdateLamKinhMap(float dt)
     if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
     s_time += dt;
     MapLighting_Update(&s_lighting, dt, &s_sky);
+    SyncBaiDauAtmosphere();
     MapProp_ResetNatureRenderStats();
     MapProp_BeginNatureInteraction(s_focus, dt);
     MapProp_AddNatureWindVorticles(s_flora.time);
@@ -2944,7 +2970,9 @@ void UnloadLamKinhMap(void)
         MapLighting_RestoreDefaults();
         MapProp_ClearNatureInteraction();
         MapMist_Unload(&s_mist);
+        Atmosphere_Reset();
     }
+    s_atmoNightState = -1;
     VillageScene_Unload(&s_villageScene);
     MapWorldStream_Unload(&s_worldStream);
     MatRong_UnloadProxy();

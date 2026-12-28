@@ -19,15 +19,15 @@ static inline void MapShadow_ComputeMeadowFade(bool highTier, float halfExtent,
                                                float meadowShadowDist,
                                                float *outFadeStart, float *outFadeEnd)
 {
-    const float cap = highTier ? 9.5f : 7.0f;
-    const float distScale = highTier ? 1.0f : 0.62f;
+    const float cap = highTier ? 16.5f : 10.5f;
+    const float distScale = highTier ? 1.0f : 0.65f;
     float endDist = (meadowShadowDist > 0.0f) ? (meadowShadowDist * distScale) : cap;
     if (endDist > cap) endDist = cap;
     const float cascadeLimit = (halfExtent > 2.0f) ? (halfExtent - 1.0f) : 1.0f;
     if (endDist > cascadeLimit) endDist = cascadeLimit;
     if (endDist < 0.0f) endDist = 0.0f;
     if (outFadeEnd) *outFadeEnd = endDist;
-    if (outFadeStart) *outFadeStart = endDist * 0.44f;
+    if (outFadeStart) *outFadeStart = endDist * 0.58f;
 }
 
 #endif // MAP_SHADOW_H

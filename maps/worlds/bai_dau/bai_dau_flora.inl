@@ -212,7 +212,7 @@ static float VillageMoisture(float x, float z)
 // sparse; canopy drip zones, house drip lines and path verges go thick.
 static float VillageGrassDensity(float x, float z, float moisture)
 {
-    float density = 0.14f + 0.58f * moisture;
+    float density = 0.36f + 0.54f * moisture;
     // Squared-radius rejects are exact: each Smooth term is precisely 0 once
     // d >= radius * 1.12, so skipping far influences changes nothing.
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i) {
@@ -317,8 +317,8 @@ static bool VillageFlowerExcluded(float x, float z, void *ctx)
 
 static void CreateVillageFlora(void)
 {
-    // Seven blades per tuft stay below the 256 x 8192 canonical atlas limit.
-    enum { GRASS_LIMIT = 285000, REED_LIMIT = 740, SHRUB_LIMIT = 128 };
+    // Seven blades per tuft stay below the 256 x 8192 canonical atlas limit (299,593 max).
+    enum { GRASS_LIMIT = 295000, REED_LIMIT = 740, SHRUB_LIMIT = 128 };
     MapMeadowPlacement *grass = MemAlloc(GRASS_LIMIT * sizeof(*grass));
     MapMeadowPlacement *reeds = MemAlloc(REED_LIMIT * sizeof(*reeds));
     MapShrubPlacement *shrubs = MemAlloc(SHRUB_LIMIT * sizeof(*shrubs));
@@ -327,7 +327,7 @@ static void CreateVillageFlora(void)
         TraceLog(LOG_WARNING, "LAM_KINH_FLORA: density=%.2f exceeds atlas headroom; village tufts stay capped at %d (reservoir thinning increases)", density, GRASS_LIMIT);
     MapFloraMeadowConfig meadow = {
         .minBounds = {-94.0f, -93.0f}, .maxBounds = {71.6f, 100.2f},
-        .spacing = 0.247f / sqrtf(density),
+        .spacing = 0.232f / sqrtf(density),
         .densityFn = VillageGrassCover,
         .edgeTaperFn = VillageGrassEdgeTaper,
         .moistureFn = VillageGrassMoisture,
@@ -458,34 +458,34 @@ static void CreateVillageFlora(void)
                         MAP_FLOWER_SPECIES_U_LAN, MAP_FLOWER_SPECIES_HUAN_Y},
             .exclude = VillageFlowerExcluded,
         },
-        .grassRootColor = {42, 56, 30, 255},
-        .grassTipColor = {104, 126, 68, 255},
+        .grassRootColor = {30, 52, 26, 255},
+        .grassTipColor = {104, 138, 66, 255},
         .bladesPerClump = 7,
         .bladeSegments = 4,
-        .bladeWidthScale = 0.135f,
+        .bladeWidthScale = 0.155f,
         .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
-        .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 3.0f,
+        .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 9.5f,
         .packedAtlas = true,
         .noFocalLod = true,
-        .lodDistance = 15.0f,
-        .midLodDistance = 8.0f,
-        .drawDistance = 64.0f,
+        .lodDistance = 24.0f,
+        .midLodDistance = 13.5f,
+        .drawDistance = 72.0f,
         .shadowDistance = 22.0f,
-        .reedRootColor = {31, 45, 21, 255},
-        .reedTipColor = {92, 110, 58, 255},
-        .botanicalVariation = 0.56f,
+        .reedRootColor = {22, 42, 18, 255},
+        .reedTipColor = {104, 132, 60, 255},
+        .botanicalVariation = 0.68f,
         .enableCoLauPlumes = true,
         .coLauOnReeds = true,
         .coLauPlumeDensity = 0.68f,
-        .coLauPlumeTint = {226, 225, 200, 255},
+        .coLauPlumeTint = {240, 234, 210, 255},
         .shrubPlacements = shrubs,
         .shrubCount = shrubCount,
         .shrubDrawDistance = 89.0f,
-        .minBladeHeight = 0.22f,
-        .maxBladeHeight = 0.60f,
-        .minBladeWidth = 0.0125f,
-        .maxBladeWidth = 0.0195f,
-        .clumpHeightVariation = 1.02f,
+        .minBladeHeight = 0.25f,
+        .maxBladeHeight = 0.66f,
+        .minBladeWidth = 0.0145f,
+        .maxBladeWidth = 0.0205f,
+        .clumpHeightVariation = 1.08f,
     });
     s_terrainGrain = CreateTerrainGrain(grass, s_flora.valleyGrassCount);
     MemFree(grass);

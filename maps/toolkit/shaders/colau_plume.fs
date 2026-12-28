@@ -49,11 +49,11 @@ void main()
     vec3 V = toCam * inversesqrt(max(dot(toCam, toCam), 1e-8));
     float mieDot = max(dot(V, -L), 0.0);
     float mie2 = mieDot * mieDot;
-    float silkRim = (1.0 - edgeDist * 0.45) * (0.35 + 0.65 * v_strandUV.y);
-    vec3 backlitSilk = u_lightColor * ((mie2 * mie2 * 0.56 + mieDot * 0.18) * silkRim * v_isStrand);
+    float silkRim = (1.0 - edgeDist * 0.42) * (0.38 + 0.62 * v_strandUV.y);
+    vec3 backlitSilk = u_lightColor * ((mie2 * mie2 * 0.82 + mieDot * 0.26) * silkRim * v_isStrand);
 
-    vec3 plumeTone = mix(v_color * 0.90, v_color * 1.06, mix(1.0, along, v_isStrand));
-    vec3 lit = plumeTone * mix(0.64, 1.04, shadowVis) + backlitSilk * mix(0.42, 1.0, shadowVis);
+    vec3 plumeTone = mix(v_color * 0.92, v_color * 1.08, mix(1.0, along, v_isStrand));
+    vec3 lit = plumeTone * mix(0.68, 1.06, shadowVis) + backlitSilk * mix(0.46, 1.0, shadowVis);
     if (distSq < 900.0) {
         lit += VFXLights_Accumulate(v_worldPos, N, lit * 0.4);
     }

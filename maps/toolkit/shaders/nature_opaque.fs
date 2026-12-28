@@ -39,11 +39,11 @@ void main()
     // gated by local lit luminance so shadowed grass beneath buildings/trees never glows).
     float windSheen = fragColor.a;
     if (windSheen > 0.001) {
-        float archMask = smoothstep(0.16, 0.50, fragHeight) * (1.0 - smoothstep(0.72, 0.94, fragHeight));
-        float sunGate = smoothstep(0.06, 0.28, dot(lit, vec3(0.25, 0.60, 0.15)));
-        float waveRipple = windSheen * windSheen * archMask * sunGate;
-        lit = lit * (1.0 + waveRipple * 0.22)
-            + u_lightColor * (vec3(0.26, 0.26, 0.12) * (waveRipple * 0.85));
+        float archMask = smoothstep(0.16, 0.52, fragHeight) * (1.0 - smoothstep(0.78, 0.98, fragHeight));
+        float sunGate = smoothstep(0.05, 0.24, dot(lit, vec3(0.25, 0.60, 0.15)));
+        float waveRipple = windSheen * (0.45 + 0.55 * windSheen) * archMask * sunGate;
+        lit = lit * (1.0 + waveRipple * 0.26)
+            + u_lightColor * (vec3(0.28, 0.30, 0.10) * (waveRipple * 0.58));
     }
 
     // Hardware Early-Z preserved: far tufts taper to substrate in VS and thin stochastically in C/Compute.

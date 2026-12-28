@@ -3360,7 +3360,7 @@ int main(int argc, char **argv) {
                 ContactShadows_KeepActiveFromHistory();
             }
             if (runSsrThisFrame) {
-                HiZ_BuildMaxMips(curLinearDepth, 2);
+                HiZ_BuildMaxMips(curLinearDepth, 4);
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
             } else {
                 SSR_KeepActiveFromHistory();

@@ -59,10 +59,10 @@ static bool SSR_AllocTargets(int fullW, int fullH)
     SSR_ReleaseTargets();
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     if (!rlvkLoadTexture2DMips) return false;
-    // Quarter-res stochastic SSR (320x180 at 720p): bilinearly sampled on rippled water
-    // and temporally resolved across frames (4x fewer trace/resolve invocations).
-    int w = fullW / 4;
-    int h = fullH / 4;
+    // Half-res SSR (640x360 at 720p) on a 4-frame staggered cadence: crisp reflection
+    // silhouettes on rivers/puddles without 4x4 quarter-res blocky blobs.
+    int w = fullW / 2;
+    int h = fullH / 2;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
 
@@ -126,7 +126,7 @@ void SSR_Init(int width, int height)
 void SSR_Resize(int width, int height)
 {
     if (!s_ready) return;
-    int w = width / 4, h = height / 4;
+    int w = width / 2, h = height / 2;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
     if (w == s_width && h == s_height) return;
@@ -163,7 +163,7 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     int outSize[2] = { s_width, s_height };
     int hasGbuf = (gbufferNormalTex.id != 0) ? 1 : 0;
-    int maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 10 : 8;
+    int maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 28 : 20;
     int paramsI[4] = { maxSteps, hizMips, hasGbuf, (int)(s_frameCounter & 1023u) };
 
     // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist, w = confidence)
